@@ -34,6 +34,12 @@ On Windows the build copies `SDL3.dll` beside each program.
 `build/mcg` opens the game's window. For now that is all it does: the original's main loop takes its place as it is
 ported. `mcg --help` lists its options.
 
+## The differential tests
+
+They run functions of your own `MCX.EXE` in an x86 emulator beside the port, so they need your game files and
+Python with Unicorn (`python3 -m venv .venv && .venv/bin/pip install unicorn capstone`). See
+[testing.md](testing.md), Differential tests.
+
 ## Game files
 
 The program and the tests that need them read your own copy of MechCommander Gold from the git-ignored `game/`

@@ -21,9 +21,10 @@ tree are taken relative to it, so every worktree and checkout of the same code
 shares a fingerprint. The data the tests read while running is part of it too:
 every file under the source tree's assets/ (when there is one) and under each
 --data path. The player's install (game/) is not: it does not change. So are the
-scripts the tests start (the kit's files_manifest.py, a package check): every
-.py, .ps1 and .sh under the source tree's tools/ and the kit's
-(extern/re-setup-kit/tools/, or tools/ in the kit's own tree), all of them, as
+scripts the tests start (the kit's files_manifest.py, a package check, the
+differential tests): every .py, .ps1 and .sh under the source tree's tools/ and
+tests/differential/ and the kit's (extern/re-setup-kit/tools/, or tools/ in the
+kit's own tree), all of them, as
 which test starts which isn't written down anywhere; the ledger itself is left out.
 
 `run` skips each requested test (all of the binary's, without --tests) whose
@@ -185,7 +186,7 @@ def data_files(source, paths):
 
 
 TOOL_SCRIPTS = ('.py', '.ps1', '.sh')
-TOOL_DIRS = ('tools', 'extern/re-setup-kit/tools')
+TOOL_DIRS = ('tools', 'tests/differential', 'extern/re-setup-kit/tools')
 
 
 def tool_files(source):
@@ -478,6 +479,8 @@ def selftest():
         (src / 'tools' / 'test_ledger.py').write_text('# a\n')
         (src / 'extern' / 're-setup-kit' / 'tools').mkdir(parents=True)
         (src / 'extern' / 're-setup-kit' / 'tools' / 'manifest.ps1').write_text('# a\n')
+        (src / 'tests' / 'differential').mkdir(parents=True)
+        (src / 'tests' / 'differential' / 'test_dot.py').write_text('# a\n')
         quiet = dict(capture_output=True, text=True)
         if subprocess.run(['cmake', '-S', str(src), '-B', str(build), '-G', 'Ninja'], **quiet).returncode:
             die('selftest: cmake failed')
@@ -588,11 +591,14 @@ def selftest():
         (src / 'extern' / 're-setup-kit' / 'tools' / 'manifest.ps1').write_text('# b\n')
         code, out = run('--data', 'data', '--tests', 'beta')
         check('so does one in the kit\'s tools/ script', code == 0 and len(lines()) == n + 2, out)
+        (src / 'tests' / 'differential' / 'test_dot.py').write_text('# b\n')
+        code, out = run('--data', 'data', '--tests', 'beta')
+        check('so does one in a tests/differential/ script', code == 0 and len(lines()) == n + 3, out)
         (src / 'tools' / 'notes.txt').write_text('b\n')
         (src / 'tools' / 'test_ledger.py').write_text('# b\n')
         code, out = run('--data', 'data', '--tests', 'beta')
         check('a tools/ file that is no script, and the ledger itself, run nothing', code == 0 and
-              len(lines()) == n + 2, out)
+              len(lines()) == n + 3, out)
         r = subprocess.run(me + ['run', str(bin_), '--tests', 'gamma'], env=env, **quiet)
         check('an unknown test is refused', r.returncode == 2 and 'not a test' in r.stderr, r.stderr)
         print(f'selftest: {sum(checks)} of {len(checks)} passed')

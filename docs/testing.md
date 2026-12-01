@@ -51,6 +51,53 @@ The ledger is the MechWarrior 3 rebuild's, with this project's names.
 
 ## Differential tests
 
-Ported functions are checked against the original x86 code running in an emulator (Unicorn), through a probe library,
-on the same inputs; floats within a tolerance. The harness comes with the first ported functions
-(`tests/differential/`).
+A ported function is checked against the original: the same function of the player's `MCX.EXE` runs in the Unicorn
+x86 emulator, the port runs through a C library over it (`mcgprobe`, `tests/probe.cpp`), on the same inputs, and the
+results are compared. They need the player's copy (`game/install/MCX.EXE` or `game/disc/MCX.EXE`, checked by its
+SHA-256; `MCG_EXE` names another) and Python with Unicorn:
+
+```
+python3 -m venv .venv && .venv/bin/pip install unicorn capstone
+cmake --build build
+python3 -I tools/test_ledger.py run build/mcgdifftests --tests diff_cvmath_dot
+.venv/bin/python -I tests/differential/test_cvmath_dot.py 500     # one script by hand, 500 cases
+```
+
+- `tests/differential/original.py` loads the exe into the emulator at its own base (`0x00600000`, no relocations),
+  with a stack, a heap, a thread block for `fs:[0]` and the x87 at the game's precision (below). `call()` runs a
+  function to its return; `st0()` reads a float or double result exactly; `stub_function()` and `stub_import()`
+  stand in for what a function calls that can't run here. The C runtime is linked into the exe, so its helpers
+  (`_ftol`, the math functions) run as they are. Adapted from the MechWarrior 3 rebuild's harness.
+- Each `tests/differential/test_<name>.py` prints `ok: ...` and exits 0 when every case matched, or prints the first
+  case that didn't and exits 1.
+- `mcgdifftests` has one `TEST(diff_<name>)` per script, which runs it on `.venv`'s Python (`-DMCG_PYTHON=...` for
+  another) with the build's probe. So the differential tests go through the test ledger like the rest: the binary
+  links the probe, so the port's code is in its fingerprint, and the ledger counts every script under
+  `tests/differential/` too. Neither CTest nor CI runs it (no game files there).
+- A new differential test: a probe function in `tests/probe.cpp`, a script, and its `TEST` line in
+  `tests/test_differential.cpp`. And its break, as for every test.
+
+## The FPU
+
+**The game runs the x87 at 53-bit precision, rounding to nearest, all the time.** So the harness starts every run
+there (control word `0x027f`), and the port computes what the original computes on the x87 in `double`.
+
+- The exe sets it once, in its C runtime: `__fpmath` calls `__setdefaultprecision` (`0x00763da1`), which is
+  `_controlfp(_PC_53, _MCW_PC)`. `__fpreset` (`0x0076a3f8`) does `fninit`, then the same. `test_fpu_default.py`
+  runs both from the power-on word (`0x037f`) and reads back 53-bit, round to nearest.
+- Nothing else changes it. `tools/analysis/fpu_sites.py` lists every `fldcw`, `fninit`, `frstor` and `fldenv` in
+  every named function, and every call to `_controlfp`, `_control87` and `_fpreset`. The 41 in the runtime are that
+  chain itself (`__fpmath` to `__control87`, and `__fpreset`) and the runtime's own save-and-restore (`_ftol`'s
+  truncation, the math functions' error handling); no game function calls the chain. The 9 in game functions
+  (`CallArtillery`, `Gate::openGate`, `ObjectBlockManager::setupObjectQueue`, `InterfaceObject::UpdateMouseState`)
+  are switch jump tables read as instructions: the dwords around each are addresses inside `.text`.
+- Direct3D, which would lower it to 24 bits (as it did in MechWarrior 3), isn't used (docs/exe.md).
+- The emulator reads back `0x023f` after the runtime's `_controlfp`: bit 6 is reserved, `_control87` loads it
+  clear, and a real x87 reads it back as 1 (`0x027f`). The tests compare the defined fields.
+- `MCG_X87=24` or `64` starts the emulator at single or extended precision instead, to see whether a result depends
+  on it. `test_cvmath_dot.py` fails at either, on its first cases.
+- The port is compiled without fused multiply-add (`-ffp-contract=off`): the x87 rounds the product and the sum
+  apart, and clang on arm64 would otherwise fuse them.
+- A function the original declares `float` returns its value in ST(0) unrounded, at 53 bits. Its port returns
+  `double`, so a caller that stores the result rounds it where the original's `fstp` did, and one that computes on
+  with it keeps the same 53 bits (`operator|`, `src/Lib/cvmath.h`).

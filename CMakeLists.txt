@@ -48,6 +48,9 @@ if(MSVC)
   add_compile_options(/W4 /utf-8 "$<$<COMPILE_LANGUAGE:CXX>:/EHsc>")
 else()
   add_compile_options(-Wall -Wextra -Wpedantic)
+  # The x87 never fuses a multiply and an add; clang does by default on arm64, which rounds differently from the
+  # original (docs/testing.md, The FPU). MSVC's default /fp:precise doesn't fuse.
+  add_compile_options(-ffp-contract=off)
 endif()
 
 # The rebuilt game: plain C++, no SDL, no platform types. The front end talks to it through src/platform.
@@ -57,6 +60,7 @@ add_library(mcgcore STATIC
 )
 target_include_directories(mcgcore PUBLIC src)
 target_compile_definitions(mcgcore PRIVATE MCG_VERSION="${MCG_VERSION}" MCG_BUILD_NUMBER=${MCG_BUILD_NUMBER})
+set_target_properties(mcgcore PROPERTIES POSITION_INDEPENDENT_CODE ON)  # linked into the shared probe below
 
 # On Windows the DLLs a program links (SDL3.dll) are copied beside it, so it starts from its own folder.
 function(mcg_copy_runtime_dlls target)
@@ -78,6 +82,26 @@ target_include_directories(mcgtests PRIVATE tests)
 target_link_libraries(mcgtests PRIVATE mcgcore rekit_test_build)  # the kit's test build: never the real /Applications
 target_compile_definitions(mcgtests PRIVATE MCG_GAME_DIR="${MCG_GAME_DIR}" MCG_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
 add_test(NAME mcgtests COMMAND mcgtests)
+
+# The differential tests (tests/differential, docs/testing.md): the original exe's functions run in the Unicorn
+# emulator beside the port, reached through this C interface.
+add_library(mcgprobe SHARED tests/probe.cpp)
+target_link_libraries(mcgprobe PRIVATE mcgcore)
+
+# One TEST per differential script, so they run through the test ledger like the rest. They need the player's
+# MCX.EXE and Python with Unicorn (.venv), so neither CTest nor CI runs them.
+if(WIN32)
+  set(MCG_PYTHON_DEFAULT "${CMAKE_SOURCE_DIR}/.venv/Scripts/python.exe")
+else()
+  set(MCG_PYTHON_DEFAULT "${CMAKE_SOURCE_DIR}/.venv/bin/python")
+endif()
+set(MCG_PYTHON "${MCG_PYTHON_DEFAULT}" CACHE FILEPATH "The Python with Unicorn the differential tests run on")
+add_executable(mcgdifftests tests/main.cpp tests/test_differential.cpp)
+target_include_directories(mcgdifftests PRIVATE tests)
+target_link_libraries(mcgdifftests PRIVATE mcgprobe)  # a real input of the binary, so the ledger fingerprints the probe
+target_compile_definitions(mcgdifftests PRIVATE MCG_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}"
+  MCG_SOURCE_DIR="${CMAKE_SOURCE_DIR}" MCG_PYTHON="${MCG_PYTHON}" MCG_PROBE_PATH="$<TARGET_FILE:mcgprobe>")
+mcg_copy_runtime_dlls(mcgdifftests)
 
 # The SDL3 front end (src/frontend/sdl): it stands in for DirectX and Win32, one to one.
 if(TARGET SDL3::SDL3)

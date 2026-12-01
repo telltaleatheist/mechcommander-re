@@ -63,9 +63,10 @@ Folders as the line tables name them (case as most files have it), with their so
 - **Entry:** `_WinMainCRTStartup` at `0x00762c24`, which calls `_WinMain@16` (`0x0075f760`), which calls
   `RealWinMain` (`0x00610be0`).
 - **The FPU** is set only by the runtime's `__setdefaultprecision` (`0x00763da1`): 53-bit precision
-  (`_controlfp(_PC_53, _MCW_PC)`), round to nearest. Direct3D, which could lower it, isn't used. A few game functions
-  load their own control word with `fldcw`, for float-to-int truncation (`InterfaceObject::handleEvent`,
-  `ObjectBlockManager::setupObjectQueue`).
+  (`_controlfp(_PC_53, _MCW_PC)`), round to nearest. Direct3D, which could lower it, isn't used. No game function
+  loads its own control word: the `fldcw` a linear disassembly shows in `InterfaceObject::handleEvent` and
+  `ObjectBlockManager::setupObjectQueue` are switch jump tables read as code (`tools/analysis/fpu_sites.py`;
+  docs/testing.md, The FPU).
 - Image base `0x00600000`, not the usual `0x00400000`. There are no relocations, so the exe always loads there.
 
 ## Libraries and APIs
