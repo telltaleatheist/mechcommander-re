@@ -16,6 +16,8 @@ plain words for players.
 - `testing.md`: the tests, the break each new one gets, the test ledger.
 - `fixes.md`: every difference from the original, marked at the line (`CHANGES.md` has them in plain words).
 - `discoveries.md`: quirks and hidden mechanics, for players.
+- `porting-order.md`: the order the original's code is ported in, from which code calls which: the steps, the
+  hooks between them, and the epics in order.
 - `mcgng.md`: MCG-NG (a newer engine for the game's data, MIT) checked against the exe as a cross-check for file
   formats: what it gets right, and where it is wrong.
 - `mc2.md`: MechCommander 2's released source as a cross-check, file by file, and its license's limits.

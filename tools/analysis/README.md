@@ -54,6 +54,10 @@ python3 -I tools/analysis/platform.py
 $G analysis-output/ghidra-project mcx -process MCX.EXE -readOnly -noanalysis -scriptPath tools/ghidra \
    -postScript FindInstructions.java "$PWD/analysis-output/x86-instructions.tsv" CPUID,RDTSC,PUSHFD,IN,OUT,INT3,FLDCW,EMMS,MOVQ
 
+# 6c. The porting order's tables in docs/porting-order.md, and analysis-output/deps.tsv (needs mcx.asm,
+#     functions.tsv and func2file.json).
+python3 -I tools/analysis/deps.py
+
 # 7. The REA snapshot (REA 6.7.0, which needs Node 24).
 rea analyze game/disc/MCX.EXE --provider ghidra --snapshot analysis-output/mcx.snapshot.json --format json
 ```
@@ -75,4 +79,5 @@ Ghidra rejects a project path with a `.claude` component: from a worktree, give 
 | `modmap.py` | The tables of `docs/module-map.md` (every game object file by folder: source, functions, size, addresses, main classes, the MechCommander 2 file of the same name) and `analysis-output/modules.tsv`. Rewrites only between the doc's `<!-- modmap: ... -->` markers. |
 | `platform.py` | `docs/platform.md`'s tables (every Windows, DirectX, MCI and Smacker call the game makes, by what the SDL layer stands in for, with its callers) and `analysis-output/platform-calls.tsv` (every site). Follows DirectX interface pointers to name their COM method calls. |
 | `../ghidra/FindInstructions.java <out.tsv> <MNEMONICS>` | Ghidra post-script: every instruction with one of the mnemonics, and every write into `.text`, as Ghidra disassembled them (so data in `.text` doesn't count). |
+| `deps.py` | `docs/porting-order.md`'s tables: which object files call which (inline header functions and stray method copies moved to their own homes), the rings and layers that gives, the porting steps (set in the script) and every call from a step into a later one (the hooks). Writes `analysis-output/deps.tsv`. |
 | `disasm.py` | `analysis-output/mcx.asm`: Apple's objdump with every named address as a header and names beside the addresses instructions use. Grep this and `decomp/` before asking Ghidra or REA. |
