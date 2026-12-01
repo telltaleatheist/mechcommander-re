@@ -16,6 +16,8 @@ plain words for players.
 - `testing.md`: the tests, the break each new one gets, the test ledger.
 - `fixes.md`: every difference from the original, marked at the line (`CHANGES.md` has them in plain words).
 - `discoveries.md`: quirks and hidden mechanics, for players.
+- `mcgng.md`: MCG-NG (a newer engine for the game's data, MIT) checked against the exe as a cross-check for file
+  formats: what it gets right, and where it is wrong.
 - `mc2.md`: MechCommander 2's released source as a cross-check, file by file, and its license's limits.
 - `debug-types.h`: the structures in the exe's own debug information, for Ghidra (generated).
 - `class-layouts.md`: the game classes' layouts read from the exe's code, and MechCommander 2's against them.
