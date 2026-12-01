@@ -12,6 +12,11 @@ Fixes that change play sit behind the one bug-fix switch, off for the differenti
 
 | Kind | Where | Original address | What and why |
 |---|---|---|---|
+| FIX (A) | `src/Lib/win32file.cpp` | `CreateFileA`, `ReadFile`, `SetFilePointer`, `GetFileSize`, `CloseHandle`, `GetLastError` in `File` and `FastFile` | The Win32 file calls over the C library's files, with Windows' results; `\` or `/` in names (`docs/fastfile.md`). |
+| FIX (A) | `src/Lib/File.cpp` `File::open` | `0x00645480` | A child list of no entries still gets a block: the CRT's `malloc(0)` gives one, the C library may give null. |
+| FIX (bug) | `src/Lib/lzdecomp.cpp` `LZDecomp` | `0x0064cc80` | A damaged stream: a string longer than any 12-bit code can make (a loop in the table) ends the call instead of running down the stack, and codes past the table's 0x4000 bytes aren't defined instead of overwriting the globals after it. The disc's streams reach neither. |
+| FIX (bug) | `src/Lib/File.cpp` `File::read` | `0x00646010` | Past the end of a file in memory, zeros instead of the heap's bytes. |
+| FIX (bug) | `src/Lib/fastfile.cpp` `FastFileFini` | `0x00644c50` | An empty slot is skipped, not closed through a null pointer. |
 
 ## Candidates
 
@@ -29,7 +34,7 @@ place it is made, when the code it touches is ported.
 | FIX (A) | `aSmackerWindow`, `aSystem::startSmackerMovie`, `Radio::playMessage`, `BriefingScreen::setUpOperation` | `smackw32.dll`: a Smacker decoder of our own or a library with a fitting license. |
 | FIX (A) | `LinkUp/SessionManager.cpp` | DirectPlay 3 and its lobby, through COM: no SDL stand-in; to decide later. |
 | FIX (A) | `_WinMain@16`, `ReadRegistry`, `CheckRegistryVersionNumber`, `ScanCards`, `MyGetUserName`, `SessionManager` | The registry: a settings file in the player's write folder. |
-| FIX (A) | `Lib/File.cpp`, `Lib/ffile.cpp`, `fileExists`, the save and delete callbacks | Win32 file calls: the platform layer's files, with the original's search order (`docs/analysis.md`). |
+| FIX (A) | The rest of `Lib/File.cpp` (writing, `File::create`, child files), `fileExists`, the save and delete callbacks | Win32 file calls: as `src/Lib/win32file.cpp` does for reading (`docs/fastfile.md`). |
 | FIX (A) | `HeapManager::createHeap`, `commitHeap`, `aPort::init` | `VirtualAlloc` reserve and commit: plain allocation. |
 | FIX (A) | `UpdateDisplay`, `blankScreen`, `memclear`, `memfill`, `DrawTransparent` | MMX loops beside plain ones, chosen by `Processor`: the plain path. |
 | FIX (A) | `aSystem::start` `0x00612c10` | `cpuid` check for a Pentium: always passes. |

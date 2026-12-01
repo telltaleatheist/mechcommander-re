@@ -29,3 +29,7 @@ bool run_script(const char* name) {
 // Each TEST written out: the test ledger finds the tests by their TEST(name) lines.
 TEST(diff_fpu_default) { EXPECT(run_script("test_fpu_default.py")); }
 TEST(diff_cvmath_dot) { EXPECT(run_script("test_cvmath_dot.py")); }
+TEST(diff_lzdecomp) { EXPECT(run_script("test_lzdecomp.py")); }
+TEST(diff_fastfile) { EXPECT(run_script("test_fastfile.py")); }
+TEST(diff_file_open) { EXPECT(run_script("test_file_open.py")); }
+TEST(diff_fastfile_all) { EXPECT(run_script("test_fastfile_all.py")); }

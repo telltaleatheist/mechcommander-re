@@ -47,11 +47,12 @@ Checked across all 774 `.fit` files in the FSTs:
 - The FST and PAK layouts: a second reading that agrees with the exe.
 - `docs/FILE_FORMATS.md` as a quick overview, with the corrections above.
 - Nothing else: the LZ decoder, the storage types and the FIT rules have to come from the exe, and are ported from
-  it (MC1-24 for FST, PAK and LZ).
+  it (MC1-24 for FST and LZ, `docs/fastfile.md`; PAK with `PacketFile`, later).
 
 ## How this was checked
 
 The exe's functions were read in `analysis-output/decomp/`. The archives were scanned with throwaway scripts: one
 ran MCG-NG's `lzDecompress` on the packed FST entries; one decoded every packed entry with a decoder written from
 `LZDecomp`'s code and compared the sizes with the FST table; and one read every FIT file. Those scripts are not
-kept. MC1-24's port of `LZDecomp` is checked byte for byte against the original running in Unicorn.
+kept. MC1-24's port of `LZDecomp` is checked byte for byte against the original running in Unicorn, on every
+entry (`docs/fastfile.md`).

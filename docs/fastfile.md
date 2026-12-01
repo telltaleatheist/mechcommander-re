@@ -1,0 +1,140 @@
+# The packed data files (FastFiles)
+
+Almost all of the game's data, the art, missions, sprites and terrain, ships in five `.fst` archives the code calls
+**FastFiles**. A file the game asks for by name (`data\missions\...`) is read from disk when it is there and from an
+archive when it is not. This is how the original does it (`MCX.EXE` 2.99.7.2601) and how the port does it
+(`src/Lib/`, MC1-24).
+
+## The archives on the disc
+
+| Archive | Entries | Packed | Stored | Size in the archive | Unpacked |
+|---|--:|--:|--:|--:|--:|
+| `ART.FST` | 1,651 | 1,651 | 0 | 2,870,343 | 13,064,025 |
+| `MISC.FST` | 64 | 62 | 2 | 247,692 | 847,410 |
+| `MISSION.FST` | 2,144 | 2,142 | 2 | 4,099,908 | 13,371,880 |
+| `SHAPES.FST` | 123 | 74 | 49 | 1,912,768 | 2,690,023 |
+| `TERRAIN.FST` | 766 | 765 | 1 | 16,254,464 | 64,265,072 |
+| **5** | **4,748** | **4,694** | **54** | | **94,238,410** |
+
+The installer copies them from the disc unchanged (`docs/game-files.md`). No name appears in two archives or twice
+in one, and the install has no loose file with an entry's name, so every data file the game opens comes from an
+archive.
+
+## The format
+
+An archive is a count, a table and the files' bytes. All numbers are little-endian 32-bit.
+
+| Offset | Size | What |
+|---|---|---|
+| 0 | 4 | the number of entries |
+| 4 | 262 × count | the table: one entry per file, below |
+| after the table | | the files, each where its entry says |
+
+| Entry offset | Size | What |
+|---|---|---|
+| +0x00 | 4 | where the file starts, from the archive's start |
+| +0x04 | 4 | its size in the archive |
+| +0x08 | 4 | its size unpacked |
+| +0x0c | 250 | its name, zero-terminated: the path the game asks for, `data\art\ACCESS00.tga` |
+
+An entry is **packed** when its two sizes differ (`FastFile::readFast` `0x006450f0`), and stored as it is when they
+are equal. None on the disc is larger packed than unpacked, and none is empty.
+
+### The compression: LZW
+
+`LZDecomp` (`0x0064cc80`, `lib\lzdecomp.cpp`, written in assembly) is LZW with variable-width codes:
+
+- **Codes are read least significant bit first:** a little-endian dword at the current byte, shifted right by the
+  bit offset (0 to 7), masked to the current width. The byte pointer then moves on by whole bytes and the offset
+  keeps the rest.
+- **Widths run from 9 bits to 12.** Codes 0 to 255 are bytes; **256 clears** the table, **257 ends** the stream;
+  the first code defined is 258. Each code read (but the one after a clear) defines the next free code as the
+  previous string plus the first byte of this one. When the next free code reaches 512, 1024 or 2048, the width
+  grows by a bit; at 12 bits it stays.
+- **After a clear** the next code is a byte, written as it is, defining nothing. Every stream on the disc starts
+  with a clear.
+- **A code not yet defined** (the one being defined now) is the previous string plus its own first byte, LZW's
+  usual special case. The disc's streams use it 368,568 times.
+- **The table holds 3 bytes per code:** the code before (16 bits) and the last byte. A string is built backwards by
+  following codes down to a byte, on the machine stack in the original. The table is never cleared between calls,
+  only overwritten.
+- **The stream ends at code 257, or 3 bytes before the input's end**, whichever comes first: a code is only read
+  while the current byte is at most the input's length less 3. 4,006 of the 4,694 streams on the disc end that
+  way, their end code unread in those last bytes. Nothing is lost: their last real code always starts before that
+  point. The other 688 end on code 257.
+- **The last code's dword ends one byte past the input.** That byte never reaches a code: 7 bits of shift and 12
+  of code use 3 bytes at most.
+- **It returns the number of bytes written,** with no limit on the output.
+
+The game's packer cleared the table every time it filled: no stream defines a code past 4,095.
+
+## How the game opens a file
+
+1. **At startup** `systemInit` (`0x007590d0`) counts the `*.fst` files in the current folder, allocates that many
+   slots and registers each with `FastFileInit` (`0x00644bd0`), in the order the folder lists them. An archive that
+   fails to open stays in its slot uncounted, and the next one overwrites it.
+2. **`File::open`** (`0x00645480`) first opens the name on disk. Only when that fails does it ask `FastFileFind`
+   (`0x00644cc0`), which tries each registered archive in turn: the first holding the name, case ignored, wins. The
+   whole entry is then read into memory (unpacked if packed), the archive's entry is let go, and the `File` reads
+   from memory from then on. A file opened from an archive costs its whole size in memory at once.
+3. A name on disk that is a folder doesn't open as a file, so the archives are searched as if it weren't there.
+4. Opening with `CREATE` makes the file on disk and returns at once, without the rest of the setup (`File::create`
+   is the usual way to make one).
+
+So a loose file in the game's folder, at the path an archive entry has, replaces that entry: the way to change the
+game's data without touching the archives.
+
+## The original's quirks, kept
+
+- **`FastFile::open` doesn't check that the archive opened.** It seeks and reads on the bad handle, and returns the
+  read's error (6, an invalid handle), with the position left at 3.
+- **The count is read into place:** an archive shorter than 4 bytes leaves part of the count at 0, and a short
+  table reads as zeros.
+- **`seekFast` bounds the position by the entry's size in the archive, not its unpacked size.** A `from` other than
+  0, 1 or 2 seeks to 0.
+- **`readFast` never moves the entry's position;** only `seekFast` does.
+- **A packed entry is read whole** whatever size is asked, and from the entry's position too, so it makes sense
+  only from 0. It returns its unpacked size, or 0 when the stream gives another.
+- **The packet buffer** starts at 512,000 bytes and grows for a packed entry larger than that. On the disc none is: the largest is 224,281 bytes.
+- **A file in memory seeking from its current place** (`File::seek` with 1) adds to the global `newPosition`, the
+  last position any `File::seek` gave, not to its own. After a read, that's not where the file is.
+- **A file opened writable reads its length from disk every time,** even one that came from an archive and has no
+  handle: its length is then `0xffffffff`, so no seek on it is ever past its end.
+- **`File::read` of a file in memory doesn't check its end.**
+- **`FastFileFini` closes every slot,** an empty one through a null pointer.
+
+## The port
+
+| File | What |
+|---|---|
+| `src/Lib/lzdecomp.*` | `LZDecomp`, with its globals in `lzState` |
+| `src/Lib/ffile.*` | `FastFile`: `open`, `close`, `openFast`, `closeFast`, `seekFast`, `readFast`, `tellFast`, `sizeFast`, `lzSizeFast`; the packet buffer |
+| `src/Lib/fastfile.cpp` | `FastFileInit`, `FastFileFini`, `FastFileFind` and the list of archives |
+| `src/Lib/File.*` | `File`: `open` by name, `close`, `read`, `seek`, `getLength`, `fileSize`, `isOpen`, `eof` |
+| `src/Lib/win32file.*` | FIX (A): the Win32 file calls over the C library's files, with Windows' results |
+
+Its differences from the original (`docs/fixes.md`):
+
+- **FIX (A):** the Win32 file calls run on the C library's files, giving the results Windows gives (a folder
+  doesn't open, a seek before the start fails with error 131, a short read is not an error). Names take `\` or
+  `/`. A child list of no entries still gets a block, as the CRT's `malloc(0)` gives one.
+- **FIX (bug), never reached by the disc's data:** `LZDecomp` stops at a damaged stream's loop instead of running
+  down the stack, and doesn't define codes past the table's end; `File::read` reads zeros past a file in memory's
+  end instead of the heap's bytes; `FastFileFini` skips an empty slot.
+
+Not ported yet: the startup's registration (`systemInit`, with the rest of startup), child files and
+`File::open(File*, ...)`, writing, the file traffic log (`File::logFileTraffic`) and `UserHeap` (the port allocates
+from the C++ heap meanwhile). **Open:** the disc's names and Windows' folders ignore case; on Linux a loose file must
+match an entry's case exactly to replace it (archive names are matched with case ignored, as in the original).
+
+## The tests
+
+Each checks the port against the original running in the emulator (`docs/testing.md`), the original reading the same
+files through stand-ins for the Win32 calls and the heaps (`tests/differential/winfiles.py`).
+
+| Test | What |
+|---|---|
+| `diff_lzdecomp` | 257 streams: every 20th packed entry of each archive, the largest of each, and made streams (no clear first, shorter than 3 bytes, cut short, no end code, a full table cleared, a literal of 256 or more). The output, the bytes after it, and the globals with the whole code table after every call. |
+| `diff_fastfile` | `MISC.FST` and `SHAPES.FST` opened and their tables compared, then 6,000 random calls with good and bad indexes, names in any case, seeks in and out of range; and 5 archives that fail (missing, a folder, empty, a cut table, half a count). |
+| `diff_file_open` | Archives registered as at startup (one missing, one too many); `File::open` on a loose file shadowing an entry, an entry only in an archive, a name in neither, a folder, writable and `CREATE` opens; reads and seeks with `newPosition` after each; `FastFileFini`. |
+| `diff_fastfile_all` | Every file in every archive, 4,748 files and 94 MB, read whole on both sides and compared byte for byte (about 3 minutes). |

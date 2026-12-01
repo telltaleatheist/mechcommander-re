@@ -17,3 +17,17 @@ The program's main source file is `honorb.cpp`, the mission-script commands star
 
 The game has a routine to play music from CD-audio tracks, but nothing ever calls it. The music is the 40 WAV files
 on the disc, so every copy has its full soundtrack.
+
+## Loose files replace the packed ones
+
+Nearly all of the game's data is packed into five `.fst` archives. Before looking in them, the game looks for the
+file on disk, at the same path (`data\missions\...`): a file put there is read instead of the packed one. The
+installed game has none, so it all comes from the archives, but it is a simple way to change a mission or a
+setting without unpacking anything (`docs/fastfile.md`).
+
+## A seek that loses its place
+
+When the game reads a data file from an archive, it holds the whole file in memory. Asked to skip forward from where
+it is, such a file skips from the last place any file was moved to, not from where it is. Code that reads a few
+bytes and then skips on lands in the wrong place. Kept as it is, since what the game reads depends on it
+(`docs/fastfile.md`).

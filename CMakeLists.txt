@@ -57,6 +57,11 @@ endif()
 # src/ mirrors the original's source tree as the exe's own strings name it (docs/README.md).
 add_library(mcgcore STATIC
   src/build_info.cpp
+  src/Lib/fastfile.cpp
+  src/Lib/ffile.cpp
+  src/Lib/File.cpp
+  src/Lib/lzdecomp.cpp
+  src/Lib/win32file.cpp
 )
 target_include_directories(mcgcore PUBLIC src)
 target_compile_definitions(mcgcore PRIVATE MCG_VERSION="${MCG_VERSION}" MCG_BUILD_NUMBER=${MCG_BUILD_NUMBER})
