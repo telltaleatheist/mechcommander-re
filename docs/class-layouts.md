@@ -1,0 +1,221 @@
+# The game's classes: their layouts, from the exe, and against MechCommander 2
+
+The exe's debug information names every class and method but holds no layouts for the game's own classes
+(docs/analysis.md). This page reads them from the code: the offsets each class's methods use. It then checks
+MechCommander 2's released layouts against them, to see whether MC2's headers can name the fields
+(docs/mc2.md). **They can't be used as they are:** every MC2 field matched by name sits at a different offset
+in MCX.EXE, except `partId`. So `docs/game-types.h`, the layouts for Ghidra, comes from the exe alone, and MC2
+is the cross-check. No MC2 code is in this project (decision 25).
+
+```
+.venv/bin/python -I tools/analysis/class_fields.py --hierarchy                 # every class built with new: size, bases
+.venv/bin/python -I tools/analysis/class_fields.py Mover                       # one class's offsets, by method
+.venv/bin/python -I tools/analysis/class_fields.py --header 'BaseObject>GameObject>BigGameObject>Mover>BattleMech' \
+    'BaseObject>GameObject>BigGameObject>Mover>GroundVehicle' 'BaseObject>GameObject>BigGameObject>Mover>Elemental' \
+    MechWarrior > docs/game-types.h
+.venv/bin/python -I tools/analysis/mc2_layouts.py <MC2's Source folder> 'BaseObject>GameObject>BigGameObject>Mover>BattleMech=BattleMech' ...
+```
+
+## How the exe gives a layout
+
+- **Sizes, from `new`.** Every object is built by `new`, which pushes its size before calling `operator new`.
+  Derived constructors are inlined, so a site calls the out-of-line base constructor and then stores each derived
+  class's vtable at +0, base first. That chain gives the class tree. A class without a vtable is named by its
+  own `operator new` (`MechWarrior::operator new`). A base class never built on its own has no size of its own.
+  Its size is the end of the last field its own methods use, and at most the size of its smallest derived class.
+- **Fields, from `this`.** In each method, `this` arrives in ecx and is followed through registers and stack
+  slots. Every `[this + offset]` is recorded with its width, whether it is read or written, and whether it is an
+  x87 load or store (so a `float`).
+- **Names, from the exe.**
+  - An accessor names its field: `getTonnage` or `setTonnage` names the one field it touches, when it calls
+    nothing and reads no memory but `this` and its arguments.
+  - An `init` that reads an INI value straight into a field names it by the key:
+    `readIdChar("Courage", &courage)` in the exe is a `push "Courage"` and a `lea` of the field.
+  - Everything else is `field_<offset>`.
+- **Limits.** `this` is followed straight through each method, not along its branches, so an offset one method
+  uses is worth a look by hand. Fields reached only through another pointer (`mover->pilot->...` inside a
+  Mover method) count for the class whose method uses `this`. Types are by width: an `int` may be a pointer or
+  unsigned, and a `char` a bool. Only the classes below were read.
+
+## The class tree
+
+From `--hierarchy` (163 classes are built with `new`). The game objects:
+
+| Class | Size | Built as |
+|---|---|---|
+| `BaseObject` | 0x14 | the root: a vtable and four fields (`partId` at +0x0c) |
+| `GameObject` | 0x38 (inferred) | `BaseObject > GameObject` |
+| `BigGameObject` | 0x84 (inferred; at most 0x90, `Light`) | `BaseObject > GameObject > BigGameObject` |
+| `Mover` | 0x8b8 (inferred; at most 0x8d8, `Elemental`) | `... > BigGameObject > Mover` |
+| `BattleMech` | 0x958 | `... > Mover > BattleMech` |
+| `GroundVehicle` | 0x948 | `... > Mover > GroundVehicle` |
+| `Elemental` | 0x8d8 | `... > Mover > Elemental` |
+| `MechWarrior` | 0x1e5c | no base, no vtable |
+| `Building`, `Gate`, `Tree` | 0x100 | `... > BigGameObject > ...` |
+| `Turret` | 0x168 | `... > BigGameObject > Turret` |
+| `MiscTerrainObject` | 0x58 | `BaseObject > MiscTerrainObject` |
+
+Every object type builds its object in its `createInstance` (`BattleMechType::createInstance` does
+`new BattleMech`, 0x958 bytes).
+
+## Against MechCommander 2
+
+**The tree changed.** MC2 has no `BaseObject`, no `BigGameObject` and no `Elemental`. MC2's `GameObject` (120
+bytes, no base) holds what MC1 splits between `BaseObject`, `GameObject` (to +0x38) and `BigGameObject` (to
++0x84). Its fields come in nearly MC1's order, but with some narrowed: `maxCV` and `curCV` are 4 bytes in the exe
+and `short` in MC2, and `numAttackers` is 4 bytes in the exe and a byte in MC2. So every field after them moves.
+
+**Sizes grew.** MC2's `BattleMech` is 4,940 bytes against MC1's 2,392 (0x958). `GroundVehicle` is 4,552 against
+2,376, and `MechWarrior` 9,500 against 7,772 (0x1e5c).
+
+**Fields moved.** Of the fields that both games name, only `partId` (+0x0c) is at the same offset:
+
+- **GameObject:** `tonnage` +0x38 in the exe, +0x34 in MC2; `collisionFreeTime` +0x50 against +0x44;
+  `windowsVisible` +0x60 against +0x58; `maxCV`/`curCV` +0x70/+0x74 against +0x64/+0x66; `numAttackers` +0x80
+  against +0x71.
+- **Mover:** MC2 moved `appearance` from Mover (+0x1c4) into GameObject (+0x3c). The ammo and pilot fields
+  (`numAmmoTypes` +0x120, `pilot` +0x124, `commanderId` +0x194) sit about 0x7c0 further on in MC2.
+  `overlayWeightClass` is +0x888 in the exe and +0x1100 in MC2.
+- **MechWarrior:** the personality (`professionalism`, `decorum`, `aggressiveness`, `courage`, +0x25 to +0x2a)
+  and `paintScheme` (+0x1c) are in the same order in MC2, all 0xa0 later. `descID`/`nameIndex` (+0x11c/+0x120)
+  are 0x1f0 later, and `oldPilot` (+0x1e50) 0x6c9 later.
+
+So a name from MC2 can't be placed by position in MC1. Between two name matches with the same difference, MC2
+kept MC1's order, but there are too few such matches to place the fields between them: the comparison finds one
+candidate (MechWarrior +0x20), and its widths disagree. **MC2's layouts aren't loaded into Ghidra.** The exe's
+are, and MC2 is the place to look for what a field means once the exe's code says where it is and what uses it.
+
+**Coverage.** `docs/game-types.h` has 414 fields across the eight classes. 44 of them are named by the exe's
+accessors and INI keys, and 5 more INI keys are noted where only the field's address is seen. The rest are
+`field_<offset>`. Every name in it comes from the exe.
+
+## The ABL types
+
+The script language's structures have no methods, so they are read from the functions that fill them:
+
+- **`SymTableNode`, the symbol table's node: 0x4c (76) bytes in the exe, 80 in MC2.** `enterSymTable`
+  (`0x0062d2a0`) allocates 0x4c and initializes its fields. MC2's `enterSymTable` sets them in the same order,
+  so they pair up:
+  - The same offset in both: `left` +0x00, `parent` +0x04, `right` +0x08, `next` +0x0c, `name` +0x10,
+    `info` +0x14, `defn.key` +0x18, `defn.info.data.varType` +0x1c and `defn.info.data.offset` +0x20.
+  - 4 bytes earlier in the exe: `typePtr` +0x3c (MC2 +0x40), `level` +0x44 (+0x48) and `labelIndex` +0x48
+    (+0x4c).
+  - So the definition union (+0x1c up to `typePtr`) is 4 bytes shorter in MC1. Its routine member is the largest,
+    and MC2's has two `unsigned short` order-call fields; whether those are what MC1 lacks wasn't checked.
+- **`Type`: 0x1c (28) bytes in both.** `createType` (`0x0062cff0`) allocates 0x1c, MC2's `sizeof(Type)`. The
+  fields weren't checked one by one.
+- `StackItem`, the module and debugger structures: not checked.
+
+These aren't in `docs/game-types.h`; the node's layout is the list above.
+
+## Found along the way
+
+- **`Mover::setVelocity` (`0x0065b630`) doesn't set the velocity.** Its body is the same as `getVelocity`'s: it
+  copies the mover's velocity (+0x94 to +0x9c) out into its argument. It is virtual (slot 42 of the `Mover`,
+  `BattleMech`, `GroundVehicle` and `Elemental` vtables), and nothing calls it directly. Whether anything calls
+  it through the vtable wasn't checked. A play-identical port keeps it as it is (`docs/fixes.md` if it ever
+  changes).
+
+## Not checked
+
+- Fields a class's methods never use through `this` (set only from outside, through a pointer): not in the
+  tables, padding in the header.
+- What each `int` is (pointer, signed, unsigned), and which `char`s are bools.
+- The other game classes (`Turret`, `Building`, `Gate`, the terrain objects, `Team`, `MoverGroup`...): the tool
+  reads any of them by name, but they weren't compared with MC2.
+- The ABL routine member, `Type`'s fields, `StackItem` (above).
+- Loading into Ghidra: `docs/game-types.h` is for mc dev 1 to import into the project (MC1-5's), as
+  `docs/debug-types.h` was.
+
+## The comparison
+
+Generated by `tools/analysis/mc2_layouts.py`. "Matched by" says how a field was paired: an exe accessor with an
+MC2 field of the same name, or an INI key the exe reads into the field and MC2's source reads into a field of
+that name.
+
+### BigGameObject against MC2's GameObject
+
+- the exe: BaseObject > GameObject > BigGameObject; 33 offsets used
+- MC2: 120 bytes, 34 fields
+- matched by name: 7 of the exe's offsets; at the same offset in MC2: 1
+- between two matches with one difference: 0 more offsets with a candidate MC2 field
+
+| Exe offset | MC2 offset | Difference | Name | Matched by | Exe width | MC2 declaration |
+|---|---|---|---|---|---|---|
+| 0x000c | 0x000c | +0x0 | partId | accessor | 4 | `long partId` |
+| 0x0038 | 0x0034 | -0x4 | tonnage | accessor | 4 (x87) | `float tonnage` |
+| 0x0050 | 0x0044 | -0xc | collisionFreeTime | accessor | 4 (x87) | `float collisionFreeTime` |
+| 0x0060 | 0x0058 | -0x8 | windowsVisible | accessor | 4 | `long windowsVisible` |
+| 0x0070 | 0x0064 | -0xc | maxCV | accessor | 4 | `short maxCV` |
+| 0x0074 | 0x0066 | -0xe | curCV | accessor | 4 | `short curCV` |
+| 0x0080 | 0x0071 | -0xf | numAttackers | accessor | 4 | `unsigned char numAttackers` |
+
+### BattleMech against MC2's BattleMech
+
+- the exe: BaseObject > GameObject > BigGameObject > Mover > BattleMech; 196 offsets used
+- MC2: 4940 bytes, 255 fields
+- matched by name: 12 of the exe's offsets; at the same offset in MC2: 1
+- between two matches with one difference: 0 more offsets with a candidate MC2 field
+
+| Exe offset | MC2 offset | Difference | Name | Matched by | Exe width | MC2 declaration |
+|---|---|---|---|---|---|---|
+| 0x000c | 0x000c | +0x0 | partId | accessor | 4 | `long partId` |
+| 0x0038 | 0x0034 | -0x4 | tonnage | accessor | 4 (x87) | `float tonnage` |
+| 0x0050 | 0x0044 | -0xc | collisionFreeTime | accessor | 4 (x87) | `float collisionFreeTime` |
+| 0x0060 | 0x0058 | -0x8 | windowsVisible | accessor | 4 | `long windowsVisible` |
+| 0x0070 | 0x0064 | -0xc | maxCV | accessor | 4 | `short maxCV` |
+| 0x0074 | 0x0066 | -0xe | curCV | accessor | 4 | `short curCV` |
+| 0x0080 | 0x0071 | -0xf | numAttackers | accessor | 4 | `unsigned char numAttackers` |
+| 0x0120 | 0x08e4 | +0x7c4 | numAmmoTypes | accessor | 1 | `char numAmmoTypes` |
+| 0x0124 | 0x08e8 | +0x7c4 | pilot | accessor | 4 | `MechWarriorPtr pilot` |
+| 0x0194 | 0x0948 | +0x7b4 | commanderId | accessor | 1 | `char commanderId` |
+| 0x01c4 | 0x003c | -0x188 | appearance | accessor | 4 | `AppearancePtr appearance` |
+| 0x0888 | 0x1100 | +0x878 | overlayWeightClass | accessor | 4 | `long overlayWeightClass` |
+
+### GroundVehicle against MC2's GroundVehicle
+
+- the exe: BaseObject > GameObject > BigGameObject > Mover > GroundVehicle; 189 offsets used
+- MC2: 4552 bytes, 254 fields
+- matched by name: 12 of the exe's offsets; at the same offset in MC2: 1
+- between two matches with one difference: 0 more offsets with a candidate MC2 field
+
+| Exe offset | MC2 offset | Difference | Name | Matched by | Exe width | MC2 declaration |
+|---|---|---|---|---|---|---|
+| 0x000c | 0x000c | +0x0 | partId | accessor | 4 | `long partId` |
+| 0x0038 | 0x0034 | -0x4 | tonnage | accessor | 4 (x87) | `float tonnage` |
+| 0x0050 | 0x0044 | -0xc | collisionFreeTime | accessor | 4 (x87) | `float collisionFreeTime` |
+| 0x0060 | 0x0058 | -0x8 | windowsVisible | accessor | 4 | `long windowsVisible` |
+| 0x0070 | 0x0064 | -0xc | maxCV | accessor | 4 | `short maxCV` |
+| 0x0074 | 0x0066 | -0xe | curCV | accessor | 4 | `short curCV` |
+| 0x0080 | 0x0071 | -0xf | numAttackers | accessor | 4 | `unsigned char numAttackers` |
+| 0x0120 | 0x08e4 | +0x7c4 | numAmmoTypes | accessor | 1 | `char numAmmoTypes` |
+| 0x0124 | 0x08e8 | +0x7c4 | pilot | accessor | 4 | `MechWarriorPtr pilot` |
+| 0x0194 | 0x0948 | +0x7b4 | commanderId | accessor | 1 | `char commanderId` |
+| 0x01c4 | 0x003c | -0x188 | appearance | accessor | 4 | `AppearancePtr appearance` |
+| 0x0888 | 0x1100 | +0x878 | overlayWeightClass | accessor | 4 | `long overlayWeightClass` |
+
+### MechWarrior against MC2's MechWarrior
+
+- the exe: MechWarrior; 215 offsets used
+- MC2: 9500 bytes, 238 fields
+- matched by name: 9 of the exe's offsets; at the same offset in MC2: 0
+- between two matches with one difference: 1 more offsets with a candidate MC2 field
+
+| Exe offset | MC2 offset | Difference | Name | Matched by | Exe width | MC2 declaration |
+|---|---|---|---|---|---|---|
+| 0x001c | 0x00bc | +0xa0 | paintScheme | INI "PaintScheme" |  | `long paintScheme` |
+| 0x0025 | 0x00c5 | +0xa0 | professionalism | INI "Professionalism" | 1 | `char professionalism` |
+| 0x0027 | 0x00c7 | +0xa0 | decorum | INI "Decorum" | 1 | `char decorum` |
+| 0x0029 | 0x00c9 | +0xa0 | aggressiveness | INI "Aggressiveness" | 1 | `char aggressiveness` |
+| 0x002a | 0x00ca | +0xa0 | courage | INI "Courage" | 1 | `char courage` |
+| 0x005c | 0x00f4 | +0x98 | notMineYet | INI "NotMineYet" |  | `_Bool notMineYet` |
+| 0x011c | 0x030c | +0x1f0 | descID | INI "DescIndex" |  | `long descID` |
+| 0x0120 | 0x0310 | +0x1f0 | nameIndex | INI "NameIndex" |  | `long nameIndex` |
+| 0x1e50 | 0x2519 | +0x6c9 | oldPilot | INI "OldPilot" |  | `unsigned char oldPilot` |
+
+Candidates, by position between two matches:
+
+| Exe offset | Exe width | MC2 offset | MC2 declaration |
+|---|---|---|---|
+| 0x0020 | 1 | 0x00c0 | `long photoIndex` |
+

@@ -18,6 +18,8 @@ plain words for players.
 - `discoveries.md`: quirks and hidden mechanics, for players.
 - `mc2.md`: MechCommander 2's released source as a cross-check, file by file, and its license's limits.
 - `debug-types.h`: the structures in the exe's own debug information, for Ghidra (generated).
+- `class-layouts.md`: the game classes' layouts read from the exe's code, and MechCommander 2's against them.
+- `game-types.h`: those layouts, for Ghidra (generated).
 
 ## The code
 
