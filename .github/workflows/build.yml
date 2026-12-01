@@ -1,0 +1,65 @@
+name: build
+# Builds the program and its tests on Windows, macOS and Linux, with no game files, and runs the tests that need
+# none (SDL's dummy video and audio: no window, no sound). Nothing here packages, signs, tags or publishes.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  # SDL 3.4.12, by commit (the same one the other BattleTech rebuilds build their packages with).
+  SDL_COMMIT: f87239e71e42da91ca317a12eefb82cfbf3393eb
+  SDL_VIDEO_DRIVER: dummy
+  SDL_AUDIO_DRIVER: dummy
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            generator: Ninja
+          - os: macos-15
+            generator: Ninja
+          - os: windows-2022
+            generator: Visual Studio 17 2022
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: libsdl-org/SDL
+          ref: ${{ env.SDL_COMMIT }}
+          path: build-deps/SDL
+          persist-credentials: false
+      - name: Desktop and audio development libraries (for SDL), and libarchive (for the setup kit)
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential ninja-build pkg-config libasound2-dev libpulse-dev libx11-dev \
+            libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
+            libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev libpipewire-0.3-dev libarchive-dev
+      - name: Ninja
+        if: runner.os == 'macOS'
+        run: brew install ninja
+      - name: Configure
+        shell: bash
+        run: cmake -S . -B build -G "${{ matrix.generator }}" -DCMAKE_BUILD_TYPE=Release -DMCG_SDL_SOURCE_DIR=build-deps/SDL
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: The test ledger's self-test
+        if: runner.os != 'Windows'
+        run: python3 -I tools/test_ledger.py selftest

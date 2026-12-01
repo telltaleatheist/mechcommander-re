@@ -3,3 +3,19 @@
 Findings about the original program go here, one topic per file (the exe, file formats, systems), with the evidence:
 addresses, what was checked and how, and open questions. `discoveries.md` collects quirks and hidden mechanics in
 plain words for players.
+
+- `building.md`: building the program and its tests.
+- `testing.md`: the tests, the break each new one gets, the test ledger.
+- `fixes.md`: every difference from the original, marked at the line (`CHANGES.md` has them in plain words).
+- `discoveries.md`: quirks and hidden mechanics, for players.
+
+## The code
+
+- `src/`: the game, plain C++ with no SDL; it mirrors the original's source tree as the exe's own strings name it.
+  Every ported function starts with its original address.
+- `src/platform/`: the interfaces the game reaches the system through.
+- `src/frontend/sdl/`: the SDL 3 layer standing in for DirectX and Win32, one to one.
+- `src/upgrades/`: anything the original didn't have, optional and off by default.
+- `tests/`: the tests (`testing.md`); `tests/differential/`, the checks against the original's code.
+- `tools/`: the test ledger and the analysis tools.
+- `extern/re-setup-kit/`: the shared setup kit (a submodule), which finds and imports the player's copy.

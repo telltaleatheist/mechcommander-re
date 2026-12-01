@@ -1,5 +1,5 @@
 # Never commit original game files or anything converted from them
-/game/
+/game
 imported/
 *.exe
 *.dll
@@ -11,7 +11,7 @@ imported/
 *.pak
 
 # Analysis output (Ghidra projects, REA evidence, dumps)
-analysis-output/
+analysis-output
 *.gpr
 *.rep/
 
