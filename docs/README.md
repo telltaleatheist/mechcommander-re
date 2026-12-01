@@ -14,6 +14,8 @@ plain words for players.
 - `testing.md`: the tests, the break each new one gets, the test ledger.
 - `fixes.md`: every difference from the original, marked at the line (`CHANGES.md` has them in plain words).
 - `discoveries.md`: quirks and hidden mechanics, for players.
+- `mc2.md`: MechCommander 2's released source as a cross-check, file by file, and its license's limits.
+- `debug-types.h`: the structures in the exe's own debug information, for Ghidra (generated).
 
 ## The code
 

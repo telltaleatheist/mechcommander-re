@@ -9,7 +9,7 @@ struct vector_3d {
   float z;
 };
 
-// MCG MCX.EXE 2.99.7.2601 @ 0x00658270
+// MCX.EXE 2.99.7.2601 @ 0x00658270 ??U@YAMAAVvector_3d@@0@Z (operator|)
 // The dot product, operator| (emitted in Collsn.obj). On the x87 at 53 bits (docs/testing.md, The FPU): each
 // product is exact, each sum rounds to double, adding z first, then y, then x. The original returns the sum in
 // ST(0) unrounded, though declared float, so the port returns the double: a caller that stores it to a float gets
