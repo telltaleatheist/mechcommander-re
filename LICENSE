@@ -20,8 +20,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-This licence covers the rebuild's own source code. It does not cover
-MechWarrior 3's game files, which are not part of this repository and must
-come from the player's own copy, nor the third-party code under third_party/,
-which keeps its own licences. MechWarrior is a trademark of Microsoft; this
-project is unofficial and not affiliated with Microsoft or MicroProse.
+This license covers the rebuild's own source code. It does not cover
+MechCommander Gold's game files, which are not part of this repository and must
+come from the player's own copy, nor any third-party code, which keeps its own
+license. MechCommander is a trademark of its owners; this project is unofficial
+and not affiliated with them.
