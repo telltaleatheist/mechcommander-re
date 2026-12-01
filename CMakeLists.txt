@@ -1,0 +1,112 @@
+cmake_minimum_required(VERSION 3.21)
+project(mcgre LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# The player's copy the tests and tools read (git-ignored, never in the repo): -DMCG_GAME_DIR=... for another.
+set(MCG_GAME_DIR "${CMAKE_SOURCE_DIR}/game" CACHE PATH "The MechCommander Gold copy the tests and tools read")
+
+# The version mcg --version gives: git's describe (a tag, or the commit) and the commit count.
+execute_process(COMMAND git describe --tags --match "v[0-9]*" --always --dirty WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                OUTPUT_VARIABLE MCG_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+execute_process(COMMAND git rev-list --count HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                OUTPUT_VARIABLE MCG_BUILD_NUMBER OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT MCG_VERSION)
+  set(MCG_VERSION "unknown")
+endif()
+if(NOT MCG_BUILD_NUMBER)
+  set(MCG_BUILD_NUMBER 0)
+endif()
+
+# SDL3: built here from its source when MCG_SDL_SOURCE_DIR is given (CI, packages: a pinned commit), shared;
+# otherwise the system's (Homebrew, a distribution's package, a -devel zip found through SDL3_DIR).
+set(MCG_SDL_SOURCE_DIR "" CACHE PATH "SDL3's source, built here as a shared library")
+if(MCG_SDL_SOURCE_DIR)
+  set(SDL_SHARED ON CACHE BOOL "" FORCE)
+  set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+  set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+  set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+  set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+  add_subdirectory("${MCG_SDL_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/sdl3" EXCLUDE_FROM_ALL)
+endif()
+if(NOT TARGET SDL3::SDL3)
+  find_package(SDL3 CONFIG QUIET)
+endif()
+
+# The shared setup kit (extern/re-setup-kit, a submodule; its DESIGN.md): finding the player's copy in a folder or
+# an archive, and the launcher's contract (--status, --setup). Added after SDL so rekit_sdl is built on it.
+if(NOT EXISTS "${CMAKE_SOURCE_DIR}/extern/re-setup-kit/CMakeLists.txt")
+  message(FATAL_ERROR "extern/re-setup-kit is missing: git submodule update --init")
+endif()
+add_subdirectory(extern/re-setup-kit "${CMAKE_BINARY_DIR}/re-setup-kit")
+
+# Our warnings, for our code only (set after SDL and the kit, which keep their own).
+if(MSVC)
+  add_compile_options(/W4 /utf-8 "$<$<COMPILE_LANGUAGE:CXX>:/EHsc>")
+else()
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+# The rebuilt game: plain C++, no SDL, no platform types. The front end talks to it through src/platform.
+# src/ mirrors the original's source tree as the exe's own strings name it (docs/README.md).
+add_library(mcgcore STATIC
+  src/build_info.cpp
+)
+target_include_directories(mcgcore PUBLIC src)
+target_compile_definitions(mcgcore PRIVATE MCG_VERSION="${MCG_VERSION}" MCG_BUILD_NUMBER=${MCG_BUILD_NUMBER})
+
+# On Windows the DLLs a program links (SDL3.dll) are copied beside it, so it starts from its own folder.
+function(mcg_copy_runtime_dlls target)
+  if(WIN32)
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND "$<$<BOOL:$<TARGET_RUNTIME_DLLS:${target}>>:${CMAKE_COMMAND};-E;copy_if_different;$<TARGET_RUNTIME_DLLS:${target}>;$<TARGET_FILE_DIR:${target}>>"
+      COMMAND_EXPAND_LISTS)
+  endif()
+endfunction()
+
+enable_testing()
+
+# The game's tests: plain C++, no SDL (tests/check.h, docs/testing.md).
+add_executable(mcgtests
+  tests/main.cpp
+  tests/test_build_info.cpp
+)
+target_include_directories(mcgtests PRIVATE tests)
+target_link_libraries(mcgtests PRIVATE mcgcore rekit_test_build)  # the kit's test build: never the real /Applications
+target_compile_definitions(mcgtests PRIVATE MCG_GAME_DIR="${MCG_GAME_DIR}" MCG_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
+add_test(NAME mcgtests COMMAND mcgtests)
+
+# The SDL3 front end (src/frontend/sdl): it stands in for DirectX and Win32, one to one.
+if(TARGET SDL3::SDL3)
+  add_library(mcgsdl STATIC
+    src/frontend/sdl/app.cpp
+  )
+  target_include_directories(mcgsdl PUBLIC src)
+  target_link_libraries(mcgsdl PUBLIC mcgcore rekit_sdl SDL3::SDL3)
+
+  add_executable(mcg src/frontend/sdl/main.cpp)
+  target_link_libraries(mcg PRIVATE mcgsdl)
+  mcg_copy_runtime_dlls(mcg)
+
+  # The front end's tests, on SDL's dummy video and audio: no window on screen, no sound.
+  add_executable(mcgsdltests
+    tests/main.cpp
+    tests/test_window.cpp
+  )
+  target_include_directories(mcgsdltests PRIVATE tests)
+  target_link_libraries(mcgsdltests PRIVATE mcgsdl rekit_test_build)
+  target_compile_definitions(mcgsdltests PRIVATE MCG_GAME_DIR="${MCG_GAME_DIR}" MCG_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
+  mcg_copy_runtime_dlls(mcgsdltests)
+  add_test(NAME mcgsdltests COMMAND mcgsdltests)
+
+  # The program itself, started as a player would: it opens its window, draws a few frames and quits.
+  add_test(NAME mcg_starts COMMAND mcg --frames 3)
+  add_test(NAME mcg_version COMMAND mcg --version)
+  set_tests_properties(mcg_version PROPERTIES PASS_REGULAR_EXPRESSION "^MechCommander Gold Rebuild ")
+  set_tests_properties(mcgsdltests mcg_starts PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy")
+else()
+  message(STATUS "SDL3 not found: mcg is not built (brew install sdl3, or -DMCG_SDL_SOURCE_DIR=<SDL's source>)")
+endif()
