@@ -125,8 +125,8 @@ address,kind,name,signature,bytes,source,line,decorated
 0x00609530,function,aAnimation::loadShape,"long loadShape(aAnimation * this, char * param_1)",344,gui/Aanim.cpp,70,?loadShape@aAnimation@@QAEJPAD@Z
 0x00609690,function,aAnimation::width,long width(aAnimation * this),4,gui/Aanim.cpp,127,?width@aAnimation@@QAEJXZ
 0x006096a0,function,aAnimation::height,long height(aAnimation * this),4,gui/Aanim.cpp,132,?height@aAnimation@@QAEJXZ
-0x006096b0,function,aAnimation::drawFrame,"void drawFrame(aAnimation * this, long param_1, _pane * param_2, long param_3, long param_4)",35,gui/Aanim.cpp,137,?drawFrame@aAnimation@@QAEXJPAU_pane@@JJ@Z
-0x006096e0,function,aAnimation::draw,"void draw(aAnimation * this, _pane * param_1, long param_2, long param_3)",102,gui/Aanim.cpp,142,?draw@aAnimation@@QAEXPAU_pane@@JJ@Z
+0x006096b0,function,aAnimation::drawFrame,"void drawFrame(aAnimation * this, long param_1, PANE * param_2, long param_3, long param_4)",35,gui/Aanim.cpp,137,?drawFrame@aAnimation@@QAEXJPAU_pane@@JJ@Z
+0x006096e0,function,aAnimation::draw,"void draw(aAnimation * this, PANE * param_1, long param_2, long param_3)",102,gui/Aanim.cpp,142,?draw@aAnimation@@QAEXPAU_pane@@JJ@Z
 0x00609750,function,aAnimation::nextFrame,long nextFrame(aAnimation * this),19,gui/Aanim.cpp,154,?nextFrame@aAnimation@@QAEJXZ
 0x00609770,function,aAnimation::setFrame,"void setFrame(aAnimation * this, long param_1)",12,gui/Aanim.cpp,162,?setFrame@aAnimation@@QAEXJ@Z
 0x00609780,function,aAnimation::setFrameRate,"void setFrameRate(aAnimation * this, float param_1)",13,gui/Aanim.cpp,167,?setFrameRate@aAnimation@@QAEXM@Z
@@ -180,9 +180,9 @@ address,kind,name,signature,bytes,source,line,decorated
 0x0060aae0,function,aFont::height,long height(aFont * this),17,gui/Afont.cpp,88,?height@aFont@@QAEJXZ
 0x0060ab00,function,aFont::width,"long width(aFont * this, uchar * param_1)",106,gui/Afont.cpp,99,?width@aFont@@QAEJPAE@Z
 0x0060ab70,function,aFont::width,"long width(aFont * this, uchar param_1)",46,gui/Afont.cpp,120,?width@aFont@@QAEJE@Z
-0x0060aba0,function,aFont::writeChar,"long writeChar(aFont * this, _pane * param_1, long param_2, long param_3, uchar param_4)",66,gui/Afont.cpp,131,?writeChar@aFont@@QAEJPAU_pane@@JJE@Z
-0x0060abf0,function,aFont::writeString,"long writeString(aFont * this, _pane * param_1, long param_2, long param_3, uchar * param_4, long param_5)",176,gui/Afont.cpp,143,?writeString@aFont@@QAEJPAU_pane@@JJPAEJ@Z
-0x0060aca0,function,aFont::writeStringToNewline,"long writeStringToNewline(aFont * this, _pane * param_1, long param_2, long param_3, uchar * param_4)",117,gui/Afont.cpp,174,?writeStringToNewline@aFont@@QAEJPAU_pane@@JJPAE@Z
+0x0060aba0,function,aFont::writeChar,"long writeChar(aFont * this, PANE * param_1, long param_2, long param_3, uchar param_4)",66,gui/Afont.cpp,131,?writeChar@aFont@@QAEJPAU_pane@@JJE@Z
+0x0060abf0,function,aFont::writeString,"long writeString(aFont * this, PANE * param_1, long param_2, long param_3, uchar * param_4, long param_5)",176,gui/Afont.cpp,143,?writeString@aFont@@QAEJPAU_pane@@JJPAEJ@Z
+0x0060aca0,function,aFont::writeStringToNewline,"long writeStringToNewline(aFont * this, PANE * param_1, long param_2, long param_3, uchar * param_4)",117,gui/Afont.cpp,174,?writeStringToNewline@aFont@@QAEJPAU_pane@@JJPAE@Z
 0x0060ad20,function,aFont::charactersToWidth,"long charactersToWidth(aFont * this, uchar * param_1, long param_2, int param_3)",240,gui/Afont.cpp,197,?charactersToWidth@aFont@@QAEJPAEJH@Z
 0x0060ae10,function,aFloatHelp::init,"long init(aFloatHelp * this, long param_1, long param_2, long param_3, long param_4, char * param_5)",78,gui/ahelp.cpp,31,?init@aFloatHelp@@UAEJJJJJPAD@Z
 0x0060ae60,function,aFloatHelp::tossBitmaps,void tossBitmaps(aFloatHelp * this),61,gui/ahelp.cpp,43,?tossBitmaps@aFloatHelp@@QAEXXZ
@@ -226,12 +226,12 @@ address,kind,name,signature,bytes,source,line,decorated
 0x0060c6e0,function,aPort::init,"long init(aPort * this, char * param_1)",905,gui/Aport.cpp,185,?init@aPort@@QAEJPAD@Z
 0x0060ca70,function,aPort::destroy,void destroy(aPort * this),86,gui/Aport.cpp,325,?destroy@aPort@@UAEXXZ
 0x0060cad0,function,aPort::resize,"long resize(aPort * this, long param_1, long param_2)",108,gui/Aport.cpp,346,?resize@aPort@@UAEJJJ@Z
-0x0060cb40,function,aPort::copyTo,"void copyTo(aPort * this, _pane * param_1, long param_2, long param_3, int param_4)",84,gui/Aport.cpp,373,?copyTo@aPort@@QAEXPAU_pane@@JJH@Z
+0x0060cb40,function,aPort::copyTo,"void copyTo(aPort * this, PANE * param_1, long param_2, long param_3, int param_4)",84,gui/Aport.cpp,373,?copyTo@aPort@@QAEXPAU_pane@@JJH@Z
 0x0060cba0,function,aPort::width,long width(aPort * this),4,gui/Aport.cpp,386,?width@aPort@@QAEJXZ
 0x0060cbb0,function,aPort::height,long height(aPort * this),4,gui/Aport.cpp,392,?height@aPort@@QAEJXZ
-0x0060cbc0,function,aPort::bitmap,_window * bitmap(aPort * this),4,gui/Aport.cpp,398,?bitmap@aPort@@QAEPAU_window@@XZ
+0x0060cbc0,function,aPort::bitmap,WINDOW * bitmap(aPort * this),4,gui/Aport.cpp,398,?bitmap@aPort@@QAEPAU_window@@XZ
 0x0060cbd0,function,aPort::bits,void * bits(aPort * this),11,gui/Aport.cpp,404,?bits@aPort@@QAEPAXXZ
-0x0060cbe0,function,aPort::frame,_pane * frame(aPort * this),4,gui/Aport.cpp,413,?frame@aPort@@QAEPAU_pane@@XZ
+0x0060cbe0,function,aPort::frame,PANE * frame(aPort * this),4,gui/Aport.cpp,413,?frame@aPort@@QAEPAU_pane@@XZ
 0x0060cbf0,function,aScrollPort::init,"long init(aScrollPort * this, long param_1, long param_2)",234,gui/Aport.cpp,422,?init@aScrollPort@@UAEJJJ@Z
 0x0060cce0,function,aScrollPort::destroy,void destroy(aScrollPort * this),74,gui/Aport.cpp,468,?destroy@aScrollPort@@UAEXXZ
 0x0060cd30,function,aScrollPort::resize,"long resize(aScrollPort * this, long param_1, long param_2)",102,gui/Aport.cpp,487,?resize@aScrollPort@@UAEJJJ@Z
@@ -329,7 +329,7 @@ address,kind,name,signature,bytes,source,line,decorated
 0x0060f520,function,aObject::y,long y(aObject * this),4,gui/Asystem.cpp,1708,?y@aObject@@UAEJXZ
 0x0060f530,function,aObject::globalX,long globalX(aObject * this),39,gui/Asystem.cpp,1713,?globalX@aObject@@UAEJXZ
 0x0060f560,function,aObject::globalY,long globalY(aObject * this),39,gui/Asystem.cpp,1727,?globalY@aObject@@UAEJXZ
-0x0060f590,function,aObject::frame,_pane * frame(aObject * this),4,gui/Asystem.cpp,1741,?frame@aObject@@UAEPAU_pane@@XZ
+0x0060f590,function,aObject::frame,PANE * frame(aObject * this),4,gui/Asystem.cpp,1741,?frame@aObject@@UAEPAU_pane@@XZ
 0x0060f5a0,function,aObject::moveTo,"void moveTo(aObject * this, long param_1, long param_2, int param_3)",168,gui/Asystem.cpp,1746,?moveTo@aObject@@UAEXJJH@Z
 0x0060f650,function,aObject::resize,"void resize(aObject * this, long param_1, long param_2)",158,gui/Asystem.cpp,1831,?resize@aObject@@UAEXJJ@Z
 0x0060f6f0,function,aObject::draw,void draw(aObject * this),160,gui/Asystem.cpp,1859,?draw@aObject@@UAEXXZ
@@ -1449,11 +1449,11 @@ address,kind,name,signature,bytes,source,line,decorated
 0x00646b00,function,Font::printWidth,"long printWidth(Font * this, uchar param_1)",85,Engine/font.cpp,143,?printWidth@Font@@QAEJE@Z
 0x00646b60,function,Font::printWidth,"long printWidth(Font * this, char * param_1, int param_2)",130,Engine/font.cpp,159,?printWidth@Font@@QAEJPADH@Z
 0x00646bf0,function,Font::getHeight,uchar getHeight(Font * this),53,Engine/font.cpp,204,?getHeight@Font@@IAEEXZ
-0x00646c30,function,Font::print,"long print(Font * this, uchar param_1, _pane * param_2)",499,Engine/font.cpp,224,?print@Font@@QAEJEPAU_pane@@@Z
-0x00646e30,function,Font::print,"void print(Font * this, char * param_1, long param_2, _pane * param_3)",64,Engine/font.cpp,278,?print@Font@@QAEXPADJPAU_pane@@@Z
-0x00646e70,function,Font::print,"void print(Font * this, long param_1, long param_2, char * param_3, long param_4, _pane * param_5)",39,Engine/font.cpp,295,?print@Font@@QAEXJJPADJPAU_pane@@@Z
-0x00646ea0,function,Font::printToNewline,"long printToNewline(Font * this, char * param_1, long param_2, _pane * param_3)",74,Engine/font.cpp,304,?printToNewline@Font@@QAEJPADJPAU_pane@@@Z
-0x00646ef0,function,Font::printToNewline,"long printToNewline(Font * this, long param_1, long param_2, char * param_3, long param_4, _pane * param_5)",45,Engine/font.cpp,324,?printToNewline@Font@@QAEJJJPADJPAU_pane@@@Z
+0x00646c30,function,Font::print,"long print(Font * this, uchar param_1, PANE * param_2)",499,Engine/font.cpp,224,?print@Font@@QAEJEPAU_pane@@@Z
+0x00646e30,function,Font::print,"void print(Font * this, char * param_1, long param_2, PANE * param_3)",64,Engine/font.cpp,278,?print@Font@@QAEXPADJPAU_pane@@@Z
+0x00646e70,function,Font::print,"void print(Font * this, long param_1, long param_2, char * param_3, long param_4, PANE * param_5)",39,Engine/font.cpp,295,?print@Font@@QAEXJJPADJPAU_pane@@@Z
+0x00646ea0,function,Font::printToNewline,"long printToNewline(Font * this, char * param_1, long param_2, PANE * param_3)",74,Engine/font.cpp,304,?printToNewline@Font@@QAEJPADJPAU_pane@@@Z
+0x00646ef0,function,Font::printToNewline,"long printToNewline(Font * this, long param_1, long param_2, char * param_3, long param_4, PANE * param_5)",45,Engine/font.cpp,324,?printToNewline@Font@@QAEJJJPADJPAU_pane@@@Z
 0x00646f20,function,HeapManager::~HeapManager,void ~HeapManager(HeapManager * this),28,Lib/Heap.cpp,55,??1HeapManager@@QAE@XZ
 0x00646f40,function,HeapManager::heapType,uchar heapType(HeapManager * this),13,lib/heap.h,138,?heapType@HeapManager@@UAEEXZ
 0x00646f50,function,HeapManager::destroy,void destroy(HeapManager * this),145,Lib/Heap.cpp,61,?destroy@HeapManager@@QAEXXZ
@@ -3416,7 +3416,7 @@ address,kind,name,signature,bytes,source,line,decorated
 0x006b1ab0,function,LineElement::draw,void draw(LineElement * this),141,Engine/celine.cpp,34,?draw@LineElement@@UAEXXZ
 0x006b1b40,function,EllipseElement::EllipseElement,"undefined EllipseElement(EllipseElement * this, vector_2d * param_1, vector_2d * param_2, long param_3, long param_4)",62,Engine/cellip.cpp,26,??0EllipseElement@@QAE@AAVvector_2d@@0JJ@Z
 0x006b1b80,function,EllipseElement::draw,void draw(EllipseElement * this),60,Engine/cellip.cpp,34,?draw@EllipseElement@@UAEXXZ
-0x006b1bc0,function,PaneElement::PaneElement,"undefined PaneElement(PaneElement * this, _pane * param_1, long param_2, long param_3, long param_4, long param_5, long param_6, long param_7)",73,Engine/cepane.cpp,44,??0PaneElement@@QAE@PAU_pane@@JJJJJJ@Z
+0x006b1bc0,function,PaneElement::PaneElement,"undefined PaneElement(PaneElement * this, PANE * param_1, long param_2, long param_3, long param_4, long param_5, long param_6, long param_7)",73,Engine/cepane.cpp,44,??0PaneElement@@QAE@PAU_pane@@JJJJJJ@Z
 0x006b1c10,function,PaneElement::draw,void draw(PaneElement * this),48,Engine/cepane.cpp,58,?draw@PaneElement@@UAEXXZ
 0x006b1c40,function,DeltaElement::DeltaElement,"undefined DeltaElement(DeltaElement * this, uchar * param_1, long param_2, long param_3, long param_4, int param_5, uchar * param_6, int param_7, int param_8)",79,Engine/cepane.cpp,90,??0DeltaElement@@QAE@PAEJJJH0HH@Z
 0x006b1c90,function,DeltaElement::draw,void draw(DeltaElement * this),166,Engine/cepane.cpp,128,?draw@DeltaElement@@UAEXXZ
@@ -3508,26 +3508,26 @@ address,kind,name,signature,bytes,source,line,decorated
 0x006b50d0,function,writeTGA,"void writeTGA(char * param_1, uchar * param_2, ulong param_3, ulong param_4)",221,Engine/Writegif.cpp,104,?writeTGA@@YAXPADPAEKK@Z
 0x006b51b0,function,InitAlphaLookup,void InitAlphaLookup(VFX_RGB * param_1),1045,Vfx/AlphaPalette.cpp,40,?InitAlphaLookup@@YAXPAUVFX_RGB@@@Z
 0x006b55d0,function,FindClosest,"uchar FindClosest(VFX_RGB * param_1, int param_2, int param_3, int param_4)",153,Vfx/AlphaPalette.cpp,168,?FindClosest@@YAEPAUVFX_RGB@@HHH@Z
-0x006b5670,function,VFX_shape_scan,"int VFX_shape_scan(_pane * param_1, uchar param_2, int param_3, int param_4, void * param_5)",771,Vfx/encode_vfx.cpp,52,?VFX_shape_scan@@YAHPAU_pane@@EHHPAX@Z
+0x006b5670,function,VFX_shape_scan,"int VFX_shape_scan(PANE * param_1, uchar param_2, int param_3, int param_4, void * param_5)",771,Vfx/encode_vfx.cpp,52,?VFX_shape_scan@@YAHPAU_pane@@EHHPAX@Z
 0x006b5973,function-found,FUN_006b5973,undefined FUN_006b5973(void),616,./relnodbg/encode_vfx.obj,,
 0x006b5bdb,function-found,FUN_006b5bdb,undefined FUN_006b5bdb(void),477,./relnodbg/encode_vfx.obj,,
 0x006b5db8,function-found,FUN_006b5db8,undefined FUN_006b5db8(void),15,./relnodbg/encode_vfx.obj,,
-0x006b5dd0,function,fastShapeDraw,"long fastShapeDraw(_pane * param_1, void * param_2, long param_3, long param_4, long param_5, uchar * param_6, int param_7)",1953,Vfx/fastshp.cpp,48,?fastShapeDraw@@YAJPAU_pane@@PAXJJJPAEH@Z
-0x006b6580,function,AG_ellipse_draw,"void AG_ellipse_draw(_pane * param_1, long param_2, long param_3, long param_4, long param_5, long param_6)",540,Vfx/vfx_ellipse.cpp,17,?AG_ellipse_draw@@YAXPAU_pane@@JJJJJ@Z
+0x006b5dd0,function,fastShapeDraw,"long fastShapeDraw(PANE * param_1, void * param_2, long param_3, long param_4, long param_5, uchar * param_6, int param_7)",1953,Vfx/fastshp.cpp,48,?fastShapeDraw@@YAJPAU_pane@@PAXJJJPAEH@Z
+0x006b6580,function,AG_ellipse_draw,"void AG_ellipse_draw(PANE * param_1, long param_2, long param_3, long param_4, long param_5, long param_6)",540,Vfx/vfx_ellipse.cpp,17,?AG_ellipse_draw@@YAXPAU_pane@@JJJJJ@Z
 0x006b6768,function-found,FUN_006b6768,undefined FUN_006b6768(void),210,./relnodbg/vfx_ellipse.obj,,
-0x006b6970,function,AG_ellipse_fill,"void AG_ellipse_fill(_pane * param_1, long param_2, long param_3, long param_4, long param_5, long param_6)",542,Vfx/vfx_ellipse.cpp,314,?AG_ellipse_fill@@YAXPAU_pane@@JJJJJ@Z
+0x006b6970,function,AG_ellipse_fill,"void AG_ellipse_fill(PANE * param_1, long param_2, long param_3, long param_4, long param_5, long param_6)",542,Vfx/vfx_ellipse.cpp,314,?AG_ellipse_fill@@YAXPAU_pane@@JJJJJ@Z
 0x006b6b5a,function-found,FUN_006b6b5a,undefined FUN_006b6b5a(void),173,./relnodbg/vfx_ellipse.obj,,
-0x006b6d00,function,AG_StatusBar,"void AG_StatusBar(_pane * param_1, int param_2, int param_3, int param_4, int param_5, int param_6, int param_7)",454,Vfx/vfx_map_polygon.cpp,19,?AG_StatusBar@@YAXPAU_pane@@HHHHHH@Z
-0x006b6ed0,function,AG_pixel_write,"void AG_pixel_write(_pane * param_1, long param_2, long param_3, ulong param_4)",65,Vfx/vfx_map_polygon.cpp,179,?AG_pixel_write@@YAXPAU_pane@@JJK@Z
-0x006b6f20,function,DrawTransparent,"long DrawTransparent(_pane * param_1, _window * param_2, int param_3, int param_4, int param_5, int param_6)",766,Vfx/vfx_map_polygon.cpp,196,?DrawTransparent@@YAJPAU_pane@@PAU_window@@HHHH@Z
-0x006b7220,function,AG_shape_transform,"void AG_shape_transform(_pane * param_1, void * param_2, long param_3, long param_4, long param_5, void * param_6, long param_7, long param_8)",454,Vfx/vfx_transform.cpp,54,?AG_shape_transform@@YAXPAU_pane@@PAXJJJ1JJ@Z
-0x006b73f0,function,AG_shape_translate_transform,"void AG_shape_translate_transform(_pane * param_1, void * param_2, long param_3, long param_4, long param_5, void * param_6, long param_7, long param_8)",454,Vfx/vfx_transform.cpp,126,?AG_shape_translate_transform@@YAXPAU_pane@@PAXJJJ1JJ@Z
-0x006b75c0,function,CopySprite,"void CopySprite(_pane * param_1, void * param_2, int param_3, int param_4, int param_5, int param_6, int param_7, int param_8)",873,Vfx/vfx_transform.cpp,202,?CopySprite@@YAXPAU_pane@@PAXHHHHHH@Z
-0x006b7930,function,AG_shape_fill,"void AG_shape_fill(_pane * param_1, void * param_2, long param_3, long param_4, long param_5)",679,Vfx/vfx_transform.cpp,522,?AG_shape_fill@@YAXPAU_pane@@PAXJJJ@Z
-0x006b7be0,function,AG_shape_translate_fill,"void AG_shape_translate_fill(_pane * param_1, void * param_2, long param_3, long param_4, long param_5)",787,Vfx/vfx_transform.cpp,954,?AG_shape_translate_fill@@YAXPAU_pane@@PAXJJJ@Z
-0x006b7f00,function,AG_shape_draw,"void AG_shape_draw(_pane * param_1, void * param_2, long param_3, long param_4, long param_5)",1213,Vfx/vfx_translatedraw.cpp,56,?AG_shape_draw@@YAXPAU_pane@@PAXJJJ@Z
+0x006b6d00,function,AG_StatusBar,"void AG_StatusBar(PANE * param_1, int param_2, int param_3, int param_4, int param_5, int param_6, int param_7)",454,Vfx/vfx_map_polygon.cpp,19,?AG_StatusBar@@YAXPAU_pane@@HHHHHH@Z
+0x006b6ed0,function,AG_pixel_write,"void AG_pixel_write(PANE * param_1, long param_2, long param_3, ulong param_4)",65,Vfx/vfx_map_polygon.cpp,179,?AG_pixel_write@@YAXPAU_pane@@JJK@Z
+0x006b6f20,function,DrawTransparent,"long DrawTransparent(PANE * param_1, WINDOW * param_2, int param_3, int param_4, int param_5, int param_6)",766,Vfx/vfx_map_polygon.cpp,196,?DrawTransparent@@YAJPAU_pane@@PAU_window@@HHHH@Z
+0x006b7220,function,AG_shape_transform,"void AG_shape_transform(PANE * param_1, void * param_2, long param_3, long param_4, long param_5, void * param_6, long param_7, long param_8)",454,Vfx/vfx_transform.cpp,54,?AG_shape_transform@@YAXPAU_pane@@PAXJJJ1JJ@Z
+0x006b73f0,function,AG_shape_translate_transform,"void AG_shape_translate_transform(PANE * param_1, void * param_2, long param_3, long param_4, long param_5, void * param_6, long param_7, long param_8)",454,Vfx/vfx_transform.cpp,126,?AG_shape_translate_transform@@YAXPAU_pane@@PAXJJJ1JJ@Z
+0x006b75c0,function,CopySprite,"void CopySprite(PANE * param_1, void * param_2, int param_3, int param_4, int param_5, int param_6, int param_7, int param_8)",873,Vfx/vfx_transform.cpp,202,?CopySprite@@YAXPAU_pane@@PAXHHHHHH@Z
+0x006b7930,function,AG_shape_fill,"void AG_shape_fill(PANE * param_1, void * param_2, long param_3, long param_4, long param_5)",679,Vfx/vfx_transform.cpp,522,?AG_shape_fill@@YAXPAU_pane@@PAXJJJ@Z
+0x006b7be0,function,AG_shape_translate_fill,"void AG_shape_translate_fill(PANE * param_1, void * param_2, long param_3, long param_4, long param_5)",787,Vfx/vfx_transform.cpp,954,?AG_shape_translate_fill@@YAXPAU_pane@@PAXJJJ@Z
+0x006b7f00,function,AG_shape_draw,"void AG_shape_draw(PANE * param_1, void * param_2, long param_3, long param_4, long param_5)",1213,Vfx/vfx_translatedraw.cpp,56,?AG_shape_draw@@YAXPAU_pane@@PAXJJJ@Z
 0x006b83c0,function,AG_shape_lookaside,void AG_shape_lookaside(uchar * param_1),13,Vfx/vfx_translatedraw.cpp,845,?AG_shape_lookaside@@YAXPAE@Z
-0x006b83d0,function,AG_shape_translate_draw,"void AG_shape_translate_draw(_pane * param_1, void * param_2, long param_3, long param_4, long param_5)",1501,Vfx/vfx_translatedraw.cpp,882,?AG_shape_translate_draw@@YAXPAU_pane@@PAXJJJ@Z
+0x006b83d0,function,AG_shape_translate_draw,"void AG_shape_translate_draw(PANE * param_1, void * param_2, long param_3, long param_4, long param_5)",1501,Vfx/vfx_translatedraw.cpp,882,?AG_shape_translate_draw@@YAXPAU_pane@@PAXJJJ@Z
 0x006b89b0,function,_VFX_nTile_draw,undefined _VFX_nTile_draw(void),869,Vfx/vfxtile.cpp,72,_VFX_nTile_draw
 0x006b8d20,function,GeneralOrder::operator_new,void * operator_new(uint param_1),20,ai/Genordr.cpp,68,??2GeneralOrder@@SAPAXI@Z
 0x006b8d40,function,GeneralOrder::operator_delete,void operator_delete(void * param_1),20,ai/Genordr.cpp,76,??3GeneralOrder@@SAXPAX@Z

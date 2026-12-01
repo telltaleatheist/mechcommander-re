@@ -1,6 +1,7 @@
 // After analysis: makes functions at the code pointers in the data sections (vtables, callback tables) that no
 // function holds yet, then decompiles every function into <outdir>/0x<addr>.c and lists them all in
 // <outdir>/../functions.tsv (address, name with namespace, signature, size in bytes, how it was found).
+// Each function it makes gets "Found by: a data pointer" in its plate comment, so a rerun still knows them.
 // Usage (headless, on the existing project): -process MCX.EXE -postScript DumpAll.java <outdir>
 import ghidra.app.decompiler.DecompInterface;
 import ghidra.app.decompiler.DecompileOptions;
@@ -15,6 +16,8 @@ import java.io.PrintWriter;
 import java.util.TreeSet;
 
 public class DumpAll extends GhidraScript {
+    static final String FOUND = "Found by: a data pointer (DumpAll)";
+
     @Override
     protected void run() throws Exception {
         File outDir = new File(getScriptArgs()[0]);
@@ -42,13 +45,23 @@ public class DumpAll extends GhidraScript {
         for (Address t : fromPointers) {
             if (getFunctionContaining(t) != null) continue;   // an earlier one may have grown over it
             if (getInstructionAt(t) == null) disassemble(t);
-            if (getInstructionAt(t) != null && createFunction(t, null) != null) created++;
+            if (getInstructionAt(t) != null && createFunction(t, null) != null) {
+                String plate = getPlateComment(t);
+                setPlateComment(t, (plate == null ? "" : plate + "\n") + FOUND);
+                created++;
+            }
         }
         println("DumpAll: " + fromPointers.size() + " data pointers into .text outside functions, " + created + " functions created");
-        try (PrintWriter p = new PrintWriter(new FileWriter(new File(outDir.getParentFile(), "data-pointer-functions.txt")))) {
-            for (Address t : fromPointers) p.println(String.format("0x%08x", t.getOffset()));
-        }
         if (created > 0) analyzeChanges(currentProgram);
+        // Every function made from a data pointer, this run or an earlier one.
+        TreeSet<Address> byPointer = new TreeSet<>();
+        for (Function f : currentProgram.getFunctionManager().getFunctions(true)) {
+            String plate = getPlateComment(f.getEntryPoint());
+            if (plate != null && plate.contains(FOUND)) byPointer.add(f.getEntryPoint());
+        }
+        try (PrintWriter p = new PrintWriter(new FileWriter(new File(outDir.getParentFile(), "data-pointer-functions.txt")))) {
+            for (Address t : byPointer) p.println(String.format("0x%08x", t.getOffset()));
+        }
 
         DecompInterface dec = new DecompInterface();
         DecompileOptions opts = new DecompileOptions();
@@ -65,7 +78,7 @@ public class DumpAll extends GhidraScript {
                 String plate = getPlateComment(e);
                 String source = null;
                 if (plate != null && plate.contains("Source: ")) source = plate.substring(plate.indexOf("Source: ")).split("\n")[0];
-                String how = fromPointers.contains(e) ? "data-pointer" : source != null ? "debug-info" : "analysis";
+                String how = byPointer.contains(e) ? "data-pointer" : source != null ? "debug-info" : "analysis";
                 list.println(addr + "\t" + f.getName(true) + "\t" + f.getSignature().getPrototypeString() + "\t"
                     + f.getBody().getNumAddresses() + "\t" + how);
                 if (f.isThunk()) continue;

@@ -36,6 +36,13 @@ are in `tools/analysis/README.md`. Everything here comes from the exe's own debu
   type information. Class names, method signatures, and which vtable belongs to which class
   (`??_7Mech@@6B@` = `Mech::vftable`) come from the decorated names, so each class's layout must still be read
   from its methods.
+- **The structures are in the project.** `ApplyTypes.java` builds them at their offsets from two generated
+  headers: the 13 of the debug information (`docs/debug-types.h`, category `/debug-types.h`) and the game
+  classes' layouts (`docs/game-types.h`, MC1-23: `BaseObject`, `GameObject`, `BigGameObject`, `Mover`,
+  `BattleMech`, `GroundVehicle`, `Elemental`, `MechWarrior`). Each takes the place of the demangler's empty
+  placeholder of the same name (`_pane`, `_window` and the eight classes). In the decompilations, 29 signatures
+  name `PANE` or `WINDOW` and 51 functions read their fields by name (`pane->win`, `win->buffer`); 878 signatures
+  name one of the eight classes and 670 functions read the classes' fields (`this->tonnage`).
 - **Two functions don't decompile** (`HBDate::operator=`, the CRT's `_pow`); their disassembly is in `mcx.asm`.
 
 ## How the game opens files

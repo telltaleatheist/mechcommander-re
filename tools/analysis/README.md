@@ -28,8 +28,14 @@ $G analysis-output/ghidra-project mcx -import game/disc/MCX.EXE
 $G analysis-output/ghidra-project mcx -process MCX.EXE -scriptPath tools/ghidra \
    -postScript ApplyDebugInfo.java "$PWD/analysis-output/debug-symbols.tsv"
 
+# 3b. The structures of the exe's own debug information (docs/debug-types.h, from cvtypes.py) and the game
+#     classes' layouts (docs/game-types.h, from class_fields.py) in place of the demangler's empty placeholders.
+$G analysis-output/ghidra-project mcx -process MCX.EXE -noanalysis -scriptPath tools/ghidra \
+   -postScript ApplyTypes.java "$PWD/docs/debug-types.h" "$PWD/docs/game-types.h"
+
 # 4. Functions reached only through data pointers (vtables, callback tables), then every function's
-#    pseudocode into analysis-output/decomp/0x<addr>.c, and analysis-output/functions.tsv.
+#    pseudocode into analysis-output/decomp/0x<addr>.c, and analysis-output/functions.tsv. Each function it
+#    makes is marked "Found by: a data pointer" in its plate comment, so a rerun still lists them.
 $G analysis-output/ghidra-project mcx -process MCX.EXE -scriptPath tools/ghidra \
    -postScript DumpAll.java "$PWD/analysis-output/decomp"
 
@@ -62,6 +68,7 @@ Ghidra rejects a project path with a `.claude` component: from a worktree, give 
 | `exeinfo.py summary` | The exe's header, compiler stamps (Rich header), imports, debug directory and CodeView contents. The evidence for `docs/exe.md`. |
 | `exeinfo.py publics / modules / sources / symbols` | The debug information as TSV: public symbols with addresses; object files and their libraries; source files; and the joined table (address, kind, decorated name, source file, line, library, object) that the Ghidra script and `symbols.py` read. |
 | `../ghidra/ApplyDebugInfo.java <symbols.tsv>` | Ghidra post-script: completes the loader's work from the debug information (above, step 3). Safe to rerun. |
+| `../ghidra/ApplyTypes.java <header.h> ...` | Ghidra post-script: adds each generated header's structures at their offsets (one category per header, `/debug-types.h`, `/game-types.h`) and puts each in place of the demangler's empty structure of the same name (`PANE` for `_pane`, `BattleMech` for the class's placeholder) everywhere it is used. Safe to rerun. |
 | `../ghidra/DumpAll.java <outdir>` | Ghidra post-script: makes functions at code pointers in the data sections that no function holds (16-byte aligned or after padding, so stray numbers don't count; list in `data-pointer-functions.txt`), then decompiles every function into `<outdir>/0x<addr>.c` (headed `// MCX.EXE 2.99.7.2601 @ 0x... name` and the source line) and lists them in `functions.tsv`. |
 | `../ghidra/ReportSymbols.java` | Ghidra post-script: counts functions and symbols, and how many are named or still mangled. A quick check of the project. |
 | `symbols.py` | `docs/symbols.csv` (every function and data symbol: kind, demangled name, signature, size, source file and line, decorated name) and `analysis-output/func2file.json` (each function's source file). |
