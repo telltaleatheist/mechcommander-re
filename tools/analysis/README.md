@@ -36,6 +36,9 @@ $G analysis-output/ghidra-project mcx -process MCX.EXE -scriptPath tools/ghidra 
 # 5. The map: docs/symbols.csv and analysis-output/func2file.json.
 python3 -I tools/analysis/symbols.py
 
+# 5b. The module map's tables in docs/module-map.md, and analysis-output/modules.tsv.
+python3 -I tools/analysis/modmap.py --mc2 <MechCommander 2's Source folder>
+
 # 6. The full disassembly with names: analysis-output/mcx.asm.
 python3 -I tools/analysis/disasm.py
 
@@ -56,4 +59,5 @@ Ghidra rejects a project path with a `.claude` component: from a worktree, give 
 | `../ghidra/DumpAll.java <outdir>` | Ghidra post-script: makes functions at code pointers in the data sections that no function holds (16-byte aligned or after padding, so stray numbers don't count; list in `data-pointer-functions.txt`), then decompiles every function into `<outdir>/0x<addr>.c` (headed `// MCX.EXE 2.99.7.2601 @ 0x... name` and the source line) and lists them in `functions.tsv`. |
 | `../ghidra/ReportSymbols.java` | Ghidra post-script: counts functions and symbols, and how many are named or still mangled. A quick check of the project. |
 | `symbols.py` | `docs/symbols.csv` (every function and data symbol: kind, demangled name, signature, size, source file and line, decorated name) and `analysis-output/func2file.json` (each function's source file). |
+| `modmap.py` | The tables of `docs/module-map.md` (every game object file by folder: source, functions, size, addresses, main classes, the MechCommander 2 file of the same name) and `analysis-output/modules.tsv`. Rewrites only between the doc's `<!-- modmap: ... -->` markers. |
 | `disasm.py` | `analysis-output/mcx.asm`: Apple's objdump with every named address as a header and names beside the addresses instructions use. Grep this and `decomp/` before asking Ghidra or REA. |

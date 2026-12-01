@@ -4,6 +4,12 @@ Findings about the original program go here, one topic per file (the exe, file f
 addresses, what was checked and how, and open questions. `discoveries.md` collects quirks and hidden mechanics in
 plain words for players.
 
+- `game-files.md`: the disc, the installer and the files a player's copy holds.
+- `exe.md`: the exe: its compiler, libraries, copy protection, display, and the debug information it ships with.
+- `analysis.md`: the map of the exe (the Ghidra project, the decompiled functions, `symbols.csv`), and how the
+  game opens files and finds its art.
+- `module-map.md`: every object file of the original build, grouped into the engine and the game.
+- `symbols.csv`: every function and global, with its name, source file and line.
 - `building.md`: building the program and its tests.
 - `testing.md`: the tests, the break each new one gets, the test ledger.
 - `fixes.md`: every difference from the original, marked at the line (`CHANGES.md` has them in plain words).
