@@ -446,8 +446,8 @@ the frame timing, the weapon-effects table, and the program's resources.
 ## The libraries
 
 The linker also pulled in Visual C++ 6's static C runtime (`libc.lib`; `libcimt.lib` for the C++ exception
-support), the VFX library (`vfx.lib`: two objects, without line
-information, holding the drawing primitives: shapes, lines, polygons, fonts, PCX and GIF), the Smacker library's
+support), the VFX library (`vfx.lib`: two objects assembled from
+`vfxa.asm` and `vfx3d.asm`, holding the drawing primitives: shapes, lines, polygons, fonts, PCX and GIF), the Smacker library's
 import stubs, and the import stubs of the Windows and DirectX DLLs.
 
 <!-- modmap: libraries -->

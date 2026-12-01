@@ -10,6 +10,8 @@ plain words for players.
   game opens files and finds its art.
 - `module-map.md`: every object file of the original build, grouped into the engine and the game.
 - `symbols.csv`: every function and global, with its name, source file and line.
+- `platform.md`: every call the game makes to Windows, DirectX, MCI and Smacker, and its x86-only code: what the
+  SDL layer stands in for.
 - `building.md`: building the program and its tests.
 - `testing.md`: the tests, the break each new one gets, the test ledger.
 - `fixes.md`: every difference from the original, marked at the line (`CHANGES.md` has them in plain words).

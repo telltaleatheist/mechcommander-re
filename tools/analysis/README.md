@@ -42,6 +42,12 @@ python3 -I tools/analysis/modmap.py --mc2 <MechCommander 2's Source folder>
 # 6. The full disassembly with names: analysis-output/mcx.asm.
 python3 -I tools/analysis/disasm.py
 
+# 6b. The platform inventory (needs mcx.asm and functions.tsv): docs/platform.md's tables and
+#     analysis-output/platform-calls.tsv; and the x86-only instructions as Ghidra sees them.
+python3 -I tools/analysis/platform.py
+$G analysis-output/ghidra-project mcx -process MCX.EXE -readOnly -noanalysis -scriptPath tools/ghidra \
+   -postScript FindInstructions.java "$PWD/analysis-output/x86-instructions.tsv" CPUID,RDTSC,PUSHFD,IN,OUT,INT3,FLDCW,EMMS,MOVQ
+
 # 7. The REA snapshot (REA 6.7.0, which needs Node 24).
 rea analyze game/disc/MCX.EXE --provider ghidra --snapshot analysis-output/mcx.snapshot.json --format json
 ```
@@ -60,4 +66,6 @@ Ghidra rejects a project path with a `.claude` component: from a worktree, give 
 | `../ghidra/ReportSymbols.java` | Ghidra post-script: counts functions and symbols, and how many are named or still mangled. A quick check of the project. |
 | `symbols.py` | `docs/symbols.csv` (every function and data symbol: kind, demangled name, signature, size, source file and line, decorated name) and `analysis-output/func2file.json` (each function's source file). |
 | `modmap.py` | The tables of `docs/module-map.md` (every game object file by folder: source, functions, size, addresses, main classes, the MechCommander 2 file of the same name) and `analysis-output/modules.tsv`. Rewrites only between the doc's `<!-- modmap: ... -->` markers. |
+| `platform.py` | `docs/platform.md`'s tables (every Windows, DirectX, MCI and Smacker call the game makes, by what the SDL layer stands in for, with its callers) and `analysis-output/platform-calls.tsv` (every site). Follows DirectX interface pointers to name their COM method calls. |
+| `../ghidra/FindInstructions.java <out.tsv> <MNEMONICS>` | Ghidra post-script: every instruction with one of the mnemonics, and every write into `.text`, as Ghidra disassembled them (so data in `.text` doesn't count). |
 | `disasm.py` | `analysis-output/mcx.asm`: Apple's objdump with every named address as a header and names beside the addresses instructions use. Grep this and `decomp/` before asking Ghidra or REA. |
