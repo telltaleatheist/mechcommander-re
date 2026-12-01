@@ -1,0 +1,38 @@
+# Never commit original game files or anything converted from them
+/game/
+imported/
+*.exe
+*.dll
+*.bin
+*.cue
+*.iso
+*.nrg
+*.fst
+*.pak
+
+# Analysis output (Ghidra projects, REA evidence, dumps)
+analysis-output/
+*.gpr
+*.rep/
+
+# Build
+build/
+build-*/
+.DS_Store
+
+# Local Python environment for the differential tests
+.venv/
+__pycache__/
+.cache/
+
+# Agent worktrees (Claude Code)
+.claude/
+
+# Windows dependencies and builds
+/deps/
+/build-win/
+
+# Notes for the coding sessions: kept on disk, not published
+CLAUDE.md
+docs/worklogs/
+docs/for-owen.md
