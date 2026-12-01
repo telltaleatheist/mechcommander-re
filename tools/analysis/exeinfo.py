@@ -6,6 +6,7 @@ debug information it ships with. Stdlib only. Evidence for docs/exe.md.
     python3 -I tools/analysis/exeinfo.py publics  [exe]   # address, section, decorated name (TSV)
     python3 -I tools/analysis/exeinfo.py modules  [exe]   # module index, library, object file (TSV)
     python3 -I tools/analysis/exeinfo.py sources  [exe]   # module index, source file (TSV)
+    python3 -I tools/analysis/exeinfo.py symbols  [exe]   # every function and data address: kind, name, file, line, object (TSV)
 """
 import collections
 import datetime
@@ -163,6 +164,53 @@ class Exe:
                     out.append((m, self.b[nq + 1:nq + 1 + self.b[nq]].decode('latin1')))
         return out
 
+    def va(self, seg, off):
+        return self.imagebase + self.sections[seg - 1][1] + off
+
+    def cv_lines(self):
+        """Per source file: (module index, file name, [(start va, end va)], [(va, line)]), from sstSrcModule."""
+        base, ents = self.cv()
+        out = []
+        for t, m, o, _ in ents:
+            if t != 0x127:
+                continue
+            p = base + o
+            cfile, = struct.unpack_from('<H', self.b, p)
+            for fo in struct.unpack_from('<%dI' % cfile, self.b, p + 4):
+                q = p + fo
+                cseg, = struct.unpack_from('<H', self.b, q)
+                blocks = struct.unpack_from('<%dI' % cseg, self.b, q + 4)
+                ranges = [struct.unpack_from('<II', self.b, q + 4 + 4 * cseg + 8 * i) for i in range(cseg)]
+                nq = q + 4 + 12 * cseg
+                name = self.b[nq + 1:nq + 1 + self.b[nq]].decode('latin1')
+                pairs, spans = [], []
+                for k, bo in enumerate(blocks):
+                    seg, cpair = struct.unpack_from('<HH', self.b, p + bo)
+                    offs = struct.unpack_from('<%dI' % cpair, self.b, p + bo + 4)
+                    lines = struct.unpack_from('<%dH' % cpair, self.b, p + bo + 4 + 4 * cpair)
+                    pairs += [(self.va(seg, a), ln) for a, ln in zip(offs, lines)]
+                    spans.append((self.va(seg, ranges[k][0]), self.va(seg, ranges[k][1])))
+                out.append((m, name, spans, sorted(pairs)))
+        return out
+
+    def cv_module_ranges(self):
+        """(start va, end va, module index, library, object) for every code/data contribution, from sstModule."""
+        base, ents = self.cv()
+        libs = self.cv_libraries()
+        out = []
+        for t, m, o, _ in ents:
+            if t != 0x120:
+                continue
+            p = base + o
+            _, ilib, cseg = struct.unpack_from('<HHH', self.b, p)
+            q = p + 8 + 12 * cseg
+            obj = self.b[q + 1:q + 1 + self.b[q]].decode('latin1')
+            for i in range(cseg):
+                seg, _, off, cb = struct.unpack_from('<HHII', self.b, p + 8 + 12 * i)
+                if cb and 1 <= seg <= len(self.sections):
+                    out.append((self.va(seg, off), self.va(seg, off) + cb, m, libs[ilib] if ilib < len(libs) else '', obj))
+        return sorted(out)
+
     def cv_publics(self):
         """(virtual address, section name, decorated name) for every public symbol."""
         base, ents = self.cv()
@@ -232,6 +280,43 @@ def summary(x):
     print('public symbols:', len(pubs), dict(collections.Counter(s for _, s, _ in pubs)))
 
 
+def symbol_table(x):
+    """Every known address: functions (publics in .text, and line-table spans, which start each function of the
+    game's code), data publics, with source file, first line and object file. Rows:
+    (va, kind, decorated name or '', source file, line, library, object). kind: F function with a public name,
+    S function known only from the line tables (static), D data."""
+    import bisect
+    mods = x.cv_module_ranges()
+    starts = [m[0] for m in mods]
+
+    def module(va):
+        i = bisect.bisect_right(starts, va) - 1
+        while i >= 0 and mods[i][0] <= va:
+            if va < mods[i][1]:
+                return mods[i][3], mods[i][4]
+            i -= 1
+        return '', ''
+    lineat, spanfile = {}, {}
+    for _, name, spans, pairs in x.cv_lines():
+        for s, e in spans:
+            spanfile.setdefault(s, name)
+        for va, ln in pairs:
+            lineat.setdefault(va, (name, ln))
+    rows = []
+    text = x.sections[0]
+    seen = set()
+    for va, sec, name in x.cv_publics():
+        rows.append((va, 'F' if sec == text[0] else 'D', name))
+        seen.add(va)
+    rows += [(s, 'S', '') for s in spanfile if s not in seen]
+    out = []
+    for va, kind, name in sorted(rows):     # an address the linker folded several functions into has several rows
+        f, ln = lineat.get(va, (spanfile.get(va, ''), ''))
+        lib, obj = module(va)
+        out.append((va, kind, name, f, ln, lib, obj))
+    return out
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else 'summary'
     x = Exe(sys.argv[2] if len(sys.argv) > 2 else DEFAULT_EXE)
@@ -246,6 +331,9 @@ def main():
     elif cmd == 'sources':
         for m, name in x.cv_sources():
             print(f'{m}\t{name}')
+    elif cmd == 'symbols':
+        for va, kind, name, f, ln, lib, obj in symbol_table(x):
+            print(f'{va:08x}\t{kind}\t{name}\t{f}\t{ln}\t{lib}\t{obj}')
     else:
         raise SystemExit(__doc__)
 
