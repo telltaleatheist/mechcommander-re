@@ -360,9 +360,8 @@ polygons aren't in the tests yet.
 
 ## What the rest of VFX holds, and the order
 
-Ported here: windows, panes, pixels, lines, wipes, copies, shape drawing and the shape helpers, and the routines
-nothing calls, the polygons, the ellipses and the math (44 routines of `vfx.lib`'s 65; the fonts' 4 are in `docs/fonts.md`), and `Color.cpp` but `cycleColors`. What remains, in the order the next stories take
-it (each with its callers):
+With MC1-35 every routine of `vfx.lib` is ported (here, the fonts' in `docs/fonts.md` and the pictures' in
+`docs/pictures.md`), and `Color.cpp` but `cycleColors`. The order the stories took it:
 
 1. ~~**Fonts and text**~~: done in MC1-29 (`docs/fonts.md`).
 2. ~~**The game's C++ shape drawing**~~: done in MC1-30 (`docs/sprites.md`): `vfx_translatedraw.cpp`,
@@ -371,8 +370,7 @@ it (each with its callers):
 3. ~~**Polygons**~~: done in MC1-33 (above): the seven `vfx3d.asm` routines and the draw list's `PolygonElement`.
 4. ~~**Ellipses and the rest**~~: done in MC1-34 (above): the ellipses, `VFX_pane_scroll`, `VFX_line_to_pane`,
    `VFX_shape_remap_colors`, the math and `VFX_shape_transform`.
-5. **Pictures:** `VFX_GIF_draw` (and `_palette`, `_resolution`), `VFX_PCX_*`, `VFX_ILBM_*`, and
-   `Engine/Writegif.cpp` (screenshots).
+5. ~~**Pictures**~~: done in MC1-35 (`docs/pictures.md`): the GIF, PCX and IFF readers and `Engine/Writegif.cpp`.
 
 
 ## Never called (MC1-32)

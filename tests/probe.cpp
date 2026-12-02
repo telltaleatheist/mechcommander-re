@@ -1124,3 +1124,41 @@ PROBE int32_t probe_shape_scan(uint8_t* buffer, int32_t xMax, int32_t yMax, int3
   PANE p{&w, x0, y0, x1, y1};
   return VFX_shape_scan(&p, uint8_t(background), x, y, out);
 }
+
+// ---- The picture readers and the screenshot writers (docs/pictures.md).
+#include "Engine/Writegif.h"
+#include "Lib/writefolder.h"
+
+// kind 0 GIF, 1 PCX, 2 ILBM: drawn into a probe pane.
+PROBE int32_t probe_vfx_picture_draw(int32_t kind, int32_t pane, const uint8_t* file, uint32_t size, uint8_t* work) {
+  PANE* p = &probePanes[pane];
+  if (kind == 0) return VFX_GIF_draw(p, file, work, size);
+  if (kind == 1) return VFX_PCX_draw(p, file, size);
+  return VFX_ILBM_draw(p, file, size);
+}
+PROBE void probe_vfx_picture_palette(int32_t kind, const uint8_t* file, uint32_t size, uint8_t* out) {
+  if (kind == 0) VFX_GIF_palette(file, out, size);
+  else if (kind == 1) VFX_PCX_palette(file, int32_t(size), out);
+  else VFX_ILBM_palette(file, out, size);
+}
+PROBE uint32_t probe_vfx_picture_resolution(int32_t kind, const uint8_t* file, uint32_t size) {
+  if (kind == 0) return VFX_GIF_resolution(file, size);
+  if (kind == 1) return VFX_PCX_resolution(file, size);
+  return VFX_ILBM_resolution(file, size);
+}
+PROBE void probe_vfx_picture_statics(uint8_t* out) { VFX_picture_statics(out); }
+PROBE void probe_vfx_picture_statics_set(const uint8_t* in) { VFX_picture_statics_set(in); }
+
+PROBE void probe_write_folder(const char* folder) { setWriteFolder(folder ? folder : ""); }
+// gamePalette as `numColors` colors at `rgb` (none when rgb is null).
+PROBE void probe_tga_palette(uint8_t* rgb, int32_t numColors) {
+  alignas(Palette) static unsigned char block[sizeof(Palette)];  // not through Palette's new (the game's heap)
+  auto* p = reinterpret_cast<Palette*>(block);
+  p->rgb = rgb;
+  p->numColors = int16_t(numColors);
+  gamePalette = rgb ? p : nullptr;
+}
+PROBE void probe_write_tga(int32_t which, const char* name, const uint8_t* image, uint32_t width, uint32_t height) {
+  if (which == 0) writeTGA8Bit(name, image, width, height);
+  else writeTGA(name, image, width, height);
+}

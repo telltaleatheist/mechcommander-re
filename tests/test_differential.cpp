@@ -63,3 +63,5 @@ TEST(diff_vfx_math) { EXPECT(run_script("test_vfx_math.py")); }
 TEST(diff_ellipses_scroll) { EXPECT(run_script("test_ellipses_scroll.py")); }
 TEST(diff_shape_transform) { EXPECT(run_script("test_shape_transform.py")); }
 TEST(diff_shape_transform_all) { EXPECT(run_script("test_shape_transform_all.py")); }
+TEST(diff_pictures) { EXPECT(run_script("test_pictures.py")); }
+TEST(diff_screenshots) { EXPECT(run_script("test_screenshots.py")); }

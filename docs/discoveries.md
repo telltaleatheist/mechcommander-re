@@ -212,3 +212,22 @@ shaded twice, a little darker. Kept.
 The game's own circle routine places a circle from the visible corner of its pane, not the pane's real corner. A
 pane that starts left of or above the screen draws its circles shifted by the hidden part. Kept.
 
+## Screenshots are TGA, whatever the file is called
+
+The game's screenshot code lives in a file named for GIFs, but both of its writers save TGA pictures (`scrn0001.tga`
+and on). The colors are the game's 6-bit palette shifted up, so the lowest two bits of each color are always 0.
+The rebuild saves them in your own folder rather than the game's.
+
+## The game's picture reader skips nothing before the picture
+
+The GIF reader takes the picture to start right after the color table: a GIF89a file with an extension block
+(transparency, animation timing) before its picture is misread. The game's 46 GIFs have none. A row wider than
+4,864 pixels overruns into the reader's own tables and changes how the rest decodes (kept, as it stays in the
+block).
+
+## The unused IFF reader takes the wrong bytes for most widths
+
+The drawing library's IFF reader (never used by the game) steps from row to row by the width rounded to even, but a
+planar IFF row holds 8 planes rounded to 16 pixels each. Only pictures whose width is a multiple of 16 come out
+right.
+

@@ -87,6 +87,29 @@ int32_t VFX_ellipse_fill(PANE* pane, int32_t cx, int32_t cy, int32_t a, int32_t 
 int32_t VFX_pane_scroll(PANE* pane, int32_t dx, int32_t dy, int32_t mode, intptr_t parm);
 // MCX.EXE 2.99.7.2601 @ 0x00771685 _VFX_line_to_pane (VFX_line_to_pane)
 int32_t VFX_line_to_pane(PANE* pane, int32_t y, const uint8_t* source, int32_t count);
+
+// The picture readers (Vfx/vfx_pictures.cpp, docs/pictures.md). FIX (A): each takes the file's size last.
+// MCX.EXE 2.99.7.2601 @ 0x007717d6 _VFX_ILBM_draw (VFX_ILBM_draw)
+int32_t VFX_ILBM_draw(PANE* pane, const uint8_t* ilbm, uint32_t size);
+// MCX.EXE 2.99.7.2601 @ 0x0077199d _VFX_ILBM_palette (VFX_ILBM_palette)
+void VFX_ILBM_palette(const uint8_t* ilbm, uint8_t* palette, uint32_t size);
+// MCX.EXE 2.99.7.2601 @ 0x007719ce _VFX_ILBM_resolution (VFX_ILBM_resolution)
+uint32_t VFX_ILBM_resolution(const uint8_t* ilbm, uint32_t size);
+// MCX.EXE 2.99.7.2601 @ 0x007719fb _VFX_PCX_draw (VFX_PCX_draw)
+int32_t VFX_PCX_draw(PANE* pane, const uint8_t* pcx, uint32_t size);
+// MCX.EXE 2.99.7.2601 @ 0x00771a7d _VFX_PCX_palette (VFX_PCX_palette)
+void VFX_PCX_palette(const uint8_t* pcx, int32_t size, uint8_t* palette);
+// MCX.EXE 2.99.7.2601 @ 0x00771aa8 _VFX_PCX_resolution (VFX_PCX_resolution)
+uint32_t VFX_PCX_resolution(const uint8_t* pcx, uint32_t size);
+// MCX.EXE 2.99.7.2601 @ 0x00771c39 _VFX_GIF_draw (VFX_GIF_draw): `work` is 0x502e bytes
+int32_t VFX_GIF_draw(PANE* pane, const uint8_t* gif, uint8_t* work, uint32_t size);
+// MCX.EXE 2.99.7.2601 @ 0x00771e52 _VFX_GIF_palette (VFX_GIF_palette)
+void VFX_GIF_palette(const uint8_t* gif, uint8_t* palette, uint32_t size);
+// MCX.EXE 2.99.7.2601 @ 0x00771eb3 _VFX_GIF_resolution (VFX_GIF_resolution)
+uint32_t VFX_GIF_resolution(const uint8_t* gif, uint32_t size);
+// For the tests: the readers' row buffers and tables (0x1313 bytes from 0x007a8645), read or set.
+void VFX_picture_statics(uint8_t* out);
+void VFX_picture_statics_set(const uint8_t* in);
 // MCX.EXE 2.99.7.2601 @ 0x0076f3d4 _VFX_shape_remap_colors (VFX_shape_remap_colors)
 int32_t VFX_shape_remap_colors(uint8_t* shapeTable, int32_t shapeNumber);
 // MCX.EXE 2.99.7.2601 @ 0x007712e3 _VFX_Cos_Sin (VFX_Cos_Sin)

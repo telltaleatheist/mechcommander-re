@@ -61,6 +61,7 @@ add_library(mcgcore STATIC
   src/Lib/fastfile.cpp
   src/Lib/ffile.cpp
   src/Lib/File.cpp
+  src/Lib/writefolder.cpp
   src/Lib/Inifile.cpp
   src/Lib/Packet.cpp
   src/Lib/aError.cpp
@@ -74,12 +75,14 @@ add_library(mcgcore STATIC
   src/Lib/Cident.cpp
   src/Color/Color.cpp
   src/Engine/cepoly.cpp
+  src/Engine/Writegif.cpp
   src/Engine/font.cpp
   src/Object/Sortlist.cpp
   src/Vfx/vfxa.cpp
   src/Vfx/vfx3d.cpp
   src/Vfx/vfx_ellipse.cpp
   src/Vfx/vfx_math.cpp
+  src/Vfx/vfx_pictures.cpp
   src/Vfx/AlphaPalette.cpp
   src/Vfx/vfx_map_polygon.cpp
   src/Vfx/vfx_translatedraw.cpp
@@ -112,6 +115,7 @@ add_executable(mcgtests
   tests/test_win32file.cpp
   tests/test_pqueue_bounds.cpp
   tests/test_vfx_font_bounds.cpp
+  tests/test_picture_bounds.cpp
 )
 target_include_directories(mcgtests PRIVATE tests)
 target_link_libraries(mcgtests PRIVATE mcgcore rekit_test_build)  # the kit's test build: never the real /Applications
