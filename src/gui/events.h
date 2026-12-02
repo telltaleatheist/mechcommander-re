@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 
-class aObject;  // the interface's objects: MC1-40
+class aObject;  // the interface's objects (gui/aobject.h)
 class aCallback;
 
 // An event, as the original's (0x28 bytes there). clear() leaves wParam and lParam as they were (the original's
@@ -48,26 +48,6 @@ enum aEventType : int32_t {
   EVENT_USER = 0x1400,      // a window message from 0x1400 on is its own event
 };
 
-// FIX (A), until MC1-40 ports aObject: the calls the shell makes on its objects, through their vtables in the
-// original (the slot's offset with each). MC1-40 puts the virtual calls back and takes this away.
-struct ObjectCalls {
-  aObject* (*findObject)(aObject* object, int32_t x, int32_t y) = nullptr;  // +0x44 the child under x, y
-  void (*handleEvent)(aObject* object, aEvent* event) = nullptr;            // +0x54
-  void (*enter)(aObject* object) = nullptr;                                 // +0xa4 the cursor came in
-  void (*leave)(aObject* object) = nullptr;                                 // +0xa8 the cursor left
-  void (*startModal)(aObject* object, int32_t) = nullptr;                   // +0x80
-  aObject* (*parent)(aObject* object) = nullptr;                            // the field at +0x474
-  int32_t (*numberOfChildren)(aObject* object) = nullptr;                   // +0x34
-  aObject* (*child)(aObject* object, int32_t which) = nullptr;              // +0x8c
-  void (*display)(aObject* object) = nullptr;                               // +0x40
-  void (*addChild)(aObject* object, aObject* child) = nullptr;              // +0x28
-  void (*destroyAndDelete)(aObject* object) = nullptr;                      // +0x08, then the deleting destructor
-  bool (*readable)(aObject* object) = nullptr;  // aPostMessage's IsBadReadPtr(object, 4) == 0
-  // aMessageBox (0x4b0 bytes) made and initialized with the text (aMessageBox::init 0x00616660).
-  aObject* (*makeMessageBox)(const char* text) = nullptr;
-};
-extern ObjectCalls objectCalls;
-
 // Stand-ins for the game's Scenario and Mission (step 5): only the fields the shell reads, at their offsets there.
 struct ScenarioStandIn {
   int32_t noise = 0;        // +0x29c the screen's static on
@@ -94,6 +74,9 @@ struct EventHooks {
   int32_t (*interfaceCursorBase)() = nullptr;
   // Whether the object is the tactical map's (Terrain::terrainTacticalMap + 0x794): grab's assert.
   bool (*isTacticalMapObject)(aObject* object) = nullptr;
+  // aMessageBox (0x4b0 bytes) made and initialized with the text (aMessageBox::init 0x00616660): its controls'
+  // story.
+  aObject* (*makeMessageBox)(const char* text) = nullptr;
 };
 extern EventHooks eventHooks;
 
@@ -132,6 +115,9 @@ struct EventState {
   int32_t leftMouseButtonDown = 0;      // 0x007aa998
   int32_t rightMouseButtonDown = 0;     // 0x007aa99c
   aCallback* mouseTrackerCallback = nullptr;  // 0x007ab1f8
+  // The game's, read by the interface (step 5 owns them).
+  int32_t CurPlanet = 0;                // 0x00807fe8 the campaign's planet (aPort's pictures: 1 tries "x_" first)
+  float scenarioTime = 0.0f;            // 0x007f09c4 the mission's clock, seconds (scenario-timed timers)
 };
 extern EventState events;
 

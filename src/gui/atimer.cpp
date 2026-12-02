@@ -1,0 +1,297 @@
+// The interface's timers (the original's aTimerManager and TimerCallback, G:\mcx\gui\Asystem.cpp): docs/gui.md.
+#include "gui/atimer.h"
+
+#include "Lib/Heap.h"
+#include "Lib/aError.h"
+#include "crt/ftol.h"
+#include "gui/aobject.h"
+#include "gui/asystem.h"
+#include "gui/display.h"
+#include "gui/events.h"
+#include "gui/mouse.h"
+
+namespace {
+// FIX (A): past the 100th slot or deferred removal the original runs off the manager's block; those land here.
+aTimer* spareTimer = nullptr;
+void* spareObject = nullptr;
+int32_t spareId = 0;
+
+// The mouse's lock around a removal, when its thread runs (MouseCritSec).
+struct MouseLock {
+  MouseLock() {
+    if (mouse.mouseThreadStarted != 0) mouseCritSec().lock();
+  }
+  ~MouseLock() {
+    if (mouse.mouseThreadStarted != 0) mouseCritSec().unlock();
+  }
+};
+}  // namespace
+
+void* aTimerManager::operator new(size_t size) { return guiHeap->malloc(uint32_t(size)); }
+void aTimerManager::operator delete(void* p) { guiHeap->free(p); }
+
+aTimer*& aTimerManager::slot(int32_t i) {
+  if (i >= 0 && i < 99) return timers[i];
+  if (i == 99) return reinterpret_cast<aTimer*&>(timersToWhack[0].object);
+  spareTimer = nullptr;
+  return spareTimer;
+}
+
+void*& aTimerManager::whackObject(int32_t k) {
+  if (k >= 0 && k < 99) return timersToWhack[k].object;
+  if (k == 99) return reinterpret_cast<void*&>(callback);
+  spareObject = nullptr;
+  return spareObject;
+}
+
+int32_t& aTimerManager::whackId(int32_t k) {
+  if (k >= 0 && k < 99) return timersToWhack[k].id;
+  if (k == 99) return locked;
+  spareId = 0;
+  return spareId;
+}
+
+// A removal left for the unlock: the next entry. FIX (A): with 100 timers listed, the first entry is the 100th
+// timer's place (slot()); the original writes the object over it and from then reads that object as a timer, whose
+// bytes differ here. The 100th timer is let go first (freed, the count 99).
+void aTimerManager::waitRemoval(void* object, int32_t id) {
+  if (whackCount == 0 && count == 100) {
+    guiHeap->free(slot(99));
+    slot(99) = nullptr;
+    count = 99;
+  }
+  whackObject(whackCount) = object;
+  whackId(whackCount) = id;
+  ++whackCount;
+}
+
+aTimerManager::~aTimerManager() {
+  for (int16_t i = 0; i < count; ++i) guiHeap->free(slot(i));
+}
+
+// The callback that checks the timers each frame (TimerCallback), made but not yet added. -1: no memory.
+int32_t aTimerManager::Init() {
+  callback = new aCallback;
+  if (!callback) return -1;
+  callback->setExec(TimerCallback);
+  return 0;
+}
+
+// Every timer freed (the last first), the callback out of the application and deleted.
+void aTimerManager::destroy() {
+  while (count > 0) {
+    guiHeap->free(slot(count - 1));
+    slot(count - 1) = nullptr;
+    --count;
+  }
+  aCallback* c = callback;
+  application->removeCallback(c);
+  if (c) {
+    c->destroy();
+    freeCallback(c);
+  }
+  callback = nullptr;
+}
+
+// -1 when a timer with all the same (object, id, interval, event, parameter) is already there; else AddTimer.
+int32_t aTimerManager::AddUniqueTimer(aObject* object, int16_t id, uint32_t interval, int32_t eventType,
+                                      int32_t param, int32_t scenarioTimed) {
+  for (int16_t i = 0; i < count; ++i) {
+    const aTimer* t = slot(i);
+    if (t && t->object == object && t->id == id && t->interval == interval && t->eventType == eventType &&
+        t->param == param)
+      return -1;
+  }
+  return AddTimer(object, id, interval, eventType, param, scenarioTimed);
+}
+
+// A timer from now: the first one puts the callback in the application's. -1: 100 already (the count may reach 100,
+// one more than the list holds: slot()), or no memory.
+int32_t aTimerManager::AddTimer(aObject* object, int16_t id, uint32_t interval, int32_t eventType, int32_t param,
+                                int32_t scenarioTimed) {
+  if (count > 99) return -1;
+  slot(count) = static_cast<aTimer*>(guiHeap->malloc(sizeof(aTimer)));
+  const int32_t n = count;
+  aTimer* t = slot(n);
+  if (!t) return -1;
+  if (n == 0) application->addCallback(callback);
+  // Quirk (kept): a scenario-timed timer starts from the mission's clock in seconds, but comes due by it in
+  // milliseconds (TimerCallback), so it fires at once.
+  const uint32_t now = scenarioTimed == 0 ? display.tickCount() : uint32_t(crt_ftol(double(events.scenarioTime)));
+  t->object = object;
+  t->id = id;
+  t->interval = interval;
+  t->last = now;
+  t->eventType = eventType;
+  t->param = param;
+  count = n + 1;
+  t->scenarioTimed = scenarioTimed;
+  return 0;
+}
+
+// Every timer of the object freed (the rest moved down), the callback out once none are left. While locked, one
+// other than the timer whose event is out waits for the unlock (one entry each).
+void aTimerManager::RemoveTimers(aObject* object) {
+  for (int32_t i = 0; i < count; ++i) {
+    aTimer* t = slot(i);
+    if (object != t->object) continue;
+    if (locked == 0 || t == except) {
+      guiHeap->free(t);
+      const int32_t n = --count;
+      for (int32_t j = i; j < n; ++j) slot(j) = slot(j + 1);
+      --i;
+      slot(count) = nullptr;
+      if (count == 0) application->removeCallback(callback);
+    } else {
+      waitRemoval(object, -1);
+    }
+  }
+}
+
+// The object's first timer with that id freed (or, locked, waiting for the unlock).
+void aTimerManager::RemoveTimer(aObject* object, int16_t id) {
+  const int32_t n = count;
+  int32_t i = 0;
+  for (; i < n; ++i)
+    if (slot(i)->id == id && slot(i)->object == object) break;
+  if (i >= n) return;
+  if (locked != 0 && slot(i) != except) {
+    waitRemoval(object, id);
+    return;
+  }
+  guiHeap->free(slot(i));
+  count = n - 1;
+  for (; i < count; ++i) slot(i) = slot(i + 1);
+  slot(count) = nullptr;
+  if (count == 0) application->removeCallback(callback);
+}
+
+// The timer at that place in the list freed (or, locked, waiting for the unlock).
+void aTimerManager::RemoveTimer(int32_t index) {
+  if (index >= count) return;
+  // FIX (A): a negative index reads the counts before the list as a timer.
+  if (index < 0) return;
+  if (locked != 0 && slot(index) != except) {
+    waitRemoval(nullptr, index);
+    return;
+  }
+  guiHeap->free(slot(index));
+  const int32_t n = count;
+  count = n - 1;
+  for (; index < n - 1; ++index) slot(index) = slot(index + 1);
+  slot(count) = nullptr;
+  if (count == 0) application->removeCallback(callback);
+}
+
+aTimer* aTimerManager::GetTimer(int16_t index) {
+  // FIX (A): a negative index reads the counts before the list.
+  if (index < 0) return nullptr;
+  if (index < count) return slot(index);
+  return nullptr;
+}
+
+bool aTimerManager::listed(const aTimer* timer) {
+  for (int32_t i = 0; i < count; ++i)
+    if (slot(i) == timer) return true;
+  return false;
+}
+
+aTimer* aTimerManager::GetTimer(aObject* object, int16_t id) {
+  int32_t i = 0;
+  for (; i < count; ++i)
+    if (slot(i)->id == id && slot(i)->object == object) break;
+  if (i >= count) return nullptr;
+  return slot(i);
+}
+
+// Unlocked, then the waiting removals done, the last first: by index, by object and id, or all the object's (-1).
+// An entry with neither object nor index is a Fatal.
+void aTimerManager::UnlockTimers() {
+  int32_t k = whackCount;
+  locked = 0;
+  while (k - 1 >= 0) {
+    void* object = whackObject(k - 1);
+    const int32_t id = whackId(k - 1);
+    if (!object) {
+      if (id != -1) {
+        MouseLock lock;
+        RemoveTimer(id);
+      } else {
+        Fatal(uint32_t(whackCount), " Illegal timersToWhack structure ", nullptr);
+      }
+    } else if (id == -1) {
+      MouseLock lock;
+      RemoveTimers(static_cast<aObject*>(object));
+    } else {
+      MouseLock lock;
+      RemoveTimer(static_cast<aObject*>(object), int16_t(id));
+    }
+    --k;
+    --whackCount;
+  }
+}
+
+// Each frame while there are timers: each one due (GetTickCount past its last plus its interval; scenario-timed:
+// the mission's clock, in milliseconds, past that) sends its object its event, with the cursor's place, the other
+// timers locked meanwhile. A repeating timer's last becomes now (unless its event removed it); a one-off is removed.
+void TimerCallback() {
+  const uint32_t now = display.tickCount();
+  aTimerManager* m = application->timerManager;
+  int32_t i = 0;
+  int32_t n = m->count;
+  if (n > 0) {
+    do {
+      aTimer* t = m->GetTimer(int16_t(i));
+      if (t) {
+        bool due;
+        if (t->scenarioTimed != 0)
+          due = double(uint32_t(t->interval + t->last)) < double(events.scenarioTime) * 1000.0;
+        else
+          due = now > t->interval + t->last;
+        if (due) {
+          int32_t cx, cy;
+          GetMessageCursorLoc(&cx, &cy);
+          aEvent e;
+          e.clear();
+          e.x = cx;
+          e.y = cy;
+          if (t->eventType == 0) {
+            e.wParam = uint32_t(int32_t(t->id));
+            e.type = EVENT_TIMER;
+            m = application->timerManager;
+            m->LockTimersExcept(m->GetTimer(int16_t(i)));
+            t->object->handleEvent(&e);
+            application->timerManager->UnlockTimers();
+            aTimerManager* after = application->timerManager;
+            const int32_t left = after->count;
+            if (n == left) {
+              t->last = now;
+            } else {
+              // Quirk (kept): with just one timer gone (this one or another), this one's time isn't moved on, so a
+              // timer whose event took away one other fires again next frame. FIX (A): with more gone, the
+              // original writes the time into this one's block even when its event freed it, into guiHeap's free
+              // list (the block's link at +0xc): a later malloc or free then runs off it. Only a timer still listed.
+              if (n - 1 != left && after->listed(t)) t->last = now;
+              n = left;
+            }
+          } else {
+            e.wParam = uint32_t(t->param);
+            e.type = t->eventType;
+            m = application->timerManager;
+            m->LockTimersExcept(m->GetTimer(int16_t(i)));
+            t->object->handleEvent(&e);
+            application->timerManager->UnlockTimers();
+            if (n == application->timerManager->count) {
+              MouseLock lock;
+              application->timerManager->RemoveTimer(i);
+            } else {
+              n = application->timerManager->count;
+            }
+          }
+        }
+      }
+      ++i;
+      m = application->timerManager;
+    } while (i < m->count);
+  }
+}

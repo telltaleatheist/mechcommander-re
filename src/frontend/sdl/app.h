@@ -13,6 +13,7 @@ struct AppOptions {
   std::string showGif;      // the debug start: show this GIF (the game's name for it) with its colors
   int screenshotFrame = 0;  // the debug start: a screenshot at this frame
   bool logEvents = false;   // the debug start: the game's events into events.log (the write folder)
+  bool showWindow = false;  // the debug start: a window with text in each of the game's fonts
 };
 
 // Runs the game; returns the exit code (WinMain's: 0, or -4 when it couldn't start), 1 when the folders are wrong.

@@ -313,7 +313,7 @@ The effects above come from the names of the routines and switches each code cal
 how much) will be read from the game's code as it is rebuilt.
 
 The codes are hidden in the program: each letter is stored shifted by 50 places, so they don't show up in a search
-of its text. Several are the developers' names or jokes.
+of its text.
 
 ## The developers' keys
 
@@ -349,3 +349,15 @@ When the game gets a typed character, it takes "Ctrl held" and "Shift held" from
 code, the way mouse messages carry them. So Backspace and Tab arrive "with Ctrl", `d` "with Shift" and `l` with
 both. Every key and character also arrives "with a mouse button down" when its code has the matching bit:
 `A` comes "with the left button".
+
+## A timer that cancels another goes off twice
+
+The interface's timers are checked once a frame. When a timer goes
+off and what it does cancels exactly one other timer, the game forgets to restart its own countdown, so it goes off
+again on the very next frame. Timers set to run on the mission's clock have another slip: they start counting in
+seconds but are checked in thousandths, so they go off at once.
+
+## Pieces on a grid step aside
+
+Some interface pieces sit on a grid of 40-pixel squares, and their sizes round to it. When one of them is brought to
+the front, any other grid piece on the same square is nudged 5 pixels into its square, out from under it.

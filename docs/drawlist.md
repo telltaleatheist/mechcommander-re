@@ -95,7 +95,7 @@ past 32767 wraps to a negative one.
 | `DeltaElement` `0x006b1c40` | 0x2c | table, x, y, frame, flip, recolor table, two ints; depth -y | `0x006b1c90`: only a "1.10" table. A frame with no shape after it becomes the count less 2, kept in the element. Then shape 0, and shape frame + 1 over it, at (x, y), plain or recolored. The flip and the two ints aren't read. |
 | `VFXElement` `0x006b1ee0`, `0x006b1f40` | 0x3c | table, x, y, frame, flip, recolor table, `direct`, a scale; depth -y; the caller copies an 8-byte name and type in at +0x2c, +0x34 | `0x006b1fd0`, described below the table. |
 | `PolygonElement` `0x006b1d40` | 200 | `docs/vfx.md` | `docs/vfx.md` |
-| `FontElement` `0x00644870` | | font, position, text, depth | `0x006448b0`: `aFont::writeString`. Comes with `aFont`. |
+| `FontElement` `0x00644870` (`cfont.cpp`) | 0x24 | font (+0xc), position (`vector_2d`, +0x10), text (+0x18, not copied), depth | `0x006448b0`: with a font and a text, `aFont::writeString` into `globalPane` at the position through `_ftol` (truncated), no width limit. The game asks the pool for 0x24 bytes; the last 8 are never written. |
 
 **The VFX element in more detail:**
 
@@ -147,6 +147,8 @@ past 32767 wraps to a negative one.
   - **After every draw:** the window, each element's fields and the names' block.
   - Then `scaleDraw` alone on every frame of each table, its result and pixels compared.
   - The FIX (A) names' guard is checked on the port's side alone.
+- **`FontElement`** is checked in `diff_gui` (`tests/differential/test_gui.py`, `gui.md`), which has the fonts on
+  both sides: made and drawn from random places, with and without a font or a text, in every font.
 - **`drawlist_no_groups`, `drawlist_pool_sizes`, `drawlist_names_unterminated`** (`tests/test_drawlist.cpp`, in
   `mcgtests`, run under the address sanitizer too): the three FIX (A) cases, with every pool, list and window an
   allocation of exactly its size.

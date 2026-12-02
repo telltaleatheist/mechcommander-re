@@ -2,14 +2,16 @@
 // The application shell (the original's G:\mcx\gui\Asystem.cpp and updisp.cpp): the program's start and end, the
 // window and its messages, the main loop, the screen and its palette. Windows and DirectDraw are replaced by the
 // display layer (gui/display.h, FIX (A)), which the SDL front end fills. docs/shell.md.
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 
 #include "Vfx/vfx.h"
+#include "gui/aobject.h"
 #include "gui/display.h"
 
 class aCallback;
-class aObject;
+class aTimerManager;
 class PacketFile;
 class UserHeap;
 struct VFX_RGB;
@@ -18,9 +20,9 @@ struct VFX_RGB;
 constexpr int16_t GAME_SCREEN_WIDTH = 640;
 constexpr int16_t GAME_SCREEN_HEIGHT = 480;
 
-// The application (0xb0c bytes in the original, an aObject: that base comes with MC1-40). Only the fields the shell
-// uses, with the original's offsets.
-class aSystem {
+// The application (0xb0c bytes in the original): an aObject (its vtable aObject's with width and height its own),
+// though it is never initialized as one. Only the fields the shell uses, with the original's offsets.
+class aSystem : public aObject {
  public:
   bool directDraw = false;           // +0x4ac/+0x4b0 DirectDraw made (FIX (A): the display layer's window)
   bool primarySurface = false;       // +0x4b4 the full-screen surface (FIX (A): no surfaces)
@@ -41,7 +43,7 @@ class aSystem {
   aObject* modalObjectValue = nullptr;    // +0xaac
   int32_t cursorType = 0;            // +0xadc the cursor asked for (SetCurrentCursor)
   int32_t fieldae0 = 0;              // +0xae0 -1: the cursor hidden (showCursor), SetCurrentCursor does nothing
-  void* timerManager = nullptr;      // +0xae4 aTimerManager (MC1-40)
+  aTimerManager* timerManager = nullptr;  // +0xae4
   uint32_t fieldae8 = 0;             // +0xae8
   void* smackerWindow = nullptr;     // +0xaec a movie in a window (MC1-17)
   void* smackerMovie = nullptr;      // +0xaf0 a movie on the whole screen (MC1-17)
@@ -51,11 +53,15 @@ class aSystem {
   int32_t scrollBottom = 0;          // +0xb04
   int32_t cursor = -1;               // +0xb08 the cursor shape shown (cursorShapes), -1 none
 
-  virtual ~aSystem() = default;
+  // The program's heap, not aObject's guiHeap (WinMain makes it before the heaps, and frees it after).
+  static void* operator new(size_t size) { return ::operator new(size); }
+  static void operator delete(void* p) { ::operator delete(p); }
+  // MCX.EXE 2.99.7.2601 @ 0x00610f50 ??_GaSystem@@UAEPAXI@Z (aSystem::`vector deleting destructor')
+  ~aSystem() override = default;
   // MCX.EXE 2.99.7.2601 @ 0x00614780 ?width@aSystem@@UAEJXZ (aSystem::width)
-  virtual int32_t width() { return screenWidth; }
+  int32_t width() override { return screenWidth; }
   // MCX.EXE 2.99.7.2601 @ 0x00614790 ?height@aSystem@@UAEJXZ (aSystem::height)
-  virtual int32_t height() { return screenHeight; }
+  int32_t height() override { return screenHeight; }
 
   // MCX.EXE 2.99.7.2601 @ 0x00612c10 ?start@aSystem@@QAEHPAX0PADHFF@Z (aSystem::start)
   int32_t start(void* instance, void* unused, char* commandLine, int32_t show, int16_t width, int16_t height);
@@ -122,6 +128,18 @@ class aSystem {
   int32_t addCallback(aCallback* callback);
   // MCX.EXE 2.99.7.2601 @ 0x00614840 ?removeCallback@aSystem@@QAEJPAVaCallback@@@Z (aSystem::removeCallback)
   int32_t removeCallback(aCallback* callback);
+
+  // The timer manager's, under the mouse's lock while its thread runs (gui/atimer.h).
+  // MCX.EXE 2.99.7.2601 @ 0x00615530 ?AddTimer@aSystem@@QAEJPAVaObject@@FJJJH@Z (aSystem::AddTimer)
+  int32_t AddTimer(aObject* object, int16_t id, int32_t interval, int32_t eventType, int32_t param,
+                   int32_t scenarioTimed);
+  // MCX.EXE 2.99.7.2601 @ 0x00615590 ?AddUniqueTimer@aSystem@@QAEJPAVaObject@@FJJJH@Z (aSystem::AddUniqueTimer)
+  int32_t AddUniqueTimer(aObject* object, int16_t id, int32_t interval, int32_t eventType, int32_t param,
+                         int32_t scenarioTimed);
+  // MCX.EXE 2.99.7.2601 @ 0x006155f0 ?RemoveTimer@aSystem@@QAEXPAVaObject@@F@Z (aSystem::RemoveTimer)
+  void RemoveTimer(aObject* object, int16_t id);
+  // MCX.EXE 2.99.7.2601 @ 0x00615640 ?RemoveTimers@aSystem@@QAEXPAVaObject@@@Z (aSystem::RemoveTimers)
+  void RemoveTimers(aObject* object);
 
   // MCX.EXE 2.99.7.2601 @ 0x00614a70 ?tweakDDPalette@aSystem@@QAEHHHPAUVFX_RGB@@H@Z (aSystem::tweakDDPalette)
   int32_t tweakDDPalette(int32_t first, int32_t count, const uint8_t* rgb, int32_t sixBit);
@@ -224,8 +242,8 @@ struct GameHooks {
   void (*userDestroy)() = nullptr;
   // StartMultiplayerGame 0x006106a0 (-network): MC1 multiplayer, later.
   int32_t (*startMultiplayerGame)(char* address) = nullptr;
-  // screenWindow's children drawing themselves each frame (vtable 200, MC1-40): until then, this.
-  void (*drawScreen)() = nullptr;
+  // Whether the logistics screen is up (globalLogPtr 0x00808634): UpdateDisplay wipes the screen first.
+  bool (*logisticsUp)() = nullptr;
 };
 extern GameHooks gameHooks;
 
@@ -268,5 +286,6 @@ extern uint8_t* connectShape;  // 0x0080943c
 class Font;
 extern Font* lineFont;         // 0x007aa824
 
-// The screen's pane: aPort::frame(screenPort) until aPort comes (MC1-40); the whole screen buffer.
+// The screen's pane: screenPort's frame (aPort::frame(screenPort) in the original), its pixels the screen buffer
+// once aLockScreen has run. Before start makes screenPort, a pane of the port's own on the buffer (FIX (A)).
 PANE* screenFrame();

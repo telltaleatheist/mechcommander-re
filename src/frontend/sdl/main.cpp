@@ -24,6 +24,7 @@ void usage() {
       "  --show-gif NAME        show the game's GIF picture NAME with its colors (debug)\n"
       "  --screenshot-frame N   take a screenshot at frame N, into the write folder (debug)\n"
       "  --log-events           write each event the game would get to events.log in the write folder (debug)\n"
+      "  --show-window          show a framed window with text in each of the game's fonts (debug)\n"
       "  --version              print the version and quit\n"
       "  --help                 this text\n"
       "\n"
@@ -56,6 +57,10 @@ int main(int argc, char** argv) {
     }
     if (std::strcmp(a, "--log-events") == 0) {
       options.logEvents = true;
+      continue;
+    }
+    if (std::strcmp(a, "--show-window") == 0) {
+      options.showWindow = true;
       continue;
     }
     const bool named = std::strcmp(a, "--game") == 0 || std::strcmp(a, "--write-dir") == 0 ||

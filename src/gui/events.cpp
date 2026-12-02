@@ -1,6 +1,8 @@
 // The game's events (the original's G:\mcx\gui\Asystem.cpp): docs/input.md.
 #include "gui/events.h"
 
+#include "gui/aobject.h"
+
 #include <cstdio>
 
 #include "Lib/Cident.h"
@@ -11,7 +13,6 @@
 #include "gui/winput.h"
 #include "main.h"
 
-ObjectCalls objectCalls;
 EventHooks eventHooks;
 EventState events;
 
@@ -221,7 +222,7 @@ void handleEvent(aEvent* e) {
     if (type == EVENT_CHAR && e->key == 0x1b)
       target = results;
     else
-      target = objectCalls.findObject(results, e->x, e->y);
+      target = results->findObject(e->x, e->y);
   } else {
     if (type == EVENT_KEY_DOWN) {
       if (events.featureScreen) events.featureScreenDone = -1;
@@ -288,9 +289,9 @@ void handleEvent(aEvent* e) {
             cLoadString(nullptr, 0x282, version, 0xfe);
             std::snprintf(text, sizeof text, "Release Version: %s", version);
             DestroyVersion();
-            events.versionDialog = objectCalls.makeMessageBox ? objectCalls.makeMessageBox(text) : nullptr;
+            events.versionDialog = eventHooks.makeMessageBox ? eventHooks.makeMessageBox(text) : nullptr;
             if (events.versionDialog) {
-              objectCalls.addChild(events.screenWindow, events.versionDialog);
+              events.screenWindow->addChild(events.versionDialog);
               application->grab(events.versionDialog);
             }
           }
@@ -313,27 +314,27 @@ void handleEvent(aEvent* e) {
           break;
       }
     }
-    target = objectCalls.findObject(events.screenWindow, e->x, e->y);
+    target = events.screenWindow->findObject(e->x, e->y);
   }
   if ((e->type == EVENT_KEY_UP || e->type == EVENT_KEY_DOWN) && !application->textObject() && events.theInterface &&
       events.EventsToMissionResultsScreen == 0 && events.scenario && events.turn > 0 && eventHooks.interfaceEvent)
     eventHooks.interfaceEvent(e);
   if (!application->grabbedObject() && application->modalObject()) {
     aObject* o = target;
-    while (o && o != application->modalObject()) o = objectCalls.parent(o);
+    while (o && o != application->modalObject()) o = o->parent;
     if (o != application->modalObject()) return;
   }
   const int32_t t = e->type;
   if (t == EVENT_LEFT_DOWN || t == EVENT_RIGHT_DOWN) {
     if (application->textObject() && target != application->textObject()) application->releaseText();
   } else if (t == EVENT_MOUSE_MOVE && !application->grabbedObject() && target != application->currentObject()) {
-    if (application->currentObject()) objectCalls.leave(application->currentObject());
-    if (target) objectCalls.enter(target);
+    if (application->currentObject()) application->currentObject()->leave();
+    if (target) target->enter();
     application->setCurrentObject(target);
   }
   if (!target) return;
   e->object = target;
-  objectCalls.handleEvent(target, e);
+  target->handleEvent(e);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006127e0 ?CheckMouse@@YAXXZ (CheckMouse)
@@ -420,21 +421,21 @@ void aPostMessage(aObject* object, int32_t type) {
   aEvent e;
   e.clear();
   e.type = type;
-  if (objectCalls.readable && objectCalls.readable(object)) objectCalls.handleEvent(object, &e);
+  if (readable(object)) object->handleEvent(&e);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00610410 ?aRedrawScreen@@YAXXZ (aRedrawScreen)
-// Each of screenWindow's children shown again. Never called; preserved.
+// Each of screenWindow's children drawn again (into their ports; the next frame shows them).
 void aRedrawScreen() {
-  for (int32_t i = 0; i < objectCalls.numberOfChildren(events.screenWindow); ++i)
-    objectCalls.display(objectCalls.child(events.screenWindow, i));
+  for (int32_t i = 0; i < events.screenWindow->numberOfChildren(); ++i) events.screenWindow->child(i)->draw();
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00610f80 ?DestroyVersion@@YAXXZ (DestroyVersion)
 // The version box (Ctrl+Alt+V) taken down.
 void DestroyVersion() {
   if (events.versionDialog) {
-    objectCalls.destroyAndDelete(events.versionDialog);
+    events.versionDialog->destroy();
+    if (events.versionDialog) delete events.versionDialog;
     events.versionDialog = nullptr;
   }
 }

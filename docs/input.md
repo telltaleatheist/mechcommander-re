@@ -215,15 +215,18 @@ The mouse: SDL's left, right and middle buttons are Windows' (a second click wit
 `DBLCLK` message, as the window class's `CS_DBLCLKS` gave); other buttons and the wheel reach nothing (the game
 read no wheel). Alt+Enter stays the window and full-screen switch (`docs/shell.md`).
 
-## Until MC1-40 and step 5
+## Until step 5
 
-- **The objects (`aObject`):** the calls the shell makes on them (`findObject`, `handleEvent`, `enter`, `leave`,
-  `startModal`, the parent, the children) go through `objectCalls`, which MC1-40 replaces with the real virtual
-  calls.
+- **The objects** are the real `aObject`s (`gui.md`): the shell calls their `findObject`, `handleEvent`, `enter`,
+  `leave` and `bringToFront` (vtable +0x80; `setModalObject` brings the modal object to the front, with no check
+  for none) directly, and walks their parents. The differential test's objects are `aObject`s that record each
+  call.
 - **The game's side:** the interface's events, the cheats' and keys' actions, Betty's voice, the cursor base and
   grab's tactical-map check are hooks (`eventHooks`); the scenario and mission are stand-ins with only the fields
   read here.
-- **The debug start** stands in for `screenWindow` with one object that is under every point, and with
+- **`makeMessageBox`** (the box `handleEvent` opens for some keys) stays a hook: it makes an `aButton`, which comes
+  with the game's screens.
+- **The debug start** puts one screen-sized object under `screenWindow`, so it is under every point, and with
   `--log-events` writes each event it gets to `events.log` in the write folder.
 
 ## Tests

@@ -62,6 +62,8 @@ struct Display {
   // FIX (A): a change MouseTimer made on the primary surface (shell.primaryPointer) from its own thread, which
   // DirectDraw showed at once: shown from the main thread at its next chance.
   void (*showPrimaryLater)();
+  // GetTickCount: milliseconds, wrapping at 2^32 (the timers', and clock()'s through crt_clock).
+  uint32_t (*tickCount)();
 };
 extern Display display;
 

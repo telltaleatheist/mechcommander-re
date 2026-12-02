@@ -1,6 +1,10 @@
 // The application shell (the original's G:\mcx\gui\Asystem.cpp, and WinMain from main.cpp): docs/shell.md.
 #include "gui/asystem.h"
 
+#include "gui/afont.h"
+#include "gui/aport.h"
+#include "gui/atimer.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -246,9 +250,9 @@ int32_t aSystem::start(void* instance, void*, char* commandLine, int32_t, int16_
   guiHeap->mallocFatals = -1;
   ParseCommandLine(commandLine);
   // CreateWindowEx: a window of style 0xcb0000 sized to hold the screen, or a bare one (0x80000000) full screen.
-  if (!display.open(appName, screenWidth, screenHeight, shell.gFullScreen != 0)) return -2;
+  if (!::display.open(appName, screenWidth, screenHeight, shell.gFullScreen != 0)) return -2;
   windowMade = true;
-  // The 26 aFont (aFont 0x104 bytes each, 0x007aadfc's table): MC1-40.
+  loadGuiFonts();
   lineFont = new Font;
   lineFont->color = 0xf;
   lineFont->scale = 2.0f;
@@ -297,19 +301,27 @@ int32_t aSystem::start(void* instance, void*, char* commandLine, int32_t, int16_
     ::operator delete(cursors);
   }
   winput::showCursor(false);
-  if (display.setCursorVisible) display.setCursorVisible(false);
+  if (::display.setCursorVisible) ::display.setCursorVisible(false);
   cursor = -1;
   MouseTimerInit();
-  // screenPort (aPort, the screen's pane) and screenWindow (aObject 0x4ac, the whole screen, its children the
-  // game's screens): MC1-40. Until then the screen's pane is screenFrame().
+  // The screen's port (its pixels the screen buffer, from aLockScreen on) and screenWindow, the whole screen: its
+  // children are the game's screens, kept behind everything (depth -100).
+  screenPort = new aPort;
+  if (const int32_t error = screenPort->init(width, height)) Fatal(uint32_t(error), "Unable to create screenPort", nullptr);
+  screenPort->bitmap()->buffer = nullptr;
+  events.screenWindow = new aObject;
+  events.screenWindow->init(0, 0, screenWidth, screenHeight, nullptr);
+  events.screenWindow->setDepth(-100);
+  events.screenWindow->field58 = 1;
   activatePaletteHook = [](const uint8_t* rgb, int32_t first, int32_t count) {
     if (application) application->activatePalette(rgb, first, count);
   };
   gamePalette->activate(0, 0);
-  shell.countsPerSecond = display.frequency();
+  shell.countsPerSecond = ::display.frequency();
   UpdateDisplay(0, 0, 0, 0, 0);
   aUnlockScreen();
-  // The aTimerManager at +0xae4 (0x4b8 bytes): MC1-40.
+  timerManager = new aTimerManager;
+  timerManager->Init();
   // theInterface (InterfaceObject 0x28c, then its init) is the game's: step 5. userInit builds its first screen.
   if (gameHooks.userInit && gameHooks.userInit() != 0) return -10;
   setScrollRect();
@@ -326,12 +338,12 @@ int32_t aSystem::start(void* instance, void*, char* commandLine, int32_t, int16_
 // MCX.EXE 2.99.7.2601 @ 0x00614490 ?run@aSystem@@QAEXXZ (aSystem::run)
 void aSystem::run() {
   int32_t done = 0;
-  // Each of screenWindow's children's vtable +0x40 (its first show): MC1-40.
+  for (int32_t i = 0; i < events.screenWindow->numberOfChildren(); ++i) events.screenWindow->child(i)->draw();
   UpdateDisplay(0, 0, 0, 0, 0);
   for (;;) {
-    shell.startTime = display.counter();
+    shell.startTime = ::display.counter();
     DisplayMessage msg;
-    while (display.peekMessage(&msg)) {
+    while (::display.peekMessage(&msg)) {
       if (msg.message == WM_QUIT) {
         done = -1;
         break;
@@ -341,13 +353,17 @@ void aSystem::run() {
     }
     if (shell.applicationActive == 0) {
       if (done == 0) {
-        display.waitMessage();
+        ::display.waitMessage();
       } else {
         if (smackerMovie)
           endMovie(smackerMovie);
         else if (smackerWindow)
           endMovie(smackerWindow);
-        // featureScreen's removal from screenWindow and delete: MC1-40.
+        if (events.featureScreen) {
+          events.screenWindow->removeChild(events.featureScreen);
+          delete events.featureScreen;
+          events.featureScreen = nullptr;
+        }
       }
     } else {
       if (!smackerMovie && !smackerWindow) {
@@ -362,7 +378,7 @@ void aSystem::run() {
       UpdateDisplay(shell.takeScreenShot, noise, noiseOdds, 0, 0);
       shell.takeScreenShot = 0;
     }
-    shell.stopTime = display.counter();
+    shell.stopTime = ::display.counter();
     // The frame's time: the counts' high halves' difference times 2^32 plus the low halves' (signed), over the
     // counts a second (frameLength uses only the low half of that; frameRate all of it).
     const int32_t hiDiff = int32_t(uint32_t(shell.stopTime >> 32) - uint32_t(shell.startTime >> 32));
@@ -379,7 +395,7 @@ void aSystem::run() {
     if (shell.lockFrameRate != 0) {
       const int32_t ms = crt_ftol(67.0 - double(shell.frameLength) * 1000.0);
       if (ms > 0) {
-        display.sleep(uint32_t(ms));
+        ::display.sleep(uint32_t(ms));
         shell.frameLength = 0.06666667f;
         shell.frameRate = 15.0f;
       }
@@ -400,13 +416,18 @@ void aSystem::stop() {
   MouseTimerKill();
   // SoundRendererUninstall: the sound's story.
   winput::showCursor(true);
-  if (display.setCursorVisible) display.setCursorVisible(true);
+  if (::display.setCursorVisible) ::display.setCursorVisible(true);
   shutdownDirectDraw();
   // ClipCursor(0): the cursor isn't held to the window (FIX (A): nothing to undo).
   setCurrentObject(nullptr);
   delete[] shell.startupPakFile;
   shell.startupPakFile = nullptr;
-  // theInterface, mainHolder, the floating texts and screenWindow: step 5 and MC1-40.
+  // theInterface, mainHolder and the floating texts: step 5.
+  if (events.screenWindow) {
+    events.screenWindow->destroy();
+    if (events.screenWindow) delete events.screenWindow;
+    events.screenWindow = nullptr;
+  }
   activatePaletteHook = nullptr;
   if (gamePalette) {
     gamePalette->destroy();
@@ -419,7 +440,7 @@ void aSystem::stop() {
     ::operator delete(artFile);
     artFile = nullptr;
   }
-  // The 26 aFont: MC1-40.
+  freeGuiFonts();
   if (lineFont) {
     systemHeap->free(lineFont->data);
     lineFont->data = nullptr;
@@ -427,7 +448,12 @@ void aSystem::stop() {
     delete lineFont;
     lineFont = nullptr;
   }
-  // The aTimerManager: MC1-40.
+  // The timer manager destroyed and its block freed (its destructor isn't called).
+  if (aTimerManager* m = timerManager) {
+    m->destroy();
+    aTimerManager::operator delete(m);
+  }
+  timerManager = nullptr;
   if (shell.paletteRgb) {  // FIX (A): the palette held for the next frame, freed with its heap in the original
     guiHeap->free(shell.paletteRgb);
     shell.paletteRgb = nullptr;
@@ -449,7 +475,7 @@ void aSystem::stop() {
   }
   // LZPacketBuffer (the packet files' unpacking buffer) and InvalidateRect(0): the first stays with lib, the second
   // is Windows'.
-  display.close();
+  ::display.close();
   windowMade = false;
   releaseSingleInstance();  // FIX (A): the lock the start took (Windows freed the mapping as the process ended)
 }
@@ -498,7 +524,7 @@ void aSystem::showCursor(int32_t show) {
 // MCX.EXE 2.99.7.2601 @ 0x006148d0 ?setModalObject@aSystem@@QAEXPAVaObject@@@Z (aSystem::setModalObject)
 void aSystem::setModalObject(aObject* object) {
   modalObjectValue = object;
-  objectCalls.startModal(object, 0);
+  object->bringToFront(0);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00614910 ?grab@aSystem@@QAEXPAVaObject@@@Z (aSystem::grab)
@@ -508,7 +534,7 @@ void aSystem::grab(aObject* object) {
   Assert(ok, 0, " Get Jon! Or save this for him!", nullptr);
   grabbedObjectValue = object;
   winput::setCapture(true);
-  if (display.captureMouse) display.captureMouse(true);
+  if (::display.captureMouse) ::display.captureMouse(true);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00614970 ?setText@aSystem@@QAEXPAVaObject@@@Z (aSystem::setText)
@@ -522,7 +548,7 @@ void aSystem::setText(aObject* object) {
     e.type = EVENT_TEXT_FOCUS;
     e.object = object;
     e.wParam = 7;
-    objectCalls.handleEvent(object, &e);
+    object->handleEvent(&e);
   }
 }
 
@@ -530,7 +556,7 @@ void aSystem::setText(aObject* object) {
 void aSystem::release() {
   grabbedObjectValue = nullptr;
   winput::setCapture(false);
-  if (display.captureMouse) display.captureMouse(false);
+  if (::display.captureMouse) ::display.captureMouse(false);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006149f0 ?releaseText@aSystem@@QAEXXZ (aSystem::releaseText)
@@ -542,8 +568,49 @@ void aSystem::releaseText() {
   e.type = EVENT_TEXT_FOCUS;
   e.wParam = 8;
   e.object = object;
-  objectCalls.handleEvent(object, &e);
+  object->handleEvent(&e);
   textObjectValue = nullptr;
+}
+
+namespace {
+// MouseCritSec around a timer call, when the mouse thread runs.
+struct TimerLock {
+  TimerLock() {
+    if (mouse.mouseThreadStarted != 0) mouseCritSec().lock();
+  }
+  ~TimerLock() {
+    if (mouse.mouseThreadStarted != 0) mouseCritSec().unlock();
+  }
+};
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x00615530 ?AddTimer@aSystem@@QAEJPAVaObject@@FJJJH@Z (aSystem::AddTimer)
+int32_t aSystem::AddTimer(aObject* object, int16_t id, int32_t interval, int32_t eventType, int32_t param,
+                          int32_t scenarioTimed) {
+  TimerLock lock;
+  return timerManager->AddTimer(object, id, uint32_t(interval), eventType, param, scenarioTimed);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00615590 ?AddUniqueTimer@aSystem@@QAEJPAVaObject@@FJJJH@Z (aSystem::AddUniqueTimer)
+int32_t aSystem::AddUniqueTimer(aObject* object, int16_t id, int32_t interval, int32_t eventType, int32_t param,
+                                int32_t scenarioTimed) {
+  TimerLock lock;
+  return timerManager->AddUniqueTimer(object, id, uint32_t(interval), eventType, param, scenarioTimed);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006155f0 ?RemoveTimer@aSystem@@QAEXPAVaObject@@F@Z (aSystem::RemoveTimer)
+// Nothing without the manager (before start's, after stop's), as RemoveTimers.
+void aSystem::RemoveTimer(aObject* object, int16_t id) {
+  if (!timerManager) return;
+  TimerLock lock;
+  timerManager->RemoveTimer(object, id);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00615640 ?RemoveTimers@aSystem@@QAEXPAVaObject@@@Z (aSystem::RemoveTimers)
+void aSystem::RemoveTimers(aObject* object) {
+  if (!timerManager) return;
+  TimerLock lock;
+  timerManager->RemoveTimers(object);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006147f0 ?addCallback@aSystem@@QAEJPAVaCallback@@@Z (aSystem::addCallback)
@@ -644,7 +711,7 @@ void aSystem::fadeDownCurrentPalette() {
   int32_t step = 1;
   int32_t total = 0;
   do {
-    const uint64_t begin = display.counter();
+    const uint64_t begin = ::display.counter();
     for (int32_t i = 10; i < 0xf6; ++i) {
       uint8_t* c = palette + i * 3;
       for (int k = 0; k < 3; ++k) c[k] = step < c[k] ? uint8_t(c[k] - step) : 0;
@@ -652,13 +719,13 @@ void aSystem::fadeDownCurrentPalette() {
     }
     showScreenColors();
     if (shell.offScreenPointer)
-      display.present(shell.offScreenPointer, shell.gWidth, shell.gHeight, shell.dibColors);
+      ::display.present(shell.offScreenPointer, shell.gWidth, shell.gHeight, shell.dibColors);
     total += step;
     const double perSecond =
         double(uint32_t(shell.countsPerSecond)) + double(uint32_t(shell.countsPerSecond >> 32)) * 4294967296.0;
     double elapsed;
     do {
-      const uint64_t now = display.counter();
+      const uint64_t now = ::display.counter();
       const int32_t hi = int32_t(uint32_t(now >> 32) - uint32_t(begin >> 32));
       const int32_t lo = int32_t(uint32_t(now) - uint32_t(begin));
       elapsed = (double(hi) * 4294967296.0 + double(lo)) / perSecond;
@@ -714,7 +781,7 @@ intptr_t WndProc(uint32_t message, uintptr_t wParam, intptr_t lParam) {
   const bool movie = application->smackerMovie || application->smackerWindow;
   switch (message) {
     case WM_DESTROY:
-      display.postQuit();
+      ::display.postQuit();
       break;
     case WM_MOVE:
       application->setScreenOffsetX(int32_t(lParam & 0xffff));
@@ -765,7 +832,7 @@ intptr_t WndProc(uint32_t message, uintptr_t wParam, intptr_t lParam) {
     case WM_SYSKEYDOWN:  // Alt+Enter: a window or the whole display
       if (wParam == 0xd && shell.allowMagicWindowSwitching != 0) {
         if (application->smackerMovie || shell.gOutputReady == 0 || application->smackerWindow) {
-          display.beep();
+          ::display.beep();
         } else if (shell.gFullScreen != 0) {
           InitWindowMode();
         } else {
@@ -780,7 +847,7 @@ intptr_t WndProc(uint32_t message, uintptr_t wParam, intptr_t lParam) {
       if (wParam == SC_KEYMENU || shell.allowMagicWindowSwitching == 0 || wParam == SC_MINIMIZE) return 0;
       if (wParam == SC_MAXIMIZE) {
         if (shell.gFullScreen != 0 || shell.gOutputReady == 0 || movie)
-          display.beep();
+          ::display.beep();
         else
           InitFullScreen();
         return 0;
@@ -789,7 +856,7 @@ intptr_t WndProc(uint32_t message, uintptr_t wParam, intptr_t lParam) {
     default:
       break;
   }
-  return display.defWindowProc(message, wParam, lParam);
+  return ::display.defWindowProc(message, wParam, lParam);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006125d0 ?InitWindowMode@@YAXXZ (InitWindowMode)
@@ -801,7 +868,7 @@ void InitWindowMode() {
   shell.gFullScreen = 0;
   application->resetDirectDraw(shell.gWidth, shell.gHeight, 8);
   shell.gOutputReady = 0;
-  display.setFullScreen(false);  // SetWindowPlacement and ShowWindow (FIX (A))
+  ::display.setFullScreen(false);  // SetWindowPlacement and ShowWindow (FIX (A))
   shell.gOutputReady = 1;
   leaveMouseCritSec();
   shell.inMouseCritSec = 0;
@@ -877,7 +944,7 @@ int32_t aSystem::resetDirectDraw(int32_t width, int32_t height, int32_t depth) {
     VFX_pane_wipe(screenFrame(), 0);
     aUnlockScreen();
   }
-  display.setFullScreen(shell.gFullScreen != 0);
+  ::display.setFullScreen(shell.gFullScreen != 0);
   shell.gOutputReady = 1;
   leaveMouseCritSec();
   shell.inMouseCritSec = 0;
@@ -897,11 +964,17 @@ int32_t aSystem::shutdownDirectDraw() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00610450 ?aLockScreen@@YAJXZ (aLockScreen)
-// The screen's pane onto the screen buffer (16-bit full screen: the back surface, never used by this game).
+// The screen's port onto the screen buffer, at the screen's size (16-bit full screen: the back surface, never used
+// by this game).
 int32_t aLockScreen() {
   if (shell.lockActive == 0) {
     shell.lockActive = -1;
-    screenFrame();
+    if (screenPort) {
+      screenPort->resize(shell.gWidth, shell.gHeight);
+      screenPort->bitmap()->buffer = shell.offScreenPointer;
+    } else {
+      screenFrame();  // FIX (A): the port's startupDirectDraw wipes the screen before screenPort is made
+    }
   }
   return 0;
 }

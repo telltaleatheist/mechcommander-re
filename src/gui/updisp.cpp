@@ -13,6 +13,11 @@
 #include "crt/rand.h"
 #include "Lib/Heap.h"
 #include "gui/asystem.h"
+
+#include "gui/afont.h"
+#include "gui/aobject.h"
+#include "gui/aport.h"
+#include "gui/events.h"
 #include "gui/mouse.h"
 #include "gui/winput.h"
 
@@ -22,7 +27,7 @@ uint8_t MouseBuffer[MOUSE_BUFFER_SIZE];
 void (*serviceSoundChannels)() = nullptr;
 
 namespace {
-WINDOW screenWindowBits{};  // the screen's WINDOW and PANE (aPort's, MC1-40) over OffScreenPointer
+WINDOW screenWindowBits{};  // the screen's WINDOW and PANE before screenPort is made (screenFrame) over OffScreenPointer
 PANE screenPane{};
 WINDOW tempWINDOW{};        // LockScreen's view of the surface
 PANE tempPANE{};
@@ -72,6 +77,7 @@ void showFrame() {
 int32_t RollDice(int32_t percent) { return (crt_rand() * 100 >> 15) < percent; }
 
 PANE* screenFrame() {
+  if (screenPort && screenPort->frame()) return screenPort->frame();
   screenWindowBits.buffer = shell.offScreenPointer;
   screenWindowBits.x_max = shell.gWidth - 1;
   screenWindowBits.y_max = shell.gHeight - 1;
@@ -90,9 +96,11 @@ int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int3
   mouseCritSec().lock();
   shell.inMouseCritSec = 1;
   if (!application->smackerWindow) {
-    // With the logistics screen up (globalLogPtr, step 5) screenWindow's pane is wiped first; then each of
-    // screenWindow's children draws (vtable 200): MC1-40. Until then the game's hook draws.
-    if (gameHooks.drawScreen) gameHooks.drawScreen();
+    // With the logistics screen up (globalLogPtr 0x00808634, step 5) screenWindow's pane is wiped first, when it
+    // has pixels.
+    if (gameHooks.logisticsUp && gameHooks.logisticsUp() && events.screenWindow->frame()->window->buffer)
+      VFX_pane_wipe(events.screenWindow->frame(), 0);
+    for (int32_t i = 0; i < events.screenWindow->numberOfChildren(); ++i) events.screenWindow->child(i)->display();
   }
   mouse.AG_MouseBuffer = 0;
   aLockScreen();
@@ -138,8 +146,11 @@ int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int3
   shell.frameRateArray[shell.frPointer] = shell.frameRate > 60.0f ? 60.0f : shell.frameRate;
   shell.frPointer = (shell.frPointer + 1) & 0x1ff;
   if (shell.andyFramerate != 0) {
-    // "60 f/s" at (32, 7) and "0 f/s" at (32, 187) in whiteFont: aFont, MC1-40. Then two white lines 512 long, the
-    // ticks every 15 rows and the last 512 frame rates, oldest first.
+    // "60+ f/s" and "0   f/s" in whiteFont on screenWindow's pane, then two white lines 512 long, the ticks every 15
+    // rows and the last 512 frame rates, oldest first.
+    static uint8_t top[] = "60+ f/s", bottom[] = "0   f/s";
+    aFont::writeString(guiFonts.whiteFont, events.screenWindow->frame(), 0x20, 7, top, -1);
+    aFont::writeString(guiFonts.whiteFont, events.screenWindow->frame(), 0x20, 0xbb, bottom, -1);
     std::fill_n(frame->window->buffer + frame->window->x_max * 9 + 0x49, 0x200, uint8_t(0xff));
     std::fill_n(frame->window->buffer + frame->window->x_max * 0xbf + 0xff, 0x200, uint8_t(0xff));
     for (int32_t y = 0xaf; y > 10; y -= 0xf) AG_pixel_write(frame, 0x240, y, 0xff);

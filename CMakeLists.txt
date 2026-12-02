@@ -77,6 +77,7 @@ add_library(mcgcore STATIC
   src/Engine/cepoly.cpp
   src/Engine/celement.cpp
   src/Engine/ceglist.cpp
+  src/Engine/cfont.cpp
   src/Engine/elements.cpp
   src/Engine/Writegif.cpp
   src/Engine/font.cpp
@@ -96,7 +97,12 @@ add_library(mcgcore STATIC
   src/Vfx/encode_vfx.cpp
   src/sprite/vfxshape.cpp
   src/crt/qsort.cpp
+  src/gui/aanim.cpp
+  src/gui/afont.cpp
+  src/gui/aobject.cpp
+  src/gui/aport.cpp
   src/gui/asystem.cpp
+  src/gui/atimer.cpp
   src/gui/updisp.cpp
   src/gui/display.cpp
   src/gui/instance.cpp
@@ -131,6 +137,7 @@ add_executable(mcgtests
   tests/test_drawlist.cpp
   tests/test_shell.cpp
   tests/test_input.cpp
+  tests/test_gui.cpp
 )
 target_include_directories(mcgtests PRIVATE tests)
 target_link_libraries(mcgtests PRIVATE mcgcore rekit_test_build)  # the kit's test build: never the real /Applications

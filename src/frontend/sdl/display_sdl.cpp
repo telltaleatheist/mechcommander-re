@@ -168,6 +168,7 @@ intptr_t defWindowProc(uint32_t message, uintptr_t, intptr_t) {
 
 uint64_t counter() { return SDL_GetPerformanceCounter(); }
 uint64_t frequency() { return SDL_GetPerformanceFrequency(); }
+uint32_t tickCount() { return uint32_t(SDL_GetTicks()); }
 void sleep(uint32_t ms) { SDL_Delay(ms); }
 void beep() {}  // MessageBeep: no system beep here
 
@@ -272,7 +273,8 @@ bool windowsKey(int32_t sdlScancode, uint8_t* vk, uint8_t* scan, bool* extended)
 
 void useSdlDisplay() {
   display = Display{open, setFullScreen, close, present, peekMessage, waitMessage, postQuit, defWindowProc,
-                    counter, frequency, sleep, beep, setCursorVisible, captureMouse, showPrimaryLater};
+                    counter, frequency, sleep, beep, setCursorVisible, captureMouse, showPrimaryLater,
+                    tickCount};
 }
 
 }  // namespace sdlfe

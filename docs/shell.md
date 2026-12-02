@@ -47,12 +47,13 @@ slot in the code:
    better CPU required"), and 2 makes `UpdateDisplay` copy with MMX.
    - **The port (FIX (A)):** always 1, the plain path (`platform.md`).
 6. It sets `displayWidth`/`displayHeight`, then calls `systemInit` (the game's settings and paths, and the
-   FastFiles; step 6).
+   FastFiles; step 6). `systemInit` also reads `system.cfg`'s `[systemHeap]` block: `systemHeapSize` and
+   `guiHeapSize` (4,095,999 bytes each on the disc), which the heaps below are made with.
 7. It sets the screen's size (+0x8fc, +0x900) and zeroes the 99 callback slots.
-8. It makes `systemHeap` and `guiHeap` (1 MB each from `systemHeapSize`/`guiHeapSize`, `mallocFatals` -1), then
-   calls `ParseCommandLine`.
+8. It makes `systemHeap` and `guiHeap` (from `systemHeapSize`/`guiHeapSize`: 1 MB each when `system.cfg` doesn't
+   set them, `mallocFatals` -1), then calls `ParseCommandLine`.
 9. **The window:** style 0xcb0000 sized to hold the screen, or a bare one full screen. None returns -2.
-10. It makes the 26 `aFont` (MC1-40), then the line font (`Font`, `"font"`; `fonts.md`).
+10. It makes the 26 `aFont` (`loadGuiFonts`, `gui.md`), then the line font (`Font`, `"font"`; `fonts.md`).
 11. It makes `gamePalette` (`PaletteBlock` 0xb8 bytes, `init()`, then `init("palette")`) and calls
     `InitAlphaLookup` with it.
 12. It opens `artFile` (`data\art\art.pak`).
@@ -61,10 +62,11 @@ slot in the code:
     `systemHeap`), `ShowCursor(0)`, the cursor (+0xb08) -1 and `MouseTimerInit`.
     - **The port (FIX (A)):** each shape is registered as a table for the shape readers (`sprites.md`), and the
       slots hold 128 of the port's pointers.
-15. **MC1-40:** `screenPort` (an `aPort`, the screen's pane) and `screenWindow` (an `aObject` the size of the screen,
-    whose children are the game's screens). Until then, the screen's pane is `screenFrame()`.
+15. `screenPort` (an `aPort` the size of the screen, "Unable to create screenPort" when it can't be made; its pixels
+    are the screen buffer, set by `aLockScreen`) and `screenWindow` (an `aObject` the size of the screen at depth
+    -100, whose children are the game's screens; `gui.md`).
 16. It calls `gamePalette->activate(0, 0)`, then `QueryPerformanceFrequency`, `UpdateDisplay` and `aUnlockScreen`.
-17. **MC1-40:** the `aTimerManager` (+0xae4).
+17. The `aTimerManager` (+0xae4) and its `Init` (`gui.md`).
 18. **Step 5:** `theInterface` (`InterfaceObject`). Then `userInit` builds the game's first screen; non-zero
     returns -10.
 19. `setScrollRect`, +0xae0 0, `SetCurrentCursor(0)`, `showCursor(0)` (the cursor hidden until the first screen
@@ -76,7 +78,9 @@ slot in the code:
 **aSystem::stop** (`0x00613b70`) undoes `start`:
 
 - The mouse tracker callback removed and deleted, then `userDestroy`, `MouseTimerKill`, `ShowCursor(-1)`, the
-  display, `ClipCursor(0)`, no current object, the palette, `artFile`, the fonts, the timers and both heaps.
+  display, `ClipCursor(0)`, no current object, the palette, `artFile`, `screenWindow` (destroyed and deleted), the
+  fonts (`freeGuiFonts`: each font's globals cleared, the table keeping its old pointers), the timer manager
+  (`destroy`, then its block freed without its destructor) and both heaps.
 - The rest is in slots (multiplayer, sound, the interface, the mission's results screen).
 - **The port (FIX (A)):** the cursor shapes' table registrations are dropped before `systemHeap` goes.
 - **The port (FIX (A)):** it also frees the palette `activatePalette` held. The original leaves that pointer
@@ -84,7 +88,7 @@ slot in the code:
 
 ## The main loop (`aSystem::run`, `0x00614490`)
 
-Before the loop, each of `screenWindow`'s children gets its first show (MC1-40), then `UpdateDisplay`. Each pass of
+Before the loop, each of `screenWindow`'s children is drawn (`draw`, vtable +0x40), then `UpdateDisplay`. Each pass of
 the loop:
 
 1. **The clock:** `QueryPerformanceCounter` into `startTime`.
@@ -167,17 +171,18 @@ above don't end, and a non-zero result ends there (it always returns 0). Then:
 1. A movie on the whole screen draws and, once over, ends (MC1-17).
 2. With a palette held by `activatePalette`, it calls `fadeDownCurrentPalette` first.
 3. It takes `MouseCritSec`.
-4. `screenWindow`'s children draw (MC1-40; until then the `drawScreen` hook). With the logistics screen up, its
-   pane is wiped first (step 5).
+4. `screenWindow`'s children show themselves (`display`, vtable +0xc8: each object's port copied to the screen,
+   then its children's; `gui.md`). With the logistics screen up (`logisticsUp`, a hook until step 5),
+   `screenWindow`'s pane is wiped first.
 5. **A screenshot:** `scrn%04d.tga` through `writeTGA8Bit`, numbered from 1 each run. Its colors come from
    `gamePalette`, not from the screen (`pictures.md`).
 6. **Static** (a scenario's): each row, with `RollDice(odds)`, filled with random colors 0..31, two pixels to a
    `rand`.
 7. **The network game's "connecting" picture:** with a bar 7 pixels high, `connectTime` hundredths of 188 pixels
    long, in color 0xe4 (a flat polygon).
-8. **The frame-rate record:** 512 frames, capped at 60. With `AndyFramerate`, it draws a debug graph: two white
-   lines, ticks, and each frame at 3 pixels a frame per second; its labels ("60 f/s", "0 f/s") need `aFont`
-   (MC1-40).
+8. **The frame-rate record:** 512 frames, capped at 60. With `AndyFramerate`, it draws a debug graph: its labels
+   "60+ f/s" and "0   f/s" in `whiteFont` on `screenWindow`'s pane, two white lines, ticks, and each frame at 3
+   pixels a frame per second.
 9. With `keepScreenBlack`, it wipes the screen.
 10. A movie in a window draws its frame (MC1-17).
 11. **The cursor** (`input.md`): its place read, its box saved, its shape drawn into the frame. Then the screen
@@ -253,7 +258,8 @@ above don't end, and a non-zero result ends there (it always returns 0). Then:
   wrote a 34th word over the saved frame and return address. The port splits every word, keeps none past the 33rd,
   and stops reading at the first slot that isn't a word.
 
-**`mcg`'s own options** (`--game`, `--write-dir`, `--frames`, `--show-gif`, `--screenshot-frame`) are taken out.
+**`mcg`'s own options** (`--game`, `--write-dir`, `--frames`, `--show-gif`, `--screenshot-frame`, `--log-events`,
+`--show-window`) are taken out.
 The rest is joined with spaces into the game's line.
 
 ## The display layer (FIX (A))
@@ -288,25 +294,31 @@ The headless default (`display.cpp`) has no window, only `WM_QUIT` messages, and
 This is the port's own, not the original's (`src/gui/debugstart.*`). It fills `systemInit`, `userInit` and
 `userDestroy` until those are ported:
 
-- **`systemInit`:** opens every `*.fst` in the game's folder, as the original's does.
+- **`systemInit`:** opens every `*.fst` in the game's folder, as the original's does, and reads the two heaps'
+  sizes from `system.cfg` as the original's does (without them `guiHeap` is 1 MB, too small for the fonts and a
+  full-screen object).
   - **The port (FIX (A)):** `_findfirst` gives them by name on Windows, ignoring case; the port sorts them so.
 - **`userInit`:**
+  - It makes one `aObject` the size of the screen (its port wiped to 0) and adds it to `screenWindow`, as the
+    game's screens are: `UpdateDisplay` copies it to the screen each frame.
   - With `--show-gif NAME`, it draws that GIF (through the game's `File`, so FastFiles count) at the top left of
-    the wiped screen, and holds its colors with `activatePalette`.
+    that object's port, and holds its colors with `activatePalette`.
+  - With `--show-window`, a framed object (400 by 300 at 120, 90; `drawFramed`'s bevel, filled with color 0x16)
+    under it, whose paint routine writes a line in each of the 13 interface fonts: the ten colors small, then white
+    in the three sizes (`gui.md`).
   - It adds a callback (a real `aCallback`) that takes a screenshot at `--screenshot-frame` and posts quit after
     `--frames`, and shows the game's cursor from the first frame.
-  - It stands in for `screenWindow` with one object under every point (`input.md`); with `--log-events` each event
-    it gets is a line in `events.log` in the write folder (frame, type, key, place, buttons, keys held, scan code,
-    wParam).
-  - The picture isn't redrawn each frame as the game's screens are, so the cursor's trail is taken off it with the
-    original's `EraseMouseInBuffer` (the `drawScreen` hook).
-- **`userDestroy`:** closes the FastFiles.
+  - The screen-sized object is under every point, so every event reaches it (`input.md`); with `--log-events` each
+    event it gets is a line in `events.log` in the write folder (frame, type, key, place, buttons, keys held, scan
+    code, wParam).
+- **`userDestroy`:** destroys and deletes its objects, then closes the FastFiles.
 
 The game's one full-screen GIF is `data\palette\palettex.gif` (640x400, in `MISC.FST`):
 
 ```
 mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.gif' --frames 5 --screenshot-frame 3
 mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.gif' --log-events
+mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.gif' --show-window
 ```
 
 ## Tests
@@ -323,12 +335,15 @@ mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.
   - **`addCallback` and `removeCallback`:** runs that fill all 98 slots.
 - **`shell_command_line_frame`, `shell_second_copy_refused`, `shell_error_report_in_write_folder`**
   (`tests/test_shell.cpp`, in `mcgtests`, also under the address sanitizer): the FIX (A) cases.
-- **`mcg_shows_a_picture_and_screenshots`, `mcg_screen_and_its_colors`, `mcg_passes_the_game_its_command_line`**
-  (`tests/test_window.cpp`, in `mcgsdltests`, on SDL's dummy video and audio), the program as a player starts it:
+- **`mcg_shows_a_picture_and_screenshots`, `mcg_screen_and_its_colors`, `mcg_passes_the_game_its_command_line`,
+  `mcg_loads_the_interface_fonts_and_shows_a_window`** (`tests/test_window.cpp`, in `mcgsdltests`, on SDL's dummy
+  video and audio), the program as a player starts it:
   - the debug start's screenshot is compared with the GIF drawn apart, and with the game palette's colors;
   - every frame the window got is recorded: the last is the picture with the game's arrow at the top left (the
     mouse never moved), with the GIF's colors in 10..245 and Windows' in the rest;
-  - `-mission 12` reaches the game.
+  - `-mission 12` reaches the game;
+  - the 26 fonts in their places, each the file's bytes, freed at the end; the debug start's window over the
+    picture: its frame, its fill and a line of text in each of its 13 rows, the rest of the screen the picture.
 - The input's tests (`diff_input`, `input_*`, `sdl_windows_keys`, `sdl_input_becomes_the_games_events`):
   `input.md`.
 - **CTest's `mcg_starts`:** `mcg` on the game's copy with a scratch write folder, three frames.

@@ -1478,7 +1478,9 @@ PROBE int32_t probe_shell_callback(int32_t op, uint32_t value, int32_t* count, u
 }
 
 // ---- The game's events and cursor (MC1-39): test_input.py ----
+#include <map>
 #include <type_traits>
+#include "gui/aobject.h"
 #include "gui/events.h"
 #include "gui/mouse.h"
 #include "gui/winput.h"
@@ -1496,11 +1498,44 @@ bool probeTactical = false;
 
 enum : int32_t {
   CALL_BETTY = 1, CALL_HEAL, CALL_DEADEYE, CALL_REVEAL, CALL_DISABLE, CALL_KILL, CALL_INTERFACE, CALL_HANDLE,
-  CALL_ENTER, CALL_LEAVE, CALL_BEEP, CALL_START_MODAL
+  CALL_ENTER, CALL_LEAVE, CALL_BEEP, CALL_BRING_TO_FRONT
 };
 
-uint32_t idOf(const aObject* o) { return uint32_t(reinterpret_cast<uintptr_t>(o)); }
-aObject* objectOf(uint32_t id) { return reinterpret_cast<aObject*>(uintptr_t(id)); }
+void call(int32_t code, int32_t value);
+void logEvent(const aEvent* e);
+uint32_t lookup(const std::vector<uint32_t>& table, uint32_t id);
+
+// Each of test_input.py's objects (its emulator address the id): a real aObject, its virtual functions recording
+// what the shell calls, as the original side's vtable does. Made once, never freed (no port, no frame).
+class ProbeObject : public aObject {
+ public:
+  static void* operator new(size_t size) { return ::operator new(size); }
+  static void operator delete(void* p) { ::operator delete(p); }
+  explicit ProbeObject(uint32_t i) : id(i) {}
+  ~ProbeObject() override { parent = nullptr; }  // never destroyed as an aObject (the map keeps them)
+  aObject* findObject(int32_t, int32_t) override;
+  void handleEvent(aEvent* e) override {
+    call(CALL_HANDLE, int32_t(id));
+    logEvent(e);
+  }
+  void enter() override { call(CALL_ENTER, int32_t(id)); }
+  void leave() override { call(CALL_LEAVE, int32_t(id)); }
+  void bringToFront(int32_t v) override { call(CALL_BRING_TO_FRONT, int32_t(id) + v); }
+  uint32_t id;
+};
+std::map<uint32_t, ProbeObject*> probeObjects;
+
+uint32_t idOf(const aObject* o) {
+  if (!o) return 0;
+  return static_cast<const ProbeObject*>(o)->id;
+}
+aObject* objectOf(uint32_t id) {
+  if (id == 0) return nullptr;
+  ProbeObject*& p = probeObjects[id];
+  if (!p) p = new ProbeObject(id);
+  return p;
+}
+aObject* ProbeObject::findObject(int32_t, int32_t) { return objectOf(lookup(objectFinds, id)); }
 
 void logEvent(const aEvent* e) {
   uint8_t b[0x28];
@@ -1524,9 +1559,9 @@ void call(int32_t code, int32_t value) {
   inputCalls.push_back(value);
 }
 
-uint32_t lookup(const std::vector<uint32_t>& table, aObject* o) {
+uint32_t lookup(const std::vector<uint32_t>& table, uint32_t id) {
   for (size_t i = 0; i < objectIds.size(); ++i)
-    if (objectIds[i] == idOf(o)) return table[i];
+    if (objectIds[i] == id) return table[i];
   return 0;
 }
 
@@ -1543,15 +1578,6 @@ void inputHooks() {
   };
   eventHooks.interfaceCursorBase = [] { return probeCursorBase; };
   eventHooks.isTacticalMapObject = [](aObject*) { return probeTactical; };
-  objectCalls.findObject = [](aObject* o, int32_t, int32_t) { return objectOf(lookup(objectFinds, o)); };
-  objectCalls.parent = [](aObject* o) { return objectOf(lookup(objectParents, o)); };
-  objectCalls.handleEvent = [](aObject* o, aEvent* e) {
-    call(CALL_HANDLE, int32_t(idOf(o)));
-    logEvent(e);
-  };
-  objectCalls.enter = [](aObject* o) { call(CALL_ENTER, int32_t(idOf(o))); };
-  objectCalls.leave = [](aObject* o) { call(CALL_LEAVE, int32_t(idOf(o))); };
-  objectCalls.startModal = [](aObject* o, int32_t v) { call(CALL_START_MODAL, int32_t(idOf(o)) + v); };
   display.beep = [] { call(CALL_BEEP, 0); };
 }
 
@@ -1689,6 +1715,7 @@ PROBE void probe_input_objects(int32_t n, const uint32_t* ids, const uint32_t* f
   objectIds.assign(ids, ids + n);
   objectFinds.assign(finds, finds + n);
   objectParents.assign(parents, parents + n);
+  for (int32_t i = 0; i < n; ++i) objectOf(ids[i])->parent = objectOf(parents[i]);  // the field, +0x474
   probeCursorBase = cursorBase;
   probeTactical = tactical != 0;
 }
@@ -1798,4 +1825,329 @@ PROBE void probe_mouse_buffer(int32_t erase, uint8_t* frame, int32_t width, int3
   std::memcpy(buffer, MouseBuffer, size_t(room));
   shell.offScreenPointer = nullptr;
   mouse.cursorShapes = nullptr;
+}
+
+// ---- The interface's base (MC1-40): aFont, aObject, the timer manager: test_gui.py ----
+#include "Engine/cfont.h"
+#include "gui/afont.h"
+#include "gui/aport.h"
+#include "gui/atimer.h"
+
+namespace {
+void guiProbeHeap() {
+  if (!guiHeap) {
+    guiHeap = new UserHeap;
+    guiHeap->init(0x4000000, "GuiHeap");
+  }
+}
+
+// A window and pane on caller memory (VFX's 32-bit layouts are the emulator's; these are the port's).
+struct ProbePane {
+  WINDOW window;
+  PANE pane;
+};
+ProbePane probePane(uint8_t* buffer, int32_t w, int32_t h, const int32_t* pane) {
+  ProbePane p{};
+  p.window.buffer = buffer;
+  p.window.x_max = w - 1;
+  p.window.y_max = h - 1;
+  p.pane = PANE{&p.window, pane[0], pane[1], pane[2], pane[3]};
+  return p;
+}
+
+aFont probeFont;
+}  // namespace
+
+// The font's file (its bytes; none: no font loaded, data 0).
+PROBE void probe_afont_set(const uint8_t* bytes, int32_t size) {
+  guiProbeHeap();
+  probeFont.destroy();
+  for (int32_t i = 0; i < 0x100; ++i) probeFont.colors[i] = uint8_t(i);
+  if (size <= 0) return;
+  // Zeros after it, as test_gui.py's emulator side: characters past a short table read on (docs/fonts.md).
+  probeFont.data = static_cast<uint8_t*>(guiHeap->malloc(uint32_t(size) + 0x10000));
+  std::memset(probeFont.data, 0, size_t(size) + 0x10000);
+  std::memcpy(probeFont.data, bytes, size_t(size));
+}
+// 0 height, 1 width(text), 2 width(text[0]), 3 charactersToWidth(text, a, b). The text may be changed (and put
+// back): it comes out too.
+PROBE int32_t probe_afont_measure(int32_t which, uint8_t* text, int32_t a, int32_t b) {
+  switch (which) {
+    case 0: return probeFont.height();
+    case 1: return probeFont.width(text);
+    case 2: return probeFont.width(text[0]);
+    default: return probeFont.charactersToWidth(text, a, b);
+  }
+}
+// 0 writeChar(text[0]), 1 writeString(text, maxWidth), 2 writeStringToNewline; noFont: through no font at all. Into
+// a w by h window over `buffer`, on the pane (x0, y0, x1, y1).
+PROBE int32_t probe_afont_write(int32_t which, int32_t noFont, uint8_t* buffer, int32_t w, int32_t h,
+                                const int32_t* pane, int32_t x, int32_t y, uint8_t* text, int32_t maxWidth) {
+  ProbePane p = probePane(buffer, w, h, pane);
+  aFont* f = noFont ? nullptr : &probeFont;
+  switch (which) {
+    case 0: return aFont::writeChar(f, &p.pane, x, y, text[0]);
+    case 1: return aFont::writeString(f, &p.pane, x, y, text, maxWidth);
+    default: return aFont::writeStringToNewline(f, &p.pane, x, y, text);
+  }
+}
+
+// A FontElement made (on the stack: the pool isn't what's tested) and drawn into globalPane on the pane. out: its
+// depth's bits, active, x and y's bits, whether it has a font and a text.
+PROBE void probe_font_element(int32_t noFont, int32_t noText, uint8_t* buffer, int32_t w, int32_t h,
+                              const int32_t* pane, float x, float y, char* text, int32_t depth, uint32_t* out) {
+  ProbePane p = probePane(buffer, w, h, pane);
+  FontElement e(noFont ? nullptr : &probeFont, vector_2d{x, y}, noText ? nullptr : text, depth);
+  std::memcpy(&out[0], &e.depth, 4);
+  out[1] = uint32_t(e.active);
+  std::memcpy(&out[2], &e.at.x, 4);
+  std::memcpy(&out[3], &e.at.y, 4);
+  out[4] = e.font != nullptr;
+  out[5] = e.text != nullptr;
+  PANE* const saved = globalPane;
+  globalPane = &p.pane;
+  e.draw();
+  globalPane = saved;
+}
+
+namespace {
+// The objects of test_gui.py's trees: plain aObjects (the program's heap, so the tree can be thrown away whole).
+class GuiProbeObject : public aObject {
+ public:
+  static void* operator new(size_t size) { return ::operator new(size); }
+  static void operator delete(void* p) { ::operator delete(p); }
+};
+std::vector<GuiProbeObject*> guiObjects;
+std::vector<uint8_t> guiScreen;
+
+int32_t guiIndex(const aObject* o) {
+  if (!o) return -1;
+  for (size_t i = 0; i < guiObjects.size(); ++i)
+    if (guiObjects[i] == o) return int32_t(i);
+  return -2;  // not one of ours
+}
+}  // namespace
+
+// A new set of n objects (made, not initialized) on a w by h screen: screenPort that size over the screen buffer
+// (filled with `fill`), the application that size, the last object screenWindow.
+PROBE void probe_aobj_reset(int32_t n, int32_t w, int32_t h, int32_t fill) {
+  guiProbeHeap();
+  for (GuiProbeObject* o : guiObjects) {  // thrown away without destroy (as test_gui.py's emulator side)
+    o->portValue = nullptr;
+    o->frameValue = nullptr;
+    o->numChildren = 0;
+    o->parent = nullptr;
+    delete o;
+  }
+  guiObjects.clear();
+  aSystem* a = probeApp();
+  a->screenWidth = w;
+  a->screenHeight = h;
+  a->grabbedObjectValue = a->textObjectValue = a->currentObjectValue = a->modalObjectValue = nullptr;
+  if (!screenPort) screenPort = new aPort;
+  if (screenPort->bitmap()) screenPort->bitmap()->buffer = nullptr;  // the last screen's (not guiHeap's)
+  screenPort->destroy();
+  screenPort->init(w, h);
+  guiScreen.assign(size_t(w) * size_t(h), uint8_t(fill));
+  screenPort->bitmap()->buffer = guiScreen.data();
+  for (int32_t i = 0; i < n; ++i) guiObjects.push_back(new GuiProbeObject);
+  events.screenWindow = guiObjects.empty() ? nullptr : guiObjects.back();
+}
+
+// One call on object i (test_gui.py's OPS, in order); its result.
+PROBE int32_t probe_aobj_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c, int32_t d, int32_t e) {
+  aObject* o = guiObjects[size_t(i)];
+  auto obj = [](int32_t k) -> aObject* { return k < 0 ? nullptr : guiObjects[size_t(k)]; };
+  switch (op) {
+    case 0: return o->init(a, b, c, d, nullptr);
+    case 1: o->addChild(obj(a)); return 0;
+    case 2: o->removeChild(obj(a)); return 0;
+    case 3: o->setDepth(a); return 0;
+    case 4: o->bringToFront(a); return 0;
+    case 5: o->moveTo(a, b, c); return 0;
+    case 6: o->resize(a, b); return 0;
+    case 7: return o->globalX();
+    case 8: return o->globalY();
+    case 9: return guiIndex(o->findObject(a, b));
+    case 10: return o->pointInside(a, b);
+    case 11: return o->rectIntersect(a, b, c, d);
+    case 12: return o->rectIntersect(GuiRect{a, b, c, d});
+    case 13: return guiIndex(o->child(a));
+    case 14: return guiIndex(o->foremostChild(a));
+    case 15: o->setState(a); return 0;
+    case 16: o->HideMe(a); return 0;
+    case 17: o->display(); return 0;
+    case 18: o->draw(); return 0;
+    case 19: o->drawFramed(a, b); return 0;
+    case 20: o->drawBox(uint8_t(a), b, c, d, e); return 0;
+    case 21: o->FillBox(int16_t(a), int16_t(b), int16_t(c), int16_t(d), uint8_t(e)); return 0;
+    case 22: o->SetBit(a, b, uint8_t(c)); return 0;
+    case 23: o->setBackColor(a); return 0;
+    case 24: o->SetHideDirection(a); return 0;
+    case 25: o->SetTransparent(a); return 0;
+    case 26: o->ShowGUIWindow(a); return 0;
+    case 27: o->gridSnap = a; return 0;
+    case 28: o->iconize(); return 0;
+    case 29: o->maximize(); return 0;
+    case 30: o->normalize(); return 0;
+    case 31: return o->numberOfChildren();
+    default: return o->startDrag(a, b), 0;
+  }
+}
+
+// Object i's fields (test_gui.py's FIELDS order), its port's size, then its children by index.
+PROBE int32_t probe_aobj_state(int32_t i, int32_t* out) {
+  aObject* o = guiObjects[size_t(i)];
+  int32_t* p = out;
+  *p++ = o->gridSnap;
+  const PANE* f = o->frameValue;
+  *p++ = f ? 1 : 0;
+  *p++ = f ? f->x0 : 0;
+  *p++ = f ? f->y0 : 0;
+  *p++ = f ? f->x1 : 0;
+  *p++ = f ? f->y1 : 0;
+  for (int32_t v : {o->widthValue, o->heightValue, o->xValue, o->yValue, o->depthValue, o->maxW, o->maxH, o->maxX,
+                    o->maxY, o->normalW, o->normalH, o->normalX, o->normalY, o->iconW, o->iconH, o->iconX, o->iconY,
+                    o->stateValue, o->showing, int32_t(o->field58), o->hidden, o->slide, int32_t(o->hideDirection),
+                    o->savedX, o->savedY, o->transparent, o->numChildren, guiIndex(o->parent), o->dragX, o->dragY,
+                    o->draggingValue, o->animating, o->backColorValue})
+    *p++ = v;
+  *p++ = o->portValue ? o->portValue->width() : -9;
+  *p++ = o->portValue ? o->portValue->height() : -9;
+  const int32_t n = std::min(std::max(o->numChildren, 0), 255);
+  for (int32_t k = 0; k < n; ++k) *p++ = guiIndex(o->childList[k]);
+  return int32_t(p - out);
+}
+
+// Object i's port's pixels (width times height), or the screen's (i -1).
+PROBE int32_t probe_aobj_pixels(int32_t i, uint8_t* out) {
+  if (i < 0) {
+    std::memcpy(out, guiScreen.data(), guiScreen.size());
+    return int32_t(guiScreen.size());
+  }
+  aPort* port = guiObjects[size_t(i)]->portValue;
+  if (!port || !port->bits()) return 0;
+  const size_t n = size_t(port->width()) * size_t(port->height());
+  std::memcpy(out, port->bits(), n);
+  return int32_t(n);
+}
+// Object i's port's pixels set (as many as it has).
+PROBE void probe_aobj_set_pixels(int32_t i, const uint8_t* in) {
+  aPort* port = guiObjects[size_t(i)]->portValue;
+  if (!port || !port->bits()) return;
+  std::memcpy(port->bits(), in, size_t(port->width()) * size_t(port->height()));
+}
+
+namespace {
+// The timer tests' objects: each logs the events it gets and then does its action (test_gui.py's): 0 nothing,
+// 1 RemoveTimer(this, its id), 2 RemoveTimers(this), 3 AddTimer(this, its id, 0, 0, 0, 0).
+std::vector<int32_t> timerLog;
+class TimerProbeObject : public aObject {
+ public:
+  static void* operator new(size_t size) { return ::operator new(size); }
+  static void operator delete(void* p) { ::operator delete(p); }
+  void handleEvent(aEvent* e) override {
+    timerLog.push_back(index);
+    timerLog.push_back(e->type);
+    timerLog.push_back(int32_t(e->wParam));
+    if (action == 1) application->RemoveTimer(this, int16_t(actionId));
+    if (action == 2) application->RemoveTimers(this);
+    if (action == 3) application->AddTimer(this, int16_t(actionId), 0, 0, 0, 0);
+    timerLog.push_back(application->timerManager->whackCount);  // the removals left waiting for the unlock
+  }
+  int32_t index = 0, action = 0, actionId = 0;
+};
+std::vector<TimerProbeObject*> timerObjects;
+uint32_t timerTick = 0;
+int32_t timerIndex(const aObject* o) {
+  for (size_t i = 0; i < timerObjects.size(); ++i)
+    if (timerObjects[i] == o) return int32_t(i);
+  return o ? -2 : -1;
+}
+}  // namespace
+
+// A new manager (made, Init) and n objects; the clock at tick.
+PROBE void probe_timer_reset(int32_t n) {
+  guiProbeHeap();
+  aSystem* a = probeApp();
+  if (a->timerManager) {
+    a->timerManager->destroy();
+    aTimerManager::operator delete(a->timerManager);
+  }
+  a->numCallbacks = 0;
+  for (auto& c : a->callbacks) c = nullptr;
+  a->timerManager = new aTimerManager;
+  a->timerManager->Init();
+  for (TimerProbeObject* o : timerObjects) {
+    o->parent = nullptr;
+    delete o;
+  }
+  timerObjects.clear();
+  for (int32_t i = 0; i < n; ++i) {
+    timerObjects.push_back(new TimerProbeObject);
+    timerObjects.back()->index = i;
+  }
+  timerLog.clear();
+  display.tickCount = [] { return timerTick; };
+}
+PROBE void probe_timer_object(int32_t i, int32_t action, int32_t id) {
+  timerObjects[size_t(i)]->action = action;
+  timerObjects[size_t(i)]->actionId = id;
+}
+PROBE void probe_timer_clock(uint32_t tick, float scenarioTime) {
+  timerTick = tick;
+  events.scenarioTime = scenarioTime;
+}
+// 0 AddTimer, 1 AddUniqueTimer, 2 RemoveTimer(object, id), 3 RemoveTimers(object), 4 RemoveTimer(index), 5 the
+// callback (each frame's), 6 GetTimer(index) (its object), 7 GetTimer(object, id) (its index in the list).
+PROBE int32_t probe_timer_op(int32_t op, int32_t object, int32_t id, int32_t interval, int32_t type, int32_t param,
+                             int32_t scenarioTimed) {
+  aTimerManager* m = application->timerManager;
+  aObject* o = object < 0 ? nullptr : timerObjects[size_t(object)];
+  switch (op) {
+    case 0: return m->AddTimer(o, int16_t(id), uint32_t(interval), type, param, scenarioTimed);
+    case 1: return m->AddUniqueTimer(o, int16_t(id), uint32_t(interval), type, param, scenarioTimed);
+    case 2: m->RemoveTimer(o, int16_t(id)); return 0;
+    case 3: m->RemoveTimers(o); return 0;
+    case 4: m->RemoveTimer(id); return 0;
+    case 5: TimerCallback(); return 0;
+    case 6: {
+      aTimer* t = m->GetTimer(int16_t(id));
+      return t ? timerIndex(t->object) : -1;
+    }
+    default: {
+      aTimer* t = m->GetTimer(o, int16_t(id));
+      for (int32_t i = 0; i < m->count; ++i)
+        if (m->slot(i) == t) return i;
+      return -1;
+    }
+  }
+}
+// The manager: count, whackCount, locked, whether its callback is in the application's, then each timer's
+// (object, id, interval, last, type, param, flag), then the waiting removals' (object, id); the log since reset.
+PROBE int32_t probe_timer_state(int32_t* out, int32_t* log, int32_t* nLog, int32_t room) {
+  aTimerManager* m = application->timerManager;
+  int32_t* p = out;
+  *p++ = m->count;
+  *p++ = m->whackCount;
+  *p++ = m->locked;
+  int32_t in = 0;
+  for (int32_t i = 0; i < application->numCallbacks; ++i)
+    if (application->callbacks[i] == m->callback) in = 1;
+  *p++ = in;
+  *p++ = application->numCallbacks;
+  for (int32_t i = 0; i < m->count && i < 99; ++i) {
+    const aTimer* t = m->slot(i);
+    for (int32_t v : {timerIndex(t->object), int32_t(t->id), int32_t(t->interval), int32_t(t->last), t->eventType,
+                      t->param, t->scenarioTimed})
+      *p++ = v;
+  }
+  for (int32_t k = 0; k < m->whackCount && k < 99; ++k) {
+    void* w = m->whackObject(k);
+    *p++ = w ? timerIndex(static_cast<aObject*>(w)) : -1;
+    *p++ = m->whackId(k);
+  }
+  *nLog = int32_t(timerLog.size());  // all of it; `room` entries copied (the caller asks again with more)
+  std::memcpy(log, timerLog.data(), size_t(std::min(*nLog, room)) * 4);
+  return int32_t(p - out);
 }

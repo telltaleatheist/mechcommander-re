@@ -19,6 +19,7 @@
 #include "check.h"
 #include "frontend/sdl/app.h"
 #include "frontend/sdl/display_sdl.h"
+#include "gui/afont.h"
 #include "gui/asystem.h"
 #include "gui/debugstart.h"
 #include "gui/winput.h"
@@ -375,4 +376,103 @@ TEST(sdl_input_becomes_the_games_events) {
   EXPECT(find(0, 2) == got.size() && find(0, 5) == got.size());  // no other types
   // The frame shown last: the picture with the arrow at 200, 150, nothing left where it was.
   EXPECT(last == withCursor(want.pixels, 200, 150));
+}
+
+// The interface's fonts (MC1-40): start loads the 26 (each the file's bytes, in its place in the table by color and
+// size; the drop fonts small and medium only; systemFont the grey); the debug start's window shows over the picture,
+// framed (its outline 0x10, the light and dark lines in from it), filled with 0x16 and a line of text in each of its
+// 13 rows; stop frees the fonts and clears their globals, the table keeping its old pointers (as the original's).
+TEST(mcg_loads_the_interface_fonts_and_shows_a_window) {
+  headless();
+  const Expected want = expected();
+  static bool fontsChecked = false;
+  static int fontsWrong = 0;
+  fontsChecked = false;
+  fontsWrong = 0;
+  const fs::path before = fs::current_path();
+  fs::current_path(install());
+  const std::string dir = std::string(MCG_TEST_TMP) + "/mcg_window";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  setWriteFolder(dir);
+  EXPECT(loadStringResources("MCX.EXE"));
+  sdlfe::useSdlDisplay();
+  DebugStart d;
+  d.gif = kGif;
+  d.frames = 4;
+  d.screenshotFrame = 2;
+  d.window = true;
+  shell.shotNum = 0;  // the screenshots are counted for the process (the original's): this one is scrn0001
+  d.eachFrame = [](int32_t frame) {
+    if (frame != 1) return;
+    fontsChecked = true;
+    static const char* const kNames[10] = {"blkfnt", "red", "yellow", "green", "blue",
+                                           "gryfnt", "white", "dim", "yelldrp", "bluedrp"};
+    aFont* const named[3][10] = {
+        {guiFonts.blackFont, guiFonts.redFont, guiFonts.yellowFont, guiFonts.greenFont, guiFonts.blueFont,
+         guiFonts.greyFont, guiFonts.whiteFont, guiFonts.dimFont, guiFonts.yellowDropFont, guiFonts.blueDropFont},
+        {guiFonts.medBlackFont, guiFonts.medRedFont, guiFonts.medYellowFont, guiFonts.medGreenFont,
+         guiFonts.medBlueFont, guiFonts.medGreyFont, guiFonts.medWhiteFont, guiFonts.medDimFont,
+         guiFonts.yellowDropFont, guiFonts.blueDropFont},
+        {guiFonts.lgBlackFont, guiFonts.lgRedFont, guiFonts.lgYellowFont, guiFonts.lgGreenFont, guiFonts.lgBlueFont,
+         guiFonts.lgGreyFont, guiFonts.lgWhiteFont, guiFonts.lgDimFont, nullptr, nullptr}};
+    for (int size = 0; size < 3; ++size)
+      for (int c = 0; c < 10; ++c) {
+        aFont* f = guiFonts.fonts[c][size];
+        if (f != named[size][c]) ++fontsWrong;
+        if (!f) continue;
+        const std::string file = std::string("data\\fonts\\") + kNames[c] +
+                                 (c >= 8 ? "" : size == 1 ? "10" : size == 2 ? "12" : "") + ".fnt";
+        File in;
+        if (in.open(file.c_str(), READ, 50) != 0) {
+          ++fontsWrong;
+          continue;
+        }
+        std::vector<uint8_t> bytes(in.fileSize());
+        in.read(bytes.data(), uint32_t(bytes.size()));
+        in.close();
+        if (!f->data || std::memcmp(f->data, bytes.data(), bytes.size()) != 0) ++fontsWrong;
+        for (int k = 0; k < 256; ++k) fontsWrong += f->colors[k] != k;
+      }
+    if (guiFonts.systemFont != guiFonts.greyFont || !guiFonts.greyFont) ++fontsWrong;
+  };
+  installDebugStart(d);
+  char line[] = "";
+  EXPECT(WinMain(line) == 0);
+  display = headlessDisplay();
+  gameHooks = GameHooks{};
+  setWriteFolder("");
+  fs::current_path(before);
+  SDL_Quit();
+  EXPECT(fontsChecked);
+  EXPECT(fontsWrong == 0);
+  // Freed: the globals cleared, the table as it was.
+  EXPECT(!guiFonts.blackFont && !guiFonts.systemFont && !guiFonts.lgDimFont && !guiFonts.blueDropFont);
+  EXPECT(guiFonts.fonts[0][0] != nullptr && guiFonts.fonts[7][2] != nullptr && guiFonts.fonts[8][2] == nullptr);
+  const std::vector<uint8_t> tga = readAll(dir + "/scrn0001.tga");
+  EXPECT(tga.size() == 18 + 768 + 640 * 480);
+  if (tga.size() != 18 + 768 + 640 * 480) return;
+  const uint8_t* px = tga.data() + 18 + 768;
+  const auto at = [&](int x, int y) { return px[y * 640 + x]; };
+  const int x0 = 120, y0 = 90, x1 = 519, y1 = 389;  // the window: 400 by 300 at 120, 90
+  int outside = 0;
+  for (int y = 0; y < 480; ++y)
+    for (int x = 0; x < 640; ++x)
+      if ((x < x0 || x > x1 || y < y0 || y > y1) && at(x, y) != want.pixels[size_t(y) * 640 + size_t(x)]) ++outside;
+  EXPECT(outside == 0);
+  EXPECT(at(x0, y0) == 0x10 && at(x1, y0) == 0x10 && at(x0, y1) == 0x10 && at(x1, y1) == 0x10);
+  EXPECT(at(x0 + 1, y0 + 1) == 0xc && at(x0 + 2, y0 + 2) == 0xa);      // light, top left
+  EXPECT(at(x1 - 1, y1 - 1) == 4 && at(x1 - 2, y1 - 2) == 6);          // dark, bottom right
+  EXPECT(at(x0 + 300, y1 - 10) == 0x16 && at(x1 - 10, y0 + 200) == 0x16);  // filled
+  // Each line of text: some pixel in its rows that isn't the fill.
+  int rowsTop = y0 + 8, linesSeen = 0;
+  const int heights[13] = {8, 8, 8, 8, 8, 8, 8, 7, 8, 8, 8, 10, 12};  // the fonts' rows (docs/fonts.md)
+  for (int k = 0; k < 13; ++k) {
+    bool seen = false;
+    for (int y = rowsTop; y < rowsTop + heights[k] && !seen; ++y)
+      for (int x = x0 + 10; x < x0 + 300 && !seen; ++x) seen = at(x, y) != 0x16;
+    linesSeen += seen;
+    rowsTop += heights[k] + 2;
+  }
+  EXPECT(linesSeen == 13);
 }

@@ -30,6 +30,8 @@ plain words for players.
   (`AlphaPal.ini`), the status bars, the terrain tiles and overlays, and the sprite encoder.
 - `shell.md`: the application shell: the start and end, the window and its messages, the main loop, the screen and
   its colors, the command line, and the display layer SDL fills.
+- `gui.md`: the interface's base: its fonts, the objects every screen is made of (their tree, drawing, states and
+  slides), their drawing surfaces and animations, and the timers.
 - `drawlist.md`: the draw list: each frame's elements (lines, ellipses, shapes, polygons) gathered in groups, sorted
   by depth and drawn, and the pool they are made in.
 - `heaps.md`: the game's memory pools (`HeapManager`, `UserHeap`), its lists, priority queue and sorting, and the memory routines.

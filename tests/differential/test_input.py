@@ -4,7 +4,7 @@
 
 Both sides get the same Windows input (GetKeyState, GetAsyncKeyState and GetMessagePos stood in for on the
 original's side; the port's own winput fed the same presses) and the same objects: a few, each with what
-findObject gives on it and its parent, whose calls (handleEvent, enter, leave, startModal) are recorded with each
+findObject gives on it and its parent, whose calls (handleEvent, enter, leave, bringToFront) are recorded with each
 event in the original's 0x28-byte layout. After each call the recorded calls and events and every global the code
 touches are compared.
 
@@ -77,7 +77,7 @@ APP = [0xaa0, 0xaa4, 0xaa8, 0xaac, 0xb08, 0xadc, 0xae0, None, 0xaf8, 0xafc, 0xb0
 APP_NAMES = ['grabbed', 'text', 'current', 'modal', 'cursor', 'cursorType', '+0xae0', 'AG_mouseFrame',
              'scrollLeft', 'scrollTop', 'scrollRight', 'scrollBottom']
 CALL_BETTY, CALL_HEAL, CALL_DEADEYE, CALL_REVEAL, CALL_DISABLE, CALL_KILL, CALL_INTERFACE, CALL_HANDLE, CALL_ENTER, \
-    CALL_LEAVE, CALL_BEEP, CALL_START_MODAL = range(1, 13)
+    CALL_LEAVE, CALL_BEEP, CALL_BRING_TO_FRONT = range(1, 13)
 VK_SHIFT, VK_CONTROL, VK_MENU, VK_LBUTTON, VK_RBUTTON = 0x10, 0x11, 0x12, 1, 2
 # The event's bytes the original leaves as they were on the stack (padding): never compared. Where clear() leaves
 # wParam and lParam too (CheckMouse's, setText's), those aren't either.
@@ -194,7 +194,7 @@ class Input:
         o.u32(self.ovt + 0x54, self.slot(handle, 4))
         o.u32(self.ovt + 0xa4, self.slot(lambda o_: log(CALL_ENTER, o_.ecx)))
         o.u32(self.ovt + 0xa8, self.slot(lambda o_: log(CALL_LEAVE, o_.ecx)))
-        o.u32(self.ovt + 0x80, self.slot(lambda o_: log(CALL_START_MODAL, o_.ecx + o_.arg(0)), 4))
+        o.u32(self.ovt + 0x80, self.slot(lambda o_: log(CALL_BRING_TO_FRONT, o_.ecx + o_.arg(0)), 4))
         self.objects = []
         for _ in range(5):
             a = o.alloc(0x480)
