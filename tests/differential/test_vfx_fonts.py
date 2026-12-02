@@ -158,9 +158,9 @@ def main():
                 counts['clipped'] += 1
             else:
                 text = bytes(r.randrange(1, count) for _ in range(r.choice((0, r.randint(1, 12)))))
-                # An empty string's terminator is drawn and the byte after it read (docs/fonts.md): both sides
-                # have the same bytes there.
-                tail = bytes(r.randrange(1, count) for _ in range(r.randint(0, 3))) + b'\0'
+                # An empty string draws character 0; the original then reads the byte after the end, the port
+                # stops (FIX (bug), docs/fonts.md): a second 0 there, so both stop.
+                tail = b'\0'
                 o.write(otext, text + b'\0' + tail)
                 ptext = ctypes.create_string_buffer(text + b'\0' + tail)
                 a = v.call(STRING_DRAW, v.panes[1], px, py, ofont, otext, ox)

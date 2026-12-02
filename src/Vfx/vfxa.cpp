@@ -639,11 +639,56 @@ int32_t VFX_shape_list(const uint8_t* shapeTable, uint32_t* indexList) {
 // ---- Fonts (docs/fonts.md) ----
 
 namespace {
-// The character's place: the font plus its offset, added in 32 bits as the original's are (an offset of 0xffffffff
-// is the byte before the font). Fonts of 140 offsets take characters 140 on from their pixels (docs/fonts.md).
-const uint8_t* glyph(const uint8_t* font, int32_t character) {
-  return font + int32_t(u32at(font + int32_t(uint32_t(character) * 4 + 0x10)));
+// A character's place in the font, and whether it may be drawn. FIX (A) (docs/fonts.md): the original adds any
+// offset it finds, and a character past the font's table (140 to 255 in the fonts of 140 offsets) takes its
+// "offset" from pixels, which points anywhere. The port keeps only what lies in the font's data: its head, its
+// table, and the pixels of the characters the table holds (where they end is worked out from them). A character
+// in the table is drawn as the original does while its pixels lie in the data; one past the table is never drawn.
+// Either has a width only when its offset lands inside the data; otherwise there is no character (null).
+struct Glyph {
+  const uint8_t* at;
+  bool drawable;
+};
+
+int32_t tableCount(const uint8_t* font) {
+  const int32_t n = int32_t(u32at(font + 4));
+  return n < 0 ? 0 : n;
 }
+
+// The end of the font's data: past its table and every character the table holds.
+uint64_t fontEnd(const uint8_t* font) {
+  const int32_t n = tableCount(font);
+  const int64_t rows = int32_t(u32at(font + 8));
+  uint64_t end = 0x10 + uint64_t(n) * 4;
+  for (int32_t i = 0; i < n; ++i) {
+    const uint32_t off = u32at(font + 0x10 + size_t(i) * 4);
+    if (off < 0x10 + uint64_t(n) * 4) continue;  // not in the data: no pixels of its own
+    const int64_t w = int32_t(u32at(font + off));
+    const uint64_t e = uint64_t(off) + 4 + uint64_t(w > 0 && rows > 0 ? w * rows : 0);
+    if (e > end) end = e;
+  }
+  return end;
+}
+
+Glyph glyph(const uint8_t* font, int32_t character) {
+  const int32_t n = tableCount(font);
+  const uint64_t tableEnd = 0x10 + uint64_t(n) * 4;
+  const bool inTable = uint32_t(character) < uint32_t(n);
+  const uint64_t slot = 0x10 + uint64_t(uint32_t(character)) * 4;
+  if (inTable) {
+    const uint32_t off = u32at(font + slot);
+    if (off >= tableEnd) return {font + off, true};  // the shipped fonts' every character: within the data
+  }
+  // Anything else is checked against where the data ends.
+  const uint64_t end = fontEnd(font);
+  if (slot + 4 > end) return {nullptr, false};
+  const uint32_t off = u32at(font + slot);
+  if (uint64_t(off) + 4 > end) return {nullptr, false};
+  if (!inTable) return {font + off, false};
+  const int64_t w = int32_t(u32at(font + off)), rows = int32_t(u32at(font + 8));
+  return {font + off, uint64_t(off) + 4 + uint64_t(w > 0 && rows > 0 ? w * rows : 0) <= end};
+}
+
 // Whether adding d to n leaves n at 0 or below (the original's add, then jle: the true sum's sign).
 bool shrinksAway(int32_t& n, int32_t d) {
   const int64_t sum = int64_t(n) + d;
@@ -656,8 +701,10 @@ bool shrinksAway(int32_t& n, int32_t d) {
 int32_t VFX_font_height(const uint8_t* font) { return int32_t(u32at(font + 8)); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0077149b _VFX_character_width (VFX_character_width)
+// FIX (A): 0 for a character outside the font's data (glyph, above).
 int32_t VFX_character_width(const uint8_t* font, int32_t character) {
-  return int32_t(u32at(glyph(font, character)));
+  const Glyph g = glyph(font, character);
+  return g.at ? int32_t(u32at(g.at)) : 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x007714bb _VFX_character_draw (VFX_character_draw)
@@ -671,10 +718,12 @@ int32_t VFX_character_draw(PANE* pane, int32_t x, int32_t y, const uint8_t* font
   x = add32(x, pane->x0);
   y = add32(y, pane->y0);
   int32_t rows = VFX_font_height(font);
-  const uint8_t* g = glyph(font, character);
-  const int32_t width = int32_t(u32at(g));
+  const Glyph g = glyph(font, character);
+  if (!g.at) return 0;  // FIX (A): no character in the font's data (glyph, above)
+  const int32_t width = int32_t(u32at(g.at));
   if (width == 0) return 0;
-  const uint8_t* src = g + 4;
+  if (!g.drawable) return width;  // FIX (A): past the table, or its pixels past the data: its width, nothing drawn
+  const uint8_t* src = g.at + 4;
   int32_t cols = width;
   // The right edge, then the left, then the bottom, then the top.
   int32_t e = sub32(sub32(add32(c.x1, 1), cols), x);
@@ -709,16 +758,17 @@ int32_t VFX_character_draw(PANE* pane, int32_t x, int32_t y, const uint8_t* font
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0077164e _VFX_string_draw (VFX_string_draw)
-// Each character at x, x moved on by what VFX_character_draw returns. Returns the last one's result. Quirk (kept):
-// the first byte is drawn before the end is checked, so an empty string draws character 0.
+// Each character at x, x moved on by what VFX_character_draw returns. Returns the last one's result. The first
+// byte is drawn before the end is checked, so an empty string draws character 0 (kept). FIX (bug): it stops there;
+// the original goes on to the byte after the string's end, and draws on until a 0 (docs/fonts.md).
 int32_t VFX_string_draw(PANE* pane, int32_t x, int32_t y, const uint8_t* font, const char* string,
                         const uint8_t* translate) {
   const auto* s = reinterpret_cast<const uint8_t*>(string);
-  int32_t r;
-  do {
-    r = VFX_character_draw(pane, x, y, font, *s, translate);
+  int32_t r = VFX_character_draw(pane, x, y, font, *s, translate);
+  if (*s == 0) return r;
+  for (++s; *s; ++s) {
     x = add32(x, r);
-    ++s;
-  } while (*s);
+    r = VFX_character_draw(pane, x, y, font, *s, translate);
+  }
   return r;
 }

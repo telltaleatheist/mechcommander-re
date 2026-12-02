@@ -7,6 +7,10 @@ Every place the rebuild differs from the original program, marked at the line wi
 - **FIX (bug):** bugs whose intent is clear (crashes, typos, misplaced data);
 - **FIX (trap):** copy protection and anti-tamper, removed.
 
+A quirk of the original is kept exactly when it stays inside memory the game owns. When it reads or writes outside
+(past a buffer, through a pointer taken from data), it can't match the original anyway, since the memory there
+differs, and can only crash: it is guarded as FIX (A), and its doc says so (decided 2026-12-02, MC1-31).
+
 Fixes that change play sit behind the one bug-fix switch, off for the differential tests. Each has a line in
 `CHANGES.md` in plain words.
 
@@ -48,6 +52,8 @@ Fixes that change play sit behind the one bug-fix switch, off for the differenti
 | FIX (bug) | `src/Lib/Cident.cpp` `FullPathFileName::init` | `0x00644940` | A null extension is left off; the original measures it first and faults. |
 | FIX (A) | `src/Color/Color.h` `activatePaletteHook` | `aSystem::activatePalette` `0x006151c0` (4 sites) | The palette put on screen through DirectDraw: a hook, set when the window is on SDL. |
 | FIX (bug) | `src/Vfx/vfxa.cpp` `VFX_character_draw` | `0x007714bb` | A font of no rows, or a character of negative width, draws nothing; the original counts down from 0 through 2^32. No shipped font has either (`docs/fonts.md`). |
+| FIX (A) | `src/Vfx/vfxa.cpp` `VFX_character_draw`, `VFX_character_width` | `0x007714bb`, `0x0077149b` | A character past its font's offset table (140 to 255 in the seven fonts of 140), or whose offset or pixels fall outside the font's data, is never drawn; its width is the one its offset finds inside the data, else 0. The original follows any offset into whatever memory is there (`docs/fonts.md`). |
+| FIX (bug) | `src/Vfx/vfxa.cpp` `VFX_string_draw` | `0x0077164e` | An empty string draws character 0 and stops; the original reads on past the string's end and draws until a 0. |
 
 ## Candidates
 

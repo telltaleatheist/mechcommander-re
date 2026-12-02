@@ -23,9 +23,17 @@ characters of width 0) have 770; `BLUE12`, `GREEN12`, `RED12`, `YELLOW12`, `DIM`
 **140**; `YELLDRP` and `BLUEDRP` (8 rows) have 280. `DIM` has 7 rows.
 
 The routines always read 256 offsets. In a font of 140, characters 140 to 255 take their "offsets" from the first
-characters' pixels: mostly `0xffffffff` (in 32 bits the byte before the font), or a width read as an offset. Those
-characters draw garbage from whatever memory is there; English text never uses them. The port adds the offsets in 32
-bits as the original does; the tests draw only each font's own characters.
+characters' pixels: mostly `0xffffffff` (in 32 bits the byte before the font), or a width read as an offset. In the
+original those characters draw garbage from whatever memory is there; English text never uses them.
+
+**FIX (A) (MC1-31):** what lies outside the font can't match the original anyway (the memory there differs), so the
+port keeps to the font's data: its head, its table, and the pixels of the characters the table holds (where those
+end is worked out from them). A character in the table whose pixels lie in the data is drawn as the original does
+(every character of every shipped font). A character past the table, or whose pixels would run past the data, is
+never drawn; its width (what `VFX_character_width` returns, and how far `VFX_character_draw` steps) is the number
+its offset finds inside the data, or 0 when the offset lands outside it. `test_vfx_font_bounds.cpp` checks every
+character number of a 140-offset font, and some far out, with the font in an allocation of exactly its size, under
+the address sanitizer too; the differential test draws each font's own characters.
 
 - **`VFX_font_height(font)`** (`0x00771488`): `+0x08`.
 - **`VFX_character_width(font, c)`** (`0x0077149b`): the character's width.
@@ -38,8 +46,9 @@ bits as the original does; the tests draw only each font's own characters.
   character of width 0 returns 0.
 - **`VFX_string_draw(pane, x, y, font, text, table)`** (`0x0077164e`): each character at `x`, then `x` moved on by
   what `VFX_character_draw` returned. Returns the last character's result. It draws the first byte before checking
-  for the end, so **an empty string draws character 0 and then reads on past its own end**, drawing whatever
-  follows until a zero (kept; the test gives both sides the same bytes there).
+  for the end, so **an empty string draws character 0** (kept). The original then reads on past the string's end,
+  drawing whatever follows until a zero; the port stops (FIX (bug), MC1-31, checked under the address sanitizer
+  with the string in an allocation of one byte).
 
 FIX (bug): a font of no rows, or a character of negative width, draws nothing; the original would count its rows
 down from 0 through 2^32. No shipped font has either.

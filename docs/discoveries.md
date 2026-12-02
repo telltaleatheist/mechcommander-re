@@ -105,12 +105,13 @@ the largest one: it wraps around, so -3 billion becomes about 1.3 billion. The r
 
 Seven of the game's bitmap fonts (the large blue, green, red and yellow ones, and the dim ones) only hold their first
 140 characters. Asked for one past that, such as an accented letter, they would draw scraps of other letters' pixels
-from wherever they lie in memory. The game's English text never asks (`docs/fonts.md`).
+from wherever they lie in memory. The game's English text never asks; the rebuild draws nothing for them
+(`docs/fonts.md`).
 
 ## An empty line of text draws a hidden character
 
 Drawing an empty piece of text in a bitmap font draws the font's character 0 anyway, then carries on with whatever
-happens to follow the text in memory. The rebuild does the same (`docs/fonts.md`).
+happens to follow the text in memory. The rebuild draws the character 0 and stops there (`docs/fonts.md`).
 
 ## Letters that are drawn past the edge still take their room
 
