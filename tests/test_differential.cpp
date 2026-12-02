@@ -33,3 +33,11 @@ TEST(diff_lzdecomp) { EXPECT(run_script("test_lzdecomp.py")); }
 TEST(diff_fastfile) { EXPECT(run_script("test_fastfile.py")); }
 TEST(diff_file_open) { EXPECT(run_script("test_file_open.py")); }
 TEST(diff_fastfile_all) { EXPECT(run_script("test_fastfile_all.py")); }
+TEST(diff_packetfile_all) { EXPECT(run_script("test_packetfile_all.py")); }
+TEST(diff_packetfile_write) { EXPECT(run_script("test_packetfile_write.py")); }
+TEST(diff_lzcomp) { EXPECT(run_script("test_lzcomp.py")); }
+TEST(diff_fit_all) { EXPECT(run_script("test_fit_all.py")); }
+TEST(diff_fit_write) { EXPECT(run_script("test_fit_write.py")); }
+TEST(diff_cloadstring) { EXPECT(run_script("test_cloadstring.py")); }
+TEST(diff_assert) { EXPECT(run_script("test_assert.py")); }
+TEST(diff_file_more) { EXPECT(run_script("test_file_more.py")); }

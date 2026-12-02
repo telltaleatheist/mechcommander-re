@@ -57,9 +57,14 @@ endif()
 # src/ mirrors the original's source tree as the exe's own strings name it (docs/README.md).
 add_library(mcgcore STATIC
   src/build_info.cpp
+  src/main.cpp
   src/Lib/fastfile.cpp
   src/Lib/ffile.cpp
   src/Lib/File.cpp
+  src/Lib/Inifile.cpp
+  src/Lib/Packet.cpp
+  src/Lib/aError.cpp
+  src/Lib/lzcomp.cpp
   src/Lib/lzdecomp.cpp
   src/Lib/win32file.cpp
 )
@@ -82,6 +87,7 @@ enable_testing()
 add_executable(mcgtests
   tests/main.cpp
   tests/test_build_info.cpp
+  tests/test_win32file.cpp
 )
 target_include_directories(mcgtests PRIVATE tests)
 target_link_libraries(mcgtests PRIVATE mcgcore rekit_test_build)  # the kit's test build: never the real /Applications

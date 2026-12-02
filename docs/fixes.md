@@ -17,6 +17,21 @@ Fixes that change play sit behind the one bug-fix switch, off for the differenti
 | FIX (bug) | `src/Lib/lzdecomp.cpp` `LZDecomp` | `0x0064cc80` | A damaged stream: a string longer than any 12-bit code can make (a loop in the table) ends the call instead of running down the stack, and codes past the table's 0x4000 bytes aren't defined instead of overwriting the globals after it. The disc's streams reach neither. |
 | FIX (bug) | `src/Lib/File.cpp` `File::read` | `0x00646010` | Past the end of a file in memory, zeros instead of the heap's bytes. |
 | FIX (bug) | `src/Lib/fastfile.cpp` `FastFileFini` | `0x00644c50` | An empty slot is skipped, not closed through a null pointer. |
+| FIX (A) | `src/Lib/win32file.cpp` | `WriteFile`, `GetFileAttributesA`, `DeleteFileA`, `CopyFileA` in `File` (writing, `create`, `fileExists`) | The rest of the Win32 file calls, as above. |
+| FIX (A) | `src/Lib/win32file.cpp` `diskPath` | every name the game opens | A name not on disk as written is matched part by part in any case, as Windows finds it (decision 29). |
+| FIX (A) | `src/Lib/File.cpp` `File::open`, a child | `0x00645780` | As above: a child list of no entries still gets a block. |
+| FIX (A) | `src/Lib/File.cpp` `fileOpenAlready` | `0x00645360` | The C library's files don't refuse a second open, so it answers whether the file is missing. |
+| FIX (bug) | `src/Lib/File.cpp` `File::read` at a position, `readLine`, `readLineEx` | `0x00645cb0`, `0x006460e0`, `0x00646290` | Past the end of a file in memory, zeros instead of the heap's bytes. |
+| FIX (bug) | `src/Lib/File.cpp` `readByte`, `readWord`, `readLong` | `0x00645da0`, `0x00645e50`, `0x00645f10` | The bytes they couldn't read (the file not open, or at its end) are 0, not what was on the stack. |
+| FIX (bug) | `src/Lib/Packet.cpp` `PacketFile::readPacketOffset` | `0x0064d210` | A negative packet isn't read from before the table (`docs/packetfile.md`). |
+| FIX (bug) | `src/Lib/Packet.cpp` `PacketFile::insertPacket` | `0x0064d7f0` | Past the last packet the table grows with the count (the original reads one entry past it); the file's name is copied with a bound; the work buffer is freed. Nothing in the game calls it. |
+| FIX (A) | `src/Lib/Inifile.cpp` (`crtAtol`, `crtAtof`, `crtStrnicmp`, `crtFixed`) | the FIT readers and writers | The C library calls answer as Visual C++ 6's do (`atol` wraps, `atof`'s forms, `%f` to 17 digits rounded half up, no sign on a negative zero), so values read and write the same everywhere (`docs/fit.md`). |
+| FIX (bug) | `src/Lib/Inifile.cpp` `FitIniFile::afterOpen` | `0x00649250` | A block name with no `]` stops at the end of the line buffer and of the block table, instead of writing past them. |
+| FIX (bug) | `src/Lib/Inifile.cpp` `FitIniFile::copyString` | `0x0064a9d0` | A string looks for its quotes only up to the end of its line, not on through the stack (`desc.fit`'s `[Desc331]` and `[Desc480]`, `docs/fit.md`). |
+| FIX (bug) | `src/Lib/Inifile.cpp` array readers and `getId...ArrayElements` | `0x0064ac70`–`0x0064b760`, `0x0064b930`–`0x0064bed0` | A line whose name comes before its `<type>[` gives a negative count length: an error, not a huge copy. |
+| FIX (bug) | `src/Lib/aError.cpp` `Fatal` | `0x00644180` | The line starts empty, so a long message or a second message alone doesn't report the stack's bytes. |
+| FIX (A) | `src/main.cpp` `loadStringResources`, `cLoadString` | `0x0075aa30` | The strings are read from the player's `MCX.EXE` (its `RT_STRING` table, Windows-1252) instead of `LoadStringA` (`docs/strings.md`). |
+| FIX (A) | `src/main.cpp` `AssertTest` | `0x0075e800` | The symbols, stack walk, details, dialog, cursor, shutdown and exit go through hooks the frontend sets (`docs/errors.md`). |
 
 ## Candidates
 
@@ -34,7 +49,7 @@ place it is made, when the code it touches is ported.
 | FIX (A) | `aSmackerWindow`, `aSystem::startSmackerMovie`, `Radio::playMessage`, `BriefingScreen::setUpOperation` | `smackw32.dll`: a Smacker decoder of our own or a library with a fitting license. |
 | FIX (A) | `LinkUp/SessionManager.cpp` | DirectPlay 3 and its lobby, through COM: no SDL stand-in; to decide later. |
 | FIX (A) | `_WinMain@16`, `ReadRegistry`, `CheckRegistryVersionNumber`, `ScanCards`, `MyGetUserName`, `SessionManager` | The registry: a settings file in the player's write folder. |
-| FIX (A) | The rest of `Lib/File.cpp` (writing, `File::create`, child files), `fileExists`, the save and delete callbacks | Win32 file calls: as `src/Lib/win32file.cpp` does for reading (`docs/fastfile.md`). |
+| FIX (A) | The save and delete callbacks | Win32 file calls: as `src/Lib/win32file.cpp` does for `File`. |
 | FIX (A) | `HeapManager::createHeap`, `commitHeap`, `aPort::init` | `VirtualAlloc` reserve and commit: plain allocation. |
 | FIX (A) | `UpdateDisplay`, `blankScreen`, `memclear`, `memfill`, `DrawTransparent` | MMX loops beside plain ones, chosen by `Processor`: the plain path. |
 | FIX (A) | `aSystem::start` `0x00612c10` | `cpuid` check for a Pentium: always passes. |

@@ -31,3 +31,26 @@ When the game reads a data file from an archive, it holds the whole file in memo
 it is, such a file skips from the last place any file was moved to, not from where it is. Code that reads a few
 bytes and then skips on lands in the wrong place. Kept as it is, since what the game reads depends on it
 (`docs/fastfile.md`).
+
+## A description that reads past its line
+
+Two of the pilot and unit descriptions in `desc.fit` are broken: one splits its text over two lines, one is missing
+its opening quote (`ACE"`). The game reads on past the end of the line looking for the closing quote, through
+whatever its memory last held. For the split one this still shows the first line's words; for the other it shows
+whatever happened to be there. The rebuild stops at the end of the line (`docs/fit.md`).
+
+## Settings written to 17 digits
+
+When the game writes a decimal number to a settings file, it keeps only its first 17 digits and rounds those half
+up, the way the compiler's library of 1999 did, and writes a negative zero without its sign. The rebuild writes
+them the same way, so a file it saves is the same as the original would save (`docs/fit.md`).
+
+## Voice files with thousands of empty slots
+
+The packed voice, sprite and tile files (`.pak`) hold 34,672 entries, and 13,204 of them are empty: slots numbered but
+never filled. The format keeps each one as an entry pointing at the next real one (`docs/packetfile.md`).
+
+## An error report written twice
+
+Every error, assert or crash writes `default.1st` (where it happened, written first in case the rest fails) and then
+`default.err` (the whole report the error dialog shows), in the game's folder (`docs/errors.md`).

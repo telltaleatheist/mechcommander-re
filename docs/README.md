@@ -19,6 +19,10 @@ plain words for players.
 - `porting-order.md`: the order the original's code is ported in, from which code calls which: the steps, the
   hooks between them, and the epics in order.
 - `fastfile.md`: the packed data archives (`.fst`), their LZW compression, and how the game opens a file.
+- `packetfile.md`: the packet files (`.pak`): the format, the packet types, reading and writing them.
+- `fit.md`: the FIT files (`.fit`), the game's typed text settings: the format, the readers, the writers, the quirks.
+- `strings.md`: the game's text from the exe's string table (`cLoadString`).
+- `errors.md`: the error report every assert, fatal error and crash makes (`AssertTest`, `Fatal`).
 - `mcgng.md`: MCG-NG (a newer engine for the game's data, MIT) checked against the exe as a cross-check for file
   formats: what it gets right, and where it is wrong.
 - `mc2.md`: MechCommander 2's released source as a cross-check, file by file, and its license's limits.

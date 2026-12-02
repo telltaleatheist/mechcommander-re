@@ -3,4 +3,6 @@
 How this rebuild plays differently from the original MechCommander Gold, in plain words. The details are in
 `docs/fixes.md`.
 
-Nothing yet.
+- One unit description in `desc.fit` is missing its opening quote; the original showed whatever its memory last held
+  after it, the rebuild shows the rest of the line (`docs/fit.md`).
+- A fatal error with a long message reported stray memory as its text; the rebuild reports the error code alone.

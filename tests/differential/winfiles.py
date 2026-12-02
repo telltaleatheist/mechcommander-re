@@ -19,6 +19,10 @@ IMPORTS = {
     'ReadFile': (0x0077a0b8, 20),
     'CloseHandle': (0x0077a0a4, 4),
     'GetLastError': (0x0077a080, 0),
+    'WriteFile': (0x0077a0cc, 20),
+    'GetFileAttributesA': (0x0077a0c8, 4),
+    'DeleteFileA': (0x0077a0e4, 4),
+    'CopyFileA': (0x0077a0e8, 12),
 }
 # The exe's own allocators: cdecl, except UserHeap's (thiscall, one argument).
 MALLOC, FREE, NEW, DELETE = 0x0075f870, 0x0075f8e4, 0x007602a4, 0x007602b2
@@ -29,6 +33,8 @@ GENERIC_WRITE = 0x40000000
 CREATE_ALWAYS = 2
 ERROR_FILE_NOT_FOUND, ERROR_ACCESS_DENIED, ERROR_INVALID_HANDLE = 2, 5, 6
 ERROR_INVALID_PARAMETER, ERROR_NEGATIVE_SEEK = 87, 131
+ERROR_FILE_EXISTS = 80
+FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL = 0x10, 0x80
 
 
 def cstr(o, addr):
@@ -117,6 +123,54 @@ class Files:
             o.u32(got, len(data))
         return 1
 
+    def write(self, o):
+        h, buf, size, done = o.arg(0), o.arg(1), o.arg(2), o.arg(3)
+        if done:
+            o.u32(done, 0)
+        f = self.handles.get(h)
+        if not f:
+            self.last_error = ERROR_INVALID_HANDLE
+            return 0
+        try:
+            n = f.write(o.read(buf, size))
+        except OSError:  # opened for reading only
+            self.last_error = ERROR_ACCESS_DENIED
+            return 0
+        if done:
+            o.u32(done, n)
+        return 1
+
+    def attributes(self, o):
+        path = cstr(o, o.arg(0)).replace('\\', '/')
+        if not os.path.exists(path):
+            return self._fail(ERROR_FILE_NOT_FOUND)
+        return FILE_ATTRIBUTE_DIRECTORY if os.path.isdir(path) else FILE_ATTRIBUTE_NORMAL
+
+    def delete(self, o):
+        path = cstr(o, o.arg(0)).replace('\\', '/')
+        if os.path.isdir(path):
+            return self._fail(ERROR_ACCESS_DENIED, 0)
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            return self._fail(ERROR_FILE_NOT_FOUND, 0)
+        except OSError:
+            return self._fail(ERROR_ACCESS_DENIED, 0)
+        return 1
+
+    def copy(self, o):
+        src, dst = (cstr(o, o.arg(i)).replace('\\', '/') for i in (0, 1))
+        if o.arg(2) and os.path.exists(dst):
+            return self._fail(ERROR_FILE_EXISTS, 0)
+        try:
+            with open(src, 'rb') as a:
+                data = a.read()
+            with open(dst, 'wb') as b:
+                b.write(data)
+        except OSError:
+            return self._fail(ERROR_FILE_NOT_FOUND, 0)
+        return 1
+
     def close(self, o):
         f = self.handles.pop(o.arg(0), None)
         if not f:
@@ -132,7 +186,9 @@ class Files:
 def install(o):
     files = Files(o)
     for name, fn in (('CreateFileA', files.create), ('GetFileSize', files.size), ('SetFilePointer', files.seek),
-                     ('ReadFile', files.read), ('CloseHandle', files.close),
+                     ('ReadFile', files.read), ('CloseHandle', files.close), ('WriteFile', files.write),
+                     ('GetFileAttributesA', files.attributes), ('DeleteFileA', files.delete),
+                     ('CopyFileA', files.copy),
                      ('GetLastError', lambda o: files.last_error)):
         slot, pops = IMPORTS[name]
         o.stub_import(slot, fn, pops)

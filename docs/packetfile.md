@@ -1,0 +1,98 @@
+# Packet files (.pak)
+
+A packet file is a numbered set of byte blocks ("packets") behind a table of offsets. The game keeps its sprites,
+tiles, voices and a few other sets of data this way, and the save code can write them. This is how the original
+does it (`L:\mcx\Lib\Packet.cpp`, `MCX.EXE` 2.99.7.2601) and how the port does it (`src/Lib/Packet.cpp`, MC1-25).
+`PacketFile` is a `File` (`docs/fastfile.md` has how a file is opened), so a packet file can come from disk or from
+a FastFile archive, and a child `File` can be opened on one packet.
+
+## In the install
+
+61 files, 412 MB, all loose on disk (none in the archives): 39 in `data/sound` (the pilots' and the crews' voices,
+Betty), 16 in `data/sprites`, 4 in `data/tiles`, `data/art/ART.PAK` and `data/objects/OBJECT2.PAK`. They hold
+34,672 packets: 5,113 stored as they are (type 0), 16,355 packed (type 2) and 13,204 empty (type 7). None is of
+type 1, and none of the files has a checksum. Unpacked they come to 479 MB, the largest packet 6,134,245 bytes.
+
+## The format
+
+Numbers are little-endian 32-bit.
+
+| Offset | Size | What |
+|---|---|---|
+| 0 | 4 | `0xfeedface`, or the file's checksum in its place (below) |
+| 4 | 4 × count | the table: one entry per packet; the first entry's offset is also the table's end, so count = offset / 4 − 2 |
+| after the table | | the packets, each where its entry says, to where the next one starts (the last, to the file's end) |
+
+An entry is the packet's offset in its low 29 bits and its type in the top 3:
+
+| Type | Name in the code | What the packet is |
+|---|---|---|
+| 0 | `STORAGE_RAW` | the bytes as they are |
+| 1 | `STORAGE_FWF` | `readPacket` would read it as stored, but `seekPacket` refuses it first (`0xbadf000b`); nothing has one |
+| 2 | `STORAGE_LZD` | its unpacked size (4 bytes), then the bytes packed with the archives' LZW (`docs/fastfile.md`) |
+| 3 | `STORAGE_HF` | refused (a Huffman form never finished) |
+| 7 | `STORAGE_NULL` | empty: a slot never written, its offset where the next packet starts |
+
+**The checksum.** A file written with `reserve(count, 1)` has, in place of the magic, the sum of its bytes from
+offset 4 (as unsigned bytes into a 32-bit sum). `afterOpen` (`0x0064d050`) checks it whenever the first long isn't
+the magic, and a mismatch is `0xbadf0004`. `checkSumFile` (`0x0064cfb0`) reads the file's whole length starting at
+offset 4, so its buffer's last 4 bytes are what the read left there; it sums only the first length − 4, so they
+don't count.
+
+## Reading
+
+- `seekPacket(n)` (`0x0064d430`) makes packet `n` current: its offset (`packetBase`), its size in the file
+  (`packetSize`, the 4 size bytes included for type 2), its type, and its unpacked size (read from the packet for
+  type 2, 0 for type 7). It returns 0, `0xbadf0004` for a negative packet or one at offset 0, or `0xbadf000b`.
+  Past the last packet it reads the entry as `0xffffffff` (type 7 at `0x1fffffff`); the type stays the last
+  packet's, and for a packed one it reads the "unpacked size" at the file's end, which `readLong` there leaves
+  unset in the original (the port gives 0).
+- `readPacket(n, buffer)` (`0x0064d250`): the packet into the buffer, unpacked; it returns the bytes. `n` = −1 reads
+  the current packet again. Packed packets are read into one shared buffer (`LZPacketBuffer` `0x007d8f98`, its size
+  at `0x0078dfb0`), grown to the largest packet so far and never freed. A packet that unpacks to another size than
+  its header says gives 0.
+- `readPackedPacket(n, buffer)` (`0x0064d3a0`): the bytes as stored. For a packed packet it reads from after the
+  size (`packetSize` bytes from there, so 4 past the packet's end) and returns 0.
+- `readPacketOffset(n, &type)` (`0x0064d210`): the entry's offset and type. Without a table in memory (a file being
+  written) every entry reads as `0xffffffff`.
+- `++` and `--` (`0x0064d4e0`, `0x0064d500`) step to the next or the previous packet, held at the last and the first.
+- A child `File` opened on a packet file with no size (`File::open(File*, size, -1)`) reads its current packet,
+  unpacked, into memory (`docs/fastfile.md`).
+
+## Writing
+
+- `create` then `reserve(count, checksum)` (`0x0064d570`) write the header: the magic, then every entry marked
+  empty at the table's end. A second `reserve` does nothing.
+- `writePacket(n, buffer, size, type)` (`0x0064d620`) adds the packet at the file's end. Type 2 is packed; type 7
+  means "pack it if that is smaller", else it is stored as type 0. Packing is checked by unpacking it again into the
+  caller's buffer (the same bytes), and a mismatch stops the game (`Fatal(-1, " Holy Dogshit, Private Pyle ")`).
+  The entries after `n` are marked empty at the new end: written to the file one by one when the table isn't in
+  memory; in memory, all but the last, which `close` mends. It returns the bytes written, 0 for a packet out of
+  range.
+- `writePacket(n, buffer)` (`0x0064d980`) writes over packet `n` in place, at its size. A packed packet is refused
+  (`0xbadf0005`). It writes at the position `seekPacket` left, and the whole size from the buffer.
+- `close` (`0x0064d1f0`, `atClose` `0x0064ce80`) mends the empty entries (each points at the next written packet, or
+  the end), writes the table, and the checksum when there is one.
+- `insertPacket(n, buffer, size, type)` (`0x0064d7f0`) rewrites the whole file through `AF3456AF.788` in the current
+  folder with the new packet in place of `n` (or added after the last), every other packet read and written again
+  with its type, then copies it over the file. Nothing in the game calls it. Writing an empty packet again as
+  type 7 packs it to one byte, which unpacks to another size: the check stops the game, so it works only on a file
+  with no empty packet. Past the last packet the original reads one entry past its table for the last packet's size;
+  the port grows the table with the count (FIX (bug)). The original copies the file's name into 252 bytes without a
+  bound, and never frees its 64 KB work buffer; the port does both (FIX (bug)).
+
+## The port, and its checks
+
+`src/Lib/Packet.cpp` ports every function above, field for field (the layout in `docs/class-layouts.md`), with
+`LZCompress` (`0x0064c920`, `src/Lib/lzcomp.cpp`) for writing. The packing needs room for up to 3 bytes past its
+output (it writes 3 bytes at a time). An empty input packs to one byte, code 1 (this is the original's own output).
+
+- `test_packetfile_all.py`: every packet of every `.pak` in the install, through both sides: open, then per
+  packet `seekPacket`, `readPacket` and `readPackedPacket` (every byte), with the fields after each; every 50th also
+  through `readPacket(-1)` and a child `File`; then the edges (−1, past the end, `++` and `--` at both ends), close,
+  and the shared buffer's size. About ten minutes.
+- `test_packetfile_write.py`: four files written on both sides (with and without a checksum, sparse, full), every
+  type, empty and one-byte packets, out-of-range packets; the same bytes; read back; written in place;
+  `insertPacket` over a packet; and (the port alone) `insertPacket` past the end.
+- `test_lzcomp.py`: `LZCompress` against the original on 55 inputs (text, runs, random, the sizes around each code
+  width), and each packed form unpacked again.
