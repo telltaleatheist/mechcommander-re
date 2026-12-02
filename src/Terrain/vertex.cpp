@@ -3,15 +3,26 @@
 #include "Terrain/vertex.h"
 
 #include <cmath>
+#include <cstring>
 
+#include "Camera/camera.h"
+#include "Color/Color.h"
+#include "Engine/bitflag.h"
+#include "Engine/celement.h"
+#include "Engine/ceglist.h"
+#include "Engine/elements.h"
 #include "Lib/Cident.h"
+#include "Lib/Heap.h"
 #include "Lib/Packet.h"
 #include "Lib/aError.h"
 #include "Terrain/terrain.h"
+#include "Terrain/terrtxm.h"
+#include "Vfx/sprites.h"
 #include "ai/move.h"
 #include "crt/acos.h"
 #include "crt/ftol.h"
 #include "gui/asystem.h"
+#include "gui/events.h"
 
 namespace {
 // The .elv sizes of the old map format, refused.
@@ -150,7 +161,7 @@ int32_t MapBlockManager::init(const char* name, int32_t numBlocks, int32_t block
   blockList = static_cast<int32_t*>(Terrain::terrainHeap->malloc(longs));
   field24 = static_cast<int32_t*>(Terrain::terrainHeap->malloc(longs));
   field38 = static_cast<int32_t*>(Terrain::terrainHeap->malloc(longs));
-  field34 = static_cast<int32_t*>(Terrain::terrainHeap->malloc(uint32_t(numBlocks) * 8));
+  field34 = static_cast<float*>(Terrain::terrainHeap->malloc(uint32_t(numBlocks) * 8));
   for (int32_t i = 0; i < numBlocks; i++) blockList[i] = -1;
   elvFile->close();
   return 0;
@@ -193,6 +204,124 @@ void MapBlockManager::setTile(int32_t block, int32_t vertex, int32_t tile) {
 // MCX.EXE 2.99.7.2601 @ 0x007485f0 ?getTile@MapBlockManager@@QAEJJJ@Z (MapBlockManager::getTile)
 int32_t MapBlockManager::getTile(int32_t block, int32_t vertex) {
   return reinterpret_cast<PrecompVertex*>(at(blocks[block]))[vertex].tile;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00747fd0 ?update@MapBlockManager@@QAEJAAVvector_3d@@J@Z (MapBlockManager::update)
+// Where window `window`'s camera is: the block under it, and the window's top left vertex (visibleVerticesPerSide / 2
+// up and left of it) as a world position (the window's topLeft) and as a place in a block (field34). On the first
+// frame the spare block's heights are set one level over the map's base. Always 0.
+int32_t MapBlockManager::update(vector_3d& pos, int32_t window) {
+  if (events.turn == 1) {
+    auto* spare = reinterpret_cast<PrecompVertex*>(at(blocks[Terrain::blocksMapSide * Terrain::blocksMapSide]));
+    for (int32_t i = 0; i < Terrain::verticesBlockSide * Terrain::verticesBlockSide; i++)
+      spare[i].elevation = uint8_t(uint8_t(GameMap->baseElevation) + 1);
+  }
+  const vector_3d& tl = Terrain::mapTopLeft3d100;
+  const float down = float(double(tl.y) - double(pos.y));
+  blockCol = int16_t(crt_ftol(std::floor(std::fabs((double(tl.x) - double(pos.x)) / double(Terrain::metersBlockSide)))));
+  blockRow = int16_t(crt_ftol(std::floor(std::fabs(double(down) / double(Terrain::metersBlockSide)))));
+  const int32_t block = blockRow * Terrain::blocksMapSide + blockCol;
+  field24[window] = block;
+  if (block != blockList[window]) blockList[window] = block;
+  float* first = &field34[window * 2];
+  first[0] = float((double(pos.x) - double(tl.x)) * double(Terrain::OneOvermetersPerVertex));
+  first[1] = float((double(tl.y) - double(pos.y)) * double(Terrain::OneOvermetersPerVertex));
+  const int32_t col = crt_ftol(std::floor(double(first[0])));
+  const int32_t row = crt_ftol(std::floor(double(first[1])));
+  const int32_t half = Terrain::visibleVerticesPerSide >> 1;
+  const int32_t colInBlock = col % Terrain::verticesBlockSide, rowInBlock = row % Terrain::verticesBlockSide;
+  const int32_t left = crt_ftol(std::floor(double(float(double(col) - double(half)))));
+  const int32_t top = crt_ftol(std::floor(double(float(double(row) - double(half)))));
+  land->getTerrainWindow(window)->topLeft.x = float(double(left) * double(Terrain::metersPerVertex) + double(tl.x));
+  land->getTerrainWindow(window)->topLeft.y = float(double(tl.y) - double(top) * double(Terrain::metersPerVertex));
+  // The window's first vertex inside its block: 20 and 15 are written in, a block of 20 vertices and a window of 10
+  // (docs/terrain.md, "Drawing").
+  int32_t c = left < 0 ? left + 20 : left % Terrain::verticesBlockSide;
+  int32_t r = top < 0 ? top + 20 : top % Terrain::verticesBlockSide;
+  if (colInBlock >= 15) c += 20;
+  if (rowInBlock >= 15) r += 20;
+  first[0] = float(c);
+  first[1] = float(r);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00748200 ?makeLists@MapBlockManager@@QAEXPAVVertex@@AAJPAVTerrainBlock@@1J@Z (MapBlockManager::makeLists)
+// Window `window`'s vertices, visibleVerticesPerSide a side from its first (update's), each pointed at its
+// PrecompVertex across the blocks it spans (blocks off the map read the spare one), then a TerrainBlock for each
+// square between four of them. A first vertex a whole block in moves to the next block, once each way.
+void MapBlockManager::makeLists(Vertex* vertices, int32_t& numVertices, TerrainBlock* tiles, int32_t& numTiles,
+                                int32_t window) {
+  const int32_t vbs = Terrain::verticesBlockSide, bms = Terrain::blocksMapSide;
+  float* first = &field34[window * 2];
+  int32_t firstCol = int16_t(crt_ftol(std::floor(double(first[0]))));
+  int32_t vrow = int16_t(crt_ftol(std::floor(double(first[1]))));
+  if (firstCol >= vbs) {
+    field38[window] += 1;
+    const double moved = double(first[0]) - double(vbs);
+    first[0] = float(moved);
+    field24[window] += 1;
+    firstCol = int16_t(crt_ftol(std::floor(moved)));
+  }
+  if (vrow >= vbs) {
+    field38[window] += bms;
+    const double moved = double(first[1]) - double(vbs);
+    first[1] = float(moved);
+    field24[window] += bms;
+    vrow = int16_t(crt_ftol(std::floor(moved)));
+  }
+  numVertices = 0;
+  const int32_t start = field24[window];
+  blockRow = start / bms - 1;
+  const int32_t firstBlockCol = start % bms - 1;
+  blockCol = firstBlockCol;
+  const int32_t spare = bms * bms;
+  auto block = [&](int32_t b) {
+    PrecompVertex* p = blockPtr(b);
+    if (p == nullptr) Fatal(0, " Terrain System has trashed Memory! ");
+    return p;
+  };
+  PrecompVertex* pv = block(blockRow >= 0 && blockCol >= 0 ? blockRow * bms + blockCol : spare) + (vbs * vrow + firstCol);
+  Vertex* v = vertices;
+  for (int32_t i = 0; i < Terrain::visibleVerticesPerSide; i++) {
+    int32_t vcol = firstCol;
+    for (int32_t j = 0; j < Terrain::visibleVerticesPerSide; j++) {
+      v->pVertex = addressOf(pv);
+      v->blockNum = int16_t(int16_t(blockRow) * int16_t(bms) + int16_t(blockCol));
+      v->vertexNum = int16_t(vrow * vbs + vcol);
+      v->posTile = uint32_t(blockRow * vbs + vrow) * 0x10000u + (uint32_t(blockCol * vbs + vcol) & 0xffffu);
+      v++;
+      numVertices++;
+      vcol++;
+      pv++;
+      if (vcol == vbs) {
+        vcol = 0;
+        blockCol++;
+        pv = block(blockCol < bms ? blockRow * bms + blockCol : spare) + vbs * vrow;
+      }
+    }
+    vrow++;
+    blockCol = firstBlockCol;
+    if (vrow == vbs) {
+      vrow = 0;
+      blockRow++;
+    }
+    const bool onMap = blockCol >= 0 && blockRow >= 0 && blockCol <= bms - 1 && blockRow <= bms - 1;
+    pv = blockPtr(onMap ? blockRow * bms + blockCol : spare);
+    if (pv == nullptr) Fatal(0, " MapBlock Not Cached ");
+    pv += vbs * vrow + firstCol;
+  }
+  // The squares, a row at a time: each from its top left vertex, the one right of it, and the two below.
+  const int32_t side = Terrain::visibleVerticesPerSide;
+  numTiles = 0;
+  Vertex* row = vertices;
+  for (int32_t i = 0; i < side - 1; i++, row += side) {
+    for (int32_t j = 0; j < side - 1; j++) {
+      Vertex* corner = row + j;
+      tiles->init(corner, corner + 1, corner + side + 1, corner + side);
+      tiles++;
+      numTiles++;
+    }
+  }
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00748610 ?markSeen@MapBlockManager@@QAEXAAVvector_2d@@PAVVertex@@AAVvector_3d@@2MME@Z (MapBlockManager::markSeen)
@@ -312,3 +441,194 @@ void* TerrainTileManager::operator new(size_t size) noexcept {
 
 // MCX.EXE 2.99.7.2601 @ 0x007495a0 ??3TerrainTileManager@@SAXPAX@Z (TerrainTileManager::operator_delete)
 void TerrainTileManager::operator delete(void* p) { heapObjectDelete(Terrain::terrainHeap, p); }
+
+// ---- The squares between a window's vertices
+
+PrecompVertex* Vertex::precomp() { return reinterpret_cast<PrecompVertex*>(Terrain::mapBlockManager->at(pVertex)); }
+
+Vertex* TerrainBlock::vertex(int32_t i) {
+  return reinterpret_cast<Vertex*>(Terrain::vertexManager->at(vertices[i]));
+}
+
+namespace {
+constexpr uint32_t SHAPE_TABLE_ID = 0x48414e44;  // "DNAH": a shape table's first word (an overlay's picture)
+
+// The cache's entry for tile `tile` (already moved to the zoom's half of the files): read in when not yet, its frame
+// stamped when it was, nullptr for no such tile or none to be had. Each caller counts tileCacheReqs itself.
+TerrainTile* cachedTile(int32_t tile) {
+  TerrainTiles* tiles = Terrain::terrainTiles;
+  if (tile >= tiles->numTiles) return nullptr;
+  TerrainTile* entry = &tiles->tiles[tile];
+  if (entry->data == NO_TILE) return nullptr;
+  if (entry->data == 0) {
+    tileCacheMiss++;
+    return tiles->readTile(tile);
+  }
+  tileCacheHits++;
+  entry->turn = events.turn;
+  return entry;
+}
+
+// Where the zoom's tiles start in the files: the second half zoomed out.
+int32_t zoomOffset() {
+  const uint32_t half = eye->cameraScale == 1 ? 1u : 0u;
+  return half == 1 ? Terrain::terrainTiles->halfTiles : Terrain::terrainTiles->field04;
+}
+
+// How many of the four corners the home side sees now (the Clans' map when the home team's +0x8 is -1), and the
+// haze table for that many: none when all four, -1 (fogged black) when none or for hazeLevel 0x7fff.
+uint32_t visibleCorners(TerrainBlock& b) {
+  uint32_t visible = 0;
+  for (int32_t i = 0; i < 4; i++) {
+    const uint32_t pos = b.vertex(i)->posTile;
+    const uint32_t col = pos & 0xffff, row = uint32_t(int32_t(pos) >> 16);
+    ByteFlag* now = homeTeam->id != -1 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;
+    if (now->getFlag(row, col) != 0) visible++;
+    BitFlag* seen = homeTeam->id == -1 ? Terrain::ClanSeenBits : Terrain::ISSeenBits;
+    (void)seen->getFlag(row, col);  // read and not used
+  }
+  return visible;
+}
+
+uint8_t* hazeTable(int32_t hazeLevel, uint32_t visible) {
+  const int32_t inc = eye->hazeInc * int32_t(visible);
+  const int32_t level = hazeLevel < 0 && inc + hazeLevel > 0 ? 0 : hazeLevel + inc;
+  return gamePalette->getHazePalette(level);
+}
+
+uint8_t* const FOGGED = reinterpret_cast<uint8_t*>(intptr_t(-1));
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x007495c0 ?init@TerrainBlock@@QAEJPAVVertex@@000@Z (TerrainBlock::init)
+int32_t TerrainBlock::init(Vertex* topLeft, Vertex* topRight, Vertex* bottomRight, Vertex* bottomLeft) {
+  VertexManager* m = Terrain::vertexManager;
+  vertices[0] = m->addressOf(topLeft);
+  vertices[1] = m->addressOf(topRight);
+  vertices[2] = m->addressOf(bottomRight);
+  vertices[3] = m->addressOf(bottomLeft);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007495e0 ?draw@TerrainBlock@@QAEXJE@Z (TerrainBlock::draw)
+// The square's tile, at its top left vertex, when a corner is to be redrawn: hazed by how many corners the home side
+// sees, black when none. Nothing when all four corners are off the pane. A change in how many are seen since
+// drawOverlay last counted redraws it too.
+void TerrainBlock::draw(int32_t hazeLevel, uint8_t /*pass*/) {
+  Vertex* v0 = vertex(0);
+  int32_t redraws = v0->redraw + vertex(1)->redraw + vertex(2)->redraw + vertex(3)->redraw;
+  if (v0->clipped + vertex(1)->clipped + vertex(2)->clipped + vertex(3)->clipped == 4) return;
+  uint8_t* table = nullptr;
+  bool fogged = true;
+  if (hazeLevel != 0x7fff) {
+    const uint32_t visible = visibleCorners(*this);
+    if (visible != visibleCount) {
+      redraws++;
+      for (int32_t i = 0; i < 4; i++) vertex(i)->moved = 1;
+    }
+    if (visible != 4) table = hazeTable(hazeLevel, visible);
+    fogged = visible == 0;
+  }
+  if (fogged) table = FOGGED;
+  tileCacheReqs++;
+  const int32_t number = v0->precomp()->tile;
+  TerrainTile* entry = number < 0 ? nullptr : cachedTile(number + zoomOffset());
+  TerrainTiles* tiles = Terrain::terrainTiles;
+  tile = entry == nullptr ? 0 : tiles->tileHeap->addressOf(entry);
+  numTerrainFaces++;
+  if (entry != nullptr && entry->data != 0 && redraws != 0)
+    VFX_nTile_draw(globalPane, tiles->picture(*entry), v0->px, v0->py, table);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00749860 ?drawOverlay@TerrainBlock@@QAEXJE@Z (TerrainBlock::drawOverlay)
+// What lies on the square (its top left vertex's overlay tile), hazed as draw hazes the ground, when any corner is
+// seen; then the cliff edges the map's cell marks for the home side (word1 bits 11-12 the Inner Sphere's, 13-14 the
+// Clans'; 2 an edge picked by the corners' heights, 3 the one tile 3873). An overlay that isn't a shape table ends it.
+void TerrainBlock::drawOverlay(int32_t hazeLevel, uint8_t /*pass*/) {
+  Vertex* v0 = vertex(0);
+  Vertex* v1 = vertex(1);
+  Vertex* v2 = vertex(2);
+  Vertex* v3 = vertex(3);
+  if (v0->clipped + v1->clipped + v2->clipped + v3->clipped == 4) return;
+  if (hazeLevel == 0x7fff) return;
+  const uint32_t visible = visibleCorners(*this);
+  if (visible != visibleCount) visibleCount = uint8_t(visible);
+  uint8_t* table = nullptr;
+  if (visible != 4) table = hazeTable(hazeLevel, visible);
+  if (visible == 0) return;
+  numTerrainFaces++;
+  TerrainTiles* tiles = Terrain::terrainTiles;
+  const int32_t offset = zoomOffset();
+  // A tile drawn as a shape at the top left vertex; false (the drawing ends) when its picture isn't a shape table.
+  auto drawShape = [&](TerrainTile* entry) {
+    uint8_t* picture = entry == nullptr ? nullptr : tiles->picture(*entry);
+    if (picture == nullptr) return true;
+    uint32_t id;
+    std::memcpy(&id, picture, 4);
+    if (id != SHAPE_TABLE_ID) return false;
+    fastShapeDraw(globalPane, picture, 0, v0->px, v0->py, table, 0);
+    return true;
+  };
+  tileCacheReqs++;
+  PrecompVertex* p0 = v0->precomp();
+  const int32_t number = p0->overlayTile;
+  TerrainTile* entry = number < 0 ? nullptr : cachedTile(number + offset);
+  overlay = entry == nullptr ? 0 : tiles->tileHeap->addressOf(entry);
+  if (!drawShape(entry)) return;
+  const int32_t bms = Terrain::blocksMapSide, vbs = Terrain::verticesBlockSide;
+  const int32_t col = (v0->blockNum % bms) * vbs + v0->vertexNum % vbs;
+  const int32_t row = (v0->blockNum / bms) * vbs + v0->vertexNum / vbs;
+  Assert(row >= 0 && row < GameMap->height && col >= 0 && col < GameMap->width, 0, " bldng MapTile Out of Bounds ");
+  const uint32_t word1 = GameMap->cellAt(row, col).word1;
+  const uint32_t clanEdge = word1 >> 13 & 3, isEdge = word1 >> 11 & 3;
+  // The edge between the corners' heights: each corner's height over the lowest, a base-3 digit, from tile 3793.
+  auto drawEdge = [&]() {
+    const uint8_t e0 = p0->elevation, e1 = v1->precomp()->elevation, e3 = v3->precomp()->elevation,
+                  e2 = v2->precomp()->elevation;
+    const uint8_t top = e1 <= e0 ? e1 : e0, bottom = e3 <= e2 ? e3 : e2;
+    int32_t lowest;
+    if (top < bottom) lowest = e0 < e1 ? e0 : e1;
+    else lowest = e3 <= e2 ? e3 : e2;
+    tileCacheReqs++;
+    const int32_t edge = ((e0 * 3 + e1) * 3 + e2) * 3 - lowest * 40 + 0xed1 + e3;
+    if (edge < 0) return true;
+    return drawShape(cachedTile(edge + offset));
+  };
+  bool cliff = false;  // the edge tile 3873 (the original's goto into the end)
+  if (homeTeam == innerSphereTeam) {
+    if (isEdge == 2 && !drawEdge()) return;
+    if (homeTeam != innerSphereTeam || events.scenario->godMode != 0) {
+      if (clanEdge == 2) {
+        if (!drawEdge()) return;
+      } else if (clanEdge == 3) {
+        cliff = true;
+      }
+    } else if (clanEdge == 3) {
+      cliff = true;
+    }
+  } else if (clanEdge == 2) {
+    if (!drawEdge()) return;
+  } else if (clanEdge == 3) {
+    cliff = true;
+  }
+  if (!cliff && isEdge != 3) return;
+  tileCacheReqs++;
+  drawShape(cachedTile(offset + 0xf21));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00749ee0 ?drawLine@TerrainBlock@@QAEXJH@Z (TerrainBlock::drawLine)
+// The square's outline in `color` on the draw list, at its top left vertex's depth (TerrainWindow::drawLines, the
+// debug grid). Nothing when all four corners are off the pane.
+void TerrainBlock::drawLine(int32_t color, int32_t /*pass*/) {
+  Vertex* v[4] = {vertex(0), vertex(1), vertex(2), vertex(3)};
+  if (v[0]->clipped + v[1]->clipped + v[2]->clipped + v[3]->clipped == 4) return;
+  for (int32_t i = 0; i < 4; i++) {
+    const Vertex* a = v[i];
+    const Vertex* b = v[(i + 1) & 3];
+    const vector_2d from{float(a->px), float(a->py)}, to{float(b->px), float(b->py)};
+    ElementList->add(new LineElement(from, to, color, nullptr, v[0]->py, -1));
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0074a0a0 ?drawHaze@TerrainBlock@@QAEXJE@Z (TerrainBlock::drawHaze)
+// Empty.
+void TerrainBlock::drawHaze(int32_t, uint8_t) {}

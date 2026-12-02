@@ -58,6 +58,9 @@ int run_app(const AppOptions& options) {
   debug.music = options.music;
   debug.movie = options.playMovie;
   debug.movieInWindow = options.movieInWindow;
+  debug.map = options.showMap;
+  debug.mapGrid = options.mapGrid;
+  debug.mapZoomedOut = options.mapZoomedOut;
   installDebugStart(debug);
   std::vector<char> line(options.commandLine.begin(), options.commandLine.end());
   line.push_back('\0');

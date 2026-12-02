@@ -1,19 +1,28 @@
 #include "gui/debugstart.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <vector>
 
+#include "Camera/camera.h"
+#include "Color/Color.h"
+#include "Engine/celement.h"
+#include "Engine/ceglist.h"
 #include "GameOS/soundrenderer.h"
+#include "Lib/Cident.h"
 #include "Lib/File.h"
 #include "Lib/Inifile.h"
 #include "Lib/ffile.h"
 #include "crt/strnicmp.h"
 #include "Lib/writefolder.h"
 #include "Sound/soundsys.h"
+#include "Terrain/terrain.h"
+#include "Terrain/terrtxm.h"
+#include "ai/move.h"
 #include "gui/afont.h"
 #include "gui/aobject.h"
 #include "gui/aport.h"
@@ -27,6 +36,8 @@ DebugStart options;
 int32_t frameCount = 0;
 aCallback* frameCallback = nullptr;
 std::FILE* eventLog = nullptr;
+Camera* mapCamera = nullptr;  // the map view's (options.map), below
+void mapFrame();
 
 void frameTick() {
   ++frameCount;
@@ -35,6 +46,7 @@ void frameTick() {
   if (options.screenshotFrame != 0 && frameCount == options.screenshotFrame) shell.takeScreenShot = 1;
   if (options.frames != 0 && frameCount >= options.frames) display.postQuit();
   if (options.eachFrame) options.eachFrame(frameCount);
+  if (mapCamera) mapFrame();
   if (frameCount == 1 && !options.movie.empty())
     application->startSmackerMovie(options.movie.c_str(), 0xfe000, nullptr, options.movieInWindow ? 0 : 1);
   if (soundSystem) {
@@ -59,6 +71,144 @@ class DebugScreen : public aObject {
 };
 DebugScreen* debugScreen = nullptr;
 aObject* debugWindow = nullptr;
+
+// ---- The map view (options.map)
+// What the terrain's drawing reads of the game world, stood in for: a scenario showing everything, the Inner Sphere
+// side as the player's.
+ScenarioStandIn mapScenario;
+TeamStandIn mapTeams[2];
+GlobalMapStandIn mapDoors;
+ElementBuffer* mapList = nullptr;
+constexpr int32_t SCROLL_EDGE = 8;    // the cursor this near an edge scrolls
+constexpr int32_t SCROLL_STEP = 24;   // pixels a frame
+
+// The game's palette (system.cfg's paletteName, "palette": its tables and colors), shown.
+int32_t loadGamePalette() {
+  std::snprintf(palettePath, sizeof palettePath, "%s", "data\\palette\\");
+  auto* p = new Palette;
+  p->init();
+  gamePalette = p;
+  int32_t r = p->init("palette");
+  if (r != 0) return r;
+  FullPathFileName fitName;
+  fitName.init(palettePath, "palette", ".fit");
+  FitIniFile fit;
+  if ((r = fit.open(fitName, READ, 50)) != 0) return r;
+  r = fit.seekBlock("Palette");
+  if (r == 0) r = fit.readIdString("PaletteFileName", p->paletteFileName, 8);
+  fit.close();
+  if (r == 0) r = p->loadPalette();
+  if (r == 0 && p->rgb) application->activatePalette(p->rgb, 0, 0x100);
+  return r;
+}
+
+int32_t loadMap() {
+  // system.cfg's [systemPaths] (systemInit's, step 6).
+  std::snprintf(terrainPath, sizeof terrainPath, "%s", "data\\terrain\\");
+  std::snprintf(tilePath, sizeof tilePath, "%s", "data\\tiles\\");
+  std::snprintf(tile90Path, sizeof tile90Path, "%s", "data\\tiles\\");
+  int32_t r = loadGamePalette();
+  if (r != 0) return r;
+  mapScenario.alwaysRevealed = 1;
+  mapScenario.godMode = 1;
+  events.scenario = &mapScenario;
+  mapTeams[0].id = 0;
+  mapTeams[1].id = -1;
+  homeTeam = &mapTeams[0];
+  innerSphereTeam = &mapTeams[0];
+  GlobalMoveMap = &mapDoors;  // no doors
+  events.drawTerrainGrid = options.mapGrid ? 1 : 0;
+  land = new Terrain;
+  land->init();
+  if ((r = land->init(options.map.c_str())) != 0) return r;
+  FullPathFileName datName;
+  datName.init(terrainPath, options.map.c_str(), ".dat");
+  File dat;
+  if ((r = dat.open(datName)) != 0) return r;
+  GameMap = new ScenarioMap;
+  r = GameMap->init(&dat);
+  dat.close();
+  if (r != 0) return r;
+  // The draw list: the pool and the list (sizes of our own: the terrain's part needs few).
+  if ((r = ElementPool::init(0x200000)) != 0) return r;
+  mapList = new ElementBuffer;
+  if ((r = mapList->init(40000, 0, 8)) != 0) return r;
+  ElementList = mapList;
+  // The camera (CameraNN.fit's numbers for the game's own: 30 degrees), at the map's middle.
+  static Camera camera;
+  camera = Camera{};
+  camera.init();
+  const float angle = 30.0f;
+  camera.projectionAngle = angle;
+  camera.projSin = float(std::sin(double(angle) * 0.0174532925199));
+  camera.projCos = float(std::cos(double(angle) * 0.0174532925199));
+  const PANE* pane = debugScreen->port()->frame();
+  camera.width = float(pane->x1 - pane->x0 + 1);
+  camera.height = float(pane->y1 - pane->y0 + 1);
+  camera.halfWidth = camera.width * 0.5f;
+  camera.halfHeight = camera.height * 0.5f;
+  camera.mode = 0;
+  camera.hazeLevel = 0;
+  camera.hazeInc = 0;
+  camera.active = 1;
+  camera.cameraScale = options.mapZoomedOut ? 1 : 100;
+  mapCamera = &camera;
+  eye = mapCamera;
+  camera.terrainWindow = land->newWindow(mapCamera);
+  if (camera.terrainWindow == nullptr) return -1;
+  camera.setPosition({0.0f, 0.0f, 0.0f});
+  camera.changed = 1;
+  return 0;
+}
+
+// A frame of the map: scrolled when the cursor is at an edge, updated, and the terrain drawn into the screen.
+void mapFrame() {
+  const int32_t x = mouse.AG_mouseX, y = mouse.AG_mouseY;
+  const int32_t right = application->width() - 1, bottom = application->height() - 1;
+  const int32_t dx = x <= SCROLL_EDGE ? -SCROLL_STEP : x >= right - SCROLL_EDGE ? SCROLL_STEP : 0;
+  const int32_t dy = y <= SCROLL_EDGE ? -SCROLL_STEP : y >= bottom - SCROLL_EDGE ? SCROLL_STEP : 0;
+  if (dx != 0 || dy != 0) mapCamera->scrollCamera(dx, dy);
+  events.turn = frameCount + 1;
+  mapCamera->update();
+  PANE* saved = globalPane;
+  globalPane = debugScreen->port()->frame();
+  ElementPool::reset();
+  ElementList->reset();
+  land->render(mapCamera->hazeLevel, 1, mapCamera);
+  if (events.drawTerrainGrid != 0) land->drawLines();
+  ElementList->sort();
+  ElementList->draw();
+  globalPane = saved;
+}
+
+void unloadMap() {
+  if (options.map.empty()) return;
+  eye = nullptr;
+  mapCamera = nullptr;
+  ElementList = nullptr;
+  delete mapList;
+  mapList = nullptr;
+  ElementPool::free();
+  if (GameMap) {
+    GameMap->destroy();
+    delete GameMap;
+    GameMap = nullptr;
+  }
+  if (land) {
+    land->destroy();
+    delete land;
+    land = nullptr;
+  }
+  if (gamePalette) {
+    gamePalette->destroy();
+    delete gamePalette;
+    gamePalette = nullptr;
+  }
+  events.scenario = nullptr;
+  homeTeam = innerSphereTeam = nullptr;
+  GlobalMoveMap = nullptr;
+  events.drawTerrainGrid = 0;
+}
 
 // The window's text: each of the ten colors in its small font, then a line in each size.
 void paintWindow(aObject* w) {
@@ -111,6 +261,7 @@ int32_t userInit() {
     VFX_GIF_palette(gif.data(), colors, uint32_t(size));
     application->activatePalette(colors, 0, 0x100);
   }
+  if (!options.map.empty() && loadMap() != 0) return -1;
   events.screenWindow->addChild(debugScreen);
   if (options.window) {
     debugWindow = new aObject;
@@ -157,6 +308,7 @@ void userDestroy() {
     delete debugScreen;
     debugScreen = nullptr;
   }
+  unloadMap();
   // userDestroy's (0x0075a8d9..).
   delete soundSystem;
   soundSystem = nullptr;
@@ -212,3 +364,5 @@ void installDebugStart(const DebugStart& o) {
 }
 
 aObject* debugScreenWindow() { return debugScreen; }
+
+Camera* debugMapCamera() { return mapCamera; }

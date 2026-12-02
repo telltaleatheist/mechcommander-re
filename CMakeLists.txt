@@ -74,6 +74,7 @@ add_library(mcgcore STATIC
   src/Lib/Routines.cpp
   src/Lib/Cident.cpp
   src/Color/Color.cpp
+  src/Camera/camera.cpp
   src/Engine/bitflag.cpp
   src/Engine/cepoly.cpp
   src/Engine/celement.cpp

@@ -1,7 +1,7 @@
 #pragma once
 // The mission's terrain (the original's L:\mcx\Terrain\Terrain.cpp): the map read from the game's files, its
 // blocks, tiles and the maps of what each side has seen, and the lookups the rest of the game asks of it.
-// docs/terrain.md. Its drawing (TerrainWindow::update and render, TerrainBlock, the camera) is MC1-46.
+// docs/terrain.md; its drawing, docs/terrain.md "Drawing".
 #include <cstddef>
 #include <cstdint>
 
@@ -15,8 +15,9 @@ class TacticalMap;
 class TerrainTileManager;
 class TerrainTiles;
 class UserHeap;
-class Vertex;
 class VertexManager;
+struct TerrainBlock;
+struct Vertex;
 struct PANE;
 struct WINDOW;
 
@@ -27,21 +28,31 @@ class TerrainWindow {
   int32_t cameraActive = 0;      // +0x08 the camera's +0xd8 when made
   vector_3d position{};          // +0x0c the camera's position at the last update
   Vertex* vertices = nullptr;    // +0x18 its stretch of VertexManager's heap
-  void* tiles = nullptr;         // +0x1c its stretch of TerrainTileManager's (TerrainBlocks)
+  TerrainBlock* tiles = nullptr; // +0x1c its stretch of TerrainTileManager's
   int32_t numVertices = 0;       // +0x20
   int32_t numTiles = 0;          // +0x24
   int32_t windowNumber = -1;     // +0x28
   vector_2d topLeft{};           // +0x2c
 
-  virtual ~TerrainWindow() = default;
+  // MCX.EXE 2.99.7.2601 @ 0x0073bd30 ??_ETerrainWindow@@UAEPAXI@Z (TerrainWindow::`vector_deleting_destructor')
+  virtual ~TerrainWindow() { destroy(); }
+  virtual void render(int32_t hazeLevel, uint8_t pass);
 
   static void* operator new(size_t size) noexcept;
   static void operator delete(void* p);
 
+  int32_t init(Camera* camera, int32_t number);
   void destroy();
   int32_t cameraIsActive();
   float getTerrainElevation(vector_3d& pos);
+  int32_t getVertexScreenPos(int32_t block, int32_t vertex, vector_2d& screen);
   void markSeen(vector_3d& pos, vector_3d& facing, float arc, float range, uint8_t who);
+  int32_t cameraShowsPosition(vector_3d& pos);
+  int32_t update(int32_t force);
+  void renderHaze(int32_t hazeLevel, uint8_t pass);
+  void drawLines();
+  void drawTopView();
+  void drawVertices();
 };
 
 // The terrain (a BaseObject in the original; BaseObject is step 5's, so its fields are here as the original lays
@@ -64,6 +75,15 @@ class Terrain {
   int32_t init(const char* name);
   void destroy();
   TerrainWindow* getTerrainWindow(int32_t window);
+  TerrainWindow* newWindow(Camera* camera);
+  void killWindow(Camera* camera);
+  int32_t update();
+  void projectTerrain(vector_3d& pos, vector_2d& screen100, vector_2d& screen50);
+  void render(int32_t hazeLevel, uint8_t pass, Camera* camera);
+  void renderHaze(int32_t hazeLevel, uint8_t pass);
+  void drawTopView();
+  void drawVertices();
+  void drawLines();
   void setOverlayTile(int32_t block, int32_t vertex, int32_t tile);
   int32_t getOverlayTile(int32_t block, int32_t vertex);
   void setTile(int32_t block, int32_t vertex, int32_t tile);
@@ -117,7 +137,27 @@ class Terrain {
   static vector_2d mapTopLeft2d50;           // 0x008099b8
 };
 
+// The game world's parts the drawing reads (step 5's Team and GlobalMap), at their original offsets.
+struct TeamStandIn {
+  int32_t id = 0;  // +0x08 -1 for the Clans' team (the home side then sees through the Clans' maps)
+};
+struct GlobalMapStandIn {
+  int32_t numDoors = 0;      // +0x20
+  uint8_t* doors = nullptr;  // +0x38 numDoors records of 0x3b bytes (the debug grid's boxes)
+};
+extern TeamStandIn* homeTeam;           // 0x007e4944
+extern TeamStandIn* innerSphereTeam;    // 0x007e4940
+extern GlobalMapStandIn* GlobalMoveMap; // 0x00807fdc
+
 extern Terrain* land;                  // 0x00809f64
+// The drawing's switches (debug ones, none set by the game but forceAlways, the mission FIT's ForceAlways).
+extern int32_t drawTerrainTiles;       // 0x007a33f0 1
+extern int32_t drawTerrainOverlays;    // 0x007a33f4 1
+extern int32_t useOldProject;          // 0x0080941c
+extern int32_t useNonIntegerAdditive;  // 0x00809420
+extern int32_t projectAll;             // 0x00809f74
+extern uint8_t forceAlways;            // 0x00809f6c every tile drawn every frame
+extern int32_t numTerrainFaces;        // 0x0080a40c the squares drawn this frame
 extern vector_2d prevPosition;         // 0x00809490
 extern uint32_t blockMemSize;          // 0x00809f70 the lists' bytes (0x510)
 extern int32_t usedBlockList[0x144];   // 0x00809498

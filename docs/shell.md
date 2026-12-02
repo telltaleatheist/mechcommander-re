@@ -322,8 +322,20 @@ This is the port's own, not the original's (`src/gui/debugstart.*`). It fills `s
   - With `--play-movie NAME`, it plays that movie at the first frame through `aSystem::startSmackerMovie`, as the game
     plays its opening: the screen shows it alone and the frames don't count until it is over (Escape ends it); with
     `--movie-in-window`, in a window over the picture, in its colors, as the briefing plays one (`movies.md`).
+  - With `--show-map NAME` (MC1-46), it shows that map with no units (`camera.md`, `terrain.md` "Drawing"). It
+    loads the game's palette (`data\palette\palette.fit`: its tables, and its colors shown), the map
+    (`Terrain::init`) and its scenario map (the `.dat`). It makes a draw list and a camera at the map's middle,
+    looking down at 30 degrees, with the map's first window. Each frame:
+    - the cursor within 8 pixels of an edge scrolls the view 24 pixels that way (`scrollCamera`);
+    - `Camera::update` runs;
+    - the terrain's part of `Camera::render` draws into the screen object's pane (the list reset,
+      `Terrain::render`, the grid with `--map-grid`, the list sorted and drawn).
+
+    Everything is shown and seen (GodMode). The Inner Sphere is the player's side. `system.cfg`'s paths are set as
+    the game's `systemInit` would set them. `--map-zoomed-out` starts at half size.
 - **`userDestroy`:** destroys and deletes its objects, a movie it started still playing, and `SoundSystem`, then
-  closes the FastFiles.
+  closes the FastFiles; with a
+  map, it first destroys the map, the scenario map, the draw list and the palette.
 
 The game's one full-screen GIF is `data\palette\palettex.gif` (640x400, in `MISC.FST`):
 
@@ -332,6 +344,8 @@ mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.
 mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.gif' --log-events
 mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.gif' --show-window
 mcg --game game/install --write-dir <scratch> --sound --play-sample 3 --play-music 21
+mcg --game game/install --write-dir <scratch> --show-map m0101
+mcg --game game/install --write-dir <scratch> --show-map m0101 --map-grid
 ```
 
 ## Tests
@@ -357,6 +371,10 @@ mcg --game game/install --write-dir <scratch> --sound --play-sample 3 --play-mus
   - `-mission 12` reaches the game;
   - the 26 fonts in their places, each the file's bytes, freed at the end; the debug start's window over the
     picture: its frame, its fill and a line of text in each of its 13 rows, the rest of the screen the picture.
+- **`mcg_shows_a_map_and_scrolls_with_the_cursor`** (`tests/test_window.cpp`): the debug start's map view. The
+  ground fills the screen; the cursor moved to the right edge scrolls the camera (x and y each up by the step) and
+  the screen changes. The drawing itself is checked pixel for pixel against the original in
+  `diff_terrain_draw` (`terrain.md`).
 - The input's tests (`diff_input`, `input_*`, `sdl_windows_keys`, `sdl_input_becomes_the_games_events`):
   `input.md`.
 - **CTest's `mcg_starts`:** `mcg` on the game's copy with a scratch write folder, three frames.

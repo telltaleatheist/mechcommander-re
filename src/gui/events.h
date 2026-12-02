@@ -50,6 +50,8 @@ enum aEventType : int32_t {
 
 // Stand-ins for the game's Scenario and Mission (step 5): only the fields the shell reads, at their offsets there.
 struct ScenarioStandIn {
+  uint8_t alwaysRevealed = 0;  // +0x288 the mission FIT's AlwaysRevealed: what each side sees isn't cleared a frame
+  uint8_t godMode = 0;         // +0x289 its GodMode: the whole map seen
   int32_t noise = 0;        // +0x29c the screen's static on
   int32_t noiseOdds = 0;    // +0x2a0 its odds, a percentage
   int32_t turnsA = 0;       // +0x2a4 with turnsB, the turns before Escape pauses

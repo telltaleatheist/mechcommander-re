@@ -31,6 +31,7 @@ class TerrainTiles {
   int32_t init(const char* name, int32_t heapSize);
   int32_t preload(const char* terrainName);
   void destroy();
+  void forgetTiles();  // FIX (A): the pictures' table registrations dropped (terrtxm.cpp)
   void dumpLRU(int32_t bytesNeeded);
   TerrainTile* readTile(int32_t tile);
 

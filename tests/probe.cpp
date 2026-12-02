@@ -1180,12 +1180,13 @@ PROBE void probe_tables_assert(int32_t on) { sprites::assertOnStaleTables(on != 
 
 // ---- The draw list (docs/drawlist.md): the pool, one list, its elements made from the test's arguments, and the
 // bookkeeping read back in the original's layout (pointers as offsets or indexes).
+#include "Camera/camera.h"
 #include "Engine/ceglist.h"
 #include "Engine/elements.h"
 #include "Lib/Heap.h"
 
 static ElementBuffer probeList;  // static, as the original's operator new takes systemHeap
-static uint8_t probeEye[0x100];
+static Camera probeEye;
 static uint8_t probeTempBuffer[0x1fa40];
 
 static float probeFloat(int32_t bits) {
@@ -1216,8 +1217,8 @@ PROBE void probe_dl_pool_state(int32_t* out) {
 
 // The view's zoom (eye+0xe0), the names' block, the counters, the temp buffer (set, as the original's is).
 PROBE void probe_dl_setup(int32_t zoom) {
-  std::memcpy(probeEye + 0xe0, &zoom, 4);
-  eye = probeEye;
+  probeEye.cameraScale = zoom;
+  eye = &probeEye;
   tempBuffer = probeTempBuffer;
   globalPane = &probePanes[0];
 }
@@ -2803,3 +2804,177 @@ PROBE void probe_ter_blocks_table(uint32_t* out) {
 }
 PROBE const uint8_t* probe_smap_cells() { return reinterpret_cast<const uint8_t*>(GameMap->map); }
 PROBE const uint8_t* probe_smap_path_map() { return GameMap->pathMap; }
+
+// The camera and the terrain's drawing (src/Camera, Terrain's render): one camera, the map's first window, a pane,
+// the draw list, and the game world's stand-ins the drawing reads, set as the test sets the original's.
+#include "Camera/camera.h"
+namespace {
+Camera camProbe;
+ScenarioStandIn camScenario;
+TeamStandIn camTeams[2];
+GlobalMapStandIn camGlobalMap;
+Palette camPalette;
+}  // namespace
+// Window 0 and pane 0 (probe_vfx_window/pane) are the screen; the fade tables the original's.
+PROBE void probe_cam_setup(uint8_t* fadeTables, int32_t levels, int32_t offset, int32_t width, int32_t height,
+                           int32_t poolSize, int32_t maxElements) {
+  if (!application) application = new aSystem;
+  application->screenWidth = width;
+  application->screenHeight = height;
+  camPalette.fadeTables = fadeTables;
+  camPalette.numBitmapHazeLevels = levels;
+  camPalette.hazePaletteOffset = offset;
+  gamePalette = &camPalette;
+  globalPane = &probePanes[0];
+  events.scenario = &camScenario;
+  homeTeam = &camTeams[0];
+  innerSphereTeam = &camTeams[1];
+  GlobalMoveMap = &camGlobalMap;
+  ElementPool::init(poolSize);
+  probeList = ElementBuffer{};
+  probeList.init(maxElements, 0, 8);
+  ElementList = &probeList;
+  eye = &camProbe;
+}
+// The stand-ins: AlwaysRevealed, GodMode, the home team (0 the Inner Sphere's, 1 a Clan one: its id -1), the doors
+// (count records of 0x3b bytes), drawTerrainGrid, forceAlways, the turn.
+PROBE void probe_cam_world(int32_t revealed, int32_t god, int32_t clan, const uint8_t* doors, int32_t count,
+                           int32_t grid, int32_t always, int32_t turn) {
+  camScenario.alwaysRevealed = uint8_t(revealed);
+  camScenario.godMode = uint8_t(god);
+  camTeams[0].id = clan ? -1 : 0;
+  camTeams[1].id = 0;
+  homeTeam = clan ? &camTeams[0] : &camTeams[1];
+  static std::vector<uint8_t> doorBytes;
+  doorBytes.assign(doors, doors + count * 0x3b);
+  camGlobalMap.numDoors = count;
+  camGlobalMap.doors = doorBytes.data();
+  events.drawTerrainGrid = grid;
+  forceAlways = uint8_t(always);
+  events.turn = turn;
+}
+PROBE Camera* probe_cam_camera() { return &camProbe; }
+PROBE void probe_cam_init() {
+  camProbe = Camera{};  // as the test clears the original's
+  camProbe.init();
+}
+// The camera's 0x100 bytes as the original lays them out (pointers: 1 when set), and set from them.
+PROBE void probe_cam_fields(uint32_t* out) {
+  const Camera& c = camProbe;
+  std::memset(out, 0, 0x100);
+  auto f = [&](int32_t off, float v) { out[off / 4] = probeBits(v); };
+  auto i = [&](int32_t off, int32_t v) { out[off / 4] = uint32_t(v); };
+  f(0x04, c.pixelScalar), f(0x08, c.projectionAngle), f(0x0c, c.projSin), f(0x10, c.projCos);
+  f(0x14, c.width), f(0x18, c.height), f(0x1c, c.halfWidth), f(0x20, c.halfHeight);
+  f(0x24, c.screen100.x), f(0x28, c.screen100.y), f(0x2c, c.screen50.x), f(0x30, c.screen50.y);
+  f(0x34, c.lastScreen100.x), f(0x38, c.lastScreen100.y), f(0x3c, c.lastScreen50.x), f(0x40, c.lastScreen50.y);
+  i(0x44, c.mode), i(0x48, c.backgroundColor), i(0x4c, c.hazeLevel), i(0x50, c.hazeInc), i(0x54, c.field54);
+  i(0x58, c.mainWindow), i(0x5c, c.target != nullptr), i(0x60, c.partNumber), i(0x64, c.objectClassId);
+  i(0x68, c.fallbackTarget != nullptr);
+  f(0x78, c.lastFacing.x), f(0x7c, c.lastFacing.y), f(0x80, c.lastFacing.z);
+  f(0x84, c.field84.x), f(0x88, c.field84.y), f(0x8c, c.field84.z);
+  f(0x90, c.scrollFrom.x), f(0x94, c.scrollFrom.y), f(0x98, c.scrollFrom.z), i(0x9c, c.scrollDone);
+  f(0xa0, c.jumpThreshold), f(0xa4, c.camSpeed), f(0xa8, c.camDistance), i(0xac, c.changed), i(0xb0, c.fieldB0);
+  f(0xb4, c.distanceFactor), i(0xb8, c.terrainWindow != nullptr);
+  f(0xbc, c.position.x), f(0xc0, c.position.y), f(0xc4, c.position.z);
+  i(0xd0, c.id), i(0xd4, c.ready), i(0xd8, c.active), i(0xdc, c.window != nullptr), i(0xe0, c.cameraScale);
+  i(0xe4, c.swoopy), i(0xe8, c.settled), i(0xec, c.scrollyCam), i(0xf0, c.scrolling);
+  f(0xf4, c.speedFactor), f(0xf8, c.distanceThreshold), f(0xfc, c.minScrollSpeed);
+}
+// The fields the test sets (the view and the look): pixel size, angle and its sine and cosine, the view's size,
+// the screen positions, haze, the zoom, the position.
+PROBE void probe_cam_set(const uint32_t* w) {
+  Camera& c = camProbe;
+  auto f = [&](int32_t off) { return probeFloat(int32_t(w[off / 4])); };
+  c.projectionAngle = f(0x08), c.projSin = f(0x0c), c.projCos = f(0x10);
+  c.width = f(0x14), c.height = f(0x18), c.halfWidth = f(0x1c), c.halfHeight = f(0x20);
+  c.screen100 = {f(0x24), f(0x28)}, c.screen50 = {f(0x2c), f(0x30)};
+  c.lastScreen100 = {f(0x34), f(0x38)}, c.lastScreen50 = {f(0x3c), f(0x40)};
+  c.mode = int32_t(w[0x44 / 4]), c.hazeLevel = int32_t(w[0x4c / 4]), c.hazeInc = int32_t(w[0x50 / 4]);
+  c.changed = int32_t(w[0xac / 4]), c.active = int32_t(w[0xd8 / 4]), c.cameraScale = int32_t(w[0xe0 / 4]);
+  c.position = {f(0xbc), f(0xc0), f(0xc4)};
+}
+PROBE void probe_cam_set_position(float x, float y, float z) { camProbe.setPosition({x, y, z}); }
+PROBE void probe_cam_scroll(int32_t dx, int32_t dy) { camProbe.scrollCamera(dx, dy); }
+PROBE int32_t probe_cam_update() { return camProbe.update(); }
+PROBE void probe_cam_project(float x, float y, float z, float* out) {
+  vector_3d p{x, y, z};
+  vector_2d a, b;
+  land->projectTerrain(p, a, b);
+  out[0] = a.x, out[1] = a.y, out[2] = b.x, out[3] = b.y;
+}
+PROBE int32_t probe_cam_vertex_project(int32_t block, int32_t vertex, float* out) {
+  vector_2d s;
+  const int32_t r = camProbe.vertexProject(block, vertex, s);
+  out[0] = s.x, out[1] = s.y;
+  return r;
+}
+PROBE uint32_t probe_cam_inverse(float x, float y, float* out) {
+  vector_2d s{x, y};
+  vector_3d w;
+  const uint32_t r = camProbe.inverseProject(s, w);
+  out[0] = w.x, out[1] = w.y, out[2] = w.z;
+  return r;
+}
+PROBE int32_t probe_cam_screen_pos(int32_t block, int32_t vertex, float* out) {
+  vector_2d s;
+  const int32_t r = camProbe.terrainWindow->getVertexScreenPos(block, vertex, s);
+  out[0] = s.x, out[1] = s.y;
+  return r;
+}
+PROBE int32_t probe_cam_shows(float x, float y, float z) {
+  vector_3d p{x, y, z};
+  return camProbe.terrainWindow->cameraShowsPosition(p);
+}
+PROBE int32_t probe_cam_scale_table(UserHeap* heap, uint8_t* out) {
+  cameraHeap = heap;
+  scaleTable = nullptr;
+  const int32_t r = camProbe.buildScaleTable();
+  if (r == 0) std::memcpy(out, scaleTable, 0x700);
+  return r;
+}
+// Terrain::newWindow for the camera, kept as its window; 1 when made.
+PROBE int32_t probe_cam_new_window() {
+  camProbe.terrainWindow = land->newWindow(&camProbe);
+  return camProbe.terrainWindow != nullptr;
+}
+PROBE int32_t probe_cam_window_update(int32_t force) { return camProbe.terrainWindow->update(force); }
+// The frame's drawing: the list reset, Terrain::render, the list sorted and drawn.
+PROBE void probe_cam_render(int32_t hazeLevel, int32_t pass, int32_t lines) {
+  ElementPool::reset();
+  probeList.reset();
+  land->render(hazeLevel, uint8_t(pass), &camProbe);
+  if (lines) land->drawLines();
+}
+// The window's fields (+0x08 to +0x2c, the camera as 1), MapBlockManager's +0x28 and +0x2c, the globals.
+PROBE void probe_cam_window(uint32_t* out) {
+  const TerrainWindow* w = camProbe.terrainWindow;
+  int32_t n = 0;
+  out[n++] = w->camera != nullptr;
+  out[n++] = uint32_t(w->cameraActive);
+  out[n++] = probeBits(w->position.x), out[n++] = probeBits(w->position.y), out[n++] = probeBits(w->position.z);
+  out[n++] = uint32_t(w->numVertices), out[n++] = uint32_t(w->numTiles), out[n++] = uint32_t(w->windowNumber);
+  out[n++] = probeBits(w->topLeft.x), out[n++] = probeBits(w->topLeft.y);
+  out[n++] = uint32_t(Terrain::mapBlockManager->blockCol), out[n++] = uint32_t(Terrain::mapBlockManager->blockRow);
+  out[n++] = uint32_t(numTerrainFaces), out[n++] = uint32_t(Terrain::forceRedraw);
+  out[n++] = uint32_t(tileCacheReqs), out[n++] = uint32_t(tileCacheHits), out[n++] = uint32_t(tileCacheMiss);
+}
+// The draw list: each group opened (depth's bits, sortable, its elements' count), then each element's line fields
+// (depth's bits, from, to, color, drawn, table set). Returns the words written.
+PROBE int32_t probe_cam_list(uint32_t* out, int32_t room) {
+  ElementBuffer& b = probeList;
+  int32_t n = 0;
+  out[n++] = uint32_t(b.numGroups);
+  for (int32_t g = 0; g < b.numGroups && n + 3 < room; g++) {
+    const ElementGroup& grp = b.groups[g];
+    out[n++] = probeBits(grp.depth), out[n++] = uint32_t(grp.sortable), out[n++] = uint32_t(grp.count);
+  }
+  for (int32_t i = 0; i < b.count && n + 8 < room; i++) {
+    const auto* l = static_cast<const LineElement*>(b.elements[i]);
+    out[n++] = probeBits(l->depth), out[n++] = probeBits(l->from.x), out[n++] = probeBits(l->from.y);
+    out[n++] = probeBits(l->to.x), out[n++] = probeBits(l->to.y), out[n++] = uint32_t(l->color);
+    out[n++] = uint32_t(l->drawn), out[n++] = l->table != nullptr;
+  }
+  return n;
+}
+PROBE void probe_cam_set_z(float z) { camProbe.position.z = z; }

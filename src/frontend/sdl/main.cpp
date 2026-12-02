@@ -32,6 +32,9 @@ void usage() {
       "  --play-movie NAME      play this movie (data\\movies\\opvid1.smk) at the first frame, as the game\n"
       "                         plays its opening: the screen shows it alone; Escape ends it (debug)\n"
       "  --movie-in-window      with --play-movie: in a window over the screen, its colors the screen's (debug)\n"
+      "  --show-map NAME        show the map NAME (m0101) with no units; the cursor at an edge scrolls (debug)\n"
+      "  --map-grid             with --show-map: the debug grid over it (debug)\n"
+      "  --map-zoomed-out       with --show-map: at half size (debug)\n"
       "  --version              print the version and quit\n"
       "  --help                 this text\n"
       "\n"
@@ -85,6 +88,18 @@ int main(int argc, char** argv) {
         return 2;
       }
       (a[7] == 's' ? options.sample : options.music) = v;
+      continue;
+    }
+    if (std::strcmp(a, "--map-grid") == 0 || std::strcmp(a, "--map-zoomed-out") == 0) {
+      (a[6] == 'g' ? options.mapGrid : options.mapZoomedOut) = true;
+      continue;
+    }
+    if (std::strcmp(a, "--show-map") == 0) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "mcg: %s takes a name (mcg --help)\n", a);
+        return 2;
+      }
+      options.showMap = argv[++i];
       continue;
     }
     if (std::strcmp(a, "--movie-in-window") == 0) {

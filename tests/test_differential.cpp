@@ -78,3 +78,6 @@ TEST(diff_smacker) { EXPECT(run_script("test_smacker.py")); }
 TEST(diff_smacker_all) { EXPECT(run_script("test_smacker_all.py")); }
 TEST(diff_terrain) { EXPECT(run_script("test_terrain.py")); }
 TEST(diff_terrain_all) { EXPECT(run_script("test_terrain_all.py")); }
+TEST(diff_camera) { EXPECT(run_script("test_camera.py")); }
+TEST(diff_terrain_draw) { EXPECT(run_script("test_terrain_draw.py")); }
+TEST(diff_terrain_draw_all) { EXPECT(run_script("test_terrain_draw_all.py")); }

@@ -6,6 +6,7 @@
 #include "Lib/Heap.h"
 #include "Lib/Packet.h"
 #include "Terrain/terrain.h"
+#include "Vfx/canvas.h"
 #include "crt/strcmpi.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
@@ -80,6 +81,7 @@ void TerrainTiles::destroy() {
     delete tile90File;
   }
   tile90File = nullptr;
+  forgetTiles();
   delete tileHeap;
   tileHeap = nullptr;
 }
@@ -93,6 +95,7 @@ void TerrainTiles::dumpLRU(int32_t /*bytesNeeded*/) {
   for (int32_t i = 0; i < numTiles; i++) {
     TerrainTile& t = tiles[i];
     if (t.data != NO_TILE && t.data != 0 && t.turn > -1 && events.turn != t.turn && events.turn - t.turn > -1) {
+      sprites::forgetTable(heap->at(t.data));  // FIX (A): the drawing's guard (registerTile)
       heap->free(heap->at(t.data));
       t.data = 0;
     }
@@ -124,10 +127,21 @@ TerrainTile* TerrainTiles::readTile(int32_t tile) {
   }
   file->readPacket(tile, picture);
   entry->data = tileHeap->addressOf(picture);
+  if (entry->data != NO_TILE) sprites::registerTable(picture, uint32_t(size));  // FIX (A), below
   entry->turn = events.turn;
   return entry->data == NO_TILE ? nullptr : entry;
 }
 
 uint8_t* TerrainTiles::picture(const TerrainTile& t) {
   return t.data == 0 || t.data == NO_TILE ? nullptr : tileHeap->at(t.data);
+}
+
+// FIX (A) (docs/sprites.md "Damaged shapes"): the drawing reads a tile's picture only inside it, so each picture is
+// registered as a table when read and forgotten when let go; the original trusts the offsets in it.
+void TerrainTiles::forgetTiles() {
+  if (tileHeap == nullptr || tiles == nullptr) return;
+  for (int32_t i = 0; i < numTiles; i++) {
+    const TerrainTile& t = tiles[i];
+    if (t.data != NO_TILE && t.data != 0) sprites::forgetTable(tileHeap->at(t.data));
+  }
 }

@@ -447,3 +447,28 @@ of a row (about half a kilometer at the east edge) share their bits with the fir
 
 The game reads one more block of terrain than the map file holds, from a packet that isn't there, and keeps it as
 an empty, flat block at height zero. Anything that asks for a block off the map is given that one.
+
+## The ground is only drawn where the view uncovered it
+
+The game never clears the screen under the battlefield. Each frame it works out how far the view moved and redraws
+only the squares of ground at the edges that came into view, plus any square whose fog changed. Everything else on
+the screen is the previous frame's pixels, moved along. A jump of a screen or more redraws everything
+(`terrain.md`, "Drawing").
+
+## The view stays farther from the map's corners than from its edges
+
+The camera can't go closer than about 1.3 kilometers to the map's edge. Near the middle of an edge it is allowed
+closer, so the view can reach the edge without showing past it. The allowance is bigger when zoomed out. Past an
+edge the camera is put back onto it, and past a corner onto the corner (`camera.md`, "Keeping to the map").
+
+## A missing scroll speed changes something else
+
+A camera file without MinScrollSpeed was meant to get a default scroll speed. The code sets the distance threshold
+to 90 instead, and leaves the scroll speed as it was (`camera.md`). Whether any of the game's camera files lacks
+the line is still to be checked, when the game's cameras are loaded (MC1-44).
+
+## Fog over the ground comes in steps by corners
+
+A square of ground is shaded by how many of its four corners your side can see: none is black, four is clear, and
+one to three are darker or lighter shades from the palette's fade tables. That is why the edge of the explored area
+looks stepped (`terrain.md`, "Drawing").

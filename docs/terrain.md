@@ -115,6 +115,98 @@ vertex. Quirks (kept): a `BitFlag` row is `columns / 8` bytes, rounded down, so 
 side) a row's last four vertices share their bits with the next row's first four; `getFlag` lets the column one past
 the last through; `setGroup` checks its end against `rows × columns + n` and skips the first byte of a whole-byte run.
 
+## Drawing (MC1-46)
+
+The map is drawn through **windows**. A window is the part of the map round a camera: `visibleVerticesPerSide`
+vertices a side, and the squares between them. `Terrain::newWindow` (`0x0073bfa0`) gives a camera the first window
+without one. `TerrainWindow::init` (`0x0073c740`) takes its stretch of the two pools (`VertexManager`'s `Vertex`es,
+0x18 bytes, and `TerrainTileManager`'s `TerrainBlock`s, 0x1c bytes), then makes its lists for where the camera is.
+
+**Each frame:**
+
+1. **`TerrainWindow::update`** (`0x0073c940`). Unless the mission's FIT sets AlwaysRevealed, it first clears what
+   the home side sees (the visible bits). In god mode, everything is visible and seen. Then it rebuilds the window
+   round the camera:
+   - `MapBlockManager::update` (`0x00747fd0`) picks the blocks the window spans and caches them.
+   - `makeLists` (`0x00748200`) points each vertex at its `PrecompVertex` and makes a square between each four.
+     Blocks off the map read the spare block. A first vertex a whole block in moves to the next block, once each
+     way.
+2. **`TerrainWindow::render`** (`0x0073ca10`, through `Terrain::render`). Each vertex is placed on the screen:
+   - The first vertex is projected (`projectTerrain`) against the camera's projection and the view's middle.
+   - The rest are stepped from it, a column and a row at a time. The steps are rounded to whole pixels (unless
+     `useNonIntegerAdditive`). Each step also adds the change in height times the row's rise.
+   - Each place is kept in `screenPosX/Y`.
+   - A vertex is marked `clipped` when it is off the pane. It is marked `redraw` or `moved` when the view's move
+     since the last frame (in whole pixels, from `lastScreen100` to `screen100`) uncovered it at an edge.
+   - Every vertex is marked when the view moved a screen or more, or with `forceRedraw` (1 at the start).
+
+   Then two draw-list groups are drawn:
+   - The tiles (depth 50,000,000).
+   - The overlays (10,000,000).
+
+   `numTerrainFaces` counts the squares asked for.
+3. **`TerrainBlock::draw`** (`0x007495e0`) draws a square's tile at its top left vertex (`VFX_nTile_draw`), only
+   when a corner is marked to be redrawn. The haze depends on how many corners the home side sees:
+   - all four: none;
+   - fewer: the palette's fade table for the camera's `hazeLevel` and the number seen;
+   - none: black (the tile drawn through the "fogged" table).
+
+   A change in how many corners are seen since the last count also redraws the square. Squares with all four corners
+   off the pane draw nothing. `hazeLevel` 0x7fff turns haze off.
+
+   **Quirk (kept):** the screen is never cleared under the terrain. Squares that weren't marked keep last frame's
+   pixels, and that is what lets the ground scroll without being drawn whole each frame.
+4. **`TerrainBlock::drawOverlay`** (`0x00749860`) draws what lies on the square (its overlay tile, hazed the same way),
+   when any corner is seen. Then it draws the cliff edges the map's cell marks for the home side: word1 bits 11-12
+   for the Inner Sphere, 13-14 for the Clans. A value of 2 is an edge picked by the corners' heights; 3 is tile 3873.
+   An overlay that isn't a shape table ends the square's overlays.
+
+**The debug grid** (`drawTerrainGrid`, a debug key) adds three kinds of outline to the draw list as lines at depth
+-78,000,000 (the cells and doors at full size only):
+
+- the movement cells of each vertex that can't be crossed, in colors 0xfd/0xfc/0xfe (word0 bits 14+2k and 15+2k,
+  word1 bit 15+k);
+- the doors' boxes from `GlobalMoveMap`'s 0x3b-byte records, in 0xea;
+- with `drawLines` (`0x0073eb30`), each square's outline, in 0xff.
+
+The boxes' corners stand on the ground (`getTerrainElevation`) and are projected the way the camera does it, written
+out again in `render`.
+
+**Never called, preserved:** `Terrain::renderHaze`, `drawTopView` and `drawVertices`, and the window's own versions.
+`TerrainWindow::drawTopView` and `drawVertices` place vertices at values their code never computes (`_ftol` of
+whatever the FPU held). The port uses 0 (FIX (A)).
+
+**The port:**
+
+- The tile cache registers each picture it reads as a shape table, and forgets it when the picture is let go
+  (`dumpLRU`, `destroy`). Drawing reads a tile only inside its picture (FIX (A), `sprites.md` "Damaged shapes").
+- `movedX/Y` start at 0. The original left them unset on its `useOldProject` path, which is never on (FIX (A)).
+- The stand-ins: the scenario's AlwaysRevealed (+0x288) and GodMode (+0x289) (`ScenarioStandIn`), the home team's
+  id (`TeamStandIn`, the Clans' -1), and `GlobalMoveMap`'s doors (`GlobalMapStandIn`), until step 5.
+
+**Tests:**
+
+- `tests/differential/test_terrain_draw.py` (three maps, 40 frames each) and `test_terrain_draw_all.py` (every map,
+  12 frames), on `drawing.py`. The original's drawing runs in the emulator on a 640x480 screen and the port's on
+  its own. Each frame the view does one of these:
+  - is put somewhere, or scrolled a little or past a screen;
+  - is zoomed in or out;
+  - has its haze changed;
+  - has what the home side sees changed (`markSeen`, AlwaysRevealed off, GodMode, the Clans' side,
+    `forceAlways`).
+
+  Every few frames the debug grid is on, with random doors.
+- After each frame, these are compared:
+  - the screen, pixel for pixel;
+  - the camera;
+  - the window, the blocks' column and row, the faces count, `forceRedraw` and the tile cache's counts;
+  - the block list;
+  - every heap byte for byte (the window's vertices and squares, `screenPosX/Y`, the tile cache);
+  - the draw list's groups and lines.
+- The draw list's lines are compared exactly, except their ends' heights. Those come from `getTerrainElevation`,
+  which matches within 1e-5, not bit for bit, so the ends are compared within 1e-5.
+- The original's draw list isn't run: its `openGroup`s and the elements added are recorded.
+
 ## Hooks (step 5)
 
 `terrainHooks` (`src/Terrain/terrain.h`): `ObjectBlockManager::init`, `destroy` and `updateAllObjects`, and the
@@ -155,10 +247,7 @@ compared: the FIX (A) cases above.
 
 ## What comes next
 
-1. **MC1-46**, seeing the battlefield: `TerrainWindow::init`, `update` and `render`, `MapBlockManager::update` and
-   `makeLists`, `TerrainBlock`, `Terrain::update`, `newWindow`, `killWindow`, `projectTerrain`, `render`,
-   `renderHaze`, `drawTopView`, `drawVertices`, `drawLines`, and the camera's core, with a debug start that loads a
-   map and scrolls round it.
+1. **MC1-44**, the units on the map and the rest of the camera (following, its render of the objects).
 2. **Step 5**, the game world: `ObjectBlockManager`, `TacticalMap` (with the interface), `BaseObject`, the rest of
    `Move.cpp` (`getOverlayWeight`, the path finding and its locks, line of sight, placing objects,
    `restorePreservedMap`), and the callers of `markSeen` and the lookups.

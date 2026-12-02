@@ -20,6 +20,9 @@ struct AppOptions {
   int music = -1;           // the debug start, with sound: this music tune, looped
   std::string playMovie;    // the debug start: this movie at the first frame (the game's name for it)
   bool movieInWindow = false;  // the debug start: the movie in a window over the screen, not alone
+  std::string showMap;      // the debug start: this map with no units, scrolled with the cursor at the edges
+  bool mapGrid = false;     // the debug start, with a map: the debug grid (drawTerrainGrid) over it
+  bool mapZoomedOut = false;  // the debug start, with a map: at half size (CameraScale 1)
 };
 
 // Runs the game; returns the exit code (WinMain's: 0, or -4 when it couldn't start), 1 when the folders are wrong.

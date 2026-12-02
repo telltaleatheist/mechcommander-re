@@ -25,11 +25,22 @@ struct DebugStart {
   // count while it plays); or in a window over the picture (startSmackerMovie's last argument 0).
   std::string movie;
   bool movieInWindow = false;
+  // A map shown with no units (the game's name for it: m0101, data\\terrain\\m0101.fit and .dat): the game's palette,
+  // the map and its scenario map loaded, a camera at its middle looking down at 30 degrees, each frame the terrain's
+  // part of Camera::render. The cursor at an edge of the screen scrolls the view (scrollCamera), as in the game;
+  // with mapGrid, the debug grid too (drawTerrainGrid). Everything shown and seen (GodMode). docs/camera.md.
+  std::string map;
+  bool mapGrid = false;
+  bool mapZoomedOut = false;  // CameraScale 1: the map at half size
 };
 
 // The debug start's screen while it runs (screenWindow's one child, the whole screen): every event that reaches an
 // object under it reaches it. The events it got, as events.log has them.
 aObject* debugScreenWindow();
+
+// The map view's camera, while a map is shown (nullptr otherwise): the tests look at where it is.
+class Camera;
+Camera* debugMapCamera();
 
 // Sets gameHooks to the debug start's systemInit, userInit and userDestroy.
 void installDebugStart(const DebugStart& options);

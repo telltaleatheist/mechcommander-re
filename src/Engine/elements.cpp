@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "Camera/camera.h"
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
 #include "Vfx/canvas.h"
@@ -18,7 +19,6 @@ static_assert(sizeof(PaneElement) + 7 <= 2 * PaneElement::ORIGINAL_SIZE, "PaneEl
 static_assert(sizeof(DeltaElement) + 7 <= 2 * DeltaElement::ORIGINAL_SIZE, "DeltaElement fits");
 static_assert(sizeof(VFXElement) + 7 <= 2 * VFXElement::ORIGINAL_SIZE, "VFXElement fits");
 
-uint8_t* eye = nullptr;
 uint8_t* tempBuffer = nullptr;
 char CurrentVFXNames[CURRENT_VFX_BYTES];
 
@@ -158,14 +158,12 @@ void VFXElement::draw() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b4bc0 ?scaleDraw@@YAJPAEKJJH0H@Z (scaleDraw)
-// A shape at half size when the view is zoomed out (eye+0xe0 is 1), else full; plain draws at full size unmirrored,
+// A shape at half size when the view is zoomed out (the eye's cameraScale is 1), else full; plain draws at full size unmirrored,
 // through the transform otherwise. The last argument is replaced by that. Only shapes of width and height 1 to 400
 // whose width and height differ by 256 at most (the width taken signed, so a negative one passes); "Sprite too
 // damned big" past 0x1fa3f pixels. Returns the shape's bounds (width << 16 | height), or -1 when nothing is drawn.
 int32_t scaleDraw(uint8_t* shapes, uint32_t frame, int32_t x, int32_t y, int32_t flip, uint8_t* table, int32_t) {
-  int32_t zoom;
-  std::memcpy(&zoom, eye + 0xe0, 4);
-  const int32_t fullSize = zoom == 1 ? 0 : 1;
+  const int32_t fullSize = eye->cameraScale == 1 ? 0 : 1;
   if (!isShapeTable(shapes)) return -1;
   const int32_t n = VFX_shape_count(shapes);
   if (n <= int32_t(frame)) frame = uint32_t(n - 1);

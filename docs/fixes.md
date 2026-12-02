@@ -160,6 +160,9 @@ The other FIX (bug)s stop crashes and reads past memory and are always on.
 | FIX (A) | `src/Terrain/terrtxm.cpp` `TerrainTiles::readTile` | `0x00747bc0` | Tile `numTiles` (let through by the original's check) and a negative tile answer none; the original wrote their marks past the table, into the heap's block headers. |
 | FIX (A) | `src/Terrain/terrain.cpp` `clearList`, `clearMoverList` | `0x0073b2c0`, `0x0073b2f0` | A list size (`blockMemSize`) past the list is cut to it. |
 | FIX (A) | `src/Terrain/terrain.cpp` `Terrain::init` | `0x0073b360` | A full `terrainHeap` when the blocks or the windows' pools are made returns `0xbaaa0010`; the original went on through address 0. |
+| FIX (A) | `src/Terrain/terrtxm.cpp` `readTile`, `dumpLRU`, `destroy` | `0x00747bc0`, `0x00747b60`, `0x00747af0` | Each tile picture read is registered as a shape table and forgotten when let go, so drawing reads a tile only inside its picture (`sprites.md`, "Damaged shapes"). |
+| FIX (A) | `src/Terrain/terrain.cpp` `TerrainWindow::render` | `0x0073ca10` | The view's move (`movedX/Y`) starts at 0: the original left it unset on its `useOldProject` path, which is never on. |
+| FIX (A) | `src/Terrain/terrain.cpp` `TerrainWindow::drawTopView`, `drawVertices` | `0x0073eb70`, `0x0073ec00` | The vertices' places are 0: the original's are `_ftol` of whatever the FPU held. Never called. |
 
 ## Candidates
 

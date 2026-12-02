@@ -6,10 +6,6 @@
 #include "Engine/celement.h"
 #include "Lib/cvmath.h"
 
-// The view's camera. Camera isn't ported yet: until it is, scaleDraw reads its one field here, at its original
-// offset (+0xe0, 1 when the view is zoomed out).
-// MCX.EXE 2.99.7.2601 @ 0x007f0918 ?eye@@3PAVCamera@@A
-extern uint8_t* eye;
 // The buffer a scaled or mirrored shape is drawn into first (0x1fa40 bytes, from systemHeap when first needed).
 // MCX.EXE 2.99.7.2601 @ 0x007f09bc ?tempBuffer@@3PAEA
 extern uint8_t* tempBuffer;

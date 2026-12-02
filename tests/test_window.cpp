@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Camera/camera.h"
 #include "Color/Color.h"
 #include "GameOS/soundrenderer.h"
 #include "Lib/File.h"
@@ -751,4 +752,65 @@ TEST(mcg_plays_a_movie_in_a_window) {
   for (size_t i = 0; i < movieRun.shown.size() && i < want.size(); ++i)
     inOrder = inOrder && movieRun.shown[i].pixels == want[i].pixels && movieRun.shown[i].colors == movieRun.shown[0].colors;
   EXPECT(inOrder);
+}
+
+// The debug start's map (MC1-46): a map shown with no units fills the screen with its ground, and the cursor at an
+// edge scrolls the view that way (scrollCamera) and redraws it: at the top left (where it starts) up and left, then
+// moved to the right edge, right.
+TEST(mcg_shows_a_map_and_scrolls_with_the_cursor) {
+  headless();
+  static std::vector<std::vector<uint8_t>> frames;
+  static std::vector<vector_3d> where;
+  frames.clear();
+  where.clear();
+  const fs::path before = fs::current_path();
+  fs::current_path(install());
+  const std::string dir = std::string(MCG_TEST_TMP) + "/mcg_map";
+  fs::create_directories(dir);
+  setWriteFolder(dir);
+  EXPECT(loadStringResources("MCX.EXE"));
+  sdlfe::useSdlDisplay();
+  static void (*sdlPresent)(const uint8_t*, int32_t, int32_t, const uint8_t*) = nullptr;
+  sdlPresent = display.present;
+  display.present = [](const uint8_t* pixels, int32_t w, int32_t h, const uint8_t* c) {
+    frames.emplace_back(pixels, pixels + size_t(w) * size_t(h));
+    sdlPresent(pixels, w, h, c);
+  };
+  DebugStart d;
+  d.map = "m0101";
+  d.frames = 10;
+  d.eachFrame = [](int32_t frame) {
+    if (Camera* c = debugMapCamera()) where.push_back(c->position);
+    if (frame == 3) {
+      int n = 0;
+      SDL_Window** all = SDL_GetWindows(&n);
+      SDL_Event e{};
+      e.type = SDL_EVENT_MOUSE_MOTION;
+      e.motion.windowID = all && n > 0 ? SDL_GetWindowID(all[0]) : 0;
+      e.motion.x = 639;
+      e.motion.y = 240;
+      SDL_free(all);
+      SDL_PushEvent(&e);
+    }
+  };
+  installDebugStart(d);
+  char line[] = "";
+  EXPECT(WinMain(line) == 0);
+  display = headlessDisplay();
+  gameHooks = GameHooks{};
+  setWriteFolder("");
+  fs::current_path(before);
+  SDL_Quit();
+  EXPECT(where.size() >= 10);  // the quit posted at frame 10 is seen a frame later
+  EXPECT(frames.size() >= 4);
+  if (where.size() < 10 || frames.size() < 4) return;
+  // The cursor starts at the top left corner: each frame the view goes 24 pixels left and 24 up (scrollCamera(-24,
+  // -24): x down 48, y as it was). At the right edge, 24 right (x and y each up 24).
+  const size_t n = where.size();
+  EXPECT(where[2].x - where[1].x == -48.0f && where[2].y == where[1].y);
+  EXPECT(where[n - 1].x - where[n - 2].x == 24.0f && where[n - 1].y - where[n - 2].y == 24.0f);
+  int lit = 0;
+  for (uint8_t p : frames[frames.size() - 3]) lit += p != 0;
+  EXPECT(lit > 640 * 480 * 9 / 10);  // the ground over the whole screen
+  EXPECT(frames.back() != frames[frames.size() - 3]);  // scrolled
 }

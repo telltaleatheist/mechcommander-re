@@ -8,8 +8,8 @@
 #include "Lib/cvmath.h"
 
 class PacketFile;
-class Vertex;
 struct MapTile;
+struct TerrainTile;
 
 // A vertex as the .elv keeps it (8 bytes), verticesBlockSide squared to a block, row after row.
 struct PrecompVertex {
@@ -20,17 +20,54 @@ struct PrecompVertex {
   int16_t overlayTile;   // +6 what lies on it
 };
 
+// A vertex a terrain window draws (0x18 bytes, in VertexManager's heap: its addresses are 32 bits, as the
+// original's, docs/heaps.md), visibleVerticesPerSide squared of them a window, row after row.
+struct Vertex {
+  uint32_t pVertex;    // +0x00 its PrecompVertex: an address in mapBlockManager's heap
+  int32_t px;          // +0x04 where it is on the screen
+  int32_t py;          // +0x08
+  int16_t blockNum;    // +0x0c its block
+  int16_t vertexNum;   // +0x0e its place in the block
+  uint32_t posTile;    // +0x10 its row on the map << 16 | its column
+  uint8_t clipped;     // +0x14 off the pane
+  uint8_t redraw;      // +0x15 its tiles drawn again (the view moved more than a screen, or forceRedraw)
+  uint8_t moved;       // +0x16 near an edge the view moved past (not read)
+  uint8_t field17;     // +0x17
+
+  PrecompVertex* precomp();
+};
+static_assert(sizeof(Vertex) == 0x18, "the original's size");
+
+// A square between four vertices (0x1c bytes, in TerrainTileManager's heap), with the tiles drawn on it.
+struct TerrainBlock {
+  uint32_t vertices[4];  // +0x00 top left, top right, bottom right, bottom left: addresses in VertexManager's heap
+  uint32_t tile;         // +0x10 its tile's TerrainTile as last drawn: an address in the tile heap, 0 for none
+  uint32_t overlay;      // +0x14 its overlay's, the same way
+  uint8_t field18[3];    // +0x18
+  uint8_t visibleCount;  // +0x1b how many of its corners drawOverlay last saw visible
+
+  Vertex* vertex(int32_t i);
+  int32_t init(Vertex* topLeft, Vertex* topRight, Vertex* bottomRight, Vertex* bottomLeft);
+  void draw(int32_t hazeLevel, uint8_t pass);
+  void drawOverlay(int32_t hazeLevel, uint8_t pass);
+  void drawLine(int32_t color, int32_t pass);
+  void drawHaze(int32_t hazeLevel, uint8_t pass);
+};
+static_assert(sizeof(TerrainBlock) == 0x1c, "the original's size");
+
 // The blocks (0x3c bytes): a heap holding every block's vertices, read whole from the .elv.
 class MapBlockManager : public HeapManager {
  public:
   // +0x1c each block's vertices: their addresses in this heap (32 bits, as the original's, docs/heaps.md), a
   // table in systemHeap, one more than the map has
   uint32_t* blocks = nullptr;
-  int32_t* blockList = nullptr;      // +0x20 numBlocks, -1 (the drawing's)
-  int32_t* field24 = nullptr;        // +0x24 numBlocks (the drawing's)
+  int32_t* blockList = nullptr;      // +0x20 the block each window's camera is over (numBlocks of them, -1 to start)
+  int32_t* field24 = nullptr;        // +0x24 each window's: that block, moved on by makeLists to its first vertex's
+  int32_t blockCol = 0;              // +0x28 update's and makeLists' block column and row
+  int32_t blockRow = 0;              // +0x2c
   PacketFile* elvFile = nullptr;     // +0x30 the .elv, closed once read
-  int32_t* field34 = nullptr;        // +0x34 numBlocks pairs (the drawing's)
-  int32_t* field38 = nullptr;        // +0x38 numBlocks (the drawing's)
+  float* field34 = nullptr;          // +0x34 each window's first vertex inside its block (column, row) (numBlocks pairs)
+  int32_t* field38 = nullptr;        // +0x38 each window's: makeLists' steps right (1) and down (blocksMapSide)
 
   static void* operator new(size_t size) noexcept;
   static void operator delete(void* p);
@@ -45,6 +82,8 @@ class MapBlockManager : public HeapManager {
   int32_t getOverlayTile(int32_t block, int32_t vertex);
   void setTile(int32_t block, int32_t vertex, int32_t tile);
   int32_t getTile(int32_t block, int32_t vertex);
+  int32_t update(vector_3d& pos, int32_t window);
+  void makeLists(Vertex* vertices, int32_t& numVertices, TerrainBlock* tiles, int32_t& numTiles, int32_t window);
   void markSeen(vector_2d* topLeft, Vertex* vertices, vector_3d& pos, vector_3d& facing, float arc, float range,
                 uint8_t who);
   float terrainAngle(vector_3d& pos, vector_3d* normal);
