@@ -181,6 +181,73 @@ Every float-to-int cast in the game calls `_ftol` (`0x00760258`), which truncate
 the low 32 bits. So a value past 32 bits wraps instead of saturating (-3e9 becomes 1,294,967,296), and NaN or a value
 past 64 bits gives 0. The port's `crt_ftol` (`src/crt/ftol.h`) does the same; every ported cast goes through it.
 
+## Polygons (vfx3d.asm, MC1-33)
+
+`src/Vfx/vfx3d.cpp`. Seven routines from `0x00772648`, all on one edge walker; a polygon is a list of `SCRNVERTEX`
+(24 bytes: x, y, color, u, v, and a w never read), x and y in pixels from the pane's clipped corner, the rest in
+16.16 fixed point.
+
+- **The clip box:** the pane cut to the window (left and top at least 0, right and bottom at most the window's last
+  pixel); nothing is drawn when it is empty. The stride is the window's width.
+- **The scan:** each vertex is tested against the box's four sides. If every vertex lies past one same side, nothing
+  is drawn; nor if the top and bottom rows are the same. The top vertex is the last one with the smallest y (`<=`,
+  starting from 32,767); a vertex past the left or right side turns on span clipping (flat, Gouraud and the dithered
+  pair only clip spans then; translate and map always do).
+- **The edges:** the left edge walks back from the top vertex through the list, the right one forward, both
+  wrapping. A first edge entirely above row 0, or flat, is skipped; one that runs up stops the draw (but in
+  `VFX_dithered_Gouraud_polygon`, which has no such test: kept). Later edges are taken as they come: one that runs up
+  stops the draw, a flat one takes a row. x is stepped as `(dx << 32) / (dy << 16)` with **dx cut to 16 bits**, so
+  an edge wider than 32,767 pixels steps the wrong way (kept); colors, u and v as `(d << 16) / (dy << 16)` over 48
+  bits. Values start at `v + 0x8000` (x at `(x << 16) + 0x8000`).
+- **Rows:** from the top row (or row 0, the edges advanced by the rows cut) to the bottom one (or the box's last).
+  Each row: the span, then a row down; an edge whose rows ran out is replaced by the next one, which starts again
+  from its vertex; on the last row both edges just step on, even past their ends.
+- **Divide errors:** the divisor is the rows (or pixels) shifted up 16 within 32 bits, so an edge or span of
+  65,536 or more loses its count's top bits, and a step that no longer fits 32 bits (or a divisor of 0) crashes the
+  original with a divide error. FIX (bug): the port stops drawing there,
+  having drawn the same rows.
+- **`VFX_flat_polygon(pane, count, list)`** (`0x00772648`): the first vertex's color, `(c + 0x8000) >> 16`.
+- **`VFX_Gouraud_polygon(pane, count, list)`** (`0x00772b0e`): the color stepped across each span by
+  `(cR - cL) / width`, kept in 24 bits (8 of color, 16 of fraction), so colors past 255 wrap.
+- **`VFX_dithered_Gouraud_polygon(pane, dither, count, list)`** (`0x00773372`, never called; preserved): the color
+  stepped once per pair of pixels (`(cR - cL) / (width / 2)`, or over 1 for widths under 2), the dither added to the
+  even pixels' and 0 to the odd ones', the two swapped every row (also on rows with no span, and once more when the
+  rows cut at the top are odd). A clipped span starts on the pair and parity of its first visible pixel.
+- **`VFX_illuminate_polygon(pane, dither, count, list)`** (`0x0077419e`, never called; preserved): as the dithered
+  one, but each color is **added** to the pixel. Pixels are added two at a time as a 16-bit number (from an even
+  address, after a single first pixel at an odd one), so an even pixel that passes 255 carries 1 into the next
+  (kept). A clipped span cut by an odd number of pixels starts its pairs at once, odd address or not. Unlike the
+  dithered one it does stop on a first edge that runs up.
+- **`VFX_translate_polygon(pane, count, list, table)`** (`0x00773c30`): every pixel replaced by `table[pixel]` (the
+  game's shadows and darkened screens).
+- **`VFX_map_lookaside(table)`** (`0x00774a68`): copies 256 bytes to the map's lookaside table (`0x007a9b8c`); it
+  stays until the next call.
+- **`VFX_map_polygon(pane, count, list, texture, mode)`** (`0x00774a88`): the texture (a `WINDOW`) mapped by u and v.
+  Each span steps u and v by `d / width`; each pixel moves through the texture by one of four steps, picked by
+  whether u's and v's 16-bit fractions carried: the whole steps, plus 1 (or -1 going left) for u, plus a row (or
+  minus one) for v. The whole v step's rows are worked out in 16 bits (`stride * vint` cut to a signed 16-bit
+  number, kept: a texture of more than 32,767 bytes stepped many rows at once wraps), and a negative step with a
+  fraction rounds its whole part toward 0. Modes: 0 copies, 1 through the lookaside, 2 copies all but 255
+  (transparent), 3 through the lookaside then skips 255. Rounding can step a texel or two past the texture's edge.
+  FIX (A): a texel outside the texture reads as 0 (the original reads the memory after it), and a mode past 3 draws
+  nothing (the original jumps through the bytes after its four-entry table).
+- **FIX (A), all seven:** no vertices (a count of 0 or less) draws nothing (the original's scan runs on through
+  memory), nor do vertices all below row 32,767 (the original uses the top vertex of its last call); a pixel outside
+  the window's buffer is not written (as the rest of VFX); an illuminated pair half past the buffer adds its first
+  pixel only.
+
+**The draw list's polygons** (`src/Engine/cepoly.cpp`): `PolyElementData` (0xbc bytes: the count, 6 vertices, flags,
+the texture and its size, a table), `PolyElementData::init` (`0x00654610`: clears the count, the flags, the texture
+and the table; the vertices and status bar values stay), `Element`'s constructors (`0x006b18d0` from an integer
+depth; `0x006b18f0` from a float, rounded down and cut to 16 bits), `PolygonElement`'s (`0x006b1d40`, copies the
+data) and `PolygonElement::draw` (`0x006b1db0`), into `globalPane` (`0x007f09c8`): a status bar
+(`AG_StatusBar` between the first two vertices) if asked; no texture: translated through the table if there is one,
+else Gouraud; a texture: translated if asked and there is a table, nothing if `noTexture`, else mapped through
+`textureWindow` (`0x007f0970`, set to the texture), mode 3 with the table as lookaside or mode 2. The rest of the
+draw list (`ElementBuffer`, `ElementPool`, the line, ellipse and pane elements) and the code that builds polygons
+(the camera, the tactical map, the briefing and logistics screens) come with their own stories, so the game's own
+polygons aren't in the tests yet.
+
 ## The tests
 
 - `test_vfx.py` (`diff_vfx`): windows of every edge size; 200,000 random pixels, lines (every mode), wipes and copies
@@ -196,20 +263,25 @@ past 64 bits gives 0. The port's `crt_ftol` (`src/crt/ftol.h`) does the same; ev
   every shape in the first 300 tables, palette lists of those and of made-up tables, dissolves carried on call to
   call, palette fades through a stand-in driver (its calls recorded on both sides), color scans, and the driver
   table and name. vfx.lib's `VFX_shape_scan` is in `test_shape_scan.py` (`docs/sprites.md`).
+- `test_polygons.py` (`diff_polygons`): 3,000 polygons (random, convex, crossing themselves, points, slivers, flat
+  edges, all on one row, repeated vertices, 1 and 2 vertices, coordinates up to 2^30, edges and spans whose steps
+  overflow) through random panes in windows of random pixels, each drawn by all six routines (the map in its four
+  modes, through the lookaside), the whole window compared; where the original stops on a divide error the rows
+  before are compared. Then 300 `PolygonElement`s built and drawn on both sides (with and without a texture and a
+  table, every flag), `Element`'s float depths and `PolyElementData::init`. Textures sit in zeros on the original's
+  side, which is what the port reads past them.
 
 ## What the rest of VFX holds, and the order
 
 Ported here: windows, panes, pixels, lines, wipes, copies, shape drawing and the shape helpers, and the routines
-nothing calls (28 routines of `vfx.lib`'s 65; the fonts' 4 are in `docs/fonts.md`), and `Color.cpp` but `cycleColors`. What remains, in the order the next stories take
+nothing calls, and the polygons (35 routines of `vfx.lib`'s 65; the fonts' 4 are in `docs/fonts.md`), and `Color.cpp` but `cycleColors`. What remains, in the order the next stories take
 it (each with its callers):
 
 1. ~~**Fonts and text**~~: done in MC1-29 (`docs/fonts.md`).
 2. ~~**The game's C++ shape drawing**~~: done in MC1-30 (`docs/sprites.md`): `vfx_translatedraw.cpp`,
    `vfx_transform.cpp`, `fastshp.cpp`, `vfx_map_polygon.cpp`, `vfxtile.cpp`, `encode_vfx.cpp`, `AlphaPalette.cpp`
    and `sprite/vfxshape.cpp`.
-3. **Polygons:** `VFX_flat_polygon`, `_Gouraud_polygon`, `_dithered_Gouraud_polygon`, `_translate_polygon`,
-   `_illuminate_polygon`, `_map_polygon` and `_map_lookaside` (`vfx3d.asm`, `0x00772648` on), and the draw list's
-   elements (`Engine/`).
+3. ~~**Polygons**~~: done in MC1-33 (above): the seven `vfx3d.asm` routines and the draw list's `PolygonElement`.
 4. **Ellipses and the rest:** `VFX_ellipse_draw`, `_fill` and `Vfx/vfx_ellipse.cpp`; `VFX_pane_scroll`,
    `VFX_line_to_pane`, `VFX_shape_remap_colors`, `VFX_Cos_Sin`, `VFX_fixed_mul`, `VFX_point_transform`; and, never
    called but preserved with them (it scales and rotates a shape through those), `VFX_shape_transform`.

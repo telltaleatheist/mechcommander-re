@@ -176,3 +176,21 @@ where the last fade left them. Kept (`docs/vfx.md`).
 The drawing library has its own routine for turning a picture into a sprite, and it works. The game's copy of it
 (also unused) loses its place after every piece it writes and crashes on most pictures. The copy kept the library's
 steps but not where it kept its place (`docs/sprites.md`).
+
+## Very wide polygons lean the wrong way
+
+The drawing library works out how far a polygon's edge moves sideways each row from a difference it keeps in 16
+bits. An edge more than 32,767 pixels wide (far off the screen) wraps and slants the other way. Kept
+(`docs/vfx.md`, "Polygons").
+
+## Textures step rows in 16 bits
+
+A textured polygon moves through its texture by whole rows and columns each pixel. The rows it skips at once are
+worked out in 16 bits, so a large texture squeezed into a small polygon can wrap to the wrong rows. The game's
+textures are small enough that it doesn't happen. Kept.
+
+## The unused lighting fill bleeds
+
+The library has an unused routine that brightens a polygon by adding to each pixel. It adds two pixels at a time as
+one number, so a pixel that overflows past the brightest color adds 1 to its neighbor. Kept.
+

@@ -58,3 +58,4 @@ TEST(diff_shape_scan) { EXPECT(run_script("test_shape_scan.py")); }
 TEST(diff_palette_editor) { EXPECT(run_script("test_palette_editor.py")); }
 TEST(diff_heap_dump) { EXPECT(run_script("test_heap_dump.py")); }
 TEST(diff_vfx_unused) { EXPECT(run_script("test_vfx_unused.py")); }
+TEST(diff_polygons) { EXPECT(run_script("test_polygons.py")); }

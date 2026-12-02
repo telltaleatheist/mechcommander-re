@@ -73,9 +73,11 @@ add_library(mcgcore STATIC
   src/Lib/Routines.cpp
   src/Lib/Cident.cpp
   src/Color/Color.cpp
+  src/Engine/cepoly.cpp
   src/Engine/font.cpp
   src/Object/Sortlist.cpp
   src/Vfx/vfxa.cpp
+  src/Vfx/vfx3d.cpp
   src/Vfx/AlphaPalette.cpp
   src/Vfx/vfx_map_polygon.cpp
   src/Vfx/vfx_translatedraw.cpp

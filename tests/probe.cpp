@@ -619,6 +619,8 @@ PROBE void probe_memfill(void* dest, int length) { memfill(dest, length); }
 
 // ---- The VFX drawing library's base (docs/vfx.md). Two windows and four panes, set from the test.
 #include "Vfx/vfx.h"
+#include "Vfx/vfx3d.h"
+#include "Engine/cepoly.h"
 
 static WINDOW probeWindows[2];
 static PANE probePanes[4];
@@ -661,6 +663,71 @@ PROBE uint32_t probe_vfx_line_points(int32_t* out, uint32_t max) {
   return n;
 }
 PROBE int32_t probe_vfx_pane_wipe(int32_t pane, int32_t color) { return VFX_pane_wipe(&probePanes[pane], color); }
+// The polygons (test_polygons.py): kind 0 flat, 1 Gouraud, 2 dithered (extra: the dither), 3 translated (table),
+// 4 illuminated (extra), 5 mapped (extra: the texture's window, mode).
+PROBE void probe_vfx_polygon(int32_t kind, int32_t pane, int32_t count, const SCRNVERTEX* list, int32_t extra,
+                             const uint8_t* table, int32_t mode) {
+  PANE* p = &probePanes[pane];
+  switch (kind) {
+    case 0: VFX_flat_polygon(p, count, list); break;
+    case 1: VFX_Gouraud_polygon(p, count, list); break;
+    case 2: VFX_dithered_Gouraud_polygon(p, extra, count, list); break;
+    case 3: VFX_translate_polygon(p, count, list, table); break;
+    case 4: VFX_illuminate_polygon(p, extra, count, list); break;
+    case 5: VFX_map_polygon(p, count, list, &probeWindows[extra], mode); break;
+  }
+}
+PROBE void probe_vfx_map_lookaside(const uint8_t* table) { VFX_map_lookaside(table); }
+// The draw list's polygon. The data comes and goes in the original's 32-bit layout (0xbc bytes), its two pointers
+// given apart (the port's are 64-bit).
+static void polyFromRaw(const uint8_t* raw, PolyElementData& d, uint8_t* texture, uint8_t* table) {
+  std::memcpy(&d.numVertices, raw, 4);
+  std::memcpy(d.vertices, raw + 4, 0x90);
+  std::memcpy(&d.noTexture, raw + 0x94, 4);
+  std::memcpy(&d.field98, raw + 0x98, 4);
+  std::memcpy(&d.translateTexture, raw + 0x9c, 4);
+  std::memcpy(&d.statusBar, raw + 0xa0, 4);
+  std::memcpy(&d.statusBarFill, raw + 0xa4, 4);
+  std::memcpy(&d.statusBarColor, raw + 0xa8, 4);
+  std::memcpy(&d.textureWidth, raw + 0xb0, 4);
+  std::memcpy(&d.textureHeight, raw + 0xb4, 4);
+  d.texture = texture;
+  d.table = table;
+}
+static void polyToRaw(const PolyElementData& d, uint8_t* raw) {
+  std::memset(raw, 0, 0xbc);
+  std::memcpy(raw, &d.numVertices, 4);
+  std::memcpy(raw + 4, d.vertices, 0x90);
+  std::memcpy(raw + 0x94, &d.noTexture, 4);
+  std::memcpy(raw + 0x98, &d.field98, 4);
+  std::memcpy(raw + 0x9c, &d.translateTexture, 4);
+  std::memcpy(raw + 0xa0, &d.statusBar, 4);
+  std::memcpy(raw + 0xa4, &d.statusBarFill, 4);
+  std::memcpy(raw + 0xa8, &d.statusBarColor, 4);
+  std::memcpy(raw + 0xb0, &d.textureWidth, 4);
+  std::memcpy(raw + 0xb4, &d.textureHeight, 4);
+  const uint32_t t = d.texture ? 1 : 0, b = d.table ? 1 : 0;  // only whether they're set
+  std::memcpy(raw + 0xac, &t, 4);
+  std::memcpy(raw + 0xb8, &b, 4);
+}
+PROBE void probe_polygon_element_raw(const uint8_t* raw, uint8_t* texture, uint8_t* table, int32_t depth,
+                                     uint8_t* copy) {
+  PolyElementData d;
+  polyFromRaw(raw, d, texture, table);
+  globalPane = &probePanes[0];
+  PolygonElement e(&d, depth);
+  e.draw();
+  polyToRaw(e.data, copy);
+  std::memcpy(copy + 0xbc, &e.depth, 4);
+}
+PROBE float probe_element_depth(float depth) { return Element(depth).depth; }
+PROBE void probe_poly_data_init_raw(uint8_t* raw) {
+  PolyElementData d;
+  uint8_t dummy;
+  polyFromRaw(raw, d, &dummy, &dummy);
+  d.init();
+  polyToRaw(d, raw);
+}
 // The never-called VFX routines (test_vfx_unused.py). The driver's routines record what they're asked into a log the
 // test reads back: DAC reads answer from `probeDac`.
 static std::string probeDriverLog;

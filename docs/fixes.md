@@ -74,6 +74,9 @@ Fixes that change play sit behind the one bug-fix switch, off for the differenti
 | FIX (A) | `src/Vfx/vfxa.cpp` `VFX_window_fade` (never called) | `0x00772435` | With no driver it calls nothing (the original calls through null pointers), and a window of no pixels fades nothing (the original's count runs through 2^32). |
 | FIX (bug) | `src/Vfx/vfxa.cpp` `VFX_window_fade` (never called) | `0x00772435` | A rate past 32 bits keeps its low 32 bits; the original stops on a divide error. |
 | FIX (bug) | `src/Vfx/vfxa.cpp` `VFX_shape_palette_list` (never called) | `0x007720e0` | As `VFX_shape_list`: an empty table returns 1; the original's count runs through 2^32. |
+| FIX (A) | `src/Vfx/vfx3d.cpp` the seven polygon routines | `0x00772648`-`0x00774a88` | No vertices (a count of 0 or less), or every vertex below row 32,767, draws nothing; the original's scan runs on through memory, or uses its last call's top vertex. A pixel outside the window's buffer is not written; an illuminated pair half past it adds the first pixel only. |
+| FIX (A) | `src/Vfx/vfx3d.cpp` `VFX_map_polygon` | `0x00774a88` | A texel outside the texture reads as 0 (the original reads the memory after it); a mode past 3 draws nothing (the original jumps through the bytes after its table). |
+| FIX (bug) | `src/Vfx/vfx3d.cpp` the polygon routines | `0x00772648`-`0x00774a88` | An edge or span 65,536 or more rows or pixels long whose step no longer fits 32 bits stops the draw where it is; the original crashes on a divide error. |
 | FIX (A) | `src/Vfx/encode_vfx.cpp` `VFX_shape_scan` (never called) | `0x006b5bdb` | A literal of negative length (the encoder's own fault, `docs/sprites.md`) copies nothing when writing a shape; the original copies about 4 GB and crashes. |
 
 ## Candidates
@@ -96,6 +99,6 @@ place it is made, when the code it touches is ported.
 | FIX (A) | `aPort::init` | `VirtualAlloc` reserve and commit: plain allocation (as `HeapManager`, above). |
 | FIX (A) | `UpdateDisplay`, `blankScreen` | MMX loops beside plain ones, chosen by `Processor`: the plain path (as `memclear`, `memfill` and `DrawTransparent`, above). |
 | FIX (A) | `aSystem::start` `0x00612c10` | `cpuid` check for a Pentium: always passes. |
-| FIX (A) | `vfx.lib` (`Vfxa.obj`, `Vfx3d.obj`, 65 functions) | x86 assembly drawing primitives (`vfxa.asm`, `vfx3d.asm`) whose source we don't have: C++ that draws the same pixels. The first 32 are done (above, MC1-27, MC1-29, MC1-32); the order for the rest is in `docs/vfx.md`. |
+| FIX (A) | `vfx.lib` (`Vfxa.obj`, `Vfx3d.obj`, 65 functions) | x86 assembly drawing primitives (`vfxa.asm`, `vfx3d.asm`) whose source we don't have: C++ that draws the same pixels. The first 39 are done (above, MC1-27, MC1-29, MC1-32, MC1-33); the order for the rest is in `docs/vfx.md`. |
 | FIX (A) | `main.cpp` (`ProcessException`, `InitStackWalk`, `SendMail`, `ErrorDialogProc`) | The crash reporter's `imagehlp` stack walk, MAPI mail and dialog: a plain report. |
 | FIX (A) | `DoExitToZone1`, `DoExitToMplayer` | `CreateProcess` to start the Zone.com and Mplayer clients: gone services. |
