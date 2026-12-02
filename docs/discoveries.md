@@ -366,7 +366,8 @@ the front, any other grid piece on the same square is nudged 5 pixels into its s
 
 The game works out where each sound effect is around you, left or right, and then throws it away: the sound code
 only moves a sound to one side when asked for all the way, and the game never asks for more than halfway. So every
-explosion and laser plays from the center, in both speakers alike.
+explosion and laser plays from the center, in both speakers alike. The rebuild fixes it: each sound plays from its
+side (off with the bug-fix switch, `docs/fixes.md`).
 
 ## Turned all the way down is still on
 
@@ -377,7 +378,8 @@ effects, the radio or the music, still plays quietly.
 
 A sound exactly behind where the camera faces should sit dead center, but a rounding hair puts the math just past
 its limit. The game has its own error handler for that case, which answers with pi typed to twelve places, and the
-sound ends up one small step to the left (inaudible, since nothing is panned anyway).
+sound ends up one small step to the left (inaudible in the original, where nothing is panned; in the rebuild, with
+sounds panned, a shade under 1 dB softer on the right).
 
 ## Two tunes that aren't there
 
@@ -389,7 +391,7 @@ the expansion's campaign picks it on first contact with the enemy, no music play
 
 The game won't restart the tune that's already playing, but it checks before adding the 25 that turns a tune number
 into Desperate Measures's own. In the expansion's campaign the check never matches, so a tune asked for again starts
-over with a fresh fade in.
+over with a fresh fade in. The rebuild fixes it: the tune keeps playing (off with the bug-fix switch).
 
 ## The music's loop settings are ignored
 

@@ -14,6 +14,15 @@ differs, and can only crash: it is guarded as FIX (A), and its doc says so (deci
 Fixes that change play sit behind the one bug-fix switch, off for the differential tests. Each has a line in
 `CHANGES.md` in plain words.
 
+## The bug-fix switch
+
+`mcfix::options().bugFixes` (`src/fixes/fixes.h`, not original code; modeled on the MechWarrior 3 rebuild's
+`zfix::options()`): on for players. The rebuild's settings file turns it off (`mcg.cfg` in the player's write
+folder, a line `bugfixes = 0`), and so does `--original` on the command line, over the file. The probe library
+turns it off as it loads, so every differential test checks the original's path; the tests of the fixed paths turn
+it on themselves. The rows below marked "(the switch)" are the fixes behind it: the ones a player would notice.
+The other FIX (bug)s stop crashes and reads past memory and are always on.
+
 | Kind | Where | Original address | What and why |
 |---|---|---|---|
 | FIX (A) | `src/Lib/win32file.cpp` | `CreateFileA`, `ReadFile`, `SetFilePointer`, `GetFileSize`, `CloseHandle`, `GetLastError` in `File` and `FastFile` | The Win32 file calls over the C library's files, with Windows' results; `\` or `/` in names (`docs/fastfile.md`). |
@@ -135,6 +144,8 @@ Fixes that change play sit behind the one bug-fix switch, off for the differenti
 | FIX (A) | `src/Smacker/smacker.cpp` `SmackWait` | the DLL's `SmackWait` | With sound playing, the library waited on the sound's play position; here always the clock (as the library did without sound), which the sound keeps pace with. |
 | FIX (A) | `src/gui/awindow.cpp` `aSmackerWindow::startSmackerMovie`, `display`, `destroy`, `checkSmackerPalette` | `0x0061b3c0`, `0x0061b690`, `0x0061b550`, `0x0061b610` | The movie the screen shows alone (the opening) played full screen in a 16-bit DirectDraw mode, the library writing true colors onto the primary surface. The port's screen stays 8 bits: the movie draws its color numbers straight into it and its colors go on the screen, full screen and in a window alike (the original, in a window, remapped it to the colors before it and then put its own up: `docs/movies.md`). The screen's wipe of 640 by 480 at two bytes a pixel wipes the one. |
 | FIX (A) | `src/gui/updisp.cpp` `UpdateDisplay` | `0x0061e2e0` | A movie the screen shows alone: full screen with back buffers, the original blitted the primary surface to the back one first and flipped after; here the one buffer, shown by the display layer. |
+| FIX (bug) (the switch) | `src/GameOS/soundchannel.cpp` `gos_SetChannelPanning`, `applyControls` | `0x00757530`..`0x00757850` | The pan (-1..1) cut to a whole number before it is scaled to DirectSound's, so only -1, 0 and 1 move a sound, and `playDigitalSample`'s pans (never past a half) all play in the middle: scaled first, so each sound effect plays from the side the game worked out (`docs/sound.md`, "Volume and pan"). |
+| FIX (bug) (the switch) | `src/Sound/soundsys.cpp` `SoundSystem::playDigitalMusic` | `0x0073a2e0` | "The tune already playing" compared before the 25 that makes a Desperate Measures tune is added, so in that campaign a tune asked for again starts over with a fresh fade in: compared with the tune it will be. |
 | FIX (A) | `src/Sound/soundsys.cpp` `SoundSystem::init(name)` | `0x00738520` | `waveOutGetNumDevs`: the stand-in always has its mixer (SDL's dummy driver with no device), so the sound is never turned off for want of a card. |
 | FIX (A) | `src/Sound/soundsys.cpp` `SoundSystem::update` | `0x00739530` | The radio's count can be more than the queue holds (`queueRadioMessage`'s quirk, kept); then the message moved to playing is none, which the original reads its static through (address `0x50`, a crash). Here nothing plays and the count comes down a frame at a time. |
 | FIX (A) | `src/Sound/soundsys.cpp` `SoundSystem::update` | `0x00739530` | A message whose first static is missing (its packet not in `NOISE.PAK`) makes a sound from address 0 in the original; here the channel is left without a sound. |

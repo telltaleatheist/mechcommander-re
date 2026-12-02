@@ -118,6 +118,7 @@ add_library(mcgcore STATIC
   src/Smacker/smacker.cpp
   src/gui/awindow.cpp
   src/mission/mission.cpp
+  src/fixes/settings.cpp
 )
 target_include_directories(mcgcore PUBLIC src)
 target_compile_definitions(mcgcore PRIVATE MCG_VERSION="${MCG_VERSION}" MCG_BUILD_NUMBER=${MCG_BUILD_NUMBER})

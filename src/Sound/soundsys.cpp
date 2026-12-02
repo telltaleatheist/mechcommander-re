@@ -17,6 +17,7 @@
 #include "Sound/radio.h"
 #include "crt/acos.h"
 #include "crt/ftol.h"
+#include "fixes/fixes.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
 
@@ -748,14 +749,16 @@ int32_t openWaveFile(File* f, uint32_t& bits, uint32_t& channels, uint32_t& rate
 
 // The tune (DMSn) streamed from soundPath, fading in over StreamFadeDownTime on whichever music channel is free while
 // the other fades out. Refused (MUSIC_REFUSED) when it is the tune playing or both channels are fading; nothing when
-// "NONE" or its file isn't there. In Desperate Measures's campaign the tune is the one 25 on (its own). Quirk (kept):
-// the "same tune" test compares before the 25 is added, so in that campaign a tune always starts again.
+// "NONE" or its file isn't there. In Desperate Measures's campaign the tune is the one 25 on (its own).
 int32_t SoundSystem::playDigitalMusic(int32_t tune, bool loop) {
   if (useMusic == 0 || tune < 0 || tune >= numDMS) return 0;
   char** ids = digitalMusicIds;
   if (std::strncmp(ids[tune], "NONE", 4) == 0) return 0;
   if (tune < 5) missionTune = 1;
-  if (tune == currentMusicId) return MUSIC_REFUSED;
+  // FIX (bug): the original compares before the 25 is added, so in Desperate Measures's campaign the tune playing
+  // always starts again, with a fresh fade in; with the fix, the tune it will be.
+  const int32_t playing = mcfix::bugFixes() && events.CurPlanet == 1 ? tune + 25 : tune;
+  if (playing == currentMusicId) return MUSIC_REFUSED;
   if (stream1Time != 0.0f && stream2Time != 0.0f) return MUSIC_REFUSED;
   if (useSound == 0) return 0;
   if (events.CurPlanet == 1) tune += 25;
@@ -824,7 +827,7 @@ int32_t SoundSystem::isChannelPlaying(int32_t channel) {
 // The bite at the object (or, ambient or without one, at the eye), if no channel plays it already and it is within
 // MaxSoundDistance of the eye (15 times that, `farther`): on a free channel 1-9 (ambient: 11-13, refused when one of
 // them plays it), its pan from where it is round the eye, its volume the effects' times its own. The channel, or -1.
-// Quirk (kept): the pan is never more than a half each way, which the renderer cuts to none (docs/sound.md).
+// The pan is never more than a half each way, which the original's renderer cuts to none (FIX (bug) there).
 int32_t SoundSystem::playDigitalSample(uint32_t bite, uint32_t, void* object, int32_t ambient, int32_t farther) {
   if (useSound == 0 || isPlayingSample(int32_t(bite)) != 0 || bite >= numSoundBites) return -1;
   float eyeX = 0.0f, eyeY = 0.0f;

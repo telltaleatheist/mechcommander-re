@@ -20,6 +20,7 @@ void usage() {
       "\n"
       "  --game DIR             the game's install folder (default: the current folder)\n"
       "  --write-dir DIR        where the game writes its files (default: this program's user folder)\n"
+      "  --original             the game's own bugs left as they were (the settings file's bugfixes = 0)\n"
       "  --frames N             quit by itself after N frames (tests)\n"
       "  --show-gif NAME        show the game's GIF picture NAME with its colors (debug)\n"
       "  --screenshot-frame N   take a screenshot at frame N, into the write folder (debug)\n"
@@ -60,6 +61,10 @@ int main(int argc, char** argv) {
     if (std::strcmp(a, "--help") == 0 || std::strcmp(a, "-h") == 0) {
       usage();
       return 0;
+    }
+    if (std::strcmp(a, "--original") == 0) {
+      options.original = true;
+      continue;
     }
     if (std::strcmp(a, "--log-events") == 0) {
       options.logEvents = true;

@@ -4,12 +4,18 @@
 #include <cstdlib>
 
 #include "Lib/cvmath.h"
+#include "fixes/fixes.h"
 
 #if defined(_WIN32)
 #define PROBE extern "C" __declspec(dllexport)
 #else
 #define PROBE extern "C" __attribute__((visibility("default")))
 #endif
+
+// The differential tests check the original path: the FIX (bug)s off from the moment the library loads.
+namespace {
+const bool kBugFixesOff = (mcfix::options().bugFixes = false, true);
+}  // namespace
 
 // operator|(vector_3d&, vector_3d&) @ 0x00658270, on two arrays of three floats (x, y, z).
 PROBE double probe_cvmath_dot(const float* a, const float* b) {

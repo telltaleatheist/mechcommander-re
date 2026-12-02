@@ -555,19 +555,22 @@ struct MovieRun {
   uint8_t startPalette[768] = {};          // application->palette when the movie started
   int32_t framesAfter = -1;                // the debug start's frame when the movie was over and let go
   int32_t childrenAfter = -1;              // screenWindow's children then
+  size_t escapeAt = 0;                     // Escape pressed when this many frames have shown (0 never)
+  bool escaped = false;
 };
 MovieRun movieRun;
 uint32_t fastClock = 0;
 
 // The debug start playing `name` (the screen's movie, or in a window over the picture), the screen and the sound
 // captured. `fast`: the movies' clock moves a frame on at each look, so every frame shows at once.
-void playMovie(const char* name, bool inWindow, bool fast, std::vector<int16_t>* heard) {
+void playMovie(const char* name, bool inWindow, bool fast, std::vector<int16_t>* heard, size_t escapeAt = 0) {
   const fs::path before = fs::current_path();
   fs::current_path(install());
   Smack* probe = SmackOpen(name, 0, SMACKAUTOEXTRA);
   EXPECT(probe != nullptr);
   movieRun = MovieRun{};
   movieRun.inWindow = inWindow;
+  movieRun.escapeAt = escapeAt;
   if (probe) {
     movieRun.w = int32_t(probe->Width);
     movieRun.h = int32_t(probe->Height);
@@ -595,6 +598,26 @@ void playMovie(const char* name, bool inWindow, bool fast, std::vector<int16_t>*
         std::memcpy(&part[size_t(row) * m.w], pixels + size_t(m.y + row) * 640 + m.x, size_t(m.w));
       const Shown now{hashOf(part.data(), part.size()), hashOf(c, 1024)};
       if (movieRun.shown.empty() || !(movieRun.shown.back() == now)) movieRun.shown.push_back(now);
+      if (movieRun.escapeAt != 0 && !movieRun.escaped && movieRun.shown.size() == movieRun.escapeAt) {
+        // The player presses Escape (the game's callbacks don't run while the movie has the screen: from here).
+        movieRun.escaped = true;
+        SDL_Window* window = SDL_GetKeyboardFocus();
+        if (!window) {
+          int n = 0;
+          SDL_Window** all = SDL_GetWindows(&n);
+          if (all && n > 0) window = all[0];
+          SDL_free(all);
+        }
+        for (const bool down : {true, false}) {
+          SDL_Event k{};
+          k.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+          k.key.windowID = window ? SDL_GetWindowID(window) : 0;
+          k.key.scancode = SDL_SCANCODE_ESCAPE;
+          k.key.key = SDLK_ESCAPE;
+          k.key.down = down;
+          SDL_PushEvent(&k);
+        }
+      }
       if (application->smackerWindow) {
         std::vector<uint8_t> whole(pixels, pixels + 640 * 480);
         for (int32_t row = m.y; row < m.y + m.h; ++row) std::memset(&whole[size_t(row) * 640 + m.x], 0, size_t(m.w));
@@ -688,6 +711,24 @@ TEST(mcg_movie_frames_in_their_own_colors) {
   EXPECT(sameFrames(movieRun.shown, want, want.size()));
   EXPECT(movieRun.restBlack);
   EXPECT(movieRun.framesAfter == 2);
+}
+
+// Escape during the screen's movie: WndProc ends it, the next frame's UpdateDisplay finds it over and lets it go (its
+// end and destroy a second time, then delete), and the game's frames go on. The frames before it shown, none after.
+TEST(mcg_escape_ends_a_movie) {
+  headless();
+  shell.escapedSmackerMovie = 0;
+  playMovie(kMovie, false, true, nullptr, 10);
+  const std::vector<Shown> want = screenMovieWants(kMovie);
+  EXPECT(movieRun.escaped);
+  EXPECT(want.size() > 20);
+  // The frames up to the Escape, then at most one more look (the frame the Escape came in).
+  EXPECT(movieRun.shown.size() >= 10 && movieRun.shown.size() <= 11);
+  EXPECT(sameFrames(movieRun.shown, want, 10));
+  EXPECT(shell.escapedSmackerMovie == -1);
+  EXPECT(movieRun.framesAfter == 2);
+  EXPECT(movieRun.childrenAfter == 1);
+  shell.escapedSmackerMovie = 0;
 }
 
 // A briefing's way: a movie in a window over the screen, its colors remapped to the screen's (the picture's).

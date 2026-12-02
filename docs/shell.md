@@ -261,8 +261,10 @@ above don't end, and a non-zero result ends there (it always returns 0). Then:
   wrote a 34th word over the saved frame and return address. The port splits every word, keeps none past the 33rd,
   and stops reading at the first slot that isn't a word.
 
-**`mcg`'s own options** (`--game`, `--write-dir`, `--frames`, `--show-gif`, `--screenshot-frame`, `--log-events`,
-`--show-window`, `--sound`, `--play-sample`, `--play-music`) are taken out.
+**`mcg`'s own options** (`--game`, `--write-dir`, `--original`, `--frames`, `--show-gif`, `--screenshot-frame`,
+`--log-events`, `--show-window`, `--sound`, `--play-sample`, `--play-music`, `--play-movie`, `--movie-in-window`) are
+taken out. Before the game starts, `mcg` reads its own settings file, `mcg.cfg` in the write folder (`bugfixes = 0`
+turns the bug-fix switch off, `docs/fixes.md`); `--original` turns it off over the file.
 The rest is joined with spaces into the game's line.
 
 ## The display layer (FIX (A))

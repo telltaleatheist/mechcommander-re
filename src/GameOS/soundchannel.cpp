@@ -5,6 +5,7 @@
 #include "GameOS/soundrenderer.h"
 #include "Lib/aError.h"
 #include "crt/ftol.h"
+#include "fixes/fixes.h"
 #include "gui/mouse.h"
 
 namespace {
@@ -24,9 +25,15 @@ uint32_t bufferFlags(uint32_t properties) {
   return flags;
 }
 
+// DirectSound's pan for the channel's -1..1. FIX (bug): the original cuts the pan to a whole number before scaling
+// it, so only -1, 0 and 1 move a sound, and the game's own pans (never past a half) all play in the middle; with
+// the fix, scaled first (docs/sound.md, "Volume and pan").
+int32_t panOf(float panning) {
+  return mcfix::bugFixes() ? crt_ftol(double(panning) * 10000.0) : crt_ftol(double(panning)) * 10000;
+}
+
 // The channel's volume, frequency and pan on its new buffer, those its properties allow. Quirk (kept): the volume
-// runs from -20 dB (0) to full (1), never silent; the pan is cut to a whole number before it is scaled, so only -1,
-// 0 and 1 move the sound (the game asks for less than a half: docs/sound.md, "Volume and pan").
+// runs from -20 dB (0) to full (1), never silent.
 void applyControls(SoundChannel* c, dsound::Buffer* b) {
   if (c->properties & SOUND_VOLUME) b->SetVolume(-2000 - crt_ftol(double(c->volume) * -2000.0));
   if (c->properties & SOUND_FREQUENCY) {
@@ -34,7 +41,7 @@ void applyControls(SoundChannel* c, dsound::Buffer* b) {
     b->GetFrequency(&f);
     b->SetFrequency(uint32_t(crt_ftol(double(int64_t(f)) * double(c->frequency))));
   }
-  if (c->properties & SOUND_PANNING) b->SetPan(crt_ftol(double(c->panning)) * 10000);
+  if (c->properties & SOUND_PANNING) b->SetPan(panOf(c->panning));
 }
 }  // namespace
 
@@ -52,7 +59,7 @@ float gos_GetChannelPanning(int32_t ch) { return channel(ch)->panning; }
 void gos_SetChannelPanning(int32_t ch, float panning) {
   SoundLock lock(soundCritSec());
   dsound::Buffer* b = channel(ch)->buffer;
-  if (b) b->SetPan(crt_ftol(double(panning)) * 10000);
+  if (b) b->SetPan(panOf(panning));
   channel(ch)->panning = panning;
 }
 

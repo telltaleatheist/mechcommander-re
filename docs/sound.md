@@ -68,7 +68,9 @@ With no sound device, or under `SDL_AUDIO_DRIVER=dummy` (every test), the mix st
   the bite's own volume; the radio and Betty at `radioVolume`; the music at `musicVolume`.
 - **Pan:** `gos_SetChannelPanning` takes -1..1 but cuts it to a whole number before scaling (`ftol(pan) * 10000`), so
   only -1, 0 and 1 move a sound. `playDigitalSample` works out a pan for every effect (below) and never asks for
-  more than a half: every sound in the game is in the middle. Kept as the original (docs/discoveries.md).
+  more than a half: in the original every sound in the game is in the middle (docs/discoveries.md). **FIX (bug)**,
+  behind the bug-fix switch (MC1-45): scaled first (`ftol(pan * 10000)`), so a sound 30 degrees to the left gets
+  -1640, the right side 16.4 dB down; straight to one side, 50 dB.
 - **Frequency:** `gos_SetChannelFrequency` (clamped to 100,000) and the frequency property are never used.
 
 ## Sound effects
@@ -115,8 +117,8 @@ doesn't loop is stopped once its length has played by the clock (`timeGetTime`, 
 channels are fading; nothing when it is `NONE` or its file isn't there. Tunes under 5 set `missionTune`. In Desperate
 Measures's campaign (`CurPlanet` 1) the tune is the one 25 on.
 
-- **Quirk:** the "same tune" test compares before the 25 is added, so in Desperate Measures's campaign a tune asked
-  for again starts again.
+- **FIX (bug)**, behind the bug-fix switch (MC1-45): the original's "same tune" test compares before the 25 is added,
+  so in Desperate Measures's campaign a tune asked for again starts again; the fix compares the tune it will be.
 - FIX (A): a tune of 24 or more there reads its name past the list of 49: refused.
 
 The fades (`update`, each frame): a fading tune's time moves toward 0 by the frame's length; its volume is
@@ -186,7 +188,10 @@ and its video window (`TacticalMap::GetVideoRect`, `VideoWindow::SetStar`), the 
   tune chosen, the fades, the ends), `test_sound_samples.py` (`playDigitalSample`: distance, channel, volume, pan),
   `test_sound_radio.py` (the queue and the radio's playback), `test_crt_acos.py`.
 - Behavior (`tests/test_sound.cpp`, on the game's files, the mixer called directly): sound.snd read, an effect and a
-  tune as mixed compared with their WAVs, the tune choice, the radio's miscount and its guard.
+  tune as mixed compared with their WAVs, the tune choice, the radio's miscount and its guard, all with the bug-fix
+  switch off. With it on (MC1-45): `sound_effect_pans_by_its_side` (an effect 30 degrees to the left: the right side
+  16.4 dB down, sample by sample; `sound_effect_pans_off_plays_in_the_middle` the same with the switch off, both
+  sides alike), `sound_expansion_tune_not_restarted`, and `fixes_settings_file` (`mcg.cfg` read).
   `tests/test_window.cpp` `mcg_sound_reaches_sdl`: the program with sound on SDL's dummy driver.
 
 Not compared with the original: the cases its FIX (A) guards change, and a bite that isn't a WAV followed by more

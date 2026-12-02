@@ -8,6 +8,7 @@ namespace sdlfe {
 struct AppOptions {
   std::string gameDir;      // the game's install folder (MCX.EXE, the .fst files, data\); empty: the current folder
   std::string writeDir;     // the player's write folder (screenshots, the single-copy lock); empty: SDL's pref path
+  bool original = false;    // the FIX (bug)s off, whatever the settings file says (fixes/fixes.h)
   std::string commandLine;  // the game's own command line (-mission N, + N, -network X, -load F)
   int frames = 0;           // quit by itself after this many frames (0: run until the window is closed)
   std::string showGif;      // the debug start: show this GIF (the game's name for it) with its colors

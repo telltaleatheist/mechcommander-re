@@ -1,0 +1,42 @@
+// The rebuild's settings file (fixes.h). Not original code.
+#include <cctype>
+#include <cstdio>
+#include <fstream>
+#include <string>
+
+#include "fixes/fixes.h"
+
+namespace mcfix {
+namespace {
+std::string trim(const std::string& s) {
+  size_t a = 0, b = s.size();
+  while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+  while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+  return s.substr(a, b - a);
+}
+}  // namespace
+
+bool readSettings(const std::string& path) {
+  std::ifstream in(path);
+  if (!in) return true;
+  std::string line;
+  int number = 0;
+  while (std::getline(in, line)) {
+    ++number;
+    const size_t hash = line.find('#');
+    if (hash != std::string::npos) line.resize(hash);
+    line = trim(line);
+    if (line.empty()) continue;
+    const size_t eq = line.find('=');
+    const std::string name = eq == std::string::npos ? line : trim(line.substr(0, eq));
+    const std::string value = eq == std::string::npos ? "" : trim(line.substr(eq + 1));
+    if (name == "bugfixes" && (value == "0" || value == "1")) {
+      options().bugFixes = value == "1";
+    } else {
+      std::fprintf(stderr, "mcg: %s line %d not understood: %s\n", path.c_str(), number, line.c_str());
+    }
+  }
+  return !in.bad();
+}
+
+}  // namespace mcfix

@@ -13,3 +13,9 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   first see-through gap; the rebuild draws them whole, as the original did on Windows 95 and 98.
 - Played in a window, the opening movie's new colors came a frame early at each change; the rebuild shows every
   frame in its own colors, as the original did full screen (`docs/movies.md`).
+- Every sound effect played from the middle: the game worked out which side each was on and then lost it. The
+  rebuild plays each from its side (`docs/sound.md`).
+- In Desperate Measures's campaign, a tune asked for while it was already playing started over with a fresh fade
+  in; the rebuild keeps it playing.
+- The fixes that change play can be turned off to hear the game as it shipped: `bugfixes = 0` in `mcg.cfg` (the
+  rebuild's settings file, in its write folder), or `--original` on the command line.

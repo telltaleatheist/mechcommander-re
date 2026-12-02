@@ -152,6 +152,8 @@ window over the picture, in the picture's colors, as the briefing does.
   middle of a black screen, in the movie's colors, its sound out through SDL, then the game's frames again with the
   movie let go. The closing (17 sets of colors, on a clock that moves a frame at each look): each frame in its own
   colors. In a window over a picture: the frames in order, remapped to the picture's colors, which stay.
+- **`mcg_escape_ends_a_movie`** (MC1-45): Escape pressed (an SDL key event) after the tenth frame of the screen's
+  movie: `WndProc` ends it, the next `UpdateDisplay` lets it go, no frame of it after, and the game's frames go on
+  with the debug screen alone.
 
-Not checked: Escape during a movie (the port's path is the original's, untested), and the briefing's and the
-radio's own windows (their screens aren't ported yet).
+Not checked: the briefing's and the radio's own windows (their screens aren't ported yet).

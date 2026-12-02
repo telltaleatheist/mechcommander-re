@@ -12,6 +12,7 @@
 #include "frontend/sdl/audio_sdl.h"
 #include "frontend/sdl/display_sdl.h"
 #include "gui/asystem.h"
+#include "fixes/fixes.h"
 #include "gui/debugstart.h"
 #include "main.h"
 
@@ -38,6 +39,10 @@ int run_app(const AppOptions& options) {
   }
   if (!writeDir.empty()) std::filesystem::create_directories(writeDir, ec);
   setWriteFolder(writeDir);
+  // The rebuild's settings (mcg.cfg in the write folder), then the command line over them.
+  if (!writeDir.empty() && !mcfix::readSettings((std::filesystem::path(writeDir) / "mcg.cfg").string()))
+    SDL_Log("mcg: mcg.cfg in the write folder couldn't be read");
+  if (options.original) mcfix::options().bugFixes = false;
   if (!loadStringResources(win32::diskPath("MCX.EXE").c_str()))
     SDL_Log("mcg: no MCX.EXE in the game folder: the game's own text is missing");
   useSdlDisplay();
