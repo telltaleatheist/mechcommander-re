@@ -9,6 +9,7 @@
 #include "gui/display.h"
 
 class aCallback;
+class aObject;
 class PacketFile;
 class UserHeap;
 struct VFX_RGB;
@@ -34,12 +35,21 @@ class aSystem {
   bool windowMade = false;           // +0x90c the window (FIX (A): the display layer's)
   int32_t numCallbacks = 0;          // +0x910
   aCallback* callbacks[99] = {};     // +0x914 run each frame
-  int32_t fieldae0 = 0;              // +0xae0
+  aObject* grabbedObjectValue = nullptr;  // +0xaa0 the object that has the mouse (grab)
+  aObject* textObjectValue = nullptr;     // +0xaa4 the text box that has the keys (setText)
+  aObject* currentObjectValue = nullptr;  // +0xaa8 the object under the cursor
+  aObject* modalObjectValue = nullptr;    // +0xaac
+  int32_t cursorType = 0;            // +0xadc the cursor asked for (SetCurrentCursor)
+  int32_t fieldae0 = 0;              // +0xae0 -1: the cursor hidden (showCursor), SetCurrentCursor does nothing
   void* timerManager = nullptr;      // +0xae4 aTimerManager (MC1-40)
   uint32_t fieldae8 = 0;             // +0xae8
   void* smackerWindow = nullptr;     // +0xaec a movie in a window (MC1-17)
   void* smackerMovie = nullptr;      // +0xaf0 a movie on the whole screen (MC1-17)
-  int32_t cursor = -1;               // +0xb08 the cursor shape shown, -1 none (MC1-39)
+  int32_t scrollLeft = 0;            // +0xaf8 the screen's edges where the map scrolls (setScrollRect)
+  int32_t scrollTop = 0;             // +0xafc
+  int32_t scrollRight = 0;           // +0xb00
+  int32_t scrollBottom = 0;          // +0xb04
+  int32_t cursor = -1;               // +0xb08 the cursor shape shown (cursorShapes), -1 none
 
   virtual ~aSystem() = default;
   // MCX.EXE 2.99.7.2601 @ 0x00614780 ?width@aSystem@@UAEJXZ (aSystem::width)
@@ -75,6 +85,38 @@ class aSystem {
   void setScreenOffsetX(int32_t x) { screenOffsetXValue = x; }
   // MCX.EXE 2.99.7.2601 @ 0x006147e0 ?setScreenOffsetY@aSystem@@QAEXJ@Z (aSystem::setScreenOffsetY)
   void setScreenOffsetY(int32_t y) { screenOffsetYValue = y; }
+
+  // MCX.EXE 2.99.7.2601 @ 0x0060e400 ?setScrollRect@aSystem@@QAEXXZ (aSystem::setScrollRect)
+  void setScrollRect();
+  // MCX.EXE 2.99.7.2601 @ 0x00615690 ?SetCurrentCursor@aSystem@@QAEXW4CursorType@@@Z (aSystem::SetCurrentCursor)
+  void SetCurrentCursor(int32_t type);
+  // MCX.EXE 2.99.7.2601 @ 0x00615730 ?showCursor@aSystem@@QAEXH@Z (aSystem::showCursor)
+  void showCursor(int32_t show);
+  // MCX.EXE 2.99.7.2601 @ 0x006148d0 ?setModalObject@aSystem@@QAEXPAVaObject@@@Z (aSystem::setModalObject)
+  void setModalObject(aObject* object);
+  // MCX.EXE 2.99.7.2601 @ 0x006148f0 ?modalObject@aSystem@@QAEPAVaObject@@XZ (aSystem::modalObject)
+  aObject* modalObject() { return modalObjectValue; }
+  // MCX.EXE 2.99.7.2601 @ 0x00614900 ?clearModal@aSystem@@QAEXXZ (aSystem::clearModal)
+  void clearModal() { modalObjectValue = nullptr; }
+  // MCX.EXE 2.99.7.2601 @ 0x00614910 ?grab@aSystem@@QAEXPAVaObject@@@Z (aSystem::grab)
+  void grab(aObject* object);
+  // MCX.EXE 2.99.7.2601 @ 0x00614970 ?setText@aSystem@@QAEXPAVaObject@@@Z (aSystem::setText)
+  void setText(aObject* object);
+  // MCX.EXE 2.99.7.2601 @ 0x006149d0 ?setCurrentObject@aSystem@@QAEXPAVaObject@@@Z (aSystem::setCurrentObject)
+  void setCurrentObject(aObject* object) { currentObjectValue = object; }
+  // MCX.EXE 2.99.7.2601 @ 0x006149e0 ?release@aSystem@@QAEXXZ (aSystem::release)
+  void release();
+  // MCX.EXE 2.99.7.2601 @ 0x006149f0 ?releaseText@aSystem@@QAEXXZ (aSystem::releaseText)
+  void releaseText();
+  // MCX.EXE 2.99.7.2601 @ 0x00614a40 ?grabbedObject@aSystem@@QAEPAVaObject@@XZ (aSystem::grabbedObject)
+  aObject* grabbedObject() { return grabbedObjectValue; }
+  // MCX.EXE 2.99.7.2601 @ 0x00614a50 ?textObject@aSystem@@QAEPAVaObject@@XZ (aSystem::textObject)
+  aObject* textObject() { return textObjectValue; }
+  // MCX.EXE 2.99.7.2601 @ 0x00614a60 ?currentObject@aSystem@@QAEPAVaObject@@XZ (aSystem::currentObject)
+  aObject* currentObject() { return currentObjectValue; }
+  // MCX.EXE 2.99.7.2601 @ 0x006147c0 ?window@aSystem@@QAEPAUHWND__@@XZ (aSystem::window): the window's handle
+  // (FIX (A): whether the display layer's window is there).
+  bool window() { return windowMade; }
 
   // MCX.EXE 2.99.7.2601 @ 0x006147f0 ?addCallback@aSystem@@QAEJPAVaCallback@@@Z (aSystem::addCallback)
   int32_t addCallback(aCallback* callback);
@@ -116,6 +158,9 @@ struct ShellState {
   int32_t allowMagicWindowSwitching = -1;  // 0x0078a08c Alt+Enter switches window and full screen
   int32_t savedPosition = 0;         // 0x007ab110
   uint8_t* offScreenPointer = nullptr;  // 0x007ab104 the screen: gWidth by gHeight bytes, top row first
+  // FIX (A): the primary surface full screen (what the display shows; each frame copied onto it as the flip did, and
+  // the cursor redrawn on it between frames by MouseTimer). None in a window.
+  uint8_t* primaryPointer = nullptr;
   // The palette as the screen shows it: LogicalPalette's entries (0x007aa3c4, R G B flags) and the DIB section's
   // color table (0x007a9fb8, B G R 0). Full screen shows the first, a window the second.
   uint8_t paletteEntries[256 * 4] = {};
@@ -160,6 +205,7 @@ extern char artPath[80];        // 0x007ab080
 extern char fontPath[80];
 extern char soundPath[80];
 extern char spritePath[80];     // 0x007aada0
+extern char CDspritePath[80];   // 0x007aa878 the CD's sprites, the cursors' second place
 extern char interfacePath[80];
 extern char paletteName[80];
 extern char appName[80];        // 0x007aa9a0
@@ -180,8 +226,6 @@ struct GameHooks {
   int32_t (*startMultiplayerGame)(char* address) = nullptr;
   // screenWindow's children drawing themselves each frame (vtable 200, MC1-40): until then, this.
   void (*drawScreen)() = nullptr;
-  // The callbacks run each frame (aCallback's exec, MC1-40): until then, each is called through this.
-  void (*runCallback)(aCallback* callback) = nullptr;
 };
 extern GameHooks gameHooks;
 
@@ -211,8 +255,7 @@ int32_t LockScreen();
 // MCX.EXE 2.99.7.2601 @ 0x0061f3f0 ?UnLockScreen@@YAXXZ (UnLockScreen)
 void UnLockScreen();
 
-// MouseCritSec (0x007bbb90): the mouse thread's lock, with UpdateDisplay and the mode switches. The thread comes
-// with MC1-39.
+// MouseCritSec (0x007bbb88): the mouse thread's lock (MouseTimer), with UpdateDisplay and the mode switches.
 std::recursive_mutex& mouseCritSec();
 
 // MCX.EXE 2.99.7.2601 @ 0x00644b80 ?RollDice@@YAHJ@Z (RollDice)

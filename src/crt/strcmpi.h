@@ -8,3 +8,7 @@ inline int crt_strcmpi(const char* a, const char* b) {
     if (lx != ly || !lx) return lx - ly;
   }
 }
+
+// The C runtime's tolower (MCX.EXE 0x00760519) in the "C" locale: 'A'..'Z' lowered, anything else (negative too)
+// as it is.
+inline int crt_tolower(int c) { return c >= 'A' && c <= 'Z' ? c + 0x20 : c; }

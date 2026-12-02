@@ -57,22 +57,28 @@ slot in the code:
     `InitAlphaLookup` with it.
 12. It opens `artFile` (`data\art\art.pak`).
 13. It calls `startupDirectDraw(w, h, 8)`.
-14. **MC1-39:** the 128 cursors from `cursors.pak`, `ShowCursor(0)`, the cursor (+0xb08) -1 and `MouseTimerInit`.
+14. **The cursors** (`input.md`): up to 127 shapes from `cursors.pak` into `cursorShapes` (128 slots from
+    `systemHeap`), `ShowCursor(0)`, the cursor (+0xb08) -1 and `MouseTimerInit`.
+    - **The port (FIX (A)):** each shape is registered as a table for the shape readers (`sprites.md`), and the
+      slots hold 128 of the port's pointers.
 15. **MC1-40:** `screenPort` (an `aPort`, the screen's pane) and `screenWindow` (an `aObject` the size of the screen,
     whose children are the game's screens). Until then, the screen's pane is `screenFrame()`.
 16. It calls `gamePalette->activate(0, 0)`, then `QueryPerformanceFrequency`, `UpdateDisplay` and `aUnlockScreen`.
 17. **MC1-40:** the `aTimerManager` (+0xae4).
 18. **Step 5:** `theInterface` (`InterfaceObject`). Then `userInit` builds the game's first screen; non-zero
     returns -10.
-19. **MC1-39:** `setScrollRect`, `SetCurrentCursor(0)`, `showCursor(0)`, +0xae0 0, +0xae8 0xddac0000, and the
-    mouse tracker callback (`aCallback`, exec `CheckMouse`), added with `addCallback`.
+19. `setScrollRect`, +0xae0 0, `SetCurrentCursor(0)`, `showCursor(0)` (the cursor hidden until the first screen
+    shows it), +0xae8 0xddac0000, and the mouse tracker callback (`aCallback`, its routine `CheckMouse`), added with
+    `addCallback`.
 
 `systemInit`, `userInit` and `userDestroy` (`HonorB.cpp`) are hooks (`gameHooks`) until steps 5 and 6.
 
 **aSystem::stop** (`0x00613b70`) undoes `start`:
 
-- `userDestroy`, the display, the palette, `artFile`, the fonts, the timers and both heaps.
-- The rest is in slots (multiplayer, sound, the mouse, the interface).
+- The mouse tracker callback removed and deleted, then `userDestroy`, `MouseTimerKill`, `ShowCursor(-1)`, the
+  display, `ClipCursor(0)`, no current object, the palette, `artFile`, the fonts, the timers and both heaps.
+- The rest is in slots (multiplayer, sound, the interface, the mission's results screen).
+- **The port (FIX (A)):** the cursor shapes' table registrations are dropped before `systemHeap` goes.
 - **The port (FIX (A)):** it also frees the palette `activatePalette` held. The original leaves that pointer
   dangling and destroys the heap under it; a second start in one process (the tests) would use it.
 
@@ -83,11 +89,13 @@ the loop:
 
 1. **The clock:** `QueryPerformanceCounter` into `startTime`.
 2. **The messages:** they are taken out one by one; `WM_QUIT` ends the loop after this pass. Each one goes through
-   `TranslateMessage` (MC1-39) to `WndProc`.
+   `TranslateMessage` to `WndProc`.
+   - **The port (FIX (A)):** `winput::translate` makes `TranslateMessage`'s characters (`input.md`).
 3. **Not active** (`applicationActive` 0): it waits for a message. When quitting, it ends any movie and removes
    `featureScreen`.
 4. **Active:**
-   - unless a movie plays, each callback in the slots (+0x914, count +0x910) runs;
+   - unless a movie plays, each callback in the slots (+0x914, count +0x910) runs (`aCallback::exec`, its vtable's
+     first slot: its routine, then its message to its object);
    - then `UpdateDisplay(takeScreenShot, scenario's static…)`, and `takeScreenShot` is cleared.
 5. **The frame's time:**
    - The counts are the high halves' difference times 2^32 plus the low halves' difference (signed); 0 becomes
@@ -124,8 +132,8 @@ the loop:
   - Coming back, it redraws.
 - **Escape (`WM_KEYDOWN` 0x1b):** it ends a movie, blanking the screen twice for one on the whole screen.
 
-**After that:** `translateMessage` (`0x00611860`, the game's input, MC1-39) gets every message, and a non-zero
-result ends there. Then:
+**After that:** `translateMessage` (`0x00611860`, the game's input: `input.md`) gets every message the cases
+above don't end, and a non-zero result ends there (it always returns 0). Then:
 
 - **Alt+Enter (`WM_SYSKEYDOWN` 0xd), when `allowMagicWindowSwitching` (on):** it switches between a window and the
   whole display (`InitWindowMode` `0x006125d0`, `InitFullScreen` `0x00612710`), or beeps during a movie.
@@ -139,7 +147,7 @@ result ends there. Then:
 
 - SDL's close request is `WM_CLOSE`, and the layer's `DefWindowProc` sends `WM_DESTROY` for it, as Windows does.
 - Focus gives `WM_ACTIVATEAPP`, exposure `WM_PAINT`, and moves and resizes `WM_MOVE` and `WM_SIZE`.
-- Escape and Alt+Enter come through. The rest of the keys are MC1-39.
+- The keys, the characters and the mouse go into Windows' input (`winput`, `input.md`).
 
 ## The screen
 
@@ -172,15 +180,18 @@ result ends there. Then:
    (MC1-40).
 9. With `keepScreenBlack`, it wipes the screen.
 10. A movie in a window draws its frame (MC1-17).
-11. **The cursor** (MC1-39), then the screen goes up:
+11. **The cursor** (`input.md`): its place read, its box saved, its shape drawn into the frame. Then the screen
+    goes up:
     - in a window, `BitBlt` of the DIB section;
     - full screen, a copy into the back surface and a flip, restoring lost surfaces;
-    - **the port (FIX (A)):** the display layer's `present`.
+    - **the port (FIX (A)):** the display layer's `present`; full screen, the frame is copied onto the primary
+      surface (`shell.primaryPointer`) first, which is what the display shows and `MouseTimer` draws on.
 12. **The held palette:** after `Sleep(17)`, `tweakDDPalette(first, count, held, 6-bit)` (not at 16 bits), and the
     held block is freed.
 
-`blankScreen` (`0x0061e080`) wipes the screen to color 0 and shows it at once. `LockScreen`/`UnLockScreen`
-(`0x0061f2f0`, `0x0061f3f0`) are the mouse thread's (MC1-39).
+`blankScreen` (`0x0061e080`) wipes the screen to color 0 and shows it at once, with the cursor.
+`LockScreen`/`UnLockScreen` (`0x0061f2f0`, `0x0061f3f0`) are the mouse thread's: the primary surface locked (1, or
+1 when already locked; 0 when it can't be), then unlocked, which shows what was drawn (`input.md`).
 
 ## The colors
 
@@ -282,13 +293,20 @@ This is the port's own, not the original's (`src/gui/debugstart.*`). It fills `s
 - **`userInit`:**
   - With `--show-gif NAME`, it draws that GIF (through the game's `File`, so FastFiles count) at the top left of
     the wiped screen, and holds its colors with `activatePalette`.
-  - It adds a callback that takes a screenshot at `--screenshot-frame` and posts quit after `--frames`.
+  - It adds a callback (a real `aCallback`) that takes a screenshot at `--screenshot-frame` and posts quit after
+    `--frames`, and shows the game's cursor from the first frame.
+  - It stands in for `screenWindow` with one object under every point (`input.md`); with `--log-events` each event
+    it gets is a line in `events.log` in the write folder (frame, type, key, place, buttons, keys held, scan code,
+    wParam).
+  - The picture isn't redrawn each frame as the game's screens are, so the cursor's trail is taken off it with the
+    original's `EraseMouseInBuffer` (the `drawScreen` hook).
 - **`userDestroy`:** closes the FastFiles.
 
 The game's one full-screen GIF is `data\palette\palettex.gif` (640x400, in `MISC.FST`):
 
 ```
 mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.gif' --frames 5 --screenshot-frame 3
+mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.gif' --log-events
 ```
 
 ## Tests
@@ -308,7 +326,9 @@ mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.
 - **`mcg_shows_a_picture_and_screenshots`, `mcg_screen_and_its_colors`, `mcg_passes_the_game_its_command_line`**
   (`tests/test_window.cpp`, in `mcgsdltests`, on SDL's dummy video and audio), the program as a player starts it:
   - the debug start's screenshot is compared with the GIF drawn apart, and with the game palette's colors;
-  - every frame the window got is recorded: the last is the picture, with the GIF's colors in 10..245 and
-    Windows' in the rest;
+  - every frame the window got is recorded: the last is the picture with the game's arrow at the top left (the
+    mouse never moved), with the GIF's colors in 10..245 and Windows' in the rest;
   - `-mission 12` reaches the game.
+- The input's tests (`diff_input`, `input_*`, `sdl_windows_keys`, `sdl_input_becomes_the_games_events`):
+  `input.md`.
 - **CTest's `mcg_starts`:** `mcg` on the game's copy with a scratch write folder, three frames.

@@ -1,27 +1,23 @@
 #include "gui/display.h"
 
 #include <chrono>
-#include <deque>
 #include <thread>
 
-namespace {
-std::deque<DisplayMessage> queue;  // the headless display's messages: only WM_QUIT, from postQuit
+#include "gui/winput.h"
 
+namespace {
+// The headless display's messages are winput's: what the tests feed it, and WM_QUIT from postQuit.
+// A new window starts with no input waiting and nothing held.
 bool hOpen(const char*, int32_t, int32_t, bool) {
-  queue.clear();
+  winput::reset();
   return true;
 }
 void hSetFullScreen(bool) {}
-void hClose() { queue.clear(); }
+void hClose() {}
 void hPresent(const uint8_t*, int32_t, int32_t, const uint8_t*) {}
-bool hPeek(DisplayMessage* m) {
-  if (queue.empty()) return false;
-  *m = queue.front();
-  queue.pop_front();
-  return true;
-}
+bool hPeek(DisplayMessage* m) { return winput::peek(m); }
 void hWait() {}
-void hPostQuit() { queue.push_back(DisplayMessage{WM_QUIT, 0, 0}); }
+void hPostQuit() { winput::post(WM_QUIT, 0, 0); }
 intptr_t hDefWindowProc(uint32_t, uintptr_t, intptr_t) { return 0; }
 uint64_t hCounter() {
   return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -31,11 +27,14 @@ uint64_t hCounter() {
 uint64_t hFrequency() { return 1000000000ull; }
 void hSleep(uint32_t ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 void hBeep() {}
+void hCursorVisible(bool) {}
+void hCapture(bool) {}
+void hShowPrimaryLater() {}
 }  // namespace
 
 Display headlessDisplay() {
   return Display{hOpen, hSetFullScreen, hClose, hPresent, hPeek, hWait, hPostQuit, hDefWindowProc,
-                 hCounter, hFrequency, hSleep, hBeep};
+                 hCounter, hFrequency, hSleep, hBeep, hCursorVisible, hCapture, hShowPrimaryLater};
 }
 
 Display display = headlessDisplay();

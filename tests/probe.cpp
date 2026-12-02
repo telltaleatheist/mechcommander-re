@@ -1476,3 +1476,326 @@ PROBE int32_t probe_shell_callback(int32_t op, uint32_t value, int32_t* count, u
   for (int i = 0; i < 99; ++i) slots[i] = uint32_t(reinterpret_cast<uintptr_t>(a->callbacks[i]));
   return result;
 }
+
+// ---- The game's events and cursor (MC1-39): test_input.py ----
+#include <type_traits>
+#include "gui/events.h"
+#include "gui/mouse.h"
+#include "gui/winput.h"
+
+namespace {
+// What the port did, in the order it did it, as test_input.py records the original's: each call a code and a value,
+// each event handed on in the original's 0x28-byte layout (objects by their emulator address).
+std::vector<int32_t> inputCalls;
+std::vector<uint8_t> inputEvents;
+ScenarioStandIn probeScenario;
+MissionStandIn probeMission;
+std::vector<uint32_t> objectIds, objectFinds, objectParents;
+int32_t probeCursorBase = 0;
+bool probeTactical = false;
+
+enum : int32_t {
+  CALL_BETTY = 1, CALL_HEAL, CALL_DEADEYE, CALL_REVEAL, CALL_DISABLE, CALL_KILL, CALL_INTERFACE, CALL_HANDLE,
+  CALL_ENTER, CALL_LEAVE, CALL_BEEP, CALL_START_MODAL
+};
+
+uint32_t idOf(const aObject* o) { return uint32_t(reinterpret_cast<uintptr_t>(o)); }
+aObject* objectOf(uint32_t id) { return reinterpret_cast<aObject*>(uintptr_t(id)); }
+
+void logEvent(const aEvent* e) {
+  uint8_t b[0x28];
+  std::memcpy(b + 0x00, &e->type, 4);
+  const uint32_t object = idOf(e->object);
+  std::memcpy(b + 0x04, &object, 4);
+  b[0x08] = e->left; b[0x09] = e->middle; b[0x0a] = e->right; b[0x0b] = e->alt; b[0x0c] = e->ctrl;
+  b[0x0d] = e->shift; b[0x0e] = e->key; b[0x0f] = 0;
+  std::memcpy(b + 0x10, &e->scanCode, 2);
+  b[0x12] = b[0x13] = 0;
+  std::memcpy(b + 0x14, &e->x, 4);
+  std::memcpy(b + 0x18, &e->y, 4);
+  std::memcpy(b + 0x1c, &e->wParam, 4);
+  std::memcpy(b + 0x20, &e->lParam, 4);
+  std::memcpy(b + 0x24, &e->field24, 4);
+  inputEvents.insert(inputEvents.end(), b, b + 0x28);
+}
+
+void call(int32_t code, int32_t value) {
+  inputCalls.push_back(code);
+  inputCalls.push_back(value);
+}
+
+uint32_t lookup(const std::vector<uint32_t>& table, aObject* o) {
+  for (size_t i = 0; i < objectIds.size(); ++i)
+    if (objectIds[i] == idOf(o)) return table[i];
+  return 0;
+}
+
+void inputHooks() {
+  eventHooks.playBettySample = [](int32_t s) { call(CALL_BETTY, s); };
+  eventHooks.healAll = [] { call(CALL_HEAL, 0); };
+  eventHooks.deadEye = [] { call(CALL_DEADEYE, 0); };
+  eventHooks.revealAll = [] { call(CALL_REVEAL, 0); };
+  eventHooks.disableHomeTeamTargets = [] { call(CALL_DISABLE, 0); };
+  eventHooks.killHomeTeamTargets = [] { call(CALL_KILL, 0); };
+  eventHooks.interfaceEvent = [](aEvent* e) {
+    call(CALL_INTERFACE, 0);
+    logEvent(e);
+  };
+  eventHooks.interfaceCursorBase = [] { return probeCursorBase; };
+  eventHooks.isTacticalMapObject = [](aObject*) { return probeTactical; };
+  objectCalls.findObject = [](aObject* o, int32_t, int32_t) { return objectOf(lookup(objectFinds, o)); };
+  objectCalls.parent = [](aObject* o) { return objectOf(lookup(objectParents, o)); };
+  objectCalls.handleEvent = [](aObject* o, aEvent* e) {
+    call(CALL_HANDLE, int32_t(idOf(o)));
+    logEvent(e);
+  };
+  objectCalls.enter = [](aObject* o) { call(CALL_ENTER, int32_t(idOf(o))); };
+  objectCalls.leave = [](aObject* o) { call(CALL_LEAVE, int32_t(idOf(o))); };
+  objectCalls.startModal = [](aObject* o, int32_t v) { call(CALL_START_MODAL, int32_t(idOf(o)) + v); };
+  display.beep = [] { call(CALL_BEEP, 0); };
+}
+
+// The globals test_input.py sets and reads, in this order.
+void stateIO(int32_t* s, bool set) {
+  aSystem* a = probeApp();
+  auto io = [&](int i, auto& v) {
+    if (set)
+      v = static_cast<std::remove_reference_t<decltype(v)>>(s[i]);
+    else
+      s[i] = int32_t(v);
+  };
+  auto ptr = [&](int i, auto*& p, auto* standIn) {
+    if (set)
+      p = s[i] ? standIn : nullptr;
+    else
+      s[i] = p ? 1 : 0;
+  };
+  auto obj = [&](int i, aObject*& p) {
+    if (set)
+      p = objectOf(uint32_t(s[i]));
+    else
+      s[i] = int32_t(idOf(p));
+  };
+  io(0, shell.applicationActive);
+  io(1, events.cheatsOn);
+  ptr(2, events.scenario, &probeScenario);
+  io(3, events.turn);
+  if (set)
+    events.MPlayer = s[4] ? &probeMission : nullptr;  // any address
+  else
+    s[4] = events.MPlayer ? 1 : 0;
+  io(5, events.CheatPointer);
+  io(6, events.CantTouchThis);
+  io(7, events.CantBlowSalvage);
+  io(8, events.BunnyStrikesOn);
+  io(9, events.Duh);
+  io(10, shell.andyFramerate);
+  io(11, events.oldMouseX);
+  io(12, events.oldMouseY);
+  io(13, events.leftMouseButtonDown);
+  io(14, events.rightMouseButtonDown);
+  if (set) {
+    mouse.AG_mouseX = s[15];
+    mouse.AG_mouseY = s[16];
+  } else {
+    s[15] = mouse.AG_mouseX;
+    s[16] = mouse.AG_mouseY;
+  }
+  obj(17, events.screenWindow);
+  ptr(18, events.mission, &probeMission);
+  io(19, events.EventsToMissionResultsScreen);
+  if (set)
+    events.theInterface = s[20] ? &probeScenario : nullptr;  // any address
+  else
+    s[20] = events.theInterface ? 1 : 0;
+  obj(21, events.featureScreen);
+  io(22, events.featureScreenDone);
+  io(23, events.gamePaused);
+  io(24, events.gameAsked);
+  io(25, events.scenarioResult);
+  if (set)
+    events.keySetting = char(s[26]);
+  else
+    s[26] = int32_t(uint8_t(events.keySetting));
+  io(27, events.QueuePlayerOrders);
+  io(28, events.drawTerrainGrid);
+  io(29, events.displayProfileData);
+  io(30, events.forceGatesClosed);
+  io(31, shell.lockFrameRate);
+  io(32, a->gamma);
+  io(33, events.recordClicks);
+}
+}  // namespace
+
+// The globals in (set 1) or out (set 0): INPUT_STATE values, then the scenario's four, the mission's two (its results
+// screen by id), the 128 cheat characters, and the aSystem's grabbed, text, current and modal objects, cursor,
+// cursorType, +0xae0, mouseFrame, the scroll box's four.
+PROBE void probe_input_state(int32_t set, int32_t* s, int32_t* scenario, int32_t* mission, uint8_t* cheatKey,
+                             int32_t* app) {
+  inputHooks();
+  stateIO(s, set != 0);
+  aSystem* a = probeApp();
+  if (set) {
+    probeScenario.noise = scenario[0];
+    probeScenario.noiseOdds = scenario[1];
+    probeScenario.turnsA = scenario[2];
+    probeScenario.turnsB = scenario[3];
+    probeMission.resultsScreen = objectOf(uint32_t(mission[0]));
+    probeMission.over = mission[1];
+    std::memcpy(events.CheatKey, cheatKey, 128);
+    a->grabbedObjectValue = objectOf(uint32_t(app[0]));
+    a->textObjectValue = objectOf(uint32_t(app[1]));
+    a->currentObjectValue = objectOf(uint32_t(app[2]));
+    a->modalObjectValue = objectOf(uint32_t(app[3]));
+    a->cursor = app[4];
+    a->cursorType = app[5];
+    a->fieldae0 = app[6];
+    mouse.AG_mouseFrame = app[7];
+    a->scrollLeft = app[8];
+    a->scrollTop = app[9];
+    a->scrollRight = app[10];
+    a->scrollBottom = app[11];
+    a->smackerWindow = nullptr;
+    a->smackerMovie = nullptr;
+    inputCalls.clear();
+    inputEvents.clear();
+  } else {
+    scenario[0] = probeScenario.noise;
+    scenario[1] = probeScenario.noiseOdds;
+    scenario[2] = probeScenario.turnsA;
+    scenario[3] = probeScenario.turnsB;
+    mission[0] = int32_t(idOf(probeMission.resultsScreen));
+    mission[1] = probeMission.over;
+    std::memcpy(cheatKey, events.CheatKey, 128);
+    app[0] = int32_t(idOf(a->grabbedObjectValue));
+    app[1] = int32_t(idOf(a->textObjectValue));
+    app[2] = int32_t(idOf(a->currentObjectValue));
+    app[3] = int32_t(idOf(a->modalObjectValue));
+    app[4] = a->cursor;
+    app[5] = a->cursorType;
+    app[6] = a->fieldae0;
+    app[7] = mouse.AG_mouseFrame;
+    app[8] = a->scrollLeft;
+    app[9] = a->scrollTop;
+    app[10] = a->scrollRight;
+    app[11] = a->scrollBottom;
+  }
+}
+
+// The objects: each one's id, what findObject on it gives and its parent (ids, 0 none); the cursor base and whether
+// grab's object is the tactical map's.
+PROBE void probe_input_objects(int32_t n, const uint32_t* ids, const uint32_t* finds, const uint32_t* parents,
+                               int32_t cursorBase, int32_t tactical) {
+  objectIds.assign(ids, ids + n);
+  objectFinds.assign(finds, finds + n);
+  objectParents.assign(parents, parents + n);
+  probeCursorBase = cursorBase;
+  probeTactical = tactical != 0;
+}
+
+// The calls (code, value pairs) and events (0x28 bytes each) since the state was set: how many of each.
+PROBE void probe_input_log(int32_t* calls, int32_t* nCalls, uint8_t* eventsOut, int32_t* nEvents, int32_t room) {
+  *nCalls = int32_t(std::min<size_t>(inputCalls.size(), size_t(room)));
+  std::memcpy(calls, inputCalls.data(), size_t(*nCalls) * 4);
+  *nEvents = int32_t(std::min<size_t>(inputEvents.size() / 0x28, size_t(room)));
+  std::memcpy(eventsOut, inputEvents.data(), size_t(*nEvents) * 0x28);
+}
+
+// Windows' input as the original reads it: nothing pressed, then each of the keys (virtual-key codes) down, the
+// cursor at x, y and a message taken (its GetMessagePos).
+PROBE void probe_input_keys(const int32_t* keys, int32_t n, int32_t x, int32_t y) {
+  winput::reset();
+  for (int32_t i = 0; i < n; ++i) winput::key(uint8_t(keys[i]), 0, false, true);
+  winput::mouseMove(x, y);
+  DisplayMessage m;
+  while (winput::peek(&m)) {
+  }
+  winput::post(0, 0, 0);
+  winput::peek(&m);
+}
+
+// A mouse button (0 left, 1 right) or key (2: vk, down) down or up, or the cursor moved (3: x, y; AG_mouseX and Y
+// too, as the next UpdateDisplay leaves them).
+PROBE void probe_input_physical(int32_t what, int32_t a, int32_t b) {
+  if (what == 0 || what == 1) {
+    winput::mouseButton(what == 0 ? MouseButton::left : MouseButton::right, a != 0, 1);
+  } else if (what == 2) {
+    winput::key(uint8_t(a), 0, false, b != 0);
+  } else {
+    winput::mouseMove(a, b);
+    mouse.AG_mouseX = a;
+    mouse.AG_mouseY = b;
+  }
+  DisplayMessage m;
+  while (winput::peek(&m)) {
+  }
+}
+
+PROBE int32_t probe_cheat(const char* code) { return Cheat(code); }
+PROBE int32_t probe_translate_message(uint32_t message, uint32_t wParam, int32_t lParam) {
+  return translateMessage(message, wParam, lParam);
+}
+PROBE void probe_handle_event(const uint8_t* raw) {
+  aEvent e;
+  std::memcpy(&e.type, raw, 4);
+  uint32_t object;
+  std::memcpy(&object, raw + 4, 4);
+  e.object = objectOf(object);
+  e.left = raw[8]; e.middle = raw[9]; e.right = raw[0xa]; e.alt = raw[0xb]; e.ctrl = raw[0xc]; e.shift = raw[0xd];
+  e.key = raw[0xe];
+  std::memcpy(&e.scanCode, raw + 0x10, 2);
+  std::memcpy(&e.x, raw + 0x14, 4);
+  std::memcpy(&e.y, raw + 0x18, 4);
+  std::memcpy(&e.wParam, raw + 0x1c, 4);
+  std::memcpy(&e.lParam, raw + 0x20, 4);
+  std::memcpy(&e.field24, raw + 0x24, 4);
+  handleEvent(&e);
+}
+PROBE void probe_check_mouse() { CheckMouse(); }
+// 0 setScrollRect (the screen width, height), 1 SetCurrentCursor(v), 2 showCursor(v), 3 setText(v), 4 releaseText,
+// 5 grab(v), 6 release, 7 setModalObject(v).
+PROBE void probe_system_call(int32_t which, int32_t v, int32_t width, int32_t height) {
+  aSystem* a = probeApp();
+  a->screenWidth = width;
+  a->screenHeight = height;
+  switch (which) {
+    case 0: a->setScrollRect(); break;
+    case 1: a->SetCurrentCursor(v); break;
+    case 2: a->showCursor(v); break;
+    case 3: a->setText(objectOf(uint32_t(v))); break;
+    case 4: a->releaseText(); break;
+    case 5: a->grab(objectOf(uint32_t(v))); break;
+    case 6: a->release(); break;
+    default: a->setModalObject(objectOf(uint32_t(v))); break;
+  }
+}
+
+// The cursor saved from the frame (SaveMouseBackBuffer) or put back (EraseMouseInBuffer): the frame, its size, the
+// shapes (cursorShapes, 128, registered by the caller) and the cursor's place and shape. Out: the frame,
+// MouseBuffer's first `room` bytes and the AG_ globals (oldMouseX, Y, Xh, Yh, oldMouse, W, H, MouseBuffer).
+PROBE void probe_mouse_buffer(int32_t erase, uint8_t* frame, int32_t width, int32_t height, uint8_t** shapes,
+                              int32_t cursor, int32_t x, int32_t y, int32_t* ag, uint8_t* buffer, int32_t room,
+                              int32_t set) {
+  aSystem* a = probeApp();
+  shell.offScreenPointer = frame;
+  shell.gWidth = width;
+  shell.gHeight = height;
+  mouse.cursorShapes = shapes;
+  a->cursor = cursor;
+  mouse.AG_mouseX = x;
+  mouse.AG_mouseY = y;
+  if (set) {
+    mouse.AG_oldMouseX = ag[0]; mouse.AG_oldMouseY = ag[1]; mouse.AG_oldMouseXh = ag[2]; mouse.AG_oldMouseYh = ag[3];
+    mouse.AG_oldMouse = ag[4]; mouse.AG_oldMouseW = ag[5]; mouse.AG_oldMouseH = ag[6]; mouse.AG_MouseBuffer = ag[7];
+    std::memcpy(MouseBuffer, buffer, size_t(room));
+  }
+  if (erase)
+    EraseMouseInBuffer();
+  else
+    SaveMouseBackBuffer();
+  ag[0] = mouse.AG_oldMouseX; ag[1] = mouse.AG_oldMouseY; ag[2] = mouse.AG_oldMouseXh; ag[3] = mouse.AG_oldMouseYh;
+  ag[4] = mouse.AG_oldMouse; ag[5] = mouse.AG_oldMouseW; ag[6] = mouse.AG_oldMouseH; ag[7] = mouse.AG_MouseBuffer;
+  std::memcpy(buffer, MouseBuffer, size_t(room));
+  shell.offScreenPointer = nullptr;
+  mouse.cursorShapes = nullptr;
+}

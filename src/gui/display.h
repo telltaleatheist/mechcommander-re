@@ -39,7 +39,8 @@ struct Display {
   // BitBlt or Flip: the 8-bit screen (width by height bytes, the top row first) through its 256 colors, each blue,
   // green, red and an unused byte (the DIB section's color table).
   void (*present)(const uint8_t* pixels, int32_t width, int32_t height, const uint8_t* colors);
-  // PeekMessage (PM_REMOVE): the next message, false when none waits. WM_QUIT comes after PostQuitMessage.
+  // PeekMessage (PM_REMOVE): the next message, false when none waits. WM_QUIT comes after PostQuitMessage. The
+  // messages wait in winput's queue (gui/winput.h), which the front end fills.
   bool (*peekMessage)(DisplayMessage* message);
   // WaitMessage: until a message comes.
   void (*waitMessage)();
@@ -54,6 +55,13 @@ struct Display {
   void (*sleep)(uint32_t milliseconds);
   // MessageBeep.
   void (*beep)();
+  // ShowCursor: the system's cursor over the window shown or hidden (the game draws its own).
+  void (*setCursorVisible)(bool visible);
+  // SetCapture / ReleaseCapture: the mouse kept by the window while the game holds it.
+  void (*captureMouse)(bool on);
+  // FIX (A): a change MouseTimer made on the primary surface (shell.primaryPointer) from its own thread, which
+  // DirectDraw showed at once: shown from the main thread at its next chance.
+  void (*showPrimaryLater)();
 };
 extern Display display;
 

@@ -3,11 +3,13 @@
 
 #include <SDL3/SDL.h>
 
-#include <deque>
 #include <vector>
+
+#include <mutex>
 
 #include "gui/asystem.h"
 #include "gui/display.h"
+#include "gui/winput.h"
 
 namespace sdlfe {
 
@@ -17,7 +19,6 @@ SDL_Renderer* renderer = nullptr;
 SDL_Texture* texture = nullptr;
 int32_t texWidth = 0, texHeight = 0;
 std::vector<uint32_t> argb;
-std::deque<DisplayMessage> posted;  // PostQuitMessage's WM_QUIT, and the messages DefWindowProc sends
 bool videoStarted = false;
 
 bool open(const char* title, int32_t width, int32_t height, bool fullScreen) {
@@ -26,7 +27,6 @@ bool open(const char* title, int32_t width, int32_t height, bool fullScreen) {
     return false;
   }
   videoStarted = true;
-  posted.clear();
   if (!SDL_CreateWindowAndRenderer(title, width, height, SDL_WINDOW_RESIZABLE, &window, &renderer)) {
     SDL_Log("mcg: no window: %s", SDL_GetError());
     return false;
@@ -44,6 +44,8 @@ bool open(const char* title, int32_t width, int32_t height, bool fullScreen) {
   texHeight = height;
   argb.assign(size_t(width) * size_t(height), 0);
   if (fullScreen) SDL_SetWindowFullscreen(window, true);
+  winput::reset();
+  SDL_StartTextInput(window);  // the layout's characters (WM_CHAR)
   return true;
 }
 
@@ -58,7 +60,6 @@ void close() {
   texture = nullptr;
   renderer = nullptr;
   window = nullptr;
-  posted.clear();
   if (videoStarted) SDL_QuitSubSystem(SDL_INIT_VIDEO);
   videoStarted = false;
 }
@@ -80,7 +81,16 @@ void present(const uint8_t* pixels, int32_t width, int32_t height, const uint8_t
   SDL_RenderPresent(renderer);
 }
 
-// An SDL event as the window message Windows would have sent; false for one the game never saw.
+// The game's screen pixel under a place in the window (the screen is scaled to the window, FIX (A)).
+void toScreen(float wx, float wy, int32_t* x, int32_t* y) {
+  float lx = wx, ly = wy;
+  if (renderer) SDL_RenderCoordinatesFromWindow(renderer, wx, wy, &lx, &ly);
+  *x = int32_t(SDL_floorf(lx));
+  *y = int32_t(SDL_floorf(ly));
+}
+
+// An SDL event as the window message Windows would have sent (or fed to winput, which queues it); false for one the
+// game never saw.
 bool translate(const SDL_Event& e, DisplayMessage* m) {
   switch (e.type) {
     case SDL_EVENT_QUIT:
@@ -103,37 +113,52 @@ bool translate(const SDL_Event& e, DisplayMessage* m) {
       *m = DisplayMessage{WM_SIZE, 0, intptr_t((uint32_t(e.window.data2) & 0xffff) << 16 | (uint32_t(e.window.data1) & 0xffff))};
       return true;
     case SDL_EVENT_KEY_DOWN:
-      if ((e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) && (e.key.mod & SDL_KMOD_ALT)) {
-        *m = DisplayMessage{WM_SYSKEYDOWN, 0xd, 0};
-        return true;
-      }
-      if (e.key.key == SDLK_ESCAPE) {  // the rest of the keys: MC1-39
-        *m = DisplayMessage{WM_KEYDOWN, 0x1b, 0};
-        return true;
-      }
+    case SDL_EVENT_KEY_UP: {
+      uint8_t vk, scan;
+      bool extended;
+      if (windowsKey(int32_t(e.key.scancode), &vk, &scan, &extended)) winput::key(vk, scan, extended, e.key.down);
       return false;
+    }
+    case SDL_EVENT_TEXT_INPUT:
+      winput::text(e.text.text);
+      return false;
+    case SDL_EVENT_MOUSE_MOTION: {
+      int32_t x, y;
+      toScreen(e.motion.x, e.motion.y, &x, &y);
+      winput::mouseMove(x, y);
+      return false;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP: {
+      int32_t x, y;
+      toScreen(e.button.x, e.button.y, &x, &y);
+      winput::mouseMove(x, y);
+      const MouseButton b = e.button.button == SDL_BUTTON_LEFT    ? MouseButton::left
+                            : e.button.button == SDL_BUTTON_RIGHT ? MouseButton::right
+                                                                  : MouseButton::middle;
+      if (e.button.button <= SDL_BUTTON_RIGHT) winput::mouseButton(b, e.button.down, e.button.clicks);
+      return false;
+    }
     default:
       return false;
   }
 }
 
+// SDL's events first through translate (the input ones into winput's queue), then the queue's next.
 bool peekMessage(DisplayMessage* m) {
-  if (!posted.empty()) {
-    *m = posted.front();
-    posted.pop_front();
-    return true;
-  }
   SDL_Event e;
-  while (SDL_PollEvent(&e))
-    if (translate(e, m)) return true;
-  return false;
+  while (SDL_PollEvent(&e)) {
+    DisplayMessage now;
+    if (translate(e, &now)) winput::post(now.message, now.wParam, now.lParam);
+  }
+  return winput::peek(m);
 }
 
 void waitMessage() {
-  if (posted.empty()) SDL_WaitEvent(nullptr);
+  if (!winput::waiting()) SDL_WaitEvent(nullptr);
 }
 
-void postQuit() { posted.push_back(DisplayMessage{WM_QUIT, 0, 0}); }
+void postQuit() { winput::post(WM_QUIT, 0, 0); }
 
 // DefWindowProc: closing the window destroys it, and the window gets WM_DESTROY.
 intptr_t defWindowProc(uint32_t message, uintptr_t, intptr_t) {
@@ -145,11 +170,109 @@ uint64_t counter() { return SDL_GetPerformanceCounter(); }
 uint64_t frequency() { return SDL_GetPerformanceFrequency(); }
 void sleep(uint32_t ms) { SDL_Delay(ms); }
 void beep() {}  // MessageBeep: no system beep here
+
+void setCursorVisible(bool visible) {
+  if (visible)
+    SDL_ShowCursor();
+  else
+    SDL_HideCursor();
+}
+
+void captureMouse(bool on) { SDL_CaptureMouse(on); }
+
+// MouseTimer's change on the primary surface, shown on the main thread (SDL draws only there).
+void showPrimaryNow(void*) {
+  std::lock_guard<std::recursive_mutex> g(mouseCritSec());
+  if (shell.primaryPointer) present(shell.primaryPointer, shell.gWidth, shell.gHeight, shell.dibColors);
+}
+void showPrimaryLater() { SDL_RunOnMainThread(showPrimaryNow, nullptr, false); }
 }  // namespace
+
+// Windows' virtual-key codes and set-1 scan codes for SDL's scan codes.
+bool windowsKey(int32_t sdlScancode, uint8_t* vk, uint8_t* scan, bool* extended) {
+  struct Key {
+    uint8_t vk, scan;
+    bool extended;
+  };
+  static const Key letters[26] = {
+      {'A', 0x1e, false}, {'B', 0x30, false}, {'C', 0x2e, false}, {'D', 0x20, false}, {'E', 0x12, false},
+      {'F', 0x21, false}, {'G', 0x22, false}, {'H', 0x23, false}, {'I', 0x17, false}, {'J', 0x24, false},
+      {'K', 0x25, false}, {'L', 0x26, false}, {'M', 0x32, false}, {'N', 0x31, false}, {'O', 0x18, false},
+      {'P', 0x19, false}, {'Q', 0x10, false}, {'R', 0x13, false}, {'S', 0x1f, false}, {'T', 0x14, false},
+      {'U', 0x16, false}, {'V', 0x2f, false}, {'W', 0x11, false}, {'X', 0x2d, false}, {'Y', 0x15, false},
+      {'Z', 0x2c, false}};
+  const auto set = [&](uint8_t v, uint8_t s, bool x) {
+    *vk = v;
+    *scan = s;
+    *extended = x;
+    return true;
+  };
+  const int32_t sc = sdlScancode;
+  if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) {
+    const Key& k = letters[sc - SDL_SCANCODE_A];
+    return set(k.vk, k.scan, false);
+  }
+  if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9) return set(uint8_t('1' + (sc - SDL_SCANCODE_1)), uint8_t(2 + (sc - SDL_SCANCODE_1)), false);
+  if (sc == SDL_SCANCODE_0) return set('0', 0x0b, false);
+  if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F10) return set(uint8_t(0x70 + (sc - SDL_SCANCODE_F1)), uint8_t(0x3b + (sc - SDL_SCANCODE_F1)), false);
+  if (sc >= SDL_SCANCODE_KP_1 && sc <= SDL_SCANCODE_KP_9) {
+    static const uint8_t scans[9] = {0x4f, 0x50, 0x51, 0x4b, 0x4c, 0x4d, 0x47, 0x48, 0x49};
+    return set(uint8_t(0x61 + (sc - SDL_SCANCODE_KP_1)), scans[sc - SDL_SCANCODE_KP_1], false);
+  }
+  switch (sc) {
+    case SDL_SCANCODE_RETURN: return set(VK_RETURN, 0x1c, false);
+    case SDL_SCANCODE_ESCAPE: return set(VK_ESCAPE, 0x01, false);
+    case SDL_SCANCODE_BACKSPACE: return set(VK_BACK, 0x0e, false);
+    case SDL_SCANCODE_TAB: return set(VK_TAB, 0x0f, false);
+    case SDL_SCANCODE_SPACE: return set(VK_SPACE, 0x39, false);
+    case SDL_SCANCODE_MINUS: return set(0xbd, 0x0c, false);
+    case SDL_SCANCODE_EQUALS: return set(0xbb, 0x0d, false);
+    case SDL_SCANCODE_LEFTBRACKET: return set(0xdb, 0x1a, false);
+    case SDL_SCANCODE_RIGHTBRACKET: return set(0xdd, 0x1b, false);
+    case SDL_SCANCODE_BACKSLASH: return set(0xdc, 0x2b, false);
+    case SDL_SCANCODE_SEMICOLON: return set(0xba, 0x27, false);
+    case SDL_SCANCODE_APOSTROPHE: return set(0xde, 0x28, false);
+    case SDL_SCANCODE_GRAVE: return set(0xc0, 0x29, false);
+    case SDL_SCANCODE_COMMA: return set(0xbc, 0x33, false);
+    case SDL_SCANCODE_PERIOD: return set(0xbe, 0x34, false);
+    case SDL_SCANCODE_SLASH: return set(0xbf, 0x35, false);
+    case SDL_SCANCODE_CAPSLOCK: return set(VK_CAPITAL, 0x3a, false);
+    case SDL_SCANCODE_F11: return set(0x7a, 0x57, false);
+    case SDL_SCANCODE_F12: return set(VK_F12, 0x58, false);
+    case SDL_SCANCODE_PRINTSCREEN: return set(0x2c, 0x37, true);
+    case SDL_SCANCODE_SCROLLLOCK: return set(VK_SCROLL, 0x46, false);
+    case SDL_SCANCODE_PAUSE: return set(VK_PAUSE, 0x45, false);
+    case SDL_SCANCODE_INSERT: return set(0x2d, 0x52, true);
+    case SDL_SCANCODE_HOME: return set(0x24, 0x47, true);
+    case SDL_SCANCODE_PAGEUP: return set(0x21, 0x49, true);
+    case SDL_SCANCODE_DELETE: return set(0x2e, 0x53, true);
+    case SDL_SCANCODE_END: return set(0x23, 0x4f, true);
+    case SDL_SCANCODE_PAGEDOWN: return set(0x22, 0x51, true);
+    case SDL_SCANCODE_RIGHT: return set(0x27, 0x4d, true);
+    case SDL_SCANCODE_LEFT: return set(0x25, 0x4b, true);
+    case SDL_SCANCODE_DOWN: return set(0x28, 0x50, true);
+    case SDL_SCANCODE_UP: return set(0x26, 0x48, true);
+    case SDL_SCANCODE_NUMLOCKCLEAR: return set(VK_NUMLOCK, 0x45, true);
+    case SDL_SCANCODE_KP_DIVIDE: return set(0x6f, 0x35, true);
+    case SDL_SCANCODE_KP_MULTIPLY: return set(0x6a, 0x37, false);
+    case SDL_SCANCODE_KP_MINUS: return set(0x6d, 0x4a, false);
+    case SDL_SCANCODE_KP_PLUS: return set(0x6b, 0x4e, false);
+    case SDL_SCANCODE_KP_ENTER: return set(VK_RETURN, 0x1c, true);
+    case SDL_SCANCODE_KP_0: return set(0x60, 0x52, false);
+    case SDL_SCANCODE_KP_PERIOD: return set(0x6e, 0x53, false);
+    case SDL_SCANCODE_LCTRL: return set(VK_CONTROL, 0x1d, false);
+    case SDL_SCANCODE_RCTRL: return set(VK_CONTROL, 0x1d, true);
+    case SDL_SCANCODE_LSHIFT: return set(VK_SHIFT, 0x2a, false);
+    case SDL_SCANCODE_RSHIFT: return set(VK_SHIFT, 0x36, false);
+    case SDL_SCANCODE_LALT: return set(VK_MENU, 0x38, false);
+    case SDL_SCANCODE_RALT: return set(VK_MENU, 0x38, true);
+    default: return false;
+  }
+}
 
 void useSdlDisplay() {
   display = Display{open, setFullScreen, close, present, peekMessage, waitMessage, postQuit, defWindowProc,
-                    counter, frequency, sleep, beep};
+                    counter, frequency, sleep, beep, setCursorVisible, captureMouse, showPrimaryLater};
 }
 
 }  // namespace sdlfe

@@ -13,12 +13,15 @@
 #include "Lib/Heap.h"
 #include "Lib/ffile.h"
 #include "Lib/writefolder.h"
+#include "Vfx/canvas.h"
+#include "Vfx/sprites.h"
 #include "Vfx/vfx.h"
 #include "check.h"
 #include "frontend/sdl/app.h"
 #include "frontend/sdl/display_sdl.h"
 #include "gui/asystem.h"
 #include "gui/debugstart.h"
+#include "gui/winput.h"
 #include "main.h"
 
 namespace {
@@ -78,6 +81,22 @@ Expected expected() {
   numFastFiles = maxFastFiles = 0;
   fs::current_path(before);
   return e;
+}
+
+// The picture with the game's arrow (cursors.pak's first packet, shape 0) drawn at x, y, as the frame shows it.
+std::vector<uint8_t> withCursor(std::vector<uint8_t> pixels, int32_t x, int32_t y) {
+  const std::vector<uint8_t> pak = readAll(install() + "/data/sprites/CURSORS.PAK");
+  EXPECT(pak.size() > 16);
+  if (pak.size() <= 16) return pixels;
+  const auto u32 = [&](size_t at) { return uint32_t(pak[at] | pak[at + 1] << 8 | pak[at + 2] << 16 | uint32_t(pak[at + 3]) << 24); };
+  const uint32_t start = u32(8) & 0x1fffffff, end = u32(12) & 0x1fffffff;  // stored raw (docs/packetfile.md)
+  std::vector<uint8_t> arrow(pak.begin() + start, pak.begin() + end);
+  sprites::registerTable(arrow.data(), arrow.size());
+  WINDOW w{pixels.data(), 639, 479, nullptr, nullptr};
+  PANE p{&w, 0, 0, 639, 479};
+  AG_shape_draw(&p, arrow.data(), 0, x, y);
+  sprites::forgetTable(arrow.data());
+  return pixels;
 }
 
 }  // namespace
@@ -149,10 +168,12 @@ TEST(mcg_screen_and_its_colors) {
   setWriteFolder("");
   fs::current_path(before);
   SDL_Quit();
-  // Start's own frame, the fade's steps, then the run's: the last is the picture with the GIF's colors.
+  // Start's own frame, the fade's steps, then the run's: the last is the picture with the GIF's colors, and the
+  // game's arrow where the mouse is (the top left: it never moved).
   EXPECT(frames.size() >= 4);
   if (frames.empty()) return;
-  EXPECT(frames.back() == want.pixels);
+  EXPECT(frames.back() == withCursor(want.pixels, 0, 0));
+  EXPECT(frames.back() != want.pixels);
   const std::vector<uint8_t>& last = colors.back();
   static const uint8_t windows[20][3] = {
       {0, 0, 0},       {128, 0, 0},     {0, 128, 0},     {128, 128, 0},   {0, 0, 128},
@@ -187,4 +208,171 @@ TEST(mcg_passes_the_game_its_command_line) {
   EXPECT(sdlfe::run_app(o) == 0);
   EXPECT(shell.globalGameSegment == 12);
   shell.globalGameSegment = 0;
+}
+
+// The keys as Windows names them, from SDL's: virtual-key code, scan code (set 1), extended.
+TEST(sdl_windows_keys) {
+  struct Want {
+    SDL_Scancode sdl;
+    uint8_t vk, scan;
+    bool extended;
+  };
+  const Want want[] = {
+      {SDL_SCANCODE_A, 'A', 0x1e, false},       {SDL_SCANCODE_Z, 'Z', 0x2c, false},
+      {SDL_SCANCODE_Q, 'Q', 0x10, false},       {SDL_SCANCODE_M, 'M', 0x32, false},
+      {SDL_SCANCODE_1, '1', 0x02, false},       {SDL_SCANCODE_9, '9', 0x0a, false},
+      {SDL_SCANCODE_0, '0', 0x0b, false},       {SDL_SCANCODE_F1, 0x70, 0x3b, false},
+      {SDL_SCANCODE_F10, 0x79, 0x44, false},    {SDL_SCANCODE_F11, 0x7a, 0x57, false},
+      {SDL_SCANCODE_F12, 0x7b, 0x58, false},    {SDL_SCANCODE_RETURN, 0x0d, 0x1c, false},
+      {SDL_SCANCODE_KP_ENTER, 0x0d, 0x1c, true}, {SDL_SCANCODE_ESCAPE, 0x1b, 0x01, false},
+      {SDL_SCANCODE_PAUSE, 0x13, 0x45, false},  {SDL_SCANCODE_LEFT, 0x25, 0x4b, true},
+      {SDL_SCANCODE_UP, 0x26, 0x48, true},      {SDL_SCANCODE_DELETE, 0x2e, 0x53, true},
+      {SDL_SCANCODE_KP_7, 0x67, 0x47, false},   {SDL_SCANCODE_KP_0, 0x60, 0x52, false},
+      {SDL_SCANCODE_LCTRL, 0x11, 0x1d, false},  {SDL_SCANCODE_RCTRL, 0x11, 0x1d, true},
+      {SDL_SCANCODE_LALT, 0x12, 0x38, false},   {SDL_SCANCODE_RALT, 0x12, 0x38, true},
+      {SDL_SCANCODE_RSHIFT, 0x10, 0x36, false}, {SDL_SCANCODE_GRAVE, 0xc0, 0x29, false},
+  };
+  for (const Want& w : want) {
+    uint8_t vk = 0, scan = 0;
+    bool extended = !w.extended;
+    EXPECT(sdlfe::windowsKey(int32_t(w.sdl), &vk, &scan, &extended));
+    EXPECT(vk == w.vk && scan == w.scan && extended == w.extended);
+  }
+  // Every letter its own scan code; keys the game never saw: none.
+  bool seen[256] = {};
+  for (int sc = SDL_SCANCODE_A; sc <= SDL_SCANCODE_Z; ++sc) {
+    uint8_t vk, scan;
+    bool extended;
+    EXPECT(sdlfe::windowsKey(sc, &vk, &scan, &extended));
+    EXPECT(!seen[scan]);
+    seen[scan] = true;
+  }
+  uint8_t vk, scan;
+  bool extended;
+  EXPECT(!sdlfe::windowsKey(SDL_SCANCODE_APPLICATION, &vk, &scan, &extended));
+  EXPECT(!sdlfe::windowsKey(SDL_SCANCODE_LGUI, &vk, &scan, &extended));
+}
+
+// SDL's input in, the game's events out: the mouse moved, its buttons (one pressed and let go between two frames),
+// a key with its character; each event the game's objects would get, as the debug start logs them (events.log), and
+// the game's arrow drawn where the mouse went in the frame shown.
+TEST(sdl_input_becomes_the_games_events) {
+  headless();
+  const Expected want = expected();
+  static std::vector<uint8_t> last;
+  last.clear();
+  const fs::path before = fs::current_path();
+  fs::current_path(install());
+  const std::string dir = std::string(MCG_TEST_TMP) + "/sdl_input";
+  fs::create_directories(dir);
+  setWriteFolder(dir);
+  EXPECT(loadStringResources("MCX.EXE"));
+  sdlfe::useSdlDisplay();
+  static void (*sdlPresent)(const uint8_t*, int32_t, int32_t, const uint8_t*) = nullptr;
+  sdlPresent = display.present;
+  display.present = [](const uint8_t* pixels, int32_t w, int32_t h, const uint8_t* c) {
+    last.assign(pixels, pixels + size_t(w) * size_t(h));
+    sdlPresent(pixels, w, h, c);
+  };
+  DebugStart d;
+  d.gif = kGif;
+  d.frames = 12;
+  d.logEvents = true;
+  d.eachFrame = [](int32_t frame) {
+    SDL_Event e{};
+    SDL_Window* window = SDL_GetKeyboardFocus();
+    if (!window) {
+      int n = 0;
+      SDL_Window** all = SDL_GetWindows(&n);
+      if (all && n > 0) window = all[0];
+      SDL_free(all);
+    }
+    const SDL_WindowID id = window ? SDL_GetWindowID(window) : 0;
+    const auto button = [&](uint8_t which, bool down) {
+      SDL_Event b{};
+      b.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+      b.button.windowID = id;
+      b.button.button = which;
+      b.button.down = down;
+      b.button.clicks = 1;
+      b.button.x = 200;
+      b.button.y = 150;
+      SDL_PushEvent(&b);
+    };
+    const auto key = [&](SDL_Scancode sc, bool down) {
+      SDL_Event k{};
+      k.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+      k.key.windowID = id;
+      k.key.scancode = sc;
+      k.key.down = down;
+      SDL_PushEvent(&k);
+    };
+    if (frame == 2) {
+      e.type = SDL_EVENT_MOUSE_MOTION;
+      e.motion.windowID = id;
+      e.motion.x = 200;
+      e.motion.y = 150;
+      SDL_PushEvent(&e);
+    } else if (frame == 4) {
+      button(SDL_BUTTON_LEFT, true);
+    } else if (frame == 6) {
+      button(SDL_BUTTON_LEFT, false);
+    } else if (frame == 7) {
+      key(SDL_SCANCODE_A, true);
+      e.type = SDL_EVENT_TEXT_INPUT;
+      e.text.windowID = id;
+      e.text.text = "a";
+      SDL_PushEvent(&e);
+      key(SDL_SCANCODE_A, false);
+    } else if (frame == 8) {
+      button(SDL_BUTTON_RIGHT, true);  // down and up between two of the game's polls
+      button(SDL_BUTTON_RIGHT, false);
+    }
+  };
+  installDebugStart(d);
+  char line[] = "";
+  EXPECT(WinMain(line) == 0);
+  display = headlessDisplay();
+  gameHooks = GameHooks{};
+  setWriteFolder("");
+  fs::current_path(before);
+  SDL_Quit();
+  // The events, in order: type, key, x, y, left, right, scan.
+  struct Got {
+    int type, key, x, y, left, right, scan;
+  };
+  std::vector<Got> got;
+  std::ifstream in(dir + "/events.log");
+  std::string text;
+  while (std::getline(in, text)) {
+    Got g{};
+    int frame, alt, ctrl, shift;
+    unsigned wParam;
+    if (std::sscanf(text.c_str(), "%d type %d key %d x %d y %d left %d right %d alt %d ctrl %d shift %d scan %d wParam %u",
+                    &frame, &g.type, &g.key, &g.x, &g.y, &g.left, &g.right, &alt, &ctrl, &shift, &g.scan,
+                    &wParam) == 12)
+      got.push_back(g);
+  }
+  const auto find = [&](size_t from, int type) {
+    for (size_t i = from; i < got.size(); ++i)
+      if (got[i].type == type) return i;
+    return got.size();
+  };
+  const size_t move = find(0, 7);
+  EXPECT(move < got.size() && got[move].x == 0 && got[move].y == 0);  // where the cursor starts
+  const size_t moved = find(move + 1, 7);
+  EXPECT(moved < got.size() && got[moved].x == 200 && got[moved].y == 150);
+  const size_t left = find(0, 1), leftUp = find(0, 4);
+  EXPECT(left < got.size() && got[left].left == 255 && got[left].x == 200 && got[left].y == 150);
+  EXPECT(leftUp < got.size() && left < leftUp && got[leftUp].left == 0);
+  const size_t keyDown = find(0, 9), character = find(0, 10), keyUp = find(0, 8);
+  EXPECT(keyDown < got.size() && got[keyDown].key == 'A' && got[keyDown].scan == 0x1e);
+  EXPECT(character < got.size() && got[character].key == 'a' && keyDown < character);
+  EXPECT(keyUp < got.size() && got[keyUp].key == 'A' && character < keyUp);
+  const size_t right = find(0, 3), rightUp = find(0, 6);
+  EXPECT(right < got.size() && got[right].right == 255 && leftUp < right);
+  EXPECT(rightUp < got.size() && right < rightUp);
+  EXPECT(find(0, 2) == got.size() && find(0, 5) == got.size());  // no other types
+  // The frame shown last: the picture with the arrow at 200, 150, nothing left where it was.
+  EXPECT(last == withCursor(want.pixels, 200, 150));
 }

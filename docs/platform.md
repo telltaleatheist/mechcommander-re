@@ -134,7 +134,7 @@ The keyboard is read by polling `GetAsyncKeyState`, mostly in `handleEvent` (`gu
 alongside the window's messages (`translateMessage`). In full screen (8 bits, with back buffers) the mouse cursor is
 not Windows': `MouseTimer` (`0x0061ee80`), a multimedia timer at `MOUSE_REFRESH_RATE` (20 a second), reads
 `GetCursorPos` and erases and redraws the cursor into the screen, under `MouseCritSec`, which `UpdateDisplay` takes
-too.
+too. Ported in MC1-39: `input.md`.
 
 <!-- platform: input -->
 | Call | From | Sites | Called from |

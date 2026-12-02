@@ -101,6 +101,8 @@ add_library(mcgcore STATIC
   src/gui/display.cpp
   src/gui/instance.cpp
   src/gui/debugstart.cpp
+  src/gui/events.cpp
+  src/gui/winput.cpp
 )
 target_include_directories(mcgcore PUBLIC src)
 target_compile_definitions(mcgcore PRIVATE MCG_VERSION="${MCG_VERSION}" MCG_BUILD_NUMBER=${MCG_BUILD_NUMBER})
@@ -128,6 +130,7 @@ add_executable(mcgtests
   tests/test_shape_bounds.cpp
   tests/test_drawlist.cpp
   tests/test_shell.cpp
+  tests/test_input.cpp
 )
 target_include_directories(mcgtests PRIVATE tests)
 target_link_libraries(mcgtests PRIVATE mcgcore rekit_test_build)  # the kit's test build: never the real /Applications

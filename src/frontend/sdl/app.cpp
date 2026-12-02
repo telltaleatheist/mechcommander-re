@@ -44,6 +44,7 @@ int run_app(const AppOptions& options) {
   debug.gif = options.showGif;
   debug.frames = options.frames;
   debug.screenshotFrame = options.screenshotFrame;
+  debug.logEvents = options.logEvents;
   installDebugStart(debug);
   std::vector<char> line(options.commandLine.begin(), options.commandLine.end());
   line.push_back('\0');

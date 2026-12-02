@@ -286,3 +286,66 @@ that moment. A screenshot of a screen showing other colors comes out in the wron
 
 The game keeps 99 slots for the routines it runs each frame, but refuses a new one once 98 are taken: the last slot
 is never used.
+
+## The cheat codes
+
+The game has eight cheat codes, typed during a mission (no box to type them in: just type them). They work only once
+cheats are switched on, which happens two ways:
+
+- start the game on a mission from its command line (`-mission N` or `+ N`), or
+- put a file named `ixtlriimceourl` (empty is fine) in the game's folder.
+
+Each code beeps when it is recognized, and Betty answers. Upper or lower case doesn't matter. All but `framegraph`
+need a mission under way, and none work in a network game.
+
+| Code | What it does |
+|---|---|
+| `framegraph` | shows a graph of the frame rate at the top of the screen; type it again to hide it |
+| `lorrie` | heals all units ("HealAll") |
+| `deadeye` | "DeadEye" (what it changes is still to be read from the game's code) |
+| `osmiu` | your units can't be hit; type it again to turn it off |
+| `glennrocksthehouse` | salvage can't be destroyed; again to turn it off |
+| `mineeyeshaveseentheglory` | reveals the whole map |
+| `lordbunny` | "Bunny Strikes" on and off, with its own line from Betty (what it changes is still to be read) |
+| `duh` | "Duh" on and off (what it changes is still to be read) |
+
+The effects above come from the names of the routines and switches each code calls; the details (whose units,
+how much) will be read from the game's code as it is rebuilt.
+
+The codes are hidden in the program: each letter is stored shifted by 50 places, so they don't show up in a search
+of its text. Several are the developers' names or jokes.
+
+## The developers' keys
+
+With cheats on (above), a few key combinations do more:
+
+- **Ctrl+Alt+W** wins the mission at once, **Ctrl+Alt+Q** ends it.
+- **Ctrl+Alt+K** and **Ctrl+Alt+D** run the game's "kill home team targets" and "disable home team targets" (which
+  units those reach is still to be read from the game's code), and **Ctrl+Alt+G** forces the gates shut, then does
+  what K does.
+- **Ctrl+L** shows the terrain grid.
+- **Ctrl+Alt+V** shows a box with the release version.
+
+And at any time:
+
+- **Ctrl+Alt+P** steps through two profiling displays and back off.
+- **Ctrl+Alt+S** locks the game at 15 frames a second, and again unlocks it.
+- **Ctrl+Z** steps to the next brightness (gamma) level.
+- **F12** switches queued orders on and off.
+- **Alt+Pause** was the developers' "user break": it writes an error report and stops in the debugger.
+
+Escape pauses a mission (in a network game it asks the other players), but not while the screen shows static and not
+during a mission's first turns. While paused, Enter ends the mission.
+
+## A click shorter than a frame still counts
+
+The game doesn't take the mouse's clicks as Windows reports them: once a frame it asks whether each button is down,
+or was pressed since it last asked. So a click that is over before the next frame still counts as a press, and its
+release comes a frame later. Double clicks are the exception: those it takes from Windows.
+
+## Typed characters pretend Ctrl and Shift are held
+
+When the game gets a typed character, it takes "Ctrl held" and "Shift held" from two bits of the character's own
+code, the way mouse messages carry them. So Backspace and Tab arrive "with Ctrl", `d` "with Shift" and `l` with
+both. Every key and character also arrives "with a mouse button down" when its code has the matching bit:
+`A` comes "with the left button".

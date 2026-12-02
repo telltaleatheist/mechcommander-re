@@ -12,6 +12,7 @@ struct AppOptions {
   int frames = 0;           // quit by itself after this many frames (0: run until the window is closed)
   std::string showGif;      // the debug start: show this GIF (the game's name for it) with its colors
   int screenshotFrame = 0;  // the debug start: a screenshot at this frame
+  bool logEvents = false;   // the debug start: the game's events into events.log (the write folder)
 };
 
 // Runs the game; returns the exit code (WinMain's: 0, or -4 when it couldn't start), 1 when the folders are wrong.

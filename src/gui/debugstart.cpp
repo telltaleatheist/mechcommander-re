@@ -1,6 +1,7 @@
 #include "gui/debugstart.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
@@ -9,13 +10,47 @@
 #include "Lib/File.h"
 #include "Lib/ffile.h"
 #include "crt/strnicmp.h"
+#include "Lib/writefolder.h"
 #include "gui/asystem.h"
+#include "gui/events.h"
+#include "gui/mouse.h"
 
 namespace {
 DebugStart options;
 int32_t frame = 0;
-// The frame callback's slot (aCallback comes with MC1-40): any address the shell can hold.
-char frameCallbackTag;
+aCallback* frameCallback = nullptr;
+char screenTag;  // the stand-in screen object's address
+std::FILE* eventLog = nullptr;
+
+aObject* screen() { return reinterpret_cast<aObject*>(&screenTag); }
+
+void frameTick() {
+  ++frame;
+  // start leaves the cursor hidden (showCursor(0)); the game's first screen shows it, as this does.
+  if (frame == 1) application->showCursor(-1);
+  if (options.screenshotFrame != 0 && frame == options.screenshotFrame) shell.takeScreenShot = 1;
+  if (options.frames != 0 && frame >= options.frames) display.postQuit();
+  if (options.eachFrame) options.eachFrame(frame);
+}
+
+// The stand-in screen's calls (ObjectCalls): it is the only object, under every point, its own and only modal.
+void logEvent(aObject*, aEvent* e) {
+  if (!eventLog) return;
+  std::fprintf(eventLog, "%d type %d key %d x %d y %d left %d right %d alt %d ctrl %d shift %d scan %d wParam %u\n",
+               frame, e->type, e->key, e->x, e->y, e->left, e->right, e->alt, e->ctrl, e->shift, e->scanCode,
+               e->wParam);
+  std::fflush(eventLog);
+}
+
+void installScreen() {
+  events.screenWindow = screen();
+  objectCalls.findObject = [](aObject*, int32_t, int32_t) { return screen(); };
+  objectCalls.handleEvent = logEvent;
+  objectCalls.enter = [](aObject*) {};
+  objectCalls.leave = [](aObject*) {};
+  objectCalls.parent = [](aObject*) { return static_cast<aObject*>(nullptr); };
+  objectCalls.readable = [](aObject* o) { return o == screen(); };
+}
 
 void systemInit() { openFastFiles(); }
 
@@ -38,18 +73,26 @@ int32_t userInit() {
     VFX_GIF_palette(gif.data(), colors, uint32_t(size));
     application->activatePalette(colors, 0, 0x100);
   }
-  gameHooks.runCallback = [](aCallback*) {
-    ++frame;
-    if (options.screenshotFrame != 0 && frame == options.screenshotFrame) shell.takeScreenShot = 1;
-    if (options.frames != 0 && frame >= options.frames) display.postQuit();
-  };
-  application->addCallback(reinterpret_cast<aCallback*>(&frameCallbackTag));
+  installScreen();
+  // The game draws its whole screen each frame, over the cursor of the last; the picture here stays, so the cursor's
+  // trail is taken away instead, with the original's EraseMouseInBuffer (which the game itself never calls).
+  gameHooks.drawScreen = EraseMouseInBuffer;
+  if (options.logEvents) eventLog = std::fopen(inWriteFolder("events.log").c_str(), "w");
+  frameCallback = new aCallback;
+  frameCallback->setExec(frameTick);
+  application->addCallback(frameCallback);
   return 0;
 }
 
 void userDestroy() {
-  application->removeCallback(reinterpret_cast<aCallback*>(&frameCallbackTag));
-  gameHooks.runCallback = nullptr;
+  application->removeCallback(frameCallback);
+  freeCallback(frameCallback);
+  frameCallback = nullptr;
+  if (eventLog) std::fclose(eventLog);
+  eventLog = nullptr;
+  events.screenWindow = nullptr;
+  objectCalls = ObjectCalls{};
+  gameHooks.drawScreen = nullptr;
   FastFileFini();
   numFastFiles = maxFastFiles = 0;  // the port's: a second start in one process (the tests) counts them again
 }
@@ -77,3 +120,5 @@ void installDebugStart(const DebugStart& o) {
   gameHooks.userInit = userInit;
   gameHooks.userDestroy = userDestroy;
 }
+
+aObject* debugScreenWindow() { return screen(); }

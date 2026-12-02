@@ -12,11 +12,15 @@
 #include "Lib/Heap.h"
 #include "Lib/Packet.h"
 #include "Lib/aError.h"
+#include "Vfx/canvas.h"
 #include "Vfx/sprites.h"
 #include "crt/ftol.h"
 #include "crt/rand.h"
 #include "crt/strcmpi.h"
+#include "gui/events.h"
 #include "gui/instance.h"
+#include "gui/mouse.h"
+#include "gui/winput.h"
 #include "main.h"
 
 aSystem* application = nullptr;
@@ -49,6 +53,7 @@ char terrainPath[80];
 char artPath[80];
 char soundPath[80];       // 0x007aaf3c..: RealWinMain's defaults; systemInit reads the real ones
 char spritePath[80];
+char CDspritePath[80];
 char interfacePath[80];
 char paletteName[80];
 char appName[80];
@@ -123,7 +128,10 @@ int RealWinMain(void* instance, void* previous, char* commandLine, int show) {
   setPath(interfacePath, "data\\iface\\");
   setPath(paletteName, "palette.gif");
   application = new aSystem;
-  // oldMouseX/Y = -1 and the buttons up: the mouse's, MC1-39.
+  events.oldMouseY = -1;
+  events.oldMouseX = -1;
+  events.rightMouseButtonDown = 0;
+  events.leftMouseButtonDown = 0;
   if (application->start(instance, nullptr, commandLine, show, GAME_SCREEN_WIDTH, GAME_SCREEN_HEIGHT) != 0)
     return -4;
   application->run();
@@ -261,8 +269,37 @@ int32_t aSystem::start(void* instance, void*, char* commandLine, int32_t, int16_
     if (artFile->open(path, READ, 50) != 0) Fatal(0, "Error opening art file", nullptr);
   }
   startupDirectDraw(screenWidth, screenHeight, 8);
-  // cursorShapes (128 shapes from cursors.pak), ShowCursor(0), the cursor (+0xb08 -1) and MouseTimerInit: MC1-39.
+  // The cursors: up to 127 shapes, one a packet, from the sprites' cursors.pak (or the CD's). FIX (A): the table holds
+  // 128 pointers of the port's size; each shape is registered as a table for the shape readers (Vfx/canvas.h).
+  mouse.cursorShapes = static_cast<uint8_t**>(systemHeap->malloc(uint32_t(0x80 * sizeof(uint8_t*))));
+  for (int32_t i = 0; i < 0x80; ++i) mouse.cursorShapes[i] = nullptr;
+  {
+    FullPathFileName path;
+    path.init(spritePath, "cursors", ".pak");
+    auto* cursors = new PacketFile;
+    if (cursors->open(path, READ, 50) != 0) {
+      FullPathFileName cd;
+      cd.init(CDspritePath, "cursors", ".pak");
+      if (cursors->open(cd, READ, 50) != 0) Fatal(0, "Cannot find cursors.pak file", nullptr);
+    }
+    const int32_t count = cursors->getNumPackets();
+    if (count > 0x7f) Fatal(-1, " Too Many cursor Shapes ", nullptr);
+    for (int32_t i = 0; i < count; ++i) {
+      cursors->seekPacket(i);
+      const uint32_t size = cursors->getPacketSize();
+      mouse.cursorShapes[i] = static_cast<uint8_t*>(systemHeap->malloc(size));
+      if (!mouse.cursorShapes[i]) Fatal(-1, " no RAM for cursors ", nullptr);
+      cursors->readPacket(i, mouse.cursorShapes[i]);
+      sprites::registerTable(mouse.cursorShapes[i], size);
+    }
+    cursors->close();
+    cursors->PacketFile::~PacketFile();  // ~PacketFile, then File's operator delete, as the original
+    ::operator delete(cursors);
+  }
+  winput::showCursor(false);
+  if (display.setCursorVisible) display.setCursorVisible(false);
   cursor = -1;
+  MouseTimerInit();
   // screenPort (aPort, the screen's pane) and screenWindow (aObject 0x4ac, the whole screen, its children the
   // game's screens): MC1-40. Until then the screen's pane is screenFrame().
   activatePaletteHook = [](const uint8_t* rgb, int32_t first, int32_t count) {
@@ -275,10 +312,14 @@ int32_t aSystem::start(void* instance, void*, char* commandLine, int32_t, int16_
   // The aTimerManager at +0xae4 (0x4b8 bytes): MC1-40.
   // theInterface (InterfaceObject 0x28c, then its init) is the game's: step 5. userInit builds its first screen.
   if (gameHooks.userInit && gameHooks.userInit() != 0) return -10;
-  // setScrollRect, +0xae0 0, SetCurrentCursor(0), showCursor(0): MC1-39.
+  setScrollRect();
   fieldae0 = 0;
+  SetCurrentCursor(0);
+  showCursor(0);
   fieldae8 = 0xddac0000;
-  // The mouse tracker callback (aCallback, its exec CheckMouse) through addCallback: MC1-39 with MC1-40.
+  events.mouseTrackerCallback = new aCallback;
+  events.mouseTrackerCallback->setExec(CheckMouse);
+  addCallback(events.mouseTrackerCallback);
   return 0;
 }
 
@@ -295,7 +336,7 @@ void aSystem::run() {
         done = -1;
         break;
       }
-      // TranslateMessage (WM_CHAR from the keys): MC1-39.
+      winput::translate(msg);  // TranslateMessage (FIX (A), gui/winput.h)
       WndProc(msg.message, msg.wParam, msg.lParam);
     }
     if (shell.applicationActive == 0) {
@@ -311,10 +352,14 @@ void aSystem::run() {
     } else {
       if (!smackerMovie && !smackerWindow) {
         for (int32_t n = numCallbacks, i = 0; n != 0; --n, ++i)
-          if (callbacks[i] && gameHooks.runCallback) gameHooks.runCallback(callbacks[i]);
+          if (callbacks[i]) callbacks[i]->exec();
       }
-      // The scenario's static (+0x29c, +0x2a0): the mission's, step 5.
-      UpdateDisplay(shell.takeScreenShot, 0, 0, 0, 0);
+      int32_t noise = 0, noiseOdds = 0;
+      if (events.scenario) {
+        noise = events.scenario->noise;
+        noiseOdds = events.scenario->noiseOdds;
+      }
+      UpdateDisplay(shell.takeScreenShot, noise, noiseOdds, 0, 0);
       shell.takeScreenShot = 0;
     }
     shell.stopTime = display.counter();
@@ -345,11 +390,20 @@ void aSystem::run() {
 
 // MCX.EXE 2.99.7.2601 @ 0x00613b70 ?stop@aSystem@@QAEXXZ (aSystem::stop)
 void aSystem::stop() {
-  // destroyAllFITFiles(saveTempPath), the mouse tracker callback, the mission's own close: step 5 and MC1-39.
+  // destroyAllFITFiles(saveTempPath): step 5.
+  removeCallback(events.mouseTrackerCallback);
+  freeCallback(events.mouseTrackerCallback);
+  events.mouseTrackerCallback = nullptr;
+  // The mission's results screen closed (mission + 8): step 5.
   if (gameHooks.userDestroy) gameHooks.userDestroy();
-  // MPlayer, MouseTimerKill, SoundRendererUninstall, ShowCursor(-1): later stories.
+  // MPlayer: MC1 multiplayer.
+  MouseTimerKill();
+  // SoundRendererUninstall: the sound's story.
+  winput::showCursor(true);
+  if (display.setCursorVisible) display.setCursorVisible(true);
   shutdownDirectDraw();
-  // ClipCursor(0), setCurrentObject(0): MC1-39, MC1-40.
+  // ClipCursor(0): the cursor isn't held to the window (FIX (A): nothing to undo).
+  setCurrentObject(nullptr);
   delete[] shell.startupPakFile;
   shell.startupPakFile = nullptr;
   // theInterface, mainHolder, the floating texts and screenWindow: step 5 and MC1-40.
@@ -383,6 +437,11 @@ void aSystem::stop() {
     delete guiHeap;
     guiHeap = nullptr;
   }
+  if (mouse.cursorShapes) {  // FIX (A): the cursor tables' registrations (Vfx/canvas.h), before their heap goes
+    for (int32_t i = 0; i < 0x80; ++i)
+      if (mouse.cursorShapes[i]) sprites::forgetTable(mouse.cursorShapes[i]);
+    mouse.cursorShapes = nullptr;
+  }
   if (systemHeap) {
     systemHeap->destroy();
     delete systemHeap;
@@ -393,6 +452,98 @@ void aSystem::stop() {
   display.close();
   windowMade = false;
   releaseSingleInstance();  // FIX (A): the lock the start took (Windows freed the mapping as the process ended)
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0060e400 ?setScrollRect@aSystem@@QAEXXZ (aSystem::setScrollRect)
+// The map scrolls when the cursor leaves 1..width-4, 1..height-4 (ScrollScreen, step 5).
+void aSystem::setScrollRect() {
+  scrollLeft = 1;
+  scrollRight = width() - 4;
+  scrollTop = 1;
+  scrollBottom = height() - 4;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00615690 ?SetCurrentCursor@aSystem@@QAEXW4CursorType@@@Z (aSystem::SetCurrentCursor)
+// The cursor shown. 0xf, 0x10 and 0x11 are the interface's own (their shapes from its cursor base: +0xf, +0x2f,
+// +0x4f), 0x12 shows shape 1. Nothing while the cursor is hidden (showCursor).
+void aSystem::SetCurrentCursor(int32_t type) {
+  if (fieldae0 != 0) return;
+  mouse.AG_mouseFrame = 0;
+  cursorType = type;
+  cursor = type;
+  const bool hasInterface = events.theInterface != nullptr && eventHooks.interfaceCursorBase;
+  if (type == 0xf) {
+    if (hasInterface) cursor = eventHooks.interfaceCursorBase() + 0xf;
+  } else if (type == 0x10) {
+    if (hasInterface) cursor = eventHooks.interfaceCursorBase() + 0x2f;
+  } else if (type == 0x11) {
+    if (hasInterface) cursor = eventHooks.interfaceCursorBase() + 0x4f;
+  } else if (type == 0x12) {
+    cursor = 1;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00615730 ?showCursor@aSystem@@QAEXH@Z (aSystem::showCursor)
+// Hidden (no shape, SetCurrentCursor held off) or shown again as the arrow (0).
+void aSystem::showCursor(int32_t show) {
+  if (show != 0) {
+    fieldae0 = 0;
+    SetCurrentCursor(0);
+    return;
+  }
+  cursor = -1;
+  fieldae0 = -1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006148d0 ?setModalObject@aSystem@@QAEXPAVaObject@@@Z (aSystem::setModalObject)
+void aSystem::setModalObject(aObject* object) {
+  modalObjectValue = object;
+  objectCalls.startModal(object, 0);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00614910 ?grab@aSystem@@QAEXPAVaObject@@@Z (aSystem::grab)
+// The object gets every mouse event until release; the window keeps the mouse (SetCapture).
+void aSystem::grab(aObject* object) {
+  const bool ok = events.recordClicks == 0 || !eventHooks.isTacticalMapObject || !eventHooks.isTacticalMapObject(object);
+  Assert(ok, 0, " Get Jon! Or save this for him!", nullptr);
+  grabbedObjectValue = object;
+  winput::setCapture(true);
+  if (display.captureMouse) display.captureMouse(true);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00614970 ?setText@aSystem@@QAEXPAVaObject@@@Z (aSystem::setText)
+// The text box that gets the keys: the last one told it lost them, the new one that it has them (EVENT_TEXT_FOCUS).
+void aSystem::setText(aObject* object) {
+  if (textObjectValue) releaseText();
+  textObjectValue = object;
+  if (object) {
+    aEvent e;
+    e.clear();
+    e.type = EVENT_TEXT_FOCUS;
+    e.object = object;
+    e.wParam = 7;
+    objectCalls.handleEvent(object, &e);
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006149e0 ?release@aSystem@@QAEXXZ (aSystem::release)
+void aSystem::release() {
+  grabbedObjectValue = nullptr;
+  winput::setCapture(false);
+  if (display.captureMouse) display.captureMouse(false);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006149f0 ?releaseText@aSystem@@QAEXXZ (aSystem::releaseText)
+void aSystem::releaseText() {
+  aObject* object = textObjectValue;
+  if (!object) return;
+  aEvent e;
+  e.clear();
+  e.type = EVENT_TEXT_FOCUS;
+  e.wParam = 8;
+  e.object = object;
+  objectCalls.handleEvent(object, &e);
+  textObjectValue = nullptr;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006147f0 ?addCallback@aSystem@@QAEJPAVaCallback@@@Z (aSystem::addCallback)
@@ -608,7 +759,8 @@ intptr_t WndProc(uint32_t message, uintptr_t wParam, intptr_t lParam) {
     default:
       break;
   }
-  // translateMessage (0x00611860): the game's own input, MC1-39. Non-zero: handled.
+  // The game's own input, for each message the cases above don't end: non-zero, handled.
+  if (translateMessage(uint32_t(message), uint32_t(wParam), int32_t(lParam)) != 0) return 0;
   switch (message) {
     case WM_SYSKEYDOWN:  // Alt+Enter: a window or the whole display
       if (wParam == 0xd && shell.allowMagicWindowSwitching != 0) {
@@ -668,6 +820,16 @@ void InitFullScreen() {
   shell.inMouseCritSec = 0;
 }
 
+namespace {
+// FIX (A): DirectDraw's primary surface with two back buffers (the first it asks for, which any machine now gives):
+// a buffer the size of the screen, wiped.
+void makePrimary() {
+  delete[] shell.primaryPointer;
+  shell.primaryPointer = new uint8_t[size_t(shell.gWidth) * size_t(shell.gHeight)]();
+  shell.gBackbuffers = 2;
+}
+}  // namespace
+
 // MCX.EXE 2.99.7.2601 @ 0x0060db20 ?startupDirectDraw@aSystem@@QAEJJJJ@Z (aSystem::startupDirectDraw)
 // The screen: an 8-bit, top-down DIB section (OffScreenPointer) of w by h, whose colors start as the system
 // palette's. FIX (A): the buffer is ours, the window and the colors on screen the display layer's.
@@ -683,7 +845,10 @@ int32_t aSystem::startupDirectDraw(int32_t width, int32_t height, int32_t depth)
   shell.gHeight = height;
   shell.gBitDepth = depth;
   shell.gBackbuffers = 0;
-  if (shell.gFullScreen != 0) primarySurface = true;  // exclusive mode, the display mode, the surfaces: FIX (A)
+  if (shell.gFullScreen != 0) {  // exclusive mode, the display mode, the surfaces: FIX (A)
+    primarySurface = true;
+    makePrimary();
+  }
   shell.gOutputReady = 1;
   return 0;
 }
@@ -703,8 +868,11 @@ int32_t aSystem::resetDirectDraw(int32_t width, int32_t height, int32_t depth) {
   shell.gBitDepth = depth;
   shell.gWidth = width;
   shell.gBackbuffers = 0;
+  delete[] shell.primaryPointer;
+  shell.primaryPointer = nullptr;
   if (shell.gFullScreen != 0) {
     primarySurface = true;
+    makePrimary();
     aLockScreen();
     VFX_pane_wipe(screenFrame(), 0);
     aUnlockScreen();
@@ -719,6 +887,8 @@ int32_t aSystem::resetDirectDraw(int32_t width, int32_t height, int32_t depth) {
 // MCX.EXE 2.99.7.2601 @ 0x0060e330 ?shutdownDirectDraw@aSystem@@QAEJXZ (aSystem::shutdownDirectDraw)
 int32_t aSystem::shutdownDirectDraw() {
   primarySurface = false;
+  delete[] shell.primaryPointer;
+  shell.primaryPointer = nullptr;
   directDraw = false;
   delete[] shell.offScreenPointer;
   shell.offScreenPointer = nullptr;
