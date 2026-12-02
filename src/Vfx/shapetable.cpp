@@ -66,6 +66,12 @@ void forgetTable(const void* base) {
   lastStart = lastEnd = 0;
 }
 
+void forgetTablesIn(const void* base, size_t size) {
+  const uintptr_t start = reinterpret_cast<uintptr_t>(base), end = start + size;
+  for (auto it = ranges.lower_bound(start); it != ranges.end() && it->first < end;) it = ranges.erase(it);
+  lastStart = lastEnd = 0;
+}
+
 uint32_t staleTables() { return stale; }
 bool assertOnStaleTables(bool on) {
   const bool was = assertStale;

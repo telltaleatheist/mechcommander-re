@@ -38,7 +38,8 @@ class File {
   uint32_t length = 0;               // +0x18
   uint32_t logicalPosition = 0;      // +0x1c
   int32_t unknown20 = 0;             // +0x20 cleared by the constructor
-  File** childList = nullptr;        // +0x24
+  uint32_t* childTable = nullptr;    // +0x24 the children, in systemHeap: each one's block there, 0 for none (heaps.md)
+  File** childList = nullptr;        // the port's: the children themselves (FIX (A): 8-byte pointers, beside it)
   int32_t numChildren = 0;           // +0x28
   int32_t maxChildren = 0;           // +0x2c
   File* parent = nullptr;            // +0x30 a child file reads a part of its parent
@@ -46,6 +47,15 @@ class File {
   uint32_t physicalLength = 0;       // +0x38 the part's length
   int32_t inRAM = 0;                 // +0x44 the whole file is in fileImage
   uint8_t* fileImage = nullptr;      // +0x48
+
+  // MCX.EXE 2.99.7.2601 @ 0x006453a0 ??2File@@SAPAXI@Z (File::operator_new)
+  // From systemHeap while it runs (a block of the original's size: File 0x4c, FitIniFile 0x60, PacketFile 0x6c),
+  // else the C library. nullptr when there is no room.
+  static void* operator new(size_t size) noexcept;
+  // MCX.EXE 2.99.7.2601 @ 0x006453d0 ??3File@@SAXPAX@Z (File::operator_delete)
+  static void operator delete(void* p);
+  // The port's: the child table and list made (open's end).
+  int32_t makeChildTable(int32_t numChild);
 
   // MCX.EXE 2.99.7.2601 @ 0x00645400 ??0File@@QAE@XZ (File::File)
   File() = default;

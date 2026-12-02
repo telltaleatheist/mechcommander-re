@@ -122,9 +122,9 @@ Its differences from the original (`docs/fixes.md`):
   down the stack, and doesn't define codes past the table's end; `File::read` reads zeros past a file in memory's
   end instead of the heap's bytes; `FastFileFini` skips an empty slot.
 
-Not ported yet: the startup's registration (`systemInit`, with the rest of startup), child files and
-`File::open(File*, ...)`, writing, the file traffic log (`File::logFileTraffic`) and `UserHeap` (the port allocates
-from the C++ heap meanwhile). **Open:** the disc's names and Windows' folders ignore case; on Linux a loose file must
+Not ported yet: the startup's registration (`systemInit`, with the rest of startup) and the file traffic log
+(`File::logFileTraffic`). The files' memory comes from `systemHeap`, as the original's (`docs/heaps.md`, "The files'
+memory"). **Open:** the disc's names and Windows' folders ignore case; on Linux a loose file must
 match an entry's case exactly to replace it (archive names are matched with case ignored, as in the original).
 
 ## The tests

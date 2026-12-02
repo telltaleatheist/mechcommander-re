@@ -195,6 +195,9 @@ whatever the FPU held). The port uses 0 (FIX (A)).
   - has what the home side sees changed (`markSeen`, AlwaysRevealed off, GodMode, the Clans' side,
     `forceAlways`).
 
+  The seen circles are a few vertices across (random `visualRangeTable` sizes), and half of them sit near where the
+  camera looks, so the first frames already show squares with one to three corners seen (their haze).
+
   Every few frames the debug grid is on, with random doors.
 - After each frame, these are compared:
   - the screen, pixel for pixel;
@@ -228,10 +231,9 @@ plain fields at their offsets.
   answers none (the original wrote its marks past the table, into the heap's block headers); `clearList` with a size
   past the list is cut to it; a failed `new` of the windows' pools returns `0xbaaa0010` (the original read address
   0).
-- **`systemHeap`'s layout isn't the original's yet:** the original's `File`, `FullPathFileName` and `PacketFile`
-  take their memory there (the files' images, names, seek tables); the port's still take it from the C++ heap until
-  the startup that makes `systemHeap` is ported (`docs/heaps.md`). What the terrain itself puts there (the blocks'
-  table, the scenario map's cells and `pathMap`) is compared by its contents.
+- **`systemHeap`** holds what the original put there: the files' objects, names, images and tables
+  (`docs/heaps.md`, "The files' memory"), the blocks' table, the scenario map and its cells and `pathMap`. The
+  tests compare it byte for byte, but the file objects' and the scenario map's blocks and the free blocks' contents.
 
 ## Tests
 
@@ -242,7 +244,7 @@ the FastFiles. Compared: the init's result, the terrain's fields and statics, wh
 every heap's memory byte for byte, the blocks' table, the scenario map's cells, globals and tables, the windows, the
 flags; then the lookups at random points on and off the map and on the vertices' corners and edges, the tiles (get
 and set), `blockPtr`, the cells, the marks and `RevealAll` (the flags' memory after), the block lists, and the tile
-cache read until the heap fills; last `destroy`, and `systemHeap` as it was before the map, on each side. Not
+cache read until the heap fills; last `destroy`, and `systemHeap` after it, byte for byte, on each side. Not
 compared: the FIX (A) cases above.
 
 ## What comes next

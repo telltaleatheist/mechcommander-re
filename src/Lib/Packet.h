@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "Lib/File.h"
+#include "Lib/Heap.h"
 
 // Packet storage types, the top 3 bits of a table entry.
 enum PacketType : uint8_t { STORAGE_RAW = 0, STORAGE_FWF = 1, STORAGE_LZD = 2, STORAGE_HF = 3, STORAGE_NULL = 7 };
@@ -17,6 +18,8 @@ constexpr uint32_t PACKET_MAGIC = 0xfeedface;
 
 class PacketFile : public File {
  public:
+  // File::operator new (0x006453a0) with this class's size: its block in systemHeap the original's 0x6c bytes.
+  static void* operator new(size_t size) noexcept { return fileObjectNew(size, 0x6c); }
   int32_t numPackets = 0;        // +0x4c
   int32_t currentPacket = -1;    // +0x50
   int32_t packetSize = 0;        // +0x54 its bytes in the file (packed, with the 4-byte size, for type 2)

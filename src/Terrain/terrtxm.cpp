@@ -24,8 +24,9 @@ int32_t TerrainTiles::init(const char* name, int32_t heapSize) {
   tileCacheReqs = 0;
   tileCacheHits = 0;
   tileCacheMiss = 0;
-  FullPathFileName tile90Name;
+  // Declared so they go in the original's order at the end: the 90 file's name freed first (systemHeap's free list).
   FullPathFileName tileName;
+  FullPathFileName tile90Name;
   UserHeap* heap = new UserHeap;  // the original returns -0x4555fffd when new fails
   tileHeap = heap;
   int32_t result = heap->init(uint32_t(heapSize), nullptr);
@@ -137,11 +138,9 @@ uint8_t* TerrainTiles::picture(const TerrainTile& t) {
 }
 
 // FIX (A) (docs/sprites.md "Damaged shapes"): the drawing reads a tile's picture only inside it, so each picture is
-// registered as a table when read and forgotten when let go; the original trusts the offsets in it.
+// registered as a table when read and forgotten when let go; the original trusts the offsets in it. At the end every
+// one in the heap is forgotten: those a second readTile of a cached tile left behind too (still taken: the original
+// leaks them).
 void TerrainTiles::forgetTiles() {
-  if (tileHeap == nullptr || tiles == nullptr) return;
-  for (int32_t i = 0; i < numTiles; i++) {
-    const TerrainTile& t = tiles[i];
-    if (t.data != NO_TILE && t.data != 0) sprites::forgetTable(tileHeap->at(t.data));
-  }
+  if (tileHeap != nullptr && tileHeap->heap != nullptr) sprites::forgetTablesIn(tileHeap->heap, tileHeap->totalSize);
 }

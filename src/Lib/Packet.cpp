@@ -9,8 +9,8 @@
 #include "Lib/lzcomp.h"
 #include "Lib/lzdecomp.h"
 
-// The original takes the table and the packing buffer from systemHeap, and does without them (or fails) when
-// there is none; the port always has the C++ heap, so it is never missing (docs/packetfile.md).
+// The table and the packing buffer come from systemHeap (docs/heaps.md, "The files' memory"); the unpacking buffer,
+// insertPacket's and the checksum's from the C library, as in the original.
 
 // MCX.EXE 2.99.7.2601 @ 0x0064ce50 ?clear@PacketFile@@IAEXXZ (PacketFile::clear)
 void PacketFile::clear() {
@@ -18,7 +18,7 @@ void PacketFile::clear() {
   numPackets = 0;
   packetBase = 0;
   packetSize = 0;
-  std::free(seekTable);
+  systemHeapFree(seekTable);
   seekTable = nullptr;
 }
 
@@ -86,7 +86,7 @@ int32_t PacketFile::afterOpen() {
   }
   currentPacket = -1;
   if ((fileMode == READ || fileMode == RDWRITE) && numPackets != 0 && !seekTable) {
-    seekTable = static_cast<uint32_t*>(std::malloc(size_t(uint32_t(numPackets)) << 2));
+    seekTable = static_cast<uint32_t*>(systemHeapMalloc(uint32_t(numPackets) << 2));
     if (!seekTable) return PACKET_NO_TABLE_RAM;
     seek(8, 0);
     read(reinterpret_cast<uint8_t*>(seekTable), numPackets << 2);
@@ -238,8 +238,10 @@ void PacketFile::reserve(int32_t count, int32_t useCheckSum) {
   writeLong(tableEnd + 8);
   for (int32_t i = count; i > 0; i--) writeLong(tableEnd + 8 + int32_t(0xe0000000));
   if (!seekTable) {
-    size_t bytes = size_t(uint32_t(numPackets)) << 2;
-    seekTable = static_cast<uint32_t*>(std::malloc(bytes ? bytes : 1));
+    // While systemHeap runs; made but not running, none (the file's own table is used). FIX (A): with no
+    // systemHeap at all, the C library (systemHeapMalloc).
+    if (systemHeapRunning() || systemHeap == nullptr)
+      seekTable = static_cast<uint32_t*>(systemHeapMalloc(uint32_t(numPackets) << 2));
     if (seekTable) {
       seek(8, 0);
       read(reinterpret_cast<uint8_t*>(seekTable), numPackets << 2);
@@ -254,13 +256,12 @@ void PacketFile::reserve(int32_t count, int32_t useCheckSum) {
 int32_t PacketFile::writePacket(int32_t packet, const uint8_t* buffer, int32_t size, uint8_t type) {
   uint8_t* packed = nullptr;
   if (type == STORAGE_NULL || type == STORAGE_LZD) {
-    packed = static_cast<uint8_t*>(std::malloc(size_t(uint32_t(size)) * 2 + 3));  // +3: LZCompress's spill
+    // +3: LZCompress's spill (FIX (A), docs/packetfile.md): the block up to 4 bytes bigger than the original's.
+    packed = static_cast<uint8_t*>(systemHeapMalloc(uint32_t(size) * 2 + 3));
     if (!packed) return 0;
   }
-  if (packet < 0 || packet >= numPackets) {
-    std::free(packed);
-    return 0;
-  }
+  // Quirk (kept): a packet out of range returns with the buffer still taken (systemHeap's block stays used).
+  if (packet < 0 || packet >= numPackets) return 0;
   uint32_t at = getLength();
   packetBase = int32_t(at);
   currentPacket = packet;
@@ -303,7 +304,7 @@ store:
     if (!seekTable) writeLong(int32_t(end + 0xe0000000));
     else *next++ = end + 0xe0000000;
   }
-  std::free(packed);
+  systemHeapFree(packed);
   return written;
 }
 

@@ -258,8 +258,10 @@ class Terrains(Fits):
         self.call(TER_DESTROY, ecx=self.land)
         p.probe_ter_destroy(self.port_land)
         # Each side's systemHeap as it was before the map (their layouts differ: the port's files don't use it yet).
+        self.gamemap = None
         self.check(f'{name}: systemHeap after destroy (original, port)', self.system_heaps,
                    self.system_heap_fields())
+        self.compare_system_heap(f'{name} after destroy')
         # The heaps the map made are gone: the next map's take the same addresses. (The plain allocations stay: the
         # FastFiles keep some.)
         self.next_reserve = self.after_setup[0]
@@ -399,6 +401,37 @@ class Terrains(Fits):
             self.heap_memory(f'{name}: {HEAP_NAMES[k]}', a, c, objects if k == 0 else ())
             if k <= 1:
                 self.compare_user_heap(f'{name}: {HEAP_NAMES[k]}', a, c)
+        self.compare_system_heap(name)
+
+    def free_blocks(self, heap):
+        """(address, size) of each free block's bytes after its 16-byte header, walking the original's heap."""
+        r32 = self.o.r32
+        at, end, out = r32(heap + 0x1c), r32(heap + 0x20), []
+        while at < end:
+            size = r32(at)
+            if size & ~1 == 0:
+                break
+            if not size & 1 and size > 16:
+                out.append((at + 16, size - 16))
+            at += size & ~1
+        return out
+
+    def compare_system_heap(self, name):
+        """systemHeap byte for byte (the files' names, images, tables and child tables, the blocks' table, the
+        scenario map's cells), less the objects the original made in it, whose bytes are its pointers and vtables
+        (the port's live beside their blocks): the open packet files and the scenario map."""
+        r32 = self.o.r32
+        masks = []
+        tt, mbm = r32(TERRAIN_TILES), r32(MAP_BLOCKS)
+        files = ([r32(tt + 0x10), r32(tt + 0x14)] if tt else []) + ([r32(mbm + 0x30)] if mbm else [])
+        masks += [(f, 0x6c) for f in files if f]
+        if self.gamemap:
+            masks.append((self.gamemap, 0x978))
+        # A free block's bytes past its header are what was there before; where that was one of those objects, the
+        # original's hold its fields and the port's the heap's own marks. Nothing reads them: left out.
+        masks += self.free_blocks(self.sys_orig)
+        self.compare_user_heap(f'{name}: systemHeap', self.sys_orig, self.sys_port)
+        self.heap_memory(f'{name}: systemHeap', self.sys_orig, self.sys_port, masks)
 
     # The lookups.
     def side(self):

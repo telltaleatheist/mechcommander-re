@@ -23,7 +23,6 @@ int32_t Palette::lastHazePercent = 0;
 
 namespace {
 
-bool systemHeapRunning() { return systemHeap && systemHeap->heapSize != 0; }
 
 void* heapMalloc(uint32_t size) { return systemHeap->malloc(size); }
 

@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "Lib/File.h"
+#include "Lib/Heap.h"
 
 constexpr int32_t FIT_NO_BLOCK = -0x5260000;         // 0xfada0000 seekBlock: no such block
 constexpr int32_t FIT_NO_MORE_BLOCKS = -0x525fffa;   // 0xfada0006
@@ -24,6 +25,8 @@ extern const char* fitIniFooter;  // 0x0078e330 "FITend"
 
 class FitIniFile : public File {
  public:
+  // File::operator new (0x006453a0) with this class's size: its block in systemHeap the original's 0x60 bytes.
+  static void* operator new(size_t size) noexcept { return fileObjectNew(size, 0x60); }
   // A block: its name (0x34 bytes) and where its lines start.
   struct Block {
     char name[0x34];

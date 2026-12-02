@@ -110,6 +110,24 @@ void heapObjectDelete(UserHeap* heap, void* p) noexcept;
 // The heap's block for such an object (its 32-bit address), 0 for nullptr.
 uint32_t heapObjectAddress(UserHeap* heap, const void* p) noexcept;
 
+// systemHeap's allocations as the original's file code makes them (docs/heaps.md, "The files' memory"); the port's
+// helpers, not the original's functions. The original writes each test out inline.
+// systemHeap made and running (its heapSize, +0x28, not 0).
+bool systemHeapRunning() noexcept;
+// From systemHeap while it runs, else the C library (File's name, child list and objects, FullPathFileName).
+void* runningHeapMalloc(uint32_t size) noexcept;
+void runningHeapFree(void* p) noexcept;
+// From systemHeap whenever it is made (the files' images, the packet table, FitIniFile's blocks). FIX (A): with no
+// systemHeap, the C library: the original read through address 0 or failed; never in the game, where start makes it
+// before any file is read, only in tests that leave it out.
+void* systemHeapMalloc(uint32_t size) noexcept;
+void systemHeapFree(void* p) noexcept;
+// File::operator new's object (heapObjectNew) from systemHeap while it runs, else from the C library (block 0).
+void* fileObjectNew(size_t size, uint32_t originalSize) noexcept;
+void fileObjectDelete(void* p) noexcept;
+// Such an object's block in systemHeap (its 32-bit address), 0 for one that isn't (on the stack, or the C library's).
+uint32_t fileObjectBlock(const void* p) noexcept;
+
 // FIX (A): where walkHeap's listing goes (OutputDebugStringA in the original); nothing by default.
 extern void (*heapDebugOutput)(const char* line);
 

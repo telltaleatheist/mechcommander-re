@@ -95,6 +95,22 @@ The other fields: `+0x1c` the first block, `+0x20` the end marker, `+0x28` the s
     class's `operator new` is `noexcept`, so a full heap gives nullptr as the original's did.
   The heap's memory then matches the original's byte for byte, except inside those objects' blocks (the original's
   held its pointers; the port's stay as the heap left them). The terrain's tests compare it so.
+- **The files' memory (MC1-47).** The files take their memory from `systemHeap`, as the original's do, so the heap
+  fills as it did (`Heap.h`'s helpers, "running" being `systemHeap` made and its `heapSize` not 0):
+  - `File`, `FitIniFile` and `PacketFile` objects (`File::operator new`, `0x006453a0`): a block of the original's size
+    (0x4c, 0x60, 0x6c) while `systemHeap` is running, through `fileObjectNew`; otherwise the C library's, as the
+    original's.
+  - A file's name and its children's table: `systemHeap` while running, else the C library. The table holds each
+    child's block address there (0 for none), 4 bytes each as in the original; the port's own list of pointers sits
+    beside it (FIX (A)).
+  - A file in memory's image (a FastFile entry, a child's bytes): `systemHeap` always.
+  - A packet file's seek table and `writePacket`'s packing buffer, and a FIT file's table of blocks (0x38 bytes each,
+    cleared a word at a time, so its last 0-3 bytes are what the block held): `systemHeap` whenever it exists.
+  - FIX (A): with no `systemHeap` at all (a tool, the file tests), what the original takes from it unconditionally
+    comes from the C library, where the original would crash. `crtFree` and `fileObjectDelete` leave `systemHeap`'s
+    blocks alone (a block taken while running and let go after it stopped stays, as the original's would).
+  The terrain's tests compare `systemHeap` byte for byte, but the file objects' blocks (they hold the original's
+  pointers), the scenario map's and the free blocks' contents (what freed objects left).
 - `ErrorHandler` is `Fatal`; `walkHeap`'s lines go to `heapDebugOutput`, nothing by default (FIX (A),
   `OutputDebugStringA`). `owner` is 0: the caller's address means nothing here.
 - **FIX (bug):** `totalCoreLeft` with no free block (a full heap) reads address `0x0c` in the original and crashes
@@ -110,8 +126,6 @@ The other fields: `+0x1c` the first block, `+0x20` the end marker, `+0x28` the s
   Visual C++'s do (`1.#INF00`, `-1.#IND00`).
 - Not ported, as nothing calls them and they are the Windows memory map: `VMQuery`, `GetMemStorageText`, `GetProtectText`, `ConstructRgnInfoLine`, `ConstructBlkInfoLine` (the
   memory map's text, for `MemoryDump`). `textToLong` and `longToText`, also unused, are ported.
-- `File` and `PacketFile` still take their memory from the C++ heap (`docs/fastfile.md`, `docs/packetfile.md`). They
-  move to `systemHeap` when the startup that makes it is ported.
 
 ## Routines
 

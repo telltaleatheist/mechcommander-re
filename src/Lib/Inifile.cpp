@@ -167,8 +167,10 @@ int32_t FitIniFile::afterOpen() {
   if (!std::strstr(header, fitIniHeader)) return FIT_NOT_FIT;
   totalBlocks = countBlocks();
   tableBytes = size_t(uint32_t(totalBlocks)) * sizeof(Block);
-  fileBlocks = static_cast<Block*>(std::calloc(tableBytes ? tableBytes : 1, 1));
+  // From systemHeap (docs/heaps.md, "The files' memory"), cleared a word at a time (the size's last 0-3 bytes not).
+  fileBlocks = static_cast<Block*>(systemHeapMalloc(uint32_t(tableBytes)));
   if (!fileBlocks) return FIT_NO_RAM;
+  std::memset(fileBlocks, 0, tableBytes & ~size_t(3));
   uint8_t* table = reinterpret_cast<uint8_t*>(fileBlocks);
   int32_t found = 0;
   size_t entry = 0;
@@ -201,7 +203,7 @@ void FitIniFile::atClose() {
     std::snprintf(line, sizeof line, "%s \r\n", fitIniFooter);
     write(reinterpret_cast<const uint8_t*>(line), int32_t(std::strlen(line)));
   }
-  std::free(fileBlocks);
+  systemHeapFree(fileBlocks);
   fileBlocks = nullptr;
   tableBytes = 0;
 }

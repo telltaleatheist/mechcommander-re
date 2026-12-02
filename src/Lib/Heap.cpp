@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <unordered_set>
 
 #include "Lib/File.h"
 #include "Lib/aError.h"
@@ -571,4 +572,78 @@ uint32_t heapObjectAddress(UserHeap*, const void* p) noexcept {
   uint32_t address;
   std::memcpy(&address, static_cast<const uint8_t*>(p) - OBJECT_HEADER, 4);
   return address;
+}
+
+// ---- The files' memory (docs/heaps.md, "The files' memory")
+
+namespace {
+// The C library's side. FIX (A): never a zero-byte request (the C library may answer null; the CRT's _malloc(0)
+// does not), and never a block of systemHeap's (the original's CRT free of one would corrupt the CRT's heap).
+void* crtMalloc(uint32_t size) { return std::malloc(size ? size : 1); }
+bool inSystemHeap(const void* p) {
+  if (systemHeap == nullptr || systemHeap->heap == nullptr || p == nullptr) return false;
+  const auto* b = static_cast<const uint8_t*>(p);
+  return b >= systemHeap->heap && b < systemHeap->heap + systemHeap->totalSize;
+}
+void crtFree(void* p) {
+  if (!inSystemHeap(p)) std::free(p);
+}
+}  // namespace
+
+bool systemHeapRunning() noexcept { return systemHeap != nullptr && systemHeap->heapSize != 0; }
+
+void* runningHeapMalloc(uint32_t size) noexcept {
+  return systemHeapRunning() ? systemHeap->malloc(size) : crtMalloc(size);
+}
+
+void runningHeapFree(void* p) noexcept {
+  if (systemHeapRunning())
+    systemHeap->free(p);
+  else
+    crtFree(p);
+}
+
+void* systemHeapMalloc(uint32_t size) noexcept {
+  return systemHeap != nullptr ? systemHeap->malloc(size) : crtMalloc(size);
+}
+
+void systemHeapFree(void* p) noexcept {
+  if (systemHeap != nullptr)
+    systemHeap->free(p);
+  else
+    crtFree(p);
+}
+
+namespace {
+std::unordered_set<const void*>& heapFiles() {  // the objects fileObjectNew put in systemHeap
+  static std::unordered_set<const void*> made;
+  return made;
+}
+}  // namespace
+
+void* fileObjectNew(size_t size, uint32_t originalSize) noexcept {
+  if (systemHeapRunning()) {
+    void* p = heapObjectNew(systemHeap, size, originalSize);
+    if (p) heapFiles().insert(p);
+    return p;
+  }
+  auto* raw = static_cast<uint8_t*>(std::calloc(1, OBJECT_HEADER + size));
+  return raw == nullptr ? nullptr : raw + OBJECT_HEADER;  // block 0: the C library's
+}
+
+void fileObjectDelete(void* p) noexcept {
+  if (p == nullptr) return;
+  uint8_t* raw = static_cast<uint8_t*>(p) - OBJECT_HEADER;
+  uint32_t address;
+  std::memcpy(&address, raw, 4);
+  // The original frees to systemHeap while it runs (which turns away the C library's) and to the C library
+  // otherwise (FIX (A): a heap block left, not handed to it).
+  if (address != 0 && systemHeapRunning()) systemHeap->free(systemHeap->at(address));
+  heapFiles().erase(p);
+  std::free(raw);
+}
+
+uint32_t fileObjectBlock(const void* p) noexcept {
+  if (p == nullptr || heapFiles().count(p) == 0) return 0;
+  return heapObjectAddress(systemHeap, p);
 }

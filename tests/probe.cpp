@@ -72,7 +72,7 @@ PROBE int32_t probe_ff_last_error() { return ffLastError; }
 PROBE File* probe_file_new() { return new File; }
 PROBE void probe_file_delete(File* f) {  // ~File is not virtual in the original: destroyed as exactly a File
   f->File::~File();
-  ::operator delete(f);
+  File::operator delete(f);  // the class's own (File::operator new's block)
 }
 PROBE int32_t probe_file_open(File* f, const char* name, int32_t mode, int32_t children) {
   return f->open(name, FileMode(mode), children);
@@ -171,7 +171,7 @@ PROBE int probe_file_open_already(const char* name) { return fileOpenAlready(nam
 PROBE PacketFile* probe_pak_new() { return new PacketFile; }
 PROBE void probe_pak_delete(PacketFile* f) {
   f->PacketFile::~PacketFile();
-  ::operator delete(f);
+  File::operator delete(f);  // the class's own (File::operator new's block)
 }
 PROBE int32_t probe_pak_open(PacketFile* f, const char* name, int32_t mode) { return f->open(name, FileMode(mode)); }
 PROBE int32_t probe_pak_create(PacketFile* f, const char* name) { return f->create(name); }
@@ -215,7 +215,7 @@ PROBE uint32_t probe_lz_packet_buffer_size() { return lzPacket.bufferSize; }
 PROBE FitIniFile* probe_fit_new() { return new FitIniFile; }
 PROBE void probe_fit_delete(FitIniFile* f) {
   f->FitIniFile::~FitIniFile();
-  ::operator delete(f);
+  File::operator delete(f);  // the class's own (File::operator new's block)
 }
 PROBE int32_t probe_fit_open(FitIniFile* f, const char* name, int32_t mode) { return f->open(name, FileMode(mode)); }
 PROBE int32_t probe_fit_open_child(FitIniFile* f, File* parent, uint32_t size) { return f->open(parent, size, 50); }

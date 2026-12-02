@@ -5,6 +5,7 @@
 #include <cstring>
 #include <new>
 
+#include "Lib/Heap.h"
 #include "Lib/Packet.h"
 #include "Lib/ffile.h"
 
@@ -14,8 +15,23 @@ uint32_t File::lastError = 0;
 int File::logFileTraffic = 0;
 int32_t newPosition = 0;
 
-// The original takes its memory from systemHeap, a UserHeap, once that exists, and from the CRT before; the port's
-// heaps are the C++ ones until UserHeap is ported.
+// The original takes the name and the child list from systemHeap while it runs and from the C library before; the
+// images always from systemHeap (docs/heaps.md, "The files' memory").
+
+void* File::operator new(size_t size) noexcept { return fileObjectNew(size, 0x4c); }
+
+void File::operator delete(void* p) { fileObjectDelete(p); }
+
+// The child table (the original's, in systemHeap) and the port's list beside it, every slot empty.
+int32_t File::makeChildTable(int32_t numChild) {
+  childTable = static_cast<uint32_t*>(runningHeapMalloc(uint32_t(numChild) * 4));
+  if (!childTable) return FILE_NO_CHILD_RAM;
+  childList = numChild > 0 ? static_cast<File**>(std::calloc(size_t(numChild), sizeof(File*))) : nullptr;
+  if (numChild > 0 && !childList) return FILE_NO_CHILD_RAM;
+  numChildren = 0;
+  for (int32_t i = 0; i < numChild; i++) childTable[i] = 0;
+  return 0;
+}
 
 void File::imageCopy(uint8_t* to, size_t at, size_t n) const {
   size_t have = at < imageSize ? imageSize - at : 0;
@@ -33,7 +49,7 @@ File::~File() { File::close(); }
 // the file on disk and returns at once, without the rest of the setup.
 int32_t File::open(const char* fname, FileMode mode, int32_t numChild) {
   size_t n = std::strlen(fname) + 1;
-  fileName = new (std::nothrow) char[n];
+  fileName = static_cast<char*>(runningHeapMalloc(uint32_t(n)));
   if (!fileName) return FILE_NO_RAM;
   std::strncpy(fileName, fname, n);
   uint32_t access = 0;
@@ -55,14 +71,14 @@ int32_t File::open(const char* fname, FileMode mode, int32_t numChild) {
   if (!handle) {
     fastFile = FastFileFind(fileName);
     if (!fastFile) {
-      delete[] fileName;
+      runningHeapFree(fileName);
       fileName = nullptr;
       return 2;  // ERROR_FILE_NOT_FOUND
     }
     fastFileHandle = fastFile->openFast(fileName);
     inRAM = 1;
     imageSize = fileSize();
-    fileImage = static_cast<uint8_t*>(std::malloc(imageSize ? imageSize : 1));
+    fileImage = static_cast<uint8_t*>(systemHeapMalloc(uint32_t(imageSize)));
     if (fileImage) {
       FastFile* ff = fastFile;
       int32_t index = fastFileHandle;
@@ -79,15 +95,10 @@ int32_t File::open(const char* fname, FileMode mode, int32_t numChild) {
   parent = nullptr;
   parentOffset = 0;
   physicalLength = length;
-  childList = nullptr;
+  childTable = nullptr;
   numChildren = 0;
   maxChildren = numChild;
-  // FIX (A): never a zero-byte request, which the C library may answer with null; the CRT's _malloc(0) does not.
-  childList = static_cast<File**>(std::malloc(numChild > 0 ? size_t(numChild) * sizeof(File*) : 1));
-  if (!childList) return FILE_NO_CHILD_RAM;
-  numChildren = 0;
-  for (int32_t i = 0; i < numChild; i++) childList[i] = nullptr;
-  return 0;
+  return makeChildTable(numChild);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00645780 ?open@File@@UAEJPAV1@KJ@Z (File::open, a child)
@@ -109,7 +120,7 @@ int32_t File::open(File* parentFile, uint32_t fileSize_, int32_t numChild) {
   if (numChild == -1) {
     maxChildren = 0;
     inRAM = 1;
-    fileImage = static_cast<uint8_t*>(std::malloc(fileSize_ ? fileSize_ : 1));
+    fileImage = static_cast<uint8_t*>(systemHeapMalloc(fileSize_));
     imageSize = fileImage ? fileSize_ : 0;
     if (!fileImage) inRAM = 0;
     if (parentFile->getFileClass() == PACKETFILE) {
@@ -122,11 +133,7 @@ int32_t File::open(File* parentFile, uint32_t fileSize_, int32_t numChild) {
     return 0;
   }
   maxChildren = numChild;
-  childList = static_cast<File**>(std::malloc(numChild > 0 ? size_t(numChild) * sizeof(File*) : 1));  // FIX (A)
-  if (!childList) return FILE_NO_CHILD_RAM;
-  numChildren = 0;
-  for (int32_t i = 0; i < numChild; i++) childList[i] = nullptr;
-  return 0;
+  return makeChildTable(numChild);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00645940 ?create@File@@UAEJPAD@Z (File::create): the virtual open with CREATE and 50
@@ -138,6 +145,7 @@ int32_t File::addChild(File* child) {
     for (int32_t i = 0; i < maxChildren; i++) {
       if (!childList[i]) {
         childList[i] = child;
+        childTable[i] = fileObjectBlock(child);  // FIX (A): 0 for one not in systemHeap (the original's address)
         return 0;
       }
     }
@@ -151,6 +159,7 @@ void File::removeChild(File* child) {
   for (int32_t i = 0; i < maxChildren; i++) {
     if (childList[i] == child) {
       childList[i] = nullptr;
+      childTable[i] = 0;
       return;
     }
   }
@@ -158,7 +167,7 @@ void File::removeChild(File* child) {
 
 // MCX.EXE 2.99.7.2601 @ 0x006459e0 ?close@File@@UAEXXZ (File::close)
 void File::close() {
-  if (!parent) delete[] fileName;
+  if (!parent) runningHeapFree(fileName);
   fileName = nullptr;
   length = 0;
   if (isOpen()) {
@@ -172,13 +181,15 @@ void File::close() {
     if (childList && maxChildren > 0)
       for (int32_t i = 0; i < maxChildren; i++)
         if (childList[i]) childList[i]->close();
+    runningHeapFree(childTable);
     std::free(childList);
   }
   if (parent) parent->removeChild(this);
+  childTable = nullptr;
   childList = nullptr;
   numChildren = 0;
   if (inRAM) {
-    std::free(fileImage);
+    systemHeapFree(fileImage);
     fileImage = nullptr;
     imageSize = 0;
     inRAM = 0;

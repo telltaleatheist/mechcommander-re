@@ -298,7 +298,7 @@ int32_t aSystem::start(void* instance, void*, char* commandLine, int32_t, int16_
     }
     cursors->close();
     cursors->PacketFile::~PacketFile();  // ~PacketFile, then File's operator delete, as the original
-    ::operator delete(cursors);
+    File::operator delete(cursors);
   }
   winput::showCursor(false);
   if (::display.setCursorVisible) ::display.setCursorVisible(false);
@@ -437,7 +437,7 @@ void aSystem::stop() {
   if (artFile) {
     artFile->close();
     artFile->PacketFile::~PacketFile();  // ~PacketFile, then File's operator delete, as the original
-    ::operator delete(artFile);
+    File::operator delete(artFile);
     artFile = nullptr;
   }
   freeGuiFonts();

@@ -192,7 +192,7 @@ int32_t Radio::loadMessageInfo() {
   const int32_t error = f->open(name, READ, 50);
   if (error != 0) {
     f->File::~File();
-    ::operator delete(f);
+    File::operator delete(f);
     return error;
   }
   uint8_t line[512];
@@ -226,6 +226,6 @@ int32_t Radio::loadMessageInfo() {
   }
   f->close();
   f->File::~File();
-  ::operator delete(f);
+  File::operator delete(f);
   return 0;
 }

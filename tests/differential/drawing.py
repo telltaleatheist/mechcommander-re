@@ -12,7 +12,7 @@ import ctypes
 import math
 import struct
 
-from terrain import F, I32, P, U32, Fail, Terrains, bits, f32, s32
+from terrain import F, I32, P, U32, VISUAL_RANGE, Fail, Terrains, bits, f32, s32
 
 # Camera.cpp and Terrain.cpp.
 CAM_INIT0, CAM_SET_POSITION, CAM_SCROLL, CAM_UPDATE = 0x006b0840, 0x006afd90, 0x006afd10, 0x006aeb80
@@ -272,13 +272,16 @@ class Drawing(Terrains):
             orig = [w[1], w[3], w[4], w[5], w[6], w[7], w[8], int(w[9] != 0)]
             got = port[k:k + 8]
             # The corners' heights are the ground's (getTerrainElevation, within 1e-5): the ends within that, the
-            # rest exact.
+            # rest exact. Each end within 1e-5 of the larger of the line's two on its axis: an end near 0 still
+            # carries its heights' error.
             fa = [struct.unpack('<f', struct.pack('<I', v))[0] for v in orig[:5]]
             fc = [struct.unpack('<f', struct.pack('<I', v))[0] for v in got[:5]]
             if orig[0] != got[0] or orig[5:] != got[5:]:
                 raise Fail(f'{what}: line {i}: original {fa} {orig[5:]}, port {fc} {got[5:]}')
             for j in range(1, 5):
-                self.close(f'{what}: line {i} end [{j}] (original {fa}, port {fc})', fa[j], fc[j])
+                scale = max(1.0, abs(fa[j]), abs(fa[j + 2 if j < 3 else j - 2]))
+                self.close(f'{what}: line {i} end [{j}] (original {fa}, port {fc})', fa[j], fc[j],
+                           rel=1e-5 * scale / max(1.0, abs(fa[j])))  # |difference| <= 1e-5 * scale
             if orig != got:
                 self.lines_within += 1
             k += 8
@@ -341,13 +344,28 @@ class Drawing(Terrains):
 TER_MARK_SEEN = 0x0073c3d0
 
 
+def visual_ranges(b, rng):
+    """markSeen's circle sizes by the ground's height (visualRangeTable), on both sides: a few vertices each, so
+    the edges of what is seen cross the view (squares with one to three corners seen, hazed)."""
+    ranges = [rng.randrange(2, 12) for _ in range(256)]
+    b.o.write(VISUAL_RANGE, struct.pack('<256i', *ranges))
+    ctypes.memmove(b.probe.probe_ter_visual_range(), struct.pack('<256i', *ranges), 1024)
+
+
 def mark(b, rng, count):
-    """markSeen round random points on the map on both sides: what the home side sees, a mix."""
+    """markSeen round points on both sides, half anywhere on the map and half near where the camera looks: what the
+    home side sees, a mix."""
     h, m = b.half(), b.mpv()
+    lo_x, hi_x, lo_y, hi_y = -h, h - m * 1.01, -h + m * 1.01, h * 0.9999  # off the last row and column
+    cx, cy = struct.unpack('<2f', b.o.read(b.camera + 0xbc, 8))
     facing = b.vec(0, 0, 0)
-    for _ in range(count):
-        # On the map, off its last row and column (markSeen reads the vertex's next).
-        x, y = f32(rng.uniform(-h, h - m * 1.01)), f32(rng.uniform(-h + m * 1.01, h * 0.9999))
+    for k in range(count):
+        if k % 2:
+            x, y = cx + rng.uniform(-1200, 1200), cy + rng.uniform(-1200, 1200)
+            x, y = min(max(x, lo_x), hi_x), min(max(y, lo_y), hi_y)
+        else:
+            x, y = rng.uniform(lo_x, hi_x), rng.uniform(lo_y, hi_y)
+        x, y = f32(x), f32(y)
         rng_m, who = f32(rng.uniform(100, 900)), rng.choice((1, 2))
         b.call(TER_MARK_SEEN, ecx=b.land, args=(b.vec(x, y, 0.0), facing, bits(360.0), bits(rng_m), who))
         b.probe.probe_ter_mark(0, x, y, 0.0, 360.0, rng_m, who)
@@ -375,6 +393,7 @@ def frames(b, name, rng, count, lookups, grid_every=0):
     b.world(revealed=1, god=0, clan=0)
     b.new_camera(scale=scale, haze=haze)
     b.new_window(name)
+    visual_ranges(b, rng)
     mark(b, rng, 12)
     lines = 0
     for k in range(count):

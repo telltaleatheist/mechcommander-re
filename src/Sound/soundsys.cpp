@@ -52,11 +52,11 @@ constexpr float VOLUME_STEP = 0.0078125f;               // 1/128: a volume byte 
 // ~File (or ~PacketFile), then File's operator delete, as the original.
 void freeFile(File* f) {
   f->File::~File();
-  ::operator delete(f);
+  File::operator delete(f);
 }
 void freePacketFile(PacketFile* f) {
   f->PacketFile::~PacketFile();
-  ::operator delete(f);
+  File::operator delete(f);
 }
 
 // The message's face movie ended and deleted (vtable +0x134, then its deleting destructor).

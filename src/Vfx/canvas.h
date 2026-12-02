@@ -51,6 +51,8 @@ inline int64_t off32(uint32_t v) { return int64_t(int32_t(v)); }
 void registerTable(const void* base, size_t size);
 // Drops one registration of the range starting at base (a range registered twice needs two).
 void forgetTable(const void* base);
+// Drops every registration starting in [base, base + size): a heap of tables let go whole.
+void forgetTablesIn(const void* base, size_t size);
 // How many stale ranges registerTable has found, and whether it asserts on one (the tests count them instead).
 uint32_t staleTables();
 bool assertOnStaleTables(bool on);  // returns what it was

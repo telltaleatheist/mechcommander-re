@@ -26,7 +26,7 @@ char* copyName(const char* name) {
 // ~File, then File's operator delete, as the original.
 void freeFile(File* f) {
   f->File::~File();
-  ::operator delete(f);
+  File::operator delete(f);
 }
 
 uint32_t u32(const uint8_t* p) {
