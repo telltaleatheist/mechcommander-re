@@ -40,6 +40,13 @@ Fixes that change play sit behind the one bug-fix switch, off for the differenti
 | FIX (A) | `src/Lib/Routines.cpp` `memclear`, `memfill` | `0x0064d9e0`, `0x0064da60` | The plain path, not the MMX one beside it (the same result). |
 | FIX (bug) | `src/Lib/Routines.cpp` `memclear`, `memfill` | `0x0064d9e0`, `0x0064da60` | A negative length writes nothing; the original writes on until it faults. |
 | FIX (bug) | `src/Lib/Pqueue.cpp` `PriorityQueue::upHeap` | `0x006c5200` | A key at `keyMinimum` or below stops at the top; the original loops in the sentinel for ever. |
+| FIX (A) | `src/Vfx/vfxa.cpp` | `vfx.lib` (`vfxa.asm`): the pixel, line, wipe, copy and shape routines, `0x0076cc4c` on | The assembly ported from its behavior as C++ that draws the same pixels and returns the same results (`docs/vfx.md`). |
+| FIX (bug) | `src/Vfx/vfxa.cpp` `VFX_line_draw` | `0x0076cdfd` (the divides from `0x0076d05e`) | A cut whose 64-by-32-bit divide doesn't fit (only coordinates past 2^30 bring one) draws nothing; the original faults. |
+| FIX (bug) | `src/Vfx/vfxa.cpp` `VFX_line_draw` | `0x0076cdfd` | The clip stops after 64 rounds and draws nothing; with coordinates that wrap, the original loops for ever. |
+| FIX (bug) | `src/Vfx/vfxa.cpp` `VFX_line_draw` | `0x0076cdfd` | A straight line's result is 0; the original's is whatever was on its stack. Nothing reads it. |
+| FIX (bug) | `src/Vfx/vfxa.cpp` `VFX_shape_palette`, `VFX_shape_colors`, `VFX_shape_list` | `0x00771f8e`, `0x00771fd9`, `0x0077207e` | A count of 0 does nothing (`_list` returns 1); the original runs on through 2^32 entries. |
+| FIX (bug) | `src/Lib/Cident.cpp` `FullPathFileName::init` | `0x00644940` | A null extension is left off; the original measures it first and faults. |
+| FIX (A) | `src/Color/Color.h` `activatePaletteHook` | `aSystem::activatePalette` `0x006151c0` (4 sites) | The palette put on screen through DirectDraw: a hook, set when the window is on SDL. |
 
 ## Candidates
 
@@ -61,6 +68,6 @@ place it is made, when the code it touches is ported.
 | FIX (A) | `aPort::init` | `VirtualAlloc` reserve and commit: plain allocation (as `HeapManager`, above). |
 | FIX (A) | `UpdateDisplay`, `blankScreen`, `DrawTransparent` | MMX loops beside plain ones, chosen by `Processor`: the plain path (as `memclear` and `memfill`, above). |
 | FIX (A) | `aSystem::start` `0x00612c10` | `cpuid` check for a Pentium: always passes. |
-| FIX (A) | `vfx.lib` (`Vfxa.obj`, `Vfx3d.obj`, 65 functions) | x86 assembly drawing primitives (`vfxa.asm`, `vfx3d.asm`) whose source we don't have: C++ that draws the same pixels. |
+| FIX (A) | `vfx.lib` (`Vfxa.obj`, `Vfx3d.obj`, 65 functions) | x86 assembly drawing primitives (`vfxa.asm`, `vfx3d.asm`) whose source we don't have: C++ that draws the same pixels. The first 19 are done (above, MC1-27); the order for the rest is in `docs/vfx.md`. |
 | FIX (A) | `main.cpp` (`ProcessException`, `InitStackWalk`, `SendMail`, `ErrorDialogProc`) | The crash reporter's `imagehlp` stack walk, MAPI mail and dialog: a plain report. |
 | FIX (A) | `DoExitToZone1`, `DoExitToMplayer` | `CreateProcess` to start the Zone.com and Mplayer clients: gone services. |

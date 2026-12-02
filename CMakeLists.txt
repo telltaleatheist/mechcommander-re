@@ -71,7 +71,10 @@ add_library(mcgcore STATIC
   src/Lib/LList.cpp
   src/Lib/Pqueue.cpp
   src/Lib/Routines.cpp
+  src/Lib/Cident.cpp
+  src/Color/Color.cpp
   src/Object/Sortlist.cpp
+  src/Vfx/vfxa.cpp
   src/crt/qsort.cpp
 )
 target_include_directories(mcgcore PUBLIC src)

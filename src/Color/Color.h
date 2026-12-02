@@ -1,0 +1,194 @@
+#pragma once
+// The game's palettes and color tables (the original's L:\mcx\Color\Color.cpp): the palette and its black and white
+// and extra versions, the color ranges, the depth haze tables and the fade tables. docs/vfx.md, Palettes.
+#include <cstddef>
+#include <cstdint>
+
+class FitIniFile;
+class File;
+class Palette;
+
+struct VFX_RGB {
+  uint8_t r, g, b;
+};
+
+// The palette's colors: a .pal file's head (two 16-bit numbers, the second the count of colors) and its RGB bytes.
+class PaletteBlock {
+ public:
+  int16_t numColors = 0;   // +0x00 the file's second number
+  int16_t firstWord = 0;   // +0x02 the file's first
+  uint8_t* rgb = nullptr;  // +0x04 numColors * 3 bytes, from systemHeap
+
+  // MCX.EXE 2.99.7.2601 @ 0x006b2130 ??2PaletteBlock@@SAPAXI@Z (PaletteBlock::operator new)
+  static void* operator new(size_t size);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2160 ??3PaletteBlock@@SAXPAX@Z (PaletteBlock::operator delete)
+  static void operator delete(void* p);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2180 ?initRgbData@PaletteBlock@@QAEXPAE@Z (PaletteBlock::initRgbData)
+  void initRgbData(const uint8_t* data);
+  // MCX.EXE 2.99.7.2601 @ 0x006b21f0 ?destroy@PaletteBlock@@QAEXXZ (PaletteBlock::destroy)
+  void destroy();
+};
+
+// A FIT's [RangeN] block, as read (10 bytes).
+struct ColorRangeData {
+  uint8_t baseColorIndex, maxLitColor, maxHazedColor, baseRed, baseGreen, baseBlue;
+  uint8_t lightSourceFlag, depthCueFlag, calcLightSource, calcDepthCue;
+};
+
+// A run of palette entries shaded from one color (36 bytes).
+class ColorRange {
+ public:
+  Palette* palette;          // +0x00
+  int32_t lightSourceFlag;   // +0x04
+  int32_t depthCueFlag;      // +0x08
+  int32_t calcLightSource;   // +0x0c
+  int32_t calcDepthCue;      // +0x10
+  int32_t baseColorIndex;    // +0x14
+  uint8_t baseRed;           // +0x18
+  uint8_t baseGreen;         // +0x19
+  uint8_t baseBlue;          // +0x1a
+  int32_t maxLitColor;       // +0x1c
+  int32_t maxHazedColor;     // +0x20
+
+  ColorRange() = default;
+  // MCX.EXE 2.99.7.2601 @ 0x006b2260 ??0ColorRange@@QAE@AAUColorRangeData@@PAVPalette@@@Z (ColorRange::ColorRange)
+  ColorRange(const ColorRangeData& data, Palette* owner);
+  // MCX.EXE 2.99.7.2601 @ 0x006b22c0 ??0ColorRange@@QAE@JEEEJJPAVPalette@@HHHH@Z (ColorRange::ColorRange)
+  ColorRange(int32_t base, uint8_t red, uint8_t green, uint8_t blue, int32_t maxLit, int32_t maxHazed, Palette* owner,
+             int32_t lightSource, int32_t depthCue, int32_t calcLight, int32_t calcDepth);
+};
+
+class Palette : public PaletteBlock {
+ public:
+  uint32_t paletteSize = 0;          // +0x08 the .pal file's size
+  uint8_t* bwPalette = nullptr;      // +0x0c the black and white .pal file
+  int8_t* fadeDeltas = nullptr;      // +0x10 a fade's start: each byte, the target less the colors
+  uint8_t* extractPalettes = nullptr;  // +0x14 the extra palettes (0x304 bytes each)
+  int32_t maxFadeDelta = 0;          // +0x18
+  int32_t fadeReady = 0;             // +0x1c fadeDeltas is current
+  int32_t fadeTarget = 0;            // +0x20 -1 none, 0 the palette, 1 black and white, 2 a color
+  uint8_t fadeColor[3] = {};         // +0x24
+  int32_t* depthTables = nullptr;    // +0x28 the depth table file
+  int32_t numDepthAtHazeLevelTables = 0;  // +0x2c
+  int32_t* depthTable = nullptr;     // +0x30 the table for the camera's altitude
+  int32_t numDepthHazeEntries = 0;   // +0x34 1 << the shift
+  int32_t numDepthHazeEntriesShift = 0;  // +0x38
+  int32_t hazePaletteOffset = 0;     // +0x3c numBitmapHazeLevels * 256: the second half of the fade tables
+  char paletteFileName[8] = {};      // +0x40
+  char exPaletteFileName[8] = {};    // +0x48
+  char bwPaletteFileName[8] = {};    // +0x50
+  char depthTableFile[8] = {};       // +0x58
+  char fadeTableFile[8] = {};        // +0x60
+  char allFadeTableFile[8] = {};     // +0x68
+  uint8_t* paletteData = nullptr;    // +0x70 the .pal file as read
+  int32_t field74 = 0;               // +0x74 set to 0, never read
+  int32_t numBitmapHazeLevelsCopy = 0;  // +0x78
+  int32_t numBitmapHazeLevels = 0;   // +0x7c
+  int32_t numColorRanges = 0;        // +0x80
+  int32_t numExtractPalettes = 0;    // +0x84
+  ColorRange* colorRanges = nullptr;  // +0x88 from the C++ heap
+  uint32_t numAllFadeTables = 0;     // +0x8c
+  uint32_t numFadeTables = 0;        // +0x90
+  uint8_t* fadeTables = nullptr;     // +0x94 256 bytes each
+  uint8_t* allFadeTables = nullptr;  // +0x98
+  int32_t hazeShift = 0;             // +0x9c
+  int32_t hazeOne = 0;               // +0xa0 1 << hazeShift
+  int32_t hazeHalf = 0;              // +0xa4
+  int32_t minHazeDepth = 0;          // +0xa8 the current table's first depth
+  int32_t maxHazeDepth = 0;          // +0xac and its last
+  int32_t altitudeShift = 0;         // +0xb0
+  int32_t maxAltitude = 0;           // +0xb4 numDepthAtHazeLevelTables << altitudeShift
+
+  // hazePercentAtDepth's last answer: the depths it holds for, and the percent.
+  static int32_t lastMinDepth;     // 0x00794134
+  static int32_t lastMaxDepth;     // 0x00794138
+  static int32_t lastHazePercent;  // 0x007f09ac
+
+  // MCX.EXE 2.99.7.2601 @ 0x006b2b90 ?init@Palette@@QAEXXZ (Palette::init)
+  void init();
+  // MCX.EXE 2.99.7.2601 @ 0x006b2bc0 ?init@Palette@@QAEJPAD@Z (Palette::init)
+  int32_t init(const char* fileName);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2c70 ?init@Palette@@QAEJAAVFitIniFile@@@Z (Palette::init)
+  int32_t init(FitIniFile& fit);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2d00 ?destroy@Palette@@QAEXXZ (Palette::destroy)
+  void destroy();
+
+  // MCX.EXE 2.99.7.2601 @ 0x006b3370 ?loadPalette@Palette@@QAEJXZ (Palette::loadPalette)
+  int32_t loadPalette();
+  // MCX.EXE 2.99.7.2601 @ 0x006b3660 ?loadBWPalette@Palette@@QAEJXZ (Palette::loadBWPalette)
+  int32_t loadBWPalette();
+  // MCX.EXE 2.99.7.2601 @ 0x006b38f0 ?loadExtractPalette@Palette@@QAEJXZ (Palette::loadExtractPalette)
+  int32_t loadExtractPalette();
+  // MCX.EXE 2.99.7.2601 @ 0x006b30b0 ?loadTables@Palette@@QAEJXZ (Palette::loadTables)
+  int32_t loadTables();
+  // MCX.EXE 2.99.7.2601 @ 0x006b3ea0 ?copyNormalToExtractPalette@Palette@@QAEXJ@Z (Palette::copyNormalToExtractPalette)
+  void copyNormalToExtractPalette(int32_t which);
+
+  // MCX.EXE 2.99.7.2601 @ 0x006b2400 ?getHazePalette@Palette@@QAEPAEJ@Z (Palette::getHazePalette)
+  uint8_t* getHazePalette(int32_t level);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2550 ?hazePercentAtDepth@Palette@@QAEJM@Z (Palette::hazePercentAtDepth)
+  int32_t hazePercentAtDepth(float depth);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2310 ?depthHazedShadePalette@Palette@@QAEPAEJM@Z (Palette::depthHazedShadePalette)
+  uint8_t* depthHazedShadePalette(int32_t shade, float depth);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2380 ?depthHazedShade@Palette@@QAEJJJMJ@Z (Palette::depthHazedShade)
+  int32_t depthHazedShade(int32_t range, int32_t shade, float depth, int32_t maxColor);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2460 ?findColorRange@Palette@@QAEJJ@Z (Palette::findColorRange)
+  int32_t findColorRange(int32_t color);
+  // MCX.EXE 2.99.7.2601 @ 0x006b24d0 ?findLightToDarkColorRange@Palette@@QAEJJ@Z (Palette::findLightToDarkColorRange)
+  int32_t findLightToDarkColorRange(int32_t color);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2a40 ?recalculateDepthVsHazeInfo@Palette@@IAEXJ@Z (Palette::recalculateDepthVsHazeInfo)
+  void recalculateDepthVsHazeInfo(int32_t altitude);
+
+  // MCX.EXE 2.99.7.2601 @ 0x006b2670 ?fullCycleOn@Palette@@QAEXXZ (Palette::fullCycleOn)
+  void fullCycleOn() {}
+  // MCX.EXE 2.99.7.2601 @ 0x006b2680 ?fullCycleOff@Palette@@QAEXXZ (Palette::fullCycleOff)
+  void fullCycleOff();
+  // MCX.EXE 2.99.7.2601 @ 0x006b26a0 ?fadeToPalette@Palette@@QAEXAAMPAE@Z (Palette::fadeToPalette)
+  void fadeToPalette(float& amount, const uint8_t* target);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2830 ?fadeToColor@Palette@@QAEXAAMDDD@Z (Palette::fadeToColor)
+  void fadeToColor(float& amount, int8_t red, int8_t green, int8_t blue);
+  // MCX.EXE 2.99.7.2601 @ 0x006b29e0 ?fadeToOriginalPalette@Palette@@QAEXAAM@Z (Palette::fadeToOriginalPalette)
+  void fadeToOriginalPalette(float& amount);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2a10 ?fadeToBlackAndWhite@Palette@@QAEXAAM@Z (Palette::fadeToBlackAndWhite)
+  void fadeToBlackAndWhite(float& amount);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2aa0 ?animate@Palette@@QAEXHH@Z (Palette::animate)
+  void animate(int32_t start, int32_t count);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2ac0 ?activate@Palette@@QAEXJJ@Z (Palette::activate)
+  void activate(int32_t which, int32_t extract);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2b40 ?tweakPalette@Palette@@QAEXHHPAUVFX_RGB@@@Z (Palette::tweakPalette)
+  void tweakPalette(int32_t start, int32_t count, const VFX_RGB* colors);
+
+ protected:
+  // MCX.EXE 2.99.7.2601 @ 0x006b2dd0 ?loadPaletteInfo@Palette@@IAEJAAVFitIniFile@@@Z (Palette::loadPaletteInfo)
+  int32_t loadPaletteInfo(FitIniFile& fit);
+  // MCX.EXE 2.99.7.2601 @ 0x006b2ee0 ?loadColorRanges@Palette@@IAEJAAVFitIniFile@@@Z (Palette::loadColorRanges)
+  int32_t loadColorRanges(FitIniFile& fit);
+  // MCX.EXE 2.99.7.2601 @ 0x006b3240 ?loadPalette@Palette@@IAEJAAVFitIniFile@@@Z (Palette::loadPalette)
+  int32_t loadPalette(FitIniFile& fit);
+  // MCX.EXE 2.99.7.2601 @ 0x006b3580 ?loadBWPalette@Palette@@IAEJAAVFitIniFile@@@Z (Palette::loadBWPalette)
+  int32_t loadBWPalette(FitIniFile& fit);
+  // MCX.EXE 2.99.7.2601 @ 0x006b3800 ?loadExtractPalette@Palette@@IAEJAAVFitIniFile@@@Z (Palette::loadExtractPalette)
+  int32_t loadExtractPalette(FitIniFile& fit);
+  // MCX.EXE 2.99.7.2601 @ 0x006b3ab0 ?loadDepthHazeTables@Palette@@IAEJAAVFile@@@Z (Palette::loadDepthHazeTables)
+  int32_t loadDepthHazeTables(File& file);
+  // MCX.EXE 2.99.7.2601 @ 0x006b3b20 ?loadFadePalettes@Palette@@IAEJAAVFile@@@Z (Palette::loadFadePalettes)
+  int32_t loadFadePalettes(File& file);
+  // MCX.EXE 2.99.7.2601 @ 0x006b3b80 ?loadAllFadePalettes@Palette@@IAEJAAVFile@@@Z (Palette::loadAllFadePalettes)
+  int32_t loadAllFadePalettes(File& file);
+};
+
+// Palette's errors.
+constexpr int32_t NO_RAM_FOR_PALETTE = -0x5425ffff;
+constexpr int32_t NO_RAM_FOR_FADE_DELTAS = -0x5425fffe;
+constexpr int32_t NO_RAM_FOR_BW_PALETTE = -0x5425fffd;
+constexpr int32_t BAD_DEPTH_TABLE_SIZE = -0x5425fffc;
+constexpr int32_t NO_RAM_FOR_DEPTH_TABLE = -0x5425fffb;
+constexpr int32_t NO_RAM_FOR_FADE_TABLE = -0x5425fffa;
+constexpr int32_t NO_RAM_FOR_EXTRACT_PALETTE = -0x5425fff9;
+
+extern char palettePath[80];  // 0x007aaf3c
+extern Palette* gamePalette;  // 0x007f09a8
+
+// aSystem::activatePalette (0x006151c0): puts `count` colors from `start` on screen. A hook until the window is on
+// SDL (docs/vfx.md); nothing by default.
+extern void (*activatePaletteHook)(const uint8_t* rgb, int32_t start, int32_t count);

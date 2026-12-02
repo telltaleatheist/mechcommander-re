@@ -71,3 +71,32 @@ entry is written just past its memory. The rebuild keeps this, since what follow
 The game's sort lists take their memory from one pool and give it back to another, which refuses it, so that
 memory stays taken until the first pool itself is destroyed (`docs/heaps.md`).
 
+## Fades to another palette are only brightness
+
+When the screen fades from one palette to another (to black and white, or back to normal), the game keeps how far
+each color has to go, but reads it back for the wrong colors: every color moves by the distance of one of the first
+third's reds, greens and blues, the same amount for its red, green and blue. So the fade is really a change of
+brightness, and the last color of the 256 doesn't fade at all. The rebuild keeps this (`docs/vfx.md`).
+
+## A fade to a new color that doesn't start
+
+A fade to a single color (a flash, a fade to black) starts again only when the new color differs from the last one
+in all three of its red, green and blue. A new color that shares one of them with the last carries on from where
+the last fade was. The rebuild keeps this (`docs/vfx.md`).
+
+## Lines drawn through a function come out mirrored
+
+The drawing library can draw a line by calling a function for each point instead of coloring pixels. For a line
+that is wider than it is tall and goes up to the right or down to the left, the points it hands over are mirrored.
+The game never draws lines that way, so nothing on screen shows it (`docs/vfx.md`).
+
+## Shapes that point at their own table
+
+A few of the game's sprite tables have pictures whose place in the table is 0, so the game would read the table's
+own heading as the picture: a "picture" millions of pixels across. The rebuild draws them the same way if the game
+ever asks (`docs/vfx.md`).
+
+## Big numbers turned into whole numbers wrap
+
+Whenever the game turns a fractional number into a whole one, a value too large for a whole number doesn't stop at
+the largest one: it wraps around, so -3 billion becomes about 1.3 billion. The rebuild does the same (`docs/vfx.md`).

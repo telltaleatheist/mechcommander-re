@@ -23,6 +23,8 @@ plain words for players.
 - `fit.md`: the FIT files (`.fit`), the game's typed text settings: the format, the readers, the writers, the quirks.
 - `strings.md`: the game's text from the exe's string table (`cLoadString`).
 - `errors.md`: the error report every assert, fatal error and crash makes (`AssertTest`, `Fatal`).
+- `vfx.md`: the drawing primitives (windows, panes, pixels, lines, copies, shapes) and the palettes and color
+  tables, with the order for the rest of VFX.
 - `heaps.md`: the game's memory pools (`HeapManager`, `UserHeap`), its lists, priority queue and sorting, and the memory routines.
 - `mcgng.md`: MCG-NG (a newer engine for the game's data, MIT) checked against the exe as a cross-check for file
   formats: what it gets right, and where it is wrong.

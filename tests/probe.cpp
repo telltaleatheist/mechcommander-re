@@ -595,3 +595,218 @@ PROBE uint32_t probe_ll_deleted(int32_t* out) {
 
 PROBE void probe_memclear(void* dest, int length) { memclear(dest, length); }
 PROBE void probe_memfill(void* dest, int length) { memfill(dest, length); }
+
+// ---- The VFX drawing library's base (docs/vfx.md). Two windows and four panes, set from the test.
+#include "Vfx/vfx.h"
+
+static WINDOW probeWindows[2];
+static PANE probePanes[4];
+static int32_t probeLinePoints[2 * 65536];
+static uint32_t probeLineCount;
+
+static void probeLinePoint(int32_t x, int32_t y) {
+  if (probeLineCount < 65536) {
+    probeLinePoints[2 * probeLineCount] = x;
+    probeLinePoints[2 * probeLineCount + 1] = y;
+  }
+  ++probeLineCount;
+}
+
+PROBE void probe_vfx_window(int32_t i, uint8_t* buffer, int32_t xMax, int32_t yMax) {
+  probeWindows[i] = WINDOW{buffer, xMax, yMax, nullptr, nullptr};
+}
+PROBE void probe_vfx_pane(int32_t i, int32_t window, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+  probePanes[i] = PANE{&probeWindows[window], x0, y0, x1, y1};
+}
+PROBE int32_t probe_vfx_pixel_write(int32_t pane, int32_t x, int32_t y, int32_t color) {
+  return VFX_pixel_write(&probePanes[pane], x, y, uint8_t(color));
+}
+PROBE int32_t probe_vfx_pixel_read(int32_t pane, int32_t x, int32_t y) {
+  return VFX_pixel_read(&probePanes[pane], x, y);
+}
+// Mode 2 and above call the probe's own function, which records the points (probe_vfx_line_points).
+PROBE int32_t probe_vfx_line_draw(int32_t pane, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t mode,
+                                  intptr_t parm) {
+  if (mode > LD_TRANSLATE) parm = reinterpret_cast<intptr_t>(&probeLinePoint);
+  return VFX_line_draw(&probePanes[pane], x0, y0, x1, y1, mode, parm);
+}
+PROBE uint32_t probe_vfx_line_points(int32_t* out, uint32_t max) {
+  const uint32_t n = probeLineCount;
+  for (uint32_t i = 0; i < n && i < max && i < 65536; ++i) {
+    out[2 * i] = probeLinePoints[2 * i];
+    out[2 * i + 1] = probeLinePoints[2 * i + 1];
+  }
+  probeLineCount = 0;
+  return n;
+}
+PROBE int32_t probe_vfx_pane_wipe(int32_t pane, int32_t color) { return VFX_pane_wipe(&probePanes[pane], color); }
+PROBE int32_t probe_vfx_pane_copy(int32_t source, int32_t sx, int32_t sy, int32_t target, int32_t tx, int32_t ty,
+                                  int32_t fill) {
+  return VFX_pane_copy(&probePanes[source], sx, sy, &probePanes[target], tx, ty, fill);
+}
+PROBE int32_t probe_vfx_shape_draw(int32_t pane, const uint8_t* table, int32_t n, int32_t x, int32_t y,
+                                   int32_t translate) {
+  return translate ? VFX_shape_translate_draw(&probePanes[pane], table, n, x, y)
+                   : VFX_shape_draw(&probePanes[pane], table, n, x, y);
+}
+PROBE void probe_vfx_shape_lookaside(const uint8_t* table) { VFX_shape_lookaside(table); }
+// bounds, origin, resolution, minxy.
+PROBE void probe_vfx_shape_info(const uint8_t* table, int32_t n, uint32_t* out) {
+  out[0] = VFX_shape_bounds(table, n);
+  out[1] = VFX_shape_origin(table, n);
+  out[2] = VFX_shape_resolution(table, n);
+  out[3] = VFX_shape_minxy(table, n);
+}
+PROBE int32_t probe_vfx_shape_count(const uint8_t* table) { return VFX_shape_count(table); }
+PROBE int32_t probe_vfx_shape_list(const uint8_t* table, uint32_t* list) { return VFX_shape_list(table, list); }
+PROBE void probe_vfx_shape_palette(const uint8_t* table, int32_t n, uint8_t* palette) {
+  VFX_shape_palette(table, n, palette);
+}
+PROBE int32_t probe_vfx_shape_colors(const uint8_t* table, int32_t n, uint32_t* colors) {
+  return VFX_shape_colors(table, n, colors);
+}
+PROBE int32_t probe_vfx_shape_set_colors(uint8_t* table, int32_t n, const uint32_t* colors) {
+  return VFX_shape_set_colors(table, n, colors);
+}
+// Shapes drawn in a batch, each record (kind, pane x0, y0, x1, y1, shape number, x, y, result): kind 0 draws,
+// 1 draws translated, into one window over `buffer`; the result is written back.
+PROBE void probe_vfx_shape_batch(uint8_t* buffer, int32_t xMax, int32_t yMax, const uint8_t* table, int32_t* records,
+                                 int32_t n) {
+  WINDOW w{buffer, xMax, yMax, nullptr, nullptr};
+  for (int32_t i = 0; i < n; ++i) {
+    int32_t* r = records + 9 * i;
+    PANE p{&w, r[1], r[2], r[3], r[4]};
+    r[8] = r[0] ? VFX_shape_translate_draw(&p, table, r[5], r[6], r[7]) : VFX_shape_draw(&p, table, r[5], r[6], r[7]);
+  }
+}
+
+// ---- Color: the palette and its tables (test_color.py) ----
+#include <algorithm>
+
+#include "Color/Color.h"
+
+static std::vector<int32_t> paletteShown;  // where, start, count for each activatePalette
+
+// Where a pointer points: buffer * 0x100000 + offset into one of the palette's buffers (0 rgb, 1 the black and white
+// palette, 2 fadeDeltas, 3 the extra palettes, 4 the depth tables, 5 the fade tables, 6 the all fade tables, 7 the
+// .pal data), -1 for null, -2 elsewhere. Sizes as the test reads them.
+static int32_t paletteWhere(const Palette* p, const void* ptr) {
+  if (!ptr) return -1;
+  const uint8_t* bufs[8] = {p->rgb, p->bwPalette, reinterpret_cast<const uint8_t*>(p->fadeDeltas),
+                            p->extractPalettes, reinterpret_cast<const uint8_t*>(p->depthTables), p->fadeTables,
+                            p->allFadeTables, p->paletteData};
+  const int64_t sizes[8] = {int64_t(p->numColors) * 3, 772, p->paletteSize, int64_t(p->numExtractPalettes) * 0x304,
+                            (int64_t(p->numDepthAtHazeLevelTables) << (p->numDepthHazeEntriesShift & 31)) * 4,
+                            int64_t(p->numFadeTables) * 256, int64_t(p->numAllFadeTables) * 256, p->paletteSize};
+  const auto* a = static_cast<const uint8_t*>(ptr);
+  for (int i = 0; i < 8; ++i)
+    if (bufs[i] == a) return i * 0x100000;
+  for (int i = 0; i < 8; ++i)
+    if (bufs[i] && a > bufs[i] && a - bufs[i] <= sizes[i]) return i * 0x100000 + int32_t(a - bufs[i]);
+  return -2;
+}
+
+PROBE Palette* probe_palette_new() {
+  auto* p = new Palette;
+  std::memset(static_cast<void*>(p), 0, sizeof *p);
+  p->init();
+  gamePalette = p;
+  activatePaletteHook = [](const uint8_t* rgb, int32_t start, int32_t count) {
+    paletteShown.insert(paletteShown.end(), {paletteWhere(gamePalette, rgb), start, count});
+  };
+  return p;
+}
+PROBE int32_t probe_palette_init(Palette* p, const char* name) { return p->init(name); }
+PROBE void probe_palette_set_path(const char* path) { std::snprintf(palettePath, sizeof palettePath, "%s", path); }
+
+// The fields in the original's order (0xb8 bytes as 46 numbers); a pointer is where it points.
+PROBE void probe_palette_fields(const Palette* p, int32_t* out) {
+  std::memset(out, 0, 46 * 4);
+  out[0] = int32_t(uint16_t(p->numColors)) | int32_t(uint32_t(uint16_t(p->firstWord)) << 16);
+  out[1] = paletteWhere(p, p->rgb);
+  out[2] = int32_t(p->paletteSize);
+  out[3] = paletteWhere(p, p->bwPalette);
+  out[4] = paletteWhere(p, p->fadeDeltas);
+  out[5] = paletteWhere(p, p->extractPalettes);
+  out[6] = p->maxFadeDelta;
+  out[7] = p->fadeReady;
+  out[8] = p->fadeTarget;
+  out[9] = p->fadeColor[0] | p->fadeColor[1] << 8 | p->fadeColor[2] << 16;
+  out[10] = paletteWhere(p, p->depthTables);
+  out[11] = p->numDepthAtHazeLevelTables;
+  out[12] = paletteWhere(p, p->depthTable);
+  out[13] = p->numDepthHazeEntries;
+  out[14] = p->numDepthHazeEntriesShift;
+  out[15] = p->hazePaletteOffset;
+  std::memcpy(out + 16, p->paletteFileName, 48);
+  out[28] = paletteWhere(p, p->paletteData);
+  out[29] = p->field74;
+  out[30] = p->numBitmapHazeLevelsCopy;
+  out[31] = p->numBitmapHazeLevels;
+  out[32] = p->numColorRanges;
+  out[33] = p->numExtractPalettes;
+  out[34] = p->colorRanges ? 1 : 0;
+  out[35] = int32_t(p->numAllFadeTables);
+  out[36] = int32_t(p->numFadeTables);
+  out[37] = paletteWhere(p, p->fadeTables);
+  out[38] = paletteWhere(p, p->allFadeTables);
+  const int32_t tail[10] = {p->hazeShift, p->hazeOne, p->hazeHalf, p->minHazeDepth, p->maxHazeDepth,
+                            p->altitudeShift, p->maxAltitude};
+  std::memcpy(out + 39, tail, 7 * 4);
+}
+
+PROBE const uint8_t* probe_palette_buffer(const Palette* p, int32_t which) {
+  const uint8_t* bufs[8] = {p->rgb, p->bwPalette, reinterpret_cast<const uint8_t*>(p->fadeDeltas),
+                            p->extractPalettes, reinterpret_cast<const uint8_t*>(p->depthTables), p->fadeTables,
+                            p->allFadeTables, p->paletteData};
+  return bufs[which];
+}
+
+// Each color range as 11 numbers: its palette is this one (1), then the fields in order.
+PROBE void probe_palette_ranges(const Palette* p, int32_t* out) {
+  for (int32_t i = 0; i < p->numColorRanges; ++i, out += 11) {
+    const ColorRange& r = p->colorRanges[i];
+    const int32_t v[11] = {r.palette == p, r.lightSourceFlag, r.depthCueFlag, r.calcLightSource, r.calcDepthCue,
+                           r.baseColorIndex, r.baseRed, r.baseGreen, r.baseBlue, r.maxLitColor, r.maxHazedColor};
+    std::memcpy(out, v, sizeof v);
+  }
+}
+
+// One call by number (test_color.py's OPS); `amount` in and out for the fades.
+PROBE int32_t probe_palette_op(Palette* p, int32_t op, int32_t a, int32_t b, float f, int32_t c, const uint8_t* data,
+                               float* amount) {
+  switch (op) {
+    case 0: return paletteWhere(p, p->getHazePalette(a));
+    case 1: return p->hazePercentAtDepth(f);
+    case 2: return paletteWhere(p, p->depthHazedShadePalette(a, f));
+    case 3: return p->depthHazedShade(a, b, f, c);
+    case 4: return p->findColorRange(a);
+    case 5: return p->findLightToDarkColorRange(a);
+    case 6: p->recalculateDepthVsHazeInfo(a); return 0;
+    case 7: p->fadeToPalette(*amount, data); return 0;
+    case 8: p->fadeToColor(*amount, int8_t(a), int8_t(b), int8_t(c)); return 0;
+    case 9: p->fadeToOriginalPalette(*amount); return 0;
+    case 10: p->fadeToBlackAndWhite(*amount); return 0;
+    case 11: p->activate(a, b); return 0;
+    case 12: p->animate(a, b); return 0;
+    case 13: p->tweakPalette(a, b, reinterpret_cast<const VFX_RGB*>(data)); return 0;
+    case 14: p->copyNormalToExtractPalette(a); return 0;
+    case 15: return p->loadPalette();
+    case 16: return p->loadBWPalette();
+    case 17: return p->loadExtractPalette();
+    case 18: p->fullCycleOff(); return 0;
+  }
+  return 0;
+}
+
+PROBE void probe_palette_statics(int32_t* out) {
+  out[0] = Palette::lastMinDepth;
+  out[1] = Palette::lastMaxDepth;
+  out[2] = Palette::lastHazePercent;
+}
+PROBE int32_t probe_palette_shown(int32_t* out, int32_t max) {
+  const int32_t n = int32_t(paletteShown.size());
+  std::memcpy(out, paletteShown.data(), size_t(std::min(n, max)) * 4);
+  paletteShown.clear();
+  return n;
+}
