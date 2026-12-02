@@ -106,7 +106,7 @@ bool loadStringResources(const char* exePath) {
   return !stringTable.empty();
 }
 
-// MCX.EXE 2.99.7.2601 @ 0x0075aa30 ?cLoadString@@YAHPAUHINSTANCE__@@IPADH@Z (cLoadString)
+// MCX.EXE 2.99.7.2601 @ 0x0075aa30 ?cLoadString@@YAJPAUHINSTANCE__@@IPADH@Z (cLoadString)
 // The buffer cleared, then the string id + languageOffset; the bytes copied (at most bufferSize - 1), 0 for none.
 int cLoadString(void* /*instance*/, uint32_t id, char* buffer, int bufferSize) {
   uint32_t uID = id + uint32_t(languageOffset);

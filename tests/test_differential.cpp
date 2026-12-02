@@ -41,3 +41,8 @@ TEST(diff_fit_write) { EXPECT(run_script("test_fit_write.py")); }
 TEST(diff_cloadstring) { EXPECT(run_script("test_cloadstring.py")); }
 TEST(diff_assert) { EXPECT(run_script("test_assert.py")); }
 TEST(diff_file_more) { EXPECT(run_script("test_file_more.py")); }
+TEST(diff_heap) { EXPECT(run_script("test_heap.py")); }
+TEST(diff_sort) { EXPECT(run_script("test_sort.py")); }
+TEST(diff_pqueue) { EXPECT(run_script("test_pqueue.py")); }
+TEST(diff_llist) { EXPECT(run_script("test_llist.py")); }
+TEST(diff_routines) { EXPECT(run_script("test_routines.py")); }

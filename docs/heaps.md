@@ -1,0 +1,172 @@
+# The memory pools, the lists and the sorting
+
+The game keeps most of its objects in memory pools of its own, `UserHeap`s, rather than the C library's heap: the
+system heap, the interface's, the object types', the objects', logistics', multiplayer's and ABL's three, among
+others (26 places make one). Its lists are `LinkedList`s, its priority queue (path finding) is `PriorityQueue`, and its sorted lists
+(`SortList`) go through the C library's `qsort`. This is how the original does them (`MCX.EXE` 2.99.7.2601, the
+original's `L:\mcx\Lib\Heap.cpp`, `Routines.cpp`, `LList.cpp`, `Pqueue.cpp` and `Object\Sortlist.cpp`) and how the
+port does (`src/Lib/Heap.cpp`, `Routines.cpp`, `LList.cpp`, `Pqueue.cpp`, `src/Object/Sortlist.cpp`,
+`src/crt/qsort.cpp`, MC1-26).
+
+## HeapManager: the reservation
+
+`createHeap(size)` (`0x006470b0`) reserves the memory (`VirtualAlloc`, `MEM_RESERVE`); `commitHeap(size)`
+(`0x00647130`) commits it from the start, and adds `(size / page + 1)` pages to its count, a page more than asked
+whenever the size is a whole number of pages, so the count can pass the reservation's size. `decommitHeap`
+(`0x00647290`) takes whole pages off the count, and hands `VirtualFree` the count itself as the address, so it
+always fails and frees nothing (nothing calls it). `destroy` (`0x00646f50`) releases the memory; `getHeapPtr`
+(`0x00647070`) is null until something is committed.
+
+The fields: `+0x04` the memory, `+0x08` reserved (0 or 1), `+0x0c` the reservation's size, `+0x10` the committed
+count (`tSize`), `+0x14` the caller's address (`owner`), `+0x18` a next heap. The page size comes from
+`GetSystemInfo` (0x1000).
+
+The port (FIX (A)): `createHeap` takes the whole reservation as zeroed memory, as committed pages are; committing only
+counts. `MemoryDump` (`0x00647b50`), which the original calls when an ABL heap can't be made, writes the process's
+whole Windows memory map (`VirtualQuery`) to `memdump.txt`; the port has no such map, and does nothing.
+
+## UserHeap: blocks and a free list
+
+`init(size, name)` (`0x00647d40`) makes the heap one free block, from its start to 16 bytes short of its end
+(rounded down to 4), its body filled with `0xff`, and an end marker there: an in-use block of size 0, with `0x1572`
+at `+8`.
+
+Each block starts with a header:
+
+| Offset | Field |
+|---|---|
+| `+0x0` | its size, header included; bit 0 set while it is in use |
+| `+0x4` | the block just below it in memory (0 for the first) |
+| `+0x8`, `+0xc` | a free block's links in the free list: previous, next |
+
+`malloc` hands out the memory 8 bytes past the header. The free blocks are a ring kept in order of size, and
+`firstNearBlock` (`+0x24`) is meant to point at the smallest.
+
+- **`malloc(size)`** (`0x00648020`): the size plus 8 for the header, rounded up to 4, at least 16. The first free
+  block round the ring from the head that is big enough: with less than 16 bytes over, the whole block is handed
+  out and leaves the ring; otherwise the block keeps the lower part, stays free, and moves to its new place in the
+  ring, and the **top** part is handed out. 0 bytes, a size that wraps, an empty ring or no block big enough: null.
+- **`free(p)`** (`0x00648230`): null or a pointer outside the heap: 0. The block first takes in the free block just
+  above it (`mergeWithLower` `0x00648830`, which also refuses a block not in use, or whose neighbours' links don't
+  point at it, a double free, with a heap check). Then, if the block below it is free, that block grows over it and
+  moves up the ring; otherwise the block goes into the ring before the first block at least as big as it
+  (`relink` `0x00648690`), so before its equals.
+- **`totalCoreLeft`** (`0x00647f70`): every free block's size less 8, round the ring from the block after the head, 0
+  after 10,000 blocks. **`coreLeft`** (`0x00647fd0`): the largest free block's, the one before the head.
+- **`walkHeap(print, skipAllocated)`** (`0x006483c0`): each block's links, start to end; on damage it sets
+  `heapState` (`+0x30`) to `0xbadd0005` and calls `ErrorHandler` (`0x0078def4`, which is `Fatal`) with
+  `Heap check failed.` and the heap's name. With `print`, a line for each block (`Free block at DS:%08X, size = %u`),
+  to the debugger.
+
+The other fields: `+0x1c` the first block, `+0x20` the end marker, `+0x28` the size asked for, `+0x2c`
+`mallocFatals`, `+0x34` the name.
+
+### Quirks (kept)
+
+- **After a split, the head is put back.** `malloc` resorts the block it split, then writes back the head it read
+  when it started, so the ring is in order but its head isn't always the smallest block. Allocations search from
+  that head, so which block a request is cut from follows this.
+- **A failed allocation says nothing.** The code to report it (the heap's totals, a heap walk, `ErrorHandler` with
+  "Allocation Error") is jumped over unconditionally, so `mallocFatals` does nothing: `malloc` returns null.
+- **`free`'s result** is what its last step left in a register: the merged block's size, or the ring's head.
+- **`calloc`** (`0x006483b0`) was never written: it returns null.
+- **`walkHeap`'s text argument** isn't used.
+- `sort` (`0x00648760`), `unlink` (`0x00648700`), `HeapList::addHeap` and `removeHeap` are never called; `sort`
+  reads its block from a register its callers never set. Their steps are written out inline in `malloc`, `free` and
+  `mergeWithLower`, which the port shares as `resort` and `unlinkFrom`.
+
+### The port
+
+- **Addresses (FIX (A)).** The headers' links are 32 bits wide, and the code does arithmetic on them (a block's end
+  is its address plus its size, a size's bit 0 is cleared from an address). On a 64-bit build a pointer doesn't fit,
+  so the links stay 32-bit addresses: each heap is given an address range of its own (`HeapManager::heapAddress`,
+  64 KB aligned, as `VirtualAlloc`'s were), and an address is turned into memory as an offset from it. The heap's
+  memory is the same, byte for byte, as the original's at that address, which the tests check.
+- **Alignment.** Blocks are 4-byte aligned, as in the original. The game's own objects will be bigger on a 64-bit
+  build and hold 8-byte pointers; whether they need 8-byte blocks is a question for the stories that put them in
+  these heaps.
+- `ErrorHandler` is `Fatal`; `walkHeap`'s lines go to `heapDebugOutput`, nothing by default (FIX (A),
+  `OutputDebugStringA`). `owner` is 0: the caller's address means nothing here.
+- **FIX (bug):** `totalCoreLeft` with no free block (a full heap) reads address `0x0c` in the original and crashes
+  (`RepairScreen::display` calls it); the port returns 0.
+- Not ported, as nothing calls them: `HeapList::dumpLog` (`heap.dump.log`) and its `getStringFromMap` (the linker
+  map), `VMQuery`, `GetMemStorageText`, `GetProtectText`, `ConstructRgnInfoLine`, `ConstructBlkInfoLine` (the
+  Windows memory map, for `MemoryDump`). `textToLong` and `longToText`, also unused, are ported.
+- `File` and `PacketFile` still take their memory from the C++ heap (`docs/fastfile.md`, `docs/packetfile.md`). They
+  move to `systemHeap` when the startup that makes it is ported.
+
+## Routines
+
+`memclear` (`0x0064d9e0`) and `memfill` (`0x0064da60`) write zeros and `0xff` bytes: a byte at a time to a 4-byte
+boundary, then dwords, then bytes. Each has an MMX path beside it, taken when `Processor` (`0x007ab10c`) is 2, with
+8-byte steps and the same result. The port takes the plain path (FIX (A), `docs/platform.md`). A negative length
+writes on until it faults in the original; the port writes nothing (FIX (bug)). Nothing calls `memfill`.
+
+## Sorting
+
+### The C library's qsort
+
+`qsort` (`0x00761a7b`), Visual C++ 6's, sorts `SortList`s and, directly, the movers by distance
+(`SortMoverList`), the mission results, the mech bar's buttons, the tactical map's weapons and the multiplayer
+session lists. Equal items are left in whatever order its steps put them in, so the port has it step for step
+(`src/crt/qsort.cpp`) rather than today's library's; the other callers use it when they are ported.
+
+- 8 items or fewer: the largest is swapped to the end, again and again (of equal largest, the first).
+- More: the middle item is swapped to the front as the pivot. From the left, items `<=` it are passed over; from the
+  right, items `>=` it; the two stopped items are swapped, until they cross; the pivot goes to where the right one
+  stopped. The smaller side is sorted next, the larger kept on a stack of 30.
+
+### SortList
+
+A list of `(float value, long id)` pairs (`init` `0x006b4d90`, from `objectCache`). `clear` (`0x006b4dd0`) numbers
+the ids from 0 and sets every value to about `3.4e38`, or about `-3.4e38`; `sort` (`0x006b4ea0`) sorts ascending or
+descending through `qsort` with `ascendingCompare` (`0x006b4e60`) or `descendingCompare` (`0x006b4e20`).
+
+- **NaNs.** The comparisons' second test is the x87's "less" flag, which an unordered compare also sets: against a
+  NaN, `descendingCompare` gives 1 and `ascendingCompare` -1, never 0. The port does the same.
+- **The list is never given back.** `destroy` (`0x006b4ee0`) frees it to `systemHeap`, though it came from
+  `objectCache`; `systemHeap`'s `free` turns away a pointer outside it, so the memory stays taken until
+  `objectCache` itself goes. Kept.
+
+### PriorityQueue
+
+A binary heap of 16-byte nodes (`key`, `id`, two more), smallest key on top, used by path finding. Node 0 is a
+sentinel with `keyMinimum`'s key and id -1; the items are from 1.
+
+- `insert` (`0x006c52a0`) puts the node last and moves it up past every parent whose key is the same or larger
+  (`upHeap` `0x006c5200`), so a new node goes above its equals. `remove` (`0x006c53b0`) takes the top, puts the last
+  there and moves it down while a child is smaller (`downHeap` `0x006c52f0`); of two equal children, the left.
+  `remove` doesn't check for an empty queue. `change` (`0x006c5410`) moves a node up or down for its new key;
+  `find` (`0x006c5450`) gives the first index with the id, from the sentinel, or 0.
+- **One past its room.** `init` (`0x006c51b0`) takes room for `maxItems + 2` nodes and sets the limit to
+  `maxItems + 2`, but node 0 is the sentinel, so a full queue writes its last node 16 bytes past its memory, over
+  the next block's header. Kept: the port writes the same bytes into the heap.
+- **A key at `keyMinimum`** or below moves up into the sentinel and loops there for ever. The port stops at the top
+  (FIX (bug)).
+
+## Lists
+
+`LinkedList` (`0x0064c730`–`0x0064c900`) is a head and a tail of `Link`s, each with a `next` and a virtual
+destructor: `AddToHead`, `AddToTail`, `InsertAfter`, `Remove` (with the link before it, or searched for from the
+head), `Destroy` (remove, then delete), `Kill` (delete them all), `Traverse` and `Count`. A link removed, or added at
+the tail, keeps its `next`, so adding a link that was in a list once can bring the rest of its old chain in after
+the tail. Kept.
+
+## The checks
+
+Each against the original running in the emulator (`docs/testing.md`), its heaps given the port's addresses:
+
+- `test_heap.py`: five heaps (a page, odd sizes, 64 KB, 1 MB), each through thousands of random `malloc` and `free`
+  calls (sizes from 0 to past the heap, any order, double frees, null, outside pointers), filled until `malloc` fails
+  and emptied; after each call the result, the fields and the heap's whole memory; `totalCoreLeft`, `coreLeft` and
+  `walkHeap`'s listings; three kinds of damaged header found and reported; the commit counts; `destroy`; `calloc`;
+  `textToLong`, `longToText`.
+- `test_sort.py`: `qsort` on every length to 40 and longer, items of 4 to 16 bytes, keys with many ties, sorted,
+  reversed and random, by an int comparison and by the exe's float comparisons (ties, both zeros, infinities,
+  NaNs): the result and every comparison, in order (7 million). `SortList` on two heaps.
+- `test_pqueue.py`: five queues through thousands of random inserts, removes, changes and finds, most keys tied: the
+  results, the fields and the heap's memory after each; a queue filled one past its room; a key at `keyMinimum`
+  (the original is shown not to return).
+- `test_llist.py`: 6,000 random list steps: the head, the tail, every link's `next` and the deletions in order.
+- `test_routines.py`: `memclear` and `memfill` from every alignment over many lengths, on both of the original's
+  paths.

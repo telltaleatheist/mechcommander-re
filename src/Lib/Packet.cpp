@@ -60,7 +60,7 @@ void PacketFile::atClose() {
   clear();
 }
 
-// MCX.EXE 2.99.7.2601 @ 0x0064cfb0 ?checkSumFile@PacketFile@@IAEJXZ (PacketFile::checkSumFile)
+// MCX.EXE 2.99.7.2601 @ 0x0064cfb0 ?checkSumFile@PacketFile@@QAEJXZ (PacketFile::checkSumFile)
 // The sum of the bytes after the first 4 (it reads the whole length from 4, so the last 4 read past the end).
 int32_t PacketFile::checkSumFile() {
   uint32_t at = logicalPosition;
@@ -125,7 +125,7 @@ void PacketFile::close() {
   File::close();
 }
 
-// MCX.EXE 2.99.7.2601 @ 0x0064d210 ?readPacketOffset@PacketFile@@IAEJJPAJ@Z (PacketFile::readPacketOffset)
+// MCX.EXE 2.99.7.2601 @ 0x0064d210 ?readPacketOffset@PacketFile@@QAEJJPAJ@Z (PacketFile::readPacketOffset)
 // With no table in memory every entry reads as 0xffffffff: type 7 at 0x1fffffff. Past the end, 0xffffffff and
 // no type.
 uint32_t PacketFile::readPacketOffset(int32_t packet, int32_t* type) {

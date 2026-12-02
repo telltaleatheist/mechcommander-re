@@ -67,6 +67,12 @@ add_library(mcgcore STATIC
   src/Lib/lzcomp.cpp
   src/Lib/lzdecomp.cpp
   src/Lib/win32file.cpp
+  src/Lib/Heap.cpp
+  src/Lib/LList.cpp
+  src/Lib/Pqueue.cpp
+  src/Lib/Routines.cpp
+  src/Object/Sortlist.cpp
+  src/crt/qsort.cpp
 )
 target_include_directories(mcgcore PUBLIC src)
 target_compile_definitions(mcgcore PRIVATE MCG_VERSION="${MCG_VERSION}" MCG_BUILD_NUMBER=${MCG_BUILD_NUMBER})

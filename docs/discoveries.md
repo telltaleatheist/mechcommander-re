@@ -54,3 +54,20 @@ never filled. The format keeps each one as an entry pointing at the next real on
 
 Every error, assert or crash writes `default.1st` (where it happened, written first in case the rest fails) and then
 `default.err` (the whole report the error dialog shows), in the game's folder (`docs/errors.md`).
+
+## Ties sorted the 1999 way
+
+When the game sorts things that come out equal (movers at the same distance, results with the same score), which
+one comes first is decided by the steps of the sort in the compiler's library of 1999, not by any rule. The rebuild
+copies those steps exactly, so ties fall the same way as in the original (`docs/heaps.md`).
+
+## A path-finding queue one slot short
+
+The queue path finding uses keeps one slot for a marker, but counts it as room, so when it fills completely its last
+entry is written just past its memory. The rebuild keeps this, since what follows depends on it (`docs/heaps.md`).
+
+## Sort lists that are never given back
+
+The game's sort lists take their memory from one pool and give it back to another, which refuses it, so that
+memory stays taken until the first pool itself is destroyed (`docs/heaps.md`).
+

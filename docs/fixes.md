@@ -32,6 +32,14 @@ Fixes that change play sit behind the one bug-fix switch, off for the differenti
 | FIX (bug) | `src/Lib/aError.cpp` `Fatal` | `0x00644180` | The line starts empty, so a long message or a second message alone doesn't report the stack's bytes. |
 | FIX (A) | `src/main.cpp` `loadStringResources`, `cLoadString` | `0x0075aa30` | The strings are read from the player's `MCX.EXE` (its `RT_STRING` table, Windows-1252) instead of `LoadStringA` (`docs/strings.md`). |
 | FIX (A) | `src/main.cpp` `AssertTest` | `0x0075e800` | The symbols, stack walk, details, dialog, cursor, shutdown and exit go through hooks the frontend sets (`docs/errors.md`). |
+| FIX (A) | `src/Lib/Heap.cpp` `HeapManager::createHeap`, `commitHeap`, `decommitHeap`, `destroy` | `0x006470b0`, `0x00647130`, `0x00647290`, `0x00646f50` | `VirtualAlloc`'s reservation is plain zeroed memory; commit and decommit only count, as the original's do (`docs/heaps.md`). |
+| FIX (A) | `src/Lib/Heap.h` `HeapBlock`, `HeapManager::heapAddress` | `UserHeap` (`0x00647d40`–`0x00648830`) | The blocks' links stay 32-bit addresses, in an address range each heap is given, so a 64-bit build keeps the original's bookkeeping byte for byte. |
+| FIX (A) | `src/Lib/Heap.cpp` `HeapManager::MemoryDump` | `0x00647b50` | Does nothing: the Windows memory map it writes to `memdump.txt` has no counterpart. |
+| FIX (A) | `src/Lib/Heap.cpp` `UserHeap::walkHeap` | `0x006483c0` | Its listing goes to `heapDebugOutput`, not `OutputDebugStringA`. |
+| FIX (bug) | `src/Lib/Heap.cpp` `UserHeap::totalCoreLeft` | `0x00647f70` | With no free block (a full heap) it is 0; the original reads address `0x0c` and crashes. |
+| FIX (A) | `src/Lib/Routines.cpp` `memclear`, `memfill` | `0x0064d9e0`, `0x0064da60` | The plain path, not the MMX one beside it (the same result). |
+| FIX (bug) | `src/Lib/Routines.cpp` `memclear`, `memfill` | `0x0064d9e0`, `0x0064da60` | A negative length writes nothing; the original writes on until it faults. |
+| FIX (bug) | `src/Lib/Pqueue.cpp` `PriorityQueue::upHeap` | `0x006c5200` | A key at `keyMinimum` or below stops at the top; the original loops in the sentinel for ever. |
 
 ## Candidates
 
@@ -50,8 +58,8 @@ place it is made, when the code it touches is ported.
 | FIX (A) | `LinkUp/SessionManager.cpp` | DirectPlay 3 and its lobby, through COM: no SDL stand-in; to decide later. |
 | FIX (A) | `_WinMain@16`, `ReadRegistry`, `CheckRegistryVersionNumber`, `ScanCards`, `MyGetUserName`, `SessionManager` | The registry: a settings file in the player's write folder. |
 | FIX (A) | The save and delete callbacks | Win32 file calls: as `src/Lib/win32file.cpp` does for `File`. |
-| FIX (A) | `HeapManager::createHeap`, `commitHeap`, `aPort::init` | `VirtualAlloc` reserve and commit: plain allocation. |
-| FIX (A) | `UpdateDisplay`, `blankScreen`, `memclear`, `memfill`, `DrawTransparent` | MMX loops beside plain ones, chosen by `Processor`: the plain path. |
+| FIX (A) | `aPort::init` | `VirtualAlloc` reserve and commit: plain allocation (as `HeapManager`, above). |
+| FIX (A) | `UpdateDisplay`, `blankScreen`, `DrawTransparent` | MMX loops beside plain ones, chosen by `Processor`: the plain path (as `memclear` and `memfill`, above). |
 | FIX (A) | `aSystem::start` `0x00612c10` | `cpuid` check for a Pentium: always passes. |
 | FIX (A) | `vfx.lib` (`Vfxa.obj`, `Vfx3d.obj`, 65 functions) | x86 assembly drawing primitives (`vfxa.asm`, `vfx3d.asm`) whose source we don't have: C++ that draws the same pixels. |
 | FIX (A) | `main.cpp` (`ProcessException`, `InitStackWalk`, `SendMail`, `ErrorDialogProc`) | The crash reporter's `imagehlp` stack walk, MAPI mail and dialog: a plain report. |

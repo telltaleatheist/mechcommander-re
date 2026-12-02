@@ -418,3 +418,180 @@ PROBE void probe_lzc_state(uint8_t* table, uint32_t* out) {
   out[4] = lzcState.bitOffset;
   out[5] = lzcState.k;
 }
+
+// ---- The memory pools, the lists, the sorts and the memory routines (docs/heaps.md). Addresses in the heaps are
+// the heaps' 32-bit addresses, as the original's.
+#include <cstdio>
+#include <string>
+#include <new>
+#include <vector>
+
+#include "Lib/Heap.h"
+#include "Lib/LList.h"
+#include "Lib/Pqueue.h"
+#include "Lib/Routines.h"
+#include "Object/Sortlist.h"
+#include "crt/qsort.h"
+
+static std::string heapOutput;  // walkHeap's lines and ErrorHandler's calls, as the test's stubs record them
+PROBE void probe_heap_hooks() {
+  heapDebugOutput = [](const char* line) { heapOutput += line; };
+  ErrorHandler = [](uint32_t code, const char* message, const char* message2) {
+    char head[32];
+    std::snprintf(head, sizeof head, "ERR %08X ", code);
+    heapOutput += head;
+    heapOutput += message ? message : "(null)";
+    heapOutput += message2 ? "|+" : "|";
+  };
+}
+PROBE const char* probe_heap_output() { return heapOutput.c_str(); }
+PROBE void probe_heap_output_clear() { heapOutput.clear(); }
+
+PROBE UserHeap* probe_heap_new() { return new UserHeap; }
+PROBE void probe_heap_delete(UserHeap* h) { delete h; }
+PROBE int32_t probe_heap_init(UserHeap* h, uint32_t address, uint32_t size, const char* name) {
+  HeapManager::nextHeapAddress = address;
+  return h->init(size, name);
+}
+PROBE int32_t probe_heap_create(UserHeap* h, uint32_t address, uint32_t size) {
+  HeapManager::nextHeapAddress = address;
+  return h->createHeap(size);
+}
+PROBE int32_t probe_heap_commit(UserHeap* h, uint32_t size) { return h->commitHeap(size); }
+PROBE int32_t probe_heap_decommit(UserHeap* h, uint32_t size) { return h->decommitHeap(size); }
+PROBE int32_t probe_heap_has_ptr(UserHeap* h) { return h->getHeapPtr() != nullptr; }
+PROBE void probe_heap_destroy(UserHeap* h) { h->destroy(); }
+PROBE void probe_heapmanager_destroy(UserHeap* h) { h->HeapManager::destroy(); }
+PROBE uint32_t probe_heap_malloc(UserHeap* h, uint32_t size) {
+  void* p = h->malloc(size);
+  return p ? h->addressOf(p) : 0;
+}
+// free of a 32-bit address; one outside the heap is handed over as a pointer outside it.
+PROBE int32_t probe_heap_free(UserHeap* h, uint32_t address) {
+  if (address == 0) return h->free(nullptr);
+  if (h->heap == nullptr || address < h->heapAddress || address - h->heapAddress > h->totalSize) {
+    static uint8_t outside[16];
+    return h->free(outside);
+  }
+  return h->free(h->at(address));
+}
+PROBE uint32_t probe_heap_total_core_left(UserHeap* h) { return h->totalCoreLeft(); }
+PROBE uint32_t probe_heap_core_left(UserHeap* h) { return h->coreLeft(); }
+PROBE void probe_heap_walk(UserHeap* h, int32_t printIt, int32_t skipAllocated) { h->walkHeap(printIt, skipAllocated); }
+PROBE int32_t probe_heap_last_error(UserHeap* h) { return h->getLastError(); }
+PROBE void* probe_heap_calloc(UserHeap* h, uint32_t size) { return h->calloc(size); }
+// The heap's memory, from its address for its size.
+PROBE const uint8_t* probe_heap_memory(UserHeap* h) { return h->heap; }
+PROBE void probe_heap_poke(UserHeap* h, uint32_t address, uint32_t value) { std::memcpy(h->at(address), &value, 4); }
+// memReserved, totalSize, committedSize, heapStart, heapEnd, firstNearBlock, heapSize, mallocFatals, heapState,
+// whether it has a name.
+PROBE void probe_heap_fields(UserHeap* h, uint32_t* out) {
+  out[0] = uint32_t(h->memReserved);
+  out[1] = h->totalSize;
+  out[2] = h->committedSize;
+  out[3] = h->heapStart;
+  out[4] = h->heapEnd;
+  out[5] = h->firstNearBlock;
+  out[6] = h->heapSize;
+  out[7] = uint32_t(h->mallocFatals);
+  out[8] = h->heapState;
+  out[9] = h->heapName != nullptr;
+}
+PROBE uint32_t probe_text_to_long(const char* text) { return textToLong(text); }
+PROBE int32_t probe_long_to_text(char* result, int32_t num, uint32_t bufLen) { return longToText(result, num, bufLen); }
+PROBE void probe_set_heaps(UserHeap* system, UserHeap* objects) {
+  systemHeap = system;
+  objectCache = objects;
+}
+
+// qsort with a comparison by kind: 0 a signed 32-bit key at the item's start, 1 ascendingCompare, 2
+// descendingCompare. Each comparison's two item indexes are recorded.
+static std::vector<int32_t> sortCalls;
+static const uint8_t* sortBase;
+static uint32_t sortWidth;
+static int sortKind;
+static int probeCompare(const void* a, const void* b) {
+  sortCalls.push_back(int32_t((static_cast<const uint8_t*>(a) - sortBase) / sortWidth));
+  sortCalls.push_back(int32_t((static_cast<const uint8_t*>(b) - sortBase) / sortWidth));
+  if (sortKind == 1) return ascendingCompare(a, b);
+  if (sortKind == 2) return descendingCompare(a, b);
+  int32_t x, y;
+  std::memcpy(&x, a, 4);
+  std::memcpy(&y, b, 4);
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+PROBE uint32_t probe_qsort(uint8_t* base, uint32_t num, uint32_t width, int kind) {
+  sortCalls.clear();
+  sortBase = base;
+  sortWidth = width ? width : 1;
+  sortKind = kind;
+  crt_qsort(base, num, width, probeCompare);
+  return uint32_t(sortCalls.size() / 2);
+}
+PROBE void probe_qsort_calls(int32_t* out) { std::memcpy(out, sortCalls.data(), sortCalls.size() * 4); }
+
+PROBE SortList* probe_sortlist_new() { return new SortList; }
+PROBE int32_t probe_sortlist_init(SortList* s, int32_t size) { return s->init(size); }
+PROBE void probe_sortlist_clear(SortList* s, int32_t setToMin) { s->clear(setToMin); }
+PROBE void probe_sortlist_sort(SortList* s, int32_t descending) { s->sort(descending); }
+PROBE void probe_sortlist_destroy(SortList* s) { s->destroy(); }
+PROBE uint32_t probe_sortlist_list(SortList* s) { return s->list ? objectCache->addressOf(s->list) : 0; }
+PROBE int32_t probe_sortlist_size(SortList* s) { return s->maxSize; }
+
+PROBE PriorityQueue* probe_pq_new() { return new PriorityQueue; }
+PROBE int32_t probe_pq_init(PriorityQueue* q, int32_t max, int32_t keyMin) { return q->init(max, keyMin); }
+PROBE int32_t probe_pq_insert(PriorityQueue* q, int32_t* node) {
+  PQNode n;
+  std::memcpy(&n, node, 16);
+  return q->insert(n);
+}
+PROBE void probe_pq_remove(PriorityQueue* q, int32_t* node) {
+  PQNode n;
+  q->remove(n);
+  std::memcpy(node, &n, 16);
+}
+PROBE void probe_pq_change(PriorityQueue* q, int32_t index, int32_t key) { q->change(index, key); }
+PROBE int32_t probe_pq_find(PriorityQueue* q, int32_t id) { return q->find(id); }
+PROBE void probe_pq_destroy(PriorityQueue* q) { q->destroy(); }
+// The list's address in systemHeap, maxItems, numItems, keyMinimum.
+PROBE void probe_pq_fields(PriorityQueue* q, int32_t* out) {
+  out[0] = q->pqList ? int32_t(systemHeap->addressOf(q->pqList)) : 0;
+  out[1] = q->maxItems;
+  out[2] = q->numItems;
+  out[3] = q->keyMinimum;
+}
+
+// Links that record their deletion and keep their memory, so a deleted one's address is never reused.
+struct ProbeLink : Link {
+  int32_t id;
+  explicit ProbeLink(int32_t i) : id(i) {}
+  ~ProbeLink() override;
+  static void operator delete(void*) {}
+};
+static std::vector<int32_t> deletedLinks;
+ProbeLink::~ProbeLink() { deletedLinks.push_back(id); }
+PROBE LinkedList* probe_ll_new() { return new LinkedList; }
+PROBE Link* probe_link_new(int32_t id) { return new ProbeLink(id); }
+// A deleted link made again in its own memory (its next null), so the test can use it again.
+PROBE void probe_link_revive(Link* l, int32_t id) { new (l) ProbeLink(id); }
+PROBE void probe_link_set_next(Link* l, Link* next) { l->next = next; }
+PROBE Link* probe_link_next(Link* l) { return l->next; }
+PROBE Link* probe_ll_head(LinkedList* ll) { return ll->head; }
+PROBE Link* probe_ll_tail(LinkedList* ll) { return ll->tail; }
+PROBE void probe_ll_add_head(LinkedList* ll, Link* l) { ll->AddToHead(l); }
+PROBE void probe_ll_add_tail(LinkedList* ll, Link* l) { ll->AddToTail(l); }
+PROBE void probe_ll_insert_after(LinkedList* ll, Link* after, Link* l) { ll->InsertAfter(after, l); }
+PROBE void probe_ll_remove(LinkedList* ll, Link* l, Link* prev) { ll->Remove(l, prev); }
+PROBE void probe_ll_destroy(LinkedList* ll, Link* l, Link* prev) { ll->Destroy(l, prev); }
+PROBE void probe_ll_kill(LinkedList* ll) { ll->Kill(); }
+PROBE int32_t probe_ll_traverse(LinkedList* ll, Link** current) { return ll->Traverse(*current); }
+PROBE uint32_t probe_ll_count(LinkedList* ll) { return ll->Count(); }
+PROBE uint32_t probe_ll_deleted(int32_t* out) {
+  std::memcpy(out, deletedLinks.data(), deletedLinks.size() * 4);
+  uint32_t n = uint32_t(deletedLinks.size());
+  deletedLinks.clear();
+  return n;
+}
+
+PROBE void probe_memclear(void* dest, int length) { memclear(dest, length); }
+PROBE void probe_memfill(void* dest, int length) { memfill(dest, length); }

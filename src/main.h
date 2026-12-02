@@ -10,7 +10,7 @@ extern int32_t languageOffset;  // 0x0080a86c: added to every string id (0 for t
 // from the running exe). False when the file can't be read or has no strings.
 bool loadStringResources(const char* exePath);
 
-// MCX.EXE 2.99.7.2601 @ 0x0075aa30 ?cLoadString@@YAHPAUHINSTANCE__@@IPADH@Z (cLoadString)
+// MCX.EXE 2.99.7.2601 @ 0x0075aa30 ?cLoadString@@YAJPAUHINSTANCE__@@IPADH@Z (cLoadString)
 int cLoadString(void* instance, uint32_t id, char* buffer, int bufferSize);
 
 // --- AssertTest (docs/errors.md) ---
