@@ -25,6 +25,7 @@ plain words for players.
 - `errors.md`: the error report every assert, fatal error and crash makes (`AssertTest`, `Fatal`).
 - `vfx.md`: the drawing primitives (windows, panes, pixels, lines, copies, shapes) and the palettes and color
   tables, with the order for the rest of VFX.
+- `fonts.md`: the bitmap fonts (`.FNT`) and the line font (`font.bin`): their formats and how they are drawn.
 - `heaps.md`: the game's memory pools (`HeapManager`, `UserHeap`), its lists, priority queue and sorting, and the memory routines.
 - `mcgng.md`: MCG-NG (a newer engine for the game's data, MIT) checked against the exe as a cross-check for file
   formats: what it gets right, and where it is wrong.

@@ -181,8 +181,7 @@ Ported here: windows, panes, pixels, lines, wipes, copies, shape drawing and the
 `vfx.lib`'s 65), and `Color.cpp` but the editor's and `cycleColors`. What remains, in the order the next stories take
 it (each with its callers):
 
-1. **Fonts and text:** `VFX_font_height`, `_character_width`, `_character_draw`, `_string_draw` (`0x00771488` on),
-   with `Engine/font.cpp` (`Font`). The interface needs them first.
+1. ~~**Fonts and text**~~: done in MC1-29 (`docs/fonts.md`).
 2. **The game's C++ shape drawing:** `Vfx/vfx_translatedraw.cpp` (`AG_shape_draw`, `AG_shape_translate_draw`,
    `AG_shape_lookaside`), `vfx_transform.cpp` (`AG_shape_transform`, `_fill`, `CopySprite`), `fastshp.cpp`
    (`fastShapeDraw`), `vfx_map_polygon.cpp` (`AG_pixel_write`, `DrawTransparent`, `AG_StatusBar`), `vfxtile.cpp`

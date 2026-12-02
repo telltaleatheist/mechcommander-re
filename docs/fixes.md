@@ -47,6 +47,7 @@ Fixes that change play sit behind the one bug-fix switch, off for the differenti
 | FIX (bug) | `src/Vfx/vfxa.cpp` `VFX_shape_palette`, `VFX_shape_colors`, `VFX_shape_list` | `0x00771f8e`, `0x00771fd9`, `0x0077207e` | A count of 0 does nothing (`_list` returns 1); the original runs on through 2^32 entries. |
 | FIX (bug) | `src/Lib/Cident.cpp` `FullPathFileName::init` | `0x00644940` | A null extension is left off; the original measures it first and faults. |
 | FIX (A) | `src/Color/Color.h` `activatePaletteHook` | `aSystem::activatePalette` `0x006151c0` (4 sites) | The palette put on screen through DirectDraw: a hook, set when the window is on SDL. |
+| FIX (bug) | `src/Vfx/vfxa.cpp` `VFX_character_draw` | `0x007714bb` | A font of no rows, or a character of negative width, draws nothing; the original counts down from 0 through 2^32. No shipped font has either (`docs/fonts.md`). |
 
 ## Candidates
 
@@ -68,6 +69,6 @@ place it is made, when the code it touches is ported.
 | FIX (A) | `aPort::init` | `VirtualAlloc` reserve and commit: plain allocation (as `HeapManager`, above). |
 | FIX (A) | `UpdateDisplay`, `blankScreen`, `DrawTransparent` | MMX loops beside plain ones, chosen by `Processor`: the plain path (as `memclear` and `memfill`, above). |
 | FIX (A) | `aSystem::start` `0x00612c10` | `cpuid` check for a Pentium: always passes. |
-| FIX (A) | `vfx.lib` (`Vfxa.obj`, `Vfx3d.obj`, 65 functions) | x86 assembly drawing primitives (`vfxa.asm`, `vfx3d.asm`) whose source we don't have: C++ that draws the same pixels. The first 19 are done (above, MC1-27); the order for the rest is in `docs/vfx.md`. |
+| FIX (A) | `vfx.lib` (`Vfxa.obj`, `Vfx3d.obj`, 65 functions) | x86 assembly drawing primitives (`vfxa.asm`, `vfx3d.asm`) whose source we don't have: C++ that draws the same pixels. The first 23 are done (above, MC1-27, MC1-29); the order for the rest is in `docs/vfx.md`. |
 | FIX (A) | `main.cpp` (`ProcessException`, `InitStackWalk`, `SendMail`, `ErrorDialogProc`) | The crash reporter's `imagehlp` stack walk, MAPI mail and dialog: a plain report. |
 | FIX (A) | `DoExitToZone1`, `DoExitToMplayer` | `CreateProcess` to start the Zone.com and Mplayer clients: gone services. |

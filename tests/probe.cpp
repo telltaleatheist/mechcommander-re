@@ -810,3 +810,66 @@ PROBE int32_t probe_palette_shown(int32_t* out, int32_t max) {
   paletteShown.clear();
   return n;
 }
+
+// ---- Fonts: VFX's bitmap fonts (test_vfx_fonts.py) and the line font (test_font.py) ----
+#include "Engine/font.h"
+
+PROBE int32_t probe_vfx_font_height(const uint8_t* font) { return VFX_font_height(font); }
+PROBE int32_t probe_vfx_character_width(const uint8_t* font, int32_t c) { return VFX_character_width(font, c); }
+PROBE int32_t probe_vfx_character_draw(int32_t pane, int32_t x, int32_t y, const uint8_t* font, int32_t c,
+                                       const uint8_t* xlat) {
+  return VFX_character_draw(&probePanes[pane], x, y, font, c, xlat);
+}
+PROBE int32_t probe_vfx_string_draw(int32_t pane, int32_t x, int32_t y, const uint8_t* font, const char* s,
+                                    const uint8_t* xlat) {
+  return VFX_string_draw(&probePanes[pane], x, y, font, s, xlat);
+}
+
+// Where a pointer into the font's file is: -1 the not-looked-up marker, 0 null, else 0x10000 plus its offset.
+static int32_t fontWhere(const Font* f, const uint8_t* p) {
+  if (p == Font::NOT_LOOKED_UP) return -1;
+  if (!p) return 0;
+  return 0x10000 + int32_t(p - f->data);
+}
+PROBE Font* probe_font_new() {
+  auto* f = new Font;
+  return f;
+}
+PROBE void probe_font_set_path(const char* path) { std::snprintf(fontPath, sizeof fontPath, "%s", path); }
+PROBE int32_t probe_font_init(Font* f, const char* name) { return f->init(name); }
+// x, y, color, height, the scale's bits, field14, scaled, data (1 when set), then the 256 letters (fontWhere).
+PROBE void probe_font_fields(const Font* f, int32_t* out) {
+  out[0] = f->x;
+  out[1] = f->y;
+  out[2] = int32_t(f->color);
+  out[3] = f->height;
+  std::memcpy(out + 4, &f->scale, 4);
+  out[5] = f->field14;
+  out[6] = f->scaled;
+  out[7] = f->data != nullptr;
+  for (int i = 0; i < 256; ++i) out[8 + i] = fontWhere(f, f->letters[i]);
+}
+PROBE void probe_font_set(Font* f, int32_t x, int32_t y, uint32_t color, float scale, int32_t scaled) {
+  f->x = x;
+  f->y = y;
+  f->color = color;
+  f->scale = scale;
+  f->scaled = scaled;
+}
+// One call by number (test_font.py's OPS); pane -1 is null.
+PROBE int32_t probe_font_op(Font* f, int32_t op, int32_t a, int32_t b, const char* text, int32_t color,
+                            int32_t pane) {
+  PANE* p = pane < 0 ? nullptr : &probePanes[pane];
+  switch (op) {
+    case 0: return fontWhere(f, f->find(uint8_t(a)));
+    case 1: return fontWhere(f, f->findLetter(uint8_t(a)));
+    case 2: return f->printWidth(uint8_t(a));
+    case 3: return f->printWidth(text, a);
+    case 4: return f->print(uint8_t(a), p);
+    case 5: f->print(text, color, p); return 0;
+    case 6: f->print(a, b, text, color, p); return 0;
+    case 7: return f->printToNewline(text, color, p);
+    case 8: return f->printToNewline(a, b, text, color, p);
+  }
+  return 0;
+}

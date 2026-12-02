@@ -73,6 +73,7 @@ add_library(mcgcore STATIC
   src/Lib/Routines.cpp
   src/Lib/Cident.cpp
   src/Color/Color.cpp
+  src/Engine/font.cpp
   src/Object/Sortlist.cpp
   src/Vfx/vfxa.cpp
   src/crt/qsort.cpp

@@ -49,3 +49,5 @@ TEST(diff_routines) { EXPECT(run_script("test_routines.py")); }
 TEST(diff_vfx) { EXPECT(run_script("test_vfx.py")); }
 TEST(diff_vfx_shapes) { EXPECT(run_script("test_vfx_shapes.py")); }
 TEST(diff_color) { EXPECT(run_script("test_color.py")); }
+TEST(diff_vfx_fonts) { EXPECT(run_script("test_vfx_fonts.py")); }
+TEST(diff_font) { EXPECT(run_script("test_font.py")); }

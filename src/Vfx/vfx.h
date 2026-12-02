@@ -87,3 +87,25 @@ int32_t VFX_shape_list(const uint8_t* shapeTable, uint32_t* indexList);
 
 // The translation table VFX_shape_translate_draw looks each color up in (0x007a995c, 256 bytes).
 extern uint8_t VFX_shape_xlat[256];
+
+// A bitmap font (the .FNT files in data\fonts\): a 16-byte head, char_count offsets from the font's start, one for
+// each character, and at each a character: its width (32 bits), then width by height bytes, row after row.
+// docs/fonts.md.
+struct FONT {
+  int32_t version;          // +0x00 "1." and two zeros
+  int32_t char_count;       // +0x04 the offsets' count (140, 280 or 770); not read by the drawing
+  int32_t char_height;      // +0x08
+  int32_t font_background;  // +0x0c not read by the drawing
+  uint32_t char_offset[256];  // +0x10 (the drawing reads 256, past the table when it is shorter)
+};
+
+// MCX.EXE 2.99.7.2601 @ 0x00771488 _VFX_font_height (VFX_font_height)
+int32_t VFX_font_height(const uint8_t* font);
+// MCX.EXE 2.99.7.2601 @ 0x0077149b _VFX_character_width (VFX_character_width)
+int32_t VFX_character_width(const uint8_t* font, int32_t character);
+// MCX.EXE 2.99.7.2601 @ 0x007714bb _VFX_character_draw (VFX_character_draw)
+int32_t VFX_character_draw(PANE* pane, int32_t x, int32_t y, const uint8_t* font, int32_t character,
+                           const uint8_t* translate);
+// MCX.EXE 2.99.7.2601 @ 0x0077164e _VFX_string_draw (VFX_string_draw)
+int32_t VFX_string_draw(PANE* pane, int32_t x, int32_t y, const uint8_t* font, const char* string,
+                        const uint8_t* translate);

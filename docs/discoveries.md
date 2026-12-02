@@ -100,3 +100,19 @@ ever asks (`docs/vfx.md`).
 
 Whenever the game turns a fractional number into a whole one, a value too large for a whole number doesn't stop at
 the largest one: it wraps around, so -3 billion becomes about 1.3 billion. The rebuild does the same (`docs/vfx.md`).
+
+## Fonts with letters missing past 140
+
+Seven of the game's bitmap fonts (the large blue, green, red and yellow ones, and the dim ones) only hold their first
+140 characters. Asked for one past that, such as an accented letter, they would draw scraps of other letters' pixels
+from wherever they lie in memory. The game's English text never asks (`docs/fonts.md`).
+
+## An empty line of text draws a hidden character
+
+Drawing an empty piece of text in a bitmap font draws the font's character 0 anyway, then carries on with whatever
+happens to follow the text in memory. The rebuild does the same (`docs/fonts.md`).
+
+## Letters that are drawn past the edge still take their room
+
+A letter cut off at the edge of a box still moves the next one along by its full width, so text that runs out of a
+box stays spaced as it would have been (`docs/fonts.md`).

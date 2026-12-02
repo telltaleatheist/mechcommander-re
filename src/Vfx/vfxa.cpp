@@ -635,3 +635,90 @@ int32_t VFX_shape_list(const uint8_t* shapeTable, uint32_t* indexList) {
   }
   return found;
 }
+
+// ---- Fonts (docs/fonts.md) ----
+
+namespace {
+// The character's place: the font plus its offset, added in 32 bits as the original's are (an offset of 0xffffffff
+// is the byte before the font). Fonts of 140 offsets take characters 140 on from their pixels (docs/fonts.md).
+const uint8_t* glyph(const uint8_t* font, int32_t character) {
+  return font + int32_t(u32at(font + int32_t(uint32_t(character) * 4 + 0x10)));
+}
+// Whether adding d to n leaves n at 0 or below (the original's add, then jle: the true sum's sign).
+bool shrinksAway(int32_t& n, int32_t d) {
+  const int64_t sum = int64_t(n) + d;
+  n = int32_t(sum);
+  return sum <= 0;
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x00771488 _VFX_font_height (VFX_font_height)
+int32_t VFX_font_height(const uint8_t* font) { return int32_t(u32at(font + 8)); }
+
+// MCX.EXE 2.99.7.2601 @ 0x0077149b _VFX_character_width (VFX_character_width)
+int32_t VFX_character_width(const uint8_t* font, int32_t character) {
+  return int32_t(u32at(glyph(font, character)));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007714bb _VFX_character_draw (VFX_character_draw)
+// The character with its top left at (x, y) in the pane, clipped to it. With a translation table each pixel is
+// looked up in it and an entry of 255 is left out; without, every pixel is copied, 0 included. Returns the
+// character's width, drawn or not (the step to the next), or -1 or -2.
+int32_t VFX_character_draw(PANE* pane, int32_t x, int32_t y, const uint8_t* font, int32_t character,
+                           const uint8_t* translate) {
+  Clip c;
+  if (int32_t r = clipPane(pane, c)) return r;
+  x = add32(x, pane->x0);
+  y = add32(y, pane->y0);
+  int32_t rows = VFX_font_height(font);
+  const uint8_t* g = glyph(font, character);
+  const int32_t width = int32_t(u32at(g));
+  if (width == 0) return 0;
+  const uint8_t* src = g + 4;
+  int32_t cols = width;
+  // The right edge, then the left, then the bottom, then the top.
+  int32_t e = sub32(sub32(add32(c.x1, 1), cols), x);
+  if (e < 0 && shrinksAway(cols, e)) return width;
+  e = sub32(x, c.x0);
+  if (e < 0) {
+    if (shrinksAway(cols, e)) return width;
+    src -= int64_t(e);
+    x = sub32(x, e);
+  }
+  e = sub32(sub32(add32(c.y1, 1), rows), y);
+  if (e < 0 && shrinksAway(rows, e)) return width;
+  e = sub32(y, c.y0);
+  if (e < 0) {
+    if (shrinksAway(rows, e)) return width;
+    y = sub32(y, e);
+    src -= int64_t(int32_t(uint32_t(e) * uint32_t(width)));
+  }
+  // FIX (bug): a font of no rows, or a character of negative width, draws nothing; the original counts down from 0
+  // through 2^32. No shipped font has either (docs/fonts.md).
+  if (rows <= 0 || cols <= 0) return width;
+  uint8_t* dst = at(c.buffer, c.width, x, y);
+  for (; rows; --rows, src += width, dst += c.width) {
+    if (!translate) {
+      std::memcpy(dst, src, size_t(uint32_t(cols)));
+      continue;
+    }
+    for (int32_t k = 0; k < cols; ++k)
+      if (translate[src[k]] != 0xff) dst[k] = translate[src[k]];
+  }
+  return width;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0077164e _VFX_string_draw (VFX_string_draw)
+// Each character at x, x moved on by what VFX_character_draw returns. Returns the last one's result. Quirk (kept):
+// the first byte is drawn before the end is checked, so an empty string draws character 0.
+int32_t VFX_string_draw(PANE* pane, int32_t x, int32_t y, const uint8_t* font, const char* string,
+                        const uint8_t* translate) {
+  const auto* s = reinterpret_cast<const uint8_t*>(string);
+  int32_t r;
+  do {
+    r = VFX_character_draw(pane, x, y, font, *s, translate);
+    x = add32(x, r);
+    ++s;
+  } while (*s);
+  return r;
+}
