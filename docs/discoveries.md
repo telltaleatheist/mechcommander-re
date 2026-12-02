@@ -408,3 +408,15 @@ rebuild skips the missing message instead.
 As a mission loads, the game starts a crackle of radio static that loops forever, and in the same breath marks it
 to fade out: it dies away a sixty-fourth of its volume each frame, so all you hear is a short burst as the mission
 begins.
+
+## The opening's last frame never shows
+
+When a movie the screen shows alone (the opening, the closing, the logos) reaches its end, the game decodes the last
+frame and then lets the movie go before putting that frame on the screen. Every such movie ends one frame early
+(`movies.md`).
+
+## In a window, the opening's colors changed a frame early
+
+The opening changes its colors 110 times. Played full screen, each frame came out in its own colors. With the game
+in a window, the new colors went up while the frame before them was still showing, so each change came a frame
+early. The rebuild shows every frame in its own colors, as full screen did.

@@ -74,3 +74,5 @@ TEST(diff_sound_channels) { EXPECT(run_script("test_sound_channels.py")); }
 TEST(diff_sound_music) { EXPECT(run_script("test_sound_music.py")); }
 TEST(diff_sound_samples) { EXPECT(run_script("test_sound_samples.py")); }
 TEST(diff_sound_radio) { EXPECT(run_script("test_sound_radio.py")); }
+TEST(diff_smacker) { EXPECT(run_script("test_smacker.py")); }
+TEST(diff_smacker_all) { EXPECT(run_script("test_smacker_all.py")); }

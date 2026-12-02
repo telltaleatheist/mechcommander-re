@@ -15,6 +15,10 @@ struct GuiRect {  // tagRECT
   int32_t left, top, right, bottom;
 };
 
+struct GuiPoint {  // tagPOINT
+  int32_t x, y;
+};
+
 class aObject {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x0060e4e0 ??2aObject@@SAPAXI@Z (aObject::operator new): from guiHeap

@@ -1393,7 +1393,7 @@ PROBE void probe_shell_set(const uint8_t* palette, const uint8_t* entries, const
   std::memcpy(shell.dibColors, dib, sizeof shell.dibColors);
   a->gamma = gamma;
   shell.gFullScreen = fullScreen;
-  a->smackerWindow = movieWindow ? a : nullptr;
+  a->smackerWindow = movieWindow ? reinterpret_cast<aSmackerWindow*>(a) : nullptr;  // only tested for none
   shell.gOutputReady = outputReady;
 }
 PROBE void probe_shell_get(uint8_t* palette, uint8_t* entries, uint8_t* dib, int32_t* gamma) {
@@ -2502,3 +2502,29 @@ PROBE void probe_channel_end(int32_t ch) {
 // The runtime's acos with the game's _matherr (src/crt/acos.h).
 #include "crt/acos.h"
 PROBE double probe_crt_acos(double x) { return crt_acos(x); }
+
+// The Smacker decoder (src/Smacker/): its calls as the game makes them; the movie's fields read by the test at the
+// library's offsets.
+#include "Smacker/smacker.h"
+PROBE void* probe_smk_open(const char* name, uint32_t flags) { return SmackOpen(name, flags, SMACKAUTOEXTRA); }
+PROBE void probe_smk_close(void* s) { SmackClose(static_cast<Smack*>(s)); }
+PROBE void probe_smk_to_buffer(void* s, uint32_t left, uint32_t top, uint32_t pitch, uint32_t height, void* buf) {
+  SmackToBuffer(static_cast<Smack*>(s), left, top, pitch, height, buf, 0);
+}
+PROBE uint32_t probe_smk_do_frame(void* s) { return SmackDoFrame(static_cast<Smack*>(s)); }
+PROBE void probe_smk_next_frame(void* s) { SmackNextFrame(static_cast<Smack*>(s)); }
+PROBE uint32_t probe_smk_wait(void* s) { return SmackWait(static_cast<Smack*>(s)); }
+PROBE void probe_smk_remap(void* s, const void* pal, uint32_t count, uint32_t paltype) {
+  SmackColorRemap(static_cast<Smack*>(s), pal, count, paltype);
+}
+PROBE const uint8_t* probe_smk_track(void* s, int track, uint32_t* bytes) {
+  return smk::trackData(static_cast<Smack*>(s), track, bytes);
+}
+namespace {
+uint32_t smkTime = 0;
+uint32_t smkClock() { return smkTime; }
+}  // namespace
+PROBE void probe_smk_time(uint32_t ms) {
+  smkTime = ms;
+  smk::clock = smkClock;
+}

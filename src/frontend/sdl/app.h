@@ -17,6 +17,8 @@ struct AppOptions {
   bool sound = false;       // the debug start: the game's sound (sound.snd)
   int sample = -1;          // the debug start, with sound: this sound effect at the first frame
   int music = -1;           // the debug start, with sound: this music tune, looped
+  std::string playMovie;    // the debug start: this movie at the first frame (the game's name for it)
+  bool movieInWindow = false;  // the debug start: the movie in a window over the screen, not alone
 };
 
 // Runs the game; returns the exit code (WinMain's: 0, or -4 when it couldn't start), 1 when the folders are wrong.

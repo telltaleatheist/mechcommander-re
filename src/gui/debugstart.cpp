@@ -18,6 +18,7 @@
 #include "gui/aobject.h"
 #include "gui/aport.h"
 #include "gui/asystem.h"
+#include "gui/awindow.h"
 #include "gui/events.h"
 #include "gui/mouse.h"
 
@@ -34,6 +35,8 @@ void frameTick() {
   if (options.screenshotFrame != 0 && frameCount == options.screenshotFrame) shell.takeScreenShot = 1;
   if (options.frames != 0 && frameCount >= options.frames) display.postQuit();
   if (options.eachFrame) options.eachFrame(frameCount);
+  if (frameCount == 1 && !options.movie.empty())
+    application->startSmackerMovie(options.movie.c_str(), 0xfe000, nullptr, options.movieInWindow ? 0 : 1);
   if (soundSystem) {
     if (frameCount == 1 && options.sample >= 0) soundSystem->playDigitalSample(uint32_t(options.sample), 1, nullptr, 0, 0);
     if (frameCount == 1 && options.music >= 0) soundSystem->playDigitalMusic(options.music, true);
@@ -136,6 +139,14 @@ void userDestroy() {
   frameCallback = nullptr;
   if (eventLog) std::fclose(eventLog);
   eventLog = nullptr;
+  // The movies it started: one in a window (no one ends it), or the screen's still playing at the quit.
+  if (options.movieInWindow && smackWindowPointer) {
+    auto* movie = static_cast<aSmackerWindow*>(smackWindowPointer);
+    movie->destroy();
+    delete movie;
+  }
+  smackWindowPointer = nullptr;
+  if (application->smackerWindow) endMovie(application->smackerWindow);
   if (debugWindow) {
     debugWindow->destroy();
     delete debugWindow;

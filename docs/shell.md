@@ -168,10 +168,12 @@ above don't end, and a non-zero result ends there (it always returns 0). Then:
 
 **`UpdateDisplay`** (`0x0061e2e0`) is one frame:
 
-1. A movie on the whole screen draws and, once over, ends (MC1-17).
+1. The `+0xaf0` movie (never set in this exe) draws and, once over, ends; nothing more. While `MouseTimer` holds the
+   screen (`InMouseCritSec`) it returns at once.
 2. With a palette held by `activatePalette`, it calls `fadeDownCurrentPalette` first.
 3. It takes `MouseCritSec`.
-4. `screenWindow`'s children show themselves (`display`, vtable +0xc8: each object's port copied to the screen,
+4. With a movie the screen shows alone (`+0xaec`, `movies.md`), only it draws, the screen locked round it.
+   Otherwise `screenWindow`'s children show themselves (`display`, vtable +0xc8: each object's port copied to the screen,
    then its children's; `gui.md`). With the logistics screen up (`logisticsUp`, a hook until step 5),
    `screenWindow`'s pane is wiped first.
 5. **A screenshot:** `scrn%04d.tga` through `writeTGA8Bit`, numbered from 1 each run. Its colors come from
@@ -184,7 +186,8 @@ above don't end, and a non-zero result ends there (it always returns 0). Then:
    "60+ f/s" and "0   f/s" in `whiteFont` on `screenWindow`'s pane, two white lines, ticks, and each frame at 3
    pixels a frame per second.
 9. With `keepScreenBlack`, it wipes the screen.
-10. A movie in a window draws its frame (MC1-17).
+10. The movie the screen shows alone: its colors when it brings new ones (`checkSmackerPalette`) and the frame shown
+    without the cursor, or, once over, ended, destroyed and deleted. The frame ends there.
 11. **The cursor** (`input.md`): its place read, its box saved, its shape drawn into the frame. Then the screen
     goes up:
     - in a window, `BitBlt` of the DIB section;
@@ -314,7 +317,11 @@ This is the port's own, not the original's (`src/gui/debugstart.*`). It fills `s
   - With `--sound`, it makes `SoundSystem` from `sound.snd` as the game's `userInit` does (when `system.cfg` has
     `[UseSound]` and `[UseMusic]`, which `systemInit` reads); `--play-sample N` plays sound effect N and
     `--play-music N` tune N (looped) at the first frame, and `SoundSystem::update` runs each frame (`sound.md`).
-- **`userDestroy`:** destroys and deletes its objects and `SoundSystem`, then closes the FastFiles.
+  - With `--play-movie NAME`, it plays that movie at the first frame through `aSystem::startSmackerMovie`, as the game
+    plays its opening: the screen shows it alone and the frames don't count until it is over (Escape ends it); with
+    `--movie-in-window`, in a window over the picture, in its colors, as the briefing plays one (`movies.md`).
+- **`userDestroy`:** destroys and deletes its objects, a movie it started still playing, and `SoundSystem`, then
+  closes the FastFiles.
 
 The game's one full-screen GIF is `data\palette\palettex.gif` (640x400, in `MISC.FST`):
 

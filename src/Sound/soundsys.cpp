@@ -13,6 +13,7 @@
 #include "Lib/Inifile.h"
 #include "Lib/Packet.h"
 #include "Lib/aError.h"
+#include "Smacker/smacker.h"
 #include "Sound/radio.h"
 #include "crt/acos.h"
 #include "crt/ftol.h"
@@ -73,14 +74,14 @@ int32_t WaveDataOK(const uint8_t* data) {
   return riff == 0x46464952 && wave == 0x45564157 ? 1 : 0;
 }
 
-// The renderer installed with 18 channels; every field cleared; the channels' volume and pan controls on.
-// FIX (A): Smacker's sound went through the same DirectSound (SmackSoundUseDirectSound); the movies (MC1-42) mix
-// through the stand-in themselves.
+// The renderer installed with 18 channels and its DirectSound given to the movies; every field cleared; the
+// channels' volume and pan controls on.
 void SoundSystem::init() {
   sounds = nullptr;
   soundHeap = nullptr;
   ready = 0;
   SoundRendererInstall(18);
+  SmackSoundUseDirectSound(g_SRData.directSound);
   soundDataFile = nullptr;
   friendlyDoneTune = ambientTune = ablTune = enemyDoneTune = missionTune = unknown2a4 = combatTune = contactTune = 0;
   ready = 0;

@@ -13,6 +13,7 @@
 #include "crt/rand.h"
 #include "Lib/Heap.h"
 #include "gui/asystem.h"
+#include "gui/awindow.h"
 
 #include "gui/afont.h"
 #include "gui/aobject.h"
@@ -92,7 +93,14 @@ PANE* screenFrame() {
 // goes up after it, the old one faded down first.
 int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int32_t connecting, int32_t connectTime) {
   int32_t row = 0;
-  // A movie on the whole screen draws its frame (vtable 200) and, once over, ends: MC1-17.
+  // +0xaf0's movie (never set in this exe) draws its frame and, once over, ends; nothing more.
+  if (application->smackerMovie) {
+    application->smackerMovie->display();
+    if (shell.movieOver == 0) return 0;
+    endMovie(application->smackerMovie);
+    return 0;
+  }
+  if (shell.inMouseCritSec != 0) return 0;
   if (shell.paletteRgb) application->fadeDownCurrentPalette();
   mouseCritSec().lock();
   shell.inMouseCritSec = 1;
@@ -102,6 +110,12 @@ int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int3
     if (gameHooks.logisticsUp && gameHooks.logisticsUp() && events.screenWindow->frame()->window->buffer)
       VFX_pane_wipe(events.screenWindow->frame(), 0);
     for (int32_t i = 0; i < events.screenWindow->numberOfChildren(); ++i) events.screenWindow->child(i)->display();
+  } else {
+    // The movie the screen shows alone, alone (full screen with back buffers, the back surface first blitted from
+    // the primary: FIX (A), one buffer).
+    aLockScreen();
+    application->smackerWindow->display();
+    aUnlockScreen();
   }
   mouse.AG_MouseBuffer = 0;
   aLockScreen();
@@ -163,8 +177,25 @@ int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int3
   }
   if (shell.keepScreenBlack != 0) VFX_pane_wipe(frame, 0);
   aUnlockScreen();
-  // A movie on the whole screen ends once over; a movie in a window draws its frame (vtable +0x128) and is shown, or
-  // ends: MC1-17.
+  if (application->smackerMovie) {
+    if (shell.movieOver != 0) endMovie(application->smackerMovie);
+    mouseCritSec().unlock();
+    shell.inMouseCritSec = 0;
+    return 0;
+  }
+  if (application->smackerWindow) {
+    // The movie: its colors when it brings new ones, and the frame shown without the cursor (BitBlt in a window,
+    // the flip full screen, the surfaces restored when lost: FIX (A), the display layer's); over, it ends.
+    if (shell.movieOver == 0) {
+      application->smackerWindow->checkSmackerPalette();
+      showFrame();
+    } else {
+      endMovie(application->smackerWindow);
+    }
+    mouseCritSec().unlock();
+    shell.inMouseCritSec = 0;
+    return 0;
+  }
   cursorIntoFrame(screenFrame());
   // On screen: BitBlt of the DIB section in a window; full screen, a copy into the locked back surface (8 bytes at a
   // time with MMX) and a flip, the surfaces restored and the mode set again when lost. FIX (A): the display layer.

@@ -320,7 +320,7 @@ TEST(input_mouse_timer_tick) {
   MouseTimer();
   EXPECT(fs.changed(0, 0, 639, 479, &inside) == 0);
   shell.gFullScreen = 1;
-  application->smackerMovie = application;
+  application->smackerMovie = reinterpret_cast<aSmackerWindow*>(application);  // only tested for none
   MouseTimer();
   EXPECT(fs.changed(0, 0, 639, 479, &inside) == 0);
   application->smackerMovie = nullptr;

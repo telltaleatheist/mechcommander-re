@@ -37,6 +37,8 @@ plain words for players.
 - `heaps.md`: the game's memory pools (`HeapManager`, `UserHeap`), its lists, priority queue and sorting, and the memory routines.
 - `sound.md`: the sound: the renderer's channels and streams over a DirectSound of our own that SDL plays, the
   sound effects, the music and when each tune plays, the radio's messages.
+- `movies.md`: the movies: the Smacker decoder of our own and how the library answered, the movie window, which
+  movies the game plays where, and their quirks.
 - `mcgng.md`: MCG-NG (a newer engine for the game's data, MIT) checked against the exe as a cross-check for file
   formats: what it gets right, and where it is wrong.
 - `mc2.md`: MechCommander 2's released source as a cross-check, file by file, and its license's limits.

@@ -20,6 +20,11 @@ struct DebugStart {
   bool sound = false;
   int32_t sample = -1;
   int32_t music = -1;
+  // A movie at the first frame (the game's name for it: data\\movies\\opvid1.smk) through
+  // aSystem::startSmackerMovie: as Mission::run plays the opening, the screen showing it alone (the frames don't
+  // count while it plays); or in a window over the picture (startSmackerMovie's last argument 0).
+  std::string movie;
+  bool movieInWindow = false;
 };
 
 // The debug start's screen while it runs (screenWindow's one child, the whole screen): every event that reaches an

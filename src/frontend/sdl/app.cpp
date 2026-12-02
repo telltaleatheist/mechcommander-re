@@ -51,6 +51,8 @@ int run_app(const AppOptions& options) {
   debug.sound = options.sound;
   debug.sample = options.sample;
   debug.music = options.music;
+  debug.movie = options.playMovie;
+  debug.movieInWindow = options.movieInWindow;
   installDebugStart(debug);
   std::vector<char> line(options.commandLine.begin(), options.commandLine.end());
   line.push_back('\0');

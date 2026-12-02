@@ -11,3 +11,5 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
 - The path-finding queue hung on an entry at its lowest possible cost; the rebuild puts the entry first.
 - On Windows NT and later, units in a side's colors that ran partly off the edge of the view were cut short at their
   first see-through gap; the rebuild draws them whole, as the original did on Windows 95 and 98.
+- Played in a window, the opening movie's new colors came a frame early at each change; the rebuild shows every
+  frame in its own colors, as the original did full screen (`docs/movies.md`).

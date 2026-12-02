@@ -1,5 +1,7 @@
 // The application shell (the original's G:\mcx\gui\Asystem.cpp, and WinMain from main.cpp): docs/shell.md.
+#include "Smacker/smacker.h"
 #include "gui/asystem.h"
+#include "gui/awindow.h"
 
 #include "gui/afont.h"
 #include "gui/aport.h"
@@ -96,9 +98,6 @@ void showScreenColors() {}
 // strcpy of a constant into one of the path buffers.
 void setPath(char* to, const char* from) { std::strcpy(to, from); }
 
-// The movie objects (+0xaec in a window, +0xaf0 the whole screen) come with MC1-17: their end (vtable +0x134), their
-// destroy (+8) and delete. Nothing to end until then.
-void endMovie(void*& movie) { movie = nullptr; }
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006440d0 ?FatalMsg@@YAXPAD@Z (FatalMsg)
@@ -637,6 +636,36 @@ int32_t aSystem::removeCallback(aCallback* callback) {
   return 0;
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x00614390 ?startSmackerMovie@aSystem@@QAEJPADKPAVaObject@@H@Z (aSystem::startSmackerMovie)
+// A movie opened and started in `window`, or without one in a window of its own ("Movie Time", the movie's size,
+// in the screen's middle). `fullScreen`: the screen shows it alone (it is held at +0xaec until over). The window is
+// put on the screen at depth 100 and drawn. -0x22222ffe when the movie can't be opened, 3 when there was no memory
+// for its window, else the window's init or start's result (0: playing).
+int32_t aSystem::startSmackerMovie(const char* name, uint32_t flags, aObject* window, int32_t fullScreen) {
+  Smack* movie = SmackOpen(name, flags, SMACKAUTOEXTRA);
+  if (!movie) return -0x22222ffe;
+  if (!window) {
+    const int32_t w = int32_t(movie->Width);
+    const int32_t h = int32_t(movie->Height);
+    const int32_t screenW = width();
+    const int32_t screenH = height();
+    auto* made = new aSmackerWindow;
+    window = made;
+    const int32_t r = window->init(int32_t(uint32_t(screenW - w) >> 1), int32_t(uint32_t(screenH - h) >> 1), w,
+                                   int32_t(movie->Height), "Movie Time");
+    if (r != 0) return r;
+  }
+  smackWindowPointer = window;
+  auto* movieWindow = static_cast<aSmackerWindow*>(window);
+  const int32_t r = movieWindow->startSmackerMovie(movie, fullScreen);
+  if (r != 0) return r;
+  if (fullScreen != 0) smackerWindow = movieWindow;
+  window->setDepth(100);
+  events.screenWindow->addChild(window);
+  window->draw();
+  return 0;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x00614a70 ?tweakDDPalette@aSystem@@QAEHHHPAUVFX_RGB@@H@Z (aSystem::tweakDDPalette)
 // `count` colors from `first` (6-bit values when `sixBit`, taken to 8 by a shift) into the colors as set (+0x4d0),
 // then on screen through the gamma level. Outside a movie in a window, colors 0..9 and 246..255 stay Windows'.
@@ -820,7 +849,9 @@ intptr_t WndProc(uint32_t message, uintptr_t wParam, intptr_t lParam) {
           endMovie(application->smackerMovie);
           shell.escapedSmackerMovie = -1;
         } else if (application->smackerWindow) {
-          shell.escapedSmackerMovie = -1;  // its end (vtable +0x134) with MC1-17
+          // Ended, not let go: UpdateDisplay finds it over and does that (ending and destroying it again).
+          application->smackerWindow->endSmackerMovie();
+          shell.escapedSmackerMovie = -1;
         }
       }
       break;

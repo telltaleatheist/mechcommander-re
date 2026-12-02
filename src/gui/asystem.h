@@ -11,6 +11,7 @@
 #include "gui/display.h"
 
 class aCallback;
+class aSmackerWindow;
 class aTimerManager;
 class PacketFile;
 class UserHeap;
@@ -45,8 +46,9 @@ class aSystem : public aObject {
   int32_t fieldae0 = 0;              // +0xae0 -1: the cursor hidden (showCursor), SetCurrentCursor does nothing
   aTimerManager* timerManager = nullptr;  // +0xae4
   uint32_t fieldae8 = 0;             // +0xae8
-  void* smackerWindow = nullptr;     // +0xaec a movie in a window (MC1-17)
-  void* smackerMovie = nullptr;      // +0xaf0 a movie on the whole screen (MC1-17)
+  aSmackerWindow* smackerWindow = nullptr;  // +0xaec the movie the screen shows alone (startSmackerMovie's last)
+  aSmackerWindow* smackerMovie = nullptr;   // +0xaf0 never set in this exe; ended and cleared as +0xaec is
+  aSmackerWindow* openingMovie = nullptr;   // +0xaf4 aOpeningSmackerWindow::init's (never called)
   int32_t scrollLeft = 0;            // +0xaf8 the screen's edges where the map scrolls (setScrollRect)
   int32_t scrollTop = 0;             // +0xafc
   int32_t scrollRight = 0;           // +0xb00
@@ -153,6 +155,8 @@ class aSystem : public aObject {
   void activatePalette(const uint8_t* rgb, int32_t first, int32_t count);
   // MCX.EXE 2.99.7.2601 @ 0x00615400 ?activatePaletteFromGIF@aSystem@@QAEXPAD@Z (aSystem::activatePaletteFromGIF)
   void activatePaletteFromGIF(const char* name);
+  // MCX.EXE 2.99.7.2601 @ 0x00614390 ?startSmackerMovie@aSystem@@QAEJPADKPAVaObject@@H@Z (aSystem::startSmackerMovie)
+  int32_t startSmackerMovie(const char* name, uint32_t flags, aObject* window, int32_t fullScreen);
   // MCX.EXE 2.99.7.2601 @ 0x00615510 ?activateSmackerPalette@aSystem@@QAEXPAE@Z (aSystem::activateSmackerPalette)
   void activateSmackerPalette(const uint8_t* rgb) { tweakDDPalette(0, 0x100, rgb, 0); }
 };

@@ -28,6 +28,9 @@ void usage() {
       "  --sound                start the game's sound (sound.snd) (debug)\n"
       "  --play-sample N        with --sound: play sound effect N at the first frame (debug)\n"
       "  --play-music N         with --sound: play music tune N, looped (debug)\n"
+      "  --play-movie NAME      play this movie (data\\movies\\opvid1.smk) at the first frame, as the game\n"
+      "                         plays its opening: the screen shows it alone; Escape ends it (debug)\n"
+      "  --movie-in-window      with --play-movie: in a window over the screen, its colors the screen's (debug)\n"
       "  --version              print the version and quit\n"
       "  --help                 this text\n"
       "\n"
@@ -79,14 +82,21 @@ int main(int argc, char** argv) {
       (a[7] == 's' ? options.sample : options.music) = v;
       continue;
     }
+    if (std::strcmp(a, "--movie-in-window") == 0) {
+      options.movieInWindow = true;
+      continue;
+    }
     const bool named = std::strcmp(a, "--game") == 0 || std::strcmp(a, "--write-dir") == 0 ||
-                       std::strcmp(a, "--show-gif") == 0;
+                       std::strcmp(a, "--show-gif") == 0 || std::strcmp(a, "--play-movie") == 0;
     if (named) {
       if (i + 1 >= argc) {
         std::fprintf(stderr, "mcg: %s takes a name (mcg --help)\n", a);
         return 2;
       }
-      (a[2] == 'g' ? options.gameDir : a[2] == 'w' ? options.writeDir : options.showGif) = argv[++i];
+      (a[2] == 'g'   ? options.gameDir
+       : a[2] == 'w' ? options.writeDir
+       : a[2] == 's' ? options.showGif
+                     : options.playMovie) = argv[++i];
       continue;
     }
     if (std::strcmp(a, "--frames") == 0 || std::strcmp(a, "--screenshot-frame") == 0) {

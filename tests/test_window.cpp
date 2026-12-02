@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "Color/Color.h"
@@ -14,6 +15,7 @@
 #include "Lib/Heap.h"
 #include "Lib/ffile.h"
 #include "Lib/writefolder.h"
+#include "Smacker/smacker.h"
 #include "Vfx/canvas.h"
 #include "Vfx/sprites.h"
 #include "Vfx/vfx.h"
@@ -23,6 +25,8 @@
 #include "frontend/sdl/display_sdl.h"
 #include "gui/afont.h"
 #include "gui/asystem.h"
+#include "gui/awindow.h"
+#include "gui/events.h"
 #include "gui/debugstart.h"
 #include "gui/winput.h"
 #include "main.h"
@@ -502,4 +506,208 @@ TEST(mcg_sound_reaches_sdl) {
   EXPECT(heard.size() >= 2 * 512);
   EXPECT(loud > 100);
   EXPECT(g_SRData.directSound == nullptr || globalSoundUninstalled != 0);
+}
+
+namespace {
+// One frame as the screen showed it: its movie part's pixels and the screen's colors (hashed), or as the decoder
+// gives it.
+struct Shown {
+  size_t pixels = 0;
+  size_t colors = 0;
+  bool operator==(const Shown&) const = default;
+};
+size_t hashOf(const uint8_t* p, size_t n) { return std::hash<std::string_view>{}({reinterpret_cast<const char*>(p), n}); }
+// 256 colors as the screen gets them: blue, green, red and a spare byte, from red, green and blue.
+size_t screenColorsHash(const uint8_t* rgb) {
+  uint8_t c[1024] = {};
+  for (int i = 0; i < 256; ++i) {
+    c[i * 4] = rgb[i * 3 + 2];
+    c[i * 4 + 1] = rgb[i * 3 + 1];
+    c[i * 4 + 2] = rgb[i * 3];
+  }
+  return hashOf(c, sizeof c);
+}
+
+// A movie's frames as the port's decoder gives them (checked against RAD's library: test_smacker.py), each into a
+// buffer of the movie's size wiped first, with its colors (its own, or the screen's when remapped to `remapTo`).
+std::vector<Shown> moviePictures(const char* name, const uint8_t* remapTo) {
+  std::vector<Shown> out;
+  Smack* s = SmackOpen(name, 0, SMACKAUTOEXTRA);
+  if (!s) return out;
+  std::vector<uint8_t> buf(size_t(s->Width) * s->Height);
+  SmackToBuffer(s, 0, 0, s->Width, s->Height, buf.data(), 0);
+  if (remapTo) SmackColorRemap(s, remapTo, 0x100, 0);
+  for (uint32_t i = 0; i < s->Frames; ++i) {
+    const size_t colors = screenColorsHash(remapTo ? remapTo : s->Palette);
+    SmackDoFrame(s);
+    out.push_back({hashOf(buf.data(), buf.size()), colors});
+    SmackNextFrame(s);
+  }
+  SmackClose(s);
+  return out;
+}
+
+struct MovieRun {
+  int32_t x = 0, y = 0, w = 0, h = 0;      // where the movie is on the screen
+  bool inWindow = false;
+  std::vector<Shown> shown;                // each frame shown while it played, when it changed
+  bool restBlack = true;                   // the screen outside the movie black in every frame (the screen's movie)
+  uint8_t startPalette[768] = {};          // application->palette when the movie started
+  int32_t framesAfter = -1;                // the debug start's frame when the movie was over and let go
+  int32_t childrenAfter = -1;              // screenWindow's children then
+};
+MovieRun movieRun;
+uint32_t fastClock = 0;
+
+// The debug start playing `name` (the screen's movie, or in a window over the picture), the screen and the sound
+// captured. `fast`: the movies' clock moves a frame on at each look, so every frame shows at once.
+void playMovie(const char* name, bool inWindow, bool fast, std::vector<int16_t>* heard) {
+  const fs::path before = fs::current_path();
+  fs::current_path(install());
+  Smack* probe = SmackOpen(name, 0, SMACKAUTOEXTRA);
+  EXPECT(probe != nullptr);
+  movieRun = MovieRun{};
+  movieRun.inWindow = inWindow;
+  if (probe) {
+    movieRun.w = int32_t(probe->Width);
+    movieRun.h = int32_t(probe->Height);
+    movieRun.x = (640 - movieRun.w) >> 1;
+    movieRun.y = (480 - movieRun.h) >> 1;
+  }
+  SmackClose(probe);
+  const std::string dir = std::string(MCG_TEST_TMP) + (inWindow ? "/mcg_movie_window" : "/mcg_movie");
+  fs::create_directories(dir);
+  setWriteFolder(dir);
+  EXPECT(loadStringResources("MCX.EXE"));
+  sdlfe::useSdlDisplay();
+  sdlfe::useSdlAudio();
+  sdlfe::captureAudio(heard);
+  fastClock = 0;
+  if (fast) smk::clock = [] { return fastClock += 70; };
+  static void (*sdlPresent)(const uint8_t*, int32_t, int32_t, const uint8_t*) = nullptr;
+  sdlPresent = display.present;
+  display.present = [](const uint8_t* pixels, int32_t w, int32_t h, const uint8_t* c) {
+    const bool playing = smackWindowPointer && static_cast<aSmackerWindow*>(smackWindowPointer)->smack;
+    if (playing && w == 640 && h == 480) {
+      const MovieRun& m = movieRun;
+      std::vector<uint8_t> part(size_t(m.w) * size_t(m.h));
+      for (int32_t row = 0; row < m.h; ++row)
+        std::memcpy(&part[size_t(row) * m.w], pixels + size_t(m.y + row) * 640 + m.x, size_t(m.w));
+      const Shown now{hashOf(part.data(), part.size()), hashOf(c, 1024)};
+      if (movieRun.shown.empty() || !(movieRun.shown.back() == now)) movieRun.shown.push_back(now);
+      if (application->smackerWindow) {
+        std::vector<uint8_t> whole(pixels, pixels + 640 * 480);
+        for (int32_t row = m.y; row < m.y + m.h; ++row) std::memset(&whole[size_t(row) * 640 + m.x], 0, size_t(m.w));
+        for (uint8_t v : whole) movieRun.restBlack = movieRun.restBlack && v == 0;
+      }
+    }
+    sdlPresent(pixels, w, h, c);
+  };
+  DebugStart d;
+  d.gif = kGif;
+  d.sound = heard != nullptr;
+  d.movie = name;
+  d.movieInWindow = inWindow;
+  d.eachFrame = [](int32_t frame) {
+    if (frame == 1) std::memcpy(movieRun.startPalette, application->palette, 768);
+    auto* w = static_cast<aSmackerWindow*>(smackWindowPointer);
+    if (!movieRun.inWindow && frame == 2 && !application->smackerWindow) {  // the first frame after it
+      movieRun.framesAfter = frame;
+      movieRun.childrenAfter = events.screenWindow->numberOfChildren();
+      display.postQuit();
+    }
+    if (w && w->smack && w->smack->FrameNum >= 12) display.postQuit();  // in a window: a dozen frames
+    if (frame > 200000) display.postQuit();
+  };
+  installDebugStart(d);
+  char line[] = "";
+  EXPECT(WinMain(line) == 0);
+  smk::clock = nullptr;
+  sdlfe::captureAudio(nullptr);
+  display = headlessDisplay();
+  gameHooks = GameHooks{};
+  setWriteFolder("");
+  fs::current_path(before);
+  SDL_Quit();
+}
+
+// What the screen's movie shows: its first look black (the movie waits a frame), then frames 0 to the last but one
+// in order, each in its own colors (frames the same as the one before show as one).
+std::vector<Shown> screenMovieWants(const char* name) {
+  const fs::path before = fs::current_path();
+  fs::current_path(install());
+  const std::vector<Shown> frames = moviePictures(name, nullptr);
+  fs::current_path(before);
+  std::vector<uint8_t> black(size_t(movieRun.w) * size_t(movieRun.h), 0);
+  std::vector<Shown> want{{hashOf(black.data(), black.size()), 0}};
+  for (size_t i = 0; i + 1 < frames.size(); ++i)
+    if (!(want.back() == frames[i])) want.push_back(frames[i]);
+  return want;
+}
+
+// The shown frames against the wanted, the first by its pixels only (its colors are the screen's before).
+bool sameFrames(const std::vector<Shown>& shown, const std::vector<Shown>& want, size_t upTo) {
+  if (shown.empty() || want.empty() || shown[0].pixels != want[0].pixels) return false;
+  for (size_t i = 1; i < upTo; ++i)
+    if (i >= shown.size() || i >= want.size() || !(shown[i] == want[i])) return false;
+  return true;
+}
+
+const char* const kMovie = "data\\movies\\opvid1.smk";  // 176 by 64 interlaced (128 on screen), 8-bit sound
+}  // namespace
+
+// The opening's way: a movie the screen shows alone, in the middle, in its own colors, every frame of it but the
+// last (the shell lets it go at once), its sound out through SDL; then the game's frames go on.
+TEST(mcg_plays_a_movie_on_the_whole_screen) {
+  headless();
+  std::vector<int16_t> heard;
+  playMovie(kMovie, false, false, &heard);
+  const std::vector<Shown> want = screenMovieWants(kMovie);
+  EXPECT(want.size() > 20);
+  EXPECT(movieRun.shown.size() == want.size());
+  EXPECT(sameFrames(movieRun.shown, want, want.size()));
+  EXPECT(movieRun.restBlack);
+  EXPECT(movieRun.framesAfter == 2);
+  EXPECT(movieRun.childrenAfter == 1);  // the debug screen alone again
+  size_t loud = 0;
+  for (int16_t v : heard) loud += v != 0;
+  EXPECT(loud > 22050);  // a second of it and more
+}
+
+// A movie whose colors change (the closing, left on the CD: 906 frames, 17 palettes, its rows doubled): each frame
+// in its own.
+TEST(mcg_movie_frames_in_their_own_colors) {
+  headless();
+  const std::string closing = std::string(MCG_GAME_DIR) + "/disc/DATA/MOVIES/CLOSING.SMK";
+  playMovie(closing.c_str(), false, true, nullptr);
+  const std::vector<Shown> want = screenMovieWants(closing.c_str());
+  size_t changes = 0;
+  for (size_t i = 2; i < want.size(); ++i) changes += want[i].colors != want[i - 1].colors;
+  EXPECT(changes >= 10);
+  EXPECT(movieRun.shown.size() == want.size());
+  EXPECT(sameFrames(movieRun.shown, want, want.size()));
+  EXPECT(movieRun.restBlack);
+  EXPECT(movieRun.framesAfter == 2);
+}
+
+// A briefing's way: a movie in a window over the screen, its colors remapped to the screen's (the picture's).
+TEST(mcg_plays_a_movie_in_a_window) {
+  headless();
+  playMovie(kMovie, true, false, nullptr);
+  const fs::path before = fs::current_path();
+  fs::current_path(install());
+  const std::vector<Shown> frames = moviePictures(kMovie, movieRun.startPalette);
+  fs::current_path(before);
+  // The window's first look (wiped, the movie not yet begun), then the movie's frames in order, in the screen's
+  // colors throughout.
+  std::vector<uint8_t> black(176 * 128, 0);
+  std::vector<Shown> want{{hashOf(black.data(), black.size()), 0}};
+  for (const Shown& f : frames)
+    if (want.back().pixels != f.pixels) want.push_back({f.pixels, 0});
+  EXPECT(movieRun.shown.size() >= 10);
+  EXPECT(movieRun.shown.size() <= want.size());
+  bool inOrder = !movieRun.shown.empty();
+  for (size_t i = 0; i < movieRun.shown.size() && i < want.size(); ++i)
+    inOrder = inOrder && movieRun.shown[i].pixels == want[i].pixels && movieRun.shown[i].colors == movieRun.shown[0].colors;
+  EXPECT(inOrder);
 }

@@ -115,6 +115,9 @@ add_library(mcgcore STATIC
   src/GameOS/soundrenderer.cpp
   src/Sound/soundsys.cpp
   src/Sound/radio.cpp
+  src/Smacker/smacker.cpp
+  src/gui/awindow.cpp
+  src/mission/mission.cpp
 )
 target_include_directories(mcgcore PUBLIC src)
 target_compile_definitions(mcgcore PRIVATE MCG_VERSION="${MCG_VERSION}" MCG_BUILD_NUMBER=${MCG_BUILD_NUMBER})
