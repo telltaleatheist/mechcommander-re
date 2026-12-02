@@ -26,7 +26,38 @@ SIGNATURES = {
     'probe_vfx_shape_colors': ([P, I32, ctypes.POINTER(U32)], I32),
     'probe_vfx_shape_set_colors': ([P, I32, ctypes.POINTER(U32)], I32),
     'probe_vfx_shape_batch': ([P, I32, I32, P, ctypes.POINTER(I32), I32], None),
+    'probe_table_register': ([P, U32], None), 'probe_table_forget': ([P], None),
+    'probe_tables_stale': ([], U32), 'probe_tables_assert': ([I32], None),
 }
+
+
+class Table:
+    """A shape table (or tile) for the port: in a buffer of exactly its size, registered as the game's loaders
+    register theirs (FIX (A), docs/sprites.md "Damaged shapes"), forgotten on leaving the `with`."""
+
+    def __init__(self, probe, data):
+        for name in ('probe_table_register', 'probe_table_forget'):
+            fn = getattr(probe, name)
+            fn.argtypes, fn.restype = SIGNATURES[name]
+        self.probe, self.size = probe, len(data)
+        self.buf = ctypes.create_string_buffer(data, max(1, len(data)))
+        probe.probe_table_register(self.buf, self.size)
+
+    def __enter__(self):
+        return self.buf
+
+    def __exit__(self, *_):
+        self.forget()
+
+    def forget(self):
+        self.probe.probe_table_forget(self.buf)
+
+
+def stale_tables(probe):
+    """How many tables were registered over one never forgotten (each a test bug; 0 expected)."""
+    fn = probe.probe_tables_stale
+    fn.argtypes, fn.restype = SIGNATURES['probe_tables_stale']
+    return fn()
 
 
 def s32(v):

@@ -10,6 +10,7 @@
 
 using sprites::Canvas;
 using sprites::off32;
+using sprites::TPtr;
 using sprites::u16at;
 using sprites::u32at;
 
@@ -21,7 +22,7 @@ namespace {
 enum class Mode { Draw, Translate };
 
 // Past a row's tokens, to the next row.
-const uint8_t* skipRow(const uint8_t* p) {
+TPtr skipRow(TPtr p) {
   for (;;) {
     const uint8_t t = *p;
     if (t == 0) return p + 1;
@@ -47,7 +48,8 @@ struct Pixel {
 };
 
 void draw(Mode mode, PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t x, int32_t y) {
-  const uint8_t* p = sprites::shapeData(shapeTable, shapeNumber) + 0x18;
+  // FIX (A): read only inside the table, the rows ending with it (Vfx/canvas.h, docs/sprites.md).
+  TPtr p = sprites::shapeData(shapeTable, shapeNumber) + 0x18;
   bool alpha = u16at(p) == 3;
   // The clip: the pane, its near edges at least 0 and its far ones at most the window's width and height (not one
   // less: a row or column past the window can be written, docs/sprites.md).
@@ -64,7 +66,7 @@ void draw(Mode mode, PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t 
     uint32_t k = cy0 - top;
     if (rows <= k) return;
     rows -= k;
-    for (; k; --k) p = skipRow(p);
+    for (; k && !p.past(); --k) p = skipRow(p);  // past the table every row is empty
     top = cy0;
   }
   // The bottom: the plain draw's alpha shapes keep one row less.
@@ -98,6 +100,7 @@ void draw(Mode mode, PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t 
   int64_t rowStart = off32(top * width + left);
   if (!clipped) {
     for (; rows; --rows, rowStart += width) {
+      if (p.past()) return;
       int64_t pos = rowStart;
       for (;;) {
         const uint8_t t = *p++;
@@ -128,7 +131,7 @@ void draw(Mode mode, PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t 
       hi += width;
       rowStart += width;
       pos = rowStart;
-      if (--rows == 0) return;
+      if (--rows == 0 || p.past()) return;
     } else if (t == 1) {
       pos += *p++;
       // FIX (A): the original's recolored draw goes on after a skip only when the screen's address is 0x8xxxxxxx

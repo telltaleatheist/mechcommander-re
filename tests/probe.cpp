@@ -1162,3 +1162,12 @@ PROBE void probe_write_tga(int32_t which, const char* name, const uint8_t* image
   if (which == 0) writeTGA8Bit(name, image, width, height);
   else writeTGA(name, image, width, height);
 }
+
+#include "Vfx/canvas.h"
+
+// ---- Shape tables' registration (Vfx/canvas.h, docs/sprites.md "Damaged shapes"): the tests register each table
+// they hand the port, as the game's loaders do.
+PROBE void probe_table_register(const void* base, uint32_t size) { sprites::registerTable(base, size); }
+PROBE void probe_table_forget(const void* base) { sprites::forgetTable(base); }
+PROBE uint32_t probe_tables_stale() { return sprites::staleTables(); }
+PROBE void probe_tables_assert(int32_t on) { sprites::assertOnStaleTables(on != 0); }

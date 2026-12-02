@@ -8,7 +8,8 @@ nested in packets included (read with the port's readers, checked against the or
 each table, each shape is drawn four times into a cell of its own in one window: whole, and with a pane cut into it
 on random sides, each plain and through a random translation table; then a few at random places across the
 window's edges, in a pane larger than the window. Placeholder entries (an offset at the table's end, or a header with
-no rows) read past the table: both sides have the same zeros there. Entries whose offset is 0 take the table's own
+no rows) read past the table: the port's table is in a buffer of exactly its size and reads 0 past it (FIX (A),
+docs/sprites.md "Damaged shapes"), the original's has zeros after it. Entries whose offset is 0 take the table's own
 "1.10" and count for a header, millions of pixels across: they are drawn in a pane the window's size. The original
 draws a table's shapes in one run of a small loop (below). Compared: every result, the whole window, and each shape's bounds, origin, resolution and minxy.
 `count` takes only the first tables (for a quick look; the test is all of them).
@@ -26,7 +27,7 @@ from fastfiles import SIGNATURES as FF_SIGNATURES, scratch  # noqa: E402
 from original import ROOT, finish  # noqa: E402
 from packfiles import SIGNATURES as PAK_SIGNATURES  # noqa: E402
 from vfx import (SHAPE_BOUNDS, SHAPE_DRAW, SHAPE_LOOKASIDE, SHAPE_MINXY, SHAPE_ORIGIN, SHAPE_RESOLUTION,  # noqa: E402
-                 SHAPE_XLAT_DRAW, U32, Vfx, first_difference, s32)
+                 SHAPE_XLAT_DRAW, U32, Table, Vfx, first_difference, s32, stale_tables)
 from winfiles import fst_entries  # noqa: E402
 
 READ = 1
@@ -34,7 +35,7 @@ ROW = 2048        # the window's width
 MAX_ROWS = 1024   # and most height; a table that needs more is drawn in parts
 OVERSIZED_ROWS = 256  # the window for a shape larger than that
 RECORD = 7        # the original's records: function, five arguments, result
-PAD = 0x10000     # zeros after each table on both sides (below)
+PAD = 0x10000     # zeros after each table on the original's side (below)
 
 # The loop the original runs for a table: for each record (function, a1..a5, result) until a null function, call
 # it (cdecl) with the five arguments and keep EAX. The VFX routines keep ESI.
@@ -188,21 +189,17 @@ def main():
                 if a != list(info):
                     fail(f'{name}: shape {i}: bounds, origin, resolution, minxy original {a}, port {list(info)}')
 
-    for name, t in tables(p, limit):
-        count = struct.unpack_from('<I', t, 4)[0]
-        # Some entries are placeholders: their offset is the table's end, or their header is its last 24 bytes
-        # with no rows after it. Drawing one reads past the table, so both sides have the same zeros there (a
-        # zero ends a row).
-        o.write(otable, t + bytes(PAD))
-        pt = ctypes.create_string_buffer(t + bytes(PAD), len(t) + PAD)
+    def draw_table(name, t, pt):
+        """Every shape of one table, as above."""
         counts['tables'] += 1
+        count = struct.unpack_from('<I', t, 4)[0]
         cells, x, y, shelf = [], 0, 0, 0
         headers = []
         for i in range(count):
             off = struct.unpack_from('<I', t, 8 + 8 * i)[0]
             counts['past'] += off >= len(t)
             counts['header only'] += off + 24 == len(t)
-            xmin, ymin, xmax, ymax = struct.unpack_from('<4i', pt.raw, off + 8)
+            xmin, ymin, xmax, ymax = struct.unpack('<4i', (t[off + 8:off + 24] + bytes(16))[:16])  # 0 past the table
             headers.append((xmin, ymin, xmax, ymax))
         header_numbers(name, pt, count)
         oversized = []
@@ -258,8 +255,18 @@ def main():
                                     f'shape {i} ({xmax - xmin + 1} by {ymax - ymin + 1}) in a window-sized pane'
                                     f'{(" translated" if kind else "")}') for kind in (0, 1)], OVERSIZED_ROWS)
         counts['shapes'] += count
+
+    for name, t in tables(p, limit):
+        # Some entries are placeholders: their offset is the table's end, or their header is its last 24 bytes
+        # with no rows after it. Drawing one reads past the table: the port reads 0 there (its table is exactly
+        # its size, FIX (A)), and the original's table has zeros after it (a zero ends a row).
+        o.write(otable, t + bytes(PAD))
+        with Table(p, t) as pt:
+            draw_table(name, t, pt)
         if counts['tables'] % 2000 == 0:
             print(f'{counts["tables"]:,} tables, {counts["shapes"]:,} shapes', flush=True)
+    if stale_tables(p):
+        fail(f'{stale_tables(p)} tables registered over ones never forgotten')
     os.chdir(ROOT)
     os.chdir(folder.parent)
     shutil.rmtree(folder, ignore_errors=True)

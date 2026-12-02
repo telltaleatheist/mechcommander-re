@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from original import finish  # noqa: E402
 from unicorn import UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
+from vfx import Table  # noqa: E402
 from vfx import (LINE_DRAW, PANE_COPY, PANE_WIPE, PIXEL_READ, PIXEL_WRITE, SHAPE_BOUNDS, SHAPE_COLORS,  # noqa: E402
                  SHAPE_COUNT, SHAPE_LIST, SHAPE_MINXY, SHAPE_ORIGIN, SHAPE_PALETTE, SHAPE_RESOLUTION,
                  SHAPE_SET_COLORS, U32, Vfx, first_difference)
@@ -268,7 +269,8 @@ def helpers(v):
         struct.pack('<II', d, c) for d, c in zip(data_offsets, color_offsets)) + bytes(body)
     ot = o.alloc(len(table))
     o.write(ot, table)
-    pt = ctypes.create_string_buffer(table, len(table))
+    table_ = Table(p, table)  # exactly its size, registered (FIX (A), docs/sprites.md "Damaged shapes")
+    pt = table_.buf
     if v.call(SHAPE_COUNT, ot) != p.probe_vfx_shape_count(pt):
         fail('shape_count')
     olist, plist = o.alloc(4 * shapes), (U32 * shapes)()
@@ -302,6 +304,7 @@ def helpers(v):
         a, b = v.call(SHAPE_SET_COLORS, ot, i, ocol), p.probe_vfx_shape_set_colors(pt, i, (U32 * 16)(*new))
         if a != b or o.read(ot, len(table)) != pt.raw[:len(table)]:
             fail(f'shape_set_colors({i}): original {a}, port {b}, or the tables differ')
+    table_.forget()
     counts['shape helper checks'] = shapes * 7 + 3
 
 

@@ -7,11 +7,12 @@
 
 using sprites::Canvas;
 using sprites::off32;
+using sprites::TPtr;
 using sprites::u32at;
 
 namespace {
 
-const uint8_t* skipRow(const uint8_t* p) {
+TPtr skipRow(TPtr p) {
   for (;;) {
     const uint8_t t = *p;
     if (t == 0) return p + 1;
@@ -22,7 +23,8 @@ const uint8_t* skipRow(const uint8_t* p) {
 // AG_shape_fill: the shape's pixels written, its skips written as 0. A skip of 0 writes 256 zeros (the count is
 // taken down before it is tested). `recolor` puts each pixel through lookaside.
 void fill(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t x, int32_t y) {
-  const uint8_t* p = sprites::shapeData(shapeTable, shapeNumber) + 0x18;
+  // FIX (A): read only inside the table, the rows ending with it (Vfx/canvas.h, docs/sprites.md).
+  TPtr p = sprites::shapeData(shapeTable, shapeNumber) + 0x18;
   const WINDOW* w = pane->window;
   const uint32_t cx0 = uint32_t(pane->x0 & ~(pane->x0 >> 31));
   const uint32_t cy0 = uint32_t(pane->y0 & ~(pane->y0 >> 31));
@@ -36,7 +38,7 @@ void fill(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, int32
     uint32_t k = cy0 - top;
     if (rows <= k) return;
     rows -= k;
-    for (; k; --k) p = skipRow(p);
+    for (; k && !p.past(); --k) p = skipRow(p);  // past the table every row is empty
     top = cy0;
   }
   const uint32_t last = top + rows - 1;
@@ -62,6 +64,7 @@ void fill(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, int32
   int64_t rowStart = off32(top * width + left);
   if (!clipped) {
     for (; rows; --rows, rowStart += width) {
+      if (p.past()) return;
       int64_t pos = rowStart;
       for (;;) {
         const uint8_t t = *p++;
@@ -92,7 +95,7 @@ void fill(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, int32
       hi += width;
       rowStart += width;
       pos = rowStart;
-      if (--rows == 0) return;
+      if (--rows == 0 || p.past()) return;
     } else if (t == 1) {
       n = uint8_t(*p++ - 1) + 1u;
       for (; n; --n, ++pos) {
@@ -129,7 +132,7 @@ struct Box {
 
 void transform(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t x, int32_t y,
                uint8_t* tempBuffer, int32_t flip, int32_t fullSize) {
-  const uint8_t* d = sprites::shapeData(shapeTable, shapeNumber);
+  const TPtr d = sprites::shapeData(shapeTable, shapeNumber);
   Box b;
   b.xmin = int32_t(u32at(d + 8));
   b.ymin = int32_t(u32at(d + 0xc));
@@ -141,6 +144,9 @@ void transform(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, 
   PANE tempPane{&tempWindow, 0, 0, b.width - 1, b.height - 1};
   const uint32_t area = uint32_t(b.height) * uint32_t(b.width);
   if (area >= 0x1fa40) return;  // 360 by 360 at most
+  // FIX (A): a box whose area wraps in 32 bits (65,536 by 65,536 is 0) passes that test; its window would reach
+  // far past the buffer (docs/sprites.md "Damaged shapes").
+  if (int64_t(b.width) * int64_t(b.height) != int64_t(area)) return;
   memclear(tempBuffer, int32_t(area));
   fill(recolor, &tempPane, shapeTable, shapeNumber, -b.xmin, -b.ymin);
   auto add = [](int32_t a, int32_t c) { return int32_t(uint32_t(a) + uint32_t(c)); };

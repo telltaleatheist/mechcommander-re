@@ -8,11 +8,13 @@ order: the first 3,000 here, all 65,775 in test_shape_transform_all.py (about 30
 - VFX_shape_transform into a window of random pixels through a random pane: unscaled and unturned (VFX_shape_draw),
   angles all the way round (the quarter turns too), scales from 0 to 4 and negative, plain and through the
   lookaside, and with the buffer already drawn (flags bit 1); the window, the buffer and the result compared. The
-  original's buffer lies in zeros, which is what the port reads past it (FIX (A)). Where the original stops on a
+  port's table and buffer are each exactly their size (FIX (A), docs/sprites.md "Damaged shapes": the port reads 0
+  past them and writes nothing there); the original's lie in zeros, where a damaged shape paints past its box. Where the original stops on a
   divide error (very large scales), the rows drawn before are compared and the port must return. A draw where the
   original reads a texel outside the picture and its zeros (a scale of thousands, whose steps run far past it) isn't
   compared: the original reads whatever memory holds there (counted; a memory hook watches the span loop's reads).
-- VFX_shape_remap_colors through a random lookaside table: the whole table compared after.
+- VFX_shape_remap_colors through a random lookaside table: the table's bytes compared after (the original goes on
+  past a damaged shape's end; a shape that would send it far past is recolored by the port alone, which must end).
 """
 import ctypes
 import os
@@ -28,7 +30,7 @@ from original import finish  # noqa: E402
 from test_vfx_shapes import PAD, tables  # noqa: E402
 from unicorn import UC_HOOK_MEM_READ, UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
-from vfx import I32, P, SHAPE_LOOKASIDE, SHAPE_RESOLUTION, Vfx, first_difference  # noqa: E402
+from vfx import I32, P, SHAPE_LOOKASIDE, SHAPE_RESOLUTION, Table, Vfx, first_difference, stale_tables  # noqa: E402
 
 TRANSFORM, REMAP = 0x0076e42d, 0x0076f3d4
 CODE = (0x0076e42d, 0x0076efd9)
@@ -60,7 +62,8 @@ def main(limit=None):
     obuf = o.alloc(MARGIN * 2 + 0x80000)
     olook = o.alloc(256)
     counts = dict(tables=0, transforms=0, remaps=0, stops=0, big=0, pixels=0)
-    counts['reads past'] = counts['remaps skipped'] = 0
+    counts['reads past'] = counts['remaps skipped'] = counts['damaged remapped'] = counts['remaps past'] = 0
+    counts['painted past'] = 0
     # The original's texel reads (in the span loop) that land outside the picture and its zeros: there it reads
     # whatever memory holds and the port 0 (FIX (A)), so that draw isn't compared.
     # A read outside the picture itself but in its zeros is compared, unless a damaged shape painted into them.
@@ -76,15 +79,11 @@ def main(limit=None):
                 past[1] = True
 
     o.uc.hook_add(UC_HOOK_MEM_READ, on_read)
-    for name, table in tables(p, limit):
-        counts['tables'] += 1
-        # 64 KB of zeros after the table on both sides, as test_vfx_shapes.py: some tables' shapes lie past their end.
-        padded = table + bytes(PAD)
-        o.write(otable, padded)
-        ptable = ctypes.create_string_buffer(padded, len(padded))
+    def transform_table(name, table, ptable):
+        """Three shapes of one table turned and scaled, one recolored."""
         shapes = p.probe_vfx_shape_count(ptable)
         if shapes <= 0:
-            continue
+            return
         for _ in range(3):
             shape = r.randrange(shapes)
             size = v.call(SHAPE_RESOLUTION, otable, shape) & 0xffffffff
@@ -121,10 +120,9 @@ def main(limit=None):
             pre = r.randbytes(max(1, w * h))
             o.write(obuf, bytes(MARGIN * 2 + len(pre)))
             o.write(obuf + MARGIN, pre)
-            # The picture sits in 64 KB of zeros on both sides: a damaged shape's rows can paint past its box, and
-            # the unclipped draw (as the original's) writes there.
-            pspace = ctypes.create_string_buffer(bytes(MARGIN) + pre + bytes(MARGIN), MARGIN * 2 + len(pre))
-            pbuf = ctypes.byref(pspace, MARGIN)
+            # The original's picture sits in 64 KB of zeros on both sides: a damaged shape's rows can paint past its
+            # box there. The port's is exactly its size (FIX (A): nothing is written outside it).
+            pbuf = ctypes.create_string_buffer(pre, len(pre))
             what = (f'{name} shape {shape} ({w}x{h}) at ({x}, {y}), angle {angle}, scales {xs:#x} {ys:#x}, flags '
                     f'{flags}, in {pane} of {width}x{height}')
             if TRACE:
@@ -151,33 +149,39 @@ def main(limit=None):
                 if not (CODE[0] <= eip < CODE[1] and op[0] == 0xf7 and (op[1] >> 3) & 7 == 7):
                     fail(f'{what}: the original stopped at {eip:#x} ({e})')
                 counts['stops'] += 1
-            if past[0] or (past[1] and any(pspace.raw[:MARGIN]) or past[1] and any(pspace.raw[MARGIN + len(pre):])):
+            margins = o.read(obuf, MARGIN) + o.read(obuf + MARGIN + len(pre), MARGIN)
+            if past[0] or (past[1] and any(margins)):
                 counts['reads past'] += 1
                 continue
             a, b = v.buffers(0)
             if a != b:
                 fail(f'{what}: {first_difference(a, b, width)}')
-            if o.read(obuf, MARGIN * 2 + len(pre)) != pspace.raw:
-                fail(f'{what}: the buffer (or the zeros around it) differs')
+            if o.read(obuf + MARGIN, len(pre)) != pbuf.raw[:len(pre)]:
+                fail(f'{what}: the picture buffer differs')
+            counts['painted past'] += any(margins)
             counts['transforms'] += 1
             counts['pixels'] += sum(1 for i in range(len(a)) if a[i] != before[i])
-        # The recolor (in the table itself). It trusts the shape's header, as the original does: a shape whose data
-        # starts past the table or claims more than 4,096 rows would send both through memory past it, so the
-        # damaged ones a few tables hold are skipped (counted).
+        # The recolor (in the table itself). The port reads and writes only inside the table (FIX (A)); the original
+        # trusts the shape's header and walks on past the table. Inside it the two walks are the same (once past
+        # the table a walk never comes back), so the table's bytes are compared. A shape whose header lies past
+        # the zeros, or that claims more than 4,096 rows, would send the original through memory far past it:
+        # those are recolored by the port alone (it must end, inside the table) and counted.
         shape = r.randrange(shapes)
         off = struct.unpack_from('<I', table, 8 + 8 * shape)[0] if 16 + 8 * shape <= len(table) else 1 << 32
-        if off + 0x18 > len(table):
+        head = (table[off + 0xc:off + 0x18] + bytes(12))[:12]
+        ymin, _, ymax = struct.unpack('<iii', head)
+        if off + 0x18 > len(table) + PAD or (ymax + 1 > ymin and ymax + 1 - ymin > 4096):
+            before = ptable.raw[:len(table)]
+            p.probe_vfx_shape_remap_colors(ptable, shape)
             counts['remaps skipped'] += 1
-            continue
-        ymin, ymax = struct.unpack_from('<ii', table, off + 0xc)[0], struct.unpack_from('<i', table, off + 0x14)[0]
-        if ymax + 1 > ymin and ymax + 1 - ymin > 4096:
-            counts['remaps skipped'] += 1
-            continue
+            counts['damaged remapped'] += ptable.raw[:len(table)] != before
+            return
+        counts['remaps past'] += off + 0x18 > len(table)
         if TRACE:
             print(f'remap {name} {shape}', file=sys.stderr, flush=True)
         x = v.call(REMAP, otable, shape)
         y = p.probe_vfx_shape_remap_colors(ptable, shape)
-        ot, pt = o.read(otable, len(padded)), ptable.raw[:len(padded)]
+        ot, pt = o.read(otable, len(table)), ptable.raw[:len(table)]
         if x != y or ot != pt:
             i = next((j for j in range(len(ot)) if ot[j] != pt[j]), -1)
             off = struct.unpack_from('<I', table, 8 + 8 * shape)[0]
@@ -185,13 +189,25 @@ def main(limit=None):
                  f'first difference at byte {i:#x} of the table (the shape starts at {off:#x}): original '
                  f'{ot[i:i + 8].hex()}, port {pt[i:i + 8].hex()}, before {table[i:i + 8].hex()}')
         counts['remaps'] += 1
+
+    for name, table in tables(p, limit):
+        counts['tables'] += 1
+        # The port's table is exactly its size and registered (FIX (A): read only inside it, 0 past it); the
+        # original's has 64 KB of zeros after it, as in test_vfx_shapes.py: some tables' shapes lie past their end.
+        o.write(otable, table + bytes(PAD))
+        with Table(p, table) as ptable:
+            transform_table(name, table, ptable)
+    if stale_tables(p):
+        fail(f'{stale_tables(p)} tables registered over ones never forgotten')
     os.chdir(folder.parent)
     shutil.rmtree(folder, ignore_errors=True)
     finish(True, f'ok: {counts["tables"]:,} tables, {counts["transforms"]:,} shapes turned and scaled the same as the '
                  f'original ({counts["pixels"]:,} pixels changed; {counts["stops"]:,} stopped on a divide error, the port returning; {counts["big"]:,} too '
                  f'big for the buffer skipped; {counts["reads past"]:,} where the original read texels past the picture and '
-                 f'its zeros, not compared), {counts["remaps"]:,} shapes recolored the same ('
-                 f'{counts["remaps skipped"]:,} damaged ones skipped)')
+                 f'its zeros, not compared; {counts["painted past"]:,} where the original painted past the picture, '
+                 f'the port not), {counts["remaps"]:,} shapes recolored the same ({counts["remaps past"]:,} of them '
+                 f'past the table\'s end; {counts["remaps skipped"]:,} damaged ones by the port alone, '
+                 f'{counts["damaged remapped"]:,} of which changed the table)')
 
 
 if __name__ == '__main__':

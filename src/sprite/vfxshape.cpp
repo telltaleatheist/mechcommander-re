@@ -20,17 +20,24 @@ int32_t Shape::init(uint8_t* fileBlock, AppearanceType* appearance, int32_t shap
     stupidHeader = fileBlock;
     frameList = fileBlock + 6;
   }
-  const int32_t count = VFX_shape_count(frameList);
+  // FIX (A): the block registered for the draws (released with the Shape, or when it drops the table).
+  if (shapeSize > 0) hold.hold(fileBlock, size_t(shapeSize));
+  // VFX_shape_count, read straight from the block as the head and first offset are (it is read whatever the size,
+  // even 0, when nothing is registered).
+  int32_t count;
+  std::memcpy(&count, frameList + 4, 4);
   if (count == 0) return -1;
   int32_t first;
   std::memcpy(&first, frameList + 8, 4);
   owner = appearance;
   if (first >= shapeSize) {
     frameList = nullptr;
+    hold.release();
     return -3;
   }
   if (int32_t(uint32_t(count) * 8 + 8) != first) {
     frameList = nullptr;
+    hold.release();
     return -4;
   }
   return 0;

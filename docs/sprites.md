@@ -201,6 +201,46 @@ reads. That port is the place to check it, object by object.
 Until then, the port draws these entries as the original does: the same pixels inside the window
 (`diff_sprites_all` draws every one of them), nothing outside it.
 
+## Damaged shapes (MC1-37)
+
+The original reads a shape table as its offsets and tokens say, and never checks them against the table's size: a
+shape whose data lies past the table, whose rows have no end, or whose box is wrong reads on through whatever memory
+follows the table, and its rows paint where the tokens say, past the shape's box and the window. The game's own
+tables hold such shapes: placeholders whose offset is the table's end or whose header is its last 24 bytes
+(`docs/vfx.md`, Shapes), and a few whose header claims thousands of rows (`test_shape_transform.py` counts them).
+On the game's memory that reads garbage; in ours it can only crash. So, FIX (A), in every reader of shapes and tiles
+(the VFX routines, the game's own `AG_shape_*`, the overlay and terrain tiles, the shape helpers):
+
+- **Reads stay inside the table.** Whatever loads a table registers its block, `sprites::registerTable(base, size)`
+  (`Vfx/canvas.h`, `Vfx/shapetable.cpp`), and each reader reads through a `TPtr`: a position in the registered range
+  holding the table pointer, which reads 0 outside it. Past the table (or before it) every row is empty, so a draw
+  stops there; a table nobody registered reads as all 0s and draws nothing, which shows up at once as a missing
+  sprite, not a crash. Tiles are registered the same way.
+- **Writes stay inside the window's buffer** (`sprites::Canvas`, as the game's routines already did, MC1-30), and
+  inside the table for the routines that write into it (`VFX_shape_set_colors`, `VFX_shape_remap_colors`).
+- **Counts stay inside the table:** `VFX_shape_colors`, `_list` and `_palette_list` copy or list only the entries
+  inside it, so a damaged count can't run through the caller's array.
+- **`AG_shape_transform`:** a box whose area wraps in 32 bits draws nothing (it passes the original's size test).
+
+On every intact shape the pixels are the original's (the sweeps below compare every shape the game ships).
+
+**Holding a table.** `sprites::TableHold` registers a block and forgets it when it is released or destroyed, so a
+free without a forget is hard to write: `Shape` holds its file block from `Shape::init` (released when `init` drops
+the table, or with the `Shape`), and the loaders still to come (the tile and sprite caches) hold theirs the same way.
+A block held twice (two holders of one table) stays until both let go. A range registered over one still registered
+is a block freed without a forget: it is reported on stderr, counted (`sprites::staleTables()`), asserts in debug
+and sanitizer builds, and replaces the old one. The last range found is kept, since a frame draws many shapes from
+one table; a forget clears it.
+
+**The tests.** `tests/test_shape_bounds.cpp` (`shape_bounds_*`, in `mcgtests`, run under the address sanitizer too):
+damaged shapes, tiles and tables (no row ends, runs past the box, boxes of 2^31 rows, offsets past and before the
+table, counts of 2^32, a header cut short, a 65,536-by-65,536 box), then 3,000 randomly damaged ones, through every
+path; each table, window and caller's array an allocation of exactly its size. And the registry itself. The
+differential sweeps (`diff_vfx_shapes`, `diff_sprites`, `diff_shape_transform`, `diff_vfx`, `diff_vfx_unused`) hand the
+port each table in a buffer of exactly its size, registered; the original's still has zeros after it, which is what
+the port reads there. Before MC1-37 both sides had 64 KB of zeros after each table, which hid the port's reads past
+it.
+
 ## The sprite encoder: VFX_shape_scan (encode_vfx.cpp), never called
 
 `VFX_shape_scan(pane, background, x, y, out)` (`0x006b5670`) is the original's own sprite encoder, with its row

@@ -5,13 +5,9 @@
 
 using sprites::Canvas;
 using sprites::off32;
+using sprites::TPtr;
+using sprites::u16at;
 using sprites::u32at;
-
-namespace {
-
-uint16_t u16at(const uint8_t* p) { return uint16_t(p[0] | p[1] << 8); }
-
-}  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006b5dd0 ?fastShapeDraw@@YAJPAU_pane@@PAXJJJPAEH@Z (fastShapeDraw)
 // Shape `shapeNumber` of a DNAH table drawn with its origin at (x, y) from the pane's corner (as clipped to 0),
@@ -20,8 +16,9 @@ uint16_t u16at(const uint8_t* p) { return uint16_t(p[0] | p[1] << 8); }
 // less 0x80 bytes. The last argument isn't used. Returns 0.
 int32_t fastShapeDraw(PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t x, int32_t y, uint8_t* table,
                       int32_t) {
-  const auto* t = static_cast<const uint8_t*>(shapeTable);
-  const uint8_t* shape = t + off32(u32at(t + off32(uint32_t(shapeNumber) * 4 + 8)));
+  // FIX (A): read only inside the table (Vfx/canvas.h, docs/sprites.md "Damaged shapes").
+  const TPtr t = sprites::tableAt(shapeTable);
+  const TPtr shape = t + off32(u32at(t + off32(uint32_t(shapeNumber) * 4 + 8)));
   const uint32_t size = u32at(shape + 8);
   const int32_t rows = int32_t(size & 0xffff), width = int32_t(size >> 16);
   const WINDOW* w = pane->window;
@@ -68,15 +65,17 @@ int32_t fastShapeDraw(PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t
   int64_t rowStart = off32(uint32_t(top) * uint32_t(stride));
   // The row offsets are taken one row late: the first row drawn is drawn twice and the last row's data is never
   // used (kept, docs/sprites.md).
-  const uint8_t* entry = shape + 0xc + 2 * int64_t(firstRow);
+  TPtr entry = shape + 0xc + 2 * int64_t(firstRow);
   uint32_t offset = u16at(entry);
   for (int32_t row = firstRow; row < lastRow; ++row, rowStart += stride) {
-    const uint8_t* p = shape + offset;
+    TPtr p = shape + offset;
+    if (p.past()) break;  // FIX (A): rows whose data lies past the table
     int32_t count = 0;
     int64_t pos;
     if (skip > 0) {
       // The tokens left of the pane passed over, and the one across its edge drawn from cx0.
       for (;;) {
+        if (p.past()) break;  // FIX (A)
         const uint8_t tok = *p;
         if (tok >= 0x80) {
           const int32_t n = tok - 0x80;
@@ -84,7 +83,7 @@ int32_t fastShapeDraw(PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t
           count += n;
           if (count > skip) {
             const int32_t vis = count - skip;
-            const uint8_t* src = p + n - vis;
+            const TPtr src = p + (n - vis);
             p += n;
             if (table) {
               // The recolored literal across the edge is drawn a pixel to the right, with no transparent color.
@@ -117,6 +116,7 @@ int32_t fastShapeDraw(PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t
     }
     // FIX (A): a row whose data passes its end stops there (the original reads on until a token lands on it).
     do {
+      if (p.past()) break;  // FIX (A)
       const uint8_t tok = *p++;
       int32_t n = tok >= 0x80 ? tok - 0x80 : tok;
       count += n;

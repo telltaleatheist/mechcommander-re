@@ -39,7 +39,7 @@ from fastfiles import scratch  # noqa: E402
 from original import ROOT, finish  # noqa: E402
 from packfiles import SIGNATURES as PAK_SIGNATURES  # noqa: E402
 from test_vfx_shapes import MAX_ROWS, OVERSIZED_ROWS, PAD, ROW, tables  # noqa: E402
-from vfx import I32, P, Vfx, first_difference, s32  # noqa: E402
+from vfx import I32, P, Table, Vfx, first_difference, s32, stale_tables  # noqa: E402
 
 AG_SHAPE_DRAW, AG_SHAPE_LOOKASIDE, AG_SHAPE_XLAT_DRAW = 0x006b7f00, 0x006b83c0, 0x006b83d0
 AG_PIXEL_WRITE, SHAPE_INIT = 0x006b6ed0, 0x006b4f50
@@ -203,7 +203,7 @@ def main(every=SAMPLE):
         fl, sh, _, _, ow = struct.unpack('<5I', o.read(oshape, 0x14))
         want = [-2 if fl == 1 else (fl - oout if fl else -1), sh - oout if sh else -1, int(ow != 0)]
         got = (ctypes.c_int32 * 3)()
-        pb = ctypes.create_string_buffer(block, len(block))
+        pb = ctypes.create_string_buffer(block, max(len(block), size))  # the block holds the size it is said to
         c = p.probe_shape_init(pb, size, got)
         if (a, want) != (c, list(got)):
             fail(f'{name}: Shape::init(size {size}): original {a} {want}, port {c} {list(got)}')
@@ -257,8 +257,10 @@ def main(every=SAMPLE):
             ox, oy, rows, width = struct.unpack_from('<hhHH', t, 0x14)
         else:
             ox, oy, rows, width = t[0], t[1], t[2], t[3]
+        # The port's tile is exactly its size (FIX (A): read only inside it); the original's has zeros after it.
         o.write(otable, t + bytes(PAD))
-        pt = ctypes.create_string_buffer(t + bytes(PAD), len(t) + PAD)
+        table = Table(p, t)
+        pt = table.buf
         cw, ch, cells = width + 1 + 6, rows + 6, []
         per = MAX_ROWS // ch  # cells to a window
         for k, (cut, mode) in enumerate((c, m) for c in (0, 1) for m in modes):
@@ -285,6 +287,7 @@ def main(every=SAMPLE):
             args = (0, 3 - pane[0] + ox, top + 3 - pane[1] + oy, mode)
             cells.append((kind, pane, args, f'{name} {("whole", "cut")[cut]} mode {mode}'))
         run(name, otable, pt, cells, len(cells) * ch)
+        table.forget()
 
     for name, t in tile_items(p, limit):
         if t[:4] != b'DNAH':
@@ -314,8 +317,10 @@ def main(every=SAMPLE):
         if k % every:
             continue
         count = struct.unpack_from('<I', t, 4)[0]
+        # The port's table is exactly its size (FIX (A): read only inside it); the original's has zeros after it.
         o.write(otable, t + bytes(PAD))
-        pt = ctypes.create_string_buffer(t + bytes(PAD), len(t) + PAD)
+        table = Table(p, t)
+        pt = table.buf
         counts['tables'] += 1
         if counts['tables'] % 7 == 1:  # Shape::init on a share of the tables (each is the same few checks)
             for size in (len(t), 8 * count + 8, 8 * count + 9, 0):
@@ -324,9 +329,9 @@ def main(every=SAMPLE):
         headers = []
         for i in range(count):
             off = struct.unpack_from('<I', t, 8 + 8 * i)[0]
-            xmin, ymin, xmax, ymax = struct.unpack_from('<4i', pt.raw, off + 8)
+            xmin, ymin, xmax, ymax = struct.unpack('<4i', (t[off + 8:off + 24] + bytes(16))[:16])  # 0 past the table
             headers.append((xmin, ymin, xmax, ymax))
-            counts['alpha'] += pt.raw[off + 0x18:off + 0x1a] == b'\x03\x00'
+            counts['alpha'] += t[off + 0x18:off + 0x1a] == b'\x03\x00'
         cells, x, y, shelf, oversized = [], 0, 0, 0, []
         for i, (xmin, ymin, xmax, ymax) in enumerate(headers):
             w, h = max(xmax - xmin + 1, 1), max(ymax - ymin + 1, 1)
@@ -388,9 +393,12 @@ def main(every=SAMPLE):
             run(name, otable, pt, [(kind, [0, 0, ROW - 1, OVERSIZED_ROWS - 1], (i, 2 - xmin, 2 - ymin),
                                     f'shape {i} ({xmax - xmin + 1} by {ymax - ymin + 1}) in a window-sized pane '
                                     f'{KIND_NAMES[kind]}') for kind in (0, 1, 3, 4)], OVERSIZED_ROWS)
+        table.forget()
         counts['shapes'] += count
         if counts['tables'] % 2000 == 0:
             print(f'{counts["tables"]:,} tables, {counts["shapes"]:,} shapes', flush=True)
+    if stale_tables(p):
+        fail(f'{stale_tables(p)} tables registered over ones never forgotten')
     os.chdir(ROOT)
     os.chdir(folder.parent)
     shutil.rmtree(folder, ignore_errors=True)

@@ -102,7 +102,8 @@ in the original; the port does nothing (for `_list`, returns 1), FIX (bug).
 
 **The game's data:** about 72,000 tables and 940,000 shapes. Some entries are placeholders: an offset equal to the
 table's length, or a header that is the table's last 24 bytes, with no rows after it. Drawing one reads past the
-table (whatever follows in memory ends the rows). In a few packet files, entries have an offset of 0: their
+table (whatever follows in memory ends the rows; the port reads 0 there, so the rows are empty: `docs/sprites.md`,
+"Damaged shapes"). In a few packet files, entries have an offset of 0: their
 "header" is the table's own `"1.10"` and count, a shape millions of pixels across whose rows are the table's
 bytes. Whether the game ever draws them: `docs/sprites.md` ("Shapes whose offset is 0").
 

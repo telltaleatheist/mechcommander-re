@@ -30,8 +30,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from fastfiles import scratch  # noqa: E402
 from original import finish  # noqa: E402
-from test_vfx_shapes import tables  # noqa: E402
-from vfx import I32, P, U32, Vfx, s32  # noqa: E402
+from test_vfx_shapes import PAD, tables  # noqa: E402
+from vfx import I32, P, U32, Table, Vfx, s32, stale_tables  # noqa: E402
 
 RECT_HASH, VISIBLE, PALETTE_LIST = 0x0076d7ff, 0x0076efd9, 0x007720e0
 PIXEL_FADE, WINDOW_FADE, COLOR_SCAN = 0x007721be, 0x00772435, 0x007725b9
@@ -104,8 +104,10 @@ def main():
     olist = o.alloc(4 * 0x10000)
     for name, t in tables(p, 300):
         n = struct.unpack_from('<I', t, 4)[0]
-        o.write(otable, t)
-        pt = ctypes.create_string_buffer(t, len(t))
+        # The port's table is exactly its size, registered (FIX (A): 0 past it); the original's has zeros after it.
+        o.write(otable, t + bytes(PAD))
+        table = Table(p, t)
+        pt = table.buf
         if n:
             a = v.call(PALETTE_LIST, otable, olist)
             plist = (U32 * max(n, 1))()
@@ -114,7 +116,7 @@ def main():
                 fail(f'palette_list {name}: original {a}, port {c}')
             count('palette_list')
         for s in range(n):
-            if struct.unpack_from('<I', t, 8 + 8 * s)[0] + 0x18 > len(t):
+            if struct.unpack_from('<I', t, 8 + 8 * s)[0] + 0x18 > len(t) + PAD:
                 continue
             x, y, flags = r.randint(-300, 300), r.randint(-300, 300), r.randrange(4)
             o.write(orect, bytes(16))
@@ -126,6 +128,7 @@ def main():
                 fail(f'visible_rectangle {name} shape {s} at ({x}, {y}) flags {flags}: original {orig}, '
                      f'port {list(rect)}')
             count('visible_rectangle')
+        table.forget()
 
     # VFX_shape_palette_list on made-up tables (the game's shapes all share one palette offset).
     for k in range(calls):
@@ -135,14 +138,18 @@ def main():
         o.write(otable, t)
         a = v.call(PALETTE_LIST, otable, olist if k % 4 else 0)
         plist = (U32 * n)()
-        c = p.probe_vfx_palette_list(t, plist if k % 4 else None)
+        with Table(p, t) as pt:
+            c = p.probe_vfx_palette_list(pt, plist if k % 4 else None)
         if a != c or (k % 4 and o.read(olist, 4 * a) != bytes(plist)[:4 * a]):
             fail(f'palette_list of {n} shapes, {len(set(offsets))} palettes: original {a}, port {c}')
         count('palette_list')
     # An empty table: the port's alone (the original's count runs from 0 through 2^32), one entry.
     plist = (U32 * 2)()
-    if p.probe_vfx_palette_list(struct.pack('<4sI', b'1.10', 0), plist) != 1 or plist[0] != 0:
-        fail('palette_list of an empty table')
+    with Table(p, struct.pack('<4sI', b'1.10', 0)) as pt:
+        if p.probe_vfx_palette_list(pt, plist) != 1 or plist[0] != 0:
+            fail('palette_list of an empty table')
+    if stale_tables(p):
+        fail(f'{stale_tables(p)} tables registered over ones never forgotten')
 
     # VFX_pixel_fade.
     def clipped(pane, w, h):

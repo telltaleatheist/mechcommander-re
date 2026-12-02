@@ -83,6 +83,7 @@ add_library(mcgcore STATIC
   src/Vfx/vfx_ellipse.cpp
   src/Vfx/vfx_math.cpp
   src/Vfx/vfx_pictures.cpp
+  src/Vfx/shapetable.cpp
   src/Vfx/AlphaPalette.cpp
   src/Vfx/vfx_map_polygon.cpp
   src/Vfx/vfx_translatedraw.cpp
@@ -116,6 +117,7 @@ add_executable(mcgtests
   tests/test_pqueue_bounds.cpp
   tests/test_vfx_font_bounds.cpp
   tests/test_picture_bounds.cpp
+  tests/test_shape_bounds.cpp
 )
 target_include_directories(mcgtests PRIVATE tests)
 target_link_libraries(mcgtests PRIVATE mcgcore rekit_test_build)  # the kit's test build: never the real /Applications

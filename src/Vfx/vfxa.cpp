@@ -4,9 +4,14 @@
 // and -2 for a pane with nothing inside it. Coordinates are 32-bit and wrap as the original's do.
 #include "Vfx/vfx.h"
 
+#include <algorithm>
 #include <cstring>
 
 #include "Vfx/canvas.h"
+
+using sprites::Canvas;
+using sprites::off32;
+using sprites::TPtr;
 
 // MCX.EXE 2.99.7.2601 @ 0x007a995c (VFX_shape_lookaside's table)
 uint8_t VFX_shape_xlat[256];
@@ -399,54 +404,71 @@ int32_t VFX_pane_copy(PANE* source, int32_t sx, int32_t sy, PANE* target, int32_
 
 namespace {
 
-const uint8_t* shapeData(const uint8_t* table, int32_t n) {
-  return table + u32at(table + 8 + int64_t(n) * 8);
+// The shape's data, read only inside its table (FIX (A), Vfx/canvas.h).
+TPtr shapeData(const uint8_t* table, int32_t n) {
+  const TPtr t = sprites::tableAt(table);
+  return t + sprites::u32at(t + 8 + int64_t(n) * 8);
 }
 
-SHAPEHEADER header(const uint8_t* shape) {
+SHAPEHEADER header(const TPtr& shape) {
   SHAPEHEADER h;
-  std::memcpy(&h, shape, sizeof h);
+  h.bounds = sprites::u32at(shape);
+  h.origin = sprites::u32at(shape + 4);
+  h.xmin = int32_t(sprites::u32at(shape + 8));
+  h.ymin = int32_t(sprites::u32at(shape + 0xc));
+  h.xmax = int32_t(sprites::u32at(shape + 0x10));
+  h.ymax = int32_t(sprites::u32at(shape + 0x14));
   return h;
 }
 
 // A shape's rows (docs/vfx.md, Shapes): a byte b, then
 //   b = 0: the row ends;  b = 1: skip the next byte's count of pixels;
 //   b even: b/2 pixels of the next byte's color;  b odd: the next b/2 bytes are pixels.
+// FIX (A): the pixels are written through the window's buffer (none outside it), and the rows end where the table
+// does (the rows after would all be empty); the original paints a damaged shape past its box (docs/sprites.md).
 template <bool Translate>
 inline uint8_t color(uint8_t c) {
   return Translate ? VFX_shape_xlat[c] : c;
 }
 
+// n pixels of one color from pos, those inside the buffer.
+void fill(const Canvas& canvas, int64_t pos, int64_t n, uint8_t v) {
+  int64_t a = pos < 0 ? 0 : pos, b = pos + n > canvas.size ? canvas.size : pos + n;
+  if (a < b) std::memset(canvas.buffer + a, v, size_t(b - a));
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x0076dd3c _DrawShapeUnclipped (DrawShapeUnclipped)
 // MCX.EXE 2.99.7.2601 @ 0x0076e2fa _XlatShapeUnclipped (XlatShapeUnclipped)
 template <bool Translate>
-int32_t drawUnclipped(const PANE* pane, const uint8_t* shape, int32_t x, int32_t y) {
+int32_t drawUnclipped(const PANE* pane, const TPtr& shape, int32_t x, int32_t y) {
   x = add32(x, pane->x0);
   y = add32(y, pane->y0);
   const WINDOW* win = pane->window;
   if (int64_t(win->x_max) + 1 <= 0) return 0;
   const int32_t width = add32(win->x_max, 1);
+  const Canvas canvas(win);
   const SHAPEHEADER hd = header(shape);
-  uint8_t* row = at(win->buffer, width, add32(hd.xmin, x), add32(hd.ymin, y));
+  int64_t row = off32(uint32_t(add32(hd.ymin, y)) * uint32_t(width) + uint32_t(add32(hd.xmin, x)));
   int32_t rows = add32(hd.ymax, 1);
   if (rows <= hd.ymin) return 0;
   rows = sub32(rows, hd.ymin);
-  const uint8_t* s = shape + sizeof(SHAPEHEADER);
+  TPtr s = shape + int64_t(sizeof(SHAPEHEADER));
   for (; rows; --rows, row += width) {
-    uint8_t* p = row;
+    if (s.past()) break;
+    int64_t p = row;
     for (;;) {
       const uint8_t b = *s++, n = b >> 1;
       if (b & 1) {
         if (n == 0) {
           p += *s++;
         } else {
-          for (int k = 0; k < n; ++k) p[k] = color<Translate>(s[k]);
+          for (int k = 0; k < n; ++k) canvas.put(p + k, color<Translate>(s[k]));
           p += n;
           s += n;
         }
       } else {
         if (n == 0) break;
-        std::memset(p, color<Translate>(*s++), n);
+        fill(canvas, p, n, color<Translate>(*s++));
         p += n;
       }
     }
@@ -459,11 +481,11 @@ int32_t shapeDraw(PANE* pane, const uint8_t* table, int32_t shapeNumber, int32_t
   Clip c;
   if (int32_t r = clipPane(pane, c)) return r;
   const int32_t wx = add32(x, pane->x0), wy = add32(y, pane->y0);
-  const uint8_t* shape = shapeData(table, shapeNumber);
+  const TPtr shape = shapeData(table, shapeNumber);
   const SHAPEHEADER hd = header(shape);
   const int32_t x0 = add32(hd.xmin, wx), y0 = add32(hd.ymin, wy);
   const int32_t x1 = add32(hd.xmax, wx), y1 = add32(hd.ymax, wy);
-  const uint8_t* s = shape + sizeof(SHAPEHEADER);
+  TPtr s = shape + int64_t(sizeof(SHAPEHEADER));
   if (x1 < x0 || y1 < y0) return VFX_NO_SHAPE;
   const uint32_t dl = below(x0, c.x0) << 3 | below(c.x1, x0) << 2 | below(y0, c.y0) << 1 | below(c.y1, y0);
   const uint32_t dh = below(x1, c.x0) << 3 | below(c.x1, x1) << 2 | below(y1, c.y0) << 1 | below(c.y1, y1);
@@ -473,11 +495,13 @@ int32_t shapeDraw(PANE* pane, const uint8_t* table, int32_t shapeNumber, int32_t
     return 0;
   }
   const bool leftCut = dl & 8, rightCut = dh & 4;
+  const Canvas canvas(pane->window);
 
-  uint8_t* row = at(c.buffer, c.width, x0, y0);
+  int64_t row = off32(uint32_t(y0) * uint32_t(c.width) + uint32_t(x0));
   int32_t line = y0;
   // The rows above the pane are read past.
   for (; line < c.y0; ++line, row += c.width) {
+    if (s.past()) return 0;
     for (;;) {
       const uint8_t b = *s++, n = b >> 1;
       if (b & 1)
@@ -488,12 +512,12 @@ int32_t shapeDraw(PANE* pane, const uint8_t* table, int32_t shapeNumber, int32_t
         break;
     }
   }
-  // Pointers to the pane's left and right columns on this row.
-  uint8_t* left = row - x0 + c.x0;
-  uint8_t* right = row - x0 + c.x1;
+  // The pane's left and right columns on this row.
+  int64_t left = row - x0 + c.x0;
+  int64_t right = row - x0 + c.x1;
   for (; line <= y1; ++line, row += c.width, left += c.width, right += c.width) {
-    if (line > c.y1) break;
-    uint8_t* p = row;
+    if (line > c.y1 || s.past()) break;
+    int64_t p = row;
     // The row's states: up to the left edge, between the edges (with or without a right edge), past the right.
     enum { LEFT, MIDDLE, RIGHT, PAST } state = leftCut ? LEFT : rightCut ? RIGHT : MIDDLE;
     for (;;) {
@@ -506,7 +530,7 @@ int32_t shapeDraw(PANE* pane, const uint8_t* table, int32_t shapeNumber, int32_t
       }
       const bool run = !(b & 1);
       if (state == LEFT) {
-        const int32_t gap = int32_t(left - p);
+        const int64_t gap = left - p;
         if (gap >= n) {  // wholly left of the pane
           p += n;
           s += run ? 1 : n;
@@ -514,7 +538,7 @@ int32_t shapeDraw(PANE* pane, const uint8_t* table, int32_t shapeNumber, int32_t
         }
         if (gap >= 0) {
           p += gap;
-          n -= gap;
+          n -= int32_t(gap);
           if (!run) s += gap;
         }
         state = rightCut ? RIGHT : MIDDLE;
@@ -532,9 +556,9 @@ int32_t shapeDraw(PANE* pane, const uint8_t* table, int32_t shapeNumber, int32_t
         n -= over;
       }
       if (run) {
-        std::memset(p, color<Translate>(*s++), size_t(n));
+        fill(canvas, p, n, color<Translate>(*s++));
       } else {
-        for (int32_t k = 0; k < n; ++k) p[k] = color<Translate>(s[k]);
+        for (int32_t k = 0; k < n; ++k) canvas.put(p + k, color<Translate>(s[k]));
         s += n + over;
       }
       p += n + over;
@@ -589,48 +613,62 @@ uint32_t VFX_shape_minxy(const uint8_t* shapeTable, int32_t shapeNumber) {
 // The shape's colors written into a 256-color RGB palette: a count, then each entry an index and its 3 bytes.
 // A count of 0 runs on in the original (to 2^32); the port does nothing.
 void VFX_shape_palette(const uint8_t* shapeTable, int32_t shapeNumber, uint8_t* palette) {
-  const uint32_t off = u32at(shapeTable + 8 + int64_t(shapeNumber) * 8 + 4);
+  const TPtr t = sprites::tableAt(shapeTable);
+  const uint32_t off = sprites::u32at(t + 8 + int64_t(shapeNumber) * 8 + 4);
   if (off == 0) return;
-  const uint8_t* p = shapeTable + off;
-  for (uint32_t n = u32at(p), i = 0; i < n; ++i) {
-    const uint8_t* e = p + 4 + 4 * i;
-    std::memcpy(palette + e[0] * 3, e + 1, 3);
+  const TPtr p = t + off;
+  for (uint32_t n = sprites::u32at(p), i = 0; i < n; ++i) {
+    const TPtr e = p + 4 + 4 * int64_t(i);
+    if (e.past()) break;  // FIX (A): the entries end with the table
+    for (int k = 0; k < 3; ++k) palette[e[0] * 3 + k] = e[1 + k];
   }
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00771fd9 _VFX_shape_colors (VFX_shape_colors)
 // The shape's color entries (4 bytes each) copied out; returns their count, 0 for none.
 int32_t VFX_shape_colors(const uint8_t* shapeTable, int32_t shapeNumber, uint32_t* colors) {
-  const uint32_t off = u32at(shapeTable + 8 + int64_t(shapeNumber) * 8 + 4);
+  const TPtr t = sprites::tableAt(shapeTable);
+  const uint32_t off = sprites::u32at(t + 8 + int64_t(shapeNumber) * 8 + 4);
   if (off == 0) return 0;
-  const uint32_t n = u32at(shapeTable + off);
-  if (colors) std::memcpy(colors, shapeTable + off + 4, size_t(n) * 4);
+  const uint32_t n = sprites::u32at(t + off);
+  // FIX (A): only the entries inside the table are copied (a damaged count would run through the caller's array).
+  if (colors)
+    for (uint32_t i = 0; i < n && t.holds(int64_t(off) + 4 + 4 * int64_t(i), 4); ++i)
+      colors[i] = sprites::u32at(t + off + 4 + 4 * int64_t(i));
   return int32_t(n);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00772021 _VFX_shape_set_colors (VFX_shape_set_colors)
 int32_t VFX_shape_set_colors(uint8_t* shapeTable, int32_t shapeNumber, const uint32_t* colors) {
-  const uint32_t off = u32at(shapeTable + 8 + int64_t(shapeNumber) * 8 + 4);
+  const TPtr t = sprites::tableAt(shapeTable);
+  const uint32_t off = sprites::u32at(t + 8 + int64_t(shapeNumber) * 8 + 4);
   if (off == 0) return 0;
-  const uint32_t n = u32at(shapeTable + off);
-  if (colors) std::memcpy(shapeTable + off + 4, colors, size_t(n) * 4);
+  const uint32_t n = sprites::u32at(t + off);
+  if (colors)  // FIX (A): only the entries inside the table are written
+    for (uint32_t i = 0; i < n; ++i) {
+      const int64_t at = int64_t(off) + 4 + 4 * int64_t(i);
+      if (!t.holds(at, 4)) break;
+      std::memcpy(t.writable(at), &colors[i], 4);
+    }
   return int32_t(n);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0077206b _VFX_shape_count (VFX_shape_count)
-int32_t VFX_shape_count(const uint8_t* shapeTable) { return int32_t(u32at(shapeTable + 4)); }
+int32_t VFX_shape_count(const uint8_t* shapeTable) { return int32_t(sprites::u32at(sprites::tableAt(shapeTable) + 4)); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0077207e _VFX_shape_list (VFX_shape_list)
 // The numbers of the shapes whose data no earlier shape shares (0 always), into the list if given; returns how
 // many. An empty table runs on in the original; the port returns 1.
 int32_t VFX_shape_list(const uint8_t* shapeTable, uint32_t* indexList) {
-  const uint32_t count = u32at(shapeTable + 4);
+  const TPtr t = sprites::tableAt(shapeTable);
+  // FIX (A): only the entries inside the table (a damaged count would run through the caller's list).
+  const uint32_t count = uint32_t(std::max<int64_t>(0, std::min<int64_t>(sprites::u32at(t + 4), (t.left() - 8) / 8)));
   int32_t found = 1;
   if (indexList) *indexList++ = 0;
   for (uint32_t i = 1; i < count; ++i) {
-    const uint32_t off = u32at(shapeTable + 8 + 8 * i);
+    const uint32_t off = sprites::u32at(t + 8 + 8 * int64_t(i));
     uint32_t j = 0;
-    while (j < i && u32at(shapeTable + 8 + 8 * j) != off) ++j;
+    while (j < i && sprites::u32at(t + 8 + 8 * int64_t(j)) != off) ++j;
     if (j < i) continue;
     if (indexList) *indexList++ = i;
     ++found;
@@ -872,18 +910,21 @@ int32_t VFX_rectangle_hash(PANE* pane, int32_t x0, int32_t y0, int32_t x1, int32
 // 0x80000000; one of no rows gives 0s. Returns 0.
 int32_t VFX_shape_visible_rectangle(const uint8_t* shapeTable, int32_t shapeNumber, int32_t x, int32_t y,
                                     int32_t flags, int32_t* rectangle) {
-  const uint8_t* shape = shapeTable + u32at(shapeTable + 8 + 8 * uint32_t(shapeNumber));
+  const TPtr t = sprites::tableAt(shapeTable);
+  const TPtr shape = t + sprites::u32at(t + 8 + 8 * int64_t(uint32_t(shapeNumber)));
   int32_t left = 0, top = 0, right = 0, bottom = 0;
-  const int32_t startX = add32(int32_t(u32at(shape + 8)), x);
-  int32_t row = add32(int32_t(u32at(shape + 0xc)), y);
-  const int32_t bottomEdge = add32(int32_t(u32at(shape + 0x14)), 1), topEdge = int32_t(u32at(shape + 0xc));
+  const int32_t startX = add32(int32_t(sprites::u32at(shape + 8)), x);
+  int32_t row = add32(int32_t(sprites::u32at(shape + 0xc)), y);
+  const int32_t bottomEdge = add32(int32_t(sprites::u32at(shape + 0x14)), 1);
+  const int32_t topEdge = int32_t(sprites::u32at(shape + 0xc));
   // Compared as numbers, then counted as the 32-bit difference (as the original's sub and jle).
   if (bottomEdge > topEdge) {
     const uint32_t rows = uint32_t(bottomEdge) - uint32_t(topEdge);
-    const uint8_t* p = shape + 0x18;
+    TPtr p = shape + 0x18;
     left = top = 0x7fffffff;
     right = bottom = int32_t(0x80000000);
     for (uint32_t n = rows; n != 0; --n, row = add32(row, 1)) {
+      if (p.past()) break;  // FIX (A): the rows end with the table (those after would be empty)
       int32_t at = startX;
       for (;;) {
         const uint8_t token = *p++;
@@ -924,13 +965,15 @@ int32_t VFX_shape_visible_rectangle(const uint8_t* shapeTable, int32_t shapeNumb
 // numbers of the shapes whose palette no earlier shape shares (0 always), into the list if given; returns how many.
 // An empty table runs on in the original; the port returns 1 (as VFX_shape_list).
 int32_t VFX_shape_palette_list(const uint8_t* shapeTable, uint32_t* indexList) {
-  const uint32_t count = u32at(shapeTable + 4);
+  const TPtr t = sprites::tableAt(shapeTable);
+  // FIX (A): only the entries inside the table, as VFX_shape_list.
+  const uint32_t count = uint32_t(std::max<int64_t>(0, std::min<int64_t>(sprites::u32at(t + 4), (t.left() - 8) / 8)));
   int32_t found = 1;
   if (indexList) *indexList++ = 0;
   for (uint32_t i = 1; i < count; ++i) {
-    const uint32_t off = u32at(shapeTable + 0xc + 8 * i);
+    const uint32_t off = sprites::u32at(t + 0xc + 8 * int64_t(i));
     uint32_t j = 0;
-    while (j < i && u32at(shapeTable + 0xc + 8 * j) != off) ++j;
+    while (j < i && sprites::u32at(t + 0xc + 8 * int64_t(j)) != off) ++j;
     if (j < i) continue;
     if (indexList) *indexList++ = i;
     ++found;
@@ -1177,7 +1220,12 @@ int32_t VFX_line_to_pane(PANE* pane, int32_t y, const uint8_t* source, int32_t c
 // Never called; preserved. Every color in the shape put through VFX_shape_lookaside's table, in the table itself.
 // Returns 0.
 int32_t VFX_shape_remap_colors(uint8_t* shapeTable, int32_t shapeNumber) {
-  uint8_t* p = shapeTable + sprites::u32at(shapeTable + int32_t(uint32_t(shapeNumber) * 8 + 8));
+  const TPtr t = sprites::tableAt(shapeTable);
+  TPtr p = t + sprites::u32at(t + int32_t(uint32_t(shapeNumber) * 8 + 8));
+  // FIX (A): read and recolored only inside the table; the rows end with it.
+  auto recolor = [](const TPtr& q) {
+    if (q.holds(0, 1)) *q.writable(0) = VFX_shape_xlat[*q];
+  };
   // The edges compared as signed numbers (ymax + 1 wrapping), then the rows counted as their 32-bit difference.
   const int32_t ymin = int32_t(sprites::u32at(p + 0xc)), end = int32_t(sprites::u32at(p + 0x14) + 1);
   if (end <= ymin) return 0;
@@ -1186,16 +1234,17 @@ int32_t VFX_shape_remap_colors(uint8_t* shapeTable, int32_t shapeNumber) {
   // Each row: 0 ends it, 1 and a byte skips, an even byte (n << 1) and a color runs n pixels of it, an odd byte
   // (n << 1 | 1) and n colors are pixels as they are.
   for (; rows; --rows) {
+    if (p.past()) break;
     for (;;) {
-      const uint8_t t = *p++;
-      if (t == 0) break;
-      if (t == 1) {
+      const uint8_t token = *p++;
+      if (token == 0) break;
+      if (token == 1) {
         ++p;
-      } else if (!(t & 1)) {
-        *p = VFX_shape_xlat[*p];
+      } else if (!(token & 1)) {
+        recolor(p);
         ++p;
       } else {
-        for (int n = t >> 1; n; --n, ++p) *p = VFX_shape_xlat[*p];
+        for (int n = token >> 1; n; --n, ++p) recolor(p);
       }
     }
   }
