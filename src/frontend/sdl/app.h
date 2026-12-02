@@ -14,6 +14,9 @@ struct AppOptions {
   int screenshotFrame = 0;  // the debug start: a screenshot at this frame
   bool logEvents = false;   // the debug start: the game's events into events.log (the write folder)
   bool showWindow = false;  // the debug start: a window with text in each of the game's fonts
+  bool sound = false;       // the debug start: the game's sound (sound.snd)
+  int sample = -1;          // the debug start, with sound: this sound effect at the first frame
+  int music = -1;           // the debug start, with sound: this music tune, looped
 };
 
 // Runs the game; returns the exit code (WinMain's: 0, or -4 when it couldn't start), 1 when the folders are wrong.

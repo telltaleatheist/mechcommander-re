@@ -11,6 +11,7 @@
 #include <ctime>
 
 #include "Color/Color.h"
+#include "GameOS/soundrenderer.h"
 #include "Engine/font.h"
 #include "Lib/Cident.h"
 #include "Lib/Heap.h"
@@ -55,7 +56,7 @@ char savePath[80];
 char directXPath[80];
 char terrainPath[80];
 char artPath[80];
-char soundPath[80];       // 0x007aaf3c..: RealWinMain's defaults; systemInit reads the real ones
+char soundPath[80];       // 0x007aafe0: RealWinMain's defaults; systemInit reads the real ones
 char spritePath[80];
 char CDspritePath[80];
 char interfacePath[80];
@@ -414,7 +415,7 @@ void aSystem::stop() {
   if (gameHooks.userDestroy) gameHooks.userDestroy();
   // MPlayer: MC1 multiplayer.
   MouseTimerKill();
-  // SoundRendererUninstall: the sound's story.
+  SoundRendererUninstall();
   winput::showCursor(true);
   if (::display.setCursorVisible) ::display.setCursorVisible(true);
   shutdownDirectDraw();

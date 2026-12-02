@@ -15,6 +15,11 @@ struct DebugStart {
   bool logEvents = false;      // each event the game's objects would get, a line in events.log (the write folder)
   bool window = false;         // a framed window over the picture, with text in each of the game's fonts
   void (*eachFrame)(int32_t frame) = nullptr;  // called each frame before the game's input is read (the tests')
+  // The sound (userInit's SoundSystem, from sound.snd), updated each frame; with it, at the first frame, a sound bite
+  // (SOUND.PAK's packet, at the eye) and a tune (sound.snd's DMSn, looped), -1 none.
+  bool sound = false;
+  int32_t sample = -1;
+  int32_t music = -1;
 };
 
 // The debug start's screen while it runs (screenWindow's one child, the whole screen): every event that reaches an
@@ -27,6 +32,10 @@ void installDebugStart(const DebugStart& options);
 // systemInit's FastFile part (0x007590d0): every *.fst in the current folder, counted, then each opened. FIX (A):
 // _findfirst's order on Windows is by name, ignoring case; the port sorts the names so.
 void openFastFiles();
+
+// systemInit's sound switches (0x0075918d..0x0075924e): useSound when system.cfg has [UseSound], useMusic when it
+// has [UseMusic] too. Quirk (kept): without [UseMusic] there is no sound either.
+void readSoundSwitches();
 
 // systemInit's heap sizes (0x00759185..0x007591e7): system.cfg's [systemHeap] systemHeapSize and guiHeapSize, when
 // there (the original reports each one missing through its error log and keeps the default).

@@ -17,6 +17,7 @@
 #include "gui/afont.h"
 #include "gui/aobject.h"
 #include "gui/aport.h"
+#include "GameOS/soundrenderer.h"
 #include "gui/events.h"
 #include "gui/mouse.h"
 #include "gui/winput.h"
@@ -24,7 +25,7 @@
 uint8_t* connectShape = nullptr;  // 0x0080943c the network game's "connecting" picture (MC1 multiplayer)
 MouseState mouse;
 uint8_t MouseBuffer[MOUSE_BUFFER_SIZE];
-void (*serviceSoundChannels)() = nullptr;
+void (*serviceSoundChannels)() = serviceStreams;
 
 namespace {
 WINDOW screenWindowBits{};  // the screen's WINDOW and PANE before screenPort is made (screenFrame) over OffScreenPointer
@@ -375,9 +376,10 @@ void MouseTimer() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061ed30 ?MouseTimerInit@@YAXXZ (MouseTimerInit)
-// The sound's channel table cleared (the sound's story), the timer started (FIX (A): timeGetDevCaps and
-// timeBeginPeriod go; a thread of our own), the frame-rate record cleared.
+// The sound's channel table cleared, the timer started (FIX (A): timeGetDevCaps and timeBeginPeriod go; a thread
+// of our own), the frame-rate record cleared.
 void MouseTimerInit() {
+  g_SRData = SRData{};
   shell.inMouseCritSec = 0;
   timerRunning = true;
   timerThread = std::thread([] {

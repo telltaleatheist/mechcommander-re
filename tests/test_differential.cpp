@@ -69,3 +69,8 @@ TEST(diff_shape_transform) { EXPECT(run_script("test_shape_transform.py")); }
 TEST(diff_shape_transform_all) { EXPECT(run_script("test_shape_transform_all.py")); }
 TEST(diff_pictures) { EXPECT(run_script("test_pictures.py")); }
 TEST(diff_screenshots) { EXPECT(run_script("test_screenshots.py")); }
+TEST(diff_crt_acos) { EXPECT(run_script("test_crt_acos.py")); }
+TEST(diff_sound_channels) { EXPECT(run_script("test_sound_channels.py")); }
+TEST(diff_sound_music) { EXPECT(run_script("test_sound_music.py")); }
+TEST(diff_sound_samples) { EXPECT(run_script("test_sound_samples.py")); }
+TEST(diff_sound_radio) { EXPECT(run_script("test_sound_radio.py")); }

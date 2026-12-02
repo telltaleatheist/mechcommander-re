@@ -259,7 +259,7 @@ above don't end, and a non-zero result ends there (it always returns 0). Then:
   and stops reading at the first slot that isn't a word.
 
 **`mcg`'s own options** (`--game`, `--write-dir`, `--frames`, `--show-gif`, `--screenshot-frame`, `--log-events`,
-`--show-window`) are taken out.
+`--show-window`, `--sound`, `--play-sample`, `--play-music`) are taken out.
 The rest is joined with spaces into the game's line.
 
 ## The display layer (FIX (A))
@@ -295,7 +295,7 @@ This is the port's own, not the original's (`src/gui/debugstart.*`). It fills `s
 `userDestroy` until those are ported:
 
 - **`systemInit`:** opens every `*.fst` in the game's folder, as the original's does, and reads the two heaps'
-  sizes from `system.cfg` as the original's does (without them `guiHeap` is 1 MB, too small for the fonts and a
+  sizes and the sound switches from `system.cfg` as the original's does (without them `guiHeap` is 1 MB, too small for the fonts and a
   full-screen object).
   - **The port (FIX (A)):** `_findfirst` gives them by name on Windows, ignoring case; the port sorts them so.
 - **`userInit`:**
@@ -311,7 +311,10 @@ This is the port's own, not the original's (`src/gui/debugstart.*`). It fills `s
   - The screen-sized object is under every point, so every event reaches it (`input.md`); with `--log-events` each
     event it gets is a line in `events.log` in the write folder (frame, type, key, place, buttons, keys held, scan
     code, wParam).
-- **`userDestroy`:** destroys and deletes its objects, then closes the FastFiles.
+  - With `--sound`, it makes `SoundSystem` from `sound.snd` as the game's `userInit` does (when `system.cfg` has
+    `[UseSound]` and `[UseMusic]`, which `systemInit` reads); `--play-sample N` plays sound effect N and
+    `--play-music N` tune N (looped) at the first frame, and `SoundSystem::update` runs each frame (`sound.md`).
+- **`userDestroy`:** destroys and deletes its objects and `SoundSystem`, then closes the FastFiles.
 
 The game's one full-screen GIF is `data\palette\palettex.gif` (640x400, in `MISC.FST`):
 
@@ -319,6 +322,7 @@ The game's one full-screen GIF is `data\palette\palettex.gif` (640x400, in `MISC
 mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.gif' --frames 5 --screenshot-frame 3
 mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.gif' --log-events
 mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.gif' --show-window
+mcg --game game/install --write-dir <scratch> --sound --play-sample 3 --play-music 21
 ```
 
 ## Tests

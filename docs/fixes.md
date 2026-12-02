@@ -125,6 +125,19 @@ Fixes that change play sit behind the one bug-fix switch, off for the differenti
 | FIX (A) | `src/gui/updisp.cpp` `aLockScreen` | `0x00610450` | The port's `startupDirectDraw` wipes the screen before `screenPort` exists: without one, the lock takes the screen's own pane (`screenFrame`). |
 | FIX (A) | `src/crt/clock.h` `crt_clock` | `aAnimation` (`clock`) | VC6's `clock()` from `GetSystemTimeAsFileTime`: here from the display layer's `GetTickCount`, so a test's clock moves it too. |
 | FIX (A) | `src/gui/asystem.cpp` `aSystem::start`, `aSystem::stop` | `0x00612c10`, `0x00613b70` | `cursorShapes` holds 128 of the port's pointers (the original's 0x200 bytes held 128 four-byte ones); each cursor shape is registered as a table for the shape readers (`docs/sprites.md`), and forgotten before `systemHeap` goes. |
+| FIX (A) | `src/GameOS/dsound.cpp`, `src/frontend/sdl/audio_sdl.cpp` | `DirectSoundCreate` and the `IDirectSound`/`IDirectSoundBuffer` calls in `Sound Renderer.cpp`, `Sound Channel.cpp` | DirectSound: a stand-in of our own with the same calls and results (buffers, `Lock`, cursors, volume and pan in hundredths of a decibel), mixed into 22,050 Hz 16-bit stereo on SDL 3's audio thread (`docs/sound.md`, "DirectSound" and "What reaches the speakers"). The renderer's buffers are kept and refilled as the original does. |
+| FIX (A) | `src/GameOS/soundchannel.cpp` (the `gos_` channel calls) | `0x00757530`..`0x00757850` | The game's thread changes a channel while MouseTimer's thread may be refilling it: every call that changes a channel takes `soundCritSec` (the original took it only round the refill; on one core the timer couldn't land inside a call). |
+| FIX (A) | `src/GameOS/soundchannel.cpp` `SoundChannel::CreateAndLoadBuffer` | `0x00757940` | When `Lock` refuses (a sound with no data), nothing is copied: the original copies through the pointers it never got. |
+| FIX (A) | `src/GameOS/soundresource.cpp` `SoundResource::LoadFile` | `0x007586f0` | `CreateFileA` and its kin: `win32file`'s (never called: no sound is read whole from a file). |
+| FIX (A) | `src/GameOS/soundrenderer.cpp` `SoundTimer` | `0x00758cc0`..`0x00758d30` | `timeSetEvent`/`timeKillEvent`: a thread of our own (never made: the streams are refilled by MouseTimer). |
+| FIX (A) | `src/Sound/soundsys.cpp` `SoundSystem::init` | `0x00738250` | `SmackSoundUseDirectSound`: the movies' sound is MC1-42's. |
+| FIX (A) | `src/Sound/soundsys.cpp` `SoundSystem::init(name)` | `0x00738520` | `waveOutGetNumDevs`: the stand-in always has its mixer (SDL's dummy driver with no device), so the sound is never turned off for want of a card. |
+| FIX (A) | `src/Sound/soundsys.cpp` `SoundSystem::update` | `0x00739530` | The radio's count can be more than the queue holds (`queueRadioMessage`'s quirk, kept); then the message moved to playing is none, which the original reads its static through (address `0x50`, a crash). Here nothing plays and the count comes down a frame at a time. |
+| FIX (A) | `src/Sound/soundsys.cpp` `SoundSystem::update` | `0x00739530` | A message whose first static is missing (its packet not in `NOISE.PAK`) makes a sound from address 0 in the original; here the channel is left without a sound. |
+| FIX (A) | `src/Sound/soundsys.cpp` `SoundSystem::update` | `0x00739530` | The ambient sounds' distance check reads the eye without asking whether there is one: guarded (a mission always has one). |
+| FIX (A) | `src/Sound/soundsys.cpp` `SoundSystem::playDigitalMusic` | `0x0073a2e0` | In Desperate Measures's campaign (tune + 25), a tune of 24 or more reads its name past the list of 49: refused. The game asks only for 5-21; a mission script could ask for more. |
+| FIX (A) | `src/Sound/soundsys.cpp` `SoundSystem::playCDMusic`, `stopCDMusic` | `0x0073acd0`, `0x0073af40` | MCI's `cdaudio`: no stand-in; the open fails as on a machine without a CD drive (`MCIERR_CANNOT_LOAD_DRIVER`, 266), which the original returns. The game's music is the disc's WAVs. |
+| FIX (A) | `src/Sound/radio.cpp` `Radio::init` | `0x00692cc0` | The 257th radio would write past the list of 256: not listed. |
 
 ## Candidates
 
@@ -134,7 +147,6 @@ place it is made, when the code it touches is ported.
 | Kind | Original | What and why |
 |---|---|---|
 | FIX (A) | `GetAsyncKeyState` (28 sites), `GetKeyState`, `GetCursorPos`, `SetCursorPos` in the game's code | Polled keyboard and mouse: `winput`'s (MC1-39) behind the same calls, as each site is ported. |
-| FIX (A) | `Game OS/Sound Renderer` (`SoundRendererInstall` `0x00758200`, `SoundChannel`) | DirectSound buffers (volume, pan, frequency, streaming): SDL audio streams. |
 | FIX (A) | `aSmackerWindow`, `aSystem::startSmackerMovie`, `Radio::playMessage`, `BriefingScreen::setUpOperation` | `smackw32.dll`: a Smacker decoder of our own or a library with a fitting license. |
 | FIX (A) | `LinkUp/SessionManager.cpp` | DirectPlay 3 and its lobby, through COM: no SDL stand-in; to decide later. |
 | FIX (A) | `ReadRegistry`, `CheckRegistryVersionNumber`, `ScanCards`, `MyGetUserName`, `SessionManager` | The registry: a settings file in the player's write folder. |

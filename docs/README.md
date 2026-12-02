@@ -35,6 +35,8 @@ plain words for players.
 - `drawlist.md`: the draw list: each frame's elements (lines, ellipses, shapes, polygons) gathered in groups, sorted
   by depth and drawn, and the pool they are made in.
 - `heaps.md`: the game's memory pools (`HeapManager`, `UserHeap`), its lists, priority queue and sorting, and the memory routines.
+- `sound.md`: the sound: the renderer's channels and streams over a DirectSound of our own that SDL plays, the
+  sound effects, the music and when each tune plays, the radio's messages.
 - `mcgng.md`: MCG-NG (a newer engine for the game's data, MIT) checked against the exe as a cross-check for file
   formats: what it gets right, and where it is wrong.
 - `mc2.md`: MechCommander 2's released source as a cross-check, file by file, and its license's limits.

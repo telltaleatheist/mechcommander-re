@@ -109,6 +109,12 @@ add_library(mcgcore STATIC
   src/gui/debugstart.cpp
   src/gui/events.cpp
   src/gui/winput.cpp
+  src/GameOS/dsound.cpp
+  src/GameOS/soundchannel.cpp
+  src/GameOS/soundresource.cpp
+  src/GameOS/soundrenderer.cpp
+  src/Sound/soundsys.cpp
+  src/Sound/radio.cpp
 )
 target_include_directories(mcgcore PUBLIC src)
 target_compile_definitions(mcgcore PRIVATE MCG_VERSION="${MCG_VERSION}" MCG_BUILD_NUMBER=${MCG_BUILD_NUMBER})
@@ -138,6 +144,7 @@ add_executable(mcgtests
   tests/test_shell.cpp
   tests/test_input.cpp
   tests/test_gui.cpp
+  tests/test_sound.cpp
 )
 target_include_directories(mcgtests PRIVATE tests)
 target_link_libraries(mcgtests PRIVATE mcgcore rekit_test_build)  # the kit's test build: never the real /Applications
@@ -168,6 +175,7 @@ mcg_copy_runtime_dlls(mcgdifftests)
 if(TARGET SDL3::SDL3)
   add_library(mcgsdl STATIC
     src/frontend/sdl/app.cpp
+    src/frontend/sdl/audio_sdl.cpp
     src/frontend/sdl/display_sdl.cpp
   )
   target_include_directories(mcgsdl PUBLIC src)

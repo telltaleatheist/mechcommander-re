@@ -2151,3 +2151,354 @@ PROBE int32_t probe_timer_state(int32_t* out, int32_t* log, int32_t* nLog, int32
   std::memcpy(log, timerLog.data(), size_t(std::min(*nLog, room)) * 4);
   return int32_t(p - out);
 }
+
+// ---- The sound (docs/sound.md): the renderer over the DirectSound stand-in, SoundSystem, the radio queue. Fields
+// are named by the original's offsets, so a test compares them in one loop.
+#include <array>
+#include <new>
+
+#include "GameOS/dsound.h"
+#include "GameOS/soundrenderer.h"
+#include "Sound/radio.h"
+#include "Sound/soundsys.h"
+#include "crt/rand.h"
+#include "gui/asystem.h"
+#include "gui/events.h"
+
+namespace {
+std::vector<std::array<uint32_t, 5>> soundTrace;
+uint32_t soundClock = 0;
+float eyeAt[2] = {0, 0};
+bool eyeThere = false;
+std::vector<std::array<float, 2>> objectAt;  // object k (the pointer k + 1) is at objectAt[k]
+
+uint32_t sndTime() { return soundClock; }
+void traceSound(int32_t method, int32_t buffer, uint32_t a, uint32_t b, uint32_t c) {
+  soundTrace.push_back({uint32_t(method), uint32_t(buffer), a, b, c});
+}
+bool sndEye(float* x, float* y) {
+  if (!eyeThere) return false;
+  *x = eyeAt[0];
+  *y = eyeAt[1];
+  return true;
+}
+void sndObject(void* object, float* x, float* y) {
+  const size_t k = reinterpret_cast<uintptr_t>(object) - 1;
+  *x = objectAt[k][0];
+  *y = objectAt[k][1];
+}
+uint32_t bits(float f) {
+  uint32_t u;
+  std::memcpy(&u, &f, 4);
+  return u;
+}
+float fromBits(uint32_t u) {
+  float f;
+  std::memcpy(&f, &u, 4);
+  return f;
+}
+}  // namespace
+
+// The renderer let go (as aSystem::stop does) and nothing else of the last case's left: a fresh start.
+PROBE void probe_snd_reset() {
+  if (g_SRData.directSound) {
+    globalSoundUninstalled = 0;
+    SoundRendererUninstall();
+  }
+  delete soundSystem;
+  soundSystem = nullptr;
+  g_SRData = SRData{};
+  readEntries = 0;
+  dsound::trace = traceSound;
+  soundTime = sndTime;
+  soundTrace.clear();
+  soundGame = SoundGame{};
+  soundGame.eyePosition = sndEye;
+  soundGame.objectPosition = sndObject;
+  eyeThere = false;
+  objectAt.clear();
+}
+PROBE void probe_snd_install(int32_t channels) { SoundRendererInstall(channels); }
+PROBE void probe_snd_time(uint32_t ms) { soundClock = ms; }
+// The DirectSound calls since the last ask: (method, buffer, a, b, c) each; how many there were.
+PROBE int32_t probe_snd_trace(uint32_t* out, int32_t room) {
+  const int32_t n = int32_t(soundTrace.size());
+  for (int32_t i = 0; i < n && i < room; ++i) std::memcpy(out + 5 * i, soundTrace[size_t(i)].data(), 20);
+  soundTrace.clear();
+  return n;
+}
+
+// The renderer's calls.
+PROBE void probe_gos_set_volume(int32_t ch, float v) { gos_SetChannelVolume(ch, v); }
+PROBE void probe_gos_set_pan(int32_t ch, float v) { gos_SetChannelPanning(ch, v); }
+PROBE void probe_gos_set_frequency(int32_t ch, float v) { gos_SetChannelFrequency(ch, v); }
+PROBE void probe_gos_set_properties(int32_t ch, uint32_t p) { gos_SetChannelProperties(ch, p); }
+PROBE void probe_gos_set_looping(int32_t ch, int32_t loop) { gos_SetChannelLooping(ch, loop != 0); }
+PROBE int32_t probe_gos_play(int32_t ch, void* r) { return gos_PlayChannel(ch, r); }
+PROBE void probe_gos_stop(int32_t ch) { gos_StopChannel(ch); }
+PROBE int32_t probe_gos_status(int32_t ch) { return gos_GetChannelStatus(ch); }
+PROBE void* probe_gos_create(const char* name, int32_t type) {
+  void* r = nullptr;
+  gos_CreateSoundResource(&r, name, gosEnum_SoundResourceType(type), 0);
+  return r;
+}
+PROBE void probe_gos_destroy(void* r) { gos_DestroySoundResource(r); }
+PROBE int32_t probe_channel_service(int32_t ch) { return g_SRData.channels[ch]->ServiceBuffer(); }
+PROBE void probe_streams_service() { serviceStreams(); }
+// The channel's buffer: its play cursor set (not traced), its bytes.
+PROBE void probe_channel_set_position(int32_t ch, uint32_t at) {
+  auto keep = dsound::trace;
+  dsound::trace = nullptr;
+  g_SRData.channels[ch]->buffer->SetCurrentPosition(at);
+  dsound::trace = keep;
+}
+PROBE const uint8_t* probe_channel_ring(int32_t ch, uint32_t* bytes) {
+  dsound::Buffer* b = g_SRData.channels[ch]->buffer;
+  *bytes = b ? b->bytes() : 0;
+  return b ? b->data() : nullptr;
+}
+// A SoundChannel's field at the original's offset (floats as their bits; +0x10 and +0x14 whether there is one).
+PROBE uint32_t probe_channel_get(int32_t ch, int32_t off) {
+  const SoundChannel* c = g_SRData.channels[ch];
+  switch (off) {
+    case 0x00: return bits(c->volume);
+    case 0x04: return bits(c->panning);
+    case 0x08: return bits(c->frequency);
+    case 0x0c: return c->properties;
+    case 0x10: return c->resource != nullptr;
+    case 0x14: return c->buffer != nullptr;
+    case 0x18: return c->looping;
+    case 0x20: return uint32_t(c->cued);
+    case 0x24: return uint32_t(c->streaming);
+    case 0x28: return uint32_t(c->paused);
+    case 0x30: return c->writePosition;
+    case 0x34: return c->ringMilliseconds;
+    case 0x38: return c->ringBytes;
+    case 0x40: return c->milliseconds;
+    case 0x44: return c->startTime;
+    case 0x48: return c->elapsed;
+    default: return 0xdeadbeef;
+  }
+}
+PROBE void probe_channel_set(int32_t ch, int32_t off, uint32_t v) {
+  SoundChannel* c = g_SRData.channels[ch];
+  switch (off) {
+    case 0x20: c->cued = int32_t(v); break;
+    case 0x24: c->streaming = int32_t(v); break;
+    case 0x28: c->paused = int32_t(v); break;
+    case 0x30: c->writePosition = v; break;
+    case 0x44: c->startTime = v; break;
+    default: break;
+  }
+}
+PROBE const char* probe_channel_resource_name(int32_t ch) {
+  const SoundChannel* c = g_SRData.channels[ch];
+  return c->resource && c->resource->fileName ? c->resource->fileName : "";
+}
+
+// SoundSystem: made and init (the renderer installed with it), a field at the original's offset, its calls.
+PROBE SoundSystem* probe_ss_new() {
+  soundSystem = new SoundSystem;
+  soundSystem->init();
+  return soundSystem;
+}
+namespace {
+uint32_t* ssField(SoundSystem* s, int32_t off) {
+  auto u = [](auto& f) { return reinterpret_cast<uint32_t*>(&f); };
+  if (off >= 0x6c && off < 0xac) return u(s->channelSampleId[(off - 0x6c) / 4]);
+  if (off >= 0xac && off < 0xec) return u(s->channelInUse[(off - 0xac) / 4]);
+  if (off >= 0xec && off < 0x1ac) {
+    vector_3d& v = s->channelPosition[(off - 0xec) / 12];
+    return u(((off - 0xec) % 12 == 0) ? v.x : ((off - 0xec) % 12 == 4) ? v.y : v.z);
+  }
+  if (off >= 0x1ac && off < 0x1ec) return u(s->fadeDown[(off - 0x1ac) / 4]);
+  switch (off) {
+    case 0x10: return u(s->ready);
+    case 0x1ec: return u(s->numSoundBites);
+    case 0x1f8: return u(s->maxSoundDistance);
+    case 0x210: return u(s->stream1Active);
+    case 0x214: return u(s->stream2Active);
+    case 0x230: return u(s->numDMS);
+    case 0x254: return u(s->streamFadeDownTime);
+    case 0x258: return u(s->stream1Time);
+    case 0x25c: return u(s->stream2Time);
+    case 0x260: return u(s->currentMusicId);
+    case 0x268: return u(s->messagesInQueue);
+    case 0x28c: return u(s->currentFragment);
+    case 0x290: return u(s->playingNoise);
+    case 0x294: return u(s->messageDone);
+    case 0x29c: return u(s->contactTune);
+    case 0x2a0: return u(s->combatTune);
+    case 0x2a4: return u(s->unknown2a4);
+    case 0x2a8: return u(s->missionTune);
+    case 0x2ac: return u(s->enemyDoneTune);
+    case 0x2b0: return u(s->friendlyDoneTune);
+    case 0x2b4: return u(s->ablTune);
+    case 0x2b8: return u(s->ambientTune);
+    default: return nullptr;
+  }
+}
+}  // namespace
+PROBE uint32_t probe_ss_get(SoundSystem* s, int32_t off) {
+  if (off == 0x298) return s->sfxVolume;
+  if (off == 0x299) return s->radioVolume;
+  if (off == 0x29a) return s->musicVolume;
+  if (off >= 0x24 && off < 0x6c) return s->handle[(off - 0x24) / 4] != nullptr;
+  uint32_t* f = ssField(s, off);
+  return f ? *f : 0xdeadbeef;
+}
+PROBE void probe_ss_set(SoundSystem* s, int32_t off, uint32_t v) {
+  if (off == 0x298) s->sfxVolume = uint8_t(v);
+  else if (off == 0x299) s->radioVolume = uint8_t(v);
+  else if (off == 0x29a) s->musicVolume = uint8_t(v);
+  else if (uint32_t* f = ssField(s, off)) *f = v;
+}
+// The tunes' names (sound.snd's DMSn), in the system's own copies.
+PROBE void probe_ss_set_tunes(SoundSystem* s, const char* const* names, int32_t n) {
+  s->numDMS = n;
+  s->digitalMusicIds = new char*[size_t(n)];
+  for (int32_t i = 0; i < n; ++i) {
+    s->digitalMusicIds[i] = new char[0x1e]();
+    std::strncpy(s->digitalMusicIds[i], names[i], 0x1d);
+  }
+}
+// The bites: each a WAV image (copied) and its volume.
+PROBE void probe_ss_set_bites(SoundSystem* s, int32_t n, const uint8_t* const* images, const uint32_t* sizes,
+                              const float* volumes) {
+  s->numSoundBites = uint32_t(n);
+  s->sounds = new SoundBite[size_t(n)];
+  for (int32_t i = 0; i < n; ++i) {
+    s->sounds[i].biteSize = sizes[i];
+    s->sounds[i].biteData = new uint8_t[sizes[i]];
+    std::memcpy(s->sounds[i].biteData, images[i], sizes[i]);
+    s->sounds[i].volume = volumes[i];
+  }
+}
+PROBE void probe_ss_update(SoundSystem* s) { s->update(); }
+PROBE int32_t probe_ss_play_music(SoundSystem* s, int32_t tune, int32_t loop) {
+  return s->playDigitalMusic(tune, loop != 0);
+}
+PROBE int32_t probe_ss_play_sample(SoundSystem* s, uint32_t bite, int32_t object, int32_t ambient, int32_t farther) {
+  return s->playDigitalSample(bite, 1, object ? reinterpret_cast<void*>(uintptr_t(object)) : nullptr, ambient,
+                              farther);
+}
+PROBE void probe_snd_eye(int32_t there, float x, float y) {
+  eyeThere = there != 0;
+  eyeAt[0] = x;
+  eyeAt[1] = y;
+}
+// Object k + 1 at (x, y).
+PROBE int32_t probe_snd_object(float x, float y) {
+  objectAt.push_back({x, y});
+  return int32_t(objectAt.size());
+}
+
+// The game's globals the sound reads, by the original's address.
+PROBE uint32_t probe_snd_global(uint32_t address) {
+  switch (address) {
+    case 0x7a5460: return uint32_t(useSound);
+    case 0x7a2f10: return uint32_t(useMusic);
+    case 0x80945c: return uint32_t(inCombat);
+    case 0x809460: return uint32_t(inContact);
+    case 0x809464: return uint32_t(friendlyDestroyed);
+    case 0x809468: return uint32_t(enemyDestroyed);
+    case 0x80946c: return uint32_t(justInCombat);
+    case 0x809470: return uint32_t(somethingOnFire);
+    case 0x809410: return uint32_t(startMusic);
+    case 0x808798: return uint32_t(InDemo);
+    case 0x807fe8: return uint32_t(events.CurPlanet);
+    case 0x794730: return bits(shell.frameLength);
+    case 0x7a7074: return crt::randSeed();
+    case 0x80a74c: return uint32_t(readEntries);
+    case 0x809404: return events.scenario != nullptr;
+    default: return 0xdeadbeef;
+  }
+}
+PROBE void probe_snd_set_global(uint32_t address, uint32_t v) {
+  switch (address) {
+    case 0x7a5460: useSound = int32_t(v); break;
+    case 0x7a2f10: useMusic = int32_t(v); break;
+    case 0x80945c: inCombat = int32_t(v); break;
+    case 0x809460: inContact = int32_t(v); break;
+    case 0x809464: friendlyDestroyed = int32_t(v); break;
+    case 0x809468: enemyDestroyed = int32_t(v); break;
+    case 0x80946c: justInCombat = int32_t(v); break;
+    case 0x809470: somethingOnFire = int32_t(v); break;
+    case 0x809410: startMusic = int32_t(v); break;
+    case 0x808798: InDemo = int32_t(v); break;
+    case 0x807fe8: events.CurPlanet = int32_t(v); break;
+    case 0x794730: shell.frameLength = fromBits(v); break;
+    case 0x7a7074: crt::randSeed() = v; break;
+    case 0x809404: events.scenario = v ? reinterpret_cast<ScenarioStandIn*>(uintptr_t(0x1000)) : nullptr; break;
+    default: break;
+  }
+}
+
+// The radio queue: messages in a heap of their own.
+namespace {
+UserHeap* messageHeap = nullptr;
+}
+PROBE RadioData* probe_rd_new(uint32_t msgId, uint32_t type, int32_t turn, uint32_t priority, uint32_t pilot) {
+  if (!messageHeap) {
+    messageHeap = new UserHeap;
+    messageHeap->init(0x100000, nullptr);
+  }
+  RadioData* m = new (messageHeap->malloc(sizeof(RadioData))) RadioData{};
+  m->msgId = msgId;
+  m->msgType = type;
+  m->turn = turn;
+  m->priority = uint8_t(priority);
+  m->pilot = reinterpret_cast<void*>(uintptr_t(pilot));
+  m->heap = messageHeap;
+  return m;
+}
+PROBE int32_t probe_ss_queue(SoundSystem* s, RadioData* m) { return s->queueRadioMessage(m); }
+PROBE int32_t probe_ss_check(SoundSystem* s, uint32_t pilot, uint32_t priority, uint32_t type) {
+  return s->checkMessage(reinterpret_cast<void*>(uintptr_t(pilot)), uint8_t(priority), type);
+}
+PROBE void probe_ss_remove_queued(SoundSystem* s, int32_t i) { s->removeQueuedMessage(i); }
+PROBE void probe_ss_move(SoundSystem* s) { s->moveFromQueueToPlaying(); }
+PROBE void probe_ss_remove_current(SoundSystem* s) { s->removeCurrentMessage(); }
+// The queue's eight, then the one playing.
+PROBE void probe_ss_queue_list(SoundSystem* s, RadioData** out) {
+  for (int32_t i = 0; i < 8; ++i) out[i] = s->queue[i];
+  out[8] = s->currentMessage;
+}
+PROBE void probe_snd_sound_path(const char* path) {
+  std::strncpy(soundPath, path, sizeof soundPath - 1);
+  soundPath[sizeof soundPath - 1] = '\0';
+}
+namespace {
+int32_t combatChecks = 0;
+void countCombatCheck() { ++combatChecks; }
+}  // namespace
+// Scenario::checkAnyoneInCombat counted (the test sets the flags it would).
+PROBE int32_t probe_snd_combat_checks() {
+  soundGame.checkAnyoneInCombat = countCombatCheck;
+  return combatChecks;
+}
+// Fragment k's words and static (WAV images, copied into the message's heap, which frees them; nullptr none).
+PROBE void probe_rd_fragment(RadioData* m, int32_t k, const uint8_t* words, uint32_t wordsSize, const uint8_t* noise,
+                             uint32_t noiseSize) {
+  auto copy = [](const uint8_t* p, uint32_t n) -> uint8_t* {
+    if (!p) return nullptr;
+    uint8_t* q = static_cast<uint8_t*>(messageHeap->malloc(n));
+    std::memcpy(q, p, n);
+    return q;
+  };
+  m->data[k] = copy(words, wordsSize);
+  m->noise[k] = copy(noise, noiseSize);
+}
+// The channel's sound over, as when it plays to its end (not traced).
+PROBE void probe_channel_end(int32_t ch) {
+  dsound::Buffer* b = g_SRData.channels[ch]->buffer;
+  if (!b) return;
+  auto keep = dsound::trace;
+  dsound::trace = nullptr;
+  b->Stop();
+  dsound::trace = keep;
+}
+
+// The runtime's acos with the game's _matherr (src/crt/acos.h).
+#include "crt/acos.h"
+PROBE double probe_crt_acos(double x) { return crt_acos(x); }

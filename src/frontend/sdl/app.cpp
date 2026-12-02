@@ -9,6 +9,7 @@
 #include "Lib/win32file.h"
 #include "Lib/writefolder.h"
 #include "build_info.h"
+#include "frontend/sdl/audio_sdl.h"
 #include "frontend/sdl/display_sdl.h"
 #include "gui/asystem.h"
 #include "gui/debugstart.h"
@@ -40,12 +41,16 @@ int run_app(const AppOptions& options) {
   if (!loadStringResources(win32::diskPath("MCX.EXE").c_str()))
     SDL_Log("mcg: no MCX.EXE in the game folder: the game's own text is missing");
   useSdlDisplay();
+  useSdlAudio();
   DebugStart debug;
   debug.gif = options.showGif;
   debug.frames = options.frames;
   debug.screenshotFrame = options.screenshotFrame;
   debug.logEvents = options.logEvents;
   debug.window = options.showWindow;
+  debug.sound = options.sound;
+  debug.sample = options.sample;
+  debug.music = options.music;
   installDebugStart(debug);
   std::vector<char> line(options.commandLine.begin(), options.commandLine.end());
   line.push_back('\0');

@@ -4,7 +4,8 @@ A rebuild of MechCommander Gold (MechCommander, 1998, with the Desperate Measure
 modern Windows, macOS and Linux, from your own copy of the game.
 
 **Status: research.** Nothing playable yet: the program starts as the original does, opens its window and can show
-one of the game's pictures with its colors (`mcg --game <your copy> --show-gif 'data\palette\palettex.gif'`).
+one of the game's pictures with its colors (`mcg --game <your copy> --show-gif 'data\palette\palettex.gif'`), and
+play its sounds and music (`mcg --game <your copy> --sound --play-sample 3 --play-music 21`).
 
 The method is the same as the [MechWarrior 3 rebuild](https://github.com/telltaleatheist/mech3-re): the original
 program is decompiled and ported function by function into C++, each function checked against the original running

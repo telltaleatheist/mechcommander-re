@@ -7,11 +7,13 @@
 #include <string>
 #include <vector>
 
+#include "GameOS/soundrenderer.h"
 #include "Lib/File.h"
 #include "Lib/Inifile.h"
 #include "Lib/ffile.h"
 #include "crt/strnicmp.h"
 #include "Lib/writefolder.h"
+#include "Sound/soundsys.h"
 #include "gui/afont.h"
 #include "gui/aobject.h"
 #include "gui/aport.h"
@@ -32,6 +34,11 @@ void frameTick() {
   if (options.screenshotFrame != 0 && frameCount == options.screenshotFrame) shell.takeScreenShot = 1;
   if (options.frames != 0 && frameCount >= options.frames) display.postQuit();
   if (options.eachFrame) options.eachFrame(frameCount);
+  if (soundSystem) {
+    if (frameCount == 1 && options.sample >= 0) soundSystem->playDigitalSample(uint32_t(options.sample), 1, nullptr, 0, 0);
+    if (frameCount == 1 && options.music >= 0) soundSystem->playDigitalMusic(options.music, true);
+    soundSystem->update();
+  }
 }
 
 // The debug start's screen: one object over the whole screen, its port the picture, every event under it logged.
@@ -79,6 +86,7 @@ void paintWindow(aObject* w) {
 void systemInit() {
   openFastFiles();
   readHeapSizes();
+  readSoundSwitches();
 }
 
 int32_t userInit() {
@@ -109,6 +117,12 @@ int32_t userInit() {
     debugScreen->addChild(debugWindow);
     debugWindow->draw();
   }
+  // userInit's SoundSystem (0x0075a5c4..): made once, from sound.snd.
+  if (options.sound && !soundSystem) {
+    globalSoundUninstalled = 0;  // the port's: a second start in one process (the tests) installs it again
+    soundSystem = new SoundSystem;
+    soundSystem->init("sound");
+  }
   if (options.logEvents) eventLog = std::fopen(inWriteFolder("events.log").c_str(), "w");
   frameCallback = new aCallback;
   frameCallback->setExec(frameTick);
@@ -132,6 +146,9 @@ void userDestroy() {
     delete debugScreen;
     debugScreen = nullptr;
   }
+  // userDestroy's (0x0075a8d9..).
+  delete soundSystem;
+  soundSystem = nullptr;
   FastFileFini();
   numFastFiles = maxFastFiles = 0;  // the port's: a second start in one process (the tests) counts them again
 }
@@ -143,6 +160,19 @@ void readHeapSizes() {
   if (cfg.seekBlock("systemHeap") == 0) {
     cfg.readIdULong("systemHeapSize", systemHeapSize);
     cfg.readIdULong("guiHeapSize", guiHeapSize);
+  }
+  cfg.close();
+}
+
+void readSoundSwitches() {
+  FitIniFile cfg;
+  if (cfg.open("system.cfg", READ, 50) != 0) return;
+  useSound = cfg.seekBlock("UseSound") == 0 ? 1 : 0;
+  if (cfg.seekBlock("UseMusic") == 0) {
+    useMusic = useSound != 0 ? 1 : 0;
+  } else {
+    useSound = 0;
+    useMusic = 0;
   }
   cfg.close();
 }

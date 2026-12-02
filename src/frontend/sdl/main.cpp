@@ -25,6 +25,9 @@ void usage() {
       "  --screenshot-frame N   take a screenshot at frame N, into the write folder (debug)\n"
       "  --log-events           write each event the game would get to events.log in the write folder (debug)\n"
       "  --show-window          show a framed window with text in each of the game's fonts (debug)\n"
+      "  --sound                start the game's sound (sound.snd) (debug)\n"
+      "  --play-sample N        with --sound: play sound effect N at the first frame (debug)\n"
+      "  --play-music N         with --sound: play music tune N, looped (debug)\n"
       "  --version              print the version and quit\n"
       "  --help                 this text\n"
       "\n"
@@ -61,6 +64,19 @@ int main(int argc, char** argv) {
     }
     if (std::strcmp(a, "--show-window") == 0) {
       options.showWindow = true;
+      continue;
+    }
+    if (std::strcmp(a, "--sound") == 0) {
+      options.sound = true;
+      continue;
+    }
+    if (std::strcmp(a, "--play-sample") == 0 || std::strcmp(a, "--play-music") == 0) {
+      const int v = number(argc, argv, i, 0);
+      if (v < 0) {
+        std::fprintf(stderr, "mcg: %s takes a number (mcg --help)\n", a);
+        return 2;
+      }
+      (a[7] == 's' ? options.sample : options.music) = v;
       continue;
     }
     const bool named = std::strcmp(a, "--game") == 0 || std::strcmp(a, "--write-dir") == 0 ||

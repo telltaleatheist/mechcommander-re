@@ -361,3 +361,50 @@ seconds but are checked in thousandths, so they go off at once.
 
 Some interface pieces sit on a grid of 40-pixel squares, and their sizes round to it. When one of them is brought to
 the front, any other grid piece on the same square is nudged 5 pixels into its square, out from under it.
+
+## Every sound comes from the middle
+
+The game works out where each sound effect is around you, left or right, and then throws it away: the sound code
+only moves a sound to one side when asked for all the way, and the game never asks for more than halfway. So every
+explosion and laser plays from the center, in both speakers alike.
+
+## Turned all the way down is still on
+
+Sound volumes in the game run from full down to 20 decibels below full, never to silence: a volume of zero, for the
+effects, the radio or the music, still plays quietly.
+
+## Sounds straight behind you
+
+A sound exactly behind where the camera faces should sit dead center, but a rounding hair puts the math just past
+its limit. The game has its own error handler for that case, which answers with pi typed to twelve places, and the
+sound ends up one small step to the left (inaudible, since nothing is panned anyway).
+
+## Two tunes that aren't there
+
+The music list has 49 entries. Number 24 is `opvid1`, the opening movie's name, marked "NOT USED -- DO NOT REMOVE!!!"
+in the game's files. Number 32 is Desperate Measures's third "contact" tune, `music32`, which isn't on the disc: when
+the expansion's campaign picks it on first contact with the enemy, no music plays until something else starts.
+
+## Desperate Measures restarts a tune you're already hearing
+
+The game won't restart the tune that's already playing, but it checks before adding the 25 that turns a tune number
+into Desperate Measures's own. In the expansion's campaign the check never matches, so a tune asked for again starts
+over with a fresh fade in.
+
+## The music's loop settings are ignored
+
+Each tune in the game's sound file has a "loop" setting, read and never used: whether a tune loops is decided in the
+code (combat and the ambient tune loop; contact, kill and mission tunes play once).
+
+## A busy radio drops messages, and can crash
+
+The radio holds up to eight messages in order of importance. When a more important one comes in ahead of others, two
+of the waiting ones are dropped, not one. When all eight places were full, the game also loses count by one; once
+the radio has played the rest, it tries to play a message that isn't there and the original game crashes. The
+rebuild skips the missing message instead.
+
+## Missions open with fading static
+
+As a mission loads, the game starts a crackle of radio static that loops forever, and in the same breath marks it
+to fade out: it dies away a sixty-fourth of its volume each frame, so all you hear is a short burst as the mission
+begins.

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "Color/Color.h"
+#include "GameOS/soundrenderer.h"
 #include "Lib/File.h"
 #include "Lib/Heap.h"
 #include "Lib/ffile.h"
@@ -18,6 +19,7 @@
 #include "Vfx/vfx.h"
 #include "check.h"
 #include "frontend/sdl/app.h"
+#include "frontend/sdl/audio_sdl.h"
 #include "frontend/sdl/display_sdl.h"
 #include "gui/afont.h"
 #include "gui/asystem.h"
@@ -475,4 +477,29 @@ TEST(mcg_loads_the_interface_fonts_and_shows_a_window) {
     rowsTop += heights[k] + 2;
   }
   EXPECT(linesSeen == 13);
+}
+
+// The debug start with sound, on SDL's dummy audio driver: a sound effect and a tune at the first frame, mixed by the
+// DirectSound stand-in on SDL's audio thread, and what it hands SDL is captured (no device plays it). Something is
+// heard (the effect, and the tune at the -20 dB floor until a mission's update fades it in), and the sound is
+// let go with the program.
+TEST(mcg_sound_reaches_sdl) {
+  headless();
+  std::vector<int16_t> heard;
+  sdlfe::captureAudio(&heard);
+  sdlfe::AppOptions o;
+  o.gameDir = install();
+  o.writeDir = std::string(MCG_TEST_TMP) + "/mcg_sound";
+  o.sound = true;
+  o.sample = 3;
+  o.music = 21;
+  o.frames = 400;
+  EXPECT(sdlfe::run_app(o) == 0);
+  sdlfe::captureAudio(nullptr);
+  EXPECT(SDL_WasInit(0) == 0);
+  size_t loud = 0;
+  for (int16_t v : heard) loud += v != 0;
+  EXPECT(heard.size() >= 2 * 512);
+  EXPECT(loud > 100);
+  EXPECT(g_SRData.directSound == nullptr || globalSoundUninstalled != 0);
 }

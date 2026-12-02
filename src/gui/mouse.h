@@ -47,9 +47,9 @@ void EraseMouseInBuffer();
 // MCX.EXE 2.99.7.2601 @ 0x0061f100 ?DrawMouse@@YAXXZ (DrawMouse)
 void DrawMouse();
 
-// SoundCritSec (0x007bbac0): around the sound channels' refills (the sound's story).
+// SoundCritSec (0x007bbac0): around the sound channels' refills, and (FIX (A)) each gos_ call that changes a channel.
 std::recursive_mutex& soundCritSec();
 
-// The sound channels MouseTimer refills about twice a second (SoundChannel::ServiceBuffer over g_SRData's
-// channels): the sound's story. Until then, a hook.
+// The refill MouseTimer runs about twice a second: serviceStreams (src/GameOS/soundrenderer.h), the original's loop
+// over g_SRData's channels. A test may count the calls.
 extern void (*serviceSoundChannels)();
