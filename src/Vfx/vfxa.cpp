@@ -6,6 +6,8 @@
 
 #include <cstring>
 
+#include "Vfx/canvas.h"
+
 // MCX.EXE 2.99.7.2601 @ 0x007a995c (VFX_shape_lookaside's table)
 uint8_t VFX_shape_xlat[256];
 
@@ -1094,3 +1096,109 @@ int32_t VFX_color_scan(PANE* pane, uint32_t* colors) {
 
 // Test hooks: window_fade's step counters (kept between calls) and the driver table.
 uint8_t* VFX_window_fade_counters() { return scratch.accum; }
+
+// MCX.EXE 2.99.7.2601 @ 0x0076fc93 _VFX_pane_scroll (VFX_pane_scroll)
+// The pane's pixels moved by (dx, dy). Mode 0 (anything but 1): what's uncovered is filled with `parm` (a color, or
+// VFX_pane_copy's NO_COLOR to leave it); a move as large as the pane wipes it to the color's low byte and returns
+// VFX_pane_wipe's result. Mode 1 wraps the pixels round, through `parm`, a buffer of the pane's size; with no buffer
+// it returns the size needed. -2 for a pane of no size (not clipped to the window first).
+//
+// The original's wipe pushes the color as 16 bits and takes 32 off the stack after, so it comes back with its saved
+// registers 2 bytes out: the caller's edi, esi and ebx and es (0) are spoiled. The game's one call never moves a
+// pane that far (docs/discoveries.md).
+int32_t VFX_pane_scroll(PANE* pane, int32_t dx, int32_t dy, int32_t mode, intptr_t parm) {
+  const int32_t width = int32_t(uint32_t(pane->x1) + 1 - uint32_t(pane->x0));
+  if (width <= 0) return VFX_BAD_PANE;
+  const int32_t height = int32_t(uint32_t(pane->y1) + 1 - uint32_t(pane->y0));
+  if (height <= 0) return VFX_BAD_PANE;
+  const int32_t negW = int32_t(0u - uint32_t(width)), negH = int32_t(0u - uint32_t(height));
+  auto magnitude = [](int32_t v) { return int32_t((uint32_t(v) ^ uint32_t(v >> 31)) - uint32_t(v >> 31)); };
+  WINDOW copyWindow{};
+  PANE copyPane{};
+  PANE* source;
+  int32_t fill;
+  if (mode != 1) {
+    if (!(magnitude(dx) < width && magnitude(dy) < height)) return VFX_pane_wipe(pane, int32_t(uint8_t(parm)));
+    source = pane;
+    fill = int32_t(parm);
+  } else {
+    if (parm == 0) return int32_t(uint32_t(width) * uint32_t(height));
+    copyWindow = {reinterpret_cast<uint8_t*>(parm), width - 1, height - 1, nullptr, nullptr};
+    copyPane = {&copyWindow, 0, 0, width - 1, height - 1};
+    source = &copyPane;
+    VFX_pane_copy(pane, 0, 0, source, 0, 0, -1);
+    dx %= width;
+    dy %= height;
+    fill = -1;
+  }
+  if ((dx | dy) == 0) return 0;
+  VFX_pane_copy(source, 0, 0, pane, dx, dy, -1);
+  const int32_t from[8][2] = {{width, height}, {width, 0},    {width, negH}, {0, height},
+                              {0, negH},       {negW, height}, {negW, 0},    {negW, negH}};
+  for (const auto& f : from) VFX_pane_copy(source, f[0], f[1], pane, dx, dy, fill);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00771685 _VFX_line_to_pane (VFX_line_to_pane)
+// `count` bytes from `source` copied into the pane's row y, from its left edge (not clipped), cut to the window.
+// Returns -1 or -2 as the other routines, the (negative) amount left when the row misses the pane, else 0 (the
+// original returns the row's address; its callers, the picture readers, don't read it).
+int32_t VFX_line_to_pane(PANE* pane, int32_t y, const uint8_t* source, int32_t count) {
+  const WINDOW* w = pane->window;
+  const int32_t width = int32_t(uint32_t(w->x_max) + 1), height = int32_t(uint32_t(w->y_max) + 1);
+  if (width <= 0 || height <= 0) return VFX_BAD_WINDOW;
+  const int32_t cx0 = pane->x0 > 0 ? pane->x0 : 0, cy0 = pane->y0 > 0 ? pane->y0 : 0;
+  const int32_t cx1 = pane->x1 < width - 1 ? pane->x1 : width - 1;
+  const int32_t cy1 = pane->y1 < height - 1 ? pane->y1 : height - 1;
+  if (cx1 < cx0 || cy1 < cy0) return VFX_BAD_PANE;
+  int32_t x = pane->x0;
+  y = int32_t(uint32_t(y) + uint32_t(pane->y0));
+  int32_t left = int32_t(uint32_t(cx1) - uint32_t(x) + 1 - uint32_t(count));
+  if (left < 0) {
+    count = int32_t(uint32_t(count) + uint32_t(left));
+    if (count <= 0) return left;
+  }
+  left = int32_t(uint32_t(x) - uint32_t(cx0));
+  if (left < 0) {
+    count = int32_t(uint32_t(count) + uint32_t(left));
+    if (count <= 0) return left;
+    source -= left;
+    x = cx0;
+  }
+  if ((left = int32_t(uint32_t(cy1) - uint32_t(y))) < 0) return left;
+  if ((left = int32_t(uint32_t(y) - uint32_t(cy0))) < 0) return left;
+  // FIX (A): a count of 0 or less copies nothing; the original's copy runs through 2^32.
+  if (count <= 0) return 0;
+  std::memcpy(w->buffer + (int64_t(y) * width + x), source, size_t(count));
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0076f3d4 _VFX_shape_remap_colors (VFX_shape_remap_colors)
+// Never called; preserved. Every color in the shape put through VFX_shape_lookaside's table, in the table itself.
+// Returns 0.
+int32_t VFX_shape_remap_colors(uint8_t* shapeTable, int32_t shapeNumber) {
+  uint8_t* p = shapeTable + sprites::u32at(shapeTable + int32_t(uint32_t(shapeNumber) * 8 + 8));
+  // The edges compared as signed numbers (ymax + 1 wrapping), then the rows counted as their 32-bit difference.
+  const int32_t ymin = int32_t(sprites::u32at(p + 0xc)), end = int32_t(sprites::u32at(p + 0x14) + 1);
+  if (end <= ymin) return 0;
+  uint32_t rows = uint32_t(end) - uint32_t(ymin);
+  p += 0x18;
+  // Each row: 0 ends it, 1 and a byte skips, an even byte (n << 1) and a color runs n pixels of it, an odd byte
+  // (n << 1 | 1) and n colors are pixels as they are.
+  for (; rows; --rows) {
+    for (;;) {
+      const uint8_t t = *p++;
+      if (t == 0) break;
+      if (t == 1) {
+        ++p;
+      } else if (!(t & 1)) {
+        *p = VFX_shape_xlat[*p];
+        ++p;
+      } else {
+        for (int n = t >> 1; n; --n, ++p) *p = VFX_shape_xlat[*p];
+      }
+    }
+  }
+  return 0;
+}
+

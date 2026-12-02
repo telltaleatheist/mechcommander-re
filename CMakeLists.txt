@@ -78,6 +78,8 @@ add_library(mcgcore STATIC
   src/Object/Sortlist.cpp
   src/Vfx/vfxa.cpp
   src/Vfx/vfx3d.cpp
+  src/Vfx/vfx_ellipse.cpp
+  src/Vfx/vfx_math.cpp
   src/Vfx/AlphaPalette.cpp
   src/Vfx/vfx_map_polygon.cpp
   src/Vfx/vfx_translatedraw.cpp

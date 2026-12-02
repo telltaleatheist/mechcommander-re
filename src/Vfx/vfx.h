@@ -74,6 +74,31 @@ uint32_t VFX_shape_origin(const uint8_t* shapeTable, int32_t shapeNumber);
 uint32_t VFX_shape_resolution(const uint8_t* shapeTable, int32_t shapeNumber);
 // MCX.EXE 2.99.7.2601 @ 0x00771f64 _VFX_shape_minxy (VFX_shape_minxy)
 uint32_t VFX_shape_minxy(const uint8_t* shapeTable, int32_t shapeNumber);
+// A point, as VFX_point_transform takes it.
+struct VFX_POINT {
+  int32_t x, y;
+};
+
+// MCX.EXE 2.99.7.2601 @ 0x0076fe90 _VFX_ellipse_draw (VFX_ellipse_draw)
+int32_t VFX_ellipse_draw(PANE* pane, int32_t cx, int32_t cy, int32_t a, int32_t b, int32_t color);
+// MCX.EXE 2.99.7.2601 @ 0x007701d1 _VFX_ellipse_fill (VFX_ellipse_fill)
+int32_t VFX_ellipse_fill(PANE* pane, int32_t cx, int32_t cy, int32_t a, int32_t b, int32_t color);
+// MCX.EXE 2.99.7.2601 @ 0x0076fc93 _VFX_pane_scroll (VFX_pane_scroll)
+int32_t VFX_pane_scroll(PANE* pane, int32_t dx, int32_t dy, int32_t mode, intptr_t parm);
+// MCX.EXE 2.99.7.2601 @ 0x00771685 _VFX_line_to_pane (VFX_line_to_pane)
+int32_t VFX_line_to_pane(PANE* pane, int32_t y, const uint8_t* source, int32_t count);
+// MCX.EXE 2.99.7.2601 @ 0x0076f3d4 _VFX_shape_remap_colors (VFX_shape_remap_colors)
+int32_t VFX_shape_remap_colors(uint8_t* shapeTable, int32_t shapeNumber);
+// MCX.EXE 2.99.7.2601 @ 0x007712e3 _VFX_Cos_Sin (VFX_Cos_Sin)
+int32_t VFX_Cos_Sin(int32_t angle, int32_t* cos, int32_t* sin);
+// MCX.EXE 2.99.7.2601 @ 0x0077139b _VFX_fixed_mul (VFX_fixed_mul)
+int32_t VFX_fixed_mul(int32_t a, int32_t b, int32_t* result);
+// MCX.EXE 2.99.7.2601 @ 0x007713c1 _VFX_point_transform (VFX_point_transform)
+int32_t VFX_point_transform(const VFX_POINT* in, VFX_POINT* out, const VFX_POINT* origin, int32_t angle,
+                            int32_t xScale, int32_t yScale);
+// MCX.EXE 2.99.7.2601 @ 0x0076e42d _VFX_shape_transform (VFX_shape_transform)
+int32_t VFX_shape_transform(PANE* pane, const uint8_t* shapeTable, int32_t shapeNumber, int32_t x, int32_t y,
+                            uint8_t* buffer, int32_t angle, int32_t xScale, int32_t yScale, int32_t flags);
 // MCX.EXE 2.99.7.2601 @ 0x00771f8e _VFX_shape_palette (VFX_shape_palette)
 void VFX_shape_palette(const uint8_t* shapeTable, int32_t shapeNumber, uint8_t* palette);
 // MCX.EXE 2.99.7.2601 @ 0x00771fd9 _VFX_shape_colors (VFX_shape_colors)

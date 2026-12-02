@@ -248,6 +248,84 @@ draw list (`ElementBuffer`, `ElementPool`, the line, ellipse and pane elements) 
 (the camera, the tactical map, the briefing and logistics screens) come with their own stories, so the game's own
 polygons aren't in the tests yet.
 
+## Ellipses (MC1-34)
+
+`src/Vfx/vfx_ellipse.cpp`. vfx.lib's `VFX_ellipse_draw` (`0x0076fe90`, never called; preserved) and
+`VFX_ellipse_fill` (`0x007701d1`, two callers in the game), and the game's own copies in `vfx_ellipse.cpp`,
+`AG_ellipse_draw` (`0x006b6580`) and `AG_ellipse_fill` (`0x006b6970`). All take (pane, cx, cy, a, b, color): radii
+`a` across and `b` down around the center, from the pane's corner.
+
+- **The walk:** a midpoint ellipse in 32-bit numbers that wrap: `b²`, `2b²`, `a²`, `2a²`, `d = a²/4 + b² - a²b`
+  (`a²/4` an unsigned shift). From the top (x 0, y b), x steps until `2b²x` passes `2a²y`, y stepping down when `d`
+  is not negative; then `d` is moved on by `((a² - b²)/2 + (a² - b²) - 2b²x - 2a²y) / 2` (arithmetic shifts) and y
+  steps down to 0, x stepping when `d` is negative. Each point is mirrored to all four quarters, so the points on
+  the axes are drawn twice.
+- **A radius of 0** draws `VFX_line_draw(pane, cx - a, cy - b, cx + a, cy + b, 0, color)` instead, and returns its
+  result (which for such a straight line is whatever was on the original's stack, above).
+- **The VFX pair:** the pane clipped to the window as the other routines (-1, -2); the center moved by the pane's
+  corner as it is (`x0`, `y0`, even below 0). The draw sets each point inside the box; the fill sets each point's row
+  from -x to +x, cut to the box (a span wholly left or right of it draws neither row, nor does a lower row above
+  the box; a lower row below it goes on to the upper one). They return what the walk leaves in eax: the last
+  `2a²y - a²`.
+- **The AG pair:** no window check, and the center moved by the box's corner (`x0` and `y0` taken up to 0), so a
+  pane that starts left of or above its window draws the ellipse shifted (kept). A color that `SpecialColor` marks
+  (AlphaPal.ini's, `docs/sprites.md`) is drawn through `AlphaTable` (`AlphaTable[color][pixel]`); the points (and
+  for the fill the row) on the axes go through it twice (kept). Nothing returned.
+- **FIX (A):** a fill's span of no pixels (an inside-out pane, which only the AG pair lets through, or a center at
+  the 32-bit edge) draws nothing; the original's count runs through 2^32. A color past `SpecialColor`'s 280 entries
+  is a plain one (the original reads the memory after the table). Pixels outside the window's buffer aren't written.
+
+## Scrolling and rows (MC1-34)
+
+- **`VFX_pane_scroll(pane, dx, dy, mode, parm)`** (`0x0076fc93`; the game scrolls one pane 10 rows up). The pane's
+  size is taken as it is, not clipped (-2 for no width or height). Mode 0 (anything but 1): unless the move is
+  smaller than the pane both ways (`|dx| < width`, `|dy| < height`, `|INT_MIN|` taken as itself), the pane is wiped
+  to `parm`'s low byte and `VFX_pane_wipe`'s result returned. Otherwise the pane is copied onto itself moved, then
+  the eight copies a whole pane away in each direction (`VFX_pane_copy` with `parm` as the fill, so the uncovered
+  part takes the color, or keeps what it had with `NO_COLOR`). Mode 1: with `parm` 0, the size a buffer needs
+  (width times height) is returned; else the pane is copied into `parm` (a window of the pane's size), the moves
+  taken modulo its size (sign of the move), and the same nine copies made from the buffer with no fill, so the
+  pixels wrap round. Returns 0. **The wipe path spoils the caller's registers:** the color is pushed as 16 bits and
+  32 are taken back, so the routine pops its saved `es`, `edi`, `esi` and `ebx` 2 bytes out (es = 0). The port
+  can't and needn't copy that; the game's one call never moves a pane that far.
+- **`VFX_line_to_pane(pane, y, source, count)`** (`0x00771685`, the picture readers' row copy): `count` bytes into
+  row `y` from the pane's left edge (not clipped to 0), the row and count cut to the clipped box. Returns -1, -2,
+  the negative amount past the box when the row misses it, else 0 (the original returns the row's address; nothing
+  reads it). FIX (A): a count of 0 or less that reaches the copy copies nothing; the original copies through 2^32.
+- **`VFX_shape_remap_colors(table, shape)`** (`0x0076f3d4`, never called; preserved): every color in the shape put
+  through `VFX_shape_lookaside`'s table in the table itself (runs' colors and literal pixels; skips untouched).
+  Returns 0. The row count is found as the other shape routines': the edges compared as signed numbers, then their
+  32-bit difference counted (a damaged header with `ymax + 1` wrapping is skipped).
+
+## Rotation and the math (MC1-34)
+
+`src/Vfx/vfx_math.cpp`.
+
+- **`VFX_Cos_Sin(angle, &cos, &sin)`** (`0x007712e3`): angles in tenths of a degree, 16.16 results, from a 901-entry
+  table of the cosine of 0 to 90 degrees (`0x007704cf`, `round(cos * 65536)`, kept in the source as the exe has it:
+  `costable.inc`), mirrored for each quarter. The angle is brought into 0 to 3,600 by adding or taking off 3,600
+  (an angle above 3,600 that's a whole number of turns becomes 3,600, the same as 0). Returns the cosine.
+- **`VFX_fixed_mul(a, b, &result)`** (`0x0077139b`, never called; preserved): bits 16 to 47 of `a * b + 0x8000`;
+  returns it too.
+- **`VFX_point_transform(in, out, origin, angle, xScale, yScale)`** (`0x007713c1`): the point scaled and turned about
+  the origin. Each offset from the origin is shifted to 16.16 in 32 bits (one past 32,767 pixels wraps, kept),
+  multiplied by its scale keeping the high 32 bits rounded, then by the cosine and sine as `VFX_fixed_mul`:
+  `x' = xc - ys`, `y' = yc + xs`, plus the origin. Returns the last product (`ys`).
+- **`VFX_shape_transform(pane, table, shape, x, y, buffer, angle, xScale, yScale, flags)`** (`0x0076e42d`, never
+  called; preserved). Unscaled and unturned it is `VFX_shape_draw` (`VFX_shape_translate_draw` with flags bit 0)
+  and returns its result. Otherwise the shape is drawn into `buffer` (a window of the shape's width and height)
+  with its least corner at 0, after the buffer is wiped to 255 (bit 1: neither, the buffer already holding it; bit 0:
+  through the lookaside). Its four corners are turned about its origin by `VFX_point_transform`, moved to (x, y) and
+  by the pane's corner (as it is), and the quad between them filled from the buffer as `VFX_map_polygon` mode 2
+  does, with its own copy of the code (`0x76e763` on): 255 left clear, the four texel steps, v's rows in 16 bits.
+  The differences: the corners are in the window's pixels and clipped to the box in them; u and v are whole texels,
+  so their edge steps are worked out as x's (cut to 16 bits); an edge that runs up is taken, first or later (no
+  stop); a span's left cut moves u and v by `(step * (cut << 16)) >> 16`. Returns -1 or -2 as the other routines,
+  else 0 (the original returns what its registers held; nothing reads it).
+  FIX (A): a texel outside the buffer reads as 0; corners all below row 32,767 draw nothing (the original's top
+  corner is left unset). FIX (bug): an edge or span whose step overflows (a scale of thousands) stops the draw
+  where the original stops on a divide error.
+
 ## The tests
 
 - `test_vfx.py` (`diff_vfx`): windows of every edge size; 200,000 random pixels, lines (every mode), wipes and copies
@@ -270,11 +348,20 @@ polygons aren't in the tests yet.
   before are compared. Then 300 `PolygonElement`s built and drawn on both sides (with and without a texture and a
   table, every flag), `Element`'s float depths and `PolyElementData::init`. Textures sit in zeros on the original's
   side, which is what the port reads past them.
+- `test_vfx_math.py` (`diff_vfx_math`): `VFX_Cos_Sin` on every angle over 20 turns and random ones to the 32-bit
+  extremes; 300,000 `VFX_fixed_mul` and `VFX_point_transform` calls from every class of number.
+- `test_ellipses_scroll.py` (`diff_ellipses_scroll`): 20,000 ellipses (all four routines; radii 0 to thousands, both
+  signs, lopsided; random `AlphaTable` and `SpecialColor`), scrolls (both modes, moves past the pane and at the
+  32-bit edges, buffers compared) and row copies, into random panes of windows of random pixels.
+- `test_shape_transform.py` (`diff_shape_transform`; `_all` for all 65,775 tables, about 30 minutes, the default the
+  first 3,000): three random shapes of each shape table turned and scaled
+  (angles all the way round, scales 0 to 4, negative and of thousands, every flag), window and buffer compared;
+  a shape of each recolored in place, the table compared.
 
 ## What the rest of VFX holds, and the order
 
 Ported here: windows, panes, pixels, lines, wipes, copies, shape drawing and the shape helpers, and the routines
-nothing calls, and the polygons (35 routines of `vfx.lib`'s 65; the fonts' 4 are in `docs/fonts.md`), and `Color.cpp` but `cycleColors`. What remains, in the order the next stories take
+nothing calls, the polygons, the ellipses and the math (44 routines of `vfx.lib`'s 65; the fonts' 4 are in `docs/fonts.md`), and `Color.cpp` but `cycleColors`. What remains, in the order the next stories take
 it (each with its callers):
 
 1. ~~**Fonts and text**~~: done in MC1-29 (`docs/fonts.md`).
@@ -282,13 +369,11 @@ it (each with its callers):
    `vfx_transform.cpp`, `fastshp.cpp`, `vfx_map_polygon.cpp`, `vfxtile.cpp`, `encode_vfx.cpp`, `AlphaPalette.cpp`
    and `sprite/vfxshape.cpp`.
 3. ~~**Polygons**~~: done in MC1-33 (above): the seven `vfx3d.asm` routines and the draw list's `PolygonElement`.
-4. **Ellipses and the rest:** `VFX_ellipse_draw`, `_fill` and `Vfx/vfx_ellipse.cpp`; `VFX_pane_scroll`,
-   `VFX_line_to_pane`, `VFX_shape_remap_colors`, `VFX_Cos_Sin`, `VFX_fixed_mul`, `VFX_point_transform`; and, never
-   called but preserved with them (it scales and rotates a shape through those), `VFX_shape_transform`.
+4. ~~**Ellipses and the rest**~~: done in MC1-34 (above): the ellipses, `VFX_pane_scroll`, `VFX_line_to_pane`,
+   `VFX_shape_remap_colors`, the math and `VFX_shape_transform`.
 5. **Pictures:** `VFX_GIF_draw` (and `_palette`, `_resolution`), `VFX_PCX_*`, `VFX_ILBM_*`, and
    `Engine/Writegif.cpp` (screenshots).
 
-`VFX_shape_transform` (never called) comes with group 4.
 
 ## Never called (MC1-32)
 

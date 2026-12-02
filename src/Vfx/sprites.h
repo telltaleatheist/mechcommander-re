@@ -44,6 +44,10 @@ int32_t DrawTransparent(PANE* pane, WINDOW* source, int32_t x, int32_t y, int32_
 
 // ---- vfx_transform.cpp ----
 
+// MCX.EXE 2.99.7.2601 @ 0x006b6580 ?AG_ellipse_draw@@YAXPAU_pane@@JJJJJ@Z (AG_ellipse_draw)
+void AG_ellipse_draw(PANE* pane, int32_t cx, int32_t cy, int32_t a, int32_t b, int32_t color);
+// MCX.EXE 2.99.7.2601 @ 0x006b6970 ?AG_ellipse_fill@@YAXPAU_pane@@JJJJJ@Z (AG_ellipse_fill)
+void AG_ellipse_fill(PANE* pane, int32_t cx, int32_t cy, int32_t a, int32_t b, int32_t color);
 // MCX.EXE 2.99.7.2601 @ 0x006b7220 ?AG_shape_transform@@YAXPAU_pane@@PAXJJJ1JJ@Z (AG_shape_transform)
 void AG_shape_transform(PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t x, int32_t y, void* tempBuffer,
                         int32_t flip, int32_t fullSize);

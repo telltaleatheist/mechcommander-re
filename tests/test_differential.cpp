@@ -59,3 +59,7 @@ TEST(diff_palette_editor) { EXPECT(run_script("test_palette_editor.py")); }
 TEST(diff_heap_dump) { EXPECT(run_script("test_heap_dump.py")); }
 TEST(diff_vfx_unused) { EXPECT(run_script("test_vfx_unused.py")); }
 TEST(diff_polygons) { EXPECT(run_script("test_polygons.py")); }
+TEST(diff_vfx_math) { EXPECT(run_script("test_vfx_math.py")); }
+TEST(diff_ellipses_scroll) { EXPECT(run_script("test_ellipses_scroll.py")); }
+TEST(diff_shape_transform) { EXPECT(run_script("test_shape_transform.py")); }
+TEST(diff_shape_transform_all) { EXPECT(run_script("test_shape_transform_all.py")); }

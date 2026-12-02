@@ -621,6 +621,7 @@ PROBE void probe_memfill(void* dest, int length) { memfill(dest, length); }
 #include "Vfx/vfx.h"
 #include "Vfx/vfx3d.h"
 #include "Engine/cepoly.h"
+#include "Vfx/sprites.h"
 
 static WINDOW probeWindows[2];
 static PANE probePanes[4];
@@ -678,6 +679,37 @@ PROBE void probe_vfx_polygon(int32_t kind, int32_t pane, int32_t count, const SC
   }
 }
 PROBE void probe_vfx_map_lookaside(const uint8_t* table) { VFX_map_lookaside(table); }
+// Group 4 (test_ellipses.py, test_vfx_math.py, test_shape_transform.py). kind: 0 VFX_ellipse_draw, 1 _fill,
+// 2 AG_ellipse_draw, 3 AG_ellipse_fill (these two return 0).
+PROBE int32_t probe_vfx_ellipse(int32_t kind, int32_t pane, int32_t cx, int32_t cy, int32_t a, int32_t b,
+                                int32_t color) {
+  PANE* p = &probePanes[pane];
+  switch (kind) {
+    case 0: return VFX_ellipse_draw(p, cx, cy, a, b, color);
+    case 1: return VFX_ellipse_fill(p, cx, cy, a, b, color);
+    case 2: AG_ellipse_draw(p, cx, cy, a, b, color); return 0;
+    default: AG_ellipse_fill(p, cx, cy, a, b, color); return 0;
+  }
+}
+PROBE void probe_special_color_set(const uint8_t* special) { std::memcpy(SpecialColor, special, sizeof SpecialColor); }
+PROBE int32_t probe_vfx_pane_scroll(int32_t pane, int32_t dx, int32_t dy, int32_t mode, uint8_t* buffer,
+                                    int32_t color) {
+  return VFX_pane_scroll(&probePanes[pane], dx, dy, mode, mode == 1 ? reinterpret_cast<intptr_t>(buffer) : color);
+}
+PROBE int32_t probe_vfx_line_to_pane(int32_t pane, int32_t y, const uint8_t* source, int32_t count) {
+  return VFX_line_to_pane(&probePanes[pane], y, source, count);
+}
+PROBE int32_t probe_vfx_shape_remap_colors(uint8_t* table, int32_t shape) { return VFX_shape_remap_colors(table, shape); }
+PROBE int32_t probe_vfx_cos_sin(int32_t angle, int32_t* out) { return VFX_Cos_Sin(angle, &out[0], &out[1]); }
+PROBE int32_t probe_vfx_fixed_mul(int32_t a, int32_t b, int32_t* out) { return VFX_fixed_mul(a, b, out); }
+PROBE int32_t probe_vfx_point_transform(const VFX_POINT* in, VFX_POINT* out, const VFX_POINT* origin, int32_t angle,
+                                        int32_t xScale, int32_t yScale) {
+  return VFX_point_transform(in, out, origin, angle, xScale, yScale);
+}
+PROBE int32_t probe_vfx_shape_transform(int32_t pane, const uint8_t* table, int32_t shape, int32_t x, int32_t y,
+                                        uint8_t* buffer, int32_t angle, int32_t xScale, int32_t yScale, int32_t flags) {
+  return VFX_shape_transform(&probePanes[pane], table, shape, x, y, buffer, angle, xScale, yScale, flags);
+}
 // The draw list's polygon. The data comes and goes in the original's 32-bit layout (0xbc bytes), its two pointers
 // given apart (the port's are 64-bit).
 static void polyFromRaw(const uint8_t* raw, PolyElementData& d, uint8_t* texture, uint8_t* table) {

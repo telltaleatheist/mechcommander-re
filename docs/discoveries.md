@@ -194,3 +194,21 @@ textures are small enough that it doesn't happen. Kept.
 The library has an unused routine that brightens a polygon by adding to each pixel. It adds two pixels at a time as
 one number, so a pixel that overflows past the brightest color adds 1 to its neighbor. Kept.
 
+## Scrolling a pane too far breaks the caller
+
+The drawing library's pane scroll clears the pane when asked to move it at least its own size, but it hands the
+clear its color in the wrong size, and comes back with the caller's saved values shifted by two bytes. Whatever
+called it would then run with them spoiled. The game's one scroll moves a pane ten rows, so it never happens. The
+rebuild just clears the pane (`docs/vfx.md`, "Scrolling and rows").
+
+## Shaded circles shade their middle lines twice
+
+The game draws its tinted circles (a color it looks up in a shading table, like a shadow) one point at a time,
+mirrored into all four quarters. The points on the circle's middle lines are their own mirror images, so they are
+shaded twice, a little darker. Kept.
+
+## Circles in a pane that starts off the screen shift
+
+The game's own circle routine places a circle from the visible corner of its pane, not the pane's real corner. A
+pane that starts left of or above the screen draws its circles shifted by the hidden part. Kept.
+
