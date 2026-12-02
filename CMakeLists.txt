@@ -53,7 +53,7 @@ else()
   add_compile_options(-ffp-contract=off)
 endif()
 
-# The rebuilt game: plain C++, no SDL, no platform types. The front end talks to it through src/platform.
+# The rebuilt game: plain C++, no SDL, no platform types. The front end talks to it through src/gui/display.h.
 # src/ mirrors the original's source tree as the exe's own strings name it (docs/README.md).
 add_library(mcgcore STATIC
   src/build_info.cpp
@@ -96,6 +96,11 @@ add_library(mcgcore STATIC
   src/Vfx/encode_vfx.cpp
   src/sprite/vfxshape.cpp
   src/crt/qsort.cpp
+  src/gui/asystem.cpp
+  src/gui/updisp.cpp
+  src/gui/display.cpp
+  src/gui/instance.cpp
+  src/gui/debugstart.cpp
 )
 target_include_directories(mcgcore PUBLIC src)
 target_compile_definitions(mcgcore PRIVATE MCG_VERSION="${MCG_VERSION}" MCG_BUILD_NUMBER=${MCG_BUILD_NUMBER})
@@ -122,6 +127,7 @@ add_executable(mcgtests
   tests/test_picture_bounds.cpp
   tests/test_shape_bounds.cpp
   tests/test_drawlist.cpp
+  tests/test_shell.cpp
 )
 target_include_directories(mcgtests PRIVATE tests)
 target_link_libraries(mcgtests PRIVATE mcgcore rekit_test_build)  # the kit's test build: never the real /Applications
@@ -152,6 +158,7 @@ mcg_copy_runtime_dlls(mcgdifftests)
 if(TARGET SDL3::SDL3)
   add_library(mcgsdl STATIC
     src/frontend/sdl/app.cpp
+    src/frontend/sdl/display_sdl.cpp
   )
   target_include_directories(mcgsdl PUBLIC src)
   target_link_libraries(mcgsdl PUBLIC mcgcore rekit_sdl SDL3::SDL3)
@@ -171,8 +178,10 @@ if(TARGET SDL3::SDL3)
   mcg_copy_runtime_dlls(mcgsdltests)
   add_test(NAME mcgsdltests COMMAND mcgsdltests)
 
-  # The program itself, started as a player would: it opens its window, draws a few frames and quits.
-  add_test(NAME mcg_starts COMMAND mcg --frames 3)
+  # The program itself, started as a player would: it opens its window, draws a few frames and quits (the game's
+  # copy from MCG_GAME_DIR, a scratch write folder).
+  add_test(NAME mcg_starts COMMAND mcg --game "${MCG_GAME_DIR}/install" --write-dir "${CMAKE_BINARY_DIR}/test-tmp/mcg_starts"
+    --frames 3)
   add_test(NAME mcg_version COMMAND mcg --version)
   set_tests_properties(mcg_version PROPERTIES PASS_REGULAR_EXPRESSION "^MechCommander Gold Rebuild ")
   set_tests_properties(mcgsdltests mcg_starts PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy")

@@ -74,7 +74,16 @@ void on_crash(int sig) {
 }  // namespace
 #endif
 
-int main() {
+int main(int argc, char** argv) {
+  // Tests are chosen through MCG_TEST, never by arguments: a name given as one would be ignored and the whole
+  // program run in its place.
+  if (argc > 1) {
+    std::fprintf(stderr,
+                 "%s: takes no arguments (got \"%s\"). Choose tests with MCG_TEST=name[,name...] (MCG_SKIP to leave "
+                 "some out), or through the ledger: python3 tools/test_ledger.py run <binary> --tests a,b\n",
+                 argv[0], argv[1]);
+    return 2;
+  }
 #if defined(_WIN32)
   // No crash dialogs: a test that crashes exits (the run is often headless).
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);

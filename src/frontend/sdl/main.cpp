@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include "build_info.h"
 #include "frontend/sdl/app.h"
@@ -15,11 +16,27 @@ void usage() {
   std::printf(
       "%s %s\n"
       "\n"
-      "  mcg               start the game\n"
-      "  mcg --frames N    quit by itself after N frames (tests)\n"
-      "  mcg --version     print the version and quit\n"
-      "  mcg --help        this text\n",
+      "  mcg [options] [game options]\n"
+      "\n"
+      "  --game DIR             the game's install folder (default: the current folder)\n"
+      "  --write-dir DIR        where the game writes its files (default: this program's user folder)\n"
+      "  --frames N             quit by itself after N frames (tests)\n"
+      "  --show-gif NAME        show the game's GIF picture NAME with its colors (debug)\n"
+      "  --screenshot-frame N   take a screenshot at frame N, into the write folder (debug)\n"
+      "  --version              print the version and quit\n"
+      "  --help                 this text\n"
+      "\n"
+      "  Anything else goes to the game as its own command line: -mission N, + N, -network ADDRESS, -load FILE.\n",
       mcg::program_name(), mcg::version());
+}
+
+// A number above `min` after an option, or -1.
+int number(int argc, char** argv, int& i, int min) {
+  if (i + 1 >= argc) return -1;
+  char* end = nullptr;
+  const long v = std::strtol(argv[++i], &end, 10);
+  if (!end || *end || v < min || v > 1000000) return -1;
+  return int(v);
 }
 
 }  // namespace
@@ -36,16 +53,31 @@ int main(int argc, char** argv) {
       usage();
       return 0;
     }
-    if (std::strcmp(a, "--frames") == 0 && i + 1 < argc) {
-      options.frames = std::atoi(argv[++i]);
-      if (options.frames <= 0) {
-        std::fprintf(stderr, "mcg: --frames takes a number above 0\n");
+    const bool named = std::strcmp(a, "--game") == 0 || std::strcmp(a, "--write-dir") == 0 ||
+                       std::strcmp(a, "--show-gif") == 0;
+    if (named) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "mcg: %s takes a name (mcg --help)\n", a);
         return 2;
       }
+      (a[2] == 'g' ? options.gameDir : a[2] == 'w' ? options.writeDir : options.showGif) = argv[++i];
       continue;
     }
-    std::fprintf(stderr, "mcg: unknown option %s (mcg --help)\n", a);
-    return 2;
+    if (std::strcmp(a, "--frames") == 0 || std::strcmp(a, "--screenshot-frame") == 0) {
+      const int v = number(argc, argv, i, 1);
+      if (v < 0) {
+        std::fprintf(stderr, "mcg: %s takes a number above 0 (mcg --help)\n", a);
+        return 2;
+      }
+      (a[2] == 'f' ? options.frames : options.screenshotFrame) = v;
+      continue;
+    }
+    if (std::strncmp(a, "--", 2) == 0) {
+      std::fprintf(stderr, "mcg: unknown option %s (mcg --help)\n", a);
+      return 2;
+    }
+    if (!options.commandLine.empty()) options.commandLine += ' ';
+    options.commandLine += a;
   }
   return sdlfe::run_app(options);
 }

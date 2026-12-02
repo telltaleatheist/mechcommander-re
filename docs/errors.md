@@ -10,7 +10,7 @@ player picks. `Fatal` (`0x00644180`, `L:\mcx\Lib\aError.cpp`) is the usual way i
 1. An error while a report is under way (`0x0080bb1a` set): a message box, "Unable to continue execution!" (Fatal
    Error), then the game quits. Otherwise the flags go in `ErrorFlags` (`0x0080aa40`) and the text in
    `ErrorExceptionText` (`0x0080b6fc`); a briefing's movies are stopped.
-2. **`default.1st`**, in the current folder: the symbol and the source location of the last saved address
+2. **`default.1st`**, in the current folder (the port: the player's write folder, FIX (A), `fixes.md`): the symbol and the source location of the last saved address
    (`SavedContext.Eip`, an exception's), and the text. It is written first, in case the rest of the report fails.
 3. The address the report is about: with any of the flags `0x8e` (assert, verify, user break, and `0x02`), the
    address `AssertTest` was called from; then the stack walk, taking one frame more with any of `0x2c` (titled,
@@ -23,7 +23,7 @@ player picks. `Fatal` (`0x00644180`, `L:\mcx\Lib\aError.cpp`) is the usual way i
      the processor's details.
    - Then the machine's details and the game's (`GetMachineDetails` `0x0075d7b0`, `GetGameDetails` `0x0075e180`).
    A one-line summary (`<file> : (<address>) - <title> : <text>'`) is built along the way and thrown away unused.
-5. **`default.err`**: the report. Then the cursor is shown (and full screen left) for any but an exception, and the
+5. **`default.err`** (beside it): the report. Then the cursor is shown (and full screen left) for any but an exception, and the
    dialog (resource 0x69) shows the report.
 6. The player's answer (`ErrorReturn` `0x0080ba78`): **continue** (0x3eb) returns 1; **ignore** (3) hides the cursor
    and returns 0; anything else shuts the game down (multiplayer, the mouse timer, sound, DirectDraw, the art file,

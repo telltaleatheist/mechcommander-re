@@ -207,6 +207,6 @@ constexpr int32_t NO_RAM_FOR_EXTRACT_PALETTE = -0x5425fff9;
 extern char palettePath[80];  // 0x007aaf3c
 extern Palette* gamePalette;  // 0x007f09a8
 
-// aSystem::activatePalette (0x006151c0): puts `count` colors from `start` on screen. A hook until the window is on
-// SDL (docs/vfx.md); nothing by default.
+// aSystem::activatePalette (0x006151c0): puts `count` colors from `start` on screen. aSystem::start sets it, stop
+// clears it (docs/shell.md); nothing without the shell (the library's own tests).
 extern void (*activatePaletteHook)(const uint8_t* rgb, int32_t start, int32_t count);

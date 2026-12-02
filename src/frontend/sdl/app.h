@@ -1,15 +1,20 @@
 #pragma once
+// The SDL3 front end's program: where the game's files and the player's files are, then the original's WinMain on
+// the SDL display layer (docs/shell.md).
+#include <string>
 
-// The SDL3 front end's program: the window, the message pump and the frame. For now an empty window; the original's
-// main loop takes its place once it is ported (docs/README.md).
 namespace sdlfe {
 
 struct AppOptions {
-  // Quit by itself after this many frames (0: run until the window is closed). The tests and CI use it.
-  int frames = 0;
+  std::string gameDir;      // the game's install folder (MCX.EXE, the .fst files, data\); empty: the current folder
+  std::string writeDir;     // the player's write folder (screenshots, the single-copy lock); empty: SDL's pref path
+  std::string commandLine;  // the game's own command line (-mission N, + N, -network X, -load F)
+  int frames = 0;           // quit by itself after this many frames (0: run until the window is closed)
+  std::string showGif;      // the debug start: show this GIF (the game's name for it) with its colors
+  int screenshotFrame = 0;  // the debug start: a screenshot at this frame
 };
 
-// Opens the window, runs until it is closed (or for options.frames frames), and closes it. Returns the exit code.
+// Runs the game; returns the exit code (WinMain's: 0, or -4 when it couldn't start), 1 when the folders are wrong.
 int run_app(const AppOptions& options);
 
 }  // namespace sdlfe

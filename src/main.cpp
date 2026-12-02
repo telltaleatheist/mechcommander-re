@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Lib/File.h"
+#include "Lib/writefolder.h"
 
 int32_t languageOffset = 0;
 
@@ -183,7 +184,7 @@ int AssertTest(uint32_t flags, const char* text) {
   const char* location = assertHooks.locationFromAddress(s.savedEip);
   {
     File first;
-    first.create("default.1st");
+    first.create(inWriteFolder("default.1st").c_str());  // FIX (A): the write folder, not the game's (docs/fixes.md)
     first.writeLine(symbol);
     first.writeLine(location);
     if (text) first.writeLine(text);
@@ -235,7 +236,7 @@ int AssertTest(uint32_t flags, const char* text) {
   assertHooks.gameDetails(report);
   {
     File err;
-    err.create("default.err");
+    err.create(inWriteFolder("default.err").c_str());  // FIX (A), as default.1st
     err.writeLine(report.text);
     err.close();
   }

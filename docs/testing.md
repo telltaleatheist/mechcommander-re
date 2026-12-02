@@ -1,13 +1,15 @@
 # Tests
 
-Two test programs, neither needing game files:
+Two test programs:
 
 - `build/mcgtests`: the game library (plain C++, no SDL).
 - `build/mcgsdltests`: the SDL3 front end, on SDL's dummy video and audio drivers (no window on screen, no sound).
+  Its tests start the program on the game's copy (`MCG_GAME_DIR`, `docs/shell.md`).
 
-`ctest --test-dir build` runs both, plus the program itself as a player would start it (`mcg --frames 3`, which
-opens its window, draws three frames and quits, and `mcg --version`). `MCG_TEST=a,b` runs only the tests whose names
-contain one of those; `MCG_SKIP=c` leaves some out. Tests write only under `build/test-tmp/<process id>/`
+`ctest --test-dir build` runs both, plus the program itself as a player would start it (`mcg --game <the game's
+copy> --write-dir <scratch> --frames 3`, which opens its window, draws three frames and quits, and `mcg --version`).
+`MCG_TEST=a,b` runs only the tests whose names contain one of those; `MCG_SKIP=c` leaves some out. The test programs
+take no arguments: a name given as one is refused (exit 2), never silently ignored with the whole program run. Tests write only under `build/test-tmp/<process id>/`
 (`MCG_TEST_TMP`), removed at exit, never in the player's folders.
 
 Each test prints `ok   <name>` or `FAIL <name>`, then a count. A test is a `TEST(name) { ... EXPECT(...); }` in a

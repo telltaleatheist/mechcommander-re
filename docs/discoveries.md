@@ -248,3 +248,41 @@ sets a flag. A full list of elements (`MaxElements`) drops the rest of the frame
 A sprite placed from a fractional position has its position and depth rounded down and cut to 16 bits, so one at
 y 32,768 is drawn (and sorted) as if at -32,768.
 
+
+## Picking a mission from the command line
+
+The game takes `-mission N` (1 to 99) and `+ N` (1 to 50) on its command line and starts at that mission number.
+`-load FILE` names a save to start from, and `-network ADDRESS` starts a network game (`docs/shell.md`).
+
+## 32 words on the command line start a network game
+
+The game keeps the command line's words in a list of 30 with no check. Words 31 to 33 spill into the numbers after
+it, and the 32nd lands on the "start a network game" flag. So any command line of 32 words or more tries to start a
+network game, with the 31st word as the address. More than that crashed the original.
+
+## Alt+Enter switches between a window and the whole screen
+
+Alt+Enter, or the window's maximize button, swaps the game between a window and full screen at any time, except
+during a movie, when it beeps.
+
+## The fade before a new palette depends on one color
+
+Before a new screen's colors go up, the game fades the old ones to black. It only does so when color 10 of the old
+colors has some red in it. The fade takes about a second whatever the machine, in steps as large as the machine was
+slow: a fast machine fades smoothly, a slow one in a few jumps.
+
+## Gamma level 3 isn't always level 3
+
+The brightness curve is applied once for level 1, twice for level 2 and three times for level 3 when the level is
+chosen. But each time a new palette goes up, level 3 is applied only once (level 2 still twice), so the brightest
+setting looks like level 1 until it is chosen again.
+
+## Screenshots keep the game's own colors
+
+A screenshot (`scrn0001.tga`, …) saves the screen's pixels with the game's main palette, not the colors on screen at
+that moment. A screenshot of a screen showing other colors comes out in the wrong ones.
+
+## One slot short
+
+The game keeps 99 slots for the routines it runs each frame, but refuses a new one once 98 are taken: the last slot
+is never used.

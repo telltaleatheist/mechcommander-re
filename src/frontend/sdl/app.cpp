@@ -2,48 +2,58 @@
 
 #include <SDL3/SDL.h>
 
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "Lib/win32file.h"
+#include "Lib/writefolder.h"
 #include "build_info.h"
+#include "frontend/sdl/display_sdl.h"
+#include "gui/asystem.h"
+#include "gui/debugstart.h"
+#include "main.h"
 
 namespace sdlfe {
 
-namespace {
-// A placeholder size until the original's display setup is ported (its modes are read from the exe then).
-constexpr int kWidth = 640;
-constexpr int kHeight = 480;
-}  // namespace
-
 int run_app(const AppOptions& options) {
-  if (!SDL_Init(SDL_INIT_VIDEO)) {
-    SDL_Log("mcg: SDL_Init failed: %s", SDL_GetError());
-    return 1;
-  }
-  SDL_Window* window = nullptr;
-  SDL_Renderer* renderer = nullptr;
-  if (!SDL_CreateWindowAndRenderer(mcg::program_name(), kWidth, kHeight, 0, &window, &renderer)) {
-    SDL_Log("mcg: no window: %s", SDL_GetError());
-    SDL_Quit();
-    return 1;
-  }
-  const bool vsync = SDL_SetRenderVSync(renderer, 1);
-
-  bool running = true;
-  for (int frame = 0; running; ++frame) {
-    SDL_Event event;
-    while (SDL_PollEvent(&event)) {
-      if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) running = false;
-      if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) running = false;
+  // The game runs in its own folder (its paths are relative, as when Windows started it there). FIX (A).
+  std::error_code ec;
+  const std::filesystem::path before = std::filesystem::current_path(ec);
+  if (!options.gameDir.empty()) {
+    std::filesystem::current_path(options.gameDir, ec);
+    if (ec) {
+      SDL_Log("mcg: no game folder %s", options.gameDir.c_str());
+      return 1;
     }
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-    SDL_RenderClear(renderer);
-    SDL_RenderPresent(renderer);
-    if (options.frames > 0 && frame + 1 >= options.frames) running = false;
-    if (!vsync) SDL_Delay(16);  // no vsync (the dummy driver): about 60 frames a second
   }
-
-  SDL_DestroyRenderer(renderer);
-  SDL_DestroyWindow(window);
+  // The player's write folder: given, or SDL's folder for this program's own files.
+  std::string writeDir = options.writeDir;
+  if (writeDir.empty()) {
+    if (char* pref = SDL_GetPrefPath(nullptr, mcg::program_name())) {
+      writeDir = pref;
+      SDL_free(pref);
+    }
+  }
+  if (!writeDir.empty()) std::filesystem::create_directories(writeDir, ec);
+  setWriteFolder(writeDir);
+  if (!loadStringResources(win32::diskPath("MCX.EXE").c_str()))
+    SDL_Log("mcg: no MCX.EXE in the game folder: the game's own text is missing");
+  useSdlDisplay();
+  DebugStart debug;
+  debug.gif = options.showGif;
+  debug.frames = options.frames;
+  debug.screenshotFrame = options.screenshotFrame;
+  installDebugStart(debug);
+  std::vector<char> line(options.commandLine.begin(), options.commandLine.end());
+  line.push_back('\0');
+  const int code = WinMain(line.data());
+  display = headlessDisplay();
+  gameHooks = GameHooks{};
+  setWriteFolder("");
+  if (!options.gameDir.empty()) std::filesystem::current_path(before, ec);
   SDL_Quit();
-  return 0;
+  return code;
 }
 
 }  // namespace sdlfe

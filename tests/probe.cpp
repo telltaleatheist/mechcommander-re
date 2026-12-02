@@ -1340,3 +1340,139 @@ PROBE int32_t probe_dl_scale_draw(uint8_t* shapes, uint32_t frame, int32_t x, in
                                   uint8_t* table, int32_t last) {
   return scaleDraw(shapes, frame, x, y, flip, table, last);
 }
+
+// --- The shell (MC1-38): ParseCommandLine and the palette, gui/asystem.cpp ---
+#include "gui/asystem.h"
+
+namespace {
+aSystem* probeApp() {
+  if (!application) application = new aSystem;
+  return application;
+}
+uint64_t clockNow = 0, clockStep = 1;
+uint64_t probeCounter() { return clockNow += clockStep; }
+}  // namespace
+
+// The words split in place; the -mission/+ number, the -load copy (or ""), and the network game's address (or "")
+// with 1 when it would start.
+PROBE int32_t probe_parse_command_line(char* line, int32_t* segment, char* pak, char* address, int32_t size) {
+  static char* started = nullptr;
+  static bool called = false;
+  called = false;
+  started = nullptr;
+  shell.globalGameSegment = *segment;
+  delete[] shell.startupPakFile;
+  shell.startupPakFile = nullptr;
+  gameHooks.startMultiplayerGame = [](char* a) {
+    called = true;
+    started = a;
+    return int32_t(0);
+  };
+  ParseCommandLine(line);
+  gameHooks.startMultiplayerGame = nullptr;
+  *segment = shell.globalGameSegment;
+  std::snprintf(pak, size_t(size), "%s", shell.startupPakFile ? shell.startupPakFile : "");
+  // The address as an offset into the line (the original's is a pointer into its own copy): -1 none, -2 not a word
+  // of the line (a number from the frame's slots, docs/shell.md).
+  int32_t at = -1;
+  if (called) {
+    const uintptr_t a = reinterpret_cast<uintptr_t>(started), b = reinterpret_cast<uintptr_t>(line);
+    at = a >= b && a - b <= 0x10000 ? int32_t(a - b) : -2;
+  }
+  std::snprintf(address, size_t(size), "%d", at);
+  return called ? 1 : 0;
+}
+
+// The screen's colors: in, the state before; then the palette as set (768), LogicalPalette's entries and the DIB
+// colors (1024 each), the gamma level, the window or full screen, and a movie in a window.
+PROBE void probe_shell_set(const uint8_t* palette, const uint8_t* entries, const uint8_t* dib, int32_t gamma,
+                           int32_t fullScreen, int32_t movieWindow, int32_t outputReady) {
+  aSystem* a = probeApp();
+  std::memcpy(a->palette, palette, sizeof a->palette);
+  std::memcpy(shell.paletteEntries, entries, sizeof shell.paletteEntries);
+  std::memcpy(shell.dibColors, dib, sizeof shell.dibColors);
+  a->gamma = gamma;
+  shell.gFullScreen = fullScreen;
+  a->smackerWindow = movieWindow ? a : nullptr;
+  shell.gOutputReady = outputReady;
+}
+PROBE void probe_shell_get(uint8_t* palette, uint8_t* entries, uint8_t* dib, int32_t* gamma) {
+  aSystem* a = probeApp();
+  std::memcpy(palette, a->palette, sizeof a->palette);
+  std::memcpy(entries, shell.paletteEntries, sizeof shell.paletteEntries);
+  std::memcpy(dib, shell.dibColors, sizeof shell.dibColors);
+  *gamma = a->gamma;
+}
+PROBE int32_t probe_shell_tweak(int32_t first, int32_t count, const uint8_t* rgb, int32_t sixBit) {
+  return probeApp()->tweakDDPalette(first, count, rgb, sixBit);
+}
+// level -1: the step to the next level (gammaCorrectCurrentPalette()).
+PROBE void probe_shell_gamma(int32_t level) {
+  if (level < 0)
+    probeApp()->gammaCorrectCurrentPalette();
+  else
+    probeApp()->gammaCorrectCurrentPalette(level);
+}
+// The fade, on a clock that moves `step` counts at each reading, `perSecond` counts a second; each step's
+// LogicalPalette entries (1024 bytes) into `steps`, at most `room` of them; returns how many steps.
+namespace {
+uint8_t* fadeSteps = nullptr;
+int32_t fadeRoom = 0, fadeCount = 0;
+}  // namespace
+PROBE int32_t probe_shell_fade(uint64_t start, uint64_t step, uint64_t perSecond, uint8_t* steps, int32_t room) {
+  clockNow = start;
+  clockStep = step;
+  fadeSteps = steps;
+  fadeRoom = room;
+  fadeCount = 0;
+  display.counter = probeCounter;
+  display.present = [](const uint8_t*, int32_t, int32_t, const uint8_t*) {
+    if (fadeCount < fadeRoom) std::memcpy(fadeSteps + size_t(fadeCount) * 1024, shell.paletteEntries, 1024);
+    ++fadeCount;
+  };
+  static uint8_t screen[4];
+  uint8_t* before = shell.offScreenPointer;
+  shell.offScreenPointer = screen;  // the fade shows each step when there is a screen
+  shell.countsPerSecond = perSecond;
+  probeApp()->fadeDownCurrentPalette();
+  shell.offScreenPointer = before;
+  display = headlessDisplay();
+  return fadeCount;
+}
+// activatePalette; then the held colors (0x300, or all 0xee with none held), their count and first.
+PROBE void probe_shell_activate(const uint8_t* rgb, int32_t first, int32_t count, uint8_t* held, int32_t* entries,
+                                int32_t* firstOut) {
+  if (!guiHeap) {
+    guiHeap = new UserHeap;
+    guiHeap->init(0x10000, "GuiHeap");
+  }
+  probeApp()->activatePalette(rgb, first, count);
+  if (shell.paletteRgb)
+    std::memcpy(held, shell.paletteRgb, 0x300);
+  else
+    std::memset(held, 0xee, 0x300);
+  *entries = shell.globalEntries;
+  *firstOut = shell.globalFirst;
+  if (shell.paletteRgb) guiHeap->free(shell.paletteRgb);
+  shell.paletteRgb = nullptr;
+  shell.globalEntries = shell.globalFirst = 0;
+}
+
+// add (op 1) or remove (op 0) a callback (any value, 0 too), then the count and the 99 slots.
+// The call's result.
+PROBE int32_t probe_shell_callback(int32_t op, uint32_t value, int32_t* count, uint32_t* slots) {
+  aSystem* a = probeApp();
+  auto* cb = reinterpret_cast<aCallback*>(uintptr_t(value));
+  int32_t result = 0;
+  if (op == 1)
+    result = a->addCallback(cb);
+  else if (op == 0)
+    result = a->removeCallback(cb);
+  else {
+    a->numCallbacks = 0;
+    for (auto& c : a->callbacks) c = nullptr;
+  }
+  *count = a->numCallbacks;
+  for (int i = 0; i < 99; ++i) slots[i] = uint32_t(reinterpret_cast<uintptr_t>(a->callbacks[i]));
+  return result;
+}

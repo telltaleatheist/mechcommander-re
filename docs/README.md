@@ -28,6 +28,8 @@ plain words for players.
 - `fonts.md`: the bitmap fonts (`.FNT`) and the line font (`font.bin`): their formats and how they are drawn.
 - `sprites.md`: the game's own sprite drawing over VFX: shapes recolored, scaled and blended, the blend table
   (`AlphaPal.ini`), the status bars, the terrain tiles and overlays, and the sprite encoder.
+- `shell.md`: the application shell: the start and end, the window and its messages, the main loop, the screen and
+  its colors, the command line, and the display layer SDL fills.
 - `drawlist.md`: the draw list: each frame's elements (lines, ellipses, shapes, polygons) gathered in groups, sorted
   by depth and drawn, and the pool they are made in.
 - `heaps.md`: the game's memory pools (`HeapManager`, `UserHeap`), its lists, priority queue and sorting, and the memory routines.
@@ -44,7 +46,7 @@ plain words for players.
   Every ported function starts with its original address.
 - `src/crt/`: the 1999 C runtime's behavior where the game depends on it. Every ported float-to-int cast goes
   through `crt_ftol` (`src/crt/ftol.h`, `vfx.md`): the original's `_ftol` wraps past 32 bits, a plain cast doesn't.
-- `src/platform/`: the interfaces the game reaches the system through.
+- `src/gui/display.h`: the interface the game reaches the window, the screen and the clock through (`shell.md`).
 - `src/frontend/sdl/`: the SDL 3 layer standing in for DirectX and Win32, one to one.
 - `src/upgrades/`: anything the original didn't have, optional and off by default.
 - `tests/`: the tests (`testing.md`); `tests/differential/`, the checks against the original's code.

@@ -1,0 +1,314 @@
+# The shell
+
+The application shell: the program's start and end, its window and the window's messages, the main loop, the screen
+and its colors. The original's sources are `G:\mcx\gui\Asystem.cpp` (aSystem), `G:\mcx\gui\updisp.cpp` (the frame on
+screen) and `WinMain` in `main.cpp`. The port is `src/gui/asystem.*` and `src/gui/updisp.cpp` (MC1-38). Windows and
+DirectDraw are replaced by a display layer (`src/gui/display.h`), which the SDL 3 front end fills
+(`src/frontend/sdl/display_sdl.cpp`). Without a front end, the defaults run headless.
+
+## Start
+
+`WinMain` (`0x0075f760`) does three things:
+
+1. It switches off the CD's autorun in the registry (`NoDriveTypeAutoRun`) and loads `imagehlp` for its crash
+   reports. `FatalShutDown` (`0x0075e750`) puts them back, along with the screen saver and power settings.
+   - **The port (FIX (A)):** none of this exists; the crash report goes through `AssertHooks` (`errors.md`).
+2. It calls `RealWinMain` (`0x00610be0`).
+3. It calls `FatalShutDown`.
+
+**RealWinMain:**
+
+1. It checks the memory and warns when the paging file is under 48 MB. The warning goes through `GeneralMsg`, which
+   is `Fatal`.
+   - **The port (FIX (A)):** it drops the check, since a modern machine can't be measured this way.
+2. It seeds `rand` with the time.
+3. It stops when Windows gives a previous instance.
+4. It sets the default paths:
+   - `c:\Program Files\Honor Bound\` (the game's working title);
+   - `data\terrain\`, `data\palette\`, `data\art\`, `data\fonts\`, `data\sound\`, `data\sprites\`, `data\iface\`;
+   - `palette.gif`.
+5. It makes the application (`aSystem`, 0xb0c bytes) and calls `start(…, 640, 480)`. A failed start returns -4.
+6. It runs `run`, then `stop`, then deletes the application.
+
+The screen's size lives in one place, `GAME_SCREEN_WIDTH`/`GAME_SCREEN_HEIGHT` (`asystem.h`); MC1-22 widens it.
+
+**aSystem::start** (`0x00612c10`), in the original's order. Each step that belongs to a later story is a named
+slot in the code:
+
+1. It zeroes its fields.
+2. It reads strings `0x284`, `0x283`, `0x280`, `0x281` and `0x282`. The title is `0x283` (it overwrites `0x284`);
+   the other three are read and never used. The title goes to `appName` and `WindowTitle`.
+3. **One copy at a time:** the original leaves with -1 if its window ("MCX") or a file mapping of that name exists.
+   - **The port (FIX (A)):** it takes a lock on `mcx.lock` in the player's write folder (`gui/instance.h`). Two
+     copies on one save folder still refuse, and runs with folders of their own (the tests) don't collide. `stop`
+     lets go of the lock; the system does too, however the program ends.
+4. It registers the window class.
+5. **The processor:** `cpuid` sets `Processor` (0 none, 1 a Pentium, 2 with MMX). 0 stops the game ("Pentium or
+   better CPU required"), and 2 makes `UpdateDisplay` copy with MMX.
+   - **The port (FIX (A)):** always 1, the plain path (`platform.md`).
+6. It sets `displayWidth`/`displayHeight`, then calls `systemInit` (the game's settings and paths, and the
+   FastFiles; step 6).
+7. It sets the screen's size (+0x8fc, +0x900) and zeroes the 99 callback slots.
+8. It makes `systemHeap` and `guiHeap` (1 MB each from `systemHeapSize`/`guiHeapSize`, `mallocFatals` -1), then
+   calls `ParseCommandLine`.
+9. **The window:** style 0xcb0000 sized to hold the screen, or a bare one full screen. None returns -2.
+10. It makes the 26 `aFont` (MC1-40), then the line font (`Font`, `"font"`; `fonts.md`).
+11. It makes `gamePalette` (`PaletteBlock` 0xb8 bytes, `init()`, then `init("palette")`) and calls
+    `InitAlphaLookup` with it.
+12. It opens `artFile` (`data\art\art.pak`).
+13. It calls `startupDirectDraw(w, h, 8)`.
+14. **MC1-39:** the 128 cursors from `cursors.pak`, `ShowCursor(0)`, the cursor (+0xb08) -1 and `MouseTimerInit`.
+15. **MC1-40:** `screenPort` (an `aPort`, the screen's pane) and `screenWindow` (an `aObject` the size of the screen,
+    whose children are the game's screens). Until then, the screen's pane is `screenFrame()`.
+16. It calls `gamePalette->activate(0, 0)`, then `QueryPerformanceFrequency`, `UpdateDisplay` and `aUnlockScreen`.
+17. **MC1-40:** the `aTimerManager` (+0xae4).
+18. **Step 5:** `theInterface` (`InterfaceObject`). Then `userInit` builds the game's first screen; non-zero
+    returns -10.
+19. **MC1-39:** `setScrollRect`, `SetCurrentCursor(0)`, `showCursor(0)`, +0xae0 0, +0xae8 0xddac0000, and the
+    mouse tracker callback (`aCallback`, exec `CheckMouse`), added with `addCallback`.
+
+`systemInit`, `userInit` and `userDestroy` (`HonorB.cpp`) are hooks (`gameHooks`) until steps 5 and 6.
+
+**aSystem::stop** (`0x00613b70`) undoes `start`:
+
+- `userDestroy`, the display, the palette, `artFile`, the fonts, the timers and both heaps.
+- The rest is in slots (multiplayer, sound, the mouse, the interface).
+- **The port (FIX (A)):** it also frees the palette `activatePalette` held. The original leaves that pointer
+  dangling and destroys the heap under it; a second start in one process (the tests) would use it.
+
+## The main loop (`aSystem::run`, `0x00614490`)
+
+Before the loop, each of `screenWindow`'s children gets its first show (MC1-40), then `UpdateDisplay`. Each pass of
+the loop:
+
+1. **The clock:** `QueryPerformanceCounter` into `startTime`.
+2. **The messages:** they are taken out one by one; `WM_QUIT` ends the loop after this pass. Each one goes through
+   `TranslateMessage` (MC1-39) to `WndProc`.
+3. **Not active** (`applicationActive` 0): it waits for a message. When quitting, it ends any movie and removes
+   `featureScreen`.
+4. **Active:**
+   - unless a movie plays, each callback in the slots (+0x914, count +0x910) runs;
+   - then `UpdateDisplay(takeScreenShot, scenario's static…)`, and `takeScreenShot` is cleared.
+5. **The frame's time:**
+   - The counts are the high halves' difference times 2^32 plus the low halves' difference (signed); 0 becomes
+     0.0001.
+   - `frameLength` is that over the low half of `countsPerSecond`, at most 0.25 s.
+   - `frameRate` is the whole `countsPerSecond` over it, at least 4.
+   - With `lockFrameRate`: it sleeps `67 - frameLength*1000` ms when that is positive, then sets 1/15 s and 15
+     frames.
+
+**The callbacks** (`addCallback` `0x006147f0`, `removeCallback` `0x00614840`):
+
+- `addCallback` returns 3 once 98 are held, so the last of the 99 slots is never used. It returns 2 for none,
+  else 0.
+- `removeCallback` takes out the first slot holding the callback and moves the rest down. It returns 1 when the
+  callback isn't there.
+- The decompiler shows a different removal (all matches, skipping one after each); the assembly and the test settle
+  it.
+
+## The window's messages (`WndProc`, `0x00612080`)
+
+**Handled here first:**
+
+- **`WM_DESTROY`:** `PostQuitMessage`.
+- **`WM_MOVE`:** the screen's offsets.
+- **`WM_SIZE`:** a window sized other than the screen is put back with `SetWindowPos`.
+  - **The port (FIX (A)):** the display layer scales the screen to the window and keeps its shape.
+- **`WM_PAINT`:** a redraw in a window.
+- **`WM_ERASEBKGND`:** -1 once the screen is up.
+- **The palette messages:** `WM_QUERYNEWPALETTE` and `WM_PALETTECHANGED` select and realize the desktop's palette.
+  - **The port (FIX (A)):** there is no desktop palette; it keeps the return values.
+- **`WM_ACTIVATEAPP`:**
+  - It ends a movie.
+  - It sets `applicationActive`, except in a network game, which leaves full screen and stays active.
+  - Coming back, it redraws.
+- **Escape (`WM_KEYDOWN` 0x1b):** it ends a movie, blanking the screen twice for one on the whole screen.
+
+**After that:** `translateMessage` (`0x00611860`, the game's input, MC1-39) gets every message, and a non-zero
+result ends there. Then:
+
+- **Alt+Enter (`WM_SYSKEYDOWN` 0xd), when `allowMagicWindowSwitching` (on):** it switches between a window and the
+  whole display (`InitWindowMode` `0x006125d0`, `InitFullScreen` `0x00612710`), or beeps during a movie.
+- **`WM_SYSCHAR`:** swallowed.
+- **`WM_SYSCOMMAND`:**
+  - the menu key and minimize are swallowed;
+  - maximize goes full screen.
+- **Anything else:** `DefWindowProc`.
+
+**The port:** messages come from the display layer, with Windows' numbers.
+
+- SDL's close request is `WM_CLOSE`, and the layer's `DefWindowProc` sends `WM_DESTROY` for it, as Windows does.
+- Focus gives `WM_ACTIVATEAPP`, exposure `WM_PAINT`, and moves and resizes `WM_MOVE` and `WM_SIZE`.
+- Escape and Alt+Enter come through. The rest of the keys are MC1-39.
+
+## The screen
+
+**`startupDirectDraw`** (`0x0060db20`):
+
+- The screen is an 8-bit, top-down DIB section of w by h (`OffScreenPointer`). Its colors start as the system
+  palette's.
+- Full screen, it adds exclusive mode, the display mode, the primary and back surfaces and a DirectDraw palette.
+- `resetDirectDraw` (`0x0060df40`) remakes them after a switch; `shutdownDirectDraw` (`0x0060e330`) releases them.
+- **The port (FIX (A)):**
+  - The buffer is ours; the window, the scaling and the colors on screen are the display layer's.
+  - Colors 0..9 and 246..255 start as Windows' 20 reserved colors, which is what the system palette gave in
+    256-color modes.
+
+**`UpdateDisplay`** (`0x0061e2e0`) is one frame:
+
+1. A movie on the whole screen draws and, once over, ends (MC1-17).
+2. With a palette held by `activatePalette`, it calls `fadeDownCurrentPalette` first.
+3. It takes `MouseCritSec`.
+4. `screenWindow`'s children draw (MC1-40; until then the `drawScreen` hook). With the logistics screen up, its
+   pane is wiped first (step 5).
+5. **A screenshot:** `scrn%04d.tga` through `writeTGA8Bit`, numbered from 1 each run. Its colors come from
+   `gamePalette`, not from the screen (`pictures.md`).
+6. **Static** (a scenario's): each row, with `RollDice(odds)`, filled with random colors 0..31, two pixels to a
+   `rand`.
+7. **The network game's "connecting" picture:** with a bar 7 pixels high, `connectTime` hundredths of 188 pixels
+   long, in color 0xe4 (a flat polygon).
+8. **The frame-rate record:** 512 frames, capped at 60. With `AndyFramerate`, it draws a debug graph: two white
+   lines, ticks, and each frame at 3 pixels a frame per second; its labels ("60 f/s", "0 f/s") need `aFont`
+   (MC1-40).
+9. With `keepScreenBlack`, it wipes the screen.
+10. A movie in a window draws its frame (MC1-17).
+11. **The cursor** (MC1-39), then the screen goes up:
+    - in a window, `BitBlt` of the DIB section;
+    - full screen, a copy into the back surface and a flip, restoring lost surfaces;
+    - **the port (FIX (A)):** the display layer's `present`.
+12. **The held palette:** after `Sleep(17)`, `tweakDDPalette(first, count, held, 6-bit)` (not at 16 bits), and the
+    held block is freed.
+
+`blankScreen` (`0x0061e080`) wipes the screen to color 0 and shows it at once. `LockScreen`/`UnLockScreen`
+(`0x0061f2f0`, `0x0061f3f0`) are the mouse thread's (MC1-39).
+
+## The colors
+
+- **`activatePalette(rgb, first, count)`** (`0x006151c0`):
+  - From a first color past 0: on screen at once, through `tweakDDPalette(first, count, rgb + first*3, 6-bit)`.
+  - From 0: copied to a block from `guiHeap` (`paletteRgb`) and held until after the next frame, so a new
+    screen's colors go up with its first picture.
+  - `Palette::activate` reaches it through `activatePaletteHook` (`vfx.md`).
+  - **The port (FIX (A)):** it holds at most 256 colors (the block's size).
+- **`tweakDDPalette(first, count, rgb, sixBit)`** (`0x00614a70`):
+  - Outside a movie in a window, it keeps to colors 10..245, so Windows' 20 stay.
+  - It stores the colors as set (+0x4d0, shifted to 8 bits when `sixBit`).
+  - Then it fills both tables the screen reads (LogicalPalette's entries, red green blue; the DIB section's, blue
+    green red), through `GammaColorTranslation` (a 256-byte curve in the exe) at the gamma level (+0x7d0):
+    - level 0: none;
+    - levels 1 and 3: once;
+    - level 2: twice.
+- **`gammaCorrectCurrentPalette`:**
+  - With a level (`0x00614da0`), it applies the curve to colors 10..245 that many times, so level 3 does go three
+    times here.
+  - Without one (`0x00614d60`), it steps the level 0→1→2→3→0.
+- **`fadeDownCurrentPalette`** (`0x00614f90`):
+  - It only runs when color 10's red isn't 0 (it checks the byte at +0x4ee).
+  - Each step takes `step` off every value of colors 10..245 and shows them, then waits at least 1/256 s.
+  - The next step is the time that took, in 256ths, so a slow machine fades in fewer, larger steps. It stops after
+    256 in all.
+  - **The port (FIX (A)):** each step is presented, as the original's palette change showed at once.
+- **`activatePaletteFromGIF`** (`0x00615400`) reads a GIF's colors into a local and drops them. Never called;
+  preserved.
+
+## The command line (`ParseCommandLine`, `0x00610940`)
+
+**The options:**
+
+| Option | Effect |
+|---|---|
+| `-mission N` (any case) | `globalGameSegment` = N when 1..99, else 0 |
+| `+ N` (exactly `+`) | the same, for 1..50 |
+| `-network ADDRESS` | after the loop, `StartMultiplayerGame(ADDRESS)` (`0x006106a0`, MC1 multiplayer) |
+| `-load FILE` | `startupPakFile` = a copy of FILE |
+
+**Splitting the words:**
+
+- The line is split at spaces in place: each run of spaces becomes NULs, and a leading space gives an empty first
+  word.
+- Each option takes the next word when there is one.
+- The words' pointers go in a 30-entry array on the stack, with no bound. The 31st, 32nd and 33rd land on the three
+  locals after it:
+  - the network address;
+  - the network flag;
+  - the count, which is set again after the split.
+- So **32 words or more start a network game at the 31st word**.
+- `-network` reads its argument before it writes the flag. With `-network` as the 31st word, both are the 32nd
+  word's slot.
+
+**The port:** the frame is an array of 33 slots. That keeps all of this, and the differential test checks it.
+
+- **From the 33rd word on (FIX (A)):** the original read the count, or a flag of -1, as a word and crashed. It also
+  wrote a 34th word over the saved frame and return address. The port splits every word, keeps none past the 33rd,
+  and stops reading at the first slot that isn't a word.
+
+**`mcg`'s own options** (`--game`, `--write-dir`, `--frames`, `--show-gif`, `--screenshot-frame`) are taken out.
+The rest is joined with spaces into the game's line.
+
+## The display layer (FIX (A))
+
+`src/gui/display.h` has one entry for each thing Windows and DirectDraw did:
+
+- open, switch, close;
+- present the 8-bit screen through its 256 colors;
+- peek and wait for messages;
+- `PostQuitMessage`, `DefWindowProc`;
+- the counter and its frequency;
+- sleep, beep.
+
+`display_sdl.cpp` does these on SDL 3:
+
+- a resizable window with a streaming texture, scaled with its shape kept, nearest pixel;
+- vsync on;
+- the screen converted through the color table each present.
+
+The headless default (`display.cpp`) has no window, only `WM_QUIT` messages, and the steady clock.
+
+**The game's folder:**
+
+- The game opens its files relative to its folder, as when Windows started it there. `mcg --game DIR` starts in
+  DIR; without it, in the current folder.
+- The game's strings come from that folder's `MCX.EXE` (`strings.md`).
+- The player's files (screenshots, the lock, the error report) go to `--write-dir`, or by default to SDL's folder for the program
+  (`Lib/writefolder.h`).
+
+## The debug start
+
+This is the port's own, not the original's (`src/gui/debugstart.*`). It fills `systemInit`, `userInit` and
+`userDestroy` until those are ported:
+
+- **`systemInit`:** opens every `*.fst` in the game's folder, as the original's does.
+  - **The port (FIX (A)):** `_findfirst` gives them by name on Windows, ignoring case; the port sorts them so.
+- **`userInit`:**
+  - With `--show-gif NAME`, it draws that GIF (through the game's `File`, so FastFiles count) at the top left of
+    the wiped screen, and holds its colors with `activatePalette`.
+  - It adds a callback that takes a screenshot at `--screenshot-frame` and posts quit after `--frames`.
+- **`userDestroy`:** closes the FastFiles.
+
+The game's one full-screen GIF is `data\palette\palettex.gif` (640x400, in `MISC.FST`):
+
+```
+mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.gif' --frames 5 --screenshot-frame 3
+```
+
+## Tests
+
+- **`diff_shell`** (`tests/differential/test_shell.py`, about 15 seconds), against the original in the emulator:
+  - **`ParseCommandLine`:** 20,000 random lines of 0 to 32 words. It compares the split line, the mission number,
+    the `-load` copy, and whether and at which word a network game starts. Where the original crashed (a number
+    read as a word), it only checks that the port stopped.
+  - **`tweakDDPalette`:** every first, count, bit depth, gamma level, movie and window state; the colors as set,
+    both tables and the result.
+  - **`gammaCorrectCurrentPalette`:** both forms.
+  - **`fadeDownCurrentPalette`:** each step's colors, on a clock both sides read alike.
+  - **`activatePalette`:** both paths.
+  - **`addCallback` and `removeCallback`:** runs that fill all 98 slots.
+- **`shell_command_line_frame`, `shell_second_copy_refused`, `shell_error_report_in_write_folder`**
+  (`tests/test_shell.cpp`, in `mcgtests`, also under the address sanitizer): the FIX (A) cases.
+- **`mcg_shows_a_picture_and_screenshots`, `mcg_screen_and_its_colors`, `mcg_passes_the_game_its_command_line`**
+  (`tests/test_window.cpp`, in `mcgsdltests`, on SDL's dummy video and audio), the program as a player starts it:
+  - the debug start's screenshot is compared with the GIF drawn apart, and with the game palette's colors;
+  - every frame the window got is recorded: the last is the picture, with the GIF's colors in 10..245 and
+    Windows' in the rest;
+  - `-mission 12` reaches the game.
+- **CTest's `mcg_starts`:** `mcg` on the game's copy with a scratch write folder, three frames.
