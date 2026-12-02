@@ -104,7 +104,7 @@ in the original; the port does nothing (for `_list`, returns 1), FIX (bug).
 table's length, or a header that is the table's last 24 bytes, with no rows after it. Drawing one reads past the
 table (whatever follows in memory ends the rows). In a few packet files, entries have an offset of 0: their
 "header" is the table's own `"1.10"` and count, a shape millions of pixels across whose rows are the table's
-bytes. Whether the game ever draws them is for the sprite stories to find.
+bytes. Whether the game ever draws them: `docs/sprites.md` ("Shapes whose offset is 0").
 
 ## Palettes (Color.cpp)
 
@@ -182,18 +182,20 @@ Ported here: windows, panes, pixels, lines, wipes, copies, shape drawing and the
 it (each with its callers):
 
 1. ~~**Fonts and text**~~: done in MC1-29 (`docs/fonts.md`).
-2. **The game's C++ shape drawing:** `Vfx/vfx_translatedraw.cpp` (`AG_shape_draw`, `AG_shape_translate_draw`,
-   `AG_shape_lookaside`), `vfx_transform.cpp` (`AG_shape_transform`, `_fill`, `CopySprite`), `fastshp.cpp`
-   (`fastShapeDraw`), `vfx_map_polygon.cpp` (`AG_pixel_write`, `DrawTransparent`, `AG_StatusBar`), `vfxtile.cpp`
-   (`VFX_nTile_draw`), `encode_vfx.cpp` (`VFX_shape_scan`) and `AlphaPalette.cpp`; with `sprite/vfxshape.cpp`
-   (`Shape::init`, which skips the 6-byte head).
+2. ~~**The game's C++ shape drawing**~~: done in MC1-30 (`docs/sprites.md`): `vfx_translatedraw.cpp`,
+   `vfx_transform.cpp`, `fastshp.cpp`, `vfx_map_polygon.cpp`, `vfxtile.cpp`, `encode_vfx.cpp`, `AlphaPalette.cpp`
+   and `sprite/vfxshape.cpp`.
 3. **Polygons:** `VFX_flat_polygon`, `_Gouraud_polygon`, `_dithered_Gouraud_polygon`, `_translate_polygon`,
    `_illuminate_polygon`, `_map_polygon` and `_map_lookaside` (`vfx3d.asm`, `0x00772648` on), and the draw list's
    elements (`Engine/`).
 4. **Ellipses and the rest:** `VFX_ellipse_draw`, `_fill` and `Vfx/vfx_ellipse.cpp`; `VFX_pane_scroll`,
-   `VFX_line_to_pane`, `VFX_shape_remap_colors`, `VFX_Cos_Sin`, `VFX_fixed_mul`, `VFX_point_transform`.
+   `VFX_line_to_pane`, `VFX_shape_remap_colors`, `VFX_Cos_Sin`, `VFX_fixed_mul`, `VFX_point_transform`; and, never
+   called but preserved with them (it scales and rotates a shape through those), `VFX_shape_transform`.
 5. **Pictures:** `VFX_GIF_draw` (and `_palette`, `_resolution`), `VFX_PCX_*`, `VFX_ILBM_*`, and
    `Engine/Writegif.cpp` (screenshots).
 
-Not needed: `VFX_rectangle_hash`, `VFX_shape_transform`, `_visible_rectangle`, `_scan` (the assembly one),
-`_palette_list`, `VFX_pixel_fade`, `VFX_window_fade` and `VFX_color_scan` (no callers).
+Never called, ported for preservation (MC1 follows MW3's rule: every function in the exe is ported, with "never
+called; preserved" in its comment, except the Windows and DirectX code SDL replaces and getters folded into their
+callers). They have no callers in the exe: `VFX_rectangle_hash`, `_visible_rectangle`, `_scan` (the assembly one),
+`_palette_list`, `VFX_pixel_fade`, `VFX_window_fade` and `VFX_color_scan` come in MC1-32, with the palette editor's
+save, add and remove and `HeapList::dumpLog`; `VFX_shape_transform` comes with group 4 (above).

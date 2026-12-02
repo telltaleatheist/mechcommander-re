@@ -873,3 +873,80 @@ PROBE int32_t probe_font_op(Font* f, int32_t op, int32_t a, int32_t b, const cha
   }
   return 0;
 }
+
+// ---- The game's sprite drawing (test_sprites.py, test_alpha_palette.py) ----
+#include "Vfx/sprites.h"
+#include "sprite/vfxshape.h"
+
+static uint8_t spriteLookaside[256];
+
+PROBE void probe_sprite_lookaside(const uint8_t* table) {
+  std::memcpy(spriteLookaside, table, 256);
+  AG_shape_lookaside(spriteLookaside);
+}
+PROBE void probe_alpha_table_set(const uint8_t* table) { std::memcpy(AlphaTable, table, sizeof AlphaTable); }
+PROBE void probe_alpha_table_get(uint8_t* out, uint8_t* special) {
+  std::memcpy(out, AlphaTable, sizeof AlphaTable);
+  std::memcpy(special, SpecialColor, sizeof SpecialColor);
+}
+PROBE void probe_alpha_init(VFX_RGB* palette) { InitAlphaLookup(palette); }
+PROBE int32_t probe_find_closest(VFX_RGB* palette, int32_t r, int32_t g, int32_t b) {
+  return FindClosest(palette, r, g, b);
+}
+
+// Records of 12: kind, the pane's x0, y0, x1, y1, then up to six arguments a..f, and one spare. Kinds: 0
+// AG_shape_draw, 1 AG_shape_translate_draw (shape a at (b, c)); 2 AG_pixel_write (a, b, color c); 3 AG_shape_fill,
+// 4 AG_shape_translate_fill (as 0); 5 AG_shape_transform, 6 AG_shape_translate_transform (shape a at (b, c), flip
+// d, full size e, into `temp`); 7 CopySprite (`source` at (a, b), c by d, flip e, full size f); 8 AG_StatusBar
+// (a, b to c, d, color e, fill f); 9 DrawTransparent (`source` as a window e + 1 by f + 1, at (a, b), c by d; its
+// result kept in the spare); 10 fastShapeDraw (shape a at (b, c), recolored through lookaside when d); 11 VFX_nTile_draw (the
+// table as a tile at (b, c); d 0 copies, -1 fills, 1 recolors through lookaside).
+PROBE void probe_sprite_batch(uint8_t* buffer, int32_t xMax, int32_t yMax, uint8_t* table, int32_t* records,
+                              int32_t n, uint8_t* temp, uint8_t* source) {
+  WINDOW w{buffer, xMax, yMax, nullptr, nullptr};
+  for (int32_t i = 0; i < n; ++i) {
+    int32_t* r = records + 12 * i;
+    PANE p{&w, r[1], r[2], r[3], r[4]};
+    switch (r[0]) {
+      case 0: AG_shape_draw(&p, table, r[5], r[6], r[7]); break;
+      case 1: AG_shape_translate_draw(&p, table, r[5], r[6], r[7]); break;
+      case 2: AG_pixel_write(&p, r[5], r[6], uint32_t(r[7])); break;
+      case 3: AG_shape_fill(&p, table, r[5], r[6], r[7]); break;
+      case 4: AG_shape_translate_fill(&p, table, r[5], r[6], r[7]); break;
+      case 5: AG_shape_transform(&p, table, r[5], r[6], r[7], temp, r[8], r[9]); break;
+      case 6: AG_shape_translate_transform(&p, table, r[5], r[6], r[7], temp, r[8], r[9]); break;
+      case 7: CopySprite(&p, source, r[5], r[6], r[7], r[8], r[9], r[10]); break;
+      case 8: AG_StatusBar(&p, r[5], r[6], r[7], r[8], r[9], r[10]); break;
+      case 9: {
+        WINDOW s{source, r[9], r[10], nullptr, nullptr};
+        r[11] = DrawTransparent(&p, &s, r[5], r[6], r[7], r[8]);
+        break;
+      }
+      case 10: r[11] = fastShapeDraw(&p, table, r[5], r[6], r[7], r[8] ? lookaside : nullptr, 0); break;
+      case 11: {
+        uint8_t* mode = r[8] == 1 ? lookaside : reinterpret_cast<uint8_t*>(intptr_t(r[8]));
+        r[11] = VFX_nTile_draw(&p, table, r[6], r[7], mode);
+        break;
+      }
+    }
+  }
+}
+
+// Shape::init on a block: the result and the fields, as offsets into the block (-1 for null).
+PROBE int32_t probe_shape_init(uint8_t* block, int32_t size, int32_t* out) {
+  Shape s;
+  s.frameList = reinterpret_cast<uint8_t*>(1);  // to see which results leave it
+  const int32_t r = s.init(block, reinterpret_cast<AppearanceType*>(0x1234), size);
+  out[0] = s.frameList == reinterpret_cast<uint8_t*>(1) ? -2 : s.frameList ? int32_t(s.frameList - block) : -1;
+  out[1] = s.stupidHeader ? int32_t(s.stupidHeader - block) : -1;
+  out[2] = s.owner ? 1 : 0;
+  return r;
+}
+
+// VFX_shape_scan on a window of `buffer`, a pane of it, into `out` (or only counting, when null).
+PROBE int32_t probe_shape_scan(uint8_t* buffer, int32_t xMax, int32_t yMax, int32_t x0, int32_t y0, int32_t x1,
+                               int32_t y1, int32_t background, int32_t x, int32_t y, uint8_t* out) {
+  WINDOW w{buffer, xMax, yMax, nullptr, nullptr};
+  PANE p{&w, x0, y0, x1, y1};
+  return VFX_shape_scan(&p, uint8_t(background), x, y, out);
+}

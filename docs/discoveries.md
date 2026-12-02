@@ -117,3 +117,37 @@ happens to follow the text in memory. The rebuild draws the character 0 and stop
 
 A letter cut off at the edge of a box still moves the next one along by its full width, so text that runs out of a
 box stays spaced as it would have been (`docs/fonts.md`).
+
+## Recolored units at the edge of the view broke up on newer Windows
+
+Units drawn in a side's colors take a check that only Windows 95 and 98 passed. When such a unit was partly off the
+edge of the view on Windows NT, 2000 or XP, the original stopped drawing it at its first see-through gap, so only a
+sliver of it showed. The rebuild draws it whole, as the game did on the machines it was made for
+(`docs/sprites.md`).
+
+## Recolored units cut by the edge get striped
+
+When a recolored unit is cut by the edge of the view, each solid stretch of color in it is recolored again for every
+pixel drawn. A stretch that should be one color can show as stripes of several. Kept, as the original drew it
+(`docs/sprites.md`).
+
+## See-through effects lose their see-through at the bottom edge
+
+A recolored see-through sprite (smoke, glows) that runs off the bottom of the view is drawn solid instead of blended,
+because the original's drawing jumps into its plain path there. Kept (`docs/sprites.md`).
+
+## See-through sprites sit a pixel to the right
+
+The game draws see-through sprites one pixel to the right of where solid ones with the same position go, and one row
+shorter. Kept (`docs/sprites.md`).
+
+## Terrain overlays are drawn one row down
+
+The roads, rubble and other overlays on the terrain are drawn a row late: their first row appears twice and their
+last row never does. Kept (`docs/sprites.md`).
+
+## The game's own sprite encoder never worked
+
+The program holds a routine for turning a picture on screen into a sprite. It loses its place after each piece it
+writes and crashes on almost any picture with a gap in it; the game never uses it. The rebuild keeps it, made safe,
+for the record (`docs/sprites.md`).

@@ -51,3 +51,7 @@ TEST(diff_vfx_shapes) { EXPECT(run_script("test_vfx_shapes.py")); }
 TEST(diff_color) { EXPECT(run_script("test_color.py")); }
 TEST(diff_vfx_fonts) { EXPECT(run_script("test_vfx_fonts.py")); }
 TEST(diff_font) { EXPECT(run_script("test_font.py")); }
+TEST(diff_sprites) { EXPECT(run_script("test_sprites.py")); }
+TEST(diff_sprites_all) { EXPECT(run_script("test_sprites_all.py")); }
+TEST(diff_alpha_palette) { EXPECT(run_script("test_alpha_palette.py")); }
+TEST(diff_shape_scan) { EXPECT(run_script("test_shape_scan.py")); }

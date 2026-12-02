@@ -9,3 +9,5 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
 - Counting a memory pool's free room (the repair screen does) crashed the game when the pool was completely full;
   the rebuild counts none.
 - The path-finding queue hung on an entry at its lowest possible cost; the rebuild puts the entry first.
+- On Windows NT and later, units in a side's colors that ran partly off the edge of the view were cut short at their
+  first see-through gap; the rebuild draws them whole, as the original did on Windows 95 and 98.

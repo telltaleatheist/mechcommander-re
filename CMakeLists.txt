@@ -76,6 +76,14 @@ add_library(mcgcore STATIC
   src/Engine/font.cpp
   src/Object/Sortlist.cpp
   src/Vfx/vfxa.cpp
+  src/Vfx/AlphaPalette.cpp
+  src/Vfx/vfx_map_polygon.cpp
+  src/Vfx/vfx_translatedraw.cpp
+  src/Vfx/vfx_transform.cpp
+  src/Vfx/fastshp.cpp
+  src/Vfx/vfxtile.cpp
+  src/Vfx/encode_vfx.cpp
+  src/sprite/vfxshape.cpp
   src/crt/qsort.cpp
 )
 target_include_directories(mcgcore PUBLIC src)

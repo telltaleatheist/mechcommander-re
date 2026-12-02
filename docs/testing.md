@@ -81,6 +81,11 @@ python3 -I tools/test_ledger.py run build/mcgdifftests --tests diff_cvmath_dot
   `tests/differential/` too. Neither CTest nor CI runs it (no game files there).
 - A new differential test: a probe function in `tests/probe.cpp`, a script, and its `TEST` line in
   `tests/test_differential.cpp`. And its break, as for every test.
+- **Long sweeps are split in two.** The default test is a sample that runs in a few minutes; the full sweep is a test
+  of its own named `_all`, run once per change to the code it reaches:
+  - `diff_fastfile` and `diff_fastfile_all`;
+  - `diff_sprites` (every 16th shape table, with every tile) and `diff_sprites_all` (every table, about 30 minutes).
+    The full sweep needs `--secs` above the ledger's default 1800, and a reason.
 
 ## The FPU
 

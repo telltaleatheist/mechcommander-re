@@ -54,6 +54,17 @@ Fixes that change play sit behind the one bug-fix switch, off for the differenti
 | FIX (bug) | `src/Vfx/vfxa.cpp` `VFX_character_draw` | `0x007714bb` | A font of no rows, or a character of negative width, draws nothing; the original counts down from 0 through 2^32. No shipped font has either (`docs/fonts.md`). |
 | FIX (A) | `src/Vfx/vfxa.cpp` `VFX_character_draw`, `VFX_character_width` | `0x007714bb`, `0x0077149b` | A character past its font's offset table (140 to 255 in the seven fonts of 140), or whose offset or pixels fall outside the font's data, is never drawn; its width is the one its offset finds inside the data, else 0. The original follows any offset into whatever memory is there (`docs/fonts.md`). |
 | FIX (bug) | `src/Vfx/vfxa.cpp` `VFX_string_draw` | `0x0077164e` | An empty string draws character 0 and stops; the original reads on past the string's end and draws until a 0. |
+| FIX (bug) | `src/Lib/aError.cpp` `Assert` | `0x00644250` | As `Fatal`'s: the line starts empty, so a long message, or a second message alone, doesn't report the stack's bytes or read through the null first message. |
+| FIX (A) | `src/Vfx/canvas.h` `sprites::Canvas`, used by every routine of `docs/sprites.md` | `AG_shape_draw` `0x006b7f00` and the rest | A pixel written outside the window's buffer is dropped and one read from outside it is 0. The game's clip lets a shape reach a row or column past its window (its far edges are the window's width and height), and odd arguments reach further; the original writes into whatever memory is there. |
+| FIX (A) | `src/Vfx/vfx_translatedraw.cpp` `AG_shape_translate_draw` | `0x006b83d0` | The cut path goes on after a skip token whatever the screen's address; the original goes on only when it is `0x8xxxxxxx` (where Windows 9x put DirectDraw surfaces) and otherwise stops the shape at its first transparent gap. |
+| FIX (A) | `src/Vfx/vfx_translatedraw.cpp` `AG_shape_draw`, `AG_shape_translate_draw`; `vfx_transform.cpp` `AG_shape_fill`, `AG_shape_translate_fill` | `0x006b7f00`, `0x006b83d0`, `0x006b7930`, `0x006b7be0` | A shape of no rows draws nothing; the original's row count runs from 0 through 2^32. |
+| FIX (A) | `src/Vfx/AlphaPalette.cpp` `InitAlphaLookup` | `0x006b51b0` | After an invalid index in `AlphaPal.ini` (fatal, but `Fatal` returns in a release build), the line is skipped; the original writes its entry outside the tables. |
+| FIX (A) | `src/Vfx/vfx_map_polygon.cpp` `AG_StatusBar` | `0x006b6d00` | A color past AlphaTable's 280 rows fills nothing; the original reads whatever follows the table. The game passes 0x109 and 0x10a. |
+| FIX (A) | `src/Vfx/vfx_map_polygon.cpp` `DrawTransparent` | `0x006b6f20` | A block of no width or height (a pane whose far edge is before its near one) draws nothing; the original's loops run through 2^32. A byte outside the source window's buffer is transparent. |
+| FIX (A) | `src/Vfx/vfx_map_polygon.cpp` `DrawTransparent` | `0x006b6f20` | The MMX loop (when `Processor` is 2) and the 4-byte one: one plain loop, the same pixels. |
+| FIX (A) | `src/Vfx/fastshp.cpp` `fastShapeDraw` | `0x006b5dd0` | A literal of no pixels draws nothing (the original's plain and alpha loops run through 2^32), and a row whose data runs past its end stops there (the original reads on until a token lands on it). |
+| FIX (A) | `src/Vfx/vfxtile.cpp` `VFX_nTile_draw` | `0x006b89b0` | A pane whose bottom is above its top draws nothing, and so does a recolored row of no pixels; the original's loops run through 2^32. |
+| FIX (A) | `src/Vfx/encode_vfx.cpp` `VFX_shape_scan` (never called) | `0x006b5bdb` | A literal of negative length (the encoder's own fault, `docs/sprites.md`) copies nothing when writing a shape; the original copies about 4 GB and crashes. |
 
 ## Candidates
 
@@ -73,7 +84,7 @@ place it is made, when the code it touches is ported.
 | FIX (A) | `_WinMain@16`, `ReadRegistry`, `CheckRegistryVersionNumber`, `ScanCards`, `MyGetUserName`, `SessionManager` | The registry: a settings file in the player's write folder. |
 | FIX (A) | The save and delete callbacks | Win32 file calls: as `src/Lib/win32file.cpp` does for `File`. |
 | FIX (A) | `aPort::init` | `VirtualAlloc` reserve and commit: plain allocation (as `HeapManager`, above). |
-| FIX (A) | `UpdateDisplay`, `blankScreen`, `DrawTransparent` | MMX loops beside plain ones, chosen by `Processor`: the plain path (as `memclear` and `memfill`, above). |
+| FIX (A) | `UpdateDisplay`, `blankScreen` | MMX loops beside plain ones, chosen by `Processor`: the plain path (as `memclear`, `memfill` and `DrawTransparent`, above). |
 | FIX (A) | `aSystem::start` `0x00612c10` | `cpuid` check for a Pentium: always passes. |
 | FIX (A) | `vfx.lib` (`Vfxa.obj`, `Vfx3d.obj`, 65 functions) | x86 assembly drawing primitives (`vfxa.asm`, `vfx3d.asm`) whose source we don't have: C++ that draws the same pixels. The first 23 are done (above, MC1-27, MC1-29); the order for the rest is in `docs/vfx.md`. |
 | FIX (A) | `main.cpp` (`ProcessException`, `InitStackWalk`, `SendMail`, `ErrorDialogProc`) | The crash reporter's `imagehlp` stack walk, MAPI mail and dialog: a plain report. |
