@@ -83,8 +83,18 @@ The other fields: `+0x1c` the first block, `+0x20` the end marker, `+0x28` the s
   64 KB aligned, as `VirtualAlloc`'s were), and an address is turned into memory as an offset from it. The heap's
   memory is the same, byte for byte, as the original's at that address, which the tests check.
 - **Alignment.** Blocks are 4-byte aligned, as in the original. The game's own objects will be bigger on a 64-bit
-  build and hold 8-byte pointers; whether they need 8-byte blocks is a question for the stories that put them in
-  these heaps.
+  build and hold 8-byte pointers: see "Objects in a heap".
+- **Objects in a heap (FIX (A), MC1-43).** A heap that fills as the original's did fills at the same point, and so
+  runs out at the same point (the terrain's tile cache lets tiles go when its heap is full). So what the port puts
+  in a heap takes the original's room:
+  - a table the original kept in a heap (of pointers into a heap) holds 32-bit heap addresses here, as there (the
+    tile cache's table, the terrain's blocks' table, the windows' pools' tables), turned into memory with `at()`;
+  - a C++ object the original made in a heap (a class `operator new` from it) is bigger here, so
+    `heapObjectNew(heap, size, originalSize)` takes a block of the original's size in the heap and puts the object
+    beside it, in ordinary memory (16 bytes before it hold the block's address); `heapObjectDelete` frees both. The
+    class's `operator new` is `noexcept`, so a full heap gives nullptr as the original's did.
+  The heap's memory then matches the original's byte for byte, except inside those objects' blocks (the original's
+  held its pointers; the port's stay as the heap left them). The terrain's tests compare it so.
 - `ErrorHandler` is `Fatal`; `walkHeap`'s lines go to `heapDebugOutput`, nothing by default (FIX (A),
   `OutputDebugStringA`). `owner` is 0: the caller's address means nothing here.
 - **FIX (bug):** `totalCoreLeft` with no free block (a full heap) reads address `0x0c` in the original and crashes

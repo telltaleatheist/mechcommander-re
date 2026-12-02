@@ -74,6 +74,7 @@ add_library(mcgcore STATIC
   src/Lib/Routines.cpp
   src/Lib/Cident.cpp
   src/Color/Color.cpp
+  src/Engine/bitflag.cpp
   src/Engine/cepoly.cpp
   src/Engine/celement.cpp
   src/Engine/ceglist.cpp
@@ -115,6 +116,10 @@ add_library(mcgcore STATIC
   src/GameOS/soundrenderer.cpp
   src/Sound/soundsys.cpp
   src/Sound/radio.cpp
+  src/Terrain/terrain.cpp
+  src/Terrain/terrtxm.cpp
+  src/Terrain/vertex.cpp
+  src/ai/move.cpp
   src/Smacker/smacker.cpp
   src/gui/awindow.cpp
   src/mission/mission.cpp

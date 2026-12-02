@@ -422,3 +422,28 @@ frame and then lets the movie go before putting that frame on the screen. Every 
 The opening changes its colors 110 times. Played full screen, each frame came out in its own colors. With the game
 in a window, the new colors went up while the frame before them was still showing, so each change came a frame
 early. The rebuild shows every frame in its own colors, as full screen did.
+
+## A bridge's deck is level with its highest end
+
+The ground's height under a unit comes from the triangle of map squares it stands on, so slopes are smooth. A
+bridge is the exception: on a bridge's square the height is that of its highest corner, so the deck runs level
+instead of following the riverbed, and on flat ground a bridge stands one height step above it (`terrain.md`).
+
+## The fog of war clears by the height of the ground
+
+The code that marks the map as seen round a unit takes how far from a table of heights in the mission's settings:
+the higher the ground under the unit (the highest corner of its square), the wider the circle. The unit's own range
+passed to it isn't used, and only an all-round look marks anything. Which units the game asks it for is still to
+be ported (`terrain.md`).
+
+## On medium maps, the explored map wraps a little
+
+What each side has explored is kept as one bit per map square, eight squares to a byte. The medium maps are 180
+squares wide, which isn't a whole number of bytes, so each row is cut to 176 squares' worth: the last four squares
+of a row (about half a kilometer at the east edge) share their bits with the first four of the row below
+(`terrain.md`).
+
+## Every map loads one block more than it has
+
+The game reads one more block of terrain than the map file holds, from a packet that isn't there, and keeps it as
+an empty, flat block at height zero. Anything that asks for a block off the map is given that one.

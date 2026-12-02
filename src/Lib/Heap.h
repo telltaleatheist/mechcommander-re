@@ -1,6 +1,7 @@
 #pragma once
 // lib\heap: the game's memory pools (the original's L:\mcx\Lib\Heap.cpp). A HeapManager reserves one block of
 // memory; a UserHeap hands it out in pieces, with a free list kept in order of size. docs/heaps.md.
+#include <cstddef>
 #include <cstdint>
 
 class UserHeap;
@@ -99,6 +100,15 @@ class UserHeap : public HeapManager {
   void unlinkFrom(uint32_t b, uint32_t& head);
   void resort(uint32_t b, uint32_t& head);
 };
+
+// An object the original made in one of these heaps, whose port is bigger (8-byte pointers). FIX (A): the heap
+// gives a block of the original's size, so it fills (and runs out) as the original's did and its memory matches
+// it, and the object lives beside it, in ordinary memory (docs/heaps.md, "Objects in a heap"). nullptr when the
+// heap is full, as the original's new then answered; the class's operator new is noexcept, so nothing is made.
+void* heapObjectNew(UserHeap* heap, size_t size, uint32_t originalSize) noexcept;
+void heapObjectDelete(UserHeap* heap, void* p) noexcept;
+// The heap's block for such an object (its 32-bit address), 0 for nullptr.
+uint32_t heapObjectAddress(UserHeap* heap, const void* p) noexcept;
 
 // FIX (A): where walkHeap's listing goes (OutputDebugStringA in the original); nothing by default.
 extern void (*heapDebugOutput)(const char* line);

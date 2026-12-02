@@ -538,3 +538,37 @@ void HeapList::dumpLog() {
   log.writeLine("---------------------------");
   log.close();
 }
+
+namespace {
+// Before each such object: the heap block's address, in 16 bytes so the object stays aligned.
+constexpr size_t OBJECT_HEADER = 16;
+}  // namespace
+
+void* heapObjectNew(UserHeap* heap, size_t size, uint32_t originalSize) noexcept {
+  void* block = heap->malloc(originalSize);
+  if (block == nullptr) return nullptr;
+  auto* raw = static_cast<uint8_t*>(std::calloc(1, OBJECT_HEADER + size));
+  if (raw == nullptr) {
+    heap->free(block);
+    return nullptr;
+  }
+  const uint32_t address = heap->addressOf(block);
+  std::memcpy(raw, &address, 4);
+  return raw + OBJECT_HEADER;
+}
+
+void heapObjectDelete(UserHeap* heap, void* p) noexcept {
+  if (p == nullptr) return;
+  uint8_t* raw = static_cast<uint8_t*>(p) - OBJECT_HEADER;
+  uint32_t address;
+  std::memcpy(&address, raw, 4);
+  heap->free(heap->at(address));
+  std::free(raw);
+}
+
+uint32_t heapObjectAddress(UserHeap*, const void* p) noexcept {
+  if (p == nullptr) return 0;
+  uint32_t address;
+  std::memcpy(&address, static_cast<const uint8_t*>(p) - OBJECT_HEADER, 4);
+  return address;
+}

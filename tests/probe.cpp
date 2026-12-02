@@ -2534,3 +2534,272 @@ PROBE void probe_smk_time(uint32_t ms) {
   smkTime = ms;
   smk::clock = smkClock;
 }
+
+// The terrain (src/Terrain, src/ai/move.cpp): a map loaded as the game loads it, what was made, and the lookups.
+#include "Engine/bitflag.h"
+#include "Lib/Cident.h"
+#include "Terrain/terrain.h"
+#include "Terrain/terrtxm.h"
+#include "Terrain/vertex.h"
+#include "ai/move.h"
+#include "gui/asystem.h"
+#include "gui/events.h"
+namespace {
+int32_t terObjectResult = 0, terTacticalResult = 0, terObjectCalls = 0, terTacticalCalls = 0;
+uint8_t terTacticalMap[16];
+uint32_t bitsOf(float f) {
+  uint32_t u;
+  std::memcpy(&u, &f, 4);
+  return u;
+}
+}  // namespace
+PROBE void probe_ter_setup(const char* terrain, const char* tiles, const char* tiles90, int32_t objectResult,
+                           int32_t tacticalResult) {
+  std::snprintf(terrainPath, sizeof terrainPath, "%s", terrain);
+  std::snprintf(tilePath, sizeof tilePath, "%s", tiles);
+  std::snprintf(tile90Path, sizeof tile90Path, "%s", tiles90);
+  terObjectResult = objectResult;
+  terTacticalResult = tacticalResult;
+  terrainHooks.objectBlocksInit = [](const char*) {
+    terObjectCalls++;
+    return terObjectResult;
+  };
+  terrainHooks.tacticalMapInit = [](TacticalMap** map) {
+    terTacticalCalls++;
+    *map = reinterpret_cast<TacticalMap*>(terTacticalMap);
+    return terTacticalResult;
+  };
+}
+PROBE void probe_ter_hook_calls(int32_t* out) {
+  out[0] = terObjectCalls;
+  out[1] = terTacticalCalls;
+}
+PROBE void probe_ter_turn(int32_t turn) { events.turn = turn; }
+PROBE void probe_heap_next_address(uint32_t address) { HeapManager::nextHeapAddress = address; }
+PROBE Terrain* probe_ter_new() {
+  land = new Terrain;
+  land->init();
+  return land;
+}
+PROBE int32_t probe_ter_init(Terrain* t, const char* name) { return t->init(name); }
+PROBE void probe_ter_destroy(Terrain* t) {
+  t->destroy();
+  delete t;
+  land = nullptr;
+}
+// The terrain's fields (+0x04 to +0x2c) and the statics, as 32-bit words in the original's order.
+PROBE void probe_ter_fields(Terrain* t, uint32_t* out) {
+  int n = 0;
+  for (uint32_t v : {uint32_t(t->field04), uint32_t(t->field08), uint32_t(t->field0c), uint32_t(t->field10),
+                     uint32_t(t->numberOfWindows), t->terrainHeapSize, uint32_t(t->field20), bitsOf(t->viewSin),
+                     bitsOf(t->viewCos), uint32_t(t->field2c)})
+    out[n++] = v;
+  for (uint32_t v : {uint32_t(Terrain::currentPass), uint32_t(Terrain::verticesBlockSide),
+                     uint32_t(Terrain::blocksMapSide), uint32_t(Terrain::blocksToCache), uint32_t(Terrain::totalBlocks),
+                     uint32_t(Terrain::totalVertices), uint32_t(Terrain::visibleVerticesPerSide),
+                     uint32_t(Terrain::visibleBlocksPerSide), bitsOf(Terrain::metersPerElevLevel),
+                     bitsOf(Terrain::metersPerVertex), bitsOf(Terrain::OneOvermetersPerVertex),
+                     bitsOf(Terrain::OneOververticesBlockSide), uint32_t(Terrain::verticesMapSide),
+                     bitsOf(Terrain::metersPerVertexDivMAPCELL_DIM), bitsOf(Terrain::metersMapSide),
+                     bitsOf(Terrain::metersBlockSide)})
+    out[n++] = v;
+  const vector_3d* v3[] = {&Terrain::mapTopLeft3d100, &Terrain::mapTopLeft3d50};
+  for (auto* v : v3)
+    for (float f : {v->x, v->y, v->z}) out[n++] = bitsOf(f);
+  for (const vector_2d* v : {&Terrain::mapTopLeft2d100, &Terrain::mapTopLeft2d50, &prevPosition})
+    for (float f : {v->x, v->y}) out[n++] = bitsOf(f);
+  out[n++] = blockMemSize;
+}
+// The heaps made, in the order the original reserves them: terrainHeap, the tile cache's, the four flags', the
+// blocks', the windows' two pools.
+PROBE void probe_ter_heaps(HeapManager** out) {
+  out[0] = Terrain::terrainHeap;
+  out[1] = Terrain::terrainTiles ? Terrain::terrainTiles->tileHeap : nullptr;
+  out[2] = Terrain::terrainVisibleBits ? Terrain::terrainVisibleBits->flagHeap : nullptr;
+  out[3] = Terrain::ISSeenBits ? Terrain::ISSeenBits->flagHeap : nullptr;
+  out[4] = Terrain::ClanVisibleBits ? Terrain::ClanVisibleBits->flagHeap : nullptr;
+  out[5] = Terrain::ClanSeenBits ? Terrain::ClanSeenBits->flagHeap : nullptr;
+  out[6] = Terrain::mapBlockManager;
+  out[7] = Terrain::vertexManager;
+  out[8] = Terrain::terrainTileManager;
+}
+// A HeapManager's address, size, committed size and whether it reserved.
+PROBE void probe_heapmanager_fields(HeapManager* h, uint32_t* out) {
+  out[0] = h->heapAddress;
+  out[1] = h->totalSize;
+  out[2] = h->committedSize;
+  out[3] = uint32_t(h->memReserved);
+}
+PROBE const uint8_t* probe_heapmanager_memory(HeapManager* h) { return h->heap; }
+// The heap addresses of what init put in the heaps, in the probe's order (docs: test_terrain.py).
+PROBE void probe_ter_addresses(uint32_t* out) {
+  UserHeap* th = Terrain::terrainHeap;
+  MapBlockManager* m = Terrain::mapBlockManager;
+  TerrainTiles* tt = Terrain::terrainTiles;
+  int n = 0;
+  out[n++] = th->addressOf(Terrain::screenPosX);
+  out[n++] = th->addressOf(Terrain::screenPosY);
+  out[n++] = th->addressOf(Terrain::blockOffsets);
+  out[n++] = heapObjectAddress(th, m);
+  out[n++] = m->blocks ? systemHeap->addressOf(m->blocks) : 0;
+  out[n++] = th->addressOf(m->blockList);
+  out[n++] = th->addressOf(m->field24);
+  out[n++] = th->addressOf(m->field38);
+  out[n++] = th->addressOf(m->field34);
+  out[n++] = heapObjectAddress(th, Terrain::vertexManager);
+  out[n++] = Terrain::vertexManager->addressOf(Terrain::vertexManager->windowVertices);
+  out[n++] = heapObjectAddress(th, Terrain::terrainTileManager);
+  out[n++] = Terrain::terrainTileManager->addressOf(Terrain::terrainTileManager->windowTiles);
+  out[n++] = tt->tileHeap->addressOf(tt->tiles);
+}
+// TerrainTiles' numbers, the cache's counters, numberOfWindows windows' fields (+0x08..+0x30 as words).
+PROBE void probe_ter_tiles(uint32_t* out) {
+  TerrainTiles* t = Terrain::terrainTiles;
+  int n = 0;
+  for (uint32_t v : {uint32_t(t->numTiles), uint32_t(t->field04), uint32_t(t->halfTiles),
+                     uint32_t(t->notDefaultTiles), uint32_t(tileCacheReqs), uint32_t(tileCacheHits),
+                     uint32_t(tileCacheMiss), uint32_t(t->tileHeap->mallocFatals)})
+    out[n++] = v;
+}
+PROBE void probe_ter_window(int32_t i, uint32_t* out) {
+  TerrainWindow* w = land->getTerrainWindow(i);
+  int n = 0;
+  for (uint32_t v : {uint32_t(w->camera != nullptr), uint32_t(w->cameraActive), bitsOf(w->position.x),
+                     bitsOf(w->position.y), bitsOf(w->position.z), uint32_t(w->vertices != nullptr),
+                     uint32_t(w->tiles != nullptr), uint32_t(w->numVertices), uint32_t(w->numTiles),
+                     uint32_t(w->windowNumber), bitsOf(w->topLeft.x), bitsOf(w->topLeft.y)})
+    out[n++] = v;
+}
+// A flag's fields: (rows, columns, totalFlags, totalRAM, and for a BitFlag field04, maskValue, divValue, colWidth).
+PROBE void probe_ter_flag(int32_t which, uint32_t* out) {
+  if (which == 0 || which == 2) {
+    ByteFlag* f = which == 0 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;
+    for (uint32_t v : {f->rows, f->columns, f->totalFlags, f->totalRAM, 0u, 0u, 0u, 0u}) *out++ = v;
+  } else {
+    BitFlag* f = which == 1 ? Terrain::ISSeenBits : Terrain::ClanSeenBits;
+    for (uint32_t v : {f->rows, f->columns, f->totalFlags, f->totalRAM, uint32_t(f->field04), uint32_t(f->maskValue),
+                       f->divValue, f->colWidth})
+      *out++ = v;
+  }
+}
+PROBE uint32_t probe_ter_read_tile(int32_t i) {
+  TerrainTile* e = Terrain::terrainTiles->readTile(i);
+  return e ? Terrain::terrainTiles->tileHeap->addressOf(e) : 0;
+}
+PROBE void probe_ter_dump_lru(int32_t bytes) { Terrain::terrainTiles->dumpLRU(bytes); }
+PROBE float probe_ter_elevation(float x, float y, float z) {
+  vector_3d p{x, y, z};
+  return land->getTerrainElevation(p);
+}
+PROBE float probe_ter_angle(float x, float y, float z, float* normal) {
+  vector_3d p{x, y, z}, n{};
+  const float a = land->getTerrainAngle(p, &n);
+  normal[0] = n.x;
+  normal[1] = n.y;
+  normal[2] = n.z;
+  return a;
+}
+PROBE void probe_ter_normal(float x, float y, float z, float* out) {
+  vector_3d p{x, y, z};
+  const vector_3d n = land->getTerrainNormal(p);
+  out[0] = n.x;
+  out[1] = n.y;
+  out[2] = n.z;
+}
+PROBE int32_t probe_ter_get_tile(int32_t overlay, int32_t block, int32_t vertex) {
+  return overlay ? land->getOverlayTile(block, vertex) : land->getTile(block, vertex);
+}
+PROBE void probe_ter_set_tile(int32_t overlay, int32_t block, int32_t vertex, int32_t tile) {
+  if (overlay)
+    land->setOverlayTile(block, vertex, tile);
+  else
+    land->setTile(block, vertex, tile);
+}
+PROBE uint32_t probe_ter_block_ptr(int32_t block) {
+  return Terrain::mapBlockManager->addressOf(Terrain::mapBlockManager->blockPtr(block));
+}
+PROBE void probe_ter_mark(int32_t radius, float x, float y, float z, float arc, float range, int32_t who) {
+  vector_3d p{x, y, z}, f{0, 0, 0};
+  if (radius)
+    land->markRadiusSeen(p, f, arc, range, uint8_t(who));
+  else
+    land->markSeen(p, f, arc, range, uint8_t(who));
+}
+PROBE void probe_ter_reveal_all() { RevealAll(); }
+PROBE void probe_ter_list(int32_t mover, int32_t block) {
+  if (mover)
+    addMoverToList(block);
+  else
+    addBlockToList(block);
+}
+PROBE void probe_ter_clear_lists() {
+  clearList();
+  clearMoverList();
+}
+PROBE const int32_t* probe_ter_lists(int32_t mover) { return mover ? moverBlockList : usedBlockList; }
+PROBE int32_t* probe_ter_visual_range() { return visualRangeTable; }
+// The scenario map: GameMap read from terrainPath + name + ".dat", as Scenario::init reads it.
+PROBE int32_t probe_smap_init(const char* name) {
+  FullPathFileName datName;
+  datName.init(terrainPath, name, ".dat");
+  File f;
+  int32_t r = f.open(datName);
+  if (r != 0) return r;
+  GameMap = new ScenarioMap;
+  r = GameMap->init(&f);
+  f.close();
+  return r;
+}
+PROBE void probe_smap_destroy() {
+  if (!GameMap) return;
+  GameMap->destroy();
+  delete GameMap;
+  GameMap = nullptr;
+}
+// height, width, baseElevation, and the addresses (in systemHeap) of the object, its cells and pathMap.
+PROBE void probe_smap_fields(uint32_t* out) {
+  out[0] = uint32_t(GameMap->height);
+  out[1] = uint32_t(GameMap->width);
+  out[2] = uint32_t(GameMap->baseElevation);
+  out[3] = heapObjectAddress(systemHeap, GameMap);
+  out[4] = systemHeap->addressOf(GameMap->map);
+  out[5] = systemHeap->addressOf(GameMap->pathMap);
+}
+// The globals: MetersPerCell, MapCellDiagonal, HalfMapCell, VerticesMapSideDivTwo, MetersMapSideDivTwo (as bits),
+// then the tables as words: tileMulMAPCELL_DIM, cellToWorldCoord, tileRow, tileCol, cellRow, cellCol.
+PROBE void probe_smap_globals(uint32_t* out) {
+  int n = 0;
+  for (float f : {MetersPerCell, MapCellDiagonal, HalfMapCell, VerticesMapSideDivTwo, MetersMapSideDivTwo})
+    out[n++] = bitsOf(f);
+  for (int32_t v : tileMulMAPCELL_DIM) out[n++] = uint32_t(v);
+  for (float f : cellToWorldCoord) out[n++] = bitsOf(f);
+  for (float f : tileRowToWorldCoord) out[n++] = bitsOf(f);
+  for (float f : tileColToWorldCoord) out[n++] = bitsOf(f);
+  for (float f : cellRowToWorldCoord) out[n++] = bitsOf(f);
+  for (float f : cellColToWorldCoord) out[n++] = bitsOf(f);
+}
+PROBE float probe_smap_elevation(float x, float y, float z) { return GameMap->getTerrainElevation({x, y, z}); }
+PROBE float probe_ter_new_elevation(float x, float y, float z) {
+  vector_3d p{x, y, z};
+  return newTerrainElevation(p);
+}
+PROBE int32_t probe_smap_passable(float x, float y, float z) { return GameMap->cellPassable({x, y, z}); }
+PROBE void probe_smap_positions(float x, float y, float z, int32_t* out) {
+  GameMap->worldToMapPos({x, y, z}, out[0], out[1], out[2], out[3]);
+  GameMap->worldToMapTilePos({x, y, z}, out[4], out[5]);
+  worldCoordToMapCell({x, y, z}, out[6], out[7]);
+}
+PROBE void probe_smap_tile(int32_t row, int32_t col, uint32_t* out) {
+  out[0] = uint32_t(GameMap->inBounds(row, col));
+  if (out[0]) {
+    const MapTile t = GameMap->getTile(row, col);
+    out[1] = t.word0;
+    out[2] = t.word1;
+  }
+}
+// The blocks' table (totalBlocks + 1 addresses), the scenario map's cells and pathMap.
+PROBE void probe_ter_blocks_table(uint32_t* out) {
+  for (int32_t i = 0; i <= Terrain::totalBlocks; i++) out[i] = Terrain::mapBlockManager->blocks[i];
+}
+PROBE const uint8_t* probe_smap_cells() { return reinterpret_cast<const uint8_t*>(GameMap->map); }
+PROBE const uint8_t* probe_smap_path_map() { return GameMap->pathMap; }
