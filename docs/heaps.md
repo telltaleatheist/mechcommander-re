@@ -89,9 +89,17 @@ The other fields: `+0x1c` the first block, `+0x20` the end marker, `+0x28` the s
   `OutputDebugStringA`). `owner` is 0: the caller's address means nothing here.
 - **FIX (bug):** `totalCoreLeft` with no free block (a full heap) reads address `0x0c` in the original and crashes
   (`RepairScreen::display` calls it); the port returns 0.
-- Not ported, as nothing calls them: `HeapList::dumpLog` (`heap.dump.log`) and its `getStringFromMap` (the linker
-  map), `VMQuery`, `GetMemStorageText`, `GetProtectText`, `ConstructRgnInfoLine`, `ConstructBlkInfoLine` (the
-  Windows memory map, for `MemoryDump`). `textToLong` and `longToText`, also unused, are ported.
+- **The heap dump** (never called; preserved, MC1-32): `HeapList::dumpLog` (`0x00648c80`) writes `heap.dump.log`:
+  for each of the 256 slots, "is Freed" or the heap's number, type, maker's address and the function there (looked
+  up in the linker map), its size and start, and for a `UserHeap` `coreLeft` and `totalCoreLeft`, a "frag level"
+  (`coreLeft` over `totalCoreLeft`) and percent free (as fractions, `%f`, through a float); then the totals. Its lookup,
+  `getStringFromMap` (`0x00648b00`), reads the map's lines to the `  Address` heading, then the `0001:` lines until
+  one's address passes the one asked for, and gives the name before it. **dumpLog's map file is never opened**, so
+  in the original the lookup reads an empty file forever, and the dump never finishes (kept as written; FIX (A):
+  the lookup's line starts empty and the end of the map ends the search, with nothing found). The doubles print as
+  Visual C++'s do (`1.#INF00`, `-1.#IND00`).
+- Not ported, as nothing calls them and they are the Windows memory map: `VMQuery`, `GetMemStorageText`, `GetProtectText`, `ConstructRgnInfoLine`, `ConstructBlkInfoLine` (the
+  memory map's text, for `MemoryDump`). `textToLong` and `longToText`, also unused, are ported.
 - `File` and `PacketFile` still take their memory from the C++ heap (`docs/fastfile.md`, `docs/packetfile.md`). They
   move to `systemHeap` when the startup that makes it is ported.
 
@@ -177,3 +185,7 @@ Each against the original running in the emulator (`docs/testing.md`), its heaps
 - `test_llist.py`: 6,000 random list steps: the head, the tail, every link's `next` and the deletions in order.
 - `test_routines.py`: `memclear` and `memfill` from every alignment over many lengths, on both of the original's
   paths.
+- `test_heap_dump.py` (`diff_heap_dump`): `getStringFromMap` on 30 made-up linker maps (40 lookups each, before, on,
+  between and past the functions; maps with no code lines), then `dumpLog` on random lists of `UserHeap`s (part
+  used) and plain `HeapManager`s, the two `heap.dump.log` files compared. The original's dump is given the lookup's
+  answer for a map never opened (nothing), as it would otherwise never return.

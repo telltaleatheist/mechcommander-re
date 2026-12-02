@@ -124,6 +124,24 @@ class Palette : public PaletteBlock {
   // MCX.EXE 2.99.7.2601 @ 0x006b3ea0 ?copyNormalToExtractPalette@Palette@@QAEXJ@Z (Palette::copyNormalToExtractPalette)
   void copyNormalToExtractPalette(int32_t which);
 
+  // The palette editor's (never called; preserved).
+  // MCX.EXE 2.99.7.2601 @ 0x006b34a0 ?savePalette@Palette@@QAEJXZ (Palette::savePalette)
+  int32_t savePalette();
+  // MCX.EXE 2.99.7.2601 @ 0x006b3730 ?saveBWPalette@Palette@@QAEJXZ (Palette::saveBWPalette)
+  int32_t saveBWPalette();
+  // MCX.EXE 2.99.7.2601 @ 0x006b39d0 ?saveExtractPalette@Palette@@QAEJXZ (Palette::saveExtractPalette)
+  int32_t saveExtractPalette();
+  // MCX.EXE 2.99.7.2601 @ 0x006b3cf0 ?saveFadePalettes@Palette@@QAEJXZ (Palette::saveFadePalettes)
+  int32_t saveFadePalettes();
+  // MCX.EXE 2.99.7.2601 @ 0x006b3be0 ?addFadePalette@Palette@@QAEXXZ (Palette::addFadePalette)
+  void addFadePalette();
+  // MCX.EXE 2.99.7.2601 @ 0x006b3c50 ?removeFadePalette@Palette@@QAEXJ@Z (Palette::removeFadePalette)
+  void removeFadePalette(int32_t which);
+  // MCX.EXE 2.99.7.2601 @ 0x006b3d90 ?addExtractPalette@Palette@@QAEXXZ (Palette::addExtractPalette)
+  void addExtractPalette();
+  // MCX.EXE 2.99.7.2601 @ 0x006b3e00 ?removeExtractPalette@Palette@@QAEXJ@Z (Palette::removeExtractPalette)
+  void removeExtractPalette(int32_t which);
+
   // MCX.EXE 2.99.7.2601 @ 0x006b2400 ?getHazePalette@Palette@@QAEPAEJ@Z (Palette::getHazePalette)
   uint8_t* getHazePalette(int32_t level);
   // MCX.EXE 2.99.7.2601 @ 0x006b2550 ?hazePercentAtDepth@Palette@@QAEJM@Z (Palette::hazePercentAtDepth)

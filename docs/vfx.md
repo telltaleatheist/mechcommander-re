@@ -152,9 +152,25 @@ colors are 4 bytes off) on screen through `aSystem::activatePalette` (`0x006151c
 (`activatePaletteHook`) until the window is on SDL. `animate(start, count)` shows part of the colors;
 `tweakPalette(start, count, colors)` sets entries in `gamePalette`'s colors, whichever palette it's called on.
 
-Not ported yet: the editor's `savePalette`, `saveBWPalette`, `saveExtractPalette`, `saveFadePalettes`, `add`/
-`removeFadePalette`, `add`/`removeExtractPalette` (no callers), and `cycleColors` (`0x006b3ee0`, registered at
-`0x0075a71c`; it needs the scenario, the application and the clock).
+**The palette editor** (never called; preserved, MC1-32): what's left of a tool for making the palette files. Nothing
+in the exe calls any of it.
+- `savePalette` (`0x006b34a0`), `saveBWPalette` (`0x006b3730`) and `saveExtractPalette` (`0x006b39d0`) write
+  `<palettePath><name>.pal`, first copying an old one to `.bak` (`CopyFileA`, its result dropped). `savePalette`
+  writes a head of `0, 0, 0, 1` and 768 bytes of colors; the other two write their buffers whole (`0x304` bytes, and
+  `0x304` per extra palette). `saveFadePalettes` (`0x006b3cf0`) writes the fade tables to `<name>.tbl`, with no
+  backup.
+- `addFadePalette` (`0x006b3be0`) and `addExtractPalette` (`0x006b3d90`) grow their table by one entry, left as the
+  heap gives it.
+- `removeFadePalette(which)` (`0x006b3c50`) and `removeExtractPalette(which)` (`0x006b3e00`) are meant to take entry
+  `which` out. **They don't** (kept, `docs/discoveries.md`): the second copy starts from both blocks' starts again,
+  so the smaller table keeps the old first `max(which, n - 1 - which)` entries and the rest is whatever the heap
+  held. Removing the first entry drops the last one instead.
+- FIX (A): a palette of fewer than 256 colors saves zeros past them (the original reads on past its block); a buffer
+  that never loaded writes nothing; a `which` outside the table changes nothing (the original copies past both
+  blocks).
+
+Not ported yet: `cycleColors` (`0x006b3ee0`, registered at `0x0075a71c`; it needs the scenario, the application and
+the clock).
 
 `FullPathFileName` (`Lib/Cident.cpp`) joins a path, a name and an extension in memory of its own (systemHeap once it
 runs). The original measures a null extension before checking it, and faults; the port leaves it off (FIX (bug)).
@@ -174,11 +190,17 @@ past 64 bits gives 0. The port's `crt_ftol` (`src/crt/ftol.h`) does the same; ev
   translated, plus draws across the window's edges, compared pixel for pixel with the original's; the header readers.
 - `test_color.py` (`diff_color`): both palette FITs loaded, then 60,000 random calls (haze, ranges, fades, activate,
   tweaks, reloads), the fields, statics, buffers and hook calls compared after each; a missing FIT and folder.
+- `test_palette_editor.py` (`diff_palette_editor`): both palette FITs, then 400 random saves, adds and removes; every
+  file written and every entry the original defines compared; removes outside the table on the port.
+- `test_vfx_unused.py` (`diff_vfx_unused`): the never-called routines below: rectangle hashes, the visible box of
+  every shape in the first 300 tables, palette lists of those and of made-up tables, dissolves carried on call to
+  call, palette fades through a stand-in driver (its calls recorded on both sides), color scans, and the driver
+  table and name. vfx.lib's `VFX_shape_scan` is in `test_shape_scan.py` (`docs/sprites.md`).
 
 ## What the rest of VFX holds, and the order
 
-Ported here: windows, panes, pixels, lines, wipes, copies, shape drawing and the shape helpers (19 routines of
-`vfx.lib`'s 65), and `Color.cpp` but the editor's and `cycleColors`. What remains, in the order the next stories take
+Ported here: windows, panes, pixels, lines, wipes, copies, shape drawing and the shape helpers, and the routines
+nothing calls (28 routines of `vfx.lib`'s 65; the fonts' 4 are in `docs/fonts.md`), and `Color.cpp` but `cycleColors`. What remains, in the order the next stories take
 it (each with its callers):
 
 1. ~~**Fonts and text**~~: done in MC1-29 (`docs/fonts.md`).
@@ -194,8 +216,53 @@ it (each with its callers):
 5. **Pictures:** `VFX_GIF_draw` (and `_palette`, `_resolution`), `VFX_PCX_*`, `VFX_ILBM_*`, and
    `Engine/Writegif.cpp` (screenshots).
 
-Never called, ported for preservation (MC1 follows MW3's rule: every function in the exe is ported, with "never
-called; preserved" in its comment, except the Windows and DirectX code SDL replaces and getters folded into their
-callers). They have no callers in the exe: `VFX_rectangle_hash`, `_visible_rectangle`, `_scan` (the assembly one),
-`_palette_list`, `VFX_pixel_fade`, `VFX_window_fade` and `VFX_color_scan` come in MC1-32, with the palette editor's
-save, add and remove and `HeapList::dumpLog`; `VFX_shape_transform` comes with group 4 (above).
+`VFX_shape_transform` (never called) comes with group 4.
+
+## Never called (MC1-32)
+
+`vfx.lib` routines with no callers in the exe and no pointer to them stored, ported for preservation (MC1 follows
+MW3's rule: every function in the exe is ported, with "never called; preserved" in its comment). All are in
+`src/Vfx/vfxa.cpp` but the scan (`encode_vfx.cpp`).
+
+- **The driver table.** 13 pointers from `0x007a80cc` (`VFX_describe_driver` to `VFX_line_address`): describe, init,
+  shutdown, area wipe, the two vertical blank waits, window refresh and read, `DAC_read`, `DAC_write`, bank reset,
+  pane refresh, line address. `VFX_register_driver` (`0x0076cc2d`) copies a driver's 13 in; nothing calls it, so in
+  the game they are all null. `VFX_driver_name` (`0x0076cc04`) copies the name the first one gives into a buffer at
+  `0x007a8100` (FIX (A): cut at 68 letters; the original copies on over the scratch after it).
+- **`VFX_rectangle_hash(pane, x0, y0, x1, y1, color)`** (`0x0076d7ff`): every other pixel of the rectangle (from the
+  pane's corner, clipped to it) set to the color, a checkerboard whose rows are staggered by their distance from the
+  bottom row. Each row gets at least one pixel, so a one-pixel-wide row that starts on its second pixel sets the
+  pixel past the rectangle's right edge (kept; FIX (A) only past the window's buffer). Returns 0, or -4 when the
+  rectangle misses the pane.
+- **`VFX_shape_visible_rectangle(table, shape, x, y, flags, rect)`** (`0x0076efd9`): the box of the shape's drawn
+  pixels with its origin at `(x, y)`: left and top, then right and bottom one past them; flags bit 0 mirrors it
+  about `x`, bit 1 about `y`. A shape with no drawn pixel gives `0x7fffffff` and `0x80000000` (mirrored, wrapped); a
+  shape of no rows gives 0s. The row count is found by a signed compare of the edges, then counted as their 32-bit
+  difference, so the encoder's empty shapes (`0x7fffffff` and `0x80000001`) have no rows.
+- **`VFX_shape_palette_list(table, list)`** (`0x007720e0`): `VFX_shape_list` on each entry's second offset (its
+  palette): the shapes whose palette no earlier one shares. The game's shapes all share one. FIX (bug) as
+  `_shape_list`: an empty table returns 1.
+- **`VFX_pixel_fade(source, target, count, seed)`** (`0x007721be`): a dissolve. A feedback shift register (taps by
+  bit count at `0x0077213a`) of as many bits as the smaller pane's height and width take picks each pixel: the high
+  bits are x, the low ones y; values past the panes are skipped. `count + 1` pixels inside both panes (as clipped)
+  are copied, then the register is returned for the next call; 0 starts at the corner. When the register comes back
+  to 1 (every pixel done) the count drops to 0, so the call ends on the next pixel. FIX (A): a pane of more than 768
+  rows draws nothing (the original's row tables, 768 each, run on into the other tables), and a whole cycle with
+  nothing drawn ends the call (the original goes round forever when no pixel left lies in both panes).
+- **`VFX_window_fade(window, palette, intervals)`** (`0x00772435`): fades the screen's colors that the window uses
+  to `palette`, in as many steps as the largest difference (a signed byte), reading and writing the screen through
+  the driver's `DAC_read` and `DAC_write`, with `intervals / 65536` vertical blank waits a step. A step counter per
+  color part decides each step (a Bresenham line). **The counters are set for one entry fewer than the colors used**
+  (`n - 1` bytes from the start of the table, not the colors' own entries); the rest keep what the last fade left
+  (kept, `docs/discoveries.md`). The direction table reuses the "seen" table's memory. FIX (A): with no driver it
+  calls nothing (the game has none: the original calls through a null pointer), and a window of no pixels fades
+  nothing (the original's count runs through 2^32). FIX (bug): a rate past 32 bits (`intervals >> 16` at least the
+  largest difference) keeps its low 32 bits; the original stops on a divide error.
+- **`VFX_color_scan(pane, list)`** (`0x007725b9`): the colors in the pane (not clipped to the window), each once, in
+  the order met (rows from the top, each read from the right), into the list (4 bytes a color) if given; returns
+  how many. A pane whose far edge comes before its near one reads one pixel of each row, or one row. FIX (A): a pixel
+  outside the window's buffer reads as 0.
+- **vfx.lib's `VFX_shape_scan`** (`0x0076f151`, with `ScanLine` `0x0076f466` and `FlushPacket` `0x0076f5ef`): the
+  assembly sprite encoder the game's C++ one was copied from. It is the same but for the copy's bug: it keeps its
+  place in the row, and works (`docs/sprites.md`). The port runs both through one encoder, as
+  `VFX_shape_scan_lib`.

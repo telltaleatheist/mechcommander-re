@@ -3,7 +3,9 @@ against the original x86: windows built from stretches that drive each of its st
 runs of 2 and 3, long runs past its 127 and 255 chunks, literals from a few colors that make near-runs), encoded
 through random panes (across the window's edges, inside out, empty, all background) into a buffer and only counted.
 The size returned and every byte written must match. Writing a shape, the original crashes on most pictures (the
-encoder's own fault, docs/sprites.md): there the port must return, and those are counted.
+encoder's own fault, docs/sprites.md): there the port must return, and those are counted. Then the same for vfx.lib's
+VFX_shape_scan (0x0076f151, also never called), which the C++ one was copied from: it keeps its place and never
+crashes.
 
     .venv/bin/python tests/differential/test_shape_scan.py [calls]
 """
@@ -19,12 +21,13 @@ from unicorn import UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 from vfx import I32, P, Vfx, s32  # noqa: E402
 
-SCAN = 0x006b5670
+SCAN, LIB_SCAN = 0x006b5670, 0x0076f151
 W_MAX, H_MAX = 600, 160
 OUT = 2 * W_MAX * H_MAX + H_MAX + 0x1000
 
 SIGNATURES = {
     'probe_shape_scan': ([P, I32, I32, I32, I32, I32, I32, I32, I32, I32, P], I32),
+    'probe_vfx_shape_scan_lib': ([I32, I32, I32, I32, P], I32),
 }
 
 
@@ -60,7 +63,14 @@ def main():
         fn.argtypes, fn.restype = args, res
     oout = o.alloc(OUT)
     pout = ctypes.create_string_buffer(OUT)
-    r = random.Random(32)
+    lines = []
+    for lib in (False, True):
+        r = random.Random(32)
+        lines.append(scans(v, o, p, oout, pout, r, calls, lib))
+    finish(True, 'ok: ' + '; '.join(lines))
+
+
+def scans(v, o, p, oout, pout, r, calls, lib):
     total, sizes, crashes = 0, 0, 0
     for i in range(calls):
         width, height = r.choice((r.randint(1, W_MAX), r.randint(1, 20))), r.randint(1, H_MAX)
@@ -79,14 +89,17 @@ def main():
         o.write(oout, bytes(0x40))
         ctypes.memset(pout, 0, 0x40)
         v.pane(0, 0, *pane)
-        c = p.probe_shape_scan(v.pbuf[0], width - 1, height - 1, *pane, background, x, y, pout if to else None)
-        what = f'call {i}: {width} by {height}, background {background}, pane {pane}, at ({x}, {y})'
+        if lib:
+            c = p.probe_vfx_shape_scan_lib(0, background, x, y, pout if to else None)
+        else:
+            c = p.probe_shape_scan(v.pbuf[0], width - 1, height - 1, *pane, background, x, y, pout if to else None)
+        what = f'{"vfx.lib " if lib else ""}call {i}: {width} by {height}, background {background}, pane {pane}, at ({x}, {y})'
         try:
-            a = v.call(SCAN, v.panes[0], background, x, y, oout if to else 0, count=500_000_000)
+            a = v.call(LIB_SCAN if lib else SCAN, v.panes[0], background, x, y, oout if to else 0, count=500_000_000)
         except UcError:
             # Only the literal copy may fault (0x006b5d74, about 4 GB), and only when writing.
             eip = o.uc.reg_read(UC_X86_REG_EIP)
-            if eip != 0x006b5d74 or not to:
+            if eip != 0x006b5d74 or not to or lib:
                 finish(False, f'FAIL: {what}: the original faulted at {eip:#x}')
             crashes += 1
             continue
@@ -100,8 +113,10 @@ def main():
                               f'(header {struct.unpack_from("<6i", oa)} / {struct.unpack_from("<6i", pc)})')
         total += 1
         sizes += max(a, 0)
-    finish(True, f'ok: {total:,} scans the same as the original ({sizes:,} bytes of shape); {crashes:,} where the '
-                 f'original crashes in its literal copy, the port returning')
+    if lib:
+        return f'{total:,} vfx.lib scans the same as the original ({sizes:,} bytes of shape)'
+    return (f'{total:,} scans the same as the original ({sizes:,} bytes of shape); {crashes:,} where the original '
+            f'crashes in its literal copy, the port returning')
 
 
 if __name__ == '__main__':

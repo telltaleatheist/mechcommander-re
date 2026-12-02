@@ -64,6 +64,16 @@ Fixes that change play sit behind the one bug-fix switch, off for the differenti
 | FIX (A) | `src/Vfx/vfx_map_polygon.cpp` `DrawTransparent` | `0x006b6f20` | The MMX loop (when `Processor` is 2) and the 4-byte one: one plain loop, the same pixels. |
 | FIX (A) | `src/Vfx/fastshp.cpp` `fastShapeDraw` | `0x006b5dd0` | A literal of no pixels draws nothing (the original's plain and alpha loops run through 2^32), and a row whose data runs past its end stops there (the original reads on until a token lands on it). |
 | FIX (A) | `src/Vfx/vfxtile.cpp` `VFX_nTile_draw` | `0x006b89b0` | A pane whose bottom is above its top draws nothing, and so does a recolored row of no pixels; the original's loops run through 2^32. |
+| FIX (A) | `src/Color/Color.cpp` `Palette::savePalette` (never called) | `0x006b34a0` | A palette of fewer than 256 colors saves zeros past them; the original reads on past its block. |
+| FIX (A) | `src/Color/Color.cpp` the editor's saves (never called) | `0x006b34a0`, `0x006b3730`, `0x006b39d0`, `0x006b3cf0` | A buffer that never loaded writes nothing; the original hands `WriteFile` a null pointer. |
+| FIX (A) | `src/Color/Color.cpp` `removeFadePalette`, `removeExtractPalette` (never called) | `0x006b3c50`, `0x006b3e00` | An entry outside the table changes nothing; the original copies past both blocks. |
+| FIX (A) | `src/Lib/Heap.cpp` `getStringFromMap` (never called) | `0x00648b00` | Its line starts empty and the map's end ends the search (nothing found); the original reads an uninitialized line and, at the end of the file, searches forever (`dumpLog`'s map is never opened, `docs/heaps.md`). |
+| FIX (A) | `src/Vfx/vfxa.cpp` `VFX_driver_name` (never called) | `0x0076cc04` | The name is cut at 68 letters; the original copies on over the scratch after its buffer. |
+| FIX (A) | `src/Vfx/vfxa.cpp` `VFX_rectangle_hash`, `VFX_color_scan` (never called) | `0x0076d7ff`, `0x007725b9` | A pixel outside the window's buffer is not written (read as 0); the original goes past it. |
+| FIX (A) | `src/Vfx/vfxa.cpp` `VFX_pixel_fade` (never called) | `0x007721be` | A pane of more than 768 rows draws nothing (the original's row tables run on), and a whole cycle of the register with nothing drawn ends the call (the original goes round forever). |
+| FIX (A) | `src/Vfx/vfxa.cpp` `VFX_window_fade` (never called) | `0x00772435` | With no driver it calls nothing (the original calls through null pointers), and a window of no pixels fades nothing (the original's count runs through 2^32). |
+| FIX (bug) | `src/Vfx/vfxa.cpp` `VFX_window_fade` (never called) | `0x00772435` | A rate past 32 bits keeps its low 32 bits; the original stops on a divide error. |
+| FIX (bug) | `src/Vfx/vfxa.cpp` `VFX_shape_palette_list` (never called) | `0x007720e0` | As `VFX_shape_list`: an empty table returns 1; the original's count runs through 2^32. |
 | FIX (A) | `src/Vfx/encode_vfx.cpp` `VFX_shape_scan` (never called) | `0x006b5bdb` | A literal of negative length (the encoder's own fault, `docs/sprites.md`) copies nothing when writing a shape; the original copies about 4 GB and crashes. |
 
 ## Candidates
@@ -86,6 +96,6 @@ place it is made, when the code it touches is ported.
 | FIX (A) | `aPort::init` | `VirtualAlloc` reserve and commit: plain allocation (as `HeapManager`, above). |
 | FIX (A) | `UpdateDisplay`, `blankScreen` | MMX loops beside plain ones, chosen by `Processor`: the plain path (as `memclear`, `memfill` and `DrawTransparent`, above). |
 | FIX (A) | `aSystem::start` `0x00612c10` | `cpuid` check for a Pentium: always passes. |
-| FIX (A) | `vfx.lib` (`Vfxa.obj`, `Vfx3d.obj`, 65 functions) | x86 assembly drawing primitives (`vfxa.asm`, `vfx3d.asm`) whose source we don't have: C++ that draws the same pixels. The first 23 are done (above, MC1-27, MC1-29); the order for the rest is in `docs/vfx.md`. |
+| FIX (A) | `vfx.lib` (`Vfxa.obj`, `Vfx3d.obj`, 65 functions) | x86 assembly drawing primitives (`vfxa.asm`, `vfx3d.asm`) whose source we don't have: C++ that draws the same pixels. The first 32 are done (above, MC1-27, MC1-29, MC1-32); the order for the rest is in `docs/vfx.md`. |
 | FIX (A) | `main.cpp` (`ProcessException`, `InitStackWalk`, `SendMail`, `ErrorDialogProc`) | The crash reporter's `imagehlp` stack walk, MAPI mail and dialog: a plain report. |
 | FIX (A) | `DoExitToZone1`, `DoExitToMplayer` | `CreateProcess` to start the Zone.com and Mplayer clients: gone services. |

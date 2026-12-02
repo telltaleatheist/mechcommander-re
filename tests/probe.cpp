@@ -458,6 +458,27 @@ PROBE int32_t probe_heap_create(UserHeap* h, uint32_t address, uint32_t size) {
   return h->createHeap(size);
 }
 PROBE int32_t probe_heap_commit(UserHeap* h, uint32_t size) { return h->commitHeap(size); }
+// The heap dump (never called; preserved): a plain HeapManager, a heap's maker, the dump of a list of 256 slots, and
+// a lookup in a linker map.
+PROBE HeapManager* probe_heapmanager_new() { return new HeapManager; }
+PROBE int32_t probe_heapmanager_create(HeapManager* h, uint32_t address, uint32_t size) {
+  HeapManager::nextHeapAddress = address;
+  const int32_t r = h->createHeap(size);
+  return r != 0 ? r : h->commitHeap(size);
+}
+PROBE void probe_heap_set_owner(HeapManager* h, uint32_t owner) { h->whoMadeMe = owner; }
+PROBE void probe_heaplist_dump(HeapManager** slots) {
+  HeapList list;
+  for (int i = 0; i < 256; i++) list.heapRecords[i] = slots[i];
+  list.dumpLog();
+}
+PROBE int32_t probe_map_lookup(const char* path, uint32_t address, char* name) {
+  File map;
+  if (map.open(path) != 0) return -1;
+  const int32_t r = getStringFromMap(map, address, name);
+  map.close();
+  return r;
+}
 PROBE int32_t probe_heap_decommit(UserHeap* h, uint32_t size) { return h->decommitHeap(size); }
 PROBE int32_t probe_heap_has_ptr(UserHeap* h) { return h->getHeapPtr() != nullptr; }
 PROBE void probe_heap_destroy(UserHeap* h) { h->destroy(); }
@@ -640,6 +661,52 @@ PROBE uint32_t probe_vfx_line_points(int32_t* out, uint32_t max) {
   return n;
 }
 PROBE int32_t probe_vfx_pane_wipe(int32_t pane, int32_t color) { return VFX_pane_wipe(&probePanes[pane], color); }
+// The never-called VFX routines (test_vfx_unused.py). The driver's routines record what they're asked into a log the
+// test reads back: DAC reads answer from `probeDac`.
+static std::string probeDriverLog;
+static uint8_t probeDac[768];
+PROBE int32_t probe_vfx_rectangle_hash(int32_t pane, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color) {
+  return VFX_rectangle_hash(&probePanes[pane], x0, y0, x1, y1, uint8_t(color));
+}
+PROBE int32_t probe_vfx_visible_rectangle(const uint8_t* table, int32_t shape, int32_t x, int32_t y, int32_t flags,
+                                          int32_t* rect) {
+  return VFX_shape_visible_rectangle(table, shape, x, y, flags, rect);
+}
+PROBE int32_t probe_vfx_palette_list(const uint8_t* table, uint32_t* list) { return VFX_shape_palette_list(table, list); }
+PROBE uint32_t probe_vfx_pixel_fade(int32_t source, int32_t target, int32_t count, uint32_t seed) {
+  return VFX_pixel_fade(&probePanes[source], &probePanes[target], count, seed);
+}
+PROBE int32_t probe_vfx_color_scan(int32_t pane, uint32_t* colors) { return VFX_color_scan(&probePanes[pane], colors); }
+PROBE int32_t probe_vfx_shape_scan_lib(int32_t pane, int32_t background, int32_t x, int32_t y, uint8_t* out) {
+  return VFX_shape_scan_lib(&probePanes[pane], uint8_t(background), x, y, out);
+}
+PROBE void probe_vfx_driver(int32_t on, const uint8_t* dac) {
+  std::memcpy(probeDac, dac, sizeof probeDac);
+  probeDriverLog.clear();
+  VFX_DRIVER d{};
+  if (on) {
+    d.describe_driver = [] { return "A driver for the tests, whose name is long enough to be cut off at 68 letters"; };
+    d.DAC_read = [](int32_t color, uint8_t* rgb) {
+      char t[32];
+      std::snprintf(t, sizeof t, "r%d ", color);
+      probeDriverLog += t;
+      std::memcpy(rgb, probeDac + 3 * (color & 0xff), 3);
+    };
+    d.DAC_write = [](int32_t color, const uint8_t* rgb) {
+      char t[48];
+      std::snprintf(t, sizeof t, "w%d %d,%d,%d ", color, rgb[0], rgb[1], rgb[2]);
+      probeDriverLog += t;
+    };
+    d.wait_vblank_leading = [] { probeDriverLog += "v "; };
+  }
+  VFX_register_driver(&d);
+}
+PROBE const char* probe_vfx_driver_name() { return VFX_driver_name(&VFX_driver); }
+PROBE const char* probe_vfx_driver_log() { return probeDriverLog.c_str(); }
+PROBE void probe_vfx_window_fade(int32_t window, const uint8_t* palette, int32_t intervals) {
+  VFX_window_fade(&probeWindows[window], palette, intervals);
+}
+PROBE uint8_t* probe_vfx_fade_counters() { return VFX_window_fade_counters(); }
 PROBE int32_t probe_vfx_pane_copy(int32_t source, int32_t sx, int32_t sy, int32_t target, int32_t tx, int32_t ty,
                                   int32_t fill) {
   return VFX_pane_copy(&probePanes[source], sx, sy, &probePanes[target], tx, ty, fill);
@@ -795,6 +862,14 @@ PROBE int32_t probe_palette_op(Palette* p, int32_t op, int32_t a, int32_t b, flo
     case 16: return p->loadBWPalette();
     case 17: return p->loadExtractPalette();
     case 18: p->fullCycleOff(); return 0;
+    case 19: return p->savePalette();
+    case 20: return p->saveBWPalette();
+    case 21: return p->saveExtractPalette();
+    case 22: return p->saveFadePalettes();
+    case 23: p->addFadePalette(); return 0;
+    case 24: p->removeFadePalette(a); return 0;
+    case 25: p->addExtractPalette(); return 0;
+    case 26: p->removeExtractPalette(a); return 0;
   }
   return 0;
 }

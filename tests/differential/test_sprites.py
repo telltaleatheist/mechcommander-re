@@ -29,6 +29,7 @@ SPRITES_ALONE=1 redraws a failing window's pieces one by one.
 import ctypes
 import os
 import random
+import shutil
 import struct
 import sys
 from pathlib import Path
@@ -111,7 +112,7 @@ def main(every=SAMPLE):
     # Room before the window too: a pixel at a negative y lands before it.
     o.uc.mem_map(WINDOW_AT - 0x1000 - BEFORE, BEFORE + (ROW * (MAX_ROWS + 2) + 0x2000 + 0xfff) & ~0xfff)
     v.obuf[0] = WINDOW_AT
-    scratch('sprites')
+    folder = scratch('sprites')
     loop = o.code(LOOP8)
     otable = o.alloc(4 << 20)
     orecords = o.alloc(4 << 20)
@@ -391,6 +392,8 @@ def main(every=SAMPLE):
         if counts['tables'] % 2000 == 0:
             print(f'{counts["tables"]:,} tables, {counts["shapes"]:,} shapes', flush=True)
     os.chdir(ROOT)
+    os.chdir(folder.parent)
+    shutil.rmtree(folder, ignore_errors=True)
     finish(True, f'ok: {counts["terrain tiles"]:,} terrain tiles, {counts["tiles"]:,} overlay tiles ({counts["alpha tiles"]:,} '
                  f'alpha, {counts["alpha copies"]:,} drawn again as alpha shapes; {counts["empty overlay tiles"]} empty ones left out), '
                  f'{counts["tables"]:,} tables, {counts["shapes"]:,} shapes ({counts["alpha"]:,} alpha, '

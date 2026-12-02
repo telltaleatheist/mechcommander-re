@@ -151,3 +151,28 @@ last row never does. Kept (`docs/sprites.md`).
 The program holds a routine for turning a picture on screen into a sprite. It loses its place after each piece it
 writes and crashes on almost any picture with a gap in it; the game never uses it. The rebuild keeps it, made safe,
 for the record (`docs/sprites.md`).
+
+## The palette editor removed the wrong palette
+
+The program holds the remains of a tool for editing the game's palettes: saving them, and adding and removing fade
+tables and extra palettes. Its remove doesn't remove the palette asked for. It keeps the first ones in the list and
+fills the rest with leftover memory, so removing the first palette drops the last one instead. The game never uses
+the tool; the rebuild keeps it as it was (`docs/vfx.md`).
+
+## The heap report never finished
+
+A debugging report that lists the game's memory pools, and names the function that made each one from the linker's
+map, opens the map nowhere. Asked to look a name up, it reads the unopened file forever, so the report hangs on its
+first pool. Nothing in the game calls it. The rebuild's version finishes and leaves the names out (`docs/heaps.md`).
+
+## The palette fade remembers the last fade
+
+The drawing library has an unused palette fade that steps each color toward its target. The counters that pace the
+steps are reset for one fewer entry than the colors in use, and not at the colors' own places, so most colors start
+where the last fade left them. Kept (`docs/vfx.md`).
+
+## The library's sprite encoder worked; the game's copy broke it
+
+The drawing library has its own routine for turning a picture into a sprite, and it works. The game's copy of it
+(also unused) loses its place after every piece it writes and crashes on most pictures. The copy kept the library's
+steps but not where it kept its place (`docs/sprites.md`).

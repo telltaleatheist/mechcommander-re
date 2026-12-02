@@ -1,12 +1,15 @@
 // lib\heap: the game's memory pools (docs/heaps.md).
 #include "Lib/Heap.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 
+#include "Lib/File.h"
 #include "Lib/aError.h"
+#include "crt/strnicmp.h"
 
 ErrorHandlerFn ErrorHandler = Fatal;
 UserHeap* systemHeap = nullptr;
@@ -431,4 +434,107 @@ int32_t longToText(char* result, int32_t num, uint32_t bufLen) {
     result[length] = '\0';
   }
   return 0;
+}
+
+// ---- The heap dump (docs/heaps.md, "The heap dump"): never called; preserved
+
+namespace {
+
+// printf's "%f" as the original's C runtime writes it, infinities and NaN included ("1.#INF00", "-1.#IND00").
+std::string vc6Fixed(double v) {
+  char text[400];
+  if (std::isnan(v)) return std::signbit(v) ? "-1.#IND00" : "1.#QNAN0";
+  if (std::isinf(v)) return v < 0 ? "-1.#INF00" : "1.#INF00";
+  std::snprintf(text, sizeof text, "%f", v);
+  return text;
+}
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x00648b00 ?getStringFromMap@@YAJAAVFile@@KPAD@Z (getStringFromMap)
+// The function an address falls in, from the linker's map file: past the "  Address" heading and the two lines after
+// it, the last "0001:" line (code) whose address, from the 7th character, isn't past `address` - 0x601000 in 8 hex
+// digits. Returns the name's length (the line from its 7th character, at most 0x1fe), or 0 when the code lines end
+// first.
+int32_t getStringFromMap(File& map, uint32_t address, char* name) {
+  char key[12];
+  longToText(key, int32_t(address - 0x601000), 9);
+  // FIX (A): the line starts empty, and a map with no "  Address" heading ends the search at its end (0). The
+  // original's line is whatever its stack held, and it searches forever: on such a map, and on a file that reads
+  // nothing (dumpLog's is never opened).
+  uint8_t line[0x200] = {};
+  char last[0x200] = {};
+  const char* text = reinterpret_cast<const char*>(line);
+  map.seek(0, 0);
+  int32_t got = map.readLine(line, 0x1ff);
+  while (!std::strstr(text, "  Address")) {
+    if (got <= 0 || map.eof()) return 0;
+    got = map.readLine(line, 0x1ff);
+  }
+  map.readLine(line, 0x1ff);
+  map.readLine(line, 0x1ff);
+  std::strncpy(last, text + 6, 0x1fe);
+  while (std::strstr(text, "0001:")) {
+    if (crt_strnicmp(text + 6, key, 8) > 0) {
+      std::strncpy(name, last, 0x1fe);
+      return int32_t(std::strlen(name));
+    }
+    std::strncpy(last, text + 6, 0x1fe);
+    map.readLine(line, 0x1ff);  // at the end of the file the line is empty, which ends the search
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00648c80 ?dumpLog@HeapList@@QAEXXZ (HeapList::dumpLog)
+// Never called; preserved. heap.dump.log in the current folder: each of the 256 slots, its heap's number, type, maker,
+// size and start, and for a UserHeap its free room and how broken up it is; then the totals. The map file it asks for
+// the maker's function is never opened, so "Made in Function" is never written.
+void HeapList::dumpLog() {
+  File log;
+  log.create("heap.dump.log");
+  File map;
+  char line[1024];
+  char function[0x204];
+  int32_t heapNumber = 1;
+  uint32_t committed = 0, freeInCommit = 0;
+  for (int32_t i = 0; i < 0x100; i++) {
+    HeapManager* h = heapRecords[i];
+    if (!h) {
+      std::snprintf(line, sizeof line, "ListNo: %d  is Freed", i);
+      log.writeLine(line);
+    } else {
+      std::snprintf(line, sizeof line, "ListNo: %d     Heap: %d     Type: %d     Made by: %08X", i, heapNumber,
+                    h->heapType(), h->owner());
+      log.writeLine(line);
+      if (getStringFromMap(map, h->owner(), function) != 0) {
+        std::snprintf(line, sizeof line, "Made in Function : %s", function);
+        log.writeLine(line);
+      }
+      uint8_t* start = h->getHeapPtr();
+      std::snprintf(line, sizeof line, "HeapSize: %d     HeapStart: %08X", int32_t(h->tSize()),
+                    start ? h->addressOf(start) : 0u);
+      log.writeLine(line);
+      committed += h->tSize();
+      if (h->heapType() == 1) {
+        auto* u = static_cast<UserHeap*>(h);
+        std::snprintf(line, sizeof line, "TotalCoreLeft: %d     CoreLeft: %d", int32_t(u->totalCoreLeft()),
+                      int32_t(u->coreLeft()));
+        log.writeLine(line);
+        // As the x87 does it: each difference or count made a float, then divided by the other at 53 bits.
+        const double percentFree = 1.0 - double(float(h->tSize() - u->coreLeft())) / double(h->tSize());
+        const double fragLevel = double(float(u->coreLeft())) / double(u->totalCoreLeft());
+        std::snprintf(line, sizeof line, "Frag Level: %s       PercentFree: %s", vc6Fixed(fragLevel).c_str(),
+                      vc6Fixed(percentFree).c_str());
+        log.writeLine(line);
+        freeInCommit += u->coreLeft();
+      }
+      heapNumber++;
+    }
+    log.writeLine("---------------------------");
+  }
+  std::snprintf(line, sizeof line, "Total Committed Memory: %d      Total Free in Commit: %d", int32_t(committed),
+                int32_t(freeInCommit));
+  log.writeLine(line);
+  log.writeLine("---------------------------");
+  log.close();
 }

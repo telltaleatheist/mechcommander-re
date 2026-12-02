@@ -1,6 +1,7 @@
 // The palettes and color tables (Color.cpp). docs/vfx.md, Palettes.
 #include "Color/Color.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -9,6 +10,7 @@
 #include "Lib/File.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
+#include "Lib/win32file.h"
 #include "crt/ftol.h"
 
 char palettePath[80];
@@ -368,6 +370,109 @@ int32_t Palette::loadAllFadePalettes(File& file) {
 // MCX.EXE 2.99.7.2601 @ 0x006b3ea0 ?copyNormalToExtractPalette@Palette@@QAEXJ@Z (Palette::copyNormalToExtractPalette)
 void Palette::copyNormalToExtractPalette(int32_t which) {
   if (which < numExtractPalettes && which > -1) std::memcpy(extractPalettes + which * 0x304, paletteData, 0x304);
+}
+
+// ---- The palette editor's saves, adds and removes: never called; preserved (docs/vfx.md, "The palette editor") ----
+
+namespace {
+
+// The editor's saves: the old file kept as <name>.bak, then the new one written. A file that won't open returns its
+// error.
+int32_t saveFile(const char* name, const char* ext, bool backUp, const uint8_t* head, int32_t headLength,
+                 const uint8_t* data, int32_t length) {
+  FullPathFileName bak, path;
+  if (backUp) bak.init(palettePath, name, ".bak");
+  path.init(palettePath, name, ext);
+  if (backUp) win32::CopyFileA(path, bak, false);  // its result dropped, as the original drops it
+  File file;
+  const int32_t result = file.create(path);
+  if (result != 0) return result;
+  if (headLength) file.write(head, headLength);
+  // FIX (A): no buffer (a palette that never loaded it) writes nothing; the original hands WriteFile a null pointer,
+  // which Windows refuses.
+  if (data && length > 0) file.write(data, length);
+  file.close();
+  return 0;
+}
+
+// The editor's removes: the copy into the smaller block restarts at both blocks' starts for the second part, so the
+// block keeps its first max(which, count - 1 - which) entries and the one asked for isn't the one that goes; the rest
+// of the block is left as the heap gave it (kept, docs/discoveries.md).
+uint8_t* removeEntry(uint8_t* block, uint32_t count, int32_t which, uint32_t size) {
+  auto* smaller = static_cast<uint8_t*>(heapMalloc((count - 1) * size));
+  if (smaller) {
+    std::memcpy(smaller, block, uint32_t(which) * size);
+    std::memcpy(smaller, block, (count - 1 - uint32_t(which)) * size);
+  }
+  systemHeap->free(block);
+  return smaller;
+}
+
+// The editor's adds: one more entry, the old ones copied, the new one left as the heap gave it.
+uint8_t* addEntry(uint8_t* block, uint32_t count, uint32_t size) {
+  auto* larger = static_cast<uint8_t*>(heapMalloc((count + 1) * size));
+  if (larger && block) std::memcpy(larger, block, count * size);
+  systemHeap->free(block);
+  return larger;
+}
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006b34a0 ?savePalette@Palette@@QAEJXZ (Palette::savePalette)
+// Never called; preserved. The palette's colors as <paletteFileName>.pal: the head always 0 and 256 colors, then 256
+// colors whatever the count.
+int32_t Palette::savePalette() {
+  const uint8_t head[4] = {0, 0, 0, 1};
+  uint8_t colors[0x300] = {};
+  // FIX (A): a palette of fewer than 256 colors writes 0 past them; the original reads on past its block.
+  if (rgb) std::memcpy(colors, rgb, numColors > 0 ? std::min<uint32_t>(uint32_t(numColors) * 3, 0x300) : 0);
+  return saveFile(paletteFileName, ".pal", true, head, 4, rgb ? colors : nullptr, 0x300);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006b3730 ?saveBWPalette@Palette@@QAEJXZ (Palette::saveBWPalette)
+// Never called; preserved. The black and white palette as <bwPaletteFileName>.pal, its file's 0x304 bytes.
+int32_t Palette::saveBWPalette() {
+  return saveFile(bwPaletteFileName, ".pal", true, nullptr, 0, bwPalette, 0x304);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006b39d0 ?saveExtractPalette@Palette@@QAEJXZ (Palette::saveExtractPalette)
+// Never called; preserved. The extra palettes as <exPaletteFileName>.pal.
+int32_t Palette::saveExtractPalette() {
+  return saveFile(exPaletteFileName, ".pal", true, nullptr, 0, extractPalettes, numExtractPalettes * 0x304);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006b3cf0 ?saveFadePalettes@Palette@@QAEJXZ (Palette::saveFadePalettes)
+// Never called; preserved. The fade tables as <fadeTableFile>.tbl, with no backup.
+int32_t Palette::saveFadePalettes() {
+  return saveFile(fadeTableFile, ".tbl", false, nullptr, 0, fadeTables, int32_t(numFadeTables << 8));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006b3be0 ?addFadePalette@Palette@@QAEXXZ (Palette::addFadePalette)
+// Never called; preserved. One more fade table, not set.
+void Palette::addFadePalette() {
+  fadeTables = addEntry(fadeTables, numFadeTables++, 0x100);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006b3c50 ?removeFadePalette@Palette@@QAEXJ@Z (Palette::removeFadePalette)
+// Never called; preserved. Meant to take out fade table `which`: it keeps the first ones instead (removeEntry).
+void Palette::removeFadePalette(int32_t which) {
+  // FIX (A): a table that isn't there changes nothing; the original copies past both blocks.
+  if (which < 0 || uint32_t(which) >= numFadeTables) return;
+  fadeTables = removeEntry(fadeTables, numFadeTables--, which, 0x100);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006b3d90 ?addExtractPalette@Palette@@QAEXXZ (Palette::addExtractPalette)
+// Never called; preserved. One more extra palette, not set.
+void Palette::addExtractPalette() {
+  extractPalettes = addEntry(extractPalettes, uint32_t(numExtractPalettes++), 0x304);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006b3e00 ?removeExtractPalette@Palette@@QAEXJ@Z (Palette::removeExtractPalette)
+// Never called; preserved. Meant to take out extra palette `which`: it keeps the first ones instead (removeEntry).
+void Palette::removeExtractPalette(int32_t which) {
+  // FIX (A): a palette that isn't there changes nothing; the original copies past both blocks.
+  if (which < 0 || which >= numExtractPalettes) return;
+  extractPalettes = removeEntry(extractPalettes, uint32_t(numExtractPalettes--), which, 0x304);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2a40 ?recalculateDepthVsHazeInfo@Palette@@IAEXJ@Z (Palette::recalculateDepthVsHazeInfo)

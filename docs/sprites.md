@@ -236,6 +236,14 @@ through random panes, writing and counting:
 - where the original finishes, the size and every byte must match;
 - where it crashes in its literal copy (`0x006b5d74`, the only place it may), the port must return.
 
+**vfx.lib's encoder works.** `vfx.lib` has its own `VFX_shape_scan` (`0x0076f151`, also never called; MC1-32), in
+assembly: the box pass, `ScanLine` (`0x0076f466`, the row encoder) and `FlushPacket` (`0x0076f5ef`, the writer).
+The C++ one is a copy of it, token for token, but the assembly writer keeps its own start pointer in a global
+(`0x007a8121`) and leaves `ScanLine`'s `esi` alone, so it never loses its place. The C++ copy's writer works on the
+encoder's `esi` itself, which is where its bug came from. The port has one encoder for both, with a flag for the
+copy's bug (`VFX_shape_scan_lib`). The test runs the same pictures through vfx.lib's: every result and byte matches,
+and it never crashes.
+
 ## The test
 
 `tests/differential/test_sprites.py` runs the original's code in the emulator and the port side by side, on the same

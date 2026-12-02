@@ -16,6 +16,7 @@ draws a table's shapes in one run of a small loop (below). Compared: every resul
 import ctypes
 import os
 import random
+import shutil
 import struct
 import sys
 from pathlib import Path
@@ -120,7 +121,7 @@ def main():
     limit = int(sys.argv[1]) if len(sys.argv) > 1 else 0
     v = Vfx(room=ROW * MAX_ROWS)
     o, p = v.o, v.probe
-    scratch('vfx-shapes')
+    folder = scratch('vfx-shapes')
     loop = o.code(LOOP)
     otable = o.alloc(4 << 20)
     orecords = o.alloc(4 << 20)
@@ -260,6 +261,8 @@ def main():
         if counts['tables'] % 2000 == 0:
             print(f'{counts["tables"]:,} tables, {counts["shapes"]:,} shapes', flush=True)
     os.chdir(ROOT)
+    os.chdir(folder.parent)
+    shutil.rmtree(folder, ignore_errors=True)
     finish(True, f'ok: {counts["tables"]:,} tables, {counts["shapes"]:,} shapes ({counts["past"]:,} placeholders past '
                  f'the table\'s end, {counts["header only"]:,} with a header and no rows, {counts["oversized"]:,} '
                  f'larger than the window, {counts["at the head"]:,} of them at the table\'s head), '

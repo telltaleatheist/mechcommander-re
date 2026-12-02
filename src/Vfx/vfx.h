@@ -85,6 +85,50 @@ int32_t VFX_shape_count(const uint8_t* shapeTable);
 // MCX.EXE 2.99.7.2601 @ 0x0077207e _VFX_shape_list (VFX_shape_list)
 int32_t VFX_shape_list(const uint8_t* shapeTable, uint32_t* indexList);
 
+// ---- Never called; preserved (docs/vfx.md) ----
+
+// The driver's routines (the original's 13 globals from 0x007a80cc), set by VFX_register_driver. Their arguments are
+// known only for those the routines here call; the rest are kept as untyped pointers.
+struct VFX_DRIVER {
+  const char* (*describe_driver)();                        // 0x007a80cc
+  void* init_driver;                                       // 0x007a80d0
+  void* shutdown_driver;                                   // 0x007a80d4
+  void* area_wipe;                                         // 0x007a80d8
+  void (*wait_vblank)();                                   // 0x007a80dc
+  void (*wait_vblank_leading)();                           // 0x007a80e0
+  void* window_refresh;                                    // 0x007a80e4
+  void* window_read;                                       // 0x007a80e8
+  void (*DAC_read)(int32_t color, uint8_t* rgb);           // 0x007a80ec
+  void (*DAC_write)(int32_t color, const uint8_t* rgb);    // 0x007a80f0
+  void* bank_reset;                                        // 0x007a80f4
+  void* pane_refresh;                                      // 0x007a80f8
+  void* line_address;                                      // 0x007a80fc
+};
+extern VFX_DRIVER VFX_driver;
+
+// MCX.EXE 2.99.7.2601 @ 0x0076cc2d _VFX_register_driver (VFX_register_driver)
+void VFX_register_driver(const VFX_DRIVER* driver);
+// MCX.EXE 2.99.7.2601 @ 0x0076cc04 _VFX_driver_name (VFX_driver_name)
+const char* VFX_driver_name(const VFX_DRIVER* driver);
+// MCX.EXE 2.99.7.2601 @ 0x0076d7ff _VFX_rectangle_hash (VFX_rectangle_hash)
+int32_t VFX_rectangle_hash(PANE* pane, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint8_t color);
+// MCX.EXE 2.99.7.2601 @ 0x0076efd9 _VFX_shape_visible_rectangle (VFX_shape_visible_rectangle)
+int32_t VFX_shape_visible_rectangle(const uint8_t* shapeTable, int32_t shapeNumber, int32_t x, int32_t y,
+                                    int32_t flags, int32_t* rectangle);
+// MCX.EXE 2.99.7.2601 @ 0x0076f151 _VFX_shape_scan (VFX_shape_scan, vfx.lib's; the game's C++ one of the same name
+// is in Vfx/sprites.h)
+int32_t VFX_shape_scan_lib(PANE* pane, uint8_t background, int32_t x, int32_t y, void* out);
+// MCX.EXE 2.99.7.2601 @ 0x007720e0 _VFX_shape_palette_list (VFX_shape_palette_list)
+int32_t VFX_shape_palette_list(const uint8_t* shapeTable, uint32_t* indexList);
+// MCX.EXE 2.99.7.2601 @ 0x007721be _VFX_pixel_fade (VFX_pixel_fade)
+uint32_t VFX_pixel_fade(PANE* source, PANE* target, int32_t count, uint32_t seed);
+// MCX.EXE 2.99.7.2601 @ 0x00772435 _VFX_window_fade (VFX_window_fade)
+void VFX_window_fade(WINDOW* window, const uint8_t* palette, int32_t intervals);
+// MCX.EXE 2.99.7.2601 @ 0x007725b9 _VFX_color_scan (VFX_color_scan)
+int32_t VFX_color_scan(PANE* pane, uint32_t* colors);
+// window_fade's step counters (0x007a9645, 768 bytes), kept from call to call; for the tests.
+uint8_t* VFX_window_fade_counters();
+
 // The translation table VFX_shape_translate_draw looks each color up in (0x007a995c, 256 bytes).
 extern uint8_t VFX_shape_xlat[256];
 

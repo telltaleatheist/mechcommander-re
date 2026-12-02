@@ -109,7 +109,14 @@ class HeapList {
 
   void addHeap(HeapManager* newHeap);
   void removeHeap(HeapManager* oldHeap);
+  // MCX.EXE 2.99.7.2601 @ 0x00648c80 ?dumpLog@HeapList@@QAEXXZ (HeapList::dumpLog): never called; preserved
+  void dumpLog();
 };
+
+class File;
+// MCX.EXE 2.99.7.2601 @ 0x00648b00 ?getStringFromMap@@YAJAAVFile@@KPAD@Z (getStringFromMap): never called but by
+// dumpLog; preserved
+int32_t getStringFromMap(File& map, uint32_t address, char* name);
 
 uint32_t textToLong(const char* hexString);
 int32_t longToText(char* result, int32_t num, uint32_t bufLen);

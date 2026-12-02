@@ -772,3 +772,325 @@ int32_t VFX_string_draw(PANE* pane, int32_t x, int32_t y, const uint8_t* font, c
   }
   return r;
 }
+
+// ---- Never called; preserved (docs/vfx.md, "Never called"): the driver table, the hashed rectangle, a shape's
+// visible box, the palette list, the fades and the color scan ----
+
+// MCX.EXE 2.99.7.2601 @ 0x007a80cc (VFX_describe_driver to VFX_line_address, 13 entries): the driver's routines,
+// set only by VFX_register_driver, which nothing calls; they are all null in the game.
+VFX_DRIVER VFX_driver;
+
+namespace {
+
+// The routines' shared scratch (the original's globals after VFX_line_address, from 0x007a8100). In the original,
+// pixel_fade's row tables share this memory with the fade's tables; they hold addresses there, which the port can't
+// reproduce, so it keeps them apart (FIX (A), docs/vfx.md).
+struct Scratch {
+  char driverName[0x45];  // 0x007a8100 VFX_driver_name's copy
+  uint8_t current[768];   // 0x007a8645 window_fade: the colors as they stand
+  uint8_t used[256];      // 0x007a8945 window_fade: the colors the window uses, in the order found
+  uint8_t delta[768];     // 0x007a8a45 window_fade: how far each has to go
+  uint8_t seen[768];      // 0x007a9345 color_scan's and window_fade's colors seen; then window_fade's directions
+  uint8_t accum[768];     // 0x007a9645 window_fade: each component's step counter, kept from call to call
+};
+Scratch scratch;
+
+// The fade's feedback taps by the number of bits (0x0077213a). Entries 0 and 1, and 33 on, are the code around the
+// table, which the original reads as taps when the panes are that small or that wide.
+const uint32_t fadeTaps[43] = {
+    0x5f07c38b, 0xc3c95b5e, 0x00000003, 0x00000006, 0x0000000c, 0x00000014, 0x00000030, 0x00000060, 0x000000b8,
+    0x00000110, 0x00000240, 0x00000500, 0x00000ca0, 0x00001b00, 0x00003500, 0x00006000, 0x0000b400, 0x00012000,
+    0x00020400, 0x00072000, 0x00090000, 0x00140000, 0x00300000, 0x00420000, 0x00d80000, 0x01200000, 0x03880000,
+    0x07200000, 0x09000000, 0x14000000, 0x32800000, 0x48000000, 0xa3000000, 0x83ec8b55, 0x530690c4, 0x758b5756,
+    0x8b1e8b08, 0x89400443, 0x647ebc45, 0x4008438b, 0x5c7ec88b, 0x8904468b, 0xf883b445};
+
+// A pixel of the window, or nothing when it lies outside the window's buffer (FIX (A)).
+uint8_t* inWindow(const WINDOW* w, int64_t offset) {
+  const int64_t size = (int64_t(w->x_max) + 1) * (int64_t(w->y_max) + 1);
+  return offset >= 0 && offset < size ? w->buffer + offset : nullptr;
+}
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x0076cc2d _VFX_register_driver (VFX_register_driver)
+// Never called; preserved. The driver's 13 routines copied into VFX_driver.
+void VFX_register_driver(const VFX_DRIVER* driver) { VFX_driver = *driver; }
+
+// MCX.EXE 2.99.7.2601 @ 0x0076cc04 _VFX_driver_name (VFX_driver_name)
+// Never called; preserved. The name the driver's first routine gives, copied.
+const char* VFX_driver_name(const VFX_DRIVER* driver) {
+  const char* name = driver->describe_driver ? driver->describe_driver() : "";
+  // FIX (A): at most 0x44 characters; the original copies on over the scratch after it.
+  std::strncpy(scratch.driverName, name, sizeof scratch.driverName - 1);
+  scratch.driverName[sizeof scratch.driverName - 1] = 0;
+  return scratch.driverName;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0076d7ff _VFX_rectangle_hash (VFX_rectangle_hash)
+// Never called; preserved. Every other pixel of the rectangle (from the pane's corner, clipped to it) set to the
+// color, the rows staggered counting up from the bottom one. Each row gets at least one pixel, so a row of one that
+// starts on its second takes the pixel past the rectangle's right edge. Returns 0, or -4 for an empty rectangle.
+int32_t VFX_rectangle_hash(PANE* pane, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint8_t color) {
+  Clip c;
+  if (int32_t r = clipPane(pane, c)) return r;
+  x0 = add32(x0, pane->x0);
+  x1 = add32(x1, pane->x0);
+  y0 = add32(y0, pane->y0);
+  y1 = add32(y1, pane->y0);
+  if (x0 <= c.x0) x0 = c.x0;
+  if (y0 <= c.y0) y0 = c.y0;
+  if (x1 >= c.x1) x1 = c.x1;
+  if (y1 >= c.y1) y1 = c.y1;
+  int32_t width = sub32(x1, x0);
+  if (width < 0) return VFX_NO_SHAPE;
+  width = add32(width, 1);
+  int32_t rows = sub32(y1, y0);
+  if (rows < 0) return VFX_NO_SHAPE;
+  const WINDOW* w = pane->window;
+  int64_t row = int64_t(y0) * c.width + x0;
+  for (; rows >= 0; --rows, row += c.width) {
+    int64_t p = row;
+    int32_t n = width;
+    if (rows & 1) {
+      ++p;
+      --n;
+    }
+    do {
+      if (uint8_t* q = inWindow(w, p)) *q = color;
+      p += 2;
+      n -= 2;
+    } while (n > 0);
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0076efd9 _VFX_shape_visible_rectangle (VFX_shape_visible_rectangle)
+// Never called; preserved. The box of the shape's drawn pixels with its origin at (x, y): left, top, then right and
+// bottom one past them; mirrored about x (flags bit 0) or y (bit 1). A shape with no drawn pixel gives 0x7fffffff and
+// 0x80000000; one of no rows gives 0s. Returns 0.
+int32_t VFX_shape_visible_rectangle(const uint8_t* shapeTable, int32_t shapeNumber, int32_t x, int32_t y,
+                                    int32_t flags, int32_t* rectangle) {
+  const uint8_t* shape = shapeTable + u32at(shapeTable + 8 + 8 * uint32_t(shapeNumber));
+  int32_t left = 0, top = 0, right = 0, bottom = 0;
+  const int32_t startX = add32(int32_t(u32at(shape + 8)), x);
+  int32_t row = add32(int32_t(u32at(shape + 0xc)), y);
+  const int32_t bottomEdge = add32(int32_t(u32at(shape + 0x14)), 1), topEdge = int32_t(u32at(shape + 0xc));
+  // Compared as numbers, then counted as the 32-bit difference (as the original's sub and jle).
+  if (bottomEdge > topEdge) {
+    const uint32_t rows = uint32_t(bottomEdge) - uint32_t(topEdge);
+    const uint8_t* p = shape + 0x18;
+    left = top = 0x7fffffff;
+    right = bottom = int32_t(0x80000000);
+    for (uint32_t n = rows; n != 0; --n, row = add32(row, 1)) {
+      int32_t at = startX;
+      for (;;) {
+        const uint8_t token = *p++;
+        if (token == 0) break;
+        if (token == 1) {
+          at = add32(at, *p++);
+          continue;
+        }
+        const int32_t count = token >> 1;
+        p += (token & 1) ? count : 1;
+        if (left >= at) left = at;
+        at = add32(at, count);
+        if (right <= at) right = at;
+        if (top >= row) top = row;
+        if (bottom <= row) bottom = row;
+      }
+    }
+  }
+  if (flags & 1) {
+    const int32_t l = sub32(add32(x, x), right), r = sub32(add32(x, x), left);
+    left = l;
+    right = r;
+  }
+  if (flags & 2) {
+    const int32_t t = sub32(add32(y, y), bottom), b = sub32(add32(y, y), top);
+    top = t;
+    bottom = b;
+  }
+  rectangle[0] = left;
+  rectangle[1] = top;
+  rectangle[2] = right;
+  rectangle[3] = bottom;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007720e0 _VFX_shape_palette_list (VFX_shape_palette_list)
+// Never called; preserved. As VFX_shape_list, for the shapes' palettes (the second offset of each entry): the
+// numbers of the shapes whose palette no earlier shape shares (0 always), into the list if given; returns how many.
+// An empty table runs on in the original; the port returns 1 (as VFX_shape_list).
+int32_t VFX_shape_palette_list(const uint8_t* shapeTable, uint32_t* indexList) {
+  const uint32_t count = u32at(shapeTable + 4);
+  int32_t found = 1;
+  if (indexList) *indexList++ = 0;
+  for (uint32_t i = 1; i < count; ++i) {
+    const uint32_t off = u32at(shapeTable + 0xc + 8 * i);
+    uint32_t j = 0;
+    while (j < i && u32at(shapeTable + 0xc + 8 * j) != off) ++j;
+    if (j < i) continue;
+    if (indexList) *indexList++ = i;
+    ++found;
+  }
+  return found;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007721be _VFX_pixel_fade (VFX_pixel_fade)
+// Never called; preserved. A dissolve: `count` + 1 pixels of the source pane copied to the same places in the target,
+// in an order a feedback shift register picks over the smaller of the two, from `seed` (0 starts at the corner).
+// Returns the register for the next call; once it comes back to 1 the call ends early, the dissolve done.
+uint32_t VFX_pixel_fade(PANE* source, PANE* target, int32_t count, uint32_t seed) {
+  Clip s, t;
+  if (int32_t r = clipPane(source, s)) return uint32_t(r);
+  const int32_t sourceWidth = add32(sub32(source->x1, source->x0), 1);
+  const int32_t sourceHeight = add32(sub32(source->y1, source->y0), 1);
+  if (int32_t r = clipPane(target, t)) return uint32_t(r);
+  const int32_t targetWidth = add32(sub32(target->x1, target->x0), 1);
+  const int32_t targetHeight = add32(sub32(target->y1, target->y0), 1);
+  // FIX (A): a pane of more than 768 rows draws nothing; the original's row tables (768 each) run on into the scratch
+  // after them.
+  if (sourceHeight > 768 || targetHeight > 768) return seed;
+  const uint32_t height = uint32_t(sourceHeight < targetHeight ? sourceHeight : targetHeight);
+  const uint32_t width = uint32_t(targetWidth > sourceWidth ? sourceWidth : targetWidth);
+  uint32_t mask = 0, yBits = 0, bits = 0;
+  for (uint32_t v = height; ++bits, mask = mask << 1 | 1, v >>= 1;) {}
+  yBits = bits;
+  for (uint32_t v = width; ++bits, v >>= 1;) {}
+  const uint32_t taps = fadeTaps[bits];
+  // A pixel (x, y) of the dissolve: copied when it is inside both panes as clipped.
+  auto draw = [&](uint32_t x, uint32_t y) {
+    const int32_t tx = add32(int32_t(x), target->x0), sx = add32(int32_t(x), source->x0);
+    const int32_t ty = add32(int32_t(y), target->y0), sy = add32(int32_t(y), source->y0);
+    if (tx < t.x0 || tx > t.x1 || sx < s.x0 || sx > s.x1) return false;
+    if (ty < t.y0 || ty > t.y1 || sy < s.y0 || sy > s.y1) return false;
+    *(target->window->buffer + int64_t(ty) * t.width + tx) = *(source->window->buffer + int64_t(sy) * s.width + sx);
+    return true;
+  };
+  uint32_t x = 0, y = 0;
+  bool step = true;
+  if (seed == 0) {
+    seed = 1;
+    step = false;
+  }
+  // FIX (A): a whole cycle of the register with nothing drawn ends the call; the original goes round forever when no
+  // pixel left lies in both panes.
+  const uint64_t period = uint64_t(1) << (bits < 63 ? bits : 63);
+  uint64_t idle = 0;
+  for (;;) {
+    if (step) {
+      if (++idle > period) return seed;
+      const bool carry = seed & 1;
+      seed >>= 1;
+      if (carry) seed ^= taps;
+      if (seed == 1) count = 0;
+      x = (yBits & 31) ? seed >> (yBits & 31) : seed;
+      if (x >= width) continue;
+      y = seed & mask;
+      if (y >= height) continue;
+    }
+    step = true;
+    count = sub32(count, 1);
+    if (!draw(x, y)) continue;
+    idle = 0;
+    if (count < 0) return seed;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00772435 _VFX_window_fade (VFX_window_fade)
+// Never called; preserved. The screen's palette, for the colors the window uses, faded to `palette` (RGB, 3 bytes a
+// color) in as many steps as the largest difference, through the driver's DAC_read, DAC_write and vertical blank
+// waits, `intervals` / 65536 waits a step. The step counters are set only for the first entries (as many as the
+// colors used, less 1), the rest kept from the last call (docs/vfx.md).
+void VFX_window_fade(WINDOW* window, const uint8_t* palette, int32_t intervals) {
+  std::memset(scratch.seen, 0, 256);
+  // FIX (A): a window of no pixels fades nothing; the original's count runs from 0 through 2^32 pixels.
+  const int64_t pixels = (int64_t(window->x_max) + 1) * (int64_t(window->y_max) + 1);
+  if (pixels <= 0 || pixels > 0xffffffffLL) return;
+  int32_t last = -1;
+  const uint8_t* p = window->buffer;
+  for (int64_t i = 0; i < pixels; ++i) {
+    const uint8_t c = *p++;
+    if (scratch.seen[c]) continue;
+    scratch.seen[c] = 1;
+    scratch.used[++last] = c;
+    // FIX (A): no driver, no read (the game has none; the original calls through a null pointer).
+    if (VFX_driver.DAC_read) VFX_driver.DAC_read(c, scratch.current + 3 * c);
+  }
+  int8_t most = 0;
+  for (int32_t k = last; k >= 0; --k) {
+    const int32_t at = 3 * scratch.used[k];
+    for (int32_t e = 0; e < 3; ++e) {
+      const int8_t from = int8_t(scratch.current[at + e]), to = int8_t(palette[at + e]);
+      uint8_t d = uint8_t(from - to);
+      int8_t direction = -1;
+      if (from < to) {
+        direction = 1;
+        d = uint8_t(-d);
+      }
+      scratch.seen[at + e] = uint8_t(direction);
+      scratch.delta[at + e] = d;
+      if (int8_t(d) > most) most = int8_t(d);
+    }
+  }
+  std::memset(scratch.accum, uint8_t(uint8_t(most) >> 1), size_t(last));
+  const uint32_t steps = uint8_t(most);
+  if (steps == 0) return;
+  // FIX (bug): a rate past 32 bits keeps its low 32; the original stops on a divide error.
+  const uint32_t rate = uint32_t(((uint64_t(uint32_t(intervals)) << 16) & 0xffffffffffffULL) / steps);
+  uint32_t timer = 0x8000;
+  for (uint32_t n = steps; n != 0; --n) {
+    for (int32_t k = last; k >= 0; --k) {
+      const int32_t at = 3 * scratch.used[k];
+      for (int32_t e = 2; e >= 0; --e) {
+        uint8_t a = uint8_t(scratch.accum[at + e] + scratch.delta[at + e]);
+        if (int8_t(a) >= most) {
+          a = uint8_t(a - uint8_t(most));
+          scratch.current[at + e] = uint8_t(scratch.current[at + e] + scratch.seen[at + e]);
+        }
+        scratch.accum[at + e] = a;
+      }
+      if (VFX_driver.DAC_write) VFX_driver.DAC_write(scratch.used[k], scratch.current + at);
+    }
+    timer += rate;
+    int16_t waits = int16_t(timer >> 16);
+    if (waits >= 1) {
+      do {
+        if (VFX_driver.wait_vblank_leading) VFX_driver.wait_vblank_leading();
+      } while (--waits != 0);
+      timer &= 0xffff;
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007725b9 _VFX_color_scan (VFX_color_scan)
+// Never called; preserved. The colors the pane holds (not clipped to its window), each once, in the order met:
+// rows from the top, each from the right; into the list (4 bytes a color) if given. Returns how many. A pane whose
+// right or bottom edge comes before its left or top reads one pixel of each row, or one row.
+int32_t VFX_color_scan(PANE* pane, uint32_t* colors) {
+  std::memset(scratch.seen, 0, 256);
+  const WINDOW* w = pane->window;
+  const int32_t lastColumn = sub32(pane->x1, pane->x0);
+  int32_t row = sub32(pane->y1, pane->y0);
+  const int32_t stride = add32(w->x_max, 1);
+  int64_t at = int64_t(pane->y0) * stride + pane->x0;
+  int32_t found = -1;
+  do {
+    int32_t column = lastColumn;
+    do {
+      // FIX (A): a pixel outside the window's buffer reads as 0; the original reads whatever memory is there.
+      const uint8_t* q = inWindow(w, at + column);
+      const uint8_t c = q ? *q : 0;
+      if (!scratch.seen[c]) {
+        scratch.seen[c] |= 1;
+        ++found;
+        if (colors) *colors++ = c;
+      }
+    } while (--column >= 0);
+    at += stride;
+  } while (--row >= 0);
+  return found + 1;
+}
+
+// Test hooks: window_fade's step counters (kept between calls) and the driver table.
+uint8_t* VFX_window_fade_counters() { return scratch.accum; }
