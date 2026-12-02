@@ -13,6 +13,11 @@ contain one of those; `MCG_SKIP=c` leaves some out. Tests write only under `buil
 Each test prints `ok   <name>` or `FAIL <name>`, then a count. A test is a `TEST(name) { ... EXPECT(...); }` in a
 `tests/test_*.cpp` file (`tests/check.h`), added to its program's list in `CMakeLists.txt`.
 
+**Under the address sanitizer:** a second build folder, configured with `-DCMAKE_BUILD_TYPE=Debug
+-DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer" -DCMAKE_C_FLAGS=-fsanitize=address
+-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address`, building `mcgtests`
+only (`tests/main.cpp` leaves the crash handler to the sanitizer). Run it through the ledger like the other.
+
 ## Every new test gets a break
 
 A new test is shown to catch its bug before it is trusted: break the code it checks on purpose, see the test fail,

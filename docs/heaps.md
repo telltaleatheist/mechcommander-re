@@ -140,7 +140,14 @@ sentinel with `keyMinimum`'s key and id -1; the items are from 1.
   `find` (`0x006c5450`) gives the first index with the id, from the sentinel, or 0.
 - **One past its room.** `init` (`0x006c51b0`) takes room for `maxItems + 2` nodes and sets the limit to
   `maxItems + 2`, but node 0 is the sentinel, so a full queue writes its last node 16 bytes past its memory, over
-  the next block's header. Kept: the port writes the same bytes into the heap.
+  the next block's header. Kept: the port writes the same bytes into the heap. Those 16 bytes never leave the
+  heap's memory (MC1-28): the blocks fill the heap from its start to the end marker, which `init` puts 16 to 19
+  bytes short of the memory's end (`(start + size - 16)` rounded down to 4). So the queue's block, even when it is
+  the last, ends at the marker at the latest, and the write lands on the marker, inside the memory; no slack is
+  needed. `pqueue_full_last_block_stays_in_heap` (in `mcgtests`) fills queues of 1 to 40 items whose block is the
+  last in heaps of 16 sizes (every remainder by 4), checks the write ends inside, and is run under the address
+  sanitizer too (a sanitizer build of `mcgtests`, `testing.md`); with the memory 2 bytes short, the sanitizer stops
+  it in `insert`.
 - **A key at `keyMinimum`** or below moves up into the sentinel and loops there for ever. The port stops at the top
   (FIX (bug)).
 

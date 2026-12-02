@@ -37,6 +37,8 @@ plain words for players.
 
 - `src/`: the game, plain C++ with no SDL; it mirrors the original's source tree as the exe's own strings name it.
   Every ported function starts with its original address.
+- `src/crt/`: the 1999 C runtime's behavior where the game depends on it. Every ported float-to-int cast goes
+  through `crt_ftol` (`src/crt/ftol.h`, `vfx.md`): the original's `_ftol` wraps past 32 bits, a plain cast doesn't.
 - `src/platform/`: the interfaces the game reaches the system through.
 - `src/frontend/sdl/`: the SDL 3 layer standing in for DirectX and Win32, one to one.
 - `src/upgrades/`: anything the original didn't have, optional and off by default.

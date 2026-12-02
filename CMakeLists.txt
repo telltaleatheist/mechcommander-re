@@ -97,6 +97,7 @@ add_executable(mcgtests
   tests/main.cpp
   tests/test_build_info.cpp
   tests/test_win32file.cpp
+  tests/test_pqueue_bounds.cpp
 )
 target_include_directories(mcgtests PRIVATE tests)
 target_link_libraries(mcgtests PRIVATE mcgcore rekit_test_build)  # the kit's test build: never the real /Applications
