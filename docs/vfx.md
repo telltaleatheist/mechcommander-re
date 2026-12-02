@@ -245,8 +245,8 @@ data) and `PolygonElement::draw` (`0x006b1db0`), into `globalPane` (`0x007f09c8`
 (`AG_StatusBar` between the first two vertices) if asked; no texture: translated through the table if there is one,
 else Gouraud; a texture: translated if asked and there is a table, nothing if `noTexture`, else mapped through
 `textureWindow` (`0x007f0970`, set to the texture), mode 3 with the table as lookaside or mode 2. The rest of the
-draw list (`ElementBuffer`, `ElementPool`, the line, ellipse and pane elements) and the code that builds polygons
-(the camera, the tactical map, the briefing and logistics screens) come with their own stories, so the game's own
+draw list (`ElementBuffer`, `ElementPool`, the other elements) is in `docs/drawlist.md` (MC1-36); the code that builds
+polygons (the camera, the tactical map, the briefing and logistics screens) comes with its own stories, so the game's own
 polygons aren't in the tests yet.
 
 ## Ellipses (MC1-34)

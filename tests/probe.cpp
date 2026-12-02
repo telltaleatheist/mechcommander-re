@@ -1171,3 +1171,172 @@ PROBE void probe_table_register(const void* base, uint32_t size) { sprites::regi
 PROBE void probe_table_forget(const void* base) { sprites::forgetTable(base); }
 PROBE uint32_t probe_tables_stale() { return sprites::staleTables(); }
 PROBE void probe_tables_assert(int32_t on) { sprites::assertOnStaleTables(on != 0); }
+
+// ---- The draw list (docs/drawlist.md): the pool, one list, its elements made from the test's arguments, and the
+// bookkeeping read back in the original's layout (pointers as offsets or indexes).
+#include "Engine/ceglist.h"
+#include "Engine/elements.h"
+#include "Lib/Heap.h"
+
+static ElementBuffer probeList;  // static, as the original's operator new takes systemHeap
+static uint8_t probeEye[0x100];
+static uint8_t probeTempBuffer[0x1fa40];
+
+static float probeFloat(int32_t bits) {
+  float f;
+  std::memcpy(&f, &bits, 4);
+  return f;
+}
+static uint32_t probeBits(float f) {
+  uint32_t u;
+  std::memcpy(&u, &f, 4);
+  return u;
+}
+
+PROBE int32_t probe_dl_pool_init(int32_t size) { return ElementPool::init(size); }
+PROBE void probe_dl_pool_free() { ElementPool::free(); }
+PROBE void probe_dl_pool_reset() { ElementPool::reset(); }
+// An element's place in the pool as the original's offset (the port's is twice it, FIX (A)); -1 for none.
+PROBE int32_t probe_dl_offset(const void* e) {
+  if (!e) return -1;
+  return int32_t((static_cast<const uint8_t*>(e) - ElementPool::poolHeap->getHeapPtr()) / 2);
+}
+PROBE int32_t probe_dl_pool_add(int32_t bytes) { return probe_dl_offset(ElementPool::addElement(bytes)); }
+PROBE void probe_dl_pool_state(int32_t* out) {
+  out[0] = ElementPool::size;
+  out[1] = ElementPool::dataEdge;
+  out[2] = ElementPool::elementCount;
+}
+
+// The view's zoom (eye+0xe0), the names' block, the counters, the temp buffer (set, as the original's is).
+PROBE void probe_dl_setup(int32_t zoom) {
+  std::memcpy(probeEye + 0xe0, &zoom, 4);
+  eye = probeEye;
+  tempBuffer = probeTempBuffer;
+  globalPane = &probePanes[0];
+}
+PROBE void probe_dl_globals(int32_t* out, uint8_t* names) {
+  out[0] = numElements;
+  out[1] = MaxObjectsDrawn;
+  std::memcpy(names, CurrentVFXNames, CURRENT_VFX_BYTES);
+}
+PROBE void probe_dl_set_globals(int32_t elements, int32_t maxObjects, const uint8_t* names) {
+  numElements = elements;
+  MaxObjectsDrawn = maxObjects;
+  std::memcpy(CurrentVFXNames, names, CURRENT_VFX_BYTES);
+}
+
+PROBE int32_t probe_dl_list_init(int32_t maxElements, int32_t maxGroups) {
+  probeList = ElementBuffer{};
+  return probeList.init(maxElements, 0, maxGroups);
+}
+PROBE void probe_dl_list_free() { probeList.free(); }
+// 0 reset, 1 openGroup(), 2 openGroup(a, b), 3 sort, 4 draw.
+PROBE void probe_dl_list_op(int32_t op, int32_t a, int32_t b) {
+  switch (op) {
+    case 0: probeList.reset(); break;
+    case 1: probeList.openGroup(); break;
+    case 2: probeList.openGroup(a, b); break;
+    case 3: probeList.sort(); break;
+    case 4: probeList.draw(); break;
+  }
+}
+PROBE void probe_dl_add(void* e) { probeList.add(static_cast<Element*>(e)); }
+// maxElements, count, maxGroups, numGroups, the open group's index, the last order entry's index; then `groups`
+// groups (count, first, last, depth, start, sortable, whether its buffer is the list); then the order (as group
+// indexes) and the elements (as pool offsets). Returns the words written.
+PROBE int32_t probe_dl_list_state(int32_t groups, uint32_t* out) {
+  ElementBuffer& b = probeList;
+  uint32_t* o = out;
+  *o++ = uint32_t(b.maxElements);
+  *o++ = uint32_t(b.count);
+  *o++ = uint32_t(b.maxGroups);
+  *o++ = uint32_t(b.numGroups);
+  *o++ = uint32_t(b.current - b.groups);
+  *o++ = uint32_t(b.lastGroup - b.order());
+  for (int32_t i = 0; i < groups; ++i) {
+    const ElementGroup& g = b.groups[i];
+    *o++ = uint32_t(g.count);
+    *o++ = probeBits(g.first);
+    *o++ = probeBits(g.last);
+    *o++ = probeBits(g.depth);
+    *o++ = uint32_t(g.start);
+    *o++ = uint32_t(g.sortable);
+    *o++ = g.buffer == &b ? 1u : 0u;
+  }
+  for (int32_t i = 0; i < b.numGroups; ++i) *o++ = uint32_t(b.order()[i] - b.groups);
+  for (int32_t i = 0; i < b.count; ++i) *o++ = uint32_t(probe_dl_offset(b.elements[i]));
+  return int32_t(o - out);
+}
+
+// An element made in the pool: 0 line, 1 ellipse, 2 pane (a[0] the probe's pane), 3 delta, 4 VFX, 5 VFX from floats.
+// The arguments as the original's constructor takes them (floats as their bits), the tables apart.
+PROBE void* probe_dl_new(int32_t kind, const int32_t* a, uint8_t* shapes, uint8_t* table) {
+  switch (kind) {
+    case 0: {
+      const vector_2d from{probeFloat(a[0]), probeFloat(a[1])}, to{probeFloat(a[2]), probeFloat(a[3])};
+      return new LineElement(from, to, a[4], table, a[5], a[6]);
+    }
+    case 1: {
+      const vector_2d c{probeFloat(a[0]), probeFloat(a[1])}, ax{probeFloat(a[2]), probeFloat(a[3])};
+      return new EllipseElement(c, ax, a[4], a[5]);
+    }
+    case 2: return new PaneElement(&probePanes[a[0]], a[1], a[2], a[3], a[4], a[5], a[6]);
+    case 3: return new DeltaElement(shapes, a[0], a[1], a[2], a[3], table, a[4], a[5]);
+    case 4: return new VFXElement(shapes, a[0], a[1], a[2], a[3], table, a[4], a[5]);
+    case 5: return new VFXElement(shapes, probeFloat(a[0]), probeFloat(a[1]), a[2], a[3], table, a[4], a[5]);
+  }
+  return nullptr;
+}
+PROBE void probe_dl_names(void* e, const char* names) {
+  auto* v = static_cast<VFXElement*>(e);
+  std::memcpy(v->name, names, 8);
+  std::memcpy(v->type, names + 8, 8);
+}
+// The element's words from +4 in the original's layout, its pointers as 0.
+PROBE int32_t probe_dl_element(int32_t kind, const void* e, uint32_t* out) {
+  const auto* el = static_cast<const Element*>(e);
+  uint32_t* o = out;
+  *o++ = probeBits(el->depth);
+  *o++ = uint32_t(el->active);
+  switch (kind) {
+    case 0: {
+      const auto* l = static_cast<const LineElement*>(e);
+      *o++ = probeBits(l->from.x), *o++ = probeBits(l->from.y), *o++ = probeBits(l->to.x), *o++ = probeBits(l->to.y);
+      *o++ = uint32_t(l->color), *o++ = uint32_t(l->drawn), *o++ = 0;
+      break;
+    }
+    case 1: {
+      const auto* l = static_cast<const EllipseElement*>(e);
+      *o++ = probeBits(l->center.x), *o++ = probeBits(l->center.y), *o++ = probeBits(l->axes.x);
+      *o++ = probeBits(l->axes.y), *o++ = uint32_t(l->color);
+      break;
+    }
+    case 2: {
+      const auto* p = static_cast<const PaneElement*>(e);
+      *o++ = 0, *o++ = uint32_t(p->x), *o++ = uint32_t(p->y), *o++ = uint32_t(p->left), *o++ = uint32_t(p->top);
+      *o++ = uint32_t(p->width), *o++ = uint32_t(p->height);
+      break;
+    }
+    case 3: {
+      const auto* d = static_cast<const DeltaElement*>(e);
+      *o++ = 0, *o++ = uint32_t(d->frame), *o++ = uint32_t(d->x), *o++ = uint32_t(d->y), *o++ = uint32_t(d->flip);
+      *o++ = 0, *o++ = uint32_t(d->field24), *o++ = uint32_t(d->field28);
+      break;
+    }
+    default: {
+      const auto* v = static_cast<const VFXElement*>(e);
+      *o++ = 0, *o++ = uint32_t(v->frame), *o++ = uint32_t(v->x), *o++ = uint32_t(v->y), *o++ = uint32_t(v->flip);
+      *o++ = 0, *o++ = uint32_t(v->direct), *o++ = uint32_t(v->scale);
+      std::memcpy(o, v->name, 16);
+      o += 4;
+      break;
+    }
+  }
+  return int32_t(o - out);
+}
+PROBE void probe_dl_draw_one(void* e) { static_cast<Element*>(e)->draw(); }
+PROBE int32_t probe_dl_scale_draw(uint8_t* shapes, uint32_t frame, int32_t x, int32_t y, int32_t flip,
+                                  uint8_t* table, int32_t last) {
+  return scaleDraw(shapes, frame, x, y, flip, table, last);
+}

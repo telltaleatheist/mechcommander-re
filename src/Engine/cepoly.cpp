@@ -1,4 +1,4 @@
-// The draw list's polygons (the original's L:\mcx\Engine\cepoly.cpp and Celement.cpp's Element). docs/vfx.md.
+// The draw list's polygons (the original's L:\mcx\Engine\cepoly.cpp). docs/vfx.md, docs/drawlist.md.
 #include "Engine/cepoly.h"
 
 #include <cmath>
@@ -6,15 +6,8 @@
 #include "Vfx/sprites.h"
 #include "crt/ftol.h"
 
-PANE* globalPane = nullptr;
 WINDOW textureWindow{};
-
-// MCX.EXE 2.99.7.2601 @ 0x006b18d0 ??0Element@@QAE@J@Z (Element::Element)
-Element::Element(int32_t d) : depth(float(d)) {}
-
-// MCX.EXE 2.99.7.2601 @ 0x006b18f0 ??0Element@@QAE@M@Z (Element::Element)
-// The depth rounded down and cut to 16 bits.
-Element::Element(float d) : depth(float(int16_t(crt_ftol(std::floor(double(d)))))) {}
+static_assert(sizeof(PolygonElement) + 7 <= 2 * PolygonElement::ORIGINAL_SIZE, "PolygonElement fits in the pool");
 
 // MCX.EXE 2.99.7.2601 @ 0x00654610 ?init@PolyElementData@@QAEXXZ (PolyElementData::init)
 // Clears the count and the flags; the vertices, the status bar's color and fill are left as they were.

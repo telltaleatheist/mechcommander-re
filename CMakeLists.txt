@@ -75,6 +75,9 @@ add_library(mcgcore STATIC
   src/Lib/Cident.cpp
   src/Color/Color.cpp
   src/Engine/cepoly.cpp
+  src/Engine/celement.cpp
+  src/Engine/ceglist.cpp
+  src/Engine/elements.cpp
   src/Engine/Writegif.cpp
   src/Engine/font.cpp
   src/Object/Sortlist.cpp
@@ -118,6 +121,7 @@ add_executable(mcgtests
   tests/test_vfx_font_bounds.cpp
   tests/test_picture_bounds.cpp
   tests/test_shape_bounds.cpp
+  tests/test_drawlist.cpp
 )
 target_include_directories(mcgtests PRIVATE tests)
 target_link_libraries(mcgtests PRIVATE mcgcore rekit_test_build)  # the kit's test build: never the real /Applications

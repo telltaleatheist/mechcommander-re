@@ -1,6 +1,12 @@
 #pragma once
 // lib\cvmath.h: the vector math (the original's L:\mcx\Lib\cvmath.*). Only what has been ported so far.
 
+// The original's 2-vector of floats (x at +0, y at +4).
+struct vector_2d {
+  float x;
+  float y;
+};
+
 // The original's 3-vector of floats. The fields' order is the original's (x at +0, y at +4, z at +8); their names
 // are the usual ones, not recovered.
 struct vector_3d {

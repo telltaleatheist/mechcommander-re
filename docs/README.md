@@ -28,6 +28,8 @@ plain words for players.
 - `fonts.md`: the bitmap fonts (`.FNT`) and the line font (`font.bin`): their formats and how they are drawn.
 - `sprites.md`: the game's own sprite drawing over VFX: shapes recolored, scaled and blended, the blend table
   (`AlphaPal.ini`), the status bars, the terrain tiles and overlays, and the sprite encoder.
+- `drawlist.md`: the draw list: each frame's elements (lines, ellipses, shapes, polygons) gathered in groups, sorted
+  by depth and drawn, and the pool they are made in.
 - `heaps.md`: the game's memory pools (`HeapManager`, `UserHeap`), its lists, priority queue and sorting, and the memory routines.
 - `mcgng.md`: MCG-NG (a newer engine for the game's data, MIT) checked against the exe as a cross-check for file
   formats: what it gets right, and where it is wrong.

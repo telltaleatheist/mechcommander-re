@@ -231,3 +231,20 @@ The drawing library's IFF reader (never used by the game) steps from row to row 
 planar IFF row holds 8 planes rounded to 16 pixels each. Only pictures whose width is a multiple of 16 come out
 right.
 
+## Things at the same depth can swap places from frame to frame
+
+The map draws everything back to front by depth. The sort it uses isn't stable: two things at exactly the same depth
+(two sprites on the same screen row, say) come out in an order that depends on everything else in the frame, so which
+one is drawn on top can change as other things come and go.
+
+## A full draw list quietly merges what's left
+
+The map's draw list holds a fixed number of groups (`MaxGroups` in the game's settings, doubled). Once they are all
+used, everything after goes into the last group and is sorted with it, instead of in its own place; the game only
+sets a flag. A full list of elements (`MaxElements`) drops the rest of the frame's sprites without a word.
+
+## Sprites past 32,767 pixels wrap around
+
+A sprite placed from a fractional position has its position and depth rounded down and cut to 16 bits, so one at
+y 32,768 is drawn (and sorted) as if at -32,768.
+
