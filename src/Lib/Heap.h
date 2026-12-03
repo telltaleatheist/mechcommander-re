@@ -11,7 +11,7 @@ using ErrorHandlerFn = void (*)(uint32_t code, const char* message, const char* 
 extern ErrorHandlerFn ErrorHandler;  // 0x0078def4
 
 extern UserHeap* systemHeap;   // 0x007aaf8c
-extern UserHeap* objectCache;  // 0x007e3738 ObjectTypeManager::objectCache, here until that class is ported
+extern UserHeap* objectCache;  // 0x007e3738 ObjectTypeManager::objectCache, the objects' heap (ObjectTypeManager::init makes it)
 
 constexpr int32_t HEAP_NO_COMMIT = -0x4522ffff;    // 0xbadd0001 commitHeap with all of it committed
 constexpr int32_t HEAP_TOO_BIG = -0x4522fff9;      // 0xbadd0007 commitHeap past the reservation

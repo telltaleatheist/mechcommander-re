@@ -200,6 +200,12 @@ The other FIX (bug)s stop crashes and reads past memory and are always on.
 | FIX (A) | `src/sprite/mactor.cpp` `MechActor::render` | `0x0063df50` | No shadow file read leaves no shadow frame: nothing is drawn, where the original draws from address 0. The element's type name (the mech's type number) kept to its 8 bytes, as Arm's. |
 | FIX (A) | `src/sprite/mactor.cpp` `MechActor::update` | `0x0063eaa0` | The jump skips the pilot when the object has none, and reads a missing jump height table as flat (the original reads address 0 on); every mech in the game has both. |
 | FIX (A) | `src/sprite/mactor.cpp` `MechActor::drawBars`, `drawTargetDamage` | `0x006400c0`, `0x00640360` | The bar's polygon fields the original leaves as stack bytes cleared (the draw reads none); no mech list (none before step 5) is none to walk. `drawTargetDamage` is never called. |
+| FIX (A) | `src/Object/objtype.cpp` `ObjectTypeManager::load` | `0x0068fb50` | Kind 13 has no case: the original takes the type id itself as the type's address and writes through it (+0x24, +0x4), and crashes; here nothing is made. Kind -1 and kinds with no class (10) call Fatal and then go on the same way; here they return nothing after the Fatal. The disc has 7 packets of kind 13; nothing in the game loads them (docs/objects.md). |
+| FIX (A) | `src/Object/objtype.cpp` `ObjectTypeManager::load` | `0x0068fb50` | With the types' heap full the original calls the new type's reader through a null pointer; here load returns nothing. |
+| FIX (A) | `src/Object/objtype.cpp` `unitAlignmentByte` (the mech, vehicle and elemental readers) | `0x00674e50`, `0x006693b0`, `0x0065a980` | A unit's Type or Alignment of 2 or more indexes past the two bytes on the reader's stack it picks from, into the caller's frame; here 0. The disc's units use 0 and 1. |
+| FIX (A) | `src/Object/mech.cpp`, `gvehicl.cpp`, `elemntl.cpp` the readers' Name | `0x00674e50`, `0x006693b0`, `0x0065a980` | Without a Name the original copies its uninitialized stack buffer as the name; here the name starts empty. Every unit on the disc has one. |
+| FIX (A) | `src/Object/laser.cpp` `LaserType::init` | `0x00673240` | Without a types' heap (only outside a mission) the original writes the stages through its null tables; here the reader fails with its "no memory" result, 0xdcdc0001. |
+| FIX (A) | `src/Object/mech.cpp` `BattleMechType::loadHotSpots` | `0x006760a0` | The frame counts' allocation isn't checked: with the types' heap full the original writes through null; here the reader fails (-0x5fff4). |
 
 ## Candidates
 

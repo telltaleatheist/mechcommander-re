@@ -691,3 +691,38 @@ A mission script keeps each string it uses under its own text in the same table 
 letter, such as `"g"`, finds a variable named `g` there, if the script has one, and turns it into the letter: the
 variable then has no room of its own when the script runs, so it shares another variable's, and setting one changes
 both. With an array beside it the game can crash. A script with one-letter variable names (a mod's, say) can hit it.
+
+## A mech's "yield time" in a traffic jam is a whole number, not the file's value
+
+When mechs block each other, each waits a while before giving way. The mech's file can set that wait
+(`CrashYieldTime`, 2 seconds by default), but the game throws the file's number away and uses the last whole number
+it read just before it (the `CrashBlockPath` setting, 0 or 1) instead. No mech on the disc sets it, so all of them
+wait the default 2 seconds; a modded mech that sets it gets 0 or 1 second.
+
+## A vehicle's acceleration is always five times its top speed
+
+Vehicle files give a top speed and an acceleration, but the game ignores the acceleration and sets it to five times
+the top speed: every vehicle reaches full speed in a fifth of a second of game time.
+
+## Asking for a unit type that's already loaded gives nothing
+
+The game's type loader returns nothing for a type it has already read, rather than the type itself. Everything that
+needs a type asks through a second routine that looks in the list first, so the game never trips on it.
+
+## Bridges without a light wall damage level get half of nothing
+
+A bridge's walls have three strengths. The medium wall, when the file leaves it out, gets half the heavy wall's; the
+light wall, left out, gets half of its own unset value, which is 0. A light bridge wall with no level in its file
+falls at the first hit.
+
+## The camera drone has no size
+
+The camera drone (the floating spotter some missions give you) has an extent of -1 meters, where every other type's
+is 0 or more.
+
+## Pop-up turrets never set their damage effects
+
+A pop-up turret's file can name effects for being blown up, normal and damaged. The game sets all three back to
+"none" whenever the turret has no closed damage level, which looks like the wrong check (it should test the effects
+themselves). No turret on the disc has a closed damage level, so every turret's three effects are "none" (and the
+disc's turrets give "none" for them anyway).
