@@ -110,6 +110,17 @@ add_library(mcgcore STATIC
   src/sprite/elmtree.cpp
   src/sprite/lactor.cpp
   src/sprite/mactor.cpp
+  src/abl/ablmem.cpp
+  src/abl/ablscan.cpp
+  src/abl/ablsymt.cpp
+  src/abl/ablerr.cpp
+  src/abl/ablexec.cpp
+  src/abl/abldecl.cpp
+  src/abl/ablexpr.cpp
+  src/abl/ablstmt.cpp
+  src/abl/ablrtn.cpp
+  src/abl/ablenv.cpp
+  src/abl/ablstd.cpp
   src/Appear/appear.cpp
   src/Appear/apprtype.cpp
   src/Appear/lineappr.cpp
@@ -180,7 +191,7 @@ add_test(NAME mcgtests COMMAND mcgtests)
 
 # The differential tests (tests/differential, docs/testing.md): the original exe's functions run in the Unicorn
 # emulator beside the port, reached through this C interface.
-add_library(mcgprobe SHARED tests/probe.cpp)
+add_library(mcgprobe SHARED tests/probe.cpp tests/probe_abl.cpp)
 target_link_libraries(mcgprobe PRIVATE mcgcore)
 
 # One TEST per differential script, so they run through the test ledger like the rest. They need the player's

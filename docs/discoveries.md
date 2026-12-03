@@ -602,3 +602,49 @@ When a frame takes long enough for a mech's animation to move several steps, the
 wrongly: it divides the time by the steps instead of taking the steps away, so most of what was left over is lost.
 After a slow frame a mech's animation runs a little behind the time that passed. The rebuild keeps this
 (`appearance.md`, "Mech appearances").
+
+## Mission scripts divide whole numbers as whole numbers
+
+In the language the missions and the AI are written in (ABL, `docs/abl.md`), `7 / 2` is 3, not 3.5: dividing one
+whole number by another drops the fraction, as multiplying them gives a whole number. Only a real number on either
+side gives a real result.
+
+## Mission scripts can't write numbers with an exponent
+
+`1.5e3` is an error ("Invalid exponent") however it is written: after the `e` the compiler looks at the `e` again
+instead of the digits. The same error comes from a number at the very end of a script with no line break after it.
+A whole number too big to hold, such as 99999999999, isn't an error at all: it quietly becomes another number.
+
+## An include swallows the rest of its line
+
+`#include_ "file.abi" x = 5;` reads the file and drops the `x = 5;`: whatever follows an include on its line is
+lost.
+
+## `assert` and `print` do nothing in the game
+
+The scripts' `assert` and `print` calls are checked and then left out of the compiled script: they are only kept
+with the developers' debugger, which the game never starts (or after `#assert_on` / `#print_on`, which no script
+on the disc uses).
+
+## Eternal variables are shared by every script in a mission
+
+A variable declared `eternal` lives in one place for the whole mission: the mission's own script and every pilot's
+brain see the same one. Two scripts declaring the same eternal name can't be loaded together ("Redefined
+identifier").
+
+## `not` works on numbers
+
+`not` checks nothing: `not 3` compiles and is a whole number. And `and` binds tighter than a comparison, so
+`a == 1 and b == 2` is an error without parentheses; the disc's scripts always write `(a == 1) and (b == 2)`.
+
+## A few missions whose scripts don't compile
+
+Five of the 108 mission files on the disc stop with a script error when loaded, the same in the original and here:
+the three demo missions (E3_0101, E3_0203, MISE303, whose pilots' brains use names the included `UBInit.abi`
+doesn't have), MIS0801, and the multiplayer MP0304, which includes `MP3_4VAR.ABI`, a file not on the disc. 181
+more scripts on the disc are named by no mission at all, and 115 of those don't compile either: leftovers.
+
+## An unclosed comment hangs the compiler
+
+A `/*` with no `*/` after it never ends: the compiler is looking for a character the end of the file never has,
+and reads on forever.
