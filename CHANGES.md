@@ -17,5 +17,9 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   rebuild plays each from its side (`docs/sound.md`).
 - In Desperate Measures's campaign, a tune asked for while it was already playing started over with a fresh fade
   in; the rebuild keeps it playing.
+- Had a palm or a tree been shown in one of its states at certain facings, the game would have kept naming a
+  picture it had thrown away, and the end of the mission could then crash with "Heap check failed" (whether the game
+  ever shows trees that way is still to be checked); the rebuild forgets the picture everywhere when it throws it
+  away (`docs/appearance.md`).
 - The fixes that change play can be turned off to hear the game as it shipped: `bugfixes = 0` in `mcg.cfg` (the
   rebuild's settings file, in its write folder), or `--original` on the command line.

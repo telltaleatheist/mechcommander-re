@@ -98,6 +98,17 @@ add_library(mcgcore STATIC
   src/Vfx/vfxtile.cpp
   src/Vfx/encode_vfx.cpp
   src/sprite/vfxshape.cpp
+  src/sprite/sprtmgr.cpp
+  src/sprite/sprite.cpp
+  src/sprite/actor.cpp
+  src/sprite/gvactor.cpp
+  src/sprite/puactor.cpp
+  src/sprite/armactor.cpp
+  src/sprite/bactor.cpp
+  src/sprite/spritree.cpp
+  src/sprite/elmtree.cpp
+  src/Appear/apprtype.cpp
+  src/Appear/lineappr.cpp
   src/crt/qsort.cpp
   src/gui/aanim.cpp
   src/gui/afont.cpp
@@ -150,6 +161,7 @@ add_executable(mcgtests
   tests/test_vfx_font_bounds.cpp
   tests/test_picture_bounds.cpp
   tests/test_shape_bounds.cpp
+  tests/test_appearance_teardown.cpp
   tests/test_drawlist.cpp
   tests/test_shell.cpp
   tests/test_input.cpp

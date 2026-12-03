@@ -94,7 +94,9 @@ The other fields: `+0x1c` the first block, `+0x20` the end marker, `+0x28` the s
     beside it, in ordinary memory (16 bytes before it hold the block's address); `heapObjectDelete` frees both. The
     class's `operator new` is `noexcept`, so a full heap gives nullptr as the original's did.
   The heap's memory then matches the original's byte for byte, except inside those objects' blocks (the original's
-  held its pointers; the port's stay as the heap left them). The terrain's tests compare it so.
+  held its pointers; the port's stay as the heap left them). The terrain's tests compare it so. A `Shape` let go
+  (MC1-44) writes the original's bytes into its block first, since later blocks keep what was there
+  (`appearance.md`, "Memory").
 - **The files' memory (MC1-47).** The files take their memory from `systemHeap`, as the original's do, so the heap
   fills as it did (`Heap.h`'s helpers, "running" being `systemHeap` made and its `heapSize` not 0):
   - `File`, `FitIniFile` and `PacketFile` objects (`File::operator new`, `0x006453a0`): a block of the original's size

@@ -1,5 +1,6 @@
 // C entry points over ported functions, loaded by tests/differential/*.py to compare them with the original x86
 // code running in the emulator (docs/testing.md, Differential tests). Each takes plain C types.
+#include <csetjmp>
 #include <cstdint>
 #include <cstdlib>
 
@@ -440,6 +441,9 @@ PROBE void probe_lzc_state(uint8_t* table, uint32_t* out) {
 #include "crt/qsort.h"
 
 static std::string heapOutput;  // walkHeap's lines and ErrorHandler's calls, as the test's stubs record them
+// Set while a call runs that stops at a heap's damage report, as the game's Fatal stops it (probe_atl_destroy,
+// probe_sm_destroy): the report jumps back out of the call.
+static std::jmp_buf* heapStop = nullptr;
 PROBE void probe_heap_hooks() {
   heapDebugOutput = [](const char* line) { heapOutput += line; };
   ErrorHandler = [](uint32_t code, const char* message, const char* message2) {
@@ -448,6 +452,7 @@ PROBE void probe_heap_hooks() {
     heapOutput += head;
     heapOutput += message ? message : "(null)";
     heapOutput += message2 ? "|+" : "|";
+    if (heapStop != nullptr) std::longjmp(*heapStop, 1);
   };
 }
 PROBE const char* probe_heap_output() { return heapOutput.c_str(); }
@@ -2978,3 +2983,339 @@ PROBE int32_t probe_cam_list(uint32_t* out, int32_t room) {
   return n;
 }
 PROBE void probe_cam_set_z(float z) { camProbe.position.z = z; }
+
+// The appearance types (src/Appear, src/sprite, MC1-44): the sprite manager and the type list made as the game
+// makes them, each type's frames asked for, and what they hold in the original's layout.
+#include "Appear/apprtype.h"
+#include "Appear/lineappr.h"
+#include "sprite/actor.h"
+#include "sprite/armactor.h"
+#include "sprite/bactor.h"
+#include "sprite/elmtree.h"
+#include "sprite/gvactor.h"
+#include "sprite/puactor.h"
+#include "sprite/sprite.h"
+#include "sprite/spritree.h"
+#include "sprite/sprtmgr.h"
+#include "Sound/soundsys.h"
+namespace {
+Camera apprEye;  // Camera's operator new is its list's heap's: a plain one here
+uint32_t dataAddr(const void* p) { return p ? spriteManager->dataHeap->addressOf(p) : 0; }
+uint32_t shapeAddr(const void* p) { return p ? spriteManager->shapeHeap->addressOf(p) : 0; }
+uint32_t shapeBlock(const Shape* s) { return heapObjectAddress(spriteManager->dataHeap, s); }
+void put32(uint8_t* out, int off, uint32_t v) { std::memcpy(out + off, &v, 4); }
+}  // namespace
+PROBE void probe_appr_setup(const char* path, const char* cdPath, int32_t use90, int32_t demo) {
+  std::snprintf(spritePath, sizeof spritePath, "%s", path);
+  std::snprintf(CDspritePath, sizeof CDspritePath, "%s", cdPath);
+  use90PixelSprite = use90;
+  InDemo = demo;
+}
+// The camera: -1 none, else one whose cameraScale is `scale` (1 zoomed out).
+PROBE void probe_appr_eye(int32_t scale) {
+  if (scale < 0) {
+    eye = nullptr;
+  } else {
+    apprEye.cameraScale = scale;
+    eye = &apprEye;
+  }
+}
+PROBE int32_t probe_sm_init(uint32_t shapeSize, uint32_t dataSize, const char* name) {
+  spriteManager = new SpriteManager;
+  return spriteManager->init(shapeSize, dataSize, name);
+}
+// Returns 1 when a heap's damage report stopped it (the game's Fatal; what it was doing is left as it was).
+PROBE int32_t probe_sm_destroy() {
+  std::jmp_buf stop;
+  heapStop = &stop;
+  if (setjmp(stop) != 0) {
+    heapStop = nullptr;
+    return 1;
+  }
+  spriteManager->destroy();
+  heapStop = nullptr;
+  delete spriteManager;
+  spriteManager = nullptr;
+  return 0;
+}
+PROBE void probe_sm_heaps(HeapManager** out) {
+  out[0] = spriteManager->shapeHeap;
+  out[1] = spriteManager->dataHeap;
+}
+// The manager's 0x40 bytes as the original's (its two heaps' objects, plain allocations, left 0), and the gRestartRender,
+// dumpedRecent, dynamicFrameTiming globals.
+PROBE void probe_sm_image(uint8_t* out, uint32_t* globals) {
+  SpriteManager* m = spriteManager;
+  std::memset(out, 0, 0x40);
+  put32(out, 8, uint32_t(m->numShapeFiles));
+  put32(out, 0xc, m->shapeHeapSize);
+  put32(out, 0x10, dataAddr(m->shapeFiles90.words));
+  put32(out, 0x14, dataAddr(m->shapeFiles.words));
+  for (int i = 0; i < 4; i++) {
+    put32(out, 0x18 + 4 * i, m->mechFiles[i].words ? systemHeap->addressOf(m->mechFiles[i].words) : 0);
+    put32(out, 0x28 + 4 * i, m->mechFiles90[i].words ? systemHeap->addressOf(m->mechFiles90[i].words) : 0);
+  }
+  put32(out, 0x38, shapeBlock(m->lruHead));
+  put32(out, 0x3c, shapeBlock(m->lruTail));
+  globals[0] = uint32_t(gRestartRender);
+  globals[1] = uint32_t(dumpedRecent);
+  globals[2] = uint32_t(dynamicFrameTiming);
+}
+// Each Shape in the LRU list, oldest first: its block, then its 0x14 bytes as the original's. Returns the count.
+PROBE int32_t probe_sm_lru(uint32_t* out, int32_t room) {
+  int32_t n = 0;
+  for (Shape* s = spriteManager->lruHead; s != nullptr && n + 6 <= room; s = s->next) {
+    out[n++] = shapeBlock(s);
+    out[n++] = shapeAddr(s->frameList);
+    out[n++] = shapeAddr(s->stupidHeader);
+    out[n++] = s->lastTurnUsed;
+    out[n++] = shapeBlock(s->next);
+    out[n++] = s->owner ? AppearanceType::blockOf(s->owner) : s->orphanOwner;
+  }
+  return n / 6;
+}
+// The open packet files' objects in systemHeap (their blocks, the original's File objects there).
+PROBE int32_t probe_sm_files(uint32_t* out) {
+  int32_t n = 0;
+  SpriteManager* m = spriteManager;
+  for (PacketFileTable* t : {&m->shapeFiles90, &m->shapeFiles}) out[n++] = (*t)[0] ? fileObjectBlock((*t)[0]) : 0;
+  for (int k = 0; k < 2; k++)
+    for (int i = 0; i < 4; i++) {
+      PacketFileTable& t = k == 0 ? m->mechFiles[i] : m->mechFiles90[i];
+      for (int j = 0; j < 25; j++) out[n++] = t.ptrs && t[j] ? fileObjectBlock(t[j]) : 0;
+    }
+  return n;
+}
+PROBE int32_t probe_atl_init(const char* name, uint32_t size) {
+  appearanceTypeList = new AppearanceTypeList;
+  return appearanceTypeList->init(name, size);
+}
+// Returns 1 when a heap's damage report stopped it, as probe_sm_destroy.
+PROBE int32_t probe_atl_destroy() {
+  std::jmp_buf stop;
+  heapStop = &stop;
+  if (setjmp(stop) != 0) {
+    heapStop = nullptr;
+    return 1;
+  }
+  appearanceTypeList->destroy();
+  heapStop = nullptr;
+  delete appearanceTypeList;
+  appearanceTypeList = nullptr;
+  return 0;
+}
+PROBE HeapManager* probe_atl_heap() { return AppearanceTypeList::appearanceHeap; }
+// The list's 0xc bytes as the original's.
+PROBE void probe_atl_image(uint32_t* out) {
+  AppearanceTypeList* l = appearanceTypeList;
+  out[0] = AppearanceType::blockOf(l->head);
+  out[1] = AppearanceType::blockOf(l->tail);
+  out[2] = l->spriteFile ? fileObjectBlock(l->spriteFile) : 0;
+}
+PROBE AppearanceType* probe_atl_get(uint32_t id, int32_t keep) { return appearanceTypeList->getAppearance(id, keep); }
+PROBE int32_t probe_atl_remove(AppearanceType* t) { return appearanceTypeList->removeAppearance(t); }
+PROBE uint32_t probe_appr_block(AppearanceType* t) { return AppearanceType::blockOf(t); }
+// A type's bytes as the original's (its vtable left 0); returns its class (the id's top byte), 0 for unknown.
+PROBE int32_t probe_appr_image(AppearanceType* t, uint8_t* out) {
+  std::memset(out, 0, 0x58);
+  put32(out, 4, uint32_t(t->numUsers));
+  put32(out, 8, t->appearanceNum);
+  put32(out, 0xc, AppearanceType::blockOf(t->next));
+  put32(out, 0x10, uint32_t(t->keep));
+  put32(out, 0x14, heapObjectAddress(spriteManager->dataHeap, t->usersHead));
+  put32(out, 0x18, heapObjectAddress(spriteManager->dataHeap, t->usersTail));
+  put32(out, 0x1c, uint32_t(t->upperLeftX));
+  put32(out, 0x20, uint32_t(t->upperLeftY));
+  put32(out, 0x24, uint32_t(t->lowerRightX));
+  put32(out, 0x28, uint32_t(t->lowerRightY));
+  if (auto* v = dynamic_cast<VFXAppearanceType*>(t)) {
+    put32(out, 0x2c, dataAddr(v->states));
+    put32(out, 0x30, dataAddr(v->subStates));
+    put32(out, 0x34, dataAddr(v->shapes.words));
+    out[0x38] = v->numStates, out[0x39] = v->scaled;
+    std::memcpy(out + 0x3a, &v->numShapes, 2);
+    put32(out, 0x3c, uint32_t(v->delta));
+    return 2;
+  }
+  if (auto* v = dynamic_cast<GVAppearanceType*>(t)) {
+    put32(out, 0x2c, dataAddr(v->states));
+    put32(out, 0x30, dataAddr(v->shapes.words));
+    put32(out, 0x34, v->numParts);
+    std::memcpy(out + 0x38, &v->turretOffset, 4);
+    put32(out, 0x3c, v->numShapes);
+    put32(out, 0x40, uint32_t(v->fourStates));
+    return 5;
+  }
+  if (auto* v = dynamic_cast<PUAppearanceType*>(t)) {
+    put32(out, 0x2c, dataAddr(v->states));
+    put32(out, 0x30, dataAddr(v->shapes.words));
+    out[0x34] = v->scaled;
+    put32(out, 0x38, v->numShapes);
+    return 9;
+  }
+  if (auto* v = dynamic_cast<ArmAppearanceType*>(t)) {
+    put32(out, 0x2c, dataAddr(v->data));
+    put32(out, 0x30, dataAddr(v->shapes.words));
+    out[0x34] = v->checkForHeader;
+    put32(out, 0x38, v->numShapes);
+    return 6;
+  }
+  if (auto* v = dynamic_cast<VFXBuildingAppearanceType*>(t)) {
+    put32(out, 0x2c, dataAddr(v->shapes.words));
+    put32(out, 0x30, v->numFrames);
+    put32(out, 0x34, dataAddr(v->animStates));
+    put32(out, 0x38, v->numAnimStates);
+    put32(out, 0x3c, v->numShapes);
+    return 7;
+  }
+  if (auto* v = dynamic_cast<LineAppearanceType*>(t)) {
+    put32(out, 0x2c, v->states && v->lineHeap ? v->lineHeap->addressOf(v->states) : 0);
+    return 4;
+  }
+  if (auto* v = dynamic_cast<SpriteTree*>(t)) {
+    put32(out, 0x2c, dataAddr(v->info));
+    put32(out, 0x30, dataAddr(v->gestures));
+    put32(out, 0x34, dataAddr(v->special));
+    put32(out, 0x38, dataAddr(v->shapes.words));
+    put32(out, 0x3c, v->legFile), put32(out, 0x40, v->torsoFile);
+    put32(out, 0x44, v->rightArmFile), put32(out, 0x48, v->leftArmFile);
+    put32(out, 0x4c, dataAddr(v->transitions));
+    put32(out, 0x50, uint32_t(v->preloaded));
+    put32(out, 0x54, uint32_t(v->numShapes));
+    return 1;
+  }
+  if (auto* v = dynamic_cast<ElementalTree*>(t)) {
+    put32(out, 0x2c, dataAddr(v->gestures));
+    put32(out, 0x30, v->numGestures);
+    put32(out, 0x34, dataAddr(v->shapes.words));
+    put32(out, 0x38, dataAddr(v->jumpMaxDistance));
+    put32(out, 0x3c, v->numShapes);
+    return 8;
+  }
+  return 0;
+}
+// A line type's own heap.
+PROBE HeapManager* probe_appr_line_heap(AppearanceType* t) {
+  auto* v = dynamic_cast<LineAppearanceType*>(t);
+  return v ? v->lineHeap : nullptr;
+}
+// The frames asked for: each returns the Shape's block (0 for none).
+PROBE uint32_t probe_vfx_get_shape(AppearanceType* t, int32_t state, int32_t sub, int32_t rot, float* rate,
+                                   int32_t* flip) {
+  return shapeBlock(static_cast<VFXAppearanceType*>(t)->getShape(state, uint8_t(sub), rot, 0, *rate, *flip));
+}
+PROBE uint32_t probe_gv_get_shape(AppearanceType* t, int32_t state, int32_t rot, int32_t part, float* rate) {
+  return shapeBlock(static_cast<GVAppearanceType*>(t)->getShape(state, rot, part, *rate));
+}
+PROBE uint32_t probe_pu_get_shape(AppearanceType* t, int32_t state, int32_t rot, int32_t part, float* rate) {
+  return shapeBlock(static_cast<PUAppearanceType*>(t)->getShape(state, rot, part, *rate));
+}
+PROBE uint32_t probe_arm_get_shape(AppearanceType* t, int32_t rot, float* rate, int32_t* flip) {
+  return shapeBlock(static_cast<ArmAppearanceType*>(t)->getShape(rot, 0, *rate, *flip));
+}
+PROBE uint32_t probe_bld_get_shape(AppearanceType* t, uint32_t frame, int32_t tile) {
+  auto* v = static_cast<VFXBuildingAppearanceType*>(t);
+  return shapeBlock(tile ? v->getTileShape(frame) : v->getShape(frame));
+}
+PROBE uint32_t probe_tree_get_gesture(AppearanceType* t, int32_t g, int32_t part, float rot, int32_t* flip,
+                                      float* rate, int32_t use90) {
+  return shapeBlock(static_cast<SpriteTree*>(t)->getGesture(g, part, rot, 0.0f, *flip, *rate, 0, use90));
+}
+PROBE void probe_tree_set_gesture(AppearanceType* t, int32_t g, int32_t part, float rot, int32_t* flip, float* rate) {
+  static_cast<SpriteTree*>(t)->setGesture(g, part, rot, 0.0f, *flip, *rate);
+}
+PROBE void probe_tree_preload(AppearanceType* t) { static_cast<SpriteTree*>(t)->preloadGestures(0, 0.0f); }
+PROBE uint32_t probe_elm_get_gesture(AppearanceType* t, int32_t g, float rot, float* rate) {
+  return shapeBlock(static_cast<ElementalTree*>(t)->getGesture(g, rot, *rate, 0));
+}
+PROBE void probe_elm_set_gesture(AppearanceType* t, int32_t g, float rot, float* rate) {
+  static_cast<ElementalTree*>(t)->setGesture(g, rot, *rate);
+}
+// A Shape's table (its frames, in the shape heap): the address and the port's pointer, by block.
+PROBE const uint8_t* probe_sm_shape_table(uint32_t block) {
+  for (Shape* s = spriteManager->lruHead; s != nullptr; s = s->next)
+    if (shapeBlock(s) == block) return s->frameList;
+  return nullptr;
+}
+PROBE int32_t probe_sprite_gesture_init(uint8_t* block, int32_t gesture, uint8_t** out) {
+  SpriteGesture g;
+  const int32_t r = g.init(block, gesture);
+  out[0] = g.data, out[1] = g.shapes;
+  return r;
+}
+// An appearance standing in for MC1-48's: the class the type's removeShape looks at, its block in the types' heap
+// (0x100 bytes on both sides), each of its frame fields set to the Shape whose block is `shapeBlock` (0 none), and
+// added to the type's users.
+namespace {
+Shape* shapeByBlock(uint32_t block) {
+  for (Shape* s = spriteManager->lruHead; s != nullptr; s = s->next)
+    if (shapeBlock(s) == block) return s;
+  return nullptr;
+}
+template <class A>
+Appearance* newAppearance() {
+  void* p = heapObjectNew(AppearanceTypeList::appearanceHeap, sizeof(A), 0x100);
+  return p ? new (p) A : nullptr;  // none in a full heap
+}
+}  // namespace
+PROBE Appearance* probe_appr_user_add(AppearanceType* t, uint32_t shapeBlock) {
+  Shape* s = shapeByBlock(shapeBlock);
+  Appearance* a = nullptr;
+  if (dynamic_cast<VFXAppearanceType*>(t)) {
+    auto* v = static_cast<VFXAppearance*>(a = newAppearance<VFXAppearance>());
+    if (v != nullptr) v->currentShape = s;
+  } else if (dynamic_cast<GVAppearanceType*>(t)) {
+    auto* v = static_cast<GVAppearance*>(a = newAppearance<GVAppearance>());
+    if (v != nullptr) v->bodyShape = v->turretShape = s;
+  } else if (dynamic_cast<PUAppearanceType*>(t)) {
+    auto* v = static_cast<PUAppearance*>(a = newAppearance<PUAppearance>());
+    if (v != nullptr) v->currentShape = s;
+  } else if (dynamic_cast<ArmAppearanceType*>(t)) {
+    auto* v = static_cast<ArmAppearance*>(a = newAppearance<ArmAppearance>());
+    if (v != nullptr) v->currentShape = s;
+  } else if (dynamic_cast<VFXBuildingAppearanceType*>(t)) {
+    auto* v = static_cast<VFXBuildingAppearance*>(a = newAppearance<VFXBuildingAppearance>());
+    if (v != nullptr) v->currentShape = v->tileShape = s;
+  } else if (dynamic_cast<SpriteTree*>(t)) {
+    auto* v = static_cast<MechAppearance*>(a = newAppearance<MechAppearance>());
+    if (v != nullptr) v->legShape = v->torsoShape = v->rightArmShape = v->leftArmShape = s;
+  } else if (dynamic_cast<ElementalTree*>(t)) {
+    auto* v = static_cast<ElementalAppearance*>(a = newAppearance<ElementalAppearance>());
+    if (v != nullptr) v->setCurrentShape(s);
+  } else {
+    a = newAppearance<VFXAppearance>();
+  }
+  if (a != nullptr) t->addUsers(a);
+  return a;
+}
+// The appearance's frame fields, as the Shapes' blocks, in the original's order of offsets. Returns how many.
+PROBE int32_t probe_appr_user_fields(AppearanceType* t, Appearance* a, uint32_t* out) {
+  int32_t n = 0;
+  if (dynamic_cast<VFXAppearanceType*>(t)) out[n++] = shapeBlock(static_cast<VFXAppearance*>(a)->currentShape);
+  if (dynamic_cast<GVAppearanceType*>(t)) {
+    out[n++] = shapeBlock(static_cast<GVAppearance*>(a)->bodyShape);
+    out[n++] = shapeBlock(static_cast<GVAppearance*>(a)->turretShape);
+  }
+  if (dynamic_cast<PUAppearanceType*>(t)) out[n++] = shapeBlock(static_cast<PUAppearance*>(a)->currentShape);
+  if (dynamic_cast<ArmAppearanceType*>(t)) out[n++] = shapeBlock(static_cast<ArmAppearance*>(a)->currentShape);
+  if (dynamic_cast<VFXBuildingAppearanceType*>(t)) {
+    out[n++] = shapeBlock(static_cast<VFXBuildingAppearance*>(a)->currentShape);
+    out[n++] = shapeBlock(static_cast<VFXBuildingAppearance*>(a)->tileShape);
+  }
+  if (dynamic_cast<SpriteTree*>(t)) {
+    auto* m = static_cast<MechAppearance*>(a);
+    for (Shape* s : {m->legShape, m->torsoShape, m->rightArmShape, m->leftArmShape}) out[n++] = shapeBlock(s);
+  }
+  if (dynamic_cast<ElementalTree*>(t)) out[n++] = static_cast<ElementalAppearance*>(a)->currentShapeBlock;
+  return n;
+}
+PROBE void probe_appr_user_remove(AppearanceType* t, Appearance* a) { t->removeUsers(a); }
+PROBE uint32_t probe_appr_user_block(Appearance* a) { return AppearanceType::blockOf(a); }
+// LineAppearanceType's own init (never called by the game) on packet `packet` of the list's sprite file; `size`
+// gets the packet's size.
+PROBE int32_t probe_line_init(AppearanceType* t, int32_t packet, uint32_t* size) {
+  PacketFile* f = appearanceTypeList->spriteFile;
+  f->seekPacket(packet);
+  *size = uint32_t(f->getPacketSize());
+  return static_cast<LineAppearanceType*>(t)->initLine(f, *size, 0);
+}

@@ -465,10 +465,41 @@ edge the camera is put back onto it, and past a corner onto the corner (`camera.
 
 A camera file without MinScrollSpeed was meant to get a default scroll speed. The code sets the distance threshold
 to 90 instead, and leaves the scroll speed as it was (`camera.md`). Whether any of the game's camera files lacks
-the line is still to be checked, when the game's cameras are loaded (MC1-44).
+the line is still to be checked, when the game's cameras are loaded.
 
 ## Fog over the ground comes in steps by corners
 
 A square of ground is shaded by how many of its four corners your side can see: none is black, four is clear, and
 one to three are darker or lighter shades from the palette's fade tables. That is why the edge of the explored area
 looks stepped (`terrain.md`, "Drawing").
+
+## A few animations run one frame past their pictures
+
+Some explosions and effects (and possibly a few vehicles and a building) are told to play more frames than their
+picture sets hold real pictures. The last frame then shows the picture set's own index read as a picture: a thin
+one-row line, sometimes wider than the screen, for as long as the animation stays on that frame (some loop, some
+hold their last). The rebuild draws it the same way inside the screen (`appearance.md`, "Shapes whose offset is 0").
+
+## Beams were never used
+
+The game has a kind of look for beams drawn as colored lines, with its own loader. No unit in the game uses one, and
+the loader is never reached: the game's table of functions for that kind points at the plain one instead. Had a
+mod added one, it would load with no colors (`appearance.md`, "Line types").
+
+## Memory for unit pictures is handed back unevenly
+
+When the game lets go of how a kind of thing looks, it hands back only part of the memory it used: an effect keeps
+all but the first entry of its list of who uses it, and a building keeps its animation steps. Over a long campaign
+this memory stays taken until the game clears its picture memory. The rebuild keeps this, so the game runs out of
+picture memory at the same moments (`appearance.md`, "Quirks kept").
+
+## Trees that could crash the end of a mission
+
+The palm and four of the trees have, in one of their states, two facings whose picture is empty. Shown that way, the
+empty picture is stored without saying which kind of object it belongs to: it keeps the label of whatever picture
+used that memory before. When memory runs short and the game throws the picture away, it tells the wrong object, so
+the tree keeps pointing at the thrown-away memory. When the tree's kind is unloaded at the end of the mission, the
+game writes into that memory, and if something else now lives there the game's memory check stops it with "Heap
+check failed". Whether trees are ever shown in that state is still to be checked (`appearance.md`, "Tables naming a
+frame let go").
+

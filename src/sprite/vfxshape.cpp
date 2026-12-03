@@ -3,7 +3,10 @@
 
 #include <cstring>
 
+#include "Appear/apprtype.h"
 #include "Vfx/vfx.h"
+#include "fixes/fixes.h"
+#include "sprite/sprtmgr.h"
 
 // MCX.EXE 2.99.7.2601 @ 0x006b4f50 ?init@Shape@@QAEJPAEPAVAppearanceType@@J@Z (Shape::init)
 // The table is the block itself when it starts "1.10", else what follows a 6-byte head. Returns 0; -1 for a table
@@ -29,7 +32,7 @@ int32_t Shape::init(uint8_t* fileBlock, AppearanceType* appearance, int32_t shap
   if (count == 0) return -1;
   int32_t first;
   std::memcpy(&first, frameList + 8, 4);
-  owner = appearance;
+  setOwner(appearance);
   if (first >= shapeSize) {
     frameList = nullptr;
     hold.release();
@@ -41,4 +44,23 @@ int32_t Shape::init(uint8_t* fileBlock, AppearanceType* appearance, int32_t shap
     return -4;
   }
   return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006b4f00 ?destroy@Shape@@QAEXXZ (Shape::destroy)
+// Its owner forgets it, then its block goes back to the shape heap: the whole block when a 6-byte head came first.
+// Quirk (kept): a table init dropped (-3, -4) frees nothing, its block staying taken.
+void Shape::destroy() {
+  if (owner != nullptr) owner->removeShape(this);
+  // FIX (bug): the frame cleared from every type's table too, so none keeps naming it once it is freed (the
+  // original's next destroy of that type writes into the freed block: docs/appearance.md, "Tables naming a frame
+  // let go").
+  if (mcfix::bugFixes()) spriteManager->dropFromTables(this);
+  hold.release();
+  if (stupidHeader != nullptr) {
+    spriteManager->freeShapeRAM(stupidHeader);
+    frameList = nullptr;
+    return;
+  }
+  spriteManager->freeShapeRAM(frameList);
+  frameList = nullptr;
 }

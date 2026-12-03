@@ -195,11 +195,12 @@ the test's window.
   the object's current state, from the object's data, then wraps it or holds it on the last frame.
 
 So an offset-0 entry is drawn exactly when an object's state has more frames than its table has real shapes.
-Answering that for every object needs the appearance types and the object data, which the appearance port (epic 4)
-reads. That port is the place to check it, object by object.
+**Settled (MC1-44, `appearance.md`, "Shapes whose offset is 0"):** 36 states reach one, each time the table's last or
+only entry: three VFX appearances for sure (shape packets 476, 477, 596), and vehicles and a building whose
+animation MC1-48 ports and confirms. `tools/analysis/appearance_frames.py` lists them.
 
-Until then, the port draws these entries as the original does: the same pixels inside the window
-(`diff_sprites_all` draws every one of them), nothing outside it.
+The port draws these entries as the original does: the same pixels inside the window (`diff_sprites_all` draws every
+one of them), nothing outside it.
 
 ## Damaged shapes (MC1-37)
 

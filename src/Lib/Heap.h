@@ -107,6 +107,8 @@ class UserHeap : public HeapManager {
 // heap is full, as the original's new then answered; the class's operator new is noexcept, so nothing is made.
 void* heapObjectNew(UserHeap* heap, size_t size, uint32_t originalSize) noexcept;
 void heapObjectDelete(UserHeap* heap, void* p) noexcept;
+// The port's side of such an object let go, its block left in the heap (a heap that goes with it). No destructor.
+void heapObjectAbandon(void* p) noexcept;
 // The heap's block for such an object (its 32-bit address), 0 for nullptr.
 uint32_t heapObjectAddress(UserHeap* heap, const void* p) noexcept;
 

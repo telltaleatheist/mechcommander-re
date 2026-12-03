@@ -81,3 +81,5 @@ TEST(diff_terrain_all) { EXPECT(run_script("test_terrain_all.py")); }
 TEST(diff_camera) { EXPECT(run_script("test_camera.py")); }
 TEST(diff_terrain_draw) { EXPECT(run_script("test_terrain_draw.py")); }
 TEST(diff_terrain_draw_all) { EXPECT(run_script("test_terrain_draw_all.py")); }
+TEST(diff_appearance) { EXPECT(run_script("test_appearance.py")); }
+TEST(diff_appearance_all) { EXPECT(run_script("test_appearance_all.py")); }

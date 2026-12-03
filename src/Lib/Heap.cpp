@@ -567,6 +567,10 @@ void heapObjectDelete(UserHeap* heap, void* p) noexcept {
   std::free(raw);
 }
 
+void heapObjectAbandon(void* p) noexcept {
+  if (p != nullptr) std::free(static_cast<uint8_t*>(p) - OBJECT_HEADER);
+}
+
 uint32_t heapObjectAddress(UserHeap*, const void* p) noexcept {
   if (p == nullptr) return 0;
   uint32_t address;
