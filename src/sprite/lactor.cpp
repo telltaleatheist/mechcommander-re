@@ -9,7 +9,7 @@
 #include "Color/Color.h"
 #include "Engine/ceglist.h"
 #include "Engine/elements.h"
-#include "Object/gameobj.h"
+#include "Object/objstandin.h"
 #include "Terrain/terrain.h"
 #include "Vfx/vfx.h"
 #include "crt/acos.h"
@@ -72,7 +72,7 @@ float ElementalActor::facingAngle() const {
 int32_t ElementalActor::init(AppearanceType* t, GameObject* obj) {
   appearanceClass = 0x70000000;
   field08 = 0;
-  object = obj;
+  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
   type = static_cast<ElementalTree*>(t);
   if (t != nullptr) t->addUsers(this);
   field08 = 0;
@@ -150,7 +150,7 @@ int32_t ElementalActor::recalcBounds(Camera* camera) {
 
 // The gesture's frame for the facing; the select brackets (by side) only when a frame was drawn.
 int32_t ElementalActor::render(int32_t depth) {
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   screenPos = obj->getScreenPos(eye->id - 1);
   const float angle = facingAngle();
   setCurrentShape(type->getGesture(gesture, angle, frameRate, field08));
@@ -170,7 +170,7 @@ int32_t ElementalActor::render(int32_t depth) {
     drawBars();
   } else if (selected == 2) {
     recalcBounds(eye);
-    GameObject* o = object;
+    ObjectStandIn* o = object;
     const int32_t side = o->getAlignment();
     if (side == -1) {
       drawSelectBrackets(0xfd);

@@ -3492,9 +3492,9 @@ PROBE int32_t probe_line_init(AppearanceType* t, int32_t packet, uint32_t* size)
 // the test writes the original's), the appearances made, called and imaged, the draw list read and drawn.
 #include "Appear/appear.h"
 #include "Engine/cepoly.h"
-#include "Object/gameobj.h"
+#include "Object/objstandin.h"
 namespace {
-class ArObject : public GameObject {
+class ArObject : public ObjectStandIn {
  public:
   vector_2d screen{};
   frame_of_ref frame{};
@@ -3516,7 +3516,7 @@ class ArObject : public GameObject {
   std::vector<float> heightValues;
   std::vector<float*> heightTables;
   void setFrame(const frame_of_ref& f) override { frame = f; }
-  MechWarriorStandIn* getPilot() override { return &pilot; }
+  MechWarriorStandIn* standInPilot() override { return &pilot; }
   int32_t handleFall(int32_t forward) override { return ++falls, lastFall = forward, 0; }
   void createJumpFX() override { ++jumpEffects; }
 };
@@ -3596,7 +3596,7 @@ PROBE void probe_ar_object_delete(GameObject* o) { delete o; }
 PROBE void probe_ar_object_set(GameObject* g, const uint8_t* img) {
   auto* o = static_cast<ArObject*>(g);
   o->objectClass = at<int32_t>(img, 4);
-  o->objectType = &o->ownType;
+  o->typeStandIn = &o->ownType;
   o->position = {at<float>(img, 0x18), at<float>(img, 0x1c), at<float>(img, 0x20)};
   o->selected = at<int32_t>(img, 0x28), o->status = at<int32_t>(img, 0x30), o->alignment = at<int32_t>(img, 0x34);
   o->drawOffsetX = at<int32_t>(img, 0x8c), o->drawOffsetY = at<int32_t>(img, 0x90);

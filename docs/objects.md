@@ -103,3 +103,90 @@ original. `test_objtypes.py` loads four packets of each kind; `test_objtypes_all
 When the original lets a type go, its block keeps the type's fields; the port's block keeps what was there. The
 test gives the original's block the port's bytes at that point (nothing reads them again), so a block given again
 to a table compares.
+
+# The objects
+
+`src/Object/gameobj.*` (the original's `L:\mcx\Object\Baseobj.cpp` and `Gameobj.cpp`): the three base classes every
+object in a mission is built on. `BaseObject` (vtable `0x0077c8b4`) holds the class number (+0x04), the part id
+(+0x0c, the object's id in the world) and the object list's link. `GameObject` (`0x0077c6f0`, class 9) adds the
+type, the position and the side; `BigGameObject` (`0x0077c520`, class 10) the team, damage, the contact the sensors
+keep, the line-of-fire bookkeeping and the salvage, and is the base of every unit, building and tree. Most of their
+virtual functions are the defaults the classes above them override: constants (`update` 0, `calcHitLocation` -1,
+`getTeam` none) checked one by one against the original.
+
+What the objects reach of the world that later stories port goes through `gameObjectHooks` (the contacts,
+the object map and list, the scenario map's lines of sight and fire); unset, each does nothing. The units the
+appearances draw (Mover, BattleMech, GroundVehicle, Turret) aren't ported yet: `src/Object/objstandin.h` is one
+`BigGameObject` with their fields at the original's offsets (docs/appearance.md, "The objects drawn").
+
+`kill` makes the type's explosion, then the wreck the object becomes, where it is and as it moved, and puts each on
+the object list; `destroy` lets go of the watches on the object (BaseObject), its type's user (GameObject), its
+contact and its place on the object map (BigGameObject).
+
+## getBlockAndVertexNumber
+
+The terrain block and the vertex in it under an object, by arithmetic that assumes 128 meters a vertex (an
+Assert says "Optimizations now broken" otherwise). Each floor goes through a 16-bit number, and the vertex number
+subtracts the block's column, not the column of the block's first vertex: `(row - verticesBlockSide * blockRow -
+blockCol) * verticesBlockSide + col`, with `col` the map's vertex column. Kept as written.
+
+## relFacingTo
+
+The angle in degrees from the screen's up to a point, seen from the object: the screen's up is the world's -y turned
+45 degrees (the camera's), not the object's own facing; negative is clockwise. The second argument goes unused.
+
+## Watchers
+
+`src/Object/objwtch.*`: a watcher is a pointer to an object that the world clears when the object is destroyed, so
+nothing goes on holding a destroyed object. `ObjectWatcherList` (`objectWatchers`, `0x007e3740`) keeps the addresses
+of up to 200 such pointers (whatever count `init` is asked for); `BaseObject::destroy` clears every one that points
+at the object, each taken off by putting the last in its place. A 201st watch is a Fatal ("Out of Object
+Watchers"); removing a watcher not on the list does nothing.
+
+## Events
+
+`src/Object/objevnt.*`: `ObjectEvent` (0x58 bytes from systemHeap) is an event handed to an object: the interface's
+event it carries (`init`), or a combat event naming the attacker's and target's part ids (`initCombat`, type 2).
+
+# Weapon chunks
+
+`src/Object/wchunk.*` (`Gameobj.cpp`, lines 123-1601). A shot's details (`_WeaponShotInfo`: attacker, weapon,
+damage, hit location, entry angle in degrees) are made as it lands. Out of a network game the damage goes through
+the difficulty (`applyDifficultyWeapon`: the player's side's percentage, or the enemy's for a mech, vehicle,
+Elemental or turret, classes 2, 3, 4 and 0x1e; anything else unchanged). In one, the server rounds the damage down
+to a quarter point and the angle to the middle of its quarter (0, -90 left, 90 right, else 180), and the shot
+travels as a chunk: one 32-bit word.
+
+A fire chunk (`WeaponFireChunk`, 0x28 bytes) is a shot fired: at a mover (target type 0, by its roster index), a
+terrain object (1: its part id less 0x1000 as a block of 3,200 parts, a vertex of 8 and an item), a train car (2:
+its part id less 0x7d000 as a train of 100 and a car) or a camera drone (2, train 0x80), or a point on the map (3,
+its movement cell). `pack` puts, from the low bits: the target type (2 bits), the weapon (5), hit (1), then the
+target (a mover's index (5), hit location + 2 (4) and entry quarter (2); a terrain object's block, vertex and item;
+a train's car, train and quarter; a point's row and column (10 each)), and, when there are missiles, their counts
+(4 bits each: a mover's three, the others' one). `unpack` reads them back; whether the missile counts are there is
+the attacker's: `Mover::isWeaponMissile` of its weapon (its first weapon plus the index) for a mech, vehicle or
+Elemental (classes 2, 3, 4, 8), `Turret::isWeaponMissile` for a turret, none for anything else.
+
+A hit chunk (`WeaponHitChunk`, 0x24 bytes) is a hit landed: its target as a fire chunk's (no points), the damage in
+quarter points (10 bits, so at most 255.75), and for a mover the cause (`build` turns the shot's weapon into -4 for a
+missile, form 10 in the component list, else 0), hit location, entry quarter and whether it is a refit.
+
+`equalTo` compares two (the network's copy and the one made here) on what the word carries, and on a mismatch
+writes both to a debug file (`wfchunk.dbg`, `whchunk.dbg`, through a hook into the write folder: docs/fixes.md)
+and hands the text to the crash handler (`ExceptionGameMsg`). The dumps print each field and the target by name; a
+terrain target not found lists the objects in its tile. Their quirks: the second fire chunk's cell is printed with
+the first chunk's column, and its tile listing starts at its own target, not the tile's first item; the second hit
+chunk's "target point" has no line end. Numbers print as VC6's `%f` does (`crtFixed`: 17 significant digits). The
+shipped game's fire log (`OpenWeaponFireLog`, `LogWeaponFireChunk`) is compiled out: both are empty.
+
+## Tests
+
+`tests/differential/test_gameobj.py`: objects of both classes with random fields (the original's image beside the
+port's object), then random calls of their virtual functions by slot with random arguments, every answer and field
+compared; then the functions that reach the world (contacts, the object map, lines of sight and fire, kill,
+destroy, write), on a mission's map (Achilles), the watchers and the events. `tests/differential/test_wchunk.py`:
+on Achilles, objects of every class the chunks know made on both sides; then 2,000 random calls of each of the shot,
+fire chunk and hit chunk functions (in and out of range, NaN, angles on the quarters' edges) and 200 dumps,
+comparing the images, the answers, the asserts and Fatals, the missile questions and each dump's file and text.
+A target point's height is compared within a tolerance: the original prints the ground's height unrounded from the
+x87, the port's is a float.

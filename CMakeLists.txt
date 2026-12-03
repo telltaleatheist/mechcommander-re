@@ -95,6 +95,8 @@ add_library(mcgcore STATIC
   src/Object/elemntl.cpp
   src/Object/explode.cpp
   src/Object/fire.cpp
+  src/Object/gameobj.cpp
+  src/Object/wchunk.cpp
   src/Object/gate.cpp
   src/Object/gvehdyn.cpp
   src/Object/gvehicl.cpp
@@ -103,7 +105,9 @@ add_library(mcgcore STATIC
   src/Object/light.cpp
   src/Object/mech.cpp
   src/Object/mechdyn.cpp
+  src/Object/objevnt.cpp
   src/Object/objtype.cpp
+  src/Object/objwtch.cpp
   src/Object/prjlase.cpp
   src/Object/smoke.cpp
   src/Object/tbldng.cpp
@@ -220,7 +224,7 @@ add_test(NAME mcgtests COMMAND mcgtests)
 
 # The differential tests (tests/differential, docs/testing.md): the original exe's functions run in the Unicorn
 # emulator beside the port, reached through this C interface.
-add_library(mcgprobe SHARED tests/probe.cpp tests/probe_abl.cpp tests/probe_objtype.cpp)
+add_library(mcgprobe SHARED tests/probe.cpp tests/probe_abl.cpp tests/probe_objtype.cpp tests/probe_gameobj.cpp tests/probe_wchunk.cpp)
 target_link_libraries(mcgprobe PRIVATE mcgcore)
 
 # One TEST per differential script, so they run through the test ledger like the rest. They need the player's

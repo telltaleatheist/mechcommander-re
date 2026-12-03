@@ -12,7 +12,7 @@
 #include "Engine/elements.h"
 #include "Lib/Inifile.h"
 #include "Lib/Packet.h"
-#include "Object/gameobj.h"
+#include "Object/objstandin.h"
 #include "Terrain/terrain.h"
 #include "Vfx/vfx.h"
 #include "crt/ftol.h"
@@ -192,8 +192,8 @@ int32_t VFXBuildingAppearance::recalcBounds(Camera* /*camera*/) {
     boundsSet = 1;
   }
   if (eye == nullptr) return result;
-  GameObject* obj = object;
-  GameObject* building = obj->objectClass == 0x10 ? obj : nullptr;
+  ObjectStandIn* obj = object;
+  ObjectStandIn* building = obj->objectClass == 0x10 ? obj : nullptr;
   const float scale = eye->cameraScale == 1 ? 0.5f : 1.0f;
   const vector_2d pos = obj->getScreenPos(0);
   double x = pos.x;
@@ -228,7 +228,7 @@ int32_t VFXBuildingAppearance::recalcBounds(Camera* /*camera*/) {
 // building's draw offset, unscaled.
 void VFXBuildingAppearance::calcCollideBounds() {
   float offsetX = 0, offsetY = 0;
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   if (obj->objectClass == 0x10 && obj != nullptr) {
     offsetX = float(obj->drawOffsetX);
     offsetY = float(obj->drawOffsetY);
@@ -254,7 +254,7 @@ void VFXBuildingAppearance::calcCollideBounds() {
 // draws its frame 1 (the half-size picture). Then the bars, the selection and a captured building's flashing box.
 int32_t VFXBuildingAppearance::render(int32_t /*depth*/) {
   const int32_t camera = eye->id - 1;
-  GameObject* building = nullptr;
+  ObjectStandIn* building = nullptr;
   if (object->objectClass == 0x10 && object != nullptr) {
     building = object;
     screenPos = object->getScreenPos(camera);
@@ -294,7 +294,7 @@ int32_t VFXBuildingAppearance::render(int32_t /*depth*/) {
     }
   }
   if (object->selected == 1 || object->getNumAttackers() > 0) drawBars();
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   if (obj != nullptr && obj->selected != 0) {
     const int32_t home = homeTeam->id;
     if (obj->getAlignment() != home && obj->getAlignment() != 0 && uint8_t(obj->status) != 2) {
@@ -342,7 +342,7 @@ void VFXBuildingAppearance::drawBars() {
   const float height = float(zoom * 4.0);
   const float barY = float((((top - gap) - height) - gap) - height);
   const float barX = float((left + (double(right) - left) * 0.5) - double(width) * 0.5);
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   if (obj == nullptr) return;
   ElementList->openGroup(-50000, 1);
   PolyElementData data{};  // FIX (A): the fields the original leaves as stack bytes cleared (the draw reads none)
@@ -352,10 +352,10 @@ void VFXBuildingAppearance::drawBars() {
   data.vertices[0].vy = uint32_t(crt_ftol(double(barY) - 1.0));
   data.vertices[1].vx = uint32_t(crt_ftol(double(barX) + width + 1.0));
   data.vertices[1].vy = uint32_t(crt_ftol(double(barY) + height + 1.0));
-  const float full = float(obj->getObjectType()->damageLevel);
+  const float full = float(obj->standInType()->damageLevel);
   float health = float(double(full) - obj->getDamage());
   if (health < 0.0f) health = 0.0f;
-  const double quotient = double(health) / obj->getObjectType()->damageLevel;
+  const double quotient = double(health) / obj->standInType()->damageLevel;
   const float ratio = float(quotient);
   double fill = quotient * width;
   if (fill < 1.0 && ratio > 0.001) fill = 1.0;

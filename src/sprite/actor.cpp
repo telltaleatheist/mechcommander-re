@@ -10,7 +10,7 @@
 #include "Engine/cepoly.h"
 #include "Engine/elements.h"
 #include "Lib/aError.h"
-#include "Object/gameobj.h"
+#include "Object/objstandin.h"
 #include "Terrain/terrain.h"
 #include "Vfx/vfx.h"
 #include "crt/acos.h"
@@ -186,7 +186,7 @@ void VFXAppearanceType::destroy() {
 int32_t VFXAppearance::init(AppearanceType* t, GameObject* obj) {
   appearanceClass = 0x70000000;
   field08 = 0;
-  object = obj;
+  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
   type = static_cast<VFXAppearanceType*>(t);
   if (t != nullptr) t->addUsers(this);
   currentShape = nullptr;
@@ -228,12 +228,12 @@ int32_t VFXAppearance::recalcBounds(Camera* camera) {
     shapeHeight = float(int16_t(res));
   }
   if (camera == nullptr) return result;
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   const vector_2d pos = obj->getScreenPos(camera->id - 1);
   double x = pos.x;
   float y = pos.y;
   float scale = camera->cameraScale == 1 ? 0.5f : 1.0f;
-  if (GameObject* o = drawOffsetObject(obj)) {
+  if (ObjectStandIn* o = drawOffsetObject(obj)) {
     x = double(o->drawOffsetX) * scale + x;
     y = float(double(o->drawOffsetY) * scale + y);
     if (o->objectClass == 0x15 || o->objectClass == 0x1b) scale = 1.0f;
@@ -253,7 +253,7 @@ int32_t VFXAppearance::recalcBounds(Camera* camera) {
 }
 
 int32_t VFXAppearance::render(int32_t depth) {
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   screenPos = obj->getScreenPos(eye->id - 1);
   const frame_of_ref f = obj->getFrame();
   float dot = float(double(UnitX.z) * f.i.z + double(UnitX.y) * f.i.y + double(UnitX.x) * f.i.x);
@@ -271,7 +271,7 @@ int32_t VFXAppearance::render(int32_t depth) {
     flashTime = 3.0f;
   }
   const double scale = eye->cameraScale == 1 ? 0.5 : 1.0;
-  if (GameObject* o = drawOffsetObject(obj)) {
+  if (ObjectStandIn* o = drawOffsetObject(obj)) {
     screenPos.x = float(double(o->drawOffsetX) * scale + screenPos.x);
     screenPos.y = float(double(o->drawOffsetY) * scale + screenPos.y);
   }
@@ -411,7 +411,7 @@ void VFXAppearance::drawBars() {
   const float height = float(zoom * 4.0);
   const float barY = float((((top - gap) - height) - gap) - height);
   const float barX = float((left + (double(right) - left) * 0.5) - double(width) * 0.5);
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   if (obj->objectClass != 0x1b || obj == nullptr) return;
   ElementList->openGroup(-50000, 1);
   PolyElementData data{};  // FIX (A): the fields the original leaves as stack bytes cleared (the draw reads none)
@@ -421,11 +421,11 @@ void VFXAppearance::drawBars() {
   data.vertices[0].vy = uint32_t(crt_ftol(double(barY) - 1.0));
   data.vertices[1].vx = uint32_t(crt_ftol(double(barX) + width + 1.0));
   data.vertices[1].vy = uint32_t(crt_ftol(double(barY) + height + 1.0));
-  const float full = float(obj->getObjectType()->damageLevel);
+  const float full = float(obj->standInType()->damageLevel);
   float health = float(double(full) - obj->getDamage());
   if (health < 0.0f) health = 0.0f;
   // The fill from the quotient unrounded (as it stays on the FPU's stack), the test against 0.001 from it as stored.
-  const double quotient = double(health) / obj->getObjectType()->damageLevel;
+  const double quotient = double(health) / obj->standInType()->damageLevel;
   const float ratio = float(quotient);
   double fill = quotient * width;
   if (fill < 1.0 && ratio > 0.001) fill = 1.0;

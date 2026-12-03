@@ -31,7 +31,7 @@
 #include "gui/awindow.h"
 #include "gui/events.h"
 #include "gui/mouse.h"
-#include "Object/gameobj.h"
+#include "Object/objstandin.h"
 #include "sprite/actor.h"
 #include "sprite/armactor.h"
 #include "sprite/bactor.h"
@@ -178,11 +178,11 @@ int32_t loadMap() {
 // A frame of the map: scrolled when the cursor is at an edge, updated, and the terrain drawn into the screen.
 // ---- The units on the map (options.units): one or more of each appearance kind, in rows around the map's middle,
 // each standing in for the game object it would draw (step 5), turning and stepping through its states.
-class DebugUnit : public GameObject {
+class DebugUnit : public ObjectStandIn {
  public:
   float facing = 0;  // degrees
   ObjectTypeStandIn ownType;  // an arm names its owner's type number (render)
-  DebugUnit() { objectType = &ownType; }
+  DebugUnit() { typeStandIn = &ownType; }
   // GameObject::getScreenPos's answer: where the eye projects the position (Camera::render's circle's projection).
   vector_2d getScreenPos(int32_t) override {
     const Camera* c = mapCamera;

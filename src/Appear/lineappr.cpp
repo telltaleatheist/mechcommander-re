@@ -11,7 +11,7 @@
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Lib/Packet.h"
-#include "Object/gameobj.h"
+#include "Object/objstandin.h"
 #include "Vfx/vfx.h"
 #include "crt/ftol.h"
 
@@ -79,7 +79,7 @@ void LineAppearanceType::destroy() {
 // LineAppearance: never called; preserved (nothing in the exe makes one).
 
 int32_t LineAppearance::init(AppearanceType* t, GameObject* obj) {
-  object = obj;
+  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
   appearanceClass = 0x70000000;
   field08 = 0;
   type = static_cast<LineAppearanceType*>(t);

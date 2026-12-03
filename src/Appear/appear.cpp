@@ -6,7 +6,7 @@
 #include "Engine/ceglist.h"
 #include "Engine/elements.h"
 #include "Lib/Heap.h"
-#include "Object/gameobj.h"
+#include "Object/objstandin.h"
 
 namespace {
 bool heapRunning() {
@@ -26,7 +26,7 @@ void Appearance::operator delete(void* p) {
 
 int32_t Appearance::init(AppearanceType* /*type*/, GameObject* obj) {
   appearanceClass = 0x70000000;
-  object = obj;
+  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
   field08 = 0;
   return 0;
 }
@@ -37,7 +37,7 @@ int32_t Appearance::recalcBounds(Camera* /*camera*/) {
   return 0;
 }
 
-GameObject* drawOffsetObject(GameObject* obj) {
+ObjectStandIn* drawOffsetObject(ObjectStandIn* obj) {
   const int32_t c = obj->objectClass;
   return c == 0x15 || c == 0x16 || c == 0x17 || c == 0x1b ? obj : nullptr;
 }

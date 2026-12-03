@@ -15,7 +15,7 @@
 #include "Lib/Heap.h"
 #include "Lib/Packet.h"
 #include "Lib/aError.h"
-#include "Object/gameobj.h"
+#include "Object/objstandin.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "Vfx/canvas.h"
@@ -95,8 +95,6 @@ int32_t mechElements = 0;
 int32_t nextStep = 0;
 int32_t prevStep = 0;
 MechActorHooks mechActorHooks;
-ObjectQueueStandIn* clanMechList = nullptr;
-ObjectQueueStandIn* innerSphereMechList = nullptr;
 
 PacketFile* MechActor::shadows = nullptr;
 uint32_t* MechActor::shadowShapes = nullptr;
@@ -173,7 +171,7 @@ void MechActor::readShadows() {
 int32_t MechActor::init(AppearanceType* t, GameObject* obj) {
   appearanceClass = 0x70000000;
   field08 = 0;
-  object = obj;
+  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
   type = static_cast<SpriteTree*>(t);
   if (t != nullptr) t->addUsers(this);
   leftArmGone = rightArmGone = field134 = 0;
@@ -535,7 +533,7 @@ void MechActor::turnFrameAroundExtended() {
 }
 
 int32_t MechActor::render(int32_t depth) {
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   screenPos = obj->getScreenPos(eye->id - 1);
   const float origX = screenPos.x;
   const float origY = screenPos.y;
@@ -651,13 +649,13 @@ int32_t MechActor::render(int32_t depth) {
     } else {
       // FIX (A): only the element's 8 bytes (as ArmAppearance's); no type number is that long.
       char number[16];
-      std::snprintf(number, sizeof(number), "%i", mech->getObjectType()->objectTypeNum);
+      std::snprintf(number, sizeof(number), "%i", static_cast<ObjectStandIn*>(mech)->standInType()->objectTypeNum);
       std::memcpy(e->type, number, sizeof(e->type));
     }
     ++mechElements;
   }
 
-  GameObject* o = object;
+  ObjectStandIn* o = object;
   bool attackers = true;
   switch (o->selected) {
     case -1:
@@ -700,7 +698,7 @@ int32_t MechActor::render(int32_t depth) {
 }
 
 int32_t MechActor::update() {
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   goalSet = 0;
   if (checkStop() != 0) {
     gesture = 2;
@@ -849,7 +847,7 @@ int32_t MechActor::update() {
         jumping = 1;
         jumpReady = 0;
         // FIX (A): a mech with no pilot (the stand-in's) skips it; every mech in the game has one.
-        if (MechWarriorStandIn* pilot = obj->getPilot(); pilot != nullptr && pilot->field964 == 4)
+        if (MechWarriorStandIn* pilot = obj->standInPilot(); pilot != nullptr && pilot->field964 == 4)
           pilot->fieldA74 = 2;
         const vector_3d pos = obj->getPosition();
         jumpDirection.x = jumpGoal.x - pos.x;
@@ -865,7 +863,7 @@ int32_t MechActor::update() {
         }
         const float distance = float(double(jumpDistance) * 0.3 + jumpDistance);
         jumpDistance = distance;
-        float** heights = obj->getObjectType()->hotSpotHeights;
+        float** heights = obj->standInType()->hotSpotHeights;
         jumpHeights = heights != nullptr ? heights[hotSpotFinderArray[0x14]] : nullptr;
         setHeld(0x124, 0);
         setHeld(0x128, 0);
@@ -898,7 +896,7 @@ int32_t MechActor::update() {
       }
       case 0x15: {
         turnAfterRise = 1;
-        float** heights = obj->getObjectType()->hotSpotHeights;
+        float** heights = obj->standInType()->hotSpotHeights;
         jumpHeights = heights != nullptr ? heights[hotSpotFinderArray[0x15]] : nullptr;
         field174 = field178 = 1;
         if (sp->otherJamieReverseFlag != 0 || sp->reallyStupidJamieReverseFlag != 0) turnAfterRise = 0;
@@ -1030,7 +1028,7 @@ int32_t MechActor::update() {
             // Landed.
             jumping = 0;
             state = 1;
-            if (MechWarriorStandIn* pilot = obj->getPilot(); pilot != nullptr && pilot->field964 == 4)
+            if (MechWarriorStandIn* pilot = obj->standInPilot(); pilot != nullptr && pilot->field964 == 4)
               pilot->fieldA74 = 3;
           }
         }
@@ -1083,7 +1081,7 @@ void MechActor::drawBars() {
   const float height = s * 4.0f;
   const float barY = float((double(upperLeftY) - double(s) * 24.0) - height);
   const float barX = float(std::floor(double(screenPos.x) - double(width) * 0.5f));
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   if (obj == nullptr) return;
   if (below(obj->field148, 0.0f)) return;
   if (!(obj->field148 <= obj->field144)) return;
@@ -1119,7 +1117,7 @@ void DrawBox(float left, float top, float right, float bottom) {
 // For each enemy mech it could hit: a circle round this mech and a line toward that one, as long as the damage
 // expected. Never called; preserved (debug).
 void MechActor::drawTargetDamage() {
-  GameObject* self = object;
+  ObjectStandIn* self = object;
   if (self == nullptr || self->objectClass != 2) return;
   ObjectQueueStandIn* list = self->getAlignment() == 1 ? clanMechList : innerSphereMechList;
   const float cx = (upperLeftX + lowerRightX) * 0.5f;
@@ -1129,7 +1127,8 @@ void MechActor::drawTargetDamage() {
   const float radius = float(std::sqrt(dx0 * dx0 + dy0 * dy0) * 0.375f);
   // FIX (A): no list (none before step 5) is none to walk.
   if (list == nullptr) return;
-  for (GameObject* target = list->first; target != nullptr; target = target->queueNext) {
+  for (auto* target = static_cast<ObjectStandIn*>(list->first); target != nullptr;
+       target = static_cast<ObjectStandIn*>(target->queueNext)) {
     if (target->isDisabled() != 0) continue;
     if (target->getContactType(self->getTeamWord4()) != 1) continue;
     float damage = self->calcExpectedTargetDamage(target);

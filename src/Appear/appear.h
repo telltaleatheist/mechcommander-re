@@ -11,6 +11,7 @@
 class AppearanceType;
 class Camera;
 class GameObject;
+class ObjectStandIn;
 class Shape;
 
 class Appearance {
@@ -19,7 +20,7 @@ class Appearance {
   uint32_t appearanceClass = 0;  // +0x04 init's 0x70000000 (getAppearanceClass doesn't read it: it answers 0)
   int32_t field08 = 0;           // +0x08 init's 0
   int32_t boundsSet = 0;         // +0x0c 1 once recalcBounds read a frame's size
-  GameObject* object = nullptr;  // +0x10 the object it draws
+  ObjectStandIn* object = nullptr;  // +0x10 the object it draws (a stand-in until the movers and buildings come)
   vector_2d screenPos{};         // +0x14 where render last put the object on screen
   float flashTime = 0;           // +0x1c a captured object's select box: seconds left to flash it
   int32_t flashing = 0;          // +0x20 its box flashing
@@ -86,4 +87,4 @@ class Appearance {
 
 // The object the drawing reaches: the draw offset of the classes that have one (BigGameObject's +0x8c, +0x90, read
 // only for the classes 0x15, 0x16, 0x17 and 0x1b). nullptr for the others.
-GameObject* drawOffsetObject(GameObject* obj);
+ObjectStandIn* drawOffsetObject(ObjectStandIn* obj);

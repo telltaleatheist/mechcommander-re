@@ -726,3 +726,22 @@ A pop-up turret's file can name effects for being blown up, normal and damaged. 
 "none" whenever the turret has no closed damage level, which looks like the wrong check (it should test the effects
 themselves). No turret on the disc has a closed damage level, so every turret's three effects are "none" (and the
 disc's turrets give "none" for them anyway).
+
+## Difficulty changes the damage of mechs, vehicles and turrets, not of anything else
+
+Every shot's damage goes through the difficulty setting as it lands, outside network games: the player's side's
+shots by the player's percentage, and the shots of enemy mechs, vehicles, Elementals and turrets (object classes
+2, 3, 4 and 30) by the enemy's. A shot from anything else on the enemy's side (another class of object, or no
+attacker at all) does its full damage at any difficulty.
+
+## Network games send damage in quarter points
+
+In a network game the server rounds every shot's damage down to a quarter point (a shot does at most 255.75) and
+the direction it came from to the nearest of front, back, left or right, then sends each shot packed into one
+32-bit number. A missile hit carries its own cause, so the far side can show it as a missile.
+
+## The shot debugger prints the first shot's column twice
+
+When two network shot records disagree, the game writes both to `wfchunk.dbg` for its developers. The second
+record's map cell is printed with the first record's column, and for a terrain target the second's list of objects
+in the tile starts at its own target rather than at the tile's first object.

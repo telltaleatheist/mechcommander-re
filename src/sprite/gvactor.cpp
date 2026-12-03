@@ -11,7 +11,7 @@
 #include "Engine/elements.h"
 #include "Lib/Inifile.h"
 #include "Lib/Packet.h"
-#include "Object/gameobj.h"
+#include "Object/objstandin.h"
 #include "Terrain/terrain.h"
 #include "Vfx/vfx.h"
 #include "ai/move.h"
@@ -160,7 +160,7 @@ double facingDegrees(GameObject* obj, DotOrder order) {
 int32_t GVAppearance::init(AppearanceType* t, GameObject* obj) {
   appearanceClass = 0x70000000;
   field08 = 0;
-  object = obj;
+  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
   type = static_cast<GVAppearanceType*>(t);
   if (t != nullptr) {
     numParts = type->numParts;
@@ -190,7 +190,7 @@ int32_t GVAppearance::init(AppearanceType* t, GameObject* obj) {
 // the camera given, scaled by the main camera's zoom. 1 when on that camera's screen.
 int32_t GVAppearance::recalcBounds(Camera* camera) {
   if (camera == nullptr) return 0;
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   const vector_2d pos = obj->getScreenPos(camera->id - 1);
   float x = pos.x;
   float y = pos.y;
@@ -235,7 +235,7 @@ int32_t GVAppearance::recalcBounds(Camera* camera) {
 }
 
 int32_t GVAppearance::render(int32_t depth) {
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   screenPos = obj->getScreenPos(eye->id - 1);
   const int32_t objectClass = obj->objectClass;
   const double scale = eye->cameraScale == 1 ? 0.5 : 1.0;
@@ -402,7 +402,7 @@ void GVAppearance::drawBars() {
   const float height = float(zoom * 4.0);
   const float barY = float((double(upperLeftY) - gap) - height);
   const float barX = float(std::floor(double(screenPos.x) - double(width) * 0.5));
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   const int32_t objectClass = obj->objectClass;
   // FIX (A): a class none of these is (no GV object's) leaves the share the stack's bytes; here 0.
   float share = 0;
@@ -414,13 +414,13 @@ void GVAppearance::drawBars() {
     }
   } else if (objectClass == 0x1e) {
     int32_t damage = crt_ftol(obj->getDamage());
-    const int32_t full = obj->getObjectType()->damageLevel;
+    const int32_t full = obj->standInType()->damageLevel;
     if (damage > full) damage = full;
     share = float(1.0 - double(damage) / full);
   } else if (objectClass == 0x1d) {
     // The damage taken, not the health left (a quirk: the bar fills as the car is hit).
     int32_t damage = crt_ftol(obj->getDamage());
-    const int32_t full = obj->getObjectType()->field44;
+    const int32_t full = obj->standInType()->field44;
     if (damage > full) damage = full;
     share = float(double(damage) / full);
   } else if (objectClass == 0x1c) {

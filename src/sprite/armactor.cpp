@@ -9,7 +9,7 @@
 #include "Color/Color.h"
 #include "Engine/ceglist.h"
 #include "Engine/elements.h"
-#include "Object/gameobj.h"
+#include "Object/objstandin.h"
 #include "Vfx/vfx.h"
 #include "crt/acos.h"
 #include "gui/asystem.h"
@@ -130,7 +130,7 @@ void ArmAppearanceType::destroy() {
 int32_t ArmAppearance::init(AppearanceType* t, GameObject* obj) {
   appearanceClass = 0x70000000;
   field08 = 0;
-  object = obj;
+  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
   type = static_cast<ArmAppearanceType*>(t);
   if (t != nullptr) t->addUsers(this);
   currentShape = nullptr;
@@ -195,7 +195,7 @@ int32_t ArmAppearance::render(int32_t depth) {
     recalcBounds(eye);
     drawSelectBox(0xfd);
   }
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   screenPos = obj->getScreenPos(eye->id - 1);
   // The facing's angle from UnitX, the dot product summed z, x, y (as the code has it).
   const frame_of_ref f = obj->getFrame();
@@ -225,7 +225,7 @@ int32_t ArmAppearance::render(int32_t depth) {
       // The owner's type number. FIX (A): only the element's 8 bytes; a number of 8 or more characters (no object
       // type has one) runs past the element in the original.
       char number[16];
-      std::snprintf(number, sizeof(number), "%i", owner->getObjectType()->objectTypeNum);
+      std::snprintf(number, sizeof(number), "%i", static_cast<ObjectStandIn*>(owner)->standInType()->objectTypeNum);
       std::memcpy(e->type, number, sizeof(e->type));
     }
     ElementList->add(e);

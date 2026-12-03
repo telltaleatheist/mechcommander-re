@@ -11,7 +11,7 @@
 #include "Engine/cepoly.h"
 #include "Engine/elements.h"
 #include "Lib/Heap.h"
-#include "Object/gameobj.h"
+#include "Object/objstandin.h"
 #include "Terrain/terrain.h"
 #include "Vfx/vfx.h"
 #include "crt/acos.h"
@@ -132,7 +132,7 @@ void PUAppearanceType::destroy() {
 int32_t PUAppearance::init(AppearanceType* t, GameObject* obj) {
   appearanceClass = 0x70000000;
   field08 = 0;
-  object = obj;
+  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
   type = static_cast<PUAppearanceType*>(t);
   if (t != nullptr) t->addUsers(this);
   currentShape = nullptr;
@@ -172,7 +172,7 @@ uint8_t* PUAppearance::recolorTable(int32_t index) {
 
 int32_t PUAppearance::recalcBounds(Camera* camera) {
   if (camera == nullptr) return 0;
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   const vector_2d pos = obj->getScreenPos(camera->id - 1);
   float x = pos.x;
   float y = pos.y;
@@ -233,7 +233,7 @@ double facingDegrees(GameObject* obj) {
 }  // namespace
 
 int32_t PUAppearance::render(int32_t depth) {
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   screenPos = obj->getScreenPos(eye->id - 1);
   const int32_t objectClass = obj->objectClass;
   const double scale = eye->cameraScale == 1 ? 0.5 : 1.0;
@@ -379,7 +379,7 @@ void PUAppearance::drawBars() {
   const float height = float(zoom * 4.0);
   const float barY = float((double(upperLeftY) - gap) - height);
   const float barX = float(std::floor(double(screenPos.x) - double(width) * 0.5));
-  GameObject* obj = object;
+  ObjectStandIn* obj = object;
   if (obj->objectClass == 0x1e && obj->fieldE4 == 0) return;
   const int32_t objectClass = obj->objectClass;
   // FIX (A): a class none of these is (no PU object's) leaves the share the stack's bytes; here 0.
@@ -391,7 +391,7 @@ void PUAppearance::drawBars() {
     share = obj->getTotalEffectiveness();
   } else if (objectClass == 0x1e || objectClass == 0x1f) {
     int32_t damage = crt_ftol(obj->getDamage());
-    const int32_t full = obj->getObjectType()->damageLevel;
+    const int32_t full = obj->standInType()->damageLevel;
     if (damage > full) damage = full;
     share = 1.0 - double(damage) / full;
   }

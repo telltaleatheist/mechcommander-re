@@ -31,7 +31,8 @@ by its object (`Explosion::init`, `Tree::init`, ...: `Appearance::operator new` 
 fields cleared, `init(0, 0)`, then `init` with the type), stepped by `update` in the objects' pass and drawn by
 `render` in the camera's (`Camera::render` resets the element list, renders every object, then sorts the list and
 draws it). The calls into the game world (the object's place on screen, its facing, class, damage, side) go through
-the object's vtable; until step 5 ports the objects, `src/Object/gameobj.h` stands in for them.
+the object's vtable: the real base classes (`src/Object/gameobj.*`, docs/objects.md), with the units still to come
+stood in for by `src/Object/objstandin.h` ("The objects drawn", below).
 
 The split, by kind (the lead, 2026-12-03; mechs are MC1-52):
 
@@ -373,6 +374,15 @@ still held (`docs/sprites.md`, "Damaged shapes", FIX (A)) and draws nothing for 
   go"): the original reads the empty table's bounds and pictures from past it, and the frame keeps a stale owner
   word, `0xffffffff` in the test's run, so the original **crashes** (`Shape::destroy` calling through it) as soon as
   the manager lets that frame go, not only at the end of the mission. The test keeps those five types out of State3.
+
+## The objects drawn
+
+The appearances read their object through its vtable and fields. The base classes are the real ones
+(`src/Object/gameobj.*`, MC1-56, docs/objects.md); the units above them aren't ported yet, so
+`src/Object/objstandin.h` stands in for them: `ObjectStandIn`, a `BigGameObject` with the movers', mechs', vehicles'
+and turrets' fields the appearances read at the original's offsets, and the answers of their virtual functions
+(its type, `ObjectTypeStandIn`; its pilot, `MechWarriorStandIn`; its path, `MovePath`). Each later story replaces
+its part with the real class.
 
 ## The debug start
 
