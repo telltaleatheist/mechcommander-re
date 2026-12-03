@@ -10,6 +10,8 @@ class HeapManager;
 // The pane the draw list draws into (vport.obj; the rest of the viewport comes later).
 // MCX.EXE 2.99.7.2601 @ 0x007f09c8 ?globalPane@@3PAU_pane@@A
 extern PANE* globalPane;
+// Its window (Camera::render sets both). MCX.EXE 2.99.7.2601 @ 0x007f09cc ?globalWindow@@3PAU_window@@A
+extern WINDOW* globalWindow;
 // Elements drawn, counted by ElementGroup::draw (nothing in the list resets it).
 // MCX.EXE 2.99.7.2601 @ 0x007f0950 ?numElements@@3JA
 extern int32_t numElements;

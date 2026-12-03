@@ -1,9 +1,18 @@
-// The original's L:\mcx\sprite\armactor.cpp: ArmAppearanceType. ArmAppearance is MC1-48's. docs/appearance.md.
+// The original's L:\mcx\sprite\armactor.cpp: ArmAppearanceType and ArmAppearance (MC1-48). docs/appearance.md.
 #include "sprite/armactor.h"
 
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 
 #include "Camera/camera.h"
+#include "Color/Color.h"
+#include "Engine/ceglist.h"
+#include "Engine/elements.h"
+#include "Object/gameobj.h"
+#include "Vfx/vfx.h"
+#include "crt/acos.h"
+#include "gui/asystem.h"
 #include "Lib/Inifile.h"
 #include "Lib/Packet.h"
 #include "crt/ftol.h"
@@ -114,4 +123,140 @@ void ArmAppearanceType::destroy() {
   shapes.forget();
   spriteManager->freeDataRAM(data);
   data = nullptr;
+}
+
+// ---- ArmAppearance (MC1-48): docs/appearance.md, "Arm appearances" ----
+
+int32_t ArmAppearance::init(AppearanceType* t, GameObject* obj) {
+  appearanceClass = 0x70000000;
+  field08 = 0;
+  object = obj;
+  type = static_cast<ArmAppearanceType*>(t);
+  if (t != nullptr) t->addUsers(this);
+  currentShape = nullptr;
+  currentFrame = -1;
+  paletteIndex = -1;
+  field48 = 0;
+  shapeTop = shapeLeft = -15.0f;
+  field08 = 0;
+  field50 = 0;
+  time = 0;
+  frameCount = 0;
+  flip = 0;
+  boundsSet = 0;
+  rotation = 0;
+  shapeHeight = shapeWidth = 15.0f;
+  return 0;
+}
+
+// The frame's bounds grow to take it in, every call (unlike PU's, not only the first); the frame past the last is
+// measured as the last.
+int32_t ArmAppearance::recalcBounds(Camera* camera) {
+  if (camera == nullptr) return 0;
+  const vector_2d pos = object->getScreenPos(camera->id - 1);
+  const float x = pos.x;
+  const float y = pos.y;
+  upperLeftX = x;
+  upperLeftY = y;
+  lowerRightY = y;
+  lowerRightX = x;
+  if (currentShape != nullptr && currentShape->frameList != nullptr) {
+    const uint8_t* frames = currentShape->frameList;
+    int32_t frame = currentFrame;
+    if (frame < 0) frame = 0;
+    const int32_t count = VFX_shape_count(frames);
+    if (count <= frame) frame = count - 1;
+    const int32_t minxy = int32_t(VFX_shape_minxy(frames, frame));
+    if (!(double(minxy >> 16) >= shapeLeft)) shapeLeft = float(minxy >> 16);
+    if (!(double(int16_t(minxy)) >= shapeTop)) shapeTop = float(int16_t(minxy));
+    const int32_t res = int32_t(VFX_shape_resolution(frames, frame));
+    if (double(res >> 16) > shapeWidth) shapeWidth = float(res >> 16);
+    if (double(int16_t(res)) > shapeHeight) shapeHeight = float(int16_t(res));
+    boundsSet = 1;
+  }
+  const double scale = eye->cameraScale == 1 ? 0.5 : 1.0;
+  // Each edge stored, the bottom compared as the FPU holds it, unrounded.
+  const float left = float(scale * shapeLeft + x);
+  upperLeftX = left;
+  const float top = float(scale * shapeTop + y);
+  upperLeftY = top;
+  const float right = float(scale * shapeWidth + left);
+  lowerRightX = right;
+  const double bottom = scale * shapeHeight + top;
+  lowerRightY = float(bottom);
+  if (!(right >= 0.0f) || !(bottom >= 0.0)) return 0;
+  if (!(double(int16_t(crt_ftol(std::floor(double(camera->width))))) >= left)) return 0;
+  if (!(double(int16_t(crt_ftol(std::floor(double(camera->height))))) >= top)) return 0;
+  return 1;
+}
+
+int32_t ArmAppearance::render(int32_t depth) {
+  if (object->selected != 0) {
+    recalcBounds(eye);
+    drawSelectBox(0xfd);
+  }
+  GameObject* obj = object;
+  screenPos = obj->getScreenPos(eye->id - 1);
+  // The facing's angle from UnitX, the dot product summed z, x, y (as the code has it).
+  const frame_of_ref f = obj->getFrame();
+  const vector_3d& i = f.i;
+  const double sum = (double(UnitX.z) * i.z + double(UnitX.x) * i.x) + double(UnitX.y) * i.y;
+  // The x87's compares: the sum unrounded below -1 (or NaN) gives -1; the stored float above 1 gives 1.
+  float dot = float(sum);
+  if (!(sum >= -1.0)) dot = -1.0f;
+  if (dot > 1.0) dot = 1.0f;
+  double degrees = crt_acos(dot) * 57.2957795132;
+  if (!(i.y >= 0.0)) degrees = -degrees;
+  rotation = float(degrees);
+  currentShape = type->getShape(crt_ftol(degrees), 0, frameRate, flip);
+  if (events.drawTerrainGrid != 0) drawSelectBox(0xfd);
+
+  // The recolor table: none, as init's -1 is never changed.
+  uint8_t* table = nullptr;
+  if (paletteIndex != -1 && paletteIndex >= 0)
+    table = gamePalette->fadeTables + ((uint32_t(paletteIndex) + uint32_t(gamePalette->numBitmapHazeLevels) * 2) << 8);
+  ElementList->openGroup(crt_ftol(double(depth) - screenPos.y), 1);
+  if (currentShape != nullptr && currentShape->frameList != nullptr) {
+    auto* e = new VFXElement(currentShape->frameList, screenPos.x, screenPos.y, currentFrame, flip, table, 0, 0);
+    std::strcpy(e->name, "armweap");
+    if (owner == nullptr) {
+      std::strcpy(e->type, "unknown");
+    } else {
+      // The owner's type number. FIX (A): only the element's 8 bytes; a number of 8 or more characters (no object
+      // type has one) runs past the element in the original.
+      char number[16];
+      std::snprintf(number, sizeof(number), "%i", owner->getObjectType()->objectTypeNum);
+      std::memcpy(e->type, number, sizeof(e->type));
+    }
+    ElementList->add(e);
+  }
+  return 0;
+}
+
+// The animation stepped by the time passed; at its last frame it stays there (0 returned).
+int32_t ArmAppearance::update() {
+  if (currentFrame == -1) currentFrame = 0;
+  const ArmActorData* d = type->data;
+  frameRate = d->frameRate;
+  const double t = double(shell.frameLength) + time;
+  time = float(t);
+  const int32_t whole = crt_ftol(std::floor(t * frameRate));
+  if (whole > frameCount) {
+    const int32_t advanced = whole - frameCount;
+    frameCount = whole;
+    if (advanced != 0) {
+      const uint32_t frame = uint32_t(currentFrame) + uint32_t(advanced);
+      currentFrame = int32_t(frame);
+      if (frame >= d->numFrames) {
+        currentFrame = int32_t(d->numFrames - 1);
+        return 0;
+      }
+    }
+  }
+  return 1;
+}
+
+void ArmAppearance::destroy() {
+  type->removeUsers(this);
+  appearanceTypeList->removeAppearance(type);
 }

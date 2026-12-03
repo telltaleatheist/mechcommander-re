@@ -35,6 +35,7 @@ void usage() {
       "  --show-map NAME        show the map NAME (m0101) with no units; the cursor at an edge scrolls (debug)\n"
       "  --map-grid             with --show-map: the debug grid over it (debug)\n"
       "  --map-zoomed-out       with --show-map: at half size (debug)\n"
+      "  --map-units            with --show-map: units of each kind on it, animated (debug)\n"
       "  --version              print the version and quit\n"
       "  --help                 this text\n"
       "\n"
@@ -88,6 +89,10 @@ int main(int argc, char** argv) {
         return 2;
       }
       (a[7] == 's' ? options.sample : options.music) = v;
+      continue;
+    }
+    if (std::strcmp(a, "--map-units") == 0) {
+      options.mapUnits = true;
       continue;
     }
     if (std::strcmp(a, "--map-grid") == 0 || std::strcmp(a, "--map-zoomed-out") == 0) {

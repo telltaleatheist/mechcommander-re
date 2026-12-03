@@ -814,3 +814,76 @@ TEST(mcg_shows_a_map_and_scrolls_with_the_cursor) {
   EXPECT(lit > 640 * 480 * 9 / 10);  // the ground over the whole screen
   EXPECT(frames.back() != frames[frames.size() - 3]);  // scrolled
 }
+
+// The debug start's units (MC1-48): the map shown with twelve units, one or more of each appearance kind, through
+// Camera::render, against the same map with none. The units change the picture where they stand, the frames go on
+// past their first step of states (frame 90: setTypeId, setDamageLvl, setCombatMode, setGestureGoal) and later
+// frames keep changing.
+static std::vector<std::vector<uint8_t>> runMapFrames(bool units, int32_t count) {
+  // frames[k]: the last picture shown during the map's frame k (the start's screens before it are left out).
+  static std::vector<std::vector<uint8_t>> frames;
+  static int32_t current;
+  frames.clear();
+  current = -1;
+  const fs::path before = fs::current_path();
+  fs::current_path(install());
+  const std::string dir = std::string(MCG_TEST_TMP) + "/mcg_map_units";
+  fs::create_directories(dir);
+  setWriteFolder(dir);
+  EXPECT(loadStringResources("MCX.EXE"));
+  sdlfe::useSdlDisplay();
+  static void (*sdlPresent)(const uint8_t*, int32_t, int32_t, const uint8_t*) = nullptr;
+  sdlPresent = display.present;
+  display.present = [](const uint8_t* pixels, int32_t w, int32_t h, const uint8_t* c) {
+    if (current >= 0) {
+      if (frames.size() <= size_t(current)) frames.resize(size_t(current) + 1);
+      frames[size_t(current)].assign(pixels, pixels + size_t(w) * size_t(h));
+    }
+    sdlPresent(pixels, w, h, c);
+  };
+  DebugStart d;
+  d.map = "m0101";
+  d.units = units;
+  d.frames = count;
+  // The cursor in the middle: no scrolling, so both runs show the same ground.
+  d.eachFrame = [](int32_t frame) {
+    current = frame;
+    if (frame != 1) return;
+    int n = 0;
+    SDL_Window** all = SDL_GetWindows(&n);
+    SDL_Event e{};
+    e.type = SDL_EVENT_MOUSE_MOTION;
+    e.motion.windowID = all && n > 0 ? SDL_GetWindowID(all[0]) : 0;
+    e.motion.x = 320;
+    e.motion.y = 240;
+    SDL_free(all);
+    SDL_PushEvent(&e);
+  };
+  installDebugStart(d);
+  char line[] = "";
+  EXPECT(WinMain(line) == 0);
+  display = headlessDisplay();
+  gameHooks = GameHooks{};
+  setWriteFolder("");
+  fs::current_path(before);
+  SDL_Quit();
+  return frames;
+}
+
+TEST(mcg_shows_units_of_each_kind_on_a_map) {
+  headless();
+  const std::vector<std::vector<uint8_t>> bare = runMapFrames(false, 12);
+  const std::vector<std::vector<uint8_t>> units = runMapFrames(true, 150);
+  EXPECT(bare.size() >= 10 && units.size() >= 140);
+  if (bare.size() < 10 || units.size() < 140) return;
+  // Frame 8: the cursor long since in the middle, the view still.
+  EXPECT(bare[8] == bare[9]);
+  int differ = 0;
+  for (size_t i = 0; i < bare[8].size(); ++i) differ += bare[8][i] != units[8][i];
+  EXPECT(differ > 3000);  // twelve units' pixels, not a stray one
+  // The units animate (on the frames' real time, shell.frameLength: headless frames come milliseconds apart, so
+  // over spans of some 60 frames), and the step at frame 90 turns them and changes their states.
+  EXPECT(units[2] != units[60]);
+  EXPECT(units[89] != units[91]);
+  EXPECT(units[91] != units[149]);
+}

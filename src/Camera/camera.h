@@ -1,13 +1,15 @@
 #pragma once
 // The view's camera (the original's L:\mcx\Camera\Camera.cpp and camera\camera.h): where the view looks from, how
 // the map's ground turns into screen positions and back, and its scrolling. Its core only: following a unit, its
-// render (the objects and the interface over the terrain) and the camera list are MC1-44's. docs/camera.md.
+// render (the objects and the interface over the terrain, MC1-48) and the camera list (Camera/camlist.h) are in
+// docs/camera.md.
 #include <cstddef>
 #include <cstdint>
 
 #include "Lib/cvmath.h"
 
 class FitIniFile;
+struct PANE;
 class TerrainWindow;
 class UserHeap;
 
@@ -67,10 +69,14 @@ class Camera {
   static void* operator new(size_t size) noexcept;
   static void operator delete(void* p);
 
-  // In the original's vtable order (0x0078069c): init(CamData*, int) and render are MC1-44's.
+  // In the original's vtable order (0x0078069c, after the deleting destructor, which is inline in the camera list's
+  // removeAll).
+  virtual ~Camera() = default;
   virtual int32_t init(FitIniFile* file, int32_t hasTarget, int32_t cameraId);
   virtual void init();
   virtual int32_t update();
+  // MCX.EXE 2.99.7.2601 @ 0x006af420 ?render@Camera@@UAEXXZ (Camera::render)
+  virtual void render();
   virtual int32_t activate();
   virtual void deactivate();
   virtual int32_t changeTarget(int32_t part, int32_t objectId, int32_t jump);
@@ -108,6 +114,18 @@ struct CameraHooks {
   int32_t (*makeWindow)(Camera* camera, uint32_t left, uint32_t top, uint32_t right, uint32_t bottom) = nullptr;
   // activate's showing of the camera's window.
   void (*showWindow)(Camera* camera) = nullptr;
+  // MC1-48. render's pane: the camera's view window's (its vtable +0x24); unset, the pane drawn on is kept.
+  PANE* (*windowPane)(Camera* camera) = nullptr;
+  // render's drawing of the craters and the objects (CraterManager::render, ObjectQueue::render: step 5).
+  void (*renderCraters)() = nullptr;
+  void (*renderObjects)() = nullptr;
+  // render's camera circle: the screen point of the view window's +0x4dc object (its +0x4ec and +0x4f0 less the
+  // object's vtable +0x38 and +0x3c). 0 when the window has none (the point is then 0, 0).
+  int32_t (*circlePoint)(Camera* camera, int32_t& x, int32_t& y) = nullptr;
+  // The camera list's: a camera's view window let go (its vtable +0x8, then deleted); the interface's main window
+  // (mainHolder) let go.
+  void (*destroyWindow)(Camera* camera) = nullptr;
+  void (*destroyMainHolder)() = nullptr;
 };
 extern CameraHooks cameraHooks;
 
@@ -115,5 +133,10 @@ extern Camera* eye;               // 0x007f0918 the view's camera
 extern uint8_t* scaleTable;       // 0x007f091c 7 tables of 256: j / (scaleEntry[i] + 1)
 extern int32_t leaveSwoopyOff;    // 0x007f0928 the FIT's SwoopyCamOff
 extern int32_t scaleEntry[7];     // 0x00793edc
-// The camera list's heap (cameraList +0x1c, 0x007f0948): the list is MC1-44's.
+// The camera list's heap (cameraList +0x1c, 0x007f0948): a copy kept by CameraList::init and destroy.
 extern UserHeap* cameraHeap;
+extern int32_t drawCameraCircle;    // 0x007f092c a dot where the view window's object points (a debug view)
+extern uint8_t* pauseShape;         // 0x007f0930 pause.shp, loaded the first time the game is drawn paused
+extern uint8_t* askedShape;         // 0x007f0934 asked.shp, the same for a network game's asked pause
+extern float currentScaleFactor;    // 0x007f093c render's: 0.5 zoomed out, else 1
+extern int32_t lastZoom;            // 0x007f0940 render's: the last frame's zoom (1 full size, 0 zoomed out)

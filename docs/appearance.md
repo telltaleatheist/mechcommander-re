@@ -41,14 +41,20 @@ The split, by kind (the lead, 2026-12-03; mechs are MC1-52):
 | VFX (effects, trees, lights, terrain objects) | `src/sprite/actor.*` | ported, `diff_appearance_render` |
 | GV (vehicles, train cars, turrets, the camera drone) | `src/sprite/gvactor.*` | ported, `diff_gv_render` |
 | PU, pop-up (gates, pop-up turrets) | `src/sprite/puactor.*` | ported, `diff_pu_render` |
-| Arm, Building, Line, Elemental | `src/sprite/`, `src/Appear/lineappr.*` | next |
+| Arm (bullets, lasers, jets, debris) | `src/sprite/armactor.*` | ported, `diff_arm_render` |
+| Building | `src/sprite/bactor.*` | ported, `diff_building_render` |
+| Line (never made) | `src/Appear/lineappr.*` | ported, never called |
+| Elemental (armored infantry) | `src/sprite/lactor.*` | ported, `diff_elemental_render` |
 | The camera list and `Camera::render` | `src/Camera/` | after them |
 
 ### VFX appearances
 
 - `update` steps the frame by the time passed: the time kept as a float, the frames due (`time × frameRate`) from
-  it before rounding, and a count of frames stepped. Looping, holding the last frame, a loop's start and end
-  (`Fire::init` sets one) and the delta types' first frame are as the original's. A sub-state's frames are counted
+  it before rounding, and a count of frames stepped. Looping, holding the last frame, a loop's start and end and
+  the delta types' first frame are as the original's. Nothing in the exe sets a loop (`+0x58`/`+0x5c` keep
+  `init`'s -1; `Fire::init` only calls `setTypeId(0, 0xff)`), so `update`'s loop code never runs in play. A loop
+  with an end and a start of -1 would put the frame at -1, and the original's shape draw then reads the entry
+  before the offset table (the file's "1.10") as an offset and faults; the tests give such a loop a start. A sub-state's frames are counted
   at its **state's** frame rate, not its own (`getShape` returns the sub-state's; `update` reads the state's).
 - **" Frame Count wrong":** `update` stops the game (Fatal) when the frames already stepped are more than the frames
   due. The time is stored rounded to a float, but the frames due were worked out from the unrounded sum, so a step
@@ -159,6 +165,131 @@ list's heap block held.
   from a fresh block's; with it, the fresh block's look, no table). **Open, for step 5:** measure the blocks
   pop-ups get in each mission's load.
 
+### Arm appearances
+
+An arm appearance (0x78 bytes; the exe's `ArmAppearance`, though no mech's arm uses one) is the look of a bullet
+(class 0x12), a piece of debris (0x13), a jet (0x19) or a laser (0x1a): one part, turned to the object's facing. A
+bullet and a laser set `+0x38` to themselves (the owner, whose type number names the draw list's element for the
+crash report); debris and jets leave it none ("unknown").
+
+- `render`: with the object selected (any value but 0), the bounds and a select box first. The facing's angle from
+  `UnitX` (its dot product summed z, x, y), negative when the facing's y is; `getShape` takes it whole and sets
+  the frame rate and the mirror flag (a symmetrical type draws a negative angle mirrored; nothing clears the flag
+  after). The group's depth is the depth less the screen y. No bars, brackets or flashing.
+- `update` steps the frame by the time passed and **holds the last** (0 returned), as the pop-ups' do. A type of
+  no frames leaves the frame at -1.
+- `recalcBounds` measures the frame every call (not once, as pop-ups do), the frame past the last measured as the
+  last; like GV's and the pop-ups', the corner and size only grow.
+- `getAppearanceType` and `drawBars` are the base's: asked its type, an arm appearance answers none, and it has no
+  bar.
+- The recolor table's index (`+0x64`) is init's -1 and nothing sets it: never tinted.
+- `+0x58` (the frame rate) is left as the heap block's bytes by `init`; `update` and `getShape` set it, and nothing
+  reads it.
+- The element's type name is the owner's type number by `sprintf("%i")` into its last 8 bytes: a number of 8
+  characters or more runs past the element (into the next one's room) in the original. No object type number is
+  that long; the port keeps the first 8 (FIX (A)).
+
+### Building appearances
+
+A building's appearance (0x98 bytes; the exe's `VFXBuildingAppearance`, a `VFXAppearance` with five fields more) is
+made only by `Building::init`, for a class-0x10 object; a tree building's is a plain VFX appearance. It draws two
+frames of a `VFXBuildingAppearanceType`: the **damage frame** (`getShape(+0x84)`, the building as damaged so far) and
+the **tile frame** (`getTileShape(+0x88)`, packets 0 to 9).
+
+- `render`: the screen position only for a class-0x10 object (always, as only buildings make one). The tile frame in
+  a group of its own at depth 20,000,000 (under everything), at the object's position; the damage frame at depth
+  minus its screen y, after the building's draw offset (scaled). Zoomed out, each draws its frame 1 (the half-size
+  picture), not a scaled frame 0. Then the bars (selected, or under attack), the selection (bounds first, then
+  brackets for an enemy, a box otherwise), the terrain-grid box and a captured building's flashing box.
+- `setDamageLvl(damage)`: the frame is the damage's low 4 bits, the type's last when past its frames (an unsigned
+  compare: a type of no frames makes it 0xffffffff, whose packet wraps to 11). It doesn't set a state. Every
+  building FIT that gives a NumFrames gives 16 (195 of the 202 types; 7 give none), so the low 4 bits never reach
+  the clamp: in play it never acts.
+  `Building::setDamage` passes the damage rounded and at most 15; `handleWeaponHit` calls it.
+- `update` only starts a captured building's box flashing, and only when `+0x08` is set, which nothing in the
+  exe is known to do. It returns 1, and the frame never steps.
+- `recalcBounds` ignores the camera passed and uses `eye`. It measures the damage frame, then the tile frame when
+  it has one (only when the damage frame was measured), the position from `getScreenPos(0)`. The stored bounds are
+  the damage frame's; the test for being on screen uses the least corner and greatest size of the two.
+- `destroy` lets the type's user go but doesn't take the type from the list; the deleting destructor then runs
+  VFX's destroy, which does both (the user's second letting-go finds none).
+- `+0x90` (the tile frame render last drew) isn't set by init: it is the block's bytes until `render` writes it,
+  and nothing reads it before then. The render tests compare it from the first render on.
+- `+0x94` is init's -1 and nothing sets it: render's numbered-frame draw (`bactor3`, clamping `+0x40`) never runs.
+- `calcCollideBounds` (the collision box from the draw offset, unscaled) is called only from `0x006520a0`.
+- `setTypeId` is VFX's (slot 13) and would read a building type as a VFX one; nothing calls it on a building.
+
+### A building's tile
+
+Nothing sets `+0x88` but `setDamageLvl`, which makes a value of 10 or more 0. So until the building is first hit
+the tile is whatever the appearance's heap block held. A fresh block (the list's heap is filled with 0xff) holds -1,
+so no tile is drawn until the first hit, then tile 0 is. A reused block could hold anything; when that is 0 to 9,
+that tile is drawn from the start. As with a pop-up's tint (above), the port keeps `+0x88` in its heap block, where
+the original's is, so the same bytes give the same tile (`tile`, `setTile`, FIX (A)). Whether a mission's load ever
+gives a building a reused block is the same open question as the pop-ups' (step 5).
+
+Only tile 0 is a real picture for every building. Of the 1,574 tables for tiles 1 to 9 in the 202 building packets,
+880 are two-frame stand-ins (the first frame's box inverted: no pixels) whose zoomed-out frame lies past their own
+bytes, and 11 hold only offset-0 entries. A stand-in's zoomed-out frame is drawn from whatever follows the table in
+its heap block (the port reads the same slack, and nothing past the block, FIX (A)); the test once saw the original
+write through the wild pointer those bytes gave, and fault. So a building whose reused block held a tile of 1 to 9
+could draw garbage or crash the original when zoomed out; the game itself only ever sets tile 0. The test compares
+those elements without drawing them.
+
+### Line appearances
+
+`LineAppearance` (a line between two points in the world, colored by its `LineAppearanceType`'s state) is dead code:
+the exe has no vtable for it, no code makes one, and no pointer to any of its six functions exists anywhere in the
+exe. They are ported, never called, at their addresses (`src/Appear/lineappr.cpp`):
+
+- `init` sets the object, the class, `+0x08` 0, the type (`+0x38`) and the state (`+0x3c`) 0; nothing sets the
+  ends (`+0x40`, `+0x4c`).
+- `recalcBounds(camera)` (0 when none) puts both ends on the **eye's** screen: from the eye's position, scaled,
+  then x = (dy + dx) * cos + half width and y = dx * sin + half height - dy * sin - dz (the map's 45 degrees). The
+  bounds go from the end further left. The test for being on screen uses the camera passed.
+- `render` takes no depth (the original's pops no argument, though its slot would be render(depth)) and draws only
+  when `+0x08` is set, which only `init` writes (0): a line in a group at its start's screen y, in the state's
+  start and end colors, through fade table (index + 2 * haze) when its index isn't negative. Past the fade tables,
+  the port's draws with none (FIX (A), as a pop-up's).
+- `update` returns 1; `destroy` takes the type from the list; `stateExists` is 1 for 0 to 2.
+
+No differential test: with no vtable, the original can't be made to hold a `LineAppearance` as the game would, and
+`render` never draws (its `+0x08` is always 0), so a test would compare a few field writes. The line types it reads
+are tested with the other types (`diff_appearance`).
+
+### Elemental appearances
+
+An elemental's appearance (0xb8 bytes; the exe's `ElementalActor`, from `sprite\lactor.cpp`) is made only by
+`Elemental::init`, for a type of class 8 (`ElementalTree`). It draws one frame: its gesture's (0 standing, 1 walking,
+2 jumping, as the type's `Gestures<n>` give them) at the facing. `Scenario::createPartObject` sets the part's
+gesture (`setGesture`, slot 0x20) as soon as the elemental is made.
+
+- `update`: when the gesture asked for (`+0x5c`) isn't the one played, it becomes it, from frame 0, and the time in
+  the gesture is rescaled by the old rate over the new (so many frames in, at the new speed); the jump flag set for
+  gesture 2. **A change of gesture also writes the object's status 0 when the object isn't disabled** (kept). Then
+  the rate (unsigned), the type's `setGesture`, and the frame stepped by the time passed times the rate and
+  `setVelocityPercentage`'s scale, wrapping at the gesture's frames. When the jump wraps, it asks for standing
+  (`setGestureGoal(0)`) and plays it at once, rescaled. The jump's frames hold while `+0x8c` is 0 (init's 1;
+  nothing in the appearance clears it). It returns 1.
+- `setGestureGoal(goal)`: refused (`0xeadd0005`) while a goal waits for the next update; the jump (`0xeadd0006`)
+  before `setJumpParameters`; below 0 or past the gestures (`0xeadd0003`). **One past the last gesture is let
+  through** (a signed `>` against the count), and `update` would then read that gesture's rate and frame count from
+  past the type's table, dividing by whatever word is there. No caller is known to ask for it (Elementals ask for
+  0, 1 and 2); the port reads none there (FIX (A)): rate 0, no frames to wrap through. `getNumFramesInGesture` and
+  `getVelocityOfGesture` let the same one through (0 in the port).
+- `setJumpParameters(distance)`: refused (`0xeadd0007`) while jumping; else the jump asked for (`+0x5c` 2, written
+  directly, not through `setGestureGoal`), `+0x84` set, and the speed (`+0x64`) the distance over the jump's frames
+  divided by its rate. `getVelocityMagnitude` answers that speed while jumping or about to, else the gesture's.
+- `render`: the screen position, the facing (the same code as update's), the frame (`getGesture`), the bounds, the
+  group at depth minus the screen y, a box (0xff) on the terrain grid. Only when the gesture has a frame: the frame,
+  then for a selected elemental (1 or -1) the bounds and `drawBars` (empty), or (2) the bounds and brackets by side
+  (0xfd none, 0xfe the side 0, 0xfc or 0xfb the side 1, as it is the home team's or not).
+- `recalcBounds` measures the frame only the first time (`+0x0c`), scaled by the camera passed (Arm's uses the eye).
+- `+0x5c` isn't set by `init`: until `setGesture` it is the heap block's word (a fresh block's -1). The port keeps it
+  in its block (`goal`, `setGoal`, FIX (A), as the building's tile), so an elemental updated before its gesture is
+  set behaves as the original's would, as far as the gesture is inside the table. `+0x68` and `+0x88` are never
+  written or read.
+
 ### Frames let go mid-frame
 
 When `render` asks for a frame and the shape heap is full even after `dumpLRU`, `dumpALL` lets go of every frame
@@ -177,6 +308,19 @@ still held (`docs/sprites.md`, "Damaged shapes", FIX (A)) and draws nothing for 
   go"): the original reads the empty table's bounds and pictures from past it, and the frame keeps a stale owner
   word, `0xffffffff` in the test's run, so the original **crashes** (`Shape::destroy` calling through it) as soon as
   the manager lets that frame go, not only at the end of the mission. The test keeps those five types out of State3.
+
+## The debug start
+
+`mcg --show-map m0101 --map-units` (`src/gui/debugstart.cpp`, docs/shell.md) puts twelve appearances on the map, as
+the objects would (step 5): `0x2000004` and `0x20000b4` (VFX: an explosion, a tree), `0x5000031` and `0x5000174`
+(vehicles), `0x6000018` and `0x6000032` (Arm), `0x7000019` and `0x700001c` (buildings), `0x8000170` and `0x8000261`
+(elementals), `0x90001d6` and `0x90001d4` (pop-ups). Each has a `GameObject` stand-in that answers its screen
+position with the camera's projection (`Appearance::getScreenPos`'s) and its facing as a frame. Each frame,
+`Camera::render`'s objects hook updates and renders them (`render(0)`, as the objects call it). Every 90 frames
+each turns 45 degrees and steps: a VFX appearance between States 0 and 1 (State3 left out: the trees' crash
+above), a vehicle to its next state but 3, a building a step of damage (0, 3, 6 and 9 points: 9 shows `0x7000019`'s
+offset-0 frame, below), a pop-up opens or closes, an elemental takes gesture goal 0, 1 or 2. The arms' owner is their own object.
+`mcg_shows_units_of_each_kind_on_a_map` (`mcgsdltests`) checks that the units change the picture and animate.
 
 ## The sprite manager
 
@@ -262,7 +406,7 @@ the comparisons read as the original's field, and skips the call. A type's `dest
 
 `ElementalTree::removeShape` (a kept quirk) returns once it clears a frame from its table, so the Elementals showing
 that frame keep naming it after it is let go. The original's field then holds the old block's address in the data
-heap, and reads whatever `Shape` is made in that block later. The port's `ElementalAppearance` holds that block
+heap, and reads whatever `Shape` is made in that block later. The port's `ElementalActor` holds that block
 address too (`currentShapeBlock`), and finds the live `Shape` in it (`SpriteManager::shapeAt`), so it never reads a
 freed object and names the same frame the original would.
 
@@ -283,10 +427,21 @@ Traced in the test: tree `0x20000c1` reads table 27 of its shape packet (State3,
 frame had held; the frame is let go when the shape heap fills, and the tree's destroy at the end damages the heap.
 
 The game's data has such frames: the palm (appearance 7) and four trees (193 to 196) have empty tables 27 and 28,
-reached by their State3 at two of its four facings. So the original **would crash at the end of a mission if** a
-tree were shown in State3 at one of those facings, that frame were let go (the shape heap full, the frame unused
-for two turns) while the tree's type stayed loaded, and the freed block then held a heap header at +0x10. Whether
-the game ever puts a tree in State3 is for MC1-48 (the appearances' animation) to check.
+reached by their State3 at two of its four facings. So the original **crashes at the end of a mission when** a
+tree was shown in State3 at one of those facings, that frame were let go (the shape heap full, the frame unused
+for two turns) while the tree's type stayed loaded, and the freed block then held a heap header at +0x10.
+
+**Trees do reach State3 (MC1-48's check):** `Tree::handleWeaponHit` (`0x0069d770`) puts a standing tree (its
+appearance's state 0) into State3 (`setTypeId(3, 0xff)`) at its first hit, and a burning one (state 2) into State5.
+So any shot that hits the palm or trees 193 to 196 while they face one of the two facings shows the empty table:
+the end-of-mission heap damage above can happen in real play (the switch's `dropFromTables` keeps it from the
+port's heap). In
+the original, the frame's owner word is then whatever its data-heap block held: on a block never used before, the
+heap's fill `0xffffffff`, and the first time the manager lets that frame go (the shape heap full, the frame unused
+for two turns) `Shape::destroy` calls through it and the game **crashes**, mid-mission. On a reused block it names
+the type that held the block before, which is told to forget a frame it never had. The port never calls through the
+stale word (FIX (A), "Orphaned frames" above), so it doesn't crash. (`TreeBuilding::handleWeaponHit` uses States 1
+and 4.)
 
 The port:
 
@@ -333,12 +488,20 @@ one. Each time it is the table's last entry, or its only one.
 
 - **VFX types (exact):** shape packets 476 and 477 (States 1, 3, 4, table 2) and 596 (Sub2State0, table 6). Their
   last entries' boxes are 7,320 and 284 pixels wide and one row high (476's and 596's wider than the screen).
-- **Vehicles and a building (candidates):** packets 49, 378, 384, 389, 392 (vehicles) and 25 (a building). Their
-  packets are picked differently (by part, by damage step), so MC1-48, which ports their animation, confirms which
-  are drawn. In 378 to 392, State2's tables 5 to 7 hold one entry, at offset 0, whose box is millions of pixels.
+- **Vehicles and a building (MC1-48's check: all drawn but packet 49's State5):**
+  - Packet 25 (a building): its State has 10 frames and the 10th of each table is the offset-0 entry (a box 190 to
+    390 pixels wide, one row). `Building::setDamage` (`0x00652dd0`) hands the damage points, capped at 15, to
+    `setDamageLvl`, which keeps the last frame for 9 or more: such a building shows it from its ninth point of damage
+    on.
+  - Packets 378, 384, 389 and 392 (vehicles): State2 is a vehicle's wreck. `GroundVehicle::update` sets it when the
+    vehicle's death countdown ends (`setTypeId(2)`). Its tables 5 to 7 (three of the facings) hold one entry, at
+    offset 0, whose box is millions of pixels: a wreck left facing one of those draws it.
+  - Packet 49 (a vehicle): State2's table 4 has 11 frames and 10 real entries, so the wreck's last frame, at that
+    facing, is the offset-0 entry (551 by 1). Its State5 is never set: `GroundVehicle::update` uses States 0 to 3.
 
-The port draws these as the original does inside the window and nothing outside it (`diff_sprites_all`). MC1-48 draws
-the units on the map against the original, and checks these frames there.
+The port draws these as the original does inside the window and nothing outside it (`diff_sprites_all`), and
+`diff_gv_render` and `diff_building_render` draw each of these types, at random states, damage and facings, pixel
+for pixel against the original (not each of these frames by name).
 
 ## Tests
 
@@ -374,6 +537,18 @@ the units on the map against the original, and checks these frames there.
   (4 haze levels, 12 tables); each element's table compared by its offset in them; an element past them isn't drawn
   (the original reads past the tables), the rest are, pixel for pixel. The objects' answers moved off +0x144 and
   +0x148 (to +0x158 and +0x15c), which a mover's bar reads as fields.
+- **`diff_arm_render`** (about 2 minutes): every arm appearance id (45), three appearances each for a bullet, debris,
+  a jet and a laser, half with an owner; 16 frames. The owner's type number sometimes 8 characters or longer (the
+  test's elements have 4 bytes of room after them, so the original's run-on lands there). The element's type name
+  compared too.
+- **`diff_building_render`**: every building appearance id, three appearances each, damaged (any damage
+  `Building::setDamage` passes) and drawn over 16 frames, the tile as the original's block holds it and sometimes
+  one put in both (one the type has, one past them, none), `+0x08` sometimes set (the flashing box).
+- **`diff_elemental_render`**: every elemental appearance id, three appearances each, the part's gesture set at once
+  (as `Scenario::createPartObject` does), then over 16 frames goals asked for (one of each refusal, and one past
+  the last, set back at once), gestures set, speeds changed, jumps set (and landed), the jump's frames held, and
+  the answers (`getVelocityMagnitude`, `getNumFramesInGesture`, `getVelocityOfGesture` compared as the float on the
+  FPU, `getGesture`). The object's status compared after each update.
 - `pu_recolor_table_stays_inside_the_fade_tables` (`tests/test_pu_tint.cpp`, under the address sanitizer): every
   index's table, the wrapping sum included.
 - An element no appearance names (a pop-up's: no `strcpy`) has its name compared as unwritten: both sides hold

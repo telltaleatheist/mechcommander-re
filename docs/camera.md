@@ -1,12 +1,9 @@
 # The camera
 
 The view's camera (the original's `L:\mcx\Camera\Camera.cpp`, `src/Camera/`). It decides where the view looks from,
-turns map positions into screen positions and back, and scrolls. MC1-46 ported its core. These parts are still
-hooks, for MC1-44 and step 5:
-
-- following a unit;
-- its `render` (the objects and the interface drawn over the terrain);
-- the camera list.
+turns map positions into screen positions and back, and scrolls. MC1-46 ported its core; MC1-48 its `render` and
+the camera list (`Camlist.cpp`, `src/Camera/camlist.*`). Following a unit, and the game world's parts `render` draws
+(the craters, the objects) and the interface's view windows, are still hooks for step 5.
 
 ## The fields
 
@@ -92,6 +89,61 @@ clamped to the map. It gives 0 and (10000, 10000) when the vertex wasn't drawn.
 - `buildScaleTable` (`0x006adef0`) makes seven tables of 256 bytes, `j / (scaleEntry[i] + 1)`. Its loop runs to the
   end of `scaleEntry` by address, as written. Nothing ported reads them yet (a sprite's scaled draw, MC1-44).
 
+## Drawing a frame
+
+`Camera::render` (`0x006af420`) draws one frame of the view, called as the eye by the camera list's `renderView`:
+
+1. `MaxObjectsDrawn` is cleared. With a view window (`+0xdc`), its pane (the window's vtable `+0x24`, a hook) becomes
+   `globalPane` and its window `globalWindow`, put back at the end.
+2. `prepareBackground` (empty). When the pane's size differs from the camera's `width` and `height` (an x87 compare:
+   a NaN counts as equal), they are set from it, with the projection's sin and cos and the half sizes. A camera of a
+   400 by 400 pane never gets them from here.
+3. The zoom (`cameraScale != 1`) against `lastZoom`: a change lets go every sprite frame (`SpriteManager::dumpALL`).
+4. The draw list is reset; the terrain window draws (`TerrainWindow::render(hazeLevel, 1)`), the grid
+   (`drawTerrainGrid`), the craters and the objects (`CraterManager::render`, `ObjectQueue::render`: hooks). When a
+   frame was let go meanwhile (`gRestartRender`), the list is reset and the craters and objects added again (the
+   terrain is not). The list is sorted and drawn.
+5. `drawCameraCircle` (a debug view, nothing in the game sets it) draws a dot (color 0xfe, 3 by 3) at the map position
+   under the view window's object's point: `inverseProject`, then the ground's projection back from the camera's
+   position with the height's difference subtracted. The point is read through the window's `+0x4dc` object, with
+   no null check on the window: a camera without one faults there.
+6. Paused (`gamePaused`) or asked (`gameAsked`, a network game's): the whole screen is darkened (one polygon through
+   the palette's haze table -7, on the screen port's frame), then `art\pause.shp` is drawn at (half width, 60) or
+   `art\asked.shp` at the middle. Each shape is read into the object cache the first time and kept (the camera
+   list's `destroy` forgets them).
+7. `currentScaleFactor` is 0.5 zoomed out, else 1.
+
+## The camera list
+
+`CameraList` (`0x006b02f0`..`0x006b13e0`, 0x28 bytes from systemHeap) is a linked list of the mission's cameras,
+made by `Scenario::init` from its FIT's `CameraFileName` (`data\cameras\cameras.fit` in MISC.FST).
+
+- `init(fitName, heapSize)` makes the cameras' heap (`+0x1c`; `Camera::operator new` reads it, kept in the port's
+  `cameraHeap`), then reads `CameraInfo`'s `NumCameras` (at most 4, else `0xcabb0005`) and, for each n,
+  `Camera<n>` or, when that block is missing (or no memory for it), `ObjectCamera<n>` (a camera that follows an
+  object; neither: `0xcabb0003`). Each is made with the inline constructor's defaults, read by `Camera::init(fit,
+  hasTarget, n + 1)` and added. One whose init fails is left made and not added.
+- The inline constructor leaves some fields as its block's bytes (a fresh heap's 0xff fill): `lastScreen100` and
+  `lastScreen50`, `mainWindow` and `id` (set only for a camera with a view window), `partNumber` and
+  `objectClassId` (only for an object camera), `+0x6c`, `scrollFrom`. So a camera without a view window has an id
+  of -1, and `findCameraFromIDNumber` never finds it by its number. The port's camera lives outside its block, so
+  `init` copies those fields from the block. The list's own constructor (Scenario::init's) leaves `numCameras`
+  (`+0x20`) too; only `init` reads it, after setting it.
+- A camera's class is its mode (`+0x44`). Its name (`+0xc8`, 8 bytes) is never written: always empty. `find(name)`
+  uppercases each camera's name in place and the first 7 letters of the one asked for.
+- `activate`, `deactivate`, `changeCamera` and `update` keep the camera shown (`+0x14`), its class (`+0xc`) and the
+  one before it (`+0x10`). A camera whose update answers `0xcabb0002` is deactivated, and when it was shown, the one
+  before it is shown again if it activates.
+- `Camera::activate` (`0x006afa70`) shows the camera's view window through its vtable with no check that it has
+  one, so activating a camera whose FIT block has no `WindowLeft` would fault. No camera the game ships is like
+  that (every one in `cameras.fit` has a window), so the port keeps the call behind its hook and leaves it there.
+- `removeAll` lets go each camera (the inline destructor lets go its view window, a hook) and its link; `destroy`
+  also lets go the heap, forgets the scale table (it was in that heap) and the two shapes, and lets go the
+  interface's main window (a hook).
+- `findTopCameraWindow` is never called. As written, it reads the window to compare with from address 0xdc (the top
+  camera so far is always none), so it faults on the first ready, active camera; the port answers none there
+  (FIX (A)).
+
 ## Tests
 
 - `tests/differential/test_camera.py`, on `drawing.py`, covers three maps:
@@ -106,5 +158,15 @@ clamped to the map. It gives 0 and (10000, 10000) when the vertex wasn't drawn.
   not bit for bit (docs/terrain.md). It is compared within that tolerance, and then the port is given the
   original's value, so later frames start from the same place.
 - `test_terrain_draw.py` drives the camera through drawn frames (docs/terrain.md, "Drawing").
+- `test_camera_render.py` (MC1-48) draws frames through `Camera::render` itself on three maps: in the screen's pane
+  and a view window's, at both zooms, with the camera circle, the paused and asked screens (their shapes read from
+  ART.FST) and a frame drawn again. It compares the screen, the camera, the draw list and the globals above. The
+  craters and objects are counted on both sides; the original's draw list is stood in for, so no grid lines.
+- `test_camera_list.py` (MC1-48) makes the list from every camera FIT the missions name (all 107 missions, Desperate
+  Measures' included: `cameras`, 8191 bytes; the editor's scenario: `editcam`, 16384, not on the disc) and from the
+  test's own (four cameras of both kinds, with and without view windows and the main window; too many; a missing
+  block; a block missing a key), then makes random calls into it, then removeAll, destroy and delete. After each:
+  the answer, the list, each camera's bytes, the cameras' heap and the view and main windows made and let go
+  (stood in for on both sides). A camera without a view window is never activated (above).
 
 The debug start's map view uses the camera too (`mcg --show-map m0101`, docs/shell.md).

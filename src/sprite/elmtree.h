@@ -1,6 +1,7 @@
 #pragma once
 // Elemental appearances: armored infantry, one part, a frame for each gesture and facing (the original's
-// L:\mcx\sprite\elmtree.cpp and sprite\elmtree.h). The appearances themselves are MC1-48's. docs/appearance.md.
+// L:\mcx\sprite\elmtree.cpp and sprite\elmtree.h). Its appearance, ElementalActor, is in sprite/lactor.h.
+// docs/appearance.md.
 #include <cstdint>
 
 #include "Appear/appear.h"
@@ -42,12 +43,3 @@ class ElementalTree : public AppearanceType {
   Shape* getGesture(int32_t gesture, float rotation, float& frameRate, int32_t unused);
 };
 
-// An elemental's appearance (MC1-48): here only its frame. FIX (A): held as the Shape's block in the data heap, as
-// the original's field is: the type's removeShape leaves it naming a frame let go (a kept quirk), which the original
-// reads as whatever Shape is in that block later (docs/appearance.md, "Frames held by their block").
-class ElementalAppearance : public Appearance {
- public:
-  uint32_t currentShapeBlock = 0;  // +0x3c
-  Shape* currentShape() const;
-  void setCurrentShape(Shape* shape);
-};

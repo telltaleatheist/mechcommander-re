@@ -1,11 +1,22 @@
-// The original's L:\mcx\sprite\Bactor.cpp: VFXBuildingAppearanceType. VFXBuildingAppearance is MC1-48's.
+// The original's L:\mcx\sprite\Bactor.cpp: VFXBuildingAppearanceType and VFXBuildingAppearance (docs/appearance.md).
 // docs/appearance.md.
 #include "sprite/bactor.h"
 
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 
+#include "Camera/camera.h"
+#include "Engine/ceglist.h"
+#include "Engine/cepoly.h"
+#include "Engine/elements.h"
 #include "Lib/Inifile.h"
 #include "Lib/Packet.h"
+#include "Object/gameobj.h"
+#include "Terrain/terrain.h"
+#include "Vfx/vfx.h"
+#include "crt/ftol.h"
+#include "gui/asystem.h"
 #include "gui/events.h"
 #include "sprite/sprtmgr.h"
 #include "sprite/vfxshape.h"
@@ -103,4 +114,251 @@ void VFXBuildingAppearanceType::destroy() {
   spriteManager->freeDataRAM(shapes.words);
   shapes.words = nullptr;
   shapes.forget();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// VFXBuildingAppearance
+
+int32_t VFXBuildingAppearance::init(AppearanceType* t, GameObject* obj) {
+  table = nullptr;
+  damageSet = 0;
+  damageFrame = 0;
+  boundsSet = 0;
+  field94 = -1;
+  VFXAppearance::init(t, obj);
+  buildingType = static_cast<VFXBuildingAppearanceType*>(t);
+  return 0;
+}
+
+uint32_t VFXBuildingAppearance::tile() const {
+  // FIX (A): the original's +0x88 is its block's word; the port's object lives beside its block (docs/heaps.md,
+  // "Objects in a heap"), so the word is kept there.
+  const uint32_t block = AppearanceType::blockOf(this);
+  if (block == 0) return tileWord;
+  uint32_t word;
+  std::memcpy(&word, AppearanceTypeList::appearanceHeap->at(block + 0x88), 4);
+  return word;
+}
+
+void VFXBuildingAppearance::setTile(uint32_t t) {
+  const uint32_t block = AppearanceType::blockOf(this);
+  if (block == 0) {
+    tileWord = t;
+    return;
+  }
+  std::memcpy(AppearanceTypeList::appearanceHeap->at(block + 0x88), &t, 4);
+}
+
+// A captured building's select box starts flashing (once). Always 1.
+int32_t VFXBuildingAppearance::update() {
+  if (field08 != 0 && object->isCaptured() && flashed == 0 && flashing == 0) {
+    flashing = 1;
+    flashTime = 3.0f;
+  }
+  return 1;
+}
+
+// The damage's low 4 bits pick the frame (the last when past it); the tile, when 10 or more, becomes 0.
+void VFXBuildingAppearance::setDamageLvl(uint32_t damage) {
+  damageSet = 1;
+  damageFrame = damage & 0xf;
+  if (damageFrame != 0 && damageFrame >= buildingType->numFrames) damageFrame = buildingType->numFrames - 1;
+  if (tile() >= 10) setTile(0);
+}
+
+// The damage frame's size (and, when it has one, the tile's), then the bounds on the eye's screen: the stored
+// bounds are the damage frame's, the test for being on screen uses both frames'. 1 when on it (else 0, or the last
+// frame's packed size, as VFXAppearance's). The camera passed isn't read.
+int32_t VFXBuildingAppearance::recalcBounds(Camera* /*camera*/) {
+  int32_t result = 0;
+  float tileLeft = shapeLeft, tileTop = shapeTop, tileWidth = shapeWidth, tileHeight = shapeHeight;
+  if (currentShape != nullptr && currentShape->frameList != nullptr) {
+    uint32_t minxy = VFX_shape_minxy(currentShape->frameList, 0);
+    shapeLeft = float(int32_t(minxy) >> 16);
+    shapeTop = float(int16_t(minxy));
+    uint32_t res = VFX_shape_resolution(currentShape->frameList, 0);
+    result = int32_t(res);
+    shapeWidth = float(int32_t(res) >> 16);
+    shapeHeight = float(int16_t(res));
+    if (tileShape != nullptr && tileShape->frameList != nullptr) {
+      minxy = VFX_shape_minxy(tileShape->frameList, 0);
+      tileLeft = float(int32_t(minxy) >> 16);
+      tileTop = float(int16_t(minxy));
+      res = VFX_shape_resolution(tileShape->frameList, 0);
+      result = int32_t(res);
+      tileWidth = float(int32_t(res) >> 16);
+      tileHeight = float(int16_t(res));
+    }
+    boundsSet = 1;
+  }
+  if (eye == nullptr) return result;
+  GameObject* obj = object;
+  GameObject* building = obj->objectClass == 0x10 ? obj : nullptr;
+  const float scale = eye->cameraScale == 1 ? 0.5f : 1.0f;
+  const vector_2d pos = obj->getScreenPos(0);
+  double x = pos.x;
+  float y = pos.y;
+  if (building != nullptr) {
+    x = double(building->drawOffsetX) * scale + x;
+    y = float(double(building->drawOffsetY) * scale + y);
+  }
+  // The left edge stays unrounded for the right's sum, the top rounded (as the original's FPU stack has them).
+  const double left = double(scale) * shapeLeft + x;
+  upperLeftX = float(left);
+  const float top = float(double(scale) * shapeTop + y);
+  upperLeftY = top;
+  lowerRightX = float(double(scale) * shapeWidth + left);
+  lowerRightY = float(double(scale) * shapeHeight + top);
+  // Both frames together: the least corner, the greatest size.
+  const float minLeft = tileLeft < shapeLeft ? tileLeft : shapeLeft;
+  const float minTop = tileTop < shapeTop ? tileTop : shapeTop;
+  const float maxWidth = tileWidth > shapeWidth ? tileWidth : shapeWidth;
+  const float maxHeight = tileHeight > shapeHeight ? tileHeight : shapeHeight;
+  const float l = float(double(minLeft) * scale + x);
+  const float t = float(double(minTop) * scale + y);
+  const double r = double(maxWidth) * scale + l;
+  const float b = float(double(maxHeight) * scale + t);
+  if (r < 0.0 || b < 0.0f) return result;
+  if (float(int16_t(crt_ftol(std::floor(double(eye->width))))) < l) return result;
+  if (float(int16_t(crt_ftol(std::floor(double(eye->height))))) < t) return result;
+  return 1;
+}
+
+// Never called; preserved. The collision box: the frame's (as last drawn, its numbered frame clamped) from the
+// building's draw offset, unscaled.
+void VFXBuildingAppearance::calcCollideBounds() {
+  float offsetX = 0, offsetY = 0;
+  GameObject* obj = object;
+  if (obj->objectClass == 0x10 && obj != nullptr) {
+    offsetX = float(obj->drawOffsetX);
+    offsetY = float(obj->drawOffsetY);
+  }
+  upperLeftX = offsetX;
+  upperLeftY = offsetY;
+  lowerRightY = offsetY;
+  lowerRightX = offsetX;
+  if (currentShape == nullptr || currentShape->frameList == nullptr) return;
+  int32_t frame = currentFrame;
+  const int32_t count = VFX_shape_count(currentShape->frameList);
+  if (frame == -1) frame = 0;
+  if (count <= frame) frame = count - 1;
+  const uint32_t minxy = VFX_shape_minxy(currentShape->frameList, frame);
+  upperLeftX = float(double(int32_t(minxy) >> 16) + offsetX);
+  upperLeftY = float(double(int16_t(minxy)) + offsetY);
+  const uint32_t res = VFX_shape_resolution(currentShape->frameList, frame);
+  lowerRightX = float(double(int32_t(res) >> 16) + upperLeftX);
+  lowerRightY = float(double(int16_t(res)) + upperLeftY);
+}
+
+// The tile frame under all else (group 20000000), then the damage frame at the building's depth. Zoomed out, each
+// draws its frame 1 (the half-size picture). Then the bars, the selection and a captured building's flashing box.
+int32_t VFXBuildingAppearance::render(int32_t /*depth*/) {
+  const int32_t camera = eye->id - 1;
+  GameObject* building = nullptr;
+  if (object->objectClass == 0x10 && object != nullptr) {
+    building = object;
+    screenPos = object->getScreenPos(camera);
+  }
+  Shape* shape = buildingType->getShape(damageFrame);
+  currentShape = shape;
+  Shape* tileFrame = buildingType->getTileShape(tile());
+  tileShape = tileFrame;
+  const float scale = eye->cameraScale == 1 ? 0.5f : 1.0f;
+  ElementList->openGroup(20000000, 1);
+  if (tileFrame != nullptr && tileFrame->frameList != nullptr) {
+    const int32_t full = scale == 1.0f ? 1 : 0;
+    auto* e = new VFXElement(tileFrame->frameList, screenPos.x, screenPos.y, full ? 0 : 1, 0, table, 1, 0);
+    std::strcpy(e->name, full ? "bactor1" : "bactor2");
+    ElementList->add(e);
+  }
+  if (building != nullptr) {
+    screenPos.x = float(double(building->drawOffsetX) * scale + screenPos.x);
+    screenPos.y = float(double(building->drawOffsetY) * scale + screenPos.y);
+  }
+  if (shape != nullptr && shape->frameList != nullptr) {
+    const float y = screenPos.y;
+    if (field94 != -1) {
+      // Never runs (field94 stays -1).
+      const int32_t count = VFX_shape_count(shape->frameList);
+      if (count <= currentFrame) currentFrame = count - 1;
+      ElementList->openGroup(crt_ftol(-double(y)), 1);
+      auto* e = new VFXElement(shape->frameList, screenPos.x, y, currentFrame, 0, table, 1, 0);
+      std::strcpy(e->name, "bactor3");
+      ElementList->add(e);
+    } else {
+      ElementList->openGroup(crt_ftol(-double(y)), 1);
+      const int32_t full = scale == 1.0f ? 1 : 0;
+      auto* e = new VFXElement(shape->frameList, screenPos.x, y, full ? 0 : 1, 0, table, 1, 0);
+      std::strcpy(e->name, full ? "bactor4" : "bactor5");
+      ElementList->add(e);
+    }
+  }
+  if (object->selected == 1 || object->getNumAttackers() > 0) drawBars();
+  GameObject* obj = object;
+  if (obj != nullptr && obj->selected != 0) {
+    const int32_t home = homeTeam->id;
+    if (obj->getAlignment() != home && obj->getAlignment() != 0 && uint8_t(obj->status) != 2) {
+      recalcBounds(eye);
+      drawSelectBrackets(0xcf);
+    } else {
+      recalcBounds(eye);
+      drawSelectBox(0xe1);
+    }
+  }
+  if (events.drawTerrainGrid != 0) drawSelectBox(0xe1);
+  if (flashing != 0) {
+    if (flashTime > 0.0f) {
+      flashTime = float(double(flashTime) - shell.frameLength);
+      drawSelectBox(0xfc);
+      return 0;
+    }
+    flashed = 1;
+  }
+  return 0;
+}
+
+// Only the type's user is let go: the type isn't removed from the list (VFXAppearance's destroy, run next by the
+// destructor, does that).
+void VFXBuildingAppearance::destroy() { type->removeUsers(this); }
+
+// VFXAppearance's health bar, for any object (no class test), the box from the building type's Bounds.
+void VFXBuildingAppearance::drawBars() {
+  double left, top;
+  float right;
+  AppearanceType* t = getAppearanceType();
+  if (t == nullptr || (t->upperLeftX == 0 && t->upperLeftY == 0 && t->lowerRightX == 0 && t->lowerRightY == 0)) {
+    left = upperLeftX;
+    top = upperLeftY;
+    right = lowerRightX;
+  } else {
+    const int32_t shift = eye->cameraScale == 1 ? 1 : 0;
+    left = double(t->upperLeftX >> shift) + screenPos.x;
+    top = double(t->upperLeftY >> shift) + screenPos.y;
+    right = float(double(t->lowerRightX >> shift) + screenPos.x);
+  }
+  const double zoom = eye->cameraScale == 1 ? 0.5 : 1.0;
+  const double gap = zoom * 5.0;
+  const float width = float(zoom * 38.0);
+  const float height = float(zoom * 4.0);
+  const float barY = float((((top - gap) - height) - gap) - height);
+  const float barX = float((left + (double(right) - left) * 0.5) - double(width) * 0.5);
+  GameObject* obj = object;
+  if (obj == nullptr) return;
+  ElementList->openGroup(-50000, 1);
+  PolyElementData data{};  // FIX (A): the fields the original leaves as stack bytes cleared (the draw reads none)
+  data.statusBar = 1;
+  data.statusBarColor = 0x101;
+  data.vertices[0].vx = uint32_t(crt_ftol(double(barX) - 1.0));
+  data.vertices[0].vy = uint32_t(crt_ftol(double(barY) - 1.0));
+  data.vertices[1].vx = uint32_t(crt_ftol(double(barX) + width + 1.0));
+  data.vertices[1].vy = uint32_t(crt_ftol(double(barY) + height + 1.0));
+  const float full = float(obj->getObjectType()->damageLevel);
+  float health = float(double(full) - obj->getDamage());
+  if (health < 0.0f) health = 0.0f;
+  const double quotient = double(health) / obj->getObjectType()->damageLevel;
+  const float ratio = float(quotient);
+  double fill = quotient * width;
+  if (fill < 1.0 && ratio > 0.001) fill = 1.0;
+  data.statusBarFill = crt_ftol(fill);
+  if (data.statusBarFill > 0) ElementList->add(new PolygonElement(&data, -50000));
 }

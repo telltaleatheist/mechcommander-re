@@ -328,8 +328,14 @@ This is the port's own, not the original's (`src/gui/debugstart.*`). It fills `s
     looking down at 30 degrees, with the map's first window. Each frame:
     - the cursor within 8 pixels of an edge scrolls the view 24 pixels that way (`scrollCamera`);
     - `Camera::update` runs;
-    - the terrain's part of `Camera::render` draws into the screen object's pane (the list reset,
-      `Terrain::render`, the grid with `--map-grid`, the list sorted and drawn).
+    - `Camera::render` draws into the screen object's pane (MC1-48: the list reset, `Terrain::render`, the grid
+      with `--map-grid`, the objects, the list sorted and drawn).
+
+    It makes the sprite manager and the appearance types too (`data\sprites\`, a 14 MB shape heap), which
+    `Camera::render` reaches when the zoom changes. With `--map-units` (MC1-48), twelve units stand in rows around the
+    view's middle: two of each appearance kind (an explosion and a tree, two vehicles, a bullet and a missile, two
+    buildings, two kinds of elemental, a gate and a turret; `appearance.md`, "The debug start"), drawn as
+    `Camera::render`'s objects. Every 3 seconds each turns 45 degrees and takes its next state.
 
     Everything is shown and seen (GodMode). The Inner Sphere is the player's side. `system.cfg`'s paths are set as
     the game's `systemInit` would set them. `--map-zoomed-out` starts at half size.
@@ -346,6 +352,7 @@ mcg --game game/install --write-dir <scratch> --show-gif 'data\palette\palettex.
 mcg --game game/install --write-dir <scratch> --sound --play-sample 3 --play-music 21
 mcg --game game/install --write-dir <scratch> --show-map m0101
 mcg --game game/install --write-dir <scratch> --show-map m0101 --map-grid
+mcg --game game/install --write-dir <scratch> --show-map m0101 --map-units
 ```
 
 ## Tests

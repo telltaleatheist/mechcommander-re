@@ -8,6 +8,7 @@
 #include "crt/ftol.h"
 
 PANE* globalPane = nullptr;
+WINDOW* globalWindow = nullptr;
 int32_t numElements = 0;
 int32_t MaxObjectsDrawn = 0;
 

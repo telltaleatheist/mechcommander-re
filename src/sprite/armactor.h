@@ -38,8 +38,52 @@ class ArmAppearanceType : public AppearanceType {
   Shape* getShape(int32_t rotation, int32_t unused, float& frameRate, int32_t& flip);
 };
 
-// An arm's appearance (MC1-48): here only its frame, which the type clears when let go.
+class GameObject;
+
+// An arm appearance (MC1-48): one part turned to the object's facing, the look of a bullet, a laser, a jet or a piece
+// of debris (Bullet::init, ProjectileLaser::init, Jet::init and Debris::init make it). docs/appearance.md, "Arm
+// appearances".
 class ArmAppearance : public Appearance {
  public:
-  Shape* currentShape = nullptr;  // +0x40
+  GameObject* owner = nullptr;           // +0x38 the bullet or laser that fired it (its crash-report name), or none
+  ArmAppearanceType* type = nullptr;     // +0x3c
+  Shape* currentShape = nullptr;         // +0x40 the frame render last drew (the type clears it when let go)
+  int32_t currentFrame = -1;             // +0x44 the animation's step (-1 until the first update)
+  int32_t field48 = 0;                   // +0x48 init's 0, not read
+  int32_t flip = 0;                      // +0x4c drawn mirrored (getShape sets it, nothing clears it)
+  int32_t field50 = 0;                   // +0x50 init's 0, not read
+  float time = 0;                        // +0x54 seconds since made
+  // +0x58 the frame rate: init leaves it (the heap block's bytes); update and getShape set it, nothing reads it.
+  float frameRate = 0;
+  int32_t frameCount = 0;                // +0x5c the steps so far (time times the rate, floored)
+  float rotation = 0;                    // +0x60 degrees from UnitX, as last drawn
+  int32_t paletteIndex = -1;             // +0x64 the recolor table's index: init's -1 (none), nothing sets it
+  float shapeLeft = -15.0f;              // +0x68 the frames' corner from the hot spot, and size (recalcBounds)
+  float shapeTop = -15.0f;               // +0x6c
+  float shapeWidth = 15.0f;              // +0x70
+  float shapeHeight = 15.0f;             // +0x74
+
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x78); }
+  // The constructor (inline in Bullet::init at 0x00655ba0, Debris::init, Jet::init and ProjectileLaser::init): the
+  // base's fields cleared, init(0, 0), the owner none. The object then calls init with its type.
+  ArmAppearance() {
+    ArmAppearance::init(nullptr, nullptr);
+    owner = nullptr;
+  }
+  // MCX.EXE 2.99.7.2601 @ 0x00655ce0 ??_EArmAppearance@@UAEPAXI@Z (ArmAppearance's deleting destructor)
+  ~ArmAppearance() override { ArmAppearance::destroy(); }
+
+  // In the vtable's order (0x0077d180); getAppearanceType and drawBars are the base's (no type answered, no bars).
+  // MCX.EXE 2.99.7.2601 @ 0x006397b0 ?init@ArmAppearance@@UAEJPAVAppearanceType@@PAVGameObject@@@Z
+  int32_t init(AppearanceType* type, GameObject* obj) override;
+  // MCX.EXE 2.99.7.2601 @ 0x00639d30 ?destroy@ArmAppearance@@UAEXXZ (ArmAppearance::destroy)
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x00639c80 ?update@ArmAppearance@@UAEJXZ (ArmAppearance::update)
+  int32_t update() override;
+  // MCX.EXE 2.99.7.2601 @ 0x00639a50 ?render@ArmAppearance@@UAEJJ@Z (ArmAppearance::render)
+  int32_t render(int32_t depth) override;
+  // MCX.EXE 2.99.7.2601 @ 0x00639820 ?recalcBounds@ArmAppearance@@UAEHPAVCamera@@@Z (ArmAppearance::recalcBounds)
+  int32_t recalcBounds(Camera* camera) override;
+  // MCX.EXE 2.99.7.2601 @ 0x00655cd0 ?getFrameNumber@ArmAppearance@@UAEJXZ (ArmAppearance::getFrameNumber)
+  int32_t getFrameNumber() override { return currentFrame; }
 };

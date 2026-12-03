@@ -4,15 +4,25 @@
 
 #include <cmath>
 
+#include "Color/Color.h"
+#include "Engine/ceglist.h"
 #include "Engine/celement.h"
+#include "Lib/Cident.h"
+#include "Lib/File.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
 #include "Terrain/terrain.h"
 #include "Terrain/vertex.h"
+#include "Vfx/canvas.h"
+#include "Vfx/sprites.h"
 #include "Vfx/vfx.h"
+#include "Vfx/vfx3d.h"
 #include "crt/ftol.h"
+#include "gui/asystem.h"
+#include "gui/aport.h"
 #include "gui/events.h"
+#include "sprite/sprtmgr.h"
 
 CameraHooks cameraHooks;
 
@@ -21,11 +31,47 @@ uint8_t* scaleTable = nullptr;
 int32_t leaveSwoopyOff = 0x111d30;  // as the exe's data has it until a FIT sets it
 int32_t scaleEntry[7] = {9, 4, 3, 2, 1, -2, -4};
 UserHeap* cameraHeap = nullptr;
+int32_t drawCameraCircle = 0;
+uint8_t* pauseShape = nullptr;
+uint8_t* askedShape = nullptr;
+float currentScaleFactor = 0;
+int32_t lastZoom = 0;
 
 namespace {
 constexpr double DEGREES_TO_RADIANS = 0.0174532925199;  // the exe's (Camera.cpp's) constant
 constexpr double RADIANS_TO_DEGREES = 57.2957795132;
 constexpr double SIXTY_DEGREES = 1.047197551194;
+
+// The x87's fcom equal test (C3): also true when either is a NaN.
+bool x87Equal(double a, double b) { return a == b || std::isnan(a) || std::isnan(b); }
+
+// render's paused screen: the whole screen darkened (its haze table -7, one polygon over the screen port), then the
+// shape (art's pause.shp or asked.shp, read into the object cache the first time) drawn.
+void darkenScreen() {
+  const uint8_t* table = gamePalette->getHazePalette(-7);
+  SCRNVERTEX corners[4] = {};
+  corners[1].vx = uint32_t(application->width() - 1);
+  corners[2].vx = uint32_t(application->width() - 1);
+  corners[2].vy = uint32_t(application->height() - 1);
+  corners[3].vy = uint32_t(application->height() - 1);
+  VFX_translate_polygon(screenPort->frame(), 4, corners, table);
+}
+uint8_t* loadShape(uint8_t*& shape, const char* name, const char* error) {
+  if (shape == nullptr) {
+    FullPathFileName path;
+    path.init(artPath, name, ".shp");
+    File file;
+    const int32_t result = file.open(path, READ, 50);
+    Assert(result == 0, uint32_t(result), error);
+    const uint32_t size = file.fileSize();
+    shape = static_cast<uint8_t*>(objectCache->malloc(size));
+    file.read(shape, int32_t(size));
+    file.close();
+    // FIX (A): the shape drawing reads a table only inside a registered range (Vfx/canvas.h, docs/sprites.md).
+    sprites::registerTable(shape, size);
+  }
+  return shape;
+}
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x0063df30 ?getScaleFactor@Camera@@QAEMXZ (Camera::getScaleFactor, emitted in Mactor.obj)
@@ -227,6 +273,86 @@ int32_t Camera::update() {
   changed = 0;
   fieldB0 = 0;
   return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006af420 ?render@Camera@@UAEXXZ (Camera::render)
+// A frame of the view, as the eye (the camera list's renderView): drawn in its view window's pane (a hook, the
+// interface's), its sizes and the projection's sin and cos redone when the pane's size changed, every sprite frame
+// let go when the zoom changed, then the terrain, the grid, the craters and the objects (hooks: step 5) added to the
+// draw list, again if the sprites were let go meanwhile, sorted and drawn. Over them: the camera circle (a debug
+// view), and the paused game's darkened screen and shape. docs/camera.md, "Drawing a frame".
+void Camera::render() {
+  MaxObjectsDrawn = 0;
+  PANE* savedPane = globalPane;
+  WINDOW* savedWindow = globalWindow;
+  if (window != nullptr && cameraHooks.windowPane) {
+    globalPane = cameraHooks.windowPane(this);
+    globalWindow = cameraHooks.windowPane(this)->window;
+  }
+  prepareBackground();
+  const float paneWidth = float(int32_t(globalPane->x1 - globalPane->x0));
+  if (!x87Equal(paneWidth, width) || !x87Equal(float(int32_t(globalPane->y1 - globalPane->y0)), height)) {
+    width = paneWidth;
+    height = float(int32_t(globalPane->y1 - globalPane->y0));
+    const double angle = double(projectionAngle) * DEGREES_TO_RADIANS;
+    projSin = float(std::sin(angle));
+    projCos = float(std::cos(angle));
+    halfWidth = float(double(width) * 0.5);
+    halfHeight = float(double(height) * 0.5);
+  }
+  const int32_t zoom = cameraScale != 1;
+  if (zoom != lastZoom) spriteManager->dumpALL();
+  lastZoom = zoom;
+  ElementPool::reset();
+  ElementList->reset();
+  terrainWindow->render(hazeLevel, 1);
+  if (events.drawTerrainGrid != 0) land->drawLines();
+  if (cameraHooks.renderCraters) cameraHooks.renderCraters();
+  if (cameraHooks.renderObjects) cameraHooks.renderObjects();
+  if (gRestartRender != 0) {
+    gRestartRender = 0;
+    ElementPool::reset();
+    ElementList->reset();
+    if (cameraHooks.renderCraters) cameraHooks.renderCraters();
+    if (cameraHooks.renderObjects) cameraHooks.renderObjects();
+  }
+  ElementList->sort();
+  ElementList->draw();
+  if (drawCameraCircle != 0) {
+    // The window's point turned to a map position and drawn back as a dot (color 0xfe): the ground's projection
+    // from the camera's position, without its height's (only the difference's).
+    vector_2d point{0, 0};
+    int32_t px, py;
+    if (cameraHooks.circlePoint && cameraHooks.circlePoint(this, px, py) != 0) {
+      point.x = float(px);
+      point.y = float(py);
+    }
+    vector_3d world{};
+    inverseProject(point, world);
+    const double scale = cameraScale == 1 ? 0.5 : 1.0;
+    const double dx = double(float(world.x - position.x)) * scale;
+    const double dy = double(float(world.y - position.y)) * scale;
+    const double dz = double(float(world.z - position.z)) * scale;
+    const float sx = float(dy * projCos + dx * projCos + halfWidth);
+    const float sy = float(dx * projSin + halfHeight - dy * projSin - dz);
+    AG_ellipse_fill(globalPane, int16_t(crt_ftol(std::floor(double(sx)))), int16_t(crt_ftol(std::floor(double(sy)))),
+                    3, 3, 0xfe);
+  }
+  if (events.gamePaused != 0) {
+    darkenScreen();
+    loadShape(pauseShape, "pause", " Could not find Pause Shape ");
+    AG_shape_draw(globalPane, pauseShape, 0, crt_ftol(halfWidth), 0x3c);
+  }
+  if (events.gameAsked != 0) {
+    darkenScreen();
+    loadShape(askedShape, "asked", " Could not find Asked Shape ");
+    AG_shape_draw(globalPane, askedShape, 0, crt_ftol(halfWidth), crt_ftol(halfHeight));
+  }
+  if (window != nullptr) {
+    globalPane = savedPane;
+    globalWindow = savedWindow;
+  }
+  currentScaleFactor = cameraScale == 1 ? 0.5f : 1.0f;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006afa70 ?activate@Camera@@UAEJXZ (Camera::activate)

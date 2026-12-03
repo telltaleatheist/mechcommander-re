@@ -61,6 +61,7 @@ int run_app(const AppOptions& options) {
   debug.map = options.showMap;
   debug.mapGrid = options.mapGrid;
   debug.mapZoomedOut = options.mapZoomedOut;
+  debug.units = options.mapUnits;
   installDebugStart(debug);
   std::vector<char> line(options.commandLine.begin(), options.commandLine.end());
   line.push_back('\0');

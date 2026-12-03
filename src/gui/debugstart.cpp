@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "Appear/apprtype.h"
 #include "Camera/camera.h"
 #include "Color/Color.h"
 #include "Engine/celement.h"
@@ -30,6 +31,14 @@
 #include "gui/awindow.h"
 #include "gui/events.h"
 #include "gui/mouse.h"
+#include "Object/gameobj.h"
+#include "sprite/actor.h"
+#include "sprite/armactor.h"
+#include "sprite/bactor.h"
+#include "sprite/gvactor.h"
+#include "sprite/lactor.h"
+#include "sprite/puactor.h"
+#include "sprite/sprtmgr.h"
 
 namespace {
 DebugStart options;
@@ -38,6 +47,8 @@ aCallback* frameCallback = nullptr;
 std::FILE* eventLog = nullptr;
 Camera* mapCamera = nullptr;  // the map view's (options.map), below
 void mapFrame();
+int32_t loadSprites();
+int32_t loadUnits();
 
 void frameTick() {
   ++frameCount;
@@ -158,10 +169,149 @@ int32_t loadMap() {
   if (camera.terrainWindow == nullptr) return -1;
   camera.setPosition({0.0f, 0.0f, 0.0f});
   camera.changed = 1;
+  if ((r = loadSprites()) != 0) return r;
+  if (options.units && (r = loadUnits()) != 0) return r;
   return 0;
 }
 
 // A frame of the map: scrolled when the cursor is at an edge, updated, and the terrain drawn into the screen.
+// ---- The units on the map (options.units): one or more of each appearance kind, in rows around the map's middle,
+// each standing in for the game object it would draw (step 5), turning and stepping through its states.
+class DebugUnit : public GameObject {
+ public:
+  float facing = 0;  // degrees
+  ObjectTypeStandIn ownType;  // an arm names its owner's type number (render)
+  DebugUnit() { objectType = &ownType; }
+  // GameObject::getScreenPos's answer: where the eye projects the position (Camera::render's circle's projection).
+  vector_2d getScreenPos(int32_t) override {
+    const Camera* c = mapCamera;
+    const double scale = c->cameraScale == 1 ? 0.5 : 1.0;
+    const double dx = double(float(position.x - c->position.x)) * scale;
+    const double dy = double(float(position.y - c->position.y)) * scale;
+    const double dz = double(float(position.z - c->position.z)) * scale;
+    return {float(dy * c->projCos + dx * c->projCos + c->halfWidth),
+            float(dx * c->projSin + c->halfHeight - dy * c->projSin - dz)};
+  }
+  frame_of_ref getFrame() override {
+    const double r = double(facing) * 0.0174532925199;
+    return {{float(std::cos(r)), float(std::sin(r)), 0.0f}, {float(-std::sin(r)), float(std::cos(r)), 0.0f}, UnitZ};
+  }
+};
+struct MapUnit {
+  DebugUnit object;
+  AppearanceType* type = nullptr;
+  Appearance* appearance = nullptr;
+  int32_t step = 0;
+};
+std::vector<MapUnit*> mapUnits;
+// Two of each kind the objects name (OBJECT2.PAK's first ones): effects and trees (VFX), vehicles (GV), bullets and
+// missiles (Arm), buildings, elementals, gates and pop-up turrets (PU).
+const uint32_t kUnitIds[] = {0x2000004, 0x20000b4, 0x5000031, 0x5000174, 0x6000018, 0x6000032,
+                             0x7000019, 0x700001c, 0x8000170, 0x8000261, 0x90001d6, 0x90001d4};
+
+// The sprite manager and the appearance types (userInit's, step 6), made with every map: Camera::render lets go of
+// every frame through the manager when the zoom changes.
+int32_t loadSprites() {
+  std::snprintf(spritePath, sizeof spritePath, "%s", "data\\sprites\\");
+  spriteManager = new SpriteManager;
+  int32_t r = spriteManager->init(0xe00000, 0x200000, "shapes");  // the game's 14 MB shape heap
+  if (r != 0) return r;
+  appearanceTypeList = new AppearanceTypeList;
+  return appearanceTypeList->init("sprites", 0x100000);
+}
+
+int32_t loadUnits() {
+  const int32_t count = int32_t(sizeof kUnitIds / sizeof kUnitIds[0]);
+  for (int32_t i = 0; i < count; ++i) {
+    auto* u = new MapUnit;
+    u->object.facing = float(i * 30);
+    u->type = appearanceTypeList->getAppearance(kUnitIds[i], 0);
+    if (u->type != nullptr) {
+      switch (kUnitIds[i] >> 24) {
+        case 2: u->appearance = new VFXAppearance; break;
+        case 5: u->appearance = new GVAppearance; break;
+        case 6: u->appearance = new ArmAppearance; break;
+        case 7: u->appearance = new VFXBuildingAppearance; break;
+        case 8: u->appearance = new ElementalActor; break;
+        case 9: u->appearance = new PUAppearance; break;
+      }
+    }
+    if (u->appearance != nullptr) {
+      u->appearance->init(u->type, &u->object);
+      if (auto* arm = dynamic_cast<ArmAppearance*>(u->appearance)) arm->owner = &u->object;
+      if (auto* e = dynamic_cast<ElementalActor*>(u->appearance)) e->setGesture(0);
+    }
+    mapUnits.push_back(u);
+  }
+  return 0;
+}
+
+// In rows of four around where the camera looks, once its first update has kept it on the map.
+void placeUnits() {
+  for (size_t i = 0; i < mapUnits.size(); ++i) {
+    vector_3d& p = mapUnits[i]->object.position;
+    p = {float(mapCamera->position.x + (double(i % 4) - 1.5) * 160.0),
+         float(mapCamera->position.y + (double(i / 4) - 1.0) * 160.0), 0.0f};
+    p.z = land->getTerrainElevation(p);
+  }
+}
+
+// Every 3 seconds (90 frames) a unit turns a step and takes its next state: the states its type has (VFX, GV, PU:
+// stateExists; State3 left out, the trees' crash, docs/appearance.md), a building a step of damage, an elemental
+// its next gesture.
+void stepUnit(MapUnit* u) {
+  u->step += 1;
+  u->object.facing += 45.0f;
+  Appearance* a = u->appearance;
+  if (auto* b = dynamic_cast<VFXBuildingAppearance*>(a)) {
+    b->setDamageLvl(uint32_t((u->step % 4) * 3));
+  } else if (auto* v = dynamic_cast<VFXAppearance*>(a)) {
+    const int32_t states[] = {0, 1};
+    const int32_t s = states[u->step % 2];
+    if (v->stateExists(s)) v->setTypeId(s, 0);
+  } else if (auto* g = dynamic_cast<GVAppearance*>(a)) {
+    for (int32_t k = 1; k <= 8; ++k) {
+      const int32_t s = (u->step + k) % 8;
+      if (s != 3 && g->stateExists(s)) {
+        g->setTypeId(s);
+        break;
+      }
+    }
+  } else if (auto* p = dynamic_cast<PUAppearance*>(a)) {
+    p->setCombatMode(u->step % 2);
+  } else if (auto* e = dynamic_cast<ElementalActor*>(a)) {
+    e->setGestureGoal(u->step % 3);
+  }
+}
+
+// Camera::render's objects (ObjectQueue::render, step 5's): each unit updated and drawn as its object would.
+void renderUnits() {
+  for (MapUnit* u : mapUnits) {
+    if (u->appearance == nullptr) continue;
+    u->appearance->update();
+    u->appearance->render(0);
+  }
+}
+
+void unloadUnits() {
+  for (MapUnit* u : mapUnits) {
+    delete u->appearance;
+    if (u->type) appearanceTypeList->removeAppearance(u->type);
+    delete u;
+  }
+  mapUnits.clear();
+  if (appearanceTypeList) {
+    appearanceTypeList->destroy();
+    delete appearanceTypeList;
+    appearanceTypeList = nullptr;
+  }
+  if (spriteManager) {
+    spriteManager->destroy();
+    delete spriteManager;
+    spriteManager = nullptr;
+  }
+}
+
 void mapFrame() {
   const int32_t x = mouse.AG_mouseX, y = mouse.AG_mouseY;
   const int32_t right = application->width() - 1, bottom = application->height() - 1;
@@ -170,19 +320,21 @@ void mapFrame() {
   if (dx != 0 || dy != 0) mapCamera->scrollCamera(dx, dy);
   events.turn = frameCount + 1;
   mapCamera->update();
+  if (frameCount == 1) placeUnits();
   PANE* saved = globalPane;
   globalPane = debugScreen->port()->frame();
-  ElementPool::reset();
-  ElementList->reset();
-  land->render(mapCamera->hazeLevel, 1, mapCamera);
-  if (events.drawTerrainGrid != 0) land->drawLines();
-  ElementList->sort();
-  ElementList->draw();
+  cameraHooks.renderObjects = options.units ? renderUnits : nullptr;
+  if (frameCount % 90 == 0)
+    for (MapUnit* u : mapUnits)
+      if (u->appearance) stepUnit(u);
+  mapCamera->render();
   globalPane = saved;
 }
 
 void unloadMap() {
   if (options.map.empty()) return;
+  unloadUnits();
+  cameraHooks.renderObjects = nullptr;
   eye = nullptr;
   mapCamera = nullptr;
   ElementList = nullptr;

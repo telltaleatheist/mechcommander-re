@@ -32,6 +32,10 @@ struct DebugStart {
   std::string map;
   bool mapGrid = false;
   bool mapZoomedOut = false;  // CameraScale 1: the map at half size
+  // With a map, units on it (MC1-48): two of each appearance kind (effects, trees, vehicles, missiles, buildings,
+  // elementals, gates and turrets) around its middle, drawn through Camera::render, each turning and stepping through
+  // its states every 3 seconds. docs/appearance.md, "The debug start".
+  bool units = false;
 };
 
 // The debug start's screen while it runs (screenWindow's one child, the whole screen): every event that reaches an

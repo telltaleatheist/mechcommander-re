@@ -501,7 +501,10 @@ used that memory before. When memory runs short and the game throws the picture 
 the tree keeps pointing at the thrown-away memory. When the tree's kind is unloaded at the end of the mission, the
 game writes into that memory, and if something else now lives there the game's memory check stops it with "Heap
 check failed". The stored label can also be no object at all, and then the game crashes as soon as it throws the
-picture away. Whether trees are ever shown in that state is still to be checked (`appearance.md`, "Tables naming a
+picture away. Trees are shown in that state: it is a tree's "hit" pictures, shown from the first shot that hits it.
+So this can happen in real play: shoot the palm or one of those trees while it faces the wrong way, and on a busy
+map the original can stop with "Heap check failed" at the end of the mission, or crash mid-mission. The rebuild
+never crashes there, and its bug-fix switch keeps the heap from being damaged too (`appearance.md`, "Tables naming a
 frame let go").
 
 ## An effect can stop the game when no time passes
@@ -565,3 +568,22 @@ A gate that is told to open while it is still closing picks its opening frame fr
 closing doesn't start from its first frame: it starts from the frame the open gate was showing. And told to open
 again just as it began closing, the gate can jump to a frame before the start of its animation, or one past its
 end, for a moment (`appearance.md`, "PU appearances").
+
+## A bullet's selection box only grows
+
+Like a vehicle's, the box around a bullet, laser, jet or piece of debris is worked out from its pictures and only
+ever widens: it ends up the size of the largest picture it has shown (`appearance.md`, "Arm appearances").
+
+## A building's ground tile appears when it is first hit
+
+A building draws two pictures: itself, and a tile under it. The tile's number is set only when the building is first
+hit. Before that it is whatever the memory held: in fresh memory, "none", so the tile shows up only on the first
+hit. Reused memory could hold a number from 0 to 9 and show that tile from the start (`appearance.md`, "A
+building's tile").
+
+## Stray lines on some wrecks and damaged buildings
+
+Some pictures name a frame that isn't there, so the game draws a stray line or a scrap of noise instead: a building
+type's last damage frame (from its ninth point of damage), three facings of four vehicles' wrecks, and one facing of
+another vehicle's wreck at the end of its animation. The rebuild draws the same thing within the screen
+(`appearance.md`, "Shapes whose offset is 0").

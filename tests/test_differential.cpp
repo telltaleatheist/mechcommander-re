@@ -79,6 +79,8 @@ TEST(diff_smacker_all) { EXPECT(run_script("test_smacker_all.py")); }
 TEST(diff_terrain) { EXPECT(run_script("test_terrain.py")); }
 TEST(diff_terrain_all) { EXPECT(run_script("test_terrain_all.py")); }
 TEST(diff_camera) { EXPECT(run_script("test_camera.py")); }
+TEST(diff_camera_render) { EXPECT(run_script("test_camera_render.py")); }
+TEST(diff_camera_list) { EXPECT(run_script("test_camera_list.py")); }
 TEST(diff_terrain_draw) { EXPECT(run_script("test_terrain_draw.py")); }
 TEST(diff_terrain_draw_all) { EXPECT(run_script("test_terrain_draw_all.py")); }
 TEST(diff_appearance) { EXPECT(run_script("test_appearance.py")); }
@@ -87,3 +89,6 @@ TEST(diff_appearance_render) { EXPECT(run_script("test_appearance_render.py")); 
 TEST(diff_appearance_render_all) { EXPECT(run_script("test_appearance_render_all.py")); }
 TEST(diff_gv_render) { EXPECT(run_script("test_gv_render.py")); }
 TEST(diff_pu_render) { EXPECT(run_script("test_pu_render.py")); }
+TEST(diff_arm_render) { EXPECT(run_script("test_arm_render.py")); }
+TEST(diff_building_render) { EXPECT(run_script("test_building_render.py")); }
+TEST(diff_elemental_render) { EXPECT(run_script("test_elemental_render.py")); }

@@ -1,4 +1,5 @@
-// The original's L:\mcx\sprite\elmtree.cpp: ElementalTree. ElementalAppearance is MC1-48's. docs/appearance.md.
+// The original's L:\mcx\sprite\elmtree.cpp: ElementalTree. Its appearance, ElementalActor, is in lactor.cpp.
+// docs/appearance.md.
 #include "sprite/elmtree.h"
 
 #include <cmath>
@@ -9,6 +10,7 @@
 #include "Lib/Packet.h"
 #include "crt/ftol.h"
 #include "gui/events.h"
+#include "sprite/lactor.h"
 #include "sprite/sprtmgr.h"
 #include "sprite/vfxshape.h"
 
@@ -23,11 +25,6 @@ int32_t ElementalTree::init(PacketFile* file, uint32_t size, int32_t keepIt) {
   return 0;
 }
 
-Shape* ElementalAppearance::currentShape() const { return spriteManager->shapeAt(currentShapeBlock); }
-void ElementalAppearance::setCurrentShape(Shape* shape) {
-  currentShapeBlock = heapObjectAddress(spriteManager->dataHeap, shape);
-}
-
 // MCX.EXE 2.99.7.2601 @ 0x0063ac80 ?removeShape@ElementalTree@@UAEXPAVShape@@@Z (ElementalTree::removeShape)
 // Quirk (kept): a frame found in the table is cleared there and nowhere else (the appearances showing it keep
 // it); only one not in the table is looked for on the appearances.
@@ -39,7 +36,7 @@ void ElementalTree::removeShape(Shape* shape) {
     }
   }
   for (AppearanceUser* u = usersHead; u != nullptr; u = u->next) {
-    auto* a = static_cast<ElementalAppearance*>(u->appearance);
+    auto* a = static_cast<ElementalActor*>(u->appearance);
     if (a->currentShapeBlock == heapObjectAddress(spriteManager->dataHeap, shape)) a->currentShapeBlock = 0;
   }
 }

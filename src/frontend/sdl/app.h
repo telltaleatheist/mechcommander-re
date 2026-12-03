@@ -22,6 +22,7 @@ struct AppOptions {
   bool movieInWindow = false;  // the debug start: the movie in a window over the screen, not alone
   std::string showMap;      // the debug start: this map with no units, scrolled with the cursor at the edges
   bool mapGrid = false;     // the debug start, with a map: the debug grid (drawTerrainGrid) over it
+  bool mapUnits = false;    // the debug start, with a map: units of each appearance kind on it
   bool mapZoomedOut = false;  // the debug start, with a map: at half size (CameraScale 1)
 };
 

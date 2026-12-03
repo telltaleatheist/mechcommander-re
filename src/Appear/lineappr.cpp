@@ -1,11 +1,19 @@
 // The original's L:\mcx\Appear\lineappr.cpp: LineAppearanceType. LineAppearance is MC1-48's. docs/appearance.md.
 #include "Appear/lineappr.h"
 
+#include <cmath>
 #include <cstdio>
 
+#include "Camera/camera.h"
+#include "Color/Color.h"
+#include "Engine/ceglist.h"
+#include "Engine/elements.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Lib/Packet.h"
+#include "Object/gameobj.h"
+#include "Vfx/vfx.h"
+#include "crt/ftol.h"
 
 // MCX.EXE 2.99.7.2601 @ 0x006acb50 ?init@LineAppearanceType@@UAEJPAVFile@@KJ@Z (LineAppearanceType::init)
 // Never called; preserved: the class's vtable holds AppearanceType::init in its place (0x00780308). Only the FIT
@@ -66,3 +74,68 @@ void LineAppearanceType::destroy() {
     lineHeap = nullptr;
   }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// LineAppearance: never called; preserved (nothing in the exe makes one).
+
+int32_t LineAppearance::init(AppearanceType* t, GameObject* obj) {
+  object = obj;
+  appearanceClass = 0x70000000;
+  field08 = 0;
+  type = static_cast<LineAppearanceType*>(t);
+  state = 0;
+  return 0;
+}
+
+namespace {
+// A point in the world on the eye's screen, as the line's recalcBounds turns it: from the eye's position, scaled,
+// then x from their sum by the cosine and y from their difference by the sine (the map's 45 degrees, where the two
+// are equal), less the height.
+vector_2d lineScreenPoint(const vector_3d& p) {
+  Camera* e = eye;
+  const vector_3d at = e->position;
+  const float scale = e->getScaleFactor();
+  const vector_3d d = (p - at) * scale;
+  const float x = float((double(d.y) * e->projCos + double(d.x) * e->projCos) + e->halfWidth);
+  const float y = float(((double(d.x) * e->projSin + e->halfHeight) - double(d.y) * e->projSin) - d.z);
+  return {x, y};
+}
+}  // namespace
+
+// Both ends on the eye's screen; the bounds from the end further left (or the end when level or not a number).
+// 1 when on the camera's screen.
+int32_t LineAppearance::recalcBounds(Camera* camera) {
+  if (camera == nullptr) return 0;
+  screenStart = lineScreenPoint(start);
+  screenEnd = lineScreenPoint(end);
+  const bool startFirst = !(screenStart.x >= screenEnd.x);
+  const vector_2d& a = startFirst ? screenStart : screenEnd;
+  const vector_2d& b = startFirst ? screenEnd : screenStart;
+  upperLeftX = a.x;
+  upperLeftY = a.y;
+  lowerRightX = b.x;
+  lowerRightY = b.y;
+  if (!(lowerRightX >= 0.0f) || !(lowerRightY >= 0.0f)) return 0;
+  if (!(float(int16_t(crt_ftol(std::floor(double(camera->width))))) >= upperLeftX)) return 0;
+  if (!(float(int16_t(crt_ftol(std::floor(double(camera->height))))) >= upperLeftY)) return 0;
+  return 1;
+}
+
+// Only when +0x08 is set: the line from its start's screen y as the depth, in the state's colors and fade table.
+int32_t LineAppearance::render(int32_t /*depth*/) {
+  if (field08 == 0) return 0;
+  const int32_t depth = crt_ftol(screenStart.y);
+  ElementList->openGroup(depth, 1);
+  const LineStateData& st = type->states[state];
+  uint8_t* table = nullptr;
+  if (st.fadeTable != -1 && st.fadeTable >= 0) {
+    const uint32_t offset = (uint32_t(st.fadeTable) + uint32_t(gamePalette->numBitmapHazeLevels) * 2) << 8;
+    // FIX (A): a table past the fade tables draws with none; the original reads past them there.
+    if (offset < gamePalette->numFadeTables * 0x100u) table = gamePalette->fadeTables + offset;
+  }
+  ElementList->add(new LineElement(screenStart, screenEnd, st.startColor, table, depth, st.endColor));
+  if (object != nullptr && object->selected != 0) recalcBounds(eye);
+  return 0;
+}
+
+void LineAppearance::destroy() { appearanceTypeList->removeAppearance(type); }

@@ -2864,8 +2864,9 @@ PROBE void probe_cam_init() {
   camProbe.init();
 }
 // The camera's 0x100 bytes as the original lays them out (pointers: 1 when set), and set from them.
-PROBE void probe_cam_fields(uint32_t* out) {
-  const Camera& c = camProbe;
+void cameraFields(const Camera& c, uint32_t* out);
+PROBE void probe_cam_fields(uint32_t* out) { cameraFields(camProbe, out); }
+void cameraFields(const Camera& c, uint32_t* out) {
   std::memset(out, 0, 0x100);
   auto f = [&](int32_t off, float v) { out[off / 4] = probeBits(v); };
   auto i = [&](int32_t off, int32_t v) { out[off / 4] = uint32_t(v); };
@@ -2876,12 +2877,14 @@ PROBE void probe_cam_fields(uint32_t* out) {
   i(0x44, c.mode), i(0x48, c.backgroundColor), i(0x4c, c.hazeLevel), i(0x50, c.hazeInc), i(0x54, c.field54);
   i(0x58, c.mainWindow), i(0x5c, c.target != nullptr), i(0x60, c.partNumber), i(0x64, c.objectClassId);
   i(0x68, c.fallbackTarget != nullptr);
+  std::memcpy(out + 0x6c / 4, c.field6c, sizeof c.field6c);
   f(0x78, c.lastFacing.x), f(0x7c, c.lastFacing.y), f(0x80, c.lastFacing.z);
   f(0x84, c.field84.x), f(0x88, c.field84.y), f(0x8c, c.field84.z);
   f(0x90, c.scrollFrom.x), f(0x94, c.scrollFrom.y), f(0x98, c.scrollFrom.z), i(0x9c, c.scrollDone);
   f(0xa0, c.jumpThreshold), f(0xa4, c.camSpeed), f(0xa8, c.camDistance), i(0xac, c.changed), i(0xb0, c.fieldB0);
   f(0xb4, c.distanceFactor), i(0xb8, c.terrainWindow != nullptr);
   f(0xbc, c.position.x), f(0xc0, c.position.y), f(0xc4, c.position.z);
+  std::memcpy(out + 0xc8 / 4, c.fieldC8, sizeof c.fieldC8);
   i(0xd0, c.id), i(0xd4, c.ready), i(0xd8, c.active), i(0xdc, c.window != nullptr), i(0xe0, c.cameraScale);
   i(0xe4, c.swoopy), i(0xe8, c.settled), i(0xec, c.scrollyCam), i(0xf0, c.scrolling);
   f(0xf4, c.speedFactor), f(0xf8, c.distanceThreshold), f(0xfc, c.minScrollSpeed);
@@ -2984,6 +2987,162 @@ PROBE int32_t probe_cam_list(uint32_t* out, int32_t room) {
 }
 PROBE void probe_cam_set_z(float z) { camProbe.position.z = z; }
 
+// Camera::render (MC1-48): its hooks stood in for as the test's stubs do on the original's side. The view window's
+// pane is probePanes[1]; the craters and objects are counted (the objects' asking for the frame again once when
+// told); the camera circle's point is the one given. The screen port's frame is the screen (probePanes[0]).
+#include "Camera/camlist.h"
+#include "gui/aport.h"
+#include "sprite/sprtmgr.h"
+namespace {
+int32_t crCraters, crObjects, crRestart, crCircle, crCircleX, crCircleY;
+alignas(aPort) unsigned char crPortBytes[sizeof(aPort)];
+}  // namespace
+// The art fast file's slot added (the terrain's kept), artPath, objectCache and the stand-ins.
+PROBE int32_t probe_cr_setup(const char* artFst, UserHeap* objects) {
+  FastFile** grown = static_cast<FastFile**>(std::calloc(size_t(maxFastFiles + 1), sizeof(FastFile*)));
+  for (int32_t i = 0; i < maxFastFiles; i++) grown[i] = fastFiles[i];
+  fastFiles = grown;
+  maxFastFiles++;
+  std::snprintf(artPath, sizeof artPath, "%s", "data\\art\\");
+  objectCache = objects;
+  if (spriteManager == nullptr) spriteManager = new SpriteManager;
+  auto* port = ::new (crPortBytes) aPort;
+  port->frameValue = &probePanes[0];
+  screenPort = port;
+  cameraHooks.windowPane = [](Camera*) { return &probePanes[1]; };
+  cameraHooks.renderCraters = [] { crCraters++; };
+  cameraHooks.renderObjects = [] {
+    crObjects++;
+    if (crRestart != 0) crRestart = 0, gRestartRender = 1;
+  };
+  cameraHooks.circlePoint = [](Camera*, int32_t& x, int32_t& y) {
+    x = crCircleX, y = crCircleY;
+    return crCircle;
+  };
+  return FastFileInit(artFst);
+}
+// One frame: the window set or not, the circle's point (has: the window's object), drawCameraCircle, the pause
+// flags, a restart asked for. out: the craters' and objects' counts, lastZoom, currentScaleFactor's bits,
+// MaxObjectsDrawn, dumpedRecent, gRestartRender, the pane after (0 the screen's, 1 the window's), pauseShape and
+// askedShape loaded.
+PROBE void probe_cr_render(int32_t window, int32_t has, int32_t x, int32_t y, int32_t circle, int32_t paused,
+                           int32_t asked, int32_t restart, uint32_t* out) {
+  static int32_t windowStandIn;
+  camProbe.window = window ? &windowStandIn : nullptr;
+  crCircle = has, crCircleX = x, crCircleY = y, crRestart = restart;
+  drawCameraCircle = circle;
+  events.gamePaused = paused;
+  events.gameAsked = asked;
+  crCraters = crObjects = 0;
+  dumpedRecent = 0;
+  probeList.reset();
+  globalPane = &probePanes[0];
+  camProbe.render();
+  out[0] = uint32_t(crCraters), out[1] = uint32_t(crObjects), out[2] = uint32_t(lastZoom);
+  out[3] = probeBits(currentScaleFactor), out[4] = uint32_t(MaxObjectsDrawn), out[5] = uint32_t(dumpedRecent);
+  out[6] = uint32_t(gRestartRender), out[7] = globalPane == &probePanes[1];
+  out[8] = pauseShape != nullptr, out[9] = askedShape != nullptr;
+}
+
+// ---- The camera list (MC1-48), test_camera_list.py. The view windows and the interface's main window stood in
+// (the original's are stubbed the same way): counted when made and let go.
+namespace {
+int32_t clWindowsMade = 0, clWindowsGone = 0, clMainMade = 0, clMainGone = 0, clMainLive = 0;
+int32_t clWindowStandIn = 0;
+Camera* clCamera(int32_t index) {
+  Link* l = cameraList ? cameraList->head : nullptr;
+  for (int32_t i = 0; l != nullptr && i < index; i++) l = l->next;
+  return l ? static_cast<CameraNode*>(l)->camera : nullptr;
+}
+uint32_t clAddress(const Camera* c) { return c ? heapObjectAddress(cameraHeap, c) : 0; }
+}  // namespace
+// MISC.FST in a further fast file slot (the terrain's kept), cameraPath, the hooks.
+PROBE int32_t probe_cl_setup(const char* fst) {
+  FastFile** grown = static_cast<FastFile**>(std::calloc(size_t(maxFastFiles + 1), sizeof(FastFile*)));
+  for (int32_t i = 0; i < maxFastFiles; i++) grown[i] = fastFiles[i];
+  fastFiles = grown;
+  maxFastFiles++;
+  std::snprintf(cameraPath, sizeof cameraPath, "%s", "data\\cameras\\");
+  cameraHooks.makeWindow = [](Camera* c, uint32_t, uint32_t, uint32_t, uint32_t) {
+    clWindowsMade++;
+    if (c->mainWindow != 0 && clMainLive == 0) clMainMade++, clMainLive = 1;
+    c->window = &clWindowStandIn;
+    return int32_t(0);
+  };
+  cameraHooks.destroyWindow = [](Camera*) { clWindowsGone++; };
+  cameraHooks.destroyMainHolder = [] {
+    if (clMainLive != 0) clMainGone++, clMainLive = 0;
+  };
+  cameraHooks.findObject = [](int32_t, int32_t) -> void* { return nullptr; };
+  return FastFileInit(fst);
+}
+// The list made as Scenario::init makes it, and init(fit, heapSize).
+PROBE int32_t probe_cl_init(const char* fit, uint32_t heapSize) {
+  cameraList = new CameraList;
+  return cameraList->init(fit, heapSize);
+}
+// 0 find(name), 1 find(x, name), 2 findNext(camera y, x), 3 activateAllReady, 4 activate(name), 5 activate(x, name),
+// 6 deactivateAll, 7 deactivate(name), 8 changeCamera(x, name), 9 changeCamera(camera y), 10 renderView (a window
+// no camera has), 11 update, 12 findCameraFromIDNumber(x), 13 findCameraFromObject(none), 14 findNextAvailable,
+// 15 remove(camera y), 16 removeAll, 17 destroy, 18 delete. A camera answered as its heap address.
+PROBE int32_t probe_cl_call(int32_t op, int32_t x, int32_t y, const char* name) {
+  CameraList* l = cameraList;
+  static int32_t otherWindow;
+  switch (op) {
+    case 0: return int32_t(clAddress(l->find(name)));
+    case 1: return int32_t(clAddress(l->find(x, name)));
+    case 2: return int32_t(clAddress(l->findNext(clCamera(y), x)));
+    case 3: return int32_t(clAddress(l->activateAllReady()));
+    case 4: return int32_t(clAddress(l->activate(name)));
+    case 5: return int32_t(clAddress(l->activate(x, name)));
+    case 6: return l->deactivateAll(), 0;
+    case 7: return l->deactivate(name), 0;
+    case 8: return l->changeCamera(x, name);
+    case 9: return l->changeCamera(clCamera(y));
+    case 10: return l->renderView(&otherWindow), 0;
+    case 11: return l->update();
+    case 12: return int32_t(clAddress(l->findCameraFromIDNumber(x)));
+    case 13: return int32_t(clAddress(l->findCameraFromObject(nullptr)));
+    case 14: return int32_t(clAddress(l->findNextAvailable()));
+    case 15: return l->remove(clCamera(y));
+    case 16: return l->removeAll(), 0;
+    case 17: return l->destroy(), 0;
+    case 18: {
+      delete l;  // the destructor: destroy again, then the links
+      cameraList = nullptr;
+      return 0;
+    }
+  }
+  return -1;
+}
+// out: the list's fields (currentClass, lastCamera, current, field18, heap set, numCameras, destroying), its cameras'
+// count, then up to 4 cameras' heap addresses; the windows made and let go, the main window made and let go.
+PROBE void probe_cl_fields(uint32_t* out) {
+  std::memset(out, 0, 16 * 4);
+  out[12] = uint32_t(clWindowsMade), out[13] = uint32_t(clWindowsGone), out[14] = uint32_t(clMainMade);
+  out[15] = uint32_t(clMainGone);
+  const CameraList* l = cameraList;
+  if (l == nullptr) return;
+  out[0] = uint32_t(l->currentClass), out[1] = clAddress(l->lastCamera), out[2] = clAddress(l->current);
+  out[3] = l->field18 != nullptr, out[4] = l->heap != nullptr, out[5] = l->numCameras, out[6] = uint32_t(l->destroying);
+  int32_t n = 0;
+  for (Link* k = l->head; k != nullptr; k = k->next, n++)
+    if (n < 4) out[8 + n] = clAddress(static_cast<CameraNode*>(k)->camera);
+  out[7] = uint32_t(n);
+}
+// The camera at `index` in the list: its 0x100 bytes as probe_cam_fields gives them (0 when none).
+PROBE int32_t probe_cl_camera(int32_t index, uint32_t* out) {
+  const Camera* c = clCamera(index);
+  if (c == nullptr) return 0;
+  cameraFields(*c, out);
+  return 1;
+}
+// A camera's height (+0xc4, the ground's under it: within 1e-5 of the original's) set to the original's.
+PROBE void probe_cl_set_z(int32_t index, float z) {
+  if (Camera* c = clCamera(index)) c->position.z = z;
+}
+PROBE UserHeap* probe_cl_heap() { return cameraList ? cameraList->heap : nullptr; }
+
 // The appearance types (src/Appear, src/sprite, MC1-44): the sprite manager and the type list made as the game
 // makes them, each type's frames asked for, and what they hold in the original's layout.
 #include "Appear/apprtype.h"
@@ -2993,6 +3152,7 @@ PROBE void probe_cam_set_z(float z) { camProbe.position.z = z; }
 #include "sprite/bactor.h"
 #include "sprite/elmtree.h"
 #include "sprite/gvactor.h"
+#include "sprite/lactor.h"
 #include "sprite/puactor.h"
 #include "sprite/sprite.h"
 #include "sprite/spritree.h"
@@ -3280,7 +3440,7 @@ PROBE Appearance* probe_appr_user_add(AppearanceType* t, uint32_t shapeBlock) {
     auto* v = static_cast<MechAppearance*>(a = newAppearance<MechAppearance>());
     if (v != nullptr) v->legShape = v->torsoShape = v->rightArmShape = v->leftArmShape = s;
   } else if (dynamic_cast<ElementalTree*>(t)) {
-    auto* v = static_cast<ElementalAppearance*>(a = newAppearance<ElementalAppearance>());
+    auto* v = static_cast<ElementalActor*>(a = newAppearance<ElementalActor>());
     if (v != nullptr) v->setCurrentShape(s);
   } else {
     a = newAppearance<VFXAppearance>();
@@ -3306,7 +3466,7 @@ PROBE int32_t probe_appr_user_fields(AppearanceType* t, Appearance* a, uint32_t*
     auto* m = static_cast<MechAppearance*>(a);
     for (Shape* s : {m->legShape, m->torsoShape, m->rightArmShape, m->leftArmShape}) out[n++] = shapeBlock(s);
   }
-  if (dynamic_cast<ElementalTree*>(t)) out[n++] = static_cast<ElementalAppearance*>(a)->currentShapeBlock;
+  if (dynamic_cast<ElementalTree*>(t)) out[n++] = static_cast<ElementalActor*>(a)->currentShapeBlock;
   return n;
 }
 PROBE void probe_appr_user_remove(AppearanceType* t, Appearance* a) { t->removeUsers(a); }
@@ -3461,6 +3621,9 @@ PROBE Appearance* probe_ar_new(int32_t kind, AppearanceType* t, GameObject* obj)
     case 2: a = new VFXAppearance; break;
     case 5: a = new GVAppearance; break;
     case 9: a = new PUAppearance; break;
+    case 6: a = new ArmAppearance; break;
+    case 7: a = new VFXBuildingAppearance; break;
+    case 8: a = new ElementalActor; break;
   }
   if (a != nullptr) a->init(t, obj);
   return a;
@@ -3468,7 +3631,11 @@ PROBE Appearance* probe_ar_new(int32_t kind, AppearanceType* t, GameObject* obj)
 PROBE void probe_ar_delete(Appearance* a) { delete a; }
 // 0 update, 1 render(x), 2 recalcBounds(x ? eye : none), 3 setTypeId(x, y), 4 setDamageLvl(x), 5 drawBars,
 // 6 drawSelectBox(x), 7 drawSelectBrackets(x), 8 stateExists(x), 9 getAppearanceClass, 10 getFrameNumber,
-// 11 the loop set to x..y; a pop-up's 12 setCombatMode(x), 13 setDestroyed.
+// 11 the loop set to x..y; a pop-up's 12 setCombatMode(x), 13 setDestroyed; an arm's 14 its owner set to its
+// object (x 1) or none (as Bullet::init and ProjectileLaser::init set it); 15 +0x08 set to x (a building's
+// update reads it); an elemental's 16 setGesture(x), 17 setGestureGoal(x), 18 setVelocityPercentage(x's bits),
+// 19 setJumpParameters(x's bits), 20 getVelocityMagnitude, 21 getNumFramesInGesture(x), 22 getVelocityOfGesture(x)
+// (the three a float's bits), 23 getGesture, 24 its object's status, 25 +0x8c set to x.
 PROBE int32_t probe_ar_call(Appearance* a, int32_t op, int32_t x, int32_t y) {
   auto* v = dynamic_cast<VFXAppearance*>(a);
   if (auto* g = dynamic_cast<GVAppearance*>(a)) {
@@ -3480,6 +3647,31 @@ PROBE int32_t probe_ar_call(Appearance* a, int32_t op, int32_t x, int32_t y) {
     if (op == 8) return u->stateExists(x);
     if (op == 12) return u->setCombatMode(x);
     if (op == 13) return u->setDestroyed(), 0;
+  }
+  if (auto* m = dynamic_cast<ArmAppearance*>(a)) {
+    if (op == 14) return m->owner = x ? m->object : nullptr, 0;
+  }
+  if (op == 15) return a->field08 = x, 0;
+  if (auto* e = dynamic_cast<ElementalActor*>(a)) {
+    float f;
+    std::memcpy(&f, &x, 4);
+    auto bits = [](float v) {
+      int32_t b;
+      std::memcpy(&b, &v, 4);
+      return b;
+    };
+    switch (op) {
+      case 16: return e->setGesture(uint32_t(x));
+      case 17: return e->setGestureGoal(x);
+      case 18: return e->setVelocityPercentage(f), 0;
+      case 19: return e->setJumpParameters(f);
+      case 20: return bits(e->getVelocityMagnitude());
+      case 21: return bits(e->getNumFramesInGesture(uint32_t(x)));
+      case 22: return bits(e->getVelocityOfGesture(uint32_t(x)));
+      case 23: return e->getGesture();
+      case 24: return e->object->status;
+      case 25: return e->jumpPlays = x, 0;
+    }
   }
   switch (op) {
     case 0: return a->update();
@@ -3530,6 +3722,14 @@ PROBE int32_t probe_ar_image(Appearance* a, uint8_t* out) {
     put32(out, 0x6c, uint32_t(v->damageSet));
     put32(out, 0x70, uint32_t(v->changed));
     std::memcpy(out + 0x74, &v->shapeLeft, 16);
+    if (auto* b = dynamic_cast<VFXBuildingAppearance*>(a)) {
+      put32(out, 0x84, b->damageFrame);
+      put32(out, 0x88, b->tile());  // the block's word, as render reads it
+      put32(out, 0x8c, b->buildingType ? AppearanceType::blockOf(b->buildingType) : 0);
+      put32(out, 0x90, shapeBlock(b->tileShape));
+      put32(out, 0x94, uint32_t(b->field94));
+      return 7;
+    }
     return 2;
   }
   if (auto* g = dynamic_cast<GVAppearance*>(a)) {
@@ -3561,6 +3761,50 @@ PROBE int32_t probe_ar_image(Appearance* a, uint8_t* out) {
     put32(out, 0x60, uint32_t(u->staleIndex()));  // the block's word, as render reads it
     std::memcpy(out + 0x68, &u->shapeLeft, 16);
     return 9;
+  }
+  if (auto* m = dynamic_cast<ArmAppearance*>(a)) {
+    put32(out, 0x38, m->owner != nullptr ? 1u : 0u);  // the owner: its object or none
+    put32(out, 0x3c, m->type ? AppearanceType::blockOf(m->type) : 0);
+    put32(out, 0x40, shapeBlock(m->currentShape));
+    put32(out, 0x44, uint32_t(m->currentFrame));
+    put32(out, 0x48, uint32_t(m->field48));
+    put32(out, 0x4c, uint32_t(m->flip));
+    put32(out, 0x50, uint32_t(m->field50));
+    std::memcpy(out + 0x54, &m->time, 8);  // time, frameRate
+    put32(out, 0x5c, uint32_t(m->frameCount));
+    std::memcpy(out + 0x60, &m->rotation, 4);
+    put32(out, 0x64, uint32_t(m->paletteIndex));
+    std::memcpy(out + 0x68, &m->shapeLeft, 16);
+    return 6;
+  }
+  if (auto* e = dynamic_cast<ElementalActor*>(a)) {
+    put32(out, 0x38, e->type ? AppearanceType::blockOf(e->type) : 0);
+    put32(out, 0x3c, e->currentShapeBlock);
+    put32(out, 0x40, uint32_t(e->currentFrame));
+    put32(out, 0x44, uint32_t(e->field44));
+    std::memcpy(out + 0x48, &e->frameRate, 8);  // frameRate, time
+    put32(out, 0x50, uint32_t(e->frameCount));
+    put32(out, 0x54, uint32_t(e->field54));
+    put32(out, 0x58, uint32_t(e->gesture));
+    put32(out, 0x5c, uint32_t(e->goal()));  // the block's word until something sets it
+    put32(out, 0x60, uint32_t(e->oldGesture));
+    std::memcpy(out + 0x64, &e->velocity, 4);
+    std::memcpy(out + 0x6c, &e->velocityScale, 4);
+    put32(out, 0x70, uint32_t(e->jumping));
+    put32(out, 0x74, uint32_t(e->field74));
+    put32(out, 0x78, uint32_t(e->field78));
+    put32(out, 0x7c, uint32_t(e->field7c));
+    put32(out, 0x80, uint32_t(e->field80));
+    put32(out, 0x84, uint32_t(e->jumpReady));
+    put32(out, 0x8c, uint32_t(e->jumpPlays));
+    put32(out, 0x90, uint32_t(e->field90));
+    put32(out, 0x94, uint32_t(e->field94));
+    put32(out, 0x98, uint32_t(e->field98));
+    put32(out, 0x9c, uint32_t(e->field9c));
+    put32(out, 0xa0, uint32_t(e->goalSet));
+    put32(out, 0xa4, uint32_t(e->paletteIndex));
+    std::memcpy(out + 0xa8, &e->shapeLeft, 16);
+    return 8;
   }
   return 0;
 }

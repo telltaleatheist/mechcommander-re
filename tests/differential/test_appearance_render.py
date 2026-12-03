@@ -1,5 +1,5 @@
-"""The appearances drawn (docs/appearance.md, "Drawing"): VFX appearances (effects, trees, lights, terrain objects)
-made as the objects make them, then stepped and drawn frame after frame, against the original x86.
+"""The appearances drawn (docs/appearance.md, "Drawing"): VFX appearances (effects, trees, lights, terrain objects;
+the GV, pop-up and arm tests run this with their kinds) made as the objects make them, then stepped and drawn frame after frame, against the original x86.
 
     .venv/bin/python tests/differential/test_appearance_render.py
 
@@ -74,6 +74,17 @@ PU_INIT, PU_BOUNDS, PU_RENDER, PU_DESTROYED, PU_COMBAT = 0x00640a50, 0x00640ac0,
 PU_UPDATE, PU_STATE_EXISTS, PU_BARS, PU_SET_TYPE, PU_DELETE = 0x006411f0, 0x006412f0, 0x00641320, 0x006671e0, \
     0x00667200
 PU_VTABLE, PU_SIZE = 0x0077e1a0, 0x78
+# ArmAppearance (sprite\armactor.cpp; its drawBars is the base's).
+ARM_INIT, ARM_BOUNDS, ARM_RENDER, ARM_UPDATE, ARM_DELETE = 0x006397b0, 0x00639820, 0x00639a50, 0x00639c80, 0x00655ce0
+ARM_VTABLE, ARM_SIZE, APPR_BARS = 0x0077d180, 0x78, 0x006ab940
+# VFXBuildingAppearance (sprite\Bactor.cpp).
+BLD_INIT, BLD_BOUNDS, BLD_RENDER, BLD_UPDATE, BLD_DAMAGE = 0x0063a0f0, 0x0063a1c0, 0x0063a530, 0x0063a130, 0x0063a170
+BLD_BARS, BLD_DELETE, BLD_VTABLE, BLD_SIZE = 0x0063a960, 0x006531c0, 0x0077cd50, 0x98
+# ElementalActor (sprite\lactor.cpp).
+ELM_INIT, ELM_BOUNDS, ELM_RENDER, ELM_UPDATE, ELM_DELETE = 0x0063c570, 0x0063c6f0, 0x0063c950, 0x0063cbc0, 0x0065bec0
+ELM_BARS, ELM_SET_GESTURE, ELM_GOAL, ELM_SPEED, ELM_JUMP = 0x0063ce50, 0x0065be80, 0x0063c510, 0x0063c6c0, 0x0063c640
+ELM_MAGNITUDE, ELM_FRAMES_IN, ELM_VELOCITY_OF, ELM_GET_GESTURE = 0x0063c690, 0x0063c480, 0x0063c4c0, 0x0065bea0
+ELM_VTABLE, ELM_SIZE = 0x0077db24, 0xb8
 # The palette's fade tables (gamePalette's +0x7c numBitmapHazeLevels, +0x90 numFadeTables, +0x94 fadeTables): a
 # pop-up's recolor table is fade table (its +0x60 + 2 * HAZE).
 GAME_PALETTE, HAZE, FADE_TABLES, PALETTE_AT = 0x007f09a8, 4, 12, 0x58000000
@@ -88,13 +99,14 @@ FRAME_LENGTH, HOME_TEAM, DRAW_GRID = 0x00794730, 0x007e4944, 0x00809f68
 WIDTH, HEIGHT = 640, 480
 WINDOW_AT, BEFORE = 0x80101000, 0x100000
 ELEMENTS_AT, ELEMENTS_SIZE = 0x50000000, 0x1000000
-POOL_SIZE, MAX_ELEMENTS, MAX_GROUPS = 0x400000, 60000, 1024
+POOL_SIZE, MAX_ELEMENTS, MAX_GROUPS = 0x400000, 60000, 4096
 OBJECT_SIZE = 0x900
 # The types whose State3 has tables of no shapes at some facings (docs/appearance.md, "Tables naming a frame let
 # go"): such a frame's stale owner word makes the original crash when the frame is let go, so these are kept out of
 # State3 here (whether the game puts them there is MC1-48's check).
 EMPTY_STATE3 = (0x02000007, 0x020000c1, 0x020000c2, 0x020000c3, 0x020000c4)
-VOID_OPS = (3, 4, 5, 6, 7, 13)  # setTypeId, setDamageLvl, drawBars, drawSelectBox, drawSelectBrackets, setDestroyed
+# setTypeId, setDamageLvl, drawBars, drawSelectBox, drawSelectBrackets, setDestroyed, setVelocityPercentage
+VOID_OPS = (3, 4, 5, 6, 7, 13, 18)
 # Each kind (the appearance id's top byte): its functions, its size, the object classes that make it (VFX: some
 # drawn shifted, one with a health bar, others; GV: a ground vehicle, the camera drone, a train car, a turret), the
 # offsets of the frames it names, and its fields the original leaves as the heap's bytes until a call writes them
@@ -113,6 +125,22 @@ KINDS = {
     9: dict(name='PU', init=PU_INIT, bounds=PU_BOUNDS, render=PU_RENDER, update=PU_UPDATE, bars=PU_BARS,
             set_type=PU_SET_TYPE, state_exists=PU_STATE_EXISTS, delete=PU_DELETE, vtable=PU_VTABLE, size=PU_SIZE,
             classes=(0x1f, 0x1e, 3), shapes=(0x3c,), unwritten={0x64: 'never'}),
+    # An arm's: a bullet, debris, a jet, a laser. +0x58 (the frame rate) is the heap's bytes until update sets it.
+    6: dict(name='Arm', init=ARM_INIT, bounds=ARM_BOUNDS, render=ARM_RENDER, update=ARM_UPDATE, bars=APPR_BARS,
+            set_type=None, state_exists=None, delete=ARM_DELETE, vtable=ARM_VTABLE, size=ARM_SIZE,
+            classes=(0x12, 0x13, 0x19, 0x1a), shapes=(0x40,), unwritten={0x58: 'updated'}),
+    # A building's. +0x50 is never written (its update isn't VFX's); +0x88 (the tile) is compared as render read
+    # it (the port's from its block, put there as the original's held); +0x90 (the tile frame) is the block's word
+    # until render writes it, before anything reads it.
+    7: dict(name='Building', init=BLD_INIT, bounds=BLD_BOUNDS, render=BLD_RENDER, update=BLD_UPDATE, bars=BLD_BARS,
+            set_type=None, state_exists=None, delete=BLD_DELETE, vtable=BLD_VTABLE, size=BLD_SIZE,
+            classes=(0x10,), shapes=(0x3c, 0x90), unwritten={0x50: 'never', 0x90: 'rendered'}),
+    # An elemental's (its object's class isn't read). +0x5c (the gesture asked for) is compared as the block holds
+    # it (the port's from its block, put there as the original's held) till setGesture sets it, as
+    # Scenario::createPartObject does at once; +0x68 and +0x88 are never written.
+    8: dict(name='Elemental', init=ELM_INIT, bounds=ELM_BOUNDS, render=ELM_RENDER, update=ELM_UPDATE, bars=ELM_BARS,
+            set_type=None, state_exists=None, delete=ELM_DELETE, vtable=ELM_VTABLE, size=ELM_SIZE,
+            classes=(4,), shapes=(0x3c,), unwritten={0x68: 'never', 0x88: 'never'}),
 }
 
 
@@ -170,6 +198,11 @@ class Renders(Appearances):
         self.tints = {'fresh': 0, 'valid': 0, 'none': 0, 'past': 0, 'fresh blocks': 0, 'reused': 0}
         self.deleted = False
         self.reopened = {}
+        self.arm_names = {}  # an arm element's type name: its owner's number, "unknown", or one filling all 8 bytes
+        self.tiles = {'fresh blocks': 0, 'reused': 0, 'none': 0, 'a tile': 0, 'past': 0, 'drawn': 0,
+                      'past their table': 0}
+        self.gestures = {'fresh blocks': 0, 'reused': 0, 'goals set': 0, 'goals refused': 0, 'one past the last': 0,
+                         'jumps set': 0, 'jumps landed': 0, 'status cleared': 0, 'rescaled': 0}
 
         # The draw list: groups and elements recorded, the elements in a region emptied each frame.
         o.uc.mem_map(ELEMENTS_AT, ELEMENTS_SIZE)
@@ -266,7 +299,8 @@ class Renders(Appearances):
         if first or r.random() < 0.2:
             struct.pack_into('<i', img, 4, r.choice(KINDS[kind]['classes']))
             struct.pack_into('<2i', img, 0x8c, r.randrange(-60, 61), r.randrange(-60, 61))
-            struct.pack_into('<i', img, 0x164, r.randrange(0, 2000))
+            struct.pack_into('<i', img, 0x164, r.randrange(0, 2000) if kind != 6 or r.random() < 0.9 else
+                             r.choice((1234567, 12345678, -123456, -1234567, -0x80000000, 0x7fffffff)))
             struct.pack_into('<i', img, 0x190, r.choice((0, 1, 10, 40, 100, r.randrange(0, 500))))
         struct.pack_into('<I', img, 0x14, ob + 0x160)
         struct.pack_into('<3f', img, 0x18, r.uniform(-3000, 3000), r.uniform(-3000, 3000), r.uniform(-20, 80))
@@ -317,6 +351,12 @@ class Renders(Appearances):
         self.objects.append((ob, p.probe_ar_object_new(), ident >> 24))
         self.set_object(len(self.objects) - 1, first=True)
         block = self.call(APPR_NEW, args=(kind['size'],)) & 0xffffffff
+        if block and kind['name'] == 'Elemental':
+            # The gesture asked for (+0x5c) as its block holds it: a fresh block's -1 till setGesture.
+            self.gestures['fresh blocks' if o.r32(block + 0x5c) == 0xffffffff else 'reused'] += 1
+        if block and kind['name'] == 'Building':
+            # A building's tile (+0x88) as its block holds it: a fresh block's -1 (none) till a hit sets it.
+            self.tiles['fresh blocks' if o.r32(block + 0x88) == 0xffffffff else 'reused'] += 1
         if block and kind['name'] == 'PU':
             if not self.deleted:
                 # Nothing let go in the list's heap yet: a fresh block, whose +0x60 is -1 (UserHeap::init fills the
@@ -330,6 +370,8 @@ class Renders(Appearances):
             o.write(block + 8, bytes(0x34 - 4))
             o.u32(block, kind['vtable'])
             self.call(kind['init'], ecx=block, args=(0, 0))
+            if kind['name'] == 'Arm':
+                o.u32(block + 0x38, 0)  # the constructor: no owner
             self.check(f'{ident:#x}: init', self.call(kind['init'], ecx=block, args=(a, ob)), 0)
         cp = p.probe_ar_new(ident >> 24, c, self.objects[-1][1])
         self.check(f'{ident:#x}: the appearance\'s block', block, p.probe_appr_user_block(cp) if cp else 0)
@@ -340,10 +382,22 @@ class Renders(Appearances):
               'updated': False, 'damaged': False, 'rendered': False, 'never': False, 'dead': False}
         self.appearances.append(ap)
         self.users_made.append((ident, a, c, block, cp))
+        if kind['name'] == 'Arm' and self.rng.random() < 0.5:
+            # A bullet's or a laser's: the owner, the object itself (Bullet::init, ProjectileLaser::init).
+            o.u32(block + 0x38, ob)
+            p.probe_ar_call(cp, 14, 1, 0)
         if kind['name'] == 'PU':
             # +0x60 as the original's block holds it, in the port's (its own block's bytes differ: tint()).
             p.probe_ar_block_put(cp, 0x60, struct.unpack('<i', o.read(block + 0x60, 4))[0])
+        if kind['name'] == 'Building':
+            p.probe_ar_block_put(cp, 0x88, struct.unpack('<i', o.read(block + 0x88, 4))[0])
+        if kind['name'] == 'Elemental':
+            p.probe_ar_block_put(cp, 0x5c, struct.unpack('<i', o.read(block + 0x5c, 4))[0])
         self.compare_fields(ap, 'init')
+        if kind['name'] == 'Elemental':
+            # Scenario::createPartObject's: the part's gesture set at once.
+            g = self.rng.randrange(max(o.r32(a + 0x30), 1))
+            self.op(ap, f'setGesture({g})', 16, ELM_SET_GESTURE, (g,), g)
         return ap
 
     def compare_fields(self, ap, what):
@@ -356,7 +410,12 @@ class Renders(Appearances):
         if obj != ap['obj']:
             raise Fail(f'{ap["ident"]:#x} {what}: the object: {obj:#x}, not the one given')
         orig[0:4], orig[0x10:0x14] = bytes(4), bytes(4)
-        if ap['kind']['name'] == 'VFX':
+        if ap['kind']['name'] == 'Arm':
+            owner = struct.unpack_from('<I', orig, 0x38)[0]
+            if owner not in (0, ap['obj']):
+                raise Fail(f'{ap["ident"]:#x} {what}: the owner: {owner:#x}, not set')
+            orig[0x38:0x3c] = struct.pack('<I', int(owner != 0))
+        if ap['kind']['name'] in ('VFX', 'Building'):
             orig[0x65:0x68] = bytes(3)  # the sub-state byte's padding
             orig[0x68:0x6c] = struct.pack('<I', int(orig[0x68:0x6c] != bytes(4)))
         for off, flag in ap['kind']['unwritten'].items():
@@ -431,6 +490,28 @@ class Renders(Appearances):
             if roll < 0.12:
                 state = r.randrange(-1, 6)
                 self.op(ap, f'setTypeId({state})', 3, GV_SET_TYPE, (state & 0xffffffff,), state)
+        elif kind['name'] == 'Arm':
+            pass  # no state: only update
+        elif kind['name'] == 'Elemental':
+            self.elemental(ap, roll)
+        elif kind['name'] == 'Building':
+            if roll < 0.12:
+                # Building::setDamage's: the damage rounded, at most 15 (any below 0 too).
+                damage = r.choice((0, 1, 2, 3, 7, 15, -1, -6, r.randrange(0, 16)))
+                ap['damaged'] = True
+                self.op(ap, f'setDamageLvl({damage})', 4, BLD_DAMAGE, (damage & 0xffffffff,), damage)
+            elif roll < 0.2:
+                # A tile put in both blocks: one the type has, one past them, none, a large one.
+                tile = r.choice((0, 1, r.randrange(0, 10), 9, 10, -1, 0x7fffffff))
+                o.write(ap['block'] + 0x88, struct.pack('<i', tile))
+                self.probe.probe_ar_block_put(ap['port'], 0x88, tile)
+                self.compare_fields(ap, f'tile {tile}')
+            elif roll < 0.23:
+                # +0x08, which a building's update reads (a captured building's box flashes only when it is set).
+                word = r.choice((0, 1))
+                o.u32(ap['block'] + 8, word)
+                self.probe.probe_ar_call(ap['port'], 15, word, 0)
+                self.compare_fields(ap, f'+0x08 {word}')
         elif roll < 0.08:
             # A sub-state the type has (or none): the objects name only those, and one past the type's table reads
             # past its block.
@@ -444,20 +525,99 @@ class Renders(Appearances):
             ap['damaged'] = True
             self.op(ap, f'setDamageLvl({damage})', 4, VFX_DAMAGE, (damage,), damage)
         elif roll < 0.18:
-            # A loop, as the objects set one (Fire::init): the fields written on both sides.
+            # A loop: nothing in the exe sets one (init's -1 and -1 stay), so the test writes the fields on both
+            # sides to reach update's loop code. A loop with an end and no start (-1) would send the frame to -1,
+            # which the original's shape draw reads before the table (docs/appearance.md): not a state play makes.
             start, end = r.randrange(-1, 6), r.choice((-1, r.randrange(0, 12)))
+            if end != -1 and start == -1:
+                start = 0
             o.write(ap['block'] + 0x58, struct.pack('<2i', start, end))
             self.probe.probe_ar_call(ap['port'], 11, start, end)
             self.compare_fields(ap, f'loop {start}..{end}')
         ap['updated'] = True
+        before = (o.r32(ap['block'] + 0x58), o.r32(ap['obj'] + 0x30), o.r32(ap['block'] + 0x4c))
         if self.op(ap, 'update', 0, kind['update'], ()) is None:
             return
+        if kind['name'] == 'Elemental':
+            # A new gesture clears the object's status when it isn't disabled.
+            status = o.r32(ap['obj'] + 0x30)
+            self.check(f'{ap["ident"]:#x} update: the object\'s status', status,
+                       self.probe.probe_ar_call(ap['port'], 24, 0, 0) & 0xffffffff)
+            if before[1] != 0 and status == 0:
+                self.gestures['status cleared'] += 1
+            if before[0] == 2 and o.r32(ap['block'] + 0x58) != 2:
+                self.gestures['jumps landed'] += 1
+            if before[0] != o.r32(ap['block'] + 0x58) and before[2] != o.r32(ap['block'] + 0x4c):
+                self.gestures['rescaled'] += 1
         ap['depth'] = r.choice((0, 100, 5000, -300, r.randrange(-100000, 100000)))
         ap['more'] = (r.random(), r.random() < 0.7, r.randrange(256), r.randrange(-2, 8))
+
+    def elemental(self, ap, roll):
+        """An elemental's calls, as the objects make them: a goal (one of each refusal, and one past the last
+        gesture, which is let through: set back at once, as update would read past the table), a gesture, a speed,
+        a jump, and its answers."""
+        r, o, ident = self.rng, self.o, ap['ident']
+        n = o.r32(ap['a'] + 0x30)
+        if roll < 0.12:
+            g = r.choice((0, 1, 2, 0, 1, -1, n, n + 1, r.randrange(max(n, 1))))
+            got = self.op(ap, f'setGestureGoal({g})', 17, ELM_GOAL, (g & 0xffffffff,), g)
+            self.gestures['goals set' if got == 0 else 'goals refused'] += 1
+            if got == 0 and g >= n:
+                self.gestures['one past the last'] += 1
+                g = r.randrange(max(n, 1))
+                self.op(ap, f'setGesture({g})', 16, ELM_SET_GESTURE, (g,), g)
+        elif roll < 0.16:
+            g = r.randrange(max(n, 1))
+            self.op(ap, f'setGesture({g})', 16, ELM_SET_GESTURE, (g,), g)
+        elif roll < 0.2:
+            pct = r.choice((1.0, 0.5, 2.0, 0.75, r.uniform(0.2, 3.0)))
+            bits = struct.unpack('<i', struct.pack('<f', pct))[0]
+            self.op(ap, f'setVelocityPercentage({pct})', 18, ELM_SPEED, (bits & 0xffffffff,), bits)
+        elif roll < 0.26 and n >= 3:
+            dist = r.choice((0.0, 50.0, r.uniform(1, 400)))
+            bits = struct.unpack('<i', struct.pack('<f', dist))[0]
+            if self.op(ap, f'setJumpParameters({dist})', 19, ELM_JUMP, (bits & 0xffffffff,), bits) == 0:
+                self.gestures['jumps set'] += 1
+        elif roll < 0.28:
+            # The jump's frames held (+0x8c), on both sides.
+            word = r.choice((0, 1, 1))
+            o.u32(ap['block'] + 0x8c, word)
+            self.probe.probe_ar_call(ap['port'], 25, word, 0)
+            self.compare_fields(ap, f'+0x8c {word}')
+        elif roll < 0.34:
+            # The answers: a float's (st0) or the gesture.
+            which = r.randrange(4)
+            g = r.choice((0, 1, 2, n - 1, n + 1, r.randrange(max(n, 1))))
+            if g == n:
+                g = n + 1  # one past the last is let through, and read past the table (FIX (A) in the port)
+            if which == 3:
+                self.op(ap, 'getGesture', 23, ELM_GET_GESTURE, ())
+                return
+            addr, op, args, what = ((ELM_MAGNITUDE, 20, (), 'getVelocityMagnitude'),
+                                    (ELM_FRAMES_IN, 21, (g & 0xffffffff,), f'getNumFramesInGesture({g})'),
+                                    (ELM_VELOCITY_OF, 22, (g & 0xffffffff,), f'getVelocityOfGesture({g})'))[which]
+            self.call(addr, ecx=ap['block'], args=args)
+            a = struct.pack('<f', o.st0())
+            c = struct.pack('<i', self.probe.probe_ar_call(ap['port'], op, g, 0))
+            self.check(f'{ident:#x} {what}', a.hex(), c.hex())
+            self.compare_fields(ap, what)
+
+    def stand_in_frame(self, table, frame):
+        """Whether `frame` of the shape table at `table` is a tile stand-in's second frame: a table of two whose
+        first frame's box is inverted (no pixels), the second's header at the table's end, so in the block's slack
+        (docs/appearance.md, "A building's tile")."""
+        o = self.o
+        if frame < 1 or o.r32(table + 4) != 2:
+            return False
+        x0, y0, x1, y1 = struct.unpack('<4i', o.read(table + o.r32(table + 8) + 8, 16))
+        return x0 > x1 or y0 > y1
 
     def empty_frame(self, ap):
         """Whether the original's appearance names a frame from a shape table of no shapes."""
         for off in ap['kind']['shapes']:
+            flag = ap['kind']['unwritten'].get(off)
+            if flag and not ap[flag]:
+                continue  # still the block's word (a building's +0x90 before its first render)
             shape = self.o.r32(ap['block'] + off)
             table = self.o.r32(shape) if shape else 0
             if table != 0 and self.o.r32(table + 4) == 0:
@@ -478,6 +638,9 @@ class Renders(Appearances):
         ap['rendered'] = True
         if kind['name'] == 'PU':
             self.tint(ap)
+        if kind['name'] == 'Building':
+            tile = o.r32(ap['block'] + 0x88)
+            self.tiles['none' if tile == 0xffffffff else 'a tile' if tile < 10 else 'past'] += 1
         self.op(ap, f'render({depth})', 1, kind['render'], (depth & 0xffffffff,), depth)
         roll, cam, color, state = ap['more']
         if ap['dead']:
@@ -491,7 +654,7 @@ class Renders(Appearances):
             self.op(ap, f'drawSelectBox({color})', 6, APPR_SELECT_BOX, (color,), color)
         elif roll < 0.26:
             self.op(ap, f'drawSelectBrackets({color})', 7, APPR_SELECT_BRACKETS, (color,), color)
-        elif roll < 0.3:
+        elif roll < 0.3 and kind['state_exists']:
             self.op(ap, f'stateExists({state})', 8, kind['state_exists'], (state & 0xffffffff,), state)
         elif roll < 0.35:
             out = o.alloc(8)
@@ -608,15 +771,31 @@ class Renders(Appearances):
                     orig[7] = 0
                     self.past_elements.add(i)
                 if kind == 4 and not struct.pack('<2I', *got[10:12]).startswith(
-                        (b'actor1\0', b'actor2\0', b'gvactor\0')):
+                        (b'actor1\0', b'actor2\0', b'gvactor\0', b'armweap\0', b'bactor')):
                     # No name written (a pop-up's): on both sides the element region's old bytes.
                     orig[10:14] = got[10:14] = [0, 0, 0, 0]
                 if kind == 4:
-                    # The name: strcpy'd, so past its end the pool's bytes; the type's: never written.
+                    # The name: strcpy'd, so past its end the pool's bytes; the type's: never written, but an
+                    # arm's (its owner's type number, or "unknown"). A string filling all 8 bytes runs on past
+                    # the element in the original (into the test's slack), the port keeps 8 (FIX (A)).
+                    arm = struct.pack('<2I', *got[10:12]) == b'armweap\0'
+                    if struct.pack('<2I', *got[10:12]) in (b'bactor1\0', b'bactor2\0'):
+                        self.tiles['drawn'] += 1
+                        if self.stand_in_frame(o.r32(e + 0xc), o.r32(e + 0x10)):
+                            # Tiles 1 to 9 of most buildings are stand-ins whose zoomed-out frame lies past their
+                            # bytes (only a reused block's tile names one): both sides read the block's slack, and
+                            # the original once wrote through the wild pointer it gave. The element is compared, not
+                            # drawn (docs/appearance.md).
+                            self.tiles['past their table'] += 1
+                            self.past_elements.add(i)
                     for w in (orig, got):
-                        name = struct.pack('<2I', *w[10:12])
-                        name = name[:name.index(0) + 1].ljust(8, b'\0') if 0 in name else name
-                        w[10:14] = list(struct.unpack('<2I', name)) + [0, 0]
+                        name = struct.pack('<4I', *w[10:14])
+                        cut = lambda b: b[:b.index(0) + 1].ljust(8, b'\0') if 0 in b else b
+                        w[10:14] = list(struct.unpack('<4I', cut(name[:8]) + (cut(name[8:]) if arm else bytes(8))))
+                    if arm:
+                        typed = struct.pack('<2I', *got[12:14])
+                        key = 'unknown' if typed == b'unknown\0' else 'number' if 0 in typed else 'filling 8 bytes'
+                        self.arm_names[key] = self.arm_names.get(key, 0) + 1
             else:
                 # The health bar's polygon: only the count, the first two vertices' x and y and the flags are
                 # written (vertex 0 at +0x10, vertex 1 at +0x28); the rest is the original's stack. The texture and
@@ -714,6 +893,9 @@ def run(pick, per_type, count, heaps_every, seed, shape_size=0x400000, data_size
         finish(False, f'FAIL: {e}')
     c = t.counts
     names = '+'.join(KINDS[k]['name'] for k in kinds)
+    arms = f'; arm element names {t.arm_names}' if 6 in kinds else ''
+    arms += f'; building tiles {t.tiles}' if 7 in kinds else ''
+    arms += f'; elemental gestures {t.gestures}' if 8 in kinds else ''
     finish(True, f'PASS: {len(ids)} {names} appearance ids, {made} appearances, {c["frames"]} frames, {c["calls"]} calls '
                  f'compared, {c["elements"]} elements ({c["drawn"]} drawn), {c["fatals"]} Fatal on both sides, {c["empty frames"]} frames from '
                  f'empty tables ({c["unchecked frames"]} frames\' list and screen not compared), {c["restarts"]} renders restarted ({c["freed draws"]} '
@@ -721,7 +903,7 @@ def run(pick, per_type, count, heaps_every, seed, shape_size=0x400000, data_size
                  f'{t.full_heap_users} refused by a full heap'
                  + (f'; pop-up tints {t.tints}, {c["past tables"]} elements past the fade tables not drawn, '
                     f'reopened mid-close {t.reopened}'
-                    if 9 in kinds else '') + f'; {time.time() - start:.0f}s')
+                    if 9 in kinds else '') + arms + f'; {time.time() - start:.0f}s')
 
 
 def main():
