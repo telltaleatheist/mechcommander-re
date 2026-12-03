@@ -1,5 +1,7 @@
 # MechCommander Gold Rebuild
 
+**Website:** [reverse-engineered.com](https://reverse-engineered.com/), with the other BattleTech games (and this one's downloads, once it's playable).
+
 A rebuild of MechCommander Gold (MechCommander, 1998, with the Desperate Measures campaign, 1999) that runs natively on
 modern Windows, macOS and Linux, from your own copy of the game.
 
