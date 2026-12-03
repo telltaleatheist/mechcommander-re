@@ -126,7 +126,7 @@ def line_fit(heap, count, colors, bounds=False):
 
 # The test's own sprite file, "made.pak": appearances no object names, read as their classes. Line types (the
 # game's data has none): two whole ones, one with 2 states (refused), one with no States block. Then a ground
-# vehicle with 5 states and a power-up with 4 (both refused), and an empty FIT file read as a VFX type.
+# vehicle with 5 states and a pop-up with 4 (both refused), and an empty FIT file read as a VFX type.
 MADE = [(4, line_fit(4095, 3, 40)), (4, line_fit(8191, 3, 200, bounds=True)), (4, line_fit(4095, 2, 1)),
         (4, fit([('Main Info', [('st', 'Name', '"beam"'), ('ul', 'HeapSize', 4095)])])),
         (5, fit([('Main Info', [('ul', 'NumParts', 2), ('f', 'TurretOffset', 1.5)]),
@@ -363,7 +363,7 @@ class Appearances(Terrains):
                                                                  self.flip_o))
                             rc = p.probe_vfx_get_shape(c, state, sub, rot, rate, flip)
                             self.outcome(f'getShape({state}, {sub}, {rot}) at scale {scale}', ident, ra, rc)
-            elif kind in (5, 9):  # ground vehicles and power-ups: states by parts
+            elif kind in (5, 9):  # ground vehicles and pop-ups: states by parts
                 states = r32(a + 0x2c)
                 if kind == 5:
                     count, parts, fn, call = (4 if r32(a + 0x40) else 3), r32(a + 0x34) + 1, GV_GET, \

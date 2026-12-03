@@ -107,6 +107,7 @@ add_library(mcgcore STATIC
   src/sprite/bactor.cpp
   src/sprite/spritree.cpp
   src/sprite/elmtree.cpp
+  src/Appear/appear.cpp
   src/Appear/apprtype.cpp
   src/Appear/lineappr.cpp
   src/crt/qsort.cpp
@@ -162,6 +163,7 @@ add_executable(mcgtests
   tests/test_picture_bounds.cpp
   tests/test_shape_bounds.cpp
   tests/test_appearance_teardown.cpp
+  tests/test_pu_tint.cpp
   tests/test_drawlist.cpp
   tests/test_shell.cpp
   tests/test_input.cpp

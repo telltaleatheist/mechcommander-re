@@ -83,3 +83,7 @@ TEST(diff_terrain_draw) { EXPECT(run_script("test_terrain_draw.py")); }
 TEST(diff_terrain_draw_all) { EXPECT(run_script("test_terrain_draw_all.py")); }
 TEST(diff_appearance) { EXPECT(run_script("test_appearance.py")); }
 TEST(diff_appearance_all) { EXPECT(run_script("test_appearance_all.py")); }
+TEST(diff_appearance_render) { EXPECT(run_script("test_appearance_render.py")); }
+TEST(diff_appearance_render_all) { EXPECT(run_script("test_appearance_render_all.py")); }
+TEST(diff_gv_render) { EXPECT(run_script("test_gv_render.py")); }
+TEST(diff_pu_render) { EXPECT(run_script("test_pu_render.py")); }

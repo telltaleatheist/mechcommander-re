@@ -500,6 +500,68 @@ empty picture is stored without saying which kind of object it belongs to: it ke
 used that memory before. When memory runs short and the game throws the picture away, it tells the wrong object, so
 the tree keeps pointing at the thrown-away memory. When the tree's kind is unloaded at the end of the mission, the
 game writes into that memory, and if something else now lives there the game's memory check stops it with "Heap
-check failed". Whether trees are ever shown in that state is still to be checked (`appearance.md`, "Tables naming a
+check failed". The stored label can also be no object at all, and then the game crashes as soon as it throws the
+picture away. Whether trees are ever shown in that state is still to be checked (`appearance.md`, "Tables naming a
 frame let go").
 
+## An effect can stop the game when no time passes
+
+Effects, trees and the other simple animations count how many pictures they have stepped and check it against the
+time that has passed. The time is kept a little less precisely than the step was worked out, so right after a step
+that just reached a new picture, a frame in which no time passes can make the check think it has stepped too many,
+and the game stops with "Frame Count wrong". The rebuild does the same (`appearance.md`, "VFX appearances").
+
+## A sub-animation plays at its parent's speed
+
+When an effect plays one of its sub-animations, the picture shown is the sub-animation's, but the pace it advances
+at is the main animation's speed, not the sub-animation's own (`appearance.md`, "VFX appearances").
+
+## Health bars are drawn only for one kind of unit
+
+Of all the simple animated objects, only one class gets a health bar over it when selected or under attack. A unit
+with almost no health left still shows one pixel of bar, unless it has less than a thousandth of its health
+(`appearance.md`, "VFX appearances").
+
+## When picture memory runs out mid-frame, the screen is drawn twice
+
+If the game runs out of memory for unit pictures in the middle of drawing a frame, it throws all of them away and
+draws the frame again from the start. If even the second try runs out, it draws from the memory it just threw
+away; the rebuild draws nothing there instead (`appearance.md`, "Frames let go mid-frame").
+
+## The camera drone turns the wrong way at one angle
+
+The camera drone is drawn facing the way it flies, in whole degrees, except that two angles are swapped: facing 45
+degrees it is drawn facing -135 (the opposite way), and at -134 it is drawn at 45 (`appearance.md`, "GV
+appearances").
+
+## A train car's bar fills as it is hit
+
+Every other unit's bar shows the health it has left. A train car's shows the damage it has taken: empty when new,
+full when wrecked, and green when it is nearly destroyed (`appearance.md`, "GV appearances").
+
+## A vehicle's selection box only grows
+
+The box drawn around a selected vehicle is worked out from its pictures, but the game only ever widens it: once a
+vehicle has shown a larger picture (a turn, an animation), its box stays that large (`appearance.md`, "GV
+appearances").
+
+## A turret lags the body by one frame when an animation loops
+
+A vehicle's turret takes the body's animation frame each time the body steps, except on the step where the body's
+animation starts over: then the turret keeps the frame it had (`appearance.md`, "GV appearances").
+
+
+## A gate's or pop-up turret's tint can depend on what used that memory before
+
+Gates and pop-up turrets can be drawn through one of the palette's shading tables, picked by a number the game
+never sets: it is whatever that memory held before. Each mission starts with its memory freshly marked "unused",
+which reads as "no table", so normally gates and turrets are drawn in their own colors. If something had used that
+memory earlier in the mission, a gate could be drawn shaded, or (with a large leftover number) through memory past
+the tables, which the rebuild draws plainly instead (`appearance.md`, "A pop-up's tint").
+
+## A gate reopened while closing can jump
+
+A gate that is told to open while it is still closing picks its opening frame from how far it had closed. But
+closing doesn't start from its first frame: it starts from the frame the open gate was showing. And told to open
+again just as it began closing, the gate can jump to a frame before the start of its animation, or one past its
+end, for a moment (`appearance.md`, "PU appearances").

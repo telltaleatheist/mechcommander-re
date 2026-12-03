@@ -3255,7 +3255,7 @@ Shape* shapeByBlock(uint32_t block) {
 template <class A>
 Appearance* newAppearance() {
   void* p = heapObjectNew(AppearanceTypeList::appearanceHeap, sizeof(A), 0x100);
-  return p ? new (p) A : nullptr;  // none in a full heap
+  return p ? ::new (p) A : nullptr;  // none in a full heap
 }
 }  // namespace
 PROBE Appearance* probe_appr_user_add(AppearanceType* t, uint32_t shapeBlock) {
@@ -3266,7 +3266,7 @@ PROBE Appearance* probe_appr_user_add(AppearanceType* t, uint32_t shapeBlock) {
     if (v != nullptr) v->currentShape = s;
   } else if (dynamic_cast<GVAppearanceType*>(t)) {
     auto* v = static_cast<GVAppearance*>(a = newAppearance<GVAppearance>());
-    if (v != nullptr) v->bodyShape = v->turretShape = s;
+    if (v != nullptr) v->partShapes[0] = v->partShapes[1] = s;
   } else if (dynamic_cast<PUAppearanceType*>(t)) {
     auto* v = static_cast<PUAppearance*>(a = newAppearance<PUAppearance>());
     if (v != nullptr) v->currentShape = s;
@@ -3293,8 +3293,8 @@ PROBE int32_t probe_appr_user_fields(AppearanceType* t, Appearance* a, uint32_t*
   int32_t n = 0;
   if (dynamic_cast<VFXAppearanceType*>(t)) out[n++] = shapeBlock(static_cast<VFXAppearance*>(a)->currentShape);
   if (dynamic_cast<GVAppearanceType*>(t)) {
-    out[n++] = shapeBlock(static_cast<GVAppearance*>(a)->bodyShape);
-    out[n++] = shapeBlock(static_cast<GVAppearance*>(a)->turretShape);
+    out[n++] = shapeBlock(static_cast<GVAppearance*>(a)->partShapes[0]);
+    out[n++] = shapeBlock(static_cast<GVAppearance*>(a)->partShapes[1]);
   }
   if (dynamic_cast<PUAppearanceType*>(t)) out[n++] = shapeBlock(static_cast<PUAppearance*>(a)->currentShape);
   if (dynamic_cast<ArmAppearanceType*>(t)) out[n++] = shapeBlock(static_cast<ArmAppearance*>(a)->currentShape);
@@ -3318,4 +3318,309 @@ PROBE int32_t probe_line_init(AppearanceType* t, int32_t packet, uint32_t* size)
   f->seekPacket(packet);
   *size = uint32_t(f->getPacketSize());
   return static_cast<LineAppearanceType*>(t)->initLine(f, *size, 0);
+}
+
+// The appearances drawn (MC1-48): an object stood in for (its scripted answers in the original's memory image, as
+// the test writes the original's), the appearances made, called and imaged, the draw list read and drawn.
+#include "Appear/appear.h"
+#include "Engine/cepoly.h"
+#include "Object/gameobj.h"
+namespace {
+class ArObject : public GameObject {
+ public:
+  vector_2d screen{};
+  frame_of_ref frame{};
+  int32_t disabled = 0, captured = 0, attackers = 0;
+  float damage = 0, refit = 0, effectiveness = 0;
+  ObjectTypeStandIn ownType;
+  uint8_t refitBlock[0x40] = {};  // what +0x10c names (a refit vehicle's full load at +0x24)
+  vector_2d getScreenPos(int32_t) override { return screen; }
+  frame_of_ref getFrame() override { return frame; }
+  int32_t isDisabled() override { return disabled; }
+  float getDamage() override { return damage; }
+  int32_t isCaptured() override { return captured; }
+  float getRefitPoints() override { return refit; }
+  int32_t getNumAttackers() override { return attackers; }
+  float getTotalEffectiveness() override { return effectiveness; }
+};
+TeamStandIn arHome;
+template <class T>
+T at(const uint8_t* img, int off) {
+  T v;
+  std::memcpy(&v, img + off, sizeof v);
+  return v;
+}
+}  // namespace
+// The pool and the list (as probe_cam_setup's), the screen pane, the temp buffer, the home team, the camera.
+PROBE void probe_ar_setup(int32_t poolSize, int32_t maxElements, int32_t maxGroups) {
+  ElementPool::init(poolSize);
+  probeList = ElementBuffer{};
+  probeList.init(maxElements, 0, maxGroups);
+  ElementList = &probeList;
+  globalPane = &probePanes[0];
+  tempBuffer = probeTempBuffer;
+  homeTeam = &arHome;
+  eye = &apprEye;
+}
+// frameLength, the home team's id, drawTerrainGrid.
+PROBE void probe_ar_world(float frameLength, int32_t home, int32_t grid) {
+  shell.frameLength = frameLength;
+  arHome.id = home;
+  events.drawTerrainGrid = grid;
+}
+// The camera's fields the appearances read, from its 0x100 bytes as the original lays them out.
+PROBE void probe_ar_eye(const uint8_t* w) {
+  Camera& c = apprEye;
+  c.projSin = at<float>(w, 0x0c), c.projCos = at<float>(w, 0x10);
+  c.width = at<float>(w, 0x14), c.height = at<float>(w, 0x18);
+  c.halfWidth = at<float>(w, 0x1c), c.halfHeight = at<float>(w, 0x20);
+  c.position = {at<float>(w, 0xbc), at<float>(w, 0xc0), at<float>(w, 0xc4)};
+  c.id = at<int32_t>(w, 0xd0), c.cameraScale = at<int32_t>(w, 0xe0);
+  eye = &apprEye;
+}
+// Fatal reported (the game ends there; the port's goes on, so the test stops calling that appearance): each report's
+// text kept, its dialog answered "ignore".
+// The report's own allocations kept out of systemHeap (the original's Fatal is stood in for, so it makes none):
+// plain ones from its first hook (stopMovies) to its last (hideCursor).
+namespace {
+int arFatals = 0;
+char arFatalText[512];
+UserHeap* arSystemHeap = nullptr;
+}  // namespace
+PROBE void probe_ar_fatal_hooks() {
+  static const uint32_t none[8] = {};
+  probe_assert_setup("", "", 0, none, ERROR_RETURN_IGNORE, 0, "");
+  assertHooks.stopMovies = [] {
+    arSystemHeap = systemHeap;
+    systemHeap = nullptr;
+  };
+  assertHooks.hideCursor = [] { systemHeap = arSystemHeap; };
+  assertHooks.showDialog = [](const char* report, uint32_t) {
+    arFatals++;
+    std::snprintf(arFatalText, sizeof arFatalText, "%s", report);
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+  };
+}
+// The reports since the last call (their count; the last one's text), then none.
+PROBE int32_t probe_ar_fatals(char* text) {
+  const int32_t n = arFatals;
+  std::strcpy(text, n ? arFatalText : "");
+  arFatals = 0;
+  return n;
+}
+PROBE GameObject* probe_ar_object_new() { return new ArObject; }
+PROBE void probe_ar_object_delete(GameObject* o) { delete o; }
+// The object's image (0x900 bytes): +4 class, +0x18 position, +0x28 selected, +0x30 status, +0x34 alignment, +0x8c
+// and +0x90 the draw offset, the vehicles' +0x94, +0xd8, +0x8ac and +0x8c8, a turret's +0xe4, a mover's +0x144 and
+// +0x148; the answers: +0x100 the screen position, +0x110 the frame (9 floats), +0x140 disabled, +0x158 damage,
+// +0x15c captured, +0x14c refit points, +0x150 attackers, +0x154 effectiveness; its type at +0x160 (+4 its number, +0x30 its damage level, +0x44 a train car's
+// bar); what +0x10c names at +0x1c0.
+PROBE void probe_ar_object_set(GameObject* g, const uint8_t* img) {
+  auto* o = static_cast<ArObject*>(g);
+  o->objectClass = at<int32_t>(img, 4);
+  o->objectType = &o->ownType;
+  o->position = {at<float>(img, 0x18), at<float>(img, 0x1c), at<float>(img, 0x20)};
+  o->selected = at<int32_t>(img, 0x28), o->status = at<int32_t>(img, 0x30), o->alignment = at<int32_t>(img, 0x34);
+  o->drawOffsetX = at<int32_t>(img, 0x8c), o->drawOffsetY = at<int32_t>(img, 0x90);
+  o->screen = {at<float>(img, 0x100), at<float>(img, 0x104)};
+  std::memcpy(&o->frame, img + 0x110, sizeof o->frame);
+  o->disabled = at<int32_t>(img, 0x140), o->damage = at<float>(img, 0x158), o->captured = at<int32_t>(img, 0x15c);
+  o->refit = at<float>(img, 0x14c), o->attackers = at<int32_t>(img, 0x150);
+  o->effectiveness = at<float>(img, 0x154);
+  o->ownType.objectTypeNum = at<int32_t>(img, 0x164), o->ownType.damageLevel = at<int32_t>(img, 0x190);
+  o->ownType.field44 = at<int32_t>(img, 0x1a4);
+  o->field94 = at<int32_t>(img, 0x94), o->turretFacing = at<float>(img, 0xd8);
+  std::memcpy(o->refitBlock, img + 0x1c0, sizeof o->refitBlock);
+  o->field10c = o->refitBlock;
+  o->turretRotation = at<float>(img, 0x8ac), o->refitVehicle = at<int32_t>(img, 0x8c8);
+  o->fieldE4 = at<int32_t>(img, 0xe4), o->field144 = at<float>(img, 0x144), o->field148 = at<float>(img, 0x148);
+}
+// The palette's fade tables (`count` of 256 bytes, the first numBitmapHazeLevels `haze`) as gamePalette's.
+PROBE void probe_ar_palette(int32_t haze, int32_t count, const uint8_t* tables) {
+  static Palette* p = nullptr;
+  static std::vector<uint8_t> bytes;
+  if (p == nullptr) {
+    // From the C library (Palette's own operator new takes systemHeap's, which the tests compare).
+    p = static_cast<Palette*>(::operator new(sizeof(Palette)));
+    std::memset(static_cast<void*>(p), 0, sizeof *p);
+  }
+  bytes.assign(tables, tables + count * 0x100);
+  p->numBitmapHazeLevels = haze, p->numFadeTables = uint32_t(count), p->fadeTables = bytes.data();
+  gamePalette = p;
+}
+// A word put in the appearance's heap block, at `off` (what the original's block holds there, where the port's
+// object holds nothing: a pop-up's +0x60).
+PROBE void probe_ar_block_put(Appearance* a, int32_t off, int32_t value) {
+  std::memcpy(AppearanceTypeList::appearanceHeap->at(AppearanceType::blockOf(a) + uint32_t(off)), &value, 4);
+}
+// An appearance of `kind` (2 VFX, 5 GV) made as the objects make it (new, then init with its type), or none when the
+// heap gave none.
+PROBE Appearance* probe_ar_new(int32_t kind, AppearanceType* t, GameObject* obj) {
+  Appearance* a = nullptr;
+  switch (kind) {
+    case 2: a = new VFXAppearance; break;
+    case 5: a = new GVAppearance; break;
+    case 9: a = new PUAppearance; break;
+  }
+  if (a != nullptr) a->init(t, obj);
+  return a;
+}
+PROBE void probe_ar_delete(Appearance* a) { delete a; }
+// 0 update, 1 render(x), 2 recalcBounds(x ? eye : none), 3 setTypeId(x, y), 4 setDamageLvl(x), 5 drawBars,
+// 6 drawSelectBox(x), 7 drawSelectBrackets(x), 8 stateExists(x), 9 getAppearanceClass, 10 getFrameNumber,
+// 11 the loop set to x..y; a pop-up's 12 setCombatMode(x), 13 setDestroyed.
+PROBE int32_t probe_ar_call(Appearance* a, int32_t op, int32_t x, int32_t y) {
+  auto* v = dynamic_cast<VFXAppearance*>(a);
+  if (auto* g = dynamic_cast<GVAppearance*>(a)) {
+    if (op == 3) return g->setTypeId(x), 0;
+    if (op == 8) return g->stateExists(x);
+  }
+  if (auto* u = dynamic_cast<PUAppearance*>(a)) {
+    if (op == 3) return u->setTypeId(x), 0;
+    if (op == 8) return u->stateExists(x);
+    if (op == 12) return u->setCombatMode(x);
+    if (op == 13) return u->setDestroyed(), 0;
+  }
+  switch (op) {
+    case 0: return a->update();
+    case 1: return a->render(x);
+    case 2: return a->recalcBounds(x ? eye : nullptr);
+    case 3: v->setTypeId(x, uint8_t(y)); return 0;
+    case 4: v->setDamageLvl(uint32_t(x)); return 0;
+    case 5: a->drawBars(); return 0;
+    case 6: a->drawSelectBox(uint8_t(x)); return 0;
+    case 7: a->drawSelectBrackets(uint8_t(x)); return 0;
+    case 8: return v->stateExists(x);
+    case 9: return int32_t(a->getAppearanceClass());
+    case 10: return a->getFrameNumber();
+    case 11: v->loopStart = x, v->loopEnd = y; return 0;  // a loop set, as Fire::init sets one
+  }
+  return 0;
+}
+// Appearance::getScreenPos(x ? eye : none).
+PROBE void probe_ar_screen_pos(Appearance* a, int32_t x, float* out) {
+  const vector_2d p = a->getScreenPos(x ? eye : nullptr);
+  out[0] = p.x, out[1] = p.y;
+}
+// The appearance's bytes as the original lays them out (`size` of them), the vtable and the object 0, its type as
+// its block, its frames as their Shapes' blocks. Returns its class (2 VFX).
+PROBE int32_t probe_ar_image(Appearance* a, uint8_t* out) {
+  std::memset(out, 0, 0x100);
+  put32(out, 4, a->appearanceClass);
+  put32(out, 8, uint32_t(a->field08));
+  put32(out, 0xc, uint32_t(a->boundsSet));
+  std::memcpy(out + 0x14, &a->screenPos, 8);
+  std::memcpy(out + 0x1c, &a->flashTime, 4);
+  put32(out, 0x20, uint32_t(a->flashing));
+  put32(out, 0x24, uint32_t(a->flashed));
+  std::memcpy(out + 0x28, &a->upperLeftX, 16);
+  if (auto* v = dynamic_cast<VFXAppearance*>(a)) {
+    put32(out, 0x38, v->type ? AppearanceType::blockOf(v->type) : 0);
+    put32(out, 0x3c, shapeBlock(v->currentShape));
+    put32(out, 0x40, uint32_t(v->currentFrame));
+    put32(out, 0x44, uint32_t(v->field44));
+    put32(out, 0x48, uint32_t(v->field48));
+    std::memcpy(out + 0x4c, &v->time, 8);
+    put32(out, 0x54, uint32_t(v->frameCount));
+    put32(out, 0x58, uint32_t(v->loopStart));
+    put32(out, 0x5c, uint32_t(v->loopEnd));
+    put32(out, 0x60, uint32_t(v->state));
+    out[0x64] = v->subState;
+    put32(out, 0x68, v->table ? 1u : 0u);
+    put32(out, 0x6c, uint32_t(v->damageSet));
+    put32(out, 0x70, uint32_t(v->changed));
+    std::memcpy(out + 0x74, &v->shapeLeft, 16);
+    return 2;
+  }
+  if (auto* g = dynamic_cast<GVAppearance*>(a)) {
+    put32(out, 0x38, g->type ? AppearanceType::blockOf(g->type) : 0);
+    put32(out, 0x3c, shapeBlock(g->partShapes[0]));
+    put32(out, 0x40, shapeBlock(g->partShapes[1]));
+    std::memcpy(out + 0x44, g->partFrames, 8);
+    std::memcpy(out + 0x4c, g->field4c, 8);
+    std::memcpy(out + 0x54, g->partOrder, 8);
+    put32(out, 0x5c, g->numParts);
+    std::memcpy(out + 0x60, &g->turretOffset, 4);
+    put32(out, 0x64, uint32_t(g->field64));
+    std::memcpy(out + 0x68, &g->time, 0x18);   // time, frameRate, frameCount, state, the facings
+    put32(out, 0x80, uint32_t(g->paletteIndex));
+    put32(out, 0x84, uint32_t(g->field84));
+    std::memcpy(out + 0x88, &g->shapeLeft, 16);
+    return 5;
+  }
+  if (auto* u = dynamic_cast<PUAppearance*>(a)) {
+    put32(out, 0x38, u->type ? AppearanceType::blockOf(u->type) : 0);
+    put32(out, 0x3c, shapeBlock(u->currentShape));
+    put32(out, 0x40, uint32_t(u->currentFrame));
+    put32(out, 0x44, uint32_t(u->field44));
+    put32(out, 0x48, uint32_t(u->field48));
+    std::memcpy(out + 0x4c, &u->time, 8);  // time, frameRate
+    put32(out, 0x54, uint32_t(u->frameCount));
+    put32(out, 0x58, uint32_t(u->state));
+    std::memcpy(out + 0x5c, &u->facing, 4);
+    put32(out, 0x60, uint32_t(u->staleIndex()));  // the block's word, as render reads it
+    std::memcpy(out + 0x68, &u->shapeLeft, 16);
+    return 9;
+  }
+  return 0;
+}
+// gRestartRender (then 0, when `clear`).
+PROBE int32_t probe_ar_restart(int32_t clear) {
+  const int32_t was = gRestartRender;
+  if (clear) gRestartRender = 0;
+  return was;
+}
+// A frame begun: the pool and the list reset.
+PROBE void probe_ar_frame() {
+  ElementPool::reset();
+  probeList.reset();
+}
+// The list: its groups (depth's bits, sortable, count), then each element: its kind (0 line, 3 delta, 4 VFX,
+// 6 polygon), its words (probe_dl_element's, its shape table as the shape heap's address; a polygon's data's 0xbc
+// bytes). Returns the words written.
+PROBE int32_t probe_ar_list(uint32_t* out, int32_t room) {
+  ElementBuffer& b = probeList;
+  int32_t n = 0;
+  out[n++] = uint32_t(b.numGroups);
+  for (int32_t g = 0; g < b.numGroups; g++) {
+    const ElementGroup& grp = b.groups[g];
+    out[n++] = probeBits(grp.depth), out[n++] = uint32_t(grp.sortable), out[n++] = uint32_t(grp.count);
+  }
+  out[n++] = uint32_t(b.count);
+  for (int32_t i = 0; i < b.count && n + 64 < room; i++) {
+    const Element* e = b.elements[i];
+    int32_t kind = 4;
+    const uint8_t* shapes = nullptr;
+    if (dynamic_cast<const LineElement*>(e)) kind = 0;
+    if (auto* d = dynamic_cast<const DeltaElement*>(e)) kind = 3, shapes = d->shapes;
+    if (auto* v = dynamic_cast<const VFXElement*>(e)) shapes = v->shapes;
+    if (dynamic_cast<const PolygonElement*>(e)) kind = 6;
+    out[n++] = uint32_t(kind);
+    if (kind == 6) {
+      const auto* p = static_cast<const PolygonElement*>(e);
+      out[n++] = probeBits(p->depth), out[n++] = uint32_t(p->active);
+      // The data in the original's 0xbc bytes: up to the texture as it is, its pointers as set or not.
+      std::memcpy(out + n, &p->data, 0xac);
+      out[n + 0xac / 4] = p->data.texture ? 1u : 0u;
+      out[n + 0xb0 / 4] = uint32_t(p->data.textureWidth), out[n + 0xb4 / 4] = uint32_t(p->data.textureHeight);
+      out[n + 0xb8 / 4] = p->data.table ? 1u : 0u;
+      n += 0xbc / 4;
+    } else {
+      const int32_t k = probe_dl_element(kind == 3 ? 3 : kind == 0 ? 0 : 4, e, out + n);
+      if (kind != 0) out[n + 2] = shapes ? shapeAddr(shapes) : 0;
+      // A VFX shape's recolor table: 1 + its offset in gamePalette's fade tables, 0xffffffff elsewhere, 0 none.
+      if (auto* v = dynamic_cast<const VFXElement*>(e); v != nullptr && v->table != nullptr) {
+        const uint8_t* f = gamePalette ? gamePalette->fadeTables : nullptr;
+        const bool in = f != nullptr && v->table >= f && v->table < f + size_t(gamePalette->numFadeTables) * 0x100;
+        out[n + 7] = in ? uint32_t(v->table - f) + 1 : 0xffffffffu;
+      }
+      n += k;
+    }
+  }
+  return n;
+}
+// The list's elements drawn in the order they were added (or only the `which`th, when not -1).
+PROBE void probe_ar_draw(int32_t which) {
+  for (int32_t i = 0; i < probeList.count; i++)
+    if (which == -1 || which == i) probeList.elements[i]->draw();
 }

@@ -43,8 +43,61 @@ class VFXAppearanceType : public AppearanceType {
                   int32_t& flip);
 };
 
-// A VFX appearance (MC1-48): here only its frame, which the type clears when the frame is let go.
+// A VFX appearance (0x84 bytes): an effect, a tree, a light or a terrain object's look, one shape packet's frames stepped through
+// a state's animation (and its sub-state's), turned to the object's facing. docs/appearance.md, "VFX appearances".
 class VFXAppearance : public Appearance {
  public:
-  Shape* currentShape = nullptr;  // +0x3c
+  VFXAppearanceType* type = nullptr;  // +0x38
+  Shape* currentShape = nullptr;      // +0x3c the frame render last drew
+  int32_t currentFrame = -1;          // +0x40 the animation's step (-1 until the first update)
+  int32_t field44 = 0;                // +0x44 init's 0, not read
+  int32_t field48 = 0;                // +0x48 init's 0, not read
+  float time = 0;                     // +0x4c seconds in the state (setTypeId's 0)
+  float framesAdvanced = 0;           // +0x50 the steps update last moved
+  int32_t frameCount = 0;             // +0x54 the steps so far (time times the state's rate, floored)
+  int32_t loopStart = -1;             // +0x58 a loop's: where currentFrame goes back to at loopEnd
+  int32_t loopEnd = -1;               // +0x5c compared unsigned: -1 none
+  int32_t state = 0;                  // +0x60 an ActorState: 0 normal, 1 damaged, 3 dying, 4 dead (setDamageLvl)
+  uint8_t subState = 0xff;            // +0x64 0xff none
+  uint8_t* table = nullptr;           // +0x68 the recolor table, or none
+  int32_t damageSet = 0;              // +0x6c 1 once setDamageLvl ran
+  int32_t changed = 0;                // +0x70 1 after init and setTypeId, not read
+  float shapeLeft = -15.0f;           // +0x74 the frame's corner from its hot spot, and its size (recalcBounds)
+  float shapeTop = -15.0f;            // +0x78
+  float shapeWidth = 15.0f;           // +0x7c
+  float shapeHeight = 15.0f;          // +0x80
+
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x84); }
+  // The constructor (inline in the objects' init, e.g. Explosion::init at 0x00660331): the base's fields cleared,
+  // then init(0, 0). The object then calls init with its type.
+  VFXAppearance() { VFXAppearance::init(nullptr, nullptr); }
+  // MCX.EXE 2.99.7.2601 @ 0x00653170 ??_EVFXAppearance@@UAEPAXI@Z (VFXAppearance's deleting destructor)
+  ~VFXAppearance() override { VFXAppearance::destroy(); }
+
+  // In the vtable's order (0x0077cd8c).
+  // MCX.EXE 2.99.7.2601 @ 0x006386d0 ?init@VFXAppearance@@UAEJPAVAppearanceType@@PAVGameObject@@@Z
+  int32_t init(AppearanceType* type, GameObject* obj) override;
+  // MCX.EXE 2.99.7.2601 @ 0x00638ff0 ?destroy@VFXAppearance@@UAEXXZ (VFXAppearance::destroy)
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x00638e50 ?update@VFXAppearance@@UAEJXZ (VFXAppearance::update)
+  int32_t update() override;
+  // MCX.EXE 2.99.7.2601 @ 0x00638980 ?render@VFXAppearance@@UAEJJ@Z (VFXAppearance::render)
+  int32_t render(int32_t depth) override;
+  // MCX.EXE 2.99.7.2601 @ 0x00653100 ?getAppearanceType@VFXAppearance@@UAEPAVAppearanceType@@XZ
+  AppearanceType* getAppearanceType() override { return type; }
+  // MCX.EXE 2.99.7.2601 @ 0x00639040 ?drawBars@VFXAppearance@@UAEXXZ (VFXAppearance::drawBars)
+  void drawBars() override;
+  // MCX.EXE 2.99.7.2601 @ 0x00638750 ?recalcBounds@VFXAppearance@@UAEHPAVCamera@@@Z (VFXAppearance::recalcBounds)
+  int32_t recalcBounds(Camera* camera) override;
+  // MCX.EXE 2.99.7.2601 @ 0x00653110 ?setTypeId@VFXAppearance@@UAEXW4ActorState@@E@Z (VFXAppearance::setTypeId)
+  virtual void setTypeId(int32_t state, uint8_t subState);
+  // MCX.EXE 2.99.7.2601 @ 0x00638dc0 ?setDamageLvl@VFXAppearance@@UAEXK@Z (VFXAppearance::setDamageLvl)
+  virtual void setDamageLvl(uint32_t damage);
+
+  // MCX.EXE 2.99.7.2601 @ 0x00639010 ?stateExists@VFXAppearance@@QAEJW4ActorState@@@Z (VFXAppearance::stateExists)
+  int32_t stateExists(int32_t state);
+
+ private:
+  // The state's animation, or its sub-state's.
+  const ActorData& animation() const;
 };

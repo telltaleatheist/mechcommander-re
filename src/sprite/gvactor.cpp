@@ -1,12 +1,23 @@
-// The original's L:\mcx\sprite\Gvactor.cpp: GVAppearanceType. GVAppearance is MC1-48's. docs/appearance.md.
+// The original's L:\mcx\sprite\Gvactor.cpp: GVAppearanceType. GVAppearance (MC1-48). docs/appearance.md.
 #include "sprite/gvactor.h"
 
 #include <cmath>
 #include <cstdio>
 
+#include "Camera/camera.h"
+#include "Color/Color.h"
+#include "Engine/ceglist.h"
+#include "Engine/cepoly.h"
+#include "Engine/elements.h"
 #include "Lib/Inifile.h"
 #include "Lib/Packet.h"
+#include "Object/gameobj.h"
+#include "Terrain/terrain.h"
+#include "Vfx/vfx.h"
+#include "ai/move.h"
+#include "crt/acos.h"
 #include "crt/ftol.h"
+#include "gui/asystem.h"
 #include "gui/events.h"
 #include "sprite/sprtmgr.h"
 #include "sprite/vfxshape.h"
@@ -30,8 +41,8 @@ void GVAppearanceType::removeShape(Shape* shape) {
   }
   for (AppearanceUser* u = usersHead; u != nullptr; u = u->next) {
     auto* a = static_cast<GVAppearance*>(u->appearance);
-    if (a->bodyShape == shape) a->bodyShape = nullptr;
-    if (a->turretShape == shape) a->turretShape = nullptr;
+    if (a->partShapes[0] == shape) a->partShapes[0] = nullptr;
+    if (a->partShapes[1] == shape) a->partShapes[1] = nullptr;
   }
 }
 
@@ -119,4 +130,319 @@ void GVAppearanceType::destroy() {
   shapes.forget();
   spriteManager->freeDataRAM(states);
   states = nullptr;
+}
+
+// ---- GVAppearance (MC1-48): docs/appearance.md, "GV appearances" ----
+
+namespace {
+
+// An object's facing in degrees from UnitX (its frame's i axis), the dot product's three terms summed in the order
+// each caller's code has them (the sums round differently).
+enum class DotOrder { zxy, zyx };
+
+double facingDegrees(GameObject* obj, DotOrder order) {
+  const frame_of_ref f = obj->getFrame();
+  const vector_3d& i = f.i;
+  const double sum = order == DotOrder::zxy
+                         ? (double(UnitX.z) * i.z + double(UnitX.x) * i.x) + double(UnitX.y) * i.y
+                         : (double(UnitX.z) * i.z + double(UnitX.y) * i.y) + double(UnitX.x) * i.x;
+  // The x87's compares: NaN counts as below -1 (so -1), and a y of NaN as below 0.
+  float dot = float(sum);
+  if (!(sum >= -1.0)) dot = -1.0f;
+  if (dot > 1.0) dot = 1.0f;
+  double degrees = crt_acos(dot) * 57.2957795132;
+  if (!(i.y >= 0.0)) degrees = -degrees;
+  return degrees;
+}
+
+}  // namespace
+
+int32_t GVAppearance::init(AppearanceType* t, GameObject* obj) {
+  appearanceClass = 0x70000000;
+  field08 = 0;
+  object = obj;
+  type = static_cast<GVAppearanceType*>(t);
+  if (t != nullptr) {
+    numParts = type->numParts;
+    turretOffset = type->turretOffset;
+    t->addUsers(this);
+  }
+  for (int32_t i = 0; i < 2; ++i) {
+    partShapes[i] = nullptr;
+    partFrames[i] = -1;
+    field4c[i] = 0;
+  }
+  field08 = 0;
+  shapeTop = shapeLeft = -25.0f;
+  field64 = 0;
+  time = 0;
+  frameCount = 0;
+  state = 0;
+  boundsSet = 0;
+  bodyFacing = 0;
+  shapeHeight = shapeWidth = 50.0f;
+  frameRate = 15.0f;
+  paletteIndex = -1;
+  return 0;
+}
+
+// The bounds from the body's frame, which only ever grow (each frame's corner and size kept if larger); placed by
+// the camera given, scaled by the main camera's zoom. 1 when on that camera's screen.
+int32_t GVAppearance::recalcBounds(Camera* camera) {
+  if (camera == nullptr) return 0;
+  GameObject* obj = object;
+  const vector_2d pos = obj->getScreenPos(camera->id - 1);
+  float x = pos.x;
+  float y = pos.y;
+  const double cameraScale = camera->cameraScale == 1 ? 0.5 : 1.0;
+  if (obj->objectClass == 0x1e) {
+    x = float(double(obj->drawOffsetX) * cameraScale + x);
+    y = float(double(obj->drawOffsetY) * cameraScale + y);
+  }
+  upperLeftX = x;
+  upperLeftY = y;
+  lowerRightY = y;
+  lowerRightX = x;
+  Shape* body = partShapes[0];
+  if (body != nullptr && body->frameList != nullptr) {
+    const uint8_t* frames = body->frameList;
+    const int32_t count = VFX_shape_count(frames);
+    int32_t frame = partFrames[0];
+    if (frame < 0) frame = 0;
+    if (count <= frame) frame = count - 1;
+    const int32_t minxy = int32_t(VFX_shape_minxy(frames, frame));
+    if (double(minxy >> 16) < shapeLeft) shapeLeft = float(minxy >> 16);
+    if (double(int16_t(minxy)) < shapeTop) shapeTop = float(int16_t(minxy));
+    const int32_t res = int32_t(VFX_shape_resolution(frames, frame));
+    if (double(res >> 16) > shapeWidth) shapeWidth = float(res >> 16);
+    if (double(int16_t(res)) > shapeHeight) shapeHeight = float(int16_t(res));
+    boundsSet = 1;
+  }
+  const double scale = eye->cameraScale == 1 ? 0.5 : 1.0;
+  // The left edge and the bottom compared as the FPU holds them, unrounded; the right and the top as stored.
+  const double left = scale * shapeLeft + x;
+  upperLeftX = float(left);
+  const float top = float(scale * shapeTop + y);
+  upperLeftY = top;
+  const float right = float(scale * shapeWidth + left);
+  lowerRightX = right;
+  const double bottom = scale * shapeHeight + top;
+  lowerRightY = float(bottom);
+  if (!(right >= 0.0f) || !(bottom >= 0.0)) return 0;
+  if (left > camera->width) return 0;
+  if (!(camera->height >= top)) return 0;
+  return 1;
+}
+
+int32_t GVAppearance::render(int32_t depth) {
+  GameObject* obj = object;
+  screenPos = obj->getScreenPos(eye->id - 1);
+  const int32_t objectClass = obj->objectClass;
+  const double scale = eye->cameraScale == 1 ? 0.5 : 1.0;
+  if (objectClass == 0x1e) {
+    screenPos.x = float(double(obj->drawOffsetX) * scale + screenPos.x);
+    screenPos.y = float(double(obj->drawOffsetY) * scale + screenPos.y);
+  }
+  // The facings by the object's class: a vehicle's body 5 degrees on and its turret from it; a turret's both its
+  // own; a train car's body 10 degrees on; the camera drone's body as it faces, with two angles swapped (a quirk,
+  // docs/appearance.md). Any other class keeps the last ones.
+  if (objectClass == 3) {
+    const double body = facingDegrees(obj, DotOrder::zxy) + 5.0;
+    bodyFacing = float(body);
+    turretFacing = float(body + obj->turretRotation);
+  } else if (objectClass == 0x1e) {
+    turretFacing = obj->turretFacing;
+    bodyFacing = obj->turretFacing;
+  } else if (objectClass == 0x1d) {
+    bodyFacing = float(facingDegrees(obj, DotOrder::zxy) + 10.0);
+    turretFacing = 0;
+  } else if (objectClass == 0x1c) {
+    const double body = facingDegrees(obj, DotOrder::zyx);
+    turretFacing = 0;
+    int32_t degrees = crt_ftol(body);
+    if (degrees == 45)
+      degrees = -135;
+    else if (degrees == -134)
+      degrees = 45;
+    bodyFacing = float(degrees);
+  }
+  while (turretFacing > 180.0f) turretFacing = turretFacing - 360.0f;
+  // FIX (bug): the original's loop never ends on a NaN facing (its compare counts NaN as below -180).
+  while (turretFacing < -180.0f) turretFacing = turretFacing + 360.0f;
+  if (turretFacing < 0.0f) turretFacing = turretFacing + 360.0f;
+
+  // The body turned in the state's steps (the facing rounded down to one), its frame, then the turret's.
+  const int32_t st = state;
+  const double rotations = double(int32_t(type->states[st].numRotations) + 1);
+  const int32_t step = int16_t(crt_ftol(std::floor(rotations * bodyFacing * (1.0 / 360.0))));
+  const double stepped = (360.0 / rotations) * step;
+  bodyFacing = float(stepped);
+  partShapes[0] = type->getShape(st, crt_ftol(stepped), 0, frameRate);
+  if (numParts < 2 || state == 2)
+    partShapes[1] = nullptr;
+  else
+    partShapes[1] = type->getShape(state, crt_ftol(turretFacing), 1, frameRate);
+
+  ElementList->openGroup(crt_ftol(double(depth) - screenPos.y), 0);
+  partOrder[0] = 0;
+  partOrder[1] = 1;
+  // numParts is 1 or 2 in every type the game has (diff_gv_render checks): the loop reads partOrder only.
+  for (uint32_t k = 0; k < numParts; ++k) {
+    const int32_t part = partOrder[k];
+    float dx = 0;
+    float dy = 0;
+    Shape* shape = partShapes[part];
+    if (shape == nullptr || shape->frameList == nullptr) continue;
+    if (part == 1) {
+      // The turret placed turretOffset meters from the body's hot spot along the body's facing (half as far up
+      // the screen).
+      const double reach = scale * turretOffset * worldUnitsPerMeter;
+      const double angle = double(bodyFacing) * 0.0174532925199;
+      dx = float(std::sin(angle) * reach);
+      dy = float(std::cos(angle) * reach * 0.5);
+    }
+    uint8_t* table = nullptr;
+    if (paletteIndex != -1 && paletteIndex >= 0)
+      table = gamePalette->fadeTables + (paletteIndex + gamePalette->numBitmapHazeLevels * 2) * 0x100;
+    auto* e = new VFXElement(shape->frameList, float(double(screenPos.x) - dx), float(double(screenPos.y) - dy),
+                             partFrames[part], 0, table, 0, 0);
+    std::strcpy(e->name, "gvactor");
+    ElementList->add(e);
+  }
+
+  const int32_t selected = object->selected;
+  if (selected == -1 || selected == 1) {
+    recalcBounds(eye);
+    drawBars();
+  } else {
+    if (selected == 2) {
+      recalcBounds(eye);
+      obj = object;
+      const int32_t side = obj->getAlignment();
+      int32_t color = -1;
+      if (side == -1)
+        color = 0xfd;
+      else if (side == 0)
+        color = 0xfe;
+      else if (side == 1)
+        color = obj->getAlignment() == homeTeam->id ? 0xfc : 0xfb;
+      if (color != -1) drawSelectBrackets(uint8_t(color));
+    }
+    if (object->getNumAttackers() > 0) {
+      recalcBounds(eye);
+      drawBars();
+    }
+  }
+  if (events.drawTerrainGrid != 0) {
+    recalcBounds(eye);
+    drawSelectBox(0xfd);
+  }
+  if (flashing != 0) {
+    if (flashTime > 0.0f) {
+      flashTime = float(double(flashTime) - shell.frameLength);
+      drawSelectBox(0xfc);
+      return 0;
+    }
+    flashed = 1;
+  }
+  return 0;
+}
+
+// Steps the body's animation by the time passed; the turret's step follows the body's, except on the step that
+// wraps (a quirk). 0 when it wrapped.
+int32_t GVAppearance::update() {
+  for (int32_t i = 0; i < int32_t(numParts); ++i) {
+    if (partFrames[i] == -1) partFrames[i] = 0;
+  }
+  // Never true in the game: nothing sets field08 (the captured object's flashing box is VFX's).
+  if (field08 != 0 && object->isCaptured() && flashed == 0 && flashing == 0) {
+    flashing = 1;
+    flashTime = 3.0f;
+  }
+  const double t = double(shell.frameLength) + time;
+  time = float(t);
+  const int32_t whole = crt_ftol(std::floor(t * frameRate));
+  if (whole > frameCount) {
+    const int32_t advanced = whole - frameCount;
+    frameCount = whole;
+    if (advanced != 0) {
+      const uint32_t frame = uint32_t(partFrames[0]) + uint32_t(advanced);
+      partFrames[0] = int32_t(frame);
+      const uint32_t frames = type->states[state].numFrames;
+      if (frame >= frames) {
+        partFrames[0] = int32_t(frame % frames);
+        return 0;
+      }
+      partFrames[1] = int32_t(frame);
+    }
+  }
+  return 1;
+}
+
+void GVAppearance::destroy() {
+  type->removeUsers(this);
+  appearanceTypeList->removeAppearance(type);
+}
+
+int32_t GVAppearance::stateExists(int32_t s) {
+  if (s < (type->fourStates != 0) + 3 && s > -1) return int32_t(type->states[s].numFrames);
+  return 0;
+}
+
+void GVAppearance::setTypeId(int32_t s) {
+  if (stateExists(s) != 0) state = s;
+}
+
+// The bar over the vehicle: its share left by the object's class (a mover's effectiveness, a refit vehicle's
+// refit points, a turret's health, a train car's damage, the camera drone full or empty), green, yellow or red.
+void GVAppearance::drawBars() {
+  const double zoom = eye->cameraScale == 1 ? 0.5 : 1.0;
+  const double gap = zoom * 6.0;
+  const float width = float(zoom * 38.0);
+  const float height = float(zoom * 4.0);
+  const float barY = float((double(upperLeftY) - gap) - height);
+  const float barX = float(std::floor(double(screenPos.x) - double(width) * 0.5));
+  GameObject* obj = object;
+  const int32_t objectClass = obj->objectClass;
+  // FIX (A): a class none of these is (no GV object's) leaves the share the stack's bytes; here 0.
+  float share = 0;
+  if (objectClass == 2 || objectClass == 3 || objectClass == 4 || objectClass == 8) {
+    share = obj->getTotalEffectiveness();
+    if (obj->objectClass == 3 && obj->refitVehicle != 0) {
+      const float full = float(obj->field10c[0x24]);
+      share = float(double(obj->getRefitPoints()) / full * share);
+    }
+  } else if (objectClass == 0x1e) {
+    int32_t damage = crt_ftol(obj->getDamage());
+    const int32_t full = obj->getObjectType()->damageLevel;
+    if (damage > full) damage = full;
+    share = float(1.0 - double(damage) / full);
+  } else if (objectClass == 0x1d) {
+    // The damage taken, not the health left (a quirk: the bar fills as the car is hit).
+    int32_t damage = crt_ftol(obj->getDamage());
+    const int32_t full = obj->getObjectType()->field44;
+    if (damage > full) damage = full;
+    share = float(double(damage) / full);
+  } else if (objectClass == 0x1c) {
+    share = obj->field94 > 0 ? 1.0f : 0.0f;
+  }
+  uint32_t color;
+  if (share >= 0.5)
+    color = 0x101;
+  else if (share > 0.2)
+    color = 0x102;
+  else
+    color = 0x103;
+  ElementList->openGroup(-50000, 1);
+  PolyElementData data{};  // FIX (A): the fields the original leaves as stack bytes cleared (the draw reads none)
+  data.statusBar = 1;
+  data.statusBarColor = color;
+  data.vertices[0].vx = uint32_t(crt_ftol(double(barX) - 1.0));
+  data.vertices[0].vy = uint32_t(crt_ftol(double(barY) - 1.0));
+  data.vertices[1].vx = uint32_t(crt_ftol(double(barX) + width + 1.0));
+  data.vertices[1].vy = uint32_t(crt_ftol(double(barY) + height + 1.0));
+  double fill = double(share) * width;
+  if (!(fill >= 1.0) && share > 0.001) fill = 1.0;
+  data.statusBarFill = crt_ftol(fill);
+  if (data.statusBarFill > 0) ElementList->add(new PolygonElement(&data, -50000));
 }

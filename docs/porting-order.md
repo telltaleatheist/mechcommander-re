@@ -138,6 +138,9 @@ leaves in it. The order inside the step, from the calls between its folders:
    heat, armor), then `Mover`, then the three kinds of movers, then the pilots (`MechWarrior`), then the AI.
 3. **The in-mission interface** (`iface/`).
 4. **The mission** (`mission/`), which calls everything: it comes last, and with it the first mission plays.
+   Its load carries a check from MC1-48: whether a mission's load frees any list-heap block before the gates and
+   pop-up turrets are made, so a gate or pop-up turret could land on a used block and be tinted (`appearance.md`, "A pop-up's
+   tint"); if real missions do, the bug-fix switch gives the fresh block's look (no table).
 
 Its calls back: the multiplayer messages the objects send in a network game (`MultiPlayer::addWeaponHitChunk`
 and others), which are hooks that do nothing in a single-player game, and the mission's calls to the logistics

@@ -123,7 +123,7 @@ translation, polygon mapping, tiles); palettes and color ranges.
 
 `AppearanceType` (one per kind of art, loaded once) and `Appearance` (one per object); the `SpriteManager`, which
 caches shapes from the `.pak` files by number (`docs/analysis.md`); and an actor per kind of object: mechs
-(`MechActor`, with their arms), vehicles, buildings, elementals, power-ups.
+(`MechActor`, with their arms), vehicles, buildings, elementals, gates and pop-up turrets (`PUAppearance`).
 
 <!-- modmap: Appear -->
 | Object | Source | Functions | KB | Addresses | Main classes | MC2 |
