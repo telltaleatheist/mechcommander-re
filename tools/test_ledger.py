@@ -44,6 +44,11 @@ every checkout and worktree on the machine, so a test passed in one is not run
 again in another), else test-ledger.jsonl in the build folder. docs/testing.md,
 The test ledger.
 
+After each run that ran something, the command named by $MCG_TEST_LEDGER_HOOK (when set) gets the run as one
+JSON object on stdin: id, started_at and ended_at (UTC, ending in Z), seconds, passed, command and whole (no
+--tests). A hook that fails, hangs past a minute or isn't there never changes the run's result. The repo names no
+hook: what it does (telling a tracker about the run) is the machine's own. docs/testing.md, The test ledger.
+
 Adapted from the MechWarrior 3 rebuild's ledger (the same rules, MCG_ names).
 """
 import argparse
@@ -338,6 +343,27 @@ def cmd_status(args):
     return 0
 
 
+HOOK_SECS = 60
+
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+
+
+def run_hook(run):
+    """The run given to $MCG_TEST_LEDGER_HOOK, if set; whatever it does, the run's result stands."""
+    hook = os.environ.get('MCG_TEST_LEDGER_HOOK', '').strip()
+    if not hook:
+        return
+    try:
+        r = subprocess.run(hook, shell=True, input=json.dumps(run), text=True, capture_output=True,
+                           timeout=HOOK_SECS)
+        if r.returncode:
+            print(f'test_ledger: the run hook exited {r.returncode} (the run stands): {(r.stderr or r.stdout).strip()[-300:]}')
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f'test_ledger: the run hook failed (the run stands): {e}')
+
+
 def cmd_run(args):
     reason = (args.reason or '').strip()
     if args.force and not reason:
@@ -383,6 +409,7 @@ def cmd_run(args):
     if not capped.is_file():
         capped = TOOL_ROOT / 'tests' / 'differential' / 'run_capped.py'
     cmd = [sys.executable, str(capped), '--mem-gb', str(args.mem_gb), '--secs', str(args.secs), '--', str(binary)]
+    started = utc_now()
     proc = subprocess.Popen(cmd, env=env, cwd=str(source), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, errors='replace', bufsize=1)
     seen, secs = {}, {}
@@ -396,6 +423,7 @@ def cmd_run(args):
             secs[m.group(2)] = round(now_m - mark, 2)  # a binary that buffers its output puts the time on its first lines
             mark = now_m
     code = proc.wait()
+    ended = utc_now()
     now = datetime.datetime.now().astimezone().isoformat(timespec='seconds')
     commit = git(source, 'rev-parse', '--short=12', 'HEAD')
     rows = []
@@ -410,6 +438,14 @@ def cmd_run(args):
     append_ledger(path, rows)
     missing = [t for t in to_run if t not in seen]
     failed = [t for t, r in seen.items() if r != 'ok']
+    stamp = '%Y-%m-%dT%H:%M:%SZ'
+    run_hook({'id': f'{repo}-{binary.name}-{started.strftime("%Y%m%dT%H%M%SZ")}-{fp[:8]}',
+              'started_at': started.strftime(stamp), 'ended_at': ended.strftime(stamp),
+              'seconds': max(0, round((ended - started).total_seconds())),
+              'passed': not (failed or missing or code),
+              'command': f'tools/test_ledger.py run {binary.name} ' + (f'--tests {",".join(to_run)}' if args.tests
+                                                                        else '(all its tests)'),
+              'whole': not args.tests})
     print(f'test_ledger: {len(seen)} recorded in {path} (fingerprint {fp}); {len(failed)} failed'
           + (f'; not reported (left out, or the run stopped): {", ".join(missing)}' if missing else '')
           + (f'; run_capped exit {code}' if code else ''))
@@ -486,6 +522,7 @@ def selftest():
             die('selftest: cmake failed')
         bin_ = build / 'selftests'
         env = dict(os.environ, MCG_TEST_LEDGER=str(ledger))
+        env.pop('MCG_TEST_LEDGER_HOOK', None)  # the machine's own hook never sees the self-test's runs
         me = [sys.executable, str(Path(__file__).resolve())]
 
         def build_it():
@@ -505,7 +542,7 @@ def selftest():
         checks = []
 
         def check(name, cond, out=''):
-            checks.append(cond)
+            checks.append(bool(cond))
             print(('ok   ' if cond else 'FAIL ') + name)
             if not cond and out:
                 print(out)
@@ -601,6 +638,43 @@ def selftest():
               len(lines()) == n + 3, out)
         r = subprocess.run(me + ['run', str(bin_), '--tests', 'gamma'], env=env, **quiet)
         check('an unknown test is refused', r.returncode == 2 and 'not a test' in r.stderr, r.stderr)
+        # The run hook: the run as JSON on its stdin; a failing or missing hook leaves the result alone.
+        got = tmp / 'hook.json'
+        hook = f'"{sys.executable}" -c "import sys; open(sys.argv[1], \'w\').write(sys.stdin.read())" "{got}"'
+        (src / 'value.h').write_text('constexpr int kValue = 1;  // c\n')
+        build_it()
+        r = subprocess.run(me + ['run', str(bin_), '--tests', 'beta'], env=dict(env, MCG_TEST_LEDGER_HOOK=hook),
+                           **quiet)
+        run_ = json.loads(got.read_text()) if got.is_file() else {}
+        stamp = re.compile(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+        check('the hook gets the run: id, UTC times, seconds, passed, command, whole',
+              r.returncode == 0 and sorted(run_) == ['command', 'ended_at', 'id', 'passed', 'seconds',
+                                                     'started_at', 'whole'] and
+              run_['passed'] is True and run_['whole'] is False and 'beta' in run_['command'] and
+              all(stamp.match(run_[k]) for k in ('started_at', 'ended_at')) and
+              run_['started_at'] <= run_['ended_at'] and isinstance(run_['seconds'], int) and run_['id'],
+              r.stdout + r.stderr + repr(run_))
+        got.unlink(missing_ok=True)
+        (src / 'value.h').write_text('constexpr int kValue = 2;  // c\n')
+        build_it()
+        r = subprocess.run(me + ['run', str(bin_), '--tests', 'alpha'], env=dict(env, MCG_TEST_LEDGER_HOOK=hook),
+                           **quiet)
+        run_ = json.loads(got.read_text()) if got.is_file() else {}
+        check('a failing run reaches the hook as passed false, whole false', r.returncode == 1 and
+              run_.get('passed') is False and run_.get('whole') is False, r.stdout + r.stderr + repr(run_))
+        (src / 'value.h').write_text('constexpr int kValue = 1;  // d\n')
+        build_it()
+        n = len(lines())
+        r = subprocess.run(me + ['run', str(bin_), '--tests', 'beta'],
+                           env=dict(env, MCG_TEST_LEDGER_HOOK=f'"{sys.executable}" -c "raise SystemExit(3)"'), **quiet)
+        check('a hook that fails leaves the run passed and recorded', r.returncode == 0 and len(lines()) == n + 1 and
+              'hook exited 3' in r.stdout, r.stdout + r.stderr)
+        (src / 'value.h').write_text('constexpr int kValue = 1;  // e\n')
+        build_it()
+        r = subprocess.run(me + ['run', str(bin_), '--tests', 'beta'],
+                           env=dict(env, MCG_TEST_LEDGER_HOOK=str(tmp / 'no-such-hook')), **quiet)
+        check('a hook that isn\'t there leaves the run passed and recorded', r.returncode == 0 and
+              len(lines()) == n + 2, r.stdout + r.stderr)
         print(f'selftest: {sum(checks)} of {len(checks)} passed')
         return 0 if all(checks) else 1
     finally:

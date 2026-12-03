@@ -54,6 +54,16 @@ The ledger is the file `$MCG_TEST_LEDGER` names, else `test-ledger.jsonl` in the
 `MCG_TEST_LEDGER` at one file shared by every checkout and worktree on the machine, so a test passed in one is not
 run again in another. It reads Ninja builds only (`cmake -S . -B build -G Ninja`).
 
+After a run that ran something, the ledger hands the run to the command `$MCG_TEST_LEDGER_HOOK` names, if one is
+set, as one JSON object on its stdin: `id`, `started_at` and `ended_at` (UTC, ending in `Z`), `seconds`, `passed`,
+`command` and `whole` (true for a run without `--tests`). A machine uses it to tell its project tracker about each
+run, so a story counts its test time and its waiting on tests; the repo names no hook. A hook that fails, takes more
+than a minute or isn't there changes nothing: the ledger says so in a line and the run's result stands. The
+self-test checks the JSON and those failures, with the machine's own hook left out.
+
+`tools/ported_size.py <base> <head>` gives the KB of the original's code ported between two commits: the byte sizes
+(`docs/symbols.csv`) of the functions whose address lines are in `src/` at `<head>` and not at `<base>`.
+
 The ledger is the MechWarrior 3 rebuild's, with this project's names.
 
 ## Differential tests
