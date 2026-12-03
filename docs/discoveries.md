@@ -587,3 +587,18 @@ Some pictures name a frame that isn't there, so the game draws a stray line or a
 type's last damage frame (from its ninth point of damage), three facings of four vehicles' wrecks, and one facing of
 another vehicle's wreck at the end of its animation. The rebuild draws the same thing within the screen
 (`appearance.md`, "Shapes whose offset is 0").
+
+## A mech that gets up from a fall is a hair off straight
+
+When some mechs get up from a fall the game turns them half round. It does the turn with its own value of pi,
+3.141592653582, a little short of the real one, so the mech ends up turned by a tiny fraction of a degree less than
+half round (its sine is 0.0000000000078 instead of zero). Nobody could see it, but it is carried into everything
+worked out from the mech's facing afterward, and the rebuild uses the same value so mechs end up exactly where they
+did (`appearance.md`, "Mech appearances").
+
+## A mech's animation loses a little time after a slow frame
+
+When a frame takes long enough for a mech's animation to move several steps, the game keeps the time left over
+wrongly: it divides the time by the steps instead of taking the steps away, so most of what was left over is lost.
+After a slow frame a mech's animation runs a little behind the time that passed. The rebuild keeps this
+(`appearance.md`, "Mech appearances").

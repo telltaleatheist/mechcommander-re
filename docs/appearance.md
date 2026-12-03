@@ -45,6 +45,7 @@ The split, by kind (the lead, 2026-12-03; mechs are MC1-52):
 | Building | `src/sprite/bactor.*` | ported, `diff_building_render` |
 | Line (never made) | `src/Appear/lineappr.*` | ported, never called |
 | Elemental (armored infantry) | `src/sprite/lactor.*` | ported, `diff_elemental_render` |
+| Mech | `src/sprite/mactor.*` | ported, `diff_mech_render` |
 | The camera list and `Camera::render` | `src/Camera/` | after them |
 
 ### VFX appearances
@@ -290,6 +291,70 @@ gesture (`setGesture`, slot 0x20) as soon as the elemental is made.
   set behaves as the original's would, as far as the gesture is inside the table. `+0x68` and `+0x88` are never
   written or read.
 
+### Mech appearances
+
+A mech's appearance (0x1ac bytes; the exe's `MechActor`, from `sprite\Mactor.cpp`) is made only by
+`BattleMech::init` (`0x00676d6e`): the constructor's `init(0, 0)`, the mech (`+0x38`), then `init` with its
+`SpriteTree`, and `setGesture` with the gesture the mech starts in. It draws the mech in four parts (legs, torso
+and the two arms, each its own frame from the type's packets) and its shadow, and walks the mech's look from one
+**state** to another through the type's gestures. `src/sprite/mactor.*`.
+
+- **States and gestures.** `setGestureGoal` takes a state, 0 to 8: parked, standing, walking, running, backing,
+  limping, jumping, fallen forward, fallen back (MechCommander 2's names for the same nine). `transitionArray`
+  (`0x0078d77c`, 812 bytes; a type's own table when its FIT has one) holds, for each state and goal, up to ten
+  gestures to play in turn, ending in -1. `equivalentGestureArray` gives the state a starting gesture stands for.
+  The gestures (28) as the transitions use them: 0 parked, 1 between parked and standing, 2 standing, 3 stand to
+  walk, 4 walking, 6 walk to run, 7 running, 9 backing, 0xb limping, 0xe to 0x13 falling (from standing, walking or
+  running), 0x14 the jump, 0x15 and 0x16 getting up, 0x17 and 0x18 lying fallen or destroyed, 0x1a the gun held up,
+  0x1b raising or lowering it.
+- `setGestureGoal(goal)`: refused while a goal waits for the next update (`0xeada0005`), for the state already
+  reached (`0xeade0001`), during a transition (`0xeade0002`), the jump before `setJumpParameters` (`0xeada0006`)
+  and outside 0 to 8 (`0xeade0003`). A fall back asked for while the mech faces away (the facing plus the torso's
+  turn below 0 or 180 and over) is a fall forward for a type whose gesture is symmetrical. **Quirk (kept):** the
+  check meant to refuse a goal the table has no way to compares the row's index with -1, not the table's entry,
+  so it never refuses; `update` then drops the goal when the row's first gesture is -1.
+- `update`: a stop (`checkStop`: the path ended, unless `+0x1a8`) stands the mech at once. A goal starts its
+  transition: the first gesture at once for a fall (goal 7 or 8), else at the end of the gesture playing. Each new
+  gesture starts at frame 0, or at its last when played backward (its rate negative, or its reverse result the next
+  gesture), or at the frame the type's special block names (a walk from standing, a run from a walk at half the run,
+  a fall from a walk or run). Reaching the goal tells the mech (`handleFall` for a fall: 1 forward, 0 back), and
+  sets its status (0 standing unless it is shut down, 5 parked) when it isn't disabled. A destroyed mech (`+0x18c`)
+  goes straight to lying (0x17 or 0x18) and stays on the last frame. Getting up turns the mech's frame half round
+  for types with the special block's last reverse flag. The jump (0x14) works out its direction, its distance plus
+  three tenths, the frames it is in the air (from the jump's height table: where it stops sinking and where it
+  lands) and its speed over them, tells the pilot, and starts the jets (`createJumpFX`). Then the parts step: by the
+  keys (`singleStepMode`, `NEXT_STEP`, `PREV_STEP`: one frame each; 1 in the exe's data, but `Scenario::init` sets
+  it from `gamesys.fit`'s `SingleStep`, which the file hasn't, so 0 in play) or by the time passed at the part's
+  rate. **Quirk (kept):** the time left over after steps is the time divided by the steps, less one step's period,
+  not the time less the steps' periods. Frame 10 of a fall (0xe, 0xf) plays sound 0x1d when stepped by time (so
+  never by the step keys, a debugging aid). The gun pose (`setCombatMode`) moves only the arms: raising steps
+  through 0x1b and holds 0x1a, lowering steps back.
+- `render`: the screen position (raised by the jump's height table in the air, `renderJump`), the facing from the
+  frame, each part's frame (`getGesture`, at the facing plus the torso's and each arm's turn; an arm on the far side
+  of a symmetrical type drawn as the other arm mirrored); an arm shot off (`+0x12c`, `+0x130`) and a destroyed
+  mech's torso aren't drawn. The shadow (`shadow.pak`'s first frame at the facing in 32 steps, `calcRotation`) goes
+  in a group at minus the screen y, under everything; the parts in a group at the depth minus the screen y, in the
+  order `update` set (legs, an arm, the torso, the other arm: which arm goes behind by the sign of the arm's turn,
+  and swapped while getting up, 0x15), named `mactor` with the mech's type number. Walking, running, backing or
+  limping, a mirrored part on the same frame as its partner is put half a gesture on, so the two sides don't move in
+  step; an unmirrored one is put on its partner's frame. Then, by `selected`, the bars (selected, or with attackers)
+  or the brackets by side, and the flashing box. **Quirk (kept):** the last arm's frame is asked for twice, for the
+  gesture and for the pose.
+- The shadows are read once, by the first mech's `init`, into `systemHeap`: every packet of `shadow.pak` (from the
+  sprites folder, else the CD's), at most 0x7f (" Too Many shadow Shapes " past that). `destroyShadows` frees them;
+  **Quirk (kept):** with no shadows read the table itself is never freed.
+- **The exe's pi.** The half turn and the 45-degree turn `renderJump` works out (and never uses, kept) take their
+  angle from the exe's constants: pi as 3.1415926535820002 (`0x0077c2f0`), a hair short of the true one, and its
+  quarter (`0x0077c2e0`). So a half turn leaves a sine of 7.8e-12, not 1.2e-16: the frame comes out a hair off
+  straight, as the original's. The port uses the same bits.
+- **What no play reaches.** Gestures 0xc and 0xd (handled in `update`) are in no transition and no `setGesture`
+  call; state 6 (the jump) ends as standing, so it is never the state reached. `forceStop`, `drawTargetDamage` and
+  `DrawBox` are never called (ported, preserved).
+- `init` leaves `+0xa4` to `+0xb0` (the parts' mirroring), `+0xc4`, `+0xd8`, `+0xe4`, `+0x100` to `+0x108`,
+  `+0x110`, `+0x124`, `+0x128`, `+0x16c`, `+0x170` and `+0x1a4` as the heap block's words. `update` reads four of
+  them before anything writes them (the jump's lift-off and landing frames, a fall's start frame and its flag); the
+  port keeps those four in the block, as the building's tile (FIX (A)).
+
 ### Frames let go mid-frame
 
 When `render` asks for a frame and the shape heap is full even after `dumpLRU`, `dumpALL` lets go of every frame
@@ -311,16 +376,20 @@ still held (`docs/sprites.md`, "Damaged shapes", FIX (A)) and draws nothing for 
 
 ## The debug start
 
-`mcg --show-map m0101 --map-units` (`src/gui/debugstart.cpp`, docs/shell.md) puts twelve appearances on the map, as
-the objects would (step 5): `0x2000004` and `0x20000b4` (VFX: an explosion, a tree), `0x5000031` and `0x5000174`
+`mcg --show-map m0101 --map-units` (`src/gui/debugstart.cpp`, docs/shell.md) puts fourteen appearances on the map,
+as the objects would (step 5): `0x2000004` and `0x20000b4` (VFX: an explosion, a tree), `0x5000031` and `0x5000174`
 (vehicles), `0x6000018` and `0x6000032` (Arm), `0x7000019` and `0x700001c` (buildings), `0x8000170` and `0x8000261`
-(elementals), `0x90001d6` and `0x90001d4` (pop-ups). Each has a `GameObject` stand-in that answers its screen
+(elementals), `0x90001d6` and `0x90001d4` (pop-ups), `0x1000001` and `0x1000014` (mechs, standing at first). Each has a `GameObject` stand-in that answers its screen
 position with the camera's projection (`Appearance::getScreenPos`'s) and its facing as a frame. Each frame,
 `Camera::render`'s objects hook updates and renders them (`render(0)`, as the objects call it). Every 90 frames
 each turns 45 degrees and steps: a VFX appearance between States 0 and 1 (State3 left out: the trees' crash
 above), a vehicle to its next state but 3, a building a step of damage (0, 3, 6 and 9 points: 9 shows `0x7000019`'s
-offset-0 frame, below), a pop-up opens or closes, an elemental takes gesture goal 0, 1 or 2. The arms' owner is their own object.
-`mcg_shows_units_of_each_kind_on_a_map` (`mcgsdltests`) checks that the units change the picture and animate.
+offset-0 frame, below), a pop-up opens or closes, an elemental takes gesture goal 0, 1 or 2, a mech its next goal
+(walk, run, stand, fall forward, get up, fall back, get up, park, stand; the gun raised through every other round).
+The arms' owner is their own object. A walking or running mech is given a move path with steps left (`checkStop`
+stands a mech with none, as the mover's would), and its half turn (getting up) sets its stand-in's facing.
+`mcg_shows_units_of_each_kind_on_a_map` (`mcgsdltests`) checks that the units change the picture and animate, and
+that each mech has a gesture every frame and its legs go through at least three frames (`debugMechPose`).
 
 ## The sprite manager
 
@@ -549,6 +618,15 @@ for pixel against the original (not each of these frames by name).
   the last, set back at once), gestures set, speeds changed, jumps set (and landed), the jump's frames held, and
   the answers (`getVelocityMagnitude`, `getNumFramesInGesture`, `getVelocityOfGesture` compared as the float on the
   FPU, `getGesture`). The object's status compared after each update.
+- **`diff_mech_render`** (about 5 minutes): every mech appearance id (25), two appearances each, made as
+  `BattleMech::init` makes them (the mech set between the two `init`s, the fields `init` leaves copied from the
+  original's block, a starting gesture), then 60 frames of goals (each state, refusals, the jump after its
+  parameters, a fall back from running half the time it can), gestures, the gun raised and lowered, move paths,
+  stops, hits, the answers, and the fields the mech sets (an arm shot off, destroyed, the recolor table, the stop
+  flags), stepped by time or by the step keys. After each update the object's frame (half turns), its turns, status,
+  its pilot's byte, the falls, jump effects and sounds it was told of are compared. The shadow file read on both
+  sides; the shadow element and every part drawn pixel for pixel, at random facings. It reaches every gesture a
+  transition reaches (all but 0xc and 0xd), and every state but 6.
 - `pu_recolor_table_stays_inside_the_fade_tables` (`tests/test_pu_tint.cpp`, under the address sanitizer): every
   index's table, the wrapping sum included.
 - An element no appearance names (a pop-up's: no `strcpy`) has its name compared as unwritten: both sides hold

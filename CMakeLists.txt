@@ -109,6 +109,7 @@ add_library(mcgcore STATIC
   src/sprite/spritree.cpp
   src/sprite/elmtree.cpp
   src/sprite/lactor.cpp
+  src/sprite/mactor.cpp
   src/Appear/appear.cpp
   src/Appear/apprtype.cpp
   src/Appear/lineappr.cpp

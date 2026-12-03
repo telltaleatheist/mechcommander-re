@@ -3153,6 +3153,7 @@ PROBE UserHeap* probe_cl_heap() { return cameraList ? cameraList->heap : nullptr
 #include "sprite/elmtree.h"
 #include "sprite/gvactor.h"
 #include "sprite/lactor.h"
+#include "sprite/mactor.h"
 #include "sprite/puactor.h"
 #include "sprite/sprite.h"
 #include "sprite/spritree.h"
@@ -3415,7 +3416,15 @@ Shape* shapeByBlock(uint32_t block) {
 template <class A>
 Appearance* newAppearance() {
   void* p = heapObjectNew(AppearanceTypeList::appearanceHeap, sizeof(A), 0x100);
-  return p ? ::new (p) A : nullptr;  // none in a full heap
+  if (p == nullptr) return nullptr;  // none in a full heap
+  // A mech's constructor (its init(0, 0)) reads the shadows the first time; these stand-ins hold frames only, as
+  // the original's blocks here do, so it is kept from reading them.
+  uint32_t* shadows = MechActor::shadowShapes;
+  static uint32_t none[1];
+  if (MechActor::shadowShapes == nullptr) MechActor::shadowShapes = none;
+  Appearance* a = ::new (p) A;
+  MechActor::shadowShapes = shadows;
+  return a;
 }
 }  // namespace
 PROBE Appearance* probe_appr_user_add(AppearanceType* t, uint32_t shapeBlock) {
@@ -3437,8 +3446,8 @@ PROBE Appearance* probe_appr_user_add(AppearanceType* t, uint32_t shapeBlock) {
     auto* v = static_cast<VFXBuildingAppearance*>(a = newAppearance<VFXBuildingAppearance>());
     if (v != nullptr) v->currentShape = v->tileShape = s;
   } else if (dynamic_cast<SpriteTree*>(t)) {
-    auto* v = static_cast<MechAppearance*>(a = newAppearance<MechAppearance>());
-    if (v != nullptr) v->legShape = v->torsoShape = v->rightArmShape = v->leftArmShape = s;
+    auto* v = static_cast<MechActor*>(a = newAppearance<MechActor>());
+    if (v != nullptr) v->shapes[0] = v->shapes[1] = v->shapes[2] = v->shapes[3] = s;
   } else if (dynamic_cast<ElementalTree*>(t)) {
     auto* v = static_cast<ElementalActor*>(a = newAppearance<ElementalActor>());
     if (v != nullptr) v->setCurrentShape(s);
@@ -3463,8 +3472,7 @@ PROBE int32_t probe_appr_user_fields(AppearanceType* t, Appearance* a, uint32_t*
     out[n++] = shapeBlock(static_cast<VFXBuildingAppearance*>(a)->tileShape);
   }
   if (dynamic_cast<SpriteTree*>(t)) {
-    auto* m = static_cast<MechAppearance*>(a);
-    for (Shape* s : {m->legShape, m->torsoShape, m->rightArmShape, m->leftArmShape}) out[n++] = shapeBlock(s);
+    for (Shape* s : static_cast<MechActor*>(a)->shapes) out[n++] = shapeBlock(s);
   }
   if (dynamic_cast<ElementalTree*>(t)) out[n++] = static_cast<ElementalActor*>(a)->currentShapeBlock;
   return n;
@@ -3502,7 +3510,17 @@ class ArObject : public GameObject {
   float getRefitPoints() override { return refit; }
   int32_t getNumAttackers() override { return attackers; }
   float getTotalEffectiveness() override { return effectiveness; }
+  // A mech's (MC1-52): its frame set, its pilot, the falls and jump effects it was told of, its height tables.
+  MechWarriorStandIn pilot;
+  int32_t falls = 0, lastFall = -1, jumpEffects = 0;
+  std::vector<float> heightValues;
+  std::vector<float*> heightTables;
+  void setFrame(const frame_of_ref& f) override { frame = f; }
+  MechWarriorStandIn* getPilot() override { return &pilot; }
+  int32_t handleFall(int32_t forward) override { return ++falls, lastFall = forward, 0; }
+  void createJumpFX() override { ++jumpEffects; }
 };
+int32_t arSamples = 0, arLastSample = -1;
 TeamStandIn arHome;
 template <class T>
 T at(const uint8_t* img, int off) {
@@ -3594,6 +3612,30 @@ PROBE void probe_ar_object_set(GameObject* g, const uint8_t* img) {
   o->field10c = o->refitBlock;
   o->turretRotation = at<float>(img, 0x8ac), o->refitVehicle = at<int32_t>(img, 0x8c8);
   o->fieldE4 = at<int32_t>(img, 0xe4), o->field144 = at<float>(img, 0x144), o->field148 = at<float>(img, 0x148);
+  o->torsoRotation = at<float>(img, 0x8e0), o->rightArmRotation = at<float>(img, 0x8e4);
+  o->leftArmRotation = at<float>(img, 0x8e8), o->field934 = at<float>(img, 0x934);
+  o->pilot.field964 = at<int32_t>(img, 0x940), o->pilot.fieldA74 = img[0x944];
+  o->ownType.hotSpotHeights = o->heightTables.empty() ? nullptr : o->heightTables.data();
+}
+// A mech's height tables: `tables` of `per` floats each (none when `tables` is 0), as its type's +0x7c names them.
+PROBE void probe_ar_object_heights(GameObject* g, int32_t tables, int32_t per, const float* values) {
+  auto* o = static_cast<ArObject*>(g);
+  o->heightValues.assign(values, values + size_t(tables) * size_t(per));
+  o->heightTables.clear();
+  for (int32_t i = 0; i < tables; ++i) o->heightTables.push_back(o->heightValues.data() + size_t(i) * size_t(per));
+  o->ownType.hotSpotHeights = tables ? o->heightTables.data() : nullptr;
+}
+// What a mech's appearance did to its object: the frame (9 floats), the rotations (3), the status, the pilot's
+// +0xa74, the falls told (count, last), the jump effects, the sounds played (count, last; then none).
+PROBE void probe_ar_object_get(GameObject* g, uint32_t* out) {
+  auto* o = static_cast<ArObject*>(g);
+  std::memcpy(out, &o->frame, 36);
+  std::memcpy(out + 9, &o->torsoRotation, 4);
+  std::memcpy(out + 10, &o->rightArmRotation, 4);
+  std::memcpy(out + 11, &o->leftArmRotation, 4);
+  out[12] = uint32_t(o->status), out[13] = o->pilot.fieldA74;
+  out[14] = uint32_t(o->falls), out[15] = uint32_t(o->lastFall), out[16] = uint32_t(o->jumpEffects);
+  out[17] = uint32_t(arSamples), out[18] = uint32_t(arLastSample);
 }
 // The palette's fade tables (`count` of 256 bytes, the first numBitmapHazeLevels `haze`) as gamePalette's.
 PROBE void probe_ar_palette(int32_t haze, int32_t count, const uint8_t* tables) {
@@ -3624,11 +3666,104 @@ PROBE Appearance* probe_ar_new(int32_t kind, AppearanceType* t, GameObject* obj)
     case 6: a = new ArmAppearance; break;
     case 7: a = new VFXBuildingAppearance; break;
     case 8: a = new ElementalActor; break;
+    case 1: {
+      // BattleMech::init's: made (init(0, 0)), its mech set, then init with the type.
+      auto* m = new MechActor;
+      if (m != nullptr) m->mech = obj;
+      a = m;
+      mechActorHooks.playSample = [](uint32_t sample, GameObject*) { ++arSamples, arLastSample = int32_t(sample); };
+      break;
+    }
   }
   if (a != nullptr) a->init(t, obj);
   return a;
 }
 PROBE void probe_ar_delete(Appearance* a) { delete a; }
+namespace {
+// A mech appearance's 32-bit field at the original's offset `off` (none for the pointers, the order bytes and the
+// words kept in its block).
+void* mechField(MechActor* m, uint32_t off) {
+  if (off >= 0x50 && off < 0x60) return &m->frames[(off - 0x50) / 4];
+  if (off >= 0x64 && off < 0x74) return &m->field64[(off - 0x64) / 4];
+  if (off >= 0x74 && off < 0x84) return &m->rates[(off - 0x74) / 4];
+  if (off == 0x84) return &m->stepTime;
+  if (off >= 0x88 && off < 0x94) return &m->field88[(off - 0x88) / 4];
+  if (off >= 0x94 && off < 0xa4) return &m->field94[(off - 0x94) / 4];
+  if (off >= 0xa4 && off < 0xb4) return &m->flips[(off - 0xa4) / 4];
+  if (off >= 0xb4 && off < 0xc4) return &m->fieldB4[(off - 0xb4) / 4];
+  if (off >= 0xf4 && off < 0x100) return reinterpret_cast<float*>(&m->jumpGoal) + (off - 0xf4) / 4;
+  if (off >= 0x100 && off < 0x10c) return reinterpret_cast<float*>(&m->jumpDirection) + (off - 0x100) / 4;
+  switch (off) {
+    case 0xc4: return &m->firing;
+    case 0xc8: return &m->fieldC8;
+    case 0xcc: return &m->gesture;
+    case 0xd0: return &m->goal;
+    case 0xd4: return &m->state;
+    case 0xd8: return &m->transitionStep;
+    case 0xdc: return &m->nextGesture;
+    case 0xe0: return &m->jumpVelocity;
+    case 0xe4: return &m->fieldE4;
+    case 0xec: return &m->jumping;
+    case 0xf0: return &m->jumpTime;
+    case 0x10c: return &m->jumpReady;
+    case 0x110: return &m->jumpDistance;
+    case 0x114: return &m->jumpPlays;
+    case 0x118: return &m->jumpSpeed;
+    case 0x11c: return &m->field11C;
+    case 0x120: return &m->airborne;
+    case 0x12c: return &m->leftArmGone;
+    case 0x130: return &m->rightArmGone;
+    case 0x134: return &m->field134;
+    case 0x138: return &m->inTransition;
+    case 0x13c: return &m->stepNow;
+    case 0x140: return &m->reverse;
+    case 0x144: return &m->gestureSet;
+    case 0x148: return &m->goalSet;
+    case 0x14c: return &m->field14C;
+    case 0x150: return &m->field150;
+    case 0x154: return &m->field154;
+    case 0x158: return &m->paletteIndex;
+    case 0x15c: return &m->field15C;
+    case 0x160: return &m->lastFrameHeld;
+    case 0x164: return &m->turnAfterRise;
+    case 0x168: return &m->turnAfterFall;
+    case 0x174: return &m->field174;
+    case 0x178: return &m->field178;
+    case 0x17c: return &m->shapeLeft;
+    case 0x180: return &m->shapeTop;
+    case 0x184: return &m->shapeWidth;
+    case 0x188: return &m->shapeHeight;
+    case 0x18c: return &m->destroyed;
+    case 0x190: return &m->moveSpeed;
+    case 0x194: return &m->field194;
+    case 0x198: return &m->gunUp;
+    case 0x19c: return &m->raisingGun;
+    case 0x1a0: return &m->loweringGun;
+    case 0x1a4: return &m->gunPoseReset;
+    case 0x1a8: return &m->field1A8;
+  }
+  return nullptr;
+}
+MovePath arPath;
+}  // namespace
+// Mactor.cpp's globals: singleStepMode, Scenario's nextStep and prevStep.
+PROBE void probe_ar_mech_globals(int32_t single, int32_t next, int32_t prev) {
+  singleStepMode = single, nextStep = next, prevStep = prev;
+}
+// MechActor::setJumpParameters((x, y, z), 0).
+PROBE int32_t probe_ar_mech_jump(Appearance* a, float x, float y, float z) {
+  return static_cast<MechActor*>(a)->setJumpParameters(vector_3d{x, y, z}, 0);
+}
+// calcRotation(angle, rotations).
+PROBE int32_t probe_ar_calc_rotation(float angle, int32_t rotations) { return calcRotation(angle, rotations); }
+// MechActor::destroyShadows; then the table's address in systemHeap (0 none) and numShadows.
+PROBE void probe_ar_destroy_shadows(int32_t call, uint32_t* out) {
+  if (call) MechActor::destroyShadows();
+  out[0] = MechActor::shadowShapes != nullptr && systemHeapRunning() ? systemHeap->addressOf(MechActor::shadowShapes) : 0;
+  out[1] = uint32_t(MechActor::numShadows);
+}
+// DrawBox(l, t, r, b).
+PROBE void probe_ar_draw_box(float l, float t, float r, float b) { DrawBox(l, t, r, b); }
 // 0 update, 1 render(x), 2 recalcBounds(x ? eye : none), 3 setTypeId(x, y), 4 setDamageLvl(x), 5 drawBars,
 // 6 drawSelectBox(x), 7 drawSelectBrackets(x), 8 stateExists(x), 9 getAppearanceClass, 10 getFrameNumber,
 // 11 the loop set to x..y; a pop-up's 12 setCombatMode(x), 13 setDestroyed; an arm's 14 its owner set to its
@@ -3652,6 +3787,38 @@ PROBE int32_t probe_ar_call(Appearance* a, int32_t op, int32_t x, int32_t y) {
     if (op == 14) return m->owner = x ? m->object : nullptr, 0;
   }
   if (op == 15) return a->field08 = x, 0;
+  if (auto* m = dynamic_cast<MechActor*>(a)) {
+    float f;
+    std::memcpy(&f, &x, 4);
+    auto bits = [](float v) {
+      int32_t b;
+      std::memcpy(&b, &v, 4);
+      return b;
+    };
+    switch (op) {
+      case 30: return m->setGesture(uint32_t(x));
+      case 31: return m->setGestureGoal(x);
+      case 32: return m->setCombatMode(x), 0;
+      case 33: return bits(m->getVelocityMagnitude());
+      case 34: return bits(m->getNumFramesInGesture(uint32_t(x)));
+      case 35: return bits(m->getVelocityOfGesture(uint32_t(x)));
+      case 36: return int32_t(m->getHotSpotIndex(uint32_t(x)));
+      case 37:
+        // setMovePath: none (x -1), else a path of x steps at step y.
+        if (x < 0) return m->setMovePath(nullptr);
+        arPath.numSteps = x, arPath.curStep = y;
+        return m->setMovePath(&arPath);
+      case 38: return m->checkStop();
+      case 39: return m->forceStop(), 0;
+      case 40: return m->hitMech(x);
+      case 41:
+        // A field put (the words the original's init leaves: its block's, or the test's).
+        if (void* p = mechField(m, uint32_t(x))) std::memcpy(p, &y, 4);
+        return 0;
+      case 42: return m->preloadGestures(x, f), 0;
+      case 43: return m->drawTargetDamage(), 0;
+    }
+  }
   if (auto* e = dynamic_cast<ElementalActor*>(a)) {
     float f;
     std::memcpy(&f, &x, 4);
@@ -3697,7 +3864,7 @@ PROBE void probe_ar_screen_pos(Appearance* a, int32_t x, float* out) {
 // The appearance's bytes as the original lays them out (`size` of them), the vtable and the object 0, its type as
 // its block, its frames as their Shapes' blocks. Returns its class (2 VFX).
 PROBE int32_t probe_ar_image(Appearance* a, uint8_t* out) {
-  std::memset(out, 0, 0x100);
+  std::memset(out, 0, 0x200);
   put32(out, 4, a->appearanceClass);
   put32(out, 8, uint32_t(a->field08));
   put32(out, 0xc, uint32_t(a->boundsSet));
@@ -3777,6 +3944,26 @@ PROBE int32_t probe_ar_image(Appearance* a, uint8_t* out) {
     std::memcpy(out + 0x68, &m->shapeLeft, 16);
     return 6;
   }
+  if (auto* m = dynamic_cast<MechActor*>(a)) {
+    put32(out, 0x38, m->mech != nullptr ? 1u : 0u);  // the mech: its object or none
+    put32(out, 0x3c, m->type ? AppearanceType::blockOf(m->type) : 0);
+    for (int32_t i = 0; i < 4; ++i) put32(out, 0x40 + 4 * i, shapeBlock(m->shapes[i]));
+    std::memcpy(out + 0x60, m->order, 4);
+    for (uint32_t off = 0x50; off < 0x1ac; off += 4) {
+      if (const void* p = mechField(m, off)) std::memcpy(out + off, p, 4);
+    }
+    // The height table: 1 + its index in the object's type's tables, 0xffffffff another, 0 none.
+    uint32_t table = 0;
+    if (m->jumpHeights != nullptr) {
+      table = 0xffffffffu;
+      auto* o = static_cast<ArObject*>(m->object);
+      for (size_t i = 0; i < o->heightTables.size(); ++i)
+        if (o->heightTables[i] == m->jumpHeights) table = uint32_t(i) + 1;
+    }
+    put32(out, 0xe8, table);
+    for (uint32_t off : {0x124u, 0x128u, 0x16cu, 0x170u}) put32(out, int(off), uint32_t(m->held(off)));
+    return 1;
+  }
   if (auto* e = dynamic_cast<ElementalActor*>(a)) {
     put32(out, 0x38, e->type ? AppearanceType::blockOf(e->type) : 0);
     put32(out, 0x3c, e->currentShapeBlock);
@@ -3851,7 +4038,11 @@ PROBE int32_t probe_ar_list(uint32_t* out, int32_t room) {
       n += 0xbc / 4;
     } else {
       const int32_t k = probe_dl_element(kind == 3 ? 3 : kind == 0 ? 0 : 4, e, out + n);
-      if (kind != 0) out[n + 2] = shapes ? shapeAddr(shapes) : 0;
+      // A mech's shadow: its frame's block in systemHeap; any other frame the shape heap's.
+      int32_t shadow = -1;
+      for (int32_t i = 0; shapes != nullptr && i < MechActor::numShadows; ++i)
+        if (shapes == MechActor::shadowShape(i)) shadow = i;
+      if (kind != 0) out[n + 2] = shadow >= 0 ? MechActor::shadowShapes[shadow] : shapes ? shapeAddr(shapes) : 0;
       // A VFX shape's recolor table: 1 + its offset in gamePalette's fade tables, 0xffffffff elsewhere, 0 none.
       if (auto* v = dynamic_cast<const VFXElement*>(e); v != nullptr && v->table != nullptr) {
         const uint8_t* f = gamePalette ? gamePalette->fadeTables : nullptr;

@@ -92,3 +92,4 @@ TEST(diff_pu_render) { EXPECT(run_script("test_pu_render.py")); }
 TEST(diff_arm_render) { EXPECT(run_script("test_arm_render.py")); }
 TEST(diff_building_render) { EXPECT(run_script("test_building_render.py")); }
 TEST(diff_elemental_render) { EXPECT(run_script("test_elemental_render.py")); }
+TEST(diff_mech_render) { EXPECT(run_script("test_mech_render.py")); }

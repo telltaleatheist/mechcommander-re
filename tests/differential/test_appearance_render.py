@@ -53,6 +53,10 @@ SIGNATURES = {
     'probe_ar_list': ([ctypes.POINTER(U32), I32], I32), 'probe_ar_draw': ([I32], None),
     'probe_appr_block': ([P], U32), 'probe_ar_palette': ([I32, I32, PU8], None),
     'probe_ar_block_put': ([P, I32, I32], None), 'probe_ar_fatal_hooks': ([], None), 'probe_ar_fatals': ([PU8], I32), 'probe_ar_restart': ([I32], I32),
+    'probe_ar_object_heights': ([P, I32, I32, ctypes.POINTER(F)], None),
+    'probe_ar_object_get': ([P, ctypes.POINTER(U32)], None), 'probe_ar_mech_globals': ([I32, I32, I32], None),
+    'probe_ar_mech_jump': ([P, F, F, F], I32), 'probe_ar_calc_rotation': ([F, I32], I32),
+    'probe_ar_destroy_shadows': ([I32, ctypes.POINTER(U32)], None), 'probe_ar_draw_box': ([F, F, F, F], None),
 }
 
 
@@ -85,6 +89,25 @@ ELM_INIT, ELM_BOUNDS, ELM_RENDER, ELM_UPDATE, ELM_DELETE = 0x0063c570, 0x0063c6f
 ELM_BARS, ELM_SET_GESTURE, ELM_GOAL, ELM_SPEED, ELM_JUMP = 0x0063ce50, 0x0065be80, 0x0063c510, 0x0063c6c0, 0x0063c640
 ELM_MAGNITUDE, ELM_FRAMES_IN, ELM_VELOCITY_OF, ELM_GET_GESTURE = 0x0063c690, 0x0063c480, 0x0063c4c0, 0x0065bea0
 ELM_VTABLE, ELM_SIZE = 0x0077db24, 0xb8
+# MechActor (sprite\Mactor.cpp).
+MECH_INIT, MECH_BOUNDS, MECH_RENDER, MECH_UPDATE, MECH_DELETE = 0x0063d110, 0x0063d820, 0x0063df50, 0x0063eaa0, 0x00676e70
+MECH_BARS, MECH_SET_GESTURE, MECH_GOAL, MECH_COMBAT, MECH_JUMP = 0x006400c0, 0x0063ce70, 0x0063cf70, 0x0063d520, 0x0063d5f0
+MECH_MAGNITUDE, MECH_FRAMES_IN, MECH_VELOCITY_OF, MECH_HOT_SPOT = 0x0063d640, 0x0063ceb0, 0x0063cef0, 0x0063cf30
+MECH_PATH, MECH_FORCE_STOP, MECH_CHECK_STOP, MECH_HIT, MECH_PRELOAD = 0x0063d770, 0x0063d7d0, 0x0063d7e0, 0x0063ce60, \
+    0x0063cf50
+MECH_SHADOWS_DESTROY, CALC_ROTATION, DRAW_BOX = 0x0063fef0, 0x0063daa0, 0x0063ff70
+MECH_VTABLE, MECH_SIZE = 0x0077f038, 0x1ac
+# What a mech's appearance calls outside it: BattleMech::createJumpFX, SoundSystem::playDigitalSample (through
+# soundSystem); Mactor.cpp's globals, Scenario's step keys; the shadows' table and count.
+JUMP_FX, PLAY_SAMPLE, SOUND_SYSTEM = 0x0067b140, 0x0073a6f0, 0x00809454
+SINGLE_STEP, NEXT_STEP, PREV_STEP, SHADOW_SHAPES, NUM_SHADOWS = 0x0078db34, 0x00809430, 0x00809434, 0x007d8700, \
+    0x007d8704
+# The words a mech's init leaves (the block's): the flips, firing, the transition's step, +0xe4, the jump's direction and
+# distance, the gun pose's reset; the four kept in the block (the port's too).
+MECH_LEFT = (0xa4, 0xa8, 0xac, 0xb0, 0xc4, 0xd8, 0xe4, 0x100, 0x104, 0x108, 0x110, 0x1a4)
+MECH_HELD = (0x124, 0x128, 0x16c, 0x170)
+# A mech's height tables (its type's +0x7c): 20 (the hot spots), 64 frames each.
+HEIGHT_TABLES, HEIGHT_FRAMES = 20, 64
 # The palette's fade tables (gamePalette's +0x7c numBitmapHazeLevels, +0x90 numFadeTables, +0x94 fadeTables): a
 # pop-up's recolor table is fade table (its +0x60 + 2 * HAZE).
 GAME_PALETTE, HAZE, FADE_TABLES, PALETTE_AT = 0x007f09a8, 4, 12, 0x58000000
@@ -100,13 +123,13 @@ WIDTH, HEIGHT = 640, 480
 WINDOW_AT, BEFORE = 0x80101000, 0x100000
 ELEMENTS_AT, ELEMENTS_SIZE = 0x50000000, 0x1000000
 POOL_SIZE, MAX_ELEMENTS, MAX_GROUPS = 0x400000, 60000, 4096
-OBJECT_SIZE = 0x900
+OBJECT_SIZE = 0xa00
 # The types whose State3 has tables of no shapes at some facings (docs/appearance.md, "Tables naming a frame let
 # go"): such a frame's stale owner word makes the original crash when the frame is let go, so these are kept out of
 # State3 here (whether the game puts them there is MC1-48's check).
 EMPTY_STATE3 = (0x02000007, 0x020000c1, 0x020000c2, 0x020000c3, 0x020000c4)
 # setTypeId, setDamageLvl, drawBars, drawSelectBox, drawSelectBrackets, setDestroyed, setVelocityPercentage
-VOID_OPS = (3, 4, 5, 6, 7, 13, 18)
+VOID_OPS = (3, 4, 5, 6, 7, 13, 18, 32, 39, 42, 43)
 # Each kind (the appearance id's top byte): its functions, its size, the object classes that make it (VFX: some
 # drawn shifted, one with a health bar, others; GV: a ground vehicle, the camera drone, a train car, a turret), the
 # offsets of the frames it names, and its fields the original leaves as the heap's bytes until a call writes them
@@ -138,6 +161,11 @@ KINDS = {
     # An elemental's (its object's class isn't read). +0x5c (the gesture asked for) is compared as the block holds
     # it (the port's from its block, put there as the original's held) till setGesture sets it, as
     # Scenario::createPartObject does at once; +0x68 and +0x88 are never written.
+    # A mech's (its object a mech, class 2): its four parts' frames. Nothing is left unwritten in the comparison:
+    # the words init leaves are put in the port's from the original's block when it is made.
+    1: dict(name='Mech', init=MECH_INIT, bounds=MECH_BOUNDS, render=MECH_RENDER, update=MECH_UPDATE, bars=MECH_BARS,
+            set_type=None, state_exists=None, delete=MECH_DELETE, vtable=MECH_VTABLE, size=MECH_SIZE,
+            classes=(2,), shapes=(0x40, 0x44, 0x48, 0x4c), unwritten={}),
     8: dict(name='Elemental', init=ELM_INIT, bounds=ELM_BOUNDS, render=ELM_RENDER, update=ELM_UPDATE, bars=ELM_BARS,
             set_type=None, state_exists=None, delete=ELM_DELETE, vtable=ELM_VTABLE, size=ELM_SIZE,
             classes=(4,), shapes=(0x3c,), unwritten={0x68: 'never', 0x88: 'never'}),
@@ -252,15 +280,48 @@ class Renders(Appearances):
             raise Fail('the original called an object\'s function the stand-in hasn\'t (test bug)')
         trap_at = o.code(b'\xcc' * 16)
         o.stub_function(trap_at, trap)
-        self.vtable = o.alloc(0x300)
-        for slot in range(0, 0x300, 4):
+        self.vtable = o.alloc(0x400)
+        for slot in range(0, 0x400, 4):
             o.u32(self.vtable + slot, trap_at)
         for slot, code in ((0x10, asm_int(0x14)), (0x6c, asm_copy(0x18, 3, 4)), (0xa4, asm_copy(0x100, 2, 8)),
                            (0xac, asm_copy(0x110, 9, 4)), (0xb8, asm_int(0x140)), (0xc0, asm_float(0x158)),
                            (0x144, asm_int(0x15c)), (0x174, asm_int(0x34)), (0x1b0, asm_float(0x14c)),
                            (0x1c0, asm_int(0x150)), (0x274, asm_float(0x154))):
             o.u32(self.vtable + slot, o.code(code))
+        # A mech's: setFrame (9 floats to +0x110), isDestroyed (status 2), getPilot (+0x8f0), handleFall (recorded).
+        set_frame = b'\x8b\x44\x24\x04' + b''.join(b'\x8b\x50' + bytes((4 * k,)) + b'\x89\x91' +
+                                                    struct.pack('<I', 0x110 + 4 * k) for k in range(9)) + b'\xc2\x04\x00'
+        for slot, code in ((0xb0, set_frame), (0xbc, b'\x31\xc0\x83\x79\x30\x02\x0f\x94\xc0\xc3'),
+                           (0x110, asm_int(0x8f0))):
+            o.u32(self.vtable + slot, o.code(code))
+        self.mech_calls = {}  # each object's (falls, last fall, jump effects); the sounds (count, last)
+        self.sounds = [0, 0xffffffff]
+
+        def handle_fall(o):
+            got = self.mech_calls.setdefault(o.ecx, [0, 0xffffffff, 0])
+            got[0], got[1] = got[0] + 1, o.arg(0)
+            return 0
+
+        def jump_fx(o):
+            self.mech_calls.setdefault(o.ecx, [0, 0xffffffff, 0])[2] += 1
+            return 0
+
+        def play_sample(o):
+            self.sounds[0] += 1
+            self.sounds[1] = o.arg(0)
+            return 0
+        fall_at = o.code(b'\xcc' * 16)
+        o.stub_function(fall_at, handle_fall, 4)
+        o.u32(self.vtable + 0x37c, fall_at)
+        o.stub_function(JUMP_FX, jump_fx)
+        o.stub_function(PLAY_SAMPLE, play_sample, 0x14)
+        o.u32(SOUND_SYSTEM, o.alloc(0x40))
+        self.mech_counts = {'goals set': 0, 'goals refused': 0, 'jumps set': 0, 'gestures': set(), 'states': set(),
+                            'falls told': 0, 'jump effects': 0, 'sounds': 0, 'turned round': 0, 'gun poses': 0,
+                            'single steps': 0, 'paths': 0}
         self.objects = []      # (original's block, port's)
+        self.heights = {}      # a mech object's height tables: (pointers, values)
+        self.single_step = 0
         self.appearances = []  # dicts: ident, type (a, c), block, port, obj, updated, damaged
         self.fatal_text = ctypes.create_string_buffer(512)
         self.counts = {'empty frames': 0, 'unchecked frames': 0, 'restarts': 0, 'freed draws': 0, 'fatals': 0, 'calls': 0, 'elements': 0, 'drawn': 0, 'pixels': 0, 'frames': 0, 'past tables': 0}
@@ -291,6 +352,14 @@ class Renders(Appearances):
         self.o.u32(self.team + 8, home)
         self.o.u32(DRAW_GRID, grid)
         self.probe.probe_ar_world(length, home, grid)
+        # Mactor.cpp's single step (the FIT's SingleStep, 1 in the exe) and Scenario's step keys: stepped mostly by
+        # time, sometimes by the keys.
+        single = int(r.random() < 0.15)
+        nxt, prev = (int(r.random() < 0.5), int(r.random() < 0.3)) if single else (0, 0)
+        for addr, v in ((SINGLE_STEP, single), (NEXT_STEP, nxt), (PREV_STEP, prev)):
+            self.o.u32(addr, v)
+        self.probe.probe_ar_mech_globals(single, nxt, prev)
+        self.single_step = single
 
     def set_object(self, k, first=False):
         r, (ob, pb, kind) = self.rng, self.objects[k]
@@ -334,8 +403,67 @@ class Renders(Appearances):
         struct.pack_into('<2f', img, 0x144, r.choice((0.0, 1.0, r.uniform(-5, 20))), r.choice((0.0, -1.0, r.uniform(-5, 20))))
         if first or r.random() < 0.2:
             struct.pack_into('<i', img, 0x1a4, r.choice((0, 1, 10, 100, r.randrange(0, 500))))
+        if kind == 1:
+            self.mech_object(k, img, first)
         self.o.write(ob, bytes(img))
         self.probe.probe_ar_object_set(pb, bytes(img))
+
+    def mech_object(self, k, img, first):
+        """A mech's answers: its status (4, which a stop keeps, and 5, a park's), its torso's and arms' turns, the
+        damage scale, its pilot (+0x8f0; its +0x964 and +0xa74) and its type's height tables (+0x7c)."""
+        r, o, ob = self.rng, self.o, self.objects[k][0]
+        struct.pack_into('<i', img, 0x30, r.choice((0, 0, 0, 1, 2, 4, 4, 5, 0x104)))
+        struct.pack_into('<i', img, 0x140, int(r.random() < 0.15))
+        if first or r.random() < 0.15:
+            for off in (0x8e0, 0x8e4, 0x8e8):
+                struct.pack_into('<f', img, off, r.choice((0.0, 0.0, 30.0, -45.0, 180.0, r.uniform(-200, 200))))
+            struct.pack_into('<f', img, 0x934, r.choice((1.0, 10.0, r.uniform(0.5, 100))))
+        if first:
+            pilot = o.alloc(0xa80)
+            o.write(pilot, bytes(0xa80))
+            struct.pack_into('<I', img, 0x8f0, pilot)
+            # The tables: the jump's (hot spot 16) a crouch, a rise and a fall; others flat, a jump or noise.
+            values = []
+            for t in range(HEIGHT_TABLES):
+                shape = 'jump' if t == 16 and r.random() < 0.85 else r.choice(('flat', 'jump', 'noise', 'jump'))
+                if shape == 'flat':
+                    table = [0.0] * HEIGHT_FRAMES
+                elif shape == 'noise':
+                    table = [r.uniform(-2, 10) for _ in range(HEIGHT_FRAMES)]
+                else:
+                    down, up = r.randrange(0, 6), r.randrange(2, 14)
+                    table = [-0.5 * i for i in range(down)] + [-0.5 * down + 2.0 * i for i in range(up)]
+                    top = table[-1]
+                    table += [max(top - 1.5 * i, 0.0) for i in range(1, HEIGHT_FRAMES - len(table) + 1)]
+                values += table[:HEIGHT_FRAMES]
+            data = o.floats(values)
+            ptrs = o.alloc(4 * HEIGHT_TABLES)
+            for t in range(HEIGHT_TABLES):
+                o.u32(ptrs + 4 * t, data + 4 * HEIGHT_FRAMES * t)
+            self.heights[ob] = (ptrs, data)
+            struct.pack_into('<I', img, 0x160 + 0x7c, ptrs)
+            self.probe.probe_ar_object_heights(self.objects[k][1], HEIGHT_TABLES, HEIGHT_FRAMES,
+                                               (F * len(values))(*values))
+        pilot = struct.unpack_from('<I', img, 0x8f0)[0]
+        if first or r.random() < 0.1:
+            o.u32(pilot + 0x964, r.choice((4, 4, 0, 3)))
+        struct.pack_into('<i', img, 0x940, o.r32(pilot + 0x964))
+        img[0x944] = o.read(pilot + 0xa74, 1)[0]
+
+    def compare_object(self, ap, what):
+        """What a mech's appearance did to its object: its frame (turned round), its turns (put straight), its
+        status, its pilot's +0xa74, the falls, jump effects and sounds it was told of."""
+        o, ob = self.o, ap['obj']
+        out = (U32 * 19)()
+        k = next(i for i, x in enumerate(self.objects) if x[0] == ob)
+        self.probe.probe_ar_object_get(self.objects[k][1], out)
+        pilot = o.r32(ob + 0x8f0)
+        calls = self.mech_calls.get(ob, [0, 0xffffffff, 0])
+        orig = list(struct.unpack('<9I', o.read(ob + 0x110, 36))) + \
+            list(struct.unpack('<3I', o.read(ob + 0x8e0, 12))) + \
+            [o.r32(ob + 0x30), o.read(pilot + 0xa74, 1)[0]] + calls + self.sounds
+        self.check(f'{ap["ident"]:#x} {what}: the mech (frame, turns, status, pilot, falls, jumps, sounds)',
+                   [hex(v) for v in orig], [hex(v) for v in out])
 
     # The appearances.
     def make(self, ident):
@@ -372,6 +500,8 @@ class Renders(Appearances):
             self.call(kind['init'], ecx=block, args=(0, 0))
             if kind['name'] == 'Arm':
                 o.u32(block + 0x38, 0)  # the constructor: no owner
+            if kind['name'] == 'Mech':
+                o.u32(block + 0x38, ob)  # BattleMech::init's: the mech
             self.check(f'{ident:#x}: init', self.call(kind['init'], ecx=block, args=(a, ob)), 0)
         cp = p.probe_ar_new(ident >> 24, c, self.objects[-1][1])
         self.check(f'{ident:#x}: the appearance\'s block', block, p.probe_appr_user_block(cp) if cp else 0)
@@ -393,7 +523,17 @@ class Renders(Appearances):
             p.probe_ar_block_put(cp, 0x88, struct.unpack('<i', o.read(block + 0x88, 4))[0])
         if kind['name'] == 'Elemental':
             p.probe_ar_block_put(cp, 0x5c, struct.unpack('<i', o.read(block + 0x5c, 4))[0])
+        if kind['name'] == 'Mech':
+            # The words init leaves, as the original's block holds them.
+            for off in MECH_LEFT:
+                p.probe_ar_call(cp, 41, off, struct.unpack('<i', o.read(block + off, 4))[0])
+            for off in MECH_HELD:
+                p.probe_ar_block_put(cp, off, struct.unpack('<i', o.read(block + off, 4))[0])
         self.compare_fields(ap, 'init')
+        if kind['name'] == 'Mech':
+            # Parked or standing (a walk or run now and then), as the mech's start sets it.
+            g = self.rng.choice((0, 2, 2, 4, 7))
+            self.op(ap, f'setGesture({g})', 30, MECH_SET_GESTURE, (g,), g)
         if kind['name'] == 'Elemental':
             # Scenario::createPartObject's: the part's gesture set at once.
             g = self.rng.randrange(max(o.r32(a + 0x30), 1))
@@ -403,7 +543,7 @@ class Renders(Appearances):
     def compare_fields(self, ap, what):
         o, size = self.o, ap['kind']['size']
         orig = bytearray(o.read(ap['block'], size))
-        img = ctypes.create_string_buffer(0x100)
+        img = ctypes.create_string_buffer(0x200)
         self.probe.probe_ar_image(ap['port'], img)
         port = bytearray(img.raw[:size])
         obj = struct.unpack_from('<I', orig, 0x10)[0]
@@ -415,6 +555,18 @@ class Renders(Appearances):
             if owner not in (0, ap['obj']):
                 raise Fail(f'{ap["ident"]:#x} {what}: the owner: {owner:#x}, not set')
             orig[0x38:0x3c] = struct.pack('<I', int(owner != 0))
+        if ap['kind']['name'] == 'Mech':
+            mech = struct.unpack_from('<I', orig, 0x38)[0]
+            if mech not in (0, ap['obj']):
+                raise Fail(f'{ap["ident"]:#x} {what}: the mech: {mech:#x}, not set')
+            orig[0x38:0x3c] = struct.pack('<I', int(mech != 0))
+            # The height table: 1 + its index in the type's tables.
+            table = struct.unpack_from('<I', orig, 0xe8)[0]
+            if table:
+                ptrs = self.heights[ap['obj']][0]
+                index = next((t for t in range(HEIGHT_TABLES) if o.r32(ptrs + 4 * t) == table), None)
+                table = index + 1 if index is not None else 0xffffffff
+            orig[0xe8:0xec] = struct.pack('<I', table)
         if ap['kind']['name'] in ('VFX', 'Building'):
             orig[0x65:0x68] = bytes(3)  # the sub-state byte's padding
             orig[0x68:0x6c] = struct.pack('<I', int(orig[0x68:0x6c] != bytes(4)))
@@ -494,6 +646,9 @@ class Renders(Appearances):
             pass  # no state: only update
         elif kind['name'] == 'Elemental':
             self.elemental(ap, roll)
+        elif kind['name'] == 'Mech':
+            if self.mech(ap, roll) is None and ap['dead']:
+                return
         elif kind['name'] == 'Building':
             if roll < 0.12:
                 # Building::setDamage's: the damage rounded, at most 15 (any below 0 too).
@@ -536,8 +691,18 @@ class Renders(Appearances):
             self.compare_fields(ap, f'loop {start}..{end}')
         ap['updated'] = True
         before = (o.r32(ap['block'] + 0x58), o.r32(ap['obj'] + 0x30), o.r32(ap['block'] + 0x4c))
+        turn_due = o.r32(ap['block'] + 0x164) | o.r32(ap['block'] + 0x168) if kind['name'] == 'Mech' else 0
         if self.op(ap, 'update', 0, kind['update'], ()) is None:
             return
+        if kind['name'] == 'Mech':
+            self.compare_object(ap, 'update')
+            m = self.mech_counts
+            # A half turn made (a turn due, +0x164 or +0x168, cleared); the gun up, raising or lowering.
+            m['turned round'] += bool(turn_due) and not (o.r32(ap['block'] + 0x164) | o.r32(ap['block'] + 0x168))
+            m['gun poses'] += bool(o.r32(ap['block'] + 0x198) | o.r32(ap['block'] + 0x19c) | o.r32(ap['block'] + 0x1a0))
+            m['gestures'].add(o.r32(ap['block'] + 0xcc))
+            m['states'].add(o.r32(ap['block'] + 0xd4))
+            m['single steps'] += self.single_step
         if kind['name'] == 'Elemental':
             # A new gesture clears the object's status when it isn't disabled.
             status = o.r32(ap['obj'] + 0x30)
@@ -601,6 +766,71 @@ class Renders(Appearances):
             c = struct.pack('<i', self.probe.probe_ar_call(ap['port'], op, g, 0))
             self.check(f'{ident:#x} {what}', a.hex(), c.hex())
             self.compare_fields(ap, what)
+
+    def mech(self, ap, roll):
+        """A mech's calls, as BattleMech makes them: a goal (each state; the jump after its parameters), a gesture
+        (refused after the first), the gun raised or lowered, a path, its answers; and the fields its mech sets (an
+        arm or torso shot off, destroyed, the recolor table) put on both sides."""
+        r, o, ident, block = self.rng, self.o, ap['ident'], ap['block']
+        m = self.mech_counts
+        if roll < 0.16:
+            g = r.choice((0, 1, 2, 3, 4, 5, 6, 6, 7, 8, r.randrange(9), -1, 9))
+            if o.r32(block + 0xd4) == 3 and r.random() < 0.5:
+                g = 8  # the one way to gesture 0x10 (state 3's fall, transitionArray)
+            if g == 6 and r.random() < 0.7:
+                x, y, z = r.uniform(-400, 400), r.uniform(-400, 400), r.choice((0.0, r.uniform(-20, 20)))
+                vec = o.floats((x, y, z))
+                a = self.call(MECH_JUMP, ecx=block, args=(vec, 0)) & 0xffffffff
+                c = self.probe.probe_ar_mech_jump(ap['port'], x, y, z) & 0xffffffff
+                self.check(f'{ident:#x} setJumpParameters', a, c)
+                self.compare_fields(ap, 'setJumpParameters')
+                m['jumps set'] += a == 0
+            got = self.op(ap, f'setGestureGoal({g})', 31, MECH_GOAL, (g & 0xffffffff,), g)
+            m['goals set' if got == 0 else 'goals refused'] += 1
+        elif roll < 0.18:
+            g = r.choice((0, 2, 4, 7))
+            self.op(ap, f'setGesture({g})', 30, MECH_SET_GESTURE, (g,), g)
+        elif roll < 0.24:
+            on = r.choice((0, 1, 1))
+            self.op(ap, f'setCombatMode({on})', 32, MECH_COMBAT, (on,), on)
+        elif roll < 0.3:
+            steps = r.choice((-1, 0, 3, 3, 5))
+            cur = r.choice((0, 1, 4, 5)) if steps >= 0 else 0
+            path = 0
+            if steps >= 0:
+                path = o.alloc(0x24)
+                o.write(path, bytes(0x18) + struct.pack('<3i', steps, 0, cur))
+            self.op(ap, f'setMovePath({steps}, {cur})', 37, MECH_PATH, (path,), steps, cur)
+            m['paths'] += steps > cur
+        elif roll < 0.36:
+            which = r.randrange(7)
+            g = r.randrange(0x1c)
+            if which < 3:
+                addr, op, args, what = ((MECH_MAGNITUDE, 33, (), 'getVelocityMagnitude'),
+                                        (MECH_FRAMES_IN, 34, (g,), f'getNumFramesInGesture({g})'),
+                                        (MECH_VELOCITY_OF, 35, (g,), f'getVelocityOfGesture({g})'))[which]
+                self.call(addr, ecx=block, args=args)
+                a = struct.pack('<f', o.st0())
+                c = struct.pack('<i', self.probe.probe_ar_call(ap['port'], op, g, 0))
+                self.check(f'{ident:#x} {what}', a.hex(), c.hex())
+                self.compare_fields(ap, what)
+            else:
+                addr, op, what = ((MECH_HOT_SPOT, 36, f'getHotSpotIndex({g})'), (MECH_CHECK_STOP, 38, 'checkStop'),
+                                  (MECH_FORCE_STOP, 39, 'forceStop'), (MECH_HIT, 40, f'hitMech({g})'))[which - 3]
+                result = self.op(ap, what, op, addr, (g,) if op in (36, 40) else (), g)
+                if op == 39 and result is not None:
+                    pass  # void: its eax isn't compared (VOID_OPS) only through the fields
+        elif roll < 0.4:
+            # A field the mech sets, put on both sides: an arm gone, destroyed, the recolor table (nothing in the
+            # exe sets it but its init), the hold flags, the never-stop flag.
+            off = r.choice((0x12c, 0x130, 0x18c, 0x18c, 0x158, 0x14c, 0x150, 0x1a8))
+            v = r.choice((0, 1)) if off != 0x158 else r.choice((-1, 0, 1, FADE_TABLES - 2 * HAZE - 1))
+            o.write(block + off, struct.pack('<i', v))
+            self.probe.probe_ar_call(ap['port'], 41, off, v)
+            self.compare_fields(ap, f'+{off:#x} {v}')
+        elif roll < 0.405:
+            self.op(ap, 'preloadGestures', 42, MECH_PRELOAD, (0, 0), 0)
+        return True
 
     def stand_in_frame(self, table, frame):
         """Whether `frame` of the shape table at `table` is a tile stand-in's second frame: a table of two whose
@@ -771,14 +1001,16 @@ class Renders(Appearances):
                     orig[7] = 0
                     self.past_elements.add(i)
                 if kind == 4 and not struct.pack('<2I', *got[10:12]).startswith(
-                        (b'actor1\0', b'actor2\0', b'gvactor\0', b'armweap\0', b'bactor')):
+                        (b'actor1\0', b'actor2\0', b'gvactor\0', b'armweap\0', b'bactor', b'mactor\0',
+                                b'mshad')):
                     # No name written (a pop-up's): on both sides the element region's old bytes.
                     orig[10:14] = got[10:14] = [0, 0, 0, 0]
                 if kind == 4:
                     # The name: strcpy'd, so past its end the pool's bytes; the type's: never written, but an
                     # arm's (its owner's type number, or "unknown"). A string filling all 8 bytes runs on past
                     # the element in the original (into the test's slack), the port keeps 8 (FIX (A)).
-                    arm = struct.pack('<2I', *got[10:12]) == b'armweap\0'
+                    arm = struct.pack('<2I', *got[10:12]) in (b'armweap\0', b'mactor\0\0')
+                    arm = arm or struct.pack('<2I', *got[10:12]).startswith(b'mactor\0')
                     if struct.pack('<2I', *got[10:12]) in (b'bactor1\0', b'bactor2\0'):
                         self.tiles['drawn'] += 1
                         if self.stand_in_frame(o.r32(e + 0xc), o.r32(e + 0x10)):
@@ -888,6 +1120,13 @@ def run(pick, per_type, count, heaps_every, seed, shape_size=0x400000, data_size
             t.delete(ap)
         t.compare_types('at the end')
         t.compare_all_heaps('at the end')
+        if 1 in kinds:
+            # The game's end: the shadows let go (the table too, when there were any).
+            t.call(MECH_SHADOWS_DESTROY)
+            out = (U32 * 2)()
+            t.probe.probe_ar_destroy_shadows(1, out)
+            t.check('destroyShadows: the table, the count', [t.o.r32(SHADOW_SHAPES), t.o.r32(NUM_SHADOWS)], list(out))
+            t.compare_all_heaps('after destroyShadows')
         t.destroy()
     except Fail as e:
         finish(False, f'FAIL: {e}')
@@ -896,6 +1135,13 @@ def run(pick, per_type, count, heaps_every, seed, shape_size=0x400000, data_size
     arms = f'; arm element names {t.arm_names}' if 6 in kinds else ''
     arms += f'; building tiles {t.tiles}' if 7 in kinds else ''
     arms += f'; elemental gestures {t.gestures}' if 8 in kinds else ''
+    if 1 in kinds:
+        m = dict(t.mech_counts)
+        m['gestures'], m['states'] = sorted(m['gestures']), sorted(m['states'])
+        m['falls told'] = sum(v[0] for v in t.mech_calls.values())
+        m['jump effects'] = sum(v[2] for v in t.mech_calls.values())
+        m['sounds'] = t.sounds[0]
+        arms += f'; mechs {m}'
     finish(True, f'PASS: {len(ids)} {names} appearance ids, {made} appearances, {c["frames"]} frames, {c["calls"]} calls '
                  f'compared, {c["elements"]} elements ({c["drawn"]} drawn), {c["fatals"]} Fatal on both sides, {c["empty frames"]} frames from '
                  f'empty tables ({c["unchecked frames"]} frames\' list and screen not compared), {c["restarts"]} renders restarted ({c["freed draws"]} '

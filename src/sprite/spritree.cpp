@@ -1,6 +1,8 @@
-// The original's L:\mcx\sprite\Spritree.cpp: SpriteTree, the mechs' appearance type. MechAppearance is MC1-48's.
+// The original's L:\mcx\sprite\Spritree.cpp: SpriteTree, the mechs' appearance type.
 // docs/appearance.md.
 #include "sprite/spritree.h"
+
+#include "sprite/mactor.h"
 
 #include <cmath>
 #include <cstdio>
@@ -40,11 +42,10 @@ void SpriteTree::removeShape(Shape* shape) {
     if (shapes[i] == shape) shapes.set(i, nullptr);
   }
   for (AppearanceUser* u = usersHead; u != nullptr; u = u->next) {
-    auto* a = static_cast<MechAppearance*>(u->appearance);
-    if (a->legShape == shape) a->legShape = nullptr;
-    if (a->torsoShape == shape) a->torsoShape = nullptr;
-    if (a->rightArmShape == shape) a->rightArmShape = nullptr;
-    if (a->leftArmShape == shape) a->leftArmShape = nullptr;
+    auto* a = static_cast<MechActor*>(u->appearance);
+    for (Shape*& part : a->shapes) {
+      if (part == shape) part = nullptr;
+    }
   }
 }
 

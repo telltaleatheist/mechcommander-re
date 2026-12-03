@@ -140,7 +140,11 @@ leaves in it. The order inside the step, from the calls between its folders:
 4. **The mission** (`mission/`), which calls everything: it comes last, and with it the first mission plays.
    Its load carries a check from MC1-48: whether a mission's load frees any list-heap block before the gates and
    pop-up turrets are made, so a gate or pop-up turret could land on a used block and be tinted (`appearance.md`, "A pop-up's
-   tint"); if real missions do, the bug-fix switch gives the fresh block's look (no table).
+   tint"); if real missions do, the bug-fix switch gives the fresh block's look (no table). The same check covers a
+   building's tile (`appearance.md`, "A building's tile": a reused block's tile of 1 to 9 names an empty stand-in).
+   And a second: whether the game ever runs a frame of no time. If it does, VFX `update`'s " Frame Count wrong"
+   Fatal (`appearance.md`, "VFX appearances") can stop a player's game over a float rounding a hair, and it becomes
+   a FIX (bug) behind the switch.
 
 Its calls back: the multiplayer messages the objects send in a network game (`MultiPlayer::addWeaponHitChunk`
 and others), which are hooks that do nothing in a single-player game, and the mission's calls to the logistics

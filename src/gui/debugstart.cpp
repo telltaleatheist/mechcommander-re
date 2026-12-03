@@ -37,6 +37,7 @@
 #include "sprite/bactor.h"
 #include "sprite/gvactor.h"
 #include "sprite/lactor.h"
+#include "sprite/mactor.h"
 #include "sprite/puactor.h"
 #include "sprite/sprtmgr.h"
 
@@ -196,18 +197,26 @@ class DebugUnit : public GameObject {
     const double r = double(facing) * 0.0174532925199;
     return {{float(std::cos(r)), float(std::sin(r)), 0.0f}, {float(-std::sin(r)), float(std::cos(r)), 0.0f}, UnitZ};
   }
+  // A mech's half turn (getting up from a fall) sets the frame: kept as the facing.
+  void setFrame(const frame_of_ref& f) override {
+    facing = float(std::atan2(double(f.i.y), double(f.i.x)) * 57.2957795132);
+  }
 };
 struct MapUnit {
   DebugUnit object;
+  MovePath path;  // a mech's: steps left while it walks or runs (checkStop stands a mech with none)
   AppearanceType* type = nullptr;
   Appearance* appearance = nullptr;
   int32_t step = 0;
 };
 std::vector<MapUnit*> mapUnits;
 // Two of each kind the objects name (OBJECT2.PAK's first ones): effects and trees (VFX), vehicles (GV), bullets and
-// missiles (Arm), buildings, elementals, gates and pop-up turrets (PU).
-const uint32_t kUnitIds[] = {0x2000004, 0x20000b4, 0x5000031, 0x5000174, 0x6000018, 0x6000032,
-                             0x7000019, 0x700001c, 0x8000170, 0x8000261, 0x90001d6, 0x90001d4};
+// missiles (Arm), buildings, elementals, gates and pop-up turrets (PU), mechs.
+const uint32_t kUnitIds[] = {0x2000004, 0x20000b4, 0x5000031, 0x5000174, 0x6000018, 0x6000032, 0x7000019,
+                             0x700001c, 0x8000170, 0x8000261, 0x90001d6, 0x90001d4, 0x1000001, 0x1000014};
+// A mech's goals in turn (the states setGestureGoal takes): stand, walk, run, stand, fall back and get up, fall
+// forward and get up, park.
+const int32_t kMechGoals[] = {1, 2, 4, 1, 7, 1, 8, 1, 0};
 
 // The sprite manager and the appearance types (userInit's, step 6), made with every map: Camera::render lets go of
 // every frame through the manager when the zoom changes.
@@ -221,6 +230,8 @@ int32_t loadSprites() {
 }
 
 int32_t loadUnits() {
+  // Scenario::init's (0x007318a5): gamesys.fit's SingleStep, which it hasn't, so 0: the mechs step by time.
+  singleStepMode = 0;
   const int32_t count = int32_t(sizeof kUnitIds / sizeof kUnitIds[0]);
   for (int32_t i = 0; i < count; ++i) {
     auto* u = new MapUnit;
@@ -234,12 +245,19 @@ int32_t loadUnits() {
         case 7: u->appearance = new VFXBuildingAppearance; break;
         case 8: u->appearance = new ElementalActor; break;
         case 9: u->appearance = new PUAppearance; break;
+        case 1: {
+          auto* m = new MechActor;  // as BattleMech::init: the mech set, then init with the type
+          m->mech = &u->object;
+          u->appearance = m;
+          break;
+        }
       }
     }
     if (u->appearance != nullptr) {
       u->appearance->init(u->type, &u->object);
       if (auto* arm = dynamic_cast<ArmAppearance*>(u->appearance)) arm->owner = &u->object;
       if (auto* e = dynamic_cast<ElementalActor*>(u->appearance)) e->setGesture(0);
+      if (auto* m = dynamic_cast<MechActor*>(u->appearance)) m->setGesture(2);
     }
     mapUnits.push_back(u);
   }
@@ -258,7 +276,7 @@ void placeUnits() {
 
 // Every 3 seconds (90 frames) a unit turns a step and takes its next state: the states its type has (VFX, GV, PU:
 // stateExists; State3 left out, the trees' crash, docs/appearance.md), a building a step of damage, an elemental
-// its next gesture.
+// its next gesture, a mech its next goal (the gun raised on every other walk).
 void stepUnit(MapUnit* u) {
   u->step += 1;
   u->object.facing += 45.0f;
@@ -281,6 +299,13 @@ void stepUnit(MapUnit* u) {
     p->setCombatMode(u->step % 2);
   } else if (auto* e = dynamic_cast<ElementalActor*>(a)) {
     e->setGestureGoal(u->step % 3);
+  } else if (auto* m = dynamic_cast<MechActor*>(a)) {
+    const int32_t n = int32_t(sizeof kMechGoals / sizeof kMechGoals[0]);
+    const int32_t goal = kMechGoals[u->step % n];
+    u->path.numSteps = goal >= 2 && goal <= 5 ? 10 : 0;  // as the mech's mover would: moving, or not
+    m->setMovePath(&u->path);
+    m->setGestureGoal(goal);
+    m->setCombatMode((u->step / n) % 2);
   }
 }
 
@@ -300,6 +325,7 @@ void unloadUnits() {
     delete u;
   }
   mapUnits.clear();
+  MechActor::destroyShadows();
   if (appearanceTypeList) {
     appearanceTypeList->destroy();
     delete appearanceTypeList;
@@ -518,3 +544,14 @@ void installDebugStart(const DebugStart& o) {
 aObject* debugScreenWindow() { return debugScreen; }
 
 Camera* debugMapCamera() { return mapCamera; }
+
+int32_t debugMechPose(int32_t which, int32_t* gesture, int32_t* frame) {
+  for (MapUnit* u : mapUnits) {
+    auto* m = dynamic_cast<MechActor*>(u->appearance);
+    if (m == nullptr || which-- != 0) continue;
+    *gesture = m->gesture;
+    *frame = m->frames[0];
+    return 1;
+  }
+  return 0;
+}

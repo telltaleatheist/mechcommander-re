@@ -2,9 +2,11 @@
 // CTest, so no window shows and nothing plays): docs/shell.md.
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -819,11 +821,14 @@ TEST(mcg_shows_a_map_and_scrolls_with_the_cursor) {
 // Camera::render, against the same map with none. The units change the picture where they stand, the frames go on
 // past their first step of states (frame 90: setTypeId, setDamageLvl, setCombatMode, setGestureGoal) and later
 // frames keep changing.
+// Each map frame's two mechs' (gesture, legs' frame), from debugMechPose (-1 when there is none).
+static std::vector<std::array<int32_t, 4>> mechPoses;
 static std::vector<std::vector<uint8_t>> runMapFrames(bool units, int32_t count) {
   // frames[k]: the last picture shown during the map's frame k (the start's screens before it are left out).
   static std::vector<std::vector<uint8_t>> frames;
   static int32_t current;
   frames.clear();
+  mechPoses.clear();
   current = -1;
   const fs::path before = fs::current_path();
   fs::current_path(install());
@@ -848,6 +853,12 @@ static std::vector<std::vector<uint8_t>> runMapFrames(bool units, int32_t count)
   // The cursor in the middle: no scrolling, so both runs show the same ground.
   d.eachFrame = [](int32_t frame) {
     current = frame;
+    std::array<int32_t, 4> pose{-1, -1, -1, -1};
+    for (int32_t k = 0; k < 2; ++k) debugMechPose(k, &pose[size_t(2 * k)], &pose[size_t(2 * k + 1)]);
+    if (frame >= 0) {
+      if (mechPoses.size() <= size_t(frame)) mechPoses.resize(size_t(frame) + 1, {-1, -1, -1, -1});
+      mechPoses[size_t(frame)] = pose;
+    }
     if (frame != 1) return;
     int n = 0;
     SDL_Window** all = SDL_GetWindows(&n);
@@ -886,4 +897,18 @@ TEST(mcg_shows_units_of_each_kind_on_a_map) {
   EXPECT(units[2] != units[60]);
   EXPECT(units[89] != units[91]);
   EXPECT(units[91] != units[149]);
+  // Each mech animates (MC1-52): standing, then from the step at frame 90 starting to walk; its legs' frame moves
+  // through at least three (the poses as the last update left them, read before each frame's input).
+  EXPECT(mechPoses.size() >= 140);
+  if (mechPoses.size() < 140) return;
+  for (size_t k = 0; k < 2; ++k) {
+    std::set<int32_t> legFrames, gestures;
+    for (size_t f = 2; f < mechPoses.size(); ++f) {
+      EXPECT(mechPoses[f][2 * k] != -1);
+      legFrames.insert(mechPoses[f][2 * k + 1]);
+      gestures.insert(mechPoses[f][2 * k]);
+    }
+    EXPECT(legFrames.size() >= 3);
+    std::printf("  mech %zu: %zu gestures, %zu leg frames\n", k, gestures.size(), legFrames.size());
+  }
 }

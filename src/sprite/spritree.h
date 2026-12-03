@@ -93,11 +93,3 @@ class SpriteTree : public AppearanceType {
 // The packet of each gesture's frames in the mech packet files (0x0078db9c, 28 of them).
 extern const uint32_t packetFinderArray[28];
 
-// A mech's appearance (MC1-48): here only its four frames, which the type clears when let go.
-class MechAppearance : public Appearance {
- public:
-  Shape* legShape = nullptr;       // +0x40
-  Shape* torsoShape = nullptr;     // +0x44
-  Shape* rightArmShape = nullptr;  // +0x48
-  Shape* leftArmShape = nullptr;   // +0x4c
-};
