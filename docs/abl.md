@@ -2,8 +2,8 @@
 
 ABL is the small Pascal-like language the game's missions and AI are written in: each mission has a script, each
 warrior (every unit's pilot) a "brain", and two libraries hold shared functions. The game compiles every script it
-needs when a mission loads, into a compact code its interpreter then runs. This page is the compiler half
-(MC1-49); running the code (Ablexec's run half, Ablxexpr, Ablxstmt, Ablxstd) is MC1-50.
+needs when a mission loads, into a compact code its interpreter then runs. The compiler is MC1-49; running the
+code (Ablexec's run half, Ablxexpr, Ablxstmt, Ablxstd) MC1-50, "Running a module" below.
 
 The original's sources were `L:\mcx\abl\` (the exe's debug names): Ablscan (the scanner), Ablsymt (the symbol
 tables), Abldecl (declarations), Ablexpr and Ablstmt (expressions and statements), Ablrtn (the interface and the
@@ -187,7 +187,10 @@ compiles a library the same way and makes its one instance; a library compiled b
 The registry (`ModuleRegistry`, 0x28 bytes an entry) holds every compiled module; `ModuleInstanceRegistry` the
 instances. An instance (`ABLModule`, 0x48 bytes in `systemHeap`) has its number, a name of up to 25 characters,
 its module's index, and its static variables (a word each; an array's word points to its memory, made in the
-stack heap when the instance is made). Finding a function and running one are MC1-50.
+stack heap when the instance is made). `findFunction` finds a name in the module's table as given, then in each
+library's lowercased; `findSymbol` (the debugger's and the static setters') lowercases it first, in place.
+`setStaticInteger`, `setStaticReal` and their array forms set a static variable from outside (a brain's
+parameters): 1 for no such name, 2 for the wrong type, 3 for not static; an array's count is trusted.
 
 ## Closing
 
@@ -201,14 +204,114 @@ Every error is a Fatal: "SYNTAX ERROR <file> [line n] - (type n) <message>", whi
 numbers are the table in `src/abl/ablerr.cpp`. If a Fatal were ignored (only a test does that), the second error
 says "Way too many syntax errors" and ends ABL.
 
+## Running a module
+
+MC1-50 ports the run side: Ablexec's run half (the stack and the code stream), Ablxexpr (expressions), Ablxstmt
+(statements and calls) and Ablxstd's dispatcher with the 31 built-ins that need none of the game's objects. The
+130 game built-ins (units, groups, orders, the map) are MC1-54; until then each is a null entry in
+`ablGameRoutines`, which stops with a Fatal if a script reaches it. The debugger (`abl\Abldbug`) is MC1-55.
+
+The game runs its modules each frame: `Scenario::run` executes the mission's script, `MechWarrior::runBrain` each
+pilot's brain, and `checkAlarms` finds a brain's handler for an alarm (`findFunction` with the alarm's name, one of
+17 at 0x007931e8) and runs it as a child (the second `ABLModule::execute`).
+
+`ABLModule::execute(params)` (0x006224d0): the module becomes the current one (its static data, its file number
+-1), the run-time stack starts above the eternal variables, and a frame header goes on (a return value of 0, then
+three addresses). The parameters go on next (below), then the module's `init` function the first time
+(`initCalled`, +0x24), then the module's code, from its first statement to its end. The result is the module's
+return value (also kept in `returnVal`, +0x28). The child form (0x006226f0) does the same for one function, with
+its own parameters.
+
+A parameter list (`ABLi_createParamList`, 12 bytes a parameter in the stack heap: its type byte, an integer, a
+real) is pushed parameter by parameter against the routine's formal list: an integer parameter given a real stops
+it (the execute returns at once); a real one takes either; a reference parameter gets the address of the list's
+integer or real. An array value parameter is copied from what the stack's top points to, which the original
+crashes on: guarded, FIX (A) (`docs/fixes.md`). The game passes none.
+
+## The interpreter
+
+The code stream is read a token at a time (`getCodeToken`, 0x00623310, a byte into `codeToken`); a name's node,
+a statement's line and a jump's offset are read after their tokens as 4-byte words. Every value on the run-time
+stack is a 4-byte word (an integer, a real's bits, a boolean 0 or 1, a char in its low byte, an address).
+
+The stack: each push checks for 0xa000 bytes, but the game's stack is `system.cfg`'s 20,479 bytes (20,476 used),
+so a deeper stack runs on into the stack heap's next blocks, inside the heap, as in the original. Past 0xa000 a
+push is runtime error 0, after writing its item.
+
+Expressions work on the stack's top two items as the compiler typed them:
+
+- Integer `/` by 0 gives 0, as `mod` by 0 does (the interpreter's `div` too, which no script reaches: `div` scans
+  as a name); a real divided by 0 (or by NaN) gives 0, not infinity. A real operation that makes a NaN makes the
+  x87's: infinity minus infinity is the "indefinite" (0xffc00000), a NaN operand comes back quieted
+  (`src/crt/x87.h`).
+  `INT_MIN / -1` traps the original's processor: here it wraps, FIX (A).
+- Reals compare as the x87 compares them: with a NaN, `<`, `<=` and `==` are true, `>`, `>=` and `<>` false.
+  Chars compare as unsigned bytes. A comparison whose left side is a string (an array of chars) is always true.
+- `not` is `1 - x` (so `not 3` is -2); `and` and `or` give 1 or 0 by whether the words are 0.
+
+Statements: an `if` runs its `then` only when the condition is exactly 1. A `for` counts up (its interpreter would
+count down for a token other than `to`, but the compiler takes only `to`). `for`, `while` and `repeat` stop with
+runtime error 1 ("Infinite Loop") on the pass that reaches the loop limit (`setmaxloops(n)` allows n passes;
+`ABLi_init` sets 100,001, for every module after). A `switch` searches its table of labels and jumps; no match runs
+nothing. A function call builds a frame (its return value, the caller's frame, the static link, the return address),
+pushes the arguments, runs the function's code and pops the frame. An orders block runs to its end token. With a
+profile log (`ABLi_init`'s flag, never set in the game) a call longer than 5 ms (`ProfileLogFunctionTimeLimit`,
+0x0078b1a8) is written to it.
+
+## Built-ins at run time
+
+`execStandardRoutineCall` (0x00636900) switches on the built-in's key. Most of ABL's own read their arguments as
+the compiler checked them:
+
+- `return(x)` stores the value in the function's frame (an integer converted for a real function) and jumps to
+  the routine's end. An array is copied whole into the frame's one-word return slot, over the frame's header
+  (the caller's frame and code addresses), so the function returns to garbage: the original crashes, and the port
+  stops at the first address outside ABL's memory.
+- `concat(s, x)` appends an integer, a char, a real (to four places, as VC6's printf writes it: infinity is
+  "1.#INF", the indefinite NaN "-1.#IND", another NaN "1.#QNAN" cut and rounded as digits) or a string to `s`'s
+  memory, unchecked (it runs on over what follows in the heap, as in the original); it gives 0.
+- `abs` and `round` take only reals (the compiler's check); their interpreters also handle an integer (`abs` keeping
+  the lowest as itself, `round` reading its bits as a real), which no script can reach. `abs` flips the sign of a
+  real below 0 or a NaN; `round` rounds halves away from 0. `trunc` changes only a real. `sqrt` of a negative number
+  or a NaN is runtime error 6. `random(n)` is the C runtime's `rand() % n`.
+- `fatal(code, message)` stops the game with the message; `assert(condition, code, message)` with "ABL ASSERT:
+  [code] message" when the condition is 0 (both compiled only after `#assert_on`, `print` after `#print_on`).
+- `getmodulename` and `setmodulename` are compiled but have no case in the dispatcher: a script that calls one
+  stops the game ("Undefined ABL RoutineKey"). Their functions are ported, never called.
+- `selectunit` has no case in the compiler's built-in calls, so it compiles with no arguments and no type; its
+  interpreter reads one argument anyway, from the code that follows. `playwavefile` compiles with two arguments
+  (an integer and a real) and its interpreter reads one: the real is left in the code and read as a statement,
+  runtime error 3. No script on the disc calls either.
+- `ordertraversepath`, `orderpatrolpath`, `attackclosesttarget`, `attackperorders`, `retreat` (0x57, 0x58, 0x5e,
+  0x5f, 0x62) and key 0x64 do nothing at all and give 0, without reading their arguments.
+
+The game's state the ported built-ins read goes through `ablGameState` (the mission's clock and time limit, the
+pilots and their statuses, the timers, the tick count, whether this is a network server): MC1-54 fills it from
+the game's objects. `gettimeleft` is -1 with no limit; `checktimer` the seconds left on a timer as an unsigned
+difference (a timer run out reads as about 4.29 million); `getwarriorstatus` -1 for no such pilot;
+`getrelativepositiontopoint` reads its angle and distance as reals whatever their type; `getglobalvalue` /
+`setglobalvalue` share 50 words among a mission's scripts (another index gives 0 or changes nothing);
+`sendmessage` keeps its code and parameter for `getmessage`, and on a network server sends and logs it (the
+1,000th stops the game with the log written to `scriptmsg.dbg`).
+
+## Runtime errors
+
+`runtimeError` (0x00622de0): a Fatal with "ABL RUNTIME ERROR <file> [line n] - (type n) <message>". The game
+compiles without debug information, so the file is "unavailable" and the line the last one counted. The numbers: 0
+stack overflow (and a bad free in the stack heap), 1 infinite loop, 2 a call to a routine more than one level deeper
+than the caller (its frame has no static link to give; ABL routines don't nest, so no script makes one), 3 an
+unknown statement token ("Unimplemented feature"), 4 an array index out of range, 6 invalid function argument; 5 and
+7 on aren't raised.
+
 ## The disc's scripts
 
 The test compiles every one: the 108 missions in `MISSION.FST` as the game loads them (their libraries, script and
 brains; 289 sessions with the scripts no mission names), 783 compiles in all, 1,663 more finding theirs compiled
-already. 120 stop with an error, the same in both. Only five of those are missions the game lists: the three demo
-missions (E3_0101, E3_0203, MISE303: `pbrain.abl` includes `UBInit.abi`, which uses names it doesn't have),
-MIS0801 (`MiscFunc.ABI` used without the libraries) and the multiplayer MP0304 (it includes a file not on the
-disc). The other 115 are scripts no mission uses.
+already. 120 stop with an error, the same in both. Five are mission files, none of them played: the campaign
+(`mechcmdr1.fit`, `LastScenario` 29) plays only `mis0101`..`mis0507`, which all compile. The three demo missions
+(E3_0101, E3_0203, MISE303: `pbrain.abl` includes `UBInit.abi`, which uses names it doesn't have) are listed past
+its end; MIS0801 (`MiscFunc.ABI` included without the libraries, so `Position` is undefined) is named by nothing;
+the multiplayer MP0304 includes a file not on the disc. The other 115 are scripts no mission uses.
 
 ## Tests
 
@@ -220,3 +323,16 @@ disc). The other 115 are scripts no mission uses.
 - `tests/differential/test_abl_errors.py` (`diff_abl_errors`): 73 small broken or odd scripts, each written to
   reach one error path (or a clean compile with the quirks above), and a missing file, compared the same way.
   A script with no function name (`function ;`) isn't among them: the original crashes on it (`docs/fixes.md`).
+- `tests/differential/test_abl_run.py` (`diff_abl_run`): the twelve sessions of `diff_abl`, compiled, then run
+  for 20 ticks as the game runs them (each mission's script and its pilots' brains, the alarm handlers), and
+  `test_abl_run_all.py` (`diff_abl_run_all`): every session, 60 ticks. The 133 game built-ins are recording
+  stand-ins on both sides (hand-written x86 on the original's side, the probe's on the port's): each records its
+  key and arguments and gives a value from its call count, so a run that reads a different argument, or calls in
+  a different order, shows. After every run: the result, the return value, the records, every ABL global and the
+  three heaps byte for byte. The game's state (the clock, the time limit, the pilots' statuses, the tick count)
+  changes from tick to tick.
+- `tests/differential/test_abl_run_cases.py` (`diff_abl_run_cases`): 16 hand-written scripts for what the disc's
+  don't reach: every one of ABL's own built-ins, the comparisons (each kept as a bit in a string, since only the
+  end of a run is compared), the NaN and infinity texts, statics set from outside, module and function
+  arguments, a network server's messages, the loop limit, the runtime errors, `fatal`, `assert` and the clashing
+  one-letter string.

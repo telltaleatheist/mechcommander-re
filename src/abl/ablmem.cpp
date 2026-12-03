@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <initializer_list>
 #include <cstdlib>
+#include <cstring>
 
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
@@ -24,11 +25,39 @@ void* ablAt(AblAddr address) {
   if (address == 0) return nullptr;
   if (address >= kDummyType && address < kDummyType + sizeof(Type))
     return reinterpret_cast<uint8_t*>(&DummyType) + (address - kDummyType);
+  if (address >= kExitRoutineCodeSegment && address < kExitRoutineCodeSegment + sizeof(ExitCodeSegments))
+    return ExitCodeSegments + (address - kExitRoutineCodeSegment);
   for (UserHeap* h : {AblSymTableHeap, AblStackHeap, AblCodeHeap, systemHeap})
     if (inHeap(h, address)) return h->at(address);
   // Nothing of ABL's: the original would read or write whatever was there. Stop here instead.
   fprintf(stderr, "ABL: address %#x is in none of its heaps\n", address);
   abort();
+}
+
+// ExitRoutineCodeSegment and ExitOrderCodeSegment (0x0078d328, 0x0078d330): a return's code goes on from here.
+uint8_t ExitCodeSegments[16] = {0x27, 0, 0, 0, 0x0e, 0, 0, 0, 0x27, 0, 0, 0, 0x0e, 0, 0, 0};
+
+int32_t ablGet32(AblAddr address) {
+  int32_t value;
+  memcpy(&value, &ablByte(address), 4);
+  return value;
+}
+void ablPut32(AblAddr address, int32_t value) { memcpy(&ablByte(address), &value, 4); }
+float ablGetReal(AblAddr address) {
+  float value;
+  memcpy(&value, &ablByte(address), 4);
+  return value;
+}
+void ablPutReal(AblAddr address, float value) { memcpy(&ablByte(address), &value, 4); }
+
+bool ablIsMemory(AblAddr address, uint32_t size) {
+  if (address == 0 || address + size < address) return false;
+  if (address >= kDummyType && address + size <= kDummyType + sizeof(Type)) return true;
+  if (address >= kExitRoutineCodeSegment && address + size <= kExitRoutineCodeSegment + sizeof(ExitCodeSegments))
+    return true;
+  for (UserHeap* h : {AblSymTableHeap, AblStackHeap, AblCodeHeap, systemHeap})
+    if (inHeap(h, address) && inHeap(h, address + size - 1)) return true;
+  return false;
 }
 
 Type* typNone() {

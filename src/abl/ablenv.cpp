@@ -1,6 +1,6 @@
 // abl\Ablenv: the module and library registries, ABLModule, and the profile log (the original's
-// L:\mcx\abl\Ablenv.cpp). MC1-49 ports all but ABLModule's execute, findSymbol, findFunction and the static
-// setters (the run side, MC1-50). docs/abl.md, "Modules".
+// L:\mcx\abl\Ablenv.cpp). MC1-49 ported all but ABLModule's execute, findSymbol, findFunction and the static
+// setters, the run side's, which MC1-50 ports. docs/abl.md, "Modules" and "Running a module".
 #include <cstdio>
 #include <cstring>
 
@@ -234,7 +234,7 @@ void ABLModule::setName(const char* newName) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00622bd0 ?getSourceFile@ABLModule@@QAEPADJ@Z (ABLModule::getSourceFile)
-// Never called; preserved.
+// Called by runtimeError only when the code has file numbers (IncludeDebugInfo), which the game's never has.
 AblAddr ABLModule::getSourceFile(int32_t fileNumber) {
   return static_cast<AblAddr>(ablWord(entry(handle)->sourceFiles + 4 * fileNumber));
 }
@@ -281,4 +281,199 @@ void ABLModule::destroy() {
     ablFree(AblStackHeap, staticData);
     staticData = 0;
   }
+}
+
+// ===== The run side (MC1-50).
+
+// The original's code for this sits in ABLModule::execute (both) and ABLi_execute, the same each time. Each
+// parameter in turn: a value parameter's integer or real pushed (an integer parameter given a real stops it; a
+// real one given neither pushes nothing), a reference parameter's address in the list (to its integer or real).
+// An array value parameter gets a fresh block copied from what the stack's top points to (nothing was pushed for
+// it), and the block's address replaces that top item. docs/abl.md, "Running a module".
+bool ablPushParams(AblAddr moduleIdPtr, AblAddr paramList, const char* arrayFailMessage) {
+  if (paramList == 0) return true;
+  AblAddr param = paramList + 4;  // the parameter's value; its type byte is 4 before it
+  for (AblAddr formal = sym(moduleIdPtr)->defn.routine.params; formal != 0; formal = sym(formal)->next) {
+    AblAddr formalType = sym(formal)->typePtr;
+    if (sym(formal)->defnKey == DFN_VALPARAM) {
+      if (formalType == RealTypePtr) {
+        if (ablByte(param - 4) == 1)
+          pushReal(static_cast<float>(ablGet32(param)));
+        else if (ablByte(param - 4) == 2)
+          pushReal(ablGetReal(param + 4));
+      } else if (formalType == IntegerTypePtr) {
+        if (ablByte(param - 4) != 1) return false;
+        pushInteger(ablGet32(param));
+      }
+      if (typ(formalType)->form == FRM_ARRAY) {
+        uint32_t size = static_cast<uint32_t>(typ(formalType)->size);
+        AblAddr dest = ablMalloc(AblStackHeap, size);
+        if (dest == 0) Fatal(0, arrayFailMessage);
+        AblAddr src = static_cast<AblAddr>(ablGet32(tos));
+        ablPut32(tos, static_cast<int32_t>(dest));
+        // FIX (A): the source is whatever the top item held (the frame's return address, 0, or the last
+        // parameter's value), which the original reads as an address and crashes on; here nothing is copied
+        // unless it is ABL's memory. The game passes no arrays. docs/fixes.md.
+        if (size != 0 && ablIsMemory(src, size)) memmove(ablAt(dest), ablAt(src), size);
+      }
+    } else {
+      AblAddr address;
+      if (formalType == RealTypePtr) {
+        address = param + 4;
+      } else {
+        address = param;
+        if (formalType != IntegerTypePtr) return false;
+      }
+      pushAddress(address);
+    }
+    param += 12;
+  }
+  return true;
+}
+
+namespace {
+// The module's frame (its routine's level 1, no links), as both executes start.
+AblAddr startModule(ABLModule* m, AblAddr self) {
+  CurModule = self;
+  // (with the debugger: its setModule)
+  StaticDataPtr = m->staticData;
+  CurModuleIdPtr = 0;
+  CurRoutineIdPtr = 0;
+  AblAddr moduleIdPtr = entry(m->handle)->moduleIdPtr;
+  NumExecutions++;
+  FileNumber = -1;
+  tos = stack + static_cast<AblAddr>(eternalOffset * 4);
+  errorCount = 0;
+  stackFrameBasePtr = tos + 4;
+  execStatementCount = 0;
+  level = 1;
+  CallStackLevel = 0;
+  pushInteger(0);
+  pushAddress(0);
+  pushAddress(0);
+  pushAddress(0);
+  return moduleIdPtr;
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006224d0 ?execute@ABLModule@@QAEJPAUABLParam@@@Z (ABLModule::execute)
+// One run of the module's code (a scenario's or a brain's every update), with its parameters; returns the
+// statements run, and keeps the module's return value. docs/abl.md, "Running a module".
+int32_t ABLModule::execute(AblAddr paramList) {
+  AblAddr moduleIdPtr = startModule(this, ablAddress(systemHeap, this));
+  char message[256];
+  snprintf(message, sizeof(message), "ABL: Unable to AblStackHeap->malloc array parameter [Module %d]", id);
+  if (!ablPushParams(moduleIdPtr, paramList, message)) return 0;
+  CurModuleHandle = handle;
+  CallModuleInit = initCalled == 0;
+  initCalled = 1;
+  ::execute(moduleIdPtr);
+  returnVal = returnValue;
+  return execStatementCount;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006226f0 ?execute@ABLModule@@QAEJPAUABLParam@@PAU_SymTableNode@@0@Z (ABLModule::execute)
+// One function of the module (a warrior's alarm handler) run in the module's frame: executeChild.
+int32_t ABLModule::execute(AblAddr paramList, AblAddr fnIdPtr, AblAddr fnParamList) {
+  AblAddr moduleIdPtr = startModule(this, ablAddress(systemHeap, this));
+  char message[256];
+  snprintf(message, sizeof(message), "ABL: Unable to AblStackHeap->malloc array parameter [Module %d]", id);
+  if (!ablPushParams(moduleIdPtr, paramList, message)) return 0;
+  CurModuleHandle = handle;
+  int32_t wasCalled = initCalled;
+  initCalled = 1;
+  CallModuleInit = wasCalled == 0;
+  executeChild(moduleIdPtr, fnIdPtr, fnParamList);
+  int32_t count = execStatementCount;
+  returnVal = returnValue;
+  return count;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00622910 ?findSymbol@ABLModule@@QAEPAU_SymTableNode@@PADPAU2@H@Z (ABLModule::findSymbol)
+// A name (lowercased in place) in the function's table, then the module's, then (searchLibraries) each library's.
+// Called by the debugger only (Debugger::sprintValue, processCommand) and the static setters.
+AblAddr ABLModule::findSymbol(char* symbolName, AblAddr curFunction, int searchLibraries) {
+  if (curFunction != 0) {
+    AblAddr found = searchSymTable(ablStrlwr(symbolName), sym(curFunction)->defn.routine.localSymTable);
+    if (found != 0) return found;
+  }
+  ModuleEntry* e = entry(handle);
+  AblAddr found = searchSymTable(ablStrlwr(symbolName), sym(e->moduleIdPtr)->defn.routine.localSymTable);
+  if (found == 0 && searchLibraries) {
+    for (int32_t i = 0; i < e->numLibrariesUsed; i++) {
+      AblAddr library = static_cast<AblAddr>(ablWord(e->librariesUsed + 4 * i));
+      AblAddr table = sym(entry(ABLModule::at(library)->handle)->moduleIdPtr)->defn.routine.localSymTable;
+      found = searchSymTable(ablStrlwr(symbolName), table);
+      if (found != 0) return found;
+      found = 0;
+    }
+  }
+  return found;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006229c0 ?findFunction@ABLModule@@QAEPAU_SymTableNode@@PADH@Z (ABLModule::findFunction)
+// A name in the module's table as given (not lowercased: the game's names are lowercase already), then each
+// library's lowercased. (Any symbol: the game asks only for its handlers' names.)
+AblAddr ABLModule::findFunction(char* functionName, int searchLibraries) {
+  ModuleEntry* e = entry(handle);
+  AblAddr found = searchSymTable(functionName, sym(e->moduleIdPtr)->defn.routine.localSymTable);
+  if (found == 0 && searchLibraries) {
+    for (int32_t i = 0; i < e->numLibrariesUsed; i++) {
+      AblAddr library = static_cast<AblAddr>(ablWord(e->librariesUsed + 4 * i));
+      AblAddr table = sym(entry(ABLModule::at(library)->handle)->moduleIdPtr)->defn.routine.localSymTable;
+      found = searchSymTable(ablStrlwr(functionName), table);
+      if (found != 0) return found;
+      found = 0;
+    }
+  }
+  return found;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00622a50 ?setStaticInteger@ABLModule@@QAEJPADJ@Z (ABLModule::setStaticInteger)
+// A static integer set from outside (a warrior's brain parameters): 1 no such name, 2 not an integer, 3 not static.
+int32_t ABLModule::setStaticInteger(char* name, int32_t value) {
+  AblAddr idPtr = findSymbol(name, 0, 0);
+  if (idPtr == 0) return 1;
+  if (baseType(sym(idPtr)->typePtr) != IntegerTypePtr) return 2;
+  if (sym(idPtr)->defn.data.varType != VAR_TYPE_STATIC) return 3;
+  ablPut32(staticData + static_cast<AblAddr>(sym(idPtr)->defn.data.offset * 4), value);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00622ac0 ?setStaticReal@ABLModule@@QAEJPADM@Z (ABLModule::setStaticReal)
+int32_t ABLModule::setStaticReal(char* name, float value) {
+  AblAddr idPtr = findSymbol(name, 0, 0);
+  if (idPtr == 0) return 1;
+  if (baseType(sym(idPtr)->typePtr) != RealTypePtr) return 2;
+  if (sym(idPtr)->defn.data.varType != VAR_TYPE_STATIC) return 3;
+  ablPutReal(staticData + static_cast<AblAddr>(sym(idPtr)->defn.data.offset * 4), value);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00622b30 ?setStaticIntegerArray@ABLModule@@QAEJPADJPAJ@Z (ABLModule::setStaticIntegerArray)
+// size integers into a static array's memory; its type and size are not checked (the brain file's count is
+// trusted: past the array, the writes run on into the next AblStackHeap block).
+int32_t ABLModule::setStaticIntegerArray(char* name, int32_t size, const int32_t* values) {
+  AblAddr idPtr = findSymbol(name, 0, 0);
+  if (idPtr == 0) return 1;
+  if (sym(idPtr)->defn.data.varType != VAR_TYPE_STATIC) return 3;
+  AblAddr dest = static_cast<AblAddr>(ablGet32(staticData + static_cast<AblAddr>(sym(idPtr)->defn.data.offset * 4)));
+  for (; size != 0; size--) {
+    ablPut32(dest, *values++);
+    dest += 4;
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00622b80 ?setStaticRealArray@ABLModule@@QAEJPADJPAM@Z (ABLModule::setStaticRealArray)
+int32_t ABLModule::setStaticRealArray(char* name, int32_t size, const float* values) {
+  AblAddr idPtr = findSymbol(name, 0, 0);
+  if (idPtr == 0) return 1;
+  if (sym(idPtr)->defn.data.varType != VAR_TYPE_STATIC) return 3;
+  AblAddr dest = static_cast<AblAddr>(ablGet32(staticData + static_cast<AblAddr>(sym(idPtr)->defn.data.offset * 4)));
+  for (; size != 0; size--) {
+    ablPutReal(dest, *values++);
+    dest += 4;
+  }
+  return 0;
 }

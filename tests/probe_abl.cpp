@@ -1,12 +1,15 @@
-// The probe's ABL part (MC1-49): ABLi_init, ABLi_preProcess and ABLi_close, and ABL's state, for
-// tests/differential/test_abl.py. Apart from probe.cpp: ablgen.h's globals (stack, level, date) would clash there.
+// The probe's ABL part: ABLi_init, ABLi_preProcess and ABLi_close, and ABL's state (MC1-49, for
+// tests/differential/test_abl.py); the modules run, with stand-ins for the game's built-ins (MC1-50, for
+// test_abl_run.py). Apart from probe.cpp: ablgen.h's globals (stack, level, date) would clash there.
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "Lib/Heap.h"
 #include "abl/ablgen.h"
+#include "crt/rand.h"
 #include "main.h"
 
 #if defined(_WIN32)
@@ -75,6 +78,9 @@ const Global globals[] = {
     NZ(CurGroup, 0x007d86c4), NZ(CurObject, 0x007d86c8), W(CurObjectClass, 0x007d86cc), NZ(CurWarrior, 0x007d86d0),
     NZ(CurContact, 0x007d86d4), W(ExitWithReturn, 0x007d86e4), W(ExitFromTacOrder, 0x007d86e8),
     W(dummyCount, 0x007d86f4), W(TacOrderOrigin, 0x0078d324),
+    W(codeToken, 0x007c3e28), W(NumExecutions, 0x007c3ed8), W(CallStackLevel, 0x007c3e08),
+    W(returnValue, 0x007d6b44), W(CurMultiplayCode, 0x007d86d8), W(CurMultiplayParam, 0x007d86dc),
+    W(NumMissionScriptMessages, 0x007d86ec),
 };
 #undef W
 #undef NZ
@@ -100,6 +106,8 @@ const Area areas[] = {
     {"DummyType", 0x007d6b28, &DummyType, sizeof DummyType},
     {"LibrariesUsed", 0x007d6ab4, LibrariesUsed, 25 * 4},
     {"ProfileLogBuffer", 0x007bbddc, ProfileLogBuffer, sizeof ProfileLogBuffer},
+    {"globalMissionValues", 0x00808bc4, globalMissionValues, sizeof globalMissionValues},
+    {"MissionScriptMessageLog", 0x007d6b48, MissionScriptMessageLog, sizeof MissionScriptMessageLog},
 };
 }  // namespace
 
@@ -215,4 +223,183 @@ PROBE void probe_abl_open_file(int32_t i, char* name, int32_t* out) {
   out[0] = openFiles[i].fileNumber;
   out[1] = openFiles[i].lastLineNumber;
   out[2] = openFiles[i].filePtr != nullptr;
+}
+
+// ===== Running modules (MC1-50).
+namespace {
+// The game's built-ins not ported yet stood in for (the same on the original's side, test_abl_run.py): each
+// argument read as an expression (a lone variable reads the same tokens as a reference argument), recorded with its
+// type, then a function's value: a small number from the call's count and key (0 to 3; a boolean's 0 or 1, a
+// real's half of it). kinds: 0 a procedure, 1 an integer function, 2 a real one, 3 a boolean one, 4 a function
+// whose type is none (nothing pushed).
+int32_t standInKinds[0xc9];
+int32_t standInCalls = 0;
+std::vector<int32_t> records;
+
+AblAddr standIn(AblAddr routineIdPtr) {
+  int32_t key = sym(routineIdPtr)->defn.routine.key;
+  records.push_back(key);
+  size_t countAt = records.size();
+  records.push_back(0);
+  getCodeToken();
+  if (codeToken == TKN_LPAREN) {
+    do {
+      getCodeToken();
+      AblAddr t = execExpression();
+      records.push_back(int32_t(t));
+      records.push_back(ablGet32(tos));
+      records[countAt]++;
+      pop();
+    } while (codeToken == TKN_COMMA);
+    getCodeToken();
+  }
+  int32_t v = (standInCalls * 7 + key * 3) % 4;
+  standInCalls++;
+  AblAddr type = 0;
+  int32_t value = 0;
+  switch (standInKinds[key]) {
+  case 1: type = IntegerTypePtr; value = v; break;
+  case 2: {
+    type = RealTypePtr;
+    float f = float(v) * 0.5f;
+    std::memcpy(&value, &f, 4);
+    break;
+  }
+  case 3: type = BooleanTypePtr; value = v & 1; break;
+  default: break;
+  }
+  records.push_back(int32_t(type));
+  records.push_back(value);
+  if (type != 0) pushInteger(value);
+  return type;
+}
+
+// The game's state the built-ins read, as the test sets it.
+struct RunState {
+  float time = 0;
+  int32_t limit = -1;
+  uint32_t warriors = 0;
+  int32_t statuses[256] = {};  // (a mission has up to 255 pilots here)
+  uint32_t tick = 0;
+  int server = 0;
+} runState;
+}  // namespace
+
+PROBE void probe_abl_run_setup(const int32_t* kinds) {
+  for (int32_t k = 0; k < 0xc9; k++) {
+    standInKinds[k] = kinds[k];
+    ablGameRoutines[k] = kinds[k] >= 0 ? standIn : nullptr;
+  }
+  ablGameState.actualTime = [] { return runState.time; };
+  ablGameState.timeLimit = [] { return runState.limit; };
+  ablGameState.numWarriors = [] { return runState.warriors; };
+  ablGameState.warrior = [](uint32_t id) { return int32_t(id < 256 && id <= runState.warriors ? 1 : 0); };
+  ablGameState.warriorStatus = [](uint32_t id) { return runState.statuses[id]; };
+  // A timer for each id whose low two bits aren't 0: started at id * 1000 ms, 5 s long.
+  ablGameState.getTimer = [](int16_t id, uint32_t* start, uint32_t* duration) {
+    if ((id & 3) == 0) return 0;
+    *start = uint32_t(uint16_t(id)) * 1000;
+    *duration = 5000;
+    return 1;
+  };
+  ablGameState.tickCount = [] { return runState.tick; };
+  ablGameState.isServer = [] { return runState.server; };
+  // A network game's message, recorded among the stand-ins' calls as -2, code, param.
+  ablGameState.addMissionScriptMessageChunk = [](int32_t code, int32_t param) {
+    records.push_back(-2);
+    records.push_back(code);
+    records.push_back(param);
+  };
+  // A stand-in: the point moved by the distance in x and the angle in y; z the flags' low byte.
+  ablGameState.relativePositionToPoint = [](float r[3], const float p[3], float angle, float distance,
+                                            uint32_t flags) {
+    r[0] = float(double(p[0]) + double(distance));
+    r[1] = float(double(p[1]) + double(angle));
+    r[2] = float(flags & 0xff);
+  };
+}
+
+// A session's start: the stand-ins' count and the C runtime's rand seed.
+PROBE void probe_abl_run_session(uint32_t seed) {
+  standInCalls = 0;
+  records.clear();
+  crt::randSeed() = seed;
+}
+
+PROBE void probe_abl_run_state(float time, int32_t limit, uint32_t warriors, const int32_t* statuses,
+                               uint32_t tick) {
+  runState.time = time;
+  runState.limit = limit;
+  runState.warriors = warriors;
+  for (uint32_t i = 0; i < 256; i++) runState.statuses[i] = i <= warriors ? statuses[i] : 0;
+  runState.tick = tick;
+}
+
+// The stand-ins' records since the last call (key, argument count, each argument's type and value, the result's
+// type and value): their count into out (up to max).
+PROBE int32_t probe_abl_records(int32_t* out, int32_t max) {
+  int32_t n = int32_t(records.size());
+  for (int32_t i = 0; i < n && i < max; i++) out[i] = records[size_t(i)];
+  records.clear();
+  return n;
+}
+
+// ABLModule::execute(params): out[0] its result.
+PROBE int probe_abl_execute(uint32_t module, uint32_t params, int32_t* out) {
+  out[0] = -0x55555556;
+  return stopping([&] { out[0] = ABLModule::at(module)->execute(params); });
+}
+
+// ABLModule::execute(params, function, functionParams): out[0] its result.
+PROBE int probe_abl_execute_child(uint32_t module, uint32_t params, uint32_t function, uint32_t functionParams,
+                                  int32_t* out) {
+  out[0] = -0x55555556;
+  return stopping([&] { out[0] = ABLModule::at(module)->execute(params, function, functionParams); });
+}
+
+// Whether this is a network game's server (MPlayer and its +0x2e8).
+PROBE void probe_abl_run_server(int server) { runState.server = server; }
+
+// ABLi_createParamList(n), then each parameter set (kinds[i] 1 ABLi_setIntegerParam, 2 ABLi_setRealParam, else
+// left): out[0] the list.
+PROBE int probe_abl_param_list(int32_t n, const int32_t* kinds, const int32_t* ints, const float* reals,
+                               uint32_t* out) {
+  out[0] = 0xaaaaaaaa;
+  return stopping([&] {
+    out[0] = ABLi_createParamList(n);
+    for (int32_t i = 0; i < n; i++) {
+      if (kinds[i] == 1) ABLi_setIntegerParam(out[0], i, ints[i]);
+      if (kinds[i] == 2) ABLi_setRealParam(out[0], i, reals[i]);
+    }
+  });
+}
+
+// ABLModule::findSymbol(name, function, searchLibraries): out[0] the node.
+PROBE int probe_abl_find_symbol(uint32_t module, char* name, uint32_t function, int searchLibraries, uint32_t* out) {
+  out[0] = 0xaaaaaaaa;
+  return stopping([&] { out[0] = ABLModule::at(module)->findSymbol(name, function, searchLibraries); });
+}
+
+// ABLModule's static setters: which 0 setStaticInteger, 1 setStaticReal (values[0] its bits), 2
+// setStaticIntegerArray, 3 setStaticRealArray. out[0] the result.
+PROBE int probe_abl_set_static(uint32_t module, int which, char* name, int32_t size, const uint32_t* values,
+                               int32_t* out) {
+  out[0] = -0x55555556;
+  return stopping([&] {
+    ABLModule* m = ABLModule::at(module);
+    float f;
+    std::memcpy(&f, values, 4);
+    switch (which) {
+    case 0: out[0] = m->setStaticInteger(name, int32_t(values[0])); break;
+    case 1: out[0] = m->setStaticReal(name, f); break;
+    case 2: out[0] = m->setStaticIntegerArray(name, size, reinterpret_cast<const int32_t*>(values)); break;
+    default: out[0] = m->setStaticRealArray(name, size, reinterpret_cast<const float*>(values)); break;
+    }
+  });
+}
+
+// ABLModule::findFunction(name, searchLibraries): out[0] the node.
+PROBE int probe_abl_find_function(uint32_t module, char* name, int searchLibraries, uint32_t* out) {
+  out[0] = 0xaaaaaaaa;
+  return stopping([&] { out[0] = ABLModule::at(module)->findFunction(name, searchLibraries); });
 }

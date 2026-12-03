@@ -190,6 +190,15 @@ struct ABLModule {
   char* getSourceDirectory(int32_t fileNumber, char* directory);
   void getInfo(int32_t& numStaticVars, int32_t& totalSizeStaticVars, int32_t* sizeStaticVars);
   void destroy();
+  // The run side (MC1-50).
+  int32_t execute(AblAddr paramList);
+  int32_t execute(AblAddr paramList, AblAddr fnIdPtr, AblAddr fnParamList);
+  AblAddr findSymbol(char* symbolName, AblAddr curFunction, int searchLibraries);
+  AblAddr findFunction(char* functionName, int searchLibraries);
+  int32_t setStaticInteger(char* name, int32_t value);
+  int32_t setStaticReal(char* name, float value);
+  int32_t setStaticIntegerArray(char* name, int32_t size, const int32_t* values);
+  int32_t setStaticRealArray(char* name, int32_t size, const float* values);
 };
 static_assert(sizeof(ABLModule) == 0x48, "ABLModule");
 
@@ -482,3 +491,145 @@ extern const char* const syntaxErrorMessages[];  // 0x0078b3f0
 extern const char* const* const runtimeErrorMessages;  // 0x0078b4e8
 void syntaxError(int32_t errCode);
 void runtimeError(int32_t errCode);
+
+// ===== The run side (MC1-50): the interpreter that runs the compiled code. docs/abl.md, "Running a module".
+// The stack holds 4-byte items (an integer, a real, a byte in the low byte, or an address) at AblStackHeap's
+// addresses; tos is its top, stackFrameBasePtr a frame's base: its return value, static link, dynamic link and
+// return address, then its parameters and locals.
+
+// Whether size bytes at an address are all ABL's memory (the guards' test).
+bool ablIsMemory(AblAddr address, uint32_t size);
+// A module's parameters pushed from a parameter list, as ABLModule::execute and ABLi_execute do (the same code in
+// each): false when one's type doesn't fit (they return 0 then). The port's own helper.
+bool ablPushParams(AblAddr moduleIdPtr, AblAddr paramList, const char* arrayFailMessage);
+// 32-bit and float words at an address, unaligned as the code buffer's are.
+int32_t ablGet32(AblAddr address);
+void ablPut32(AblAddr address, int32_t value);
+float ablGetReal(AblAddr address);
+void ablPutReal(AblAddr address, float value);
+
+// The two code segments a return jumps to (ExitRoutineCodeSegment, ExitOrderCodeSegment: TokenCodeType[2] each,
+// 0x27 then 0x0e), at their original addresses like DummyType.
+constexpr AblAddr kExitRoutineCodeSegment = 0x0078d328;
+constexpr AblAddr kExitOrderCodeSegment = 0x0078d330;
+extern uint8_t ExitCodeSegments[16];
+
+// ----- Ablexec's run half (0x00623230..0x00623710).
+extern int32_t codeToken;       // 0x007c3e28 the token just read (TokenCodeType, a signed byte widened)
+extern int32_t NumExecutions;   // 0x007c3ed8
+extern int32_t CallStackLevel;  // 0x007c3e08
+extern int32_t returnValue;     // 0x007d6b44 the last routine's (a StackItem)
+AblAddr getCodeSymTableNodePtr();
+int32_t getCodeStatementMarker();
+AblAddr getCodeAddressMarker();
+int32_t getCodeInteger();
+AblAddr getCodeAddress();
+void pop();
+void getCodeToken();
+void pushInteger(int32_t value);
+void pushReal(float value);
+void pushByte(char value);
+void pushAddress(AblAddr address);
+void pushStackFrameHeader(int32_t oldLevel, int32_t newLevel);
+void allocLocal(AblAddr typePtr);
+void freeLocal(AblAddr idPtr);
+void routineEntry(AblAddr routineIdPtr);
+void routineExit(AblAddr routineIdPtr);
+void execute(AblAddr routineIdPtr);
+void executeChild(AblAddr routineIdPtr, AblAddr childRoutineIdPtr, AblAddr paramList);
+
+// ----- The run side's entry point that isn't ABLModule's (Ablrtn's ABLi_execute). A parameter list
+// (ABLi_createParamList) is 12 bytes a parameter: +0 its type (1 integer, 2 real), +4 integer, +8 real.
+int32_t ABLi_execute(AblAddr moduleIdPtr, AblAddr functionIdPtr, AblAddr paramList, int32_t* returnVal);
+
+// ----- Ablxexpr (0x0062e4e0..0x0062ec80).
+AblAddr execField();
+AblAddr execSubscripts(AblAddr typePtr);
+AblAddr execConstant(AblAddr idPtr);
+AblAddr execVariable(AblAddr idPtr, UseType use);
+AblAddr execFactor();
+AblAddr execTerm();
+AblAddr execSimpleExpression();
+AblAddr execExpression();
+
+// ----- Ablxstmt (0x006374c0..0x00637f00).
+extern int32_t ProfileLogFunctionTimeLimit;  // 0x0078b1a8 (5 ms): a slower call is written to the profile log
+void execStatement();
+void execAssignmentStatement(AblAddr idPtr);
+AblAddr execRoutineCall(AblAddr routineIdPtr);
+AblAddr execDeclaredRoutineCall(AblAddr routineIdPtr);
+void setOpenArray(AblAddr typePtr, int32_t size);
+void execActualParams(AblAddr routineIdPtr);
+void execSwitchStatement();
+void execForStatement();
+void execIfStatement();
+void execRepeatStatement();
+void execWhileStatement();
+
+// ----- Ablxstd (0x0062ef30..0x00636900): the built-ins. Those that need nothing of the game's objects are here;
+// the 132 that reach the game's objects are MC1-54's, called through ablGameRoutines until then.
+extern int32_t globalMissionValues[50];    // 0x00808bc4 GetGlobalValue/SetGlobalValue's (reals, kept as words)
+extern int32_t CurMultiplayCode;           // 0x007d86d8
+extern int32_t CurMultiplayParam;          // 0x007d86dc
+extern int32_t NumMissionScriptMessages;   // 0x007d86ec
+extern int16_t MissionScriptMessageLog[1000][3];  // 0x007d6b48 each SendMessage: its line, code and parameter
+extern char ChunkDebugMsg[0x1408];         // 0x007dd100 DebugMissionScriptMessages' text
+void execOrderReturn(AblAddr routineIdPtr, int32_t returnVal);
+void execStdReturn(AblAddr routineIdPtr);
+AblAddr execStdConcat(AblAddr routineIdPtr);
+AblAddr execStdAbs(AblAddr routineIdPtr);
+AblAddr execStdRound(AblAddr routineIdPtr);
+AblAddr execStdSqrt(AblAddr routineIdPtr);
+AblAddr execStdTrunc(AblAddr routineIdPtr);
+AblAddr execStdRandom(AblAddr routineIdPtr);
+AblAddr execStdGetModHandle(AblAddr routineIdPtr);
+AblAddr execStdGetModName(AblAddr routineIdPtr);
+void execStdSetModName(AblAddr routineIdPtr);
+AblAddr execStdSetMaxLoops(AblAddr routineIdPtr);
+AblAddr execStdFatal(AblAddr routineIdPtr);
+AblAddr execStdAssert(AblAddr routineIdPtr);
+AblAddr execHbGetTime(AblAddr routineIdPtr);
+AblAddr execHbGetTimeLeft(AblAddr routineIdPtr);
+AblAddr execHbSelectUnit(AblAddr routineIdPtr);
+AblAddr execHbGetWarriorStatus(AblAddr routineIdPtr);
+AblAddr execHbSetOrderMode(AblAddr routineIdPtr);
+AblAddr execHbOrderTest(AblAddr routineIdPtr);
+AblAddr execHbPlaySmacker(AblAddr routineIdPtr);
+AblAddr execHbChkTimer(AblAddr routineIdPtr);
+AblAddr execHbTerrainObjectId(AblAddr routineIdPtr);
+AblAddr execHbVehicleId(AblAddr routineIdPtr);
+AblAddr execHbGetGlobalValue(AblAddr routineIdPtr);
+void execHbSetGlobalValue(AblAddr routineIdPtr);
+void execHbPlayWave(AblAddr routineIdPtr);
+void execHbRelPosPoint(AblAddr routineIdPtr);
+void execHbSendMessage(AblAddr routineIdPtr);
+AblAddr execHbGetMessage(AblAddr routineIdPtr);
+AblAddr execHbIsServer(AblAddr routineIdPtr);
+void DebugMissionScriptMessages();
+AblAddr execStandardRoutineCall(AblAddr routineIdPtr);
+
+// The game's state those built-ins read (the original's globals: actualTime, scenario, application, MPlayer), set
+// by the game or a test. A null hook reads as nothing there (0, none, not a network game).
+struct AblGameState {
+  float (*actualTime)();                    // actualTime (0x008093f8), the mission's clock in seconds
+  int32_t (*timeLimit)();                   // scenario +0x290, seconds (below 0: none)
+  uint32_t (*numWarriors)();                // scenario +0x214
+  int32_t (*warrior)(uint32_t id);          // scenario +0x218's warrior id is there (not 0)
+  int32_t (*warriorStatus)(uint32_t id);    // its +0x34
+  int (*getTimer)(int16_t id, uint32_t* startTime, uint32_t* duration);  // application's aTimerManager::GetTimer
+  uint32_t (*tickCount)();                  // GetTickCount
+  int (*isServer)();                        // MPlayer and its +0x2e8
+  void (*addMissionScriptMessageChunk)(int32_t code, int32_t param);  // MultiPlayer's
+  // relativePositionToPoint (0x006b8fb0, ai\Move): the point at angle and distance from point.
+  void (*relativePositionToPoint)(float result[3], const float point[3], float angle, float distance,
+                                  uint32_t flags);
+  void (*writeDebugFile)(const char* fileName, const char* text);  // a File's open, writeString and close
+  uint32_t (*timeGetTime)();                // timeGetTime (the profile log's routine timing)
+};
+extern AblGameState ablGameState;
+
+// The built-ins MC1-54 ports (by the dispatcher's key; the names are the original's exec functions). Each takes
+// the routine's node and returns its type (0 for a procedure).
+using AblGameRoutine = AblAddr (*)(AblAddr routineIdPtr);
+extern AblGameRoutine ablGameRoutines[0xc9];
+extern const char* const ablGameRoutineNames[0xc9];

@@ -96,3 +96,6 @@ TEST(diff_mech_render) { EXPECT(run_script("test_mech_render.py")); }
 TEST(diff_abl) { EXPECT(run_script("test_abl.py")); }
 TEST(diff_abl_all) { EXPECT(run_script("test_abl_all.py")); }
 TEST(diff_abl_errors) { EXPECT(run_script("test_abl_errors.py")); }
+TEST(diff_abl_run) { EXPECT(run_script("test_abl_run.py")); }
+TEST(diff_abl_run_all) { EXPECT(run_script("test_abl_run_all.py")); }
+TEST(diff_abl_run_cases) { EXPECT(run_script("test_abl_run_cases.py")); }

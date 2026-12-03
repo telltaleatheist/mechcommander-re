@@ -667,3 +667,27 @@ void actualParamList(AblAddr routineIdPtr, int callFlag) {
   }
   if (callFlag && formalIdPtr) syntaxError(ABL_ERR_SYNTAX_WRONG_NUMBER_OF_PARAMS);
 }
+
+// MCX.EXE 2.99.7.2601 @ 0x00624900 ?ABLi_execute@@YAJPAU_SymTableNode@@0PAUABLParam@@PATStackItem@@@Z (ABLi_execute)
+// Never called; preserved. A module run by its node with no ABLModule: no CurModule, static data or init call set
+// up (they stay as the last run left them). The function node is not used.
+int32_t ABLi_execute(AblAddr moduleIdPtr, AblAddr /*functionIdPtr*/, AblAddr paramList, int32_t* returnVal) {
+  NumExecutions++;
+  tos = stack + static_cast<AblAddr>(eternalOffset * 4);
+  CurModuleIdPtr = 0;
+  stackFrameBasePtr = tos + 4;
+  CurRoutineIdPtr = 0;
+  errorCount = 0;
+  execStatementCount = 0;
+  level = 1;
+  CallStackLevel = 0;
+  pushInteger(0);
+  pushAddress(0);
+  pushAddress(0);
+  pushAddress(0);
+  if (!ablPushParams(moduleIdPtr, paramList, " ABL: Unable to AblStackHeap->malloc module formal array param "))
+    return 0;
+  execute(moduleIdPtr);
+  if (returnVal != nullptr) *returnVal = returnValue;
+  return execStatementCount;
+}

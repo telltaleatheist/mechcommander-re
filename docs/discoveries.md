@@ -639,12 +639,55 @@ identifier").
 
 ## A few missions whose scripts don't compile
 
-Five of the 108 mission files on the disc stop with a script error when loaded, the same in the original and here:
-the three demo missions (E3_0101, E3_0203, MISE303, whose pilots' brains use names the included `UBInit.abi`
-doesn't have), MIS0801, and the multiplayer MP0304, which includes `MP3_4VAR.ABI`, a file not on the disc. 181
-more scripts on the disc are named by no mission at all, and 115 of those don't compile either: leftovers.
+Five of the 108 mission files on the disc stop with a script error when loaded, the same in the original and here,
+and players never reach any of them. The campaign (`mechcmdr1.fit`) lists 71 missions but plays only its first 30,
+`mis0101` to `mis0507` (its `LastScenario` is 29); every one of those compiles.
+
+- The three demo missions, E3_0101, E3_0203 and MISE303, sit in the list past the campaign's end: their pilots'
+  brain includes `UBInit.abi`, which uses names the brain doesn't have. The campaign's chain of steps even runs on
+  into them after `mis0507`, but winning that last mission ends the game first (`Mission::EndScenario`). Only
+  `-mission 31`, `32` or `33` on the command line starts one, and the original then stops with the script error
+  ("SYNTAX ERROR ... UBInit.abi [line 2] - (type 13) Undefined identifier").
+- MIS0801, "Power Plant Attack" (dated June 1997), is named by nothing: not the campaign, not another mission, not
+  the program. Its script includes the shared `MiscFunc.ABI` without loading the libraries that file needs, so
+  the `Position` type it uses is undefined. A leftover.
+- The multiplayer MP0304 includes `MP3_4VAR.ABI`, a file not on the disc.
+
+181 more scripts on the disc are named by no mission at all, and 115 of those don't compile either: leftovers too.
+
+## Dividing by zero in a mission script gives 0
+
+A script that divides by zero (whole numbers or real ones, `/` or `mod`) gets 0 and carries on; the game
+never stops for it. Only a square root of a negative number stops the game ("Invalid function argument").
+
+## A script's loop may run 100,000 times
+
+Every `for`, `while` and `repeat` counts its passes, and the 100,001st stops the game with "Infinite Loop". A
+script can change the limit with `setmaxloops`, and the new limit then holds for every script in the mission.
+
+## A timer that has run out reads as 49 days left
+
+`checktimer` gives the seconds left on one of the mission's timers, counted without a sign: once the timer has
+run out, the count wraps round to about 4.29 million seconds instead of going below 0. A script that waits for
+"less than 1 second left" waits until it is checked in the very last second; one that checks "the time left is
+over" never sees it.
+
+## Some script commands do nothing
+
+`selectunit`, `getvehiclepartid` and `playsmacker` are left from earlier versions and give a fixed answer
+(-1, -1, 0). `playwavefile` would play nothing, but as the compiler writes it (with its volume) it
+stops the game with "Unimplemented feature": no script on the disc uses it. The orders `ordertraversepath`, `orderpatrolpath`,
+`attackclosesttarget`, `attackperorders` and `retreat` do nothing either, and give 0. `getmodulename` and
+`setmodulename` compile, but the interpreter has no entry for them: a script that calls one stops the game.
 
 ## An unclosed comment hangs the compiler
 
 A `/*` with no `*/` after it never ends: the compiler is looking for a character the end of the file never has,
 and reads on forever.
+
+## A one-letter string in a script can wipe out a variable of the same name
+
+A mission script keeps each string it uses under its own text in the same table as its variables. A string of one
+letter, such as `"g"`, finds a variable named `g` there, if the script has one, and turns it into the letter: the
+variable then has no room of its own when the script runs, so it shares another variable's, and setting one changes
+both. With an array beside it the game can crash. A script with one-letter variable names (a mod's, say) can hit it.

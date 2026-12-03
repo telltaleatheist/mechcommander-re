@@ -121,6 +121,9 @@ add_library(mcgcore STATIC
   src/abl/ablrtn.cpp
   src/abl/ablenv.cpp
   src/abl/ablstd.cpp
+  src/abl/ablxexpr.cpp
+  src/abl/ablxstmt.cpp
+  src/abl/ablxstd.cpp
   src/Appear/appear.cpp
   src/Appear/apprtype.cpp
   src/Appear/lineappr.cpp

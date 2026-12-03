@@ -1,6 +1,7 @@
-// abl\Ablexec, the compile half: the "crunched" code written to the code buffer as the parser goes, and each
-// routine's code segment made from it (the original's L:\mcx\abl\Ablexec.cpp). MC1-49; the run half is MC1-50.
-// docs/abl.md, "The compiled code".
+// abl\Ablexec (the original's L:\mcx\abl\Ablexec.cpp). The compile half (MC1-49): the "crunched" code written to
+// the code buffer as the parser goes, and each routine's code segment made from it (docs/abl.md, "The compiled
+// code"). The run half (MC1-50): reading that code back, the stack, and a routine's entry and exit (docs/abl.md,
+// "Running a module").
 #include <cstring>
 
 #include "Lib/Heap.h"
@@ -130,4 +131,227 @@ AblAddr createCodeSegment() {
   }
   codeBufferPtr = codeBuffer;
   return segment;
+}
+
+// ===== The run half.
+
+int32_t codeToken = 0;       // 0x007c3e28
+int32_t NumExecutions = 0;   // 0x007c3ed8
+int32_t CallStackLevel = 0;  // 0x007c3e08
+int32_t returnValue = 0;     // 0x007d6b44
+
+// MCX.EXE 2.99.7.2601 @ 0x00623230 ?getCodeSymTableNodePtr@@YAPAU_SymTableNode@@XZ (getCodeSymTableNodePtr)
+AblAddr getCodeSymTableNodePtr() {
+  AblAddr nodePtr = static_cast<AblAddr>(ablGet32(codeSegmentPtr));
+  codeSegmentPtr += 4;
+  return nodePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00623250 ?getCodeStatementMarker@@YAJXZ (getCodeStatementMarker)
+// The statement's file and line when the code has them (IncludeDebugInfo; the game's has not), else -1.
+int32_t getCodeStatementMarker() {
+  int32_t lineNum = -1;
+  if (codeToken == TKN_STATEMENT_MARKER && IncludeDebugInfo) {
+    FileNumber = ablByte(codeSegmentPtr);
+    lineNum = ablGet32(codeSegmentPtr + 1);
+    codeSegmentPtr += 5;
+  }
+  return lineNum;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00623290 ?getCodeAddressMarker@@YAPADXZ (getCodeAddressMarker)
+// The address a marker's offset leads to (fixupAddressMarker's): one before the place it names, so that the
+// getCodeToken after it reads that place's token.
+AblAddr getCodeAddressMarker() {
+  AblAddr address = 0;
+  if (codeToken == TKN_ADDRESS_MARKER) {
+    address = codeSegmentPtr + static_cast<AblAddr>(ablGet32(codeSegmentPtr)) - 1;
+    codeSegmentPtr += 4;
+  }
+  return address;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006232c0 ?getCodeInteger@@YAJXZ (getCodeInteger)
+int32_t getCodeInteger() {
+  int32_t value = ablGet32(codeSegmentPtr);
+  codeSegmentPtr += 4;
+  return value;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006232e0 ?getCodeAddress@@YAPADXZ (getCodeAddress)
+AblAddr getCodeAddress() {
+  AblAddr address = codeSegmentPtr + static_cast<AblAddr>(ablGet32(codeSegmentPtr)) - 1;
+  codeSegmentPtr += 4;
+  return address;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00623300 ?pop@@YAXXZ (pop)
+void pop() { tos -= 4; }
+
+// MCX.EXE 2.99.7.2601 @ 0x00623310 ?getCodeToken@@YAXXZ (getCodeToken)
+void getCodeToken() {
+  codeToken = static_cast<int8_t>(ablByte(codeSegmentPtr));
+  codeSegmentPtr++;
+}
+
+// The pushes check for 0xa000 bytes of stack, but the game's is system.cfg's 20479 (rounded down to 20476): a
+// deeper stack runs on into the AblStackHeap blocks after it, which stays in the heap, as in the original. Past
+// 0xa000, runtimeError(0); the item is still written. docs/abl.md, "The interpreter".
+// MCX.EXE 2.99.7.2601 @ 0x00623330 ?pushInteger@@YAXJ@Z (pushInteger)
+void pushInteger(int32_t value) {
+  tos += 4;
+  if (tos >= stack + 0xa000) runtimeError(0);
+  ablPut32(tos, value);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00623370 ?pushReal@@YAXM@Z (pushReal)
+void pushReal(float value) {
+  tos += 4;
+  if (tos >= stack + 0xa000) runtimeError(0);
+  ablPutReal(tos, value);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006233b0 ?pushByte@@YAXD@Z (pushByte)
+// Only the item's low byte is written: the other three keep what the stack held there.
+void pushByte(char value) {
+  tos += 4;
+  if (tos >= stack + 0xa000) runtimeError(0);
+  ablByte(tos) = static_cast<uint8_t>(value);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006233f0 ?pushAddress@@YAXPAD@Z (pushAddress)
+void pushAddress(AblAddr address) {
+  tos += 4;
+  if (tos >= stack + 0xa000) runtimeError(0);
+  ablPut32(tos, static_cast<int32_t>(address));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00623430 ?pushStackFrameHeader@@YAXJJ@Z (pushStackFrameHeader)
+// The return value (0), the static link (the frame of the routine one level out: none for -1, the caller's for a
+// routine one deeper, the caller's static link for one at the caller's level), the dynamic link (the caller's
+// frame), and the return address (0, set by the caller).
+void pushStackFrameHeader(int32_t oldLevel, int32_t newLevel) {
+  pushInteger(0);
+  AblAddr staticLink;
+  if (newLevel == -1) {
+    staticLink = 0;
+  } else if (newLevel == oldLevel + 1) {
+    staticLink = stackFrameBasePtr;
+  } else if (newLevel == oldLevel) {
+    staticLink = static_cast<AblAddr>(ablGet32(stackFrameBasePtr + 4));
+  } else {
+    runtimeError(2);
+    ablExit(-2);
+  }
+  pushAddress(staticLink);
+  pushAddress(stackFrameBasePtr);
+  pushAddress(0);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006234a0 ?allocLocal@@YAXPAU_Type@@@Z (allocLocal)
+// A local's stack item: 0 for an integer, real, boolean, char or enumeration (a boolean's and char's only in the
+// low byte), a fresh block of the array's size in AblStackHeap for an array.
+void allocLocal(AblAddr typePtr) {
+  if (typePtr == IntegerTypePtr) {
+    pushInteger(0);
+  } else if (typePtr == RealTypePtr) {
+    pushReal(0.0f);
+  } else if (typePtr == BooleanTypePtr || typePtr == CharTypePtr) {
+    pushByte(0);
+  } else if (typ(typePtr)->form == FRM_ENUM) {
+    pushInteger(0);
+  } else if (typ(typePtr)->form == FRM_ARRAY) {
+    AblAddr array = ablMalloc(AblStackHeap, static_cast<uint32_t>(typ(typePtr)->size));
+    if (array == 0) Fatal(0, " ABL: Unable to AblStackHeap->malloc local array ");
+    pushAddress(array);
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00623540 ?freeLocal@@YAXPAU_SymTableNode@@@Z (freeLocal)
+// An array local's or value parameter's block back to AblStackHeap (a reference parameter's is the caller's).
+void freeLocal(AblAddr idPtr) {
+  SymTableNode* id = sym(idPtr);
+  if (typ(id->typePtr)->form == FRM_ARRAY && id->defnKey != DFN_REFPARAM) {
+    AblAddr item = stackFrameBasePtr + static_cast<AblAddr>(id->defn.data.offset * 4);
+    if (id->defn.data.varType != VAR_TYPE_NORMAL || item == 0) {
+      runtimeError(0);
+      return;
+    }
+    ablFree(AblStackHeap, static_cast<AblAddr>(ablGet32(item)));
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00623590 ?routineEntry@@YAXPAU_SymTableNode@@@Z (routineEntry)
+// (with the debugger: its traceRoutineEntry, abl\Abldbug, never made in the game)
+void routineEntry(AblAddr routineIdPtr) {
+  SymTableNode* routine = sym(routineIdPtr);
+  codeSegmentPtr = routine->defn.routine.codeSegment;
+  returnValue = 0;
+  for (AblAddr local = routine->defn.routine.locals; local != 0; local = sym(local)->next)
+    if (sym(local)->defn.data.varType == VAR_TYPE_NORMAL) allocLocal(sym(local)->typePtr);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006235e0 ?routineExit@@YAXPAU_SymTableNode@@@Z (routineExit)
+// The arrays freed, the caller's code and frame back; a function's return value stays on the stack.
+// (with the debugger: its traceRoutineExit)
+void routineExit(AblAddr routineIdPtr) {
+  SymTableNode* routine = sym(routineIdPtr);
+  for (AblAddr param = routine->defn.routine.params; param != 0; param = sym(param)->next) freeLocal(param);
+  for (AblAddr local = routine->defn.routine.locals; local != 0; local = sym(local)->next)
+    if (sym(local)->defn.data.varType == VAR_TYPE_NORMAL) freeLocal(local);
+  codeSegmentPtr = static_cast<AblAddr>(ablGet32(stackFrameBasePtr + 0xc));
+  if (sym(routineIdPtr)->typePtr != 0)
+    tos = stackFrameBasePtr;
+  else
+    tos = stackFrameBasePtr - 4;
+  stackFrameBasePtr = static_cast<AblAddr>(ablGet32(stackFrameBasePtr + 8));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00623670 ?execute@@YAXPAU_SymTableNode@@@Z (execute)
+// Runs a routine's code (its frame pushed already). A module's first run calls its "init" function first.
+void execute(AblAddr routineIdPtr) {
+  AblAddr thisRoutineIdPtr = CurRoutineIdPtr;
+  CurRoutineIdPtr = routineIdPtr;
+  routineEntry(routineIdPtr);
+  if (CallModuleInit) {
+    CallModuleInit = 0;
+    const ModuleEntry* e = ablPtr<ModuleEntry>(ModuleRegistry + sizeof(ModuleEntry) * ABLModule::at(CurModule)->handle);
+    AblAddr initFunction = searchSymTable("init", sym(e->moduleIdPtr)->defn.routine.localSymTable);
+    if (initFunction != 0) {
+      execRoutineCall(initFunction);
+      codeSegmentPtr--;
+    }
+  }
+  getCodeToken();
+  execStatement();
+  ExitWithReturn = 0;
+  ExitFromTacOrder = 0;
+  routineExit(routineIdPtr);
+  CurRoutineIdPtr = thisRoutineIdPtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00623710 ?executeChild@@YAXPAU_SymTableNode@@0PAUABLParam@@@Z (executeChild)
+// One function of a module (an alarm's handler) called in the module's frame, after "init" on the first run;
+// not again when it is "init". The parameter list is not used.
+void executeChild(AblAddr routineIdPtr, AblAddr childRoutineIdPtr, AblAddr /*paramList*/) {
+  AblAddr thisRoutineIdPtr = CurRoutineIdPtr;
+  CurRoutineIdPtr = routineIdPtr;
+  routineEntry(routineIdPtr);
+  AblAddr initFunction = 0;
+  if (CallModuleInit) {
+    CallModuleInit = 0;
+    initFunction = searchSymTable("init", sym(routineIdPtr)->defn.routine.localSymTable);
+    if (initFunction != 0) {
+      execRoutineCall(initFunction);
+      codeSegmentPtr--;
+    }
+  }
+  if (initFunction != childRoutineIdPtr) {
+    execRoutineCall(childRoutineIdPtr);
+    codeSegmentPtr--;
+  }
+  ExitWithReturn = 0;
+  ExitFromTacOrder = 0;
+  routineExit(routineIdPtr);
+  CurRoutineIdPtr = thisRoutineIdPtr;
 }

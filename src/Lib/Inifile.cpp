@@ -1,6 +1,8 @@
 // lib\inifile: FIT files (docs/fit.md).
 #include "Lib/Inifile.h"
 
+#include "crt/fixed.h"
+
 #include <cstdio>
 #include <cmath>
 #include <cstdlib>
@@ -240,49 +242,6 @@ int32_t toText(char* result, uint32_t bufLen, const char* text) {
   std::strncpy(result, text, len);
   result[len] = 0;
   return 0;
-}
-// "%.<precision>f" as VC6's printf writes it (_cftof): the number's first 17 significant digits, rounded half up
-// on those digits (not on its exact value, as the C library here does), and a negative zero with no sign
-// (docs/fit.md).
-std::string crtFixed(double x, int precision) {
-  if (!std::isfinite(x)) {
-    char text[64];
-    std::snprintf(text, sizeof text, "%.*f", precision, x);
-    return text;
-  }
-  char e[40];
-  std::snprintf(e, sizeof e, "%.16e", std::fabs(x));  // d.dddddddddddddddde[+-]xx
-  std::string digits = std::string(1, e[0]) + std::string(e + 2, 16);
-  int decpt = std::atoi(std::strchr(e, 'e') + 1) + 1;
-  if (x == 0) decpt = 1;
-  int n = decpt + precision;  // the digits kept
-  if (n < 0) {
-    digits.clear();
-  } else if (n < 17) {
-    bool up = digits[size_t(n)] >= '5';
-    digits.resize(size_t(n));
-    if (up) {
-      int i = n - 1;
-      for (; i >= 0 && digits[size_t(i)] == '9'; --i) digits[size_t(i)] = '0';
-      if (i >= 0) {
-        digits[size_t(i)]++;
-      } else {
-        digits.insert(digits.begin(), '1');
-        decpt++;
-        digits.pop_back();
-        if (n == 0) digits = "1";
-      }
-    }
-  }
-  auto digit = [&](int i) { return i >= 0 && i < int(digits.size()) ? digits[size_t(i)] : '0'; };
-  std::string out = x < 0 ? "-" : "";
-  if (decpt <= 0) out += '0';
-  for (int i = 0; i < decpt; ++i) out += digit(i);
-  if (precision > 0) {
-    out += '.';
-    for (int i = 0; i < precision; ++i) out += digit(decpt + i);
-  }
-  return out;
 }
 }  // namespace
 

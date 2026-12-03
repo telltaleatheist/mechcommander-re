@@ -1,5 +1,5 @@
-// abl\Ablerr: the compiler's errors (the original's L:\mcx\abl\Ablerr.cpp). MC1-49. runtimeError, the other half,
-// comes with the run side (MC1-50). docs/abl.md, "Errors".
+// abl\Ablerr: the compiler's errors (MC1-49) and the interpreter's (MC1-50) (the original's L:\mcx\abl\Ablerr.cpp).
+// docs/abl.md, "Errors".
 #include <cstdio>
 
 #include "Lib/aError.h"
@@ -42,4 +42,15 @@ void syntaxError(int32_t errCode) {
     snprintf(message, sizeof(message), "Way too many syntax errors. ABL aborted.\n");
     Fatal(0, message);
   }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00622de0 ?runtimeError@@YAXJ@Z (runtimeError)
+// Fatal -8 with the file (the game's code has none: "unavailable"), line, number and message.
+// (with the debugger: the same printed to it first, and its debug mode; abl\Abldbug, never made in the game)
+void runtimeError(int32_t errCode) {
+  char message[0x200];  // FIX (A): snprintf; the original's sprintf runs past it for a long file name
+  const char* file = FileNumber < 0 ? "unavailable" : str(ABLModule::at(CurModule)->getSourceFile(FileNumber));
+  snprintf(message, sizeof(message), "ABL RUNTIME ERROR %s [line %d] - (type %d) %s\n", file, execLineNumber,
+           errCode, runtimeErrorMessages[errCode]);
+  Fatal(static_cast<uint32_t>(-8), message);
 }

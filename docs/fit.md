@@ -78,7 +78,9 @@ FITend
 **The floats are written as Visual C++ 6's `printf` writes them,** which the port copies (`crtFixed`): the number's
 first 17 significant digits, then rounded half up on those digits, so 123456.7890625 is written `123456.789063`
 (today's libraries round the exact value to even, `...062`) and 1e30 as `1000000015047466200000000000000.000000`. A
-negative zero is written `0.000000`, with no sign.
+negative zero is written `0.000000`, with no sign. Infinity and NaN go through the same rounding as the digits
+"1#INF", "1#IND" (the x87's indefinite, negative) and "1#QNAN": `1.#INF00`, `-1.#IND00`, `1.#QNAN0`
+(`src/crt/fixed.h`, shared with ABL's `concat`).
 
 The conversions under the writers: `floatToText` (`0x00649bc0`) writes `%f4`, the number followed by a `4`. `longToTextHex` and the other `...Hex` write `0x%x`.
 

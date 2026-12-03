@@ -1,0 +1,436 @@
+"""ABL's interpreter on hand-written scripts, against the original x86: the built-ins and statements the disc's
+scripts reach rarely or never, the ways a run stops (runtime errors, fatal, assert, a key the dispatcher doesn't
+know), a module's and a function's parameters, the static setters, findSymbol, and a network game's messages.
+docs/abl.md, "Running a module".
+
+    .venv/bin/python tests/differential/test_abl_run_cases.py
+
+Each case is compiled in a session of its own (as test_abl_run.py, no libraries), then its steps run on both sides
+with everything compared after each: the result, the module's return value, the stand-ins' calls, every ABL
+global, the module instances and the heaps. Each case names how its last step ends (None for a clean run, or text
+the stop must hold), so a script that misses its path fails too.
+"""
+import ctypes
+import os
+import shutil
+import struct
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from original import finish  # noqa: E402
+from test_abl import I32, STOPS, U32, Fail, s32  # noqa: E402
+from test_abl_run import AblRun  # noqa: E402
+
+ABLI_CREATE_PARAM_LIST, ABLI_SET_INTEGER_PARAM, ABLI_SET_REAL_PARAM = 0x00624c80, 0x00624ce0, 0x00624d00
+ABLMODULE_FIND_SYMBOL = 0x00622910
+ABLMODULE_SET_STATIC = [0x00622a50, 0x00622ac0, 0x00622b30, 0x00622b80]  # integer, real, integer array, real array
+NAN_BITS = 0x7fc00000  # a quiet NaN's bits, as an integer the scripts pass where a real is read raw
+
+HEAD = 'module Cases : integer;\n'
+VARS = ('const\n    NANBITS = 2143289344;\n    ONEHALF = 1069547520;\n'
+        'type\n    triple = integer[3];\n'
+        'var\n    integer x;\n    integer y;\n    integer i;\n    real r;\n    real n;\n    boolean b;\n'
+        '    char c;\n    char[80] s;\n    real[3] p;\n    real[3] q;\n    triple a;\n'
+        '    static integer runs;\n    static real sr;\n    static integer[4] sa;\n    static real[2] sra;\n'
+        '    eternal integer e;\n')
+FUNCTIONS = ('function init;\n    code\n        e = 40;\nendfunction;\n'
+             'function twice (integer v) : integer;\n    code\n        return(v * 2);\nendfunction;\n'
+             'function bump (@integer v);\n    code\n        v = v + 1;\nendfunction;\n'
+             'function half (real v) : real;\n    code\n        return(v / 2);\nendfunction;\n'
+             # (never called: an array returned is copied over the frame's header, docs/abl.md)
+             'function three : triple;\n    var\n        triple t;\n    code\n        t[0] = 1;\n'
+             '        t[1] = 2;\n        t[2] = 3;\n        return(t);\nendfunction;\n'
+             'function onalarm (integer v, real w) : integer;\n    code\n        runs = runs + v;\n'
+             '        sr = sr + w;\n        return(v + 1);\nendfunction;\n')
+
+
+def module(body, decls=VARS + FUNCTIONS, head=HEAD):
+    # (assert and print are compiled only after these, docs/abl.md)
+    return '#assert_on\n#print_on\n' + head + decls + 'code\n' + body + 'endmodule.\n'
+
+
+BUILTINS = '''    runs = runs + 1;
+    e = e + 1;
+    s = "n:";
+    concat(s, runs);
+    concat(s, "k");
+    concat(s, 1.25);
+    concat(s, -0.00005);
+    concat(s, " end");
+    print(s);
+    r = abs(-2.5);
+    x = round(2.5);
+    x = round(-2.5);
+    r = sqrt(16);
+    r = sqrt(2.0);
+    x = trunc(-3.7);
+    x = trunc(9);
+    for i = 0 to 4 do
+        a[i mod 3] = random(10);
+    endfor;
+    x = getmodulehandle;
+    r = gettime;
+    r = gettimeleft;
+    for i = -1 to 5 do
+        x = getwarriorstatus(i);
+    endfor;
+    x = setordermode(1);
+    x = ordertest(7);
+    x = playsmacker(2);
+    for i = 0 to 5 do
+        r = checktimer(i * 37);
+    endfor;
+    x = getterrainobjectpartid(10, 20);
+    x = getvehiclepartid(1, 2);
+    setglobalvalue(3, runs);
+    setglobalvalue(60, 1);
+    setglobalvalue(-1, 1);
+    r = getglobalvalue(3);
+    r = getglobalvalue(50);
+    r = getglobalvalue(-1);
+    setglobalvalue(5, 2.5);
+    r = getglobalvalue(5);
+    setglobalvalue(6, NANBITS);
+    p[0] = 1.5;
+    p[1] = 2.5;
+    getrelativepositiontopoint(p, 30.0, 10.0, 7, q);
+    r = 1000000.0;
+    r = r * r * r * r * r * r * r;
+    n = r - r;
+    concat(s, r);
+    concat(s, n);
+    getrelativepositiontopoint(p, n, -2.0, 258, q);
+    // each comparison a bit of y, kept in s: the heap is compared after the run, not each b
+    y = 0;
+    if (n < 1.0) then
+        y = y + 1;
+    endif;
+    if (n <= 1.0) then
+        y = y + 2;
+    endif;
+    if (n == n) then
+        y = y + 4;
+    endif;
+    if (n > 0.0) then
+        y = y + 8;
+    endif;
+    if (n >= 0.0) then
+        y = y + 16;
+    endif;
+    if (n <> n) then
+        y = y + 32;
+    endif;
+    concat(s, y);
+    y = 0;
+    if (3 < 3) then
+        y = y + 1;
+    endif;
+    if (3 <= 3) then
+        y = y + 2;
+    endif;
+    if (2 < 3) then
+        y = y + 4;
+    endif;
+    if (3 > 3) then
+        y = y + 8;
+    endif;
+    if (3 >= 3) then
+        y = y + 16;
+    endif;
+    if (3 <> 3) then
+        y = y + 32;
+    endif;
+    if (3 == 3) then
+        y = y + 64;
+    endif;
+    if (4 > 3) then
+        y = y + 128;
+    endif;
+    concat(s, y);
+    y = 0;
+    if (1.5 < 1.5) then
+        y = y + 1;
+    endif;
+    if (1.5 <= 1.5) then
+        y = y + 2;
+    endif;
+    if (1.0 < 1.5) then
+        y = y + 4;
+    endif;
+    if (1.5 > 1.5) then
+        y = y + 8;
+    endif;
+    if (1.5 >= 1.5) then
+        y = y + 16;
+    endif;
+    if (1.5 <> 1.5) then
+        y = y + 32;
+    endif;
+    if (1.5 == 1.5) then
+        y = y + 64;
+    endif;
+    if (2 > 1.5) then
+        y = y + 128;
+    endif;
+    concat(s, y);
+    r = abs(n);
+    concat(s, r);
+    print(s);
+    x = round(n);
+    x = trunc(n);
+    sendmessage(5, runs);
+    x = getmessage(y);
+    b = isserver;
+    c = "g";
+    y = 0;
+    if (c < "h") then
+        y = y + 1;
+    endif;
+    if (c > "h") then
+        y = y + 2;
+    endif;
+    if (c <= "g") then
+        y = y + 4;
+    endif;
+    if (c >= "h") then
+        y = y + 8;
+    endif;
+    if (c == "g") then
+        y = y + 16;
+    endif;
+    if (c <> "g") then
+        y = y + 32;
+    endif;
+    if ("h" > c) then
+        y = y + 64;
+    endif;
+    concat(s, y);
+    x = 7 / 0;
+    x = 7 mod 0;
+    x = -7 / 2;
+    x = -7 mod 2;
+    r = 1.0 / 0.0;
+    r = n / 2.0;
+    r = half(5);
+    x = 0;
+    for i = 1 to 3 do
+        x = x * 10 + i;
+    endfor;
+    for i = 3 to 1 do
+        x = 0;
+    endfor;
+    while (x > 100) do
+        x = x / 3;
+    endwhile;
+    repeat
+        x = x + 7;
+    until (x > 200);
+    switch (runs mod 3)
+        case 0:
+            x = twice(x);
+        endcase;
+        case 1, 2:
+            bump(x);
+        endcase;
+    endswitch;
+    if (b) then
+        x = x + 1;
+    else
+        if (x > 5) then
+            x = x + 2;
+        else
+            x = x + 3;
+        endif;
+    endif;
+    return(x + a[2] + e);
+'''
+
+CASES = [
+    # (name, source, steps, how the last step ends). Steps: ('run', params), ('child', function, params,
+    # function params), ('static', which, name, values), ('symbol', name, function or '', searchLibraries),
+    # ('server', on), ('state', time, limit, warriors, tick). params: a list of ints and floats (None: no list).
+    ('builtins', module(BUILTINS),
+     [('state', 12.5, 600, 3, 101000), ('run', None), ('state', 650.0, 600, 2, 104000), ('run', None),
+      ('state', 0.0, -1, 0, 0), ('run', None),
+      ('server', True), ('run', None), ('run', None), ('child', 'onalarm', None, [4, 0.5])], None),
+    ('statics', module('    runs = runs + sa[1] + trunc(sr + sra[1]);\n    return(runs);\n'),
+     [('static', 0, 'Runs', [7]), ('static', 1, 'sr', [2.5]), ('static', 0, 'sr', [1]), ('static', 1, 'runs', [1.0]),
+      ('static', 0, 'x', [1]), ('static', 0, 'nothere', [1]), ('static', 2, 'SA', [1, 2, 3, 4]),
+      ('static', 3, 'sra', [0.25, 8.5]), ('static', 2, 'x', [5]), ('static', 3, 'nothere', [1.0]),
+      ('symbol', 'TWICE', '', 0), ('symbol', 'V', 'twice', 0), ('symbol', 'v', '', 1), ('symbol', 'nothere', '', 1),
+      ('run', None), ('run', None)], None),
+    ('module_params', module('    return(k + trunc(m) + j + trunc(l));\n',
+                             head='module Cases (integer k, real m, @integer j, @real l) : integer;\n'),
+     [('run', [5, 2.5, 7, 1.5]), ('run', [5, 3, 7, 1.0]), ('run', [5, 2.5, 7, 1.5]), ('run', [2.5, 1, 1, 1.0])], None),
+    ('function_params', module('    x = 1;\n'),
+     [('run', None), ('child', 'onalarm', [1], [3, 1.5]), ('child', 'onalarm', None, [2, 2]),
+      ('child', 'twice', None, [21]), ('child', 'onalarm', None, [1.5, 2.0])], None),
+    ('sqrt_negative', module('    r = sqrt(-1.0);\n'), [('run', None)], '(type 6)'),
+    ('sqrt_nan', module('    r = 1000000.0;\n    r = r * r * r * r * r * r * r;\n    r = sqrt(r - r);\n'),
+     [('run', None)], '(type 6)'),
+    ('loop_limit', module('    setmaxloops(5);\n    x = 0;\n    while (x < 10) do\n        x = x + 1;\n    endwhile;\n'),
+     [('run', None)], '(type 1)'),
+    ('loop_limit_for', module('    setmaxloops(3);\n    for x = 1 to 3 do\n        y = x;\n    endfor;\n'
+                              '    for x = 1 to 4 do\n        y = x;\n    endfor;\n'), [('run', None)], '(type 1)'),
+    ('fatal', module('    x = 1;\n    fatal(3, "stopped here");\n'), [('run', None)], 'stopped here'),
+    ('assert', module('    assert(x == 0, 7, "fine");\n    assert(x == 1, 7, "no good");\n'), [('run', None)],
+     'ABL ASSERT: [7] no good'),
+    ('undefined_key', module('    getmodulename;\n'), [('run', None)], 'Undefined ABL RoutineKey'),
+    # getglobalvalue is a real when compiled and an integer when run: into a real, the stored bits are converted.
+    ('global_values', module('    setglobalvalue(5, 2.5);\n    r = getglobalvalue(5);\n    return(trunc(r / 1000));\n'),
+     [('run', None)], None),
+    # A one-character string names its node by its letter in the module's table: "g" finds the variable g and
+    # writes the character over its kind, so g gets no slot (docs/discoveries.md).
+    ('literal_names_a_variable', module('    g = 5;\n    c = "g";\n    x = g + 1;\n    return(x);\n',
+                                        decls='var\n    integer x;\n    char c;\n    integer g;\n'),
+     [('run', None), ('run', None)], None),
+    # (the compiler has no case for selectunit: no arguments, no type; its interpreter reads one anyway)
+    ('selectunit', module('    x = 3;\n    selectunit;\n    x = 4;\n'), [('run', None)], None),
+    # (compiled with two arguments, an integer and a real; its interpreter reads one, and the real is left)
+    ('playwavefile', module('    x = 3;\n    playwavefile(4, 0.5);\n    x = 4;\n'), [('run', None)], '(type 3)'),
+    ('server_messages', module('    for i = 1 to 5 do\n        sendmessage(i, runs * 10 + i);\n    endfor;\n'
+                               '    runs = runs + 1;\n    x = getmessage(y);\n    return(x + y);\n'),
+     [('run', None), ('server', True), ('run', None), ('run', None), ('server', False), ('run', None)], None),
+]
+
+
+class Cases(AblRun):
+    def param_list(self, what, values):
+        """ABLi_createParamList and its setters on both sides; returns the list (the same address on both)."""
+        if values is None:
+            return 0
+        o, p = self.o, self.probe
+        n = len(values)
+        kinds = [1 if isinstance(v, int) else 2 for v in values]
+        result, port = [], (U32 * 1)()
+
+        def original():
+            lst = self.call(ABLI_CREATE_PARAM_LIST, args=(n,))
+            result.append(lst)
+            for i, v in enumerate(values):
+                if kinds[i] == 1:
+                    self.call(ABLI_SET_INTEGER_PARAM, args=(lst, i, v & 0xffffffff))
+                else:
+                    self.call(ABLI_SET_REAL_PARAM, args=(lst, i, struct.unpack('<I', struct.pack('<f', v))[0]))
+        kind, _ = self.both(f'{what}: the parameters', original,
+                            lambda: p.probe_abl_param_list(n, (I32 * n)(*kinds),
+                                                           (I32 * n)(*[v if k == 1 else 0 for v, k in zip(values, kinds)]),
+                                                           (ctypes.c_float * n)(*[v if k == 2 else 0 for v, k in
+                                                                                  zip(values, kinds)]), port))
+        if kind:
+            raise Fail(f'{what}: the parameters: {STOPS[kind]}')
+        self.check(f'{what}: the parameter list', result[0], port[0])
+        self.compare(f'{what}: the parameters')
+        return result[0]
+
+    def find_symbol(self, what, module, name, function, search):
+        o, p = self.o, self.probe
+        raw = name.encode('latin-1') + b'\0'
+        oname = o.alloc(len(raw) + 0x10)
+        o.write(oname, raw)
+        pname = ctypes.create_string_buffer(raw, len(raw))
+        result, port = [], (U32 * 1)()
+        kind, _ = self.both(f'{what}: findSymbol({name})',
+                            lambda: result.append(self.call(ABLMODULE_FIND_SYMBOL, ecx=module,
+                                                            args=(oname, function, search))),
+                            lambda: p.probe_abl_find_symbol(module, pname, function, search, port))
+        if kind:
+            raise Fail(f'{what}: findSymbol({name}): {STOPS[kind]}')
+        self.check(f'{what}: findSymbol({name})', result[0], port[0])
+        self.check(f'{what}: findSymbol({name}): the name after', o.read(oname, len(raw)), pname.raw[:len(raw)])
+        self.compare(f'{what}: findSymbol({name})')
+
+    def set_static(self, what, module, which, name, values):
+        o, p = self.o, self.probe
+        words = [struct.unpack('<I', struct.pack('<f', v))[0] if which in (1, 3) else v & 0xffffffff
+                 for v in values]
+        raw = name.encode('latin-1') + b'\0'
+        oname = o.alloc(len(raw) + 0x10)
+        o.write(oname, raw)
+        pname = ctypes.create_string_buffer(raw, len(raw))
+        result, port = [], (I32 * 1)()
+        if which < 2:
+            args = (oname, words[0])
+        else:
+            array = o.alloc(4 * len(words))
+            o.write(array, struct.pack(f'<{len(words)}I', *words))
+            args = (oname, len(words), array)
+        kind, _ = self.both(f'{what}: setStatic {which} {name}',
+                            lambda: result.append(s32(self.call(ABLMODULE_SET_STATIC[which], ecx=module, args=args))),
+                            lambda: p.probe_abl_set_static(module, which, pname, len(words),
+                                                           (U32 * len(words))(*words), port))
+        if kind:
+            raise Fail(f'{what}: setStatic {which} {name}: {STOPS[kind]}')
+        self.check(f'{what}: setStatic {which} {name}', result[0], port[0])
+        self.check(f'{what}: setStatic {which} {name}: the name after', o.read(oname, len(raw)),
+                   pname.raw[:len(raw)])
+        self.compare(f'{what}: setStatic {which} {name}')
+        return result[0]
+
+
+def main():
+    t = Cases()
+    steps_run = static_results = 0
+    try:
+        for number, (name, text, steps, want) in enumerate(CASES):
+            if os.environ.get('ABL_VERBOSE'):
+                print(name, flush=True)
+            (t.folder / f'{name}.abl').write_text(text)
+            t.init()
+            t.session(number + 1)
+            result, kind = t.preprocess(f'{name}.abl')
+            if not kind:
+                kind = t.start_module(name, result, 'Scenario', 1)
+            if kind:
+                raise Fail(f'{name}: didn\'t compile: {STOPS[kind]} ({t.last_stop.strip()!r})')
+            module = t.last_module()
+            statuses = [0, 1, 2, 3, 0]
+            kind = 0
+            for step in steps:
+                what = f'{name}: {step}'
+                if step[0] == 'state':
+                    _, time, limit, warriors, tick = step
+                    t.state(time, limit, statuses[:warriors + 1], tick)
+                elif step[0] == 'server':
+                    t.server(step[1])
+                elif step[0] == 'static':
+                    t.set_static(what, module, step[1], step[2], step[3])
+                    static_results += 1
+                elif step[0] == 'symbol':
+                    function = 0
+                    if step[2]:
+                        kind, function = t.find_function(what, module, step[2])
+                        if kind or not function:
+                            raise Fail(f'{what}: no function {step[2]}')
+                    t.find_symbol(what, module, step[1], function, step[3])
+                elif step[0] == 'run':
+                    kind, _ = t.execute(what, module, params=t.param_list(what, step[1]))
+                    steps_run += 1
+                else:
+                    _, function_name, params, function_params = step
+                    kind, function = t.find_function(what, module, function_name)
+                    if kind or not function:
+                        raise Fail(f'{what}: no function {function_name}')
+                    kind, _ = t.execute(what, module, function, params=t.param_list(what, params),
+                                        function_params=t.param_list(what + ' (the function\'s)', function_params))
+                    steps_run += 1
+                if kind:
+                    break
+            got = t.last_stop if kind else None
+            if (want is None) != (got is None) or (want is not None and want not in got):
+                raise Fail(f'{name}: ended {STOPS[kind]} ({(got or "").strip()!r}), not {want!r}')
+            if kind:
+                t.after_stop()
+            else:
+                t.close()
+    except Fail as e:
+        finish(False, f'FAIL: {e}')
+    os.chdir(t.folder.parent)
+    shutil.rmtree(t.folder, ignore_errors=True)
+    finish(True, f'ok: {len(CASES)} hand-written scripts, {steps_run} runs and {static_results} static sets, each '
+                 f'ending as the original does, everything compared after each step ({t.calls} calls)')
+
+
+if __name__ == '__main__':
+    main()
