@@ -29,7 +29,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from original import finish  # noqa: E402
 from test_abl import STOPS, Fail, s32  # noqa: E402
-from test_abl_run import APPLICATION, GAME_ROUTINES, MPLAYER, AblRun  # noqa: E402
+from test_abl_run import ABLMODULE_EXECUTE, APPLICATION, GAME_ROUTINES, MPLAYER, AblRun  # noqa: E402
+from unicorn import UC_HOOK_MEM_READ_UNMAPPED, UC_HOOK_MEM_WRITE_UNMAPPED, UcError  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 from test_cloadstring import LOADSTRINGA, table as string_table  # noqa: E402
 from original import exe_path  # noqa: E402
 from winfiles import cstr  # noqa: E402
@@ -540,6 +542,17 @@ REDIRECTS = [
       unit_world(), 0x00631700, 0x006347e0, 0x5c, 0, 0xa6)
      for k, (part, n) in enumerate(((4098, 1), (9999, 1), (4097, 1), (4098, 0), (512, 1)))]
 
+# Scripts that call getsalvage by its name (MC1-68): the compiler skips the token after its second comma (any token:
+# a comma, a name), so the run reads the first array's symbol pointer one byte off. The original faults reading
+# through it in execVariable; the port stops the script with ABL's runtime error there (FIX (A)).
+EXEC_VARIABLE = (0x0062e630, 0x0062e780)
+GETSALVAGE_STOP = '(type 6) Invalid function argument'
+FAULTS = [
+    ('getsalvage_by_name', module(calls(['res[0] = 77', 'getsalvage(4098, 5, , a, g)', 'res[1] = 78'])), unit_world()),
+    ('getsalvage_by_name_word', module(calls(['getsalvage(4097, 1, x a, g)'])), unit_world()),
+    ('getsalvage_by_name_none', module(calls(['getsalvage(9999, 0, , c, h)'])), unit_world()),
+]
+
 
 class Game(AblRun):
     def __init__(self):
@@ -866,6 +879,29 @@ class Game(AblRun):
         self.o.write(address, code)
         self.o.uc.ctl_remove_cache(address, address + len(code))
 
+    def execute_fault(self, what, module):
+        """ABLModule::execute on both sides where the original faults: where it faulted (EIP, the address) and how
+        the port stopped (its kind and text)."""
+        o, p = self.o, self.probe
+        faults = []
+
+        def unmapped(uc, access, address, size, value, data):
+            faults.append((uc.reg_read(UC_X86_REG_EIP), address))
+            return False
+        hook = o.uc.hook_add(UC_HOOK_MEM_READ_UNMAPPED | UC_HOOK_MEM_WRITE_UNMAPPED, unmapped)
+        try:
+            self.call(ABLMODULE_EXECUTE, ecx=module, args=(0,))
+            raise Fail(f'{what}: the original didn\'t fault')
+        except UcError:
+            pass
+        finally:
+            o.uc.hook_del(hook)
+        result = (I32 * 1)()
+        kind = p.probe_abl_execute(module, 0, result)
+        buf = ctypes.create_string_buffer(0x2000)
+        p.probe_abl_stop_text(buf, len(buf))
+        return faults, kind, buf.value.decode('latin-1')
+
     def pilot_index(self, addr):
         """A pilot's pointer as the log shows it: 100 and up its index, -1 the word -1, 0 none."""
         if addr == M32:
@@ -1187,6 +1223,29 @@ def main():
                 t.after_stop()
             else:
                 t.close()
+        # getsalvage by its name: the original faults, the port stops; the calls into the world until then compared.
+        for number, (name, text, w) in enumerate(FAULTS, len(cases)):
+            if os.environ.get('ABL_VERBOSE'):
+                print(name, flush=True)
+            (t.folder / f'{name}.abl').write_text(text)
+            t.init()
+            t.session(number + 1)
+            result, kind = t.preprocess(f'{name}.abl')
+            if not kind:
+                kind = t.start_module(name, result, 'Scenario', 1)
+            if kind:
+                raise Fail(f'{name}: didn\'t compile: {STOPS[kind]} ({t.last_stop.strip()!r})')
+            module = t.last_module()
+            t.set_world(w)
+            faults, kind, stop = t.execute_fault(f'{name}: the run', module)
+            if not faults or not EXEC_VARIABLE[0] <= faults[0][0] < EXEC_VARIABLE[1]:
+                raise Fail(f'{name}: the original faulted at {faults}, not in execVariable')
+            if kind != 1 or GETSALVAGE_STOP not in stop:
+                raise Fail(f'{name}: the port {STOPS[kind]} ({stop.strip()!r}), not {GETSALVAGE_STOP!r}')
+            t.check_records(f'{name}: the run')
+            t.compare(f'{name}: at the stop')
+            calls += t.compare_world(f'{name}: at the stop')
+            t.after_stop()
     except Fail as e:
         finish(False, f'FAIL: {e}')
     os.chdir(t.folder.parent)
@@ -1195,7 +1254,8 @@ def main():
     # The two keys no script runs right (setpilotwounds's 0x95, getsalvage's 0xa6) run in REDIRECTS' cases.
     finish(True, f'ok: {len(cases)} scripts reaching {len(REAL) - 2} of the {len(REAL)} built-ins with keys, the other '
                  f'two and the {len(PRESERVED)} with none in other built-ins\' places, {calls} calls into the world, '
-                 f'each ending as the original does, everything compared ({t.calls} calls)')
+                 f'each ending as the original does, everything compared; {len(FAULTS)} calling getsalvage by name, '
+                 f'stopped where the original faults ({t.calls} calls)')
 
 
 if __name__ == '__main__':

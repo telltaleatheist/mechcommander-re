@@ -228,6 +228,7 @@ add_executable(mcgtests
   tests/test_input.cpp
   tests/test_gui.cpp
   tests/test_sound.cpp
+  tests/test_abl_getsalvage.cpp
 )
 target_include_directories(mcgtests PRIVATE tests)
 target_link_libraries(mcgtests PRIVATE mcgcore rekit_test_build)  # the kit's test build: never the real /Applications

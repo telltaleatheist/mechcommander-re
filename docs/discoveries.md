@@ -849,7 +849,9 @@ script reaches (`abl.md`, "The game's built-ins").
 ## Mission scripts can't read a building's salvage
 
 The command that lists what a destroyed object leaves as salvage is misread by the script compiler (it skips a word),
-so any mission that used it would crash.
+so any mission that used it would crash. No mission on the disc uses it. A mod's script that does won't crash the
+rebuild: the script stops there with the game's own script error ("Invalid function argument"), the error a mod
+maker sees for a bad argument, instead of the original's crash.
 
 ## A captured pilot fills the whole cell block
 

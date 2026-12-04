@@ -1522,9 +1522,19 @@ AblAddr execHbSetAnimation(AblAddr /*routineIdPtr*/) {
 // MCX.EXE 2.99.7.2601 @ 0x006347e0 ?execHbGetSalvage@@YAXPAU_SymTableNode@@@Z (execHbGetSalvage)
 // getsalvage(part, count, firsts, seconds): count entries of both arrays made -1, then an object's salvage items'
 // two numbers put in (as many as it has, up to count).
-AblAddr execHbGetSalvage(AblAddr /*routineIdPtr*/) {
+AblAddr execHbGetSalvage(AblAddr routineIdPtr) {
   int32_t count = 0;
   int32_t part = twoArguments(count);
+  // FIX (A): called by its own name (key 0xa6), the code holds the token its compiler skipped before the first array
+  // (docs/abl.md), so the original reads that array's symbol pointer one byte off and crashes reading through it.
+  // Read as it does, then the script stops with ABL's runtime error "Invalid function argument"; passed over, the
+  // arrays are read where the compiler put them (from the byte after the skipped token). docs/fixes.md.
+  if (sym(routineIdPtr)->defn.routine.key == 0xa6) {
+    getCodeToken();
+    getCodeSymTableNodePtr();
+    runtimeError(6);
+    codeSegmentPtr -= 4;
+  }
   AblAddr firsts = refArgument();
   pop();
   AblAddr seconds = refArgument();

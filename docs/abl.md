@@ -409,9 +409,13 @@ MC1-66's:
 - `setpilotwounds` compiles to `getpilotwounds` (both 0x94): it reads a pilot's wounds. `SetPilotWounds` sits on
   key 0x95, which no name reaches. `getobjectmaxdmg` runs `GetObjDmgPts` (the object's damage points); the
   built-ins for `setcurrentbrvalue`, `getmaxarmor` and a true max damage are in the exe but no key reaches them.
-- `getsalvage` can't be used: its compiler skips the token after the second comma, so a script that compiles reads
-  its first array's pointer one byte off at run time (the original crashes). It writes `count` words into each
-  array, past them if short (guarded at ABL's memory).
+- `getsalvage` can't be used: its compiler skips the token after the second comma (any token, so only
+  `getsalvage(id, n, , a, g)` or `getsalvage(id, n, x a, g)` compiles; the plain `getsalvage(id, n, a, g)` is
+  "Invalid expression"). The skipped token stays in the code, so at run time the built-in reads it where the first
+  array's name should be and takes that name's token and three bytes of its symbol pointer as the pointer: the
+  original crashes reading through it, in `execVariable` (0x0062e630). The port reads the same bytes, then stops
+  the script with ABL's runtime error "Invalid function argument" (type 6), `FIX (A)` (MC1-68). It writes `count`
+  words into each array, past them if short (guarded at ABL's memory).
 - `addprisoner` puts the pilot in every empty cell of the building (four), not the first; with no pilot of that id
   in the scenario, it puts -1 in each.
 - `getunitstatus`: a train's status is its damage percentage (the others' is what's left). A mech's centre torso
@@ -449,7 +453,12 @@ the armor and body, the trains' speeds, the appearances' frames, the salvage, th
 pilots' words. The built-ins no script reaches (the three preserved, `SetPilotWounds`, `getsalvage`'s) run in
 place of a reachable one of the same shape: on the original's side a jump written over that one's first bytes
 (Unicorn's translated copy dropped), on the port's `probe_ag_redirect`. `getsalvage` rides on `orderattackcontact`
-with two scalar variables, one call a script. Not compared: what the original does with no mover selected for
+with two scalar variables, one call a script. Three scripts call `getsalvage` by its name (the two spellings that
+compile, and one for an object with none): each compiles and runs on both sides, the original until it faults
+(checked to be in `execVariable`, reading memory that isn't mapped), the port until its stop (checked to be the
+runtime error); the stand-ins' calls, every ABL global and the heaps compared at that point. The unit test
+`abl_getsalvage_by_name_stops_the_script` (`tests/test_abl_getsalvage.cpp`) runs the port's side under the
+address sanitizer. Not compared: what the original does with no mover selected for
 `ordercapture`, and `getunitstatus` for a class it doesn't know (both read the stack's leftovers, FIX (A)).
 
 ## Tests
