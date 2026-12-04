@@ -503,6 +503,9 @@ PROBE void probe_mv_set_globals(const int32_t* in) {
   MoveChunkUnpackErr = in[0], NumPathsInQueue = in[1], MaxMovePathSteps = in[2], PreserveMapTiles = in[3];
 }
 
+// The size probe_mv_take's assertsOut needs (a long sweep asserts hundreds of thousands of times).
+PROBE int32_t probe_mv_asserts_size() { return int32_t(asserts.size() + 1); }
+
 // What was reported since the last call (and cleared): the asserts, the dump's file and text, calcMovePath's calls;
 // whether ExceptionGameMsg is ChunkDebugMsg.
 PROBE int32_t probe_mv_take(char* assertsOut, char* nameOut, char* textOut, int64_t* callsOut, int32_t* numCalls) {

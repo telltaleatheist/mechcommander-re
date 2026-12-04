@@ -94,7 +94,8 @@ SIGNATURES = {
     'probe_mv_chunk_delete': ([P], None), 'probe_mv_address': ([P], U32),
     'probe_mv_path': ([I32, P, P, PU64, PU64], I32), 'probe_mv_chunk': ([I32, P, P, P, P, PU64], I32),
     'probe_mv_manager': ([I32, P, I32, U32, F, I32], I32), 'probe_mv_globals': ([PI32], None),
-    'probe_mv_take': ([S, S, S, PI64, PI32], I32), 'probe_smap_cells': ([], P), 'probe_smap_path_map': ([], P),
+    'probe_mv_take': ([S, S, S, PI64, PI32], I32), 'probe_mv_asserts_size': ([], I32), 'probe_smap_cells': ([], P),
+    'probe_smap_path_map': ([], P),
 }
 
 
@@ -202,7 +203,7 @@ class Moves(Terrains):
     # What each side reported.
     def take(self, what):
         p = self.probe
-        a, n, t = ctypes.create_string_buffer(0x400000), ctypes.create_string_buffer(64), \
+        a, n, t = ctypes.create_string_buffer(p.probe_mv_asserts_size()), ctypes.create_string_buffer(64), \
             ctypes.create_string_buffer(0x100000)  # openlist.dbg lists the whole open list
         calls, num = (ctypes.c_int64 * 256)(), I32()
         exc = p.probe_mv_take(a, n, t, calls, ctypes.byref(num))
