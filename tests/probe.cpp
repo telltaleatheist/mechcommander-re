@@ -4901,3 +4901,155 @@ PROBE int32_t probe_lp_pixels(int32_t i, int32_t which, uint8_t* out) {
   std::memcpy(out, from, n);
   return int32_t(n);
 }
+
+// --- MC1-75: the shell's leftovers (Asystem.cpp): the palette helpers, parseCommandLine, ScrollScreen ---
+#include "gui/gdi.h"
+
+namespace {
+std::string slMessage;  // the last GeneralMsg's text (Fatal's line without its "FFFFFFFF - ")
+UserHeap* slSystemHeap = nullptr;
+}  // namespace
+
+// guiHeap, systemHeap, artPath, palettePath and the write folder (Fatal's report files); application the probe's,
+// its palette held for the next frame let go; GeneralMsg's Fatal reported and ignored, its text kept.
+PROBE void probe_sl_setup(UserHeap* gui, UserHeap* sys, const char* art, const char* palettes, const char* folder) {
+  guiHeap = gui;
+  systemHeap = sys;
+  std::snprintf(artPath, sizeof artPath, "%s", art);
+  std::snprintf(palettePath, sizeof palettePath, "%s", palettes);
+  setWriteFolder(folder);
+  probeApp();
+  shell.paletteRgb = nullptr;
+  shell.globalEntries = shell.globalFirst = 0;
+  assertState.inAssert = false;
+  // The report's files (default.1st, default.err) kept out of systemHeap: the original's GeneralMsg is stood in for.
+  assertHooks.stopMovies = [] {
+    slSystemHeap = systemHeap;
+    systemHeap = nullptr;
+  };
+  assertHooks.symbolFromAddress = [](uint32_t) { return ""; };
+  assertHooks.locationFromAddress = [](uint32_t) { return ""; };
+  assertHooks.captureAddress = [] { return uint32_t(0); };
+  assertHooks.initStackWalk = [] {};
+  assertHooks.walkStack = [] { return uint32_t(0); };
+  assertHooks.processorDetails = [](FixedLengthString&) {};
+  assertHooks.machineDetails = [](FixedLengthString&) {};
+  assertHooks.gameDetails = [](FixedLengthString&) {};
+  assertHooks.showDialog = [](const char*, uint32_t) {
+    const char* t = assertState.exceptionText ? assertState.exceptionText : "";
+    slMessage = std::strncmp(t, "FFFFFFFF - ", 11) == 0 ? t + 11 : t;
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+    systemHeap = slSystemHeap;
+  };
+  assertHooks.hideCursor = [] {};
+}
+
+// The last GeneralMsg's text into out (256), then forgotten.
+PROBE void probe_sl_message(char* out) {
+  std::snprintf(out, 256, "%s", slMessage.c_str());
+  slMessage.clear();
+}
+
+// application->activatePaletteFromTGA(name): the palette held (its address, the count and first) into out.
+PROBE void probe_sl_tga(const char* name, uint64_t* out) {
+  probeApp()->activatePaletteFromTGA(name);
+  out[0] = uint64_t(reinterpret_cast<uintptr_t>(shell.paletteRgb));
+  out[1] = uint32_t(shell.globalEntries);
+  out[2] = uint32_t(shell.globalFirst);
+}
+
+// GetPaletteFromArt(name): the block's address (its colors are in systemHeap's memory).
+PROBE uint64_t probe_sl_art(const char* name) {
+  return uint64_t(reinterpret_cast<uintptr_t>(GetPaletteFromArt(name)));
+}
+
+// kind 0 CreatePaletteFromGIF(name), 1 CreatePaletteFromRAM(colors), 2 CreateSmackPaletteFromRAM(colors): the
+// palette's entries into entries (its count of 4 bytes), the count returned (-1: none made). The palette deleted.
+PROBE int32_t probe_sl_palette(int32_t kind, const char* name, const uint8_t* colors, uint8_t* entries) {
+  gdi::Palette* p = kind == 0 ? CreatePaletteFromGIF(name)
+                              : kind == 1 ? CreatePaletteFromRAM(colors) : CreateSmackPaletteFromRAM(colors);
+  if (!p) return -1;
+  std::memcpy(entries, p->entries.data(), p->entries.size());
+  const int32_t n = p->count;
+  gdi::DeleteObject(p);
+  return n;
+}
+
+// createDIBSection(w, h, info, bitmap, bits), info given at *info (0: none): the result; *info the header's block
+// after; made 1 when a bitmap was made with its pixels (w by |h|, cleared), then deleted.
+PROBE int32_t probe_sl_dib(int32_t w, int32_t h, uint64_t* info, int32_t* made) {
+  auto* bmi = reinterpret_cast<gdi::BitmapInfo*>(uintptr_t(*info));
+  gdi::Bitmap* bitmap = nullptr;
+  uint8_t* bits = reinterpret_cast<uint8_t*>(uintptr_t(1));
+  const int32_t r = createDIBSection(w, h, bmi, bitmap, bits);
+  *info = uint64_t(reinterpret_cast<uintptr_t>(bmi));
+  *made = -1;
+  if (r == 0 || r == 2) *made = bitmap && bits == bitmap->pixels.data() ? 1 : (!bitmap && !bits ? 0 : -2);
+  if (bitmap) gdi::DeleteObject(bitmap);
+  return r;
+}
+
+PROBE int32_t probe_sl_parse(const char* line, int32_t index, char* word, int32_t size) {
+  return parseCommandLine(line, index, word, size);
+}
+
+namespace {
+InterfaceScroll slInterface;
+int32_t slHasCamera = 0, slCursorX = 0, slCursorY = 0;
+uint32_t slTick = 0;
+vector_2d slPoint;
+uint8_t slViewWindow, slTacticalMap;
+std::vector<int32_t> slMapCalls;
+}  // namespace
+
+// ScrollScreen with the probe's camera (probe_cam_*) as mainHolder's (or none), its view window and point, and:
+// in[0..3] the screen's scroll box; [4] theInterface (0 none); [5] a scenario; [6] the turn; [7..11] the interface's
+// view and map directions, view speed, map step and edge wait; [12] the camera; [13] its view window; [14, 15] the
+// cursor; [16] the tick; [17] scrollWait; [18] the tactical map; [19] frameLength's bits; [20, 21] the point's bits.
+// out: [0] scrollWait, [1, 2] the point's bits, [3] the tactical map's scrolls, then each one's dx and dy.
+PROBE void probe_sl_scroll(const int32_t* in, uint32_t* out) {
+  aSystem* a = probeApp();
+  a->scrollLeft = in[0];
+  a->scrollTop = in[1];
+  a->scrollRight = in[2];
+  a->scrollBottom = in[3];
+  void* const savedInterface = events.theInterface;
+  ScenarioStandIn* const savedScenario = events.scenario;
+  events.theInterface = in[4] ? &slInterface : nullptr;
+  events.scenario = in[5] ? &camScenario : nullptr;
+  events.turn = in[6];
+  slInterface.viewDirection = in[7];
+  slInterface.mapDirection = in[8];
+  slInterface.viewSpeed = int16_t(in[9]);
+  slInterface.mapStep = int16_t(in[10]);
+  slInterface.edgeWait = int16_t(in[11]);
+  slHasCamera = in[12];
+  camProbe.window = in[13] ? &slViewWindow : nullptr;
+  winput::setCursorPos(in[14], in[15]);
+  slTick = uint32_t(in[16]);
+  ::display.tickCount = [] { return slTick; };
+  shell.scrollWait = uint32_t(in[17]);
+  TacticalMap* const savedMap = Terrain::terrainTacticalMap;
+  Terrain::terrainTacticalMap = in[18] ? reinterpret_cast<TacticalMap*>(&slTacticalMap) : nullptr;
+  std::memcpy(&shell.frameLength, &in[19], 4);
+  std::memcpy(&slPoint.x, &in[20], 4);
+  std::memcpy(&slPoint.y, &in[21], 4);
+  scrollHooks.interfaceScroll = [] { return slInterface; };
+  scrollHooks.mainCamera = [] { return slHasCamera ? &camProbe : nullptr; };
+  scrollHooks.viewPoint = [](Camera* c) { return c->window ? &slPoint : nullptr; };
+  scrollHooks.scrollTacticalMap = [](int32_t dx, int32_t dy) {
+    slMapCalls.push_back(dx);
+    slMapCalls.push_back(dy);
+  };
+  slMapCalls.clear();
+  ScrollScreen();
+  out[0] = shell.scrollWait;
+  std::memcpy(&out[1], &slPoint.x, 4);
+  std::memcpy(&out[2], &slPoint.y, 4);
+  out[3] = uint32_t(slMapCalls.size() / 2);
+  for (size_t k = 0; k < slMapCalls.size(); ++k) out[4 + k] = uint32_t(slMapCalls[k]);
+  events.theInterface = savedInterface;
+  events.scenario = savedScenario;
+  Terrain::terrainTacticalMap = savedMap;
+  scrollHooks = ScrollHooks{};
+}

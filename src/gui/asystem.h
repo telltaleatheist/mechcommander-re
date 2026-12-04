@@ -10,12 +10,19 @@
 #include "gui/aobject.h"
 #include "gui/display.h"
 
+class Camera;
 class aCallback;
 class aSmackerWindow;
 class aTimerManager;
 class PacketFile;
 class UserHeap;
 struct VFX_RGB;
+struct vector_2d;
+namespace gdi {
+struct BitmapInfo;
+struct Bitmap;
+struct Palette;
+}  // namespace gdi
 
 // The game's screen size, in one place (MC1-22 widens it): what RealWinMain hands aSystem::start.
 constexpr int16_t GAME_SCREEN_WIDTH = 640;
@@ -155,6 +162,8 @@ class aSystem : public aObject {
   void activatePalette(const uint8_t* rgb, int32_t first, int32_t count);
   // MCX.EXE 2.99.7.2601 @ 0x00615400 ?activatePaletteFromGIF@aSystem@@QAEXPAD@Z (aSystem::activatePaletteFromGIF)
   void activatePaletteFromGIF(const char* name);
+  // MCX.EXE 2.99.7.2601 @ 0x00615240 ?activatePaletteFromTGA@aSystem@@QAEXPAD@Z (aSystem::activatePaletteFromTGA)
+  void activatePaletteFromTGA(const char* name);
   // MCX.EXE 2.99.7.2601 @ 0x00614390 ?startSmackerMovie@aSystem@@QAEJPADKPAVaObject@@H@Z (aSystem::startSmackerMovie)
   int32_t startSmackerMovie(const char* name, uint32_t flags, aObject* window, int32_t fullScreen);
   // MCX.EXE 2.99.7.2601 @ 0x00615510 ?activateSmackerPalette@aSystem@@QAEXPAE@Z (aSystem::activateSmackerPalette)
@@ -213,6 +222,7 @@ struct ShellState {
   uint8_t* paletteRgb = nullptr;
   int32_t globalEntries = 0;
   int32_t globalFirst = 0;
+  uint32_t scrollWait = 0;           // 0x007ab12c GetTickCount when the cursor reached the screen's edge (ScrollScreen)
 };
 extern ShellState shell;
 
@@ -276,6 +286,43 @@ void blankScreen();
 int32_t LockScreen();
 // MCX.EXE 2.99.7.2601 @ 0x0061f3f0 ?UnLockScreen@@YAXXZ (UnLockScreen)
 void UnLockScreen();
+
+// The shell's palette helpers (never called; preserved): docs/gui.md, "The shell's palette helpers". GDI's handles
+// are the port's stand-ins (gui/gdi.h, FIX (A)).
+// MCX.EXE 2.99.7.2601 @ 0x00610070 ?createDIBSection@@YAJJJAAPAUtagBITMAPINFO@@AAPAUHBITMAP__@@AAPAE@Z (createDIBSection)
+int32_t createDIBSection(int32_t width, int32_t height, gdi::BitmapInfo*& info, gdi::Bitmap*& bitmap, uint8_t*& bits);
+// MCX.EXE 2.99.7.2601 @ 0x00610140 ?CreatePaletteFromGIF@@YAPAUHPALETTE__@@PAD@Z (CreatePaletteFromGIF)
+gdi::Palette* CreatePaletteFromGIF(const char* name);
+// MCX.EXE 2.99.7.2601 @ 0x006102f0 ?CreatePaletteFromRAM@@YAPAUHPALETTE__@@PAX@Z (CreatePaletteFromRAM)
+gdi::Palette* CreatePaletteFromRAM(const void* colors);
+// MCX.EXE 2.99.7.2601 @ 0x00610380 ?CreateSmackPaletteFromRAM@@YAPAUHPALETTE__@@PAX@Z (CreateSmackPaletteFromRAM)
+gdi::Palette* CreateSmackPaletteFromRAM(const void* colors);
+// MCX.EXE 2.99.7.2601 @ 0x00612a60 ?GetPaletteFromArt@@YAPAUVFX_RGB@@PAD@Z (GetPaletteFromArt)
+VFX_RGB* GetPaletteFromArt(const char* name);
+// MCX.EXE 2.99.7.2601 @ 0x00610b30 ?parseCommandLine@@YAJPADJ0J@Z (parseCommandLine)
+int32_t parseCommandLine(const char* line, int32_t index, char* word, int32_t size);
+
+// What ScrollScreen reads of the interface (theInterface, InterfaceObject: step 5).
+struct InterfaceScroll {
+  int32_t viewDirection = -1;  // +0x10 the view scrolled by the keys: 0 up, on clockwise to 7 up-left; else the mouse
+  int32_t mapDirection = -1;   // +0x14 the tactical map's, the same; -1 none
+  int16_t viewSpeed = 0;       // +0xaa the view's step at 15 frames a second
+  int16_t mapStep = 0;         // +0xac the tactical map's step
+  int16_t edgeWait = 0;        // +0xae milliseconds the cursor stays at an edge before the view moves on
+};
+// ScrollScreen's reach into what step 5 ports: hooks until then.
+struct ScrollHooks {
+  InterfaceScroll (*interfaceScroll)() = nullptr;
+  // mainHolder's camera (its vtable +0x154, the camera's window, then that window's +0x100); nullptr for none.
+  Camera* (*mainCamera)() = nullptr;
+  // The camera's view window's (+0xdc) point at +0x4c0, which the scroll keeps on the same place of the map.
+  vector_2d* (*viewPoint)(Camera* camera) = nullptr;
+  // TacticalMap::scrollMap(Terrain::terrainTacticalMap, dx, dy).
+  void (*scrollTacticalMap)(int32_t dx, int32_t dy) = nullptr;
+};
+extern ScrollHooks scrollHooks;
+// MCX.EXE 2.99.7.2601 @ 0x00611cd0 ?ScrollScreen@@YAXXZ (ScrollScreen)
+void ScrollScreen();
 
 // MouseCritSec (0x007bbb88): the mouse thread's lock (MouseTimer), with UpdateDisplay and the mode switches.
 std::recursive_mutex& mouseCritSec();

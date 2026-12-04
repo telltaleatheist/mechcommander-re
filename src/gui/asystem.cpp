@@ -14,19 +14,24 @@
 #include <ctime>
 #include <new>
 
+#include "Camera/camera.h"
 #include "Color/Color.h"
 #include "GameOS/soundrenderer.h"
 #include "Engine/font.h"
 #include "Lib/Cident.h"
+#include "Lib/File.h"
 #include "Lib/Heap.h"
 #include "Lib/Packet.h"
 #include "Lib/aError.h"
+#include "Lib/cvmath.h"
+#include "Terrain/terrain.h"
 #include "Vfx/canvas.h"
 #include "Vfx/sprites.h"
 #include "crt/ftol.h"
 #include "crt/rand.h"
 #include "crt/strcmpi.h"
 #include "gui/events.h"
+#include "gui/gdi.h"
 #include "gui/instance.h"
 #include "gui/mouse.h"
 #include "gui/winput.h"
@@ -99,6 +104,18 @@ void showScreenColors() {}
 
 // strcpy of a constant into one of the path buffers.
 void setPath(char* to, const char* from) { std::strcpy(to, from); }
+
+
+// A TGA's color map (its 256 colors B G R from +0x12) as 6-bit VFX_RGBs. FIX (A): a file shorter than its color map
+// (0x312 bytes) reads what's missing as 0; the original reads on past it, into the heap's other blocks.
+void tgaColorMap(const uint8_t* tga, uint32_t size, VFX_RGB* rgb) {
+  const auto at = [&](uint32_t i) -> uint8_t { return i < size ? tga[i] : 0; };
+  for (uint32_t i = 0; i < 0x100; ++i) {
+    rgb[i].r = uint8_t(at(0x14 + i * 3) >> 2);
+    rgb[i].g = uint8_t(at(0x13 + i * 3) >> 2);
+    rgb[i].b = uint8_t(at(0x12 + i * 3) >> 2);
+  }
+}
 
 }  // namespace
 
@@ -803,6 +820,325 @@ void aSystem::activatePaletteFromGIF(const char* name) {
   uint8_t colors[0x300];
   VFX_GIF_palette(gif, colors, size);
   guiHeap->free(gif);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00615240 ?activatePaletteFromTGA@aSystem@@QAEXPAD@Z (aSystem::activatePaletteFromTGA)
+// A TGA's color map (artPath + name, else the name as given) put on the screen from color 0 and the see-through
+// tables built from it. Called by the logistics screens' palette changes.
+void aSystem::activatePaletteFromTGA(const char* name) {
+  File file;
+  char path[252];
+  char message[256];
+  // FIX (A): snprintf; the original's sprintf and strcpy ran a long name on past the 252 bytes.
+  std::snprintf(path, sizeof path, "%s%s", artPath, name);
+  if (file.open(path, READ, 50) != 0) {
+    std::snprintf(path, sizeof path, "%s", name);
+    if (file.open(path, READ, 50) != 0) {
+      std::snprintf(message, sizeof message, "Error reading '%s'", path);
+      GeneralMsg(message);
+      return;
+    }
+  }
+  const uint32_t size = file.fileSize();
+  if (size == 0) {
+    std::snprintf(message, sizeof message, "Error reading '%s'", path);
+    GeneralMsg(message);
+    return;
+  }
+  auto* tga = static_cast<uint8_t*>(guiHeap->malloc(size));
+  if (!tga) return;
+  file.read(tga, size);
+  file.close();
+  auto* rgb = static_cast<VFX_RGB*>(guiHeap->malloc(0x300));
+  // FIX (A): no memory for the colors: nothing more (the original writes them through null).
+  if (!rgb) {
+    guiHeap->free(tga);
+    return;
+  }
+  tgaColorMap(tga, size, rgb);
+  guiHeap->free(tga);
+  activatePalette(reinterpret_cast<uint8_t*>(rgb), 0, 0x100);
+  InitAlphaLookup(rgb);
+  guiHeap->free(rgb);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0060da40 (the thunk of Asystem.cpp's static initializers, each one a jmp to the next, then:)
+// MCX.EXE 2.99.7.2601 @ 0x0060da50 (FUN_0060da50, Asystem.cpp line 239): prevDisplayMode (0x007aadf4) =
+// displayMode (0x007ab1d8), 0 before systemInit; nothing reads prevDisplayMode.
+// MCX.EXE 2.99.7.2601 @ 0x0060da70 (FUN_0060da70, line 547): prevStart = 0 (shell.prevStart's default).
+// MCX.EXE 2.99.7.2601 @ 0x0060da90 (FUN_0060da90, line 548): startTime = 0 (shell.startTime's).
+// MCX.EXE 2.99.7.2601 @ 0x0060dab0 (FUN_0060dab0, line 549): stopTime = 0 (shell.stopTime's).
+// MCX.EXE 2.99.7.2601 @ 0x0060dad0 (FUN_0060dad0, line 550): routineStart (0x007aa3b8) = 0; nothing else uses it.
+// MCX.EXE 2.99.7.2601 @ 0x0060daf0 (FUN_0060daf0, line 551): routineStop (0x007a9e78) = 0; nothing else uses it.
+// MCX.EXE 2.99.7.2601 @ 0x0060db10 (FUN_0060db10, line 567): countsPerSecond = 0 (shell.countsPerSecond's).
+// The thunks at 0x0060da60, 0x0060da80, 0x0060daa0, 0x0060dac0, 0x0060dae0 and 0x0060db00 jump to the next. The
+// port's zeroed globals are these; nothing to port.
+
+// The shell's palette helpers (Asystem.cpp, never called; preserved). docs/gui.md, "The shell's palette helpers".
+
+namespace {
+// A LOGPALETTE of 256 colors from RGB triples, each shifted up (6 bits to 8) or not, flagged PC_NOCOLLAPSE.
+void fillLogPalette(gdi::LogPalette* p, const uint8_t* rgb, int32_t shift) {
+  p->palNumEntries = 0x100;
+  p->palVersion = 0x300;
+  for (int32_t i = 0; i < 0x100; ++i) {
+    p->palPalEntry[i * 4] = uint8_t(rgb[i * 3] << shift);
+    p->palPalEntry[i * 4 + 1] = uint8_t(rgb[i * 3 + 1] << shift);
+    p->palPalEntry[i * 4 + 2] = uint8_t(rgb[i * 3 + 2] << shift);
+    p->palPalEntry[i * 4 + 3] = 4;
+  }
+}
+
+// A palette for GDI from 0x300 bytes of colors (in a guiHeap block of LOGPALETTE's 0x408, freed after).
+gdi::Palette* paletteFromColors(const void* colors, int32_t shift) {
+  uint8_t rgb[0x300];
+  std::memcpy(rgb, colors, sizeof rgb);
+  auto* logical = static_cast<gdi::LogPalette*>(guiHeap->malloc(0x408));
+  if (!logical) return nullptr;  // FIX (A): no memory; the original writes through null
+  fillLogPalette(logical, rgb, shift);
+  gdi::Palette* palette = gdi::CreatePalette(logical);  // FIX (A): GDI's CreatePalette, the stand-in
+  guiHeap->free(logical);
+  return palette;
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x00610070 ?createDIBSection@@YAJJJAAPAUtagBITMAPINFO@@AAPAUHBITMAP__@@AAPAE@Z (createDIBSection)
+// A w by h 8-bit DIB section, top row first, its header in info (from guiHeap when none is given). 0; 3: no memory
+// for the header; 2: no bitmap.
+int32_t createDIBSection(int32_t width, int32_t height, gdi::BitmapInfo*& info, gdi::Bitmap*& bitmap, uint8_t*& bits) {
+  if (!info) info = static_cast<gdi::BitmapInfo*>(guiHeap->malloc(0x428));
+  gdi::BitmapInfo* bmi = info;
+  if (!bmi) return 3;
+  // DIB_PAL_COLORS: the colors are 256 two-byte indexes into the palette, each its own (the rest left as it was).
+  for (int32_t i = 0; i < 0x100; ++i) {
+    bmi->bmiColors[i * 2] = uint8_t(i);
+    bmi->bmiColors[i * 2 + 1] = uint8_t(uint32_t(i) >> 8);
+  }
+  bmi->bmiHeader.biHeight = -height;
+  bmi->bmiHeader.biSize = 0x28;
+  bmi->bmiHeader.biWidth = width;
+  bmi->bmiHeader.biPlanes = 1;
+  bmi->bmiHeader.biBitCount = 8;
+  bmi->bmiHeader.biCompression = 0;
+  bmi->bmiHeader.biSizeImage = 0;
+  bmi->bmiHeader.biXPelsPerMeter = 0;
+  bmi->bmiHeader.biYPelsPerMeter = 0;
+  bmi->bmiHeader.biClrUsed = 0;
+  bmi->bmiHeader.biClrImportant = 0;
+  // FIX (A): GetDC, CreateDIBSection (DIB_PAL_COLORS) and ReleaseDC on the window: the stand-in.
+  gdi::Bitmap* made = gdi::CreateDIBSection(bmi, &bits);
+  bitmap = made;
+  return made ? 0 : 2;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00610140 ?CreatePaletteFromGIF@@YAPAUHPALETTE__@@PAD@Z (CreatePaletteFromGIF)
+// A palette for GDI from a GIF's colors (palettePath + name, 6 bits shifted to 8); nullptr after GeneralMsg when it
+// can't be read.
+gdi::Palette* CreatePaletteFromGIF(const char* name) {
+  File file;
+  char path[128];
+  char message[256];
+  // FIX (A): snprintf; the original's sprintf ran a long name on past the 128 bytes.
+  std::snprintf(path, sizeof path, "%s%s", palettePath, name);
+  if (fileExists(path) == 0) {
+    std::snprintf(message, sizeof message, "Unable to find '%s'", path);
+  } else {
+    file.open(path, READ, 50);
+    const uint32_t size = file.fileSize();
+    if (size == 0) {
+      std::snprintf(message, sizeof message, "Error reading from '%s'", path);
+      GeneralMsg(message);
+      return nullptr;
+    }
+    auto* gif = static_cast<uint8_t*>(guiHeap->malloc(size));
+    if (gif) {
+      file.read(gif, size);
+      file.close();
+      // FIX (A): the colors start at 0; a GIF of fewer than 256 colors left the rest of the original's local as
+      // the stack held it.
+      uint8_t colors[0x300] = {};
+      VFX_GIF_palette(gif, colors, size);
+      guiHeap->free(gif);
+      auto* logical = static_cast<gdi::LogPalette*>(guiHeap->malloc(0x408));
+      if (!logical) return nullptr;  // FIX (A): no memory; the original writes through null
+      fillLogPalette(logical, colors, 2);
+      gdi::Palette* palette = gdi::CreatePalette(logical);  // FIX (A), the stand-in
+      guiHeap->free(logical);
+      return palette;
+    }
+    std::snprintf(message, sizeof message, "Error allocating memory for '%s'", path);
+  }
+  GeneralMsg(message);
+  return nullptr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006102f0 ?CreatePaletteFromRAM@@YAPAUHPALETTE__@@PAX@Z (CreatePaletteFromRAM)
+// A palette for GDI from 256 colors of 6 bits.
+gdi::Palette* CreatePaletteFromRAM(const void* colors) { return paletteFromColors(colors, 2); }
+
+// MCX.EXE 2.99.7.2601 @ 0x00610380 ?CreateSmackPaletteFromRAM@@YAPAUHPALETTE__@@PAX@Z (CreateSmackPaletteFromRAM)
+// The same from 8-bit colors (a movie's).
+gdi::Palette* CreateSmackPaletteFromRAM(const void* colors) { return paletteFromColors(colors, 0); }
+
+// MCX.EXE 2.99.7.2601 @ 0x00612a60 ?GetPaletteFromArt@@YAPAUVFX_RGB@@PAD@Z (GetPaletteFromArt)
+// A TGA's color map (artPath + name, else the name as given), in 6 bits, in a new systemHeap block; nullptr when
+// the file can't be read (after GeneralMsg) or there is no memory.
+VFX_RGB* GetPaletteFromArt(const char* name) {
+  File file;
+  char path[252];
+  char message[256];
+  std::snprintf(path, sizeof path, "%s%s", artPath, name);  // FIX (A), as activatePaletteFromTGA
+  if (file.open(path, READ, 50) != 0) {
+    std::snprintf(path, sizeof path, "%s", name);
+    if (file.open(path, READ, 50) != 0) {
+      std::snprintf(message, sizeof message, "Error reading '%s'", path);
+      GeneralMsg(message);
+      return nullptr;
+    }
+  }
+  const uint32_t size = file.fileSize();
+  if (size == 0) {
+    std::snprintf(message, sizeof message, "Error reading '%s'", path);
+    GeneralMsg(message);
+    return nullptr;
+  }
+  auto* tga = static_cast<uint8_t*>(systemHeap->malloc(size));
+  if (!tga) return nullptr;
+  file.read(tga, size);
+  file.close();
+  auto* rgb = static_cast<VFX_RGB*>(systemHeap->malloc(0x300));
+  if (rgb) tgaColorMap(tga, size, rgb);  // FIX (A): no memory, nothing written (the original writes through null)
+  systemHeap->free(tga);
+  return rgb;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00610b30 ?parseCommandLine@@YAJPADJ0J@Z (parseCommandLine)
+// The command line's word numbered index into word (size bytes with its end): its length; 0 with none; -1 (and
+// word empty) when it doesn't fit. Never called; preserved (ParseCommandLine splits the line itself).
+int32_t parseCommandLine(const char* line, int32_t index, char* word, int32_t size) {
+  while (*line == ' ' || *line == '\t') ++line;
+  // Quirk (kept): the spaces after a skipped word aren't skipped, so every index past 0 gives the second word
+  // (docs/discoveries.md). A negative index counts round through 2^32 first.
+  if (index != 0) {
+    uint32_t n = 0;
+    do {
+      if (*line == '\0') break;
+      while (*line != ' ' && *line != '\t' && *line != '\0') ++line;
+      ++n;
+    } while (n != uint32_t(index));
+  }
+  if (*line == '\0') {
+    *word = '\0';
+    return 0;
+  }
+  while (*line == ' ' || *line == '\t') ++line;
+  const char* end = line;
+  while (*end != ' ' && *end != '\t' && *end != '\0') ++end;
+  const int32_t count = int32_t(end - line);
+  if (count < size) {
+    std::strncpy(word, line, size_t(count));
+    word[count] = '\0';
+    return count;
+  }
+  *word = '\0';
+  return -1;
+}
+
+ScrollHooks scrollHooks;
+
+// MCX.EXE 2.99.7.2601 @ 0x00611cd0 ?ScrollScreen@@YAXXZ (ScrollScreen)
+// Each frame of a mission (scrollCallback, set by InterfaceObject::StartScenario), from its fifth turn: the view
+// scrolled by the keys' direction, or by the cursor outside the screen's scroll box (at once, then after the
+// interface's wait), at the interface's speed (halved at full size) for the frame's length; the view window's point
+// kept on the same place of the map. Then the tactical map scrolled by its direction. docs/gui.md, "ScrollScreen".
+void ScrollScreen() {
+  Camera* camera = nullptr;
+  const int32_t left = application->scrollLeft, top = application->scrollTop;
+  const int32_t right = application->scrollRight, bottom = application->scrollBottom;
+  if (!events.theInterface) return;
+  if (events.scenario && events.turn < 5) return;
+  const InterfaceScroll in = scrollHooks.interfaceScroll ? scrollHooks.interfaceScroll() : InterfaceScroll{};
+  int16_t speed = in.viewSpeed;
+  if (scrollHooks.mainCamera) camera = scrollHooks.mainCamera();
+  int32_t dx = 0, dy = 0;
+  if (camera) {
+    if (camera->cameraScale == 100) speed = int16_t(speed / 2);
+    const float step = float(double(shell.frameLength) * double(14.999999f) * double(int32_t(speed)));
+    const int32_t forward = crt_ftol(double(step)), back = crt_ftol(-double(step));
+    bool move = true;
+    if (in.viewDirection == -1) {
+      int32_t x = 0, y = 0;
+      winput::cursorPos(&x, &y);  // GetCursorPos and MapWindowPoints (FIX (A), docs/input.md)
+      // PtInRect: the right and bottom edges outside.
+      if (left <= x && x < right && top <= y && y < bottom) {
+        shell.scrollWait = 0;
+        move = false;
+      } else {
+        if (shell.scrollWait == 0) {
+          shell.scrollWait = ::display.tickCount();  // FIX (A): GetTickCount through the display layer
+        } else if (uint32_t(int32_t(in.edgeWait)) + shell.scrollWait > ::display.tickCount()) {
+          move = false;
+        }
+        if (move) {
+          if (x < left)
+            dx = back;
+          else if (x > right)
+            dx = forward;
+          if (y < top)
+            dy = back;
+          else if (y > bottom)
+            dy = forward;
+        }
+      }
+    } else {
+      switch (in.viewDirection) {
+        case 0: dy = back; break;
+        case 1: dx = forward, dy = back; break;
+        case 2: dx = forward; break;
+        case 3: dx = dy = forward; break;
+        case 4: dy = forward; break;
+        case 5: dx = back, dy = forward; break;
+        case 6: dx = back; break;
+        case 7: dx = dy = back; break;
+        default: move = false; break;
+      }
+    }
+    if (move && (dx != 0 || dy != 0)) {
+      // FIX (A): a camera with no view window (the original reads through null; mainHolder's always has one).
+      vector_2d* point = scrollHooks.viewPoint ? scrollHooks.viewPoint(camera) : nullptr;
+      vector_3d world{};
+      if (point) camera->inverseProject(*point, world);
+      camera->scrollCamera(dx, dy);
+      if (point) {
+        const vector_3d at = camera->position;
+        const double half = camera->cameraScale == 1 ? 0.5 : 1.0;
+        const float y0 = float(double(world.y) - double(at.y));
+        const float z0 = float(double(world.z) - double(at.z));
+        const float a = float((double(world.x) - double(at.x)) * half);
+        const float b = float(double(y0) * half);
+        const double c = half * double(z0);
+        point->x = float(double(b) * double(camera->projCos) + double(a) * double(camera->projCos) +
+                         double(camera->halfWidth));
+        point->y = float(double(a) * double(camera->projSin) + double(camera->halfHeight) -
+                         double(b) * double(camera->projSin) - c);
+      }
+    }
+  }
+  if (!Terrain::terrainTacticalMap) return;
+  const int32_t s = in.mapStep;
+  int32_t mx = 0, my = 0;
+  switch (in.mapDirection) {
+    case 0: my = -s; break;
+    case 1: mx = s, my = -s; break;
+    case 2: mx = s; break;
+    case 3: mx = my = s; break;
+    case 4: my = s; break;
+    case 5: mx = -s, my = s; break;
+    case 6: mx = -s; break;
+    case 7: mx = my = -s; break;
+    default: return;
+  }
+  if ((mx != 0 || my != 0) && scrollHooks.scrollTacticalMap) scrollHooks.scrollTacticalMap(mx, my);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00612080 ?WndProc@@YGJPAUHWND__@@IIJ@Z (WndProc)

@@ -354,6 +354,60 @@ last byte.
   rows: with the window shrunk until the pane is 10 high or less, the original's pane scroll comes back with the
   caller's registers spoiled and the print crashes (`vfx.md`); here the pane is cleared.
 
+## The shell's palette helpers (`Asystem.cpp`, `src/gui/gdi.*`)
+
+What `Asystem.cpp` keeps for palettes and the window's desktop, ported with MC1-75. Only the first is called:
+
+- **`aSystem::activatePaletteFromTGA`** (0x615240, the logistics screens' palette changes): a TGA's color map
+  (`artPath` + the name, else the name as given) put on the screen from color 0 (`activatePalette`), and the
+  see-through tables built from it (`InitAlphaLookup`, `sprites.md`). A file it can't open or of size 0:
+  `GeneralMsg` ("Error reading '...'"). The file and the colors in `guiHeap`, freed after.
+- **`GetPaletteFromArt`** (0x612a60, never called): the same color map, kept in a new `systemHeap` block for the
+  caller.
+- **`CreatePaletteFromGIF`**, **`CreatePaletteFromRAM`**, **`CreateSmackPaletteFromRAM`** (0x610140, 0x6102f0,
+  0x610380, never called): a GDI palette for the desktop in 256-color modes, from a GIF in `palettePath`, 6-bit
+  colors or 8-bit ones (a movie's): a `LOGPALETTE` of 256 entries flagged `PC_NOCOLLAPSE`, from a `guiHeap` block of
+  0x408 bytes freed after.
+- **`createDIBSection`** (0x610070, never called): an 8-bit DIB section of the window, top row first, its
+  `BITMAPINFO` (0x428 bytes) given or taken from `guiHeap`; its colors `DIB_PAL_COLORS`, the 256 indexes 0 to 255.
+  0; 3 with no memory for the header; 2 with no bitmap.
+- **`parseCommandLine`** (0x610b30, never called; `ParseCommandLine` splits the line itself, `shell.md`): the
+  numbered word of the command line, its length; 0 past the last, -1 (and nothing) when it doesn't fit. **Quirk
+  (kept):** past a skipped word its spaces aren't skipped, so every number past 0 gives the second word.
+- **The static initializers** (0x60da40 to 0x60db10): `prevDisplayMode` from `displayMode` (0 then; nothing reads
+  it) and six timers to 0. The port's globals start zeroed; nothing is ported.
+
+GDI's palettes and DIB sections are stand-ins (`src/gui/gdi.*`, FIX (A)) that hold what Windows would have, so the
+helpers run as written. Where the original could crash, here: the names by `snprintf` (its `sprintf` ran a long name
+on past 252 bytes, 128 for the GIF); a TGA shorter than its color map reads the missing bytes as 0; no memory for the
+colors or the palette, nothing more is done (the original writes through null); a GIF of fewer than 256 colors gives
+0 for the rest (the original left what the stack held).
+
+## ScrollScreen (`Asystem.cpp`)
+
+`scrollCallback`, each frame of a mission (`InterfaceObject::StartScenario` sets it), from the scenario's fifth
+turn and only with `theInterface`:
+
+1. **The view.** With `mainHolder`'s camera: its direction from the interface (+0x10: 0 up, clockwise on to 7
+   up-left), or with none (-1) from the cursor. A cursor inside the screen's scroll box (`scrollLeft` to
+   `scrollBottom`, its right and bottom edges outside) clears `scrollWait`. Outside it, the first frame moves at once
+   and sets `scrollWait` to the clock; after that the view waits until the interface's edge wait (+0xae, 500 ms) has
+   passed since then, and moves every frame. A cursor on the box's right or bottom edge itself starts the wait but
+   moves nothing (the step is taken only past the edge): with `setScrollRect`'s box (1 to the width or height
+   less 4) the left and top scroll from the last pixel only, the right and bottom from the last three.
+2. **The step:** the interface's speed (+0xaa, 4) times the frame's length times 15, halved at full size
+   (`cameraScale` 100), each way by `scrollCamera` (`camera.md`). The view window's point (its +0x4c0) is projected back
+   onto the map first and put back after, so it stays on the same place of the ground.
+3. **The tactical map:** by its own direction (+0x14), the map step (+0xac, 1) each way (`TacticalMap::scrollMap`).
+
+What it reads of `InterfaceObject` (the interface's fields, `mainHolder`'s camera, the view window's point, the
+tactical map's scroll) comes through `scrollHooks` until step 5 ports it. The cursor and the clock are
+`winput::cursorPos` and the display layer's tick count (FIX (A)). **FIX (A):** a camera with no view window moves
+with no point to keep (the original reads through null; `mainHolder`'s always has one).
+
+ScrollScreen isn't on screen yet: its window test waits for `InterfaceObject`, and the debug start's map view
+(`shell.md`) uses its own scroll.
+
 ## Logistics objects (`lport.cpp`, `src/logistics/lport.*`)
 
 The logistics screens draw into ports of their own, made in the logistics heap (`globalLogPtr`'s heap at +0x23c,
@@ -498,6 +552,22 @@ A line of text drawn in its depth's turn in each frame's draw list: `drawlist.md
   pane 10 high (its thumb below the bar), one resized from 60 to 120, a first child 0 high, the heap full, short and
   header-only pictures, a 300-character name, a zero-high bar tile, an `lObject` given a port. The heap is walked
   after, with only the kept quirk's leaked file left in use.
+- **`diff_shell_palettes`** (`tests/differential/test_shell_palettes.py`, about 100 seconds; seed 75, 300 calls by
+  default): the shell's palette helpers on both sides with the heaps, the paths and the files the same: TGA files
+  (the first one huge) through `activatePaletteFromTGA` and `GetPaletteFromArt`, GIFs, 6- and 8-bit colors, DIB
+  sections of random sizes with and without a header, and command lines with random numbers. After each: the
+  result, `GeneralMsg`'s text, the palette held for the next frame, the see-through tables, what GDI's stand-ins were
+  given, and `guiHeap` and `systemHeap` byte for byte (a free block's contents past its header left out: the original
+  reads `AlphaPal.ini` through a block it frees). **Left out:** what the port guards (`gui_shell_leftover_guards`),
+  and a negative word number (counted round 2^32 on both sides, too long for the emulator).
+- **`diff_scroll_screen`** (`tests/differential/test_scroll_screen.py`, about 10 seconds; seed 75, 3000 steps):
+  ScrollScreen on `drawing.py`'s camera over two real maps (Achilles and m0506), with the interface's directions,
+  speeds and wait, the scroll box, the turn, the cursor (inside, on and past each edge), the clock and `scrollWait`
+  random each step, and no holder or no camera at times. After each: `scrollWait`, the tactical map's scrolls, the
+  camera and the view window's point, bit for bit. **Left out:** a camera with no view window.
+- **`gui_shell_leftover_guards`** (`tests/test_gui.cpp`, in `mcgtests`, run under the address sanitizer too): a TGA
+  of 0x20 bytes, the heap full at each block, 300-character names, a GIF of 2 colors and ScrollScreen with no view
+  window, with what the original would have written checked.
 - **`mcg_shows_a_scroll_pane`** (`tests/test_window.cpp`): a scroll pane on the debug start's screen with content 400
   high in color bands. With SDL's mouse the thumb is dragged down 34 rows (the scroll at 50%), then the bar under it
   clicked (a page, the scroll at its largest, 75%). The screenshot's pane matches the content's last 100 rows and the

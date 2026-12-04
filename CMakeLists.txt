@@ -185,6 +185,7 @@ add_library(mcgcore STATIC
   src/gui/atimer.cpp
   src/gui/updisp.cpp
   src/gui/display.cpp
+  src/gui/gdi.cpp
   src/gui/instance.cpp
   src/gui/debugstart.cpp
   src/gui/events.cpp

@@ -12,6 +12,9 @@ class aCallback;
 class aButton : public aObject {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x4c8); }
+  // MCX.EXE 2.99.7.2601 @ 0x006167f0 ??_EaButton@@UAEPAXI@Z (aButton::`vector deleting destructor'): aObject's
+  // destructor alone.
+  ~aButton() override = default;
   // The vtable: aObject's 77 slots with these over them, then five of its own.
   // MCX.EXE 2.99.7.2601 @ 0x006097c0 ?init@aButton@@UAEJJJJJPAD@Z (aButton::init)
   int32_t init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name = nullptr) override;

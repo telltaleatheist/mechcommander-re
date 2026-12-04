@@ -66,6 +66,7 @@ TEST(diff_gui) { EXPECT(run_script("test_gui.py")); }
 TEST(diff_widgets) { EXPECT(run_script("test_widgets.py")); }
 TEST(diff_widget_boxes) { EXPECT(run_script("test_widget_boxes.py")); }
 TEST(diff_logistics_panes) { EXPECT(run_script("test_logistics_panes.py")); }
+TEST(diff_shell_palettes) { EXPECT(run_script("test_shell_palettes.py")); }
 TEST(diff_vfx_math) { EXPECT(run_script("test_vfx_math.py")); }
 TEST(diff_ellipses_scroll) { EXPECT(run_script("test_ellipses_scroll.py")); }
 TEST(diff_shape_transform) { EXPECT(run_script("test_shape_transform.py")); }
@@ -84,6 +85,7 @@ TEST(diff_terrain_all) { EXPECT(run_script("test_terrain_all.py")); }
 TEST(diff_camera) { EXPECT(run_script("test_camera.py")); }
 TEST(diff_camera_render) { EXPECT(run_script("test_camera_render.py")); }
 TEST(diff_camera_list) { EXPECT(run_script("test_camera_list.py")); }
+TEST(diff_scroll_screen) { EXPECT(run_script("test_scroll_screen.py")); }
 TEST(diff_terrain_draw) { EXPECT(run_script("test_terrain_draw.py")); }
 TEST(diff_terrain_draw_all) { EXPECT(run_script("test_terrain_draw_all.py")); }
 TEST(diff_move) { EXPECT(run_script("test_move.py")); }

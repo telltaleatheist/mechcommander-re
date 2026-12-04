@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "Camera/camera.h"
+#include "Color/Color.h"
 #include "Lib/Heap.h"
 #include "Lib/writefolder.h"
 #include "abl/abldbug.h"
@@ -26,6 +28,7 @@
 #include "gui/awindow.h"
 #include "gui/display.h"
 #include "gui/events.h"
+#include "gui/gdi.h"
 #include "gui/scrlpane.h"
 #include "logistics/lport.h"
 #include "main.h"
@@ -764,6 +767,161 @@ TEST(gui_logistics_guards) {
   logisticsHeap = nullptr;
   guiFonts.blackFont = savedFont;
   std::memcpy(artPath, savedArt, sizeof artPath);
+  std::filesystem::current_path(savedDir);
+  assertHooks = savedHooks;
+}
+
+namespace {
+void writeBytes(const std::string& path, const std::vector<uint8_t>& d) {
+  std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(d.data()), std::streamsize(d.size()));
+}
+
+// The heap filled but for one free block of `room` bytes; the blocks to give back.
+std::vector<void*> fillBut(UserHeap* h, uint32_t room) {
+  void* kept = h->malloc(room);
+  std::vector<void*> fill;
+  for (uint32_t size = 0x10000; size >= 8; size /= 2)
+    while (void* b = h->malloc(size)) fill.push_back(b);
+  h->free(kept);
+  return fill;
+}
+void giveBack(UserHeap* h, std::vector<void*>& fill) {
+  for (void* b : fill) h->free(b);
+  fill.clear();
+}
+}  // namespace
+
+// The shell's leftovers (MC1-75) where the original runs off its memory, guarded (FIX (A), docs/fixes.md): a TGA
+// shorter than its color map; no memory for the colors (a TGA's, a GIF's palette, a DIB's header); names too long for
+// the path buffers; a GIF of fewer than 256 colors; ScrollScreen's camera with no view window.
+TEST(gui_shell_leftover_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_shell_leftover_guards";
+  std::filesystem::create_directories(dir);
+  setWriteFolder(dir);
+  static int asserts = 0;
+  asserts = 0;
+  const AssertHooks savedHooks = assertHooks;
+  assertHooks.showDialog = [](const char*, uint32_t) {
+    ++asserts;
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+  };
+  char savedArt[sizeof artPath], savedPalettes[sizeof palettePath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  std::memcpy(savedPalettes, palettePath, sizeof palettePath);
+  artPath[0] = palettePath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  UserHeap* const savedSystem = systemHeap;
+  systemHeap = new UserHeap;
+  EXPECT(systemHeap->init(0x100000, "SystemHeap") == 0);
+  writeBytes("AlphaPal.ini", {'#', '\n'});
+  uint8_t* const savedRgb = shell.paletteRgb;
+  shell.paletteRgb = nullptr;
+  const uint32_t guiLeft = guiHeap->totalCoreLeft(), systemLeft = systemHeap->totalCoreLeft();
+
+  // A TGA of 0x20 bytes (0xfc each): colors 0 to 3 whole, color 4 its green and blue (its red at 0x20 past the
+  // file: 0), the rest 0.
+  writeBytes("short.tga", std::vector<uint8_t>(0x20, 0xfc));
+  application->activatePaletteFromTGA("short.tga");
+  EXPECT(shell.paletteRgb != nullptr && shell.globalEntries == 0x100);
+  std::vector<uint8_t> want(0x300, 0);
+  std::fill(want.begin(), want.begin() + 12, uint8_t(0x3f));
+  want[13] = want[14] = 0x3f;
+  EXPECT(std::memcmp(shell.paletteRgb, want.data(), 0x300) == 0);
+  VFX_RGB* art = GetPaletteFromArt("short.tga");
+  EXPECT(art != nullptr && std::memcmp(art, want.data(), 0x300) == 0);
+  systemHeap->free(art);
+  EXPECT(asserts == 0);
+
+  // No room for the colors once the file's read (a TGA of 0x400 in the last block): nothing more; the palette held
+  // stays as it was, the file's block given back.
+  writeBytes("full.tga", std::vector<uint8_t>(0x400, 0x80));
+  std::vector<uint8_t> held(shell.paletteRgb, shell.paletteRgb + 0x300);
+  std::vector<void*> fill = fillBut(guiHeap, 0x400);
+  const uint32_t guiFull = guiHeap->totalCoreLeft();
+  application->activatePaletteFromTGA("full.tga");
+  EXPECT(guiHeap->totalCoreLeft() == guiFull);
+  EXPECT(std::memcmp(shell.paletteRgb, held.data(), 0x300) == 0);
+  // A GIF of 0x320 bytes: no room for its palette's 0x408 (nullptr); 256 colors from memory, none; a DIB's header
+  // none (3).
+  std::vector<uint8_t> gif(0x320, 0x40);
+  gif[0xa] = 0x87;
+  writeBytes("full.gif", gif);
+  EXPECT(CreatePaletteFromGIF("full.gif") == nullptr);
+  EXPECT(guiHeap->totalCoreLeft() == guiFull);
+  EXPECT(CreatePaletteFromRAM(gif.data()) == nullptr && CreateSmackPaletteFromRAM(gif.data()) == nullptr);
+  gdi::BitmapInfo* info = nullptr;
+  gdi::Bitmap* bitmap = nullptr;
+  uint8_t* bits = nullptr;
+  EXPECT(createDIBSection(8, 8, info, bitmap, bits) == 3 && info == nullptr);
+  giveBack(guiHeap, fill);
+  fill = fillBut(systemHeap, 0x400);
+  EXPECT(GetPaletteFromArt("full.tga") == nullptr);
+  giveBack(systemHeap, fill);
+  EXPECT(asserts == 0);
+
+  // Names longer than the paths' 252 and 128 bytes: cut, not found (GeneralMsg's report each), nothing read.
+  const std::string longName(300, 'n');
+  application->activatePaletteFromTGA(longName.c_str());
+  EXPECT(GetPaletteFromArt(longName.c_str()) == nullptr);
+  EXPECT(CreatePaletteFromGIF(longName.c_str()) == nullptr);
+  EXPECT(asserts == 3);
+
+  // A GIF of 2 colors: the other 254 are 0 (each with its flag 4).
+  std::vector<uint8_t> two(0x40, 0);
+  two[0xa] = 0x80;
+  for (int k = 0; k < 6; ++k) two[0xd + k] = uint8_t(4 * (k + 1));
+  writeBytes("two.gif", two);
+  gdi::Palette* pal = CreatePaletteFromGIF("two.gif");
+  EXPECT(pal != nullptr && pal->count == 0x100);
+  if (pal) {
+    const uint8_t first[8] = {4, 8, 12, 4, 16, 20, 24, 4};
+    EXPECT(std::memcmp(pal->entries.data(), first, 8) == 0);
+    bool rest = true;
+    for (size_t i = 2; i < 0x100; ++i)
+      rest = rest && pal->entries[i * 4] == 0 && pal->entries[i * 4 + 1] == 0 && pal->entries[i * 4 + 2] == 0 &&
+             pal->entries[i * 4 + 3] == 4;
+    EXPECT(rest);
+    gdi::DeleteObject(pal);
+  }
+
+  // ScrollScreen's camera with no view window: the camera scrolls (right), no point kept.
+  static Camera camera;
+  camera = Camera{};
+  camera.init();
+  camera.cameraScale = 1;
+  void* const savedInterface = events.theInterface;
+  ScenarioStandIn* const savedScenario = events.scenario;
+  static int interfaceStandIn;
+  events.theInterface = &interfaceStandIn;
+  events.scenario = nullptr;
+  const float savedFrame = shell.frameLength;
+  shell.frameLength = 0.1f;
+  scrollHooks.interfaceScroll = [] {
+    InterfaceScroll s;
+    s.viewDirection = 2;
+    s.viewSpeed = 10;
+    return s;
+  };
+  scrollHooks.mainCamera = [] { return &camera; };
+  scrollHooks.viewPoint = [](Camera* c) -> vector_2d* { return c->window ? reinterpret_cast<vector_2d*>(1) : nullptr; };
+  ScrollScreen();
+  EXPECT(camera.position.x != 0.0f);
+  scrollHooks = ScrollHooks{};
+  shell.frameLength = savedFrame;
+  events.theInterface = savedInterface;
+  events.scenario = savedScenario;
+
+  guiHeap->free(shell.paletteRgb);
+  shell.paletteRgb = savedRgb;
+  EXPECT(guiHeap->totalCoreLeft() == guiLeft);
+  EXPECT(systemHeap->totalCoreLeft() == systemLeft);
+  systemHeap->destroy();
+  delete systemHeap;
+  systemHeap = savedSystem;
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::memcpy(palettePath, savedPalettes, sizeof palettePath);
   std::filesystem::current_path(savedDir);
   assertHooks = savedHooks;
 }

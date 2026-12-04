@@ -1010,3 +1010,14 @@ of. The game has only the one, so it never shows.
 What it costs each weight class to cross an overlay (a road, a bridge, a gate) is read from a table of 75 overlays.
 A map with a higher overlay number reads its cost from the memory after the table. The rebuild keeps the 75 and
 answers 0 past them. The game's own maps stay inside.
+
+## Scrolling the map in a mission
+
+- Moving the cursor to the screen's edge scrolls the view one step at once, then stops for half a second before it
+  goes on scrolling.
+- The edges that scroll aren't the same size: on the left and at the top only the very last pixel scrolls, on the
+  right and at the bottom the last three do. The fourth pixel from the right or the bottom scrolls nothing, but it
+  starts the half-second wait, so going on to the edge from there misses the first quick step.
+- At full size the view scrolls at half the speed it has zoomed out.
+- An unused helper in the game for reading the command line word by word gives the second word for any word asked
+  for past the first.
