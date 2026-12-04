@@ -2,15 +2,25 @@
 // movie on the screen (docs/movies.md).
 #include "gui/awindow.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 #include "Camera/camera.h"
+#include "Engine/font.h"
+#include "Lib/File.h"
 #include "Lib/Heap.h"
+#include "Lib/Packet.h"
 #include "Lib/aError.h"
+#include "Lib/cvmath.h"
 #include "Smacker/smacker.h"
+#include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
+#include "Vfx/canvas.h"
+#include "Vfx/sprites.h"
 #include "Vfx/vfx.h"
 #include "crt/ftol.h"
+#include "crt/rand.h"
 #include "gui/afont.h"
 #include "gui/aport.h"
 #include "gui/asystem.h"
@@ -994,6 +1004,278 @@ void aWindowBar::PlaceButtons() { placeButtons(this, maxLength, count, buttons, 
 // MCX.EXE 2.99.7.2601 @ 0x0061b920 (the file's static initializer, Awindow.cpp line 1552), which jumps to
 // MCX.EXE 2.99.7.2601 @ 0x0061b930 (FUN_0061b930): a bare ret, a file-scope object with nothing to construct.
 // Nothing to port.
+
+// The start-up animation (never made; preserved). docs/gui.md, "The start-up animation".
+
+int32_t satPos[12][2];
+int32_t noiseSample = 0;
+
+aStartupWindow::aStartupWindow() {
+  bunkerShapes = nullptr;
+  step = 0;
+  static const int32_t points[12][2] = {{0x12f, 0x196}, {0x14e, 0x17f}, {0x17e, 0x150}, {0x1eb, 0x71},
+                                        {0x14e, 0x17f}, {0x17e, 0x150}, {0x193, 0x138}, {0x1a3, 0x125},
+                                        {0x1ec, 0x8a},  {0x1e6, 0xa9},  {0x1ec, 0x8a},  {0x1eb, 0x71}};
+  std::memcpy(satPos, points, sizeof satPos);
+}
+
+// Its three shape tables freed (malloc's), aObject's destroy, then taken off the screen.
+void aStartupWindow::destroy() {
+  for (uint8_t* table : {bunkerShapes, uplinkShapes, staticShapes})
+    if (table) sprites::forgetTable(table);
+  std::free(bunkerShapes);
+  bunkerShapes = nullptr;
+  std::free(uplinkShapes);
+  uplinkShapes = nullptr;
+  std::free(staticShapes);
+  staticShapes = nullptr;
+  aObject::destroy();
+  if (events.screenWindow) events.screenWindow->removeChild(this);  // FIX (A): no screen, nothing to leave
+}
+
+namespace {
+// An art.pak packet read whole into a malloc block: 0 and the block; -1 with no memory (the block nullptr); else
+// seekPacket's or open's error.
+int32_t readArtPacket(File& file, int32_t packet, uint8_t*& into) {
+  int32_t result = artFile->seekPacket(packet);
+  if (result != 0) return result;
+  result = file.open(artFile, artFile->getPacketSize(), 0x32);
+  if (result != 0) return result;
+  into = static_cast<uint8_t*>(std::malloc(file.fileSize()));
+  if (!into) return -1;
+  file.read(into, file.fileSize());
+  sprites::registerTable(into, file.fileSize());  // the shape draws' bounds (Vfx/canvas.h)
+  file.close();
+  return 0;
+}
+}  // namespace
+
+// The three shape tables, art.pak's packets 0x2d, 0x2e and 0x2f, and the satellite (0 to 11). 0; -1 with no memory
+// for one, else the packet file's error (the tables read before it kept).
+int32_t aStartupWindow::setup() {
+  File file;
+  int32_t result = readArtPacket(file, 0x2d, bunkerShapes);
+  if (result != 0) return result;
+  if ((result = readArtPacket(file, 0x2e, uplinkShapes)) != 0) return result;
+  if ((result = readArtPacket(file, 0x2f, staticShapes)) != 0) return result;
+  field4bc = 0;
+  satellite = RandomNumber(12);
+  return 0;
+}
+
+// Each row of its frame's window, from the top: 30 in 100 random dark pixels (0 to 31) across its width; else half
+// of those left a copy of a random row. Quirk (kept): the rows are the window's (the screen's, from its top left),
+// a row the object's width long, so it lands right only on a window of the screen's width at 0, 0.
+void aStartupWindow::doStatic() {
+  for (int32_t row = 0; row < height(); ++row) {
+    if (RollDice(0x1e) != 0) {
+      for (int32_t x = 0; x < width(); ++x) {
+        const uint32_t color = uint32_t(crt_rand()) & 0x1f;
+        AG_pixel_write(frame(), x, row, color);
+      }
+    } else if (RollDice(0x32) != 0) {
+      WINDOW* window = frame()->window;
+      uint8_t* to = window->buffer + width() * row;
+      const int32_t from = RandomNumber(height());
+      const int32_t w = width();
+      // FIX (A): only within the window's pixels (an object bigger than its window copied past them).
+      const int64_t size = int64_t(window->x_max + 1) * (window->y_max + 1);
+      if (int64_t(w) * (std::max(row, from) + 1) <= size) std::memmove(to, window->buffer + from * w, size_t(w));
+    }
+  }
+}
+
+// The static wiped (the frame to color 0).
+void aStartupWindow::endStatic() { VFX_pane_wipe(frame(), 0); }
+
+// One step of the script (step, then counted on), only while it shows and, hidden, still sliding, and with a sound
+// system. The steps' sounds: 0x10 a click (each piece of text and line), 0x0f a dot, 0x11 the first and "GO", 0x20
+// the static's start, 0x21 the static's hiss. From step 0xaa: static (1 in 10), or 3 in 10 of the rest the static
+// under the second static picture. A table setup never read (null) draws nothing: the shape draws read only
+// registered tables (Vfx/canvas.h; the original read through null).
+void aStartupWindow::display() {
+  if (showing == 0) return;
+  if (IsHidden() != 0 && slide == 0) return;
+  const int32_t now = step++;
+  SoundSystem* sounds = soundSystem;
+  Font* font = lineFont;
+  if (!sounds) return;
+  int32_t sample = 0x10;
+  // lineFont plain (scale 1) or big (1.6, its sizes scaled).
+  auto plain = [&] {
+    font->scale = 1.0f;
+    font->scaled = 0;
+  };
+  auto big = [&] {
+    font->scale = 1.6f;
+    font->scaled = 1;
+  };
+  const int32_t satX = satPos[satellite][0], satY = satPos[satellite][1];
+  // A piece of text at the pen's place past x (the pen then past it); first: at x, the pen its width.
+  auto first = [&](int32_t x, int32_t y, const char* text) {
+    plain();
+    font->print(x, y, text, 0xfd, frame());
+    pen = font->printWidth(text, 0);
+  };
+  auto next = [&](int32_t x, int32_t y, const char* text, const char* measured) {
+    plain();
+    const int32_t at = pen;
+    font->print(at + x, y, text, 0xfd, frame());
+    pen = font->printWidth(measured, 0) + at;
+  };
+  auto last = [&](int32_t x, int32_t y, const char* text) {  // the pen left where it was
+    plain();
+    font->print(pen + x, y, text, 0xfd, frame());
+  };
+  // The bunker, its antenna's dot and the line to its name, the name and "Uplinking...", the link to the satellite
+  // and on along its height to the left.
+  auto bunker = [&] {
+    AG_shape_draw(frame(), bunkerShapes, 0, 0x140, 0xf0);
+    AG_ellipse_fill(frame(), 0x10a, 0xe5, 3, 3, 0xfd);
+    VFX_line_draw(frame(), 0x10a, 0xe5, 0x1c1, 400, 0, 0xfd);
+    plain();
+    font->print(0x1c2, 0x18b, "Forward Command Bunker", 0xfd, frame());
+    big();
+    font->print(0x1c2, 0x19f, "Uplinking...", 0xfc, frame());
+    VFX_line_draw(frame(), 0x10a, 0xe5, satX, satY, 0, 0xfe);
+    VFX_line_draw(frame(), satX, satY, 10, satY, 0, 0xfd);
+  };
+  if (now + 1 >= 0xab) {
+    // Case 0xae of the step's switch is this one's tail (doStatic, the second picture), reached only from here.
+    if (RollDice(10) != 0) {
+      doStatic();
+      AG_shape_draw(frame(), staticShapes, 0, 0x140, 0xf0);
+    } else if (RollDice(0x1e) != 0) {
+      sounds->update();
+      doStatic();
+      AG_shape_draw(frame(), staticShapes, 1, 0x140, 0xf0);
+    }
+    return;
+  }
+  switch (now) {
+    case 0x00:
+      AG_shape_draw(frame(), bunkerShapes, 0, 0x140, 0xf0);
+      sample = 0x11;
+      break;
+    case 0x09:
+      AG_ellipse_fill(frame(), 0x10a, 0xe5, 3, 3, 0xfd);
+      sample = 0x0f;
+      break;
+    case 0x13: VFX_line_draw(frame(), 0x10a, 0xe5, 0x1c1, 400, 0, 0xfd); break;
+    // "Forward Command Bunker", two letters a step.
+    case 0x1d:
+      pen = 0;
+      first(0x1c7, 0x18b, "Fo");
+      break;
+    case 0x1e: next(0x1c7, 0x18b, "rw", "rw"); break;
+    case 0x1f: next(0x1c7, 0x18b, "ar", "ar"); break;
+    case 0x20:
+    case 0x24: next(0x1c7, 0x18b, "d ", "d "); break;
+    case 0x21: next(0x1c7, 0x18b, "Co", "Co"); break;
+    case 0x22: next(0x1c7, 0x18b, "mm", "mm"); break;
+    case 0x23: next(0x1c7, 0x18b, "an", "an"); break;
+    case 0x25: next(0x1c7, 0x18b, "Bu", "Bu"); break;
+    case 0x26: last(0x1c7, 0x18b, "nker"); break;
+    case 0x27:
+      big();
+      font->print(0x1c2, 0x19f, "Uplinking...", 0xfc, frame());
+      break;
+    case 0x31: VFX_line_draw(frame(), 0x10a, 0xe5, satX, satY, 0, 0xfe); break;
+    case 0x3b:
+      sounds->playDigitalSample(0x20, 1, nullptr, 0, 0);
+      sounds->update();
+      doStatic();
+      return;
+    case 0x3c:
+    case 0x3d:
+    case 0x3e:
+    case 0x3f:
+    case 0x40:
+    case 0x41:
+    case 0x42:
+    case 0x43:
+    case 0x44:
+      VFX_pane_wipe(frame(), 0);
+      bunker();
+      sounds->update();
+      doStatic();
+      AG_shape_draw(frame(), uplinkShapes, 0, 0x140, 0xf0);
+      return;
+    case 0x45:
+      endStatic();
+      bunker();
+      sounds->playDigitalSample(0x10, 1, nullptr, 0, 0);
+      sounds->update();
+      AG_ellipse_fill(frame(), satX, satY, 2, 2, 0xfc);
+      return;
+    // "CommSat CSM-43a" under the satellite's line. Quirk (kept): "mS" measured as "Ms".
+    case 0x4f: first(10, satY + 10, "Co"); break;
+    case 0x50: next(10, satY + 10, "mS", "Ms"); break;
+    case 0x51: next(10, satY + 10, "at", "at"); break;
+    case 0x52: next(10, satY + 10, " C", " C"); break;
+    case 0x53: next(10, satY + 10, "SM", "SM"); break;
+    case 0x54: next(10, satY + 10, "-4", "-4"); break;
+    case 0x55: next(10, satY + 10, "3a", "3a"); break;
+    // "Establishing Protocols" below it.
+    case 0x59: first(10, satY + 0x19, "Es"); break;
+    case 0x5a: next(10, satY + 0x19, "ta", "ta"); break;
+    case 0x5b: next(10, satY + 0x19, "bl", "bl"); break;
+    case 0x5c: next(10, satY + 0x19, "is", "is"); break;
+    case 0x5d: next(10, satY + 0x19, "hi", "hi"); break;
+    case 0x5e: next(10, satY + 0x19, "ng", "ng"); break;
+    case 0x5f: next(10, satY + 0x19, " P", " P"); break;
+    case 0x60: next(10, satY + 0x19, "ro", "ro"); break;
+    case 0x61: next(10, satY + 0x19, "to", "to"); break;
+    case 0x62: last(10, satY + 0x19, "cols"); break;
+    case 0x63:
+      sounds->playDigitalSample(0x10, 1, nullptr, 0, 0);
+      sounds->update();
+      return;
+    // "Establishing Downlink" below that.
+    case 0x6d: first(10, satY + 0x2d, "Es"); break;
+    case 0x6e: next(10, satY + 0x2d, "ta", "ta"); break;
+    case 0x6f: next(10, satY + 0x2d, "bl", "bl"); break;
+    case 0x70: next(10, satY + 0x2d, "is", "is"); break;
+    case 0x71: next(10, satY + 0x2d, "hi", "hi"); break;
+    case 0x72: next(10, satY + 0x2d, "ng", "ng"); break;
+    case 0x73: next(10, satY + 0x2d, " D", " D"); break;
+    case 0x74: next(10, satY + 0x2d, "ow", "ow"); break;
+    case 0x75: next(10, satY + 0x2d, "nl", "nl"); break;
+    case 0x76: last(10, satY + 0x2d, "ink"); break;
+    // The downlink: from the satellite down to the field site's dot, and a line on to its name.
+    case 0x77: VFX_line_draw(frame(), satX, satY, 0xf3, 0x101, 0, 0xfd); break;
+    case 0x81:
+      AG_ellipse_fill(frame(), 0xf3, 0x101, 5, 5, 0xfb);
+      sample = 0x0f;
+      break;
+    case 0x8b: VFX_line_draw(frame(), 0xf3, 0x101, 0x1b, 0x101, 0, 0xfd); break;
+    // "Field Site Linking..." over that line, then "GO" below it.
+    case 0x95: first(0x1b, 0x104, "Fi"); break;
+    case 0x96: next(0x1b, 0x104, "el", "el"); break;
+    case 0x97: next(0x1b, 0x104, "d ", "d "); break;
+    case 0x98: next(0x1b, 0x104, "Si", "Si"); break;
+    case 0x99: next(0x1b, 0x104, "te", "te"); break;
+    case 0x9a: next(0x1b, 0x104, " L", " L"); break;
+    case 0x9b: next(0x1b, 0x104, "in", "in"); break;
+    case 0x9c: next(0x1b, 0x104, "ki", "ki"); break;
+    case 0x9d: next(0x1b, 0x104, "ng", "ng"); break;
+    case 0x9e: last(0x1b, 0x104, "..."); break;
+    case 0x9f:
+      big();
+      font->print(0x1b, 0x113, "GO", 0xfd, frame());
+      sample = 0x11;
+      break;
+    case 0xa9:
+      noiseSample = sounds->playDigitalSample(0x21, 0, nullptr, 0, 0);
+      sounds->update();
+      doStatic();
+      AG_shape_draw(frame(), staticShapes, 0, 0x140, 0xf0);
+      return;
+    default: return;
+  }
+  soundSystem->playDigitalSample(uint32_t(sample), 1, nullptr, 0, 0);
+  soundSystem->update();
+}
 
 // The holder 8 below where it's asked for, under its title bar (w+4 by 8, 2 to the left), between its side bars and
 // above its bottom bar, the resize corner 2 past its bottom right. Quirk (kept): the left bar's init isn't checked.

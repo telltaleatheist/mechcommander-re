@@ -13,6 +13,7 @@
 #include "Color/Color.h"
 #include "Lib/Heap.h"
 #include "Lib/writefolder.h"
+#include "Sound/soundsys.h"
 #include "abl/abldbug.h"
 #include "check.h"
 #include "gui/abutton.h"
@@ -924,4 +925,37 @@ TEST(gui_shell_leftover_guards) {
   std::memcpy(palettePath, savedPalettes, sizeof palettePath);
   std::filesystem::current_path(savedDir);
   assertHooks = savedHooks;
+}
+
+// The start-up animation's crashes and overruns the original has, guarded (FIX (A), docs/fixes.md): destroyed with
+// no screen window, and its static on a window bigger than the screen (rows copied past the screen's pixels). Also
+// displayed and destroyed with no setup (no shape tables): nothing drawn, nothing freed.
+TEST(gui_startup_guards) {
+  Gui g;
+  // A sound system with the sound off: its calls return at once.
+  static SoundSystem* const quiet = new SoundSystem;
+  SoundSystem* const savedSound = soundSystem;
+  const int32_t savedUse = useSound;
+  soundSystem = quiet;
+  useSound = 0;
+  aObject* const savedScreen = events.screenWindow;
+  events.screenWindow = nullptr;
+
+  auto* s = new aStartupWindow;
+  EXPECT(s->bunkerShapes == nullptr && s->uplinkShapes == nullptr && s->staticShapes == nullptr);
+  EXPECT(s->init(0, 0, 100, 100) == 0);
+  // Displays with no tables: the first picture, the static's start and the static after.
+  for (int32_t state : {0, 0xa9, 0xab}) {
+    s->setState(state);
+    for (int32_t k = 0; k < 6; ++k) s->display();
+  }
+  // The static on a window bigger than the screen: only the screen's rows copied.
+  for (int32_t k = 0; k < 20; ++k) s->doStatic();
+  s->endStatic();
+  s->destroy();
+  delete s;
+
+  events.screenWindow = savedScreen;
+  useSound = savedUse;
+  soundSystem = savedSound;
 }

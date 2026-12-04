@@ -4128,7 +4128,7 @@ int32_t wgClass(aObject* o) {
                                    &typeid(aChatInput),    &typeid(aChatWindow),   &typeid(aListBox),
                                    &typeid(aComboBox),     &typeid(aFloatHelp),    &typeid(aEmptyTitleWindow),
                                    &typeid(aMessageBox),   &typeid(DebuggerWindow), &typeid(ScrollingTextWindow),
-                                   &typeid(lObject),       &typeid(ScrollPane)};
+                                   &typeid(lObject),       &typeid(ScrollPane),    &typeid(aStartupWindow)};
   for (int32_t k = 0; k < int32_t(std::size(order)); ++k)
     if (t == *order[k]) return k;
   return 99;
@@ -4415,6 +4415,7 @@ PROBE int32_t probe_wg_make(int32_t kind, int32_t x, int32_t y, int32_t w, int32
       o = t;
       break;
     }
+    case 29: o = new aStartupWindow; break;
     default: o = new aObject; break;
   }
   if (kind == 5) o->parent = events.screenWindow;
@@ -4573,6 +4574,9 @@ PROBE int32_t probe_wg_state(int32_t i, int32_t* out) {
     v.insert(v.end(), std::begin(f), std::end(f));
     v.insert(v.end(), {t->lportValue == t->fullPort, scrollPaneDrag.lastY, scrollPaneDrag.draggingThumb, scrollPaneDrag.arrowHeld});
   }
+  if (auto* t = dynamic_cast<aStartupWindow*>(o))
+    v.insert(v.end(), {t->bunkerShapes != nullptr, t->uplinkShapes != nullptr, t->staticShapes != nullptr, t->step,
+                       t->field4bc, t->pen, t->satellite});
   std::memcpy(out, v.data(), v.size() * 4);
   return int32_t(v.size());
 }
@@ -4832,11 +4836,42 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
       lPort* got = dynamic_cast<ScrollPane*>(o) ? static_cast<ScrollPane*>(o)->lport() : l->lport();
       return !got ? 0 : got == l->lportValue ? 1 : 2;
     }
+    // MC1-69's, the start-up animation's own.
+    case 123: return static_cast<aStartupWindow*>(o)->setup();
+    case 124: o->setState(a); return 0;
+    case 125: static_cast<aStartupWindow*>(o)->doStatic(); return 0;
+    case 126: static_cast<aStartupWindow*>(o)->endStatic(); return 0;
     default:  // destroyed and deleted (the game's way)
       o->destroy();
       delete o;
       return 0;
   }
+}
+
+// MC1-69's: the start-up animation's globals (satPos's 24, noiseSample) and the line font's scale (its bits) and
+// scaled; 27.
+PROBE int32_t probe_sw_globals(int32_t* out) {
+  std::memcpy(out, satPos, sizeof satPos);
+  out[24] = noiseSample;
+  std::memcpy(&out[25], &lineFont->scale, 4);
+  out[26] = lineFont->scaled;
+  return 27;
+}
+
+// Object i's (an aStartupWindow) shape table k (0 to 2): its first n bytes into out; 0 without one.
+PROBE int32_t probe_sw_table(int32_t i, int32_t k, uint8_t* out, int32_t n) {
+  auto* t = static_cast<aStartupWindow*>(wgObjects[size_t(i)]);
+  const uint8_t* table = k == 0 ? t->bunkerShapes : k == 1 ? t->uplinkShapes : t->staticShapes;
+  if (!table) return 0;
+  std::memcpy(out, table, size_t(n));
+  return 1;
+}
+
+// The sound system taken away (0) or given back (1).
+PROBE void probe_sw_sound(int32_t on) {
+  static SoundSystem* kept = nullptr;
+  if (!on && soundSystem) kept = soundSystem, soundSystem = nullptr;
+  if (on && kept) soundSystem = kept, kept = nullptr;
 }
 
 // MC1-74's: the logistics heap and artPath (the scroll bar's pictures under its logart\).

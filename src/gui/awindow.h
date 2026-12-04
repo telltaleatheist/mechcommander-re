@@ -319,6 +319,59 @@ void endMovie(aSmackerWindow*& movie);
 // last (written, never read).
 extern aObject* smackWindowPointer;
 
+// The start-up animation (vtable 0x0077be18, 0x4c8 bytes; never made: preserved): a full-screen script, a step each
+// display, of art.pak's shapes 0x2d to 0x2f, lines, the line font's text and sounds, then static. docs/gui.md, "The
+// start-up animation".
+class aStartupWindow : public aObject {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4c8); }
+  // MCX.EXE 2.99.7.2601 @ 0x0061b940 ??0aStartupWindow@@QAE@XZ (aStartupWindow::aStartupWindow)
+  aStartupWindow();
+  // MCX.EXE 2.99.7.2601 @ 0x0061ba70 ??_EaStartupWindow@@UAEPAXI@Z (aStartupWindow::`vector deleting destructor'):
+  // aObject's destructor only.
+  ~aStartupWindow() override = default;
+
+  // The vtable: aObject's, with these over it.
+  // MCX.EXE 2.99.7.2601 @ 0x0061baa0 ?destroy@aStartupWindow@@UAEXXZ (aStartupWindow::destroy)
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0061ba40 ?resize@aStartupWindow@@UAEXJJ@Z (aStartupWindow::resize): nothing.
+  void resize(int32_t, int32_t) override {}
+  // MCX.EXE 2.99.7.2601 @ 0x0061ba50 ?setState@aStartupWindow@@UAEXJ@Z (aStartupWindow::setState): the script's
+  // step.
+  void setState(int32_t newState) override {
+    field4bc = 0;
+    step = newState;
+  }
+  // MCX.EXE 2.99.7.2601 @ 0x0061d490 ?draw@aStartupWindow@@UAEXXZ (aStartupWindow::draw): aObject's.
+  void draw() override { aObject::draw(); }
+  // MCX.EXE 2.99.7.2601 @ 0x0061bc10 ?display@aStartupWindow@@UAEXXZ (aStartupWindow::display)
+  void display() override;
+
+  // Not virtual.
+  // MCX.EXE 2.99.7.2601 @ 0x0061d4a0 ?setup@aStartupWindow@@QAEJXZ (aStartupWindow::setup)
+  int32_t setup();
+  // MCX.EXE 2.99.7.2601 @ 0x0061bb00 ?doStatic@aStartupWindow@@QAEXXZ (aStartupWindow::doStatic)
+  void doStatic();
+  // MCX.EXE 2.99.7.2601 @ 0x0061bbf0 ?endStatic@aStartupWindow@@QAEXXZ (aStartupWindow::endStatic)
+  void endStatic();
+
+  // The fields, after aObject's. The original's constructor left +0x4b0 and +0x4b4 as its block held them (destroy
+  // frees them, setup or none); the port's objects start at 0 (heapObjectNew).
+  uint8_t* bunkerShapes = nullptr;  // +0x4ac art.pak's packet 0x2d (malloc's), drawn in the middle
+  uint8_t* uplinkShapes = nullptr;  // +0x4b0 packet 0x2e
+  uint8_t* staticShapes = nullptr;  // +0x4b4 packet 0x2f: shapes 0 and 1 over the static
+  int32_t step = 0;                 // +0x4b8 the display about to be shown, from 0
+  int32_t field4bc = 0;             // +0x4bc set to 0 (setState, setup), never read
+  int32_t pen = 0;                  // +0x4c0 the text's width so far, where the next letters go
+  int32_t satellite = 0;            // +0x4c4 setup's 0 to 11: the point in satPos the link goes to
+};
+
+// MCX.EXE 2.99.7.2601 @ 0x007ab230 ?satPos@@3PAVlong_vector_2d@@A: the twelve satellites' points (x, y), set by
+// aStartupWindow's constructor.
+extern int32_t satPos[12][2];
+// MCX.EXE 2.99.7.2601 @ 0x007ab29c ?noiseSample@@3JA: what the start-up's static sound (0x21) gave.
+extern int32_t noiseSample;
+
 // The camera's window: a holder whose panes are the views, with a title bar above it (no close button), a two-pixel
 // bar down each side and along the bottom, and the resize corner (art 0x29) at the bottom right. Vtable 0x0077bf4c,
 // 0x4d4 bytes.

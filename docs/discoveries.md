@@ -1021,3 +1021,13 @@ answers 0 past them. The game's own maps stay inside.
 - At full size the view scrolls at half the speed it has zoomed out.
 - An unused helper in the game for reading the command line word by word gives the second word for any word asked
   for past the first.
+
+## A start-up animation the game never shows
+
+The game holds a short scene it never plays: a bunker uplinking to one of 12 satellites ("Forward Command Bunker",
+"Uplinking...", "CommSat CSM-43a", "Establishing Protocols", "Establishing Downlink", "Field Site Linking...",
+"GO"), typed out two letters at a time with a click for each, lines drawn between the bunker, the satellite and the
+field site, then static with a hiss, forever. Its pictures are still in art.pak (packets 0x2d to 0x2f). The rebuild
+keeps it, unused, as the game does. In the static, rows are copied from the top left of the whole screen, so the
+scene only looks right full-screen; and one piece of "CommSat" is measured as "Ms" rather than "mS", which in the
+game's line font comes to the same width.

@@ -304,13 +304,16 @@ def normalized(trace):
 
 
 class Both:
-    def __init__(self):
-        self.probe = load_probe()
+    def __init__(self, o=None, probe=None):
+        """The sound's set-up on an emulator and probe of their own; or on another harness's `o` and `probe`
+        (test_startup_window.py: its heaps and files stay, as do its Fatal and assert stand-ins)."""
+        own = o is None
+        self.probe = probe or load_probe()
         for name, (args, res) in SIGNATURES.items():
             fn = getattr(self.probe, name)
             fn.argtypes, fn.restype = args, res
-        self.o = o = Original()
-        self.files = install(o)
+        self.o = o = o or Original()
+        self.files = install(o) if own else None
         self.clock = 0
         self.ds = DirectSound(o)
         o.stub_import(IMP_TIME, lambda o_: self.clock, 0)
@@ -331,8 +334,9 @@ class Both:
         def assert_(o_):
             if not o_.arg(0):
                 raise SystemExit(f'the original asserted: {self.cstr_at(o_.arg(2))!r}')
-        o.stub_function(FATAL, fatal)
-        o.stub_function(ASSERT, assert_)
+        if own:
+            o.stub_function(FATAL, fatal)
+            o.stub_function(ASSERT, assert_)
         self.combat_checks = 0
 
         def combat(o_):

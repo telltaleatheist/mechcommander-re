@@ -260,8 +260,43 @@ below the tab, and the tab (16 by 16, a raised box over color 0x39). Its events:
   by 32, never made by the game (preserved). **Quirk (kept):** `RemoveButton` clears the slot past the last instead
   of the last, so the last button stays listed twice; with 25 buttons that slot is the bar's `horizontal` flag.
   **FIX (A):** a negative index is refused, and 0 buttons to a row (a division by zero there) lays nothing out.
-- `aStartupWindow` is MC1-69; `aEmptyTitleWindow` and `aMessageBox::handleEvent` are below. Awindow.cpp's static
-  initializer (`0x0061b920`, `0x0061b930`) is a bare return.
+- `aStartupWindow` is the start-up animation, below; `aEmptyTitleWindow` and `aMessageBox::handleEvent` are further
+  down. Awindow.cpp's static initializer (`0x0061b920`, `0x0061b930`) is a bare return.
+
+### The start-up animation (`aStartupWindow`, preserved)
+
+A full-screen window (0x4c8 bytes, vtable `0x0077be18`) the game never makes: a "linking up" scene, one step per
+`display`, for 640 by 480. `setup` reads art.pak's packets 0x2d, 0x2e and 0x2f whole into `malloc` blocks (three
+shape tables: the bunker scene, the uplink picture, two static pictures), and picks one of 12 satellites from
+`satPos` (set by the constructor). Each `display` (while showing; hidden, only while sliding) counts the step on,
+then, with a `SoundSystem` only, draws what that step adds and plays a sound bite: 0x11 at the start and at "GO",
+0x0f for each dot, 0x10 (a click) for each line and each piece of text, 0x20 when the static starts, 0x21 the hiss.
+
+| Steps | What it adds |
+| --- | --- |
+| 0 | The bunker scene (shape 0 of 0x2d, at the middle of the screen) |
+| 9, 0x13 | The bunker's antenna dot (0x10a, 0xe5), and a line from it down to (0x1c1, 400) |
+| 0x1d to 0x26 | "Forward Command Bunker" typed two letters a step at (0x1c7, 0x18b), color 0xfd |
+| 0x27 | "Uplinking..." in the line font 1.6 times bigger, color 0xfc |
+| 0x31 | The uplink: a line from the antenna to the satellite |
+| 0x3b to 0x44 | Static (below); then each step the scene redrawn, static over it and the uplink picture (0x2e) on top |
+| 0x45 | The scene clean again, the satellite's dot |
+| 0x4f to 0x55, 0x59 to 0x62, 0x6d to 0x76 | "CommSat CSM-43a", "Establishing Protocols", "Establishing Downlink" typed under the satellite |
+| 0x77 to 0x8b | The downlink: a line to the field site (0xf3, 0x101), its dot, a line on to the left |
+| 0x95 to 0x9f | "Field Site Linking..." typed, then a big "GO" |
+| 0xa9 | The hiss starts (its number kept in `noiseSample`), static, the first static picture (0x2f's 0) |
+| 0xab on | Each display: 1 in 10 static and the first static picture; else 3 in 10 static and the second |
+
+The static (`doStatic`): row by row down the window, 3 in 10 rows get random dark pixels (0 to 31), and half of the
+rest a copy of a random row. `endStatic` wipes the window to 0. `destroy` frees the three tables and takes the
+window off the screen. **Quirks (kept):** the copied rows are the screen's, from its top left, as long as the
+window is wide (right only for a window at 0, 0 the screen's width); "CommSat"'s second piece prints "mS" but moves
+on by the width of "Ms" (the same in the line font); the step counts on with no sound system, drawing nothing; step
+0xae of the script's switch is only the static's shared tail. The original's constructor leaves two of the table
+pointers as the block held them, freed by a `destroy` before `setup`; the port's objects start at 0.
+**FIX (A):** with no screen window, `destroy` takes nothing off; a window bigger than the screen copies no rows past
+its pixels. Displayed before `setup`, the shape draws read null tables, which draw nothing here (registered tables
+only, `sprites.md`).
 
 ## Text boxes (`Atextbox.cpp`, `src/gui/atextbox.*`)
 
@@ -568,6 +603,18 @@ A line of text drawn in its depth's turn in each frame's draw list: `drawlist.md
 - **`gui_shell_leftover_guards`** (`tests/test_gui.cpp`, in `mcgtests`, run under the address sanitizer too): a TGA
   of 0x20 bytes, the heap full at each block, 300-character names, a GIF of 2 colors and ScrollScreen with no view
   window, with what the original would have written checked.
+- **`diff_startup_window`** (`tests/differential/test_startup_window.py`, about 20 seconds; seed 69, 6 runs by
+  default): the start-up animation on both sides on a 640 by 480 screen, with `diff_widget_boxes`'s fonts (the line
+  font) and `art.pak`, and the real `SoundSystem` on both (`sound.py`'s DirectSound stand-in, 0x22 made-up bites).
+  Each run seeds `rand` alike, makes the window (the whole screen, or smaller somewhere on it), reads its tables
+  (compared byte for byte) and shows it 208 displays, through the script and on into the static: the sounds ended
+  most displays, sometimes the sound system taken away, the step set back or on, `doStatic` and `endStatic` by
+  themselves, hidden and shown. After each call the object, `satPos`, `noiseSample`, the line font's size, the
+  screen's pixels, the SoundSystem's fields and channels and every DirectSound call; both heaps every 16 displays
+  and after its destroy.
+  - **Left out:** what the port guards (`gui_startup_guards` below).
+- **`gui_startup_guards`** (`tests/test_gui.cpp`, in `mcgtests`, run under the address sanitizer too): the window
+  displayed and destroyed with no `setup` and no screen window, and the static on a window bigger than the screen.
 - **`mcg_shows_a_scroll_pane`** (`tests/test_window.cpp`): a scroll pane on the debug start's screen with content 400
   high in color bands. With SDL's mouse the thumb is dragged down 34 rows (the scroll at 50%), then the bar under it
   clicked (a page, the scroll at its largest, 75%). The screenshot's pane matches the content's last 100 rows and the
