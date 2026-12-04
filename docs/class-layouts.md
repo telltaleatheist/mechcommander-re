@@ -188,6 +188,16 @@ compares their bytes, the trains' places in order and the heaps they live in.
 | `TrainListEntry` | 0xc | `TrainListEntry::operator new` (`0x0069c340`, `systemHeap`) | car, next (toward the tail), previous |
 | `TrainManager` | 0x104 | `TrainManager::operator new` (`0x0069c3a0`, `systemHeap`) | 64 trains, count +0x100 |
 
+## The ticker and the calendar (MC1-82)
+
+The port keeps the original's fields and order (`src/logistics/ticker.h` and `src/Lib/hbTime.h` give every field's
+offset); the differential tests compare them (`docs/gui.md`, "The ticker"; `docs/calendar.md`).
+
+| Class | Size | Made by | Fields |
+|---|--:|---|---|
+| `Ticker` | 0x5e0 | `Logistics::init` (`lObject::operator new`, `0x00710d40`, the logistics heap) | past `lObject`'s 0x4bc: the text (0x100 bytes) +0x4bc, scroll +0x5bc, font +0x5c0, background +0x5c4, text port +0x5c8, strip port +0x5cc, the strip's x and y +0x5d0, the text port's width +0x5d8, the strip's width +0x5dc. The port it draws into is `lObject`'s own port's field, +0x4ac |
+| `HBDate` | 6 | never made by the game | minute, hour, day, month (bytes), year (16 bits) +0x04 |
+
 ## Found along the way
 
 - **`Mover::setVelocity` (`0x0065b630`) doesn't set the velocity.** Its body is the same as `getVelocity`'s: it

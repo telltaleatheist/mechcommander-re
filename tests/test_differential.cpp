@@ -44,6 +44,7 @@ TEST(diff_file_more) { EXPECT(run_script("test_file_more.py")); }
 TEST(diff_heap) { EXPECT(run_script("test_heap.py")); }
 TEST(diff_sort) { EXPECT(run_script("test_sort.py")); }
 TEST(diff_pqueue) { EXPECT(run_script("test_pqueue.py")); }
+TEST(diff_hbdate) { EXPECT(run_script("test_hbdate.py")); }
 TEST(diff_llist) { EXPECT(run_script("test_llist.py")); }
 TEST(diff_routines) { EXPECT(run_script("test_routines.py")); }
 TEST(diff_vfx) { EXPECT(run_script("test_vfx.py")); }
@@ -68,6 +69,7 @@ TEST(diff_widget_boxes) { EXPECT(run_script("test_widget_boxes.py")); }
 TEST(diff_logistics_panes) { EXPECT(run_script("test_logistics_panes.py")); }
 TEST(diff_shell_palettes) { EXPECT(run_script("test_shell_palettes.py")); }
 TEST(diff_startup_window) { EXPECT(run_script("test_startup_window.py")); }
+TEST(diff_ticker) { EXPECT(run_script("test_ticker.py")); }
 TEST(diff_vfx_math) { EXPECT(run_script("test_vfx_math.py")); }
 TEST(diff_ellipses_scroll) { EXPECT(run_script("test_ellipses_scroll.py")); }
 TEST(diff_shape_transform) { EXPECT(run_script("test_shape_transform.py")); }

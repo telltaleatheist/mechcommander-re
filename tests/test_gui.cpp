@@ -32,6 +32,7 @@
 #include "gui/gdi.h"
 #include "gui/scrlpane.h"
 #include "logistics/lport.h"
+#include "logistics/ticker.h"
 #include "main.h"
 
 namespace {
@@ -791,6 +792,98 @@ void giveBack(UserHeap* h, std::vector<void*>& fill) {
   fill.clear();
 }
 }  // namespace
+
+// The ticker's crashes the original has, guarded (FIX (A), docs/fixes.md): text shown and events with no port to draw
+// into (setPort never called) or no font; the logistics heap full (no strip, text or background port, or a text
+// port with no pane). Then deleted, the logistics screens' pointer cleared.
+TEST(gui_ticker_guards) {
+  Gui g;
+  std::vector<uint8_t> fontData = dotFont();  // each letter 1 wide, 2 high, color 0x77
+  aFont dots;
+  dots.data = fontData.data();
+  for (int i = 0; i < 256; ++i) dots.colors[i] = uint8_t(i);
+  aFont* const savedMed = guiFonts.medWhiteFont;
+  guiFonts.medWhiteFont = &dots;
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x100000, "LogisticsHeap") == 0);
+  const uint32_t left = logisticsHeap->totalCoreLeft();
+  lPort* given = new lPort;
+  EXPECT(given->init(8, 8, -1) == 0);
+  lPort* back = new lPort;
+  EXPECT(back->init(20, 2, -1) == 0);
+  VFX_pane_wipe(back->frame(), 0xed);
+  const std::string text(30, 'A');
+  aEvent scroll = at(EVENT_TIMER, 0, 0);
+  scroll.wParam = 7;
+  aEvent mouse = at(EVENT_LEFT_DOWN, 0, 0);
+
+  // No port to draw into: the text is still drawn into its strip and scrolls; nothing is drawn past it.
+  Ticker* t = new Ticker;
+  t->init(3, 3, 20, 1, given);
+  EXPECT(t->lportValue == nullptr && t->stripPort != nullptr);
+  t->setFont(&dots);
+  t->setBackPane(back);
+  t->setString(text.c_str());
+  EXPECT(t->textWidth == 30 + 10);
+  t->handleEvent(&scroll);
+  t->handleEvent(&mouse);
+  EXPECT(t->scroll == 2);
+  const uint8_t* strip = t->stripPort->bitmap()->buffer;
+  EXPECT(std::count(strip, strip + 40, uint8_t(0x77)) > 0);
+  t->setMaxWidth(50);  // the text fits: drawn at every event, into no port
+  t->setString("short");
+  t->handleEvent(&mouse);
+  t->setString("");
+  delete t;
+
+  // No font: the text measures 0 wide, so nothing is shown and events do nothing.
+  logisticsTicker = t = new Ticker;
+  t->init(0, 0, 20, 1, given);
+  lPort* port = new lPort;
+  EXPECT(port->init(40, 10, -1) == 0);
+  t->setPort(port);
+  t->setString(text.c_str());
+  EXPECT(t->textWidth == 0 && std::strcmp(t->text, text.c_str()) == 0);
+  t->handleEvent(&scroll);
+  EXPECT(t->scroll == 0);
+  delete t;
+  EXPECT(logisticsTicker == nullptr);
+
+  // The heap full from its init on: no frame, strip, text or background port; text and events do nothing.
+  t = new Ticker;
+  t->setFont(&dots);
+  t->setPort(port);
+  std::vector<void*> fill = fillBut(logisticsHeap, 0);
+  t->init(0, 0, 20, 1, given);
+  t->setBackPane(back);
+  t->setString(text.c_str());
+  EXPECT(t->stripPort == nullptr && t->backPane == nullptr && t->textPort == nullptr && t->textWidth == 40);
+  t->handleEvent(&scroll);
+  t->handleEvent(&mouse);
+  giveBack(logisticsHeap, fill);
+  // Room for the text port and its window but not its pixels: a port with no pane, not drawn into or from.
+  t->setMaxWidth(20);
+  t->setBackPane(back);
+  fill = fillBut(logisticsHeap, 0x60);
+  t->setString("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+  EXPECT(t->textPort != nullptr && t->textPort->frame() == nullptr);
+  t->handleEvent(&scroll);
+  t->handleEvent(&mouse);
+  EXPECT(t->scroll == 2);
+  giveBack(logisticsHeap, fill);
+  delete t;
+
+  delete port;
+  delete back;
+  delete given;
+  EXPECT(logisticsHeap->totalCoreLeft() == left);
+  logisticsHeap->walkHeap();
+  EXPECT(logisticsHeap->heapState == 0);
+  logisticsHeap->destroy();
+  delete logisticsHeap;
+  logisticsHeap = nullptr;
+  guiFonts.medWhiteFont = savedMed;
+}
 
 // The shell's leftovers (MC1-75) where the original runs off its memory, guarded (FIX (A), docs/fixes.md): a TGA
 // shorter than its color map; no memory for the colors (a TGA's, a GIF's palette, a DIB's header); names too long for

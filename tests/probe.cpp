@@ -436,6 +436,7 @@ PROBE void probe_lzc_state(uint8_t* table, uint32_t* out) {
 #include "Lib/Heap.h"
 #include "Lib/LList.h"
 #include "Lib/Pqueue.h"
+#include "Lib/hbTime.h"
 #include "Lib/Routines.h"
 #include "Object/Sortlist.h"
 #include "crt/qsort.h"
@@ -4080,6 +4081,7 @@ PROBE void probe_ar_draw(int32_t which) {
 // MC1-74's: the logistics screens' object and port, and the scroll pane (test_logistics_panes.py).
 #include "gui/scrlpane.h"
 #include "logistics/lport.h"
+#include "logistics/ticker.h"
 
 #include <iterator>
 #include <string>
@@ -4089,6 +4091,7 @@ namespace {
 // Every object the test has made or found, by its index (the walk's order: the screen first, then each object's
 // children in order and the objects it points at, depth first); the same on the emulator's side.
 std::vector<aObject*> wgObjects;
+std::vector<lPort*> tkPorts;  // the ports test_ticker.py's tickers draw into (op 130), deleted by op 133
 std::vector<aObject*> wgMade;  // the objects probe_wg_make made, in order (null: let go, probe_wg_forget)
 std::vector<uint8_t> wgScreen;
 aFont wgFonts[26];  // blkfnt.fnt and white.fnt (probe_wg_setup), then the rest in FONT_FILES' order (probe_wg_fonts)
@@ -4128,7 +4131,8 @@ int32_t wgClass(aObject* o) {
                                    &typeid(aChatInput),    &typeid(aChatWindow),   &typeid(aListBox),
                                    &typeid(aComboBox),     &typeid(aFloatHelp),    &typeid(aEmptyTitleWindow),
                                    &typeid(aMessageBox),   &typeid(DebuggerWindow), &typeid(ScrollingTextWindow),
-                                   &typeid(lObject),       &typeid(ScrollPane),    &typeid(aStartupWindow)};
+                                   &typeid(lObject),       &typeid(ScrollPane),    &typeid(aStartupWindow),
+                                   &typeid(Ticker)};
   for (int32_t k = 0; k < int32_t(std::size(order)); ++k)
     if (t == *order[k]) return k;
   return 99;
@@ -4574,6 +4578,15 @@ PROBE int32_t probe_wg_state(int32_t i, int32_t* out) {
     v.insert(v.end(), std::begin(f), std::end(f));
     v.insert(v.end(), {t->lportValue == t->fullPort, scrollPaneDrag.lastY, scrollPaneDrag.draggingThumb, scrollPaneDrag.arrowHeld});
   }
+  // MC1-82's: the ticker's text (all 256 bytes), its fields and ports, and whether the logistics screens point at it.
+  if (auto* t = dynamic_cast<Ticker*>(o)) {
+    bytes(t->text, sizeof t->text);
+    v.insert(v.end(), {t->scroll, wgFont(t->font)});
+    lpPort(v, t->backPane);
+    lpPort(v, t->textPort);
+    lpPort(v, t->stripPort);
+    v.insert(v.end(), {t->stripX, t->stripY, t->textWidth, t->maxWidth, logisticsTicker == t});
+  }
   if (auto* t = dynamic_cast<aStartupWindow*>(o))
     v.insert(v.end(), {t->bunkerShapes != nullptr, t->uplinkShapes != nullptr, t->staticShapes != nullptr, t->step,
                        t->field4bc, t->pen, t->satellite});
@@ -4841,6 +4854,36 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
     case 124: o->setState(a); return 0;
     case 125: static_cast<aStartupWindow*>(o)->doStatic(); return 0;
     case 126: static_cast<aStartupWindow*>(o)->endStatic(); return 0;
+    // MC1-82's, the ticker's (test_ticker.py's).
+    case 127: static_cast<Ticker*>(o)->setString(a ? nullptr : text); return 0;
+    case 128: static_cast<Ticker*>(o)->setPos(a, b); return 0;
+    case 129: static_cast<Ticker*>(o)->setMaxWidth(a); return 0;
+    case 130: {  // a new port b by c wiped to d set as the one it draws into (kept: tkPorts)
+      lPort* port = new lPort;
+      port->init(b, c, -1);
+      VFX_pane_wipe(port->frame(), d);
+      tkPorts.push_back(port);
+      static_cast<Ticker*>(o)->setPort(port);
+      return 0;
+    }
+    case 131: {  // a background: a new port b by c wiped to d (a 0), or a picture (a 1, the text its name); deleted
+      lPort* port = new lPort;
+      if (a == 1)
+        port->init(static_cast<const char*>(text));
+      else {
+        port->init(b, c, -1);
+        VFX_pane_wipe(port->frame(), d);
+      }
+      static_cast<Ticker*>(o)->setBackPane(port);
+      delete port;
+      return 0;
+    }
+    case 132: static_cast<Ticker*>(o)->setFont(a < 0 ? nullptr : &wgFonts[a]); return 0;
+    case 133: {  // the ports op 130 made deleted
+      for (lPort* port : tkPorts) delete port;
+      tkPorts.clear();
+      return 0;
+    }
     default:  // destroyed and deleted (the game's way)
       o->destroy();
       delete o;
@@ -4886,7 +4929,17 @@ PROBE int32_t probe_lp_make(int32_t kind, int32_t x, int32_t y, int32_t w, int32
                             int32_t gw, int32_t gh, int32_t loose, int32_t logged) {
   aObject* o = nullptr;
   int32_t result = 0;
-  if (kind == 27) {
+  if (kind == 30) {  // a Ticker (MC1-82), with a port given or none, as the logistics screens point at it
+    auto* t = new Ticker;
+    lPort* port = nullptr;
+    if (given) {
+      port = new lPort;
+      port->init(gw, gh, -1);
+    }
+    t->init(x, y, w, h, port);
+    logisticsTicker = t;
+    o = t;
+  } else if (kind == 27) {
     auto* l = new lObject;
     lPort* port = nullptr;
     if (given) {
@@ -4916,6 +4969,13 @@ PROBE int32_t probe_lp_pixels(int32_t i, int32_t which, uint8_t* out) {
   auto* t = dynamic_cast<ScrollPane*>(l);
   const uint8_t* from = nullptr;
   size_t n = 0;
+  if (auto* k = dynamic_cast<Ticker*>(l); k && which >= 3 && which <= 5) {  // MC1-82: background, text, strip
+    lPort* p = which == 3 ? k->backPane : which == 4 ? k->textPort : k->stripPort;
+    if (!p || !p->bitmap() || !p->bitmap()->buffer) return -1;
+    n = size_t(std::max(p->width(), 0)) * size_t(std::max(p->height(), 0));
+    std::memcpy(out, p->bitmap()->buffer, n);
+    return int32_t(n);
+  }
   if (which >= 3 && !t) return -1;
   if (which <= 5) {
     lPort* ports[6] = {l->lportValue, t ? nullptr : l->displayPort, l->lbackground, t ? t->backPort : nullptr,
@@ -5087,4 +5147,65 @@ PROBE void probe_sl_scroll(const int32_t* in, uint32_t* out) {
   events.scenario = savedScenario;
   Terrain::terrainTacticalMap = savedMap;
   scrollHooks = ScrollHooks{};
+}
+
+// --- MC1-82: the ticker (logistics\ticker.cpp) and the campaign calendar (Lib\hbTime.cpp) ---
+
+// medWhiteFont (white10.fnt, copied outside the heaps) as font 2 of the widgets' (wgFont), and no ticker yet.
+PROBE void probe_tk_setup(const uint8_t* data, int32_t size) {
+  aFont& f = wgFonts[2];
+  f.data = static_cast<uint8_t*>(std::calloc(size_t(size) + 0x10000, 1));
+  std::memcpy(f.data, data, size_t(size));
+  for (int32_t i = 0; i < 0x100; ++i) f.colors[i] = uint8_t(i);
+  wgFontCount = 3;
+  guiFonts.medWhiteFont = &f;
+  logisticsTicker = nullptr;
+}
+
+// The ticker the logistics screens point at: its index (-1 none, -2 not listed).
+PROBE int32_t probe_tk_ticker() { return wgIndex(logisticsTicker); }
+
+// One HBDate call on `date` (6 bytes, read and written back) with a, b and `other` (6 bytes, a date by value or by
+// pointer); a date result into out (6 bytes), a string's first 127 characters into out. The result.
+PROBE int32_t probe_hb_call(int32_t op, uint8_t* date, int32_t a, int32_t b, const uint8_t* other, uint8_t* out) {
+  static_assert(sizeof(HBDate) == 6, "HBDate is the original's 6 bytes");
+  // Field by field (operator= isn't the trivial copy).
+  auto load = [](HBDate& h, const uint8_t* b) {
+    h.minute = b[0], h.hour = b[1], h.day = b[2], h.month = b[3];
+    std::memcpy(&h.year, b + 4, 2);
+  };
+  auto save = [](const HBDate& h, uint8_t* b) {
+    b[0] = h.minute, b[1] = h.hour, b[2] = h.day, b[3] = h.month;
+    std::memcpy(b + 4, &h.year, 2);
+  };
+  HBDate d, o;
+  load(d, date);
+  load(o, other);
+  int32_t r = 0;
+  auto str = [out](const char* s) {
+    std::strncpy(reinterpret_cast<char*>(out), s, 127);
+    out[127] = 0;
+  };
+  switch (op) {
+    case 0: d = HBDate(); break;
+    case 1: {
+      save(d.LongToHBDate(a), out);
+      break;
+    }
+    case 2: r = d.HBDateToLong(&o); break;
+    case 3: r = d.IsLeapYear(int16_t(a)); break;
+    case 4: r = d.MonthLength(uint8_t(a), int16_t(b)); break;
+    case 5: r = d.GetHour(a); break;
+    case 6: str(d.GetShortMonth(uint8_t(a))); break;
+    case 7: str(d.GetLongMonth(uint8_t(a))); break;
+    case 8: d = o; break;
+    case 9: d = a; break;
+    case 10: d += o; break;
+    case 11: d += a; break;
+    case 12: d -= o; break;
+    case 13: d -= a; break;
+    default: break;
+  }
+  save(d, date);
+  return r;
 }

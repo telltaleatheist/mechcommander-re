@@ -1098,3 +1098,26 @@ zoomed-out footprints are read back from there (`docs/effects.md`, "Craters"). T
 - Train cars can set off the other side's mines, and a car on a mined road blows up.
 - Train cars have a slot for a sound when they're seen, but every one is silent.
 - Explosion Chance and Velocity Multiplier in a train car's file are read and never used.
+
+## The news ticker
+
+- The ticker along the logistics screens moves 2 pixels at a time, and only at a timer the logistics screens set (every
+  250 ms on the purchase screen); its own timer, every 75 ms, only puts the background back under it.
+- News longer than the strip starts half the strip in, and leaves that much gap before it comes round again.
+- The ticker measures its text in its own font but draws it in the medium white font; the game gives it the medium
+  white font, so the two agree.
+- Only the first 254 characters of the news are kept and measured, but all of it is drawn (up to the edge of its
+  strip).
+
+## A calendar nobody uses
+
+The game has a calendar for dates in its own century, counting minutes from the start of the year 3000, but nothing
+calls it. Had it been used:
+
+- 3000 would be a leap year (its rule is every thousandth century year, not every four hundredth), and 3200 and 3600
+  would not.
+- A date turned into minutes and back comes out a day early: one way counts days from 0, the other from 1.
+- The months before a date are counted as its own month's length that many times: a date in March counts two 31-day
+  months before it, not January and February.
+- A time on the last day of a leap year turns into 1 January of the next year, at 0 hours and a garbled minute.
+- Taking minutes off a date resets it to the start of the year 3000.

@@ -507,6 +507,41 @@ screen that made it shows it.
   - The heap full: no content port, no clean copy and no thumb pixels are worked through null; the pane shows nothing
     and takes no events.
 
+## The ticker (`ticker.cpp`, `src/logistics/ticker.*`)
+
+**`Ticker`** (0x5e0 bytes): the line of news along the logistics screens, an `lObject` that draws into a port it is
+given rather than its own. `Logistics::init` makes the one ticker (`new Ticker`, its `init()`, then
+`init(3, 3, 0xcd, 1, port)` with another object's port given, kept as `lObject`'s), puts it in that object, sets its
+font to `medWhiteFont`, and gives it a background: a port 0xcd wide and a line of `medWhiteFont` high, wiped to
+0xed (`setBackPane` keeps a copy). The screens set the port it draws into (`setPort`) and the strip's place
+(`setPos`) as they come up, and its text (`setString`). `globalLogPtr`'s first field points at it, and its destructor
+clears it (`logisticsTicker` here, a stand-in until `Logistics` is ported).
+
+- **The text** (`setString`): new text (the same again does nothing) is kept, 254 characters at most, measured in the
+  ticker's font, and drawn in `medWhiteFont` into a new text port as wide as it is, wiped to 0xff (see-through). Text
+  wider than the strip (`maxWidth`) is drawn half the strip in, its port that much wider: a gap before it comes round
+  again. No text (null or empty) puts the background back at the strip's place and shows nothing.
+- **Every event** (`handleEvent`), with text: the background is put back under the strip, in the port and in the
+  strip's own port. Text that fits is then drawn at the strip's place, whatever the event. Text wider than the strip
+  moves only at a timer event whose id is 7: the text port from the scroll on is copied into the strip, and where its
+  end comes before the strip's, its start again after the end; the strip is drawn into the port; the scroll moves on
+  2 pixels, or, once past the end, round by the text port's width.
+- **Its timer:** `init()` adds a timer of id 4 every 75 ms, whose events only put the background back (or redraw text
+  that fits), never the scroll. Id 7 is a timer `Logistics::setUpPurchaseScreen` adds (every 250 ms) to one of the
+  logistics screens' objects; how its events reach the ticker is for the logistics screens' port to confirm.
+- `draw` and `display` do nothing: the ticker draws only from its events. `destroy` deletes its background, text and
+  strip ports and lets go of the port it draws into (not its own).
+- Kept as written:
+  - The text is measured in the ticker's font but drawn in `medWhiteFont`, and its port is as high as
+    `medWhiteFont`; the game sets the font to `medWhiteFont`, so they agree.
+  - What is measured is the 254 characters kept; what is drawn is the whole string given (cut at the port's edge).
+    A string longer than 254 is never the same as the one kept, so setting it again draws it again from the start.
+  - `init(x, y, w, h, port)` with no port given makes the `lObject`'s own port, which `setPort` then replaces and
+    `destroy` lets go of without freeing (it stays in the heap). The game always gives one.
+- **FIX (A):** a port the logistics heap had no room for (no port, or `lPort::init` failing so it has no pane) is
+  neither drawn from nor into; nor is a port never given (`setPort`), and with no font the text measures 0 wide. In
+  each case the original works through the null port, pane or font: a crash.
+
 ## Events and the widgets
 
 `aEvent::clear` leaves `wParam` and `lParam` as they were, so a message a widget posts (`aPostMessage`), and the
@@ -587,6 +622,20 @@ A line of text drawn in its depth's turn in each frame's draw list: `drawlist.md
   pane 10 high (its thumb below the bar), one resized from 60 to 120, a first child 0 high, the heap full, short and
   header-only pictures, a 300-character name, a zero-high bar tile, an `lObject` given a port. The heap is walked
   after, with only the kept quirk's leaked file left in use.
+- **`diff_ticker`** (`tests/differential/test_ticker.py`, about 75 seconds; seed 82, 30 rounds by default):
+  `diff_logistics_panes`'s heaps, `globalLogPtr` and pictures, with `medWhiteFont` (white10.fnt). Each round makes one
+  or two tickers as `Logistics::init` does (a port given, or none), gives each a font, a background (the game's, a
+  picture or another size; or none) and a port to draw into, then 120 random calls: text (none, empty, the same, short,
+  wider than the strip, 254 characters and more, any bytes), runs of up to 500 scroll timer events (round past the
+  end), other timers and events, the timer manager's callback, the strip's place and width, new ports, backgrounds and
+  fonts, drawing, moves and showing. After each: every object, the ticker's text (all 256 bytes), fields and ports,
+  `globalLogPtr`'s ticker, the timers, the pixels of each of its ports and of the port it draws into, and every 8 calls
+  the heaps. Seeds 1 to 3 by hand too.
+  - **Left out:** what the port guards (`gui_ticker_guards` below), and a strip 0 wide or less.
+- **`gui_ticker_guards`** (`tests/test_gui.cpp`, in `mcgtests`, run under the address sanitizer too): text and events
+  with no port to draw into, with no font, and with the logistics heap full from the ticker's `init` on and with room
+  for a text port's window but not its pixels; the ticker deleted clears `logisticsTicker`, and the heap is all given
+  back.
 - **`diff_shell_palettes`** (`tests/differential/test_shell_palettes.py`, about 100 seconds; seed 75, 300 calls by
   default): the shell's palette helpers on both sides with the heaps, the paths and the files the same: TGA files
   (the first one huge) through `activatePaletteFromTGA` and `GetPaletteFromArt`, GIFs, 6- and 8-bit colors, DIB

@@ -71,6 +71,7 @@ add_library(mcgcore STATIC
   src/Lib/Heap.cpp
   src/Lib/LList.cpp
   src/Lib/Pqueue.cpp
+  src/Lib/hbTime.cpp
   src/Lib/Routines.cpp
   src/Lib/Cident.cpp
   src/Color/Color.cpp
@@ -206,6 +207,7 @@ add_library(mcgcore STATIC
   src/Smacker/smacker.cpp
   src/gui/awindow.cpp
   src/logistics/lport.cpp
+  src/logistics/ticker.cpp
   src/mission/mission.cpp
   src/fixes/settings.cpp
 )
@@ -230,6 +232,7 @@ add_executable(mcgtests
   tests/test_build_info.cpp
   tests/test_win32file.cpp
   tests/test_pqueue_bounds.cpp
+  tests/test_calendar_bounds.cpp
   tests/test_move_bounds.cpp
   tests/test_collision_bounds.cpp
   tests/test_effects_bounds.cpp

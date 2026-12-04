@@ -34,6 +34,8 @@ plain words for players.
   slides), their drawing surfaces and animations, and the timers.
 - `drawlist.md`: the draw list: each frame's elements (lines, ellipses, shapes, polygons) gathered in groups, sorted
   by depth and drawn, and the pool they are made in.
+- `calendar.md`: the campaign calendar (`HBDate`), which nothing in the game calls: dates from the year 3000 and
+  minutes, and its quirks.
 - `heaps.md`: the game's memory pools (`HeapManager`, `UserHeap`), its lists, priority queue and sorting, and the memory routines.
 - `sound.md`: the sound: the renderer's channels and streams over a DirectSound of our own that SDL plays, the
   sound effects, the music and when each tune plays, the radio's messages.
