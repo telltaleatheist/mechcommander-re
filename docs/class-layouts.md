@@ -108,6 +108,21 @@ The script language's structures have no methods, so they are read from the func
 
 These aren't in `docs/game-types.h`; the node's layout is the list above.
 
+## The path classes (MC1-70)
+
+`Move.cpp`'s classes are read from the exe the same way, by hand, and the port keeps them at the original's
+offsets (`src/ai/move.h` gives every field's): the differential tests compare their bytes in `systemHeap`.
+
+| Class | Size | Made by | Fields |
+|---|--:|---|---|
+| `ScenarioMap` | 0x978 | `ScenarioMap::operator new` (`0x006b9660`) | the map's size, its cells (`MapTile`, 8 bytes a vertex) and `pathMap`, `numPreserved` +0x10 and the 300 saved cells +0x14 |
+| `ObjectMap` | 0x10 | `ObjectMap::operator new` (`0x006bb430`) | the map +0x00, height +0x04, width +0x08, the rows' lists +0x0c |
+| `_ObjectPosition` | 0x24 | `ObjectMap::addObject` | the object, its tile, its cell, its map cell +0x14, the links +0x1c and +0x20 |
+| `MoveChunk` | 0x58 | `MoveChunk::operator new` (`0x006bc060`) | 4 steps of 4 ints, 3 directions +0x40, `numSteps` +0x4c, `run` +0x50, the packed word +0x54 |
+| `MovePath` | 0x1610 | `MovePath::operator new` (`0x006bc9b0`) | goal, target, the counts +0x18 to +0x24, 200 steps of 0x1c from +0x28, `marked` +0x1608, `globalStep` +0x160c |
+| `_PathQueueRec` | 0x24 | in the manager's pool | priority, pilot, selection, move parameters, the start +0x18, the links +0x1c and +0x20 |
+| `MovePathManager` | 0x2a3c | `MovePathManager::operator new` (`0x006bd0e0`) | 300 requests, the queue's front +0x2a30 and end +0x2a34, the free list +0x2a38 |
+
 ## Found along the way
 
 - **`Mover::setVelocity` (`0x0065b630`) doesn't set the velocity.** Its body is the same as `getVelocity`'s: it

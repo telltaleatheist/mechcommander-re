@@ -22,15 +22,6 @@ struct MechWarriorStandIn {
   uint8_t fieldA74 = 0;  // +0xa74 2 at a jump's start, 3 at its landing
 };
 
-// A mover's path (MovePath), as MechActor::setMovePath reads it.
-class MovePath {
- public:
-  uint8_t field00[0x18] = {};
-  int32_t numSteps = 0;  // +0x18
-  int32_t field1c = 0;
-  int32_t curStep = 0;   // +0x20
-};
-
 class ObjectStandIn : public BigGameObject {
  public:
   ObjectTypeStandIn* typeStandIn = nullptr;  // the type the appearances read (the real one is objectType, +0x14)

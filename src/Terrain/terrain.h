@@ -142,13 +142,9 @@ struct TeamStandIn {
   int32_t number = 0;  // +0x04 0 the Inner Sphere's, 1 the Clans', 2 the allies' (ABL's 500, 501, 502)
   int32_t id = 0;      // +0x08 -1 for the Clans' team (the home side then sees through the Clans' maps)
 };
-struct GlobalMapStandIn {
-  int32_t numDoors = 0;      // +0x20
-  uint8_t* doors = nullptr;  // +0x38 numDoors records of 0x3b bytes (the debug grid's boxes)
-};
 extern TeamStandIn* homeTeam;           // 0x007e4944
 extern TeamStandIn* innerSphereTeam;    // 0x007e4940
-extern GlobalMapStandIn* GlobalMoveMap; // 0x00807fdc
+extern class GlobalMap* GlobalMoveMap;  // 0x00807fdc (ai/move.h)
 
 extern Terrain* land;                  // 0x00809f64
 // The drawing's switches (debug ones, none set by the game but forceAlways, the mission FIT's ForceAlways).

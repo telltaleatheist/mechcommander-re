@@ -86,6 +86,8 @@ TEST(diff_camera_render) { EXPECT(run_script("test_camera_render.py")); }
 TEST(diff_camera_list) { EXPECT(run_script("test_camera_list.py")); }
 TEST(diff_terrain_draw) { EXPECT(run_script("test_terrain_draw.py")); }
 TEST(diff_terrain_draw_all) { EXPECT(run_script("test_terrain_draw_all.py")); }
+TEST(diff_move) { EXPECT(run_script("test_move.py")); }
+TEST(diff_move_all) { EXPECT(run_script("test_move_all.py")); }
 TEST(diff_appearance) { EXPECT(run_script("test_appearance.py")); }
 TEST(diff_appearance_all) { EXPECT(run_script("test_appearance_all.py")); }
 TEST(diff_appearance_render) { EXPECT(run_script("test_appearance_render.py")); }

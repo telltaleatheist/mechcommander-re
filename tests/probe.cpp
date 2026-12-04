@@ -2817,7 +2817,7 @@ namespace {
 Camera camProbe;
 ScenarioStandIn camScenario;
 TeamStandIn camTeams[2];
-GlobalMapStandIn camGlobalMap;
+GlobalMap camGlobalMap;
 Palette camPalette;
 }  // namespace
 // Window 0 and pane 0 (probe_vfx_window/pane) are the screen; the fade tables the original's.

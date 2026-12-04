@@ -970,3 +970,43 @@ rebuild cuts it there.
   picture of no height left its file's memory in use.
 - A scrolling pane less than about 35 pixels high draws its scroll tab below the bar, over other memory (as does one
   made taller after it was set up); the rebuild leaves out what falls outside the bar.
+
+## The newest path request of a priority goes first
+
+Units ask for their paths through one queue, and the game works out at most five a frame, highest priority first.
+Among requests of the same priority, the newest is answered first, so a unit that asks again and again can keep
+going ahead of one that asked once. The queue holds 300 requests; a 301st stops the game.
+
+## A unit can be sent from the wrong square in multiplayer
+
+Each machine sends the others its units' next few steps. When a unit has drifted away from the step its path says
+it is on, the message starts from that step instead of from where the unit stands, and the other machines move it
+from there.
+
+## A bad step garbles a multiplayer move
+
+A move message packs each step as one of 8 directions from the one before. A step that isn't next to the one before
+gets an odd value that the game packs in whole, which spills over the other steps and the "run" flag.
+
+## Big objects make the map slow to mark
+
+When the game marks the squares an object stands on as blocked, it spreads out from the middle along every possible
+route, visiting the same squares again and again. Each square further out multiplies the work by 8. The result is
+right, only slow, and the game's own objects are small enough that it doesn't show.
+
+## A position worked out along a line stops a step short
+
+When the game finds the point a distance away at an angle (where a unit backs off to, for one), it walks back
+toward the start while the ground can't be crossed, and answers the last point before the ground changes, not the
+first good one after it.
+
+## Object counts always come from the main map
+
+Asking how many objects stand on a square reads the mission's own object map, whichever map the question was asked
+of. The game has only the one, so it never shows.
+
+## Map overlays past 75 cost what the next table says
+
+What it costs each weight class to cross an overlay (a road, a bridge, a gate) is read from a table of 75 overlays.
+A map with a higher overlay number reads its cost from the memory after the table. The rebuild keeps the 75 and
+answers 0 past them. The game's own maps stay inside.

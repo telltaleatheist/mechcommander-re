@@ -89,7 +89,7 @@ aObject* debugWindow = nullptr;
 // side as the player's.
 ScenarioStandIn mapScenario;
 TeamStandIn mapTeams[2];
-GlobalMapStandIn mapDoors;
+GlobalMap mapDoors;
 ElementBuffer* mapList = nullptr;
 constexpr int32_t SCROLL_EDGE = 8;    // the cursor this near an edge scrolls
 constexpr int32_t SCROLL_STEP = 24;   // pixels a frame

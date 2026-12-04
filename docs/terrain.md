@@ -68,6 +68,8 @@ heights are the scenario map's cells (level plus the base, times `MetersPerElevL
   all four corners are level.
 - **`ScenarioMap::getTerrainElevation`** (`0x006ba540`): the same plane, with the vertex held inside the map (off it,
   the nearest edge vertex's plane, carried on) and no bridge decks. A vertical triangle is fatal (" Vertical Terrain ").
+  Its four corners are each asserted on the map (" Map Tile out of bounds ", `getTile` inlined), and read as `cellAt`
+  reads them.
 - **`MapBlockManager::terrainAngle`** (`0x00748620`): the angle between the ground's normal and straight up, in
   degrees, and the normal. Quirk (kept): the normal is the edges' cross product taken the way that points down, so
   level ground is 180 degrees and a slope less; and a normal with no height (which can't happen on a real map)
@@ -87,7 +89,8 @@ The four are the same code written out four times in the original; the port shar
 
 `init(File*)` (`0x006b9840`) also fills the world-position tables of the vertices' and cells' rows and columns
 (`tileRowToWorldCoord` and the rest) and the sizes (`MetersPerCell`, `MapCellDiagonal`, `HalfMapCell`). The rest of
-`Move.cpp` (the path finding, the path locks, line of sight, placing objects, `restorePreservedMap`) is step 5's.
+`Move.cpp`'s base (line of sight, placing objects, `restorePreservedMap`, the object map, the paths) is MC1-70's,
+in `docs/pathfinding.md`; the path searches are MC1-71's and MC1-72's.
 
 ## Tiles
 
@@ -182,7 +185,8 @@ whatever the FPU held). The port uses 0 (FIX (A)).
   (`dumpLRU`, `destroy`). Drawing reads a tile only inside its picture (FIX (A), `sprites.md` "Damaged shapes").
 - `movedX/Y` start at 0. The original left them unset on its `useOldProject` path, which is never on (FIX (A)).
 - The stand-ins: the scenario's AlwaysRevealed (+0x288) and GodMode (+0x289) (`ScenarioStandIn`), the home team's
-  id (`TeamStandIn`, the Clans' -1), and `GlobalMoveMap`'s doors (`GlobalMapStandIn`), until step 5.
+  id (`TeamStandIn`, the Clans' -1). `GlobalMoveMap`'s doors are the fields of `GlobalMap` read so far (`ai/move.h`),
+  until MC1-72 ports it.
 
 **Tests:**
 
@@ -224,13 +228,14 @@ plain fields at their offsets.
   is the original's byte for byte. The C++ objects it made in them (`MapBlockManager` 0x3c, `VertexManager` and
   `TerrainTileManager` 0x24, `TerrainWindow` 0x34, `ScenarioMap` 0x978) are bigger here: the heap gives a block of
   the original's size and the object lives beside it.
-- **FIX (A), reads and writes past our memory:** the scenario map's cells off the map read as empty (the lookups
-  assert first; the original read past its cells); the world-position tables indexed past their ends read 0; a map
-  of more rows or columns than the tables hold is cut to them; the flags' reads and writes past their bytes give 0
-  and are dropped (the original had a page's slack after them); `readTile` of tile `numTiles` or a negative one
-  answers none (the original wrote its marks past the table, into the heap's block headers); `clearList` with a size
-  past the list is cut to it; a failed `new` of the windows' pools returns `0xbaaa0010` (the original read address
-  0).
+- **FIX (A), reads and writes past our memory:** the scenario map's cells are read at `map[width * row + col]`, as
+  the original does once it has asserted (a column past the edge runs on into the next row), and outside the map's
+  memory read as empty (the original read past its cells); the world-position tables indexed past their ends read
+  0; a map of more rows or columns than the tables hold is cut to them; the flags' reads and writes past their bytes
+  give 0 and are dropped (the original had a page's slack after them); `readTile` of tile `numTiles` or a negative
+  one answers none (the original wrote its marks past the table, into the heap's block headers); `clearList` with a
+  size past the list is cut to it; a failed `new` of the windows' pools returns `0xbaaa0010` (the original read
+  address 0).
 - **`systemHeap`** holds what the original put there: the files' objects, names, images and tables
   (`docs/heaps.md`, "The files' memory"), the blocks' table, the scenario map and its cells and `pathMap`. The
   tests compare it byte for byte, but the file objects' and the scenario map's blocks and the free blocks' contents.

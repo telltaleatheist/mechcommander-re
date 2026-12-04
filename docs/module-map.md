@@ -339,7 +339,8 @@ components (`MasterComponent`, the weapons and equipment table), the object queu
 
 Orders (`TacticalOrder`, `GeneralOrder`) and path finding (`GlobalMap`, `MoveMap`, `MovePath`); the scenario
 (`Scenario`: loading a mission, its objects, objectives and difficulty) and the mission (`Mission`: the running mission, its
-results screen).
+results screen). Of Move.obj's 148, the base's 84 are ported (MC1-70: `ScenarioMap`, `ObjectMap`, `MoveChunk`,
+`MovePath`, `MovePathManager`, `docs/pathfinding.md`); `MoveMap` is MC1-71's and `GlobalMap` MC1-72's.
 
 <!-- modmap: ai -->
 | Object | Source | Functions | KB | Addresses | Main classes | MC2 |
