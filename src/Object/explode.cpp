@@ -182,10 +182,7 @@ void Explosion::handleStaticCollision() {
   if (field24 == 0) return;
   int32_t block = 0, vertex = 0;
   getBlockAndVertexNumber(block, vertex);
-  checkBlockObjects(this, block, [](GameObject* object, GameObject* other) {
-    // FIX (A): no collision system (a world with no mission): the original called through the null one.
-    if (collisionSystem != nullptr) collisionSystem->detectStaticCollision(object, other);
-  });
+  checkBlockObjects(this, block, CollisionSystem::detectStaticCollision);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00660150 ?update@Explosion@@UAEJXZ (Explosion::update)

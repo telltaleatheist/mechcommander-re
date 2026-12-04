@@ -146,11 +146,13 @@ class CollisionSystem {
   // MCX.EXE 2.99.7.2601 @ 0x00657680 ?detectCollision@CollisionSystem@@QAEXPAVGameObject@@0@Z (CollisionSystem::detectCollision)
   void detectCollision(GameObject* obj1, GameObject* obj2);
   // MCX.EXE 2.99.7.2601 @ 0x006577e0 ?detectStaticCollision@CollisionSystem@@QAEXPAVGameObject@@0@Z (CollisionSystem::detectStaticCollision)
-  void detectStaticCollision(GameObject* obj1, GameObject* obj2);
+  // (static here, as with checkExtents: the original's reads nothing of its system, so a strike's or explosion's
+  // landing checks its pairs with collisionSystem 0 too)
+  static void detectStaticCollision(GameObject* obj1, GameObject* obj2);
   // MCX.EXE 2.99.7.2601 @ 0x00657910 ?checkCollisionAlerts@CollisionSystem@@QAEMPAVGameObject@@0H@Z (CollisionSystem::checkCollisionAlerts)
   float checkCollisionAlerts(GameObject* obj1, GameObject* obj2, int32_t addAlert);
   // MCX.EXE 2.99.7.2601 @ 0x00657d50 ?checkExtents@CollisionSystem@@QAEXPAVGameObject@@0M@Z (CollisionSystem::checkExtents)
-  void checkExtents(GameObject* obj1, GameObject* obj2, float time);
+  static void checkExtents(GameObject* obj1, GameObject* obj2, float time);
   // MCX.EXE 2.99.7.2601 @ 0x00657e00 ?processCollisions@CollisionSystem@@QAEXXZ (CollisionSystem::processCollisions)
   void processCollisions();
   // MCX.EXE 2.99.7.2601 @ 0x00657f10 ?removeCollisions@CollisionSystem@@QAEXPAVGameObject@@PAUCollisionRecord@@@Z (CollisionSystem::removeCollisions)

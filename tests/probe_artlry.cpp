@@ -5,12 +5,14 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <vector>
 
 #include "Appear/apprtype.h"
 #include "Camera/camera.h"
 #include "Lib/Heap.h"
 #include "Object/artlry.h"
+#include "Object/collsn.h"
 #include "Object/gameobj.h"
 #include "Object/object.h"
 #include "Object/objque.h"
@@ -58,6 +60,7 @@ float fl(uint64_t w) {
 
 // What the stand-ins saw, in order: each entry its length, a kind, then its words.
 std::vector<uint64_t> arLog;
+CollisionSystem arCollisions;
 void log(std::initializer_list<uint64_t> words) {
   arLog.push_back(words.size());
   arLog.insert(arLog.end(), words);
@@ -231,8 +234,8 @@ PROBE void probe_art_chunk(int32_t c, int32_t t, float x, float y, float z, int3
 // ---- The world
 
 // The stand-ins (each call logged): the sensors, the commanders, the interface, the multiplayer chunks, the map's
-// cells' positions, CreateExplosion, the collisions, the object map, the scenario's sight range, the contacts and
-// ObjectType::createExplosion's object (none made: its type and the place logged).
+// cells' positions, the object map, the scenario's sight range and the contacts. The collision system is a real one
+// (a fresh one, its fields 0), as the original's.
 PROBE void probe_art_hooks() {
   arLog.clear();
   for (SensorStandIn* s : arSensors) delete s;
@@ -267,10 +270,6 @@ PROBE void probe_art_hooks() {
     log({10, uint32_t(r), uint32_t(c), uint32_t(cr), uint32_t(cc)});
     p = vector_3d{float(c * 10 + cc), float(r * 10 + cr), 3.0f};
   };
-  artilleryHooks.createExplosion = [](int32_t t, vector_3d& p, float d, float r) {
-    log({11, uint32_t(t), vec(p.x), vec(p.y), vec(p.z), bits(d), bits(r)});
-  };
-  artilleryHooks.detectStaticCollision = [](GameObject* a, GameObject* b) { log({12, ptr(a), ptr(b)}); };
   // The object map places it: its tile from its position (as test_artlry.py's stand-in does).
   artilleryHooks.addToObjectMap = [](GameObject* a) {
     log({13, ptr(a)});
@@ -291,24 +290,16 @@ PROBE void probe_art_hooks() {
     log({15, side, ptr(o), uint64_t(int64_t(level))});
     return nullptr;
   };
-  // createExplosion's object: a stand-in (never read), its place logged.
   gameObjectHooks.removeFromObjectMap = [](GameObject* o) { log({19, ptr(o)}); };
   gameObjectHooks.removeContact = [](_PotentialContact* c) { log({20, ptr(c)}); };
-  objectTypeHooks.createObject = [](int32_t typeNum) -> GameObject* {
-    log({16, uint32_t(typeNum)});
-    return reinterpret_cast<GameObject*>(&arLog);
-  };
-  objectTypeHooks.placeExplosion = [](GameObject*, const vector_3d& p, float d, float r) {
-    log({17, vec(p.x), vec(p.y), vec(p.z), bits(d), bits(r)});
-  };
+  collisionSystem = &arCollisions;
 }
 PROBE void probe_art_unhook() {
   artilleryHooks = ArtilleryHooks{};
   weaponChunkHooks.isMultiplayer = nullptr;
   weaponChunkHooks.isServer = nullptr;
   gameObjectHooks = GameObjectHooks{};
-  objectTypeHooks.createObject = nullptr;
-  objectTypeHooks.placeExplosion = nullptr;
+  collisionSystem = nullptr;
 }
 PROBE int32_t probe_art_log(uint64_t* out, int32_t n) {
   const int32_t size = int32_t(arLog.size());
@@ -402,6 +393,37 @@ PROBE Camera* probe_art_camera(float width, float height) {
 // An object's type changed (a turret's or gate's, for handleCollision's buildings); the object deleted (its class's
 // deleting destructor, into objectCache).
 PROBE void probe_art_set_type(GameObject* o, ObjectType* type) { o->objectType = type; }
+// A type's explosion (its +0x14: what ObjectType::createExplosion makes) and extent radius (+0x20).
+PROBE void probe_art_set_explosion(ObjectType* type, int32_t typeNum, float extentRadius) {
+  type->explosionObject = typeNum;
+  type->extentRadius = extentRadius;
+}
+PROBE float probe_art_type_radius(ObjectType* type) { return type->extentRadius; }
+// objectList's first list in order (up to n); the count.
+PROBE int32_t probe_art_first_list_all(uint64_t* out, int32_t n) {
+  int32_t k = 0;
+  for (BaseObject* o = objectList && objectList->head ? objectList->head->head : nullptr; o != nullptr; o = o->queueNext, k++)
+    if (k < n) out[k] = ptr(o);
+  return k;
+}
+// The hang's object after the typeless one: a type whose handleCollision logs the pair it is asked about (12).
+namespace {
+struct CountingType : ObjectType {
+  int32_t handleCollision(GameObject* collidee, GameObject* collider) override {
+    log({12, ptr(collidee), ptr(collider)});
+    return 0;
+  }
+  int32_t handleDestruction(GameObject*, GameObject*) override { return 0; }
+};
+}  // namespace
+PROBE ObjectType* probe_art_counting_type(float extentRadius) {
+  // (in static storage, never destroyed: a type's new is the types' heap's, and no destructor runs at exit)
+  alignas(CountingType) static unsigned char storage[sizeof(CountingType)];
+  static CountingType* type = ::new (static_cast<void*>(storage)) CountingType;
+  type->extentRadius = extentRadius;
+  type->explosionObject = -1;
+  return type;
+}
 PROBE void probe_art_delete(GameObject* o) { delete o; }
 // A terrain block's list ("TBlk<n>" or "RBlk<n>") added to objectList, and an object put on one.
 PROBE ObjectQueueNode* probe_art_block_list(const char* name) {

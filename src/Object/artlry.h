@@ -19,8 +19,7 @@ struct SensorStandIn {
 };
 
 // The parts the artillery and the drone reach that are later stories' (the sensors, the commanders, the interface,
-// the multiplayer chunks, the object map, the collision system, the explosions): hooks until then. Unset, each does
-// nothing (a world without them).
+// the multiplayer chunks, the object map): hooks until then. Unset, each does nothing (a world without them).
 struct ArtilleryHooks {
   // sensorSystemManager (0x007dd0b4): newSensor and freeSensor; SensorSystem::setTeam and setRange.
   SensorStandIn* (*newSensor)() = nullptr;
@@ -40,10 +39,6 @@ struct ArtilleryHooks {
   void (*addWeaponHitChunk)(GameObject* target, _WeaponShotInfo* shot, int32_t unused) = nullptr;
   // mapTileCellToWorldPos (0x006b93f0): a movement cell's world position.
   void (*mapTileCellToWorldPos)(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol, vector_3d& pos) = nullptr;
-  // CreateExplosion (0x00660430): an explosion of that type made there.
-  void (*createExplosion)(int32_t type, vector_3d& position, float damage, float radius) = nullptr;
-  // collisionSystem's (0x007dd05c) detectStaticCollision.
-  void (*detectStaticCollision)(GameObject* object, GameObject* other) = nullptr;
   // GameObjectMap's (0x00807fe0) addObject and updateObject.
   void (*addToObjectMap)(GameObject* object) = nullptr;
   void (*updateObjectMap)(GameObject* object, int32_t arg) = nullptr;

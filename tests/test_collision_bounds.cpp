@@ -11,6 +11,7 @@
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
 #include "Lib/writefolder.h"
+#include "Object/artlry.h"
 #include "Object/collsn.h"
 #include "Object/gameobj.h"
 #include "Object/objque.h"
@@ -318,4 +319,47 @@ TEST(collision_object_without_type) {
   EXPECT(w.saw("hit a b") || w.saw("hit b a"));
   EXPECT(w.system->collisionGrid->nextAvailableNode == 2);
   mcfix::options().bugFixes = saved;
+}
+
+// A strike's landing with no collision system (a world with no mission): the objects on its block's list are still
+// checked against it, as the original's (detectStaticCollision reads nothing of the system), and with one.
+TEST(collision_strike_without_collision_system) {
+  World w;
+  struct Pair : ObjectType {  // (a type that names neither object: the strike isn't a Thing)
+    int32_t handleCollision(GameObject*, GameObject*) override {
+      seen.push_back("pair");
+      return 0;
+    }
+  };
+  auto* pair = new (0x60u) Pair;
+  pair->extentRadius = 5;
+  const int32_t blocks = Terrain::blocksMapSide, side = Terrain::verticesBlockSide, half = Terrain::verticesMapSide;
+  const float over = Terrain::OneOververticesBlockSide;
+  Terrain::blocksMapSide = 6, Terrain::verticesBlockSide = 20, Terrain::verticesMapSide = 60;
+  Terrain::OneOververticesBlockSide = 1.0f / 20;
+  auto* strike = new (0xd8u) Artillery;
+  strike->objectType = pair;
+  strike->field24 = 1;  // at impact, at the origin: block 15
+  int32_t block = -1, vertex = -1;
+  strike->getBlockAndVertexNumber(block, vertex);
+  EXPECT(block == 15);
+  ObjectQueueNode list("TBlk15");
+  w.queue.addList(&list);
+  Thing* near = w.thing("near", 9, 0, 0, -1);
+  near->objectType = pair;
+  list.addNode(near);
+  collisionSystem = nullptr;
+  strike->handleStaticCollision();
+  EXPECT(seen.size() == 2);  // both types asked
+  collisionSystem = w.system;
+  strike->handleStaticCollision();
+  EXPECT(seen.size() == 4);
+  list.head = list.tail = nullptr;
+  w.lists[2].next = nullptr;
+  w.queue.tail = &w.lists[2];
+  delete near;
+  delete strike;
+  delete pair;
+  Terrain::blocksMapSide = blocks, Terrain::verticesBlockSide = side, Terrain::verticesMapSide = half;
+  Terrain::OneOververticesBlockSide = over;
 }

@@ -18,6 +18,8 @@
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
+#include "Object/collsn.h"
+#include "Object/explode.h"
 #include "Object/objevnt.h"
 #include "Object/object.h"
 #include "Object/objque.h"
@@ -495,8 +497,7 @@ void explodeMine(int32_t r, int32_t c, uint32_t mark, int32_t state) {
   if (artilleryHooks.mapTileCellToWorldPos != nullptr) artilleryHooks.mapTileCellToWorldPos(r, c, 1, 1, at);
   GameMap->map[GameMap->width * r + c].word1 |= mark;
   if (multiplayer() && artilleryHooks.addMineChunk != nullptr) artilleryHooks.addMineChunk(r * 3, c * 3, state, 3, 2);
-  if (artilleryHooks.createExplosion != nullptr)
-    artilleryHooks.createExplosion(MineExplosion, at, MineSplashDamage, float(double(worldUnitsPerMeter) * MineSplashRange));
+  CreateExplosion(MineExplosion, at, MineSplashDamage, float(double(worldUnitsPerMeter) * MineSplashRange));
 }
 
 }  // namespace
@@ -521,7 +522,7 @@ void Artillery::handleStaticCollision() {
       }
     }
   }
-  checkBlockObjects(this, block, artilleryHooks.detectStaticCollision);
+  checkBlockObjects(this, block, CollisionSystem::detectStaticCollision);
 }
 
 // ---- CameraDrone

@@ -444,11 +444,16 @@ each compared byte for byte (the fields `createInstance` leaves as the block had
 it is read). On a 120x120-vertex map with mines, 6 block lists and 3 cameras, 3,000 rounds of `CallArtillery`,
 `ArtilleryChunk` (build, pack, unpack, equalTo), `createObject`, deletes and every virtual function on a random
 object with random fields (as play leaves them), including `handleCollision` against movers, turrets and gates and
-the drones the strikes launch. After each: the answer, the calls out (sensors, chunks, explosions, the collision
-system, the object map, contacts, `markRadiusSeen`) in order, every field, `NextIdNumber`, the random seed, the
-strikes left, `BadGuy`, the map cells, the sensors and the first list. Every 500 rounds and at the end, the heaps
-byte for byte. Last the hang above, port only: with the bug-fix switch on, the strike steps past a typeless object
-on its block's list to the one after. About 10 seconds.
+the drones the strikes launch. The explosions (`CreateExplosion` for the mines, `ObjectType::createExplosion` for a
+strike's blasts and a drone's end) and the collision system's `detectStaticCollision` are the real ones on both
+sides; each type's explosion and `MineExplosion` are drawn from none and the strike and drone types, so what they
+make is an object the test compares (the explosions themselves are `diff_effects`'), and half the time a landing
+strike is brought to a block's list with its objects near it. After each: the answer, the calls out (sensors,
+chunks, the object map, contacts, `markRadiusSeen`) in order, every field (and every block-list object's after a
+landing), `NextIdNumber`, the random seed, the strikes left, `BadGuy`, the map cells, the sensors, everything new on
+the first list (with its type's extent radius) and the list itself. Every 500 rounds and at the end, the heaps byte
+for byte. Last the hang above, port only: with the bug-fix switch on, the strike steps past a typeless object on
+its block's list to the one after. About 17 seconds.
 
 The test keeps to what play can reach: a sensor strike's sensor made at its first update (the original's update,
 `setSensorData` and `handleWeaponHit` read through a missing sensor or appearance; guarded here, `docs/fixes.md`).

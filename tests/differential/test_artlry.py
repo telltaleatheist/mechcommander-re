@@ -17,9 +17,15 @@ turret or a gate hit), handleWeaponHit, handleDestruction, findNextTargetTile, g
 ArtilleryChunk's build, pack, unpack and equalTo. The world each call reaches is random (the frame's length, the clock,
 the map's mines, multiplayer and the server, the commanders and their strikes left, the drones launched) and stood in
 for on both sides: what each call asks of it compared in order (the sensors, the commanders' teams, the interface's
-buttons, the multiplayer chunks, the map's cells' positions, the explosions, the collisions, the object map, the
-contacts). After each: the answer, both objects' every byte, the sensors, the map's cells, the strikes left, the random
-seed, the drones launched, BadGuy, objectList's first list. Last every object deleted and the heaps compared again.
+buttons, the multiplayer chunks, the map's cells' positions, the object map, the contacts). The explosions
+(CreateExplosion, ObjectType::createExplosion) and the collision system (detectStaticCollision, a fresh one, its
+fields 0) are the real ones on both sides. The explosions are strikes and drones: each type's explosion and
+MineExplosion are drawn at random from -1 and the artillery and drone packets (the explosions themselves are
+test_effects.py's), so what they make is an object this test compares; it is placed, its radius and damage set and
+put on the first list as an explosion would be. After each: the answer, both objects' every byte (and every
+block-list object's after handleStaticCollision), the sensors, the map's cells, the strikes left, the random seed,
+everything new on the first list (strikes called in, drones launched, explosions), BadGuy, objectList's first list.
+Last every object deleted and the heaps compared again.
 
 Not compared: onScreen and render (the terrain's projection and the screen: the original read two uninitialized
 stack vectors with no terrain, docs/fixes.md), update's sound (soundSystem is none here), the 1000th drone's Fatal,
@@ -35,7 +41,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from unicorn import UcError  # noqa: E402
+from unicorn import UC_HOOK_CODE, UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 
 from fastfiles import s32  # noqa: E402
@@ -50,9 +56,9 @@ CHUNK_BUILD, CHUNK_PACK, CHUNK_UNPACK, CHUNK_EQUAL = 0x0064e000, 0x0064e050, 0x0
 QUEUE_NODE_CTOR, QUEUE_ADD_LIST, QUEUE_ADD_NODE = 0x0068e220, 0x0068e260, 0x00674550
 # The stand-ins' functions.
 SENSOR_NEW, SENSOR_FREE, SENSOR_TEAM, SENSOR_RANGE = 0x006598e0, 0x00659930, 0x00658f10, 0x00658da0
-MAP_CELL_POS, CREATE_EXPLOSION, DETECT_STATIC = 0x006b93f0, 0x00660430, 0x006577e0
+MAP_CELL_POS, COLLISION_SYSTEM, DETECT_STATIC, CHECK_EXTENTS = 0x006b93f0, 0x007dd05c, 0x006577e0, 0x00657d50
 MAP_ADD, MAP_UPDATE, MINE_CHUNK, ART_CHUNK, HIT_CHUNK = 0x006bb4d0, 0x006bb5f0, 0x00605d10, 0x00605c80, 0x00606040
-TYPE_EXPLOSION, CONTACT_ADD, MARK_SEEN = 0x0068f610, 0x00658900, 0x0073c600
+CONTACT_ADD, MARK_SEEN = 0x00658900, 0x0073c600
 MAP_REMOVE, CONTACT_REMOVE = 0x006bb900, 0x00658a80
 # The globals.
 NEXT_ID, OBJECT_LIST, WATCHERS = 0x007928dc, 0x007e3718, 0x007e3740
@@ -95,7 +101,7 @@ PADDING = {ART: (0x5d, 0x5e, 0x5f), DRONE: (0x5d, 0x5e, 0x5f, 0x86, 0x87)}
 # original's copied to the port's.
 UNSET = {ART: tuple(range(0x94, 0xa4)) + tuple(range(0xc0, 0xcc)), DRONE: ()}
 # Each logged call's words that are pointers (by kind).
-LOG_POINTERS = {2: (1,), 3: (1, 2), 4: (1,), 9: (1,), 12: (1, 2), 13: (1,), 14: (1,), 15: (2,), 19: (1,), 20: (1,)}
+LOG_POINTERS = {2: (1,), 3: (1, 2), 4: (1,), 9: (1,), 13: (1,), 14: (1,), 15: (2,), 19: (1,), 20: (1,)}
 
 # The map: 6 blocks of 20 vertices a side, 128 meters a vertex.
 BLOCKS, VBS = 6, 20
@@ -122,7 +128,8 @@ SIGNATURES = {
     'probe_art_map_get': ([PU32], None), 'probe_art_no_map': ([], None), 'probe_art_bug_fixes': ([I32], None),
     'probe_art_teams': ([PU64], None), 'probe_art_camera': ([F, F], P), 'probe_art_set_type': ([P, P], None),
     'probe_art_delete': ([P], None), 'probe_art_block_list': ([S], P), 'probe_art_list_add': ([P, P], None),
-    'probe_ot_block': ([P], U32),
+    'probe_ot_block': ([P], U32), 'probe_art_set_explosion': ([P, I32, F], None),
+    'probe_art_first_list_all': ([PU64, I32], I32), 'probe_art_type_radius': ([P], F), 'probe_art_counting_type': ([F], P),
 }
 
 
@@ -175,23 +182,23 @@ class Artillery(ObjectTypes):
             self.log.append((10, r & 0xffffffff, c & 0xffffffff, cr & 0xffffffff, cc & 0xffffffff))
             o.write(o.arg(4), struct.pack('<3f', c * 10 + cc, r * 10 + cr, 3.0))
         o.stub_function(MAP_CELL_POS, cell_pos)
+        collisions = o.alloc(0x24)
+        o.write(collisions, bytes(0x24))
+        o.u32(COLLISION_SYSTEM, collisions)
+        # (counted on the original's side: the pairs the collision system was given, and those in reach)
+        self.detects = [0, 0]
 
-        def explosion(o):
-            pos = o.read(o.arg(1), 12)
-            self.log.append((11, o.arg(0)) + struct.unpack('<3I', pos) + (o.arg(2), o.arg(3)))
-        o.stub_function(CREATE_EXPLOSION, explosion)
-        o.stub_function(DETECT_STATIC, lambda o: self.log.append((12, o.arg(0), o.arg(1))), 8)
+        def counter(k):
+            def hook(uc, address, size, user):
+                self.detects[k] += 1
+            return hook
+        o.uc.hook_add(UC_HOOK_CODE, counter(0), begin=DETECT_STATIC, end=DETECT_STATIC)
+        o.uc.hook_add(UC_HOOK_CODE, counter(1), begin=CHECK_EXTENTS, end=CHECK_EXTENTS)
         o.stub_function(MAP_ADD, self.map_add, 4)
         o.stub_function(MAP_UPDATE, lambda o: self.log.append((14, o.arg(0), o.arg(1))), 8)
         o.stub_function(CONTACT_ADD, lambda o: self.log.append((15, o.arg(0), o.arg(1), s32(o.arg(2) << 24) >> 24
                                                                 & 0xffffffff)), 12)
 
-        def type_explosion(o):
-            made = s32(o.r32(o.ecx + 0x14))
-            if made != -1:
-                self.log.append((16, made & 0xffffffff))
-                self.log.append((17,) + struct.unpack('<3I', o.read(o.arg(0), 12)) + (o.arg(1), o.arg(2)))
-        o.stub_function(TYPE_EXPLOSION, type_explosion, 12)
         o.stub_function(MAP_REMOVE, lambda o: self.log.append((19, o.arg(0))), 4)
         o.stub_function(CONTACT_REMOVE, lambda o: self.log.append((20, o.arg(0))), 4)
         o.stub_function(MARK_SEEN, lambda o: self.log.append(
@@ -235,6 +242,8 @@ class Artillery(ObjectTypes):
         o.u32(LAND, 0)
         self.map_rows = self.map_cols = 0
         self.on_block_lists = set()
+        self.block_lists = []     # (block, its objects), for a strike brought to them
+        self.blasts = [-1]        # what an explosion may be: -1 (none), then the strike and drone packets too
         self.gone = set()         # the objects deleted
         self.dead = {}            # each deleted object's port address (BadGuy may name it after)
         self.placed = []          # the objects the object map placed (their position paired after the call)
@@ -368,7 +377,7 @@ class Artillery(ObjectTypes):
         mp = rng.random() < 0.25 if mp is None else mp
         server = rng.random() < 0.5
         home = rng.choice((-1, 0, 1, 2, 5))
-        i = [rng.randrange(0, 10000), BLOCKS, rng.choice((-1, 3, 17)), rng.choice((0, 1, 7, 999)), int(mp),
+        i = [rng.randrange(0, 10000), BLOCKS, rng.choice(self.blasts), rng.choice((0, 1, 7, 999)), int(mp),
              int(server), home, rng.choice((0, 1, 2)), rng.choice((0, 1, 2)), rng.randrange(0, 1 << 31), VBS,
              VERTICES // 2]
         p.probe_art_world((F * 14)(*f), (I32 * 12)(*i))
@@ -522,6 +531,54 @@ class Artillery(ObjectTypes):
     def port_type(self, addr):
         return self.port_image(addr)[1][0]
 
+    def set_explosions(self, rng, alive):
+        """Each live object's type's explosion (its +0x14), drawn from self.blasts, and now and then its extent
+        radius (+0x20: how near the collision system's pairs must be), on both sides."""
+        done = set()
+        for a in alive:
+            typ = self.o.r32(a + 0x14)
+            if not typ or typ in done:
+                continue
+            done.add(typ)
+            made = rng.choice(self.blasts)
+            radius = struct.unpack('<f', self.o.read(typ + 0x20, 4))[0]
+            if rng.random() < 0.2:
+                radius = f32(rng.choice((0.0, -1.0, rng.uniform(0, 20), rng.uniform(20, 400))))
+            self.o.u32(typ + 0x14, made & 0xffffffff)
+            self.o.write(typ + 0x20, struct.pack('<f', radius))
+            self.probe.probe_art_set_explosion(self.port_type(a), made, radius)
+
+    def new_listed(self, what, alive, counts):
+        """What a call put on objectList's first list (a strike called in, a drone launched, explosions), in order on
+        both sides: each paired, compared (less the fields createInstance leaves) and taken as the original's."""
+        o = self.o
+        orig, at = [], o.r32(o.r32(o.r32(OBJECT_LIST)) + 0xc)
+        while at:
+            orig.append(at)
+            at = o.r32(at + 0x10)
+        port = (U64 * 4096)()
+        n = self.probe.probe_art_first_list_all(port, 4096)
+        if n != len(orig):
+            raise Fail(f'{what}: the first list: original {len(orig)} objects, port {n}')
+        made = []
+        for a, c in zip(orig, port):
+            if a in self.kind:
+                if self.o2p[a] != c:
+                    raise Fail(f'{what}: the first list: original {a:#x}, port {c:#x} (paired with {self.o2p[a]:#x})')
+                continue
+            self.add_object(a, c, f'{what}: new on the first list')
+            alive.append(a)
+            made.append(a)
+            counts['listed new'] = counts.get('listed new', 0) + 1
+        for a in made:  # (paired first: each names the next)
+            kind = self.kind[a]
+            self.compare_object(a, f'{what}: {a:#x} new on the first list', UNSET[kind])
+            # An explosion's radius goes to its type (GameObject::setExtentRadius), before set_explosions resets it.
+            self.check(f'{what}: {a:#x}\'s type\'s extent radius', o.read(o.r32(a + 0x14) + 0x20, 4),
+                       struct.pack('<f', self.probe.probe_art_type_radius(self.port_type(a))))
+            self.set_object(a, o.read(a, SIZES[kind]))
+        return made
+
     def delete(self, addr):
         self.call(DELETING_DTOR[self.kind[addr]], ecx=addr, args=(1,))
         self.probe.probe_art_delete(self.o2p[addr])
@@ -623,12 +680,16 @@ def main():
             t.call(QUEUE_NODE_CTOR, ecx=node, args=(t.cstr(name),))
             t.call(QUEUE_ADD_LIST, ecx=o.r32(OBJECT_LIST), args=(node,))
             pn = p.probe_art_block_list(name.encode())
+            listed = []
+            t.block_lists.append((block, listed))
             for _ in range(rng.randrange(1, 3)):
-                a = t.create(rng.choice(arts + drones), f'block list {name}\'s object')
+                a = t.create(rng.choice(arts + drones * len(arts)), f'block list {name}\'s object')  # (half drones:
+                # a strike takes no damage, a drone does)
                 if a:
                     t.call(QUEUE_ADD_NODE, ecx=node, args=(a,))
                     p.probe_art_list_add(pn, t.o2p[a])
                     t.on_block_lists.add(a)
+                    listed.append(a)
                     alive.append(a)
             t.compare_logs(f'block list {name}')
         cameras = []
@@ -638,8 +699,11 @@ def main():
             o.write(cam + 0x14, struct.pack('<ff', w, h))
             cameras.append((cam, p.probe_art_camera(w, h)))
         args, res = (U64 * 8)(), (U64 * 3)()
+        # From here an explosion may be a strike or a drone (none, most of the time: each makes more).
+        t.blasts = [-1] * (len(arts) + len(drones)) * 3 + arts + drones
         for r in range(rounds):
             mp = t.world(rng)
+            t.set_explosions(rng, alive)
             what = f'round {r}'
             roll = rng.random()
             if roll < 0.04:
@@ -647,17 +711,10 @@ def main():
                 c, kind = rng.randrange(0, COMMANDER_COUNT), rng.choice((0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2))
                 x, y, z = (f32(rng.uniform(-HALF, HALF)) for _ in range(3))
                 when, last = rng.choice((-1, 0, 2, 3, 10, rng.randrange(-5, 100))), rng.choice((0, 1))
-                tail = o.r32(o.r32(o.r32(OBJECT_LIST)) + 0x10)
                 t.call(CALL_ARTILLERY, args=(c, kind, bits(x), bits(y), bits(z), when & 0xffffffff, last))
                 p.probe_art_call_artillery(c, kind, x, y, z, when, last)
                 t.compare_fatals(f'{what}: CallArtillery')
-                p.probe_art_first_list(out)
-                new = o.r32(o.r32(o.r32(OBJECT_LIST)) + 0x10)
-                if new != tail:
-                    t.add_object(new, out[1], f'{what}: CallArtillery')
-                    alive.append(new)
-                    t.compare_object(new, f'{what}: CallArtillery({c}, {kind}, {when})', UNSET[ART])
-                    t.set_object(new, o.read(new, SIZES[ART]))
+                t.new_listed(f'{what}: CallArtillery({c}, {kind}, {when})', alive, counts)
                 t.compare_logs(f'{what}: CallArtillery({c}, {kind}, {when})')
                 t.compare_world(f'{what}: CallArtillery')
                 counts['CallArtillery'] = counts.get('CallArtillery', 0) + 1
@@ -737,6 +794,27 @@ def main():
                 fns = [f for f in fns if f != 9]
             fn = rng.choice(fns)
             words, orig_args = [0] * 8, ()
+            if kind == ART and fn == 2:
+                # A block-list drone with no appearance kept out of reach: its hit is the original's crash (fn 9's).
+                for b in t.on_block_lists:
+                    if t.kind.get(b) == DRONE and not o.r32(b + 0xc0):
+                        img = bytearray(o.read(b, SIZES[DRONE]))
+                        struct.pack_into('<3f', img, 0x18, 1e9, 1e9, 0.0)
+                        t.set_object(b, img)
+            if kind == ART and fn == 2 and t.block_lists and rng.random() < 0.5:
+                # Landed by a block's list, its objects brought near (the collision system's pairs in reach).
+                block, near = rng.choice(t.block_lists)
+                x = ((block % BLOCKS) * VBS + rng.uniform(0, VBS)) * MPV - HALF
+                y = HALF - ((block // BLOCKS) * VBS + rng.uniform(0, VBS)) * MPV
+                img = bytearray(o.read(addr, SIZES[ART]))
+                struct.pack_into('<3fi', img, 0x18, f32(x), f32(y), f32(rng.uniform(0, 50)), 1)
+                struct.pack_into('<i', img, 0xbc, rng.choice((0, 1, 1)))
+                t.set_object(addr, img)
+                for b in near:
+                    if b in t.kind and (t.kind[b] != DRONE or o.r32(b + 0xc0)) and rng.random() < 0.7:
+                        img = bytearray(o.read(b, SIZES[t.kind[b]]))
+                        struct.pack_into('<3f', img, 0x18, *(f32(v + rng.uniform(-30, 30)) for v in (x, y, 0)))
+                        t.set_object(b, img)
             if fn == 1:
                 ev = o.alloc(0x50)
                 o.write(ev, bytes(0x50))
@@ -785,6 +863,8 @@ def main():
                 orig_args = (addr, collider)
             # Call both.
             a = None
+            before = {b: o.read(b, SIZES[t.kind[b]]) for b in t.on_block_lists if b in t.kind} \
+                if kind == ART and fn == 2 else {}
             if kind == DRONE and fn == 4 and o.r32(addr + 0xc0):
                 # init() nulls the appearance: left in its heap on both sides (masked: the port's lives beside).
                 t.users_made.append((0, 0, 0, o.r32(addr + 0xc0), 0))
@@ -807,13 +887,9 @@ def main():
                 if not all(close(x, y) for x, y in zip((got[0], got[4], got[8]), (fl(res[0]), fl(res[1]),
                                                                                   fl(res[2])))):
                     raise Fail(f'{name}: getFrame: original {got}, port {[fl(w) for w in res]}')
-            # A drone the update launched: the tail of the first list on both sides.
-            p.probe_art_first_list(out)
-            tail = o.r32(o.r32(o.r32(OBJECT_LIST)) + 0x10)
-            if tail and tail not in t.kind:
-                t.add_object(tail, out[1], f'{name}: the drone launched')
-                alive.append(tail)
-                counts['launched'] = counts.get('launched', 0) + 1
+            # What the call put on the first list: a drone the update launched, explosions.
+            if t.new_listed(name, alive, counts):
+                counts[f'new by fn {fn}'] = counts.get(f'new by fn {fn}', 0) + 1
             if fn == 11 and saved:
                 collider, cls, typ, ptyp = saved
                 o.u32(collider + 0x14, typ)
@@ -825,6 +901,12 @@ def main():
             t.compare_object(addr, name)
             if fn == 11:
                 t.compare_object(orig_args[1], f'{name}: the collider')
+            if kind == ART and fn == 2:  # the real detectStaticCollision: what it hit, on the blocks' lists
+                for b in sorted(t.on_block_lists):
+                    if b in t.kind:
+                        t.compare_object(b, f'{name}: block-list object {b:#x}')
+                        if b != addr and o.read(b, SIZES[t.kind[b]]) != before.get(b):
+                            counts['block-list objects hit'] = counts.get('block-list objects hit', 0) + 1
             t.compare_world(name)
             counts[fn] = counts.get(fn, 0) + 1
             if r % 500 == 499:
@@ -852,6 +934,7 @@ def main():
         pn = p.probe_art_block_list(f'TBlk{block}'.encode())
         typeless, after = p.probe_art_create(arts[0]), p.probe_art_create(arts[0])
         p.probe_art_set_type(typeless, None)
+        p.probe_art_set_type(after, p.probe_art_counting_type(1e9))  # (in reach: its handleCollision logs 12)
         p.probe_art_list_add(pn, typeless)
         p.probe_art_list_add(pn, after)
         p.probe_art_log((U64 * 4096)(), 4096)
@@ -865,13 +948,14 @@ def main():
                 hits.append((buf[k + 2], buf[k + 3]))
             k += 1 + buf[k]
         t.check(f'the hang: block {block}\'s list checked past its typeless object',
-                [(hex(t.o2p[strike]), hex(after))], [(hex(a), hex(b)) for a, b in hits])
+                [(hex(after), hex(t.o2p[strike]))], [(hex(a), hex(b)) for a, b in hits])
         p.probe_art_unhook()
     except Fail as e:
         finish(False, f'FAIL: {e}')
     except UcError as e:
         eip = o.uc.reg_read(UC_X86_REG_EIP)
         finish(False, f'FAIL: the original stopped at {eip:#x} ({e}), after {counts}')
+    counts['detects'], counts['in reach'] = t.detects
     fns = ', '.join(f'{k}: {v}' for k, v in sorted(counts.items(), key=str))
     finish(True, f'PASS: startObjects and createObject of {len(arts)} artillery and {len(drones)} drone packets '
                  f'as the original; {rounds} rounds ({fns}); the hang stepped past with the bug-fix switch on; '

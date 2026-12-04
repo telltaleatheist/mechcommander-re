@@ -23,7 +23,9 @@
 #include "Object/jet.h"
 #include "Object/laser.h"
 #include "Object/light.h"
+#include "Object/gameobj.h"
 #include "Object/mech.h"
+#include "Object/object.h"
 #include "Object/prjlase.h"
 #include "Object/smoke.h"
 #include "Object/tbldng.h"
@@ -153,9 +155,15 @@ int32_t ObjectType::init(FitIniFile* objFile) {
 // MCX.EXE 2.99.7.2601 @ 0x0068f610 ?createExplosion@ObjectType@@QAEXAAVvector_3d@@MM@Z (ObjectType::createExplosion)
 // An object of the explosion type, placed and put on objectList; its damage set only when the radius isn't 0.
 void ObjectType::createExplosion(const vector_3d& position, float damage, float radius) {
-  if (explosionObject == -1 || objectTypeHooks.createObject == nullptr) return;
-  GameObject* explosion = objectTypeHooks.createObject(explosionObject);
-  if (explosion != nullptr && objectTypeHooks.placeExplosion) objectTypeHooks.placeExplosion(explosion, position, damage, radius);
+  if (explosionObject == -1) return;
+  GameObject* explosion = createObject(explosionObject);
+  if (explosion == nullptr) return;
+  explosion->setPosition(position);
+  if (radius != 0.0f) {
+    explosion->setExtentRadius(radius);
+    explosion->setExplDmg(damage);
+  }
+  addToFirstList(explosion);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

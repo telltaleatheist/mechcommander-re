@@ -47,8 +47,13 @@ The editor's `EDITSCEN.FIT` has a block of 200 squares with no `WarningDist`, `A
 
 `checkObjects` clears the grid and the records, then walks `objectList`'s first three lists: the default list and
 the two sides' mechs. The terrain blocks' lists after them are never walked. Each object with a type goes into the
-grid (if it can collide, +0x24) and has its `handleStaticCollision` run. The artillery strike's handler checks the strike against the objects
-around it through `detectStaticCollision`. Then `createGrid` checks every pair that might touch.
+grid (if it can collide, +0x24) and has its `handleStaticCollision` run. The artillery strike's and the explosion's
+handlers check them against the objects on the terrain blocks' lists around them through `detectStaticCollision`.
+Then `createGrid` checks every pair that might touch.
+
+`detectStaticCollision` and `checkExtents` read nothing of the system they are called on, so a strike or explosion
+checks its pairs even with no collision system (`collisionSystem` 0, a world with no mission): the original called
+them through address 0 and they ran all the same. The port has both as static functions, so it does the same.
 
 The grid is `xGridSize` squares on a side, each `gridRadius` world units, centered on the world's 0,0 (half a square
 more each way). An object wider than a square goes on the giants' list. Any other goes into the square under it,
@@ -98,8 +103,6 @@ called. The pending list stays empty.
 `collisionHooks.getStopInfo` stands in for `Mover::getStopInfo` until the movers are ported. Unset, both times are
 0. The differential test sets it to give each object's own numbers.
 
-The artillery strike calls `detectStaticCollision` through `artilleryHooks.detectStaticCollision` (`artlry.h`),
-left for the Scenario story to wire to `collisionSystem`.
 
 ## The port
 
