@@ -10,6 +10,7 @@
 #include "Engine/ceglist.h"
 #include "Engine/elements.h"
 #include "Object/objstandin.h"
+#include "Object/objtype.h"
 #include "Vfx/vfx.h"
 #include "crt/acos.h"
 #include "gui/asystem.h"
@@ -219,13 +220,19 @@ int32_t ArmAppearance::render(int32_t depth) {
   if (currentShape != nullptr && currentShape->frameList != nullptr) {
     auto* e = new VFXElement(currentShape->frameList, screenPos.x, screenPos.y, currentFrame, flip, table, 0, 0);
     std::strcpy(e->name, "armweap");
-    if (owner == nullptr) {
+    // (getObjectType's number: a bullet's or projectile laser's own type; a mover's stand-in's, until the movers)
+    auto* standIn = dynamic_cast<ObjectStandIn*>(owner);
+    ObjectType* ownerType = owner != nullptr && standIn == nullptr ? owner->getObjectType() : nullptr;
+    // FIX (A): an owner with no type (a bare init() leaves one; never in play) as no owner: the original reads its
+    // number through the null type.
+    if (owner == nullptr || (standIn == nullptr && ownerType == nullptr)) {
       std::strcpy(e->type, "unknown");
     } else {
       // The owner's type number. FIX (A): only the element's 8 bytes; a number of 8 or more characters (no object
       // type has one) runs past the element in the original.
+      const int32_t typeNum = standIn != nullptr ? standIn->standInType()->objectTypeNum : ownerType->objTypeNum;
       char number[16];
-      std::snprintf(number, sizeof(number), "%i", static_cast<ObjectStandIn*>(owner)->standInType()->objectTypeNum);
+      std::snprintf(number, sizeof(number), "%i", typeNum);
       std::memcpy(e->type, number, sizeof(e->type));
     }
     ElementList->add(e);

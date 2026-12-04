@@ -32,5 +32,7 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   another object or crash the game; the rebuild cuts the text short and nothing else.
 - A chat message taller than the chat window would have crashed the game; the rebuild shows as much of it
   as fits.
+- A modded PPC whose picture is over about 255 pixels square would have drawn past the memory set aside for it; the
+  rebuild doesn't draw it (`docs/shots.md`).
 - The fixes that change play can be turned off to hear the game as it shipped: `bugfixes = 0` in `mcg.cfg` (the
   rebuild's settings file, in its write folder), or `--original` on the command line.

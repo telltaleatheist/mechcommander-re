@@ -72,7 +72,7 @@ WINDOW_AT, BEFORE = 0x80101000, 0x100000
 ELEMENTS_AT, ELEMENTS_SIZE = 0x50000000, 0x1000000
 POOL_SIZE, MAX_ELEMENTS, MAX_GROUPS = 0x400000, 60000, 4096
 HAZE, FADE_TABLES, PALETTE_AT = 4, 12, 0x58000000
-VFX_ELEMENT, DEBRIS_VTABLE = 0x007806dc, 0x0077d1f8
+VFX_ELEMENT, POLY_ELEMENT, DEBRIS_VTABLE = 0x007806dc, 0x007806d8, 0x0077d1f8
 
 EXPL, LIGHT, DEBRIS, SMOKE = 0, 1, 2, 3
 NAMES = {EXPL: 'explosion', LIGHT: 'light', DEBRIS: 'debris', SMOKE: 'smoke'}
@@ -543,6 +543,10 @@ class Effects(ObjectTypes):
         self.check(f'{what}: the elements', len(elements), port[k])
         k += 1
         for i, e in enumerate(elements):
+            if o.r32(e) == POLY_ELEMENT and port[k] == 6:
+                self.compare_polygon(f'{what}: element {i}', e, port[k + 1:k + 3 + 0xbc // 4])
+                k += 3 + 0xbc // 4
+                continue
             if o.r32(e) != VFX_ELEMENT or port[k] != 4:
                 raise Fail(f'{what}: element {i}: original\'s vtable {o.r32(e):#x}, port\'s kind {port[k]}')
             place = port[k + 1:k + 3]
@@ -570,6 +574,27 @@ class Effects(ObjectTypes):
                 raise Fail(f'{what}: element {i}: original {[hex(w) for w in orig]}, port {[hex(w) for w in got]}')
         self.counts['elements'] = self.counts.get('elements', 0) + len(elements)
         return len(elements)
+
+    def compare_polygon(self, what, e, got):
+        """A polygon element (+4 its depth, +8 active, +0xc its data): the vertices it draws, the flags, the texture
+        (its address in systemHeap), the texture's size and whether it has a table."""
+        o = self.o
+        orig = list(struct.unpack('<49I', o.read(e + 4, 0xc4)))
+        orig[2 + 0xb8 // 4] = int(orig[2 + 0xb8 // 4] != 0)
+        n = s32(orig[2])
+        if not 0 <= n <= 6:
+            raise Fail(f'{what}: a polygon of {n} vertices')
+        # (a vertex's u, v and w only with a texture or table, the bar's color and fill only with a bar: the draw
+        # reads nothing else, and the original's shots leave them as their stack held them)
+        mapped = orig[2 + 0xac // 4] or orig[2 + 0xb8 // 4]
+        bar = orig[2 + 0xa0 // 4]
+        keep = list(range(3)) + [3 + 6 * v + j for v in range(n) for j in range(6) if j < 3 or mapped] + \
+            [2 + off // 4 for off in range(0x94, 0xbc, 4) if bar or off not in (0xa4, 0xa8)]
+        a, c = [orig[j] for j in keep], [got[j] for j in keep]
+        if a != c:
+            j = next(j for j in keep if orig[j] != got[j])
+            raise Fail(f'{what}: a polygon\'s word {j} (+{4 * j + 4:#x}): original {orig[j]:#x}, port {got[j]:#x}; '
+                       f'original {[hex(w) for w in a]}, port {[hex(w) for w in c]}')
 
     def assert_hit(self, o):
         """The original's Assert (terrain.py's stub): reported as the port's are, with the Fatal reports, and the
@@ -708,21 +733,16 @@ class Effects(ObjectTypes):
         return a, list(res)
 
 
-def main():
-    rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
-    start = time.time()
-    rng = random.Random(7601)
-    t = Effects(rng)
-    o, p = t.o, t.probe
-    p.probe_set_heaps(None, None)
-    kinds = packet_kinds(p)
-    p.probe_set_heaps(t.sys_port, None)
-    # (less the packets whose types stop the game: objtypes.py's)
-    idents = {k: sorted(i for i in kinds if kinds[i] == PACKET_KIND[k] and i not in FATAL_PACKETS) for k in NAMES}
-    t.smoke_manager = 0
-    t.left_appearances, t.left_objects, t.left_smokes = [], [], []
-    counts = t.counts
-    try:
+    def start(self):
+        """The world every test on it starts from: the sprite manager and the appearances, Achilles loaded,
+        startObjects (objectList's first list's head and tail paired), SmokeManager::init from the missions' block.
+        Returns the packets' kinds."""
+        o, p, t = self.o, self.probe, self
+        p.probe_set_heaps(None, None)
+        kinds = packet_kinds(p)
+        p.probe_set_heaps(t.sys_port, None)
+        t.smoke_manager = 0
+        t.left_appearances, t.left_objects, t.left_smokes = [], [], []
         if t.init_manager(SHAPE_HEAP, DATA_HEAP) != 0 or t.init_list(LIST_HEAP) != 0:
             raise Fail('the sprite manager or the appearance list failed on both sides')
         if t.load('Achilles') != 0:
@@ -766,6 +786,23 @@ def main():
         p.probe_fit_delete(pf)
         t.compare_fatals('SmokeManager::init')
         t.compare_heaps('SmokeManager::init')
+        return kinds
+
+
+def main():
+    rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
+    start = time.time()
+    rng = random.Random(7601)
+    t = Effects(rng)
+    o, p = t.o, t.probe
+    t.smoke_manager = 0
+    t.left_appearances, t.left_objects, t.left_smokes = [], [], []
+    counts = t.counts
+    out = (U64 * 2)()
+    try:
+        kinds = t.start()
+        # (less the packets whose types stop the game: objtypes.py's)
+        idents = {k: sorted(i for i in kinds if kinds[i] == PACKET_KIND[k] and i not in FATAL_PACKETS) for k in NAMES}
 
         # createObject: every packet of the four kinds twice (its type loaded, then found).
         made = []

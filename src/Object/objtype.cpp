@@ -6,6 +6,7 @@
 #include "Appear/apprtype.h"
 #include "Lib/Cident.h"
 #include "Lib/Heap.h"
+#include "Vfx/canvas.h"
 #include "Lib/Inifile.h"
 #include "Lib/Packet.h"
 #include "Lib/aError.h"
@@ -185,6 +186,9 @@ void ObjectTypeManager::destroy() {
   if (objectFile != nullptr) objectFile->close();
   delete objectFile;
   objectFile = nullptr;
+  // (a PPC's shape is a table read inside its data: forgotten with the heap that holds it)
+  if (objectTypeCache != nullptr && objectTypeCache->heap != nullptr)
+    sprites::forgetTablesIn(objectTypeCache->heap, objectTypeCache->totalSize);
   delete objectTypeCache;
   objectTypeCache = nullptr;
   delete objectCache;

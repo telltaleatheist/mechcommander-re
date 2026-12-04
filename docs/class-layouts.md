@@ -161,6 +161,20 @@ their bytes and the heaps they live in.
 A smoke's puffs hold their shape as its address in the puffs' heap, and the crater table its entries as addresses in
 the shapes' heap: both are the original's bytes, read through the heap.
 
+## The shots (MC1-77)
+
+The shots weapons fire (`src/Object/bullet.h`, `laser.h`, `prjlase.h` give every field's offset; `docs/shots.md`).
+The differential test compares their bytes and the heaps they live in.
+
+| Class | Size | Made by | Fields past `BigGameObject`'s 0x84 |
+|---|--:|---|---|
+| `Bullet` | 0x124 | `BulletType::createInstance` (`0x006551a0`, `objectCache`) | `justCreated`, owner +0x88, its hot spot, target +0x90, its hot spot, target position (made when set) +0x98, the least distance, appearance +0xa0, shots +0xa4 and 5 `_WeaponShotInfo` +0xa8, smoke +0x10c, flight +0x110, light +0x11c, depth +0x120 |
+| `Laser` | 0xd4 | `LaserType::createInstance` (`0x00672f70`, `objectCache`) | stage (a byte), timer, cool and hot colors, owner watcher +0x94, its hot spot, target watcher +0x9c, an unread word, target position +0xa4, shot +0xa8, effect made, PPC frame +0xc0, its two timers, `justCreated` +0xcc, hit dealt |
+| `ProjectileLaser` | 0x130 | `ProjectileLaserType::createInstance` (`0x00691490`, `objectCache`) | as `Bullet`'s to the appearance, one shot +0xa4, head, the bulge's sides, tail, the bulge's middle +0xb8..+0xf3, smoke +0xf4, its flight (never read), the owner's frame +0x104, light +0x128, depth +0x12c |
+
+A laser's owner and target are watchers (`docs/objects.md`, "Watchers"): cleared when the object goes. A bullet's
+and projectile laser's are plain pointers.
+
 ## Found along the way
 
 - **`Mover::setVelocity` (`0x0065b630`) doesn't set the velocity.** Its body is the same as `getVelocity`'s: it

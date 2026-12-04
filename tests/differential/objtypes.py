@@ -166,10 +166,15 @@ class ObjectTypes(Appearances):
         if not block or not th:
             return
         n = (self.o.r32(block - 8) & ~1) - 8
+        users = self.o.r32(block + 8)
         out = (U32 * 4)()
         self.probe.probe_heapmanager_fields(self.probe.probe_otm_type_heap(), out)
         self.o.write(block, ctypes.string_at(self.probe.probe_heapmanager_memory(self.probe.probe_otm_type_heap()) +
                                              block - out[0], n))
+        if address == TYPE_DELETE:
+            # (ObjectType's delete gives the block back only with numUsers below 1: the original's count decides,
+            # not what the port's block holds there)
+            self.o.u32(block + 8, users)
 
     def file_blocks(self):
         out = super().file_blocks()

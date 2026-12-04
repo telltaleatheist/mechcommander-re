@@ -108,3 +108,5 @@ the types below `halfShapes`.
 - `effects_*` (`tests/test_effects_bounds.cpp`, plain and under the address sanitizer): the crater table past the
   heap and its page, an empty crater file, a stray table entry and a manager with no world, a smoke manager with no
   puffs' heap, a smoke with no manager and a debris piece with no appearance.
+- The shots' test (`diff_shots`, `docs/shots.md`) runs on this world, its hit and miss effects, smoke trails and
+  lights compared with this test's code.

@@ -1069,3 +1069,17 @@ zoomed-out footprints are read back from there (`docs/effects.md`, "Craters"). T
 - A falling piece of a mech flies across the ground at the height it started at, then slows to a stop.
 - A smoke puff that comes down to the ground drifts sideways and slowly rises again.
 
+## Shots: how they fly and hit
+
+- A bullet or bolt has arrived once it is no nearer its target across the ground than the moment before: how high it
+  flies is never counted.
+- A shot's damage is set by difficulty when it is fired (on your side, or fired by a mech, vehicle, elemental or
+  turret), not when it hits.
+- A bullet carries up to 5 shots and hits with every one of them when it arrives.
+- A laser beam's width is turned by its angle as if that angle were in degrees, when it is in radians, so beams seen
+  at an angle look thinner or wider than meant.
+- A laser beam grows out from the shooter over its first stage by the enemy's stage time, even for your own lasers.
+- A projectile laser's head is drawn in its friendly color for anyone on a side; its other corners always take the
+  enemy colors.
+- The game can draw PPC bolts from a picture file, frame by frame, but no weapon on the disc has one.
+
