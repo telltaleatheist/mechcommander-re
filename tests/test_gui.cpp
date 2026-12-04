@@ -8,7 +8,9 @@
 
 #include "Lib/Heap.h"
 #include "Lib/writefolder.h"
+#include "abl/abldbug.h"
 #include "check.h"
+#include "gui/afont.h"
 #include "gui/aobject.h"
 #include "gui/aport.h"
 #include "gui/asystem.h"
@@ -183,4 +185,54 @@ TEST(gui_timer_guards) {
   m->Init();
   delete a;
   delete b;
+}
+
+// The ABL debugger's output pane (ScrollingTextWindow, MC1-55; never made in the game): a line every 10 pixels, each
+// print moving the lines up one and writing at the foot, 2 pixels in, in the system font; resize wipes it. A font of
+// 128 characters, each 3 by 4 pixels of its number + 1.
+TEST(abl_debugger_text_window_scrolls_a_line_each_print) {
+  Gui g;
+  constexpr uint32_t kCount = 128, kTable = 0x10 + kCount * 4, kGlyph = 4 + 3 * 4;
+  std::vector<uint8_t> data(kTable + kCount * kGlyph, 0);
+  auto put = [&](uint32_t at, uint32_t v) { std::memcpy(&data[at], &v, 4); };
+  put(0, 0x2e31);
+  put(4, kCount);
+  put(8, 4);
+  for (uint32_t k = 0; k < kCount; ++k) {
+    put(0x10 + 4 * k, kTable + k * kGlyph);
+    put(kTable + k * kGlyph, 3);
+    std::memset(&data[kTable + k * kGlyph + 4], int(k + 1), 12);
+  }
+  aFont font;
+  font.data = data.data();
+  for (int i = 0; i < 256; ++i) font.colors[i] = uint8_t(i);
+  aFont* savedFont = guiFonts.systemFont;
+  guiFonts.systemFont = &font;
+  {
+    ScrollingTextWindow w;
+    w.init();
+    EXPECT(w.cols == 0 && w.rows == 0);
+    EXPECT(w.init(0, 0, 40, 30, "debug") == 0);
+    EXPECT(w.cols == 4 && w.rows == 3);
+    auto pixel = [&](int32_t x, int32_t y) {
+      WINDOW* b = w.port()->bitmap();
+      return b->buffer[y * (b->x_max + 1) + x];
+    };
+    EXPECT(pixel(0, 0) == 0xff && pixel(39, 29) == 0xff);  // wiped to init's back color (none: 0xff)
+    w.setBackColor(0x16);
+    char a[] = "A", b[] = "B";
+    w.print(a);
+    EXPECT(pixel(2, 20) == 'A' + 1 && pixel(4, 23) == 'A' + 1);
+    EXPECT(pixel(1, 20) == 0x16 && pixel(2, 24) == 0x16 && pixel(39, 29) == 0x16);  // the foot filled
+    EXPECT(pixel(2, 19) == 0xff);
+    w.print(b);
+    EXPECT(pixel(2, 10) == 'A' + 1 && pixel(2, 20) == 'B' + 1);
+    EXPECT(pixel(2, 9) == 0xff && pixel(2, 0) == 0xff);
+    w.resize(50, 40);
+    EXPECT(w.cols == 5 && w.rows == 4);
+    EXPECT(pixel(2, 10) == 0x16 && pixel(2, 20) == 0x16);
+    w.print(a);
+    EXPECT(pixel(2, 30) == 'A' + 1);
+  }
+  guiFonts.systemFont = savedFont;
 }

@@ -624,7 +624,21 @@ lost.
 
 The scripts' `assert` and `print` calls are checked and then left out of the compiled script: they are only kept
 with the developers' debugger, which the game never starts (or after `#assert_on` / `#print_on`, which no script
-on the disc uses).
+on the disc uses). A modded script that turns `print` on gets a working message line: without the debugger,
+whatever it prints shows up in the mission's chat window, like a message from another player.
+
+## The script debugger is still in the game
+
+The game carries the tool the designers used to step through mission scripts and pilots' brains: breakpoints on a
+script's lines, watches that print every time a variable is set or read (and can stop there), a step mode that stops
+at every statement, a trace of every function entered and left, and a command to print any variable, even one
+element of an array. When a script stopped, the game kept drawing and taking the mouse but the battle stood still
+until the designer typed "continue". The game never turns it on: the mission always starts the script engine with
+its debug mode off. The rebuild keeps all of it, working, switched off as in the game.
+
+Two slips in it show it was a working tool rather than a polished one: taking a watch off the middle of the list
+loses the last watch and lists another twice, and adding a breakpoint between two others copies a line over the
+rest of the list.
 
 ## Eternal variables are shared by every script in a mission
 

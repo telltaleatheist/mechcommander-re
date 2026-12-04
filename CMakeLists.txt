@@ -166,6 +166,7 @@ add_library(mcgcore STATIC
   src/abl/ablxexpr.cpp
   src/abl/ablxstmt.cpp
   src/abl/ablxstd.cpp
+  src/abl/abldbug.cpp
   src/Appear/appear.cpp
   src/Appear/apprtype.cpp
   src/Appear/lineappr.cpp
@@ -229,6 +230,7 @@ add_executable(mcgtests
   tests/test_gui.cpp
   tests/test_sound.cpp
   tests/test_abl_getsalvage.cpp
+  tests/test_abl_debugger.cpp
   tests/test_abl_pilots.cpp
 )
 target_include_directories(mcgtests PRIVATE tests)

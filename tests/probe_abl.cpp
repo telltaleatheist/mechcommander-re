@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "Lib/Heap.h"
+#include "abl/abldbug.h"
 #include "abl/ablgen.h"
 #include "crt/rand.h"
 #include "main.h"
@@ -310,6 +311,13 @@ PROBE void probe_abl_run_setup(const int32_t* kinds) {
     records.push_back(code);
     records.push_back(param);
   };
+  // print's text in the chat window (the original's processChatString(0, text, -1)): -3, 0, -1, its length and
+  // bytes.
+  ablGameState.chatPrint = [](char* text) {
+    size_t n = std::strlen(text);
+    records.insert(records.end(), {-3, 0, -1, int32_t(n)});
+    for (size_t i = 0; i < n; i++) records.push_back(uint8_t(text[i]));
+  };
   // A stand-in: the point moved by the distance in x and the angle in y; z the flags' low byte.
   ablGameState.relativePositionToPoint = [](float r[3], const float p[3], float angle, float distance,
                                             uint32_t flags) {
@@ -402,4 +410,46 @@ PROBE int probe_abl_set_static(uint32_t module, int which, char* name, int32_t s
 PROBE int probe_abl_find_function(uint32_t module, char* name, int searchLibraries, uint32_t* out) {
   out[0] = 0xaaaaaaaa;
   return stopping([&] { out[0] = ABLModule::at(module)->findFunction(name, searchLibraries); });
+}
+
+// ===== The debugger's lists (MC1-55, test_abl_debugger.py).
+
+// A heap's malloc (0 the symbol table's, 1 the stack's), and ABL memory written and read.
+PROBE uint32_t probe_abl_malloc(int32_t heap, uint32_t size) {
+  return ablMalloc(heap == 0 ? AblSymTableHeap : AblStackHeap, size);
+}
+PROBE void probe_abl_write(uint32_t address, const uint8_t* data, uint32_t size) {
+  std::memcpy(ablAt(address), data, size);
+}
+PROBE void probe_abl_read(uint32_t address, uint8_t* out, uint32_t size) { std::memcpy(out, ablAt(address), size); }
+
+// One of WatchManager's and BreakPointManager's functions (test_abl_debugger.py's op numbers) on the one at
+// `manager`, with up to three arguments; its result (0 for those that return nothing).
+PROBE int32_t probe_abl_debug_list(int32_t op, uint32_t manager, int32_t a, int32_t b, int32_t c) {
+  WatchManager* w = WatchManager::at(manager);
+  BreakPointManager* p = BreakPointManager::at(manager);
+  switch (op) {
+  case 0: return int32_t(WatchManager::operator_new(uint32_t(a)));
+  case 1: WatchManager::operator_delete(manager); return 0;
+  case 2: return w->init(a);
+  case 3: w->destroy(); return 0;
+  case 4: return int32_t(w->add(uint32_t(a)));
+  case 5: return w->remove(uint32_t(a));
+  case 6: return w->removeAll();
+  case 7: return w->setStore(uint32_t(a), b, c);
+  case 8: return w->setFetch(uint32_t(a), b, c);
+  case 9: return w->getStore(uint32_t(a));
+  case 10: return w->getFetch(uint32_t(a));
+  case 11: w->print(); return 0;
+  case 20: return int32_t(BreakPointManager::operator_new(uint32_t(a)));
+  case 21: BreakPointManager::operator_delete(manager); return 0;
+  case 22: return p->init(a);
+  case 23: p->destroy(); return 0;
+  case 24: return p->add(a);
+  case 25: return p->remove(a);
+  case 26: return p->removeAll();
+  case 27: return p->isBreakPoint(a);
+  case 28: p->print(); return 0;
+  default: return -0x55555556;
+  }
 }

@@ -7,6 +7,7 @@
 #include "Lib/File.h"
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
+#include "abl/abldbug.h"
 #include "abl/ablgen.h"
 
 UserHeap* AblSymTableHeap = nullptr;   // 0x007d6a58
@@ -49,7 +50,7 @@ int32_t MaxWatchesPerModule = 0x14;    // 0x0078b1a0
 int32_t MaxBreakPointsPerModule = 0x14;  // 0x0078b1a4
 int32_t MaxBreaks = 0x32;              // 0x0078ab4c (abl\Abldbug's)
 int32_t MaxWatches = 0x32;             // 0x0078ab50 (abl\Abldbug's)
-void* debugger = nullptr;              // 0x007bbdd8 (abl\Abldbug's)
+Debugger* debugger = nullptr;          // 0x007bbdd8 (abl\Abldbug's)
 char ProfileLogBuffer[256][0x80];      // 0x007bbddc
 
 namespace {
@@ -223,7 +224,25 @@ int32_t ABLModule::init(int32_t moduleHandle) {
   entry(moduleHandle)->numInstances++;
   initCalled = 0;
   ablWord(ModuleInstanceRegistry + 4 * instance) = static_cast<int32_t>(ablAddress(systemHeap, this));
-  // (with the debugger on, a WatchManager and a BreakPointManager here: abl\Abldbug, never made in the game)
+  if (debugger != nullptr) {
+    // The debugger's lists for this module (abldbug.h; never in the game). FIX (A): where Fatal returns, the
+    // original's init writes through the null manager; here it isn't made. docs/fixes.md.
+    AblAddr wm = WatchManager::operator_new(0xc);
+    if (wm != 0) {
+      WatchManager::at(wm)->maxWatches = 0;
+      WatchManager::at(wm)->watches = 0;
+    }
+    watchManager = wm;
+    if (wm == 0) Fatal(0, " Unable to AblStackHeap->malloc WatchManager ");
+    if (wm != 0 && WatchManager::at(wm)->init(MaxWatchesPerModule) != 0)
+      Fatal(0, " Unable to AblStackHeap->malloc WatchManager ");
+    AblAddr bpm = BreakPointManager::operator_new(0xc);
+    if (bpm != 0) *BreakPointManager::at(bpm) = BreakPointManager{};
+    breakPointManager = bpm;
+    if (bpm == 0) Fatal(0, " Unable to AblStackHeap->malloc BreakPointManager ");
+    if (bpm != 0 && BreakPointManager::at(bpm)->init(MaxBreakPointsPerModule) != 0)
+      Fatal(0, " Unable to AblStackHeap->malloc BreakPointManager ");
+  }
   return 0;
 }
 
@@ -276,7 +295,16 @@ void ABLModule::destroy() {
       }
     }
   }
-  // (watchManager and breakPointManager: only with the debugger, never made in the game)
+  if (watchManager != 0) {
+    WatchManager::at(watchManager)->destroy();
+    WatchManager::operator_delete(watchManager);
+    watchManager = 0;
+  }
+  if (breakPointManager != 0) {
+    BreakPointManager::at(breakPointManager)->destroy();
+    BreakPointManager::operator_delete(breakPointManager);
+    breakPointManager = 0;
+  }
   if (staticData != 0) {
     ablFree(AblStackHeap, staticData);
     staticData = 0;
@@ -335,7 +363,7 @@ namespace {
 // The module's frame (its routine's level 1, no links), as both executes start.
 AblAddr startModule(ABLModule* m, AblAddr self) {
   CurModule = self;
-  // (with the debugger: its setModule)
+  if (debugger != nullptr) debugger->setModule(self);
   StaticDataPtr = m->staticData;
   CurModuleIdPtr = 0;
   CurRoutineIdPtr = 0;

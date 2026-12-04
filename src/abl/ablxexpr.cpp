@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "abl/abldbug.h"
 #include "abl/ablgen.h"
 #include "crt/x87.h"
 
@@ -57,7 +58,7 @@ AblAddr execSubscripts(AblAddr typePtr) {
 
 // MCX.EXE 2.99.7.2601 @ 0x0062e5a0 ?execConstant@@YAPAU_Type@@PAU_SymTableNode@@@Z (execConstant)
 // A named constant's value: a char's as an integer (sign-extended), a string's address.
-// (with the debugger: its traceDataFetch)
+// With the debugger, the read is traced (a watched constant's).
 AblAddr execConstant(AblAddr idPtr) {
   SymTableNode* id = sym(idPtr);
   AblAddr typePtr = id->typePtr;
@@ -70,6 +71,7 @@ AblAddr execConstant(AblAddr idPtr) {
   } else if (typ(typePtr)->form == FRM_ARRAY) {
     pushAddress(id->defn.constant.stringPtr);
   }
+  if (debugger != nullptr) debugger->traceDataFetch(idPtr, typePtr, tos);
   getCodeToken();
   return typePtr;
 }
@@ -78,7 +80,7 @@ AblAddr execConstant(AblAddr idPtr) {
 // A variable's address pushed (a local's through the static links to its level's frame, a static's in its
 // module's or library's static data, an eternal's at the stack's bottom), subscripted; as a value (USE_EXPR) the
 // address is replaced by what is there, but for an array: a char's only in the item's low byte.
-// (with the debugger: its traceDataFetch)
+// With the debugger, a value's read is traced (a watched variable's; an array's item holds its address).
 AblAddr execVariable(AblAddr idPtr, UseType use) {
   SymTableNode* id = sym(idPtr);
   int32_t varType = id->defn.data.varType;
@@ -113,6 +115,8 @@ AblAddr execVariable(AblAddr idPtr, UseType use) {
     else
       ablPut32(tos, at(data));
   }
+  if (debugger != nullptr && use != USE_TARGET && use != USE_REFPARAM)
+    debugger->traceDataFetch(idPtr, typePtr, typ(typePtr)->form == FRM_ARRAY ? static_cast<AblAddr>(at(tos)) : tos);
   return typePtr;
 }
 

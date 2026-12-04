@@ -39,11 +39,13 @@ ACTUAL_TIME, SCENARIO, MPLAYER, APPLICATION = 0x008093f8, 0x00809404, 0x007a9e2c
 GET_TIMER, GET_TICK_COUNT, REL_POS_TO_POINT, RAND_SEED = 0x00615fe0, 0x0077a09c, 0x006b8fb0, 0x007a7074
 ALARM_NAMES, NUM_ALARMS = 0x007931e8, 17
 ADD_CHUNK = 0x00605c10  # MultiPlayer::addMissionScriptMessageChunk (thiscall: code, param)
+# print's chat window (execStdPrint, MC1-55): Terrain::terrainTacticalMap's +0x7bc, its processChatString
+# (thiscall: 0, text, -1).
+TACTICAL_MAP, PROCESS_CHAT_STRING = 0x00809ef4, 0x00618730
 CFLTCVT_INIT = 0x0075f92b  # the runtime's float conversions (sprintf's %f), which its startup (_fpmath) sets up
 # The game's built-ins (MC1-54's), by the original's function: (kind, its keys). kinds as the probe's standIn:
 # 0 a procedure, 1 an integer function, 2 a real one, 3 a boolean one, 4 one whose type is none.
 GAME_ROUTINES = {
-    0x0062f0c0: (0, (0x3,)),  # execStdPrint
     0x0062f8a0: (1, (0x13,)),  # execHbGetId
     0x0062f950: (1, (0x28,)),  # execHbGetTarget
     0x0062fa30: (0, (0x29,)),  # execHbSetTarget
@@ -272,6 +274,10 @@ class AblRun(Abl):
         o.u32(self.mplayer + 0x2e8, 1)
         o.u32(MPLAYER, 0)
         o.stub_function(ADD_CHUNK, lambda o: self.records.extend([-2, s32(o.arg(0)), s32(o.arg(1))]), 8)
+        tactical_map = o.alloc(0x800)
+        o.u32(tactical_map + 0x7bc, o.alloc(0x10))
+        o.u32(TACTICAL_MAP, tactical_map)
+        o.stub_function(PROCESS_CHAT_STRING, self.chat, 12)
         application = o.alloc(0xb00)
         o.u32(application + 0xae4, o.alloc(0x10))
         o.u32(APPLICATION, application)
@@ -282,6 +288,11 @@ class AblRun(Abl):
         self.tick = 0
         self.call(CFLTCVT_INIT)
         self.alarms = [self.text(o.r32(ALARM_NAMES + 4 * k)) for k in range(NUM_ALARMS)]
+
+    def chat(self, o):
+        """print's text in the chat window: -3, the two other arguments, the text's length and bytes."""
+        raw = self.text(o.arg(1)).encode('latin-1')
+        self.records += [-3, s32(o.arg(0)), s32(o.arg(2)), len(raw)] + list(raw)
 
     # The stand-in's reports.
     def host_begin(self, o):

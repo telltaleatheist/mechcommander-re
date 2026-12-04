@@ -100,6 +100,11 @@ BUILTINS = '''    runs = runs + 1;
     n = r - r;
     concat(s, r);
     concat(s, n);
+    print(r);
+    print(n);
+    print(-0.00005);
+    print(runs);
+    print("z");
     getrelativepositiontopoint(p, n, -2.0, 258, q);
     // each comparison a bit of y, kept in s: the heap is compared after the run, not each b
     y = 0;

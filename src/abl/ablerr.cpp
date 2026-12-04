@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "Lib/aError.h"
+#include "abl/abldbug.h"
 #include "abl/ablgen.h"
 
 int32_t errorCount = 0;  // 0x007c3e1c
@@ -46,9 +47,26 @@ void syntaxError(int32_t errCode) {
 
 // MCX.EXE 2.99.7.2601 @ 0x00622de0 ?runtimeError@@YAXJ@Z (runtimeError)
 // Fatal -8 with the file (the game's code has none: "unavailable"), line, number and message.
-// (with the debugger: the same printed to it first, and its debug mode; abl\Abldbug, never made in the game)
+// With the debugger, the error, module, file and line are printed to it first, and the script stops in its debug
+// mode until it's told to continue.
 void runtimeError(int32_t errCode) {
   char message[0x200];  // FIX (A): snprintf; the original's sprintf runs past it for a long file name
+  if (debugger != nullptr) {
+    snprintf(message, sizeof(message), "RUNTIME ERROR:  [%d] %s", errCode, runtimeErrorMessages[errCode]);
+    debugger->print(message);
+    snprintf(message, sizeof(message), "MODULE %s", ABLModule::at(CurModule)->name);
+    debugger->print(message);
+    if (FileNumber > -1)
+      snprintf(message, sizeof(message), "FILE %s", str(ABLModule::at(CurModule)->getSourceFile(FileNumber)));
+    else
+      // FIX (A): the original's "FILE %s: unavailable" has no argument for its %s, which reads the caller's esi
+      // as the name; here it's empty. docs/fixes.md.
+      snprintf(message, sizeof(message), "FILE %s: unavailable", "");
+    debugger->print(message);
+    snprintf(message, sizeof(message), "LINE %d", execLineNumber);
+    debugger->print(message);
+    debugger->debugMode();
+  }
   const char* file = FileNumber < 0 ? "unavailable" : str(ABLModule::at(CurModule)->getSourceFile(FileNumber));
   snprintf(message, sizeof(message), "ABL RUNTIME ERROR %s [line %d] - (type %d) %s\n", file, execLineNumber,
            errCode, runtimeErrorMessages[errCode]);

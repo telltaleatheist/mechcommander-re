@@ -7,6 +7,7 @@
 
 #include "Lib/aError.h"
 #include "Lib/cvmath.h"
+#include "abl/abldbug.h"
 #include "abl/ablgen.h"
 #include "crt/fixed.h"
 #include "crt/ftol.h"
@@ -35,6 +36,26 @@ AblAddr oneArgument() {
 float actualTime() { return ablGameState.actualTime ? ablGameState.actualTime() : 0.0f; }
 bool isServer() { return ablGameState.isServer && ablGameState.isServer(); }
 // The frame of the routine being run, which the return value goes into (its level's, through the static links).
+// The source file's name for the debugger's reports. FIX (A): with no file number (-1: a module compiled before
+// the debugger was made) the original reads the word before the module's file list as the name; here it's empty.
+// docs/fixes.md.
+const char* debugSourceFile() {
+  return FileNumber < 0 ? "" : str(ABLModule::at(CurModule)->getSourceFile(FileNumber));
+}
+// fatal's and assert's report to the debugger: the line given, then the module, file and line; its debug mode.
+void debuggerStop(const char* format, int32_t code, const char* message) {
+  char text[0x200];  // FIX (A): snprintf, as the original's sprintf runs past its 512 bytes for a long message
+  snprintf(text, sizeof(text), format, code, message);
+  debugger->print(text);
+  ABLModule* m = ABLModule::at(CurModule);
+  snprintf(text, sizeof(text), "   MODULE (%d) %s", m->id, m->name);
+  debugger->print(text);
+  snprintf(text, sizeof(text), "   FILE %s", debugSourceFile());
+  debugger->print(text);
+  snprintf(text, sizeof(text), "   LINE %d", execLineNumber);
+  debugger->print(text);
+  debugger->debugMode();
+}
 AblAddr routineFrame() {
   AblAddr frame = stackFrameBasePtr;
   for (int32_t delta = level - sym(CurRoutineIdPtr)->level - 1; delta > 0; delta--)
@@ -100,11 +121,15 @@ const char* const ablGameRoutineNames[0xc9] = {
 // MCX.EXE 2.99.7.2601 @ 0x0062ef30 ?execOrderReturn@@YAXPAU_SymTableNode@@J@Z (execOrderReturn)
 // An order's result (the order built-ins', in ablxgame.cpp) as the routine's return value; anything but 1
 // (done) leaves the routine at once.
-// (with the debugger: its traceDataStore)
+// With the debugger, the store is traced (the function's watched).
 void execOrderReturn(AblAddr /*routineIdPtr*/, int32_t returnVal) {
   AblAddr frame = routineFrame();
   ablPut32(frame, returnVal);
   returnValue = returnVal;
+  if (debugger != nullptr) {
+    AblAddr type = sym(CurRoutineIdPtr)->typePtr;
+    debugger->traceDataStore(CurRoutineIdPtr, type, frame, type);
+  }
   ExitWithReturn = 1;
   ExitFromTacOrder = 1;
   if (returnVal != 1) {
@@ -116,7 +141,7 @@ void execOrderReturn(AblAddr /*routineIdPtr*/, int32_t returnVal) {
 // MCX.EXE 2.99.7.2601 @ 0x0062efa0 ?execStdReturn@@YAXPAU_SymTableNode@@@Z (execStdReturn)
 // return [(value)]: a function's value into its frame (an integer for a real converted, an array copied over the
 // frame's items), then on to the routine's end.
-// (with the debugger: its traceDataStore)
+// With the debugger, the store is traced (the function's watched).
 void execStdReturn(AblAddr /*routineIdPtr*/) {
   returnValue = 0;
   AblAddr returnType = sym(CurRoutineIdPtr)->typePtr;
@@ -136,10 +161,48 @@ void execStdReturn(AblAddr /*routineIdPtr*/) {
     }
     pop();
     returnValue = ablGet32(frame);
+    if (debugger != nullptr) debugger->traceDataStore(CurRoutineIdPtr, returnType, frame, returnType);
   }
   getCodeToken();
   codeSegmentPtr = kExitRoutineCodeSegment;
   ExitWithReturn = 1;
+  getCodeToken();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0062f0c0 ?execStdPrint@@YAXPAU_SymTableNode@@@Z (execStdPrint)
+// print(value): an integer, char, real (to four places) or string, to the debugger (with the module, file and
+// line), else to the tactical map's chat window. The compiler takes it only with the debugger or "print_on".
+void execStdPrint(AblAddr /*routineIdPtr*/) {
+  getCodeToken();
+  getCodeToken();
+  AblAddr base = baseType(execExpression());
+  // FIX (A): the original's buffer is 20 bytes (a real past 1e15 or so runs over its frame), and left unset for a
+  // value of another type, which prints whatever was there. Here it is bigger, and empty. docs/fixes.md.
+  char buffer[64] = "";
+  const char* text = buffer;
+  if (base == IntegerTypePtr)
+    snprintf(buffer, sizeof(buffer), "%d", ablGet32(tos));
+  else if (base == CharTypePtr)
+    snprintf(buffer, sizeof(buffer), "%c", ablByte(tos));
+  else if (base == RealTypePtr)
+    snprintf(buffer, sizeof(buffer), "%s", crtFixed(static_cast<double>(ablGetReal(tos)), 4).c_str());
+  else if (typ(base)->form == FRM_ARRAY && typ(base)->info.array.elementTypePtr == CharTypePtr)
+    text = str(static_cast<AblAddr>(ablGet32(tos)));
+  pop();
+  if (debugger == nullptr) {
+    if (ablGameState.chatPrint) ablGameState.chatPrint(const_cast<char*>(text));
+    getCodeToken();
+    return;
+  }
+  char line[0x200];  // FIX (A): snprintf, as fatal's
+  snprintf(line, sizeof(line), "PRINT:  \"%s\"", text);
+  debugger->print(line);
+  snprintf(line, sizeof(line), "   MODULE %s", ABLModule::at(CurModule)->name);
+  debugger->print(line);
+  snprintf(line, sizeof(line), "   FILE %s", debugSourceFile());
+  debugger->print(line);
+  snprintf(line, sizeof(line), "   LINE %d", execLineNumber);
+  debugger->print(line);
   getCodeToken();
 }
 
@@ -282,23 +345,28 @@ AblAddr execStdSetMaxLoops(AblAddr /*routineIdPtr*/) {
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f5d0 ?execStdFatal@@YAPAU_Type@@PAU_SymTableNode@@@Z (execStdFatal)
 // fatal(code, message): the game stops with the message. (The original also formats "ABL FATAL: [code] message"
-// into a 512-byte buffer it never uses; left out.)
-// (with the debugger: the code, module, file and line printed to it and its debug mode instead)
+// into a 512-byte buffer it never uses; left out.) With the debugger, the code, message, module, file and line
+// are printed to it and the script stops in its debug mode instead.
 AblAddr execStdFatal(AblAddr /*routineIdPtr*/) {
   oneArgument();
+  int32_t code = ablGet32(tos);
   pop();
   getCodeToken();
   execExpression();
   AblAddr message = static_cast<AblAddr>(ablGet32(tos));
   pop();
+  if (debugger != nullptr) {
+    debuggerStop("FATAL:  [%d] \"%s\"", code, str(message));
+    getCodeToken();
+    return 0;
+  }
   Fatal(0, str(message));
   getCodeToken();
   return 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f720 ?execStdAssert@@YAPAU_Type@@PAU_SymTableNode@@@Z (execStdAssert)
-// assert(condition, code, message): the game stops when the condition is 0.
-// (with the debugger: as fatal's)
+// assert(condition, code, message): the game stops when the condition is 0 (with the debugger: as fatal's).
 AblAddr execStdAssert(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t condition = ablGet32(tos);
@@ -311,7 +379,9 @@ AblAddr execStdAssert(AblAddr /*routineIdPtr*/) {
   execExpression();
   AblAddr message = static_cast<AblAddr>(ablGet32(tos));
   pop();
-  if (condition == 0) {
+  if (condition == 0 && debugger != nullptr) {
+    debuggerStop("ASSERT:  [%d] \"%s\"", code, str(message));
+  } else if (condition == 0) {
     // FIX (A): snprintf; the original's sprintf overruns its 512-byte buffer for a message near that long.
     // docs/fixes.md.
     char text[512];
@@ -591,7 +661,7 @@ AblAddr execStandardRoutineCall(AblAddr routineIdPtr) {
     execStdReturn(routineIdPtr);
     return 0;
   case 0x3:
-    gameRoutine(routineIdPtr);
+    execStdPrint(routineIdPtr);
     return 0;
   case 0x4:
     return execStdConcat(routineIdPtr);

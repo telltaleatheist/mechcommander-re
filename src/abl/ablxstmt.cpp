@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "Lib/aError.h"
+#include "abl/abldbug.h"
 #include "abl/ablgen.h"
 
 int32_t ProfileLogFunctionTimeLimit = 5;  // 0x0078b1a8
@@ -11,12 +12,13 @@ int32_t ProfileLogFunctionTimeLimit = 5;  // 0x0078b1a8
 // MCX.EXE 2.99.7.2601 @ 0x006374c0 ?execStatement@@YAXXZ (execStatement)
 // One statement. An orders block runs to its end (0x27, or 0x28 / 0x29 by whether a library was being compiled
 // last: CurLibrary is the compiler's).
-// (with the debugger: its traceStatementExecution)
+// With the debugger, it's told before each statement (its breakpoints, its step mode).
 void execStatement() {
   if (codeToken == TKN_STATEMENT_MARKER) {
     execLineNumber = getCodeStatementMarker();
     execStatementCount++;
     statementStartPtr = codeSegmentPtr;
+    if (debugger != nullptr) debugger->traceStatementExecution();
     getCodeToken();
   }
   int32_t wasInOrdersBlock = InOrdersBlock;
@@ -56,7 +58,7 @@ void execStatement() {
 // MCX.EXE 2.99.7.2601 @ 0x00637650 ?execAssignmentStatement@@YAXPAU_SymTableNode@@@Z (execAssignmentStatement)
 // target = expression: an integer into a real converted, an array copied whole (its type's size), a char's one
 // byte, anything else the word.
-// (with the debugger: its traceDataStore)
+// With the debugger, the store is traced (a watched variable's).
 void execAssignmentStatement(AblAddr idPtr) {
   AblAddr targetType = execVariable(idPtr, USE_TARGET);
   AblAddr target = static_cast<AblAddr>(ablGet32(tos));
@@ -78,6 +80,7 @@ void execAssignmentStatement(AblAddr idPtr) {
     ablPut32(target, ablGet32(tos));
   }
   pop();
+  if (debugger != nullptr) debugger->traceDataStore(idPtr, sym(idPtr)->typePtr, target, targetType);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00637740 ?execRoutineCall@@YAPAU_Type@@PAU_SymTableNode@@@Z (execRoutineCall)
@@ -90,7 +93,7 @@ AblAddr execRoutineCall(AblAddr routineIdPtr) {
 // A script's own function or procedure: its frame, its arguments, its code. One in a library other than the
 // caller's runs with that library as the current module (its static data, its "init" on its first call).
 // With a profile log open, a call over ProfileLogFunctionTimeLimit ms is written to it.
-// (with the debugger: its setModule both ways)
+// With the debugger, it follows the module both ways.
 AblAddr execDeclaredRoutineCall(AblAddr routineIdPtr) {
   AblAddr oldTos = tos;
   int32_t newLevel = sym(routineIdPtr)->level;
@@ -116,6 +119,7 @@ AblAddr execDeclaredRoutineCall(AblAddr routineIdPtr) {
     callerModule = CurModule;
     CurModuleHandle = ABLModule::at(library)->handle;
     CurModule = library;
+    if (debugger != nullptr) debugger->setModule(CurModule);
     StaticDataPtr = ABLModule::at(CurModule)->staticData;
     int32_t wasCalled = ABLModule::at(CurModule)->initCalled;
     ABLModule::at(CurModule)->initCalled = 1;
@@ -141,6 +145,7 @@ AblAddr execDeclaredRoutineCall(AblAddr routineIdPtr) {
   if (otherLibrary) {
     CurModuleHandle = ABLModule::at(callerModule)->handle;
     CurModule = callerModule;
+    if (debugger != nullptr) debugger->setModule(callerModule);
     StaticDataPtr = ABLModule::at(CurModule)->staticData;
   }
   level = oldLevel;

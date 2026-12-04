@@ -4,6 +4,7 @@
 
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
+#include "abl/abldbug.h"
 #include "abl/ablgen.h"
 
 AblAddr CurModuleIdPtr = 0;   // 0x007d6a7c
@@ -169,11 +170,16 @@ void ABLi_init(uint32_t symTableHeapSize, uint32_t stackHeapSize, uint32_t codeH
   initLibraryRegistry(10);
   IncludeDebugInfo = debugInfo;
   if (debugMode != 0) {
-    // The ABL debugger (abl\Abldbug: Debugger, WatchManager, BreakPointManager) is not part of MC1-49; the game
-    // never asks for it. Stop rather than run without it.
-    (void)debugPrintCallback;
+    // The debugger (abldbug.h): the game passes 0, so it is never made. docs/abl.md, "The debugger".
     IncludeDebugInfo = 1;
-    Fatal(0, " Unable to initialize ABL Debugger. ");
+    AblAddr d = Debugger::operator_new(0x30);
+    debugger = d != 0 ? Debugger::at(d) : nullptr;
+    if (debugger != nullptr)
+      *debugger = Debugger{};
+    else
+      Fatal(0, " Unable to initialize ABL Debugger. ");
+    // FIX (A): the original's init writes through the null debugger when Fatal returns. docs/fixes.md.
+    if (debugger != nullptr) debugger->init(debugPrintCallback, 0);
   }
   if (ProfileABL != 0) ABL_OpenProfileLog();
 }
@@ -311,7 +317,11 @@ void ABLi_close() {
     ablFree(AblStackHeap, stack);
     stack = 0;
   }
-  // (debugger: never made, see ABLi_init)
+  if (debugger != nullptr) {
+    debugger->destroy();
+    Debugger::operator_delete(ablAddress(AblStackHeap, debugger));
+    debugger = nullptr;
+  }
   delete AblSymTableHeap;
   AblSymTableHeap = nullptr;
   delete AblStackHeap;

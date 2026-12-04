@@ -6,6 +6,7 @@
 
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
+#include "abl/abldbug.h"
 #include "abl/ablgen.h"
 
 int32_t Crunch = 1;               // 0x0078bb94
@@ -282,8 +283,8 @@ void freeLocal(AblAddr idPtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00623590 ?routineEntry@@YAXPAU_SymTableNode@@@Z (routineEntry)
-// (with the debugger: its traceRoutineEntry, abl\Abldbug, never made in the game)
 void routineEntry(AblAddr routineIdPtr) {
+  if (debugger != nullptr) debugger->traceRoutineEntry(routineIdPtr);
   SymTableNode* routine = sym(routineIdPtr);
   codeSegmentPtr = routine->defn.routine.codeSegment;
   returnValue = 0;
@@ -293,8 +294,8 @@ void routineEntry(AblAddr routineIdPtr) {
 
 // MCX.EXE 2.99.7.2601 @ 0x006235e0 ?routineExit@@YAXPAU_SymTableNode@@@Z (routineExit)
 // The arrays freed, the caller's code and frame back; a function's return value stays on the stack.
-// (with the debugger: its traceRoutineExit)
 void routineExit(AblAddr routineIdPtr) {
+  if (debugger != nullptr) debugger->traceRoutineExit(routineIdPtr);
   SymTableNode* routine = sym(routineIdPtr);
   for (AblAddr param = routine->defn.routine.params; param != 0; param = sym(param)->next) freeLocal(param);
   for (AblAddr local = routine->defn.routine.locals; local != 0; local = sym(local)->next)

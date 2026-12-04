@@ -51,7 +51,7 @@ functions on, debug information on until a compile sets it, a loop limit of 100,
 code buffer (in the code heap), the static variables' size table and the run-time stack (in the stack heap), fills
 the scanner's character table, enters the built-in types, constants and functions in the module level's symbol
 table, and makes the module registry (`maxModules` entries) and the library registry (10). Asked for the debugger
-(the game never is), it stops with a Fatal: the debugger (`abl\Abldbug`) isn't ported.
+(the game never is), it makes it ("The debugger" below).
 
 ## Reading the source
 
@@ -210,7 +210,8 @@ MC1-50 ports the run side: Ablexec's run half (the stack and the code stream), A
 (statements and calls) and Ablxstd's dispatcher with the 31 built-ins that need none of the game's objects. The
 130 game built-ins (units, groups, orders, the map) are in `src/abl/ablxgame.cpp`, in three stories (below, "The
 game's built-ins"), all ported with MC1-67; a null entry in `ablGameRoutines` (only a test sets one) stops with a
-Fatal if a script reaches it. The debugger (`abl\Abldbug`) is MC1-55.
+Fatal if a script reaches it. The debugger's calls are wired where the original makes them ("The debugger"
+below); with none, as in the game, they are skipped.
 
 The game runs its modules each frame: `Scenario::run` executes the mission's script, `MechWarrior::runBrain` each
 pilot's brain, and `checkAlarms` finds a brain's handler for an alarm (`findFunction` with the alarm's name, one of
@@ -276,7 +277,12 @@ the compiler checked them:
   real below 0 or a NaN; `round` rounds halves away from 0. `trunc` changes only a real. `sqrt` of a negative number
   or a NaN is runtime error 6. `random(n)` is the C runtime's `rand() % n`.
 - `fatal(code, message)` stops the game with the message; `assert(condition, code, message)` with "ABL ASSERT:
-  [code] message" when the condition is 0 (both compiled only after `#assert_on`, `print` after `#print_on`).
+  [code] message" when the condition is 0 (both compiled only after `#assert_on`, `print` after `#print_on`, or
+  with the debugger). With the debugger each reports to it first and stops there ("The debugger" below).
+- `print(x)` writes an integer, a char, a real (to four places, VC6's text as `concat`'s) or a string: to the
+  debugger with its module, file and line, or, with none (the game's case), as a line in the tactical map's chat
+  window (`aChatWindow::processChatString`, through `ablGameState.chatPrint`). It is a case of the dispatcher's
+  own, not a game built-in.
 - `getmodulename` and `setmodulename` are compiled but have no case in the dispatcher: a script that calls one
   stops the game ("Undefined ABL RoutineKey"). Their functions are ported, never called.
 - `selectunit` has no case in the compiler's built-in calls, so it compiles with no arguments and no type; its
@@ -302,7 +308,76 @@ compiles without debug information, so the file is "unavailable" and the line th
 stack overflow (and a bad free in the stack heap), 1 infinite loop, 2 a call to a routine more than one level deeper
 than the caller (its frame has no static link to give; ABL routines don't nest, so no script makes one), 3 an
 unknown statement token ("Unimplemented feature"), 4 an array index out of range, 6 invalid function argument; 5 and
-7 on aren't raised.
+7 on aren't raised. With the debugger the error is printed to it first ("RUNTIME ERROR:  [type] message", the
+module, file and line) and the script stops there until it is told to go on; then the Fatal.
+
+## The debugger
+
+`abl\Abldbug` (`src/abl/abldbug.cpp`, MC1-55) is the tool the designers stepped through mission scripts and pilot
+brains with. The game never makes it: `Mission::init` passes `ABLi_init` a debug mode of 0. Everything is ported
+and wired as the original has it, so with a debugger (a test makes one) it works as it did, and without one (the
+game) every hook is skipped.
+
+Asked for one, `ABLi_init` turns debug information on (each compiled statement keeps its file number and line)
+and makes the `Debugger` (0x30 bytes, the stack heap) with the game's print callback (`ABLDebuggerPrintCallback`,
+the debugger window's output). Every module instance then gets a `WatchManager` and a `BreakPointManager` of 20
+entries each (`MaxWatchesPerModule`, `MaxBreakPointsPerModule`), freed with it. When a module starts, and around
+each call into a library, the debugger takes that module's watches, breakpoints and step and trace modes.
+
+The debugger window's command line (`processCommand`; its help text, as the original prints it):
+
+```
+b{+|-} <line#>         set/remove breakpt
+m [0 thru warrior #]   set current module (or list them)
+w[f|s]{+|-}{.} <variable> set/remove variable watch (fetch & store)
+p <variable>           display current value of variable
+s{+|-}                 start/stop step mode
+t{+|-}                 start/stop trace mode
+??                     current module info
+?                      help
+```
+
+and "continue". `m` with no number lists every module instance two to a line, "(id) name". `w` watches a
+variable's stores (`s`), reads (`f`) or both, the `.` making it stop the script there. `p` prints a variable, an
+array element (`p a[2,3]`) or a whole array, in the module's current frame. `??` prints the module's static
+variables: how many, their bytes, the largest.
+
+While a script runs:
+
+- Before each statement, a breakpoint on its line prints "HIT BP: (id) Module [line]" and stops; in step mode every
+  statement stops.
+- A watched store prints "STORE: (id) Module [line] -> x = 5", a watched read "FETCH: (id) Module [line] - y = 6";
+  a watch with a stop stops there. Reals are printed to four places, chars in quotes, an array element with its
+  "[#]".
+- Trace mode prints "ENTER (id) Module:routine" and "EXIT ..." around each call.
+- `print`, `fatal`, `assert` and runtime errors print their report ("PRINT:", "FATAL:", "ASSERT:", "RUNTIME
+  ERROR:"), then the module, file and line.
+
+A stop (`debugMode`) prints the statement, read back from the compiled code (" y = x + 1 ;"), and runs the game's
+frames (the screen, the mouse, the network) without the game's logic until "continue", or until the program is
+closed, which turns every mode off.
+
+The original's quirks, kept:
+
+- Removing a watch doesn't close the gap properly: the shift never moves on, so the watch after the removed one
+  fills every place after it, the last watch is lost (its variable still points at its old place, past the count)
+  and the list holds one watch twice.
+- Adding a breakpoint copies the line at its place forward over the rest: adding 15 to 10, 20, 30 gives 10, 15, 20,
+  20. Removing a line that isn't there still takes the count down, below 0 even; removing a watch not in the list
+  likewise.
+- Listing the watches or the breakpoints prints the heading and nothing else (both lists' `print` are empty).
+  "Assign" reads a token and does nothing. `showValue` compiles an expression and runs whatever code was current,
+  not it. The debugger's `enabled` and `halt` are never read or set.
+- A module's own trace sets the debugger's entry and exit tracing; the module's flags for those aren't read.
+
+Where the original reads or writes outside its memory the port guards it, FIX (A) (`docs/fixes.md`): `p` on a
+local when its routine isn't running (the original walks a frame long gone, address 0x10 after a module's run)
+prints nothing; a watch added while the count is below 0 isn't written before the list; texts stop at their
+buffers. The print callback's 32-bit field holds a number for the callback, not a pointer.
+
+The window: `ScrollingTextWindow` (the output pane: a line printed at its foot scrolls everything up 10 pixels, in
+the system font) is ported. `DebuggerWindow` (its three functions: the pane, a title bar and the command line)
+waits on MC1-65, which ports its bases `aTitleWindow` and `aTextObject`.
 
 ## The disc's scripts
 
@@ -543,4 +618,14 @@ memory cells past the pilot's block; a pilot with no vehicle; a weapon past `Mas
   don't reach: every one of ABL's own built-ins, the comparisons (each kept as a bit in a string, since only the
   end of a run is compared), the NaN and infinity texts, statics set from outside, module and function
   arguments, a network server's messages, the loop limit, the runtime errors, `fatal`, `assert` and the clashing
-  one-letter string.
+  one-letter string. `print`'s lines in the chat window are compared too: an integer, a char, a string and reals
+  (infinity and the NaN in VC6's text).
+- `tests/differential/test_abl_debugger.py` (`diff_abl_debugger`): the debugger's watch and breakpoint lists, eight
+  sessions of 300 random operations on each side (adding, removing, the stores and reads turned on and off, lines
+  -1 to 9 on lists of a few entries, so they fill), the result and the lists and their variables compared after
+  each, every ABL global and the three heaps every 25. It fails unless the watch list's shift and a count below 0
+  came up. The guarded add (a count below 0) is left out there and tested in `test_abl_debugger.cpp`.
+- `tests/test_abl_debugger.cpp`: the debugger made in debug mode and driven while a script runs: a breakpoint, a
+  watched store and a watched read that stops, `p x` at a stop and after the run, `print`'s report, the statements
+  read back at each stop; and the guarded add. `tests/test_gui.cpp`'s
+  `abl_debugger_text_window_scrolls_a_line_each_print`: the output pane's scrolling, drawn with a made-up font.

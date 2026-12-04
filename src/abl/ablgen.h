@@ -11,6 +11,7 @@
 
 class File;
 class UserHeap;
+struct Debugger;
 
 using AblAddr = uint32_t;
 
@@ -450,7 +451,7 @@ extern int32_t PrintEnabled;                // 0x0078bb88
 extern int32_t StringFunctionsEnabled;      // 0x0078bb8c
 extern int32_t MaxLoopIterations;           // set by ABLi_init
 extern int32_t MaxWatchesPerModule, MaxBreakPointsPerModule, MaxBreaks, MaxWatches;
-extern void* debugger;                      // the ABL debugger (Abldbug), never made in the game
+extern Debugger* debugger;                  // 0x007bbdd8 the ABL debugger (abldbug.h): made only in debug mode
 extern int32_t IsUnitOrder, TacOrderOrigin, CurObjectClass, ExitWithReturn, ExitFromTacOrder, dummyCount;
 extern void *CurGroup, *CurObject, *CurWarrior, *CurContact;
 extern char ProfileLogBuffer[256][0x80];    // 0x007bbddc
@@ -576,6 +577,7 @@ extern int16_t MissionScriptMessageLog[1000][3];  // 0x007d6b48 each SendMessage
 extern char ChunkDebugMsg[0x1408];         // 0x007dd100 DebugMissionScriptMessages' text
 void execOrderReturn(AblAddr routineIdPtr, int32_t returnVal);
 void execStdReturn(AblAddr routineIdPtr);
+void execStdPrint(AblAddr routineIdPtr);
 AblAddr execStdConcat(AblAddr routineIdPtr);
 AblAddr execStdAbs(AblAddr routineIdPtr);
 AblAddr execStdRound(AblAddr routineIdPtr);
@@ -625,6 +627,11 @@ struct AblGameState {
                                   uint32_t flags);
   void (*writeDebugFile)(const char* fileName, const char* text);  // a File's open, writeString and close
   uint32_t (*timeGetTime)();                // timeGetTime (the profile log's routine timing)
+  // print's text without the debugger: the tactical map's chat window (Terrain::terrainTacticalMap +0x7bc), its
+  // aChatWindow::processChatString(0, text, -1), when there is one.
+  void (*chatPrint)(char* text);
+  // The debugger's debug mode, each frame: MultiPlayer::processReceiveList, when there is an MPlayer.
+  void (*processReceiveList)();
 };
 extern AblGameState ablGameState;
 
