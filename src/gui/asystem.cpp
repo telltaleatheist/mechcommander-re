@@ -3,6 +3,7 @@
 #include "gui/asystem.h"
 #include "gui/awindow.h"
 
+#include "gui/abutton.h"
 #include "gui/afont.h"
 #include "gui/aport.h"
 #include "gui/atimer.h"
@@ -11,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <new>
 
 #include "Color/Color.h"
 #include "GameOS/soundrenderer.h"
@@ -1015,4 +1017,229 @@ int32_t aLockScreen() {
 int32_t aUnlockScreen() {
   if (shell.lockActive != 0) shell.lockActive = 0;
   return 0;
+}
+
+// Not aObject's: the sizes and places set by hand, no port of its own (one it had is dropped, not freed, as the
+// original), the pane on the screen one past its edges as aObject's, and no panes, none active. The name is unused.
+int32_t aHolderObject::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char*) {
+  widthValue = maxW = normalW = iconW = w;
+  heightValue = maxH = normalH = iconH = h;
+  xValue = maxX = normalX = iconX = atX;
+  yValue = maxY = normalY = iconY = atY;
+  slide = 0;
+  hidden = 0;
+  stateValue = 0;
+  showing = -1;
+  draggingValue = 0;
+  backColorValue = 0xff;
+  portValue = nullptr;
+  if (frameValue) {
+    ::operator delete(frameValue);
+    frameValue = nullptr;
+  }
+  frameValue = static_cast<PANE*>(::operator new(sizeof(PANE), std::nothrow));
+  if (!frameValue) return 3;
+  frameValue->window = screenPort->bitmap();
+  frameValue->x0 = atX;
+  frameValue->y0 = atY;
+  frameValue->x1 = atX + w;
+  frameValue->y1 = atY + h;
+  if (paintRoutine) paintRoutine = nullptr;
+  if (eventRoutine) eventRoutine = nullptr;
+  numChildren = 0;
+  parent = nullptr;
+  depthValue = 0;
+  animationValue = nullptr;
+  animating = 0;
+  iconValue = nullptr;
+  field58 = -1;
+  vertical = 0;
+  activePane = -1;
+  panes[0] = nullptr;
+  panes[1] = nullptr;
+  tiled = 0;
+  return 0;
+}
+
+void aHolderObject::destroy() {
+  aObject::destroy();
+  panes[0] = nullptr;
+  panes[1] = nullptr;
+}
+
+// Only its children: it has no pixels of its own.
+void aHolderObject::display() {
+  if (showing == 0) return;
+  if ((IsHidden() != 0 && slide == 0) || stateValue == 2) return;
+  for (int32_t i = 0; i < numChildren; i++) childList[i]->display();
+}
+
+// On the 40-pixel grid when it snaps (to the nearer line; never 0 wide), its pane on the edge, the panes retiled.
+void aHolderObject::resize(int32_t w, int32_t h) {
+  if (w <= 0 || h <= 0) return;
+  if (gridSnap != 0) {
+    if (w % 0x28 > 0x13) w += 0x28;
+    w -= w % 0x28;
+    if (w == 0) w = 0x28;
+    if (h % 0x28 > 0x13) h += 0x28;
+    h -= h % 0x28;
+  }
+  widthValue = w;
+  heightValue = h;
+  frameValue->x1 = frameValue->x0 - 1 + w;
+  frameValue->y1 = frameValue->y0 - 1 + h;
+  Retile();
+}
+
+void aHolderObject::removeChild(aObject* child) {
+  if (panes[0] == child) panes[0] = nullptr;
+  if (panes[1] == child) panes[1] = nullptr;
+  aObject::removeChild(child);
+}
+
+// Tiled, both are shown; untiled, the inactive one is hidden.
+void aHolderObject::SetTiled(int32_t on) {
+  tiled = on;
+  if (on == 0) {
+    if (GetInactivePane()) GetInactivePane()->ShowGUIWindow(0);
+  } else {
+    if (panes[0]) panes[0]->ShowGUIWindow(-1);
+    if (panes[1]) panes[1]->ShowGUIWindow(-1);
+  }
+  Retile();
+}
+
+// Untiled, the active pane fills it. Tiled with two, each gets half (the second a pixel more when the size is odd),
+// one above the other, or side by side when vertical. It stops at the first empty pane.
+void aHolderObject::Retile() {
+  int16_t i = 0;
+  int32_t atX = 0;
+  int32_t atY = 0;
+  int32_t w = width();
+  int32_t h = height();
+  if (panes[1] != nullptr && tiled != 0) {
+    if (vertical == 0)
+      h /= 2;
+    else
+      w /= 2;
+  }
+  int16_t end;
+  if (tiled == 0) {
+    i = activePane;
+    end = int16_t(i + 1);
+    if (end <= i) return;
+    // FIX (A): with no active pane (-1) the original read the word before the panes, aObject's drop targets (null
+    // in every holder, so it stopped; any other value was a crash); here it stops.
+    if (i < 0) return;
+  } else {
+    end = 2;
+  }
+  do {
+    aObject* pane = panes[i];
+    if (pane == nullptr) return;
+    pane->moveTo(atX, atY, 0);
+    pane->resize(w, h);
+    if (tiled != 0) {
+      if (vertical == 0) {
+        if (height() % 2 != 0) h++;
+        atY += h;
+      } else {
+        if (width() % 2 != 0) w++;
+        atX += w;
+      }
+    }
+    i++;
+  } while (i < end);
+}
+
+// The first pane added is made active.
+void aHolderObject::AddPane(aObject* pane) {
+  if (panes[0] == nullptr) {
+    addChild(pane);
+    panes[0] = pane;
+    activePane = 0;
+    Retile();
+    return;
+  }
+  if (panes[1] == nullptr) {
+    addChild(pane);
+    panes[1] = pane;
+  }
+  Retile();
+}
+
+// Quirk (kept): the first pane removed with a second there leaves the second in both places.
+void aHolderObject::RemovePane(aObject* pane) {
+  aObject* second = panes[1];
+  if (second == pane) {
+    panes[1] = nullptr;
+    removeChild(pane);
+    Retile();
+    return;
+  }
+  if (panes[0] == pane) {
+    if (second == nullptr) {
+      panes[0] = nullptr;
+      activePane = -1;
+    } else {
+      panes[0] = second;
+    }
+    removeChild(pane);
+  }
+  Retile();
+}
+
+aObject* aHolderObject::GetActivePane() { return activePane >= 0 ? panes[activePane] : nullptr; }
+
+aObject* aHolderObject::GetInactivePane() {
+  if (activePane == 0) return panes[1];
+  if (activePane != 1) return nullptr;
+  return panes[0];
+}
+
+// 0, or 1 when there is a second pane.
+void aHolderObject::SetActivePaneNumber(int8_t which) {
+  if (which == 0 || (which == 1 && panes[1] != nullptr)) activePane = which;
+  Retile();
+}
+
+// In the middle of the screen: the text's width and 12 wide (72 at least), the font's height and 40 high; the OK
+// button (art 0x10, 0x11; it runs DestroyVersion) below the text, back color 0x11, a box in 0x1f. -3 without the
+// font.
+int32_t aMessageBox::init(const char* text) {
+  aFont* font = guiFonts.whiteFont;
+  if (font == nullptr) return -3;
+  int32_t w = font->width(reinterpret_cast<const uint8_t*>(text)) + 0xc;
+  if (w < 0x48) w = 0x48;
+  const int32_t fontHeight = font->height();
+  const int32_t error = aObject::init((application->width() - w) / 2, (application->height() - (fontHeight + 0x28)) / 2,
+                                      w, fontHeight + 0x28, nullptr);
+  if (error != 0) return error;
+  auto* b = new aButton;
+  button = b;
+  // FIX (A): the original went on with no button (a crash); here it stops.
+  if (b == nullptr) return 3;
+  if (const int32_t e = b->init((w - 0x30) / 2, fontHeight + 0xe, 0x3c, 0x14, nullptr)) return e;
+  b->setUpPicture(0x10);
+  b->setDownPicture(0x11);
+  b->callback()->setExec(DestroyVersion);
+  b->setDepth(100);
+  addChild(b);
+  button->draw();
+  aPort* p = portValue;
+  VFX_pane_wipe(p->frame(), 0x11);
+  const int32_t textWidth = font->width(reinterpret_cast<const uint8_t*>(text));
+  aFont::writeString(font, p->frame(), (w - textWidth) / 2, 8,
+                     reinterpret_cast<uint8_t*>(const_cast<char*>(text)), -1);
+  drawBox(0x1f, -1, -1, -1, -1);
+  return 0;
+}
+
+void aMessageBox::destroy() {
+  if (aButton* b = button) {
+    b->destroy();
+    delete b;
+    button = nullptr;
+  }
+  aObject::destroy();
 }

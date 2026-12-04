@@ -1,9 +1,10 @@
-# The interface's base: fonts, objects, ports, animations, timers, widgets
+# The interface's base: fonts, objects, ports, animations, timers, widgets, boxes
 
 Every screen, button and label of the game's interface is built from a few classes in the original's `gui/` folder
 (`Afont.cpp`, `Aport.cpp`, `Aanim.cpp`, and `aObject` and the timers in `Asystem.cpp`), and the widgets built on them
-(`aButton.cpp`, `aScroll.cpp`, `Awindow.cpp`). The application (`aSystem`, `shell.md`) is itself an `aObject`. This
-is how they work, what the port keeps, and what it guards.
+(`aButton.cpp`, `aScroll.cpp`, `Awindow.cpp`) and the boxes (`Atextbox.cpp`, `Alistbox.cpp`, `ahelp.cpp`). The
+application (`aSystem`, `shell.md`) is itself an `aObject`. This is how they work, what the port keeps, and what it
+guards.
 
 ## Fonts (`aFont`, `src/gui/afont.*`)
 
@@ -53,8 +54,13 @@ pane on all of it.
   `<artPath><name>`, then the name as given, at its size.
 - **`resize`**: new pixels (the old freed), the window and pane that size.
 - **`copyTo(pane, x, y, transparent)`**: all its pixels onto the pane, or with color 0 left out.
+- **`aScrollPort`** (MC1-65; vtable `0x0077b300`): a scroll text box's port, which grows taller than the box as lines
+  come in. Its window and pane come from `guiHeap`, its pixels from the C library's `malloc` (freed with `free`), and
+  `init` makes them again whatever the size. **FIX (A):** the pixels start zeroed; the original's held whatever
+  `malloc`'s memory held until the box was drawn.
 
-The original's destructor isn't virtual (nothing derives from `aPort`); the port's is, only so `delete` is clean C++.
+The original's destructor isn't virtual; the port's is, only so `delete` is clean C++ (and an `aScrollPort` deleted
+without `destroy` gives its pixels back to the C library).
 
 **In `guiHeap` (FIX (A), MC1-64):** the port, its VFX window and pane (0x14 bytes each in the original), every
 `aObject` and widget, each `aCallback` (0x10), the timer manager (0x4b8) and each timer (0x1c) take a block of the
@@ -254,8 +260,99 @@ below the tab, and the tab (16 by 16, a raised box over color 0x39). Its events:
   by 32, never made by the game (preserved). **Quirk (kept):** `RemoveButton` clears the slot past the last instead
   of the last, so the last button stays listed twice; with 25 buttons that slot is the bar's `horizontal` flag.
   **FIX (A):** a negative index is refused, and 0 buttons to a row (a division by zero there) lays nothing out.
-- `aStartupWindow` is MC1-69; `aEmptyTitleWindow` and `aMessageBox::handleEvent` are MC1-65. Awindow.cpp's static
+- `aStartupWindow` is MC1-69; `aEmptyTitleWindow` and `aMessageBox::handleEvent` are below. Awindow.cpp's static
   initializer (`0x0061b920`, `0x0061b930`) is a bare return.
+
+## Text boxes (`Atextbox.cpp`, `src/gui/atextbox.*`)
+
+- **`aTextObject`** (0x5b8 bytes): a one-line box the player types into, up to 254 characters in `greyFont`, framed,
+  with a 0x7f cursor after the text while it has the keys; characters are dropped from the front until it fits.
+  Left down: it takes the keys and comes to the front (the screen drawn again). Enter posts 0x17 to its parent.
+  Disabled, its events go only to its event routine. `setText` doesn't draw. **Quirk (kept):** Backspace clears the
+  byte after the text, not the last character, so the character stays on screen until the next key replaces it.
+- **`aScrollTextObject`** (0x4e8 bytes): lines in their own colors on an `aScrollPort` as tall as they are, shown
+  from row `firstPixel`, with a tab (9 wide, `PaintScrollTab`, color 0x1a) just right of the box to scroll it. The
+  text is one buffer of 4 KB: for each line a color byte (green 0x0b, blue 0x0c, black 0x10, grey 0x19, white 0x1f,
+  red 0xef, yellow 0xf2; anything else dim), the line and a newline, each drawn in that color's font at the box's
+  size. `Print`, `PrintWrapped` (cut at spaces to the width), `Clear`; four lines can be highlighted with a color.
+  Set up without aObject's init (its frame a pane on the screen, shown 1 rather than -1). Kept as written:
+  - A line that doesn't fit is cut at the buffer's end and the length not moved past it, so the next line writes
+    over it.
+  - A tab in the text starts a second column, but the tab looked for is the first anywhere after the line, so a
+    later line's tab makes this one run on to its column; the tab is changed in the buffer as it is drawn.
+  - The dragged tab takes the cursor in the box's parent (the box's y, not its place on the screen): inside a
+    window it drags off from the cursor.
+  - **FIX (A):** `ScrollTabEventHandler` reads the box's tab from whatever the tab's parent is (a crash with none);
+    here a tab outside a scroll text box doesn't move. `Print(null)` with two bytes left takes the length of
+    nothing in the original (a crash); here the color byte stays and nothing more.
+- **`aTransparentTextObject`** (0x5b0; no vtable in the exe, never made, preserved): a label in one color over what
+  is behind it, in `lgGreyFont`, sized to its widest line and its lines.
+- **`aChatInput`** (0x5c4) and **`aChatWindow`** (0x4b0): a network game's chat. The window shows the lines
+  received (each line's rows scrolled up by its height, written at the foot through the logistics text writer,
+  SMUTI) above its input line: a team button (pushed: to the team only) and the text, wrapped over two lines, in
+  `whiteFont` with a blinking cursor (`GetCaretBlinkTime` through the platform layer, `winput::caretBlinkTime`,
+  530 ms as Windows' default). Enter sends the line and shows it in the window; the Enter that opened the box
+  (`FirstReturn`) is skipped; '%' can't be typed (it would start a color code); Alt keys go to the interface.
+  **Quirk (kept):** the cursor is placed by measuring every line cut anywhere, while the text is drawn cut at
+  words, so past the first line the cursor can sit away from the text's end. **FIX (A):** the input reads its
+  parent as the chat window whatever it is (here only a chat window shows the line); a message whose line passes
+  2 KB ran past the original's buffer (cut here); a line taller than the window made the move's size negative (a
+  crash; here nothing moves).
+- **`chatHooks`** (until the network game, MC1-19, and the text writer are ported): sending a line, the team and
+  the local player, a player's name and color, SMUTI's writer, and the scenario's chat callback.
+
+## The list and the combo box (`Alistbox.cpp`, `src/gui/alistbox.*`)
+
+- **`aListBox`** (0x4d0 bytes): up to 100 lines of 39 characters in `greyFont`, a line apart by the font's height
+  and 8, the selected one filled with 0xb. Picked with the mouse (dragged above or below, it scrolls a line) or the
+  keys (Page Up and Down, Home, End, Up, Down). `ActivateScrollbar` sets up the scroll bar beside it (made by
+  `init`, never set up until then), shown only when lines are hidden; without one the box grows to show every line.
+  Kept as written:
+  - `AddItem` cuts the caller's own string at 39 characters.
+  - A scroll bar never activated is deleted without its destroy.
+  - End or Page Down with fewer lines than the box shows puts the first line shown below 0. **FIX (A):** the rows
+    above the first line get no text; the original wrote the 40 bytes before the lines there as text.
+  - **FIX (A):** a negative index to `ChangeItemString` wrote before the lines (refused here); `GetItemString(-1)`
+    (nothing selected) gave the 40 bytes before them (nothing here).
+- **`aComboBox`** (0x4b8; never made by the game, preserved): a text box with the selected line, a button (art 0xe,
+  0xf) and the list dropped below it; 0x15 (the button, or a click in the list) shows the list, or hides it and puts
+  the selected line in the text box. **Quirk (kept):** the button is made h wide and w high before its picture sizes
+  it. Closed with nothing selected, the original's text box got the 40 bytes before the list's lines (nothing here,
+  through `GetItemString`'s guard).
+
+## The help tip (`ahelp.cpp`, `src/gui/ahelp.*`)
+
+**`aFloatHelp`** (0x4f4 bytes): one or more lines (63 characters at most, split by newlines) in the line font, white
+on no back color, following an object on the map while the game runs: centered below its picture (7 more for a mech,
+10 for classes 3, 0x10 and 0x1b), shown only on the turn the object is seen; a terrain object's tip 90 below its
+place (`MiscTerrainObject::getScreenPos`, `floatHelpHooks` until the bridges are ported). Never found under the mouse.
+**Quirk (kept):** `SetHelpText` leaves the tip's size only when its height is 6 a line, which it never is, so it is
+sized again each time. **FIX (A):** text of 64 characters or more is cut with its end at +0x4ec in the original, the
+low byte of the object's pointer, which it then follows (another object, or a crash); here the end is the text's
+last byte.
+
+## The holder, the camera's window and the version box (`Asystem.cpp`, `Awindow.cpp`)
+
+- **`aHolderObject`** (no vtable or constructor of its own): one or two panes, side by side (vertical) or one above
+  the other when tiled, else only the active one shown, each filling its share. No port of its own: it shows only
+  its children. Kept as written: tiled with an odd size, the second pane is a pixel bigger; the first pane removed
+  with a second there leaves the second in both places. **FIX (A):** retiled with no active pane (-1), the original
+  read the word before the panes (null in every holder, so it stopped; anything else crashed); here it stops.
+- **`aEmptyTitleWindow`** (0x4d4 bytes): the camera's window, a holder 8 below where it's asked for under its own
+  title bar, side bars, bottom bar and resize corner. With a camera in its first pane, 0xd (closed) turns the
+  camera off and takes the window off the screen, 0x1a zooms (only zoomed out while paused, in a network game or
+  with `only45Pixel`), 0x1c drops the camera's target. **Quirk (kept):** the left bar's init isn't checked. Its
+  panes are its children, so closing it while it holds any stops at aObject's destroy's assert ("Number of
+  Children NOT Zero"): they are taken out first.
+- **`aMessageBox`** (0x4b0): the version box (Ctrl+Alt+V with cheats on): the text in `whiteFont` above an OK
+  button (art 0x10, 0x11) that runs `DestroyVersion`, in the middle of the screen; it holds the mouse, and passes
+  only what lands inside it to its button. **FIX (A):** the original went on with no box or no button (out of
+  memory: a crash); here nothing is shown. The events' `makeMessageBox` hook it replaces is gone.
+- **`DebuggerWindow`** and **`ScrollingTextWindow`** (`abldbug.cpp`): the script debugger's window ("ABL Developer
+  Studio (tm)", made only when the debugger is on, which the game never turns on): an output pane printing each
+  line at its foot in the system font, above a command line ("\"?\" for help"). The pane's print scrolls it up 10
+  rows: with the window shrunk until the pane is 10 high or less, the original's pane scroll comes back with the
+  caller's registers spoiled and the print crashes (`vfx.md`); here the pane is cleared.
 
 ## Events and the widgets
 
@@ -300,6 +397,30 @@ A line of text drawn in its depth's turn in each frame's draw list: `drawlist.md
     still holds it); the swoopy button's camera.
 - **`gui_widget_guards`** (`tests/test_gui.cpp`, in `mcgtests`, run under the address sanitizer too): each of those
   guards' cases made to happen, with what the original would have written checked untouched.
+- **`diff_widget_boxes`** (`tests/differential/test_widget_boxes.py`, about 45 seconds; seed 65, 30 rounds by
+  default): random screens of three to six of the boxes (text boxes, scroll text boxes, labels, the chat input and
+  window, lists, combo boxes, help tips over a stand-in object, camera windows with plain panes, the version box,
+  the debugger's window and its output pane) on both sides, with the fonts, `art.pak` and the chat's pictures, and
+  `MPlayer`, the session's players and SMUTI's writer stood in for. 120 calls a round: the mouse and keys
+  (characters, the list's keys, Alt), messages, timer frames (the caret's blink), drawing, moves and sizes, the
+  globals they read (paused, the results screen, the turn, `only45Pixel`), and every call the game makes on each
+  class. After each, every object and its children, the log of what they sent, the pixels and both heaps, as
+  `diff_widgets`. Seeds 1 to 45 by hand too, all passing. The original is made to match the port where it reads
+  memory it doesn't own (hooks at the instructions): the scroll port's pixels zeroed after `malloc`, and a list row
+  above the first line skipped.
+  - **Left out:** the crashes the port guards (`gui_box_guards` below); a combo box closed with nothing selected;
+    the debugger's print on a pane 10 high or less; a chat line from a player with no `MPlayer` (the original reads
+    the session unchecked: chat only comes in a network game) or taller than its window; a camera window closed
+    while it holds panes.
+- **`gui_box_guards`** (`tests/test_gui.cpp`, in `mcgtests`, run under the address sanitizer too): each of the boxes'
+  guards made to happen, on a small font made in memory: the list's rows above its first line (with text planted
+  there), its negative indexes, a help tip of 70 characters, a holder retiled with no active pane, a scroll tab with
+  no box, `Print(null)` with two bytes left, a chat Enter with no window, a chat line taller than its window and one
+  of 3000 characters, and a scroll port's pixels before it is drawn.
+- **`mcg_shows_the_interface_boxes`** (`tests/test_window.cpp`): a text box, a list and a scroll text box on the
+  debug start's screen. With SDL's mouse and keys, the text box clicked takes the keys and "Hi" typed goes in; the
+  list's second line clicked is selected. The screenshot shows the text, the selected row filled and the printed
+  lines.
 - **`mcg_shows_the_interface_widgets`** (`tests/test_window.cpp`): a scroll bar, a title window and a picture button
   on the debug start's screen. The tab dragged with SDL's mouse: the cursor goes to its middle, the tab takes the
   mouse, the bar's place follows (63), the mouse is let go; the screenshot shows each widget where it is.

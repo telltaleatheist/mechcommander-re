@@ -28,9 +28,11 @@
 #include "frontend/sdl/display_sdl.h"
 #include "gui/abutton.h"
 #include "gui/afont.h"
+#include "gui/alistbox.h"
 #include "gui/aport.h"
 #include "gui/ascroll.h"
 #include "gui/asystem.h"
+#include "gui/atextbox.h"
 #include "gui/awindow.h"
 #include "gui/events.h"
 #include "gui/debugstart.h"
@@ -627,6 +629,157 @@ TEST(mcg_shows_the_interface_widgets) {
   for (int y = 0; y < pictureH; ++y)
     for (int x = 0; x < pictureW; ++x) wrong += at(450 + x, 300 + y) != picture[size_t(y) * size_t(pictureW) + size_t(x)];
   EXPECT(wrong == 0);
+}
+
+// The interface's boxes on the screen (MC1-65), over the debug start's picture: a text box, a list of three lines and
+// a scroll text box with two lines printed. With SDL's mouse and keys: the text box clicked takes the keys, and "Hi"
+// typed goes into it; the list's second line clicked is selected. The screenshot shows the text box framed with its
+// text, the list's second row filled (0xb) and the scroll text box's lines in its own back color (0x10).
+TEST(mcg_shows_the_interface_boxes) {
+  headless();
+  static aTextObject* text = nullptr;
+  static aListBox* list = nullptr;
+  static aScrollTextObject* scroll = nullptr;
+  static bool tookKeys = false;
+  static std::string typed;
+  static int32_t selected = -2, itemHeight = 0;
+  tookKeys = false;
+  typed.clear();
+  selected = -2;
+  itemHeight = 0;
+  const fs::path before = fs::current_path();
+  fs::current_path(install());
+  const std::string dir = std::string(MCG_TEST_TMP) + "/mcg_boxes";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  setWriteFolder(dir);
+  EXPECT(loadStringResources("MCX.EXE"));
+  sdlfe::useSdlDisplay();
+  DebugStart d;
+  d.gif = kGif;
+  d.frames = 20;
+  d.screenshotFrame = 18;
+  shell.shotNum = 0;  // counted for the process: this one is scrn0001
+  d.eachFrame = [](int32_t frame) {
+    SDL_Window* sdlWindow = SDL_GetKeyboardFocus();
+    if (!sdlWindow) {
+      int n = 0;
+      SDL_Window** all = SDL_GetWindows(&n);
+      if (all && n > 0) sdlWindow = all[0];
+      SDL_free(all);
+    }
+    const SDL_WindowID id = sdlWindow ? SDL_GetWindowID(sdlWindow) : 0;
+    const auto mouse = [&](SDL_EventType type, float x, float y) {
+      SDL_Event e{};
+      e.type = type;
+      if (type == SDL_EVENT_MOUSE_MOTION) {
+        e.motion.windowID = id;
+        e.motion.x = x;
+        e.motion.y = y;
+      } else {
+        e.button.windowID = id;
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        e.button.clicks = 1;
+        e.button.x = x;
+        e.button.y = y;
+      }
+      SDL_PushEvent(&e);
+    };
+    const auto type = [&](SDL_Scancode sc, const char* character) {
+      SDL_Event k{};
+      k.type = SDL_EVENT_KEY_DOWN;
+      k.key.windowID = id;
+      k.key.scancode = sc;
+      k.key.down = true;
+      SDL_PushEvent(&k);
+      SDL_Event t{};
+      t.type = SDL_EVENT_TEXT_INPUT;
+      t.text.windowID = id;
+      t.text.text = character;
+      SDL_PushEvent(&t);
+      k.type = SDL_EVENT_KEY_UP;
+      k.key.down = false;
+      SDL_PushEvent(&k);
+    };
+    aObject* screen = debugScreenWindow();
+    if (frame == 1) {
+      text = new aTextObject;
+      text->init(100, 100, 120, 20, nullptr);
+      screen->addChild(text);
+      text->draw();
+      list = new aListBox;
+      list->init(300, 100, 120, 60, nullptr);
+      screen->addChild(list);
+      char lines[3][8] = {"Alpha", "Bravo", "Charlie"};
+      for (char* line : lines) list->AddItem(line);
+      itemHeight = list->itemHeight;
+      list->draw();
+      scroll = new aScrollTextObject;
+      scroll->init(100, 200, 200, 100, nullptr);
+      screen->addChild(scroll);
+      scroll->Print("Hello there", 0x1f);
+      scroll->Print("A second line", 0x0b);
+      scroll->draw();
+    } else if (frame == 2) {  // each step two frames after the last: SDL's events reach the game a frame later
+      mouse(SDL_EVENT_MOUSE_MOTION, 110, 108);
+    } else if (frame == 4) {
+      mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 110, 108);
+    } else if (frame == 6) {
+      mouse(SDL_EVENT_MOUSE_BUTTON_UP, 110, 108);
+      tookKeys = application->textObject() == text;
+      type(SDL_SCANCODE_H, "H");
+    } else if (frame == 7) {
+      type(SDL_SCANCODE_I, "i");
+    } else if (frame == 9) {
+      typed = text->text;
+      mouse(SDL_EVENT_MOUSE_MOTION, 310, float(100 + itemHeight + 2));
+    } else if (frame == 11) {
+      mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 310, float(100 + itemHeight + 2));
+    } else if (frame == 13) {
+      mouse(SDL_EVENT_MOUSE_BUTTON_UP, 310, float(100 + itemHeight + 2));
+    } else if (frame == 15) {
+      selected = list->selected;
+      mouse(SDL_EVENT_MOUSE_MOTION, 20, 460);  // the arrow away from the boxes for the screenshot
+    } else if (frame == 20) {
+      for (aObject* o : {static_cast<aObject*>(text), static_cast<aObject*>(list), static_cast<aObject*>(scroll)}) {
+        o->destroy();
+        delete o;
+      }
+      text = nullptr;
+      list = nullptr;
+      scroll = nullptr;
+    }
+  };
+  installDebugStart(d);
+  char line[] = "";
+  EXPECT(WinMain(line) == 0);
+  display = headlessDisplay();
+  gameHooks = GameHooks{};
+  setWriteFolder("");
+  fs::current_path(before);
+  SDL_Quit();
+  EXPECT(tookKeys);
+  EXPECT(typed == "Hi");
+  EXPECT(selected == 1);
+  const std::vector<uint8_t> tga = readAll(dir + "/scrn0001.tga");
+  EXPECT(tga.size() == 18 + 768 + 640 * 480);
+  if (tga.size() != 18 + 768 + 640 * 480) return;
+  const uint8_t* px = tga.data() + 18 + 768;
+  const auto at = [&](int x, int y) { return px[y * 640 + x]; };
+  const auto differ = [&](int x0, int y0, int x1, int y1, uint8_t back) {
+    int n = 0;
+    for (int y = y0; y < y1; ++y)
+      for (int x = x0; x < x1; ++x) n += at(x, y) != back;
+    return n;
+  };
+  // The text box: "Hi" and its cursor in the grey font at 3, 3 on its back (0).
+  EXPECT(at(160, 110) == 0 && differ(103, 103, 130, 117, 0) > 10);
+  // The list: the second row (from its line down, the line itself 0xf) filled 0xb, the first not.
+  EXPECT(at(300 + 110, 100 + itemHeight + 2) == 0xb);
+  EXPECT(at(300 + 110, 100 + 2) != 0xb);
+  // The scroll text box: its back 0x10 with the two lines in it.
+  EXPECT(at(250, 280) == 0x10 && differ(101, 202, 200, 230, 0x10) > 20);
 }
 
 // The debug start with sound, on SDL's dummy audio driver: a sound effect and a tune at the first frame, mixed by the

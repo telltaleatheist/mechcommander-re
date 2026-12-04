@@ -4066,8 +4066,20 @@ PROBE void probe_ar_draw(int32_t which) {
 #include "gui/ascroll.h"
 #include "gui/atimer.h"
 #include "gui/awindow.h"
+// MC1-65's: the text and list boxes, the help tip, the holder and its camera window, the message box, the
+// debugger's window (test_widget_boxes.py).
+#include "Appear/appear.h"
+#include "Engine/celement.h"
+#include "Engine/font.h"
+#include "Object/gameobj.h"
+#include "abl/abldbug.h"
+#include "gui/ahelp.h"
+#include "gui/alistbox.h"
+#include "gui/atextbox.h"
+#include "sprite/mactor.h"
 
 #include <iterator>
+#include <string>
 #include <typeinfo>
 
 namespace {
@@ -4076,7 +4088,8 @@ namespace {
 std::vector<aObject*> wgObjects;
 std::vector<aObject*> wgMade;  // the objects probe_wg_make made, in order (null: let go, probe_wg_forget)
 std::vector<uint8_t> wgScreen;
-aFont wgFonts[2];
+aFont wgFonts[26];  // blkfnt.fnt and white.fnt (probe_wg_setup), then the rest in FONT_FILES' order (probe_wg_fonts)
+int32_t wgFontCount = 2;
 uint32_t wgTick = 0;
 std::vector<int32_t> wgLog;  // the routines' calls: (1, object, type, wParam, lParam, x, y) events, (2, n) a callback
 
@@ -4107,7 +4120,11 @@ int32_t wgClass(aObject* o) {
                                    &typeid(aToolButton),   &typeid(aSpinnerButton), &typeid(aSpinner),
                                    &typeid(aScrollButton), &typeid(aScrollArea),   &typeid(aScrollBar),
                                    &typeid(aTitleButton),  &typeid(aTitleBar),     &typeid(aTitleWindow),
-                                   &typeid(aMenu),         &typeid(aToolBar),      &typeid(aWindowBar)};
+                                   &typeid(aMenu),         &typeid(aToolBar),      &typeid(aWindowBar),
+                                   &typeid(aTextObject),   &typeid(aScrollTextObject), &typeid(aTransparentTextObject),
+                                   &typeid(aChatInput),    &typeid(aChatWindow),   &typeid(aListBox),
+                                   &typeid(aComboBox),     &typeid(aFloatHelp),    &typeid(aEmptyTitleWindow),
+                                   &typeid(aMessageBox),   &typeid(DebuggerWindow), &typeid(ScrollingTextWindow)};
   for (int32_t k = 0; k < int32_t(std::size(order)); ++k)
     if (t == *order[k]) return k;
   return 99;
@@ -4126,7 +4143,10 @@ const void* const wgRoutines[] = {reinterpret_cast<const void*>(&ScrollEventHand
                          reinterpret_cast<const void*>(&bottomBarPaint),
                          reinterpret_cast<const void*>(&leftBarPaint),
                          reinterpret_cast<const void*>(&rightBarPaint),
-                         reinterpret_cast<const void*>(&wgLogEvent)};
+                         reinterpret_cast<const void*>(&wgLogEvent),
+                         reinterpret_cast<const void*>(&PaintScrollTab),
+                         reinterpret_cast<const void*>(&ScrollTabEventHandler),
+                         reinterpret_cast<const void*>(&CloseListOnMousedown)};
 int32_t wgRoutine(const void* f) {
   if (!f) return 0;
   for (int32_t k = 0; k < int32_t(std::size(wgRoutines)); ++k)
@@ -4139,7 +4159,40 @@ int32_t wgExec(void (*f)()) {
   if (f == wgLogCallback0) return 1;
   if (f == wgLogCallback1) return 2;
   if (f == TimerCallback) return 3;
+  if (f == DestroyVersion) return 4;
   return 99;
+}
+
+// The object a help tip floats below (op 109 sets it), and its picture's bounds.
+struct WgThing : GameObject {
+  int32_t visible = 0;
+  vector_2d pos{};
+  bool hasLook = false;
+  int32_t getWindowsVisible() override { return visible; }
+  vector_2d getScreenPos(int32_t) override { return pos; }
+  void* getAppearance() override;
+};
+alignas(WgThing) unsigned char wgThingAt[sizeof(WgThing)];
+alignas(Appearance) unsigned char wgLookAt[sizeof(Appearance)];
+WgThing* wgThing = nullptr;  // ::new in place, never deleted (neither has a heap here)
+Appearance* wgLook = nullptr;
+void* WgThing::getAppearance() { return hasLook ? wgLook : nullptr; }
+int32_t wgDummy = 0;  // what a non-null scenario or network game points at (only tested for null here)
+
+// The chat's network side and SMUTI, as test_widget_boxes.py's stubs: sends logged (3, to, the text's bytes, -1),
+// the team 0x77, this player 0x1234, a player's name "P<id>" and color index id % 6; SMUTI's height 8 a 60
+// characters, and the text's bytes written on row y from x when there is a port.
+std::map<uint32_t, std::string> wgNames;
+int32_t wgSmuti(uint8_t* text, aPort* port, int32_t x, int32_t y) {
+  const int32_t n = int32_t(std::strlen(reinterpret_cast<char*>(text)));
+  if (port) {
+    const int32_t w = port->width();
+    auto* bits = static_cast<uint8_t*>(port->bits());
+    if (y >= 0 && y < port->height())
+      for (int32_t k = 0; k < n; ++k)
+        if (x + k >= 0 && x + k < w) bits[y * w + x + k] = text[k];
+  }
+  return 8 + 8 * (n / 60);
 }
 
 void wgPointers(aObject* o);
@@ -4170,6 +4223,24 @@ void wgPointers(aObject* o) {
       for (int32_t k = 0; k < std::min(std::max(tb->count, 0), 25); ++k) wgFindAt(tb->buttons[k]);
   } else if (auto* wb = dynamic_cast<aWindowBar*>(o)) {
     for (int32_t k = 0; k < std::min(std::max(wb->count, 0), 25); ++k) wgFindAt(wb->buttons[k]);
+  } else if (auto* st = dynamic_cast<aScrollTextObject*>(o)) {
+    wgFindAt(st->tab);
+  } else if (auto* ci = dynamic_cast<aChatInput*>(o)) {
+    wgFindAt(ci->teamButton);
+  } else if (auto* cw = dynamic_cast<aChatWindow*>(o)) {
+    wgFindAt(cw->input);
+  } else if (auto* lb = dynamic_cast<aListBox*>(o)) {
+    wgFindAt(lb->scrollBar);
+  } else if (auto* cb = dynamic_cast<aComboBox*>(o)) {
+    for (aObject* p : {static_cast<aObject*>(cb->text), static_cast<aObject*>(cb->list),
+                       static_cast<aObject*>(cb->button)})
+      wgFindAt(p);
+  } else if (auto* ew = dynamic_cast<aEmptyTitleWindow*>(o)) {
+    for (aObject* p : {ew->panes[0], ew->panes[1], ew->leftBar, ew->bottomBar, ew->rightBar, ew->resizeArea,
+                       static_cast<aObject*>(ew->titleBar)})
+      wgFindAt(p);
+  } else if (auto* mb = dynamic_cast<aMessageBox*>(o)) {
+    wgFindAt(mb->button);
   }
 }
 
@@ -4189,8 +4260,8 @@ void wgCallback(std::vector<int32_t>& out, aCallback* c) {
 }
 int32_t wgFont(const aFont* f) {
   if (!f) return -1;
-  if (f == &wgFonts[0]) return 0;
-  if (f == &wgFonts[1]) return 1;
+  for (int32_t k = 0; k < wgFontCount; ++k)
+    if (f == &wgFonts[k]) return k;
   return -2;
 }
 }  // namespace
@@ -4235,6 +4306,57 @@ PROBE void probe_wg_setup(UserHeap* gui, UserHeap* sys, PacketFile* art, const u
 
 PROBE void probe_wg_tick(uint32_t tick) { wgTick = tick; }
 
+// MC1-65's: the other 24 fonts (FONT_FILES' order after blkfnt.fnt and white.fnt) with the globals (GuiFonts' 27
+// pointers, each a font's index or -1) and the table (fonts[10][3]); the line font (font.bin, its height as the
+// original's getHeight found it), artPath, globalPane on the screen, the chat's and the help tip's stand-ins.
+PROBE void probe_wg_more_setup(const uint8_t* const* datas, const int32_t* sizes, int32_t n, const int32_t* globals,
+                               const int32_t* table, const uint8_t* line, int32_t lineSize, int32_t lineHeight,
+                               const char* art) {
+  for (int32_t k = 0; k < n; ++k) {
+    aFont& f = wgFonts[2 + k];
+    f.data = static_cast<uint8_t*>(std::calloc(size_t(sizes[k]) + 0x10000, 1));
+    std::memcpy(f.data, datas[k], size_t(sizes[k]));
+    for (int32_t i = 0; i < 0x100; ++i) f.colors[i] = uint8_t(i);
+  }
+  wgFontCount = 2 + n;
+  auto** slots = reinterpret_cast<aFont**>(&guiFonts);
+  for (int32_t k = 0; k < 27; ++k) slots[k] = globals[k] < 0 ? nullptr : &wgFonts[globals[k]];
+  for (int32_t k = 0; k < 30; ++k) (&guiFonts.fonts[0][0])[k] = table[k] < 0 ? nullptr : &wgFonts[table[k]];
+  lineFont = new Font;
+  lineFont->color = 0xf;
+  lineFont->scale = 2.0f;
+  lineFont->scaled = 1;
+  lineFont->data = static_cast<uint8_t*>(std::calloc(size_t(lineSize), 1));
+  std::memcpy(lineFont->data, line, size_t(lineSize));
+  for (auto& l : lineFont->letters) l = Font::NOT_LOOKED_UP;
+  lineFont->height = uint8_t(lineHeight);
+  std::snprintf(artPath, sizeof artPath, "%s", art);
+  static PANE screenPane;
+  screenPane = {screenPort->bitmap(), 0, 0, screenPort->width() - 1, screenPort->height() - 1};
+  globalPane = &screenPane;
+  wgThing = ::new (wgThingAt) WgThing;
+  wgLook = ::new (wgLookAt) Appearance;
+  chatHooks.sendChat = [](uint32_t to, const char* t) {
+    wgLog.insert(wgLog.end(), {3, int32_t(to)});
+    for (const char* c = t; *c; ++c) wgLog.push_back(uint8_t(*c));
+    wgLog.push_back(-1);
+  };
+  chatHooks.teamId = [] { return uint32_t(0x77); };
+  chatHooks.localPlayerId = [] { return uint32_t(0x1234); };
+  chatHooks.playerName = [](uint32_t id) {
+    std::string& s = wgNames[id];
+    s = "P" + std::to_string(id);
+    return s.c_str();
+  };
+  chatHooks.playerColorIndex = [](uint32_t id) { return int32_t(id % 6); };
+  chatHooks.smutiProcess = wgSmuti;
+  eventHooks.interfaceEvent = [](aEvent* e) { wgLog.insert(wgLog.end(), {4, e->type}); };
+  floatHelpHooks.miscTerrainScreenPos = [](GameObject* o, vector_2d& at) {
+    at = static_cast<WgThing*>(o)->pos;
+    return true;
+  };
+}
+
 // A new object of the class (CLASSES) made, initialized and (unless `loose`) added to the screen, its event routine
 // the log's when `logged`. A spinner's parent is the screen before its init. The init's result; the object is the
 // last listed.
@@ -4254,10 +4376,28 @@ PROBE int32_t probe_wg_make(int32_t kind, int32_t x, int32_t y, int32_t w, int32
     case 12: o = new aMenu; break;
     case 13: o = new aToolBar; break;
     case 14: o = new aWindowBar; break;
+    case 15: o = new aTextObject; break;
+    case 16: o = new aScrollTextObject; break;
+    case 17: o = new aTransparentTextObject; break;
+    case 18: o = new aChatInput; break;
+    case 19: o = new aChatWindow; break;
+    case 20: o = new aListBox; break;
+    case 21: o = new aComboBox; break;
+    case 22: o = new aFloatHelp; break;
+    case 23: o = new aEmptyTitleWindow; break;
+    case 24: o = new aMessageBox; break;
+    case 25: o = new DebuggerWindow; break;
+    case 26: {
+      auto* t = new ScrollingTextWindow;
+      t->init();
+      o = t;
+      break;
+    }
     default: o = new aObject; break;
   }
   if (kind == 5) o->parent = events.screenWindow;
-  const int32_t result = o->init(x, y, w, h, name);
+  // The message box's init takes only its text (made in the middle of the screen).
+  const int32_t result = kind == 24 ? static_cast<aMessageBox*>(o)->init(name ? name : "") : o->init(x, y, w, h, name);
   if (!loose) events.screenWindow->addChild(o);
   if (logged) o->setEventRoutine(wgLogEvent);
   wgMade.push_back(o);
@@ -4333,6 +4473,56 @@ PROBE int32_t probe_wg_state(int32_t i, int32_t* out) {
   if (auto* t = dynamic_cast<aToolBar*>(o)) bar(t->count, t->maxLength, t->horizontal, t->buttonW, t->buttonH, t->buttons);
   if (auto* t = dynamic_cast<aWindowBar*>(o))
     bar(t->count, t->maxLength, t->horizontal, t->buttonW, t->buttonH, t->buttons);
+  // MC1-65's.
+  auto bytes = [&v](const void* p, size_t n) {
+    for (size_t k = 0; k < n; ++k) v.push_back(static_cast<const uint8_t*>(p)[k]);
+  };
+  if (auto* t = dynamic_cast<aTextObject*>(o)) {
+    v.push_back(wgFont(t->font));
+    bytes(t->text, sizeof t->text);
+    v.insert(v.end(), {t->pad5af, t->length, t->disabled});
+  }
+  if (auto* t = dynamic_cast<aScrollTextObject*>(o)) {
+    v.push_back(t->firstPixel);
+    bytes(t->highlightColor, 4);
+    v.insert(v.end(), std::begin(t->highlightLine), std::end(t->highlightLine));
+    if (t->textBuffer)
+      bytes(t->textBuffer, 0x1002);
+    else
+      v.push_back(-1);
+    v.insert(v.end(), {wgIndex(t->tab), t->lines, t->textLength, t->unused4d4, t->unused4d8, t->failed, t->tabColumn,
+                       t->fontSize});
+  }
+  if (auto* t = dynamic_cast<aTransparentTextObject*>(o)) {
+    bytes(t->text, sizeof t->text);
+    v.insert(v.end(), {t->length, t->color});
+  }
+  if (auto* t = dynamic_cast<aChatInput*>(o)) {
+    v.push_back(wgIndex(t->teamButton));
+    bytes(t->text, sizeof t->text);
+    v.insert(v.end(), {t->length, t->cursorX, t->cursorY, t->cursorOff, wgFont(t->font)});
+  }
+  if (auto* t = dynamic_cast<aChatWindow*>(o)) v.push_back(wgIndex(t->input));
+  if (auto* t = dynamic_cast<aListBox*>(o)) {
+    v.insert(v.end(), {t->count, t->selected, t->highlighted, t->top});
+    if (t->items)
+      bytes(t->items, 4000);
+    else
+      v.push_back(-1);
+    v.insert(v.end(), {wgFont(t->font), wgIndex(t->scrollBar), t->itemHeight, t->scrollActive});
+  }
+  if (auto* t = dynamic_cast<aComboBox*>(o)) v.insert(v.end(), {wgIndex(t->text), wgIndex(t->list), wgIndex(t->button)});
+  if (auto* t = dynamic_cast<aFloatHelp*>(o)) {
+    bytes(t->text, sizeof t->text);
+    v.insert(v.end(), {!t->object ? 0 : t->object == wgThing ? 1 : 2, t->color});
+  }
+  if (auto* t = dynamic_cast<aEmptyTitleWindow*>(o))
+    v.insert(v.end(), {wgIndex(t->panes[0]), wgIndex(t->panes[1]), t->tiled, t->activePane, t->vertical,
+                       wgIndex(t->leftBar), wgIndex(t->bottomBar), wgIndex(t->rightBar), wgIndex(t->resizeArea),
+                       wgIndex(t->titleBar)});
+  if (auto* t = dynamic_cast<aMessageBox*>(o)) v.push_back(wgIndex(t->button));
+  if (dynamic_cast<DebuggerWindow*>(o)) v.insert(v.end(), {wgIndex(ABLDebuggerOut), wgIndex(ABLDebuggerIn)});
+  if (auto* t = dynamic_cast<ScrollingTextWindow*>(o)) v.insert(v.end(), {t->cols, t->rows});
   std::memcpy(out, v.data(), v.size() * 4);
   return int32_t(v.size());
 }
@@ -4465,6 +4655,100 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
       o->setPaintRoutine(reinterpret_cast<void (*)(aObject*)>(const_cast<void*>(wgRoutines[a - 1])));
       o->draw();
       return 0;
+    // MC1-65's (test_widget_boxes.py's OPS).
+    case 61: static_cast<aTextObject*>(o)->setText(text); return 0;
+    case 62: static_cast<aScrollTextObject*>(o)->Print(text, uint8_t(a)); return 0;
+    case 63: static_cast<aScrollTextObject*>(o)->Print(nullptr, uint8_t(a)); return 0;
+    case 64: static_cast<aScrollTextObject*>(o)->PrintWrapped(text, uint8_t(a), b); return 0;
+    case 65: static_cast<aScrollTextObject*>(o)->Clear(); return 0;
+    case 66: static_cast<aScrollTextObject*>(o)->ResetPortSize(); return 0;
+    case 67: static_cast<aScrollTextObject*>(o)->CalcFirstPixel(a); return 0;
+    case 68: static_cast<aScrollTextObject*>(o)->PositionScrollTab(); return 0;
+    case 69: static_cast<aScrollTextObject*>(o)->ReceiveClick(a, b); return 0;
+    case 70: static_cast<aScrollTextObject*>(o)->fontSize = a; return 0;
+    case 71: {
+      auto* t = static_cast<aScrollTextObject*>(o);
+      t->highlightColor[a] = uint8_t(b);
+      t->highlightLine[a] = c;
+      return 0;
+    }
+    case 72: static_cast<aTransparentTextObject*>(o)->setText(text); return 0;
+    case 73: static_cast<aTransparentTextObject*>(o)->setText(nullptr); return 0;
+    case 74: return static_cast<aChatInput*>(o)->drawAndCheck(a);
+    case 75: static_cast<aChatInput*>(o)->setCursorPos(a); return 0;
+    case 76: {  // a network message: 8 bytes, the flag (to all), the text
+      std::vector<uint8_t> m(9 + std::strlen(text) + 1, 0);
+      m[8] = uint8_t(b);
+      std::memcpy(m.data() + 9, text, std::strlen(text) + 1);
+      static_cast<aChatWindow*>(o)->handleNetworkMessage(uint32_t(a), m.data());
+      return 0;
+    }
+    case 77: static_cast<aChatWindow*>(o)->processChatString(uint32_t(a), text, b); return 0;
+    case 78: return static_cast<aListBox*>(o)->AddItem(text);
+    case 79: return static_cast<aListBox*>(o)->ChangeItemString(int16_t(a), text);
+    case 80: return static_cast<aListBox*>(o)->SelectItem(int16_t(a));
+    case 81: return static_cast<aListBox*>(o)->ActivateScrollbar();
+    case 82: {  // where in the lines the string is (-1 none)
+      auto* l = static_cast<aListBox*>(o);
+      const char* got = l->GetItemString(int16_t(a));
+      return got ? int32_t(got - l->items) : -1;
+    }
+    case 83: return static_cast<aComboBox*>(o)->ChangeItemString(int16_t(a), text);
+    case 84: return static_cast<aComboBox*>(o)->SelectItem(int16_t(a));
+    case 85: static_cast<aFloatHelp*>(o)->SetHelpText(text); return 0;
+    case 86: static_cast<aFloatHelp*>(o)->tossBitmaps(); return 0;
+    case 87: static_cast<aFloatHelp*>(o)->color = uint8_t(a); return 0;
+    case 88: static_cast<aFloatHelp*>(o)->object = a ? wgThing : nullptr; return 0;
+    case 89: static_cast<aHolderObject*>(o)->SetTiled(a); return 0;
+    case 90: return static_cast<aHolderObject*>(o)->GetTiled();
+    case 91: static_cast<aHolderObject*>(o)->Retile(); return 0;
+    case 92: static_cast<aHolderObject*>(o)->SetVertical(a); return 0;
+    case 93: return static_cast<aHolderObject*>(o)->GetVertical();
+    case 94: static_cast<aHolderObject*>(o)->AddPane(obj(a)); return 0;
+    case 95: static_cast<aHolderObject*>(o)->RemovePane(obj(a)); return 0;
+    case 96: return wgIndex(static_cast<aHolderObject*>(o)->GetPane(int8_t(a)));
+    case 97: return wgIndex(static_cast<aHolderObject*>(o)->GetActivePane());
+    case 98: return wgIndex(static_cast<aHolderObject*>(o)->GetInactivePane());
+    case 100: return static_cast<aHolderObject*>(o)->GetActivePaneNumber();
+    case 101: static_cast<aHolderObject*>(o)->SetActivePane(obj(a)); return 0;
+    case 102: static_cast<aHolderObject*>(o)->SetActivePaneNumber(int8_t(a)); return 0;
+    case 103: static_cast<aEmptyTitleWindow*>(o)->setTitle(text); return 0;
+    case 104: o->setBackColor(a); return 0;
+    case 105: static_cast<ScrollingTextWindow*>(o)->print(text); return 0;
+    case 106:  // a global the widgets read
+      switch (a) {
+        case 0: events.scenario = b ? reinterpret_cast<ScenarioStandIn*>(&wgDummy) : nullptr; break;
+        case 1: events.EventsToMissionResultsScreen = b; break;
+        case 2: events.gameAsked = b; break;
+        case 3: events.MPlayer = b ? &wgDummy : nullptr; break;
+        case 4: events.FirstReturn = b; break;
+        case 5: events.gamePaused = b; break;
+        case 6: only45Pixel = b; break;
+        default: events.turn = b; break;
+      }
+      return 0;
+    case 107: events.versionDialog = o; DestroyVersion(); return 0;
+    case 108: {  // a key: its type, the key, alt, ctrl and shift (a byte each), the scan code, wParam
+      aEvent ev;
+      ev.clear();
+      ev.type = a;
+      ev.key = uint8_t(b);
+      ev.alt = uint8_t(c), ev.ctrl = uint8_t(c >> 8), ev.shift = uint8_t(c >> 16);
+      ev.scanCode = int16_t(d);
+      ev.wParam = uint32_t(e);
+      wgSent = &ev;
+      o->handleEvent(&ev);
+      wgSent = nullptr;
+      return 0;
+    }
+    case 109:  // the help tip's object: its class, the turn it's seen, its place, its picture's bottom (none: -9999)
+      wgThing->objectClass = a;
+      wgThing->visible = b;
+      wgThing->pos = {float(c), float(d)};
+      wgThing->hasLook = e != -9999;
+      wgLook->lowerRightY = float(e);
+      return 0;
+    case 110: static_cast<aTextObject*>(o)->disabled = a; return 0;
     default:  // destroyed and deleted (the game's way)
       o->destroy();
       delete o;

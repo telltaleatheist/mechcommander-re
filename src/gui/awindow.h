@@ -5,6 +5,7 @@
 
 #include "gui/abutton.h"
 #include "gui/aobject.h"
+#include "gui/asystem.h"
 
 struct Smack;
 struct PANE;
@@ -317,3 +318,34 @@ void endMovie(aSmackerWindow*& movie);
 // MCX.EXE 2.99.7.2601 @ 0x007ab144 ?smackWindowPointer@@3PAVaObject@@A: the window aSystem::startSmackerMovie used
 // last (written, never read).
 extern aObject* smackWindowPointer;
+
+// The camera's window: a holder whose panes are the views, with a title bar above it (no close button), a two-pixel
+// bar down each side and along the bottom, and the resize corner (art 0x29) at the bottom right. Vtable 0x0077bf4c,
+// 0x4d4 bytes.
+class aEmptyTitleWindow : public aHolderObject {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4d4); }
+  // MCX.EXE 2.99.7.2601 @ 0x0061d670 ??0aEmptyTitleWindow@@QAE@XZ (aEmptyTitleWindow::aEmptyTitleWindow)
+  aEmptyTitleWindow() = default;
+  // MCX.EXE 2.99.7.2601 @ 0x0061d800 ??_EaEmptyTitleWindow@@UAEPAXI@Z (aEmptyTitleWindow::`vector_deleting_destructor')
+  ~aEmptyTitleWindow() override { aEmptyTitleWindow::destroy(); }
+  // MCX.EXE 2.99.7.2601 @ 0x0061d830 ?init@aEmptyTitleWindow@@UAEJJJJJPAD@Z (aEmptyTitleWindow::init)
+  int32_t init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name = nullptr) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0061db30 ?destroy@aEmptyTitleWindow@@UAEXXZ (aEmptyTitleWindow::destroy)
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0061dc00 ?resize@aEmptyTitleWindow@@UAEXJJ@Z (aEmptyTitleWindow::resize)
+  void resize(int32_t w, int32_t h) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0061dd70 ?handleEvent@aEmptyTitleWindow@@UAEXPAVaEvent@@@Z (aEmptyTitleWindow::handleEvent)
+  void handleEvent(aEvent* event) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0061deb0 ?setBackColor@aEmptyTitleWindow@@UAEXJ@Z (aEmptyTitleWindow::setBackColor)
+  // The title bar's.
+  void setBackColor(int32_t color) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0061de90 ?setTitle@aEmptyTitleWindow@@QAEXPAD@Z (aEmptyTitleWindow::setTitle)
+  void setTitle(const char* text);
+
+  aObject* leftBar = nullptr;     // +0x4c0
+  aObject* bottomBar = nullptr;   // +0x4c4
+  aObject* rightBar = nullptr;    // +0x4c8
+  aObject* resizeArea = nullptr;  // +0x4cc
+  aTitleBar* titleBar = nullptr;  // +0x4d0
+};

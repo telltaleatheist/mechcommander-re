@@ -8,12 +8,14 @@
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
 #include "Smacker/smacker.h"
+#include "Terrain/terrain.h"
 #include "Vfx/vfx.h"
 #include "crt/ftol.h"
 #include "gui/afont.h"
 #include "gui/aport.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
+#include "sprite/mactor.h"
 
 aObject* smackWindowPointer = nullptr;
 
@@ -992,3 +994,127 @@ void aWindowBar::PlaceButtons() { placeButtons(this, maxLength, count, buttons, 
 // MCX.EXE 2.99.7.2601 @ 0x0061b920 (the file's static initializer, Awindow.cpp line 1552), which jumps to
 // MCX.EXE 2.99.7.2601 @ 0x0061b930 (FUN_0061b930): a bare ret, a file-scope object with nothing to construct.
 // Nothing to port.
+
+// The holder 8 below where it's asked for, under its title bar (w+4 by 8, 2 to the left), between its side bars and
+// above its bottom bar, the resize corner 2 past its bottom right. Quirk (kept): the left bar's init isn't checked.
+int32_t aEmptyTitleWindow::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
+  int32_t error = aHolderObject::init(atX, atY, w, h, name);
+  if (error != 0) return error;
+  auto* bar = new aTitleBar;
+  titleBar = bar;
+  if (bar == nullptr) Fatal(0, "Not enough memory to allocate titlebar");
+  if ((error = bar->init(0, 0, w + 4, 8, name)) != 0) return error;
+  addChild(bar);
+  titleBar->setDepth(1);
+  titleBar->showCloseButton(0);
+  titleBar->moveTo(-2, -8, 0);
+  titleBar->SetZoomCallbacks();
+  aObject* left = new aObject;
+  leftBar = left;
+  if (left == nullptr) Fatal(0, "Not enough memory to allocate left bar");
+  left->init(0, 0, 2, h, nullptr);
+  left->setPaintRoutine(cameraLeftBarPaint);
+  addChild(left);
+  leftBar->moveTo(-2, 0, 0);
+  aObject* bottom = new aObject;
+  bottomBar = bottom;
+  if (bottom == nullptr) Fatal(0, "Not enough memory to allocate bottom bar");
+  if ((error = bottom->init(0, 0, w + 4, 2, nullptr)) != 0) return error;
+  bottom->setPaintRoutine(cameraBottomBarPaint);
+  addChild(bottom);
+  bottomBar->moveTo(-2, h, 0);
+  aObject* right = new aObject;
+  rightBar = right;
+  if (right == nullptr) Fatal(0, "Not enough memory to allocate right bar");
+  if ((error = right->init(0, 0, 2, h, nullptr)) != 0) return error;
+  right->setPaintRoutine(cameraRightBarPaint);
+  addChild(right);
+  rightBar->moveTo(w, 0, 0);
+  aObject* corner = new aObject;
+  resizeArea = corner;
+  if (corner == nullptr) Fatal(0, "Not enough memory to allocate resize area");
+  if ((error = corner->init(0, 0, 8, 8, nullptr)) != 0) return error;
+  corner->setBackground(0x29);
+  corner->draw();
+  addChild(corner);
+  aObject* r = resizeArea;
+  r->moveTo(2 - r->width() + width(), 2 - r->height() + height(), 0);
+  r->setEventRoutine(handleResizeButtonEvent);
+  r->setDepth(1);
+  moveTo(atX, atY + 8, 0);
+  return 0;
+}
+
+// Its title bar, side bars, bottom bar and resize corner destroyed and deleted, then the holder's destroy.
+void aEmptyTitleWindow::destroy() {
+  aObject** parts[] = {reinterpret_cast<aObject**>(&titleBar), &leftBar, &rightBar, &bottomBar, &resizeArea};
+  for (aObject** part : parts) {
+    if (aObject* o = *part) {
+      o->destroy();
+      delete o;
+      *part = nullptr;
+    }
+  }
+  aHolderObject::destroy();
+}
+
+// Only a size the title bar takes (ResizeOK), on the grid when it snaps; the bars and the corner follow.
+void aEmptyTitleWindow::resize(int32_t w, int32_t h) {
+  if (w < 0 || h < 0) return;
+  if (titleBar->ResizeOK(w) == 0) return;
+  if (gridSnap != 0) {
+    if (w % 0x28 > 0x13) w += 0x28;
+    w -= w % 0x28;
+    if (w == 0) w = 0x28;
+    if (h % 0x28 > 0x13) h += 0x28;
+    h -= h % 0x28;
+  }
+  aHolderObject::resize(w, h);
+  titleBar->resize(w + 4, titleBar->height());
+  leftBar->resize(leftBar->width(), h);
+  rightBar->resize(rightBar->width(), h);
+  rightBar->moveTo(w, 0, 0);
+  bottomBar->resize(w + 4, bottomBar->height());
+  bottomBar->moveTo(-2, h, 0);
+  aObject* r = resizeArea;
+  r->moveTo(2 - r->width() + width(), 2 - r->height() + height(), 0);
+}
+
+// With a camera in its first pane: 0xd (closed) turns the camera off and takes the window off the screen; 0x1a
+// (zoom) toggles the camera between full size and zoomed out (only zoomed out while paused, in a network game, or
+// with only45Pixel), the view drawn again; 0x1c drops the camera's target. Then aObject's handling, except on 0xd.
+void aEmptyTitleWindow::handleEvent(aEvent* e) {
+  if (aObject* pane = panes[0]) {
+    if (e->type == 0xd) {
+      if (pane->GetCamera() != nullptr) pane->GetCamera()->deactivate();
+      events.screenWindow->removeChild(this);
+      return;
+    }
+    if (e->type == 0x1a) {
+      if (Camera* camera = pane->GetCamera()) {
+        if (only45Pixel == 0 && events.gamePaused == 0 && events.gameAsked == 0 && events.MPlayer == nullptr)
+          camera->cameraScale = camera->cameraScale != 100 ? 100 : 1;
+        else
+          camera->cameraScale = 1;
+        camera->fieldB0 = 1;
+        Terrain::forceRedraw = 1;
+      }
+    } else if (e->type == 0x1c) {
+      if (Camera* camera = pane->GetCamera()) camera->changeTarget(static_cast<void*>(nullptr), 0);
+    }
+  }
+  aObject::handleEvent(e);
+}
+
+void aEmptyTitleWindow::setTitle(const char* text) {
+  if (titleBar != nullptr) titleBar->setTitle(text);
+}
+
+void aEmptyTitleWindow::setBackColor(int32_t color) {
+  if (titleBar != nullptr) titleBar->setBackColor(color);
+}
+
+// Only what lands inside it, and only to its button.
+void aMessageBox::handleEvent(aEvent* e) {
+  if (pointInside(e->x, e->y) != 0) button->handleEvent(e);
+}

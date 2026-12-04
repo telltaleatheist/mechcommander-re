@@ -23,5 +23,11 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   away (`docs/appearance.md`).
 - An artillery strike landing by a map object with no type would have hung the game (no map makes one, so it never
   did); the rebuild steps past it.
+- A list showing fewer lines than it has room for drew a line of stray memory above its first after End or Page
+  Down; the rebuild draws nothing there (`docs/gui.md`).
+- A help tip of 64 characters or more was cut short into the pointer to the object it follows, so it could follow
+  another object or crash the game; the rebuild cuts the text short and nothing else.
+- A chat message taller than the chat window would have crashed the game; the rebuild shows as much of it
+  as fits.
 - The fixes that change play can be turned off to hear the game as it shipped: `bugfixes = 0` in `mcg.cfg` (the
   rebuild's settings file, in its write folder), or `--original` on the command line.

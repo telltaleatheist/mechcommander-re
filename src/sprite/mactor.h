@@ -182,7 +182,7 @@ extern const float forceEightBottomArray[9];     // 0x0078dacc never read; prese
 extern const float forceSixteenOtherArray[17];   // 0x0078daf0 never read; preserved
 extern int32_t singleStepMode;                   // 0x0078db34 1: frames step only on the step keys (gamesys.fit's
                                                  // SingleStep; Scenario::init sets 0, as the file has none)
-extern int32_t only45Pixel;                      // 0x007d870c never read; preserved
+extern int32_t only45Pixel;                      // 0x007d870c read by the camera window's zoom only
 extern int32_t mechElements;                     // 0x007d8710 the mech elements drawn (counted, never read)
 // Scenario's (step 5): the single-step keys.
 extern int32_t nextStep;                         // 0x00809430

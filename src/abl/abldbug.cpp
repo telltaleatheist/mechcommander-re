@@ -1,4 +1,6 @@
-// abl\Abldbug: ABL's debugger (the original's L:\mcx\abl\Abldbug.cpp). Never made in the game; preserved.
+// abl\Abldbug: ABL's debugger (the original's L:\mcx\abl\Abldbug.cpp). The Debugger is never made in the game;
+// preserved. Its output pane is made by DebuggerWindow, and by userInit as the "Game System" window when the ini
+// has a DebugGameSystem block.
 // docs/abl.md, "The debugger". MC1-55.
 #include "abl/abldbug.h"
 
@@ -8,11 +10,13 @@
 #include <cstring>
 
 #include "Lib/Heap.h"
+#include "Lib/aError.h"
 #include "Vfx/vfx.h"
 #include "crt/fixed.h"
 #include "gui/afont.h"
 #include "gui/aport.h"
 #include "gui/asystem.h"
+#include "gui/atextbox.h"
 #include "gui/display.h"
 #include "gui/events.h"
 #include "gui/winput.h"
@@ -905,18 +909,18 @@ Debugger* ABLi_getDebugger() { return debugger; }
 // ===== ScrollingTextWindow.
 
 // MCX.EXE 2.99.7.2601 @ 0x00620ef0 ??_GScrollingTextWindow@@UAEPAXI@Z (ScrollingTextWindow::`vector deleting
-// destructor'): never called; preserved. aObject's destroy, then aObject's destructor (which destroys again).
+// destructor')
+// aObject's destroy, then aObject's destructor (which destroys again).
 ScrollingTextWindow::~ScrollingTextWindow() { aObject::destroy(); }
 
-// MCX.EXE 2.99.7.2601 @ 0x00620fe0 ?init@ScrollingTextWindow@@QAEXXZ (ScrollingTextWindow::init): never called;
-// preserved.
+// MCX.EXE 2.99.7.2601 @ 0x00620fe0 ?init@ScrollingTextWindow@@UAEXXZ (ScrollingTextWindow::init)
 void ScrollingTextWindow::init() {
   cols = 0;
   rows = 0;
 }
 
-// MCX.EXE 2.99.7.2601 @ 0x00620ff0 ?init@ScrollingTextWindow@@UAEJJJJJPAD@Z (ScrollingTextWindow::init): never
-// called; preserved. An aObject; a line every 10 pixels, its port wiped to its back color.
+// MCX.EXE 2.99.7.2601 @ 0x00620ff0 ?init@ScrollingTextWindow@@UAEJJJJJPAD@Z (ScrollingTextWindow::init)
+// An aObject; a line every 10 pixels, its port wiped to its back color.
 int32_t ScrollingTextWindow::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   int32_t result = aObject::init(atX, atY, w, h, name);
   if (result != 0) return result;
@@ -927,11 +931,11 @@ int32_t ScrollingTextWindow::init(int32_t atX, int32_t atY, int32_t w, int32_t h
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00621080 ?handleEvent@ScrollingTextWindow@@UAEXPAVaEvent@@@Z
-// (ScrollingTextWindow::handleEvent): never called; preserved.
+// (ScrollingTextWindow::handleEvent)
 void ScrollingTextWindow::handleEvent(aEvent* event) { aObject::handleEvent(event); }
 
-// MCX.EXE 2.99.7.2601 @ 0x00621090 ?resize@ScrollingTextWindow@@UAEXJJ@Z (ScrollingTextWindow::resize): never
-// called; preserved. The lines kept are lost: the port is wiped.
+// MCX.EXE 2.99.7.2601 @ 0x00621090 ?resize@ScrollingTextWindow@@UAEXJJ@Z (ScrollingTextWindow::resize)
+// The lines kept are lost: the port is wiped.
 void ScrollingTextWindow::resize(int32_t w, int32_t h) {
   cols = w / 10;
   rows = h / 10;
@@ -940,15 +944,72 @@ void ScrollingTextWindow::resize(int32_t w, int32_t h) {
   VFX_pane_wipe(portValue->frame(), color);
 }
 
-// MCX.EXE 2.99.7.2601 @ 0x00621100 ?print@ScrollingTextWindow@@QAEXPAD@Z (ScrollingTextWindow::print): never
-// called; preserved. Every line up 10 pixels (the top one gone, the foot filled with the back color), the text
-// written in the system font on the last line, 2 pixels in.
+// MCX.EXE 2.99.7.2601 @ 0x00621100 ?print@ScrollingTextWindow@@UAEXPAD@Z (ScrollingTextWindow::print)
+// Every line up 10 pixels (the top one gone, the foot filled with the back color), the text written in the system
+// font on the last line, 2 pixels in. In the original a pane 10 high or less crashed here (VFX_pane_scroll's wipe
+// spoiled esi, edi and ebx: docs/discoveries.md); the port's scroll has no such slip.
 void ScrollingTextWindow::print(char* s) {
   PANE* pane = port()->frame();
   VFX_pane_scroll(pane, 0, -10, 0, backColor());
   aFont::writeString(guiFonts.systemFont, pane, 2, rows * 10 - 10, reinterpret_cast<uint8_t*>(s), -1);
 }
 
-// MCX.EXE 2.99.7.2601 @ 0x00621160 ?draw@ScrollingTextWindow@@UAEXXZ (ScrollingTextWindow::draw): never called;
-// preserved.
+// MCX.EXE 2.99.7.2601 @ 0x00621160 ?draw@ScrollingTextWindow@@UAEXXZ (ScrollingTextWindow::draw)
 void ScrollingTextWindow::draw() { aObject::draw(); }
+
+// ===== DebuggerWindow.
+
+ScrollingTextWindow* ABLDebuggerOut = nullptr;
+aTextObject* ABLDebuggerIn = nullptr;
+
+// The title window (back color 10), the output pane filling it but the bottom 40, the command line in its bottom 36.
+int32_t DebuggerWindow::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
+  int32_t error = aTitleWindow::init(atX, atY, w, h, name);
+  if (error != 0) return error;
+  setBackColor(10);
+  auto* out = new ScrollingTextWindow;
+  if (out == nullptr) {
+    ABLDebuggerOut = nullptr;
+    Fatal(0, "Not enough memory to make debugger windows");
+  } else {
+    out->init();
+    ABLDebuggerOut = out;
+  }
+  if ((error = ABLDebuggerOut->init(0, 0, w, h - 0x28, "ABL Out")) != 0) return error;
+  addChild(ABLDebuggerOut);
+  auto* in = new aTextObject;
+  if (in == nullptr) {
+    ABLDebuggerIn = nullptr;
+    Fatal(0, "Not enough memory to make debugger windows");
+  } else {
+    ABLDebuggerIn = in;
+  }
+  if ((error = ABLDebuggerIn->init(0, height() - 0x24, 0x104, 0x24, nullptr)) != 0) return error;
+  ABLDebuggerIn->setText("\"?\" for help");
+  addChild(ABLDebuggerIn);
+  draw();
+  return 0;
+}
+
+void DebuggerWindow::destroy() {
+  if (ABLDebuggerIn != nullptr) {
+    ABLDebuggerIn->destroy();
+    delete ABLDebuggerIn;
+    ABLDebuggerIn = nullptr;
+  }
+  if (ABLDebuggerOut != nullptr) {
+    ABLDebuggerOut->destroy();
+    delete ABLDebuggerOut;
+    ABLDebuggerOut = nullptr;
+  }
+  aTitleWindow::destroy();
+}
+
+// The panes follow, then the title window's resize, then drawn.
+void DebuggerWindow::resize(int32_t w, int32_t h) {
+  ABLDebuggerOut->resize(w, h - 0x28);
+  ABLDebuggerIn->resize(w, 0x24);
+  ABLDebuggerIn->moveTo(0, h - 0x24, 0);
+  aTitleWindow::resize(w, h);
+  draw();
+}

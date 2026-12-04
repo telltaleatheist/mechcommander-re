@@ -198,8 +198,10 @@ one number, so a pixel that overflows past the brightest color adds 1 to its nei
 
 The drawing library's pane scroll clears the pane when asked to move it at least its own size, but it hands the
 clear its color in the wrong size, and comes back with the caller's saved values shifted by two bytes. Whatever
-called it would then run with them spoiled. The game's one scroll moves a pane ten rows, so it never happens. The
-rebuild just clears the pane (`docs/vfx.md`, "Scrolling and rows").
+called it would then run with them spoiled. The game's one scroll moves the script debugger's output ten rows, so it
+only happens if that window is shrunk until its output is ten pixels high or less: the next line printed then
+crashes the game. The game never opens the debugger. The rebuild just clears the pane (`docs/vfx.md`, "Scrolling
+and rows").
 
 ## Shaded circles shade their middle lines twice
 
@@ -934,3 +936,24 @@ menu exercises them: taking an item out moves the items below it up but leaves t
 were, and a separator line has no action, so giving it one would crash. Taking a button out of a tool bar leaves the
 last one listed twice. A window title over 127 characters would have overwritten the title bar's buttons; the
 rebuild cuts it there.
+
+## Slips in the text boxes, lists and help tips
+
+- Backspace in a one-line typing box doesn't really erase: the cursor steps back over the last letter, which stays
+  in the box until the next key is typed over it.
+- Dragging the scroll tab of a scrolling text box that sits inside a window, the tab drifts away from the mouse by
+  the box's place in the window (the drag is measured there, not on the screen).
+- A list with fewer lines than it has room for, sent to its end (End or Page Down), shows its lines lower down,
+  with junk from the game's memory written in the empty rows above them; the rebuild leaves those rows blank.
+  Adding a line longer than 39 characters to a list cuts the caller's own copy of the text too.
+- The drop-down list box (a list under a text box, which no screen makes) closed with nothing picked put junk from
+  memory in its text box; the rebuild leaves it empty.
+- The chat line can't take '%' (it would start a color code). A message whose line passes 2 KB ran over the game's
+  memory, and a line taller than the chat window crashed the game; the rebuild cuts the one and shows the other
+  without scrolling.
+- A help tip that floats under a unit is resized every time its text is set: the check for "same size as before"
+  counts 6 pixels a line, which the line font never is. A tip of 64 characters or more broke the tip's link to its
+  unit (it followed another object, or crashed); the rebuild cuts the text at 63.
+- The camera window that holds one or two views: taking out the first view while a second is there leaves the
+  second in both places, and side by side or stacked, the second view is a pixel bigger when the window's size is
+  odd.

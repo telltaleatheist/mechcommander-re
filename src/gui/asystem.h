@@ -293,3 +293,84 @@ extern Font* lineFont;         // 0x007aa824
 // The screen's pane: screenPort's frame (aPort::frame(screenPort) in the original), its pixels the screen buffer
 // once aLockScreen has run. Before start makes screenPort, a pane of the port's own on the buffer (FIX (A)).
 PANE* screenFrame();
+
+class aButton;
+
+// One or two panes held side by side (or one above the other) when tiled, else the active one alone, each sized to
+// share the holder (the original's aSystem.h, Asystem.cpp). No vtable or constructor of its own: aEmptyTitleWindow
+// (the camera's window) is the one made. 0x4c0 bytes.
+class aHolderObject : public aObject {
+ public:
+  // MCX.EXE 2.99.7.2601 @ 0x00616180 ?init@aHolderObject@@UAEJJJJJPAD@Z (aHolderObject::init)
+  int32_t init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name = nullptr) override;
+  // MCX.EXE 2.99.7.2601 @ 0x006162c0 ?destroy@aHolderObject@@UAEXXZ (aHolderObject::destroy)
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006162e0 ?display@aHolderObject@@UAEXXZ (aHolderObject::display)
+  void display() override;
+  // MCX.EXE 2.99.7.2601 @ 0x00616330 ?resize@aHolderObject@@UAEXJJ@Z (aHolderObject::resize)
+  void resize(int32_t w, int32_t h) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0061d6d0 ?removeChild@aHolderObject@@UAEXPAVaObject@@@Z (aHolderObject::removeChild)
+  void removeChild(aObject* child) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0061d6b0 ?drawFramed@aHolderObject@@UAEXHH@Z (aHolderObject::drawFramed)
+  void drawFramed(int32_t, int32_t) override {}
+  using aObject::drawBox;
+  // MCX.EXE 2.99.7.2601 @ 0x0061d6c0 ?drawBox@aHolderObject@@UAEXEJJJJ@Z (aHolderObject::drawBox)
+  void drawBox(uint8_t, int32_t, int32_t, int32_t, int32_t) override {}
+
+  // Its own slots, after aObject's 77 (+0x134 on).
+  // MCX.EXE 2.99.7.2601 @ 0x006165f0 ?SetTiled@aHolderObject@@UAEXH@Z (aHolderObject::SetTiled)
+  virtual void SetTiled(int32_t on);
+  // MCX.EXE 2.99.7.2601 @ 0x0061d710 ?GetTiled@aHolderObject@@UAEHXZ (aHolderObject::GetTiled)
+  virtual int32_t GetTiled() { return tiled; }
+  // MCX.EXE 2.99.7.2601 @ 0x006163c0 ?Retile@aHolderObject@@UAEXXZ (aHolderObject::Retile)
+  virtual void Retile();
+  // MCX.EXE 2.99.7.2601 @ 0x0061d720 ?SetVertical@aHolderObject@@UAEXH@Z (aHolderObject::SetVertical)
+  virtual void SetVertical(int32_t on) {
+    vertical = on;
+    Retile();
+  }
+  // MCX.EXE 2.99.7.2601 @ 0x0061d740 ?GetVertical@aHolderObject@@UAEHXZ (aHolderObject::GetVertical)
+  virtual int32_t GetVertical() { return vertical; }
+  // MCX.EXE 2.99.7.2601 @ 0x006164e0 ?AddPane@aHolderObject@@UAEXPAVaObject@@@Z (aHolderObject::AddPane)
+  virtual void AddPane(aObject* pane);
+  // MCX.EXE 2.99.7.2601 @ 0x00616550 ?RemovePane@aHolderObject@@UAEXPAVaObject@@@Z (aHolderObject::RemovePane)
+  virtual void RemovePane(aObject* pane);
+  // MCX.EXE 2.99.7.2601 @ 0x0061d750 ?GetPane@aHolderObject@@UAEPAVaObject@@D@Z (aHolderObject::GetPane)
+  virtual aObject* GetPane(int8_t which) { return which >= 0 && which < 2 ? panes[which] : nullptr; }
+  // MCX.EXE 2.99.7.2601 @ 0x0061d780 ?GetActivePane@aHolderObject@@UAEPAVaObject@@XZ (aHolderObject::GetActivePane)
+  virtual aObject* GetActivePane();
+  // MCX.EXE 2.99.7.2601 @ 0x0061d7a0 ?GetInactivePane@aHolderObject@@UAEPAVaObject@@XZ
+  // (aHolderObject::GetInactivePane)
+  virtual aObject* GetInactivePane();
+  // MCX.EXE 2.99.7.2601 @ 0x0061d7c0 ?GetActivePaneNumber@aHolderObject@@UAEDXZ (aHolderObject::GetActivePaneNumber)
+  virtual int8_t GetActivePaneNumber() { return activePane; }
+  // MCX.EXE 2.99.7.2601 @ 0x006165c0 ?SetActivePane@aHolderObject@@UAEXPAVaObject@@@Z (aHolderObject::SetActivePane)
+  virtual void SetActivePane(aObject* pane) { activePane = pane == panes[1] ? 1 : 0; }
+  // MCX.EXE 2.99.7.2601 @ 0x0061d7d0 ?SetActivePaneNumber@aHolderObject@@UAEXD@Z
+  // (aHolderObject::SetActivePaneNumber)
+  virtual void SetActivePaneNumber(int8_t which);
+
+  aObject* panes[2] = {};   // +0x4ac
+  int32_t tiled = 0;        // +0x4b4 both panes shown
+  int8_t activePane = 0;    // +0x4b8 -1: none (init)
+  int32_t vertical = 0;     // +0x4bc tiled side by side, else one above the other
+};
+
+// The version box (Ctrl+Alt+V with cheats on): a line of text in whiteFont above a button that closes it
+// (DestroyVersion), in the middle of the screen. Vtable 0x0077b03c, 0x4b0 bytes.
+class aMessageBox : public aObject {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4b0); }
+  aMessageBox() = default;
+  // MCX.EXE 2.99.7.2601 @ 0x00611790 ??_EaMessageBox@@UAEPAXI@Z (aMessageBox::`vector_deleting_destructor')
+  ~aMessageBox() override = default;
+  using aObject::init;
+  // MCX.EXE 2.99.7.2601 @ 0x00616660 ?init@aMessageBox@@QAEJPAD@Z (aMessageBox::init)
+  int32_t init(const char* text);
+  // MCX.EXE 2.99.7.2601 @ 0x00616820 ?destroy@aMessageBox@@UAEXXZ (aMessageBox::destroy)
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0061ded0 ?handleEvent@aMessageBox@@UAEXPAVaEvent@@@Z (aMessageBox::handleEvent)
+  void handleEvent(aEvent* event) override;
+
+  aButton* button = nullptr;  // +0x4ac
+};

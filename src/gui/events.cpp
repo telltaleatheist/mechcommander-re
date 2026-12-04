@@ -289,8 +289,11 @@ void handleEvent(aEvent* e) {
             cLoadString(nullptr, 0x282, version, 0xfe);
             std::snprintf(text, sizeof text, "Release Version: %s", version);
             DestroyVersion();
-            events.versionDialog = eventHooks.makeMessageBox ? eventHooks.makeMessageBox(text) : nullptr;
-            if (events.versionDialog) {
+            auto* box = new aMessageBox;
+            events.versionDialog = box;
+            // FIX (A): the original went on with no box (a crash); here nothing is shown.
+            if (box) {
+              box->init(text);
               events.screenWindow->addChild(events.versionDialog);
               application->grab(events.versionDialog);
             }

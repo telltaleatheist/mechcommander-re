@@ -61,4 +61,19 @@ class aPort {
   PANE* frameValue = nullptr;       // +0x10 from guiHeap, on all of the window
 };
 
+// A text box's port (vtable 0x0077b300): an aPort whose pixels come from the C library (malloc), not guiHeap, made
+// for a scrolling text box taller than the box. Its window and pane come from guiHeap as aPort's do.
+class aScrollPort : public aPort {
+ public:
+  // Not in the original (aPort's destructor runs, after destroy); here so a port deleted without destroy frees its
+  // pixels with free, not guiHeap's.
+  ~aScrollPort() override { aScrollPort::destroy(); }
+  // MCX.EXE 2.99.7.2601 @ 0x0060cbf0 ?init@aScrollPort@@UAEJJJ@Z (aScrollPort::init)
+  int32_t init(int32_t w, int32_t h) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0060cce0 ?destroy@aScrollPort@@UAEXXZ (aScrollPort::destroy)
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0060cd30 ?resize@aScrollPort@@UAEJJJ@Z (aScrollPort::resize)
+  int32_t resize(int32_t w, int32_t h) override;
+};
+
 extern aPort* screenPort;  // 0x007aa7d0 the screen's port, its pixels the screen buffer (aLockScreen)

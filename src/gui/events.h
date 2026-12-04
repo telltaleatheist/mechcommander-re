@@ -76,9 +76,6 @@ struct EventHooks {
   int32_t (*interfaceCursorBase)() = nullptr;
   // Whether the object is the tactical map's (Terrain::terrainTacticalMap + 0x794): grab's assert.
   bool (*isTacticalMapObject)(aObject* object) = nullptr;
-  // aMessageBox (0x4b0 bytes) made and initialized with the text (aMessageBox::init 0x00616660): its controls'
-  // story.
-  aObject* (*makeMessageBox)(const char* text) = nullptr;
 };
 extern EventHooks eventHooks;
 
@@ -104,6 +101,7 @@ struct EventState {
   int32_t forceGatesClosed = 0;         // 0x007ab1e8
   aObject* versionDialog = nullptr;     // 0x007ab130 (aMessageBox)
   int32_t recordClicks = 0;             // 0x007ab100
+  int32_t FirstReturn = 0;              // 0x007ab228 InterfaceObject's Enter that opened the chat: the box skips it
   // The cheats.
   char CheatKey[128] = {};              // 0x007a9f0c the last 128 characters typed, round
   uint32_t CheatPointer = 0;            // 0x007ab0e8 where the next goes

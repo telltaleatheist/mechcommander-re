@@ -10,6 +10,7 @@
 
 #include "abl/ablgen.h"
 #include "gui/aobject.h"
+#include "gui/awindow.h"
 
 // The commands (processCommand's): MC2's DebugCommandCode names.
 enum DebugCommandCode : int32_t {
@@ -136,34 +137,48 @@ static_assert(sizeof(Debugger) == 0x30, "Debugger");
 Debugger* ABLi_getDebugger();
 
 // The debugger window's output pane (0x4b4 bytes in the original): an aObject whose port scrolls up a line for
-// each line printed at its foot, in the system font. DebuggerWindow (its window, with the command line under it)
-// waits for its bases, aTitleWindow and aTextObject (MC1-65).
+// each line printed at its foot, in the system font. DebuggerWindow below makes it.
 class ScrollingTextWindow : public aObject {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x4b4); }  // guiHeap (gui.md, "Ports")
   ScrollingTextWindow() = default;
   // MCX.EXE 2.99.7.2601 @ 0x00620ef0 ??_GScrollingTextWindow@@UAEPAXI@Z (ScrollingTextWindow::`vector deleting
-  // destructor'): never called; preserved.
+  // destructor')
   ~ScrollingTextWindow() override;
-  // MCX.EXE 2.99.7.2601 @ 0x00620fe0 ?init@ScrollingTextWindow@@QAEXXZ (ScrollingTextWindow::init): never called;
-  // preserved.
+  // MCX.EXE 2.99.7.2601 @ 0x00620fe0 ?init@ScrollingTextWindow@@UAEXXZ (ScrollingTextWindow::init)
   void init();
-  // MCX.EXE 2.99.7.2601 @ 0x00620ff0 ?init@ScrollingTextWindow@@UAEJJJJJPAD@Z (ScrollingTextWindow::init): never
-  // called; preserved.
+  // MCX.EXE 2.99.7.2601 @ 0x00620ff0 ?init@ScrollingTextWindow@@UAEJJJJJPAD@Z (ScrollingTextWindow::init)
   int32_t init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name = nullptr) override;
   // MCX.EXE 2.99.7.2601 @ 0x00621080 ?handleEvent@ScrollingTextWindow@@UAEXPAVaEvent@@@Z
-  // (ScrollingTextWindow::handleEvent): never called; preserved.
+  // (ScrollingTextWindow::handleEvent)
   void handleEvent(aEvent* event) override;
-  // MCX.EXE 2.99.7.2601 @ 0x00621090 ?resize@ScrollingTextWindow@@UAEXJJ@Z (ScrollingTextWindow::resize): never
-  // called; preserved.
+  // MCX.EXE 2.99.7.2601 @ 0x00621090 ?resize@ScrollingTextWindow@@UAEXJJ@Z (ScrollingTextWindow::resize)
   void resize(int32_t w, int32_t h) override;
-  // MCX.EXE 2.99.7.2601 @ 0x00621100 ?print@ScrollingTextWindow@@QAEXPAD@Z (ScrollingTextWindow::print): never
-  // called; preserved.
+  // MCX.EXE 2.99.7.2601 @ 0x00621100 ?print@ScrollingTextWindow@@UAEXPAD@Z (ScrollingTextWindow::print)
   void print(char* s);
-  // MCX.EXE 2.99.7.2601 @ 0x00621160 ?draw@ScrollingTextWindow@@UAEXXZ (ScrollingTextWindow::draw): never called;
-  // preserved.
+  // MCX.EXE 2.99.7.2601 @ 0x00621160 ?draw@ScrollingTextWindow@@UAEXXZ (ScrollingTextWindow::draw)
   void draw() override;
 
   int32_t cols = 0;  // +0x4ac its width / 10
   int32_t rows = 0;  // +0x4b0 its height / 10: the lines it shows, 10 pixels each
 };
+
+class aTextObject;
+
+// The ABL debugger's window ("ABL Developer Studio (tm)", made by the game's userInit when the debugger is on): the
+// output pane above a 260-wide command line ("\"?\" for help"). Vtable 0x00784a80, 0x4c0 bytes (aTitleWindow's).
+class DebuggerWindow : public aTitleWindow {
+ public:
+  // MCX.EXE 2.99.7.2601 @ 0x0075a850 ??_EDebuggerWindow@@UAEPAXI@Z (DebuggerWindow::`vector deleting destructor'):
+  // aTitleWindow's destroy only (the panes are left).
+  ~DebuggerWindow() override = default;
+  // MCX.EXE 2.99.7.2601 @ 0x00620da0 ?init@DebuggerWindow@@UAEJJJJJPAD@Z (DebuggerWindow::init)
+  int32_t init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name = nullptr) override;
+  // MCX.EXE 2.99.7.2601 @ 0x00620f20 ?destroy@DebuggerWindow@@UAEXXZ (DebuggerWindow::destroy)
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x00620f80 ?resize@DebuggerWindow@@UAEXJJ@Z (DebuggerWindow::resize)
+  void resize(int32_t w, int32_t h) override;
+};
+
+extern ScrollingTextWindow* ABLDebuggerOut;  // 0x0080a820
+extern aTextObject* ABLDebuggerIn;           // 0x0080a824

@@ -1,8 +1,10 @@
 // The interface's base where the original runs off its own memory (MC1-40): the port's guards, each case made to
 // happen (also under the address sanitizer). The rest is checked against the original: test_gui.py. docs/gui.md.
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -12,10 +14,13 @@
 #include "check.h"
 #include "gui/abutton.h"
 #include "gui/afont.h"
+#include "gui/ahelp.h"
+#include "gui/alistbox.h"
 #include "gui/aobject.h"
 #include "gui/aport.h"
 #include "gui/ascroll.h"
 #include "gui/asystem.h"
+#include "gui/atextbox.h"
 #include "gui/atimer.h"
 #include "gui/awindow.h"
 #include "gui/display.h"
@@ -360,4 +365,181 @@ TEST(gui_widget_guards) {
     delete b;
   }
   guiFonts.whiteFont = savedFont;
+}
+
+namespace {
+// A VFX font of every character 1 by 2 pixels of color 0x77 (character 0 ends a string).
+std::vector<uint8_t> dotFont() {
+  constexpr uint32_t count = 256, glyph = 4 + 2, tableEnd = 0x10 + count * 4;
+  std::vector<uint8_t> f(tableEnd + count * glyph, 0);
+  auto put = [&](uint32_t at, uint32_t v) { std::memcpy(f.data() + at, &v, 4); };
+  put(0, 0x2e31);
+  put(4, count);
+  put(8, 2);
+  for (uint32_t k = 0; k < count; ++k) {
+    const uint32_t at = tableEnd + k * glyph;
+    put(0x10 + k * 4, at);
+    put(at, 1);
+    f[at + 4] = f[at + 5] = 0x77;
+  }
+  return f;
+}
+
+// A row of the object's pixels with the font's color in it.
+bool rowHasText(aObject* o, int32_t row) {
+  const auto* bits = static_cast<const uint8_t*>(o->port()->bits());
+  for (int32_t x = 0; x < o->width(); ++x)
+    if (bits[row * o->width() + x] == 0x77) return true;
+  return false;
+}
+}  // namespace
+
+// The boxes' crashes the original has, guarded (FIX (A), docs/fixes.md): a list's rows above its first line (the
+// top below 0) and its negative indexes; a help tip of 64 characters or more; a holder retiled with no active pane;
+// a scroll tab dragged outside a scroll text box; a scroll text box's Print(null) with two bytes left; a chat
+// input's Enter outside a chat window; a chat line longer than 2 KB or taller than its window; a scroll port's
+// pixels before it is drawn.
+TEST(gui_box_guards) {
+  Gui g;
+  std::vector<uint8_t> fontData = dotFont();
+  aFont dots;
+  dots.data = fontData.data();
+  for (int i = 0; i < 256; ++i) dots.colors[i] = uint8_t(i);
+  const GuiFonts savedFonts = guiFonts;
+  for (aFont** f = &guiFonts.systemFont; f < reinterpret_cast<aFont**>(&guiFonts + 1); ++f) *f = &dots;
+  aEvent e;
+  e.clear();
+
+  // A list of one line (one row high): drawn at its top, the line's text; at -1, the row above it gets none (the 40
+  // bytes before the lines, here "XX", were the original's text).
+  aListBox* list = new aListBox;
+  EXPECT(list->init(0, 0, 40, 30, nullptr) == 0);
+  EXPECT(list->itemHeight == 10);
+  char line[] = "ab";
+  EXPECT(list->AddItem(line) == 0);
+  list->draw();
+  EXPECT(rowHasText(list, 4));
+  char* const heapLines = list->items;
+  std::vector<char> lines(40 + 4000, 0);
+  std::strcpy(lines.data(), "XX");
+  std::memcpy(lines.data() + 40, heapLines, 4000);
+  list->items = lines.data() + 40;
+  list->top = -1;
+  list->draw();
+  EXPECT(!rowHasText(list, 4));
+  char other[] = "cd";
+  EXPECT(list->ChangeItemString(-1, other) == -0x1111fffd);
+  EXPECT(list->GetItemString(-1) == nullptr);
+  EXPECT(std::strcmp(list->items, "ab") == 0);
+  list->items = heapLines;
+  list->destroy();
+  delete list;
+
+  // A help tip of 70 characters: 63 kept, the object it floats below untouched.
+  Font* const savedLineFont = lineFont;
+  lineFont = nullptr;
+  aFloatHelp* help = new aFloatHelp;
+  EXPECT(help->init(0, 0, 20, 10, nullptr) == 0);
+  auto* const thing = reinterpret_cast<GameObject*>(uintptr_t(0x12345678));
+  help->object = thing;
+  help->SetHelpText(std::string(70, 'h').c_str());
+  EXPECT(help->object == thing && std::strlen(help->text) == 63);
+  help->object = nullptr;
+  help->destroy();
+  delete help;
+  lineFont = savedLineFont;
+
+  // A holder with no active pane, not tiled, the word before its panes (the drop targets) not null: nothing.
+  aHolderObject* holder = new aHolderObject;
+  EXPECT(holder->init(0, 0, 40, 40, nullptr) == 0);
+  aObject* pane = new aObject;
+  EXPECT(pane->init(3, 3, 10, 10, nullptr) == 0);
+  holder->panes[0] = pane;
+  holder->activePane = -1;
+  holder->tiled = 0;
+  GuiRect rect{};
+  holder->dropTargets = &rect;
+  holder->Retile();
+  EXPECT(pane->x() == 3 && pane->width() == 10);
+  holder->dropTargets = nullptr;
+  holder->panes[0] = nullptr;
+  pane->destroy();
+  delete pane;
+  holder->aObject::destroy();
+  delete holder;
+
+  // A scroll tab with no box around it, pressed and dragged: it stays.
+  aObject* tab = new aObject;
+  EXPECT(tab->init(0, 20, 8, 8, nullptr) == 0);
+  e.type = EVENT_LEFT_DOWN;
+  e.x = 2;
+  e.y = 22;
+  ScrollTabEventHandler(tab, &e);
+  e.type = EVENT_MOUSE_MOVE;
+  e.y = 30;
+  ScrollTabEventHandler(tab, &e);
+  EXPECT(tab->y() == 20);
+  e.type = EVENT_LEFT_UP;
+  ScrollTabEventHandler(tab, &e);
+  tab->destroy();
+  delete tab;
+
+  // A scroll text box: its pixels zeroed before it is drawn; Print(null) with two bytes left, the color kept.
+  aScrollTextObject* box = new aScrollTextObject;
+  EXPECT(box->init(0, 0, 32, 40, nullptr) == 0);
+  const auto* pixels = static_cast<const uint8_t*>(box->port()->bits());
+  bool zero = true;
+  for (int32_t i = 0; i < 32 * 40; ++i) zero = zero && pixels[i] == 0;
+  EXPECT(zero);
+  box->textLength = 0xffd;
+  box->Print(nullptr, 0x1f);
+  EXPECT(box->textLength == 0xffe && uint8_t(box->textBuffer[0xffd]) == 0x1f);
+  box->destroy();
+  delete box;
+
+  // A chat input with no chat window around it: Enter in a network game sends the line and clears it.
+  const ChatHooks savedChat = chatHooks;
+  static int sent = 0;
+  sent = 0;
+  chatHooks = {};
+  chatHooks.sendChat = [](uint32_t, const char*) { ++sent; };
+  chatHooks.smutiProcess = [](uint8_t*, aPort*, int32_t, int32_t) { return 8; };
+  void* const savedMPlayer = events.MPlayer;
+  events.MPlayer = &sent;
+  aChatInput* input = new aChatInput;
+  EXPECT(input->aObject::init(0, 0, 40, 12, nullptr) == 0);
+  aToolButton* team = new aToolButton;
+  EXPECT(team->init(0, 0, 8, 8, nullptr) == 0);
+  input->teamButton = team;
+  input->font = &dots;
+  std::strcpy(input->text, "hello");
+  input->length = 5;
+  application->setText(input);
+  e.type = EVENT_CHAR;
+  e.key = 0xd;
+  input->handleEvent(&e);
+  EXPECT(sent == 1 && input->length == 0 && input->text[0] == 0);
+  input->teamButton = nullptr;
+  team->destroy();
+  delete team;
+  input->aObject::destroy();
+  delete input;
+  events.MPlayer = savedMPlayer;
+
+  // A chat window 20 high: a line 30 high, then a message of 3000 characters (cut at the 2 KB line).
+  static int32_t longest = 0;
+  longest = 0;
+  chatHooks.smutiProcess = [](uint8_t* text, aPort*, int32_t, int32_t) {
+    longest = std::max(longest, int32_t(std::strlen(reinterpret_cast<char*>(text))));
+    return 30;
+  };
+  aChatWindow* chat = new aChatWindow;
+  EXPECT(chat->aObject::init(0, 0, 40, 20, nullptr) == 0);
+  chat->processChatString(0, "hi", 6);
+  chat->processChatString(0, std::string(3000, 'x').c_str(), 6);
+  EXPECT(longest == 2047);
+  chat->aObject::destroy();
+  delete chat;
+  chatHooks = savedChat;
+  guiFonts = savedFonts;
 }

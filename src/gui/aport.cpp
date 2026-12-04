@@ -178,3 +178,63 @@ void* aPort::bits() {
   if (!bitmapValue) return nullptr;
   return bitmapValue->buffer;
 }
+
+// aPort::init's work with the pixels from the C library, and made again whatever the size. 3: no memory.
+int32_t aScrollPort::init(int32_t w, int32_t h) {
+  if (WINDOW* old = bitmapValue) {
+    if (old->buffer) std::free(old->buffer);
+    guiHeapDelete(old);
+  }
+  WINDOW* window = guiHeapNew<WINDOW>();
+  bitmapValue = window;
+  if (!window) return 3;
+  window->x_max = w - 1;
+  window->y_max = h - 1;
+  window->stencil = nullptr;
+  window->shadow = nullptr;
+  if (this != screenPort) {
+    // FIX (A): zeroed; the original's pixels are whatever malloc held until the box is drawn (shown if it isn't).
+    window->buffer = static_cast<uint8_t*>(std::calloc(size_t(w) * size_t(h), 1));
+    if (!window->buffer) return 3;
+  }
+  if (frameValue) guiHeapDelete(frameValue);
+  frameValue = guiHeapNew<PANE>();
+  if (!frameValue) return 3;
+  frameValue->window = window;
+  frameValue->x0 = 0;
+  frameValue->y0 = 0;
+  widthValue = w;
+  frameValue->x1 = w - 1;
+  heightValue = h;
+  frameValue->y1 = h - 1;
+  return 0;
+}
+
+// The pixels, window and pane freed; the size left as it was (aPort's destructor then sets it to -1).
+void aScrollPort::destroy() {
+  if (bitmapValue) {
+    if (bitmapValue->buffer) std::free(bitmapValue->buffer);
+    guiHeapDelete(bitmapValue);
+    bitmapValue = nullptr;
+  }
+  if (frameValue) {
+    guiHeapDelete(frameValue);
+    frameValue = nullptr;
+  }
+}
+
+// aPort::resize with the pixels from the C library.
+int32_t aScrollPort::resize(int32_t w, int32_t h) {
+  if (this != screenPort) {
+    if (bitmapValue->buffer) std::free(bitmapValue->buffer);
+    bitmapValue->buffer = static_cast<uint8_t*>(std::calloc(size_t(w) * size_t(h), 1));  // FIX (A), as init's
+  }
+  heightValue = h;
+  bitmapValue->x_max = w - 1;
+  bitmapValue->y_max = h - 1;
+  frameValue->window = bitmapValue;
+  frameValue->x1 = w - 1;
+  frameValue->y1 = h - 1;
+  widthValue = w;
+  return 0;
+}

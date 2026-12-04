@@ -93,5 +93,7 @@ void setCursorPos(int32_t x, int32_t y);
 bool captured();
 // ShowCursor: Windows' count (shown while 0 or more); returns the new count.
 int32_t showCursor(bool show);
+// GetCaretBlinkTime: a text cursor's half period in milliseconds, Windows' default (530).
+inline uint32_t caretBlinkTime() { return 530; }
 
 }  // namespace winput
