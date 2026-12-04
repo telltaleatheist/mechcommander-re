@@ -13,5 +13,20 @@ class ElementalDynamicsType : public DynamicsType {
   // MCX.EXE 2.99.7.2601 @ 0x0065a510 ?destroy@ElementalDynamicsType@@UAEXXZ (ElementalDynamicsType::destroy)
   void destroy() override {}
   // MCX.EXE 2.99.7.2601 @ 0x0065abf0 ?getDynamicsTypeClass@ElementalDynamicsType@@UAEKXZ (ElementalDynamicsType::getDynamicsTypeClass)
+  Dynamics* createInstance() override;
   uint32_t getDynamicsTypeClass() override { return 3; }
+};
+
+class ElementalDynamics : public Dynamics {
+ public:
+  int32_t field0c = 0;   // +0x0c
+  float maxAccel = 0;    // +0x10 its type's maxAccel (init)
+  float velocity = 0;    // +0x14
+
+  int32_t init(DynamicsType* dynamicsType, GameObject* owner) override;
+  int32_t update() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0065a5d0 ?destroy@ElementalDynamics@@UAEXXZ (ElementalDynamics::destroy)
+  void destroy() override {}
+  // MCX.EXE 2.99.7.2601 @ 0x0065a5c0 ?getDynamicsClass@ElementalDynamics@@UAEKXZ (ElementalDynamics::getDynamicsClass)
+  uint32_t getDynamicsClass() override { return 3; }
 };

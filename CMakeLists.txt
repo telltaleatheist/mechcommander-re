@@ -85,12 +85,15 @@ add_library(mcgcore STATIC
   src/Engine/Writegif.cpp
   src/Engine/font.cpp
   src/Object/Sortlist.cpp
+  src/Object/aictrl.cpp
   src/Object/artlry.cpp
   src/Object/bldng.cpp
   src/Object/bridge.cpp
   src/Object/bullet.cpp
+  src/Object/control.cpp
   src/Object/debris.cpp
   src/Object/dyn.cpp
+  src/Object/elemctrl.cpp
   src/Object/elemdyn.cpp
   src/Object/elemntl.cpp
   src/Object/explode.cpp
@@ -101,15 +104,19 @@ add_library(mcgcore STATIC
   src/Object/wchunk.cpp
   src/Object/gate.cpp
   src/Object/gvehdyn.cpp
+  src/Object/gvehctrl.cpp
   src/Object/gvehicl.cpp
   src/Object/jet.cpp
   src/Object/laser.cpp
   src/Object/light.cpp
   src/Object/mech.cpp
+  src/Object/mechctrl.cpp
   src/Object/mechdyn.cpp
+  src/Object/netctrl.cpp
   src/Object/objevnt.cpp
   src/Object/objtype.cpp
   src/Object/objwtch.cpp
+  src/Object/plyrctrl.cpp
   src/Object/prjlase.cpp
   src/Object/smoke.cpp
   src/Object/tbldng.cpp

@@ -2,6 +2,12 @@
 #include "Object/gvehdyn.h"
 
 #include "Lib/Inifile.h"
+#include "Object/control.h"
+#include "Object/gameobj.h"
+#include "Object/gvehctrl.h"
+#include "Object/gvehicl.h"
+#include "gui/asystem.h"
+#include "sprite/gvactor.h"
 #include "crt/ftol.h"
 
 // MCX.EXE 2.99.7.2601 @ 0x00668c80 ?init@GroundVehicleDynamicsType@@UAEJPAVFitIniFile@@@Z (GroundVehicleDynamicsType::init)
@@ -20,4 +26,63 @@ int32_t GroundVehicleDynamicsType::init(FitIniFile* dynamicsFile) {
   if ((result = dynamicsFile->readIdFloat("maxVelocity", maxVelocity)) != 0) return result;
   maxAccel = float(double(maxVelocity) * 5.0);
   return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00668d50 ?createInstance@GroundVehicleDynamicsType@@UAEPAVDynamics@@XZ (GroundVehicleDynamicsType::createInstance)
+Dynamics* GroundVehicleDynamicsType::createInstance() { return new (0x1c) GroundVehicleDynamics; }
+
+// MCX.EXE 2.99.7.2601 @ 0x00668db0 ?init@GroundVehicleDynamics@@UAEJPAVDynamicsType@@PAVGameObject@@@Z (GroundVehicleDynamics::init)
+int32_t GroundVehicleDynamics::init(DynamicsType* dynamicsType, GameObject* owner) {
+  int32_t result = Dynamics::init(dynamicsType, owner);
+  maxAccel = static_cast<GroundVehicleDynamicsType*>(type)->maxAccel;
+  return result;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00669100 ?brake@GroundVehicleDynamics@@UAEJXZ (GroundVehicleDynamics::brake)
+int32_t GroundVehicleDynamics::brake() {
+  velocity = 0;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00668de0 ?update@GroundVehicleDynamics@@UAEJXZ (GroundVehicleDynamics::update)
+// The vehicle's orders turn its turret (kept within its type's yaw) and its body, and bring its speed toward the
+// throttle's share of its top speed (or the walk speed), a frame of acceleration at a time. docs/objects.md,
+// "Dynamics". Intermediates at the FPU's precision (53 bits in play): double here.
+int32_t GroundVehicleDynamics::update() {
+  GameObject* vehicle = object;
+  auto* vehicleType = static_cast<GroundVehicleDynamicsType*>(type);
+  auto* orders = static_cast<GroundVehicleControlData*>(moverHooks.control(vehicle)->data);
+  const int32_t yawRate = orders->field10 != 0 ? vehicleType->maxVehiclePivotRate : vehicleType->maxVehicleYawRate;
+  const float yaw = float(double(shell.frameLength) * (double(orders->field0a) * 0.015625 * double(yawRate)));
+  double turret = double(orders->field08) * 0.015625 * double(vehicleType->maxTurretYawRate) *
+                  double(shell.frameLength);
+  if (turret < 0.0 || turret > 0.0) {
+    const float maxYaw = float(vehicleType->maxTurretYaw);
+    const float minYaw = float(-vehicleType->maxTurretYaw);
+    float now = moverHooks.fieldFloat(vehicle, 0x8ac);
+    if (double(now) > double(maxYaw)) {
+      now = maxYaw;
+      turret = 0.0;
+    }
+    if (!(double(now) >= double(minYaw))) {
+      now = minYaw;
+      turret = 0.0;
+    }
+    if (double(now) + turret > double(maxYaw)) turret = double(maxYaw) - double(now);
+    if (!(double(now) + turret >= double(minYaw))) turret = double(minYaw) - double(now);
+    moverHooks.setFieldFloat(vehicle, 0x8ac, float(double(now) + turret));
+  }
+
+  turnMoverFrame(vehicle, yaw);
+
+  auto* appearance = static_cast<GVAppearance*>(vehicle->getAppearance());
+  const float share = float(double(orders->throttle) * 0.01);
+  if (appearance != nullptr && (share < 0.0f || share > 0.0f) &&
+      (vehicleType->maxVelocity < 0.0f || vehicleType->maxVelocity > 0.0f)) {
+    appearance->setTypeId(1);
+    appearance->update();
+  }
+  const float top = orders->field14 != 0 ? gvWalkSpeed : vehicleType->maxVelocity;
+  stepVelocity(velocity, maxAccel, double(top) * double(share));
+  return 1;
 }

@@ -13,6 +13,7 @@ int32_t DefaultGroundVehicleCrashAvoidPath = 1;
 int32_t DefaultGroundVehicleCrashBlockSelf = 1;
 int32_t DefaultGroundVehicleCrashBlockPath = 1;
 float DefaultGroundVehicleCrashYieldTime = 2.0f;
+float gvWalkSpeed = 0.0f;  // 0x007de51c
 
 // MCX.EXE 2.99.7.2601 @ 0x006692e0 ?init@GroundVehicleType@@QAEXXZ (GroundVehicleType::init)
 void GroundVehicleType::init() {

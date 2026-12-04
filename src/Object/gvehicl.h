@@ -10,6 +10,8 @@ extern int32_t DefaultGroundVehicleCrashAvoidPath;  // 0x007903f0 1
 extern int32_t DefaultGroundVehicleCrashBlockSelf;  // 0x007903f4 1
 extern int32_t DefaultGroundVehicleCrashBlockPath;  // 0x007903f8 1
 extern float DefaultGroundVehicleCrashYieldTime;    // 0x007903fc 2.0
+// A ground vehicle's speed when its orders say walk (WalkSpeed in the game system file, not ported yet: 0 until).
+extern float gvWalkSpeed;                           // 0x007de51c
 
 class GroundVehicleType : public ObjectType {
  public:

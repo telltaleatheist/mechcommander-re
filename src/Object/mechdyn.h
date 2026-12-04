@@ -18,5 +18,20 @@ class MechDynamicsType : public DynamicsType {
   // MCX.EXE 2.99.7.2601 @ 0x00683800 ?destroy@MechDynamicsType@@UAEXXZ (MechDynamicsType::destroy)
   void destroy() override {}
   // MCX.EXE 2.99.7.2601 @ 0x00675320 ?getDynamicsTypeClass@MechDynamicsType@@UAEKXZ (MechDynamicsType::getDynamicsTypeClass)
+  Dynamics* createInstance() override;
   uint32_t getDynamicsTypeClass() override { return 1; }
+};
+
+class MechDynamics : public Dynamics {
+ public:
+  int32_t field0c = 0;   // +0x0c
+  int32_t field10 = 0;   // +0x10
+  int32_t field14 = 0;   // +0x14
+
+  int32_t init(DynamicsType* dynamicsType, GameObject* owner) override;
+  int32_t update() override;
+  // MCX.EXE 2.99.7.2601 @ 0x00683950 ?destroy@MechDynamics@@UAEXXZ (MechDynamics::destroy)
+  void destroy() override {}
+  // MCX.EXE 2.99.7.2601 @ 0x00683940 ?getDynamicsClass@MechDynamics@@UAEKXZ (MechDynamics::getDynamicsClass)
+  uint32_t getDynamicsClass() override { return 1; }
 };
