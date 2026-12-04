@@ -745,3 +745,21 @@ the direction it came from to the nearest of front, back, left or right, then se
 When two network shot records disagree, the game writes both to `wfchunk.dbg` for its developers. The second
 record's map cell is printed with the first record's column, and for a terrain target the second's list of objects
 in the tile starts at its own target rather than at the tile's first object.
+
+## Clicking picks your own mechs first, then live units, then anything
+
+When you click, the game looks first through your own side's mechs, then through the first object list, both times
+passing over disabled and destroyed units; only then through everything, wrecks included. So a live mech standing
+in front of a wreck is the one picked. Zoomed out, the area a click must land in is halved along with the picture.
+
+## Only the first eight objects at a map point have their own ids
+
+Every building, tree and wall gets an id from the map point it stands on and how many objects stood there before
+it, counted up to 7. A ninth object at the same point gets the eighth's id, so looking an object up by its id finds
+the first of them.
+
+## Buildings and trees are never updated
+
+The switch that lets the game update the objects on the map's blocks (buildings, trees, walls) is off, so only
+units and the other lists update each frame. Turrets and gates are kept on the general list rather than their
+block's, which is why they keep working.

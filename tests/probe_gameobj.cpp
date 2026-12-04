@@ -383,8 +383,8 @@ PROBE void probe_go_world(float mpwu, float wupm, float range, int32_t turn) {
 }
 // The mech lists (each a list of objects joined by queueNext); whether each mover can block (its +0x119).
 PROBE void probe_go_mech_lists(GameObject* clan, GameObject* innerSphere) {
-  static ObjectQueueStandIn lists[2];
-  lists[0].first = clan, lists[1].first = innerSphere;
+  static ObjectQueueNode lists[2] = {ObjectQueueNode("clan"), ObjectQueueNode("is")};
+  lists[0].head = clan, lists[1].head = innerSphere;
   clanMechList = &lists[0], innerSphereMechList = &lists[1];
 }
 PROBE void probe_go_can_block(GameObject* o, int32_t can) { goCanBlock.emplace_back(o, can); }

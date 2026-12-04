@@ -18,8 +18,6 @@
 #include "gui/events.h"
 
 GameObjectHooks gameObjectHooks;
-ObjectQueueStandIn* clanMechList = nullptr;
-ObjectQueueStandIn* innerSphereMechList = nullptr;
 float BlockCaptureRange = 0;
 int32_t objCellArray[9] = {};
 float MechClassWeights[5] = {0.0f, 35.0f, 55.0f, 75.0f, 100.0f};
@@ -446,8 +444,8 @@ int32_t GameObject::isRevealed() { return 0; }
 // looked through... no: alignment 1 looks through the Clan's list, and skips Marines (isMarine); any other looks
 // through the Inner Sphere's, Marines included.
 GameObject* GameObject::getCaptureBlocker(int32_t forAlignment) {
-  ObjectQueueStandIn* list = forAlignment == 1 ? clanMechList : innerSphereMechList;
-  for (BaseObject* b = list->first; b != nullptr; b = b->queueNext) {
+  ObjectQueueNode* list = forAlignment == 1 ? clanMechList : innerSphereMechList;
+  for (BaseObject* b = list->head; b != nullptr; b = b->queueNext) {
     auto* mover = static_cast<GameObject*>(b);
     const int32_t cls = mover->objectClass;
     if (cls != 2 && cls != 3 && cls != 4 && cls != 8) continue;

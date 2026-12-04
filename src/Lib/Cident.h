@@ -17,3 +17,14 @@ class FullPathFileName {
   void destroy();
   operator char*() { return fullName; }
 };
+
+// An 8-byte name (7 letters and a 0), compared letter by letter up to the first 0 or the 8th.
+class IDString {
+ public:
+  char id[8] = {};
+
+  // MCX.EXE 2.99.7.2601 @ 0x007367b0 ?init@IDString@@QAEXPAD@Z (IDString::init)
+  void init(const char* name);
+  // MCX.EXE 2.99.7.2601 @ 0x00660050 ??8IDString@@QAEHPAD@Z (IDString::operator==)
+  int32_t operator==(const char* name) const;
+};

@@ -11,6 +11,7 @@
 #include <new>
 
 #include "Lib/cvmath.h"
+#include "Object/objque.h"
 
 class File;
 class FitIniFile;
@@ -70,14 +71,6 @@ struct GameObjectHooks {
   int32_t (*moverCanBlock)(class GameObject* mover) = nullptr;
 };
 extern GameObjectHooks gameObjectHooks;
-
-// The two sides' mech lists (ObjectQueueNode, MC1-58): the first object at +0xc, each next at its +0x10.
-struct ObjectQueueStandIn {
-  uint8_t field00[0xc] = {};
-  class BaseObject* first = nullptr;  // +0xc
-};
-extern ObjectQueueStandIn* clanMechList;         // 0x007e371c
-extern ObjectQueueStandIn* innerSphereMechList;  // 0x007e3720
 
 extern float BlockCaptureRange;  // 0x007dfe90 (read from the mover file's BlockCaptureRange, a later story's)
 // clearLineOfFire's saved bits: the 9 movement cells' line-of-fire bits of the map tile an object stands on.

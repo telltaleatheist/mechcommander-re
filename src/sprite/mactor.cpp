@@ -1119,7 +1119,7 @@ void DrawBox(float left, float top, float right, float bottom) {
 void MechActor::drawTargetDamage() {
   ObjectStandIn* self = object;
   if (self == nullptr || self->objectClass != 2) return;
-  ObjectQueueStandIn* list = self->getAlignment() == 1 ? clanMechList : innerSphereMechList;
+  ObjectQueueNode* list = self->getAlignment() == 1 ? clanMechList : innerSphereMechList;
   const float cx = (upperLeftX + lowerRightX) * 0.5f;
   const float cy = (upperLeftY + lowerRightY) * 0.5f;
   const double dx0 = double(upperLeftX) - lowerRightX;
@@ -1127,7 +1127,7 @@ void MechActor::drawTargetDamage() {
   const float radius = float(std::sqrt(dx0 * dx0 + dy0 * dy0) * 0.375f);
   // FIX (A): no list (none before step 5) is none to walk.
   if (list == nullptr) return;
-  for (auto* target = static_cast<ObjectStandIn*>(list->first); target != nullptr;
+  for (auto* target = static_cast<ObjectStandIn*>(list->head); target != nullptr;
        target = static_cast<ObjectStandIn*>(target->queueNext)) {
     if (target->isDisabled() != 0) continue;
     if (target->getContactType(self->getTeamWord4()) != 1) continue;

@@ -148,6 +148,71 @@ Watchers"); removing a watcher not on the list does nothing.
 `src/Object/objevnt.*`: `ObjectEvent` (0x58 bytes from systemHeap) is an event handed to an object: the interface's
 event it carries (`init`), or a combat event naming the attacker's and target's part ids (`initCombat`, type 2).
 
+# The object queue
+
+`src/Object/objque.*` (the original's `L:\mcx\Object\ObjQue.cpp`): the lists the world keeps its objects in.
+`objectList` (`0x007e3718`) is an `ObjectQueue`, a chain of named lists (`ObjectQueueNode`, 0x18 bytes: an 8-byte
+`IDString` name, the next list, the first and last object, a block number); an object's link to the next is its
+`BaseObject` +0x10, so an object is on one list at a time. `startObjects` (Object.cpp, a later story's) makes the
+first lists (DEFAULT, CLANMECH, ISMECH, ICON, WEAPON); the block manager adds two for each terrain block.
+`clanMechList` and `innerSphereMechList` (`0x007e371c`, `0x007e3720`) are the two sides' mechs.
+
+- `update` walks every list each frame (`objectsInList` counts the objects): an object whose `update` answers 0 and
+  that has a type is taken off and deleted. A block's lists ("TBlk"/"RBlk" in the name) update only while
+  `updateTerrainObjects` is on (it is off: buildings and trees don't update) and only for blocks on screen
+  (`blockInList`, `usedBlockList`); others while `updateObjects` is on.
+- `render` draws the lists the same way (`renderTerrainObjects`, `renderObjects`), stopping when the frames were let
+  go mid-frame (`gRestartRender`) or `MaxObjectsDrawn` is set.
+- `findObjectFromEvent` is the click: the player's side's mechs first, then the first list, both passing over
+  disabled and destroyed units, then every list with them. On a block on screen, an object drawn (its appearance's
+  `field08` set, seen within the last 3 turns) is hit by its type's bounds round its screen position (halved when
+  zoomed out, `eye`'s scale 1), or without them by its appearance's bounds; a class 0x14 object by its four floats
+  at +0x94; a class 0x18 object (a bridge's) by a box round its vertex's screen position, 70 pixels down, 50 wide
+  each way for kind 5 and 30 otherwise (halved zoomed out). `handleEvent` hands the event to the object found.
+- `findObject` is the nearest object within its type's extent radius (not one in a transport); `findObjectId` the
+  first of a type; `findObjectFromPart` a mover by `MoverRoster` (part ids 0x200 to 0xfff), any other in its
+  block's TBlk list, then its RBlk list, then the first list; `findObjectInGroup` the next mech of a group (500 the
+  player's, 501 the Clan's, 502 the Inner Sphere's not the player's, then the groups by number).
+- `makeObjDataBlock` writes a list's terrain objects (11 bytes each: type, four shorts from +0x8c, damage), for
+  the saved game.
+- `findObjectFromPos` is an empty stub, never called; preserved.
+
+The fields of classes not ported yet (a bridge's box, a class 0x18 object's vertex, block and kind, a terrain
+object's shorts) are read through `objectQueueHooks.classField`, and the event window's camera through
+`objectQueueHooks.eventCamera`.
+
+## The object blocks
+
+`src/Object/objblck.*` (`G:\mcx\Object\ObjBlck.cpp`): `ObjectBlockManager` (Terrain's `terrainObjectManager`,
+0x18 bytes) reads the map's `<map>.obj`, a packet a terrain block, each of 11-byte records (type, position, vertex,
+block, state). `init` makes a heap of 0x18 bytes a packet and 0x5600, the two list pointers a block, the 22,000-byte
+packet buffer, then reads every block (`update(1)`): for each, lists "TBlk<n>" and "RBlk<n>" put on `objectList`
+and each record's object made (`createObject`), given its part id and terrain position, and set to its state.
+Types 0x3c, 0xfb, 0x209, 0x20a and 0x262 to 0x264 are left out. A record's low four state bits mean it starts
+damaged: its type's damage level (+0x30, whatever the class) given as damage, and a class 0x1b object made dead
+(+0x24 0, status 2, its sensor disabled, its appearance set to state 5), a gate (0x1f) destroyed. A class 0x10
+object keeps the high four bits at +0xd4. Class 0x15 objects go on the block's TBlk list, turrets and gates (0x1e,
+0x1f) on `objectList`'s first list (a turret also on the network game's roster), the rest on RBlk.
+
+Then the bridges of `<map>.bdg` (a count, then 16 bytes each: block, vertex, kind, starts damaged), each an object
+of type 0x1c0 (class 0x18) with its vertex, block and kind at +0x3c/+0x40/+0x4c, on the TBlk list (kind 9) or RBlk.
+A damaged one of kind 5 to 9 gets its type's bridge, forest, wall, medium wall or light wall damage level plus one.
+
+A part id is `0x1000 + (block * 400 + vertex) * 8` plus how many objects stood at that vertex before it, counted in
+`vertexList` (`0x007e3708`) up to 7. `vertexList` is freed after the bridges, and only when the map has a .bdg.
+`updateAllObjects` updates every block object (finding each again by counting from its list's start);
+`destroyAllObjects` takes the block lists off `objectList` and deletes them with their objects.
+
+Fields of classes not ported yet are written through `objectBlockHooks` (`setClassField`, and `classSetup` for a
+class's own setup of a damaged object), and the turret roster through `addToTurretRoster`.
+
+## Tests
+
+`diff_objque` (`tests/differential/test_objque.py`, probe `tests/probe_objque.cpp`): stand-in objects whose
+virtual functions log each call, on random lists, with random calls of every queue function compared after each
+(answer, calls in order, every list and object link); then `ObjectBlockManager` on every map on the disc, with
+`createObject` stood in for, compared on its calls, lists, objects' fields, `vertexList` and heap. About 2.5 minutes.
+
 # Weapon chunks
 
 `src/Object/wchunk.*` (`Gameobj.cpp`, lines 123-1601). A shot's details (`_WeaponShotInfo`: attacker, weapon,
