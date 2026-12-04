@@ -213,6 +213,8 @@ MoveMap's:
   fresh from the heap holds the heap's 0xff fill: cost -1, which crosses at a profit. Two such cells side by side
   make a loop that `propogateCost` follows without end, until g goes negative (its Fatal) and the stack runs out.
   Whether a game's first search ever reaches such cells is open; the test gives a new block positive costs.
+  The port leaves the loop as the original's. Its Fatal doesn't return unless the player chooses to go on in the
+  error dialog: "quit" ends the game there, before the stack runs out (`movemap_negative_g_quits`).
 - **A step's cost replaces the cell's own.** When `propogateCost` finds a cheaper way to a closed cell, the cell's
   cost becomes the step's (a diagonal's is half again as much), so it can grow with each new way found.
 - **`setUp`'s first `init` swaps the sizes.** `init` takes (width, height) and `setUp` gives it (rows, columns).
@@ -365,4 +367,5 @@ alone:
 - a long name in the chunk dump;
 - MoveMap's: a search with no unit moving and no long-range map; doors outside the list and ways outside the
   table; more than 104 steps; no goal cell; a block bigger than its nodes; a goal far off the block (the long
-  message); no start position; a negative g; `init(FitIniFile*)`; `writeDebug` on a block 180 cells wide.
+  message); no start position; a negative g (going on, and quitting); `init(FitIniFile*)`; `writeDebug` on a block
+  180 cells wide.

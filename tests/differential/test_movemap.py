@@ -22,6 +22,11 @@ block and every node, the paths' bytes and test_move.py's comparisons; systemHea
 Not compared (each a FIX (A) guard, checked on the port alone in mcgtests): a node, a goal or a door past the nodes'
 allocation, a cell read as a vertex past the map's memory (adjacentCellOpen's quirk), MovingObject or the
 long-range map not set, a door outside the list, more than 104 steps tried, init(FitIniFile) (never called).
+
+Not asked for: propogateCost with a negative cost. The step's cost replaces the cell's, so the way back through it
+is a profit and the original loops without end, lowering g until its Fatal (then the stack runs out where the
+Fatal returns). The game passes a cell's step cost there, negative only for an uncleared cell (docs/pathfinding.md,
+"Nothing resets a cell's cost"); the Fatal is in mcgtests.
 """
 import ctypes
 import random
@@ -527,7 +532,7 @@ class Searches:
             if self.field(0x7c) > 104 or not self.vertex_reads_fit() or not ch or not cw:
                 return None
             r, c = rng.randrange(ch), rng.randrange(cw)
-            cost = rng.choice((1, 2, 5, rng.randrange(1, 40), rng.randrange(-2, 1)))
+            cost = rng.choice((1, 2, 5, rng.randrange(1, 40), 0))  # 0: the bad-cost assert; no less (docstring)
             # (A negative g: the Fatal, after which the original goes on lowering g without end; mcgtests.)
             g = rng.choice((0, rng.randrange(0, 400)))
             ol = o.r32(OPEN_LIST)

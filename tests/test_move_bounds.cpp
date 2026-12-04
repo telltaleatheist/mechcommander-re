@@ -3,12 +3,18 @@
 // take out of bounds; under the address sanitizer, a read or write past our memory fails the run.
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <new>
 #include <string>
 #include <vector>
+
+#ifndef _WIN32
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #include "Lib/File.h"
 #include "Lib/Heap.h"
@@ -461,6 +467,27 @@ TEST(movemap_negative_g) {
   s.m->propogateCost(3, 3, 5, -1);
   EXPECT(reports.find("Negative g-cost in MoveMap") != std::string::npos);
 }
+
+// The same with the dialog answering quit (nobody choosing to go on): Fatal ends the game there and never returns,
+// so a loop lowering g (a negative cost, docs/pathfinding.md) stops at its Fatal rather than running out of stack.
+#ifndef _WIN32
+TEST(movemap_negative_g_quits) {
+  std::fflush(nullptr);
+  const pid_t child = fork();
+  if (child == 0) {
+    World w;
+    Search s(w);
+    s.setUp(40, 40);
+    assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = 0; };  // quit
+    s.m->node(3, 3)->g = 0;
+    s.m->propogateCost(3, 3, 5, -1);
+    std::_Exit(99);  // Fatal returned
+  }
+  int status = 0;
+  EXPECT(child > 0 && waitpid(child, &status, 0) == child);
+  EXPECT(WIFEXITED(status) && WEXITSTATUS(status) == 1);
+}
+#endif
 
 // init(FitIniFile), which nothing calls: a MoveMap file's vertex costs, with the sizes swapped (quirk: init is given
 // (height, width), so the file's height is the width).
