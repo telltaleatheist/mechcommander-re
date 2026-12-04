@@ -782,3 +782,17 @@ the keyboard control above, slowing down from a stop goes round to 56 (the order
 A unit lets its pilot think only while one of the pilot's numbers is below 6 (most likely its wounds: six is
 dead, not yet confirmed). A corrupt (not-a-number) value passes that test too, because of how the processor
 compares, so such a pilot goes on thinking. The rebuild keeps this.
+
+## The parts table skips empty columns
+
+The table of every part (compbas.csv) is read a column at a time in a way that skips empty columns: a part with a
+blank column has the next column's value moved into its place, and everything after shifts by one. Every line on
+the disc is filled in, so nothing in the game is shifted. A part's name has room for 30 letters and no end mark, so
+a 30-letter name would run on into its abbreviation. A part whose side isn't "Both", "Clan" or "IS" keeps whatever
+was in memory as its side.
+
+## Weapon heat and ranges are whole numbers
+
+A weapon's heat is cut to a whole number when the table is read (2.9 becomes 2). Its ranges come in as written,
+times the game's range factor, but each time they are scaled again later they are cut to whole numbers too, and a
+range over 32,767 would wrap around to a negative one.

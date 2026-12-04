@@ -333,3 +333,55 @@ from `objectCache` (every block's address compared). Then random calls of every 
 fields, keys, turns and frame lengths; after each the answer, the calls in order (the frame within a tolerance),
 every field, the mover's fields and frame, the actor's fields and the key left are compared; last each is deleted
 and `objectCache` compared. About 4 seconds.
+
+# The parts table
+
+`src/Object/cmponent.*` (`Cmponent.cpp`). Every part a mech or vehicle can carry (engines, armor slots, sensors,
+weapons, ammo, jump jets) is one `MasterComponent` (0x84 bytes) in `MasterComponentList`, an array in systemHeap
+read by index (the part's id). `initMasterComponentListEXCEL` builds it from `data\objects\compbas.csv` (in
+MISC.FST): 255 parts, the game's count. The list's parts start with no id (-1) and empty names; the four special
+ids (`MasterArmActuatorID` 4, `MasterLegActuatorID` 5, `MasterClanAntiMissileSystemID` 115,
+`MasterInnerSphereAntiMissileSystemID` 106 on the disc) are read from the file's second to fifth lines with
+`sscanf`, then a line is skipped and one more read (the column titles), then one part a line. A first line, an id
+line or the titles missing is a Fatal ("Bad MasterComponent File"); a part line missing returns -1 with the file
+left open, but `readLine` never gives 0 for a fast file (an empty line at the end), so in practice a count past the
+table's end parses an empty line (below).
+
+`initEXCEL` reads one line with `strtok(",")`, so empty columns are skipped and the next one takes their place (the
+table's blank columns at the end of a line don't matter). In order: the id; the name ("undefined": no part, id -1,
+done); the name copied into 30 bytes with no room for its end (a 30-letter name runs into the abbreviation's
+field) and the abbreviation into 15; the form, by its name in `ComponentFormString` (one not there returns -1);
+crits (+0x40), health (+0x41), tons (+0x3c), resource points (+4); the eight locations (head, CT, LT, RT, LA, RA,
+LL, RL: "No" -1, "Yes" 0, else the number); "Vehicle?" Yes sets `uses` 2, "Fit both?" Yes adds 1; the side ("Both"
+3, "Clan" 1, "IS" 2 into `techBase`; anything else leaves the byte as it was, uninitialized in the list); "Fit IS?"
+Yes adds 0x30 to `uses`, else 0x10 for a Clan part, 0x20 for the rest; art (+0x80), disable level (+0x4a), BR
+(+0x50). Then the form's own columns:
+
+| Form | Columns |
+|---|---|
+| Sensors | range times the sensor factor (+0x54) |
+| Engine, HeatSink | a 16-bit number (+0x54) |
+| Weapon | none: returns -2 |
+| EnergyWeapon, BallisticWeapon, MissileWeapon | damage (+0x58), recycle (+0x5c), heat rounded toward 0 (+0x54), missiles (+0x60), missile type (+0x64: SRM 1, LRM 2, ST 3, a ballistic weapon's "1" 4, else 0), min, short, medium and long range times the range factor (+0x68), weapon type (+0x7a), field (+0x7c), ammo's master id (+0x65), flags (+0x78: 1 streak, 2 inferno) |
+| Ammo | count (+0x54), value (+0x58) |
+| JumpJet | count (+0x54) |
+| ECM | effect (+0x58), range (+0x54) |
+| Probe, Jammer | range (+0x54) |
+| the rest | nothing more |
+
+`multiplyMasterWeaponRanges` multiplies every weapon's (forms 6 to 9) four ranges, through `multiplyWeaponRanges`,
+which rounds each toward 0 and keeps 16 bits (a range over 32,767 wraps). `isOffensiveWeapon` is any part but the
+two anti-missile systems; `isDefensiveWeapon` is those two.
+
+A line with fewer columns than its form reads makes the original pass a null pointer to `strcmp` or `atoi` (a
+crash); the port reads a missing column as empty (FIX (A), docs/fixes.md). No line on the disc is short.
+
+## Tests
+
+`diff_cmponent` (`tests/differential/test_cmponent.py`, probe `tests/probe_cmponent.cpp`): the table loaded on both
+sides from MISC.FST (the game's 255, a short read of 10, a file that isn't there), with random range and sensor
+factors, then the ranges multiplied three times; after each the answer, the globals, the list (floats within a
+tolerance) and systemHeap byte for byte; `isOffensiveWeapon` and `isDefensiveWeapon` of every part; operator new
+and delete. Then 5,000 random lines (each column a word the table uses, a number or another word; empty columns;
+names of 29 to 31 letters) through `initEXCEL` on a part of random bytes, and `multiplyWeaponRanges`: the answer,
+the part's bytes and the line after `strtok`'s cuts compared. About 6 seconds.
