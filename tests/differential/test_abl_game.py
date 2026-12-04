@@ -1,6 +1,6 @@
-"""The game's built-ins that reach its objects (abl\\Ablxstd's execHb functions, MC1-54's part: the object queries,
-the units' lists and the mission's own built-ins) against the original x86, on hand-written scripts. docs/abl.md,
-"The game's built-ins".
+"""The game's built-ins that reach its objects (abl\\Ablxstd's execHb functions: MC1-54's object queries, units'
+lists and the mission's own built-ins, MC1-66's units' properties) against the original x86, on hand-written
+scripts. docs/abl.md, "The game's built-ins".
 
     .venv/bin/python tests/differential/test_abl_game.py
 
@@ -9,11 +9,14 @@ both sides: objects (movers, buildings, turrets) whose virtual functions log eac
 set, objectList with their lists, MoverRoster, the commanders with their groups, the teams with their rosters, the
 pilots, the scenario, the interface, the terrain, the sound system and the timers. On the original's side they are
 vtables of stubs and stubs over the exe's own functions; on the port's, tests/probe_ablgame.cpp's objects and
-ablGameHooks. The built-ins MC1-54 ports run for real on both sides (the others stay test_abl_run.py's stand-ins).
-After each run: the calls into the world in order with their arguments, the selected object, moverList, the
-strikes, createdPartRoster, each object's awake and side, every ABL global and the heaps byte for byte (the
-variables the scripts write their answers to). Each case names how its run ends (None for a clean run, or text the
-stop must hold).
+ablGameHooks. The built-ins ported so far run for real on both sides (the others stay test_abl_run.py's
+stand-ins). After each run: the calls into the world in order with their arguments, the selected object,
+moverList, the strikes, createdPartRoster, each object's awake and side, the fields MC1-66's built-ins write (the
+gates' locks, the capture flags, the prisoners, the names, the armor and body, the trains' speeds, the
+appearances, the salvage), the pilots' words, every ABL global and the heaps byte for byte (the variables the
+scripts write their answers to). Each case names how its run ends (None for a clean run, or text the stop must
+hold). The three built-ins no key reaches, and setpilotwounds's (key 0x95, which no name compiles to), run in
+cases of their own in place of a reachable one of the same shape (a jump on the original's side).
 """
 import ctypes
 import math
@@ -27,6 +30,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 from original import finish  # noqa: E402
 from test_abl import STOPS, Fail, s32  # noqa: E402
 from test_abl_run import APPLICATION, GAME_ROUTINES, MPLAYER, AblRun  # noqa: E402
+from test_cloadstring import LOADSTRINGA, table as string_table  # noqa: E402
+from original import exe_path  # noqa: E402
+from winfiles import cstr  # noqa: E402
 
 I32, I64, P = ctypes.c_int32, ctypes.c_int64, ctypes.c_void_p
 SIGNATURES = {
@@ -38,6 +44,12 @@ SIGNATURES = {
     'probe_ag_lists': ([ctypes.POINTER(P), I32, ctypes.POINTER(P), I32, ctypes.POINTER(P), I32], None),
     'probe_ag_current': ([P], None), 'probe_ag_state': ([ctypes.POINTER(I32)], None),
     'probe_ag_log': ([ctypes.POINTER(I64), I32], I32),
+    'probe_ag_pilot_field': ([I32, I32, I32], None),
+    'probe_ag_scenario': ([I32, ctypes.POINTER(I32), I32, I32], None),
+    'probe_ag_field': ([P, I32, I32, ctypes.POINTER(I32), I32, P], None),
+    'probe_ag_watch': ([P, I32, I32, I32, ctypes.POINTER(I32)], I32),
+    'probe_ag_strings': ([ctypes.c_char_p], I32), 'probe_ag_redirect': ([I32, ctypes.c_uint32, I32], I32),
+    'probe_ag_pilot_word': ([I32, I32], I32), 'probe_abl_run_server': ([I32], None),
 }
 # MC1-54's built-ins (by the original's function): run for real on both sides.
 REAL = (0x0062f8a0, 0x0062fc10, 0x0062fe10, 0x00630290, 0x00630c30, 0x00630e40, 0x006307b0, 0x00631800, 0x00631890,
@@ -45,7 +57,12 @@ REAL = (0x0062f8a0, 0x0062fc10, 0x0062fe10, 0x00630290, 0x00630c30, 0x00630e40, 
         0x006325a0, 0x00632600, 0x00632960, 0x00632a60, 0x00632aa0, 0x00632b10, 0x00632b50, 0x00632ba0, 0x00632be0,
         0x00632c30, 0x00632c70, 0x00632cb0, 0x00632ce0, 0x00632d20, 0x00632e80, 0x00632ec0, 0x00633070, 0x00633140,
         0x00633710, 0x00635ce0, 0x006340e0, 0x00634700, 0x00634f90, 0x006350c0, 0x006360c0, 0x006365c0, 0x006366a0,
-        0x00636780, 0x006368d0)
+        0x00636780, 0x006368d0,
+        # MC1-66's.
+        0x00633360, 0x00633440, 0x00633570, 0x006335f0, 0x00633670, 0x006337e0, 0x00633950, 0x00633b70, 0x00633d20,
+        0x00634180, 0x00634200, 0x00634320, 0x006343a0, 0x00634420, 0x00634530, 0x00634600, 0x006347e0, 0x00634980,
+        0x006349c0, 0x00634a60, 0x00634b40, 0x00634c90, 0x00634ce0, 0x00634d80, 0x006352e0, 0x006353f0, 0x00635490,
+        0x006354e0, 0x00635530, 0x00635580, 0x00635600, 0x00635dd0, 0x00635f80, 0x00636170)
 
 # The globals.
 CUR_OBJECT, MOVER_LIST, MOVER_ROSTER = 0x007d86c8, 0x007d82b8, 0x007dfec0
@@ -63,12 +80,22 @@ SET_OBJ_STATUS, CHECK_OBJ_STATUS, SET_OBJ_TYPE, CHECK_OBJ_TYPE, SET_OBJ_POS = 0x
 ACTIVATE_MECH, CALL_STRIKE, ELEVATION, MARK_SEEN = 0x006d05a0, 0x006d2990, 0x0073c340, 0x0073c600
 MUSIC, STOP_MUSIC, SFX, VIDEO, BETTY = 0x0073af60, 0x0073afd0, 0x0073afe0, 0x0073b000, 0x0073a5d0
 ADD_TIMER, REMOVE_TIMER = 0x00615530, 0x006155f0
+ORDER_CAPTURE, ORDER_FIXED, ADD_SALVAGE, REMOVE_SALVAGE, SET_RANGE = 0x006aab20, 0x006aa630, 0x00745b00, 0x00745be0, \
+    0x00658da0
+TACTICAL_MAP, DIFFICULTY = 0x00809ef4, 0x0072fd00
+# The built-ins no key reaches (preserved): SetBRValue, GetMaxArmor, GetMaxDmg.
+PRESERVED = (0x006333d0, 0x006334e0, 0x006339e0)
 # The log's codes for the world's calls (tests/probe_ablgame.cpp's); an object's are its vtable slots.
 (L_GROUP_MOVERS, L_GROUP_STATUS, L_SET_STRIKES, L_TEAM_ROSTER, L_TEAM_SCAN, L_TEAM_STATUS,
  L_TEAM_TARGETING) = range(0x1000, 0x1007)
 (L_CREATE, L_SET_OBJ_TIMER, L_CHECK_OBJ_TIMER, L_SET_OBJ_STATUS, L_CHECK_OBJ_STATUS, L_SET_OBJ_TYPE,
  L_CHECK_OBJ_TYPE, L_SET_OBJ_POS, L_ACTIVATE, L_CALL_STRIKE, L_MUSIC, L_STOP_MUSIC, L_SFX, L_VIDEO, L_BETTY,
  L_ADD_TIMER, L_REMOVE_TIMER, L_ELEVATION, L_MARK_SEEN) = range(0x1008, 0x101b)
+(L_NEEDS_REFIT, L_ORDER_CAPTURE, L_ORDER_FIXED, L_ADD_SALVAGE, L_REMOVE_SALVAGE, L_SET_RANGE,
+ L_SET_TYPE_ID) = range(0x101b, 0x1022)
+# The fields' kinds (tests/probe_ablgame.cpp's probe_ag_field).
+WORD, PILOTS, ARMOR, BODY, TRAIN, BUILDING_APP, TREE_APP, SENSOR, OBJECT, SOMETHING, SALVAGE, NAME = \
+    0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12
 M32 = 0xffffffff
 DELETED = -9
 
@@ -92,13 +119,15 @@ def s16(v):
 
 # ---- The world.
 OBJECT_INTS = ('cls', 'part', 'status', 'awake', 'exists', 'disabled', 'destroyed', 'withdrawing', 'commander', 'side',
-               'control', 'group', 'team', 'pilot', 'mgroup', 'typenum')
+               'control', 'group', 'team', 'pilot', 'mgroup', 'typenum', 'cv', 'building', 'captured',
+               'captureable', 'damage', 'refit', 'need_refit', 'artillery', 't30', 't34', 't38', 't3c', 't40', 't44')
 
 
 def thing(cls, part, x=0.0, y=0.0, z=0.0, distance=0.0, sees=(), **kw):
     o = dict(cls=cls, part=part, status=0, awake=1, exists=1, disabled=0, destroyed=0, withdrawing=0, commander=0,
-             side=0, control=0, group=0, team=-1, pilot=-1, mgroup=-1, typenum=part & 0xff,
-             xyz=[bits(x), bits(y), bits(z)], distance=bits(distance), sees=set(sees))
+             side=0, control=0, group=0, team=-1, pilot=-1, mgroup=-1, typenum=part & 0xff, cv=0, building=0,
+             captured=0, captureable=0, damage=0, refit=0, need_refit=0, artillery=0, t30=0, t34=0, t38=0, t3c=0,
+             t40=0, t44=0, fields=[], xyz=[bits(x), bits(y), bits(z)], distance=bits(distance), sees=set(sees))
     for k, v in kw.items():
         if k not in o:
             raise KeyError(k)
@@ -134,7 +163,8 @@ def default_world():
         rosters={0: [528, 529, 530], 1: [516], 2: [512, 513, 514, 515]},
         numbers=[1, 2, 0], enemies=[3, 5, 7], allies=0, home=2, commanders=2, fire_word=bits(1500.0), network=0,
         sound=1, strikes=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], created=[(4352, 0), (4353, 1), (4354, 0), (4352, 0)],
-        creator=3, pilots=[0, 2, 0, 1, 2] + [0] * 11, elevation=bits(17.75), current=0)
+        creator=3, pilots=[0, 2, 0, 1, 2] + [0] * 11, elevation=bits(17.75), current=0, server=0, scenario=1,
+        warriors=[], tacmap=1, pilot_words={})
 
 
 def world(**changes):
@@ -152,6 +182,93 @@ def with_object(part, **kw):
     for o in w['objects']:
         if o['part'] == part:
             o.update(kw)
+    return w
+
+
+def armor(*locations):
+    """An armor array's values: (current, most) each."""
+    return [v for cur, most in locations for v in (bits(cur), most)]
+
+
+def body(*locations):
+    """A body array's values: (current, most, state) each."""
+    return [v for cur, most, state in locations for v in (bits(cur), most, state)]
+
+
+MECH_ARMOR = armor((9.0, 9), (30.5, 32), (20.0, 24), (19.0, 24), (18.0, 20), (17.25, 20), (10.0, 16), (11.0, 16),
+                   (12.0, 12), (8.0, 8), (6.5, 8))
+MECH_BODY = body((3.0, 3, 0), (20.0, 21, 0), (14.0, 14, 0), (13.5, 14, 0), (10.0, 12, 0), (10.0, 12, 1), (8.0, 10, 0),
+                 (2.0, 10, 2))
+
+
+def mover_fields(armor_values, body_values, top, now, sensor=0):
+    return [(0x10c, ARMOR, armor_values), (0x110, WORD, [len(armor_values) // 2]),
+            (0xf8, BODY, body_values), (0xfc, WORD, [len(body_values) // 3]),
+            (0x144, WORD, [bits(top)]), (0x148, WORD, [bits(now)]), (0x128, SENSOR, [sensor])]
+
+
+def unit_world(**changes):
+    """The default world with MC1-66's: the movers' armor, body, speeds, sensors and pilots' ids and wounds; a
+    building, a tree building, a turret, a gate, train cars, terrain pieces, repair bays; the scenario's pilots."""
+    w = default_world()
+    by = {o['part']: o for o in w['objects']}
+    by[512].update(cv=120, need_refit=1, damage=bits(4.5), side=1,
+                   fields=mover_fields(MECH_ARMOR, MECH_BODY, 64.0, 32.0, 1))
+    by[513].update(cv=80, captured=1, side=1, fields=mover_fields(
+        armor((0.0, 9), (0.0, 32), (24.0, 24), (24.0, 24), (20.0, 20), (20.0, 20), (16.0, 16), (16.0, 16),
+              (32.0, 32), (8.0, 8), (8.0, 8)),
+        body((3.0, 3, 0), (21.0, 21, 0), (1.0, 14, 0), (14.0, 14, 2), (12.0, 12, 0), (0.5, 12, 0), (10.0, 10, 0),
+             (10.0, 10, 0)), 50.0, 50.0) + [(0x7cc, SOMETHING, [])])
+    by[514].update(captureable=1, side=1, fields=mover_fields(
+        armor((10.0, 20), (5.0, 10), (7.5, 15), (0.0, 12), (3.0, 6)), body((4.0, 8, 0), (8.0, 8, 2)), 0.0, 10.0, 3) +
+        [(0x8c4, WORD, [1])])
+    by[515].update(fields=[(0x128, SENSOR, [4])])
+    by[528].update(captured=1, fields=mover_fields(
+        armor((9.0, 9), (5.0, 32), (24.0, 24), (24.0, 24), (20.0, 20), (20.0, 20), (16.0, 16), (16.0, 16),
+              (2.0, 12), (8.0, 8), (8.0, 8)), body((3.0, 3, 0)), 0.0, 0.0))
+    by[529].update(fields=mover_fields(MECH_ARMOR, MECH_BODY, 64.0, 70.0))
+    by[530].update(pilot=5, fields=mover_fields(
+        armor((10.0, 20), (10.0, 10), (15.0, 15), (6.0, 12), (0.0, 0)), body(), 40.0, 30.0))
+    by[4096].update(artillery=1, fields=[(0xac, WORD, [bits(100.0)]), (0xb4, SENSOR, [2])])
+    by[4097].update(building=1, captureable=1, damage=bits(50.0), t30=200, fields=[
+        (0x88, BUILDING_APP, [4, -1, 3]), (0xdc, SENSOR, [7]), (0xe0, WORD, [1]), (0xf0, PILOTS, [-2, 6, -2, -2])])
+    by[4098].update(building=1, damage=bits(100.0), t30=80, fields=[
+        (0x88, TREE_APP, [3]), (0x110, WORD, [0]), (0x11c, PILOTS, [-2, -2, -2, 7]), (0, SALVAGE, [1, 2, 5, 6]),
+        (0x12c, SOMETHING, []), (0x130, WORD, [0])])
+    w['objects'] += [
+        thing(0x1e, 4101, building=1, damage=bits(41.0), t30=40, captureable=1, fields=[(0x110, WORD, [1])]),
+        thing(0x1f, 4102, damage=bits(10.0), t30=50, fields=[(0xe4, WORD, [1]), (0xd8, WORD, [7]),
+                                                             (0xdc, WORD, [8])]),
+        thing(0x1d, 4103, damage=bits(25.0), t44=100, fields=[(0xd0, TRAIN, [bits(30.0), bits(10.0)])]),
+        thing(0x18, 4104, damage=bits(15.0), t3c=60, t30=7, fields=[(0x4c, WORD, [5])]),
+        thing(0x18, 4105, damage=bits(0.0), fields=[(0x4c, WORD, [7])]),
+        thing(0x18, 4106, damage=bits(2.5), t30=9, fields=[(0x4c, WORD, [3])]),
+        thing(0x16, 4107, damage=bits(33.0), t30=100),
+        thing(0x1b, 4108, side=1, refit=bits(5.0), building=1, fields=[(0x12c, SOMETHING, []), (0x130, WORD, [0])]),
+        thing(0x1b, 4109, side=1, refit=bits(5.0), building=1, fields=[(0x12c, SOMETHING, []), (0x130, WORD, [1]),
+                                                                      (0x134, OBJECT, [514])]),
+        thing(0x1b, 4110, side=1, refit=bits(0.0), building=1, fields=[(0x12c, SOMETHING, [])]),
+        thing(0x1b, 4111, side=1, refit=bits(5.0), building=1),
+        thing(0x10, 4112, building=1, t30=10, damage=bits(-2.0), fields=[(0x88, BUILDING_APP, [4, 1, 2])]),
+        thing(0x1d, 4113, damage=bits(250.0), t44=100, fields=[(0xd0, TRAIN, [bits(30.0), bits(10.0)])]),
+        thing(0x1d, 4114, fields=[(0xd0, TRAIN, [bits(30.0), bits(10.0)])]),
+        thing(0x1b, 4115, side=1, refit=bits(5.0), building=1, fields=[(0x12c, SOMETHING, []), (0x130, WORD, [0]),
+                                                                      (0x134, OBJECT, [512])]),
+        thing(0x1e, 4116, building=1, damage=bits(1.0), t30=40),
+    ]
+    w['misc'] = w['misc'] + list(range(4101, 4117))
+    w['warriors'] = [0, 1, -1, 2, 3, 4, 5]
+    w['pilot_words'] = {(k, 0x18): 1000 + k for k in range(16)}
+    w['pilot_words'].update({(0, 0x2c): bits(0.0), (1, 0x2c): bits(2.7), (2, 0x2c): bits(7.0), (3, 0x2c): bits(8.0),
+                             (4, 0x2c): bits(9.6), (5, 0x2c): bits(5.0)})
+    for k, v in changes.items():
+        if k in w:
+            w[k] = v
+        else:
+            part, field = k.split('_', 1)
+            for o in w['objects']:
+                if o['part'] == int(part[1:]):
+                    o[field] = v
     return w
 
 
@@ -296,7 +413,132 @@ CASES = [
     ('team_targeting_allies', module(assign('bb', ['isteamtargeting(502, 1, 2)'])), world(allies=1), None),
     ('home_team', module(assign('res', ['gethometeam', 'gethometeam'])), world(), None),
     ('home_team_clans', module(assign('res', ['gethometeam'])), world(home=0), None),
+    # MC1-66's.
+    ('br_armor_pilot', module(assign('res', [f'getcurrentbrvalue({i})' for i in (512, -1, 9999, 4097, 1)] +
+                                     [f'getarmorpts({i})' for i in (512, 513, 514, 516, 4097, 9999, 530)] +
+                                     [f'getpilotid({i})' for i in (512, 514, 529, 4097, 9999)]) +
+                              assign('rr', [f'getpilotwounds({i})' for i in (512, 513, 514, 4097, 9999, 530)])),
+     unit_world(current=513), None),
+    ('br_none', module(assign('res', ['getcurrentbrvalue(-1)'])), unit_world(), None),
+    ('armor_count_negative', module(assign('res', ['getarmorpts(512)'])),
+     unit_world(p512_fields=[(0x10c, ARMOR, MECH_ARMOR), (0x110, WORD, [0x80])]), None),
+    ('object_damage', module(assign('res', [f'getobjectdamage({i})' for i in (
+        4097, 4098, 4101, 4104, 4105, 4106, 4107, 4112, 512, 4099, 9999, 4102, 4103)] +
+        [f'getobjectmaxdmg({i})' for i in (4097, 4098, 4101, 4104, 4106, 4107, 512, 4099, 9999)])),
+     unit_world(), None),
+    ('set_object_damage', module(calls([f'setobjectdamage({i}, {v})' for i, v in (
+        (4097, 50), (4097, 10), (4097, 150), (4097, 0), (4097, -5), (4099, 50), (4106, 50), (4107, 60), (4104, 100),
+        (4105, 100), (512, 50), (9999, 50), (4101, 99), (4098, 100))])), unit_world(), None),
+    ('set_object_damage_server', module(calls(['setobjectdamage(4097, 60)', 'setobjectdamage(4107, 80)'])),
+     unit_world(network=1, server=1), None),
+    ('set_object_damage_client', module(calls(['setobjectdamage(4097, 60)'])), unit_world(network=1), None),
+    ('damage_object', module(assign('res', [f'damageobject({t}, {a}, {w}, {d}, {loc}, 99.0, {ang})'
+                                            for t, a, w, d, loc, ang in (
+        (1, 512, 3, 12.5, 2, 45.0), (4097, -1, 7, 30.0, 0, 0.0), (9999, 512, 1, 1.0, 1, 1.0),
+        (4097, 9999, 1, 1.0, 1, 1.0), (500, 4096, -1, 250.0, -1, 180.0), (-1, 513, 2, 0.5, 4, -90.0),
+        (33, 512, 1, 1.0, 1, 1.0), (165, 512, 1, 1.0, 1, 1.0), (512, 512, 6, 3.25, 7, 10.0))])),
+     unit_world(current=4096), None),
+    ('damage_object_none', module(assign('res', ['damageobject(4097, -1, 1, 1.0, 1, 1.0, 1.0)'])), unit_world(), None),
+    ('damage_object_client', module(assign('res', ['damageobject(1, 512, 3, 12.5, 2, 1.0, 45.0)',
+                                                   'damageobject(4097, 512, 3, 12.5, 2, 1.0, 45.0)'])),
+     unit_world(network=1), None),
+    ('damage_object_server', module(assign('res', ['damageobject(1, 512, 3, 12.5, 2, 1.0, 45.0)',
+                                                   'damageobject(4097, 512, 3, 12.5, 2, 1.0, 45.0)'])),
+     unit_world(network=1, server=1), None),
+    ('tonnage_sensors', module(calls(['settonnage(512, 55.5)', 'settonnage(1, 3.0)', 'settonnage(-1, 7.25)',
+                                      'settonnage(9999, 1.0)', 'setexplosiondamage(4097, 120.0)',
+                                      'setexplosiondamage(500, 1.0)', 'setexplosiondamage(-1, 2.0)',
+                                      'setexplosionradius(4097, 33.5)', 'setexplosionradius(165, 1.0)',
+                                      'setexplosionradius(9999, 4.0)'] +
+                                     [f'setsensorrange({i}, {r})' for i, r in (
+                                         (512, 300.0), (513, 50.0), (514, 75.5), (515, 20.0), (516, 1.0),
+                                         (4096, 250.0), (4097, 100.0), (4112, 60.0), (4098, 5.0), (1, 5.0),
+                                         (9999, 5.0), (-1, 12.0))])), unit_world(current=4101), None),
+    ('salvage', module(calls(['setsalvage(4097, 3, 260)', 'setsalvage(4097, -1, 7)', 'setsalvage(4098, 9, 10)',
+                              'setsalvage(1, 1, 1)', 'setsalvage(9999, 1, 1)', 'setsalvage(-1, 4, 4)'] +
+                             [f'setsalvagestatus({i}, {v})' for i, v in (
+                                 (4097, 'true'), (512, 'false'), (516, 'true'), (4099, 'true'), (1, 'true'),
+                                 (-1, 'true'), (4098, 'false'), (9999, 'true'))])), unit_world(current=528), None),
+    ('salvage_no_map', module(calls(['setsalvagestatus(4097, true)', 'setsalvagestatus(512, false)'])),
+     unit_world(tacmap=0), None),
+    ('animation', module(calls(['setanimation(4097, 2, 0)', 'setanimation(4112, 4, 1)', 'setanimation(4098, 3, 300)',
+                                'setanimation(1, 1, 1)', 'setanimation(512, 1, 1)', 'setanimation(9999, 1, 1)'])),
+     unit_world(), None),
+    ('animation_minus_one', module(calls(['setanimation(-1, -1, 0)'])), unit_world(current=4112), None),
+    ('capture', module(calls(['setcaptured(4097)', 'setcaptured(9999)', 'ordercapture(4097, 5)',
+                              'ordercapture(9999, 5)', 'setcaptureable(4097, false)',
+                              'setcaptureable(514, true)', 'setcaptureable(4098, true)', 'setcaptureable(4101, false)',
+                              'setcaptureable(512, true)', 'setcaptureable(4102, true)',
+                              'setcaptureable(9999, true)']) +
+                       assign('res', [f'iscaptured({i})' for i in (1, 500, 501, 513, 4097, 9999, 33, 165)]) +
+                       assign('bb', [f'iscapturable({i})' for i in (514, 4097, 512, 9999)] +
+                              [f'wasevercapturable({i})' for i in (514, 4097, 4098, 4101, 512, 9999)])),
+     unit_world(current=512), None),
+    ('capture_network', module(calls(['setcaptureable(4097, true)', 'setcaptureable(512, true)'])),
+     unit_world(network=1), None),
+    # (ordercapture with no mover selected: the original's target is whatever ECX held, FIX (A); not compared.)
+    ('building_names', module(calls(['setbuildingname(4097, 411)', 'setbuildingname(4097, 103)',
+                                     'setbuildingname(4098, 100)', 'setbuildingname(4101, 60000)',
+                                     'setbuildingname(512, 411)', 'setbuildingname(9999, 411)',
+                                     'setbuildingname(4108, 102)'])), unit_world(), None),
+    # (addprisoner's answer is dropped: the compiler takes it as a statement.)
+    ('prisoners', module(calls(['addprisoner(4097, 1001)', 'addprisoner(4098, 1003)', 'addprisoner(4097, 5555)',
+                                'addprisoner(4101, 1000)', 'addprisoner(512, 1000)', 'addprisoner(9999, 1000)',
+                                'addprisoner(4112, 1005)', 'addprisoner(4112, 1002)'])), unit_world(), None),
+    ('prisoners_no_scenario', module(calls(['addprisoner(4097, 1001)'])), unit_world(scenario=0), None),
+    ('prisoners_no_pilots', module(calls(['addprisoner(4097, 1001)', 'addprisoner(4098, 1)'])),
+     unit_world(warriors=[]), None),
+    ('trains_gates', module(calls(['settrainspeed(4103, 12.5)', 'settrainspeed(4113, -40.0)',
+                                   'settrainspeed(4114, 40.0)', 'settrainspeed(4097, 1.0)',
+                                   'settrainspeed(9999, 1.0)', 'lockgateopen(4102)', 'lockgateopen(4097)']) +
+                            assign('bb', ['isgateopen(4102)', 'isgateopen(4097)', 'isgateopen(1)',
+                                          'isgateopen(9999)'])), unit_world(), None),
+    ('gate_closed', module(calls(['lockgateclosed(4102)', 'lockgateclosed(9999)'])), unit_world(), None),
+    ('gate_released', module(calls(['releasegatelock(4102)']) + assign('bb', ['isgateopen(4102)'])),
+     unit_world(p4102_fields=[(0xe4, WORD, [0])]), None),
+    # (Not a class getunitstatus knows (4099's): the original's answer is its frame's stale words, FIX (A).)
+    ('unit_status', module(assign('rr', [f'getunitstatus({i})' for i in (
+        512, 513, 514, 528, 529, 530, 4097, 4098, 4101, 4102, 4103, 4104, 4105, 4106, 4107, 4112, 4113, 4116,
+        9999)])), unit_world(), None),
+    ('unit_status_wounds', module(assign('rr', [f'getunitstatus({i})' for i in (512, 513, 514, 528, 529, 530)])),
+     unit_world(pilots=[0] * 16, p512_pilot=2, p513_pilot=3, p514_pilot=4, p528_pilot=0, p529_pilot=1,
+                p530_pilot=5), None),
+    ('repair', module(calls(['repair(512, 3.5)', 'repair(513, 1000.0)', 'repair(514, 5.0)', 'repair(4097, 5.0)',
+                             'repair(9999, 1.0)', 'repair(529, 1.25)', 'repair(528, 0.0)']) +
+                      assign('res', [f'getrepairstate({i})' for i in (512, 513, 514, 528, 529, 530, 516, 4097,
+                                                                      9999)])), unit_world(), None),
+    ('repair_state_first', module(assign('res', [f'getrepairstate({i})' for i in (512, 513, 529)])), unit_world(),
+     None),
+    ('get_fixed', module(assign('res', [f'getfixed({u}, {b}, {x})' for u, b, x in (
+        (512, 4108, 2), (512, 4108, 7), (513, 4108, 1), (514, 4108, 1), (514, 4109, 1), (512, 4109, 1),
+        (512, 4110, 1), (512, 4111, 1), (512, 4097, 1), (512, 9999, 1), (516, 4108, 1), (9999, 4108, 1),
+        (528, 4108, 1), (512, 4115, 1), (529, 4115, 1), (530, 4109, 1))])),
+     unit_world(p529_side=1, p529_need_refit=1, p530_side=1), None),
 ]
+# The built-ins no key reaches, each run in place of a reachable one of its shape: (name, script, world, the
+# original's built-in jumped from, the one it runs, the key, the port's preserved address or 0 with the key it
+# takes the routine from).
+REDIRECTS = [
+    ('max_armor', module(assign('res', [f'getarmorpts({i})' for i in (512, 514, 516, 4097, 9999)])), unit_world(),
+     0x00633440, 0x006334e0, 0x91, 0x006334e0, 0),
+    ('max_damage', module(assign('res', [f'getobjectdamage({i})' for i in (
+        4097, 4098, 4101, 4104, 4105, 4106, 4107, 512, 4099, 9999)])), unit_world(),
+     0x006337e0, 0x006339e0, 0x99, 0x006339e0, 0),
+    ('set_br', module(calls(['setobjectdamage(512, 77)', 'setobjectdamage(-1, 5)', 'setobjectdamage(9999, 1)'])),
+     unit_world(current=4097), 0x00633b70, 0x006333d0, 0x9a, 0x006333d0, 0),
+    ('set_pilot_wounds', module(calls(['setobjectdamage(512, 3)', 'setobjectdamage(513, 9)',
+                                       'setobjectdamage(4097, 2)', 'setobjectdamage(516, 1)',
+                                       'setobjectdamage(9999, 1)'])),
+     unit_world(p516_pilot=5), 0x00633b70, 0x00633670, 0x9a, 0, 0x95),
+    # getsalvage's compiler skips the token after its second comma, so no script that compiles runs it right (the
+    # run reads a pointer one byte off); orderattackcontact(integer, integer, integer, boolean) gives the stream its
+    # run reads: two scalar variables, x and flag, for one word each (a count past 1 writes over the heap's blocks
+    # after them; an array's element isn't an address it reads). One call a script, last: the carrier's statement
+    # doesn't leave the stack as getsalvage's would.
+] + [(f'get_salvage_{k}', HEAD + VARS + '    boolean flag;\n' + 'code\n' +
+      calls(['x = 77', 'flag = true', f'orderattackcontact({part}, {n}, x, flag)']) + 'endmodule.\n',
+      unit_world(), 0x00631700, 0x006347e0, 0x5c, 0, 0xa6)
+     for k, (part, n) in enumerate(((4098, 1), (9999, 1), (4097, 1), (4098, 0), (512, 1)))]
 
 
 class Game(AblRun):
@@ -322,8 +564,8 @@ class Game(AblRun):
         self.entry = entry
 
         # The objects' vtable.
-        vt = self.obj_vtable = o.alloc(0x200)
-        for slot in range(0, 0x200, 4):
+        vt = self.obj_vtable = o.alloc(0x400)
+        for slot in range(0, 0x400, 4):
             o.u32(vt + slot, 0x0e0f0000 + slot)  # a slot the test doesn't stand in for faults
 
         def a(o):
@@ -391,6 +633,95 @@ class Game(AblRun):
         simple(0x12c, lambda x: x['exists'])
         simple(0x130, lambda x: 1 if x['exists'] and x['awake'] else 0)
         simple(0x174, lambda x: x['side'])
+
+        # MC1-66's.
+        def weapon_hit(o):
+            shot = o.arg(0)
+            attacker, master, damage, location, angle = struct.unpack('<5I', o.read(shot, 20))
+            entry(0x5c, a(o)['part'], self.part_of.get(attacker, -1), master, damage, location, angle, o.arg(1))
+            return 0
+        o.stub_import(vt + 0x5c, weapon_hit, 8)
+
+        def answer_float(slot, field):
+            def fn(o, arg):
+                entry(slot, a(o)['part'])
+                return a(o)[field]
+            o.u32(vt + slot, self.float_code(fn, 0))
+        answer_float(0xc0, 'damage')
+        answer_float(0x1b0, 'refit')
+        simple(0x114, lambda x: x['building'])
+        simple(0x120, lambda x: x['captureable'])
+        simple(0x13c, lambda x: 0)
+        simple(0x140, lambda x: 0)
+        simple(0x144, lambda x: x['captured'])
+        for slot in (0x148, 0x178, 0x17c, 0x1a8):
+            o.stub_import(vt + slot, lambda o, slot=slot: entry(slot, a(o)['part'], o.arg(0)), 4)
+
+        def set_salvage(o):
+            item = o.arg(0)
+            first, second = (o.read(item, 2) if item else b'\xff\xff')
+            entry(0x184, a(o)['part'], first if item else -1, second if item else -1,
+                  1 if item and o.r32(item + 4) else 0)
+            a(o)['salvage_head'] = item
+        o.stub_import(vt + 0x184, set_salvage, 4)
+        simple(0x188, lambda x: x['salvage_head'])
+        simple(0x1a0, lambda x: x['cv'])
+
+        def needs_refit(o):
+            entry(L_NEEDS_REFIT, a(o)['part'], o.arg(0))
+            return a(o)['need_refit']
+        o.stub_import(vt + 0x2f8, needs_refit, 4)
+
+        def order(code, answer):
+            def stub(o):
+                entry(code, self.pilot_index(o.ecx), o.arg(0), self.part_of.get(o.arg(1), -1), o.arg(2))
+                return answer(o.arg(2))
+            return stub
+        o.stub_function(ORDER_CAPTURE, order(L_ORDER_CAPTURE, lambda x: 0), 12)
+        o.stub_function(ORDER_FIXED, order(L_ORDER_FIXED, lambda x: 1 if x == 7 else 0), 12)
+
+        def add_salvage(o):
+            part = self.part_of.get(o.arg(0), -1)
+            entry(L_ADD_SALVAGE, part)
+            return part & 3
+        o.stub_function(ADD_SALVAGE, add_salvage, 4)
+
+        def remove_salvage(o):
+            part = self.part_of.get(o.arg(0), -1)
+            entry(L_REMOVE_SALVAGE, part, o.arg(1))
+            return (part & 3) + 4
+        o.stub_function(REMOVE_SALVAGE, remove_salvage, 8)
+        self.sensor_ids, self.app_ids = {}, {}
+        o.stub_function(SET_RANGE, lambda o: entry(L_SET_RANGE, self.sensor_ids.get(o.ecx, 0), o.arg(0)), 4)
+        # A tree building's appearance: setTypeId (its vtable +0x34).
+        self.app_vtable = o.alloc(0x100)
+        for slot in range(0, 0x100, 4):
+            o.u32(self.app_vtable + slot, 0x0e0e0000 + slot)
+        o.stub_import(self.app_vtable + 0x34,
+                      lambda o: entry(L_SET_TYPE_ID, self.app_ids[o.ecx], o.arg(0), o.arg(1) & 0xff), 8)
+        self.tactical_map = o.alloc(0x10)
+        # damageobject's shots: applyDifficultyWeapon(damage, isPlayer), the damage times 0.75 for the player's side,
+        # else 1.5 (test_wchunk.py's).
+        factors = o.alloc(8)
+        o.write(factors, struct.pack('<ff', 0.75, 1.5))
+        o.write(DIFFICULTY, b'\x8b\x44\x24\x08' b'\xd9\x44\x24\x04' b'\x85\xc0' b'\x74\x07'
+                b'\xd8\x0d' + struct.pack('<I', factors) + b'\xc3' +
+                b'\xd8\x0d' + struct.pack('<I', factors + 4) + b'\xc3')
+        # cLoadString's text: LoadStringA's stand-in (test_cloadstring.py's) on the original's side, the exe's
+        # table on the port's.
+        strings = string_table(self.folder)
+
+        def load_string(o):
+            sid, buf, size = o.arg(1), o.arg(2), o.arg(3)
+            text = strings.get(sid & 0xffff, b'') if sid < 0x10000 else b''
+            n = min(len(text), max(size - 1, 0))
+            if size:
+                o.write(buf, text[:n] + b'\0')
+            return n
+        o.stub_import(LOADSTRINGA, load_string, 16)
+        if not p.probe_ag_strings(str(exe_path()).encode()):
+            raise Fail('the port could not read the exe\'s strings')
+        self.warrior_block = o.alloc(4 * 17)
 
         # The commanders (getGroup, their vtable +0x18), their groups (getMovers, +0x30), the teams (getRoster
         # +0xc, scanBattlefield +0x2c), the pilots.
@@ -528,7 +859,18 @@ class Game(AblRun):
         return o.code(code)
 
     def jump(self, address, to):
-        self.o.write(address, b'\xe9' + struct.pack('<i', to - (address + 5)))
+        self.patch(address, b'\xe9' + struct.pack('<i', to - (address + 5)))
+
+    def patch(self, address, code):
+        """Code written over the original's, its translated copy dropped (one already run keeps it otherwise)."""
+        self.o.write(address, code)
+        self.o.uc.ctl_remove_cache(address, address + len(code))
+
+    def pilot_index(self, addr):
+        """A pilot's pointer as the log shows it: 100 and up its index, -1 the word -1, 0 none."""
+        if addr == M32:
+            return -1
+        return 100 + self.pilot_addrs.index(addr) if addr in self.pilot_addrs else (-2 if addr else 0)
 
     def put_movers(self, parts, at):
         for k, part in enumerate(parts):
@@ -544,6 +886,8 @@ class Game(AblRun):
         o.u32(NUM_COMMANDERS, w['commanders'])
         o.u32(self.scenario + 0x280, w['fire_word'])
         o.u32(MPLAYER, self.mplayer if w['network'] else 0)
+        o.u32(self.mplayer + 0x2e8, w['server'])
+        p.probe_abl_run_server(w['server'])
         o.u32(SOUND_SYSTEM, self.sound_system if w['sound'] else 0)
         for t in range(3):
             o.u32(self.team_addrs[t] + 4, w['numbers'][t])
@@ -558,12 +902,25 @@ class Game(AblRun):
         o.write(CREATED_ROSTER, b''.join(struct.pack('<ii', *r) for r in roster))
         o.u32(CREATOR_PART, w['creator'])
         for k, status in enumerate(w['pilots']):
+            o.write(self.pilot_addrs[k], bytes(0x40))
             o.u32(self.pilot_addrs[k] + 0x34, status)
         ints = [w['commanders'], w['fire_word'], w['network'], w['sound'], w['allies'], w['home'], w['creator']]
         ints += w['numbers'] + w['enemies']
         p.probe_ag_world((I32 * 13)(*[s32(v) for v in ints]), s32(w['elevation']), (I32 * 12)(*w['strikes']),
                          (I32 * 200)(*[v for r in roster for v in r]))
         p.probe_ag_pilots((I32 * 16)(*w['pilots']))
+        for (k, offset), value in w['pilot_words'].items():
+            o.u32(self.pilot_addrs[k] + offset, value)
+            p.probe_ag_pilot_field(k, offset, s32(value))
+        # The scenario's pilots (from 1) and the tactical map.
+        o.u32(SCENARIO, self.scenario if w['scenario'] else 0)
+        o.u32(self.scenario + 0x214, len(w['warriors']))
+        for i in range(17):
+            k = w['warriors'][i - 1] if 0 < i <= len(w['warriors']) else -1
+            o.u32(self.warrior_list + 4 * i, self.pilot_addrs[k] if k >= 0 else 0)
+        p.probe_ag_scenario(w['scenario'], (I32 * max(1, len(w['warriors'])))(*w['warriors']), len(w['warriors']),
+                            w['tacmap'])
+        o.u32(TACTICAL_MAP, self.tactical_map if w['tacmap'] else 0)
         # The objects.
         self.addr_of, self.port_of, self.objects = {}, {}, []
         self.answers.clear()
@@ -571,8 +928,8 @@ class Game(AblRun):
         self.part_of = {0: 0}
         for spec in w['objects']:
             x = dict(spec)
-            addr = o.alloc(0x200)
-            o.write(addr, bytes(0x200))
+            addr = o.alloc(0x900)
+            o.write(addr, bytes(0x900))
             o.u32(addr, self.obj_vtable)
             o.u32(addr + 4, x['cls'])
             o.u32(addr + 0xc, x['part'])
@@ -585,13 +942,16 @@ class Game(AblRun):
                 x['type_addr'] = o.alloc(0x48)
                 o.write(x['type_addr'], bytes(0x48))
                 o.u32(x['type_addr'] + 4, x['typenum'])
+                o.write(x['type_addr'] + 0x30, struct.pack('<6I', *(x[k] & M32 for k in (
+                    't30', 't34', 't38', 't3c', 't40', 't44'))))
+            x['salvage_head'] = 0
             if 0x200 <= x['part'] < 0x1000:
                 o.u32(MOVER_ROSTER + 4 * (x['part'] - 0x200), addr)
             self.answers[addr] = x
             self.part_of[addr] = x['part']
             self.addr_of[x['part']] = addr
             self.objects.append(addr)
-            port = p.probe_ag_object((I32 * 16)(*[s32(x[k]) for k in OBJECT_INTS]),
+            port = p.probe_ag_object((I32 * len(OBJECT_INTS))(*[s32(x[k]) for k in OBJECT_INTS]),
                                      (I32 * 4)(*[s32(v) for v in x['xyz'] + [x['distance']]]))
             for part in x['sees']:
                 p.probe_ag_sees(port, part)
@@ -623,9 +983,121 @@ class Game(AblRun):
         def ports(parts):
             return (P * max(1, len(parts)))(*[self.port_of[k] for k in parts]), len(parts)
         p.probe_ag_lists(*ports(w['misc']), *ports(w['inner']), *ports(w['clan']))
+        # MC1-66's fields, once every object is made.
+        for addr in self.objects:
+            for offset, kind, values in self.answers[addr]['fields']:
+                self.set_field(addr, offset, kind, values)
         current = self.addr_of[w['current']] if w['current'] else 0
         o.u32(CUR_OBJECT, current)
         p.probe_ag_current(self.port_of[w['current']] if w['current'] else None)
+
+    def set_field(self, addr, offset, kind, values):
+        """A field of an object on both sides (tests/probe_ablgame.cpp's probe_ag_field)."""
+        o, p = self.o, self.probe
+        x = self.answers[addr]
+        port, ptr = self.port_of[x['part']], None
+        put = None
+        if kind == WORD:
+            o.u32(addr + offset, values[0] & M32)
+        elif kind == PILOTS:
+            for i, k in enumerate(values):
+                o.u32(addr + offset + 4 * i, M32 if k == -1 else 0 if k < 0 else self.pilot_addrs[k])
+        elif kind == ARMOR:
+            put = o.alloc(8 * (len(values) // 2) + 8)
+            o.write(put, bytes(8 * (len(values) // 2) + 8))
+            for i in range(len(values) // 2):
+                o.u32(put + 8 * i, values[2 * i])
+                o.write(put + 8 * i + 4, bytes([values[2 * i + 1]]))
+        elif kind == BODY:
+            n = len(values) // 3
+            put = o.alloc(0x14 * (n + 16))
+            o.write(put, bytes(0x14 * (n + 16)))  # zeros past it: the rear armor's reads (FIX (A)'s 0 on the port)
+            for i in range(n):
+                o.u32(put + 0x14 * i + 0xc, values[3 * i])
+                o.write(put + 0x14 * i + 0x11, bytes([values[3 * i + 1], values[3 * i + 2]]))
+        elif kind == TRAIN:
+            put = o.alloc(0x20)
+            o.write(put, bytes(0x14) + struct.pack('<2I', *values) + bytes(4))
+        elif kind == BUILDING_APP:
+            put, app_type = o.alloc(0x100), o.alloc(0x40)
+            o.write(put, bytes(0x100))
+            o.write(app_type, bytes(0x40))
+            o.u32(app_type + 0x38, values[0])
+            o.u32(put + 0x8c, app_type)
+            o.u32(put + 0x94, values[1] & M32)
+            o.u32(put + 0x40, values[2] & M32)
+        elif kind == TREE_APP:
+            put = o.alloc(0x100)
+            o.write(put, bytes(0x100))
+            o.u32(put, self.app_vtable)
+            self.app_ids[put] = values[0]
+        elif kind == SENSOR:
+            if values[0]:
+                put = o.alloc(0x50)
+                o.write(put, bytes(0x50))
+                self.sensor_ids[put] = values[0]
+            else:
+                o.u32(addr + offset, 0)
+        elif kind == OBJECT:
+            o.u32(addr + offset, self.addr_of[values[0]])
+            ptr = self.port_of[values[0]]
+        elif kind == SOMETHING:
+            o.u32(addr + offset, self.tactical_map)
+        elif kind == SALVAGE:
+            head = 0
+            for i in reversed(range(len(values) // 2)):
+                item = o.alloc(8)
+                o.write(item, bytes([values[2 * i] & 0xff, values[2 * i + 1] & 0xff, 0, 0]) + struct.pack('<I', head))
+                head = item
+            x['salvage_head'] = head
+        if put is not None:
+            o.u32(addr + offset, put)
+        p.probe_ag_field(port, offset, kind, (I32 * max(1, len(values)))(*[s32(v) for v in values]), len(values),
+                         ptr)
+
+    def watches(self, x):
+        """The fields compared after a run: those the case set, and those MC1-66's built-ins write."""
+        out = []
+        for offset, kind, values in x['fields']:
+            if kind in (WORD, TRAIN, BUILDING_APP):
+                out.append((offset, kind, 0))
+            elif kind == PILOTS:
+                out.append((offset, kind, len(values)))
+            elif kind in (ARMOR, BODY):
+                out.append((offset, kind, len(values) // (2 if kind == ARMOR else 3)))
+        out += {0x1f: [(0xd8, WORD, 0), (0xdc, WORD, 0)], 3: [(0x8c4, WORD, 0)],
+                0x10: [(0xe0, WORD, 0), (0xf0, PILOTS, 4), (0xec, NAME, 0)],
+                0x1b: [(0x110, WORD, 0), (0x11c, PILOTS, 4), (0x118, NAME, 0)],
+                0x1e: [(0x110, WORD, 0), (0xf4, NAME, 0)]}.get(x['cls'], [])
+        if x['artillery']:
+            out.append((0xac, WORD, 0))
+        return out + [(0, SALVAGE, 0)]
+
+    def watch(self, addr, offset, kind, n):
+        """A field of the original's object as the probe's probe_ag_watch gives it."""
+        o = self.o
+        word = o.r32(addr + offset)
+        if kind == WORD:
+            return [s32(word)]
+        if kind == PILOTS:
+            return [self.pilot_index(o.r32(addr + offset + 4 * i)) for i in range(n)]
+        if kind == ARMOR:
+            return [s32(o.r32(word + 8 * i)) for i in range(n)]
+        if kind == BODY:
+            return [s32(o.r32(word + 0x14 * i + 0xc)) for i in range(n)]
+        if kind == TRAIN:
+            return [s32(o.r32(word + 0x18))]
+        if kind == BUILDING_APP:
+            return [s32(o.r32(word + 0x94)), s32(o.r32(word + 0x40))]
+        if kind == SALVAGE:
+            out, item = [], self.answers[addr]['salvage_head']
+            while item and len(out) < 64:
+                out += list(o.read(item, 2))
+                item = o.r32(item + 4)
+            return out
+        if kind == NAME:
+            return [-1] if not word else list(cstr(o, word).encode('latin-1'))[:300]
+        raise Fail(f'no watch of kind {kind}')
 
     # Comparing.
     def compare_world(self, what):
@@ -659,6 +1131,23 @@ class Game(AblRun):
         for k, (a, b) in enumerate(zip(state, got)):
             if a != b:
                 raise Fail(f'{what}: {names[k]}: original {a}, port {b}')
+        # MC1-66's: the fields, the pilots' words.
+        for addr in self.objects:
+            x = self.answers[addr]
+            if addr in self.deleted:
+                continue
+            for offset, kind, n in self.watches(x):
+                want = self.watch(addr, offset, kind, n)
+                buf = (I32 * 400)()
+                k = p.probe_ag_watch(self.port_of[x['part']], offset, kind, n, buf)
+                if want != list(buf[:k]):
+                    raise Fail(f'{what}: object {x["part"]}\'s field +{offset:#x} (kind {kind}): original {want}, '
+                               f'port {list(buf[:k])}')
+        for k in range(16):
+            for offset in (0x18, 0x2c, 0x34):
+                a, b = s32(o.r32(self.pilot_addrs[k] + offset)), p.probe_ag_pilot_word(k, offset)
+                if a != b:
+                    raise Fail(f'{what}: pilot {k}\'s +{offset:#x}: original {a:#x}, port {b:#x}')
         return len(orig)
 
 
@@ -666,7 +1155,8 @@ def main():
     t = Game()
     calls = 0
     try:
-        for number, (name, text, w, want) in enumerate(CASES):
+        cases = [c + (None,) for c in CASES] + [(name, text, w, None, r) for name, text, w, *r in REDIRECTS]
+        for number, (name, text, w, want, redirect) in enumerate(cases):
             if os.environ.get('ABL_VERBOSE'):
                 print(name, flush=True)
             (t.folder / f'{name}.abl').write_text(text)
@@ -679,7 +1169,16 @@ def main():
                 raise Fail(f'{name}: didn\'t compile: {STOPS[kind]} ({t.last_stop.strip()!r})')
             module = t.last_module()
             t.set_world(w)
+            if redirect:
+                jumped, to, key, address, from_key = redirect
+                saved = t.o.read(jumped, 5)
+                t.jump(jumped, to)
+                if not t.probe.probe_ag_redirect(key, address, from_key):
+                    raise Fail(f'{name}: the port has no routine {address:#x}')
             kind, _ = t.execute(f'{name}: the run', module)
+            if redirect:
+                t.patch(jumped, saved)
+                t.probe.probe_ag_real()
             calls += t.compare_world(f'{name}: the run')
             got = t.last_stop if kind else None
             if (want is None) != (got is None) or (want is not None and want not in got):
@@ -693,8 +1192,10 @@ def main():
     os.chdir(t.folder.parent)
     shutil.rmtree(t.folder, ignore_errors=True)
     # (stopmusic is the one left: no script can call it, the compiler rejects it every way, docs/discoveries.md)
-    finish(True, f'ok: {len(CASES)} scripts reaching {len(REAL) - 1} of MC1-54\'s {len(REAL)} built-ins, {calls} calls '
-                 f'into the world, each ending as the original does, everything compared ({t.calls} calls)')
+    # The two keys no script runs right (setpilotwounds's 0x95, getsalvage's 0xa6) run in REDIRECTS' cases.
+    finish(True, f'ok: {len(cases)} scripts reaching {len(REAL) - 2} of the {len(REAL)} built-ins with keys, the other '
+                 f'two and the {len(PRESERVED)} with none in other built-ins\' places, {calls} calls into the world, '
+                 f'each ending as the original does, everything compared ({t.calls} calls)')
 
 
 if __name__ == '__main__':

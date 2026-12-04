@@ -50,6 +50,18 @@ struct AblGameHooks {
   int32_t (*moverGroupMovers)(GameObject* mover, GameObject** list) = nullptr;
   // A pilot's status (its +0x34; 2 is gone).
   int32_t (*pilotStatus)(MechWarrior* pilot) = nullptr;
+  // MC1-66: a field of an object whose class is still to come (Mover, BattleMech, GroundVehicle, Building,
+  // TreeBuilding, Turret, Gate, TrainCar, MiscTerrainObject), by its offset in the original's object: its address,
+  // the field as the built-ins read it (a pointer field holds a pointer of the port's; an array its first item).
+  // Unset: a cleared field of the port's own (a world with no such classes has no such objects).
+  void* (*classField)(GameObject* object, int32_t offset) = nullptr;
+  // A pilot's field (MechWarrior), the same way: +0x18 its id, +0x2c its wounds (a float).
+  void* (*pilotField)(MechWarrior* pilot, int32_t offset) = nullptr;
+  // Mover::needsRefit (0x0068c310, the movers' vtable +0x2f8).
+  int32_t (*needsRefit)(GameObject* mover, int32_t arg) = nullptr;
+  // MechWarrior::orderCapture (0x006aab20) and orderGetFixed (0x006aa630): an order given (origin 1).
+  int32_t (*orderCapture)(MechWarrior* pilot, int32_t origin, GameObject* target, int32_t arg) = nullptr;
+  int32_t (*orderGetFixed)(MechWarrior* pilot, int32_t origin, GameObject* repairBay, int32_t arg) = nullptr;
 
   // ---- The scenario (Scenario, scenario.cpp).
   // Its +0x280: the fourth word getfireranges hands out (its bits).
@@ -65,6 +77,13 @@ struct AblGameHooks {
   int32_t (*setObjectiveType)(int32_t objective, uint32_t type) = nullptr;
   uint32_t (*checkObjectiveType)(int32_t objective) = nullptr;
   void (*setObjectivePos)(int32_t objective, float x, float y, float z) = nullptr;
+  // The mission's pilots (its +0x218, counted from 1, and +0x214 their count): nullptr with no scenario.
+  MechWarrior** (*scenarioWarriors)(int32_t* count) = nullptr;
+
+  // ---- The tactical map (TacticalMap, Terrain::terrainTacticalMap): AddSalvage (0x00745b00) and RemoveSalvage
+  // (0x00745be0), an object's salvage marked on the map or taken off.
+  int32_t (*addSalvage)(GameObject* object) = nullptr;
+  int32_t (*removeSalvage)(GameObject* object, int32_t arg) = nullptr;
 
   // ---- The interface (InterfaceObject, theInterface 0x007ab1dc).
   // ActivateMech (0x006d05a0): a mover woken or put to sleep, by part id.
@@ -107,3 +126,35 @@ struct CreatedPartRoster {
 constexpr int32_t kCreatedPartRosterSize = 100;
 extern CreatedPartRoster createdPartRoster[kCreatedPartRosterSize];
 extern int32_t currentCreatorPart;
+
+// What the built-ins read of the movers' and trains' memory (MC1-66), through classField until their classes.
+// A Mover's armor (its +0x10c, +0x110 how many as a signed byte): 8 bytes a location.
+struct ArmorLocationStandIn {
+  float curArmor = 0;     // +0x00
+  uint8_t maxArmor = 0;   // +0x04
+  uint8_t field05[3] = {};
+};
+// A Mover's body (its +0xf8, +0xfc how many as a signed byte): 0x14 bytes a location.
+struct BodyLocationStandIn {
+  uint8_t field00[0xc] = {};
+  float curInternalStructure = 0;  // +0x0c
+  uint8_t field10 = 0;
+  uint8_t maxInternalStructure = 0;  // +0x11
+  uint8_t damageState = 0;           // +0x12 2: destroyed
+  uint8_t field13 = 0;
+};
+// A TrainCar's train (its +0xd0).
+struct TrainStandIn {
+  uint8_t field00[0x14] = {};
+  float maxSpeed = 0;  // +0x14
+  float speed = 0;     // +0x18
+};
+
+// The built-ins the dispatcher has no key for (docs/abl.md, "The game's built-ins"),
+// never called; preserved. By the original's address.
+struct AblPreservedRoutine {
+  uint32_t address;
+  AblGameRoutine routine;
+};
+constexpr int32_t kAblPreservedRoutines = 3;
+extern const AblPreservedRoutine ablPreservedGameRoutines[kAblPreservedRoutines];

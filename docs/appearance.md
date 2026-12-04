@@ -217,7 +217,8 @@ the **tile frame** (`getTileShape(+0x88)`, packets 0 to 9).
   VFX's destroy, which does both (the user's second letting-go finds none).
 - `+0x90` (the tile frame render last drew) isn't set by init: it is the block's bytes until `render` writes it,
   and nothing reads it before then. The render tests compare it from the first render on.
-- `+0x94` is init's -1 and nothing sets it: render's numbered-frame draw (`bactor3`, clamping `+0x40`) never runs.
+- `+0x94` is init's -1; only a mission script's `setanimation` sets it (with `+0x40` back to 0, MC1-66, docs/abl.md),
+  and then render's numbered-frame draw (`bactor3`, clamping `+0x40`) runs.
 - `calcCollideBounds` (the collision box from the draw offset, unscaled) is called only from `0x006520a0`.
 - `setTypeId` is VFX's (slot 13) and would read a building type as a VFX one; nothing calls it on a building.
 

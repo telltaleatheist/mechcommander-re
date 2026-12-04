@@ -278,7 +278,7 @@ int32_t VFXBuildingAppearance::render(int32_t /*depth*/) {
   if (shape != nullptr && shape->frameList != nullptr) {
     const float y = screenPos.y;
     if (field94 != -1) {
-      // Never runs (field94 stays -1).
+      // A script's setanimation has set it (MC1-66).
       const int32_t count = VFX_shape_count(shape->frameList);
       if (count <= currentFrame) currentFrame = count - 1;
       ElementList->openGroup(crt_ftol(-double(y)), 1);

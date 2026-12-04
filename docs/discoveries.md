@@ -838,3 +838,41 @@ A mission script's timers are numbered with 16 bits: timer 65,543 is the same as
 
 A mission script that calls an artillery strike in a network game stops the game with an error, so multiplayer maps
 can't script strikes.
+
+## Mission scripts can't set a pilot's wounds
+
+The script command to set a pilot's wounds compiles to the one that reads them, so it changes nothing. The game has
+the code that would set them (capped at 6), but no script can reach it. Likewise "the most damage this building
+takes" gives the damage it has taken, and the commands for a unit's battle value and its full armor have code no
+script reaches (`abl.md`, "The game's built-ins").
+
+## Mission scripts can't read a building's salvage
+
+The command that lists what a destroyed object leaves as salvage is misread by the script compiler (it skips a word),
+so any mission that used it would crash.
+
+## A captured pilot fills the whole cell block
+
+When a script puts a captured pilot in a building, the game puts that pilot in every empty one of its four cells. A
+pilot the mission doesn't have fills them with "nobody there" markers instead.
+
+## A train's status counts up
+
+A script asking for a unit's status gets how much is left for mechs, vehicles, buildings, turrets and gates, but
+how much damage a train car has taken. A wall that can't be damaged comes back as "not a number".
+
+## A badly wounded pilot's mech status reads the wrong numbers
+
+A mech's status (what a script sees) is its armor, its speed and its pilot's health multiplied. The pilot's health
+comes from a 7-entry table by wounds; a pilot with 7 to 10 wounds gets numbers from past the table instead (the
+mech's own head, armor and speed shares and its armor total), so the status can jump up.
+
+## A destroyed limb can mark the rear armor as gone
+
+When a script repairs a mech or asks whether it needs repair, each rear armor piece is checked against a body part
+further down the list than its own, so a destroyed arm or leg can count the rear armor as destroyed too.
+
+## Scripts can only add damage
+
+A script setting a building's damage to a percentage only ever adds damage: asking for less than it has does
+nothing.

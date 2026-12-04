@@ -8,17 +8,29 @@
 #include <cmath>
 #include <cstring>
 
+#include "Lib/Heap.h"
 #include "Lib/aError.h"
 #include "Object/artlry.h"
+#include "Object/bldng.h"
+#include "Object/bridge.h"
 #include "Object/gameobj.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
+#include "Object/gate.h"
+#include "Object/tbldng.h"
+#include "Object/terrobj.h"
+#include "Object/train.h"
+#include "Object/turret.h"
+#include "Object/wchunk.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "ai/move.h"
 #include "crt/ftol.h"
 #include "crt/x87.h"
 #include "gui/asystem.h"
+#include "main.h"
+#include "sprite/actor.h"
+#include "sprite/bactor.h"
 
 AblGameHooks ablGameHooks;
 GameObject* moverList[kMoverListSize] = {};                        // 0x007d82b8
@@ -1075,6 +1087,941 @@ AblAddr execHbGetHomeTeam(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   return IntegerTypePtr;
 }
+// ---- MC1-66: what the scripts ask and set of a unit (docs/abl.md, "The game's built-ins").
+
+// A field of a class still to come, by its offset in the original's object (hooks.classField).
+template <class T>
+T& classField(GameObject* object, int32_t offset) {
+  // FIX (A): those classes' layouts aren't ours yet; with no hook, a cleared field of our own. docs/fixes.md.
+  static uint64_t none[4];
+  void* at = hooks.classField ? hooks.classField(object, offset) : nullptr;
+  if (at == nullptr) {
+    std::memset(none, 0, sizeof none);
+    at = none;
+  }
+  return *static_cast<T*>(at);
+}
+template <class T>
+T& pilotField(MechWarrior* pilot, int32_t offset) {
+  static uint64_t none[2];
+  void* at = hooks.pilotField ? hooks.pilotField(pilot, offset) : nullptr;
+  if (at == nullptr) {
+    std::memset(none, 0, sizeof none);
+    at = none;
+  }
+  return *static_cast<T*>(at);
+}
+
+bool isMover(GameObject* object) {
+  int32_t cls = object->objectClass;
+  return cls == 2 || cls == 3 || cls == 4 || cls == 8;
+}
+// A network game's client (MPlayer set, its +0x2e8 not): the server deals the damage.
+bool networkClient() {
+  return hooks.networkGame && hooks.networkGame() && !(ablGameState.isServer && ablGameState.isServer());
+}
+bool networkGame() { return hooks.networkGame && hooks.networkGame(); }
+
+// The damage that destroys a building or terrain object, from its type (getObjectType, called again): classes
+// 0x10, 0x16, 0x1b and 0x1e their type's +0x30; a MiscTerrainObject (0x18) by its kind (+0x4c: 5 a bridge, 6 a
+// forest, 7 to 9 the walls). False for the other classes and kinds.
+bool damageLevel(GameObject* object, int32_t& level) {
+  switch (object->objectClass) {
+  case 0x10:
+    level = static_cast<int32_t>(static_cast<BuildingType*>(object->getObjectType())->dmgLevel);
+    return true;
+  case 0x16:
+    level = static_cast<int32_t>(static_cast<TerrainObjectType*>(object->getObjectType())->dmgLevel);
+    return true;
+  case 0x1b:
+    level = static_cast<int32_t>(static_cast<TreeBuildingType*>(object->getObjectType())->dmgLevel);
+    return true;
+  case 0x1e:
+    level = static_cast<int32_t>(static_cast<TurretType*>(object->getObjectType())->dmgLevel);
+    return true;
+  case 0x18: {
+    int32_t kind = classField<int32_t>(object, 0x4c);
+    if (kind < 5 || kind > 9) return false;
+    auto* type = static_cast<MiscTerrainObjectType*>(object->getObjectType());
+    const uint32_t levels[5] = {type->bridgeDmgLevel, type->forestDmgLevel, type->wallDmgLevel,
+                                type->mediumWallDmgLevel, type->lightWallDmgLevel};
+    level = static_cast<int32_t>(levels[kind - 5]);
+    return true;
+  }
+  default:
+    return false;
+  }
+}
+// What the damage built-ins take: an object with a type that is a building, a terrain object or a
+// MiscTerrainObject.
+bool damageable(GameObject* object) {
+  if (object == nullptr || object->getObjectType() == nullptr) return false;
+  return object->isBuilding() || object->objectClass == 0x16 || object->objectClass == 0x18;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00633360 ?execHbGetBRValue@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetBRValue)
+// getcurrentbrvalue(object): its battle rating (getCurCV); -1 with no object.
+AblAddr execHbGetBRValue(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  GameObject* object = objectOrCurrent(ablGet32(tos));
+  ablPut32(tos, object ? object->getCurCV() : -1);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006333d0 ?execHbSetBRValue@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetBRValue)
+// Sets an object's battle rating. Never called; preserved (no key reaches it: setcurrentbrvalue's has none).
+AblAddr execHbSetBRValue(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t value = ablGet32(tos);
+  pop();
+  if (GameObject* object = objectOrCurrent(id)) object->setCurCV(value);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00633440 ?execHbGetArmor@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetArmor)
+// getarmorpts(part): a mover's armor left, every location's added (truncated at each step); 0 for the rest.
+AblAddr execHbGetArmor(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  GameObject* object = findPart(ablGet32(tos));
+  int32_t total = 0;
+  if (object && isMover(object)) {
+    int32_t count = classField<int8_t>(object, 0x110);
+    ArmorLocationStandIn* armor = classField<ArmorLocationStandIn*>(object, 0x10c);
+    for (int32_t i = 0; i < count; i++) total = crt_ftol(double(total) + double(armor[i].curArmor));
+  }
+  ablPut32(tos, total);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006334e0 ?execHbGetMaxArmor@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetMaxArmor)
+// A mover's full armor. Never called; preserved (getmaxarmor's key has nothing in the dispatcher).
+AblAddr execHbGetMaxArmor(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  GameObject* object = findPart(ablGet32(tos));
+  int32_t total = 0;
+  if (object && isMover(object)) {
+    int32_t count = classField<int8_t>(object, 0x110);
+    ArmorLocationStandIn* armor = classField<ArmorLocationStandIn*>(object, 0x10c);
+    for (int32_t i = 0; i < count; i++) total += armor[i].maxArmor;
+  }
+  ablPut32(tos, total);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00633570 ?execHbGetPilotId@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetPilotId)
+// getpilotid(part): a mover's pilot's id; -1 for the rest.
+AblAddr execHbGetPilotId(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  GameObject* object = findPart(ablGet32(tos));
+  if (object && isMover(object))
+    ablPut32(tos, pilotField<int32_t>(object->getPilot(), 0x18));
+  else
+    ablPut32(tos, -1);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006335f0 ?execHbGetPilotWounds@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetPilotWounds)
+// getpilotwounds(part), and setpilotwounds (the compiler gives it this key): a mover's pilot's wounds; 0.
+AblAddr execHbGetPilotWounds(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  GameObject* object = findPart(ablGet32(tos));
+  if (object && isMover(object))
+    ablPutReal(tos, x87Copy(pilotField<float>(object->getPilot(), 0x2c)));
+  else
+    ablPut32(tos, 0);
+  getCodeToken();
+  return RealTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00633670 ?execHbSetPilotWounds@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetPilotWounds)
+// Sets a mover's pilot's wounds (at most 6). Never called; preserved (setpilotwounds compiles to getpilotwounds).
+AblAddr execHbSetPilotWounds(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t part = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t wounds = ablGet32(tos);
+  pop();
+  if (wounds > 6) wounds = 6;
+  GameObject* object = findPart(part);
+  if (object && isMover(object)) pilotField<float>(object->getPilot(), 0x2c) = static_cast<float>(wounds);
+  getCodeToken();
+  return RealTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006337e0 ?execHbGetObjDamage@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetObjDamage)
+// getobjectdamage(part): a building's or terrain object's damage, a percentage of what destroys it (rounded down);
+// with no level for its class, the damage times 100. 0 for the rest.
+AblAddr execHbGetObjDamage(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  GameObject* object = findPart(ablGet32(tos));
+  int32_t result = 0;
+  if (damageable(object)) {
+    double damage = object->getDamage();
+    int32_t level = 0;
+    if (damageLevel(object, level)) damage = double(static_cast<float>(damage)) / double(level);
+    result = crt_ftol(std::floor(damage * 100.0));
+  }
+  ablPut32(tos, result);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00633950 ?execHbGetObjDmgPts@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetObjDmgPts)
+// getobjectmaxdmg(part) (getobjectdmgpts's key reaches nothing): a building's or terrain object's damage points.
+AblAddr execHbGetObjDmgPts(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  GameObject* object = findPart(ablGet32(tos));
+  ablPut32(tos, damageable(object) ? crt_ftol(object->getDamage()) : 0);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006339e0 ?execHbGetMaxDmg@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetMaxDmg)
+// The damage that destroys a building or terrain object. Never called; preserved (no key).
+AblAddr execHbGetMaxDmg(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  GameObject* object = findPart(ablGet32(tos));
+  int32_t level = 0;
+  if (damageable(object) && !damageLevel(object, level)) level = 0;
+  ablPut32(tos, level);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00633b70 ?execHbSetObjDamage@@YAXPAU_SymTableNode@@@Z (execHbSetObjDamage)
+// setobjectdamage(part, percent): a building or terrain object hit until its damage is that much of what destroys
+// it (at most 100); never repaired. On a network game's client, nothing (the server's hit comes to it).
+AblAddr execHbSetObjDamage(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t part = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t percent = ablGet32(tos);
+  pop();
+  if (percent > 100) percent = 100;
+  GameObject* object = findPart(part);
+  if (object && object->getObjectType() && double(percent) > 0.0) {
+    int32_t level = 0;
+    float full = 0.0f;
+    double damage = 0.0;
+    if (damageLevel(object, level)) {
+      full = static_cast<float>(level);
+      damage = object->getDamage();
+    }
+    double more = double(percent) * 0.01 * double(full) - damage;
+    if (more > 0.0) {
+      _WeaponShotInfo shot;
+      shot.init(nullptr, -1, storeFloat(more), 0, 0.0f);
+      if (!networkClient()) object->handleWeaponHit(&shot, networkGame() ? 1 : 0);
+    }
+  }
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00633d20 ?execHbDamageObject@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbDamageObject)
+// damageobject(target, attacker, weapon, damage, location, (unused), angle): a shot at an object, or at each of a
+// unit's movers: how many were hit (1 for an object), -1 with no attacker, -2 with no target. On a network game's
+// client, nothing is hit but the count is the same.
+AblAddr execHbDamageObject(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t target = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t attackerId = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t masterId = ablGet32(tos);
+  pop();
+  nextArgument();
+  float damage = bitsToFloat(ablGet32(tos));
+  pop();
+  nextArgument();
+  int32_t location = ablGet32(tos);
+  pop();
+  nextArgument();
+  pop();
+  nextArgument();
+  float angle = bitsToFloat(ablGet32(tos));
+  GameObject* attacker = objectOrCurrent(attackerId);
+  if (attacker == nullptr) {
+    ablPut32(tos, -1);
+  } else if (isUnit(target)) {
+    int32_t count = unitMovers(target);
+    _WeaponShotInfo shot;
+    shot.init(attacker, masterId, damage, location, angle);
+    if (!networkClient())
+      for (int32_t i = 0; i < count; i++) moverList[i]->handleWeaponHit(&shot, networkGame() ? 1 : 0);
+    ablPut32(tos, count);
+  } else if (GameObject* object = objectOrCurrent(target)) {
+    _WeaponShotInfo shot;
+    shot.init(attacker, masterId, damage, location, angle);
+    if (!networkClient()) object->handleWeaponHit(&shot, networkGame() ? 1 : 0);
+    ablPut32(tos, 1);
+  } else {
+    ablPut32(tos, -2);
+  }
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// An object for the setters below: none for a unit's id, the selected object for -1.
+GameObject* notUnit(int32_t id) { return isUnit(id) ? nullptr : objectOrCurrent(id); }
+// id, then a word: both taken off the stack.
+int32_t twoArguments(int32_t& word) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  pop();
+  nextArgument();
+  word = ablGet32(tos);
+  pop();
+  return id;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00634180 ?execHbSetTonnage@@YAXPAU_SymTableNode@@@Z (execHbSetTonnage)
+// settonnage(object, tons): not for a unit.
+AblAddr execHbSetTonnage(AblAddr /*routineIdPtr*/) {
+  int32_t tons = 0;
+  if (GameObject* object = notUnit(twoArguments(tons))) object->setTonnage(bitsToFloat(tons));
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00634200 ?execHbSetSensorRange@@YAXPAU_SymTableNode@@@Z (execHbSetSensorRange)
+// setsensorrange(object, range): a mech's, vehicle's or elemental's sensors (not a plain mover's), artillery's,
+// or a building's (its stack slot -1 when it has none).
+AblAddr execHbSetSensorRange(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  pop();
+  nextArgument();
+  float range = bitsToFloat(ablGet32(tos));
+  ablPut32(tos, 0);
+  auto setRange = [&](SensorStandIn* sensor) {
+    if (artilleryHooks.setSensorRange) artilleryHooks.setSensorRange(sensor, range);
+  };
+  if (GameObject* object = notUnit(id)) {
+    int32_t cls = object->objectClass;
+    if (cls == 2 || cls == 3 || cls == 4) {
+      if (SensorStandIn* sensor = classField<SensorStandIn*>(object, 0x128)) setRange(sensor);
+    } else if (cls == 7) {
+      auto* artillery = static_cast<Artillery*>(object);
+      artillery->sensorRange = range;
+      setRange(artillery->sensor);
+    } else if (cls == 0x10) {
+      if (SensorStandIn* sensor = classField<SensorStandIn*>(object, 0xdc))
+        setRange(sensor);
+      else
+        ablPut32(tos, -1);
+    }
+  }
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00634320 ?execHbSetExplDmg@@YAXPAU_SymTableNode@@@Z (execHbSetExplDmg)
+// setexplosiondamage(object, damage): not for a unit.
+AblAddr execHbSetExplDmg(AblAddr /*routineIdPtr*/) {
+  int32_t value = 0;
+  if (GameObject* object = notUnit(twoArguments(value))) object->setExplDmg(bitsToFloat(value));
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006343a0 ?execHbSetExplRad@@YAXPAU_SymTableNode@@@Z (execHbSetExplRad)
+// setexplosionradius(object, radius): not for a unit.
+AblAddr execHbSetExplRad(AblAddr /*routineIdPtr*/) {
+  int32_t value = 0;
+  if (GameObject* object = notUnit(twoArguments(value))) object->setExplRad(bitsToFloat(value));
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00634420 ?execHbSetSalvage@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetSalvage)
+// setsalvage(object, a, b): an item (the two numbers' low bytes) put at the end of an object's salvage; true once
+// made (not for a unit).
+AblAddr execHbSetSalvage(AblAddr /*routineIdPtr*/) {
+  int32_t first = 0;
+  GameObject* object = notUnit(twoArguments(first));
+  nextArgument();
+  int32_t second = ablGet32(tos);
+  int32_t made = 0;
+  if (object) {
+    SalvageItem* last = object->getSalvage();
+    auto* item = new SalvageItem;
+    item->next = nullptr;
+    made = 1;
+    item->field00 = static_cast<uint8_t>(first);
+    item->field01 = static_cast<uint8_t>(second);
+    if (last)
+      while (last->next) last = last->next;
+    if (object->getSalvage())
+      last->next = item;
+    else
+      object->setSalvage(item);
+  }
+  ablPut32(tos, made);
+  getCodeToken();
+  return BooleanTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00634530 ?execHbSetSalvageStatus@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetSalvageStatus)
+// setsalvagestatus(object, on): a mover's or building's salvage shown on the tactical map (on 1) or taken off;
+// what the map answers, 0 for the rest.
+AblAddr execHbSetSalvageStatus(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  pop();
+  nextArgument();
+  bool on = ablGet32(tos) == 1;
+  int32_t result = 0;
+  GameObject* object = notUnit(id);
+  if (object && Terrain::terrainTacticalMap && (isMover(object) || object->isBuilding())) {
+    if (on)
+      result = hooks.addSalvage ? hooks.addSalvage(object) : 0;
+    else
+      result = hooks.removeSalvage ? hooks.removeSalvage(object, 1) : 0;
+  }
+  ablPut32(tos, result);
+  getCodeToken();
+  return BooleanTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00634600 ?execHbSetAnimation@@YAXPAU_SymTableNode@@@Z (execHbSetAnimation)
+// setanimation(object, state, sub): a building's animation state (-1, none, past its type's states); a tree
+// building's appearance's state and sub-state (setTypeId).
+AblAddr execHbSetAnimation(AblAddr /*routineIdPtr*/) {
+  int32_t state = 0;
+  int32_t id = twoArguments(state);
+  nextArgument();
+  int32_t sub = ablGet32(tos);
+  pop();
+  if (GameObject* object = notUnit(id)) {
+    if (object->objectClass == 0x10) {
+      auto* appearance = classField<VFXBuildingAppearance*>(object, 0x88);
+      appearance->field94 =
+          static_cast<uint32_t>(state) < appearance->buildingType->numAnimStates ? state : -1;
+      appearance->currentFrame = 0;
+    } else if (object->objectClass == 0x1b) {
+      classField<VFXAppearance*>(object, 0x88)->setTypeId(state, static_cast<uint8_t>(sub));
+    }
+  }
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006347e0 ?execHbGetSalvage@@YAXPAU_SymTableNode@@@Z (execHbGetSalvage)
+// getsalvage(part, count, firsts, seconds): count entries of both arrays made -1, then an object's salvage items'
+// two numbers put in (as many as it has, up to count).
+AblAddr execHbGetSalvage(AblAddr /*routineIdPtr*/) {
+  int32_t count = 0;
+  int32_t part = twoArguments(count);
+  AblAddr firsts = refArgument();
+  pop();
+  AblAddr seconds = refArgument();
+  pop();
+  // FIX (A): only what lands in ABL's memory; the original writes count entries, past the arrays. docs/fixes.md.
+  auto put = [](AblAddr array, int32_t i, int32_t value) {
+    AblAddr slot = array + static_cast<AblAddr>(i) * 4;
+    if (ablIsMemory(slot, 4)) ablPut32(slot, value);
+  };
+  for (int32_t i = 0; i < count; i++) {
+    put(firsts, i, -1);
+    put(seconds, i, -1);
+  }
+  if (GameObject* object = findPart(part)) {
+    int32_t i = 0;
+    for (SalvageItem* item = object->getSalvage(); item && i < count; item = item->next, i++) {
+      put(firsts, i, item->field00);
+      put(seconds, i, item->field01);
+    }
+  }
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00634980 ?execHbSetCaptured@@YAXPAU_SymTableNode@@@Z (execHbSetCaptured)
+// setcaptured(part).
+AblAddr execHbSetCaptured(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t part = ablGet32(tos);
+  pop();
+  if (GameObject* object = findPart(part)) object->setCaptured();
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006349c0 ?execHbCaptureObject@@YAXPAU_SymTableNode@@@Z (execHbCaptureObject)
+// captureobject(part, how): the selected mover's pilot ordered to capture it.
+AblAddr execHbCaptureObject(AblAddr /*routineIdPtr*/) {
+  int32_t how = 0;
+  int32_t part = twoArguments(how);
+  GameObject* current = currentObject();
+  // FIX (A): with no mover selected the original went on with an unset word for the target (and the selection's
+  // pilot, none or not a mover's); nothing here. docs/fixes.md.
+  if (current && isMover(current)) {
+    if (GameObject* target = findPart(part)) {
+      MechWarrior* pilot = currentObject()->getPilot();
+      if (hooks.orderCapture) hooks.orderCapture(pilot, 1, target, how);
+    }
+  }
+  getCodeToken();
+  return 0;
+}
+
+// The flag that says an object can be captured: a vehicle's, a building's, a tree building's or a turret's;
+// nullptr for the other classes.
+int32_t* captureableFlag(GameObject* object) {
+  switch (object->objectClass) {
+  case 3:
+    return &classField<int32_t>(object, 0x8c4);
+  case 0x10:
+    return &classField<int32_t>(object, 0xe0);
+  case 0x1b:
+  case 0x1e:
+    return &classField<int32_t>(object, 0x110);
+  default:
+    return nullptr;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00634a60 ?execHbSetCaptureable@@YAXPAU_SymTableNode@@@Z (execHbSetCaptureable)
+// setcaptureable(part, on): whether it can be captured (on 1). In a network game it is first let go.
+AblAddr execHbSetCaptureable(AblAddr /*routineIdPtr*/) {
+  int32_t on = 0;
+  int32_t part = twoArguments(on);
+  int32_t flag = on == 1 ? 1 : 0;
+  if (GameObject* object = findPart(part)) {
+    if (networkGame()) object->clearCaptured();
+    if (int32_t* field = captureableFlag(object)) *field = flag;
+  }
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00634b40 ?execHbIsCaptured@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbIsCaptured)
+// iscaptured(id): how many of a unit's movers are captured, or 1 for a captured object (0).
+AblAddr execHbIsCaptured(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  int32_t captured = 0;
+  if (isUnit(id)) {
+    int32_t count = unitMovers(id);
+    for (int32_t i = 0; i < count; i++)
+      if (moverList[i]->isCaptured()) captured++;
+  } else if (GameObject* object = findPart(id)) {
+    if (object->isCaptured()) captured = 1;
+  }
+  ablPut32(tos, captured);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00634c90 ?execHbIsCapturable@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbIsCapturable)
+// iscapturable(part): whether it can be captured now (isCaptureable).
+AblAddr execHbIsCapturable(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t yes = 0;
+  if (GameObject* object = findPart(ablGet32(tos))) yes = object->isCaptureable();
+  ablPut32(tos, yes != 0 ? 1 : 0);
+  getCodeToken();
+  return BooleanTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00634ce0 ?execHbWasEverCapturable@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbWasEverCapturable)
+// wasevercapturable(part): its flag (setcaptureable's), whatever it is now.
+AblAddr execHbWasEverCapturable(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t yes = 0;
+  if (GameObject* object = findPart(ablGet32(tos)))
+    if (int32_t* field = captureableFlag(object)) yes = *field;
+  ablPut32(tos, yes != 0 ? 1 : 0);
+  getCodeToken();
+  return BooleanTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00634d80 ?execHbSetBuildingName@@YAXPAU_SymTableNode@@@Z (execHbSetBuildingName)
+// setbuildingname(part, text id): a building's, tree building's or turret's name, from the string table, a copy
+// of its own in systemHeap (the old one let go).
+AblAddr execHbSetBuildingName(AblAddr /*routineIdPtr*/) {
+  int32_t textId = 0;
+  int32_t part = twoArguments(textId);
+  GameObject* object = findPart(part);
+  if (object && object->isBuilding()) {
+    for (auto [cls, offset] : {std::pair{0x10, 0xec}, std::pair{0x1b, 0x118}, std::pair{0x1e, 0xf4}}) {
+      if (object->objectClass != cls) continue;
+      char text[0x104];
+      cLoadString(nullptr, static_cast<uint32_t>(textId), text, 0xfe);
+      char*& name = classField<char*>(object, offset);
+      if (name) systemHeapFree(name);
+      size_t size = std::strlen(text) + 1;
+      name = static_cast<char*>(systemHeapMalloc(static_cast<uint32_t>(size)));
+      if (name) std::memcpy(name, text, size);
+    }
+  }
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006352e0 ?execHbAddPrisoner@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbAddPrisoner)
+// addprisoner(building, pilot id): the mission's pilot of that id put in every empty cell of a building or tree
+// building: 0, or -1 (no such building or pilot, or a class with no cells). With no pilots at all the "pilot" put
+// in is -1 (docs/discoveries.md).
+AblAddr execHbAddPrisoner(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t part = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t pilotId = ablGet32(tos);
+  int32_t result = -1;
+  GameObject* object = findPart(part);
+  int32_t count = 0;
+  MechWarrior** warriors = nullptr;
+  if (object && object->isBuilding() && hooks.scenarioWarriors && (warriors = hooks.scenarioWarriors(&count))) {
+    // The original's pilot is its result's word, -1, when the mission has none: the loop never ran.
+    MechWarrior* pilot = reinterpret_cast<MechWarrior*>(static_cast<intptr_t>(-1));
+    bool found = count < 1;
+    for (int32_t i = 1; !found && i <= count; i++) {
+      MechWarrior* p = warriors[i];
+      if (p && pilotField<int32_t>(p, 0x18) == pilotId) pilot = p, found = true;
+    }
+    if (found && pilot) {
+      int32_t cells = object->objectClass == 0x10 ? 0xf0 : object->objectClass == 0x1b ? 0x11c : 0;
+      if (cells) {
+        MechWarrior** cell = &classField<MechWarrior*>(object, cells);
+        for (int32_t i = 0; i < 4; i++)
+          if (cell[i] == nullptr) cell[i] = pilot, result = 0;
+      }
+    }
+  }
+  ablPut32(tos, result);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006353f0 ?execHbSetTrainSpeed@@YAXPAU_SymTableNode@@@Z (execHbSetTrainSpeed)
+// settrainspeed(car, speed): its train's speed, held to its top speed either way (past it backward, or NaN, the
+// top speed backward).
+AblAddr execHbSetTrainSpeed(AblAddr /*routineIdPtr*/) {
+  int32_t bits = 0;
+  GameObject* object = findPart(twoArguments(bits));
+  if (object && object->objectClass == 0x1d) {
+    float speed = bitsToFloat(bits);
+    TrainStandIn* train = classField<TrainStandIn*>(object, 0xd0);
+    if (!(double(train->maxSpeed) >= std::fabs(double(speed))))
+      train->speed = speed > 0.0f ? train->maxSpeed : -train->maxSpeed;
+    else
+      train->speed = x87Copy(speed);
+  }
+  getCodeToken();
+  return 0;
+}
+
+// A gate's locks (its +0xd8 open, +0xdc closed).
+void lockGate(int32_t part, int32_t open, int32_t closed) {
+  GameObject* object = findPart(part);
+  if (object && object->objectClass == 0x1f) {
+    classField<int32_t>(object, 0xd8) = open;
+    classField<int32_t>(object, 0xdc) = closed;
+  }
+}
+int32_t onePart() {
+  oneArgument();
+  int32_t part = ablGet32(tos);
+  pop();
+  return part;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00635490 ?execHbLockGateOpen@@YAXPAU_SymTableNode@@@Z (execHbLockGateOpen)
+AblAddr execHbLockGateOpen(AblAddr /*routineIdPtr*/) {
+  lockGate(onePart(), 1, 0);
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006354e0 ?execHbLockGateClosed@@YAXPAU_SymTableNode@@@Z (execHbLockGateClosed)
+AblAddr execHbLockGateClosed(AblAddr /*routineIdPtr*/) {
+  lockGate(onePart(), 0, 1);
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00635530 ?execHbReleaseGateLock@@YAXPAU_SymTableNode@@@Z (execHbReleaseGateLock)
+AblAddr execHbReleaseGateLock(AblAddr /*routineIdPtr*/) {
+  lockGate(onePart(), 0, 0);
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00635580 ?execHbIsGateOpen@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbIsGateOpen)
+// isgateopen(part): a gate's +0xe4 (0 for a unit and the rest).
+AblAddr execHbIsGateOpen(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  int32_t open = 0;
+  if (!isUnit(id)) {
+    GameObject* object = findPart(id);
+    if (object && object->objectClass == 0x1f) open = classField<int32_t>(object, 0xe4) != 0 ? 1 : 0;
+  }
+  ablPut32(tos, open);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// The pilot's share of a mover's status, by its wounds: the 7 of the original's table, then (8 to 11 wounds,
+// past it) the words its frame holds after the table, as it reads them. FIX (A): past those, 0. docs/abl.md.
+double woundsFactor(GameObject* mover, const float* afterTable) {
+  static const float table[7] = {1.0f, 0.95f, 0.85f, 0.75f, 0.5f, 0.3f, 0.0f};
+  int32_t wounds = crt_ftol(pilotField<float>(mover->getPilot(), 0x2c));
+  if (wounds >= 0 && wounds < 7) return table[wounds];
+  if (wounds >= 7 && wounds < 11) return afterTable[wounds - 7];
+  return 0.0;
+}
+
+// An armor location's share: 0.4 to 1 as it goes from none to full.
+double armorShare(const ArmorLocationStandIn& a) { return double(a.curArmor) / double(a.maxArmor) * 0.6 + 0.4; }
+
+// A building's, tree building's, turret's or gate's type's +0x30 (what destroys it).
+int32_t level30(GameObject* object) {
+  ObjectType* type = object->getObjectType();
+  switch (object->objectClass) {
+  case 0x10:
+    return static_cast<int32_t>(static_cast<BuildingType*>(type)->dmgLevel);
+  case 0x1b:
+    return static_cast<int32_t>(static_cast<TreeBuildingType*>(type)->dmgLevel);
+  case 0x1e:
+    return static_cast<int32_t>(static_cast<TurretType*>(type)->dmgLevel);
+  default:
+    return static_cast<int32_t>(static_cast<GateType*>(type)->dmgLevel);
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00635600 ?execHbGetUnitStatus@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetUnitStatus)
+// getunitstatus(part): how whole an object is, a percentage: a mech's or vehicle's from its armor, speed and
+// pilot (0 once disabled or destroyed); a building's, a terrain piece's, a turret's or a gate's from its damage;
+// a train car's is its damage instead (docs/discoveries.md). 0 with no object.
+AblAddr execHbGetUnitStatus(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  GameObject* object = findPart(ablGet32(tos));
+  ablPut32(tos, 0);
+  if (object == nullptr) {
+    getCodeToken();
+    return RealTypePtr;
+  }
+  double status = 0.0;
+  // A damage over a level, the damage taken first: min(ftol(damage), level) / level.
+  auto damageShare = [&](auto level) {
+    int32_t damage = crt_ftol(object->getDamage());
+    int32_t full = level();
+    if (damage > full) damage = full;
+    return double(damage) / double(full);
+  };
+  switch (object->objectClass) {
+  case 2:
+  case 3: {
+    // The frame's words after the wounds table, as the pilot's share reads them: [ebp-0x10] to [ebp-4].
+    float after[4] = {0, 0, 0, 0};
+    float speed = 0, shape = 0;
+    ArmorLocationStandIn* a = classField<ArmorLocationStandIn*>(object, 0x10c);
+    float topSpeed = classField<float>(object, 0x144), now = classField<float>(object, 0x148);
+    if (object->objectClass == 2) {
+      speed = storeFloat(double(now) / double(topSpeed));
+      float head = storeFloat(armorShare(a[0]));
+      const ArmorLocationStandIn& centre = a[1].curArmor > a[8].curArmor ? a[8] : a[1];
+      float legs = storeFloat(0.75 + 0.25 * ((double(a[5].curArmor) + double(a[4].curArmor)) /
+                                             double(int32_t(a[5].maxArmor) + int32_t(a[4].maxArmor))));
+      int32_t bodyMax = int32_t(a[10].maxArmor) + int32_t(a[9].maxArmor) + int32_t(a[3].maxArmor) +
+                        int32_t(a[2].maxArmor);
+      double body = 0.75 + 0.25 * ((double(a[10].curArmor) + double(a[9].curArmor) + double(a[3].curArmor) +
+                                    double(a[2].curArmor)) / double(bodyMax));
+      double centreShare = (double(centre.curArmor) / double(centre.maxArmor) + 1.0) * 0.5;
+      shape = storeFloat(body * centreShare * double(legs) * double(legs) * double(head));
+      after[0] = head;
+      std::memcpy(&after[3], &bodyMax, 4);
+    } else {
+      speed = (topSpeed == 0.0f || std::isnan(topSpeed)) ? 1.0f : storeFloat(double(now) / double(topSpeed));
+      double a0 = armorShare(a[0]), a1 = armorShare(a[1]), a2 = armorShare(a[2]), a3 = armorShare(a[3]);
+      float full4 = static_cast<float>(a[4].maxArmor);
+      double a4 = full4 == 0.0f ? 1.0 : double(a[4].curArmor) / double(full4) * 0.6 + 0.4;
+      shape = storeFloat(a4 * a3 * a2 * a1 * a0);
+      int32_t full4Word = a[4].maxArmor;
+      std::memcpy(&after[0], &full4Word, 4);
+      // [ebp-4] is never set for a vehicle. FIX (A): 0 (the original read what its stack held). docs/fixes.md.
+    }
+    after[1] = shape;
+    after[2] = speed;
+    float pilot = storeFloat(woundsFactor(object, after));
+    if (object->isDestroyed() || object->isDisabled())
+      status = 0.0 * double(shape) * double(speed);
+    else
+      status = double(pilot) * double(shape) * double(speed);
+    break;
+  }
+  case 0x10:
+  case 0x1b: {
+    float left = storeFloat(double(static_cast<float>(level30(object))) - double(object->getDamage()));
+    if (!(left >= 0.0f)) left = 0.0f;
+    status = double(left) / double(level30(object));
+    break;
+  }
+  case 0x18: {
+    int32_t kind = classField<int32_t>(object, 0x4c);
+    if (kind >= 5 && kind <= 9) {
+      status = 1.0 - damageShare([&] {
+                 int32_t level = 0;
+                 damageLevel(object, level);
+                 return level;
+               });
+    } else {
+      status = 1.0 - std::nan("");  // the original's 0 / 0
+    }
+    break;
+  }
+  case 0x1d:
+    status = damageShare([&] { return static_cast<TrainCarType*>(object->getObjectType())->damage; });
+    break;
+  case 0x1e:
+  case 0x1f:
+    status = 1.0 - damageShare([&] { return level30(object); });
+    break;
+  default:
+    // FIX (A): the original multiplied an unset word of its stack; 0 here. docs/fixes.md.
+    status = 0.0;
+    break;
+  }
+  // A NaN made here is the x87's (its real indefinite).
+  ablPutReal(tos, x87Result(storeFloat(status * 100.0), 0.0f, 0.0f));
+  getCodeToken();
+  return RealTypePtr;
+}
+
+// The state of the body location behind armor location j of n body locations (the rear armor, past them, reads
+// location j - n + 1's). FIX (A): past the body, not destroyed. docs/fixes.md.
+int32_t armorState(BodyLocationStandIn* body, int32_t bodyCount, int32_t j) {
+  int32_t k = j < bodyCount ? j : j - bodyCount + 1;
+  return k >= 0 && k < bodyCount ? body[k].damageState : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00635dd0 ?execHbRepair@@YAXPAU_SymTableNode@@@Z (execHbRepair)
+// repair(part, points): a mech's body, then its armor, mended in order with the points until they run out (a
+// destroyed location's left as it is).
+AblAddr execHbRepair(AblAddr /*routineIdPtr*/) {
+  int32_t bits = 0;
+  GameObject* object = findPart(twoArguments(bits));
+  if (object && object->objectClass == 2) {
+    double points = bitsToFloat(bits);
+    int32_t bodyCount = classField<int8_t>(object, 0xfc);
+    BodyLocationStandIn* body = classField<BodyLocationStandIn*>(object, 0xf8);
+    bool spent = false;
+    for (int32_t i = 0; i < bodyCount && !spent; i++) {
+      BodyLocationStandIn& b = body[i];
+      float full = static_cast<float>(b.maxInternalStructure);
+      float need = storeFloat(double(full) - double(b.curInternalStructure));
+      if (b.damageState == 2 || !(need > 0.0f)) continue;
+      if (!(double(need) >= points)) {
+        points -= double(need);
+        b.curInternalStructure = full;
+      } else {
+        b.curInternalStructure = storeFloat(points + double(b.curInternalStructure));
+        points = 0.0, spent = true;
+      }
+    }
+    int32_t armorCount = classField<int8_t>(object, 0x110);
+    ArmorLocationStandIn* armor = classField<ArmorLocationStandIn*>(object, 0x10c);
+    for (int32_t j = 0; j < armorCount; j++) {
+      ArmorLocationStandIn& a = armor[j];
+      float full = static_cast<float>(a.maxArmor);
+      float need = storeFloat(double(full) - double(a.curArmor));
+      if (armorState(body, int32_t(classField<int8_t>(object, 0xfc)), j) == 2 || !(need > 0.0f)) continue;
+      if (!(double(need) >= points)) {
+        points -= double(need);
+        a.curArmor = full;
+      } else {
+        a.curArmor = storeFloat(points + double(a.curArmor));
+        break;
+      }
+    }
+  }
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00635f80 ?execHbGetRepairState@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetRepairState)
+// getrepairstate(part): how whole a mover's body and armor are, a percentage (destroyed locations left out). With
+// no mover (or nothing to count) 0 over 0: -2147483648 (docs/discoveries.md).
+AblAddr execHbGetRepairState(AblAddr /*routineIdPtr*/) {
+  int32_t part = onePart();
+  GameObject* object = findPart(part);
+  double have = 0.0;
+  int32_t full = 0;
+  if (object && isMover(object)) {
+    int32_t bodyCount = classField<int8_t>(object, 0xfc);
+    BodyLocationStandIn* body = classField<BodyLocationStandIn*>(object, 0xf8);
+    for (int32_t i = 0; i < bodyCount; i++)
+      if (body[i].damageState != 2) have += double(body[i].curInternalStructure), full += body[i].maxInternalStructure;
+    int32_t armorCount = classField<int8_t>(object, 0x110);
+    ArmorLocationStandIn* armor = classField<ArmorLocationStandIn*>(object, 0x10c);
+    for (int32_t j = 0; j < armorCount; j++)
+      if (armorState(body, int32_t(classField<int8_t>(object, 0xfc)), j) != 2)
+        have += double(armor[j].curArmor), full += armor[j].maxArmor;
+  }
+  pushInteger(crt_ftol(have * 100.0 / double(full)));
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00636170 ?execHbGetFixed@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetFixed)
+// getfixed(mover, repair bay, how): the mover's pilot ordered to the bay: 0 given (-1 refused), or why not: 1 the
+// bay has no refit points, 2 the wrong bay (a mech's or a vehicle's), 3 already there, 4 the bay is busy, 5 the
+// mover is already being refit, 6 it needs none, 7 not a mech or vehicle, 8 not a repair bay, 9 not its side's.
+AblAddr execHbGetFixed(AblAddr /*routineIdPtr*/) {
+  int32_t moverPart = onePart();
+  nextArgument();
+  int32_t bayPart = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t how = ablGet32(tos);
+  pop();
+  int32_t result = -1;
+  GameObject* bay = findPart(bayPart);
+  if (bay == nullptr || bay->objectClass != 0x1b || classField<void*>(bay, 0x12c) == nullptr) {
+    result = 8;
+  } else if (!(double(bay->getRefitPoints()) > 0.0)) {
+    result = 1;
+  } else {
+    GameObject* mover = findPart(moverPart);
+    int32_t cls = mover ? mover->objectClass : 0;
+    if (cls != 2 && cls != 3) {
+      result = 7;
+    } else if (mover->getAlignment() != bay->getAlignment()) {
+      result = 9;
+    } else if (GameObject* busy = classField<GameObject*>(bay, 0x134)) {
+      result = busy != mover ? 4 : 3;
+    } else if ((classField<int32_t>(bay, 0x130) == 0) == (cls == 2)) {
+      result = 2;
+    } else if (classField<void*>(mover, 0x7cc) != nullptr) {
+      result = 5;
+    } else if (!(hooks.needsRefit ? hooks.needsRefit(mover, 0) : 0)) {
+      result = 6;
+    } else {
+      MechWarrior* pilot = mover->getPilot();
+      int32_t refused = hooks.orderGetFixed ? hooks.orderGetFixed(pilot, 1, bay, how) : 0;
+      result = refused != 0 ? -1 : 0;
+    }
+  }
+  pushInteger(result);
+  getCodeToken();
+  return IntegerTypePtr;
+}
 }  // namespace
 
 // The built-ins by their keys (the dispatcher's, execStandardRoutineCall); null for those not ported yet.
@@ -1104,7 +2051,7 @@ AblGameRoutine ablGameRoutines[0xc9] = {
     nullptr, nullptr, nullptr, nullptr,  // 0x58
     nullptr, nullptr, nullptr, nullptr,  // 0x5c
     nullptr, nullptr, nullptr, nullptr,  // 0x60
-    nullptr, nullptr, nullptr, nullptr,  // 0x64
+    nullptr, execHbDamageObject, nullptr, nullptr,  // 0x64
     nullptr, nullptr, execHbObjectChangeSides, execHbDistanceToObject,  // 0x68
     execHbDistanceToPosition, execHbObjectSuicide, execHbObjectCreate, execHbObjectExists,  // 0x6c
     execHbObjectStatus, execHbObjectVisible, execHbObjectClass, execHbObjectSide,  // 0x70
@@ -1114,20 +2061,27 @@ AblGameRoutine ablGameRoutines[0xc9] = {
     execHbPlaySoundEffect, execHbPlayVideo, nullptr, execHbPlayBetty,  // 0x80
     execHbSetObjActive, execHbObjInWithdraw, execHbObjTypeId, nullptr,  // 0x84
     nullptr, nullptr, execHbObjectStatusCount, execHbInArea,  // 0x88
-    nullptr, execHbRelPosObject, nullptr, nullptr,  // 0x8c
-    nullptr, nullptr, nullptr, nullptr,  // 0x90
-    nullptr, nullptr, execHbGetObjActive, nullptr,  // 0x94
-    nullptr, nullptr, nullptr, nullptr,  // 0x98
+    nullptr, execHbRelPosObject, nullptr, execHbGetBRValue,  // 0x8c
+    nullptr, execHbGetArmor, nullptr, execHbGetPilotId,  // 0x90
+    execHbGetPilotWounds, execHbSetPilotWounds, execHbGetObjActive, nullptr,  // 0x94
+    execHbGetObjDmgPts, execHbGetObjDamage, execHbSetObjDamage, nullptr,  // 0x98
     nullptr, execHbSetObjectivePos, nullptr, nullptr,  // 0x9c
-    execHbSetPotentialContact, nullptr, nullptr, nullptr,  // 0xa0
-    nullptr, nullptr, nullptr, nullptr,  // 0xa4
-    nullptr, nullptr, execHbSetRevealed, nullptr,  // 0xa8
-    nullptr, nullptr, nullptr, nullptr,  // 0xac
-    nullptr, nullptr, nullptr, execHbCallStrike,  // 0xb0
-    nullptr, nullptr, nullptr, nullptr,  // 0xb4
-    nullptr, nullptr, nullptr, nullptr,  // 0xb8
-    execHbCallStrikeEx, nullptr, nullptr, nullptr,  // 0xbc
-    nullptr, execHbIsTeamTargeting, nullptr, nullptr,  // 0xc0
+    execHbSetPotentialContact, execHbSetSensorRange, execHbSetTonnage, nullptr,  // 0xa0
+    execHbSetExplDmg, execHbSetExplRad, execHbGetSalvage, execHbSetSalvage,  // 0xa4
+    execHbSetSalvageStatus, execHbSetAnimation, execHbSetRevealed, nullptr,  // 0xa8
+    execHbCaptureObject, execHbSetCaptured, execHbSetCaptureable, execHbIsCaptured,  // 0xac
+    execHbIsCapturable, execHbWasEverCapturable, execHbSetBuildingName, execHbCallStrike,  // 0xb0
+    nullptr, nullptr, execHbAddPrisoner, execHbSetTrainSpeed,  // 0xb4
+    execHbLockGateOpen, execHbLockGateClosed, execHbReleaseGateLock, execHbIsGateOpen,  // 0xb8
+    execHbCallStrikeEx, execHbGetUnitStatus, execHbRepair, execHbGetFixed,  // 0xbc
+    execHbGetRepairState, execHbIsTeamTargeting, nullptr, nullptr,  // 0xc0
     execHbGetHomeTeam, execHbSetStrikes, execHbGetStrikes, nullptr,  // 0xc4
     execHbAddStrikes,  // 0xc8
+};
+
+// The built-ins the dispatcher has no key for: never called; preserved.
+const AblPreservedRoutine ablPreservedGameRoutines[kAblPreservedRoutines] = {
+    {0x006333d0, execHbSetBRValue},
+    {0x006334e0, execHbGetMaxArmor},
+    {0x006339e0, execHbGetMaxDmg},
 };

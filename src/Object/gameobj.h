@@ -45,8 +45,11 @@ struct _ObjectPosition {
 };
 
 // The salvage an object leaves: a list (each item's next at +4), its items let go with the object.
+// (MC1-66's setsalvage makes them: its two numbers in the first two bytes; nothing reads the other two.)
 struct SalvageItem {
-  int32_t field00 = 0;
+  uint8_t field00 = 0;  // +0x00 setsalvage's first number
+  uint8_t field01 = 0;  // +0x01 its second
+  uint8_t field02[2] = {};
   SalvageItem* next = nullptr;  // +0x04
 };
 

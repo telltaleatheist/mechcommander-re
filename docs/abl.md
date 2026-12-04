@@ -342,6 +342,17 @@ MC1-54's 47: `getid`, `selectobject`, `getenemycount`, `setpotentialcontact`, `g
 `getfireranges`, `setrevealed`, `setstrikes`, `getstrikes`, `addstrikes`, `callstrike`, `callstrikeex`,
 `isteamtargeting`, `gethometeam`.
 
+MC1-66's 37, the units' properties: `getcurrentbrvalue`, `getarmorpts`, `getpilotid`, `getpilotwounds`,
+`getobjectdamage`, `getobjectmaxdmg`, `setobjectdamage`, `damageobject`, `settonnage`, `setsensorrange`,
+`setexplosiondamage`, `setexplosionradius`, `setsalvage`, `setsalvagestatus`, `getsalvage`, `setanimation`,
+`setcaptured`, `ordercapture`, `setcaptureable`, `iscaptured`, `iscapturable`, `wasevercapturable`,
+`setbuildingname`, `addprisoner`, `settrainspeed`, `lockgateopen`, `lockgateclosed`, `releasegatelock`,
+`isgateopen`, `getunitstatus`, `repair`, `getrepairstate`, `getfixed`; `SetPilotWounds` (key 0x95, which no
+name compiles to: `setpilotwounds` is 0x94, `getpilotwounds`'s); and three no key reaches, ported and never
+called ("preserved", `ablPreservedGameRoutines`): `SetBRValue` (0x006333d0, for `setcurrentbrvalue`, which is 0x90,
+a key with no built-in), `GetMaxArmor` (0x006334e0, `getmaxarmor`'s 0x92 likewise) and `GetMaxDmg` (0x006339e0:
+`getobjectmaxdmg` is 0x98, which runs `GetObjDmgPts`).
+
 ### The hooks
 
 The calls into classes not ported yet go through `ablGameHooks` (`src/abl/ablgame.h`); unset, each answers as a
@@ -360,6 +371,11 @@ unset; the tests set them to record.
 | `playABLDigitalMusic`, `stopABLMusic`, `playABLSFX`, `playABLVideo`, `playBettySample` | `soundSystem`'s (0x0073af60 to 0x0073b000, 0x0073a5d0) | real already |
 | `addTimer`, `removeTimer` | `aSystem::AddTimer` (0x00615530), `RemoveTimer` (0x006155f0) | real already |
 | `terrainElevation`, `markRadiusSeen` | `Terrain::getTerrainElevation` (0x0073c340), `markRadiusSeen` (0x0073c600) | real already |
+| `classField` | the fields of the object classes not ported yet that MC1-66's built-ins read and write, by their offset in the original's object: a mech's and a vehicle's armor (+0x10c, its count +0x110) and body (+0xf8, +0xfc), speeds (+0x144, +0x148) and sensor (+0x128), a vehicle's capture flag (+0x8c4), a building's appearance (+0x88), sensor, flags, prisoners and name, a gate's locks (+0xd8, +0xdc), a train's car (+0xd0), a terrain piece's kind (+0x4c), a repair bay's (+0x12c to +0x134) | each class's story (not cut yet) |
+| `pilotField` | `MechWarrior`'s fields: its id (+0x18), wounds (+0x2c) | the pilots (not cut yet) |
+| `needsRefit`, `orderCapture`, `orderGetFixed` | `Mover::needsRefit` (slot 0x2f8), `MechWarrior::orderCapture` (0x006aab20), `orderGetFixed` (0x006aa630) | the movers, the pilots (not cut yet) |
+| `scenarioWarriors` | `Scenario`'s pilots (+0x218, their count +0x214) | the scenario (not cut yet) |
+| `addSalvage`, `removeSalvage` | `TacticalMap::AddSalvage` (0x00745b00), `RemoveSalvage` (0x00745be0) | the tactical map (not cut yet) |
 
 The globals those classes own sit in `ablgame.h` until their stories: `moverList` (Mover.obj's, 0x007d82b8),
 `WeaponRange` (0x00791888), `alliedTeam` (0x007e493c), `createdPartRoster` and `currentCreatorPart` (Scenario.obj's,
@@ -388,6 +404,29 @@ guarded, FIX (A) in `docs/fixes.md`. In plain words in `docs/discoveries.md`.
 - `settimer`'s id is 16 bits (65543 is timer 7).
 - `callstrike` and `callstrikeex` stop the game in a network game.
 
+MC1-66's:
+
+- `setpilotwounds` compiles to `getpilotwounds` (both 0x94): it reads a pilot's wounds. `SetPilotWounds` sits on
+  key 0x95, which no name reaches. `getobjectmaxdmg` runs `GetObjDmgPts` (the object's damage points); the
+  built-ins for `setcurrentbrvalue`, `getmaxarmor` and a true max damage are in the exe but no key reaches them.
+- `getsalvage` can't be used: its compiler skips the token after the second comma, so a script that compiles reads
+  its first array's pointer one byte off at run time (the original crashes). It writes `count` words into each
+  array, past them if short (guarded at ABL's memory).
+- `addprisoner` puts the pilot in every empty cell of the building (four), not the first; with no pilot of that id
+  in the scenario, it puts -1 in each.
+- `getunitstatus`: a train's status is its damage percentage (the others' is what's left). A mech's centre torso
+  is whichever of its front and rear armor has less left; for a pilot wounded 7 to 10 times the original reads past
+  its 7-entry wounds table into the words its frame holds next: a mech's head share, its armor's share, its speed
+  share and its body armor's most (an integer read as a float); a vehicle's last location's most (likewise), the
+  same two shares, and a word it never set (FIX (A): 0). A wall with no damage level gives NaN (0 divided by 0).
+- An armor location past the body (the rear armor) is read against body location j - n + 1, so a destroyed arm or
+  leg can mark the rear armor as gone.
+- `setobjectdamage` only adds damage: lower than the object has does nothing. `getobjectdamage` asks the object's
+  type twice.
+- `getrepairstate` with no object gives -2147483648; `ordercapture` with no mover selected goes on with whatever
+  the stack held (FIX (A): nothing).
+- `damageobject` on an attacker that isn't there gives -1; on a network game's client it does nothing but answer.
+
 ### Tests
 
 `tests/differential/test_abl_game.py` (`diff_abl_game`): 40 hand-written scripts, each compiled in a session of
@@ -399,8 +438,19 @@ being tested run for real on both sides (`AblRun(real=...)` leaves them unpatche
 `diff_abl_run`'s stand-ins. After each run: every call into the world in order with its arguments (each virtual
 call by its vtable slot and the object's part id), the selected object, `moverList`, the strikes,
 `createdPartRoster`, each object's awake and side, every ABL global and the three heaps byte for byte. It reaches
-46 of the 47 (all but `stopmusic`, which no script can call). MC1-66 and MC1-67 add their scripts and world calls
-to the same harness.
+46 of the 47 (all but `stopmusic`, which no script can call). MC1-67 adds its scripts and world calls to the same
+harness.
+
+MC1-66 added 39 scripts and more world: the movers' armor, body, speeds and sensors, the pilots' ids and wounds, a
+second building, a turret, a gate, train cars, terrain pieces of each kind, repair bays, the scenario's pilots, the
+tactical map, the strings (`cLoadString` through `LoadStringA`, `test_cloadstring.py`'s), network client and server.
+After each run also the fields its built-ins write (the gates' locks, the capture flags, the prisoners, the names,
+the armor and body, the trains' speeds, the appearances' frames, the salvage, the artillery's sensor range) and the
+pilots' words. The built-ins no script reaches (the three preserved, `SetPilotWounds`, `getsalvage`'s) run in
+place of a reachable one of the same shape: on the original's side a jump written over that one's first bytes
+(Unicorn's translated copy dropped), on the port's `probe_ag_redirect`. `getsalvage` rides on `orderattackcontact`
+with two scalar variables, one call a script. Not compared: what the original does with no mover selected for
+`ordercapture`, and `getunitstatus` for a class it doesn't know (both read the stack's leftovers, FIX (A)).
 
 ## Tests
 

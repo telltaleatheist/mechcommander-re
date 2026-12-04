@@ -49,7 +49,7 @@ class VFXBuildingAppearance : public VFXAppearance {
   // heap block's word, so the port keeps it there (tile, setTile; docs/appearance.md, "A building's tile").
   VFXBuildingAppearanceType* buildingType = nullptr;  // +0x8c
   Shape* tileShape = nullptr;                   // +0x90 the tile frame render last drew
-  int32_t field94 = -1;                         // +0x94 init's -1, never set: render's numbered-frame draw never runs
+  int32_t field94 = -1;                         // +0x94 init's -1; a script's setanimation sets it (MC1-66)
 
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x98); }
   // The constructor (inline in Building::init): the base's fields cleared, VFXAppearance's init(0, 0), then this
