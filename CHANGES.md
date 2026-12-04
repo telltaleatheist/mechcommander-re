@@ -23,6 +23,9 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   away (`docs/appearance.md`).
 - An artillery strike landing by a map object with no type would have hung the game (no map makes one, so it never
   did); the rebuild steps past it.
+- A unit with no type would have stopped the game with "No More Collision Nodes" (or hung it); no mission makes
+  one, and the rebuild steps past it. A mission whose collision grid was too big for the game's memory for it would
+  have crashed on its first frame; the rebuild stops with a message instead of crashing (`docs/collision.md`).
 - A list showing fewer lines than it has room for drew a line of stray memory above its first after End or Page
   Down; the rebuild draws nothing there (`docs/gui.md`).
 - A help tip of 64 characters or more was cut short into the pointer to the object it follows, so it could follow

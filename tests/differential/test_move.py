@@ -118,7 +118,8 @@ class Moves(Terrains):
         o, p = self.o, self.probe
         self.orig_asserts, self.orig_calls, self.orig_file = [], [], [None, None]
         o.stubs[ASSERT] = (self.orig_assert, 0)  # Terrains' stub replaced, not hooked twice
-        o.stub_function(FATAL, lambda o: self.orig_asserts.append(f'F {o.arg(0):08X} - {self.text(o.arg(1))}'))
+        # packfiles' stub replaced, not hooked twice (two hooks both return, popping the caller's arguments).
+        o.stubs[FATAL] = (lambda o: self.orig_asserts.append(f'F {o.arg(0):08X} - {self.text(o.arg(1))}'), 0)
         o.stub_function(CALC_MOVE_PATH, lambda o: self.orig_calls.extend((o.ecx, s32(o.arg(0)), o.arg(1),
                                                                           s32(o.arg(2)))), 12)
         # The dump's File, stood in for only while a map is loaded (the map's own files are real): the stubs made

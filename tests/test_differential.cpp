@@ -91,6 +91,8 @@ TEST(diff_terrain_draw) { EXPECT(run_script("test_terrain_draw.py")); }
 TEST(diff_terrain_draw_all) { EXPECT(run_script("test_terrain_draw_all.py")); }
 TEST(diff_move) { EXPECT(run_script("test_move.py")); }
 TEST(diff_move_all) { EXPECT(run_script("test_move_all.py")); }
+TEST(diff_collision) { EXPECT(run_script("test_collision.py")); }
+TEST(diff_collision_all) { EXPECT(run_script("test_collision_all.py")); }
 TEST(diff_appearance) { EXPECT(run_script("test_appearance.py")); }
 TEST(diff_appearance_all) { EXPECT(run_script("test_appearance_all.py")); }
 TEST(diff_appearance_render) { EXPECT(run_script("test_appearance_render.py")); }

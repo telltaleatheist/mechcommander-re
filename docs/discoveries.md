@@ -1031,3 +1031,24 @@ field site, then static with a hiss, forever. Its pictures are still in art.pak 
 keeps it, unused, as the game does. In the static, rows are copied from the top left of the whole screen, so the
 scene only looks right full-screen; and one piece of "CommSat" is measured as "Ms" rather than "mS", which in the
 game's line font comes to the same width.
+
+## How the game finds what touches
+
+Each frame the game sorts the units into a grid of squares and checks each one only against those in its own square
+and the squares beside it (`docs/collision.md`). Some of what the mission files say about it does nothing:
+
+- The grid is always square: its height is read and then its width used both ways.
+- Each mission names the grid's memory and how many objects it holds; the game reads both and then uses its own
+  numbers (64 KB and 1200).
+- The limit on collisions a frame is never reached, since nothing counts them. Only a limit of 0 would matter: then
+  nothing would ever touch anything.
+- Only the first three object lists go into the grid: the general one and the two sides' mechs. The buildings and
+  trees on the map's blocks never do.
+- From each square the game looks right, down-right and down, but never down-left. Two units close together across
+  that corner are never checked against each other.
+- Two units meet only when they stand in the same small movement cell, not when their outlines overlap.
+- Nothing is ever destroyed by a collision: the things that take one (buildings, trees, turrets, gates) never say it
+  destroyed them.
+- The game holds an early-warning system for two units about to run into each other: how long until they are
+  closest, and whether they will overlap by then. Nothing ever calls it, and its "how long to stop" for each unit is
+  empty, so it would have read whatever was left in memory.

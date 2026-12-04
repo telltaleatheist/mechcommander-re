@@ -123,6 +123,24 @@ offsets (`src/ai/move.h` gives every field's): the differential tests compare th
 | `_PathQueueRec` | 0x24 | in the manager's pool | priority, pilot, selection, move parameters, the start +0x18, the links +0x1c and +0x20 |
 | `MovePathManager` | 0x2a3c | `MovePathManager::operator new` (`0x006bd0e0`) | 300 requests, the queue's front +0x2a30 and end +0x2a34, the free list +0x2a38 |
 
+## The collision classes (MC1-73)
+
+`Collsn.cpp`'s classes, read from the exe the same way (`src/Object/collsn.h` gives every field's offset): the
+differential test compares their bytes in `collisionHeap` and `systemHeap`.
+
+| Class | Size | Made by | Fields |
+|---|--:|---|---|
+| `CollisionSystem` | 0x24 | `CollisionSystem::operator new` (`0x00657190`, `systemHeap`) | the grid +0x00, the records +0x04, the pending list +0x0c, `maxPending` +0x1c; the settings are statics from `0x007dd064` |
+| `CollisionGrid` | 0x48 | `CollisionGrid::operator new` (`0x00656c30`, `collisionHeap`) | the size, `gridRadius` +0x08, `maxObjects` +0x0c, the giants +0x10, the squares +0x14, the nodes +0x18, `gridIsGo` +0x2c, the offsets and edges +0x38 to +0x44 |
+| `CollisionGridNode` | 0x08 | in the grid's nodes | the object, the next node |
+| `CollisionRecord` | 0x10 | in the system's records | the two objects, the time, the next record |
+| `GlobalCollisionAlert` | 0x0c | `new` (the C library's) | the alerts' table (`systemHeap`), its size, the count |
+| `CollisionAlertRecord` | 0x10 | in the alerts' table | the two objects, the squared distance, the time |
+
+`CollisionSystem::init` builds the grid with an inline constructor that clears +0x00 to +0x2c but not +0x0c, nor
++0x30 to +0x44, which hold the heap's old bytes until the grid's `init`. The port's start at 0. Nothing reads them
+first.
+
 ## Found along the way
 
 - **`Mover::setVelocity` (`0x0065b630`) doesn't set the velocity.** Its body is the same as `getVelocity`'s: it
