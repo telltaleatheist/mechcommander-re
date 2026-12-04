@@ -21,5 +21,7 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   picture it had thrown away, and the end of the mission could then crash with "Heap check failed" (whether the game
   ever shows trees that way is still to be checked); the rebuild forgets the picture everywhere when it throws it
   away (`docs/appearance.md`).
+- An artillery strike landing by a map object with no type would have hung the game (no map makes one, so it never
+  did); the rebuild steps past it.
 - The fixes that change play can be turned off to hear the game as it shipped: `bugfixes = 0` in `mcg.cfg` (the
   rebuild's settings file, in its write folder), or `--original` on the command line.

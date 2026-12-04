@@ -11,6 +11,7 @@
 #include "Engine/elements.h"
 #include "Lib/Inifile.h"
 #include "Lib/Packet.h"
+#include "Object/artlry.h"
 #include "Object/objstandin.h"
 #include "Terrain/terrain.h"
 #include "Vfx/vfx.h"
@@ -424,7 +425,9 @@ void GVAppearance::drawBars() {
     if (damage > full) damage = full;
     share = float(double(damage) / full);
   } else if (objectClass == 0x1c) {
-    share = obj->field94 > 0 ? 1.0f : 0.0f;
+    // A camera drone's health (+0x94); a stand-in's field94 until every caller makes real drones.
+    auto* drone = dynamic_cast<CameraDrone*>(static_cast<GameObject*>(obj));
+    share = (drone != nullptr ? drone->health : obj->field94) > 0 ? 1.0f : 0.0f;
   }
   uint32_t color;
   if (share >= 0.5)

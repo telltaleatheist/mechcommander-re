@@ -235,7 +235,7 @@ add_test(NAME mcgtests COMMAND mcgtests)
 
 # The differential tests (tests/differential, docs/testing.md): the original exe's functions run in the Unicorn
 # emulator beside the port, reached through this C interface.
-add_library(mcgprobe SHARED tests/probe.cpp tests/probe_abl.cpp tests/probe_objtype.cpp tests/probe_gameobj.cpp tests/probe_wchunk.cpp tests/probe_objque.cpp tests/probe_control.cpp tests/probe_cmponent.cpp)
+add_library(mcgprobe SHARED tests/probe.cpp tests/probe_abl.cpp tests/probe_objtype.cpp tests/probe_gameobj.cpp tests/probe_wchunk.cpp tests/probe_objque.cpp tests/probe_control.cpp tests/probe_cmponent.cpp tests/probe_artlry.cpp)
 target_link_libraries(mcgprobe PRIVATE mcgcore)
 
 # One TEST per differential script, so they run through the test ledger like the rest. They need the player's

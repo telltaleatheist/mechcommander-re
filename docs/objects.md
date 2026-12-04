@@ -232,8 +232,9 @@ virtual functions log each call, on random lists, with random calls of every que
 `createObject` stood in for, compared on its calls, lists, objects' fields, `vertexList` and heap. Last
 `startObjects` (with `objectTypeManager` already made: its `init` is `diff_objtypes`'), objects added to its lists,
 `destroyObject` on some and `endObjects`, compared on the answers, the calls, the lists, the named lists, the
-watchers and `systemHeap`. About 3 minutes. `createObject` isn't run against the original: `get` ends in the type's
-`createInstance`, and the classes it makes (mechs, vehicles, buildings) come with later stories.
+watchers and `systemHeap`. About 3 minutes. `createObject` and a `startObjects` with no manager made
+before it are run against the original in `diff_artlry` (below, "Artillery and the camera drone"), on the
+artillery and drone types; the other classes come with their stories.
 
 # Weapon chunks
 
@@ -385,3 +386,69 @@ tolerance) and systemHeap byte for byte; `isOffensiveWeapon` and `isDefensiveWea
 and delete. Then 5,000 random lines (each column a word the table uses, a number or another word; empty columns;
 names of 29 to 31 letters) through `initEXCEL` on a part of random bytes, and `multiplyWeaponRanges`: the answer,
 the part's bytes and the line after `strtok`'s cuts compared. About 6 seconds.
+
+# Artillery and the camera drone
+
+`src/Object/artlry.*` (`artlry.cpp`). An artillery strike is an object of class 7 (`Artillery`, 0xd8 bytes in
+`objectCache`) made from one of eight types: `CallArtillery(commander, strikeType, position, time, last)`
+(0x0064dda0) takes its type from `ArtilleryTypes` (big 0xf9, small 0xf8, sensor 0xfa, and 0x204, 0x1fc, 0x1fb, 0x1fd,
+0x204; in a network game 4 to 6 are turned into 0 to 2), uses up one of the commander's strikes of that kind (none
+left: nothing), gives the strike its commander's side, puts it on `objectList`'s first list and places it. A time
+under 3 seconds (or -1) is the type's own. In a network game the server sends it on as an `ArtilleryChunk` (one
+word: commander 3 bits, type 3, column 10, row 10, seconds + 1 the rest).
+
+`Artillery::update` (0x0064ff90), each frame:
+
+- The first update (or render) runs `setJustCreated` (0x0064fec0): the type's times, frame and range, and for a
+  type with a sensor range a sensor (`SensorSystemManager::newSensor`) given the strike's side.
+- The shape's frames run on; `timeToImpact` and `timeToLaunch` count down. In the last seconds the incoming sound
+  plays once (bite 0x3f under 4 seconds for 0x1fb to 0x1fd, else 0x3e under 2).
+- At impact a damaging strike fires its explosions (each after its delay, scattered by the type's random offsets,
+  `ExplosionsPerExplosion` times) and sets `field24`, so the collision system checks it against what is near
+  (`handleStaticCollision`, below; `ArtilleryType::handleCollision` for each object touched). It is done (0) when
+  the last explosion has gone off.
+- A sensor strike (no damage) at impact either watches for its type's sensor time, its sensor's range shrinking with
+  the time left, or, with no sensor time, launches a camera drone (type 0x205, part id 0x802c8 + the count, at most
+  1,000 in a mission) at its own position and side, placed on the object map and the first list.
+
+`handleStaticCollision` (0x0064f900): at impact, the mines on the 3x3 map cells round the strike's are set off (a
+cell holds a mine in bits 11-12 or 13-14 of its flags at value 2; each set off is marked spent, 3, and explodes
+with `MineExplosion`'s splash, sent on in a network game). The cells are the right ones: one cell per vertex,
+`map[width * row + col]`. Then every object on the `TBlk`/`RBlk` lists of the 3x3 terrain blocks round the strike's
+goes to the collision system. An object on those lists with no type makes the original loop forever (it never steps
+to the next). Play can't reach it: every block-list object is made by `createObject`, which always gives a type,
+and nothing clears one. Kept as written, with the step behind the bug-fix switch (`docs/fixes.md`).
+
+`ArtilleryType::handleCollision` (0x0064f5b0, not on a network client): within the type's major range an object
+takes its major hits, beyond it its minor hits, each the type's damage (`_WeaponShotInfo`, weapon -3). A mech,
+vehicle or elemental (classes 2, 3, 4, 8) gets a hit location (from the head range: 4 beyond
+`minArtilleryHeadRange`, else 2) and an entry angle from the strike. A turret or gate (0x1e, 0x1f) is measured from
+its edge (its type's little extent) and is out of reach when its edge is past the major range.
+
+`render` (0x00650830) draws the marker and its "m:ss" countdown, yellow before impact and blue after; the other
+side's strikes only in their last 4 seconds.
+
+**The camera drone** (`CameraDrone`, class 0x1c, 0xc4 bytes): a `GVAppearance` of a ground-vehicle appearance, its
+type's speed, health and combat value, its frame turned 45 degrees. `update` (0x006513a0) flies it toward its target
+tile and reveals the land round it for its side (360 degrees, half the mission's sight range, `markRadiusSeen`);
+within a tile of the target, `findNextTargetTile` (0x00651790) turns it a right angle onto the next leg of a square
+spiral out from where it was launched (north, east, south, west, each second leg a tile longer). At the map's edge it
+stops for good (update answers 0). A hit (`handleWeaponHit`, 0x006516f0) makes its attacker `BadGuy` and takes the damage off
+its health; at 0 it is destroyed, explodes and shows its wreck.
+
+## Tests
+
+`diff_artlry` (`tests/differential/test_artlry.py`, probe `tests/probe_artlry.cpp`): `startObjects` from nothing
+(no manager made before it), then `createObject` of every artillery and drone type on the disc, twice each, and -1,
+each compared byte for byte (the fields `createInstance` leaves as the block had them aside: each is written before
+it is read). On a 120x120-vertex map with mines, 6 block lists and 3 cameras, 3,000 rounds of `CallArtillery`,
+`ArtilleryChunk` (build, pack, unpack, equalTo), `createObject`, deletes and every virtual function on a random
+object with random fields (as play leaves them), including `handleCollision` against movers, turrets and gates and
+the drones the strikes launch. After each: the answer, the calls out (sensors, chunks, explosions, the collision
+system, the object map, contacts, `markRadiusSeen`) in order, every field, `NextIdNumber`, the random seed, the
+strikes left, `BadGuy`, the map cells, the sensors and the first list. Every 500 rounds and at the end, the heaps
+byte for byte. Last the hang above, port only: with the bug-fix switch on, the strike steps past a typeless object
+on its block's list to the one after. About 10 seconds.
+
+The test keeps to what play can reach: a sensor strike's sensor made at its first update (the original's update,
+`setSensorData` and `handleWeaponHit` read through a missing sensor or appearance; guarded here, `docs/fixes.md`).

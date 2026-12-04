@@ -1,0 +1,414 @@
+// The probe's artillery (MC1-63): startObjects and createObject, the strikes and camera drones they make read and
+// set in the original's layout, their functions called, and the world they reach stood in for (logged). For
+// tests/differential/test_artlry.py.
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+#include "Appear/apprtype.h"
+#include "Camera/camera.h"
+#include "Lib/Heap.h"
+#include "Object/artlry.h"
+#include "Object/gameobj.h"
+#include "Object/object.h"
+#include "Object/objque.h"
+#include "Object/objtype.h"
+#include "Object/objwtch.h"
+#include "Object/wchunk.h"
+#include "Sound/soundsys.h"
+#include "Terrain/terrain.h"
+#include "ai/move.h"
+#include "crt/rand.h"
+#include "fixes/fixes.h"
+#include "gui/asystem.h"
+#include "gui/events.h"
+#include "sprite/gvactor.h"
+
+#define PROBE extern "C" __attribute__((visibility("default")))
+
+// probe_gameobj.cpp's: BigGameObject's 0x84 bytes and its pointers (7 words).
+extern "C" void probe_go_get(GameObject* o, uint8_t* img, uint64_t* ptrs);
+extern "C" void probe_go_set(GameObject* o, const uint8_t* img, const uint64_t* ptrs);
+
+namespace {
+
+template <class T>
+T at(const uint8_t* img, int off) {
+  T v;
+  std::memcpy(&v, img + off, sizeof v);
+  return v;
+}
+template <class T>
+void put(uint8_t* img, int off, T v) {
+  std::memcpy(img + off, &v, sizeof v);
+}
+uint64_t bits(float f) {
+  uint32_t u;
+  std::memcpy(&u, &f, 4);
+  return u;
+}
+float fl(uint64_t w) {
+  float f;
+  const uint32_t u = uint32_t(w);
+  std::memcpy(&f, &u, 4);
+  return f;
+}
+
+// What the stand-ins saw, in order: each entry its length, a kind, then its words.
+std::vector<uint64_t> arLog;
+void log(std::initializer_list<uint64_t> words) {
+  arLog.push_back(words.size());
+  arLog.insert(arLog.end(), words);
+}
+uint64_t ptr(const void* p) { return reinterpret_cast<uint64_t>(p); }
+uint64_t vec(float f) { return bits(f); }
+
+// The sensors handed out (each a SensorStandIn, its number the order made), the strikes left by commander and kind.
+std::vector<SensorStandIn*> arSensors;
+int32_t arStrikes[8][4] = {};
+int32_t arTeamIds[8] = {};
+int32_t arHome = -1;
+int32_t arMultiplayer = 0, arServer = 0;
+float arSight = 0;
+ScenarioMap arMap;
+std::vector<MapTile> arTiles;
+TeamStandIn arClans, arInnerSphere;
+
+}  // namespace
+
+// ---- Object.cpp
+
+// The port's manager, objectList and watchers let go (not their memory: the test's heaps go with them), so
+// startObjects makes them anew.
+PROBE void probe_art_unstart() {
+  objectTypeManager = nullptr;
+  objectList = nullptr;
+  objectWatchers = nullptr;
+}
+PROBE int32_t probe_art_start(const char* name, int32_t typeHeap, int32_t objectHeap, int32_t watchers) {
+  return startObjects(name, typeHeap, objectHeap, watchers);
+}
+PROBE GameObject* probe_art_create(int32_t typeNum) { return createObject(typeNum); }
+PROBE uint32_t probe_art_next_id() { return NextIdNumber; }
+PROBE void probe_art_set_next_id(uint32_t id) { NextIdNumber = id; }
+
+// ---- The objects
+
+// The object's block in objectCache, its kind (0 Artillery, 1 CameraDrone, -1 neither).
+PROBE uint32_t probe_art_block(GameObject* o) { return o ? BaseObject::blockOf(o) : 0; }
+PROBE int32_t probe_art_kind(GameObject* o) {
+  if (dynamic_cast<Artillery*>(o) != nullptr) return 0;
+  if (dynamic_cast<CameraDrone*>(o) != nullptr) return 1;
+  return -1;
+}
+
+// The object in the original's layout (0xd8 bytes a strike, 0xc4 a drone). The pointers apart: BigGameObject's 7
+// (probe_go_get's), then the sensor, explosionsDone (systemHeap's address) and the appearance (its block).
+PROBE void probe_art_get(GameObject* o, uint8_t* img, uint64_t* ptrs) {
+  std::memset(img, 0, 0xd8);
+  std::memset(ptrs, 0, 10 * sizeof(uint64_t));
+  probe_go_get(o, img, ptrs);
+  if (auto* a = dynamic_cast<Artillery*>(o)) {
+    put(img, 0x84, a->justCreated), put(img, 0x88, a->currentFrame), put(img, 0x8c, a->frameTime);
+    put(img, 0x90, a->lastFrame), put(img, 0x94, a->boundsLeft), put(img, 0x98, a->boundsTop);
+    put(img, 0x9c, a->boundsRight), put(img, 0xa0, a->boundsBottom), put(img, 0xa4, a->timeToImpact);
+    put(img, 0xa8, a->timeToLaunch), put(img, 0xac, a->sensorRange), put(img, 0xb0, a->sensorTime);
+    ptrs[7] = ptr(a->sensor);
+    put(img, 0xb8, a->startTime), put(img, 0xbc, a->impactDone), put(img, 0xc0, a->sensorActive);
+    std::memcpy(img + 0xc4, a->timeString, 8);
+    put(img, 0xcc, a->commanderLast), put(img, 0xd0, a->soundPlayed);
+    ptrs[8] = a->explosionsDone != nullptr ? systemHeap->addressOf(a->explosionsDone) : 0;
+  } else if (auto* d = dynamic_cast<CameraDrone*>(o)) {
+    put(img, 0x84, d->direction), put(img, 0x85, d->step), put(img, 0x88, d->targetRow);
+    put(img, 0x8c, d->targetCol), put(img, 0x90, d->velocity), put(img, 0x94, d->health);
+    const float* f = &d->frame.i.x;
+    for (int k = 0; k < 9; k++) put(img, 0x98 + 4 * k, f[k]);
+    put(img, 0xbc, d->startTime);
+    ptrs[9] = heapObjectAddress(AppearanceTypeList::appearanceHeap, d->appearance);
+  }
+}
+
+// Fields set from the original's layout (the pointers kept): BigGameObject's that the test varies, then the class's.
+PROBE void probe_art_set(GameObject* o, const uint8_t* img) {
+  uint64_t ptrs[7];
+  uint8_t base[0x84];
+  probe_go_get(o, base, ptrs);
+  std::memcpy(base, img, 0x84);
+  probe_go_set(o, base, ptrs);
+  if (auto* a = dynamic_cast<Artillery*>(o)) {
+    a->justCreated = at<int32_t>(img, 0x84), a->currentFrame = at<uint32_t>(img, 0x88);
+    a->frameTime = at<float>(img, 0x8c), a->lastFrame = at<int32_t>(img, 0x90);
+    a->boundsLeft = at<float>(img, 0x94), a->boundsTop = at<float>(img, 0x98);
+    a->boundsRight = at<float>(img, 0x9c), a->boundsBottom = at<float>(img, 0xa0);
+    a->timeToImpact = at<float>(img, 0xa4), a->timeToLaunch = at<float>(img, 0xa8);
+    a->sensorRange = at<float>(img, 0xac), a->sensorTime = at<float>(img, 0xb0);
+    a->startTime = at<float>(img, 0xb8), a->impactDone = at<int32_t>(img, 0xbc);
+    a->sensorActive = at<int32_t>(img, 0xc0);
+    std::memcpy(a->timeString, img + 0xc4, 8);
+    a->commanderLast = at<int32_t>(img, 0xcc), a->soundPlayed = at<int32_t>(img, 0xd0);
+  } else if (auto* d = dynamic_cast<CameraDrone*>(o)) {
+    d->direction = at<int8_t>(img, 0x84), d->step = at<int8_t>(img, 0x85);
+    d->targetRow = at<int32_t>(img, 0x88), d->targetCol = at<int32_t>(img, 0x8c);
+    d->velocity = at<float>(img, 0x90), d->health = at<int32_t>(img, 0x94);
+    float* f = &d->frame.i.x;
+    for (int k = 0; k < 9; k++) f[k] = at<float>(img, 0x98 + 4 * k);
+    d->startTime = at<float>(img, 0xbc);
+  }
+}
+PROBE void probe_art_set_list_next(GameObject* o, GameObject* next) { o->queueNext = next; }
+PROBE void probe_art_set_obj_position(GameObject* o, int32_t row, int32_t col) {
+  auto* b = static_cast<BigGameObject*>(o);
+  if (b->objPosition == nullptr) b->objPosition = new _ObjectPosition;
+  b->objPosition->row = row;
+  b->objPosition->col = col;
+}
+
+// The functions, by number (test_artlry.py's FUNCTIONS). Arguments: words; the answer in out[0..2].
+PROBE int32_t probe_art_call(GameObject* o, int32_t fn, const uint64_t* a, uint64_t* out) {
+  auto* art = dynamic_cast<Artillery*>(o);
+  auto* drone = dynamic_cast<CameraDrone*>(o);
+  auto I = [&](int k) { return int32_t(uint32_t(a[k])); };
+  out[0] = out[1] = out[2] = 0;
+  switch (fn) {
+    case 0: out[0] = uint32_t(o->update()); return 1;
+    case 1: out[0] = uint32_t(o->handleEvent(reinterpret_cast<ObjectEvent*>(a[0]))); return 1;
+    case 2: o->handleStaticCollision(); return 1;
+    case 3: out[0] = uint32_t(o->kill()); return 1;
+    case 4: o->init(); return 1;
+    case 5: if (art) art->setJustCreated(); return 1;
+    case 6: if (art) art->setSensorData(reinterpret_cast<Team*>(a[0]), fl(a[1]), fl(a[2])); return 1;
+    case 7: if (art) out[0] = uint32_t(art->recalcBounds(reinterpret_cast<Camera*>(a[0]))); return 1;
+    case 8: if (drone) drone->findNextTargetTile(); return 1;
+    case 9: {
+      _WeaponShotInfo shot;
+      shot.attacker = reinterpret_cast<GameObject*>(a[0]);
+      shot.masterId = I(1), shot.damage = fl(a[2]), shot.hitLocation = I(3), shot.entryAngle = fl(a[4]);
+      out[0] = uint32_t(o->handleWeaponHit(&shot, I(5)));
+      return 1;
+    }
+    case 10: {
+      const frame_of_ref f = o->getFrame();
+      out[0] = bits(f.i.x), out[1] = bits(f.j.y), out[2] = bits(f.k.z);
+      return 1;
+    }
+    case 11: out[0] = uint32_t(o->getObjectType()->handleCollision(o, reinterpret_cast<GameObject*>(a[0]))); return 1;
+    case 12: out[0] = uint32_t(o->getObjectType()->handleDestruction(o, nullptr)); return 1;
+    case 13: o->destroy(); return 1;
+    default: return 0;
+  }
+}
+
+// CallArtillery with a position.
+PROBE void probe_art_call_artillery(int32_t commander, int32_t type, float x, float y, float z, int32_t time,
+                                   int32_t last) {
+  CallArtillery(commander, type, vector_3d{x, y, z}, time, last);
+}
+// objectList's first list's first and last (to pair what CallArtillery and update add).
+PROBE void probe_art_first_list(uint64_t* out) {
+  ObjectQueueNode* l = objectList ? objectList->head : nullptr;
+  out[0] = l ? ptr(l->head) : 0;
+  out[1] = l ? ptr(l->tail) : 0;
+}
+
+// ArtilleryChunk: build, then pack, unpack and equalTo on the words given.
+PROBE void probe_art_chunk(int32_t c, int32_t t, float x, float y, float z, int32_t secs, uint32_t data, int32_t* out) {
+  ArtilleryChunk k;
+  k.build(c, t, vector_3d{x, y, z}, secs);
+  out[0] = k.commanderId, out[1] = k.strikeType, out[2] = k.row, out[3] = k.col, out[4] = k.seconds;
+  k.pack();
+  out[5] = int32_t(k.data);
+  ArtilleryChunk u;
+  u.data = data;
+  u.unpack();
+  out[6] = u.commanderId, out[7] = u.strikeType, out[8] = u.row, out[9] = u.col, out[10] = u.seconds;
+  out[11] = k.equalTo(&u);
+  ArtilleryChunk v = k;
+  out[12] = k.equalTo(&v);
+}
+
+// ---- The world
+
+// The stand-ins (each call logged): the sensors, the commanders, the interface, the multiplayer chunks, the map's
+// cells' positions, CreateExplosion, the collisions, the object map, the scenario's sight range, the contacts and
+// ObjectType::createExplosion's object (none made: its type and the place logged).
+PROBE void probe_art_hooks() {
+  arLog.clear();
+  for (SensorStandIn* s : arSensors) delete s;
+  arSensors.clear();
+  artilleryHooks = ArtilleryHooks{};
+  artilleryHooks.newSensor = []() -> SensorStandIn* {
+    auto* s = new SensorStandIn;
+    arSensors.push_back(s);
+    log({1, arSensors.size()});
+    return s;
+  };
+  artilleryHooks.freeSensor = [](SensorStandIn* s) { log({2, ptr(s)}); };
+  artilleryHooks.setSensorTeam = [](SensorStandIn* s, Team* t) { log({3, ptr(s), ptr(t)}); };
+  artilleryHooks.setSensorRange = [](SensorStandIn* s, float r) { log({4, ptr(s), bits(r)}); };
+  artilleryHooks.strikesLeft = [](int32_t c, int32_t kind) -> int32_t* { return &arStrikes[c & 7][kind & 3]; };
+  artilleryHooks.commanderTeamId = [](int32_t c) -> int32_t {
+    log({5, uint64_t(uint32_t(c))});
+    return arTeamIds[c & 7];
+  };
+  artilleryHooks.isHomeCommander = [](int32_t c) -> int32_t { return c == arHome; };
+  artilleryHooks.refreshStrikeButtons = []() { log({6}); };
+  artilleryHooks.addArtilleryChunk = [](int32_t c, int32_t t, vector_3d p, int32_t time) {
+    log({7, uint32_t(c), uint32_t(t), vec(p.x), vec(p.y), vec(p.z), uint32_t(time)});
+  };
+  artilleryHooks.addMineChunk = [](int32_t r, int32_t c, int32_t s, int32_t n, int32_t k) {
+    log({8, uint32_t(r), uint32_t(c), uint32_t(s), uint32_t(n), uint32_t(k)});
+  };
+  artilleryHooks.addWeaponHitChunk = [](GameObject* t, _WeaponShotInfo* s, int32_t u) {
+    log({9, ptr(t), bits(s->damage), uint32_t(u)});
+  };
+  artilleryHooks.mapTileCellToWorldPos = [](int32_t r, int32_t c, int32_t cr, int32_t cc, vector_3d& p) {
+    log({10, uint32_t(r), uint32_t(c), uint32_t(cr), uint32_t(cc)});
+    p = vector_3d{float(c * 10 + cc), float(r * 10 + cr), 3.0f};
+  };
+  artilleryHooks.createExplosion = [](int32_t t, vector_3d& p, float d, float r) {
+    log({11, uint32_t(t), vec(p.x), vec(p.y), vec(p.z), bits(d), bits(r)});
+  };
+  artilleryHooks.detectStaticCollision = [](GameObject* a, GameObject* b) { log({12, ptr(a), ptr(b)}); };
+  // The object map places it: its tile from its position (as test_artlry.py's stand-in does).
+  artilleryHooks.addToObjectMap = [](GameObject* a) {
+    log({13, ptr(a)});
+    auto* b = static_cast<BigGameObject*>(a);
+    if (b->objPosition == nullptr) b->objPosition = new _ObjectPosition;
+    b->objPosition->row = int32_t(std::floor((double(MetersMapSideDivTwo) - b->position.y) / Terrain::metersPerVertex));
+    b->objPosition->col = int32_t(std::floor((double(b->position.x) + MetersMapSideDivTwo) / Terrain::metersPerVertex));
+  };
+  artilleryHooks.updateObjectMap = [](GameObject* a, int32_t arg) { log({14, ptr(a), uint32_t(arg)}); };
+  artilleryHooks.scenarioSightRange = []() -> float { return arSight; };
+  artilleryHooks.markRadiusSeen = [](vector_3d& p, vector_3d& f, float arc, float range, uint8_t who) {
+    log({18, vec(p.x), vec(p.y), vec(p.z), vec(f.x), vec(f.y), vec(f.z), bits(arc), bits(range), who});
+  };
+  weaponChunkHooks.isMultiplayer = []() -> int32_t { return arMultiplayer; };
+  weaponChunkHooks.isServer = []() -> int32_t { return arServer; };
+  gameObjectHooks = GameObjectHooks{};
+  gameObjectHooks.addContact = [](uint32_t side, BigGameObject* o, int8_t level) -> _PotentialContact* {
+    log({15, side, ptr(o), uint64_t(int64_t(level))});
+    return nullptr;
+  };
+  // createExplosion's object: a stand-in (never read), its place logged.
+  gameObjectHooks.removeFromObjectMap = [](GameObject* o) { log({19, ptr(o)}); };
+  gameObjectHooks.removeContact = [](_PotentialContact* c) { log({20, ptr(c)}); };
+  objectTypeHooks.createObject = [](int32_t typeNum) -> GameObject* {
+    log({16, uint32_t(typeNum)});
+    return reinterpret_cast<GameObject*>(&arLog);
+  };
+  objectTypeHooks.placeExplosion = [](GameObject*, const vector_3d& p, float d, float r) {
+    log({17, vec(p.x), vec(p.y), vec(p.z), bits(d), bits(r)});
+  };
+}
+PROBE void probe_art_unhook() {
+  artilleryHooks = ArtilleryHooks{};
+  weaponChunkHooks.isMultiplayer = nullptr;
+  weaponChunkHooks.isServer = nullptr;
+  gameObjectHooks = GameObjectHooks{};
+  objectTypeHooks.createObject = nullptr;
+  objectTypeHooks.placeExplosion = nullptr;
+}
+PROBE int32_t probe_art_log(uint64_t* out, int32_t n) {
+  const int32_t size = int32_t(arLog.size());
+  for (int32_t k = 0; k < size && k < n; k++) out[k] = arLog[size_t(k)];
+  arLog.clear();
+  return size;
+}
+PROBE SensorStandIn* probe_art_sensor(int32_t k) { return k >= 1 && k <= int32_t(arSensors.size()) ? arSensors[k - 1] : nullptr; }
+PROBE void probe_art_sensor_get(SensorStandIn* s, uint64_t* out) {
+  out[0] = ptr(s->owner);
+  out[1] = bits(s->field48);
+}
+
+// The numbers the world gives: the clock, the frame, the turn, the scales, the map, the mines, the drones, the
+// commanders, multiplayer, the sight range, the teams, the random seed, the terrain blocks' sides.
+PROBE void probe_art_world(const float* f, const int32_t* i) {
+  shell.frameLength = f[0];
+  events.scenarioTime = f[1];
+  worldUnitsPerMeter = f[2];
+  metersPerWorldUnit = f[3];
+  Terrain::metersPerVertex = f[4];
+  Terrain::metersMapSide = f[5];
+  MineSplashDamage = f[6];
+  MineSplashRange = f[7];
+  arSight = f[8];
+  events.turn = i[0];
+  Terrain::blocksMapSide = i[1];
+  MineExplosion = i[2];
+  NumCameraDrones = i[3];
+  arMultiplayer = i[4];
+  arServer = i[5];
+  arHome = i[6];
+  clanTeam = &arClans;
+  innerSphereTeam = &arInnerSphere;
+  arClans.id = i[7];
+  arInnerSphere.id = i[8];
+  crt_srand(uint32_t(i[9]));
+  Terrain::verticesBlockSide = i[10];
+  Terrain::verticesMapSide = i[11];
+  Terrain::OneOververticesBlockSide = f[9];
+  // The map's scales, as the terrain sets them from MetersPerVertex and the map's side (f[9]: its vertices).
+  Terrain::OneOvermetersPerVertex = f[10];
+  Terrain::metersPerVertexDivMAPCELL_DIM = f[11];
+  MetersPerCell = f[11];
+  VerticesMapSideDivTwo = f[12];
+  MetersMapSideDivTwo = f[13];
+  for (int32_t k = 0; k < MAX_MAP_TILES; k++) {
+    tileColToWorldCoord[k] = float(double(k) * f[4] - f[13]);
+    tileRowToWorldCoord[k] = float(double(f[13]) - double(k) * f[4]);
+  }
+  soundSystem = nullptr;
+  land = nullptr;
+}
+PROBE void probe_art_commander(int32_t c, const int32_t* strikes, int32_t teamId) {
+  std::memcpy(arStrikes[c & 7], strikes, sizeof arStrikes[0]);
+  arTeamIds[c & 7] = teamId;
+}
+PROBE void probe_art_strikes(int32_t c, int32_t* out) { std::memcpy(out, arStrikes[c & 7], sizeof arStrikes[0]); }
+PROBE uint32_t probe_art_seed() { return crt::randSeed(); }
+PROBE int32_t probe_art_drones() { return NumCameraDrones; }
+PROBE GameObject* probe_art_bad_guy() { return BadGuy; }
+PROBE void probe_art_set_bad_guy(GameObject* o) { BadGuy = o; }
+
+// GameMap: rows x cols of cells (word1 given), the world-to-map tables worldToMapPos reads set as the original's.
+PROBE void probe_art_map(int32_t rows, int32_t cols, const uint32_t* word1) {
+  arTiles.assign(size_t(rows * cols), MapTile{0, 0});
+  for (int32_t k = 0; k < rows * cols; k++) arTiles[size_t(k)].word1 = word1[k];
+  arMap.map = arTiles.data();
+  arMap.height = rows;
+  arMap.width = cols;
+  GameMap = &arMap;
+}
+PROBE void probe_art_map_get(uint32_t* word1) {
+  for (size_t k = 0; k < arTiles.size(); k++) word1[k] = arTiles[k].word1;
+}
+// The two teams the sensors are given (clanTeam, innerSphereTeam).
+PROBE void probe_art_teams(uint64_t* out) {
+  out[0] = ptr(&arClans);
+  out[1] = ptr(&arInnerSphere);
+}
+// A camera of that view (recalcBounds reads its width and height).
+// (Camera's own new takes the camera list's heap: these are the probe's.)
+PROBE Camera* probe_art_camera(float width, float height) {
+  static Camera cameras[8];
+  static int32_t made = 0;
+  Camera* c = &cameras[made++ & 7];
+  c->width = width;
+  c->height = height;
+  return c;
+}
+// An object's type changed (a turret's or gate's, for handleCollision's buildings); the object deleted (its class's
+// deleting destructor, into objectCache).
+PROBE void probe_art_set_type(GameObject* o, ObjectType* type) { o->objectType = type; }
+PROBE void probe_art_delete(GameObject* o) { delete o; }
+// A terrain block's list ("TBlk<n>" or "RBlk<n>") added to objectList, and an object put on one.
+PROBE ObjectQueueNode* probe_art_block_list(const char* name) {
+  auto* list = new ObjectQueueNode(name);
+  objectList->addList(list);
+  return list;
+}
+PROBE void probe_art_list_add(ObjectQueueNode* list, GameObject* o) { list->addNode(o); }
+PROBE void probe_art_no_map() { GameMap = nullptr; }
+PROBE void probe_art_bug_fixes(int32_t on) { mcfix::options().bugFixes = on != 0; }

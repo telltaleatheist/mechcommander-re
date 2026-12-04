@@ -796,3 +796,19 @@ was in memory as its side.
 A weapon's heat is cut to a whole number when the table is read (2.9 becomes 2). Its ranges come in as written,
 times the game's range factor, but each time they are scaled again later they are cut to whole numbers too, and a
 range over 32,767 would wrap around to a negative one.
+## Artillery sets off mines
+
+An artillery strike sets off any minefield on the 3x3 map cells round the point it lands: each mine explodes with
+its own blast and is marked used up, so a strike can clear part of a minefield (`objects.md`, "Artillery and the
+camera drone").
+
+## The camera drone flies a square spiral
+
+A sensor strike with no watch time of its own launches a camera drone where it lands. The drone flies a square
+spiral outward from there: north, east, south, west, each second leg one map cell longer than the last. It shows
+the land for half the mission's sight range all round it, and it stops for good when it reaches the map's edge.
+
+## The enemy's strike countdown shows only at the end
+
+Every incoming strike shows a countdown on the map, yellow before it lands and blue after. You see your own side's
+strikes from the moment they are called, but the enemy's only in their last 4 seconds.

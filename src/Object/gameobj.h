@@ -37,8 +37,12 @@ struct _PotentialContact {
   uint8_t tagged[3] = {};        // +0x0e a team's tag on it (setContactTagged)
 };
 
-// Where an object sits in the object map (ObjectMap's, a later story's).
-struct _ObjectPosition;
+// Where an object sits in the object map (ObjectMap's, a later story's): the fields read so far.
+struct _ObjectPosition {
+  int32_t field00 = 0;
+  int32_t row = 0;  // +0x04 its tile
+  int32_t col = 0;  // +0x08
+};
 
 // The salvage an object leaves: a list (each item's next at +4), its items let go with the object.
 struct SalvageItem {
