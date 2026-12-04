@@ -572,7 +572,7 @@ namespace {
 AblAddr gameRoutine(AblAddr routineIdPtr) {
   int32_t key = sym(routineIdPtr)->defn.routine.key;
   if (ablGameRoutines[key] == nullptr) {
-    // The port's own stop for a game built-in not ported yet (MC1-66's and MC1-67's until theirs).
+    // The port's own stop for a game built-in with no routine: none since MC1-67 (only a test's table can).
     char text[256];
     snprintf(text, sizeof(text), " ABL: %s isn't ported yet", ablGameRoutineNames[key]);
     Fatal(0, text);

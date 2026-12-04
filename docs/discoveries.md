@@ -878,3 +878,30 @@ further down the list than its own, so a destroyed arm or leg can count the rear
 
 A script setting a building's damage to a percentage only ever adds damage: asking for less than it has does
 nothing.
+
+## Some script commands leave a number behind
+
+Each time a script orders a pilot to withdraw, or asks what a pilot's current or last order is, the script engine
+leaves one number on its working stack and never takes it off. The rebuild does the same (`abl.md`, "The game's
+built-ins").
+
+## A lance's move order ignores one of the script's settings
+
+When a script orders a whole lance to move to an object or to its contact, the lance always gets the last setting
+switched on, whatever the script asked for. A single pilot gets what the script asked.
+
+## Scripted waits round halves to even
+
+A script telling a pilot to wait 2.5 seconds gets 2, and 3.5 seconds gets 4: the game rounds to the nearest whole
+second, and halves to the even one.
+
+## A pilot's memory has no edges
+
+Every pilot has a block of memory cells that its AI script can write and read back. Nothing stops a script going
+past the first cell: cell -1 is the pilot's attack radius, and cells further out land on the rest of the pilot.
+The rebuild keeps that, but a cell past the pilot's own data reads 0 and can't be written.
+
+## Asking for a lance's wait order stops the game
+
+A script that tells a whole lance to wait, instead of one pilot, stops the game with "Team orderwait needs
+support": that is all the game's code does for a lance there.

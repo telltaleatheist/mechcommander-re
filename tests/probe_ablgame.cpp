@@ -1,7 +1,7 @@
-// The game's built-ins (MC1-54, MC1-66) for tests/differential/test_abl_game.py: the real built-ins put back over the
-// stand-ins tests/probe_abl.cpp sets, stand-in objects whose virtual functions log each call and answer what the
-// test set, and ablGameHooks logging each call into the world the same way the original's stubs do (docs/abl.md,
-// "The game's built-ins").
+// The game's built-ins (MC1-54, MC1-66, MC1-67) for tests/differential/test_abl_game.py: the real built-ins put
+// back over the stand-ins tests/probe_abl.cpp sets, stand-in objects whose virtual functions log each call and
+// answer what the test set, and ablGameHooks logging each call into the world the same way the original's stubs
+// do (docs/abl.md, "The game's built-ins").
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -12,6 +12,7 @@
 #include "Object/artlry.h"
 #include "Object/bldng.h"
 #include "Object/bridge.h"
+#include "Object/cmponent.h"
 #include "Object/gate.h"
 #include "Object/tbldng.h"
 #include "Object/terrobj.h"
@@ -20,10 +21,12 @@
 #include "Object/gameobj.h"
 #include "Object/objque.h"
 #include "Object/wchunk.h"
+#include "Sound/radio.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "abl/ablgame.h"
 #include "abl/ablgen.h"
+#include "gui/events.h"
 #include "main.h"
 #include "sprite/actor.h"
 #include "sprite/bactor.h"
@@ -64,6 +67,12 @@ enum : int64_t {
   REMOVE_TIMER, ELEVATION, MARK_SEEN,
   // MC1-66's.
   NEEDS_REFIT = 0x101b, ORDER_CAPTURE, ORDER_FIXED, ADD_SALVAGE, REMOVE_SALVAGE, SET_RANGE, SET_TYPE_ID,
+  // MC1-67's.
+  POINT_PILOT = 0x1022, LAST_TARGET, SET_TARGET, SET_MOVE_GOAL, MOVE_PATH, ATTACKER_INFO, ATTACKERS, ALARM,
+  RADIO_MSG, TAC_PARAMS, ORDER_WAIT, ORDER_MOVE_POINT, ORDER_MOVE_OBJECT, ORDER_POWER_UP, ORDER_POWER_DOWN,
+  ORDER_ATTACK, ORDER_WITHDRAW, ORDER_REFIT, ORDER_LOAD, ORDER_DEPLOY, GROUP_MOVE_POINT, GROUP_MOVE_OBJECT,
+  GROUP_POWER_DOWN, GROUP_POWER_UP, GROUP_ATTACK, GROUP_WITHDRAW, VISUAL_RANGE, SET_CHALLENGER, CHALLENGER,
+  TEAM_CONTACTS, TEAM_CONTACT_TYPE, TEAM_IS_CONTACT, SENSOR_ENABLED,
 };
 
 // The teams: 0 the Clans', 1 the allies', 2 the Inner Sphere's (a test's own, kept apart from the game's).
@@ -77,15 +86,36 @@ int64_t teamIndex(Team* t) {
 }
 // The commanders' groups (commander * 32 + group) and their movers.
 std::map<int32_t, std::vector<GameObject*>> groups;
-// The pilots (0x40 bytes each, as the original's: +0x18 the id, +0x2c the wounds, +0x34 the status), by index; a
-// pilot's pointer is its block here.
-int32_t pilots[16][16];
+// The pilots (a MechWarrior's 0x1e5c bytes each, as the original's: +0x18 the id, +0x2c the wounds, +0x34 the
+// status, +0x2c0 the memory cells...), by index; a pilot's pointer is its block here. Its two pointers the
+// built-ins read, the vehicle (+0x64) and the radio (+0x1e4c), are kept apart (a word there, a pointer here).
+constexpr int32_t kPilotWords = 0x1e60 / 4;
+int32_t pilots[16][kPilotWords];
+GameObject* pilotVehicle[16];
+Radio radios[16];
+Radio* pilotRadio[16];
+GameObject* pilotTarget[16];
 int64_t pilotIndex(const void* p) {
   if (p == reinterpret_cast<void*>(intptr_t(-1))) return -1;
   for (int i = 0; i < 16; i++)
     if (p == pilots[i]) return 100 + i;
   return p ? -2 : 0;
 }
+int32_t pilotSlot(const void* p) { return int32_t(pilotIndex(p) - 100); }
+// The groups CurGroup names (commander * 32 + group): a word each, its address the group.
+int32_t groupTokens[96];
+int64_t groupKey(const MoverGroup* g) {
+  for (int i = 0; i < 96; i++)
+    if (reinterpret_cast<const int32_t*>(g) == &groupTokens[i]) return i;
+  return g ? -2 : -1;
+}
+// What a pilot was last attacked by and when (getAttackerInfo's): (pilot, attacker id, the time).
+std::vector<AttackerRecStandIn> attackerRecs;
+std::vector<int32_t> attackerPilots;
+// The groups' point pilots (getPointPilot), -1 for none.
+int32_t pointPilots[96];
+// The master component list (getweaponranges reads a weapon's short range there).
+std::vector<MasterComponent> masters;
 // The mission's pilots (addprisoner's), counted from 1.
 MechWarrior* warriors[17];
 // The commanders' strikes left (small, large, sensor, camera drone), as their +0x8c to +0x98.
@@ -106,6 +136,10 @@ struct Data {
   int32_t cv = 0, building = 0, captured = 0, captureable = 0, needRefit = 0;
   float damage = 0, refit = 0;
   SalvageItem* salvage = nullptr;
+  // MC1-67's: getFireRange's -1 and -2 (the first set to optimal by calcOptimalRange), getContactType's answer and
+  // tag, relFacingTo's and getVisualRange's answers, the challenger (its part id, 0 none).
+  float fire1 = 0, fire2 = 0, optimal = 0, facing = 0, visual = 0;
+  int32_t contactType = 0, tagged = 0, challenger = 0;
   // The fields of the classes still to come (classField), each by its offset, room for four pointers.
   std::map<int32_t, std::array<uint64_t, 4>> fields;
 };
@@ -171,6 +205,15 @@ class GObjT : public B {
   int32_t getCommanderId() override {
     L({0xd0, partId});
     return d.commander;
+  }
+  int32_t getContactType(int32_t teamId, int32_t& tagged) override {
+    L({0x9c, partId, teamId});
+    tagged = d.tagged;
+    return d.contactType;
+  }
+  float relFacingTo(vector_3d goal, int32_t isMover) override {
+    L({0xe8, partId, bits(goal.x), bits(goal.y), bits(goal.z), isMover});
+    return d.facing;
   }
   float distanceFrom(const vector_3d& goal) override {
     L({0xd8, partId, bits(goal.x), bits(goal.y), bits(goal.z)});
@@ -266,6 +309,12 @@ int32_t GObjT<B>::handleWeaponHit(_WeaponShotInfo* shot, int32_t chunk) {
   return 0;
 }
 using GObj = GObjT<GameObject>;
+GameObject* objectOfPart(int32_t part) {
+  for (auto& [o, d] : dataOf)
+    if (o->partId == part) return const_cast<GameObject*>(o);
+  return nullptr;
+}
+int64_t vecBits(const vector_3d& v, int k) { return bits(k == 0 ? v.x : k == 1 ? v.y : v.z); }
 using GArt = GObjT<Artillery>;
 
 // The sensors (setsensorrange's), by the test's number.
@@ -326,7 +375,6 @@ void setHooks() {
   };
   h.pilotStatus = [](MechWarrior* p) { return reinterpret_cast<int32_t*>(p)[0x34 / 4]; };
   h.classField = [](GameObject* o, int32_t offset) -> void* { return D(o).fields[offset].data(); };
-  h.pilotField = [](MechWarrior* p, int32_t offset) -> void* { return reinterpret_cast<int32_t*>(p) + offset / 4; };
   h.needsRefit = [](GameObject* o, int32_t arg) {
     L({NEEDS_REFIT, o->partId, arg});
     return D(o).needRefit;
@@ -411,6 +459,184 @@ void setHooks() {
     L({MARK_SEEN, bits(p.x), bits(p.y), bits(p.z), bits(f.x), bits(f.y), bits(f.z), bits(arc), bits(range), who});
   };
   artilleryHooks.strikesLeft = [](int32_t c, int32_t kind) { return &strikes[c][kind]; };
+  // MC1-67's: the pilots', the groups', the movers', the teams' and the sensors' calls.
+  h.pilotField = [](MechWarrior* p, int32_t offset) -> void* {
+    int32_t i = pilotSlot(p);
+    if (offset == 0x64) return &pilotVehicle[i];
+    if (offset == 0x1e4c) return &pilotRadio[i];
+    return reinterpret_cast<int32_t*>(p) + offset / 4;
+  };
+  h.lastTarget = [](MechWarrior* p) -> GameObject* {
+    L({LAST_TARGET, pilotIndex(p)});
+    return p ? pilotTarget[pilotSlot(p)] : nullptr;
+  };
+  h.setCurrentTarget = [](MechWarrior* p, GameObject* t) {
+    L({SET_TARGET, pilotIndex(p), partOf(t)});
+    pilotTarget[pilotSlot(p)] = t;
+  };
+  h.setMoveGoal = [](MechWarrior* p, uint32_t how, vector_3d* v, GameObject* o) {
+    L({SET_MOVE_GOAL, pilotIndex(p), how, vecBits(*v, 0), vecBits(*v, 1), vecBits(*v, 2), partOf(o)});
+    v->z = float(how & 0xff);
+    return 0;
+  };
+  h.movePath = [](MechWarrior* p) -> void* {
+    L({MOVE_PATH, pilotIndex(p)});
+    return reinterpret_cast<int32_t*>(p)[0x1e50 / 4] ? p : nullptr;
+  };
+  h.attackerInfo = [](MechWarrior* p, uint32_t id) -> AttackerRecStandIn* {
+    L({ATTACKER_INFO, pilotIndex(p), id});
+    for (size_t k = 0; k < attackerRecs.size(); k++)
+      if (attackerPilots[k] == pilotSlot(p) && attackerRecs[k].attackerId == id) return &attackerRecs[k];
+    return nullptr;
+  };
+  h.attackers = [](MechWarrior* p, AblAddr list, float secs) {
+    L({ATTACKERS, pilotIndex(p), list, bits(secs)});
+    ablPut32(list, int32_t(pilotIndex(p) + 50));
+    return 1;
+  };
+  h.alarmTriggers = [](MechWarrior* p, int32_t alarm, AblAddr list) {
+    L({ALARM, pilotIndex(p), alarm, list});
+    ablPut32(list, alarm + 1);
+    return 2;
+  };
+  h.radioMessage = [](MechWarrior* p, int32_t msg, int32_t arg) { L({RADIO_MSG, pilotIndex(p), msg, arg}); };
+  h.tacOrderParams = [](MechWarrior* p, int32_t offset, AblAddr reals, AblAddr ints) {
+    L({TAC_PARAMS, pilotIndex(p), offset, reals, ints});
+    ablPut32(ints, offset);
+    ablPut32(reals, int32_t(bits(1.5f)));
+    return offset & 0xff;
+  };
+  h.orderWait = [](MechWarrior* p, int32_t a, int32_t b, int32_t secs, int32_t flag) {
+    L({ORDER_WAIT, pilotIndex(p), a, b, secs, flag});
+    return secs + 1;
+  };
+  h.orderMoveToPoint = [](MechWarrior* p, int32_t a, int32_t b, int32_t c, vector_3d v, int32_t d, uint32_t flag) {
+    L({ORDER_MOVE_POINT, pilotIndex(p), a, b, c, vecBits(v, 0), vecBits(v, 1), vecBits(v, 2), d, flag});
+    return 5;
+  };
+  h.orderMoveToObject = [](MechWarrior* p, int32_t a, int32_t b, int32_t c, GameObject* o, int32_t d,
+                           uint32_t flag) {
+    L({ORDER_MOVE_OBJECT, pilotIndex(p), a, b, c, partOf(o), d, flag});
+    return int32_t(partOf(o) & 7);
+  };
+  h.orderPowerUp = [](MechWarrior* p, int32_t a, int32_t origin) {
+    L({ORDER_POWER_UP, pilotIndex(p), a, origin});
+    return 11;
+  };
+  h.orderPowerDown = [](MechWarrior* p, int32_t a, int32_t origin) {
+    L({ORDER_POWER_DOWN, pilotIndex(p), a, origin});
+    return 12;
+  };
+  h.orderAttackObject = [](MechWarrior* p, int32_t a, int32_t b, GameObject* t, int32_t c, int32_t d, int32_t e,
+                           int32_t f, uint32_t flag) {
+    L({ORDER_ATTACK, pilotIndex(p), a, b, partOf(t), c, d, e, f, flag});
+    return 13;
+  };
+  h.orderWithdraw = [](MechWarrior* p, int32_t a, int32_t b, vector_3d v) {
+    L({ORDER_WITHDRAW, pilotIndex(p), a, b, vecBits(v, 0), vecBits(v, 1), vecBits(v, 2)});
+    return 14;
+  };
+  h.orderRefit = [](MechWarrior* p, int32_t origin, GameObject* bay, uint32_t how) {
+    L({ORDER_REFIT, pilotIndex(p), origin, partOf(bay), how});
+    return 15;
+  };
+  h.orderLoadIntoCarrier = [](MechWarrior* p, int32_t origin, GameObject* carrier, uint32_t arg) {
+    L({ORDER_LOAD, pilotIndex(p), origin, partOf(carrier), arg});
+    return 16;
+  };
+  h.orderDeployElementals = [](MechWarrior* p, int32_t origin, uint32_t arg) {
+    L({ORDER_DEPLOY, pilotIndex(p), origin, arg});
+    return 17;
+  };
+  h.pointPilot = [](MoverGroup* g) -> MechWarrior* {
+    int64_t key = groupKey(g);
+    L({POINT_PILOT, key});
+    int32_t k = key >= 0 ? pointPilots[key] : -1;
+    return k < 0 ? nullptr : reinterpret_cast<MechWarrior*>(pilots[k]);
+  };
+  h.groupMoveToPoint = [](MoverGroup* g, int32_t a, int32_t b, vector_3d v, uint32_t flag) {
+    L({GROUP_MOVE_POINT, groupKey(g), a, b, vecBits(v, 0), vecBits(v, 1), vecBits(v, 2), flag});
+    return 21;
+  };
+  h.groupMoveToObject = [](MoverGroup* g, int32_t a, int32_t b, GameObject* o, uint32_t c) {
+    L({GROUP_MOVE_OBJECT, groupKey(g), a, b, partOf(o), c});
+    return 22;
+  };
+  h.groupPowerDown = [](MoverGroup* g, int32_t origin) {
+    L({GROUP_POWER_DOWN, groupKey(g), origin});
+    return 23;
+  };
+  h.groupPowerUp = [](MoverGroup* g, int32_t origin) {
+    L({GROUP_POWER_UP, groupKey(g), origin});
+    return 24;
+  };
+  h.groupAttackObject = [](MoverGroup* g, int32_t a, GameObject* t, int32_t b, int32_t c, int32_t d, int32_t e,
+                           uint32_t flag) {
+    L({GROUP_ATTACK, groupKey(g), a, partOf(t), b, c, d, e, flag});
+    return 25;
+  };
+  h.groupWithdraw = [](MoverGroup* g, int32_t a, vector_3d v) {
+    L({GROUP_WITHDRAW, groupKey(g), a, vecBits(v, 0), vecBits(v, 1), vecBits(v, 2)});
+    return 26;
+  };
+  h.visualRange = [](GameObject* o) {
+    L({VISUAL_RANGE, o->partId});
+    return D(o).visual;
+  };
+  h.setChallenger = [](GameObject* o, GameObject* c) {
+    L({SET_CHALLENGER, o->partId, partOf(c)});
+    D(o).challenger = int32_t(partOf(c));
+  };
+  h.challenger = [](GameObject* o) -> GameObject* {
+    L({CHALLENGER, o->partId});
+    return D(o).challenger ? objectOfPart(D(o).challenger) : nullptr;
+  };
+  h.weaponsReady = [](GameObject* o, AblAddr list, int32_t count) {
+    L({0x298, o->partId, list, count});
+    return count + 1;
+  };
+  h.weaponsLocked = [](GameObject* o, AblAddr list, int32_t count) {
+    L({0x29c, o->partId, list, count});
+    return count + 2;
+  };
+  h.weaponsInRange = [](GameObject* o, AblAddr list, int32_t count, float distance) {
+    L({0x2a0, o->partId, list, count, bits(distance)});
+    return count + 3;
+  };
+  h.weaponShots = [](GameObject* o, int32_t w) {
+    L({0x2a4, o->partId, w});
+    return w * 2 + 1;
+  };
+  h.calcOptimalRange = [](GameObject* o, GameObject* t) {
+    L({0x2b8, o->partId, partOf(t)});
+    D(o).fire1 = D(o).optimal;
+    return 0;
+  };
+  h.fireRange = [](GameObject* o, int32_t which) {
+    L({0x2c0, o->partId, which});
+    return which == -1 ? D(o).fire1 : which == -2 ? D(o).fire2 : 0.0f;
+  };
+  h.sortWeapons = [](GameObject* o, AblAddr list, int32_t*, int32_t a, int32_t b, int32_t c) {
+    L({0x2fc, o->partId, list, a, b, c});
+    return 0;
+  };
+  h.teamContacts = [](Team* t, GameObject* looker, AblAddr list, int32_t a, int32_t b) {
+    L({TEAM_CONTACTS, teamIndex(t), partOf(looker), list, a, b});
+    return a + b;
+  };
+  h.teamContactType = [](Team* t, GameObject* o) {
+    L({TEAM_CONTACT_TYPE, teamIndex(t), partOf(o)});
+    return int32_t(partOf(o) & 1);
+  };
+  h.teamIsContact = [](Team* t, GameObject* o, int32_t how) {
+    L({TEAM_IS_CONTACT, teamIndex(t), partOf(o), how});
+    return int32_t((partOf(o) + how) & 1);
+  };
+  h.sensorEnabled = [](SensorStandIn* sensor) {
+    int32_t id = sensor ? sensorIds.at(sensor) : 0;
+    L({SENSOR_ENABLED, id});
+    return id & 1;
+  };
 }
 
 std::vector<GameObject*> objects;
@@ -463,7 +689,57 @@ PROBE void probe_ag_world(const int32_t* ints, int32_t elevation, const int32_t*
 }
 PROBE void probe_ag_pilots(const int32_t* statuses) {
   std::memset(pilots, 0, sizeof pilots);
-  for (int i = 0; i < 16; i++) pilots[i][0x34 / 4] = statuses[i];
+  for (int i = 0; i < 16; i++) {
+    pilots[i][0x34 / 4] = statuses[i];
+    pilotVehicle[i] = nullptr, pilotRadio[i] = nullptr, pilotTarget[i] = nullptr;
+    radios[i] = Radio{};
+  }
+  attackerRecs.clear(), attackerPilots.clear();
+  for (int32_t& k : pointPilots) k = -1;
+  masters.clear();
+  MasterComponentList = nullptr, NumMasterComponents = 0;
+}
+// MC1-67's: a pilot's vehicle (+0x64, nullptr for none), radio (+0x1e4c: -1 none, else its enabled) and target
+// (getLastTarget's).
+PROBE void probe_ag_pilot_links(int32_t pilot, GameObject* vehicle, int32_t radio, GameObject* target) {
+  pilotVehicle[pilot] = vehicle;
+  pilotRadio[pilot] = radio < 0 ? nullptr : &radios[pilot];
+  radios[pilot].enabled = radio < 0 ? 1 : radio;
+  pilotTarget[pilot] = target;
+}
+// What getAttackerInfo finds: a pilot's attacker and the time it last attacked (its bits).
+PROBE void probe_ag_attacker(int32_t pilot, uint32_t id, int32_t time) {
+  attackerRecs.push_back(AttackerRecStandIn{id, fromBits(time)});
+  attackerPilots.push_back(pilot);
+}
+// A group's point pilot.
+PROBE void probe_ag_point(int32_t key, int32_t pilot) { pointPilots[key] = pilot; }
+// The master component list: each component's short range (weapon.range[1], its bits).
+PROBE void probe_ag_masters(const int32_t* ranges, int32_t n) {
+  masters.assign(size_t(n), MasterComponent{});
+  for (int32_t i = 0; i < n; i++) masters[size_t(i)].weapon.range[1] = fromBits(ranges[i]);
+  MasterComponentList = n ? masters.data() : nullptr, NumMasterComponents = n;
+}
+// The scripts' selections and the orders' globals: CurWarrior (a pilot, -1 none), CurGroup (a group's key, -1
+// none), CurContact, IsUnitOrder, CurAlarm, TacOrderOrigin, the scenario's time (its bits).
+PROBE void probe_ag_selected(int32_t warrior, int32_t group, GameObject* contact, int32_t unitOrder, int32_t alarm,
+                             int32_t origin, int32_t time) {
+  CurWarrior = warrior < 0 ? nullptr : pilots[warrior];
+  CurGroup = group < 0 ? nullptr : &groupTokens[group];
+  CurContact = contact;
+  IsUnitOrder = unitOrder, CurAlarm = alarm, TacOrderOrigin = origin;
+  events.scenarioTime = fromBits(time);
+}
+// After a run: a pilot's block (its words; the vehicle's and the radio's are 0 here), and its radio's enabled (-1
+// none).
+PROBE int32_t probe_ag_pilot_block(int32_t pilot, int32_t* out) {
+  std::memcpy(out, pilots[pilot], sizeof pilots[pilot]);
+  return pilotRadio[pilot] ? pilotRadio[pilot]->enabled : -1;
+}
+// After a run: CurWarrior (a pilot's index as pilotIndex gives it), CurContact's part id.
+PROBE void probe_ag_selection(int32_t* out) {
+  out[0] = int32_t(pilotIndex(CurWarrior));
+  out[1] = int32_t(partOf(CurContact));
 }
 // A pilot's word at an offset (+0x18 its id, +0x2c its wounds' bits).
 PROBE void probe_ag_pilot_field(int32_t pilot, int32_t offset, int32_t value) { pilots[pilot][offset / 4] = value; }
@@ -481,7 +757,8 @@ PROBE void probe_ag_scenario(int32_t has, const int32_t* list, int32_t n, int32_
 // An object: ints (class, part id, status, awake, exists, disabled, destroyed, withdrawing, commander, side,
 // control, groupId, team, pilot, moverGroup, its type's number or -1 for none; MC1-66's: cv, building, captured,
 // captureable, damage's bits, refit points' bits, needsRefit's answer, 1 for an artillery piece; its type's words
-// from +0x30 to +0x44); the bits of x, y, z and distance.
+// from +0x30 to +0x44; MC1-67's: the fire ranges' bits (-1, -2, optimal), relFacingTo's and getVisualRange's
+// bits, getContactType's answer and tag, the challenger's part id); the bits of x, y, z and distance.
 PROBE GameObject* probe_ag_object(const int32_t* ints, const int32_t* floats) {
   GameObject* o = ints[23] ? static_cast<GameObject*>(::new GArt) : static_cast<GameObject*>(::new GObj);
   Data& d = D(o);
@@ -527,6 +804,10 @@ PROBE GameObject* probe_ag_object(const int32_t* ints, const int32_t* floats) {
   d.damage = fromBits(ints[20]), d.refit = fromBits(ints[21]), d.needRefit = ints[22];
   d.x = fromBits(floats[0]), d.y = fromBits(floats[1]), d.z = fromBits(floats[2]);
   d.distance = fromBits(floats[3]);
+  // MC1-67's.
+  d.fire1 = fromBits(ints[30]), d.fire2 = fromBits(ints[31]), d.optimal = fromBits(ints[32]);
+  d.facing = fromBits(ints[33]), d.visual = fromBits(ints[34]);
+  d.contactType = ints[35], d.tagged = ints[36], d.challenger = ints[37];
   objects.push_back(o);
   partOfPointer[o] = o->partId;
   partOfPointer[static_cast<BaseObject*>(o)] = o->partId;
@@ -538,8 +819,8 @@ PROBE void probe_ag_sees(GameObject* o, int32_t part) { D(o).sees.insert(part); 
 // the word -1, -2 none); 3 armor ((current's bits, most) each); 4 body locations ((current's bits, most, state)
 // each); 5 a train (top speed's bits, speed's bits); 6 a building's appearance (its type's states, +0x94, +0x40);
 // 7 a tree building's appearance (its number); 8 a sensor (its number; an artillery piece's own at +0xb4); 9 an
-// object (ptr); 10 something there (a pointer to nothing the built-ins read); 11 the salvage ((a, b) each). (12, a
-// name, only watched.)
+// object (ptr); 10 something there (a pointer to nothing the built-ins read); 11 the salvage ((a, b) each); 13 an
+// inventory (MC1-67: each item's master id, 0x1c bytes each). (12, a name, only watched.)
 PROBE void probe_ag_field(GameObject* o, int32_t offset, int32_t kind, const int32_t* vals, int32_t n,
                           GameObject* ptr) {
   Data& d = D(o);
@@ -621,6 +902,12 @@ PROBE void probe_ag_field(GameObject* o, int32_t offset, int32_t kind, const int
       head = item;
     }
     d.salvage = head;
+    break;
+  }
+  case 13: {
+    auto* items = new InventoryStandIn[size_t(n) + 1]();
+    for (int32_t i = 0; i < n; i++) items[i].masterID = uint8_t(vals[i]);
+    putPointer(items);
     break;
   }
   default:

@@ -13,6 +13,7 @@
 #include "Object/artlry.h"
 #include "Object/bldng.h"
 #include "Object/bridge.h"
+#include "Object/cmponent.h"
 #include "Object/gameobj.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
@@ -22,12 +23,14 @@
 #include "Object/train.h"
 #include "Object/turret.h"
 #include "Object/wchunk.h"
+#include "Sound/radio.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "ai/move.h"
 #include "crt/ftol.h"
 #include "crt/x87.h"
 #include "gui/asystem.h"
+#include "gui/events.h"
 #include "main.h"
 #include "sprite/actor.h"
 #include "sprite/bactor.h"
@@ -38,6 +41,7 @@ float WeaponRange[3] = {250.0f, 500.0f, 1000.0f};                   // 0x0079188
 TeamStandIn* alliedTeam = nullptr;                                  // 0x007e493c
 CreatedPartRoster createdPartRoster[kCreatedPartRosterSize] = {};   // 0x00808ca8
 int32_t currentCreatorPart = 0;                                     // 0x00809438
+int32_t CurAlarm = 0;                                               // 0x007d86b8
 
 namespace {
 AblGameHooks& hooks = ablGameHooks;
@@ -2032,6 +2036,907 @@ AblAddr execHbGetFixed(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   return IntegerTypePtr;
 }
+// ---- MC1-67: the pilots' built-ins (docs/abl.md, "The game's built-ins").
+
+MechWarrior* currentWarrior() { return static_cast<MechWarrior*>(CurWarrior); }
+MoverGroup* currentGroup() { return static_cast<MoverGroup*>(CurGroup); }
+GameObject* currentContact() { return static_cast<GameObject*>(CurContact); }
+// The selected object, a mover. FIX (A): the original reads its class without a test; with none selected, as an
+// object that isn't one. docs/fixes.md.
+bool currentIsMover() { return CurObject != nullptr && isMover(currentObject()); }
+GameObject* lastTarget(MechWarrior* pilot) { return hooks.lastTarget ? hooks.lastTarget(pilot) : nullptr; }
+int32_t partIdOf(GameObject* object) { return object->partId; }
+// A real from the x87 (a hook's answer, or a field loaded and stored): a signaling NaN comes out quiet.
+float fromX87(float v) { return x87Copy(v); }
+
+// The mission's pilot n (counted from 1, its +0x218), or nullptr past its count (its +0x214, compared unsigned).
+// FIX (A): with no scenario the original reads its count through null; here there is none. docs/fixes.md.
+MechWarrior* missionWarrior(int32_t n) {
+  int32_t count = 0;
+  MechWarrior** list = hooks.scenarioWarriors ? hooks.scenarioWarriors(&count) : nullptr;
+  if (list == nullptr || n < 1 || static_cast<uint32_t>(n) > static_cast<uint32_t>(count)) return nullptr;
+  return list[n];
+}
+// A pilot named as the radio built-ins take one: -1 the selected pilot, else the mission's pilot n.
+MechWarrior* namedWarrior(int32_t n) { return n == -1 ? currentWarrior() : missionWarrior(n); }
+
+// A memory cell of the selected pilot (its +0x2c0, four bytes each), nullptr when none. FIX (A): the original
+// takes any index, and no pilot, through the pilot's block; only cells inside the pilot's own 0x1e5c bytes here
+// (reads 0, writes nothing past them). docs/fixes.md.
+int32_t* memoryCell(int32_t index) {
+  MechWarrior* pilot = currentWarrior();
+  int64_t offset = 0x2c0 + int64_t(index) * 4;
+  if (pilot == nullptr || offset < 0 || offset > kMechWarriorSize - 4) return nullptr;
+  return &pilotField<int32_t>(pilot, static_cast<int32_t>(offset));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0062f950 ?execHbGetTarget@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetTarget)
+// gettarget(object): its pilot's target's part id, 0 for none (and for a unit's id). In a unit's orders the
+// group's point pilot's, whatever the argument.
+AblAddr execHbGetTarget(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  ablPut32(tos, 0);
+  if (IsUnitOrder) {
+    MechWarrior* point = hooks.pointPilot ? hooks.pointPilot(currentGroup()) : nullptr;
+    GameObject* target = lastTarget(point);
+    // FIX (A): the original reads the part id through the target without a test; none leaves 0. docs/fixes.md.
+    if (target) ablPut32(tos, partIdOf(target));
+  } else if (!isUnit(id)) {
+    GameObject* object = objectOrCurrent(id);
+    if (object && isMover(object)) {
+      MechWarrior* pilot = object->getPilot();
+      Assert(pilot != nullptr, 0, " execHbGetTarget:No pilot in mover! ");
+      if (GameObject* target = lastTarget(pilot)) ablPut32(tos, partIdOf(target));
+    }
+  }
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// One mover's pilot given a target, its mover's best range worked out again for it.
+void setPilotTarget(GameObject* mover, GameObject* target) {
+  MechWarrior* pilot = mover->getPilot();
+  if (pilot == nullptr) return;
+  if (hooks.setCurrentTarget) hooks.setCurrentTarget(pilot, target);
+  // FIX (A): the original calls through the pilot's vehicle (its +0x64) without a test. docs/fixes.md.
+  GameObject* vehicle = pilotField<GameObject*>(pilot, 0x64);
+  if (vehicle && hooks.calcOptimalRange) hooks.calcOptimalRange(vehicle, nullptr);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0062fa30 ?execHbSetTarget@@YAXPAU_SymTableNode@@@Z (execHbSetTarget)
+// settarget(who, target): the pilot of an object (any class), or of each of a unit's movers, given the target
+// (-1 the selected object; none when no such part).
+AblAddr execHbSetTarget(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t who = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t targetId = ablGet32(tos);
+  pop();
+  GameObject* target = objectOrCurrent(targetId);
+  if (isUnit(who)) {
+    int32_t count = unitMovers(who);
+    for (int32_t i = 0; i < count; i++) setPilotTarget(moverList[i], target);
+  } else if (GameObject* object = objectOrCurrent(who)) {
+    setPilotTarget(object, target);
+  }
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0062fc80 ?execHbSelectWarrior@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSelectWarrior)
+// selectwarrior(n): the mission's pilot n selected (none past their count); the one selected before's id, 0 for
+// none.
+AblAddr execHbSelectWarrior(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t n = ablGet32(tos);
+  int32_t previous = currentWarrior() ? pilotField<int32_t>(currentWarrior(), 0x18) : 0;
+  ablPut32(tos, previous);
+  CurWarrior = missionWarrior(n);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// The selected mover's team, nullptr when it has none. FIX (A): the original calls through the team without a
+// test; with none, as an object that isn't a mover. docs/fixes.md.
+Team* currentTeam() { return currentObject()->getTeam(); }
+
+// MCX.EXE 2.99.7.2601 @ 0x0062fd60 ?execHbGetContacts@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetContacts)
+// getcontacts(list, a, b): the selected mover's team's contacts into the list (Team::getContacts), how many; -1
+// when the selection isn't a mover.
+AblAddr execHbGetContacts(AblAddr /*routineIdPtr*/) {
+  getCodeToken();
+  AblAddr list = refArgument();
+  pop();
+  nextArgument();
+  int32_t a = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t b = ablGet32(tos);
+  ablPut32(tos, -1);
+  if (currentIsMover()) {
+    if (Team* team = currentTeam())
+      ablPut32(tos, hooks.teamContacts ? hooks.teamContacts(team, currentObject(), list, a, b) : 0);
+  }
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0062ff40 ?execHbSelectContact@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSelectContact)
+// selectcontact(unused, object): the object selected as the contact when the selected mover's team has it as one
+// (getContactType): 0; 1 when not (the contact stays); -1 when the selection isn't a mover.
+AblAddr execHbSelectContact(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  pop();
+  nextArgument();
+  int32_t id = ablGet32(tos);
+  ablPut32(tos, -1);
+  if (currentIsMover()) {
+    GameObject* object = objectOrCurrent(id);
+    Team* team = object ? currentTeam() : nullptr;
+    if (team && hooks.teamContactType && hooks.teamContactType(team, object) != 0) {
+      CurContact = object;
+      ablPut32(tos, 0);
+    } else {
+      ablPut32(tos, 1);
+    }
+  }
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0062fff0 ?execHbIsContact@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbIsContact)
+// iscontact(object, how, select): the object's id when the selected mover's team has it as a contact
+// (Team::isContact), selected as the contact when select isn't 0; 0 when not; -1 when the selection isn't a mover.
+AblAddr execHbIsContact(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t how = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t select = ablGet32(tos);
+  ablPut32(tos, -1);
+  if (currentIsMover()) {
+    GameObject* object = objectOrCurrent(id);
+    Team* team = currentObject()->getTeam();
+    if (hooks.teamIsContact && hooks.teamIsContact(team, object, how)) {
+      ablPut32(tos, id);
+      if (select) CurContact = object;
+    } else {
+      ablPut32(tos, 0);
+    }
+  }
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006300e0 ?execHbGetContactId@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetContactId)
+// The selected contact's part id, 0 for none.
+AblAddr execHbGetContactId(AblAddr /*routineIdPtr*/) {
+  pushInteger(currentContact() ? partIdOf(currentContact()) : 0);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630110 ?execHbGetContactStatus@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetContactStatus)
+// getcontactstatus(tagged): the selected contact's contact type for the selected object's team, and whether
+// it's tagged into the variable; 0 with no contact.
+AblAddr execHbGetContactStatus(AblAddr /*routineIdPtr*/) {
+  getCodeToken();
+  AblAddr tagged = refArgument();
+  ablPut32(tos, 0);
+  ablPut32(tagged, 0);
+  // FIX (A): the original reads the selection's team's number through null with no selection or no team; as
+  // no contact here. docs/fixes.md.
+  Team* team = currentContact() && CurObject ? currentTeam() : nullptr;
+  if (team) {
+    int32_t isTagged = 0;
+    int32_t type = currentContact()->getContactType(reinterpret_cast<TeamStandIn*>(team)->number, isTagged);
+    ablPut32(tos, type);
+    ablPut32(tagged, isTagged == 1 ? 1 : 0);
+  }
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006301a0 ?execHbGetContactRelativePosition@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetContactRelativePosition)
+// getcontactrelativeposition(distance, facing): from the selected object to the selected contact: 0, or 1 with
+// either missing (distance -1, facing 0).
+AblAddr execHbGetContactRelativePosition(AblAddr /*routineIdPtr*/) {
+  getCodeToken();
+  AblAddr distance = refArgument();
+  pop();
+  AblAddr facing = refArgument();
+  ablPutReal(distance, -1.0f);
+  ablPut32(tos, 1);
+  ablPut32(facing, 0);
+  if (currentContact() && CurObject) {
+    vector_3d where = currentContact()->getPosition();
+    ablPutReal(distance, fromX87(currentObject()->distanceFrom(where)));
+    where = currentContact()->getPosition();
+    ablPutReal(facing, fromX87(currentObject()->relFacingTo(where, -1)));
+    ablPut32(tos, 0);
+  }
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006303f0 ?execHbGetWeapons@@YAPAU_Type@@PAU_SymTableNode@@J@Z (execHbGetWeapons)
+// getweaponsready, getweaponslocked, getweaponsinrange (list, count), by the key: the selected mover's weapons
+// into the list, how many; -1 when not a mover (or, in range, with no target). The pilot's target is asked for
+// every time.
+AblAddr execHbGetWeapons(AblAddr /*routineIdPtr*/, int32_t key) {
+  getCodeToken();
+  AblAddr list = refArgument();
+  pop();
+  nextArgument();
+  int32_t count = ablGet32(tos);
+  GameObject* target = lastTarget(currentWarrior());
+  ablPut32(tos, -1);
+  if (currentIsMover()) {
+    GameObject* mover = currentObject();
+    if (key == 0x2a) {
+      ablPut32(tos, hooks.weaponsReady ? hooks.weaponsReady(mover, list, count) : 0);
+    } else if (key == 0x2b) {
+      ablPut32(tos, hooks.weaponsLocked ? hooks.weaponsLocked(mover, list, count) : 0);
+    } else if (key == 0x2c && target) {
+      float distance = fromX87(mover->distanceFrom(target->getPosition()));
+      ablPut32(tos, hooks.weaponsInRange ? hooks.weaponsInRange(mover, list, count, distance) : 0);
+    }
+  }
+  getCodeToken();
+  return IntegerTypePtr;
+}
+// The dispatcher's call: the routine's own key (execStandardRoutineCall's).
+AblAddr execHbGetWeaponsByKey(AblAddr routineIdPtr) {
+  return execHbGetWeapons(routineIdPtr, sym(routineIdPtr)->defn.routine.key);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006304f0 ?execHbGetWeaponShots@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetWeaponShots)
+// getweaponshots(weapon): the selected mover's shots left for it; -1 when not a mover.
+AblAddr execHbGetWeaponShots(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t weapon = ablGet32(tos);
+  ablPut32(tos, -1);
+  if (currentIsMover()) ablPut32(tos, hooks.weaponShots ? hooks.weaponShots(currentObject(), weapon) : 0);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+float fireRange(GameObject* mover, int32_t which) {
+  return fromX87(hooks.fireRange ? hooks.fireRange(mover, which) : 0.0f);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630550 ?execHbGetWeaponRanges@@YAXPAU_SymTableNode@@@Z (execHbGetWeaponRanges)
+// getweaponranges(object, ranges): a mover's ranges into three reals: its current weapon's short range (-1 with
+// none, its +0x141), its fire range (worked out first when -1) and its other (getFireRange -1 and -2); 0, 0, 0 for
+// anything else.
+AblAddr execHbGetWeaponRanges(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  pop();
+  AblAddr ranges = refArgument();
+  pop();
+  GameObject* mover = id == -1 ? currentObject() : findPart(id);
+  if (mover && isMover(mover)) {
+    uint8_t weapon = classField<uint8_t>(mover, 0x141);
+    if (weapon == 0xff) {
+      ablPutReal(ranges, -1.0f);
+    } else {
+      uint8_t master = classField<InventoryStandIn*>(mover, 0x114)[weapon].masterID;
+      // FIX (A): a part past MasterComponentList is read past its block in the original; -1 here (none on the
+      // disc). docs/fixes.md.
+      float range = -1.0f;
+      if (MasterComponentList && master < NumMasterComponents)
+        range = x87Copy(MasterComponentList[master].weapon.range[1]);
+      ablPutReal(ranges, range);
+    }
+    float fire = fireRange(mover, -1);
+    ablPutReal(ranges + 4, fire);
+    // The original's test (fcomp, then C3) takes a NaN as equal to -1 too.
+    if (fire == -1.0f || std::isnan(fire)) {
+      if (hooks.calcOptimalRange) hooks.calcOptimalRange(mover, nullptr);
+      ablPutReal(ranges + 4, fireRange(mover, -1));
+    }
+    ablPutReal(ranges + 8, fireRange(mover, -2));
+  } else {
+    ablPut32(ranges + 8, 0);
+    ablPut32(ranges + 4, 0);
+    ablPut32(ranges, 0);
+  }
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630680 ?execHbSetMoveGoal@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetMoveGoal)
+// setmovegoal(how, position): the selected pilot's move goal (setMoveGoal, which may move the position: the
+// array gets it back), marked set (its +0xdc8). 0.
+AblAddr execHbSetMoveGoal(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  uint32_t how = static_cast<uint32_t>(ablGet32(tos));
+  pop();
+  AblAddr position = refArgument();
+  if (MechWarrior* pilot = currentWarrior()) {
+    vector_3d goal;
+    goal.x = bitsToFloat(ablGet32(position));
+    goal.y = bitsToFloat(ablGet32(position + 4));
+    goal.z = bitsToFloat(ablGet32(position + 8));
+    if (hooks.setMoveGoal) hooks.setMoveGoal(pilot, how, &goal, nullptr);
+    int32_t words[3];
+    std::memcpy(words, &goal, sizeof words);
+    ablPut32(position, words[0]);
+    ablPut32(position + 4, words[1]);
+    ablPut32(position + 8, words[2]);
+    pilotField<int32_t>(currentWarrior(), 0xdc8) = 1;
+  }
+  ablPut32(tos, 0);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630730 ?execHbGetChallenger@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetChallenger)
+// getchallenger(mover): its challenger's part id, 0 for none (and for a unit's id).
+AblAddr execHbGetChallenger(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  ablPut32(tos, 0);
+  if (!isUnit(id)) {
+    GameObject* mover = objectOrCurrent(id);
+    if (mover && isMover(mover) && hooks.challenger) {
+      if (GameObject* challenger = hooks.challenger(mover)) ablPut32(tos, partIdOf(challenger));
+    }
+  }
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630810 ?execHbGetAttackers@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetAttackers)
+// getattackers(list, seconds): who attacked the selected pilot in that time into the list, how many; 0 with no
+// pilot.
+AblAddr execHbGetAttackers(AblAddr /*routineIdPtr*/) {
+  getCodeToken();
+  AblAddr list = refArgument();
+  pop();
+  nextArgument();
+  float seconds = bitsToFloat(ablGet32(tos));
+  ablPut32(tos, 0);
+  if (MechWarrior* pilot = currentWarrior())
+    ablPut32(tos, hooks.attackers ? hooks.attackers(pilot, list, seconds) : 0);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630890 ?execHbGetAttackerInfo@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetAttackerInfo)
+// getattackerinfo(attacker): the seconds since it last attacked the selected pilot; a million when it never did
+// (or for a unit's id, or with no pilot).
+AblAddr execHbGetAttackerInfo(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  uint32_t id = static_cast<uint32_t>(ablGet32(tos));
+  ablPut32(tos, 0x49742400);
+  if ((id < 1 || id > 0x1ff) && currentWarrior()) {
+    AttackerRecStandIn* rec = hooks.attackerInfo ? hooks.attackerInfo(currentWarrior(), id) : nullptr;
+    if (rec) {
+      float now = events.scenarioTime;
+      ablPutReal(tos, x87Result(storeFloat(double(now) - double(rec->lastTime)), now, rec->lastTime));
+    }
+  }
+  getCodeToken();
+  return RealTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006308f0 ?execHbGetTimeWithoutOrders@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetTimeWithoutOrders)
+// The seconds since the selected pilot's last orders (its +0x124); 0 with no pilot, or no orders time (below 0).
+AblAddr execHbGetTimeWithoutOrders(AblAddr /*routineIdPtr*/) {
+  pushReal(0.0f);
+  if (MechWarrior* pilot = currentWarrior()) {
+    float since = pilotField<float>(pilot, 0x124);
+    if (!(since < 0.0f) && !std::isnan(since)) {
+      float now = events.scenarioTime;
+      ablPutReal(tos, x87Result(storeFloat(double(now) - double(since)), now, since));
+    }
+  }
+  getCodeToken();
+  return RealTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630940 ?execHbSetChallenger@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetChallenger)
+// setchallenger(mover, challenger): the mover's challenger set (none when no such part): 0; -1 for a unit's id as
+// the challenger, -2 when the first isn't a mover.
+AblAddr execHbSetChallenger(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t moverId = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t challengerId = ablGet32(tos);
+  ablPut32(tos, 0);
+  if (isUnit(challengerId)) {
+    ablPut32(tos, -1);
+  } else {
+    GameObject* challenger = objectOrCurrent(challengerId);
+    GameObject* mover = objectOrCurrent(moverId);
+    if (mover && isMover(mover)) {
+      if (hooks.setChallenger) hooks.setChallenger(mover, challenger);
+    } else {
+      ablPut32(tos, -2);
+    }
+  }
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630a20 ?execHbSetMemoryInteger@@YAXPAU_SymTableNode@@@Z (execHbSetMemoryInteger)
+// setintegermemory(cell, value): the selected pilot's memory cell.
+AblAddr execHbSetMemoryInteger(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t index = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t value = ablGet32(tos);
+  pop();
+  if (int32_t* cell = memoryCell(index)) *cell = value;
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630a70 ?execHbSetMemoryReal@@YAXPAU_SymTableNode@@@Z (execHbSetMemoryReal)
+// setrealmemory(cell, value): the same cells as reals.
+AblAddr execHbSetMemoryReal(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t index = ablGet32(tos);
+  pop();
+  nextArgument();
+  float value = x87Copy(bitsToFloat(ablGet32(tos)));
+  pop();
+  if (int32_t* cell = memoryCell(index)) std::memcpy(cell, &value, 4);
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630ad0 ?execHbHasMoveGoal@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbHasMoveGoal)
+// Whether the selected pilot has a move goal: set (its +0xdc8) and not -1 (its +0xda4).
+AblAddr execHbHasMoveGoal(AblAddr /*routineIdPtr*/) {
+  MechWarrior* pilot = currentWarrior();
+  bool has = pilot && pilotField<int32_t>(pilot, 0xdc8) != 0 && pilotField<int32_t>(pilot, 0xda4) != -1;
+  pushInteger(has ? 1 : 0);
+  getCodeToken();
+  return BooleanTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630b20 ?execHbHasMovePath@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbHasMovePath)
+// Whether the selected pilot has a move path and no move goal set.
+AblAddr execHbHasMovePath(AblAddr /*routineIdPtr*/) {
+  bool has = false;
+  if (MechWarrior* pilot = currentWarrior()) {
+    void* path = hooks.movePath ? hooks.movePath(pilot) : nullptr;
+    has = path != nullptr && pilotField<int32_t>(currentWarrior(), 0xdc8) == 0;
+  }
+  pushInteger(has ? 1 : 0);
+  getCodeToken();
+  return BooleanTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630b80 ?execHbSortWeapons@@YAXPAU_SymTableNode@@@Z (execHbSortWeapons)
+// sortweapons(list, a, b): the selected mover's weapons in the list sorted (Mover::sortWeapons, with 50 words of
+// its own to work in).
+AblAddr execHbSortWeapons(AblAddr /*routineIdPtr*/) {
+  getCodeToken();
+  AblAddr list = refArgument();
+  pop();
+  nextArgument();
+  int32_t a = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t b = ablGet32(tos);
+  pop();
+  if (CurObject && isMover(currentObject())) {
+    int32_t scratch[50] = {};
+    if (hooks.sortWeapons) hooks.sortWeapons(currentObject(), list, scratch, a, b, 1);
+  }
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630d10 ?execHbGetVisualRange@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetVisualRange)
+// getvisualrange(mover): how far it sees; -1 for a unit's id. Anything not a mover leaves the argument there, as
+// the real's bits.
+AblAddr execHbGetVisualRange(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  if (isUnit(id)) {
+    ablPutReal(tos, -1.0f);
+  } else {
+    GameObject* mover = objectOrCurrent(id);
+    if (mover && isMover(mover)) ablPutReal(tos, fromX87(hooks.visualRange ? hooks.visualRange(mover) : 0.0f));
+  }
+  getCodeToken();
+  return RealTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630d90 ?execHbGetMemoryInteger@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetMemoryInteger)
+// getintegermemory(cell): the selected pilot's memory cell.
+AblAddr execHbGetMemoryInteger(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t* cell = memoryCell(ablGet32(tos));
+  ablPut32(tos, cell ? *cell : 0);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630dc0 ?execHbGetMemoryReal@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetMemoryReal)
+// getrealmemory(cell): the cell as a real.
+AblAddr execHbGetMemoryReal(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t* cell = memoryCell(ablGet32(tos));
+  ablPutReal(tos, cell ? x87Copy(bitsToFloat(*cell)) : 0.0f);
+  getCodeToken();
+  return RealTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630df0 ?execHbGetAlarmTriggers@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetAlarmTriggers)
+// getalarmtriggers(list): what set off the alarm the selected pilot's brain runs for, into the list; how many.
+AblAddr execHbGetAlarmTriggers(AblAddr /*routineIdPtr*/) {
+  getCodeToken();
+  AblAddr list = refArgument();
+  ablPut32(tos, hooks.alarmTriggers ? hooks.alarmTriggers(currentWarrior(), CurAlarm, list) : 0);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// gettacorder's and getlasttacorder's: a mover's pilot's order at that offset, its parameters into the two
+// variables (TacticalOrder::getParamData): what that gives; 0 for a unit's id or anything else. The object's id
+// stays on ABL's stack under the answer (the original never pops it): each call leaves a word there.
+AblAddr tacOrder(int32_t offset) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  AblAddr reals = refArgument();
+  pop();
+  AblAddr ints = refArgument();
+  ablPut32(tos, 0);
+  if (!isUnit(id)) {
+    GameObject* mover = objectOrCurrent(id);
+    if (mover && isMover(mover)) {
+      if (MechWarrior* pilot = mover->getPilot())
+        ablPut32(tos, hooks.tacOrderParams ? hooks.tacOrderParams(pilot, offset, reals, ints) : 0);
+    }
+  }
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00630ff0 ?execHbGetTacOrder@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetTacOrder)
+// gettacorder(mover, reals, ints): its pilot's current order (its +0x94c).
+AblAddr execHbGetTacOrder(AblAddr /*routineIdPtr*/) { return tacOrder(0x94c); }
+
+// MCX.EXE 2.99.7.2601 @ 0x006310d0 ?execHbGetLastTacOrder@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetLastTacOrder)
+// getlasttacorder(mover, reals, ints): its pilot's last order (its +0x814).
+AblAddr execHbGetLastTacOrder(AblAddr /*routineIdPtr*/) { return tacOrder(0x814); }
+
+// MCX.EXE 2.99.7.2601 @ 0x006311f0 ?execHbWait@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbWait)
+// orderwait(seconds, flag): the selected pilot ordered to wait, the seconds rounded to nearest (the original's
+// own: add 1.5 * 2^52, keep the double's low word). A unit's orders stop the game (not supported).
+AblAddr execHbWait(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  float seconds = bitsToFloat(ablGet32(tos));
+  pop();
+  nextArgument();
+  int32_t flag = ablGet32(tos) == 1 ? 1 : 0;
+  int32_t result = 0;
+  if (IsUnitOrder) {
+    Fatal(0, " Team orderwait needs support ", nullptr);
+  } else {
+    double sum = double(seconds) + 6755399441055744.0;
+    uint64_t sumBits;
+    std::memcpy(&sumBits, &sum, 8);
+    int32_t rounded = static_cast<int32_t>(static_cast<uint32_t>(sumBits));
+    result = hooks.orderWait ? hooks.orderWait(currentWarrior(), 0, 1, rounded, flag) : 0;
+  }
+  ablPut32(tos, result);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00631290 ?execHbSetAttackRadius@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetAttackRadius)
+// setattackradius(radius): the selected pilot's (its +0x2bc); the one before.
+AblAddr execHbSetAttackRadius(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  // FIX (A): with no pilot the original swaps through null; the argument stays here. docs/fixes.md.
+  if (MechWarrior* pilot = currentWarrior()) {
+    float radius = x87Copy(bitsToFloat(ablGet32(tos)));
+    float& field = pilotField<float>(pilot, 0x2bc);
+    ablPutReal(tos, x87Copy(field));
+    field = radius;
+  }
+  getCodeToken();
+  return RealTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006312d0 ?execHbMoveToPoint@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbMoveToPoint)
+// ordermoveto(position, flag): the selected pilot (or, in a unit's orders, the group) ordered there: what the
+// order gives.
+AblAddr execHbMoveToPoint(AblAddr /*routineIdPtr*/) {
+  getCodeToken();
+  AblAddr position = refArgument();
+  pop();
+  nextArgument();
+  uint32_t flag = ablGet32(tos) == 1 ? 1 : 0;
+  vector_3d goal;
+  goal.x = bitsToFloat(ablGet32(position));
+  goal.y = bitsToFloat(ablGet32(position + 4));
+  goal.z = bitsToFloat(ablGet32(position + 8));
+  int32_t result = 0;
+  if (IsUnitOrder)
+    result = hooks.groupMoveToPoint ? hooks.groupMoveToPoint(currentGroup(), 1, 1, goal, flag) : 0;
+  else
+    result = hooks.orderMoveToPoint ? hooks.orderMoveToPoint(currentWarrior(), 0, 1, 1, goal, -1, flag) : 0;
+  ablPut32(tos, result);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006313a0 ?execHbMoveToObject@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbMoveToObject)
+// ordermovetoobject(object, flag): ordered to the object (the unit's order takes 1 for the flag): what the order
+// gives; 1 for a unit's id or no such object.
+AblAddr execHbMoveToObject(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  uint32_t id = static_cast<uint32_t>(ablGet32(tos));
+  pop();
+  nextArgument();
+  uint32_t flag = ablGet32(tos) == 1 ? 1 : 0;
+  GameObject* object = (id >= 1 && id <= 0x1ff) ? nullptr : objectOrCurrent(static_cast<int32_t>(id));
+  if (object == nullptr) {
+    ablPut32(tos, 1);
+  } else if (IsUnitOrder) {
+    ablPut32(tos, hooks.groupMoveToObject ? hooks.groupMoveToObject(currentGroup(), 1, 1, object, 1) : 0);
+  } else {
+    ablPut32(tos, hooks.orderMoveToObject ? hooks.orderMoveToObject(currentWarrior(), 0, 1, 1, object, -1, flag)
+                                          : 0);
+  }
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00631480 ?execHbMoveToContact@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbMoveToContact)
+// ordermovetocontact(flag): ordered to the selected contact: what the order gives; -1 with no contact.
+AblAddr execHbMoveToContact(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  uint32_t flag = ablGet32(tos) == 1 ? 1 : 0;
+  int32_t result = -1;
+  if (GameObject* contact = currentContact()) {
+    if (IsUnitOrder)
+      result = hooks.groupMoveToObject ? hooks.groupMoveToObject(currentGroup(), 1, 1, contact, 1) : 0;
+    else
+      result = hooks.orderMoveToObject ? hooks.orderMoveToObject(currentWarrior(), 0, 1, 1, contact, -1, flag) : 0;
+  }
+  ablPut32(tos, result);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00631510 ?execHbOrderPowerDown@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbOrderPowerDown)
+// orderpowerdown: the selected pilot (or the unit's group) powered down, as TacOrderOrigin says; what that gives.
+AblAddr execHbOrderPowerDown(AblAddr /*routineIdPtr*/) {
+  pushInteger(0);
+  if (IsUnitOrder)
+    ablPut32(tos, hooks.groupPowerDown ? hooks.groupPowerDown(currentGroup(), TacOrderOrigin) : 0);
+  else
+    ablPut32(tos, hooks.orderPowerDown ? hooks.orderPowerDown(currentWarrior(), 0, TacOrderOrigin) : 0);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00631570 ?execHbOrderPowerUp@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbOrderPowerUp)
+// orderpowerup: the same, powered up.
+AblAddr execHbOrderPowerUp(AblAddr /*routineIdPtr*/) {
+  pushInteger(0);
+  if (IsUnitOrder)
+    ablPut32(tos, hooks.groupPowerUp ? hooks.groupPowerUp(currentGroup(), TacOrderOrigin) : 0);
+  else
+    ablPut32(tos, hooks.orderPowerUp ? hooks.orderPowerUp(currentWarrior(), 0, TacOrderOrigin) : 0);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006315d0 ?execHbOrderAttackObject@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbOrderAttackObject)
+// orderattackobject(object, a, b, c, flag): ordered to attack it (0: no target; the flag as 0x10): what the order
+// gives; 1 for a unit's id.
+AblAddr execHbOrderAttackObject(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  uint32_t id = static_cast<uint32_t>(ablGet32(tos));
+  pop();
+  nextArgument();
+  int32_t a = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t b = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t c = ablGet32(tos);
+  pop();
+  nextArgument();
+  uint32_t flag = ablGet32(tos) != 0 ? 0x10 : 0;
+  if (id >= 1 && id <= 0x1ff) {
+    ablPut32(tos, 1);
+  } else {
+    GameObject* target = id > 0 ? findPart(static_cast<int32_t>(id)) : nullptr;
+    int32_t result = 0;
+    if (IsUnitOrder)
+      result = hooks.groupAttackObject ? hooks.groupAttackObject(currentGroup(), 1, target, a, b, c, -1, flag) : 0;
+    else
+      result = hooks.orderAttackObject
+                   ? hooks.orderAttackObject(currentWarrior(), 0, 1, target, a, b, c, -1, flag)
+                   : 0;
+    ablPut32(tos, result);
+  }
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00631700 ?execHbOrderAttackContact@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbOrderAttackContact)
+// orderattackcontact(a, b, c, flag): the selected pilot ordered to attack the selected contact (in a unit's orders
+// too): what the order gives; -2 with no contact.
+AblAddr execHbOrderAttackContact(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t a = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t b = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t c = ablGet32(tos);
+  pop();
+  nextArgument();
+  uint32_t flag = ablGet32(tos) != 0 ? 0x10 : 0;
+  int32_t result = -2;
+  if (GameObject* contact = currentContact())
+    result = hooks.orderAttackObject ? hooks.orderAttackObject(currentWarrior(), 0, 1, contact, a, b, c, -1, flag)
+                                     : 0;
+  ablPut32(tos, result);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00632d60 ?execHbSetRadio@@YAXPAU_SymTableNode@@@Z (execHbSetRadio)
+// setradio(pilot, on): a pilot's radio (its +0x1e4c) on or off (-1 the selected pilot, else the mission's n).
+AblAddr execHbSetRadio(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t n = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t on = ablGet32(tos) == 1 ? 1 : 0;
+  pop();
+  if (MechWarrior* pilot = namedWarrior(n)) {
+    if (Radio* radio = pilotField<Radio*>(pilot, 0x1e4c)) radio->enabled = on;
+  }
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00632e00 ?execHbPlaySpeech@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbPlaySpeech)
+// playspeech(pilot, message): the pilot's radio message played (as setradio names pilots). 0.
+AblAddr execHbPlaySpeech(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t n = ablGet32(tos);
+  pop();
+  nextArgument();
+  int32_t message = ablGet32(tos);
+  if (MechWarrior* pilot = namedWarrior(n)) {
+    if (hooks.radioMessage) hooks.radioMessage(pilot, message, 1);
+  }
+  ablPut32(tos, 0);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00632fd0 ?execHbObjWithdraw@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbObjWithdraw)
+// orderwithdraw: the selected pilot (or the unit's group) ordered to withdraw (to 0, 0, 0): 0; -1 with no group,
+// -2 with no pilot. It pushes two words (the original's): each call leaves one on ABL's stack.
+AblAddr execHbObjWithdraw(AblAddr /*routineIdPtr*/) {
+  pushInteger(0);
+  pushInteger(0);
+  vector_3d nowhere;
+  nowhere.x = nowhere.y = nowhere.z = 0.0f;
+  if (IsUnitOrder) {
+    if (currentGroup()) {
+      if (hooks.groupWithdraw) hooks.groupWithdraw(currentGroup(), 1, nowhere);
+    } else {
+      ablPut32(tos, -1);
+    }
+  } else if (currentWarrior()) {
+    if (hooks.orderWithdraw) hooks.orderWithdraw(currentWarrior(), 0, 1, nowhere);
+  } else {
+    ablPut32(tos, -2);
+  }
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00633230 ?execHbGetWeaponAmmo@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetWeaponAmmo)
+// getweaponammo(mover, weapon): its shots left for the weapon (the number through a real first: past 2^24 it
+// rounds); -1 when not a mover.
+AblAddr execHbGetWeaponAmmo(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  pop();
+  nextArgument();
+  float weapon = static_cast<float>(ablGet32(tos));
+  GameObject* mover = findPart(id);
+  if (mover && isMover(mover))
+    ablPut32(tos, hooks.weaponShots ? hooks.weaponShots(mover, crt_ftol(weapon)) : 0);
+  else
+    ablPut32(tos, -1);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006332e0 ?execHbGetSensors@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetSensors)
+// getsensorsworking(mover): whether its sensors work (SensorSystem::enabled); -1 when not a mover or with none.
+AblAddr execHbGetSensors(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  GameObject* mover = findPart(ablGet32(tos));
+  SensorStandIn* sensor = mover && isMover(mover) ? classField<SensorStandIn*>(mover, 0x128) : nullptr;
+  if (sensor)
+    ablPut32(tos, hooks.sensorEnabled ? hooks.sensorEnabled(sensor) : 0);
+  else
+    ablPut32(tos, -1);
+  getCodeToken();
+  return IntegerTypePtr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006348f0 ?execHbRefit@@YAXPAU_SymTableNode@@@Z (execHbRefit)
+// orderrefit(bay, how): the selected mover's pilot ordered to refit from a part of class 2 (a refit vehicle's
+// bay).
+AblAddr execHbRefit(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  pop();
+  nextArgument();
+  uint32_t how = static_cast<uint32_t>(ablGet32(tos));
+  pop();
+  if (CurObject && isMover(currentObject())) {
+    if (MechWarrior* pilot = currentObject()->getPilot()) {
+      GameObject* bay = findPart(id);
+      if (bay && bay->objectClass == 2 && hooks.orderRefit) hooks.orderRefit(pilot, 1, bay, how);
+    }
+  }
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00635220 ?execHbLoadElementals@@YAXPAU_SymTableNode@@@Z (execHbLoadElementals)
+// orderloadelementals(carrier): the selected elemental (class 4) ordered into a carrier (a vehicle, class 3,
+// that carries them: its +0x8e8).
+AblAddr execHbLoadElementals(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  int32_t id = ablGet32(tos);
+  pop();
+  if (CurObject && currentObject()->objectClass == 4) {
+    GameObject* carrier = findPart(id);
+    if (carrier && carrier->objectClass == 3 && classField<void*>(carrier, 0x8e8) != nullptr) {
+      MechWarrior* pilot = currentObject()->getPilot();
+      if (hooks.orderLoadIntoCarrier) hooks.orderLoadIntoCarrier(pilot, 1, carrier, 0);
+    }
+  }
+  getCodeToken();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00635290 ?execHbDeployElementals@@YAXPAU_SymTableNode@@@Z (execHbDeployElementals)
+// orderdeployelementals(arg): the selected carrier (a vehicle with elementals, its +0x8e8) ordered to let them
+// out.
+AblAddr execHbDeployElementals(AblAddr /*routineIdPtr*/) {
+  oneArgument();
+  uint32_t arg = static_cast<uint32_t>(ablGet32(tos));
+  pop();
+  if (CurObject && currentObject()->objectClass == 3 && classField<void*>(currentObject(), 0x8e8) != nullptr) {
+    MechWarrior* pilot = currentObject()->getPilot();
+    if (hooks.orderDeployElementals) hooks.orderDeployElementals(pilot, 1, arg);
+  }
+  getCodeToken();
+  return 0;
+}
 }  // namespace
 
 // The built-ins by their keys (the dispatcher's, execStandardRoutineCall); null for those not ported yet.
@@ -2042,46 +2947,46 @@ AblGameRoutine ablGameRoutines[0xc9] = {
     nullptr, nullptr, nullptr, nullptr,  // 0x0c
     nullptr, nullptr, nullptr, execHbGetId,  // 0x10
     nullptr, nullptr, nullptr, nullptr,  // 0x14
-    nullptr, execHbSelectObject, nullptr, execHbGetEnemyCount,  // 0x18
-    nullptr, nullptr, nullptr, nullptr,  // 0x1c
-    nullptr, nullptr, nullptr, nullptr,  // 0x20
+    execHbSelectWarrior, execHbSelectObject, execHbGetContacts, execHbGetEnemyCount,  // 0x18
+    execHbSelectContact, execHbGetContactId, execHbIsContact, execHbGetContactStatus,  // 0x1c
+    execHbGetContactRelativePosition, nullptr, nullptr, nullptr,  // 0x20
     nullptr, nullptr, nullptr, nullptr,  // 0x24
-    nullptr, nullptr, nullptr, nullptr,  // 0x28
-    nullptr, nullptr, nullptr, execHbGetObjectPosition,  // 0x2c
-    nullptr, nullptr, nullptr, nullptr,  // 0x30
-    execHbGetFireRanges, nullptr, nullptr, nullptr,  // 0x34
-    nullptr, nullptr, nullptr, nullptr,  // 0x38
-    nullptr, nullptr, nullptr, nullptr,  // 0x3c
-    nullptr, nullptr, nullptr, nullptr,  // 0x40
+    execHbGetTarget, execHbSetTarget, execHbGetWeaponsByKey, execHbGetWeaponsByKey,  // 0x28
+    execHbGetWeaponsByKey, execHbGetWeaponShots, execHbGetWeaponRanges, execHbGetObjectPosition,  // 0x2c
+    execHbGetMemoryInteger, execHbGetMemoryReal, execHbGetAlarmTriggers, execHbGetChallenger,  // 0x30
+    execHbGetFireRanges, execHbGetAttackers, execHbGetAttackerInfo, execHbSetChallenger,  // 0x34
+    execHbGetTimeWithoutOrders, execHbSetRadio, nullptr, nullptr,  // 0x38
+    nullptr, nullptr, execHbSetMoveGoal, execHbSetMemoryInteger,  // 0x3c
+    execHbSetMemoryReal, nullptr, nullptr, nullptr,  // 0x40
     nullptr, nullptr, nullptr, nullptr,  // 0x44
-    nullptr, nullptr, nullptr, nullptr,  // 0x48
-    nullptr, nullptr, execHbGetUnitMates, nullptr,  // 0x4c
-    nullptr, nullptr, nullptr, nullptr,  // 0x50
-    nullptr, nullptr, nullptr, nullptr,  // 0x54
-    nullptr, nullptr, nullptr, nullptr,  // 0x58
-    nullptr, nullptr, nullptr, nullptr,  // 0x5c
-    nullptr, nullptr, nullptr, nullptr,  // 0x60
-    nullptr, execHbDamageObject, nullptr, nullptr,  // 0x64
+    execHbHasMoveGoal, execHbHasMovePath, execHbSortWeapons, nullptr,  // 0x48
+    nullptr, execHbGetVisualRange, execHbGetUnitMates, execHbGetTacOrder,  // 0x4c
+    execHbGetLastTacOrder, nullptr, nullptr, execHbWait,  // 0x50
+    execHbMoveToPoint, execHbMoveToObject, execHbMoveToContact, nullptr,  // 0x54
+    nullptr, execHbOrderPowerUp, execHbOrderPowerDown, execHbOrderAttackObject,  // 0x58
+    execHbOrderAttackContact, nullptr, nullptr, nullptr,  // 0x5c
+    nullptr, execHbObjWithdraw, nullptr, nullptr,  // 0x60
+    nullptr, execHbDamageObject, execHbSetAttackRadius, nullptr,  // 0x64
     nullptr, nullptr, execHbObjectChangeSides, execHbDistanceToObject,  // 0x68
     execHbDistanceToPosition, execHbObjectSuicide, execHbObjectCreate, execHbObjectExists,  // 0x6c
     execHbObjectStatus, execHbObjectVisible, execHbObjectClass, execHbObjectSide,  // 0x70
     execHbObjectCommander, execHbSetTimer, nullptr, execHbEndTimer,  // 0x74
     execHbSetObjectiveTimer, execHbCheckObjectiveTimer, execHbSetObjectiveStatus, execHbCheckObjectiveStatus,  // 0x78
     execHbSetObjectiveType, execHbCheckObjectiveType, execHbPlayDigitalMusic, execHbStopMusic,  // 0x7c
-    execHbPlaySoundEffect, execHbPlayVideo, nullptr, execHbPlayBetty,  // 0x80
+    execHbPlaySoundEffect, execHbPlayVideo, execHbPlaySpeech, execHbPlayBetty,  // 0x80
     execHbSetObjActive, execHbObjInWithdraw, execHbObjTypeId, nullptr,  // 0x84
-    nullptr, nullptr, execHbObjectStatusCount, execHbInArea,  // 0x88
-    nullptr, execHbRelPosObject, nullptr, execHbGetBRValue,  // 0x8c
+    nullptr, execHbGetWeaponAmmo, execHbObjectStatusCount, execHbInArea,  // 0x88
+    nullptr, execHbRelPosObject, execHbGetSensors, execHbGetBRValue,  // 0x8c
     nullptr, execHbGetArmor, nullptr, execHbGetPilotId,  // 0x90
     execHbGetPilotWounds, execHbSetPilotWounds, execHbGetObjActive, nullptr,  // 0x94
     execHbGetObjDmgPts, execHbGetObjDamage, execHbSetObjDamage, nullptr,  // 0x98
     nullptr, execHbSetObjectivePos, nullptr, nullptr,  // 0x9c
     execHbSetPotentialContact, execHbSetSensorRange, execHbSetTonnage, nullptr,  // 0xa0
     execHbSetExplDmg, execHbSetExplRad, execHbGetSalvage, execHbSetSalvage,  // 0xa4
-    execHbSetSalvageStatus, execHbSetAnimation, execHbSetRevealed, nullptr,  // 0xa8
+    execHbSetSalvageStatus, execHbSetAnimation, execHbSetRevealed, execHbRefit,  // 0xa8
     execHbCaptureObject, execHbSetCaptured, execHbSetCaptureable, execHbIsCaptured,  // 0xac
     execHbIsCapturable, execHbWasEverCapturable, execHbSetBuildingName, execHbCallStrike,  // 0xb0
-    nullptr, nullptr, execHbAddPrisoner, execHbSetTrainSpeed,  // 0xb4
+    execHbLoadElementals, execHbDeployElementals, execHbAddPrisoner, execHbSetTrainSpeed,  // 0xb4
     execHbLockGateOpen, execHbLockGateClosed, execHbReleaseGateLock, execHbIsGateOpen,  // 0xb8
     execHbCallStrikeEx, execHbGetUnitStatus, execHbRepair, execHbGetFixed,  // 0xbc
     execHbGetRepairState, execHbIsTeamTargeting, nullptr, nullptr,  // 0xc0

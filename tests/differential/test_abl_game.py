@@ -1,6 +1,6 @@
 """The game's built-ins that reach its objects (abl\\Ablxstd's execHb functions: MC1-54's object queries, units'
-lists and the mission's own built-ins, MC1-66's units' properties) against the original x86, on hand-written
-scripts. docs/abl.md, "The game's built-ins".
+lists and the mission's own built-ins, MC1-66's units' properties, MC1-67's pilots' orders, targets and radio)
+against the original x86, on hand-written scripts. docs/abl.md, "The game's built-ins".
 
     .venv/bin/python tests/differential/test_abl_game.py
 
@@ -13,10 +13,12 @@ ablGameHooks. The built-ins ported so far run for real on both sides (the others
 stand-ins). After each run: the calls into the world in order with their arguments, the selected object,
 moverList, the strikes, createdPartRoster, each object's awake and side, the fields MC1-66's built-ins write (the
 gates' locks, the capture flags, the prisoners, the names, the armor and body, the trains' speeds, the
-appearances, the salvage), the pilots' words, every ABL global and the heaps byte for byte (the variables the
-scripts write their answers to). Each case names how its run ends (None for a clean run, or text the stop must
-hold). The three built-ins no key reaches, and setpilotwounds's (key 0x95, which no name compiles to), run in
-cases of their own in place of a reachable one of the same shape (a jump on the original's side).
+appearances, the salvage), the pilots' blocks whole and their radios, CurWarrior and CurContact, every ABL global
+and the heaps byte for byte (the variables the scripts write their answers to). Every one of the original's
+built-ins under test must have run by the end (a code hook on each), all but stopmusic, which no script can call.
+Each case names how its run ends (None for a clean run, or text the stop must hold). The three built-ins no key
+reaches, and setpilotwounds's (key 0x95, which no name compiles to), run in cases of their own in place of a
+reachable one of the same shape (a jump on the original's side).
 """
 import ctypes
 import math
@@ -28,9 +30,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from original import finish  # noqa: E402
-from test_abl import STOPS, Fail, s32  # noqa: E402
+from test_abl import STOPS, Fail, Stop, s32  # noqa: E402
 from test_abl_run import ABLMODULE_EXECUTE, APPLICATION, GAME_ROUTINES, MPLAYER, AblRun  # noqa: E402
-from unicorn import UC_HOOK_MEM_READ_UNMAPPED, UC_HOOK_MEM_WRITE_UNMAPPED, UcError  # noqa: E402
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ_UNMAPPED, UC_HOOK_MEM_WRITE_UNMAPPED, UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 from test_cloadstring import LOADSTRINGA, table as string_table  # noqa: E402
 from original import exe_path  # noqa: E402
@@ -52,8 +54,14 @@ SIGNATURES = {
     'probe_ag_watch': ([P, I32, I32, I32, ctypes.POINTER(I32)], I32),
     'probe_ag_strings': ([ctypes.c_char_p], I32), 'probe_ag_redirect': ([I32, ctypes.c_uint32, I32], I32),
     'probe_ag_pilot_word': ([I32, I32], I32), 'probe_abl_run_server': ([I32], None),
+    'probe_ag_pilot_links': ([I32, P, I32, P], None), 'probe_ag_attacker': ([I32, ctypes.c_uint32, I32], None),
+    'probe_ag_point': ([I32, I32], None), 'probe_ag_masters': ([ctypes.POINTER(I32), I32], None),
+    'probe_ag_selected': ([I32, I32, P, I32, I32, I32, I32], None),
+    'probe_ag_pilot_block': ([I32, ctypes.POINTER(I32)], I32), 'probe_ag_selection': ([ctypes.POINTER(I32)], None),
 }
 # MC1-54's built-ins (by the original's function): run for real on both sides.
+# stopmusic, the one no script can call: the compiler rejects it every way (docs/discoveries.md).
+HB_STOP_MUSIC = 0x00632cb0
 REAL = (0x0062f8a0, 0x0062fc10, 0x0062fe10, 0x00630290, 0x00630c30, 0x00630e40, 0x006307b0, 0x00631800, 0x00631890,
         0x00631b20, 0x00631da0, 0x00631f20, 0x00631fb0, 0x006320d0, 0x00632250, 0x006323d0, 0x006324c0, 0x00632530,
         0x006325a0, 0x00632600, 0x00632960, 0x00632a60, 0x00632aa0, 0x00632b10, 0x00632b50, 0x00632ba0, 0x00632be0,
@@ -64,7 +72,14 @@ REAL = (0x0062f8a0, 0x0062fc10, 0x0062fe10, 0x00630290, 0x00630c30, 0x00630e40, 
         0x00633360, 0x00633440, 0x00633570, 0x006335f0, 0x00633670, 0x006337e0, 0x00633950, 0x00633b70, 0x00633d20,
         0x00634180, 0x00634200, 0x00634320, 0x006343a0, 0x00634420, 0x00634530, 0x00634600, 0x006347e0, 0x00634980,
         0x006349c0, 0x00634a60, 0x00634b40, 0x00634c90, 0x00634ce0, 0x00634d80, 0x006352e0, 0x006353f0, 0x00635490,
-        0x006354e0, 0x00635530, 0x00635580, 0x00635600, 0x00635dd0, 0x00635f80, 0x00636170)
+        0x006354e0, 0x00635530, 0x00635580, 0x00635600, 0x00635dd0, 0x00635f80, 0x00636170,
+        # MC1-67's.
+        0x0062f950, 0x0062fa30, 0x0062fc80, 0x0062fd60, 0x0062ff40, 0x0062fff0, 0x006300e0, 0x00630110, 0x006301a0,
+        0x006303f0, 0x006304f0, 0x00630550, 0x00630680, 0x00630730, 0x00630810, 0x00630890, 0x006308f0, 0x00630940,
+        0x00630a20, 0x00630a70, 0x00630ad0, 0x00630b20, 0x00630b80, 0x00630d10, 0x00630d90, 0x00630dc0, 0x00630df0,
+        0x00630ff0, 0x006310d0, 0x006311f0, 0x00631290, 0x006312d0, 0x006313a0, 0x00631480, 0x00631510, 0x00631570,
+        0x006315d0, 0x00631700, 0x00632d60, 0x00632e00, 0x00632fd0, 0x00633230, 0x006332e0, 0x006348f0, 0x00635220,
+        0x00635290)
 
 # The globals.
 CUR_OBJECT, MOVER_LIST, MOVER_ROSTER = 0x007d86c8, 0x007d82b8, 0x007dfec0
@@ -85,6 +100,21 @@ ADD_TIMER, REMOVE_TIMER = 0x00615530, 0x006155f0
 ORDER_CAPTURE, ORDER_FIXED, ADD_SALVAGE, REMOVE_SALVAGE, SET_RANGE = 0x006aab20, 0x006aa630, 0x00745b00, 0x00745be0, \
     0x00658da0
 TACTICAL_MAP, DIFFICULTY = 0x00809ef4, 0x0072fd00
+# MC1-67's: the scripts' selections and the orders' globals; the pilots', the groups', the movers', the teams' and
+# the sensors' functions.
+CUR_WARRIOR, CUR_GROUP, CUR_CONTACT, IS_UNIT_ORDER, CUR_ALARM, TAC_ORDER_ORIGIN = 0x007d86d0, 0x007d86c4, \
+    0x007d86d4, 0x007d86c0, 0x007d86b8, 0x0078d324
+SCENARIO_TIME, MASTER_LIST, NUM_MASTERS, ASSERT = 0x007f09c4, 0x007dd054, 0x007dd050, 0x00644250
+LAST_TARGET, SET_TARGET, SET_MOVE_GOAL, MOVE_PATH, ATTACKER_INFO, ATTACKERS, ALARM, RADIO_MSG, TAC_PARAMS = \
+    0x006a3180, 0x006a32e0, 0x006a3410, 0x006a3700, 0x006a30c0, 0x006a3100, 0x006a7410, 0x006a2280, 0x006c5830
+ORDER_WAIT, ORDER_MOVE_POINT, ORDER_MOVE_OBJECT, ORDER_POWER_UP, ORDER_POWER_DOWN, ORDER_ATTACK, ORDER_WITHDRAW = \
+    0x006a8630, 0x006a8830, 0x006a8ab0, 0x006a9610, 0x006a97f0, 0x006a9a10, 0x006aa100
+ORDER_REFIT, ORDER_LOAD, ORDER_DEPLOY = 0x006aa4a0, 0x006aa800, 0x006aa9a0
+POINT_PILOT, GROUP_MOVE_POINT, GROUP_MOVE_OBJECT, GROUP_POWER_DOWN, GROUP_POWER_UP, GROUP_ATTACK, GROUP_WITHDRAW = \
+    0x00667960, 0x006686f0, 0x00668770, 0x006688f0, 0x00668960, 0x006689d0, 0x00668a70
+VISUAL_RANGE, SET_CHALLENGER, CHALLENGER, TEAM_IS_CONTACT, SENSOR_ENABLED = 0x00688040, 0x00688050, 0x00688060, \
+    0x00697670, 0x00658fa0
+PILOT_SIZE = 0x1e60  # a MechWarrior's 0x1e5c bytes, rounded up
 # The built-ins no key reaches (preserved): SetBRValue, GetMaxArmor, GetMaxDmg.
 PRESERVED = (0x006333d0, 0x006334e0, 0x006339e0)
 # The log's codes for the world's calls (tests/probe_ablgame.cpp's); an object's are its vtable slots.
@@ -95,9 +125,15 @@ PRESERVED = (0x006333d0, 0x006334e0, 0x006339e0)
  L_ADD_TIMER, L_REMOVE_TIMER, L_ELEVATION, L_MARK_SEEN) = range(0x1008, 0x101b)
 (L_NEEDS_REFIT, L_ORDER_CAPTURE, L_ORDER_FIXED, L_ADD_SALVAGE, L_REMOVE_SALVAGE, L_SET_RANGE,
  L_SET_TYPE_ID) = range(0x101b, 0x1022)
+(L_POINT_PILOT, L_LAST_TARGET, L_SET_TARGET, L_SET_MOVE_GOAL, L_MOVE_PATH, L_ATTACKER_INFO, L_ATTACKERS, L_ALARM,
+ L_RADIO_MSG, L_TAC_PARAMS, L_ORDER_WAIT, L_ORDER_MOVE_POINT, L_ORDER_MOVE_OBJECT, L_ORDER_POWER_UP,
+ L_ORDER_POWER_DOWN, L_ORDER_ATTACK, L_ORDER_WITHDRAW, L_ORDER_REFIT, L_ORDER_LOAD, L_ORDER_DEPLOY,
+ L_GROUP_MOVE_POINT, L_GROUP_MOVE_OBJECT, L_GROUP_POWER_DOWN, L_GROUP_POWER_UP, L_GROUP_ATTACK, L_GROUP_WITHDRAW,
+ L_VISUAL_RANGE, L_SET_CHALLENGER, L_CHALLENGER, L_TEAM_CONTACTS, L_TEAM_CONTACT_TYPE, L_TEAM_IS_CONTACT,
+ L_SENSOR_ENABLED) = range(0x1022, 0x1043)
 # The fields' kinds (tests/probe_ablgame.cpp's probe_ag_field).
-WORD, PILOTS, ARMOR, BODY, TRAIN, BUILDING_APP, TREE_APP, SENSOR, OBJECT, SOMETHING, SALVAGE, NAME = \
-    0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12
+WORD, PILOTS, ARMOR, BODY, TRAIN, BUILDING_APP, TREE_APP, SENSOR, OBJECT, SOMETHING, SALVAGE, NAME, INVENTORY = \
+    0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13
 M32 = 0xffffffff
 DELETED = -9
 
@@ -122,14 +158,16 @@ def s16(v):
 # ---- The world.
 OBJECT_INTS = ('cls', 'part', 'status', 'awake', 'exists', 'disabled', 'destroyed', 'withdrawing', 'commander', 'side',
                'control', 'group', 'team', 'pilot', 'mgroup', 'typenum', 'cv', 'building', 'captured',
-               'captureable', 'damage', 'refit', 'need_refit', 'artillery', 't30', 't34', 't38', 't3c', 't40', 't44')
+               'captureable', 'damage', 'refit', 'need_refit', 'artillery', 't30', 't34', 't38', 't3c', 't40', 't44',
+               'fire1', 'fire2', 'optimal', 'facing', 'visual', 'ctype', 'tagged', 'challenger')
 
 
 def thing(cls, part, x=0.0, y=0.0, z=0.0, distance=0.0, sees=(), **kw):
     o = dict(cls=cls, part=part, status=0, awake=1, exists=1, disabled=0, destroyed=0, withdrawing=0, commander=0,
              side=0, control=0, group=0, team=-1, pilot=-1, mgroup=-1, typenum=part & 0xff, cv=0, building=0,
              captured=0, captureable=0, damage=0, refit=0, need_refit=0, artillery=0, t30=0, t34=0, t38=0, t3c=0,
-             t40=0, t44=0, fields=[], xyz=[bits(x), bits(y), bits(z)], distance=bits(distance), sees=set(sees))
+             t40=0, t44=0, fire1=0, fire2=0, optimal=0, facing=0, visual=0, ctype=0, tagged=0, challenger=0,
+             fields=[], xyz=[bits(x), bits(y), bits(z)], distance=bits(distance), sees=set(sees))
     for k, v in kw.items():
         if k not in o:
             raise KeyError(k)
@@ -166,7 +204,12 @@ def default_world():
         numbers=[1, 2, 0], enemies=[3, 5, 7], allies=0, home=2, commanders=2, fire_word=bits(1500.0), network=0,
         sound=1, strikes=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], created=[(4352, 0), (4353, 1), (4354, 0), (4352, 0)],
         creator=3, pilots=[0, 2, 0, 1, 2] + [0] * 11, elevation=bits(17.75), current=0, server=0, scenario=1,
-        warriors=[], tacmap=1, pilot_words={})
+        warriors=[], tacmap=1, pilot_words={},
+        # MC1-67's: the selections (a pilot, a group's key, a part), the orders' globals, the pilots' vehicles,
+        # radios (enabled, or absent for none) and targets, getAttackerInfo's records ((pilot, attacker): the time's
+        # bits), the groups' point pilots, the master components' short ranges.
+        warrior=-1, cur_group=-1, contact=0, unit_order=0, alarm=0, origin=1, time=bits(0.0), vehicles={},
+        radios={}, targets={}, attacker_times={}, points={}, masters=[])
 
 
 def world(**changes):
@@ -274,6 +317,46 @@ def unit_world(**changes):
     return w
 
 
+def pilot_world(words=None, **changes):
+    """unit_world with MC1-67's: the pilots' vehicles, radios, targets, attackers, memory and orders' words; the
+    movers' fire ranges, current weapons and inventories, contact types, facings, visual ranges, a challenger; the
+    groups' point pilots, the master components; the scenario's clock."""
+    w = unit_world()
+    by = {o['part']: o for o in w['objects']}
+    by[512].update(fire1=bits(150.0), fire2=bits(90.0), optimal=bits(140.0), facing=bits(33.5), visual=bits(500.0),
+                   ctype=2, tagged=1, challenger=528)
+    by[512]['fields'] += [(0x141, WORD, [1]), (0x114, INVENTORY, [3, 1, 4])]
+    by[513].update(fire1=bits(-1.0), fire2=bits(60.0), optimal=bits(120.0), facing=bits(-12.0), visual=bits(250.0),
+                   ctype=1, tagged=0)
+    by[513]['fields'] += [(0x141, WORD, [0xff])]
+    by[514].update(fire1=0x7fc00000, fire2=bits(10.0), optimal=bits(80.0), ctype=3, tagged=2)
+    by[514]['fields'] += [(0x141, WORD, [0]), (0x114, INVENTORY, [2]), (0x8e8, SOMETHING, [])]
+    by[528].update(fire1=bits(200.0), facing=bits(90.0), visual=bits(300.0), ctype=0, tagged=1)
+    by[528]['fields'] += [(0x141, WORD, [2]), (0x114, INVENTORY, [5, 5, 0])]
+    by[530]['fields'] += [(0x141, WORD, [0xff])]
+    w.update(vehicles={0: 512, 1: 513, 2: 514, 3: 528, 4: 529, 5: 530}, radios={0: 1, 1: 0, 3: 1, 5: 0},
+             targets={0: 528, 2: 4097, 3: 512}, points={0: 0, 1: 2, 32: 3}, time=bits(100.25),
+             attacker_times={(0, 528): bits(12.5), (0, 4096): bits(30.0), (3, 512): bits(99.0)},
+             masters=[bits(r) for r in (30.0, 90.0, 120.0, 45.5, 60.0, 300.0)])
+    # The NaNs here are quiet: the x87's fld makes a signaling one quiet (the port's x87Copy too), the emulator
+    # doesn't, here.
+    cells = {(0, 0x2c0 + 4 * k): v for k, v in ((0, 11), (1, -4), (2, bits(2.25)), (9, 0x7fc00005), (1766, 77))}
+    w['pilot_words'].update(cells)
+    w['pilot_words'].update({(0, 0x2bc): bits(75.0), (0, 0x124): bits(40.0), (0, 0xda4): 5, (0, 0x1e50): 1,
+                             (1, 0xdc8): 1, (1, 0xda4): -1, (1, 0x124): bits(-1.0), (2, 0x124): bits(0.0),
+                             (3, 0x124): 0x7fc00000, (3, 0x2bc): 0x7fc00007})
+    w['pilot_words'].update(words or {})
+    for k, v in changes.items():
+        if k in w:
+            w[k] = v
+        else:
+            part, field = k.split('_', 1)
+            for o in w['objects']:
+                if o['part'] == int(part[1:]):
+                    o[field] = v
+    return w
+
+
 # ---- The scripts.
 HEAD = 'module Game : integer;\n'
 VARS = ('var\n    integer x;\n    integer[24] res;\n    real[24] rr;\n    boolean[24] bb;\n'
@@ -295,6 +378,24 @@ def calls(statements):
 
 
 POSITION = '    p[0] = 12.3;\n    p[1] = -7.7;\n    p[2] = 99.0;\n'
+# MC1-67's scalars (the built-ins that write a scalar variable): their own module, the others' layout kept.
+PVARS = '    real d1;\n    real d2;\n    integer t1;\n'
+
+
+def pmodule(body):
+    return HEAD + VARS + PVARS + 'code\n' + body + 'endmodule.\n'
+
+
+CONTACT_STATUS = pmodule(assign('res', ['getcontactstatus(t1)']) + '    res[1] = t1;\n' +
+                         assign('g', ['getcontactrelativeposition(d1, d2)']) + '    rr[0] = d1;\n    rr[1] = d2;\n')
+ORDERS = ['orderwait(2.5, true)', 'orderwait(3.5, false)', 'orderwait(-0.5, true)', 'orderwait(3000000000.0, true)',
+          'ordermoveto(p, true)', 'ordermoveto(p, false)', 'ordermovetoobject(528, true)',
+          'ordermovetoobject(5, false)',
+          'ordermovetoobject(9999, true)', 'ordermovetoobject(-1, false)', 'ordermovetocontact(true)',
+          'ordermovetocontact(false)', 'orderpowerup', 'orderpowerdown', 'orderattackobject(528, 1, 2, 3, true)',
+          'orderattackobject(0, 1, 2, 3, false)', 'orderattackobject(7, 1, 1, 1, true)',
+          'orderattackobject(-1, 4, 5, 6, true)', 'orderattackobject(9999, 0, 0, 0, false)',
+          'orderattackcontact(7, 8, 9, true)', 'orderattackcontact(0, 0, 0, false)', 'orderwithdraw']
 
 CASES = [
     # (name, script, world, how the run ends)
@@ -516,6 +617,126 @@ CASES = [
         (512, 4110, 1), (512, 4111, 1), (512, 4097, 1), (512, 9999, 1), (516, 4108, 1), (9999, 4108, 1),
         (528, 4108, 1), (512, 4115, 1), (529, 4115, 1), (530, 4109, 1))])),
      unit_world(p529_side=1, p529_need_refit=1, p530_side=1), None),
+    # MC1-67's.
+    ('warriors', module(assign('res', [f'selectwarrior({n})' for n in (1, 4, 3, 0, 2, 7, 8, -1, 1, 5)])),
+     pilot_world(), None),
+    ('targets', module(assign('res', [f'gettarget({i})' for i in (-1, 512, 528, 513, 1, 4097, 9999, 514, 529, 530)]) +
+                       calls(['settarget(512, 4097)', 'settarget(1, 528)', 'settarget(-1, -1)', 'settarget(9999, 512)',
+                              'settarget(4097, 512)', 'settarget(500, 9999)', 'settarget(165, 512)']) +
+                       assign('g', [f'gettarget({i})' for i in (512, 513, 514, 528, 529)])),
+     pilot_world(warrior=0, current=512), None),
+    ('target_unit', module(assign('res', ['gettarget(1)', 'gettarget(9999)'])),
+     pilot_world(unit_order=1, cur_group=1), None),
+    ('target_unit_point', module(assign('res', ['gettarget(512)'])), pilot_world(unit_order=1, cur_group=0), None),
+    ('target_no_pilot', module(calls(['x = 3', 'x = gettarget(515)', 'x = 4'])), pilot_world(),
+     ' execHbGetTarget:No pilot in mover! '),
+    ('contacts', module(assign('res', [
+        'getcontacts(a, 2, 3)', 'selectcontact(0, 513)', 'getcontactid', 'selectcontact(7, 512)', 'getcontactid',
+        'selectcontact(0, 9999)', 'selectcontact(0, -1)', 'iscontact(528, 1, false)', 'getcontactid',
+        'iscontact(528, 0, true)', 'iscontact(-1, 0, true)', 'getcontactid', 'iscontact(-1, 1, true)', 'getcontactid',
+        'iscontact(9999, 1, true)', 'getcontactid'])), pilot_world(current=512), None),
+    ('contacts_not_mover', module(assign('res', ['getcontacts(a, 1, 1)', 'selectcontact(0, 512)',
+                                                 'iscontact(512, 1, true)', 'getcontactid'])),
+     pilot_world(current=4097, contact=513), None),
+    ('contacts_clans', module(assign('res', ['getcontacts(g, 0, -1)', 'selectcontact(1, 513)',
+                                             'iscontact(4097, 0, true)'])), pilot_world(current=529), None),
+    ('contact_status', CONTACT_STATUS, pilot_world(current=512, contact=528), None),
+    ('contact_status_untagged', CONTACT_STATUS, pilot_world(current=528, contact=513), None),
+    ('contact_status_two', CONTACT_STATUS, pilot_world(current=513, contact=514), None),
+    ('contact_status_none', CONTACT_STATUS, pilot_world(current=512), None),
+    ('contact_position_no_object', pmodule(assign('g', ['getcontactrelativeposition(d1, d2)']) +
+                                           '    rr[0] = d1;\n    rr[1] = d2;\n'), pilot_world(contact=528), None),
+    ('weapons', module(assign('res', [
+        'getweaponsready(a, 4)', 'getweaponslocked(g, 2)', 'getweaponsinrange(h, 3)', 'getweaponshots(2)',
+        'getweaponshots(-5)', 'getweaponammo(512, 3)', 'getweaponammo(4097, 1)', 'getweaponammo(9999, 1)',
+        'getweaponammo(-1, 1)', 'getweaponammo(513, 16777217)', 'getweaponammo(514, -7)'] +
+        [f'getsensorsworking({i})' for i in (512, 514, 515, 513, 4097, 9999, -1, 1)])),
+     pilot_world(current=512, warrior=0), None),
+    ('weapons_not_mover', module(assign('res', ['getweaponsready(a, 1)', 'getweaponslocked(a, 1)',
+                                                'getweaponsinrange(a, 1)', 'getweaponshots(1)'])),
+     pilot_world(current=4097, warrior=3), None),
+    ('weapons_no_target', module(assign('res', ['getweaponsinrange(a, 1)', 'getweaponsready(a, 0)'])),
+     pilot_world(current=513, warrior=1), None),
+    ('weapons_target_away', module(assign('res', ['getweaponsinrange(m, 5)'])), pilot_world(current=514, warrior=2),
+     None),
+    ('weapons_no_warrior', module(assign('res', ['getweaponsready(a, 2)', 'getweaponsinrange(a, 2)'])),
+     pilot_world(current=512), None),
+    ('weapon_ranges', module(calls(['getweaponranges(512, p)', 'getweaponranges(513, q)', 'getweaponranges(514, u)',
+                                    'getweaponranges(528, v)'])), pilot_world(), None),
+    ('weapon_ranges_other', module(calls(['getweaponranges(4097, p)', 'getweaponranges(9999, q)',
+                                          'getweaponranges(-1, u)', 'getweaponranges(1, v)'])),
+     pilot_world(current=530), None),
+    ('move_goal', module(POSITION + assign('bb', ['hasmovegoal', 'hasmovepath']) + calls(['setmovegoal(3, p)']) +
+                         assign('rr', ['p[0]', 'p[1]', 'p[2]']) +
+                         '    bb[2] = hasmovegoal;\n    bb[3] = hasmovepath;\n'),
+     pilot_world(warrior=0), None),
+    ('move_goal_unset', module(assign('bb', ['hasmovegoal', 'hasmovepath'])), pilot_world(warrior=1), None),
+    ('move_goal_none', module(POSITION + calls(['setmovegoal(260, p)']) + assign('bb', ['hasmovegoal', 'hasmovepath'])
+                              + assign('rr', ['p[2]'])), pilot_world(), None),
+    ('challengers', module(assign('res', [
+        'getchallenger(512)', 'getchallenger(-1)', 'getchallenger(1)', 'getchallenger(4097)', 'getchallenger(9999)',
+        'setchallenger(513, 512)', 'getchallenger(513)', 'setchallenger(4097, 512)', 'setchallenger(512, 5)',
+        'setchallenger(-1, 9999)', 'getchallenger(-1)', 'setchallenger(9999, 512)', 'setchallenger(512, -1)',
+        'getchallenger(512)'])), pilot_world(current=528), None),
+    ('attackers', module('    x = getattackers(a, 5.5);\n' + assign('rr', [
+        'getattackerinfo(528)', 'getattackerinfo(4096)', 'getattackerinfo(512)', 'getattackerinfo(5)',
+        'getattackerinfo(-1)', 'gettimewithoutorders'])), pilot_world(warrior=0), None),
+    ('attackers_none', module('    x = getattackers(a, 1.0);\n' + assign('rr', ['getattackerinfo(528)',
+                                                                             'gettimewithoutorders'])),
+     pilot_world(), None),
+    ('time_without_orders_negative', module(assign('rr', ['gettimewithoutorders'])), pilot_world(warrior=1), None),
+    ('time_without_orders_zero', module(assign('rr', ['gettimewithoutorders'])), pilot_world(warrior=2), None),
+    ('time_without_orders_nan', module(assign('rr', ['gettimewithoutorders'])), pilot_world(warrior=3), None),
+    ('memory', module(calls(['setintegermemory(0, 7)', 'setintegermemory(5, -3)', 'setrealmemory(6, 2.5)',
+                             'setintegermemory(-1, 99)', 'setrealmemory(1766, 1.25)', 'setrealmemory(3, 7.0)']) +
+                      assign('res', [f'getintegermemory({k})' for k in (0, 1, 5, 6, -1, 1766, 2)]) +
+                      assign('rr', [f'getrealmemory({k})' for k in (6, 1766, 0, 2, 9, 3, -1)])),
+     pilot_world(warrior=0), None),
+    ('attack_radius', module(assign('rr', ['setattackradius(120.0)', 'setattackradius(-1.0)', 'setattackradius(0.0)'])),
+     pilot_world(warrior=0), None),
+    ('attack_radius_nan', module(assign('rr', ['setattackradius(5.0)', 'setattackradius(6.0)'])),
+     pilot_world(warrior=3), None),
+    ('alarm', module(assign('res', ['getalarmtriggers(a)', 'getalarmtriggers(g)'])), pilot_world(warrior=0, alarm=7),
+     None),
+    ('alarm_none', module(assign('res', ['getalarmtriggers(a)'])), pilot_world(alarm=-2), None),
+    ('tac_orders', pmodule(assign('res', [
+        'gettacorder(512, d1, a)', 'getlasttacorder(-1, d2, g)', 'gettacorder(1, d1, h)', 'gettacorder(4097, d1, h)',
+        'gettacorder(515, d1, h)', 'gettacorder(9999, d1, h)', 'getlasttacorder(529, d1, m)']) +
+        '    rr[0] = d1;\n    rr[1] = d2;\n'), pilot_world(current=528), None),
+    ('orders', module(POSITION + assign('res', ORDERS)), pilot_world(warrior=0, current=512, contact=528, origin=3),
+     None),
+    ('orders_unit', module(POSITION + assign('res', [o for o in ORDERS if not o.startswith('orderwait')])),
+     pilot_world(unit_order=1, cur_group=33, contact=513, origin=2), None),
+    ('orders_unit_wait', module(calls(['x = 5', 'x = orderwait(1.0, true)', 'x = 6'])),
+     pilot_world(unit_order=1, cur_group=0), ' Team orderwait needs support '),
+    ('orders_none', module(POSITION + assign('res', ORDERS)), pilot_world(), None),
+    ('withdraw_unit_none', module(assign('res', ['orderwithdraw', 'orderwithdraw'])), pilot_world(unit_order=1), None),
+    ('radio', module(calls([f'setradio({n}, {v})' for n, v in (
+        (1, 'false'), (-1, 'false'), (3, 'true'), (7, 'true'), (2, 'true'), (5, 'false'), (9, 'true'), (6, 'false'),
+        (0, 'true'))]) + assign('res', [f'playspeech({n}, {m})' for n, m in (
+            (1, 10), (-1, 11), (3, 12), (9, 13), (5, 14), (7, -1), (0, 2))])), pilot_world(warrior=2), None),
+    ('radio_warrior', module(calls(['setradio(-1, true)']) + assign('res', ['playspeech(-1, 1)'])),
+     pilot_world(warrior=1), None),
+    ('radio_no_warrior', module(calls(['setradio(-1, false)']) + assign('res', ['playspeech(-1, 1)'])),
+     pilot_world(), None),
+    ('refit_elementals', module(calls(['orderrefit(512, 1)', 'orderrefit(4097, 2)', 'orderrefit(9999, 1)',
+                                       'orderrefit(-1, 4)', 'orderdeployelementals(5)', 'orderloadelementals(514)'])),
+     pilot_world(current=514), None),
+    ('load_elementals', module(calls(['orderloadelementals(514)', 'orderloadelementals(530)',
+                                      'orderloadelementals(512)',
+                                      'orderloadelementals(9999)', 'orderdeployelementals(1)', 'orderrefit(512, 1)'])),
+     pilot_world(current=515, p515_pilot=6), None),
+    ('load_elementals_no_pilot', module(calls(['orderloadelementals(514)', 'orderrefit(512, 1)'])),
+     pilot_world(current=515), None),
+    ('deploy_no_carrier', module(calls(['orderdeployelementals(2)', 'orderrefit(512, 3)'])), pilot_world(current=530),
+     None),
+    ('elementals_none', module(calls(['orderdeployelementals(2)', 'orderloadelementals(514)', 'orderrefit(512, 3)'])),
+     pilot_world(), None),
+    ('visual_range', module(assign('rr', [f'getvisualrange({i})' for i in (512, 513, 1, 4097, 9999, -1, 528, 0)])),
+     pilot_world(current=513), None),
+    ('sort_weapons', module(calls(['sortweapons(a, 1, 2)', 'sortweapons(g, -1, 0)'])), pilot_world(current=512), None),
+    ('sort_weapons_not_mover', module(calls(['sortweapons(a, 1, 2)'])), pilot_world(current=4097), None),
+    ('sort_weapons_none', module(calls(['sortweapons(a, 1, 2)'])), pilot_world(), None),
 ]
 # The built-ins no key reaches, each run in place of a reachable one of its shape: (name, script, world, the
 # original's built-in jumped from, the one it runs, the key, the port's preserved address or 0 with the key it
@@ -568,6 +789,10 @@ class Game(AblRun):
             raise Fail(f'the built-ins run for real: the test\'s {sorted(map(hex, real_keys))}, '
                        f'the port\'s {sorted(map(hex, port_keys))}')
         p.probe_ag_real()
+        # Each of the original's built-ins counted as it runs: every one must have run by the end.
+        self.ran = set()
+        for address in REAL:
+            o.uc.hook_add(UC_HOOK_CODE, lambda uc, at, size, data: self.ran.add(at), begin=address, end=address)
         self.log = []
         self.float_slot = o.alloc(4)
         self.answers, self.part_of, self.deleted = {}, {0: 0}, set()
@@ -773,7 +998,8 @@ class Game(AblRun):
             return self.put_movers(self.world['rosters'].get(t, []), o.arg(0))
         o.stub_import(tvt + 0xc, roster, 4)
         o.stub_import(tvt + 0x2c, lambda o: entry(L_TEAM_SCAN, self.team_addrs.index(o.ecx)), 0)
-        self.pilot_addrs = [o.alloc(0x40) for _ in range(16)]
+        self.pilot_addrs = [o.alloc(PILOT_SIZE) for _ in range(16)]
+        self.radio_addrs = [o.alloc(0x10) for _ in range(16)]
         o.stub_function(GROUP_STATUS, lambda o: entry(L_GROUP_STATUS, self.group_of[o.ecx] // 32,
                                                       self.group_of[o.ecx] % 32, o.arg(0)), 4)
         o.stub_function(TEAM_STATUS, lambda o: entry(L_TEAM_STATUS, self.team_addrs.index(o.ecx), o.arg(0)), 4)
@@ -856,6 +1082,212 @@ class Game(AblRun):
         o.u32(THE_INTERFACE, o.alloc(0x10))
         o.u32(LAND, o.alloc(0x10))
         self.sound_system = o.alloc(0x10)
+        self.pilot_stubs()
+
+    def team_index(self, addr):
+        return self.team_addrs.index(addr) if addr in self.team_addrs else (-1 if addr == 0 else -2)
+
+    def group_key(self, addr):
+        return self.group_of.get(addr, -1 if addr == 0 else -2)
+
+    def vector(self, o, k):
+        """A vector_3d passed by value from stack argument k: its three words."""
+        return o.arg(k), o.arg(k + 1), o.arg(k + 2)
+
+    def pilot_stubs(self):
+        """MC1-67's: the pilots', the groups', the movers', the teams' and the sensors' functions (each answering as
+        tests/probe_ablgame.cpp's hooks do), the objects' getContactType and relFacingTo, Assert."""
+        o, entry, vt = self.o, self.entry, self.obj_vtable
+        part = lambda addr: self.part_of.get(addr, -1)  # noqa: E731
+        pilot = self.pilot_index
+
+        def a(o):
+            return self.answers[o.ecx]
+
+        def contact_type(o):
+            x = a(o)
+            entry(0x9c, x['part'], o.arg(0))
+            o.u32(o.arg(1), x['tagged'] & M32)
+            return x['ctype']
+        o.stub_import(vt + 0x9c, contact_type, 8)
+
+        def facing(o, arg):
+            entry(0xe8, a(o)['part'], *(arg(k) for k in range(4)))
+            return a(o)['facing']
+        o.u32(vt + 0xe8, self.float_code(facing, 16))
+
+        def assert_(o):
+            if o.arg(0):
+                return 0
+            code = o.arg(1)
+            m1, m2 = (self.text(o.arg(k)) if o.arg(k) else None for k in (2, 3))
+            line = f'{code:08X} - {m1}' if m1 is not None and len(m1) < 0xf9 else ''
+            if m1 is not None and m2 is not None and len(m1) + len(m2) < 0xf9:
+                line += m2
+            raise Stop(1, line)
+        o.stub_function(ASSERT, assert_)
+
+        # The pilots'.
+        def last_target(o):
+            entry(L_LAST_TARGET, pilot(o.ecx))
+            k = pilot(o.ecx) - 100
+            return self.targets.get(k, 0) if o.ecx else 0
+        o.stub_function(LAST_TARGET, last_target, 0)
+
+        def set_target(o):
+            entry(L_SET_TARGET, pilot(o.ecx), part(o.arg(0)))
+            self.targets[pilot(o.ecx) - 100] = o.arg(0)
+        o.stub_function(SET_TARGET, set_target, 4)
+
+        def set_move_goal(o):
+            how, v, obj = o.arg(0), o.arg(1), o.arg(2)
+            entry(L_SET_MOVE_GOAL, pilot(o.ecx), how, *struct.unpack('<3I', o.read(v, 12)), part(obj))
+            o.u32(v + 8, bits(float(how & 0xff)))
+            return 0
+        o.stub_function(SET_MOVE_GOAL, set_move_goal, 12)
+
+        def move_path(o):
+            entry(L_MOVE_PATH, pilot(o.ecx))
+            return o.ecx if o.r32(o.ecx + 0x1e50) else 0
+        o.stub_function(MOVE_PATH, move_path, 0)
+
+        def attacker_info(o):
+            entry(L_ATTACKER_INFO, pilot(o.ecx), o.arg(0))
+            return self.attacker_recs.get((pilot(o.ecx) - 100, o.arg(0)), 0)
+        o.stub_function(ATTACKER_INFO, attacker_info, 4)
+
+        def attackers(o):
+            entry(L_ATTACKERS, pilot(o.ecx), o.arg(0), o.arg(1))
+            o.u32(o.arg(0), pilot(o.ecx) + 50)
+            return 1
+        o.stub_function(ATTACKERS, attackers, 8)
+
+        def alarm(o):
+            entry(L_ALARM, pilot(o.ecx), o.arg(0), o.arg(1))
+            o.u32(o.arg(1), (o.arg(0) + 1) & M32)
+            return 2
+        o.stub_function(ALARM, alarm, 8)
+        o.stub_function(RADIO_MSG, lambda o: entry(L_RADIO_MSG, pilot(o.ecx), o.arg(0), o.arg(1)), 8)
+
+        def tac_params(o):
+            k, offset = next(((k, o.ecx - b) for k, b in enumerate(self.pilot_addrs) if o.ecx - b in (0x94c, 0x814)),
+                             (-1, 0))
+            entry(L_TAC_PARAMS, 100 + k if k >= 0 else -2, offset, o.arg(0), o.arg(1))
+            o.u32(o.arg(1), offset)
+            o.u32(o.arg(0), bits(1.5))
+            return offset & 0xff
+        o.stub_function(TAC_PARAMS, tac_params, 8)
+
+        def order(code, pops, answer, objects=(), vector=None):
+            def stub(o):
+                values = []
+                k = 0
+                while k < pops // 4:
+                    if k == vector:
+                        values += self.vector(o, k)
+                        k += 3
+                        continue
+                    values.append(part(o.arg(k)) if k in objects else o.arg(k))
+                    k += 1
+                entry(code, pilot(o.ecx) if code < L_GROUP_MOVE_POINT else self.group_key(o.ecx), *values)
+                return answer(values) & M32
+            return stub
+        o.stub_function(ORDER_WAIT, order(L_ORDER_WAIT, 16, lambda v: v[2] + 1), 16)
+        o.stub_function(ORDER_MOVE_POINT, order(L_ORDER_MOVE_POINT, 32, lambda v: 5, vector=3), 32)
+        o.stub_function(ORDER_MOVE_OBJECT, order(L_ORDER_MOVE_OBJECT, 24, lambda v: v[3] & 7, objects=(3,)), 24)
+        o.stub_function(ORDER_POWER_UP, order(L_ORDER_POWER_UP, 8, lambda v: 11), 8)
+        o.stub_function(ORDER_POWER_DOWN, order(L_ORDER_POWER_DOWN, 8, lambda v: 12), 8)
+        o.stub_function(ORDER_ATTACK, order(L_ORDER_ATTACK, 32, lambda v: 13, objects=(2,)), 32)
+        o.stub_function(ORDER_WITHDRAW, order(L_ORDER_WITHDRAW, 20, lambda v: 14, vector=2), 20)
+        o.stub_function(ORDER_REFIT, order(L_ORDER_REFIT, 12, lambda v: 15, objects=(1,)), 12)
+        o.stub_function(ORDER_LOAD, order(L_ORDER_LOAD, 12, lambda v: 16, objects=(1,)), 12)
+        o.stub_function(ORDER_DEPLOY, order(L_ORDER_DEPLOY, 8, lambda v: 17), 8)
+
+        # The groups'.
+        def point_pilot(o):
+            key = self.group_key(o.ecx)
+            entry(L_POINT_PILOT, key)
+            k = self.world['points'].get(key, -1)
+            return self.pilot_addrs[k] if k >= 0 else 0
+        o.stub_function(POINT_PILOT, point_pilot, 0)
+        o.stub_function(GROUP_MOVE_POINT, order(L_GROUP_MOVE_POINT, 24, lambda v: 21, vector=2), 24)
+        o.stub_function(GROUP_MOVE_OBJECT, order(L_GROUP_MOVE_OBJECT, 16, lambda v: 22, objects=(2,)), 16)
+        o.stub_function(GROUP_POWER_DOWN, order(L_GROUP_POWER_DOWN, 4, lambda v: 23), 4)
+        o.stub_function(GROUP_POWER_UP, order(L_GROUP_POWER_UP, 4, lambda v: 24), 4)
+        o.stub_function(GROUP_ATTACK, order(L_GROUP_ATTACK, 28, lambda v: 25, objects=(1,)), 28)
+        o.stub_function(GROUP_WITHDRAW, order(L_GROUP_WITHDRAW, 16, lambda v: 26, vector=1), 16)
+
+        # The movers'.
+        def visual(o, arg):
+            entry(L_VISUAL_RANGE, a(o)['part'])
+            return a(o)['visual']
+        self.jump(VISUAL_RANGE, self.float_code(visual, 0))
+
+        def set_challenger(o):
+            entry(L_SET_CHALLENGER, a(o)['part'], part(o.arg(0)))
+            a(o)['challenger'] = part(o.arg(0))
+        o.stub_function(SET_CHALLENGER, set_challenger, 4)
+
+        def challenger(o):
+            entry(L_CHALLENGER, a(o)['part'])
+            c = a(o)['challenger']
+            return self.addr_of.get(c, 0) if c else 0
+        o.stub_function(CHALLENGER, challenger, 0)
+
+        def weapons(slot, add, pops):
+            def stub(o):
+                entry(slot, a(o)['part'], *(o.arg(k) for k in range(pops // 4)))
+                return (o.arg(1) + add) & M32
+            o.stub_import(vt + slot, stub, pops)
+        weapons(0x298, 1, 8)
+        weapons(0x29c, 2, 8)
+        weapons(0x2a0, 3, 12)
+
+        def shots(o):
+            entry(0x2a4, a(o)['part'], o.arg(0))
+            return (s32(o.arg(0)) * 2 + 1) & M32
+        o.stub_import(vt + 0x2a4, shots, 4)
+
+        def optimal(o):
+            entry(0x2b8, a(o)['part'], part(o.arg(0)))
+            a(o)['fire1'] = a(o)['optimal']
+            return 0
+        o.stub_import(vt + 0x2b8, optimal, 4)
+
+        def fire_range(o, arg):
+            which = s32(arg(0))
+            entry(0x2c0, a(o)['part'], arg(0))
+            return a(o)['fire1'] if which == -1 else a(o)['fire2'] if which == -2 else 0
+        o.u32(vt + 0x2c0, self.float_code(fire_range, 4))
+
+        def sort_weapons(o):
+            entry(0x2fc, a(o)['part'], o.arg(0), o.arg(2), o.arg(3), o.arg(4))
+            return 0
+        o.stub_import(vt + 0x2fc, sort_weapons, 20)
+
+        # The teams' and the sensors'.
+        tvt = self.o.r32(self.team_addrs[0])
+
+        def team_contacts(o):
+            entry(L_TEAM_CONTACTS, self.team_index(o.ecx), part(o.arg(0)), o.arg(1), o.arg(2), o.arg(3))
+            return (o.arg(2) + o.arg(3)) & M32
+        o.stub_import(tvt + 0x24, team_contacts, 16)
+
+        def team_contact_type(o):
+            entry(L_TEAM_CONTACT_TYPE, self.team_index(o.ecx), part(o.arg(0)))
+            return part(o.arg(0)) & 1
+        o.stub_import(tvt + 0x28, team_contact_type, 4)
+
+        def team_is_contact(o):
+            entry(L_TEAM_IS_CONTACT, self.team_index(o.ecx), part(o.arg(0)), o.arg(1))
+            return (part(o.arg(0)) + o.arg(1)) & 1
+        o.stub_function(TEAM_IS_CONTACT, team_is_contact, 8)
+
+        def sensor_enabled(o):
+            k = self.sensor_ids.get(o.ecx, 0)
+            entry(L_SENSOR_ENABLED, k)
+            return k & 1
+        o.stub_function(SENSOR_ENABLED, sensor_enabled, 0)
 
     # Stand-ins.
     def float_code(self, fn, pops):
@@ -938,7 +1370,7 @@ class Game(AblRun):
         o.write(CREATED_ROSTER, b''.join(struct.pack('<ii', *r) for r in roster))
         o.u32(CREATOR_PART, w['creator'])
         for k, status in enumerate(w['pilots']):
-            o.write(self.pilot_addrs[k], bytes(0x40))
+            o.write(self.pilot_addrs[k], bytes(PILOT_SIZE))
             o.u32(self.pilot_addrs[k] + 0x34, status)
         ints = [w['commanders'], w['fire_word'], w['network'], w['sound'], w['allies'], w['home'], w['creator']]
         ints += w['numbers'] + w['enemies']
@@ -1026,6 +1458,47 @@ class Game(AblRun):
         current = self.addr_of[w['current']] if w['current'] else 0
         o.u32(CUR_OBJECT, current)
         p.probe_ag_current(self.port_of[w['current']] if w['current'] else None)
+        self.set_pilots(w)
+
+    def set_pilots(self, w):
+        """MC1-67's: the pilots' vehicles, radios and targets, getAttackerInfo's records, the groups' point pilots,
+        the master components, the selections and the orders' globals."""
+        o, p = self.o, self.probe
+        self.targets = {}
+        for k in range(16):
+            vehicle, radio, target = w['vehicles'].get(k, 0), w['radios'].get(k, -1), w['targets'].get(k, 0)
+            o.u32(self.pilot_addrs[k] + 0x64, self.addr_of[vehicle] if vehicle else 0)
+            o.write(self.radio_addrs[k], bytes(0x10))
+            o.u32(self.radio_addrs[k] + 0xc, 1 if radio < 0 else radio)
+            o.u32(self.pilot_addrs[k] + 0x1e4c, self.radio_addrs[k] if radio >= 0 else 0)
+            self.targets[k] = self.addr_of[target] if target else 0
+            p.probe_ag_pilot_links(k, self.port_of[vehicle] if vehicle else None, radio,
+                                   self.port_of[target] if target else None)
+        self.attacker_recs = {}
+        for (k, attacker), time in w['attacker_times'].items():
+            rec = o.alloc(8)
+            o.write(rec, struct.pack('<2I', attacker & M32, time))
+            self.attacker_recs[(k, attacker & M32)] = rec
+            p.probe_ag_attacker(k, attacker & M32, s32(time))
+        for key, k in w['points'].items():
+            p.probe_ag_point(key, k)
+        masters = w['masters']
+        table = o.alloc(0x84 * max(1, len(masters)))
+        o.write(table, bytes(0x84 * max(1, len(masters))))
+        for i, r in enumerate(masters):
+            o.u32(table + 0x84 * i + 0x6c, r)
+        o.u32(MASTER_LIST, table if masters else 0)
+        o.u32(NUM_MASTERS, len(masters))
+        p.probe_ag_masters((I32 * max(1, len(masters)))(*[s32(r) for r in masters]), len(masters))
+        o.u32(CUR_WARRIOR, self.pilot_addrs[w['warrior']] if w['warrior'] >= 0 else 0)
+        o.u32(CUR_GROUP, self.group_addrs[w['cur_group']] if w['cur_group'] >= 0 else 0)
+        o.u32(CUR_CONTACT, self.addr_of[w['contact']] if w['contact'] else 0)
+        o.u32(IS_UNIT_ORDER, w['unit_order'])
+        o.u32(CUR_ALARM, w['alarm'] & M32)
+        o.u32(TAC_ORDER_ORIGIN, w['origin'] & M32)
+        o.u32(SCENARIO_TIME, w['time'])
+        p.probe_ag_selected(w['warrior'], w['cur_group'], self.port_of[w['contact']] if w['contact'] else None,
+                            w['unit_order'], s32(w['alarm']), s32(w['origin']), s32(w['time']))
 
     def set_field(self, addr, offset, kind, values):
         """A field of an object on both sides (tests/probe_ablgame.cpp's probe_ag_field)."""
@@ -1079,6 +1552,11 @@ class Game(AblRun):
             ptr = self.port_of[values[0]]
         elif kind == SOMETHING:
             o.u32(addr + offset, self.tactical_map)
+        elif kind == INVENTORY:
+            put = o.alloc(0x1c * len(values) + 0x1c)
+            o.write(put, bytes(0x1c * len(values) + 0x1c))
+            for i, v in enumerate(values):
+                o.write(put + 0x1c * i, bytes([v & 0xff]))
         elif kind == SALVAGE:
             head = 0
             for i in reversed(range(len(values) // 2)):
@@ -1179,11 +1657,25 @@ class Game(AblRun):
                 if want != list(buf[:k]):
                     raise Fail(f'{what}: object {x["part"]}\'s field +{offset:#x} (kind {kind}): original {want}, '
                                f'port {list(buf[:k])}')
+        # The pilots' blocks (but their vehicles' and radios' pointers), their radios, the selections.
+        block = (I32 * (PILOT_SIZE // 4))()
         for k in range(16):
-            for offset in (0x18, 0x2c, 0x34):
-                a, b = s32(o.r32(self.pilot_addrs[k] + offset)), p.probe_ag_pilot_word(k, offset)
-                if a != b:
-                    raise Fail(f'{what}: pilot {k}\'s +{offset:#x}: original {a:#x}, port {b:#x}')
+            radio = p.probe_ag_pilot_block(k, block)
+            want = list(struct.unpack(f'<{PILOT_SIZE // 4}i', o.read(self.pilot_addrs[k], PILOT_SIZE)))
+            for offset in (0x64, 0x1e4c):
+                want[offset // 4] = 0
+            if want != list(block):
+                at = next(i for i in range(PILOT_SIZE // 4) if want[i] != block[i])
+                raise Fail(f'{what}: pilot {k}\'s +{4 * at:#x}: original {want[at]:#x}, port {block[at]:#x}')
+            addr = o.r32(self.pilot_addrs[k] + 0x1e4c)
+            mine = s32(o.r32(addr + 0xc)) if addr else -1
+            if mine != radio:
+                raise Fail(f'{what}: pilot {k}\'s radio: original {mine}, port {radio}')
+        got = (I32 * 2)()
+        p.probe_ag_selection(got)
+        want = [self.pilot_index(o.r32(CUR_WARRIOR)), self.part_of.get(o.r32(CUR_CONTACT), -1)]
+        if want != list(got):
+            raise Fail(f'{what}: CurWarrior and CurContact: original {want}, port {list(got)}')
         return len(orig)
 
 
@@ -1246,14 +1738,16 @@ def main():
             t.compare(f'{name}: at the stop')
             calls += t.compare_world(f'{name}: at the stop')
             t.after_stop()
+        never = sorted(set(REAL) - t.ran - {HB_STOP_MUSIC})
+        if never:
+            raise Fail(f'the original\'s built-ins no script ran: {", ".join(map(hex, never))}')
     except Fail as e:
         finish(False, f'FAIL: {e}')
     os.chdir(t.folder.parent)
     shutil.rmtree(t.folder, ignore_errors=True)
-    # (stopmusic is the one left: no script can call it, the compiler rejects it every way, docs/discoveries.md)
     # The two keys no script runs right (setpilotwounds's 0x95, getsalvage's 0xa6) run in REDIRECTS' cases.
-    finish(True, f'ok: {len(cases)} scripts reaching {len(REAL) - 2} of the {len(REAL)} built-ins with keys, the other '
-                 f'two and the {len(PRESERVED)} with none in other built-ins\' places, {calls} calls into the world, '
+    finish(True, f'ok: {len(cases)} scripts running every one of the {len(REAL)} built-ins with keys but stopmusic '
+                 f'(two in other built-ins\' places) and the {len(PRESERVED)} with none, {calls} calls into the world, '
                  f'each ending as the original does, everything compared; {len(FAULTS)} calling getsalvage by name, '
                  f'stopped where the original faults ({t.calls} calls)')
 

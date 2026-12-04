@@ -209,8 +209,8 @@ says "Way too many syntax errors" and ends ABL.
 MC1-50 ports the run side: Ablexec's run half (the stack and the code stream), Ablxexpr (expressions), Ablxstmt
 (statements and calls) and Ablxstd's dispatcher with the 31 built-ins that need none of the game's objects. The
 130 game built-ins (units, groups, orders, the map) are in `src/abl/ablxgame.cpp`, in three stories (below, "The
-game's built-ins"); one not ported yet is a null entry in `ablGameRoutines`, which stops with a Fatal if a script
-reaches it. The debugger (`abl\Abldbug`) is MC1-55.
+game's built-ins"), all ported with MC1-67; a null entry in `ablGameRoutines` (only a test sets one) stops with a
+Fatal if a script reaches it. The debugger (`abl\Abldbug`) is MC1-55.
 
 The game runs its modules each frame: `Scenario::run` executes the mission's script, `MechWarrior::runBrain` each
 pilot's brain, and `checkAlarms` finds a brain's handler for an alarm (`findFunction` with the alarm's name, one of
@@ -353,6 +353,19 @@ called ("preserved", `ablPreservedGameRoutines`): `SetBRValue` (0x006333d0, for 
 a key with no built-in), `GetMaxArmor` (0x006334e0, `getmaxarmor`'s 0x92 likewise) and `GetMaxDmg` (0x006339e0:
 `getobjectmaxdmg` is 0x98, which runs `GetObjDmgPts`).
 
+MC1-67's 46, the pilots' orders, targets and radio. Most work on the selected pilot (`CurWarrior`: the brain's own
+pilot while it runs, or `selectwarrior`'s), or in a unit's orders (`IsUnitOrder`) on the selected group
+(`CurGroup`): `selectwarrior`; the contacts `getcontacts`, `selectcontact`, `getcontactid`, `iscontact`,
+`getcontactstatus`, `getcontactrelativeposition`; the targets `gettarget`, `settarget`, `getchallenger`,
+`setchallenger`, `getattackers`, `getattackerinfo`; the weapons `getweaponsready`, `getweaponslocked` and
+`getweaponsinrange` (one function, `GetWeapons`, telling them apart by the key it was called by), `getweaponshots`,
+`getweaponranges`, `sortweapons`, `getweaponammo`, `getsensorsworking`, `getvisualrange`; the memory cells
+`getintegermemory`, `getrealmemory`, `setintegermemory`, `setrealmemory`, and `setattackradius`; the orders' state
+`gettimewithoutorders`, `getalarmtriggers`, `setmovegoal`, `hasmovegoal`, `hasmovepath`, `gettacorder`,
+`getlasttacorder`; the orders `orderwait`, `ordermoveto`, `ordermovetoobject`, `ordermovetocontact`,
+`orderpowerup`, `orderpowerdown`, `orderattackobject`, `orderattackcontact`, `orderwithdraw`, `orderrefit`,
+`orderloadelementals`, `orderdeployelementals`; and the radio `setradio`, `playspeech`.
+
 ### The hooks
 
 The calls into classes not ported yet go through `ablGameHooks` (`src/abl/ablgame.h`); unset, each answers as a
@@ -371,15 +384,24 @@ unset; the tests set them to record.
 | `playABLDigitalMusic`, `stopABLMusic`, `playABLSFX`, `playABLVideo`, `playBettySample` | `soundSystem`'s (0x0073af60 to 0x0073b000, 0x0073a5d0) | real already |
 | `addTimer`, `removeTimer` | `aSystem::AddTimer` (0x00615530), `RemoveTimer` (0x006155f0) | real already |
 | `terrainElevation`, `markRadiusSeen` | `Terrain::getTerrainElevation` (0x0073c340), `markRadiusSeen` (0x0073c600) | real already |
-| `classField` | the fields of the object classes not ported yet that MC1-66's built-ins read and write, by their offset in the original's object: a mech's and a vehicle's armor (+0x10c, its count +0x110) and body (+0xf8, +0xfc), speeds (+0x144, +0x148) and sensor (+0x128), a vehicle's capture flag (+0x8c4), a building's appearance (+0x88), sensor, flags, prisoners and name, a gate's locks (+0xd8, +0xdc), a train's car (+0xd0), a terrain piece's kind (+0x4c), a repair bay's (+0x12c to +0x134) | each class's story (not cut yet) |
-| `pilotField` | `MechWarrior`'s fields: its id (+0x18), wounds (+0x2c) | the pilots (not cut yet) |
+| `classField` | the fields of the object classes not ported yet that MC1-66's built-ins read and write, by their offset in the original's object: a mech's and a vehicle's armor (+0x10c, its count +0x110) and body (+0xf8, +0xfc), speeds (+0x144, +0x148) and sensor (+0x128), a vehicle's capture flag (+0x8c4), a building's appearance (+0x88), sensor, flags, prisoners and name, a gate's locks (+0xd8, +0xdc), a train's car (+0xd0), a terrain piece's kind (+0x4c), a repair bay's (+0x12c to +0x134); MC1-67's: a mover's inventory (+0x114, 0x1c bytes an item, its master component first) and current weapon (+0x141), a vehicle's elementals (+0x8e8) | each class's story (not cut yet) |
+| `pilotField` | `MechWarrior`'s fields: its id (+0x18), wounds (+0x2c); MC1-67's: its vehicle (+0x64), last orders' time (+0x124), attack radius (+0x2bc), memory cells (+0x2c0 on), move goal (+0xda4, +0xdc8), radio (+0x1e4c) | the pilots (not cut yet) |
+| `lastTarget`, `setCurrentTarget`, `setMoveGoal`, `movePath`, `attackerInfo`, `attackers`, `alarmTriggers`, `radioMessage` | `MechWarrior::getLastTarget` (0x006a3180), `setCurrentTarget` (0x006a32e0), `setMoveGoal` (0x006a3410), `getMovePath` (0x006a3700), `getAttackerInfo` (0x006a30c0), `getAttackers` (0x006a3100), `getAlarmTriggers` (0x006a7410), `radioMessage` (0x006a2280) | the pilots (not cut yet) |
+| `orderWait`, `orderMoveToPoint`, `orderMoveToObject`, `orderPowerUp`, `orderPowerDown`, `orderAttackObject`, `orderWithdraw`, `orderRefit`, `orderLoadIntoCarrier`, `orderDeployElementals` | `MechWarrior`'s orders, 0x006a8630 to 0x006aa9a0, with the original's arguments | the pilots (not cut yet) |
+| `tacOrderParams` | `TacticalOrder::getParamData` (0x006c5830) on the pilot's current order (+0x94c) or last (+0x814) | the pilots' orders (not cut yet) |
+| `pointPilot`, `groupMoveToPoint`, `groupMoveToObject`, `groupPowerDown`, `groupPowerUp`, `groupAttackObject`, `groupWithdraw` | `MoverGroup::getPointPilot` (0x00667960) and its orders (0x006686f0 to 0x00668a70) | the commanders and their groups (not cut yet) |
+| `visualRange`, `challenger`, `setChallenger`, `weaponsReady`, `weaponsLocked`, `weaponsInRange`, `weaponShots`, `calcOptimalRange`, `fireRange`, `sortWeapons` | `Mover::getVisualRange` (0x00688040), `getChallenger` (0x00688060), `setChallenger` (0x00688050); the movers' vtable +0x298, +0x29c, +0x2a0, +0x2a4, +0x2b8, +0x2c0, +0x2fc | the movers (not cut yet) |
+| `teamContacts`, `teamContactType`, `teamIsContact` | `Team`'s vtable +0x24 and +0x28, `Team::isContact` (0x00697670) | the teams (not cut yet) |
+| `sensorEnabled` | `SensorSystem::enabled` (0x00658fa0), on a mover's sensor (+0x128) | the sensors (not cut yet) |
 | `needsRefit`, `orderCapture`, `orderGetFixed` | `Mover::needsRefit` (slot 0x2f8), `MechWarrior::orderCapture` (0x006aab20), `orderGetFixed` (0x006aa630) | the movers, the pilots (not cut yet) |
 | `scenarioWarriors` | `Scenario`'s pilots (+0x218, their count +0x214) | the scenario (not cut yet) |
 | `addSalvage`, `removeSalvage` | `TacticalMap::AddSalvage` (0x00745b00), `RemoveSalvage` (0x00745be0) | the tactical map (not cut yet) |
 
 The globals those classes own sit in `ablgame.h` until their stories: `moverList` (Mover.obj's, 0x007d82b8),
 `WeaponRange` (0x00791888), `alliedTeam` (0x007e493c), `createdPartRoster` and `currentCreatorPart` (Scenario.obj's,
-0x00808ca8, 0x00809438). The strike counts are read through `artilleryHooks.strikesLeft` (MC1-63).
+0x00808ca8, 0x00809438), and `CurAlarm` (0x007d86b8, the alarm a pilot's brain runs for). The strike counts are
+read through `artilleryHooks.strikesLeft` (MC1-63). The weapons' ranges come from `MasterComponentList` (MC1-62).
+`TacOrderOrigin` (ABL's, 0x0078d324) says who gives the power orders.
 
 ### What the original does that a script might not expect
 
@@ -431,6 +453,31 @@ MC1-66's:
   the stack held (FIX (A): nothing).
 - `damageobject` on an attacker that isn't there gives -1; on a network game's client it does nothing but answer.
 
+MC1-67's:
+
+- `orderwithdraw` pushes two words and uses one: each call leaves a word on ABL's stack. `gettacorder` and
+  `getlasttacorder` never pop the object's id: a word each call, under their answer.
+- In a unit's orders `gettarget` answers the group's point pilot's target, whatever the argument; `orderwait` stops
+  the game (" Team orderwait needs support "); `ordermovetoobject` and `ordermovetocontact` give the group 1 for
+  the flag, whatever the script passed.
+- `gettarget` on a mover with no pilot stops the game with an assert the release build keeps
+  (" execHbGetTarget:No pilot in mover! ").
+- `orderwait` rounds the seconds to nearest with ties to even (2.5 is 2, 3.5 is 4): the original adds 1.5 * 2^52
+  and keeps the double's low word, so past 2^31 it wraps.
+- `getweaponsready`, `getweaponslocked` and `getweaponsinrange` all ask the pilot for its last target first; only
+  `getweaponsinrange` uses it (its distance; -1 with none).
+- `getweaponranges` works the fire range out again (`calcOptimalRange`) when it is -1, and when it is NaN: the
+  x87's compare sets the "equal" flag for an unordered pair.
+- `getweaponammo` passes the count through a real: past 16,777,216 it rounds.
+- The memory cells take any index, from the pilot's +0x2c0: integer and real cells are the same words, and cell -1
+  is the attack radius (`setattackradius`'s); others land on the rest of the pilot (its vehicle at -151, its radio
+  at 1763). Past the pilot's 0x1e5c bytes the port reads 0 and writes nothing, `FIX (A)`.
+- `selectcontact` never reads its first argument (it runs it).
+- `getvisualrange` on anything not a mover answers the argument's own bits as a real (4097 is about 5.7e-42).
+- `getattackerinfo` gives a million seconds for an attacker that never attacked; `gettimewithoutorders` gives 0
+  when the pilot's orders time is below 0 or NaN.
+- `hasmovepath` is true only with a path and no goal set.
+
 ### Tests
 
 `tests/differential/test_abl_game.py` (`diff_abl_game`): 40 hand-written scripts, each compiled in a session of
@@ -442,8 +489,7 @@ being tested run for real on both sides (`AblRun(real=...)` leaves them unpatche
 `diff_abl_run`'s stand-ins. After each run: every call into the world in order with its arguments (each virtual
 call by its vtable slot and the object's part id), the selected object, `moverList`, the strikes,
 `createdPartRoster`, each object's awake and side, every ABL global and the three heaps byte for byte. It reaches
-46 of the 47 (all but `stopmusic`, which no script can call). MC1-67 adds its scripts and world calls to the same
-harness.
+46 of the 47 (all but `stopmusic`, which no script can call).
 
 MC1-66 added 39 scripts and more world: the movers' armor, body, speeds and sensors, the pilots' ids and wounds, a
 second building, a turret, a gate, train cars, terrain pieces of each kind, repair bays, the scenario's pilots, the
@@ -460,6 +506,20 @@ runtime error); the stand-ins' calls, every ABL global and the heaps compared at
 `abl_getsalvage_by_name_stops_the_script` (`tests/test_abl_getsalvage.cpp`) runs the port's side under the
 address sanitizer. Not compared: what the original does with no mover selected for
 `ordercapture`, and `getunitstatus` for a class it doesn't know (both read the stack's leftovers, FIX (A)).
+
+MC1-67 added 52 scripts (`pilot_world`) and more world: the pilots' vehicles, radios, targets, attackers, memory
+cells, move goals and orders' times; the movers' fire ranges, current weapons and inventories, contact types,
+facings, visual ranges and challengers; the groups' point pilots; the master components; the scenario's clock; and
+the stand-ins for the pilots' and groups' orders, the teams' contacts and the sensors. Each built-in runs through
+each of its paths: a pilot's and a unit's orders, each kind of object, nothing selected where the original doesn't
+crash, and the stop where it stops the game. After each run also each pilot's block whole (but its vehicle and
+radio pointers), each radio's on or off, `CurWarrior` and `CurContact`. A code hook on each of the original's
+built-ins checks that every one ran (all 127 with keys but `stopmusic`). The NaNs in the pilots' fields are quiet:
+the x87's `fld` makes a signaling one quiet, as the port's `x87Copy` does, but the emulator passes it through
+`fld`/`fstp` unchanged. What the original would crash on runs in the unit tests `abl_pilots_*`
+(`tests/test_abl_pilots.cpp`), under the address sanitizer too: nothing selected for the contacts, the weapons, the
+memory cells and the attack radius; no scenario for the radio; a unit's `gettarget` with no point pilot's target;
+memory cells past the pilot's block; a pilot with no vehicle; a weapon past `MasterComponentList`.
 
 ## Tests
 

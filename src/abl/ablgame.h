@@ -9,7 +9,10 @@
 
 class GameObject;
 class MechWarrior;
+class MoverGroup;
 class Team;
+struct AttackerRecStandIn;
+struct SensorStandIn;
 
 // The calls the built-ins make into the game. Those into classes still to come (the commanders, their groups, the
 // teams, the movers' groups, the pilots, the scenario, the interface) are hooks until their stories; unset, each
@@ -53,15 +56,84 @@ struct AblGameHooks {
   // MC1-66: a field of an object whose class is still to come (Mover, BattleMech, GroundVehicle, Building,
   // TreeBuilding, Turret, Gate, TrainCar, MiscTerrainObject), by its offset in the original's object: its address,
   // the field as the built-ins read it (a pointer field holds a pointer of the port's; an array its first item).
-  // Unset: a cleared field of the port's own (a world with no such classes has no such objects).
+  // Unset: a cleared field of the port's own (a world with no such classes has no such objects). MC1-67's: a
+  // mover's inventory (+0x114), sensor (+0x128) and current weapon (+0x141, 0xff none); a vehicle's elementals
+  // (+0x8e8).
   void* (*classField)(GameObject* object, int32_t offset) = nullptr;
-  // A pilot's field (MechWarrior), the same way: +0x18 its id, +0x2c its wounds (a float).
+  // A pilot's field (MechWarrior), the same way: +0x18 its id, +0x2c its wounds (a float); MC1-67's: +0x64 its
+  // vehicle, +0x124 its last orders' time, +0x2bc its attack radius, +0x2c0 on its memory cells, +0xda4 and +0xdc8
+  // its move goal, +0x1e4c its radio.
   void* (*pilotField)(MechWarrior* pilot, int32_t offset) = nullptr;
   // Mover::needsRefit (0x0068c310, the movers' vtable +0x2f8).
   int32_t (*needsRefit)(GameObject* mover, int32_t arg) = nullptr;
   // MechWarrior::orderCapture (0x006aab20) and orderGetFixed (0x006aa630): an order given (origin 1).
   int32_t (*orderCapture)(MechWarrior* pilot, int32_t origin, GameObject* target, int32_t arg) = nullptr;
   int32_t (*orderGetFixed)(MechWarrior* pilot, int32_t origin, GameObject* repairBay, int32_t arg) = nullptr;
+
+  // ---- MC1-67: the pilots' built-ins. The arrays they fill are the scripts' (ABL addresses).
+  // MechWarrior (Warrior.cpp): getLastTarget (0x006a3180), setCurrentTarget (0x006a32e0), setMoveGoal
+  // (0x006a3410, the goal's position may be changed), getMovePath (0x006a3700, nullptr for none), getAttackerInfo
+  // (0x006a30c0, nullptr for none), getAttackers (0x006a3100), getAlarmTriggers (0x006a7410), radioMessage
+  // (0x006a2280).
+  GameObject* (*lastTarget)(MechWarrior* pilot) = nullptr;
+  void (*setCurrentTarget)(MechWarrior* pilot, GameObject* target) = nullptr;
+  int32_t (*setMoveGoal)(MechWarrior* pilot, uint32_t how, vector_3d* goal, GameObject* object) = nullptr;
+  void* (*movePath)(MechWarrior* pilot) = nullptr;
+  AttackerRecStandIn* (*attackerInfo)(MechWarrior* pilot, uint32_t attackerId) = nullptr;
+  int32_t (*attackers)(MechWarrior* pilot, AblAddr list, float seconds) = nullptr;
+  int32_t (*alarmTriggers)(MechWarrior* pilot, int32_t alarm, AblAddr list) = nullptr;
+  void (*radioMessage)(MechWarrior* pilot, int32_t message, int32_t arg) = nullptr;
+  // TacticalOrder::getParamData (0x006c5830) on the pilot's order at that offset: +0x94c its current one, +0x814
+  // its last.
+  int32_t (*tacOrderParams)(MechWarrior* pilot, int32_t offset, AblAddr reals, AblAddr ints) = nullptr;
+  // The pilots' orders, their arguments as the original's (the first two: the origin, and 1): orderWait
+  // (0x006a8630), orderMoveToPoint (0x006a8830), orderMoveToObject (0x006a8ab0), orderPowerUp (0x006a9610),
+  // orderPowerDown (0x006a97f0), orderAttackObject (0x006a9a10), orderWithdraw (0x006aa100), orderRefit
+  // (0x006aa4a0), orderLoadIntoCarrier (0x006aa800), orderDeployElementals (0x006aa9a0).
+  int32_t (*orderWait)(MechWarrior* pilot, int32_t a, int32_t b, int32_t seconds, int32_t flag) = nullptr;
+  int32_t (*orderMoveToPoint)(MechWarrior* pilot, int32_t a, int32_t b, int32_t c, vector_3d goal, int32_t d,
+                              uint32_t flag) = nullptr;
+  int32_t (*orderMoveToObject)(MechWarrior* pilot, int32_t a, int32_t b, int32_t c, GameObject* object, int32_t d,
+                               uint32_t flag) = nullptr;
+  int32_t (*orderPowerUp)(MechWarrior* pilot, int32_t a, int32_t origin) = nullptr;
+  int32_t (*orderPowerDown)(MechWarrior* pilot, int32_t a, int32_t origin) = nullptr;
+  int32_t (*orderAttackObject)(MechWarrior* pilot, int32_t a, int32_t b, GameObject* target, int32_t c, int32_t d,
+                               int32_t e, int32_t f, uint32_t flag) = nullptr;
+  int32_t (*orderWithdraw)(MechWarrior* pilot, int32_t a, int32_t b, vector_3d goal) = nullptr;
+  int32_t (*orderRefit)(MechWarrior* pilot, int32_t origin, GameObject* bay, uint32_t how) = nullptr;
+  int32_t (*orderLoadIntoCarrier)(MechWarrior* pilot, int32_t origin, GameObject* carrier, uint32_t arg) = nullptr;
+  int32_t (*orderDeployElementals)(MechWarrior* pilot, int32_t origin, uint32_t arg) = nullptr;
+  // MoverGroup (group.cpp, CurGroup's): getPointPilot (0x00667960), orderMoveToPoint (0x006686f0),
+  // orderMoveToObject (0x00668770), orderPowerDown (0x006688f0), orderPowerUp (0x00668960), orderAttackObject
+  // (0x006689d0), orderWithdraw (0x00668a70).
+  MechWarrior* (*pointPilot)(MoverGroup* group) = nullptr;
+  int32_t (*groupMoveToPoint)(MoverGroup* group, int32_t a, int32_t b, vector_3d goal, uint32_t flag) = nullptr;
+  int32_t (*groupMoveToObject)(MoverGroup* group, int32_t a, int32_t b, GameObject* object, uint32_t c) = nullptr;
+  int32_t (*groupPowerDown)(MoverGroup* group, int32_t origin) = nullptr;
+  int32_t (*groupPowerUp)(MoverGroup* group, int32_t origin) = nullptr;
+  int32_t (*groupAttackObject)(MoverGroup* group, int32_t a, GameObject* target, int32_t b, int32_t c, int32_t d,
+                               int32_t e, uint32_t flag) = nullptr;
+  int32_t (*groupWithdraw)(MoverGroup* group, int32_t a, vector_3d goal) = nullptr;
+  // Mover: getVisualRange (0x00688040), setChallenger (0x00688050), getChallenger (0x00688060); its vtable's
+  // getWeaponsReady (+0x298), getWeaponsLocked (+0x29c), getWeaponsInRange (+0x2a0), getWeaponShots (+0x2a4),
+  // calcOptimalRange (+0x2b8), getFireRange (+0x2c0), sortWeapons (+0x2fc, scratch its 50 words).
+  float (*visualRange)(GameObject* mover) = nullptr;
+  void (*setChallenger)(GameObject* mover, GameObject* challenger) = nullptr;
+  GameObject* (*challenger)(GameObject* mover) = nullptr;
+  int32_t (*weaponsReady)(GameObject* mover, AblAddr list, int32_t count) = nullptr;
+  int32_t (*weaponsLocked)(GameObject* mover, AblAddr list, int32_t count) = nullptr;
+  int32_t (*weaponsInRange)(GameObject* mover, AblAddr list, int32_t count, float distance) = nullptr;
+  int32_t (*weaponShots)(GameObject* mover, int32_t weapon) = nullptr;
+  int32_t (*calcOptimalRange)(GameObject* mover, GameObject* target) = nullptr;
+  float (*fireRange)(GameObject* mover, int32_t which) = nullptr;
+  int32_t (*sortWeapons)(GameObject* mover, AblAddr list, int32_t* scratch, int32_t a, int32_t b,
+                         int32_t c) = nullptr;
+  // Team: getContacts (its vtable +0x24), getContactType (+0x28), isContact (0x00697670).
+  int32_t (*teamContacts)(Team* team, GameObject* looker, AblAddr list, int32_t a, int32_t b) = nullptr;
+  int32_t (*teamContactType)(Team* team, GameObject* object) = nullptr;
+  int32_t (*teamIsContact)(Team* team, GameObject* object, int32_t arg) = nullptr;
+  // SensorSystem::enabled (0x00658fa0), on a mover's sensor (its +0x128).
+  int32_t (*sensorEnabled)(SensorStandIn* sensor) = nullptr;
 
   // ---- The scenario (Scenario, scenario.cpp).
   // Its +0x280: the fourth word getfireranges hands out (its bits).
@@ -143,6 +215,20 @@ struct BodyLocationStandIn {
   uint8_t damageState = 0;           // +0x12 2: destroyed
   uint8_t field13 = 0;
 };
+// MC1-67's: a pilot's record of an attacker (getAttackerInfo's, 8 bytes in its +0x128 list).
+struct AttackerRecStandIn {
+  uint32_t attackerId = 0;  // +0x00
+  float lastTime = 0;       // +0x04 when it last attacked (scenarioTime)
+};
+// A mover's weapons and equipment (its +0x114, 0x1c bytes each): the part's MasterComponentList index first.
+struct InventoryStandIn {
+  uint8_t masterID = 0;  // +0x00
+  uint8_t field01[0x1b] = {};
+};
+// The alarm the pilot's brain runs for (Warrior.obj's CurAlarm, 0x007d86b8), here until the pilots.
+extern int32_t CurAlarm;
+// A pilot's size (MechWarrior::operator new's, in the mission's load), its memory cells' offset (+0x2c0).
+constexpr int32_t kMechWarriorSize = 0x1e5c;
 // A TrainCar's train (its +0xd0).
 struct TrainStandIn {
   uint8_t field00[0x14] = {};
