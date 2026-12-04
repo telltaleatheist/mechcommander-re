@@ -3,8 +3,10 @@
 Every unit, building, tree, effect and shot in a mission is an object, and every object has a type: what it is
 made of, how it looks, how it explodes. The types are read from one file, `data\objects\object2.pak` (its name
 comes from the mission), one packet per type. This is `src/Object/objtype.*` and one file per class beside it
-(the original's `L:\mcx\Object\*.cpp`). The objects themselves are later stories (MC1-56 on): where a type reaches
-an object, it goes through `objectTypeHooks` (`objtype.h`), unset until those stories fill them.
+(the original's `L:\mcx\Object\*.cpp`). Where a type reaches an object of a class not ported yet (its
+`createInstance`, `handleCollision` and `handleDestruction`), it goes through `objectTypeHooks` (`objtype.h`), unset
+until those stories fill them. The base `handleDestruction` (0x0068f6b0) makes the type's explosion where the
+object is (`createExplosion`, no damage).
 
 ## The manager
 
@@ -119,8 +121,8 @@ the object map and list, the scenario map's lines of sight and fire); unset, eac
 appearances draw (Mover, BattleMech, GroundVehicle, Turret) aren't ported yet: `src/Object/objstandin.h` is one
 `BigGameObject` with their fields at the original's offsets (docs/appearance.md, "The objects drawn").
 
-`kill` makes the type's explosion, then the wreck the object becomes, where it is and as it moved, and puts each on
-the object list; `destroy` lets go of the watches on the object (BaseObject), its type's user (GameObject), its
+`kill` makes the type's explosion, then the wreck the object becomes (`createObject`), where it is and as it moved,
+and puts each on the end of `objectList`'s first list (written out inline, as `ObjectType::createExplosion` does); `destroy` lets go of the watches on the object (BaseObject), its type's user (GameObject), its
 contact and its place on the object map (BigGameObject).
 
 ## getBlockAndVertexNumber
@@ -232,9 +234,11 @@ virtual functions log each call, on random lists, with random calls of every que
 `createObject` stood in for, compared on its calls, lists, objects' fields, `vertexList` and heap. Last
 `startObjects` (with `objectTypeManager` already made: its `init` is `diff_objtypes`'), objects added to its lists,
 `destroyObject` on some and `endObjects`, compared on the answers, the calls, the lists, the named lists, the
-watchers and `systemHeap`. About 3 minutes. `createObject` and a `startObjects` with no manager made
-before it are run against the original in `diff_artlry` (below, "Artillery and the camera drone"), on the
-artillery and drone types; the other classes come with their stories.
+watchers and `systemHeap`. About 3 minutes. The block manager's `createObject` is the real one on the port's side:
+while the manager makes objects, `objectTypeManager` is the probe's, a base type of every number, whose
+`createInstance` (the hook) makes the stand-in object; the original's `createObject` is stood in for. `createObject`
+and a `startObjects` with no manager made before it are run against the original in `diff_artlry` (below,
+"Artillery and the camera drone"), on the artillery and drone types; the other classes come with their stories.
 
 # Weapon chunks
 
@@ -272,7 +276,9 @@ shipped game's fire log (`OpenWeaponFireLog`, `LogWeaponFireChunk`) is compiled 
 `tests/differential/test_gameobj.py`: objects of both classes with random fields (the original's image beside the
 port's object), then random calls of their virtual functions by slot with random arguments, every answer and field
 compared; then the functions that reach the world (contacts, the object map, lines of sight and fire, kill,
-destroy, write), on a mission's map (Achilles), the watchers and the events. `tests/differential/test_wchunk.py`:
+destroy, write), on a mission's map (Achilles), the watchers and the events. `kill` runs the real `createObject` on
+the port's side (a type manager of the probe's, for the types' wreck and explosion numbers, its `createInstance`
+the hook) against the original's stood in for, and both first lists are compared. `tests/differential/test_wchunk.py`:
 on Achilles, objects of every class the chunks know made on both sides; then 2,000 random calls of each of the shot,
 fire chunk and hit chunk functions (in and out of range, NaN, angles on the quarters' edges) and 200 dumps,
 comparing the images, the answers, the asserts and Fatals, the missile questions and each dump's file and text.
@@ -451,7 +457,8 @@ make is an object the test compares (the explosions themselves are `diff_effects
 strike is brought to a block's list with its objects near it. After each: the answer, the calls out (sensors,
 chunks, the object map, contacts, `markRadiusSeen`) in order, every field (and every block-list object's after a
 landing), `NextIdNumber`, the random seed, the strikes left, `BadGuy`, the map cells, the sensors, everything new on
-the first list (with its type's extent radius) and the list itself. Every 500 rounds and at the end, the heaps byte
+the first list (with its type's extent radius) and the list itself. The base `ObjectType::handleDestruction` is
+called on either kind's type too (its explosion where the object is). Every 500 rounds and at the end, the heaps byte
 for byte. Last the hang above, port only: with the bug-fix switch on, the strike steps past a typeless object on
 its block's list to the one after. About 17 seconds.
 

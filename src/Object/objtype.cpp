@@ -116,8 +116,7 @@ int32_t ObjectType::handleCollision(GameObject*, GameObject*) { return 1; }
 // MCX.EXE 2.99.7.2601 @ 0x0068f6b0 ?handleDestruction@ObjectType@@UAEHPAVGameObject@@0@Z (ObjectType::handleDestruction)
 int32_t ObjectType::handleDestruction(GameObject* collidee, GameObject*) {
   if (explosionObject != -1) {
-    const vector_3d position = objectTypeHooks.getPosition ? objectTypeHooks.getPosition(collidee) : vector_3d{};
-    createExplosion(position, 0.0f, 0.0f);
+    createExplosion(collidee->getPosition(), 0.0f, 0.0f);
   }
   return 1;
 }

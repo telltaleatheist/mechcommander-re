@@ -12,6 +12,7 @@
 #include "Lib/File.h"
 #include "Object/gameobj.h"
 #include "Object/objevnt.h"
+#include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/objwtch.h"
 #include "ai/move.h"
@@ -342,19 +343,54 @@ PROBE void probe_go_hooks(int32_t lineAnswer) {
   static decltype(line) lineFn = line;
   gameObjectHooks.mapLineOfSight = [](vector_3d f, vector_3d t) { return lineFn(6, f, t); };
   gameObjectHooks.mapLineOfFire = [](vector_3d f, vector_3d t) { return lineFn(7, f, t); };
-  gameObjectHooks.addToObjectList = [](GameObject* o) { log({8, reinterpret_cast<uint64_t>(o)}); };
   gameObjectHooks.moverCanBlock = [](GameObject* o) -> int32_t {
     for (auto& [obj, can] : goCanBlock)
       if (obj == o) return can;
     return 0;
   };
-  objectTypeHooks.createObject = [](int32_t typeNum) -> GameObject* {
+  // What createObject makes (through probe_go_kill_world's types): an object, logged with its type's number.
+  objectTypeHooks.createInstance = [](ObjectType* type) -> GameObject* {
     auto* made = static_cast<GameObject*>(::new BigGameObject);
     made->init();
     goMade.push_back(made);
-    log({9, uint64_t(int64_t(typeNum)), reinterpret_cast<uint64_t>(made)});
+    log({9, uint64_t(int64_t(type->objTypeNum)), reinterpret_cast<uint64_t>(made)});
     return made;
   };
+}
+// kill's world: objectTypeManager with a base type of each of the count numbers (createObject's objects made by the
+// createInstance hook) and objectList with an empty first list; on 0, both as they were (none elsewhere: the
+// objects' destroy would ask the manager to let their types go).
+PROBE void probe_go_kill_world(int32_t on, const int32_t* numbers, int32_t count) {
+  static ObjectTypeManager* types = nullptr;
+  static ObjectQueue* queue = nullptr;
+  static ObjectTypeManager* savedTypes = nullptr;
+  static ObjectQueue* savedList = nullptr;
+  if (on == 0) {
+    objectTypeManager = savedTypes, objectList = savedList;
+    return;
+  }
+  if (types == nullptr) {  // (never deleted: its types aren't in the types' heap)
+    types = ::new ObjectTypeManager;
+    queue = ::new ObjectQueue;
+    queue->addList(::new ObjectQueueNode(DEFAULT_LIST_ID));
+  }
+  for (int32_t i = 0; i < count; ++i) {
+    if (types->find(numbers[i]) != nullptr) continue;
+    auto* type = ::new ObjectType;
+    type->objTypeNum = numbers[i];
+    types->add(type);
+  }
+  savedTypes = objectTypeManager, savedList = objectList;
+  objectTypeManager = types, objectList = queue;
+}
+// The objects on objectList's first list, in order (then the list emptied); how many.
+PROBE int32_t probe_go_listed(GameObject** out, int32_t max) {
+  ObjectQueueNode* first = objectList ? objectList->head : nullptr;
+  int32_t n = 0;
+  for (BaseObject* o = first ? first->head : nullptr; o != nullptr; o = o->queueNext, ++n)
+    if (n < max) out[n] = static_cast<GameObject*>(o);
+  if (first) first->head = first->tail = nullptr;
+  return n;
 }
 // The objects the line of sight's log reports the flags of.
 PROBE void probe_go_los_objects(GameObject* a, GameObject* b) { goLosA = a, goLosB = b; }
@@ -374,7 +410,7 @@ PROBE int32_t probe_go_made(GameObject** out, int32_t max) {
 }
 PROBE void probe_go_unhook() {
   gameObjectHooks = GameObjectHooks{};
-  objectTypeHooks.createObject = nullptr;
+  objectTypeHooks.createInstance = nullptr;
 }
 
 // The world's numbers: metersPerWorldUnit, worldUnitsPerMeter, BlockCaptureRange, the turn.

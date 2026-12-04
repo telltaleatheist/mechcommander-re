@@ -13,6 +13,9 @@
 #include "Lib/Packet.h"
 #include "Object/debris.h"
 #include "Object/gameobj.h"
+#include "Object/object.h"
+#include "Object/objque.h"
+#include "Object/objtype.h"
 #include "Object/smoke.h"
 #include "Object/smokmgr.h"
 #include "ai/move.h"
@@ -180,4 +183,30 @@ TEST(effects_smoke_and_debris_without_their_parts) {
   objectCache = savedCache;
   cache.destroy();
   smokes.destroy();
+}
+
+// With no type manager (only in tests: startObjects makes it before any object), createObject makes nothing, so a
+// destroyed object leaves no explosion or wreck, and its type's handleDestruction no explosion. The original reads
+// through the null manager.
+TEST(effects_explosion_and_wreck_without_type_manager) {
+  ObjectTypeManager* savedTypes = objectTypeManager;
+  ObjectQueue* savedList = objectList;
+  objectTypeManager = nullptr;
+  ObjectQueue queue;
+  ObjectQueueNode first(DEFAULT_LIST_ID);
+  queue.addList(&first);
+  objectList = &queue;
+  EXPECT(createObject(5) == nullptr);
+  EXPECT(createObject(-1) == nullptr);
+  ObjectType type;
+  type.explosionObject = 5;
+  type.destroyedObject = 3;
+  BigGameObject object;
+  object.objectType = &type;
+  EXPECT(object.kill() == int32_t(0xbeaddead));
+  EXPECT(type.handleDestruction(&object, nullptr) == 1);
+  EXPECT(first.head == nullptr);
+  object.objectType = nullptr;
+  objectList = savedList;
+  objectTypeManager = savedTypes;
 }

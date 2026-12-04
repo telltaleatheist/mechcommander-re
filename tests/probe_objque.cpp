@@ -151,6 +151,26 @@ std::map<int32_t, std::pair<std::array<uint8_t, 0x200>, ObjectType*>> templates;
 std::vector<QObj*> made;
 int32_t nextId = 100000;
 TeamStandIn team;
+
+// The block manager's createObject (the real one): objectTypeManager a manager of a base type of every number the
+// classes' table covers (its objects made by the createInstance hook), only while the manager makes objects: the
+// objects' destroy would ask it to let their types go. Never deleted (its types aren't in the types' heap).
+struct BlockTypes {
+  ObjectTypeManager* saved = objectTypeManager;
+  BlockTypes() {
+    static ObjectTypeManager* types = [] {
+      auto* m = ::new ObjectTypeManager;
+      for (int32_t n = 0; n < 0x1000; ++n) {
+        auto* type = ::new ObjectType;
+        type->objTypeNum = n;
+        m->add(type);
+      }
+      return m;
+    }();
+    objectTypeManager = types;
+  }
+  ~BlockTypes() { objectTypeManager = saved; }
+};
 }  // namespace
 
 // ---- Stand-ins.
@@ -187,7 +207,9 @@ PROBE void probe_oq_reset() {
     if (cls == 0x1f) L(o->id, 0x1003, 1);  // Gate::destroyGate(1)
   };
   objectBlockHooks.addToTurretRoster = [](GameObject* g) { L(static_cast<QObj*>(g)->id, 0x1004); };
-  objectTypeHooks.createObject = [](int32_t typeNum) -> GameObject* {
+  // What createObject makes (through blockTypes' types): an object of the type's class from the class's template.
+  objectTypeHooks.createInstance = [](ObjectType* type) -> GameObject* {
+    const int32_t typeNum = type->objTypeNum;
     auto* o = ::new QObj;
     o->id = nextId++;
     o->objectClass = typeNum >= 0 && typeNum < 0x1000 ? classOfType[size_t(typeNum)] : 9;
@@ -204,7 +226,7 @@ PROBE void probe_oq_reset() {
 PROBE void probe_oq_unhook() {
   objectQueueHooks = ObjectQueueHooks{};
   objectBlockHooks = ObjectBlockHooks{};
-  objectTypeHooks.createObject = nullptr;
+  objectTypeHooks.createInstance = nullptr;
   objectList = nullptr, clanMechList = innerSphereMechList = nullptr;
 }
 PROBE int32_t probe_oq_log(int64_t* out, int32_t max) {
@@ -428,8 +450,14 @@ PROBE int64_t probe_oq_call(int32_t fn, void* self, const int64_t* a, float* f) 
 
 // ---- The block manager.
 PROBE ObjectBlockManager* probe_ob_new() { return ::new ObjectBlockManager; }
-PROBE int32_t probe_ob_init(ObjectBlockManager* m, const char* name) { return m->init(name); }
-PROBE int32_t probe_ob_update(ObjectBlockManager* m, int32_t readAll) { return m->update(readAll); }
+PROBE int32_t probe_ob_init(ObjectBlockManager* m, const char* name) {
+  BlockTypes types;
+  return m->init(name);
+}
+PROBE int32_t probe_ob_update(ObjectBlockManager* m, int32_t readAll) {
+  BlockTypes types;
+  return m->update(readAll);
+}
 PROBE void probe_ob_update_all(ObjectBlockManager* m) { m->updateAllObjects(); }
 PROBE void probe_ob_destroy_all(ObjectBlockManager* m) { m->destroyAllObjects(); }
 PROBE void probe_ob_destroy(ObjectBlockManager* m) { m->destroy(); }

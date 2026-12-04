@@ -26,7 +26,9 @@ ObjectQueueNode* findOrAddList(ObjectQueue* queue, const char* name) {
 // A new object of the type numbered typeNum (none for a negative number).
 GameObject* createObject(int32_t typeNum) {
   GameObject* object = nullptr;
-  if (typeNum >= 0) object = objectTypeManager->get(typeNum);
+  // FIX (A): with no type manager (only in tests: startObjects makes it first) none, where the original reads
+  // through null.
+  if (typeNum >= 0 && objectTypeManager != nullptr) object = objectTypeManager->get(typeNum);
   return object;
 }
 

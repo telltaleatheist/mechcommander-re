@@ -199,6 +199,7 @@ PROBE int32_t probe_art_call(GameObject* o, int32_t fn, const uint64_t* a, uint6
     case 11: out[0] = uint32_t(o->getObjectType()->handleCollision(o, reinterpret_cast<GameObject*>(a[0]))); return 1;
     case 12: out[0] = uint32_t(o->getObjectType()->handleDestruction(o, nullptr)); return 1;
     case 13: o->destroy(); return 1;
+    case 14: out[0] = uint32_t(o->getObjectType()->ObjectType::handleDestruction(o, nullptr)); return 1;
     default: return 0;
   }
 }

@@ -43,6 +43,9 @@ CONTACT_MANAGER, OBJECT_MAP, OBJECT_LIST = 0x007dd0b0, 0x00807fe0, 0x007e3718
 CLAN_LIST, IS_LIST, CAPTURE_RANGE, CELL_ARRAY = 0x007e371c, 0x007e3720, 0x007dfe90, 0x007dd0dc
 CAMERA_LIST, OBJECT_WATCHERS, MPWU, WUPM, UNIT_X = 0x007f0948, 0x007e3740, 0x007a1c20, 0x007a1c1c, 0x007d8f30
 
+# The types' wrecks and explosions (kill's createObject: a type of each number in the port's type manager).
+WRECKS, BLASTS = (3, 17), (5, 22)
+
 I32, U32, U64, F, P, S = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_float, ctypes.c_void_p, \
     ctypes.c_char_p
 PU64, PU8 = ctypes.POINTER(U64), ctypes.POINTER(ctypes.c_uint8)
@@ -54,6 +57,7 @@ SIGNATURES = {
     'probe_go_salvage_new': ([I32], P), 'probe_go_hooks': ([I32], None), 'probe_go_los_objects': ([P, P], None),
     'probe_go_log': ([PU64, I32], I32), 'probe_go_made': ([ctypes.POINTER(P), I32], I32),
     'probe_go_unhook': ([], None), 'probe_go_world': ([F, F, F, I32], None),
+    'probe_go_kill_world': ([I32, ctypes.POINTER(I32), I32], None), 'probe_go_listed': ([ctypes.POINTER(P), I32], I32),
     'probe_go_mech_lists': ([P, P], None), 'probe_go_can_block': ([P, I32], None),
     'probe_go_can_block_clear': ([], None), 'probe_go_camera': ([I32, S], None),
     'probe_go_tile_word': ([I32, I32], U32), 'probe_go_set_tile_word': ([I32, I32, U32], None),
@@ -190,7 +194,7 @@ class Objects(Terrains):
 
     def new_type(self, rng):
         o, p = self.o, self.probe
-        destroyed, explosion = rng.choice((-1, 3, 17)), rng.choice((-1, 5, 22))
+        destroyed, explosion = rng.choice((-1,) + WRECKS), rng.choice((-1,) + BLASTS)
         extent, alignment = f32(rng.uniform(0, 200)), rng.choice((-1, 0, 1, 2))
         addr = o.alloc(0x80)
         o.write(addr, bytes(0x80))
@@ -373,8 +377,6 @@ class Objects(Terrains):
                 if not all(close(x, y) for x, y in zip(fa, fc)) or list(a[7:]) != [s32(x) for x in c[7:]]:
                     raise Fail(f'{what}: line {kind}: original {fa} {a[7:]}, port {fc} {[s32(x) for x in c[7:]]}')
                 continue
-            elif kind == 8:
-                c = (8, self.to_orig(c[1], what))
             elif kind == 9:
                 if c[2] not in self.p2o:
                     self.pair(a[2], c[2])
@@ -482,10 +484,22 @@ class Objects(Terrains):
         return count
 
     def kills(self, rng, rounds):
-        """kill: the explosion and the destroyed object made, placed, moving and facing, put on the list."""
+        """kill: the explosion and the destroyed object made (the real createObject on the port's side, its
+        types' createInstance stood in for), placed, moving and facing, put on objectList's first list."""
         o, p = self.o, self.probe
         count = 0
         p.probe_go_hooks(1)
+        numbers = WRECKS + BLASTS
+        p.probe_go_kill_world(1, (I32 * len(numbers))(*numbers), len(numbers))
+        try:
+            count = self.kill_rounds(rng, rounds)
+        finally:
+            p.probe_go_kill_world(0, None, 0)
+        return count
+
+    def kill_rounds(self, rng, rounds):
+        o, p = self.o, self.probe
+        count = 0
         for r in range(rounds):
             addr = self.new_object(True)
             self.random_image(rng, addr, [0], [self.new_type(rng)], [0])
@@ -500,14 +514,9 @@ class Objects(Terrains):
             o.write(self.node, bytes(0x20))
             self.vcall(addr, 0x14, [], f'kill {r}')
             made = [e[2] for e in self.log if e[0] == 9]
-            # The original puts them on the list inline; the port through its hook (kind 8): compared by the list.
-            port = self.port_log()
-            listed_port = [e[1] for e in port if e[0] == 8]
-            self.port_log = lambda: [e for e in port if e[0] != 8]
-            try:
-                self.compare_log(f'kill {r}')
-            finally:
-                del self.port_log
+            self.compare_log(f'kill {r}')
+            out = (P * 8)()
+            listed_port = [out[i] or 0 for i in range(min(p.probe_go_listed(out, 8), 8))]
             listed, x = [], o.r32(self.node + 0xc)
             while x:
                 listed.append(x)

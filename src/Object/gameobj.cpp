@@ -10,6 +10,7 @@
 #include "Lib/File.h"
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
+#include "Object/object.h"
 #include "Object/objtype.h"
 #include "Object/objwtch.h"
 #include "Terrain/terrain.h"
@@ -583,23 +584,20 @@ int32_t BigGameObject::kill() {
     explosion = type->explosionObject;
     destroyed = type->destroyedObject;
   }
-  auto make = [](int32_t typeNum) -> GameObject* {
-    return objectTypeHooks.createObject ? objectTypeHooks.createObject(typeNum) : nullptr;
-  };
   if (explosion != -1) {
     // FIX (A): a full heap's null object, which the original called through, is left alone.
-    if (GameObject* made = make(explosion)) {
+    if (GameObject* made = createObject(explosion)) {
       made->setPosition(getPosition());
       made->setVelocity(getVelocity());
-      if (gameObjectHooks.addToObjectList) gameObjectHooks.addToObjectList(made);
+      addToFirstList(made);
     }
   }
   if (destroyed != -1) {
-    if (GameObject* made = make(destroyed)) {
+    if (GameObject* made = createObject(destroyed)) {
       made->setPosition(getPosition());
       made->setVelocity(getVelocity());
       made->setFrame(getFrame());
-      if (gameObjectHooks.addToObjectList) gameObjectHooks.addToObjectList(made);
+      addToFirstList(made);
     }
   }
   return int32_t(0xbeaddead);

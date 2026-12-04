@@ -17,6 +17,7 @@
 #include "Object/bridge.h"
 #include "Object/gate.h"
 #include "Object/gameobj.h"
+#include "Object/object.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/tbldng.h"
@@ -150,7 +151,7 @@ int32_t ObjectBlockManager::init(const char* name) {
       for (int32_t i = 0; i < count; ++i) {
         const int32_t* record = records + 4 * i;
         const int32_t block = record[0], vertex = record[1], kind = record[2], damaged = record[3];
-        GameObject* bridge = objectTypeHooks.createObject ? objectTypeHooks.createObject(0x1c0) : nullptr;
+        GameObject* bridge = createObject(0x1c0);
         setField(bridge, 0x3c, vertex);
         setField(bridge, 0x40, block);
         setField(bridge, 0x4c, kind);
@@ -207,7 +208,7 @@ int32_t ObjectBlockManager::setupObjectQueue(uint32_t listIndex, uint32_t packet
     std::memcpy(&r, at, sizeof r);
     const int16_t t = r.objTypeNum;
     if (t == 0x3c || t == 0xfb || t == 0x209 || t == 0x20a || t == 0x262 || t == 0x263 || t == 0x264) continue;
-    GameObject* object = objectTypeHooks.createObject ? objectTypeHooks.createObject(t) : nullptr;
+    GameObject* object = createObject(t);
     if (object == nullptr) Fatal(uint32_t(int32_t(t)), " This object number is BAD ");
     const vector_2d position{float(r.x), float(r.y)};
     const vector_2d place{float(r.vertex), float(r.block)};

@@ -23,10 +23,6 @@ struct ObjectTypeHooks {
   // A type's handleCollision and handleDestruction (+0x10, +0x14) where they reach objects: 0 when unset.
   int32_t (*handleCollision)(ObjectType* type, GameObject* collidee, GameObject* collider) = nullptr;
   int32_t (*handleDestruction)(ObjectType* type, GameObject* collidee, GameObject* collider) = nullptr;
-  // createObject (0x0068dea0): an object of type typeNum made and its id given. nullptr: none.
-  GameObject* (*createObject)(int32_t typeNum) = nullptr;
-  // An object's position (its vtable +0x6c), for handleDestruction's explosion. Unset: the origin.
-  vector_3d (*getPosition)(GameObject* object) = nullptr;
 };
 extern ObjectTypeHooks objectTypeHooks;
 

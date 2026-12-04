@@ -50,11 +50,9 @@ struct SalvageItem {
 // A mover's weight class (getMechClass): 0 not a mech, then light, medium, heavy, assault.
 enum MechClass : int32_t { MECH_CLASS_NONE = 0, MECH_CLASS_LIGHT, MECH_CLASS_MEDIUM, MECH_CLASS_HEAVY, MECH_CLASS_ASSAULT };
 
-// The parts the objects reach that are later stories' (the object queue MC1-58, the contacts, the object map, the
-// scenario map's sight lines, the movers): hooks until then. Unset, each answers as a world without them would.
+// The parts the objects reach that are later stories' (the contacts, the object map, the scenario map's sight lines,
+// the movers): hooks until then. Unset, each answers as a world without them would.
 struct GameObjectHooks {
-  // objectList's tail (ObjectQueue's add, MC1-58): the object put on the end of the world's list.
-  void (*addToObjectList)(class GameObject* object) = nullptr;
   // PotentialContactManager's add, move and remove (Contact.obj).
   _PotentialContact* (*addContact)(uint32_t side, class BigGameObject* object, int8_t level) = nullptr;
   void (*moveContact)(_PotentialContact* contact, uint32_t side, int8_t level) = nullptr;

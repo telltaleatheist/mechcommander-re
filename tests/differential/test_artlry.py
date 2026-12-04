@@ -13,7 +13,8 @@ appearances', the types' and the objects', less the original's objects: the port
 Then `rounds` random calls on those objects, on fresh ones now and then (a strike called in by CallArtillery, a drone
 made by createObject): update, handleEvent, handleStaticCollision (mines on a map's cells, the blocks' lists of
 objects), kill, init, setJustCreated, setSensorData, recalcBounds, handleCollision (a drone, a strike, a mover, a
-turret or a gate hit), handleWeaponHit, handleDestruction, findNextTargetTile, getFrame, CallArtillery and
+turret or a gate hit), handleWeaponHit, handleDestruction (the drone's, and the base ObjectType's on either: its type's
+explosion where the object is), findNextTargetTile, getFrame, CallArtillery and
 ArtilleryChunk's build, pack, unpack and equalTo. The world each call reaches is random (the frame's length, the clock,
 the map's mines, multiplayer and the server, the commanders and their strikes left, the drones launched) and stood in
 for on both sides: what each call asks of it compared in order (the sensors, the commanders' teams, the interface's
@@ -87,6 +88,7 @@ FUNCTIONS = {
             10: 0x00650d20, 13: 0x006512d0},
 }
 HANDLE_COLLISION, HANDLE_DESTRUCTION = 0x0064f5b0, 0x00650e90
+BASE_HANDLE_DESTRUCTION = 0x0068f6b0  # ObjectType::handleDestruction: its explosion where the object is
 GET_BLOCK_VERTEX = 0x00664580  # GameObject::getBlockAndVertexNumber (artillery's)
 DELETING_DTOR = {ART: 0x0064eed0, DRONE: 0x00650d80}
 POINTERS = {0x14: 0, 0x3c: 1, 0x40: 2, 0x44: 3, 0x4c: 4, 0x6c: 5, 0x10: 6}
@@ -784,7 +786,7 @@ def main():
                 port_pos = (U64 * 10)()
                 p.probe_art_get(port, ctypes.create_string_buffer(0xd8), port_pos)
                 t.pair(pos, port_pos[1])
-            fns = list(FUNCTIONS[kind]) + ([11] if kind == ART else [12])
+            fns = list(FUNCTIONS[kind]) + ([11] if kind == ART else [12]) + [14]
             fns = [f for f in fns if f != 13] + [0, 0, 0, 0]
             if kind == ART:
                 fns += [2, 2, 11, 11]
@@ -873,6 +875,8 @@ def main():
                     a = t.call(HANDLE_COLLISION, ecx=o.r32(addr + 0x14), args=orig_args)
                 elif fn == 12:
                     a = t.call(HANDLE_DESTRUCTION, ecx=o.r32(addr + 0x14), args=(addr, 0))
+                elif fn == 14:
+                    a = t.call(BASE_HANDLE_DESTRUCTION, ecx=o.r32(addr + 0x14), args=(addr, 0))
                 else:
                     a = t.call(FUNCTIONS[kind][fn], ecx=addr, args=orig_args)
             except GameEnded:
@@ -880,7 +884,7 @@ def main():
             p.probe_art_call(port, fn, (U64 * 8)(*words), res)
             name = f'{what}: {"strike" if kind == ART else "drone"} {addr:#x} fn {fn}'
             t.compare_fatals(name)
-            if fn in (0, 1, 3, 7, 9, 11, 12):
+            if fn in (0, 1, 3, 7, 9, 11, 12, 14):
                 t.check(f'{name}: the answer', s32(a), s32(res[0]))
             if fn == 10:
                 got = struct.unpack('<9f', o.read(orig_args[0], 0x24))
