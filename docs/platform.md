@@ -134,7 +134,9 @@ The keyboard is read by polling `GetAsyncKeyState`, mostly in `handleEvent` (`gu
 alongside the window's messages (`translateMessage`). In full screen (8 bits, with back buffers) the mouse cursor is
 not Windows': `MouseTimer` (`0x0061ee80`), a multimedia timer at `MOUSE_REFRESH_RATE` (20 a second), reads
 `GetCursorPos` and erases and redraws the cursor into the screen, under `MouseCritSec`, which `UpdateDisplay` takes
-too. Ported in MC1-39: `input.md`.
+too. Ported in MC1-39: `input.md`. `SetCursorPos` (the scroll tab, MC1-64) moves the game's cursor and the window's
+(the display's `warpCursor`); the resize corner's `SetCapture` and `ReleaseCapture` are the application's grab and
+release (`gui.md`).
 
 <!-- platform: input -->
 | Call | From | Sites | Called from |

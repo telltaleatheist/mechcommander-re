@@ -27,8 +27,10 @@ struct MouseLock {
 };
 }  // namespace
 
-void* aTimerManager::operator new(size_t size) { return guiHeap->malloc(uint32_t(size)); }
-void aTimerManager::operator delete(void* p) { guiHeap->free(p); }
+// FIX (A): the manager (0x4b8 bytes there) and each timer (0x1c) take blocks of the original's size in guiHeap, the
+// port's beside them (heapObjectNew, docs/heaps.md), so guiHeap fills as the original's did.
+void* aTimerManager::operator new(size_t size) { return heapObjectNew(guiHeap, size, 0x4b8); }
+void aTimerManager::operator delete(void* p) { heapObjectDelete(guiHeap, p); }
 
 aTimer*& aTimerManager::slot(int32_t i) {
   if (i >= 0 && i < 99) return timers[i];
@@ -56,7 +58,7 @@ int32_t& aTimerManager::whackId(int32_t k) {
 // bytes differ here. The 100th timer is let go first (freed, the count 99).
 void aTimerManager::waitRemoval(void* object, int32_t id) {
   if (whackCount == 0 && count == 100) {
-    guiHeap->free(slot(99));
+    heapObjectDelete(guiHeap, slot(99));
     slot(99) = nullptr;
     count = 99;
   }
@@ -66,7 +68,7 @@ void aTimerManager::waitRemoval(void* object, int32_t id) {
 }
 
 aTimerManager::~aTimerManager() {
-  for (int16_t i = 0; i < count; ++i) guiHeap->free(slot(i));
+  for (int16_t i = 0; i < count; ++i) heapObjectDelete(guiHeap, slot(i));
 }
 
 // The callback that checks the timers each frame (TimerCallback), made but not yet added. -1: no memory.
@@ -80,7 +82,7 @@ int32_t aTimerManager::Init() {
 // Every timer freed (the last first), the callback out of the application and deleted.
 void aTimerManager::destroy() {
   while (count > 0) {
-    guiHeap->free(slot(count - 1));
+    heapObjectDelete(guiHeap, slot(count - 1));
     slot(count - 1) = nullptr;
     --count;
   }
@@ -110,7 +112,7 @@ int32_t aTimerManager::AddUniqueTimer(aObject* object, int16_t id, uint32_t inte
 int32_t aTimerManager::AddTimer(aObject* object, int16_t id, uint32_t interval, int32_t eventType, int32_t param,
                                 int32_t scenarioTimed) {
   if (count > 99) return -1;
-  slot(count) = static_cast<aTimer*>(guiHeap->malloc(sizeof(aTimer)));
+  slot(count) = static_cast<aTimer*>(heapObjectNew(guiHeap, sizeof(aTimer), 0x1c));
   const int32_t n = count;
   aTimer* t = slot(n);
   if (!t) return -1;
@@ -136,7 +138,7 @@ void aTimerManager::RemoveTimers(aObject* object) {
     aTimer* t = slot(i);
     if (object != t->object) continue;
     if (locked == 0 || t == except) {
-      guiHeap->free(t);
+      heapObjectDelete(guiHeap, t);
       const int32_t n = --count;
       for (int32_t j = i; j < n; ++j) slot(j) = slot(j + 1);
       --i;
@@ -159,7 +161,7 @@ void aTimerManager::RemoveTimer(aObject* object, int16_t id) {
     waitRemoval(object, id);
     return;
   }
-  guiHeap->free(slot(i));
+  heapObjectDelete(guiHeap, slot(i));
   count = n - 1;
   for (; i < count; ++i) slot(i) = slot(i + 1);
   slot(count) = nullptr;
@@ -175,7 +177,7 @@ void aTimerManager::RemoveTimer(int32_t index) {
     waitRemoval(nullptr, index);
     return;
   }
-  guiHeap->free(slot(index));
+  heapObjectDelete(guiHeap, slot(index));
   const int32_t n = count;
   count = n - 1;
   for (; index < n - 1; ++index) slot(index) = slot(index + 1);

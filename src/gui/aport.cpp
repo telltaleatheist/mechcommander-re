@@ -16,8 +16,11 @@
 
 aPort* screenPort = nullptr;
 
-void* aPort::operator new(size_t size) { return guiHeap->malloc(uint32_t(size)); }
-void aPort::operator delete(void* p) { guiHeap->free(p); }
+void* aPort::operator new(size_t size) { return heapObjectNew(guiHeap, size, 0x14); }
+void aPort::operator delete(void* p) { heapObjectDelete(guiHeap, p); }
+
+void* guiHeapNewBlock(size_t size) { return heapObjectNew(guiHeap, size, 0x14); }
+void guiHeapDelete(void* p) { heapObjectDelete(guiHeap, p); }
 
 aPort::~aPort() { aPort::destroy(); }
 
@@ -27,9 +30,9 @@ int32_t aPort::init(int32_t w, int32_t h) {
   if (w == widthValue && h == heightValue) return 0;
   if (bitmapValue) {
     if (bitmapValue->buffer) guiHeap->free(bitmapValue->buffer);
-    guiHeap->free(bitmapValue);
+    guiHeapDelete(bitmapValue);
   }
-  bitmapValue = static_cast<WINDOW*>(guiHeap->malloc(sizeof(WINDOW)));
+  bitmapValue = guiHeapNew<WINDOW>();
   if (!bitmapValue) return 3;
   bitmapValue->x_max = w - 1;
   bitmapValue->y_max = h - 1;
@@ -39,8 +42,8 @@ int32_t aPort::init(int32_t w, int32_t h) {
     bitmapValue->buffer = static_cast<uint8_t*>(guiHeap->malloc(uint32_t(w * h)));
     if (!bitmapValue->buffer) return 3;
   }
-  if (frameValue) guiHeap->free(frameValue);
-  frameValue = static_cast<PANE*>(guiHeap->malloc(sizeof(PANE)));
+  if (frameValue) guiHeapDelete(frameValue);
+  frameValue = guiHeapNew<PANE>();
   if (!frameValue) return 3;
   frameValue->window = bitmapValue;
   frameValue->x0 = 0;
@@ -136,11 +139,11 @@ void aPort::destroy() {
   widthValue = -1;
   if (bitmapValue) {
     if (bitmapValue->buffer) guiHeap->free(bitmapValue->buffer);
-    guiHeap->free(bitmapValue);
+    guiHeapDelete(bitmapValue);
     bitmapValue = nullptr;
   }
   if (frameValue) {
-    guiHeap->free(frameValue);
+    guiHeapDelete(frameValue);
     frameValue = nullptr;
   }
 }

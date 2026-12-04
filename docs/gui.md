@@ -1,8 +1,9 @@
-# The interface's base: fonts, objects, ports, animations, timers
+# The interface's base: fonts, objects, ports, animations, timers, widgets
 
 Every screen, button and label of the game's interface is built from a few classes in the original's `gui/` folder
-(`Afont.cpp`, `Aport.cpp`, `Aanim.cpp`, and `aObject` and the timers in `Asystem.cpp`). The application (`aSystem`,
-`shell.md`) is itself an `aObject`. This is how they work, what the port keeps, and what it guards.
+(`Afont.cpp`, `Aport.cpp`, `Aanim.cpp`, and `aObject` and the timers in `Asystem.cpp`), and the widgets built on them
+(`aButton.cpp`, `aScroll.cpp`, `Awindow.cpp`). The application (`aSystem`, `shell.md`) is itself an `aObject`. This
+is how they work, what the port keeps, and what it guards.
 
 ## Fonts (`aFont`, `src/gui/afont.*`)
 
@@ -46,12 +47,19 @@ pane on all of it.
 
 - **`init(w, h)`** (`0x0060c470`): nothing when the size is already that. The screen's port (`screenPort`) gets no
   pixels of its own: `aLockScreen` points it at the screen buffer each frame.
-- **`init(artPacket)`, `init(fileName)`**: a GIF picture, from `art.pak` or a file (`<artPath>x_<name>` first when
-  `CurPlanet` is 1, then `<artPath><name>`, then the name as given), at its size.
+- **`init(artPacket)`**: the GIF picture in `art.pak`'s packet, at its size.
+- **`init(fileName)`**: an 8-bit TGA, not a GIF (18 bytes of header, the width and height at +0xc and +0xe, 768 of
+  colors, then the pixels as they are), from `<artPath>x_<name>` first when `CurPlanet` is 1, then
+  `<artPath><name>`, then the name as given, at its size.
 - **`resize`**: new pixels (the old freed), the window and pane that size.
 - **`copyTo(pane, x, y, transparent)`**: all its pixels onto the pane, or with color 0 left out.
 
 The original's destructor isn't virtual (nothing derives from `aPort`); the port's is, only so `delete` is clean C++.
+
+**In `guiHeap` (FIX (A), MC1-64):** the port, its VFX window and pane (0x14 bytes each in the original), every
+`aObject` and widget, each `aCallback` (0x10), the timer manager (0x4b8) and each timer (0x1c) take a block of the
+original's size there, with the port's bigger object beside it (`heapObjectNew`, `heaps.md`), so `guiHeap` fills
+and runs out as the original's did. Each class's `operator new` names its size (`aObject::newBlock`).
 
 ## Animations (`aAnimation`, `src/gui/aanim.*`)
 
@@ -178,6 +186,83 @@ the callback and the lock.
   timer still listed on. Of the timer guards, this is the likeliest for a real screen to reach: an object whose
   timer event removes all its timers while it has two.
 
+## Buttons (`aButton.cpp`, `src/gui/abutton.*`)
+
+- **`aButton`** (0x4c8 bytes; no constructor of its own): a picture for up, down (while it has the mouse) and gray
+  (disabled), each an `aPort` from `art.pak` or a file. The up and gray pictures size the button to them and drop
+  its back color; the down one doesn't. Left down: it takes the mouse and is drawn down; up over it, the left
+  callback runs (right down and up: the right callback). Disabled, it takes no events at all. `framed` draws a
+  raised box (sunken while down) around it.
+- **`aCloseButton`**: a title bar's close; the left button's up is handled first, the callback with nothing after.
+  It tests the cursor with `PtInRect`: the right and bottom edges are out.
+- **`aToolButton`** (0x4d8 made): stays pushed or not, a click each; drawn with color 0 see-through and its frame
+  over the picture.
+- **`aSpinnerButton`, `aSpinner`** (never made by the game, preserved): an up and a down arrow posting 0x15 and 0x16
+  to the spinner's parent; held, the callback runs at once, after a second, then four times a second (timers 1 and
+  2). The spinner must have its parent before `init` (aObject's init clears it, the spinner puts it back), and
+  returns -1 when made (its init's error otherwise). The exe holds no vtable for `aSpinner`; the port's is C++'s.
+- A button's release reads its parent's place: one with no parent crashes in the original (no screen makes one).
+  **FIX (A):** here the release isn't over it: the mouse let go, the button drawn, no callback.
+
+## The scroll bar (`aScroll.cpp`, `src/gui/ascroll.*`)
+
+An `aScrollBar` (0x4c4 bytes) is always 18 wide: an arrow at each end (art 0x27, 0x28; 16 by 8), the areas above and
+below the tab, and the tab (16 by 16, a raised box over color 0x39). Its events: 0x65/0x66 a line, 0x67/0x68 ten,
+0x6a to the place in `lParam`, each telling the parent (0x6c); 0x6b moves it without telling.
+
+- **The arrows and areas** (`ScrollEventHandler`): held, their message is posted at once, after a second, then five
+  times a second (timers 4 and 5). An area (`aScrollArea`) is set up without aObject's init: no port, its frame a
+  pane on the screen, which runs to x + w after `init` and to x + w - 1 after `resize` (kept).
+- **The tab** (`ScrollTabHandler`): pressed, the cursor is put on its middle (`SetCursorPos`) and it takes the mouse;
+  dragged, the place under the cursor (the maximum times the cursor's height into the bar over the bar's height less
+  18, plus a half) goes to the bar. **It drifts (kept):** the tab is placed on a track 34 shorter than the bar
+  (`ResizeAreas`), so it slides from under the cursor as it is dragged. **FIX (A):** a bar 18 high divides by zero
+  in the original; here its tab doesn't move it.
+- No tab while the maximum is 0. The place is kept between 0 and the maximum.
+- **FIX (A):** `ScrollEventHandler` reads the message at +0x4ac of whatever object it is given; here only an arrow's
+  or an area's (0 for anything else, which the original would read past an `aObject`). `SetCursorPos` goes through the
+  platform layer (`winput::setCursorPos`, which moves the window's own cursor through the display's `warpCursor`).
+
+## Windows, menus and button bars (`Awindow.cpp`, `src/gui/awindow.*`)
+
+- **`aTitleWindow`** (0x4c0 bytes): its own rectangle is the inside; its children outside it are the title bar (13
+  high, 12 wider, from 2 left), the left edge (2 wide), the bottom (2 high, 4 wider) and the right (10 wide, 2 taller)
+  with the resize corner (art 0x29, 8 by 8) at its foot. `init` moves the window 13 down, under its bar. Fatal when a
+  piece can't be made. While dragged (not iconized) only the bar and edges are drawn. `resize` keeps it at least as
+  wide as the bar's buttons and, on the grid, to the nearer 40.
+- **`aTitleBar`** (0x540 bytes): gray (8), the title in `blackFont`, a close button at the right (posts 0xd to the
+  window), two zoom buttons (0x1a, 0x1b) and a camera button, hidden. Dragged, it moves its window, which follows the
+  cursor unless over an object at depth 100, and comes back to the scroll rect's edge if the bar leaves it wholly.
+  **FIX (A):** a bar with no window (the original reads it through null) only paints.
+  **FIX (A):** the title is copied with no bound in the original; here one past 127 characters is cut there instead
+  of running over the buttons' pointers.
+- **The edges' paint routines** (`titleBarPaint`, `leftBarPaint` and the rest, the camera window's three): gray boxes
+  with light and dark lines.
+- **`handleResizeButtonEvent`**: held, the window is sized so its bottom right is under the cursor. **FIX (A):** its
+  `SetCapture` and `ReleaseCapture` are the application's grab and release.
+- **`handleSwoopyButtonEvent`**: clicked, flips the window's camera's swoopy flag. **Quirk (kept):** with no window or
+  camera, the button keeps the mouse after the release.
+- **`aMenu`** (0x5b0 bytes): a drop-down of up to 25 items of 39 characters in `whiteFont`, each with a callback, a
+  number and a key letter; `"::::"` is a separator, drawn as a line. Let go over an item, its callback runs; the menu
+  hides and lets the mouse go either way. Kept as written:
+  - `AddItem` cuts the caller's own string at 39 when it is longer (it writes into the caller's buffer).
+  - `AddSeparator` returns the new count (`AddItem` the index), doesn't resize the menu, and gives the item no
+    callback: `SetCallback` or `SetMessage` on a separator writes through null in the original (no menu does).
+    **FIX (A):** here nothing is set; a negative index to any of the menu's calls is taken as past the count.
+  - `RemoveItem` moves the items after it up, but their key letters stay where they were.
+- **`aToolBar`** (0x538 bytes) and **`aWindowBar`** (0x524, untitled, with an insert): button bars of 8 to a row, 32
+  by 32, never made by the game (preserved). **Quirk (kept):** `RemoveButton` clears the slot past the last instead
+  of the last, so the last button stays listed twice; with 25 buttons that slot is the bar's `horizontal` flag.
+  **FIX (A):** a negative index is refused, and 0 buttons to a row (a division by zero there) lays nothing out.
+- `aStartupWindow` is MC1-69; `aEmptyTitleWindow` and `aMessageBox::handleEvent` are MC1-65. Awindow.cpp's static
+  initializer (`0x0061b920`, `0x0061b930`) is a bare return.
+
+## Events and the widgets
+
+`aEvent::clear` leaves `wParam` and `lParam` as they were, so a message a widget posts (`aPostMessage`), and the
+scroll tab's 0x6a to its bar, carry whatever the stack held there; the port's are 0 (FIX (A)). Nothing that
+receives one reads `wParam`.
+
 ## Text in the draw list (`FontElement`, `src/Engine/cfont.*`)
 
 A line of text drawn in its depth's turn in each frame's draw list: `drawlist.md`.
@@ -199,6 +284,25 @@ A line of text drawn in its depth's turn in each frame's draw list: `drawlist.md
     waiting removals, the callback's place among the application's, and every event sent are compared.
   - Run by hand on seeds 1 to 9 too (`test_gui.py 40 <seed>`), all passing.
   - **Left out:** the asserts and what the port guards (above).
+- **`diff_widgets`** (`tests/differential/test_widgets.py`, about 20 seconds; seed 64, 30 rounds by default): random
+  screens of every widget (buttons of each kind, spinners, scroll bars, title windows and bars, menus, both button
+  bars, plain objects) on both sides, driven by every event they handle and every call the game makes on them
+  (pictures from `art.pak` and from generated TGA files, items, buttons, sizes, moves, drawing with each paint
+  routine). After each step, every object and its children, the events they sent, the callbacks run, and `guiHeap`
+  and `systemHeap` byte for byte. aObject's constructor is hooked on the original's side to clear its block, as the
+  port's objects start cleared (fields no `init` sets: `dragX`/`dragY`, the menu's `shownOnce`, an area's back
+  color). When the original frees a structure's block (a port, window, pane, object, callback or timer), the port's
+  bytes are copied into it, so a fresh pixel buffer later on that memory starts the same on both sides. Reaches
+  every function in the three files.
+  - **Left out:** what crashes the original and is guarded here (a separator's callback or message, a button let go
+    with no parent, negative indexes, 0 buttons to a row, a bar 18 high dragged, a title bar with no window, titles
+    past 127: `gui_widget_guards` below); event 0xd except to whole widgets (it destroys the part while its owner
+    still holds it); the swoopy button's camera.
+- **`gui_widget_guards`** (`tests/test_gui.cpp`, in `mcgtests`, run under the address sanitizer too): each of those
+  guards' cases made to happen, with what the original would have written checked untouched.
+- **`mcg_shows_the_interface_widgets`** (`tests/test_window.cpp`): a scroll bar, a title window and a picture button
+  on the debug start's screen. The tab dragged with SDL's mouse: the cursor goes to its middle, the tab takes the
+  mouse, the bar's place follows (63), the mouse is let go; the screenshot shows each widget where it is.
 - **`gui_object_guards`, `gui_timer_guards`** (`tests/test_gui.cpp`, in `mcgtests`, run under the address sanitizer
   too): each guard's case made to happen. The writes the original made inside `guiHeap`'s arena (which the sanitizer
   doesn't see into) are checked byte by byte.

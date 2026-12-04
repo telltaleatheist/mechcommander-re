@@ -441,10 +441,11 @@ void DestroyVersion() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00615770 ??2aCallback@@SAPAXI@Z (aCallback::operator new)
-void* aCallback::operator new(size_t size) { return guiHeap->malloc(uint32_t(size)); }
+// FIX (A): a block of the original's size (0x10) in guiHeap, the port's beside it (heapObjectNew, docs/heaps.md).
+void* aCallback::operator new(size_t size) { return heapObjectNew(guiHeap, size, 0x10); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006157a0 ??3aCallback@@SAXPAX@Z (aCallback::operator delete)
-void aCallback::operator delete(void* block) { guiHeap->free(block); }
+void aCallback::operator delete(void* block) { heapObjectDelete(guiHeap, block); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00615830 ?exec@aCallback@@UAEXXZ (aCallback::exec)
 void aCallback::exec() {

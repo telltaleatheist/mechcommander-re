@@ -21,8 +21,10 @@ struct GuiPoint {  // tagPOINT
 
 class aObject {
  public:
-  // MCX.EXE 2.99.7.2601 @ 0x0060e4e0 ??2aObject@@SAPAXI@Z (aObject::operator new): from guiHeap
-  static void* operator new(size_t size);
+  // MCX.EXE 2.99.7.2601 @ 0x0060e4e0 ??2aObject@@SAPAXI@Z (aObject::operator new): from guiHeap. FIX (A): a block
+  // of the original's size there, the object beside it (heapObjectNew, docs/heaps.md); each class names its size.
+  static void* newBlock(size_t size, uint32_t originalSize) noexcept;
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4ac); }
   // MCX.EXE 2.99.7.2601 @ 0x0060e500 ??3aObject@@SAXPAX@Z (aObject::operator delete)
   static void operator delete(void* p);
 

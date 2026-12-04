@@ -10,11 +10,14 @@
 #include "Lib/writefolder.h"
 #include "abl/abldbug.h"
 #include "check.h"
+#include "gui/abutton.h"
 #include "gui/afont.h"
 #include "gui/aobject.h"
 #include "gui/aport.h"
+#include "gui/ascroll.h"
 #include "gui/asystem.h"
 #include "gui/atimer.h"
+#include "gui/awindow.h"
 #include "gui/display.h"
 #include "gui/events.h"
 #include "main.h"
@@ -153,13 +156,16 @@ TEST(gui_timer_guards) {
   tick = 1000;
   EXPECT(m->AddTimer(a, 0, 10, 0, 0, 0) == 0);
   EXPECT(m->AddTimer(a, 1, 500, 0, 0, 0) == 0);
-  aTimer* first = m->GetTimer(int16_t(0));
+  // The timer's block in guiHeap (the port's timer lives beside it, docs/heaps.md): where the original's was. The
+  // guard's own catch is the sanitizer's: unguarded, the port writes into its freed timer, not into the block.
+  const uint8_t* firstBlock = static_cast<const uint8_t*>(
+      guiHeap->at(heapObjectAddress(guiHeap, m->GetTimer(int16_t(0)))));
   tick = 0x5eed1234;  // what the original would write into the freed block's free-list link (+4)
   TimerCallback();
   EXPECT(a->events == 1);
   EXPECT(m->count == 0);
   uint32_t word;
-  std::memcpy(&word, reinterpret_cast<uint8_t*>(first) + 4, 4);
+  std::memcpy(&word, firstBlock + 4, 4);
   EXPECT(word != 0x5eed1234);
   EXPECT(guiHeap->malloc(64) != nullptr);  // the heap's free list still whole
   // 99 timers, then b's event adds the 100th (in the first waiting removal's place); a removal left waiting then
@@ -235,4 +241,123 @@ TEST(abl_debugger_text_window_scrolls_a_line_each_print) {
     EXPECT(pixel(2, 30) == 'A' + 1);
   }
   guiFonts.systemFont = savedFont;
+}
+
+// The widgets' crashes the original has, guarded (FIX (A), docs/fixes.md): a button let go with no parent, a
+// separator's callback or message, negative indexes into a menu and the button bars, a bar laid out 0 to a row, a
+// scroll bar 18 high dragged (a division by zero: a crash on x86, 0 on arm64), a title bar with no window.
+TEST(gui_widget_guards) {
+  Gui g;
+  static int ran = 0;
+  ran = 0;
+  aFont blank;  // no file: 0 high
+  aFont* const savedFont = guiFonts.whiteFont;
+  guiFonts.whiteFont = &blank;
+  aEvent e;
+  e.clear();
+
+  // A loose button: pressed, then let go over it. Let go and no callback, its parent's place not read.
+  aButton* button = new aButton;
+  EXPECT(button->init(0, 0, 10, 10, nullptr) == 0);
+  button->callback()->setExec([] { ++ran; });
+  e.type = EVENT_LEFT_DOWN;
+  e.x = e.y = 4;
+  button->handleEvent(&e);
+  EXPECT(application->grabbedObject() == button);
+  e.type = EVENT_LEFT_UP;
+  button->handleEvent(&e);
+  EXPECT(application->grabbedObject() == nullptr && ran == 0);
+  aCloseButton* close = new aCloseButton;
+  EXPECT(close->init(0, 0, 10, 10, nullptr) == 0);
+  close->callback()->setExec([] { ++ran; });
+  e.type = EVENT_LEFT_DOWN;
+  close->handleEvent(&e);
+  e.type = EVENT_LEFT_UP;
+  close->handleEvent(&e);
+  EXPECT(application->grabbedObject() == nullptr && ran == 0);
+
+  // A menu: an item, a separator. The separator's callback and message, and every index call at -1.
+  aMenu* menu = new aMenu;
+  EXPECT(menu->init(0, 0, 40, 40, nullptr) == 0);
+  char item[] = "Item";
+  EXPECT(menu->AddItem(item) == 0);
+  EXPECT(menu->AddSeparator() == 2);
+  menu->SetCallback(1, [] { ++ran; });
+  menu->SetMessage(1, menu, 0x20);
+  menu->SetCallback(-1, [] { ++ran; });
+  menu->SetMessage(-1, menu, 0x20);
+  menu->SetItemData(-1, 7);
+  menu->SetItemLetter(-1, 'x');
+  char other[] = "Other";
+  EXPECT(menu->ChangeItemString(-1, other) == -0x1111fffd);
+  EXPECT(menu->GetItemData(-1) == -0x1111fffd);
+  EXPECT(menu->GetItemLetter(-1) == '\x03');
+  EXPECT(menu->RemoveItem(int16_t(-1)) == 0);
+  EXPECT(menu->count == 2 && menu->GetItemData(0) == 0 && menu->GetItemData(1) == -1);
+  // Before the lists: the letters' flag (itemData[-1] there), the item text (letters[-1] is its pointer's last
+  // byte), the item height (callbacks[-1], called through as a callback).
+  EXPECT(menu->hasLetters == 0 && menu->itemHeight == 8);
+  EXPECT(std::strcmp(menu->items, "Item") == 0);
+  EXPECT(ran == 0);
+
+  // A window bar: two buttons, -1 everywhere, then 0 to a row (nothing laid out).
+  aWindowBar* bar = new aWindowBar;
+  EXPECT(bar->init(0, 0, 10, 10, nullptr) == 0);
+  aButton* b1 = new aButton;
+  aButton* b2 = new aButton;
+  b1->init(0, 0, 32, 32, nullptr);
+  b2->init(0, 0, 32, 32, nullptr);
+  EXPECT(bar->AddButton(b1) == 0 && bar->AddButton(b2) == 0);
+  EXPECT(bar->GetButton(-1) == nullptr);
+  EXPECT(bar->RemoveButton(-1) == -0x1111fffd);
+  EXPECT(bar->InsertButton(b1, -1) == -0x1111ffff);
+  EXPECT(bar->GetButton(0) == b1 && bar->GetButton(1) == b2);
+  bar->SetMaxLength(1);  // one to a row: the second under the first
+  const int32_t barW = bar->width(), barH = bar->height(), b2x = b2->x(), b2y = b2->y();
+  EXPECT(b2x == 0 && b2y == 32);
+  bar->SetMaxLength(0);  // unguarded on arm64 (no trap): laid out along one row, the second beside the first
+  EXPECT(bar->width() == barW && bar->height() == barH && b2->x() == b2x && b2->y() == b2y);
+
+  // A scroll bar 18 high (made by hand: init needs art.pak) with its tab dragged.
+  aScrollBar* scroll = new aScrollBar;
+  EXPECT(scroll->aObject::init(0, 0, 18, 18, nullptr) == 0);
+  aObject* tab = new aObject;
+  EXPECT(tab->init(1, 1, 16, 16, nullptr) == 0);
+  scroll->addChild(tab);
+  scroll->tab = tab;
+  scroll->scrollPos = 5;
+  e.type = EVENT_LEFT_DOWN;
+  e.x = e.y = 9;
+  ScrollTabHandler(tab, &e);
+  e.type = EVENT_MOUSE_MOVE;
+  e.y = 12;
+  ScrollTabHandler(tab, &e);
+  EXPECT(scroll->scrollPos == 5);
+  e.type = EVENT_LEFT_UP;
+  ScrollTabHandler(tab, &e);
+
+  // A title bar with no window: pressed, moved and let go, nothing.
+  aTitleBar* titleBar = new aTitleBar;
+  for (int32_t type : {EVENT_LEFT_DOWN, EVENT_MOUSE_MOVE, EVENT_LEFT_UP}) {
+    e.type = type;
+    titleBar->handleEvent(&e);
+  }
+  EXPECT(application->grabbedObject() == nullptr);
+
+  delete titleBar;
+  scroll->tab = nullptr;
+  scroll->removeChild(tab);
+  tab->destroy();
+  delete tab;
+  scroll->aObject::destroy();
+  delete scroll;
+  bar->destroy();  // its buttons too
+  delete bar;
+  menu->destroy();
+  delete menu;
+  for (aButton* b : {static_cast<aButton*>(close), button}) {
+    b->destroy();
+    delete b;
+  }
+  guiFonts.whiteFont = savedFont;
 }

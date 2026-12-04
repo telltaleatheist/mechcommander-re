@@ -15,8 +15,10 @@
 
 ObjectDrag objectDrag;
 
-void* aObject::operator new(size_t size) { return guiHeap->malloc(uint32_t(size)); }
-void aObject::operator delete(void* p) { guiHeap->free(p); }
+void* aObject::newBlock(size_t size, uint32_t originalSize) noexcept {
+  return heapObjectNew(guiHeap, size, originalSize);
+}
+void aObject::operator delete(void* p) { heapObjectDelete(guiHeap, p); }
 
 // The original's destructor calls aObject's own destroy (the vtable is aObject's again by then); C++ does the same.
 aObject::~aObject() { aObject::destroy(); }

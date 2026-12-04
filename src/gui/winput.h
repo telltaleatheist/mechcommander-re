@@ -88,6 +88,8 @@ void cursorPos(int32_t* x, int32_t* y);
 void messagePos(int32_t* x, int32_t* y);
 // SetCapture / ReleaseCapture: the mouse kept by the window while a button is held outside it.
 void setCapture(bool on);
+// SetCursorPos: the cursor put there (the window's own cursor moved too, through the display), no message.
+void setCursorPos(int32_t x, int32_t y);
 bool captured();
 // ShowCursor: Windows' count (shown while 0 or more); returns the new count.
 int32_t showCursor(bool show);

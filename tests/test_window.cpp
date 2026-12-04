@@ -26,7 +26,10 @@
 #include "frontend/sdl/app.h"
 #include "frontend/sdl/audio_sdl.h"
 #include "frontend/sdl/display_sdl.h"
+#include "gui/abutton.h"
 #include "gui/afont.h"
+#include "gui/aport.h"
+#include "gui/ascroll.h"
 #include "gui/asystem.h"
 #include "gui/awindow.h"
 #include "gui/events.h"
@@ -484,6 +487,146 @@ TEST(mcg_loads_the_interface_fonts_and_shows_a_window) {
     rowsTop += heights[k] + 2;
   }
   EXPECT(linesSeen == 13);
+}
+
+// The interface's widgets on the screen (MC1-64), over the debug start's picture: a scroll bar (100 high, its
+// maximum 100), a title window with its title, and a button showing art.pak's close picture. The scroll tab
+// dragged with SDL's mouse: pressed off its middle, the system's cursor goes to the middle (SetCursorPos, through
+// the display) and the tab takes the mouse; moved to 216, the bar's position follows (63: 100 times the cursor's 116
+// into the bar over 182); let go, the mouse freed. The screenshot shows each widget where it is.
+TEST(mcg_shows_the_interface_widgets) {
+  headless();
+  static aScrollBar* bar = nullptr;
+  static aTitleWindow* window = nullptr;
+  static aButton* button = nullptr;
+  static std::vector<uint8_t> picture;
+  static int32_t pictureW = 0, pictureH = 0;
+  static float warpedX = -1, warpedY = -1;
+  static bool tabGrabbed = false, freed = false;
+  static int32_t position = -1;
+  picture.clear();
+  warpedX = warpedY = -1;
+  tabGrabbed = freed = false;
+  position = -1;
+  const fs::path before = fs::current_path();
+  fs::current_path(install());
+  const std::string dir = std::string(MCG_TEST_TMP) + "/mcg_widgets";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  setWriteFolder(dir);
+  EXPECT(loadStringResources("MCX.EXE"));
+  sdlfe::useSdlDisplay();
+  DebugStart d;
+  d.gif = kGif;
+  d.frames = 16;
+  d.screenshotFrame = 14;
+  shell.shotNum = 0;  // counted for the process: this one is scrn0001
+  d.eachFrame = [](int32_t frame) {
+    SDL_Window* sdlWindow = SDL_GetKeyboardFocus();
+    if (!sdlWindow) {
+      int n = 0;
+      SDL_Window** all = SDL_GetWindows(&n);
+      if (all && n > 0) sdlWindow = all[0];
+      SDL_free(all);
+    }
+    const SDL_WindowID id = sdlWindow ? SDL_GetWindowID(sdlWindow) : 0;
+    const auto mouse = [&](SDL_EventType type, float x, float y) {
+      SDL_Event e{};
+      e.type = type;
+      if (type == SDL_EVENT_MOUSE_MOTION) {
+        e.motion.windowID = id;
+        e.motion.x = x;
+        e.motion.y = y;
+      } else {
+        e.button.windowID = id;
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        e.button.clicks = 1;
+        e.button.x = x;
+        e.button.y = y;
+      }
+      SDL_PushEvent(&e);
+    };
+    aObject* screen = debugScreenWindow();
+    if (frame == 1) {
+      bar = new aScrollBar;
+      bar->init(600, 100, 18, 200, nullptr);
+      screen->addChild(bar);
+      bar->SetScrollMax(100);
+      window = new aTitleWindow;
+      window->init(100, 100, 300, 200, "Widgets");
+      screen->addChild(window);
+      window->draw();
+      button = new aButton;
+      button->init(450, 300, 10, 10, nullptr);
+      screen->addChild(button);
+      button->setUpPicture(0x12);
+      button->draw();
+      if (aPort* up = button->getUpPicture()) {
+        pictureW = up->width();
+        pictureH = up->height();
+        picture.assign(up->bitmap()->buffer, up->bitmap()->buffer + size_t(pictureW) * size_t(pictureH));
+      }
+    } else if (frame == 2) {  // each step two frames after the last: SDL's events reach the game a frame later
+      mouse(SDL_EVENT_MOUSE_MOTION, 604, 112);
+    } else if (frame == 4) {
+      mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 604, 112);  // the tab: 16 by 16 at 601, 109
+    } else if (frame == 6) {
+      SDL_GetMouseState(&warpedX, &warpedY);
+      tabGrabbed = application->grabbedObject() == bar->tab;
+      mouse(SDL_EVENT_MOUSE_MOTION, 609, 216);
+    } else if (frame == 10) {
+      position = bar->scrollPos;
+      mouse(SDL_EVENT_MOUSE_BUTTON_UP, 609, 216);
+    } else if (frame == 12) {
+      freed = application->grabbedObject() == nullptr;
+      mouse(SDL_EVENT_MOUSE_MOTION, 20, 460);  // the arrow away from the widgets for the screenshot
+    } else if (frame == 16) {
+      for (aObject* o : {static_cast<aObject*>(bar), static_cast<aObject*>(window), static_cast<aObject*>(button)}) {
+        o->destroy();
+        delete o;
+      }
+      bar = nullptr;
+      window = nullptr;
+      button = nullptr;
+    }
+  };
+  installDebugStart(d);
+  char line[] = "";
+  EXPECT(WinMain(line) == 0);
+  display = headlessDisplay();
+  gameHooks = GameHooks{};
+  setWriteFolder("");
+  fs::current_path(before);
+  SDL_Quit();
+  EXPECT(int(warpedX) == 609 && int(warpedY) == 117);  // the tab's middle (16 by 16 at 601, 109)
+  EXPECT(tabGrabbed);
+  EXPECT(position == 63);
+  EXPECT(freed);
+  const std::vector<uint8_t> tga = readAll(dir + "/scrn0001.tga");
+  EXPECT(tga.size() == 18 + 768 + 640 * 480);
+  if (tga.size() != 18 + 768 + 640 * 480) return;
+  const uint8_t* px = tga.data() + 18 + 768;
+  const auto at = [&](int x, int y) { return px[y * 640 + x]; };
+  // The bar: its outline (0xf), its back (0xb) where the areas are (they draw nothing), the tab at 63 (its top at
+  // 109 + 63 * 166 / 100) filled with 0x39.
+  EXPECT(at(600, 100) == 0xf && at(617, 100) == 0xf && at(600, 299) == 0xf && at(617, 299) == 0xf);
+  EXPECT(at(608, 150) == 0xb);
+  EXPECT(at(609, 213 + 8) == 0x39 && at(609, 150) != 0x39);
+  // The title window (init puts it 13 lower, under its bar): the bar (98..409 by 100..112) gray (8) with its title
+  // in black somewhere at its left, the right edge's bar gray.
+  EXPECT(at(360, 106) == 8);
+  int title = 0;
+  for (int y = 101; y < 112; ++y)
+    for (int x = 100; x < 330; ++x) title += at(x, y) != 8;
+  EXPECT(title > 10);
+  EXPECT(at(405, 150) == 8);
+  // The button: the picture's pixels where it is.
+  EXPECT(pictureW > 0 && pictureH > 0);
+  int wrong = 0;
+  for (int y = 0; y < pictureH; ++y)
+    for (int x = 0; x < pictureW; ++x) wrong += at(450 + x, 300 + y) != picture[size_t(y) * size_t(pictureW) + size_t(x)];
+  EXPECT(wrong == 0);
 }
 
 // The debug start with sound, on SDL's dummy audio driver: a sound effect and a tune at the first frame, mixed by the

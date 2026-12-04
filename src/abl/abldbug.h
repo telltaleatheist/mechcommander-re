@@ -140,6 +140,7 @@ Debugger* ABLi_getDebugger();
 // waits for its bases, aTitleWindow and aTextObject (MC1-65).
 class ScrollingTextWindow : public aObject {
  public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4b4); }  // guiHeap (gui.md, "Ports")
   ScrollingTextWindow() = default;
   // MCX.EXE 2.99.7.2601 @ 0x00620ef0 ??_GScrollingTextWindow@@UAEPAXI@Z (ScrollingTextWindow::`vector deleting
   // destructor'): never called; preserved.

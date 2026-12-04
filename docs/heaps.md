@@ -93,6 +93,8 @@ The other fields: `+0x1c` the first block, `+0x20` the end marker, `+0x28` the s
     `heapObjectNew(heap, size, originalSize)` takes a block of the original's size in the heap and puts the object
     beside it, in ordinary memory (16 bytes before it hold the block's address); `heapObjectDelete` frees both. The
     class's `operator new` is `noexcept`, so a full heap gives nullptr as the original's did.
+  `guiHeap` is filled so too (MC1-64): every `aObject` and widget, `aPort` and its VFX window and pane, `aCallback`,
+  the timer manager and its timers (`gui.md`, "Ports").
   The heap's memory then matches the original's byte for byte, except inside those objects' blocks (the original's
   held its pointers; the port's stay as the heap left them). The terrain's tests compare it so. A `Shape` let go
   (MC1-44) writes the original's bytes into its block first, since later blocks keep what was there

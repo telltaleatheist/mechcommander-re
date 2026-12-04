@@ -222,6 +222,15 @@ void setCapture(bool on) {
   capture = on;
 }
 
+void setCursorPos(int32_t x, int32_t y) {
+  {
+    std::lock_guard<std::mutex> g(lock);
+    cursorX = x;
+    cursorY = y;
+  }
+  if (::display.warpCursor) ::display.warpCursor(x, y);
+}
+
 bool captured() {
   std::lock_guard<std::mutex> g(lock);
   return capture;

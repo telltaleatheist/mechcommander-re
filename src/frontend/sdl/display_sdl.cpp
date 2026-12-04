@@ -181,6 +181,14 @@ void setCursorVisible(bool visible) {
 
 void captureMouse(bool on) { SDL_CaptureMouse(on); }
 
+// SetCursorPos on a pixel of the game's screen: the window's place for it (the screen is scaled to the window).
+void warpCursor(int32_t x, int32_t y) {
+  if (!window) return;
+  float wx = float(x), wy = float(y);
+  if (renderer) SDL_RenderCoordinatesToWindow(renderer, float(x) + 0.5f, float(y) + 0.5f, &wx, &wy);
+  SDL_WarpMouseInWindow(window, wx, wy);
+}
+
 // MouseTimer's change on the primary surface, shown on the main thread (SDL draws only there).
 void showPrimaryNow(void*) {
   std::lock_guard<std::recursive_mutex> g(mouseCritSec());
@@ -274,7 +282,7 @@ bool windowsKey(int32_t sdlScancode, uint8_t* vk, uint8_t* scan, bool* extended)
 void useSdlDisplay() {
   display = Display{open, setFullScreen, close, present, peekMessage, waitMessage, postQuit, defWindowProc,
                     counter, frequency, sleep, beep, setCursorVisible, captureMouse, showPrimaryLater,
-                    tickCount};
+                    tickCount, warpCursor};
 }
 
 }  // namespace sdlfe

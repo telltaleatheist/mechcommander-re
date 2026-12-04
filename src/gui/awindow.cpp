@@ -1,12 +1,16 @@
-// aSmackerWindow (G:\mcx\gui\Awindow.cpp): a Smacker movie on the screen. docs/movies.md.
+// The original's G:\mcx\gui\Awindow.cpp: title bars and windows, menus, button bars (docs/gui.md), and a Smacker
+// movie on the screen (docs/movies.md).
 #include "gui/awindow.h"
 
 #include <cstring>
 
+#include "Camera/camera.h"
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
 #include "Smacker/smacker.h"
 #include "Vfx/vfx.h"
+#include "crt/ftol.h"
+#include "gui/afont.h"
 #include "gui/aport.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
@@ -48,11 +52,11 @@ int32_t aSmackerWindow::startSmackerMovie(Smack* movie, int32_t full) {
   smack = movie;
   shell.movieOver = 0;
   if (!directDraw(this)) {
-    auto* pane = static_cast<PANE*>(guiHeap->malloc(sizeof(PANE)));
+    auto* pane = guiHeapNew<PANE>();
     moviePane = pane;
     if (!pane) return -0x2b2c0000;
     *pane = *frame();
-    auto* window = static_cast<WINDOW*>(guiHeap->malloc(sizeof(WINDOW)));
+    auto* window = guiHeapNew<WINDOW>();
     pane->window = window;
     if (!window) return -0x2b2c0000;
     if (pane->x1 < 0 || pane->y1 < 0) {
@@ -90,9 +94,9 @@ void aSmackerWindow::destroy() {
     PANE* pane = moviePane;
     if (pane && pane->window) {
       guiHeap->free(pane->window->buffer);
-      guiHeap->free(pane->window);
+      guiHeapDelete(pane->window);
     }
-    guiHeap->free(pane);
+    guiHeapDelete(pane);
     moviePane = nullptr;
   }
   aObject::destroy();
@@ -192,3 +196,799 @@ void endMovie(aSmackerWindow*& movie) {
   delete movie;
   movie = nullptr;
 }
+
+// ---- The title bar and the window it tops ----
+
+namespace {
+// The original's `if (p) { p->destroy(); delete p; } p = 0` on each child it made.
+template <typename T>
+void dropChild(T*& slot) {
+  if (T* o = slot) {
+    o->destroy();
+    delete o;
+    slot = nullptr;
+  }
+}
+
+// After a drag (and while one goes on): a title bar wholly off the scroll rect brings its window back to the edge it
+// left by (as far as the bar's left, right, top or bottom).
+void keepTitleOnScreen(aTitleBar* bar, const GuiRect& r) {
+  aObject* w = bar->parent;
+  if (bar->frame()->x0 > r.right) w->moveTo(r.right, w->frame()->y0, 0);
+  if (bar->frame()->x0 + bar->width() < r.left) w->moveTo(r.left - bar->width(), w->frame()->y0, 0);
+  if (bar->frame()->y0 > r.bottom) w->moveTo(bar->frame()->x0, r.bottom + 0xd, 0);
+  if (bar->frame()->y0 + bar->height() < r.top) w->moveTo(bar->frame()->x0, r.top, 0);
+}
+
+GuiRect scrollRect() {
+  return GuiRect{application->scrollLeft, application->scrollTop, application->scrollRight,
+                 application->scrollBottom};
+}
+}  // namespace
+
+// The button's parent's parent is the window. Held: the window sized so its bottom right is under the cursor, and
+// drawn. FIX (A): the original's SetCapture and ReleaseCapture are the grab's and the release's.
+void handleResizeButtonEvent(aObject* button, aEvent* e) {
+  if (!button->parent) return;
+  aObject* window = button->parent->parent;
+  if (!window) return;
+  switch (e->type) {
+    case EVENT_LEFT_DOWN:
+      application->grab(button);
+      break;
+    case EVENT_LEFT_UP:
+      application->release();
+      window->draw();
+      break;
+    case EVENT_MOUSE_MOVE:
+      if (application->grabbedObject() == button) {
+        const int32_t h = e->y - window->globalY();
+        window->resize(e->x - window->globalX(), h);
+        window->draw();
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+// Left down: the button takes the mouse. Up, holding it, in a window with a camera: the camera's swoopy flag
+// flipped, the mouse let go. Quirk (kept): with no window or camera the button keeps the mouse.
+void handleSwoopyButtonEvent(aObject* button, aEvent* e) {
+  if (e->type == EVENT_LEFT_DOWN) {
+    application->grab(button);
+    button->draw();
+    return;
+  }
+  if (e->type != EVENT_LEFT_UP || application->grabbedObject() != button) return;
+  if (!button->parent) return;
+  aObject* window = button->parent->parent;
+  if (!window || !window->GetCamera()) return;
+  window->GetCamera()->swoopy ^= 1;
+  application->release();
+  button->draw();
+}
+
+void titleBarPaint(aObject* o) {
+  VFX_pane_wipe(o->port()->frame(), 0x1b);
+  VFX_line_draw(o->port()->frame(), 0, 6, o->width() - 1, 6, 0, 0x10);
+  VFX_line_draw(o->port()->frame(), 0, 7, o->width() - 1, 7, 0, 0x10);
+}
+
+void cameraBottomBarPaint(aObject* o) {
+  VFX_pane_wipe(o->port()->frame(), 0x10);
+  VFX_line_draw(o->port()->frame(), 0, 0, 0, 1, 0, 0x15);
+  VFX_line_draw(o->port()->frame(), 1, 0, 1, 1, 0, 0x10);
+}
+
+void cameraLeftBarPaint(aObject* o) {
+  VFX_line_draw(o->port()->frame(), 0, 0, 0, o->height(), 0, 0x15);
+  VFX_line_draw(o->port()->frame(), 1, 0, 1, o->height(), 0, 0x10);
+}
+
+void cameraRightBarPaint(aObject* o) { VFX_pane_wipe(o->port()->frame(), 0x10); }
+
+void bottomBarPaint(aObject* o) {
+  o->SetBit(0, 0, 0xe);
+  o->SetBit(o->width(), 0, 0xe);
+  VFX_line_draw(o->port()->frame(), 1, 0, o->width(), 0, 0, 3);
+  VFX_line_draw(o->port()->frame(), 0, 1, o->width(), 1, 0, 0xe);
+}
+
+void leftBarPaint(aObject* o) {
+  o->SetBit(o->width(), o->height(), 0xe);
+  VFX_line_draw(o->port()->frame(), 0, 0, 0, o->height(), 0, 0xe);
+  VFX_line_draw(o->port()->frame(), 1, 0, 1, o->height() - 1, 0, 3);
+}
+
+void rightBarPaint(aObject* o) {
+  o->SetBit(0, o->height(), 0xe);
+  VFX_pane_wipe(o->port()->frame(), 8);
+  VFX_line_draw(o->port()->frame(), 0, 0, 0, o->height() - 2, 0, 3);
+  VFX_line_draw(o->port()->frame(), 1, 0, 1, o->height() - 1, 0, 0xe);
+}
+
+// Gray (8), its title in blackFont (" " for none). The buttons, each 4 by 4 until its picture sizes it: close at
+// the right (art 0x12/0x13), the zooms at the left (0x14/0x15, 0x16/0x17) and the camera button left of close
+// (0x18/0x19), those three hidden. 0, or the first error (the buttons aren't checked for memory).
+int32_t aTitleBar::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
+  int32_t error = aObject::init(atX, atY, w, h, name);
+  if (error != 0) return error;
+  setBackColor(8);
+  font = guiFonts.blackFont;
+  setTitle(name ? name : " ");
+
+  auto* close = new aCloseButton;
+  closeButton = close;
+  if ((error = close->init(0, 0, 4, 4, nullptr)) != 0) return error;
+  close->setUpPicture(0x12);
+  close->setDownPicture(0x13);
+  addChild(close);
+  close->moveTo(widthValue - closeButton->width(), 0, 0);
+
+  auto* zoom1 = new aButton;
+  zoomButton1 = zoom1;
+  if ((error = zoom1->init(0, 0, 4, 4, nullptr)) != 0) return error;
+  zoom1->setUpPicture(0x14);
+  zoom1->setDownPicture(0x15);
+  addChild(zoom1);
+  zoomButton1->moveTo(0, 0, 0);
+
+  auto* zoom2 = new aButton;
+  zoomButton2 = zoom2;
+  if ((error = zoom2->init(0, 0, 4, 4, nullptr)) != 0) return error;
+  zoom2->setUpPicture(0x16);
+  zoom2->setDownPicture(0x17);
+  addChild(zoom2);
+  zoomButton2->moveTo(zoomButton1->x() + zoomButton1->width(), 0, 0);
+  showZoomButtons(0);
+
+  auto* swoopy = new aTitleButton;
+  swoopyButton = swoopy;
+  if ((error = swoopy->init(0, 0, 4, 4, nullptr)) != 0) return error;
+  swoopy->setUpPicture(0x18);
+  swoopy->setDownPicture(0x19);
+  addChild(swoopy);
+  swoopy->moveTo(widthValue - closeButton->width() - swoopy->width(), 0, 0);
+  swoopy->setEventRoutine(handleSwoopyButtonEvent);
+  showSwoopyButton(0);
+  return 0;
+}
+
+void aTitleBar::destroy() {
+  dropChild(closeButton);
+  dropChild(zoomButton1);
+  dropChild(zoomButton2);
+  dropChild(swoopyButton);
+  aObject::destroy();
+}
+
+// The zoom buttons post 0x1a and 0x1b to the window.
+void aTitleBar::SetZoomCallbacks() {
+  if (aObject* window = parent) {
+    zoomButton1->callback()->setMessage(window, 0x1a);
+    zoomButton2->callback()->setMessage(window, 0x1b);
+  }
+}
+
+// FIX (A): the original's strcpy has no bound; a title past 127 characters is cut there instead of running over
+// the buttons' pointers.
+void aTitleBar::setTitle(const char* text) {
+  std::strncpy(title, text, sizeof(title) - 1);
+  title[sizeof(title) - 1] = '\0';
+}
+
+// Shown, its callback posts 0xd (close) to the window.
+void aTitleBar::showCloseButton(int32_t show) {
+  if (!closeButton) return;
+  closeButton->ShowGUIWindow(show);
+  if (show != 0) closeButton->callback()->setMessage(parent, 0xd);
+}
+
+void aTitleBar::showZoomButton(int32_t show) {
+  if (zoomButton1) zoomButton1->ShowGUIWindow(show);
+}
+
+void aTitleBar::showZoomButtons(int32_t show) {
+  if (zoomButton1) zoomButton1->ShowGUIWindow(show);
+  if (zoomButton2) zoomButton2->ShowGUIWindow(show);
+}
+
+void aTitleBar::showSwoopyButton(int32_t show) {
+  if (swoopyButton) swoopyButton->ShowGUIWindow(show);
+}
+
+// The close and camera buttons kept at the right.
+void aTitleBar::resize(int32_t w, int32_t h) {
+  aObject::resize(w, h);
+  closeButton->moveTo(widthValue - closeButton->width(), 0, 0);
+  swoopyButton->moveTo(widthValue - closeButton->width() - swoopyButton->width(), 0, 0);
+}
+
+// Wide enough for the buttons shown: 4, or close's width and 5, and each zoom's width and 1.
+int32_t aTitleBar::ResizeOK(int32_t w) {
+  int32_t need = 4;
+  if (closeButton && closeButton->IsShowing()) need = closeButton->width() + 5;
+  if (zoomButton1 && zoomButton1->IsShowing()) need += zoomButton1->width() + 1;
+  if (zoomButton2 && zoomButton2->IsShowing()) need += zoomButton2->width() + 1;
+  return w >= need;
+}
+
+// Its back color, a light line along the top and down the left (0xe), a dark one (3) along the bottom as wide as
+// the window and 2; the title 3 in (past the zoom buttons when they show), 3 down.
+void aTitleBar::draw() {
+  VFX_pane_wipe(portValue->frame(), backColor());
+  VFX_line_draw(portValue->frame(), 0, 0, width(), 0, 0, 0xe);
+  VFX_line_draw(portValue->frame(), 0, 0, 0, 0xd, 0, 0xe);
+  if (aObject* window = parent) {
+    const int32_t y1 = height() - 1;
+    const int32_t x1 = window->width() + 2;
+    VFX_line_draw(portValue->frame(), 1, height() - 1, x1, y1, 0, 3);
+  }
+  int32_t textX = 3;
+  if (zoomButton1 && zoomButton1->IsShowing())
+    textX = zoomButton1->x() + zoomButton1->width() + zoomButton2->width() + 3;
+  aFont::writeString(font, portValue->frame(), textX, 3, reinterpret_cast<uint8_t*>(title), -1);
+  aObject::draw();
+}
+
+// Left down: the window brought to the front (the screen redrawn) if it isn't, the mouse taken, the window's drag
+// started. Moved, holding it: the window follows the cursor (unless over an object at depth 100), kept partly on
+// the screen. Up: the same, the window's children from the tenth shown, the object under the cursor entered.
+void aTitleBar::handleEvent(aEvent* e) {
+  aObject* window = parent;
+  // FIX (A): a bar with no window reads its window through null in the original (a crash); here only its paint.
+  if (!window && e->type != EVENT_PAINT) return;
+  switch (e->type) {
+    case EVENT_LEFT_DOWN: {
+      objectDrag.lastX = e->x - window->x();
+      objectDrag.lastY = e->y - window->y();
+      if (window && window->parent && window->parent->foremostChild(window->depth()) != window) {
+        window->bringToFront(0);
+        aRedrawScreen();
+      }
+      application->grab(this);
+      window->startDrag(window->x(), window->y());
+      window->draw();
+      break;
+    }
+    case EVENT_LEFT_UP: {
+      if (application->grabbedObject() != this) break;
+      const GuiRect r = scrollRect();
+      window->stopDrag();
+      int16_t i = 9;
+      if (window->numberOfChildren() > 9) {
+        do {
+          window->child(i)->ShowGUIWindow(1);
+          i = int16_t(i + 1);
+        } while (i < window->numberOfChildren());
+      }
+      window->moveTo(e->x - objectDrag.lastX, e->y - objectDrag.lastY, 0);
+      if (rectIntersect(r) == 0) keepTitleOnScreen(this, r);
+      window->draw();
+      application->release();
+      if (aObject* under = events.screenWindow->findObject(e->x, e->y)) under->enter();
+      break;
+    }
+    case EVENT_MOUSE_MOVE: {
+      if (application->grabbedObject() != this) break;
+      const GuiRect r = scrollRect();
+      aObject* under = events.screenWindow->findObject(e->x, e->y);
+      if (under && under->depth() == 100) break;
+      window->moveTo(e->x - objectDrag.lastX, e->y - objectDrag.lastY, 0);
+      if (rectIntersect(r) == 0) keepTitleOnScreen(this, r);
+      break;
+    }
+    case EVENT_PAINT:
+      draw();
+      break;
+    default:
+      break;
+  }
+}
+
+// Clear (not transparent). The bar 13 high over it, 12 wider (from 2 left of it), its edges: the left 2 wide, the
+// bottom 2 high and 4 wider, the right 10 wide and 2 taller with the resize corner (art 0x29, 8 by 8) at its foot.
+// Then the window moved 13 down, under its bar. Fatal when a piece can't be made.
+int32_t aTitleWindow::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
+  int32_t error = aObject::init(atX, atY, w, h, name);
+  if (error != 0) return error;
+  SetTransparent(0);
+
+  auto* bar = new aTitleBar;
+  titleBar = bar;
+  if (!bar) Fatal(0, "Not enough memory to allocate titlebar", nullptr);
+  if ((error = bar->init(0, 0, w + 0xc, 0xd, name)) != 0) return error;
+  addChild(bar);
+  titleBar->showCloseButton(1);
+  titleBar->moveTo(-2, -0xd, 0);
+  titleBar->SetZoomCallbacks();
+
+  aObject* left = new aObject;
+  leftBar = left;
+  if (!left) Fatal(0, "Not enough memory to allocate left bar", nullptr);
+  left->init(0, 0, 2, h, nullptr);
+  left->setPaintRoutine(leftBarPaint);
+  addChild(left);
+  leftBar->moveTo(-2, 0, 0);
+
+  aObject* bottom = new aObject;
+  bottomBar = bottom;
+  if (!bottom) Fatal(0, "Not enough memory to allocate bottom bar", nullptr);
+  if ((error = bottom->init(0, 0, w + 4, 2, nullptr)) != 0) return error;
+  bottom->setPaintRoutine(bottomBarPaint);
+  addChild(bottom);
+  bottomBar->moveTo(-2, h, 0);
+
+  aObject* right = new aObject;
+  rightBar = right;
+  if (!right) Fatal(0, "Not enough memory to allocate right bar", nullptr);
+  if ((error = right->init(0, 0, 10, h + 2, nullptr)) != 0) return error;
+  right->setPaintRoutine(rightBarPaint);
+  addChild(right);
+  right = rightBar;
+  right->moveTo(w, 0, 0);
+
+  aObject* corner = new aObject;
+  resizeButton = corner;
+  if (!corner) Fatal(0, "Not enough memory to allocate resize area", nullptr);
+  if ((error = corner->init(0, 0, 8, 8, nullptr)) != 0) return error;
+  corner->setBackground(0x29);
+  corner->draw();
+  right->addChild(corner);
+  const int32_t rightH = right->height();
+  corner->moveTo(2, rightH - corner->height(), 0);
+  corner->setEventRoutine(handleResizeButtonEvent);
+  moveTo(atX, atY + 0xd, 0);
+  return 0;
+}
+
+void aTitleWindow::destroy() {
+  dropChild(titleBar);
+  dropChild(leftBar);
+  dropChild(resizeButton);
+  dropChild(rightBar);
+  dropChild(bottomBar);
+  aObject::destroy();
+}
+
+// Its back color; while it is dragged (and not iconized) only its bar and edges, else everything.
+void aTitleWindow::draw() {
+  VFX_pane_wipe(portValue->frame(), backColor());
+  if (dragging() == 0 || stateValue == 2) {
+    aObject::draw();
+    return;
+  }
+  titleBar->draw();
+  leftBar->draw();
+  rightBar->draw();
+  rightBar->draw();
+  bottomBar->draw();
+  if (resizeButton) resizeButton->draw();
+}
+
+// Not below 0 or narrower than the bar's buttons; on the grid, to the nearer 40 (at least 40 wide). The bar and
+// edges sized and placed to fit.
+void aTitleWindow::resize(int32_t w, int32_t h) {
+  if (w < 0 || h < 0 || titleBar->ResizeOK(w) == 0) return;
+  if (gridSnap != 0) {
+    if (w % 0x28 > 0x13) w += 0x28;
+    w -= w % 0x28;
+    if (w == 0) w = 0x28;
+    if (h % 0x28 > 0x13) h += 0x28;
+    h -= h % 0x28;
+  }
+  aObject::resize(w, h);
+  titleBar->resize(w + 0xc, titleBar->height());
+  leftBar->resize(leftBar->width(), h);
+  rightBar->resize(rightBar->width(), h);
+  rightBar->moveTo(w, 0, 0);
+  bottomBar->resize(w + 4, bottomBar->height());
+  bottomBar->moveTo(-2, h, 0);
+  const int32_t cornerH = resizeButton->height();
+  resizeButton->moveTo(2, rightBar->height() - cornerH, 0);
+}
+
+void aTitleWindow::setTitle(const char* text) {
+  if (titleBar) titleBar->setTitle(text);
+}
+
+// ---- The menu ----
+
+namespace {
+const char kSeparator[] = "::::";
+
+// The original cuts the caller's own string at 39 when it is longer (kept: the caller's buffer is written).
+void copyItem(char* slot, char* text) {
+  if (std::strlen(text) >= 0x28) text[0x27] = '\0';
+  std::strcpy(slot, text);
+}
+
+// _strcmpi: the two strings compared as lowercase.
+int32_t compareNoCase(const char* a, const char* b) {
+  for (;; ++a, ++b) {
+    int32_t ca = static_cast<unsigned char>(*a), cb = static_cast<unsigned char>(*b);
+    if (ca >= 'A' && ca <= 'Z') ca += 0x20;
+    if (cb >= 'A' && cb <= 'Z') cb += 0x20;
+    if (ca != cb || ca == 0) return ca - cb;
+  }
+}
+}  // namespace
+
+// Black (0), at x, y; whiteFont, an item the font's height and 8 high. 1,000 bytes of item text from guiHeap
+// (0xbadd0001 when there isn't room); every item's number -1.
+int32_t aMenu::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
+  font = nullptr;
+  count = 0;
+  selected = -1;
+  items = nullptr;
+  int32_t error = aObject::init(atX, atY, w, h, name);
+  if (error != 0) return error;
+  font = guiFonts.whiteFont;
+  items = static_cast<char*>(guiHeap->malloc(1000));
+  if (!items) return -0x4522ffff;
+  for (int32_t i = 0; i < 25; ++i) {
+    callbacks[i] = nullptr;
+    itemData[i] = -1;
+    letters[i] = 0;
+  }
+  std::memset(items, 0, 1000);
+  setBackColor(0);
+  moveTo(atX, atY, 0);
+  const int32_t fontH = font->height();
+  hasLetters = 0;
+  itemHeight = fontH + 8;
+  rightAlign = 0;
+  return 0;
+}
+
+void aMenu::destroy() {
+  if (items) {
+    guiHeap->free(items);
+    items = nullptr;
+  }
+  for (int16_t i = 0; i < count; i = int16_t(i + 1)) {
+    if (callbacks[i]) {
+      freeCallback(callbacks[i]);
+      callbacks[i] = nullptr;
+    }
+  }
+  count = 0;
+  selected = -1;
+  aObject::destroy();
+}
+
+// Up: the item under the cursor chosen; over the menu, its callback; the menu hidden and the mouse let go either
+// way. Moved: the item under the cursor lit. aObject's handling after.
+void aMenu::handleEvent(aEvent* e) {
+  if (e->type == EVENT_LEFT_UP) {
+    const int32_t atY = e->y;
+    selected = (atY - globalY()) / itemHeight;
+    if (pointInside(e->x, atY) != 0 && selected > -1 && selected < count && callbacks[selected])
+      callbacks[selected]->exec();
+    ShowGUIWindow(0);
+    application->release();
+  } else if (e->type == EVENT_MOUSE_MOVE) {
+    const int32_t item = (e->y - globalY()) / itemHeight;
+    if (item != selected) {
+      selected = item;
+      draw();
+    }
+  }
+  aObject::handleEvent(e);
+}
+
+// Its back color and aObject's drawing, then (unless dragged) a box in 0xf; each item's text 2 in (or against the
+// right, 6 in), 4 down, its letter 3 from the right, the lit one on 0xb, a line (0xf) over each, a separator a line
+// (9) across its middle.
+void aMenu::draw() {
+  const int32_t half = itemHeight / 2;
+  int32_t top = 0;
+  char* text = items;
+  VFX_pane_wipe(portValue->frame(), backColorValue);
+  aObject::draw();
+  if (dragging() != 0) return;
+  VFX_line_draw(portValue->frame(), 0, 0, width() - 1, 0, 0, 0xf);
+  {
+    const int32_t y1 = height() - 1;
+    const int32_t x1 = width() - 1;
+    VFX_line_draw(portValue->frame(), width() - 1, 0, x1, y1, 0, 0xf);
+  }
+  {
+    const int32_t y1 = height() - 1;
+    const int32_t x1 = width() - 1;
+    VFX_line_draw(portValue->frame(), 0, height() - 1, x1, y1, 0, 0xf);
+  }
+  VFX_line_draw(portValue->frame(), 0, 0, 0, height() - 1, 0, 0xf);
+  for (int16_t i = 0; i < count; i = int16_t(i + 1)) {
+    if (std::strcmp(text, kSeparator) == 0) {
+      const int32_t mid = half + top;
+      VFX_line_draw(portValue->frame(), 4, mid, width() - 8, mid, 0, 9);
+    } else {
+      if (i == selected) FillBox(1, int16_t(top + 1), int16_t(width() - 1), int16_t(top + itemHeight), 0xb);
+      int32_t textX = 2;
+      if (rightAlign != 0) {
+        const int32_t textW = font->width(reinterpret_cast<uint8_t*>(text));
+        textX = width() + (-6 - textW);
+      }
+      aFont::writeString(font, portValue->frame(), textX, top + 4, reinterpret_cast<uint8_t*>(text), -1);
+      if (letters[i] != 0) {
+        const int32_t letterW = font->width(uint8_t(letters[i]));
+        const int32_t letterX = width() + (-3 - letterW);
+        aFont::writeChar(font, portValue->frame(), letterX, top + 4, uint8_t(letters[i]));
+      }
+    }
+    VFX_line_draw(portValue->frame(), 1, top, width() - 2, top, 0, 0xf);
+    text += 0x28;
+    top += itemHeight;
+  }
+}
+
+// As wide as the widest item's text and 4, times 1.25 (and a "W" and 6 more with letters), as high as the items;
+// resized only when that changes.
+void aMenu::ResizeMenu() {
+  const int32_t h = (font->height() + 8) * count;
+  int32_t w = 0;
+  uint8_t* text = reinterpret_cast<uint8_t*>(items);
+  for (int16_t i = 0; i < count; i = int16_t(i + 1)) {
+    if (double(w) < double(font->width(text) + 4) * 1.25) w = crt_ftol(double(font->width(text) + 4) * 1.25);
+    text += 0x28;
+  }
+  if (hasLetters != 0) w = w + font->width(reinterpret_cast<const uint8_t*>("W")) + 6;
+  if (width() == w && height() == h) return;
+  resize(w, h);
+}
+
+// Its index, -0x1111ffff when full (25), -0x1111fffe with no room for its callback.
+int32_t aMenu::AddItem(char* text) {
+  width();  // read and dropped, as the original
+  const int32_t n = count;
+  if (n >= 25) return -0x1111ffff;
+  auto* c = new aCallback;
+  if (!c) return -0x1111fffe;
+  callbacks[n] = c;
+  itemData[count] = 0;
+  copyItem(items + count * 0x28, text);
+  ++count;
+  ResizeMenu();
+  return count - 1;
+}
+
+// The first item with that text, in any case (none: 0).
+int32_t aMenu::RemoveItem(const char* text) {
+  int16_t i = 0;
+  while (i < count && compareNoCase(items + i * 0x28, text) != 0) i = int16_t(i + 1);
+  return RemoveItem(i);
+}
+
+// The items after it moved up: their callbacks, numbers and text. Quirk (kept): their letters stay where they were.
+int32_t aMenu::RemoveItem(int16_t index) {
+  const int32_t at = index;
+  if (at >= count) return 0;
+  if (at < 0) return 0;  // FIX (A): the original reads and writes before its lists
+  if (callbacks[at]) freeCallback(callbacks[at]);
+  int16_t j = index;
+  while (j < count - 1) {
+    callbacks[j] = callbacks[j + 1];
+    itemData[j] = itemData[j + 1];
+    j = int16_t(j + 1);
+  }
+  callbacks[j] = nullptr;
+  itemData[j] = 0;
+  char* slot = items + at * 0x28;
+  std::memmove(slot, slot + 0x28, size_t(int16_t((0x18 - index) * 0x28)));
+  --count;
+  ResizeMenu();
+  return 1;
+}
+
+// Quirk (kept): returns the new count (AddItem the index), and the menu isn't resized.
+int32_t aMenu::AddSeparator() {
+  const int32_t n = count;
+  if (n >= 25) return -0x1111ffff;
+  std::strcpy(items + n * 0x28, kSeparator);
+  count = n + 1;
+  return n + 1;
+}
+
+// FIX (A): a separator has no callback, which the original writes through (a crash), and a negative index reads
+// before the list; here both do nothing.
+void aMenu::SetCallback(int16_t index, void (*routine)()) {
+  if (index < count && index >= 0 && callbacks[index]) callbacks[index]->setExec(routine);
+}
+
+void aMenu::SetMessage(int16_t index, aObject* target, int32_t type) {
+  if (index < count && index >= 0 && callbacks[index]) callbacks[index]->setMessage(target, type);
+}
+
+int32_t aMenu::ChangeItemString(int16_t index, char* text) {
+  if (index >= count || index < 0) return -0x1111fffd;  // FIX (A): negative, as SetCallback's
+  copyItem(items + index * 0x28, text);
+  ResizeMenu();
+  return 0;
+}
+
+// Moved onto the scroll rect: its left and top edges to the rect's, its right and bottom 10 inside.
+void aMenu::KeepOnScreen() {
+  const int32_t l = application->scrollLeft, t = application->scrollTop;
+  const int32_t r = application->scrollRight, b = application->scrollBottom;
+  if (x() < l) moveTo(l, y(), 0);
+  if (y() < t) moveTo(x(), t, 0);
+  if (x() + width() > r) {
+    const int32_t atY = y();
+    moveTo(r - width() - 10, atY, 0);
+  }
+  if (y() + height() > b) {
+    const int32_t atY = b - height() - 10;
+    moveTo(x(), atY, 0);
+  }
+}
+
+// FIX (A): a negative index as past the count (the original reads and writes before the lists).
+void aMenu::SetItemData(int16_t index, int32_t data) {
+  if (index < count && index >= 0) itemData[index] = data;
+}
+
+int32_t aMenu::GetItemData(int16_t index) { return index >= count || index < 0 ? -0x1111fffd : itemData[index]; }
+
+void aMenu::SetItemLetter(int16_t index, char letter) {
+  if (index < count && index >= 0) {
+    letters[index] = letter;
+    hasLetters = 1;
+    ResizeMenu();
+  }
+}
+
+char aMenu::GetItemLetter(int16_t index) { return index >= count || index < 0 ? '\x03' : letters[index]; }
+
+// ---- The button bars ----
+
+namespace {
+// Both bars' PlaceButtons: sized to the rows (or columns) of maxLength, the buttons placed in order along them.
+template <typename Button>
+void placeButtons(aObject* bar, int16_t maxLength, int32_t count, Button* const* buttons, int32_t horizontal,
+                  int32_t buttonW, int32_t buttonH) {
+  const int32_t perLine = maxLength;
+  if (perLine == 0) return;  // FIX (A): the original divides by zero (a crash); here nothing is laid out
+  const int32_t along = perLine < count ? perLine : count;
+  int16_t lines = int16_t(count / perLine);
+  if (count % perLine != 0) lines = int16_t(lines + 1);
+  if (horizontal != 0)
+    bar->resize(int16_t(along) * buttonW, lines * buttonH);
+  else
+    bar->resize(lines * buttonW, int16_t(along) * buttonH);
+  int16_t col = 0, row = 0;
+  for (int16_t i = 0; i < count; i = int16_t(i + 1)) {
+    buttons[i]->moveTo(col * buttonW, row * buttonH, 0);
+    if (horizontal != 0) {
+      col = int16_t(col + 1);
+      if (col == maxLength) {
+        col = 0;
+        row = int16_t(row + 1);
+      }
+    } else {
+      row = int16_t(row + 1);
+      if (row == maxLength) {
+        row = 0;
+        col = int16_t(col + 1);
+      }
+    }
+  }
+}
+}  // namespace
+
+// A title window, black, with no close button; 8 buttons to a row.
+int32_t aToolBar::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
+  const int32_t error = aTitleWindow::init(atX, atY, w, h, name);
+  setBackColor(0);
+  if (titleBar) titleBar->showCloseButton(0);
+  maxLength = 8;
+  return error;
+}
+
+void aToolBar::destroy() {
+  for (int16_t i = 0; i < count; i = int16_t(i + 1)) dropChild(buttons[i]);
+  aTitleWindow::destroy();
+}
+
+int32_t aToolBar::AddButton(aToolButton* button) {
+  if (count >= 25) return -0x1111ffff;
+  buttons[count] = button;
+  ++count;
+  addChild(button);
+  PlaceButtons();
+  return 0;
+}
+
+// Taken out (not freed) and the rest moved up. Quirk (kept): the slot past the last is cleared, not the last, so
+// the last stays in it twice; with 25 that slot is `horizontal`.
+int32_t aToolBar::RemoveButton(int32_t index) {
+  if (index >= count || index < 0) return -0x1111fffd;  // FIX (A): negative, read before the list there
+  removeChild(GetButton(index));
+  for (int32_t i = index; i < count - 1; ++i) buttons[i] = buttons[i + 1];
+  if (count < 25)
+    buttons[count] = nullptr;
+  else
+    horizontal = 0;
+  --count;
+  PlaceButtons();
+  return 0;
+}
+
+aToolButton* aToolBar::GetButton(int32_t index) { return index > 0x18 || index < 0 ? nullptr : buttons[index]; }
+
+int32_t aToolBar::IsPushed(int32_t index) { return GetButton(index) ? GetButton(index)->pushed : 0; }
+
+void aToolBar::SetHorizontal(int32_t on) {
+  horizontal = on;
+  PlaceButtons();
+}
+
+void aToolBar::SetMaxLength(int16_t length) {
+  maxLength = length;
+  PlaceButtons();
+}
+
+void aToolBar::PlaceButtons() { placeButtons(this, maxLength, count, buttons, horizontal, buttonW, buttonH); }
+
+int32_t aWindowBar::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
+  const int32_t error = aObject::init(atX, atY, w, h, name);
+  setBackColor(0);
+  maxLength = 8;
+  return error;
+}
+
+void aWindowBar::destroy() {
+  for (int16_t i = 0; i < count; i = int16_t(i + 1)) dropChild(buttons[i]);
+  aObject::destroy();
+}
+
+// Put in at the index (up to the count), the ones from there moved down.
+int32_t aWindowBar::InsertButton(aButton* button, int32_t index) {
+  if (count >= 25 || index > count || index < 0) return -0x1111ffff;  // FIX (A): negative, written before the list
+  for (int32_t i = count; i > index; --i) buttons[i] = buttons[i - 1];
+  buttons[index] = button;
+  ++count;
+  addChild(button);
+  PlaceButtons();
+  return 0;
+}
+
+int32_t aWindowBar::AddButton(aButton* button) {
+  if (count >= 25) return -0x1111ffff;
+  buttons[count] = button;
+  ++count;
+  addChild(button);
+  PlaceButtons();
+  return 0;
+}
+
+// As aToolBar's, the quirk too.
+int32_t aWindowBar::RemoveButton(int32_t index) {
+  if (index >= count || index < 0) return -0x1111fffd;  // FIX (A): as aToolBar's
+  removeChild(GetButton(index));
+  for (int32_t i = index; i < count - 1; ++i) buttons[i] = buttons[i + 1];
+  if (count < 25)
+    buttons[count] = nullptr;
+  else
+    horizontal = 0;
+  --count;
+  PlaceButtons();
+  return 0;
+}
+
+void aWindowBar::SetHorizontal(int32_t on) {
+  horizontal = on;
+  PlaceButtons();
+}
+
+void aWindowBar::SetMaxLength(int16_t length) {
+  maxLength = length;
+  PlaceButtons();
+}
+
+void aWindowBar::PlaceButtons() { placeButtons(this, maxLength, count, buttons, horizontal, buttonW, buttonH); }
+
+// MCX.EXE 2.99.7.2601 @ 0x0061b920 (the file's static initializer, Awindow.cpp line 1552), which jumps to
+// MCX.EXE 2.99.7.2601 @ 0x0061b930 (FUN_0061b930): a bare ret, a file-scope object with nothing to construct.
+// Nothing to port.

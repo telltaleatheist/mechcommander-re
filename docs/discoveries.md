@@ -919,3 +919,18 @@ The rebuild keeps that, but a cell past the pilot's own data reads 0 and can't b
 
 A script that tells a whole lance to wait, instead of one pilot, stops the game with "Team orderwait needs
 support": that is all the game's code does for a lance there.
+
+## The scroll bar's tab slides out from under the mouse
+
+Dragging a scroll bar's tab, the game works out the list's place from the whole bar's height, but places the tab on
+a track 34 pixels shorter. So the further you drag, the more the tab lags behind the mouse. When you press on the
+tab, the game first jumps the mouse pointer to the tab's middle.
+
+## Window and menu pieces the game never uses
+
+The interface's code has a spinner (an up and down arrow pair), a tool bar of buttons in rows, and a bar of
+buttons with an insert, none of which any screen makes. The drop-down menu has slips that never show because no
+menu exercises them: taking an item out moves the items below it up but leaves their shortcut letters where they
+were, and a separator line has no action, so giving it one would crash. Taking a button out of a tool bar leaves the
+last one listed twice. A window title over 127 characters would have overwritten the title bar's buttons; the
+rebuild cuts it there.

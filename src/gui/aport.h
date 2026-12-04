@@ -7,6 +7,15 @@
 struct PANE;
 struct WINDOW;
 
+// FIX (A): a VFX WINDOW or PANE (0x14 bytes in the original) from guiHeap: a block of the original's size there and
+// the port's struct beside it, cleared (heapObjectNew, docs/heaps.md), so guiHeap fills as the original's did.
+void* guiHeapNewBlock(size_t size);
+void guiHeapDelete(void* p);
+template <typename T>
+T* guiHeapNew() {
+  return static_cast<T*>(guiHeapNewBlock(sizeof(T)));
+}
+
 class aPort {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x0060c400 ??2aPort@@SAPAXI@Z (aPort::operator new)

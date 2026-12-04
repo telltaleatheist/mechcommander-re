@@ -173,8 +173,10 @@ add_library(mcgcore STATIC
   src/crt/qsort.cpp
   src/gui/aanim.cpp
   src/gui/afont.cpp
+  src/gui/abutton.cpp
   src/gui/aobject.cpp
   src/gui/aport.cpp
+  src/gui/ascroll.cpp
   src/gui/asystem.cpp
   src/gui/atimer.cpp
   src/gui/updisp.cpp

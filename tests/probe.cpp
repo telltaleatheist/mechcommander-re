@@ -4059,3 +4059,415 @@ PROBE void probe_ar_draw(int32_t which) {
   for (int32_t i = 0; i < probeList.count; i++)
     if (which == -1 || which == i) probeList.elements[i]->draw();
 }
+
+// --- The interface's widgets (MC1-64): buttons, the scroll bar, title windows, menus, tool and window bars,
+// test_widgets.py ---
+#include "gui/abutton.h"
+#include "gui/ascroll.h"
+#include "gui/atimer.h"
+#include "gui/awindow.h"
+
+#include <iterator>
+#include <typeinfo>
+
+namespace {
+// Every object the test has made or found, by its index (the walk's order: the screen first, then each object's
+// children in order and the objects it points at, depth first); the same on the emulator's side.
+std::vector<aObject*> wgObjects;
+std::vector<aObject*> wgMade;  // the objects probe_wg_make made, in order (null: let go, probe_wg_forget)
+std::vector<uint8_t> wgScreen;
+aFont wgFonts[2];
+uint32_t wgTick = 0;
+std::vector<int32_t> wgLog;  // the routines' calls: (1, object, type, wParam, lParam, x, y) events, (2, n) a callback
+
+// The event the test sent (op 0): only its wParam and lParam are logged; a posted message's (aEvent::clear) are
+// what the original's stack held.
+aEvent* wgSent = nullptr;
+void wgLogEvent(aObject* o, aEvent* e) {
+  int32_t k = -2;
+  for (size_t i = 0; i < wgObjects.size(); ++i)
+    if (wgObjects[i] == o) k = int32_t(i);
+  const bool sent = e == wgSent;
+  wgLog.insert(wgLog.end(), {1, k, e->type, sent ? int32_t(e->wParam) : -7, sent ? e->lParam : -7, e->x, e->y});
+}
+void wgLogCallback0() { wgLog.insert(wgLog.end(), {2, 0}); }
+void wgLogCallback1() { wgLog.insert(wgLog.end(), {2, 1}); }
+
+int32_t wgIndex(const void* o) {
+  if (!o) return -1;
+  for (size_t i = 0; i < wgObjects.size(); ++i)
+    if (wgObjects[i] == o) return int32_t(i);
+  return -2;
+}
+
+// Class ids, as test_widgets.py's CLASSES.
+int32_t wgClass(aObject* o) {
+  const std::type_info& t = typeid(*o);
+  const std::type_info* order[] = {&typeid(aObject),       &typeid(aButton),       &typeid(aCloseButton),
+                                   &typeid(aToolButton),   &typeid(aSpinnerButton), &typeid(aSpinner),
+                                   &typeid(aScrollButton), &typeid(aScrollArea),   &typeid(aScrollBar),
+                                   &typeid(aTitleButton),  &typeid(aTitleBar),     &typeid(aTitleWindow),
+                                   &typeid(aMenu),         &typeid(aToolBar),      &typeid(aWindowBar)};
+  for (int32_t k = 0; k < int32_t(std::size(order)); ++k)
+    if (t == *order[k]) return k;
+  return 99;
+}
+
+// The routines' ids, as test_widgets.py's ROUTINES.
+const void* const wgRoutines[] = {reinterpret_cast<const void*>(&ScrollEventHandler),
+                         reinterpret_cast<const void*>(&ScrollTabHandler),
+                         reinterpret_cast<const void*>(&ScrollTabPaint),
+                         reinterpret_cast<const void*>(&handleResizeButtonEvent),
+                         reinterpret_cast<const void*>(&handleSwoopyButtonEvent),
+                         reinterpret_cast<const void*>(&titleBarPaint),
+                         reinterpret_cast<const void*>(&cameraBottomBarPaint),
+                         reinterpret_cast<const void*>(&cameraLeftBarPaint),
+                         reinterpret_cast<const void*>(&cameraRightBarPaint),
+                         reinterpret_cast<const void*>(&bottomBarPaint),
+                         reinterpret_cast<const void*>(&leftBarPaint),
+                         reinterpret_cast<const void*>(&rightBarPaint),
+                         reinterpret_cast<const void*>(&wgLogEvent)};
+int32_t wgRoutine(const void* f) {
+  if (!f) return 0;
+  for (int32_t k = 0; k < int32_t(std::size(wgRoutines)); ++k)
+    if (f == wgRoutines[k]) return k + 1;
+  return 99;
+}
+
+int32_t wgExec(void (*f)()) {
+  if (!f) return 0;
+  if (f == wgLogCallback0) return 1;
+  if (f == wgLogCallback1) return 2;
+  if (f == TimerCallback) return 3;
+  return 99;
+}
+
+void wgPointers(aObject* o);
+// An object not yet listed: listed, then what it holds.
+void wgFindAt(aObject* o) {
+  if (!o || wgIndex(o) != -2) return;
+  wgObjects.push_back(o);
+  wgPointers(o);
+}
+// Its children in order, then the objects it points at.
+void wgPointers(aObject* o) {
+  for (int32_t k = 0; k < std::min(std::max(o->numChildren, 0), 255); ++k) wgFindAt(o->childList[k]);
+  if (auto* s = dynamic_cast<aSpinner*>(o)) {
+    wgFindAt(s->upButton);
+    wgFindAt(s->downButton);
+  } else if (auto* b = dynamic_cast<aScrollBar*>(o)) {
+    for (aObject* p : {static_cast<aObject*>(b->upButton), static_cast<aObject*>(b->downButton),
+                       static_cast<aObject*>(b->areaAbove), static_cast<aObject*>(b->areaBelow), b->tab})
+      wgFindAt(p);
+  } else if (auto* t = dynamic_cast<aTitleBar*>(o)) {
+    for (aObject* p : {static_cast<aObject*>(t->closeButton), static_cast<aObject*>(t->zoomButton1),
+                       static_cast<aObject*>(t->zoomButton2), static_cast<aObject*>(t->swoopyButton)})
+      wgFindAt(p);
+  } else if (auto* w = dynamic_cast<aTitleWindow*>(o)) {
+    for (aObject* p : {w->leftBar, w->bottomBar, w->rightBar, w->resizeButton, static_cast<aObject*>(w->titleBar)})
+      wgFindAt(p);
+    if (auto* tb = dynamic_cast<aToolBar*>(o))
+      for (int32_t k = 0; k < std::min(std::max(tb->count, 0), 25); ++k) wgFindAt(tb->buttons[k]);
+  } else if (auto* wb = dynamic_cast<aWindowBar*>(o)) {
+    for (int32_t k = 0; k < std::min(std::max(wb->count, 0), 25); ++k) wgFindAt(wb->buttons[k]);
+  }
+}
+
+void wgPort(std::vector<int32_t>& out, aPort* p) {
+  if (!p) {
+    out.insert(out.end(), {-9, -9});
+    return;
+  }
+  out.insert(out.end(), {p->width(), p->height()});
+}
+void wgCallback(std::vector<int32_t>& out, aCallback* c) {
+  if (!c) {
+    out.insert(out.end(), {-9, -9, -9});
+    return;
+  }
+  out.insert(out.end(), {c->message, wgIndex(c->target), wgExec(c->execRoutine)});
+}
+int32_t wgFont(const aFont* f) {
+  if (!f) return -1;
+  if (f == &wgFonts[0]) return 0;
+  if (f == &wgFonts[1]) return 1;
+  return -2;
+}
+}  // namespace
+
+// The heaps (guiHeap, systemHeap), art.pak, blkfnt.fnt and white.fnt (copied, outside the heaps), the application
+// and its timer manager, screenPort w by h over a buffer filled with `fill`, and screenWindow on all of it (its event
+// routine the log's), in the original's order. The ticks: probe_wg_tick.
+PROBE void probe_wg_setup(UserHeap* gui, UserHeap* sys, PacketFile* art, const uint8_t* black, int32_t blackSize,
+                          const uint8_t* white, int32_t whiteSize, int32_t w, int32_t h, int32_t fill) {
+  guiHeap = gui;
+  systemHeap = sys;
+  artFile = art;
+  const uint8_t* bytes[2] = {black, white};
+  const int32_t sizes[2] = {blackSize, whiteSize};
+  for (int32_t k = 0; k < 2; ++k) {
+    wgFonts[k].data = static_cast<uint8_t*>(std::calloc(size_t(sizes[k]) + 0x10000, 1));
+    std::memcpy(wgFonts[k].data, bytes[k], size_t(sizes[k]));
+    for (int32_t i = 0; i < 0x100; ++i) wgFonts[k].colors[i] = uint8_t(i);
+  }
+  guiFonts.blackFont = &wgFonts[0];
+  guiFonts.whiteFont = &wgFonts[1];
+  aSystem* a = probeApp();
+  a->screenWidth = w;
+  a->screenHeight = h;
+  a->grabbedObjectValue = a->textObjectValue = a->currentObjectValue = a->modalObjectValue = nullptr;
+  a->numCallbacks = 0;
+  for (auto& c : a->callbacks) c = nullptr;
+  a->timerManager = new aTimerManager;
+  a->timerManager->Init();
+  display.tickCount = [] { return wgTick; };
+  screenPort = new aPort;
+  screenPort->init(w, h);
+  wgScreen.assign(size_t(w) * size_t(h), uint8_t(fill));
+  screenPort->bitmap()->buffer = wgScreen.data();
+  auto* screen = new aObject;
+  screen->init(0, 0, w, h, nullptr);
+  screen->setEventRoutine(wgLogEvent);
+  events.screenWindow = screen;
+  wgObjects.assign(1, screen);
+  wgMade.clear();
+}
+
+PROBE void probe_wg_tick(uint32_t tick) { wgTick = tick; }
+
+// A new object of the class (CLASSES) made, initialized and (unless `loose`) added to the screen, its event routine
+// the log's when `logged`. A spinner's parent is the screen before its init. The init's result; the object is the
+// last listed.
+PROBE int32_t probe_wg_make(int32_t kind, int32_t x, int32_t y, int32_t w, int32_t h, const char* name,
+                            int32_t loose, int32_t logged) {
+  aObject* o = nullptr;
+  switch (kind) {
+    case 1: o = new aButton; break;
+    case 2: o = new aCloseButton; break;
+    case 3: o = new aToolButton; break;
+    case 4: o = new aSpinnerButton; break;
+    case 5: o = new aSpinner; break;
+    case 8: o = new aScrollBar; break;
+    case 9: o = new aTitleButton; break;
+    case 10: o = new aTitleBar; break;
+    case 11: o = new aTitleWindow; break;
+    case 12: o = new aMenu; break;
+    case 13: o = new aToolBar; break;
+    case 14: o = new aWindowBar; break;
+    default: o = new aObject; break;
+  }
+  if (kind == 5) o->parent = events.screenWindow;
+  const int32_t result = o->init(x, y, w, h, name);
+  if (!loose) events.screenWindow->addChild(o);
+  if (logged) o->setEventRoutine(wgLogEvent);
+  wgMade.push_back(o);
+  return result;
+}
+
+// The kth object made let go of (the original's code deleted it, or the test did).
+PROBE void probe_wg_forget(int32_t k) { wgMade[size_t(k)] = nullptr; }
+
+// The list found again: the screen and what it holds, then each object made (still there) and what it holds. How
+// many.
+PROBE int32_t probe_wg_walk() {
+  wgObjects.resize(1);
+  wgPointers(wgObjects[0]);
+  for (aObject* o : wgMade) wgFindAt(o);
+  return int32_t(wgObjects.size());
+}
+
+// The kth object made: its index in the list (-1 let go, -2 not listed).
+PROBE int32_t probe_wg_made(int32_t k) { return wgIndex(wgMade[size_t(k)]); }
+
+// Object i: its class, aObject's fields (test_gui.py's), its routines, port size, children, then its class's.
+PROBE int32_t probe_wg_state(int32_t i, int32_t* out) {
+  aObject* o = wgObjects[size_t(i)];
+  std::vector<int32_t> v;
+  v.push_back(wgClass(o));
+  const PANE* f = o->frameValue;
+  v.insert(v.end(), {o->gridSnap, f ? 1 : 0, f ? f->x0 : 0, f ? f->y0 : 0, f ? f->x1 : 0, f ? f->y1 : 0});
+  v.insert(v.end(), {o->widthValue, o->heightValue, o->xValue, o->yValue, o->depthValue, o->stateValue, o->showing,
+                     o->hidden, o->slide, o->transparent, o->numChildren, wgIndex(o->parent), o->dragX, o->dragY,
+                     o->draggingValue, o->animating, o->backColorValue, o->backgroundPort ? 1 : 0});
+  v.insert(v.end(), {wgRoutine(reinterpret_cast<const void*>(o->paintRoutine)),
+                     wgRoutine(reinterpret_cast<const void*>(o->eventRoutine))});
+  wgPort(v, o->portValue);
+  if (o->backgroundPort) wgPort(v, o->backgroundPort);
+  for (int32_t k = 0; k < std::min(std::max(o->numChildren, 0), 255); ++k) v.push_back(wgIndex(o->childList[k]));
+  if (auto* b = dynamic_cast<aButton*>(o)) {
+    wgPort(v, b->upPort);
+    wgPort(v, b->downPort);
+    wgPort(v, b->grayPort);
+    wgCallback(v, b->leftCallback);
+    wgCallback(v, b->rightCallbackValue);
+    v.insert(v.end(), {b->disabled, b->framed});
+    if (auto* t = dynamic_cast<aToolButton*>(o)) v.push_back(t->pushed);
+  }
+  if (auto* s = dynamic_cast<aSpinner*>(o)) v.insert(v.end(), {wgIndex(s->upButton), wgIndex(s->downButton)});
+  if (auto* s = dynamic_cast<aScrollButton*>(o)) v.push_back(s->message);
+  if (auto* s = dynamic_cast<aScrollArea*>(o)) v.push_back(s->message);
+  if (auto* s = dynamic_cast<aScrollBar*>(o))
+    v.insert(v.end(), {s->scrollMax, s->scrollPos, wgIndex(s->upButton), wgIndex(s->downButton),
+                       wgIndex(s->areaAbove), wgIndex(s->areaBelow), wgIndex(s->tab)});
+  if (auto* t = dynamic_cast<aTitleBar*>(o)) {
+    v.insert(v.end(), {wgFont(t->font), wgIndex(t->closeButton), wgIndex(t->zoomButton1), wgIndex(t->zoomButton2),
+                       wgIndex(t->swoopyButton)});
+    for (size_t k = 0; k < sizeof(t->title) && t->title[k]; ++k) v.push_back(uint8_t(t->title[k]));
+  }
+  if (auto* w = dynamic_cast<aTitleWindow*>(o))
+    v.insert(v.end(), {wgIndex(w->leftBar), wgIndex(w->bottomBar), wgIndex(w->rightBar), wgIndex(w->resizeButton),
+                       wgIndex(w->titleBar)});
+  if (auto* m = dynamic_cast<aMenu*>(o)) {
+    v.insert(v.end(), {m->rightAlign, m->count, m->selected, m->hasLetters, wgFont(m->font), m->itemHeight,
+                       m->shownOnce});
+    for (int32_t k = 0; k < 25; ++k) {
+      v.insert(v.end(), {uint8_t(m->letters[k]), m->itemData[k]});
+      wgCallback(v, m->callbacks[k]);
+    }
+    for (int32_t k = 0; k < 1000; ++k) v.push_back(m->items ? uint8_t(m->items[k]) : -1);
+  }
+  auto bar = [&v](int32_t count, int32_t maxLength, int32_t horizontal, int32_t bw, int32_t bh, auto* buttons) {
+    v.insert(v.end(), {count, maxLength, horizontal, bw, bh});
+    for (int32_t k = 0; k < 25; ++k) v.push_back(wgIndex(buttons[k]));
+  };
+  if (auto* t = dynamic_cast<aToolBar*>(o)) bar(t->count, t->maxLength, t->horizontal, t->buttonW, t->buttonH, t->buttons);
+  if (auto* t = dynamic_cast<aWindowBar*>(o))
+    bar(t->count, t->maxLength, t->horizontal, t->buttonW, t->buttonH, t->buttons);
+  std::memcpy(out, v.data(), v.size() * 4);
+  return int32_t(v.size());
+}
+
+// Object i's port's pixels (the screen's for -1); how many.
+PROBE int32_t probe_wg_pixels(int32_t i, uint8_t* out) {
+  if (i < 0) {
+    std::memcpy(out, wgScreen.data(), wgScreen.size());
+    return int32_t(wgScreen.size());
+  }
+  aPort* port = wgObjects[size_t(i)]->portValue;
+  if (!port || !port->bits()) return 0;
+  const size_t n = size_t(port->width()) * size_t(port->height());
+  std::memcpy(out, port->bits(), n);
+  return int32_t(n);
+}
+
+// The application: the object with the mouse, its callbacks (by exec id), and the timers (object, id, interval,
+// last, event, param, by the clock); then the log since the last call. How many.
+PROBE int32_t probe_wg_app(int32_t* out, int32_t room) {
+  std::vector<int32_t> v;
+  aSystem* a = application;
+  v.insert(v.end(), {wgIndex(a->grabbedObjectValue), a->numCallbacks});
+  for (int32_t k = 0; k < a->numCallbacks; ++k) v.push_back(a->callbacks[k] ? wgExec(a->callbacks[k]->execRoutine) : -1);
+  aTimerManager* m = a->timerManager;
+  v.push_back(m->count);
+  for (int32_t k = 0; k < std::min(m->count, 99); ++k) {
+    const aTimer* t = m->timers[k];
+    v.insert(v.end(), {wgIndex(t->object), t->id, int32_t(t->interval), int32_t(t->last), t->eventType, t->param,
+                       t->scenarioTimed});
+  }
+  v.push_back(int32_t(wgLog.size()));
+  v.insert(v.end(), wgLog.begin(), wgLog.end());
+  wgLog.clear();
+  if (int32_t(v.size()) <= room) std::memcpy(out, v.data(), v.size() * 4);
+  return int32_t(v.size());
+}
+
+// One call on object i (test_widgets.py's OPS); its result. `text` is the call's string (AddItem may change it).
+PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, char* text) {
+  aObject* o = i >= 0 ? wgObjects[size_t(i)] : nullptr;
+  auto obj = [](int32_t k) -> aObject* { return k < 0 ? nullptr : wgObjects[size_t(k)]; };
+  auto* button = dynamic_cast<aButton*>(o);
+  auto* scroll = dynamic_cast<aScrollBar*>(o);
+  auto* bar = dynamic_cast<aTitleBar*>(o);
+  auto* window = dynamic_cast<aTitleWindow*>(o);
+  auto* menu = dynamic_cast<aMenu*>(o);
+  auto* tools = dynamic_cast<aToolBar*>(o);
+  auto* windows = dynamic_cast<aWindowBar*>(o);
+  switch (op) {
+    case 0: {
+      aEvent ev;
+      ev.clear();
+      ev.type = a;
+      ev.x = b;
+      ev.y = c;
+      ev.wParam = uint32_t(d);
+      ev.lParam = e;
+      wgSent = &ev;
+      o->handleEvent(&ev);
+      wgSent = nullptr;
+      return 0;
+    }
+    case 1: o->draw(); return 0;
+    case 2: o->moveTo(a, b, c); return 0;
+    case 3: o->resize(a, b); return 0;
+    case 4: o->ShowGUIWindow(a); return 0;
+    case 5: button->setUpPicture(a); return 0;
+    case 6: button->setDownPicture(a); return 0;
+    case 7: button->setGrayPicture(a); return 0;
+    case 8: button->disabled = a; return 0;
+    case 9: button->framed = a; return 0;
+    case 10: scroll->SetScrollMax(int16_t(a)); return 0;
+    case 11: scroll->SetScrollPos(int16_t(a)); return 0;
+    case 12: scroll->ResizeAreas(); return 0;
+    case 13: bar->setTitle(text); return 0;
+    case 14: bar->showCloseButton(a); return 0;
+    case 15: bar->showZoomButton(a); return 0;
+    case 16: bar->showZoomButtons(a); return 0;
+    case 17: bar->showSwoopyButton(a); return 0;
+    case 18: return bar->ResizeOK(a);
+    case 19: bar->SetZoomCallbacks(); return 0;
+    case 20: window->setTitle(text); return 0;
+    case 21: return menu->AddItem(text);
+    case 22: return menu->RemoveItem(static_cast<const char*>(text));
+    case 23: return menu->RemoveItem(int16_t(a));
+    case 24: return menu->AddSeparator();
+    case 25: menu->SetCallback(int16_t(a), b ? wgLogCallback1 : wgLogCallback0); return 0;
+    case 26: menu->SetMessage(int16_t(a), obj(b), c); return 0;
+    case 27: return menu->ChangeItemString(int16_t(a), text);
+    case 28: menu->KeepOnScreen(); return 0;
+    case 29: menu->SetItemData(int16_t(a), b); return 0;
+    case 30: return menu->GetItemData(int16_t(a));
+    case 31: menu->SetItemLetter(int16_t(a), char(b)); return 0;
+    case 32: return int8_t(menu->GetItemLetter(int16_t(a)));
+    case 33: menu->ResizeMenu(); return 0;
+    case 34: return tools->AddButton(static_cast<aToolButton*>(obj(a)));
+    case 35: return tools->RemoveButton(a);
+    case 36: return wgIndex(tools->GetButton(a));
+    case 37: return tools->IsPushed(a);
+    case 38: tools->SetHorizontal(a); return 0;
+    case 39: tools->SetMaxLength(int16_t(a)); return 0;
+    case 40: tools->PlaceButtons(); return 0;
+    case 41: tools->SetButtonSize(a, b); return 0;
+    case 42: return windows->InsertButton(static_cast<aButton*>(obj(a)), b);
+    case 43: return windows->AddButton(static_cast<aButton*>(obj(a)));
+    case 44: return windows->RemoveButton(a);
+    case 45: return wgIndex(windows->GetButton(a));
+    case 46: windows->SetHorizontal(a); return 0;
+    case 47: windows->SetMaxLength(int16_t(a)); return 0;
+    case 48: windows->PlaceButtons(); return 0;
+    case 49: windows->SetButtonSize(a, b); return 0;
+    case 50: TimerCallback(); return 0;
+    case 51: button->callback()->setMessage(obj(a), b); return 0;
+    case 52: button->rightCallback()->setMessage(obj(a), b); return 0;
+    case 53: application->scrollLeft = a, application->scrollTop = b, application->scrollRight = c,
+             application->scrollBottom = d;
+             return 0;
+    case 54: application->release(); return 0;
+    case 55: button->setUpPicture(static_cast<const char*>(text)); return 0;
+    case 56: button->setDownPicture(static_cast<const char*>(text)); return 0;
+    case 57: button->setGrayPicture(static_cast<const char*>(text)); return 0;
+    case 58: {  // which of its pictures a getter gives
+      aPort* got = a == 0 ? button->getUpPicture() : a == 1 ? button->getDownPicture() : button->getGrayPicture();
+      if (!got) return 0;
+      return got == button->upPort ? 1 : got == button->downPort ? 2 : got == button->grayPort ? 3 : 9;
+    }
+    case 59: o->display(); return 0;
+    case 60:  // a paint routine given (one of the ids 1..12), then drawn
+      o->setPaintRoutine(reinterpret_cast<void (*)(aObject*)>(const_cast<void*>(wgRoutines[a - 1])));
+      o->draw();
+      return 0;
+    default:  // destroyed and deleted (the game's way)
+      o->destroy();
+      delete o;
+      return 0;
+  }
+}

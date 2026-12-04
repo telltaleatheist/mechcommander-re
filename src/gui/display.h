@@ -64,6 +64,9 @@ struct Display {
   void (*showPrimaryLater)();
   // GetTickCount: milliseconds, wrapping at 2^32 (the timers', and clock()'s through crt_clock).
   uint32_t (*tickCount)();
+  // SetCursorPos: the system's cursor put on a pixel of the game's screen (ClientToScreen first: the screen and
+  // the window are one here).
+  void (*warpCursor)(int32_t x, int32_t y);
 };
 extern Display display;
 
