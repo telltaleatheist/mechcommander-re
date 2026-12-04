@@ -10,7 +10,10 @@
 #include <string>
 #include <vector>
 
+#include "Lib/File.h"
 #include "Lib/Heap.h"
+#include "Lib/Inifile.h"
+#include "Lib/Pqueue.h"
 #include "Lib/writefolder.h"
 #include "Object/gameobj.h"
 #include "Object/objque.h"
@@ -313,4 +316,182 @@ TEST(move_chunk_dump_long_name) {
   EXPECT(std::strncmp(ChunkDebugMsg, "Mover = xxx", 11) == 0);
   EXPECT(std::strncmp(ChunkDebugMsg + 0x1ff, "Mover World Pos", 15) == 0);  // the first line cut, unended
   unmake(m);
+}
+
+// ---- MoveMap, the short-range search (MC1-71).
+
+namespace {
+// A MoveMap over World's map, with no unit moving (MovingObject) and no long-range map unless a test sets them; the
+// search's open list is dropped at the end, before World's heap goes.
+struct Search {
+  World& w;
+  GameObject* moving = MovingObject;
+  GlobalMap* global = GlobalMoveMap;
+  int32_t escape = FindingEscapePath, jump = JumpOnBlocked;
+  MoveMap* m = new MoveMap;
+  MovePath* path = make<MovePath>();
+  explicit Search(World& world) : w(world) {
+    MovingObject = nullptr;
+    GlobalMoveMap = nullptr;
+    FindingEscapePath = JumpOnBlocked = 0;
+    path->init(MAX_STEPS_PER_MOVEPATH);
+  }
+  ~Search() {
+    if (openList != nullptr) {
+      openList->destroy();
+      delete openList;
+      openList = nullptr;
+    }
+    m->destroy();
+    delete m;
+    unmake(path);
+    MovingObject = moving, GlobalMoveMap = global, FindingEscapePath = escape, JumpOnBlocked = jump;
+  }
+  // The 15 by 15 block from the map's corner, from cell (1, 1) to the goal cell (gr, gc).
+  int32_t setUp(int32_t gr, int32_t gc, int32_t offsets = 8) {
+    vector_3d start = World::at(0, 0);
+    return m->setUp(w.map, 0, 0, 15, 15, &start, 1, 1, World::at(gr / 3, gc / 3), gr, gc, nullptr, 1, 0, offsets,
+                    0);
+  }
+};
+}  // namespace
+
+// No unit moving and no long-range map: side 0, not a vehicle, every area -1 (the original called through or read
+// address 0); the search and the escape still run.
+TEST(movemap_no_moving_object_or_long_range_map) {
+  World w;
+  Search s(w);
+  EXPECT(s.setUp(40, 40) == 0);
+  vector_3d goal{};
+  int32_t cell[2] = {-1, -1};
+  EXPECT(s.m->calcPath(s.path, &goal, cell) > 0 && cell[0] == 40 && cell[1] == 40);
+  EXPECT(s.m->adjacentCellOpen(1, 1, 0) == 1);
+  EXPECT(s.m->adjacentCellOpen(1, 1, 9999) == 0);  // a step outside cellShift
+  FindingEscapePath = 1;
+  EXPECT(s.setUp(40, 40) == 0);
+  EXPECT(s.m->calcEscapePath(s.path, &goal, cell) >= 0);
+  // Only adjacentCellOpen's quirk reported: it asks the map about its cell numbers (to 44) as vertices (to 39).
+  const std::string quirk = "00000000 -  Map Tile out of bounds \n";
+  for (size_t at; (at = reports.find(quirk)) != std::string::npos;) reports.erase(at, quirk.size());
+  EXPECT(reports.empty());
+}
+
+// A door outside the long-range map's list reads as zeros: no cells, no goal. A door's direction outside setGoal's
+// table (on the original's stack) is no way at all: -1, and no goal.
+TEST(movemap_door_outside_list_or_table) {
+  World w;
+  Search s(w);
+  std::vector<uint8_t> doors(2 * 0x3b, 0);
+  for (int32_t k = 0; k < 2; k++) {
+    uint8_t* d = doors.data() + k * 0x3b;
+    d[0] = 5, d[2] = 5, d[6] = 3;  // vertex (5, 5), 3 cells long
+    d[0x13] = k == 0 ? 4 : 0xff;   // direction 4, and -1
+  }
+  GlobalMap g;
+  g.height = g.width = World::N;
+  g.numDoors = 2;
+  g.doors = doors.data();
+  GlobalMoveMap = &g;
+  vector_3d start = World::at(0, 0);
+  const vector_3d there = World::at(6, 6);
+  for (int32_t door : {7, -1, 0, 1}) {
+    EXPECT(s.m->setUp(w.map, 0, 0, 15, 15, &start, 1, 1, 0, door, there, nullptr, 1, 0, 8, 0) == -1);
+    if (door >= 0 && door < 2) EXPECT(s.m->doorDirection == -1);
+  }
+  EXPECT(reports.find("Bad Area Door Direction") != std::string::npos);
+  EXPECT(reports.find("FUDGE 1") != std::string::npos);
+}
+
+// More steps tried than cellShift's 104: the 104 (the original read past its tables).
+TEST(movemap_steps_past_table) {
+  World w;
+  Search s(w);
+  EXPECT(s.setUp(20, 20, 500) == 0);
+  int32_t cell[2] = {-1, -1};
+  EXPECT(s.m->calcPath(s.path, nullptr, cell) > 0 && cell[0] == 20 && cell[1] == 20);
+}
+
+// No goalCell: the cell reached isn't written (the original wrote through address 0).
+TEST(movemap_no_goal_cell) {
+  World w;
+  Search s(w);
+  EXPECT(s.setUp(30, 12) == 0);
+  EXPECT(s.m->calcPath(s.path, nullptr, nullptr) > 0);
+}
+
+// A block bigger than the nodes (init's 2 by 2, then setUp's 15 by 15): the nodes past them are a blank one of the
+// port's own; clear stops at the nodes (the original ran on through the heap).
+TEST(movemap_nodes_past_allocation) {
+  World w;
+  Search s(w);
+  s.m->init(2, 2);
+  EXPECT(s.setUp(40, 40) == 0);
+  int32_t cell[2] = {-1, -1};
+  s.m->calcPath(s.path, nullptr, cell);
+  s.m->clear();
+  EXPECT(w.heap.totalCoreLeft() > 0);
+}
+
+// A goal far outside the block: Fatal's "Bad Move Goal", its line whole in the port's buffer (the original's 72
+// bytes ran over), then the search goes on.
+TEST(movemap_bad_goal_message) {
+  World w;
+  Search s(w);
+  EXPECT(s.setUp(40, 40) == 0);
+  s.m->goalR = s.m->goalC = -2000000000;
+  s.m->calcPath(s.path, nullptr, nullptr);
+  const size_t at = reports.find("Bad Move Goal: 0 [-2000000000(45), -2000000000(45)], (");
+  EXPECT(at != std::string::npos && reports.find(", 0.00)\n", at) != std::string::npos);  // to its end
+}
+
+// No start position and no cell: the start is -999999's cell (the original copied through address 0).
+TEST(movemap_start_without_position) {
+  World w;
+  Search s(w);
+  s.m->setStart(nullptr, -1, -1);
+  EXPECT(s.m->start.x == -999999.0f && s.m->start.y == -999999.0f);
+}
+
+// A negative g: Fatal's report, and the search goes on (as the original, when the player chooses to).
+TEST(movemap_negative_g) {
+  World w;
+  Search s(w);
+  EXPECT(s.setUp(40, 40) == 0);
+  s.m->node(3, 3)->g = 0;
+  s.m->propogateCost(3, 3, 5, -1);
+  EXPECT(reports.find("Negative g-cost in MoveMap") != std::string::npos);
+}
+
+// init(FitIniFile), which nothing calls: a MoveMap file's vertex costs, with the sizes swapped (quirk: init is given
+// (height, width), so the file's height is the width).
+TEST(movemap_init_from_file) {
+  World w;
+  Search s(w);
+  const std::string name = std::string(MCG_TEST_TMP) + "/move_bounds/movemap.fit";
+  {
+    File f;
+    EXPECT(f.create(name.c_str()) == 0);
+    f.writeString("FITini\r\n[Header]\r\nst FileType = \"MoveMap\"\r\n\r\n[MapData]\r\nl Height = 4\r\n"
+                  "l Width = 2\r\nc[8] VertexCost = 1,2,3,4,5,6,7,8\r\n\r\nFITend\r\n");
+    f.close();
+  }
+  FitIniFile fit;
+  EXPECT(fit.open(name.c_str()) == 0);
+  EXPECT(s.m->init(&fit) == 0);
+  EXPECT(s.m->maxCellWidth == 12 && s.m->maxCellHeight == 6);  // 4 wide, 2 high: swapped
+  EXPECT(s.m->map[0].cost == 1 && s.m->map[3].cost == 2 && s.m->map[3 * 12].cost == 5);
+  fit.close();
+}
+
+// A block wider than about 170 cells drawn as text: each row a string (the original's 512 bytes ran over).
+TEST(movemap_debug_wide_block) {
+  World w;
+  Search s(w);
+  s.m->init(60, 2);
+  const std::string name = std::string(MCG_TEST_TMP) + "/move_bounds/movemap.dbg";
+  File f;
+  EXPECT(f.create(name.c_str()) == 0);
+  s.m->writeDebug(&f);
+  f.close();
+  EXPECT(std::filesystem::file_size(name) > 3 * 6 * 180);
 }

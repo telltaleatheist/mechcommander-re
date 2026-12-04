@@ -1121,3 +1121,23 @@ calls it. Had it been used:
   months before it, not January and February.
 - A time on the last day of a leap year turns into 1 January of the next year, at 0 hours and a garbled minute.
 - Taking minutes off a date resets it to the start of the year 3000.
+
+## Near the map's bottom and right edges, a unit can path over the void
+
+A unit finds its way around nearby obstacles in a square of 15 by 15 map squares around it. The game keeps that
+square on the map at the top and left, but not at the bottom and right, so near those edges part of it lies off
+the map. The game never sets what the squares out there cost, and they keep what they cost in an earlier search.
+A unit can plan a path through them. Right at a mission's start the leftover memory makes them cost less than
+nothing, and two of them side by side would send the search round in circles until the game stops.
+
+## A cheaper way found makes a square dearer
+
+When the short-range search finds a cheaper way to a square it has already passed, it carries the saving on to
+the squares beyond. Along the way each square's own cost becomes what the last step onto it cost, half again as
+much for a diagonal step, so squares can grow dearer for the rest of that search.
+
+## A standing Inner Sphere mech on a bridge barely blocks it
+
+The short-range search steers around mechs standing still: each makes its square cost 20000 more, as good as a
+wall. On a bridge an Inner Sphere mech adds only 3333 and a Clan mech nothing, so units can still path through
+the squares mechs stand on there.

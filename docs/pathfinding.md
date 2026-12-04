@@ -2,12 +2,13 @@
 
 The ground every unit walks and the paths laid over it: the base of the original's `G:\mcx\ai\Move.cpp` (MCLib's
 `Move.cpp` in MechCommander 2), ported in MC1-70 to `src/ai/move.cpp` and `src/ai/move.h`. The map's loading,
-heights and first lookups were MC1-43's (`docs/terrain.md`, "The scenario map"). The two path searches that fill
-the paths, the short-range one (`MoveMap`, MC1-71) and the long-range route (`GlobalMap`, MC1-72), come next, then
-collision (MC1-73).
+heights and first lookups were MC1-43's (`docs/terrain.md`, "The scenario map"). Of the two path searches that
+fill the paths, the short-range one (`MoveMap`, MC1-71) is below ("The short-range search"); the long-range route
+(`GlobalMap`, MC1-72) comes next, then collision (MC1-73).
 
-Move.obj runs from `0x006b8eb0` to `0x006c5190`, 148 functions. This part covers 84 of them, and three of its
-functions the linker put in other objects (`worldToMapPos`, `worldToMapTilePos`, `MoveChunk::init`):
+Move.obj runs from `0x006b8eb0` to `0x006c5190`, 148 functions. MC1-70 covered 84 of them, and three of its
+functions the linker put in other objects (`worldToMapPos`, `worldToMapTilePos`, `MoveChunk::init`); MC1-71 adds
+MoveMap's 20:
 
 - `ScenarioMap`;
 - `ObjectMap`, `MoveChunk`, `MovePath` and `MovePathManager`;
@@ -114,6 +115,71 @@ first, with the unused ones on a free list.
   has a unit.
 - `update` does this for up to 5 requests a frame.
 
+## The short-range search
+
+`MoveMap` (0x88 bytes, `0x006c0c60` to `0x006c5190`) finds a unit's way around what stands near it: an A* search
+over the movement cells of a small block of vertices. `Scenario::init` makes the one the game uses (`PathFindMap`)
+and gives it 15 by 15 vertices (45 by 45 cells; `SimpleMovePathRange` is 7). `Mover::calcMovePath` sets it up and
+runs it for each path.
+
+### The block and its costs
+
+`setUp` places the block (its upper-left vertex, rows and columns), the start and the goal, then gives each cell a
+cost:
+
+- `clearCost` when the cell can be crossed, 10000 when it can't (10000 and over is a wall);
+- what the vertex's overlay adds, from the unit's weight class's row of `OverlayWeightTable`; a gate closed to the
+  unit's side adds 20000;
+- with move parameter 0x80, `clearCost * 8` on each cell a path has locked (the door version: `clearCost`);
+- the unit's side's danger (word1 bits 25..28): `clearCost` shifted by the level;
+- the side's mines (bits 11..14) at levels 1 and 3, unless the unit is a vehicle that skips them: the cost drops
+  by twice `clearCost` shifted by the level, to no less than 1;
+- a vehicle that seeks the vertices' middles finds each middle cell `clearCost * 16` cheaper.
+
+With `ClearBridgeTiles`, the bridges' weights drop by 10000 for the search and go back after it. With move
+parameter 0x40, `placeMovers` marks the cells of the mechs standing still (their path done): 20000 more to cross,
+except an Inner Sphere mech on a bridge, which adds 0xd05, and a Clan one on a bridge, which adds nothing.
+
+`Mover::calcMovePath` puts the block's upper-left vertex at the unit's vertex less 7, held at 0 on the top and
+left. Nothing holds it on the bottom and right, so near those edges the block hangs off the map. `setUp` skips
+the vertices off the map, and their cells keep whatever costs the block held (below, "Quirks kept").
+
+### The search
+
+`calcPath` runs the A* search from the start cell. The open list is a `PriorityQueue` of 5000 (made the first
+time, kept after), keyed by g + h. The guess h is the number of rows plus columns to the goal. A cell whose guess
+is `MaxHPrime` or more is left out: 2.5 times the start's distance, at least 500.
+
+From each cell taken off the list, the search tries `numOffsets` steps of `cellShift`:
+
+- the 8 around (the default); a jumping mech tries more, rings out to 12 cells, 104 steps in all;
+- a diagonal step needs one of the two straight steps beside it open (`adjacentCellOpen`: in the block, no
+  standing mech, nothing of the other side's on it, cost under 10000);
+- a diagonal step costs the cell's cost and a half; a step past the 8 costs the cell's plus `jumpCost`, or
+  `jumpCost` alone with `JumpOnBlocked`.
+
+A cheaper way to a cell already open changes its key. A cheaper way to a closed cell goes on to every cell
+reached through it (`propogateCost`, recursive; `calcPath` has its first level inlined).
+
+The search ends at the first goal cell taken off the list, or when the list is empty (no path, 0). The path is
+written from the goal back: each step's direction, its cell, its world position and its distance to the goal
+(`cellShiftDistance`, worked out the first time). With a door for a goal, one more step goes through the door to
+the cell beyond it. `goalCell` gets the cell reached (its row and column), and `goalWorldPos` its position.
+
+### Doors and escapes
+
+`setUp`'s second version sets a door of the long-range map as the goal (`setGoal(area, door)`). The goal cells
+are the door's cells on the near side, except those a mech stands on, each costing `clearCost / 2` more for every
+cell it lies from the door's middle (`markGoalCells`). When the unit is headed to a cell just across the door,
+that one alone is the goal. No free cell: `setUp` answers -1, and `Mover::calcMovePath` doesn't search.
+
+`calcEscapePath` (with `FindingEscapePath` set) searches to the nearest of many goal cells: every vertex in the
+goal's area, or in an area the long-range route reaches from it (`markEscapeGoalCells`). Every guess is 10, so the
+search spreads evenly and stops at the nearest goal cell.
+
+`writeDebug` (never called; preserved) draws the search as text: each cell's parent, its cost, and the path.
+`init(FitIniFile*)` (never called; preserved) reads a MoveMap file's vertex costs.
+
 ## Quirks kept
 
 - **Equal priorities go newest first.** `request` walks back from the queue's end past every request of a priority
@@ -138,6 +204,28 @@ first, with the unused ones on a free list.
 - **Only `ScenarioMap::init(File*)` fills `numPreserved`'s neighbors.** No init sets `numPreserved` itself, so it
   holds whatever its heap block held. In the game the map is new, so it is 0 there. The port starts it at 0
   (FIX (A)), and the test zeroes the original's.
+
+MoveMap's:
+
+- **Nothing resets a cell's cost.** `clear` resets the parent, the flags and the guess, not the cost or g, and
+  `setUp` sets costs only on the map. A block that hangs off the bottom or right edge keeps its old costs there,
+  and the search crosses those cells. After earlier searches the old costs are theirs, all positive. A block
+  fresh from the heap holds the heap's 0xff fill: cost -1, which crosses at a profit. Two such cells side by side
+  make a loop that `propogateCost` follows without end, until g goes negative (its Fatal) and the stack runs out.
+  Whether a game's first search ever reaches such cells is open; the test gives a new block positive costs.
+- **A step's cost replaces the cell's own.** When `propogateCost` finds a cheaper way to a closed cell, the cell's
+  cost becomes the step's (a diagonal's is half again as much), so it can grow with each new way found.
+- **`setUp`'s first `init` swaps the sizes.** `init` takes (width, height) and `setUp` gives it (rows, columns).
+  Square blocks, the game's, don't notice.
+- **`adjacentCellOpen` asserts on the map's vertex at the block's cell numbers** (a cell row and column, not a
+  vertex), and reads that vertex's side bits.
+- **`writeDebug`'s MAP drawing repeats the cell before** for a cell of cost 256 to 9999 other than `clearCost`.
+- **`init(FitIniFile*)` swaps the height and width,** as `setUp` does, and doesn't free its buffer when the costs
+  can't be read.
+- **An Inner Sphere mech standing on a bridge adds 0xd05 to its cell, a Clan one nothing** (off a bridge both add
+  20000).
+- **`goalCell` and `MovingObject` are used unchecked:** `calcPath` writes the goal cell through its pointer, and
+  `setUp` and `adjacentCellOpen` ask `MovingObject` its side. The game always gives both.
 
 ## Hooks
 
@@ -184,6 +272,18 @@ ports the class.
   A column past the edge runs on into the next row. Only outside the map's memory is the cell empty.
 - `placeTerrainObjects` (`0x006ba2a0`, never called) makes and updates each block's terrain objects. It needs
   `ObjectBlockManager` and `createObject` (later stories), and isn't tested.
+- **MoveMap** lives in its heap block, with the original's constructor (inlined in `Scenario::init` at
+  `0x00733125`) as its defaults; each change is written into the block (`storeMoveMap`). Its nodes (0x18 bytes
+  each) are a `systemHeap` block of the original's layout. Its FIX (A) guards (`docs/fixes.md`):
+  - a node past the allocation (a block bigger than `init`'s) reads as a wall, and a write to it is lost;
+  - weights outside `OverlayWeightTable`, overlays past the index table and sides outside the gate table;
+  - more steps than `cellShift`'s 104;
+  - a door outside the long-range map's list (zeros), a door's way outside `setGoal`'s table (-1, no way), door
+    cells past `doorCellState`;
+  - no `MovingObject` (side 0, not a vehicle), no long-range map (area -1), no mech lists;
+  - a null `goalCell` or start position;
+  - a parent outside `cellShift` when the path is written;
+  - the "Bad Move Goal" message and `writeDebug`'s rows, longer than the original's buffers.
 
 ## Tests
 
@@ -224,6 +324,30 @@ These bytes are what the block held before. Nothing reads them, and the two side
 `relativePositionToPoint`'s height is compared within 1e-5 of the corners' heights, as `test_terrain.py` compares
 `getTerrainElevation`. The made-up maps' random levels make steep triangles that lose digits.
 
+`tests/differential/test_movemap.py` (`diff_movemap`) runs MoveMap on both sides over the same worlds, on the 3
+maps and a made-up one beside each (46 to 60 rows, 16 to 60 columns), 600 rounds each (300 on the made-up ones).
+Each world also has its mechs placed on the object map, a path for each pilot and 40 doors on the long-range map;
+`globalPathCost` answers from a random table.
+
+Each round sets the globals (the unit moving, the one rammed, the flags) and runs `setUp` (either version) and a
+search, or one of the other functions. The blocks are of random size and place, part off the map now and then,
+with random weights, clear and jump costs, steps tried and move parameters. After each call it compares:
+
+- the answer, the asserts and Fatals, `openlist.dbg`'s text, and the `globalPathCost` calls;
+- the globals, `cellShiftDistance`, `doorCellState` and `OverlayWeightTable`;
+- the MoveMap's 0x88 bytes and every node;
+- the paths' bytes and `systemHeap`, as `test_move.py` does.
+
+`test_movemap_all.py` (`diff_movemap_all`) does the same on all 73 maps, 300 rounds each.
+
+Where the original goes past its memory, the test keeps clear:
+
+- a new block gets positive costs, and its first `setUp` (which allocates it) stays on the map ("Quirks kept");
+- goals, door cells and points the search reads under itself stay on the map or in the nodes;
+- door ways 0 to 3; overlays under 75;
+- more than 32 steps only on blocks of 16 vertices or fewer (the recursion grows fast with them);
+- `calcPath` only after a `setUp` that answered 0, as the game does.
+
 `tests/test_move_bounds.cpp` (mcgtests, plain and under the address sanitizer) runs each guarded case on the port
 alone:
 
@@ -234,4 +358,7 @@ alone:
 - a chunk built for a mover with no pilot;
 - steps off the map and past the path;
 - no mech lists and no long-range map;
-- a long name in the chunk dump.
+- a long name in the chunk dump;
+- MoveMap's: a search with no unit moving and no long-range map; doors outside the list and ways outside the
+  table; more than 104 steps; no goal cell; a block bigger than its nodes; a goal far off the block (the long
+  message); no start position; a negative g; `init(FitIniFile*)`; `writeDebug` on a block 180 cells wide.

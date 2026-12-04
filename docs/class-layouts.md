@@ -108,7 +108,7 @@ The script language's structures have no methods, so they are read from the func
 
 These aren't in `docs/game-types.h`; the node's layout is the list above.
 
-## The path classes (MC1-70)
+## The path classes (MC1-70, MC1-71)
 
 `Move.cpp`'s classes are read from the exe the same way, by hand, and the port keeps them at the original's
 offsets (`src/ai/move.h` gives every field's): the differential tests compare their bytes in `systemHeap`.
@@ -122,6 +122,8 @@ offsets (`src/ai/move.h` gives every field's): the differential tests compare th
 | `MovePath` | 0x1610 | `MovePath::operator new` (`0x006bc9b0`) | goal, target, the counts +0x18 to +0x24, 200 steps of 0x1c from +0x28, `marked` +0x1608, `globalStep` +0x160c |
 | `_PathQueueRec` | 0x24 | in the manager's pool | priority, pilot, selection, move parameters, the start +0x18, the links +0x1c and +0x20 |
 | `MovePathManager` | 0x2a3c | `MovePathManager::operator new` (`0x006bd0e0`) | 300 requests, the queue's front +0x2a30 and end +0x2a34, the free list +0x2a38 |
+| `MoveMap` (MC1-71) | 0x88 | `MoveMap::operator new` (`0x006c0c60`); the constructor is inlined in `Scenario::init` (`0x00733125`) | the block's corner +0x00 to +0x0c, `init`'s sizes +0x10 to +0x1c, the sizes in use +0x20 to +0x2c, the nodes +0x30, start +0x34 and its cell +0x40, goal +0x48 and its cell +0x54, the door +0x5c to +0x64, target +0x68, the costs and steps +0x74 to +0x7c, `calcTime` +0x80, the weights +0x84 |
+| `MoveMapNode` (MC1-71) | 0x18 | `MoveMap::init`, `maxCellHeight` rows of `maxCellWidth` | cost, parent, flags, g, h, f |
 
 ## The collision classes (MC1-73)
 

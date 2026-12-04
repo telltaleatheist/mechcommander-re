@@ -11,6 +11,7 @@
 #include "Lib/cvmath.h"
 
 class File;
+class FitIniFile;
 class GameObject;
 class MechWarrior;
 class ObjectBlockManager;
@@ -258,8 +259,97 @@ struct MoveHooks {
   int32_t (*calcMovePath)(MechWarrior* pilot, int32_t selectionIndex, uint32_t moveParams, int32_t initPos) = nullptr;
   // The debug dumps' files (openlist.dbg, mvchunk.dbg) written with this text, in the write folder.
   void (*writeDebugFile)(const char* name, const char* text) = nullptr;
+  // MechWarrior::getMovePath (0x006a3700): the pilot's path. Unset: none.
+  MovePath* (*pilotMovePath)(MechWarrior* pilot) = nullptr;
+  // GlobalMap::getPathCost (0x006c0820, MC1-72's): what the long-range route costs from one area to another. Unset: 0.
+  int32_t (*globalPathCost)(int32_t fromArea, int32_t toArea) = nullptr;
+  // A GroundVehicle's (class 3) +0x8d0: not 0, MoveMap::setUp leaves out the mine costs. Unset: 0.
+  int32_t (*vehicleSkipsMines)(GameObject* vehicle) = nullptr;
+  // A GroundVehicle's +0x8d8 not 0 and its pilot's (+0x124) +0xa3c 1: setUp makes each vertex's middle cell cheap.
+  // Unset: 0.
+  int32_t (*vehicleSeeksMiddles)(GameObject* vehicle) = nullptr;
 };
 extern MoveHooks moveHooks;
+
+// A MoveMap cell's search state (0x18 bytes).
+struct MoveMapNode {
+  int32_t cost;     // +0x00 what stepping onto it costs; 10000 and over, it can't be crossed
+  int32_t parent;   // +0x04 the step (cellShift's index) back toward the start, or -1
+  uint32_t flags;   // +0x08 1 open, 2 closed, 4 on the path, 8 a goal, 0x10 a mover stands on it
+  int32_t g;        // +0x0c the cost from the start
+  int32_t hPrime;   // +0x10 the guess to the goal, or -1 before the search reaches it
+  int32_t fPrime;   // +0x14 g + hPrime, its key in the open list
+};
+
+constexpr int32_t NUM_CELL_OFFSETS = 104;  // cellShift's steps: 8 around, then rings out to 12 cells
+
+// The short-range search (MoveMap, 0x88 bytes in systemHeap): the movement cells of a block of vertices around a
+// unit, each with its cost, and an A* search over them from the start cell to a goal cell or a door's cells.
+// docs/pathfinding.md, "The short-range search".
+class MoveMap {
+ public:
+  int32_t ULr = 0;                   // +0x00 the block's top left vertex
+  int32_t ULc = 0;                   // +0x04
+  int32_t cellULr = 0;               // +0x08 its top left cell, ULr * 3
+  int32_t cellULc = 0;               // +0x0c
+  int32_t maxWidth = 0;              // +0x10 init's sizes, in vertices
+  int32_t maxHeight = 0;             // +0x14
+  int32_t maxCellWidth = 0;          // +0x18 maxWidth * 3: a row of nodes (only init sets it)
+  int32_t maxCellHeight = 0;         // +0x1c
+  int32_t width = 0;                 // +0x20 the block in use, in vertices
+  int32_t height = 0;                // +0x24
+  int32_t cellWidth = 0;             // +0x28 in cells
+  int32_t cellHeight = 0;            // +0x2c
+  MoveMapNode* map = nullptr;        // +0x30 maxCellHeight rows of maxCellWidth (systemHeap)
+  vector_3d start{};                 // +0x34 (the original's constructor leaves it)
+  int32_t startR = -1;               // +0x40 the start cell
+  int32_t startC = -1;               // +0x44
+  vector_3d goal{};                  // +0x48
+  int32_t goalR = -1;                // +0x54 the goal cell
+  int32_t goalC = -1;                // +0x58
+  int32_t door = -1;                 // +0x5c the long-range map's door the goal is (setGoal(area, door))
+  int32_t doorSide = -1;             // +0x60 1: the door's area is the one asked for
+  int32_t doorDirection = -1;        // +0x64 0 north, 1 east, 2 south, 3 west; -1 not a door
+  vector_3d target{-999999.0f, -999999.0f, -999999.0f};  // +0x68
+  int32_t clearCost = 1;             // +0x74 a crossable cell's cost
+  int32_t jumpCost = 0;              // +0x78 what a step past the 8 around adds
+  int32_t numOffsets = 8;            // +0x7c how many of cellShift's steps the search tries
+  float calcTime = 0;                // +0x80 (only writeDebug reads it)
+  int32_t* overlayWeightTable = nullptr;  // +0x84 a weight class's overlay costs (OverlayWeightTable's by default)
+  // The nodes' allocation, for the guards (port only).
+  int32_t numNodes = 0;
+
+  MoveMap();
+  static void* operator new(size_t size) noexcept;
+  static void operator delete(void* p);
+  void init(int32_t newWidth, int32_t newHeight);
+  void clear();
+  void placeMovers(int32_t unused);
+  int32_t init(FitIniFile* file);
+  void setTarget(vector_3d newTarget);
+  void setStart(vector_3d* pos, int32_t row, int32_t col);
+  void setGoal(vector_3d pos, int32_t row, int32_t col);
+  void setGoal(int32_t area, int32_t doorIndex);
+  int32_t setUp(ScenarioMap* scenarioMap, int32_t ulRow, int32_t ulCol, int32_t rows, int32_t cols,
+                vector_3d* startPos, int32_t startRow, int32_t startCol, vector_3d goalPos, int32_t goalRow,
+                int32_t goalCol, int32_t* weights, int32_t newClearCost, int32_t newJumpCost, int32_t offsets,
+                uint32_t moveParams);
+  int32_t markEscapeGoalCells(vector_3d pos);
+  int32_t setUp(ScenarioMap* scenarioMap, int32_t ulRow, int32_t ulCol, int32_t rows, int32_t cols,
+                vector_3d* startPos, int32_t startRow, int32_t startCol, int32_t area, int32_t doorIndex,
+                vector_3d goalPos, int32_t* weights, int32_t newClearCost, int32_t newJumpCost, int32_t offsets,
+                uint32_t moveParams);
+  int32_t markGoalCells(vector_3d pos);
+  int32_t calcPath(MovePath* path, vector_3d* goalWorldPos, int32_t* goalCell);
+  int32_t adjacentCellOpen(int32_t row, int32_t col, int32_t dir);
+  void propogateCost(int32_t row, int32_t col, int32_t cost, int32_t g);
+  int32_t calcEscapePath(MovePath* path, vector_3d* goalWorldPos, int32_t* goalCell);
+  void writeDebug(File* file);
+  void destroy();
+
+  // The node at row * maxCellWidth + col. FIX (A): null outside the allocation (the original went past it).
+  MoveMapNode* node(int32_t row, int32_t col);
+};
 
 extern ScenarioMap* GameMap;                         // 0x00807fd8
 extern GlobalMap* GlobalMoveMap;                     // 0x00807fdc
@@ -296,6 +386,21 @@ extern const int8_t OverlayIsBridge[76];             // 0x00794ee0
 extern const int8_t OverlayIsClosedGate[76];         // 0x00794f2c
 extern const int32_t adjCellTable[9][8][4];          // 0x00795000 a cell's neighbor: tile row and column steps, cell
 extern const int32_t GateOverlayTable[3][8];         // 0x00795480 a gate overlay as a side sees it
+// MoveMap's search (MC1-71).
+extern GameObject* RamObject;                        // 0x00807fc8 a unit being rammed, left off the map's movers
+extern int32_t ClearBridgeTiles;                     // 0x00807fc0 the bridges' weights made 10000 cheaper
+extern int32_t JumpOnBlocked;                        // 0x00807fd0 a step past the 8 around costs jumpCost alone
+extern int32_t FindingEscapePath;                    // 0x00807fd4 setUp marks the escape's goal cells
+extern int32_t DebugMovePathType;                    // 0x00807fec
+extern int32_t GoalIsDoor;                           // 0x00808004
+extern int32_t MaxHPrime;                            // 0x00794df8 the search's farthest guess to the goal
+extern const int32_t cellShift[NUM_CELL_OFFSETS][2]; // 0x00794848 each step's row and column
+extern const int8_t reverseShift[NUM_CELL_OFFSETS];  // 0x00794b88 a step's opposite
+extern const int32_t IsDiagonalStep[NUM_CELL_OFFSETS];  // 0x00794bf0
+extern const int32_t StepAdjDir[9];                  // 0x00794d90 the two straight steps beside a diagonal one
+extern const int32_t adjTile[4][2];                  // 0x00794db4 a door direction's step
+extern float cellShiftDistance[NUM_CELL_OFFSETS];    // 0x00803418 each step's length in world units
+extern char doorCellState[0x400];                    // 0x0080bf00 markGoalCells's: the door cells no mech is on
 
 void worldCoordToMapCoord(vector_3d pos, int32_t& tileRow, int32_t& tileCol, int32_t& cellRow, int32_t& cellCol);
 void worldCoordToMapTile(vector_3d pos, int32_t& tileRow, int32_t& tileCol);

@@ -9,7 +9,9 @@
 #include <string>
 #include <vector>
 
+#include "Lib/File.h"
 #include "Lib/Heap.h"
+#include "Lib/Pqueue.h"
 #include "main.h"
 #include "Object/gameobj.h"
 #include "Object/objque.h"
@@ -44,6 +46,7 @@ class MvObj : public BigGameObject {
   vector_3d jumpGoal{};
   int32_t hasName = 0;
   std::string name;
+  int32_t skipsMines = 0, seeksMiddles = 0;  // a vehicle's +0x8d0, and +0x8d8 with its pilot's +0xa3c 1 (MC1-71)
   MechWarrior* getPilot() override { return pilot; }
 };
 
@@ -52,6 +55,7 @@ struct MvPilot {
   int32_t run = 0;                    // +0x1dd0
   int32_t hasVehicle = 0;             // +0x64
   _PathQueueRec* request = nullptr;   // +0x1e40
+  MovePath* path = nullptr;           // getMovePath's (MC1-71)
 };
 
 // Each made with a 16-byte header first: the original's address (heapObjectAddress reads it).
@@ -76,6 +80,8 @@ std::vector<int16_t> areaBig;
 ScenarioMap* realMap = nullptr;
 
 MvPilot* pilotOf(MechWarrior* p) { return reinterpret_cast<MvPilot*>(p); }
+
+UserHeap* reportSystemHeap = nullptr;
 
 }  // namespace
 
@@ -105,7 +111,12 @@ PROBE void probe_mv_setup() {
     dumpName = name;
     dumpText = text;
   };
-  assertHooks.stopMovies = [] {};
+  // The report's files (default.1st, default.err) kept out of systemHeap, from its first hook to the dialog: the
+  // original's Assert and Fatal are stood in for, so they make none (their names' blocks reordered the free ring).
+  assertHooks.stopMovies = [] {
+    reportSystemHeap = systemHeap;
+    systemHeap = nullptr;
+  };
   assertHooks.symbolFromAddress = [](uint32_t) { return ""; };
   assertHooks.locationFromAddress = [](uint32_t) { return ""; };
   assertHooks.captureAddress = []() -> uint32_t { return 0; };
@@ -118,6 +129,7 @@ PROBE void probe_mv_setup() {
   assertHooks.showDialog = [](const char*, uint32_t flags) {
     asserts += std::to_string(flags) + " " + (assertState.exceptionText ? assertState.exceptionText : "") + "\n";
     assertState.errorReturn = ERROR_RETURN_IGNORE;
+    systemHeap = reportSystemHeap;
   };
 }
 
@@ -501,4 +513,167 @@ PROBE int32_t probe_mv_take(char* assertsOut, char* nameOut, char* textOut, int6
   for (size_t k = 0; k < calls.size() && k < 256; ++k) callsOut[k] = calls[k];
   asserts.clear(), dumpName.clear(), dumpText.clear(), calls.clear();
   return ExceptionGameMsg == ChunkDebugMsg;
+}
+
+// ---- MoveMap, the short-range search (MC1-71, tests/differential/test_movemap.py)
+
+namespace {
+std::vector<int32_t> pathCosts;   // getPathCost's answers, by (from * 7 + to * 13) mod their count
+std::vector<int64_t> costCalls;   // getPathCost's calls: from, to
+std::vector<uint8_t> doorBytes;
+int32_t pathCost(int32_t from, int32_t to) {
+  costCalls.insert(costCalls.end(), {from, to});
+  if (pathCosts.empty()) return 0;
+  return pathCosts[(uint32_t(from) * 7u + uint32_t(to) * 13u) % pathCosts.size()];
+}
+}  // namespace
+
+// The hooks MoveMap reads, on the stand-ins; getPathCost's answers.
+PROBE void probe_mm_setup(const int32_t* costs, int32_t n) {
+  pathCosts.assign(costs, costs + n);
+  moveHooks.pilotMovePath = [](MechWarrior* p) { return p ? pilotOf(p)->path : nullptr; };
+  moveHooks.globalPathCost = pathCost;
+  moveHooks.vehicleSkipsMines = [](GameObject* m) { return static_cast<MvObj*>(m)->skipsMines; };
+  moveHooks.vehicleSeeksMiddles = [](GameObject* m) { return static_cast<MvObj*>(m)->seeksMiddles; };
+}
+PROBE void probe_mm_vehicle(MvObj* o, int32_t skipsMines, int32_t seeksMiddles, int32_t status) {
+  o->skipsMines = skipsMines, o->seeksMiddles = seeksMiddles, o->status = status;
+}
+PROBE void probe_mm_pilot_path(MechWarrior* p, MovePath* path) { pilotOf(p)->path = path; }
+// The long-range map's doors (records of 0x3b bytes).
+PROBE void probe_mm_doors(int32_t n, const uint8_t* records) {
+  doorBytes.assign(records, records + size_t(n) * 0x3b);
+  globalMap.numDoors = n;
+  globalMap.doors = n ? doorBytes.data() : nullptr;
+}
+// getPathCost's calls since the last (cleared): their count back, the areas into out.
+PROBE int32_t probe_mm_cost_calls(int64_t* out, int32_t room) {
+  const int32_t n = int32_t(costCalls.size());
+  for (int32_t k = 0; k < n && k < room; k++) out[k] = costCalls[size_t(k)];
+  costCalls.clear();
+  return n;
+}
+
+// The module's globals: MovingObject, RamObject (objects), then ClearBridgeTiles, JumpOnBlocked, FindingEscapePath,
+// DebugMovePathType, GoalIsDoor, MaxHPrime.
+PROBE void probe_mm_set_globals(MvObj* moving, MvObj* ram, const int32_t* in) {
+  MovingObject = moving, RamObject = ram;
+  ClearBridgeTiles = in[0], JumpOnBlocked = in[1], FindingEscapePath = in[2], DebugMovePathType = in[3];
+  GoalIsDoor = in[4], MaxHPrime = in[5];
+}
+// Those six, cellShiftDistance's 104 floats' bits, doorCellState's 0x400 bytes, the open list's count and size.
+PROBE void probe_mm_globals(int32_t* out, uint32_t* distances, uint8_t* doorState) {
+  out[0] = ClearBridgeTiles, out[1] = JumpOnBlocked, out[2] = FindingEscapePath, out[3] = DebugMovePathType;
+  out[4] = GoalIsDoor, out[5] = MaxHPrime;
+  out[6] = openList ? openList->numItems : -1, out[7] = openList ? openList->maxItems : -1;
+  std::memcpy(distances, cellShiftDistance, sizeof cellShiftDistance);
+  std::memcpy(doorState, doorCellState, sizeof doorCellState);
+}
+
+// The open list let go (the game keeps it for good; the test gives systemHeap back before the next map).
+PROBE void probe_mm_drop_open_list() {
+  if (openList == nullptr) return;
+  openList->destroy();
+  delete openList;
+  openList = nullptr;
+}
+PROBE const int32_t* probe_mm_weights() { return OverlayWeightTable; }
+PROBE MoveMap* probe_mm_new() { return new MoveMap; }
+PROBE void probe_mm_delete(MoveMap* m) { delete m; }
+// The MoveMap's block (the original's words) and its nodes.
+PROBE uint32_t probe_mm_block(MoveMap* m) { return heapObjectAddress(systemHeap, m); }
+PROBE const void* probe_mm_nodes(MoveMap* m) { return m->map; }
+
+namespace {
+// A weight table argument: -1 none (OverlayWeightTable), else that index of it.
+int32_t* weightsArg(uint64_t w) { return int32_t(w) < 0 ? nullptr : OverlayWeightTable + int32_t(w); }
+}  // namespace
+
+// MoveMap's functions by number. a: the arguments (ints, float bits); path: the MovePath; out: what came back.
+//  0 init(w, h)          1 clear              2 placeMovers        3 setTarget(v)      4 setStart(v or none, r, c)
+//  5 setGoal(v, r, c)    6 setGoal(area, door) 7 setUp(vector)     8 setUp(door)       9 markEscapeGoalCells(v)
+// 10 markGoalCells(v)   11 calcPath          12 adjacentCellOpen  13 propogateCost    14 calcEscapePath
+// 15 writeDebug(file)   16 destroy
+PROBE int32_t probe_mm(int32_t op, MoveMap* m, MovePath* path, const uint64_t* a, uint64_t* out, const char* file) {
+  auto i = [&](int k) { return int32_t(a[k]); };
+  switch (op) {
+    case 0:
+      m->init(i(0), i(1));
+      return 0;
+    case 1:
+      m->clear();
+      return 0;
+    case 2:
+      m->placeMovers(i(0));
+      return 0;
+    case 3:
+      m->setTarget(vec(a));
+      return 0;
+    case 4: {
+      vector_3d v = vec(a);
+      m->setStart(i(3) ? &v : nullptr, i(4), i(5));
+      return 0;
+    }
+    case 5:
+      m->setGoal(vec(a), i(3), i(4));
+      return 0;
+    case 6:
+      m->setGoal(i(0), i(1));
+      return 0;
+    case 7:
+    case 8: {
+      // ulRow, ulCol, rows, cols, start (3 floats, given), startRow, startCol, then the vector's goal (3 floats, row,
+      // col) or the door's (area, door, 3 floats); weights, clearCost, jumpCost, offsets, params.
+      vector_3d start = vector_3d{fl(a[4]), fl(a[5]), fl(a[6])};
+      vector_3d* sp = i(7) ? &start : nullptr;
+      if (op == 7)
+        return m->setUp(GameMap, i(0), i(1), i(2), i(3), sp, i(8), i(9), vec(a + 10), i(13), i(14),
+                        weightsArg(a[15]), i(16), i(17), i(18), uint32_t(a[19]));
+      return m->setUp(GameMap, i(0), i(1), i(2), i(3), sp, i(8), i(9), i(10), i(11), vec(a + 12),
+                      weightsArg(a[15]), i(16), i(17), i(18), uint32_t(a[19]));
+    }
+    case 9:
+      return m->markEscapeGoalCells(vec(a));
+    case 10:
+      return m->markGoalCells(vec(a));
+    case 11:
+    case 14: {
+      vector_3d goal{fl(a[1]), fl(a[2]), fl(a[3])};
+      int32_t cell[2] = {i(5), i(6)};
+      const int32_t r = op == 11 ? m->calcPath(path, i(0) ? &goal : nullptr, i(4) ? cell : nullptr)
+                                 : m->calcEscapePath(path, i(0) ? &goal : nullptr, i(4) ? cell : nullptr);
+      out[0] = bits(goal.x), out[1] = bits(goal.y), out[2] = bits(goal.z);
+      out[3] = uint32_t(cell[0]), out[4] = uint32_t(cell[1]);
+      return r;
+    }
+    case 12:
+      return m->adjacentCellOpen(i(0), i(1), i(2));
+    case 13:
+      m->propogateCost(i(0), i(1), i(2), i(3));
+      return 0;
+    case 15: {
+      // The file's name and children from the C library, as the original's stand-in File takes nothing of
+      // systemHeap (its free blocks stay the original's).
+      UserHeap* heap = systemHeap;
+      systemHeap = nullptr;
+      int32_t r = -1;
+      {
+        File f;
+        if (f.create(file) == 0) {
+          systemHeap = heap;
+          m->writeDebug(&f);
+          systemHeap = nullptr;
+          f.close();
+          r = 0;
+        }
+      }
+      systemHeap = heap;
+      return r;
+    }
+    case 16:
+      m->destroy();
+      return 0;
+    default:
+      return -1;
+  }
 }

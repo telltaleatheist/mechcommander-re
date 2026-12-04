@@ -125,14 +125,16 @@ class Moves(Terrains):
         # The dump's File, stood in for only while a map is loaded (the map's own files are real): the stubs made
         # once, swapped in and out.
         vt = o.alloc(0x40)
-        o.stub_import(vt + 8, lambda o: self.orig_file.__setitem__(0, self.text(o.arg(0))), 4)
+        # Each create starts the file afresh (openlist.dbg keeps the last dump); its strings are added up.
+        o.stub_import(vt + 8, lambda o: self.orig_file.__setitem__(slice(0, 2), [self.text(o.arg(0)), None]), 4)
         o.stub_import(vt + 0xc, lambda o: 0)
 
         def ctor(o):
             o.u32(o.ecx, vt)
             return o.ecx
         self.file_stubs = {FILE_NEW: (lambda o: o.alloc(0x4c), 0), FILE_CTOR: (ctor, 0),
-                           FILE_WRITE_STRING: (lambda o: self.orig_file.__setitem__(1, self.text(o.arg(0))), 4),
+                           FILE_WRITE_STRING: (lambda o: self.orig_file.__setitem__(
+                               1, (self.orig_file[1] or '') + self.text(o.arg(0))), 4),
                            FILE_DTOR: (lambda o: 0, 0), FILE_DELETE: (lambda o: 0, 0)}
         for addr, (fn, pop) in self.file_stubs.items():
             o.stub_function(addr, fn, pop)
@@ -200,8 +202,8 @@ class Moves(Terrains):
     # What each side reported.
     def take(self, what):
         p = self.probe
-        a, n, t = ctypes.create_string_buffer(0x8000), ctypes.create_string_buffer(64), \
-            ctypes.create_string_buffer(0x2000)
+        a, n, t = ctypes.create_string_buffer(0x400000), ctypes.create_string_buffer(64), \
+            ctypes.create_string_buffer(0x100000)  # openlist.dbg lists the whole open list
         calls, num = (ctypes.c_int64 * 256)(), I32()
         exc = p.probe_mv_take(a, n, t, calls, ctypes.byref(num))
         port_asserts = []
