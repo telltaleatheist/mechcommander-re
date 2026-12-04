@@ -44,6 +44,7 @@ GameObject* BadGuy = nullptr;
 int32_t MineExplosion = 0;
 float MineSplashDamage = 0;
 float MineSplashRange = 0;
+float MineDamage = 0;
 int32_t NumCameraDrones = 0;
 uint8_t launchedColor = 0x1f;
 const int32_t ArtilleryTypes[8] = {0xf9, 0xf8, 0xfa, 0x204, 0x1fc, 0x1fb, 0x1fd, 0x204};

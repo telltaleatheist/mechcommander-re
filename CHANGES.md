@@ -34,5 +34,10 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   as fits.
 - A modded PPC whose picture is over about 255 pixels square would have drawn past the memory set aside for it; the
   rebuild doesn't draw it (`docs/shots.md`).
+- A train car on a map's last row or column, a car splitting off when a mission already ran 64 trains, a car
+  derailing just after the car behind it split its train apart, and a few other train cases (a car with no place on
+  the map, memory full) would have crashed the game; the rebuild carries on without the step that crashed
+  (`docs/trains.md`).
+- An object with no type by a train's track would have hung the game; the rebuild steps past it.
 - The fixes that change play can be turned off to hear the game as it shipped: `bugfixes = 0` in `mcg.cfg` (the
   rebuild's settings file, in its write folder), or `--original` on the command line.

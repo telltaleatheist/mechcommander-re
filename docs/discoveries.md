@@ -1083,3 +1083,18 @@ zoomed-out footprints are read back from there (`docs/effects.md`, "Craters"). T
   enemy colors.
 - The game can draw PPC bolts from a picture file, frame by frame, but no weapon on the disc has one.
 
+## Trains
+
+- A train car hit for more than 10 points can be wrecked at random each moment, and the less damaged it is, the
+  likelier: a car that has lost a quarter of its health is wrecked three times in four. Once it has lost half, it
+  is wrecked for sure.
+- A derailing car often takes a neighbor with it: the car ahead when the train runs forward, the one behind when it
+  backs, and either one when the train is going fast.
+- A car that derails in water sinks, and its train is left with no cars it can find: the cars still on the rails
+  stay where they are.
+- A car derailing on a bridge hits the bridge with a tenth of its whole train's weight.
+- A train on the rails stops dead when it runs into a unit of 20 tons or more, or a building or turret; the unit
+  takes a fifth of the train's weight in damage.
+- Train cars can set off the other side's mines, and a car on a mined road blows up.
+- Train cars have a slot for a sound when they're seen, but every one is silent.
+- Explosion Chance and Velocity Multiplier in a train car's file are read and never used.

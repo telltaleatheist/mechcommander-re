@@ -50,6 +50,9 @@ enum aEventType : int32_t {
 
 // Stand-ins for the game's Scenario and Mission (step 5): only the fields the shell reads, at their offsets there.
 struct ScenarioStandIn {
+  // +0x260 the five shapes of the mission's sensor shape file (Scenario::init): a burning wreck draws the first, third
+  // or fifth by its tonnage (TrainCar::render).
+  uint8_t* sensorShapes[5] = {};
   uint8_t alwaysRevealed = 0;  // +0x288 the mission FIT's AlwaysRevealed: what each side sees isn't cleared a frame
   uint8_t godMode = 0;         // +0x289 its GodMode: the whole map seen
   int32_t noise = 0;        // +0x29c the screen's static on

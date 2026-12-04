@@ -76,6 +76,8 @@ extern GameObjectHooks gameObjectHooks;
 extern float BlockCaptureRange;  // 0x007dfe90 (read from the mover file's BlockCaptureRange, a later story's)
 // clearLineOfFire's saved bits: the 9 movement cells' line-of-fire bits of the map tile an object stands on.
 extern int32_t objCellArray[9];  // 0x007dd0dc
+// A debugging switch: objects draw their extent circles (nothing in the game sets it).
+extern int32_t drawExtents;  // 0x007dd020
 // The tonnage each mech class starts at (Mech.obj's data; getMechClass reads 1 to 3).
 extern float MechClassWeights[5];  // 0x00790d80
 

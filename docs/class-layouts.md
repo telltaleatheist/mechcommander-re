@@ -175,6 +175,19 @@ The differential test compares their bytes and the heaps they live in.
 A laser's owner and target are watchers (`docs/objects.md`, "Watchers"): cleared when the object goes. A bullet's
 and projectile laser's are plain pointers.
 
+## The trains (MC1-81)
+
+The trains' classes (`src/Object/train.h` gives every field's offset; `docs/trains.md`). The differential test
+compares their bytes, the trains' places in order and the heaps they live in.
+
+| Class | Size | Made by | Fields |
+|---|--:|---|---|
+| `TrainCar` | 0xd4 | `TrainCarType::createInstance` (`0x0069a0e0`, `objectCache`) | past `BigGameObject`'s 0x84: name +0x84, appearance +0x88, frame +0x8c, speed +0xb0, derailed +0xb4, removed +0xb8, on the map +0xbc, first update +0xc0, damage taken +0xc4, last hit's angle +0xc8, sound +0xcc, train +0xd0 |
+| `TrainCarType` | 0x50 | `ObjectTypeManager::load` (the types' heap) | past `ObjectType`'s 0x30: name (a text id), three bytes (explosion chance, damage, velocity multiplier) +0x34, top speed +0x38, acceleration, deceleration, health +0x44, sample +0x48, tonnage +0x4c |
+| `Train` | 0x2c | `Train::operator new` (`0x006991b0`, `systemHeap`) | head place, cars, speed, acceleration, deceleration, top speed, target speed, direction +0x1c, the head car's position +0x20 |
+| `TrainListEntry` | 0xc | `TrainListEntry::operator new` (`0x0069c340`, `systemHeap`) | car, next (toward the tail), previous |
+| `TrainManager` | 0x104 | `TrainManager::operator new` (`0x0069c3a0`, `systemHeap`) | 64 trains, count +0x100 |
+
 ## Found along the way
 
 - **`Mover::setVelocity` (`0x0065b630`) doesn't set the velocity.** Its body is the same as `getVelocity`'s: it

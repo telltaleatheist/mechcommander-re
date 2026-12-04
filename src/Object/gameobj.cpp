@@ -22,6 +22,7 @@
 GameObjectHooks gameObjectHooks;
 float BlockCaptureRange = 0;
 int32_t objCellArray[9] = {};
+int32_t drawExtents = 0;
 float MechClassWeights[5] = {0.0f, 35.0f, 55.0f, 75.0f, 100.0f};
 
 // ---- BaseObject
