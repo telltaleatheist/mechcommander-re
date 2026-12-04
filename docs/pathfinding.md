@@ -340,6 +340,10 @@ with random weights, clear and jump costs, steps tried and move parameters. Afte
 
 `test_movemap_all.py` (`diff_movemap_all`) does the same on all 73 maps, 300 rounds each.
 
+The open list's entries past its items are left out of the heap comparison. No search reads or writes them, and
+they hold what the heap held before the list was made. The two sides' freed memory differs there: the map before
+(m0203's) keeps its fields in its heap block on the original's side only.
+
 Where the original goes past its memory, the test keeps clear:
 
 - a new block gets positive costs, and its first `setUp` (which allocates it) stays on the map ("Quirks kept");

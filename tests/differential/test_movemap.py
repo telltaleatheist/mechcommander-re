@@ -85,6 +85,21 @@ class MoveMaps(Moves):
         o.stub_function(GET_PATH_COST, self.path_cost, 8)
         self.debug_text = None
 
+    def compare_system_heap(self, name):
+        """As Moves', less the open list's entries past its items: no search reads or writes them, and they hold
+        what the heap held before the list (the sides' freed blocks differ: the port's map keeps its fields apart)."""
+        o = self.o
+        saved = self.extra_masks
+        ol = o.r32(OPEN_LIST)
+        if ol and o.r32(ol):
+            pq, size, count = o.r32(ol), s32(o.r32(ol + 4)), s32(o.r32(ol + 8))
+            if 0 <= count < size:
+                self.extra_masks = list(saved) + [(pq + 16 * (count + 1), 16 * (size - count))]
+        try:
+            super().compare_system_heap(name)
+        finally:
+            self.extra_masks = saved
+
     def path_cost(self, o):
         a, b = s32(o.arg(0)), s32(o.arg(1))
         self.orig_cost_calls += [a, b]
