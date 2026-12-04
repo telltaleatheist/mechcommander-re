@@ -40,7 +40,8 @@ python3 -I tools/test_ledger.py selftest
 
 It builds nothing. It fingerprints the code the test program (and each program it starts, `--programs`) is made
 from: every source, header and library Ninja lists for it, the files CMake writes while configuring, the build
-commands without the version define, and the compiler's version. The data the tests read is in it too (every file
+commands without the version and build-number defines (the build number is the commit count, so every commit would
+change it), and the compiler's version. The data the tests read is in it too (every file
 under `assets/` once there is one, and each `--data` path), and so is every script under `tools/` and the setup kit's
 `tools/` (the ledger itself left out). The player's copy (`game/`) is not.
 

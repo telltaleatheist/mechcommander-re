@@ -74,6 +74,8 @@ TOOL_ROOT = Path(__file__).resolve().parent.parent
 SYSTEM_PREFIXES = ('/Applications/Xcode.app/', '/Library/Developer/', '/usr/include/', '/usr/lib/',
                    '/System/Library/')
 VERSION_DEFINE = re.compile(r'-DMCG_VERSION=(\\"[^ ]*\\"|"[^"]*"|\S+)')
+# The build number is the commit count (CMakeLists.txt): every commit changes it, not the code.
+BUILD_NUMBER_DEFINE = re.compile(r'-DMCG_BUILD_NUMBER=\S+')
 # Written by CMake with the version in them (tools/windows/version.rc.in): left out like the version define.
 VERSIONED = ('.rc', '.manifest')
 RESULT_LINE = re.compile(r'^(ok|FAIL)\s+(\S+)\s*$')
@@ -160,6 +162,7 @@ def target_commands(build, target, source, binary_dir):
     lines = []
     for c in ninja(build, '-t', 'commands', target).splitlines():
         c = VERSION_DEFINE.sub('-DMCG_VERSION=<version>', c)
+        c = BUILD_NUMBER_DEFINE.sub('-DMCG_BUILD_NUMBER=<build>', c)
         c = c.replace(str(binary_dir), '<build>').replace(str(source), '<source>')
         lines.append(c)
     return sorted(set(lines))
@@ -501,7 +504,8 @@ def selftest():
                                             'file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/table.cpp '
                                             'CONTENT "extern const char kTable[]; const char kTable[] = \\"@T@\\";\\n" @ONLY)\n'
                                             'add_executable(selftests main.cpp ${CMAKE_BINARY_DIR}/table.cpp)\n'
-                                            'target_compile_definitions(selftests PRIVATE MCG_VERSION="v0-1-gabc")\n')
+                                            'target_compile_definitions(selftests PRIVATE MCG_VERSION="v0-1-gabc" '
+                                            'MCG_BUILD_NUMBER=47)\n')
         (src / 'main.cpp').write_text(SELF_MAIN)
         (src / 'value.h').write_text('constexpr int kValue = 1;  // a\n')
         (src / 'table.json').write_text('{a: 1}\n')
@@ -560,6 +564,12 @@ def selftest():
         build_it()
         code, out = run()
         check('a new version define alone runs nothing', code == 0 and len(lines()) == 3, out)
+        (src / 'CMakeLists.txt').write_text((src / 'CMakeLists.txt').read_text().replace('MCG_BUILD_NUMBER=47',
+                                                                                        'MCG_BUILD_NUMBER=49'))
+        build_it()
+        code, out = run()
+        check('a new build number (the commit count) alone runs nothing', code == 0 and len(lines()) == 3 and
+              'nothing run' in out, out)
         (src / 'value.h').write_text('constexpr int kValue = 1;  // b\n')
         build_it()
         code, out = run()
