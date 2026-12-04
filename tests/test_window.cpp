@@ -853,6 +853,9 @@ static std::vector<std::vector<uint8_t>> runMapFrames(bool units, int32_t count)
   // The cursor in the middle: no scrolling, so both runs show the same ground.
   d.eachFrame = [](int32_t frame) {
     current = frame;
+    // Each frame as long as the game's locked rate makes it (1/15 s), with no sleep: the units step by
+    // shell.frameLength, and headless frames a millisecond apart would leave a mech's legs where they were (MC1-60).
+    shell.frameLength = 0.06666667f;
     std::array<int32_t, 4> pose{-1, -1, -1, -1};
     for (int32_t k = 0; k < 2; ++k) debugMechPose(k, &pose[size_t(2 * k)], &pose[size_t(2 * k + 1)]);
     if (frame >= 0) {
@@ -892,8 +895,8 @@ TEST(mcg_shows_units_of_each_kind_on_a_map) {
   int differ = 0;
   for (size_t i = 0; i < bare[8].size(); ++i) differ += bare[8][i] != units[8][i];
   EXPECT(differ > 3000);  // twelve units' pixels, not a stray one
-  // The units animate (on the frames' real time, shell.frameLength: headless frames come milliseconds apart, so
-  // over spans of some 60 frames), and the step at frame 90 turns them and changes their states.
+  // The units animate (each frame 1/15 s, set before the map's frame), and the step at frame 90 turns them and
+  // changes their states.
   EXPECT(units[2] != units[60]);
   EXPECT(units[89] != units[91]);
   EXPECT(units[91] != units[149]);
