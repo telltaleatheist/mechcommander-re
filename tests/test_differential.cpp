@@ -101,6 +101,7 @@ TEST(diff_abl_errors) { EXPECT(run_script("test_abl_errors.py")); }
 TEST(diff_abl_run) { EXPECT(run_script("test_abl_run.py")); }
 TEST(diff_abl_run_all) { EXPECT(run_script("test_abl_run_all.py")); }
 TEST(diff_abl_run_cases) { EXPECT(run_script("test_abl_run_cases.py")); }
+TEST(diff_abl_game) { EXPECT(run_script("test_abl_game.py")); }
 TEST(diff_gameobj) { EXPECT(run_script("test_gameobj.py")); }
 TEST(diff_objque) { EXPECT(run_script("test_objque.py")); }
 TEST(diff_control) { EXPECT(run_script("test_control.py")); }

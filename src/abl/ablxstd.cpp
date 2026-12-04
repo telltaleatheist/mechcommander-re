@@ -1,6 +1,6 @@
 // abl\Ablxstd: the built-in functions and procedures, and the dispatcher that runs them (the original's
-// L:\mcx\abl\Ablxstd.cpp). MC1-50 ports those that need none of the game's objects; MC1-54 ports the rest, which
-// run here through ablGameRoutines. docs/abl.md, "Built-ins at run time".
+// L:\mcx\abl\Ablxstd.cpp). MC1-50 ports those that need none of the game's objects; the rest are in ablxgame.cpp
+// (MC1-54, MC1-66, MC1-67) and run here through ablGameRoutines. docs/abl.md, "Built-ins at run time".
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -19,7 +19,6 @@ int16_t MissionScriptMessageLog[1000][3] = {};    // 0x007d6b48
 char ChunkDebugMsg[0x1408] = {};                  // 0x007dd100
 const char* ExceptionGameMsg = nullptr;           // 0x0080bb04 the text the game's exception handler shows
 AblGameState ablGameState = {};
-AblGameRoutine ablGameRoutines[0xc9] = {};
 
 namespace {
 float bitsToFloat(int32_t w) {
@@ -99,8 +98,8 @@ const char* const ablGameRoutineNames[0xc9] = {
 };
 
 // MCX.EXE 2.99.7.2601 @ 0x0062ef30 ?execOrderReturn@@YAXPAU_SymTableNode@@J@Z (execOrderReturn)
-// An order's result (the order built-ins', MC1-54) as the routine's return value; anything but 1 (done) leaves
-// the routine at once.
+// An order's result (the order built-ins', in ablxgame.cpp) as the routine's return value; anything but 1
+// (done) leaves the routine at once.
 // (with the debugger: its traceDataStore)
 void execOrderReturn(AblAddr /*routineIdPtr*/, int32_t returnVal) {
   AblAddr frame = routineFrame();
@@ -573,7 +572,7 @@ namespace {
 AblAddr gameRoutine(AblAddr routineIdPtr) {
   int32_t key = sym(routineIdPtr)->defn.routine.key;
   if (ablGameRoutines[key] == nullptr) {
-    // The port's own stop until MC1-54 ports the game's built-ins.
+    // The port's own stop for a game built-in not ported yet (MC1-66's and MC1-67's until theirs).
     char text[256];
     snprintf(text, sizeof(text), " ABL: %s isn't ported yet", ablGameRoutineNames[key]);
     Fatal(0, text);

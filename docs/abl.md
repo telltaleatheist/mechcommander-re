@@ -208,8 +208,9 @@ says "Way too many syntax errors" and ends ABL.
 
 MC1-50 ports the run side: Ablexec's run half (the stack and the code stream), Ablxexpr (expressions), Ablxstmt
 (statements and calls) and Ablxstd's dispatcher with the 31 built-ins that need none of the game's objects. The
-130 game built-ins (units, groups, orders, the map) are MC1-54; until then each is a null entry in
-`ablGameRoutines`, which stops with a Fatal if a script reaches it. The debugger (`abl\Abldbug`) is MC1-55.
+130 game built-ins (units, groups, orders, the map) are in `src/abl/ablxgame.cpp`, in three stories (below, "The
+game's built-ins"); one not ported yet is a null entry in `ablGameRoutines`, which stops with a Fatal if a script
+reaches it. The debugger (`abl\Abldbug`) is MC1-55.
 
 The game runs its modules each frame: `Scenario::run` executes the mission's script, `MechWarrior::runBrain` each
 pilot's brain, and `checkAlarms` finds a brain's handler for an alarm (`findFunction` with the alarm's name, one of
@@ -286,8 +287,8 @@ the compiler checked them:
   0x5f, 0x62) and key 0x64 do nothing at all and give 0, without reading their arguments.
 
 The game's state the ported built-ins read goes through `ablGameState` (the mission's clock and time limit, the
-pilots and their statuses, the timers, the tick count, whether this is a network server): MC1-54 fills it from
-the game's objects. `gettimeleft` is -1 with no limit; `checktimer` the seconds left on a timer as an unsigned
+pilots and their statuses, the timers, the tick count, whether this is a network server): the game fills it from
+its objects as their classes are ported. `gettimeleft` is -1 with no limit; `checktimer` the seconds left on a timer as an unsigned
 difference (a timer run out reads as about 4.29 million); `getwarriorstatus` -1 for no such pilot;
 `getrelativepositiontopoint` reads its angle and distance as reals whatever their type; `getglobalvalue` /
 `setglobalvalue` share 50 words among a mission's scripts (another index gives 0 or changes nothing);
@@ -312,6 +313,94 @@ already. 120 stop with an error, the same in both. Five are mission files, none 
 (E3_0101, E3_0203, MISE303: `pbrain.abl` includes `UBInit.abi`, which uses names it doesn't have) are listed past
 its end; MIS0801 (`MiscFunc.ABI` included without the libraries, so `Position` is undefined) is named by nothing;
 the multiplayer MP0304 includes a file not on the disc. The other 115 are scripts no mission uses.
+
+## The game's built-ins
+
+The 130 `execHb` built-ins that reach the game's objects come in three stories: MC1-54 the object queries and the
+mission's own built-ins (47), MC1-66 the units' properties (37), MC1-67 the pilots' orders, targets and radio (46).
+They share `src/abl/ablxgame.cpp`, `src/abl/ablgame.h` and the test harness (`tests/differential/test_abl_game.py`,
+`tests/probe_ablgame.cpp`).
+
+A built-in's first argument is nearly always an id, which the original reads the same way each time:
+
+- 1 to 511 is a unit. 1 to 32: one of the Inner Sphere commander's 32 groups (lances); 165 to 196 the Clans'
+  (commander 1), 329 to 360 the allies' (commander 2): the group's movers (`getGroup`, then `getMovers` into
+  `moverList`). 500, 501, 502: the Inner Sphere's, the Clans' and the allies' teams (their rosters). Any other
+  id in the range is a unit with no movers.
+- -1: the selected object (`selectobject`, the pilot's own mover while its brain runs), for most of them.
+- Anything else: an object by part id (`ObjectQueue::findObjectFromPart`, ported, MC1-53): 512 to 4095 the movers
+  (`MoverRoster`), 4096 and up the terrain objects and buildings, then the first list's objects.
+
+What each answers for a unit differs: most count or test its movers that exist and are awake, a few every mover.
+
+MC1-54's 47: `getid`, `selectobject`, `getenemycount`, `setpotentialcontact`, `getobjectposition`,
+`getunitmates`, `objectchangesides`, `distancetoobject`, `distancetoposition`, `objectsuicide`, `objectcreate`,
+`objectexists`, `objectstatus`, `objectstatuscount`, `objectvisible`, `objectside`, `objectcommander`,
+`objectclass`, `objecttypeid`, `inarea`, `settimer`, `endtimer`, the seven objective built-ins
+(`setobjectivetimer` to `setobjectivepos`), `playdigitalmusic`, `stopmusic`, `playsoundeffect`, `playvideo`,
+`playbetty`, `setobjectactive`, `getobjectactive`, `objectinwithdrawal`, `getrelativepositiontoobject`,
+`getfireranges`, `setrevealed`, `setstrikes`, `getstrikes`, `addstrikes`, `callstrike`, `callstrikeex`,
+`isteamtargeting`, `gethometeam`.
+
+### The hooks
+
+The calls into classes not ported yet go through `ablGameHooks` (`src/abl/ablgame.h`); unset, each answers as a
+world without that class (none, 0). The objects' own virtual functions (`GameObject`, MC1-53) are real calls
+already. Those into classes already ported (the sound system, the timers, the terrain) are the real calls when
+unset; the tests set them to record.
+
+| Hook | The original's | Made real by |
+|---|---|---|
+| `networkGame` | `MPlayer` (0x007a9e2c) not null | multiplayer (MC1-19, not cut yet) |
+| `groupMovers`, `groupStatusCount`, `numCommanders`, `setStrikes` | `CommanderTable` (0x007dd090) and `Commander::getGroup`, `MoverGroup::getMovers`, `MoverGroup::statusCount` (0x00667980), `NumCommanders`, `Commander::setNum...Strikes` (0x00658590 to 0x00658620) | the commanders and their groups (not cut yet) |
+| `teamRoster`, `teamEnemyCount`, `teamScanBattlefield`, `teamStatusCount`, `teamIsTargeting` | `Team::getRoster`, its +0x410, `scanBattlefield`, `statusCount` (0x00698180), `isTargeting` (0x00697b60) | the teams (not cut yet) |
+| `moverGroupMovers`, `pilotStatus` | a mover's group (+0x188) and its `getMovers`; `MechWarrior`'s status (+0x34) | the movers (not cut yet); the pilots (not cut yet) |
+| `fireRangeWord`, `createScenarioObject`, the seven objective hooks | `Scenario`'s +0x280, `createScenarioObject` (0x007379d0), `setObjectiveTimer` to `setObjectivePos` (0x00737dc0 to 0x00737fb0) | the scenario (not cut yet) |
+| `activateMech`, `callStrike` | `InterfaceObject::ActivateMech` (0x006d05a0), `CallStrike` (0x006d2990) | the in-mission interface (MC1-16, not cut yet) |
+| `playABLDigitalMusic`, `stopABLMusic`, `playABLSFX`, `playABLVideo`, `playBettySample` | `soundSystem`'s (0x0073af60 to 0x0073b000, 0x0073a5d0) | real already |
+| `addTimer`, `removeTimer` | `aSystem::AddTimer` (0x00615530), `RemoveTimer` (0x006155f0) | real already |
+| `terrainElevation`, `markRadiusSeen` | `Terrain::getTerrainElevation` (0x0073c340), `markRadiusSeen` (0x0073c600) | real already |
+
+The globals those classes own sit in `ablgame.h` until their stories: `moverList` (Mover.obj's, 0x007d82b8),
+`WeaponRange` (0x00791888), `alliedTeam` (0x007e493c), `createdPartRoster` and `currentCreatorPart` (Scenario.obj's,
+0x00808ca8, 0x00809438). The strike counts are read through `artilleryHooks.strikesLeft` (MC1-63).
+
+### What the original does that a script might not expect
+
+The quirks are kept (players' missions rely on what the original did); those that would leave ABL's memory are
+guarded, FIX (A) in `docs/fixes.md`. In plain words in `docs/discoveries.md`.
+
+- `setobjectactive` on a unit stops at the first mover already in the wanted state: those after it are left.
+- `inarea`: a NaN distance counts as inside. For a unit a count of 0 never matches; for one object a count of 0
+  always gives 1, whatever the object (another count asks whether it is in the fight and inside).
+- `distancetoobject` and `distancetoposition` on a unit with no mover that exists and is awake give about
+  1.018e38 (the starting "nearest").
+- `getunitmates` leaves the unit's id on the stack under its result, and writes as many ids as the unit has, past
+  the array if it is short (guarded at ABL's memory's end).
+- `objectstatus` on a unit with no movers gives 1.
+- `stopmusic` can't be compiled: the compiler's check wants the current token to be `(`, then wants it to be
+  `)` without reading on, so `stopmusic` is "wrong number of parameters" and `stopmusic()` "missing right
+  parenthesis". Its interpreter, ported and never reachable, writes its 0 over
+  the stack's top without pushing it.
+- `getfireranges` returns no type (0) and pushes nothing; it writes four words into its array (the fourth the
+  scenario's, as bits), past a three-element array.
+- `objectchangesides` on a unit or team stops the game ("Cannot ABL:ObjectChangeSides for Mover Units").
+- `settimer`'s id is 16 bits (65543 is timer 7).
+- `callstrike` and `callstrikeex` stop the game in a network game.
+
+### Tests
+
+`tests/differential/test_abl_game.py` (`diff_abl_game`): 40 hand-written scripts, each compiled in a session of
+its own with a world of stand-ins on both sides: 13 objects (movers, buildings, a turret), the object lists,
+`MoverRoster`, three commanders with groups, three teams with rosters, the pilots, the scenario, the interface, the
+terrain, the sound system and the timers. On the original's side they are vtables of Python stubs and stubs over
+the exe's own functions; on the port's, `tests/probe_ablgame.cpp`'s objects and `ablGameHooks`. The built-ins
+being tested run for real on both sides (`AblRun(real=...)` leaves them unpatched); the others stay
+`diff_abl_run`'s stand-ins. After each run: every call into the world in order with its arguments (each virtual
+call by its vtable slot and the object's part id), the selected object, `moverList`, the strikes,
+`createdPartRoster`, each object's awake and side, every ABL global and the three heaps byte for byte. It reaches
+46 of the 47 (all but `stopmusic`, which no script can call). MC1-66 and MC1-67 add their scripts and world calls
+to the same harness.
 
 ## Tests
 

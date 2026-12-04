@@ -812,3 +812,29 @@ the land for half the mission's sight range all round it, and it stops for good 
 
 Every incoming strike shows a countdown on the map, yellow before it lands and blue after. You see your own side's
 strikes from the moment they are called, but the enemy's only in their last 4 seconds.
+
+## Waking a lance stops at the first mech already awake
+
+When a mission script wakes a whole lance (or puts one to sleep), the game goes down the lance's list and stops at
+the first mech that is already in that state: any after it are left as they were. So if the lance's first mech
+is already awake, waking the lance wakes none of the others (`abl.md`, "The game's built-ins").
+
+## A unit with no one left is "far away", and "everyone is inside" can be true with no one there
+
+A script asking how far a lance is from something, when none of its mechs is still around and awake, gets about
+10^38 meters. A script asking whether a lance is inside an area counts only the mechs still in the fight; a mech
+whose distance can't be worked out at all counts as inside.
+
+## Mission scripts can't stop the music
+
+The script command to stop the music exists, and the game knows how to run it, but the script compiler rejects every
+way of writing it, so no mission can use it.
+
+## Script timers wrap at 65,536
+
+A mission script's timers are numbered with 16 bits: timer 65,543 is the same as timer 7.
+
+## Artillery can't be called by script in multiplayer
+
+A mission script that calls an artillery strike in a network game stops the game with an error, so multiplayer maps
+can't script strikes.

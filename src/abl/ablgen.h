@@ -567,7 +567,7 @@ void execRepeatStatement();
 void execWhileStatement();
 
 // ----- Ablxstd (0x0062ef30..0x00636900): the built-ins. Those that need nothing of the game's objects are here;
-// the 132 that reach the game's objects are MC1-54's, called through ablGameRoutines until then.
+// those that reach the game's objects are in ablxgame.cpp (MC1-54, then MC1-66 and MC1-67), through ablGameRoutines.
 extern int32_t globalMissionValues[50];    // 0x00808bc4 GetGlobalValue/SetGlobalValue's (reals, kept as words)
 extern int32_t CurMultiplayCode;           // 0x007d86d8
 extern int32_t CurMultiplayParam;          // 0x007d86dc
@@ -628,7 +628,7 @@ struct AblGameState {
 };
 extern AblGameState ablGameState;
 
-// The built-ins MC1-54 ports (by the dispatcher's key; the names are the original's exec functions). Each takes
+// The game's built-ins (ablxgame.cpp; by the dispatcher's key; the names are the original's exec functions). Each takes
 // the routine's node and returns its type (0 for a procedure).
 using AblGameRoutine = AblAddr (*)(AblAddr routineIdPtr);
 extern AblGameRoutine ablGameRoutines[0xc9];

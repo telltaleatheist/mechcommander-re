@@ -238,7 +238,8 @@ def assemble(at, host_begin, host_arg, host_end, host_value):
 
 
 class AblRun(Abl):
-    def __init__(self):
+    def __init__(self, real=()):
+        """real: the built-ins (by address) left as the original's on its side (test_abl_game.py's)."""
         super().__init__()
         for name, (args, res) in SIGNATURES.items():
             fn = getattr(self.probe, name)
@@ -258,7 +259,8 @@ class AblRun(Abl):
         stub = o.alloc(0x100)
         o.write(stub, assemble(stub, hosts, hosts + 0x10, hosts + 0x20, hosts + 0x30))
         for address in GAME_ROUTINES:
-            o.write(address, b'\xe9' + struct.pack('<i', stub - (address + 5)))
+            if address not in real:
+                o.write(address, b'\xe9' + struct.pack('<i', stub - (address + 5)))
         self.records, self.count_at = [], []
         # The game's state, on the original's side.
         self.scenario = o.alloc(0x300)

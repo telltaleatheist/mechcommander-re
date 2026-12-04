@@ -139,7 +139,8 @@ class Terrain {
 
 // The game world's parts the drawing reads (step 5's Team and GlobalMap), at their original offsets.
 struct TeamStandIn {
-  int32_t id = 0;  // +0x08 -1 for the Clans' team (the home side then sees through the Clans' maps)
+  int32_t number = 0;  // +0x04 0 the Inner Sphere's, 1 the Clans', 2 the allies' (ABL's 500, 501, 502)
+  int32_t id = 0;      // +0x08 -1 for the Clans' team (the home side then sees through the Clans' maps)
 };
 struct GlobalMapStandIn {
   int32_t numDoors = 0;      // +0x20
