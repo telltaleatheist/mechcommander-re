@@ -957,3 +957,16 @@ rebuild cuts it there.
 - The camera window that holds one or two views: taking out the first view while a second is there leaves the
   second in both places, and side by side or stacked, the second view is a pixel bigger when the window's size is
   odd.
+
+## The logistics screens' scrolling panes
+
+- Pressing a scroll arrow and dragging off the scroll bar before letting go leaves the arrow stuck down: it keeps its
+  pressed look, and the scroll tab can't be dragged until an arrow is pressed and let go on the bar again.
+- Holding a scroll arrow down, each repeat going up moves one row further than a single click does, and a step down
+  from partway through a row skips to the row after the next one.
+- The arrows' pressed look doesn't show when you click them: it appears with the next scroll.
+- Closing a logistics panel that holds two or more items leaves the first of them in memory, never freed.
+- The logistics screens' pictures have no planet-1 versions (the "x_" files the other screens look for first), and a
+  picture of no height left its file's memory in use.
+- A scrolling pane less than about 35 pixels high draws its scroll tab below the bar, over other memory (as does one
+  made taller after it was set up); the rebuild leaves out what falls outside the bar.

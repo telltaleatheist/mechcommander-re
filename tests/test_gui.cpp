@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -25,6 +26,8 @@
 #include "gui/awindow.h"
 #include "gui/display.h"
 #include "gui/events.h"
+#include "gui/scrlpane.h"
+#include "logistics/lport.h"
 #include "main.h"
 
 namespace {
@@ -542,4 +545,225 @@ TEST(gui_box_guards) {
   delete chat;
   chatHooks = savedChat;
   guiFonts = savedFonts;
+}
+
+namespace {
+// An 8-bit picture as lPort::init(name) reads it: its size at +0xc, its pixels (each `color`) at +0x312; the last
+// `cut` bytes left off.
+void writePicture(const std::string& path, int16_t w, int16_t h, uint8_t color, size_t cut = 0) {
+  std::vector<uint8_t> d(0x312 + size_t(w) * size_t(h), color);
+  std::fill(d.begin(), d.begin() + 0x312, uint8_t(0));
+  std::memcpy(&d[0xc], &w, 2);
+  std::memcpy(&d[0xe], &h, 2);
+  d.resize(d.size() - cut);
+  std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(d.data()), std::streamsize(d.size()));
+}
+
+// The scroll bar's pictures in <dir>/logart (scroll.tga `tile` high).
+void writeBar(const std::string& dir, int16_t tile) {
+  std::filesystem::create_directories(dir + "/logart");
+  writePicture(dir + "/logart/scroll.tga", 13, tile, 0x21);
+  writePicture(dir + "/logart/supbup.tga", 13, 16, 0x22);
+  writePicture(dir + "/logart/sdnbup.tga", 13, 15, 0x23);
+  writePicture(dir + "/logart/lscsb03.tga", 13, 13, 0x24);
+  writePicture(dir + "/logart/lscsb04.tga", 13, 12, 0x25);
+}
+
+// The 16 bytes of heap memory each side of a block of `size` bytes (the headers next to it).
+std::vector<uint8_t> around(const uint8_t* p, size_t size) {
+  std::vector<uint8_t> v(p - 16, p);
+  v.insert(v.end(), p + size, p + size + 16);
+  return v;
+}
+
+// The sizes of a heap's blocks in use, in memory's order.
+std::vector<uint32_t> usedBlocks(UserHeap* h) {
+  std::vector<uint32_t> v;
+  for (uint32_t b = h->heapStart; b < h->heapEnd;) {
+    const uint32_t n = h->block(b)->blockSize;
+    if ((n & ~1u) == 0) break;
+    if (n & 1) v.push_back(n & ~1u);
+    b += n & ~1u;
+  }
+  return v;
+}
+
+aEvent at(int32_t type, int32_t x, int32_t y) {
+  aEvent e;
+  e.clear();
+  e.type = type;
+  e.x = x;
+  e.y = y;
+  return e;
+}
+}  // namespace
+
+// The logistics objects' and the scroll pane's crashes and overruns the original has, guarded (FIX (A),
+// docs/fixes.md): an lObject given a port drawn, displayed and filled; a picture file too short or its name too long;
+// a pane's thumb and pressed arrows outside its bar (a pane 10 high, one resized taller); a first child 0 high; no
+// parent; the logistics heap full; a bar tile 0 high; lObject::init over itself.
+TEST(gui_logistics_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_guards";
+  std::filesystem::create_directories(dir);
+  setWriteFolder(dir);
+  writeBar(dir, 5);
+  static int asserts = 0;
+  asserts = 0;
+  const AssertHooks savedHooks = assertHooks;
+  assertHooks.showDialog = [](const char*, uint32_t) {
+    ++asserts;
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+  };
+  // From the test's folder (its path is longer than artPath's 80 characters): artPath empty, the names relative.
+  char savedArt[sizeof artPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  artPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  aFont blank;  // no file: 0 high
+  aFont* const savedFont = guiFonts.blackFont;
+  guiFonts.blackFont = &blank;
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x100000, "LogisticsHeap") == 0);
+  const uint32_t left = logisticsHeap->totalCoreLeft();
+
+  // An lObject given a port has none of its own: drawn, displayed and filled, nothing.
+  lPort* given = new lPort;
+  EXPECT(given->init(8, 8, -1) == 0);
+  lObject* l = new lObject;
+  EXPECT(l->init(0, 0, 8, 8, nullptr, given) == 0);
+  EXPECT(l->lport() == nullptr);
+  l->draw();
+  l->display();
+  l->FillBox(0, 0, 7, 7, 3);
+  // Made again: its first frame back to the logistics heap.
+  EXPECT(l->init(2, 2, 8, 8, nullptr, given) == 0);
+  delete l;
+  delete given;
+  EXPECT(logisticsHeap->totalCoreLeft() == left);
+
+  // A picture 20 by 20 with 50 of its pixels: those copied. One with its header and no pixels: 4 by 4. A name of
+  // 300 characters: not found (Fatal's report, then -2).
+  writePicture(dir + "/short.tga", 20, 20, 7, 400 - 50);
+  writePicture(dir + "/bare.tga", 4, 4, 7, 16);
+  lPort* p = new lPort;
+  EXPECT(p->init("short.tga") == 0);
+  EXPECT(p->width() == 20 && p->height() == 20);
+  const uint8_t* bits = p->bitmap()->buffer;
+  EXPECT(std::count(bits, bits + 50, uint8_t(7)) == 50);
+  EXPECT(p->init("bare.tga") == 0);
+  EXPECT(p->width() == 4 && p->height() == 4);
+  EXPECT(p->init(std::string(300, 'n').c_str()) == -2);
+  EXPECT(asserts == 1);
+  delete p;
+
+  // A pane 10 high, its content 200: the thumb (3 rows, its top from -5 to 16) and the pressed and let-go down arrow
+  // (12 and 15 rows, from row -2 and -5) kept inside the bar's 10 rows and its clean copy. With no parent and no
+  // children, let go on the bar and keys: nothing more.
+  ScrollPane* s = new ScrollPane;
+  s->init(60, 10, 0, 0, static_cast<lPort*>(nullptr));
+  lPort* tall = new lPort;
+  EXPECT(tall->init(47, 200, -1) == 0);
+  s->setDisplayPort(tall, 1, 1);
+  EXPECT(s->sliderHeight == 3);
+  const std::vector<uint8_t> barSides = around(s->barPort->bitmap()->buffer, 130);
+  const std::vector<uint8_t> cleanSides = around(s->barPixels, 130);
+  s->setScrollPos(100.0f);
+  EXPECT(s->sliderTop < 0);
+  s->setSliderPos(1000);
+  EXPECT(s->sliderTop == 16);
+  aEvent e = at(EVENT_LEFT_DOWN, 55, 20);
+  s->handleEvent(&e);
+  EXPECT(scrollPaneDrag.arrowHeld == 2);
+  e = at(EVENT_LEFT_UP, 55, 20);
+  s->handleEvent(&e);
+  EXPECT(scrollPaneDrag.arrowHeld == 0);
+  e = at(EVENT_KEY_DOWN, 5, 5);
+  s->handleEvent(&e);
+  EXPECT(around(s->barPort->bitmap()->buffer, 130) == barSides);
+  EXPECT(around(s->barPixels, 130) == cleanSides);
+  delete s;
+
+  // A pane resized taller than its bar (60 to 120): the bar erased and the thumb drawn only in its 60 rows. A first
+  // child 0 high: the arrows and the timer don't step.
+  s = new ScrollPane;
+  s->init(60, 60, 0, 0, static_cast<lPort*>(nullptr));
+  tall = new lPort;
+  EXPECT(tall->init(47, 300, -1) == 0);
+  s->setDisplayPort(tall, 1, 1);
+  const std::vector<uint8_t> sides = around(s->barPort->bitmap()->buffer, 13 * 60);
+  s->resize(60, 120);
+  s->eraseSlider();
+  s->setScrollPos(50.0f);
+  EXPECT(s->sliderTop * 13 + int32_t(s->sliderBytes) > 13 * 60);
+  EXPECT(around(s->barPort->bitmap()->buffer, 13 * 60) == sides);
+  aObject* flat = new aObject;
+  EXPECT(flat->init(0, 0, 10, 4, nullptr) == 0);
+  flat->heightValue = 0;  // (an object can't be made 0 high: its port can't)
+  s->addChild(flat);
+  const float pos = s->scrollPos;
+  e = at(EVENT_LEFT_DOWN, 55, 118);
+  s->handleEvent(&e);
+  e = at(EVENT_LEFT_UP, 55, 118);
+  s->handleEvent(&e);
+  e = at(EVENT_LEFT_DOWN, 55, 2);
+  s->handleEvent(&e);
+  e = at(EVENT_TIMER, 55, 2);
+  s->handleEvent(&e);
+  e = at(EVENT_LEFT_UP, 55, 2);
+  s->handleEvent(&e);
+  EXPECT(s->scrollPos == pos);
+  delete s;  // flat with it (its only child)
+
+  // The heap full: a pane gets no content (its asserts reported, then nothing), its events and display nothing; an
+  // lObject's init gives 3; a taller content gets no thumb's pixels.
+  ScrollPane* full = new ScrollPane;
+  lObject* none = new lObject;
+  ScrollPane* made = new ScrollPane;
+  made->init(60, 60, 0, 0, static_cast<lPort*>(nullptr));
+  tall = new lPort;
+  EXPECT(tall->init(47, 300, -1) == 0);
+  std::vector<void*> fill;
+  for (uint32_t size = 0x10000; size >= 8; size /= 2)
+    while (void* b = logisticsHeap->malloc(size)) fill.push_back(b);
+  asserts = 0;
+  full->init(60, 60, 0, 0, static_cast<lPort*>(nullptr));
+  EXPECT(asserts >= 1 && full->fullPort == nullptr);
+  e = at(EVENT_LEFT_DOWN, 55, 30);
+  full->handleEvent(&e);
+  full->display();
+  EXPECT(none->init(0, 0, 8, 8, nullptr, nullptr) == 3);
+  lPort* const old = made->fullPort;  // kept (deleting it would free room)
+  made->setDisplayPort(tall, 0, 1);
+  EXPECT(made->sliderHeight > 0 && made->sliderPixels == nullptr);
+  made->setScrollPos(30.0f);
+  for (void* b : fill) logisticsHeap->free(b);
+  delete full;
+  delete none;
+  delete made;
+  delete old;
+
+  EXPECT(logisticsHeap->totalCoreLeft() == left);
+
+  // A bar tile 0 high: no tiles (the original divides by it). Its port can't be made (no pixels to take), and the
+  // file's memory is left (a quirk kept).
+  const std::string zero = dir + "/zero";
+  writeBar(zero, 0);
+  std::snprintf(artPath, sizeof artPath, "zero/");
+  s = new ScrollPane;
+  s->init(60, 40, 0, 0, static_cast<lPort*>(nullptr));
+  EXPECT(s->barPort != nullptr && s->barPixels != nullptr);
+  delete s;
+
+  logisticsHeap->walkHeap();
+  EXPECT(logisticsHeap->heapState == 0);
+  EXPECT(usedBlocks(logisticsHeap) == std::vector<uint32_t>{0x31c});  // the file's 0x312 bytes
+  logisticsHeap->destroy();
+  delete logisticsHeap;
+  logisticsHeap = nullptr;
+  guiFonts.blackFont = savedFont;
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::filesystem::current_path(savedDir);
+  assertHooks = savedHooks;
 }

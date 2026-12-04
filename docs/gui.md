@@ -354,6 +354,70 @@ last byte.
   rows: with the window shrunk until the pane is 10 high or less, the original's pane scroll comes back with the
   caller's registers spoiled and the print crashes (`vfx.md`); here the pane is cleared.
 
+## Logistics objects (`lport.cpp`, `src/logistics/lport.*`)
+
+The logistics screens draw into ports of their own, made in the logistics heap (`globalLogPtr`'s heap at +0x23c,
+`logisticsHeap` here) rather than `guiHeap`.
+
+- **`lPort`** (0x14 bytes, as `aPort`): `init(w, h, withPixels)` makes its window and a pane on all of it again
+  whatever the size (the old ones freed); the pixels only when asked, and never for the screen's port. `init(name)`
+  reads an 8-bit TGA (its size at +0xc and +0xe, the pixels at +0x312) from `artPath`, else the name as given, and
+  copies the pixels in as they are. Unlike `aPort`'s, there is no "x_" file on planet 1. `resize` makes new pixels
+  (not kept); `destroy` frees the pixels, window and pane.
+  - Kept as written: a size that can't be made (0 high) leaves the file's memory unfreed in the heap.
+  - **FIX (A):** the path and the error message by `snprintf` (the original's `sprintf` and `strcpy` ran on past 252
+    bytes); a file too short for its header or pixels reads the missing bytes as 0, where the original read past
+    the file's memory.
+- **`lObject`** (0x4bc bytes): an `aObject` drawn into an `lPort` of its own (+0x4ac), its frame on the screen from
+  the logistics heap too. Given a port at `init` instead, it keeps it at +0x4b0 and makes none of its own (the scroll
+  pane gives it its content this way). `draw` puts its background (`setBackground`, an `lPort` read from a picture,
+  color 0 see-through) and its animation into its port, then its paint routine and its children; `display` copies
+  the port onto its frame, then shows its children. `FillBox` wipes a rectangle of its port to a color.
+  - Kept as written: `destroy` takes out its first child and then deletes the new first one each time round, so of
+    two or more children the first is taken out but never deleted.
+  - **FIX (A):** with a port given (none of its own), `draw`, `display` and `FillBox` do nothing; the original
+    works through the null port, a crash, so no screen does it. A second `init` frees the old frame to the logistics
+    heap (the original handed it to the C library, a crash). Iconized with no icon, nothing is drawn. The heap full,
+    `init` returns 3 instead of going on with no port.
+
+## The scroll pane (`scrlpane.cpp`, `src/gui/scrlpane.*`)
+
+**`ScrollPane`** (0x508 bytes): an `lObject` that shows a window onto a taller content port, with a 13-pixel scroll
+bar at its right. `init(w, h, x, y, background)` (the slot of aObject's `init`, its arguments taken as width and
+height first) makes the content port the pane's height and 13 less wide, wiped to 0x10, a copy of the background
+given, and the bar from `logart\scroll.tga` tiled down it with `supbup.tga` and `sdnbup.tga` at its top and bottom
+(each arrow 16 rows). A clean copy of the bar is kept (`barPixels`). The pane starts hidden, at depth 100: the
+screen that made it shows it.
+
+- **`setDisplayPort(port, deleteOld, keepPlace)`** gives it its content: the scale (the content's height / 100, so
+  the scroll is a percent), the largest scroll, and the thumb made again at the top. The thumb's height is the pane's
+  share of the content times the bar between the arrows (3 at least), drawn in 13-pixel rows. Unless told to keep
+  the place, the share the children were scrolled by carries over.
+- **`setScrollPos(percent)`** and **`setSliderPos(top)`** move the scroll and the thumb together (the thumb from 16
+  to its lowest top), erase the old thumb from the clean copy, and move every child up by how far the scroll went
+  (`setChildren`). `display` copies the background, the content at the scroll and the bar onto its frame; its
+  children are not shown (the content's owner draws them into the content).
+- **The bar:** the left button on an arrow presses it (`lscsb03.tga`/`lscsb04.tga` into the clean copy), steps a row
+  (the first child's height; with no children, a line of the black font) and starts a 200 ms repeat (timer 6). On
+  the thumb it starts a drag; elsewhere between the arrows it pages by the thumb's height. Letting go on the bar puts
+  the arrow's picture back. Off the bar, mouse events go to the child under the cursor; keys go to the parent.
+- Kept as written:
+  - An arrow let go off the bar stays held: still pressed, and the thumb can't be dragged until an arrow is let go
+    of on the bar.
+  - The repeat's step up goes one row further than a click's; a step down from partway through a row skips to the
+    row after next.
+  - The pressed and let-go arrow pictures go into the clean copy only, so they show at the next erase (a scroll).
+- **FIX (A):**
+  - What falls outside the bar's pixels is left out (`copyInto`). The original writes on into the heap's other
+    blocks: the thumb in a pane under about 35 high (its top below the bar), and the clean copy over a pane resized
+    taller than its bar.
+  - A first child 0 high gives no step (the original divides by it, a crash).
+  - A pane with no parent doesn't draw or pass keys through it (the original calls through null).
+  - A picture that didn't load (no pane) isn't copied, a bar tile 0 high isn't divided by, and a pane never made (no
+    bar) displays none. Each of these is a crash in the original.
+  - The heap full: no content port, no clean copy and no thumb pixels are worked through null; the pane shows nothing
+    and takes no events.
+
 ## Events and the widgets
 
 `aEvent::clear` leaves `wParam` and `lParam` as they were, so a message a widget posts (`aPostMessage`), and the
@@ -417,6 +481,27 @@ A line of text drawn in its depth's turn in each frame's draw list: `drawlist.md
   there), its negative indexes, a help tip of 70 characters, a holder retiled with no active pane, a scroll tab with
   no box, `Print(null)` with two bytes left, a chat Enter with no window, a chat line taller than its window and one
   of 3000 characters, and a scroll port's pixels before it is drawn.
+- **`diff_logistics_panes`** (`tests/differential/test_logistics_panes.py`, about 10 seconds; seed 74, 30 rounds by
+  default): one to three scroll panes and up to two `lObject`s on both sides, with the logistics heap and
+  `globalLogPtr` stood in for, ART.FST's bar pictures and made-up content pictures. Children (plain objects and
+  `lObject`s) go into the panes and objects. 120 calls a round: the mouse on the bar (arrows pressed and let go on
+  and off it, the thumb dragged, pages), the repeat's timer, every other event, and every call the game makes
+  (`setScrollPos`, `setSliderPos`, `setDisplayPort` with each argument, `setChildren`, `eraseSlider`,
+  `setUpSlider`, `FillBox`, `setBackground`, `addChild`, moves, sizes, drawing, showing, deletes). After each, every
+  object, its ports' pixels and the logistics heap byte for byte. The original's blocks are kept as they were made
+  and put back when it frees them, so a block reused later starts the same on both sides. Seeds 1 to 3 by hand too.
+  - **Left out:** what crashes or overruns in the original and is guarded here (`gui_logistics_guards` below): an
+    `lObject` given a port being drawn, displayed or on the screen; panes under 40 high or resized taller than their
+    bar; pane events with no parent; a first child 0 high; `setUpSlider` with no content; a missing picture.
+- **`gui_logistics_guards`** (`tests/test_gui.cpp`, in `mcgtests`, run under the address sanitizer too): each of
+  those guards made to happen, with 16 bytes each side of the bar's pixels and its clean copy checked untouched: a
+  pane 10 high (its thumb below the bar), one resized from 60 to 120, a first child 0 high, the heap full, short and
+  header-only pictures, a 300-character name, a zero-high bar tile, an `lObject` given a port. The heap is walked
+  after, with only the kept quirk's leaked file left in use.
+- **`mcg_shows_a_scroll_pane`** (`tests/test_window.cpp`): a scroll pane on the debug start's screen with content 400
+  high in color bands. With SDL's mouse the thumb is dragged down 34 rows (the scroll at 50%), then the bar under it
+  clicked (a page, the scroll at its largest, 75%). The screenshot's pane matches the content's last 100 rows and the
+  bar's pixels exactly, the thumb at the bottom.
 - **`mcg_shows_the_interface_boxes`** (`tests/test_window.cpp`): a text box, a list and a scroll text box on the
   debug start's screen. With SDL's mouse and keys, the text box clicked takes the keys and "Hi" typed goes in; the
   list's second line clicked is selected. The screenshot shows the text, the selected row filled and the printed

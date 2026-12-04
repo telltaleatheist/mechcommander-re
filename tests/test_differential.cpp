@@ -65,6 +65,7 @@ TEST(diff_input) { EXPECT(run_script("test_input.py")); }
 TEST(diff_gui) { EXPECT(run_script("test_gui.py")); }
 TEST(diff_widgets) { EXPECT(run_script("test_widgets.py")); }
 TEST(diff_widget_boxes) { EXPECT(run_script("test_widget_boxes.py")); }
+TEST(diff_logistics_panes) { EXPECT(run_script("test_logistics_panes.py")); }
 TEST(diff_vfx_math) { EXPECT(run_script("test_vfx_math.py")); }
 TEST(diff_ellipses_scroll) { EXPECT(run_script("test_ellipses_scroll.py")); }
 TEST(diff_shape_transform) { EXPECT(run_script("test_shape_transform.py")); }

@@ -37,6 +37,8 @@
 #include "gui/events.h"
 #include "gui/debugstart.h"
 #include "gui/winput.h"
+#include "gui/scrlpane.h"
+#include "logistics/lport.h"
 #include "main.h"
 
 namespace {
@@ -786,6 +788,131 @@ TEST(mcg_shows_the_interface_boxes) {
 // DirectSound stand-in on SDL's audio thread, and what it hands SDL is captured (no device plays it). Something is
 // heard (the effect, and the tune at the -20 dB floor until a mission's update fades it in), and the sound is
 // let go with the program.
+// A logistics scroll pane on the screen (MC1-74), over the debug start's picture: 200x100 at 100, 100, its content
+// 400 high in bands of 40 rows (colors 0x40 to 0x49), its bar from ART.FST's logart pictures. With SDL's mouse: the
+// thumb dragged down 34 rows (the scroll to 50%), then the bar clicked under it (a page: the scroll at its largest,
+// 75%). The screenshot shows the content's last 100 rows in the pane and the bar with its thumb at the bottom, as the
+// pane's own ports hold them.
+TEST(mcg_shows_a_scroll_pane) {
+  headless();
+  static UserHeap* heap = nullptr;
+  static ScrollPane* pane = nullptr;
+  static float dragged = -1.0f, paged = -1.0f;
+  static int32_t thumbTop = -1;
+  static std::vector<uint8_t> content, bar;
+  dragged = paged = -1.0f;
+  thumbTop = -1;
+  content.clear();
+  bar.clear();
+  const fs::path before = fs::current_path();
+  fs::current_path(install());
+  const std::string dir = std::string(MCG_TEST_TMP) + "/mcg_pane";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  setWriteFolder(dir);
+  EXPECT(loadStringResources("MCX.EXE"));
+  sdlfe::useSdlDisplay();
+  DebugStart d;
+  d.gif = kGif;
+  d.frames = 20;
+  d.screenshotFrame = 18;
+  shell.shotNum = 0;  // counted for the process: this one is scrn0001
+  d.eachFrame = [](int32_t frame) {
+    SDL_Window* sdlWindow = SDL_GetKeyboardFocus();
+    if (!sdlWindow) {
+      int n = 0;
+      SDL_Window** all = SDL_GetWindows(&n);
+      if (all && n > 0) sdlWindow = all[0];
+      SDL_free(all);
+    }
+    const SDL_WindowID id = sdlWindow ? SDL_GetWindowID(sdlWindow) : 0;
+    const auto mouse = [&](SDL_EventType type, float x, float y) {
+      SDL_Event e{};
+      e.type = type;
+      if (type == SDL_EVENT_MOUSE_MOTION) {
+        e.motion.windowID = id;
+        e.motion.x = x;
+        e.motion.y = y;
+      } else {
+        e.button.windowID = id;
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        e.button.clicks = 1;
+        e.button.x = x;
+        e.button.y = y;
+      }
+      SDL_PushEvent(&e);
+    };
+    if (frame == 1) {
+      heap = new UserHeap;
+      heap->init(0x400000, "LogisticsHeap");
+      logisticsHeap = heap;
+      pane = new ScrollPane;
+      pane->init(200, 100, 100, 100, static_cast<lPort*>(nullptr));
+      debugScreenWindow()->addChild(pane);
+      lPort* tall = new lPort;
+      tall->init(187, 400, -1);
+      for (int32_t y = 0; y < 400; ++y) std::memset(tall->bitmap()->buffer + y * 187, 0x40 + y / 40, 187);
+      pane->setDisplayPort(tall, 1, 1);
+      pane->ShowGUIWindow(-1);  // init leaves it hidden; its screen shows it
+    } else if (frame == 2) {  // each step two frames after the last: SDL's events reach the game a frame later
+      mouse(SDL_EVENT_MOUSE_MOTION, 293, 124);  // on the thumb (rows 16 to 32 of the bar)
+    } else if (frame == 4) {
+      mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 293, 124);
+    } else if (frame == 6) {
+      mouse(SDL_EVENT_MOUSE_MOTION, 293, 158);
+    } else if (frame == 8) {
+      mouse(SDL_EVENT_MOUSE_BUTTON_UP, 293, 158);
+    } else if (frame == 10) {
+      dragged = pane->scrollPos;
+      mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 293, 175);  // the bar under the thumb (now rows 50 to 66)
+    } else if (frame == 12) {
+      mouse(SDL_EVENT_MOUSE_BUTTON_UP, 293, 175);
+    } else if (frame == 14) {
+      paged = pane->scrollPos;
+      thumbTop = pane->sliderTop;
+      mouse(SDL_EVENT_MOUSE_MOTION, 20, 460);  // the arrow away from the pane for the screenshot
+    } else if (frame == 18) {
+      lPort* full = pane->lport();
+      content.assign(full->bitmap()->buffer + 300 * 187, full->bitmap()->buffer + 400 * 187);
+      bar.assign(pane->barPort->bitmap()->buffer, pane->barPort->bitmap()->buffer + 13 * 100);
+    } else if (frame == 20) {
+      pane->destroy();
+      delete pane;
+      pane = nullptr;
+      logisticsHeap = nullptr;
+      delete heap;
+      heap = nullptr;
+    }
+  };
+  installDebugStart(d);
+  char line[] = "";
+  EXPECT(WinMain(line) == 0);
+  display = headlessDisplay();
+  gameHooks = GameHooks{};
+  setWriteFolder("");
+  fs::current_path(before);
+  SDL_Quit();
+  EXPECT(dragged == 50.0f);
+  EXPECT(paged == 75.0f);
+  EXPECT(thumbTop == 67);
+  const std::vector<uint8_t> tga = readAll(dir + "/scrn0001.tga");
+  EXPECT(tga.size() == 18 + 768 + 640 * 480);
+  if (tga.size() != 18 + 768 + 640 * 480 || content.size() != 100 * 187 || bar.size() != 13 * 100) return;
+  const uint8_t* px = tga.data() + 18 + 768;
+  int contentOff = 0, barOff = 0;
+  for (int y = 0; y < 100; ++y) {
+    for (int x = 0; x < 187; ++x) contentOff += px[(100 + y) * 640 + 100 + x] != content[y * 187 + x];
+    for (int x = 0; x < 13; ++x) barOff += px[(100 + y) * 640 + 287 + x] != bar[y * 13 + x];
+  }
+  EXPECT(contentOff == 0);
+  EXPECT(barOff == 0);
+  // The content's last bands (0x47 from row 300, 0x48 from 320, 0x49 from 360) and the thumb's middle rows (0x1c at
+  // its third column) at the bar's bottom.
+  EXPECT(px[105 * 640 + 150] == 0x47 && px[150 * 640 + 150] == 0x48 && px[190 * 640 + 150] == 0x49);
+  EXPECT(px[(100 + 67 + 8) * 640 + 289] == 0x1c);
+}
+
 TEST(mcg_sound_reaches_sdl) {
   headless();
   std::vector<int16_t> heard;

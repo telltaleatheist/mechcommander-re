@@ -180,6 +180,7 @@ add_library(mcgcore STATIC
   src/gui/atextbox.cpp
   src/gui/alistbox.cpp
   src/gui/ahelp.cpp
+  src/gui/scrlpane.cpp
   src/gui/asystem.cpp
   src/gui/atimer.cpp
   src/gui/updisp.cpp
@@ -200,6 +201,7 @@ add_library(mcgcore STATIC
   src/ai/move.cpp
   src/Smacker/smacker.cpp
   src/gui/awindow.cpp
+  src/logistics/lport.cpp
   src/mission/mission.cpp
   src/fixes/settings.cpp
 )

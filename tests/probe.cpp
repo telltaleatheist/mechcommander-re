@@ -4077,6 +4077,9 @@ PROBE void probe_ar_draw(int32_t which) {
 #include "gui/alistbox.h"
 #include "gui/atextbox.h"
 #include "sprite/mactor.h"
+// MC1-74's: the logistics screens' object and port, and the scroll pane (test_logistics_panes.py).
+#include "gui/scrlpane.h"
+#include "logistics/lport.h"
 
 #include <iterator>
 #include <string>
@@ -4124,7 +4127,8 @@ int32_t wgClass(aObject* o) {
                                    &typeid(aTextObject),   &typeid(aScrollTextObject), &typeid(aTransparentTextObject),
                                    &typeid(aChatInput),    &typeid(aChatWindow),   &typeid(aListBox),
                                    &typeid(aComboBox),     &typeid(aFloatHelp),    &typeid(aEmptyTitleWindow),
-                                   &typeid(aMessageBox),   &typeid(DebuggerWindow), &typeid(ScrollingTextWindow)};
+                                   &typeid(aMessageBox),   &typeid(DebuggerWindow), &typeid(ScrollingTextWindow),
+                                   &typeid(lObject),       &typeid(ScrollPane)};
   for (int32_t k = 0; k < int32_t(std::size(order)); ++k)
     if (t == *order[k]) return k;
   return 99;
@@ -4257,6 +4261,24 @@ void wgCallback(std::vector<int32_t>& out, aCallback* c) {
     return;
   }
   out.insert(out.end(), {c->message, wgIndex(c->target), wgExec(c->execRoutine)});
+}
+// An lPort: none -9; else its size, its pane (-9: none) and its window (-9: none; whether it has pixels).
+void lpPort(std::vector<int32_t>& out, aPort* p) {
+  if (!p) {
+    out.push_back(-9);
+    return;
+  }
+  out.insert(out.end(), {p->width(), p->height()});
+  const PANE* f = p->frame();
+  if (f)
+    out.insert(out.end(), {f->x0, f->y0, f->x1, f->y1, f->window == p->bitmap()});
+  else
+    out.push_back(-9);
+  const WINDOW* w = p->bitmap();
+  if (w)
+    out.insert(out.end(), {w->x_max, w->y_max, w->buffer != nullptr, w->stencil != nullptr, w->shadow != nullptr});
+  else
+    out.push_back(-9);
 }
 int32_t wgFont(const aFont* f) {
   if (!f) return -1;
@@ -4523,6 +4545,34 @@ PROBE int32_t probe_wg_state(int32_t i, int32_t* out) {
   if (auto* t = dynamic_cast<aMessageBox*>(o)) v.push_back(wgIndex(t->button));
   if (dynamic_cast<DebuggerWindow*>(o)) v.insert(v.end(), {wgIndex(ABLDebuggerOut), wgIndex(ABLDebuggerIn)});
   if (auto* t = dynamic_cast<ScrollingTextWindow*>(o)) v.insert(v.end(), {t->cols, t->rows});
+  // MC1-74's: an lObject's ports (each: its size, pane and window; which of them are the same), a scroll pane's
+  // fields and the drag's globals.
+  if (auto* l = dynamic_cast<lObject*>(o)) {
+    lpPort(v, l->lportValue);
+    // A scroll pane's (its first content) may be deleted since (setDisplayPort, and its block made another port's):
+    // only whether there is one.
+    if (dynamic_cast<ScrollPane*>(o))
+      v.push_back(l->displayPort != nullptr);
+    else
+      lpPort(v, l->displayPort);
+    lpPort(v, l->lbackground);
+    v.insert(v.end(), {l->field4b8, !dynamic_cast<ScrollPane*>(o) && l->lportValue && l->lportValue == l->displayPort});
+  }
+  if (auto* t = dynamic_cast<ScrollPane*>(o)) {
+    v.insert(v.end(), {t->sliderHeight, t->sliderTop, t->sliderMaxTop, t->sliderPixels != nullptr,
+                       int32_t(t->sliderBytes)});
+    bytes(t->field4d0, sizeof t->field4d0);
+    v.insert(v.end(), {t->childOffset, t->field4e8, t->barPixels != nullptr});
+    lpPort(v, t->backPort);
+    lpPort(v, t->fullPort);
+    lpPort(v, t->barPort);
+    int32_t f[3];
+    std::memcpy(&f[0], &t->scale, 4);
+    std::memcpy(&f[1], &t->maxScroll, 4);
+    std::memcpy(&f[2], &t->scrollPos, 4);
+    v.insert(v.end(), std::begin(f), std::end(f));
+    v.insert(v.end(), {t->lportValue == t->fullPort, scrollPaneDrag.lastY, scrollPaneDrag.draggingThumb, scrollPaneDrag.arrowHeld});
+  }
   std::memcpy(out, v.data(), v.size() * 4);
   return int32_t(v.size());
 }
@@ -4749,9 +4799,105 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
       wgLook->lowerRightY = float(e);
       return 0;
     case 110: static_cast<aTextObject*>(o)->disabled = a; return 0;
+    // MC1-74's (test_logistics_panes.py's).
+    case 111: o->addChild(obj(a)); return 0;
+    case 112: static_cast<lObject*>(o)->FillBox(int16_t(a), int16_t(b), int16_t(c), int16_t(d), uint8_t(e)); return 0;
+    case 113: return o->setBackground(static_cast<const char*>(text));
+    case 114: {
+      float f;
+      std::memcpy(&f, &a, 4);
+      static_cast<ScrollPane*>(o)->setScrollPos(f);
+      return 0;
+    }
+    case 115: static_cast<ScrollPane*>(o)->setSliderPos(a); return 0;
+    case 116: {  // a new content port: none (a 0), a picture (a 1, the text its name), or d by e (a 2)
+      lPort* port = nullptr;
+      if (a != 0) {
+        port = new lPort;
+        if (a == 1)
+          port->init(static_cast<const char*>(text));
+        else
+          port->init(d, e, -1);
+      }
+      static_cast<ScrollPane*>(o)->setDisplayPort(port, b, c);
+      return 0;
+    }
+    case 117: return static_cast<ScrollPane*>(o)->getScrollOffset();
+    case 118: return static_cast<ScrollPane*>(o)->getScrollBottom();
+    case 119: static_cast<ScrollPane*>(o)->setChildren(); return 0;
+    case 120: static_cast<ScrollPane*>(o)->eraseSlider(); return 0;
+    case 121: static_cast<ScrollPane*>(o)->setUpSlider(); return 0;
+    case 122: {  // which port lport() gives: 0 none, 1 its own (+0x4ac), 2 the content (+0x4f4)
+      auto* l = static_cast<lObject*>(o);
+      lPort* got = dynamic_cast<ScrollPane*>(o) ? static_cast<ScrollPane*>(o)->lport() : l->lport();
+      return !got ? 0 : got == l->lportValue ? 1 : 2;
+    }
     default:  // destroyed and deleted (the game's way)
       o->destroy();
       delete o;
       return 0;
   }
+}
+
+// MC1-74's: the logistics heap and artPath (the scroll bar's pictures under its logart\).
+PROBE void probe_lp_setup(UserHeap* logistics, const char* art) {
+  logisticsHeap = logistics;
+  std::snprintf(artPath, sizeof artPath, "%s", art);
+}
+
+// A new lObject (kind 27: its own port, or a gw by gh lPort given) or scroll pane (28: init through the vtable with
+// the background picture named, or with none and no name), as probe_wg_make otherwise. The init's result.
+PROBE int32_t probe_lp_make(int32_t kind, int32_t x, int32_t y, int32_t w, int32_t h, const char* name, int32_t given,
+                            int32_t gw, int32_t gh, int32_t loose, int32_t logged) {
+  aObject* o = nullptr;
+  int32_t result = 0;
+  if (kind == 27) {
+    auto* l = new lObject;
+    lPort* port = nullptr;
+    if (given) {
+      port = new lPort;
+      port->init(gw, gh, -1);
+    }
+    result = l->init(x, y, w, h, nullptr, port);
+    o = l;
+  } else {
+    auto* t = new ScrollPane;
+    if (name)
+      result = static_cast<aObject*>(t)->init(w, h, x, y, name);
+    else
+      t->init(w, h, x, y, static_cast<lPort*>(nullptr));
+    o = t;
+  }
+  if (!loose) events.screenWindow->addChild(o);
+  if (logged) o->setEventRoutine(wgLogEvent);
+  wgMade.push_back(o);
+  return result;
+}
+
+// Object i's logistics pixels: 0 its port (+0x4ac), 1 the port given (not a scroll pane's), 2 its background, 3 a scroll pane's background
+// copy, 4 its content, 5 its bar, 6 the bar's clean copy, 7 the thumb. How many (-1: none).
+PROBE int32_t probe_lp_pixels(int32_t i, int32_t which, uint8_t* out) {
+  auto* l = dynamic_cast<lObject*>(wgObjects[size_t(i)]);
+  auto* t = dynamic_cast<ScrollPane*>(l);
+  const uint8_t* from = nullptr;
+  size_t n = 0;
+  if (which >= 3 && !t) return -1;
+  if (which <= 5) {
+    lPort* ports[6] = {l->lportValue, t ? nullptr : l->displayPort, l->lbackground, t ? t->backPort : nullptr,
+                       t ? t->fullPort : nullptr, t ? t->barPort : nullptr};
+    lPort* p = ports[which];
+    if (!p || !p->bitmap() || !p->bitmap()->buffer) return -1;
+    from = p->bitmap()->buffer;
+    n = size_t(std::max(p->width(), 0)) * size_t(std::max(p->height(), 0));
+  } else if (which == 6) {
+    if (!t->barPixels || !t->barPort) return -1;
+    from = t->barPixels;
+    n = size_t(t->barPort->width()) * size_t(t->barPort->height());
+  } else {
+    if (!t->sliderPixels) return -1;
+    from = t->sliderPixels;
+    n = t->sliderBytes;
+  }
+  std::memcpy(out, from, n);
+  return int32_t(n);
 }
