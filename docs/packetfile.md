@@ -96,3 +96,24 @@ output (it writes 3 bytes at a time). An empty input packs to one byte, code 1 (
   `insertPacket` over a packet; and (the port alone) `insertPacket` past the end.
 - `test_lzcomp.py`: `LZCompress` against the original on 55 inputs (text, runs, random, the sizes around each code
   width), and each packed form unpacked again.
+- `test_mcgpak_all.py` (MC1-86): every `.pak` (and `.fst`) unpacked and packed again by `tools/mcgpak`, which writes
+  through `create`, `reserve`, `writePacket` and `close` above: the same bytes. Then packed with every packet's
+  storage flipped (stored packed, packed stored), a checksum added to each file under 4 MB, and every packet read
+  through the original's `seekPacket` and `readPacket` in the emulator and the port's, fields compared, both giving
+  the unpacked file.
+
+## Writing them: mcgpak
+
+`tools/mcgpak` (its README is for modders) unpacks a packet file to numbered files and an index (each packet's
+storage, `empty` for an empty slot, and whether the file has a checksum), and packs them back with the writers
+above: `reserve(count, checksum)`, then `writePacket` with type 0, 2, or 7 for `auto`, skipping empty slots, which
+`close` mends. The shipped files are reproduced byte for byte. With every packet `auto`, 44 of the 61 differ: the
+original tools stored some packets that would have packed smaller (many sounds, 1,123 in `OBJECT2.PAK`), never the
+other way. The game doesn't care which: every packet it reads goes through `readPacket` or a child `File`, both of
+which unpack, and nothing calls `readPackedPacket`. None of the shipped files has a checksum; the saved games do
+(`MissionLogisticsBridge::logisticsSaveGame` and `missionResultsStartingFitWriter` ask for one; `logisticsStartingFitWriter`
+when its caller does, `logistics\misslog.cpp`).
+
+Before reading, the tool checks the file: the magic or a correct checksum, a table end that is a multiple of 4
+within the file, each packet's type 0, 2 or 7, its start after the table and its end (the next one's start) neither
+before it nor past the file, a packed packet's 4-byte size there and at most 256 MB.

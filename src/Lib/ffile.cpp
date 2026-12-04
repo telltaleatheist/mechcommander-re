@@ -153,7 +153,8 @@ int32_t FastFile::readFast(int32_t index, void* buf, int32_t size) {
   }
   logicalPosition = int32_t(at + packed);
   if (!ReadFile(handle, lzPacket.buffer, packed, &got)) return int32_t(GetLastError());
-  uint32_t n = uint32_t(LZDecomp(static_cast<uint8_t*>(buf), lzPacket.buffer, packed));
+  // FIX (A): no further than the entry's unpacked size, its buffer's (the original's stream runs on past it).
+  uint32_t n = uint32_t(LZDecomp(static_cast<uint8_t*>(buf), lzPacket.buffer, packed, real));
   return n == real ? int32_t(n) : 0;
 }
 

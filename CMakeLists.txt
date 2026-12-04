@@ -228,6 +228,13 @@ function(mcg_copy_runtime_dlls target)
   endif()
 endfunction()
 
+# mcgpak (tools/mcgpak/README.md): lists, unpacks and packs the game's archives through the port's readers and writers.
+add_library(mcgpaklib STATIC tools/mcgpak/mcgpak.cpp)
+target_include_directories(mcgpaklib PUBLIC tools/mcgpak)
+target_link_libraries(mcgpaklib PUBLIC mcgcore)
+add_executable(mcgpak tools/mcgpak/main.cpp)
+target_link_libraries(mcgpak PRIVATE mcgpaklib)
+
 enable_testing()
 
 # The game's tests: plain C++, no SDL (tests/check.h, docs/testing.md).
@@ -257,9 +264,10 @@ add_executable(mcgtests
   tests/test_abl_getsalvage.cpp
   tests/test_abl_debugger.cpp
   tests/test_abl_pilots.cpp
+  tests/test_mcgpak.cpp
 )
 target_include_directories(mcgtests PRIVATE tests)
-target_link_libraries(mcgtests PRIVATE mcgcore rekit_test_build)  # the kit's test build: never the real /Applications
+target_link_libraries(mcgtests PRIVATE mcgpaklib rekit_test_build)  # (mcgcore through mcgpaklib) the kit's test build: never the real /Applications
 target_compile_definitions(mcgtests PRIVATE MCG_GAME_DIR="${MCG_GAME_DIR}" MCG_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
 add_test(NAME mcgtests COMMAND mcgtests)
 
@@ -282,6 +290,7 @@ target_link_libraries(mcgdifftests PRIVATE mcgprobe)  # a real input of the bina
 target_compile_definitions(mcgdifftests PRIVATE MCG_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}"
   MCG_SOURCE_DIR="${CMAKE_SOURCE_DIR}" MCG_PYTHON="${MCG_PYTHON}" MCG_PROBE_PATH="$<TARGET_FILE:mcgprobe>")
 mcg_copy_runtime_dlls(mcgdifftests)
+add_dependencies(mcgdifftests mcgpak)  # test_mcgpak_all.py starts it
 
 # The SDL3 front end (src/frontend/sdl): it stands in for DirectX and Win32, one to one.
 if(TARGET SDL3::SDL3)

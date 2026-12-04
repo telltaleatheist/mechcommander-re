@@ -34,6 +34,7 @@ TEST(diff_fastfile) { EXPECT(run_script("test_fastfile.py")); }
 TEST(diff_file_open) { EXPECT(run_script("test_file_open.py")); }
 TEST(diff_fastfile_all) { EXPECT(run_script("test_fastfile_all.py")); }
 TEST(diff_packetfile_all) { EXPECT(run_script("test_packetfile_all.py")); }
+TEST(diff_mcgpak_all) { EXPECT(run_script("test_mcgpak_all.py")); }  // starts the build's mcgpak (--programs mcgpak)
 TEST(diff_packetfile_write) { EXPECT(run_script("test_packetfile_write.py")); }
 TEST(diff_lzcomp) { EXPECT(run_script("test_lzcomp.py")); }
 TEST(diff_fit_all) { EXPECT(run_script("test_fit_all.py")); }

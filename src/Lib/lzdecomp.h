@@ -18,4 +18,6 @@ struct LZState {
 extern LZState lzState;
 
 // MCX.EXE 2.99.7.2601 @ 0x0064cc80 ?LZDecomp@@YAJPAE0K@Z (LZDecomp)
-long LZDecomp(uint8_t* dest, const uint8_t* src, unsigned long srcLen);
+// FIX (A): `destLen`, the output's room (the original has none). A stream that gives more fills the room and returns
+// destLen + 1, so a caller checking the size it expects sees another, as the original's would (after writing past).
+long LZDecomp(uint8_t* dest, const uint8_t* src, unsigned long srcLen, unsigned long destLen = ~0ul);

@@ -64,7 +64,8 @@ are equal. None on the disc is larger packed than unpacked, and none is empty.
   point. The other 688 end on code 257.
 - **The last code's dword ends one byte past the input.** That byte never reaches a code: 7 bits of shift and 12
   of code use 3 bytes at most.
-- **It returns the number of bytes written,** with no limit on the output.
+- **It returns the number of bytes written,** with no limit on the output. (The port takes the output's room and
+  stops there: FIX (A), below.)
 
 The game's packer cleared the table every time it filled: no stream defines a code past 4,095.
 
@@ -118,6 +119,10 @@ Its differences from the original (`docs/fixes.md`):
 - **FIX (A):** the Win32 file calls run on the C library's files, giving the results Windows gives (a folder
   doesn't open, a seek before the start fails with error 131, a short read is not an error). Names take `\` or
   `/`. A child list of no entries still gets a block, as the CRT's `malloc(0)` gives one.
+- **FIX (A):** `LZDecomp` takes the room its output has and writes no further, returning the room + 1 when the
+  stream gives more, so a caller checking the size it expects sees another, as it would in the original (which
+  writes on past the buffer). `readFast` gives it the entry's unpacked size, `PacketFile::readPacket` the packet's;
+  a damaged archive whose stream unpacks to more than its table says can't write past the buffer.
 - **FIX (bug), never reached by the disc's data:** `LZDecomp` stops at a damaged stream's loop instead of running
   down the stack, and doesn't define codes past the table's end; `File::read` reads zeros past a file in memory's
   end instead of the heap's bytes; `FastFileFini` skips an empty slot.
@@ -126,6 +131,23 @@ Not ported yet: the startup's registration (`systemInit`, with the rest of start
 (`File::logFileTraffic`). The files' memory comes from `systemHeap`, as the original's (`docs/heaps.md`, "The files'
 memory"). **Open:** the disc's names and Windows' folders ignore case; on Linux a loose file must
 match an entry's case exactly to replace it (archive names are matched with case ignored, as in the original).
+
+## Writing them: mcgpak
+
+The original has no FastFile writer (the archives were made by a tool that didn't ship). `tools/mcgpak` (MC1-86,
+its own README for modders) writes them: the count, the table and the files' bytes in the table's order, each
+packed with the game's own `LZCompress` (`docs/packetfile.md`) when its index says so, or when that is smaller
+(`auto`). An entry whose packed form comes out exactly its own size is stored instead: the reader would take it as
+stored. Names are written zero-padded to their 250 bytes, so 249 characters at most.
+
+**The original archives are reproduced byte for byte.** Unpacked and packed again with each entry's storage kept,
+all five come out the same, and with every entry `auto` as well: the original tool packed exactly the entries that
+came out smaller, with the same packer the game uses for its saved games, in the table's order.
+
+Before handing an archive to the port's readers, the tool checks it: the count's table fits in the file, every
+entry's bytes lie after the table and within the file, its name ends within its 250 bytes, and its unpacked size
+is at most 256 MB. The readers themselves trust all of these (the original's do too); a damaged archive is refused
+with what is wrong instead.
 
 ## The tests
 
@@ -138,3 +160,5 @@ files through stand-ins for the Win32 calls and the heaps (`tests/differential/w
 | `diff_fastfile` | `MISC.FST` and `SHAPES.FST` opened and their tables compared, then 6,000 random calls with good and bad indexes, names in any case, seeks in and out of range; and 5 archives that fail (missing, a folder, empty, a cut table, half a count). |
 | `diff_file_open` | Archives registered as at startup (one missing, one too many); `File::open` on a loose file shadowing an entry, an entry only in an archive, a name in neither, a folder, writable and `CREATE` opens; reads and seeks with `newPosition` after each; `FastFileFini`. |
 | `diff_fastfile_all` | Every file in every archive, 4,748 files and 94 MB, read whole on both sides and compared byte for byte (about 3 minutes). |
+| `diff_mcgpak_all` | Every archive in the install (and every `.pak`, `docs/packetfile.md`) unpacked and packed again by mcgpak, the same bytes; then packed with every entry's storage flipped, and each entry read through the original's `FastFile` in the emulator and the port's, both giving the unpacked file. |
+| `mcgpak_*`, `lzdecomp_bounded_output` (`tests/test_mcgpak.cpp`, also under ASan) | Round trips, the index's order and storage, and damaged archives (cut short at every few bytes, random bytes, counts, offsets and sizes out of the file, unterminated or unsafe names, streams unpacking to another size), each refused with its reason and nothing read or written past a buffer; `LZDecomp` writing no further than its room. |

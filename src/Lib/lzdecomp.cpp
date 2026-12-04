@@ -37,10 +37,13 @@ inline void define(uint32_t code, uint32_t prev, uint8_t suffix) {
 // MCX.EXE 2.99.7.2601 @ 0x0064cc80 ?LZDecomp@@YAJPAE0K@Z (LZDecomp)
 // Codes start at 9 bits and widen to 12; 0x100 clears the table and is followed by a literal, 0x101 ends the stream.
 // The original builds each string backwards on the machine stack; here, in a buffer.
-long LZDecomp(uint8_t* dest, const uint8_t* src, unsigned long srcLen) {
+long LZDecomp(uint8_t* dest, const uint8_t* src, unsigned long srcLen, unsigned long destLen) {
   LZState& s = lzState;
   const uint8_t* p = src;
   uint8_t* out = dest;
+  // FIX (A): no byte past the output's room (docs/fixes.md); what fits is written as the original writes it.
+  auto room = [&] { return destLen - static_cast<unsigned long>(out - dest); };
+  auto full = [&] { return long(destLen + 1); };
   unsigned bit = 0;
   unsigned width = 9;
   s.srcBufEnd = reinterpret_cast<const uint8_t*>(uintptr_t(src) + srcLen - 3);
@@ -65,6 +68,7 @@ long LZDecomp(uint8_t* dest, const uint8_t* src, unsigned long srcLen) {
       code = nextCode(p, s.srcBufEnd, bit, width);  // a literal, whatever its value: only its low byte is written
       s.oldChain = code;
       s.oldSuffix = uint8_t(code);
+      if (room() == 0) return full();
       *out++ = uint8_t(code);
       continue;
     }
@@ -83,6 +87,10 @@ long LZDecomp(uint8_t* dest, const uint8_t* src, unsigned long srcLen) {
     }
     s.oldSuffix = uint8_t(code);
     stack[--top] = uint8_t(code);
+    if (room() < kLongest - top) {
+      std::memcpy(out, stack + top, room());
+      return full();
+    }
     std::memcpy(out, stack + top, kLongest - top);
     out += kLongest - top;
     define(s.freeIndex, s.oldChain, s.oldSuffix);

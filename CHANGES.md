@@ -48,3 +48,5 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   and could crash it; the rebuild carries on without that step (`docs/fire.md`).
 - The fixes that change play can be turned off to hear the game as it shipped: `bugfixes = 0` in `mcg.cfg` (the
   rebuild's settings file, in its write folder), or `--original` on the command line.
+- A damaged data archive whose packed file unpacked to more than its size wrote past the game's memory for it; the
+  rebuild unpacks no further and the file reads as damaged, as it would have once unpacked.

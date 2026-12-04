@@ -1,6 +1,7 @@
 // lib\packet: packet files (docs/packetfile.md).
 #include "Lib/Packet.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -162,7 +163,9 @@ int32_t PacketFile::readPacket(int32_t packet, uint8_t* buffer) {
     }
     if (lzPacket.buffer) {
       read(lzPacket.buffer, int32_t(size - 4));
-      uint32_t n = uint32_t(LZDecomp(buffer, lzPacket.buffer, uint32_t(packetSize - 4)));
+      // FIX (A): no further than the packet's unpacked size, its buffer's (the original's stream runs on past it).
+      uint32_t n = uint32_t(
+          LZDecomp(buffer, lzPacket.buffer, uint32_t(packetSize - 4), uint32_t(std::max(packetUnpackedSize, 0))));
       return n == uint32_t(packetUnpackedSize) ? int32_t(n) : 0;
     }
   }
@@ -272,7 +275,9 @@ int32_t PacketFile::writePacket(int32_t packet, const uint8_t* buffer, int32_t s
   {
     uint32_t n = uint32_t(LZCompress(packed, buffer, uint32_t(size)));
     if (n == 0xffffffff) return 0;
-    if (LZDecomp(const_cast<uint8_t*>(buffer), packed, n) != size) Fatal(-1, " Holy Dogshit, Private Pyle ");
+    // (Bounded by the packet's size, the buffer's: our own packing never gives more.)
+    if (LZDecomp(const_cast<uint8_t*>(buffer), packed, n, uint32_t(size)) != size)
+      Fatal(-1, " Holy Dogshit, Private Pyle ");
     if (type == STORAGE_LZD || int32_t(n) < size) {
       type = STORAGE_LZD;
       packetSize = int32_t(n);
