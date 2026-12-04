@@ -27,6 +27,21 @@ Not asked for: propogateCost with a negative cost. The step's cost replaces the 
 is a profit and the original loops without end, lowering g until its Fatal (then the stack runs out where the
 Fatal returns). The game passes a cell's step cost there, negative only for an uncleared cell (docs/pathfinding.md,
 "Nothing resets a cell's cost"); the Fatal is in mcgtests.
+
+Kept clear of, as the game never does them (docs/pathfinding.md, "The tests"):
+- a block wider than the nodes' rows (the game's block is always 15 by 15 on its 15 by 15 allocation): its rows
+  run into each other in memory, and the walk back from the goal can meet a node no search reached, whose parent
+  of -1 the original reads cellShift by (the port's walk stops there, FIX (A));
+- a negative direction in a path's step: test_move.py's random paths have them, calcPath writes 0 to 103. With a
+  jump for the goal step, calcPath adds the distance of the step after the last by its direction, and a negative
+  one reads the float before cellShiftDistance (the port's FIX (A) adds 0). Set to 0 to 7 before each search;
+- the g and fPrime of a block setUp allocates (after destroy): setUp never writes them, so they hold the sides'
+  free memory, which differs. No search reads them before it writes them; the port's are set to the original's,
+  as seed_costs does for init's block;
+- propogateCost far below what the search found. The game calls it only from calcPath, for a cheaper way just found
+  to a closed cell; the test does the same, lowering a closed cell's g by 1 to 9. From a deep cut (an arbitrary
+  cell's g set near 0) it spreads through every cell the search reached, and as each cheaper way replaces a cell's
+  cost with the step's, the costs grow on each revisit: the calls ran into the millions without an end in sight.
 """
 import ctypes
 import random
@@ -40,8 +55,8 @@ from fastfiles import s32  # noqa: E402
 from original import finish  # noqa: E402
 from terrain import GAME_MAP, HEAP_FREE, HEAP_MALLOC, SMAP_DESTROY, Fail, bits, f32  # noqa: E402
 from test_move import (CLAN_LIST, FILE_WRITE_STRING, GLOBAL_MOVE_MAP, I32, IS_LIST, OBJ_PILOT,  # noqa: E402
-                       OM_ADD, P, PI32, PU32, PU64, S, SMAP_EDITOR_INIT, SMAP_TO_MAP, U32, U64, WEIGHT_TABLE, Moves,
-                       World, u)
+                       MAX_STEPS_PER_PATH, OM_ADD, P, PATH_SIZE, PI32, PU32, PU64, S, SMAP_EDITOR_INIT, SMAP_TO_MAP,
+                       U32, U64, WEIGHT_TABLE, Moves, World, u)
 
 # ai\Move.cpp's MoveMap.
 MM_NEW, MM_DELETE, MM_INIT, MM_CLEAR, MM_PLACE, MM_TARGET, MM_START, MM_GOAL, MM_DOOR = 0x006c0c60, 0x006c0c80, \
@@ -193,6 +208,29 @@ class Searches:
         b.o.write(self.field(0x30), bytes(raw))
         b.port_write(self.field(0x30), bytes(raw))
 
+    def sync_fresh_nodes(self):
+        """A block setUp has just allocated: the port's g and fPrime set to the original's (setUp writes neither, so
+        they hold each side's free memory; docstring)."""
+        b, o = self.b, self.b.o
+        nodes, n = self.field(0x30), self.num_nodes()
+        orig, port = o.read(nodes, n * NODE), bytearray(b.port_read(nodes, n * NODE))
+        for j in range(0, n * NODE, NODE):
+            port[j + 0xc:j + 0x10] = orig[j + 0xc:j + 0x10]
+            port[j + 0x14:j + 0x18] = orig[j + 0x14:j + 0x18]
+        b.port_write(nodes, bytes(port))
+
+    def clean_directions(self, k):
+        """Path k's negative step directions (test_move.py's random paths) set to 0 to 7 on both sides (docstring)."""
+        o, rng = self.b.o, self.rng
+        a, c = self.w.paths[k]
+        data = bytearray(o.read(a, PATH_SIZE))
+        for j in range(MAX_STEPS_PER_PATH):
+            at = 0x28 + 0x1c * j + 0x18
+            if data[at] >= 0x80:
+                data[at] = rng.randrange(8)
+        o.write(a, bytes(data))
+        ctypes.memmove(c, bytes(data), PATH_SIZE)
+
     # The stand-ins.
     def set_vehicle(self, k):
         b, o, rng = self.b, self.b.o, self.rng
@@ -329,7 +367,7 @@ class Searches:
         if self.field(0x30) == 0:
             return True  # setUp's init sizes it (rows, cols swapped)
         stride, nodes = self.field(0x18), self.num_nodes()
-        return (ch - 1) * stride + cw - 1 < nodes and ch * stride <= nodes
+        return cw <= stride and (ch - 1) * stride + cw - 1 < nodes and ch * stride <= nodes
 
     def cell_point(self, R, C):
         """A movement cell's middle (absolute cell numbers), a little off it now and then."""
@@ -387,7 +425,8 @@ class Searches:
         door = rng.randrange(4) == 0 and min(rows, cols) >= 2
         # The block must hold every node setUp marks: its goal inside (a node past it only rarely, inside the
         # allocation).
-        if self.field(0x30) == 0:
+        fresh = self.field(0x30) == 0
+        if fresh:
             stride, nodes = rows * 3, rows * 3 * cols * 3  # init(rows, cols): its row is rows * 3
         else:
             stride, nodes = self.field(0x18), self.num_nodes()
@@ -443,6 +482,8 @@ class Searches:
                  weights, clear, jump, offsets, params]
             r = self.op(8, MM_SETUP_DOOR, a, c, 'setUp (door)')
             what = 'setUp (door)'
+        if fresh and self.field(0x30):
+            self.sync_fresh_nodes()
         self.compare(f'{what} ({rows}x{cols} at {ul_r}, {ul_c}; params {params:#x})')
         # A start outside the nodes: the search would write past them (FIX (A)).
         if not self.node_in(self.field(0x40), self.field(0x44)):
@@ -464,6 +505,7 @@ class Searches:
         o.write(gp, struct.pack('<3f', *init[0]))
         o.write(cp, struct.pack('<2i', *init[1]))
         out = []
+        self.clean_directions(k)
         n = self.op(14 if escape else 11, MM_CALC_ESCAPE if escape else MM_CALC,
                     [w.paths[k][0], gp if want_goal else 0, cp if want_cell else 0],
                     [int(want_goal), *map(bits, init[0]), int(want_cell), *init[1]],
@@ -531,13 +573,28 @@ class Searches:
         elif kind == 'propogate':
             if self.field(0x7c) > 104 or not self.vertex_reads_fit() or not ch or not cw:
                 return None
-            r, c = rng.randrange(ch), rng.randrange(cw)
-            cost = rng.choice((1, 2, 5, rng.randrange(1, 40), 0))  # 0: the bad-cost assert; no less (docstring)
-            # (A negative g: the Fatal, after which the original goes on lowering g without end; mcgtests.)
-            g = rng.choice((0, rng.randrange(0, 400)))
             ol = o.r32(OPEN_LIST)
             if not ol:
                 return None  # an open node's find reads the list (made by the first search)
+            # As calcPath calls it: a closed cell the search reached, a cheaper way to it by a little (docstring).
+            stride, n = self.field(0x18), self.num_nodes()
+            raw = o.read(self.field(0x30), n * NODE)
+            closed = []
+            for r_ in range(ch):
+                for c_ in range(cw):
+                    j = r_ * stride + c_
+                    if j < n:
+                        cost_, _, flags, g_, h, _ = struct.unpack_from('<iiIiii', raw, j * NODE)
+                        if flags & 2 and h != -1 and 0 < cost_ < 10000 and g_ > 0:
+                            closed.append((r_, c_, cost_, g_))
+            if not closed:
+                return None
+            r, c, step, g0 = rng.choice(closed)
+            cost = rng.choice((step, step, rng.randrange(1, 40), 0))  # 0: the bad-cost assert; no less (docstring)
+            # (A negative g: the Fatal, after which the original goes on lowering g without end; mcgtests.)
+            g = g0 - max(cost, 1) - rng.randrange(1, 10)
+            if g < 0:
+                return None
             self.op(13, MM_PROP, [r, c, cost, g], [r, c, cost, g], f'propogateCost({r}, {c}, {cost}, {g})')
         elif kind == 'debug':
             if cw > 160:

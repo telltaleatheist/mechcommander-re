@@ -352,7 +352,19 @@ Where the original goes past its memory, the test keeps clear:
 - goals, door cells and points the search reads under itself stay on the map or in the nodes;
 - door ways 0 to 3; overlays under 75;
 - more than 32 steps only on blocks of 16 vertices or fewer (the recursion grows fast with them);
-- `calcPath` only after a `setUp` that answered 0, as the game does.
+- `calcPath` only after a `setUp` that answered 0, as the game does;
+- no block wider than the nodes' rows. The game's block is always its allocation's 15 by 15; a wider one runs its
+  rows into each other in memory, and the walk back from the goal can meet a node no search reached, whose parent
+  of -1 the original reads `cellShift` by;
+- no negative step direction in a path before a search (the test's random paths have them; `calcPath` writes 0 to
+  103). With a jump for the goal step, `calcPath` adds the distance of the step after the last by its direction,
+  and a negative one reads the float before `cellShiftDistance`;
+- a block `setUp` allocates (after `destroy`) leaves g and fPrime as the heap held them, which differs between the
+  sides; no search reads them before it writes them, so the port's are set to the original's;
+- `propogateCost` as `calcPath` calls it: a closed cell the search reached, a cheaper way by a little. From a deep
+  cut it spreads through every cell reached, and as each cheaper way replaces a cell's cost with the step's, the
+  costs grow on each revisit; the test's first sweep ran into millions of calls. Whether `calcPath`'s own calls
+  can ever do this is left for when `Mover` is ported.
 
 `tests/test_move_bounds.cpp` (mcgtests, plain and under the address sanitizer) runs each guarded case on the port
 alone:
@@ -368,4 +380,5 @@ alone:
 - MoveMap's: a search with no unit moving and no long-range map; doors outside the list and ways outside the
   table; more than 104 steps; no goal cell; a block bigger than its nodes; a goal far off the block (the long
   message); no start position; a negative g (going on, and quitting); `init(FitIniFile*)`; `writeDebug` on a block
-  180 cells wide.
+  180 cells wide; a walk back that meets a node the search never reached (a block wider than its nodes' rows); a
+  jump for the goal step with a negative direction after it.

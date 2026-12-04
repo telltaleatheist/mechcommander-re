@@ -425,6 +425,32 @@ TEST(movemap_no_goal_cell) {
   EXPECT(s.m->calcPath(s.path, nullptr, nullptr) > 0);
 }
 
+// A goal step that is a jump adds the distance of the step after the last, by that step's direction: a negative
+// one adds 0 (the original read the float before cellShiftDistance). calcPath writes only 0 to 103 there.
+TEST(movemap_jump_goal_step_negative_direction) {
+  World w;
+  Search s(w);
+  for (PathStep& step : s.path->stepList) {
+    step.direction = -1;
+    step.distanceToGoal = 0;
+  }
+  EXPECT(s.setUp(1, 3, 16) == 0);  // two cells straight east of the start (1, 1): one jump
+  EXPECT(s.m->calcPath(s.path, nullptr, nullptr) == 1);
+  EXPECT(s.path->stepList[0].direction > 7 && s.path->stepList[0].distanceToGoal == 0.0f);
+}
+
+// A block wider than the nodes' rows (init's 2 by 6 vertices, then setUp's 2 by 6: rows of 18 cells on rows of 6) runs
+// its rows into each other, and the walk back from the goal meets a node the search never reached: its parent of -1
+// ends the walk (the original read cellShift before the table). The game's block is always its allocation's 15 by 15.
+TEST(movemap_walk_back_unreached_parent) {
+  World w;
+  Search s(w);
+  s.m->init(2, 6);
+  vector_3d start = World::at(0, 0);
+  EXPECT(s.m->setUp(w.map, 0, 0, 2, 6, &start, 1, 1, World::at(1, 4), 4, 14, nullptr, 1, 0, 8, 0) == 0);
+  EXPECT(s.m->calcPath(s.path, nullptr, nullptr) == 7);  // the walk's steps, the unreached node's among them
+}
+
 // A block bigger than the nodes (init's 2 by 2, then setUp's 15 by 15): the nodes past them are a blank one of the
 // port's own; clear stops at the nodes (the original ran on through the heap).
 TEST(movemap_nodes_past_allocation) {
@@ -522,3 +548,4 @@ TEST(movemap_debug_wide_block) {
   f.close();
   EXPECT(std::filesystem::file_size(name) > 3 * 6 * 180);
 }
+
