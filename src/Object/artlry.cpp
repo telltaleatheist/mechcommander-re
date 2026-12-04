@@ -51,40 +51,6 @@ namespace {
 int32_t multiplayer() { return weaponChunkHooks.isMultiplayer != nullptr && weaponChunkHooks.isMultiplayer() != 0; }
 int32_t multiplayerServer() { return weaponChunkHooks.isServer != nullptr && weaponChunkHooks.isServer() != 0; }
 
-// objectList's first list's tail, as CallArtillery and Artillery::update add inline (nothing when there is no list
-// or no object). FIX (A): no objectList at all: the original read through the null one.
-void addToFirstList(GameObject* object) {
-  if (objectList == nullptr) return;
-  ObjectQueueNode* list = objectList->head;
-  if (list == nullptr || object == nullptr) return;
-  object->queueNext = nullptr;
-  if (list->tail == nullptr) {
-    list->tail = object;
-    list->head = object;
-  } else {
-    list->tail->queueNext = object;
-    list->tail = object;
-  }
-}
-
-// Artillery's and the drone's onScreen: where camera 1 shows the object (from the terrain's projection of it), in
-// screenPos. The camera and turn are BigGameObject::onScreen's.
-Camera* projectOnScreen(BigGameObject* object) {
-  Camera* camera = cameraList ? cameraList->findCameraFromIDNumber(1) : nullptr;
-  if (camera == nullptr || camera->active == 0) return nullptr;
-  // FIX (A): with no terrain the original used two uninitialized stack vectors; 0 here.
-  vector_2d at100{}, at50{};
-  if (land != nullptr) land->projectTerrain(object->position, at100, at50);
-  if (camera->cameraScale == 1) {
-    object->screenPos.x = float(double(at50.x) - camera->screen50.x + camera->halfWidth);
-    object->screenPos.y = float(double(at50.y) - camera->screen50.y + camera->halfHeight);
-  } else {
-    object->screenPos.x = float(double(at100.x) - camera->screen100.x + camera->halfWidth);
-    object->screenPos.y = float(double(at100.y) - camera->screen100.y + camera->halfHeight);
-  }
-  return camera;
-}
-
 // Artillery's and the drone's handleEvent: selected and the +0x2c flag set or cleared by events 0x1c to 0x1f.
 void selectionEvent(GameObject* object, ObjectEvent* event) {
   if (event->type != 0) return;
@@ -555,35 +521,7 @@ void Artillery::handleStaticCollision() {
       }
     }
   }
-  const int32_t start = block - Terrain::blocksMapSide - 1;
-  for (int32_t row = 0; row < 3; row++) {
-    int32_t current = start + row * Terrain::blocksMapSide;
-    for (int32_t col = 0; col < 3; col++, current++) {
-      for (const char* format : {"TBlk%d", "RBlk%d"}) {
-        char name[32];
-        std::snprintf(name, sizeof name, format, current);
-        ObjectQueueNode* list = objectList != nullptr ? objectList->findList(name) : nullptr;
-        if (list == nullptr) continue;
-        BaseObject* object = list->head;
-        while (object != nullptr) {
-          if (object->getObjectType() == nullptr) {
-            // A list object with no type: the original never steps on, and the game hangs here. Play can't make
-            // one (every block-list object comes from createObject, with its type). FIX (bug): step on.
-            if (mcfix::bugFixes()) object = object->queueNext;
-            continue;
-          }
-          const int32_t cls = object->objectClass;
-          if (cls == 0x10 || cls == 0x15 || cls == 0x16 || cls == 0x18 || cls == 0x1b || cls == 0x1c) {
-            int32_t b = -1, v = -1;
-            object->getBlockAndVertexNumber(b, v);
-          }
-          if (artilleryHooks.detectStaticCollision != nullptr)
-            artilleryHooks.detectStaticCollision(this, static_cast<GameObject*>(object));
-          object = object->queueNext;
-        }
-      }
-    }
-  }
+  checkBlockObjects(this, block, artilleryHooks.detectStaticCollision);
 }
 
 // ---- CameraDrone

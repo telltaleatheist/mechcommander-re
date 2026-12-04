@@ -329,3 +329,19 @@ class BigGameObject : public GameObject {
   virtual int32_t getContactCount(int32_t teamId);  // +0x1c8
   virtual int32_t getVitalInfo(void* info);  // +0x1cc
 };
+
+// ---- What several objects' functions do inline, written once.
+
+class Camera;
+
+// objectList's first list's tail, as CallArtillery, Artillery::update and CreateExplosion add inline (nothing when
+// there is no list or no object). FIX (A): no objectList at all: the original read through the null one.
+void addToFirstList(GameObject* object);
+
+// Camera 1's view of an object, as the effects' onScreen (Artillery, CameraDrone, Explosion, Light, Debris) begin:
+// where the terrain's projection of it falls, in screenPos. The camera, or none when camera 1 is missing or off.
+Camera* projectOnScreen(BigGameObject* object);
+
+// The 3x3 terrain blocks round block, as Artillery's and Explosion's handleStaticCollision walk them: each object
+// on each block's TBlk list, then its RBlk list, given to detect (when there is one) with object.
+void checkBlockObjects(GameObject* object, int32_t block, void (*detect)(GameObject* object, GameObject* other));

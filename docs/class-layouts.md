@@ -141,6 +141,26 @@ differential test compares their bytes in `collisionHeap` and `systemHeap`.
 +0x30 to +0x44, which hold the heap's old bytes until the grid's `init`. The port's start at 0. Nothing reads them
 first.
 
+## The effects (MC1-76)
+
+The effect objects, their manager and the craters' (`src/Object/explode.h`, `light.h`, `debris.h`, `smoke.h`,
+`smokmgr.h`, `src/Engine/crater.h` give every field's offset; `docs/effects.md`). The differential test compares
+their bytes and the heaps they live in.
+
+| Class | Size | Made by | Fields past `BigGameObject`'s 0x84 |
+|---|--:|---|---|
+| `Explosion` | 0x9c | `ExplosionType::createInstance` (`0x0065f780`, `objectCache`) | appearance, `justCreated`, timer, `DamageChunkSize` (not read), the blast done +0x94, its light +0x98 |
+| `Light` | 0x90 | `LightType::createInstance` (`0x00674600`, `objectCache`) | appearance, `justCreated`, done +0x8c |
+| `Debris` | 0xd0 | `DebrisType::createInstance` (`0x00659ae0`, `objectCache`) | `justCreated`, appearance +0x88, two unread words, the slowing +0x94, animation done, stopped, velocity +0xa0, frame +0xac |
+| `Smoke` | 0xb4 | `SmokeType::createInstance` (`0x00693630`, the smoke manager's objects' heap) | starting, end and next ticks, the next puff, owner +0x94, hot spot, owner's position and velocity (made when set) +0x9c/+0xa0, puffs +0xa4, count +0xac, depth +0xb0 |
+| `SmokeSphere` | 0x38 | `SmokeManager::getSpheres` (the puffs' heap) | the shape (an address in that heap), position, velocity, active, screen place, frame, the last frame count, age, landed |
+| `SmokeManager` | 0x24 | the scenario (`systemHeap`) | the two counts, four words never set, the objects' heap +0x18, the puffs' heap +0x1c, the puffs left +0x20 |
+| `CraterManager` | 0x2c | the scenario (`systemHeap`, no constructor) | the craters' heap, the shapes' heap, their sizes, the file, the ring's size and next record, the ring, the shape counts, the table's address +0x28 |
+| `CraterData` | 0x14 | the ring (0x1c bytes each) | type (-1 none), position, frame |
+
+A smoke's puffs hold their shape as its address in the puffs' heap, and the crater table its entries as addresses in
+the shapes' heap: both are the original's bytes, read through the heap.
+
 ## Found along the way
 
 - **`Mover::setVelocity` (`0x0065b630`) doesn't set the velocity.** Its body is the same as `getVelocity`'s: it

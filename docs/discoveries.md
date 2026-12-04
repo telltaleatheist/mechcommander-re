@@ -1052,3 +1052,20 @@ and the squares beside it (`docs/collision.md`). Some of what the mission files 
 - The game holds an early-warning system for two units about to run into each other: how long until they are
   closest, and whether they will overlap by then. Nothing ever calls it, and its "how long to stop" for each unit is
   empty, so it would have read whatever was left in memory.
+
+## Footprints drawn from past the end of their memory
+
+The game keeps a list of the footprint pictures with room for 11, but the footprint file has 22. The other 11 are
+written on past the list: over the marker that closes that memory, and past its end. It works only because Windows
+hands out memory a whole page at a time, so the bytes past the end are there and nothing else uses them. The
+zoomed-out footprints are read back from there (`docs/effects.md`, "Craters"). The rebuild keeps those bytes too.
+
+## Effects: what the files say and what the game does
+
+- The mission's smoke settings name a memory size for the puffs; the game reads it and works out its own.
+- The mission's crater shape size is never used: the crater file's memory is its packets and 100 bytes each.
+- A smoke trail that asks for puffs when their memory is full gets none, but they are counted as handed out, and
+  never come back.
+- A falling piece of a mech flies across the ground at the height it started at, then slows to a stop.
+- A smoke puff that comes down to the ground drifts sideways and slowly rises again.
+

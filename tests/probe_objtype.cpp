@@ -27,6 +27,7 @@
 #include "Object/objtype.h"
 #include "Object/prjlase.h"
 #include "Object/smoke.h"
+#include "Object/smokmgr.h"
 #include "Object/tbldng.h"
 #include "Object/terrobj.h"
 #include "Object/train.h"
@@ -69,8 +70,10 @@ PROBE void probe_ot_fastfile_slot() {
 }
 // The smoke manager's heap SmokeType::init puts its shape in (nullptr: no smoke manager).
 PROBE void probe_ot_smoke_heap(UserHeap* h) {
+  static SmokeManager manager;
   otSmokeHeap = h;
-  objectTypeHooks.smokeHeap = h ? [] { return otSmokeHeap; } : static_cast<UserHeap* (*)()>(nullptr);
+  manager.sphereHeap = h;
+  smokeManager = h ? &manager : nullptr;
 }
 PROBE int32_t probe_otm_init(const char* name, int32_t typeHeap, int32_t objectHeap) {
   return objectTypeManager->init(name, typeHeap, objectHeap);

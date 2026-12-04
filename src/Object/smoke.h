@@ -1,6 +1,24 @@
 #pragma once
-// object\smoke: a smoke trail's type (the original's L:\mcx\Object\smoke.cpp, the type). docs/objects.md.
+// object\smoke: a smoke trail and its type (the original's L:\mcx\Object\smoke.cpp). docs/effects.md.
+#include "Object/gameobj.h"
 #include "Object/objtype.h"
+
+class UserHeap;
+
+// A puff of smoke: 0x38 bytes, as the original's, in the smoke manager's puffs' heap (the port's are the original's
+// bytes: its shape is held as the shape's address in that heap).
+struct SmokeSphere {
+  uint32_t shape;        // +0x00 its type's shape (an address in smokeManager's sphereHeap), 0 for none
+  vector_3d position;    // +0x04
+  vector_3d velocity;    // +0x10
+  int32_t active;        // +0x1c
+  vector_2d screen;      // +0x20 where isVisible last put it
+  int32_t frame;         // +0x28
+  int32_t lastCount;     // +0x2c the frames its time had come to at the last render
+  float time;            // +0x30 its age, in seconds
+  int32_t landed;        // +0x34 it came down on the ground (its speed then sideways, and slow upward)
+};
+static_assert(sizeof(SmokeSphere) == 0x38);
 
 class SmokeType : public ObjectType {
  public:
@@ -30,3 +48,56 @@ class SmokeType : public ObjectType {
   // MCX.EXE 2.99.7.2601 @ 0x00693b40 ?handleDestruction@SmokeType@@UAEHPAVGameObject@@0@Z (SmokeType::handleDestruction)
   int32_t handleDestruction(GameObject*, GameObject*) override { return 0; }
 };
+
+// ---- Smoke: 0xb4 bytes, vtable 0x0077f6c4, in smokeManager's objects' heap. Class 0x11.
+class Smoke : public BigGameObject {
+ public:
+  int32_t starting = 1;               // +0x84 its first update still to run
+  uint32_t endTime = 0;               // +0x88 the tick it stops making puffs
+  uint32_t nextTime = 0;              // +0x8c the tick of its next puff
+  int32_t nextSphere = 0;             // +0x90 the puff the next takes, round the ring
+  BaseObject* owner = nullptr;        // +0x94 what it trails from, or none
+  uint32_t ownerHotSpot = 0;          // +0x98
+  vector_3d* ownerPosition = nullptr; // +0x9c the puffs' starting point (made when first set)
+  vector_3d* ownerVelocity = nullptr; // +0xa0 its owner's speed (made when first set)
+  SmokeSphere* spheres = nullptr;     // +0xa4 its puffs, from smokeManager
+  int32_t fieldA8 = 0;                // +0xa8
+  int32_t numSpheres = 0;             // +0xac
+  int32_t depth = -200;               // +0xb0 its group's depth, before the screen's height
+
+  Smoke() { objectClass = 0x11; }
+  // MCX.EXE 2.99.7.2601 @ 0x00693710 ??_ESmoke@@UAEPAXI@Z (Smoke's vector deleting destructor)
+  ~Smoke() override { Smoke::destroy(); }
+
+  // MCX.EXE 2.99.7.2601 @ 0x00693b50 ??2Smoke@@SAPAXI@Z (Smoke::operator new)
+  // From smokeManager's objects' heap (heapObjectNew): none without a manager or when it's full. Counted either way.
+  static void* operator new(size_t size, uint32_t originalSize) noexcept;
+  // MCX.EXE 2.99.7.2601 @ 0x00693b80 ??3Smoke@@SAXPAX@Z (Smoke::operator delete)
+  static void operator delete(void* p) noexcept;
+  static void operator delete(void* p, uint32_t originalSize) noexcept;
+
+  int32_t init(ObjectType* type) override;
+  // MCX.EXE 2.99.7.2601 @ 0x006936e0 ?init@Smoke@@UAEXXZ (Smoke::init)
+  void init() override {}
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006936f0 ?kill@Smoke@@UAEJXZ (Smoke::kill)
+  int32_t kill() override { return 0; }
+  int32_t update() override;
+  void render() override;
+  // MCX.EXE 2.99.7.2601 @ 0x00693700 ?getAppearancePtr@Smoke@@UAEPAVAppearance@@XZ (Smoke::getAppearancePtr)
+  virtual void* getAppearancePtr() { return nullptr; }  // +0x1d0
+
+  void stopSmoking();
+  void startSmoking();
+  int32_t isVisible(int32_t index);
+  void newSmokeSphere();
+  // MCX.EXE 2.99.7.2601 @ 0x006949f0 ?setOwner@Smoke@@QAEXPAVBaseObject@@@Z (Smoke::setOwner)
+  void setOwner(BaseObject* newOwner) { owner = newOwner; }
+  void setOwnerPosition(vector_3d position);
+  void setOwnerVelocity(vector_3d velocity);
+
+  // The puff's shape, or none.
+  static uint8_t* shapeOf(const SmokeSphere& sphere);
+};
+
+extern uint32_t totalSmokes;  // 0x007e3fc4 the Smoke objects made and not deleted

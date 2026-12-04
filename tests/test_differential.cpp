@@ -119,3 +119,4 @@ TEST(diff_control) { EXPECT(run_script("test_control.py")); }
 TEST(diff_cmponent) { EXPECT(run_script("test_cmponent.py")); }
 TEST(diff_wchunk) { EXPECT(run_script("test_wchunk.py")); }
 TEST(diff_artlry) { EXPECT(run_script("test_artlry.py")); }
+TEST(diff_effects) { EXPECT(run_script("test_effects.py")); }

@@ -49,6 +49,12 @@ inline void normalize(vector_3d& v) {
   }
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x00664a30 ?magnitude@vector_3d@@QAEMXZ (vector_3d::magnitude)
+// sqrt((x*x + y*y) + z*z), returned unrounded in ST(0) though declared float: the double here.
+inline double magnitude(const vector_3d& v) {
+  return std::sqrt(double(v.x) * double(v.x) + double(v.y) * double(v.y) + double(v.z) * double(v.z));
+}
+
 // The unit vectors (0x007d8f30, 0x007d8f40, 0x007d8f50; cvmath.obj's, set when the program starts).
 inline vector_3d UnitX{1.0f, 0.0f, 0.0f};
 inline vector_3d UnitY{0.0f, 1.0f, 0.0f};

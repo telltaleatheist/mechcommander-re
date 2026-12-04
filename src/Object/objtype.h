@@ -30,8 +30,6 @@ struct ObjectTypeHooks {
   void (*placeExplosion)(GameObject* explosion, const vector_3d& position, float damage, float radius) = nullptr;
   // An object's position (its vtable +0x6c), for handleDestruction's explosion. Unset: the origin.
   vector_3d (*getPosition)(GameObject* object) = nullptr;
-  // smokeManager's heap (0x007e3fcc, its +0x1c) while there is one: SmokeType::init puts its shape there.
-  UserHeap* (*smokeHeap)() = nullptr;
 };
 extern ObjectTypeHooks objectTypeHooks;
 
