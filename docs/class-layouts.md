@@ -200,6 +200,22 @@ offset); the differential tests compare them (`docs/gui.md`, "The ticker"; `docs
 | `Ticker` | 0x5e0 | `Logistics::init` (`lObject::operator new`, `0x00710d40`, the logistics heap) | past `lObject`'s 0x4bc: the text (0x100 bytes) +0x4bc, scroll +0x5bc, font +0x5c0, background +0x5c4, text port +0x5c8, strip port +0x5cc, the strip's x and y +0x5d0, the text port's width +0x5d8, the strip's width +0x5dc. The port it draws into is `lObject`'s own port's field, +0x4ac |
 | `HBDate` | 6 | never made by the game | minute, hour, day, month (bytes), year (16 bits) +0x04 |
 
+## The teams, contacts and commanders (MC1-84)
+
+The port keeps the original's fields and order (`src/Object/team.h`, `contact.h`, `comndr.h` and `group.h` give every
+field's offset; `docs/teams.md`). The differential test compares their bytes and the heaps they live in.
+
+| Class | Size | Made by | Fields |
+|---|--:|---|---|
+| `Team` | 0x818 | `Scenario::init` (`0x0072ff50`, plain `new`) | vtable, id +0x04, alignment +0x08, roster size +0x0c, roster +0x10, three unnamed words +0x14, contacts per frame +0x20, next sensor +0x24, the sight list (500 shorts) +0x28 and its count +0x410, the sensor list +0x414 and its count +0x7fc, enemy contacts +0x800, the sensors' table +0x804, its size +0x808 and count +0x80c, ECM list +0x810, jammer list +0x814 |
+| `_SystemTracker` | 0x14 | `Team::addJammer`, `addECM` (`systemHeap`) | object, component +0x04, effect +0x08, previous +0x0c, next +0x10 |
+| `_PotentialContact` | 0x60 | `PotentialContactManager::init` (`0x006587c0`, one array in `objectCache`) | index (16 bits), owner's block +0x02 (unaligned), side +0x06, level +0x07, per team: type +0x08, sensor count +0x0b, tag +0x0e; per sensor its place +0x11 (65 bytes); per team its place in the team's list +0x52 (16 bits); previous +0x58, next +0x5c |
+| `PotentialContactManager` | 0x1c | `PotentialContactManager::operator new` (`0x00658780`, `objectCache`) | size, free count +0x04, three lists +0x08, the array +0x14, free list +0x18 |
+| `SensorSystem` | 0x1ec | `SensorSystem::operator new` (`0x00658c60`, `objectCache`) | id, owner +0x04, team +0x08, team slot +0x0c, place in the team +0x10, range +0x14, three skill ranges +0x18, range eased from +0x24, turn it gets there +0x28, per team jamming +0x2c, multiplier +0x38, next scan +0x3c, last scan +0x40, multipliers' time +0x44, scan frequency +0x48, 200 contacts (16 bits) +0x4c, count +0x1dc, total found +0x1e0, previous +0x1e4, next +0x1e8 |
+| `SensorSystemManager` | 0xc | `SensorSystemManager::operator new` (`0x006597b0`, `objectCache`) | free count, the table of 65 (0x104 bytes, `objectCache`) +0x04, free list +0x08 |
+| `Commander` | 0x9c | `Commander::operator new` (`0x00658300`, `systemHeap`) | vtable, id +0x04, team +0x08, 32 groups +0x0c, small, large and sensor strikes +0x8c, camera drones +0x98 |
+| `MoverGroup` | 0x44 | `MoverGroup::operator new` (`0x006676d0`, `systemHeap`) | vtable, id +0x04, count +0x08, 12 movers +0x0c, point +0x3c, disband with no point +0x40 |
+
 ## Found along the way
 
 - **`Mover::setVelocity` (`0x0065b630`) doesn't set the velocity.** Its body is the same as `getVelocity`'s: it
@@ -213,7 +229,7 @@ offset); the differential tests compare them (`docs/gui.md`, "The ticker"; `docs
 - Fields a class's methods never use through `this` (set only from outside, through a pointer): not in the
   tables, padding in the header.
 - What each `int` is (pointer, signed, unsigned), and which `char`s are bools.
-- The other game classes (`Turret`, `Building`, `Gate`, the terrain objects, `Team`, `MoverGroup`...): the tool
+- The other game classes (`Turret`, `Building`, `Gate`, the terrain objects...): the tool
   reads any of them by name, but they weren't compared with MC2.
 - The ABL routine member, `Type`'s fields, `StackItem` (above).
 - Loading into Ghidra: `docs/game-types.h` is for mc dev 1 to import into the project (MC1-5's), as

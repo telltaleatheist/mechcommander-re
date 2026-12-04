@@ -1,0 +1,75 @@
+#pragma once
+// object\group: a group of movers that act together (the original's L:\mcx\Object\group.cpp and group.h's inline
+// functions). Only what the commanders need is ported here; the rest of group.cpp is a later story's (hooks).
+// docs/teams.md.
+#include <cstddef>
+#include <cstdint>
+
+class GameObject;
+class MoverGroup;
+
+// group.cpp's functions a later story ports (and the movers' group fields): hooks until then. Unset, each does
+// nothing (a group that holds no one) and answers 0.
+struct MoverGroupHooks {
+  // MoverGroup's add (vtable +0x10), remove (+0x14), disband (+0x1c) and setPoint (+0x20).
+  int32_t (*add)(MoverGroup* group, GameObject* mover) = nullptr;
+  int32_t (*remove)(MoverGroup* group, GameObject* mover) = nullptr;
+  void (*disband)(MoverGroup* group) = nullptr;
+  void (*setPoint)(MoverGroup* group, GameObject* mover) = nullptr;
+  // MoverGroup::addToGUI (0x00667a10).
+  void (*addToGUI)(MoverGroup* group, int32_t arg) = nullptr;
+  // A mover's group (its +0x188) and its local mover id (+0x1d8, setLocalMoverId writes it).
+  MoverGroup* (*moverGroup)(GameObject* mover) = nullptr;
+  void (*setLocalMoverId)(GameObject* mover, int32_t id) = nullptr;
+};
+extern MoverGroupHooks groupHooks;
+
+constexpr int32_t MAX_MOVERGROUP_COUNT = 12;
+
+// A group (0x44 bytes in systemHeap; the port's object beside its block).
+class MoverGroup {
+ public:
+  int32_t id = -1;                                   // +0x04
+  int32_t numMovers = 0;                             // +0x08
+  GameObject* movers[MAX_MOVERGROUP_COUNT] = {};     // +0x0c (the original's are left as the heap held them)
+  GameObject* point = nullptr;                       // +0x3c the one the others follow
+  int32_t disbandOnNoPoint = 0;                      // +0x40
+
+  // MCX.EXE 2.99.7.2601 @ 0x006676d0 ??2MoverGroup@@SAPAXI@Z (MoverGroup::operator new)
+  static void* operator new(size_t size) noexcept;
+  // MCX.EXE 2.99.7.2601 @ 0x006676f0 ??3MoverGroup@@SAXPAX@Z (MoverGroup::operator delete)
+  static void operator delete(void* p) noexcept;
+
+  // MCX.EXE 2.99.7.2601 @ 0x006583c0 ?init@MoverGroup@@UAEXXZ (MoverGroup::init)
+  void init() {
+    id = -1;
+    numMovers = 0;
+    point = nullptr;
+    disbandOnNoPoint = 0;
+  }
+  // MCX.EXE 2.99.7.2601 @ 0x00667710 ?destroy@MoverGroup@@UAEXXZ (MoverGroup::destroy)
+  void destroy() {}
+  // MCX.EXE 2.99.7.2601 @ 0x006583e0 ?getId@MoverGroup@@UAEJXZ (MoverGroup::getId)
+  int32_t getId() { return id; }
+  // MCX.EXE 2.99.7.2601 @ 0x006583f0 ?setId@MoverGroup@@UAEXJ@Z (MoverGroup::setId)
+  void setId(int32_t newId) { id = newId; }
+  // MCX.EXE 2.99.7.2601 @ 0x00658400 ?getPoint@MoverGroup@@UAEPAVMover@@XZ (MoverGroup::getPoint)
+  GameObject* getPoint() { return point; }
+  // MCX.EXE 2.99.7.2601 @ 0x00658410 ?setDisbandOnNoPoint@MoverGroup@@UAEXH@Z (MoverGroup::setDisbandOnNoPoint)
+  void setDisbandOnNoPoint(int32_t disband) { disbandOnNoPoint = disband; }
+  // MCX.EXE 2.99.7.2601 @ 0x00658420 ?getDisbandOnNoPoint@MoverGroup@@UAEHXZ (MoverGroup::getDisbandOnNoPoint)
+  int32_t getDisbandOnNoPoint() { return disbandOnNoPoint; }
+
+  // group.cpp's (hooks).
+  int32_t add(GameObject* mover) { return groupHooks.add ? groupHooks.add(this, mover) : 0; }
+  int32_t remove(GameObject* mover) { return groupHooks.remove ? groupHooks.remove(this, mover) : 0; }
+  void disband() {
+    if (groupHooks.disband) groupHooks.disband(this);
+  }
+  void setPoint(GameObject* mover) {
+    if (groupHooks.setPoint) groupHooks.setPoint(this, mover);
+  }
+  void addToGUI(int32_t arg) {
+    if (groupHooks.addToGUI) groupHooks.addToGUI(this, arg);
+  }
+};

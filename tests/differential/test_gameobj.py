@@ -6,9 +6,10 @@ BigGameObject called through their vtables, the watchers and ObjectEvent.
 Objects of both classes with random fields (the original's image beside the port's object), then random calls of
 their virtual functions by slot, with random arguments: after each, the answer (ints, floats within a tolerance,
 pointers by which object they name, vectors and frames) and every field compared. What the functions reach of the
-world is stood in for on both sides and what they ask of it compared in order: the contacts (add, move, remove,
-update), the object map, the scenario map's lines of sight and fire (both points, and whether each object was out of
-the way meanwhile), createObject and the object list (kill), the salvage let go (destroy), the file written (write).
+world is stood in for on both sides and what they ask of it compared in order: the object map, the scenario map's lines of sight and fire (both points, and whether each object was out of
+the way meanwhile), createObject and the object list (kill), the salvage let go (destroy), the file written (write). The contacts are the real PotentialContactManager on both sides
+(contacts.py: 32 records in objectCache, made afresh each round), compared after each call field by field and record
+by record; a contact's updateStatus is given no team here (test_teams.py's, with the teams).
 Then the functions on a mission's map (Achilles, loaded on both sides as test_terrain.py loads it): the block and
 vertex under an object, relativePosition's walk to a point, clearLineOfFire and restoreLineOfFire on the tile's
 bits; onScreen against a camera; getCaptureBlocker on both sides' mech lists. Last the watchers (random watches,
@@ -29,31 +30,32 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from fastfiles import s32  # noqa: E402
 from original import finish  # noqa: E402
-from terrain import GAME_MAP, TURN, Fail, Terrains, bits, f32  # noqa: E402
+from contacts import Contacts  # noqa: E402
+from objtypes import OBJECT_CACHE  # noqa: E402
+from terrain import GAME_MAP, HEAP_CTOR, HEAP_INIT, TURN, Fail, Terrains, bits, f32  # noqa: E402
 
 VT_GAME, VT_BIG = 0x0077c6f0, 0x0077c520
 BIG_INIT = 0x0064eaa0
-CONTACT_ADD, CONTACT_MOVE, CONTACT_REMOVE, CONTACT_UPDATE = 0x00658900, 0x00658b50, 0x00658a80, 0x006586a0
 MAP_REMOVE, MAP_LOS, MAP_LOF, CREATE_OBJECT, DELETE = 0x006bb900, 0x006bac10, 0x006bae00, 0x0068dea0, 0x007602b2
 FIND_CAMERA, FILE_WRITE, FILE_WRITE_BYTE, FILE_WRITE_LONG = 0x006b12f0, 0x006467a0, 0x006464a0, 0x006465b0
 OW_WATCH, OW_REMOVE_ANY, OW_REMOVE, OW_RESTART = 0x00690c20, 0x00690c60, 0x00690cd0, 0x00690d20
 WATCHER_FREE, WATCHER_SET = 0x00690d50, 0x00690d70
 EVENT_INIT, EVENT_COMBAT = 0x0068e420, 0x0068e480
-CONTACT_MANAGER, OBJECT_MAP, OBJECT_LIST = 0x007dd0b0, 0x00807fe0, 0x007e3718
+OBJECT_MAP, OBJECT_LIST = 0x00807fe0, 0x007e3718
 CLAN_LIST, IS_LIST, CAPTURE_RANGE, CELL_ARRAY = 0x007e371c, 0x007e3720, 0x007dfe90, 0x007dd0dc
 CAMERA_LIST, OBJECT_WATCHERS, MPWU, WUPM, UNIT_X = 0x007f0948, 0x007e3740, 0x007a1c20, 0x007a1c1c, 0x007d8f30
 
 # The types' wrecks and explosions (kill's createObject: a type of each number in the port's type manager).
 WRECKS, BLASTS = (3, 17), (5, 22)
+CACHE_SIZE, CONTACTS = 0x100000, 32  # objectCache and its contact manager's records
 
 I32, U32, U64, F, P, S = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_float, ctypes.c_void_p, \
     ctypes.c_char_p
 PU64, PU8 = ctypes.POINTER(U64), ctypes.POINTER(ctypes.c_uint8)
 SIGNATURES = {
-    'probe_go_new': ([I32], P), 'probe_go_free': ([P], None), 'probe_go_set': ([P, S, PU64], None),
+    'probe_go_new': ([I32, U32], P), 'probe_go_free': ([P], None), 'probe_go_set': ([P, S, PU64], None),
     'probe_go_get': ([P, ctypes.c_char_p, PU64], None), 'probe_go_call': ([P, I32, PU64, PU64], I32),
     'probe_go_type_new': ([I32, I32, F, I32], P), 'probe_go_type_extent': ([P], F),
-    'probe_go_contact_new': ([S], P), 'probe_go_contact_get': ([P, ctypes.c_char_p], None),
     'probe_go_salvage_new': ([I32], P), 'probe_go_hooks': ([I32], None), 'probe_go_los_objects': ([P, P], None),
     'probe_go_log': ([PU64, I32], I32), 'probe_go_made': ([ctypes.POINTER(P), I32], I32),
     'probe_go_unhook': ([], None), 'probe_go_world': ([F, F, F, I32], None),
@@ -117,9 +119,8 @@ class Objects(Terrains):
         self.log, self.made_orig, self.deleted, self.written = [], [], [], bytearray()
         self.line_answer, self.los_objects, self.camera = 1, (None, None), 0
         self.found = self.shown = 0  # capture blockers found, objects on the screen
-        # The world's globals the functions read: the unit vectors, the managers (stood in for), the object list.
+        # The world's globals the functions read: the unit vectors, the object map (stood in for), the object list.
         o.write(UNIT_X, struct.pack('<12f', 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0))
-        o.u32(CONTACT_MANAGER, 0x0e000000)
         o.u32(OBJECT_MAP, 0x0e000100)
         self.queue = o.alloc(0x10)
         self.node = o.alloc(0x20)
@@ -127,16 +128,6 @@ class Objects(Terrains):
         o.u32(OBJECT_LIST, self.queue)
         o.u32(CAMERA_LIST, 0x0e000200)
 
-        def add(o):
-            c = o.alloc(0x20)
-            o.write(c, bytes(0x20))
-            o.write(c + 7, struct.pack('<b', s8(o.arg(2))))
-            self.log.append((1, o.arg(0), o.arg(1), s8(o.arg(2))))
-            return c
-        o.stub_function(CONTACT_ADD, add, 12)
-        o.stub_function(CONTACT_MOVE, lambda o: self.log.append((2, o.arg(0), o.arg(1), s8(o.arg(2)))), 12)
-        o.stub_function(CONTACT_REMOVE, lambda o: self.log.append((3, o.arg(0))), 4)
-        o.stub_function(CONTACT_UPDATE, lambda o: self.log.append((4, o.ecx, o.arg(0))), 4)
         o.stub_function(MAP_REMOVE, lambda o: self.log.append((5, o.arg(0))), 4)
         o.stub_function(MAP_LOS, lambda o: self.line(o, 6), 24)
         o.stub_function(MAP_LOF, lambda o: self.line(o, 7), 24)
@@ -148,6 +139,19 @@ class Objects(Terrains):
         o.stub_function(FILE_WRITE, lambda o: self.written.extend(o.read(o.arg(0), o.arg(1))) or o.arg(1), 8)
         o.stub_function(FILE_WRITE_BYTE, lambda o: self.written.append(o.arg(0) & 0xff) or 1, 4)
         o.stub_function(FILE_WRITE_LONG, lambda o: self.written.extend(struct.pack('<I', o.arg(0))) or 4, 4)
+        # objectCache after systemHeap on both sides, and the contact manager in it (the map's heaps come after).
+        self.cache_orig = o.alloc(0x40)
+        self.call(HEAP_CTOR, ecx=self.cache_orig)
+        address = self.next_reserve
+        a = self.call(HEAP_INIT, ecx=self.cache_orig, args=(CACHE_SIZE, 0))
+        self.cache_port = p.probe_heap_new()
+        self.check('objectCache init', a, p.probe_heap_init(self.cache_port, address, CACHE_SIZE, None))
+        o.u32(OBJECT_CACHE, self.cache_orig)
+        p.probe_set_heaps(self.sys_port, self.cache_port)
+        self.contacts = Contacts(self, CONTACTS, owner_of=lambda a: self.o2p.get(a))
+        self.pair_contacts()
+        self.after_setup = (self.next_reserve,)
+        self.system_heaps = self.system_heap_fields()
 
     # Stand-ins.
     def line(self, o, kind):
@@ -186,7 +190,7 @@ class Objects(Terrains):
         addr = o.alloc(0x200)
         o.write(addr, bytes(0x200))
         o.u32(addr, VT_BIG if big else VT_GAME)
-        port = p.probe_go_new(1 if big else 0)
+        port = p.probe_go_new(1 if big else 0, addr)
         self.pair(addr, port)
         self.big[addr] = big
         o.write(addr + 4, self.port_image(addr)[4:])
@@ -205,12 +209,22 @@ class Objects(Terrains):
         self.pair(addr, p.probe_go_type_new(destroyed, explosion, extent, alignment))
         return addr
 
-    def new_contact(self, rng):
-        raw = bytes(rng.randrange(256) for _ in range(0x11))
-        addr = self.o.alloc(0x20)
-        self.o.write(addr, raw)
-        self.pair(addr, self.probe.probe_go_contact_new(raw))
-        return addr
+    # Contacts: the manager's records (each original's paired with the port's), one added (owned by an object or no
+    # one) and its teams' views (+0x08 to +0x10) set at random.
+    def pair_contacts(self):
+        for i in range(self.contacts.count):
+            self.pair(*self.contacts.record(i))
+
+    def reset_contacts(self, what):
+        self.contacts.reset(what)
+        self.pair_contacts()
+
+    def new_contact(self, rng, owner=0):
+        a, c = self.contacts.add(rng.randrange(3), owner, self.o2p[owner] or None, rng.choice((1, 2, 3)))
+        if self.o2p.get(a) != c:
+            raise Fail(f'new contact: the original added {a:#x}, the port {c}')
+        self.contacts.write(a, 8, bytes(rng.randrange(3) for _ in range(9)))
+        return a
 
     def size(self, addr):
         return 0x84 if self.big[addr] else 0x38
@@ -361,15 +375,7 @@ class Objects(Terrains):
             raise Fail(f'{what}: the world asked {[e[0] for e in orig]} (original), {[e[0] for e in port]} (port)')
         for a, c in zip(orig, port):
             kind = a[0]
-            if kind in (1,):
-                c = (1, c[1], self.to_orig(c[2], what), s32(c[3]))
-            elif kind == 2:
-                c = (2, self.to_orig(c[1], what), c[2], s32(c[3]))
-            elif kind == 3:
-                c = (3, self.to_orig(c[1], what))
-            elif kind == 4:
-                c = (4, self.to_orig(c[1], what), self.to_orig(c[2], what))
-            elif kind == 5:
+            if kind == 5:
                 c = (5, self.to_orig(c[1], what))
             elif kind in (6, 7):
                 fa = [struct.unpack('<f', struct.pack('<I', x))[0] for x in a[1:7]]
@@ -402,6 +408,8 @@ class Objects(Terrains):
                     args.append(0)  # salvage: let go only by destroy, tested apart
                 elif slot in (0x158,):
                     args.append(rng.choice(objects + [0]))
+                elif slot == 0x88:
+                    args.append(0)  # updateContactStatus: no team (the teams are test_teams.py's)
                 else:
                     args.append(rng.choice(pool))
             elif k == 'v':
@@ -428,6 +436,7 @@ class Objects(Terrains):
         count = 0
         for r in range(rounds):
             for big in (False, True):
+                self.reset_contacts(f'round {r}')
                 types = [self.new_type(rng) for _ in range(2)]
                 contacts = [0, self.new_contact(rng)]
                 addr = self.new_object(big)
@@ -450,6 +459,7 @@ class Objects(Terrains):
                     self.vcall(addr, slot, self.random_args(rng, slot, addr, pool, types, contacts, objects), what)
                     self.compare_image(addr, f'{what} after slot {slot:#x}')
                     self.compare_log(f'{what} slot {slot:#x}')
+                    self.contacts.compare(f'{what} after slot {slot:#x}')
                     if self.asserts:
                         raise Fail(f'{what}: the original asserted {self.asserts}')
                     for t in types:
@@ -533,8 +543,9 @@ class Objects(Terrains):
         o, p = self.o, self.probe
         p.probe_go_hooks(1)
         for r in range(rounds):
+            self.reset_contacts(f'destroy {r}')
             addr = self.new_object(True)
-            self.random_image(rng, addr, [0, self.fake()], [self.new_type(rng)], [0, self.new_contact(rng)])
+            self.random_image(rng, addr, [0, self.fake()], [self.new_type(rng)], [0, self.new_contact(rng, addr)])
             n = rng.randrange(4)
             first = 0
             for _ in range(n):
@@ -556,6 +567,7 @@ class Objects(Terrains):
                 raise Fail(f'destroy {r}: the original let go {len(self.deleted)} of {n} salvage items')
             self.compare_log(f'destroy {r}')
             self.compare_image(addr, f'destroy {r}')
+            self.contacts.compare(f'destroy {r}')
         return rounds
 
     def writes(self, rng, rounds):
@@ -791,11 +803,6 @@ class Objects(Terrains):
             if orig != port:
                 raise Fail(f'ObjectEvent {r} op {op}: original {orig.hex()}, port {port.hex()}')
         return rounds
-
-
-def s8(v):
-    v &= 0xff
-    return v - 256 if v & 0x80 else v
 
 
 def main():

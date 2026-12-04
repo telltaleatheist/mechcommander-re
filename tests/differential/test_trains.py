@@ -17,12 +17,11 @@ destroy) and the manager's (CreateTrain, RemoveTrain, UpdateTrains); render pass
 extents' ellipses and the fires' sensor shapes with it). The cells under the cars are mined, flooded (0x2b) and
 given the mined overlays (0x38, 0x3a) at random. After each: the answer, every car's bytes (its name by its text,
 its train by its block), the manager's slots, every train reachable (its fields, its cars' places in order), the
-map's cells, what was put on objectList's first list, the hooks' log (contacts, the network's hit and mine chunks),
-the random seed; the heaps every 200 rounds. About every 40 trains the mission ends: TrainManager::destroy, every car
+map's cells, what was put on objectList's first list, the hooks' log (the network's hit and mine chunks), the contact
+manager's fields and records (contacts.py: the real one on both sides, made after startObjects), the random seed; the heaps every 200 rounds. About every 40 trains the mission ends: TrainManager::destroy, every car
 deleted, the heaps compared, a new manager.
 
-Stood in for on the original's side: the contacts (a block of the test's, the port's hook's beside it), the
-network's chunks (logged), stopDigitalSample (counted), LoadStringA (test_cloadstring.py's). Train::operator new and
+Stood in for on the original's side: the network's chunks (logged), stopDigitalSample (counted), LoadStringA (test_cloadstring.py's). Train::operator new and
 delete and the manager's free are watched, so that RemoveCar on a train freed (the port's FIX (A), docs/trains.md)
 answers -1 there too. Never asked, the original's crashes (docs/fixes.md): a car with no train or no place on the
 object map derailed, a bridge cell with no bridge on it, the manager full (64) when a car splits off, RemoveTrain at
@@ -42,8 +41,9 @@ from unicorn import UC_HOOK_CODE, UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EIP, UC_X86_REG_ESP  # noqa: E402
 
 import test_effects as fx  # noqa: E402
+from contacts import Contacts  # noqa: E402
 from fastfiles import s32  # noqa: E402
-from objtypes import FATAL_PACKETS  # noqa: E402
+from objtypes import FATAL_PACKETS, OBJECT_CACHE  # noqa: E402
 from original import exe_path, finish  # noqa: E402
 from terrain import Fail, bits, f32  # noqa: E402
 from test_cloadstring import LOADSTRINGA, table as string_table  # noqa: E402
@@ -67,7 +67,8 @@ ADD_CAR, REMOVE_CAR, RECALC, UPDATE, TONNAGE = 0x00699c20, 0x00699ea0, 0x00699fc
 MANAGER_NEW, MANAGER_DELETE, MANAGER_INIT, MANAGER_DESTROY = 0x0069c3a0, 0x0069c3c0, 0x0069c3e0, 0x0069c400
 CREATE_TRAIN, REMOVE_TRAIN, UPDATE_TRAINS, TRAIN_DESTROY = 0x0069c440, 0x0069c480, 0x0069c4e0, 0x00699230
 TRAIN_MANAGER, SCENARIO, DRAW_EXTENTS, MINE_HIT = 0x007e4958, 0x00809404, 0x007dd020, 0x00808fd8
-HIT_CHUNK, MINE_CHUNK, CONTACT_ADD, CONTACT_REMOVE = 0x00606040, 0x00605d10, 0x00658900, 0x00658a80
+HIT_CHUNK, MINE_CHUNK = 0x00606040, 0x00605d10
+CONTACTS = 1000  # the contact manager's records
 STOP_SAMPLE, SET_FLAG, ELLIPSE_ELEMENT, MAP_REMOVE = 0x0073abd0, 0x00644780, 0x007806cc, 0x006bb900
 VISIBLE_BITS, CLAN_VISIBLE_BITS, BLOCKS_SIDE = 0x00809ef8, 0x00809f00, 0x00809f10
 DIRECTIONS = (45, -45, 135, -135)
@@ -101,7 +102,7 @@ class Trains(Shots):
             fn.argtypes, fn.restype = args, res
         o = self.o
         self.log = []             # the original's stand-ins' log
-        self.contact_blocks = []  # the contacts the original's stand-in made, not yet paired
+        self.contacts = None      # the contact manager (after startObjects)
         self.live = set()         # the original's trains not freed (its operator new and delete watched)
         self.made = []            # trains made since last settled (their blocks)
         self.stops = 0
@@ -117,13 +118,6 @@ class Trains(Shots):
         o.stub_function(HIT_CHUNK, lambda o: log((9, o.arg(0), o.r32(o.arg(1) + 8), o.arg(2))), 12)
         o.stub_function(MINE_CHUNK, lambda o: log((8,) + tuple(o.arg(k) for k in range(5))), 20)
 
-        def contact_add(o):
-            block = o.alloc(0x14)
-            o.write(block, bytes(0x14))
-            self.contact_blocks.append(block)
-            return log((15, o.arg(0), o.arg(1), s32(o.arg(2) << 24) >> 24 & 0xffffffff), block)
-        o.stub_function(CONTACT_ADD, contact_add, 12)
-        o.stub_function(CONTACT_REMOVE, lambda o: log((20, o.arg(0))), 4)
         o.stub_function(MAP_REMOVE, lambda o: log((19, o.arg(0))), 4)
 
         def stop(o):
@@ -215,7 +209,7 @@ class Trains(Shots):
             return super().add_object(addr, port, what)
         self.pair(addr, port)
         self.kind[addr] = TRAIN
-        self.compare_log(what)  # (its contact made, paired)
+        self.compare_log(what)
         return TRAIN
 
     def port_image(self, addr):
@@ -484,6 +478,8 @@ class Trains(Shots):
     def heap_memory(self, what, oh, ph, masks=()):
         if oh == self.sys_orig:
             masks = list(masks) + self.train_masks()
+        if self.contacts and oh == self.o.r32(OBJECT_CACHE):
+            masks = list(masks) + self.taken(oh, [self.contacts.orig])  # (the manager's fields compared apart)
         super().heap_memory(what, oh, ph, masks)
 
     def settle_trains(self):
@@ -507,11 +503,7 @@ class Trains(Shots):
             self.counts[f'log {x[0]}'] = self.counts.get(f'log {x[0]}', 0) + 1
         got = []
         for e in port:
-            if e[0] == 15:
-                got.append((15, e[1], self.p2o.get(e[2], 0xbad), e[3] & 0xffffffff))
-                if self.contact_blocks:  # (the contact each side made, paired in order)
-                    self.pair(self.contact_blocks.pop(0), e[4])
-            elif e[0] in (19, 20):
+            if e[0] == 19:
                 got.append((e[0], self.p2o.get(e[1], 0xbad)))
             elif e[0] == 9:
                 got.append((9, self.p2o.get(e[1], 0xbad), e[2], e[3]))
@@ -519,6 +511,8 @@ class Trains(Shots):
                 got.append(e)
         self.check(f'{what}: the hooks\' log', [tuple(hex(v) for v in x) for x in orig],
                    [tuple(hex(v) for v in x) for x in got])
+        if self.contacts:
+            self.contacts.compare(what)
 
     def compare_all(self, what, cars=None):
         self.compare_fatals(what)
@@ -743,6 +737,9 @@ def main():
     t.known = {}
     try:
         kinds = t.start()
+        t.contacts = Contacts(t, CONTACTS, owner_of=lambda a: t.o2p.get(a))
+        for i in range(CONTACTS):
+            t.pair(*t.contacts.record(i))
         p.probe_tr_hooks()
         t.idents = sorted(i for i in kinds if kinds[i] == PACKET_KIND and i not in FATAL_PACKETS)
         eidents = {k: sorted(i for i in kinds if kinds[i] == fx.PACKET_KIND[k] and i not in FATAL_PACKETS)

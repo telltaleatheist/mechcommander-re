@@ -10,6 +10,7 @@
 #include "Camera/camera.h"
 #include "Camera/camlist.h"
 #include "Lib/File.h"
+#include "Lib/Heap.h"
 #include "Object/gameobj.h"
 #include "Object/objevnt.h"
 #include "Object/objque.h"
@@ -60,14 +61,18 @@ int32_t goCameraAdded = 0;
 
 // ---- Objects
 
-// A GameObject (kind 0) or a BigGameObject (1), in ordinary memory (the tests make no objectCache), init() run.
-PROBE GameObject* probe_go_new(int32_t kind) {
-  GameObject* o = kind == 0 ? static_cast<GameObject*>(::new GameObject) : ::new BigGameObject;
+// A GameObject (kind 0) or a BigGameObject (1), in ordinary memory, init() run. Its block (BaseObject::blockOf, the
+// heapObjectNew header) is the original's object's address, so a contact names it as the original's does.
+PROBE GameObject* probe_go_new(int32_t kind, uint32_t block) {
+  const size_t size = kind == 0 ? sizeof(GameObject) : sizeof(BigGameObject);
+  auto* raw = static_cast<uint8_t*>(std::calloc(1, 16 + size));
+  std::memcpy(raw, &block, 4);
+  GameObject* o = kind == 0 ? static_cast<GameObject*>(::new (raw + 16) GameObject) : ::new (raw + 16) BigGameObject;
   o->init();
   return o;
 }
 // Let go without destroy (the hooks and managers are the test's), the memory with it.
-PROBE void probe_go_free(GameObject* o) { ::operator delete(static_cast<void*>(o)); }
+PROBE void probe_go_free(GameObject* o) { heapObjectAbandon(o); }
 
 // The pointer fields, in order: objectType, objPosition, team, potentialContact, collisionFreeFrom, salvage.
 // The object's image in the original's layout (0x84 bytes; a GameObject's first 0x38); its pointers apart.
@@ -290,15 +295,6 @@ PROBE ObjectType* probe_go_type_new(int32_t destroyed, int32_t explosion, float 
 PROBE float probe_go_type_extent(ObjectType* t) { return t->extentRadius; }
 PROBE void probe_go_type_free(ObjectType* t) { ::operator delete(static_cast<void*>(t)); }
 
-// A contact: its 0x11 bytes as the original's.
-PROBE _PotentialContact* probe_go_contact_new(const uint8_t* bytes) {
-  auto* c = new _PotentialContact;
-  std::memcpy(c, bytes, sizeof *c);
-  return c;
-}
-PROBE void probe_go_contact_get(const _PotentialContact* c, uint8_t* bytes) { std::memcpy(bytes, c, sizeof *c); }
-PROBE void probe_go_contact_free(_PotentialContact* c) { delete c; }
-
 // A salvage list of n items (each let go by BigGameObject::destroy).
 PROBE SalvageItem* probe_go_salvage_new(int32_t n) {
   SalvageItem* first = nullptr;
@@ -311,8 +307,7 @@ PROBE SalvageItem* probe_go_salvage_new(int32_t n) {
   return first;
 }
 
-// The hooks, each logging what it is given (kind 1 add contact, 2 move, 3 remove, 4 update status, 5 remove from
-// the map, 6 line of sight, 7 line of fire, 8 add to the object list, 9 create; the lines of sight log both points
+// The hooks, each logging what it is given (kind 5 remove from the map, 6 line of sight, 7 line of fire, 8 add to the object list, 9 create; the lines of sight log both points
 // and the objects' use-me flags as they were at the call), answering goLineAnswer and the next created object.
 std::vector<GameObject*> goMade;
 GameObject* goLosA = nullptr;
@@ -321,19 +316,6 @@ PROBE void probe_go_hooks(int32_t lineAnswer) {
   goLog.clear();
   goLineAnswer = lineAnswer;
   gameObjectHooks = GameObjectHooks{};
-  gameObjectHooks.addContact = [](uint32_t side, BigGameObject* object, int8_t level) -> _PotentialContact* {
-    log({1, side, reinterpret_cast<uint64_t>(object), uint64_t(int64_t(level))});
-    auto* c = new _PotentialContact;
-    c->level = level;
-    return c;
-  };
-  gameObjectHooks.moveContact = [](_PotentialContact* c, uint32_t side, int8_t level) {
-    log({2, reinterpret_cast<uint64_t>(c), side, uint64_t(int64_t(level))});
-  };
-  gameObjectHooks.removeContact = [](_PotentialContact* c) { log({3, reinterpret_cast<uint64_t>(c)}); };
-  gameObjectHooks.updateContactStatus = [](_PotentialContact* c, Team* t) {
-    log({4, reinterpret_cast<uint64_t>(c), reinterpret_cast<uint64_t>(t)});
-  };
   gameObjectHooks.removeFromObjectMap = [](GameObject* o) { log({5, reinterpret_cast<uint64_t>(o)}); };
   auto line = [](uint64_t kind, vector_3d f, vector_3d t) {
     log({kind, bits(f.x), bits(f.y), bits(f.z), bits(t.x), bits(t.y), bits(t.z),

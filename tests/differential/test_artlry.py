@@ -7,7 +7,8 @@ their functions called at random in a world stood in for.
 First startObjects (objectTypeManager, objectList and the watchers all made by it), then createObject for every
 packet of OBJECT2.PAK of kind 12 (artillery) and 19 (camera drone), each twice, and -1: compared the object's block in
 objectCache, every byte of the original's object (its pointers by what they name), NextIdNumber, the Fatal reports,
-what it asked of the world (a drone's contact), and every heap byte for byte (systemHeap, the sprite manager's, the
+the contact manager's fields and records (contacts.py: the real one on both sides, made after startObjects in
+objectCache), and every heap byte for byte (systemHeap, the sprite manager's, the
 appearances', the types' and the objects', less the original's objects: the port's live beside their blocks).
 
 Then `rounds` random calls on those objects, on fresh ones now and then (a strike called in by CallArtillery, a drone
@@ -18,7 +19,7 @@ explosion where the object is), findNextTargetTile, getFrame, CallArtillery and
 ArtilleryChunk's build, pack, unpack and equalTo. The world each call reaches is random (the frame's length, the clock,
 the map's mines, multiplayer and the server, the commanders and their strikes left, the drones launched) and stood in
 for on both sides: what each call asks of it compared in order (the sensors, the commanders' teams, the interface's
-buttons, the multiplayer chunks, the map's cells' positions, the object map, the contacts). The explosions
+buttons, the multiplayer chunks, the map's cells' positions, the object map) and the contacts. The explosions
 (CreateExplosion, ObjectType::createExplosion) and the collision system (detectStaticCollision, a fresh one, its
 fields 0) are the real ones on both sides. The explosions are strikes and drones: each type's explosion and
 MineExplosion are drawn at random from -1 and the artillery and drone packets (the explosions themselves are
@@ -45,6 +46,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from unicorn import UC_HOOK_CODE, UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 
+from contacts import Contacts  # noqa: E402
 from fastfiles import s32  # noqa: E402
 from objtypes import (OBJECT_CACHE, OBJECT_TYPE_MANAGER, TYPE_CACHE, DATA_HEAP, LIST_HEAP, SHAPE_HEAP,  # noqa: E402
                       GameEnded, ObjectTypes, packet_kinds)
@@ -59,8 +61,8 @@ QUEUE_NODE_CTOR, QUEUE_ADD_LIST, QUEUE_ADD_NODE = 0x0068e220, 0x0068e260, 0x0067
 SENSOR_NEW, SENSOR_FREE, SENSOR_TEAM, SENSOR_RANGE = 0x006598e0, 0x00659930, 0x00658f10, 0x00658da0
 MAP_CELL_POS, COLLISION_SYSTEM, DETECT_STATIC, CHECK_EXTENTS = 0x006b93f0, 0x007dd05c, 0x006577e0, 0x00657d50
 MAP_ADD, MAP_UPDATE, MINE_CHUNK, ART_CHUNK, HIT_CHUNK = 0x006bb4d0, 0x006bb5f0, 0x00605d10, 0x00605c80, 0x00606040
-CONTACT_ADD, MARK_SEEN = 0x00658900, 0x0073c600
-MAP_REMOVE, CONTACT_REMOVE = 0x006bb900, 0x00658a80
+MARK_SEEN, MAP_REMOVE = 0x0073c600, 0x006bb900
+CONTACTS = 1000  # the contact manager's records
 # The globals.
 NEXT_ID, OBJECT_LIST, WATCHERS = 0x007928dc, 0x007e3718, 0x007e3740
 FRAME_LENGTH, SCENARIO_TIME, TURN, WUPM, MPWU = 0x00794730, 0x007f09c4, 0x007f09c0, 0x007a1c1c, 0x007a1c20
@@ -103,7 +105,7 @@ PADDING = {ART: (0x5d, 0x5e, 0x5f), DRONE: (0x5d, 0x5e, 0x5f, 0x86, 0x87)}
 # original's copied to the port's.
 UNSET = {ART: tuple(range(0x94, 0xa4)) + tuple(range(0xc0, 0xcc)), DRONE: ()}
 # Each logged call's words that are pointers (by kind).
-LOG_POINTERS = {2: (1,), 3: (1, 2), 4: (1,), 9: (1,), 13: (1,), 14: (1,), 15: (2,), 19: (1,), 20: (1,)}
+LOG_POINTERS = {2: (1,), 3: (1, 2), 4: (1,), 9: (1,), 13: (1,), 14: (1,), 19: (1,)}
 
 # The map: 6 blocks of 20 vertices a side, 128 meters a vertex.
 BLOCKS, VBS = 6, 20
@@ -153,6 +155,7 @@ class Artillery(ObjectTypes):
         self.o2p, self.p2o = {0: 0}, {0: 0}
         self.kind = {}            # each object's class, by its original address
         self.log = []
+        self.contacts = None      # the contact manager (after startObjects)
         self.orig_sensors = []
         self.port_sensors = 0     # the sensors paired so far
         self.freed_sensors = set()
@@ -198,11 +201,8 @@ class Artillery(ObjectTypes):
         o.uc.hook_add(UC_HOOK_CODE, counter(1), begin=CHECK_EXTENTS, end=CHECK_EXTENTS)
         o.stub_function(MAP_ADD, self.map_add, 4)
         o.stub_function(MAP_UPDATE, lambda o: self.log.append((14, o.arg(0), o.arg(1))), 8)
-        o.stub_function(CONTACT_ADD, lambda o: self.log.append((15, o.arg(0), o.arg(1), s32(o.arg(2) << 24) >> 24
-                                                                & 0xffffffff)), 12)
 
         o.stub_function(MAP_REMOVE, lambda o: self.log.append((19, o.arg(0))), 4)
-        o.stub_function(CONTACT_REMOVE, lambda o: self.log.append((20, o.arg(0))), 4)
         o.stub_function(MARK_SEEN, lambda o: self.log.append(
             (18,) + struct.unpack('<3I', o.read(o.arg(0), 12)) + struct.unpack('<3I', o.read(o.arg(1), 12)) +
             (o.arg(2), o.arg(3), o.arg(4) & 0xff)), 20)
@@ -305,6 +305,8 @@ class Artillery(ObjectTypes):
                 if a != c:
                     raise Fail(f'{what}: call {i} of {len(orig)}/{len(port)}: original {a}, port {c} (all: original {orig}, port {port})')
             raise Fail(f'{what}: the calls: original {len(orig)} {orig[-3:]}, port {len(port)} {port[-3:]}')
+        if self.contacts:
+            self.contacts.compare(what)
         return len(orig)
 
     # The objects.
@@ -497,8 +499,9 @@ class Artillery(ObjectTypes):
         self.heap_memory(f'{what}: the types\' heap', th, p.probe_otm_type_heap(),
                          self.taken(th, self.object_blocks()) + self.free_blocks(th))
         self.compare_user_heap(f'{what}: the objects\' heap', oh, p.probe_otm_object_heap())
+        managers = [self.contacts.orig] if self.contacts else []  # (its fields compared apart)
         self.heap_memory(f'{what}: the objects\' heap', oh, p.probe_otm_object_heap(),
-                         self.taken(oh, list(alive)) + self.free_blocks(oh))
+                         self.taken(oh, list(alive) + managers) + self.free_blocks(oh))
 
     # Calls on both sides.
     def create(self, ident, what):
@@ -643,6 +646,9 @@ def main():
         if a != 0:
             raise Fail(f'startObjects failed on both sides ({a:#x})')
         t.otm = o.r32(OBJECT_TYPE_MANAGER)
+        t.contacts = Contacts(t, CONTACTS, owner_of=lambda a: t.o2p.get(a))
+        for i in range(CONTACTS):
+            t.pair(*t.contacts.record(i))
         out = (U64 * 2)()
         p.probe_art_first_list(out)
         first = o.r32(o.r32(OBJECT_LIST))

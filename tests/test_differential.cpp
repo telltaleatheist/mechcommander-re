@@ -126,3 +126,4 @@ TEST(diff_artlry) { EXPECT(run_script("test_artlry.py")); }
 TEST(diff_effects) { EXPECT(run_script("test_effects.py")); }
 TEST(diff_shots) { EXPECT(run_script("test_shots.py")); }
 TEST(diff_trains) { EXPECT(run_script("test_trains.py")); }
+TEST(diff_teams) { EXPECT(run_script("test_teams.py")); }

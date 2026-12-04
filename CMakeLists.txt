@@ -93,6 +93,8 @@ add_library(mcgcore STATIC
   src/Object/bridge.cpp
   src/Object/bullet.cpp
   src/Object/collsn.cpp
+  src/Object/comndr.cpp
+  src/Object/contact.cpp
   src/Object/control.cpp
   src/Object/debris.cpp
   src/Object/dyn.cpp
@@ -108,6 +110,7 @@ add_library(mcgcore STATIC
   src/Object/cmponent.cpp
   src/Object/wchunk.cpp
   src/Object/gate.cpp
+  src/Object/group.cpp
   src/Object/gvehdyn.cpp
   src/Object/gvehctrl.cpp
   src/Object/gvehicl.cpp
@@ -127,6 +130,7 @@ add_library(mcgcore STATIC
   src/Object/smokmgr.cpp
   src/Object/tbldng.cpp
   src/Object/terrobj.cpp
+  src/Object/team.cpp
   src/Object/train.cpp
   src/Object/tree.cpp
   src/Object/turret.cpp
@@ -238,6 +242,7 @@ add_executable(mcgtests
   tests/test_effects_bounds.cpp
   tests/test_shots_bounds.cpp
   tests/test_trains_bounds.cpp
+  tests/test_teams_bounds.cpp
   tests/test_vfx_font_bounds.cpp
   tests/test_picture_bounds.cpp
   tests/test_shape_bounds.cpp
@@ -259,7 +264,7 @@ add_test(NAME mcgtests COMMAND mcgtests)
 
 # The differential tests (tests/differential, docs/testing.md): the original exe's functions run in the Unicorn
 # emulator beside the port, reached through this C interface.
-add_library(mcgprobe SHARED tests/probe.cpp tests/probe_abl.cpp tests/probe_objtype.cpp tests/probe_gameobj.cpp tests/probe_wchunk.cpp tests/probe_objque.cpp tests/probe_control.cpp tests/probe_cmponent.cpp tests/probe_artlry.cpp tests/probe_ablgame.cpp tests/probe_move.cpp tests/probe_collsn.cpp tests/probe_effects.cpp tests/probe_shots.cpp tests/probe_trains.cpp)
+add_library(mcgprobe SHARED tests/probe.cpp tests/probe_abl.cpp tests/probe_objtype.cpp tests/probe_gameobj.cpp tests/probe_wchunk.cpp tests/probe_objque.cpp tests/probe_control.cpp tests/probe_cmponent.cpp tests/probe_artlry.cpp tests/probe_ablgame.cpp tests/probe_move.cpp tests/probe_collsn.cpp tests/probe_effects.cpp tests/probe_shots.cpp tests/probe_trains.cpp tests/probe_teams.cpp)
 target_link_libraries(mcgprobe PRIVATE mcgcore)
 
 # One TEST per differential script, so they run through the test ledger like the rest. They need the player's

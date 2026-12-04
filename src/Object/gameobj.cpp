@@ -570,7 +570,8 @@ void BigGameObject::destroy() {
     delete salvage;
     salvage = next;
   }
-  if (potentialContact != nullptr && gameObjectHooks.removeContact) gameObjectHooks.removeContact(potentialContact);
+  // FIX (A): no contact manager (only in tests; the original calls through address 0).
+  if (potentialContact != nullptr && potentialContactManager != nullptr) potentialContactManager->remove(potentialContact);
   if (objPosition != nullptr && gameObjectHooks.removeFromObjectMap) gameObjectHooks.removeFromObjectMap(this);
 }
 
@@ -650,14 +651,13 @@ int32_t BigGameObject::isPotentialContact() { return potentialContact != nullptr
 void BigGameObject::setPotentialContact(int32_t level) {
   const uint32_t side = alignment == -1 ? 1u : (alignment != 1 ? 2u : 0u);
   if (level != 0) {
-    if (potentialContact == nullptr) {
-      if (gameObjectHooks.addContact) potentialContact = gameObjectHooks.addContact(side, this, int8_t(level));
-    } else if (gameObjectHooks.moveContact) {
-      gameObjectHooks.moveContact(potentialContact, side, int8_t(level));
-    }
+    // FIX (A): no contact manager (only in tests; the original calls through address 0): no contact.
+    if (potentialContactManager == nullptr) return;
+    if (potentialContact == nullptr) potentialContact = potentialContactManager->add(int32_t(side), this, int8_t(level));
+    else potentialContactManager->move(potentialContact, int32_t(side), int8_t(level));
     return;
   }
-  if (gameObjectHooks.removeContact) gameObjectHooks.removeContact(potentialContact);
+  if (potentialContactManager != nullptr) potentialContactManager->remove(potentialContact);  // FIX (A) as above
   potentialContact = nullptr;
 }
 
@@ -666,8 +666,7 @@ _PotentialContact* BigGameObject::getPotentialContact() { return potentialContac
 
 // MCX.EXE 2.99.7.2601 @ 0x00665200 ?updateContactStatus@BigGameObject@@UAEXPAVTeam@@@Z (BigGameObject::updateContactStatus)
 void BigGameObject::updateContactStatus(Team* forTeam) {
-  if (potentialContact != nullptr && gameObjectHooks.updateContactStatus)
-    gameObjectHooks.updateContactStatus(potentialContact, forTeam);
+  if (potentialContact != nullptr) potentialContact->updateStatus(forTeam);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00665260 ?setContactTagged@BigGameObject@@UAEXJH@Z (BigGameObject::setContactTagged)

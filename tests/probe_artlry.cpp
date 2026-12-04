@@ -287,12 +287,7 @@ PROBE void probe_art_hooks() {
   weaponChunkHooks.isMultiplayer = []() -> int32_t { return arMultiplayer; };
   weaponChunkHooks.isServer = []() -> int32_t { return arServer; };
   gameObjectHooks = GameObjectHooks{};
-  gameObjectHooks.addContact = [](uint32_t side, BigGameObject* o, int8_t level) -> _PotentialContact* {
-    log({15, side, ptr(o), uint64_t(int64_t(level))});
-    return nullptr;
-  };
   gameObjectHooks.removeFromObjectMap = [](GameObject* o) { log({19, ptr(o)}); };
-  gameObjectHooks.removeContact = [](_PotentialContact* c) { log({20, ptr(c)}); };
   collisionSystem = &arCollisions;
 }
 PROBE void probe_art_unhook() {

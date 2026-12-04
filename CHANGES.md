@@ -39,5 +39,9 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   the map, memory full) would have crashed the game; the rebuild carries on without the step that crashed
   (`docs/trains.md`).
 - An object with no type by a train's track would have hung the game; the rebuild steps past it.
+- A side that sees or senses more units than its lists hold, a unit sorting more than 200 contacts, a unit backing
+  off from more than 100 of its side, a modded sensor or ECM that isn't in the component table, and a mission with
+  more units than its contact or sensor tables hold would have written past the game's memory or crashed; the
+  rebuild leaves out what doesn't fit (`docs/teams.md`).
 - The fixes that change play can be turned off to hear the game as it shipped: `bugfixes = 0` in `mcg.cfg` (the
   rebuild's settings file, in its write folder), or `--original` on the command line.

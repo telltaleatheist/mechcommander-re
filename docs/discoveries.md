@@ -1141,3 +1141,26 @@ much for a diagonal step, so squares can grow dearer for the rest of that search
 The short-range search steers around mechs standing still: each makes its square cost 20000 more, as good as a
 wall. On a bridge an Inner Sphere mech adds only 3333 and a Clan mech nothing, so units can still path through
 the squares mechs stand on there.
+
+## Sight, sensors and ECM
+
+- A side sees a unit when the unit's map tile, or one of the three tiles below and to its right, is in the side's
+  sight. Units the side can't see but its sensors find show as sensor contacts.
+- Sensors look again every 4 seconds. Between looks, each side checks at most three of its sensors' lists each frame.
+- A sensor has a full range and two shorter ones, set by its pilot's sensor skill (the game's table is named for
+  moving): the better the pilot, the less range is lost. When the range in use changes, the sensor eases to the new
+  one over six turns.
+- Only ECM weakens enemy sensors. The game keeps jammers too, but their jamming figure is their range, which is never
+  below 1, so they change nothing.
+- An enemy ECM weakens a sensor when the sensor's unit is within the ECM's range. Only the first working ECM in range
+  counts, not the strongest.
+- A Clan sensor is weakened by whichever of the Inner Sphere and the allies jams harder. An Inner Sphere or allied
+  sensor is weakened only by the Clans.
+- A unit carrying a working ECM keeps destroyed enemies on its sensors.
+- A side keeps at most 500 units in sight, but checks its sensor list's count instead of its sight list's. A side
+  that sees more than 500 units at once loses track of its sight list.
+- When a unit looks for a way to back off from its side's units, it scales each one's push by the last unit in range,
+  not the farthest, because it compares distances with list positions.
+- With cheats on, two keys shut down or destroy whatever the player's pilots last targeted.
+- The sensor manager never frees its sensors at the end of a mission: their memory stays and their count keeps
+  rising from mission to mission.

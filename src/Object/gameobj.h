@@ -11,6 +11,7 @@
 #include <new>
 
 #include "Lib/cvmath.h"
+#include "Object/contact.h"
 #include "Object/objque.h"
 #include "ai/move.h"
 
@@ -29,15 +30,6 @@ struct frame_of_ref {
   vector_3d k;  // +0x18
 };
 
-// A contact the teams may see (Contact.obj's, a later story's): the bytes the objects read and write.
-struct _PotentialContact {
-  uint8_t field00[7] = {};
-  int8_t level = 0;              // +0x07 what setPotentialContact was given (setAlignment passes it on)
-  uint8_t contactType[3] = {};   // +0x08 a team's view of it (getContactType)
-  uint8_t contactCount[3] = {};  // +0x0b how many of a team's see it (getContactCount)
-  uint8_t tagged[3] = {};        // +0x0e a team's tag on it (setContactTagged)
-};
-
 // The salvage an object leaves: a list (each item's next at +4), its items let go with the object.
 // (MC1-66's setsalvage makes them: its two numbers in the first two bytes; nothing reads the other two.)
 struct SalvageItem {
@@ -50,15 +42,9 @@ struct SalvageItem {
 // A mover's weight class (getMechClass): 0 not a mech, then light, medium, heavy, assault.
 enum MechClass : int32_t { MECH_CLASS_NONE = 0, MECH_CLASS_LIGHT, MECH_CLASS_MEDIUM, MECH_CLASS_HEAVY, MECH_CLASS_ASSAULT };
 
-// The parts the objects reach that are later stories' (the contacts, the object map, the scenario map's sight lines,
+// The parts the objects reach that are later stories' (the object map, the scenario map's sight lines,
 // the movers): hooks until then. Unset, each answers as a world without them would.
 struct GameObjectHooks {
-  // PotentialContactManager's add, move and remove (Contact.obj).
-  _PotentialContact* (*addContact)(uint32_t side, class BigGameObject* object, int8_t level) = nullptr;
-  void (*moveContact)(_PotentialContact* contact, uint32_t side, int8_t level) = nullptr;
-  void (*removeContact)(_PotentialContact* contact) = nullptr;
-  // _PotentialContact::updateStatus for a team.
-  void (*updateContactStatus)(_PotentialContact* contact, Team* team) = nullptr;
   // ObjectMap::removeObject on GameObjectMap.
   void (*removeFromObjectMap)(class GameObject* object) = nullptr;
   // ScenarioMap::lineOfSight and lineOfFire on GameMap, from one point to another: 1 when clear (unset: 1).

@@ -66,7 +66,6 @@ void log(std::initializer_list<uint64_t> words) {
 int32_t trMultiplayer = 0, trServer = 0;
 ScenarioStandIn trScenario;
 uint8_t trShapes[5][16];
-std::vector<_PotentialContact*> trContacts;
 
 // A block of systemHeap's (a car's name), its 32-bit address.
 uint32_t systemBlock(const void* p) { return p != nullptr ? systemHeap->addressOf(p) : 0; }
@@ -325,13 +324,6 @@ PROBE void probe_tr_hooks() {
     log({8, uint32_t(r), uint32_t(c), uint32_t(s), uint32_t(n), uint32_t(k)});
   };
   gameObjectHooks = GameObjectHooks{};
-  gameObjectHooks.addContact = [](uint32_t side, BigGameObject* o, int8_t level) -> _PotentialContact* {
-    auto* contact = new _PotentialContact;
-    trContacts.push_back(contact);
-    log({15, side, ptr(o), uint64_t(int64_t(level)), ptr(contact)});
-    return contact;
-  };
-  gameObjectHooks.removeContact = [](_PotentialContact* c) { log({20, ptr(c)}); };
   gameObjectHooks.removeFromObjectMap = [](GameObject* o) { log({19, ptr(o)}); };
 }
 PROBE void probe_tr_unhook() {
@@ -341,8 +333,6 @@ PROBE void probe_tr_unhook() {
   weaponChunkHooks.isServer = nullptr;
   events.scenario = nullptr;
   drawExtents = 0;
-  for (_PotentialContact* c : trContacts) delete c;
-  trContacts.clear();
 }
 // The log since last read: each entry its length, then its words. Returns the words.
 PROBE int32_t probe_tr_log(uint64_t* out, int32_t n) {
