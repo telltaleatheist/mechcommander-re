@@ -91,6 +91,15 @@ BaseObject* findObjectFromPos(float x, float y);
 extern ObjectQueue* objectList;               // 0x007e3718 every object in the mission, block by block
 extern ObjectQueueNode* clanMechList;         // 0x007e371c the Clan's mechs
 extern ObjectQueueNode* innerSphereMechList;  // 0x007e3720 the Inner Sphere's
+extern ObjectQueueNode* iconList;             // 0x007e3724 ICONS
+extern ObjectQueueNode* weaponList;           // 0x007e3728 WEAPON
+// The first lists' names (startObjects): "DEFAULT", "CLANMEC" (seven letters, the longest a name keeps), "ISMECH",
+// "ICONS", "WEAPON".
+extern char DEFAULT_LIST_ID[8];   // 0x007928a4
+extern char CLANMECH_LIST_ID[8];  // 0x007928ac
+extern char ISMECH_LIST_ID[8];    // 0x007928b4
+extern char ICON_LIST_ID[8];      // 0x007928bc
+extern char WEAPON_LIST_ID[8];    // 0x007928c4
 // The movers by part id less 0x200 (ids 0x200 to 0xfff): Mover.obj's, here until the movers are ported.
 extern BaseObject* MoverRoster[0xe00];  // 0x007dfec0
 // Scenario.obj's switches (gamesys.fit, a later story's): update and draw the objects and the terrain objects.

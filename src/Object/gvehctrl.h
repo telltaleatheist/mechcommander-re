@@ -19,5 +19,5 @@ class GroundVehicleControlData : public ControlData {
   void reset() override;
   int32_t brake() override;
   // MCX.EXE 2.99.7.2601 @ 0x0066ab50 ?getControlDataClass@GroundVehicleControlData@@UAEKXZ (GroundVehicleControlData::getControlDataClass)
-  virtual uint32_t getControlDataClass() { return 2; }
+  uint32_t getControlDataClass() override { return 2; }
 };

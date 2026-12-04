@@ -206,12 +206,34 @@ A part id is `0x1000 + (block * 400 + vertex) * 8` plus how many objects stood a
 Fields of classes not ported yet are written through `objectBlockHooks` (`setClassField`, and `classSetup` for a
 class's own setup of a damaged object), and the turret roster through `addToTurretRoster`.
 
+## Starting and ending the objects
+
+`src/Object/object.*` (`L:\mcx\Object\Object.cpp`). `startObjects(file, typeHeap, objectHeap, maxWatchers)`
+(0x0068df00) makes, each only when it isn't there yet: `objectTypeManager` (`ObjectTypeManager::init` with the
+file and the two heap sizes; its error is returned), `objectList` with its first five lists in this order, DEFAULT
+(its head and tail), CLANMEC (`clanMechList`), ISMECH (`innerSphereMechList`), ICONS (`iconList`, 0x007e3724) and
+WEAPON (`weaponList`, 0x007e3728), and `objectWatchers` (`init`, which always takes 200). A type heap under 0x180000
+is raised, but to 0x17ffff, one byte short of the floor it tests.
+
+`endObjects` (0x0068e320) destroys (deleting their objects) and deletes every list on `objectList`, twice over (the
+second pass finds none), deletes the queue, frees and deletes the watchers, and clears `clanMechList`,
+`innerSphereMechList` and `iconList`. `weaponList` is left pointing at its deleted list; a second `startObjects`
+sets it again before anything reads it.
+
+`destroyObject` (0x0068dec0) kills the object (GameObject +0x14) and, when kill answers 0xbeaddead, takes it off
+the first list on `objectList` that holds it, which deletes it. `createObject(n)` (0x0068dea0) is
+`objectTypeManager->get(n)`, none for a negative n.
+
 ## Tests
 
 `diff_objque` (`tests/differential/test_objque.py`, probe `tests/probe_objque.cpp`): stand-in objects whose
 virtual functions log each call, on random lists, with random calls of every queue function compared after each
 (answer, calls in order, every list and object link); then `ObjectBlockManager` on every map on the disc, with
-`createObject` stood in for, compared on its calls, lists, objects' fields, `vertexList` and heap. About 2.5 minutes.
+`createObject` stood in for, compared on its calls, lists, objects' fields, `vertexList` and heap. Last
+`startObjects` (with `objectTypeManager` already made: its `init` is `diff_objtypes`'), objects added to its lists,
+`destroyObject` on some and `endObjects`, compared on the answers, the calls, the lists, the named lists, the
+watchers and `systemHeap`. About 3 minutes. `createObject` isn't run against the original: `get` ends in the type's
+`createInstance`, and the classes it makes (mechs, vehicles, buildings) come with later stories.
 
 # Weapon chunks
 
@@ -255,3 +277,59 @@ fire chunk and hit chunk functions (in and out of range, NaN, angles on the quar
 comparing the images, the answers, the asserts and Fatals, the missile questions and each dump's file and text.
 A target point's height is compared within a tolerance: the original prints the ground's height unrounded from the
 x87, the port's is a float.
+
+# How units are driven
+
+A mover (a mech, ground vehicle or elemental) has a `Control` (+0x1c8) that writes its orders each frame
+(`ControlData`, the control's +8), and a `Dynamics` that turns the orders into turning and speed. The movers and
+their pilots come with later stories, so what these reach of them (the mover's own fields and virtual functions,
+the pilot's fields, `mainDecisionTree` and `checkAlarms`) goes through `moverHooks` (`src/Object/control.h`), at
+the original's offsets.
+
+## Control
+
+`src/Object/control.*`, `aictrl.*`, `netctrl.*`, `plyrctrl.*`, `mechctrl.*`, `gvehctrl.*`, `elemctrl.*`.
+
+- **The orders.** `MechControlData` (0x28 bytes), `GroundVehicleControlData` (0x18) and `ElementalControlData`
+  (0x14), each with `init`, `destroy`, `reset` (all orders cleared), `brake` and its class number (1, 2, 3). Their
+  orders are signed bytes: a turn of 64 is the full rate. The base class's own `init`, `destroy` and `reset`
+  (0x00659a40, 0x00659a30, 0x00659a50) are in no vtable: never called; preserved.
+- **The AI's controls** (`MechAIControl`, `GroundVehicleAIControl`, `ElementalAIControl`): the orders cleared; for
+  a mech that's awake, a pending flag at +0x8d0 or +0x8d4 becomes order +0x14 or +0x18. Then the mover's update
+  (+0x1f8), and when it isn't disabled and its pilot's +0x2c is not 6 or more (a NaN counts as fit, from the
+  x87 compare), and for a mech the pilot's state isn't 3, 5 or 6: `mainDecisionTree`, then the mover's +0x234.
+  An unfit one still calls +0x234 when its +0x17c or +0x184 is set.
+- **The network's** (`MechNetControl`, `GroundVehicleNetControl`): the same with +0x244, +0x248 and +0x24c (each
+  given 1) in place of +0x1f8, `checkAlarms` in place of `mainDecisionTree` and +0x370 in place of +0x234.
+- **The player's** (`PlayerControl`, 0x00690dd0): a debugging control that reads the last key down
+  (`events.keySetting`) as an order, nothing in the first two turns, the key used up either way. The keys are in
+  docs/discoveries.md. Each unit's `setControl` (0x0065bf00, 0x0066a970, 0x00676eb0) can make one for its kind of
+  control; which units are given it is for the units' stories to read.
+
+## Dynamics
+
+`src/Object/dyn.*`, `mechdyn.*`, `gvehdyn.*`, `elemdyn.*`. Each type reads its block of the unit's file and makes
+its dynamics (`createInstance`, from `objectCache`). `update` runs each frame:
+
+- **A mech** (0x00683980): the torso and both arms turn by order x the type's rate x the frame, kept within the
+  type's yaw, then the body turns (the frame's rotation). Nothing turns while the actor's +0x178 is set, the body
+  not while +0x174 is. The orders' gesture goal goes to the actor.
+- **A ground vehicle** (0x00668de0): the turret turns within the type's yaw, the body turns, and the speed steps
+  toward the throttle's share of the top speed (or `gvWalkSpeed`, 0x007de51c), one frame of acceleration at a time.
+- **An elemental** (0x0065a610): the body turns; the throttle is only 0 or 100 (anything else is put back to 0);
+  the actor runs or stands; the speed steps as a vehicle's.
+
+The x87 code keeps its intermediates at the FPU's precision (53 bits in play), so the port computes in double and
+stores a float only where the original does. Its compare flags are followed: a turn rate counts only when it is
+ordered and not 0 (a NaN skips the turn); a turn is clamped down only when ordered and over, up when under or
+unordered.
+
+## Tests
+
+`diff_control` (`tests/differential/test_control.py`, probe `tests/probe_control.cpp`): 4,000 units (mech,
+vehicle or elemental) made on both sides, a stand-in mover, pilot, type and actor (a mech's `MechActor` runs its
+own `setCombatMode`, `setJumpParameters` and `hitMech`), with its orders, a control of each kind and its dynamics
+from `objectCache` (every block's address compared). Then random calls of every virtual function with random
+fields, keys, turns and frame lengths; after each the answer, the calls in order (the frame within a tolerance),
+every field, the mover's fields and frame, the actor's fields and the key left are compared; last each is deleted
+and `objectCache` compared. About 4 seconds.

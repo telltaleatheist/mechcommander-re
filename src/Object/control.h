@@ -18,12 +18,13 @@ class ControlData {
   static void operator delete(void* p, uint32_t originalSize) noexcept;  // a constructor's throw: never
   static uint32_t blockOf(const void* p);
 
-  // The original's vtable: init, destroy, reset, brake (a mech's and a ground vehicle's add getControlDataClass).
+  // The original's vtable: init, destroy, reset, brake, getControlDataClass (each kind's own: no base one).
   virtual ~ControlData() = default;
   virtual int32_t init(int32_t);
   virtual void destroy();
   virtual void reset();
   virtual int32_t brake();
+  virtual uint32_t getControlDataClass() = 0;
 };
 
 // What drives a mover: the player, the AI or the network.
@@ -76,7 +77,7 @@ extern MoverHooks moverHooks;
 
 // The end of the AI's and network's updates (the original repeats it in each), port only. The mover readies
 // itself (the AI's +0x1f8, the network's +0x244, +0x248 and +0x24c with 1); while it isn't disabled and its pilot
-// is fit (+0x2c under 6, and for a mech +0x34 not 3, 5 or 6), the pilot decides (the AI's mainDecisionTree, the
+// is fit (+0x2c not 6 or more, and for a mech +0x34 not 3, 5 or 6), the pilot decides (the AI's mainDecisionTree, the
 // network's checkAlarms) and the mover acts on it (its virtual at actSlot); else it acts while +0x17c or +0x184 is
 // set. Answers 1.
 int32_t pilotThink(GameObject* mover, MechWarrior* pilot, bool checkState, bool network, int32_t actSlot);

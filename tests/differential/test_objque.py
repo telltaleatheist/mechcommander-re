@@ -14,6 +14,9 @@ for (a class for each type, as the test picks), then updateAllObjects, update(1)
 the calls (createObject, setPartId, setTerrainPosition, setDamage, SensorSystem::disable, the appearance's state,
 Gate::destroyGate, the turret roster, update, the deleting destructor) in order, the lists and their objects, each
 object's fields (part id, the class fields the block manager writes), vertexList, the heap's fields and memory.
+Last Object.cpp: startObjects (once or twice; objectTypeManager already there, its init being test_objtypes'),
+objects added to its lists, destroyObject on some (kill answering 0xbeaddead or not), endObjects. Compared: the
+answers, the calls, the lists, objectList and the named lists (weaponList left dangling), the watchers, systemHeap.
 """
 import ctypes
 import random
@@ -45,6 +48,10 @@ USED_BLOCKS, MOVER_BLOCKS = 0x00809498, 0x008099cc
 TOTAL_BLOCKS, TOTAL_VERTICES, BLOCK_OFFSETS, SCREEN_X, SCREEN_Y = 0x00809f18, 0x00809f1c, 0x00809f60, 0x00809f58, \
     0x00809f5c
 VERTEX_LIST, MPLAYER = 0x007e3708, 0x007a9e2c
+# Object.cpp: startObjects, endObjects, destroyObject; iconList, weaponList, objectTypeManager, objectWatchers.
+START_OBJECTS, END_OBJECTS, DESTROY_OBJECT = 0x0068df00, 0x0068e320, 0x0068dec0
+ICON_LIST, WEAPON_LIST, TYPE_MANAGER, WATCHERS = 0x007e3724, 0x007e3728, 0x007e373c, 0x007e3740
+GONE = 0xbeaddead  # what kill answers when the object is gone
 
 I32, I64, U64, F, P, S = ctypes.c_int32, ctypes.c_int64, ctypes.c_uint64, ctypes.c_float, ctypes.c_void_p, \
     ctypes.c_char_p
@@ -70,6 +77,9 @@ SIGNATURES = {
     'probe_ob_update_all': ([P], None), 'probe_ob_destroy_all': ([P], None), 'probe_ob_destroy': ([P], None),
     'probe_ob_fields': ([P, ctypes.POINTER(U64)], None), 'probe_ob_list': ([P, I32], P),
     'probe_ob_vertex_list': ([], P),
+    'probe_oq_obj_kill': ([P, I32], None), 'probe_oq_objects_reset': ([P], None),
+    'probe_oq_start': ([I32, I32, I32], I32), 'probe_oq_end': ([], None), 'probe_oq_destroy_object': ([P], None),
+    'probe_oq_objects': ([ctypes.POINTER(P), PI32], None),
 }
 M64 = (1 << 64) - 1
 # The log's codes beyond the vtable slots: SensorSystem::disable, the appearance's +0x34, Gate::destroyGate, the
@@ -120,6 +130,7 @@ class Queues(Terrains):
         for key, slot in SLOT.items():
             obj(slot, ans(key))
         obj(0x0c, lambda o: entry(self.ids[o.ecx], 0x0c) or o.ecx, 4)
+        obj(0x14, lambda o: entry(self.ids[o.ecx], 0x14) or self.answers[o.ecx].get('kill', 0) & 0xffffffff)
         obj(0x1c, lambda o: entry(self.ids[o.ecx], 0x1c), 0)
         obj(0x24, lambda o: entry(self.ids[o.ecx], 0x24, o.arg(0)), 4)
 
@@ -848,6 +859,116 @@ class Queues(Terrains):
         return o.r32(m)
 
 
+    # ---- Object.cpp: starting and ending the objects.
+    def objects_globals(self):
+        """objectList, the four named lists and objectWatchers on both sides (the port's by the original's names), the
+        watchers' count, most and block."""
+        o = self.o
+        orig = [o.r32(a) for a in (OBJECT_LIST, CLAN_LIST, IS_LIST, ICON_LIST, WEAPON_LIST)]
+        w = o.r32(WATCHERS)
+        orig_w = [s32(o.r32(w)), s32(o.r32(w + 4)), o.r32(w + 8)] if w else [0, 0, 0]
+        ptrs, ints = (P * 6)(), (I32 * 3)()
+        self.probe.probe_oq_objects(ptrs, ints)
+        return orig, [ptrs[k] or 0 for k in range(5)], (w, ptrs[5] or 0), orig_w, [ints[0], ints[1], ints[2] & 0xffffffff]
+
+    def compare_objects_globals(self, what, alive=True):
+        orig, port, (w, pw), orig_w, port_w = self.objects_globals()
+        names = ('objectList', 'clanMechList', 'innerSphereMechList', 'iconList', 'weaponList')
+        for name, a, c in zip(names, orig, port):
+            # (weaponList is left pointing at its deleted list: compared as the address each side had)
+            self.check(f'{what}: {name}', hex(a), hex(self.p2o.get(c, -1) if c else 0))
+        self.check(f'{what}: objectWatchers', bool(w), bool(pw))
+        self.check(f'{what}: the watchers\' count, most and block', orig_w, port_w)
+        masks = self.free_blocks(self.sys_orig) + ([(orig_w[2], 800)] if orig_w[2] else [])
+        self.compare_user_heap(f'{what}: systemHeap', self.sys_orig, self.sys_port)
+        self.heap_memory(f'{what}: systemHeap', self.sys_orig, self.sys_port, masks=masks)
+
+    def objects_chain(self, queue):
+        """The lists on the queue, in order, each paired with the port's."""
+        o, p = self.o, self.probe
+        ptrs = (P * 2)()
+        p.probe_oq_queue_get(self.o2p[queue], ptrs)
+        at, port, out = o.r32(queue), ptrs[0] or 0, []
+        while at or port:
+            if not (at and port) or len(out) > 16:
+                raise Fail(f'the lists on objectList: {len(out)} paired, then original {at:#x}, port {port:#x}')
+            self.pair(at, port)
+            out.append(at)
+            nptrs, block = (P * 3)(), I32()
+            p.probe_oq_node_get(port, ctypes.create_string_buffer(8), nptrs, ctypes.byref(block))
+            at, port = o.r32(at + 8), nptrs[0] or 0
+        return out
+
+    def start_end(self, rng, rounds):
+        """startObjects (objectTypeManager there: its init is test_objtypes'), objects added to the lists at random
+        and some destroyed by destroyObject, then endObjects; the answers, the calls, the lists, the globals and
+        systemHeap compared after each."""
+        o, p = self.o, self.probe
+        name = self.cstr('object2')
+        calls = 0
+        for r in range(rounds):
+            room = o.heap_next
+            what = f'Object.cpp round {r}'
+            manager = o.alloc(0xc)
+            o.write(manager, bytes(0xc))
+            for a in (OBJECT_LIST, CLAN_LIST, IS_LIST, ICON_LIST, WEAPON_LIST, WATCHERS):
+                o.u32(a, 0)
+            o.u32(TYPE_MANAGER, manager)
+            p.probe_oq_objects_reset(manager)
+            sizes = (rng.choice((0, 0x100000, 0x17ffff, 0x180000, 0x300000)), rng.randrange(0, 0x400000),
+                     rng.choice((0, 10, 200, 500)))
+            for again in range(rng.choice((1, 1, 2))):
+                a = self.call(START_OBJECTS, args=(name, *sizes))
+                self.check(f'{what}: startObjects {again}', s32(a), p.probe_oq_start(*sizes))
+                calls += 1
+                queue = o.r32(OBJECT_LIST)
+                self.pair(queue, self.objects_globals()[1][0])
+                nodes = self.objects_chain(queue)
+                self.compare_logs(f'{what}: startObjects')
+                self.compare_state(f'{what}: startObjects {again}', queue, nodes, [])
+                self.compare_objects_globals(f'{what}: startObjects {again}')
+            # Objects on the lists, then destroyObject on some (now and then twice, or one on no list).
+            objects, dead = [], set()
+            for k in range(rng.randrange(0, 24)):
+                answers = dict(update=1, control=0, group=0, disabled=0, destroyed=0, transport=0, visible=0,
+                               damage=0.0, distance=0.0)
+                addr = self.new_object(500000 + 1000 * r + k, rng.choice(CLASSES), rng.randrange(-1, 100),
+                                       bytes(0x200), answers)
+                objects.append(addr)
+                if rng.random() < 0.9:
+                    self.both(0, rng.choice(nodes), [addr])
+            self.compare_logs(f'{what}: added')
+            for step in range(rng.randrange(0, 16)):
+                if not objects:
+                    break
+                addr = rng.choice(objects)
+                if addr in dead:
+                    continue
+                kill = rng.choice((GONE, GONE, GONE, 0, 1, -1))
+                self.answers[addr]['kill'] = kill
+                p.probe_oq_obj_kill(self.o2p[addr], s32(kill))
+                self.call(DESTROY_OBJECT, args=(addr,))
+                p.probe_oq_destroy_object(self.o2p[addr])
+                calls += 1
+                if any(e[1] == 0x0c and e[0] == self.ids[addr] for e in self.log):
+                    dead.add(addr)  # deleted: the port's is gone
+                self.compare_logs(f'{what}: destroyObject {self.ids[addr]} (kill {s32(kill)})')
+                self.compare_state(f'{what}: destroyObject {self.ids[addr]}', queue, nodes,
+                                   [a for a in objects if a not in dead])
+            weapon = o.r32(WEAPON_LIST)
+            self.call(END_OBJECTS)
+            p.probe_oq_end()
+            calls += 1
+            self.compare_logs(f'{what}: endObjects')
+            self.check(f'{what}: endObjects left weaponList', hex(o.r32(WEAPON_LIST)), hex(weapon))
+            self.compare_objects_globals(f'{what}: endObjects')
+            for a in [queue] + nodes + objects:
+                port = self.o2p.pop(a, None)
+                self.p2o.pop(port, None)
+            o.heap_next = room
+        return calls
+
+
 def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
     which = sys.argv[2] if len(sys.argv) > 2 else 'all'
@@ -870,12 +991,13 @@ def main():
             q.o2p, q.p2o, q.ids, q.answers = pairs
             objects, logged = objects + n, logged + c
             q.unload(name)
+        started = q.start_end(rng, 300)
         q.probe.probe_oq_unhook()
     except Fail as e:
         finish(False, f'FAIL: {e}')
     found = ', '.join(f'{fn}: {q.found.get(fn, 0)}/{q.tried.get(fn, 0)}' for fn in (7, 8, 9, 12, 16, 17, 18, 19, 20, 21, 22))
     finish(True, f'ok: {calls} random calls on the lists (found an object, by function: {found}), {len(names)} maps\' object blocks ({objects} objects, '
-                 f'{logged} calls logged): as the original')
+                 f'{logged} calls logged), {started} calls of startObjects, destroyObject and endObjects: as the original')
 
 
 if __name__ == '__main__':

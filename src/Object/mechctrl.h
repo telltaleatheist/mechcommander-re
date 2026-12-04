@@ -24,5 +24,5 @@ class MechControlData : public ControlData {
   void reset() override;
   int32_t brake() override;
   // MCX.EXE 2.99.7.2601 @ 0x00677090 ?getControlDataClass@MechControlData@@UAEKXZ (MechControlData::getControlDataClass)
-  virtual uint32_t getControlDataClass() { return 1; }
+  uint32_t getControlDataClass() override { return 1; }
 };

@@ -45,7 +45,7 @@ class DynamicsType {
 };
 
 // How an object moves each frame: its DynamicsType and its object. Built by its type's createInstance, in objectCache.
-// The original's vtable: init, destroy, update, brake, getDynamicsClass (a ground vehicle's adds getVelocity).
+// The original's vtable: init, destroy, update, brake, getDynamicsClass, getVelocity.
 class Dynamics {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x0065a450 ??2Dynamics@@SAPAXI@Z (Dynamics::operator new)
@@ -65,4 +65,6 @@ class Dynamics {
   virtual int32_t update();
   virtual int32_t brake();
   virtual uint32_t getDynamicsClass();
+  // MCX.EXE 2.99.7.2601 @ 0x0065a430 ?getVelocity@Dynamics@@UAEMXZ (Dynamics::getVelocity)
+  virtual float getVelocity() { return 0.0f; }
 };

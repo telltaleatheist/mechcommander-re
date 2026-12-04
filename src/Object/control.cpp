@@ -71,7 +71,8 @@ int32_t pilotThink(GameObject* mover, MechWarrior* pilot, bool checkState, bool 
   } else {
     moverHooks.call(mover, 0x1f8, 0);
   }
-  bool fit = mover->isDisabled() == 0 && moverHooks.pilotFloat(pilot, 0x2c) < 6.0f;
+  // Not under 6 is not fit: a NaN counts as fit (the x87 compare's unordered flag, as the original).
+  bool fit = mover->isDisabled() == 0 && !(moverHooks.pilotFloat(pilot, 0x2c) >= 6.0f);
   if (fit && checkState) {
     int32_t state = moverHooks.pilotField(pilot, 0x34);
     fit = state != 3 && state != 5 && state != 6;

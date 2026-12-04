@@ -763,3 +763,22 @@ the first of them.
 The switch that lets the game update the objects on the map's blocks (buildings, trees, walls) is off, so only
 units and the other lists update each frame. Turrets and gates are kept on the general list rather than their
 block's, which is why they keep working.
+
+## A unit can be steered from the keyboard
+
+The game has a "player control" for a single unit, left from testing: the last key pressed becomes that unit's
+order, from the third turn on. A mech turns its torso (% and '), its body (- and .) and its arms (U, I, O, P),
+changes speed in tenths (" and !, never below half), plays its animations (1 to 7, R), jumps (J), raises or lowers its guns (G, F), shakes as
+if hit (8, Y, T), fires (C) and blows itself up (Z). A ground vehicle turns its turret (u, v) and body (- and .)
+and goes back, stops or forward (y, z, {). An elemental turns (% and '), runs or stops (" and !) and jumps (J).
+
+## An elemental only runs or stands
+
+An elemental's speed order is either full or nothing. Any other value is put back to nothing on its next move. On
+the keyboard control above, slowing down from a stop goes round to 56 (the order is one byte) and so ends as a stop.
+
+## A pilot with an unreadable state still fights
+
+A unit lets its pilot think only while one of the pilot's numbers is below 6 (most likely its wounds: six is
+dead, not yet confirmed). A corrupt (not-a-number) value passes that test too, because of how the processor
+compares, so such a pilot goes on thinking. The rebuild keeps this.

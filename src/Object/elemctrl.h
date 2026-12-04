@@ -14,4 +14,6 @@ class ElementalControlData : public ControlData {
   int32_t init(int32_t) override;
   void destroy() override;
   void reset() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0065c080 ?getControlDataClass@ElementalControlData@@UAEKXZ (ElementalControlData::getControlDataClass)
+  uint32_t getControlDataClass() override { return 3; }
 };

@@ -15,9 +15,12 @@
 #include "Object/bridge.h"
 #include "Object/gameobj.h"
 #include "Object/objblck.h"
+#include "Lib/Heap.h"
+#include "Object/object.h"
 #include "Object/objevnt.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
+#include "Object/objwtch.h"
 #include "Terrain/terrain.h"
 #include "gui/aobject.h"
 #include "gui/events.h"
@@ -88,6 +91,11 @@ class QObj : public GameObject {
   int32_t isDestroyed() override {
     L(id, 0xbc);
     return a.destroyed;
+  }
+  int32_t killAnswer = 0;
+  int32_t kill() override {
+    L(id, 0x14);
+    return killAnswer;
   }
   float getDamage() override {
     L(id, 0xc0);
@@ -296,6 +304,31 @@ PROBE void probe_oq_queue_get(ObjectQueue* q, void** ptrs) { ptrs[0] = q->head, 
 
 // The world: objectList and the mech lists; turn, gRestartRender, MaxObjectsDrawn, the four switches, the home
 // team's id, eye; the block lists; MoverRoster; the terrain's vertex tables.
+// Object.cpp (docs/objects.md, "Starting and ending the objects"): the globals cleared, objectTypeManager a stand-in
+// (its init is test_objtypes'), so startObjects makes the lists and watchers.
+PROBE void probe_oq_obj_kill(QObj* o, int32_t answer) { o->killAnswer = answer; }
+PROBE void probe_oq_objects_reset(void* typeManager) {
+  objectList = nullptr, clanMechList = innerSphereMechList = iconList = weaponList = nullptr;
+  objectWatchers = nullptr;
+  // An empty manager of the port's own (the objects' destructor asks it to let their type go).
+  static ObjectTypeManager standIn;
+  objectTypeManager = typeManager ? &standIn : nullptr;
+}
+PROBE int32_t probe_oq_start(int32_t typeHeap, int32_t objectHeap, int32_t maxWatchers) {
+  return startObjects("object2", typeHeap, objectHeap, maxWatchers);
+}
+PROBE void probe_oq_end() { endObjects(); }
+PROBE void probe_oq_destroy_object(QObj* o) { destroyObject(o); }
+// objectList, clanMechList, innerSphereMechList, iconList, weaponList, objectWatchers; then the watchers' count, most
+// and block address (in systemHeap).
+PROBE void probe_oq_objects(void** out, int32_t* watchers) {
+  out[0] = objectList, out[1] = clanMechList, out[2] = innerSphereMechList, out[3] = iconList, out[4] = weaponList;
+  out[5] = objectWatchers;
+  watchers[0] = objectWatchers ? objectWatchers->numWatchers : 0;
+  watchers[1] = objectWatchers ? objectWatchers->maxWatchers : 0;
+  watchers[2] = objectWatchers && objectWatchers->watchers ? int32_t(heapObjectAddress(systemHeap, objectWatchers->watchers)) : 0;
+}
+
 PROBE void probe_oq_lists(ObjectQueue* list, ObjectQueueNode* clan, ObjectQueueNode* innerSphere) {
   objectList = list, clanMechList = clan, innerSphereMechList = innerSphere;
 }

@@ -35,5 +35,5 @@ class GroundVehicleDynamics : public Dynamics {
   uint32_t getDynamicsClass() override { return 2; }
   int32_t brake() override;
   // MCX.EXE 2.99.7.2601 @ 0x00668d80 ?getVelocity@GroundVehicleDynamics@@UAEMXZ (GroundVehicleDynamics::getVelocity)
-  virtual float getVelocity() { return velocity; }
+  float getVelocity() override { return velocity; }
 };

@@ -29,4 +29,6 @@ class ElementalDynamics : public Dynamics {
   void destroy() override {}
   // MCX.EXE 2.99.7.2601 @ 0x0065a5c0 ?getDynamicsClass@ElementalDynamics@@UAEKXZ (ElementalDynamics::getDynamicsClass)
   uint32_t getDynamicsClass() override { return 3; }
+  // MCX.EXE 2.99.7.2601 @ 0x0065a5b0 ?getVelocity@ElementalDynamics@@UAEMXZ (ElementalDynamics::getVelocity)
+  float getVelocity() override { return velocity; }
 };
