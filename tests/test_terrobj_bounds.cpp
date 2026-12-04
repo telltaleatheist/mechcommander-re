@@ -18,6 +18,7 @@
 #include "Object/gameobj.h"
 #include "Object/objevnt.h"
 #include "Object/objque.h"
+#include "Object/team.h"
 #include "Object/terrobj.h"
 #include "Object/tree.h"
 #include "Object/wchunk.h"
@@ -43,7 +44,7 @@ struct World {
   ScenarioMap* savedMap = GameMap;
   Terrain* savedLand = land;
   ObjectQueue* savedList = objectList;
-  TeamStandIn* savedTeam = homeTeam;
+  Team* savedTeam = homeTeam;
   ScenarioStandIn* savedScenario = events.scenario;
   ElementBuffer* savedElements = ElementList;
   Camera* savedEye = eye;

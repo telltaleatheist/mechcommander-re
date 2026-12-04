@@ -10,27 +10,11 @@
 
 class Camera;
 class GVAppearance;
-struct TeamStandIn;
+class SensorSystem;
 
-// A sensor (SensorSystem, a later story's): the two fields Artillery writes of one itself.
-struct SensorStandIn {
-  GameObject* owner = nullptr;  // +0x04 the object it sees for
-  float field48 = 0;            // +0x48 setSensorData's 0.5
-};
-
-// The parts the artillery and the drone reach that are later stories' (the sensors, the commanders, the interface,
-// the multiplayer chunks, the object map): hooks until then. Unset, each does nothing (a world without them).
+// The parts the artillery and the drone reach that are later stories' (the interface, the multiplayer chunks, the
+// object map): hooks until then. Unset, each does nothing (a world without them).
 struct ArtilleryHooks {
-  // sensorSystemManager (0x007dd0b4): newSensor and freeSensor; SensorSystem::setTeam and setRange.
-  SensorStandIn* (*newSensor)() = nullptr;
-  void (*freeSensor)(SensorStandIn* sensor) = nullptr;
-  void (*setSensorTeam)(SensorStandIn* sensor, Team* team) = nullptr;
-  void (*setSensorRange)(SensorStandIn* sensor, float range) = nullptr;
-  // CommanderTable[id] (0x007dd090): its strikes left of a kind (0 to 3: its +0x8c, +0x90, +0x94, +0x98), its
-  // team's id (vtable +0x10, then +0x08), and whether it is HomeCommander (0x007dd0a8).
-  int32_t* (*strikesLeft)(int32_t commanderId, int32_t kind) = nullptr;
-  int32_t (*commanderTeamId)(int32_t commanderId) = nullptr;
-  int32_t (*isHomeCommander)(int32_t commanderId) = nullptr;
   // theInterface's four artillery buttons (its +0x9c, then +0x74c on): each one's vtable +0x40.
   void (*refreshStrikeButtons)() = nullptr;
   // MPlayer's (0x007a9e2c) addArtilleryChunk, addMineChunk and addWeaponHitChunk.
@@ -50,7 +34,6 @@ struct ArtilleryHooks {
 extern ArtilleryHooks artilleryHooks;
 
 // The world's globals the artillery reads that later stories own (here until then).
-extern TeamStandIn* clanTeam;       // 0x007e4938
 extern GameObject* BadGuy;          // 0x007de668 the last to hit a camera drone
 extern int32_t MineExplosion;       // 0x00808c98 a mine's explosion type
 extern float MineSplashDamage;      // 0x00808c8c
@@ -100,7 +83,7 @@ class Artillery : public BigGameObject {
   float timeToLaunch = -1.0f;    // +0xa8
   float sensorRange = 0;         // +0xac
   float sensorTime = 0;          // +0xb0
-  SensorStandIn* sensor = nullptr;  // +0xb4
+  SensorSystem* sensor = nullptr;  // +0xb4
   float startTime = 0;           // +0xb8
   int32_t impactDone = 0;        // +0xbc
   int32_t sensorActive = 0;      // +0xc0

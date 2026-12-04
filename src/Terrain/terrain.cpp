@@ -439,8 +439,6 @@ int32_t useNonIntegerAdditive = 0;
 int32_t projectAll = 0;
 uint8_t forceAlways = 0;
 int32_t numTerrainFaces = 0;
-TeamStandIn* homeTeam = nullptr;
-TeamStandIn* innerSphereTeam = nullptr;
 
 // MCX.EXE 2.99.7.2601 @ 0x0073bfa0 ?newWindow@Terrain@@QAEPAVTerrainWindow@@PAVCamera@@@Z (Terrain::newWindow)
 // The first window without a camera that takes this one; nullptr when none does.

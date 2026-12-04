@@ -19,6 +19,7 @@
 #include "Object/collsn.h"
 #include "Object/explode.h"
 #include "Object/objque.h"
+#include "Object/team.h"
 #include "Object/wchunk.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
@@ -506,7 +507,7 @@ float TrainCar::GetMaxSpeed() { return static_cast<TrainCarType*>(objectType)->t
 // Whether the home side sees any of the four vertices from the car's to the next row and column.
 int32_t TrainCar::isRevealed() {
   ByteFlag* bits =
-      homeTeam != nullptr && homeTeam->id != -1 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;
+      homeTeam != nullptr && homeTeam->alignment != -1 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;
   int32_t block = 0, vertex = 0;
   getBlockAndVertexNumber(block, vertex);
   const int32_t bms = Terrain::blocksMapSide, vbs = Terrain::verticesBlockSide;
@@ -596,7 +597,7 @@ void TrainCar::render() {
       appearance->field08 = onScreen() != 0 && onMap != 0;
       appearance->update();
     }
-    const int32_t contact = homeTeam != nullptr ? getContactType(homeTeam->number) : 0;  // FIX (A): no home team
+    const int32_t contact = homeTeam != nullptr ? getContactType(homeTeam->id) : 0;  // FIX (A): no home team
     if (contact == 2) {
       const float tons = getTonnage();
       uint8_t* shape = events.scenario == nullptr ? nullptr  // FIX (A): no mission

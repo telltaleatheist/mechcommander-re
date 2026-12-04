@@ -13,6 +13,7 @@
 #include "Lib/Inifile.h"
 #include "Lib/Packet.h"
 #include "Object/objstandin.h"
+#include "Object/team.h"
 #include "Terrain/terrain.h"
 #include "Vfx/vfx.h"
 #include "crt/ftol.h"
@@ -296,7 +297,7 @@ int32_t VFXBuildingAppearance::render(int32_t /*depth*/) {
   if (object->selected == 1 || object->getNumAttackers() > 0) drawBars();
   ObjectStandIn* obj = object;
   if (obj != nullptr && obj->selected != 0) {
-    const int32_t home = homeTeam->id;
+    const int32_t home = homeTeam->alignment;
     if (obj->getAlignment() != home && obj->getAlignment() != 0 && uint8_t(obj->status) != 2) {
       recalcBounds(eye);
       drawSelectBrackets(0xcf);

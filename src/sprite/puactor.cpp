@@ -12,6 +12,7 @@
 #include "Engine/elements.h"
 #include "Lib/Heap.h"
 #include "Object/objstandin.h"
+#include "Object/team.h"
 #include "Terrain/terrain.h"
 #include "Vfx/vfx.h"
 #include "crt/acos.h"
@@ -281,7 +282,7 @@ int32_t PUAppearance::render(int32_t depth) {
       else if (side == 0)
         color = 0xfe;
       else if (side == 1)
-        color = obj->getAlignment() == homeTeam->id ? 0xfc : 0xfb;
+        color = obj->getAlignment() == homeTeam->alignment ? 0xfc : 0xfb;
       if (color != -1) drawSelectBrackets(uint8_t(color));
     }
     if (object->getNumAttackers() > 0) {

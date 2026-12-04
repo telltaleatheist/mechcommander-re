@@ -11,6 +11,7 @@
 #include "Engine/elements.h"
 #include "Lib/aError.h"
 #include "Object/objstandin.h"
+#include "Object/team.h"
 #include "Terrain/terrain.h"
 #include "Vfx/vfx.h"
 #include "crt/acos.h"
@@ -306,7 +307,7 @@ int32_t VFXAppearance::render(int32_t depth) {
   }
   obj = object;
   if (obj->selected != 0) {
-    const int32_t home = homeTeam->id;
+    const int32_t home = homeTeam->alignment;
     if (obj->getAlignment() == home || obj->getAlignment() == 0 || uint8_t(obj->status) == 2)
       drawSelectBox(0xe1);
     else

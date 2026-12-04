@@ -68,16 +68,10 @@ void log(std::initializer_list<uint64_t> words) {
 uint64_t ptr(const void* p) { return reinterpret_cast<uint64_t>(p); }
 uint64_t vec(float f) { return bits(f); }
 
-// The sensors handed out (each a SensorStandIn, its number the order made), the strikes left by commander and kind.
-std::vector<SensorStandIn*> arSensors;
-int32_t arStrikes[8][4] = {};
-int32_t arTeamIds[8] = {};
-int32_t arHome = -1;
 int32_t arMultiplayer = 0, arServer = 0;
 float arSight = 0;
 ScenarioMap arMap;
 std::vector<MapTile> arTiles;
-TeamStandIn arClans, arInnerSphere;
 
 }  // namespace
 
@@ -234,29 +228,12 @@ PROBE void probe_art_chunk(int32_t c, int32_t t, float x, float y, float z, int3
 
 // ---- The world
 
-// The stand-ins (each call logged): the sensors, the commanders, the interface, the multiplayer chunks, the map's
-// cells' positions, the object map, the scenario's sight range and the contacts. The collision system is a real one
-// (a fresh one, its fields 0), as the original's.
+// The stand-ins (each call logged): the interface, the multiplayer chunks, the map's cells' positions, the object
+// map and the scenario's sight range. The collision system is a real one (a fresh one, its fields 0), as the
+// original's; the teams, sensors, commanders and contacts are the real ones (tests/differential/sides.py).
 PROBE void probe_art_hooks() {
   arLog.clear();
-  for (SensorStandIn* s : arSensors) delete s;
-  arSensors.clear();
   artilleryHooks = ArtilleryHooks{};
-  artilleryHooks.newSensor = []() -> SensorStandIn* {
-    auto* s = new SensorStandIn;
-    arSensors.push_back(s);
-    log({1, arSensors.size()});
-    return s;
-  };
-  artilleryHooks.freeSensor = [](SensorStandIn* s) { log({2, ptr(s)}); };
-  artilleryHooks.setSensorTeam = [](SensorStandIn* s, Team* t) { log({3, ptr(s), ptr(t)}); };
-  artilleryHooks.setSensorRange = [](SensorStandIn* s, float r) { log({4, ptr(s), bits(r)}); };
-  artilleryHooks.strikesLeft = [](int32_t c, int32_t kind) -> int32_t* { return &arStrikes[c & 7][kind & 3]; };
-  artilleryHooks.commanderTeamId = [](int32_t c) -> int32_t {
-    log({5, uint64_t(uint32_t(c))});
-    return arTeamIds[c & 7];
-  };
-  artilleryHooks.isHomeCommander = [](int32_t c) -> int32_t { return c == arHome; };
   artilleryHooks.refreshStrikeButtons = []() { log({6}); };
   artilleryHooks.addArtilleryChunk = [](int32_t c, int32_t t, vector_3d p, int32_t time) {
     log({7, uint32_t(c), uint32_t(t), vec(p.x), vec(p.y), vec(p.z), uint32_t(time)});
@@ -303,14 +280,10 @@ PROBE int32_t probe_art_log(uint64_t* out, int32_t n) {
   arLog.clear();
   return size;
 }
-PROBE SensorStandIn* probe_art_sensor(int32_t k) { return k >= 1 && k <= int32_t(arSensors.size()) ? arSensors[k - 1] : nullptr; }
-PROBE void probe_art_sensor_get(SensorStandIn* s, uint64_t* out) {
-  out[0] = ptr(s->owner);
-  out[1] = bits(s->field48);
-}
 
-// The numbers the world gives: the clock, the frame, the turn, the scales, the map, the mines, the drones, the
-// commanders, multiplayer, the sight range, the teams, the random seed, the terrain blocks' sides.
+// The numbers the world gives: the clock, the frame, the turn, the scales, the map, the mines, the drones,
+// multiplayer, the sight range, the random seed, the terrain blocks' sides (i[6] to i[8], the home commander and the
+// teams' alignments, set through sides.py).
 PROBE void probe_art_world(const float* f, const int32_t* i) {
   shell.frameLength = f[0];
   events.scenarioTime = f[1];
@@ -327,11 +300,6 @@ PROBE void probe_art_world(const float* f, const int32_t* i) {
   NumCameraDrones = i[3];
   arMultiplayer = i[4];
   arServer = i[5];
-  arHome = i[6];
-  clanTeam = &arClans;
-  innerSphereTeam = &arInnerSphere;
-  arClans.id = i[7];
-  arInnerSphere.id = i[8];
   crt_srand(uint32_t(i[9]));
   Terrain::verticesBlockSide = i[10];
   Terrain::verticesMapSide = i[11];
@@ -349,11 +317,6 @@ PROBE void probe_art_world(const float* f, const int32_t* i) {
   soundSystem = nullptr;
   land = nullptr;
 }
-PROBE void probe_art_commander(int32_t c, const int32_t* strikes, int32_t teamId) {
-  std::memcpy(arStrikes[c & 7], strikes, sizeof arStrikes[0]);
-  arTeamIds[c & 7] = teamId;
-}
-PROBE void probe_art_strikes(int32_t c, int32_t* out) { std::memcpy(out, arStrikes[c & 7], sizeof arStrikes[0]); }
 PROBE uint32_t probe_art_seed() { return crt::randSeed(); }
 PROBE int32_t probe_art_drones() { return NumCameraDrones; }
 PROBE GameObject* probe_art_bad_guy() { return BadGuy; }
@@ -370,11 +333,6 @@ PROBE void probe_art_map(int32_t rows, int32_t cols, const uint32_t* word1) {
 }
 PROBE void probe_art_map_get(uint32_t* word1) {
   for (size_t k = 0; k < arTiles.size(); k++) word1[k] = arTiles[k].word1;
-}
-// The two teams the sensors are given (clanTeam, innerSphereTeam).
-PROBE void probe_art_teams(uint64_t* out) {
-  out[0] = ptr(&arClans);
-  out[1] = ptr(&arInnerSphere);
 }
 // A camera of that view (recalcBounds reads its width and height).
 // (Camera's own new takes the camera list's heap: these are the probe's.)

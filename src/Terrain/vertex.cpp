@@ -15,6 +15,7 @@
 #include "Lib/Heap.h"
 #include "Lib/Packet.h"
 #include "Lib/aError.h"
+#include "Object/team.h"
 #include "Terrain/terrain.h"
 #include "Terrain/terrtxm.h"
 #include "Vfx/sprites.h"
@@ -482,9 +483,9 @@ uint32_t visibleCorners(TerrainBlock& b) {
   for (int32_t i = 0; i < 4; i++) {
     const uint32_t pos = b.vertex(i)->posTile;
     const uint32_t col = pos & 0xffff, row = uint32_t(int32_t(pos) >> 16);
-    ByteFlag* now = homeTeam->id != -1 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;
+    ByteFlag* now = homeTeam->alignment != -1 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;
     if (now->getFlag(row, col) != 0) visible++;
-    BitFlag* seen = homeTeam->id == -1 ? Terrain::ClanSeenBits : Terrain::ISSeenBits;
+    BitFlag* seen = homeTeam->alignment == -1 ? Terrain::ClanSeenBits : Terrain::ISSeenBits;
     (void)seen->getFlag(row, col);  // read and not used
   }
   return visible;

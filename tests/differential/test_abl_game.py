@@ -47,6 +47,7 @@ SIGNATURES = {
     'probe_ag_movers': ([I32, ctypes.POINTER(P), I32], None),
     'probe_ag_lists': ([ctypes.POINTER(P), I32, ctypes.POINTER(P), I32, ctypes.POINTER(P), I32], None),
     'probe_ag_current': ([P], None), 'probe_ag_state': ([ctypes.POINTER(I32)], None),
+    'probe_ag_sensor_ranges': ([I32, ctypes.POINTER(ctypes.c_uint32)], I32),
     'probe_ag_log': ([ctypes.POINTER(I64), I32], I32),
     'probe_ag_pilot_field': ([I32, I32, I32], None),
     'probe_ag_scenario': ([I32, ctypes.POINTER(I32), I32, I32], None),
@@ -90,15 +91,14 @@ THE_INTERFACE, LAND, SOUND_SYSTEM, SCENARIO = 0x007ab1dc, 0x00809f64, 0x00809454
 CREATED_ROSTER, CREATOR_PART = 0x00808ca8, 0x00809438
 # The functions the built-ins call, stood in for.
 GROUP_STATUS, TEAM_STATUS, TEAM_TARGETING = 0x00667980, 0x00698180, 0x00697b60
-SET_NUM_STRIKES = (0x00658590, 0x006585c0, 0x006585f0, 0x00658620)  # small, large, sensor, camera drones
 CREATE_SCENARIO_OBJECT, SET_OBJ_TIMER, CHECK_OBJ_TIMER = 0x007379d0, 0x00737dc0, 0x00737e20
 SET_OBJ_STATUS, CHECK_OBJ_STATUS, SET_OBJ_TYPE, CHECK_OBJ_TYPE, SET_OBJ_POS = 0x00737eb0, 0x00737ef0, 0x00737f30, \
     0x00737f70, 0x00737fb0
 ACTIVATE_MECH, CALL_STRIKE, ELEVATION, MARK_SEEN = 0x006d05a0, 0x006d2990, 0x0073c340, 0x0073c600
 MUSIC, STOP_MUSIC, SFX, VIDEO, BETTY = 0x0073af60, 0x0073afd0, 0x0073afe0, 0x0073b000, 0x0073a5d0
 ADD_TIMER, REMOVE_TIMER = 0x00615530, 0x006155f0
-ORDER_CAPTURE, ORDER_FIXED, ADD_SALVAGE, REMOVE_SALVAGE, SET_RANGE = 0x006aab20, 0x006aa630, 0x00745b00, 0x00745be0, \
-    0x00658da0
+ORDER_CAPTURE, ORDER_FIXED, ADD_SALVAGE, REMOVE_SALVAGE = 0x006aab20, 0x006aa630, 0x00745b00, 0x00745be0
+SENSOR_SIZE = 0x1ec
 TACTICAL_MAP, DIFFICULTY = 0x00809ef4, 0x0072fd00
 # MC1-67's: the scripts' selections and the orders' globals; the pilots', the groups', the movers', the teams' and
 # the sensors' functions.
@@ -930,7 +930,6 @@ class Game(AblRun):
             return (part & 3) + 4
         o.stub_function(REMOVE_SALVAGE, remove_salvage, 8)
         self.sensor_ids, self.app_ids = {}, {}
-        o.stub_function(SET_RANGE, lambda o: entry(L_SET_RANGE, self.sensor_ids.get(o.ecx, 0), o.arg(0)), 4)
         # A tree building's appearance: setTypeId (its vtable +0x34).
         self.app_vtable = o.alloc(0x100)
         for slot in range(0, 0x100, 4):
@@ -1008,12 +1007,6 @@ class Game(AblRun):
             entry(L_TEAM_TARGETING, self.team_addrs.index(o.ecx), o.arg(0), o.arg(1))
             return (o.arg(0) + o.arg(1)) & 1
         o.stub_function(TEAM_TARGETING, targeting, 8)
-        for kind, address in enumerate(SET_NUM_STRIKES):
-            def set_strikes(o, kind=kind):
-                c = self.commanders.index(o.ecx)
-                entry(L_SET_STRIKES, c, kind, o.arg(0))
-                o.u32(o.ecx + 0x8c + 4 * kind, o.arg(0))
-            o.stub_function(address, set_strikes, 4)
 
         # The scenario's, the interface's, the terrain's, the sound system's and the timers' calls.
         def created(o):
@@ -1349,6 +1342,7 @@ class Game(AblRun):
         """The world on both sides."""
         o, p = self.o, self.probe
         self.world, self.log = w, []
+        self.sensor_ids = {}  # (this world's: the port's are made anew with it)
         o.write(MOVER_LIST, bytes(4 * 256))
         o.write(MOVER_ROSTER, bytes(4 * 0xe00))
         o.u32(NUM_COMMANDERS, w['commanders'])
@@ -1541,9 +1535,10 @@ class Game(AblRun):
             o.u32(put, self.app_vtable)
             self.app_ids[put] = values[0]
         elif kind == SENSOR:
-            if values[0]:
-                put = o.alloc(0x50)
-                o.write(put, bytes(0x50))
+            if values[0]:  # (a real SensorSystem's bytes, its owner none: setRange sets its ranges alone)
+                put = o.alloc(SENSOR_SIZE)
+                o.write(put, bytes(SENSOR_SIZE))
+                o.write(put + 0x14, struct.pack('<5fi', -1.0, 0, 0, 0, 0, -1))  # (as the port's starts)
                 self.sensor_ids[put] = values[0]
             else:
                 o.u32(addr + offset, 0)
@@ -1645,6 +1640,16 @@ class Game(AblRun):
         for k, (a, b) in enumerate(zip(state, got)):
             if a != b:
                 raise Fail(f'{what}: {names[k]}: original {a}, port {b}')
+        # The sensors' ranges (setsensorrange's, the real setRange on both sides): the range, the three by skill, the
+        # current range, the turn.
+        for put, k in self.sensor_ids.items():
+            ranges = (ctypes.c_uint32 * 6)()
+            if not p.probe_ag_sensor_ranges(k, ranges):
+                raise Fail(f'{what}: sensor {k}: the port made none')
+            want = list(struct.unpack('<6I', o.read(put + 0x14, 24)))
+            if want != list(ranges):
+                raise Fail(f'{what}: sensor {k}\'s ranges: original {[hex(v) for v in want]}, port '
+                           f'{[hex(v) for v in ranges]}')
         # MC1-66's: the fields, the pilots' words.
         for addr in self.objects:
             x = self.answers[addr]

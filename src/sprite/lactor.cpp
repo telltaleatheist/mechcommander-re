@@ -10,6 +10,7 @@
 #include "Engine/ceglist.h"
 #include "Engine/elements.h"
 #include "Object/objstandin.h"
+#include "Object/team.h"
 #include "Terrain/terrain.h"
 #include "Vfx/vfx.h"
 #include "crt/acos.h"
@@ -177,7 +178,7 @@ int32_t ElementalActor::render(int32_t depth) {
     } else if (side == 0) {
       drawSelectBrackets(0xfe);
     } else if (side == 1) {
-      drawSelectBrackets(o->getAlignment() == homeTeam->id ? 0xfc : 0xfb);
+      drawSelectBrackets(o->getAlignment() == homeTeam->alignment ? 0xfc : 0xfb);
     }
   }
   return 0;

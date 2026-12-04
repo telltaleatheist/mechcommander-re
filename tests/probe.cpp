@@ -1495,6 +1495,8 @@ PROBE int32_t probe_shell_callback(int32_t op, uint32_t value, int32_t* count, u
 #include <type_traits>
 #include "gui/aobject.h"
 #include "gui/events.h"
+#include "Object/gameobj.h"
+#include "Object/team.h"
 #include "gui/mouse.h"
 #include "gui/winput.h"
 
@@ -1578,13 +1580,41 @@ uint32_t lookup(const std::vector<uint32_t>& table, uint32_t id) {
   return 0;
 }
 
+// The cheat keys' home team (Ctrl+Alt+D and K, the real disableHomeTeamTargets and killHomeTeamTargets): one unit,
+// its pilot's last target a unit that logs CALL_DISABLE when shut down and CALL_KILL at the first of each kill's 100
+// hits.
+class InputUnit : public BigGameObject {
+ public:
+  int32_t hits = 0;
+  MechWarrior* getPilot() override { return reinterpret_cast<MechWarrior*>(this); }  // (any pilot: never read)
+  int32_t calcHitLocation(GameObject*, int32_t, int32_t, int32_t) override { return 0; }
+  int32_t handleWeaponHit(_WeaponShotInfo*, int32_t) override {
+    if (hits++ % 100 == 0) call(CALL_KILL, 0);
+    return 0;
+  }
+};
+InputUnit* inputUnit() {
+  auto* raw = static_cast<uint8_t*>(std::calloc(1, 16 + sizeof(InputUnit)));  // (its block's header: 0)
+  auto* u = ::new (raw + 16) InputUnit;
+  u->objectClass = 2;
+  return u;
+}
+Team inputHome;
+int32_t inputRoster[1] = {1};
+
 void inputHooks() {
+  static InputUnit* const unit = inputUnit();
+  static InputUnit* const target = inputUnit();
+  inputHome.rosterSize = 1;
+  inputHome.roster = inputRoster;
+  homeTeam = &inputHome;
+  teamHooks.moverFromPartId = [](int32_t) -> GameObject* { return unit; };
+  teamHooks.lastTarget = [](MechWarrior*) -> GameObject* { return target; };
+  teamHooks.disable = [](GameObject*, int32_t) { call(CALL_DISABLE, 0); };
   eventHooks.playBettySample = [](int32_t s) { call(CALL_BETTY, s); };
   eventHooks.healAll = [] { call(CALL_HEAL, 0); };
   eventHooks.deadEye = [] { call(CALL_DEADEYE, 0); };
   eventHooks.revealAll = [] { call(CALL_REVEAL, 0); };
-  eventHooks.disableHomeTeamTargets = [] { call(CALL_DISABLE, 0); };
-  eventHooks.killHomeTeamTargets = [] { call(CALL_KILL, 0); };
   eventHooks.interfaceEvent = [](aEvent* e) {
     call(CALL_INTERFACE, 0);
     logEvent(e);
@@ -2817,7 +2847,7 @@ PROBE const uint8_t* probe_smap_path_map() { return GameMap->pathMap; }
 namespace {
 Camera camProbe;
 ScenarioStandIn camScenario;
-TeamStandIn camTeams[2];
+Team camTeams[2];
 GlobalMap camGlobalMap;
 Palette camPalette;
 }  // namespace
@@ -2848,8 +2878,8 @@ PROBE void probe_cam_world(int32_t revealed, int32_t god, int32_t clan, const ui
                            int32_t grid, int32_t always, int32_t turn) {
   camScenario.alwaysRevealed = uint8_t(revealed);
   camScenario.godMode = uint8_t(god);
-  camTeams[0].id = clan ? -1 : 0;
-  camTeams[1].id = 0;
+  camTeams[0].alignment = clan ? -1 : 0;
+  camTeams[1].alignment = 0;
   homeTeam = clan ? &camTeams[0] : &camTeams[1];
   static std::vector<uint8_t> doorBytes;
   doorBytes.assign(doors, doors + count * 0x3b);
@@ -3522,7 +3552,7 @@ class ArObject : public ObjectStandIn {
   void createJumpFX() override { ++jumpEffects; }
 };
 int32_t arSamples = 0, arLastSample = -1;
-TeamStandIn arHome;
+Team arHome;
 template <class T>
 T at(const uint8_t* img, int off) {
   T v;
@@ -3544,7 +3574,7 @@ PROBE void probe_ar_setup(int32_t poolSize, int32_t maxElements, int32_t maxGrou
 // frameLength, the home team's id, drawTerrainGrid.
 PROBE void probe_ar_world(float frameLength, int32_t home, int32_t grid) {
   shell.frameLength = frameLength;
-  arHome.id = home;
+  arHome.alignment = home;
   events.drawTerrainGrid = grid;
 }
 // The camera's fields the appearances read, from its 0x100 bytes as the original lays them out.

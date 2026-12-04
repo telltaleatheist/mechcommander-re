@@ -10,6 +10,7 @@
 #include "Lib/Heap.h"
 #include "Lib/writefolder.h"
 #include "Object/gameobj.h"
+#include "Object/team.h"
 #include "Object/wchunk.h"
 #include "Terrain/terrain.h"
 #include "abl/ablgen.h"
@@ -46,7 +47,7 @@ std::unordered_map<const GameObject*, Info> infos;
 std::vector<GameObject*> objects;
 std::vector<GameObject*> roster;
 int32_t wcMulti = 0, wcServer = 0, wcMovers = 0;
-TeamStandIn wcHome;
+Team wcHome;
 std::string asserts;       // the reports AssertTest showed, each line "<flags> <text>"
 std::string dumpName;      // the debug file's name and text
 std::string dumpText;
@@ -108,7 +109,7 @@ PROBE void probe_wc_hooks(const char* writeFolder) {
 }
 
 PROBE void probe_wc_world(int32_t multi, int32_t server, int32_t movers, int32_t homeId) {
-  wcMulti = multi, wcServer = server, wcMovers = movers, wcHome.id = homeId;
+  wcMulti = multi, wcServer = server, wcMovers = movers, wcHome.alignment = homeId;
 }
 
 // An object of a class with its part id, alignment and what the hooks say of it; in the world's list.

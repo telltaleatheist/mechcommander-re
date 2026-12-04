@@ -231,10 +231,10 @@ PROBE void probe_tm_world(int32_t turn, float scenarioTime, int32_t multiplayer)
 // The teams by id, and which is the Clans', the Inner Sphere's, the allies' and the home team.
 PROBE void probe_tm_teams(Team* t0, Team* t1, Team* t2, Team* clan, Team* is, Team* allied, Team* home) {
   TeamTable[0] = t0, TeamTable[1] = t1, TeamTable[2] = t2;
-  clanTeam = reinterpret_cast<TeamStandIn*>(clan);
-  innerSphereTeam = reinterpret_cast<TeamStandIn*>(is);
-  alliedTeam = reinterpret_cast<TeamStandIn*>(allied);
-  homeTeam = reinterpret_cast<TeamStandIn*>(home);
+  clanTeam = clan;
+  innerSphereTeam = is;
+  alliedTeam = allied;
+  homeTeam = home;
 }
 // The statics: SensorSystem::numSensors, its sortList made, ContactSortList made, inContact, SensorAutomaticSuccess.
 PROBE void probe_tm_statics(int32_t* out) {
@@ -449,6 +449,16 @@ PROBE void probe_tm_group_image(MoverGroup* g, uint32_t* out) {
 PROBE void probe_tm_group_set(MoverGroup* g, int32_t count, GameObject* const* movers) {
   g->numMovers = count;
   for (int32_t i = 0; i < MAX_MOVERGROUP_COUNT; i++) g->movers[i] = movers[i];
+}
+// Its strikes left (small, large, sensor, camera drones) written as they are, as the test writes the original's.
+PROBE void probe_tm_cmd_strikes(Commander* c, const int32_t* n) {
+  c->numSmallStrikes = n[0], c->numLargeStrikes = n[1], c->numSensorStrikes = n[2], c->numCameraDrones = n[3];
+}
+// CommanderTable (its slots past n none), NumCommanders and HomeCommander.
+PROBE void probe_tm_commanders(Commander** table, int32_t n, Commander* home) {
+  for (int32_t i = 0; i < MAX_COMMANDERS; i++) CommanderTable[i] = i < n ? table[i] : nullptr;
+  NumCommanders = n;
+  HomeCommander = home;
 }
 PROBE int32_t probe_tm_cmd_call(Commander* c, int32_t fn, const uint64_t* a, uint64_t* out) {
   switch (fn) {

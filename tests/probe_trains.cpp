@@ -15,6 +15,7 @@
 #include "Lib/Heap.h"
 #include "Object/artlry.h"
 #include "Object/smokmgr.h"
+#include "Object/team.h"
 #include "Object/train.h"
 #include "Object/wchunk.h"
 #include "Terrain/terrain.h"
@@ -303,7 +304,7 @@ PROBE void probe_tr_world(int32_t extents, float mineDamage, int32_t multiplayer
     trScenario.sensorShapes[k] = trShapes[k];
   }
   events.scenario = scenario != 0 ? &trScenario : nullptr;
-  if (homeTeam != nullptr) homeTeam->number = homeNumber, homeTeam->id = homeId;
+  if (homeTeam != nullptr) homeTeam->id = homeNumber, homeTeam->alignment = homeId;
 }
 
 // The hooks the cars reach, logged as test_trains.py's stand-ins log: 8 a mine chunk, 9 a weapon hit chunk (the

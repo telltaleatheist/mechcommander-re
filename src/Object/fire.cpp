@@ -15,6 +15,7 @@
 #include "Object/collsn.h"
 #include "Object/object.h"
 #include "Object/objque.h"
+#include "Object/team.h"
 #include "Object/terrobj.h"
 #include "Object/tree.h"
 #include "Object/wchunk.h"
@@ -252,7 +253,7 @@ int32_t Fire::update() {
 // its light. Unseen but a sensor contact: the sensor's blip by its tonnage, playing on at 15 frames a second.
 void Fire::render() {
   int32_t tagged = 0;
-  const int32_t contact = homeTeam != nullptr ? getContactType(homeTeam->number, tagged) : 0;  // FIX (A): no team
+  const int32_t contact = homeTeam != nullptr ? getContactType(homeTeam->id, tagged) : 0;  // FIX (A): no team
   const int32_t revealed = owner != nullptr ? owner->isRevealed() : isRevealed();
   if (revealed != 0 || multiplayer()) {
     auto* type = static_cast<FireType*>(objectType);

@@ -62,3 +62,16 @@ class Commander {
 extern int32_t NumCommanders;                       // 0x007dd08c
 extern Commander* CommanderTable[MAX_COMMANDERS];   // 0x007dd090
 extern Commander* HomeCommander;                    // 0x007dd0a8
+
+// CommanderTable[id]. FIX (A): an id outside the table names none (the original reads past it).
+inline Commander* commanderAt(int32_t id) { return id >= 0 && id < MAX_COMMANDERS ? CommanderTable[id] : nullptr; }
+// A commander's strikes left of a kind (0 to 3: small, large, sensor, camera drones; its +0x8c on), as CallArtillery
+// and the ABL read them.
+inline int32_t* strikesLeft(Commander* c, int32_t kind) {
+  switch (kind & 3) {
+    case 0: return &c->numSmallStrikes;
+    case 1: return &c->numLargeStrikes;
+    case 2: return &c->numSensorStrikes;
+    default: return &c->numCameraDrones;
+  }
+}

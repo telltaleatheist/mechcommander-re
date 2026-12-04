@@ -21,6 +21,7 @@
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/objwtch.h"
+#include "Object/team.h"
 #include "Terrain/terrain.h"
 #include "gui/aobject.h"
 #include "gui/events.h"
@@ -150,7 +151,7 @@ std::vector<int32_t> classOfType(0x1000, 9);
 std::map<int32_t, std::pair<std::array<uint8_t, 0x200>, ObjectType*>> templates;
 std::vector<QObj*> made;
 int32_t nextId = 100000;
-TeamStandIn team;
+Team team;
 
 // The block manager's createObject (the real one): objectTypeManager a manager of a base type of every number the
 // classes' table covers (its objects made by the createInstance hook), only while the manager makes objects: the
@@ -357,7 +358,7 @@ PROBE void probe_oq_lists(ObjectQueue* list, ObjectQueueNode* clan, ObjectQueueN
 PROBE void probe_oq_world(const int32_t* w, Camera* eyeCamera) {
   events.turn = w[0], gRestartRender = w[1], MaxObjectsDrawn = w[2];
   updateObjects = w[3], renderTerrainObjects = w[4], renderObjects = w[5], updateTerrainObjects = w[6];
-  team.id = w[7];
+  team.alignment = w[7];
   homeTeam = &team;
   eye = eyeCamera;
 }

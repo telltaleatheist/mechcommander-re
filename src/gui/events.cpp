@@ -7,6 +7,7 @@
 
 #include "Lib/Cident.h"
 #include "Lib/Heap.h"
+#include "Object/team.h"
 #include "crt/strcmpi.h"
 #include "gui/asystem.h"
 #include "gui/mouse.h"
@@ -250,17 +251,14 @@ void handleEvent(aEvent* e) {
           }
           break;
         case 0x44:  // Ctrl+Alt+D (cheats)
-          if (events.scenario && events.cheatsOn != 0 && !events.MPlayer && ctrlAlt() &&
-              eventHooks.disableHomeTeamTargets)
-            eventHooks.disableHomeTeamTargets();
+          if (events.scenario && events.cheatsOn != 0 && !events.MPlayer && ctrlAlt()) disableHomeTeamTargets();
           break;
         case 0x47:  // Ctrl+Alt+G (cheats): the gates closed, then on as K
           if (!events.scenario) break;
           if (events.cheatsOn != 0 && !events.MPlayer && ctrlAlt()) events.forceGatesClosed = -1;
           [[fallthrough]];
         case 0x4b:  // Ctrl+Alt+K (cheats)
-          if (events.scenario && events.cheatsOn != 0 && !events.MPlayer && ctrlAlt() && eventHooks.killHomeTeamTargets)
-            eventHooks.killHomeTeamTargets();
+          if (events.scenario && events.cheatsOn != 0 && !events.MPlayer && ctrlAlt()) killHomeTeamTargets();
           break;
         case 0x4c:  // Ctrl+L (cheats): the terrain grid
           if (events.scenario && events.cheatsOn != 0 && keyDown(VK_CONTROL)) events.drawTerrainGrid = ~events.drawTerrainGrid;

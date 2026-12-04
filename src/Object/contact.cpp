@@ -266,9 +266,9 @@ void PotentialContactManager::move(_PotentialContact* contact, int32_t side, int
 
 // MCX.EXE 2.99.7.2601 @ 0x00658bb0 ?updateStatus@PotentialContactManager@@QAEXXZ (PotentialContactManager::updateStatus)
 void PotentialContactManager::updateStatus() {
-  Team* const clan = teamOf(clanTeam);
-  Team* const innerSphere = teamOf(innerSphereTeam);
-  Team* const allied = teamOf(alliedTeam);
+  Team* const clan = clanTeam;
+  Team* const innerSphere = innerSphereTeam;
+  Team* const allied = alliedTeam;
   for (int32_t side = 0; side < 3; side++) {
     for (_PotentialContact* c = lists[side]; c != nullptr; c = at(c->next)) {
       BigGameObject* o = ownerOf(c);
@@ -412,11 +412,11 @@ void SensorSystem::setTeam(Team* newTeam) {
   team = newTeam;
   if (newTeam == nullptr) return;
   newTeam->addSensor(this);
-  if (team == teamOf(innerSphereTeam))
+  if (team == innerSphereTeam)
     teamSlot = 0;
-  else if (team == teamOf(clanTeam))
+  else if (team == clanTeam)
     teamSlot = 1;
-  else if (team == teamOf(alliedTeam))
+  else if (team == alliedTeam)
     teamSlot = 2;
   else
     Fatal(0, " SensorSystem: Bad Team ");
@@ -450,9 +450,9 @@ void SensorSystem::calcTeamMultipliers() {
   if (events.scenarioTime == multiplierTime) return;
   multiplierTime = events.scenarioTime;
   teamMultipliers[0] = teamMultipliers[1] = teamMultipliers[2] = 1.0f;
-  Team* const innerSphere = teamOf(innerSphereTeam);
-  Team* const clan = teamOf(clanTeam);
-  Team* const allied = teamOf(alliedTeam);
+  Team* const innerSphere = innerSphereTeam;
+  Team* const clan = clanTeam;
+  Team* const allied = alliedTeam;
   const int32_t alignment = owner->getAlignment();
   if (alignment == -1) {
     // The Clans' sensor: the Inner Sphere's and the allies' jamming, the stronger, as both of its first and last.

@@ -46,6 +46,9 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
 - A tree or terrain object placed off the map, a fire in a mission that allows no fires at once (MaxFiresBurning 0),
   and a few other cases (an object whose picture failed to load) would have read or written past the game's memory
   and could crash it; the rebuild carries on without that step (`docs/fire.md`).
+- A mission script that set or read the artillery strikes of a commander the mission doesn't have, or called in a
+  strike for one, or set the sensor range of a strike that has no sensors, crashed the original; the rebuild leaves
+  it be.
 - The fixes that change play can be turned off to hear the game as it shipped: `bugfixes = 0` in `mcg.cfg` (the
   rebuild's settings file, in its write folder), or `--original` on the command line.
 - A damaged data archive whose packed file unpacked to more than its size wrote past the game's memory for it; the

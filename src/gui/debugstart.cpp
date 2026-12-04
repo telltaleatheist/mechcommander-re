@@ -20,6 +20,7 @@
 #include "Lib/ffile.h"
 #include "crt/strnicmp.h"
 #include "Lib/writefolder.h"
+#include "Object/team.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "Terrain/terrtxm.h"
@@ -88,7 +89,7 @@ aObject* debugWindow = nullptr;
 // What the terrain's drawing reads of the game world, stood in for: a scenario showing everything, the Inner Sphere
 // side as the player's.
 ScenarioStandIn mapScenario;
-TeamStandIn mapTeams[2];
+Team mapTeams[2];
 GlobalMap mapDoors;
 ElementBuffer* mapList = nullptr;
 constexpr int32_t SCROLL_EDGE = 8;    // the cursor this near an edge scrolls
@@ -124,8 +125,8 @@ int32_t loadMap() {
   mapScenario.alwaysRevealed = 1;
   mapScenario.godMode = 1;
   events.scenario = &mapScenario;
-  mapTeams[0].id = 0;
-  mapTeams[1].id = -1;
+  mapTeams[0].alignment = 0;
+  mapTeams[1].alignment = -1;
   homeTeam = &mapTeams[0];
   innerSphereTeam = &mapTeams[0];
   GlobalMoveMap = &mapDoors;  // no doors

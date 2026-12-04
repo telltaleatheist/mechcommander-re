@@ -10,6 +10,7 @@
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
 #include "Object/gameobj.h"
+#include "Object/team.h"
 #include "Terrain/terrain.h"
 #include "abl/ablgen.h"
 #include "ai/move.h"
@@ -171,7 +172,7 @@ void _WeaponShotInfo::init(GameObject* newAttacker, int32_t newMasterId, float n
   const int32_t multiplayer = weaponChunkHooks.isMultiplayer && weaponChunkHooks.isMultiplayer();
   if (!multiplayer && newAttacker != nullptr) {
     const int32_t objClass = newAttacker->objectClass;
-    const int32_t isPlayer = newAttacker->getAlignment() == homeTeam->id;
+    const int32_t isPlayer = newAttacker->getAlignment() == homeTeam->alignment;
     if (isPlayer || objClass == 2 || objClass == 3 || objClass == 4 || objClass == 0x1e) {
       if (weaponChunkHooks.applyDifficultyWeapon)
         newDamage = weaponChunkHooks.applyDifficultyWeapon(newDamage, isPlayer ? 1 : 0);

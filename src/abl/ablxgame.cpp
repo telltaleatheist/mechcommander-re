@@ -14,11 +14,14 @@
 #include "Object/bldng.h"
 #include "Object/bridge.h"
 #include "Object/cmponent.h"
+#include "Object/comndr.h"
+#include "Object/contact.h"
 #include "Object/gameobj.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/gate.h"
 #include "Object/tbldng.h"
+#include "Object/team.h"
 #include "Object/terrobj.h"
 #include "Object/train.h"
 #include "Object/turret.h"
@@ -38,7 +41,6 @@
 AblGameHooks ablGameHooks;
 GameObject* moverList[kMoverListSize] = {};                        // 0x007d82b8
 float WeaponRange[3] = {250.0f, 500.0f, 1000.0f};                   // 0x00791888
-TeamStandIn* alliedTeam = nullptr;                                  // 0x007e493c
 CreatedPartRoster createdPartRoster[kCreatedPartRosterSize] = {};   // 0x00808ca8
 int32_t currentCreatorPart = 0;                                     // 0x00809438
 int32_t CurAlarm = 0;                                               // 0x007d86b8
@@ -86,8 +88,6 @@ float x87Copy(float v) {
 }
 
 bool isUnit(int32_t id) { return id >= 1 && id <= 0x1ff; }
-// The stand-in is the team until Team is ported (the hooks get the same pointer the game keeps).
-Team* asTeam(TeamStandIn* team) { return reinterpret_cast<Team*>(team); }
 GameObject* asGameObject(BaseObject* object) { return static_cast<GameObject*>(object); }
 GameObject* findPart(int32_t partId) { return asGameObject(objectList->findObjectFromPart(partId)); }
 GameObject* currentObject() { return asGameObject(static_cast<BaseObject*>(CurObject)); }
@@ -97,10 +97,10 @@ GameObject* objectOrCurrent(int32_t partId) { return partId == -1 ? currentObjec
 int32_t groupMovers(int32_t commander, int32_t group) {
   return hooks.groupMovers ? hooks.groupMovers(commander, group, moverList) : 0;
 }
-int32_t teamRoster(TeamStandIn* team) { return hooks.teamRoster ? hooks.teamRoster(asTeam(team), moverList) : 0; }
+int32_t teamRoster(Team* team) { return hooks.teamRoster ? hooks.teamRoster(team, moverList) : 0; }
 int32_t teamEnemyCount(Team* team) { return hooks.teamEnemyCount ? hooks.teamEnemyCount(team) : 0; }
-void teamScanBattlefield(TeamStandIn* team) {
-  if (hooks.teamScanBattlefield) hooks.teamScanBattlefield(asTeam(team));
+void teamScanBattlefield(Team* team) {
+  if (hooks.teamScanBattlefield) hooks.teamScanBattlefield(team);
 }
 void activateMech(int32_t partId) {
   if (hooks.activateMech) hooks.activateMech(partId);
@@ -177,11 +177,11 @@ AblAddr execHbGetEnemyCount(AblAddr /*routineIdPtr*/) {
   ablPut32(tos, -1);
   if (isUnit(id)) {
     if (id == 0x1f4)
-      ablPut32(tos, teamEnemyCount(asTeam(innerSphereTeam)));
+      ablPut32(tos, teamEnemyCount(innerSphereTeam));
     else if (id == 0x1f5)
-      ablPut32(tos, teamEnemyCount(asTeam(clanTeam)));
+      ablPut32(tos, teamEnemyCount(clanTeam));
     else if (id == 0x1f6 && alliedTeam)
-      ablPut32(tos, teamEnemyCount(asTeam(alliedTeam)));
+      ablPut32(tos, teamEnemyCount(alliedTeam));
   } else if (GameObject* object = objectOrCurrent(id)) {
     int32_t cls = object->objectClass;
     if (cls == 2 || cls == 3 || cls == 4 || cls == 8) {
@@ -189,9 +189,9 @@ AblAddr execHbGetEnemyCount(AblAddr /*routineIdPtr*/) {
     } else if (cls == 7 || cls == 0x10 || cls == 0x1b) {
       int32_t side = object->getAlignment();
       if (side == -1)
-        ablPut32(tos, teamEnemyCount(asTeam(clanTeam)));
+        ablPut32(tos, teamEnemyCount(clanTeam));
       else if (side == 1)
-        ablPut32(tos, teamEnemyCount(asTeam(innerSphereTeam)));
+        ablPut32(tos, teamEnemyCount(innerSphereTeam));
     }
   }
   getCodeToken();
@@ -450,8 +450,8 @@ AblAddr execHbObjectStatusCount(AblAddr /*routineIdPtr*/) {
     if (commander != -1) {
       if (hooks.groupStatusCount) hooks.groupStatusCount(commander, group, counts);
     } else {
-      TeamStandIn* team = id == 0x1f4 ? innerSphereTeam : id == 0x1f6 ? alliedTeam : id == 0x1f5 ? clanTeam : nullptr;
-      if (team && hooks.teamStatusCount) hooks.teamStatusCount(asTeam(team), counts);
+      Team* team = id == 0x1f4 ? innerSphereTeam : id == 0x1f6 ? alliedTeam : id == 0x1f5 ? clanTeam : nullptr;
+      if (team && hooks.teamStatusCount) hooks.teamStatusCount(team, counts);
     }
   } else if (GameObject* object = objectOrCurrent(id)) {
     // FIX (A): only a count in ABL's memory; the original adds one wherever the status points. docs/fixes.md.
@@ -1014,22 +1014,28 @@ AblAddr execHbIsTeamTargeting(AblAddr /*routineIdPtr*/) {
   nextArgument();
   uint32_t attacker = static_cast<uint32_t>(ablGet32(tos));
   pop();
-  TeamStandIn* team = id == 0x1f4 ? innerSphereTeam : id == 0x1f6 ? alliedTeam : id == 0x1f5 ? clanTeam : nullptr;
+  Team* team = id == 0x1f4 ? innerSphereTeam : id == 0x1f6 ? alliedTeam : id == 0x1f5 ? clanTeam : nullptr;
   int32_t targeting = 0;
-  if (team && hooks.teamIsTargeting) targeting = hooks.teamIsTargeting(asTeam(team), target, attacker);
+  if (team && hooks.teamIsTargeting) targeting = hooks.teamIsTargeting(team, target, attacker);
   pushInteger(targeting != 0 ? 1 : 0);
   getCodeToken();
   return BooleanTypePtr;
 }
 
 // A commander and a kind of strike (0 small, 1 large, 2 sensor, 3 camera drone) that exist.
+// FIX (A): a commander not made (or past the table): the original reads and writes through it.
 bool strikeKind(int32_t commander, int32_t kind) {
-  int32_t commanders = hooks.numCommanders ? hooks.numCommanders() : 0;
-  return commander > -1 && commander < commanders && kind > -1 && kind < 4;
+  return commander > -1 && commander < NumCommanders && kind > -1 && kind < 4 && commanderAt(commander) != nullptr;
 }
-int32_t strikesLeft(int32_t commander, int32_t kind) {
-  int32_t* left = artilleryHooks.strikesLeft ? artilleryHooks.strikesLeft(commander, kind) : nullptr;
-  return left ? *left : 0;
+int32_t strikesLeft(int32_t commander, int32_t kind) { return *strikesLeft(commanderAt(commander), kind); }
+void setStrikes(int32_t commander, int32_t kind, int32_t count) {
+  Commander* c = commanderAt(commander);
+  switch (kind) {
+    case 0: c->setNumSmallStrikes(count); break;
+    case 1: c->setNumLargeStrikes(count); break;
+    case 2: c->setNumSensorStrikes(count); break;
+    default: c->setNumCameraDrones(count); break;
+  }
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006365c0 ?execHbGetStrikes@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetStrikes)
@@ -1058,7 +1064,7 @@ AblAddr execHbSetStrikes(AblAddr /*routineIdPtr*/) {
   nextArgument();
   int32_t count = ablGet32(tos);
   pop();
-  if (strikeKind(commander, kind) && hooks.setStrikes) hooks.setStrikes(commander, kind, count);
+  if (strikeKind(commander, kind)) setStrikes(commander, kind, count);
   getCodeToken();
   return 0;
 }
@@ -1078,7 +1084,7 @@ AblAddr execHbAddStrikes(AblAddr /*routineIdPtr*/) {
   if (strikeKind(commander, kind)) {
     uint32_t left = static_cast<uint32_t>(strikesLeft(commander, kind));
     int32_t total = static_cast<int32_t>(left + static_cast<uint32_t>(count));
-    if (hooks.setStrikes) hooks.setStrikes(commander, kind, total);
+    setStrikes(commander, kind, total);
   }
   getCodeToken();
   return 0;
@@ -1087,7 +1093,7 @@ AblAddr execHbAddStrikes(AblAddr /*routineIdPtr*/) {
 // MCX.EXE 2.99.7.2601 @ 0x006368d0 ?execHbGetHomeTeam@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetHomeTeam)
 // The player's team as a unit id (500 to 502).
 AblAddr execHbGetHomeTeam(AblAddr /*routineIdPtr*/) {
-  pushInteger(static_cast<int32_t>(static_cast<uint32_t>(homeTeam->number) + 0x1f4u));
+  pushInteger(static_cast<int32_t>(static_cast<uint32_t>(homeTeam->id) + 0x1f4u));
   getCodeToken();
   return IntegerTypePtr;
 }
@@ -1410,19 +1416,19 @@ AblAddr execHbSetSensorRange(AblAddr /*routineIdPtr*/) {
   nextArgument();
   float range = bitsToFloat(ablGet32(tos));
   ablPut32(tos, 0);
-  auto setRange = [&](SensorStandIn* sensor) {
-    if (artilleryHooks.setSensorRange) artilleryHooks.setSensorRange(sensor, range);
+  auto setRange = [&](SensorSystem* sensor) {
+    if (sensor != nullptr) sensor->setRange(range);  // FIX (A): none (artillery's): the original calls through 0
   };
   if (GameObject* object = notUnit(id)) {
     int32_t cls = object->objectClass;
     if (cls == 2 || cls == 3 || cls == 4) {
-      if (SensorStandIn* sensor = classField<SensorStandIn*>(object, 0x128)) setRange(sensor);
+      if (SensorSystem* sensor = classField<SensorSystem*>(object, 0x128)) setRange(sensor);
     } else if (cls == 7) {
       auto* artillery = static_cast<Artillery*>(object);
       artillery->sensorRange = range;
       setRange(artillery->sensor);
     } else if (cls == 0x10) {
-      if (SensorStandIn* sensor = classField<SensorStandIn*>(object, 0xdc))
+      if (SensorSystem* sensor = classField<SensorSystem*>(object, 0xdc))
         setRange(sensor);
       else
         ablPut32(tos, -1);
@@ -2234,7 +2240,7 @@ AblAddr execHbGetContactStatus(AblAddr /*routineIdPtr*/) {
   Team* team = currentContact() && CurObject ? currentTeam() : nullptr;
   if (team) {
     int32_t isTagged = 0;
-    int32_t type = currentContact()->getContactType(reinterpret_cast<TeamStandIn*>(team)->number, isTagged);
+    int32_t type = currentContact()->getContactType(team->id, isTagged);
     ablPut32(tos, type);
     ablPut32(tagged, isTagged == 1 ? 1 : 0);
   }
@@ -2876,7 +2882,7 @@ AblAddr execHbGetWeaponAmmo(AblAddr /*routineIdPtr*/) {
 AblAddr execHbGetSensors(AblAddr /*routineIdPtr*/) {
   oneArgument();
   GameObject* mover = findPart(ablGet32(tos));
-  SensorStandIn* sensor = mover && isMover(mover) ? classField<SensorStandIn*>(mover, 0x128) : nullptr;
+  SensorSystem* sensor = mover && isMover(mover) ? classField<SensorSystem*>(mover, 0x128) : nullptr;
   if (sensor)
     ablPut32(tos, hooks.sensorEnabled ? hooks.sensorEnabled(sensor) : 0);
   else

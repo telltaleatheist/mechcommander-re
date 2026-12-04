@@ -14,6 +14,7 @@
 #include "Lib/aError.h"
 #include "Lib/writefolder.h"
 #include "Object/Sortlist.h"
+#include "Object/artlry.h"
 #include "Object/cmponent.h"
 #include "Object/comndr.h"
 #include "Object/contact.h"
@@ -45,7 +46,7 @@ struct World {
   PotentialContactManager* savedContacts = potentialContactManager;
   SensorSystemManager* savedSensors = sensorSystemManager;
   Team* savedTable[3] = {TeamTable[0], TeamTable[1], TeamTable[2]};
-  TeamStandIn *savedClan = clanTeam, *savedIS = innerSphereTeam, *savedAllied = alliedTeam, *savedHome = homeTeam;
+  Team *savedClan = clanTeam, *savedIS = innerSphereTeam, *savedAllied = alliedTeam, *savedHome = homeTeam;
   TeamHooks savedTeamHooks = teamHooks;
   ContactHooks savedContactHooks = contactHooks;
   MoverGroupHooks savedGroupHooks = groupHooks;
@@ -531,4 +532,50 @@ TEST(teams_contacts_past_200) {
   potentialContactManager = nullptr;
   m->destroy();
   delete m;
+}
+
+// MC1-85: CallArtillery for a commander not made, or past CommanderTable's 6 (the original read the slot past the
+// table, HomeCommander, and called through it), and for one whose strike no type manager makes; an artillery piece
+// made and destroyed with no sensor manager (the original called newSensor and freeSensor through address 0).
+TEST(teams_artillery_commanders_and_sensors_with_none) {
+  World w;
+  Commander* savedTable[MAX_COMMANDERS];
+  std::memcpy(savedTable, CommanderTable, sizeof savedTable);
+  const int32_t savedCount = NumCommanders;
+  Commander* const savedHome = HomeCommander;
+  ObjectTypeManager* const savedTypes = objectTypeManager;
+  std::memset(CommanderTable, 0, sizeof CommanderTable);
+  NumCommanders = MAX_COMMANDERS, HomeCommander = nullptr, objectTypeManager = nullptr;
+  for (int32_t id : {0, 5, MAX_COMMANDERS, MAX_COMMANDERS + 1, -1})
+    CallArtillery(id, 1, vector_3d{0, 0, 0}, 10, 0);
+  // A commander with strikes, its strike made by no type manager: one taken, nothing called through.
+  Commander c;
+  c.numLargeStrikes = 2;
+  CommanderTable[2] = &c;
+  CallArtillery(2, 1, vector_3d{0, 0, 0}, 10, 0);
+  EXPECT(c.numLargeStrikes == 1);
+  std::memcpy(CommanderTable, savedTable, sizeof savedTable);
+  NumCommanders = savedCount, HomeCommander = savedHome, objectTypeManager = savedTypes;
+
+  // An artillery piece with a sensor range: no manager hands it a sensor; one given it is let go to none.
+  // (The type never torn down: its destroy lets go of shapes through the sprite manager, none here.)
+  alignas(ArtilleryType) static unsigned char typeBytes[sizeof(ArtilleryType)];
+  auto* type = ::new (typeBytes) ArtilleryType;
+  type->nominalSensorRange = 300.0f;
+  Artillery art;
+  art.objectType = type;
+  art.justCreated = 1;
+  art.alignment = 1;
+  Team team;
+  innerSphereTeam = &team;
+  art.setJustCreated();
+  EXPECT(art.sensor == nullptr);
+  auto* sensor = ::new SensorSystem;  // (its own new takes objectCache's block: this one our own memory)
+  art.sensor = sensor;
+  art.destroy();
+  EXPECT(art.sensor == nullptr);
+  EXPECT(sensor->team == nullptr);
+  ::delete sensor;
+  innerSphereTeam = nullptr;
+  art.objectType = nullptr;
 }

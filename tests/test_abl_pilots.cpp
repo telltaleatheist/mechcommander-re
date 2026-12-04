@@ -1,8 +1,9 @@
 // The pilots' built-ins (docs/abl.md, "The pilots' built-ins") where the original reads or writes through null or
 // past a pilot's block (FIX (A), docs/fixes.md): no object, pilot, contact or scenario selected; memory cells past
-// the pilot's 0x1e5c bytes; a pilot with no vehicle; a weapon past MasterComponentList. The differential test can't
-// run these (the original faults); here each script runs through, and under the address sanitizer nothing outside
-// our own memory is touched.
+// the pilot's 0x1e5c bytes; a pilot with no vehicle; a weapon past MasterComponentList. Also the strikes' built-ins
+// on commanders not made and setsensorrange on artillery with no sensor. The differential test can't run these (the
+// original faults); here each script runs through, and under the address sanitizer nothing outside our own memory
+// is touched.
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -12,7 +13,9 @@
 #include <vector>
 
 #include "Lib/Heap.h"
+#include "Object/artlry.h"
 #include "Object/cmponent.h"
+#include "Object/comndr.h"
 #include "Object/gameobj.h"
 #include "abl/ablgame.h"
 #include "abl/ablgen.h"
@@ -197,4 +200,29 @@ TEST(abl_pilots_a_pilot_with_no_vehicle_and_a_weapon_past_the_list) {
   EXPECT(reachedEnd);
   EXPECT(calls == 1);  // the target set; no vehicle to work its range out again
   pilotBlock = nullptr;
+}
+
+// MC1-85: the strikes' built-ins on commanders not made, and setsensorrange on an artillery piece with no sensor
+// (each a FIX (A): the original reads and writes through the empty slot, or calls setRange on 0).
+TEST(abl_strikes_and_sensor_range_with_none) {
+  assertStops();
+  Commander* savedTable[MAX_COMMANDERS];
+  std::memcpy(savedTable, CommanderTable, sizeof savedTable);
+  const int32_t savedCount = NumCommanders;
+  static Artillery art;
+  art.objectClass = 7;
+  art.sensor = nullptr;
+  std::string stop = run(
+      "    x = getstrikes(0, 1);\n    setstrikes(1, 0, 4);\n    addstrikes(2, 3, 5);\n    x = getstrikes(5, 2);\n"
+      "    setsensorrange(-1, 250.0);\n",
+      [] {
+        std::memset(CommanderTable, 0, sizeof CommanderTable);
+        NumCommanders = MAX_COMMANDERS;
+        CurObject = static_cast<BaseObject*>(&art);
+      });
+  std::memcpy(CommanderTable, savedTable, sizeof savedTable);
+  NumCommanders = savedCount;
+  EXPECT(stop.empty());
+  EXPECT(reachedEnd);
+  EXPECT(art.sensorRange == 250.0f);  // (the range kept, as the original keeps it)
 }

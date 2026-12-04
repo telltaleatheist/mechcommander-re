@@ -12,7 +12,6 @@ class MechWarrior;
 class SensorSystem;
 class SortList;
 struct _PotentialContact;
-struct TeamStandIn;
 
 // The parts of the movers, their pilots, the scenario and the network the teams reach, which later stories port:
 // hooks until then. FIX (A): the original reads their fields and calls their own functions directly. Unset, each
@@ -134,10 +133,10 @@ class Team {
 
 // The teams by id (0x007e4948), set up by the scenario.
 extern Team* TeamTable[3];
-// The team list the stand-ins name (a later story's): the team a stand-in pointer is.
-inline Team* teamOf(TeamStandIn* team) { return reinterpret_cast<Team*>(team); }
-extern TeamStandIn* clanTeam;    // 0x007e4938 (Object/artlry.h)
-extern TeamStandIn* alliedTeam;  // 0x007e493c (abl/ablgame.h)
+extern Team* clanTeam;         // 0x007e4938
+extern Team* alliedTeam;       // 0x007e493c
+extern Team* innerSphereTeam;  // 0x007e4940
+extern Team* homeTeam;         // 0x007e4944 the player's (its alignment -1: the home side sees through the Clans' maps)
 extern SortList* ContactSortList;  // 0x007e4954 getContacts' sort list
 
 // MCX.EXE 2.99.7.2601 @ 0x006983e0 ?disableHomeTeamTargets@@YAXXZ (disableHomeTeamTargets)

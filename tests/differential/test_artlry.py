@@ -17,22 +17,24 @@ objects), kill, init, setJustCreated, setSensorData, recalcBounds, handleCollisi
 turret or a gate hit), handleWeaponHit, handleDestruction (the drone's, and the base ObjectType's on either: its type's
 explosion where the object is), findNextTargetTile, getFrame, CallArtillery and
 ArtilleryChunk's build, pack, unpack and equalTo. The world each call reaches is random (the frame's length, the clock,
-the map's mines, multiplayer and the server, the commanders and their strikes left, the drones launched) and stood in
-for on both sides: what each call asks of it compared in order (the sensors, the commanders' teams, the interface's
-buttons, the multiplayer chunks, the map's cells' positions, the object map) and the contacts. The explosions
-(CreateExplosion, ObjectType::createExplosion) and the collision system (detectStaticCollision, a fresh one, its
-fields 0) are the real ones on both sides. The explosions are strikes and drones: each type's explosion and
+the map's mines, multiplayer and the server, the commanders' teams and strikes left, the teams' alignments, the
+drones launched) and stood in for on both sides: what each call asks of it compared in order (the interface's
+buttons, the multiplayer chunks, the map's cells' positions, the object map). The teams (the Inner Sphere's and the
+Clans'), the sensor manager and its sensors, the six commanders (sides.py) and the contacts are the real ones, as
+are the explosions (CreateExplosion, ObjectType::createExplosion) and the collision system (detectStaticCollision, a
+fresh one, its fields 0), on both sides. The explosions are strikes and drones: each type's explosion and
 MineExplosion are drawn at random from -1 and the artillery and drone packets (the explosions themselves are
 test_effects.py's), so what they make is an object this test compares; it is placed, its radius and damage set and
 put on the first list as an explosion would be. After each: the answer, both objects' every byte (and every
-block-list object's after handleStaticCollision), the sensors, the map's cells, the strikes left, the random seed,
+block-list object's after handleStaticCollision), the live sensors' bytes and the sensor manager's, the two teams'
+bytes, the commanders', the map's cells, the random seed,
 everything new on the first list (strikes called in, drones launched, explosions), BadGuy, objectList's first list.
 Last every object deleted and the heaps compared again.
 
 Not compared: onScreen and render (the terrain's projection and the screen: the original read two uninitialized
 stack vectors with no terrain, docs/fixes.md), update's sound (soundSystem is none here), the 1000th drone's Fatal,
 and the hang handleStaticCollision falls into on a block-list object with no type (the bug-fix switch's, checked on
-the port alone).
+the port alone, as is CallArtillery for a commander with no team: the original reads through it).
 """
 import ctypes
 import math
@@ -51,6 +53,10 @@ from fastfiles import s32  # noqa: E402
 from objtypes import (OBJECT_CACHE, OBJECT_TYPE_MANAGER, TYPE_CACHE, DATA_HEAP, LIST_HEAP, SHAPE_HEAP,  # noqa: E402
                       GameEnded, ObjectTypes, packet_kinds)
 from original import finish  # noqa: E402
+from sides import (Sensors, commander_blocks, compare_commander, compare_team_bytes, new_commander,  # noqa: E402
+                   new_team, set_alignment, set_commander, set_commanders, set_teams, table_slack, MAX_COMMANDERS,
+                   MAX_SENSORS)
+import sides  # noqa: E402
 from terrain import Fail, bits, f32  # noqa: E402
 
 START_OBJECTS, CREATE_OBJECT = 0x0068df00, 0x0068dea0
@@ -58,7 +64,6 @@ CALL_ARTILLERY = 0x0064dda0
 CHUNK_BUILD, CHUNK_PACK, CHUNK_UNPACK, CHUNK_EQUAL = 0x0064e000, 0x0064e050, 0x0064e080, 0x0064e0c0
 QUEUE_NODE_CTOR, QUEUE_ADD_LIST, QUEUE_ADD_NODE = 0x0068e220, 0x0068e260, 0x00674550
 # The stand-ins' functions.
-SENSOR_NEW, SENSOR_FREE, SENSOR_TEAM, SENSOR_RANGE = 0x006598e0, 0x00659930, 0x00658f10, 0x00658da0
 MAP_CELL_POS, COLLISION_SYSTEM, DETECT_STATIC, CHECK_EXTENTS = 0x006b93f0, 0x007dd05c, 0x006577e0, 0x00657d50
 MAP_ADD, MAP_UPDATE, MINE_CHUNK, ART_CHUNK, HIT_CHUNK = 0x006bb4d0, 0x006bb5f0, 0x00605d10, 0x00605c80, 0x00606040
 MARK_SEEN, MAP_REMOVE = 0x0073c600, 0x006bb900
@@ -66,10 +71,9 @@ CONTACTS = 1000  # the contact manager's records
 # The globals.
 NEXT_ID, OBJECT_LIST, WATCHERS = 0x007928dc, 0x007e3718, 0x007e3740
 FRAME_LENGTH, SCENARIO_TIME, TURN, WUPM, MPWU = 0x00794730, 0x007f09c4, 0x007f09c0, 0x007a1c1c, 0x007a1c20
-MPLAYER, THE_INTERFACE, COMMANDERS, HOME_COMMANDER = 0x007a9e2c, 0x007ab1dc, 0x007dd090, 0x007dd0a8
-COMMANDER_COUNT = 6  # CommanderTable's slots (HomeCommander follows them)
-SENSOR_MANAGER, COLLISION_SYSTEM, OBJECT_MAP, SCENARIO = 0x007dd0b4, 0x007dd05c, 0x00807fe0, 0x00809404
-NUM_DRONES, BAD_GUY, CLAN_TEAM, IS_TEAM = 0x007dd018, 0x007de668, 0x007e4938, 0x007e4940
+MPLAYER, THE_INTERFACE = 0x007a9e2c, 0x007ab1dc
+COLLISION_SYSTEM, OBJECT_MAP, SCENARIO = 0x007dd05c, 0x00807fe0, 0x00809404
+NUM_DRONES, BAD_GUY = 0x007dd018, 0x007de668
 UNIT_X, GAME_MAP, SOUND_SYSTEM, LAND, RAND_SEED = 0x007d8f30, 0x00807fd8, 0x00809454, 0x00809f64, 0x007a7074
 MINE_EXPLOSION, MINE_DAMAGE, MINE_RANGE = 0x00808c98, 0x00808c8c, 0x00808bc0
 VERTICES_BLOCK_SIDE, BLOCKS_MAP_SIDE, METERS_PER_VERTEX, ONE_OVER_MPV = 0x00809f0c, 0x00809f10, 0x00809f2c, 0x00809f30
@@ -105,7 +109,7 @@ PADDING = {ART: (0x5d, 0x5e, 0x5f), DRONE: (0x5d, 0x5e, 0x5f, 0x86, 0x87)}
 # original's copied to the port's.
 UNSET = {ART: tuple(range(0x94, 0xa4)) + tuple(range(0xc0, 0xcc)), DRONE: ()}
 # Each logged call's words that are pointers (by kind).
-LOG_POINTERS = {2: (1,), 3: (1, 2), 4: (1,), 9: (1,), 13: (1,), 14: (1,), 19: (1,)}
+LOG_POINTERS = {9: (1,), 13: (1,), 14: (1,), 19: (1,)}
 
 # The map: 6 blocks of 20 vertices a side, 128 meters a vertex.
 BLOCKS, VBS = 6, 20
@@ -124,13 +128,12 @@ SIGNATURES = {
     'probe_art_call': ([P, I32, PU64, PU64], I32),
     'probe_art_call_artillery': ([I32, I32, F, F, F, I32, I32], None), 'probe_art_first_list': ([PU64], None),
     'probe_art_chunk': ([I32, I32, F, F, F, I32, U32, PI32], None), 'probe_art_hooks': ([], None),
-    'probe_art_unhook': ([], None), 'probe_art_log': ([PU64, I32], I32), 'probe_art_sensor': ([I32], P),
-    'probe_art_sensor_get': ([P, PU64], None), 'probe_art_world': ([PF, PI32], None),
-    'probe_art_commander': ([I32, PI32, I32], None), 'probe_art_strikes': ([I32, PI32], None),
+    'probe_art_unhook': ([], None), 'probe_art_log': ([PU64, I32], I32),
+    'probe_art_world': ([PF, PI32], None),
     'probe_art_seed': ([], U32), 'probe_art_drones': ([], I32), 'probe_art_bad_guy': ([], P),
     'probe_art_set_bad_guy': ([P], None), 'probe_art_map': ([I32, I32, PU32], None),
     'probe_art_map_get': ([PU32], None), 'probe_art_no_map': ([], None), 'probe_art_bug_fixes': ([I32], None),
-    'probe_art_teams': ([PU64], None), 'probe_art_camera': ([F, F], P), 'probe_art_set_type': ([P, P], None),
+    'probe_art_camera': ([F, F], P), 'probe_art_set_type': ([P, P], None),
     'probe_art_delete': ([P], None), 'probe_art_block_list': ([S], P), 'probe_art_list_add': ([P, P], None),
     'probe_ot_block': ([P], U32), 'probe_art_set_explosion': ([P, I32, F], None),
     'probe_art_first_list_all': ([PU64, I32], I32), 'probe_art_type_radius': ([P], F), 'probe_art_counting_type': ([F], P),
@@ -156,28 +159,13 @@ class Artillery(ObjectTypes):
         self.kind = {}            # each object's class, by its original address
         self.log = []
         self.contacts = None      # the contact manager (after startObjects)
-        self.orig_sensors = []
-        self.port_sensors = 0     # the sensors paired so far
-        self.freed_sensors = set()
+        self.sensors = None       # the sensor manager (sides.py, after startObjects)
+        self.commanders = []      # the six commanders (sides.py)
+        self.inner = self.clan = 0  # the two teams (sides.py)
+        sides.bind(p)
         # The stand-ins on the original's side, each logging as the probe's hooks do.
-        o.u32(SENSOR_MANAGER, 0x0e000000)
         o.u32(COLLISION_SYSTEM, 0x0e000100)
         o.u32(OBJECT_MAP, 0x0e000200)
-
-        def new_sensor(o):
-            s = o.alloc(0x60)
-            o.write(s, bytes(0x60))
-            self.orig_sensors.append(s)
-            self.log.append((1, len(self.orig_sensors)))
-            return s
-        o.stub_function(SENSOR_NEW, new_sensor)
-
-        def free_sensor(o):
-            self.log.append((2, o.arg(0)))
-            self.freed_sensors.add(o.arg(0))  # its owner may go too: no longer compared
-        o.stub_function(SENSOR_FREE, free_sensor, 4)
-        o.stub_function(SENSOR_TEAM, lambda o: self.log.append((3, o.ecx, o.arg(0))), 4)
-        o.stub_function(SENSOR_RANGE, lambda o: self.log.append((4, o.ecx, o.arg(0))), 4)
         o.stub_function(ART_CHUNK, lambda o: self.log.append((7,) + tuple(o.arg(k) for k in range(6))), 24)
         o.stub_function(MINE_CHUNK, lambda o: self.log.append((8,) + tuple(o.arg(k) for k in range(5))), 20)
         o.stub_function(HIT_CHUNK, lambda o: self.log.append((9, o.arg(0), o.r32(o.arg(1) + 8), o.arg(2))), 12)
@@ -206,17 +194,8 @@ class Artillery(ObjectTypes):
         o.stub_function(MARK_SEEN, lambda o: self.log.append(
             (18,) + struct.unpack('<3I', o.read(o.arg(0), 12)) + struct.unpack('<3I', o.read(o.arg(1), 12)) +
             (o.arg(2), o.arg(3), o.arg(4) & 0xff)), 20)
-        # The commanders (their team's id through vtable +0x10), the interface's four strike buttons (+0x40 each:
-        # the first logs, as the port's one refresh), the teams, the scenario's sight range.
-        self.commanders = []
-        for c in range(COMMANDER_COUNT):
-            cmd, vt, team = o.alloc(0x100), o.alloc(0x40), o.alloc(0x10)
-            o.write(cmd, bytes(0x100))
-            o.write(team, bytes(0x10))
-            o.u32(cmd, vt)
-            o.stub_import(vt + 0x10, lambda o, c=c, team=team: self.log.append((5, c)) or team, 0)
-            o.u32(COMMANDERS + 4 * c, cmd)
-            self.commanders.append((cmd, team))
+        # The interface's four strike buttons (+0x40 each: the first logs, as the port's one refresh), the scenario's
+        # sight range.
         panel = o.alloc(0x800)
         o.write(panel, bytes(0x800))
         o.u32(o.r32(THE_INTERFACE) + 0x9c, panel)
@@ -230,15 +209,6 @@ class Artillery(ObjectTypes):
         self.scenario = o.alloc(0x300)
         o.write(self.scenario, bytes(0x300))
         o.u32(SCENARIO, self.scenario)
-        teams = (U64 * 2)()
-        p.probe_art_teams(teams)
-        self.clan, self.inner = o.alloc(0x10), o.alloc(0x10)
-        o.write(self.clan, bytes(0x10))
-        o.write(self.inner, bytes(0x10))
-        o.u32(CLAN_TEAM, self.clan)
-        o.u32(IS_TEAM, self.inner)
-        self.pair(self.clan, teams[0])
-        self.pair(self.inner, teams[1])
         o.write(UNIT_X, struct.pack('<12f', 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0))
         o.u32(SOUND_SYSTEM, 0)
         o.u32(LAND, 0)
@@ -273,17 +243,37 @@ class Artillery(ObjectTypes):
             raise Fail(f'{what}: the port names {port:#x}, nothing of the test\'s')
         return self.p2o[port]
 
-    def pair_sensors(self):
-        while self.port_sensors < len(self.orig_sensors):
-            self.port_sensors += 1
-            port = self.probe.probe_art_sensor(self.port_sensors)
-            if not port:
-                raise Fail(f'sensor {self.port_sensors}: the original made it, the port didn\'t')
-            self.pair(self.orig_sensors[self.port_sensors - 1], port)
+    # The sides (sides.py): the two teams (each room for every sensor) and the commanders in systemHeap, made once
+    # the heaps are set; the sensor manager in objectCache once startObjects has made it.
+    def make_sides(self):
+        self.inner = new_team(self, 0, 1, MAX_SENSORS)
+        self.clan = new_team(self, 1, -1, MAX_SENSORS)
+        set_teams(self, [self.inner, self.clan], self.clan, self.inner, 0, self.inner)
+        self.commanders = [new_commander(self, f'commander {c}')[0] for c in range(MAX_COMMANDERS)]
+        set_commanders(self, self.commanders, 0)
+
+    def compare_sides(self, what):
+        for team, name in ((self.inner, 'the Inner Sphere'), (self.clan, 'the Clans')):
+            compare_team_bytes(self, team, f'{what}: {name}')
+        for c, a in enumerate(self.commanders):
+            compare_commander(self, a, f'{what}: commander {c}', groups=False)
+        if self.sensors:
+            self.sensors.compare_fields(what)
+            for s in self.sensors.sensors:
+                owner = self.o.r32(s + 4)
+                if owner in self.kind and owner not in self.gone:  # (a dead owner's port block is gone with it)
+                    self.sensors.compare(s, what)
+
+    def heap_memory(self, what, oh, ph, masks=()):
+        """As the base's, less the sides' blocks: the commanders and their groups and the teams' tables' slack in
+        systemHeap."""
+        if oh == self.sys_orig:
+            masks = list(masks) + [m for a in self.commanders for m in commander_blocks(self, a)] + \
+                [m for team in (self.inner, self.clan) if team for m in table_slack(self, team)]
+        super().heap_memory(what, oh, ph, masks)
 
     # The logs.
     def compare_logs(self, what):
-        self.pair_sensors()
         buf = (U64 * 4096)()
         n = self.probe.probe_art_log(buf, 4096)
         if n > 4096:
@@ -382,7 +372,7 @@ class Artillery(ObjectTypes):
         server = rng.random() < 0.5
         home = rng.choice((-1, 0, 1, 2, 5))
         i = [rng.randrange(0, 10000), BLOCKS, rng.choice(self.blasts), rng.choice((0, 1, 7, 999)), int(mp),
-             int(server), home, rng.choice((0, 1, 2)), rng.choice((0, 1, 2)), rng.randrange(0, 1 << 31), VBS,
+             int(server), home, rng.choice((-1, 0, 1, 2)), rng.choice((-1, 0, 1, 2)), rng.randrange(0, 1 << 31), VBS,
              VERTICES // 2]
         p.probe_art_world((F * 14)(*f), (I32 * 12)(*i))
         w = o.write
@@ -409,21 +399,17 @@ class Artillery(ObjectTypes):
         o.u32(NUM_DRONES, i[3])
         o.u32(MPLAYER, self.mplayer if mp else 0)
         o.u32(self.mplayer + 0x2e8, int(server))
-        o.u32(HOME_COMMANDER, self.commanders[home][0] if home >= 0 else 0)
-        o.u32(self.clan + 8, i[7])
-        o.u32(self.inner + 8, i[8])
+        set_commanders(self, self.commanders, self.commanders[home] if home >= 0 else 0)
+        set_alignment(self, self.clan, i[7])
+        set_alignment(self, self.inner, i[8])
         o.u32(RAND_SEED, i[9])
         o.u32(VERTICES_BLOCK_SIDE, i[10])
         o.u32(VERTICES_MAP_SIDE, i[11])
         o.u32(SOUND_SYSTEM, 0)
         o.u32(LAND, 0)
-        for c in range(COMMANDER_COUNT):
+        for a in self.commanders:
             strikes = [rng.choice((0, 0, 1, 2, 5)) for _ in range(4)]
-            team = rng.choice((-1, 0, 1, 2))
-            cmd, t = self.commanders[c]
-            o.write(cmd + 0x8c, struct.pack('<4i', *strikes))
-            o.u32(t + 8, team)
-            p.probe_art_commander(c, (I32 * 4)(*strikes), team)
+            set_commander(self, a, rng.choice((self.inner, self.clan)), strikes)
         return mp
 
     def new_map(self, rng):
@@ -453,11 +439,6 @@ class Artillery(ObjectTypes):
         if self.dead.get(bad) != port_bad:  # (a deleted object's: both name the dead pair)
             self.check(f'{what}: BadGuy', hex(bad), hex(self.to_orig(port_bad, f'{what}: BadGuy')))
         self.check(f'{what}: NextIdNumber', o.r32(NEXT_ID), p.probe_art_next_id())
-        for c in range(COMMANDER_COUNT):
-            got = (I32 * 4)()
-            p.probe_art_strikes(c, got)
-            self.check(f'{what}: commander {c}\'s strikes', list(struct.unpack('<4i', o.read(self.commanders[c][0] +
-                                                                                       0x8c, 16))), list(got))
         if self.map_rows:
             n = self.map_rows * self.map_cols
             got = (U32 * n)()
@@ -466,16 +447,7 @@ class Artillery(ObjectTypes):
             if list(orig) != list(got):
                 k = next(k for k in range(n) if orig[k] != got[k])
                 raise Fail(f'{what}: cell {k}: original {orig[k]:#x}, port {got[k]:#x}')
-        for s in (s for s in self.orig_sensors if s not in self.freed_sensors):
-            out = (U64 * 2)()
-            p.probe_art_sensor_get(self.o2p[s], out)
-            owner = o.r32(s + 4)
-            if self.dead.get(owner) == out[0]:  # a leaked sensor's owner deleted: both name the dead pair
-                port_owner = owner
-            else:
-                port_owner = self.to_orig(out[0], f'{what}: a sensor\'s owner')
-            self.check(f'{what}: sensor {s:#x}', (hex(owner), o.r32(s + 0x48)),
-                       (hex(port_owner), out[1] & 0xffffffff))
+        self.compare_sides(what)
         out = (U64 * 2)()
         p.probe_art_first_list(out)
         first = o.r32(o.r32(OBJECT_LIST))
@@ -500,8 +472,9 @@ class Artillery(ObjectTypes):
                          self.taken(th, self.object_blocks()) + self.free_blocks(th))
         self.compare_user_heap(f'{what}: the objects\' heap', oh, p.probe_otm_object_heap())
         managers = [self.contacts.orig] if self.contacts else []  # (its fields compared apart)
+        sensors = self.sensors.blocks() if self.sensors else []  # (compared apart)
         self.heap_memory(f'{what}: the objects\' heap', oh, p.probe_otm_object_heap(),
-                         self.taken(oh, list(alive) + managers) + self.free_blocks(oh))
+                         self.taken(oh, list(alive) + managers) + sensors + self.free_blocks(oh))
 
     # Calls on both sides.
     def create(self, ident, what):
@@ -636,6 +609,7 @@ def main():
         if t.init_manager(SHAPE_HEAP, DATA_HEAP) != 0 or t.init_list(LIST_HEAP) != 0:
             raise Fail('the sprite manager or the appearance list failed on both sides')
         p.probe_art_hooks()
+        t.make_sides()
         t.world(rng, mp=False)
         # startObjects with nothing made yet: the type manager, objectList and the watchers.
         for a in (OBJECT_TYPE_MANAGER, OBJECT_LIST, WATCHERS):
@@ -647,6 +621,7 @@ def main():
             raise Fail(f'startObjects failed on both sides ({a:#x})')
         t.otm = o.r32(OBJECT_TYPE_MANAGER)
         t.contacts = Contacts(t, CONTACTS, owner_of=lambda a: t.o2p.get(a))
+        t.sensors = Sensors(t)
         for i in range(CONTACTS):
             t.pair(*t.contacts.record(i))
         out = (U64 * 2)()
@@ -716,7 +691,7 @@ def main():
             roll = rng.random()
             if roll < 0.04:
                 # CallArtillery: a commander's strike, its type and time.
-                c, kind = rng.randrange(0, COMMANDER_COUNT), rng.choice((0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2))
+                c, kind = rng.randrange(0, MAX_COMMANDERS), rng.choice((0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2))
                 x, y, z = (f32(rng.uniform(-HALF, HALF)) for _ in range(3))
                 when, last = rng.choice((-1, 0, 2, 3, 10, rng.randrange(-5, 100))), rng.choice((0, 1))
                 t.call(CALL_ARTILLERY, args=(c, kind, bits(x), bits(y), bits(z), when & 0xffffffff, last))
@@ -779,6 +754,8 @@ def main():
                         # A sensor type's strike makes its sensor at its first update: not created past it.
                         if o.r32(o.r32(addr + 0x14) + 0x60):
                             struct.pack_into('<i', img, 0x84, 1)
+                    else:  # (made once: a second setJustCreated would take a second sensor over the first)
+                        struct.pack_into('<i', img, 0x84, 0)
                 t.set_object(addr, img)
             if kind == DRONE and (rng.random() < 0.5 or not o.r32(addr + 0x3c)):
                 pos = o.r32(addr + 0x3c)
@@ -798,6 +775,11 @@ def main():
                 fns += [2, 2, 11, 11]
                 if not o.r32(addr + 0xb4):  # setSensorData with no sensor: the original's crash (docs/fixes.md)
                     fns = [f for f in fns if f != 6]
+                    # In play a strike ends soon after its impact; here the listed ones live on, keeping their
+                    # sensors. Near the manager's 65 none takes a new one (the original Fatals with none left, and
+                    # writes through 0 freeing one then): no update or setJustCreated for one still to make it.
+                    if o.r32(addr + 0x84) and t.sensors.fields()[0][0] < 6:
+                        fns = [f for f in fns if f not in (0, 5)]
             elif not o.r32(addr + 0xc0):  # a hit with no appearance (init() or destroy took it): the original's crash
                 fns = [f for f in fns if f != 9]
             fn = rng.choice(fns)
@@ -959,6 +941,15 @@ def main():
             k += 1 + buf[k]
         t.check(f'the hang: block {block}\'s list checked past its typeless object',
                 [(hex(after), hex(t.o2p[strike]))], [(hex(a), hex(b)) for a, b in hits])
+        # A commander with no team (FIX (A)): port only (the original reads through it). Its strike is still called
+        # in (a small one taken), past the team's alignment.
+        c0 = t.o2p[t.commanders[0]]
+        p.probe_tm_cmd_call(c0, 5, (U64 * 16)(0), (U64 * 4)())
+        p.probe_tm_cmd_strikes(c0, (I32 * 4)(1, 1, 1, 1))
+        p.probe_art_call_artillery(0, 0, 0.0, 0.0, 0.0, 10, 0)
+        words, team = (U32 * 39)(), P()
+        p.probe_tm_cmd_image(c0, words, ctypes.byref(team))
+        t.check('a commander with no team: its strikes left', list(words[0x8c // 4:0x9c // 4]), [0, 1, 1, 1])
         p.probe_art_unhook()
     except Fail as e:
         finish(False, f'FAIL: {e}')

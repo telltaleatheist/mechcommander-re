@@ -13,8 +13,11 @@
 #include "Object/bldng.h"
 #include "Object/bridge.h"
 #include "Object/cmponent.h"
+#include "Object/comndr.h"
+#include "Object/contact.h"
 #include "Object/gate.h"
 #include "Object/tbldng.h"
+#include "Object/team.h"
 #include "Object/terrobj.h"
 #include "Object/train.h"
 #include "Object/turret.h"
@@ -75,13 +78,14 @@ enum : int64_t {
   TEAM_CONTACTS, TEAM_CONTACT_TYPE, TEAM_IS_CONTACT, SENSOR_ENABLED,
 };
 
-// The teams: 0 the Clans', 1 the allies', 2 the Inner Sphere's (a test's own, kept apart from the game's).
-TeamStandIn teams[3];
+// The teams: 0 the Clans', 1 the allies', 2 the Inner Sphere's (a test's own, kept apart from the game's; their
+// calls are hooks until MC1-89).
+Team teams[3];
 int32_t teamEnemies[3];
 std::vector<GameObject*> teamRosters[3];
 int64_t teamIndex(Team* t) {
   for (int i = 0; i < 3; i++)
-    if (reinterpret_cast<Team*>(&teams[i]) == t) return i;
+    if (&teams[i] == t) return i;
   return -1;
 }
 // The commanders' groups (commander * 32 + group) and their movers.
@@ -118,10 +122,10 @@ int32_t pointPilots[96];
 std::vector<MasterComponent> masters;
 // The mission's pilots (addprisoner's), counted from 1.
 MechWarrior* warriors[17];
-// The commanders' strikes left (small, large, sensor, camera drone), as their +0x8c to +0x98.
-int32_t strikes[3][4];
+// The commanders (the real ones: their strikes left are what getstrikes, setstrikes and addstrikes reach).
+Commander commanders[3];
 struct World {
-  int32_t numCommanders = 0, fireRangeWord = 0, network = 0, scenario = 0, warriorCount = 0;
+  int32_t fireRangeWord = 0, network = 0, scenario = 0, warriorCount = 0;
   float elevation = 0;
 } world;
 
@@ -174,7 +178,7 @@ class GObjT : public B {
   }
   Team* getTeam() override {
     L({0x68, partId});
-    return d.team < 0 ? nullptr : reinterpret_cast<Team*>(&teams[d.team]);
+    return d.team < 0 ? nullptr : &teams[d.team];
   }
   vector_3d getPosition() override {
     L({0x6c, partId});
@@ -317,8 +321,8 @@ GameObject* objectOfPart(int32_t part) {
 int64_t vecBits(const vector_3d& v, int k) { return bits(k == 0 ? v.x : k == 1 ? v.y : v.z); }
 using GArt = GObjT<Artillery>;
 
-// The sensors (setsensorrange's), by the test's number.
-std::map<const SensorStandIn*, int32_t> sensorIds;
+// The sensors (the real ones: setsensorrange's), by the test's number.
+std::map<const SensorSystem*, int32_t> sensorIds;
 // A tree building's appearance: setTypeId logged.
 class TestAppearance : public VFXAppearance {
  public:
@@ -351,11 +355,6 @@ void setHooks() {
     return putMovers(groups[c * 32 + g], list);
   };
   h.groupStatusCount = [](int32_t c, int32_t g, AblAddr counts) { L({GROUP_STATUS, c, g, counts}); };
-  h.numCommanders = [] { return world.numCommanders; };
-  h.setStrikes = [](int32_t c, int32_t kind, int32_t count) {
-    L({SET_STRIKES, c, kind, count});
-    strikes[c][kind] = count;
-  };
   h.teamRoster = [](Team* t, GameObject** list) {
     L({TEAM_ROSTER, teamIndex(t)});
     return putMovers(teamRosters[teamIndex(t)], list);
@@ -399,9 +398,6 @@ void setHooks() {
   h.removeSalvage = [](GameObject* o, int32_t arg) {
     L({REMOVE_SALVAGE, o->partId, arg});
     return (o->partId & 3) + 4;
-  };
-  artilleryHooks.setSensorRange = [](SensorStandIn* sensor, float range) {
-    L({SET_RANGE, sensor ? sensorIds.at(sensor) : 0, bits(range)});
   };
   h.fireRangeWord = [] { return world.fireRangeWord; };
   h.createScenarioObject = [](int32_t part) {
@@ -458,7 +454,6 @@ void setHooks() {
   h.markRadiusSeen = [](vector_3d& p, vector_3d& f, float arc, float range, uint8_t who) {
     L({MARK_SEEN, bits(p.x), bits(p.y), bits(p.z), bits(f.x), bits(f.y), bits(f.z), bits(arc), bits(range), who});
   };
-  artilleryHooks.strikesLeft = [](int32_t c, int32_t kind) { return &strikes[c][kind]; };
   // MC1-67's: the pilots', the groups', the movers', the teams' and the sensors' calls.
   h.pilotField = [](MechWarrior* p, int32_t offset) -> void* {
     int32_t i = pilotSlot(p);
@@ -632,7 +627,7 @@ void setHooks() {
     L({TEAM_IS_CONTACT, teamIndex(t), partOf(o), how});
     return int32_t((partOf(o) + how) & 1);
   };
-  h.sensorEnabled = [](SensorStandIn* sensor) {
+  h.sensorEnabled = [](SensorSystem* sensor) {
     int32_t id = sensor ? sensorIds.at(sensor) : 0;
     L({SENSOR_ENABLED, id});
     return id & 1;
@@ -673,7 +668,7 @@ PROBE void probe_ag_world(const int32_t* ints, int32_t elevation, const int32_t*
   std::memset(MoverRoster, 0, sizeof MoverRoster);
   std::memset(moverList, 0, sizeof moverList);
   objectList = nullptr, clanMechList = innerSphereMechList = nullptr;
-  world.numCommanders = ints[0], world.fireRangeWord = ints[1], world.network = ints[2];
+  NumCommanders = ints[0], world.fireRangeWord = ints[1], world.network = ints[2];
   world.elevation = fromBits(elevation);
   soundSystem = ints[3] ? reinterpret_cast<SoundSystem*>(&world) : nullptr;  // (never reached: the hooks stand in)
   clanTeam = &teams[0];
@@ -681,8 +676,14 @@ PROBE void probe_ag_world(const int32_t* ints, int32_t elevation, const int32_t*
   innerSphereTeam = &teams[2];
   homeTeam = &teams[ints[5]];
   currentCreatorPart = ints[6];
-  for (int i = 0; i < 3; i++) teams[i].number = ints[7 + i], teamEnemies[i] = ints[10 + i];
-  std::memcpy(strikes, strikesIn, sizeof strikes);
+  for (int i = 0; i < 3; i++) teams[i].id = ints[7 + i], teamEnemies[i] = ints[10 + i];
+  for (int c = 0; c < MAX_COMMANDERS; c++) CommanderTable[c] = c < 3 ? &commanders[c] : nullptr;
+  HomeCommander = nullptr;
+  for (int c = 0; c < 3; c++) {
+    Commander& m = commanders[c];
+    const int32_t* n = strikesIn + 4 * c;
+    m.numSmallStrikes = n[0], m.numLargeStrikes = n[1], m.numSensorStrikes = n[2], m.numCameraDrones = n[3];
+  }
   for (int i = 0; i < kCreatedPartRosterSize; i++)
     createdPartRoster[i].part = created[2 * i], createdPartRoster[i].created = created[2 * i + 1];
   CurObject = nullptr;
@@ -877,9 +878,9 @@ PROBE void probe_ag_field(GameObject* o, int32_t offset, int32_t kind, const int
     break;
   }
   case 8: {
-    SensorStandIn* sensor = nullptr;
+    SensorSystem* sensor = nullptr;
     if (vals[0]) {
-      sensor = new SensorStandIn;
+      sensor = ::new SensorSystem;  // (its own new takes objectCache, none here)
       sensorIds[sensor] = vals[0];
     }
     if (GArt* art = dynamic_cast<GArt*>(o))
@@ -1006,6 +1007,19 @@ PROBE void probe_ag_lists(GameObject** misc, int32_t nMisc, GameObject** is, int
 }
 PROBE void probe_ag_current(GameObject* o) { CurObject = static_cast<BaseObject*>(o); }
 
+// The sensor of that test number's ranges, as the original's +0x14 to +0x28 (the range, the three by skill, the
+// current range, the turn): 0 if none.
+PROBE int32_t probe_ag_sensor_ranges(int32_t id, uint32_t* out) {
+  for (auto& [sensor, n] : sensorIds) {
+    if (n != id) continue;
+    std::memcpy(out, &sensor->range, 4);
+    std::memcpy(out + 1, sensor->skillRanges, 12);
+    std::memcpy(out + 4, &sensor->currentRange, 4);
+    std::memcpy(out + 5, &sensor->targetTurn, 4);
+    return 1;
+  }
+  return 0;
+}
 // After a run: the selected object's part id (0 for none), moverList's part ids (-1 past the movers set),
 // strikes (12), createdPartRoster (200), the objects' awake and side (2 each, in the order made; -9 once
 // deleted).
@@ -1013,8 +1027,9 @@ PROBE void probe_ag_state(int32_t* out) {
   int32_t k = 0;
   out[k++] = int32_t(partOf(CurObject));
   for (GameObject* g : moverList) out[k++] = int32_t(partOf(g));
-  std::memcpy(out + k, strikes, sizeof strikes);
-  k += 12;
+  for (Commander& m : commanders)
+    out[k++] = m.numSmallStrikes, out[k++] = m.numLargeStrikes, out[k++] = m.numSensorStrikes,
+    out[k++] = m.numCameraDrones;
   for (auto& r : createdPartRoster) out[k++] = r.part, out[k++] = r.created;
   for (GameObject* o : objects) {
     const bool gone = deleted.count(o) != 0;

@@ -11,6 +11,7 @@
 #include "Lib/Cident.h"
 #include "Lib/Heap.h"
 #include "Lib/Packet.h"
+#include "Object/team.h"
 #include "Terrain/terrain.h"
 #include "Vfx/canvas.h"
 #include "Vfx/vfx.h"
@@ -182,7 +183,7 @@ int32_t CraterManager::addCrater(int32_t type, vector_3d& position, int32_t fram
   const uint32_t overlay = tile.word1 & 0x7f;
   // FIX (A): no home team or seen map (the original read through the null ones): nothing seen.
   ByteFlag* seen = nullptr;
-  if (homeTeam != nullptr) seen = homeTeam->id != -1 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;
+  if (homeTeam != nullptr) seen = homeTeam->alignment != -1 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;
   int32_t visible = 0;
   if (seen != nullptr) {
     if (seen->getFlag(uint32_t(row), uint32_t(col)) != 0) visible = 1;

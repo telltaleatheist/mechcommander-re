@@ -41,9 +41,11 @@ from objtypes import GameEnded  # noqa: E402
 from heaps import NEW as CRT_NEW  # noqa: E402
 from terrain import MAP_BLOCKS, TER_MARK_RADIUS, TERRAIN_TILES, TURN, Fail, bits, f32  # noqa: E402
 from test_gameobj import VT_BIG, Objects, close  # noqa: E402
+from sides import Sensors, compare_commander, new_commander, new_team, set_teams  # noqa: E402
+import sides  # noqa: E402
 
 FATAL = 0x00644180
-VT_TEAM, VT_COMMANDER = 0x007841fc, 0x007841e0
+VT_COMMANDER = 0x007841e0
 TEAM_INIT0, TEAM_INIT, BUILD_ROSTER, ADD_SENSOR, REMOVE_SENSOR, UPDATE_SENSORS = (
     0x00697050, 0x006970b0, 0x006970f0, 0x00697250, 0x006972a0, 0x00697300)
 GET_LOS, GET_SENSOR, GET_CONTACTS, GET_CONTACT_TYPE, IS_CONTACT, TEAM_SCAN = (
@@ -111,8 +113,6 @@ SIGNATURES = {
     'probe_tm_cmd_call': ([P, I32, PU64, PU64], I32),
     'probe_ar_fatal_hooks': ([], None), 'probe_ar_fatals': ([S], I32),
 }
-# The team image's float-free words are compared exactly; the sensor image's floats within a tolerance.
-SENSOR_FLOATS = {0x14, 0x18, 0x1c, 0x20, 0x24, 0x2c, 0x30, 0x34, 0x38, 0x3c, 0x40, 0x44, 0x48}
 
 
 def fl(w):
@@ -126,6 +126,7 @@ class Teams(Objects):
             fn = getattr(self.probe, name)
             fn.argtypes, fn.restype = args, res
         o, p = self.o, self.probe
+        sides.bind(p)
         self.contacts.count = CONTACTS
         self.reset_contacts('setup')
         p.probe_tm_hooks()
@@ -198,27 +199,8 @@ class Teams(Objects):
         p.probe_tm_components(COMPONENT_COUNT, (F * COMPONENT_COUNT)(*ranges), (F * COMPONENT_COUNT)(*effects))
         self.ecm_range = ranges
         # The sensor manager, made once (its sensors are never let go: docs/teams.md).
-        self.ssm = self.call(SSM_NEW, args=(0xc,)) & 0xffffffff
-        self.ssm_port = p.probe_tm_ssm_new()
-        self.check('the sensor manager\'s block', self.ssm, p.probe_tm_ssm_block(self.ssm_port))
-        self.check('the sensor manager\'s init', self.call(SSM_INIT, ecx=self.ssm, args=(0,)),
-                   p.probe_tm_ssm_init(self.ssm_port, None))
-        o.u32(SENSOR_MANAGER, self.ssm)
-        p.probe_tm_ssm_set(self.ssm_port)
-        self.sensors = {}  # each sensor's original address: the port's
-        table = o.r32(self.ssm + 4)
-        for i in range(MAX_SENSORS):
-            a, c = o.r32(table + 4 * i), p.probe_tm_sensor(self.ssm_port, i)
-            self.check(f'sensor {i}\'s block', a, p.probe_tm_sensor_block(c))
-            self.sensors[a] = c
-            self.pair(a, c)
-            # What init leaves unwritten (the skilled ranges, the current range and turn, the contact list): the
-            # heap's old bytes in the original; set as the port's object starts (0, the turn -1) until setRange and
-            # the scans write them.
-            img, team = (ctypes.c_uint8 * SENSOR_SIZE)(), P()
-            p.probe_tm_sensor_image(c, img, ctypes.byref(team))
-            o.write(a + 0x18, bytes(img[0x18:0x2c]))
-            o.write(a + 0x4c, bytes(img[0x4c:0x1dc]))
+        self.ssmgr = Sensors(self)
+        self.ssm, self.ssm_port, self.sensors = self.ssmgr.orig, self.ssmgr.port, self.ssmgr.sensors
         self.handed = []  # sensors handed out (original addresses)
         self.teams, self.trackers, self.world_no, self.world_mark = [], [], 0, None
         self.seed = 1
@@ -376,33 +358,9 @@ class Teams(Objects):
                              self.o2p.get(group) or None)
         p.probe_tm_mover_hit(self.o2p[addr], self.hit[addr])
 
-    def new_team(self, rng, tid, alignment, max_sensors):
-        o, p = self.o, self.probe
-        a = o.alloc(TEAM_SIZE)
-        o.write(a, bytes(TEAM_SIZE))
-        o.u32(a, VT_TEAM)
-        self.call(TEAM_INIT0, ecx=a)
-        c = p.probe_tm_team_new()
-        self.pair(a, c)
-        self.check('Team::init (original)', 0, s32(self.call(TEAM_INIT, ecx=a, args=(tid, max_sensors))))
-        out = (U64 * 4)()
-        p.probe_tm_team_call(c, 0, (U64 * 16)(tid, max_sensors), out)
-        self.check('Team::init', 0, s32(out[0]))
-        o.u32(a + 8, alignment & 0xffffffff)
-        p.probe_tm_team_alignment(c, alignment)
-        return a
-
     def set_teams(self, allied):
-        o, p = self.o, self.probe
         t = self.teams
-        for i in range(3):
-            o.u32(TEAM_TABLE + 4 * i, t[i] if i < len(t) else 0)
-        o.u32(IS_TEAM, t[0])
-        o.u32(CLAN_TEAM, t[1])
-        o.u32(ALLIED_TEAM, t[2] if allied else 0)
-        o.u32(HOME_TEAM, t[0])
-        port = [self.o2p[x] or None for x in (t[0], t[1], t[2], t[1], t[0], t[2] if allied else 0, t[0])]
-        p.probe_tm_teams(*port)
+        set_teams(self, t, t[1], t[0], t[2] if allied else 0, t[0])
 
     # Calls on both sides.
     def both(self, what, orig, port_call, ret='i', fatal_ok=False):
@@ -475,23 +433,7 @@ class Teams(Objects):
                 raise Fail(f'{what}: team {self.teams.index(team)}: the port\'s list {ecm} runs on')
 
     def compare_sensor(self, s, what):
-        a = bytearray(self.o.read(s, SENSOR_SIZE))
-        c = (ctypes.c_uint8 * SENSOR_SIZE)()
-        team = P()
-        self.probe.probe_tm_sensor_image(self.sensors[s], c, ctypes.byref(team))
-        c = bytearray(c)
-        orig_team = struct.unpack_from('<I', a, 8)[0]
-        if self.o2p.get(orig_team, -1) != (team.value or 0):
-            raise Fail(f'{what}: sensor {s:#x}\'s team: original {orig_team:#x}, port {team.value}')
-        a[8:12] = bytes(4)
-        for off in range(0, SENSOR_SIZE, 4):
-            x, y = a[off:off + 4], c[off:off + 4]
-            if off in SENSOR_FLOATS:
-                fx, fy = struct.unpack('<f', x)[0], struct.unpack('<f', y)[0]
-                if not close(fx, fy, 1e-5):
-                    raise Fail(f'{what}: sensor {s:#x} +{off:#x}: original {fx!r}, port {fy!r}')
-            elif x != y:
-                raise Fail(f'{what}: sensor {s:#x} +{off:#x}: original {x.hex()}, port {y.hex()}')
+        self.ssmgr.compare(s, what)
 
     def compare_statics(self, what):
         o = self.o
@@ -606,7 +548,7 @@ class Teams(Objects):
         allied = rng.random() < 0.6
         self.teams = []
         for tid, alignment in ((0, 1), (1, -1), (2, 1)):
-            self.teams.append(self.new_team(rng, tid, alignment, rng.choice((4, 8, 16, 30))))
+            self.teams.append(new_team(self, tid, alignment, rng.choice((4, 8, 16, 30))))
         self.set_teams(allied)
         self.pilots = [self.new_pilot(rng) for _ in range(6)]
         self.first_mover = len(self.movers)
@@ -949,16 +891,8 @@ class Teams(Objects):
         count, made = 0, []
         for r in range(rounds):
             what = f'commander {r}'
-            a = self.call(CMD_NEW, args=(COMMANDER_SIZE,)) & 0xffffffff
-            o.u32(a, VT_COMMANDER)
-            c = p.probe_tm_cmd_new()
-            self.check(f'{what}: its block', a, p.probe_tm_cmd_block(c))
-            self.pair(a, c)
-            o.call(CMD_INIT, ecx=a)
-            p.probe_tm_cmd_call(c, 0, (U64 * 16)(), (U64 * 4)())
+            a, c = new_commander(self, what)
             groups = [o.r32(a + 0xc + 4 * i) for i in range(32)]
-            for i, g in enumerate(groups):
-                self.pair(g, p.probe_tm_cmd_group(c, i))
             made.append((a, COMMANDER_SIZE))
             self.system_masks = made + [(g, GROUP_SIZE) for g in groups]
             # The units' groups (+0x188), some of the commander's.
@@ -1047,25 +981,7 @@ class Teams(Objects):
         return count
 
     def compare_commander(self, a, c, what):
-        o = self.o
-        out = (U32 * (COMMANDER_SIZE // 4))()
-        team = P()
-        self.probe.probe_tm_cmd_image(c, out, ctypes.byref(team))
-        orig = list(struct.unpack(f'<{COMMANDER_SIZE // 4}I', o.read(a, COMMANDER_SIZE)))
-        if self.o2p.get(orig[2], -1) != (team.value or 0):
-            raise Fail(f'{what}: the commander\'s team: original {orig[2]:#x}, port {team.value}')
-        orig[0] = orig[2] = 0
-        self.check(f'{what}: the commander', [hex(x) for x in orig], [hex(x) for x in out])
-        for i in range(32):
-            g = orig[3 + i]
-            if not g:
-                continue
-            gw = (U32 * 16)()
-            self.probe.probe_tm_group_image(self.o2p[g], gw)
-            ow = list(struct.unpack('<16I', o.read(g + 4, 0x40)))
-            n = s32(ow[1])
-            keep = [0, 1] + [2 + k for k in range(max(0, min(n, 12)))] + [14, 15]
-            self.check(f'{what}: group {i}', [hex(ow[k]) for k in keep], [hex(gw[k]) for k in keep])
+        compare_commander(self, a, what)
 
 
 def main():

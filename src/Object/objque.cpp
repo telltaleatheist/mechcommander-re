@@ -14,6 +14,7 @@
 #include "Object/gameobj.h"
 #include "Object/objevnt.h"
 #include "Object/objtype.h"
+#include "Object/team.h"
 #include "Terrain/terrain.h"
 #include "crt/ftol.h"
 #include "gui/aobject.h"
@@ -401,7 +402,7 @@ void ObjectQueue::update() {
 // The player's side's mechs first, then the first list (both passing over the dead), then every list.
 BaseObject* ObjectQueue::findObjectFromEvent(ObjectEvent* event) {
   ObjectQueueNode* node = head;
-  BaseObject* found = homeTeam->id == -1 ? innerSphereMechList->findObjectFromEvent(event, 1)
+  BaseObject* found = homeTeam->alignment == -1 ? innerSphereMechList->findObjectFromEvent(event, 1)
                                           : clanMechList->findObjectFromEvent(event, 1);
   if (found != nullptr) return found;
   found = node->findObjectFromEvent(event, 1);

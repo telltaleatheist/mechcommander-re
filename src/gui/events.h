@@ -72,8 +72,6 @@ struct EventHooks {
   void (*healAll)() = nullptr;                      // HealAll
   void (*deadEye)() = nullptr;                      // DeadEye
   void (*revealAll)() = nullptr;                    // RevealAll
-  void (*disableHomeTeamTargets)() = nullptr;       // disableHomeTeamTargets
-  void (*killHomeTeamTargets)() = nullptr;          // killHomeTeamTargets
   void (*playBettySample)(int32_t sample) = nullptr;  // SoundSystem::playBettySample(soundSystem, sample)
   // theInterface's +0x28: the first of its own cursors (SetCurrentCursor's 0xf, 0x10, 0x11 count from it).
   int32_t (*interfaceCursorBase)() = nullptr;

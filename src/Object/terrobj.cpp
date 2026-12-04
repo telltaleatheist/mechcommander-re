@@ -16,6 +16,7 @@
 #include "Object/fire.h"
 #include "Object/object.h"
 #include "Object/objevnt.h"
+#include "Object/team.h"
 #include "Object/wchunk.h"
 #include "Terrain/terrain.h"
 #include "ai/move.h"
@@ -81,7 +82,8 @@ void mapVertex(int32_t block, int32_t vertex, int32_t& col, int32_t& row, float&
 
 int32_t seenCorners(int32_t row, int32_t col) {
   // FIX (A): no home team: the original read its id through 0.
-  ByteFlag* bits = homeTeam != nullptr && homeTeam->id != -1 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;
+  ByteFlag* bits =
+      homeTeam != nullptr && homeTeam->alignment != -1 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;
   if (bits == nullptr) return 0;  // FIX (A): no visibility map
   int32_t count = 0;
   if (bits->getFlag(uint32_t(row), uint32_t(col)) != 0) count++;

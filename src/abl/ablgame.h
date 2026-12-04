@@ -12,7 +12,7 @@ class MechWarrior;
 class MoverGroup;
 class Team;
 struct AttackerRecStandIn;
-struct SensorStandIn;
+class SensorSystem;
 
 // The calls the built-ins make into the game. Those into classes still to come (the commanders, their groups, the
 // teams, the movers' groups, the pilots, the scenario, the interface) are hooks until their stories; unset, each
@@ -29,14 +29,8 @@ struct AblGameHooks {
   // MoverGroup::statusCount (0x00667980) on that group: an array of counts at an ABL address, one more for each
   // mover's status.
   void (*groupStatusCount)(int32_t commander, int32_t group, AblAddr counts) = nullptr;
-  // NumCommanders (0x007dd08c).
-  int32_t (*numCommanders)() = nullptr;
-  // setNumSmallStrikes, setNumLargeStrikes, setNumSensorStrikes, setNumCameraDrones (0x00658590, 0x006585c0,
-  // 0x006585f0, 0x00658620) on CommanderTable[commander], by kind (0 to 3). The counts are read through
-  // artilleryHooks.strikesLeft (Object/artlry.h).
-  void (*setStrikes)(int32_t commander, int32_t kind, int32_t count) = nullptr;
 
-  // ---- The teams (Team, team.cpp).
+  // ---- The teams (Team, team.cpp): hooks until MC1-89 (their test then runs the real teams on real movers).
   // getRoster (its vtable +0xc): its movers put in list, how many.
   int32_t (*teamRoster)(Team* team, GameObject** list) = nullptr;
   // Its +0x410: the enemies it has in contact.
@@ -128,12 +122,12 @@ struct AblGameHooks {
   float (*fireRange)(GameObject* mover, int32_t which) = nullptr;
   int32_t (*sortWeapons)(GameObject* mover, AblAddr list, int32_t* scratch, int32_t a, int32_t b,
                          int32_t c) = nullptr;
-  // Team: getContacts (its vtable +0x24), getContactType (+0x28), isContact (0x00697670).
+  // Team: getContacts (its vtable +0x24), getContactType (+0x28), isContact (0x00697670). Hooks until MC1-89.
   int32_t (*teamContacts)(Team* team, GameObject* looker, AblAddr list, int32_t a, int32_t b) = nullptr;
   int32_t (*teamContactType)(Team* team, GameObject* object) = nullptr;
   int32_t (*teamIsContact)(Team* team, GameObject* object, int32_t arg) = nullptr;
-  // SensorSystem::enabled (0x00658fa0), on a mover's sensor (its +0x128).
-  int32_t (*sensorEnabled)(SensorStandIn* sensor) = nullptr;
+  // SensorSystem::enabled (0x00658fa0), on a mover's sensor (its +0x128). A hook until MC1-89.
+  int32_t (*sensorEnabled)(SensorSystem* sensor) = nullptr;
 
   // ---- The scenario (Scenario, scenario.cpp).
   // Its +0x280: the fourth word getfireranges hands out (its bits).
@@ -185,10 +179,6 @@ constexpr int32_t kMoverListSize = 256;
 extern GameObject* moverList[kMoverListSize];
 // WeaponRange (0x00791888, Mover.obj's): the short, medium and long ranges, here until the movers.
 extern float WeaponRange[3];
-// The allies' team (Team.obj's alliedTeam, 0x007e493c; none in most missions), beside homeTeam, innerSphereTeam
-// and clanTeam.
-struct TeamStandIn;
-extern TeamStandIn* alliedTeam;
 // The parts the mission holds back until a script makes them (Scenario.obj's createdPartRoster, 0x00808ca8, and
 // currentCreatorPart, 0x00809438, its count): here until the scenario.
 struct CreatedPartRoster {

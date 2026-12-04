@@ -15,6 +15,7 @@
 #include "Object/gameobj.h"
 #include "Object/artlry.h"
 #include "Object/objque.h"
+#include "Object/team.h"
 #include "Object/train.h"
 #include "Object/wchunk.h"
 #include "Sound/soundsys.h"
@@ -42,7 +43,7 @@ struct World {
   TrainManager* savedManager = trainManager;
   SoundSystem* savedSound = soundSystem;
   ObjectQueue* savedList = objectList;
-  TeamStandIn* savedTeam = homeTeam;
+  Team* savedTeam = homeTeam;
   ScenarioStandIn* savedScenario = events.scenario;
   ElementBuffer* savedElements = ElementList;
   Camera* savedEye = eye;
@@ -290,7 +291,7 @@ TEST(trains_car_bare_world) {
   c->field24 = 1;
   c->handleStaticCollision();  // (no object list)
   // Seen as a fire (contact 2) with no mission, then with one and no draw list; seen with a sound and no system.
-  TeamStandIn team;
+  Team team;
   homeTeam = &team;
   _PotentialContact contact;
   c->potentialContact = &contact;

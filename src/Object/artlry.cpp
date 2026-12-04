@@ -19,11 +19,14 @@
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
 #include "Object/collsn.h"
+#include "Object/comndr.h"
+#include "Object/contact.h"
 #include "Object/explode.h"
 #include "Object/objevnt.h"
 #include "Object/object.h"
 #include "Object/objque.h"
 #include "Object/gate.h"
+#include "Object/team.h"
 #include "Object/turret.h"
 #include "Object/wchunk.h"
 #include "Sound/soundsys.h"
@@ -39,7 +42,6 @@
 #include "sprite/sprtmgr.h"
 
 ArtilleryHooks artilleryHooks;
-TeamStandIn* clanTeam = nullptr;
 GameObject* BadGuy = nullptr;
 int32_t MineExplosion = 0;
 float MineSplashDamage = 0;
@@ -81,13 +83,12 @@ void CallArtillery(int32_t commanderId, int32_t strikeType, vector_3d position, 
     // FIX (A): the game ends at Fatal; the original went on and read its type past the table's 8.
     return;
   }
-  if (artilleryHooks.strikesLeft != nullptr) {
-    int32_t* left = artilleryHooks.strikesLeft(commanderId, strikeType & 3);
-    if (left != nullptr) {
-      if (*left <= 0) return;
-      --*left;
-    }
-  }
+  Commander* const commander = commanderAt(commanderId);
+  // FIX (A): no commander (an id past the table, or none made): the original read through it.
+  if (commander == nullptr) return;
+  int32_t* const left = strikesLeft(commander, strikeType);
+  if (*left <= 0) return;
+  --*left;
   if (multiplayer()) {
     if (strikeType == 4)
       strikeType = 0;
@@ -100,11 +101,11 @@ void CallArtillery(int32_t commanderId, int32_t strikeType, vector_3d position, 
   // FIX (A): none made (no type manager, the heap full): the original went on through the null object.
   if (strike == nullptr) return;
   strike->commanderLast = commanderLast;
-  if (artilleryHooks.commanderTeamId != nullptr) strike->setAlignment(artilleryHooks.commanderTeamId(commanderId));
+  // FIX (A): a commander with no team: the original read through it.
+  if (Team* const team = commander->getTeam()) strike->setAlignment(team->alignment);
   addToFirstList(strike);
   strike->setPosition(position);
-  if (artilleryHooks.isHomeCommander != nullptr && artilleryHooks.isHomeCommander(commanderId) != 0 &&
-      artilleryHooks.refreshStrikeButtons != nullptr)
+  if (commander == HomeCommander && artilleryHooks.refreshStrikeButtons != nullptr)
     artilleryHooks.refreshStrikeButtons();
   if (time != -1) strike->timeToImpact = float(time);
   if (time < 3) strike->timeToImpact = -1.0f;
@@ -274,8 +275,9 @@ void Artillery::init() { startTime = events.scenarioTime; }
 // from the destructor, freeing it again, which systemHeap's free shrugs off).
 void Artillery::destroy() {
   if (sensor != nullptr) {
-    if (artilleryHooks.setSensorTeam != nullptr) artilleryHooks.setSensorTeam(sensor, nullptr);
-    if (artilleryHooks.freeSensor != nullptr) artilleryHooks.freeSensor(sensor);
+    sensor->setTeam(nullptr);
+    // FIX (A): no sensor manager (only in tests; the original calls through address 0).
+    if (sensorSystemManager != nullptr) sensorSystemManager->freeSensor(sensor);
     sensor = nullptr;
   }
   if (systemHeap != nullptr) systemHeap->free(explosionsDone);
@@ -305,11 +307,12 @@ void Artillery::setJustCreated() {
   currentFrame = type->startFrame;
   timeToLaunch = type->nominalTimeToLaunch;
   if (sensorRange != 0.0f) {
-    sensor = artilleryHooks.newSensor != nullptr ? artilleryHooks.newSensor() : nullptr;
+    // FIX (A): no sensor manager (only in tests; the original calls through address 0): no sensor.
+    sensor = sensorSystemManager != nullptr ? sensorSystemManager->newSensor() : nullptr;
     if (alignment == -1)
-      setSensorData(reinterpret_cast<Team*>(clanTeam), -1.0f, -1.0f);
+      setSensorData(clanTeam, -1.0f, -1.0f);
     else if (alignment == 1)
-      setSensorData(reinterpret_cast<Team*>(innerSphereTeam), -1.0f, -1.0f);
+      setSensorData(innerSphereTeam, -1.0f, -1.0f);
   }
 }
 
@@ -321,9 +324,9 @@ void Artillery::setSensorData(Team* team, float time, float range) {
   // FIX (A): no sensor (the sensors full, or none made): the original wrote through the null one.
   if (sensor == nullptr) return;
   sensor->owner = this;
-  if (artilleryHooks.setSensorTeam != nullptr) artilleryHooks.setSensorTeam(sensor, team);
-  if (artilleryHooks.setSensorRange != nullptr) artilleryHooks.setSensorRange(sensor, range);
-  sensor->field48 = 0.5f;
+  sensor->setTeam(team);
+  sensor->setRange(range);
+  sensor->scanFrequency = 0.5f;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00650610 ?recalcBounds@Artillery@@QAEHPAVCamera@@@Z (Artillery::recalcBounds)
@@ -362,7 +365,7 @@ void Artillery::render() {
   if (objectType == nullptr) return;
   uint8_t* shape = static_cast<ArtilleryType*>(objectType)->shape;
   if (justCreated != 0) setJustCreated();
-  if (getAlignment() != homeTeam->id && !(timeToImpact < 4.0f)) return;
+  if (getAlignment() != homeTeam->alignment && !(timeToImpact < 4.0f)) return;
   if (shape == nullptr) return;
   if (!(timeToImpact > 0.0f) && static_cast<ArtilleryType*>(objectType)->nominalSensorTime == 0.0f) return;
   int32_t frame = int32_t(currentFrame);
@@ -460,8 +463,7 @@ int32_t Artillery::update() {
     const double range = left / type->nominalSensorTime * type->nominalSensorRange * worldUnitsPerMeter;
     sensorRange = float(range);
     // FIX (A): no sensor (none made): the original called through the null one.
-    if (sensor != nullptr && artilleryHooks.setSensorRange != nullptr)
-      artilleryHooks.setSensorRange(sensor, float(range * metersPerWorldUnit));
+    if (sensor != nullptr) sensor->setRange(float(range * metersPerWorldUnit));
   } else if (sensorTime <= 0.0f && sensorActive != 0) {
     return 0;
   }

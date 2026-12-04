@@ -19,6 +19,10 @@
 
 TeamHooks teamHooks;
 
+Team* clanTeam = nullptr;            // 0x007e4938
+Team* alliedTeam = nullptr;          // 0x007e493c
+Team* innerSphereTeam = nullptr;     // 0x007e4940
+Team* homeTeam = nullptr;            // 0x007e4944
 Team* TeamTable[3] = {};             // 0x007e4948
 SortList* ContactSortList = nullptr;  // 0x007e4954
 
@@ -313,14 +317,14 @@ void Team::scanBattlefield() {
 // MCX.EXE 2.99.7.2601 @ 0x00697740 ?incNumEnemyContacts@Team@@UAEXXZ (Team::incNumEnemyContacts)
 void Team::incNumEnemyContacts() {
   lists.numEnemyContacts++;
-  if (this == teamOf(homeTeam) && lists.numEnemyContacts != 0) inContact = 1;
+  if (this == homeTeam && lists.numEnemyContacts != 0) inContact = 1;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00697770 ?decNumEnemyContacts@Team@@UAEXXZ (Team::decNumEnemyContacts)
 void Team::decNumEnemyContacts() {
   lists.numEnemyContacts--;
   if (lists.numEnemyContacts == 0) {
-    if (this == teamOf(homeTeam)) inContact = 0;
+    if (this == homeTeam) inContact = 0;
   } else if (lists.numEnemyContacts < 0) {
     Fatal(0, " Negative Team Contact Count ");
   }
@@ -633,9 +637,9 @@ int32_t Team::lineOfSight(vector_3d position) {
 }
 
 void disableHomeTeamTargets() {
-  if (homeTeam != nullptr) teamOf(homeTeam)->disableTargets();  // FIX (A): no home team (only in tests)
+  if (homeTeam != nullptr) homeTeam->disableTargets();  // FIX (A): no home team (only in tests)
 }
 
 void killHomeTeamTargets() {
-  if (homeTeam != nullptr) teamOf(homeTeam)->destroyTargets();  // FIX (A)
+  if (homeTeam != nullptr) homeTeam->destroyTargets();  // FIX (A)
 }

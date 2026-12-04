@@ -7,8 +7,10 @@ and ECM weaken those sensors. Also the commanders, who hold a side's groups and 
 
 The movers, their pilots and the scenario aren't ported yet. Where the original reads their fields or calls their own
 functions, the port calls a hook (`teamHooks`, `contactHooks`, `groupHooks`, `commanderHooks`). Unset, each hook
-answers as a world with no movers would. The rest of the game still names teams through `TeamStandIn`; MC1-85 replaces
-it with `Team` (`teamOf` converts until then).
+answers as a world with no movers would. Since MC1-85 the rest of the game uses the real ones: artillery's sensors
+and strikes, ABL's strike built-ins and `setsensorrange`, the shell's Ctrl+Alt+D and K, and every read of a team's id
+or alignment. ABL's team and sensor built-ins (`teamRoster` to `sensorEnabled`) stay hooks until MC1-89, which tests
+them on the real movers (MC1-87).
 
 ## The objects
 
@@ -133,4 +135,11 @@ Where the original reads or writes through address 0 or past its memory, the por
   contacts' bytes, the hooks' log and the statics are compared; the heaps every few steps. Then the commanders.
 - `diff_gameobj`, `diff_artlry` and `diff_trains` now run on the real contact manager
   (`tests/differential/contacts.py`).
+- `tests/differential/sides.py` makes and compares the real teams, sensor manager, sensors and commanders on both
+  sides; `diff_teams` and `diff_artlry` share it. `diff_artlry` compares the teams, the six commanders (their strikes
+  taken) and every live strike's sensor after each call; `diff_abl_game` the strikes on real commanders and each
+  sensor's ranges after `setsensorrange`; `diff_input` the cheat keys on the real `disableHomeTeamTargets` and
+  `killHomeTeamTargets`.
+- `teams_artillery_commanders_and_sensors_with_none` and `abl_strikes_and_sensor_range_with_none` (plain and under
+  the address sanitizer): MC1-85's bounds.
 - `teams_*` (`tests/test_teams_bounds.cpp`, plain and under the address sanitizer): each bound above.

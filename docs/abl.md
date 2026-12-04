@@ -451,8 +451,8 @@ unset; the tests set them to record.
 | Hook | The original's | Made real by |
 |---|---|---|
 | `networkGame` | `MPlayer` (0x007a9e2c) not null | multiplayer (MC1-19, not cut yet) |
-| `groupMovers`, `groupStatusCount`, `numCommanders`, `setStrikes` | `CommanderTable` (0x007dd090) and `Commander::getGroup`, `MoverGroup::getMovers`, `MoverGroup::statusCount` (0x00667980), `NumCommanders`, `Commander::setNum...Strikes` (0x00658590 to 0x00658620) | the commanders and their groups (not cut yet) |
-| `teamRoster`, `teamEnemyCount`, `teamScanBattlefield`, `teamStatusCount`, `teamIsTargeting` | `Team::getRoster`, its +0x410, `scanBattlefield`, `statusCount` (0x00698180), `isTargeting` (0x00697b60) | the teams (not cut yet) |
+| `groupMovers`, `groupStatusCount` | `CommanderTable` (0x007dd090) and `Commander::getGroup`, `MoverGroup::getMovers`, `MoverGroup::statusCount` (0x00667980) | the commanders' groups (not cut yet); `NumCommanders` and the strikes are the real commanders' (MC1-85) |
+| `teamRoster`, `teamEnemyCount`, `teamScanBattlefield`, `teamStatusCount`, `teamIsTargeting` | `Team::getRoster`, its +0x410, `scanBattlefield`, `statusCount` (0x00698180), `isTargeting` (0x00697b60) | MC1-89 (after the movers, MC1-87) |
 | `moverGroupMovers`, `pilotStatus` | a mover's group (+0x188) and its `getMovers`; `MechWarrior`'s status (+0x34) | the movers (not cut yet); the pilots (not cut yet) |
 | `fireRangeWord`, `createScenarioObject`, the seven objective hooks | `Scenario`'s +0x280, `createScenarioObject` (0x007379d0), `setObjectiveTimer` to `setObjectivePos` (0x00737dc0 to 0x00737fb0) | the scenario (not cut yet) |
 | `activateMech`, `callStrike` | `InterfaceObject::ActivateMech` (0x006d05a0), `CallStrike` (0x006d2990) | the in-mission interface (MC1-16, not cut yet) |
@@ -466,8 +466,8 @@ unset; the tests set them to record.
 | `tacOrderParams` | `TacticalOrder::getParamData` (0x006c5830) on the pilot's current order (+0x94c) or last (+0x814) | the pilots' orders (not cut yet) |
 | `pointPilot`, `groupMoveToPoint`, `groupMoveToObject`, `groupPowerDown`, `groupPowerUp`, `groupAttackObject`, `groupWithdraw` | `MoverGroup::getPointPilot` (0x00667960) and its orders (0x006686f0 to 0x00668a70) | the commanders and their groups (not cut yet) |
 | `visualRange`, `challenger`, `setChallenger`, `weaponsReady`, `weaponsLocked`, `weaponsInRange`, `weaponShots`, `calcOptimalRange`, `fireRange`, `sortWeapons` | `Mover::getVisualRange` (0x00688040), `getChallenger` (0x00688060), `setChallenger` (0x00688050); the movers' vtable +0x298, +0x29c, +0x2a0, +0x2a4, +0x2b8, +0x2c0, +0x2fc | the movers (not cut yet) |
-| `teamContacts`, `teamContactType`, `teamIsContact` | `Team`'s vtable +0x24 and +0x28, `Team::isContact` (0x00697670) | the teams (not cut yet) |
-| `sensorEnabled` | `SensorSystem::enabled` (0x00658fa0), on a mover's sensor (+0x128) | the sensors (not cut yet) |
+| `teamContacts`, `teamContactType`, `teamIsContact` | `Team`'s vtable +0x24 and +0x28, `Team::isContact` (0x00697670) | MC1-89 (after the movers, MC1-87) |
+| `sensorEnabled` | `SensorSystem::enabled` (0x00658fa0), on a mover's sensor (+0x128) | MC1-89 (after the movers, MC1-87) |
 | `needsRefit`, `orderCapture`, `orderGetFixed` | `Mover::needsRefit` (slot 0x2f8), `MechWarrior::orderCapture` (0x006aab20), `orderGetFixed` (0x006aa630) | the movers, the pilots (not cut yet) |
 | `scenarioWarriors` | `Scenario`'s pilots (+0x218, their count +0x214) | the scenario (not cut yet) |
 | `addSalvage`, `removeSalvage` | `TacticalMap::AddSalvage` (0x00745b00), `RemoveSalvage` (0x00745be0) | the tactical map (not cut yet) |
@@ -475,7 +475,7 @@ unset; the tests set them to record.
 The globals those classes own sit in `ablgame.h` until their stories: `moverList` (Mover.obj's, 0x007d82b8),
 `WeaponRange` (0x00791888), `alliedTeam` (0x007e493c), `createdPartRoster` and `currentCreatorPart` (Scenario.obj's,
 0x00808ca8, 0x00809438), and `CurAlarm` (0x007d86b8, the alarm a pilot's brain runs for). The strike counts are
-read through `artilleryHooks.strikesLeft` (MC1-63). The weapons' ranges come from `MasterComponentList` (MC1-62).
+the real commanders' (`CommanderTable`, MC1-85). The weapons' ranges come from `MasterComponentList` (MC1-62).
 `TacOrderOrigin` (ABL's, 0x0078d324) says who gives the power orders.
 
 ### What the original does that a script might not expect
