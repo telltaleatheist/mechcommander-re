@@ -1099,6 +1099,31 @@ zoomed-out footprints are read back from there (`docs/effects.md`, "Craters"). T
 - Train cars have a slot for a sound when they're seen, but every one is silent.
 - Explosion Chance and Velocity Multiplier in a train car's file are read and never used.
 
+## Trees, terrain objects and fire
+
+- **Fire only spreads in the map's top-left corner.** A fire whose flames have burned out reaches for things nearby
+  to set alight, but it has no map block of its own, so it always looks round block 0: the first two blocks of the
+  top row. Anywhere else a fire never spreads to the trees, buildings and walls beside it. (Its look round a block is
+  also wrong: it checks the row above twice and its own row, never the row below.)
+- A fire that reaches a tree, building, wall or tree building sets it burning only one time in ten.
+- Any hit on a tree counts as 1 point of damage, whatever the weapon: the first hit marks it destroyed and sets it
+  burning, and later hits only add 2 seconds to its fire.
+- Running into a terrain object (a mech, vehicle, elemental, explosion or fire) hits it for 10, and sets it burning
+  when it can burn.
+- Mechs, vehicles, elementals and explosions knock trees over; the tree falls away from what hit it.
+- A flame's time to burn is capped at 5 seconds: more time given to a fire is added to each flame only when that
+  keeps the flame under 5 (otherwise none is added to it). While it has time left a flame's loop count is reset every
+  frame, so it burns for its time, not its count of loops.
+- The mission's fire limit (MaxFiresBurning) is kept by putting out the fire in the next slot: each new fire takes
+  the next slot round, and the very first fire takes slot 1, not 0.
+- A tree type's collision size is set by the last tree of that type placed (from the size of its picture): every tree
+  of the type shares it. A terrain object's is only measured when its file gives none, at twice the size.
+- A tree counts as on screen when its shadow is, even with the tree itself off the edge.
+- A terrain object's recorded ground height is the map cell's height plus the map's base height read as a whole
+  number that can't be negative: a cell below the base would come out over 4 billion levels up. Nothing reads it.
+- Once one of its flames burns out, a fire on ground the player hasn't uncovered goes at once; on uncovered ground it
+  waits for its last flame to finish.
+
 ## The news ticker
 
 - The ticker along the logistics screens moves 2 pixels at a time, and only at a timer the logistics screens set (every

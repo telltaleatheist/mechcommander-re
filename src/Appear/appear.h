@@ -85,6 +85,7 @@ class Appearance {
   void boxCorners(float& left, float& top, float& right, float& bottom);
 };
 
-// The object the drawing reaches: the draw offset of the classes that have one (BigGameObject's +0x8c, +0x90, read
-// only for the classes 0x15, 0x16, 0x17 and 0x1b). nullptr for the others.
-ObjectStandIn* drawOffsetObject(ObjectStandIn* obj);
+// The draw offset of the object an appearance draws, for the classes that have one (BigGameObject's +0x8c, +0x90,
+// read only for the classes 0x15, 0x16, 0x17 and 0x1b): true and the offset; false for the others. A tree's and a
+// terrain object's are their own fields (their classes are ported), the others' a stand-in's.
+bool drawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y);

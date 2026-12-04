@@ -869,8 +869,14 @@ Camera* projectOnScreen(BigGameObject* object) {
 
 void checkBlockObjects(GameObject* object, int32_t block, void (*detect)(GameObject* object, GameObject* other)) {
   const int32_t start = block - Terrain::blocksMapSide - 1;
+  const int32_t rows[3] = {start, start + Terrain::blocksMapSide, start + 2 * Terrain::blocksMapSide};
+  checkBlockRows(object, rows, detect);
+}
+
+void checkBlockRows(GameObject* object, const int32_t rowStarts[3],
+                    void (*detect)(GameObject* object, GameObject* other)) {
   for (int32_t row = 0; row < 3; row++) {
-    int32_t current = start + row * Terrain::blocksMapSide;
+    int32_t current = rowStarts[row];
     for (int32_t col = 0; col < 3; col++, current++) {
       for (const char* format : {"TBlk%d", "RBlk%d"}) {
         char name[32];

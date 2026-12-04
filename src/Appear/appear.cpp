@@ -7,6 +7,8 @@
 #include "Engine/elements.h"
 #include "Lib/Heap.h"
 #include "Object/objstandin.h"
+#include "Object/terrobj.h"
+#include "Object/tree.h"
 
 namespace {
 bool heapRunning() {
@@ -37,9 +39,24 @@ int32_t Appearance::recalcBounds(Camera* /*camera*/) {
   return 0;
 }
 
-ObjectStandIn* drawOffsetObject(ObjectStandIn* obj) {
+bool drawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y) {
   const int32_t c = obj->objectClass;
-  return c == 0x15 || c == 0x16 || c == 0x17 || c == 0x1b ? obj : nullptr;
+  if (c != 0x15 && c != 0x16 && c != 0x17 && c != 0x1b) return false;
+  // The appearance holds whatever object it was given as a stand-in; its own class tells which it is.
+  auto* object = reinterpret_cast<BaseObject*>(obj);
+  if (auto* t = dynamic_cast<TerrainObject*>(object)) {
+    x = t->pixelOffsetX;
+    y = t->pixelOffsetY;
+  } else if (auto* t = dynamic_cast<Tree*>(object)) {
+    x = t->pixelOffsetX;
+    y = t->pixelOffsetY;
+  } else if (auto* s = dynamic_cast<ObjectStandIn*>(object)) {
+    x = s->drawOffsetX;
+    y = s->drawOffsetY;
+  } else {
+    return false;
+  }
+  return true;
 }
 
 vector_2d Appearance::getScreenPos(Camera* camera) {

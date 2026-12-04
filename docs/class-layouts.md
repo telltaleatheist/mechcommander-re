@@ -190,6 +190,20 @@ compares their bytes, the trains' places in order and the heaps they live in.
 | `TrainListEntry` | 0xc | `TrainListEntry::operator new` (`0x0069c340`, `systemHeap`) | car, next (toward the tail), previous |
 | `TrainManager` | 0x104 | `TrainManager::operator new` (`0x0069c3a0`, `systemHeap`) | 64 trains, count +0x100 |
 
+## Trees, terrain objects and fire (MC1-78)
+
+Their classes (`src/Object/terrobj.h`, `tree.h`, `fire.h` give every field's offset; `docs/fire.md`). The
+differential test compares their bytes, their appearances', a fire's flames and the heaps they live in.
+
+| Class | Size | Made by | Fields |
+|---|--:|---|---|
+| `TerrainObject` | 0xd0 | `TerrainObjectType::createInstance` (`0x00698400`, `objectCache`) | past `BigGameObject`'s 0x84: first update +0x84, appearance +0x88, pixel offset +0x8c, vertex +0x94, block +0x98, two words never read (+0x9c, +0xa0 500000), four never written (+0xa4..+0xb0), the vertex's column and row on the map +0xb4, its world place +0xbc, height +0xc4, burning +0xc8, fire +0xcc |
+| `Tree` | 0x100 | `TreeType::createInstance` (`0x0069c500`, `objectCache`) | `TerrainObject`'s fields at the same offsets (its own copy, not derived), then falling +0xd0, fallen +0xd4, hit +0xd8, frame +0xdc |
+| `Fire` | 0xb4 | `FireType::createInstance` (`0x006604b0`, `objectCache`) | past `BigGameObject`'s: flames' appearances +0x84 (an array in `systemHeap`), their class +0x88, first update +0x8c, states +0x90, time left +0x94, extent radius +0x98, done +0x9c, owner +0xa0, offsets +0xa4, delays +0xa8, light +0xac, turn last seen +0xb0 |
+| `TerrainObjectType` | 0x58 | `ObjectTypeManager::load` (the types' heap) | past `ObjectType`'s 0x30: DmgLevel, base pixel offset +0x34, collision offset +0x3c, impassable and its x and y +0x44, explosion damage and radius +0x50 |
+| `TreeType` | 0x44 | `ObjectTypeManager::load` (the types' heap) | past `ObjectType`'s 0x30: DmgLevel, normal and destroyed shadows +0x34 (shapes in the types' heap), explosion damage and radius +0x3c |
+| `FireType` | 0x6c | `ObjectTypeManager::load` (the types' heap) | past `ObjectType`'s 0x30: DmgLevel, sound, light object +0x38, loop frames and loops +0x3c, max extent radius +0x48, time to it, flames +0x50, six per-flame arrays (`systemHeap`) +0x54 |
+
 ## The ticker and the calendar (MC1-82)
 
 The port keeps the original's fields and order (`src/logistics/ticker.h` and `src/Lib/hbTime.h` give every field's

@@ -43,5 +43,8 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   off from more than 100 of its side, a modded sensor or ECM that isn't in the component table, and a mission with
   more units than its contact or sensor tables hold would have written past the game's memory or crashed; the
   rebuild leaves out what doesn't fit (`docs/teams.md`).
+- A tree or terrain object placed off the map, a fire in a mission that allows no fires at once (MaxFiresBurning 0),
+  and a few other cases (an object whose picture failed to load) would have read or written past the game's memory
+  and could crash it; the rebuild carries on without that step (`docs/fire.md`).
 - The fixes that change play can be turned off to hear the game as it shipped: `bugfixes = 0` in `mcg.cfg` (the
   rebuild's settings file, in its write folder), or `--original` on the command line.

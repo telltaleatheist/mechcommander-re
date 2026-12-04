@@ -233,10 +233,11 @@ int32_t VFXAppearance::recalcBounds(Camera* camera) {
   double x = pos.x;
   float y = pos.y;
   float scale = camera->cameraScale == 1 ? 0.5f : 1.0f;
-  if (ObjectStandIn* o = drawOffsetObject(obj)) {
-    x = double(o->drawOffsetX) * scale + x;
-    y = float(double(o->drawOffsetY) * scale + y);
-    if (o->objectClass == 0x15 || o->objectClass == 0x1b) scale = 1.0f;
+  int32_t offsetX = 0, offsetY = 0;
+  if (drawOffsetOf(obj, offsetX, offsetY)) {
+    x = double(offsetX) * scale + x;
+    y = float(double(offsetY) * scale + y);
+    if (obj->objectClass == 0x15 || obj->objectClass == 0x1b) scale = 1.0f;
   }
   const float left = float(double(scale) * shapeLeft + x);
   const float top = float(double(scale) * shapeTop + y);
@@ -271,9 +272,10 @@ int32_t VFXAppearance::render(int32_t depth) {
     flashTime = 3.0f;
   }
   const double scale = eye->cameraScale == 1 ? 0.5 : 1.0;
-  if (ObjectStandIn* o = drawOffsetObject(obj)) {
-    screenPos.x = float(double(o->drawOffsetX) * scale + screenPos.x);
-    screenPos.y = float(double(o->drawOffsetY) * scale + screenPos.y);
+  int32_t offsetX = 0, offsetY = 0;
+  if (drawOffsetOf(obj, offsetX, offsetY)) {
+    screenPos.x = float(double(offsetX) * scale + screenPos.x);
+    screenPos.y = float(double(offsetY) * scale + screenPos.y);
   }
   const int32_t frames = int32_t(sub != 0xff ? type->subStates[sub].numFrames : type->states[state].numFrames);
   Element* element = nullptr;

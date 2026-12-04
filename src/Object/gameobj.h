@@ -331,3 +331,6 @@ Camera* projectOnScreen(BigGameObject* object);
 // The 3x3 terrain blocks round block, as Artillery's and Explosion's handleStaticCollision walk them: each object
 // on each block's TBlk list, then its RBlk list, given to detect (when there is one) with object.
 void checkBlockObjects(GameObject* object, int32_t block, void (*detect)(GameObject* object, GameObject* other));
+// The same walk over three blocks from each of three rows' first (Fire::handleStaticCollision's rows differ).
+void checkBlockRows(GameObject* object, const int32_t rowStarts[3],
+                    void (*detect)(GameObject* object, GameObject* other));
