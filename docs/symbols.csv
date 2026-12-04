@@ -191,7 +191,7 @@ address,kind,name,signature,bytes,source,line,decorated
 0x0060b130,function,aFloatHelp::SetHelpText,"void SetHelpText(aFloatHelp * this, char * param_1)",371,gui/ahelp.cpp,152,?SetHelpText@aFloatHelp@@QAEXPAD@Z
 0x0060b2b0,function,aListBox::aListBox,undefined aListBox(aListBox * this),65,gui/Alistbox.cpp,26,??0aListBox@@QAE@XZ
 0x0060b300,function,aListBox::`vector_deleting_destructor',"void * `vector_deleting_destructor'(aListBox * this, uint param_1)",33,./relnodbg/Alistbox.obj,,??_EaListBox@@UAEPAXI@Z
-0x0060b300,function,??_GaListBox@@UAEPAXI@Z,,,./relnodbg/Alistbox.obj,,??_GaListBox@@UAEPAXI@Z
+0x0060b300,function,??_EaListBox@@UAEPAXI@Z,,,./relnodbg/Alistbox.obj,,??_GaListBox@@UAEPAXI@Z
 0x0060b330,function,aListBox::init,"long init(aListBox * this, long param_1, long param_2, long param_3, long param_4, char * param_5)",218,gui/Alistbox.cpp,37,?init@aListBox@@UAEJJJJJPAD@Z
 0x0060b410,function,aListBox::destroy,void destroy(aListBox * this),115,gui/Alistbox.cpp,72,?destroy@aListBox@@UAEXXZ
 0x0060b490,function,aListBox::handleEvent,"void handleEvent(aListBox * this, aEvent * param_1)",1242,gui/Alistbox.cpp,95,?handleEvent@aListBox@@UAEXPAVaEvent@@@Z
@@ -204,13 +204,13 @@ address,kind,name,signature,bytes,source,line,decorated
 0x0060beb0,function,CloseListOnMousedown,"void CloseListOnMousedown(aObject * param_1, aEvent * param_2)",33,gui/Alistbox.cpp,432,?CloseListOnMousedown@@YAXPAVaObject@@PAVaEvent@@@Z
 0x0060bee0,function,aComboBox::aComboBox,undefined aComboBox(aComboBox * this),38,gui/Alistbox.cpp,438,??0aComboBox@@QAE@XZ
 0x0060bf10,function,aComboBox::`vector_deleting_destructor',"void * `vector_deleting_destructor'(aComboBox * this, uint param_1)",33,./relnodbg/Alistbox.obj,,??_EaComboBox@@UAEPAXI@Z
-0x0060bf10,function,??_GaComboBox@@UAEPAXI@Z,,,./relnodbg/Alistbox.obj,,??_GaComboBox@@UAEPAXI@Z
+0x0060bf10,function,??_EaComboBox@@UAEPAXI@Z,,,./relnodbg/Alistbox.obj,,??_GaComboBox@@UAEPAXI@Z
 0x0060bf40,function,aComboBox::~aComboBox,void ~aComboBox(aComboBox * this),23,gui/Alistbox.cpp,445,??1aComboBox@@UAE@XZ
 0x0060bf60,function,aComboBox::init,"long init(aComboBox * this, long param_1, long param_2, long param_3, long param_4, char * param_5)",444,gui/Alistbox.cpp,450,?init@aComboBox@@UAEJJJJJPAD@Z
 0x0060c120,function,aToolButton::`vector_deleting_destructor',"void * `vector_deleting_destructor'(aToolButton * this, uint param_1)",33,./relnodbg/Alistbox.obj,,??_EaToolButton@@UAEPAXI@Z
 0x0060c120,function,??_GaToolButton@@UAEPAXI@Z,,,./relnodbg/Alistbox.obj,,??_GaToolButton@@UAEPAXI@Z
 0x0060c150,function,aTextObject::`vector_deleting_destructor',"void * `vector_deleting_destructor'(aTextObject * this, uint param_1)",33,./relnodbg/Alistbox.obj,,??_EaTextObject@@UAEPAXI@Z
-0x0060c150,function,??_GaTextObject@@UAEPAXI@Z,,,./relnodbg/Alistbox.obj,,??_GaTextObject@@UAEPAXI@Z
+0x0060c150,function,??_EaTextObject@@UAEPAXI@Z,,,./relnodbg/Alistbox.obj,,??_GaTextObject@@UAEPAXI@Z
 0x0060c180,function,aComboBox::destroy,void destroy(aComboBox * this),131,gui/Alistbox.cpp,485,?destroy@aComboBox@@UAEXXZ
 0x0060c210,function,aComboBox::handleEvent,"void handleEvent(aComboBox * this, aEvent * param_1)",148,gui/Alistbox.cpp,508,?handleEvent@aComboBox@@UAEXPAVaEvent@@@Z
 0x0060c2b0,function,aComboBox::draw,void draw(aComboBox * this),24,gui/Alistbox.cpp,529,?draw@aComboBox@@UAEXXZ
@@ -486,7 +486,7 @@ address,kind,name,signature,bytes,source,line,decorated
 0x00618480,function,aChatInput::setCursorPos,"void setCursorPos(aChatInput * this, long param_1)",258,gui/Atextbox.cpp,1009,?setCursorPos@aChatInput@@QAEXJ@Z
 0x00618590,function,aChatWindow::init,"long init(aChatWindow * this, long param_1, long param_2, long param_3, long param_4, char * param_5)",245,gui/Atextbox.cpp,1043,?init@aChatWindow@@UAEJJJJJPAD@Z
 0x00618690,function,aChatInput::`vector_deleting_destructor',"void * `vector_deleting_destructor'(aChatInput * this, uint param_1)",46,./relnodbg/Atextbox.obj,,??_EaChatInput@@UAEPAXI@Z
-0x00618690,function,??_GaChatInput@@UAEPAXI@Z,,,./relnodbg/Atextbox.obj,,??_GaChatInput@@UAEPAXI@Z
+0x00618690,function,??_EaChatInput@@UAEPAXI@Z,,,./relnodbg/Atextbox.obj,,??_GaChatInput@@UAEPAXI@Z
 0x006186c0,function,aChatWindow::destroy,void destroy(aChatWindow * this),53,gui/Atextbox.cpp,1065,?destroy@aChatWindow@@UAEXXZ
 0x00618700,function,aChatWindow::handleNetworkMessage,"void handleNetworkMessage(aChatWindow * this, ulong param_1, void * param_2)",37,gui/Atextbox.cpp,1077,?handleNetworkMessage@aChatWindow@@QAEXKPBX@Z
 0x00618730,function,aChatWindow::processChatString,"void processChatString(aChatWindow * this, ulong param_1, char * param_2, long param_3)",385,gui/Atextbox.cpp,1087,?processChatString@aChatWindow@@QAEXKPADJ@Z
@@ -4813,9 +4813,9 @@ address,kind,name,signature,bytes,source,line,decorated
 0x007405f0,function,TacticalMap::setRevealedBitmap,"void setRevealedBitmap(TacticalMap * this, char * param_1)",207,Terrain/terrmap.cpp,1068,?setRevealedBitmap@TacticalMap@@QAEXPAD@Z
 0x007406c0,function,TacticalMap::init,"long init(TacticalMap * this, long param_1, long param_2)",6477,Terrain/terrmap.cpp,1121,?init@TacticalMap@@QAEJJJ@Z
 0x00742030,function,aScrollTextObject::`vector_deleting_destructor',"void * `vector_deleting_destructor'(aScrollTextObject * this, uint param_1)",46,./relnodbg/terrmap.obj,,??_EaScrollTextObject@@UAEPAXI@Z
-0x00742030,function,??_GaScrollTextObject@@UAEPAXI@Z,,,./relnodbg/terrmap.obj,,??_GaScrollTextObject@@UAEPAXI@Z
+0x00742030,function,??_EaScrollTextObject@@UAEPAXI@Z,,,./relnodbg/terrmap.obj,,??_GaScrollTextObject@@UAEPAXI@Z
 0x00742060,function,aChatWindow::`vector_deleting_destructor',"void * `vector_deleting_destructor'(aChatWindow * this, uint param_1)",46,./relnodbg/terrmap.obj,,??_EaChatWindow@@UAEPAXI@Z
-0x00742060,function,??_GaChatWindow@@UAEPAXI@Z,,,./relnodbg/terrmap.obj,,??_GaChatWindow@@UAEPAXI@Z
+0x00742060,function,??_EaChatWindow@@UAEPAXI@Z,,,./relnodbg/terrmap.obj,,??_GaChatWindow@@UAEPAXI@Z
 0x00742090,function,ArtilleryButton::`vector_deleting_destructor',"void * `vector_deleting_destructor'(ArtilleryButton * this, uint param_1)",33,./relnodbg/terrmap.obj,,??_EArtilleryButton@@UAEPAXI@Z
 0x00742090,function,??_GArtilleryButton@@UAEPAXI@Z,,,./relnodbg/terrmap.obj,,??_GArtilleryButton@@UAEPAXI@Z
 0x007420c0,function,ToolPalButton::`vector_deleting_destructor',"void * `vector_deleting_destructor'(ToolPalButton * this, uint param_1)",33,./relnodbg/terrmap.obj,,??_EToolPalButton@@UAEPAXI@Z
@@ -5180,7 +5180,7 @@ address,kind,name,signature,bytes,source,line,decorated
 0x00759b40,function,ABLDebuggerEventRoutine,"void ABLDebuggerEventRoutine(aObject * param_1, aEvent * param_2)",2083,HonorB.cpp,857,?ABLDebuggerEventRoutine@@YAXPAVaObject@@PAVaEvent@@@Z
 0x0075a470,function,userInit,undefined userInit(void),986,HonorB.cpp,1262,_userInit
 0x0075a850,function,DebuggerWindow::`vector_deleting_destructor',"void * `vector_deleting_destructor'(DebuggerWindow * this, uint param_1)",46,./relnodbg/HonorB.obj,,??_EDebuggerWindow@@UAEPAXI@Z
-0x0075a850,function,??_GDebuggerWindow@@UAEPAXI@Z,,,./relnodbg/HonorB.obj,,??_GDebuggerWindow@@UAEPAXI@Z
+0x0075a850,function,??_EDebuggerWindow@@UAEPAXI@Z,,,./relnodbg/HonorB.obj,,??_GDebuggerWindow@@UAEPAXI@Z
 0x0075a880,function,userDestroy,undefined userDestroy(void),288,HonorB.cpp,1374,_userDestroy
 0x0075a9a0,function,__matherr,int __matherr(_exception * _Except),136,main.cpp,11,__matherr
 0x0075aa30,function,cLoadString,"long cLoadString(HINSTANCE__ * param_1, uint param_2, char * param_3, int param_4)",61,main.cpp,39,?cLoadString@@YAJPAUHINSTANCE__@@IPADH@Z
