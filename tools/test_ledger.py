@@ -158,12 +158,29 @@ def target_files(build, target):
                   (not f.startswith(b) or (f not in made and not f.endswith(('.o', '.obj', '.res') + VERSIONED))))
 
 
+def cache_path(build, key):
+    """A path CMakeCache.txt holds, as CMake wrote it (not resolved: a checkout reached through a link keeps the
+    link's path in the commands), or None."""
+    cache = build / 'CMakeCache.txt'
+    if cache.is_file():
+        for line in cache.read_text(errors='replace').splitlines():
+            if line.startswith(key + ':'):
+                return line.split('=', 1)[1]
+    return None
+
+
 def target_commands(build, target, source, binary_dir):
+    # The build and source folders as the commands spell them, resolved or not (the build's first: it is inside).
+    builds = {str(binary_dir), str(build), cache_path(build, 'CMAKE_CACHEFILE_DIR')} - {None}
+    sources = {str(source), cache_path(build, 'CMAKE_HOME_DIRECTORY')} - {None}
     lines = []
     for c in ninja(build, '-t', 'commands', target).splitlines():
         c = VERSION_DEFINE.sub('-DMCG_VERSION=<version>', c)
         c = BUILD_NUMBER_DEFINE.sub('-DMCG_BUILD_NUMBER=<build>', c)
-        c = c.replace(str(binary_dir), '<build>').replace(str(source), '<source>')
+        for p in sorted(builds, key=len, reverse=True):
+            c = c.replace(p, '<build>')
+        for p in sorted(sources, key=len, reverse=True):
+            c = c.replace(p, '<source>')
         lines.append(c)
     return sorted(set(lines))
 
@@ -214,23 +231,32 @@ def tool_files(source):
     return sorted(files)
 
 
+def by_name(files, name):
+    """(name, file) pairs sorted by the name hashed, not the file's own path: files inside the checkout and outside it
+    (a library's headers) then come in one order wherever the checkout is (sorted by their own paths, /opt/... came
+    after a checkout under /Volumes/ but before one under /private/tmp/)."""
+    return sorted((name(f), f) for f in files)
+
+
 def fingerprint(build, source, targets, data=()):
     """(fingerprint, test names found in the test binary's own sources)."""
     h = hashlib.sha256()
     names = []
     h.update(compiler_version(build).encode() + b'\n')
-    for f in data_files(source, data):
-        rel = os.path.relpath(f, source) if f.startswith(str(source) + os.sep) else f
+
+    def in_source(f):
+        return os.path.relpath(f, source) if f.startswith(str(source) + os.sep) else f
+    for rel, f in by_name(data_files(source, data), in_source):
         h.update(f'data {rel}\t{hashlib.sha256(Path(f).read_bytes()).hexdigest()}\n'.encode())
-    for f in tool_files(source):
-        rel = os.path.relpath(f, source) if f.startswith(str(source) + os.sep) else f
+    for rel, f in by_name(tool_files(source), in_source):
         h.update(f'tool {rel}\t{hashlib.sha256(Path(f).read_bytes()).hexdigest()}\n'.encode())
     for t in targets:
         h.update(b'target ' + t.encode() + b'\n')
         b = str(build.resolve()) + os.sep
-        for f in target_files(build, t):
-            rel = ('<build>/' + os.path.relpath(f, b) if f.startswith(b) else
-                   os.path.relpath(f, source) if f.startswith(str(source) + os.sep) else f)
+
+        def in_build(f):
+            return '<build>/' + os.path.relpath(f, b) if f.startswith(b) else in_source(f)
+        for rel, f in by_name(target_files(build, t), in_build):
             try:
                 data = Path(f).read_bytes()
             except OSError:
@@ -685,6 +711,26 @@ def selftest():
                            env=dict(env, MCG_TEST_LEDGER_HOOK=str(tmp / 'no-such-hook')), **quiet)
         check('a hook that isn\'t there leaves the run passed and recorded', r.returncode == 0 and
               len(lines()) == n + 2, r.stdout + r.stderr)
+        # One project in two checkouts on either side of a header outside both ('A-' < 'm-' < 'z-' as paths, as
+        # /Volumes/ < /opt/ < /private/): the same fingerprint.
+        outside = tmp / 'm-include'
+        outside.mkdir()
+        (outside / 'outside.h').write_text('constexpr int kOutside = 1;\n')
+        prints = []
+        for name in ('A-src', 'z-src'):
+            co = tmp / name
+            co.mkdir()
+            (co / 'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.20)\nproject(ledgerpaths CXX)\n'
+                                               'add_executable(paths main.cpp)\n'
+                                               f'target_include_directories(paths PRIVATE "{outside.as_posix()}")\n')
+            (co / 'main.cpp').write_text('#include "outside.h"\nint main() { return kOutside - 1; }\n')
+            cb = co / 'build'
+            if subprocess.run(['cmake', '-S', str(co), '-B', str(cb), '-G', 'Ninja'], **quiet).returncode or \
+                    subprocess.run(['cmake', '--build', str(cb)], **quiet).returncode:
+                die(f'selftest: {name} failed to build')
+            prints.append(fingerprint(cb.resolve(), co.resolve(), ['paths'])[0])
+        check('a checkout\'s place, before or after a header outside it, changes no fingerprint',
+              prints[0] == prints[1], repr(prints))
         print(f'selftest: {sum(checks)} of {len(checks)} passed')
         return 0 if all(checks) else 1
     finally:

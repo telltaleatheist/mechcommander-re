@@ -45,6 +45,14 @@ change it), and the compiler's version. The data the tests read is in it too (ev
 under `assets/` once there is one, and each `--data` path), and so is every script under `tools/` and the setup kit's
 `tools/` (the ledger itself left out). The player's copy (`game/`) is not.
 
+The same code fingerprints the same in every checkout and worktree, wherever it sits: paths are hashed relative to
+the source or build folder, in the order of those names (a library's headers outside the checkout, under `/opt/`,
+used to sort after a checkout under `/Volumes/` but before one under `/private/tmp/`, so the two hashed the same
+lines in a different order), and the commands have both folders taken out as CMake spelled them as well as resolved
+(a checkout reached through a link). The self-test builds one small project in two folders on either side of an
+outside header and checks they match (MC1-105). Rows recorded before this change don't match the new fingerprints
+once: a test passed before it runs again one time.
+
 `run` skips each requested test whose last result on this fingerprint is a pass, runs the rest in one process
 (through `MCG_TEST`, under `tests/differential/run_capped.py`'s memory and time caps), and adds a line for each
 `ok` or `FAIL`. Without `--tests` it covers the whole program, which needs `--reason "why all of it"`; so does a run
