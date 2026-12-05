@@ -13,7 +13,8 @@ building's createBuildingMarines on both sides and compares: NumMarines, the see
 marine made (its 0x8d8 bytes, inventory, control and orders, its actor with the colors the building's side gives, its
 place on the object map) and its pilot (its vehicle, lobotomy, orders and move request), every pilot, the Fatal
 reports, the sides, and the heaps every 20 rounds. Marines stay where they are made: later rounds' pilots find them
-as their vehicles.
+as their vehicles, and objectCache fills; the run ends at the round it runs out (the original's Fatal, "Too many
+Objects in World", then the port's "Couldnt create Marine", FIX (A)), or at its last.
 """
 import ctypes
 import random
@@ -29,6 +30,7 @@ from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 import test_buildings as tb  # noqa: E402
 import test_effects as fx  # noqa: E402
 from fastfiles import s32  # noqa: E402
+from objtypes import GameEnded  # noqa: E402
 from original import finish  # noqa: E402
 from terrain import GAME_MAP, Fail, f32  # noqa: E402
 from test_effects import I32, P, U64  # noqa: E402
@@ -176,7 +178,22 @@ class Marines(Elementals):
         p.probe_art_set_next_id(next_id)
         before = {w: self.mech_list(w) for w in (1, -1)}
         what = f'{what}: {fx.NAMES[kind]} {b:#x} ({wanted} marines, {count} pilots)'
-        self.call(tb.MARINES[kind], ecx=b)
+        try:
+            self.call(tb.MARINES[kind], ecx=b)
+        except GameEnded:
+            # A Fatal ends the original's game there (objectCache full: "Couldnt create Marine"); the port reports
+            # the same and stops making marines (FIX (A)). The original's call never ended: nothing more compares.
+            p.probe_mr_make(self.o2p[b])
+            # The port's goes on to its own "Couldnt create Marine" (-1) after objectCache's (0xeeeffeee); the
+            # probe keeps the last report's text.
+            text = ctypes.create_string_buffer(512)
+            n = p.probe_ar_fatals(text)
+            last = text.value.decode('latin-1')
+            orig, self.orig_fatals = [u32(f) for f in self.orig_fatals], []
+            if orig != [0xeeeffeee] or n != 2 or 'FFFFFFFF' not in last or 'Couldnt create Marine' not in last:
+                raise Fail(f'{what}: Fatal reports: original {[hex(f) for f in orig]}, port {n}, the last {last!r}')
+            self.counts[f'objectCache full at round {r}: Fatal on both sides'] = 1
+            return False
         p.probe_mr_make(self.o2p[b])
         self.compare_fatals(what)
         self.check(f'{what}: NumMarines', s32(o.r32(NUM_MARINES)), p.probe_mr_num_marines(0, 0))
@@ -200,6 +217,7 @@ class Marines(Elementals):
         key = f'{fx.NAMES[kind]} marines made {min(made, 3)}{"+" if made > 3 else ""}'
         self.counts[key] = self.counts.get(key, 0) + 1
         self.counts['marines'] = self.counts.get('marines', 0) + made
+        return True
 
     def add_marine(self, a, c, what):
         """A marine made on both sides: paired, its parts known (its pilot, its place's record on the object
@@ -245,12 +263,16 @@ def main():
         t.marine_world(rng)
         t.compare_all('the marines\' world made')
         t.compare_heaps('the marines\' world made')
+        done = 0
         for r in range(rounds):
-            t.round(rng, r)
+            if not t.round(rng, r):
+                break
+            done += 1
             if r % 20 == 19:
                 t.compare_sides(f'after round {r}')
                 t.compare_heaps(f'after round {r}')
-        t.compare_heaps('the end')
+        else:
+            t.compare_heaps('the end')
         p.probe_mr_unhook()
         p.probe_el_unhook()
         p.probe_bd_unhook()
@@ -264,7 +286,7 @@ def main():
         eip = o.uc.reg_read(UC_X86_REG_EIP)
         finish(False, f'FAIL: the original stopped at {eip:#x} ({e}), after {counts}')
     fns = ', '.join(f'{k}: {v}' for k, v in sorted(counts.items(), key=str))
-    finish(True, f'PASS: {rounds} rounds ({fns}); {time.time() - start:.0f}s')
+    finish(True, f'PASS: {done} of {rounds} rounds ({fns}); {time.time() - start:.0f}s')
 
 
 if __name__ == '__main__':

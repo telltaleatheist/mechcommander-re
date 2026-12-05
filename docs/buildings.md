@@ -108,4 +108,7 @@ compared. The marines, the alarm and the salvage are logging stubs on both sides
 overlay weights. A dozen pilots stand as the mission's; each round draws a building, its NumMarines (0 to 10, or -1),
 the mission's count and list, each pilot's side and vehicle (none, an elemental with each status, or an earlier
 marine), the random seed and NextIdNumber, and compares the marines (every byte, their parts and actors), the pilots,
-NumMarines, the seed, the mech lists, the Fatals and the heaps. The guards are `tests/test_marines_bounds.cpp`'s.
+NumMarines, the seed, the mech lists, the Fatals and the heaps. The marines are kept, so `objectCache` fills (about
+round 287 of 300): there the original's Fatal ("Too many Objects in World") and the port's two reports (that, then
+"Couldnt create Marine") are compared, and the run ends. The other guards are `tests/test_buildings_bounds.cpp`'s
+(`buildings_marines_none_made`).
