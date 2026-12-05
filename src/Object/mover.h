@@ -1,8 +1,8 @@
 #pragma once
 // object\mover: the base of every unit that moves, mech, vehicle and elemental (the original's
 // L:\mcx\Object\Mover.cpp and the inline functions of mover.h). This is its core: the class laid out, init and
-// destroy, its place and facing, and its lines of fire and sensors. Moving, the path locks and the weapons are later
-// stories'. docs/movers.md.
+// destroy, its place and facing, its lines of fire and sensors, and its move goals, paths and path locks. The
+// weapons are later stories'. docs/movers.md.
 #include <cstddef>
 #include <cstdint>
 
@@ -31,12 +31,24 @@ struct MoverWorldHooks {
   // A pilot's field at its original offset: a byte written (+0x68 its alignment, +0x1e3c), an int read (+0x964).
   void (*pilotSetByte)(MechWarrior* pilot, int32_t offset, uint8_t value) = nullptr;
   int32_t (*pilotField)(MechWarrior* pilot, int32_t offset) = nullptr;
+  // A pilot's float (+0x1dc4, +0x1e14, its move goal's +0xe90...) and byte (+0xe83) at their original offsets.
+  float (*pilotFloat)(MechWarrior* pilot, int32_t offset) = nullptr;
+  uint8_t (*pilotByte)(MechWarrior* pilot, int32_t offset) = nullptr;
+  // MechWarrior's pausePath (0x006a3520), getLastTarget (0x006a3180) and onHomeTeam (0x006a2b50).
+  void (*pilotPausePath)(MechWarrior* pilot) = nullptr;
+  GameObject* (*pilotGetLastTarget)(MechWarrior* pilot) = nullptr;
+  int32_t (*pilotOnHomeTeam)(MechWarrior* pilot) = nullptr;
 };
 extern MoverWorldHooks moverWorldHooks;
 
 extern float FireArc[3];                        // 0x007dfea4 a mech's, a vehicle's and an elemental's
 extern int32_t NumLocationCriticalSpaces[8];    // 0x00790bdc a mech's body locations' critical spaces
 extern int32_t MechSalvageChance;               // 0x00790e3c the percent chance a destroyed mech's left whole
+extern float DefaultAttackRange;                // 0x00791894 getFireRange(-4)
+extern int32_t SimpleMovePathRange;             // 0x0079482c the short path's window, in tiles each way
+extern float ElementalTargetNoJumpDistance;     // 0x0078f100 an elemental this near its target doesn't jump
+extern int32_t goalMap[39][39];                 // 0x007de670 calcMoveGoal's scores
+extern MoveMap* PathFindMap;                    // 0x007e36f0 the map the movers' short paths are found on
 
 // A mover's network status message (0x30 bytes, vtable 0x0077db18; build, pack and unpack a later story's).
 struct StatusChunk {
@@ -104,12 +116,14 @@ class Mover : public BigGameObject {
   uint8_t field139 = 0xff;                 // +0x139
   uint8_t jammerItem = 0xff;               // +0x13a the jammer's inventory index
   uint8_t field13b = 0;                    // +0x13b
-  uint8_t field13c[0x10] = {};             // +0x13c (init leaves them)
-  float field14c = -1.0f;                  // +0x14c
+  float minRange = 0;                      // +0x13c its weapons' shortest range (init leaves it)
+  uint8_t longRangeWeapon = 0;             // +0x140 its longest-range weapon's inventory index, 0xff none
+  uint8_t field141[0xb] = {};              // +0x141 (init leaves them)
+  float optimalRange = -1.0f;              // +0x14c getFireRange(-1)
   uint8_t field150[0x20] = {};             // +0x150 (init leaves them)
   float field170 = -1.0f;                  // +0x170
   int32_t field174 = 0;                    // +0x174
-  int32_t field178 = 0;                    // +0x178
+  float maxMoveSpeed = 0;                  // +0x178 calcMovePath's speed (init writes 0)
   int32_t shutDownThisFrame = 0;           // +0x17c set by shutDown
   int32_t startUpThisFrame = 0;            // +0x180 set by startUp
   int32_t disableThisFrame = 0;            // +0x184 set by disable
@@ -153,16 +167,16 @@ class Mover : public BigGameObject {
   int32_t field7ac = 0;                    // +0x7ac (init leaves it)
   vector_3d lastValidPosition{};           // +0x7b0 (init leaves it)
   int32_t field7bc = 0;                    // +0x7bc (init leaves it)
-  float field7c0 = -999.0f;                // +0x7c0
+  float lastHustleTime = -999.0f;          // +0x7c0 when it last stood on a bridge or ford (updateHustleTime)
   uint8_t field7c4[8] = {};                // +0x7c4 (init leaves them)
   int32_t field7cc = 0;                    // +0x7cc
-  int32_t field7d0 = 1;                    // +0x7d0
-  int32_t field7d4 = 1;                    // +0x7d4
-  int32_t field7d8 = 1;                    // +0x7d8
-  int32_t field7dc = 1;                    // +0x7dc
-  float field7e0 = 1.5f;                   // +0x7e0
-  int32_t field7e4 = 0;                    // +0x7e4
-  uint8_t field7e8[0xa0] = {};             // +0x7e8 (init leaves them)
+  int32_t crashAvoidSelf = 1;              // +0x7d0
+  int32_t crashAvoidPath = 1;              // +0x7d4
+  int32_t crashBlockSelf = 1;              // +0x7d8 the lock's radius where it stands (updatePathLock)
+  int32_t crashBlockPath = 1;              // +0x7dc the steps ahead it locks (updatePathLock)
+  float crashYieldTime = 1.5f;             // +0x7e0
+  int32_t pathLockLength = 0;              // +0x7e4 the steps locked in pathLockList
+  int32_t pathLockList[10][4] = {};        // +0x7e8 each locked step's tile row, col, cell row, col
   int32_t overlayWeightClass = 0;          // +0x888
   float timeToClearSelection = 0;          // +0x88c
   uint8_t field890[8] = {};                // +0x890 (init leaves them)
@@ -239,12 +253,23 @@ class Mover : public BigGameObject {
   virtual int32_t getOverlayWeightClass() { return overlayWeightClass; }
   // +0x208 MCX.EXE 2.99.7.2601 @ 0x0065b810 ?getStopInfo@Mover@@UAEXAAM0@Z (Mover::getStopInfo)
   virtual void getStopInfo(float&, float&) {}
+  virtual int32_t getPathLocked(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol, int32_t radius);  // +0x20c
+  virtual void setPathLock(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol, int32_t set,
+                           int32_t radius);  // +0x210
+  virtual int32_t getAdjacentCellPathLocked(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol,
+                                            int32_t dir);  // +0x214
+  virtual void updatePathLock(int32_t set);                      // +0x218
+  virtual int32_t getPathRangeLock(int32_t range, int32_t* lockingMover);     // +0x21c
+  virtual int32_t setPathRangeLock(int32_t set, int32_t range);  // +0x220
+  virtual int32_t getPathRangeBlocked(int32_t range, int32_t* blockingMover);  // +0x224
   // +0x228 MCX.EXE 2.99.7.2601 @ 0x0065b820 ?crashAvoidanceSystem@Mover@@UAEJXZ (Mover::crashAvoidanceSystem)
   virtual int32_t crashAvoidanceSystem() { return 0; }
+  virtual void updateHustleTime();  // +0x22c
   // +0x230 MCX.EXE 2.99.7.2601 @ 0x0065b830 ?mineCheck@Mover@@UAEXXZ (Mover::mineCheck)
   virtual void mineCheck() {}
   // +0x234 MCX.EXE 2.99.7.2601 @ 0x0065b840 ?updateMovement@Mover@@UAEXXZ (Mover::updateMovement)
   virtual void updateMovement() {}
+  virtual int32_t bounceToAdjCell();  // +0x238
   virtual int32_t setGroup(MoverGroup* newGroup);  // +0x23c
   virtual void setPilot(MechWarrior* newPilot);   // +0x240
   // +0x250 MCX.EXE 2.99.7.2601 @ 0x0065b8a0 ?getStatusChunk@Mover@@UAEPAVStatusChunk@@XZ (Mover::getStatusChunk)
@@ -265,6 +290,18 @@ class Mover : public BigGameObject {
   virtual int32_t getBodyState() { return -1; }
   // +0x274 MCX.EXE 2.99.7.2601 @ 0x0065b920 ?getTotalEffectiveness@Mover@@UAEMXZ (Mover::getTotalEffectiveness)
   virtual float getTotalEffectiveness() { return 0.0f; }
+  // +0x278: start's nearest passable point on the way to goal.
+  virtual int32_t calcOffsetMoveGoal(vector_3d start, vector_3d goal, vector_3d& result);
+  // +0x27c: where to stand to reach target (or goal), result written.
+  virtual int32_t calcMoveGoal(GameObject* target, vector_3d goal, int32_t, int32_t, int32_t, int32_t,
+                               vector_3d& result, uint32_t params);
+  // +0x280, the path to an area by GlobalMap's long-range way, comes with MC1-72.
+  // +0x284: a path to a point.
+  virtual int32_t calcMovePath(MovePath* path, int32_t pathType, vector_3d start, vector_3d goal, int32_t* goalCell,
+                               uint32_t params);
+  virtual int32_t calcEscapePath(MovePath* path, vector_3d start, vector_3d goal, int32_t* goalCell,
+                                 uint32_t params, vector_3d& escapeGoal);  // +0x288
+  virtual float getFireRange(int32_t which);  // +0x2c0
   // +0x2e4 MCX.EXE 2.99.7.2601 @ 0x0065b930 ?getNumAmmoTypes@Mover@@UAEJXZ (Mover::getNumAmmoTypes)
   virtual int32_t getNumAmmoTypes() { return numAmmoTypes; }
   virtual int32_t getAmmoType(int32_t ammoIndex);       // +0x2e8

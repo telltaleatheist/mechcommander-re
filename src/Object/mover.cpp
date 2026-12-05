@@ -10,6 +10,7 @@
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
 #include "Object/contact.h"
+#include "Object/cmponent.h"
 #include "Object/control.h"
 #include "Object/dyn.h"
 #include "Object/group.h"
@@ -21,6 +22,7 @@
 #include "Terrain/terrain.h"
 #include "abl/ablgame.h"
 #include "crt/acos.h"
+#include "crt/ftol.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "main.h"
@@ -31,6 +33,11 @@ float FireArc[3] = {};                                                // 0x007df
 int32_t NumLocationCriticalSpaces[8] = {6, 12, 12, 12, 12, 12, 6, 6};  // 0x00790bdc
 int32_t MechSalvageChance = 100;                                      // 0x00790e3c
 WeaponFireChunk CurMoverWeaponFireChunk;                              // 0x007dfe38
+float DefaultAttackRange = 75.0f;                                     // 0x00791894
+int32_t SimpleMovePathRange = 7;                                      // 0x0079482c
+float ElementalTargetNoJumpDistance = 75.0f;                          // 0x0078f100
+int32_t goalMap[39][39];                                              // 0x007de670 calcMoveGoal's scores
+MoveMap* PathFindMap = nullptr;                                       // 0x007e36f0 the short paths' map
 
 int32_t Mover::numMovers = 0;         // 0x007e36f4
 SortList* Mover::sortList = nullptr;  // 0x007e36f8
@@ -107,7 +114,7 @@ void Mover::init() {
   status = 0;
   field170 = -1.0f;
   field174 = 0;
-  field178 = 0;
+  maxMoveSpeed = 0.0f;
   shutDownThisFrame = 0;
   startUpThisFrame = 0;
   disableThisFrame = 0;
@@ -124,7 +131,7 @@ void Mover::init() {
   field1b0 = -1.0f;
   field1b4 = 0;
   field1b8 = 0;
-  field14c = -1.0f;
+  optimalRange = -1.0f;
   appearance = nullptr;
   control = nullptr;
   dynamics = nullptr;
@@ -146,7 +153,7 @@ void Mover::init() {
   field7a0 = 0;
   field7a4 = 0;
   field7a8 = 0;
-  field7c0 = -999.0f;
+  lastHustleTime = -999.0f;
   field24 = 1;
   field1bc = 0;
   numMovers++;
@@ -155,14 +162,14 @@ void Mover::init() {
     if (sortList == nullptr) Fatal(0, " Unable to create Mover::sortList", nullptr);
     sortList->init(0x64);
   }
-  field7d0 = 1;
-  field7d4 = 1;
-  field7d8 = 1;
-  field7dc = 1;
+  crashAvoidSelf = 1;
+  crashAvoidPath = 1;
+  crashBlockSelf = 1;
+  crashBlockPath = 1;
   ammoTypeTotals = nullptr;
   field7cc = 0;
-  field7e0 = 1.5f;
-  field7e4 = 0;
+  crashYieldTime = 1.5f;
+  pathLockLength = 0;
   overlayWeightClass = 0;
   timeToClearSelection = 0.0f;
   salvageRoll = -999;
@@ -679,4 +686,548 @@ Mover* getMoverFromPartId(int32_t partId) {
   // FIX (A): ids 1 to 0x1ff read the 0x7fc bytes before the roster in the original (another table's).
   if (partId < 0x200) return nullptr;
   return static_cast<Mover*>(MoverRoster[partId - 0x200]);
+}
+
+// ---- The path locks (docs/movers.md "Path locks"). A movement cell's lock bit is word1 bit 15 + k of its tile.
+
+namespace {
+
+float pilotFloatOf(MechWarrior* pilot, int32_t offset) {
+  return pilot != nullptr && moverWorldHooks.pilotFloat ? moverWorldHooks.pilotFloat(pilot, offset) : 0.0f;
+}
+
+MovePath* movePathOf(MechWarrior* pilot) {
+  return pilot != nullptr && moveHooks.pilotMovePath ? moveHooks.pilotMovePath(pilot) : nullptr;
+}
+
+// The movement cell's (counted from the map's top left) lock bit, through cellAt (FIX (A) off the map's memory).
+int32_t mapCellLocked(int32_t cellRow, int32_t cellCol) {
+  const int32_t row = cellRow >= 0 ? cellRow / 3 : -((2 - cellRow) / 3);
+  const int32_t col = cellCol >= 0 ? cellCol / 3 : -((2 - cellCol) / 3);
+  return GameMap->getCellPathLocked(row, col, cellRow - row * 3, cellCol - col * 3) != 0;
+}
+
+// The 3x3 a movement cell's lock covers: the original writes out each of the nine cell positions (a cell row or
+// column other than 0 or 1 is taken as 2); the cells and what they answer are the same.
+int32_t clampCell(int32_t c) { return c == 0 || c == 1 ? c : 2; }
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006895e0 ?getAdjacentCellPathLocked@Mover@@UAEHJJJJJ@Z (Mover::getAdjacentCellPathLocked)
+// Whether the neighbor in direction dir (adjCellTable) of the movement cell is locked.
+int32_t Mover::getAdjacentCellPathLocked(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol, int32_t dir) {
+  const int32_t cell = cellRow * 3 + cellCol;
+  if (cell < 0 || cell > 8 || dir < 0 || dir > 7) return 0;  // FIX (A): the original read past adjCellTable
+  const int32_t* e = adjCellTable[cell][dir];
+  return GameMap->getCellPathLocked(row + e[0], col + e[1], e[2], e[3]) != 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00689650 ?getPathLocked@Mover@@UAEHJJJJJ@Z (Mover::getPathLocked)
+// Whether the movement cell is locked (radius 1), or any of the nine around it (radius 3); radius 5 never.
+int32_t Mover::getPathLocked(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol, int32_t radius) {
+  if (radius == 1) return GameMap->getCellPathLocked(row, col, cellRow, cellCol) != 0;
+  if (radius != 3) {
+    if (radius != 5) Fatal(0, " Bad PathLock Radius ", nullptr);
+    return 0;
+  }
+  const int32_t r = row * 3 + clampCell(cellRow), c = col * 3 + clampCell(cellCol);
+  for (int32_t dr = -1; dr <= 1; dr++) {
+    for (int32_t dc = -1; dc <= 1; dc++) {
+      if (mapCellLocked(r + dr, c + dc)) return 1;
+    }
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068a170 ?setPathLock@Mover@@UAEXJJJJHJ@Z (Mover::setPathLock)
+// Locks (set not 0) or frees the movement cell (radius 1) or the nine around it (radius 3); radius 5 nothing.
+void Mover::setPathLock(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol, int32_t set, int32_t radius) {
+  const uint32_t value = set != 0;
+  if (radius == 1) {
+    GameMap->setCellPathLocked(row, col, cellRow, cellCol, value);
+    return;
+  }
+  if (radius != 3) {
+    if (radius != 5) Fatal(0, " Bad PathLock Diameter ", nullptr);
+    return;
+  }
+  const int32_t r = row * 3 + clampCell(cellRow), c = col * 3 + clampCell(cellCol);
+  for (int32_t mr = r - 1; mr <= r + 1; mr++) {
+    for (int32_t mc = c - 1; mc <= c + 1; mc++) {
+      const int32_t tr = mr >= 0 ? mr / 3 : -((2 - mr) / 3);
+      const int32_t tc = mc >= 0 ? mc / 3 : -((2 - mc) / 3);
+      GameMap->setCellPathLocked(tr, tc, mr - tr * 3, mc - tc * 3, value);  // (guarded off the map's memory)
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068ae10 ?updatePathLock@Mover@@UAEXH@Z (Mover::updatePathLock)
+// Locks (or frees) where it stands (crashBlockSelf's radius) and, freeing or with its pilot's +0x1dc4 at -1 or
+// below, the steps ahead (crashBlockPath). A mech in a jump does nothing.
+void Mover::updatePathLock(int32_t set) {
+  vector_3d jumpGoal{};
+  if (objectClass == 2 && moveHooks.mechJumpGoal && moveHooks.mechJumpGoal(this, jumpGoal) != 0) return;
+  if (objPosition != nullptr) {
+    setPathLock(objPosition->row, objPosition->col, objPosition->cellRow, objPosition->cellCol, set, crashBlockSelf);
+  }
+  // (The original asks the pilot for its path here and never uses it.) No pilot: FIX (A), its field read as 0.
+  if (set == 0 || !(pilotFloatOf(pilot, 0x1dc4) > -1.0f)) setPathRangeLock(set, crashBlockPath);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068abc0 ?getPathRangeLock@Mover@@UAEHJPAH@Z (Mover::getPathRangeLock)
+int32_t Mover::getPathRangeLock(int32_t range, int32_t* lockingMover) {
+  MovePath* path = movePathOf(pilot);
+  return path != nullptr ? path->isLocked(-1, range, lockingMover) : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068abf0 ?setPathRangeLock@Mover@@UAEJHJ@Z (Mover::setPathRangeLock)
+// set 0: frees the steps it has locked. Otherwise frees them first, then locks its path's next range steps (from the
+// current one, to the last when not paused), recording each; a step already locked: -1, the ones before it kept.
+int32_t Mover::setPathRangeLock(int32_t set, int32_t range) {
+  MovePath* path = movePathOf(pilot);
+  if (set == 0) {
+    // FIX (A): at most the ten records there are (the original read on into the fields after).
+    const int32_t n = pathLockLength < 10 ? pathLockLength : 10;
+    for (int32_t i = 0; i < n; i++) {
+      const int32_t* s = pathLockList[i];
+      GameMap->setCellPathLocked(s[0], s[1], s[2], s[3], 0);
+    }
+    pathLockLength = 0;
+    return 0;
+  }
+  if (pathLockLength > 0) setPathRangeLock(0, 0);
+  if (path == nullptr || path->numSteps <= 0) return 0;
+  int32_t i = path->curStep;
+  int32_t end = i + range;
+  if (path->numStepsWhenNotPaused <= end) end = path->numStepsWhenNotPaused;
+  pathLockLength = 0;
+  for (; i < end; i++) {
+    if (pathLockLength >= 10) break;  // FIX (A): ten records; the original wrote on into the fields after
+    const PathStep s = path->step(i);
+    if (GameMap->getCellPathLocked(s.tileRow, s.tileCol, s.cellRow, s.cellCol) != 0) return -1;
+    GameMap->setCellPathLocked(s.tileRow, s.tileCol, s.cellRow, s.cellCol, 1);
+    int32_t* rec = pathLockList[pathLockLength++];
+    rec[0] = s.tileRow, rec[1] = s.tileCol, rec[2] = s.cellRow, rec[3] = s.cellCol;
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068aea0 ?getPathRangeBlocked@Mover@@UAEHJPAH@Z (Mover::getPathRangeBlocked)
+int32_t Mover::getPathRangeBlocked(int32_t range, int32_t* blockingMover) {
+  MovePath* path = movePathOf(pilot);
+  return path != nullptr ? path->isBlocked(-1, range, blockingMover) : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068aed0 ?updateHustleTime@Mover@@UAEXXZ (Mover::updateHustleTime)
+// Standing on a bridge's overlay (0x25 to 0x28, 0x37 to 0x3a): the time is noted.
+void Mover::updateHustleTime() {
+  if (objPosition == nullptr) return;  // FIX (A): the original read through 0
+  switch (GameMap->cellAt(objPosition->row, objPosition->col).word1 & 0x7f) {
+    case 0x25: case 0x26: case 0x27: case 0x28: case 0x37: case 0x38: case 0x39: case 0x3a:
+      lastHustleTime = events.scenarioTime;
+      break;
+    default:
+      break;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068af40 ?bounceToAdjCell@Mover@@UAEJXZ (Mover::bounceToAdjCell)
+// Moves it to the first of the eight cells around it that is free and can be crossed (an overlay weighing over 9999
+// can't), at the ground's 0, and pauses its pilot's path: the direction, or -1 if none.
+int32_t Mover::bounceToAdjCell() {
+  if (objPosition == nullptr) return -1;  // FIX (A): the original read through 0
+  const int32_t cell = objPosition->cellRow * 3 + objPosition->cellCol;
+  if (cell < 0 || cell > 8) return -1;  // FIX (A): the original read past adjCellTable
+  int32_t dir = 0, row = 0, col = 0, cellRow = 0, cellCol = 0;
+  for (;; dir++) {
+    if (dir > 7) return -1;
+    const int32_t* e = adjCellTable[cell][dir];
+    row = e[0] + objPosition->row, col = e[1] + objPosition->col, cellRow = e[2], cellCol = e[3];
+    const MapTile t = GameMap->cellAt(row, col);
+    uint32_t passable = t.getCellPassable(cellRow, cellCol);
+    if (GameMap->getOverlayWeight(row, col, cellRow, cellCol, this) > 9999) passable = 0;
+    if (t.getCellPathLocked(cellRow, cellCol) == 0 && passable != 0) break;
+  }
+  const uint32_t locked = GameMap->getCellPathLocked(objPosition->row, objPosition->col, objPosition->cellRow,
+                                                     objPosition->cellCol);
+  if (locked != 0) updatePathLock(0);
+  const double half = double(Terrain::metersMapSide) * 0.5;
+  vector_3d p;
+  p.x = float((double(col * 3 + cellCol) + 0.5) * double(MetersPerCell) - half);
+  p.y = float((half - double(row * 3 + cellRow) * double(MetersPerCell)) - double(MetersPerCell) * 0.5);
+  p.z = 0.0f;
+  setPosition(p);
+  GameObjectMap->updateObject(this, 0);
+  // FIX (A): no pilot, no pause (the original's pausePath read through 0)
+  if (pilot != nullptr && moverWorldHooks.pilotPausePath) moverWorldHooks.pilotPausePath(pilot);
+  if (locked != 0) updatePathLock(1);
+  return dir;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068c090 ?getFireRange@Mover@@UAEMJ@Z (Mover::getFireRange)
+// 0, 1, 2: the short, medium and long ranges; -1 its optimal range; -2 its longest-range weapon's long range;
+// -3 0; -4 DefaultAttackRange; anything else -1.
+float Mover::getFireRange(int32_t which) {
+  switch (which) {
+    case 0: return WeaponRange[0];
+    case 1: return WeaponRange[1];
+    case 2: return WeaponRange[2];
+    case -4: return DefaultAttackRange;
+    case -3: return 0.0f;
+    case -2:
+      if (longRangeWeapon != 0xff) {
+        // FIX (A): no inventory, an index past it or a master id past the list read outside our memory: -1.
+        if (inventory == nullptr || longRangeWeapon >= numOther + numWeapons + numAmmos) return -1.0f;
+        const uint8_t id = inventory[longRangeWeapon].masterId;
+        if (MasterComponentList == nullptr || id >= NumMasterComponents) return -1.0f;
+        return MasterComponentList[id].weapon.range[3];
+      }
+      return -1.0f;
+    case -1: return optimalRange;
+    default: return -1.0f;
+  }
+}
+
+// ---- Move goals (docs/movers.md "Move goals").
+
+// MCX.EXE 2.99.7.2601 @ 0x00688090 ?calcOffsetMoveGoal@Mover@@UAEJVvector_3d@@0AAV2@@Z (Mover::calcOffsetMoveGoal)
+// From goal back toward start in steps of half a movement cell until a cell that can be crossed (or start's
+// distance): result on the ground there. Quirk (kept): each cell is tested before the step that follows it, so the
+// answer is one step past the first that can be crossed. start and goal the same: start, as given.
+int32_t Mover::calcOffsetMoveGoal(vector_3d start, vector_3d goal, vector_3d& result) {
+  const float dx = float(double(start.x) - double(goal.x));
+  const float dy = float(double(start.y) - double(goal.y));
+  const double len = std::sqrt(double(dy) * double(dy) + double(dx) * double(dx));
+  float ux = dx;
+  double uy = dy;
+  if (len != 0.0) {
+    ux = float(double(dx) / len);
+    uy = double(dy) / len;  // (left on the x87 stack, unrounded)
+  }
+  const double half = double(Terrain::metersPerVertexDivMAPCELL_DIM) * 0.5;
+  const float stepX = float(double(ux) * half);
+  const float stepY = float(uy * half);
+  if (std::sqrt(double(stepY) * double(stepY) + double(stepX) * double(stepX)) == 0.0) {
+    result = start;
+    return 0;
+  }
+  const vector_3d way{float(double(goal.x) - double(start.x)), float(double(goal.y) - double(start.y)),
+                      float(double(goal.z) - double(start.z))};
+  const float maxDist = float(magnitude(way));
+  float curX = goal.x, curY = goal.y;
+  auto passableAt = [](float x, float y) {
+    int32_t row = 0, col = 0, cellRow = 0, cellCol = 0;
+    GameMap->worldToMapPos(vector_3d{x, y, 0.0f}, row, col, cellRow, cellCol);
+    return GameMap->cellAt(row, col).getCellPassable(cellRow, cellCol);  // FIX (A) off the map's memory
+  };
+  double dist = 0.0;
+  if (passableAt(curX, curY) == 0) {
+    while (dist < double(maxDist)) {
+      const uint32_t passable = passableAt(curX, curY);
+      curX = float(double(stepX) + double(curX));
+      curY = float(double(stepY) + double(curY));
+      const double ex = double(curX) - double(start.x), ey = double(curY) - double(start.y);
+      dist = std::sqrt(ey * ey + ex * ex);
+      if (passable != 0) break;
+    }
+  }
+  const float z = GameMap->getTerrainElevation(vector_3d{curX, curY, 0.0f});
+  result.x = curX, result.y = curY, result.z = z;
+  return 0;
+}
+
+
+namespace {
+// The diamond's four directions, (row, column) steps (0x00791968).
+const int32_t GoalDiamondSteps[4][2] = {{1, 1}, {1, -1}, {-1, -1}, {-1, 1}};
+
+void addGoalBox(int32_t centerRow, int32_t centerCol, int32_t radius, int32_t amount) {
+  for (int32_t r = centerRow - radius; r < centerRow + radius + 1; r++)
+    for (int32_t c = centerCol - radius; c < centerCol + radius + 1; c++)
+      if (r >= 0 && r < 39 && c >= 0 && c < 39) goalMap[r][c] += amount;
+}
+
+struct GoalCandidate {
+  int32_t row, col, score;
+};
+
+// The best 20 kept in score order. Quirk (kept): one that ranks below the 19th goes in the 20th place whatever the
+// 20th held when always is set (the goal map's first 20 cells).
+void addGoalCandidate(GoalCandidate (&list)[20], int32_t row, int32_t col, int32_t score, bool always) {
+  if (!always && score <= list[19].score) return;
+  int32_t i = 18;
+  while (i > -1 && score >= list[i].score) i--;
+  for (int32_t k = 18; k > i; k--) list[k + 1] = list[k];
+  list[i + 1] = GoalCandidate{row, col, score};
+}
+
+int32_t pilotFieldOf(MechWarrior* pilot, int32_t offset) {
+  return pilot != nullptr && moverWorldHooks.pilotField ? moverWorldHooks.pilotField(pilot, offset) : 0;
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x00688310 ?calcMoveGoal@Mover@@UAEJPAVGameObject@@Vvector_3d@@JJJJAAV3@K@Z
+// (Mover::calcMoveGoal)
+// Where to stand to reach goal (or attack target there): each movement cell of the 13 by 13 tiles around the goal
+// scored (goalMap), the best 20 tried for a line of fire to the goal. docs/movers.md "Move goals".
+int32_t Mover::calcMoveGoal(GameObject* target, vector_3d goal, int32_t, int32_t, int32_t, int32_t, vector_3d& result,
+                            uint32_t params) {
+  const int32_t playerMove = (params >> 11) & 1;
+  if (params & 0x20) {
+    result = goal;
+    return 0;
+  }
+  std::memset(goalMap, 0, sizeof(goalMap));
+  if (params & 0x400) {
+    // A vertex and a half from where it stands toward the goal. Quirk (kept): the height is the ground's at the
+    // offset itself (near the map's middle) plus its own.
+    const float dx = float(double(goal.x) - double(position.x));
+    const float dy = float(double(goal.y) - double(position.y));
+    const double len = std::sqrt(double(dy) * double(dy) + double(dx) * double(dx));
+    if (!(len > 0.0)) return 0;
+    const float flen = float(len);
+    const float ux = float(double(dx) / double(flen)), uy = float(double(dy) / double(flen));
+    const double reach = double(Terrain::metersPerVertex) * 1.5;
+    const float stepX = float(double(ux) * reach), stepY = float(reach * double(uy));
+    const float elev = GameMap->getTerrainElevation(vector_3d{stepX, stepY, float(0.0 / double(flen))});
+    const vector_3d offsetGoal{float(double(stepX) + double(position.x)), float(double(stepY) + double(position.y)),
+                               float(double(elev) + double(position.z))};
+    calcOffsetMoveGoal(position, offsetGoal, result);
+    return 0;
+  }
+  int32_t goalRow = 0, goalCol = 0, goalCellRow = 0, goalCellCol = 0;
+  GameMap->worldToMapPos(goal, goalRow, goalCol, goalCellRow, goalCellCol);
+  const int32_t gr = goalRow * 3 + goalCellRow, gc = goalCol * 3 + goalCellCol;  // the goal's movement cell
+  const int32_t ulRow = goalRow - 6, ulCol = goalCol - 6;                        // the 13 by 13's top left tile
+  const int32_t ulCR = ulRow * 3, ulCC = ulCol * 3;
+  const int32_t lr = gr - ulCR, lc = gc - ulCC;  // the goal's place in goalMap
+  if (target == nullptr) {
+    calcOffsetMoveGoal(position, goal, result);
+    return 0;
+  }
+  const int32_t tc = target->objectClass;
+  if (tc == 2 || tc == 3 || tc == 4 || tc == 8) {
+    // Unused: the target's facing to 50 meters past itself.
+    vector_3d p = target->getPosition();
+    p.y = float(double(p.y) + 50.0);
+    target->relFacingTo(p, -1);
+  }
+  const int32_t* weights = OverlayWeightTable + overlayWeightClass * 0x2a3;
+  const int32_t order = pilotFieldOf(pilot, 0x964);  // FIX (A): no pilot, no order
+  const bool attacking = order == 0x10 || order == 10;
+  const int32_t range = attacking ? pilotFieldOf(pilot, 0xa4c) : -5;
+  int32_t radius = 2;
+  if (attacking) {
+    const float cellWU = float(double(metersPerWorldUnit) * double(Terrain::metersPerVertexDivMAPCELL_DIM));
+    if (!playerMove && range != 0 && range != 1 && range != 2) {
+      int32_t r = crt_ftol(double(getFireRange(-2)) / double(cellWU)) - 3;
+      r = r < 1 ? 1 : (r > 19 ? 19 : r);
+      addGoalBox(lr, lc, r, 0x19);
+    }
+    radius = 0;
+    const float f = pilotFloatOf(pilot, 0x1e14);
+    if (!(f > 0.0f)) {
+      if (!(f < -1.0f || f > -1.0f)) radius = 2;  // (-1, or not a number)
+    } else {
+      radius = crt_ftol(double(f) / double(cellWU));
+      if (!playerMove) radius -= 3;
+      radius = radius < 1 ? 1 : (radius > 19 ? 19 : radius);
+      int32_t minBox = crt_ftol(double(minRange) / double(cellWU) + 1.0);
+      if (minBox > 19) minBox = 19;
+      addGoalBox(lr, lc, minBox, -0x20d);
+    }
+  }
+  // The diamond radius cells from the goal: its corners' row and column carry on from one side to the next.
+  int32_t dRow = lr - radius, dCol = lc;
+  for (const auto& s : GoalDiamondSteps) {
+    for (int32_t i = 0; i < radius; i++) {
+      dRow += s[0], dCol += s[1];
+      if (dRow >= 0 && dRow < 39 && dCol >= 0 && dCol < 39) goalMap[dRow][dCol] += 500;
+    }
+  }
+  int32_t row = 0, col = 0, cellRow = 0, cellCol = 0;
+  GameMap->worldToMapPos(position, row, col, cellRow, cellCol);
+  int32_t sr = (row - ulRow) * 3 + cellRow, sc = (col - ulCol) * 3 + cellCol;  // where it stands, held to goalMap
+  sr = sr < 0 ? 0 : (sr > 38 ? 38 : sr);
+  sc = sc < 0 ? 0 : (sc > 38 ? 38 : sc);
+  if (!playerMove)
+    for (int32_t r = -1; r <= 1; r++)
+      for (int32_t c = -1; c <= 1; c++) goalMap[lr + r][lc + c] += 100;  // (lr, lc are 18 to 20)
+  if (params & 8) goalMap[sr][sc] -= 10000;
+  for (int32_t r = 0; r < 39; r++)
+    for (int32_t c = 0; c < 39; c++) goalMap[r][c] -= (r > sr ? r - sr : sr - r) + (c > sc ? c - sc : sc - c);
+  GameObject* mates[MAX_MOVERGROUP_COUNT];
+  if (group != nullptr) {
+    const int32_t n = group->getMovers(mates);
+    for (int32_t i = 0; i < n && i < MAX_MOVERGROUP_COUNT; i++) {  // FIX (A): the list holds 12
+      if (mates[i] == this) continue;
+      MechWarrior* p = mates[i]->getPilot();
+      if (p == nullptr || moverWorldHooks.pilotByte == nullptr || moverWorldHooks.pilotByte(p, 0xe83) == 0) continue;
+      const vector_3d g{pilotFloatOf(p, 0xe90), pilotFloatOf(p, 0xe94), pilotFloatOf(p, 0xe98)};
+      int32_t mr = 0, mc = 0;
+      worldCoordToMapCell(g, mr, mc);
+      mr -= ulCR, mc -= ulCC;
+      if (mr >= 0 && mr < 39 && mc >= 0 && mc < 39) goalMap[mr][mc] -= 100;
+    }
+  }
+  for (int32_t tr = 0; tr < 13; tr++) {
+    for (int32_t tcol = 0; tcol < 13; tcol++) {
+      const int32_t r = ulRow + tr, c = ulCol + tcol;
+      if (r <= -1 || r >= GameMap->height || c <= -1 || c >= GameMap->width) {
+        for (int32_t i = 0; i < 3; i++)
+          for (int32_t j = 0; j < 3; j++) goalMap[tr * 3 + i][tcol * 3 + j] -= 10000;
+        continue;
+      }
+      const MapTile tile = GameMap->map[GameMap->width * r + c];
+      for (int32_t i = 0; i < 3; i++)
+        for (int32_t j = 0; j < 3; j++)
+          if (tile.getCellPassable(i, j) == 0) goalMap[tr * 3 + i][tcol * 3 + j] -= 10000;
+      const uint32_t overlay = tile.word1 & 0x7f;
+      if (overlay != 0) {
+        const int32_t* w = weights + OverlayWeightIndex[overlay];
+        for (int32_t i = 0; i < 3; i++)
+          for (int32_t j = 0; j < 3; j++) goalMap[tr * 3 + i][tcol * 3 + j] -= w[i * 3 + j];
+      }
+    }
+  }
+  GoalCandidate best[20];
+  for (auto& b : best) b = GoalCandidate{-1, -1, -999999};
+  for (int32_t r = 0; r < 39; r++)
+    for (int32_t c = 0; c < 39; c++) addGoalCandidate(best, r, c, goalMap[r][c], r == 0 && c < 20);
+  if (objectClass == 4 && group != nullptr) {
+    // Unused: each groupmate's pilot's last target, up to this one.
+    const int32_t n = group->getMovers(mates);
+    for (int32_t i = 0; i < n && i < MAX_MOVERGROUP_COUNT; i++) {
+      if (mates[i] == this) break;
+      MechWarrior* p = mates[i]->getPilot();
+      if (p != nullptr && moverWorldHooks.pilotGetLastTarget) moverWorldHooks.pilotGetLastTarget(p);
+    }
+  }
+  // The first of the 20 with a line of fire to the goal (the target out of the way), else the 20th.
+  target->clearLineOfFire();
+  int32_t pickRow = 0, pickCol = 0;
+  for (int32_t i = 0; i < 20; i++) {
+    pickRow = best[i].row + ulCR, pickCol = best[i].col + ulCC;
+    const double half = double(Terrain::metersMapSide) * 0.5;
+    const float px = float((double(pickCol) + 0.5) * double(MetersPerCell) - half);
+    const float py = float((half - double(pickRow) * double(MetersPerCell)) - double(MetersPerCell) * 0.5);
+    if (GameMap->lineOfFire(vector_3d{px, py, 0.0f}, goal) != 0) break;
+  }
+  target->restoreLineOfFire();
+  const double half = double(Terrain::metersMapSide) * 0.5;
+  result.x = float((double(pickCol) + 0.5) * double(MetersPerCell) - half);
+  result.y = float(half - (double(pickRow) + 0.5) * double(MetersPerCell));
+  result.z = land->getTerrainElevation(result);
+  calcOffsetMoveGoal(position, result, result);
+  return 0;
+}
+
+// ---- Move paths (docs/movers.md "Move paths").
+
+namespace {
+// The cost of crossing a clear movement cell: 50 times the seconds it takes at top speed, rounded down. 0 when it
+// can't move.
+int32_t clearCellCost(float maxMoveSpeed) {
+  return crt_ftol(double(metersPerWorldUnit) * double(Terrain::metersPerVertexDivMAPCELL_DIM) /
+                  double(maxMoveSpeed) * 50.0);
+}
+
+// The jump the path may take: the mover's own (getJumpRange) for a unit the computer runs in a game on one machine.
+// An elemental may jump past what blocks it (JumpOnBlocked) unless its pilot's last target is nearer than 75.
+void pathJump(Mover* m, int32_t& jumpCost, int32_t& offsets) {
+  jumpCost = 0, offsets = 8;
+  const int32_t home = m->pilot != nullptr && moverWorldHooks.pilotOnHomeTeam
+                           ? moverWorldHooks.pilotOnHomeTeam(m->pilot)
+                           : 0;  // FIX (A): no pilot
+  if (home == 0 && events.MPlayer == nullptr) m->getJumpRange(&offsets, &jumpCost);
+  if (m->objectClass != 4) return;
+  GameObject* target =
+      m->pilot != nullptr && moverWorldHooks.pilotGetLastTarget ? moverWorldHooks.pilotGetLastTarget(m->pilot)
+                                                                 : nullptr;
+  if (target != nullptr && m->distanceFrom(target->getPosition()) < ElementalTargetNoJumpDistance) {
+    jumpCost = 0, offsets = 8;
+    return;
+  }
+  JumpOnBlocked = 1;
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x00688f60 ?calcMovePath@Mover@@UAEJPAVMovePath@@JVvector_3d@@1PAJK@Z (Mover::calcMovePath)
+// A path from start to goal on PathFindMap: type 1 inside the 15 by 15 tiles from start's (SimpleMovePathRange
+// each way, from the map's edge at most); any other type inside start's sector of the global map. 0 when it can't
+// move. Quirk (kept): a type 1 path's goal cell goes to a local, not goalCell.
+int32_t Mover::calcMovePath(MovePath* path, int32_t pathType, vector_3d start, vector_3d goal, int32_t* goalCell,
+                            uint32_t params) {
+  if (PathFindMap == nullptr) Fatal(0, " No PathFindMap in Mover::calcMovePath ", nullptr);
+  int32_t sRow = 0, sCol = 0, sCellRow = 0, sCellCol = 0, gRow = 0, gCol = 0, gCellRow = 0, gCellCol = 0;
+  GameMap->worldToMapPos(start, sRow, sCol, sCellRow, sCellCol);
+  GameMap->worldToMapPos(goal, gRow, gCol, gCellRow, gCellCol);
+  path->clear();
+  int32_t ulRow = 0, ulCol = 0, side = 0, clearCost = 0, jumpCost = 0, offsets = 8;
+  int32_t localGoalCell[2] = {};
+  if (pathType == 1) {
+    ulRow = sRow - SimpleMovePathRange;
+    if (ulRow < 0) ulRow = 0;
+    ulCol = sCol - SimpleMovePathRange;
+    if (ulCol < 0) ulCol = 0;
+    if (!(maxMoveSpeed < 0.0f || maxMoveSpeed > 0.0f)) return 0;
+    clearCost = int16_t(crt_ftol(std::floor(double(metersPerWorldUnit) *
+                                            double(Terrain::metersPerVertexDivMAPCELL_DIM) / double(maxMoveSpeed) *
+                                            50.0)));
+    if (clearCost <= 0) return 0;
+    side = SimpleMovePathRange * 2 + 1;
+  } else {
+    if (!(maxMoveSpeed < 0.0f || maxMoveSpeed > 0.0f)) return 0;
+    clearCost = clearCellCost(maxMoveSpeed);
+    if (clearCost <= 0) return 0;
+  }
+  pathJump(this, jumpCost, offsets);
+  if (pathType != 1) {
+    side = GlobalMoveMap->sectorDim;
+    ulRow = (sRow / side) * side;
+    ulCol = (sCol / side) * side;
+  }
+  PathFindMap->setUp(GameMap, ulRow, ulCol, side, side, &start, (sRow - ulRow) * 3 + sCellRow,
+                     (sCol - ulCol) * 3 + sCellCol, goal, (gRow - ulRow) * 3 + gCellRow, (gCol - ulCol) * 3 + gCellCol,
+                     OverlayWeightTable + overlayWeightClass * 0x2a3, clearCost, jumpCost, offsets, params);
+  DebugMovePathType = pathType;
+  const int32_t result = PathFindMap->calcPath(path, nullptr, pathType == 1 ? localGoalCell : goalCell);
+  JumpOnBlocked = 0;
+  return result;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00689360 ?calcEscapePath@Mover@@UAEJPAVMovePath@@Vvector_3d@@1PAJKAAV2@@Z
+// (Mover::calcEscapePath)
+// A way out of where it's stuck, inside the 15 by 15 tiles from start's: escapeGoal is where it leads (-999999 each
+// until found). Quirk (kept): goalCell isn't used.
+int32_t Mover::calcEscapePath(MovePath* path, vector_3d start, vector_3d goal, int32_t*, uint32_t params,
+                              vector_3d& escapeGoal) {
+  escapeGoal = vector_3d{-999999.0f, -999999.0f, -999999.0f};
+  if (PathFindMap == nullptr) Fatal(0, " No PathFindMap in Mover::calcMovePath ", nullptr);
+  int32_t sRow = 0, sCol = 0, sCellRow = 0, sCellCol = 0, gRow = 0, gCol = 0, gCellRow = 0, gCellCol = 0;
+  GameMap->worldToMapPos(start, sRow, sCol, sCellRow, sCellCol);
+  GameMap->worldToMapPos(goal, gRow, gCol, gCellRow, gCellCol);
+  path->clear();
+  int32_t ulRow = sRow - SimpleMovePathRange;
+  if (ulRow < 0) ulRow = 0;
+  int32_t ulCol = sCol - SimpleMovePathRange;
+  if (ulCol < 0) ulCol = 0;
+  if (!(maxMoveSpeed < 0.0f || maxMoveSpeed > 0.0f)) return 0;
+  const int32_t clearCost = int16_t(crt_ftol(std::floor(double(metersPerWorldUnit) *
+                                                        double(Terrain::metersPerVertexDivMAPCELL_DIM) /
+                                                        double(maxMoveSpeed) * 50.0)));
+  if (clearCost <= 0) return 0;
+  int32_t jumpCost = 0, offsets = 8;
+  pathJump(this, jumpCost, offsets);
+  const int32_t side = SimpleMovePathRange * 2 + 1;
+  FindingEscapePath = 1;
+  PathFindMap->setUp(GameMap, ulRow, ulCol, side, side, &start, (sRow - ulRow) * 3 + sCellRow,
+                     (sCol - ulCol) * 3 + sCellCol, goal, (gRow - ulRow) * 3 + gCellRow, (gCol - ulCol) * 3 + gCellCol,
+                     OverlayWeightTable + overlayWeightClass * 0x2a3, clearCost, jumpCost, offsets, params);
+  DebugMovePathType = 0;
+  int32_t localGoalCell[2] = {};
+  const int32_t result = PathFindMap->calcEscapePath(path, &escapeGoal, localGoalCell);
+  JumpOnBlocked = 0;
+  FindingEscapePath = 0;
+  return result;
 }

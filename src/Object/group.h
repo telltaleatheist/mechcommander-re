@@ -59,6 +59,12 @@ class MoverGroup {
   void setDisbandOnNoPoint(int32_t disband) { disbandOnNoPoint = disband; }
   // MCX.EXE 2.99.7.2601 @ 0x00658420 ?getDisbandOnNoPoint@MoverGroup@@UAEHXZ (MoverGroup::getDisbandOnNoPoint)
   int32_t getDisbandOnNoPoint() { return disbandOnNoPoint; }
+  // MCX.EXE 2.99.7.2601 @ 0x00667940 ?getMovers@MoverGroup@@UAEJPAPAVMover@@@Z (MoverGroup::getMovers)
+  // Copies its movers into list and answers how many. FIX (A): no more than the 12 the group holds are copied.
+  int32_t getMovers(GameObject** list) {
+    for (int32_t i = 0; i < numMovers && i < MAX_MOVERGROUP_COUNT; i++) list[i] = movers[i];
+    return numMovers;
+  }
 
   // group.cpp's (hooks).
   int32_t add(GameObject* mover) { return groupHooks.add ? groupHooks.add(this, mover) : 0; }

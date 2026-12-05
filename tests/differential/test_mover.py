@@ -193,7 +193,7 @@ class Movers(Teams):
     def port_entry(self, a, c, what):
         k, c = c[0], list(c)
         m = 0xffffffff
-        if k in (29, 31, 37, 39):
+        if k in (29, 31, 37, 39, 40):
             return (k, self.name(c[1])) + tuple(x & m for x in c[2:])
         if k in (30, 32):
             return (k, self.name(c[1]), self.name(c[2]))
@@ -551,12 +551,14 @@ class Movers(Teams):
             o.u32(g + 4, gid & 0xffffffff)
             o.u32(g + 0x3c, point)
             p.probe_mo_group_set(self.o2p[g], gid, self.o2p[point] or None)
+        self.world_made(rng, w)
         self.compare_memory(f'{w}: made')
         for step in range(steps):
             self.step(rng, f'{w} step {step}')
             self.calls += 1
             if step % 10 == 9:
                 self.compare_memory(f'{w} step {step}')
+        self.world_ending(rng, w)
         # Each destroyed, its block let go.
         order = list(self.mine)
         rng.shuffle(order)
@@ -588,10 +590,17 @@ class Movers(Teams):
             if s not in self.handed and o.r32(s + 8):
                 self.sensor_call(f'{w}: end: freed sensor {s:#x} setTeam(0)', s, 4, SS_SET_TEAM, (0,), (0,), ret=None)
         self.end_world(rng, w)
-        o.write(ROSTER, bytes(0x4000))
+        o.write(ROSTER + 4 * 0x200, bytes(4 * 0xe00))  # (MoverRoster proper: ROSTER is id 0's place)
         p.probe_mo_roster_clear()
         self.compare_log(f'{w}: end')
         self.compare_tlog(f'{w}: end')
+
+    # What a test built on this one adds to a world once its movers are made, and takes away before they go.
+    def world_made(self, rng, w):
+        pass
+
+    def world_ending(self, rng, w):
+        pass
 
     def tidy_trackers(self, m):
         """The ECMs and jammers an earlier setTeam left on a team's list, taken off the original's lists before its

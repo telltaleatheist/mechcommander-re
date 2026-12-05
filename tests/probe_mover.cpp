@@ -3,8 +3,10 @@
 // for and logged. For tests/differential/test_mover.py.
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <new>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -22,6 +24,7 @@
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "abl/ablgame.h"
+#include "ai/move.h"
 #include "crt/rand.h"
 #include "gui/events.h"
 #include "main.h"
@@ -60,9 +63,11 @@ const Field FIELDS[] = {
     FLD(0x11a, BYTES, numAmmos), FLD(0x11c, POINTER, ammoTypeTotals), FLD(0x120, BYTES, numAmmoTypes),
     FLD(0x124, POINTER, pilot), FLD(0x128, POINTER, sensor), FLD(0x12c, POINTER, jammer), FLD(0x130, POINTER, ecm),
     FLD(0x134, BYTES, field134), FLD(0x138, BYTES, ecmItem), FLD(0x139, BYTES, field139),
-    FLD(0x13a, BYTES, jammerItem), FLD(0x13b, BYTES, field13b), FLD(0x13c, BYTES, field13c),
-    FLD(0x14c, FLOATS, field14c), FLD(0x150, BYTES, field150), FLD(0x170, FLOATS, field170),
-    FLD(0x174, BYTES, field174), FLD(0x178, BYTES, field178), FLD(0x17c, BYTES, shutDownThisFrame),
+    FLD(0x13a, BYTES, jammerItem), FLD(0x13b, BYTES, field13b), FLD(0x13c, FLOATS, minRange),
+    FLD(0x140, BYTES, longRangeWeapon),
+    FLD(0x141, BYTES, field141),
+    FLD(0x14c, FLOATS, optimalRange), FLD(0x150, BYTES, field150), FLD(0x170, FLOATS, field170),
+    FLD(0x174, BYTES, field174), FLD(0x178, FLOATS, maxMoveSpeed), FLD(0x17c, BYTES, shutDownThisFrame),
     FLD(0x180, BYTES, startUpThisFrame), FLD(0x184, BYTES, disableThisFrame), FLD(0x188, POINTER, group),
     FLD(0x18c, BYTES, field18c), FLD(0x190, BYTES, field190), FLD(0x194, BYTES, commanderId),
     FLD(0x198, BYTES, pilotCheckModifier), FLD(0x19c, BYTES, field19c), FLD(0x1a0, BYTES, field1a0),
@@ -81,10 +86,12 @@ const Field FIELDS[] = {
     FLD(0x794, FLOATS, field794), FLD(0x798, BYTES, field798), FLD(0x79c, BYTES, checkMapEdge),
     FLD(0x7a0, BYTES, field7a0), FLD(0x7a4, BYTES, field7a4), FLD(0x7a8, BYTES, field7a8),
     FLD(0x7ac, BYTES, field7ac), FLD(0x7b0, FLOATS, lastValidPosition), FLD(0x7bc, BYTES, field7bc),
-    FLD(0x7c0, FLOATS, field7c0), FLD(0x7c4, BYTES, field7c4), FLD(0x7cc, BYTES, field7cc),
-    FLD(0x7d0, BYTES, field7d0), FLD(0x7d4, BYTES, field7d4), FLD(0x7d8, BYTES, field7d8),
-    FLD(0x7dc, BYTES, field7dc), FLD(0x7e0, FLOATS, field7e0), FLD(0x7e4, BYTES, field7e4),
-    FLD(0x7e8, BYTES, field7e8), FLD(0x888, BYTES, overlayWeightClass), FLD(0x88c, FLOATS, timeToClearSelection),
+    FLD(0x7c0, FLOATS, lastHustleTime), FLD(0x7c4, BYTES, field7c4), FLD(0x7cc, BYTES, field7cc),
+    FLD(0x7d0, BYTES, crashAvoidSelf), FLD(0x7d4, BYTES, crashAvoidPath),
+    FLD(0x7d8, BYTES, crashBlockSelf),
+    FLD(0x7dc, BYTES, crashBlockPath), FLD(0x7e0, FLOATS, crashYieldTime),
+    FLD(0x7e4, BYTES, pathLockLength),
+    FLD(0x7e8, BYTES, pathLockList), FLD(0x888, BYTES, overlayWeightClass), FLD(0x88c, FLOATS, timeToClearSelection),
     FLD(0x890, BYTES, field890), FLD(0x898, BYTES, salvageRoll), FLD(0x89c, BYTES, field89c),
 };
 #undef FLD
@@ -223,9 +230,23 @@ PROBE int32_t probe_mo_call(Mover* m, int32_t slot, const uint64_t* a, uint64_t*
       out[0] = bits(x), out[1] = bits(y);
       return 1;
     }
+    case 0x20c: return i32(m->getPathLocked(I(0), I(1), I(2), I(3), I(4))), 1;
+    case 0x210: return m->setPathLock(I(0), I(1), I(2), I(3), I(4), I(5)), 1;
+    case 0x214: return i32(m->getAdjacentCellPathLocked(I(0), I(1), I(2), I(3), I(4))), 1;
+    case 0x218: return m->updatePathLock(I(0)), 1;
+    case 0x21c:  // the mover found given back in out[1]
+    case 0x224: {
+      int32_t who = I(1);
+      i32(slot == 0x21c ? m->getPathRangeLock(I(0), &who) : m->getPathRangeBlocked(I(0), &who));
+      out[1] = uint32_t(who);
+      return 1;
+    }
+    case 0x220: return i32(m->setPathRangeLock(I(0), I(1))), 1;
     case 0x228: return i32(m->crashAvoidanceSystem()), 1;
+    case 0x22c: return m->updateHustleTime(), 1;
     case 0x230: return m->mineCheck(), 1;
     case 0x234: return m->updateMovement(), 1;
+    case 0x238: return i32(m->bounceToAdjCell()), 1;
     case 0x23c: return i32(m->setGroup(static_cast<MoverGroup*>(P(0)))), 1;
     case 0x240: return m->setPilot(static_cast<MechWarrior*>(P(0))), 1;
     case 0x250: return out[0] = m->getStatusChunk() == &m->statusChunk ? 0x1e0 : 0, 1;  // the original's offsets
@@ -237,6 +258,34 @@ PROBE int32_t probe_mo_call(Mover* m, int32_t slot, const uint64_t* a, uint64_t*
     case 0x268: return i32(m->calcCV(I(0))), 1;
     case 0x270: return i32(m->getBodyState()), 1;
     case 0x274: return f32(m->getTotalEffectiveness()), 1;
+    // The move goals and paths: the vector or goal cell they write given back from out[1] (each starts as given).
+    case 0x278: {  // start, goal, result
+      vector_3d r = V(6);
+      i32(m->calcOffsetMoveGoal(V(0), V(3), r));
+      out[1] = bits(r.x), out[2] = bits(r.y), out[3] = bits(r.z);
+      return 1;
+    }
+    case 0x27c: {  // target, goal, four ints, result, params
+      vector_3d r = V(8);
+      i32(m->calcMoveGoal(static_cast<GameObject*>(P(0)), V(1), I(4), I(5), I(6), I(7), r, uint32_t(a[11])));
+      out[1] = bits(r.x), out[2] = bits(r.y), out[3] = bits(r.z);
+      return 1;
+    }
+    case 0x284: {  // path, type, start, goal, goal cell (2), params
+      int32_t cell[2] = {I(8), I(9)};
+      i32(m->calcMovePath(static_cast<MovePath*>(P(0)), I(1), V(2), V(5), cell, uint32_t(a[10])));
+      out[1] = uint32_t(cell[0]), out[2] = uint32_t(cell[1]);
+      return 1;
+    }
+    case 0x288: {  // path, start, goal, goal cell (2), params, escape goal
+      int32_t cell[2] = {I(7), I(8)};
+      vector_3d r = V(10);
+      i32(m->calcEscapePath(static_cast<MovePath*>(P(0)), V(1), V(4), cell, uint32_t(a[9]), r));
+      out[1] = bits(r.x), out[2] = bits(r.y), out[3] = bits(r.z), out[4] = uint32_t(cell[0]),
+      out[5] = uint32_t(cell[1]);
+      return 1;
+    }
+    case 0x2c0: return f32(m->getFireRange(I(0))), 1;
     case 0x2e4: return i32(m->getNumAmmoTypes()), 1;
     case 0x2e8: return i32(m->getAmmoType(I(0))), 1;
     case 0x2ec: return i32(m->getAmmoTypeTotal(I(0))), 1;
@@ -307,6 +356,11 @@ PROBE void probe_mo_buffer_free(uint8_t* p) { std::free(p); }
 PROBE void probe_mo_group_set(MoverGroup* g, int32_t id, GameObject* point) {
   g->id = id;
   g->point = point;
+}
+// Its movers (the original's group at +0xc: the test writes both sides).
+PROBE void probe_mo_group_movers(MoverGroup* g, int32_t n, GameObject** movers) {
+  g->numMovers = n;
+  for (int32_t i = 0; i < n && i < MAX_MOVERGROUP_COUNT; i++) g->movers[i] = movers[i];
 }
 
 // The heaps' blocks: a host pointer for a 32-bit address, the mover's arrays (heapObjectNew, the original's size).
@@ -382,6 +436,60 @@ PROBE void probe_mo_set_counts(int32_t movers, int32_t friendly, int32_t enemy) 
 }
 PROBE int32_t probe_mo_strings(const char* exe) { return loadStringResources(exe) ? 1 : 0; }
 
+// The pilots' answers the path functions ask for (their last target, whether on the home team, their path), by
+// pilot: set by the test.
+static std::vector<std::pair<MechWarrior*, GameObject*>> pilotTargets;
+static std::vector<std::pair<MechWarrior*, int32_t>> pilotHome;
+static std::vector<std::pair<MechWarrior*, MovePath*>> pilotPaths;
+static std::string debugName, debugText;
+// A pilot's entry, replaced when it has one already.
+template <typename T>
+static void setEntry(std::vector<std::pair<MechWarrior*, T>>& table, MechWarrior* p, T v) {
+  for (auto& e : table)
+    if (e.first == p) {
+      e.second = v;
+      return;
+    }
+  table.emplace_back(p, v);
+}
+PROBE void probe_mo_pilot_target(MechWarrior* p, GameObject* target) { setEntry(pilotTargets, p, target); }
+PROBE void probe_mo_pilot_home(MechWarrior* p, int32_t home) { setEntry(pilotHome, p, home); }
+PROBE void probe_mo_pilot_path(MechWarrior* p, MovePath* path) { setEntry(pilotPaths, p, path); }
+PROBE void probe_mo_pilot_clear() { pilotTargets.clear(), pilotHome.clear(), pilotPaths.clear(); }
+// After probe_mm_setup: the pilots' paths from the table (the movers' pilots are plain buffers).
+PROBE void probe_mo_path_hooks() {
+  moveHooks.pilotMovePath = [](MechWarrior* p) -> MovePath* {
+    for (auto& e : pilotPaths)
+      if (e.first == p) return e.second;
+    return nullptr;
+  };
+  moveHooks.overlayWeightClass = [](GameObject* m) { return static_cast<Mover*>(m)->getOverlayWeightClass(); };
+  moveHooks.moverName = [](GameObject* m) -> const char* { return static_cast<Mover*>(m)->ifaceName; };
+  // (the movers here are no GroundVehicles or BattleMechs: probe_mm_setup's MvObj fields aren't theirs)
+  moveHooks.vehicleSkipsMines = nullptr;
+  moveHooks.vehicleSeeksMiddles = nullptr;
+  moveHooks.mechJumpGoal = nullptr;
+  moveHooks.writeDebugFile = [](const char* name, const char* text) {
+    debugName = name;
+    debugText = text;
+  };
+}
+// The last debug file the pathfinder wrote (openlist.dbg): its name and text (room bytes each), then forgotten.
+PROBE int32_t probe_mo_debug_take(char* name, char* text, int32_t room) {
+  const int32_t made = debugName.empty() ? 0 : 1;
+  std::snprintf(name, size_t(room), "%s", debugName.c_str());
+  std::snprintf(text, size_t(room), "%s", debugText.c_str());
+  debugName.clear(), debugText.clear();
+  return made;
+}
+PROBE void probe_mo_path_find_map(MoveMap* map) { PathFindMap = map; }
+PROBE void probe_mo_sector_dim(int32_t dim) {
+  if (GlobalMoveMap) GlobalMoveMap->sectorDim = dim;
+}
+PROBE void probe_mo_goal_map(int32_t* out) { std::memcpy(out, goalMap, sizeof goalMap); }
+PROBE void probe_mo_set_goal_map(const int32_t* in) { std::memcpy(goalMap, in, sizeof goalMap); }
+PROBE void probe_mo_simple_range(int32_t range) { SimpleMovePathRange = range; }
+
 // The hooks: each logged with probe_gameobj's (kinds 29 on), pointers as the port's. The sensors' (after
 // probe_tm_hooks, whose radio message stays) read the real mover: its speed state, its sensor (+0x137) and ECM
 // (+0x139) slots, the slot's master id and broken word (+4), and the pilot's sensor skill (its byte +0x23).
@@ -411,6 +519,23 @@ PROBE void probe_mo_hooks() {
     std::memcpy(&v, reinterpret_cast<uint8_t*>(p) + off, 4);
     return v;
   };
+  h.pilotFloat = [](MechWarrior* p, int32_t off) {
+    float v;
+    std::memcpy(&v, reinterpret_cast<uint8_t*>(p) + off, 4);
+    return v;
+  };
+  h.pilotByte = [](MechWarrior* p, int32_t off) { return reinterpret_cast<uint8_t*>(p)[off]; };
+  h.pilotPausePath = [](MechWarrior* p) { log({40, w(p)}); };
+  h.pilotGetLastTarget = [](MechWarrior* p) -> GameObject* {
+    for (auto& e : pilotTargets)
+      if (e.first == p) return e.second;
+    return nullptr;
+  };
+  h.pilotOnHomeTeam = [](MechWarrior* p) -> int32_t {
+    for (auto& e : pilotHome)
+      if (e.first == p) return e.second;
+    return 0;
+  };
   ablGameHooks.addSalvage = [](GameObject* o) -> int32_t {
     log({37, w(o)});
     return 1;
@@ -422,6 +547,7 @@ PROBE void probe_mo_hooks() {
 }
 PROBE void probe_mo_unhook() {
   moverWorldHooks = MoverWorldHooks{};
+  pilotTargets.clear(), pilotHome.clear(), pilotPaths.clear();
   ablGameHooks.addSalvage = nullptr;
   ablGameHooks.removeSalvage = nullptr;
 }

@@ -1254,3 +1254,17 @@ the squares mechs stand on there.
 - A unit sent past the map's edge is pulled back onto it. The map is drawn as a diamond inside its square: a unit
   that ends up outside that diamond (or was pulled back), if it's one that checks the map's edge, is handed to its
   type's destruction.
+
+## Units, part 2 (MC1-88)
+
+- Units claim the ground ahead. As a unit walks, it locks the few cells in front of it on its path (up to ten), and
+  others treat those cells as taken; a unit standing still locks where it stands. A unit stuck in a locked spot is
+  bounced to the first free cell around it.
+- Picking where to stand to attack: a unit scores every cell around the target. It likes a ring at its pilot's
+  attack distance and cells close to where it already is, avoids its squadmates' goals and ground it can't cross,
+  and takes the best of its top 20 that can see the target. If none can, it takes the 20th, which is often a cell in
+  the top row of the area it looked at, so a unit with no line of fire can wander off to an odd spot.
+- A goal on ground a unit can't stand on is moved back toward the unit, but one step too far: it lands half a cell
+  past the first good cell.
+- A short move (a few tiles) is planned on a small 15 by 15 tile map around the unit; a long one goes through the
+  map's areas. A unit with no top speed gets no path at all.

@@ -37,6 +37,18 @@ struct MapTile {
     const uint32_t bit = uint32_t(cellRow * 3 + cellCol) * 2;
     return (word0 & (0x4000u << (bit & 31))) >> ((bit + 0xe) & 31);
   }
+  // MCX.EXE 2.99.7.2601 @ 0x0068a100 ?getCellPathLocked@_MapTile@@QAEKJJ@Z (_MapTile::getCellPathLocked)
+  // Movement cell (cellRow, cellCol)'s path-locked bit, 1 or 0.
+  uint32_t getCellPathLocked(int32_t cellRow, int32_t cellCol) const {
+    const uint32_t k = uint8_t(cellCol + cellRow * 3);
+    return ((0x8000u << (k & 31)) & word1) >> ((k + 0xf) & 31);
+  }
+  // MCX.EXE 2.99.7.2601 @ 0x0068ab30 ?setCellPathLocked@_MapTile@@QAEXJJK@Z (_MapTile::setCellPathLocked)
+  // Quirk (kept): the value is shifted in whole, so one over 1 sets the bits above too.
+  void setCellPathLocked(int32_t cellRow, int32_t cellCol, uint32_t value) {
+    const uint32_t k = uint8_t(cellCol + cellRow * 3);
+    word1 = (value << ((k + 0xf) & 31)) | (~(0x8000u << (k & 31)) & word1);
+  }
 };
 
 // The largest map: 12 blocks of 20 vertices a side, 3 movement cells a vertex.
@@ -101,6 +113,14 @@ class ScenarioMap {
   // column past the edge runs on into the next row. FIX (A): outside the map's memory, where the original read
   // whatever lay beyond, an empty cell (docs/terrain.md).
   MapTile cellAt(int32_t row, int32_t col) const;
+  // MCX.EXE 2.99.7.2601 @ 0x0068a130 ?getCellPathLocked@ScenarioMap@@QAEKJJJJ@Z (ScenarioMap::getCellPathLocked)
+  // Through cellAt (FIX (A): outside the map's memory, not locked).
+  uint32_t getCellPathLocked(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol) const {
+    return cellAt(row, col).getCellPathLocked(cellRow, cellCol);
+  }
+  // MCX.EXE 2.99.7.2601 @ 0x0068ab70 ?setCellPathLocked@ScenarioMap@@QAEXJJJJK@Z (ScenarioMap::setCellPathLocked)
+  // FIX (A): outside the map's memory, nothing written (the original wrote past it).
+  void setCellPathLocked(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol, uint32_t value);
 };
 
 // Where an object stands in the object map (_ObjectPosition, 0x24 bytes in systemHeap): its tile's row list, sorted
@@ -201,6 +221,9 @@ class MovePath {
   void setMoveChunk(MoveChunk* chunk);
   void getMoveChunk(MoveChunk* chunk, int32_t start, int32_t range, int32_t run);
   void setDestination(int32_t step, vector_3d destination);
+  // Step i as the original reads it, at this + 0x28 + i * 0x1c. FIX (A): outside the path's memory, a step of
+  // zeros (the original read the heap beyond).
+  PathStep step(int32_t i) const;
 };
 
 // A pilot waiting for a path (_PathQueueRec, 0x24 bytes).
@@ -242,6 +265,7 @@ class GlobalMap {
  public:
   int32_t height = 0;                // +0x08 rows
   int32_t width = 0;                 // +0x0c columns
+  int32_t sectorDim = 12;            // +0x10 a sector's side in vertices (init's 10, the constructor's 12)
   int32_t numDoors = 0;              // +0x20
   uint8_t* areaMapSmall = nullptr;   // +0x2c each tile's area when there are under 256 (0xff none), else null
   int16_t* areaMap = nullptr;        // +0x30 each tile's area otherwise (-1 none)

@@ -390,6 +390,16 @@ PathStep stepOf(const MovePath* path, int32_t i) {
   return s;
 }
 
+}  // namespace
+
+PathStep MovePath::step(int32_t i) const { return stepOf(this, i); }
+
+void ScenarioMap::setCellPathLocked(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol, uint32_t value) {
+  if (MapTile* t = cellPtr(this, row, col)) t->setCellPathLocked(cellRow, cellCol, value);
+}
+
+namespace {
+
 // The end of a run of steps from start (-1: the current one): start + range, held to the steps there are.
 int32_t runEnd(const MovePath* path, int32_t& start, int32_t range) {
   if (start == -1) start = path->curStep;

@@ -3,8 +3,8 @@
 `Mover` is the base of every unit that moves: mechs (`BattleMech`), vehicles (`GroundVehicle`) and elementals
 (`Elemental`). The original's `Mover.cpp` and the inline functions of `mover.h` (`L:\mcx\Object\`). Its core is ported
 in MC1-87 to `src/Object/mover.cpp` and `mover.h`: the class laid out, `init` and `destroy`, its part id, place,
-team, group and pilot, its status changes, its facing, and its lines of fire and sensors. Moving, the path locks and
-the weapons are later stories' (MC1-88 on).
+team, group and pilot, its status changes, its facing, and its lines of fire and sensors. MC1-88 adds how it picks
+where to go, asks the pathfinders for the way, and locks the cells ahead. The weapons are a later story's.
 
 ## The object
 
@@ -21,12 +21,17 @@ What it holds, by where it sits:
 | +0xc4, +0xc8 | the interface's name for it (a `systemHeap` copy) and its own name |
 | +0xf8 to +0x120 | its body locations, armor, inventory (other items, then weapons, then ammo) and ammo types' totals, each from `objectCache` |
 | +0x124 to +0x13a | its pilot, sensor, the jammer and ECM trackers it has on its team's lists, and their inventory places (0xff none) |
+| +0x13c to +0x14c | its weapons' shortest range, its longest-range weapon's inventory place, its optimal range |
+| +0x178 | its top speed, the pathfinders' costs |
 | +0x17c to +0x184 | set by `shutDown`, `startUp` and `disable` for the frame |
 | +0x188, +0x194 | its group and its commander's id |
 | +0x1c4 to +0x1cc | its appearance, control and dynamics |
 | +0x1d4 to +0x1dc | a network game's player name (0x100 bytes from `objectTypeCache`), its local and roster ids |
 | +0x1e0 to +0x790 | its network messages: status, move, weapon fire, critical hits, radio |
 | +0x79c | whether `setPosition` tells its type when it's off the map |
+| +0x7c0 | when it last stood on a bridge or ford (`updateHustleTime`) |
+| +0x7d0 to +0x7e0 | its crash avoidance: the lock's radius where it stands and the steps ahead it locks, a yield time |
+| +0x7e4, +0x7e8 | the steps its range lock holds, and their cells (10 records of tile row, column, cell row, column) |
 | +0x888 to +0x898 | its overlay weight class, the time its selection clears, its salvage roll |
 
 `numMovers` (0x007e36f4) counts the live ones. The first `init` makes `Mover::sortList` (0x007e36f8, 100 entries)
@@ -124,6 +129,62 @@ differential test keeps both ends on the map.
   the target, both taken out of the way meanwhile. After, both are in the way again, whatever they were before.
 - `lineOfSight` asks its team (`Team::lineOfSight`).
 
+## Move goals
+
+`calcMoveGoal` (0x00688310) picks where to stand to reach a goal, or to attack a target there. With params bit 0x20 the
+goal is the answer as given. With bit 0x400 it takes a point a vertex and a half from where it stands toward the
+goal and hands that to `calcOffsetMoveGoal`. With no target, the goal goes to `calcOffsetMoveGoal` too.
+
+Otherwise it scores every movement cell of the 13 by 13 tiles around the goal's tile in `goalMap` (0x007de670, 39
+by 39 ints, cleared first):
+
+- Attacking (the pilot's order, +0x964, 0x10 or 10), a box around the goal for its longest weapon's reach (+0x19
+  each), unless the move is the player's or the pilot's range setting (+0xa4c) is 0, 1 or 2. The pilot's attack
+  distance (+0x1e14) sets the diamond's radius; a box inside its shortest range (`minRange`) is marked down (-0x20d).
+- A diamond at that radius from the goal (+500 a cell), or radius 2 when not attacking.
+- The goal's own 3 by 3 (+100), unless the player ordered the move; with params bit 8, where it stands (-10000).
+- Every cell loses its distance (rows plus columns) from where it stands.
+- Each groupmate's goal cell (-100), when the groupmate's pilot has one (+0xe83, the goal at +0xe90).
+- Cells off the map or that can't be crossed (-10000), and each cell's overlay weight for its weight class.
+
+The best 20 (`addGoalCandidate`) are tried in order for a line of fire from the cell to the goal, the target taken
+out of the way meanwhile; the first with one wins, else the 20th. The answer is that cell's middle, on the ground,
+passed through `calcOffsetMoveGoal` from where it stands.
+
+`calcOffsetMoveGoal` (0x00688090) walks from the goal back toward the start in steps of half a movement cell until a
+cell can be crossed, or the start's distance is reached, and answers that point on the ground.
+
+## Move paths
+
+- `calcMovePath` (0x00688f60), type 1, a short path: `PathFindMap` (0x007e36f0, the `MoveMap` the scenario makes,
+  `docs/pathfinding.md`) is set up over the 15 by 15 tiles around the start (`SimpleMovePathRange`, 7 each way, held
+  at the map's top and left edges). Any other type: the start's sector of the long-range map (`GlobalMoveMap`'s
+  `sectorDim`, sector-aligned). A clear cell costs 50 times the seconds it takes to cross it at `maxMoveSpeed`
+  (+0x178); a mover with no speed, or a cost under 1, gets no path (0). `pathJump` adds the mover's own jump
+  (`getJumpRange`) when the computer runs it on one machine; an elemental near its pilot's last target doesn't jump.
+  It sets `DebugMovePathType` to the type, calls `MoveMap::calcPath`, then clears `JumpOnBlocked`.
+- `calcEscapePath` (0x00689360): the same 15 by 15 block with `FindingEscapePath` set, `MoveMap::calcEscapePath`;
+  `escapeGoal` is where the way out leads, -999999 each until one is found.
+- The path to an area by `GlobalMap`'s long way (vtable +0x280) comes with MC1-72's `GlobalMap`.
+
+## Path locks
+
+A movement cell's lock bit is `word1` bit 15 + k of its tile (`docs/pathfinding.md`). `getPathLocked` and
+`setPathLock` work on the cell (radius 1) or the nine around it (radius 3); radius 5 does nothing, and any other is a
+Fatal ("Bad PathLock Radius", "Bad PathLock Diameter"). `getAdjacentCellPathLocked` looks at a cell's neighbor in
+one of eight directions (`adjCellTable`, 0x007de5c0 area). `updatePathLock` locks or frees where the mover stands
+(`crashBlockSelf`'s radius) and, freeing or with the pilot's +0x1dc4 at -1 or below, the steps ahead
+(`crashBlockPath`); a mech in a jump does nothing. `setPathRangeLock` frees the steps it locked, then locks its path's
+next steps, recording each in `pathLockList` (10 records); a step already locked stops it with -1, the ones before it
+kept. `getPathRangeLock` and `getPathRangeBlocked` ask the pilot's path (`MovePath::isLocked`, `isBlocked`).
+
+`bounceToAdjCell` moves a stuck mover to the first of the eight cells around it that's free and can be crossed (an
+overlay weighing over 9999 can't), on the ground's 0, and pauses its pilot's path. `updateHustleTime` notes the time
+when it stands on a bridge or ford overlay.
+
+`getFireRange`: 0 to 2 the weapon ranges, -1 its optimal range, -2 its longest-range weapon's long range, -3 zero,
+-4 `DefaultAttackRange`.
+
 ## Quirks
 
 - `setVelocity` copies the other way: the mover's velocity into the caller's vector. The mover's own is unchanged.
@@ -136,11 +197,22 @@ differential test keeps both ends on the map.
   non-weapon items' and the weapons' blocks (the ammo's are never made).
 - `setPilot` sets the sensor's range again to its own.
 - `setGroup` with a pilot clears the pilot's current tactical order.
+- `calcMovePath` type 1 writes the path's goal cell to a local, not the caller's `goalCell`; `calcEscapePath` never
+  uses its `goalCell`.
+- `calcOffsetMoveGoal` tests each cell before the step after it, so its answer is one half-cell step past the first
+  cell that can be crossed.
+- `calcMoveGoal`'s 0x400 point takes the ground's height at the offset itself (near the map's middle), not at the
+  point, plus the mover's own height. The diamond's row and column carry on from one side to the next. The
+  `minRange` box has no lower limit (a negative one marks nothing). The best-20 list puts any cell of the goal map's
+  first 20 in its 20th place whatever it held, so the fallback is often the map's top row.
+- `calcMoveGoal` looks up the target's facing and each groupmate's pilot's last target, and uses neither.
+- `setCellPathLocked` shifts its value in whole: one over 1 sets the bits above too.
 
 ## What isn't ported yet
 
 The pilots, weapons, the three kinds' own functions and the network messages are hooks (`moverWorldHooks`): power up,
-team, tactical order, vehicle, alarm, and a pilot's fields at their original offsets. Unset, each does nothing and
+team, tactical order, vehicle, alarm, a pilot's fields at their original offsets, and its path, last target, home
+team and `pausePath`. Unset, each does nothing and
 answers 0. The empty virtual stand-ins of `mover.h` (the functions the kinds override) are ported as written.
 
 ## Guards (FIX (A))
@@ -155,6 +227,16 @@ Each is listed in `docs/fixes.md` and tested in `tests/test_mover_bounds.cpp` un
 - `getAmmoType`, `getAmmoTypeTotal`, `getAmmoTypeStart`: an index outside the table answers 0.
 - No team (`setTeam`, `lineOfSight`), no pilot (`setPilot`, `isWithdrawing`), no home team (`disable`: an enemy), no
   interface name (`getVitalInfo`), no type (`setPosition`): nothing read through 0.
+- `getAdjacentCellPathLocked` and `bounceToAdjCell`: a movement cell or direction outside `adjCellTable`'s 9 by 8
+  answers not locked (-1 for the bounce). No place on the map (`objPosition` 0): `updateHustleTime` and
+  `bounceToAdjCell` do nothing.
+- `setPathRangeLock`: no more than the ten records are written or read; the original wrote on over
+  `overlayWeightClass` and the fields after (past the mover with a long enough range).
+- No pilot: `updatePathLock`, `bounceToAdjCell`'s pause, `pathJump` and `calcMoveGoal` read its fields as 0.
+- `getFireRange(-2)`: no inventory, an index past it, or a component id past the list answers -1.
+- `MoverGroup::getMovers` copies no more than the 12 it holds.
+- `ScenarioMap::setCellPathLocked` and `getCellPathLocked` on a tile outside the map's memory write nothing and answer
+  not locked. A column past the edge still runs on into the next row (kept).
 
 ## Tests
 
@@ -164,4 +246,11 @@ Each is listed in `docs/fixes.md` and tested in `tests/test_mover_bounds.cpp` un
   after every tenth. Each mover is destroyed and its block freed at the end. What's masked: blocks the port keeps
   beside the heap (trackers, commanders, groups), each whole block (the heap hands out a larger block when the rest
   is too small to split, and its slack holds what each side left there), and the sort lists' entries.
+- `tests/differential/test_mover_paths.py` (`diff_mover_paths`): 200 worlds on Achilles, built on `test_mover.py`'s,
+  with a `MoveMap` at `PathFindMap` and a long-range map stand-in (its areas and sector size) on both sides, and the
+  object map. Each world's movers get paths, pilots and goals, then 60 random calls: the path locks (every radius,
+  the Fatal), the range locks, the hustle time, bounces, fire ranges, both move goals, `calcMovePath` (types 0 to 2)
+  and `calcEscapePath`. It compares the answers, the goal cells and escape goals, the map's cells, `goalMap`, the
+  pathfinder's globals and tables, `getPathCost`'s calls, and the heaps. Not every search finds a way (a mover with
+  no speed, a goal it can't reach); about one path in eight and one escape in six do.
 - `tests/test_mover_bounds.cpp`: the guards above.

@@ -2,14 +2,19 @@
 // guards (FIX (A), docs/fixes.md), which the differential test keeps clear of. Each runs a case the original would
 // take out of bounds; under the address sanitizer, a read or write past our memory fails the run.
 #include <cstdint>
+#include <cstring>
 #include <new>
+#include <utility>
+#include <vector>
 
 #include "Lib/Heap.h"
 #include "Object/cmponent.h"
+#include "Object/group.h"
 #include "Object/contact.h"
 #include "Object/mover.h"
 #include "Object/objque.h"
 #include "Object/team.h"
+#include "ai/move.h"
 #include "check.h"
 #include "gui/events.h"
 
@@ -161,4 +166,190 @@ TEST(mover_with_none_of_its_parts) {
   m->sensor = &sensor, m->ecm = &ecm, m->jammer = &jammer;
   deleteMover(m);
   sensor.destroy();
+}
+
+namespace {
+
+// A 20 by 20 map in the world's systemHeap, every cell free; the pilot hooks cleared.
+struct MapWorld : World {
+  ScenarioMap* savedMap = GameMap;
+  MoveHooks savedMoveHooks = moveHooks;
+  MoverWorldHooks savedWorldHooks = moverWorldHooks;
+  ScenarioMap* map = nullptr;
+  static constexpr int32_t N = 20;
+
+  MapWorld() {
+    moveHooks = MoveHooks{}, moverWorldHooks = MoverWorldHooks{};
+    map = new ScenarioMap;
+    map->init(N, N);
+    for (int32_t i = 0; i < N * N; i++) map->map[i] = MapTile{0xffffc000u, 0};
+    GameMap = map;
+  }
+  ~MapWorld() {
+    map->destroy();
+    delete map;
+    GameMap = savedMap;
+    moveHooks = savedMoveHooks, moverWorldHooks = savedWorldHooks;
+  }
+  int32_t lockedCells() const {
+    int32_t n = 0;
+    for (int32_t i = 0; i < N * N; i++)
+      for (int32_t k = 0; k < 9; k++) n += (map->map[i].word1 >> (15 + k)) & 1;
+    return n;
+  }
+};
+
+MovePath* testPath = nullptr;
+
+}  // namespace
+
+// A neighbor asked of a movement cell or direction outside adjCellTable's 9 by 8: the original reads past the
+// table. The port's answers not locked.
+TEST(mover_adjacent_cell_outside_the_table) {
+  MapWorld world;
+  Mover* m = newMover();
+  world.map->setCellPathLocked(5, 6, 0, 0, 1);
+  EXPECT(m->getAdjacentCellPathLocked(5, 5, 0, 2, 2) == 1);  // (east of the tile's top right cell)
+  for (int32_t bad : {9, 12, -1, 100}) {
+    EXPECT(m->getAdjacentCellPathLocked(5, 5, bad / 3, bad % 3, 0) == 0);
+  }
+  for (int32_t dir : {8, -1, 1000}) EXPECT(m->getAdjacentCellPathLocked(5, 5, 1, 1, dir) == 0);
+  deleteMover(m);
+}
+
+// A path's next steps locked, more of them than the ten records hold: the original writes the eleventh on over
+// overlayWeightClass and the fields after it (and with a long enough range, past the mover). The port stops at ten;
+// freeing reads no more than ten either.
+TEST(mover_range_lock_past_ten_records) {
+  MapWorld world;
+  Mover* m = newMover();
+  static MovePath path;
+  path.init(15);
+  path.curStep = 0;
+  for (int32_t i = 0; i < 15; i++) path.stepList[i] = PathStep{int16_t(i), 3, 1, 1, 0, {}, 0, {}};
+  testPath = &path;
+  moveHooks.pilotMovePath = [](MechWarrior*) { return testPath; };
+  m->pilot = reinterpret_cast<MechWarrior*>(&path);  // (only the hook reads it)
+  m->overlayWeightClass = 3, m->timeToClearSelection = 2.5f;
+  EXPECT(m->setPathRangeLock(1, 15) == 0);
+  EXPECT(m->pathLockLength == 10 && world.lockedCells() == 10);
+  EXPECT(m->overlayWeightClass == 3 && m->timeToClearSelection == 2.5f && m->salvageRoll == -999);
+  // The fields after the records read as an eleventh: (2, 5, 1, 1), a cell locked by something else, stays locked.
+  m->overlayWeightClass = 2;
+  const int32_t five = 5;
+  std::memcpy(&m->timeToClearSelection, &five, 4);
+  const uint8_t cells[8] = {1, 0, 0, 0, 1, 0, 0, 0};
+  std::memcpy(m->field890, cells, 8);
+  world.map->setCellPathLocked(2, 5, 1, 1, 1);
+  m->pathLockLength = 14;
+  EXPECT(m->setPathRangeLock(0, 0) == 0);
+  EXPECT(m->pathLockLength == 0 && world.lockedCells() == 1 && world.map->getCellPathLocked(2, 5, 1, 1) != 0);
+  m->pilot = nullptr;
+  deleteMover(m);
+  testPath = nullptr;
+}
+
+// No place on the map (objPosition 0): the original's updateHustleTime and bounceToAdjCell read through address 0,
+// and a movement cell outside its tile's nine reads past adjCellTable. The port's do nothing and answer -1.
+TEST(mover_bounce_without_a_place) {
+  MapWorld world;
+  Mover* m = newMover();
+  m->objPosition = nullptr;
+  m->lastHustleTime = -1.0f;
+  m->updateHustleTime();
+  EXPECT(m->lastHustleTime == -1.0f);
+  EXPECT(m->bounceToAdjCell() == -1);
+  _ObjectPosition at;
+  at.row = 5, at.col = 5, at.cellRow = 3, at.cellCol = 0;
+  m->objPosition = &at;
+  EXPECT(m->bounceToAdjCell() == -1);
+  at.cellRow = -1;
+  EXPECT(m->bounceToAdjCell() == -1);
+  m->objPosition = nullptr;
+  deleteMover(m);
+}
+
+// No pilot: the original's updatePathLock reads its +0x1dc4 through address 0. The port's takes it as 0 and locks
+// no steps ahead (there's no path to lock without a pilot).
+TEST(mover_path_lock_without_a_pilot) {
+  MapWorld world;
+  Mover* m = newMover();
+  // (the real hook reads the pilot's field: through address 0, as the original)
+  moverWorldHooks.pilotFloat = [](MechWarrior* p, int32_t) {
+    EXPECT(p != nullptr);
+    return -5.0f;
+  };
+  _ObjectPosition at;
+  at.row = 4, at.col = 4, at.cellRow = 1, at.cellCol = 1;
+  m->objPosition = &at;
+  m->pilot = nullptr;
+  m->crashBlockSelf = 1;
+  m->updatePathLock(1);
+  EXPECT(world.lockedCells() == 1 && world.map->getCellPathLocked(4, 4, 1, 1) != 0);
+  m->updatePathLock(0);
+  EXPECT(world.lockedCells() == 0);
+  m->objPosition = nullptr;
+  deleteMover(m);
+}
+
+// getFireRange(-2) with its longest-range weapon's index past its inventory (or no inventory), or a master id past
+// the component list: the original reads outside those blocks. The port's answers -1.
+TEST(mover_fire_range_weapon_outside_its_tables) {
+  World world;
+  Mover* m = newMover();
+  MasterComponentList = new MasterComponent[0x30]();
+  NumMasterComponents = 0x30;
+  MasterComponentList[7].weapon.range[3] = 450.0f;
+  auto* items = new MoverInventoryItem[2]();
+  items[0].masterId = 7, items[1].masterId = 0x40;
+  m->longRangeWeapon = 0;
+  m->inventory = nullptr;
+  EXPECT(m->getFireRange(-2) == -1.0f);
+  m->inventory = items;
+  m->numOther = 0, m->numWeapons = 2, m->numAmmos = 0;
+  EXPECT(m->getFireRange(-2) == 450.0f);
+  m->longRangeWeapon = 1;  // (master id 0x40, past the list's 0x30)
+  EXPECT(m->getFireRange(-2) == -1.0f);
+  m->longRangeWeapon = 2;  // (past the two items)
+  EXPECT(m->getFireRange(-2) == -1.0f);
+  m->longRangeWeapon = 0xff;
+  EXPECT(m->getFireRange(-2) == -1.0f);
+  m->inventory = nullptr;
+  delete[] items;
+  delete[] MasterComponentList;
+  MasterComponentList = nullptr;
+  deleteMover(m);
+}
+
+// A group's count past the 12 it holds: the original's getMovers copies on past its list (and the caller's). The
+// port's copies 12 and answers the count.
+TEST(group_movers_past_twelve) {
+  auto* g = new (std::nothrow) uint8_t[sizeof(MoverGroup)];
+  MoverGroup* group = ::new (g) MoverGroup;
+  for (int32_t i = 0; i < MAX_MOVERGROUP_COUNT; i++) group->movers[i] = reinterpret_cast<GameObject*>(0x100 + i);
+  group->numMovers = 20;
+  auto** list = new GameObject*[MAX_MOVERGROUP_COUNT]();
+  EXPECT(group->getMovers(list) == 20);
+  EXPECT(list[0] == reinterpret_cast<GameObject*>(0x100) && list[11] == reinterpret_cast<GameObject*>(0x10b));
+  delete[] list;
+  group->~MoverGroup();
+  delete[] g;
+}
+
+// A lock set or read on a tile outside the map's memory: the original writes and reads past the map's cells (into
+// the heap's next blocks). The port's write nothing and answer not locked.
+TEST(map_path_lock_off_the_map) {
+  MapWorld world;
+  const std::vector<uint8_t> before(world.sys.getHeapPtr(), world.sys.getHeapPtr() + 0x40000);
+  const int32_t N = MapWorld::N;
+  for (auto [row, col] : {std::pair{-1, 0}, {0, -1}, {N, 0}, {N - 1, N}, {-100, 3}}) {
+    world.map->setCellPathLocked(row, col, 1, 1, 1);
+    EXPECT(world.map->getCellPathLocked(row, col, 1, 1) == 0);
+  }
+  EXPECT(std::memcmp(before.data(), world.sys.getHeapPtr(), before.size()) == 0);
+  world.map->setCellPathLocked(N - 1, N - 1, 2, 2, 1);
+  EXPECT(world.lockedCells() == 1 && world.map->getCellPathLocked(N - 1, N - 1, 2, 2) == 1);
+  // (Quirk, kept: a column past the edge inside the map's memory runs on into the next row.)
+  world.map->setCellPathLocked(0, N, 0, 0, 1);
+  EXPECT(world.lockedCells() == 2 && world.map->getCellPathLocked(1, 0, 0, 0) == 1);
 }
