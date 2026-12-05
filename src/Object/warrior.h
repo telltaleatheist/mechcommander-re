@@ -217,8 +217,9 @@ struct _MoveOrders {
 struct WarriorHooks {
   // The orders that need the unit classes and buildings (MC1-108, part 2e): capture (0x15), a refit at a refit
   // vehicle (0x16) or a repair bay (0x17), loading into a carrier (0x18) and unloading it (0x19). TacticalOrder's
-  // execute and status run these codes' cases through them (0x006c66f3 to 0x006c6ab8 and 0x006c6f18 to
-  // 0x006c7933); execute's common end (the alarm, the off-map flag) stays the port's. Unset: nothing done, 1.
+  // execute and status run these codes' cases through them (execute's 0x006c66f3 to 0x006c6abe and 0x006c6ad6 to
+  // 0x006c6ae0, status's 0x006c6f18 to 0x006c7933); execute's common end from 0x006c6abf (the alarm, the off-map
+  // flag) stays the port's. Unset: nothing done, 1.
   int32_t (*executeUnitOrder)(TacticalOrder* order, MechWarrior* pilot, int32_t* message) = nullptr;
   int32_t (*unitOrderStatus)(TacticalOrder* order, MechWarrior* pilot) = nullptr;
   // execute's start, a unit's refit partnership ended (MC1-108): a refit vehicle's (class 3) +0x8cc and a repair

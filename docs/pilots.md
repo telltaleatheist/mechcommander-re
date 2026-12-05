@@ -269,8 +269,9 @@ that is NaN as none.
 
 FIX (A): a pilot with no unit has nothing to measure from: `execute` skips the refit and the off-map flag, `status`
 answers done for the moves (codes 2 and 3) and under way for the jump (5) and code 0x14 (the original reads the unit through address 0, which play never
-does). An elemental's carrier answered as none (the hook unset, or no carrier): the attack has no target, nothing
-more (the original read the class through address 0).
+does), and codes 0x10 and 0x11 work out no fire range (the original calls the unit's `calcOptimalRange` through 0).
+Until MC1-108 sets `carrierOf`, an attack on an elemental riding a carrier does nothing and leaves the order as it
+is (the original aims at the carrier, which `inTransport` guarantees is there).
 
 ## Packing an order
 
@@ -398,7 +399,9 @@ Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` 
   attack's kind, range and flags, a target or none), compared with `execute`'s message, the pilot, the log and
   systemHeap. `execute` sometimes runs with a refit partner. The original's reads past a plain unit's 0x8a0 bytes
   (the jump flag at +0x8b4, a class 4 target's carrier at +0x8d4) are handed to the port's hooks as the test read
-  them; the carrier there was always none, so an elemental riding a carrier isn't covered until MC1-108.
+  them; the carrier there was always none, so an elemental riding a carrier isn't covered until MC1-108. The
+  test's units are classes 4, 8 and 9 on Mover's vtable, so neither the refit's end for classes 3 and 0x1b
+  (`endRefit`) nor `execute` 0x10's carrier branch (`inTransport`) is driven; MC1-108 drives them.
   `calcOptimalRange` is stubbed on both sides (log entry 60). `Mover::playMessage` is called on a unit with a pilot
   or none. The test prints each code's answers. `execute` and `status` also run for real inside every other step
   (`clearCurTacOrder`, the orders), so each test pilot drives a unit as in play, and the original's stack bytes in

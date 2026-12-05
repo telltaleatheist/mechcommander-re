@@ -786,6 +786,20 @@ TEST(warrior_execute_and_status_without_a_unit) {
   int32_t message = 5;
   EXPECT(t.execute(p.w, &message) == 0 && message == -1);
   EXPECT(t.fieldf8 == 1 && t.attackRange == -1 && t.field108 == 1);
+  // The attacks (0x10 at a unit, 0x11 at a point) work out no fire range with no unit: the original called the
+  // unit's calcOptimalRange through address 0.
+  static int32_t ranged = 0;
+  warriorHooks.calcOptimalRange = [](Mover*, GameObject*) { ++ranged; };
+  for (const int32_t code : {0x10, 0x11}) {
+    t.init();
+    t.init(1, code, 0);
+    t.target = code == 0x10 ? there.m : nullptr;
+    t.field110 = World::at(6, 6);
+    message = 5;
+    t.execute(p.w, &message);
+    EXPECT(message == -1);
+  }
+  EXPECT(ranged == 0);
   const int32_t codes[] = {2, 3, 5, 0x14};
   const int32_t answers[] = {1, 1, 0, 0};
   for (int i = 0; i < 4; ++i) {
@@ -807,8 +821,8 @@ struct Riding : Mover {
 
 }  // namespace
 
-// An elemental riding a carrier, its carrier none (or unknown, the hook unset): the original's attack read the
-// carrier's class through address 0. The port's has no target: nothing attacked, the order's target let go.
+// An elemental riding a carrier, its carrier unknown (the hook unset until MC1-108, or answering none): the original
+// aims at the carrier (+0x8d4). The port's does nothing: nothing attacked, the order left as it is.
 TEST(warrior_attack_a_rider_without_its_carrier) {
   World world;
   Pilot p;
@@ -824,7 +838,7 @@ TEST(warrior_attack_a_rider_without_its_carrier) {
     GameObject* const aimed = p.w->attackOrders.target;
     int32_t message = 5;
     EXPECT(t.execute(p.w, &message) == -1 && message == -1);
-    EXPECT(t.target == nullptr && t.field120 == 0);
+    EXPECT(t.target == r && t.field120 == 0 && t.field10c == 0);
     EXPECT(p.w->attackOrders.target == aimed);  // (nothing attacked)
     t.destroy();
   }

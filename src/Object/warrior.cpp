@@ -1892,8 +1892,9 @@ bool timeCome(TacticalOrder& order) {
 }
 
 // The attack orders' fire range, worked out by the unit for the target (none for a point).
+// FIX (A): no unit, nothing worked out (the original calls the unit's calcOptimalRange through address 0).
 void optimalRange(Mover* vehicle, GameObject* target) {
-  if (warriorHooks.calcOptimalRange) warriorHooks.calcOptimalRange(vehicle, target);
+  if (vehicle != nullptr && warriorHooks.calcOptimalRange) warriorHooks.calcOptimalRange(vehicle, target);
 }
 
 // The attack orders' last word: 0x20 the target disabled (+0x10c), 0x10 pursue it (+0x108).
@@ -1988,12 +1989,14 @@ int32_t TacticalOrder::execute(MechWarrior* pilot, int32_t* message) {
       GameObject* aim = target;
       if (aim != nullptr) {
         if (aim->inTransport() != 0) {
-          aim = warriorHooks.carrierOf ? warriorHooks.carrierOf(aim) : nullptr;
+          // An elemental riding a carrier: the carrier is aimed at (+0x8d4, never none once inTransport says so).
+          // Until MC1-108 sets the hook the carrier is unknown: nothing is done and the order left as it is.
+          GameObject* carrier = warriorHooks.carrierOf ? warriorHooks.carrierOf(aim) : nullptr;
+          if (carrier == nullptr) break;
+          aim = carrier;
           target = aim;
         }
         optimalRange(vehicle, aim);
-        // FIX (A): an elemental's carrier unknown (the hook unset) is no target; the original read it from +0x8d4.
-        if (aim == nullptr) break;
         field120 = aim->objectClass;
         const int32_t disabled = aim->isDisabled();
         field10c = disabled;
