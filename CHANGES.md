@@ -72,3 +72,8 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   crashed before its error report; the rebuild reports it (`docs/pilots.md`).
 - A map view with no camera, or a zoom or click with no map view to act on, would have crashed (the game always has
   them); the rebuild skips the step (`docs/camera.md`).
+- A unit with no pilot whose sensors spotted something would have crashed the game trying to have its pilot radio
+  it in; the rebuild stays quiet. A pilot without a unit told of its unit's fate, an order given more than 15 way
+  points, and an attack order sent over the network with no target would each have crashed the game or written over
+  memory past the order; the rebuild steps past them (whether the game ever does any of these is still to be checked,
+  `docs/pilots.md`).

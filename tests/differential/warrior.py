@@ -1,8 +1,9 @@
 """The pilots on both sides (MechWarrior, docs/pilots.md), for the tests that give units real pilots: made in
 systemHeap and init'd on both sides, set and compared in the original's layout (0x1e5c bytes, the port's pointers
-named in the original's terms), destroyed and let go. The pilot's parts 2 and 3 (its orders, alarms, the radio) and
-the long-range map's calls (MC1-72's) are stood in for on the original's side and logged as the port's hooks log
-them (tests/probe_warrior.cpp)."""
+named in the original's terms), destroyed and let go. What the pilot reaches past its ported parts (orderPowerUp,
+TacticalOrder::execute, the unit's radio chunk, the long-range map's calls) is stood in for on the original's side
+and logged as the port's hooks log it (tests/probe_warrior.cpp); a single-player game (MPlayer none) with no sound
+(useSound 0), so a radio's playMessage answers at once."""
 import ctypes
 import struct
 
@@ -19,8 +20,11 @@ SIGNATURES = {
     'probe_mw_vector_offset': ([ctypes.POINTER(F), ctypes.POINTER(F), I32, ctypes.POINTER(F)], None),
     'probe_mw_globals': ([PI32], None), 'probe_mw_set_globals': ([PI32], None),
     'probe_mw_sort_list': ([], P), 'probe_mw_set_sort_list': ([P], None),
-    'probe_mw_hooks': ([], None), 'probe_mw_unhook': ([], None), 'probe_mw_last_target': ([P, P], None),
-    'probe_mw_queued': ([P, I32, I32, F, F, F], None), 'probe_mw_manager': ([P, I32, I32, P], U64), 'probe_mw_route': ([ctypes.c_char_p, I32, I32], None),
+    'probe_mw_hooks': ([], None), 'probe_mw_unhook': ([], None),
+    'probe_mw_answers': ([I32, I32, I32, ctypes.POINTER(P), I32], None),
+    'probe_mw_queue': ([I32, I32, ctypes.c_char_p, ctypes.c_char_p], None), 'probe_mw_radio': ([P, I32], P),
+    'probe_mw_order_new': ([], P), 'probe_mw_order_delete': ([P], None), 'probe_mw_order_block': ([P], U32),
+    'probe_mw_manager': ([P, I32, I32, P], U64), 'probe_mw_route': ([ctypes.c_char_p, I32, I32], None),
     'probe_mw_areas': ([PI32, PI32, I32], None), 'probe_mw_doors': ([PI32, I32], None),
     'probe_mw_door_point': ([F, F, F], None), 'probe_mw_step_path': ([I32, F, F, F, I32, I32], None),
     'probe_mw_system_address': ([P], U32), 'probe_mw_long_range': ([PI32], None),
@@ -31,13 +35,16 @@ NEW, DELETE, INIT, DESTROY = 0x006a17d0, 0x006a17f0, 0x006a1850, 0x006a2450
 NUM_WARRIORS, SORT_LIST = 0x007f04e4, 0x007f04ec
 LAST_MOVE_CALC_ERR = 0x007f04f0
 PILOT_TEAM, PILOT_PATHS = 0x60, 0x1dac  # (team, path[2])
-# Parts 2 and 3, stood in for: (address, log id, the bytes its arguments take).
-ORDER_POWER_UP, CLEAR_TAC_ORDER, HANDLE_ALARM, TRIGGER_ALARM = 0x006a9610, 0x006a66e0, 0x006a7310, 0x006a72c0
-ENABLE_QUEUE, CLEAR_ALARM, CALC_RANK, ATTACK_INIT = 0x006a25a0, 0x006a7440, 0x006ab190, 0x006a2250
-GET_LAST_TARGET, PEEK_QUEUED, SET_ALARM_ORDER, RADIO = 0x006a3180, 0x006a27f0, 0x006a7160, 0x006a2280
-ORDER_CODE, ORDER_WAY_POINTS, ORDER_SIZE = 0x18, 0x24, 0x138  # a TacticalOrder's code, way points; its size
-# The log entries whose second word is a pilot (the rest are numbers).
-PILOT_ENTRIES = (29, 31, 33, 50, 51, 52, 53, 54, 55, 56, 57)
+TAC_ORDER_QUEUE, TAC_ORDER_QUEUE_POS, IN_COMBAT = 0x007e4960, 0x007f04f4, 0x007f04e8
+MPLAYER, USE_SOUND = 0x007a9e2c, 0x007a5460
+PILOT_QUEUE, PILOT_QUEUED, PILOT_LAST_TARGET, PILOT_RADIO = 0xd84, 0xd80, 0x1e28, 0x1e4c
+NUM_GLOBALS = 22  # probe_mw_globals' ints
+# Stood in for: orderPowerUp (logged 29), TacticalOrder::execute (31: the pilot and the order's code; it hands back
+# the test's radio message), Mover::addRadioChunk (57), the CRT's __assert (said nothing: the port's goes to stderr).
+ORDER_POWER_UP, EXECUTE, ADD_RADIO_CHUNK, ASSERT = 0x006a9610, 0x006c6030, 0x00687bb0, 0x00761671
+ORDER_CODE, ORDER_SIZE = 0x18, 0x138  # a TacticalOrder's code; its size
+# The log entries whose second word is a pilot or a unit (the rest are numbers).
+PILOT_ENTRIES = (29, 31, 57)
 
 
 class Pilots:
@@ -53,37 +60,79 @@ class Pilots:
         count = p.probe_mw_layout(offs, lens, ptrs)
         self.pilot_runs = [(offs[i], lens[i], ptrs[i]) for i in range(count)]
         self.pilot_ptrs = [off for off, _, ptr in self.pilot_runs if ptr]
-        self.pilots_made, self.last_targets, self.queued = [], {}, {}
+        self.pilots_made = []
+        self.execute_message = -1
         p.probe_mw_hooks()
         def stub(addr, entry, pop, answer=None):
             # (self.log looked up at each call: the test swaps in a fresh list after each comparison)
             o.stub_function(addr, lambda o: self.log.append(entry(o)) or (answer(o) if answer else 0), pop)
 
         stub(ORDER_POWER_UP, lambda o: (29, o.ecx), 8)
-        stub(CLEAR_TAC_ORDER, lambda o: (31, o.ecx, o.arg(0), o.arg(1)), 8)
-        stub(HANDLE_ALARM, lambda o: (33, o.ecx, o.arg(0), o.arg(1)), 8)
-        stub(TRIGGER_ALARM, lambda o: (50, o.ecx, o.arg(0), o.arg(1)), 8)
-        stub(ENABLE_QUEUE, lambda o: (51, o.ecx), 0)
-        stub(CLEAR_ALARM, lambda o: (52, o.ecx, o.arg(0)), 4)
-        stub(CALC_RANK, lambda o: (53, o.ecx), 0)
-        stub(ATTACK_INIT, lambda o: (54, (o.ecx - 0x1dd4) & 0xffffffff), 0)  # (called on the pilot's +0x1dd4)
-        o.stub_function(GET_LAST_TARGET, lambda o: self.last_targets.get(o.ecx, 0), 0)
-        stub(PEEK_QUEUED, lambda o: (55, o.ecx), 4, self.peek_queued)
-        # (the order by value, 0x138 bytes on the stack, then the priority; its destroy does nothing)
-        stub(SET_ALARM_ORDER, lambda o: (56, o.ecx, o.arg(ORDER_CODE // 4), o.arg(ORDER_SIZE // 4)), ORDER_SIZE + 4)
-        stub(RADIO, lambda o: (57, o.ecx, o.arg(0), o.arg(1)), 8)
+        stub(EXECUTE, lambda o: (31, o.arg(0), o.r32(o.ecx + ORDER_CODE)), 8, self.execute)
+        stub(ADD_RADIO_CHUNK, lambda o: (57, o.ecx, o.arg(1)), 8)
+        o.stub_function(ASSERT, lambda o: 0, 0)
+        o.u32(MPLAYER, 0)
+        o.u32(USE_SOUND, 0)
+        # The queue from its start and no one fighting, on both sides.
+        o.u32(TAC_ORDER_QUEUE_POS, 0)
+        o.u32(IN_COMBAT, 0)
+        self.set_pilot_globals({8: 0, 9: 0, 18: 0})
 
-    def peek_queued(self, o):
-        # (answer, code, point): when one is queued (0), the order handed in gets its code and first way point
-        answer, code, point = self.queued.get(o.ecx, (1, 0, (0.0, 0.0, 0.0)))
-        if answer == 0:
-            o.u32(o.arg(0) + ORDER_CODE, code & 0xffffffff)
-            o.write(o.arg(0) + ORDER_WAY_POINTS, struct.pack('<3f', *point))
-        return answer
+    def execute(self, o):
+        o.u32(o.arg(1), self.execute_message & 0xffffffff)
+        return 0
 
-    def set_queued(self, a, answer, code=0, point=(0.0, 0.0, 0.0)):
-        self.queued[a] = (answer, code, point)
-        self.probe.probe_mw_queued(self.o2p[a], answer, code, *point)
+    def set_execute_message(self, message):
+        """The radio message TacticalOrder::execute (stood in for) hands back, on both sides."""
+        self.execute_message = message
+        self.send_answers()
+
+    def set_network(self, on, server=0, slots=()):
+        """A network game (on) or none: the original's MPlayer a block of the test's (its +0x2e8 the server flag,
+        its mover tables from +0x64: the roster's by index, the commanders' from +0xc4, 12 each) or none; the
+        port's hooks answer the same. slots: the original's movers from +0x64 (0 none)."""
+        o = self.o
+        self.network = (on, server, tuple(slots))
+        if on:
+            if not getattr(self, 'mplayer', 0):
+                self.mplayer = o.alloc(0x300)
+            o.write(self.mplayer, bytes(0x300))
+            o.u32(self.mplayer + 0x2e8, server)
+            for i, m in enumerate(slots):
+                o.u32(self.mplayer + 0x64 + 4 * i, m)
+        o.u32(MPLAYER, self.mplayer if on else 0)
+        self.send_answers()
+
+    def send_answers(self):
+        on, server, slots = getattr(self, 'network', (0, 0, ()))
+        ports = (P * max(len(slots), 1))(*[self.o2p.get(m) or None if m else None for m in slots])
+        self.probe.probe_mw_answers(self.execute_message, on, server, ports, len(slots))
+
+    def pilot_globals(self):
+        g = (I32 * NUM_GLOBALS)()
+        self.probe.probe_mw_globals(g)
+        return g
+
+    def set_pilot_globals(self, values):
+        """The port's globals (probe_mw_globals' order) by index."""
+        g = self.pilot_globals()
+        for k, v in values.items():
+            g[k] = v
+        self.probe.probe_mw_set_globals(g)
+
+    def set_queued(self, a, answer, entry=None):
+        """The pilot's queue, as peekQueuedTacOrder will find it: none (1: no queue), empty (2), or the entry
+        (0x18 bytes: id, point, the packed words) first in it (0), on both sides."""
+        o = self.o
+        if answer == 1:
+            self.pilot_write_pointer(a, PILOT_QUEUE, 0, None)
+            return
+        q = o.r32(a + PILOT_QUEUE)
+        if answer == 0 and q:
+            i = (q - TAC_ORDER_QUEUE) // 0x18
+            o.write(q, entry)
+            self.probe.probe_mw_queue(i, 1, entry, None)
+        self.pilot_write(a, PILOT_QUEUED, struct.pack('<i', 1 if answer == 0 else 0))
 
     def pilots_unhook(self):
         self.probe.probe_mw_unhook()
@@ -173,16 +222,20 @@ class Pilots:
     def compare_pilots(self, what):
         for a in self.pilots_made:
             self.compare_pilot(a, what)
-        out = (I32 * 8)()
-        self.probe.probe_mw_globals(out)
-        self.check(f'{what}: numWarriors, LastMoveCalcErr', (self.o.r32(NUM_WARRIORS), self.o.r32(LAST_MOVE_CALC_ERR)),
-                   (out[0] & 0xffffffff, out[1] & 0xffffffff))
+        g = self.pilot_globals()
+        m = 0xffffffff
+        self.check(f'{what}: numWarriors, LastMoveCalcErr, TacOrderQueuePos, numWarriorsInCombat',
+                   tuple(self.o.r32(x) for x in (NUM_WARRIORS, LAST_MOVE_CALC_ERR, TAC_ORDER_QUEUE_POS, IN_COMBAT)),
+                   (g[0] & m, g[1] & m, g[8] & m, g[9] & m))
+        n = g[8]
+        if 0 < n <= 2000:
+            out = ctypes.create_string_buffer(n * 0x18)
+            self.probe.probe_mw_queue(0, n, None, out)
+            self.check(f'{what}: TacOrderQueue', self.o.read(TAC_ORDER_QUEUE, n * 0x18).hex(), out.raw.hex())
 
     def delete_pilot(self, a, what):
         """destroy, then the block let go, on both sides."""
         p, c = self.probe, self.o2p[a]
-        if self.queued.pop(a, None):
-            p.probe_mw_queued(c, 1, 0, 0.0, 0.0, 0.0)  # (none: the next pilot made here starts with none)
         self.call(DESTROY, ecx=a)
         p.probe_mw_call(c, 3, (U64 * 8)(), (U64 * 4)())
         self.compare_pilot(a, f'{what}: destroyed')
@@ -196,5 +249,12 @@ class Pilots:
         return a, (self.o.r32(a - 8) & ~3) - 8
 
     def set_last_target(self, a, target):
-        self.last_targets[a] = target
-        self.probe.probe_mw_last_target(self.o2p[a], self.o2p.get(target) if target else None)
+        """The pilot's last target (+0x1e28), on both sides."""
+        self.pilot_write_pointer(a, PILOT_LAST_TARGET, target, self.o2p.get(target) if target else None)
+
+    def give_radio(self, a):
+        """A radio for the pilot (Radio, 0x10 bytes: no .PAK, owned by the pilot, enabled), on both sides."""
+        r = self.o.alloc(0x10)
+        self.o.write(r, struct.pack('<4I', 0, a, 0, 1))
+        self.pair(r, self.probe.probe_mw_radio(self.o2p[a], 1))
+        self.o.u32(a + PILOT_RADIO, r)

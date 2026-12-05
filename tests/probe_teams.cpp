@@ -3,6 +3,7 @@
 // tests share) and test_teams.py.
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <vector>
 
 #include "Lib/Heap.h"
@@ -12,8 +13,11 @@
 #include "Object/contact.h"
 #include "Object/gameobj.h"
 #include "Object/group.h"
+#include "Object/mover.h"
 #include "Object/team.h"
+#include "Object/warrior.h"
 #include "Object/wchunk.h"
+#include "Sound/radio.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "gui/events.h"
@@ -69,12 +73,9 @@ PROBE void probe_pc_update(_PotentialContact* c, Team* t) { c->updateStatus(t); 
 // ---- The world the teams reach (stood in for)
 
 namespace {
-// A pilot: its sensor skill (+0x23), its state (+0x34) and its last target (getLastTarget's answer).
-struct TestPilot {
-  int8_t skill = 0;
-  int32_t state = 0;
-  GameObject* lastTarget = nullptr;
-};
+// A pilot: a real MechWarrior (its sensor skill +0x23 and state +0x34 set; no radio, so radioMessage says nothing),
+// and its last target (getLastTarget's answer, still the teams' hook).
+std::map<MechWarrior*, GameObject*> pilotTargets;
 
 // A unit: BigGameObject with the parts a Mover has that the teams read (its pilot, its sensor's range band, its
 // inventory's sensor and ECM, the unit fighting it, its group and local mover id).
@@ -105,7 +106,6 @@ std::vector<TestMover*> tmMovers;  // getMoverFromPartId's (each by its part id)
 std::vector<GameObject*> tmScenarioObjects;
 std::vector<int8_t> tmScenarioTeams;
 TestMover* mover(GameObject* o) { return static_cast<TestMover*>(o); }
-TestPilot* pilotOf(MechWarrior* p) { return reinterpret_cast<TestPilot*>(p); }
 
 int32_t TestMover::calcHitLocation(GameObject* attacker, int32_t weapon, int32_t source, int32_t type) {
   log({9, ptr(this), ptr(attacker), uint32_t(weapon), uint32_t(source), uint32_t(type)});
@@ -121,6 +121,12 @@ int32_t TestMover::handleWeaponHit(_WeaponShotInfo* shot, int32_t multiplayer) {
 }
 }  // namespace
 
+// The team code's pilot targets from the pilots themselves (MechWarrior::getLastTarget), as the original's own call
+// does once the test stops standing in for it (test_mover's worlds: their movers call the port's directly).
+PROBE void probe_tm_real_last_target() {
+  teamHooks.lastTarget = [](MechWarrior* p) -> GameObject* { return p->getLastTarget(); };
+}
+
 PROBE void probe_tm_hooks() {
   tmLog.clear();
   teamHooks = TeamHooks{};
@@ -131,8 +137,11 @@ PROBE void probe_tm_hooks() {
     return nullptr;
   };
   teamHooks.challenger = [](GameObject* m) { return mover(m)->challenger; };
-  teamHooks.lastTarget = [](MechWarrior* p) { return pilotOf(p)->lastTarget; };
-  teamHooks.pilotState = [](MechWarrior* p) { return pilotOf(p)->state; };
+  teamHooks.lastTarget = [](MechWarrior* p) -> GameObject* {
+    auto it = pilotTargets.find(p);
+    return it != pilotTargets.end() ? it->second : nullptr;
+  };
+  teamHooks.pilotState = [](MechWarrior* p) { return p->field34; };
   teamHooks.disable = [](GameObject* m, int32_t reason) { log({1, ptr(m), uint32_t(reason)}); };
   teamHooks.scenarioPartCount = [](void*) { return uint32_t(tmScenarioObjects.size() - 1); };
   teamHooks.scenarioPartObject = [](void*, uint32_t part) { return tmScenarioObjects[part]; };
@@ -143,10 +152,6 @@ PROBE void probe_tm_hooks() {
   contactHooks.ecmSlot = [](GameObject* m) { return mover(m)->ecmSlot; };
   contactHooks.slotBroken = [](GameObject* m, uint8_t s) { return mover(m)->broken[s & 7]; };
   contactHooks.slotMasterId = [](GameObject* m, uint8_t s) { return mover(m)->masters[s & 7]; };
-  contactHooks.pilotSensorSkill = [](MechWarrior* p) { return pilotOf(p)->skill; };
-  contactHooks.radioMessage = [](MechWarrior* p, int32_t msg, int32_t arg) {
-    log({2, ptr(p), uint32_t(msg), uint32_t(arg)});
-  };
   groupHooks = MoverGroupHooks{};
   groupHooks.add = [](MoverGroup* g, GameObject* m) -> int32_t {
     log({3, ptr(g), ptr(m)});
@@ -204,11 +209,31 @@ PROBE void probe_tm_mover_hit(GameObject* o, int32_t answer) { mover(o)->hitAnsw
 PROBE uint32_t probe_tm_seed() { return crt::randSeed(); }
 PROBE void probe_tm_set_seed(uint32_t seed) { crt_srand(seed); }
 PROBE MechWarrior* probe_tm_pilot_new(int32_t skill, int32_t state) {
-  auto* p = new TestPilot;
-  p->skill = int8_t(skill), p->state = state;
-  return reinterpret_cast<MechWarrior*>(p);
+  auto* p = ::new MechWarrior;  // (the plain heap: the teams' tests have no systemHeap)
+  p->skills[2] = int8_t(skill), p->field34 = state;
+  return p;
 }
-PROBE void probe_tm_pilot_target(MechWarrior* p, GameObject* target) { pilotOf(p)->lastTarget = target; }
+PROBE void probe_tm_pilot_target(MechWarrior* p, GameObject* target) { pilotTargets[p] = target; }
+// A pilot that can speak (a scan's radioMessage): a radio (enabled, useSound 0: playMessage answers at once), its
+// vehicle a Mover with this local id (under home command when not negative), and the times it last said 0x17 and
+// 0x14 (+0x40, +0x4c). Its radio fields (+0x40 to +0x58) out as their bits.
+PROBE void probe_tm_pilot_radio(MechWarrior* p, int32_t localId, float said17, float said14) {
+  static std::map<MechWarrior*, Mover*> vehicles;
+  Mover*& v = vehicles[p];
+  if (v == nullptr) v = ::new Mover;
+  v->localMoverId = localId;
+  p->vehicle = v;
+  delete p->radio;
+  p->radio = new Radio;
+  p->radio->owner = p;
+  p->field40 = said17, p->field4c = said14;
+  useSound = 0;
+}
+PROBE void probe_tm_pilot_said(MechWarrior* p, uint32_t* out) {
+  std::memcpy(&out[0], &p->field40, 4), std::memcpy(&out[1], &p->field44, 4), std::memcpy(&out[2], &p->field48, 4);
+  std::memcpy(&out[3], &p->field4c, 4), std::memcpy(&out[4], &p->field50, 4), std::memcpy(&out[5], &p->field54, 4);
+  std::memcpy(&out[6], &p->field58, 4);
+}
 // The scenario's parts (from 1; entry 0 unused): each one's object and team.
 PROBE void probe_tm_scenario(int32_t n, GameObject* const* objects, const int8_t* teams) {
   tmScenarioObjects.assign(objects, objects + n + 1);

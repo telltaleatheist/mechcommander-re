@@ -11,6 +11,7 @@
 #include "Object/cmponent.h"
 #include "Object/gameobj.h"
 #include "Object/team.h"
+#include "Object/warrior.h"
 #include "gui/events.h"
 
 ContactHooks contactHooks;
@@ -385,7 +386,7 @@ void SensorSystem::setRange(float newRange) {
   targetTurn = -1;
   if (owner == nullptr || !isMover(owner) || owner->getPilot() == nullptr) return;
   float a = 1.0f, b = 1.0f;
-  const int8_t skill = contactHooks.pilotSensorSkill ? contactHooks.pilotSensorSkill(owner->getPilot()) : 0;
+  const int8_t skill = owner->getPilot()->skills[2];  // its sensor skill (+0x23)
   for (int32_t i = 0; i < 4; i++) {
     if (skill <= SensorSkillMoveRange[i]) {
       a = SensorSkillMoveFactor[i][0];
@@ -548,7 +549,7 @@ void SensorSystem::updateScan(int32_t forceScan) {
     calcTeamMultipliers();
     if (scanBattlefield() > 0 && isMover(owner)) {
       MechWarrior* pilot = owner->getPilot();
-      if (contactHooks.radioMessage) contactHooks.radioMessage(pilot, 0x14, 0);
+      if (pilot != nullptr) pilot->radioMessage(0x14, 0);  // FIX (A): no pilot, no radio (the original read through 0)
     }
     lastScanTime = events.scenarioTime;
     if (forceScan != 0) return;

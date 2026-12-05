@@ -468,3 +468,122 @@ TEST(warrior_vector_offset_endless_distance) {
   const vector_3d r = vectorOffset(from, to, 0);
   EXPECT(r.x > World::at(10, 14).x && r.x < World::at(10, 17).x);
 }
+
+// An order with no heap: the original's new called through address 0. The port's hands back none.
+TEST(warrior_order_new_without_a_heap) {
+  World world;
+  systemHeap = nullptr;
+  EXPECT(new TacticalOrder == nullptr);
+  systemHeap = &world.sys;
+  TacticalOrder* t = new TacticalOrder;
+  EXPECT(t != nullptr);
+  delete t;
+}
+
+namespace {
+// An order with room after it, to see that nothing past the order is written.
+struct OrderBox {
+  TacticalOrder t;
+  uint8_t after[0x200];
+  OrderBox() { std::memset(static_cast<void*>(this), 0xcd, sizeof *this); }
+  std::vector<uint8_t> image() const {
+    const auto* b = reinterpret_cast<const uint8_t*>(this);
+    return std::vector<uint8_t>(b, b + sizeof *this);
+  }
+};
+constexpr size_t TARGET_AT = 0x11c;
+}  // namespace
+
+// A way path of more than 15 points: past the fifteenth the original reports it, skips the sixteenth and writes the
+// rest on, 12 bytes and a run flag each, over the order's later fields, the target and past the order. The port's
+// keeps each store before the target (+0x11c), as the original's, and drops the rest.
+TEST(warrior_order_way_path_past_fifteen) {
+  World world;
+  auto* box = ::new OrderBox;
+  std::vector<LocationNode> nodes(40);
+  for (size_t i = 0; i < nodes.size(); i++) {
+    nodes[i].location = vector_3d{float(i) + 0.5f, float(i) + 0.25f, float(i) + 0.125f};
+    nodes[i].run = int32_t(i & 1);
+    nodes[i].next = i + 1 < nodes.size() ? &nodes[i + 1] : nullptr;
+  }
+  const auto before = box->image();
+  box->t.initWayPath(&nodes[0]);
+  EXPECT(reports.find("Way Path Too Long") != std::string::npos);
+  EXPECT(box->t.field1c == 40 && box->t.wayPoints[14].x == 14.5f && box->t.fieldd9[0] == 1);
+  float f;
+  std::memcpy(&f, &box->t.attackRange, 4);
+  EXPECT(f == 18.25f);  // (the nineteenth point's y: 0x24 + 12 * 18 + 4; the run flags end at 0xd8 + 39)
+  EXPECT(box->t.field110.y == 20.5f && box->t.field110.z == 20.25f);  // (the twenty-first's, up to the target)
+  const auto after = box->image();
+  EXPECT(within(changed(before, after), 0, TARGET_AT));
+
+  // addWayPoint at 15 and on: reported, and stored up to the target.
+  reports.clear();
+  box->t.field1c = 15;
+  box->t.addWayPoint(vector_3d{1.0f, 2.0f, 3.0f}, 1);
+  EXPECT(reports.find("too many") != std::string::npos && box->t.field1c == 16);
+  EXPECT(box->t.fieldd8 == 0 && box->t.fieldd9[2] == 0x3f);  // (the point over the first flags: 1.0f is 0000803f)
+  EXPECT(box->t.fieldd9[0xe] == 1);                          // (its own run flag at 0xd8 + 15)
+  for (int32_t n : {20, 21, 100, -40}) {
+    box->t.field1c = n;
+    const auto b = box->image();
+    box->t.addWayPoint(vector_3d{7.0f, 8.0f, 9.0f}, 0xab);
+    EXPECT(box->t.field1c == n + 1);
+    EXPECT(within(changed(b, box->image()), 0, TARGET_AT));
+  }
+  ::operator delete(static_cast<void*>(box));
+}
+
+// An object order packed with no target: the original read the target's class through address 0. The port's
+// packs no target (0), the order's word as the original's.
+TEST(warrior_order_pack_without_a_target) {
+  World world;
+  for (int32_t code : {3, 5, 0x10, 0x15, 0x16, 0x17}) {
+    TacticalOrder t;
+    t.init();
+    t.code = code;
+    t.target = nullptr;
+    t.pack(nullptr, nullptr);
+    EXPECT((t.field130 & 0x1f) == code);
+    EXPECT((uint32_t(t.field134) >> 9) == 0 && (t.field134 & 7) == 4);  // (no target; the range 0, plus 4)
+  }
+}
+
+// handleAlarm with no vehicle: the original asserts, then calls through address 0. The port's handles nothing.
+TEST(warrior_alarm_without_a_vehicle) {
+  World world;
+  Pilot p;
+  p.w->vehicle = nullptr;
+  const auto before = p.image();
+  EXPECT(p.w->handleAlarm(6, 0) == 0);
+  EXPECT(reports.find("bad vehicle for pilot") != std::string::npos);
+  EXPECT(changed(before, p.image()).empty());
+}
+
+// The unit knocked out with no unit, no second path and no path manager: the original asserts, ejects through
+// address 0, empties the missing path through 0 and leaves the path manager's queue through 0. The port's asserts,
+// empties the path it has and keeps both, and leaves the request as it is.
+TEST(warrior_incapacitated_without_a_vehicle_path_or_manager) {
+  World world;
+  Pilot p;
+  p.walk(3);
+  p.w->moveOrders.movePath[1] = nullptr;
+  _PathQueueRec waiting;
+  waiting.pilot = p.w;
+  p.w->queuedRequest = &waiting;
+  EXPECT(p.w->handleOwnVehicleIncapacitation(0) == 0);
+  EXPECT(reports.find("pilot has no vehicle") != std::string::npos);
+  EXPECT(p.paths[0]->numSteps == 0 && p.w->moveOrders.movePath[0] == p.paths[0]);
+  EXPECT(p.w->moveOrders.movePath[1] == nullptr && p.w->queuedRequest == &waiting);
+
+  // clearCurTacOrder, taking up the order below, likewise.
+  reports.clear();
+  p.walk(3);
+  EXPECT(p.paths[0]->numSteps == 3);
+  p.w->clearCurTacOrder(1, 0);
+  EXPECT(reports.find("bad warrior path") != std::string::npos);
+  EXPECT(p.paths[0]->numSteps == 0 && p.w->moveOrders.movePath[0] == p.paths[0]);
+  EXPECT(p.w->moveOrders.movePath[1] == nullptr && p.w->queuedRequest == &waiting);
+  p.w->queuedRequest = nullptr;
+  p.w->moveOrders.movePath[1] = p.paths[1];
+}

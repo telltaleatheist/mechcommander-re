@@ -579,3 +579,34 @@ TEST(teams_artillery_commanders_and_sensors_with_none) {
   innerSphereTeam = nullptr;
   art.objectType = nullptr;
 }
+
+// A unit with no pilot whose scan finds something: the original has its pilot radio the contact, reading through
+// address 0. The port's says nothing; the contact is still taken.
+TEST(teams_scan_by_a_unit_with_no_pilot) {
+  World world;
+  const int32_t savedSuccess = SensorAutomaticSuccess;
+  SensorAutomaticSuccess = 1;
+  contactHooks.sensorSlot = [](GameObject*) -> uint8_t { return 0; };
+  PotentialContactManager* m = world.contacts(8);
+  potentialContactManager = m;
+  Team mine, theirs;
+  Unit* owner = world.unit(2, 1);
+  owner->alignment = 0, owner->team = &mine;
+  Unit* other = world.unit(2, 2, 50.0f);
+  other->team = &theirs;
+  _PotentialContact* c = m->add(0, other, 0);
+  EXPECT(c != nullptr && m->lists[0] == c);
+  SensorSystem* s = world.sensor();
+  s->owner = owner, s->team = &mine;
+  s->teamIndex = 0, s->teamSlot = 0, s->id = 0;
+  s->setRange(100.0f);
+  events.scenarioTime = 120.0f;
+  s->updateScan(1);
+  EXPECT(s->numContacts == 1 && c->sensorIndex[0] == 0 && s->totalContacts == 1);
+  EXPECT(s->lastScanTime == 120.0f);
+  s->clearSensorContacts();
+  potentialContactManager = nullptr;
+  m->destroy();
+  delete m;
+  SensorAutomaticSuccess = savedSuccess;
+}

@@ -1304,3 +1304,21 @@ the squares mechs stand on there.
   setup.
 - In a network game, the first camera's view can print the session's statistics at a fixed spot near its top
   left, when the game's profile display is set to its second mode.
+
+## Pilots' orders, alarms and radio (MC1-98)
+
+- A pilot keeps three standing orders: a general one, the player's, and one its alarms give it. When the order it is
+  carrying out is dropped, it falls back to the next one down: the alarm's to the player's, the player's to the
+  general one. Falling back from the general order itself carries out an empty order.
+- An order to an alarm's standing place is only taken if it is at least as urgent as the one already there.
+- Orders sent over the network are squeezed into two numbers. A target is sent as its map cell, its place in the
+  unit roster, or its part number split into the map's blocks.
+- A pilot's rank comes from the average of its four skills: under 60 is the first rank, under 75 the second, under
+  85 the third, under 999 the fourth. A pilot whose average is 999 or more keeps whatever rank it had.
+- Pilots don't chatter: "contact" is said at most every 15 seconds and another common report at most every 20, two
+  messages only ever once, and many others not twice within 10 seconds. Only the player's own units speak; in a
+  network game the server passes the other players' units' messages on to them.
+- A pilot whose unit is crippled ejects only for some causes (three of them; which events they are is still to be
+  traced). Either way it drops its orders and lets go of its target.
+- A target is let go once it is destroyed, disabled (unless the order said to keep at it) or turns out to be on the
+  pilot's own side; letting go ends the attack order.

@@ -532,7 +532,7 @@ int32_t Mover::setTeam(Team* newTeam) {
 int32_t Mover::setGroup(MoverGroup* newGroup) {
   group = newGroup;
   if (newGroup != nullptr && pilot != nullptr) {
-    if (warriorHooks.clearCurTacOrder) warriorHooks.clearCurTacOrder(pilot, 0, 0);
+    pilot->clearCurTacOrder(0, 0);
     pilot->field1e3c[0] = 0;
   }
   return 0;
@@ -565,7 +565,7 @@ GameObject* Mover::getPoint() {
 // location destroyed (status 2). docs/movers.md, "Disabled".
 void Mover::disable(int32_t cause) {
   if (isDisabled()) return;
-  if (pilot != nullptr && warriorHooks.handleAlarm) warriorHooks.handleAlarm(pilot, 6, cause);
+  if (pilot != nullptr) pilot->handleAlarm(6, uint32_t(cause));
   status = 1;
   disableThisFrame = 1;
   // FIX (A): no home team (the original reads its id through null): every mover counts as an enemy.
@@ -1091,7 +1091,7 @@ int32_t Mover::calcMoveGoal(GameObject* target, vector_3d goal, int32_t, int32_t
     for (int32_t i = 0; i < n && i < MAX_MOVERGROUP_COUNT; i++) {  // FIX (A): the list holds 12
       if (mates[i] == this) break;
       MechWarrior* p = mates[i]->getPilot();
-      if (p != nullptr && warriorHooks.getLastTarget) warriorHooks.getLastTarget(p);
+      if (p != nullptr) p->getLastTarget();
     }
   }
   // The first of the 20 with a line of fire to the goal (the target out of the way), else the 20th.
@@ -1131,7 +1131,7 @@ void pathJump(Mover* m, int32_t& jumpCost, int32_t& offsets) {
   if (home == 0 && events.MPlayer == nullptr) m->getJumpRange(&offsets, &jumpCost);
   if (m->objectClass != 4) return;
   GameObject* target =
-      m->pilot != nullptr && warriorHooks.getLastTarget ? warriorHooks.getLastTarget(m->pilot) : nullptr;
+      m->pilot != nullptr ? m->pilot->getLastTarget() : nullptr;
   if (target != nullptr && m->distanceFrom(target->getPosition()) < ElementalTargetNoJumpDistance) {
     jumpCost = 0, offsets = 8;
     return;

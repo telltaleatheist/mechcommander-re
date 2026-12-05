@@ -16,29 +16,47 @@ follow.
 | Helpers | `vectorOffset` `0x006a55a0` |
 | The pilots' list | `MechWarriorManager::init` `0x006ab610`, `set` `0x006ab660`, `get` `0x006ab680`, `destroy` `0x006ab560` |
 
-### The TacticalOrder subset (part 2: don't port these again)
+### The TacticalOrder subset
 
-A `TacticalOrder` (0x138 bytes, `warrior.h`; its 15 way points at +0x24) is part 2's. The pilot holds several
-(its current, last and three queued orders), so part 1 ported only what the pilot's own functions need:
+A `TacticalOrder` (0x138 bytes, `warrior.h`; its 15 way points at +0x24) is an order the pilot holds: three of them
+(general, the player's, the alarm's: `tacOrder[3]`), the last one and the current one. Part 1 ported what the pilot's
+movement needs: `init` `0x006c54e0`, `init(origin, code, unitOrder)` `0x006c5510`, `getWayPoint` `0x006c5650`,
+`setWayPoint` `0x006c5690` (FIX (A): an index outside the 15 reads the origin and writes nothing), `isMoveOrder`
+`0x006c5780`, `isWayPathOrder` `0x006c57a0`, `destroy` `0x006c7a30`, the copy constructor `0x00602ea0`.
 
-- `init` `0x006c54e0` and `init(origin, code, unitOrder)` `0x006c5510`;
-- `getWayPoint` `0x006c5650` and `setWayPoint` `0x006c5690` (FIX (A): an index outside the 15 reads the origin and
-  writes nothing);
-- `isMoveOrder` `0x006c5780` and `isWayPathOrder` `0x006c57a0`;
-- `destroy` `0x006c7a30`;
-- the copy constructor `0x00602ea0`.
+Part 2a (MC1-98) ported the rest but `execute`, `status` and `DoRefit` (2c): `operator new` `0x006c54a0` (a 0x138-byte
+block in `systemHeap`; FIX (A): none with no heap), `operator delete` `0x006c54c0`, `operator=` `0x006a6b50` (every
+field but the pad at +0x12a), `initWayPath` `0x006c55e0`, `addWayPoint` `0x006c56c0`, `getRamTarget` `0x006c5720`,
+`getJumpTarget` `0x006c5740`, `isGroupOrder` `0x006c5750`, `isCombatOrder` `0x006c5760`, `isJumpOrder` `0x006c57c0`,
+`setId` `0x006c57e0` (the pilot's next id, 1 to 255 and round), `getParamData` `0x006c5830`, `pack` `0x006c59a0`,
+`unpack` `0x006c5c50`, `setGroupFlag` `0x006c5f60`, `getGroup` `0x006c5fa0`.
 
-The rest of `TacticalOrder` is still to port, in part 2.
+## What part 2a ported
+
+| What | Functions |
+|---|---|
+| The queue | `enableTacOrderQueue` `0x006a25a0`, `peekQueuedTacOrder` `0x006a27f0`, `clearTacOrderQueue` `0x006a2890` |
+| The orders | `clearCurTacOrder` `0x006a66e0`, `setGeneralTacOrder` `0x006a6ed0`, `setAlarmTacOrder` `0x006a7160` |
+| The alarms | `triggerAlarm` `0x006a72c0`, `handleAlarm` `0x006a7310`, `getAlarmTriggers` `0x006a7410`, `clearAlarm` `0x006a7440` |
+| The unit's fate | `handleOwnVehicleIncapacitation` `0x006aada0`, `handleOwnVehicleDestruction` `0x006aae60`, `handleOwnVehicleWithdrawn` `0x006aae90` |
+| The target | `getLastTarget` `0x006a3180`, `setLastTarget` `0x006a3240`, `clearAttackOrders` `0x006a3350`, `_AttackOrders::init` `0x006a2250` |
+| Rank and radio | `calcRank` `0x006ab190`, `radioMessage` `0x006a2280` |
+
+`getAlarmTriggers` wasn't in the story's list; `handleAlarm`'s brain functions read it, so it came along (34 bytes).
 
 ## Calls still to come (`warriorHooks`, `warrior.h`)
 
-The pilot's calls into parts 2 and 3 are hooks, unset doing nothing (0, or "none queued"):
-`enableTacOrderQueue` `0x006a25a0`, `clearAlarm` `0x006a7440`, `calcRank` `0x006ab190`, `_AttackOrders::init`
-`0x006a2250`, `orderPowerUp` `0x006a9610`, `clearCurTacOrder` `0x006a66e0`, `handleAlarm` `0x006a7310`,
-`triggerAlarm` `0x006a72c0`, `getLastTarget` `0x006a3180`, `peekQueuedTacOrder` `0x006a27f0`, `setAlarmTacOrder`
-`0x006a7160`, `radioMessage` `0x006a2280`. Mover's calls into the pilot go straight to the port where the function is
-ported (`setTeam`, `setVehicle`, `pausePath`, `onHomeTeam`, the fields), and through these hooks otherwise.
-`contactHooks.pilotSensorSkill` and `radioMessage` in the contact code are left for part 2.
+The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
+
+- `orderPowerUp` `0x006a9610` (part 2b, MC1-99);
+- `executeTacOrder`, `TacticalOrder::execute` `0x006c6030` (part 2c, MC1-100): `clearCurTacOrder` carries out the
+  order below through it, and radios the message it hands back;
+- the network game (`MPlayer` `0x007a9e2c`): `isMultiplayer`, `isServer`, `rosterMover` (its +0x64 table, for
+  `unpack`), `commanderMover` (its +0xc4 table, for `getGroup`);
+- `addRadioChunk`, `Mover::addRadioChunk` `0x00687bb0`: the server sends a radio message on to the others.
+
+Mover's and the contact code's calls into the pilot (`clearCurTacOrder`, `handleAlarm`, `getLastTarget`, the sensor
+skill, `radioMessage`) now go straight to the port.
 
 ### Swapped by MC1-72
 
@@ -118,6 +136,89 @@ The same single-flag compares are kept in two more places:
   must. The first of these can't change the answer on its own: a NaN length comes from a NaN step, which the
   second answers with `from` either way.
 
+## Tactical orders
+
+`clearCurTacOrder(set)` drops the current order. With `set` 0 the pilot stops: its move orders cleared and alarm 15
+raised (cause -14). With `set` 1 it takes up the order below the one it was following (the alarm's falls to the
+player's, the player's to the general one) and carries it out; a fight's order going counts one fewer pilot in combat
+(`numWarriorsInCombat`, which the original asserts never goes below 0). Quirk (kept): following the general order, the
+pilot "takes up" a blank order, not the general one. The paths it follows are kept and their steps dropped, its path
+manager's request removed.
+
+`setGeneralTacOrder` stores the general order; `setAlarmTacOrder` stores the alarm's only at the priority it holds
+(+0xd70) or above.
+
+The queue: `TacOrderQueue` (`0x007e4960`, 2000 places of 24 bytes: an id, a point, `pack`'s two words) is shared;
+each pilot that asks (`enableTacOrderQueue`) gets 16 places from `TacOrderQueuePos`, none once fewer than 16 are left.
+`peekQueuedTacOrder` unpacks the first into an order: 1 with no queue, 2 with nothing queued, else 0.
+
+`getParamData` gives the brain an order as numbers: its time, then its code, origin, whether it's a unit's order, its
+target's part id, the target's class, 0, +0x124; a move (2, 10) adds its run flag, +0xec and the first way point
+(truncated, `_ftol`), a code 3 order its run flag, +0xec and +0xe8, an attack (0x10) adds the run flag, +0xf8, its kind,
+range, +0x104 and two flags.
+
+## Packing an order
+
+`pack` writes an order as two words for the network (+0x130, +0x134); `unpack` reads them back. Word 1, from the low
+bit: the code (5 bits; an "object or place" order, 0xa, with no target is sent as 0x1f), the origin (2), the unit
+flag (1), the group's 12 bits, the point's index (4), +0xf8 (2), the attack kind (2), then +0x104 + 2 in the top 4.
+Word 2: the attack range + 4 (3 bits), five flags, the run flag, then the target, shifted up one: a place is its
+cell (row << 10 | column), a unit its roster index << 2, a building or other object its part id split into the map's
+blocks with a type in the low 2 bits. Which the code takes is the original's jump table (`0x006c5f28`): a place for
+2 and 4; an object for 3, 5, 0x10, 0x15 to 0x17; either for 0xa; 0x11's point (+0x110, its height from the ground when
+unpacked); nothing for the rest. FIX (A): `pack` of an object order with no target sends none (the original read the
+null's class). The unpacked shifts are arithmetic, as the original's. `getGroup` lists the commander's movers whose
+bits are set (in a network game only); a point index of 15 is none.
+
+## Way points past the fifteenth
+
+`initWayPath` with a longer list reports it (Fatal, " Way Path Too Long "), skips the sixteenth and goes on writing
+the 17th on, 12 bytes each, past the 15 places. `addWayPoint` at 15 reports it and writes the sixteenth anyway. The
+original's writes run over the run flags, the target and the order's later fields, then past the order. The port
+keeps each store that lands before the target (+0x11c), a word at a time as the original writes them, where its
+fields sit where the original's do; FIX (A): from the target on, nothing (a way point's bits taken as a pointer
+would only crash; `tests/test_warrior_bounds.cpp`).
+
+## Alarms
+
+A pilot has 17 alarms (+0xa84, 0x2c each), numbered by their callers: 6 the unit incapacitated, 7 destroyed, 8
+withdrawn, 15 a move that can't go on (the cause its error, such as -11 a door shut, -13 no way there, -14 stopped). Each
+keeps the first 10 causes in a round (`triggerAlarm`, -1 once full); `getAlarmTriggers` copies them out and
+`clearAlarm` empties them. `handleAlarm` lets an awake pilot handle its unit's fate first (6: the pilot ejects when
+the cause is 0, 1 or 0x42, its orders dropped and its target let go; 8: the pilot marks itself withdrawn, +0x34 = 2),
+then runs the brain's function for the alarm (+0x388's table) with the ABL's globals set, except on a network game's
+clients. `CurAlarm` stays set after, as in the original. FIX (A): with no vehicle it handles nothing (the original
+asserted, then called through 0).
+
+`calcMovePath`'s -13 gives the pilot an alarm order to move to the goal (`setAlarmTacOrder`, priority 255) and raises
+alarm 15. The -11 case (a door shut) raises it with the error read back from `LastMoveCalcErr`, as the original does. The original's order is a local
+only partly set by its two `init`s: way points 2 to 15, their run flags, the pad and `pack`'s words held the stack's
+old bytes and were copied into the pilot's alarm order. FIX (A): the port's are zeros (nothing reads them before the
+order is set again; the test carries the original's over).
+
+## The target
+
+`setLastTarget` counts the pilot's unit as one of its target's attackers (and one fewer of the old one's) when the
+unit is the player's (`localMoverId` 0 or more), and notes whether the target was on the pilot's side.
+`getLastTarget` lets the target go when it is destroyed, disabled (unless told to keep it) or on the pilot's side
+(unless it was when set); letting go ends a fight's order (`clearCurTacOrder(1)`).
+
+## Rank
+
+`calcRank`: the four skills' weighted mean (`SkillWeightings`, all 1) against `WarriorRankScale` (60, 75, 85, 999):
+the first step the mean is under. Quirk (kept): a mean at or over 999 leaves the rank as it was; a NaN one (weights
+all 0) is rank 0.
+
+## The radio
+
+`radioMessage(message, send)` plays the pilot's message (`Radio::playMessage`) when the player commands its unit, the
+pilot is well (+0x34 0), the game has started and there is a radio. On the other side's units, a network game's
+server sends it on instead (`addRadioChunk`, with `send` set). 0x14 (a contact) is said at most every 15 seconds, 0x17
+every 20, 0x22 and 0x23 once. Messages 11 to 13, 15, 17 to 25 and 28 to 37 (and the negative ones, past the table's
+unsigned test) aren't said again within 10 seconds of the same one. The original also prints "Radio Message %d" into
+a buffer nothing reads. A unit with no pilot whose sensors find something radios nothing (FIX (A): the original's
+`updateScan` called through 0).
+
 ## The pilots' list
 
 `MechWarriorManager` keeps the pilots by index. The original's list (in `systemHeap`, 4-byte entries) holds each
@@ -149,4 +250,16 @@ Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` 
 - `tests/differential/test_move.py` and `test_movemap.py`: the path manager with real pilots. `diff_move`'s units are
   stand-ins with no vehicle, so its pilots never reach `calcMovePath` (the original's is stubbed to fail if they do);
   `diff_mover_paths` covers it.
-- `tests/test_warrior_bounds.cpp`: the FIX (A) cases.
+- Part 2a's functions in `test_mover_paths`: each of `TacticalOrder`'s ported functions on the pilot's five orders,
+  with their fields at random (the codes `getParamData` and `pack` read more of weighted up), and the queue, alarm,
+  target, rank and radio calls, compared field by field. `calcMovePath`'s -11 and -13 run the real `triggerAlarm`
+  and `setAlarmTacOrder` on both sides. `handleAlarm` runs with no brain function set: its ABL call isn't covered
+  until the brains are ported.
+- `test_mover.py`'s units get the real `handleAlarm` and `getLastTarget`. Disabling a unit whose pilot has no
+  vehicle is skipped there: the original's `handleAlarm` calls through address 0 (the bounds test covers it).
+- `test_teams.py`'s units have real pilots, so a scan's report is the real `radioMessage`. Most pilots get a radio,
+  a vehicle (its local id: under home command or not) and the times they last spoke (around 15 and 20 seconds ago),
+  and what each last said (+0x40 to +0x58) is compared after every step. A unit with no pilot whose
+  scan finds something radios through address 0 in the original; the harness stubs that one call (only with no
+  pilot) and the port says nothing.
+- `tests/test_warrior_bounds.cpp` and `tests/test_teams_bounds.cpp`: the FIX (A) cases.

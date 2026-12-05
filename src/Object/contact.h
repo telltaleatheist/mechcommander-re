@@ -12,7 +12,7 @@ class GameObject;
 class SortList;
 class Team;
 
-// The parts of the movers and their pilots the sensors read, which later stories port: hooks until then. FIX (A):
+// The parts of the movers the sensors read, which later stories port: hooks until then. FIX (A):
 // the original reads the mover's fields and calls its own virtual functions (past GameObject's) directly. Unset,
 // each answers as a mover with no sensor, no ECM and an untrained pilot would.
 struct ContactHooks {
@@ -25,10 +25,6 @@ struct ContactHooks {
   uint8_t (*ecmSlot)(GameObject* mover) = nullptr;
   int32_t (*slotBroken)(GameObject* mover, uint8_t slot) = nullptr;
   uint8_t (*slotMasterId)(GameObject* mover, uint8_t slot) = nullptr;
-  // The pilot's (getPilot) sensor skill, its byte +0x23. Unset: 0.
-  int8_t (*pilotSensorSkill)(class MechWarrior* pilot) = nullptr;
-  // MechWarrior::radioMessage (the pilot's "contact" call, 0x14).
-  void (*radioMessage)(class MechWarrior* pilot, int32_t message, int32_t arg) = nullptr;
 };
 extern ContactHooks contactHooks;
 

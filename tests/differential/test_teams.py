@@ -7,18 +7,20 @@ On a mission's map (Achilles, loaded on both sides as test_terrain.py loads it: 
 visible bits), each world: three teams (the Inner Sphere's, the Clans', the allies' or none), units with random
 fields at points on the map (the original's BigGameObjects with a mover's vtable past BigGameObject's: its pilot,
 its sensor's range band, the hit and damage calls, shutting down; its inventory's sensor and ECM, its group and
-local id in its fields; the port's a BigGameObject with the same parts), pilots, a scenario's parts for the
-rosters, the real contact manager (64 records) and sensor manager. Then random steps: contacts made, moved and let
-go through the units' own setPotentialContact, every contact's status for the teams, the teams' functions, the
-sensors' (handed out, given owners and teams, ranges set, scans), the world changed (the turn and clock, the units'
-fields and places, the pilots, what the teams see). After each, compared: the answer, the teams' 0x818 bytes, the
-live sensors' 0x1ec bytes, the manager's records, the managers' fields, the units' fields and local ids, what each
-side asked of the world (shut down, hit, damaged, radioed) in order, the statics (numSensors, the sort lists,
-inContact) and the random seed; systemHeap and objectCache byte for byte every few steps (the objects the port
-keeps beside their blocks left out: compared field by field; the tables' slack past their counts, and the sort
-lists' values within 1e-5, as getContacts' distances differ by an ulp between the x87 and the port). Fatal reports
-compared where the original stops. Last the commanders: made, their groups set (the groups' calls compared), local
-ids, strikes with and without the tactical map, each deleted at its round's end on both sides.
+local id in its fields; the port's a BigGameObject with the same parts), pilots (real MechWarriors; most with a
+radio, a vehicle under home command or not and the times they last spoke, so a scan's radioMessage speaks or waits),
+a scenario's parts for the rosters, the real contact manager (64 records) and sensor manager. Then random steps:
+contacts made, moved and let go through the units' own setPotentialContact, every contact's status for the teams,
+the teams' functions, the sensors' (handed out, given owners and teams, ranges set, scans), the world changed (the
+turn and clock, the units' fields and places, the pilots, what the teams see). After each, compared: the answer, the
+teams' 0x818 bytes, the live sensors' 0x1ec bytes, the manager's records, the managers' fields, the units' fields
+and local ids, what each side asked of the world (shut down, hit, damaged) in order, the statics (numSensors, the
+sort lists, inContact), the random seed and what each pilot last said (+0x40 to +0x58); systemHeap and objectCache
+byte for byte every few steps (the objects the port keeps beside their blocks left out: compared field by field; the
+tables' slack past their counts, and the sort lists' values within 1e-5, as getContacts' distances differ by an ulp
+between the x87 and the port). Fatal reports compared where the original stops. Last the commanders: made, their
+groups set (the groups' calls compared), local ids, strikes with and without the tactical map, each deleted at its
+round's end on both sides.
 
 Single player only: in a network game _WeaponShotInfo::init reads MPlayer's fields, which nothing here stands in for.
 Some units carry ECM (components 0x26 and 0x2a) and stand near the points the ECM steps ask about. The original's
@@ -69,6 +71,7 @@ CMD_STRIKES = (0x00658590, 0x006585c0, 0x006585f0, 0x00658620)  # small, large, 
 GROUP_ADD, GROUP_REMOVE, GROUP_DISBAND, GROUP_SET_POINT, GROUP_ADD_GUI = (
     0x00667720, 0x00667770, 0x00667820, 0x00667870, 0x00667a10)
 GET_MOVER, GET_CHALLENGER, GET_LAST_TARGET, RADIO = 0x00684880, 0x00688060, 0x006a3180, 0x006a2280
+USE_SOUND = 0x007a5460
 ATEXIT = 0x007619c8  # the CRT's, which calcEscapeVector's static tables register with on first use
 LASTING, LASTING_SIZE = 0x16000000, 0x100000  # the original's operator new (test_teams.py's own, past terrain.py's room)
 # Globals.
@@ -88,12 +91,13 @@ I32, U32, U64, F, P, S = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint64, ctype
 PU64, PU8, PI32, PF, PP = (ctypes.POINTER(U64), ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(I32),
                           ctypes.POINTER(F), ctypes.POINTER(P))
 SIGNATURES = {
-    'probe_tm_hooks': ([], None), 'probe_tm_unhook': ([], None), 'probe_tm_log': ([PU64, I32], I32),
+    'probe_tm_hooks': ([], None), 'probe_tm_real_last_target': ([], None), 'probe_tm_unhook': ([], None), 'probe_tm_log': ([PU64, I32], I32),
     'probe_tm_mover_new': ([U32], P),
     'probe_tm_mover_set': ([P, P, I32, I32, I32, PU8, PI32, P, P], None),
     'probe_tm_movers_reset': ([], None), 'probe_tm_mover_local_id': ([P], I32), 'probe_tm_mover_hit': ([P, I32], None),
     'probe_tm_seed': ([], U32), 'probe_tm_set_seed': ([U32], None),
     'probe_tm_pilot_new': ([I32, I32], P), 'probe_tm_pilot_target': ([P, P], None),
+    'probe_tm_pilot_radio': ([P, I32, F, F], None), 'probe_tm_pilot_said': ([P, ctypes.POINTER(U32)], None),
     'probe_tm_scenario': ([I32, PP, ctypes.POINTER(ctypes.c_int8)], None),
     'probe_tm_components': ([I32, PF, PF], None), 'probe_tm_world': ([I32, F, I32], None),
     'probe_tm_teams': ([P, P, P, P, P, P, P], None), 'probe_tm_statics': ([PI32], None),
@@ -145,7 +149,10 @@ class Teams(Objects):
         o.stub_function(GET_MOVER, self.mover_from_part)
         o.stub_function(GET_CHALLENGER, lambda o: self.challenger.get(o.ecx, 0))
         o.stub_function(GET_LAST_TARGET, lambda o: self.last_target.get(o.ecx, 0))
-        o.stub_function(RADIO, lambda o: self.tlog.append((2, o.ecx, o.arg(0), o.arg(1))), 8)
+        # (a unit with no pilot whose scan finds something: the original radios through address 0; FIX (A): the
+        # port's says nothing)
+        o.stub_function(RADIO, lambda o: None, 8, when=lambda o: o.ecx == 0)
+        o.u32(USE_SOUND, 0)  # (a radio's playMessage answers at once: probe_tm_pilot_radio sets the port's)
         o.stub_function(GROUP_ADD, lambda o: self.tlog.append((3, o.ecx, o.arg(0))) and 0, 4)
         o.stub_function(GROUP_REMOVE, lambda o: self.tlog.append((4, o.ecx, o.arg(0))) and 0, 4)
         o.stub_function(GROUP_DISBAND, lambda o: self.tlog.append((5, o.ecx)))
@@ -252,8 +259,6 @@ class Teams(Objects):
             k = e[0]
             if k == 1:
                 conv.append((1, self.name(e[1]), e[2]))
-            elif k == 2:
-                conv.append((2, self.name(e[1]), e[2], e[3]))
             elif k in (3, 4, 6):
                 conv.append((k, self.name(e[1]), self.name(e[2])))
             elif k == 5:
@@ -292,12 +297,40 @@ class Teams(Objects):
 
     def new_pilot(self, rng):
         skill, state = rng.choice((rng.randrange(-20, 100), 45, 46, 59, 60, 69, 70, 80, 81)), rng.choice((0, 0, 1, 2, 3))
-        a = self.o.alloc(0x40)
-        self.o.write(a, bytes(0x40))
+        a = self.o.alloc(0x1e5c)  # a whole MechWarrior: no radio (+0x1e4c) until pilot_radio gives it one
+        self.o.write(a, bytes(0x1e5c))
         self.o.write(a + 0x23, struct.pack('<b', skill))
         self.o.u32(a + 0x34, state)
         self.pair(a, self.probe.probe_tm_pilot_new(skill, state))
         return a
+
+    def pilot_radio(self, rng, a):
+        """A radio for the pilot and a vehicle under home command or not (its local id), and the times it last
+        said 0x17 and 0x14 (+0x40, +0x4c: around 20 and 15 seconds ago), on both sides: a scan's radioMessage."""
+        o = self.o
+        local = rng.choice((0, 0, 3, -1))
+        now = self.clock
+        t = lambda: f32(rng.choice((-100.0, 0.0, now - 14.5, now - 15.0, now - 15.5, now - 19.5, now - 20.0,
+                                    now - 20.5)))
+        said17, said14 = t(), t()
+        v = o.alloc(0x200)  # (the vehicle's +0x1d8: its local mover id, all underHomeCommand reads)
+        o.write(v, bytes(0x200))
+        o.u32(v + 0x1d8, local & 0xffffffff)
+        r = o.alloc(0x10)  # (Radio: no .PAK, owned by the pilot, enabled)
+        o.write(r, struct.pack('<4I', 0, a, 0, 1))
+        o.u32(a + 0x64, v)
+        o.u32(a + 0x1e4c, r)
+        o.write(a + 0x40, struct.pack('<f', said17))
+        o.write(a + 0x4c, struct.pack('<f', said14))
+        self.probe.probe_tm_pilot_radio(self.o2p[a], local, said17, said14)
+
+    def compare_pilots(self, what):
+        """What each pilot last said (+0x40 to +0x58: the times and once flags, the message, the radio's answer)."""
+        out = (U32 * 7)()
+        for a in getattr(self, 'teams_pilots', ()):
+            self.probe.probe_tm_pilot_said(self.o2p[a], out)
+            orig = struct.unpack('<7I', self.o.read(a + 0x40, 28))
+            self.check(f'{what}: pilot {a:#x}\'s radio fields', [hex(x) for x in orig], [hex(x) for x in out])
 
     def new_mover(self):
         o = self.o
@@ -456,6 +489,7 @@ class Teams(Objects):
         for m in self.movers[self.first_mover:]:
             self.compare_image(m, f'{what}: unit {m:#x}')
         self.contacts.compare(what)
+        self.compare_pilots(what)
         self.compare_tlog(what)
         self.compare_statics(what)
         if self.asserts:
@@ -552,6 +586,7 @@ class Teams(Objects):
             self.teams.append(new_team(self, tid, alignment, rng.choice((4, 8, 16, 30))))
         self.set_teams(allied)
         self.pilots = [self.new_pilot(rng) for _ in range(6)]
+        self.teams_pilots = list(self.pilots)  # (compare_pilots': the tests built on this one have pilots of their own)
         self.first_mover = len(self.movers)
         p.probe_tm_movers_reset()
         count = rng.randrange(6, 28)
@@ -566,6 +601,9 @@ class Teams(Objects):
             self.last_target[pilot] = t
             p.probe_tm_pilot_target(self.o2p[pilot], self.o2p[t] or None)
         self.turn, self.clock = rng.randrange(0, 5), f32(rng.uniform(0, 10))
+        for pilot in self.pilots:
+            if rng.random() < 0.6:
+                self.pilot_radio(rng, pilot)
         self.mp = 0  # (a network game: _WeaponShotInfo::init reads MPlayer's fields, which no test stands in for)
         self.seed = rng.randrange(1 << 31)
         self.set_world()

@@ -1,4 +1,5 @@
-// object\warrior: a unit's pilot, part 1 (MC1-96): made, set in its unit, and its movement. docs/pilots.md.
+// object\warrior: a unit's pilot. Part 1 (MC1-96): made, set in its unit, and its movement. Part 2a (MC1-98): its
+// order queue, alarms, last target, rank and radio, and the tactical order. docs/pilots.md.
 #include "Object/warrior.h"
 
 #include <cmath>
@@ -20,8 +21,10 @@
 #include "Object/team.h"
 #include "Sound/radio.h"
 #include "Terrain/terrain.h"
+#include "abl/ablgame.h"
 #include "abl/ablgen.h"
 #include "ai/move.h"
+#include "crt/assert.h"
 #include "crt/ftol.h"
 #include "gui/events.h"
 
@@ -38,6 +41,11 @@ int32_t GroupMoveTrailLen[2] = {0, 1};       // 0x007932fc the cells taken off, 
 float DefaultAttackRadius = 275.0f;          // 0x0079330c
 int32_t InitWayPath = 1;                     // 0x00793310
 const char* const SkillsTable[4] = {"Piloting", "Jumping", "Sensors", "Gunnery"};
+QueuedTacOrder TacOrderQueue[TAC_ORDER_QUEUE_LEN];  // 0x007e4960
+int32_t TacOrderQueuePos = 0;                // 0x007f04f4
+int32_t numWarriorsInCombat = 0;             // 0x007f04e8
+float SkillWeightings[4] = {1.0f, 1.0f, 1.0f, 1.0f};        // 0x007932dc
+float WarriorRankScale[4] = {60.0f, 75.0f, 85.0f, 999.0f};  // 0x007932ec
 
 namespace {
 
@@ -107,9 +115,7 @@ void TacticalOrder::init(int32_t newOrigin, int32_t newCode, int32_t newUnitOrde
   field104 = -1;
   field108 = 1;
   field10c = 0;
-  field118 = 0;
-  field114 = 0;
-  field110 = 0;
+  field110 = vector_3d{0.0f, 0.0f, 0.0f};
   target = nullptr;
   field120 = 0;
   field124 = -1;
@@ -130,6 +136,335 @@ vector_3d TacticalOrder::getWayPoint(int32_t index) const {
 void TacticalOrder::setWayPoint(int32_t index, vector_3d point) {
   if (index < 0 || index >= MAX_WAYPOINTS) return;
   wayPoints[index] = point;
+}
+
+
+// --- TacticalOrder (part 2a) ------------------------------------------------------------------------------------
+
+namespace {
+
+// A store the original makes at a byte offset in the order. Kept while it lands before the target (+0x11c), where
+// the port's fields sit where the original's do; FIX (A): from the target on, nothing (the original wrote a way
+// point's bits over the target and the order's later fields, and past the order). docs/pilots.md, "Way points past
+// the fifteenth".
+template <class T>
+void orderStore(TacticalOrder* order, int64_t offset, T value) {
+  constexpr int64_t END = 0x11c;
+  if (offset < 0 || offset + int64_t(sizeof(T)) > END) return;
+  std::memcpy(reinterpret_cast<uint8_t*>(order) + offset, &value, sizeof value);
+}
+
+constexpr int64_t WAYPOINTS_AT = 0x24;  // the order's way points
+constexpr int64_t RUN_FLAGS_AT = 0xd8;  // a byte for each: run to it
+
+// The order's target codes in pack and unpack (jump tables 0x006c5f28/0x006c5f3c): A a place (the first way point),
+// B an object, C an object or (none) a place, D code 0x11's place.
+enum class TargetCode { None, Place, Object, ObjectOrPlace, Point };
+TargetCode targetCode(int32_t code) {
+  switch (code) {
+    case 2:
+    case 4:
+      return TargetCode::Place;
+    case 3:
+    case 5:
+    case 0x10:
+    case 0x15:
+    case 0x16:
+    case 0x17:
+      return TargetCode::Object;
+    case 0xa:
+      return TargetCode::ObjectOrPlace;
+    case 0x11:
+      return TargetCode::Point;
+    default:
+      return TargetCode::None;
+  }
+}
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006c54a0 ??2TacticalOrder@@SAPAXI@Z (TacticalOrder::operator new)
+// systemHeap's block (heapObjectNew, docs/heaps.md). FIX (A): no heap, none.
+void* TacticalOrder::operator new(size_t size) noexcept {
+  return systemHeap != nullptr ? heapObjectNew(systemHeap, size, 0x138) : nullptr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c54c0 ??3TacticalOrder@@SAXPAX@Z (TacticalOrder::operator delete)
+void TacticalOrder::operator delete(void* p) noexcept {
+  if (p != nullptr) heapObjectDelete(systemHeap, p);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a6b50 ??4TacticalOrder@@QAEAAV0@V0@@Z (TacticalOrder::operator=)
+// Every field but the two pad bytes at +0x12a, then the copy destroyed.
+TacticalOrder& TacticalOrder::operator=(TacticalOrder order) {
+  std::memcpy(static_cast<void*>(this), &order, offsetof(TacticalOrder, field12a));
+  std::memcpy(&field12c, &order.field12c, sizeof(TacticalOrder) - offsetof(TacticalOrder, field12c));
+  order.destroy();
+  return *this;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c55e0 ?initWayPath@TacticalOrder@@QAEXPAU_LocationNode@@@Z (TacticalOrder::initWayPath)
+// The list's points and run flags. Quirk (kept): past 15 the original reports it (Fatal), skips the sixteenth and
+// goes on writing the rest past the 15 places, through the order's later fields (FIX (A): nothing past the order).
+void TacticalOrder::initWayPath(LocationNode* path) {
+  int32_t i = 0;
+  for (LocationNode* node = path; node != nullptr; node = node->next, ++i) {
+    if (i == MAX_WAYPOINTS) {
+      Fatal(0, " Way Path Too Long ", nullptr);
+      continue;
+    }
+    orderStore(this, WAYPOINTS_AT + 12 * int64_t(i), node->location.x);  // (a word each: x and y fit before +0x11c)
+    orderStore(this, WAYPOINTS_AT + 4 + 12 * int64_t(i), node->location.y);
+    orderStore(this, WAYPOINTS_AT + 8 + 12 * int64_t(i), node->location.z);
+    orderStore(this, RUN_FLAGS_AT + i, uint8_t(node->run != 0 ? 1 : 0));
+  }
+  field1c = i;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c56c0 ?addWayPoint@TacticalOrder@@QAEXVvector_3d@@E@Z (TacticalOrder::addWayPoint)
+// Quirk (kept): a sixteenth on reports it (Fatal) and is written anyway, past the 15 places (FIX (A): nothing past
+// the order). Each store re-reads the count, as the original does.
+void TacticalOrder::addWayPoint(vector_3d point, int32_t run) {
+  if (field1c == MAX_WAYPOINTS) Fatal(uint32_t(field1c), " tacticalOrder.addWayPoint: too many! ", nullptr);
+  orderStore(this, WAYPOINTS_AT + 12 * int64_t(field1c), point.x);
+  orderStore(this, WAYPOINTS_AT + 4 + 12 * int64_t(field1c), point.y);
+  orderStore(this, WAYPOINTS_AT + 8 + 12 * int64_t(field1c), point.z);
+  orderStore(this, RUN_FLAGS_AT + field1c, uint8_t(run));
+  ++field1c;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c57e0 ?setId@TacticalOrder@@QAEXPAVMechWarrior@@@Z (TacticalOrder::setId)
+// The pilot's next id, 1 to 255 and round again.
+void TacticalOrder::setId(MechWarrior* pilot) {
+  Assert(id == 0, id, " TacticalOrder.setId: id != 0 ", nullptr);
+  id = uint32_t(pilot->fieldd88);
+  pilot->fieldd88 = id == 0xff ? 1 : int32_t(id) + 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c5830 ?getParamData@TacticalOrder@@QAEJPAMPAJ@Z (TacticalOrder::getParamData)
+// The order as numbers, for the brain (docs/pilots.md, "Tactical orders"): 7 for every order, more for moves (2, 3,
+// 10) and attacks (0x10). Answers its code.
+int32_t TacticalOrder::getParamData(float* paramTime, int32_t* params) {
+  if (paramTime != nullptr) *paramTime = time;
+  params[0] = code;
+  params[1] = origin;
+  params[2] = unitOrder != 0;
+  params[3] = target != nullptr ? target->partId : 0;
+  params[4] = field120;
+  params[5] = 0;
+  params[6] = field124;
+  switch (code) {
+    case 2:
+    case 10:
+      params[7] = fieldd8 == 1;
+      params[8] = fieldec;
+      params[9] = crt_ftol(wayPoints[0].x);
+      params[10] = crt_ftol(wayPoints[0].y);
+      params[11] = crt_ftol(wayPoints[0].z);
+      break;
+    case 3:
+      params[7] = fieldd8 == 1;
+      params[8] = fieldec;
+      params[9] = fielde8;
+      break;
+    case 0x10:
+      params[7] = fieldd8 == 1;
+      params[8] = fieldf8;
+      params[9] = attackKind;
+      params[10] = attackRange;
+      params[11] = field104;
+      params[12] = field108 != 0;
+      params[13] = field10c != 0;
+      break;
+    default:
+      break;
+  }
+  return code;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c59a0 ?pack@TacticalOrder@@QAEJPAVMoverGroup@@PAVMover@@@Z (TacticalOrder::pack)
+// The order in two words for the network (docs/pilots.md, "Packing an order"). The group and point are unused.
+int32_t TacticalOrder::pack(MoverGroup* /*group*/, Mover* /*point*/) {
+  uint32_t w = (uint32_t(attackKind) << 2 | uint32_t(fieldf8)) << 4 | uint32_t(int32_t(int8_t(field129)));
+  w = w << 12 | uint32_t(field12c);
+  w = (w << 1 | uint32_t(unitOrder != 0)) << 2 | uint32_t(origin);
+  w <<= 5;
+  w |= uint32_t(field104 + 2) << 28;
+  if (code == 0xa)
+    w |= target != nullptr ? uint32_t(code) : 0x1fu;
+  else
+    w |= uint32_t(code);
+  field130 = int32_t(w);
+
+  uint32_t t = 0;
+  auto place = [&](vector_3d point) {
+    int32_t row = 0, col = 0;
+    worldCoordToMapCell(point, row, col);
+    t = uint32_t(row) << 10 | uint32_t(col);
+  };
+  auto object = [&] {
+    // FIX (A): no target encodes as none (the original read the null's class).
+    if (target == nullptr) return;
+    const int32_t cls = target->objectClass;
+    if (cls == 2 || cls == 3 || cls == 4 || cls == 8) {
+      t = uint32_t(static_cast<Mover*>(target)->netRosterIndex) << 2;
+    } else if (cls == 0x1d) {
+      const int32_t x = target->partId - 0x7d000;
+      const int32_t q = x / 100, r = x - 100 * q;
+      t = uint32_t(q) << 10 | uint32_t(r) << 2 | 2;
+    } else {
+      const int32_t x = target->partId - 0x1000;
+      const int32_t q = x / 3200, r = x - 3200 * q;
+      t = ((uint32_t(q) << 9 | uint32_t(r / 8)) << 5) | uint32_t(r % 8) << 2 | 1;
+    }
+  };
+  switch (targetCode(code)) {
+    case TargetCode::Place:
+      place(getWayPoint(0));
+      t <<= 1;
+      break;
+    case TargetCode::Object:
+      object();
+      t <<= 1;
+      break;
+    case TargetCode::ObjectOrPlace:
+      if (target != nullptr)
+        object();
+      else
+        place(getWayPoint(0));
+      t <<= 1;
+      break;
+    case TargetCode::Point:
+      place(field110);
+      t <<= 1;
+      break;
+    case TargetCode::None:
+      break;
+  }
+  uint32_t e = t | uint32_t(fieldd8 == 1);
+  e = e << 1 | uint32_t(fieldf0);
+  e = e << 1 | uint32_t(fieldec != 0);
+  e = e << 1 | uint32_t(fielde8 != 0);
+  e = e << 1 | uint32_t(field10c != 0);
+  e = e << 1 | uint32_t(field108 != 0);
+  e = e << 3 | uint32_t(attackRange + 4);
+  field134 = int32_t(e);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c5c50 ?unpack@TacticalOrder@@QAEJXZ (TacticalOrder::unpack)
+// pack's two words read back into the order (init'd first). The shifts are arithmetic, as the original's.
+int32_t TacticalOrder::unpack() {
+  int32_t w = field130;
+  code = w & 0x1f;
+  w >>= 5;
+  const bool noTarget = code == 0x1f;
+  if (noTarget) code = 0xa;
+  origin = w & 3;
+  w >>= 2;
+  unitOrder = w & 1;
+  w >>= 1;
+  init(origin, code, unitOrder);
+  field12c = w & 0xfff;
+  w >>= 12;
+  field129 = uint8_t(w & 0xf);
+  w >>= 4;
+  fieldf8 = w & 3;
+  w >>= 2;
+  attackKind = w & 3;
+  w >>= 2;
+  field104 = (w & 0xf) - 2;
+
+  int32_t e = field134;
+  attackRange = (e & 7) - 4;
+  e >>= 3;
+  field108 = e & 1;
+  e >>= 1;
+  field10c = e & 1;
+  e >>= 1;
+  fielde8 = e & 1;
+  e >>= 1;
+  fieldec = e & 1;
+  e >>= 1;
+  fieldf0 = e & 1;
+  fieldd8 = uint8_t(e >> 1 & 1);
+  int32_t t = e >> 2;
+
+  auto place = [&] {
+    vector_3d v{};
+    mapCellToWorldPos((t >> 10) & 0x3ff, t & 0x3ff, v);
+    setWayPoint(0, v);
+    field1c = 1;
+  };
+  auto object = [&](uint32_t badTypeCode) {
+    const int32_t type = t & 3;
+    t >>= 2;
+    if (type == 0) {
+      if (warriorHooks.isMultiplayer && warriorHooks.isMultiplayer())
+        target = warriorHooks.rosterMover ? warriorHooks.rosterMover(t & 0x1f) : nullptr;
+    } else if (type == 2) {
+      const int32_t part = (t & 0xff) + 100 * (((t >> 8) & 0xff) + 0x1400);
+      target = static_cast<GameObject*>(objectList->findObjectFromPart(part));
+    } else if (type == 1) {
+      const int32_t part = 0x1000 + 3200 * ((t >> 12) & 0xff) + 8 * ((t >> 3) & 0x1ff) + (t & 7);
+      target = static_cast<GameObject*>(objectList->findObjectFromPart(part));
+    } else {
+      Fatal(badTypeCode, " Bad targetType ", nullptr);
+    }
+  };
+  switch (targetCode(code)) {
+    case TargetCode::Place:
+      place();
+      break;
+    case TargetCode::Object:
+      object(3);
+      break;
+    case TargetCode::ObjectOrPlace:
+      if (noTarget)
+        place();
+      else
+        object(0);
+      break;
+    case TargetCode::Point:
+      mapCellToWorldPos((t >> 10) & 0x3ff, t & 0x3ff, field110);
+      field110.z = land->getTerrainElevation(field110);
+      break;
+    case TargetCode::None:
+      break;
+  }
+  if (target != nullptr) field120 = target->objectClass;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c5f60 ?setGroupFlag@TacticalOrder@@QAEXJH@Z (TacticalOrder::setGroupFlag)
+// The index's bit (the shift's count masked to 5 bits, as x86 does).
+void TacticalOrder::setGroupFlag(int32_t index, int32_t set) {
+  const int32_t bit = int32_t(1u << (uint32_t(index) & 31));
+  if (set != 0)
+    field12c |= bit;
+  else
+    field12c &= ~bit;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c5fa0 ?getGroup@TacticalOrder@@QAEJJPAPAVMover@@0J@Z (TacticalOrder::getGroup)
+// In a network game, the commander's movers the group's bits name (12 places), and its point; else none. Answers
+// how many.
+int32_t TacticalOrder::getGroup(int32_t commander, Mover** movers, Mover** point, int32_t /*unused*/) {
+  if (!(warriorHooks.isMultiplayer && warriorHooks.isMultiplayer())) return 0;
+  auto at = [&](int32_t i) {
+    return warriorHooks.commanderMover ? warriorHooks.commanderMover(commander, i) : nullptr;
+  };
+  int32_t bits = field12c, count = 0;
+  for (int32_t i = 0; i < 12; ++i) {
+    if (bits & 1) {
+      *movers++ = at(i);
+      ++count;
+    }
+    bits >>= 1;
+  }
+  *point = nullptr;
+  if (int8_t(field129) != 0xf) *point = at(int8_t(field129));
+  return count;
 }
 
 // --- _MoveOrders ------------------------------------------------------------------------------------------------
@@ -186,7 +521,7 @@ void MechWarrior::lobotomy() {
     ABLModule::operator_delete(brain);
   }
   brain = 0;
-  std::memset(field38c, 0, sizeof(field38c));
+  std::memset(alarmFns, 0, sizeof(alarmFns));
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006a1850 ?init@MechWarrior@@QAEXXZ (MechWarrior::init)
@@ -219,7 +554,7 @@ void MechWarrior::init() {
     skillPoints[i] = 0.0f;
   }
   brain = 0;
-  std::memset(field38c, 0, sizeof(field38c));
+  std::memset(alarmFns, 0, sizeof(alarmFns));
   const int32_t n15 = numWarriors % 15;
   field3d0 = float(double(numWarriors % 30) * 0.2);
   field3d4 = float(double(n15) * 0.1);
@@ -230,8 +565,8 @@ void MechWarrior::init() {
   field464 = 0;
   field468 = 0;
   for (int32_t i = 0; i < 3; ++i) tacOrder[i].init();
-  fieldd84 = 0;
-  if (warriorHooks.enableTacOrderQueue) warriorHooks.enableTacOrderQueue(this);
+  tacOrderQueue = nullptr;
+  enableTacOrderQueue();
   fieldd74 = 0;
   fieldd78 = 0;
   fieldd7c = 0;
@@ -243,7 +578,7 @@ void MechWarrior::init() {
   lastTacOrder.init();
   field1e3c[0] = 0;
   moveOrders.init();
-  if (warriorHooks.initAttackOrders) warriorHooks.initAttackOrders(this);
+  attackOrders.init();
   field1e24 = 1;
   field1e04 = 10.0f;
   field1e08 = 10.0f;
@@ -269,12 +604,11 @@ void MechWarrior::init() {
     if (p == nullptr) Fatal(0, " No RAM for warrior path ");
   }
   queuedRequest = nullptr;
-  field1e28 = 0;
-  field1e2c = -1.0f;
-  field1e30 = 0;
-  field1e34 = 0;
-  for (int32_t alarm = 0; alarm < NUM_ALARMS; ++alarm)
-    if (warriorHooks.clearAlarm) warriorHooks.clearAlarm(this, alarm);
+  lastTarget = nullptr;
+  targetSetTime = -1.0f;
+  targetKeepDisabled = 0;
+  targetOwnSide = 0;
+  for (int32_t alarm = 0; alarm < NUM_ALARMS; ++alarm) clearAlarm(alarm);
   field124 = -1.0f;
   attackRadius = DefaultAttackRadius;
   if (sortList == nullptr) {
@@ -376,7 +710,7 @@ int32_t MechWarrior::init(FitIniFile* file) {
   } else {
     for (int32_t i = 0; i < 4; ++i) skillPoints[i] = 0.0f;
   }
-  if (warriorHooks.calcRank) warriorHooks.calcRank(this);
+  calcRank();
 
   result = file->seekBlock("Status");
   if (result != 0) return result;
@@ -473,10 +807,6 @@ int32_t MechWarrior::getVehicleStatus() { return vehicle ? int32_t(uint8_t(vehic
 // MCX.EXE 2.99.7.2601 @ 0x006a36e0 ?isJumping@MechWarrior@@QAEHPAVvector_3d@@@Z (MechWarrior::isJumping)
 int32_t MechWarrior::isJumping(vector_3d* jumpGoal) { return vehicle ? vehicle->isJumping(jumpGoal) : 0; }
 
-void MechWarrior::triggerAlarm(int32_t alarm, int32_t cause) {
-  if (warriorHooks.triggerAlarm) warriorHooks.triggerAlarm(this, alarm, cause);
-}
-
 // --- MechWarrior: its movement ----------------------------------------------------------------------------------
 
 // MCX.EXE 2.99.7.2601 @ 0x006a3380 ?clearMoveOrders@MechWarrior@@QAEXXZ (MechWarrior::clearMoveOrders)
@@ -557,7 +887,7 @@ void MechWarrior::rethinkPath(uint32_t /*strategy*/) {
   }
   clearMoveOrders();
   if (curTacOrder.isMoveOrder() || curTacOrder.isWayPathOrder())
-    if (warriorHooks.clearCurTacOrder) warriorHooks.clearCurTacOrder(this, 1, 0);
+    clearCurTacOrder(1, 0);
   triggerAlarm(0xf, -9);
 }
 
@@ -879,7 +1209,7 @@ LONG: {
     clearMoveOrders();
     LastMoveCalcErr = -7;
     triggerAlarm(0xf, -7);
-    if ((moveParams & 0x1000) && warriorHooks.radioMessage) warriorHooks.radioMessage(this, 0x1a, 1);
+    if (moveParams & 0x1000) radioMessage(0x1a, 1);
     return LastMoveCalcErr;
   }
   moveOrders.routeKind = 2;
@@ -917,8 +1247,9 @@ STEP2:
       moveOrders.rerouteTime = events.scenarioTime;
       setMoveGlobalPath(nullptr, 0);
       PathManager->request(this, selectionIndex, 0x201, 255.0f, initPos);
-      triggerAlarm(0xf, -11);
-      return -11;
+      // The original reads LastMoveCalcErr back for both (nothing between changes it).
+      triggerAlarm(0xf, uint32_t(LastMoveCalcErr));
+      return LastMoveCalcErr;
     }
     if (paths[pathNum]) paths[pathNum]->clear();
     if (cur < last) {
@@ -971,7 +1302,9 @@ ALARM13_B:
   Assert(pathNum == 0 || pathNum == 1, uint32_t(pathNum),
          " Warrior.calcMovePath: pathNum should be 0 or 1 in Line 2157 ");
 ALARM13: {
-  // No way there from here: an alarm order to move to the goal, for the brain to handle.
+  // No way there from here: an alarm order to move to the goal, for the brain to handle. FIX (A): the order's
+  // fields init leaves (way points 1 to 14, their run flags, the pad and pack's words) start as zeros; the original's
+  // held the stack's old bytes, copied into the pilot's alarm order (docs/pilots.md, "Alarms").
   TacticalOrder order;
   order.init();
   order.init(2, 2, 0);
@@ -979,7 +1312,7 @@ ALARM13: {
   order.fieldd8 = moveOrders.running != 0;
   order.fieldf4 = 1;
   order.fieldec = 0;
-  if (warriorHooks.setAlarmTacOrder) warriorHooks.setAlarmTacOrder(this, &order, 0xff);
+  setAlarmTacOrder(order, 0xff);
   err = -13;
   LastMoveCalcErr = err;
   triggerAlarm(0xf, err);
@@ -1012,7 +1345,7 @@ FAIL_ERR:
 int32_t MechWarrior::getNextWayPoint(vector_3d& wayPoint, int32_t /*unused*/) {
   TacticalOrder order;
   order.init();
-  const int32_t none = warriorHooks.peekQueuedTacOrder ? warriorHooks.peekQueuedTacOrder(this, &order) : 1;
+  const int32_t none = peekQueuedTacOrder(&order);
   if (none == 0 && order.code == 2) {
     wayPoint = order.getWayPoint(0);
     order.destroy();
@@ -1162,6 +1495,347 @@ void MechWarrior::setMoveSpeedVelocity(float velocity) {
   vehicle->calcSpriteSpeed(velocity, 0, state, percent);
   moveOrders.spriteState = int8_t(state);
   moveOrders.spritePercent = int8_t(percent);
+}
+
+// --- MechWarrior: its orders -----------------------------------------------------------------------------------
+
+// MCX.EXE 2.99.7.2601 @ 0x006a2250 ?init@_AttackOrders@@QAEXXZ (_AttackOrders::init)
+void _AttackOrders::init() {
+  issuedAt = events.scenarioTime;
+  field04 = 1;
+  field08 = 0;
+  field0c = nullptr;
+  field10 = vector_3d{0.0f, 0.0f, 0.0f};
+  field1c = -1;
+  field20 = 0;
+  field24 = 0.0f;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a25a0 ?enableTacOrderQueue@MechWarrior@@QAEJXZ (MechWarrior::enableTacOrderQueue)
+// The pilot's 16 places in TacOrderQueue; 0 when fewer than 16 are left.
+int32_t MechWarrior::enableTacOrderQueue() {
+  if (TAC_ORDER_QUEUE_LEN - TacOrderQueuePos < PILOT_QUEUE_LEN) return 0;
+  fieldd80[0] = 0;
+  tacOrderQueue = &TacOrderQueue[TacOrderQueuePos];
+  TacOrderQueuePos += PILOT_QUEUE_LEN;
+  return 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a27f0 ?peekQueuedTacOrder@MechWarrior@@QAEJPAVTacticalOrder@@@Z
+// (MechWarrior::peekQueuedTacOrder)
+// The first queued order, unpacked into order: 0, or 1 with no queue, 2 with none queued.
+int32_t MechWarrior::peekQueuedTacOrder(TacticalOrder* order) {
+  if (tacOrderQueue == nullptr) return 1;
+  if (fieldd80[0] == 0) return 2;
+  const QueuedTacOrder& q = tacOrderQueue[0];
+  order->field134 = q.packed[1];
+  order->field130 = q.packed[0];
+  order->unpack();
+  order->setWayPoint(0, q.point);
+  order->id = q.id;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a2890 ?clearTacOrderQueue@MechWarrior@@QAEXXZ (MechWarrior::clearTacOrderQueue)
+void MechWarrior::clearTacOrderQueue() {
+  fieldd80[0] = 0;
+  fieldd7c = 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a66e0 ?clearCurTacOrder@MechWarrior@@QAEXHH@Z (MechWarrior::clearCurTacOrder)
+// The current order dropped. With set, the pilot takes up the order below it (the alarm's falls to the player's,
+// the player's to the general one) and carries it out (TacticalOrder::execute). The paths followed are kept, their
+// steps dropped. docs/pilots.md, "Tactical orders".
+void MechWarrior::clearCurTacOrder(int32_t set, int32_t /*mode*/) {
+  if (curTacOrder.isCombatOrder()) --numWarriorsInCombat;
+  if (numWarriorsInCombat < 0) crt_assert("numWarriorsInCombat >= 0", "G:\\mcx\\Object\\Warrior.cpp", 0xd09);
+  curTacOrder.init();
+  if (!set) {
+    clearMoveOrders();
+    triggerAlarm(0xf, uint32_t(-14));
+  }
+  clearAttackOrders();
+  lastTacOrder.clearedTime = events.scenarioTime;
+  if (!set) return;
+
+  TacticalOrder order;
+  order.init();
+  switch (int8_t(field1e3c[0])) {
+    case 2:
+      if (!field468) tacOrder[2].init();
+      fieldd70 = 0;
+      if (tacOrder[1].code != 0) {
+        order = tacOrder[1];
+        field1e3c[0] = 1;
+        break;
+      }
+      order = tacOrder[0];
+      field1e3c[0] = 0;
+      break;
+    case 1:
+      if (!field464) {
+        tacOrder[1].init();
+        fieldd74 = 0;
+      }
+      order = tacOrder[0];
+      field1e3c[0] = 0;
+      break;
+    case 0:
+      // Quirk (kept): the general order's own case carries out the blank order.
+      if (!field460) tacOrder[0].init();
+      break;
+    default:
+      break;
+  }
+  if (!fieldd74) {
+    clearMoveOrders();
+    triggerAlarm(0xf, uint32_t(-14));
+  }
+  Assert(moveOrders.movePath[0] != nullptr && moveOrders.movePath[1] != nullptr, 0, " bad warrior path ", nullptr);
+  MovePath* paths[2] = {moveOrders.movePath[0], moveOrders.movePath[1]};
+  for (MovePath* path : paths)
+    if (path != nullptr) path->numSteps = 0;  // FIX (A): no path, nothing to empty (the original wrote through 0)
+  const int32_t mode = moveOrders.moveMode, modeGoal = moveOrders.moveModeGoal;
+  moveOrders.init();
+  if (PathManager) PathManager->remove(this);  // FIX (A): no path manager, none to leave
+  moveOrders.movePath[1] = paths[1];
+  moveOrders.moveMode = mode;
+  moveOrders.moveModeGoal = modeGoal;
+  moveOrders.movePath[0] = paths[0];
+  attackOrders.init();
+  int32_t message = -1;
+  if (warriorHooks.executeTacOrder) warriorHooks.executeTacOrder(&order, this, &message);
+  if (field1e3c[0] == 1) radioMessage(message, 1);
+  order.destroy();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a6ed0 ?setGeneralTacOrder@MechWarrior@@QAEXVTacticalOrder@@@Z
+// (MechWarrior::setGeneralTacOrder)
+void MechWarrior::setGeneralTacOrder(TacticalOrder order) {
+  tacOrder[0] = order;
+  field460 = 1;
+  order.destroy();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a7160 ?setAlarmTacOrder@MechWarrior@@QAEXVTacticalOrder@@J@Z
+// (MechWarrior::setAlarmTacOrder)
+// Taken only at the alarm order's priority or above.
+void MechWarrior::setAlarmTacOrder(TacticalOrder order, int32_t priority) {
+  if (priority < fieldd70) {
+    order.destroy();
+    return;
+  }
+  tacOrder[2] = order;
+  field468 = 1;
+  fieldd70 = priority;
+  order.destroy();
+}
+
+// --- MechWarrior: its alarms ------------------------------------------------------------------------------------
+// The alarms are the callers' numbers, 0 to 16 (docs/pilots.md, "Alarms").
+
+// MCX.EXE 2.99.7.2601 @ 0x006a72c0 ?triggerAlarm@MechWarrior@@QAEJJK@Z (MechWarrior::triggerAlarm)
+// The cause kept, up to 10 a round: -1 when the record is full.
+int32_t MechWarrior::triggerAlarm(int32_t alarm, uint32_t cause) {
+  AlarmRecord& record = alarms[alarm];
+  if (record.triggerCount == AlarmRecord::TRIGGER_SLOTS) return -1;
+  record.triggers[record.triggerCount] = cause;
+  ++record.triggerCount;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a7310 ?handleAlarm@MechWarrior@@QAEJJK@Z (MechWarrior::handleAlarm)
+// An awake pilot's own handling of its unit's fate (6 incapacitated, 7 destroyed, 8 withdrawn), then the brain's
+// function for the alarm, run with the ABL's globals set (not in a network game's clients). Always 0.
+int32_t MechWarrior::handleAlarm(int32_t alarm, uint32_t cause) {
+  Assert(vehicle != nullptr, 0, " bad vehicle for pilot ", nullptr);
+  if (vehicle == nullptr) return 0;  // FIX (A): no vehicle, nothing to handle (the original called through 0)
+  if (!vehicle->getAwake()) return 0;
+  switch (alarm) {
+    case 6:
+      handleOwnVehicleIncapacitation(cause);
+      break;
+    case 7:
+      handleOwnVehicleDestruction(cause);
+      break;
+    case 8:
+      handleOwnVehicleWithdrawn();
+      break;
+    default:
+      break;
+  }
+  const bool client = warriorHooks.isMultiplayer && warriorHooks.isMultiplayer() &&
+                      !(warriorHooks.isServer && warriorHooks.isServer());
+  if (client || alarmFns[alarm] == 0) return 0;
+  IsUnitOrder = 0;
+  CurGroup = getGroup();
+  CurObject = vehicle;
+  CurObjectClass = vehicle->objectClass;
+  CurWarrior = this;
+  CurContact = nullptr;
+  CurAlarm = alarm;
+  ABLModule::at(brain)->execute(0, AblAddr(alarmFns[alarm]), 0);
+  // CurAlarm stays set, as in the original.
+  IsUnitOrder = 0;
+  CurGroup = nullptr;
+  CurObject = nullptr;
+  CurObjectClass = 0;
+  CurWarrior = nullptr;
+  CurContact = nullptr;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a7410 ?getAlarmTriggers@MechWarrior@@QAEJJPAK@Z (MechWarrior::getAlarmTriggers)
+// The alarm's causes this round, copied to triggers.
+void MechWarrior::getAlarmTriggers(int32_t alarm, uint32_t* triggers) {
+  const AlarmRecord& record = alarms[alarm];
+  std::memcpy(triggers, record.triggers, size_t(record.triggerCount) * sizeof(uint32_t));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a7440 ?clearAlarm@MechWarrior@@QAEXJ@Z (MechWarrior::clearAlarm)
+void MechWarrior::clearAlarm(int32_t alarm) { alarms[alarm].triggerCount = 0; }
+
+// MCX.EXE 2.99.7.2601 @ 0x006aada0 ?handleOwnVehicleIncapacitation@MechWarrior@@QAEJK@Z
+// (MechWarrior::handleOwnVehicleIncapacitation)
+// Cause 0, 1 or 0x42: the unit's pilot ejects. Its orders are dropped and its paths emptied (kept, as in
+// clearCurTacOrder), and its target let go.
+int32_t MechWarrior::handleOwnVehicleIncapacitation(uint32_t cause) {
+  Assert(vehicle != nullptr, 0, " pilot has no vehicle ", nullptr);
+  if ((cause <= 1 || cause == 0x42) && vehicle != nullptr) vehicle->handleEjection();  // FIX (A): no vehicle
+  clearCurTacOrder(0, 0);
+  field1e3c[0] = 0;
+  MovePath* paths[2] = {moveOrders.movePath[0], moveOrders.movePath[1]};
+  for (MovePath* path : paths)
+    if (path != nullptr) path->numSteps = 0;  // FIX (A): no path, nothing to empty (the original wrote through 0)
+  moveOrders.init();
+  if (PathManager) PathManager->remove(this);  // FIX (A): no path manager, none to leave
+  moveOrders.movePath[1] = paths[1];
+  moveOrders.movePath[0] = paths[0];
+  attackOrders.init();
+  setLastTarget(nullptr, 0, 0);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aae60 ?handleOwnVehicleDestruction@MechWarrior@@QAEJK@Z
+// (MechWarrior::handleOwnVehicleDestruction)
+int32_t MechWarrior::handleOwnVehicleDestruction(uint32_t /*cause*/) {
+  Assert(vehicle != nullptr, 0, "handleOwnVehicleDestruction:pilot has no vehicle ", nullptr);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aae90 ?handleOwnVehicleWithdrawn@MechWarrior@@QAEJXZ
+// (MechWarrior::handleOwnVehicleWithdrawn)
+int32_t MechWarrior::handleOwnVehicleWithdrawn() {
+  Assert(vehicle != nullptr, 0, "handleOwnVehicleWithdrawn:pilot has no vehicle ", nullptr);
+  field34 = 2;
+  return 0;
+}
+
+// --- MechWarrior: its target ------------------------------------------------------------------------------------
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3180 ?getLastTarget@MechWarrior@@QAEPAVGameObject@@XZ (MechWarrior::getLastTarget)
+// The target, let go once it is destroyed, disabled (unless kept so) or on the pilot's side (unless it was then);
+// letting go of it ends a combat order.
+GameObject* MechWarrior::getLastTarget() {
+  GameObject* t = lastTarget;
+  if (t == nullptr) return nullptr;
+  if (t->isDestroyed() || (t->isDisabled() && !targetKeepDisabled) ||
+      (t->getAlignment() == int32_t(alignment) && !targetOwnSide)) {
+    setLastTarget(nullptr, 0, 0);
+    targetSetTime = -1.0f;
+    targetKeepDisabled = 0;
+    targetOwnSide = 0;
+    if (curTacOrder.isCombatOrder()) clearCurTacOrder(1, 0);
+    return nullptr;
+  }
+  if (field1e38) curTacOrder.fieldf8 = 3;
+  return t;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3240 ?setLastTarget@MechWarrior@@QAEXPAVGameObject@@HH@Z (MechWarrior::setLastTarget)
+// A unit under the player's command counts as one of its target's attackers.
+void MechWarrior::setLastTarget(GameObject* target, int32_t keepDisabled, int32_t flag1e38) {
+  if (vehicle != nullptr && vehicle->localMoverId >= 0) {
+    if (lastTarget != nullptr && lastTarget->getObjectType() != nullptr) lastTarget->decrementAttackers();
+    if (target != nullptr) target->incrementAttackers();
+  }
+  lastTarget = target;
+  targetOwnSide = target != nullptr ? target->getAlignment() == int32_t(alignment) : 0;
+  targetSetTime = events.scenarioTime;
+  targetKeepDisabled = keepDisabled;
+  field1e38 = flag1e38;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3350 ?clearAttackOrders@MechWarrior@@QAEXXZ (MechWarrior::clearAttackOrders)
+void MechWarrior::clearAttackOrders() {
+  attackOrders.field04 = 1;
+  attackOrders.field08 = 0;
+  attackOrders.field0c = nullptr;
+  attackOrders.field1c = -1;
+  attackOrders.field20 = 0;
+  attackOrders.field24 = -1.0f;
+}
+
+// --- MechWarrior: its rank and radio ----------------------------------------------------------------------------
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab190 ?calcRank@MechWarrior@@QAEXXZ (MechWarrior::calcRank)
+// The skills' weighted mean against WarriorRankScale: the first step it is under. Quirk (kept): a mean at or over
+// the last step leaves the rank as it was, and a NaN one is rank 0 (x87 `test ah, 1`).
+void MechWarrior::calcRank() {
+  double sum = 0.0, weights = 0.0;
+  for (int32_t i = 0; i < 4; ++i) {
+    sum += double(skillLevel[i]) * double(SkillWeightings[i]);
+    weights += SkillWeightings[i];
+  }
+  const float mean = float(sum / weights);
+  for (int32_t i = 0; i < 4; ++i) {
+    if (!(mean >= WarriorRankScale[i])) {
+      rank = int8_t(i);
+      return;
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a2280 ?radioMessage@MechWarrior@@QAEXJH@Z (MechWarrior::radioMessage)
+// The pilot speaks (Radio::playMessage) when the player commands its unit; in a network game the server sends it
+// to the others instead (send set). Some messages wait a while before repeating. docs/pilots.md, "The radio".
+void MechWarrior::radioMessage(int32_t message, int32_t send) {
+  if (message >= 0x28 || radio == nullptr || field34 != 0 || message == -1 || events.turn <= 0) return;
+  if (!underHomeCommand()) {
+    if (warriorHooks.isMultiplayer && warriorHooks.isMultiplayer() && warriorHooks.isServer &&
+        warriorHooks.isServer() && send && warriorHooks.addRadioChunk)
+      warriorHooks.addRadioChunk(vehicle, message);
+    return;
+  }
+  const double now = events.scenarioTime;
+  switch (message) {
+    case 0x14:  // once every 15 seconds
+      if (!(now - 15.0 >= field4c)) return;
+      field4c = events.scenarioTime;
+      break;
+    case 0x17:  // once every 20 seconds
+      if (!(now - 20.0 >= field40)) return;
+      field40 = events.scenarioTime;
+      break;
+    case 0x22:  // once
+      if (field44) return;
+      field44 = 1;
+      break;
+    case 0x23:  // once
+      if (field48) return;
+      field48 = 1;
+      break;
+    default:
+      break;
+  }
+  // The messages not said twice within 10 seconds (table 0x006a2424; the negative ones too, past its unsigned test).
+  const bool waits = uint32_t(message) > 0x27 || (message >= 11 && message <= 13) || message == 15 ||
+                     (message >= 17 && message <= 25) || (message >= 28 && message <= 37);
+  if (waits && field50 == message && !(now - 10.0 >= field58)) return;
+  // The original also prints "Radio Message %d\n" into a buffer nothing reads.
+  field58 = events.scenarioTime;
+  field54 = radio->playMessage(message);
+  field50 = message;
 }
 
 // --- MechWarriorManager -----------------------------------------------------------------------------------------

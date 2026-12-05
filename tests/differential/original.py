@@ -104,7 +104,7 @@ class Original:
         self.heap_next = HEAP
         self.uc.mem_map(STUBS, 0x1000)
         self.uc.mem_write(STUBS, b'\xc3' * 0x1000)
-        self.stubs, self.stub_hooks = {}, set()
+        self.stubs, self.stub_hooks, self.stub_when = {}, set(), {}
         self.uc.hook_add(UC_HOOK_CODE, self._stub_hit, begin=STUBS, end=STUBS + 0xfff)
         self.uc.mem_map(CODE, 0x1000)
         self.code_next = CODE
@@ -213,16 +213,21 @@ class Original:
         self.stubs[addr] = (fn, pop_bytes)
         self.u32(iat_slot, addr)
 
-    def stub_function(self, addr, fn, pop_bytes=0):
-        """Stand in for one of the exe's own functions: runs `fn(self)` on entry and returns EAX from it."""
+    def stub_function(self, addr, fn, pop_bytes=0, when=None):
+        """Stand in for one of the exe's own functions: runs `fn(self)` on entry and returns EAX from it. With
+        `when`, only for the calls `when(self)` answers true; the rest run the original's."""
         # (one hook per address, however often it is stood in for: two would both return)
         if addr not in self.stub_hooks:
             self.stub_hooks.add(addr)
             self.uc.hook_add(UC_HOOK_CODE, self._stub_hit, begin=addr, end=addr)
         self.stubs[addr] = (fn, pop_bytes)
+        self.stub_when[addr] = when
 
     def _stub_hit(self, uc, address, size, user_data):
         if address not in self.stubs:
+            return
+        when = self.stub_when.get(address)
+        if when is not None and not when(self):
             return
         fn, pop_bytes = self.stubs[address]
         eax = fn(self)

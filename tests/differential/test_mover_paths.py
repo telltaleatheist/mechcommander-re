@@ -35,7 +35,8 @@ from test_movemap import (CELL_DISTANCE, CLEAR_BRIDGE, DEBUG_TYPE, DOOR_STATE, F
                           SIGNATURES as MM_SIGNATURES, args)
 from test_teams import BUILD_ROSTER, COMPONENT_COUNT, COMPONENTS  # noqa: E402
 from sides import ALLIED_TEAM, CLAN_TEAM, IS_TEAM  # noqa: E402
-from warrior import PILOT_PATHS, PILOT_TEAM, SIZE as PILOT_SIZE  # noqa: E402
+from warrior import (IN_COMBAT, PILOT_PATHS, PILOT_RADIO, PILOT_TEAM, SIZE as PILOT_SIZE,  # noqa: E402
+                     TAC_ORDER_QUEUE_POS)
 from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 
 I32, U32, U64, F, P, S = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_float, ctypes.c_void_p, \
@@ -68,8 +69,9 @@ GROUP_TRAIL_LEN = 0x007932fc  # (GroupMoveTrailLen[2]: the cells taken off, per 
 (GOAL_TYPE, GOAL_OBJECT, GOAL_LOCATION, PATH_TYPE, ORIGINAL_GOALS, GLOBAL_PATH, NUM_STEPS, CUR_STEP, MOVE_STATE_GOAL,
  WAIT_FOR_POINT, RUN) = (0xda4, 0xda8, 0xdb8, 0xe83, 0xe84, 0xea8, 0x1da8, 0x1da9, 0x1dbc, 0x1dcc, 0x1dd0)
 MM_GOAL = 0x48  # (a MoveMap's goal)
-# (the heights calcMoveGoal's pick reaches: the order's first way point, the goal, routeGoals[2], pathEnd)
-PILOT_GOAL_HEIGHTS = (0x978, 0xdc0, 0xe8c, 0xe98, 0xea4)
+# (the heights calcMoveGoal's pick reaches: the order's first way point, the goal, routeGoals[2], pathEnd; the alarm
+# order's first way point, calcMovePath's -13)
+PILOT_GOAL_HEIGHTS = (0x978, 0xdc0, 0xe8c, 0xe98, 0xea4, 0x708)
 PILOT_VEHICLE, ORDER_ORIGIN, ORDER_CODE, ORDER_ATTACK_METHOD, ORDER_TARGET = 0x64, 0x960, 0x964, 0xa48, 0xa68
 CLASSES = (4, 8, 9)  # (2's and 3's slots reach the mechs' and vehicles' own, not ported here)
 MAX_LOCKS = 10
@@ -84,6 +86,19 @@ MW_SPEED_TYPE, MW_SPEED_VELOCITY = 0x006a84f0, 0x006a8500
 TO_INIT, TO_INIT3, TO_GET_WAY_POINT, TO_SET_WAY_POINT = 0x006c54e0, 0x006c5510, 0x006c5650, 0x006c5690
 TO_IS_MOVE, TO_IS_WAY_PATH, TO_COPY, TO_DESTROY = 0x006c5780, 0x006c57a0, 0x00602ea0, 0x006c7a30
 MWM_INIT, MWM_DESTROY, MWM_SET, MWM_GET = 0x006ab610, 0x006ab560, 0x006ab660, 0x006ab680
+# Part 2a's (MC1-98): the queue, the orders, the alarms, the target, the rank, the radio, the unit's fate.
+MW_ENABLE_QUEUE, MW_PEEK_QUEUED, MW_CLEAR_QUEUE, MW_CLEAR_CUR = 0x006a25a0, 0x006a27f0, 0x006a2890, 0x006a66e0
+MW_SET_GENERAL, MW_SET_ALARM_ORDER, MW_TRIGGER_ALARM, MW_HANDLE_ALARM = 0x006a6ed0, 0x006a7160, 0x006a72c0, 0x006a7310
+MW_ALARM_TRIGGERS, MW_CLEAR_ALARM, MW_GET_LAST_TARGET, MW_SET_LAST_TARGET = 0x006a7410, 0x006a7440, 0x006a3180, 0x006a3240
+MW_CLEAR_ATTACK, AO_INIT, MW_CALC_RANK, MW_RADIO = 0x006a3350, 0x006a2250, 0x006ab190, 0x006a2280
+MW_INCAPACITATED, MW_DESTROYED, MW_WITHDRAWN = 0x006aada0, 0x006aae60, 0x006aae90
+TO_NEW, TO_DELETE, TO_ASSIGN, TO_INIT_WAY_PATH, TO_ADD_WAY_POINT = 0x006c54a0, 0x006c54c0, 0x006a6b50, 0x006c55e0, 0x006c56c0
+TO_SET_ID, TO_PARAM_DATA, TO_PACK, TO_UNPACK, TO_SET_GROUP_FLAG = 0x006c57e0, 0x006c5830, 0x006c59a0, 0x006c5c50, 0x006c5f60
+TO_GET_GROUP, TO_RAM_TARGET, TO_JUMP_TARGET = 0x006c5fa0, 0x006c5720, 0x006c5740
+TO_IS_GROUP, TO_IS_COMBAT, TO_IS_JUMP = 0x006c5750, 0x006c5760, 0x006c57c0
+SKILL_WEIGHTINGS, WARRIOR_RANK_SCALE = 0x007932dc, 0x007932ec
+OBJECT_CODES = (3, 5, 0x10, 0x15, 0x16, 0x17)  # (pack and unpack's object targets; 0xa an object or a place)
+ALARM_FNS, ALARMS, ALARM_SIZE, ALARM_PRIORITY = 0x38c, 0xa84, 0x2c, 0xd70
 ORDERS = (0x46c, 0x5a4, 0x6dc, 0x814, 0x94c)  # tacOrder[3], lastTacOrder, curTacOrder
 INIT_WAY_PATH = 0x00793310
 MOVER_SPRITE_SPEED = 0x0065bae0  # (Mover::calcSpriteSpeed, these movers' slot 0x358)
@@ -91,7 +106,15 @@ PILOT_CALLS = ('lobotomy', 'getters', 'setTeam', 'setVehicle', 'isJumping', 'cle
                'setMoveGoal', 'setMoveGoal', 'pause', 'resume', 'rethinkPath', 'rethinkPath', 'distanceLeft', 'getMovePath',
                'setMoveWayPath', 'addMoveWayPoint', 'setMoveGlobalPath', 'requestMovePath', 'nextWayPoint',
                'vectorOffset', 'withdraw', 'withdraw', 'withdraw', 'blownBridge', 'blownBridge', 'setMoveSpeedType',
-               'setMoveSpeedVelocity', 'order', 'order', 'order')
+               'setMoveSpeedVelocity', 'order', 'order', 'order', 'order', 'order', 'order', 'queue', 'queue',
+               'clearCurTacOrder', 'clearCurTacOrder', 'setOrder', 'alarm', 'alarm', 'alarm', 'target', 'target',
+               'target', 'rank', 'radio', 'radio', 'radio', 'fate', 'fate', 'orderNew')
+
+
+class LocationNode(ctypes.Structure):
+    """The port's LocationNode (warrior.h): a point, its run flag, the next."""
+    _fields_ = [('x', ctypes.c_float), ('y', ctypes.c_float), ('z', ctypes.c_float), ('run', ctypes.c_int32),
+                ('next', ctypes.c_void_p)]
 
 
 def u(v):
@@ -775,6 +798,12 @@ class MoverPaths(Movers):
         out = (U64 * 4)()
         p.probe_mw_call(self.o2p[pilot], 23, (U64 * 8)(u(sel), params, u(init)), out)
         self.check(f'{what}: calcMovePath({sel}, {params:#x}, {init}) ({mode})', s32(a), s32(out[0]))
+        if s32(a) == -13:
+            # The alarm order's fields init leaves unset: the original's stack's old bytes (FIX (A): the port's
+            # zeros), carried over to the port's.
+            alarm = pilot + ORDERS[2]
+            for at, n in ((0x30, 0xa8), (0xd9, 0xf), (0x12a, 2), (0x130, 8)):
+                self.pilot_write(pilot, ORDERS[2] + at, o.read(alarm + at, n))
         self.sync_goals(pilot, what)
         key = (mode, s32(a))
         self.move_answers[key] = self.move_answers.get(key, 0) + 1
@@ -1038,31 +1067,241 @@ class MoverPaths(Movers):
             self.mw(pilot, 28, (bits(v),))
         elif fn == 'order':
             self.order_call(rng, pilot, w)
+        elif fn == 'queue':
+            self.queue_call(rng, pilot, w)
+        elif fn == 'clearCurTacOrder':
+            # whose order it followed, which are set, the current one a fight's or not, what execute radios
+            self.pilot_write(pilot, 0x1e3c, bytes([rng.choice((0, 1, 2, 2, 3))]))
+            self.pilot_write(pilot, 0x460, struct.pack('<3i', *(rng.choice((0, 1)) for _ in range(3))))
+            self.pilot_write(pilot, ALARM_PRIORITY, struct.pack('<2i', rng.randrange(-2, 5), rng.choice((0, 1))))
+            if rng.random() < 0.5:
+                self.pilot_write(pilot, ORDER_CODE, struct.pack('<i', rng.choice((0x10, 0x11, 2, 0))))
+            for j in (0, 1):  # (the order below set or not: the fall back takes it or goes on down)
+                if rng.random() < 0.5:
+                    self.pilot_write(pilot, ORDERS[j] + 0x18, struct.pack('<i', rng.choice((0, 0, 2, 0x10))))
+            n = rng.choice((0, 1, 1, 3))  # (0 with a fight's order: the assert, said and gone on from)
+            o.u32(IN_COMBAT, n)
+            self.set_pilot_globals({9: n})
+            self.set_execute_message(rng.choice((-1, 3, 0x14, 0x27, 0x30, rng.randrange(-3, 0x2a))))
+            if rng.random() < 0.3 and not o.r32(pilot + PILOT_RADIO):
+                self.give_radio(pilot)
+            a = [rng.choice((0, 1, 1)), rng.randrange(-1, 3)]
+            self.call(MW_CLEAR_CUR, ecx=pilot, args=tuple(u(x) for x in a))
+            self.mw(pilot, 33, a)
+        elif fn == 'setOrder':
+            j = rng.randrange(5)
+            words = struct.unpack('<78I', o.read(pilot + ORDERS[j], 0x138))
+            if rng.random() < 0.5:
+                self.call(MW_SET_GENERAL, ecx=pilot, args=words)
+                self.mw(pilot, 34, (j,))
+            else:
+                if rng.random() < 0.5:
+                    self.pilot_write(pilot, ALARM_PRIORITY, struct.pack('<i', rng.randrange(-3, 6)))
+                prio = rng.randrange(-3, 6)
+                self.call(MW_SET_ALARM_ORDER, ecx=pilot, args=words + (u(prio),))
+                self.mw(pilot, 35, (j, u(prio)))
+        elif fn == 'alarm':
+            self.alarm_call(rng, pilot, w)
+        elif fn == 'target':
+            self.target_call(rng, pilot, w)
+        elif fn == 'rank':
+            # the skills (a NaN now and then), the weights (none: 0/0) and the steps, on both sides
+            levels = [f32(rng.choice((rng.uniform(0, 100), 60.0, 85.0, 999.0, 1e4, float('nan')))) for _ in range(4)]
+            if rng.random() < 0.8:
+                levels = [f32(rng.uniform(0, 100)) for _ in range(4)]
+            self.pilot_write(pilot, 0xf4, struct.pack('<4f', *levels))
+            weights = [f32(rng.choice((1.0, 1.0, 0.0, 2.5, rng.uniform(0, 3)))) for _ in range(4)]
+            steps = sorted(f32(rng.uniform(0, 120)) for _ in range(4))
+            if rng.random() < 0.5:
+                weights, steps = [1.0] * 4, [60.0, 75.0, 85.0, 999.0]
+            o.write(SKILL_WEIGHTINGS, struct.pack('<4f', *weights))
+            o.write(WARRIOR_RANK_SCALE, struct.pack('<4f', *steps))
+            self.set_pilot_globals({**{10 + i: bits(v) for i, v in enumerate(weights)},
+                                    **{14 + i: bits(v) for i, v in enumerate(steps)}})
+            self.call(MW_CALC_RANK, ecx=pilot)
+            self.mw(pilot, 44)
+        elif fn == 'radio':
+            self.radio_call(rng, pilot, w)
+        elif fn == 'fate':
+            # the unit's fate, as handleAlarm hands it on (6 incapacitated, 7 destroyed, 8 withdrawn)
+            k = rng.choice((46, 46, 47, 48))
+            if k == 46:
+                cause = rng.choice((0, 1, 0x42, 2, rng.getrandbits(32)))
+                a = self.call(MW_INCAPACITATED, ecx=pilot, args=(cause,))
+                out = self.mw(pilot, 46, (cause,))
+            elif k == 47:
+                cause = rng.getrandbits(32)
+                a = self.call(MW_DESTROYED, ecx=pilot, args=(cause,))
+                out = self.mw(pilot, 47, (cause,))
+            else:
+                a = self.call(MW_WITHDRAWN, ecx=pilot)
+                out = self.mw(pilot, 48)
+            self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+        elif fn == 'orderNew':
+            a = self.call(TO_NEW, args=(0x138,)) & 0xffffffff
+            c = p.probe_mw_order_new()
+            self.check(f'{w}: the order\'s block', a, p.probe_mw_order_block(c))
+            if a:
+                self.call(TO_DELETE, args=(a,))
+                p.probe_mw_order_delete(c)
         self.sync_goals(pilot, w)
         self.pilot_calls[fn] = self.pilot_calls.get(fn, 0) + 1
 
+    def with_network(self, rng, call):
+        """call() in a network game now and then (MPlayer the test's block: the server's flag, the roster's movers
+        and the commanders'), the world's again after."""
+        if rng.random() < 0.6:
+            return call()
+        slots = [rng.choice(self.mine + [0, 0]) for _ in range(24 + 8 * 12)]
+        self.set_network(1, rng.choice((0, 1)), slots)
+        try:
+            return call()
+        finally:
+            self.set_network(self.mp)
+
+    def queue_call(self, rng, pilot, w):
+        """enableTacOrderQueue (the queue near its end now and then), peekQueuedTacOrder, clearTacOrderQueue."""
+        o = self.o
+        k = rng.randrange(3)
+        if k == 0:
+            if rng.random() < 0.3:
+                pos = rng.choice((2000 - 16, 2000 - 15, 2000, 1990, rng.randrange(0, 2000)))
+                o.u32(TAC_ORDER_QUEUE_POS, pos)
+                self.set_pilot_globals({8: pos})
+            a = self.call(MW_ENABLE_QUEUE, ecx=pilot)
+            out = self.mw(pilot, 30)
+        elif k == 1:
+            self.queue_order(rng, pilot)
+            j = rng.randrange(5)
+            a = self.with_network(rng, lambda: (self.call(MW_PEEK_QUEUED, ecx=pilot, args=(pilot + ORDERS[j],)),
+                                                self.mw(pilot, 31, (j,))))
+            a, out = a
+        else:
+            if rng.random() < 0.7:  # (the queue's count: only cleared here)
+                self.pilot_write(pilot, 0xd7c, struct.pack('<i', rng.randrange(-2, 40)))
+            self.call(MW_CLEAR_QUEUE, ecx=pilot)
+            self.mw(pilot, 32)
+            a, out = 0, [0]
+        self.check(f'{w} {k}', s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+
+    def alarm_call(self, rng, pilot, w):
+        """triggerAlarm, handleAlarm (with no brain function for the alarm: the ABL side isn't run here),
+        clearAlarm, getAlarmTriggers."""
+        o = self.o
+        k = rng.randrange(4)
+        alarm = rng.randrange(17)
+        if k == 0:
+            cause = rng.choice((0, 1, 0xfffffff5, rng.getrandbits(32)))
+            a = self.call(MW_TRIGGER_ALARM, ecx=pilot, args=(alarm, cause))
+            out = self.mw(pilot, 36, (alarm, cause))
+            self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+        elif k == 1:
+            alarm = rng.choice((6, 7, 8, alarm))
+            cause = rng.choice((0, 1, 0x42, 2, rng.getrandbits(32)))
+            self.pilot_write(pilot, ALARM_FNS + 4 * alarm, bytes(4))  # (no vehicle: FIX (A), the bounds test's)
+            a, out = self.with_network(rng, lambda: (self.call(MW_HANDLE_ALARM, ecx=pilot, args=(alarm, cause)),
+                                                     self.mw(pilot, 37, (alarm, cause))))
+            self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+        elif k == 2:
+            self.call(MW_CLEAR_ALARM, ecx=pilot, args=(alarm,))
+            self.mw(pilot, 38, (alarm,))
+        else:
+            at = o.alloc(40)
+            o.write(at, bytes(40))
+            buf = (U32 * 10)()
+            self.call(MW_ALARM_TRIGGERS, ecx=pilot, args=(alarm, at))
+            self.mw(pilot, 39, (alarm, ctypes.addressof(buf)))
+            self.check(w, o.read(at, 40).hex(), bytes(buf).hex())
+
+    def target_call(self, rng, pilot, w):
+        """getLastTarget (its target's state and the pilot's flags at random), setLastTarget, clearAttackOrders,
+        _AttackOrders::init."""
+        k = rng.randrange(4)
+        if k == 0:
+            if rng.random() < 0.5:
+                self.set_last_target(pilot, rng.choice(self.mine + [0]))
+            self.pilot_write(pilot, 0x1e30, struct.pack('<3i', *(rng.choice((0, 1)) for _ in range(3))))
+            if rng.random() < 0.3:
+                self.pilot_write(pilot, ORDER_CODE, struct.pack('<i', rng.choice((0x10, 0x11))))
+            a = self.call(MW_GET_LAST_TARGET, ecx=pilot) & 0xffffffff
+            out = self.mw(pilot, 40)
+            self.check(w, a, self.pilot_pointer(out[0]))
+        elif k == 1:
+            t = rng.choice(self.mine + [0])
+            a = [rng.choice((0, 1)), rng.choice((0, 1, 2))]
+            self.call(MW_SET_LAST_TARGET, ecx=pilot, args=(t, *a))
+            self.mw(pilot, 41, (self.o2p[t] if t else 0, *a))
+        elif k == 2:
+            self.call(MW_CLEAR_ATTACK, ecx=pilot)
+            self.mw(pilot, 42)
+        else:
+            self.call(AO_INIT, ecx=pilot + 0x1dd4)
+            self.mw(pilot, 43)
+
+    def radio_call(self, rng, pilot, w):
+        """radioMessage, a few times: a radio or none, the pilot's state and unit, the times it last said each, in a
+        network game now and then (the server sends it on: addRadioChunk, logged)."""
+        for i in range(4):
+            self.radio_once(rng, pilot)
+            self.compare_pilot(pilot, f'{w}: radio {i}')  # (the next round's times overwrite these)
+
+    def radio_once(self, rng, pilot):
+        o = self.o
+        if rng.random() < 0.7 and not o.r32(pilot + PILOT_RADIO):
+            self.give_radio(pilot)
+        if rng.random() < 0.5:
+            self.pilot_write(pilot, 0x34, struct.pack('<i', rng.choice((0, 0, 0, 1, 2))))
+        if rng.random() < 0.4 and self.mine:  # (a unit of its own, the player's or not: underHomeCommand)
+            m = rng.choice(self.mine)
+            self.pilot_write_pointer(pilot, PILOT_VEHICLE, m, self.ports[m])
+            self.mover_set(m, fields=[(0x1d8, struct.pack('<i', rng.choice((-1, 0, 0, 3))))])
+        timed = rng.random() < 0.5
+        if timed:
+            now = self.clock
+            t = lambda: f32(rng.choice((0.0, now, now - 9.5, now - 10.0, now - 14.5, now - 15.0, now - 16.0,
+                                        now - 19.5, now - 20.0, now - 25.0, -100.0)))
+            last = rng.choice((0x14, 0x17, 11, 15, 0x1d, 3, -2, rng.randrange(-3, 0x28)))
+            self.pilot_write(pilot, 0x40, struct.pack('<fiifif', t(), rng.choice((0, 1)), rng.choice((0, 1)), t(),
+                                                      last, rng.randrange(0, 5)))
+            self.pilot_write(pilot, 0x58, struct.pack('<f', t()))
+        msg = rng.choice((-1, -2, 0, 3, 0x14, 0x17, 0x22, 0x23, 11, 15, 0x1d, 0x27, 0x28, rng.randrange(-5, 0x2a)))
+        if timed and rng.random() < 0.5:  # (the two that wait, near their times)
+            msg = rng.choice((0x14, 0x17))
+        send = rng.choice((0, 1))
+        self.with_network(rng, lambda: (self.call(MW_RADIO, ecx=pilot, args=(u(msg), send)),
+                                        self.mw(pilot, 45, (u(msg), send))))
+
     def queue_order(self, rng, pilot):
-        """The pilot's queued order, as peekQueuedTacOrder (part 2's) answers on both sides: none (1), or one (0)
-        with its code (2 a move) and first way point."""
-        answer = rng.choice((0, 0, 1))
+        """The pilot's queue, as peekQueuedTacOrder finds it, on both sides: no queue (1), empty (2), or an order
+        first in it (0): its id, first way point and packed words (docs/pilots.md, "Packing an order"; a move, an
+        attack on a roster unit, a place or none, so unpack reaches no object list)."""
+        answer = rng.choice((0, 0, 0, 2, 1))
+        self.set_queued(pilot, answer, self.queued_entry(rng))
+
+    def queued_entry(self, rng):
         point = tuple(f32(rng.uniform(-3000, 3000)) for _ in range(3))
-        self.set_queued(pilot, answer, rng.choice((2, 2, 3, 0)), point)
+        code = rng.choice((2, 2, 3, 0, 4, 0x1f, 0x13))
+        w0 = code | rng.getrandbits(27) << 5
+        R, C = rng.randrange(self.height * 3), rng.randrange(self.width * 3)
+        t = R << 10 | C if code in (2, 4, 0x1f) else rng.getrandbits(20) << 2  # (an object: a roster unit's)
+        w1 = (t << 9 | rng.getrandbits(9)) & 0xffffffff
+        return struct.pack('<I3f2I', rng.getrandbits(32), *point, w0, w1)
 
     def set_init_way_path(self, v):
-        o, p = self.o, self.probe
+        o = self.o
         o.u32(INIT_WAY_PATH, v)
-        g = (I32 * 8)()
-        p.probe_mw_globals(g)
-        g[7] = v
-        p.probe_mw_set_globals(g)
+        self.set_pilot_globals({7: v})
 
     def order_call(self, rng, pilot, what):
         """A tactical order's function (k: tacOrder 0 to 2, lastTacOrder, curTacOrder), the ported subset."""
         o = self.o
         k = rng.randrange(5)
         t = pilot + ORDERS[k]
-        fn = rng.randrange(8)
+        fn = rng.randrange(18)
         w = f'{what} order {k} fn {fn}'
+        self.pilot_calls[f'order{fn}'] = self.pilot_calls.get(f'order{fn}', 0) + 1
+        if fn >= 8:
+            return self.order_call_2a(rng, pilot, k, fn, w)
         out = (U64 * 4)()
         a = [0] * 8
         if fn == 0:
@@ -1095,6 +1334,135 @@ class MoverPaths(Movers):
             self.compare_vector(w, at, out, 1)
         elif fn in (4, 5):
             self.check(w, s32(r & 0xffffffff), s32(out[0] & 0xffffffff))
+
+    def port_order(self, pilot, k, fn, a=()):
+        out = (U64 * 4)()
+        a = list(a) + [0] * (8 - len(a))
+        self.probe.probe_mw_order(self.o2p[pilot], k, fn, (U64 * 8)(*[x & 0xffffffffffffffff for x in a]), out)
+        return out
+
+    def order_call_2a(self, rng, pilot, k, fn, w):
+        """Part 2a's TacticalOrder functions (MC1-98) on order k: operator=, initWayPath, addWayPoint, setId,
+        getParamData, pack, unpack, setGroupFlag, getGroup and the getters."""
+        o = self.o
+        base = ORDERS[k]
+        t = pilot + base
+        if fn == 8:
+            j = rng.randrange(5)
+            self.call(TO_ASSIGN, ecx=t, args=struct.unpack('<78I', o.read(pilot + ORDERS[j], 0x138)))
+            self.port_order(pilot, k, 8, (j,))
+        elif fn == 9:
+            n = rng.choice((0, 1, 2, 5, 15, rng.randrange(16)))  # (past 15: FIX (A), the bounds test's)
+            pts = [(tuple(f32(rng.uniform(-3000, 3000)) for _ in range(3)), rng.choice((0, 1, 1, 7))) for _ in range(n)]
+            first, nxt = 0, 0
+            for v, run in reversed(pts):
+                node = o.alloc(0x14)
+                o.write(node, struct.pack('<3fiI', *v, run, nxt))
+                first = nxt = node
+            nodes = [LocationNode() for _ in pts]
+            for i, (v, run) in enumerate(pts):
+                nodes[i].x, nodes[i].y, nodes[i].z, nodes[i].run = *v, run
+                nodes[i].next = ctypes.addressof(nodes[i + 1]) if i + 1 < n else None
+            self.call(TO_INIT_WAY_PATH, ecx=t, args=(first,))
+            self.port_order(pilot, k, 9, (ctypes.addressof(nodes[0]) if n else 0,))
+        elif fn == 10:
+            if s32(o.r32(t + 0x1c)) >= 15 or s32(o.r32(t + 0x1c)) < 0:
+                self.pilot_write(pilot, base + 0x1c, struct.pack('<i', rng.randrange(15)))
+            v = [bits(f32(rng.uniform(-3000, 3000))) for _ in range(3)]
+            run = rng.choice((0, 1, 1, 0x80, 0xff))
+            self.call(TO_ADD_WAY_POINT, ecx=t, args=(*v, run))
+            self.port_order(pilot, k, 10, (*v, run))
+        elif fn == 11:
+            if rng.random() < 0.8:
+                self.pilot_write(pilot, base, bytes(4))  # (a set id: the assert, said and gone on from)
+            if rng.random() < 0.3:
+                self.pilot_write(pilot, 0xd88, struct.pack('<i', rng.choice((0xff, 0xfe, 0, 1, rng.randrange(256)))))
+            self.call(TO_SET_ID, ecx=t, args=(pilot,))
+            self.port_order(pilot, k, 11)
+        elif fn == 12:
+            self.random_order_fields(rng, pilot, base)
+            at, ct = o.alloc(4 + 14 * 4), (I32 * 15)()
+            o.write(at, bytes(4 + 14 * 4))
+            timed = rng.random() < 0.7
+            a = self.call(TO_PARAM_DATA, ecx=t, args=(at if timed else 0, at + 4))
+            out = self.port_order(pilot, k, 12, (ctypes.addressof(ct) if timed else 0, ctypes.addressof(ct) + 4))
+            self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+            self.check(f'{w}: the numbers', o.read(at, 4 + 14 * 4).hex(), bytes(ct).hex())
+        elif fn == 13:
+            self.random_order_fields(rng, pilot, base)
+            code = s32(o.r32(t + 0x18))
+            if code in OBJECT_CODES and not o.r32(t + 0x11c) or code == 0xa and rng.random() < 0.5:
+                m = rng.choice(self.mine)  # (an object order needs its target: none is FIX (A))
+                self.pilot_write_pointer(pilot, base + 0x11c, m, self.o2p[m])
+            a = self.call(TO_PACK, ecx=t, args=(0, 0))
+            out = self.port_order(pilot, k, 13)
+            self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+        elif fn == 14:
+            entry = self.queued_entry(rng)
+            words = entry[16:24]
+            if rng.random() < 0.2:  # (a point: its height from the ground)
+                R, C = rng.randrange(self.height * 3), rng.randrange(self.width * 3)
+                words = struct.pack('<2I', 0x11 | rng.getrandbits(27) << 5, ((R << 10 | C) << 9 | rng.getrandbits(9)) & 0xffffffff)
+            self.pilot_write(pilot, base + 0x130, words)
+            a = self.with_network(rng, lambda: (self.call(TO_UNPACK, ecx=t), self.port_order(pilot, k, 14)))
+            self.check(w, s32(a[0] & 0xffffffff), s32(a[1][0] & 0xffffffff))
+        elif fn == 15:
+            a = [rng.choice((rng.randrange(12), rng.randrange(-40, 40))), rng.choice((0, 1, 2))]
+            self.call(TO_SET_GROUP_FLAG, ecx=t, args=tuple(u(x) for x in a))
+            self.port_order(pilot, k, 15, a)
+        elif fn == 16:
+            self.pilot_write(pilot, base + 0x129, bytes([rng.choice((0xf, 0xf, rng.randrange(15)))]))
+            if rng.random() < 0.5:
+                self.pilot_write(pilot, base + 0x12c, struct.pack('<i', rng.getrandbits(12)))
+            c = rng.randrange(7)
+            at, ct = o.alloc(13 * 4), (P * 13)()
+            o.write(at, bytes(13 * 4))
+
+            def both():
+                a = self.call(TO_GET_GROUP, ecx=t, args=(c, at, at + 12 * 4, 0))
+                return a, self.port_order(pilot, k, 16, (c, ctypes.addressof(ct), ctypes.addressof(ct) + 12 * 8))
+            a, out = self.with_network(rng, both)
+            self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+            self.check(f'{w}: the movers', [o.r32(at + 4 * i) for i in range(13)],
+                       [self.pilot_pointer(v or 0) for v in ct])
+        else:
+            for _ in range(4):  # (cheap: a few codes and targets a call)
+                if rng.random() < 0.8:
+                    code = rng.choice((0x10, 0x10, 4, 4, 5, 5, 0x11, 2, rng.randrange(0x20)))
+                    self.pilot_write(pilot, base + 0x18, struct.pack('<i', code))
+                if rng.random() < 0.6:
+                    self.pilot_write(pilot, base + 0xfc, struct.pack('<i', rng.choice((2, 2, 0, 1, 3))))
+                if rng.random() < 0.4:  # (unitOrder: isGroupOrder answers it as it is)
+                    self.pilot_write(pilot, base + 0x10, struct.pack('<i', rng.choice((0, 1, 1, -1, 7))))
+                if rng.random() < 0.6:
+                    m = rng.choice(self.mine + self.mine + [0])
+                    self.pilot_write_pointer(pilot, base + 0x11c, m, self.o2p[m] if m else None)
+                ram = rng.choice((0, 1))
+                got = self.call(TO_JUMP_TARGET if ram else TO_RAM_TARGET, ecx=t) & 0xffffffff
+                out = self.port_order(pilot, k, 17, (ram,))
+                self.check(f'{w}: target', got, self.pilot_pointer(out[0]))
+                for i, addr in enumerate((TO_IS_GROUP, TO_IS_COMBAT, TO_IS_JUMP)):
+                    self.check(f'{w}: test {i}', s32(self.call(addr, ecx=t) & 0xffffffff),
+                               s32(out[1 + i] & 0xffffffff))
+
+    def random_order_fields(self, rng, pilot, base):
+        """An order's fields at random, as getParamData and pack read them (both sides alike)."""
+        if rng.random() < 0.3:
+            return
+        if rng.random() < 0.6:  # (the codes getParamData reads more of, most of the time)
+            code = rng.choice((2, 3, 10, 0x10))
+        else:
+            code = rng.choice((0x11, 4, 5, 0x15, 0x17, 0, 1, rng.randrange(0x20)))
+        w = lambda: rng.choice((0, 0, 1, 1, 2, 3))
+        self.pilot_write(pilot, base + 0x18, struct.pack('<i', code))
+        v = tuple(f32(rng.uniform(-3000, 3000)) for _ in range(3))
+        self.pilot_write(pilot, base + 0x24, struct.pack('<3f', *v))
+        self.pilot_write(pilot, base + 0xd8, bytes([w()]))
+        self.pilot_write(pilot, base + 0xe8, struct.pack('<7i', w(), w(), w(), w(), w(), w(), rng.randrange(-4, 4)))
+        self.pilot_write(pilot, base + 0x104, struct.pack('<3i', rng.randrange(-2, 14), w(), w()))
+        self.pilot_write(pilot, base + 0x110, struct.pack('<3f', *(f32(rng.uniform(-3000, 3000)) for _ in range(3))))
+        self.pilot_write(pilot, base + 0x129, bytes([rng.randrange(16)]))
+        self.pilot_write(pilot, base + 0x12c, struct.pack('<i', rng.getrandbits(12)))
 
     def build_rosters(self, rng, w):
         """The teams' rosters (buildRoster on both sides, from a scenario of the world's movers), once a world:

@@ -483,7 +483,6 @@ PROBE void probe_mo_hooks() {
     return broken;
   };
   contactHooks.slotMasterId = [](GameObject* o, uint8_t s) { return static_cast<Mover*>(o)->inventory[s].masterId; };
-  contactHooks.pilotSensorSkill = [](MechWarrior* p) { return p->skills[2]; };
   ablGameHooks.addSalvage = [](GameObject* o) -> int32_t {
     log({37, w(o)});
     return 1;

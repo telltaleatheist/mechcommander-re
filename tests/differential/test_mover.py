@@ -42,7 +42,7 @@ from original import exe_path, finish  # noqa: E402
 from heaps import FREE as HEAP_FREE, MALLOC as HEAP_MALLOC, SIGNATURES as HEAP_SIGNATURES  # noqa: E402
 from terrain import HEAP_CTOR, HEAP_INIT, Fail, bits, f32  # noqa: E402
 from test_gameobj import CLAN_LIST, IS_LIST, MAP_LOF, MAP_LOS, OBJECT_MAP, SPEC, WUPM, close  # noqa: E402
-from test_teams import (ALLIED_TEAM, CMD_DELETE, SS_SET_TEAM, CMD_DESTROY, COMMANDER_SIZE, GET_MOVER, GROUP_SIZE, MAX_SENSORS,  # noqa: E402
+from test_teams import (ALLIED_TEAM, GET_LAST_TARGET, CMD_DELETE, SS_SET_TEAM, CMD_DESTROY, COMMANDER_SIZE, GET_MOVER, GROUP_SIZE, MAX_SENSORS,  # noqa: E402
                         RAND_SEED, REMOVE_ECM, REMOVE_JAMMER, TEAM_TABLE, Teams)
 from test_cloadstring import LOADSTRINGA, table  # noqa: E402
 from sides import new_commander, new_team  # noqa: E402
@@ -171,6 +171,9 @@ class Movers(Teams, Pilots):
         p.probe_mo_hooks()
         # The pilots (real on both sides; their parts 2 and 3 logged) and the tactical map's salvage, logged.
         self.pilots_setup()
+        # (the pilots' targets their own: Teams stands in for getLastTarget, the movers call the port's)
+        del o.stubs[GET_LAST_TARGET]
+        p.probe_tm_real_last_target()
         o.stub_function(ADD_SALVAGE, lambda o: self.log.append((37, o.arg(0))) or 1, 4)
         o.stub_function(REMOVE_SALVAGE, lambda o: self.log.append((38, o.arg(0), o.arg(1))) or 1, 8)
         # A type's vtable (+0x14 handleDestruction) and an appearance's (+8 the deleting destructor).
@@ -188,6 +191,12 @@ class Movers(Teams, Pilots):
         self.ids = set()
 
     # Log entries: the port's pointers in the original's terms.
+    def set_world(self):
+        super().set_world()
+        # A network game's MPlayer a block of the test's (Teams' stands at an unmapped address), the pilots' hooks
+        # answering the same: the pilots' radio, alarms and orders read it.
+        self.set_network(self.mp)
+
     def port_entry(self, a, c, what):
         k, c = c[0], list(c)
         m = 0xffffffff
@@ -345,6 +354,9 @@ class Movers(Teams, Pilots):
             o.u32(a + off, self.p2o.get(words[k], 0) if words[k] else 0)
         self.vcall(a, 4, [], f'{what}: init')
         self.compare_everything(f'{what}: init')
+        # Attackers to spare: the test sets pilots' targets directly, so a pilot letting one go (setLastTarget)
+        # would otherwise count below none (decrementAttackers asserts, as the game never lets it).
+        self.mover_set(a, fields=((0x80, struct.pack('<i', 100)),))
         return a
 
     def random_pilot(self, rng, what):
@@ -503,6 +515,7 @@ class Movers(Teams, Pilots):
         if self.world_mark is None:
             self.world_mark = o.heap_next
         o.heap_next = self.world_mark
+        self.mplayer = 0  # (the network game's block, the world's own: set_network makes it)
         self.system_masks = []
         _, self.on = self.points(rng, 40)
         self.reset_contacts(w)
@@ -669,6 +682,8 @@ class Movers(Teams, Pilots):
         elif kind == 'commander':
             self.vcall(m, 0xcc, [rng.randrange(-1, 8)], w)
         elif kind == 'disable':
+            if pilot and not o.r32(pilot + 0x64):
+                return  # (its pilot's handleAlarm with no vehicle: the original calls through 0; test_warrior_bounds)
             self.vcall(m, 0x30c, [rng.choice((0, 1, 2, 3, 3, 4, 7))], w)
         elif kind == 'shut':
             self.vcall(m, 0x310, [], w)
