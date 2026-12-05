@@ -99,9 +99,9 @@ PROBE void probe_el_item(Mover* m, int32_t i, uint8_t* out) {
   put(out, 0x18, m->inventory[i].data != nullptr ? objectCache->addressOf(m->inventory[i].data) : 0u);
 }
 PROBE void probe_el_set_item(Mover* m, int32_t i, const uint8_t* in) { std::memcpy(&m->inventory[i], in, 0x18); }
-// The ammo totals (n types, 3 words each), for the test to set as the original's.
-PROBE void probe_el_set_ammo(Mover* m, const int32_t* words, int32_t n) {
-  if (m->ammoTypeTotals != nullptr) std::memcpy(m->ammoTypeTotals, words, size_t(n) * 0xc);
+// One word of the ammo totals (3 a type), as the test sets the original's.
+PROBE void probe_el_set_ammo_word(Mover* m, int32_t k, int32_t v) {
+  if (m->ammoTypeTotals != nullptr) m->ammoTypeTotals[k] = v;
 }
 
 PROBE void probe_el_attack_answer(float answer) { attackAnswer = answer; }

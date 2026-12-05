@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <new>
+#include <type_traits>
 
 #include "Appear/appear.h"
 #include "Lib/Heap.h"
@@ -650,25 +651,32 @@ void Mover::setSelected(int32_t set) {
   timeToClearSelection = 0.0f;
 }
 
+// Word k of the ammo totals, read as the original reads it: an index outside the table reads on through
+// objectCache's memory (-1's words are the block's own header, docs/movers.md). FIX (A): 0 with no table (the
+// original reads near address 0) or for a word outside objectCache's memory. docs/fixes.md.
+int32_t Mover::ammoWord(int64_t k) const {
+  if (ammoTypeTotals == nullptr) return 0;
+  const uint8_t* p = reinterpret_cast<const uint8_t*>(ammoTypeTotals) + k * 4;
+  const uint8_t* start = objectCache->heap;
+  if (p < start || p + 4 > start + objectCache->committedSize) return 0;
+  int32_t word;
+  std::memcpy(&word, p, 4);
+  return word;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x0065b940 ?getAmmoType@Mover@@UAEJJ@Z (Mover::getAmmoType)
 int32_t Mover::getAmmoType(int32_t ammoIndex) {
-  // FIX (A): an index outside the table (the original reads past its block).
-  if (ammoTypeTotals == nullptr || ammoIndex < 0 || ammoIndex >= numAmmoTypes) return 0;
-  return ammoTypeTotals[ammoIndex * 3];
+  return ammoWord(int64_t(ammoIndex) * 3);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0065b960 ?getAmmoTypeTotal@Mover@@UAEJJ@Z (Mover::getAmmoTypeTotal)
 int32_t Mover::getAmmoTypeTotal(int32_t ammoIndex) {
-  // FIX (A): as getAmmoType.
-  if (ammoTypeTotals == nullptr || ammoIndex < 0 || ammoIndex >= numAmmoTypes) return 0;
-  return ammoTypeTotals[ammoIndex * 3 + 1];
+  return ammoWord(int64_t(ammoIndex) * 3 + 1);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0065b980 ?getAmmoTypeStart@Mover@@UAEJJ@Z (Mover::getAmmoTypeStart)
 int32_t Mover::getAmmoTypeStart(int32_t ammoIndex) {
-  // FIX (A): as getAmmoType.
-  if (ammoTypeTotals == nullptr || ammoIndex < 0 || ammoIndex >= numAmmoTypes) return 0;
-  return ammoTypeTotals[ammoIndex * 3 + 2];
+  return ammoWord(int64_t(ammoIndex) * 3 + 2);
 }
 
 int32_t NumRangeRatings = 31;
@@ -681,9 +689,7 @@ int32_t Mover::getWeaponShots(int32_t weaponIndex) {
   if (isWeaponIndex(weaponIndex) == 0) return -1;
   const MoverInventoryItem& item = inventory[weaponIndex];
   if (MasterComponentList[item.masterId].weapon.missileType == 0) return 9999;
-  // FIX (A): an ammo type outside the table answers 0 (the original reads past its block).
-  if (ammoTypeTotals == nullptr || item.ammoType < 0 || item.ammoType >= numAmmoTypes) return 0;
-  return ammoTypeTotals[item.ammoType * 3 + 1];
+  return ammoWord(int64_t(item.ammoType) * 3 + 1);  // an unmatched type (-1) reads the block's header
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068b820 ?calcWeaponEffectiveness@Mover@@UAEXH@Z (Mover::calcWeaponEffectiveness)
@@ -743,8 +749,7 @@ void Mover::calcAmmoTotals() {
   ammoTypeTotals = static_cast<int32_t*>(objectCache->malloc(uint32_t(n * 0xc)));
   if (ammoTypeTotals == nullptr) {
     Fatal(0, " No RAM for ammo type list ");
-    numAmmoTypes = 0;  // FIX (A): no table, no types (the original copies them through 0)
-    return;
+    return;  // FIX (A): no copy (the original copies the types through 0); numAmmoTypes is kept, as there
   }
   std::memcpy(ammoTypeTotals, types, size_t(n) * 0xc);
 }
@@ -782,6 +787,36 @@ float Mover::getJumpRange(int32_t* numOffsets, int32_t* jumpCost) {
 
 // MCX.EXE 2.99.7.2601 @ 0x0066dee0 ?setLastValidPosition@Mover@@QAEXVvector_3d@@@Z (Mover::setLastValidPosition)
 void Mover::setLastValidPosition(vector_3d newPosition) { lastValidPosition = newPosition; }
+
+uint8_t* Mover::originalByte(int32_t offset) {
+  struct Field {
+    int32_t off, size;
+    void* (*at)(Mover*);
+  };
+#define MF(off, member) Field{off, int32_t(sizeof(Mover::member) < 4 ? sizeof(Mover::member) : \
+                                            std::is_pointer_v<decltype(Mover::member)> ? 4 : sizeof(Mover::member)), \
+                              [](Mover* m) -> void* { return &m->member; }}
+  static const Field fields[] = {
+      MF(0xc8, name), MF(0xec, damageRateTally), MF(0xf0, damageRateCheckTime), MF(0xf4, field_f4), MF(0xf8, body),
+      MF(0xfc, numBodyLocations), MF(0x100, field100), MF(0x104, field104), MF(0x10c, armor),
+      MF(0x110, numArmorLocations), MF(0x114, inventory), MF(0x118, numOther), MF(0x119, numWeapons),
+      MF(0x11a, numAmmos), MF(0x11c, ammoTypeTotals), MF(0x120, numAmmoTypes), MF(0x124, pilot), MF(0x128, sensor),
+      MF(0x12c, jammer), MF(0x130, ecm), MF(0x134, field134), MF(0x138, ecmItem), MF(0x139, field139),
+      MF(0x13a, jammerItem), MF(0x13b, field13b), MF(0x13c, minRange), MF(0x140, longRangeWeapon),
+      MF(0x141, shortRangeWeapon), MF(0x142, field142), MF(0x144, maxWeaponEffectiveness),
+      MF(0x148, weaponEffectiveness), MF(0x14c, optimalRange), MF(0x150, field150), MF(0x170, field170),
+      MF(0x174, field174), MF(0x178, maxMoveSpeed), MF(0x17c, shutDownThisFrame), MF(0x180, startUpThisFrame),
+      MF(0x184, disableThisFrame), MF(0x188, group), MF(0x18c, field18c), MF(0x190, field190), MF(0x194, commanderId),
+      MF(0x198, pilotCheckModifier), MF(0x19c, field19c), MF(0x1a0, field1a0), MF(0x1a4, field1a4),
+      MF(0x1a8, field1a8), MF(0x1ac, field1ac), MF(0x1b0, field1b0), MF(0x1b4, effectivenessTime),
+      MF(0x1b8, field1b8), MF(0x1bc, field1bc), MF(0x1c0, field1c0), MF(0x1c4, appearance), MF(0x1c8, control),
+      MF(0x1cc, dynamics), MF(0x1d0, field1d0),
+  };
+#undef MF
+  for (const Field& f : fields)
+    if (offset >= f.off && offset < f.off + f.size) return static_cast<uint8_t*>(f.at(this)) + (offset - f.off);
+  return nullptr;
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00684880 ?getMoverFromPartId@@YAPAVMover@@J@Z (getMoverFromPartId)
 // The roster's mover for ids 1 to 0xfff.

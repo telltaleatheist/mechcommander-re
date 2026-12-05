@@ -197,20 +197,24 @@ TEST(elementals_profile_without_a_name) {
   deleteElemental(e);
 }
 
-// Anti-missile systems past the 31st: the Fatal at the 16th, and the original writes their indices on past its
-// 32-byte list (into the fields after it); the port keeps 31.
+// Anti-missile systems past the 31st: the Fatal at the 16th, and their indices written on past the 32-byte list into
+// the fields after it, as the original (a kept quirk); from the 128th, before it (originalByte's map).
 TEST(elementals_profile_with_too_many_anti_missile_systems) {
   World world;
   std::string lines = header(true, 40, 0, 0);
   for (int32_t i = 0; i < 40; ++i) lines += item(i, i % 2 ? 0x30 : 0x31, false);
   Elemental* e = newElemental();
-  uint8_t after[4];
-  std::memcpy(after, &e->field170, 4);
   EXPECT(world.profile(e, lines) == 0);
   EXPECT(asserts.find("Too many Anti-Missile Systems") != std::string::npos);
   EXPECT(e->field150[0] == 40);
   for (int32_t k = 0; k < 31; ++k) EXPECT(e->field150[1 + k] == k);
-  EXPECT(std::memcmp(after, &e->field170, 4) == 0);  // (the word after the list)
+  const uint8_t after[9] = {31, 32, 33, 34, 35, 36, 37, 38, 39};  // +0x170, +0x174, the speed's first byte
+  EXPECT(std::memcmp(after, &e->field170, 4) == 0 && std::memcmp(after + 4, &e->field174, 4) == 0);
+  EXPECT(*reinterpret_cast<uint8_t*>(&e->maxMoveSpeed) == 39);
+  // The 128th's index (the count read as -128) lands at +0xd1, the name's tenth byte; padding holds nothing.
+  EXPECT(e->originalByte(0x151 - 128) == reinterpret_cast<uint8_t*>(&e->name[9]));
+  EXPECT(e->originalByte(0x116) == reinterpret_cast<uint8_t*>(&e->inventory) + 2);
+  EXPECT(e->originalByte(0x121) == nullptr && e->originalByte(0x1d4) == nullptr);
   deleteElemental(e);
 }
 
@@ -248,7 +252,8 @@ TEST(elementals_profile_weapon_effect_past_its_table) {
 
 // The weapons' range ratings and the ammo totals with no room in objectCache: the Fatals, and the original clears
 // the ratings and copies the totals through address 0. The name with no room in systemHeap: the original copies it
-// to address 0. The port writes none of them, and with no totals counts no ammo types.
+// to address 0. The port writes none of them; its count of ammo types stays, as the original's, and init matches
+// none (the original reads them near address 0).
 TEST(elementals_profile_with_no_room) {
   World world;
   MasterComponent& w = MasterComponentList[6];
@@ -274,27 +279,29 @@ TEST(elementals_profile_with_no_room) {
   EXPECT(asserts.find("No RAM for Weapon Range Ratings") != std::string::npos);
   EXPECT(asserts.find("No RAM for ammo type list") != std::string::npos);
   EXPECT(e->ifaceName == nullptr && e->inventory != nullptr && e->inventory[0].data == nullptr);
-  EXPECT(e->ammoTypeTotals == nullptr && e->numAmmoTypes == 0 && e->inventory[0].ammoType == -1);
+  EXPECT(e->ammoTypeTotals == nullptr && e->numAmmoTypes == 1 && e->inventory[0].ammoType == -1);
   EXPECT(e->getWeaponShots(0) == 9999);  // (an energy weapon's)
+  EXPECT(e->getAmmoType(0) == 0 && e->getAmmoTypeTotal(0) == 0 && e->getAmmoTypeStart(0) == 0);
   deleteElemental(e);
   objectCache = &world.cache;
   small.destroy();
 }
 
-// No room for the inventory at all: -2, as the original.
+// No room for the inventory at all: -2, and the inventory it had is let go of (null), as the original.
 TEST(elementals_profile_without_an_inventory) {
   World world;
   FullHeap full;
-  objectCache = &full.heap;
   Elemental* e = newElemental();
+  EXPECT(world.profile(e, header(true, 1, 0, 0) + item(0, 1, false)) == 0 && e->inventory != nullptr);
+  objectCache = &full.heap;
   EXPECT(world.profile(e, header(true, 1, 0, 0) + item(0, 1, false)) == -2);
   EXPECT(e->inventory == nullptr);
   objectCache = &world.cache;
   deleteElemental(e);
 }
 
-// getWeaponShots for a weapon whose ammo type is past the totals: the original reads past their block; the port
-// answers 0.
+// getWeaponShots for a weapon whose ammo type is outside the totals: read on through objectCache's memory, as the
+// original (-1: the block's header, its size word); past the heap's memory the port answers 0.
 TEST(elementals_weapon_shots_past_the_ammo_totals) {
   World world;
   MasterComponent& w = MasterComponentList[6];
@@ -305,10 +312,15 @@ TEST(elementals_weapon_shots_past_the_ammo_totals) {
   std::string lines = header(true, 0, 1, 1) + item(0, 6, true) + "[Item:1]\r\nuc MasterID = 8\r\nl Amount = 12\r\n";
   EXPECT(world.profile(e, lines) == 0);
   EXPECT(e->numAmmoTypes == 1 && e->getWeaponShots(0) == 12);
-  for (int16_t type : {int16_t(1), int16_t(500), int16_t(-1)}) {
-    e->inventory[0].ammoType = type;
-    EXPECT(e->getWeaponShots(0) == 0);
-  }
+  const uint8_t* totals = reinterpret_cast<const uint8_t*>(e->ammoTypeTotals);
+  e->inventory[0].ammoType = -1;
+  EXPECT(e->getWeaponShots(0) == int32_t(reinterpret_cast<const HeapBlock*>(totals - 8)->blockSize));
+  e->inventory[0].ammoType = 1;
+  int32_t past;
+  std::memcpy(&past, totals + 0x10, 4);
+  EXPECT(e->getWeaponShots(0) == past);
+  e->inventory[0].ammoType = 0x7fff;  // (0x5fff4 bytes on: past the 0x40000-byte heap)
+  EXPECT(e->getWeaponShots(0) == 0);
   deleteElemental(e);
 }
 

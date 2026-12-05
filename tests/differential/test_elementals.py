@@ -94,7 +94,7 @@ SIGNATURES = {
     'probe_el_kind': ([P], I32), 'probe_el_block': ([I32, P], U32),
     'probe_el_tail': ([P, ctypes.c_char_p, PU64], None), 'probe_el_set_tail': ([P, ctypes.c_char_p, P], None),
     'probe_el_item': ([P, I32, ctypes.c_char_p], None), 'probe_el_set_item': ([P, I32, ctypes.c_char_p], None),
-    'probe_el_set_ammo': ([P, PI32, I32], None), 'probe_el_attack_answer': ([ctypes.c_float], None), 'probe_el_hooks': ([], None),
+    'probe_el_set_ammo_word': ([P, I32, I32], None), 'probe_el_attack_answer': ([ctypes.c_float], None), 'probe_el_hooks': ([], None),
     'probe_el_unhook': ([], None), 'probe_el_log': ([PU64, I32], I32), 'probe_el_call': ([P, I32, PU64, PU64], I32),
     'probe_el_game_system': ([P], I32), 'probe_el_game_globals': ([ctypes.POINTER(ctypes.c_float)], None),
     'probe_mo_layout': ([PI32, PI32, PI32], I32), 'probe_mo_get': ([P, ctypes.c_char_p, PU64], None),
@@ -113,6 +113,7 @@ def u32(v):
 class Elementals(tb.Buildings, Pilots):
     def __init__(self, rng):
         super().__init__(rng)
+        self.stops = {}
         for name, (args, res) in SIGNATURES.items():
             fn = getattr(self.probe, name)
             fn.argtypes, fn.restype = args, res
@@ -367,8 +368,9 @@ class Elementals(tb.Buildings, Pilots):
                 k = next(i for i in range(ACTOR_SIZE) if a[i] != b[i]) & ~3
                 raise Fail(f'{what}: its appearance at +{k:#x}: original {a[k:k + 4].hex()}, port {b[k:k + 4].hex()}')
 
-    def settle_items(self, addr, failed):
-        """init(FitIniFile)'s unwritten item bytes (and, when it failed, the items it never reached): the port's."""
+    def settle_items(self, addr, failed, stop=0, master_read=False):
+        """init(FitIniFile)'s unwritten item bytes: the port's. When it failed at item stop, the items after it and
+        that one's bytes (but its MasterID when read) are the port's too: init never reached them."""
         o, p, c = self.o, self.probe, self.o2p[addr]
         inv = o.r32(addr + 0x114)
         if not inv:
@@ -380,8 +382,11 @@ class Elementals(tb.Buildings, Pilots):
             port = buf.raw[:0x1c]
             kind = 0 if i < n_other else 1 if i < n_other + n_weapons else 2
             item = bytearray(o.read(inv + 0x1c * i, 0x1c))
-            if failed:
+            if failed and i >= stop:
+                read = item[0]
                 item = bytearray(port)
+                if i == stop and master_read:
+                    item[0] = read
             for b in ITEM_UNSET[kind]:
                 item[b] = port[b]
             o.write(inv + 0x1c * i, bytes(item))
@@ -569,7 +574,7 @@ class Elementals(tb.Buildings, Pilots):
         n_other = rng.choice((0, 0, 1, 2, 3, 5))
         n_weapons = rng.choice((0, 1, 1, 2, 3, 4))
         n_ammo = rng.choice((0, 0, 1, 2, 3))
-        drop = rng.random() < 0.1
+        drop = rng.random() < 0.2
         lines = ['[Header]', 'st FileType = "%s"' % rng.choice(('ElementalProfile',) * 12 + ('ElementalType',)),
                  '[General]', 'ul ID = 7']
         # (always a Name: with none the original copies its stack's leftovers; FIX (A), docs/elementals.md)
@@ -581,6 +586,7 @@ class Elementals(tb.Buildings, Pilots):
                   '[InventoryInfo]', f'uc NumOther = {n_other}', f'uc NumWeapons = {n_weapons}',
                   f'uc NumAmmo = {n_ammo}']
         items = []
+        head = len(lines)
         for i in range(n_other):
             pool = others_pool + (self.ams if rng.random() < 0.2 else [])
             items.append([f'[Item:{i}]', f'uc MasterID = {rng.choice(pool)}'])
@@ -593,8 +599,17 @@ class Elementals(tb.Buildings, Pilots):
             items.append([f'[Item:{i}]', f'uc MasterID = {rng.choice(ammo)}', amount])
         for item in items:
             lines += item
+        # Where init stops if it fails: the first item it doesn't finish, and whether it read that one's MasterID
+        # (an item's lines: its block, MasterID, then FacesForward or Amount). Before the items, none is reached.
+        self.stops[name] = (0, False)
         if drop:
-            del lines[rng.choice([k for k in range(4, len(lines)) if not lines[k].startswith('st Name')])]
+            k = rng.choice([k for k in range(4, len(lines)) if not lines[k].startswith('st Name')])
+            start = head
+            for i, item in enumerate(items):
+                if start <= k < start + len(item):
+                    self.stops[name] = (i, k - start >= 2)
+                start += len(item)
+            del lines[k]
         self.write_fit(name, lines)
         return name
 
@@ -603,7 +618,10 @@ class Elementals(tb.Buildings, Pilots):
         a, c, _ = self.el_call(addr, 2, what, f, words=[pf])
         self.check(f'{what}: init(FitIniFile)', s32(a), c)
         self.close_fit(f, pf)
-        self.settle_items(addr, s32(a) != 0)
+        stop, master_read = self.stops.get(path, (0, False))
+        if s32(a) != 0 and (stop or master_read):
+            self.counts['profiles failed in an item'] = self.counts.get('profiles failed in an item', 0) + 1
+        self.settle_items(addr, s32(a) != 0, stop, master_read)
         self.compare_elemental(addr, f'{what}: init(FitIniFile) {s32(a)}')
         key = f'profile {path.split(chr(92))[-1]} {s32(a)}' if path in PROFILES else f'profiles {s32(a)}'
         self.counts[key] = self.counts.get(key, 0) + 1
@@ -670,8 +688,7 @@ class Elementals(tb.Buildings, Pilots):
             j = rng.randrange(k)
             v = rng.choice((0, 0, 3, 9999, -1))
             o.u32(totals + 0xc * j + 4, u32(v))
-            words = struct.unpack(f'<{3 * k}i', bytes(o.read(totals, 0xc * k)))
-            self.probe.probe_el_set_ammo(self.o2p[addr], (I32 * (3 * k))(*words), k)
+            self.probe.probe_el_set_ammo_word(self.o2p[addr], 3 * j + 1, v)
         pilot = self.pilot_of.get(addr)
         if pilot and r() < 0.2:
             self.pilot_write(pilot, GUNNERY, bytes([rng.choice((0, 50, 70, 99, 0x80, 0xff))]))

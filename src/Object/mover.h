@@ -377,6 +377,11 @@ class Mover : public BigGameObject {
   // Not virtual.
   GameObject* getPoint();
   void setLastValidPosition(vector_3d position);
+  // The byte at the original's offset +0xc8 to +0x1d3 in our fields (a pointer's first four bytes are the
+  // original's), nullptr in its padding. Elemental::init's anti-missile list runs on through them (elemntl.cpp).
+  uint8_t* originalByte(int32_t offset);
+  // The ammo totals' word k (3 a type), as the original reads it (mover.cpp).
+  int32_t ammoWord(int64_t k) const;
 };
 
 // The range ratings each weapon keeps (init(FitIniFile)'s block of this many pairs of words; MOVER.OBJ's, 31).

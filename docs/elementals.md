@@ -54,11 +54,11 @@ what was read before it stays.
    - CurTonnage, CurHealth;
    - icon: 19 bytes, into the mover's name field.
 3. **Engine:** MaxMoveSpeed (a byte), JumpRange (a float).
-4. **InventoryInfo:** NumOther, NumWeapons, NumAmmo (bytes). The items come from `objectCache`: -2 when there is no room, which includes a profile with no items at all.
+4. **InventoryInfo:** NumOther, NumWeapons, NumAmmo (bytes). The items come from `objectCache`: -2 when there is no room, which includes a profile with no items at all. The inventory pointer is then null: an inventory from an earlier profile is let go of, not freed.
 
 Then the items, each from its own block "Item:<n>":
 
-- **The other items** (MasterID). A cockpit, engine, life support, ECM or probe has its index kept. A sensor gets a sensor from the manager, set to its part's range. An anti-missile system (by its master id, either side's) is added to the list at +0x150 (a count, then the indices). The 16th is a Fatal, "Too many Anti-Missile Systems", and the list goes on.
+- **The other items** (MasterID). A cockpit, engine, life support, ECM or probe has its index kept. A sensor gets a sensor from the manager, set to its part's range. An anti-missile system (by its master id, either side's) is added to the list at +0x150 (a count, then the indices). The 16th is a Fatal, "Too many Anti-Missile Systems", and the list goes on: past the 31st its indices are written over the fields after it (+0x170 on: the float at +0x170, the speed at +0x178, the frame flags, the group pointer, up to +0x1d0), and from the 128th, its count read as a signed byte, over the fields before it (+0xd1 to +0x150: the name's end, the inventory and ammo pointers and counts, the pilot and sensor pointers, the weapon ranges), the 255th over the count itself. Kept, as the original: it stays inside the object.
 - **The weapons** (MasterID, FacesForward):
   - Effectiveness is damage × 10 / recycle time, then times the long range × (1/24 as a float), each step through `_ftol`.
   - Each weapon has 31 range ratings, 8 bytes each, cleared, from `objectCache`. With no room, it's a Fatal.
@@ -140,7 +140,6 @@ sanitizer:
 - **Profile, `init(FitIniFile*)`:**
   - With no Name, the name is empty; the original copies its stack buffer's leftovers.
   - With no room for the name, there is none.
-  - Past 31 anti-missile systems, none more are listed; the original writes past the list into +0x170.
   - A sensor when the manager has none left is not set.
   - No room for the ratings: nothing cleared.
   - An effect number past the table loads nothing.
@@ -161,4 +160,5 @@ sanitizer:
   - The C++ parts' blocks (actor, control, orders, dynamics, the inventory's 0x20-byte items), compared field by field.
   - The pilots' blocks.
   - The slack past what was asked in the name, totals and ratings blocks.
+  - After a profile that fails, the items init never reached (and the unread bytes of the one it stopped in).
 - Never asked, because the original crashes: a hit with no pilot, `getThrottle` with no control, `getVitalInfo` with no interface name, a profile with no Name. Those are the bounds tests'.

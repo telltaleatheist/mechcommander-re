@@ -208,7 +208,7 @@ The port's item is 0x20 bytes, because the ratings pointer is 8 bytes; the block
 original's size (`heapObjectNew`). Ported with the elementals (MC1-109):
 
 - **`calcAmmoTotals`** (`0x0068ba50`) builds the ammo totals (+0x11c, their count +0x120). Each weapon's ammo type appears once, as a row of three words: its master id, then the shots now and the most. A weapon that fires no missiles (missile type 0) starts at 9999 shots; any other starts at 0. Each ammo item's amount is then added to its type's row. The table is built on the stack (100 rows), then copied to a new block from `objectCache`; an earlier table is never freed.
-- **`getWeaponShots`** (`0x0068b760`): -1 for an index that isn't a weapon, 9999 for a weapon with no missiles, else its ammo type's shots.
+- **`getWeaponShots`** (`0x0068b760`): -1 for an index that isn't a weapon, 9999 for a weapon with no missiles, else its ammo type's shots. A weapon with no ammo type (-1) reads the word before the totals: their block's header, its size word.
 - **`calcLongestRangeWeapon`** (`0x0068bf70`) looks at the working weapons with shots:
   - the one with the longest long range (+0x140);
   - the one with the shortest short range (+0x141; a NaN range counts as shorter);
@@ -261,9 +261,11 @@ Each is listed in `docs/fixes.md` and tested in `tests/test_mover_bounds.cpp` un
 - `setPartId`: an id outside 0x200 to 0xfff writes nothing (the original wrote `0x007df6c0 + 4 * id`, another
   table's memory). `getMoverFromPartId`: ids 1 to 0x1ff answer none (the original read the 0x7fc bytes before the
   roster).
-- `getAmmoType`, `getAmmoTypeTotal`, `getAmmoTypeStart`: an index outside the table answers 0. `getWeaponShots`
-  for a weapon whose ammo type is outside the totals answers 0. `calcAmmoTotals` counts no more than 100 types, and
-  with no room for the table counts none (`tests/test_elementals_bounds.cpp`).
+- `getAmmoType`, `getAmmoTypeTotal`, `getAmmoTypeStart` and `getWeaponShots` (`ammoWord`): an index outside the
+  table reads on through `objectCache`'s memory, as the original (an unmatched ammo type, -1, reads the block's own
+  8-byte header: `getWeaponShots` answers its second word); only a word outside that heap, or no table, answers 0.
+  `calcAmmoTotals` counts no more than 100 types, and with no room for the table copies nothing (its count stays);
+  `Elemental::init` then matches no ammo types (`tests/test_elementals_bounds.cpp`).
 - No team (`setTeam`, `lineOfSight`), no pilot (`setPilot`, `isWithdrawing`), no home team (`disable`: an enemy), no
   interface name (`getVitalInfo`), no type (`setPosition`): nothing read through 0.
 - `calcMovePath`'s door overload: no long-range map (only in tests): no path (0); an area outside its list is in

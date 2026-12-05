@@ -231,13 +231,17 @@ int32_t Elemental::init(FitIniFile* file) {
   if ((result = file->readIdUChar("NumAmmo", numAmmos)) != 0) return result;
   const int32_t count = numOther + numWeapons + numAmmos;
   void* block = heapObjectNew(objectCache, sizeof(MoverInventoryItem) * size_t(count), uint32_t(count * 0x1c));
-  if (block == nullptr) return -2;
+  if (block == nullptr) {
+    inventory = nullptr;  // as the original: an inventory it had is let go of, not freed
+    return -2;
+  }
   inventory = new (block) MoverInventoryItem[size_t(count)];
   uint8_t& numAntiMissiles = field150[0];  // +0x150, then their inventory indices from +0x151
   auto addAntiMissile = [&](int32_t i) {
     if (numAntiMissiles == 0x10) Fatal(0, "Too many Anti-Missile Systems");
-    // FIX (A): past the 31st, none kept (the original writes on past the list's 32 bytes).
-    if (1 + numAntiMissiles < int32_t(sizeof field150)) field150[1 + numAntiMissiles] = uint8_t(i);
+    // Past the 31st the list runs on through the fields after it, and from the 128th (the count read as a signed
+    // byte) through those before it: kept, as the original (docs/elementals.md). Its padding holds nothing here.
+    if (uint8_t* at = originalByte(0x151 + int32_t(int8_t(numAntiMissiles)))) *at = uint8_t(i);
     ++numAntiMissiles;
   };
   auto isAntiMissile = [](int32_t id) {
@@ -331,7 +335,8 @@ int32_t Elemental::init(FitIniFile* file) {
   // Each weapon's ammo type, and each anti-missile system's.
   auto findAmmoType = [this](MoverInventoryItem& item) {
     const uint8_t ammo = MasterComponentList[item.masterId].weapon.ammoMasterId;
-    for (int32_t k = 0; k < numAmmoTypes; ++k) {
+    // FIX (A): no table (calcAmmoTotals had no room), no match; the original reads near address 0. docs/fixes.md.
+    for (int32_t k = 0; ammoTypeTotals != nullptr && k < numAmmoTypes; ++k) {
       if (ammoTypeTotals[k * 3] == ammo) {
         item.ammoType = int16_t(k);
         break;
@@ -394,7 +399,7 @@ float Elemental::getJumpRange(int32_t* numOffsets, int32_t* jumpCost) {
   return float(double(metersPerWorldUnit) * double(Terrain::metersPerVertex));
 }
 
-// MCX.EXE 2.99.7.2601 @ 0x0065bbe0 ?getThrottle@Elemental@@QAEJXZ (Elemental::getThrottle)
+// MCX.EXE 2.99.7.2601 @ 0x0065bbe0 ?getThrottle@Elemental@@UAEJXZ (Elemental::getThrottle)
 int32_t Elemental::getThrottle() {
   // FIX (A): no control or orders, 0 (the original reads through 0).
   if (control == nullptr || control->data == nullptr) return 0;

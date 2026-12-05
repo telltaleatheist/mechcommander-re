@@ -29,11 +29,13 @@ struct frame_of_ref {
   vector_3d j;  // +0x0c
   vector_3d k;  // +0x18
 
-  // MCX.EXE 2.99.7.2601 @ 0x0065b550 ?reset_to_world_frame@frame_of_ref@@QAEXXZ (frame_of_ref::reset_to_world_frame)
-  void resetToWorldFrame() {
+  // MCX.EXE 2.99.7.2601 @ 0x0065b550 ?reset_to_world_frame@frame_of_ref@@QAEAAV1@XZ
+  // (frame_of_ref::reset_to_world_frame)
+  frame_of_ref& resetToWorldFrame() {
     i = UnitX;
     j = UnitY;
     k = UnitZ;
+    return *this;
   }
 };
 

@@ -1392,3 +1392,6 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
 - A weapon with no missiles never runs out: it always has 9999 shots.
 - One of the three elemental profiles on the disc (`PE000001.FIT`) is a ground vehicle's profile, which an elemental
   turns down.
+- An elemental with more than 31 anti-missile systems writes their item numbers over its own other fields (its speed,
+  its group), and past 127 over the ones before the list (its weapon and pilot pointers), which would break it. Only a
+  hand-made profile could carry that many.

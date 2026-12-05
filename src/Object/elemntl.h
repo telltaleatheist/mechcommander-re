@@ -93,10 +93,9 @@ class Elemental : public Mover {
   int32_t canJump() override { return jumpRange > 0.0f ? 1 : 0; }
   float getJumpRange(int32_t* numOffsets, int32_t* jumpCost) override;  // +0x340
   int32_t isJumping(vector_3d* goal) override;                            // +0x344
-
-  // Not virtual.
-  // MCX.EXE 2.99.7.2601 @ 0x0065bbe0 ?getThrottle@Elemental@@QAEJXZ (Elemental::getThrottle)
-  int32_t getThrottle();
+  // +0x348 to +0x380: Elemental's movement (MC1-110), not declared until it is ported.
+  // +0x384, the vtable's last: MCX.EXE 2.99.7.2601 @ 0x0065bbe0 ?getThrottle@Elemental@@UAEJXZ (Elemental::getThrottle)
+  virtual int32_t getThrottle();
 };
 
 // MCX.EXE 2.99.7.2601 @ 0x0065a8b0 ?loadElementalGameSystem@@YAJPAVFitIniFile@@@Z (loadElementalGameSystem)
