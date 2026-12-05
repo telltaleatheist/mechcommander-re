@@ -119,8 +119,9 @@ bool onMap(ScenarioMap* map, int32_t row, int32_t col) {
 bool dirtRoad(uint32_t overlay) {
   return (overlay < 76 ? OverlayIsDirtRoad[overlay] : TileIsWater[overlay - 76]) != 0;
 }
-// The queue's change. FIX (A): an index past the queue's list (propogateCost's door number) changes nothing; the
-// original went on past the block. One inside it is kept (a door number for a queue index, docs/pathfinding.md).
+// The queue's change, at propogateCost's door number (a door number for a queue index, kept: docs/pathfinding.md).
+// One past the list is kept, as insert's own one-past write is: it stays inside the heap (docs/heaps.md). FIX (A):
+// past that it changes nothing, where the original went on past the block.
 void changeKey(int32_t index, int32_t key) {
   if (openList && openList->pqList && index >= 0 && index <= openList->maxItems) openList->change(index, key);
 }
