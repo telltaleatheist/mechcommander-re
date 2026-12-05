@@ -207,6 +207,9 @@ when it stands on a bridge or ford overlay.
   first 20 in its 20th place whatever it held, so the fallback is often the map's top row.
 - `calcMoveGoal` looks up the target's facing and each groupmate's pilot's last target, and uses neither.
 - `setCellPathLocked` shifts its value in whole: one over 1 sets the bits above too.
+- A NaN position or distance can take a different branch here than in the original in three places (the x87's
+  compares and ours order a NaN differently): `calcOffsetMoveGoal`'s loop, `pathJump`'s elemental distance and the
+  jump check at `0x00688f60`/`0x00689360`. Only a NaN reaches them; left as they are.
 
 ## What isn't ported yet
 

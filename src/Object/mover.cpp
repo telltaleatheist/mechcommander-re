@@ -1097,7 +1097,7 @@ int32_t Mover::calcMoveGoal(GameObject* target, vector_3d goal, int32_t, int32_t
   if (objectClass == 4 && group != nullptr) {
     // Unused: each groupmate's pilot's last target, up to this one.
     const int32_t n = group->getMovers(mates);
-    for (int32_t i = 0; i < n && i < MAX_MOVERGROUP_COUNT; i++) {
+    for (int32_t i = 0; i < n && i < MAX_MOVERGROUP_COUNT; i++) {  // FIX (A): the list holds 12
       if (mates[i] == this) break;
       MechWarrior* p = mates[i]->getPilot();
       if (p != nullptr && moverWorldHooks.pilotGetLastTarget) moverWorldHooks.pilotGetLastTarget(p);
