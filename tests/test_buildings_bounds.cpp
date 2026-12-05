@@ -16,6 +16,9 @@
 #include "Object/bldng.h"
 #include "Object/contact.h"
 #include "Object/gameobj.h"
+#include "Object/gvehicl.h"
+#include "Object/warrior.h"
+#include "mission/scenario.h"
 #include "Object/objque.h"
 #include "Object/tbldng.h"
 #include "Object/team.h"
@@ -248,4 +251,65 @@ TEST(buildings_name_heap_full) {
   char* name = buildingNameCopy(163);
   EXPECT(name != nullptr);
   systemHeapFree(name);
+}
+
+// A building's marines when none can be made: createObject answers none (here no type manager; in play objectCache
+// full or the type's init failing). The Fatal once, then no more; the original went on through address 0 (setAwake,
+// its profile, its pilot) and on to the next pilot. With no scenario none are looked for; the original read its pilot
+// count through 0. And a tree building's alarm for an attacker with no pilot: none; the original called
+// MechWarrior::triggerAlarm on 0.
+TEST(buildings_marines_none_made) {
+  World world;
+  ScenarioHooks savedScenario = scenarioHooks;
+  BuildingHooks savedHooks = buildingHooks;
+  buildingHooks = BuildingHooks{};
+  Team home;
+  home.alignment = -1;
+  homeTeam = &home;
+  static MechWarrior* list[4];
+  std::vector<MechWarrior*> pilots;
+  for (MechWarrior*& m : list) {
+    m = ::new MechWarrior;
+    m->init();
+    m->alignment = 1;  // (not the home side's, no vehicle: each can be taken)
+    pilots.push_back(m);
+  }
+  BuildingType type;
+  type.extentRadius = 10.0f, type.dmgLevel = 20, type.numMarines = 3;
+  TreeBuildingType treeType;
+  treeType.extentRadius = 10.0f, treeType.dmgLevel = 20, treeType.numMarines = -1;
+  auto* b = world.object<Building>(&type, 0x100);
+  auto* t = world.object<TreeBuilding>(&treeType, 0x138);
+  t->objectClass = 0x1b;
+
+  scenarioHooks.warriors = nullptr;  // no scenario: nothing
+  createMarines(b);
+  createMarines(t);
+  EXPECT(asserts.empty());
+  scenarioHooks.warriors = [](int32_t* count) -> MechWarrior** { return *count = 3, list; };
+  createMarines(b);
+  EXPECT(asserts.find("Couldnt create Marine") != std::string::npos);
+  EXPECT(asserts.find("Couldnt create Marine") == asserts.rfind("Couldnt create Marine"));  // once
+  asserts.clear();
+  createMarines(t);
+  EXPECT(asserts.find("Couldnt create Marine") != std::string::npos);
+  EXPECT(asserts.find("Couldnt create Marine") == asserts.rfind("Couldnt create Marine"));
+  EXPECT(NumMarines == 0);
+  for (MechWarrior* m : pilots) EXPECT(m->vehicle == nullptr);
+
+  // The alarm: a tree building felled by an attacker of a mover's class with no pilot.
+  buildingHooks.triggerAlarm = triggerPilotAlarm;
+  auto* attacker = world.object<Building>(&type, 0x100);
+  attacker->objectClass = 4;
+  _WeaponShotInfo shot;
+  shot.init(attacker, -1, 30.0f, 0, 0.0f);
+  EXPECT(t->handleWeaponHit(&shot, 0) == 0);
+  EXPECT(t->status == 2);
+
+  for (MechWarrior* m : pilots) {
+    m->~MechWarrior();
+    ::operator delete(static_cast<void*>(m));
+  }
+  scenarioHooks = savedScenario;
+  buildingHooks = savedHooks;
 }

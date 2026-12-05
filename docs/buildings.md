@@ -7,11 +7,8 @@ object made as any is by `createObject` from its type's packet in `object2.pak` 
 building, 0x12 for a tree building), and put on its map block's object list by the object block manager
 (`objblck.cpp`), which places it (`setTerrainPosition`) and gives a building its tile.
 
-**Missing until MC1-91:** a destroyed building's marines (`createBuildingMarines`, its type's NumMarines run out as
-Clan infantry, each taken over by a mission pilot) and the alarm a tree building's attacker's pilot is given
-(`MechWarrior::triggerAlarm`). Both are hooks in `buildingHooks` (`bldng.h`), unset, so no marines appear and no
-alarm is raised. The captured building taken off the map's salvage (`TacticalMap::RemoveSalvage`) is a hook too,
-until the tactical map is ported.
+The captured building taken off the map's salvage (`TacticalMap::RemoveSalvage`) is a hook in `buildingHooks`
+(`bldng.h`), unset until the tactical map is ported.
 
 ## The objects
 
@@ -54,9 +51,10 @@ globals as a team; the port gives none (FIX (A)).
 - **Damage** from a shot is added while it stands. A building's appearance shows it in 16 steps of its DmgLevel
   (`setDamage`). Reaching DmgLevel destroys it: its sensor off, its BlownEffectId made (a fire becomes its own,
   burning at once; anything else is left on objectList's first list), or 2 more seconds for the fire it has; its
-  explosion; out of the captured; its marines (MC1-91). A building's damage is then cut to its DmgLevel; a tree
+  explosion; out of the captured; its marines (below). A building's damage is then cut to its DmgLevel; a tree
   building keeps the last hit's whole damage, falls (its fall state always the "hit" one: `hit` is set on every
-  shot), plays its DamageEffectId (after the mission's fifth frame) and alarms its attacker's pilot (MC1-91).
+  shot), plays its DamageEffectId (after the mission's fifth frame) and alarms its attacker's pilot (alarm 12, the
+  building's part id as the cause; none when the attacker has no pilot, FIX (A)).
 - **Burning** (`lightOnFire`): with a BlownEffectId, its fire made when it has none and given time more; without, a
   tree building takes a hit of 1 instead. Each render on fire adds time; past the type's TimeToBurnDamage it takes a
   shot of BurnDamagePerTime (sent on to a network game's clients by its server).
@@ -68,6 +66,35 @@ globals as a team; the port gives none (FIX (A)).
 - **A repair bay** (a tree building with CanRefit): its points are its DmgLevel less its damage; repairing spends
   them as damage to itself, never more than it has.
 
+## Marines
+
+A building destroyed outside a network game sends out its type's NumMarines (22 types in `object2.pak` have 1 to 10):
+`Building::createBuildingMarines` (`0x00653210`) and `TreeBuilding::createBuildingMarines` (`0x006969c0`), ported in
+MC1-91, called through `buildingHooks.createBuildingMarines` (`createMarines`, by the building's class).
+
+- **Pilots.** Each marine takes one of the mission's pilots (the scenario's list, from 1; `scenarioHooks.warriors`,
+  `mission/scenario.h`, the hook ABL's functions share): one not on the home side, with no vehicle or one
+  disabled or destroyed (status 1 or 2). The loop runs over pilots 1 to count - 1, so the mission's last pilot is
+  never taken. A NumMarines below 0 is not 0: every pilot that can be taken is.
+- **Each marine** is `createObject(DefaultPilotId)` (653, the "Hicks" `ElementalType`), awake, its profile
+  `profilePath` + `marineProfileName` (`PEM00001`) + `.fit` read (a Fatal when it can't be opened or read), the
+  pilot's (`setPilot`, `MechWarrior::setVehicle`, `lobotomy`), the AI's control with elemental orders
+  (`setControl(2, 3)`), on the Clans' team. The profile's name and file stay until the end of the marine's pass, so
+  the name's block in `systemHeap` is held while the marine is placed.
+- **Where.** A building's marine stands at a random point in a square twice its type's extent across (each way a
+  whole `RandomNumber(2r)` less r, z `RandomNumber(0)`), is put on the object map, then bounced twice to a free cell
+  beside it (`Mover::bounceToAdjCell`). A tree building's takes the same two numbers and z, made a unit length (none
+  when all are 0), times one and a half extents (z left unscaled); that point is also its last valid one, and it is
+  not bounced.
+- **Then** it stands (gesture 0), its colors by the building's side (0x1c for the Clans' side, -1, else 0x12), +0x8
+  2500000, its part id 0xfff less the marines so far (`NumMarines`, `0x007de524`, counted up), the building's side,
+  on that side's mech list, no contact, there; its pilot's attack and move orders cleared and told to move to (0, 0,
+  0) at once (`orderMoveToPoint(0, 1, 0, ..., -1, 1)`).
+- It stops once it has made NumMarines.
+- **Guards (FIX (A), `docs/fixes.md`):** when `createObject` makes none (no room in `objectCache`, or the type's
+  init fails), the Fatal is reported and no more are made; the original went on through null. With no scenario, no
+  marines; the original read its count through null.
+
 ## Tests
 
 `tests/differential/test_buildings.py` (diff_buildings) runs every building and tree building packet against the
@@ -75,3 +102,10 @@ original in Unicorn on test_terrobjs.py's world, with the real sides and sensor 
 function, the types' fields, fires and render passes; the objects, appearances, teams, sensors, draw lists and heaps
 compared. The marines, the alarm and the salvage are logging stubs on both sides, compared in order. No sound plays
 (the port has no sound system in the test; the original's answers -1).
+
+`tests/differential/test_marines.py` (diff_marines) runs both createBuildingMarines on `test_elementals.py`'s world
+(the Elemental types, real pilots, the parts table, MISSION.FST's profiles) with the real object map, path manager and
+overlay weights. A dozen pilots stand as the mission's; each round draws a building, its NumMarines (0 to 10, or -1),
+the mission's count and list, each pilot's side and vehicle (none, an elemental with each status, or an earlier
+marine), the random seed and NextIdNumber, and compares the marines (every byte, their parts and actors), the pilots,
+NumMarines, the seed, the mech lists, the Fatals and the heaps. The guards are `tests/test_marines_bounds.cpp`'s.

@@ -237,6 +237,8 @@ extern char artPath[80];        // 0x007ab080
 extern char fontPath[80];
 extern char soundPath[80];
 extern char spritePath[80];     // 0x007aada0
+// 0x007aae88 the pilots' profiles (system.cfg's profilePath): systemInit's default here until it reads it.
+extern char profilePath[80];
 extern char CDspritePath[80];   // 0x007aa878 the CD's sprites, the cursors' second place
 extern char interfacePath[80];
 extern char paletteName[80];

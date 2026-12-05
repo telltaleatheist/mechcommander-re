@@ -67,6 +67,7 @@ char terrainPath[80];
 char artPath[80];
 char soundPath[80];       // 0x007aafe0: RealWinMain's defaults; systemInit reads the real ones
 char spritePath[80];
+char profilePath[80] = "data\\missions\\profiles\\";
 char CDspritePath[80];
 char interfacePath[80];
 char paletteName[80];

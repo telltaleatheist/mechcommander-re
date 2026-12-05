@@ -1395,3 +1395,17 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
 - An elemental with more than 31 anti-missile systems writes their item numbers over its own other fields (its speed,
   its group), and past 127 over the ones before the list (its weapon and pilot pointers), which would break it. Only a
   hand-made profile could carry that many.
+
+## Marines (MC1-91)
+
+- A destroyed building's marines need pilots: each takes one of the mission's pilots who isn't on your side and has no
+  unit, or one disabled or destroyed. Enemy pilots who lost their units come back as marines; when there are none, a
+  building with marines sends none out. In a network game no building sends marines.
+- The last pilot in the mission's list is never taken: the search stops one short.
+- A building type with a negative marine count sends out a marine for every pilot it can take.
+- The marines run for the middle of the map the moment they appear: each one's pilot (its own thinking switched off)
+  is told to run to the point (0, 0, 0).
+- A building's marines appear anywhere in a square around it as wide as twice its size, then step to a free spot
+  beside where they landed. A tree-drawn building's (towers, repair bays) appear on a ring one and a half times its
+  size out, and stay where they land.
+- Marines take the building's side, and their colors and the unit list they join follow it, not the pilot's side.

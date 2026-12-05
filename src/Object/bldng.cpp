@@ -32,7 +32,13 @@
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "main.h"
+#include "mission/scenario.h"
+#include "Object/gvehicl.h"
+#include "Object/mover.h"
+#include "Object/objque.h"
+#include "Object/warrior.h"
 #include "sprite/bactor.h"
+#include "sprite/lactor.h"
 
 BuildingHooks buildingHooks;
 
@@ -422,6 +428,106 @@ int32_t Building::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChu
   }
   setDamage(total);
   return 0;
+}
+
+// The pilots a building's marines take, one at a time: the mission's pilots 1 to count - 1 (the loop stops one short
+// of the last; docs/discoveries.md) that aren't on the home side, with no vehicle or a disabled or destroyed one.
+// FIX (A): with no scenario none, where the original reads its count through null.
+MechWarrior* nextMarinePilot(int32_t& i, int32_t count, MechWarrior** list) {
+  for (; i < count; i++) {
+    if (i < 1 || uint32_t(i) > uint32_t(count)) continue;
+    MechWarrior* pilot = list[i];
+    if (pilot == nullptr || int32_t(pilot->alignment) == homeTeam->alignment) continue;
+    if (pilot->vehicle != nullptr) {
+      const uint8_t status = uint8_t(pilot->vehicle->status);
+      if (status != 2 && status != 1) continue;
+    }
+    return pilot;
+  }
+  return nullptr;
+}
+
+// A marine for the pilot (both createBuildingMarines, up to where they place it): made from DefaultPilotId, awake,
+// its profile marineProfileName read, the pilot's (and lobotomized), the AI's with elemental orders, on the Clans'
+// team. nullptr when none can be made. The profile's name and file are the caller's: the original lets them go at
+// the end of the marine's pass, so the name's block in systemHeap is held while the marine is placed.
+Mover* makeMarine(MechWarrior* pilot, FullPathFileName& name, FitIniFile& file) {
+  auto* marine = static_cast<Mover*>(createObject(DefaultPilotId));
+  if (marine == nullptr) {
+    Fatal(uint32_t(-1), " Couldnt create Marine for Building ", nullptr);
+    // FIX (A): the original goes on through null. createObject answers null when objectCache has no room or the
+    // type's init fails (no room for its dynamics or actor). docs/fixes.md.
+    return nullptr;
+  }
+  marine->setAwake(1);
+  name.init(profilePath, marineProfileName, ".fit");
+  if (const int32_t err = file.open(name, READ, 50); err != 0)
+    Fatal(uint32_t(err), " Unable to open Vehicle Marine Profile ", nullptr);
+  if (static_cast<GameObject*>(marine)->init(&file) != 0)
+    Fatal(uint32_t(-1), " Bad Vehicle Marine Profile File ", nullptr);
+  file.close();
+  marine->setPilot(pilot);
+  pilot->setVehicle(marine);
+  pilot->lobotomy();
+  marine->setControl(2, 3, -1);
+  marine->setTeam(clanTeam);
+  return marine;
+}
+
+// The rest (both createBuildingMarines, once placed): standing, its colors by the building's side, its part id (0xfff
+// less the marines so far), the building's side, on its side's mech list, no contact, there; the pilot's orders
+// cleared and told to move to (0, 0, 0) now.
+void finishMarine(Mover* marine, GameObject* building, MechWarrior* pilot) {
+  if (auto* actor = static_cast<ElementalActor*>(static_cast<Appearance*>(marine->getAppearance()))) {
+    actor->setGesture(0);
+    actor->paletteIndex = building->getAlignment() == -1 ? 0x1c : 0x12;
+  }
+  marine->field08 = 2500000;
+  marine->setPartId(0xfff - NumMarines++);
+  marine->setAlignment(building->getAlignment());
+  (building->getAlignment() == -1 ? clanMechList : innerSphereMechList)->addNode(marine);
+  marine->setPotentialContact(0);
+  marine->setExists(1);
+  pilot->clearAttackOrders();
+  pilot->clearMoveOrders();
+  pilot->orderMoveToPoint(0, 1, 0, vector_3d{0.0f, 0.0f, 0.0f}, -1, 1);
+}
+
+// The building's NumMarines out, each taking a pilot (nextMarinePilot) and standing at a random point in a square
+// twice its type's extent across, then bounced twice to a free cell beside it.
+void Building::createBuildingMarines() {
+  const int32_t wanted = static_cast<BuildingType*>(objectType)->numMarines;
+  if (wanted == 0) return;  // below 0 is not 0: every pilot that can be taken is (docs/discoveries.md)
+  int32_t count = 0;
+  MechWarrior** list = scenarioHooks.warriors ? scenarioHooks.warriors(&count) : nullptr;
+  if (list == nullptr) return;
+  int32_t made = 0;
+  for (int32_t i = 0; MechWarrior* pilot = nextMarinePilot(i, count, list); i++) {
+    FullPathFileName name;
+    FitIniFile file;
+    Mover* marine = makeMarine(pilot, name, file);
+    if (marine == nullptr) return;
+    const float r = objectType->extentRadius;
+    const float x = float(double(RandomNumber(crt_ftol(double(r) + double(r)))) - double(r));
+    const float y = float(double(RandomNumber(crt_ftol(double(r) + double(r)))) - double(r));
+    const int32_t z = RandomNumber(0);
+    marine->setPosition(vector_3d{float(double(x) + double(position.x)), float(double(y) + double(position.y)),
+                                  float(double(z) + double(position.z))});
+    GameObjectMap->addObject(marine);
+    marine->bounceToAdjCell();
+    marine->bounceToAdjCell();
+    finishMarine(marine, this, pilot);
+    if (++made == wanted) return;
+  }
+}
+
+void createMarines(GameObject* building) {
+  if (building->objectClass == 0x1b) static_cast<TreeBuilding*>(building)->createBuildingMarines();
+  else static_cast<Building*>(building)->createBuildingMarines();
+}
+
+void triggerPilotAlarm(MechWarrior* pilot, int32_t alarm, uint32_t partId) {
+  if (pilot != nullptr) pilot->triggerAlarm(alarm, partId);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00651a20 ?createInstance@BuildingType@@UAEPAVBaseObject@@XZ (BuildingType::createInstance)

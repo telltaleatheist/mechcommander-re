@@ -85,3 +85,5 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   whose profile had no name, more than 31 anti-missile systems, more than 100 kinds of ammo or a sensor with none
   left, would have crashed the game or read stray memory; the rebuild steps past them (the game's own profiles do
   none of these, `docs/elementals.md`).
+- A building destroyed when the game's memory for units was full would have crashed it while sending out its
+  marines; the rebuild reports the error and sends out no more (`docs/buildings.md`).

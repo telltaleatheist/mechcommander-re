@@ -87,9 +87,9 @@ UNSET = {BUILDING: tuple(range(0xa4, 0xc8, 4)), TBUILD: (0x8c, 0x90) + tuple(ran
 APPEARANCE_SIZE = {BUILDING: 0x98, TBUILD: 0x84}
 # The types' fields the test draws (BuildingType's, TreeBuildingType's offsets).
 TYPE_FIELDS = {BUILDING: dict(dmg=0x30, blown=0x34, normal=0x38, damage=0x3c, range=0x50, team=0x54, burn=0x64,
-                              per=0x68),
+                              per=0x68, marines=0x78),
                TBUILD: dict(dmg=0x30, blown=0x34, normal=0x38, damage=0x3c, range=0x48, team=0x4c, burn=0x5c,
-                            per=0x60, refit=0x74)}
+                            per=0x60, refit=0x74, marines=0x70)}
 
 U64P = ctypes.POINTER(U64)
 SIGNATURES = {

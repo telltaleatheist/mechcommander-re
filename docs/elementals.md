@@ -1,8 +1,9 @@
 # Elementals
 
 Elementals are the Clans' armored infantry, and the marines a building sends out are elementals too (the scenario's
-`DefaultPilotId` 653 is the `ElementalType` "Hicks", its profile `Pem00001.fit`). The original's `elemntl.cpp`
-(`L:\mcx\Object\`, 33 functions, about 14.4 KB) is ported in three parts:
+`DefaultPilotId` 653 is the `ElementalType` "Hicks", its profile `Pem00001.fit`; how a building makes them:
+`docs/buildings.md`, "Marines"). The original's `elemntl.cpp` (`L:\mcx\Object\`, 33 functions, about 14.4 KB) is
+ported in three parts:
 
 - **Part 1 (MC1-109):** making one, its profile, its control, hits, its combat value and the small virtuals.
 - **Part 2 (MC1-110):** movement.

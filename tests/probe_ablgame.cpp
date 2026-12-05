@@ -31,6 +31,7 @@
 #include "abl/ablgen.h"
 #include "gui/events.h"
 #include "main.h"
+#include "mission/scenario.h"
 #include "sprite/actor.h"
 #include "sprite/bactor.h"
 
@@ -386,7 +387,7 @@ void setHooks() {
     L({ORDER_FIXED, pilotIndex(p), origin, partOf(bay), arg});
     return arg == 7 ? 1 : 0;
   };
-  h.scenarioWarriors = [](int32_t* count) -> MechWarrior** {
+  scenarioHooks.warriors = [](int32_t* count) -> MechWarrior** {
     if (!world.scenario) return nullptr;
     *count = world.warriorCount;
     return warriors;

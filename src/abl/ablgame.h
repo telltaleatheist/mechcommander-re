@@ -143,8 +143,6 @@ struct AblGameHooks {
   int32_t (*setObjectiveType)(int32_t objective, uint32_t type) = nullptr;
   uint32_t (*checkObjectiveType)(int32_t objective) = nullptr;
   void (*setObjectivePos)(int32_t objective, float x, float y, float z) = nullptr;
-  // The mission's pilots (its +0x218, counted from 1, and +0x214 their count): nullptr with no scenario.
-  MechWarrior** (*scenarioWarriors)(int32_t* count) = nullptr;
 
   // ---- The tactical map (TacticalMap, Terrain::terrainTacticalMap): AddSalvage (0x00745b00) and RemoveSalvage
   // (0x00745be0), an object's salvage marked on the map or taken off.

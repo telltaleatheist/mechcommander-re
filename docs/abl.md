@@ -469,8 +469,10 @@ unset; the tests set them to record.
 | `teamContacts`, `teamContactType`, `teamIsContact` | `Team`'s vtable +0x24 and +0x28, `Team::isContact` (0x00697670) | MC1-89 (after the movers, MC1-87) |
 | `sensorEnabled` | `SensorSystem::enabled` (0x00658fa0), on a mover's sensor (+0x128) | MC1-89 (after the movers, MC1-87) |
 | `needsRefit`, `orderCapture`, `orderGetFixed` | `Mover::needsRefit` (slot 0x2f8), `MechWarrior::orderCapture` (0x006aab20), `orderGetFixed` (0x006aa630) | the movers, the pilots (not cut yet) |
-| `scenarioWarriors` | `Scenario`'s pilots (+0x218, their count +0x214) | the scenario (not cut yet) |
 | `addSalvage`, `removeSalvage` | `TacticalMap::AddSalvage` (0x00745b00), `RemoveSalvage` (0x00745be0) | the tactical map (not cut yet) |
+
+The mission's pilots (`Scenario`'s +0x218, their count +0x214) come from `scenarioHooks.warriors`
+(`mission/scenario.h`), which the buildings' marines share (MC1-91).
 
 The globals those classes own sit in `ablgame.h` until their stories: `moverList` (Mover.obj's, 0x007d82b8),
 `WeaponRange` (0x00791888), `alliedTeam` (0x007e493c), `createdPartRoster` and `currentCreatorPart` (Scenario.obj's,

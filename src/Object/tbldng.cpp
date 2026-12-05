@@ -23,6 +23,8 @@
 #include "Vfx/vfx.h"
 #include "crt/ftol.h"
 #include "gui/events.h"
+#include "mission/scenario.h"
+#include "Object/mover.h"
 #include "sprite/actor.h"
 
 namespace {
@@ -297,6 +299,44 @@ int32_t TreeBuilding::init(ObjectType* type) {
   return 0;
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x006969c0 ?createBuildingMarines@TreeBuilding@@QAEXXZ (TreeBuilding::createBuildingMarines)
+// Building's (bldng.cpp), but each stands at a random direction from it (a whole number each way, up to its type's
+// extent across, and z 0, made a unit length) times one and a half extents, with z left unscaled; that point is also
+// its last valid one, and it is not bounced to a free cell.
+void TreeBuilding::createBuildingMarines() {
+  const int32_t wanted = static_cast<TreeBuildingType*>(objectType)->numMarines;
+  if (wanted == 0) return;
+  int32_t count = 0;
+  MechWarrior** list = scenarioHooks.warriors ? scenarioHooks.warriors(&count) : nullptr;
+  if (list == nullptr) return;
+  int32_t made = 0;
+  for (int32_t i = 0; MechWarrior* pilot = nextMarinePilot(i, count, list); i++) {
+    FullPathFileName name;
+    FitIniFile file;
+    Mover* marine = makeMarine(pilot, name, file);
+    if (marine == nullptr) return;
+    const float r = objectType->extentRadius;
+    float x = float(double(RandomNumber(crt_ftol(double(r) + double(r)))) - double(r));
+    float y = float(double(RandomNumber(crt_ftol(double(r) + double(r)))) - double(r));
+    float z = 0.0f;
+    const double zz = double(RandomNumber(crt_ftol(double(z) + double(z)))) - double(z);
+    z = float(zz);
+    const double length = std::sqrt(zz * zz + double(y) * double(y) + double(x) * double(x));
+    if (length != 0.0) {
+      x = float(double(x) / length);
+      y = float(double(y) / length);
+      z = float(zz / length);
+    }
+    const vector_3d offset{float(double(r) * double(x) * 1.5), float(double(r) * double(y) * 1.5), z};
+    marine->setPosition(vector_3d{float(double(offset.x) + double(position.x)),
+                                  float(double(offset.y) + double(position.y)), float(double(z) + double(position.z))});
+    marine->setLastValidPosition(position + offset);
+    GameObjectMap->addObject(marine);
+    finishMarine(marine, this, pilot);
+    if (++made == wanted) return;
+  }
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x00696e00 ?handleWeaponHit@TreeBuilding@@UAEJPAU_WeaponShotInfo@@H@Z (TreeBuilding::handleWeaponHit)
 // The shot's damage added while it stands (with no cap: past its DmgLevel too), and it is marked hit. Reaching its
 // DmgLevel the first time makes it fall: out of the captured, its attacker's pilot alarmed, its marines out, its fall's
@@ -319,7 +359,7 @@ int32_t TreeBuilding::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultipla
   if (attacker != nullptr) {
     const int32_t cls = attacker->objectClass;
     if ((cls == 2 || cls == 3 || cls == 4 || cls == 8) && buildingHooks.triggerAlarm != nullptr)
-      buildingHooks.triggerAlarm(attacker->getPilot(), 0xc, partId);
+      buildingHooks.triggerAlarm(attacker->getPilot(), 0xc, uint32_t(partId));
   }
   if (!multiplayer() && buildingHooks.createBuildingMarines != nullptr) buildingHooks.createBuildingMarines(this);
   if (type->damageEffectId != uint32_t(-1) && events.turn > 5 && soundSystem != nullptr)  // FIX (A): no sound system

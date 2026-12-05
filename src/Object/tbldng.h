@@ -71,6 +71,9 @@ class TreeBuilding : public BigGameObject {
     vertex = vertexNumber;
   }
   int32_t handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) override;
+  // MCX.EXE 2.99.7.2601 @ 0x006969c0 ?createBuildingMarines@TreeBuilding@@QAEXXZ
+  // (TreeBuilding::createBuildingMarines)
+  void createBuildingMarines();
   // MCX.EXE 2.99.7.2601 @ 0x006950b0 ?killFireObject@TreeBuilding@@UAEXXZ (TreeBuilding::killFireObject)
   void killFireObject() override { fire = nullptr; }
   void setTerrainPosition(const vector_2d& offset, const vector_2d& place) override;

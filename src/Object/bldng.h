@@ -8,15 +8,27 @@ class SensorSystem;
 class Team;
 class VFXBuildingAppearance;
 
-// What a building's destruction reaches that is still to come: hooks until then. Unset, nothing happens (no marines,
-// no alarm, no salvage taken off the map).
+class FitIniFile;
+class FullPathFileName;
+class Mover;
+// Both createBuildingMarines' shared steps (bldng.cpp): the next pilot a marine takes, from mission pilot i on; the
+// marine made for it, up to where it is placed; and the rest once placed.
+MechWarrior* nextMarinePilot(int32_t& i, int32_t count, MechWarrior** list);
+Mover* makeMarine(MechWarrior* pilot, FullPathFileName& name, FitIniFile& file);
+void finishMarine(Mover* marine, GameObject* building, MechWarrior* pilot);
+// The marines out of a building, by its class: Building's or TreeBuilding's createBuildingMarines.
+void createMarines(GameObject* building);
+// The pilot's MechWarrior::triggerAlarm. FIX (A): none with no pilot (docs/fixes.md).
+void triggerPilotAlarm(MechWarrior* pilot, int32_t alarm, uint32_t partId);
+
+// What a building's destruction reaches: the ported calls, which a test may stand in for, and hooks for what is
+// still to come (unset, nothing happens: no salvage taken off the map).
 struct BuildingHooks {
-  // Building::createBuildingMarines (0x00653210) and TreeBuilding::createBuildingMarines (0x006969c0): the building's
-  // NumMarines run out of it as Clan infantry, each taken over by a mission pilot (MC1-91, after MechWarrior).
-  void (*createBuildingMarines)(GameObject* building) = nullptr;
-  // MechWarrior::triggerAlarm: the attacker's pilot told what it did (alarm 0xc, the building's part id).
-  // TreeBuilding::handleWeaponHit's, for a mech, vehicle, elemental or class 8 attacker (MC1-91).
-  void (*triggerAlarm)(MechWarrior* pilot, int32_t alarm, uint32_t partId) = nullptr;
+  // Building::createBuildingMarines (0x00653210) and TreeBuilding::createBuildingMarines (0x006969c0).
+  void (*createBuildingMarines)(GameObject* building) = createMarines;
+  // MechWarrior::triggerAlarm (0x006a72c0): the attacker's pilot told what it did (alarm 0xc, the building's part
+  // id). TreeBuilding::handleWeaponHit's, for a mech, vehicle, elemental or class 8 attacker.
+  void (*triggerAlarm)(MechWarrior* pilot, int32_t alarm, uint32_t partId) = triggerPilotAlarm;
   // TacticalMap::RemoveSalvage on Terrain::terrainTacticalMap: a captured building off the map's salvage.
   int32_t (*removeSalvage)(GameObject* object, int32_t arg) = nullptr;
 };
@@ -80,6 +92,8 @@ class Building : public BigGameObject {
     vertex = vertexNumber;
   }
   int32_t handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) override;
+  // MCX.EXE 2.99.7.2601 @ 0x00653210 ?createBuildingMarines@Building@@QAEXXZ (Building::createBuildingMarines)
+  void createBuildingMarines();
   // MCX.EXE 2.99.7.2601 @ 0x00651b80 ?killFireObject@Building@@UAEXXZ (Building::killFireObject)
   void killFireObject() override { fire = nullptr; }
   void setTerrainPosition(const vector_2d& offset, const vector_2d& place) override;

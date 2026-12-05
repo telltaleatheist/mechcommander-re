@@ -34,6 +34,7 @@
 #include "crt/x87.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
+#include "mission/scenario.h"
 #include "main.h"
 #include "sprite/actor.h"
 #include "sprite/bactor.h"
@@ -1708,7 +1709,7 @@ AblAddr execHbAddPrisoner(AblAddr /*routineIdPtr*/) {
   GameObject* object = findPart(part);
   int32_t count = 0;
   MechWarrior** warriors = nullptr;
-  if (object && object->isBuilding() && hooks.scenarioWarriors && (warriors = hooks.scenarioWarriors(&count))) {
+  if (object && object->isBuilding() && scenarioHooks.warriors && (warriors = scenarioHooks.warriors(&count))) {
     // The original's pilot is its result's word, -1, when the mission has none: the loop never ran.
     MechWarrior* pilot = reinterpret_cast<MechWarrior*>(static_cast<intptr_t>(-1));
     bool found = count < 1;
@@ -2061,7 +2062,7 @@ float fromX87(float v) { return x87Copy(v); }
 // FIX (A): with no scenario the original reads its count through null; here there is none. docs/fixes.md.
 MechWarrior* missionWarrior(int32_t n) {
   int32_t count = 0;
-  MechWarrior** list = hooks.scenarioWarriors ? hooks.scenarioWarriors(&count) : nullptr;
+  MechWarrior** list = scenarioHooks.warriors ? scenarioHooks.warriors(&count) : nullptr;
   if (list == nullptr || n < 1 || static_cast<uint32_t>(n) > static_cast<uint32_t>(count)) return nullptr;
   return list[n];
 }

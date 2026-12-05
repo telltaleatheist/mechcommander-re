@@ -245,6 +245,7 @@ PROBE int32_t probe_bd_type_field(GameObject* o, int32_t off, uint32_t w) {
       case 0x54: t->teamId = int32_t(w); return 1;
       case 0x64: t->timeToBurnDamage = fl(w); return 1;
       case 0x68: t->burnDamagePerTime = fl(w); return 1;
+      case 0x78: t->numMarines = int32_t(w); return 1;
       default: return 0;
     }
   }
@@ -259,6 +260,7 @@ PROBE int32_t probe_bd_type_field(GameObject* o, int32_t off, uint32_t w) {
       case 0x4c: t->teamId = int32_t(w); return 1;
       case 0x5c: t->timeToBurnDamage = fl(w); return 1;
       case 0x60: t->burnDamagePerTime = fl(w); return 1;
+      case 0x70: t->numMarines = int32_t(w); return 1;
       case 0x74: t->canRefit = int32_t(w); return 1;
       default: return 0;
     }
