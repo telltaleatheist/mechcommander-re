@@ -2,8 +2,8 @@
 
 The view's camera (the original's `L:\mcx\Camera\Camera.cpp`, `src/Camera/`). It decides where the view looks from,
 turns map positions into screen positions and back, and scrolls. MC1-46 ported its core; MC1-48 its `render` and
-the camera list (`Camlist.cpp`, `src/Camera/camlist.*`). Following a unit, and the game world's parts `render` draws
-(the craters, the objects) and the interface's view windows, are still hooks for step 5.
+the camera list (`Camlist.cpp`, `src/Camera/camlist.*`); MC1-97 the windows (`src/Camera/viewwin.h`, below).
+Following a unit and the game world's parts `render` draws (the craters, the objects) are still hooks for step 5.
 
 ## The fields
 
@@ -85,7 +85,8 @@ clamped to the map. It gives 0 and (10000, 10000) when the vertex wasn't drawn.
 
 - Following a target (`update`'s mode 1, `0x006aebc0`..`0x006af339`), the view windows, `activate` showing its window
   and finding objects all go through `cameraHooks` until BaseObject, the object list and the interface are ported.
-  Unset, each hook does nothing.
+  Unset, each hook does nothing. The window hooks have their ported bodies in `useViewWindows()` (below), which the
+  game installs once its interface is ported (nothing calls it yet; the tests keep their own stand-ins).
 - `buildScaleTable` (`0x006adef0`) makes seven tables of 256 bytes, `j / (scaleEntry[i] + 1)`. Its loop runs to the
   end of `scaleEntry` by address, as written. Nothing ported reads them yet (a sprite's scaled draw, MC1-44).
 
@@ -144,6 +145,57 @@ made by `Scenario::init` from its FIT's `CameraFileName` (`data\cameras\cameras.
   camera so far is always none), so it faults on the first ready, active camera; the port answers none there
   (FIX (A)).
 
+## The windows
+
+The window half of `Camera.cpp` (`0x006ad150`..`0x006ade90`, MC1-97): the view window a camera draws into, and the
+interface's main window that holds the one or two view panes.
+
+- `viewWindow` (vtable `0x0078054c`, 0x500 bytes) is made as an `aTitleWindow` (its constructor, its deleting
+  destructor), but its `init`, `destroy`, `resize` and `handleEvent` call `aObject`'s, so it never gets a title bar
+  or edges: the five bar pointers stay null. Its own fields: the drag box (`boxFrom`, `boxTo`, floats), the camera,
+  `inMainHolder` (a pane of `mainHolder`) and a copy of the last event it handled. `init` sets `+0x58` to 5.
+- `setWindowCamera` gives camera 1's view back color 0xef and camera 2's 0xf8; other ids keep theirs.
+- `resize` snaps to 40 pixels when the window's grid is on (0 becomes 40), then hands the camera its new size
+  (width, height, halves, the projection's sine and cosine) and asks the terrain to redraw. Unless
+  `leaveSwoopyOff`, the camera is swoopy only when the view is at least 250 by 250. `Camera::init(CamData*)` makes
+  the same choice at 150, so a view between the two sizes turns swoopy when made and not when resized.
+- `handleEvent` keeps a copy of the event first. Close (0xd) deactivates the camera and takes the window off the
+  screen. The screen's size (0x12) makes the screen's frame `globalPane`/`globalWindow`. Zoom (0x1a) toggles the
+  camera between 100 and 1 (`fieldB0` set, the terrain redrawn); paused, asked, in a network game or on a
+  45-degree-only machine it can only zoom out. Center (0x1c) drops the camera's target. Then a pane of `mainHolder`
+  hands every event but 8 and 9 to the interface (`InterfaceObject::handleEvent`) and stops. Otherwise a click (1)
+  swaps with the active pane: the active camera takes this view's target (or, with none, its place), and this
+  camera takes the active one's old target (or its old place). A click in the active pane makes the same calls and
+  changes nothing.
+- `display` (while the mission runs, up to `scenarioEndTurn`) has `Scenario::render` draw into it, then on camera
+  1's view in a network game with `displayProfileData` 2 prints the session's statistics at (180, 72). Then its
+  children, the interface's drag box (`AG_StatusBar` style 0x109, remembered; once it goes, the last one is wiped
+  with style 0x10a), and its frame in color 0x10.
+- `drawBox` draws four lines on its pane; a side of -1 is its edge (0, or width/height less one).
+- `leave` hides the interface's tags and sets the default cursor. `ToggleZoom` zooms `mainHolder`'s active pane.
+- `aMainWindow` (vtable `0x007803e4`, 0x4c8 bytes), `mainHolder`, is an `aHolderObject` made with only `aObject`'s
+  constructor. `init()` sizes it to the screen and sets `clockTime` to -1; `init(x, y, w, h)` makes the clock, a
+  loose `aObject` 40 wide and `lineFont`'s height at 1.5 plus 4 high (24 when there is no `whiteFont`: it tests
+  one font and measures the other), back color 0x10, and puts the holder at depth -50. `handleEvent` resizes it to
+  the screen on 0x12.
+- `Retile` lays out the panes, then puts the clock 2 pixels in from the active pane's top right. `SetVertical`
+  retiles. `SetTiled` activates the other pane's camera before showing it and deactivates it after hiding it.
+  `SetActivePane` is the holder's, then asks for the active pane and drops the answer. `ZoomActivePane` is the
+  view's zoom key on the active pane's camera.
+- `display`, in a mission with a time limit, redraws the clock whenever `actualTime` moved: wiped, framed in 0x1f,
+  the minutes and seconds left (`%02i:%02i`, `lineFont` at 1.5) in color 0x1f, or `00:00` in 0xef once the time
+  is up. The original's text buffer is 8 bytes on the stack, overrun from 10,000 minutes; the port's is 32.
+- `Camera::init(CamData*, hasTarget)` (`0x006ae550`) is the saved layout's init: the camera's fields from the
+  record, a new view window at its left, top, width and height (rounded through `_ftol`), the camera given to it,
+  the swoopy choice above, the projection, and a terrain window. With a target, the camera follows the last unit of
+  the home team's side that this machine runs (else the record's part).
+
+The port guards what reads through null (FIX (A), `docs/fixes.md`): a click, `ToggleZoom` or `ZoomActivePane` with
+no `mainHolder` or no active pane, a display with a mission on a view without a camera, `SetTiled` with a pane
+without one, the main window's display with no mission, `Camera::init` with no terrain or home team, a window
+destroyed with no camera list. None happens in the game: every view the game makes has a camera, and `mainHolder`
+is made with the mission.
+
 ## Tests
 
 - `tests/differential/test_camera.py`, on `drawing.py`, covers three maps:
@@ -168,5 +220,15 @@ made by `Scenario::init` from its FIT's `CameraFileName` (`data\cameras\cameras.
   block; a block missing a key), then makes random calls into it, then removeAll, destroy and delete. After each:
   the answer, the list, each camera's bytes, the cameras' heap and the view and main windows made and let go
   (stood in for on both sides). A camera without a view window is never activated (above).
+
+- `test_camera_windows.py` (MC1-97), on `test_widget_boxes.py`'s screen and heaps with six cameras (their
+  activate, deactivate and changeTarget logged): random runs of a main window with two or three view panes and a
+  view on the screen, then resizes, boxes, cameras set and changed, the drag box, the game's flags, the mission and
+  its clock, events (clicks swapping cameras, zoom, close, the screen's size, center), displays, leave, tiling,
+  panes, zoom, the active pane, `ToggleZoom` and `Camera::init` from random layouts, then every window destroyed.
+  After each call: every object's fields, each view's last event, the cameras, the globals, the log, the pixels;
+  the heaps every 10 calls. Not run: the guarded cases above, `Camera::init`'s following (it needs the terrain's
+  windows and the mechs), and the hooks `useViewWindows` fills (`Camera::init(FIT)`'s view windows). The insides
+  of `Scenario::render`, `SessionManager::GetStats` and `InterfaceObject::HideTags` are stood in for and logged.
 
 The debug start's map view uses the camera too (`mcg --show-map m0101`, docs/shell.md).
