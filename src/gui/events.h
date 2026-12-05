@@ -55,6 +55,7 @@ struct ScenarioStandIn {
   uint8_t* sensorShapes[5] = {};
   uint8_t alwaysRevealed = 0;  // +0x288 the mission FIT's AlwaysRevealed: what each side sees isn't cleared a frame
   uint8_t godMode = 0;         // +0x289 its GodMode: the whole map seen
+  int32_t timeLimit = 0;       // +0x290 the mission's time limit, seconds (0: none; the main window's clock)
   int32_t noise = 0;        // +0x29c the screen's static on
   int32_t noiseOdds = 0;    // +0x2a0 its odds, a percentage
   int32_t turnsA = 0;       // +0x2a4 with turnsB, the turns before Escape pauses
@@ -119,6 +120,8 @@ struct EventState {
   // The game's, read by the interface (step 5 owns them).
   int32_t CurPlanet = 0;                // 0x00807fe8 the campaign's planet (aPort's pictures: 1 tries "x_" first)
   float scenarioTime = 0.0f;            // 0x007f09c4 the mission's clock, seconds (scenario-timed timers)
+  float actualTime = 0.0f;              // 0x008093f8 the mission's time, seconds (the main window's clock)
+  int32_t scenarioEndTurn = -1;         // 0x007a1c2c the turn the mission's drawing stops (-1: never)
 };
 extern EventState events;
 

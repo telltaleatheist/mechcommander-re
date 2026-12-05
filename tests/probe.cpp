@@ -3094,7 +3094,7 @@ PROBE int32_t probe_cl_setup(const char* fst) {
   fastFiles = grown;
   maxFastFiles++;
   std::snprintf(cameraPath, sizeof cameraPath, "%s", "data\\cameras\\");
-  cameraHooks.makeWindow = [](Camera* c, uint32_t, uint32_t, uint32_t, uint32_t) {
+  cameraHooks.makeWindow = [](Camera* c, uint32_t, uint32_t, uint32_t, uint32_t, int32_t) {
     clWindowsMade++;
     if (c->mainWindow != 0 && clMainLive == 0) clMainMade++, clMainLive = 1;
     c->window = &clWindowStandIn;

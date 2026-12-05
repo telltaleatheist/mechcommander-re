@@ -12,6 +12,26 @@ class FitIniFile;
 struct PANE;
 class TerrainWindow;
 class UserHeap;
+class aObject;
+
+// What init(CamData*) takes in place of a FIT block (0x40 bytes; the mission's saved window layout keeps one).
+struct CamData {
+  float pixelScalar = 0;        // +0x00
+  float projectionAngle = 0;    // +0x04
+  int32_t cameraScale = 0;      // +0x08
+  float height = 0;             // +0x0c the view's pixels
+  float width = 0;              // +0x10
+  uint32_t left = 0;            // +0x14 the view window's place
+  uint32_t top = 0;             // +0x18
+  int32_t field1c = 0;          // +0x1c
+  uint8_t backgroundColor = 0;  // +0x20
+  int32_t hazeLevel = 0;        // +0x24
+  uint8_t ready = 0;            // +0x28
+  vector_3d position{};         // +0x2c
+  int32_t partNumber = 0;       // +0x38
+  int32_t objectClassId = 0;    // +0x3c
+};
+static_assert(sizeof(CamData) == 0x40 && offsetof(CamData, position) == 0x2c, "CamData's layout");
 
 // A camera (0x100 bytes in the original, from the camera list's heap). The map's ground is drawn turned 45 degrees
 // and seen from projectionAngle up; the fields TerrainWindow::render reads directly are marked.
@@ -72,6 +92,8 @@ class Camera {
   // In the original's vtable order (0x0078069c, after the deleting destructor, which is inline in the camera list's
   // removeAll).
   virtual ~Camera() = default;
+  // MCX.EXE 2.99.7.2601 @ 0x006ae550 ?init@Camera@@UAEJPAUCamData@@H@Z (Camera::init)
+  virtual int32_t init(CamData* data, int32_t hasTarget);
   virtual int32_t init(FitIniFile* file, int32_t hasTarget, int32_t cameraId);
   virtual void init();
   virtual int32_t update();
@@ -110,8 +132,10 @@ struct CameraHooks {
   // update following its target (mode 1 with one, 0x006aebc0 to 0x006af339): `pos` moved toward it. 1 when update
   // ends there (the target is gone: changeTarget(nullptr, 0) is called), else 0.
   int32_t (*followTarget)(Camera* camera, vector_3d& pos) = nullptr;
-  // init's view window, from the FIT's WindowLeft/Top/Right/Bottom (a viewWindow, and its holder). 0 or an error.
-  int32_t (*makeWindow)(Camera* camera, uint32_t left, uint32_t top, uint32_t right, uint32_t bottom) = nullptr;
+  // init's view window, from the FIT's WindowLeft/Top/Right/Bottom (a viewWindow, and its holder), the camera's id
+  // set before the window takes it. 0 or an error.
+  int32_t (*makeWindow)(Camera* camera, uint32_t left, uint32_t top, uint32_t right, uint32_t bottom,
+                        int32_t cameraId) = nullptr;
   // activate's showing of the camera's window.
   void (*showWindow)(Camera* camera) = nullptr;
   // MC1-48. render's pane: the camera's view window's (its vtable +0x24); unset, the pane drawn on is kept.
@@ -126,6 +150,12 @@ struct CameraHooks {
   // (mainHolder) let go.
   void (*destroyWindow)(Camera* camera) = nullptr;
   void (*destroyMainHolder)() = nullptr;
+  // The view window's (MC1-97): Scenario::render(scenario, window), the mission drawn into a view; the network
+  // session's statistics line (SessionManager::GetStats on MPlayer's +4 session), 0 when written, else none to show;
+  // InterfaceObject::HideTags(theInterface), the units' name tags taken down when the cursor leaves a view.
+  void (*scenarioRender)(aObject* window) = nullptr;
+  int32_t (*sessionStats)(char* text) = nullptr;
+  void (*hideTags)() = nullptr;
 };
 extern CameraHooks cameraHooks;
 
