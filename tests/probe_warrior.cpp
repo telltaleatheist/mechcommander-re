@@ -61,13 +61,13 @@ const Run RUNS[] = {
     PTR(0x000, name), PTR(0x004, callsign), PTR(0x008, picture), PTR(0x00c, pilotVideo), PTR(0x010, pilotAudio),
     PTR(0x014, brainName), DATA(0x018, 0x060, field18), PTR(0x060, team), PTR(0x064, vehicle),
     DATA(0x068, 0x46c, alignment), ORDER(0x46c, tacOrder[0]), ORDER(0x5a4, tacOrder[1]), ORDER(0x6dc, tacOrder[2]),
-    ORDER(0x814, lastTacOrder), ORDER(0x94c, curTacOrder), DATA(0xa84, 0xd84, alarms), PTR(0xd84, tacOrderQueue),
+    ORDER(0x814, lastTacOrder), ORDER(0x94c, curTacOrder), DATA(0xa84, 0xd84, alarms), PTR(0xd84, queuedOrders),
     DATA(0xd88, 0xd90, fieldd88),
     DATA(0xd90, 0xda8, moveOrders.time), PTR(0xda8, moveOrders.goalTarget),
     DATA(0xdac, 0x1dac, moveOrders.goalTargetPos), PTR(0x1dac, moveOrders.movePath[0]),
     PTR(0x1db0, moveOrders.movePath[1]), DATA(0x1db4, 0x1dd4, moveOrders.rerouteTime),
     DATA(0x1dd4, 0x1de0, attackOrders.issuedAt), PTR(0x1de0, attackOrders.field0c),
-    DATA(0x1de4, 0x1e28, attackOrders.field10), PTR(0x1e28, lastTarget), DATA(0x1e2c, 0x1e40, targetSetTime),
+    DATA(0x1de4, 0x1e28, attackOrders.field10), PTR(0x1e28, targetObject), DATA(0x1e2c, 0x1e40, targetSetTime),
     PTR(0x1e40, queuedRequest), DATA(0x1e44, 0x1e4c, debugFlag),
     PTR(0x1e4c, radio), DATA(0x1e50, 0x1e5c, oldPilot),
 };
@@ -220,7 +220,7 @@ PROBE void probe_mw_call(MechWarrior* p, int32_t fn, const uint64_t* a, uint64_t
     case 36: out[0] = uint32_t(p->triggerAlarm(int32_t(a[0]), uint32_t(a[1]))); break;
     case 37: out[0] = uint32_t(p->handleAlarm(int32_t(a[0]), uint32_t(a[1]))); break;
     case 38: p->clearAlarm(int32_t(a[0])); break;
-    case 39: p->getAlarmTriggers(int32_t(a[0]), reinterpret_cast<uint32_t*>(a[1])); break;
+    case 39: out[0] = uint32_t(p->getAlarmTriggers(int32_t(a[0]), reinterpret_cast<uint32_t*>(a[1]))); break;
     case 40: out[0] = w(p->getLastTarget()); break;
     case 41: p->setLastTarget(reinterpret_cast<GameObject*>(a[0]), int32_t(a[1]), int32_t(a[2])); break;
     case 42: p->clearAttackOrders(); break;

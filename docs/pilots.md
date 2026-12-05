@@ -24,8 +24,8 @@ movement needs: `init` `0x006c54e0`, `init(origin, code, unitOrder)` `0x006c5510
 `setWayPoint` `0x006c5690` (FIX (A): an index outside the 15 reads the origin and writes nothing), `isMoveOrder`
 `0x006c5780`, `isWayPathOrder` `0x006c57a0`, `destroy` `0x006c7a30`, the copy constructor `0x00602ea0`.
 
-Part 2a (MC1-98) ported the rest but `execute`, `status` and `DoRefit` (2c): `operator new` `0x006c54a0` (a 0x138-byte
-block in `systemHeap`; FIX (A): none with no heap), `operator delete` `0x006c54c0`, `operator=` `0x006a6b50` (every
+Part 2a (MC1-98) ported the rest but `execute`, `status` and `DoRefit` (2c): `operator new` `0x006c54a0` (a block of the
+size asked in `systemHeap`, only ever a whole order's 0x138 bytes; FIX (A): none with no heap), `operator delete` `0x006c54c0`, `operator=` `0x006a6b50` (every
 field but the pad at +0x12a), `initWayPath` `0x006c55e0`, `addWayPoint` `0x006c56c0`, `getRamTarget` `0x006c5720`,
 `getJumpTarget` `0x006c5740`, `isGroupOrder` `0x006c5750`, `isCombatOrder` `0x006c5760`, `isJumpOrder` `0x006c57c0`,
 `setId` `0x006c57e0` (the pilot's next id, 1 to 255 and round), `getParamData` `0x006c5830`, `pack` `0x006c59a0`,
@@ -192,8 +192,9 @@ asserted, then called through 0).
 
 `calcMovePath`'s -13 gives the pilot an alarm order to move to the goal (`setAlarmTacOrder`, priority 255) and raises
 alarm 15. The -11 case (a door shut) raises it with the error read back from `LastMoveCalcErr`, as the original does. The original's order is a local
-only partly set by its two `init`s: way points 2 to 15, their run flags, the pad and `pack`'s words held the stack's
-old bytes and were copied into the pilot's alarm order. FIX (A): the port's are zeros (nothing reads them before the
+only partly set by its two `init`s: way points 2 to 15, their run flags (+0xd9..+0xe7) and `pack`'s words (+0x130,
++0x134) held the stack's old bytes and were copied into the pilot's alarm order. The pad (+0x12a, +0x12b) held old
+bytes too, but the order's `operator=` (`0x006a6b50`) skips it, so they never reached the pilot. FIX (A): the port's are zeros (nothing reads them before the
 order is set again; the test carries the original's over).
 
 ## The target

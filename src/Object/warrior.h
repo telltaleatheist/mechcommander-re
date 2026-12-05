@@ -18,11 +18,12 @@ class SortList;
 class Team;
 class MechWarrior;
 
-// A way path as a list (the original's LocationNode: a point, its run flag at +0xc, the next at +0x10).
+// A way path as a list (LocationNode, 0x14 bytes, named in initWayPath's symbol): a point, its run flag at +0xc, the
+// next at +0x10.
 struct LocationNode {
-  vector_3d location{};
-  int32_t run = 0;
-  LocationNode* next = nullptr;
+  vector_3d pos{};
+  int32_t runFlag = 0;
+  LocationNode* nextNode = nullptr;
 };
 
 // A tactical order (TacticalOrder, 0x138 bytes): what a pilot was told to do, by whom, and where.
@@ -117,10 +118,11 @@ static_assert(offsetof(TacticalOrder, wayPoints) == 0x24 && offsetof(TacticalOrd
                   offsetof(TacticalOrder, field110) == 0x110 && offsetof(TacticalOrder, target) >= 0x11c,
               "TacticalOrder");
 
-// A queued order (_QueuedTacOrder, 0x18 bytes, in TacOrderQueue): its id, first way point and pack's two words.
+// A queued order (_QueuedTacOrder, 0x18 bytes, in TacOrderQueue): the order's id, its first way point and
+// pack's two words.
 struct QueuedTacOrder {
-  uint32_t id = 0;
-  vector_3d point{};
+  uint32_t orderId = 0;
+  vector_3d firstWayPoint{};
   int32_t packed[2] = {};
 };
 constexpr int32_t TAC_ORDER_QUEUE_LEN = 2000;  // TacOrderQueue's places
@@ -216,6 +218,7 @@ struct WarriorHooks {
   Mover* (*rosterMover)(int32_t index) = nullptr;
   Mover* (*commanderMover)(int32_t commander, int32_t index) = nullptr;
   // Mover::addRadioChunk(0, message) (0x00687bb0) on the pilot's unit: the message sent to the other machines.
+  // When Mover::addRadioChunk is ported, the call passes the original's (0, uint8_t(message)).
   void (*addRadioChunk)(Mover* vehicle, int32_t message) = nullptr;
 
   // Swapped by MC1-72 (docs/pilots.md, "Swapped by MC1-72"):
@@ -307,7 +310,7 @@ class MechWarrior {
   int32_t fieldd78 = 0;                    // +0xd78
   int32_t fieldd7c = 0;                    // +0xd7c (the queue's count: cleared, never read here)
   uint8_t fieldd80[4]{};                   // +0xd80 [0]: an order is queued
-  QueuedTacOrder* tacOrderQueue = nullptr; // +0xd84 its 16 places in TacOrderQueue
+  QueuedTacOrder* queuedOrders = nullptr;  // +0xd84 its 16 places in TacOrderQueue
   int32_t fieldd88 = 0;                    // +0xd88 the next order's id (1 to 255)
   int32_t fieldd8c = 0;                    // +0xd8c
   _MoveOrders moveOrders;                  // +0xd90
@@ -323,7 +326,7 @@ class MechWarrior {
   int32_t field1e1c = 0;                   // +0x1e1c
   int32_t field1e20 = 0;                   // +0x1e20
   int32_t field1e24 = 0;                   // +0x1e24
-  GameObject* lastTarget = nullptr;        // +0x1e28
+  GameObject* targetObject = nullptr;      // +0x1e28 (getLastTarget's)
   float targetSetTime = 0;                 // +0x1e2c
   int32_t targetKeepDisabled = 0;          // +0x1e30 kept while it is disabled
   int32_t targetOwnSide = 0;               // +0x1e34 a target on its own side
@@ -390,7 +393,7 @@ class MechWarrior {
   int32_t triggerAlarm(int32_t alarm, uint32_t cause);
   int32_t handleAlarm(int32_t alarm, uint32_t cause);
   void clearAlarm(int32_t alarm);
-  void getAlarmTriggers(int32_t alarm, uint32_t* triggers);
+  int32_t getAlarmTriggers(int32_t alarm, uint32_t* triggers);
   GameObject* getLastTarget();
   void setLastTarget(GameObject* target, int32_t keepDisabled, int32_t flag1e38);
   void clearAttackOrders();

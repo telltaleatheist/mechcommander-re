@@ -113,8 +113,8 @@ PILOT_CALLS = ('lobotomy', 'getters', 'setTeam', 'setVehicle', 'isJumping', 'cle
 
 class LocationNode(ctypes.Structure):
     """The port's LocationNode (warrior.h): a point, its run flag, the next."""
-    _fields_ = [('x', ctypes.c_float), ('y', ctypes.c_float), ('z', ctypes.c_float), ('run', ctypes.c_int32),
-                ('next', ctypes.c_void_p)]
+    _fields_ = [('x', ctypes.c_float), ('y', ctypes.c_float), ('z', ctypes.c_float), ('runFlag', ctypes.c_int32),
+                ('nextNode', ctypes.c_void_p)]
 
 
 def u(v):
@@ -1206,11 +1206,16 @@ class MoverPaths(Movers):
             self.call(MW_CLEAR_ALARM, ecx=pilot, args=(alarm,))
             self.mw(pilot, 38, (alarm,))
         else:
+            for _ in range(rng.choice((0, 1, 3, 12))):  # (causes to copy and count; 12: past the 10 kept)
+                cause = rng.getrandbits(32)
+                self.call(MW_TRIGGER_ALARM, ecx=pilot, args=(alarm, cause))
+                self.mw(pilot, 36, (alarm, cause))
             at = o.alloc(40)
             o.write(at, bytes(40))
             buf = (U32 * 10)()
-            self.call(MW_ALARM_TRIGGERS, ecx=pilot, args=(alarm, at))
-            self.mw(pilot, 39, (alarm, ctypes.addressof(buf)))
+            a = self.call(MW_ALARM_TRIGGERS, ecx=pilot, args=(alarm, at))
+            out = self.mw(pilot, 39, (alarm, ctypes.addressof(buf)))
+            self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
             self.check(w, o.read(at, 40).hex(), bytes(buf).hex())
 
     def target_call(self, rng, pilot, w):
@@ -1361,8 +1366,8 @@ class MoverPaths(Movers):
                 first = nxt = node
             nodes = [LocationNode() for _ in pts]
             for i, (v, run) in enumerate(pts):
-                nodes[i].x, nodes[i].y, nodes[i].z, nodes[i].run = *v, run
-                nodes[i].next = ctypes.addressof(nodes[i + 1]) if i + 1 < n else None
+                nodes[i].x, nodes[i].y, nodes[i].z, nodes[i].runFlag = *v, run
+                nodes[i].nextNode = ctypes.addressof(nodes[i + 1]) if i + 1 < n else None
             self.call(TO_INIT_WAY_PATH, ecx=t, args=(first,))
             self.port_order(pilot, k, 9, (ctypes.addressof(nodes[0]) if n else 0,))
         elif fn == 10:

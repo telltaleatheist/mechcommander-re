@@ -502,9 +502,9 @@ TEST(warrior_order_way_path_past_fifteen) {
   auto* box = ::new OrderBox;
   std::vector<LocationNode> nodes(40);
   for (size_t i = 0; i < nodes.size(); i++) {
-    nodes[i].location = vector_3d{float(i) + 0.5f, float(i) + 0.25f, float(i) + 0.125f};
-    nodes[i].run = int32_t(i & 1);
-    nodes[i].next = i + 1 < nodes.size() ? &nodes[i + 1] : nullptr;
+    nodes[i].pos = vector_3d{float(i) + 0.5f, float(i) + 0.25f, float(i) + 0.125f};
+    nodes[i].runFlag = int32_t(i & 1);
+    nodes[i].nextNode = i + 1 < nodes.size() ? &nodes[i + 1] : nullptr;
   }
   const auto before = box->image();
   box->t.initWayPath(&nodes[0]);

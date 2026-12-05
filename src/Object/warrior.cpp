@@ -203,20 +203,20 @@ TacticalOrder& TacticalOrder::operator=(TacticalOrder order) {
   return *this;
 }
 
-// MCX.EXE 2.99.7.2601 @ 0x006c55e0 ?initWayPath@TacticalOrder@@QAEXPAU_LocationNode@@@Z (TacticalOrder::initWayPath)
+// MCX.EXE 2.99.7.2601 @ 0x006c55e0 ?initWayPath@TacticalOrder@@QAEXPAULocationNode@@@Z (TacticalOrder::initWayPath)
 // The list's points and run flags. Quirk (kept): past 15 the original reports it (Fatal), skips the sixteenth and
 // goes on writing the rest past the 15 places, through the order's later fields (FIX (A): nothing past the order).
 void TacticalOrder::initWayPath(LocationNode* path) {
   int32_t i = 0;
-  for (LocationNode* node = path; node != nullptr; node = node->next, ++i) {
+  for (LocationNode* node = path; node != nullptr; node = node->nextNode, ++i) {
     if (i == MAX_WAYPOINTS) {
       Fatal(0, " Way Path Too Long ", nullptr);
       continue;
     }
-    orderStore(this, WAYPOINTS_AT + 12 * int64_t(i), node->location.x);  // (a word each: x and y fit before +0x11c)
-    orderStore(this, WAYPOINTS_AT + 4 + 12 * int64_t(i), node->location.y);
-    orderStore(this, WAYPOINTS_AT + 8 + 12 * int64_t(i), node->location.z);
-    orderStore(this, RUN_FLAGS_AT + i, uint8_t(node->run != 0 ? 1 : 0));
+    orderStore(this, WAYPOINTS_AT + 12 * int64_t(i), node->pos.x);  // (a word each: x and y fit before +0x11c)
+    orderStore(this, WAYPOINTS_AT + 4 + 12 * int64_t(i), node->pos.y);
+    orderStore(this, WAYPOINTS_AT + 8 + 12 * int64_t(i), node->pos.z);
+    orderStore(this, RUN_FLAGS_AT + i, uint8_t(node->runFlag != 0 ? 1 : 0));
   }
   field1c = i;
 }
@@ -565,7 +565,7 @@ void MechWarrior::init() {
   field464 = 0;
   field468 = 0;
   for (int32_t i = 0; i < 3; ++i) tacOrder[i].init();
-  tacOrderQueue = nullptr;
+  queuedOrders = nullptr;
   enableTacOrderQueue();
   fieldd74 = 0;
   fieldd78 = 0;
@@ -604,7 +604,7 @@ void MechWarrior::init() {
     if (p == nullptr) Fatal(0, " No RAM for warrior path ");
   }
   queuedRequest = nullptr;
-  lastTarget = nullptr;
+  targetObject = nullptr;
   targetSetTime = -1.0f;
   targetKeepDisabled = 0;
   targetOwnSide = 0;
@@ -1516,7 +1516,7 @@ void _AttackOrders::init() {
 int32_t MechWarrior::enableTacOrderQueue() {
   if (TAC_ORDER_QUEUE_LEN - TacOrderQueuePos < PILOT_QUEUE_LEN) return 0;
   fieldd80[0] = 0;
-  tacOrderQueue = &TacOrderQueue[TacOrderQueuePos];
+  queuedOrders = &TacOrderQueue[TacOrderQueuePos];
   TacOrderQueuePos += PILOT_QUEUE_LEN;
   return 1;
 }
@@ -1525,14 +1525,14 @@ int32_t MechWarrior::enableTacOrderQueue() {
 // (MechWarrior::peekQueuedTacOrder)
 // The first queued order, unpacked into order: 0, or 1 with no queue, 2 with none queued.
 int32_t MechWarrior::peekQueuedTacOrder(TacticalOrder* order) {
-  if (tacOrderQueue == nullptr) return 1;
+  if (queuedOrders == nullptr) return 1;
   if (fieldd80[0] == 0) return 2;
-  const QueuedTacOrder& q = tacOrderQueue[0];
+  const QueuedTacOrder& q = queuedOrders[0];
   order->field134 = q.packed[1];
   order->field130 = q.packed[0];
   order->unpack();
-  order->setWayPoint(0, q.point);
-  order->id = q.id;
+  order->setWayPoint(0, q.firstWayPoint);
+  order->id = q.orderId;
   return 0;
 }
 
@@ -1686,10 +1686,11 @@ int32_t MechWarrior::handleAlarm(int32_t alarm, uint32_t cause) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006a7410 ?getAlarmTriggers@MechWarrior@@QAEJJPAK@Z (MechWarrior::getAlarmTriggers)
-// The alarm's causes this round, copied to triggers.
-void MechWarrior::getAlarmTriggers(int32_t alarm, uint32_t* triggers) {
+// The alarm's causes this round, copied to triggers; how many.
+int32_t MechWarrior::getAlarmTriggers(int32_t alarm, uint32_t* triggers) {
   const AlarmRecord& record = alarms[alarm];
   std::memcpy(triggers, record.triggers, size_t(record.triggerCount) * sizeof(uint32_t));
+  return int32_t(record.triggerCount);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006a7440 ?clearAlarm@MechWarrior@@QAEXJ@Z (MechWarrior::clearAlarm)
@@ -1737,7 +1738,7 @@ int32_t MechWarrior::handleOwnVehicleWithdrawn() {
 // The target, let go once it is destroyed, disabled (unless kept so) or on the pilot's side (unless it was then);
 // letting go of it ends a combat order.
 GameObject* MechWarrior::getLastTarget() {
-  GameObject* t = lastTarget;
+  GameObject* t = targetObject;
   if (t == nullptr) return nullptr;
   if (t->isDestroyed() || (t->isDisabled() && !targetKeepDisabled) ||
       (t->getAlignment() == int32_t(alignment) && !targetOwnSide)) {
@@ -1756,10 +1757,10 @@ GameObject* MechWarrior::getLastTarget() {
 // A unit under the player's command counts as one of its target's attackers.
 void MechWarrior::setLastTarget(GameObject* target, int32_t keepDisabled, int32_t flag1e38) {
   if (vehicle != nullptr && vehicle->localMoverId >= 0) {
-    if (lastTarget != nullptr && lastTarget->getObjectType() != nullptr) lastTarget->decrementAttackers();
+    if (targetObject != nullptr && targetObject->getObjectType() != nullptr) targetObject->decrementAttackers();
     if (target != nullptr) target->incrementAttackers();
   }
-  lastTarget = target;
+  targetObject = target;
   targetOwnSide = target != nullptr ? target->getAlignment() == int32_t(alignment) : 0;
   targetSetTime = events.scenarioTime;
   targetKeepDisabled = keepDisabled;
