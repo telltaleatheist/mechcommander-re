@@ -26,8 +26,10 @@ object's pixels; the heaps every 10 calls and at each end.
 Left out: what reads through null or past the panes in the original, guarded in the port (FIX (A), docs/fixes.md):
 a click with no mainHolder, ToggleZoom with none, a display with a mission on a view without a camera, SetTiled
 with a camera-less pane to show or hide, ZoomActivePane on an empty pane, the main window's display with no
-mission, Camera::init with no terrain or home team. Camera::init's following camera (it needs the terrain's windows
-and the mechs) and the hooks useViewWindows fills (makeViewWindow and the rest: Camera::init(FIT)'s) are not run.
+mission, Camera::init with no terrain or home team. Camera::init's whole terrain-window branch is not run: the
+terrain has no windows on either side, so newWindow answers none, and modes 0 and 1, the partNumber/objectClassId
+copy, the home side's units (the following camera) and settled = 0 go untested (a working terrain window needs a
+loaded map, drawing.py's). Nor are the hooks useViewWindows fills (makeViewWindow and the rest: Camera::init(FIT)'s).
 """
 import ctypes
 import random
@@ -106,7 +108,7 @@ class CamWin(wb.Boxes):
         for name, (args, res) in SIGNATURES.items():
             fn = getattr(p, name)
             fn.argtypes, fn.restype = args, res
-        self.seen.update(calls=0, events=0, displays=0, inits=0, clocks=0, stats=0, swaps=0, zooms=0)
+        self.seen.update(calls=0, events=0, displays=0, inits=0, clocks=0, stats=0, nosession=0, swaps=0, zooms=0)
         # The map, no terrain, the camera list being destroyed, a scale table, the cursor.
         for addr, v in ((BLOCK_SIDE, 20), (MAP_SIDE, 6), (METERS, bits(128.0)), (LAND, 0), (MAIN_HOLDER, 0),
                         (SWOOPY_OFF, 0), (FORCE_REDRAW, 0), (END_TURN, u(-1)), (MOUSE_FRAME, 3)):
@@ -123,6 +125,7 @@ class CamWin(wb.Boxes):
         for off, v in ((CURSOR_TYPE, 7), (CURSOR_FIELD, 0), (CURSOR, 7)):
             o.u32(self.app + off, v)
         self.stats = 0
+        self.manager = o.r32(self.mplayer + 4)  # the network game's session manager, taken away and put back
         o.stub_function(SCENARIO_RENDER, lambda o_: self.log.extend([7, self.index(o_.arg(0))]), 4)
         o.stub_function(HIDE_TAGS, lambda o_: self.log.append(6), 0)
         o.stub_function(GET_STATS, self.get_stats, 4)
@@ -149,7 +152,8 @@ class CamWin(wb.Boxes):
 
     # --- the stand-ins ---
     def get_stats(self, o):
-        self.log.append(8)
+        self.log.extend([8, int(o.ecx == self.manager)])
+        self.seen['stats'] += 1
         o.write(o.arg(0), b'STATS %d\0' % self.stats)
         return u(self.stats)
 
@@ -194,12 +198,12 @@ class CamWin(wb.Boxes):
                 x = o.r32(c + off)
                 v.append({'i': s32(x), 'B': x & 0xff, 't': self.target(x), 'p': int(x != 0), 'o': self.index(x)}[how])
             for off in CAM_FLOATS:
-                floats.add(len(v))
+                if off in (0x0c, 0x10):  # projSin, projCos: the x87's sin and cos against the host's
+                    floats.add(len(v))
                 v.append(s32(o.r32(c + off)))
         v += [s32(o.r32(FORCE_REDRAW)), s32(o.r32(SWOOPY_OFF))] + [s32(o.r32(a)) for a in BOX]
         v.append(self.index(o.r32(MAIN_HOLDER)))
         lf = o.r32(LINE_FONT)
-        floats.add(len(v))
         v += [s32(o.r32(lf + 0x10)), s32(o.r32(lf + 0x18))]
         v += [s32(o.r32(self.app + CURSOR_TYPE)), s32(o.r32(self.app + CURSOR)), s32(o.r32(MOUSE_FRAME))]
         frame = o.call(APORT_FRAME, ecx=o.r32(tw.SCREEN_PORT))
@@ -307,6 +311,8 @@ class CamWin(wb.Boxes):
                     o.u32(self.app + CURSOR_TYPE, u(c))
                     o.u32(self.app + CURSOR, u(c))
                     o.u32(self.app + CURSOR_FIELD, u(d))
+                elif b == 4:
+                    o.u32(self.mplayer + 4, self.manager if c else 0)
                 else:
                     o.u32(MOUSE_FRAME, u(c))
             else:
@@ -433,6 +439,9 @@ def run(t, r, n):
         elif roll < 0.42:
             t.op(INTERFACE, 0, int(r.random() < 0.5), r.choice((0, 2, 2, 1)), r.choice((0, 0, 1)),
                  what=f'{at}: the interface')
+            if r.random() < 0.5:
+                on = int(r.random() < 0.6)
+                t.op(CAM_FIELD, 0, -1, 4, on, what=f'{at}: the network session {on}')
         elif roll < 0.45:
             t.op(IN_MAIN, i, int(r.random() < 0.5), what=f'{at}: inMainHolder')
         elif roll < 0.62:
@@ -456,6 +465,8 @@ def run(t, r, n):
                 continue
             if target == main and o.r32(t.mission + 0x290) and s32(o.r32(main + 0x4c4)) != s32(o.r32(ACTUAL_TIME)):
                 t.seen['clocks'] += 1
+            if o.r32(wb.EVENT_GLOBALS[MPLAYER]) and o.r32(PROFILE_DATA) == 2 and not o.r32(t.mplayer + 4):
+                t.seen['nosession'] += 1
             t.op(DISPLAY, idx(target), what=f'{at}: display {idx(target)}')
             t.seen['displays'] += 1
         elif roll < 0.76:
@@ -558,7 +569,8 @@ def main():
     s = t.seen
     finish(True, f'OK: the camera\'s windows, {runs} runs, {s["calls"]} calls ({s["events"]} events, {s["swaps"]} '
                  f'clicks swapping cameras, {s["displays"]} displays, {s["clocks"]} clocks drawn, {s["zooms"]} zooms, '
-                 f'{s["inits"]} Camera::inits, {s["heaps"]} heap compares), against the original')
+                 f'{s["inits"]} Camera::inits, {s["stats"]} statistics lines, {s["nosession"]} network displays with no '
+                 f'session, {s["heaps"]} heap compares), against the original')
 
 
 if __name__ == '__main__':

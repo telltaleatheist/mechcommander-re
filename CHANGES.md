@@ -70,6 +70,5 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
 - Looking for open ground toward a point whose height came out as "not a number" (or endless), the game could walk
   its search past the end of the map's memory until it crashed; the rebuild stops the search there. A pilot handed no unit would have
   crashed before its error report; the rebuild reports it (`docs/pilots.md`).
-- The mission clock in the corner of the map view had room for only 9,999 minutes; a time limit of 10,000 minutes or
-  more would have written past it. The rebuild shows any time. A map view with no camera, or a zoom or click with no
-  map view to act on, would have crashed (the game always has them); the rebuild skips the step (`docs/camera.md`).
+- A map view with no camera, or a zoom or click with no map view to act on, would have crashed (the game always has
+  them); the rebuild skips the step (`docs/camera.md`).

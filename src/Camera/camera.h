@@ -150,11 +150,14 @@ struct CameraHooks {
   // (mainHolder) let go.
   void (*destroyWindow)(Camera* camera) = nullptr;
   void (*destroyMainHolder)() = nullptr;
-  // The view window's (MC1-97): Scenario::render(scenario, window), the mission drawn into a view; the network
-  // session's statistics line (SessionManager::GetStats on MPlayer's +4 session), 0 when written, else none to show;
-  // InterfaceObject::HideTags(theInterface), the units' name tags taken down when the cursor leaves a view.
+  // The view window's (MC1-97): Scenario::render(scenario, window), the mission drawn into a view; MPlayer's
+  // session manager (its +4), null when the network game has none (unset: none); the statistics line,
+  // SessionManager::GetStats(session, text): it receives that session (never null) and a 256-byte buffer, and
+  // answers 0 when it wrote the text, else none to show; InterfaceObject::HideTags(theInterface), the units' name
+  // tags taken down when the cursor leaves a view.
   void (*scenarioRender)(aObject* window) = nullptr;
-  int32_t (*sessionStats)(char* text) = nullptr;
+  void* (*session)() = nullptr;
+  int32_t (*sessionStats)(void* session, char* text) = nullptr;
   void (*hideTags)() = nullptr;
 };
 extern CameraHooks cameraHooks;

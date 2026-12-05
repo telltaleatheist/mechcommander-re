@@ -4369,6 +4369,8 @@ alignas(CameraList) unsigned char cwListAt[sizeof(CameraList)];
 Terrain* cwLand = nullptr;
 CameraList* cwList = nullptr;
 int32_t cwStats = 0;
+int32_t cwSession = 1;  // the network game has a session manager (MPlayer's +4)
+int32_t cwSessionAt = 0;  // its address, as the hook hands it on
 uint8_t cwScaleDummy[4];
 }  // namespace
 
@@ -5025,6 +5027,7 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
           case 0: leaveSwoopyOff = c; break;
           case 1: Terrain::forceRedraw = c; break;
           case 2: application->cursorType = c, application->cursor = c, application->fieldae0 = d; break;
+          case 4: cwSession = c; break;
           default: mouse.AG_mouseFrame = c; break;
         }
         return 0;
@@ -5057,7 +5060,7 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
 }
 
 // MC1-97's: the camera windows' world. The terrain's statics (setPosition's map), the hooks the windows call
-// (Scenario::render, SessionManager::GetStats, InterfaceObject::HideTags: logged 7 and the window, 8, 6), a terrain
+// (Scenario::render, SessionManager::GetStats, InterfaceObject::HideTags: logged 7 and the window, 8 and 1 for the session handed on, 6), a session (op 143 -1 4), a terrain
 // with no windows (land only during op 140's init), a camera list being destroyed (remove does nothing), scaleTable
 // set (never built), no mainHolder, the cursor 7, AG_mouseFrame 3.
 PROBE void probe_cw_setup(int32_t verticesBlockSide, int32_t blocksMapSide, int32_t metersPerVertexBits) {
@@ -5065,12 +5068,14 @@ PROBE void probe_cw_setup(int32_t verticesBlockSide, int32_t blocksMapSide, int3
   Terrain::blocksMapSide = blocksMapSide;
   std::memcpy(&Terrain::metersPerVertex, &metersPerVertexBits, 4);
   cameraHooks.scenarioRender = [](aObject* w) { wgLog.insert(wgLog.end(), {7, wgIndex(w)}); };
-  cameraHooks.sessionStats = [](char* t) {
-    wgLog.push_back(8);
+  cameraHooks.session = []() -> void* { return cwSession ? &cwSessionAt : nullptr; };
+  cameraHooks.sessionStats = [](void* s, char* t) {
+    wgLog.insert(wgLog.end(), {8, s == &cwSessionAt ? 1 : 0});
     std::snprintf(t, 256, "STATS %d", cwStats);
     return cwStats;
   };
   cameraHooks.hideTags = [] { wgLog.push_back(6); };
+  cwSession = 1;
   cwLand = ::new (cwLandAt) Terrain;
   cwLand->numberOfWindows = 0;
   land = nullptr;

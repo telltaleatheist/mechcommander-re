@@ -1287,15 +1287,17 @@ the squares mechs stand on there.
 - When a long route's next door has shut, the unit drops the whole route and asks for a new one.
 - A move goal with a height below -10 is set to the ground's height there, and so is one whose height comes out as
   "not a number".
+
 ## The map view's windows (MC1-97)
 
-- A map view's camera swoops (the smooth camera moves) only when the view is big enough, and the game uses two
-  sizes for it: 150 by 150 pixels when the view is made, 250 by 250 when it's resized. A view between the two
-  swoops when it opens and stops swooping the first time it's resized, even back to the same size.
+- The game's camera file turns swooping (the smooth camera moves) off, so the shipped game never swoops. A modded
+  camera file that turns it on gets a size rule: the view must be at least 250 by 250 pixels, checked each time
+  it's resized. A second, 150 by 150 rule sits in a setup the game never calls.
 - With the game paused, waiting on a question, in a network game, or on a machine that only draws at 45 degrees,
   the zoom key can only zoom out: it sets the view zoomed out every time instead of toggling.
-- Clicking a map view that isn't the active one swaps their cameras' jobs: the active view takes this view's unit
-  to follow (or, if it follows none, its place), and this view takes what the active one had.
+- The game has one map view, and its clicks go to the battle interface. A modded camera file with a second view
+  outside the main screen would get a hidden swap: clicking that view swaps the cameras' jobs, the active view
+  taking this one's unit to follow (or, if it follows none, its place) and this view taking what the active one had.
 - The mission clock in the corner counts down the minutes and seconds left, and once the time is up shows "00:00"
   in a different color.
 - The view windows are title windows that never get their title bars or edges: their code skips that part of the

@@ -768,10 +768,11 @@ void viewWindow::display() {
     if (cameraHooks.scenarioRender) cameraHooks.scenarioRender(this);
     // FIX (A): a view with no camera (the original reads its id through null).
     Camera* cam = GetCamera();
-    if (cam != nullptr && cam->id == 1 && events.MPlayer != nullptr && events.displayProfileData == 2 &&
+    void* session = events.MPlayer != nullptr && cameraHooks.session ? cameraHooks.session() : nullptr;
+    if (cam != nullptr && cam->id == 1 && session != nullptr && events.displayProfileData == 2 &&
         cameraHooks.sessionStats) {
       char text[256];
-      if (cameraHooks.sessionStats(text) == 0) {
+      if (cameraHooks.sessionStats(session, text) == 0) {
         lineFont->scaled = 0;
         lineFont->scale = 1.0f;
         lineFont->print(0xb4, 0x48, text, 0xfe, globalPane);

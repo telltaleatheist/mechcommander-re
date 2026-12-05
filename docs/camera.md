@@ -158,19 +158,24 @@ interface's main window that holds the one or two view panes.
 - `resize` snaps to 40 pixels when the window's grid is on (0 becomes 40), then hands the camera its new size
   (width, height, halves, the projection's sine and cosine) and asks the terrain to redraw. Unless
   `leaveSwoopyOff`, the camera is swoopy only when the view is at least 250 by 250. `Camera::init(CamData*)` makes
-  the same choice at 150, so a view between the two sizes turns swoopy when made and not when resized.
+  the same choice at 150, so a view between the two sizes would turn swoopy when made and not when resized. The game
+  never shows either: its only camera file (`data\cameras\CAMERAS.FIT`, one `ObjectCamera0`) sets `SwoopyCamOff`,
+  so `leaveSwoopyOff` is on, and nothing calls `init(CamData*)` but its vtable slot.
 - `handleEvent` keeps a copy of the event first. Close (0xd) deactivates the camera and takes the window off the
   screen. The screen's size (0x12) makes the screen's frame `globalPane`/`globalWindow`. Zoom (0x1a) toggles the
   camera between 100 and 1 (`fieldB0` set, the terrain redrawn); paused, asked, in a network game or on a
   45-degree-only machine it can only zoom out. Center (0x1c) drops the camera's target. Then a pane of `mainHolder`
-  hands every event but 8 and 9 to the interface (`InterfaceObject::handleEvent`) and stops. Otherwise a click (1)
-  swaps with the active pane: the active camera takes this view's target (or, with none, its place), and this
-  camera takes the active one's old target (or its old place). A click in the active pane makes the same calls and
-  changes nothing.
+  hands every event but 8 and 9 to the interface (`InterfaceObject::handleEvent`, when there is one) and stops.
+  Otherwise a click (1) swaps with the active pane: the active camera takes this view's target (or, with none, its
+  place), and this camera takes the active one's old target (or its old place). A click in the active pane makes the
+  same calls and changes nothing. The game never swaps: its one camera's view (`MainWindow = 1`) is `mainHolder`'s
+  pane, made with `inMainHolder` set, so its clicks go to the interface. Only a modded camera file with a second view
+  could.
 - `display` (while the mission runs, up to `scenarioEndTurn`) has `Scenario::render` draw into it, then on camera
-  1's view in a network game with `displayProfileData` 2 prints the session's statistics at (180, 72). Then its
-  children, the interface's drag box (`AG_StatusBar` style 0x109, remembered; once it goes, the last one is wiped
-  with style 0x10a), and its frame in color 0x10.
+  1's view in a network game that has a session (`MPlayer`'s `+4`) with `displayProfileData` 2 prints the session's
+  statistics (`SessionManager::GetStats`, the `sessionStats` hook) at (180, 72). Then its children, the
+  interface's drag box (`AG_StatusBar` style 0x109, remembered; once it goes, the last one is wiped with style
+  0x10a), and its frame in color 0x10.
 - `drawBox` draws four lines on its pane; a side of -1 is its edge (0, or width/height less one).
 - `leave` hides the interface's tags and sets the default cursor. `ToggleZoom` zooms `mainHolder`'s active pane.
 - `aMainWindow` (vtable `0x007803e4`, 0x4c8 bytes), `mainHolder`, is an `aHolderObject` made with only `aObject`'s
@@ -178,13 +183,14 @@ interface's main window that holds the one or two view panes.
   loose `aObject` 40 wide and `lineFont`'s height at 1.5 plus 4 high (24 when there is no `whiteFont`: it tests
   one font and measures the other), back color 0x10, and puts the holder at depth -50. `handleEvent` resizes it to
   the screen on 0x12.
-- `Retile` lays out the panes, then puts the clock 2 pixels in from the active pane's top right. `SetVertical`
-  retiles. `SetTiled` activates the other pane's camera before showing it and deactivates it after hiding it.
-  `SetActivePane` is the holder's, then asks for the active pane and drops the answer. `ZoomActivePane` is the
-  view's zoom key on the active pane's camera.
+- `Retile` lays out the panes, then puts the clock 2 pixels in from the active pane's right edge and 2 down from the
+  holder's top. `SetVertical` retiles. `SetTiled` activates the other pane's camera before showing it and deactivates
+  it after hiding it. `SetActivePane` is the holder's, then asks for the active pane and drops the answer.
+  `ZoomActivePane` is the view's zoom key on the active pane's camera.
 - `display`, in a mission with a time limit, redraws the clock whenever `actualTime` moved: wiped, framed in 0x1f,
   the minutes and seconds left (`%02i:%02i`, `lineFont` at 1.5) in color 0x1f, or `00:00` in 0xef once the time
-  is up. The original's text buffer is 8 bytes on the stack, overrun from 10,000 minutes; the port's is 32.
+  is up. Minutes are cut to 16 bits, as written. The original's text buffer is 8 bytes on the stack; 10,000
+  minutes or more overrun it by up to 2 bytes into a local nothing reads after, so nothing shows. The port's is 32.
 - `Camera::init(CamData*, hasTarget)` (`0x006ae550`) is the saved layout's init: the camera's fields from the
   record, a new view window at its left, top, width and height (rounded through `_ftol`), the camera given to it,
   the swoopy choice above, the projection, and a terrain window. With a target, the camera follows the last unit of
@@ -220,15 +226,17 @@ is made with the mission.
   block; a block missing a key), then makes random calls into it, then removeAll, destroy and delete. After each:
   the answer, the list, each camera's bytes, the cameras' heap and the view and main windows made and let go
   (stood in for on both sides). A camera without a view window is never activated (above).
-
 - `test_camera_windows.py` (MC1-97), on `test_widget_boxes.py`'s screen and heaps with six cameras (their
   activate, deactivate and changeTarget logged): random runs of a main window with two or three view panes and a
   view on the screen, then resizes, boxes, cameras set and changed, the drag box, the game's flags, the mission and
   its clock, events (clicks swapping cameras, zoom, close, the screen's size, center), displays, leave, tiling,
   panes, zoom, the active pane, `ToggleZoom` and `Camera::init` from random layouts, then every window destroyed.
   After each call: every object's fields, each view's last event, the cameras, the globals, the log, the pixels;
-  the heaps every 10 calls. Not run: the guarded cases above, `Camera::init`'s following (it needs the terrain's
-  windows and the mechs), and the hooks `useViewWindows` fills (`Camera::init(FIT)`'s view windows). The insides
-  of `Scenario::render`, `SessionManager::GetStats` and `InterfaceObject::HideTags` are stood in for and logged.
+  the heaps every 10 calls. The statistics line runs with and without a network session. Not run: the guarded
+  cases above; `Camera::init`'s whole terrain-window branch (the terrain has no windows on either side, so
+  `newWindow` answers none: modes 0 and 1, the `partNumber`/`objectClassId` copy, the home side's units and
+  `settled` are untested; a working terrain window needs a loaded map, `drawing.py`'s); and the hooks
+  `useViewWindows` fills (`Camera::init(FIT)`'s view windows). The insides of `Scenario::render`,
+  `SessionManager::GetStats` and `InterfaceObject::HideTags` are stood in for and logged.
 
 The debug start's map view uses the camera too (`mcg --show-map m0101`, docs/shell.md).
