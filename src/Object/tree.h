@@ -87,5 +87,8 @@ class TreeType : public ObjectType {
   int32_t handleDestruction(GameObject*, GameObject*) override { return 0; }
 };
 
-// A shape file read whole into objectTypeCache (trees' and tree buildings' shadows): 0, or the open's error.
+// A shape file read whole into objectTypeCache (trees' and tree buildings' shadows, registered for the VFX): 0, or
+// the open's error.
 int32_t readTypeShape(const char* shapeName, uint8_t*& data);
+// Its registration dropped and its block freed (the original's typeHeapFree), data set to nullptr.
+void freeTypeShape(uint8_t*& data);

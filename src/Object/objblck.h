@@ -11,8 +11,8 @@ struct ObjectQueueNode;
 
 // The parts of the classes the block manager sets up that later stories port: hooks until then.
 struct ObjectBlockHooks {
-  // A field of a class not ported yet set (a bridge's +0x3c vertex, +0x40 block, +0x4c kind, and when it starts
-  // damaged +0x44 and +0x54 to 1 and +0x48 its damage as a float): its 4 bytes.
+  // A bridge's field set on an object that isn't a MiscTerrainObject (a test's stand-in): +0x3c vertex, +0x40
+  // block, +0x4c kind, and when it starts damaged +0x44 and +0x54 to 1 and +0x48 its damage as a float.
   void (*setClassField)(BaseObject* object, int32_t offset, int32_t bits) = nullptr;
   // The class's own setup of an object that starts in a state (the record's low four bits, set), for an object that
   // isn't a Building or TreeBuilding (a test's stand-in; those two are set up here): class 0x10

@@ -239,6 +239,8 @@ class GlobalMap {
   uint8_t* areaMapSmall = nullptr;   // +0x2c each tile's area when there are under 256 (0xff none), else null
   int16_t* areaMap = nullptr;        // +0x30 each tile's area otherwise (-1 none)
   uint8_t* doors = nullptr;          // +0x38 numDoors records of 0x3b bytes (the debug grid's boxes)
+
+  int32_t calcArea(int32_t row, int32_t col);
 };
 
 // What this module reads of the parts that are later stories' (the movers, the pilots): hooks until then. Unset,

@@ -5,7 +5,7 @@ pieces a map's block lists place) and the fires that burn on them. The original'
 `Fire.cpp` (`L:\mcx\Object\`), ported in MC1-78 to `src/Object/terrobj.cpp`, `tree.cpp` and `fire.cpp`. Each is an
 object made as any is by `createObject` from its type's packet in `object2.pak` (`docs/objects.md`: kind 0 a tree,
 0xb a terrain object, 5 a fire). What they reach that isn't ported yet is a hook (`fireHooks`, `src/Object/fire.h`):
-a building's, a wall's and a tree building's `lightOnFire`, the network game's chunks, and a wall's kind.
+the network game's chunks. The buildings (MC1-90) and walls (MC1-79, `docs/bridges.md`) are called directly.
 
 ## The objects
 

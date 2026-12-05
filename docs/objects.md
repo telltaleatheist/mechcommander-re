@@ -179,8 +179,8 @@ first lists (DEFAULT, CLANMECH, ISMECH, ICON, WEAPON); the block manager adds tw
   the saved game.
 - `findObjectFromPos` is an empty stub, never called; preserved.
 
-The fields of classes not ported yet (a bridge's box, a class 0x18 object's vertex, block and kind, a terrain
-object's shorts) are read through `objectQueueHooks.classField`, and the event window's camera through
+The fields of classes not ported yet (a terrain object's shorts) are read through `objectQueueHooks.classField`
+(a building's and a wall's directly, `buildingField`), and the event window's camera through
 `objectQueueHooks.eventCamera`.
 
 ## The object blocks
@@ -205,8 +205,9 @@ A part id is `0x1000 + (block * 400 + vertex) * 8` plus how many objects stood a
 `updateAllObjects` updates every block object (finding each again by counting from its list's start);
 `destroyAllObjects` takes the block lists off `objectList` and deletes them with their objects.
 
-Fields of classes not ported yet are written through `objectBlockHooks` (`setClassField`, and `classSetup` for a
-class's own setup of a damaged object), and the turret roster through `addToTurretRoster`.
+A wall's fields (`docs/bridges.md`) and a building's are set directly; a test's stand-ins are set through
+`objectBlockHooks` (`setClassField`, and `classSetup` for a class's own setup of a damaged object), and so is the
+gate's setup until gates are ported. The turret roster is `addToTurretRoster`.
 
 ## Starting and ending the objects
 

@@ -1206,3 +1206,16 @@ the squares mechs stand on there.
 - With cheats on, two keys shut down or destroy whatever the player's pilots last targeted.
 - The sensor manager never frees its sensors at the end of a mission: their memory stays and their count keeps
   rising from mission to mission.
+
+## Walls, bridges and forests (MC1-79)
+
+- Any shot that hits a forest sets it burning, whatever its damage, and every later hit keeps the fire going a
+  second longer. Fire reaching a forest lights it one time in ten.
+- A mech or vehicle that walks into a light wall knocks it down: the wall takes 250 damage from the unit. Medium and
+  full walls are never hurt by running into them, only by shots and fire.
+- A bridge falls closed: once destroyed, nothing can cross its square, and path finding shuts off the stretch of map
+  it joined.
+- A forest or wall whose square can already be walked across when the mission starts counts as destroyed from the
+  start, and a bridge whose square has any cell that can't be crossed starts fallen. Every wall strength that starts
+  this way is given the full wall's damage level, not its own.
+- A wall, bridge or forest shows its damage bar only while selected, and never once destroyed.

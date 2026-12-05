@@ -10,8 +10,8 @@ class GameObject;
 
 // What aFloatHelp reaches that isn't ported yet.
 struct FloatHelpHooks {
-  // MiscTerrainObject::getScreenPos (Object/bridge.cpp): eye->vertexProject of the object's block (+0x40) and vertex
-  // (+0x3c). Without it a terrain object's tip isn't shown.
+  // A class 0x18 object that isn't a MiscTerrainObject (the tests' stand-ins): its place on the screen, as
+  // MiscTerrainObject::getScreenPos gives a wall's (Object/bridge.cpp). Without it that object's tip isn't shown.
   bool (*miscTerrainScreenPos)(GameObject* object, vector_2d& screen) = nullptr;
 };
 extern FloatHelpHooks floatHelpHooks;

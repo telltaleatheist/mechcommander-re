@@ -9,13 +9,9 @@ struct _WeaponShotInfo;
 
 // What a fire and the burning objects reach that isn't ported yet: hooks until then. Unset, nothing.
 struct FireHooks {
-  // MiscTerrainObject::lightOnFire (0x00654d30): set the object burning for that many seconds (MC1-79).
-  void (*miscTerrainObjectLightOnFire)(GameObject* object, float time) = nullptr;
   // MultiPlayer::addLightOnFireChunk (0x00605d90) and addWeaponHitChunk (0x00606040): the network game's messages.
   void (*addLightOnFireChunk)(GameObject* object, int32_t time) = nullptr;
   void (*addWeaponHitChunk)(GameObject* target, _WeaponShotInfo* shot, int32_t unused) = nullptr;
-  // A class 0x18 object's kind (MiscTerrainObject's +0x4c; 6 a forest). Unset, none.
-  int32_t (*miscTerrainObjectKind)(GameObject* object) = nullptr;
 };
 extern FireHooks fireHooks;
 

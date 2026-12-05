@@ -23,14 +23,13 @@ getAppearancePtr, the type's handleCollision (a tree; a light standing as a wall
 real buildings and tree buildings are test_buildings.py's) and handleDestruction. Render passes (the draw list: the
 objects, their shadows, fires and lights, the extents' ellipses, the fires' sensor blips). Fires made on the way (a
 hit, lightOnFire, a fire reaching a tree) are followed. After each: the answer, every object compared, what was put
-on objectList's first list, the hooks' log (the network's chunks, the walls' lightOnFire), the contact manager's
+on objectList's first list, the hooks' log (the network's chunks), the contact manager's
 fields and records (contacts.py: the real one on both sides, as test_trains.py's), maxFiresList and
 currentFireIndex, the random seed; the heaps every 200 rounds and at the end.
 
-Stood in for on the original's side as in test_trains.py, and MiscTerrainObject::lightOnFire and
-MultiPlayer::addLightOnFireChunk (logged). Never asked (the original's crashes, the port's FIX (A)s:
-tests/test_terrobj_bounds.cpp): a vertex off the map, a fire's slot past maxFiresList, a fire with no appearance;
-a forest owner (MiscTerrainObject, not ported). A type's extent too large for the grid ends the original's call
+Stood in for on the original's side as in test_trains.py, and MultiPlayer::addLightOnFireChunk (logged). Walls,
+bridges and forests (class 0x18) are test_bridges.py's. Never asked (the original's crashes, the port's FIX (A)s:
+tests/test_terrobj_bounds.cpp): a vertex off the map, a fire's slot past maxFiresList, a fire with no appearance. A type's extent too large for the grid ends the original's call
 (Fatal): the port's object and type are then settled as the original left them. Every frame takes time (a frame of
 none can stop the game in an appearance's update: test_appearance_render.py's).
 """
@@ -77,7 +76,7 @@ FUNCTIONS = {
 }
 TYPE_FUNCTIONS = (12, 13)  # called on the type (ecx), the object first
 ANSWERS = {TREE: (0, 2, 3, 5, 7, 12, 13, 14), TOBJ: (0, 2, 3, 5, 7, 12, 13), FIRE: (0, 2, 3, 10, 12, 13)}
-MISC_LIGHT, LIGHT_CHUNK = 0x00654d30, 0x00605d90
+LIGHT_CHUNK = 0x00605d90
 MAX_FIRES_BURNING, CURRENT_FIRE_INDEX, MAX_FIRES_LIST, GRID_RADIUS = 0x007dd0d0, 0x007dd0d4, 0x007dd0d8, 0x007dd06c
 VERTICES_BLOCK_SIDE, TOTAL_BLOCKS, SCREEN_POS_X, SCREEN_POS_Y, BLOCK_OFFSETS = \
     0x00809f0c, 0x00809f18, 0x00809f58, 0x00809f5c, 0x00809f60
@@ -120,7 +119,6 @@ class TerrObjs(Trains):
         def flog(entry, value=0):
             self.flog.append(entry)
             return value
-        o.stub_function(MISC_LIGHT, lambda o: flog((31, o.ecx, o.arg(0))), 4)
         o.stub_function(LIGHT_CHUNK, lambda o: flog((33, o.arg(0), o.arg(1))), 8)
 
     # The world past test_trains.py's.
@@ -666,8 +664,8 @@ class TerrObjs(Trains):
 
 def terrobj_world(t, rng, packet_kinds):
     """The world test_terrobjs.py and test_buildings.py share, on test_trains.py's: startObjects, the contacts, the
-    hooks, the map's sizes, the fires' globals, a TBlk list for every terrain block (TBlk0 and TBlk1 with lights
-    standing as walls) and six colliders (lights). `packet_kinds` maps each test kind to its packets' kind: their
+    hooks, the map's sizes, the fires' globals, a TBlk list for every terrain block (TBlk0 and TBlk1 with lights)
+    and six colliders (lights). `packet_kinds` maps each test kind to its packets' kind: their
     packets go in t.idents. Returns the lights' packets and the colliders."""
     o, p = t.o, t.probe
     kinds = t.start()
@@ -702,8 +700,8 @@ def terrobj_world(t, rng, packet_kinds):
     p.probe_to_fires(MAX_FIRES, 0)
     p.probe_to_grid(1000)
     t.train_world()
-    # A TBlk list for every terrain block (handleStaticCollision's), TBlk0 and TBlk1 with lights standing as
-    # walls (0x18) too (a light can't stand as a building: the port's fire reaches the real class).
+    # A TBlk list for every terrain block (handleStaticCollision's), TBlk0 and TBlk1 with lights (a light can't
+    # stand as a building or wall: the port's fire reaches the real classes; test_buildings.py, test_bridges.py).
     t.block_lists = {}
     for block in range(t.total_blocks):
         name = f'TBlk{block}'
@@ -717,7 +715,7 @@ def terrobj_world(t, rng, packet_kinds):
                 a = t.create(rng.choice(lights), f'{name}\'s light')
                 if a:
                     img = bytearray(o.read(a, fx.SIZES[LIGHT]))
-                    struct.pack_into('<i', img, 4, rng.choice((0x18, 0)))
+                    struct.pack_into('<i', img, 4, rng.choice((0, 2)))
                     t.set_object(a, bytes(img))
                     t.call(QUEUE_ADD_NODE, ecx=node, args=(a,))
                     p.probe_art_list_add(pn, t.o2p[a])
@@ -805,8 +803,9 @@ def main():
                 if fn == 1:
                     t.reset_list()
                 if fn == 12 and t.kind[args[0]] == LIGHT:
-                    # (not a building or tree building: the port's fire reaches the real class; test_buildings.py)
-                    cls = rng.choice((0x18, 0x18, 0, 2, 0x16))
+                    # (not a building, tree building or wall: the port's fire reaches the real class;
+                    # test_buildings.py, test_bridges.py)
+                    cls = rng.choice((0, 2, 0x16))
                     img = bytearray(o.read(args[0], fx.SIZES[LIGHT]))
                     struct.pack_into('<i', img, 4, cls)
                     struct.pack_into('<i', img, 0x30, rng.choice((0, 0, 0, 2)))  # status: destroyed or not

@@ -13,6 +13,7 @@
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
+#include "Object/bridge.h"
 #include "Object/collsn.h"
 #include "Object/contact.h"
 #include "Object/fire.h"
@@ -541,6 +542,18 @@ void* buildingField(BaseObject* object, int32_t offset) {
       default:
         if (offset >= 0x11c && offset < 0x12c && (offset & 3) == 0) return &t->prisoners[(offset - 0x11c) / 4];
         return nullptr;
+    }
+  }
+  if (auto* m = dynamic_cast<MiscTerrainObject*>(object)) {
+    switch (offset) {
+      case 0x3c: return &m->vertexNumber;
+      case 0x40: return &m->blockNumber;
+      case 0x44: return &m->overlaySet;
+      case 0x48: return &m->damage;
+      case 0x4c: return &m->kind;
+      case 0x50: return &m->fire;
+      case 0x54: return &m->destroyed;
+      default: return nullptr;
     }
   }
   return nullptr;

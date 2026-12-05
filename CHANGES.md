@@ -56,3 +56,7 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   (memory full, a picture that failed to load) carries on without it (`docs/buildings.md`).
 - A damaged data archive whose packed file unpacked to more than its size wrote past the game's memory for it; the
   rebuild unpacks no further and the file reads as damaged, as it would have once unpacked.
+- Trees' and tree buildings' shadows, and the edges drawn round a forest, are drawn again: the rebuild's drawing
+  code didn't know about their pictures and drew nothing (`docs/bridges.md`).
+- A forest whose fire effect named something that isn't a fire would have written over that object (the game's
+  files never do); the rebuild leaves it alone.

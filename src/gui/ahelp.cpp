@@ -7,6 +7,7 @@
 #include "Appear/appear.h"
 #include "Engine/font.h"
 #include "Lib/Heap.h"
+#include "Object/bridge.h"
 #include "Object/gameobj.h"
 #include "Vfx/vfx.h"
 #include "crt/ftol.h"
@@ -72,7 +73,11 @@ void aFloatHelp::display() {
   double atY;
   if (o->objectClass == 0x18) {
     vector_2d pos{};
-    if (floatHelpHooks.miscTerrainScreenPos == nullptr || !floatHelpHooks.miscTerrainScreenPos(o, pos)) return;
+    if (auto* terrain = dynamic_cast<MiscTerrainObject*>(o)) {
+      pos = terrain->getScreenPos();
+    } else if (floatHelpHooks.miscTerrainScreenPos == nullptr || !floatHelpHooks.miscTerrainScreenPos(o, pos)) {
+      return;
+    }
     const float below = pos.y + 90.0f;
     atX = double(pos.x) - double(width() / 2);
     atY = below;

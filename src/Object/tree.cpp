@@ -20,6 +20,7 @@
 #include "Object/wchunk.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
+#include "Vfx/canvas.h"
 #include "Vfx/vfx.h"
 #include "ai/move.h"
 #include "crt/ftol.h"
@@ -38,7 +39,15 @@ int32_t readTypeShape(const char* shapeName, uint8_t*& data) {
   data = typeHeapMalloc(size);
   file.read(data, int32_t(size));
   file.close();
+  if (data != nullptr) sprites::registerTable(data, size);  // FIX (A): the VFX reads only registered tables
   return 0;
+}
+
+// Not in the original: a shape readTypeShape read, its registration dropped and its block freed.
+void freeTypeShape(uint8_t*& data) {
+  if (data != nullptr) sprites::forgetTable(data);
+  typeHeapFree(data);
+  data = nullptr;
 }
 
 namespace {
@@ -326,10 +335,8 @@ int32_t Tree::isRevealed() {
 
 // MCX.EXE 2.99.7.2601 @ 0x0069c7b0 ?destroy@TreeType@@UAEXXZ (TreeType::destroy)
 void TreeType::destroy() {
-  typeHeapFree(normalShadow);
-  normalShadow = nullptr;
-  typeHeapFree(destroyedShadow);
-  destroyedShadow = nullptr;
+  freeTypeShape(normalShadow);
+  freeTypeShape(destroyedShadow);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069c7f0 ?init@TreeType@@UAEJPAVFile@@K@Z (TreeType::init)

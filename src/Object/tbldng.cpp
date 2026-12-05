@@ -370,10 +370,8 @@ GameObject* TreeBuildingType::createInstance() {
 
 // MCX.EXE 2.99.7.2601 @ 0x00695320 ?destroy@TreeBuildingType@@UAEXXZ (TreeBuildingType::destroy)
 void TreeBuildingType::destroy() {
-  typeHeapFree(normalShadow);
-  normalShadow = nullptr;
-  typeHeapFree(destroyedShadow);
-  destroyedShadow = nullptr;
+  freeTypeShape(normalShadow);
+  freeTypeShape(destroyedShadow);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00695360 ?init@TreeBuildingType@@UAEJPAVFile@@K@Z (TreeBuildingType::init)

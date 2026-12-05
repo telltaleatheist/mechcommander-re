@@ -93,7 +93,7 @@ int32_t FireType::handleCollision(GameObject* collidee, GameObject* collider) {
       break;
     case 0x18:
       if (RollDice(10) == 0) break;
-      if (fireHooks.miscTerrainObjectLightOnFire != nullptr) fireHooks.miscTerrainObjectLightOnFire(collider, 15.0f);
+      static_cast<MiscTerrainObject*>(collider)->lightOnFire(15.0f);
       if (multiplayer() && fireHooks.addLightOnFireChunk != nullptr) fireHooks.addLightOnFireChunk(collider, 15);
       break;
     case 0x1b:
@@ -232,9 +232,8 @@ int32_t Fire::update() {
   }
   if (finished == 0) return 1;
   if (owner != nullptr) {
-    // A forest (a class 0x18 object of kind 6) burnt out takes its type's ForestDmgLevel.
-    if (owner->objectClass == 0x18 && fireHooks.miscTerrainObjectKind != nullptr &&
-        fireHooks.miscTerrainObjectKind(owner) == 6) {
+    // A forest burnt out takes its type's ForestDmgLevel.
+    if (owner->objectClass == 0x18 && static_cast<MiscTerrainObject*>(owner)->kind == 6) {
       auto* ownerType = static_cast<MiscTerrainObjectType*>(owner->getObjectType());
       _WeaponShotInfo shot;
       shot.init(nullptr, -3, float(int32_t(ownerType->forestDmgLevel)), 0, 0.0f);

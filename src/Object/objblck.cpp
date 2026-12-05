@@ -53,7 +53,19 @@ int32_t takePartId(int32_t block, int32_t vertex) {
   }
   return before + 0x1000 + (block * 400 + vertex) * 8;
 }
+// A bridge's field (bridge.h) set; another class's (a test's stand-in) through the hook.
 void setField(BaseObject* object, int32_t offset, int32_t bits) {
+  if (auto* bridge = dynamic_cast<MiscTerrainObject*>(object)) {
+    switch (offset) {
+      case 0x3c: bridge->vertexNumber = bits; return;
+      case 0x40: bridge->blockNumber = bits; return;
+      case 0x44: bridge->overlaySet = bits; return;
+      case 0x48: std::memcpy(&bridge->damage, &bits, 4); return;
+      case 0x4c: bridge->kind = bits; return;
+      case 0x54: bridge->destroyed = bits; return;
+      default: break;
+    }
+  }
   if (objectBlockHooks.setClassField) objectBlockHooks.setClassField(object, offset, bits);
 }
 // The original reads every damageable type's DmgLevel at its +0x30, whatever the class: each one's first own field
