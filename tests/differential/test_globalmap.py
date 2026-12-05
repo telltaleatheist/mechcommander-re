@@ -799,6 +799,9 @@ REOPEN_SEARCHES = 60  # a mission's searches after its links are made cheap (reo
 def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     b, done = run(MAPS, rounds, 7401, reopen=REOPEN_SEARCHES)
+    if not b.seen.get('reopened'):
+        finish(False, 'FAIL: the reopen case (reopen_searches): the original never reached calcPath\'s reopen '
+                      f'({REOPEN:#x})')
     seen = ', '.join(f'{k} {v}' for k, v in sorted(b.seen.items()))
     finish(True, f'{done} maps and their made-up ones, {rounds} rounds each ({seen}), {b.calls} calls into the '
                  f'original: the port matched the original')
