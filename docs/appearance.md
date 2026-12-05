@@ -140,8 +140,9 @@ appearance (the 25 PU ids are gates and pop-up turrets). States: 0 shut, 1 openi
 ### A pop-up's tint
 
 `render` draws a pop-up appearance (a gate or pop-up turret) through fade table `(+0x60) + 2 × numBitmapHazeLevels` unless `+0x60` is negative. Nothing
-writes `+0x60` (`init`, `Gate::init`, `Turret::init` and `GroundVehicle::init` leave it, and `+0x64`): it is what the
-list's heap block held.
+writes `+0x60` (`init`, `Gate::init`, `Turret::init` and `GroundVehicle::init` leave it): it is what the
+list's heap block held. `+0x64` is left too, until a gate's `render` puts its haze table there (`docs/gates.md`); the
+draw never reads it.
 
 - **A fresh block** holds -1 there: `UserHeap::init` fills the heap's body with `0xff` (`docs/heaps.md`), so a
   pop-up on a block nothing used before is drawn with **no** table, untinted. The list's heap is made new for

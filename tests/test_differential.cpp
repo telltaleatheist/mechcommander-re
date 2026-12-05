@@ -132,3 +132,4 @@ TEST(diff_teams) { EXPECT(run_script("test_teams.py")); }
 TEST(diff_terrobjs) { EXPECT(run_script("test_terrobjs.py")); }
 TEST(diff_buildings) { EXPECT(run_script("test_buildings.py")); }
 TEST(diff_bridges) { EXPECT(run_script("test_bridges.py")); }
+TEST(diff_gates) { EXPECT(run_script("test_gates.py")); }

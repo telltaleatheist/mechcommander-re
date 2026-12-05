@@ -162,6 +162,6 @@ void burnBuilding(BigGameObject* building, GameObject* fire, int32_t& onFire, fl
 // Both renders' sensor blip for an unseen contact: the scenario's shape by tonnage, played on at 15 frames a second
 // (a sound when past its last frame). named: Building's copies "blipN" into the element.
 void drawBuildingBlip(BigGameObject* building, int32_t named);
-// A building's field by its offset in the original's object (Building's, TreeBuilding's and a bridge's), as the scripts and the
+// A building's field by its offset in the original's object (Building's, TreeBuilding's, a gate's and a bridge's), as the scripts and the
 // object lists read them; nullptr for another class or an offset not mapped.
 void* buildingField(BaseObject* object, int32_t offset);

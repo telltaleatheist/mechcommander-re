@@ -324,7 +324,8 @@ With cheats on (above), a few key combinations do more:
 - **Ctrl+Alt+W** wins the mission at once, **Ctrl+Alt+Q** ends it.
 - **Ctrl+Alt+K** and **Ctrl+Alt+D** run the game's "kill home team targets" and "disable home team targets" (which
   units those reach is still to be read from the game's code), and **Ctrl+Alt+G** forces the gates shut, then does
-  what K does.
+  what K does. A forced-shut gate crushes any unit standing in it, yours too (below, "A shut gate crushes the unit
+  standing in it").
 - **Ctrl+L** shows the terrain grid.
 - **Ctrl+Alt+V** shows a box with the release version.
 
@@ -570,6 +571,27 @@ A gate that is told to open while it is still closing picks its opening frame fr
 closing doesn't start from its first frame: it starts from the frame the open gate was showing. And told to open
 again just as it began closing, the gate can jump to a frame before the start of its animation, or one past its
 end, for a moment (`appearance.md`, "PU appearances").
+
+## A shut gate crushes the unit standing in it, and breaks
+
+A gate opens for its own side's units when they come within its opening distance, and shuts for everyone else. A
+mech, vehicle or elemental standing in a shut gate (close to its middle, not jumping) takes ten hits of 250 damage
+each, spread over its body, and the gate takes enough damage to destroy itself: it is left open for good. Normally
+only an enemy is ever caught, since the gate opens for its own side; but a gate locked shut by the mission, or every
+gate shut by the Ctrl+Alt+G cheat, crushes friend and foe alike. A jumping mech is never caught (`gates.md`).
+
+## A destroyed gate explodes again with every hit
+
+Once a gate's damage reaches its limit it is destroyed, and every further hit destroys it again: its explosion goes
+off (with its damage to anything near) each time. A gate that bursts into flames when destroyed is spared this, as
+the burning stops the repeats (`gates.md`, "Damage and fire").
+
+## A gate with no side changes sides on the map when it shuts
+
+A gate can belong to no side, and then it stands open for anyone. The map marks each gate's tile with whose gate it
+is, which the units' path finding reads. A no-side gate is marked as one side's while it is open, but as the other
+side's when the mission locks it shut (or the Ctrl+Alt+G cheat shuts it) and after it is destroyed (`gates.md`, the
+overlay table).
 
 ## A bullet's selection box only grows
 

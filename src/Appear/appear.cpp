@@ -7,6 +7,7 @@
 #include "Engine/elements.h"
 #include "Lib/Heap.h"
 #include "Object/bldng.h"
+#include "Object/gate.h"
 #include "Object/objstandin.h"
 #include "Object/tbldng.h"
 #include "Object/terrobj.h"
@@ -79,8 +80,24 @@ bool buildingDrawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y) {
   return true;
 }
 
+bool popUpDrawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y) {
+  if (obj->objectClass != 0x1e && obj->objectClass != 0x1f) return false;
+  auto* object = reinterpret_cast<BaseObject*>(obj);
+  if (auto* g = dynamic_cast<Gate*>(object)) {
+    x = g->pixelOffsetX;
+    y = g->pixelOffsetY;
+  } else if (auto* s = dynamic_cast<ObjectStandIn*>(object)) {
+    x = s->drawOffsetX;
+    y = s->drawOffsetY;
+  } else {
+    return false;
+  }
+  return true;
+}
+
 int32_t damageLevelOf(ObjectStandIn* obj) {
   auto* object = reinterpret_cast<BaseObject*>(obj);
+  if (auto* g = dynamic_cast<Gate*>(object)) return int32_t(static_cast<GateType*>(g->objectType)->dmgLevel);
   if (auto* b = dynamic_cast<Building*>(object)) return int32_t(static_cast<BuildingType*>(b->objectType)->dmgLevel);
   if (auto* t = dynamic_cast<TreeBuilding*>(object))
     return int32_t(static_cast<TreeBuildingType*>(t->objectType)->dmgLevel);

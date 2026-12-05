@@ -178,9 +178,10 @@ int32_t PUAppearance::recalcBounds(Camera* camera) {
   float x = pos.x;
   float y = pos.y;
   const double cameraScale = camera->cameraScale == 1 ? 0.5 : 1.0;
-  if (obj->objectClass == 0x1e || obj->objectClass == 0x1f) {
-    x = float(double(obj->drawOffsetX) * cameraScale + x);
-    y = float(double(obj->drawOffsetY) * cameraScale + y);
+  int32_t offsetX, offsetY;
+  if (popUpDrawOffsetOf(obj, offsetX, offsetY)) {
+    x = float(double(offsetX) * cameraScale + x);
+    y = float(double(offsetY) * cameraScale + y);
   }
   upperLeftX = x;
   upperLeftY = y;
@@ -238,9 +239,10 @@ int32_t PUAppearance::render(int32_t depth) {
   screenPos = obj->getScreenPos(eye->id - 1);
   const int32_t objectClass = obj->objectClass;
   const double scale = eye->cameraScale == 1 ? 0.5 : 1.0;
-  if (objectClass == 0x1e || objectClass == 0x1f) {
-    screenPos.x = float(double(obj->drawOffsetX) * scale + screenPos.x);
-    screenPos.y = float(double(obj->drawOffsetY) * scale + screenPos.y);
+  int32_t offsetX, offsetY;
+  if (popUpDrawOffsetOf(obj, offsetX, offsetY)) {
+    screenPos.x = float(double(offsetX) * scale + screenPos.x);
+    screenPos.y = float(double(offsetY) * scale + screenPos.y);
   }
   // A vehicle's facing with its turret's angle; a turret's own; a gate keeps the last (0).
   if (objectClass == 3)
@@ -392,7 +394,7 @@ void PUAppearance::drawBars() {
     share = obj->getTotalEffectiveness();
   } else if (objectClass == 0x1e || objectClass == 0x1f) {
     int32_t damage = crt_ftol(obj->getDamage());
-    const int32_t full = obj->standInType()->damageLevel;
+    const int32_t full = damageLevelOf(obj);
     if (damage > full) damage = full;
     share = 1.0 - double(damage) / full;
   }

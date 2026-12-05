@@ -60,3 +60,6 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   code didn't know about their pictures and drew nothing (`docs/bridges.md`).
 - A forest whose fire effect named something that isn't a fire would have written over that object (the game's
   files never do); the rebuild leaves it alone.
+- A gate with no picture (one that failed to load), or one standing off the edge of the map, would have crashed the
+  game or written past the map; the rebuild leaves the picture or the map tile out and the gate carries on
+  (`docs/gates.md`).

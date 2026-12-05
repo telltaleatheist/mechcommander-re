@@ -17,6 +17,7 @@
 #include "Object/collsn.h"
 #include "Object/contact.h"
 #include "Object/fire.h"
+#include "Object/gate.h"
 #include "Object/object.h"
 #include "Object/objevnt.h"
 #include "Object/tbldng.h"
@@ -542,6 +543,26 @@ void* buildingField(BaseObject* object, int32_t offset) {
       default:
         if (offset >= 0x11c && offset < 0x12c && (offset & 3) == 0) return &t->prisoners[(offset - 0x11c) / 4];
         return nullptr;
+    }
+  }
+  if (auto* g = dynamic_cast<Gate*>(object)) {
+    switch (offset) {
+      case 0x88: return &g->appearance;
+      case 0x8c: return &g->pixelOffsetX;
+      case 0x90: return &g->pixelOffsetY;
+      case 0x94: return &g->vertexNumber;
+      case 0x98: return &g->blockNumber;
+      case 0xd4: return &g->destroyed;
+      case 0xd8: return &g->lockedOpen;
+      case 0xdc: return &g->lockedClosed;
+      case 0xe0: return &g->wantOpen;
+      case 0xe4: return &g->open;
+      case 0xe8: return &g->opening;
+      case 0xec: return &g->closed;
+      case 0xf0: return &g->closing;
+      case 0xf8: return &g->name;
+      case 0xfc: return &g->offender;
+      default: return nullptr;
     }
   }
   if (auto* m = dynamic_cast<MiscTerrainObject*>(object)) {

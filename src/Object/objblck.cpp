@@ -268,7 +268,10 @@ int32_t ObjectBlockManager::setupObjectQueue(uint32_t listIndex, uint32_t packet
       case 0x1f:
         if (damaged) {
           setDamaged();
-          if (objectBlockHooks.classSetup) objectBlockHooks.classSetup(object, objectClass, r.flags);
+          if (auto* gate = dynamic_cast<Gate*>(object))
+            gate->destroyGate(1);
+          else if (objectBlockHooks.classSetup)
+            objectBlockHooks.classSetup(object, objectClass, r.flags);
         }
         break;
       default:

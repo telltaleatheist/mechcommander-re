@@ -92,6 +92,9 @@ bool drawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y);
 // A building's (class 0x10) draw offset, as VFXBuildingAppearance reads it: true and the offset; false for another
 // class. A Building's own fields, a stand-in's otherwise (a test's).
 bool buildingDrawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y);
-// The health bars' full length: the object's type's +0x30 (its DmgLevel). A Building's and a TreeBuilding's from
-// their types, a stand-in's from its stand-in type.
+// A pop-up's (a turret, class 0x1e, or a gate, 0x1f) draw offset, as PUAppearance reads it: true and the offset;
+// false for another class. A Gate's own fields, a stand-in's otherwise (a turret's until its class).
+bool popUpDrawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y);
+// The health bars' full length: the object's type's +0x30 (its DmgLevel). A Building's, TreeBuilding's and Gate's
+// from their types, a stand-in's from its stand-in type.
 int32_t damageLevelOf(ObjectStandIn* obj);

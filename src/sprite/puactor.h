@@ -44,8 +44,9 @@ class PUAppearance : public Appearance {
   int32_t frameCount = 0;            // +0x54 the steps so far (time times the rate, floored)
   int32_t state = 0;                 // +0x58 a PUActorState: 0 shut, 1 opening, 2 open, 3 closing, 4 and 5 destroyed
   float facing = 0;                  // +0x5c degrees, as last drawn (rounded to the state's steps)
-  // +0x60 the recolor table's index and +0x64: nothing writes them, so render reads +0x60 from the heap block
-  // (staleIndex). docs/appearance.md, "A pop-up's tint".
+  // +0x60 the recolor table's index: nothing writes it, so render reads it from the heap block (staleIndex).
+  // docs/appearance.md, "A pop-up's tint".
+  uint8_t* hazeTable = nullptr;      // +0x64 a gate's render puts its haze here; nothing reads it
   float shapeLeft = -25.0f;          // +0x68 the frame's corner from its hot spot, and its size (recalcBounds)
   float shapeTop = -25.0f;           // +0x6c
   float shapeWidth = 50.0f;          // +0x70
