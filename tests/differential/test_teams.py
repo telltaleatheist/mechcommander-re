@@ -206,7 +206,7 @@ class Teams(Objects):
         self.seed = 1
         self.turn, self.clock, self.mp = 2, 1.0, 0
         self.steps = self.compared_heaps = 0
-        self.first_mover, self.system_masks = 0, []
+        self.first_mover, self.system_masks, self.cache_masks = 0, [], []
 
     # The original's stand-ins.
     def mover_from_part(self, o):
@@ -478,13 +478,14 @@ class Teams(Objects):
             for head in (0x810, 0x814):
                 at = o.r32(t + head)
                 while at:
-                    masks.append((at, TRACKER_SIZE))
+                    masks.append((at, (o.r32(at - 8) & ~1) - 8))  # (the whole block: its slack holds older bytes)
                     at = o.r32(at + 0x10)
         masks += self.system_masks
         masks += self.map_masks()
         self.heap_memory(f'{what}: systemHeap', self.sys_orig, self.sys_port, masks)
         masks = list(self.free_blocks(self.cache_orig))
         masks += [(self.ssm, 0xc), (self.contacts.orig, 0x1c)] + [(s, SENSOR_SIZE) for s in self.sensors]
+        masks += self.cache_masks
         sorts = self.sort_lists()
         self.heap_memory(f'{what}: objectCache', self.cache_orig, self.cache_port, masks + sorts)
         self.compare_sort_lists(what, sorts)

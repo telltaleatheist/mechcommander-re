@@ -46,7 +46,7 @@ From `--hierarchy` (163 classes are built with `new`). The game objects:
 | `BaseObject` | 0x14 | the root: a vtable and four fields (`partId` at +0x0c) |
 | `GameObject` | 0x38 (inferred) | `BaseObject > GameObject` |
 | `BigGameObject` | 0x84 (inferred; at most 0x90, `Light`) | `BaseObject > GameObject > BigGameObject` |
-| `Mover` | 0x8b8 (inferred; at most 0x8d8, `Elemental`) | `... > BigGameObject > Mover` |
+| `Mover` | 0x8a0 (`BattleMech::init` writes +0x8a0 first; `docs/movers.md`) | `... > BigGameObject > Mover` |
 | `BattleMech` | 0x958 | `... > Mover > BattleMech` |
 | `GroundVehicle` | 0x948 | `... > Mover > GroundVehicle` |
 | `Elemental` | 0x8d8 | `... > Mover > Elemental` |

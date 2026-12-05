@@ -115,6 +115,7 @@ class Objects(Terrains):
             fn = getattr(self.probe, name)
             fn.argtypes, fn.restype = args, res
         o, p = self.o, self.probe
+        self.spec, self.slot_call = SPEC, p.probe_go_call  # a subclass's slots (test_mover.py's) replace them
         self.o2p, self.p2o, self.big, self.fakes = {0: 0}, {0: 0}, {}, 0
         self.log, self.made_orig, self.deleted, self.written = [], [], [], bytearray()
         self.line_answer, self.los_objects, self.camera = 1, (None, None), 0
@@ -296,7 +297,7 @@ class Objects(Terrains):
         """The slot's function on both sides with these arguments (python values: ints, floats, original
         pointers, tuples for vectors); compared: its answer, what a reference argument got."""
         o, p = self.o, self.probe
-        kinds, ret = SPEC[slot]
+        kinds, ret = self.spec[slot]
         stack, words, refs = [], [], []
         for k, a in zip(kinds, args):
             if k == 'i':
@@ -329,7 +330,7 @@ class Objects(Terrains):
             raise Fail(f'{what}: slot {slot:#x}{tuple(args)}: the original stopped: {e}') from e
         st0 = f32(o.st0()) if ret == 'f' else None
         out = (U64 * 16)()
-        if not p.probe_go_call(self.o2p[addr], slot, (U64 * 16)(*words), out):
+        if not self.slot_call(self.o2p[addr], slot, (U64 * 16)(*words), out):
             raise Fail(f'{what}: the probe has no slot {slot:#x}')
         where = f'{what}: slot {slot:#x}{tuple(args)}'
         first = 0
@@ -345,6 +346,15 @@ class Objects(Terrains):
         elif ret == 'p':
             if eax != self.to_orig(out[0], where):
                 raise Fail(f'{where}: original {eax:#x}, port names {self.to_orig(out[0], where):#x}')
+            first = 1
+        elif ret == 'o':  # a field's address: its offset in the object
+            if eax - addr != out[0]:
+                raise Fail(f'{where}: original +{eax - addr:#x}, port +{out[0]:#x}')
+            first = 1
+        elif ret == 's':  # a text: its first 8 bytes
+            a, c = o.read(eax, 8).split(b'\0')[0], struct.pack('<Q', out[0]).split(b'\0')[0]
+            if a != c:
+                raise Fail(f'{where}: original {a!r}, port {c!r}')
             first = 1
         elif hidden:
             n = hidden // 4
@@ -375,6 +385,7 @@ class Objects(Terrains):
             raise Fail(f'{what}: the world asked {[e[0] for e in orig]} (original), {[e[0] for e in port]} (port)')
         for a, c in zip(orig, port):
             kind = a[0]
+            c = self.port_entry(a, c, what)
             if kind == 5:
                 c = (5, self.to_orig(c[1], what))
             elif kind in (6, 7):
@@ -391,9 +402,13 @@ class Objects(Terrains):
             if tuple(a) != tuple(c):
                 raise Fail(f'{what}: the world asked {a} (original), {c} (port)')
 
+    def port_entry(self, a, c, what):
+        """A subclass's own log entries, the port's turned to the original's terms (here: none)."""
+        return c
+
     # The parts.
     def random_args(self, rng, slot, addr, pool, types, contacts, objects):
-        kinds = SPEC[slot][0]
+        kinds = self.spec[slot][0]
         args = []
         for k in kinds:
             if k == 'i':

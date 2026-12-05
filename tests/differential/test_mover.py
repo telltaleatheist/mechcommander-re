@@ -1,0 +1,779 @@
+"""Mover's core (docs/movers.md), against the original x86: Mover laid out as the original's (0x8a0 bytes), made in
+objectCache on both sides, init, given its parts, called through its vtable, destroyed and let go.
+
+    .venv/bin/python tests/differential/test_mover.py [worlds]
+
+On a mission's map (Achilles, loaded on both sides as test_terrain.py loads it), each world: three teams (the real
+Team, as test_teams.py's), a commander whose groups the movers join, pilots (0x2000-byte buffers the hooks and the
+original's own reads share), a network game or not. Its movers: blocks of 0x8a0 bytes in objectCache (the port's
+Mover beside its block), the port's constructed image written into the original's, then init on both sides; then
+their parts at random: the body's locations and their data, armor, the inventory and its items' data, the ammo
+totals, the interface name (systemHeap), the appearance, Control and Dynamics (objectCache), a type, a sensor from the
+real sensor manager, a contact from the real contact manager, a pilot; their fields at random (the frame, the
+velocity, the slope, the ECM and jammer slots, the local id, the map-edge check...). Then random calls: the setters
+(team, group, pilot, alignment, part ids, position, velocity, awake, selected, commander id), disable's branches
+(the home team's or not, single player or a network game, a mech or not, causes 2 and 3 or others, the salvage roll
+and CantBlowSalvage), shutDown and startUp, the facing and geometry, the lines of fire, sensor and sight on the real
+scenario map and teams, the getters; getMoverFromPartId and getPoint. After each, compared: the answer, every mover's
+fields (pointers by what they name, floats within a tolerance), the roster, the counts (numMovers, the sort list,
+friendlyDestroyed, enemyDestroyed), the random seed, what each side asked of the pilots, the tactical map, the types
+and the appearances, in order; the teams, sensors and contacts as test_teams.py compares them; the pilots' buffers;
+objectCache, systemHeap and the type heap byte for byte (the blocks the port keeps its objects beside left out).
+Last each mover destroyed, in a random order, its block let go, and everything compared again.
+
+Not here (the original reads or writes past its memory; tests/test_mover_bounds.cpp): part ids below 0x200 (another
+table's memory), a destroy with no team or sensor manager, isWithdrawing without a pilot, getVitalInfo without an
+interface name, the ammo getters past the table, disable with no home team.
+"""
+import ctypes
+import os
+import random
+import shutil
+import struct
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from fastfiles import s32, scratch  # noqa: E402
+from original import exe_path, finish  # noqa: E402
+from heaps import FREE as HEAP_FREE, MALLOC as HEAP_MALLOC, SIGNATURES as HEAP_SIGNATURES  # noqa: E402
+from terrain import HEAP_CTOR, HEAP_INIT, Fail, bits, f32  # noqa: E402
+from test_gameobj import CLAN_LIST, IS_LIST, MAP_LOF, MAP_LOS, OBJECT_MAP, SPEC, WUPM, close  # noqa: E402
+from test_teams import (ALLIED_TEAM, CMD_DELETE, SS_SET_TEAM, CMD_DESTROY, COMMANDER_SIZE, GET_MOVER, GROUP_SIZE, MAX_SENSORS,  # noqa: E402
+                        RAND_SEED, REMOVE_ECM, REMOVE_JAMMER, TEAM_TABLE, Teams)
+from test_cloadstring import LOADSTRINGA, table  # noqa: E402
+from sides import new_commander, new_team  # noqa: E402
+
+I32, U32, U64, F, P, S = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_float, ctypes.c_void_p, \
+    ctypes.c_char_p
+PU64, PI32, PF = ctypes.POINTER(U64), ctypes.POINTER(I32), ctypes.POINTER(F)
+SIGNATURES = {
+    'probe_mo_new_cached': ([], P), 'probe_mo_drop_cached': ([P], None),
+    'probe_mo_layout': ([PI32, PI32, PI32], I32), 'probe_mo_set': ([P, S, PU64], None),
+    'probe_mo_get': ([P, ctypes.c_char_p, PU64], None), 'probe_mo_call': ([P, I32, PU64, PU64], I32),
+    'probe_mo_get_point': ([P], P), 'probe_mo_set_last_valid': ([P, F, F, F], None),
+    'probe_mo_from_part_id': ([I32], P), 'probe_mo_roster': ([I32], P), 'probe_mo_roster_clear': ([], None),
+    'probe_mo_buffer': ([I32], P), 'probe_mo_buffer_free': ([P], None), 'probe_mo_group_set': ([P, I32, P], None),
+    'probe_mo_heap_at': ([P, U32], P), 'probe_mo_heap_address': ([P, P], U32),
+    'probe_mo_body_new': ([I32], P), 'probe_mo_inventory_new': ([I32], P), 'probe_mo_block': ([P], U32),
+    'probe_mo_body_data': ([P, I32, P], None), 'probe_mo_inventory_item': ([P, I32, I32, P], None),
+    'probe_mo_control_new': ([], P), 'probe_mo_dynamics_new': ([], P), 'probe_mo_appearance_new': ([], P),
+    'probe_mo_type_new': ([I32, I32, F, I32], P), 'probe_mo_heaps': ([P, P], None),
+    'probe_mo_world': ([I32, I32, F, I32, U32, PF, F], None), 'probe_mo_seed': ([], U32),
+    'probe_mo_counts': ([PI32], None), 'probe_mo_set_counts': ([I32, I32, I32], None),
+    'probe_mo_strings': ([S], I32), 'probe_mo_hooks': ([], None), 'probe_mo_unhook': ([], None),
+}
+
+VT_MOVER, MOVER_SIZE = 0x0077d7ac, 0x8a0
+TYPE_CACHE, TYPE_HEAP_SIZE = 0x007e3734, 0x10000
+NUM_MOVERS, SORT_LIST, FRIENDLY, ENEMY, ROSTER = 0x007e36f4, 0x007e36f8, 0x00809464, 0x00809468, 0x007df6c0
+FIRE_ARC, SALVAGE_CHANCE, CANT_BLOW, CONTACT_FREQUENCY = 0x007dfea4, 0x00790e3c, 0x007ab0f4, 0x007932c8
+SET_LAST_VALID, GET_POINT = 0x0066dee0, 0x00687580
+# The pilots' and the tactical map's functions the movers call (stood in for, logged as the port's hooks log them).
+ORDER_POWER_UP, PILOT_SET_TEAM, CLEAR_TAC_ORDER, SET_VEHICLE, HANDLE_ALARM = (
+    0x006a9610, 0x006a2e00, 0x006a66e0, 0x006a2e20, 0x006a7310)
+ADD_SALVAGE, REMOVE_SALVAGE = 0x00745b00, 0x00745be0
+PILOT_SIZE, BASE_POINTERS = 0x2000, 7
+
+# Mover's own slots past BigGameObject's (as SPEC: arguments, answer; 'o' a field's offset in the mover, 's' a text).
+MOVER_SPEC = {
+    0x1d0: ('iii', None), 0x1d4: ('', 'i'), 0x1d8: ('', 'f'), 0x1dc: ('', 'f'), 0x1e0: ('v', 'i'),
+    0x1e4: ('prr', None), 0x1f0: ('', None), 0x1f4: ('', 'i'), 0x1fc: ('', 'i'), 0x200: ('i', None),
+    0x204: ('', 'i'), 0x208: ('rr', None), 0x228: ('', 'i'), 0x230: ('', None), 0x234: ('', None),
+    0x23c: ('p', 'i'), 0x240: ('p', None), 0x250: ('', 'o'), 0x254: ('', 'i'), 0x258: ('ii', 'i'),
+    0x25c: ('', 'o'), 0x260: ('', 'i'), 0x264: ('i', 'i'), 0x268: ('i', 'i'), 0x270: ('', 'i'), 0x274: ('', 'f'),
+    0x2e4: ('', 'i'), 0x2e8: ('i', 'i'), 0x2ec: ('i', 'i'), 0x2f0: ('i', 'i'), 0x304: ('pii', 'f'),
+    0x308: ('ii', 'i'), 0x30c: ('i', None), 0x310: ('', None), 0x314: ('', None), 0x318: ('i', None),
+    0x31c: ('i', None), 0x320: ('if', 'i'), 0x328: ('pfiiip', 'i'), 0x32c: ('ippifiiii', 'i'), 0x330: ('vv', 'f'),
+    0x334: ('', 'i'), 0x338: ('', 'i'), 0x33c: ('', 'i'), 0x340: ('rr', 'f'), 0x344: ('p', 'i'), 0x348: ('', 'f'),
+    0x34c: ('', 'f'), 0x350: ('', 'f'), 0x354: ('', 'f'), 0x358: ('firr', 'i'), 0x35c: ('', 'f'), 0x360: ('', 'i'),
+    0x364: ('', 'f'), 0x368: ('', 's'),
+}
+# The stand-ins' slots any mover may be asked (no arguments, nothing of the world reached).
+PLAIN = (0x1d4, 0x1d8, 0x1dc, 0x1f0, 0x1f4, 0x1fc, 0x204, 0x228, 0x230, 0x234, 0x250, 0x254, 0x25c, 0x260,
+         0x270, 0x274, 0x2e4, 0x334, 0x338, 0x33c, 0x348, 0x34c, 0x350, 0x354, 0x35c, 0x360, 0x364)
+# Pointer fields: how the port's pointer is named in the original's terms.
+PAIRED = (0x124, 0x188, 0x1c4)  # pilot, group, appearance
+BLOCKS = (0xf8, 0x114, 0x1c8, 0x1cc)  # body, inventory, control, dynamics (objects beside objectCache blocks)
+CACHED = (0x10c, 0x11c)  # armor, ammoTypeTotals (objectCache's own memory)
+
+
+class Movers(Teams):
+    def __init__(self):
+        super().__init__()
+        for name, (args, res) in {**HEAP_SIGNATURES, **SIGNATURES}.items():
+            fn = getattr(self.probe, name)
+            fn.argtypes, fn.restype = args, res
+        o, p = self.o, self.probe
+        # The real getMoverFromPartId, scenario map lines (the port's are real) on the original's side.
+        for addr in (GET_MOVER, MAP_LOS, MAP_LOF):
+            o.stubs.pop(addr, None)
+        p.probe_mo_roster_clear()
+        # The mech lists (empty: lineOfSensor places their units on the map; the game always has them).
+        for lst in (CLAN_LIST, IS_LIST):
+            node = o.alloc(0x20)
+            o.write(node, bytes(0x20))
+            o.u32(lst, node)
+        p.probe_go_mech_lists(None, None)
+        # An empty object map (lineOfSensor counts the objects on each tile it crosses; the port has none: none).
+        rows = o.alloc(4 * 0x4000)
+        o.write(rows, bytes(4 * 0x4000))
+        omap = o.alloc(0x20)
+        o.write(omap, bytes(0x20))
+        o.u32(omap + 0xc, rows)
+        o.u32(OBJECT_MAP, omap)
+        self.spec = {**SPEC, **MOVER_SPEC}
+        self.slot_call = p.probe_mo_call
+        n = 128
+        offs, sizes, kinds = (I32 * n)(), (I32 * n)(), (I32 * n)()
+        count = p.probe_mo_layout(offs, sizes, kinds)
+        self.layout = [(offs[i], sizes[i], kinds[i]) for i in range(count)]
+        self.field_size = {off: size for off, size, _ in self.layout}
+        self.ptr_index = {0x14: 0, 0x3c: 1, 0x40: 2, 0x44: 3, 0x4c: 4, 0x6c: 5, 0x10: 6}
+        k = BASE_POINTERS
+        for off, _, kind in self.layout:
+            if kind == 2:
+                self.ptr_index[off] = k
+                k += 1
+        self.num_ptrs = k
+        # objectTypeCache (the network player's name), after the other heaps.
+        self.type_orig = o.alloc(0x40)
+        self.call(HEAP_CTOR, ecx=self.type_orig)
+        address = self.next_reserve
+        a = self.call(HEAP_INIT, ecx=self.type_orig, args=(TYPE_HEAP_SIZE, 0))
+        self.type_port = p.probe_heap_new()
+        self.check('objectTypeCache init', a, p.probe_heap_init(self.type_port, address, TYPE_HEAP_SIZE, None))
+        o.u32(TYPE_CACHE, self.type_orig)
+        p.probe_mo_heaps(self.cache_port, self.type_port)
+        p.probe_heap_next_address(self.next_reserve)
+        self.after_setup = (self.next_reserve,)
+        self.system_heaps = self.system_heap_fields()
+        self.sort_nodes = set()
+        # The exe's strings (the network player's name, string 0xb9).
+        here = os.getcwd()
+        folder = scratch('test_mover')
+        strings = table(folder)
+        os.chdir(here)
+        shutil.rmtree(folder, ignore_errors=True)
+
+        def load_string(o):
+            sid, buf, size = o.arg(1), o.arg(2), o.arg(3)
+            s = strings.get(sid & 0xffff, b'') if sid < 0x10000 else b''
+            n = min(len(s), max(size - 1, 0))
+            if size:
+                o.write(buf, s[:n] + b'\0')
+            return n
+        o.stub_import(LOADSTRINGA, load_string, 16)
+        if not p.probe_mo_strings(str(exe_path()).encode()):
+            raise SystemExit('test_mover.py: the port could not read the exe\'s strings')
+        p.probe_mo_hooks()
+        # The pilots' functions and the tactical map's salvage, logged.
+        o.stub_function(ORDER_POWER_UP, lambda o: self.log.append((29, o.ecx)), 8)
+        o.stub_function(PILOT_SET_TEAM, lambda o: self.log.append((30, o.ecx, o.arg(0))), 4)
+        o.stub_function(CLEAR_TAC_ORDER, lambda o: self.log.append((31, o.ecx)), 8)
+        o.stub_function(SET_VEHICLE, lambda o: self.log.append((32, o.ecx, o.arg(0))), 4)
+        o.stub_function(HANDLE_ALARM, lambda o: self.log.append((33, o.ecx, o.arg(0), o.arg(1))), 8)
+        o.stub_function(ADD_SALVAGE, lambda o: self.log.append((37, o.arg(0))) or 1, 4)
+        o.stub_function(REMOVE_SALVAGE, lambda o: self.log.append((38, o.arg(0), o.arg(1))) or 1, 8)
+        # A type's vtable (+0x14 handleDestruction) and an appearance's (+8 the deleting destructor).
+        self.type_vt = o.alloc(0x40)
+        at = o.code(b'\xc3')
+        o.stub_function(at, lambda o: self.log.append((36, o.ecx, o.arg(0), o.arg(1))) or 1, 8)
+        o.u32(self.type_vt + 0x14, at)
+        self.app_vt = o.alloc(0x40)
+        at = o.code(b'\xc3')
+        o.stub_function(at, lambda o: self.log.append((39, o.ecx)) or o.ecx, 4)
+        o.u32(self.app_vt + 8, at)
+        self.sensor_orig = {c: a for a, c in self.sensors.items()}
+        self.mine, self.ports, self.blocks, self.pilots_made, self.groups = [], {}, {}, [], []
+        self.calls = self.destroyed = self.compared_heaps = 0
+        self.ids = set()
+
+    # Log entries: the port's pointers in the original's terms.
+    def port_entry(self, a, c, what):
+        k, c = c[0], list(c)
+        m = 0xffffffff
+        if k in (29, 31, 37, 39):
+            return (k, self.name(c[1])) + tuple(x & m for x in c[2:])
+        if k in (30, 32):
+            return (k, self.name(c[1]), self.name(c[2]))
+        if k == 33:
+            return (33, self.name(c[1]), c[2] & m, c[3] & m)
+        if k == 36:
+            return (36, self.name(c[1]), self.name(c[2]), self.name(c[3]))
+        if k == 38:
+            return (38, self.name(c[1]), c[2] & m)
+        return c
+
+    # The mover's image.
+    def port_words(self, addr):
+        img = ctypes.create_string_buffer(MOVER_SIZE)
+        words = (U64 * 64)()
+        self.probe.probe_mo_get(self.ports[addr], img, words)
+        return bytearray(img.raw), words
+
+    def mover_set(self, addr, fields=(), ptrs=()):
+        """Fields on both sides: `fields` (offset, bytes) in the original's layout, `ptrs` (offset, original,
+        port)."""
+        o = self.o
+        raw, words = self.port_words(addr)
+        for off, b in fields:
+            raw[off:off + len(b)] = b
+            o.write(addr + off, b)
+        for off, a, c in ptrs:
+            words[self.ptr_index[off]] = c or 0
+            o.u32(addr + off, a)
+        self.probe.probe_mo_set(self.ports[addr], bytes(raw), words)
+
+    def name_pointer(self, addr, off, v):
+        p = self.probe
+        if v == 0:
+            return 0
+        if off in (0x12c, 0x130):  # the jammer's and ECM's trackers (systemHeap; their old addresses come again)
+            return p.probe_tm_system_block(v)
+        if off in PAIRED:
+            return self.p2o.get(v, ('?', hex(v)))
+        if off == 0x128:
+            return self.sensor_orig.get(v, ('?', hex(v)))
+        if off == 0xc4:
+            return p.probe_mo_heap_address(self.sys_port, v)
+        if off in BLOCKS:
+            return p.probe_mo_block(v)
+        if off in CACHED:
+            return p.probe_mo_heap_address(self.cache_port, v)
+        if off == 0x1d4:
+            return p.probe_mo_heap_address(self.type_port, v)
+        raise Fail(f'+{off:#x}: no name for the port\'s pointer')
+
+    def compare_mover(self, addr, what):
+        o = self.o
+        self.compare_image(addr, what)
+        raw, words = self.port_words(addr)
+        orig = o.read(addr, MOVER_SIZE)
+        for off, size, kind in self.layout:
+            if kind == 2:
+                a, c = o.r32(addr + off), self.name_pointer(addr, off, words[self.ptr_index[off]])
+                if a != c:
+                    raise Fail(f'{what}: +{off:#x} original {a:#x}, port names {c}')
+            elif kind == 1:
+                for j in range(off, off + size, 4):
+                    fa, fc = struct.unpack_from('<f', orig, j)[0], struct.unpack_from('<f', raw, j)[0]
+                    if not close(fa, fc, 1e-5):
+                        raise Fail(f'{what}: +{j:#x} original {fa!r}, port {fc!r}')
+            elif orig[off:off + size] != raw[off:off + size]:
+                k = next(j for j in range(size) if orig[off + j] != raw[off + j])
+                raise Fail(f'{what}: +{off + k:#x} (the field at +{off:#x}) original {orig[off:off + size].hex()}, '
+                           f'port {raw[off:off + size].hex()}')
+
+    def compare_counts(self, what):
+        o, p = self.o, self.probe
+        out = (I32 * 6)()
+        p.probe_mo_counts(out)
+        sl = o.r32(SORT_LIST)
+        a = [s32(o.r32(NUM_MOVERS)), int(sl != 0), o.r32(sl) if sl else 0, s32(o.r32(sl + 4)) if sl else 0,
+             s32(o.r32(FRIENDLY)), s32(o.r32(ENEMY))]
+        self.check(f'{what}: numMovers, the sort list, its block and size, friendly and enemy destroyed', a,
+                   [out[0], out[1], out[2] & 0xffffffff, out[3], out[4], out[5]])
+        self.check(f'{what}: the random seed', o.r32(RAND_SEED), p.probe_mo_seed())
+        for i in sorted(self.ids):
+            self.check(f'{what}: the roster\'s {i:#x}', o.r32(ROSTER + 4 * i),
+                       self.name(p.probe_mo_roster(i - 0x200) or 0))
+
+    def compare_pilots(self, what):
+        for a in self.pilots_made:
+            orig, port = self.o.read(a, PILOT_SIZE), ctypes.string_at(self.o2p[a], PILOT_SIZE)
+            if orig != port:
+                k = next(j for j in range(PILOT_SIZE) if orig[j] != port[j])
+                raise Fail(f'{what}: pilot {a:#x} +{k:#x}: original {orig[k:k + 4].hex()}, port {port[k:k + 4].hex()}')
+
+    def compare_everything(self, what):
+        for m in self.mine:
+            self.compare_mover(m, f'{what}: mover {m:#x}')
+        self.compare_counts(what)
+        self.compare_log(what)
+        self.compare_pilots(what)
+        self.compare_all(what)
+
+    def compare_memory(self, what):
+        masks = []
+        for blocks in self.blocks.values():
+            masks += blocks
+        # The movers' sort lists' nodes: never written here (nothing sorts yet), what the heap held before. Each
+        # world's stays when the last mover goes (SortList::destroy frees it to the wrong heap; docs/heaps.md).
+        sl = self.o.r32(SORT_LIST)
+        if sl and self.o.r32(sl):
+            nodes = self.o.r32(sl)
+            self.sort_nodes.add((nodes, (self.o.r32(nodes - 8) & ~3) - 8))  # (the whole block: its slack too)
+        masks += sorted(self.sort_nodes)
+        self.cache_masks = masks
+        super().compare_memory(what)
+        self.heap_memory(f'{what}: objectTypeCache', self.type_orig, self.type_port,
+                         list(self.free_blocks(self.type_orig)))
+
+    # Making.
+    def malloc(self, heap, size):
+        """A block on both sides (systemHeap, objectCache or objectTypeCache): (address, the port's pointer)."""
+        port = {self.sys_orig: self.sys_port, self.cache_orig: self.cache_port, self.type_orig: self.type_port}[heap]
+        a = self.call(HEAP_MALLOC, ecx=heap, args=(size,)) & 0xffffffff
+        c = self.probe.probe_heap_malloc(port, size)
+        self.check(f'malloc({size:#x})', a, c)
+        host = self.probe.probe_mo_heap_at(port, c)
+        self.write_both(a, host, bytes(size))  # (a block of an object's before: the sides' bytes differ)
+        self.zero_slack(heap, a, size)
+        return a, host
+
+    def zero_slack(self, heap, a, size):
+        """A block's bytes past `size` to its end (the heap hands out a whole block when the rest is too small to
+        split) zeroed on both sides: what earlier worlds left there differs."""
+        port = {self.sys_orig: self.sys_port, self.cache_orig: self.cache_port, self.type_orig: self.type_port}[heap]
+        end = a - 8 + (self.o.r32(a - 8) & ~3)
+        if end > a + size:
+            self.write_both(a + size, self.probe.probe_mo_heap_at(port, a + size), bytes(end - a - size))
+
+    def write_both(self, a, host, data):
+        self.o.write(a, data)
+        ctypes.memmove(host, data, len(data))
+
+    def new_mover(self, rng, what):
+        o, p = self.o, self.probe
+        a = self.call(HEAP_MALLOC, ecx=self.cache_orig, args=(MOVER_SIZE,)) & 0xffffffff
+        c = p.probe_mo_new_cached()
+        self.check(f'{what}: its block', a, p.probe_mo_block(c))
+        self.zero_slack(self.cache_orig, a, MOVER_SIZE)
+        o.u32(a, VT_MOVER)
+        self.pair(a, c)
+        self.big[a] = True
+        self.ports[a] = c
+        self.blocks[a] = [(a, MOVER_SIZE)]
+        self.mine.append(a)
+        # The port's constructed fields (pointers none) in the original's.
+        raw, words = self.port_words(a)
+        o.write(a + 4, bytes(raw[4:]))
+        for off, k in self.ptr_index.items():
+            o.u32(a + off, self.p2o.get(words[k], 0) if words[k] else 0)
+        self.vcall(a, 4, [], f'{what}: init')
+        self.compare_everything(f'{what}: init')
+        return a
+
+    def new_pilot(self, rng):
+        o, p = self.o, self.probe
+        a = o.alloc(PILOT_SIZE)
+        c = p.probe_mo_buffer(PILOT_SIZE)
+        data = bytearray(PILOT_SIZE)
+        data[0x23] = rng.randrange(256)
+        struct.pack_into('<i', data, 0x964, rng.choice((0x13, 0x13, 0, 5, 0x12, 0x14)))
+        self.write_both(a, c, bytes(data))
+        self.pair(a, c)
+        self.pilots_made.append(a)
+        return a
+
+    def give_parts(self, rng, m, what):
+        """Its parts at random, as the subclasses' inits give them."""
+        o, p = self.o, self.probe
+        fields, ptrs = [], []
+        blocks = self.blocks[m]
+        # The body's locations, their data.
+        if rng.random() < 0.8:
+            n = rng.randrange(1, 9)
+            a = self.call(HEAP_MALLOC, ecx=self.cache_orig, args=(0x14 * n,)) & 0xffffffff
+            c = p.probe_mo_body_new(n)
+            self.check(f'{what}: the body\'s block', a, p.probe_mo_block(c))
+            o.write(a, bytes(0x14 * n))
+            self.zero_slack(self.cache_orig, a, 0x14 * n)
+            blocks.append((a, 0x14 * n))
+            for i in range(n):
+                if rng.random() < 0.7:
+                    da, dc = self.malloc(self.cache_orig, rng.choice((0x10, 0x24, 0x40)))
+                    o.u32(a + 0x14 * i + 8, da)
+                    p.probe_mo_body_data(c, i, dc)
+            fields.append((0xfc, bytes([n])))
+            ptrs.append((0xf8, a, c))
+        if rng.random() < 0.7:
+            n = rng.randrange(1, 9)
+            a, c = self.malloc(self.cache_orig, 0x10 * n)
+            self.write_both(a, c, bytes(rng.randrange(256) for _ in range(0x10 * n)))
+            fields.append((0x110, bytes([n])))
+            ptrs.append((0x10c, a, c))
+        # The inventory: other items, weapons, ammo; some items' data (only the weapons' let go).
+        items = 0
+        if rng.random() < 0.85:
+            items = n = rng.randrange(1, 12)
+            a = self.call(HEAP_MALLOC, ecx=self.cache_orig, args=(0x1c * n,)) & 0xffffffff
+            c = p.probe_mo_inventory_new(n)
+            self.check(f'{what}: the inventory\'s block', a, p.probe_mo_block(c))
+            o.write(a, bytes(0x1c * n))
+            self.zero_slack(self.cache_orig, a, 0x1c * n)
+            blocks.append((a, 0x1c * n))
+            other = rng.randrange(0, n + 1)
+            weapons = rng.randrange(0, n - other + 1)
+            ammos = rng.randrange(0, n - other - weapons + 1)
+            for i in range(n):
+                master = rng.choice((rng.randrange(64), 0x26, 0x2a))
+                data, dc = 0, None
+                if (other <= i < other + weapons and rng.random() < 0.8) or rng.random() < 0.1:
+                    data, dc = self.malloc(self.cache_orig, 0x20)
+                o.write(a + 0x1c * i, bytes([master]))
+                o.u32(a + 0x1c * i + 0x18, data)
+                p.probe_mo_inventory_item(c, i, master, dc)
+            fields.append((0x118, bytes([other, weapons, ammos])))
+            ptrs.append((0x114, a, c))
+            # The ECM's and jammer's slots (setTeam reads their master ids).
+            fields.append((0x138, bytes([rng.choice((0xff, rng.randrange(n)))])))
+            fields.append((0x13a, bytes([rng.choice((0xff, 0xff, rng.randrange(n)))])))
+        if rng.random() < 0.7:
+            n = rng.randrange(1, 6)
+            a, c = self.malloc(self.cache_orig, 12 * n)
+            self.write_both(a, c, struct.pack(f'<{3 * n}i', *[rng.randrange(-5, 300) for _ in range(3 * n)]))
+            fields.append((0x120, struct.pack('<i', n)[:self.field_size[0x120]]))
+            ptrs.append((0x11c, a, c))
+        if rng.random() < 0.8:
+            text = bytes(rng.choice(b'ABCDEFGHJKLMNPQRSTUVWXYZabcdefgh0123456789 -') for _ in range(rng.randrange(0, 20)))
+            a, c = self.malloc(self.sys_orig, len(text) + 1)
+            self.write_both(a, c, text + b'\0')
+            ptrs.append((0xc4, a, c))
+        name = bytes(rng.choice(b'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789') for _ in range(rng.randrange(0, 30)))
+        fields.append((0xc8, name.ljust(self.field_size[0xc8], b'\0')))
+        if rng.random() < 0.7:
+            a = o.alloc(0x10)
+            o.u32(a, self.app_vt)
+            self.pair(a, p.probe_mo_appearance_new())
+            ptrs.append((0x1c4, a, self.o2p[a]))
+        for off, new in ((0x1c8, p.probe_mo_control_new), (0x1cc, p.probe_mo_dynamics_new)):
+            if rng.random() < 0.7:
+                a = self.call(HEAP_MALLOC, ecx=self.cache_orig, args=(0xc,)) & 0xffffffff
+                c = new()
+                self.check(f'{what}: +{off:#x}\'s block', a, p.probe_mo_block(c))
+                o.write(a, bytes(0xc))
+                self.zero_slack(self.cache_orig, a, 0xc)
+                blocks.append((a, 0xc))
+                ptrs.append((off, a, c))
+        # Its type (setPosition's handleDestruction).
+        t = o.alloc(0x80)
+        o.write(t, bytes(0x80))
+        o.u32(t, self.type_vt)
+        self.pair(t, p.probe_mo_type_new(-1, -1, 0.0, 0))
+        ptrs.append((0x14, t, self.o2p[t]))
+        if rng.random() < 0.6:
+            pilot = rng.choice(self.pilots)
+            ptrs.append((0x124, pilot, self.o2p[pilot]))
+        self.mover_set(m, fields, ptrs)
+        self.random_fields(rng, m)
+        if rng.random() < 0.5 and len(self.handed) < MAX_SENSORS:
+            self.hand_sensor(rng, what, m, False)
+            s = self.handed[-1]
+            self.mover_set(m, ptrs=[(0x128, s, self.sensors[s])])
+        if rng.random() < 0.7:
+            self.vcall(m, 0x80, [rng.choice((1, 1, 3))], f'{what}: setPotentialContact')
+        self.compare_everything(f'{what}: its parts')
+
+    def random_fields(self, rng, m):
+        """The fields the calls read, at random."""
+        x, y, z = rng.choice(self.on)
+        fields = [
+            (0x18, struct.pack('<3f', f32(x), f32(y), f32(z))),
+            (0x30, struct.pack('<ii', rng.choice((0, 0, 0, 1, 2, 3, 4, 5)), rng.choice((-1, 0, 1, 1, 2)))),
+            (0x4, struct.pack('<i', rng.choice((2, 2, 3, 4, 8)))),
+            (0x88, struct.pack('<3f', *(f32(v) for v in self.unit(rng)))),
+            (0x94, struct.pack('<3f', *(f32(rng.uniform(-30, 30)) for _ in range(3)))),
+            (0xa0, struct.pack('<9f', *self.frame(rng))),
+            (0x1d8, struct.pack('<i', rng.choice((-1, -1, 0, 3, 11)))),
+            (0x79c, struct.pack('<i', rng.choice((0, 0, 1)))),
+            (0x898, struct.pack('<i', rng.choice((-999, -999, 0, 1, 5)))),
+        ]
+        self.mover_set(m, fields)
+
+    @staticmethod
+    def unit(rng):
+        v = [rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(0.2, 1)]
+        n = sum(a * a for a in v) ** 0.5
+        return [a / n for a in v]
+
+    @staticmethod
+    def frame(rng):
+        import math
+        a = rng.uniform(-math.pi, math.pi)
+        c, s = math.cos(a), math.sin(a)
+        return [f32(v) for v in (c, s, 0, -s, c, 0, 0, 0, 1)]
+
+    # The world.
+    def mover_world(self, rng):
+        o, p = self.o, self.probe
+        cant = rng.choice((0, 0, 1))
+        chance = rng.choice((0, 1, 2, 50, 100))
+        arcs = [f32(rng.uniform(30, 360)) for _ in range(3)]
+        freq = f32(rng.uniform(0.5, 4))
+        o.u32(CANT_BLOW, cant)
+        o.u32(SALVAGE_CHANCE, chance)
+        o.write(FIRE_ARC, struct.pack('<3f', *arcs))
+        o.write(CONTACT_FREQUENCY, struct.pack('<f', freq))
+        p.probe_mo_world(self.mp, cant, self.clock, chance, self.seed, (F * 3)(*arcs), freq)
+
+    def world(self, rng, steps):
+        o, p = self.o, self.probe
+        self.world_no += 1
+        w = f'world {self.world_no}'
+        if self.world_mark is None:
+            self.world_mark = o.heap_next
+        o.heap_next = self.world_mark
+        self.system_masks = []
+        _, self.on = self.points(rng, 40)
+        self.reset_contacts(w)
+        self.teams = []
+        for tid, alignment in ((0, 1), (1, -1), (2, 1)):
+            self.teams.append(new_team(self, tid, alignment, rng.choice((8, 16, 30))))
+        self.set_teams(rng.random() < 0.6)
+        self.pilots = [self.new_pilot(rng) for _ in range(4)]
+        self.commander = new_commander(self, f'{w}: the commander')
+        a = self.commander[0]
+        self.groups = [o.r32(a + 0xc + 4 * i) for i in range(4)]
+        # (each whole block: the heap hands out a larger one when the rest is too small to split, and its slack
+        # holds what each side left there)
+        self.system_masks = [(b, (o.r32(b - 8) & ~3) - 8) for b in
+                             [a] + [g for g in (o.r32(a + 0xc + 4 * i) for i in range(32)) if g]]
+        self.turn, self.clock = rng.randrange(0, 5), f32(rng.uniform(0, 10))
+        self.mp = 1 if rng.random() < 0.25 else 0
+        self.seed = rng.randrange(1 << 31)
+        self.set_world()
+        self.mover_world(rng)
+        o.u32(NUM_MOVERS, 0)
+        o.u32(FRIENDLY, 0)
+        o.u32(ENEMY, 0)
+        p.probe_mo_set_counts(0, 0, 0)
+        self.mine, self.ids = [], set()
+        count = rng.randrange(1, 9)
+        for i in range(count):
+            m = self.new_mover(rng, f'{w}: mover {i}')
+            self.give_parts(rng, m, f'{w}: mover {i}')
+        # The groups' ids and points (getGroupId, getPoint).
+        for g in self.groups:
+            point = rng.choice(self.mine + [0])
+            gid = rng.randrange(-1, 40)
+            o.u32(g + 4, gid & 0xffffffff)
+            o.u32(g + 0x3c, point)
+            p.probe_mo_group_set(self.o2p[g], gid, self.o2p[point] or None)
+        self.compare_memory(f'{w}: made')
+        for step in range(steps):
+            self.step(rng, f'{w} step {step}')
+            self.calls += 1
+            if step % 10 == 9:
+                self.compare_memory(f'{w} step {step}')
+        # Each destroyed, its block let go.
+        order = list(self.mine)
+        rng.shuffle(order)
+        for m in order:
+            what = f'{w}: destroy {m:#x}'
+            s = o.r32(m + 0x128)
+            self.tidy_trackers(m)
+            self.vcall(m, 8, [], what)
+            if s:
+                self.handed.remove(s)
+            self.compare_everything(what)
+            self.call(HEAP_FREE, ecx=self.cache_orig, args=(m,))
+            p.probe_mo_drop_cached(self.ports[m])
+            self.mine.remove(m)
+            del self.blocks[m]
+            self.destroyed += 1
+            self.compare_memory(what)
+        self.compare_counts(f'{w}: all destroyed')
+        # The commander let go, the teams destroyed, the roster cleared.
+        a, c = self.commander
+        o.call(CMD_DESTROY, ecx=a)
+        p.probe_tm_cmd_call(c, 1, (U64 * 16)(), (U64 * 4)())
+        self.call(CMD_DELETE, args=(a,))
+        p.probe_tm_cmd_delete(c)
+        self.system_masks = []
+        # A destroyed mover's sensor goes back to the pool with its team (and stays on the team's list); a mission's
+        # teams outlive its units, these don't: the team let go, on both sides, before the teams are destroyed.
+        for s in self.sensors:
+            if s not in self.handed and o.r32(s + 8):
+                self.sensor_call(f'{w}: end: freed sensor {s:#x} setTeam(0)', s, 4, SS_SET_TEAM, (0,), (0,), ret=None)
+        self.end_world(rng, w)
+        o.write(ROSTER, bytes(0x4000))
+        p.probe_mo_roster_clear()
+        self.compare_log(f'{w}: end')
+        self.compare_tlog(f'{w}: end')
+
+    def tidy_trackers(self, m):
+        """The ECMs and jammers an earlier setTeam left on a team's list, taken off the original's lists before its
+        destroy, as the port's destroy takes them off first (FIX (A): the original's go on naming its freed block;
+        docs/movers.md)."""
+        o = self.o
+        keep = (o.r32(m + 0x130), o.r32(m + 0x12c))
+        for i in range(3):
+            team = o.r32(TEAM_TABLE + 4 * i)
+            if not team:
+                continue
+            for head, fn in ((0x810, REMOVE_ECM), (0x814, REMOVE_JAMMER)):
+                at, stale = o.r32(team + head), []
+                while at:
+                    if o.r32(at) == m and at not in keep:
+                        stale.append(at)
+                    at = o.r32(at + 0x10)
+                for at in stale:
+                    self.call(fn, ecx=team, args=(at,))
+
+    def on_map(self, m):
+        """Whether the mover stands where the `on` points are (the lines' cells are the map's)."""
+        h, mpv = self.half(), self.mpv()
+        x, y = struct.unpack('<2f', self.o.read(m + 0x18, 8))
+        return -h <= x < h - mpv * 1.01 and -h + mpv * 1.01 < y <= h * 0.9999
+
+    # The calls.
+    def step(self, rng, what):
+        o, p = self.o, self.probe
+        m = rng.choice(self.mine)
+        pilot, inv, team = o.r32(m + 0x124), o.r32(m + 0x114), o.r32(m + 0x40)
+        kind = rng.choice(('team', 'pilot', 'group', 'align', 'part', 'part3', 'position', 'velocity', 'awake',
+                           'selected', 'commander', 'disable', 'shut', 'start', 'facing', 'geometry', 'lines',
+                           'getters', 'from_part', 'point', 'valid', 'fields', 'plain', 'withdraw', 'vital'))
+        w = f'{what} {kind} {m:#x}'
+        if kind == 'team':
+            # (a team the sensors know: the third only when allied; the original's Fatal otherwise)
+            t = rng.choice([t for k, t in enumerate(self.teams) if k < 2 or o.r32(ALLIED_TEAM) == t])
+            s = o.r32(m + 0x128)
+            if s and s32(o.r32(t + 0x80c)) >= s32(o.r32(t + 0x808)):
+                return
+            self.vcall(m, 0x1c4, [t], w)
+        elif kind == 'pilot':
+            if rng.random() < 0.3:
+                self.vcall(m, 0x240, [rng.choice(self.pilots)], w)
+            else:
+                self.mover_set(m, ptrs=[(0x124, 0, 0)] if rng.random() < 0.3 else
+                               [(0x124, (x := rng.choice(self.pilots)), self.o2p[x])])
+        elif kind == 'group':
+            self.vcall(m, 0x23c, [rng.choice(self.groups + [0])], w)
+        elif kind == 'align':
+            self.vcall(m, 0xc8, [rng.choice((-1, 0, 1, 2))], w)
+        elif kind == 'part':
+            i = rng.randrange(0x200, 0x1000)
+            self.ids.add(i)
+            self.vcall(m, 0x3c, [i], w)
+        elif kind == 'part3':
+            squad, group, mover = rng.randrange(0, 9), rng.randrange(0, 32), rng.randrange(0, 12)
+            i = 0x200 + (squad * 32 + group) * 12 + mover
+            if i >= 0x1000:
+                return
+            self.ids.add(i)
+            self.vcall(m, 0x1d0, [squad, group, mover], w)
+        elif kind == 'position':
+            x, y, z = rng.choice(self.on) if rng.random() < 0.6 else rng.choice(self.anywhere)
+            self.vcall(m, 0x74, [(f32(x), f32(y), f32(z))], w)
+        elif kind == 'velocity':
+            self.vcall(m, 0xa8, [tuple(f32(rng.uniform(-30, 30)) for _ in range(3))], w)
+        elif kind == 'awake':
+            self.vcall(m, 0x38, [rng.choice((0, 1, 2))], w)
+        elif kind == 'selected':
+            self.vcall(m, 0xfc, [rng.choice((0, 0, 1))], w)
+        elif kind == 'commander':
+            self.vcall(m, 0xcc, [rng.randrange(-1, 8)], w)
+        elif kind == 'disable':
+            self.vcall(m, 0x30c, [rng.choice((0, 1, 2, 3, 3, 4, 7))], w)
+        elif kind == 'shut':
+            self.vcall(m, 0x310, [], w)
+        elif kind == 'start':
+            self.vcall(m, 0x314, [], w)
+        elif kind == 'facing':
+            g1 = tuple(f32(v) for v in rng.choice(self.on))
+            g2 = tuple(f32(v) for v in rng.choice(self.on))
+            pick = rng.randrange(3)
+            if pick == 0:
+                self.vcall(m, 0x330, [g1, g2], w)
+            elif pick == 1:
+                self.vcall(m, 0xe8, [g1, rng.randrange(-1, 3)], w)
+            else:
+                self.vcall(m, 0xec, [g1], w)
+        elif kind == 'geometry':
+            pick = rng.randrange(4)
+            if pick == 0:
+                self.vcall(m, 0x1d8, [], w)
+            elif pick == 1:
+                self.vcall(m, 0x1dc, [], w)
+            elif pick == 2:
+                self.vcall(m, 0x348, [], w)
+            else:
+                # The far end on the map: the walk reads the cells between it and the mover, and past the map's the
+                # original reads what lies beyond its cells (the port's cellAt guards, FIX (A)).
+                if not self.on_map(m):
+                    return
+                h, mpv = self.half(), self.mpv()
+                x, y = struct.unpack('<2f', o.read(m + 0x18, 8))
+                room = min(x + h, h - mpv * 1.01 - x, y + h - mpv * 1.01, h * 0.9999 - y) * 0.99
+                wupm = struct.unpack('<f', o.read(WUPM, 4))[0]
+                self.vcall(m, 0x70, [f32(rng.uniform(-360, 360)), f32(rng.uniform(0, min(600, room / wupm))),
+                                     rng.choice((0, 1, 2, 3))], w)
+        elif kind == 'lines':
+            other = rng.choice(self.mine)
+            if not (self.on_map(m) and self.on_map(other)):  # (off the map, the original reads past its cells)
+                return
+            pick = rng.randrange(5)
+            if pick == 0:
+                self.vcall(m, 0x1e0, [tuple(f32(v) for v in rng.choice(self.on))], w)
+            elif pick == 1:
+                self.vcall(m, 0xe4, [other], w)
+            elif pick == 2:
+                self.vcall(m, 0x1e4, [other, rng.randrange(-3, 3), rng.randrange(-3, 3)], w)
+            elif team:
+                if pick == 3:
+                    self.vcall(m, 0xdc, [other], w)
+                else:
+                    self.vcall(m, 0xe0, [tuple(f32(v) for v in rng.choice(self.on))], w)
+        elif kind == 'getters':
+            pick = rng.randrange(6)
+            n = s32(o.r32(m + 0x120)) if o.r32(m + 0x11c) else 0
+            if pick < 3:
+                if n > 0:
+                    self.vcall(m, 0x2e8 + 4 * pick, [rng.randrange(n)], w)
+            elif pick == 3:
+                self.vcall(m, 0x340, [rng.randrange(-3, 9), rng.randrange(-3, 9)], w)
+            elif pick == 4:
+                self.vcall(m, 0x30, [], w)
+            elif o.r32(m + 0xc4):
+                self.vcall(m, 0x368, [], w)
+        elif kind == 'from_part':
+            i = rng.choice(sorted(self.ids) + [0, -1, -0x200, 0x1000, 0x2000]) if self.ids else 0
+            if 0 < i < 0x200:
+                return
+            a = self.call(GET_MOVER, args=(i & 0xffffffff,)) & 0xffffffff
+            self.check(f'{w}: getMoverFromPartId({i:#x})', a, self.name(p.probe_mo_from_part_id(i) or 0))
+        elif kind == 'point':
+            a = o.call(GET_POINT, ecx=m) & 0xffffffff
+            self.check(f'{w}: getPoint', a, self.name(p.probe_mo_get_point(self.ports[m]) or 0))
+        elif kind == 'valid':
+            v = [f32(rng.uniform(-3000, 3000)) for _ in range(3)]
+            o.call(SET_LAST_VALID, ecx=m, stack_args=tuple(bits(x) for x in v))
+            p.probe_mo_set_last_valid(self.ports[m], *v)
+        elif kind == 'fields':
+            self.random_fields(rng, m)
+        elif kind == 'plain':
+            self.vcall(m, rng.choice(PLAIN), [], w)
+        elif kind == 'withdraw':
+            if pilot:
+                self.vcall(m, 0x104, [], w)
+        elif kind == 'vital':
+            if o.r32(m + 0xc4):
+                self.vcall(m, 0x1cc, [0], w)
+        self.compare_everything(w)
+
+
+def main():
+    worlds = int(sys.argv[1]) if len(sys.argv) > 1 else 300
+    rng = random.Random(8701)
+    t = Movers()
+    name = 'Achilles'
+    try:
+        if t.load(name) != 0:
+            raise Fail(f'{name}: the map did not load')
+        t.anywhere, _ = t.points(rng, 40)
+        for _ in range(worlds):
+            t.world(rng, 60)
+        t.unload(name)
+        t.probe.probe_mo_unhook()
+        t.probe.probe_tm_unhook()
+    except Fail as e:
+        finish(False, f'FAIL: {e}')
+    finish(True, f'ok: {worlds} worlds, {t.calls} calls, {t.destroyed} movers destroyed, {t.compared_heaps} heap '
+                 f'comparisons: as the original')
+
+
+if __name__ == '__main__':
+    main()

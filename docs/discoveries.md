@@ -1219,3 +1219,16 @@ the squares mechs stand on there.
   start, and a bridge whose square has any cell that can't be crossed starts fallen. Every wall strength that starts
   this way is given the full wall's damage level, not its own.
 - A wall, bridge or forest shows its damage bar only while selected, and never once destroyed.
+
+## Units (MC1-87)
+
+- A unit that changes sides keeps jamming for its old side as well as its new one, for as long as it lives: its ECM
+  and jammer are added to the new side's lists and never taken off the old one's. In the original, once it was
+  destroyed, its jamming could linger on the old side for a while, until the game reused its memory. The rebuild
+  takes it off every side when the unit is destroyed.
+- Unselecting a unit another player's machine runs doesn't unselect it at once: it stays selected for one more second.
+- Salvage: in a single-player mission a disabled enemy mech rolls once whether it's left whole. The chance is 100
+  percent unless the mission lowers it, so every mech is left whole unless a mission says otherwise.
+- A unit sent past the map's edge is pulled back onto it. The map is drawn as a diamond inside its square: a unit
+  that ends up outside that diamond (or was pulled back), if it's one that checks the map's edge, is handed to its
+  type's destruction.

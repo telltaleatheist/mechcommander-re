@@ -377,6 +377,11 @@ PROBE int32_t probe_go_listed(GameObject** out, int32_t max) {
 // The objects the line of sight's log reports the flags of.
 PROBE void probe_go_los_objects(GameObject* a, GameObject* b) { goLosA = a, goLosB = b; }
 // The log since the hooks were set: its words (each entry its count, then its words); how many.
+// Another probe's entry in the same log (probe_mover's hooks), n words.
+PROBE void probe_go_log_entry(const uint64_t* words, int32_t n) {
+  goLog.push_back(uint64_t(n));
+  goLog.insert(goLog.end(), words, words + n);
+}
 PROBE int32_t probe_go_log(uint64_t* out, int32_t max) {
   const int32_t n = int32_t(goLog.size());
   for (int32_t i = 0; i < n && i < max; ++i) out[i] = goLog[i];

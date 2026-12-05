@@ -30,6 +30,13 @@ struct _ObjectPosition;
 struct MapTile {
   uint32_t word0;
   uint32_t word1;
+
+  // MCX.EXE 2.99.7.2601 @ 0x00686910 ?getCellPassable@_MapTile@@QAEKJJ@Z (_MapTile::getCellPassable)
+  // Movement cell (cellRow, cellCol)'s crossable bit, 1 or 0 (cellRow 0..2: no bound, as the original's).
+  uint32_t getCellPassable(int32_t cellRow, int32_t cellCol) const {
+    const uint32_t bit = uint32_t(cellRow * 3 + cellCol) * 2;
+    return (word0 & (0x4000u << (bit & 31))) >> ((bit + 0xe) & 31);
+  }
 };
 
 // The largest map: 12 blocks of 20 vertices a side, 3 movement cells a vertex.

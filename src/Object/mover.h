@@ -1,0 +1,334 @@
+#pragma once
+// object\mover: the base of every unit that moves, mech, vehicle and elemental (the original's
+// L:\mcx\Object\Mover.cpp and the inline functions of mover.h). This is its core: the class laid out, init and
+// destroy, its place and facing, and its lines of fire and sensors. Moving, the path locks and the weapons are later
+// stories'. docs/movers.md.
+#include <cstddef>
+#include <cstdint>
+
+#include "Object/gameobj.h"
+#include "Object/wchunk.h"
+#include "ai/move.h"
+
+class Appearance;
+class Control;
+class Dynamics;
+class MechWarrior;
+class SortList;
+class MoverGroup;
+class SensorSystem;
+class Team;
+struct _SystemTracker;
+
+// What a mover reaches that isn't ported yet (the pilots): hooks until then. Unset, each does nothing and answers 0.
+struct MoverWorldHooks {
+  // MechWarrior's orderPowerUp(0, 2), setTeam, clearCurTacOrder(0, 0), setVehicle and handleAlarm(6, cause).
+  void (*pilotOrderPowerUp)(MechWarrior* pilot) = nullptr;
+  void (*pilotSetTeam)(MechWarrior* pilot, Team* team) = nullptr;
+  void (*pilotClearCurTacOrder)(MechWarrior* pilot) = nullptr;
+  void (*pilotSetVehicle)(MechWarrior* pilot, GameObject* mover) = nullptr;
+  void (*pilotHandleAlarm)(MechWarrior* pilot, int32_t alarm, int32_t cause) = nullptr;
+  // A pilot's field at its original offset: a byte written (+0x68 its alignment, +0x1e3c), an int read (+0x964).
+  void (*pilotSetByte)(MechWarrior* pilot, int32_t offset, uint8_t value) = nullptr;
+  int32_t (*pilotField)(MechWarrior* pilot, int32_t offset) = nullptr;
+};
+extern MoverWorldHooks moverWorldHooks;
+
+extern float FireArc[3];                        // 0x007dfea4 a mech's, a vehicle's and an elemental's
+extern int32_t NumLocationCriticalSpaces[8];    // 0x00790bdc a mech's body locations' critical spaces
+extern int32_t MechSalvageChance;               // 0x00790e3c the percent chance a destroyed mech's left whole
+
+// A mover's network status message (0x30 bytes, vtable 0x0077db18; build, pack and unpack a later story's).
+struct StatusChunk {
+  // +0x00 the vtable
+  int32_t field04 = 0;   // +0x04
+  uint8_t field08 = 0;   // +0x08
+  int32_t field0c = 0;   // +0x0c
+  int32_t field10 = 0;   // +0x10
+  int32_t field14 = 0;   // +0x14
+  uint8_t field18 = 0;   // +0x18
+  int16_t field1a = -1;  // +0x1a
+  int16_t field1c = -1;  // +0x1c
+  int32_t field20 = 0;   // +0x20
+  int32_t field24 = 0;   // +0x24
+  int32_t field28 = 0;   // +0x28
+  uint32_t data = 0;     // +0x2c the packed word (Mover::init clears it, StatusChunk::init doesn't)
+
+  void init();
+};
+
+// An inventory item (0x1c bytes): its type's first byte, and a block at +0x18 from objectCache.
+struct MoverInventoryItem {
+  uint8_t masterId = 0;     // +0x00 (setTeam passes it to the team's ECM and jammers)
+  uint8_t field01[0x17] = {};
+  void* data = nullptr;     // +0x18
+};
+
+// A body location (0x14 bytes): a block at +0x08 from objectCache.
+struct MoverBodyLocation {
+  uint8_t field00[8] = {};
+  void* data = nullptr;     // +0x08
+  uint8_t field0c[8] = {};
+};
+
+// ---- Mover: 0x8a0 bytes, class 8, vtable 0x0077d7ac.
+class Mover : public BigGameObject {
+ public:
+  int32_t field84 = 0;                     // +0x84 (init leaves it)
+  vector_3d positionNormal{};              // +0x88 the ground's normal where it stands
+  vector_3d velocity{};                    // +0x94
+  frame_of_ref frame{UnitX, UnitY, UnitZ};  // +0xa0 reset to the world's by the constructor
+  char* ifaceName = nullptr;               // +0xc4 the interface's name for it, a systemHeap copy
+  char name[0x24] = {};                    // +0xc8 (init leaves it)
+  float damageRateTally = 0;               // +0xec
+  float damageRateCheckTime = 1.0f;        // +0xf0
+  float field_f4 = 0;                      // +0xf4
+  MoverBodyLocation* body = nullptr;       // +0xf8 heapObjectNew(objectCache), 0x14 a location
+  int8_t numBodyLocations = 0;             // +0xfc
+  int32_t field100 = 0;                    // +0x100
+  uint8_t field104[8] = {};                // +0x104 (init leaves them)
+  void* armor = nullptr;                   // +0x10c from objectCache
+  uint8_t numArmorLocations = 0;           // +0x110
+  MoverInventoryItem* inventory = nullptr;  // +0x114 heapObjectNew(objectCache), 0x1c an item
+  uint8_t numOther = 0;                    // +0x118 the inventory: the non-weapon items, then
+  uint8_t numWeapons = 0;                  // +0x119 the weapons,
+  uint8_t numAmmos = 0;                    // +0x11a then the ammo (destroy frees the first two kinds' blocks)
+  int32_t* ammoTypeTotals = nullptr;       // +0x11c from objectCache: 3 words an ammo type
+  int8_t numAmmoTypes = 0;                 // +0x120
+  MechWarrior* pilot = nullptr;            // +0x124
+  SensorSystem* sensor = nullptr;          // +0x128
+  _SystemTracker* jammer = nullptr;        // +0x12c the team's jammer it carries
+  _SystemTracker* ecm = nullptr;           // +0x130 the team's ECM it carries
+  uint8_t field134[4] = {0xff, 0xff, 0xff, 0xff};  // +0x134 inventory indices (0xff none)
+  uint8_t ecmItem = 0xff;                  // +0x138 the ECM's inventory index
+  uint8_t field139 = 0xff;                 // +0x139
+  uint8_t jammerItem = 0xff;               // +0x13a the jammer's inventory index
+  uint8_t field13b = 0;                    // +0x13b
+  uint8_t field13c[0x10] = {};             // +0x13c (init leaves them)
+  float field14c = -1.0f;                  // +0x14c
+  uint8_t field150[0x20] = {};             // +0x150 (init leaves them)
+  float field170 = -1.0f;                  // +0x170
+  int32_t field174 = 0;                    // +0x174
+  int32_t field178 = 0;                    // +0x178
+  int32_t shutDownThisFrame = 0;           // +0x17c set by shutDown
+  int32_t startUpThisFrame = 0;            // +0x180 set by startUp
+  int32_t disableThisFrame = 0;            // +0x184 set by disable
+  MoverGroup* group = nullptr;             // +0x188
+  int32_t field18c = -1;                   // +0x18c
+  int32_t field190 = -1;                   // +0x190
+  int8_t commanderId = 0;                  // +0x194
+  int32_t pilotCheckModifier = -1;         // +0x198 forcePilotingCheck makes a negative one 0
+  int32_t field19c = 0;                    // +0x19c
+  int32_t field1a0 = 0;                    // +0x1a0
+  int32_t field1a4 = 0;                    // +0x1a4
+  int32_t field1a8 = 0;                    // +0x1a8
+  int32_t field1ac = 0;                    // +0x1ac
+  float field1b0 = -1.0f;                  // +0x1b0
+  int32_t field1b4 = 0;                    // +0x1b4
+  int32_t field1b8 = 0;                    // +0x1b8
+  int32_t field1bc = 0;                    // +0x1bc
+  uint8_t field1c0 = 0xff;                 // +0x1c0
+  Appearance* appearance = nullptr;        // +0x1c4
+  Control* control = nullptr;              // +0x1c8
+  Dynamics* dynamics = nullptr;            // +0x1cc
+  int32_t field1d0 = 0;                    // +0x1d0
+  char* netPlayerName = nullptr;           // +0x1d4 a network game's: 0x100 bytes from objectTypeCache
+  int32_t localMoverId = -1;               // +0x1d8 not negative for a mover this machine runs
+  int32_t netRosterIndex = -1;             // +0x1dc
+  StatusChunk statusChunk;                 // +0x1e0
+  MoveChunk moveChunk{};                   // +0x210
+  int32_t numWeaponFireChunks[2] = {};     // +0x268
+  uint32_t weaponFireChunks[2][0x80] = {};  // +0x270 (init leaves them)
+  int32_t numCriticalHitChunks[2] = {};    // +0x670
+  uint8_t criticalHitChunks[2][0x80] = {};  // +0x678 (init leaves them)
+  int32_t numRadioChunks[2] = {};          // +0x778
+  uint8_t radioChunks[2][8] = {};          // +0x780 (init leaves them)
+  int32_t field790 = 0;                    // +0x790
+  float field794 = 1.0f;                   // +0x794
+  uint8_t field798[4] = {};                // +0x798 (init leaves it)
+  int32_t checkMapEdge = 0;                // +0x79c setPosition tells its type when it's off the map's diamond
+  int32_t field7a0 = 0;                    // +0x7a0
+  int32_t field7a4 = 0;                    // +0x7a4
+  int32_t field7a8 = 0;                    // +0x7a8
+  int32_t field7ac = 0;                    // +0x7ac (init leaves it)
+  vector_3d lastValidPosition{};           // +0x7b0 (init leaves it)
+  int32_t field7bc = 0;                    // +0x7bc (init leaves it)
+  float field7c0 = -999.0f;                // +0x7c0
+  uint8_t field7c4[8] = {};                // +0x7c4 (init leaves them)
+  int32_t field7cc = 0;                    // +0x7cc
+  int32_t field7d0 = 1;                    // +0x7d0
+  int32_t field7d4 = 1;                    // +0x7d4
+  int32_t field7d8 = 1;                    // +0x7d8
+  int32_t field7dc = 1;                    // +0x7dc
+  float field7e0 = 1.5f;                   // +0x7e0
+  int32_t field7e4 = 0;                    // +0x7e4
+  uint8_t field7e8[0xa0] = {};             // +0x7e8 (init leaves them)
+  int32_t overlayWeightClass = 0;          // +0x888
+  float timeToClearSelection = 0;          // +0x88c
+  uint8_t field890[8] = {};                // +0x890 (init leaves them)
+  int32_t salvageRoll = -999;              // +0x898 RollDice(MechSalvageChance) once, -999 before
+  int32_t field89c = 0;                    // +0x89c
+
+  static int32_t numMovers;   // 0x007e36f4
+  static SortList* sortList;  // 0x007e36f8 made by the first mover's init (100 entries), let go with the last
+
+  Mover() { objectClass = 8; }
+  // MCX.EXE 2.99.7.2601 @ 0x0065bb70 ??_EMover@@UAEPAXI@Z (Mover's vector deleting destructor)
+  ~Mover() override { Mover::destroy(); }
+
+  // ---- BaseObject's, GameObject's and BigGameObject's, overridden.
+  void init() override;
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0065b7a0 ?getAppearance@Mover@@UAEPAVAppearance@@XZ (Mover::getAppearance)
+  void* getAppearance() override { return appearance; }
+  // MCX.EXE 2.99.7.2601 @ 0x0065bb00 ?getPositionFromHS@Mover@@UAE?AVvector_3d@@K@Z (Mover::getPositionFromHS)
+  vector_3d getPositionFromHS(uint32_t) override { return {0.0f, 0.0f, 0.0f}; }
+  // MCX.EXE 2.99.7.2601 @ 0x0065bb40 ?underPlayerControl@Mover@@UAEHXZ (Mover::underPlayerControl)
+  int32_t underPlayerControl() override { return 1; }
+  int32_t getGroupId() override;
+  void setAwake(int32_t awake) override;
+  void setPartId(int32_t id) override;
+  vector_3d relativePosition(float angle, float distance, uint32_t flags) override;
+  void setPosition(const vector_3d& newPosition) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0065b600 ?getVelocity@Mover@@UAE?AVvector_3d@@XZ (Mover::getVelocity)
+  vector_3d getVelocity() override { return velocity; }
+  // MCX.EXE 2.99.7.2601 @ 0x0065b630 ?setVelocity@Mover@@UAEXAAVvector_3d@@@Z (Mover::setVelocity)
+  // Copies the other way: the mover's velocity into the caller's vector (docs/movers.md, "Quirks").
+  void setVelocity(const vector_3d& newVelocity) override { const_cast<vector_3d&>(newVelocity) = velocity; }
+  // MCX.EXE 2.99.7.2601 @ 0x0065b660 ?getFrame@Mover@@UAE?AVframe_of_ref@@XZ (Mover::getFrame)
+  frame_of_ref getFrame() override { return frame; }
+  // MCX.EXE 2.99.7.2601 @ 0x0065b6d0 ?setFrame@Mover@@UAEXAAVframe_of_ref@@@Z (Mover::setFrame)
+  void setFrame(const frame_of_ref& newFrame) override { frame = newFrame; }
+  void setAlignment(int32_t newAlignment) override;
+  void setCommanderId(int32_t id) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0065b880 ?getCommanderId@Mover@@UAEJXZ (Mover::getCommanderId)
+  int32_t getCommanderId() override { return commanderId; }
+  int32_t lineOfSight(GameObject* target) override;
+  int32_t lineOfSight(vector_3d target) override;
+  int32_t lineOfFire(GameObject* target) override;
+  float relFacingTo(vector_3d goal, int32_t isMover) override;
+  float relViewFacingTo(vector_3d goal) override;
+  void setSelected(int32_t set) override;
+  int32_t isWithdrawing() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0065b890 ?getPilot@Mover@@UAEPAVMechWarrior@@XZ (Mover::getPilot)
+  MechWarrior* getPilot() override { return pilot; }
+  int32_t setTeam(Team* newTeam) override;
+  int32_t getVitalInfo(void* info) override;
+
+  // ---- Mover's own, in its vtable's order (the slots this story ports; the rest are later stories').
+  using BaseObject::setPartId;
+  // +0x1d0: the id from a squad's, a group's and a mover's numbers.
+  virtual void setPartId(int32_t squad, int32_t group, int32_t mover);
+  // +0x1d4 MCX.EXE 2.99.7.2601 @ 0x0065b6c0 ?getSpeedState@Mover@@UAEJXZ (Mover::getSpeedState)
+  virtual int32_t getSpeedState() { return 0; }
+  virtual float getTerrainAngle();  // +0x1d8
+  virtual float getVelocityTilt();  // +0x1dc
+  virtual int32_t lineOfFire(vector_3d target);  // +0x1e0
+  virtual void lineOfSensor(GameObject* target, int32_t& terrainBlocks, int32_t& objectBlocks);  // +0x1e4
+  // +0x1f0 MCX.EXE 2.99.7.2601 @ 0x0065b7b0 ?forcePilotingCheck@Mover@@UAEXXZ (Mover::forcePilotingCheck)
+  virtual void forcePilotingCheck() {
+    if (pilotCheckModifier < 0) pilotCheckModifier = 0;
+  }
+  // +0x1f4 MCX.EXE 2.99.7.2601 @ 0x0065b7d0 ?canFireWeapons@Mover@@UAEHXZ (Mover::canFireWeapons)
+  virtual int32_t canFireWeapons() { return 1; }
+  // +0x1fc MCX.EXE 2.99.7.2601 @ 0x0065b7e0 ?checkShortRangeCollision@Mover@@UAEJXZ (Mover::checkShortRangeCollision)
+  virtual int32_t checkShortRangeCollision() { return 4; }
+  // +0x200 MCX.EXE 2.99.7.2601 @ 0x0065b7f0 ?setOverlayWeightClass@Mover@@UAEXJ@Z (Mover::setOverlayWeightClass)
+  virtual void setOverlayWeightClass(int32_t weightClass) { overlayWeightClass = weightClass; }
+  // +0x204 MCX.EXE 2.99.7.2601 @ 0x0065b800 ?getOverlayWeightClass@Mover@@UAEJXZ (Mover::getOverlayWeightClass)
+  virtual int32_t getOverlayWeightClass() { return overlayWeightClass; }
+  // +0x208 MCX.EXE 2.99.7.2601 @ 0x0065b810 ?getStopInfo@Mover@@UAEXAAM0@Z (Mover::getStopInfo)
+  virtual void getStopInfo(float&, float&) {}
+  // +0x228 MCX.EXE 2.99.7.2601 @ 0x0065b820 ?crashAvoidanceSystem@Mover@@UAEJXZ (Mover::crashAvoidanceSystem)
+  virtual int32_t crashAvoidanceSystem() { return 0; }
+  // +0x230 MCX.EXE 2.99.7.2601 @ 0x0065b830 ?mineCheck@Mover@@UAEXXZ (Mover::mineCheck)
+  virtual void mineCheck() {}
+  // +0x234 MCX.EXE 2.99.7.2601 @ 0x0065b840 ?updateMovement@Mover@@UAEXXZ (Mover::updateMovement)
+  virtual void updateMovement() {}
+  virtual int32_t setGroup(MoverGroup* newGroup);  // +0x23c
+  virtual void setPilot(MechWarrior* newPilot);   // +0x240
+  // +0x250 MCX.EXE 2.99.7.2601 @ 0x0065b8a0 ?getStatusChunk@Mover@@UAEPAVStatusChunk@@XZ (Mover::getStatusChunk)
+  virtual StatusChunk* getStatusChunk() { return &statusChunk; }
+  // +0x254 MCX.EXE 2.99.7.2601 @ 0x0065b8b0 ?buildStatusChunk@Mover@@UAEJXZ (Mover::buildStatusChunk)
+  virtual int32_t buildStatusChunk() { return 0; }
+  // +0x258 MCX.EXE 2.99.7.2601 @ 0x0065b8c0 ?handleStatusChunk@Mover@@UAEJJK@Z (Mover::handleStatusChunk)
+  virtual int32_t handleStatusChunk(int32_t, uint32_t) { return 0; }
+  // +0x25c MCX.EXE 2.99.7.2601 @ 0x0065b8d0 ?getMoveChunk@Mover@@UAEPAVMoveChunk@@XZ (Mover::getMoveChunk)
+  virtual MoveChunk* getMoveChunk() { return &moveChunk; }
+  // +0x260 MCX.EXE 2.99.7.2601 @ 0x0065b8e0 ?buildMoveChunk@Mover@@UAEJXZ (Mover::buildMoveChunk)
+  virtual int32_t buildMoveChunk() { return 0; }
+  // +0x264 MCX.EXE 2.99.7.2601 @ 0x0065b8f0 ?handleMoveChunk@Mover@@UAEJK@Z (Mover::handleMoveChunk)
+  virtual int32_t handleMoveChunk(uint32_t) { return 0; }
+  // +0x268 MCX.EXE 2.99.7.2601 @ 0x0065b900 ?calcCV@Mover@@UAEJH@Z (Mover::calcCV)
+  virtual int32_t calcCV(int) { return 0; }
+  // +0x270 MCX.EXE 2.99.7.2601 @ 0x0065b910 ?getBodyState@Mover@@UAEJXZ (Mover::getBodyState)
+  virtual int32_t getBodyState() { return -1; }
+  // +0x274 MCX.EXE 2.99.7.2601 @ 0x0065b920 ?getTotalEffectiveness@Mover@@UAEMXZ (Mover::getTotalEffectiveness)
+  virtual float getTotalEffectiveness() { return 0.0f; }
+  // +0x2e4 MCX.EXE 2.99.7.2601 @ 0x0065b930 ?getNumAmmoTypes@Mover@@UAEJXZ (Mover::getNumAmmoTypes)
+  virtual int32_t getNumAmmoTypes() { return numAmmoTypes; }
+  virtual int32_t getAmmoType(int32_t ammoIndex);       // +0x2e8
+  virtual int32_t getAmmoTypeTotal(int32_t ammoIndex);  // +0x2ec
+  virtual int32_t getAmmoTypeStart(int32_t ammoIndex);  // +0x2f0
+  // +0x304 MCX.EXE 2.99.7.2601 @ 0x0065b9a0 ?calcAttackModifier@Mover@@UAEMPAVGameObject@@JH@Z (Mover::calcAttackModifier)
+  virtual float calcAttackModifier(GameObject*, int32_t, int) { return 0.0f; }
+  // +0x308 MCX.EXE 2.99.7.2601 @ 0x0065b9b0 ?hitInventoryItem@Mover@@UAEJJH@Z (Mover::hitInventoryItem)
+  virtual int32_t hitInventoryItem(int32_t, int) { return 0; }
+  virtual void disable(int32_t cause);  // +0x30c
+  virtual void shutDown();              // +0x310
+  virtual void startUp();               // +0x314
+  // +0x318 MCX.EXE 2.99.7.2601 @ 0x0065b9c0 ?destroyBodyLocation@Mover@@UAEXJ@Z (Mover::destroyBodyLocation)
+  virtual void destroyBodyLocation(int32_t) {}
+  // +0x31c MCX.EXE 2.99.7.2601 @ 0x0065b9d0 ?calcCriticalHit@Mover@@UAEXJ@Z (Mover::calcCriticalHit)
+  virtual void calcCriticalHit(int32_t) {}
+  // +0x320 MCX.EXE 2.99.7.2601 @ 0x0065b9e0 ?injureBodyLocation@Mover@@UAEJJM@Z (Mover::injureBodyLocation)
+  virtual int32_t injureBodyLocation(int32_t, float) { return 0; }
+  // +0x328 MCX.EXE 2.99.7.2601 @ 0x0065b9f0 ?fireWeapon@Mover@@UAEJPAVGameObject@@MJJJPAVvector_3d@@@Z
+  virtual int32_t fireWeapon(GameObject*, float, int32_t, int32_t, int32_t, vector_3d*) { return 0; }
+  // +0x32c MCX.EXE 2.99.7.2601 @ 0x0065ba00 ?handleWeaponFire@Mover@@UAEJJPAVGameObject@@PAVvector_3d@@HMJJJJ@Z
+  virtual int32_t handleWeaponFire(int32_t, GameObject*, vector_3d*, int, float, int32_t, int32_t, int32_t, int32_t) {
+    return 0;
+  }
+  virtual float relFacingDelta(vector_3d goalA, vector_3d goalB);  // +0x330
+  // +0x334 MCX.EXE 2.99.7.2601 @ 0x0065ba40 ?canPowerUp@Mover@@UAEHXZ (Mover::canPowerUp)
+  virtual int32_t canPowerUp() { return 1; }
+  // +0x338 MCX.EXE 2.99.7.2601 @ 0x0065ba50 ?canMove@Mover@@UAEHXZ (Mover::canMove)
+  virtual int32_t canMove() { return 1; }
+  // +0x33c MCX.EXE 2.99.7.2601 @ 0x0065ba60 ?canJump@Mover@@UAEHXZ (Mover::canJump)
+  virtual int32_t canJump() { return 0; }
+  virtual float getJumpRange(int32_t* numOffsets, int32_t* jumpCost);  // +0x340
+  // +0x344 MCX.EXE 2.99.7.2601 @ 0x0065baa0 ?isJumping@Mover@@UAEHPAVvector_3d@@@Z (Mover::isJumping)
+  virtual int32_t isJumping(vector_3d*) { return 0; }
+  virtual float getFireArc();  // +0x348
+  // +0x34c MCX.EXE 2.99.7.2601 @ 0x0065bab0 ?calcMaxSpeed@Mover@@UAEMXZ (Mover::calcMaxSpeed)
+  virtual float calcMaxSpeed() { return 0.0f; }
+  // +0x350 MCX.EXE 2.99.7.2601 @ 0x0065bac0 ?calcSlowSpeed@Mover@@UAEMXZ (Mover::calcSlowSpeed)
+  virtual float calcSlowSpeed() { return 0.0f; }
+  // +0x354 MCX.EXE 2.99.7.2601 @ 0x0065bad0 ?calcModerateSpeed@Mover@@UAEMXZ (Mover::calcModerateSpeed)
+  virtual float calcModerateSpeed() { return 0.0f; }
+  // +0x358 MCX.EXE 2.99.7.2601 @ 0x0065bae0 ?calcSpriteSpeed@Mover@@UAEJMKAAJ0@Z (Mover::calcSpriteSpeed)
+  virtual int32_t calcSpriteSpeed(float, uint32_t, int32_t& state, int32_t& percent) {
+    state = 0;
+    percent = 100;
+    return -1;
+  }
+  // +0x35c MCX.EXE 2.99.7.2601 @ 0x0065bb20 ?getGestureStopDistance@Mover@@UAEMXZ (Mover::getGestureStopDistance)
+  virtual float getGestureStopDistance() { return 0.0f; }
+  // +0x360 MCX.EXE 2.99.7.2601 @ 0x0065bb30 ?handleEjection@Mover@@UAEJXZ (Mover::handleEjection)
+  virtual int32_t handleEjection() { return 0; }
+  // +0x364 MCX.EXE 2.99.7.2601 @ 0x0065bb50 ?calcExpectedTargetDamage@Mover@@UAEMXZ (Mover::calcExpectedTargetDamage)
+  virtual float calcExpectedTargetDamage() { return 0.0f; }
+  // +0x368 MCX.EXE 2.99.7.2601 @ 0x0065bb60 ?getIfaceName@Mover@@UAEPADXZ (Mover::getIfaceName)
+  virtual const char* getIfaceName() { return "No Name"; }
+
+  // Not virtual.
+  GameObject* getPoint();
+  void setLastValidPosition(vector_3d position);
+};
+
+// The mover with this part id (0x200 to 0xfff), nullptr for any other.
+Mover* getMoverFromPartId(int32_t partId);
+
+// The weapon-fire message a mover is building (Mover.obj's; the static initializer 0x00683d80 is
+// WeaponFireChunk's constructor, init written out).
+extern WeaponFireChunk CurMoverWeaponFireChunk;  // 0x007dfe38
