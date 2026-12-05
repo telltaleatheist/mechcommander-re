@@ -208,6 +208,10 @@ class Moves(Terrains):
         self.compare_user_heap(f'{name}: systemHeap', self.sys_orig, self.sys_port)
         self.heap_memory(f'{name}: systemHeap', self.sys_orig, self.sys_port, masks)
 
+    def dump_text(self, text):
+        """A dump's text as compared (test_globalmap.py leaves some words out)."""
+        return text
+
     # What each side reported.
     def take(self, what):
         p = self.probe
@@ -222,7 +226,7 @@ class Moves(Terrains):
         orig_name, orig_text = self.orig_file
         port_name = n.value.decode('latin1') or None
         port_text = t.value.decode('latin1') if port_name else None
-        self.check(f'{what}: the dump', (orig_name, orig_text), (port_name, port_text))
+        self.check(f'{what}: the dump', (orig_name, self.dump_text(orig_text)), (port_name, self.dump_text(port_text)))
         if orig_name:
             self.check(f'{what}: ExceptionGameMsg is ChunkDebugMsg', self.o.r32(EXCEPTION_MSG) == CHUNK_DEBUG_MSG,
                        bool(exc))

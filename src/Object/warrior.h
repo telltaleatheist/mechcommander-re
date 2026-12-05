@@ -234,7 +234,7 @@ struct WarriorHooks {
   // The vehicle's long-way path (Mover's vtable +0x280: the mech's and vehicle's own, after MC1-72): the steps
   // found from start through area by door toward wayPoint, or 0 or less.
   int32_t (*calcGlobalStepPath)(Mover* vehicle, MovePath* path, vector_3d start, int32_t area, int32_t door,
-                                vector_3d wayPoint, vector_3d* goal, int32_t* goalCell, uint32_t params) = nullptr;
+                                vector_3d wayPoint, vector_3d* goal, int32_t* cellReached, uint32_t params) = nullptr;
 };
 extern WarriorHooks warriorHooks;
 

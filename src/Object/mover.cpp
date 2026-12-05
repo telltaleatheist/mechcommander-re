@@ -1143,8 +1143,8 @@ void pathJump(Mover* m, int32_t& jumpCost, int32_t& offsets) {
 // MCX.EXE 2.99.7.2601 @ 0x00688f60 ?calcMovePath@Mover@@UAEJPAVMovePath@@JVvector_3d@@1PAJK@Z (Mover::calcMovePath)
 // A path from start to goal on PathFindMap: type 1 inside the tiles SimpleMovePathRange each way from start's
 // (from the map's edge at most); any other type inside start's sector of the global map. 0 when it can't
-// move. Quirk (kept): a type 1 path's goal cell goes to a local, not goalCell.
-int32_t Mover::calcMovePath(MovePath* path, int32_t pathType, vector_3d start, vector_3d goal, int32_t* goalCell,
+// move. Quirk (kept): a type 1 path's goal cell goes to a local, not cellReached.
+int32_t Mover::calcMovePath(MovePath* path, int32_t pathType, vector_3d start, vector_3d goal, int32_t* cellReached,
                             uint32_t params) {
   if (PathFindMap == nullptr) Fatal(0, " No PathFindMap in Mover::calcMovePath ", nullptr);
   int32_t sRow = 0, sCol = 0, sCellRow = 0, sCellCol = 0, gRow = 0, gCol = 0, gCellRow = 0, gCellCol = 0;
@@ -1179,7 +1179,7 @@ int32_t Mover::calcMovePath(MovePath* path, int32_t pathType, vector_3d start, v
                      (sCol - ulCol) * 3 + sCellCol, goal, (gRow - ulRow) * 3 + gCellRow, (gCol - ulCol) * 3 + gCellCol,
                      OverlayWeightTable + overlayWeightClass * 0x2a3, clearCost, jumpCost, offsets, params);
   DebugMovePathType = pathType;
-  const int32_t result = PathFindMap->calcPath(path, nullptr, pathType == 1 ? localGoalCell : goalCell);
+  const int32_t result = PathFindMap->calcPath(path, nullptr, pathType == 1 ? localGoalCell : cellReached);
   JumpOnBlocked = 0;
   return result;
 }
@@ -1187,7 +1187,7 @@ int32_t Mover::calcMovePath(MovePath* path, int32_t pathType, vector_3d start, v
 // MCX.EXE 2.99.7.2601 @ 0x00689360 ?calcEscapePath@Mover@@UAEJPAVMovePath@@Vvector_3d@@1PAJKAAV2@@Z
 // (Mover::calcEscapePath)
 // A way out of where it's stuck, inside the tiles SimpleMovePathRange each way from start's: escapeGoal is where it leads (-999999 each
-// until found). Quirk (kept): goalCell isn't used.
+// until found). Quirk (kept): cellReached isn't used.
 int32_t Mover::calcEscapePath(MovePath* path, vector_3d start, vector_3d goal, int32_t*, uint32_t params,
                               vector_3d& escapeGoal) {
   escapeGoal = vector_3d{-999999.0f, -999999.0f, -999999.0f};

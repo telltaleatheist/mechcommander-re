@@ -1322,3 +1322,26 @@ the squares mechs stand on there.
   traced). Either way it drops its orders and lets go of its target.
 - A target is let go once it is destroyed, disabled (unless the order said to keep at it) or turns out to be on the
   pilot's own side; letting go ends the attack order.
+
+## How units plan a route across the whole map
+
+For a long move the game doesn't search square by square. Each mission ships a long-range map (its `.gmm` file)
+that cuts the map into blocks of 10 by 10 squares, each block into areas a unit can walk across, and lists the
+doors between areas: the runs of edge where one area meets the next, with what crossing each area from door to door
+costs. A long move is a search over those doors. The unit then walks from door to door with the short-range search.
+Every bridge is an area of its own, so a destroyed bridge shuts its area and the routes through it. Gates open and
+close their doors.
+
+## The long-range route can miss a cheaper way
+
+When the long-range search finds a cheaper way to a door it is still weighing, it means to move that door up its
+list. It updates the list's entry at the door's number instead of the door's own entry, so another door gets the
+new cost and the door keeps its old one. The search can then settle on a dearer route than the one it found, or
+look at doors in an odd order. It changes which route a unit takes, never whether it gets there.
+
+## A mission on the disc the campaign never plays
+
+The disc holds a mission 0506 (`mis0506`, with its own map `m0506`, briefing and enemy scripts) that the campaign
+never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", plays on a newer copy of the same map
+(`m0506m`). The old map's route data is from before the game's format got a version number, so loading mission
+0506 would stop the game at once with "Bad version number in Global Map".

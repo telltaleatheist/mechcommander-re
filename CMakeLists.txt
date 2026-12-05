@@ -210,6 +210,7 @@ add_library(mcgcore STATIC
   src/Terrain/terrtxm.cpp
   src/Terrain/vertex.cpp
   src/ai/move.cpp
+  src/ai/globalmap.cpp
   src/Smacker/smacker.cpp
   src/gui/awindow.cpp
   src/logistics/lport.cpp

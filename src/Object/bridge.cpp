@@ -96,20 +96,6 @@ bool kindLevel(const MiscTerrainObjectType* type, int32_t kind, int32_t& level) 
 
 }  // namespace
 
-// MCX.EXE 2.99.7.2601 @ 0x00654ca0 ?calcArea@GlobalMap@@QAEJJJ@Z (GlobalMap::calcArea, Move.h's inline, bridge.obj's copy)
-// The long-range map's area of a tile, -1 for none.
-int32_t GlobalMap::calcArea(int32_t row, int32_t col) {
-  // FIX (A): a tile off the map, or no area map: none; the original read past it (or through 0).
-  if (row < 0 || row >= height || col < 0 || col >= width) return -1;
-  if (areaMapSmall == nullptr) {
-    if (areaMap == nullptr) return -1;
-    const int16_t area = areaMap[width * row + col];
-    return area < 0 ? -1 : area;
-  }
-  const uint8_t area = areaMapSmall[width * row + col];
-  return area == 0xff ? -1 : area;
-}
-
 // MCX.EXE 2.99.7.2601 @ 0x00653740 ?createInstance@MiscTerrainObjectType@@UAEPAVBaseObject@@XZ (MiscTerrainObjectType::createInstance)
 // A new wall, bridge or forest (its constructor inline), init(type) run; its id given. When init fails: none, its
 // block left in objectCache (as the original). +0x44 and +0x48 aren't set until init and the first update.

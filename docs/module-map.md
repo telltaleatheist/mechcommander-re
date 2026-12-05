@@ -339,9 +339,9 @@ components (`MasterComponent`, the weapons and equipment table), the object queu
 
 Orders (`TacticalOrder`, `GeneralOrder`) and path finding (`GlobalMap`, `MoveMap`, `MovePath`); the scenario
 (`Scenario`: loading a mission, its objects, objectives and difficulty) and the mission (`Mission`: the running mission, its
-results screen). Of Move.obj's 148, 104 are ported: the base's 84 (MC1-70: `ScenarioMap`, `ObjectMap`,
-`MoveChunk`, `MovePath`, `MovePathManager`) and `MoveMap`'s 20 (MC1-71), `docs/pathfinding.md`; `GlobalMap` is
-MC1-72's.
+results screen). Every function in Move.obj's range (`docs/symbols.csv` lists 147) is ported: the base's 84 (MC1-70: `ScenarioMap`, `ObjectMap`,
+`MoveChunk`, `MovePath`, `MovePathManager`), `MoveMap`'s 20 (MC1-71) and `GlobalMap`'s 43 (MC1-72, with
+`GlobalMap::calcArea` from bridge.obj), `docs/pathfinding.md`.
 
 <!-- modmap: ai -->
 | Object | Source | Functions | KB | Addresses | Main classes | MC2 |

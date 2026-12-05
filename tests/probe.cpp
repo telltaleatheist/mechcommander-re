@@ -2884,7 +2884,7 @@ PROBE void probe_cam_world(int32_t revealed, int32_t god, int32_t clan, const ui
   static std::vector<uint8_t> doorBytes;
   doorBytes.assign(doors, doors + count * 0x3b);
   camGlobalMap.numDoors = count;
-  camGlobalMap.doors = doorBytes.data();
+  camGlobalMap.doors = reinterpret_cast<GlobalMapDoor*>(doorBytes.data());
   events.drawTerrainGrid = grid;
   forceAlways = uint8_t(always);
   events.turn = turn;

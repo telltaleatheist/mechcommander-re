@@ -3,12 +3,13 @@
 The ground every unit walks and the paths laid over it: the base of the original's `G:\mcx\ai\Move.cpp` (MCLib's
 `Move.cpp` in MechCommander 2), ported in MC1-70 to `src/ai/move.cpp` and `src/ai/move.h`. The map's loading,
 heights and first lookups were MC1-43's (`docs/terrain.md`, "The scenario map"). Of the two path searches that
-fill the paths, the short-range one (`MoveMap`, MC1-71) is below ("The short-range search"); the long-range route
-(`GlobalMap`, MC1-72) comes next, then collision (MC1-73).
+fill the paths, the short-range one (`MoveMap`, MC1-71) is below ("The short-range search"), and the long-range
+route (`GlobalMap`, MC1-72, in `src/ai/globalmap.cpp`) after it ("The long-range map").
 
 Move.obj runs from `0x006b8eb0` to `0x006c5190`, 148 functions. MC1-70 covered 84 of them, and three of its
 functions the linker put in other objects (`worldToMapPos`, `worldToMapTilePos`, `MoveChunk::init`); MC1-71 adds
-MoveMap's 20:
+MoveMap's 20, and MC1-72 GlobalMap's 43 (with `GlobalMap::calcArea`, which the linker put in bridge.obj at
+`0x00654ca0`):
 
 - `ScenarioMap`;
 - `ObjectMap`, `MoveChunk`, `MovePath` and `MovePathManager`;
@@ -165,7 +166,7 @@ reached through it (`propogateCost`, recursive; `calcPath` has its first level i
 The search ends at the first goal cell taken off the list, or when the list is empty (no path, 0). The path is
 written from the goal back: each step's direction, its cell, its world position and its distance to the goal
 (`cellShiftDistance`, worked out the first time). With a door for a goal, one more step goes through the door to
-the cell beyond it. `goalCell` gets the cell reached (its row and column), and `goalWorldPos` its position.
+the cell beyond it. `cellReached` gets the cell it ends on (its row and column), and `goalWorldPos` its position.
 
 ### Doors and escapes
 
@@ -180,6 +181,62 @@ search spreads evenly and stops at the nearest goal cell.
 
 `writeDebug` (never called; preserved) draws the search as text: each cell's parent, its cost, and the path.
 `init(FitIniFile*)` (never called; preserved) reads a MoveMap file's vertex costs.
+
+## The long-range map
+
+`GlobalMap` (0x58 bytes, `0x006bd370` to `0x006c0c60`, 43 functions) plans a route across the whole map. The map is
+cut into sectors of 10 by 10 vertices. Each sector is split into areas, ground one can walk across without leaving
+the sector. Between areas lie doors: runs of movement cells along a vertex's edge where one area meets another.
+`Scenario::init` makes the one the game uses (`GlobalMoveMap`) and reads it from the mission's
+`data\terrain\<name>.gmm` (`init(File*)`). The game never builds one; the map tool did, with `init(ScenarioMap*, ...)`,
+and `write` saved it. Both are ported and tested.
+
+### The build
+
+- **Areas** (`calcAreas`): each vertex of a sector with no area yet starts a new one and floods the sector's
+  ground from it (`fillArea`, through the four neighbors). A vertex joins when one of its cells can be crossed, it
+  isn't blocked (`isLRBlocked`), it isn't a wall (a 0x3e overlay, a 0x29 or 0x2a type) and, with `BlockWallTiles`,
+  it has no 0x3c overlay. Any other vertex is -2, no area. Bridges flood only along their own way, so each bridge
+  is an area of its own (`calcBridges` marks it 1 north-south or 2 east-west). On planet 1 (`CurPlanet`) dirt
+  roads are left out of the ground's fill.
+- **Doors** (`calcGlobalDoors`): sector by sector, each vertex whose neighbor to the east (then the south) is in
+  another area marks the movement cells on that edge that cross over. Runs of marked cells to the same area
+  become doors, gathered from the sector's last column (or row) back. `addDoor` skips a door already listed at the
+  same place, length and way. `endDoorProcessing` moves the list into its own block, with room for two more
+  records after the doors: the search's start and goal.
+- **Each area's doors** (`calcAreaDoors`): a list of the area's doors and which side of each it is on.
+- **Links** (`calcDoorLinks`): for each door and each of its two areas, a link to every other door of that area
+  with what crossing the area between them costs (`calcLinkCost`). That cost is a short-range search: it uses
+  `PathFindMap` over the area's sector, from the first door's middle cell to the second's, with bridges made cheap.
+  It is 9999 when there is no way. On planet 1 the first 0x87 weights of each weight class are cleared first.
+- **The area map** stays a word a vertex (`areaMap`, -1 none, -2 can't be crossed), or becomes a byte a vertex
+  (`areaMapSmall`, 0xff none) when there are under 256 areas.
+- **The cost table** (`calcPathCostTable`): for every pair of areas, how many doors the route between them takes
+  (0xff for 255 and over). `getPathCost` reads it; the short-range search's escapes use it (`markEscapeGoalCells`).
+
+### The long-range search
+
+`calcPath(startArea, goalArea, path)` is an A* search over the doors:
+
+1. `setStartDoor` and `setGoalDoor` fill the two spare records: the start in the start area, the goal in the goal
+   area, each linked at cost 1 to its area's doors, and those doors linked back to it.
+2. The guess (`calcHPrime`) is the number of sectors across plus down from the middle of the door's two areas'
+   sectors to the goal area's sector.
+3. The open list is the short-range search's `PriorityQueue` (5000, made by whichever search runs first), keyed by
+   g + guess.
+4. From each door taken off the list, the search follows its links into the area on the far side of the way it came
+   in. A link of 10000 or more, or a closed door (`closeDoor`, `closeArea`), is a wall.
+5. A cheaper way to a door already reached is carried on to the doors beyond it (`propogateCost`, recursive).
+
+The route is written from the goal back: for each step, the area it crosses, the door it leaves by and what the
+doors after it cost. Its length goes into the cost table as well. `calcPath(vector, vector, path)` finds the two
+positions' areas and searches between them.
+
+`openDoor`, `closeDoor` and `closeArea` are how gates and destroyed bridges change the routes. `closeArea` also
+clears the area's row and column in the cost table.
+
+`print` (never called; preserved) draws the area map as text. `setTempArea` and `calcSectorPaths` (empty) are never
+called; preserved.
 
 ## Quirks kept
 
@@ -227,8 +284,41 @@ MoveMap's:
   can't be read.
 - **An Inner Sphere mech standing on a bridge adds 0xd05 to its cell, a Clan one nothing** (off a bridge both add
   20000).
-- **`goalCell` and `MovingObject` are used unchecked:** `calcPath` writes the goal cell through its pointer, and
+- **`cellReached` and `MovingObject` are used unchecked:** `calcPath` writes the goal cell through its pointer, and
   `setUp` and `adjacentCellOpen` ask `MovingObject` its side. The game always gives both.
+
+GlobalMap's:
+
+- **`init(rows, columns)` swaps the sizes.** The first count becomes the width and the second the height, the other
+  way from the scenario map, and both sector counts come from the first. The maps are all square.
+- **The open list's key is changed by door number.** When a cheaper way reaches a door already on the open list,
+  `calcPath` and `propogateCost` change the key of the queue's item at the door's number, not the door's place in
+  the queue. Some other door's key changes (or none, past the queue's end), and the door keeps its old one. This
+  can change which route the search finds first.
+- **A door reached again through its parent gets the wrong side.** `calcPath` passes on its own door's side, not
+  the next door's, when it carries a cheaper way through a door whose parent it is.
+- **GlobalMap's open-list items leave their row and column unset.** The search fills only the key and the door,
+  so `openlist.dbg` prints whatever the original's stack held there (the port's are 0).
+- **`calcAreas` makes one area record more than there are,** and leaves +0x15 of each as the heap block held it.
+- **An area's door count is a byte.** Over 127 doors its list would go wrong (no real map comes close).
+- **`addDoor` has room for 5000 doors** and writes on past them into the heap.
+- **`write` makes the cost table afresh** and leaves the old one in the heap.
+- **A map written after a search doesn't read back.** A search leaves the start and goal records' link counts at
+  its own areas' door counts, not the build's (`setStartDoor` and `setGoalDoor` set them; the resets leave them).
+  `write` saves each record's links by its count but `numDoorLinks` as the build counted it, so the file holds
+  fewer links than it says. Read back, every door record after the links is out of step, and the next search
+  writes past the links' block. Nothing in the game calls `write` (the map tool wrote the `.gmm` files after
+  building), so no player meets it; the test reads back only maps written straight after their build.
+- **`m0506.gmm` is older than the version word.** 72 of the 73 `.gmm` files start with 0x22569; `m0506.gmm` starts
+  straight with the header (`startRow` 0), so `init(File*)` stops the game at its first word ("Bad version number in
+  Global Map"). No campaign mission loads it: `mechcmdr1.fit`'s list skips `mis0506`, and the last mission,
+  `mis0507` ("Mid 0506"), plays on `m0506m`, whose `.gmm` has the version. Past that Fatal (an ignored one), the
+  header is read one word out, `numDoorLinks` comes out 0xfffefffe, and the links are read through the failed
+  malloc's 0. `test_globalmap.py` leaves that read out; the map's made-up map is still searched.
+- **`print` draws only when there is no word-a-vertex area map,** so the vertices it reads are through address 0.
+- **The constructor (inlined in `Scenario::init`) leaves `pathCostTable` and +0x4c** as the heap block held them.
+  `destroy` would free that stale table; `init(File*)` always sets it first, so the game never does. The port
+  starts both at 0 (FIX (A)).
 
 ## Hooks
 
@@ -245,8 +335,8 @@ The integration wires the hooks to the real classes when Mover, MechWarrior and 
 The objects' own fields the module reads, `objPosition` and the position, are `GameObject`'s and need no hook. So
 are the virtual calls on a `GameObject` (the alignment, the type, the pilot).
 
-`GlobalMoveMap` is a `GlobalMap` with only the fields read so far (its size, its areas and its doors), until MC1-72
-ports the class.
+`moveHooks.globalPathCost` stands in for `GlobalMap::getPathCost` when it is set: the tests give the short-range
+search a cost table of their own with it. Unset, `GlobalMoveMap`'s own answers.
 
 ## The port
 
@@ -283,9 +373,23 @@ ports the class.
   - a door outside the long-range map's list (zeros), a door's way outside `setGoal`'s table (-1, no way), door
     cells past `doorCellState`;
   - no `MovingObject` (side 0, not a vehicle), no long-range map (area -1), no mech lists;
-  - a null `goalCell` or start position;
+  - a null `cellReached` or start position;
   - a parent outside `cellShift` when the path is written;
   - the "Bad Move Goal" message and `writeDebug`'s rows, longer than the original's buffers.
+
+- **GlobalMap** lives in its heap block (`operator new`), with the inlined constructor's defaults; each change is
+  written into the block (`storeGlobalMap`). Its records (areas, doors, door lists, links, the area maps, the cost
+  table) are `systemHeap` blocks of the original's bytes, and the pointers inside them are 32-bit heap addresses.
+  Every read and write of a record goes through the heap (`heapBytes`):
+  - **inside `systemHeap`'s committed memory, the original's bytes,** even past the record's own block (a door
+    number past the list, `addDoor` past its 5000). The heap is laid out as the original's, so those reads and
+    writes land where the original's did, and are kept;
+  - **outside it (address 0, a stray address), FIX (A):** reads are 0 and writes are lost.
+
+  Its other FIX (A) guards (`docs/fixes.md`): a division by a sector size of 0; no `PathFindMap` (cost 9999); no
+  record or cell to write into or read from; no map (vertex 0, height 0); no open list in `propogateCost`; a queue
+  index past the open list; calcGlobalDoors' 120-cell grid (on the original's stack) past its end; the route's
+  steps past the caller's 0x50; `print`'s line past 500 bytes.
 
 ## Tests
 
@@ -382,3 +486,58 @@ alone:
   message); no start position; a negative g (going on, and quitting); `init(FitIniFile*)`; `writeDebug` on a block
   180 cells wide; a walk back that meets a node the search never reached (a block wider than its nodes' rows); a
   jump for the goal step with a negative direction after it.
+
+`tests/differential/test_globalmap.py` (`diff_globalmap`) runs GlobalMap on both sides on the 3 maps, with
+`test_move.py`'s worlds and `PathFindMap` made as `Scenario::init` makes it:
+
+- **The mission's .gmm**, read into a GlobalMap made as `Scenario::init` makes it, then 300 rounds of: routes
+  between areas (some -1 or past the count) and between world positions, the route costs, the doors' ways, tiles
+  and positions, the guesses, the start and goal records, `propogateCost` on a search's leftovers, the areas' door
+  lists, `calcArea`, doors opened and closed and now and then an area closed.
+- **A made-up map** beside each (20 to 40 a side, multiples of 10) with random cells, walls, blocked vertices and
+  lines of the four bridge overlays: the build (`init(ScenarioMap*)`) on planet 0 or 1, with `BlockWallTiles` 0 or
+  1, then searches on it. Under 121 areas it is also written (the two files compared byte for byte), read back into
+  another map and searched.
+- **The build's steps alone** on a fresh map: the fills from random vertices, the sector areas, the areas,
+  `setTempArea`, `addDoor` (duplicates too) and the door list.
+
+After each call it compares the answer and outputs, the asserts and Fatals, the map's 0x58 bytes, the statics and
+the open list's count, and `systemHeap` byte for byte every 25 calls. `test_globalmap_all.py` does the same on all
+73 maps, 100 rounds each, and also builds each square mission map of whole sectors from its own cells. The whole
+sweep takes over three hours, so the ledger runs it in four map ranges, `diff_globalmap_all_1` to `_4`, each well
+under its cap. Each map draws from its own random stream (from the seed and the map's name), so the four together do
+just what one run of all 73 would. It prints a line as each map finishes, with each phase's seconds, so a stall
+shows the map it's stuck on.
+
+Where the original goes past its memory, the test keeps clear:
+
+- every route gets a steps buffer, as every caller gives;
+- the overlay weights are not negative: a negative one makes the links' short-range searches loop
+  (`propogateCost`) without end, as in "Quirks kept";
+- before a build or the steps, the free blocks get the same random bytes on both sides. The build's blocks are
+  read before they are all written, and the two sides' free memory differs;
+- the doors' links are zeroed before the steps' map is destroyed (the build always makes them first);
+- the fills' random area numbers stay on a map of their own, destroyed before the areas are built;
+- the open list's node words after the key and id are left out of the heap comparison, and so are the items' row
+  and column in `openlist.dbg`: for GlobalMap's items the original's are what its stack held;
+- so are the open list's entries past its items, as in MoveMap's test: no search reads them, and they hold what the
+  heap held before the list;
+- `m0506.gmm`, the one file without the version, isn't read (see "Quirks kept");
+- on a made-up map, `getDoorWorldPos` keeps off the last vertex row and column. A made-up map is smaller than the
+  mission's land, so the height's triangle there reaches past its cells, into the heap after them on the
+  original's side (the port reads an empty cell, `ScenarioMap::cellAt`'s FIX (A)). In the game the scenario map is
+  the land's size and the corner is held a vertex inside it.
+
+`getDoorWorldPos`'s height is compared within 1e-6.
+
+A build on a small made-up map asserts some 225,000 times: the links' short-range searches cover 45 by 45 cells and
+ask the map about vertices past its edge (`adjacentCellOpen`'s quirk, above). The two sides' asserts match. A build
+on a mission's biggest maps is long: m0503's, 180 by 180 vertices, makes 3,370 link costs (441 areas, 483 doors), well
+past the harness's usual 2e9 instructions, so the build gets up to 4e10.
+
+`tests/test_move_bounds.cpp` also runs GlobalMap's guarded cases on the port alone: a route of over 0x50 steps (a
+120 by 120 map walled into one snake through its 144 sectors) and one with no steps buffer; no `PathFindMap`; no
+cost table (a fresh build's); no record, cell or map; areas past the spare record, whose doors are whatever follows
+the block (the differential test asks only for areas inside the block, the spare one on built maps: past it, the
+original can follow those bytes out of the heap and crash); no `systemHeap`; no open list in `propogateCost`;
+sectors of 50 vertices and of 0; and `print`.

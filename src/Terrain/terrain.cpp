@@ -789,7 +789,7 @@ void TerrainWindow::render(int32_t hazeLevel, uint8_t pass) {
       Assert(gridRow >= 0 && gridRow < GameMap->height && gridCol >= 0 && gridCol < GameMap->width, 0,
              " terrwindow:render MapTile Out of Bounds ");
       for (int32_t i = 0; i < GlobalMoveMap->numDoors; i++) {
-        const uint8_t* door = GlobalMoveMap->doors + i * 0x3b;
+        const uint8_t* door = reinterpret_cast<const uint8_t*>(GlobalMoveMap->doors) + i * 0x3b;
         int16_t doorRow, doorCol;
         std::memcpy(&doorRow, door, 2);
         std::memcpy(&doorCol, door + 2, 2);

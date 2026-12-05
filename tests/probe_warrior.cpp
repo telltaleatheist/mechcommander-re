@@ -354,10 +354,10 @@ PROBE void probe_mw_hooks() {
   h.areaType = [](int32_t area) { return tableAt(areaTypeTable, area); };
   h.doorOpen = [](int32_t door) { return tableAt(doorOpenTable, door); };
   h.calcGlobalStepPath = [](Mover* vehicle, MovePath* path, vector_3d, int32_t area, int32_t door, vector_3d,
-                            vector_3d* goal, int32_t* goalCell, uint32_t params) -> int32_t {
+                            vector_3d* goal, int32_t* cellReached, uint32_t params) -> int32_t {
     log({60, w(vehicle), w(path), uint32_t(area), uint32_t(door), params});
     if (goal) *goal = stepPathGoal;
-    if (goalCell) goalCell[0] = stepPathCell[0], goalCell[1] = stepPathCell[1];
+    if (cellReached) cellReached[0] = stepPathCell[0], cellReached[1] = stepPathCell[1];
     return stepPathAnswer;
   };
 }

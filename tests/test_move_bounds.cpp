@@ -56,7 +56,8 @@ void unmake(T* p) {
   std::free(reinterpret_cast<uint8_t*>(p) - 16);
 }
 
-// A 40 by 40 map in a heap of its own, on a 240-vertex terrain of 128-meter vertices; every cell crossable.
+// A 40 by 40 map (or rows by cols) in a heap of its own, on a 240-vertex terrain of 128-meter vertices; every cell
+// crossable.
 struct World {
   UserHeap heap;
   UserHeap* savedHeap = systemHeap;
@@ -67,8 +68,9 @@ struct World {
   float cell = Terrain::metersPerVertexDivMAPCELL_DIM, side = Terrain::metersMapSide;
   ScenarioMap* map = nullptr;
   static constexpr int32_t N = 40;
+  int32_t rows, cols;
 
-  World() {
+  explicit World(int32_t r = N, int32_t c = N) : rows(r), cols(c) {
     reports.clear();
     const std::string dir = std::string(MCG_TEST_TMP) + "/move_bounds";
     std::filesystem::create_directories(dir);
@@ -96,9 +98,9 @@ struct World {
     Terrain::OneOvermetersPerVertex = 1.0f / 128.0f, Terrain::metersPerVertexDivMAPCELL_DIM = 128.0f / 3.0f;
     Terrain::metersMapSide = 240.0f * 128.0f;
     map = new ScenarioMap;
-    map->init(N, N);
+    map->init(rows, cols);
     GameMap = map;
-    for (int32_t i = 0; i < N * N; i++) map->map[i] = MapTile{0xffffc000u, 0};
+    for (int32_t i = 0; i < rows * cols; i++) map->map[i] = MapTile{0xffffc000u, 0};
   }
   ~World() {
     map->destroy();
@@ -114,7 +116,7 @@ struct World {
     setWriteFolder("");
   }
   bool pathMapClear() const {
-    for (int32_t i = 0; i < N * N; i++)
+    for (int32_t i = 0; i < rows * cols; i++)
       if (map->pathMap[i] != 0) return false;
     return true;
   }
@@ -390,7 +392,7 @@ TEST(movemap_door_outside_list_or_table) {
   GlobalMap g;
   g.height = g.width = World::N;
   g.numDoors = 2;
-  g.doors = doors.data();
+  g.doors = reinterpret_cast<GlobalMapDoor*>(doors.data());
   GlobalMoveMap = &g;
   vector_3d start = World::at(0, 0);
   const vector_3d there = World::at(6, 6);
@@ -411,7 +413,7 @@ TEST(movemap_steps_past_table) {
   EXPECT(s.m->calcPath(s.path, nullptr, cell) > 0 && cell[0] == 20 && cell[1] == 20);
 }
 
-// No goalCell: the cell reached isn't written (the original wrote through address 0).
+// No cellReached: the cell reached isn't written (the original wrote through address 0).
 TEST(movemap_no_goal_cell) {
   World w;
   Search s(w);
@@ -543,3 +545,168 @@ TEST(movemap_debug_wide_block) {
   EXPECT(std::filesystem::file_size(name) > 3 * 6 * 180);
 }
 
+// ---- GlobalMap, the long-range map (MC1-72) ----
+namespace {
+// A long-range map over World's map, made in World's heap (as the game makes it), with PathFindMap a 15 by 15
+// MoveMap (SimpleMovePathRange 7) for the links' searches unless a test says none; the open list dropped at the end.
+struct LongRange {
+  World& w;
+  MoveMap* savedFind = PathFindMap;
+  GlobalMap* savedGlobal = GlobalMoveMap;
+  GameObject* moving = MovingObject;
+  MoveMap* find = new MoveMap;
+  GlobalMap* g = new GlobalMap;
+  explicit LongRange(World& world, bool withFind = true) : w(world) {
+    find->init(15, 15);
+    PathFindMap = withFind ? find : nullptr;
+    GlobalMoveMap = nullptr;
+    MovingObject = nullptr;
+  }
+  ~LongRange() {
+    if (openList != nullptr) {
+      openList->destroy();
+      delete openList;
+      openList = nullptr;
+    }
+    g->destroy();
+    delete g;
+    find->destroy();
+    delete find;
+    PathFindMap = savedFind, GlobalMoveMap = savedGlobal, MovingObject = moving;
+  }
+  int32_t build() { return g->init(w.map, 0, 0, -1, -1); }
+  int32_t areaOf(int32_t row, int32_t col) const {
+    const int32_t i = row * g->width + col;
+    return g->areaMapSmall ? (g->areaMapSmall[i] == 0xff ? -1 : g->areaMapSmall[i]) : g->areaMap[i];
+  }
+};
+}  // namespace
+
+// A route of over 0x50 steps (a 120 by 120 map walled into one snake through its 144 sectors): calcPath asserts and
+// writes only the caller's 0x50 steps (the original wrote on past its buffer).
+TEST(globalmap_route_past_80_steps) {
+  World w(120, 120);
+  for (int32_t band = 0; band < 11; band++)
+    for (int32_t c = 0; c < 120; c++)
+      if (c != (band % 2 == 0 ? 119 : 0)) w.map->map[(band * 10 + 9) * 120 + c] = MapTile{0xffffc029u, 0};
+  LongRange lr(w);
+  lr.build();
+  EXPECT(lr.g->numAreas == 144);
+  std::vector<GlobalPathStep> path(MAX_GLOBAL_PATH_STEPS + 4);
+  std::memset(path.data() + MAX_GLOBAL_PATH_STEPS, 0x5a, 4 * sizeof(GlobalPathStep));
+  const int32_t start = lr.areaOf(0, 0), goal = lr.areaOf(115, 0);
+  EXPECT(start >= 0 && goal >= 0 && start != goal);
+  EXPECT(lr.g->calcPath(start, goal, path.data()) > MAX_GLOBAL_PATH_STEPS);
+  for (size_t i = MAX_GLOBAL_PATH_STEPS * sizeof(GlobalPathStep); i < path.size() * sizeof(GlobalPathStep); i++)
+    EXPECT(reinterpret_cast<const uint8_t*>(path.data())[i] == 0x5a);
+  EXPECT(reports.find("Too Many Long Range Move Steps") != std::string::npos);
+  EXPECT(path[MAX_GLOBAL_PATH_STEPS - 1].exitDoor >= 0);
+}
+
+// No PathFindMap: Fatal's " No PathFindMap " for each link, and its cost 9999 (the original called through address
+// 0); the build goes on.
+TEST(globalmap_no_path_find_map) {
+  World w;
+  LongRange lr(w, false);
+  lr.build();
+  EXPECT(lr.g->numAreas == 16);
+  EXPECT(reports.find("No PathFindMap") != std::string::npos);
+  EXPECT(lr.g->calcLinkCost(0, lr.g->doors[0].area[0], 1) == 9999 || lr.g->numDoors < 2);
+}
+
+// No record or steps buffer to write into, no cell, no map: nothing written, cell 0, height 0 (the original wrote or
+// read through address 0); a build with no map is a map of no areas.
+TEST(globalmap_null_records_and_maps) {
+  World w;
+  LongRange lr(w);
+  lr.build();
+  lr.g->getAreaDoors(0, nullptr);
+  lr.g->getDoorTiles(0, 0, nullptr);
+  const vector_3d at = lr.g->getDoorWorldPos(0, 0, nullptr);
+  EXPECT(at.x == cellX(0) && at.y == cellY(0));
+  ScenarioMap* map = GameMap;
+  GameMap = nullptr;
+  EXPECT(lr.g->getDoorWorldPos(0, 0, nullptr).z == 0.0f);
+  std::vector<GlobalPathStep> path(MAX_GLOBAL_PATH_STEPS);
+  lr.g->calcPath(World::at(1, 1), World::at(30, 30), path.data());  // both vertex (0, 0)
+  GameMap = map;
+  EXPECT(lr.g->calcPath(0, lr.g->numAreas - 1, nullptr) > 0);  // a route, its steps written nowhere
+  // A build makes no cost table (write does): the routes' costs are 0, and closing an area clears none.
+  EXPECT(lr.g->pathCostTable == nullptr && lr.g->getPathCost(0, 1) == 0);
+  lr.g->closeArea(1);
+  // Areas past the records: their doors are whatever follows the block, or past the heap (read as none).
+  lr.g->calcPath(lr.g->numAreas + 1, 0, path.data());
+  lr.g->calcPath(0x0fffffff, 0, path.data());
+  EXPECT(lr.g->numAreaDoors(0x0fffffff) == 0);
+  GlobalMap* none = new GlobalMap;
+  none->init(nullptr, 0, 0, -1, -1);
+  EXPECT(none->numAreas == 0);
+  none->destroy();
+  delete none;
+}
+
+// No systemHeap (only in tests): no blocks, every record read 0 and written nowhere (the original went through
+// address 0).
+TEST(globalmap_no_system_heap) {
+  World w;
+  UserHeap* heap = systemHeap;
+  systemHeap = nullptr;
+  {
+    GlobalMap g;
+    g.init(10, 10);
+    g.calcAreas(w.map);
+    EXPECT(g.numAreaDoors(0) == 0);
+    DoorInfo info[4] = {};
+    g.getAreaDoors(0, info);
+    g.setTempArea(5, 5, 0);
+    g.destroy();
+  }
+  systemHeap = heap;
+  EXPECT(reports.find("Not enough Memory for LargeAreaMap") != std::string::npos);
+}
+
+// A door the search has opened but no open list: Fatal's report (as when the list lacks it), no change (the
+// original called through address 0).
+TEST(globalmap_propogate_without_queue) {
+  World w;
+  LongRange lr(w);
+  lr.build();
+  EXPECT(openList != nullptr);
+  openList->destroy();
+  delete openList;
+  openList = nullptr;
+  lr.g->doors[0].flags = 1;
+  lr.g->doors[0].g = 1000000;
+  lr.g->propogateCost(0, 5, 0, 10);
+  EXPECT(reports.find("Save OPENLIST.DBG file for Glenn!") != std::string::npos);
+  EXPECT(lr.g->doors[0].g == 15);
+}
+
+// Sectors of 50 vertices (the build's are 10): calcGlobalDoors's 120-cell grid (the original's, on its stack) holds
+// 40; the cells past it aren't marked and read unmarked. A sector size of 0: sector 0 (the original divided by 0).
+TEST(globalmap_wide_sectors) {
+  World w(50, 50);
+  LongRange lr(w);
+  GlobalMap* g = lr.g;
+  g->init(50, 50);
+  g->sectorDim = 50;
+  g->sectorHeight = g->sectorWidth = 1;
+  g->calcAreas(w.map);
+  g->calcGlobalDoors(w.map);
+  EXPECT(g->numAreas == 1);
+  g->sectorDim = 0;
+  EXPECT(g->setTempArea(25, 25, 0) == 1);
+  EXPECT(g->areas[1].sectorRow == 0 && g->areas[1].sectorCol == 0);
+}
+
+// print, which nothing calls: only with no large area map (under 256 areas), so its reads of that map are 0 (the
+// original read through address 0); a line stops at 500 bytes.
+TEST(globalmap_print) {
+  World w;
+  LongRange lr(w);
+  lr.build();
+  EXPECT(lr.g->areaMap == nullptr);
+  std::string name = std::string(MCG_TEST_TMP) + "/move_bounds/globalmap.txt";
+  lr.g->print(name.data(), 0, 0, 40, 40);
+  EXPECT(std::filesystem::file_size(name) > 40 * 40);
+}

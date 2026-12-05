@@ -71,6 +71,9 @@ const int8_t OverlayIsBridge[76] = {
 const int8_t OverlayIsClosedGate[76] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0};
+const int8_t OverlayIsDirtRoad[76] = {
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 const int32_t adjCellTable[9][8][4] = {
     {{-1, 0, 2, 0}, {-1, 0, 2, 1}, {0, 0, 0, 1}, {0, 0, 1, 1}, {0, 0, 1, 0}, {0, -1, 1, 2}, {0, -1, 0, 2},
      {-1, -1, 2, 2}},
@@ -617,12 +620,9 @@ int8_t isBridge(uint32_t overlay) {
 }
 
 namespace {
-// What follows OverlayIsClosedGate in the exe (0x00794f78): crossesClosedGate's reads for an overlay past 75.
-const int8_t afterClosedGate[52] = {0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                                    0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 // The overlay tables read with a 7-bit overlay: past 75, the bytes after each table, as the original read them.
 int8_t isClosedGate(uint32_t overlay) {
-  return overlay < 76 ? OverlayIsClosedGate[overlay] : afterClosedGate[overlay - 76];
+  return overlay < 76 ? OverlayIsClosedGate[overlay] : OverlayIsDirtRoad[overlay - 76];
 }
 
 // The map's cell under a path step (map[width * tileRow + tileCol], GameMap's).
@@ -1920,7 +1920,7 @@ void storeMoveMap(const MoveMap* m) {
                           floatBits(m->start.x), floatBits(m->start.y), floatBits(m->start.z),
                           uint32_t(m->startR), uint32_t(m->startC),
                           floatBits(m->goal.x), floatBits(m->goal.y), floatBits(m->goal.z),
-                          uint32_t(m->goalR), uint32_t(m->goalC), uint32_t(m->door), uint32_t(m->doorSide),
+                          uint32_t(m->goalR), uint32_t(m->goalC), uint32_t(m->door), uint32_t(m->areaSide),
                           uint32_t(m->doorDirection),
                           floatBits(m->target.x), floatBits(m->target.y), floatBits(m->target.z),
                           uint32_t(m->clearCost), uint32_t(m->jumpCost), uint32_t(m->numOffsets),
@@ -1975,7 +1975,7 @@ DoorRecord doorAt(int32_t door) {
   DoorRecord d;
   const GlobalMap* g = GlobalMoveMap;
   if (g == nullptr || g->doors == nullptr || door < 0 || door >= g->numDoors) return d;
-  const uint8_t* p = g->doors + int64_t(door) * 0x3b;
+  const uint8_t* p = reinterpret_cast<const uint8_t*>(g->doors) + int64_t(door) * 0x3b;
   std::memcpy(&d.row, p, 2);
   std::memcpy(&d.col, p + 2, 2);
   d.cellRow = p[4];
@@ -2011,6 +2011,8 @@ PathStep* stepAt(MovePath* path, int32_t i) {
   return &OutsideStep;
 }
 
+}  // namespace
+
 // A movement cell's middle, counted from the map's top left (the x87's sums at 53 bits, stored as floats).
 float cellX(int32_t col) {
   return float((double(col) + 0.5) * double(MetersPerCell) - double(Terrain::metersMapSide) * 0.5);
@@ -2019,6 +2021,8 @@ float cellY(int32_t row) {
   return float((double(Terrain::metersMapSide) * 0.5 - double(row) * double(MetersPerCell)) -
                double(MetersPerCell) * 0.5);
 }
+
+namespace {
 
 void setStepCell(PathStep* s, int32_t row, int32_t col) {
   const int16_t tileRow = int16_t(row / 3);
@@ -2032,7 +2036,7 @@ void setStepCell(PathStep* s, int32_t row, int32_t col) {
 // The search both calcPath and calcEscapePath run: A* from the start cell to the first goal cell it closes. They
 // differ only in the guess to the goal (escape: always 10, so the search spreads evenly), the farthest guess
 // (MaxHPrime) and the message for a node missing from the open list.
-int32_t findPath(MoveMap* m, MovePath* path, vector_3d* goalWorldPos, int32_t* goalCell, bool escape) {
+int32_t findPath(MoveMap* m, MovePath* path, vector_3d* goalWorldPos, int32_t* cellReached, bool escape) {
   if (escape) {
     MaxHPrime = 500;
   } else {
@@ -2162,11 +2166,11 @@ int32_t findPath(MoveMap* m, MovePath* path, vector_3d* goalWorldPos, int32_t* g
   if (ClearBridgeTiles) shiftBridgeWeights(m, 10000);
   if (!found) return 0;
 
-  // FIX (A): goalCell may be null; the original wrote through it.
+  // FIX (A): cellReached may be null; the original wrote through it.
   int32_t ignored[2];
-  if (goalCell == nullptr) goalCell = ignored;
-  goalCell[0] = row;
-  goalCell[1] = col;
+  if (cellReached == nullptr) cellReached = ignored;
+  cellReached[0] = row;
+  cellReached[1] = col;
   int32_t numSteps = 0;
   for (int32_t r = row, c = col; r != m->startR || c != m->startC;) {
     const int32_t parent = m->node(r, c)->parent;
@@ -2211,8 +2215,8 @@ int32_t findPath(MoveMap* m, MovePath* path, vector_3d* goalWorldPos, int32_t* g
     const int32_t d = m->doorDirection >= 0 && m->doorDirection < 4 ? m->doorDirection : 0;  // FIX (A)
     const int32_t r = adjTile[d][0] + m->cellULr + row;
     const int32_t c = m->cellULc + adjTile[d][1] + col;
-    goalCell[0] = r;
-    goalCell[1] = c;
+    cellReached[0] = r;
+    cellReached[1] = c;
     const float x = cellX(c);
     const float y = cellY(r);
     path->setDestination(step, vector_3d{x, y, 0});
@@ -2429,19 +2433,19 @@ void MoveMap::setGoal(int32_t area, int32_t doorIndex) {
   GoalIsDoor = 1;
   static const int32_t directions[8] = {-1, -1, 1, 3, 2, 0, -1, -1};
   const DoorRecord d = doorAt(doorIndex);
-  doorSide = d.area == area;
+  areaSide = d.area == area;
   Assert(d.direction == 1 || d.direction == 2, 0, " MoveMap: Bad Area Door Direction in setGoal() ", nullptr);
-  const int64_t i = doorSide + int64_t(d.direction) * 2;
+  const int64_t i = areaSide + int64_t(d.direction) * 2;
   // FIX (A): outside the table, -1. The table is on the original's stack: past it lie the saved frame pointer and
   // the return address (never a direction, so neither way below), before it the caller's saved registers.
   doorDirection = i >= 0 && i < 8 ? directions[i] : -1;
   const int32_t half = d.length / 2;
   if (doorDirection == 0 || doorDirection == 2) {
-    goalR = d.row * 3 + doorSide + (d.cellRow - cellULr);
+    goalR = d.row * 3 + areaSide + (d.cellRow - cellULr);
     goalC = (d.col * 3 + d.cellCol - cellULc) + half;
   } else if (doorDirection == 1 || doorDirection == 3) {
     goalR = (d.cellRow - cellULr) + d.row * 3 + half;
-    goalC = (d.col * 3 + d.cellCol - cellULc) + doorSide;
+    goalC = (d.col * 3 + d.cellCol - cellULc) + areaSide;
   }
   storeMoveMap(this);
 }
@@ -2562,7 +2566,10 @@ int32_t MoveMap::markEscapeGoalCells(vector_3d pos) {
       const int32_t col = ULc + tc;
       if (GameMap == nullptr || !GameMap->inBounds(row, col)) continue;
       const int32_t area = areaAt(row, col);
-      const int32_t cost = moveHooks.globalPathCost ? moveHooks.globalPathCost(area, startArea) : 0;
+      // FIX (A): no long-range map, 0 (the original called through address 0).
+      const int32_t cost = moveHooks.globalPathCost ? moveHooks.globalPathCost(area, startArea)
+                           : GlobalMoveMap        ? GlobalMoveMap->getPathCost(area, startArea)
+                                                  : 0;
       if (area == startArea || cost > 0)
         for (int32_t k = 0; k < 9; k++) node(tr * 3 + k / 3, tc * 3 + k % 3)->flags |= 8;
     }
@@ -2646,7 +2653,7 @@ int32_t MoveMap::markGoalCells(vector_3d pos) {
   auto cellFree = [](int32_t i) { return i >= 0 && i < 0x400 && doorCellState[i] != 0; };
   if (doorDirection == 0 || doorDirection == 2) {
     const int32_t first = goalC - half;
-    if ((doorSide == 0 ? posR == goalR + 1 : posR == goalR - 1) && first <= posC && posC < first + length) {
+    if ((areaSide == 0 ? posR == goalR + 1 : posR == goalR - 1) && first <= posC && posC < first + length) {
       node(goalR, posC)->flags |= 8;
       return 1;
     }
@@ -2659,7 +2666,7 @@ int32_t MoveMap::markGoalCells(vector_3d pos) {
       }
   } else if (doorDirection == 1 || doorDirection == 3) {
     const int32_t first = goalR - half;
-    if (posC == goalC - doorSide * 2 + 1 && first <= posR && posR < length + first) {
+    if (posC == goalC - areaSide * 2 + 1 && first <= posR && posR < length + first) {
       node(posR, goalC)->flags |= 8;
       return 1;
     }
@@ -2676,9 +2683,9 @@ int32_t MoveMap::markGoalCells(vector_3d pos) {
 
 // MCX.EXE 2.99.7.2601 @ 0x006c2b10 ?calcPath@MoveMap@@QAEJPAVMovePath@@PAVvector_3d@@PAJ@Z (MoveMap::calcPath)
 // The cheapest path from the start to a goal cell, into path: its steps and its goal (to goalWorldPos too when
-// given), the cell reached into goalCell. The number of steps, 0 when no goal can be reached.
-int32_t MoveMap::calcPath(MovePath* path, vector_3d* goalWorldPos, int32_t* goalCell) {
-  return findPath(this, path, goalWorldPos, goalCell, false);
+// given), the cell reached into cellReached. The number of steps, 0 when no goal can be reached.
+int32_t MoveMap::calcPath(MovePath* path, vector_3d* goalWorldPos, int32_t* cellReached) {
+  return findPath(this, path, goalWorldPos, cellReached, false);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c39e0 ?adjacentCellOpen@MoveMap@@IAEHJJJ@Z (MoveMap::adjacentCellOpen)
@@ -2745,8 +2752,8 @@ void MoveMap::propogateCost(int32_t row, int32_t col, int32_t cost, int32_t g) {
 // MCX.EXE 2.99.7.2601 @ 0x006c3fb0 ?calcEscapePath@MoveMap@@QAEJPAVMovePath@@PAVvector_3d@@PAJ@Z (MoveMap::calcEscapePath)
 // As calcPath, to the nearest goal cell (markEscapeGoalCells'): every guess to the goal is 10, so the search
 // spreads evenly, and it gives up at a guess of 500.
-int32_t MoveMap::calcEscapePath(MovePath* path, vector_3d* goalWorldPos, int32_t* goalCell) {
-  return findPath(this, path, goalWorldPos, goalCell, true);
+int32_t MoveMap::calcEscapePath(MovePath* path, vector_3d* goalWorldPos, int32_t* cellReached) {
+  return findPath(this, path, goalWorldPos, cellReached, true);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c4c90 ?writeDebug@MoveMap@@QAEXPAVFile@@@Z (MoveMap::writeDebug)

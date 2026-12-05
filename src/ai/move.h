@@ -263,7 +263,63 @@ class MovePathManager {
   void update();
 };
 
-// A step of a long-range route (GlobalPathStep, 0x30 bytes): through an area, out by a door.
+// The long-range map's records, in systemHeap as the original's bytes (packed; a pointer is a 32-bit heap address).
+// docs/pathfinding.md, "The long-range map".
+#pragma pack(push, 1)
+// A door as an area sees it (_DoorInfo, 3 bytes).
+struct DoorInfo {
+  int16_t door;  // +0x0
+  int8_t side;   // +0x2 which of the door's two areas this one is
+};
+// A way across an area from one door to another, and what it costs (_DoorLink, 7 bytes).
+struct DoorLink {
+  int16_t door;  // +0x0 the door it leads to
+  int8_t side;   // +0x2 the area's side of that door
+  int32_t cost;  // +0x3
+};
+// An area: the vertices of a sector one can walk between (_GlobalMapArea, 0x29 bytes).
+struct GlobalMapArea {
+  int16_t sectorRow;  // +0x00 its sector
+  int16_t sectorCol;  // +0x02
+  uint32_t doors;     // +0x04 numDoors DoorInfos
+  int32_t type;       // +0x08 0 ground, 1 a north-south bridge, 2 an east-west one
+  int8_t numDoors;    // +0x0c
+  int32_t field0d;    // +0x0d 1 when made (nothing here reads it)
+  int32_t field11;    // +0x11 -1 when made
+  int32_t field15;    // +0x15 never set: what the block held
+  int32_t closed;     // +0x19 closeArea's 1
+  int32_t field1d;    // +0x1d 0 when made
+  int32_t field21;    // +0x21
+  int32_t field25;    // +0x25
+};
+// A door: a run of movement cells on a vertex's edge between two areas, and its search state (_GlobalMapDoor, 0x3b
+// bytes).
+struct GlobalMapDoor {
+  int16_t row;            // +0x00 its first vertex
+  int16_t col;            // +0x02
+  uint8_t cellRow;        // +0x04 and movement cell in it
+  uint8_t cellCol;        // +0x05
+  int8_t length;          // +0x06 in cells
+  int32_t open;           // +0x07 closeDoor's 0, openDoor's 1
+  int16_t area[2];        // +0x0b the areas on its two sides
+  int16_t field0f[2];     // +0x0f 1 (nothing here reads them)
+  int8_t direction[2];    // +0x13 1: the cells run down a column, the areas east and west; 2: along a row
+  int8_t numLinks[2];     // +0x15 its links into each side's area
+  uint32_t links[2];      // +0x17 DoorLinks
+  int32_t cost;           // +0x1f the search's: what the link to it cost
+  int32_t parent;         // +0x23 the door before it, -1 none
+  int32_t entrySide;      // +0x27 the side the search came in from
+  uint32_t flags;         // +0x2b 1 open, 2 closed
+  int32_t g;              // +0x2f the cost from the start
+  int32_t hPrime;         // +0x33 the guess to the goal, -1 before the search reaches it
+  int32_t fPrime;         // +0x37 g + hPrime, its key in the open list
+};
+#pragma pack(pop)
+static_assert(sizeof(DoorInfo) == 3 && sizeof(DoorLink) == 7, "the original's records");
+static_assert(sizeof(GlobalMapArea) == 0x29 && sizeof(GlobalMapDoor) == 0x3b, "the original's records");
+
+// A step of a long-range route (_GlobalPathStep, 0x30 bytes): through an area, out by a door. The rest is the
+// pilot's.
 struct GlobalPathStep {
   int32_t field00;      // +0x00
   int32_t area;         // +0x04
@@ -275,19 +331,90 @@ struct GlobalPathStep {
 static_assert(sizeof(GlobalPathStep) == 0x30, "the original's step");
 constexpr int32_t MAX_GLOBAL_PATH_STEPS = 0x50;  // the callers' buffers (and calcPath's assert)
 
-// The long-range map (GlobalMap, MC1-72's): the fields crossesBridge reads so far.
-
+// The long-range map (GlobalMap, 0x58 bytes in systemHeap): the map split into 10 by 10 vertex sectors, each into
+// areas one can walk between, with the doors between areas, the links across each area from door to door, and an
+// A* search over the doors. Read from the mission's .gmm (init(File*)); built from a scenario map by init(ScenarioMap*)
+// (the map tool's, never called in the game). docs/pathfinding.md, "The long-range map".
 class GlobalMap {
  public:
+  int32_t startRow = 0;              // +0x00 init(ScenarioMap*)'s second and third arguments, kept and never read
+  int32_t startCol = 0;              // +0x04
   int32_t height = 0;                // +0x08 rows
   int32_t width = 0;                 // +0x0c columns
   int32_t sectorDim = 12;            // +0x10 a sector's side in vertices (init's 10, the constructor's 12)
+  int32_t sectorHeight = 0;          // +0x14 sectors down
+  int32_t sectorWidth = 0;           // +0x18 sectors across
+  int32_t numAreas = 0;              // +0x1c
   int32_t numDoors = 0;              // +0x20
+  int32_t numDoorInfos = 0;          // +0x24
+  int32_t numDoorLinks = 0;          // +0x28
   uint8_t* areaMapSmall = nullptr;   // +0x2c each tile's area when there are under 256 (0xff none), else null
-  int16_t* areaMap = nullptr;        // +0x30 each tile's area otherwise (-1 none)
-  uint8_t* doors = nullptr;          // +0x38 numDoors records of 0x3b bytes (the debug grid's boxes)
+  int16_t* areaMap = nullptr;        // +0x30 each tile's area otherwise (-1 none, -2 can't be crossed)
+  GlobalMapArea* areas = nullptr;    // +0x34
+  GlobalMapDoor* doors = nullptr;    // +0x38 numDoors, then the search's start and goal doors
+  DoorInfo* doorInfos = nullptr;     // +0x3c the areas' DoorInfos as the .gmm held them (one block)
+  DoorLink* doorLinks = nullptr;     // +0x40 the doors' links as the .gmm held them (one block)
+  GlobalMapDoor* doorBuildList = nullptr;  // +0x44 the doors while the build finds them
+  // +0x48 numAreas by numAreas: each route's steps, 0xff for 255 and over. FIX (A): 0 from the start (the original's
+  // constructor leaves what the block held, which destroy would free).
+  uint8_t* pathCostTable = nullptr;
+  int32_t costTableCol = 0;          // +0x4c calcPathCostTable's column (the constructor leaves it; 0 here)
+  int32_t goalSectorRow = 0;         // +0x50 the goal area's sector (calcHPrime's)
+  int32_t goalSectorCol = 0;         // +0x54
+  bool inHeap = false;               // port only: made by operator new, its words kept in its block
 
+  // The vertices calcSectorAreas and calcGlobalDoors work in (the fills stay inside them).
+  static int32_t minTileR;           // 0x00807fa8
+  static int32_t maxTileR;           // 0x00807fac
+  static int32_t minTileC;           // 0x00807fb0
+  static int32_t maxTileC;           // 0x00807fb4
+
+  GlobalMap();
+  static void* operator new(size_t size) noexcept;
+  static void operator delete(void* p);
   int32_t calcArea(int32_t row, int32_t col);
+  void init(int32_t numRows, int32_t numCols);
+  int32_t init(File* file);
+  int32_t write(File* file);
+  int32_t setTempArea(int32_t row, int32_t col, int32_t unused);
+  int32_t fillNorthSouthBridgeArea(ScenarioMap* map, int32_t row, int32_t col, int32_t area);
+  int32_t fillEastWestBridgeArea(ScenarioMap* map, int32_t row, int32_t col, int32_t area);
+  int32_t fillNorthSouthRailroadBridgeArea(ScenarioMap* map, int32_t row, int32_t col, int32_t area);
+  int32_t fillEastWestRailroadBridgeArea(ScenarioMap* map, int32_t row, int32_t col, int32_t area);
+  int32_t fillArea(ScenarioMap* map, int32_t row, int32_t col, int32_t area);
+  void calcSectorAreas(ScenarioMap* map, int32_t sectorRow, int32_t sectorCol);
+  void calcAreas(ScenarioMap* map);
+  void calcBridges(ScenarioMap* map);
+  void beginDoorProcessing();
+  void addDoor(int32_t area1, int32_t area2, int32_t row, int32_t col, int32_t cellRow, int32_t cellCol,
+               int32_t length, int32_t direction);
+  void endDoorProcessing();
+  int32_t numAreaDoors(int32_t area);
+  void getAreaDoors(int32_t area, DoorInfo* doorList);
+  void calcGlobalDoors(ScenarioMap* map);
+  void calcAreaDoors();
+  int32_t calcLinkCost(int32_t fromDoor, int32_t area, int32_t toDoor);
+  void calcDoorLinks();
+  void calcSectorPaths(ScenarioMap* map, int32_t sectorRow, int32_t sectorCol);
+  void calcPathCostTable();
+  int32_t exitDirection(int32_t doorIndex, int32_t fromArea);
+  void getDoorTiles(int32_t area, int32_t door, GlobalMapDoor* doorTiles);
+  vector_3d getDoorWorldPos(int32_t area, int32_t door, int32_t* cell);
+  int32_t init(ScenarioMap* map, int32_t row, int32_t col, int32_t numRows, int32_t numCols);
+  void setStartDoor(int32_t startArea);
+  void resetStartDoor(int32_t startArea);
+  void setGoalDoor(int32_t goalArea);
+  void resetGoalDoor(int32_t goalArea);
+  int32_t calcHPrime(int32_t door);
+  int32_t calcPath(int32_t startArea, int32_t goalArea, GlobalPathStep* path);
+  void propogateCost(int32_t door, int32_t cost, int32_t entrySide, int32_t g);
+  int32_t calcPath(vector_3d start, vector_3d goal, GlobalPathStep* path);
+  int32_t getPathCost(int32_t startArea, int32_t goalArea);
+  void openDoor(int32_t door);
+  void closeDoor(int32_t door);
+  void closeArea(int32_t area);
+  void print(char* fileName, int32_t row, int32_t col, int32_t rows, int32_t cols);
+  void destroy();
 };
 
 // The long-range map's area of a vertex (the original's inline read of GlobalMoveMap's areaMapSmall or areaMap), -1
@@ -306,7 +433,8 @@ struct MoveHooks {
   int32_t (*mechJumpGoal)(GameObject* mech, vector_3d& goal) = nullptr;
   // The debug dumps' files (openlist.dbg, mvchunk.dbg) written with this text, in the write folder.
   void (*writeDebugFile)(const char* name, const char* text) = nullptr;
-  // GlobalMap::getPathCost (0x006c0820, MC1-72's): what the long-range route costs from one area to another. Unset: 0.
+  // In GlobalMap::getPathCost's place (0x006c0820), for the tests' cost tables: what the long-range route costs from
+  // one area to another. Unset: GlobalMoveMap's own.
   int32_t (*globalPathCost)(int32_t fromArea, int32_t toArea) = nullptr;
   // A GroundVehicle's (class 3) +0x8d0: not 0, MoveMap::setUp leaves out the mine costs. Unset: 0.
   int32_t (*vehicleSkipsMines)(GameObject* vehicle) = nullptr;
@@ -353,7 +481,7 @@ class MoveMap {
   int32_t goalR = -1;                // +0x54 the goal cell
   int32_t goalC = -1;                // +0x58
   int32_t door = -1;                 // +0x5c the long-range map's door the goal is (setGoal(area, door))
-  int32_t doorSide = -1;             // +0x60 1: the door's area is the one asked for
+  int32_t areaSide = -1;             // +0x60 1: the door's area is the one asked for
   int32_t doorDirection = -1;        // +0x64 0 north, 1 east, 2 south, 3 west; -1 not a door
   vector_3d target{-999999.0f, -999999.0f, -999999.0f};  // +0x68
   int32_t clearCost = 1;             // +0x74 a crossable cell's cost
@@ -385,10 +513,10 @@ class MoveMap {
                 vector_3d goalPos, int32_t* weights, int32_t newClearCost, int32_t newJumpCost, int32_t offsets,
                 uint32_t moveParams);
   int32_t markGoalCells(vector_3d pos);
-  int32_t calcPath(MovePath* path, vector_3d* goalWorldPos, int32_t* goalCell);
+  int32_t calcPath(MovePath* path, vector_3d* goalWorldPos, int32_t* cellReached);
   int32_t adjacentCellOpen(int32_t row, int32_t col, int32_t dir);
   void propogateCost(int32_t row, int32_t col, int32_t cost, int32_t g);
-  int32_t calcEscapePath(MovePath* path, vector_3d* goalWorldPos, int32_t* goalCell);
+  int32_t calcEscapePath(MovePath* path, vector_3d* goalWorldPos, int32_t* cellReached);
   void writeDebug(File* file);
   void destroy();
 
@@ -400,7 +528,11 @@ extern ScenarioMap* GameMap;                         // 0x00807fd8
 extern GlobalMap* GlobalMoveMap;                     // 0x00807fdc
 extern ObjectMap* GameObjectMap;                     // 0x00807fe0
 extern MovePathManager* PathManager;                 // 0x00807fe4
-extern PriorityQueue* openList;                      // 0x00807fcc MoveMap's search (MC1-71)
+extern PriorityQueue* openList;                      // 0x00807fcc MoveMap's and GlobalMap's searches
+extern MoveMap* PathFindMap;                         // 0x007e36f0 the MoveMap the game's searches use
+extern int32_t BlockWallTiles;                       // 0x00794828 1: fillArea leaves walls out of the areas
+extern const int8_t OverlayIsDirtRoad[76];           // 0x00794f78 (on planet 1 not an area's ground)
+extern const int8_t TileIsWater[60];                 // 0x00794fc4 (read only as OverlayIsDirtRoad's run-on)
 extern GameObject* MovingObject;                     // 0x00807fc4 the unit MoveMap is finding a path for
 extern int32_t MoveChunkUnpackErr;                   // 0x00807fb8
 extern int32_t NumPathsInQueue;                      // 0x00807ff0
@@ -462,4 +594,7 @@ int32_t calcOverlayTypeFromIndex(int32_t index);
 void freeObjectList(_ObjectPosition* list);
 void DebugMoveChunk(GameObject* mover, MoveChunk* chunk1, MoveChunk* chunk2);
 int32_t isLRBlocked(MapTile* tile);
+// A movement cell's middle in world units, from its column or row (MoveMap's and GlobalMap's).
+float cellX(int32_t col);
+float cellY(int32_t row);
 int32_t cellFacing(GameObject* object);

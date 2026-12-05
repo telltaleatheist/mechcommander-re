@@ -9,7 +9,7 @@
 
 namespace {
 
-bool run_script(const char* name) {
+bool run_script(const char* name, const char* args = "") {
   probe_link();  // the probe is linked in: its code is in this binary's fingerprint
   std::string env = std::string("MCG_PROBE=") + MCG_PROBE_PATH;
 #if defined(_WIN32)
@@ -17,7 +17,8 @@ bool run_script(const char* name) {
 #else
   setenv("MCG_PROBE", MCG_PROBE_PATH, 1);
 #endif
-  std::string cmd = std::string("\"") + MCG_PYTHON + "\" -I \"" + MCG_SOURCE_DIR + "/tests/differential/" + name + "\"";
+  std::string cmd = std::string("\"") + MCG_PYTHON + "\" -I \"" + MCG_SOURCE_DIR + "/tests/differential/" + name +
+                    "\" " + args;
 #if defined(_WIN32)
   cmd = "\"" + cmd + "\"";  // cmd.exe strips one pair of quotes around the whole line
 #endif
@@ -99,6 +100,12 @@ TEST(diff_collision) { EXPECT(run_script("test_collision.py")); }
 TEST(diff_collision_all) { EXPECT(run_script("test_collision_all.py")); }
 TEST(diff_movemap) { EXPECT(run_script("test_movemap.py")); }
 TEST(diff_movemap_all) { EXPECT(run_script("test_movemap_all.py")); }
+TEST(diff_globalmap) { EXPECT(run_script("test_globalmap.py")); }
+// The 73 maps in four runs, each under the ledger's cap (test_globalmap_all.py: together, the whole sweep).
+TEST(diff_globalmap_all_1) { EXPECT(run_script("test_globalmap_all.py", "0:18")); }
+TEST(diff_globalmap_all_2) { EXPECT(run_script("test_globalmap_all.py", "18:36")); }
+TEST(diff_globalmap_all_3) { EXPECT(run_script("test_globalmap_all.py", "36:55")); }
+TEST(diff_globalmap_all_4) { EXPECT(run_script("test_globalmap_all.py", "55:73")); }
 TEST(diff_appearance) { EXPECT(run_script("test_appearance.py")); }
 TEST(diff_appearance_all) { EXPECT(run_script("test_appearance_all.py")); }
 TEST(diff_appearance_render) { EXPECT(run_script("test_appearance_render.py")); }

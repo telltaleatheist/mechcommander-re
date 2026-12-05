@@ -277,9 +277,9 @@ class Mover : public BigGameObject {
                                vector_3d& result, uint32_t params);
   // +0x280, the path to an area by GlobalMap's long-range way, comes with MC1-72.
   // +0x284: a path to a point.
-  virtual int32_t calcMovePath(MovePath* path, int32_t pathType, vector_3d start, vector_3d goal, int32_t* goalCell,
+  virtual int32_t calcMovePath(MovePath* path, int32_t pathType, vector_3d start, vector_3d goal, int32_t* cellReached,
                                uint32_t params);
-  virtual int32_t calcEscapePath(MovePath* path, vector_3d start, vector_3d goal, int32_t* goalCell,
+  virtual int32_t calcEscapePath(MovePath* path, vector_3d start, vector_3d goal, int32_t* cellReached,
                                  uint32_t params, vector_3d& escapeGoal);  // +0x288
   virtual float getFireRange(int32_t which);  // +0x2c0
   // +0x2e4 MCX.EXE 2.99.7.2601 @ 0x0065b930 ?getNumAmmoTypes@Mover@@UAEJXZ (Mover::getNumAmmoTypes)

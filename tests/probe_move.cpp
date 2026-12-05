@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <new>
 #include <string>
 #include <vector>
@@ -19,6 +20,7 @@
 #include "Object/warrior.h"
 #include "abl/ablgen.h"
 #include "ai/move.h"
+#include "gui/events.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -485,7 +487,8 @@ PROBE void probe_mv_set_globals(const int32_t* in) {
   MoveChunkUnpackErr = in[0], NumPathsInQueue = in[1], MaxMovePathSteps = in[2], PreserveMapTiles = in[3];
 }
 
-// The size probe_mv_take's assertsOut needs (a long sweep asserts hundreds of thousands of times).
+// The size probe_mv_take's assertsOut needs (a long sweep or a GlobalMap build asserts hundreds of thousands of
+// times).
 PROBE int32_t probe_mv_asserts_size() { return int32_t(asserts.size() + 1); }
 
 // What was reported since the last call (and cleared): the asserts, the dump's file and text; whether
@@ -529,7 +532,7 @@ PROBE void probe_mm_pilot_path(MechWarrior* p, MovePath* path) {
 PROBE void probe_mm_doors(int32_t n, const uint8_t* records) {
   doorBytes.assign(records, records + size_t(n) * 0x3b);
   globalMap.numDoors = n;
-  globalMap.doors = n ? doorBytes.data() : nullptr;
+  globalMap.doors = n ? reinterpret_cast<GlobalMapDoor*>(doorBytes.data()) : nullptr;
 }
 // getPathCost's calls since the last (cleared): their count back, the areas into out.
 PROBE int32_t probe_mm_cost_calls(int64_t* out, int32_t room) {
@@ -668,6 +671,169 @@ PROBE int32_t probe_mm(int32_t op, MoveMap* m, MovePath* path, const uint64_t* a
     case 16:
       m->destroy();
       return 0;
+    default:
+      return -1;
+  }
+}
+
+// ---- The long-range map (MC1-72)
+
+PROBE GlobalMap* probe_gm_new() { return new GlobalMap; }
+PROBE void probe_gm_delete(GlobalMap* g) { delete g; }
+// The map's block (the original's words).
+PROBE uint32_t probe_gm_block(GlobalMap* g) { return heapObjectAddress(systemHeap, g); }
+// PathFindMap (calcLinkCost's search).
+PROBE void probe_gm_path_find(MoveMap* pathFind) { PathFindMap = pathFind; }
+// The build's box (minTileR, maxTileR, minTileC, maxTileC), BlockWallTiles and CurPlanet into out, then set from in
+// (when given).
+PROBE void probe_gm_statics(int32_t* out, const int32_t* in) {
+  out[0] = GlobalMap::minTileR, out[1] = GlobalMap::maxTileR, out[2] = GlobalMap::minTileC;
+  out[3] = GlobalMap::maxTileC, out[4] = BlockWallTiles, out[5] = events.CurPlanet;
+  if (in == nullptr) return;
+  GlobalMap::minTileR = in[0], GlobalMap::maxTileR = in[1], GlobalMap::minTileC = in[2];
+  GlobalMap::maxTileC = in[3], BlockWallTiles = in[4], events.CurPlanet = in[5];
+}
+
+namespace {
+// A File on the port for a GlobalMap's read or write: open (or created), the map's function run, closed.
+int32_t withFile(const char* name, bool create, const std::function<int32_t(File*)>& fn) {
+  File f;
+  if ((create ? f.create(const_cast<char*>(name)) : f.open(const_cast<char*>(name))) != 0) return -1000;
+  const int32_t r = fn(&f);
+  f.close();
+  return r;
+}
+}  // namespace
+
+// GlobalMap's functions by number. a: the arguments (ints, float bits); buf: a list's or a record's bytes (in and
+// out); out: what came back besides the answer; file: a file's name.
+//  0 init(rows, cols)    1 init(File: open)  2 write(File: created) 3 init(GameMap, row, col, rows, cols)
+//  4 setTempArea         5-8 the four bridge fills (GameMap, row, col, area: NS, EW, NS rail, EW rail)
+//  9 fillArea           10 calcSectorAreas   11 calcAreas          12 calcBridges        13 beginDoorProcessing
+// 14 addDoor (8)        15 endDoorProcessing 16 numAreaDoors       17 getAreaDoors (a[1]: a heap address, or 0 buf)
+// 18 calcGlobalDoors    19 calcAreaDoors     20 calcLinkCost       21 calcDoorLinks      22 calcSectorPaths
+// 23 calcPathCostTable  24 exitDirection     25 getDoorTiles (buf, or none for a[2] 0)
+// 26 getDoorWorldPos (area, door, cell row and column or none for a[2] 0; out the vector's bits)
+// 27 setStartDoor       28 resetStartDoor    29 setGoalDoor        30 resetGoalDoor      31 calcHPrime
+// 32 calcPath(areas; buf the steps, or none for a[2] 0)          33 propogateCost
+// 34 calcPath(the two vectors; buf the steps, or none for a[6] 0) 35 getPathCost        36 openDoor
+// 37 closeDoor          38 closeArea         39 print(file, row, col, rows, cols)      40 destroy
+// 41 calcArea
+PROBE int32_t probe_gm(int32_t op, GlobalMap* g, const uint64_t* a, uint8_t* buf, uint64_t* out, const char* file) {
+  auto i = [&](int k) { return int32_t(a[k]); };
+  using Fill = int32_t (GlobalMap::*)(ScenarioMap*, int32_t, int32_t, int32_t);
+  static const Fill fills[5] = {&GlobalMap::fillNorthSouthBridgeArea, &GlobalMap::fillEastWestBridgeArea,
+                                &GlobalMap::fillNorthSouthRailroadBridgeArea,
+                                &GlobalMap::fillEastWestRailroadBridgeArea, &GlobalMap::fillArea};
+  switch (op) {
+    case 0:
+      g->init(i(0), i(1));
+      return 0;
+    case 1:
+      return withFile(file, false, [&](File* f) { return g->init(f); });
+    case 2:
+      return withFile(file, true, [&](File* f) { return g->write(f); });
+    case 3:
+      return g->init(GameMap, i(0), i(1), i(2), i(3));
+    case 4:
+      return g->setTempArea(i(0), i(1), i(2));
+    case 5:
+    case 6:
+    case 7:
+    case 8:
+    case 9:
+      return (g->*fills[op - 5])(GameMap, i(0), i(1), i(2));
+    case 10:
+      g->calcSectorAreas(GameMap, i(0), i(1));
+      return 0;
+    case 11:
+      g->calcAreas(GameMap);
+      return 0;
+    case 12:
+      g->calcBridges(GameMap);
+      return 0;
+    case 13:
+      g->beginDoorProcessing();
+      return 0;
+    case 14:
+      g->addDoor(i(0), i(1), i(2), i(3), i(4), i(5), i(6), i(7));
+      return 0;
+    case 15:
+      g->endDoorProcessing();
+      return 0;
+    case 16:
+      return g->numAreaDoors(i(0));
+    case 17:
+      g->getAreaDoors(i(0), reinterpret_cast<DoorInfo*>(i(1) ? systemHeap->at(uint32_t(a[1])) : buf));
+      return 0;
+    case 18:
+      g->calcGlobalDoors(GameMap);
+      return 0;
+    case 19:
+      g->calcAreaDoors();
+      return 0;
+    case 20:
+      return g->calcLinkCost(i(0), i(1), i(2));
+    case 21:
+      g->calcDoorLinks();
+      return 0;
+    case 22:
+      g->calcSectorPaths(GameMap, i(0), i(1));
+      return 0;
+    case 23:
+      g->calcPathCostTable();
+      return 0;
+    case 24:
+      return g->exitDirection(i(0), i(1));
+    case 25:
+      g->getDoorTiles(i(0), i(1), i(2) ? reinterpret_cast<GlobalMapDoor*>(buf) : nullptr);
+      return 0;
+    case 26: {
+      int32_t cell[2] = {i(3), i(4)};
+      const vector_3d v = g->getDoorWorldPos(i(0), i(1), i(2) ? cell : nullptr);
+      out[0] = bits(v.x), out[1] = bits(v.y), out[2] = bits(v.z);
+      return 0;
+    }
+    case 27:
+      g->setStartDoor(i(0));
+      return 0;
+    case 28:
+      g->resetStartDoor(i(0));
+      return 0;
+    case 29:
+      g->setGoalDoor(i(0));
+      return 0;
+    case 30:
+      g->resetGoalDoor(i(0));
+      return 0;
+    case 31:
+      return g->calcHPrime(i(0));
+    case 32:
+      return g->calcPath(i(0), i(1), i(2) ? reinterpret_cast<GlobalPathStep*>(buf) : nullptr);
+    case 33:
+      g->propogateCost(i(0), i(1), i(2), i(3));
+      return 0;
+    case 34:
+      return g->calcPath(vec(a), vec(a + 3), i(6) ? reinterpret_cast<GlobalPathStep*>(buf) : nullptr);
+    case 35:
+      return g->getPathCost(i(0), i(1));
+    case 36:
+      g->openDoor(i(0));
+      return 0;
+    case 37:
+      g->closeDoor(i(0));
+      return 0;
+    case 38:
+      g->closeArea(i(0));
+      return 0;
+    case 39:
+      g->print(const_cast<char*>(file), i(0), i(1), i(2), i(3));
+      return 0;
+    case 40:
+      g->destroy();
+      return 0;
+    case 41:
+      return g->calcArea(i(0), i(1));
     default:
       return -1;
   }

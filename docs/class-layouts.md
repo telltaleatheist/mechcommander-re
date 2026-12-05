@@ -124,6 +124,11 @@ offsets (`src/ai/move.h` gives every field's): the differential tests compare th
 | `MovePathManager` | 0x2a3c | `MovePathManager::operator new` (`0x006bd0e0`) | 300 requests, the queue's front +0x2a30 and end +0x2a34, the free list +0x2a38 |
 | `MoveMap` (MC1-71) | 0x88 | `MoveMap::operator new` (`0x006c0c60`); the constructor is inlined in `Scenario::init` (`0x00733125`) | the block's corner +0x00 to +0x0c, `init`'s sizes +0x10 to +0x1c, the sizes in use +0x20 to +0x2c, the nodes +0x30, start +0x34 and its cell +0x40, goal +0x48 and its cell +0x54, the door +0x5c to +0x64, target +0x68, the costs and steps +0x74 to +0x7c, `calcTime` +0x80, the weights +0x84 |
 | `MoveMapNode` (MC1-71) | 0x18 | `MoveMap::init`, `maxCellHeight` rows of `maxCellWidth` | cost, parent, flags, g, h, f |
+| `GlobalMap` (MC1-72) | 0x58 | `GlobalMap::operator new` (`0x006bd370`); the constructor is inlined in `Scenario::init` (`0x0073335b`), all 0 but `sectorDim` +0x10 (12) | start +0x00, size +0x08, `sectorDim` +0x10, sector counts +0x14, the counts +0x1c to +0x28, the area maps +0x2c (bytes) and +0x30 (words), areas +0x34, doors +0x38, the .gmm's door lists +0x3c and links +0x40, the build's door list +0x44, the cost table +0x48 and its column +0x4c, the goal's sector +0x50 |
+| `_GlobalMapArea` (MC1-72) | 0x29 (packed) | `calcAreas` (one more than `numAreas`), or the .gmm's block | its sector, its door list +0x04, type +0x08 (bridge 1 or 2), door count +0x0c (a byte), `closed` +0x19 |
+| `_GlobalMapDoor` (MC1-72) | 0x3b (packed) | `endDoorProcessing`, `numDoors` + 2 (the search's start and goal) | its vertex and cell, length +0x06, `open` +0x07, its two areas +0x0b, ways +0x13, link counts +0x15 and lists +0x17, the search's cost, parent, side, flags, g, h, f +0x1f to +0x37 |
+| `_DoorInfo`, `_DoorLink` (MC1-72) | 3, 7 (packed) | `calcAreaDoors`, `calcDoorLinks` | a door and its side; a door, its side and the cost across |
+| `_GlobalPathStep` (MC1-72) | 0x30 | the caller's, 0x50 steps | the area crossed +0x04, the door left by +0x08, the cost after +0x2c; the rest is the pilot's |
 
 ## The collision classes (MC1-73)
 

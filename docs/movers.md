@@ -197,8 +197,8 @@ when it stands on a bridge or ford overlay.
   non-weapon items' and the weapons' blocks (the ammo's are never made).
 - `setPilot` sets the sensor's range again to its own.
 - `setGroup` with a pilot clears the pilot's current tactical order.
-- `calcMovePath` type 1 writes the path's goal cell to a local, not the caller's `goalCell`; `calcEscapePath` never
-  uses its `goalCell`.
+- `calcMovePath` type 1 writes the path's goal cell to a local, not the caller's `cellReached`; `calcEscapePath` never
+  uses its `cellReached`.
 - `calcOffsetMoveGoal` tests each cell before the step after it, so its answer is one half-cell step past the first
   cell that can be crossed.
 - `calcMoveGoal`'s 0x400 point takes the ground's height at the offset itself (near the map's middle), not at the
