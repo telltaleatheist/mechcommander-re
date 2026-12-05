@@ -3594,6 +3594,7 @@ PROBE void probe_ar_eye(const uint8_t* w) {
 namespace {
 int arFatals = 0;
 char arFatalText[512];
+std::vector<std::string> arFatalTexts;  // every report's text since the last probe_ar_fatals
 UserHeap* arSystemHeap = nullptr;
 }  // namespace
 PROBE void probe_ar_fatal_hooks() {
@@ -3607,6 +3608,7 @@ PROBE void probe_ar_fatal_hooks() {
   assertHooks.showDialog = [](const char* report, uint32_t) {
     arFatals++;
     std::snprintf(arFatalText, sizeof arFatalText, "%s", report);
+    arFatalTexts.emplace_back(report);
     assertState.errorReturn = ERROR_RETURN_IGNORE;
   };
 }
@@ -3615,7 +3617,14 @@ PROBE int32_t probe_ar_fatals(char* text) {
   const int32_t n = arFatals;
   std::strcpy(text, n ? arFatalText : "");
   arFatals = 0;
+  arFatalTexts.clear();
   return n;
+}
+// Report k since the last probe_ar_fatals (its text, cut to size); its length, or -1 when there is none.
+PROBE int32_t probe_ar_fatal_report(int32_t k, char* text, int32_t size) {
+  if (k < 0 || size_t(k) >= arFatalTexts.size()) return -1;
+  std::snprintf(text, size_t(size), "%s", arFatalTexts[size_t(k)].c_str());
+  return int32_t(arFatalTexts[size_t(k)].size());
 }
 PROBE GameObject* probe_ar_object_new() { return new ArObject; }
 PROBE void probe_ar_object_delete(GameObject* o) { delete o; }

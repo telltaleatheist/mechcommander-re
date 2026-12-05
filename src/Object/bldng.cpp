@@ -475,7 +475,7 @@ Mover* makeMarine(MechWarrior* pilot, FullPathFileName& name, FitIniFile& file) 
 }
 
 // The rest (both createBuildingMarines, once placed): standing, its colors by the building's side, its part id (0xfff
-// less the marines so far), the building's side, on its side's mech list, no contact, there; the pilot's orders
+// less the marines so far), the building's side, on its side's mech list (when there is one), no contact, there; the pilot's orders
 // cleared and told to move to (0, 0, 0) now.
 void finishMarine(Mover* marine, GameObject* building, MechWarrior* pilot) {
   if (auto* actor = static_cast<ElementalActor*>(static_cast<Appearance*>(marine->getAppearance()))) {
@@ -485,7 +485,8 @@ void finishMarine(Mover* marine, GameObject* building, MechWarrior* pilot) {
   marine->field08 = 2500000;
   marine->setPartId(0xfff - NumMarines++);
   marine->setAlignment(building->getAlignment());
-  (building->getAlignment() == -1 ? clanMechList : innerSphereMechList)->addNode(marine);
+  if (ObjectQueueNode* list = building->getAlignment() == -1 ? clanMechList : innerSphereMechList)
+    list->addNode(marine);  // (none: the marine is on no list, as the original)
   marine->setPotentialContact(0);
   marine->setExists(1);
   pilot->clearAttackOrders();

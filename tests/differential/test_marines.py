@@ -14,7 +14,8 @@ marine made (its 0x8d8 bytes, inventory, control and orders, its actor with the 
 place on the object map) and its pilot (its vehicle, lobotomy, orders and move request), every pilot, the Fatal
 reports, the sides, and the heaps every 20 rounds. Marines stay where they are made: later rounds' pilots find them
 as their vehicles, and objectCache fills; the run ends at the round it runs out (the original's Fatal, "Too many
-Objects in World", then the port's "Couldnt create Marine", FIX (A)), or at its last.
+Objects in World", then the port's "Couldnt create Marine", FIX (A); that round's marines made before it compared,
+and the heaps), or at its last.
 """
 import ctypes
 import random
@@ -45,11 +46,13 @@ CFLTCVT_INIT = 0x0075f92b  # the runtime's float conversions (updateObject's spr
 NEXT_ID = fx.NEXT_ID
 PILOT_ALIGNMENT, PILOT_ALARM_FNS, NUM_ALARMS = 0x68, 0x38c, 0x11
 PILOTS = 12
+LATE = 250  # the round from which every building asks for 10 marines
 SIGNATURES = {
     'probe_mr_scenario': ([I32, ctypes.POINTER(P), I32], None), 'probe_mr_unhook': ([], None),
     'probe_mr_make': ([P], None), 'probe_mr_num_marines': ([I32, I32], I32),
     'probe_mr_seed': ([I32, ctypes.c_uint32], ctypes.c_uint32), 'probe_mr_profile_path': ([ctypes.c_char_p], None),
     'probe_mr_list': ([I32, ctypes.POINTER(P), I32], I32),
+    'probe_ar_fatal_report': ([I32, ctypes.c_char_p, I32], I32),
     'probe_art_set_next_id': ([ctypes.c_uint32], None), 'probe_art_next_id': ([], ctypes.c_uint32),
 }
 
@@ -169,6 +172,8 @@ class Marines(Elementals):
         b = rng.choice(live)
         kind = self.kind[b]
         wanted = rng.choice((0, 1, 1, 2, 3, 5, 10, -1))
+        if r >= LATE:
+            wanted = 10  # (objectCache nearly full: a round's marines made before it runs out, compared)
         self.type_field(b, 'marines', wanted)
         count = self.draw_mission(rng, what)
         seed, next_id = rng.randrange(1 << 32), rng.randrange(1 << 20)
@@ -180,22 +185,28 @@ class Marines(Elementals):
         what = f'{what}: {fx.NAMES[kind]} {b:#x} ({wanted} marines, {count} pilots)'
         try:
             self.call(tb.MARINES[kind], ecx=b)
+            ended = False
         except GameEnded:
-            # A Fatal ends the original's game there (objectCache full: "Couldnt create Marine"); the port reports
-            # the same and stops making marines (FIX (A)). The original's call never ended: nothing more compares.
-            p.probe_mr_make(self.o2p[b])
-            # The port's goes on to its own "Couldnt create Marine" (-1) after objectCache's (0xeeeffeee); the
-            # probe keeps the last report's text.
-            text = ctypes.create_string_buffer(512)
-            n = p.probe_ar_fatals(text)
-            last = text.value.decode('latin-1')
-            orig, self.orig_fatals = [u32(f) for f in self.orig_fatals], []
-            if orig != [0xeeeffeee] or n != 2 or 'FFFFFFFF' not in last or 'Couldnt create Marine' not in last:
-                raise Fail(f'{what}: Fatal reports: original {[hex(f) for f in orig]}, port {n}, the last {last!r}')
-            self.counts[f'objectCache full at round {r}: Fatal on both sides'] = 1
-            return False
+            ended = True
         p.probe_mr_make(self.o2p[b])
-        self.compare_fatals(what)
+        if ended:
+            # objectCache full: the original's operator new reports "Too many Objects in World" (0xeeeffeee) and its
+            # game ends there, inside createObject for the next marine; the port's returns, so its createObject
+            # answers none and it reports "Couldnt create Marine" and stops (FIX (A)). The marines made before it
+            # are whole on both sides and compared below; then the run ends (the original's call never returned).
+            orig, self.orig_fatals = [u32(f) for f in self.orig_fatals], []
+            reports = []
+            text = ctypes.create_string_buffer(512)
+            while p.probe_ar_fatal_report(len(reports), text, 512) >= 0:
+                reports.append(text.value.decode('latin-1'))
+            p.probe_ar_fatals(text)
+            if (orig != [0xeeeffeee] or len(reports) != 2 or 'EEEFFEEE' not in reports[0]
+                    or 'Too many Objects in World' not in reports[0] or 'FFFFFFFF' not in reports[1]
+                    or 'Couldnt create Marine' not in reports[1]):
+                raise Fail(f'{what}: Fatal reports: original {[hex(f) for f in orig]}, port {reports!r}')
+            self.counts[f'objectCache full at round {r}: Fatal on both sides'] = 1
+        else:
+            self.compare_fatals(what)
         self.check(f'{what}: NumMarines', s32(o.r32(NUM_MARINES)), p.probe_mr_num_marines(0, 0))
         self.check(f'{what}: the random seed', o.r32(RAND_SEED), p.probe_mr_seed(0, 0))
         self.check(f'{what}: NextIdNumber', o.r32(NEXT_ID), p.probe_art_next_id())
@@ -217,7 +228,9 @@ class Marines(Elementals):
         key = f'{fx.NAMES[kind]} marines made {min(made, 3)}{"+" if made > 3 else ""}'
         self.counts[key] = self.counts.get(key, 0) + 1
         self.counts['marines'] = self.counts.get('marines', 0) + made
-        return True
+        if ended:
+            self.counts['marines made in the last round'] = made
+        return not ended
 
     def add_marine(self, a, c, what):
         """A marine made on both sides: paired, its parts known (its pilot, its place's record on the object
@@ -271,8 +284,7 @@ def main():
             if r % 20 == 19:
                 t.compare_sides(f'after round {r}')
                 t.compare_heaps(f'after round {r}')
-        else:
-            t.compare_heaps('the end')
+        t.compare_heaps('the end')
         p.probe_mr_unhook()
         p.probe_el_unhook()
         p.probe_bd_unhook()

@@ -16,10 +16,14 @@
 #include "Object/cmponent.h"
 #include "Object/contact.h"
 #include "Object/control.h"
+#include "Object/bldng.h"
 #include "Object/elemntl.h"
+#include "Object/gvehicl.h"
 #include "Object/gameobj.h"
 #include "Object/mover.h"
+#include "Object/objque.h"
 #include "Object/objtype.h"
+#include "Object/warrior.h"
 #include "Object/wchunk.h"
 #include "check.h"
 #include "gui/events.h"
@@ -362,4 +366,33 @@ TEST(elementals_combat_value_past_the_speed_table) {
   e->maxMoveSpeed = 999.0f;  // (the last row: 4)
   EXPECT(e->calcCV(1) == 43);
   deleteElemental(e);
+}
+
+// A marine finished (finishMarine, both createBuildingMarines) with no mech list for its side: the original tests the
+// list before its addNode and leaves the marine off it; nothing is written through 0.
+TEST(elementals_marine_with_no_mech_list) {
+  World world;
+  ObjectQueueNode* savedLists[2] = {clanMechList, innerSphereMechList};
+  clanMechList = innerSphereMechList = nullptr;
+  const int32_t savedMarines = NumMarines;
+  NumMarines = 0;
+  ElementalType type;
+  for (int32_t side : {-1, 1}) {
+    Elemental* building = newElemental();  // (only its side is read)
+    building->alignment = side;
+    Elemental* marine = newElemental();
+    marine->objectType = &type;
+    MechWarrior* pilot = ::new MechWarrior;
+    pilot->init();
+    finishMarine(marine, building, pilot);
+    EXPECT(marine->getAlignment() == side);
+    EXPECT(marine->partId == (side == -1 ? 0xfff : 0xffe));
+    pilot->~MechWarrior();
+    ::operator delete(static_cast<void*>(pilot));
+    deleteElemental(marine);
+    deleteElemental(building);
+  }
+  EXPECT(NumMarines == 2);
+  NumMarines = savedMarines;
+  clanMechList = savedLists[0], innerSphereMechList = savedLists[1];
 }
