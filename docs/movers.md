@@ -165,7 +165,14 @@ cell can be crossed, or the start's distance is reached, and answers that point 
   It sets `DebugMovePathType` to the type, calls `MoveMap::calcPath`, then clears `JumpOnBlocked`.
 - `calcEscapePath` (0x00689360): the same block with `FindingEscapePath` set, `MoveMap::calcEscapePath`;
   `escapeGoal` is where the way out leads, -999999 each until one is found.
-- The path to an area by `GlobalMap`'s long way (vtable +0x280) comes with MC1-72's `GlobalMap`.
+- `calcMovePath`'s door overload (0x0068b110, vtable +0x280, MC1-101): a long route's step, from `start` across
+  `area`'s sector of the long-range map to its `door`. Fatal with no `PathFindMap`. The sector's corner comes from
+  the area's record (`sectorRow`, `sectorCol` times `sectorDim`), read before the path is cleared; the speed and cost
+  checks are the other overload's (0 for no path). `MoveMap::setUp`'s door overload sets the block up over the
+  sector with the door's cells as the goal (toward `wayPoint`, the route's end); -1 from it (no goal cell) clears
+  `JumpOnBlocked` and answers -999. Else `MoveMap::calcPath` writes the path, the goal and the cell reached. Only
+  `Mover` has it: the mech and the vehicle use it as is. The pilot's `calcMovePath` calls it for each step of a
+  route but the last.
 
 ## Path locks
 
@@ -229,6 +236,8 @@ Each is listed in `docs/fixes.md` and tested in `tests/test_mover_bounds.cpp` un
 - `getAmmoType`, `getAmmoTypeTotal`, `getAmmoTypeStart`: an index outside the table answers 0.
 - No team (`setTeam`, `lineOfSight`), no pilot (`setPilot`, `isWithdrawing`), no home team (`disable`: an enemy), no
   interface name (`getVitalInfo`), no type (`setPosition`): nothing read through 0.
+- `calcMovePath`'s door overload: no long-range map (only in tests): no path (0); an area outside its list is in
+  sector 0, 0 (the original read through 0, or past the list).
 - `getAdjacentCellPathLocked` and `bounceToAdjCell`: a movement cell or direction outside `adjCellTable`'s 9 by 8
   answers not locked (-1 for the bounce). No place on the map (`objPosition` 0): `updateHustleTime` and
   `bounceToAdjCell` do nothing.
@@ -249,10 +258,11 @@ Each is listed in `docs/fixes.md` and tested in `tests/test_mover_bounds.cpp` un
   beside the heap (trackers, commanders, groups), each whole block (the heap hands out a larger block when the rest
   is too small to split, and its slack holds what each side left there), and the sort lists' entries.
 - `tests/differential/test_mover_paths.py` (`diff_mover_paths`): 200 worlds on Achilles, built on `test_mover.py`'s,
-  with a `MoveMap` at `PathFindMap` and a long-range map stand-in (its areas and sector size) on both sides, and the
+  with a `MoveMap` at `PathFindMap` and the mission's long-range map (its `.gmm`) on both sides, and the
   object map. Each world's movers get paths, pilots and goals, then 60 random calls: the path locks (every radius,
   the Fatal), the range locks, the hustle time, bounces, fire ranges, both move goals, `calcMovePath` (types 0 to 2)
-  and `calcEscapePath`. It compares the answers, the goal cells and escape goals, the map's cells, `goalMap`, the
+  and `calcEscapePath`, and the door overload (slot +0x280) on its own: a real area with doors, one of them, a
+  start in the area's sector. It compares the answers, the goal cells and escape goals, the map's cells, `goalMap`, the
   pathfinder's globals and tables, `getPathCost`'s calls, and the heaps. Not every search finds a way (a mover with
   no speed, a goal it can't reach); about one path in eight and one escape in six do.
 - `tests/test_mover_bounds.cpp`: the guards above.

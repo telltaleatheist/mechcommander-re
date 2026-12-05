@@ -98,26 +98,12 @@ int32_t multiplayer = 0, server = 0;
 // MPlayer's mover tables as the original lays them out, a pointer each from its +0x64: the roster's (+0x64, by
 // index) and the commanders' (+0xc4, 12 each) overlap, as in the original's memory (the test's fake MPlayer).
 std::vector<Mover*> mplayerSlots;
-// The long-range map's stand-ins (MC1-72's): the route calcPath answers (its steps, then -1 or the count), each
-// area's closed flag and type, each door's open flag, the door cell's world point; the vehicle's long-way path.
-std::vector<GlobalPathStep> route;
-int32_t routeAnswer = 0;
-std::vector<int32_t> areaClosedTable, areaTypeTable, doorOpenTable;
-vector_3d doorPoint{};
-int32_t stepPathAnswer = 0;
-vector_3d stepPathGoal{};
-int32_t stepPathCell[2] = {};
-
 TacticalOrder* order(MechWarrior* p, uint64_t k) {
   TacticalOrder* orders[5] = {&p->tacOrder[0], &p->tacOrder[1], &p->tacOrder[2], &p->lastTacOrder, &p->curTacOrder};
   return orders[k];
 }
 
 Mover* slotAt(int64_t k) { return k >= 0 && uint64_t(k) < mplayerSlots.size() ? mplayerSlots[size_t(k)] : nullptr; }
-
-int32_t tableAt(const std::vector<int32_t>& t, int32_t i) {
-  return i >= 0 && size_t(i) < t.size() ? t[size_t(i)] : 0;
-}
 
 }  // namespace
 
@@ -326,8 +312,7 @@ PROBE SortList* probe_mw_sort_list() { return MechWarrior::sortList; }
 PROBE void probe_mw_set_sort_list(SortList* s) { MechWarrior::sortList = s; }
 
 // ---- The hooks, logged in probe_gameobj's log: 29 orderPowerUp (pilot), 31 TacticalOrder::execute (pilot, the
-// order's code), 57 Mover::addRadioChunk (vehicle, message), 58 calcPath (start, goal), 59 getDoorWorldPos (row,
-// col), 60 the vehicle's long-way path (vehicle, path, area, door, params).
+// order's code), 57 Mover::addRadioChunk (vehicle, message).
 PROBE void probe_mw_hooks() {
   WarriorHooks& h = warriorHooks;
   h = WarriorHooks{};
@@ -341,50 +326,16 @@ PROBE void probe_mw_hooks() {
   h.rosterMover = [](int32_t i) { return slotAt(int64_t(i)); };
   h.commanderMover = [](int32_t c, int32_t i) { return slotAt((0xc4 - 0x64) / 4 + int64_t(c) * 12 + i); };
   h.addRadioChunk = [](Mover* v, int32_t message) { log({57, w(v), uint32_t(message)}); };
-  h.globalCalcPath = [](int32_t start, int32_t goal, GlobalPathStep* path) -> int32_t {
-    log({58, uint32_t(start), uint32_t(goal)});
-    if (routeAnswer > 0) std::memcpy(path, route.data(), route.size() * sizeof(GlobalPathStep));
-    return routeAnswer;
-  };
-  h.globalDoorWorldPos = [](int32_t row, int32_t col, int32_t*) -> vector_3d {
-    log({59, uint32_t(row), uint32_t(col)});
-    return doorPoint;
-  };
-  h.areaClosed = [](int32_t area) { return tableAt(areaClosedTable, area); };
-  h.areaType = [](int32_t area) { return tableAt(areaTypeTable, area); };
-  h.doorOpen = [](int32_t door) { return tableAt(doorOpenTable, door); };
-  h.calcGlobalStepPath = [](Mover* vehicle, MovePath* path, vector_3d, int32_t area, int32_t door, vector_3d,
-                            vector_3d* goal, int32_t* cellReached, uint32_t params) -> int32_t {
-    log({60, w(vehicle), w(path), uint32_t(area), uint32_t(door), params});
-    if (goal) *goal = stepPathGoal;
-    if (cellReached) cellReached[0] = stepPathCell[0], cellReached[1] = stepPathCell[1];
-    return stepPathAnswer;
-  };
 }
 PROBE void probe_mw_unhook() {
   warriorHooks = WarriorHooks{};
-  route.clear(), routeAnswer = 0, executeMessage = -1, multiplayer = server = 0;
+  executeMessage = -1, multiplayer = server = 0;
   mplayerSlots.clear();
-  areaClosedTable.clear(), areaTypeTable.clear(), doorOpenTable.clear();
 }
 // The hooks' answers: execute's radio message, the network game's flags, MPlayer's mover slots from its +0x64.
 PROBE void probe_mw_answers(int32_t message, int32_t isMultiplayer, int32_t isServer, Mover* const* slots, int32_t n) {
   executeMessage = message, multiplayer = isMultiplayer, server = isServer;
   mplayerSlots.assign(slots, slots + n);
-}
-// calcPath's answer: n steps of 0x30 bytes in the original's layout (no pointers), then the answer.
-PROBE void probe_mw_route(const uint8_t* steps, int32_t n, int32_t answer) {
-  route.assign(size_t(n > 0 ? n : 0), GlobalPathStep{});
-  for (int32_t i = 0; i < n; ++i) std::memcpy(&route[size_t(i)], steps + 0x30 * i, 0x30);
-  routeAnswer = answer;
-}
-PROBE void probe_mw_areas(const int32_t* closed, const int32_t* type, int32_t n) {
-  areaClosedTable.assign(closed, closed + n), areaTypeTable.assign(type, type + n);
-}
-PROBE void probe_mw_doors(const int32_t* open, int32_t n) { doorOpenTable.assign(open, open + n); }
-PROBE void probe_mw_door_point(float x, float y, float z) { doorPoint = {x, y, z}; }
-PROBE void probe_mw_step_path(int32_t answer, float x, float y, float z, int32_t row, int32_t col) {
-  stepPathAnswer = answer, stepPathGoal = {x, y, z}, stepPathCell[0] = row, stepPathCell[1] = col;
 }
 // A plain block of systemHeap's (a path, a name), or a request in PathManager's pool (the manager's block plus its
 // record's 0x24 bytes): its 32-bit address. 0 for none.

@@ -233,7 +233,9 @@ doors after it cost. Its length goes into the cost table as well. `calcPath(vect
 positions' areas and searches between them.
 
 `openDoor`, `closeDoor` and `closeArea` are how gates and destroyed bridges change the routes. `closeArea` also
-clears the area's row and column in the cost table.
+clears the area's row and column in the cost table. A falling bridge calls `closeArea` directly (`docs/bridges.md`);
+the pilots call `calcPath` and `getDoorWorldPos`, and each step's path is the unit's `Mover::calcMovePath` door
+overload (`docs/pilots.md`, `docs/movers.md`).
 
 `print` (never called; preserved) draws the area map as text. `setTempArea` and `calcSectorPaths` (empty) are never
 called; preserved.

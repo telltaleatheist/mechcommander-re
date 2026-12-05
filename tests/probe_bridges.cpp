@@ -42,7 +42,6 @@ float fl(uint64_t w) {
   return f;
 }
 
-std::vector<uint64_t> mtLog;
 
 }  // namespace
 
@@ -172,20 +171,3 @@ PROBE void probe_mt_set_globals(const uint32_t* in) {
   Terrain::forceRedraw = int32_t(in[9]);
 }
 
-// GlobalMap::closeArea logged as test_bridges.py's stand-in logs it: 50 (the map, the area).
-PROBE void probe_mt_hooks() {
-  mtLog.clear();
-  miscTerrainHooks.closeArea = [](GlobalMap* map, int32_t area) {
-    mtLog.push_back(2);
-    mtLog.push_back(reinterpret_cast<uint64_t>(map) != 0 ? 1 : 0);
-    mtLog.push_back(uint32_t(area));
-  };
-}
-PROBE void probe_mt_unhook() { miscTerrainHooks = MiscTerrainHooks{}; }
-// The log since last read: each entry its length, then its words (50's map: 1 for one). Returns the words.
-PROBE int32_t probe_mt_log(uint64_t* out, int32_t n) {
-  const int32_t size = int32_t(mtLog.size());
-  for (int32_t k = 0; k < size && k < n; k++) out[k] = mtLog[size_t(k)];
-  mtLog.clear();
-  return size;
-}

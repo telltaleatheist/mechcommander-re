@@ -682,6 +682,27 @@ PROBE GlobalMap* probe_gm_new() { return new GlobalMap; }
 PROBE void probe_gm_delete(GlobalMap* g) { delete g; }
 // The map's block (the original's words).
 PROBE uint32_t probe_gm_block(GlobalMap* g) { return heapObjectAddress(systemHeap, g); }
+// GlobalMoveMap: a map probe_gm_new made (the pilots' and bridges' tests), or none.
+PROBE void probe_gm_global(GlobalMap* g) { GlobalMoveMap = g; }
+// A map whose block the test wrote in the original's layout (the bridges' test's made-up map): its fields read
+// from the block, its lists systemHeap's blocks by their 32-bit addresses (0 none).
+PROBE void probe_gm_load(GlobalMap* g) {
+  const uint8_t* b = systemHeap->at(heapObjectAddress(systemHeap, g));
+  auto w = [&](int off) {
+    int32_t v;
+    std::memcpy(&v, b + off, 4);
+    return v;
+  };
+  auto at = [&](int off) -> void* { return w(off) ? systemHeap->at(uint32_t(w(off))) : nullptr; };
+  g->startRow = w(0x00), g->startCol = w(0x04), g->height = w(0x08), g->width = w(0x0c);
+  g->sectorDim = w(0x10), g->sectorHeight = w(0x14), g->sectorWidth = w(0x18), g->numAreas = w(0x1c);
+  g->numDoors = w(0x20), g->numDoorInfos = w(0x24), g->numDoorLinks = w(0x28);
+  g->areaMapSmall = static_cast<uint8_t*>(at(0x2c)), g->areaMap = static_cast<int16_t*>(at(0x30));
+  g->areas = static_cast<GlobalMapArea*>(at(0x34)), g->doors = static_cast<GlobalMapDoor*>(at(0x38));
+  g->doorInfos = static_cast<DoorInfo*>(at(0x3c)), g->doorLinks = static_cast<DoorLink*>(at(0x40));
+  g->doorBuildList = static_cast<GlobalMapDoor*>(at(0x44)), g->pathCostTable = static_cast<uint8_t*>(at(0x48));
+  g->costTableCol = w(0x4c), g->goalSectorRow = w(0x50), g->goalSectorCol = w(0x54);
+}
 // PathFindMap (calcLinkCost's search).
 PROBE void probe_gm_path_find(MoveMap* pathFind) { PathFindMap = pathFind; }
 // The build's box (minTileR, maxTileR, minTileC, maxTileC), BlockWallTiles and CurPlanet into out, then set from in

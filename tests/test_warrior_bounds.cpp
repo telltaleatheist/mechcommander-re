@@ -339,9 +339,6 @@ TEST(warrior_calc_path_team_outside_the_table) {
   Pilot p;
   Unit u(p.w, 5, 2);
   for (int32_t i = 0; i < 3; i++) LongRangeMovementEnabled[i] = 1;
-  static int32_t routes = 0;
-  routes = 0;
-  warriorHooks.globalCalcPath = [](int32_t, int32_t, GlobalPathStep*) { return ++routes, 0; };
   Team team;
   for (int32_t id : {-1, 3, 5, 1000, -1000, 99}) {
     team.id = id;
@@ -351,29 +348,27 @@ TEST(warrior_calc_path_team_outside_the_table) {
     p.w->moveOrders.goalPoint = World::at(15, 17);
     p.w->moveOrders.routeKind = 0;
     EXPECT(p.w->calcMovePath(0, 0x20, 0) == -13);
+    EXPECT(p.w->moveOrders.routeKind != 2);
   }
-  EXPECT(routes == 0);
   p.w->team = nullptr;
 }
 
 // A long route whose step is outside the list (routeStep past 0x50, or under 0): the original read the step and
-// the one before past the list (from 100 on: past the pilot). The port's reads them as zeros: no door, no area.
+// the one before past the list (from 100 on: past the pilot). The port's reads them as zeros: area 0, door 0 (open
+// here, so the unit's long-way path is asked for: none, the unit has no speed) and cell 0, 0.
 TEST(warrior_calc_path_step_outside_the_route) {
   World world;
   Pilot p;
   Unit u(p.w, 5, 2);
-  static std::vector<int32_t> asked;
-  asked.clear();
-  warriorHooks.doorOpen = [](int32_t door) { return asked.push_back(door), 1; };
-  warriorHooks.globalDoorWorldPos = [](int32_t, int32_t, int32_t* cell) {
-    asked.push_back(cell ? cell[0] : -7);
-    return vector_3d{0.0f, 0.0f, 0.0f};
-  };
-  warriorHooks.calcGlobalStepPath = [](Mover*, MovePath*, vector_3d, int32_t area, int32_t door, vector_3d,
-                                       vector_3d*, int32_t* cell, uint32_t) {
-    asked.push_back(area), asked.push_back(door), asked.push_back(cell ? cell[0] : -7);
-    return 0;
-  };
+  GlobalMapArea area{};
+  GlobalMapDoor door{};
+  door.open = 1;
+  GlobalMap g;
+  g.height = g.width = World::N, g.sectorDim = 10;
+  g.numAreas = 1, g.areas = &area, g.numDoors = 1, g.doors = &door;
+  GlobalMoveMap = &g;
+  MoveMap findMap;
+  PathFindMap = &findMap;
   for (int32_t cur : {0x4f, 99, 110, -6}) {
     p.w->moveOrders.goalKind = 0;
     p.w->moveOrders.goalPoint = World::at(15, 17);
@@ -381,34 +376,39 @@ TEST(warrior_calc_path_step_outside_the_route) {
     p.w->moveOrders.routeStep = int8_t(cur);
     p.w->moveOrders.numRouteSteps = 120;
     p.w->moveOrders.route[0x4f] = GlobalPathStep{};
-    asked.clear();
     EXPECT(p.w->calcMovePath(0, 0, 0) == -8);
     EXPECT(p.w->moveOrders.routeStep == int8_t(cur));
-    EXPECT(asked.size() == 5);
-    for (int32_t a : asked) EXPECT(a == 0);
   }
+  PathFindMap = nullptr, GlobalMoveMap = nullptr;
 }
 
 // A blown-bridge look at a unit off the long-range map (area -1) and along a route past the list: the original read
 // the area record before the table, and the route's steps past the list (from routeStep on, to the count). The
-// port's takes no area as open and stops at the list's end.
+// port's takes no area as open and stops at the list's end. An area outside the map's list reads as zeros (type 0:
+// the look ends).
 TEST(warrior_blown_bridge_outside_the_tables) {
   World world;
   Pilot p;
   Unit u(p.w, 5, 2);
   p.walk(4);
   world.map->map[5 * World::N + 2].word1 = 37;  // (a bridge overlay under the unit)
-  static std::vector<int32_t> closedAsked;
-  static int32_t types = 0;
-  closedAsked.clear(), types = 0;
-  warriorHooks.areaClosed = [](int32_t area) { return closedAsked.push_back(area), 0; };
-  warriorHooks.areaType = [](int32_t) { return ++types, 1; };
+  GlobalMapArea bridges[2]{};
+  bridges[0].type = 1, bridges[1].type = 2;
+  GlobalMap g;
+  g.height = g.width = World::N;
+  g.numAreas = 2, g.areas = bridges;
+  GlobalMoveMap = &g;
   p.w->moveOrders.routeKind = 2;
   p.w->moveOrders.routeStep = 0x4d;
   p.w->moveOrders.numRouteSteps = 120;
+  for (int32_t i = 0x4d; i < 0x50; i++) p.w->moveOrders.route[i].area = i & 1;
   EXPECT(p.w->movingOverBlownBridge() == 0);
-  for (int32_t a : closedAsked) EXPECT(a >= 0);
-  EXPECT(types == 3);
+  bridges[1].closed = 1;
+  EXPECT(p.w->movingOverBlownBridge() == 1);
+  p.w->moveOrders.route[0x4d].area = 0;
+  p.w->moveOrders.route[0x4e].area = 2;  // (past the map's two: type 0, the look ends before 0x4f's closed one)
+  EXPECT(p.w->movingOverBlownBridge() == 0);
+  GlobalMoveMap = nullptr;
 }
 
 // The pilots' list with no room for it: the original's Fatal returned and it cleared count entries at address 0.

@@ -4,16 +4,6 @@
 #include "Object/gameobj.h"
 #include "Object/objtype.h"
 
-class GlobalMap;
-
-// What a bridge's fall reaches that is still to come: a hook until then. Unset, nothing happens.
-struct MiscTerrainHooks {
-  // GlobalMap::closeArea (0x006c08c0, Move.cpp): the long-range map's area under a fallen bridge closed, its doors
-  // with it (the movers' story).
-  void (*closeArea)(GlobalMap* map, int32_t area) = nullptr;
-};
-extern MiscTerrainHooks miscTerrainHooks;
-
 // clearLineOfFire's saved bits (bridge.cpp's own, beside GameObject's objCellArray).
 extern int32_t cellArray[9];  // 0x007dd024
 

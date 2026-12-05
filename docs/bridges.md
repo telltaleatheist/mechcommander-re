@@ -6,9 +6,8 @@ cells of its map tile open (a wall or forest) or close (a bridge). The original'
 ported in MC1-79 to `src/Object/bridge.cpp`. They are made by the object block manager from the map's `<map>.bdg`
 records (`docs/objects.md`, "The object blocks").
 
-**Stood in for until the movers are ported:** `GlobalMap::closeArea` (Move.cpp), which a falling bridge calls to
-close its tile's long-range area for path finding, is `miscTerrainHooks.closeArea` (`bridge.h`), unset: no area is
-closed, the bridge's cells are still closed.
+A falling bridge closes its tile's long-range area for path finding by calling `GlobalMap::closeArea` (`0x006c08c0`,
+`docs/pathfinding.md`) on `GlobalMoveMap` directly (MC1-101; a hook stood in for it before).
 
 ## The objects
 
@@ -103,4 +102,7 @@ When its vertex is on screen and revealed:
 `tests/differential/test_bridges.py` runs the walls against the original x86 on test_terrobjs.py's world: every
 function with the fields drawn at random, fires reaching and burning them, render passes (the draw list compared),
 a bridge falling on a tile of no area (Fatal on both sides). After each step: the walls' bytes in the original's
-layout, the fires', the map's cells, each wall's overlay tile, `cellArray`, `forceRedraw` and the closeArea log.
+layout, the fires', the map's cells, each wall's overlay tile, `cellArray`, `forceRedraw` and the long-range map's
+areas, doors and cost table. The long-range map is made up in `systemHeap` on both sides, its area map bytes (255
+areas) for the first half of the rounds and shorts (400) for the second; a fallen bridge's area is closed by the real
+`closeArea` on each, and the run fails unless an area past 255 was closed (the shorts read whole).

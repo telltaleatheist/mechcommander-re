@@ -58,18 +58,18 @@ The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
 Mover's and the contact code's calls into the pilot (`clearCurTacOrder`, `handleAlarm`, `getLastTarget`, the sensor
 skill, `radioMessage`) now go straight to the port.
 
-### Swapped by MC1-72
+### The long-range map
 
-The long-range map (`GlobalMap`, MC1-72) isn't merged yet, so `calcMovePath` reaches it through `warriorHooks`. MC1-72
-replaces each with the direct call:
+`calcMovePath` and `movingOverBlownBridge` call the long-range map (`GlobalMap`, `docs/pathfinding.md`) on
+`GlobalMoveMap` directly (MC1-101; hooks stood in for it until MC1-72 was merged):
 
-| Hook | The original's |
+| Call | The original's |
 |---|---|
-| `globalCalcPath` | `GlobalMap::calcPath(startArea, goalArea, path)` `0x006bfef0` on `GlobalMoveMap` |
-| `globalDoorWorldPos` | `GlobalMap::getDoorWorldPos(row, col, cell)` `0x006bf830` (the pilot passes -1, -1) |
-| `areaClosed`, `areaType` | the area table, `GlobalMoveMap` +0x34: an area's closed flag (+0x19) and type (+0x08) |
-| `doorOpen` | the door table, `GlobalMoveMap` +0x38: a door's open flag (+0x07) |
-| `calcGlobalStepPath` | the unit's vtable +0x280 (`Mover`'s `0x0068b110`; the mech's and vehicle's own after MC1-72) |
+| the route | `GlobalMap::calcPath(startArea, goalArea, path)` `0x006bfef0` |
+| a step's start | `GlobalMap::getDoorWorldPos(row, col, cell)` `0x006bf830` (the pilot passes -1, -1: the cell's position) |
+| an area closed, its type | the area table, `GlobalMoveMap` +0x34: an area's closed flag (+0x19) and type (+0x08) |
+| a door open | the door table, `GlobalMoveMap` +0x38: a door's open flag (+0x07) |
+| a step's path | the unit's vtable +0x280, `Mover::calcMovePath`'s door overload `0x0068b110` (`docs/movers.md`); neither the mech nor the vehicle overrides it |
 
 ## calcMovePath
 
@@ -247,7 +247,9 @@ Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` 
 - `tests/differential/test_mover.py` and `test_mover_paths.py`: the units' pilots are real `MechWarrior`s, made and
   init'd on both sides and compared field by field. `test_mover_paths` steps through `calcMovePath` (every answer
   but -3 reached), every other ported pilot function and the manager, in worlds with a MoveMap and the long-range
-  map stood in for (`tests/differential/warrior.py`, `tests/probe_warrior.cpp`).
+  mission's own long-range map read from its `.gmm` on both sides, its areas closed and doors opened at random;
+  a route's next steps are walked at once after a fresh one (`tests/differential/warrior.py`,
+  `tests/probe_warrior.cpp`).
 - `tests/differential/test_move.py` and `test_movemap.py`: the path manager with real pilots. `diff_move`'s units are
   stand-ins with no vehicle, so its pilots never reach `calcMovePath` (the original's is stubbed to fail if they do);
   `diff_mover_paths` covers it.

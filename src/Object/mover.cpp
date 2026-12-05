@@ -1184,6 +1184,43 @@ int32_t Mover::calcMovePath(MovePath* path, int32_t pathType, vector_3d start, v
   return result;
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x0068b110 ?calcMovePath@Mover@@UAEJPAVMovePath@@Vvector_3d@@JJ1PAV3@PAJK@Z (Mover::calcMovePath)
+// A long route's step: a path from start across area's sector of the long-range map to its door (the door's cells
+// toward wayPoint the goal), on PathFindMap. 0 when it can't move, -999 when setUp finds no goal cell.
+int32_t Mover::calcMovePath(MovePath* path, vector_3d start, int32_t area, int32_t door, vector_3d wayPoint,
+                            vector_3d* goal, int32_t* cellReached, uint32_t params) {
+  if (PathFindMap == nullptr) Fatal(0, " No PathFindMap in Mover::calcMovePath ", nullptr);
+  // FIX (A): no long-range map (only in tests): no path. An area outside its list is in sector 0, 0 (the original
+  // read through 0, or past the list).
+  if (GlobalMoveMap == nullptr) {
+    path->clear();
+    return 0;
+  }
+  const GlobalMap* g = GlobalMoveMap;
+  const bool listed = g->areas != nullptr && area >= 0 && area < g->numAreas;
+  const int32_t ulRow = listed ? g->areas[area].sectorRow * g->sectorDim : 0;
+  const int32_t ulCol = listed ? g->areas[area].sectorCol * g->sectorDim : 0;
+  path->clear();
+  if (!(maxMoveSpeed < 0.0f || maxMoveSpeed > 0.0f)) return 0;
+  const int32_t clearCost = clearCellCost(maxMoveSpeed);
+  if (clearCost <= 0) return 0;
+  int32_t jumpCost = 0, offsets = 8;
+  pathJump(this, jumpCost, offsets);
+  int32_t row = 0, col = 0, cellRow = 0, cellCol = 0;
+  GameMap->worldToMapPos(start, row, col, cellRow, cellCol);
+  const int32_t side = g->sectorDim;
+  if (PathFindMap->setUp(GameMap, ulRow, ulCol, side, side, &start, (row - ulRow) * 3 + cellRow,
+                         (col - ulCol) * 3 + cellCol, area, door, wayPoint,
+                         OverlayWeightTable + overlayWeightClass * 0x2a3, clearCost, jumpCost, offsets,
+                         params) == -1) {
+    JumpOnBlocked = 0;
+    return -999;
+  }
+  const int32_t result = PathFindMap->calcPath(path, goal, cellReached);
+  JumpOnBlocked = 0;
+  return result;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x00689360 ?calcEscapePath@Mover@@UAEJPAVMovePath@@Vvector_3d@@1PAJKAAV2@@Z
 // (Mover::calcEscapePath)
 // A way out of where it's stuck, inside the tiles SimpleMovePathRange each way from start's: escapeGoal is where it leads (-999999 each

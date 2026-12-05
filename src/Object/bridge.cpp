@@ -28,7 +28,6 @@
 #include "crt/ftol.h"
 #include "gui/asystem.h"
 
-MiscTerrainHooks miscTerrainHooks;
 int32_t cellArray[9];
 
 namespace {
@@ -389,8 +388,8 @@ void MiscTerrainObject::setDamage(float newDamage) {
       const int32_t area = GlobalMoveMap != nullptr ? GlobalMoveMap->calcArea(tileRow, tileCol) : 0;
       if (area <= -1) {
         Fatal(0, "Bad Global Area to close");
-      } else if (GlobalMoveMap != nullptr && miscTerrainHooks.closeArea != nullptr) {
-        miscTerrainHooks.closeArea(GlobalMoveMap, area);
+      } else if (GlobalMoveMap != nullptr) {
+        GlobalMoveMap->closeArea(area);  // 0x006c08c0
       }
       setCells(cell, 0);
       return;

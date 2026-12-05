@@ -268,6 +268,36 @@ TEST(mover_bounce_without_a_place) {
   deleteMover(m);
 }
 
+// A long route's step (calcMovePath's door overload, the unit's +0x280) with no long-range map, or an area outside
+// its list: the original read the area's record through address 0, or past the list. The port's clears the path and
+// answers 0 with no map, and takes an area outside the list as in sector 0, 0 (here the unit has no speed: 0).
+TEST(mover_route_step_area_outside_the_map) {
+  MapWorld world;
+  Mover* m = newMover();
+  MoveMap findMap;
+  MoveMap* savedFind = PathFindMap;
+  GlobalMap* savedGlobal = GlobalMoveMap;
+  PathFindMap = &findMap;
+  GlobalMoveMap = nullptr;
+  auto* path = ::new MovePath;
+  path->numSteps = 5;
+  const vector_3d at{0.0f, 0.0f, 0.0f};
+  vector_3d goal{};
+  int32_t cell[2] = {};
+  EXPECT(m->calcMovePath(path, at, 3, 0, at, &goal, cell, 0) == 0 && path->numSteps == 0);
+  GlobalMapArea areas[2]{};
+  GlobalMap g;
+  g.numAreas = 2, g.areas = areas, g.sectorDim = 10;
+  GlobalMoveMap = &g;
+  for (int32_t area : {-1, 2, 0x7fffffff, -0x7fffffff}) {
+    path->numSteps = 5;
+    EXPECT(m->calcMovePath(path, at, area, 0, at, &goal, cell, 0) == 0 && path->numSteps == 0);
+  }
+  ::delete path;
+  PathFindMap = savedFind, GlobalMoveMap = savedGlobal;
+  deleteMover(m);
+}
+
 // No pilot: the original's updatePathLock reads its +0x1dc4 through address 0. The port's takes it as 0 and locks
 // no steps ahead (there's no path to lock without a pilot).
 TEST(mover_path_lock_without_a_pilot) {

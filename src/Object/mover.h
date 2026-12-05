@@ -275,7 +275,9 @@ class Mover : public BigGameObject {
   // +0x27c: where to stand to reach target (or goal), result written.
   virtual int32_t calcMoveGoal(GameObject* target, vector_3d goal, int32_t, int32_t, int32_t, int32_t,
                                vector_3d& result, uint32_t params);
-  // +0x280, the path to an area by GlobalMap's long-range way, comes with MC1-72.
+  // +0x280: a long route's step, a path across area's sector to its door.
+  virtual int32_t calcMovePath(MovePath* path, vector_3d start, int32_t area, int32_t door, vector_3d wayPoint,
+                               vector_3d* goal, int32_t* cellReached, uint32_t params);
   // +0x284: a path to a point.
   virtual int32_t calcMovePath(MovePath* path, int32_t pathType, vector_3d start, vector_3d goal, int32_t* cellReached,
                                uint32_t params);

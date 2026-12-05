@@ -3,7 +3,8 @@ world (test_trains.py's: Achilles, the fires, the TBlk lists).
 
     python tests/differential/test_bridges.py [rounds]
 
-A long-range map over GameMap's cells (its areas bytes or shorts at random), on both sides. Walls made as the object
+A long-range map (GlobalMap) in systemHeap on both sides, made up over GameMap's cells: its areas bytes (255 areas)
+or shorts (400) at random, each area's record with up to three doors, the doors, the cost table. Walls made as the object
 block manager makes them from a .bdg record (createObject of type 0x1c0, then its vertex, block and kind set, and
 when it starts damaged its kind's DmgLevel and one, +0x44 and +0x54), most given their first update (where they
 stand, and whether their tile's cells make them start destroyed), most put on their block's TBlk list.
@@ -17,11 +18,11 @@ type's DmgLevels, ForestFireFX (none or a fire) and explosion drawn at random; f
 forest's fire burnt out); render passes (the draw list compared: the damage bars and the forests' edges); a long-range
 area of none under a falling bridge (Fatal on both sides, the port then settled as the original stopped). After each:
 the answer, every wall's bytes (the original's layout), every fire's, the map's cells, every wall's overlay tile,
-bridge.cpp's cellArray, Terrain::forceRedraw, the closeArea log, the hooks' log, what was put on objectList's first
-list, the random seed; the heaps every 200 rounds and at the end, every wall and fire deleted.
+bridge.cpp's cellArray, Terrain::forceRedraw, the long-range map's areas, doors and cost table (a fallen bridge's
+area closed: GlobalMap::closeArea), the hooks' log, what was put on objectList's first list, the random seed; the
+heaps every 200 rounds and at the end, every wall and fire deleted.
 
-Stood in for on both sides, logged and compared in order: GlobalMap::closeArea (Move.cpp, the movers' story). Never
-asked (the original's crashes, the port's FIX (A)s: tests/test_bridges_bounds.cpp): no GameMap, no long-range map, a
+Never asked (the original's crashes, the port's FIX (A)s: tests/test_bridges_bounds.cpp): no GameMap, no long-range map, a
 vertex off the map, a ForestFireFX that isn't a fire (its owner written past a smaller object), a class 0x18 collidee
 that isn't a wall, a wall deleted while its fire burns.
 """
@@ -40,7 +41,9 @@ import test_effects as fx  # noqa: E402
 from fastfiles import s32  # noqa: E402
 from objtypes import GameEnded  # noqa: E402
 from original import finish  # noqa: E402
+from heaps import MALLOC as HEAP_MALLOC  # noqa: E402
 from terrain import LAND, Fail, bits, f32  # noqa: E402
+from test_globalmap import GM_NEW, GM_SIZE  # noqa: E402
 from test_effects import I32, F, P, U32, U64, PU32, close, fl  # noqa: E402
 from test_terrobjs import (BLOCK_OFFSETS, CLAN_VISIBLE_BITS, FIRE, LIGHT, QUEUE_ADD_NODE, SCREEN_POS_X,  # noqa: E402
                            SCREEN_POS_Y, SET_FLAG, VISIBLE_BITS, TerrObjs, terrobj_world)
@@ -57,7 +60,7 @@ FUNCTIONS = {0: 0x00653bf0, 1: 0x00653f00, 3: 0x00653810, 5: 0x00653e60, 6: 0x00
 TYPE_FUNCTIONS = (12, 13)  # called on the type (ecx), the object first
 ANSWERS = (0, 3, 5, 7, 12, 13, 14, 29)
 DRAWS = (1, 31)  # the draw list compared after
-CLOSE_AREA, GET_OVERLAY, SET_OVERLAY = 0x006c08c0, 0x0073c060, 0x0073c040
+GET_OVERLAY, SET_OVERLAY = 0x0073c060, 0x0073c040
 CELL_ARRAY, FORCE_REDRAW, GLOBAL_MOVE_MAP = 0x007dd024, 0x007a33f8, 0x00807fdc
 # The image's pointers: GameObject's (probe_go_get's order) and its fire.
 POINTERS = {0x10: 6, 0x14: 0, 0x50: 7}
@@ -74,8 +77,9 @@ SIGNATURES = {
     'probe_mt_kind': ([P], I32), 'probe_mt_get': ([P, ctypes.c_char_p, U64P], None),
     'probe_mt_set': ([P, ctypes.c_char_p], None), 'probe_mt_call': ([P, I32, U64P, U64P], I32),
     'probe_mt_type_field': ([P, I32, U32], I32), 'probe_mt_globals': ([PU32], None),
-    'probe_mt_set_globals': ([PU32], None), 'probe_mt_hooks': ([], None), 'probe_mt_unhook': ([], None),
-    'probe_mt_log': ([U64P, I32], I32), 'probe_mv_global': ([I32, I32, I32, I32, P], None),
+    'probe_mt_set_globals': ([PU32], None), 'probe_gm_new': ([], P), 'probe_gm_block': ([P], U32),
+    'probe_gm_load': ([P], None), 'probe_gm_global': ([P], None), 'probe_heap_malloc': ([P, U32], U32),
+    'probe_mo_heap_at': ([P, U32], P),
     'probe_ter_get_tile': ([I32, I32, I32], I32), 'probe_ter_set_tile': ([I32, I32, I32, I32], None),
     'probe_sh_cell_of': ([F, F, F], I32), 'probe_tr_set_cell': ([I32, U32, U32], None),
 }
@@ -87,39 +91,88 @@ class Bridges(TerrObjs):
         for name, (args, res) in SIGNATURES.items():
             fn = getattr(self.probe, name)
             fn.argtypes, fn.restype = args, res
-        self.mlog = []      # the original's closeArea stand-in's log
         self.walls = []
         self.global_map = None
 
-        def close_area(o):
-            self.mlog.append((50, int(o.ecx != 0), o.arg(0)))
-            return 0
-        self.o.stub_function(CLOSE_AREA, close_area, 4)
-
-    # The long-range map: its areas over GameMap's cells, all of them an area (none only for the Fatal's round).
-    def make_global_map(self):
-        o, r = self.o, self.rng
+    # The long-range map, made as Scenario::init makes it (its block by GlobalMap's operator new) and its lists made
+    # up in systemHeap on both sides: the areas over GameMap's cells (all of them an area; none only for the Fatal's
+    # round), up to three doors each (DoorInfos), the doors (open), the cost table. Areas up to 400 for the shorts
+    # (the original's large map is for 256 and over: shorts past a byte's reach read whole; the made-up one's 3000
+    # only grew the cost table). The bytes' map for the first half of the rounds, the shorts' for the second.
+    def make_global_map(self, small):
+        o, p, r = self.o, self.probe, self.rng
         n = self.height * self.width
-        self.small = r.randrange(2) == 0
-        if self.small:
-            self.area_list = [r.randrange(0, 255) for _ in range(n)]
-        else:
-            self.area_list = [r.randrange(0, 3000) for _ in range(n)]
-        g = o.alloc(0x40)
-        o.write(g, bytes(0x40))
-        self.area_block = o.alloc(2 * n + 4)
-        o.u32(g + 8, self.height)
-        o.u32(g + 0xc, self.width)
-        o.u32(g + (0x2c if self.small else 0x30), self.area_block)
+        self.small = small
+        self.num_areas = 255 if self.small else 400
+        self.area_list = [r.randrange(0, self.num_areas) for _ in range(n)]
+        num_doors = self.num_areas
+        g = self.call(GM_NEW, args=(GM_SIZE,)) & 0xffffffff
+        c = p.probe_gm_new()
+        self.check('the long-range map\'s block', hex(g), hex(p.probe_gm_block(c)))
+        self.area_block = self.malloc_both(n * (1 if self.small else 2))
+        infos = [[(r.randrange(num_doors), r.randrange(2)) for _ in range(r.randrange(4))]
+                 for _ in range(self.num_areas)]
+        info_block = self.malloc_both(3 * sum(len(x) for x in infos))
+        areas, k = b'', 0
+        for x in infos:
+            areas += struct.pack('<hhIibiiiiiii', r.randrange(12), r.randrange(12), info_block + 3 * k if x else 0,
+                                 r.choice((0, 1, 2)), len(x), 1, -1, 0, 0, 0, 0, 0)
+            k += len(x)
+        self.areas_at = self.malloc_both(len(areas), areas)
+        self.write_block(info_block, b''.join(struct.pack('<hb', d, side) for x in infos for d, side in x))
+        door = bytes(7) + struct.pack('<i', 1) + bytes(0x3b - 11)
+        self.doors_at = self.malloc_both(num_doors * 0x3b, door * num_doors)
+        self.table_at = self.malloc_both(self.num_areas ** 2, bytes(r.randrange(1, 256) for _ in
+                                                                    range(self.num_areas ** 2)))
+        self.table_sizes = (len(areas), num_doors * 0x3b, self.num_areas ** 2)
+        words = [0, 0, self.height, self.width, 10, self.height // 10, self.width // 10, self.num_areas, num_doors,
+                 sum(len(x) for x in infos), 0, self.area_block if self.small else 0,
+                 0 if self.small else self.area_block, self.areas_at, self.doors_at, info_block, 0, 0, self.table_at,
+                 0, 0, 0]
+        self.write_block(g, struct.pack('<22I', *[w & 0xffffffff for w in words]))
+        p.probe_gm_load(c)
         o.u32(GLOBAL_MOVE_MAP, g)
+        p.probe_gm_global(c)
         self.global_map = g
+        self.closed = (0, 0)
         self.write_areas()
 
-    def write_areas(self):
-        data = bytes(self.area_list) if self.small else struct.pack(f'<{len(self.area_list)}h', *self.area_list)
-        self.o.write(self.area_block, data)
-        self.areas = ctypes.create_string_buffer(data, len(data))
-        self.probe.probe_mv_global(1, self.height, self.width, int(self.small), ctypes.cast(self.areas, P))
+    def malloc_both(self, size, data=None):
+        """A systemHeap block on both sides, its bytes (and the heap's slack after them) the same."""
+        a = self.call(HEAP_MALLOC, ecx=self.sys_orig, args=(max(size, 1),)) & 0xffffffff
+        c = self.probe.probe_heap_malloc(self.sys_port, max(size, 1))
+        self.check(f'the long-range map: malloc({size:#x})', hex(a), hex(c))
+        end = a - 8 + (self.o.r32(a - 8) & ~3)
+        self.write_block(a, (data or b'') + bytes(end - a - len(data or b'')))
+        return a
+
+    def write_block(self, a, data):
+        self.o.write(a, data)
+        ctypes.memmove(self.probe.probe_mo_heap_at(self.sys_port, a), data, len(data))
+
+    def write_areas(self, k=None):
+        """The area map's entries (or entry k) on both sides."""
+        size = 1 if self.small else 2
+        part = self.area_list if k is None else [self.area_list[k]]
+        data = bytes(part) if self.small else struct.pack(f'<{len(part)}h', *part)
+        self.write_block(self.area_block + size * (k or 0), data)
+
+    def compare_global_map(self, what):
+        """The long-range map's areas, doors and cost table (closeArea's), on both sides."""
+        o, p = self.o, self.probe
+        for name, at, n in zip(('areas', 'doors', 'cost table'), (self.areas_at, self.doors_at, self.table_at),
+                               self.table_sizes):
+            a, c = o.read(at, n), ctypes.string_at(p.probe_mo_heap_at(self.sys_port, at), n)
+            if a != c:
+                j = next(x for x in range(n) if a[x] != c[x])
+                raise Fail(f'{what}: the long-range map\'s {name} from +{j:#x}: original {a[j:j + 8].hex()}, port '
+                           f'{c[j:j + 8].hex()}')
+        closed = [k for k in range(self.num_areas) if o.r32(self.areas_at + 0x29 * k + 0x19)]
+        high = sum(k > 255 for k in closed)
+        self.counts['areas closed'] = self.counts.get('areas closed', 0) + len(closed) - self.closed[0]
+        if high > self.closed[1]:
+            self.counts['areas closed past 255'] = self.counts.get('areas closed past 255', 0) + high - self.closed[1]
+        self.closed = (len(closed), high)
 
     # The objects.
     def add_object(self, addr, port, what):
@@ -348,19 +401,6 @@ class Bridges(TerrObjs):
                 self.add_object(f, c, f'{what}: wall {a:#x}\'s fire')
                 self.counts['forest fires'] = self.counts.get('forest fires', 0) + 1
 
-    def compare_mlog(self, what):
-        out = (U64 * 4096)()
-        n = self.probe.probe_mt_log(out, 4096)
-        words, port, k = list(out)[:n], [], 0
-        while k < n:
-            m = words[k]
-            port.append((50,) + tuple(words[k + 1:k + 1 + m]))
-            k += 1 + m
-        orig, self.mlog = self.mlog, []
-        self.counts['areas closed'] = self.counts.get('areas closed', 0) + len(orig)
-        self.check(f'{what}: closeArea\'s log', [tuple(hex(v) for v in x) for x in orig],
-                   [tuple(hex(v) for v in x) for x in port])
-
     def compare_globals(self, what):
         out = (U32 * 10)()
         self.probe.probe_mt_globals(out)
@@ -379,7 +419,7 @@ class Bridges(TerrObjs):
 
     def compare_all(self, what, objects=None):
         super().compare_all(what, objects)
-        self.compare_mlog(what)
+        self.compare_global_map(what)
         for a in (objects if objects is not None else list(self.kind)):
             if a in self.kind and self.kind[a] == BRIDGE:
                 self.compare_object(a, f'{what}: wall {a:#x}')
@@ -485,7 +525,7 @@ class Bridges(TerrObjs):
             return
         was = self.area_list[k]
         self.area_list[k] = 0xff if self.small else -1
-        self.write_areas()
+        self.write_areas(k)
         img = bytearray(self.o.read(addr, 0x58))
         struct.pack_into('<iii', img, 0x44, 0, 0, 5)
         struct.pack_into('<i', img, 0x54, 0)
@@ -493,7 +533,7 @@ class Bridges(TerrObjs):
         level = s32(self.o.r32(self.o.r32(addr + 0x14) + 0x3c))
         self.call_fn(addr, 17, what, float(level + 2))
         self.area_list[k] = was
-        self.write_areas()
+        self.write_areas(k)
 
     def delete(self, addr):
         """As the base's; a wall off the walls (its address may be a new wall's later)."""
@@ -517,8 +557,7 @@ def main():
     try:
         lights, colliders = terrobj_world(t, rng, PACKET_KIND)
         t.lights = lights
-        t.make_global_map()
-        p.probe_mt_hooks()
+        t.make_global_map(True)
         t.compare_all('the long-range map made')
         fire_types = t.idents[FIRE]
         for i in range(24):
@@ -533,6 +572,9 @@ def main():
         t.compare_heaps('after createObject')
 
         for r in range(rounds):
+            if r == rounds // 2:
+                t.make_global_map(False)
+                t.compare_all('the long-range map of shorts made')
             t.piece_world()
             what = f'round {r}'
             live = [a for a in t.walls if a in t.kind]
@@ -654,7 +696,8 @@ def main():
             t.compare_all(f'{a:#x} deleted')
             counts['deleted'] = counts.get('deleted', 0) + 1
         t.compare_heaps('the end, deleted')
-        p.probe_mt_unhook()
+        if not counts.get('areas closed past 255'):
+            raise Fail('no area past a byte\'s reach closed on the map of shorts')
         p.probe_to_unhook()
         p.probe_tr_unhook()
         p.probe_fx_unhook()

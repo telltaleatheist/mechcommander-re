@@ -273,6 +273,14 @@ PROBE int32_t probe_mo_call(Mover* m, int32_t slot, const uint64_t* a, uint64_t*
       out[1] = bits(r.x), out[2] = bits(r.y), out[3] = bits(r.z);
       return 1;
     }
+    case 0x280: {  // path, start, area, door, way point, goal, goal cell (2), params
+      vector_3d r = V(9);
+      int32_t cell[2] = {I(12), I(13)};
+      i32(m->calcMovePath(static_cast<MovePath*>(P(0)), V(1), I(4), I(5), V(6), &r, cell, uint32_t(a[14])));
+      out[1] = bits(r.x), out[2] = bits(r.y), out[3] = bits(r.z), out[4] = uint32_t(cell[0]),
+      out[5] = uint32_t(cell[1]);
+      return 1;
+    }
     case 0x284: {  // path, type, start, goal, goal cell (2), params
       int32_t cell[2] = {I(8), I(9)};
       i32(m->calcMovePath(static_cast<MovePath*>(P(0)), I(1), V(2), V(5), cell, uint32_t(a[10])));

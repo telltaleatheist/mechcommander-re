@@ -203,7 +203,7 @@ struct _MoveOrders {
 };
 
 // What the pilot reaches that later stories port (orderPowerUp, part 2b's; TacticalOrder::execute, 2c's; the network
-// game, MPlayer 0x007a9e2c, and the unit's radio chunk), MC1-72's GlobalMap and the vehicles' long-way slot: hooks.
+// game, MPlayer 0x007a9e2c, and the unit's radio chunk): hooks.
 // Unset, each does nothing and answers 0 or none (docs/pilots.md lists them).
 struct WarriorHooks {
   // orderPowerUp(0, 2) (0x006a9610).
@@ -220,21 +220,6 @@ struct WarriorHooks {
   // Mover::addRadioChunk(0, message) (0x00687bb0) on the pilot's unit: the message sent to the other machines.
   // When Mover::addRadioChunk is ported, the call passes the original's (0, uint8_t(message)).
   void (*addRadioChunk)(Mover* vehicle, int32_t message) = nullptr;
-
-  // Swapped by MC1-72 (docs/pilots.md, "Swapped by MC1-72"):
-  // GlobalMap::calcPath(startArea, goalArea, path) (0x006bfef0) on GlobalMoveMap: the route's steps, 0 none, -1 not
-  // found.
-  int32_t (*globalCalcPath)(int32_t startArea, int32_t goalArea, GlobalPathStep* path) = nullptr;
-  // GlobalMap::getDoorWorldPos(row, col, cell) (0x006bf830; the pilot passes -1, -1): a door cell's world point.
-  vector_3d (*globalDoorWorldPos)(int32_t row, int32_t col, int32_t* cell) = nullptr;
-  // An area's closed flag (GlobalMapArea +0x19) and type (+0x08), a door's open flag (GlobalMapDoor +0x07).
-  int32_t (*areaClosed)(int32_t area) = nullptr;
-  int32_t (*areaType)(int32_t area) = nullptr;
-  int32_t (*doorOpen)(int32_t door) = nullptr;
-  // The vehicle's long-way path (Mover's vtable +0x280: the mech's and vehicle's own, after MC1-72): the steps
-  // found from start through area by door toward wayPoint, or 0 or less.
-  int32_t (*calcGlobalStepPath)(Mover* vehicle, MovePath* path, vector_3d start, int32_t area, int32_t door,
-                                vector_3d wayPoint, vector_3d* goal, int32_t* cellReached, uint32_t params) = nullptr;
 };
 extern WarriorHooks warriorHooks;
 

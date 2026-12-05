@@ -5,7 +5,9 @@ adds the real object map with the movers on it, the overlay weights, steps at ra
 (the MovePaths its init made, in systemHeap), the pilots' goals, orders, teams and last targets, and the groups'
 movers; then each step calls one of the functions on both sides and compares the movers, the pilots (the real
 getMovePath and onHomeTeam run on both sides, getMovePath moving on to the next path when one is done), the heaps,
-the map's cells (the lock bits) and goalMap.
+the map's cells (the lock bits) and goalMap. The long-range map is the mission's own (its .gmm read on both sides):
+the pilots' routes (GlobalMap::calcPath), door points and route steps (the units' slot 0x280, Mover::calcMovePath's
+door overload, also called by itself) run on it, its areas closed and doors opened at random.
 
 The arguments are kept where the original stays inside its memory: the cells it reads or locks on the map, a
 mover's own cell and its neighbors on it, the walks of calcOffsetMoveGoal (to as far past start as goal is from
@@ -23,7 +25,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 from fastfiles import s32  # noqa: E402
 from objtypes import GameEnded  # noqa: E402
 from original import finish  # noqa: E402
-from terrain import GAME_MAP, Fail, bits, f32  # noqa: E402
+from packfiles import FILE_CLOSE, FILE_CTOR  # noqa: E402
+from terrain import FILE_OPEN, GAME_MAP, Fail, bits, f32  # noqa: E402
 from test_gameobj import OBJECT_MAP, close  # noqa: E402
 from test_move import (CALC_MOVE_PATH, CFLTCVT_INIT, MPWU, NUM_PATHS, OM_ADD, OM_DELETE, OM_DESTROY,  # noqa: E402
                        OM_INIT, OM_NEW, OM_REMOVE, PATH_MANAGER, PM_DELETE, PM_DESTROY, PM_INIT, PM_NEW, PM_REMOVE,
@@ -33,10 +36,12 @@ from test_movemap import (CELL_DISTANCE, CLEAR_BRIDGE, DEBUG_TYPE, DOOR_STATE, F
                           GET_PATH_COST, GOAL_IS_DOOR, GLOBAL_MOVE_MAP, JUMP_ON_BLOCKED, MAX_HPRIME, MM_DELETE,
                           MM_DESTROY, MM_INIT, MM_NEW, MM_SIZE, MOVING, NODE, OPEN_LIST, PQ_DESTROY, RAM,
                           SIGNATURES as MM_SIGNATURES, args)
+from test_globalmap import GM, GM_DELETE, GM_NEW, GM_SIZE, SIGNATURES as GM_SIGNATURES  # noqa: E402
 from test_teams import BUILD_ROSTER, COMPONENT_COUNT, COMPONENTS  # noqa: E402
 from sides import ALLIED_TEAM, CLAN_TEAM, IS_TEAM  # noqa: E402
 from warrior import (IN_COMBAT, PILOT_PATHS, PILOT_RADIO, PILOT_TEAM, SIZE as PILOT_SIZE,  # noqa: E402
                      TAC_ORDER_QUEUE_POS)
+from unicorn import UC_HOOK_CODE  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 
 I32, U32, U64, F, P, S = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_float, ctypes.c_void_p, \
@@ -47,7 +52,7 @@ SIGNATURES = {
     'probe_mo_path_find_map': ([P], None), 'probe_mo_sector_dim': ([I32], None),
     'probe_mo_goal_map': ([PI32], None), 'probe_mo_set_goal_map': ([PI32], None),
     'probe_mo_simple_range': ([I32], None), 'probe_mo_group_movers': ([P, I32, ctypes.POINTER(P)], None),
-    'probe_mo_debug_take': ([S, S, I32], I32), 'probe_mc_list': ([], P),
+    'probe_mo_debug_take': ([S, S, I32], I32), 'probe_mc_list': ([], P), 'probe_gm_global': ([P], None),
 }
 PATH_FIND_MAP, SIMPLE_RANGE = 0x007e36f0, 7  # (SimpleMovePathRange, 0x0079482c, as the exe holds it)
 MM_GLOBALS = (CLEAR_BRIDGE, JUMP_ON_BLOCKED, FINDING_ESCAPE, DEBUG_TYPE, GOAL_IS_DOOR, MAX_HPRIME)
@@ -60,9 +65,13 @@ PATH_SPEC = {
 }
 # The long-range map's calls (MC1-72's), stood in for on the original's side as the port's hooks
 # (tests/probe_warrior.cpp): GlobalMap::calcPath, getDoorWorldPos, and the vehicles' long-way step (vt 0x280).
-GM_CALC_PATH, GM_DOOR_POS, STEP_PATH = 0x006bfef0, 0x006bf830, 0x0068b110
+ROUTE_STEP_PATH = 0x0068b110  # (Mover::calcMovePath's door overload, the movers' slot 0x280)
+# (the searches that leave items on the open list: GlobalMap's, MoveMap's two)
+SEARCHES = {0x006bfef0: 'global', 0x006c2b10: 'move', 0x006c3fb0: 'move'}
+# (the long-range map's calls the pilots make, counted: GlobalMap::calcPath, getDoorWorldPos, the slot 0x280)
+LONG_CALLS = {0x006bfef0: 'calcPath', 0x006bf830: 'getDoorWorldPos', 0x0068b110: 'calcMovePath 0x280'}
 LONG_RANGE = 0x007dfe98  # LongRangeMovementEnabled[3]
-NUM_AREAS, AREA_SIZE, AREA_CLOSED, NUM_DOORS, DOOR_SIZE, DOOR_OPEN = 40, 0x29, 0x19, 64, 0x3b, 7
+AREA_SIZE, AREA_TYPE, AREA_CLOSED, DOOR_SIZE, DOOR_OPEN = 0x29, 8, 0x19, 0x3b, 7
 STEP_SIZE = 0x30
 GROUP_TRAIL_LEN = 0x007932fc  # (GroupMoveTrailLen[2]: the cells taken off, per this many in the group)
 # The pilot's move orders (docs/pilots.md).
@@ -125,7 +134,7 @@ class MoverPaths(Movers):
     def __init__(self):
         super().__init__()
         o, p = self.o, self.probe
-        for name, (a, res) in {**MOVE_SIGNATURES, **MM_SIGNATURES, **SIGNATURES}.items():
+        for name, (a, res) in {**MOVE_SIGNATURES, **MM_SIGNATURES, **GM_SIGNATURES, **SIGNATURES}.items():
             fn = getattr(p, name)
             fn.argtypes, fn.restype = a, res
         self.spec = {**self.spec, **PATH_SPEC}
@@ -137,12 +146,19 @@ class MoverPaths(Movers):
         o.stub_function(GET_PATH_COST, self.path_cost, 8)
         p.probe_mm_setup((I32 * 64)(*self.costs), 64)
         p.probe_mo_path_hooks()
-        # The long-range map's stand-ins: the test's answers, the same on both sides.
-        self.route, self.route_answer, self.door_point = b'', 0, (0.0, 0.0, 0.0)
-        self.step_answer, self.step_goal, self.step_cell = 0, (0.0, 0.0, 0.0), (0, 0)
-        o.stub_function(GM_CALC_PATH, self.gm_calc_path, 0xc)
-        o.stub_function(GM_DOOR_POS, self.gm_door_pos, 0x10)
-        o.stub_function(STEP_PATH, self.step_path, 0x30)
+        # The last search to leave items on the open list: GlobalMap's carry what the original's stack held after
+        # their key and id (the port's zeros), left out of the heap comparison as test_globalmap.py leaves them.
+        self.last_search = None
+        for at, kind in SEARCHES.items():
+            o.uc.hook_add(UC_HOOK_CODE, lambda uc, a, n, k: setattr(self, 'last_search', k), kind, begin=at, end=at)
+        self.long_calls = {}
+
+        def count(uc, a, n, k):
+            self.long_calls[k] = self.long_calls.get(k, 0) + 1
+        for at, name in LONG_CALLS.items():
+            o.uc.hook_add(UC_HOOK_CODE, count, name, begin=at, end=at)
+        # The pilots' long routes on the real map: what each route was when its last step's path was found.
+        self.routed = {}
         self.manager = 0
         self.move_answers = {}
         self.pilot_calls, self.bridge_answers, self.manager_runs = {}, {}, 0
@@ -166,49 +182,43 @@ class MoverPaths(Movers):
         self.orig_cost_calls += [a, b]
         return u(self.costs[(u(a) * 7 + u(b) * 13) % len(self.costs)])
 
-    def gm_calc_path(self, o):
-        self.log.append((58, o.arg(0), o.arg(1)))
-        if self.route_answer > 0:
-            o.write(o.arg(2), self.route)
-        return u(self.route_answer)
-
-    def gm_door_pos(self, o):
-        self.log.append((59, o.arg(1), o.arg(2)))
-        o.write(o.arg(0), struct.pack('<3f', *self.door_point))
-        return o.arg(0)
-
-    def step_path(self, o):
-        self.log.append((60, o.ecx, o.arg(0), o.arg(4), o.arg(5), o.arg(11)))
-        o.write(o.arg(9), struct.pack('<3f', *self.step_goal))
-        o.write(o.arg(10), struct.pack('<2i', *self.step_cell))
-        return u(self.step_answer)
-
     # PathFindMap and the long-range map (main makes them once, as Scenario::init does).
     def make_move_map(self, rng):
         o, p = self.o, self.probe
         H, W = self.height, self.width
-        # GlobalMoveMap: its areas (an escape's goal cells) and its sectors' side (the long path's block).
-        areas = bytes(rng.choice((0xff, rng.randrange(40), rng.randrange(40))) for _ in range(H * W))
-        g, ga = o.alloc(0x40), o.alloc(len(areas) + 4)
-        o.write(g, bytes(0x40))
-        o.write(ga, areas)
-        o.u32(g + 8, H)
-        o.u32(g + 0xc, W)
-        o.u32(g + 0x2c, ga)
-        # its areas' and doors' records (the closed and open flags calcMovePath reads; set at each pilot_path step)
-        # (a record of zeros before the areas: the original reads area -1's there, closed 0, type 0; the port
-        # answers the same for no area)
-        self.area_table = o.alloc((NUM_AREAS + 1) * AREA_SIZE) + AREA_SIZE
-        self.door_table = o.alloc(NUM_DOORS * DOOR_SIZE)
-        o.write(self.area_table - AREA_SIZE, bytes((NUM_AREAS + 1) * AREA_SIZE))
-        o.write(self.door_table, bytes(NUM_DOORS * DOOR_SIZE))
-        o.u32(g + 0x34, self.area_table)
-        o.u32(g + 0x38, self.door_table)
-        self.saved_gmm, self.gmm = o.r32(GLOBAL_MOVE_MAP), g
+        # GlobalMoveMap: the mission's long-range map, read from its .gmm on both sides as Scenario::init makes and
+        # reads it (the constructor it inlines; +0x48 and +0x4c, which it leaves, 0 as the port's FIX (A)).
+        g = self.call(GM_NEW, args=(GM_SIZE,)) & 0xffffffff
+        c = p.probe_gm_new()
+        self.check('the long-range map\'s block', hex(g), hex(p.probe_gm_block(c)))
+        words = [0] * 22
+        words[4] = 12
+        o.write(g, struct.pack('<22I', *words))
+        name = f'data\\terrain\\{self.map_name}.gmm'
+        f = o.alloc(0x60)
+        self.call(FILE_CTOR, ecx=f)
+        a = s32(self.call(FILE_OPEN, ecx=f, args=(self.cstr(name), 1, 50)))
+        if a == 0:
+            a = s32(self.call(GM[1], ecx=g, args=(f,)))
+            self.call(FILE_CLOSE, ecx=f)
+        r = p.probe_gm(1, c, (U64 * 8)(), (ctypes.c_uint8 * 16)(), (U64 * 8)(), name.encode())
+        self.check(f'{name}: GlobalMap::init', a, r)
+        if a != 0:
+            raise Fail(f'{name}: not read ({a})')
+        self.saved_gmm, self.gmm, self.gmm_port = o.r32(GLOBAL_MOVE_MAP), g, c
         o.u32(GLOBAL_MOVE_MAP, g)
-        self.areas = ctypes.create_string_buffer(areas, len(areas))
-        p.probe_mv_global(1, H, W, 1, ctypes.cast(self.areas, P))
-        self.set_sector(12)
+        p.probe_gm_global(c)
+        self.num_areas, self.num_doors = s32(o.r32(g + 0x1c)), s32(o.r32(g + 0x20))
+        self.area_table, self.door_table = o.r32(g + 0x34), o.r32(g + 0x38)
+        self.real_sector = self.sector = s32(o.r32(g + 0x10))
+        # each area's doors (DoorInfo: the door, its side), for the made-up steps of a route
+        self.area_doors = []
+        for k in range(self.num_areas):
+            rec = self.area_table + k * AREA_SIZE
+            n, at = struct.unpack('<b', o.read(rec + 0xc, 1))[0], o.r32(rec + 4)
+            self.area_doors.append([struct.unpack('<h', o.read(at + 3 * j, 2))[0] for j in range(max(n, 0))])
+        self.closed = [s32(o.r32(self.area_table + k * AREA_SIZE + AREA_CLOSED)) for k in range(self.num_areas)]
+        self.opened = [s32(o.r32(self.door_table + k * DOOR_SIZE + DOOR_OPEN)) for k in range(self.num_doors)]
         # The MoveMap, as Scenario::init makes it: init(15, 15), its nodes' costs what earlier searches left.
         self.mm = self.call(MM_NEW, args=(MM_SIZE,)) & 0xffffffff
         self.mm_port = p.probe_mm_new()
@@ -245,9 +255,28 @@ class MoverPaths(Movers):
         self.write_both(nodes, self.probe.probe_mo_heap_at(self.sys_port, nodes), bytes(raw))
 
     def set_sector(self, dim):
+        """The long-range map's sector side (its word in its block on both sides, and the port's field)."""
         self.sector = dim
-        self.o.u32(self.gmm + 0x10, dim)
+        self.write_both(self.gmm + 0x10, self.probe.probe_mo_heap_at(self.sys_port, self.gmm + 0x10),
+                        struct.pack('<i', dim))
         self.probe.probe_mo_sector_dim(dim)
+
+    def set_record(self, at, data):
+        """A long-range map record's bytes (in systemHeap), the same on both sides."""
+        self.write_both(at, self.probe.probe_mo_heap_at(self.sys_port, at), data)
+
+    def set_flags(self, rng, closed_odds, open_odds):
+        """Each area closed and each door open at random, on both sides (only the flags that change written)."""
+        for k in range(self.num_areas):
+            v = int(rng.random() < closed_odds)
+            if v != self.closed[k]:
+                self.set_record(self.area_table + k * AREA_SIZE + AREA_CLOSED, struct.pack('<i', v))
+                self.closed[k] = v
+        for k in range(self.num_doors if open_odds is not None else 0):
+            v = int(rng.random() < open_odds)
+            if v != self.opened[k]:
+                self.set_record(self.door_table + k * DOOR_SIZE + DOOR_OPEN, struct.pack('<i', v))
+                self.opened[k] = v
 
     def drop_move_map(self):
         o, p = self.o, self.probe
@@ -267,8 +296,12 @@ class MoverPaths(Movers):
         self.manager = 0
         o.u32(PATH_FIND_MAP, 0)
         p.probe_mo_path_find_map(None)
+        self.call(GM[40], ecx=self.gmm)
+        self.call(GM_DELETE, args=(self.gmm,))
+        p.probe_gm(40, self.gmm_port, (U64 * 8)(), (ctypes.c_uint8 * 16)(), (U64 * 8)(), None)
+        p.probe_gm_delete(self.gmm_port)
         o.u32(GLOBAL_MOVE_MAP, self.saved_gmm)
-        p.probe_mv_global(0, 0, 0, 0, None)
+        p.probe_gm_global(None)
         self.mm = self.mm_port = 0
         self.compare_move_map('the MoveMap let go')
 
@@ -509,6 +542,8 @@ class MoverPaths(Movers):
             pq, size, count = o.r32(ol), s32(o.r32(ol + 4)), s32(o.r32(ol + 8))
             if 0 <= count < size:
                 masks.append((pq + 16 * (count + 1), 16 * (size - count)))
+            if self.last_search == 'global':
+                masks += [(pq + 16 * k + 8, 8) for k in range(size + 1)]
         self.system_masks = masks
         try:
             super().compare_memory(what)
@@ -567,7 +602,7 @@ class MoverPaths(Movers):
             raise Fail(f'{what}: the probe has no slot {slot:#x}')
         self.check(f'{what}: slot {slot:#x}\'s answer', s32(eax), s32(out[0]))
         self.path_calls[slot] = self.path_calls.get(slot, 0) + 1
-        if slot in (0x284, 0x288):
+        if slot in (0x280, 0x284, 0x288):
             self.answers.setdefault(slot, {}).setdefault(s32(eax), 0)
             self.answers[slot][s32(eax)] += 1
         return eax, out
@@ -663,20 +698,53 @@ class MoverPaths(Movers):
         self.check(f'{what}: the goal cell', list(struct.unpack('<2i', o.read(at, 8))),
                    [s32(out[first] & 0xffffffff), s32(out[first + 1] & 0xffffffff)])
 
+    def route_step(self, rng, m, what):
+        """Mover::calcMovePath's door overload (slot 0x280, a long route's step) into one of the paths: an area of
+        the map with doors, one of them, start in the area's sector, the way point near; the goal and goal cell it
+        writes compared."""
+        o = self.o
+        if self.sector != self.real_sector:
+            self.set_sector(self.real_sector)
+        area = rng.choice([k for k in range(self.num_areas) if self.area_doors[k]])
+        door = rng.choice(self.area_doors[area])
+        sr, sc = struct.unpack('<2h', o.read(self.area_table + area * AREA_SIZE, 4))
+        d = self.sector
+        R, C = sr * d * 3 + rng.randrange(d * 3), sc * d * 3 + rng.randrange(d * 3)
+        start = self.point_near(rng, R, C, 0)
+        r = rng.choice((0, 3, 15))
+        way = self.point_near(rng, min(max(R, r), self.height * 3 - 1 - r), min(max(C, r), self.width * 3 - 1 - r), r)
+        a, c = rng.choice(self.paths)
+        params = rng.choice((0, 0, 0x40, 0x80, 0xc0, rng.randrange(1 << 32)))
+        self.set_globals(m, [rng.randrange(2), rng.choice((0, 0, 1)), 0, rng.randrange(-3, 40), 0,
+                             rng.choice((1000, 500, rng.randrange(-5, 3000)))])
+        cell = [rng.randrange(-5, 50), rng.randrange(-5, 50)]
+        at = o.alloc(8)
+        o.write(at, struct.pack('<2i', *cell))
+        res = o.alloc(12)
+        init = tuple(f32(rng.uniform(-9000, 9000)) for _ in range(3))
+        o.write(res, struct.pack('<3f', *init))
+        stack = [a] + [bits(v) for v in start] + [area, door] + [bits(v) for v in way] + [res, at, params]
+        words = [c] + [bits(v) for v in start] + [area, door] + [bits(v) for v in way] + \
+            [bits(v) for v in init] + cell + [params]
+        _, out = self.call_words(m, 0x280, stack, words, f'{what} (area {area}, door {door})')
+        self.compare_vector(f'{what}: the goal', res, out, 1)
+        self.check(f'{what}: the goal cell', list(struct.unpack('<2i', o.read(at, 8))),
+                   [s32(out[4] & 0xffffffff), s32(out[5] & 0xffffffff)])
+
     def pilot_path(self, rng, m, pilot, what):
         """MechWarrior::calcMovePath for m's pilot, set to drive m: its goal (none, a place near or far, a mover by
         part id, an id no mover has), a fresh path or the next step of a long route, an escape; the long-range
-        map's answers (its areas closed, its doors open, the routes and the steps' paths) the same on both sides.
-        What it calls is kept inside the original's memory: m 13 tiles in (calcMoveGoal's walks; 20 for a goal 8 to
-        12 tiles off), its own cell and a rammed mover's on the map, an escape's goal in m's window and its path
-        the first, a route's last step (the vehicle's own long path) in one sector, never a route of one step (that
-        path's goal is calcMoveGoal's pick, anywhere)."""
+        map's areas closed and doors open at random, the same on both sides; its routes, door points and the steps'
+        paths (the unit's slot 0x280) its own. The next step of a route is only of one an earlier call made and
+        left as it was. What it calls is kept inside the original's memory: m 13 tiles in (calcMoveGoal's walks; 20
+        for a goal 8 to 12 tiles off), its own cell and a rammed mover's on the map, an escape's goal in m's window
+        and its path the first."""
         o, p = self.o, self.probe
         H, W = self.height, self.width
         R, C = self.mover_cell(m)
         if not self.record_inside(m, 1) or not self.inside(R, C, 13):
             return False
-        if o.r32(o.r32(m) + 0x280) != STEP_PATH:
+        if o.r32(o.r32(m) + 0x280) != ROUTE_STEP_PATH:
             raise Fail(f'{what}: the mover\'s slot 0x280 is {o.r32(o.r32(m) + 0x280):#x}')
         far_ok = self.inside(R, C, 20)
         # The pilot drives m, on a team (the original reads its id), m's last good place where it stands.
@@ -687,21 +755,21 @@ class MoverPaths(Movers):
         lr = [rng.choice((0, 1, 1)) for _ in range(3)]
         o.write(LONG_RANGE, struct.pack('<3i', *lr))
         p.probe_mw_long_range((I32 * 3)(*lr))
-        closed = [int(rng.random() < 0.15) for _ in range(NUM_AREAS)]
-        opened = [int(rng.random() < 0.8) for _ in range(NUM_DOORS)]
-        for i, v in enumerate(closed):
-            o.u32(self.area_table + i * AREA_SIZE + AREA_CLOSED, v)
-        for i, v in enumerate(opened):
-            o.u32(self.door_table + i * DOOR_SIZE + DOOR_OPEN, v)
-        p.probe_mw_areas((I32 * NUM_AREAS)(*closed), (I32 * NUM_AREAS)(), NUM_AREAS)
-        p.probe_mw_doors((I32 * NUM_DOORS)(*opened), NUM_DOORS)
+        if self.sector != self.real_sector:
+            self.set_sector(self.real_sector)  # (path_call's made-up sides)
+        self.set_flags(rng, 0.15, 0.8)
         # Its order: rams (the target's cells locked out too: a piloted mover on the map) or not; its origin.
         ram = rng.choice([x for x in self.mine if o.r32(x + 0x124) and self.record_inside(x, 1)] + [0, 0])
         self.pilot_write(pilot, ORDER_ATTACK_METHOD, struct.pack('<i', rng.choice((2, 2, 0, 1))))
         self.pilot_write(pilot, ORDER_ORIGIN, struct.pack('<i', rng.choice((0, 0, 1))))
         self.pilot_write_pointer(pilot, ORDER_TARGET, ram, self.ports[ram] if ram else None)
         self.mover_set(m, fields=[(0x1d8, struct.pack('<i', rng.choice((-1, 0, 3))))])
-        mode = rng.choice(('fresh', 'fresh', 'fresh', 'fresh', 'next', 'next', 'escape', 'none', 'nowhere'))
+        # (the next step when a route of the last call is still there, mostly; else a fresh path for 'next')
+        routed = self.routed.get(pilot) == self.route_state(pilot)
+        mode = 'next' if routed and rng.random() < 0.6 else \
+            rng.choice(('fresh', 'fresh', 'fresh', 'fresh', 'next', 'next', 'escape', 'none', 'nowhere'))
+        if mode == 'next' and not routed:
+            mode = 'fresh'
         params = 0
         for bit in (1, 8, 0x20, 0x40, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000):
             if rng.random() < 0.15:
@@ -749,65 +817,57 @@ class MoverPaths(Movers):
                 params |= 0x100  # (an escape goes in the first path: the original asserts)
             self.pilot_write(pilot, PATH_TYPE, b'\0')
         elif mode == 'next':
-            params &= ~0x300
-            n = rng.randrange(2, 8)
-            cur = rng.randrange(0, n)  # (one on: 1 to n)
-            steps = self.route_steps(rng, n)
-            self.pilot_write(pilot, GLOBAL_PATH, steps)
-            self.pilot_write(pilot, PATH_TYPE, b'\2')
-            self.pilot_write(pilot, NUM_STEPS, bytes([n, cur]))
-            if cur + 1 == n - 1:
-                # the last: the vehicle's own path from the door to the goal, both in one sector
-                d = self.sector
-                ul_r, ul_c = rng.randrange(H // d) * d, rng.randrange(W // d) * d
-                self.door_point = self.point_near(rng, ul_r * 3 + rng.randrange(d * 3), ul_c * 3 + rng.randrange(d * 3), 0)
-                last = self.point_near(rng, ul_r * 3 + rng.randrange(d * 3), ul_c * 3 + rng.randrange(d * 3), 0)
-                self.pilot_write(pilot, ORIGINAL_GOALS + 12, struct.pack('<3f', *last))
-            else:
-                self.door_point = self.point_near(rng, R, C, 21)
+            params &= ~0x300  # (the route's next step, as when the unit reaches the last one's door)
         else:
             self.pilot_write(pilot, PATH_TYPE, bytes([rng.choice((0, 0, 0, 0, 1))]))
         self.pilot_write(pilot, MOVE_STATE_GOAL, struct.pack('<i', rng.randrange(0, 7)))
         self.pilot_write(pilot, WAIT_FOR_POINT, struct.pack('<f', f32(rng.choice((-1.0, -1.0, 0.0, 3.0)))))
-        # The long-range map's answers: a route (never of one step), and each step's path.
-        self.route_answer = rng.choice((-1, 0, 0, 2, 3, 4, 5))
-        self.route = self.route_steps(rng, max(self.route_answer, 0))
-        p.probe_mw_route(self.route, len(self.route) // 0x30, self.route_answer)
-        if mode != 'next':
-            self.door_point = self.point_near(rng, R, C, 21)
-        p.probe_mw_door_point(*self.door_point)
-        self.step_answer = rng.choice((-999, 0, -3, 1, rng.randrange(1, 60)))
-        self.step_goal = self.point_near(rng, R, C, 21)
-        self.step_cell = (rng.randrange(-5, 50), rng.randrange(-5, 50))
-        p.probe_mw_step_path(self.step_answer, *self.step_goal, *self.step_cell)
         sel = rng.choice((0, 0, -1, 1, 3, 7, 12, 30))
         init = rng.randrange(-1, 3)
-        self.set_globals(0, [rng.randrange(2), rng.choice((0, 0, 1)), 0, rng.randrange(-3, 40), 0,
-                             rng.choice((1000, 500, rng.randrange(-5, 3000)))])
-        self.asserts.clear()
-        try:
-            a = self.call(CALC_MOVE_PATH, ecx=pilot, args=(u(sel), params, u(init)))
-        except GameEnded as e:
-            raise Fail(f'{what}: calcMovePath({sel}, {params:#x}, {init}) ended the original\'s game: {e}') from e
-        except Exception as e:
-            eip = o.uc.reg_read(UC_X86_REG_EIP)
-            raise Fail(f'{what}: calcMovePath({sel}, {params:#x}, {init}): the original stopped at {eip:#x}: '
-                       f'{e}') from e
-        if self.asserts:
-            raise Fail(f'{what}: calcMovePath({sel}, {params:#x}, {init}): the original asserted {self.asserts}')
-        out = (U64 * 4)()
-        p.probe_mw_call(self.o2p[pilot], 23, (U64 * 8)(u(sel), params, u(init)), out)
-        self.check(f'{what}: calcMovePath({sel}, {params:#x}, {init}) ({mode})', s32(a), s32(out[0]))
-        if s32(a) == -13:
-            # The alarm order's fields init leaves unset: the original's stack's old bytes (FIX (A): the port's
-            # zeros), carried over to the port's.
-            alarm = pilot + ORDERS[2]
-            for at, n in ((0x30, 0xa8), (0xd9, 0xf), (0x12a, 2), (0x130, 8)):
-                self.pilot_write(pilot, ORDERS[2] + at, o.read(alarm + at, n))
-        self.sync_goals(pilot, what)
-        key = (mode, s32(a))
-        self.move_answers[key] = self.move_answers.get(key, 0) + 1
+        while True:
+            self.set_globals(0, [rng.randrange(2), rng.choice((0, 0, 1)), 0, rng.randrange(-3, 40), 0,
+                                 rng.choice((1000, 500, rng.randrange(-5, 3000)))])
+            self.asserts.clear()
+            try:
+                a = self.call(CALC_MOVE_PATH, ecx=pilot, args=(u(sel), params, u(init)))
+            except GameEnded as e:
+                raise Fail(f'{what}: calcMovePath({sel}, {params:#x}, {init}) ended the original\'s game: {e}') from e
+            except Exception as e:
+                eip = o.uc.reg_read(UC_X86_REG_EIP)
+                raise Fail(f'{what}: calcMovePath({sel}, {params:#x}, {init}): the original stopped at {eip:#x}: '
+                           f'{e}') from e
+            if self.asserts:
+                raise Fail(f'{what}: calcMovePath({sel}, {params:#x}, {init}): the original asserted {self.asserts}')
+            out = (U64 * 4)()
+            p.probe_mw_call(self.o2p[pilot], 23, (U64 * 8)(u(sel), params, u(init)), out)
+            self.check(f'{what}: calcMovePath({sel}, {params:#x}, {init}) ({mode})', s32(a), s32(out[0]))
+            if s32(a) == -13:
+                # The alarm order's fields init leaves unset: the original's stack's old bytes (FIX (A): the port's
+                # zeros), carried over to the port's.
+                alarm = pilot + ORDERS[2]
+                for at, n in ((0x30, 0xa8), (0xd9, 0xf), (0x12a, 2), (0x130, 8)):
+                    self.pilot_write(pilot, ORDERS[2] + at, o.read(alarm + at, n))
+            self.sync_goals(pilot, what)
+            state = self.route_state(pilot)
+            if state[0] == 2 and state[2] + 1 < state[1]:
+                self.routed[pilot] = state
+            else:
+                self.routed.pop(pilot, None)
+            key = (mode, s32(a))
+            self.move_answers[key] = self.move_answers.get(key, 0) + 1
+            if not (state[0] == 2 and state[2] + 1 < state[1]) or rng.random() >= 0.7:
+                break
+            # The unit at the step's door: the route's next step, at once (other steps would change the route).
+            self.compare_everything(f'{what} ({mode})')
+            mode, params = 'next', params & ~0x300
         return True
+
+    def route_state(self, pilot):
+        """The pilot's long route as calcMovePath reads it: its kind, count and step, its goals, its steps."""
+        o = self.o
+        n = o.read(pilot + NUM_STEPS, 2)
+        return o.read(pilot + PATH_TYPE, 1) + n + o.read(pilot + ORIGINAL_GOALS, 36) + \
+            o.read(pilot + GLOBAL_PATH, STEP_SIZE * min(n[0], 0x50))
 
     def mw(self, pilot, fn, a=()):
         """The port's pilot function fn (probe_mw_call) with a's words: its out words."""
@@ -1040,12 +1100,12 @@ class MoverPaths(Movers):
         elif fn == 'blownBridge':
             if not path0 or not o.r32(m + 0x3c) or not self.record_inside(m, 1):
                 return  # (its place on the map: getObjPosition)
-            closed = [int(rng.random() < 0.3) for _ in range(NUM_AREAS)]
-            types = [rng.choice((0, 1, 1, 2, 2, 3)) for _ in range(NUM_AREAS)]
-            for i in range(NUM_AREAS):
-                o.u32(self.area_table + i * AREA_SIZE + AREA_CLOSED, closed[i])
-                o.u32(self.area_table + i * AREA_SIZE + 8, types[i])
-            p.probe_mw_areas((I32 * NUM_AREAS)(*closed), (I32 * NUM_AREAS)(*types), NUM_AREAS)
+            # (the areas' types at random too: only the build reads them, never run here)
+            self.set_flags(rng, 0.3, None)
+            for k in range(self.num_areas):
+                if rng.random() < 0.3:
+                    self.set_record(self.area_table + k * AREA_SIZE + AREA_TYPE,
+                                    struct.pack('<i', rng.choice((0, 1, 1, 2, 2, 3))))
             if rng.random() < 0.5:
                 n = rng.randrange(1, 8)
                 self.pilot_write(pilot, GLOBAL_PATH, self.route_steps(rng, n))
@@ -1589,10 +1649,11 @@ class MoverPaths(Movers):
             self.probe.probe_mm_goal(self.mm_port, (F * 3)(*x), 1)
 
     def route_steps(self, rng, n):
-        """n steps of a long route (GlobalPathStep: its areas, doors and cells the tables have)."""
+        """n steps of a long route (GlobalPathStep: areas and doors of the map, made-up cells)."""
         out = b''
         for _ in range(n):
-            out += struct.pack('<3i', rng.randrange(-1, 40), rng.randrange(-1, 40), rng.randrange(NUM_DOORS))
+            out += struct.pack('<3i', rng.randrange(-1, 40), rng.randrange(-1, self.num_areas),
+                               rng.randrange(self.num_doors))
             out += rng.randbytes(0x24 - 0xc)
             out += struct.pack('<2if', rng.randrange(-5, 50), rng.randrange(-5, 50), f32(rng.uniform(0, 900)))
         return out
@@ -1605,6 +1666,7 @@ class MoverPaths(Movers):
                            'update_lock', 'range_lock', 'range_set', 'range_set', 'range_blocked', 'hustle',
                            'bounce', 'bounce', 'fire_range', 'offset_goal', 'move_goal', 'move_goal', 'move_goal',
                            'fields', 'pilot', 'path', 'move_path', 'move_path', 'move_path', 'escape_path',
+                           'route_step', 'route_step',
                            'pilot_path', 'pilot_path', 'pilot_path', 'pilot_path', 'pilot_call', 'pilot_call',
                            'pilot_call', 'pilot_call', 'pilot_call', 'pilot_call', 'manager'))
         w = f'{what} {kind} {m:#x}'
@@ -1672,6 +1734,10 @@ class MoverPaths(Movers):
             if not self.paths or not pilot:
                 return  # (onHomeTeam on its pilot: a pilot)
             self.path_call(rng, m, kind == 'escape_path', w)
+        elif kind == 'route_step':
+            if not self.paths or not pilot:
+                return  # (onHomeTeam on its pilot: a pilot)
+            self.route_step(rng, m, w)
         elif kind == 'pilot_path':
             if not pilot or not self.pilot_path(rng, m, pilot, w):
                 return
@@ -1703,6 +1769,7 @@ def main():
         t.gm, t.height, t.width = gm, s32(t.o.r32(gm + 4)), s32(t.o.r32(gm + 8))
         print(f'{name}: {t.height} by {t.width} tiles', flush=True)
         t.anywhere, _ = t.points(rng, 40)
+        t.map_name = name
         t.make_move_map(rng)
         for _ in range(worlds):
             t.world(rng, 60)
@@ -1718,8 +1785,10 @@ def main():
     moves = ', '.join(f'{k[0]} {k[1]}: {n}' for k, n in sorted(t.move_answers.items()))
     pilot = ', '.join(f'{k} {n}' for k, n in sorted(t.pilot_calls.items()))
     bridge = ', '.join(f'{k}: {n}' for k, n in sorted(t.bridge_answers.items()))
+    long_calls = ', '.join(f'{k} {n}' for k, n in sorted(t.long_calls.items()))
     finish(True, f'ok: {worlds} worlds, {t.calls} steps ({calls} by hand; the paths\' answers {answers}; '
-                 f'calcMovePath\'s {moves}; the pilot\'s {pilot}; movingOverBlownBridge {bridge}; '
+                 f'calcMovePath\'s {moves}; the long-range map\'s {long_calls}; the pilot\'s {pilot}; '
+                 f'movingOverBlownBridge {bridge}; '
                  f'{t.manager_runs} managers), '
                  f'{t.fatals} Fatal reports, {t.compared_heaps} heap comparisons: as the original')
 

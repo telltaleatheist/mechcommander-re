@@ -4,6 +4,7 @@
 // guards (FIX (A), docs/fixes.md). Each runs a case the original would take out of bounds; under the address
 // sanitizer, a read or write past our memory fails the run.
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -55,7 +56,6 @@ struct World {
   SoundSystem* savedSound = soundSystem;
   ElementBuffer* savedElements = ElementList;
   Camera* savedEye = eye;
-  MiscTerrainHooks savedHooks = miscTerrainHooks;
   AssertHooks savedAsserts = assertHooks;
   int32_t vbs = Terrain::verticesBlockSide, bms = Terrain::blocksMapSide, redraw = Terrain::forceRedraw;
   float mpv = Terrain::metersPerVertex, mbs = Terrain::metersBlockSide, one = Terrain::OneOvermetersPerVertex;
@@ -91,7 +91,6 @@ struct World {
     objectCache = &cache;
     systemHeap = &sys;
     GlobalMoveMap = nullptr, land = nullptr, soundSystem = nullptr, ElementList = nullptr, eye = nullptr;
-    miscTerrainHooks = MiscTerrainHooks{};
     Terrain::verticesBlockSide = 20, Terrain::blocksMapSide = 2, Terrain::metersPerVertex = 128.0f;
     Terrain::metersBlockSide = 20 * 128.0f, Terrain::OneOvermetersPerVertex = 1.0f / 128.0f;
     homeTeam = &home;
@@ -110,7 +109,6 @@ struct World {
     delete map;
     objectCache = savedCache, systemHeap = savedSystem, GameMap = savedMap, GlobalMoveMap = savedGlobal;
     land = savedLand, soundSystem = savedSound, ElementList = savedElements, eye = savedEye;
-    miscTerrainHooks = savedHooks;
     assertHooks = savedAsserts;
     Terrain::verticesBlockSide = vbs, Terrain::blocksMapSide = bms, Terrain::forceRedraw = redraw;
     Terrain::metersPerVertex = mpv, Terrain::metersBlockSide = mbs, Terrain::OneOvermetersPerVertex = one;
@@ -233,14 +231,11 @@ TEST(bridges_long_range_area) {
 
 // A bridge falling: with no long-range map (only in tests) no area closed and its cells closed; on a tile of no
 // area the Fatal ("Bad Global Area to close"), and, the Fatal answered (a test's), its cells closed as well. With an
-// area: closeArea told it.
+// area: GlobalMap::closeArea closes it (its records in systemHeap, as the game's).
 TEST(bridges_falling_without_an_area) {
   World world;
   MiscTerrainObjectType type;
   levels(type);
-  static std::vector<int32_t> closed;
-  closed.clear();
-  miscTerrainHooks.closeArea = [](GlobalMap*, int32_t area) { closed.push_back(area); };
   auto* b = world.wall(&type, 5, 1, 21);
   EXPECT(b->update() == 1);
   const int32_t k = world.tileOf(b->position);
@@ -249,25 +244,39 @@ TEST(bridges_falling_without_an_area) {
   world.tiles[size_t(k)] = MapTile{kAllCells, 0x27};
   EXPECT(b->update() == 1);  // (placed already: nothing)
   b->setDamage(10.0f);
-  EXPECT(b->destroyed == 1 && closed.empty() && asserts.empty());
+  EXPECT(b->destroyed == 1 && asserts.empty());
   EXPECT((world.tiles[size_t(k)].word0 & 0x55554000u) == 0 && (world.tiles[size_t(k)].word1 & 0x7f) == 0x28);
 
   std::vector<uint8_t> areas(kSide * kSide, 0xff);
   GlobalMap g;
   g.height = kSide, g.width = kSide, g.areaMapSmall = areas.data();
+  constexpr int32_t kAreas = 13;
+  g.numAreas = kAreas;
+  g.areas = static_cast<GlobalMapArea*>(systemHeap->malloc(kAreas * sizeof(GlobalMapArea)));
+  g.pathCostTable = static_cast<uint8_t*>(systemHeap->malloc(kAreas * kAreas));
+  EXPECT(g.areas != nullptr && g.pathCostTable != nullptr);
+  if (g.areas == nullptr || g.pathCostTable == nullptr) return;
+  std::memset(g.areas, 0, kAreas * sizeof(GlobalMapArea));
+  std::memset(g.pathCostTable, 7, kAreas * kAreas);
   GlobalMoveMap = &g;
   auto* c = world.wall(&type, 5, 1, 21);
   EXPECT(c->update() == 1);
   world.tiles[size_t(k)] = MapTile{kAllCells, 0x39};
   c->setDamage(10.0f);
-  EXPECT(asserts.find("Bad Global Area to close") != std::string::npos && closed.empty());
+  EXPECT(asserts.find("Bad Global Area to close") != std::string::npos);
+  for (int32_t a = 0; a < kAreas; a++) EXPECT(g.areas[a].closed == 0);
   EXPECT((world.tiles[size_t(k)].word0 & 0x55554000u) == 0 && (world.tiles[size_t(k)].word1 & 0x7f) == 0x3a);
 
   areas[size_t(k)] = 12;
   auto* d = world.wall(&type, 5, 1, 21);
   EXPECT(d->update() == 1);
   d->setDamage(10.0f);
-  EXPECT(closed.size() == 1 && closed[0] == 12);
+  for (int32_t a = 0; a < kAreas; a++) EXPECT(g.areas[a].closed == (a == 12 ? 1 : 0));
+  for (int32_t a = 0; a < kAreas; a++) {
+    EXPECT(g.pathCostTable[a * kAreas + 12] == 0 && g.pathCostTable[12 * kAreas + a] == 0);
+    if (a != 12) EXPECT(g.pathCostTable[a * kAreas + (a + 1) % kAreas] == ((a + 1) % kAreas == 12 ? 0 : 7));
+  }
+  GlobalMoveMap = nullptr;
 }
 
 // A light wall run into by a mech (class 2), with no sound system: destroyed for 250 (its sound not played; the

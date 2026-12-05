@@ -24,9 +24,7 @@ SIGNATURES = {
     'probe_mw_answers': ([I32, I32, I32, ctypes.POINTER(P), I32], None),
     'probe_mw_queue': ([I32, I32, ctypes.c_char_p, ctypes.c_char_p], None), 'probe_mw_radio': ([P, I32], P),
     'probe_mw_order_new': ([], P), 'probe_mw_order_delete': ([P], None), 'probe_mw_order_block': ([P], U32),
-    'probe_mw_manager': ([P, I32, I32, P], U64), 'probe_mw_route': ([ctypes.c_char_p, I32, I32], None),
-    'probe_mw_areas': ([PI32, PI32, I32], None), 'probe_mw_doors': ([PI32, I32], None),
-    'probe_mw_door_point': ([F, F, F], None), 'probe_mw_step_path': ([I32, F, F, F, I32, I32], None),
+    'probe_mw_manager': ([P, I32, I32, P], U64),
     'probe_mw_system_address': ([P], U32), 'probe_mw_long_range': ([PI32], None),
 }
 

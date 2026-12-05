@@ -75,6 +75,26 @@ bool isMoverClass(const GameObject* o) {
 constexpr float NO_GOAL = -999999.0f;
 constexpr float NO_WAYPOINT = -666666.0f;
 
+// The long-range map's records, as calcMovePath and movingOverBlownBridge read them inline: an area's closed flag
+// (+0x19) and type (+0x08), a door's open flag (+0x07). FIX (A): no map, or an area or door outside its lists,
+// reads 0 (the original read through 0, or past the list).
+const GlobalMapArea* areaRecord(int32_t area) {
+  const GlobalMap* g = GlobalMoveMap;
+  return g && g->areas && area >= 0 && area < g->numAreas ? &g->areas[area] : nullptr;
+}
+bool areaClosed(int32_t area) {
+  const GlobalMapArea* a = areaRecord(area);
+  return a && a->closed != 0;
+}
+int32_t areaType(int32_t area) {
+  const GlobalMapArea* a = areaRecord(area);
+  return a ? a->type : 0;
+}
+bool doorOpen(int32_t door) {
+  const GlobalMap* g = GlobalMoveMap;
+  return g && g->doors && door >= 0 && door < g->numDoors && g->doors[door].open != 0;
+}
+
 }  // namespace
 
 // --- TacticalOrder (the part movement needs; docs/pilots.md) ------------------------------------------------------
@@ -1154,7 +1174,7 @@ int32_t MechWarrior::calcMovePath(int32_t selectionIndex, uint32_t moveParams, i
   simple = std::abs(gRow - sRow) <= SimpleMovePathRange && std::abs(gCol - sCol) <= SimpleMovePathRange;
   // FIX (A): no team, or one outside the table, has long-range routes off (the original read past the table).
   longRange = team && team->id >= 0 && team->id < 3 && LongRangeMovementEnabled[team->id] != 0;
-  startOpen = startArea >= 0 && !(warriorHooks.areaClosed && warriorHooks.areaClosed(startArea));
+  startOpen = startArea >= 0 && !areaClosed(startArea);
   if (!simple && !longRange) {
     // Too far for a short path and no long routes: a point that far toward the goal instead.
     const float facing = veh->relFacingTo(goal, -1);
@@ -1202,8 +1222,9 @@ LONG: {
   curTacOrder.setWayPoint(0, moveOrders.pathEnd);
   const int32_t goalArea = areaAt(gRow, gCol);
   int32_t r = -1;
-  if (startOpen)
-    r = warriorHooks.globalCalcPath ? warriorHooks.globalCalcPath(startArea, goalArea, moveOrders.route) : 0;
+  // GlobalMap::calcPath (0x006bfef0). FIX (A): no long-range map (only in tests): no route (the original read
+  // through 0).
+  if (startOpen) r = GlobalMoveMap ? GlobalMoveMap->calcPath(startArea, goalArea, moveOrders.route) : 0;
   if (!startOpen || r == -1) goto ALARM13_B;
   if (r == 0) {
     clearMoveOrders();
@@ -1235,12 +1256,12 @@ STEP2:
     };
     if (cur != 0) {
       GlobalPathStep before = *stepAt(cur - 1);
-      pos = warriorHooks.globalDoorWorldPos ? warriorHooks.globalDoorWorldPos(-1, -1, before.exitCell)
-                                            : vector_3d{0.0f, 0.0f, 0.0f};
+      // GlobalMap::getDoorWorldPos (0x006bf830). FIX (A): no long-range map (only in tests): the origin.
+      pos = GlobalMoveMap ? GlobalMoveMap->getDoorWorldPos(-1, -1, before.exitCell) : vector_3d{0.0f, 0.0f, 0.0f};
     }
     GlobalPathStep* step = stepAt(cur);
     const int32_t last = moveOrders.numRouteSteps - 1;
-    if (cur < last && !(warriorHooks.doorOpen && warriorHooks.doorOpen(step->exitDoor))) {
+    if (cur < last && !doorOpen(step->exitDoor)) {
       // The door ahead is shut: the route is dropped and asked for again.
       LastMoveCalcErr = -11;
       setMoveWayPath(nullptr, 0);
@@ -1254,11 +1275,9 @@ STEP2:
     if (paths[pathNum]) paths[pathNum]->clear();
     if (cur < last) {
       lockForPath();
-      n = warriorHooks.calcGlobalStepPath
-              ? warriorHooks.calcGlobalStepPath(veh, paths[pathNum], pos, step->area, step->exitDoor,
-                                                moveOrders.pathEnd, &goal, step->exitCell,
-                                                moveParams | notElemental | 0x40)
-              : 0;
+      // The unit's +0x280: Mover::calcMovePath (0x0068b110), the mech's and vehicle's too.
+      n = veh->calcMovePath(paths[pathNum], pos, step->area, step->exitDoor, moveOrders.pathEnd, &goal, step->exitCell,
+                            moveParams | notElemental | 0x40);
       unlockAfterPath();
     } else {
       goal = moveOrders.routeGoals[1];
@@ -1462,7 +1481,7 @@ int32_t MechWarrior::movingOverBlownBridge() {
   auto closed = [](int32_t area) {
     // FIX (A): no area (-1) isn't closed (the original read the record before the table).
     if (area < 0) return false;
-    return warriorHooks.areaClosed && warriorHooks.areaClosed(area) != 0;
+    return areaClosed(area);
   };
   const _ObjectPosition* op = vehicle->getObjPosition();
   if (isBridge(GameMap->cellAt(op->row, op->col).word1 & 0x7f) && closed(areaAt(op->row, op->col))) return 1;
@@ -1473,7 +1492,7 @@ int32_t MechWarrior::movingOverBlownBridge() {
       // FIX (A): a step outside the route ends the look (the original read past it).
       if (i < 0 || i >= MAX_GLOBAL_PATH_STEPS) break;
       const int32_t area = moveOrders.route[i].area;
-      const int32_t type = warriorHooks.areaType ? warriorHooks.areaType(area) : 0;
+      const int32_t type = areaType(area);
       if (type != 1 && type != 2) return 0;
       if (closed(area)) return 1;
     }
