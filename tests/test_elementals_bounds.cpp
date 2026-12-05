@@ -1,0 +1,353 @@
+// The elementals (docs/elementals.md): where the original reads or writes through address 0 or past its memory, the
+// port's guards (FIX (A), docs/fixes.md), which the differential test keeps clear of. Each runs a case the original
+// would take out of bounds; under the address sanitizer, a read or write past our memory fails the run.
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "Lib/Heap.h"
+#include "Lib/Inifile.h"
+#include "Lib/aError.h"
+#include "Lib/writefolder.h"
+#include "Object/cmponent.h"
+#include "Object/contact.h"
+#include "Object/control.h"
+#include "Object/elemntl.h"
+#include "Object/gameobj.h"
+#include "Object/mover.h"
+#include "Object/objtype.h"
+#include "Object/wchunk.h"
+#include "check.h"
+#include "gui/events.h"
+#include "main.h"
+
+namespace {
+
+std::string asserts;  // the Asserts' and Fatals' texts (each answered "ignore")
+
+// The heaps, the parts table (0x40 parts, none set) and nothing else the elementals reach until a test sets it.
+struct World {
+  UserHeap cache, sys;
+  UserHeap* savedCache = objectCache;
+  UserHeap* savedSystem = systemHeap;
+  SensorSystemManager* savedSensors = sensorSystemManager;
+  PotentialContactManager* savedContacts = potentialContactManager;
+  MasterComponent* savedComponents = MasterComponentList;
+  int32_t savedNumComponents = NumMasterComponents;
+  int32_t savedClanAms = MasterClanAntiMissileSystemID, savedIsAms = MasterInnerSphereAntiMissileSystemID;
+  int32_t savedNumMovers = Mover::numMovers;
+  SortList* savedSortList = Mover::sortList;
+  ElementalHooks savedHooks = elementalHooks;
+  ObjectTypeHooks savedTypeHooks = objectTypeHooks;
+  AssertHooks savedAsserts = assertHooks;
+  std::string dir;
+
+  World() {
+    asserts.clear();
+    dir = std::string(MCG_TEST_TMP) + "/elementals_bounds";
+    std::filesystem::create_directories(dir);
+    setWriteFolder(dir);
+    assertHooks.stopMovies = [] {};
+    assertHooks.symbolFromAddress = [](uint32_t) { return ""; };
+    assertHooks.locationFromAddress = [](uint32_t) { return ""; };
+    assertHooks.captureAddress = []() -> uint32_t { return 0; };
+    assertHooks.initStackWalk = [] {};
+    assertHooks.walkStack = []() -> uint32_t { return 0; };
+    assertHooks.processorDetails = [](FixedLengthString&) {};
+    assertHooks.machineDetails = [](FixedLengthString&) {};
+    assertHooks.gameDetails = [](FixedLengthString&) {};
+    assertHooks.hideCursor = [] {};
+    assertHooks.showDialog = [](const char*, uint32_t) {
+      asserts += std::string(assertState.exceptionText ? assertState.exceptionText : "") + "\n";
+      assertState.errorReturn = ERROR_RETURN_IGNORE;
+    };
+    EXPECT(cache.init(0x40000, "elementals objects") == 0);
+    EXPECT(sys.init(0x40000, "elementals system") == 0);
+    objectCache = &cache;
+    systemHeap = &sys;
+    sensorSystemManager = nullptr, potentialContactManager = nullptr;
+    MasterComponentList = new MasterComponent[0x40]();
+    NumMasterComponents = 0x40;
+    MasterClanAntiMissileSystemID = 0x30, MasterInnerSphereAntiMissileSystemID = 0x31;
+    for (int32_t id : {0x30, 0x31}) MasterComponentList[id].form = COMPONENT_FORM_WEAPON_BALLISTIC;
+    Mover::numMovers = 1, Mover::sortList = nullptr;
+    elementalHooks = ElementalHooks{}, objectTypeHooks = ObjectTypeHooks{};
+  }
+  ~World() {
+    objectCache = savedCache, systemHeap = savedSystem;
+    sensorSystemManager = savedSensors, potentialContactManager = savedContacts;
+    delete[] MasterComponentList;
+    MasterComponentList = savedComponents, NumMasterComponents = savedNumComponents;
+    MasterClanAntiMissileSystemID = savedClanAms, MasterInnerSphereAntiMissileSystemID = savedIsAms;
+    Mover::numMovers = savedNumMovers, Mover::sortList = savedSortList;
+    elementalHooks = savedHooks, objectTypeHooks = savedTypeHooks;
+    assertHooks = savedAsserts;
+    cache.destroy();
+    sys.destroy();
+  }
+
+  // A profile of these lines (after the header and its FileType) opened as a FIT file, then init(FitIniFile)'s
+  // answer for it (`before` run once the file is open).
+  int32_t profile(Elemental* e, const std::string& lines, const std::function<void()>& before = {}) {
+    const std::string name = dir + "/profile.fit";
+    std::ofstream(name, std::ios::binary) << "FITini\r\n[Header]\r\nst FileType = \"ElementalProfile\"\r\n" << lines
+                                          << "FITend\r\n";
+    auto* f = new FitIniFile;
+    EXPECT(f->open(name.c_str(), READ) == 0);
+    if (before) before();
+    const int32_t result = e->init(f);
+    f->close();
+    f->FitIniFile::~FitIniFile();
+    File::operator delete(f);
+    return result;
+  }
+};
+
+// The General and Engine blocks, then the inventory's counts (the items to follow).
+std::string header(bool named, int32_t others, int32_t weapons, int32_t ammo) {
+  std::string s = "[General]\r\n";
+  if (named) s += "st Name = \"Hicks\"\r\n";
+  s += "f CurTonnage = 1.0\r\nl CurHealth = 5\r\nst icon = \"elm.tga\"\r\n[Engine]\r\nuc MaxMoveSpeed = 3\r\n"
+       "f JumpRange = 0.0\r\n[InventoryInfo]\r\n";
+  s += "uc NumOther = " + std::to_string(others) + "\r\nuc NumWeapons = " + std::to_string(weapons) +
+       "\r\nuc NumAmmo = " + std::to_string(ammo) + "\r\n";
+  return s;
+}
+std::string item(int32_t i, int32_t id, bool weapon) {
+  std::string s = "[Item:" + std::to_string(i) + "]\r\nuc MasterID = " + std::to_string(id) + "\r\n";
+  if (weapon) s += "uc FacesForward = 1\r\n";
+  return s;
+}
+
+// An elemental in our own memory (the sanitizer sees past it), constructed, no init; let go by its destructor.
+Elemental* newElemental() { return ::new Elemental; }
+void deleteElemental(Elemental* e) {
+  Mover::numMovers = 1;
+  e->~Elemental();
+  ::operator delete(static_cast<void*>(e));
+}
+
+// A heap with no room left.
+struct FullHeap {
+  UserHeap heap;
+  FullHeap() {
+    EXPECT(heap.init(0x1000, "elementals full") == 0);
+    while (heap.malloc(0x20) != nullptr) {
+    }
+  }
+  ~FullHeap() { heap.destroy(); }
+};
+
+}  // namespace
+
+// A hit on an elemental with no pilot: a marine's death, a jumper's (its type's handleDestruction) and a hit that
+// leaves it standing. The original calls the pilot's handleOwnVehicleIncapacitation and triggerAlarm through address
+// 0; the port tells no one.
+TEST(elementals_hit_without_a_pilot) {
+  World world;
+  ElementalType type;
+  for (int32_t jumps = 0; jumps < 2; ++jumps) {
+    for (float damage : {20.0f, 1.0f}) {
+      Elemental* e = newElemental();
+      e->objectType = &type;
+      e->typeCanJump = jumps, e->curHealth = 11, e->maxHealth = 11;
+      _WeaponShotInfo shot{};
+      shot.damage = damage, shot.masterId = -1, shot.hitLocation = 0;
+      EXPECT(e->getPilot() == nullptr);
+      EXPECT(e->handleWeaponHit(&shot, 0) == 0);
+      EXPECT(e->curHealth == 11 - int32_t(damage));
+      EXPECT(e->status == (damage > 11.0f && jumps == 0 ? 2 : 0));
+      deleteElemental(e);
+    }
+  }
+}
+
+// getThrottle with no control, or a control with no orders: the original reads the orders' throttle through 0.
+TEST(elementals_throttle_without_a_control) {
+  World world;
+  ElementalType type;  // (the AI control's dynamics type: its type's, none)
+  Elemental* e = newElemental();
+  e->objectType = &type;
+  EXPECT(e->control == nullptr && e->getThrottle() == 0);
+  EXPECT(e->setControl(2, 0, 0) == -0x5fff9);  // (the AI's control, its orders refused: none)
+  EXPECT(e->control != nullptr && e->control->data == nullptr && e->getThrottle() == 0);
+  EXPECT(e->setControl(3, 3, 0) == 0 && e->control->data != nullptr);
+  deleteElemental(e);
+}
+
+// setControl(3) (keep the control) with none: the original writes the new orders through address 8.
+TEST(elementals_kept_control_without_one) {
+  World world;
+  Elemental* e = newElemental();
+  EXPECT(e->setControl(3, 3, 0) == -0x5fffa);
+  EXPECT(e->control == nullptr);
+  deleteElemental(e);
+}
+
+// A profile with no Name: the original copies its buffer's leftovers as the unit's name; the port's is empty.
+TEST(elementals_profile_without_a_name) {
+  World world;
+  Elemental* e = newElemental();
+  EXPECT(world.profile(e, header(false, 1, 0, 0) + item(0, 1, false)) == 0);
+  EXPECT(e->ifaceName != nullptr && e->ifaceName[0] == 0);
+  deleteElemental(e);
+}
+
+// Anti-missile systems past the 31st: the Fatal at the 16th, and the original writes their indices on past its
+// 32-byte list (into the fields after it); the port keeps 31.
+TEST(elementals_profile_with_too_many_anti_missile_systems) {
+  World world;
+  std::string lines = header(true, 40, 0, 0);
+  for (int32_t i = 0; i < 40; ++i) lines += item(i, i % 2 ? 0x30 : 0x31, false);
+  Elemental* e = newElemental();
+  uint8_t after[4];
+  std::memcpy(after, &e->field170, 4);
+  EXPECT(world.profile(e, lines) == 0);
+  EXPECT(asserts.find("Too many Anti-Missile Systems") != std::string::npos);
+  EXPECT(e->field150[0] == 40);
+  for (int32_t k = 0; k < 31; ++k) EXPECT(e->field150[1 + k] == k);
+  EXPECT(std::memcmp(after, &e->field170, 4) == 0);  // (the word after the list)
+  deleteElemental(e);
+}
+
+// A sensor among the items with no free sensor left: the Fatal, and the original sets the sensor's owner and range
+// through address 0; the port sets none.
+TEST(elementals_profile_sensor_with_none_free) {
+  World world;
+  SensorSystemManager none;
+  sensorSystemManager = &none;
+  MasterComponentList[5].form = COMPONENT_FORM_SENSOR;
+  Elemental* e = newElemental();
+  EXPECT(world.profile(e, header(true, 1, 0, 0) + item(0, 5, false)) == 0);
+  EXPECT(asserts.find("No More Free Sensors") != std::string::npos);
+  EXPECT(e->sensor == nullptr && e->field134[3] == 0);
+  sensorSystemManager = nullptr;
+  deleteElemental(e);
+}
+
+// A weapon whose effect number is past the 32-word table (or "negative"): the original reads the type to load past
+// it; the port loads nothing (and no type manager is there to ask).
+TEST(elementals_profile_weapon_effect_past_its_table) {
+  World world;
+  for (int32_t id : {6, 7}) {
+    MasterComponent& w = MasterComponentList[id];
+    w.form = COMPONENT_FORM_WEAPON_ENERGY;
+    w.weapon.damage = 3.0f, w.weapon.recycleTime = 2.0f, w.weapon.range[3] = 240.0f;
+    w.weapon.ammoMasterId = 9, w.weapon.missileType = 0;
+    w.weapon.field = id == 6 ? 32 : 0xff;
+  }
+  Elemental* e = newElemental();
+  EXPECT(world.profile(e, header(true, 0, 2, 0) + item(0, 6, true) + item(1, 7, true)) == 0);
+  EXPECT(e->numWeapons == 2 && e->inventory[0].effectiveness == 150 && e->inventory[1].effectiveness == 150);
+  deleteElemental(e);
+}
+
+// The weapons' range ratings and the ammo totals with no room in objectCache: the Fatals, and the original clears
+// the ratings and copies the totals through address 0. The name with no room in systemHeap: the original copies it
+// to address 0. The port writes none of them, and with no totals counts no ammo types.
+TEST(elementals_profile_with_no_room) {
+  World world;
+  MasterComponent& w = MasterComponentList[6];
+  w.form = COMPONENT_FORM_WEAPON_ENERGY;
+  w.weapon.damage = 3.0f, w.weapon.recycleTime = 2.0f, w.weapon.range[3] = 240.0f, w.weapon.field = 0xff;
+  // objectCache with room for the inventory (one 0x1c-byte item) and nothing more; systemHeap, once the profile is
+  // open, with none.
+  UserHeap small;
+  EXPECT(small.init(0x1000, "elementals small") == 0);
+  void* last = nullptr;
+  while (void* p = small.malloc(0x1c)) last = p;
+  while (small.malloc(1) != nullptr) {
+  }
+  small.free(last);
+  objectCache = &small;
+  std::vector<void*> taken;
+  Elemental* e = newElemental();
+  EXPECT(world.profile(e, header(true, 0, 1, 0) + item(0, 6, true), [&] {
+    while (void* p = world.sys.malloc(0x10)) taken.push_back(p);
+    while (void* p = world.sys.malloc(1)) taken.push_back(p);
+  }) == 0);
+  for (void* p : taken) world.sys.free(p);
+  EXPECT(asserts.find("No RAM for Weapon Range Ratings") != std::string::npos);
+  EXPECT(asserts.find("No RAM for ammo type list") != std::string::npos);
+  EXPECT(e->ifaceName == nullptr && e->inventory != nullptr && e->inventory[0].data == nullptr);
+  EXPECT(e->ammoTypeTotals == nullptr && e->numAmmoTypes == 0 && e->inventory[0].ammoType == -1);
+  EXPECT(e->getWeaponShots(0) == 9999);  // (an energy weapon's)
+  deleteElemental(e);
+  objectCache = &world.cache;
+  small.destroy();
+}
+
+// No room for the inventory at all: -2, as the original.
+TEST(elementals_profile_without_an_inventory) {
+  World world;
+  FullHeap full;
+  objectCache = &full.heap;
+  Elemental* e = newElemental();
+  EXPECT(world.profile(e, header(true, 1, 0, 0) + item(0, 1, false)) == -2);
+  EXPECT(e->inventory == nullptr);
+  objectCache = &world.cache;
+  deleteElemental(e);
+}
+
+// getWeaponShots for a weapon whose ammo type is past the totals: the original reads past their block; the port
+// answers 0.
+TEST(elementals_weapon_shots_past_the_ammo_totals) {
+  World world;
+  MasterComponent& w = MasterComponentList[6];
+  w.form = COMPONENT_FORM_WEAPON_BALLISTIC, w.weapon.missileType = 4, w.weapon.ammoMasterId = 8;
+  w.weapon.recycleTime = 1.0f, w.weapon.field = 0xff;
+  MasterComponentList[8].form = COMPONENT_FORM_AMMO;
+  Elemental* e = newElemental();
+  std::string lines = header(true, 0, 1, 1) + item(0, 6, true) + "[Item:1]\r\nuc MasterID = 8\r\nl Amount = 12\r\n";
+  EXPECT(world.profile(e, lines) == 0);
+  EXPECT(e->numAmmoTypes == 1 && e->getWeaponShots(0) == 12);
+  for (int16_t type : {int16_t(1), int16_t(500), int16_t(-1)}) {
+    e->inventory[0].ammoType = type;
+    EXPECT(e->getWeaponShots(0) == 0);
+  }
+  deleteElemental(e);
+}
+
+// More than 100 ammo types among the weapons: the original writes past its 100-row table on the stack; the port
+// keeps 100.
+TEST(elementals_ammo_totals_past_a_hundred_types) {
+  World world;
+  delete[] MasterComponentList;
+  MasterComponentList = new MasterComponent[0x100]();
+  NumMasterComponents = 0x100;
+  std::string lines = header(true, 0, 110, 0);
+  for (int32_t i = 0; i < 110; ++i) {
+    MasterComponent& w = MasterComponentList[i];
+    w.form = COMPONENT_FORM_WEAPON_ENERGY, w.weapon.recycleTime = 1.0f, w.weapon.field = 0xff;
+    w.weapon.ammoMasterId = uint8_t(0x80 + i), w.weapon.missileType = 1;
+    lines += item(i, i, true);
+  }
+  Elemental* e = newElemental();
+  EXPECT(world.profile(e, lines) == 0);
+  EXPECT(e->numAmmoTypes == 100);
+  for (int32_t k = 0; k < 100; ++k) EXPECT(e->ammoTypeTotals[k * 3] == 0x80 + k);
+  EXPECT(e->inventory[99].ammoType == 99 && e->inventory[100].ammoType == -1);
+  deleteElemental(e);
+}
+
+// calcCV for a speed past the speed table's last row (999 m/s): the original reads the word after the table,
+// the class weights' second; the port reads it by name.
+TEST(elementals_combat_value_past_the_speed_table) {
+  World world;
+  Elemental* e = newElemental();
+  e->curHealth = e->maxHealth = 3;
+  int32_t weight;
+  std::memcpy(&weight, &MechClassWeights[1], 4);
+  for (float speed : {1000.0f, 5000.0f}) {
+    e->maxMoveSpeed = speed;
+    const double expected = 3.0 + double(int32_t(uint32_t(weight) * 10u));
+    EXPECT(e->calcCV(1) == int32_t(expected));
+  }
+  e->maxMoveSpeed = 999.0f;  // (the last row: 4)
+  EXPECT(e->calcCV(1) == 43);
+  deleteElemental(e);
+}

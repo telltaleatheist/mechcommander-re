@@ -129,7 +129,7 @@ void Mover::init() {
   field1a8 = 0;
   field1ac = 0;
   field1b0 = -1.0f;
-  field1b4 = 0;
+  effectivenessTime = 0.0f;
   field1b8 = 0;
   optimalRange = -1.0f;
   appearance = nullptr;
@@ -669,6 +669,107 @@ int32_t Mover::getAmmoTypeStart(int32_t ammoIndex) {
   // FIX (A): as getAmmoType.
   if (ammoTypeTotals == nullptr || ammoIndex < 0 || ammoIndex >= numAmmoTypes) return 0;
   return ammoTypeTotals[ammoIndex * 3 + 2];
+}
+
+int32_t NumRangeRatings = 31;
+
+// ---- The weapons (MC1-109: what Elemental::init(FitIniFile) reaches). docs/movers.md, "The weapons".
+
+// MCX.EXE 2.99.7.2601 @ 0x0068b760 ?getWeaponShots@Mover@@UAEJJ@Z (Mover::getWeaponShots)
+// The shots a weapon has left: its ammo type's total, 9999 for one that takes none; -1 for an item that isn't a weapon.
+int32_t Mover::getWeaponShots(int32_t weaponIndex) {
+  if (isWeaponIndex(weaponIndex) == 0) return -1;
+  const MoverInventoryItem& item = inventory[weaponIndex];
+  if (MasterComponentList[item.masterId].weapon.missileType == 0) return 9999;
+  // FIX (A): an ammo type outside the table answers 0 (the original reads past its block).
+  if (ammoTypeTotals == nullptr || item.ammoType < 0 || item.ammoType >= numAmmoTypes) return 0;
+  return ammoTypeTotals[item.ammoType * 3 + 1];
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068b820 ?calcWeaponEffectiveness@Mover@@UAEXH@Z (Mover::calcWeaponEffectiveness)
+// The weapons' effectiveness, each scaled by the pilot's gunnery: with setMax, every weapon's, kept as the most it
+// can be; else the working ones' with shots, and the pilot says so when it's none (0x23) or under half (0x22).
+void Mover::calcWeaponEffectiveness(int32_t setMax) {
+  effectivenessTime = events.scenarioTime;
+  const float skill = pilot != nullptr ? float(double(pilot->skills[3]) * 0.02) : 1.0f;
+  int32_t sum = 0;
+  for (int32_t i = numOther; i < numOther + numWeapons; ++i) {
+    if (setMax == 0 && (inventory[i].broken != 0 || getWeaponShots(i) <= 0)) continue;
+    sum = crt_ftol(double(inventory[i].effectiveness) * double(skill) + double(sum));
+  }
+  if (setMax != 0) {
+    maxWeaponEffectiveness = float(sum);
+    return;
+  }
+  weaponEffectiveness = float(sum);
+  if (sum == 0)
+    playMessage(0x23, 0);
+  else if (!(double(sum) >= double(maxWeaponEffectiveness) * 0.5))  // (a NaN maximum: under half)
+    playMessage(0x22, 0);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068ba50 ?calcAmmoTotals@Mover@@UAEXXZ (Mover::calcAmmoTotals)
+// The ammo types its weapons use, in the order they first appear (each its master id, then its total and starting
+// amount: the ammo items' amounts, or 9999 for a weapon that takes none), into a new block from objectCache. Only
+// with weapons (else the count is 0 and the old table left).
+void Mover::calcAmmoTotals() {
+  numAmmoTypes = 0;
+  if (numWeapons == 0) return;
+  constexpr int32_t MAX_TYPES = 100;  // the original's table on the stack
+  int32_t types[MAX_TYPES * 3];
+  const int32_t first = numOther, end = numOther + numWeapons;
+  for (int32_t i = first; i < end; ++i) {
+    const MasterComponent& part = MasterComponentList[inventory[i].masterId];
+    const int32_t n = numAmmoTypes;
+    int32_t k = 0;
+    while (k < n && types[k * 3] != part.weapon.ammoMasterId) ++k;
+    if (k < n) continue;
+    // FIX (A): a 101st ammo type isn't kept (the original writes past its table on the stack).
+    if (n >= MAX_TYPES) continue;
+    types[n * 3] = part.weapon.ammoMasterId;
+    types[n * 3 + 1] = types[n * 3 + 2] = part.weapon.missileType == 0 ? 9999 : 0;
+    numAmmoTypes = int8_t(n + 1);
+  }
+  const int32_t n = numAmmoTypes;
+  for (int32_t i = end; i < end + numAmmos; ++i) {
+    for (int32_t k = 0; k < n; ++k) {
+      if (types[k * 3] == inventory[i].masterId) {
+        types[k * 3 + 1] += inventory[i].amount;
+        types[k * 3 + 2] += inventory[i].amount;
+        break;
+      }
+    }
+  }
+  ammoTypeTotals = static_cast<int32_t*>(objectCache->malloc(uint32_t(n * 0xc)));
+  if (ammoTypeTotals == nullptr) {
+    Fatal(0, " No RAM for ammo type list ");
+    numAmmoTypes = 0;  // FIX (A): no table, no types (the original copies them through 0)
+    return;
+  }
+  std::memcpy(ammoTypeTotals, types, size_t(n) * 0xc);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068bf70 ?calcLongestRangeWeapon@Mover@@UAEJXZ (Mover::calcLongestRangeWeapon)
+// Of the working weapons with shots: the one with the longest long range (+0x140), the one with the shortest short
+// range (+0x141), and the largest minimum range (+0x13c). Answers the first.
+int32_t Mover::calcLongestRangeWeapon() {
+  longRangeWeapon = shortRangeWeapon = 0xff;
+  minRange = 0.0f;
+  float longest = 0.0f, shortest = 1000000.0f;
+  for (int32_t i = numOther; i < numOther + numWeapons; ++i) {
+    if (inventory[i].broken != 0 || getWeaponShots(i) <= 0) continue;
+    const float* range = MasterComponentList[inventory[i].masterId].weapon.range;
+    if (range[3] > longest) {
+      longest = range[3];
+      longRangeWeapon = uint8_t(i);
+    }
+    if (!(range[1] >= shortest)) {  // (a NaN range counts as shorter)
+      shortRangeWeapon = uint8_t(i);
+      shortest = range[1];
+    }
+    if (range[0] > minRange) minRange = range[0];
+  }
+  return longRangeWeapon;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0065ba70 ?getJumpRange@Mover@@UAEMPAJ0@Z (Mover::getJumpRange)

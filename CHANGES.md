@@ -81,3 +81,7 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   range, asking for fire odds past the game's five, or closing a pilot's debug window that wasn't open would have
   crashed the game or read stray memory; the rebuild steps past them (none is known to happen in play,
   `docs/pilots.md`).
+- An elemental hit with no pilot, asked its speed with no control or told to keep a control it never had, or one
+  whose profile had no name, more than 31 anti-missile systems, more than 100 kinds of ammo or a sensor with none
+  left, would have crashed the game or read stray memory; the rebuild steps past them (the game's own profiles do
+  none of these, `docs/elementals.md`).

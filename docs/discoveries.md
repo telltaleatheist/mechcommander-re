@@ -1376,3 +1376,19 @@ The disc holds a mission 0506 (`mis0506`, with its own map `m0506`, briefing and
 never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", plays on a newer copy of the same map
 (`m0506m`). The old map's route data is from before the game's format got a version number, so loading mission
 0506 would stop the game at once with "Bad version number in Global Map".
+
+## Elementals (MC1-109)
+
+- A building's marines are elementals: the "Hicks" type with its own profile. A marine can't jump, so its combat
+  value is always 50000, whatever its weapons and health.
+- A marine killed by a hit is marked destroyed at once and taken off the interface's unit list. An elemental that
+  can jump is left to its type to destroy.
+- An elemental's combat value counts the last four bytes of its name field as a number. The icon name is read into
+  the start of that field, so the number is whatever the field's end holds (usually 0). It also counts its speed's
+  target-movement modifier ten times. Nothing in the game is fast enough to go past the modifier table's last row.
+- How well a unit's weapons work depends on its pilot's gunnery: each weapon counts for gunnery × 2 percent of its
+  rating, so a pilot with gunnery 50 gets exactly the weapons' ratings. The pilot radios when the working weapons
+  fall to none, or to under half of their best.
+- A weapon with no missiles never runs out: it always has 9999 shots.
+- One of the three elemental profiles on the disc (`PE000001.FIT`) is a ground vehicle's profile, which an elemental
+  turns down.

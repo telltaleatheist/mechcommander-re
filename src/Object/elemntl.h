@@ -1,8 +1,11 @@
 #pragma once
-// object\elemntl: an elemental's type (the original's L:\mcx\Object\Elemntl.cpp, the type). docs/objects.md.
+// object\elemntl: the elementals, armored infantry (and the marines buildings send out), and their type (the
+// original's L:\mcx\Object\Elemntl.cpp). docs/objects.md; the elementals: docs/elementals.md.
+#include "Object/mover.h"
 #include "Object/objtype.h"
 
 class DynamicsType;
+class FitIniFile;
 
 class ElementalType : public ObjectType {
  public:
@@ -26,3 +29,80 @@ class ElementalType : public ObjectType {
   int32_t handleCollision(GameObject* collidee, GameObject* collider) override;
   int32_t handleDestruction(GameObject* collidee, GameObject* collider) override;
 };
+
+// What an elemental reaches that later stories port: hooks until then. Unset, nothing is done.
+struct ElementalHooks {
+  // Mover::calcAttackChance (0x0068c770): a weapon's chance to hit. Unset: 0.
+  float (*moverAttackChance)(Mover* mover, GameObject* target, int32_t aimLocation, float range, int32_t weapon,
+                             float modifiers, int32_t* rangeClass, vector_3d* targetPoint) = nullptr;
+  // InterfaceObject::RemoveMech (0x006d05f0): the interface lets a dead marine go (its part id).
+  void (*removeMech)(int32_t partId) = nullptr;
+};
+extern ElementalHooks elementalHooks;
+
+// ---- Elemental: 0x8d8 bytes, vtable 0x0077d424. MC1-109 ports its making, its inits and the
+// virtual functions a building's marines need; its movement is MC1-110's, its drawing and firing MC1-111's.
+class Elemental : public Mover {
+ public:
+  float jumpRange = 0;                 // +0x8a0 the profile's JumpRange (canJump: more than 0)
+  float field8a4 = -100.0f;            // +0x8a4
+  int32_t jumping = 0;                 // +0x8a8 isJumping's answer
+  vector_3d jumpGoal{};                // +0x8ac isJumping's point
+  int32_t field8b8 = 0;                // +0x8b8 (handleWeaponHit clears it when a marine dies)
+  int32_t field8bc = 0;                // +0x8bc (init leaves it; getVitalInfo reads it)
+  int32_t maxHealth = 11;              // +0x8c0 the type's MaxHealth
+  int32_t curHealth = 11;              // +0x8c4 the profile's CurHealth, less the damage taken
+  int32_t field8c8 = 0;                // +0x8c8
+  int32_t typeCanJump = 1;             // +0x8cc the type's CanJump: 0 for a building's marine
+  int32_t field8d0 = 0;                // +0x8d0
+  GameObject* carrier = nullptr;       // +0x8d4 what it rides in (inTransport)
+
+  // MCX.EXE 2.99.7.2601 @ 0x0065bc40 ??_GElemental@@UAEPAXI@Z (Elemental's scalar deleting destructor)
+  ~Elemental() override { Elemental::destroy(); }
+
+  // In the vtable's order.
+  int32_t init(ObjectType* type) override;                                // +0x00
+  void init() override;                                                   // +0x04
+  // +0x08 MCX.EXE 2.99.7.2601 @ 0x0065c9b0 ?destroy@Elemental@@UAEXXZ (Elemental::destroy)
+  void destroy() override {}
+  // +0x28 MCX.EXE 2.99.7.2601 @ 0x0065da20 ?getPositionFromHS@Elemental@@UAE?AVvector_3d@@K@Z
+  vector_3d getPositionFromHS(uint32_t) override { return position; }
+  int32_t init(FitIniFile* file) override;                                // +0x48
+  // +0x50 MCX.EXE 2.99.7.2601 @ 0x0065e5e0 ?calcHitLocation@Elemental@@UAEJPAVGameObject@@JJJ@Z
+  int32_t calcHitLocation(GameObject*, int32_t, int32_t, int32_t) override { return 0; }
+  int32_t handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) override;  // +0x5c
+  int32_t setControl(uint32_t controlType, uint32_t dataType, int32_t) override;      // +0x60
+  // +0x11c MCX.EXE 2.99.7.2601 @ 0x0065bc00 ?inTransport@Elemental@@UAEHXZ (Elemental::inTransport)
+  int32_t inTransport() override { return carrier != nullptr ? 1 : 0; }
+  // +0x1ac MCX.EXE 2.99.7.2601 @ 0x0065bc30 ?isMarine@Elemental@@UAEHXZ (Elemental::isMarine)
+  int32_t isMarine() override { return canJump() == 0 ? 1 : 0; }
+  int32_t getVitalInfo(void* info) override;                              // +0x1cc
+  // +0x1f4 MCX.EXE 2.99.7.2601 @ 0x0065bbf0 ?canFireWeapons@Elemental@@UAEHXZ (Elemental::canFireWeapons)
+  int32_t canFireWeapons() override { return isJumping(nullptr) == 0 ? 1 : 0; }
+  // +0x218 MCX.EXE 2.99.7.2601 @ 0x0065bbd0 ?updatePathLock@Elemental@@UAEXH@Z (Elemental::updatePathLock)
+  void updatePathLock(int32_t) override {}
+  int32_t calcCV(int maximum) override;                                   // +0x268
+  // +0x270 MCX.EXE 2.99.7.2601 @ 0x0065e580 ?getBodyState@Elemental@@UAEJXZ (Elemental::getBodyState)
+  int32_t getBodyState() override { return 0; }
+  // +0x300 (Mover's isn't declared until it is ported)
+  float calcAttackChance(GameObject* target, int32_t aimLocation, float range, int32_t weapon, float modifiers,
+                         int32_t* rangeClass, vector_3d* targetPoint);
+  // +0x308 MCX.EXE 2.99.7.2601 @ 0x0065e5f0 ?hitInventoryItem@Elemental@@UAEJJH@Z (Elemental::hitInventoryItem)
+  int32_t hitInventoryItem(int32_t, int) override { return 0; }
+  // +0x33c MCX.EXE 2.99.7.2601 @ 0x0065bc10 ?canJump@Elemental@@UAEHXZ (Elemental::canJump)
+  int32_t canJump() override { return jumpRange > 0.0f ? 1 : 0; }
+  float getJumpRange(int32_t* numOffsets, int32_t* jumpCost) override;  // +0x340
+  int32_t isJumping(vector_3d* goal) override;                            // +0x344
+
+  // Not virtual.
+  // MCX.EXE 2.99.7.2601 @ 0x0065bbe0 ?getThrottle@Elemental@@QAEJXZ (Elemental::getThrottle)
+  int32_t getThrottle();
+};
+
+// MCX.EXE 2.99.7.2601 @ 0x0065a8b0 ?loadElementalGameSystem@@YAJPAVFitIniFile@@@Z (loadElementalGameSystem)
+int32_t loadElementalGameSystem(FitIniFile* gameSystemFile);
+
+extern float elmDamageOnImpact;              // 0x007dd0c8 gamesys.fit's Elemental:Collision DamageOnImpact
+// (ElementalTargetNoJumpDistance, 0x0078f100, gamesys.fit's Elemental:Combat NoJumpRange: Object/mover.h.)
+// The weapons' effects, the object type each weapon's FX number (its master part's +0x7c) loads (weaponfx.obj's).
+extern const uint32_t weaponFXTable[32];     // 0x00793dd0

@@ -1,0 +1,203 @@
+// The elementals' probe (tests/differential/test_elementals.py): an Elemental's fields past Mover's in the
+// original's layout, its inventory, its functions by number, and the hooks' log.
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <initializer_list>
+#include <vector>
+
+#include "Appear/apprtype.h"
+#include "Lib/Heap.h"
+#include "Lib/Inifile.h"
+#include "Object/control.h"
+#include "Object/dyn.h"
+#include "Object/elemntl.h"
+#include "Object/mover.h"
+#include "Object/objtype.h"
+#include "Object/wchunk.h"
+
+#define PROBE extern "C" __attribute__((visibility("default")))
+
+extern "C" int32_t probe_bd_kind(GameObject* o);
+
+namespace {
+
+std::vector<uint64_t> elLog;
+void log(std::initializer_list<uint64_t> words) {
+  elLog.push_back(words.size());
+  elLog.insert(elLog.end(), words);
+}
+uint64_t w(const void* p) { return reinterpret_cast<uint64_t>(p); }
+uint32_t bits(float f) {
+  uint32_t u;
+  std::memcpy(&u, &f, 4);
+  return u;
+}
+float fl(uint64_t v) {
+  float f;
+  const uint32_t u = uint32_t(v);
+  std::memcpy(&f, &u, 4);
+  return f;
+}
+template <class T>
+void put(uint8_t* img, int off, T v) {
+  std::memcpy(img + off, &v, sizeof v);
+}
+template <class T>
+T at(const uint8_t* img, int off) {
+  T v;
+  std::memcpy(&v, img + off, sizeof v);
+  return v;
+}
+
+float attackAnswer = 0.0f;
+
+}  // namespace
+
+// 13 for an Elemental, else the buildings' probe's kinds.
+PROBE int32_t probe_el_kind(GameObject* o) {
+  return dynamic_cast<Elemental*>(o) != nullptr ? 13 : probe_bd_kind(o);
+}
+
+// A port pointer's block in the original's terms, by what holds it: 1 an object beside objectCache's block
+// (the inventory), 2 objectCache's own bytes (the ammo totals, a weapon's ratings), 3 systemHeap's (the name),
+// 4 the appearances' heap's object, 5 a Control's, 6 a Dynamics', 7 a ControlData's.
+PROBE uint32_t probe_el_block(int32_t kind, const void* p) {
+  if (p == nullptr) return 0;
+  switch (kind) {
+    case 1: return heapObjectAddress(objectCache, p);
+    case 2: return objectCache->addressOf(p);
+    case 3: return systemHeap->addressOf(p);
+    case 4: return heapObjectAddress(AppearanceTypeList::appearanceHeap, p);
+    case 5: return Control::blockOf(p);
+    case 6: return Dynamics::blockOf(p);
+    case 7: return ControlData::blockOf(p);
+  }
+  return 0;
+}
+
+// The fields from +0x8a0 (0x38 bytes; the carrier apart, a port pointer).
+PROBE void probe_el_tail(Elemental* e, uint8_t* out, uint64_t* carrier) {
+  std::memset(out, 0, 0x38);
+  put(out, 0x00, e->jumpRange), put(out, 0x04, e->field8a4), put(out, 0x08, e->jumping);
+  put(out, 0x0c, e->jumpGoal), put(out, 0x18, e->field8b8), put(out, 0x1c, e->field8bc);
+  put(out, 0x20, e->maxHealth), put(out, 0x24, e->curHealth), put(out, 0x28, e->field8c8);
+  put(out, 0x2c, e->typeCanJump), put(out, 0x30, e->field8d0);
+  *carrier = w(e->carrier);
+}
+PROBE void probe_el_set_tail(Elemental* e, const uint8_t* in, GameObject* carrier) {
+  e->jumpRange = at<float>(in, 0x00), e->field8a4 = at<float>(in, 0x04), e->jumping = at<int32_t>(in, 0x08);
+  e->jumpGoal = at<vector_3d>(in, 0x0c), e->field8b8 = at<int32_t>(in, 0x18), e->field8bc = at<int32_t>(in, 0x1c);
+  e->maxHealth = at<int32_t>(in, 0x20), e->curHealth = at<int32_t>(in, 0x24), e->field8c8 = at<int32_t>(in, 0x28);
+  e->typeCanJump = at<int32_t>(in, 0x2c), e->field8d0 = at<int32_t>(in, 0x30);
+  e->carrier = carrier;
+}
+
+// An inventory item in the original's 0x1c bytes (its ratings' block named in objectCache's terms); and set.
+PROBE void probe_el_item(Mover* m, int32_t i, uint8_t* out) {
+  std::memcpy(out, &m->inventory[i], 0x18);
+  put(out, 0x18, m->inventory[i].data != nullptr ? objectCache->addressOf(m->inventory[i].data) : 0u);
+}
+PROBE void probe_el_set_item(Mover* m, int32_t i, const uint8_t* in) { std::memcpy(&m->inventory[i], in, 0x18); }
+// The ammo totals (n types, 3 words each), for the test to set as the original's.
+PROBE void probe_el_set_ammo(Mover* m, const int32_t* words, int32_t n) {
+  if (m->ammoTypeTotals != nullptr) std::memcpy(m->ammoTypeTotals, words, size_t(n) * 0xc);
+}
+
+PROBE void probe_el_attack_answer(float answer) { attackAnswer = answer; }
+
+// The hooks: Mover::calcAttackChance (44: the unit, the target, aim, range, weapon, modifiers, whether it was given
+// a range class and a point, the point), answering the test's; InterfaceObject::RemoveMech (43: the part id).
+PROBE void probe_el_hooks() {
+  elementalHooks.moverAttackChance = [](Mover* m, GameObject* target, int32_t aim, float range, int32_t weapon,
+                                        float modifiers, int32_t* rangeClass, vector_3d* point) {
+    log({44, w(m), w(target), uint32_t(aim), bits(range), uint32_t(weapon), bits(modifiers), rangeClass ? 1u : 0u,
+         point ? bits(point->x) : 0u, point ? bits(point->y) : 0u, point ? bits(point->z) : 0u});
+    if (rangeClass != nullptr) *rangeClass = 2;
+    return attackAnswer;
+  };
+  elementalHooks.removeMech = [](int32_t partId) { log({43, uint32_t(partId)}); };
+  // ElementalType::handleDestruction (45: the type, the collidee, the collider; 1), unported; other types' as unset.
+  objectTypeHooks.handleDestruction = [](ObjectType* type, GameObject* collidee, GameObject* collider) -> int32_t {
+    if (dynamic_cast<ElementalType*>(type) == nullptr) return 0;
+    log({45, w(type), w(collidee), w(collider)});
+    return 1;
+  };
+}
+PROBE void probe_el_unhook() {
+  elementalHooks = ElementalHooks{};
+  objectTypeHooks.handleDestruction = nullptr;
+}
+PROBE int32_t probe_el_log(uint64_t* out, int32_t max) {
+  const int32_t n = int32_t(elLog.size()) < max ? int32_t(elLog.size()) : max;
+  std::memcpy(out, elLog.data(), size_t(n) * 8);
+  elLog.clear();
+  return n;
+}
+
+// loadElementalGameSystem and its globals.
+PROBE int32_t probe_el_game_system(FitIniFile* f) { return loadElementalGameSystem(f); }
+PROBE void probe_el_game_globals(float* out) { out[0] = elmDamageOnImpact, out[1] = ElementalTargetNoJumpDistance; }
+
+// The elemental's functions by number (test_elementals.py's FUNCTIONS); a's words in, out's words back (floats as
+// their bits). The answer.
+PROBE int32_t probe_el_call(Elemental* e, int32_t fn, const uint64_t* a, uint64_t* out) {
+  auto I = [&](int k) { return int32_t(uint32_t(a[k])); };
+  auto P = [&](int k) { return reinterpret_cast<void*>(a[k]); };
+  switch (fn) {
+    case 0: return e->init(), 0;
+    case 1: return e->init(static_cast<ObjectType*>(P(0)));
+    case 2: return e->init(static_cast<FitIniFile*>(P(0)));
+    case 3: return e->setControl(uint32_t(a[0]), uint32_t(a[1]), 0);
+    case 4: return e->calcCV(I(0));
+    case 5: {
+      if (a[0] == 0) return e->handleWeaponHit(nullptr, 0);
+      _WeaponShotInfo shot;
+      shot.attacker = static_cast<GameObject*>(P(1));
+      shot.masterId = I(2), shot.damage = fl(a[3]), shot.hitLocation = I(4), shot.entryAngle = fl(a[5]);
+      return e->handleWeaponHit(&shot, 0);
+    }
+    case 6: return e->getVitalInfo(P(0));
+    case 7: {
+      int32_t rangeClass = -7;
+      vector_3d point{fl(a[7]), fl(a[8]), fl(a[9])};
+      const float f = e->calcAttackChance(static_cast<GameObject*>(P(0)), I(1), fl(a[2]), I(3), fl(a[4]),
+                                          a[5] ? &rangeClass : nullptr, a[6] ? &point : nullptr);
+      out[0] = bits(f), out[1] = uint32_t(rangeClass);
+      return 0;
+    }
+    case 8: {
+      vector_3d goal{-1.0f, -1.0f, -1.0f};
+      const int32_t r = e->isJumping(a[0] ? &goal : nullptr);
+      out[0] = bits(goal.x), out[1] = bits(goal.y), out[2] = bits(goal.z);
+      return r;
+    }
+    case 9: {
+      int32_t offsets = -7, cost = -7;
+      const float f = e->getJumpRange(a[0] ? &offsets : nullptr, a[1] ? &cost : nullptr);
+      out[0] = bits(f), out[1] = uint32_t(offsets), out[2] = uint32_t(cost);
+      return 0;
+    }
+    case 10: return e->canJump();
+    case 11: return e->isMarine();
+    case 12: return e->inTransport();
+    case 13: return e->canFireWeapons();
+    case 14: return e->getThrottle();
+    case 15: {
+      const vector_3d v = e->getPositionFromHS(uint32_t(a[0]));
+      out[0] = bits(v.x), out[1] = bits(v.y), out[2] = bits(v.z);
+      return 0;
+    }
+    case 16: return e->getBodyState();
+    case 17: return e->calcHitLocation(static_cast<GameObject*>(P(0)), I(1), I(2), I(3));
+    case 18: return e->hitInventoryItem(I(0), I(1));
+    case 19: return e->updatePathLock(I(0)), 0;
+    case 20: return e->calcWeaponEffectiveness(I(0)), 0;
+    case 21: return e->calcAmmoTotals(), 0;
+    case 22: return e->calcLongestRangeWeapon();
+    case 23: return e->getWeaponShots(I(0));
+    case 24: return e->isWeaponIndex(I(0));
+    case 25: return e->Elemental::destroy(), 0;
+  }
+  return -0x7777;
+}

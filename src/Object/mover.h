@@ -49,12 +49,27 @@ struct StatusChunk {
   void init();
 };
 
-// An inventory item (0x1c bytes): its type's first byte, and a block at +0x18 from objectCache.
+// An inventory item (0x1c bytes): its part in the master list, and a block at +0x18 from objectCache.
+// docs/movers.md, "The inventory".
 struct MoverInventoryItem {
-  uint8_t masterId = 0;     // +0x00 (setTeam passes it to the team's ECM and jammers)
-  uint8_t field01[0x17] = {};
-  void* data = nullptr;     // +0x18
+  uint8_t masterId = 0;       // +0x00 (setTeam passes it to the team's ECM and jammers)
+  uint8_t health = 0;         // +0x01 its part's (the master list's +0x41)
+  uint8_t field02[2] = {};    // +0x02 (init(FitIniFile) leaves them)
+  int32_t broken = 0;         // +0x04 not 0: it no longer works
+  uint8_t facesForward = 0;   // +0x08 a weapon's FacesForward
+  uint8_t field09 = 0;        // +0x09 (init(FitIniFile) leaves it)
+  int16_t startAmount = 0;    // +0x0a ammo: the amount it came with
+  int16_t amount = 0;         // +0x0c ammo: the amount left (the others' 1)
+  int16_t ammoType = 0;       // +0x0e a weapon's ammo type, its index in the ammo totals (-1 none)
+  int32_t field10 = 0;        // +0x10
+  uint8_t field14 = 0;        // +0x14 (init(FitIniFile)'s 0xff)
+  uint8_t field15 = 0;        // +0x15 (init(FitIniFile) leaves it)
+  int16_t effectiveness = 0;  // +0x16 a weapon's: its damage over its recycle time, times its long range
+  void* data = nullptr;       // +0x18 a weapon's range ratings (NumRangeRatings pairs of words)
 };
+static_assert(offsetof(MoverInventoryItem, broken) == 4 && offsetof(MoverInventoryItem, ammoType) == 0xe &&
+                  offsetof(MoverInventoryItem, effectiveness) == 0x16 && offsetof(MoverInventoryItem, data) == 0x18,
+              "the item's fields at the original's offsets");
 
 // A body location (0x14 bytes): a block at +0x08 from objectCache.
 struct MoverBodyLocation {
@@ -96,9 +111,12 @@ class Mover : public BigGameObject {
   uint8_t field139 = 0xff;                 // +0x139
   uint8_t jammerItem = 0xff;               // +0x13a the jammer's inventory index
   uint8_t field13b = 0;                    // +0x13b
-  float minRange = 0;                      // +0x13c its weapons' shortest range (init leaves it)
+  float minRange = 0;                      // +0x13c the largest of its weapons' minimum ranges (init leaves it)
   uint8_t longRangeWeapon = 0;             // +0x140 its longest-range weapon's inventory index, 0xff none
-  uint8_t field141[0xb] = {};              // +0x141 (init leaves them)
+  uint8_t shortRangeWeapon = 0;            // +0x141 its shortest-range weapon's, 0xff none (init leaves it)
+  uint8_t field142[2] = {};                // +0x142 (init leaves them)
+  float maxWeaponEffectiveness = 0;        // +0x144 its weapons' effectiveness, all of them (init leaves it)
+  float weaponEffectiveness = 0;           // +0x148 its working weapons' (init leaves it)
   float optimalRange = -1.0f;              // +0x14c getFireRange(-1)
   uint8_t field150[0x20] = {};             // +0x150 (init leaves them)
   float field170 = -1.0f;                  // +0x170
@@ -118,7 +136,7 @@ class Mover : public BigGameObject {
   int32_t field1a8 = 0;                    // +0x1a8
   int32_t field1ac = 0;                    // +0x1ac
   float field1b0 = -1.0f;                  // +0x1b0
-  int32_t field1b4 = 0;                    // +0x1b4
+  float effectivenessTime = 0;             // +0x1b4 when calcWeaponEffectiveness last ran
   int32_t field1b8 = 0;                    // +0x1b8
   int32_t field1bc = 0;                    // +0x1bc
   uint8_t field1c0 = 0xff;                 // +0x1c0
@@ -148,7 +166,8 @@ class Mover : public BigGameObject {
   vector_3d lastValidPosition{};           // +0x7b0 (init leaves it)
   int32_t field7bc = 0;                    // +0x7bc (init leaves it)
   float lastHustleTime = -999.0f;          // +0x7c0 when it last stood on a bridge or ford (updateHustleTime)
-  uint8_t field7c4[8] = {};                // +0x7c4 (init leaves them)
+  uint8_t field7c4[4] = {};                // +0x7c4 (init leaves them)
+  float field7c8 = 0;                      // +0x7c8 (init leaves it; an elemental's init(type) sets 1000)
   GameObject* refitPartner = nullptr;      // +0x7cc the unit refitting it, or that it refits (TacticalOrder 0x16, 0x17)
   int32_t crashAvoidSelf = 1;              // +0x7d0
   int32_t crashAvoidPath = 1;              // +0x7d4
@@ -283,7 +302,19 @@ class Mover : public BigGameObject {
                                uint32_t params);
   virtual int32_t calcEscapePath(MovePath* path, vector_3d start, vector_3d goal, int32_t* cellReached,
                                  uint32_t params, vector_3d& escapeGoal);  // +0x288
+  // +0x2a4 MCX.EXE 2.99.7.2601 @ 0x0068b760 ?getWeaponShots@Mover@@UAEJJ@Z (Mover::getWeaponShots)
+  virtual int32_t getWeaponShots(int32_t weaponIndex);
+  // +0x2ac MCX.EXE 2.99.7.2601 @ 0x0068b820 ?calcWeaponEffectiveness@Mover@@UAEXH@Z (Mover::calcWeaponEffectiveness)
+  virtual void calcWeaponEffectiveness(int32_t setMax);
+  // +0x2b4 MCX.EXE 2.99.7.2601 @ 0x0068ba50 ?calcAmmoTotals@Mover@@UAEXXZ (Mover::calcAmmoTotals)
+  virtual void calcAmmoTotals();
+  // +0x2bc MCX.EXE 2.99.7.2601 @ 0x0068bf70 ?calcLongestRangeWeapon@Mover@@UAEJXZ (Mover::calcLongestRangeWeapon)
+  virtual int32_t calcLongestRangeWeapon();
   virtual float getFireRange(int32_t which);  // +0x2c0
+  // +0x2c8 MCX.EXE 2.99.7.2601 @ 0x0068c160 ?isWeaponIndex@Mover@@UAEHJ@Z (Mover::isWeaponIndex)
+  virtual int32_t isWeaponIndex(int32_t itemIndex) {
+    return itemIndex >= numOther && itemIndex < numOther + numWeapons ? 1 : 0;
+  }
   // +0x2e4 MCX.EXE 2.99.7.2601 @ 0x0065b930 ?getNumAmmoTypes@Mover@@UAEJXZ (Mover::getNumAmmoTypes)
   virtual int32_t getNumAmmoTypes() { return numAmmoTypes; }
   virtual int32_t getAmmoType(int32_t ammoIndex);       // +0x2e8
@@ -347,6 +378,9 @@ class Mover : public BigGameObject {
   GameObject* getPoint();
   void setLastValidPosition(vector_3d position);
 };
+
+// The range ratings each weapon keeps (init(FitIniFile)'s block of this many pairs of words; MOVER.OBJ's, 31).
+extern int32_t NumRangeRatings;  // 0x00791898
 
 // The mover with this part id (0x200 to 0xfff), nullptr for any other.
 Mover* getMoverFromPartId(int32_t partId);

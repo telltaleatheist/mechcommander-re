@@ -28,6 +28,13 @@ struct frame_of_ref {
   vector_3d i;  // +0x00 the object's facing (the appearances' rotation: its angle from UnitX)
   vector_3d j;  // +0x0c
   vector_3d k;  // +0x18
+
+  // MCX.EXE 2.99.7.2601 @ 0x0065b550 ?reset_to_world_frame@frame_of_ref@@QAEXXZ (frame_of_ref::reset_to_world_frame)
+  void resetToWorldFrame() {
+    i = UnitX;
+    j = UnitY;
+    k = UnitZ;
+  }
 };
 
 // The salvage an object leaves: a list (each item's next at +4), its items let go with the object.
@@ -63,6 +70,9 @@ extern int32_t objCellArray[9];  // 0x007dd0dc
 // A debugging switch: objects draw their extent circles (nothing in the game sets it).
 extern int32_t drawExtents;  // 0x007dd020
 // The tonnage each mech class starts at (Mech.obj's data; getMechClass reads 1 to 3).
+// Mech.obj's: by a target's speed, the first row whose speed is at least it, and the modifier to hit it (the
+// elementals' calcCV reads it too).
+extern int32_t TargetMoveModifierTable[5][2];  // 0x00790d58
 extern float MechClassWeights[5];  // 0x00790d80
 
 // ---- BaseObject: 0x14 bytes.

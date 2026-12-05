@@ -192,6 +192,34 @@ when it stands on a bridge or ford overlay.
 `getFireRange`: 0 to 2 the weapon ranges, -1 its optimal range, -2 its longest-range weapon's long range, -3 zero,
 -4 `DefaultAttackRange`.
 
+## The weapons
+
+The inventory (+0x114, from `objectCache`) is the other items, then the weapons, then the ammo, as the counts at
++0x118 to +0x11a say. Each item is 0x1c bytes in the original:
+
+- its master id (+0x0) and health (+0x1);
+- broken (+0x4) and faces forward (+0x8);
+- its amount at the start and now (+0xa, +0xc), its ammo type (+0xe);
+- +0x10, +0x14;
+- a weapon's effectiveness (+0x16);
+- a weapon's range ratings (+0x18, 31 eight-byte entries from `objectCache`).
+
+The port's item is 0x20 bytes, because the ratings pointer is 8 bytes; the block in `objectCache` keeps the
+original's size (`heapObjectNew`). Ported with the elementals (MC1-109):
+
+- **`calcAmmoTotals`** (`0x0068ba50`) builds the ammo totals (+0x11c, their count +0x120). Each weapon's ammo type appears once, as a row of three words: its master id, then the shots now and the most. A weapon that fires no missiles (missile type 0) starts at 9999 shots; any other starts at 0. Each ammo item's amount is then added to its type's row. The table is built on the stack (100 rows), then copied to a new block from `objectCache`; an earlier table is never freed.
+- **`getWeaponShots`** (`0x0068b760`): -1 for an index that isn't a weapon, 9999 for a weapon with no missiles, else its ammo type's shots.
+- **`calcLongestRangeWeapon`** (`0x0068bf70`) looks at the working weapons with shots:
+  - the one with the longest long range (+0x140);
+  - the one with the shortest short range (+0x141; a NaN range counts as shorter);
+  - the largest minimum range (+0x13c).
+
+  0xff means none. It answers the first.
+- **`calcWeaponEffectiveness`** (`0x0068b820`) times each weapon's effectiveness by the pilot's gunnery × 0.02 (a float; 1 with no pilot), and adds them up through `_ftol`.
+  - With setMax, every weapon counts, and the sum goes to +0x144.
+  - Otherwise only the working weapons with shots count, and the sum goes to +0x148. The pilot radios 0x23 at none and 0x22 under half the most.
+  - Either way, the scenario time is stamped at +0x1b4.
+
 ## Quirks
 
 - `setVelocity` copies the other way: the mover's velocity into the caller's vector. The mover's own is unchanged.
@@ -233,7 +261,9 @@ Each is listed in `docs/fixes.md` and tested in `tests/test_mover_bounds.cpp` un
 - `setPartId`: an id outside 0x200 to 0xfff writes nothing (the original wrote `0x007df6c0 + 4 * id`, another
   table's memory). `getMoverFromPartId`: ids 1 to 0x1ff answer none (the original read the 0x7fc bytes before the
   roster).
-- `getAmmoType`, `getAmmoTypeTotal`, `getAmmoTypeStart`: an index outside the table answers 0.
+- `getAmmoType`, `getAmmoTypeTotal`, `getAmmoTypeStart`: an index outside the table answers 0. `getWeaponShots`
+  for a weapon whose ammo type is outside the totals answers 0. `calcAmmoTotals` counts no more than 100 types, and
+  with no room for the table counts none (`tests/test_elementals_bounds.cpp`).
 - No team (`setTeam`, `lineOfSight`), no pilot (`setPilot`, `isWithdrawing`), no home team (`disable`: an enemy), no
   interface name (`getVitalInfo`), no type (`setPosition`): nothing read through 0.
 - `calcMovePath`'s door overload: no long-range map (only in tests): no path (0); an area outside its list is in

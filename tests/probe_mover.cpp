@@ -67,14 +67,15 @@ const Field FIELDS[] = {
     FLD(0x134, BYTES, field134), FLD(0x138, BYTES, ecmItem), FLD(0x139, BYTES, field139),
     FLD(0x13a, BYTES, jammerItem), FLD(0x13b, BYTES, field13b), FLD(0x13c, FLOATS, minRange),
     FLD(0x140, BYTES, longRangeWeapon),
-    FLD(0x141, BYTES, field141),
+    FLD(0x141, BYTES, shortRangeWeapon), FLD(0x142, BYTES, field142), FLD(0x144, BYTES, maxWeaponEffectiveness),
+    FLD(0x148, BYTES, weaponEffectiveness),
     FLD(0x14c, FLOATS, optimalRange), FLD(0x150, BYTES, field150), FLD(0x170, FLOATS, field170),
     FLD(0x174, BYTES, field174), FLD(0x178, FLOATS, maxMoveSpeed), FLD(0x17c, BYTES, shutDownThisFrame),
     FLD(0x180, BYTES, startUpThisFrame), FLD(0x184, BYTES, disableThisFrame), FLD(0x188, POINTER, group),
     FLD(0x18c, BYTES, field18c), FLD(0x190, BYTES, field190), FLD(0x194, BYTES, commanderId),
     FLD(0x198, BYTES, pilotCheckModifier), FLD(0x19c, BYTES, field19c), FLD(0x1a0, BYTES, field1a0),
     FLD(0x1a4, BYTES, field1a4), FLD(0x1a8, BYTES, field1a8), FLD(0x1ac, BYTES, field1ac),
-    FLD(0x1b0, FLOATS, field1b0), FLD(0x1b4, BYTES, field1b4), FLD(0x1b8, BYTES, field1b8),
+    FLD(0x1b0, FLOATS, field1b0), FLD(0x1b4, BYTES, effectivenessTime), FLD(0x1b8, BYTES, field1b8),
     FLD(0x1bc, BYTES, field1bc), FLD(0x1c0, BYTES, field1c0), FLD(0x1c4, POINTER, appearance),
     FLD(0x1c8, POINTER, control), FLD(0x1cc, POINTER, dynamics), FLD(0x1d0, BYTES, field1d0),
     FLD(0x1d4, POINTER, netPlayerName), FLD(0x1d8, BYTES, localMoverId), FLD(0x1dc, BYTES, netRosterIndex),
@@ -88,7 +89,8 @@ const Field FIELDS[] = {
     FLD(0x794, FLOATS, field794), FLD(0x798, BYTES, field798), FLD(0x79c, BYTES, checkMapEdge),
     FLD(0x7a0, BYTES, field7a0), FLD(0x7a4, BYTES, field7a4), FLD(0x7a8, BYTES, field7a8),
     FLD(0x7ac, BYTES, field7ac), FLD(0x7b0, FLOATS, lastValidPosition), FLD(0x7bc, BYTES, field7bc),
-    FLD(0x7c0, FLOATS, lastHustleTime), FLD(0x7c4, BYTES, field7c4), FLD(0x7cc, POINTER, refitPartner),
+    FLD(0x7c0, FLOATS, lastHustleTime), FLD(0x7c4, BYTES, field7c4), FLD(0x7c8, BYTES, field7c8),
+    FLD(0x7cc, POINTER, refitPartner),
     FLD(0x7d0, BYTES, crashAvoidSelf), FLD(0x7d4, BYTES, crashAvoidPath),
     FLD(0x7d8, BYTES, crashBlockSelf),
     FLD(0x7dc, BYTES, crashBlockPath), FLD(0x7e0, FLOATS, crashYieldTime),
@@ -487,7 +489,7 @@ PROBE void probe_mo_hooks() {
   contactHooks.ecmSlot = [](GameObject* o) { return static_cast<Mover*>(o)->field139; };
   contactHooks.slotBroken = [](GameObject* o, uint8_t s) {
     int32_t broken;
-    std::memcpy(&broken, &static_cast<Mover*>(o)->inventory[s].field01[3], 4);
+    std::memcpy(&broken, &static_cast<Mover*>(o)->inventory[s].broken, 4);
     return broken;
   };
   contactHooks.slotMasterId = [](GameObject* o, uint8_t s) { return static_cast<Mover*>(o)->inventory[s].masterId; };
