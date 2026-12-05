@@ -4112,6 +4112,11 @@ PROBE void probe_ar_draw(int32_t which) {
 #include "gui/scrlpane.h"
 #include "logistics/lport.h"
 #include "logistics/ticker.h"
+// MC1-97's: the camera's windows (test_camera_windows.py).
+#include "Camera/camlist.h"
+#include "Camera/viewwin.h"
+#include "Terrain/terrain.h"
+#include "gui/mouse.h"
 
 #include <iterator>
 #include <string>
@@ -4162,7 +4167,7 @@ int32_t wgClass(aObject* o) {
                                    &typeid(aComboBox),     &typeid(aFloatHelp),    &typeid(aEmptyTitleWindow),
                                    &typeid(aMessageBox),   &typeid(DebuggerWindow), &typeid(ScrollingTextWindow),
                                    &typeid(lObject),       &typeid(ScrollPane),    &typeid(aStartupWindow),
-                                   &typeid(Ticker)};
+                                   &typeid(Ticker),        &typeid(viewWindow),    &typeid(aMainWindow)};
   for (int32_t k = 0; k < int32_t(std::size(order)); ++k)
     if (t == *order[k]) return k;
   return 99;
@@ -4279,6 +4284,8 @@ void wgPointers(aObject* o) {
       wgFindAt(p);
   } else if (auto* mb = dynamic_cast<aMessageBox*>(o)) {
     wgFindAt(mb->button);
+  } else if (auto* mw = dynamic_cast<aMainWindow*>(o)) {
+    for (aObject* p : {mw->panes[0], mw->panes[1], mw->clock}) wgFindAt(p);
   }
 }
 
@@ -4320,6 +4327,49 @@ int32_t wgFont(const aFont* f) {
     if (f == &wgFonts[k]) return k;
   return -2;
 }
+
+// MC1-97's: the cameras the windows hold (made by probe_cw_camera, never deleted; the emulator's are blocks with a
+// vtable of stubs): their activate, deactivate and changeTarget logged (5, camera, 1 / 2 / 3 and the target and
+// jump). A target is one of 8 addresses standing for objects (by index).
+struct CwCamera : Camera {
+  static void* operator new(size_t size) noexcept { return ::operator new(size, std::nothrow); }
+  static void operator delete(void* p) { ::operator delete(p); }
+  using Camera::changeTarget;
+  int32_t activate() override;
+  void deactivate() override;
+  int32_t changeTarget(void* object, int32_t jump) override;
+};
+std::vector<CwCamera*> cwCameras;
+char cwTargets[8];
+int32_t cwCam(const Camera* c) {
+  if (!c) return -1;
+  for (size_t k = 0; k < cwCameras.size(); ++k)
+    if (cwCameras[k] == c) return int32_t(k);
+  return -2;
+}
+int32_t cwTarget(const void* t) {
+  if (!t) return -1;
+  const auto* p = static_cast<const char*>(t);
+  return p >= cwTargets && p < cwTargets + 8 ? int32_t(p - cwTargets) : -2;
+}
+int32_t CwCamera::activate() {
+  wgLog.insert(wgLog.end(), {5, cwCam(this), 1});
+  return 0;
+}
+void CwCamera::deactivate() { wgLog.insert(wgLog.end(), {5, cwCam(this), 2}); }
+int32_t CwCamera::changeTarget(void* object, int32_t jump) {
+  wgLog.insert(wgLog.end(), {5, cwCam(this), 3, cwTarget(object), jump});
+  return 0;
+}
+// The mission (its time limit), the terrain (no windows: newWindow finds none) and the camera list (destroying:
+// remove does nothing), each made once and never deleted; GetStats' result (op 142).
+ScenarioStandIn cwScenario;
+alignas(Terrain) unsigned char cwLandAt[sizeof(Terrain)];
+alignas(CameraList) unsigned char cwListAt[sizeof(CameraList)];
+Terrain* cwLand = nullptr;
+CameraList* cwList = nullptr;
+int32_t cwStats = 0;
+uint8_t cwScaleDummy[4];
 }  // namespace
 
 // The heaps (guiHeap, systemHeap), art.pak, blkfnt.fnt and white.fnt (copied, outside the heaps), the application
@@ -4450,11 +4500,16 @@ PROBE int32_t probe_wg_make(int32_t kind, int32_t x, int32_t y, int32_t w, int32
       break;
     }
     case 29: o = new aStartupWindow; break;
+    case 31: o = new viewWindow; break;
+    case 32: o = new aMainWindow; break;
     default: o = new aObject; break;
   }
   if (kind == 5) o->parent = events.screenWindow;
-  // The message box's init takes only its text (made in the middle of the screen).
-  const int32_t result = kind == 24 ? static_cast<aMessageBox*>(o)->init(name ? name : "") : o->init(x, y, w, h, name);
+  // The message box's init takes only its text (made in the middle of the screen); the main window's none (the
+  // screen's size).
+  const int32_t result = kind == 24   ? static_cast<aMessageBox*>(o)->init(name ? name : "")
+                         : kind == 32 ? static_cast<aMainWindow*>(o)->init()
+                                      : o->init(x, y, w, h, name);
   if (!loose) events.screenWindow->addChild(o);
   if (logged) o->setEventRoutine(wgLogEvent);
   wgMade.push_back(o);
@@ -4620,6 +4675,19 @@ PROBE int32_t probe_wg_state(int32_t i, int32_t* out) {
   if (auto* t = dynamic_cast<aStartupWindow*>(o))
     v.insert(v.end(), {t->bunkerShapes != nullptr, t->uplinkShapes != nullptr, t->staticShapes != nullptr, t->step,
                        t->field4bc, t->pen, t->satellite});
+  // MC1-97's: a view window's drag box (the bits), camera, field58 and inMainHolder; the main window's holder fields,
+  // clock and clockTime (the bits) and field58. lastEvent: probe_cw_event.
+  auto fbits = [](float f) {
+    int32_t b;
+    std::memcpy(&b, &f, 4);
+    return b;
+  };
+  if (auto* t = dynamic_cast<viewWindow*>(o))
+    v.insert(v.end(), {fbits(t->boxFrom.x), fbits(t->boxFrom.y), fbits(t->boxTo.x), fbits(t->boxTo.y), cwCam(t->camera),
+                       t->field58, t->inMainHolder});
+  if (auto* t = dynamic_cast<aMainWindow*>(o))
+    v.insert(v.end(), {wgIndex(t->panes[0]), wgIndex(t->panes[1]), t->tiled, t->activePane, t->vertical,
+                       wgIndex(t->clock), fbits(t->clockTime), t->field58});
   std::memcpy(out, v.data(), v.size() * 4);
   return int32_t(v.size());
 }
@@ -4914,11 +4982,152 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
       tkPorts.clear();
       return 0;
     }
+    // MC1-97's (test_camera_windows.py): a camera by its index (probe_cw_camera's; -1 none), a float by its bits.
+    case 134: static_cast<viewWindow*>(o)->setWindowCamera(a < 0 ? nullptr : cwCameras[size_t(a)]); return 0;
+    case 135: ToggleZoom(); return 0;
+    case 136: static_cast<aMainWindow*>(o)->ZoomActivePane(); return 0;
+    case 137: mainHolder = static_cast<aMainWindow*>(obj(a)); return 0;
+    case 138: {  // the drag box: from (a, b), to (c, d)
+      auto* v = static_cast<viewWindow*>(o);
+      std::memcpy(&v->boxFrom.x, &a, 4);
+      std::memcpy(&v->boxFrom.y, &b, 4);
+      std::memcpy(&v->boxTo.x, &c, 4);
+      std::memcpy(&v->boxTo.y, &d, 4);
+      return 0;
+    }
+    case 139:  // the mission (a: none or one) and its time limit b, actualTime (c's bits), scenarioEndTurn d
+      events.scenario = a ? &cwScenario : nullptr;
+      cwScenario.timeLimit = b;
+      std::memcpy(&events.actualTime, &c, 4);
+      events.scenarioEndTurn = d;
+      return 0;
+    case 140: {  // camera b's init from the CamData in the text (land there for it), hasTarget a; its window made
+      CamData data;
+      std::memcpy(static_cast<void*>(&data), text, sizeof data);
+      Camera* cam = cwCameras[size_t(b)];
+      land = cwLand;
+      const int32_t result = cam->init(&data, a);
+      land = nullptr;
+      if (cam->window) wgMade.push_back(static_cast<aObject*>(cam->window));
+      return result;
+    }
+    case 141: static_cast<viewWindow*>(o)->leave(); return 0;
+    case 142:  // theInterface (a: none or one), displayProfileData b, GetStats' result c
+      events.theInterface = a ? &wgDummy : nullptr;
+      events.displayProfileData = b;
+      cwStats = c;
+      return 0;
+    case 143: {  // camera a's field b set to c (floats: c's bits), or a global (a -1)
+      float f;
+      std::memcpy(&f, &c, 4);
+      if (a < 0) {
+        switch (b) {
+          case 0: leaveSwoopyOff = c; break;
+          case 1: Terrain::forceRedraw = c; break;
+          case 2: application->cursorType = c, application->cursor = c, application->fieldae0 = d; break;
+          default: mouse.AG_mouseFrame = c; break;
+        }
+        return 0;
+      }
+      Camera* cam = cwCameras[size_t(a)];
+      switch (b) {
+        case 0: cam->id = c; break;
+        case 1: cam->cameraScale = c; break;
+        case 2: cam->target = c < 0 ? nullptr : &cwTargets[c]; break;
+        case 3: cam->position.x = f; break;
+        case 4: cam->position.y = f; break;
+        case 5: cam->position.z = f; break;
+        case 7: cam->window = nullptr; break;  // its window destroyed (as the camera list's removeAll leaves it)
+        default: cam->projectionAngle = f; break;
+      }
+      return 0;
+    }
+    case 144: static_cast<viewWindow*>(o)->inMainHolder = a; return 0;
+    case 145: static_cast<aMainWindow*>(o)->Retile(); return 0;
+    case 146: static_cast<aMainWindow*>(o)->SetVertical(a); return 0;
+    case 147: static_cast<aMainWindow*>(o)->SetTiled(a); return 0;
+    case 148: static_cast<aMainWindow*>(o)->SetActivePane(obj(a)); return 0;
+    case 149: static_cast<viewWindow*>(o)->drawBox(uint8_t(a), b, c, d, e); return 0;
+    case 150: o->gridSnap = a; return 0;
     default:  // destroyed and deleted (the game's way)
       o->destroy();
       delete o;
       return 0;
   }
+}
+
+// MC1-97's: the camera windows' world. The terrain's statics (setPosition's map), the hooks the windows call
+// (Scenario::render, SessionManager::GetStats, InterfaceObject::HideTags: logged 7 and the window, 8, 6), a terrain
+// with no windows (land only during op 140's init), a camera list being destroyed (remove does nothing), scaleTable
+// set (never built), no mainHolder, the cursor 7, AG_mouseFrame 3.
+PROBE void probe_cw_setup(int32_t verticesBlockSide, int32_t blocksMapSide, int32_t metersPerVertexBits) {
+  Terrain::verticesBlockSide = verticesBlockSide;
+  Terrain::blocksMapSide = blocksMapSide;
+  std::memcpy(&Terrain::metersPerVertex, &metersPerVertexBits, 4);
+  cameraHooks.scenarioRender = [](aObject* w) { wgLog.insert(wgLog.end(), {7, wgIndex(w)}); };
+  cameraHooks.sessionStats = [](char* t) {
+    wgLog.push_back(8);
+    std::snprintf(t, 256, "STATS %d", cwStats);
+    return cwStats;
+  };
+  cameraHooks.hideTags = [] { wgLog.push_back(6); };
+  cwLand = ::new (cwLandAt) Terrain;
+  cwLand->numberOfWindows = 0;
+  land = nullptr;
+  cwList = ::new (cwListAt) CameraList;
+  cwList->destroying = 1;
+  cameraList = cwList;
+  scaleTable = cwScaleDummy;
+  mainHolder = nullptr;
+  viewBoxDrawn = {};
+  leaveSwoopyOff = 0;
+  Terrain::forceRedraw = 0;
+  events.scenarioEndTurn = -1;
+  application->cursorType = 7;
+  application->cursor = 7;
+  application->fieldae0 = 0;
+  mouse.AG_mouseFrame = 3;
+}
+
+// A new camera (all its fields 0); its index.
+PROBE int32_t probe_cw_camera() {
+  cwCameras.push_back(new CwCamera);
+  return int32_t(cwCameras.size()) - 1;
+}
+
+// Each camera's ints (mode, backgroundColor, hazeLevel, target, partNumber, objectClassId, fieldB0, a terrain window,
+// id, ready, window, cameraScale, swoopy, settled; 14) and floats (the bits: pixelScalar to halfHeight, position;
+// 11), then the globals: forceRedraw, leaveSwoopyOff, viewBoxDrawn's 5, mainHolder, the line font's scale (bits) and
+// scaled, the cursor asked for and shown, AG_mouseFrame, globalPane and globalWindow the screen's. How many.
+PROBE int32_t probe_cw_state(int32_t* out) {
+  std::vector<int32_t> v;
+  auto bits = [&v](float f) {
+    int32_t b;
+    std::memcpy(&b, &f, 4);
+    v.push_back(b);
+  };
+  for (Camera* c : cwCameras) {
+    v.insert(v.end(), {c->mode, c->backgroundColor, c->hazeLevel, cwTarget(c->target), c->partNumber, c->objectClassId,
+                       c->fieldB0, c->terrainWindow != nullptr, c->id, c->ready,
+                       wgIndex(static_cast<aObject*>(c->window)), c->cameraScale, c->swoopy, c->settled});
+    for (float f : {c->pixelScalar, c->projectionAngle, c->projSin, c->projCos, c->width, c->height, c->halfWidth,
+                    c->halfHeight, c->position.x, c->position.y, c->position.z})
+      bits(f);
+  }
+  const ViewBoxDrawn& b = viewBoxDrawn;
+  v.insert(v.end(), {Terrain::forceRedraw, leaveSwoopyOff, b.x0, b.y0, b.x1, b.y1, b.drawn, wgIndex(mainHolder)});
+  bits(lineFont->scale);
+  v.insert(v.end(), {lineFont->scaled, application->cursorType, application->cursor, mouse.AG_mouseFrame,
+                     globalPane == screenPort->frame(), globalWindow == screenPort->frame()->window});
+  std::memcpy(out, v.data(), v.size() * 4);
+  return int32_t(v.size());
+}
+
+// View window i's last event: its type, object, place, wParam and lParam.
+PROBE void probe_cw_event(int32_t i, int32_t* out) {
+  const aEvent& e = static_cast<viewWindow*>(wgObjects[size_t(i)])->lastEvent;
+  const int32_t v[6] = {e.type, wgIndex(e.object), e.x, e.y, int32_t(e.wParam), e.lParam};
+  std::memcpy(out, v, sizeof v);
 }
 
 // MC1-69's: the start-up animation's globals (satPos's 24, noiseSample) and the line font's scale (its bits) and
