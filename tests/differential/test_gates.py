@@ -11,7 +11,7 @@ as there or not), its name's text, the type's extent radius, NextIdNumber.
 
 Then `rounds` random rounds: new gates; the gates' fields drawn at random (side, status, damage, the locks, the open
 and shut flags, the unit in it, where it stands); units (lights standing as a mech, a vehicle, an elemental or
-anything else: their class, side, status and place about a gate drawn, and whether they are jumping) running into the
+anything else: their class, side, status and place about a gate drawn) running into the
 gates (the type's handleCollision); the gates' update (openGate: the appearance's combat mode, the map tile's overlay
 and nine cells, a unit in a shutting gate blown up), render, isVisible, kill, handleEvent, getBlockAndVertexNumber,
 handleWeaponHit, killFireObject, setTerrainPosition, lightOnFire, getAppearance, the type's handleDestruction,
@@ -21,8 +21,9 @@ BlocksLineOfFire drawn; GameEvents' forceGatesClosed set; the gate's map tile's 
 (the draw list compared). After each: the answer, every gate's and fire's bytes, the map's cells, the hooks' log,
 what was put on objectList's first list, the random seed; the heaps every 200 rounds and at the end.
 
-Stood in for on both sides: Mover::isJumping (the movers' story; a slot of the units' vtable on the original's side,
-gateHooks on the port's), each unit's answer as the test sets it. The sounds the gates start (0x2a opening, 0x2d
+The units are lights, not movers: on the original's side their vtable's isJumping slot (+0x344) answers 0, and the
+port asks isJumping of a mover only, taking anything else as not jumping (its FIX (A)). So the jumping branch isn't
+taken here: a jumping mover is test_gates_bounds.cpp's gates_unit_jumping. The sounds the gates start (0x2a opening, 0x2d
 closing) are counted on the original's side only (the port's tests have no sound system). Never asked (the original's
 crashes, the port's FIX (A)s: tests/test_gates_bounds.cpp): no map or a vertex off it, a gate with no appearance, a
 collidee that isn't a gate, no sound system. A BlownEffectId that isn't a fire (a light): lightOnFire's
@@ -80,7 +81,6 @@ SIGNATURES = {
     'probe_gt_set': ([P, ctypes.c_char_p], None), 'probe_gt_set_offender': ([P, P], None),
     'probe_gt_call': ([P, I32, U64P, U64P], I32), 'probe_gt_type_field': ([P, I32, U32], I32),
     'probe_gt_appearance': ([P], P), 'probe_gt_haze': ([P], I32), 'probe_gt_force_closed': ([I32], None),
-    'probe_gt_hooks': ([], None), 'probe_gt_unhook': ([], None), 'probe_gt_set_jumping': ([P, I32], None),
     'probe_gt_name': ([P], ctypes.c_char_p), 'probe_gt_clear_elements': ([], None),
     'probe_ar_block_put': ([P, I32, I32], None),
 }
@@ -94,14 +94,14 @@ class Gates(TerrObjs):
             fn.argtypes, fn.restype = args, res
         o = self.o
         self.gates = []
-        self.jumping = {}       # each unit's isJumping answer (the original's side)
         self.unit_vtable = None
         self.samples = {}
 
-        # isJumping: a routine in the units' vtable answering as the test says.
+        # isJumping: a routine in the units' vtable answering 0. The units are lights, not movers: the port asks only a
+        # mover (its FIX (A)) and takes any other object as not jumping. A jumping mover is test_gates_bounds.cpp's.
         def is_jumping(o):
             self.counts['isJumping'] = self.counts.get('isJumping', 0) + 1
-            return self.jumping.get(o.ecx, 0)
+            return 0
         self.jumping_at = o.code(b'\xcc' * 16)
         o.stub_function(self.jumping_at, is_jumping, 4)
 
@@ -132,10 +132,6 @@ class Gates(TerrObjs):
                 o.write(self.unit_vtable, o.read(o.r32(a), 0x400))
                 o.u32(self.unit_vtable + IS_JUMPING_SLOT, self.jumping_at)
             o.u32(a, self.unit_vtable)
-
-    def set_jumping(self, unit, v):
-        self.jumping[unit] = v
-        self.probe.probe_gt_set_jumping(self.o2p[unit], v)
 
     # The objects.
     def add_object(self, addr, port, what):
@@ -350,7 +346,7 @@ class Gates(TerrObjs):
 
     def random_unit(self, gate):
         """A unit drawn about the gate: its class (a mech, a vehicle, an elemental, or not a unit), side, status and
-        place (in the gate, within its open radius, or far), and whether it is jumping."""
+        place (in the gate, within its open radius, or far)."""
         r, o = self.rng, self.o
         unit = r.choice(self.units)
         img = bytearray(o.read(unit, fx.SIZES[LIGHT]))
@@ -361,8 +357,6 @@ class Gates(TerrObjs):
         reach = r.choice((15.0, 30.0, 60.0, 150.0, 400.0))
         struct.pack_into('<3f', img, 0x18, f32(x + r.uniform(-reach, reach)), f32(y + r.uniform(-reach, reach)), z)
         self.set_object(unit, bytes(img))
-        if r.random() < 0.3:
-            self.set_jumping(unit, r.choice((0, 0, 1)))
         return unit
 
     def new_gate(self, what, ident=None, listed=0.7):
@@ -509,7 +503,6 @@ def main():
         t.make_units(colliders)
         t.forced = 0
         t.force_closed(0)
-        p.probe_gt_hooks()
         t.compare_all('the units made')
         kinds = {}
         for ident in t.idents[GATE]:
@@ -655,7 +648,6 @@ def main():
             t.compare_all(f'{a:#x} deleted')
             counts['deleted'] = counts.get('deleted', 0) + 1
         t.compare_heaps('the end, deleted')
-        p.probe_gt_unhook()
         p.probe_to_unhook()
         p.probe_tr_unhook()
         p.probe_fx_unhook()

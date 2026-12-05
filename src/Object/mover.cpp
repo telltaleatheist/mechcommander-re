@@ -18,6 +18,7 @@
 #include "Object/objtype.h"
 #include "Object/Sortlist.h"
 #include "Object/team.h"
+#include "Object/warrior.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "abl/ablgame.h"
@@ -27,8 +28,6 @@
 #include "gui/events.h"
 #include "main.h"
 
-MoverWorldHooks moverWorldHooks;
-
 float FireArc[3] = {};                                                // 0x007dfea4 (bss: the mech files set them)
 int32_t NumLocationCriticalSpaces[8] = {6, 12, 12, 12, 12, 12, 6, 6};  // 0x00790bdc
 int32_t MechSalvageChance = 100;                                      // 0x00790e3c
@@ -37,6 +36,7 @@ float DefaultAttackRange = 75.0f;                                     // 0x00791
 int32_t SimpleMovePathRange = 7;                                      // 0x0079482c
 float ElementalTargetNoJumpDistance = 75.0f;                          // 0x0078f100
 int32_t goalMap[39][39];                                              // 0x007de670 calcMoveGoal's scores
+int32_t LongRangeMovementEnabled[3] = {};                             // 0x007dfe98 by team: the long-range map's routes
 MoveMap* PathFindMap = nullptr;                                       // 0x007e36f0 the short paths' map
 
 int32_t Mover::numMovers = 0;         // 0x007e36f4
@@ -326,8 +326,7 @@ void Mover::setAwake(int32_t awake) {
   flags &= ~1;
   if (awake == 0) return;
   flags |= 1;
-  if (pilot != nullptr && int8_t(status) == 5 && moverWorldHooks.pilotOrderPowerUp)
-    moverWorldHooks.pilotOrderPowerUp(pilot);
+  if (pilot != nullptr && int8_t(status) == 5 && warriorHooks.orderPowerUp) warriorHooks.orderPowerUp(pilot);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00685dc0 ?relFacingDelta@Mover@@UAEMVvector_3d@@0@Z (Mover::relFacingDelta)
@@ -507,8 +506,7 @@ int32_t Mover::lineOfSight(vector_3d target) {
 void Mover::setAlignment(int32_t newAlignment) {
   BigGameObject::setAlignment(newAlignment);
   // The pilot's side byte is the argument's (the same as the alignment just set).
-  if (pilot != nullptr && moverWorldHooks.pilotSetByte)
-    moverWorldHooks.pilotSetByte(pilot, 0x68, uint8_t(newAlignment));
+  if (pilot != nullptr) pilot->alignment = int8_t(newAlignment);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00687430 ?setTeam@Mover@@UAEJPAVTeam@@@Z (Mover::setTeam)
@@ -525,7 +523,7 @@ int32_t Mover::setTeam(Team* newTeam) {
     if (ecmItem != 0xff) ecm = team->addECM(this, inventory[ecmItem].masterId);
     if (jammerItem != 0xff) jammer = team->addJammer(this, inventory[jammerItem].masterId);
   }
-  if (pilot != nullptr && moverWorldHooks.pilotSetTeam) moverWorldHooks.pilotSetTeam(pilot, newTeam);
+  if (pilot != nullptr) pilot->setTeam(newTeam);
   return 0;
 }
 
@@ -534,8 +532,8 @@ int32_t Mover::setTeam(Team* newTeam) {
 int32_t Mover::setGroup(MoverGroup* newGroup) {
   group = newGroup;
   if (newGroup != nullptr && pilot != nullptr) {
-    if (moverWorldHooks.pilotClearCurTacOrder) moverWorldHooks.pilotClearCurTacOrder(pilot);
-    if (moverWorldHooks.pilotSetByte) moverWorldHooks.pilotSetByte(pilot, 0x1e3c, 0);
+    if (warriorHooks.clearCurTacOrder) warriorHooks.clearCurTacOrder(pilot, 0, 0);
+    pilot->field1e3c[0] = 0;
   }
   return 0;
 }
@@ -547,8 +545,8 @@ void Mover::setPilot(MechWarrior* newPilot) {
   if (sensor != nullptr) sensor->setRange(sensor->range);
   // FIX (A): no pilot (the original writes its +0x68 through null).
   if (newPilot == nullptr) return;
-  if (moverWorldHooks.pilotSetByte) moverWorldHooks.pilotSetByte(newPilot, 0x68, uint8_t(alignment));
-  if (moverWorldHooks.pilotSetVehicle) moverWorldHooks.pilotSetVehicle(newPilot, this);
+  newPilot->alignment = int8_t(alignment);
+  newPilot->setVehicle(this);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00687570 ?setCommanderId@Mover@@UAEXJ@Z (Mover::setCommanderId)
@@ -567,7 +565,7 @@ GameObject* Mover::getPoint() {
 // location destroyed (status 2). docs/movers.md, "Disabled".
 void Mover::disable(int32_t cause) {
   if (isDisabled()) return;
-  if (pilot != nullptr && moverWorldHooks.pilotHandleAlarm) moverWorldHooks.pilotHandleAlarm(pilot, 6, cause);
+  if (pilot != nullptr && warriorHooks.handleAlarm) warriorHooks.handleAlarm(pilot, 6, cause);
   status = 1;
   disableThisFrame = 1;
   // FIX (A): no home team (the original reads its id through null): every mover counts as an enemy.
@@ -612,8 +610,8 @@ void Mover::startUp() {
 // Its pilot's current order is 0x13 (withdraw).
 int32_t Mover::isWithdrawing() {
   // FIX (A): no pilot (the original reads its +0x964 through null).
-  if (pilot == nullptr || !moverWorldHooks.pilotField) return 0;
-  return moverWorldHooks.pilotField(pilot, 0x964) == 0x13;
+  if (pilot == nullptr) return 0;
+  return pilot->curTacOrder.code == 0x13;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068ce00 ?getGroupId@Mover@@UAEJXZ (Mover::getGroupId)
@@ -692,13 +690,6 @@ Mover* getMoverFromPartId(int32_t partId) {
 
 namespace {
 
-float pilotFloatOf(MechWarrior* pilot, int32_t offset) {
-  return pilot != nullptr && moverWorldHooks.pilotFloat ? moverWorldHooks.pilotFloat(pilot, offset) : 0.0f;
-}
-
-MovePath* movePathOf(MechWarrior* pilot) {
-  return pilot != nullptr && moveHooks.pilotMovePath ? moveHooks.pilotMovePath(pilot) : nullptr;
-}
 
 // The movement cell's (counted from the map's top left) lock bit, through cellAt (FIX (A) off the map's memory).
 int32_t mapCellLocked(int32_t cellRow, int32_t cellCol) {
@@ -770,8 +761,10 @@ void Mover::updatePathLock(int32_t set) {
   if (objPosition != nullptr) {
     setPathLock(objPosition->row, objPosition->col, objPosition->cellRow, objPosition->cellCol, set, crashBlockSelf);
   }
-  // (The original asks the pilot for its path here and never uses it.) No pilot: FIX (A), its field read as 0.
-  if (set == 0 || !(pilotFloatOf(pilot, 0x1dc4) > -1.0f)) setPathRangeLock(set, crashBlockPath);
+  // Its pilot's path asked for and not used: the asking still moves on to the next path when this one is done. No
+  // pilot: FIX (A), no path and its field read as 0.
+  movePathOf(pilot);
+  if (set == 0 || !((pilot != nullptr ? pilot->moveOrders.yieldTime : 0.0f) > -1.0f)) setPathRangeLock(set, crashBlockPath);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068abc0 ?getPathRangeLock@Mover@@UAEHJPAH@Z (Mover::getPathRangeLock)
@@ -859,7 +852,7 @@ int32_t Mover::bounceToAdjCell() {
   setPosition(p);
   GameObjectMap->updateObject(this, 0);
   // FIX (A): no pilot, no pause (the original's pausePath read through 0)
-  if (pilot != nullptr && moverWorldHooks.pilotPausePath) moverWorldHooks.pilotPausePath(pilot);
+  if (pilot != nullptr) pilot->pausePath();
   if (locked != 0) updatePathLock(1);
   return dir;
 }
@@ -961,9 +954,6 @@ void addGoalCandidate(GoalCandidate (&list)[20], int32_t row, int32_t col, int32
   list[i + 1] = GoalCandidate{row, col, score};
 }
 
-int32_t pilotFieldOf(MechWarrior* pilot, int32_t offset) {
-  return pilot != nullptr && moverWorldHooks.pilotField ? moverWorldHooks.pilotField(pilot, offset) : 0;
-}
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x00688310 ?calcMoveGoal@Mover@@UAEJPAVGameObject@@Vvector_3d@@JJJJAAV3@K@Z
@@ -1013,9 +1003,9 @@ int32_t Mover::calcMoveGoal(GameObject* target, vector_3d goal, int32_t, int32_t
     target->relFacingTo(p, -1);
   }
   const int32_t* weights = OverlayWeightTable + overlayWeightClass * 0x2a3;
-  const int32_t order = pilotFieldOf(pilot, 0x964);  // FIX (A): no pilot, no order
+  const int32_t order = pilot != nullptr ? pilot->curTacOrder.code : 0;  // FIX (A): no pilot, no order
   const bool attacking = order == 0x10 || order == 10;
-  const int32_t range = attacking ? pilotFieldOf(pilot, 0xa4c) : -5;
+  const int32_t range = attacking ? pilot->curTacOrder.attackRange : -5;
   int32_t radius = 2;
   if (attacking) {
     const float cellWU = float(double(metersPerWorldUnit) * double(Terrain::metersPerVertexDivMAPCELL_DIM));
@@ -1025,7 +1015,7 @@ int32_t Mover::calcMoveGoal(GameObject* target, vector_3d goal, int32_t, int32_t
       addGoalBox(lr, lc, r, 0x19);
     }
     radius = 0;
-    const float f = pilotFloatOf(pilot, 0x1e14);
+    const float f = pilot->field1e14;
     if (!(f > 0.0f)) {
       if (!(f < -1.0f || f > -1.0f)) radius = 2;  // (-1, or not a number)
     } else {
@@ -1062,8 +1052,8 @@ int32_t Mover::calcMoveGoal(GameObject* target, vector_3d goal, int32_t, int32_t
     for (int32_t i = 0; i < n && i < MAX_MOVERGROUP_COUNT; i++) {  // FIX (A): the list holds 12
       if (mates[i] == this) continue;
       MechWarrior* p = mates[i]->getPilot();
-      if (p == nullptr || moverWorldHooks.pilotByte == nullptr || moverWorldHooks.pilotByte(p, 0xe83) == 0) continue;
-      const vector_3d g{pilotFloatOf(p, 0xe90), pilotFloatOf(p, 0xe94), pilotFloatOf(p, 0xe98)};
+      if (p == nullptr || p->moveOrders.pathType == 0) continue;
+      const vector_3d g = p->moveOrders.originalGlobalGoal[1];
       int32_t mr = 0, mc = 0;
       worldCoordToMapCell(g, mr, mc);
       mr -= ulCR, mc -= ulCC;
@@ -1100,7 +1090,7 @@ int32_t Mover::calcMoveGoal(GameObject* target, vector_3d goal, int32_t, int32_t
     for (int32_t i = 0; i < n && i < MAX_MOVERGROUP_COUNT; i++) {  // FIX (A): the list holds 12
       if (mates[i] == this) break;
       MechWarrior* p = mates[i]->getPilot();
-      if (p != nullptr && moverWorldHooks.pilotGetLastTarget) moverWorldHooks.pilotGetLastTarget(p);
+      if (p != nullptr && warriorHooks.getLastTarget) warriorHooks.getLastTarget(p);
     }
   }
   // The first of the 20 with a line of fire to the goal (the target out of the way), else the 20th.
@@ -1136,14 +1126,11 @@ int32_t clearCellCost(float maxMoveSpeed) {
 // An elemental may jump past what blocks it (JumpOnBlocked) unless its pilot's last target is nearer than 75.
 void pathJump(Mover* m, int32_t& jumpCost, int32_t& offsets) {
   jumpCost = 0, offsets = 8;
-  const int32_t home = m->pilot != nullptr && moverWorldHooks.pilotOnHomeTeam
-                           ? moverWorldHooks.pilotOnHomeTeam(m->pilot)
-                           : 0;  // FIX (A): no pilot
+  const int32_t home = m->pilot != nullptr ? m->pilot->onHomeTeam() : 0;  // FIX (A): no pilot
   if (home == 0 && events.MPlayer == nullptr) m->getJumpRange(&offsets, &jumpCost);
   if (m->objectClass != 4) return;
   GameObject* target =
-      m->pilot != nullptr && moverWorldHooks.pilotGetLastTarget ? moverWorldHooks.pilotGetLastTarget(m->pilot)
-                                                                 : nullptr;
+      m->pilot != nullptr && warriorHooks.getLastTarget ? warriorHooks.getLastTarget(m->pilot) : nullptr;
   if (target != nullptr && m->distanceFrom(target->getPosition()) < ElementalTargetNoJumpDistance) {
     jumpCost = 0, offsets = 8;
     return;

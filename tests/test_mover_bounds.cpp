@@ -14,6 +14,7 @@
 #include "Object/mover.h"
 #include "Object/objque.h"
 #include "Object/team.h"
+#include "Object/warrior.h"
 #include "ai/move.h"
 #include "check.h"
 #include "gui/events.h"
@@ -170,16 +171,15 @@ TEST(mover_with_none_of_its_parts) {
 
 namespace {
 
-// A 20 by 20 map in the world's systemHeap, every cell free; the pilot hooks cleared.
+// A 20 by 20 map in the world's systemHeap, every cell free; the move hooks cleared.
 struct MapWorld : World {
   ScenarioMap* savedMap = GameMap;
   MoveHooks savedMoveHooks = moveHooks;
-  MoverWorldHooks savedWorldHooks = moverWorldHooks;
   ScenarioMap* map = nullptr;
   static constexpr int32_t N = 20;
 
   MapWorld() {
-    moveHooks = MoveHooks{}, moverWorldHooks = MoverWorldHooks{};
+    moveHooks = MoveHooks{};
     map = new ScenarioMap;
     map->init(N, N);
     for (int32_t i = 0; i < N * N; i++) map->map[i] = MapTile{0xffffc000u, 0};
@@ -189,7 +189,7 @@ struct MapWorld : World {
     map->destroy();
     delete map;
     GameMap = savedMap;
-    moveHooks = savedMoveHooks, moverWorldHooks = savedWorldHooks;
+    moveHooks = savedMoveHooks;
   }
   int32_t lockedCells() const {
     int32_t n = 0;
@@ -198,8 +198,6 @@ struct MapWorld : World {
     return n;
   }
 };
-
-MovePath* testPath = nullptr;
 
 }  // namespace
 
@@ -227,9 +225,11 @@ TEST(mover_range_lock_past_ten_records) {
   path.init(15);
   path.curStep = 0;
   for (int32_t i = 0; i < 15; i++) path.stepList[i] = PathStep{int16_t(i), 3, 1, 1, 0, {}, 0, {}};
-  testPath = &path;
-  moveHooks.pilotMovePath = [](MechWarrior*) { return testPath; };
-  m->pilot = reinterpret_cast<MechWarrior*>(&path);  // (only the hook reads it)
+  path.numStepsWhenNotPaused = 15;
+  MechWarrior pilot;  // (its path: getMovePath answers path[0], which has steps)
+  static MovePath other;
+  pilot.moveOrders.path[0] = &path, pilot.moveOrders.path[1] = &other;
+  m->pilot = &pilot;
   m->overlayWeightClass = 3, m->timeToClearSelection = 2.5f;
   EXPECT(m->setPathRangeLock(1, 15) == 0);
   EXPECT(m->pathLockLength == 10 && world.lockedCells() == 10);
@@ -246,7 +246,6 @@ TEST(mover_range_lock_past_ten_records) {
   EXPECT(m->pathLockLength == 0 && world.lockedCells() == 1 && world.map->getCellPathLocked(2, 5, 1, 1) != 0);
   m->pilot = nullptr;
   deleteMover(m);
-  testPath = nullptr;
 }
 
 // No place on the map (objPosition 0): the original's updateHustleTime and bounceToAdjCell read through address 0,
@@ -274,11 +273,6 @@ TEST(mover_bounce_without_a_place) {
 TEST(mover_path_lock_without_a_pilot) {
   MapWorld world;
   Mover* m = newMover();
-  // (the real hook reads the pilot's field: through address 0, as the original)
-  moverWorldHooks.pilotFloat = [](MechWarrior* p, int32_t) {
-    EXPECT(p != nullptr);
-    return -5.0f;
-  };
   _ObjectPosition at;
   at.row = 4, at.col = 4, at.cellRow = 1, at.cellCol = 1;
   m->objPosition = &at;

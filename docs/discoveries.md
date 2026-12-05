@@ -1268,3 +1268,17 @@ the squares mechs stand on there.
   past the first good cell.
 - A short move (a few tiles) is planned on a small 15 by 15 tile map around the unit; a long one goes through the
   map's areas. A unit with no top speed gets no path at all.
+
+## Pilots (MC1-96)
+
+- A unit finishing one path moves on to the next when its pilot is asked for the path it is on. One of the askers
+  is the unit's lock on the ground ahead, which asks and throws the answer away: the asking alone turns the page to
+  the next path.
+- A unit told to withdraw walks away from the enemy, half a cell at a time, until it has gone far enough or reaches
+  ground it can't cross or the map's edge. If an enemy unit stands exactly where it does, the direction away comes
+  out as "not a number", and the game reads that as "no way to go": the unit withdraws to where it already stands.
+- A move order is taken as done when the unit is within 10 units of the goal, and a distance that comes out as "not
+  a number" also counts as there.
+- A unit with no long routes for its side, sent further than 7 tiles, heads 7 tiles' worth toward the goal and
+  plans again from there.
+- When a long route's next door has shut, the unit drops the whole route and asks for a new one.

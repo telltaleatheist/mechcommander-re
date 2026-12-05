@@ -1,0 +1,1194 @@
+// object\warrior: a unit's pilot, part 1 (MC1-96): made, set in its unit, and its movement. docs/pilots.md.
+#include "Object/warrior.h"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <new>
+
+#include "Lib/Heap.h"
+#include "Lib/Inifile.h"
+#include "Lib/Packet.h"
+#include "Lib/aError.h"
+#include "Lib/cvmath.h"
+#include "Object/gameobj.h"
+#include "Object/group.h"
+#include "Object/mover.h"
+#include "Object/objque.h"
+#include "Object/Sortlist.h"
+#include "Object/team.h"
+#include "Sound/radio.h"
+#include "Terrain/terrain.h"
+#include "abl/ablgen.h"
+#include "ai/move.h"
+#include "crt/ftol.h"
+#include "gui/events.h"
+
+WarriorHooks warriorHooks;
+
+int32_t MechWarrior::numWarriors = 0;         // 0x007f04e4
+SortList* MechWarrior::sortList = nullptr;   // 0x007f04ec
+
+int32_t LastMoveCalcErr = 0;                 // 0x007f04f0
+float MoveMarginOfError = 10.0f;             // 0x00790e38
+float MovementUpdateFrequency = 5.0f;        // 0x007932bc
+int32_t GroupMoveTrailLenMultiplier = 0;     // 0x007932fc
+int32_t GroupMoveTrailLenDivisor = 1;        // 0x00793300
+float DefaultAttackRadius = 275.0f;          // 0x0079330c
+int32_t InitWayPath = 1;                     // 0x00793310
+const char* const SkillsTable[4] = {"Piloting", "Jumping", "Sensors", "Gunnery"};
+
+namespace {
+
+void* heapAlloc(size_t size) { return systemHeap ? systemHeap->malloc(uint32_t(size)) : std::malloc(size); }
+
+void heapFree(void* p) {
+  if (systemHeap)
+    systemHeap->free(p);
+  else
+    std::free(p);
+}
+
+// A copy of s in systemHeap (the original's malloc(strlen + 1) and copy, inline). FIX (A): no copy when the heap
+// is out of room (the original wrote through the null).
+char* heapCopy(const char* s) {
+  const size_t n = std::strlen(s) + 1;
+  char* p = static_cast<char*>(heapAlloc(n));
+  if (p) std::memcpy(p, s, n);
+  return p;
+}
+
+bool isMoverClass(const GameObject* o) {
+  return o->objectClass == 2 || o->objectClass == 3 || o->objectClass == 4 || o->objectClass == 8;
+}
+
+// The original's 0xc97423f0 and 0xc922c2a0: "no goal" and "no way point".
+constexpr float NO_GOAL = -999999.0f;
+constexpr float NO_WAYPOINT = -666666.0f;
+
+}  // namespace
+
+// --- TacticalOrder (the part movement needs; docs/pilots.md) ------------------------------------------------------
+
+void TacticalOrder::init() {
+  time = -1.0f;
+  id = 0;
+  origin = 2;
+  unitOrder = 0;
+  code = 0;
+  target = nullptr;
+  field120 = 0;
+  field128 = 0;
+}
+
+void TacticalOrder::init(int32_t newOrigin, int32_t newCode, int32_t newUnitOrder) {
+  time = events.scenarioTime;
+  delayedTime = -1.0f;
+  lastTime = -1.0f;
+  id = 0;
+  unitOrder = newUnitOrder;
+  origin = newOrigin;
+  code = newCode;
+  field1c = 0;
+  field20 = 0;
+  wayPoints[0] = vector_3d{0.0f, 0.0f, 0.0f};
+  fieldd8 = 0;
+  fielde8 = 1;
+  fieldec = 0;
+  fieldf0 = 0;
+  fieldf4 = 0;
+  fieldf8 = 1;
+  attackMethod = 0;
+  attackRange = -1;
+  field104 = -1;
+  field108 = 1;
+  field10c = 0;
+  field118 = 0;
+  field114 = 0;
+  field110 = 0;
+  target = nullptr;
+  field120 = 0;
+  field124 = -1;
+  field128 = 1;
+  field129 = 0xf;
+  field12c = 0;
+}
+
+// FIX (A): an index outside the 15 way points answers the origin (the original read past the list).
+vector_3d TacticalOrder::getWayPoint(int32_t index) const {
+  if (index < 0 || index >= MAX_WAYPOINTS) return vector_3d{0.0f, 0.0f, 0.0f};
+  return wayPoints[index];
+}
+
+// FIX (A): an index outside the 15 way points writes nothing (the original wrote past the list).
+void TacticalOrder::setWayPoint(int32_t index, vector_3d point) {
+  if (index < 0 || index >= MAX_WAYPOINTS) return;
+  wayPoints[index] = point;
+}
+
+// --- _MoveOrders ------------------------------------------------------------------------------------------------
+
+void _MoveOrders::init() {
+  origin = 1;
+  time = events.scenarioTime;
+  speedType = 3;
+  goalObjectPosition = vector_3d{0.0f, 0.0f, 0.0f};
+  goalLocation = vector_3d{NO_GOAL, NO_GOAL, NO_GOAL};
+  originalGlobalGoal[0] = vector_3d{NO_GOAL, NO_GOAL, NO_GOAL};
+  originalGlobalGoal[1] = vector_3d{NO_GOAL, NO_GOAL, NO_GOAL};
+  speedVelocity = 0.0f;
+  globalGoalLocation = vector_3d{NO_WAYPOINT, NO_WAYPOINT, NO_WAYPOINT};
+  speedState = 2;
+  speedThrottle = 100;
+  goalType = -1;
+  goalObject = nullptr;
+  fielddc4 = 0.0f;
+  fielddc8 = 0;
+  numWayPts = 0;
+  curWayPt = 0;
+  curWayDir = 0;
+  pathType = 0;
+  numGlobalSteps = 0;
+  curGlobalStep = 0;
+  path[0] = nullptr;
+  path[1] = nullptr;
+  timeOfLastStep = -1.0f;
+  moveState = 1;
+  moveStateGoal = 1;
+  field1dc0 = 0;
+  yieldTime = -1.0f;
+  yieldState = 0;
+  waitForPointTime = -1.0f;
+  run = 0;
+}
+
+// --- MechWarrior: made and unmade -----------------------------------------------------------------------------
+
+// systemHeap's block of the original's 0x1e5c bytes, the pilot beside it (heapObjectNew, docs/heaps.md).
+void* MechWarrior::operator new(size_t size) noexcept {
+  return systemHeap != nullptr ? heapObjectNew(systemHeap, size, 0x1e5c) : nullptr;  // FIX (A): no heap, none
+}
+
+void MechWarrior::operator delete(void* p) noexcept {
+  if (p != nullptr) heapObjectDelete(systemHeap, p);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a1810 ?lobotomy@MechWarrior@@QAEXXZ (MechWarrior::lobotomy)
+void MechWarrior::lobotomy() {
+  if (brain != 0) {
+    ABLModule::at(brain)->destroy();
+    ABLModule::operator_delete(brain);
+  }
+  brain = 0;
+  std::memset(field38c, 0, sizeof(field38c));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a1850 ?init@MechWarrior@@QAEXXZ (MechWarrior::init)
+void MechWarrior::init() {
+  professionalism = 40;
+  decorum = 40;
+  aggressiveness = 40;
+  courage = 40;
+  name = nullptr;
+  field40 = -1000.0f;
+  field4c = -1000.0f;
+  callsign = nullptr;
+  photo = nullptr;
+  team = nullptr;
+  videoName = nullptr;
+  audioName = nullptr;
+  brainName = nullptr;
+  vehicle = nullptr;
+  wounds = 0.0f;
+  field30 = 0;
+  field34 = 0;
+  escapesThruEjection = 0;
+  rank = 0;
+  field54 = -1;
+  field44 = 0;
+  field48 = 0;
+  std::memset(field6c, 0, 0xe4 - 0x6c);  // +0x6c..+0xe3 (the two loops; +0xe4..+0xe7 are left)
+  for (int32_t i = 0; i < 4; ++i) {
+    skillRank[i] = 0.0f;
+    skillPoints[i] = 0.0f;
+  }
+  brain = 0;
+  std::memset(field38c, 0, sizeof(field38c));
+  const int32_t n15 = numWarriors % 15;
+  field3d0 = float(double(numWarriors % 30) * 0.2);
+  field3d4 = float(double(n15) * 0.1);
+  field3d8 = float(double(n15) * 0.2);
+  std::memset(field3dc, 0, sizeof(field3dc));
+  field45c = -2;
+  field460 = 0;
+  field464 = 0;
+  field468 = 0;
+  for (int32_t i = 0; i < 3; ++i) tacOrder[i].init();
+  fieldd84 = 0;
+  if (warriorHooks.enableTacOrderQueue) warriorHooks.enableTacOrderQueue(this);
+  fieldd74 = 0;
+  fieldd78 = 0;
+  fieldd7c = 0;
+  fieldd80[0] = 0;
+  fieldd88 = 1;
+  fieldd8c = 0;
+  fieldd70 = 0;
+  curTacOrder.init();
+  lastTacOrder.init();
+  field1e3c[0] = 0;
+  moveOrders.init();
+  if (warriorHooks.initAttackOrders) warriorHooks.initAttackOrders(this);
+  field1e24 = 1;
+  field1e04 = 10.0f;
+  field1e08 = 10.0f;
+  field1dfc = 0;
+  field1e00 = 0;
+  field1e0c = 0;
+  field1e14 = -1.0f;
+  field1e18 = -1.0f;
+  field1e20 = 0;
+  for (int32_t i = 0; i < 2; ++i) {
+    // MovePath's inline constructor: only these fields.
+    MovePath* p = static_cast<MovePath*>(MovePath::operator new(sizeof(MovePath)));
+    if (p) {
+      p->goal = vector_3d{0.0f, 0.0f, 0.0f};
+      p->numSteps = 0;
+      p->numStepsWhenNotPaused = 0;
+      p->curStep = 0;
+      p->cost = 0;
+      p->marked = 0;
+      p->globalStep = -1;
+    }
+    moveOrders.path[i] = p;
+    if (p == nullptr) Fatal(0, " No RAM for warrior path ");
+  }
+  pathRequest = nullptr;
+  field1e28 = 0;
+  field1e2c = -1.0f;
+  field1e30 = 0;
+  field1e34 = 0;
+  for (int32_t alarm = 0; alarm < NUM_ALARMS; ++alarm)
+    if (warriorHooks.clearAlarm) warriorHooks.clearAlarm(this, alarm);
+  field124 = -1.0f;
+  attackRadius = DefaultAttackRadius;
+  if (sortList == nullptr) {
+    sortList = new (std::nothrow) SortList;
+    if (sortList == nullptr) Fatal(0, " Unable to create Warrior::sortList ");
+    sortList->init(100);
+  }
+  debugFlag = 0;
+  field1e54 = 0;
+  field2b8 = 0;
+  field1e58 = 0;
+  ++numWarriors;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a1b60 ?init@MechWarrior@@QAEJPAVFitIniFile@@@Z (MechWarrior::init)
+// Reads the pilot's profile. Quirk (kept): with no Status block, or no Wounds in it, it answers that error.
+int32_t MechWarrior::init(FitIniFile* file) {
+  char text[512];
+  char video[512];
+  int32_t result = file->seekBlock("General");
+  if (result != 0) return result;
+  result = file->readIdString("Name", text, 0x1ff);
+  if (result != 0) return result;
+  if (file->readIdLong("DescIndex", descIndex) != 0) descIndex = -1;
+  if (file->readIdLong("NameIndex", nameIndex) != 0) nameIndex = -1;
+  name = heapCopy(text);
+  if (file->readIdBoolean("NotMineYet", notMineYet) != 0) notMineYet = 0;
+  if (file->readIdString("Picture", text, 0x1ff) == 0)
+    photo = heapCopy(text);
+  else
+    photo = heapCopy("pilotx.gif");
+  result = file->readIdString("Callsign", text, 0x1ff);
+  if (result != 0) return result;
+  callsign = heapCopy(text);
+  if (file->readIdUChar("OldPilot", oldPilot) != 0) oldPilot = 0;
+
+  bool haveRadio = false;
+  if (file->readIdString("pilotAudio", text, 0x1ff) == 0) {
+    audioName = heapCopy(text);
+    if (file->readIdString("pilotVideo", video, 0x1ff) != 0) video[0] = '\0';
+    videoName = heapCopy(video);
+    Radio* r = new (std::nothrow) Radio;
+    radio = r;
+    if (r->init(text, 0x19000, video) == 0) {
+      haveRadio = true;
+    } else if (r) {
+      delete r->radioMessages;
+      r->radioMessages = nullptr;
+      delete r;
+    }
+  }
+  if (!haveRadio) radio = nullptr;
+
+  if (file->readIdLong("PaintScheme", paintScheme) != 0) paintScheme = -1;
+  result = file->seekBlock("PersonalityTraits");
+  if (result != 0) return result;
+  char c = 0;
+  if ((result = file->readIdChar("Professionalism", c)) != 0) return result;
+  professionalism = int8_t(c);
+  if ((result = file->readIdChar("Decorum", c)) != 0) return result;
+  decorum = int8_t(c);
+  if ((result = file->readIdChar("Aggressiveness", c)) != 0) return result;
+  aggressiveness = int8_t(c);
+  if ((result = file->readIdChar("Courage", c)) != 0) return result;
+  courage = int8_t(c);
+  baseCourage = courage;
+
+  result = file->seekBlock("Skills");
+  if (result != 0) return result;
+  for (int32_t i = 0; i < 4; ++i) {
+    result = file->readIdChar(SkillsTable[i], c);
+    if (result != 0) return result;
+    skills[i] = int8_t(c);
+    skillRank[i] = float(int32_t(skills[i]));
+  }
+  if (file->seekBlock("OriginalSkills") == 0) {
+    for (int32_t i = 0; i < 4; ++i) {
+      if (file->readIdChar(SkillsTable[i], c) != 0)
+        originalSkills[i] = skills[i];
+      else
+        originalSkills[i] = int8_t(c);
+    }
+  } else {
+    for (int32_t i = 0; i < 4; ++i) originalSkills[i] = skills[i];
+  }
+  if (file->seekBlock("LatestSkills") == 0) {
+    for (int32_t i = 0; i < 4; ++i) {
+      if (file->readIdChar(SkillsTable[i], c) != 0)
+        latestSkills[i] = skills[i];
+      else
+        latestSkills[i] = int8_t(c);
+    }
+  } else {
+    for (int32_t i = 0; i < 4; ++i) latestSkills[i] = skills[i];
+  }
+  if (file->seekBlock("SkillPoints") == 0) {
+    for (int32_t i = 0; i < 4; ++i)
+      if (file->readIdFloat(SkillsTable[i], skillPoints[i]) != 0) skillPoints[i] = 0.0f;
+  } else {
+    for (int32_t i = 0; i < 4; ++i) skillPoints[i] = 0.0f;
+  }
+  if (warriorHooks.calcRank) warriorHooks.calcRank(this);
+
+  result = file->seekBlock("Status");
+  if (result != 0) return result;
+  char w = 0;
+  result = file->readIdChar("Wounds", w);
+  if (result != 0) return result;
+  wounds = float(int32_t(int8_t(w)));
+  std::memset(field6c, 0, 0xd4 - 0x6c);  // +0x6c..+0xd3
+  const int32_t roll = RandomNumber(100);
+  if (roll <= skills[0] + 30 && roll < 95) {
+    escapesThruEjection = 1;
+    return 0;
+  }
+  escapesThruEjection = 0;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a2450 ?destroy@MechWarrior@@QAEXXZ (MechWarrior::destroy)
+void MechWarrior::destroy() {
+  if (name) {
+    heapFree(name);
+    name = nullptr;
+  }
+  if (photo) {
+    heapFree(photo);
+    photo = nullptr;
+  }
+  if (callsign) {
+    heapFree(callsign);
+    callsign = nullptr;
+  }
+  if (brain != 0) {
+    ABLModule::at(brain)->destroy();
+    ABLModule::operator_delete(brain);
+    brain = 0;
+  }
+  for (int32_t i = 0; i < 2; ++i) {
+    if (moveOrders.path[i]) {
+      moveOrders.path[i]->destroy();
+      MovePath::operator delete(moveOrders.path[i]);
+      moveOrders.path[i] = nullptr;
+    }
+  }
+  if (--numWarriors == 0) {
+    if (sortList) {
+      sortList->destroy();
+      delete sortList;
+    }
+    sortList = nullptr;
+  }
+  heapFree(brainName);
+  brainName = nullptr;
+  heapFree(audioName);
+  audioName = nullptr;
+  heapFree(videoName);
+  videoName = nullptr;
+}
+
+// --- MechWarrior: its unit --------------------------------------------------------------------------------------
+
+// MCX.EXE 2.99.7.2601 @ 0x006a2b10 ?getGroup@MechWarrior@@QAEPAVMoverGroup@@XZ (MechWarrior::getGroup)
+MoverGroup* MechWarrior::getGroup() { return vehicle ? vehicle->group : nullptr; }
+
+// MCX.EXE 2.99.7.2601 @ 0x006a2b30 ?getPoint@MechWarrior@@QAEPAVMover@@XZ (MechWarrior::getPoint)
+Mover* MechWarrior::getPoint() {
+  MoverGroup* group = getGroup();
+  return group ? static_cast<Mover*>(group->getPoint()) : nullptr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a2b50 ?onHomeTeam@MechWarrior@@QAEHXZ (MechWarrior::onHomeTeam)
+int32_t MechWarrior::onHomeTeam() { return team == homeTeam; }
+
+// MCX.EXE 2.99.7.2601 @ 0x006a2b70 ?underHomeCommand@MechWarrior@@QAEHXZ (MechWarrior::underHomeCommand)
+int32_t MechWarrior::underHomeCommand() { return vehicle ? vehicle->localMoverId > -1 : 0; }
+
+// MCX.EXE 2.99.7.2601 @ 0x006a2e00 ?setTeam@MechWarrior@@QAEXPAVTeam@@@Z (MechWarrior::setTeam)
+// FIX (A): no team leaves the alignment (the original read address 8).
+void MechWarrior::setTeam(Team* newTeam) {
+  team = newTeam;
+  if (newTeam) alignment = int8_t(newTeam->alignment);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a2e20 ?setVehicle@MechWarrior@@QAEXPAVGameObject@@@Z (MechWarrior::setVehicle)
+void MechWarrior::setVehicle(GameObject* newVehicle) {
+  if (newVehicle == nullptr || !isMoverClass(newVehicle)) Fatal(0, " bad vehicle type ");
+  vehicle = static_cast<Mover*>(newVehicle);
+  if (radio) radio->owner = this;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3050 ?getVehicleStatus@MechWarrior@@QAEJXZ (MechWarrior::getVehicleStatus)
+int32_t MechWarrior::getVehicleStatus() { return vehicle ? int32_t(uint8_t(vehicle->status)) : -1; }
+
+// MCX.EXE 2.99.7.2601 @ 0x006a36e0 ?isJumping@MechWarrior@@QAEHPAVvector_3d@@@Z (MechWarrior::isJumping)
+int32_t MechWarrior::isJumping(vector_3d* jumpGoal) { return vehicle ? vehicle->isJumping(jumpGoal) : 0; }
+
+void MechWarrior::triggerAlarm(int32_t alarm, int32_t cause) {
+  if (warriorHooks.triggerAlarm) warriorHooks.triggerAlarm(this, alarm, cause);
+}
+
+// --- MechWarrior: its movement ----------------------------------------------------------------------------------
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3380 ?clearMoveOrders@MechWarrior@@QAEXXZ (MechWarrior::clearMoveOrders)
+void MechWarrior::clearMoveOrders() {
+  setMoveGoal(-1, nullptr, nullptr);
+  setMoveWayPath(nullptr, 0);
+  for (int32_t i = 0; i < 2; ++i)
+    if (moveOrders.path[i]) moveOrders.path[i]->clear();
+  moveOrders.moveState = 1;
+  moveOrders.moveStateGoal = 1;
+  moveOrders.yieldState = 0;
+  moveOrders.field1dc0 = 0;
+  moveOrders.yieldTime = -1.0f;
+  moveOrders.waitForPointTime = -1.0f;
+  moveOrders.timeOfLastStep = -1.0f;
+  setMoveGlobalPath(nullptr, 0);
+  if (PathManager) PathManager->remove(this);  // FIX (A): no path manager, none to leave (the original called through 0)
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3410 ?setMoveGoal@MechWarrior@@QAEJKPAVvector_3d@@PAVGameObject@@@Z
+// (MechWarrior::setMoveGoal)
+// type -1 none, 0 a place, else the goal object's part id. A place under -10 high is put on the ground (and the
+// caller's point with it).
+int32_t MechWarrior::setMoveGoal(int32_t type, vector_3d* location, GameObject* object) {
+  moveOrders.goalType = type;
+  if (type == 0) {
+    if (location->z < -10.0f) location->z = land->getTerrainElevation(*location);
+    moveOrders.goalLocation = *location;
+    moveOrders.goalObject = nullptr;
+    return 0;
+  }
+  if (type != -1) {
+    if (location->z < -10.0f) location->z = land->getTerrainElevation(*location);
+    moveOrders.goalLocation = *location;
+    if (object == nullptr) object = static_cast<GameObject*>(objectList->findObjectFromPart(type));
+    moveOrders.goalObject = object;
+    return 0;
+  }
+  moveOrders.origin = 1;
+  moveOrders.goalType = -1;
+  moveOrders.goalObject = nullptr;
+  moveOrders.goalLocation = vector_3d{NO_GOAL, NO_GOAL, NO_GOAL};
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3520 ?pausePath@MechWarrior@@QAEXXZ (MechWarrior::pausePath)
+void MechWarrior::pausePath() {
+  if (moveOrders.path[0]) moveOrders.path[0]->numSteps = 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3540 ?resumePath@MechWarrior@@QAEXXZ (MechWarrior::resumePath)
+void MechWarrior::resumePath() {
+  if (moveOrders.path[0]) moveOrders.path[0]->numSteps = moveOrders.path[0]->numStepsWhenNotPaused;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3560 ?rethinkPath@MechWarrior@@QAEXK@Z (MechWarrior::rethinkPath)
+// The strategy is unused. A short path asks again while a queued order has a way point; a long route asks again
+// for its step unless on the last. Otherwise the move ends (alarm 0xf, -9).
+void MechWarrior::rethinkPath(uint32_t /*strategy*/) {
+  vector_3d next;
+  const int32_t haveNext = getNextWayPoint(next, 0);
+  if (moveOrders.pathType == 1) {
+    if (haveNext) {
+      moveOrders.path[0]->numSteps = 0;
+      requestMovePath(curTacOrder.field124, 0x281, 1);
+      return;
+    }
+  } else if (moveOrders.pathType == 2) {
+    if (moveOrders.path[0]->globalStep != moveOrders.numGlobalSteps - 1) {
+      moveOrders.path[0]->numSteps = 0;
+      requestMovePath(curTacOrder.field124, 0x281, 2);
+      return;
+    }
+    if (haveNext) return;
+  } else {
+    return;
+  }
+  clearMoveOrders();
+  if (curTacOrder.isMoveOrder() || curTacOrder.isWayPathOrder())
+    if (warriorHooks.clearCurTacOrder) warriorHooks.clearCurTacOrder(this, 1, 0);
+  triggerAlarm(0xf, -9);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3660 ?getMoveDistanceLeft@MechWarrior@@QAEMXZ (MechWarrior::getMoveDistanceLeft)
+// The path's distance left, plus, on a long route, what the doors after its step cost.
+float MechWarrior::getMoveDistanceLeft() {
+  float distance = 0.0f;
+  MovePath* p = moveOrders.path[0];
+  if (p && p->numStepsWhenNotPaused > 0) {
+    distance = p->getDistanceLeft(getVehicle()->getPosition(), -1);
+    if (moveOrders.pathType == 2) {
+      // FIX (A): a step outside the route adds nothing (the original read past it).
+      const int32_t s = p->globalStep;
+      const int32_t cost = s >= 0 && s < MAX_GLOBAL_PATH_STEPS ? moveOrders.globalPath[s].costToGoal : 0;
+      distance = distance + float(cost);
+    }
+  }
+  return distance;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3700 ?getMovePath@MechWarrior@@QAEPAVMovePath@@XZ (MechWarrior::getMovePath)
+// The path being followed. When it is done, the next one (if found) takes its place: its target updated, the
+// pilot yielding or waiting as before, and the move goal set from it.
+MovePath* MechWarrior::getMovePath() {
+  MovePath** paths = moveOrders.path;
+  Assert(paths[0] && paths[1], 0, " NULL move paths ");
+  // FIX (A): a path missing (the original asserts, then reads through null): path[0] while it has steps, else
+  // none, nothing swapped.
+  if (paths[0] == nullptr || paths[1] == nullptr)
+    return paths[0] != nullptr && paths[0]->numStepsWhenNotPaused != 0 ? paths[0] : nullptr;
+  if (paths[0]->numStepsWhenNotPaused != 0) return paths[0];
+  paths[0]->clear();
+  MovePath* t = paths[0];
+  paths[0] = paths[1];
+  paths[1] = t;
+  MovePath* p = paths[0];
+  if (p->numStepsWhenNotPaused <= 0) return p;
+  GameObject* obj = nullptr;
+  if (moveOrders.goalType == -1) {
+    p->numStepsWhenNotPaused = 0;
+    return p;
+  }
+  if (moveOrders.goalType != 0) {
+    obj = moveOrders.goalObject;
+    if (obj == nullptr) obj = static_cast<GameObject*>(objectList->findObjectFromPart(moveOrders.goalType));
+    if (obj == nullptr) {
+      p->numStepsWhenNotPaused = 0;
+      return p;
+    }
+    p->target = obj->getPosition();
+  }
+  if (moveOrders.yieldTime > -1.0f) {
+    p->numSteps = 0;
+    moveOrders.yieldTime = float(double(events.scenarioTime) + 1.5);
+  } else if (moveOrders.waitForPointTime > -1.0f) {
+    p->numSteps = 0;
+  } else {
+    moveOrders.yieldTime = -1.0f;
+    moveOrders.yieldState = 0;
+  }
+  setMoveGoal(obj ? obj->partId : 0, &p->goal, nullptr);
+  if (paths[0]->globalStep == moveOrders.numGlobalSteps - 1) {
+    moveOrders.globalGoalLocation = paths[0]->step(paths[0]->numStepsWhenNotPaused - 1).destination;
+    curTacOrder.setWayPoint(0, moveOrders.globalGoalLocation);
+  }
+  return paths[0];
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a38c0 ?setMoveWayPath@MechWarrior@@QAEXPAU_WayPath@@H@Z (MechWarrior::setMoveWayPath)
+// FIX (A): a way path of more than 15 points copies 15 (the original wrote on past the list, over the count).
+void MechWarrior::setMoveWayPath(MoveWayPath* wayPath, int32_t patrol) {
+  if (wayPath == nullptr) {
+    moveOrders.numWayPts = 0;
+  } else {
+    const int32_t n = wayPath->numPoints;
+    const int32_t copy = n < 0 ? 0 : n > TacticalOrder::MAX_WAYPOINTS ? TacticalOrder::MAX_WAYPOINTS : n;
+    for (int32_t i = 0; i < copy; ++i) moveOrders.wayPath[i] = wayPath->points[i];
+    moveOrders.numWayPts = int8_t(n);
+  }
+  if (InitWayPath) {
+    moveOrders.curWayPt = 0;
+    moveOrders.curWayDir = patrol != 0;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3940 ?addMoveWayPoint@MechWarrior@@QAEXVvector_3d@@H@Z (MechWarrior::addMoveWayPoint)
+// FIX (A): a 16th point is dropped (the original wrote past the list; the count still goes up).
+void MechWarrior::addMoveWayPoint(vector_3d wayPoint, int32_t patrol) {
+  const int32_t n = moveOrders.numWayPts;
+  if (n >= 0 && n < TacticalOrder::MAX_WAYPOINTS) moveOrders.wayPath[n] = wayPoint;
+  moveOrders.numWayPts = int8_t(n + 1);
+  if (moveOrders.numWayPts == 1) moveOrders.curWayDir = patrol != 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a39a0 ?setMoveGlobalPath@MechWarrior@@QAEXPAU_GlobalPathStep@@J@Z
+// (MechWarrior::setMoveGlobalPath)
+// FIX (A): a route over 0x50 steps copies none (the original stopped at Fatal, then copied past the list).
+void MechWarrior::setMoveGlobalPath(GlobalPathStep* globalPath, int32_t numSteps) {
+  if (numSteps > MAX_GLOBAL_PATH_STEPS) Fatal(0, " Global Path Too Long ");
+  if (numSteps > 0 && numSteps <= MAX_GLOBAL_PATH_STEPS && globalPath)
+    std::memcpy(moveOrders.globalPath, globalPath, size_t(numSteps) * sizeof(GlobalPathStep));
+  moveOrders.numGlobalSteps = int8_t(numSteps);
+  moveOrders.curGlobalStep = 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3a00 ?requestMovePath@MechWarrior@@QAEXJKJ@Z (MechWarrior::requestMovePath)
+void MechWarrior::requestMovePath(int32_t selectionIndex, uint32_t moveParams, int32_t initPos) {
+  PathManager->request(this, selectionIndex, moveParams, 255.0f, initPos);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3a30 ?calcMovePath@MechWarrior@@QAEJJKJ@Z (MechWarrior::calcMovePath)
+// The path to the move goal: an escape path, a short path when the goal is near (or long-range routes are off, to a
+// point that far toward it), else a long-range route through GlobalMap's areas, a step at a time. The path found
+// goes in path[0] (none being followed) or path[1] (the next). 0, or an error also raised as alarm 0xf.
+// docs/pilots.md, "calcMovePath".
+int32_t MechWarrior::calcMovePath(int32_t selectionIndex, uint32_t moveParams, int32_t initPos) {
+  Mover* veh = vehicle;
+  MovePath** paths = moveOrders.path;
+  int32_t err = 0;
+  int32_t pathNum = -1;
+  int32_t n = 0;
+  int32_t cur = 0;
+  int32_t sRow = 0, sCol = 0, sCellRow = 0, sCellCol = 0;
+  int32_t gRow = 0, gCol = 0, gCellRow = 0, gCellCol = 0;
+  int32_t startArea = -1;
+  bool simple = false, longRange = false, startOpen = false, yield = false;
+  GameObject* obj = nullptr;
+  vector_3d goal;
+  vector_3d pos;
+
+  // The mover locked out of its own way, and the one it rams (MoveMap's MovingObject and RamObject).
+  auto lockForPath = [&]() {
+    MovingObject = veh;
+    veh->updatePathLock(0);
+    RamObject = nullptr;
+    if (curTacOrder.code == 0x10 && curTacOrder.attackMethod == 2) {
+      RamObject = curTacOrder.target;
+      if (RamObject && isMoverClass(RamObject)) static_cast<Mover*>(RamObject)->updatePathLock(0);
+    }
+  };
+  auto unlockAfterPath = [&]() {
+    if (RamObject && isMoverClass(RamObject)) static_cast<Mover*>(RamObject)->updatePathLock(1);
+    veh->updatePathLock(1);
+    MovingObject = nullptr;
+    RamObject = nullptr;
+  };
+  auto targetAndGoal = [&](MovePath* p) {
+    int32_t id = 0;
+    if (obj) {
+      p->target = obj->getPosition();
+      id = obj->partId;
+    }
+    setMoveGoal(id, &goal, nullptr);
+  };
+  const uint32_t notElemental = veh->objectClass != 4 ? 0x80u : 0u;
+
+  {
+    vector_3d jumpGoal;
+    if (isJumping(&jumpGoal)) {
+      pos = jumpGoal;
+    } else {
+      pos = veh->getPosition();
+      const _ObjectPosition* op = veh->getObjPosition();
+      if (GameMap->cellAt(op->row, op->col).getCellPassable(op->cellRow, op->cellCol) == 0)
+        pos = veh->lastValidPosition;
+    }
+  }
+  GameMap->worldToMapPos(pos, sRow, sCol, sCellRow, sCellCol);
+  startArea = areaAt(sRow, sCol);
+
+  const bool escape = ((moveParams >> 13) & 1) != 0;
+  obj = moveOrders.goalObject;
+  goal = moveOrders.goalLocation;
+  if (moveOrders.goalType == -1) {
+    err = -1;
+    goto FAIL_ERR;
+  }
+  if (moveOrders.goalType != 0) {
+    if (obj == nullptr) obj = static_cast<GameObject*>(objectList->findObjectFromPart(moveOrders.goalType));
+    if (obj == nullptr) {
+      err = -2;
+      goto FAIL_ERR;
+    }
+  }
+
+  if (moveParams & 0x100) {
+    moveOrders.originalGlobalGoal[0] = goal;
+    moveOrders.pathType = 0;
+    moveOrders.numGlobalSteps = 0;
+    if (moveOrders.moveStateGoal == 3 || moveOrders.moveStateGoal == 4 || moveOrders.moveStateGoal == 5) {
+      moveOrders.moveState = 1;
+      moveOrders.moveStateGoal = 1;
+    }
+    pathNum = 0;
+  }
+  yield = moveOrders.yieldTime > -1.0f;
+  if (moveParams & 0x200) {
+    if (obj) {
+      vector_3d at = obj->getPosition();
+      setMoveGoal(obj->partId, &at, obj);
+    } else {
+      setMoveGoal(0, &moveOrders.originalGlobalGoal[0], nullptr);
+    }
+    goal = moveOrders.goalLocation;
+    for (int32_t i = 0; i < 2; ++i)
+      if (paths[i]) paths[i]->clear();
+    moveOrders.pathType = 0;
+    moveOrders.numGlobalSteps = 0;
+    moveOrders.moveState = 1;
+    moveOrders.moveStateGoal = 1;
+    pathNum = 0;
+  }
+  if (!(goal.x >= -666000.0f)) goto END;  // also NaN, as the original's compare
+  if (pathNum == -1) pathNum = paths[0]->numStepsWhenNotPaused != 0;
+  if (moveOrders.pathType != 0) {
+    if (moveOrders.pathType == 2) ++moveOrders.curGlobalStep;
+    goto STEP2;
+  }
+
+  if (!escape) {
+    if (veh->localMoverId > -1 && curTacOrder.code != 0 && curTacOrder.origin == 0) moveParams |= 0x800;
+    if (veh->calcMoveGoal(obj, goal, 6, 6, 6, selectionIndex, goal, moveParams) != 0) {
+      err = -3;
+      goto FAIL_ERR;
+    }
+  }
+  moveOrders.originalGlobalGoal[1] = goal;
+
+  if (escape) {
+    Assert(pathNum == 0, uint32_t(pathNum), " Warrior.calcMovePath: escapePath should be pathNum 0 ");
+    moveOrders.pathType = 1;
+    lockForPath();
+    vector_3d escapeGoal;
+    n = veh->calcEscapePath(paths[pathNum], pos, goal, nullptr, moveParams | notElemental | 0x40, escapeGoal);
+    unlockAfterPath();
+    if (n <= 0) {
+      err = -5;
+      goto FAIL_ERR;
+    }
+    paths[pathNum]->numSteps = n;
+    paths[pathNum]->numStepsWhenNotPaused = n;
+    moveOrders.globalGoalLocation = paths[pathNum]->step(n - 1).destination;
+    curTacOrder.setWayPoint(0, moveOrders.globalGoalLocation);
+    targetAndGoal(paths[pathNum]);
+    moveOrders.fielddc4 = MovementUpdateFrequency + events.scenarioTime;
+    if (pathNum != 0) goto END;
+    goto YIELD;
+  }
+
+  // Already there (unless told to path anyway): the goal is cleared, not the orders.
+  {
+    const float there = veh->distanceFrom(goal);
+    if ((there < MoveMarginOfError || std::isnan(there)) && !(moveParams & 1)) {  // NaN counts as there
+      moveOrders.origin = 1;
+      moveOrders.goalType = -1;
+      moveOrders.goalObject = nullptr;
+      moveOrders.goalLocation = vector_3d{NO_GOAL, NO_GOAL, NO_GOAL};
+      err = -4;
+      goto FAIL_ERR;
+    }
+  }
+  GameMap->worldToMapPos(goal, gRow, gCol, gCellRow, gCellCol);
+  simple = std::abs(gRow - sRow) <= SimpleMovePathRange && std::abs(gCol - sCol) <= SimpleMovePathRange;
+  // FIX (A): no team, or one outside the table, has long-range routes off (the original read past the table).
+  longRange = team && team->id >= 0 && team->id < 3 && LongRangeMovementEnabled[team->id] != 0;
+  startOpen = startArea >= 0 && !(warriorHooks.areaClosed && warriorHooks.areaClosed(startArea));
+  if (!simple && !longRange) {
+    // Too far for a short path and no long routes: a point that far toward the goal instead.
+    const float facing = veh->relFacingTo(goal, -1);
+    const float dist =
+        float(double(float(SimpleMovePathRange)) * double(metersPerWorldUnit) * double(Terrain::metersPerVertex));
+    goal = veh->relativePosition(-facing, dist, 2);
+    moveOrders.originalGlobalGoal[1] = goal;
+    GameMap->worldToMapPos(goal, gRow, gCol, gCellRow, gCellCol);
+    simple = true;
+  }
+  if (!simple) {
+    if (longRange) goto LONG;
+  }
+
+  // SHORT: a path within the window.
+  moveOrders.pathType = 1;
+  lockForPath();
+  moveParams |= notElemental;  // kept for the steps after (the original stored it back)
+  n = veh->calcMovePath(paths[pathNum], 1, pos, goal, nullptr, moveParams | 0x40);
+  unlockAfterPath();
+  if (n <= 0) {
+    if (startArea == -1) goto ALARM13_A;
+    if (longRange) goto LONG;
+    err = -5;
+    goto FAIL_ERR;
+  }
+  if (selectionIndex > 0) {
+    n -= (selectionIndex / GroupMoveTrailLenDivisor) * GroupMoveTrailLenMultiplier;
+    if (n <= 0) {
+      clearMoveOrders();
+      err = -4;
+      goto FAIL_ERR;
+    }
+  }
+  paths[pathNum]->numSteps = n;
+  paths[pathNum]->numStepsWhenNotPaused = n;
+  moveOrders.globalGoalLocation = paths[pathNum]->step(n - 1).destination;
+  curTacOrder.setWayPoint(0, moveOrders.globalGoalLocation);
+  targetAndGoal(paths[pathNum]);
+  moveOrders.fielddc4 = MovementUpdateFrequency + events.scenarioTime;
+  if (simple) goto STEP2;
+
+LONG: {
+  moveOrders.globalGoalLocation = goal;
+  curTacOrder.setWayPoint(0, moveOrders.globalGoalLocation);
+  const int32_t goalArea = areaAt(gRow, gCol);
+  int32_t r = -1;
+  if (startOpen) r = warriorHooks.globalCalcPath ? warriorHooks.globalCalcPath(startArea, goalArea, moveOrders.globalPath) : 0;
+  if (!startOpen || r == -1) goto ALARM13_B;
+  if (r == 0) {
+    clearMoveOrders();
+    LastMoveCalcErr = -7;
+    triggerAlarm(0xf, -7);
+    if ((moveParams & 0x1000) && warriorHooks.radioMessage) warriorHooks.radioMessage(this, 0x1a, 1);
+    return LastMoveCalcErr;
+  }
+  moveOrders.pathType = 2;
+  moveOrders.numGlobalSteps = int8_t(r);
+  moveOrders.curGlobalStep = 0;
+}
+
+STEP2:
+  if (moveOrders.pathType != 2) {
+    if (moveOrders.pathType != 0 && moveOrders.pathType != 1) Fatal(0, " Bad Move Path Type ");
+    if (pathNum != 0) goto END;
+    goto YIELD;
+  }
+  cur = moveOrders.curGlobalStep;
+  if (cur == moveOrders.numGlobalSteps) goto END;
+  {
+    // FIX (A): a step outside the route reads as zeros (the original read past it, outside the pilot).
+    static GlobalPathStep noStep{};
+    auto stepAt = [&](int32_t i) -> GlobalPathStep* {
+      if (i >= 0 && i < MAX_GLOBAL_PATH_STEPS) return &moveOrders.globalPath[i];
+      noStep = GlobalPathStep{};
+      return &noStep;
+    };
+    if (cur != 0) {
+      GlobalPathStep before = *stepAt(cur - 1);
+      pos = warriorHooks.globalDoorWorldPos ? warriorHooks.globalDoorWorldPos(-1, -1, before.goalCell)
+                                            : vector_3d{0.0f, 0.0f, 0.0f};
+    }
+    GlobalPathStep* step = stepAt(cur);
+    const int32_t last = moveOrders.numGlobalSteps - 1;
+    if (cur < last && !(warriorHooks.doorOpen && warriorHooks.doorOpen(step->goalDoor))) {
+      // The door ahead is shut: the route is dropped and asked for again.
+      LastMoveCalcErr = -11;
+      setMoveWayPath(nullptr, 0);
+      moveOrders.timeOfLastStep = events.scenarioTime;
+      setMoveGlobalPath(nullptr, 0);
+      PathManager->request(this, selectionIndex, 0x201, 255.0f, initPos);
+      triggerAlarm(0xf, -11);
+      return -11;
+    }
+    if (paths[pathNum]) paths[pathNum]->clear();
+    if (cur < last) {
+      lockForPath();
+      n = warriorHooks.calcGlobalStepPath
+              ? warriorHooks.calcGlobalStepPath(veh, paths[pathNum], pos, step->thruArea, step->goalDoor,
+                                                moveOrders.globalGoalLocation, &goal, step->goalCell,
+                                                moveParams | notElemental | 0x40)
+              : 0;
+      unlockAfterPath();
+    } else {
+      goal = moveOrders.originalGlobalGoal[1];
+      lockForPath();
+      n = veh->calcMovePath(paths[pathNum], 2, pos, goal, step->goalCell, moveParams | notElemental | 0x40);
+      unlockAfterPath();
+      if (n <= 0) goto STEP_FAIL;
+      // Quirk (kept): with no selection index the way point isn't moved to the path's end.
+      if (selectionIndex > 0) {
+        n -= (selectionIndex / GroupMoveTrailLenDivisor) * GroupMoveTrailLenMultiplier;
+        if (n <= 0) {
+          clearMoveOrders();
+          err = -4;
+          goto FAIL_ERR;
+        }
+        if (pathNum == 0) {
+          moveOrders.globalGoalLocation = paths[0]->step(n - 1).destination;
+          curTacOrder.setWayPoint(0, moveOrders.globalGoalLocation);
+        }
+      }
+    }
+    if (n <= 0) goto STEP_FAIL;
+    paths[pathNum]->numSteps = n;
+    paths[pathNum]->numStepsWhenNotPaused = n;
+    paths[pathNum]->globalStep = cur;
+    if (pathNum != 0) goto END;
+    targetAndGoal(paths[0]);
+    goto YIELD;
+  }
+
+STEP_FAIL:
+  --moveOrders.curGlobalStep;
+  err = n == -999 ? -12 : -8;
+  goto FAIL_ERR;
+
+ALARM13_A:
+  Assert(pathNum == 0 || pathNum == 1, uint32_t(pathNum),
+         " Warrior.calcMovePath: pathNum should be 0 or 1 in Line 2117 ");
+  goto ALARM13;
+ALARM13_B:
+  Assert(pathNum == 0 || pathNum == 1, uint32_t(pathNum),
+         " Warrior.calcMovePath: pathNum should be 0 or 1 in Line 2157 ");
+ALARM13: {
+  // No way there from here: an alarm order to move to the goal, for the brain to handle.
+  TacticalOrder order;
+  order.init();
+  order.init(2, 2, 0);
+  order.setWayPoint(0, goal);
+  order.fieldd8 = moveOrders.run != 0;
+  order.fieldf4 = 1;
+  order.fieldec = 0;
+  if (warriorHooks.setAlarmTacOrder) warriorHooks.setAlarmTacOrder(this, &order, 0xff);
+  err = -13;
+  LastMoveCalcErr = err;
+  triggerAlarm(0xf, err);
+  order.destroy();
+  return LastMoveCalcErr;
+}
+
+YIELD:
+  if (yield) {
+    moveOrders.yieldTime = float(double(events.scenarioTime) + 1.5);
+    paths[0]->numSteps = 0;
+  } else if (moveOrders.waitForPointTime > -1.0f) {
+    paths[0]->numSteps = 0;
+  } else {
+    moveOrders.yieldTime = -1.0f;
+    moveOrders.yieldState = 0;
+  }
+END:
+  LastMoveCalcErr = 0;
+  return 0;
+
+FAIL_ERR:
+  LastMoveCalcErr = err;
+  triggerAlarm(0xf, err);
+  return LastMoveCalcErr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a4ce0 ?getNextWayPoint@MechWarrior@@QAEHAAVvector_3d@@H@Z (MechWarrior::getNextWayPoint)
+// The next queued order's first way point, when it is a move (code 2).
+int32_t MechWarrior::getNextWayPoint(vector_3d& wayPoint, int32_t /*unused*/) {
+  TacticalOrder order;
+  order.init();
+  const int32_t none = warriorHooks.peekQueuedTacOrder ? warriorHooks.peekQueuedTacOrder(this, &order) : 1;
+  if (none == 0 && order.code == 2) {
+    wayPoint = order.getWayPoint(0);
+    order.destroy();
+    return 1;
+  }
+  order.destroy();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a55a0 ?vectorOffset@@YA?AVvector_3d@@V1@0J@Z (vectorOffset)
+// docs/pilots.md, "vectorOffset". Quirk (kept): the cell tested is the one before the step, so the point returned
+// is a step past the first crossable cell.
+vector_3d vectorOffset(vector_3d from, vector_3d to, int32_t reverse) {
+  float dx, dy;
+  if (reverse == 0) {
+    dx = to.x - from.x;
+    dy = to.y - from.y;
+  } else {
+    dx = from.x - to.x;
+    dy = from.y - to.y;
+  }
+  const float len = float(std::sqrt(double(dx) * dx + double(dy) * dy));
+  if (len != 0.0f) {
+    dx = dx / len;
+    dy = dy / len;
+  }
+  const float scale = float(double(Terrain::metersPerVertexDivMAPCELL_DIM) * 0.5);
+  dx = dx * scale;
+  dy = dy * scale;
+  if (std::sqrt(double(dx) * dx + double(dy) * dy) == 0.0) return from;
+
+  const vector_3d diff{from.x - to.x, from.y - to.y, from.z - to.z};
+  const float total = float(magnitude(diff));
+  const float originX = reverse == 0 ? from.x : to.x;
+  const float originY = reverse == 0 ? from.y : to.y;
+  float x = originX, y = originY;
+  auto crossable = [&](float px, float py) {
+    int32_t row = 0, col = 0, cellRow = 0, cellCol = 0;
+    GameMap->worldToMapPos(vector_3d{px, py, 0.0f}, row, col, cellRow, cellCol);
+    // The tile at map[width * row + col], unchecked in the original. FIX (A): off the map's memory, an empty cell.
+    const uint32_t bit = uint8_t((cellCol + cellRow * 3) * 2);
+    const uint32_t word0 = GameMap->cellAt(row, col).word0;
+    return (word0 & (0x4000u << (bit & 31))) >> ((bit + 0xe) & 31);
+  };
+  uint32_t ok = crossable(x, y);
+  float walked = 0.0f;
+  while (ok == 0 && walked < total) {
+    ok = crossable(x, y);
+    x = dx + x;
+    y = dy + y;
+    walked = float(std::sqrt(double(x - originX) * (x - originX) + double(y - originY) * (y - originY)));
+  }
+  vector_3d at{x, y, 0.0f};
+  const float z = GameMap->getTerrainElevation(at);
+  return vector_3d{x, y, z};
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a5840 ?calcWithdrawGoal@MechWarrior@@QAE?AVvector_3d@@M@Z (MechWarrior::calcWithdrawGoal)
+// A point withdrawRange away from the enemy (along the enemy team's escape vector), walked half a cell at a time,
+// stopping at the map's edge or at a tile with no crossable cell.
+vector_3d MechWarrior::calcWithdrawGoal(float withdrawRange) {
+  Mover* veh = vehicle;
+  Team* enemy = (team == innerSphereTeam || team == alliedTeam) ? clanTeam : innerSphereTeam;
+  vector_3d e = enemy->calcEscapeVector(veh, withdrawRange);
+  Assert(veh != nullptr, 0, " Warrior has NULL Vehicle ");
+  // Quirk kept: both compares read one x87 flag, which a NaN also sets: a NaN length (a unit of the other side
+  // standing on this one: 0/0 in calcEscapeVector) counts as none, and a NaN range walks on (docs/pilots.md).
+  const double length = std::sqrt(double(e.x) * e.x + double(e.z) * e.z + double(e.y) * e.y);
+  if (!(length < 0.0 || length > 0.0)) return veh->getPosition();
+  const float scale = float(double(Terrain::metersPerVertexDivMAPCELL_DIM) * 0.5);
+  e.x = e.x * scale;
+  e.y = e.y * scale;
+  e.z = e.z * scale;
+  vector_3d cur = veh->getPosition();
+  auto distanceGone = [&]() {
+    const vector_3d start = veh->getPosition();
+    const vector_3d d{cur.x - start.x, cur.y - start.y, cur.z - start.z};
+    return float(std::sqrt(double(d.z) * d.z + double(d.y) * d.y + double(d.x) * d.x) * double(metersPerWorldUnit));
+  };
+  float gone = distanceGone();
+  int32_t prevRow = 0, prevCol = 0;
+  GameMap->worldToMapTilePos(cur, prevRow, prevCol);
+  while (!(gone >= withdrawRange)) {
+    int32_t row = 0, col = 0;
+    GameMap->worldToMapTilePos(cur, row, col);
+    if (row != prevRow || col != prevCol) {
+      if (row < 0 || row >= GameMap->height || col < 0 || col >= GameMap->width) break;
+      Assert(row < GameMap->height && col < GameMap->width, 0, " Map Tile out of bounds ");
+      if ((GameMap->cellAt(row, col).word0 & 0x55554000u) == 0) break;
+      prevRow = row;
+      prevCol = col;
+    }
+    cur.x = cur.x + e.x;
+    cur.y = e.y + cur.y;
+    cur.z = e.z + cur.z;
+    gone = distanceGone();
+  }
+  return cur;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a5b40 ?movingOverBlownBridge@MechWarrior@@QAEHXZ (MechWarrior::movingOverBlownBridge)
+// 1 when the unit stands on, or its path or route crosses, a bridge whose area is closed (blown).
+int32_t MechWarrior::movingOverBlownBridge() {
+  if (getMovePath() == nullptr) return 0;
+  auto closed = [](int32_t area) {
+    // FIX (A): no area (-1) isn't closed (the original read the record before the table).
+    if (area < 0) return false;
+    return warriorHooks.areaClosed && warriorHooks.areaClosed(area) != 0;
+  };
+  const _ObjectPosition* op = vehicle->getObjPosition();
+  if (isBridge(GameMap->cellAt(op->row, op->col).word1 & 0x7f) && closed(areaAt(op->row, op->col))) return 1;
+  const int32_t bridgeArea = getMovePath()->crossesBridge(-1, 3);
+  if (bridgeArea > -1 && closed(bridgeArea)) return 1;
+  if (moveOrders.pathType == 2) {
+    for (int32_t i = moveOrders.curGlobalStep; i < moveOrders.numGlobalSteps; ++i) {
+      // FIX (A): a step outside the route ends the look (the original read past it).
+      if (i < 0 || i >= MAX_GLOBAL_PATH_STEPS) break;
+      const int32_t area = moveOrders.globalPath[i].thruArea;
+      const int32_t type = warriorHooks.areaType ? warriorHooks.areaType(area) : 0;
+      if (type != 1 && type != 2) return 0;
+      if (closed(area)) return 1;
+    }
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a84f0 ?setMoveSpeedType@MechWarrior@@QAEXJ@Z (MechWarrior::setMoveSpeedType)
+void MechWarrior::setMoveSpeedType(int32_t type) { moveOrders.speedType = type; }
+
+// MCX.EXE 2.99.7.2601 @ 0x006a8500 ?setMoveSpeedVelocity@MechWarrior@@QAEXM@Z (MechWarrior::setMoveSpeedVelocity)
+// The unit's sprite speed for that velocity: its state and throttle (the low bytes of what it answers).
+void MechWarrior::setMoveSpeedVelocity(float velocity) {
+  moveOrders.speedVelocity = velocity;
+  int32_t state = 0;
+  int32_t percent = 0;
+  std::memcpy(&state, &velocity, sizeof(state));  // the original's slots before the call: the velocity, this
+  percent = int32_t(reinterpret_cast<uintptr_t>(this));
+  vehicle->calcSpriteSpeed(velocity, 0, state, percent);
+  moveOrders.speedState = int8_t(state);
+  moveOrders.speedThrottle = int8_t(percent);
+}
+
+// --- MechWarriorManager -----------------------------------------------------------------------------------------
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab610 ?init@MechWarriorManager@@QAEXJ@Z (MechWarriorManager::init)
+// The list in systemHeap is the original's (4-byte entries, each pilot's block); the port keeps the pilots beside it.
+void MechWarriorManager::init(int32_t count) {
+  warriorBlocks = static_cast<uint32_t*>(heapAlloc(size_t(uint32_t(count) * 4u)));
+  if (warriorBlocks == nullptr) Fatal(0, " No RAM for MechWarrior Manager ");
+  numWarriors = count;
+  delete[] warriorList;
+  warriorList = nullptr;
+  // FIX (A): no list (no room), an empty one (the original went on to clear count entries at address 0).
+  if (warriorBlocks == nullptr) {
+    numWarriors = 0;
+    return;
+  }
+  warriorList = new MechWarrior*[size_t(count > 0 ? count : 0)]();
+  for (int32_t i = 0; i < count; ++i) warriorBlocks[i] = 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab660 ?set@MechWarriorManager@@QAEXJPAVMechWarrior@@@Z (MechWarriorManager::set)
+// FIX (A): an index outside the list does nothing (the original wrote past it).
+void MechWarriorManager::set(int32_t index, MechWarrior* warrior) {
+  if (index < 0 || index >= numWarriors) return;
+  warriorList[index] = warrior;
+  warriorBlocks[index] = heapObjectAddress(systemHeap, warrior);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab560 ?destroy@MechWarriorManager@@QAEXXZ (MechWarriorManager::destroy)
+void MechWarriorManager::destroy() {
+  for (int32_t i = 0; i < numWarriors; ++i) {
+    MechWarrior* w = warriorList[i];
+    if (w == nullptr) continue;
+    w->destroy();
+    w->curTacOrder.destroy();
+    w->lastTacOrder.destroy();
+    for (int32_t k = 2; k >= 0; --k) w->tacOrder[k].destroy();
+    MechWarrior::operator delete(w);
+    warriorList[i] = nullptr;
+    warriorBlocks[i] = 0;
+  }
+  heapFree(warriorBlocks);
+  warriorBlocks = nullptr;
+  delete[] warriorList;
+  warriorList = nullptr;
+  numWarriors = 0;
+}

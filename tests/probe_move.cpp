@@ -1,6 +1,6 @@
 // The map units move on (MC1-70) for tests/differential/test_move.py: ScenarioMap's cells, ObjectMap, MoveChunk,
-// MovePath and MovePathManager called by number, with stand-in movers and pilots whose 16-byte headers hold the
-// original's copies' addresses (as an object of a heap's would), so the port's records name the original's
+// MovePath and MovePathManager called by number, with stand-in movers and real pilots (MechWarrior, with no vehicle)
+// whose 16-byte headers hold the original's copies' addresses (as an object of a heap's would), so the port's records name the original's
 // (docs/pathfinding.md).
 #include <cstdint>
 #include <cstdlib>
@@ -16,6 +16,7 @@
 #include "Object/gameobj.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
+#include "Object/warrior.h"
 #include "abl/ablgen.h"
 #include "ai/move.h"
 
@@ -50,13 +51,6 @@ class MvObj : public BigGameObject {
   MechWarrior* getPilot() override { return pilot; }
 };
 
-// A pilot: the three fields the hooks read.
-struct MvPilot {
-  int32_t run = 0;                    // +0x1dd0
-  int32_t hasVehicle = 0;             // +0x64
-  _PathQueueRec* request = nullptr;   // +0x1e40
-  MovePath* path = nullptr;           // getMovePath's (MC1-71)
-};
 
 // Each made with a 16-byte header first: the original's address (heapObjectAddress reads it).
 void* withHeader(uint32_t address, size_t size) {
@@ -69,17 +63,14 @@ void freeWithHeader(void* p) {
 }
 
 std::vector<MvObj*> objects;
-std::vector<MvPilot*> pilots;
+std::vector<MechWarrior*> pilots;
 std::vector<ObjectType*> types;
 std::string asserts, dumpName, dumpText;
-std::vector<int64_t> calls;  // calcMovePath's: pilot (the original's address), selection, params, initPos
 ObjectQueueNode clanList("clan"), innerSphereList("is");
 GlobalMap globalMap;
 std::vector<uint8_t> areaSmall;
 std::vector<int16_t> areaBig;
 ScenarioMap* realMap = nullptr;
-
-MvPilot* pilotOf(MechWarrior* p) { return reinterpret_cast<MvPilot*>(p); }
 
 UserHeap* reportSystemHeap = nullptr;
 
@@ -93,19 +84,11 @@ PROBE void probe_mv_setup() {
     return o->hasName ? o->name.c_str() : nullptr;
   };
   h.overlayWeightClass = [](GameObject* m) { return static_cast<MvObj*>(m)->weightClass; };
-  h.pilotMoveRun = [](MechWarrior* p) { return pilotOf(p)->run; };
   h.mechCantRun = [](GameObject* m) { return static_cast<MvObj*>(m)->cantRun & 0xff; };
   h.mechJumpGoal = [](GameObject* m, vector_3d& goal) {
     auto* o = static_cast<MvObj*>(m);
     if (o->jumping) goal = o->jumpGoal;
     return o->jumping;
-  };
-  h.pilotPathRequest = [](MechWarrior* p) { return pilotOf(p)->request; };
-  h.setPilotPathRequest = [](MechWarrior* p, _PathQueueRec* r) { pilotOf(p)->request = r; };
-  h.pilotHasVehicle = [](MechWarrior* p) { return pilotOf(p)->hasVehicle; };
-  h.calcMovePath = [](MechWarrior* p, int32_t sel, uint32_t params, int32_t initPos) {
-    calls.insert(calls.end(), {int64_t(heapObjectAddress(systemHeap, p)), sel, int64_t(params), initPos});
-    return 0;
   };
   h.writeDebugFile = [](const char* name, const char* text) {
     dumpName = name;
@@ -175,18 +158,17 @@ PROBE void probe_mv_object_set(MvObj* o, const int32_t* i, const float* f, Objec
 PROBE uint32_t probe_mv_object_record(MvObj* o) { return heapObjectAddress(systemHeap, o->objPosition); }
 
 PROBE MechWarrior* probe_mv_pilot(uint32_t address) {
-  auto* p = ::new (withHeader(address, sizeof(MvPilot))) MvPilot;
+  auto* p = ::new (withHeader(address, sizeof(MechWarrior))) MechWarrior;
   pilots.push_back(p);
-  return reinterpret_cast<MechWarrior*>(p);
+  return p;
 }
-PROBE void probe_mv_pilot_set(MechWarrior* p, int32_t run, int32_t hasVehicle) {
-  pilotOf(p)->run = run, pilotOf(p)->hasVehicle = hasVehicle;
-}
+// Told to run or not (no vehicle: the world's movers aren't Movers, so calcPath never reaches calcMovePath here).
+PROBE void probe_mv_pilot_set(MechWarrior* p, int32_t run) { p->moveOrders.run = run; }
 // Its waiting request cleared (as calcPath does after taking it out of the queue).
-PROBE void probe_mv_pilot_unrequest(MechWarrior* p) { pilotOf(p)->request = nullptr; }
+PROBE void probe_mv_pilot_unrequest(MechWarrior* p) { p->pathRequest = nullptr; }
 // Its waiting request, as the original's address in the manager's block (0 none).
 PROBE uint32_t probe_mv_pilot_request(MechWarrior* p) {
-  const _PathQueueRec* r = pilotOf(p)->request;
+  const _PathQueueRec* r = p->pathRequest;
   if (r == nullptr || PathManager == nullptr) return 0;
   return heapObjectAddress(systemHeap, PathManager) + uint32_t(r - PathManager->pool) * 0x24;
 }
@@ -219,7 +201,7 @@ PROBE void probe_mv_global(int32_t present, int32_t height, int32_t width, int32
 
 PROBE void probe_mv_clear() {
   for (MvObj* o : objects) freeWithHeader(o);
-  for (MvPilot* p : pilots) freeWithHeader(p);
+  for (MechWarrior* p : pilots) freeWithHeader(p);
   for (ObjectType* t : types) ::operator delete(static_cast<void*>(t));
   objects.clear(), pilots.clear(), types.clear();
   clanMechList = innerSphereMechList = nullptr;
@@ -506,15 +488,13 @@ PROBE void probe_mv_set_globals(const int32_t* in) {
 // The size probe_mv_take's assertsOut needs (a long sweep asserts hundreds of thousands of times).
 PROBE int32_t probe_mv_asserts_size() { return int32_t(asserts.size() + 1); }
 
-// What was reported since the last call (and cleared): the asserts, the dump's file and text, calcMovePath's calls;
-// whether ExceptionGameMsg is ChunkDebugMsg.
-PROBE int32_t probe_mv_take(char* assertsOut, char* nameOut, char* textOut, int64_t* callsOut, int32_t* numCalls) {
+// What was reported since the last call (and cleared): the asserts, the dump's file and text; whether
+// ExceptionGameMsg is ChunkDebugMsg.
+PROBE int32_t probe_mv_take(char* assertsOut, char* nameOut, char* textOut) {
   std::strcpy(assertsOut, asserts.c_str());
   std::strcpy(nameOut, dumpName.c_str());
   std::strcpy(textOut, dumpText.c_str());
-  *numCalls = int32_t(calls.size());
-  for (size_t k = 0; k < calls.size() && k < 256; ++k) callsOut[k] = calls[k];
-  asserts.clear(), dumpName.clear(), dumpText.clear(), calls.clear();
+  asserts.clear(), dumpName.clear(), dumpText.clear();
   return ExceptionGameMsg == ChunkDebugMsg;
 }
 
@@ -534,7 +514,6 @@ int32_t pathCost(int32_t from, int32_t to) {
 // The hooks MoveMap reads, on the stand-ins; getPathCost's answers.
 PROBE void probe_mm_setup(const int32_t* costs, int32_t n) {
   pathCosts.assign(costs, costs + n);
-  moveHooks.pilotMovePath = [](MechWarrior* p) { return p ? pilotOf(p)->path : nullptr; };
   moveHooks.globalPathCost = pathCost;
   moveHooks.vehicleSkipsMines = [](GameObject* m) { return static_cast<MvObj*>(m)->skipsMines; };
   moveHooks.vehicleSeeksMiddles = [](GameObject* m) { return static_cast<MvObj*>(m)->seeksMiddles; };
@@ -542,7 +521,10 @@ PROBE void probe_mm_setup(const int32_t* costs, int32_t n) {
 PROBE void probe_mm_vehicle(MvObj* o, int32_t skipsMines, int32_t seeksMiddles, int32_t status) {
   o->skipsMines = skipsMines, o->seeksMiddles = seeksMiddles, o->status = status;
 }
-PROBE void probe_mm_pilot_path(MechWarrior* p, MovePath* path) { pilotOf(p)->path = path; }
+// The pilot's paths, both the one given (getMovePath answers it, or clears it when it has no steps).
+PROBE void probe_mm_pilot_path(MechWarrior* p, MovePath* path) {
+  p->moveOrders.path[0] = p->moveOrders.path[1] = path;
+}
 // The long-range map's doors (records of 0x3b bytes).
 PROBE void probe_mm_doors(int32_t n, const uint8_t* records) {
   doorBytes.assign(records, records + size_t(n) * 0x3b);
@@ -586,6 +568,16 @@ PROBE void probe_mm_delete(MoveMap* m) { delete m; }
 // The MoveMap's block (the original's words) and its nodes.
 PROBE uint32_t probe_mm_block(MoveMap* m) { return heapObjectAddress(systemHeap, m); }
 PROBE const void* probe_mm_nodes(MoveMap* m) { return m->map; }
+// The MoveMap's goal read into g, or (set) written from it.
+PROBE void probe_mm_goal(MoveMap* m, float* g, int32_t set) {
+  if (set) {
+    m->goal = vector_3d{g[0], g[1], g[2]};
+    // (and in its block in systemHeap, where the port keeps the original's words: +0x48)
+    std::memcpy(static_cast<uint8_t*>(systemHeap->at(heapObjectAddress(systemHeap, m))) + 0x48, g, 12);
+  } else {
+    g[0] = m->goal.x, g[1] = m->goal.y, g[2] = m->goal.z;
+  }
+}
 
 namespace {
 // A weight table argument: -1 none (OverlayWeightTable), else that index of it.

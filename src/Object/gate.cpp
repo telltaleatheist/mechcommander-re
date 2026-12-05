@@ -7,6 +7,7 @@
 #include "Lib/Inifile.h"
 #include "Object/bldng.h"
 #include "Object/fire.h"
+#include "Object/mover.h"
 #include "Object/object.h"
 #include "Object/objevnt.h"
 #include "Object/terrobj.h"
@@ -17,7 +18,6 @@
 #include "gui/events.h"
 #include "sprite/puactor.h"
 
-GateHooks gateHooks;
 
 namespace {
 
@@ -372,9 +372,11 @@ int32_t GateType::handleCollision(GameObject* collidee, GameObject* collider) {
   if ((collider->getAlignment() == gateSide || gate->getAlignment() == 0) && collider->isDisabled() == 0 &&
       collider->isDestroyed() == 0 && !(double(distance) >= double(openRadius) * openRadius))
     gate->wantOpen = 1;
-  if (!(distance >= 1.2e8f) && collider->isDisabled() == 0 && collider->isDestroyed() == 0 &&
-      (gateHooks.isJumping != nullptr ? gateHooks.isJumping(collider) : 0) == 0)
-    gate->offender = collider;
+  if (!(distance >= 1.2e8f) && collider->isDisabled() == 0 && collider->isDestroyed() == 0) {
+    // The collider's own isJumping (vtable +0x344): Mover's, a mech's or an elemental's.
+    auto* mover = dynamic_cast<Mover*>(collider);  // FIX (A): a unit's class on an object that isn't a mover
+    if ((mover != nullptr ? mover->isJumping(nullptr) : 0) == 0) gate->offender = collider;
+  }
   return 1;
 }
 

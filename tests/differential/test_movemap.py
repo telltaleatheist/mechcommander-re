@@ -5,7 +5,8 @@ missions' maps and made-up ones. test_movemap_all.py does every map.
 
 Each map is loaded on both sides and stood in for as test_move.py does (movers in the mech lists, their records on
 the object map, pilots, the long-range map's areas, random overlay weights), with doors on the long-range map, a
-path for each pilot (getMovePath's) and getPathCost's answers from a table. A MoveMap is made as Scenario::init makes
+path for each pilot (both its paths that one: the real getMovePath answers it, or clears it when it has no steps; every
+mover has a pilot, as the original reads through it) and getPathCost's answers from a table. A MoveMap is made as Scenario::init makes
 it (the constructor it inlines), init'd to 15 by 15 vertices or left for setUp to size. Then `rounds` of:
 
 - a search as the game runs one: MovingObject (a mech or a vehicle that skips mines or seeks the vertices' middles),
@@ -55,8 +56,8 @@ from fastfiles import s32  # noqa: E402
 from original import finish  # noqa: E402
 from terrain import GAME_MAP, HEAP_FREE, HEAP_MALLOC, SMAP_DESTROY, Fail, bits, f32  # noqa: E402
 from test_move import (CLAN_LIST, FILE_WRITE_STRING, GLOBAL_MOVE_MAP, I32, IS_LIST, OBJ_PILOT,  # noqa: E402
-                       MAX_STEPS_PER_PATH, OM_ADD, P, PATH_SIZE, PI32, PU32, PU64, S, SMAP_EDITOR_INIT, SMAP_TO_MAP,
-                       U32, U64, WEIGHT_TABLE, Moves, World, u)
+                       MAX_STEPS_PER_PATH, OM_ADD, P, PATH_SIZE, PI32, PILOT_PATHS, PU32, PU64, S, SMAP_EDITOR_INIT,
+                       SMAP_TO_MAP, U32, U64, WEIGHT_TABLE, Moves, World, u)
 
 # ai\Move.cpp's MoveMap.
 MM_NEW, MM_DELETE, MM_INIT, MM_CLEAR, MM_PLACE, MM_TARGET, MM_START, MM_GOAL, MM_DOOR = 0x006c0c60, 0x006c0c80, \
@@ -64,7 +65,7 @@ MM_NEW, MM_DELETE, MM_INIT, MM_CLEAR, MM_PLACE, MM_TARGET, MM_START, MM_GOAL, MM
 MM_SETUP, MM_ESCAPE_CELLS, MM_SETUP_DOOR, MM_GOAL_CELLS, MM_CALC, MM_ADJ, MM_PROP, MM_CALC_ESCAPE, MM_DEBUG, \
     MM_DESTROY = 0x006c15a0, 0x006c1c00, 0x006c1db0, 0x006c22f0, 0x006c2b10, 0x006c39e0, 0x006c3b30, 0x006c3fb0, \
     0x006c4c90, 0x006c5190
-GET_MOVE_PATH, GET_PATH_COST, PQ_DESTROY = 0x006a3700, 0x006c0820, 0x006c5480
+GET_PATH_COST, PQ_DESTROY = 0x006c0820, 0x006c5480
 # Its globals.
 CLEAR_BRIDGE, MOVING, RAM, OPEN_LIST, JUMP_ON_BLOCKED, FINDING_ESCAPE, DEBUG_TYPE, GOAL_IS_DOOR, MAX_HPRIME = \
     0x00807fc0, 0x00807fc4, 0x00807fc8, 0x00807fcc, 0x00807fd0, 0x00807fd4, 0x00807fec, 0x00808004, 0x00794df8
@@ -100,8 +101,6 @@ class MoveMaps(Moves):
         o = self.o
         self.costs = []
         self.orig_cost_calls = []
-        self.pilot_paths = {}
-        o.stub_function(GET_MOVE_PATH, lambda o: self.pilot_paths.get(o.ecx, 0), 0)
         o.stub_function(GET_PATH_COST, self.path_cost, 8)
         self.debug_text = None
 
@@ -159,12 +158,11 @@ class Searches:
                 p.probe_mv_objmap(1, c_, 0, 0)
                 b.fresh.add(o.r32(a_ + 0x3c))
             self.set_vehicle(k)
-        # Each pilot's path: one of the world's four, or none.
+        # Each pilot's paths: one of the world's four.
         for a_, c_ in w.pilots:
-            k = rng.randrange(len(w.paths) + 2)
-            if k < len(w.paths):
-                b.pilot_paths[a_] = w.paths[k][0]
-                p.probe_mm_pilot_path(c_, w.paths[k][1])
+            k = rng.randrange(len(w.paths))
+            o.write(a_ + PILOT_PATHS, struct.pack('<2I', w.paths[k][0], w.paths[k][0]))
+            p.probe_mm_pilot_path(c_, w.paths[k][1])
         for k in range(len(w.paths)):
             w.write_path(k)
         # The doors.
@@ -381,6 +379,15 @@ class Searches:
         stride = self.field(0x18) if self.field(0x30) else 0
         return 0 <= r * stride + c < self.num_nodes()
 
+    def vertex_of(self, a, other):
+        """The map vertex object a stands on, or other when it is off the map."""
+        o, w = self.b.o, self.w
+        x, y, z = struct.unpack('<3f', o.read(a + 0x18, 12))
+        r = o.alloc(16)
+        self.b.call(SMAP_TO_MAP, ecx=w.gm, args=(bits(x), bits(y), bits(z), r, r + 4, r + 8, r + 12))
+        row, col = s32(o.r32(r)), s32(o.r32(r + 4))
+        return (row, col) if 0 <= row < w.height and 0 <= col < w.width else other
+
     def search(self):
         """setUp and a search, as the game runs them."""
         b, o, w, rng = self.b, self.b.o, self.w, self.rng
@@ -395,6 +402,9 @@ class Searches:
                 return 'no room'
         # The start: a vertex on the map, the block around it.
         sr, sc = rng.randrange(w.height), rng.randrange(w.width)
+        if rng.randrange(2):
+            # Often by a mech in the lists, so the search weighs it (its pilot's path asked for).
+            sr, sc = self.vertex_of(rng.choice(w.objects[:6])[0], (sr, sc))
         ul_r, ul_c = sr - rng.randrange(rows), sc - rng.randrange(cols)
         if self.field(0x30) == 0:
             # The block's first setUp allocates it: on the map, every cell gets a cost (seed_costs).
@@ -644,9 +654,17 @@ class Searches:
         b.check(f'{self.name}: writeDebug\'s text', ''.join(text), port)
         b.seen['debug lines'] = b.seen.get('debug lines', 0) + port.count('\n')
 
+    def finish_path(self, k):
+        """Path k done (numStepsWhenNotPaused 0, its steps left): a pilot's getMovePath clears it when the search asks."""
+        a, c = self.w.paths[k]
+        self.b.o.u32(a + 0x1c, 0)
+        ctypes.memmove(c + 0x1c, bytes(4), 4)
+
     def run(self, rounds):
         rng = self.rng
         for _ in range(rounds):
+            if rng.randrange(4) == 0:
+                self.finish_path(rng.randrange(len(self.w.paths)))
             if rng.randrange(3):
                 what = self.search()
             else:
@@ -665,8 +683,8 @@ class Searches:
         o.u32(g + 0x38, 0)
         p.probe_mm_doors(0, None)
         self.set_globals(None, None, [0, 0, 0, 0, 0, s32(o.r32(MAX_HPRIME))])
-        b.pilot_paths = {}
-        for _, c_ in self.w.pilots:
+        for a_, c_ in self.w.pilots:
+            o.write(a_ + PILOT_PATHS, bytes(8))
             p.probe_mm_pilot_path(c_, None)
         # The open list let go on both sides, so systemHeap is as before the map (the game keeps it).
         ol = o.r32(OPEN_LIST)
@@ -679,7 +697,7 @@ class Searches:
 
 
 def session(b, rng, name, rounds):
-    w = World(b, rng, name)
+    w = World(b, rng, name, piloted=True)
     s = Searches(b, w, rng)
     s.run(rounds)
     s.teardown()

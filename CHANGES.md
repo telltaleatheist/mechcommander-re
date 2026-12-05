@@ -63,3 +63,7 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
 - A gate with no picture (one that failed to load), or one standing off the edge of the map, would have crashed the
   game or written past the map; the rebuild leaves the picture or the map tile out and the gate carries on
   (`docs/gates.md`).
+- A unit's pilot given more way points than its order holds (15), or a long route of more than 80 steps, wrote past
+  the pilot's memory; the rebuild keeps the first 15 points and drops a route that long. A pilot with no side, or a
+  pilot's list asked for a place it doesn't have, would have crashed the game; the rebuild carries on
+  (`docs/pilots.md`).

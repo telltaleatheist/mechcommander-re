@@ -234,12 +234,11 @@ MoveMap's:
 `moveHooks` (`move.h`) answers what this module reads of the parts still to come, the movers and the pilots:
 
 - a mover's name and weight class;
-- a pilot's run order, request and unit;
 - a mech's can't-run flag and jump;
-- `MechWarrior::calcMovePath`;
 - the debug files, `mvchunk.dbg` and `openlist.dbg`.
 
-Unset, each hook answers as a world without those parts would. Its comment in `move.h` gives the original's field.
+The pilots are ported (MC1-96): the module reads a pilot's run order and request directly, and `calcPath` calls
+`MechWarrior::calcMovePath` when the pilot has a vehicle. Unset, each hook answers as a world without those parts would. Its comment in `move.h` gives the original's field.
 The integration wires the hooks to the real classes when Mover, MechWarrior and BattleMech are ported.
 
 The objects' own fields the module reads, `objPosition` and the position, are `GameObject`'s and need no hook. So

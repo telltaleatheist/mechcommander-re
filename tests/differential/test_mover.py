@@ -4,8 +4,9 @@ objectCache on both sides, init, given its parts, called through its vtable, des
     .venv/bin/python tests/differential/test_mover.py [worlds]
 
 On a mission's map (Achilles, loaded on both sides as test_terrain.py loads it), each world: three teams (the real
-Team, as test_teams.py's), a commander whose groups the movers join, pilots (0x2000-byte buffers the hooks and the
-original's own reads share), a network game or not. Its movers: blocks of 0x8a0 bytes in objectCache (the port's
+Team, as test_teams.py's), a commander whose groups the movers join, real pilots (MechWarrior, made in systemHeap and
+init'd on both sides, their sensor skill and current order at random; their parts 2 and 3 stood in for, warrior.py), a
+network game or not. Its movers: blocks of 0x8a0 bytes in objectCache (the port's
 Mover beside its block), the port's constructed image written into the original's, then init on both sides; then
 their parts at random: the body's locations and their data, armor, the inventory and its items' data, the ammo
 totals, the interface name (systemHeap), the appearance, Control and Dynamics (objectCache), a type, a sensor from the
@@ -16,10 +17,12 @@ velocity, the slope, the ECM and jammer slots, the local id, the map-edge check.
 and CantBlowSalvage), shutDown and startUp, the facing and geometry, the lines of fire, sensor and sight on the real
 scenario map and teams, the getters; getMoverFromPartId and getPoint. After each, compared: the answer, every mover's
 fields (pointers by what they name, floats within a tolerance), the roster, the counts (numMovers, the sort list,
-friendlyDestroyed, enemyDestroyed), the random seed, what each side asked of the pilots, the tactical map, the types
-and the appearances, in order; the teams, sensors and contacts as test_teams.py compares them; the pilots' buffers;
+friendlyDestroyed, enemyDestroyed), the random seed, what each side asked of the pilots' parts 2 and 3, the tactical
+map, the types and the appearances, in order; the teams, sensors and contacts as test_teams.py compares them; every
+pilot's fields, numWarriors and LastMoveCalcErr;
 objectCache, systemHeap and the type heap byte for byte (the blocks the port keeps its objects beside left out).
-Last each mover destroyed, in a random order, its block let go, and everything compared again.
+Last each mover destroyed, in a random order, its block let go, and everything compared again; then each pilot
+destroyed and let go.
 
 Not here (the original reads or writes past its memory; tests/test_mover_bounds.cpp): part ids below 0x200 (another
 table's memory), a destroy with no team or sensor manager, isWithdrawing without a pilot, getVitalInfo without an
@@ -43,6 +46,7 @@ from test_teams import (ALLIED_TEAM, CMD_DELETE, SS_SET_TEAM, CMD_DESTROY, COMMA
                         RAND_SEED, REMOVE_ECM, REMOVE_JAMMER, TEAM_TABLE, Teams)
 from test_cloadstring import LOADSTRINGA, table  # noqa: E402
 from sides import new_commander, new_team  # noqa: E402
+from warrior import SORT_LIST as PILOT_SORT_LIST, Pilots  # noqa: E402
 
 I32, U32, U64, F, P, S = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_float, ctypes.c_void_p, \
     ctypes.c_char_p
@@ -69,11 +73,9 @@ TYPE_CACHE, TYPE_HEAP_SIZE = 0x007e3734, 0x10000
 NUM_MOVERS, SORT_LIST, FRIENDLY, ENEMY, ROSTER = 0x007e36f4, 0x007e36f8, 0x00809464, 0x00809468, 0x007df6c0
 FIRE_ARC, SALVAGE_CHANCE, CANT_BLOW, CONTACT_FREQUENCY = 0x007dfea4, 0x00790e3c, 0x007ab0f4, 0x007932c8
 SET_LAST_VALID, GET_POINT = 0x0066dee0, 0x00687580
-# The pilots' and the tactical map's functions the movers call (stood in for, logged as the port's hooks log them).
-ORDER_POWER_UP, PILOT_SET_TEAM, CLEAR_TAC_ORDER, SET_VEHICLE, HANDLE_ALARM = (
-    0x006a9610, 0x006a2e00, 0x006a66e0, 0x006a2e20, 0x006a7310)
+# The tactical map's functions the movers call (stood in for, logged as the port's hooks log them).
 ADD_SALVAGE, REMOVE_SALVAGE = 0x00745b00, 0x00745be0
-PILOT_SIZE, BASE_POINTERS = 0x2000, 7
+BASE_POINTERS = 7
 
 # Mover's own slots past BigGameObject's (as SPEC: arguments, answer; 'o' a field's offset in the mover, 's' a text).
 MOVER_SPEC = {
@@ -98,7 +100,7 @@ BLOCKS = (0xf8, 0x114, 0x1c8, 0x1cc)  # body, inventory, control, dynamics (obje
 CACHED = (0x10c, 0x11c)  # armor, ammoTypeTotals (objectCache's own memory)
 
 
-class Movers(Teams):
+class Movers(Teams, Pilots):
     def __init__(self):
         super().__init__()
         for name, (args, res) in {**HEAP_SIGNATURES, **SIGNATURES}.items():
@@ -167,12 +169,8 @@ class Movers(Teams):
         if not p.probe_mo_strings(str(exe_path()).encode()):
             raise SystemExit('test_mover.py: the port could not read the exe\'s strings')
         p.probe_mo_hooks()
-        # The pilots' functions and the tactical map's salvage, logged.
-        o.stub_function(ORDER_POWER_UP, lambda o: self.log.append((29, o.ecx)), 8)
-        o.stub_function(PILOT_SET_TEAM, lambda o: self.log.append((30, o.ecx, o.arg(0))), 4)
-        o.stub_function(CLEAR_TAC_ORDER, lambda o: self.log.append((31, o.ecx)), 8)
-        o.stub_function(SET_VEHICLE, lambda o: self.log.append((32, o.ecx, o.arg(0))), 4)
-        o.stub_function(HANDLE_ALARM, lambda o: self.log.append((33, o.ecx, o.arg(0), o.arg(1))), 8)
+        # The pilots (real on both sides; their parts 2 and 3 logged) and the tactical map's salvage, logged.
+        self.pilots_setup()
         o.stub_function(ADD_SALVAGE, lambda o: self.log.append((37, o.arg(0))) or 1, 4)
         o.stub_function(REMOVE_SALVAGE, lambda o: self.log.append((38, o.arg(0), o.arg(1))) or 1, 8)
         # A type's vtable (+0x14 handleDestruction) and an appearance's (+8 the deleting destructor).
@@ -185,7 +183,7 @@ class Movers(Teams):
         o.stub_function(at, lambda o: self.log.append((39, o.ecx)) or o.ecx, 4)
         o.u32(self.app_vt + 8, at)
         self.sensor_orig = {c: a for a, c in self.sensors.items()}
-        self.mine, self.ports, self.blocks, self.pilots_made, self.groups = [], {}, {}, [], []
+        self.mine, self.ports, self.blocks, self.groups = [], {}, {}, []
         self.calls = self.destroyed = self.compared_heaps = 0
         self.ids = set()
 
@@ -193,12 +191,11 @@ class Movers(Teams):
     def port_entry(self, a, c, what):
         k, c = c[0], list(c)
         m = 0xffffffff
-        if k in (29, 31, 37, 39, 40):
+        e = self.pilot_entry(c)
+        if e is not None:
+            return e
+        if k in (37, 39, 40):
             return (k, self.name(c[1])) + tuple(x & m for x in c[2:])
-        if k in (30, 32):
-            return (k, self.name(c[1]), self.name(c[2]))
-        if k == 33:
-            return (33, self.name(c[1]), c[2] & m, c[3] & m)
         if k == 36:
             return (36, self.name(c[1]), self.name(c[2]), self.name(c[3]))
         if k == 38:
@@ -279,13 +276,6 @@ class Movers(Teams):
             self.check(f'{what}: the roster\'s {i:#x}', o.r32(ROSTER + 4 * i),
                        self.name(p.probe_mo_roster(i - 0x200) or 0))
 
-    def compare_pilots(self, what):
-        for a in self.pilots_made:
-            orig, port = self.o.read(a, PILOT_SIZE), ctypes.string_at(self.o2p[a], PILOT_SIZE)
-            if orig != port:
-                k = next(j for j in range(PILOT_SIZE) if orig[j] != port[j])
-                raise Fail(f'{what}: pilot {a:#x} +{k:#x}: original {orig[k:k + 4].hex()}, port {port[k:k + 4].hex()}')
-
     def compare_everything(self, what):
         for m in self.mine:
             self.compare_mover(m, f'{what}: mover {m:#x}')
@@ -300,10 +290,12 @@ class Movers(Teams):
             masks += blocks
         # The movers' sort lists' nodes: never written here (nothing sorts yet), what the heap held before. Each
         # world's stays when the last mover goes (SortList::destroy frees it to the wrong heap; docs/heaps.md).
-        sl = self.o.r32(SORT_LIST)
-        if sl and self.o.r32(sl):
-            nodes = self.o.r32(sl)
-            self.sort_nodes.add((nodes, (self.o.r32(nodes - 8) & ~3) - 8))  # (the whole block: its slack too)
+        # The pilots' sort list the same (MechWarrior::sortList, made by the first pilot's init).
+        for g in (SORT_LIST, PILOT_SORT_LIST):
+            sl = self.o.r32(g)
+            if sl and self.o.r32(sl):
+                nodes = self.o.r32(sl)
+                self.sort_nodes.add((nodes, (self.o.r32(nodes - 8) & ~3) - 8))  # (the whole block: its slack too)
         masks += sorted(self.sort_nodes)
         self.cache_masks = masks
         super().compare_memory(what)
@@ -355,16 +347,12 @@ class Movers(Teams):
         self.compare_everything(f'{what}: init')
         return a
 
-    def new_pilot(self, rng):
-        o, p = self.o, self.probe
-        a = o.alloc(PILOT_SIZE)
-        c = p.probe_mo_buffer(PILOT_SIZE)
-        data = bytearray(PILOT_SIZE)
-        data[0x23] = rng.randrange(256)
-        struct.pack_into('<i', data, 0x964, rng.choice((0x13, 0x13, 0, 5, 0x12, 0x14)))
-        self.write_both(a, c, bytes(data))
-        self.pair(a, c)
-        self.pilots_made.append(a)
+    def random_pilot(self, rng, what):
+        """A real pilot, its sensor skill (+0x23) and current order's code (+0x964) at random."""
+        a = self.make_pilot(what)
+        self.pilot_write(a, 0x23, bytes([rng.randrange(256)]))
+        self.pilot_write(a, 0x964, struct.pack('<i', rng.choice((0x13, 0x13, 0, 5, 0x12, 0x14))))
+        self.compare_pilot(a, what)
         return a
 
     def give_parts(self, rng, m, what):
@@ -522,14 +510,15 @@ class Movers(Teams):
         for tid, alignment in ((0, 1), (1, -1), (2, 1)):
             self.teams.append(new_team(self, tid, alignment, rng.choice((8, 16, 30))))
         self.set_teams(rng.random() < 0.6)
-        self.pilots = [self.new_pilot(rng) for _ in range(4)]
+        self.pilots = [self.random_pilot(rng, f'{w}: pilot {i}') for i in range(4)]
         self.commander = new_commander(self, f'{w}: the commander')
         a = self.commander[0]
         self.groups = [o.r32(a + 0xc + 4 * i) for i in range(4)]
         # (each whole block: the heap hands out a larger one when the rest is too small to split, and its slack
-        # holds what each side left there)
+        # holds what each side left there; the pilots' too, the port's pilot beside its block)
         self.system_masks = [(b, (o.r32(b - 8) & ~3) - 8) for b in
                              [a] + [g for g in (o.r32(a + 0xc + 4 * i) for i in range(32)) if g]]
+        self.system_masks += [self.pilot_block(x) for x in self.pilots]
         self.turn, self.clock = rng.randrange(0, 5), f32(rng.uniform(0, 10))
         self.mp = 1 if rng.random() < 0.25 else 0
         self.seed = rng.randrange(1 << 31)
@@ -577,6 +566,10 @@ class Movers(Teams):
             self.destroyed += 1
             self.compare_memory(what)
         self.compare_counts(f'{w}: all destroyed')
+        # The pilots destroyed and let go (the last takes the pilots' sort list with it).
+        for x in self.pilots:
+            self.delete_pilot(x, f'{w}: pilot {x:#x}')
+            self.compare_log(f'{w}: pilot {x:#x} let go')
         # The commander let go, the teams destroyed, the roster cleared.
         a, c = self.commander
         o.call(CMD_DESTROY, ecx=a)
@@ -777,6 +770,7 @@ def main():
             t.world(rng, 60)
         t.unload(name)
         t.probe.probe_mo_unhook()
+        t.pilots_unhook()
         t.probe.probe_tm_unhook()
     except Fail as e:
         finish(False, f'FAIL: {e}')

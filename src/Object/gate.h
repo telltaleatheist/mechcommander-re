@@ -6,15 +6,6 @@
 class Camera;
 class PUAppearance;
 
-// What a gate reaches that is still to come: a hook until then.
-struct GateHooks {
-  // Mover::isJumping (0x0065baa0, the movers' vtable +0x344; Elemental's 0x0065caf0), asked of a unit in the gate
-  // with no vector (GateType::handleCollision). Unset: 0, Mover's own answer. The mech and elemental ports replace it
-  // with the virtual call (the collider's isJumping(nullptr)).
-  int32_t (*isJumping)(GameObject* mover) = nullptr;
-};
-extern GateHooks gateHooks;
-
 // ---- Gate: 0x100 bytes, class 0x1f, vtable 0x0077dfcc. A gate on a terrain vertex, drawn by a pop-up appearance
 // (shut 0, opening 1, open 2, closing 3, destroyed 4 or 5). It opens for its side's units near it (anyone's when it
 // has no side), shuts on the rest, sets its map tile's overlay and cells as it goes, and blows up a unit standing in

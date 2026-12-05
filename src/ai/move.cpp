@@ -20,6 +20,7 @@
 #include "Object/object.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
+#include "Object/warrior.h"
 #include "Terrain/terrain.h"
 #include "Terrain/vertex.h"
 #include "abl/ablgen.h"
@@ -361,7 +362,7 @@ void storeManager(const MovePathManager* m) {
     const _PathQueueRec& r = m->pool[i];
     uint32_t* o = &w[size_t(i) * 9];
     std::memcpy(&o[0], &r.priority, 4);
-    o[1] = blockAddress(r.pilot);
+    o[1] = r.pilotBlock;
     o[2] = uint32_t(r.selectionIndex), o[3] = r.moveParams, o[4] = uint32_t(r.field10), o[5] = uint32_t(r.field14);
     o[6] = uint32_t(r.initPos), o[7] = blockAddress(r.prev), o[8] = blockAddress(r.next);
   }
@@ -611,14 +612,15 @@ int32_t calcOverlayTypeFromIndex(int32_t i) {
   return i - 0xdd5;
 }
 
+int8_t isBridge(uint32_t overlay) {
+  return overlay < 76 ? OverlayIsBridge[overlay] : OverlayIsClosedGate[overlay - 76];
+}
+
 namespace {
 // What follows OverlayIsClosedGate in the exe (0x00794f78): crossesClosedGate's reads for an overlay past 75.
 const int8_t afterClosedGate[52] = {0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                                     0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 // The overlay tables read with a 7-bit overlay: past 75, the bytes after each table, as the original read them.
-int8_t isBridge(uint32_t overlay) {
-  return overlay < 76 ? OverlayIsBridge[overlay] : OverlayIsClosedGate[overlay - 76];
-}
 int8_t isClosedGate(uint32_t overlay) {
   return overlay < 76 ? OverlayIsClosedGate[overlay] : afterClosedGate[overlay - 76];
 }
@@ -1279,7 +1281,7 @@ void MoveChunk::build(GameObject* mover, MovePath* path1, MovePath* path2) {
   if (numSteps < 1 || numSteps > 4) startAtMover(this, mover);
   MechWarrior* pilot = mover->getPilot();
   // FIX (A): no pilot, no run; the original read address 0.
-  run = moveHooks.pilotMoveRun && pilot ? moveHooks.pilotMoveRun(pilot) : 0;
+  run = pilot != nullptr ? pilot->moveOrders.run : 0;
   if (run != 0 && mover->objectClass == 2) run = !(moveHooks.mechCantRun && moveHooks.mechCantRun(mover));
   data = 0;
 }
@@ -1650,6 +1652,7 @@ int32_t MovePathManager::init() {
   }
   for (int32_t i = 0; i < MAX_PATH_REQUESTS; i++) {
     pool[i].pilot = nullptr;
+    pool[i].pilotBlock = 0;
     pool[i].selectionIndex = 0;
     pool[i].moveParams = 0;
     pool[i].prev = i > 0 ? &pool[i - 1] : nullptr;
@@ -1689,10 +1692,10 @@ void MovePathManager::remove(_PathQueueRec* rec) {
 // MCX.EXE 2.99.7.2601 @ 0x006bd1f0 ?remove@MovePathManager@@QAEPAU_PathQueueRec@@PAVMechWarrior@@@Z (MovePathManager::remove)
 // A pilot's waiting request taken out, or none.
 _PathQueueRec* MovePathManager::remove(MechWarrior* pilot) {
-  _PathQueueRec* rec = moveHooks.pilotPathRequest ? moveHooks.pilotPathRequest(pilot) : nullptr;
+  _PathQueueRec* rec = pilot->pathRequest;
   if (rec == nullptr) return nullptr;
   remove(rec);
-  if (moveHooks.setPilotPathRequest) moveHooks.setPilotPathRequest(pilot, nullptr);
+  pilot->pathRequest = nullptr;
   return rec;
 }
 
@@ -1713,6 +1716,7 @@ void MovePathManager::request(MechWarrior* pilot, int32_t selectionIndex, uint32
   rec->initPos = initPos;
   rec->priority = priority;
   rec->pilot = pilot;
+  rec->pilotBlock = blockAddress(pilot);
   rec->moveParams = moveParams;
   if (queueEnd == nullptr) {
     rec->prev = nullptr;
@@ -1741,7 +1745,7 @@ void MovePathManager::request(MechWarrior* pilot, int32_t selectionIndex, uint32
       queueFront = rec;
     }
   }
-  if (moveHooks.setPilotPathRequest) moveHooks.setPilotPathRequest(pilot, rec);
+  pilot->pathRequest = rec;
   NumPathsInQueue++;
   storeManager(this);
 }
@@ -1753,9 +1757,8 @@ void MovePathManager::calcPath() {
   if (rec == nullptr) return;
   remove(rec);
   MechWarrior* pilot = rec->pilot;
-  if (moveHooks.setPilotPathRequest) moveHooks.setPilotPathRequest(pilot, nullptr);
-  if (moveHooks.pilotHasVehicle && moveHooks.pilotHasVehicle(pilot) && moveHooks.calcMovePath)
-    moveHooks.calcMovePath(pilot, rec->selectionIndex, rec->moveParams, rec->initPos);
+  pilot->pathRequest = nullptr;
+  if (pilot->vehicle != nullptr) pilot->calcMovePath(rec->selectionIndex, rec->moveParams, rec->initPos);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bd350 ?update@MovePathManager@@QAEXXZ (MovePathManager::update)
@@ -1942,8 +1945,8 @@ bool countsAsMover(GameObject* m) {
   return m->objectClass != 4 && m != MovingObject && m != RamObject && m->isDisabled() == 0;
 }
 
-// The long-range map's area of a vertex, -1 for none. FIX (A): no long-range map, or a vertex outside its areas,
-// none (the original read address 0 or past the areas).
+}  // namespace
+
 int32_t areaAt(int32_t row, int32_t col) {
   const GlobalMap* g = GlobalMoveMap;
   if (g == nullptr) return -1;
@@ -1953,6 +1956,8 @@ int32_t areaAt(int32_t row, int32_t col) {
   if (g->areaMap == nullptr) return -1;
   return g->areaMap[i] < 0 ? -1 : g->areaMap[i];
 }
+
+namespace {
 
 // A door of the long-range map (0x3b bytes): its first vertex and cell, its length in cells, the area on one side
 // and which way it runs (1: down the rows, 2: along the columns).
@@ -2324,7 +2329,7 @@ void MoveMap::placeMovers(int32_t /*unused*/) {
       MoveMapNode* n = node(r, c);
       if (n->flags & 8) continue;
       MechWarrior* pilot = mech->getPilot();
-      MovePath* path = moveHooks.pilotMovePath ? moveHooks.pilotMovePath(pilot) : nullptr;
+      MovePath* path = movePathOf(pilot);
       if (path == nullptr || path->numSteps != 0) continue;
       n->flags |= 0x10;
       const bool bridge = isBridge(GameMap ? GameMap->cellAt(pos->row, pos->col).word1 & 0x7f : 0) != 0;

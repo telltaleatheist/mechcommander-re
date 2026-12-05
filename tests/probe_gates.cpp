@@ -3,7 +3,6 @@
 // test_terrobjs.py's world: probe_terrobj.cpp).
 #include <cstdint>
 #include <cstring>
-#include <map>
 
 #include "Appear/apprtype.h"
 #include "Camera/camera.h"
@@ -44,9 +43,6 @@ uint32_t appearanceBlock(const void* p) {
   return p != nullptr ? heapObjectAddress(AppearanceTypeList::appearanceHeap, p) : 0;
 }
 uint32_t systemBlock(const void* p) { return p != nullptr ? systemHeap->addressOf(p) : 0; }
-
-// Each unit's isJumping answer (the test's; 0 when not set).
-std::map<GameObject*, int32_t> jumping;
 
 }  // namespace
 
@@ -196,21 +192,6 @@ PROBE int32_t probe_gt_haze(GameObject* o) {
 
 // GameEvents' forceGatesClosed (0x007ab1e8).
 PROBE void probe_gt_force_closed(int32_t v) { events.forceGatesClosed = v; }
-
-// Mover::isJumping stood in for: each unit's answer as the test sets it (the original's side: a vtable slot reading
-// the same).
-PROBE void probe_gt_hooks() {
-  jumping.clear();
-  gateHooks.isJumping = [](GameObject* m) {
-    auto it = jumping.find(m);
-    return it != jumping.end() ? it->second : 0;
-  };
-}
-PROBE void probe_gt_unhook() {
-  gateHooks = GateHooks{};
-  jumping.clear();
-}
-PROBE void probe_gt_set_jumping(GameObject* o, int32_t v) { jumping[o] = v; }
 
 // The gate's name's text.
 PROBE const char* probe_gt_name(GameObject* o) {

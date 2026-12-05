@@ -7,10 +7,10 @@ is blown up, and the gate with it. The original's `gate.cpp` (`L:\mcx\Object\`, 
 MC1-92 to `src/Object/gate.cpp`. Gates are made by the object block manager from the map's block records
 (`docs/objects.md`, "The object blocks"); one saved as destroyed is made destroyed quietly (`destroyGate(1)`).
 
-**Stood in for until the movers are ported:** `Mover::isJumping` (`0x0065baa0`, the movers' vtable +0x344;
-Elemental's `0x0065caf0`), which the type's `handleCollision` asks of a unit in the gate, is `gateHooks.isJumping`
-(`gate.h`), unset: not jumping, which is Mover's own answer (MC1-87). The mech and elemental ports, whose units
-jump, replace it with the virtual call.
+**A unit's jumping** is its own virtual `isJumping` (the movers' vtable +0x344: `Mover::isJumping` `0x0065baa0`,
+`BattleMech`'s `0x0067e5f0`, `Elemental`'s `0x0065caf0`), called on the collider as a `Mover` (MC1-96). The mech
+and elemental ports' overrides take over by themselves when they land. Until then every unit answers Mover's 0.
+Only movers carry classes 2 to 4 in play; an object that isn't one is taken as not jumping (FIX (A), `docs/fixes.md`).
 
 ## The objects
 
@@ -93,7 +93,9 @@ type's DmgLevel (`popUpDrawOffsetOf`, `damageLevelOf` in `appear.cpp`).
 - `tests/differential/test_gates.py` (`diff_gates`, about 1.5 minutes): every gate packet (12) made twice, then 3000
   rounds against the original x86 on test_terrobjs.py's world: every function with the fields, the type's fields,
   the map tile and `forceGatesClosed` drawn at random; units (lights standing in as mechs, vehicles and elementals,
-  jumping or not) running into the gates; render passes. After each step: every gate's bytes in the original's
+  never jumping: the port asks only a mover) running into the gates; render passes. After each step: every gate's bytes in the original's
   layout, its appearance's, the fires', the map's cells, the draw list, what was listed; the heaps every 200 rounds.
 - `tests/test_gates_bounds.cpp` (`gates_off_the_map`, `gates_no_appearance`, `gates_no_sound`,
-  `gates_collidee_not_a_gate`): the FIX (A) cases, under the address sanitizer too.
+  `gates_collidee_not_a_gate`, `gates_unit_jumping`): the FIX (A) cases, under the address sanitizer too, and a
+  jumping mover (a `Mover` whose `isJumping` override answers 1) opening the gate without being its offender: the
+  virtual call checked (breaks: jumping read as 0, and `Mover::isJumping` called by name, both fail).

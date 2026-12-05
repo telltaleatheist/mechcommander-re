@@ -1,14 +1,17 @@
 """Mover's move goals, paths and path locks (MC1-88) against the original in Unicorn.
 
-On test_mover.py's worlds (the teams, the commander, the pilots, the groups and 1 to 8 movers), each world adds
-the real object map with the movers on it, the overlay weights, the pilots' paths (MovePaths in systemHeap, on
-both sides), their goals and orders, and the groups' movers; then each step calls one of the functions on both
-sides and compares the movers, the pilots, the heaps, the map's cells (the lock bits) and goalMap.
+On test_mover.py's worlds (the teams, the commander, the real pilots, the groups and 1 to 8 movers), each world
+adds the real object map with the movers on it, the overlay weights, steps at random in each pilot's own two paths
+(the MovePaths its init made, in systemHeap), the pilots' goals, orders, teams and last targets, and the groups'
+movers; then each step calls one of the functions on both sides and compares the movers, the pilots (the real
+getMovePath and onHomeTeam run on both sides, getMovePath moving on to the next path when one is done), the heaps,
+the map's cells (the lock bits) and goalMap.
 
 The arguments are kept where the original stays inside its memory: the cells it reads or locks on the map, a
 mover's own cell and its neighbors on it, the walks of calcOffsetMoveGoal (to as far past start as goal is from
 it) and calcMoveGoal's 13 by 13 tiles inside it; at most ten locked steps (pathLockList's room); a pilot whenever
-the original reads one. The port's guards past those are tests/test_mover_bounds.cpp's. docs/movers.md.
+the original reads one (the path locks and the path searches ask the pilot for its path, or its team). The port's
+guards past those are tests/test_mover_bounds.cpp's and tests/test_warrior_bounds.cpp's. docs/movers.md.
 """
 import ctypes
 import random
@@ -22,28 +25,29 @@ from objtypes import GameEnded  # noqa: E402
 from original import finish  # noqa: E402
 from terrain import GAME_MAP, Fail, bits, f32  # noqa: E402
 from test_gameobj import OBJECT_MAP, close  # noqa: E402
-from test_move import (CFLTCVT_INIT, MPWU, OM_ADD, OM_DELETE, OM_DESTROY, OM_INIT, OM_NEW, OM_REMOVE,  # noqa: E402
-                       PATH_DELETE, PATH_NEW, PATH_SIZE, SIGNATURES as MOVE_SIGNATURES, WEIGHT_INDEX, WEIGHT_TABLE,
-                       WUPM)
+from test_move import (CALC_MOVE_PATH, CFLTCVT_INIT, MPWU, NUM_PATHS, OM_ADD, OM_DELETE, OM_DESTROY,  # noqa: E402
+                       OM_INIT, OM_NEW, OM_REMOVE, PATH_MANAGER, PM_DELETE, PM_DESTROY, PM_INIT, PM_NEW, PM_REMOVE,
+                       SIGNATURES as MOVE_SIGNATURES, WEIGHT_INDEX, WEIGHT_TABLE, WUPM)
 from test_mover import Movers  # noqa: E402
 from test_movemap import (CELL_DISTANCE, CLEAR_BRIDGE, DEBUG_TYPE, DOOR_STATE, FINDING_ESCAPE,  # noqa: E402
                           GET_PATH_COST, GOAL_IS_DOOR, GLOBAL_MOVE_MAP, JUMP_ON_BLOCKED, MAX_HPRIME, MM_DELETE,
                           MM_DESTROY, MM_INIT, MM_NEW, MM_SIZE, MOVING, NODE, OPEN_LIST, PQ_DESTROY, RAM,
                           SIGNATURES as MM_SIGNATURES, args)
-from test_teams import COMPONENT_COUNT, COMPONENTS  # noqa: E402
+from test_teams import BUILD_ROSTER, COMPONENT_COUNT, COMPONENTS  # noqa: E402
+from sides import ALLIED_TEAM, CLAN_TEAM, IS_TEAM  # noqa: E402
+from warrior import PILOT_PATHS, PILOT_TEAM, SIZE as PILOT_SIZE  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 
 I32, U32, U64, F, P, S = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_float, ctypes.c_void_p, \
     ctypes.c_char_p
 PI32 = ctypes.POINTER(I32)
 SIGNATURES = {
-    'probe_mo_pilot_target': ([P, P], None), 'probe_mo_pilot_home': ([P, I32], None),
-    'probe_mo_pilot_path': ([P, P], None), 'probe_mo_pilot_clear': ([], None), 'probe_mo_path_hooks': ([], None),
+    'probe_mo_path_hooks': ([], None), 'probe_mm_goal': ([P, ctypes.POINTER(F), I32], None),
     'probe_mo_path_find_map': ([P], None), 'probe_mo_sector_dim': ([I32], None),
     'probe_mo_goal_map': ([PI32], None), 'probe_mo_set_goal_map': ([PI32], None),
     'probe_mo_simple_range': ([I32], None), 'probe_mo_group_movers': ([P, I32, ctypes.POINTER(P)], None),
     'probe_mo_debug_take': ([S, S, I32], I32), 'probe_mc_list': ([], P),
 }
-GET_MOVE_PATH, ON_HOME_TEAM, PAUSE_PATH = 0x006a3700, 0x006a2b50, 0x006a3520
 PATH_FIND_MAP, SIMPLE_RANGE = 0x007e36f0, 7  # (SimpleMovePathRange, 0x0079482c, as the exe holds it)
 MM_GLOBALS = (CLEAR_BRIDGE, JUMP_ON_BLOCKED, FINDING_ESCAPE, DEBUG_TYPE, GOAL_IS_DOOR, MAX_HPRIME)
 GOAL_MAP, GOAL_CELLS = 0x007de670, 39 * 39
@@ -53,8 +57,40 @@ PATH_SPEC = {
     0x21c: ('ir', 'i'), 0x220: ('ii', 'i'), 0x224: ('ir', 'i'), 0x22c: ('', None), 0x238: ('', 'i'),
     0x2c0: ('i', 'f'),
 }
+# The long-range map's calls (MC1-72's), stood in for on the original's side as the port's hooks
+# (tests/probe_warrior.cpp): GlobalMap::calcPath, getDoorWorldPos, and the vehicles' long-way step (vt 0x280).
+GM_CALC_PATH, GM_DOOR_POS, STEP_PATH = 0x006bfef0, 0x006bf830, 0x0068b110
+LONG_RANGE = 0x007dfe98  # LongRangeMovementEnabled[3]
+NUM_AREAS, AREA_SIZE, AREA_CLOSED, NUM_DOORS, DOOR_SIZE, DOOR_OPEN = 40, 0x29, 0x19, 64, 0x3b, 7
+STEP_SIZE = 0x30
+GROUP_TRAIL_MUL, GROUP_TRAIL_DIV = 0x007932fc, 0x00793300
+# The pilot's move orders (docs/pilots.md).
+(GOAL_TYPE, GOAL_OBJECT, GOAL_LOCATION, PATH_TYPE, ORIGINAL_GOALS, GLOBAL_PATH, NUM_STEPS, CUR_STEP, MOVE_STATE_GOAL,
+ WAIT_FOR_POINT, RUN) = (0xda4, 0xda8, 0xdb8, 0xe83, 0xe84, 0xea8, 0x1da8, 0x1da9, 0x1dbc, 0x1dcc, 0x1dd0)
+MM_GOAL = 0x48  # (a MoveMap's goal)
+PILOT_GOAL_FLOATS = tuple(range(0x970, 0x97c, 4)) + tuple(range(0xdb8, 0xdc8, 4)) + tuple(range(0xe84, 0xea8, 4))
+PILOT_VEHICLE, ORDER_ORIGIN, ORDER_CODE, ORDER_ATTACK_METHOD, ORDER_TARGET = 0x64, 0x960, 0x964, 0xa48, 0xa68
 CLASSES = (4, 8, 9)  # (2's and 3's slots reach the mechs' and vehicles' own, not ported here)
 MAX_LOCKS = 10
+# MechWarrior's functions (its core and movement) and TacticalOrder's ported subset.
+MW_LOBOTOMY, MW_GET_GROUP, MW_GET_POINT, MW_ON_HOME, MW_UNDER_HOME = 0x006a1810, 0x006a2b10, 0x006a2b30, 0x006a2b50, 0x006a2b70
+MW_SET_TEAM, MW_SET_VEHICLE, MW_VEHICLE_STATUS, MW_GET_VEHICLE = 0x006a2e00, 0x006a2e20, 0x006a3050, 0x006a36d0
+MW_IS_JUMPING, MW_CLEAR_MOVE, MW_SET_GOAL, MW_PAUSE, MW_RESUME = 0x006a36e0, 0x006a3380, 0x006a3410, 0x006a3520, 0x006a3540
+MW_RETHINK, MW_DISTANCE_LEFT, MW_GET_PATH, MW_SET_WAY_PATH = 0x006a3560, 0x006a3660, 0x006a3700, 0x006a38c0
+MW_ADD_WAY_POINT, MW_SET_GLOBAL_PATH, MW_REQUEST, MW_NEXT_WAY_POINT = 0x006a3940, 0x006a39a0, 0x006a3a00, 0x006a4ce0
+MW_VECTOR_OFFSET, MW_WITHDRAW, MW_BLOWN_BRIDGE = 0x006a55a0, 0x006a5840, 0x006a5b40
+MW_SPEED_TYPE, MW_SPEED_VELOCITY = 0x006a84f0, 0x006a8500
+TO_INIT, TO_INIT3, TO_GET_WAY_POINT, TO_SET_WAY_POINT = 0x006c54e0, 0x006c5510, 0x006c5650, 0x006c5690
+TO_IS_MOVE, TO_IS_WAY_PATH, TO_COPY, TO_DESTROY = 0x006c5780, 0x006c57a0, 0x00602ea0, 0x006c7a30
+MWM_INIT, MWM_DESTROY, MWM_SET, MWM_GET = 0x006ab610, 0x006ab560, 0x006ab660, 0x006ab680
+ORDERS = (0x46c, 0x5a4, 0x6dc, 0x814, 0x94c)  # tacOrder[3], lastTacOrder, curTacOrder
+INIT_WAY_PATH = 0x00793310
+MOVER_SPRITE_SPEED = 0x0065bae0  # (Mover::calcSpriteSpeed, these movers' slot 0x358)
+PILOT_CALLS = ('lobotomy', 'getters', 'setTeam', 'setVehicle', 'isJumping', 'clearMoveOrders', 'setMoveGoal',
+               'setMoveGoal', 'setMoveGoal', 'pause', 'resume', 'rethinkPath', 'rethinkPath', 'distanceLeft', 'getMovePath',
+               'setMoveWayPath', 'addMoveWayPoint', 'setMoveGlobalPath', 'requestMovePath', 'nextWayPoint',
+               'vectorOffset', 'withdraw', 'withdraw', 'withdraw', 'blownBridge', 'blownBridge', 'speedType', 'speedVelocity', 'order',
+               'order', 'order')
 
 
 def u(v):
@@ -71,17 +107,23 @@ class MoverPaths(Movers):
         self.spec = {**self.spec, **PATH_SPEC}
         # The original's float formatting (updateObject's assert text) set up, as the CRT's startup does.
         self.call(CFLTCVT_INIT)
-        # The pilots' functions the movers call: their paths, home team and pausePath (logged), by pilot.
-        self.pilot_paths, self.home = {}, {}
-        o.stub_function(GET_MOVE_PATH, lambda o: self.pilot_paths.get(o.ecx, 0), 0)
-        o.stub_function(ON_HOME_TEAM, lambda o: self.home.get(o.ecx, 0), 0)
-        o.stub_function(PAUSE_PATH, lambda o: self.log.append((40, o.ecx)), 0)
         # getPathCost (the long-range map's, an escape's goal cells): a table's answers, the areas logged.
         rng = random.Random(8801)
         self.costs, self.orig_cost_calls = [rng.choice((0, 0, -1, rng.randrange(1, 60))) for _ in range(64)], []
         o.stub_function(GET_PATH_COST, self.path_cost, 8)
         p.probe_mm_setup((I32 * 64)(*self.costs), 64)
         p.probe_mo_path_hooks()
+        # The long-range map's stand-ins: the test's answers, the same on both sides.
+        self.route, self.route_answer, self.door_point = b'', 0, (0.0, 0.0, 0.0)
+        self.step_answer, self.step_goal, self.step_cell = 0, (0.0, 0.0, 0.0), (0, 0)
+        o.stub_function(GM_CALC_PATH, self.gm_calc_path, 0xc)
+        o.stub_function(GM_DOOR_POS, self.gm_door_pos, 0x10)
+        o.stub_function(STEP_PATH, self.step_path, 0x30)
+        self.manager = 0
+        self.move_answers = {}
+        self.pilot_calls, self.bridge_answers, self.manager_runs = {}, {}, 0
+        self.rosters_world = None
+
         # The components' long ranges (weapon.range[3], +0x74), on both sides' lists (test_teams made them).
         rng = random.Random(8802)
         table, port = o.r32(COMPONENTS), p.probe_mc_list()
@@ -100,6 +142,23 @@ class MoverPaths(Movers):
         self.orig_cost_calls += [a, b]
         return u(self.costs[(u(a) * 7 + u(b) * 13) % len(self.costs)])
 
+    def gm_calc_path(self, o):
+        self.log.append((58, o.arg(0), o.arg(1)))
+        if self.route_answer > 0:
+            o.write(o.arg(2), self.route)
+        return u(self.route_answer)
+
+    def gm_door_pos(self, o):
+        self.log.append((59, o.arg(1), o.arg(2)))
+        o.write(o.arg(0), struct.pack('<3f', *self.door_point))
+        return o.arg(0)
+
+    def step_path(self, o):
+        self.log.append((60, o.ecx, o.arg(0), o.arg(4), o.arg(5), o.arg(11)))
+        o.write(o.arg(9), struct.pack('<3f', *self.step_goal))
+        o.write(o.arg(10), struct.pack('<2i', *self.step_cell))
+        return u(self.step_answer)
+
     # PathFindMap and the long-range map (main makes them once, as Scenario::init does).
     def make_move_map(self, rng):
         o, p = self.o, self.probe
@@ -112,6 +171,15 @@ class MoverPaths(Movers):
         o.u32(g + 8, H)
         o.u32(g + 0xc, W)
         o.u32(g + 0x2c, ga)
+        # its areas' and doors' records (the closed and open flags calcMovePath reads; set at each pilot_path step)
+        # (a record of zeros before the areas: the original reads area -1's there, closed 0, type 0; the port
+        # answers the same for no area)
+        self.area_table = o.alloc((NUM_AREAS + 1) * AREA_SIZE) + AREA_SIZE
+        self.door_table = o.alloc(NUM_DOORS * DOOR_SIZE)
+        o.write(self.area_table - AREA_SIZE, bytes((NUM_AREAS + 1) * AREA_SIZE))
+        o.write(self.door_table, bytes(NUM_DOORS * DOOR_SIZE))
+        o.u32(g + 0x34, self.area_table)
+        o.u32(g + 0x38, self.door_table)
         self.saved_gmm, self.gmm = o.r32(GLOBAL_MOVE_MAP), g
         o.u32(GLOBAL_MOVE_MAP, g)
         self.areas = ctypes.create_string_buffer(areas, len(areas))
@@ -132,6 +200,13 @@ class MoverPaths(Movers):
         self.seed_costs(rng)
         o.u32(PATH_FIND_MAP, self.mm)
         p.probe_mo_path_find_map(self.mm_port)
+        # The path manager (calcMovePath asks it again when a door shuts; clearMoveOrders takes a pilot's request
+        # out). It keeps its image in its block, compared with systemHeap.
+        a = self.call(PM_NEW, args=(0x2a3c,)) & 0xffffffff
+        self.call(PM_INIT, ecx=a)
+        self.check('the path manager\'s block', a, u(p.probe_mv_manager(0, None, 0, 0, 0.0, 0)))
+        o.u32(PATH_MANAGER, a)
+        self.manager = a
         self.compare_move_map('the MoveMap made')
 
     def seed_costs(self, rng):
@@ -161,6 +236,11 @@ class MoverPaths(Movers):
             self.call(PQ_DESTROY, ecx=ol)
             o.u32(OPEN_LIST, 0)
         p.probe_mm_drop_open_list()
+        self.call(PM_DESTROY, ecx=self.manager)
+        self.call(PM_DELETE, args=(self.manager,))
+        p.probe_mv_manager(6, None, 0, 0, 0.0, 0)
+        o.u32(PATH_MANAGER, 0)
+        self.manager = 0
         o.u32(PATH_FIND_MAP, 0)
         p.probe_mo_path_find_map(None)
         o.u32(GLOBAL_MOVE_MAP, self.saved_gmm)
@@ -296,13 +376,11 @@ class MoverPaths(Movers):
                 (0x1dc4, struct.pack('<f', f32(rng.choice((-1.0, -2.0, 0.0, 5.0))))),
                 (0xe83, bytes([rng.choice((0, 1, 1))])),
                 (0xe90, struct.pack('<3f', x, y, z))):
-            self.write_both(a + off, self.o2p[a] + off, data)
-        t = rng.choice(self.mine + [0, 0])
-        self.last_target[a] = t
-        self.probe.probe_mo_pilot_target(self.o2p[a], self.ports[t] if t else None)
-        home = rng.choice((0, 1))
-        self.home[a] = home
-        self.probe.probe_mo_pilot_home(self.o2p[a], home)
+            self.pilot_write(a, off, data)
+        self.set_last_target(a, rng.choice(self.mine + [0, 0]))
+        # its team: the home team's (onHomeTeam), another or none
+        t = rng.choice((self.teams[0], self.teams[1], self.teams[2], 0))
+        self.pilot_write_pointer(a, PILOT_TEAM, t, self.o2p[t] if t else None)
 
     def make_object_map(self, rng, w):
         o, p = self.o, self.probe
@@ -325,20 +403,17 @@ class MoverPaths(Movers):
             self.zero_slack(self.sys_orig, rec, 0x24)
 
     def make_paths(self, rng, w):
-        o, p = self.o, self.probe
-        self.paths, self.pilot_paths = [], {}
+        """The pilots' own two paths (init made them; the original can't go without: getMovePath asserts, then
+        reads through null), their steps at random."""
+        self.paths = []
+        k = self.pilot_ptrs.index(PILOT_PATHS)
         for pilot in self.pilots:
-            if rng.random() < 0.25:
-                p.probe_mo_pilot_path(self.o2p[pilot], None)
-                continue
-            a = self.call(PATH_NEW, args=(PATH_SIZE,)) & 0xffffffff
-            c = p.probe_mv_path_new()
-            self.check(f'{w}: a path\'s block', a, p.probe_mv_address(c))
-            self.zero_slack(self.sys_orig, a, PATH_SIZE)
-            self.paths.append((a, c))
-            self.write_path(rng, a, c)
-            self.pilot_paths[pilot] = a
-            p.probe_mo_pilot_path(self.o2p[pilot], c)
+            _, ptrs = self.pilot_image(pilot)
+            for j in range(2):
+                a, c = self.o.r32(pilot + PILOT_PATHS + 4 * j), ptrs[k + j]
+                self.check(f'{w}: a pilot\'s path', a, self.probe.probe_mv_address(c))
+                self.paths.append((a, c))
+                self.write_path(rng, a, c)
 
     def write_path(self, rng, a, c):
         """A path of steps cell to cell on the map (a walk from a random cell), its current step among them."""
@@ -381,13 +456,13 @@ class MoverPaths(Movers):
             p.probe_mo_group_movers(self.o2p[g], 0, (P * 1)())
         for m in self.mine:
             self.mover_set(m, ptrs=[(0x188, 0, 0)])
-        for a, c in self.paths:
-            self.call(PATH_DELETE, args=(a,))
-            p.probe_mv_path_delete(c)
-        self.paths, self.pilot_paths, self.home = [], {}, {}
-        for a in self.pilots:
-            self.last_target.pop(a, None)
-        p.probe_mo_pilot_clear()
+        for pilot in self.pilots:
+            self.set_last_target(pilot, 0)
+            # (its request out of the queue: destroy leaves it there, naming the freed pilot)
+            a = self.call(PM_REMOVE, ecx=self.manager, args=(pilot,)) & 0xffffffff
+            self.check(f'{w}: a pilot\'s request taken out', a,
+                       u(p.probe_mv_manager(2, self.o2p[pilot], 0, 0, 0.0, 0)))
+        self.paths = []
         self.compare_everything(f'{w}: paths let go')
 
     def unpair(self, orig):
@@ -433,6 +508,9 @@ class MoverPaths(Movers):
             raise Fail(f'{what}: goalMap[{k // 39}][{k % 39}]: original {a[k]}, port {out[k]}')
         self.compare_fatals(what)
         self.compare_move_map(what)
+        out = (I32 * 4)()
+        p.probe_mv_globals(out)
+        self.check(f'{what}: NumPathsInQueue', s32(o.r32(NUM_PATHS)), out[1])
 
     def compare_move_map(self, what):
         """getPathCost's calls, the pathfinder's globals and tables (the MoveMap and its nodes are in systemHeap,
@@ -458,7 +536,8 @@ class MoverPaths(Movers):
         try:
             eax = o.call(func, ecx=m, stack_args=tuple(u(x) for x in stack))
         except Exception as e:
-            raise Fail(f'{what}: slot {slot:#x}: the original stopped: {e}') from e
+            eip = o.uc.reg_read(UC_X86_REG_EIP)
+            raise Fail(f'{what}: slot {slot:#x}: the original stopped at {eip:#x}: {e}') from e
         out = (U64 * 16)()
         if not self.slot_call(self.ports[m], slot, (U64 * 16)(*[x & 0xffffffffffffffff for x in words]), out):
             raise Fail(f'{what}: the probe has no slot {slot:#x}')
@@ -560,6 +639,568 @@ class MoverPaths(Movers):
         self.check(f'{what}: the goal cell', list(struct.unpack('<2i', o.read(at, 8))),
                    [s32(out[first] & 0xffffffff), s32(out[first + 1] & 0xffffffff)])
 
+    def pilot_path(self, rng, m, pilot, what):
+        """MechWarrior::calcMovePath for m's pilot, set to drive m: its goal (none, a place near or far, a mover by
+        part id, an id no mover has), a fresh path or the next step of a long route, an escape; the long-range
+        map's answers (its areas closed, its doors open, the routes and the steps' paths) the same on both sides.
+        What it calls is kept inside the original's memory: m 13 tiles in (calcMoveGoal's walks; 20 for a goal 8 to
+        12 tiles off), its own cell and a rammed mover's on the map, an escape's goal in m's window and its path
+        the first, a route's last step (the vehicle's own long path) in one sector, never a route of one step (that
+        path's goal is calcMoveGoal's pick, anywhere)."""
+        o, p = self.o, self.probe
+        H, W = self.height, self.width
+        R, C = self.mover_cell(m)
+        if not self.record_inside(m, 1) or not self.inside(R, C, 13):
+            return False
+        if o.r32(o.r32(m) + 0x280) != STEP_PATH:
+            raise Fail(f'{what}: the mover\'s slot 0x280 is {o.r32(o.r32(m) + 0x280):#x}')
+        far_ok = self.inside(R, C, 20)
+        # The pilot drives m, on a team (the original reads its id), m's last good place where it stands.
+        self.pilot_write_pointer(pilot, PILOT_VEHICLE, m, self.ports[m])
+        self.mover_set(m, fields=[(0x7b0, o.read(m + 0x18, 12))])
+        t = rng.choice(self.teams)
+        self.pilot_write_pointer(pilot, PILOT_TEAM, t, self.o2p[t])
+        lr = [rng.choice((0, 1, 1)) for _ in range(3)]
+        o.write(LONG_RANGE, struct.pack('<3i', *lr))
+        p.probe_mw_long_range((I32 * 3)(*lr))
+        closed = [int(rng.random() < 0.15) for _ in range(NUM_AREAS)]
+        opened = [int(rng.random() < 0.8) for _ in range(NUM_DOORS)]
+        for i, v in enumerate(closed):
+            o.u32(self.area_table + i * AREA_SIZE + AREA_CLOSED, v)
+        for i, v in enumerate(opened):
+            o.u32(self.door_table + i * DOOR_SIZE + DOOR_OPEN, v)
+        p.probe_mw_areas((I32 * NUM_AREAS)(*closed), (I32 * NUM_AREAS)(), NUM_AREAS)
+        p.probe_mw_doors((I32 * NUM_DOORS)(*opened), NUM_DOORS)
+        # Its order: rams (the target's cells locked out too: a piloted mover on the map) or not; its origin.
+        ram = rng.choice([x for x in self.mine if o.r32(x + 0x124) and self.record_inside(x, 1)] + [0, 0])
+        self.pilot_write(pilot, ORDER_ATTACK_METHOD, struct.pack('<i', rng.choice((2, 2, 0, 1))))
+        self.pilot_write(pilot, ORDER_ORIGIN, struct.pack('<i', rng.choice((0, 0, 1))))
+        self.pilot_write_pointer(pilot, ORDER_TARGET, ram, self.ports[ram] if ram else None)
+        self.mover_set(m, fields=[(0x1d8, struct.pack('<i', rng.choice((-1, 0, 3))))])
+        mode = rng.choice(('fresh', 'fresh', 'fresh', 'fresh', 'next', 'next', 'escape', 'none', 'nowhere'))
+        params = 0
+        for bit in (1, 8, 0x20, 0x40, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000):
+            if rng.random() < 0.15:
+                params |= bit
+        # The goal.
+        goal_type, goal_object = 0, 0
+        # (0x200 with no object goes to the first original goal: near too)
+        self.pilot_write(pilot, ORIGINAL_GOALS,
+                         struct.pack('<3f', *self.point_near(rng, R, C, 21 if mode == 'escape' else 15)))
+        if mode == 'escape':
+            goal = self.point_near(rng, R, C, rng.choice((0, 3, 21)))
+        elif not far_ok or rng.random() < 0.5:
+            goal = self.point_near(rng, R, C, rng.choice((0, 3, 15)))
+        else:
+            dr, dc = rng.randrange(24, 37) * rng.choice((-1, 1)), rng.randrange(-36, 37)
+            if rng.random() < 0.5:
+                dr, dc = dc, dr
+            goal = self.point_near(rng, R + dr, C + dc, 0)
+        if mode == 'nowhere':
+            goal = (f32(-999999.0),) * 3
+        if mode == 'none':
+            goal_type = -1
+        elif mode != 'escape' and rng.random() < 0.35:
+            # a mover by its part id (its tile cleared; scoring reads its pilot): the goal its place with 0x200
+            near = [x for x in self.mine if x != m and o.r32(x + 0x124) and self.record_inside(x, 1)
+                    and abs(self.mover_cell(x)[0] - R) <= 15 and abs(self.mover_cell(x)[1] - C) <= 15]
+            if near and rng.random() < 0.9:
+                tgt = rng.choice(near)
+                free = [i for i in range(0x200, 0x1000) if i not in self.ids]
+                goal_type = rng.choice(free)
+                self.ids.add(goal_type)
+                self.vcall(tgt, 0x3c, [goal_type], what)
+                if rng.random() < 0.5:
+                    goal_object = tgt
+            else:
+                goal_type = rng.randrange(1, 0x200)  # (no such mover: -2)
+        self.pilot_write(pilot, GOAL_TYPE, struct.pack('<i', goal_type))
+        self.pilot_write_pointer(pilot, GOAL_OBJECT, goal_object, self.ports[goal_object] if goal_object else None)
+        self.pilot_write(pilot, GOAL_LOCATION, struct.pack('<3f', *goal))
+        # The path: a fresh one, or the next step of a long route.
+        path0 = o.r32(pilot + PILOT_PATHS)
+        if mode == 'escape':
+            params |= 0x2000
+            if not params & 0x300 and o.r32(path0 + 0x1c):
+                params |= 0x100  # (an escape goes in the first path: the original asserts)
+            self.pilot_write(pilot, PATH_TYPE, b'\0')
+        elif mode == 'next':
+            params &= ~0x300
+            n = rng.randrange(2, 8)
+            cur = rng.randrange(0, n)  # (one on: 1 to n)
+            steps = self.route_steps(rng, n)
+            self.pilot_write(pilot, GLOBAL_PATH, steps)
+            self.pilot_write(pilot, PATH_TYPE, b'\2')
+            self.pilot_write(pilot, NUM_STEPS, bytes([n, cur]))
+            if cur + 1 == n - 1:
+                # the last: the vehicle's own path from the door to the goal, both in one sector
+                d = self.sector
+                ul_r, ul_c = rng.randrange(H // d) * d, rng.randrange(W // d) * d
+                self.door_point = self.point_near(rng, ul_r * 3 + rng.randrange(d * 3), ul_c * 3 + rng.randrange(d * 3), 0)
+                last = self.point_near(rng, ul_r * 3 + rng.randrange(d * 3), ul_c * 3 + rng.randrange(d * 3), 0)
+                self.pilot_write(pilot, ORIGINAL_GOALS + 12, struct.pack('<3f', *last))
+            else:
+                self.door_point = self.point_near(rng, R, C, 21)
+        else:
+            self.pilot_write(pilot, PATH_TYPE, bytes([rng.choice((0, 0, 0, 0, 1))]))
+        self.pilot_write(pilot, MOVE_STATE_GOAL, struct.pack('<i', rng.randrange(0, 7)))
+        self.pilot_write(pilot, WAIT_FOR_POINT, struct.pack('<f', f32(rng.choice((-1.0, -1.0, 0.0, 3.0)))))
+        # The long-range map's answers: a route (never of one step), and each step's path.
+        self.route_answer = rng.choice((-1, 0, 0, 2, 3, 4, 5))
+        self.route = self.route_steps(rng, max(self.route_answer, 0))
+        p.probe_mw_route(self.route, len(self.route) // 0x30, self.route_answer)
+        if mode != 'next':
+            self.door_point = self.point_near(rng, R, C, 21)
+        p.probe_mw_door_point(*self.door_point)
+        self.step_answer = rng.choice((-999, 0, -3, 1, rng.randrange(1, 60)))
+        self.step_goal = self.point_near(rng, R, C, 21)
+        self.step_cell = (rng.randrange(-5, 50), rng.randrange(-5, 50))
+        p.probe_mw_step_path(self.step_answer, *self.step_goal, *self.step_cell)
+        sel = rng.choice((0, 0, -1, 1, 3, 7, 12, 30))
+        init = rng.randrange(-1, 3)
+        self.set_globals(0, [rng.randrange(2), rng.choice((0, 0, 1)), 0, rng.randrange(-3, 40), 0,
+                             rng.choice((1000, 500, rng.randrange(-5, 3000)))])
+        self.asserts.clear()
+        try:
+            a = self.call(CALC_MOVE_PATH, ecx=pilot, args=(u(sel), params, u(init)))
+        except GameEnded as e:
+            raise Fail(f'{what}: calcMovePath({sel}, {params:#x}, {init}) ended the original\'s game: {e}') from e
+        except Exception as e:
+            eip = o.uc.reg_read(UC_X86_REG_EIP)
+            raise Fail(f'{what}: calcMovePath({sel}, {params:#x}, {init}): the original stopped at {eip:#x}: '
+                       f'{e}') from e
+        if self.asserts:
+            raise Fail(f'{what}: calcMovePath({sel}, {params:#x}, {init}): the original asserted {self.asserts}')
+        out = (U64 * 4)()
+        p.probe_mw_call(self.o2p[pilot], 23, (U64 * 8)(u(sel), params, u(init)), out)
+        self.check(f'{what}: calcMovePath({sel}, {params:#x}, {init}) ({mode})', s32(a), s32(out[0]))
+        self.sync_goals(pilot, what)
+        key = (mode, s32(a))
+        self.move_answers[key] = self.move_answers.get(key, 0) + 1
+        return True
+
+    def mw(self, pilot, fn, a=()):
+        """The port's pilot function fn (probe_mw_call) with a's words: its out words."""
+        out = (U64 * 4)()
+        self.probe.probe_mw_call(self.o2p[pilot], fn, (U64 * 8)(*[x & 0xffffffffffffffff for x in a]), out)
+        return out
+
+    def port_vector(self, out, first=1):
+        return tuple(struct.unpack('<f', struct.pack('<I', out[first + k] & 0xffffffff))[0] for k in range(3))
+
+    def pilot_call(self, rng, m, pilot, what):
+        """One of the pilot's other functions (its core, its movement, its tactical orders), on both sides, m its
+        vehicle: the answers compared here, the pilot and the heap by the step's compare_everything. What each
+        reads is kept inside the original's memory (the FIX (A) cases are test_warrior_bounds')."""
+        o, p = self.o, self.probe
+        H, W = self.height, self.width
+        c = self.o2p[pilot]
+        self.pilot_write_pointer(pilot, PILOT_VEHICLE, m, self.ports[m])
+        fn = rng.choice(PILOT_CALLS)
+        w = f'{what}: {fn}'
+        path0 = o.r32(pilot + PILOT_PATHS)
+        if fn == 'lobotomy':
+            if o.r32(pilot + 0x388):
+                return  # (a brain: part 3's)
+            self.pilot_write(pilot, 0x38c, rng.randbytes(0x44))
+            self.call(MW_LOBOTOMY, ecx=pilot)
+            self.mw(pilot, 0)
+        elif fn == 'getters':
+            if rng.random() < 0.3:
+                self.pilot_write_pointer(pilot, PILOT_VEHICLE, 0, None)  # (no vehicle: each answers none)
+            for addr, k, ptr in ((MW_GET_GROUP, 4, True), (MW_GET_POINT, 5, True), (MW_ON_HOME, 6, False),
+                                 (MW_UNDER_HOME, 7, False), (MW_VEHICLE_STATUS, 10, False),
+                                 (MW_GET_VEHICLE, 29, True)):
+                a = self.call(addr, ecx=pilot) & 0xffffffff
+                out = self.mw(pilot, k)
+                self.check(f'{w} {addr:#x}', a, self.pilot_pointer(out[0]) if ptr else out[0] & 0xffffffff)
+            self.pilot_write_pointer(pilot, PILOT_VEHICLE, m, self.ports[m])
+        elif fn == 'setTeam':
+            t = rng.choice(self.teams)  # (never none: test_warrior_bounds')
+            self.call(MW_SET_TEAM, ecx=pilot, args=(t,))
+            self.mw(pilot, 8, (self.o2p[t],))
+        elif fn == 'setVehicle':
+            # (another of the movers, then back to m: the rest of the world's steps go on with m's)
+            x = rng.choice(self.mine)
+            if s32(o.r32(x + 4)) not in (2, 3, 4, 8):
+                return  # (not a mover: Fatal, the bounds test's)
+            self.pilot_write_pointer(pilot, PILOT_VEHICLE, 0, None)
+            self.call(MW_SET_VEHICLE, ecx=pilot, args=(x,))
+            self.mw(pilot, 9, (self.ports[x],))
+            self.compare_pilot(pilot, w)
+            self.pilot_write_pointer(pilot, PILOT_VEHICLE, m, self.ports[m])
+        elif fn == 'isJumping':
+            at = o.alloc(12) if rng.random() < 0.5 else 0
+            init = tuple(f32(rng.uniform(-50, 50)) for _ in range(3))
+            if at:
+                o.write(at, struct.pack('<3f', *init))
+            a = self.call(MW_IS_JUMPING, ecx=pilot, args=(at,))
+            out = self.mw(pilot, 11, [bits(v) for v in init] + [1 if at else 0])
+            self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+            if at:
+                self.compare_vector(f'{w}: the jump goal', at, out, 1)
+        elif fn == 'clearMoveOrders':
+            self.call(MW_CLEAR_MOVE, ecx=pilot)
+            self.mw(pilot, 12)
+        elif fn == 'setMoveGoal':
+            R, C = self.mover_cell(m)
+            reach = rng.choice((0, 3, 12))
+            if not self.inside(R, C, reach + 1):
+                return
+            x, y, z = self.point_near(rng, R, C, reach)
+            if rng.random() < 0.4:
+                z = f32(rng.choice((-11.0, -500.0, -10.0, -10.25, -10.25)))  # (under -10: put on the ground)
+            kind = rng.random()
+            obj = 0
+            if kind < 0.25:
+                gtype = -1
+            elif kind < 0.55:
+                gtype = 0
+            else:
+                gtype = rng.choice(sorted(self.ids) + [rng.randrange(1, 0x200)]) if self.ids else 0x1ff
+                if rng.random() < 0.3:
+                    obj = rng.choice(self.mine)
+            loc = o.alloc(12) if gtype != -1 or rng.random() < 0.5 else 0
+            if loc:
+                o.write(loc, struct.pack('<3f', x, y, z))
+            a = self.call(MW_SET_GOAL, ecx=pilot, args=(u(gtype), loc, obj))
+            out = self.mw(pilot, 13, (u(gtype), bits(x), bits(y), bits(z), self.ports[obj] if obj else 0,
+                                      1 if loc else 0))
+            self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+        elif fn in ('pause', 'resume'):
+            self.call(MW_PAUSE if fn == 'pause' else MW_RESUME, ecx=pilot)
+            self.mw(pilot, 14 if fn == 'pause' else 15)
+        elif fn == 'rethinkPath':
+            # its route (a short path, a long route, none), its order and selection, a queued order or none
+            ptype = rng.choice((0, 1, 1, 2, 2))
+            self.pilot_write(pilot, PATH_TYPE, bytes([ptype]))
+            if ptype == 2:
+                n = rng.randrange(1, 6)
+                self.pilot_write(pilot, NUM_STEPS, bytes([n, rng.randrange(n)]))
+                if path0:
+                    gs = rng.choice((n - 1, rng.randrange(-1, n + 1)))
+                    self.write_both(path0 + 0x160c, dict(self.paths)[path0] + 0x160c, struct.pack('<i', gs))
+            self.pilot_write(pilot, ORDER_CODE, struct.pack('<i', rng.choice((2, 2, 3, 4, 0, 0x13))))
+            self.pilot_write(pilot, 0xa70, struct.pack('<i', rng.randrange(-1, 4)))
+            self.queue_order(rng, pilot)
+            if not path0:
+                return
+            self.call(MW_RETHINK, ecx=pilot, args=(rng.randrange(4),))
+            self.mw(pilot, 16, (0,))
+        elif fn == 'distanceLeft':
+            if not path0:
+                return
+            if rng.random() < 0.6:
+                # (a path with steps on a long route, its step on the route or a step past it)
+                host = dict(self.paths)[path0]
+                if s32(o.r32(path0 + 0x1c)) <= 0:
+                    self.write_path(rng, path0, host)
+                n = rng.randrange(1, 8)
+                self.pilot_write(pilot, GLOBAL_PATH, self.route_steps(rng, n))
+                self.pilot_write(pilot, PATH_TYPE, b'\2')
+                self.pilot_write(pilot, NUM_STEPS, bytes([n, rng.randrange(n)]))
+                gs = rng.choice((rng.randrange(n), rng.randrange(n), -1, n))
+                self.write_both(path0 + 0x160c, host + 0x160c, struct.pack('<i', gs))
+            if o.read(pilot + PATH_TYPE, 1)[0] == 2 and not 0 <= s32(o.r32(path0 + 0x160c)) < 0x50:
+                return  # (a step outside the route: the bounds test's)
+            self.call(MW_DISTANCE_LEFT, ecx=pilot)
+            a = float(o.st0())
+            out = self.mw(pilot, 17)
+            c_ = struct.unpack('<f', struct.pack('<I', out[0] & 0xffffffff))[0]
+            if not close(a, c_, 1e-4):
+                raise Fail(f'{w}: original {a!r}, port {c_!r}')
+        elif fn == 'getMovePath':
+            a = self.call(MW_GET_PATH, ecx=pilot) & 0xffffffff
+            out = self.mw(pilot, 18)
+            self.check(w, a, self.pilot_pointer(out[0]))
+        elif fn == 'setMoveWayPath':
+            self.set_init_way_path(rng.choice((0, 1, 1)))
+            patrol = rng.choice((0, 1, 5))
+            if rng.random() < 0.2:
+                self.call(MW_SET_WAY_PATH, ecx=pilot, args=(0, patrol))
+                self.mw(pilot, 19, (0, patrol))
+            else:
+                n = rng.randrange(0, 16)
+                R, C = self.mover_cell(m)
+                pts = b''.join(struct.pack('<3f', *self.point_near(rng, R, C, 30)) for _ in range(n))
+                data = struct.pack('<2i', n, rng.randrange(-5, 5)) + pts + bytes(0xbc - 8 - len(pts))
+                a = o.alloc(0xbc)
+                o.write(a, data)
+                buf = ctypes.create_string_buffer(data, 0xbc)
+                self.call(MW_SET_WAY_PATH, ecx=pilot, args=(a, patrol))
+                self.mw(pilot, 19, (ctypes.addressof(buf), patrol))
+        elif fn == 'addMoveWayPoint':
+            if s32(o.read(pilot + 0xe80, 1)[0] | 0) >= 15 or o.read(pilot + 0xe80, 1)[0] >= 0x80:
+                return  # (a 16th: the bounds test's)
+            R, C = self.mover_cell(m)
+            v = self.point_near(rng, R, C, 30)
+            patrol = rng.choice((0, 1, 3))
+            self.call(MW_ADD_WAY_POINT, ecx=pilot, args=tuple(bits(x) for x in v) + (patrol,))
+            self.mw(pilot, 20, [bits(x) for x in v] + [patrol])
+        elif fn == 'setMoveGlobalPath':
+            n = rng.choice((0, 1, 2, 5, rng.randrange(0, 0x51)))
+            data = self.route_steps(rng, n)
+            a = o.alloc(max(len(data), 4)) if n or rng.random() < 0.5 else 0
+            if a:
+                o.write(a, data)
+            buf = ctypes.create_string_buffer(data, max(len(data), 1))
+            self.call(MW_SET_GLOBAL_PATH, ecx=pilot, args=(a, n))
+            self.mw(pilot, 21, (ctypes.addressof(buf) if a else 0, n))
+        elif fn == 'requestMovePath':
+            args_ = (u(rng.randrange(-1, 4)), rng.choice((0, 0x281, 0x101, 0x2000)), u(rng.randrange(-1, 3)))
+            self.call(MW_REQUEST, ecx=pilot, args=args_)
+            self.mw(pilot, 22, args_)
+        elif fn == 'nextWayPoint':
+            self.queue_order(rng, pilot)
+            at = o.alloc(12)
+            init = tuple(f32(rng.uniform(-50, 50)) for _ in range(3))
+            o.write(at, struct.pack('<3f', *init))
+            a = self.call(MW_NEXT_WAY_POINT, ecx=pilot, args=(at, rng.randrange(3)))
+            out = self.mw(pilot, 24, [bits(v) for v in init] + [0])
+            self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+            self.compare_vector(f'{w}: the way point', at, out, 1)
+        elif fn == 'vectorOffset':
+            # (the walk stays between the two points and a step past: both well on the map)
+            R, C = rng.randrange(12 * 3, (H - 12) * 3), rng.randrange(12 * 3, (W - 12) * 3)
+            frm = self.point_near(rng, R, C, 0)
+            to = frm if rng.random() < 0.1 else self.point_near(rng, R, C, rng.choice((1, 3, 8)))
+            rev = rng.choice((0, 1, 2))
+            at = o.alloc(12)
+            self.call(MW_VECTOR_OFFSET, args=(at,) + tuple(bits(v) for v in frm + to) + (rev,))
+            fo, to_, out = (F * 3)(*frm), (F * 3)(*to), (F * 3)()
+            p.probe_mw_vector_offset(fo, to_, rev, out)
+            a = struct.unpack('<3f', o.read(at, 12))
+            if not all(close(x, y, 1e-4) for x, y in zip(a, out)):
+                raise Fail(f'{w} {frm} {to} {rev}: original {a}, port {tuple(out)}')
+        elif fn == 'withdraw':
+            t = o.r32(pilot + PILOT_TEAM)
+            if not t or not self.record_inside(m, 1):
+                return
+            if self.rosters_world != self.world_no:
+                self.build_rosters(rng, w)
+            # (most of the time some of the other side's units brought near, so there is something to run from)
+            enemy = o.r32(CLAN_TEAM) if t in (o.r32(IS_TEAM), o.r32(ALLIED_TEAM)) else o.r32(IS_TEAM)
+            n = s32(o.r32(enemy + 0xc)) if enemy else 0
+            ids = struct.unpack(f'<{n}i', o.read(o.r32(enemy + 0x10), 4 * n)) if n > 0 else ()
+            near = [x for x in self.mine if x != m and s32(o.r32(x + 0xc)) in ids]
+            R, C = self.mover_cell(m)
+            if near and rng.random() < 0.8 and self.inside(R, C, 13):
+                for x in rng.sample(near, rng.randint(1, len(near))):
+                    self.vcall(x, 0x74, [self.point_near(rng, R, C, rng.choice((1, 4, 12)))], f'{w}: setPosition')
+            rng_ = f32(rng.choice((0.0, 50.0, 300.0, rng.uniform(0, 1500), rng.uniform(1500, 9000))))
+            at = o.alloc(12)
+            self.call(MW_WITHDRAW, ecx=pilot, args=(at, bits(rng_)))
+            out = self.mw(pilot, 25, (bits(rng_),))
+            self.compare_vector(f'{w} {rng_}', at, out, 1)
+        elif fn == 'blownBridge':
+            if not path0 or not o.r32(m + 0x3c) or not self.record_inside(m, 1):
+                return  # (its place on the map: getObjPosition)
+            closed = [int(rng.random() < 0.3) for _ in range(NUM_AREAS)]
+            types = [rng.choice((0, 1, 1, 2, 2, 3)) for _ in range(NUM_AREAS)]
+            for i in range(NUM_AREAS):
+                o.u32(self.area_table + i * AREA_SIZE + AREA_CLOSED, closed[i])
+                o.u32(self.area_table + i * AREA_SIZE + 8, types[i])
+            p.probe_mw_areas((I32 * NUM_AREAS)(*closed), (I32 * NUM_AREAS)(*types), NUM_AREAS)
+            if rng.random() < 0.5:
+                n = rng.randrange(1, 8)
+                self.pilot_write(pilot, GLOBAL_PATH, self.route_steps(rng, n))
+                self.pilot_write(pilot, PATH_TYPE, b'\2')
+                self.pilot_write(pilot, NUM_STEPS, bytes([n, rng.randrange(n + 1)]))
+            a = self.call(MW_BLOWN_BRIDGE, ecx=pilot)
+            out = self.mw(pilot, 26)
+            self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+            self.bridge_answers[s32(a & 0xffffffff)] = self.bridge_answers.get(s32(a & 0xffffffff), 0) + 1
+        elif fn == 'speedType':
+            v = rng.randrange(-1, 6)
+            self.call(MW_SPEED_TYPE, ecx=pilot, args=(u(v),))
+            self.mw(pilot, 27, (u(v),))
+        elif fn == 'speedVelocity':
+            if o.r32(o.r32(m) + 0x358) != MOVER_SPRITE_SPEED:
+                raise Fail(f'{w}: the mover\'s slot 0x358 is {o.r32(o.r32(m) + 0x358):#x}')
+            v = f32(rng.choice((0.0, 1.5, 20.0, rng.uniform(-10, 200))))
+            self.call(MW_SPEED_VELOCITY, ecx=pilot, args=(bits(v),))
+            self.mw(pilot, 28, (bits(v),))
+        elif fn == 'order':
+            self.order_call(rng, pilot, w)
+        self.sync_goals(pilot, w)
+        self.pilot_calls[fn] = self.pilot_calls.get(fn, 0) + 1
+
+    def queue_order(self, rng, pilot):
+        """The pilot's queued order, as peekQueuedTacOrder (part 2's) answers on both sides: none (1), or one (0)
+        with its code (2 a move) and first way point."""
+        answer = rng.choice((0, 0, 1))
+        point = tuple(f32(rng.uniform(-3000, 3000)) for _ in range(3))
+        self.set_queued(pilot, answer, rng.choice((2, 2, 3, 0)), point)
+
+    def set_init_way_path(self, v):
+        o, p = self.o, self.probe
+        o.u32(INIT_WAY_PATH, v)
+        g = (I32 * 8)()
+        p.probe_mw_globals(g)
+        g[7] = v
+        p.probe_mw_set_globals(g)
+
+    def order_call(self, rng, pilot, what):
+        """A tactical order's function (k: tacOrder 0 to 2, lastTacOrder, curTacOrder), the ported subset."""
+        o = self.o
+        k = rng.randrange(5)
+        t = pilot + ORDERS[k]
+        fn = rng.randrange(8)
+        w = f'{what} order {k} fn {fn}'
+        out = (U64 * 4)()
+        a = [0] * 8
+        if fn == 0:
+            self.call(TO_INIT, ecx=t)
+        elif fn == 1:
+            a[:3] = [rng.randrange(0, 3), rng.choice((0, 2, 3, 0x13, rng.randrange(0x20))), rng.randrange(-1, 2)]
+            self.call(TO_INIT3, ecx=t, args=tuple(u(x) for x in a[:3]))
+        elif fn == 2:
+            a[0] = rng.choice((rng.randrange(15), 14))  # (outside the 15: FIX (A), tests/test_warrior_bounds.cpp)
+            if 0 <= a[0] < 15 and rng.random() < 0.5:
+                v = tuple(f32(rng.uniform(-3000, 3000)) for _ in range(3))
+                self.pilot_write(pilot, ORDERS[k] + 0x24 + 12 * a[0], struct.pack('<3f', *v))
+            at = o.alloc(12)
+            self.call(TO_GET_WAY_POINT, ecx=t, args=(at, a[0]))
+        elif fn == 3:
+            v = tuple(f32(rng.uniform(-3000, 3000)) for _ in range(3))
+            a[:4] = [rng.randrange(15)] + [bits(x) for x in v]
+            self.call(TO_SET_WAY_POINT, ecx=t, args=tuple(a[:4]))
+        elif fn in (4, 5):
+            if rng.random() < 0.5:
+                self.pilot_write(pilot, ORDERS[k] + 0x18, struct.pack('<i', rng.choice((1, 2, 3, 4, 5, 6, 7, 8, 0x13))))
+            r = self.call(TO_IS_MOVE if fn == 4 else TO_IS_WAY_PATH, ecx=t)
+        elif fn == 6:
+            a[0] = rng.randrange(5)
+            self.call(TO_COPY, ecx=pilot + ORDERS[a[0]], args=(t,))
+        else:
+            self.call(TO_DESTROY, ecx=t)
+        self.probe.probe_mw_order(self.o2p[pilot], k, fn, (U64 * 8)(*[x & 0xffffffffffffffff for x in a]), out)
+        if fn == 2:
+            self.compare_vector(w, at, out, 1)
+        elif fn in (4, 5):
+            self.check(w, s32(r & 0xffffffff), s32(out[0] & 0xffffffff))
+
+    def build_rosters(self, rng, w):
+        """The teams' rosters (buildRoster on both sides, from a scenario of the world's movers), once a world:
+        calcWithdrawGoal runs from the other side's units in range."""
+        o, p = self.o, self.probe
+        self.rosters_world = self.world_no
+        for m in self.mine:  # (a part id each, as a mission gives them: the roster lists units by them)
+            if s32(o.r32(m + 0xc)) == -1:
+                i = rng.choice([i for i in range(0x200, 0x1000) if i not in self.ids])
+                self.ids.add(i)
+                self.vcall(m, 0x3c, [i], f'{w}: setPartId')
+        parts = [0] + rng.sample(self.mine, len(self.mine))
+        teams = [0] + [rng.choice((0, 1, 1, 2, -1)) for _ in parts[1:]]
+        scen, table = o.alloc(0x230), o.alloc(0x58 * len(parts))
+        o.write(table, bytes(0x58 * len(parts)))
+        for i, (m, t) in enumerate(zip(parts, teams)):
+            o.u32(table + 0x58 * i, m)
+            o.write(table + 0x58 * i + 0x31, struct.pack('<b', t))
+        o.u32(scen + 0x220, len(parts) - 1)
+        o.u32(scen + 0x224, table)
+        p.probe_tm_scenario(len(parts) - 1, (P * len(parts))(*[self.o2p[m] or None for m in parts]),
+                            (ctypes.c_int8 * len(parts))(*teams))
+        for k, t in enumerate(self.teams):
+            self.team_call(f'{w}: team {k} buildRoster', t, 2, BUILD_ROSTER, (scen,), (), ret=None)
+            roster = o.r32(t + 0x10)
+            if roster:
+                self.system_masks.append((roster, (o.r32(roster - 8) & ~3) - 8))
+
+    def manager_step(self, rng, what):
+        """A MechWarriorManager of fresh pilots (none of the world's movers'), set and got, then destroyed: its
+        pilots destroyed and let go with it, on both sides."""
+        o, p = self.o, self.probe
+        n = rng.randrange(1, 6)
+        a = o.alloc(8)
+        o.write(a, bytes(8))
+        c = p.probe_mw_manager(None, 0, 0, None)
+        self.call(MWM_INIT, ecx=a, args=(n,))
+        p.probe_mw_manager(c, 1, n, None)
+        if o.r32(a + 4):
+            self.zero_slack(self.sys_orig, o.r32(a + 4), 4 * n)
+        self.check(f'{what}: the manager\'s list', (o.r32(a), o.r32(a + 4)),
+                   (p.probe_mw_manager(c, 7, 0, None) & 0xffffffff, p.probe_mw_manager(c, 5, 0, None) & 0xffffffff))
+        fresh = []
+        saved = list(self.system_masks)
+        for i in range(rng.randrange(0, n + 1)):
+            x = self.make_pilot(f'{what}: fresh pilot {i}')
+            fresh.append(x)
+            self.system_masks.append(self.pilot_block(x))
+        # (each pilot at its own place: the manager's destroy deletes each it holds, once per place)
+        for x, i in list(zip(fresh, rng.sample(range(n), len(fresh)))) + [(0, rng.randrange(n))] * rng.randrange(2):
+            self.call(MWM_SET, ecx=a, args=(i, x))
+            p.probe_mw_manager(c, 3, i, self.o2p[x] if x else None)
+        self.compare_memory(f'{what}: set')
+        for i in range(n):
+            r = self.call(MWM_GET, ecx=a, args=(i,)) & 0xffffffff
+            self.check(f'{what}: get({i})', r, self.pilot_pointer(p.probe_mw_manager(c, 4, i, None)))
+        held = {o.r32(o.r32(a + 4) + 4 * i) for i in range(n)} - {0}
+        self.call(MWM_DESTROY, ecx=a)
+        p.probe_mw_manager(c, 2, 0, None)
+        self.compare_log(f'{what}: destroyed')  # (while its pilots are named)
+        self.check(f'{what}: destroyed', (o.r32(a), o.r32(a + 4)),
+                   (p.probe_mw_manager(c, 7, 0, None) & 0xffffffff, p.probe_mw_manager(c, 5, 0, None) & 0xffffffff))
+        p.probe_mw_manager(c, 6, 0, None)
+        for x in fresh:
+            if x in held:  # (let go with the manager)
+                self.pilots_made.remove(x)
+                del self.p2o[self.o2p[x]], self.o2p[x]
+        # (the freed pilots' blocks: what each side left there; the rest, not held, let go here)
+        for x in fresh:
+            if x not in held:
+                self.delete_pilot(x, f'{what}: pilot {x:#x} not held')
+        self.compare_log(f'{what}: the rest let go')
+        self.compare_pilots(f'{what}: destroyed')
+        self.compare_memory(f'{what}: destroyed')
+        self.manager_runs += 1
+        self.system_masks = saved
+
+    def sync_goals(self, pilot, what):
+        """calcMoveGoal's pick stands on the ground (getTerrainElevation, the same within 1e-5, not to the bit): the
+        goals it reaches (the order's first way point, the goal, the original goals and the long route's, the
+        paths' goals, the MoveMap's) checked within a tolerance, then the port's set to the original's."""
+        o = self.o
+        img, ptrs = self.pilot_image(pilot)
+        k = self.pilot_ptrs.index(PILOT_PATHS)
+        places = [(pilot, img, off) for off in PILOT_GOAL_FLOATS]
+        paths = []
+        for j in range(2):
+            a, c = o.r32(pilot + PILOT_PATHS + 4 * j), ptrs[k + j]
+            if not a or not c:  # (compare_pilot says which side has none)
+                continue
+            buf = bytearray(ctypes.string_at(c, 0x18))
+            paths.append((c, buf))
+            places += [(a, buf, off) for off in range(0, 0x18, 4)]
+        for a, buf, off in places:
+            x, y = o.read(a + off, 4), bytes(buf[off:off + 4])
+            if x == y:
+                continue
+            fx, fy = struct.unpack('<f', x)[0], struct.unpack('<f', y)[0]
+            if not close(fx, fy, 1e-4):
+                raise Fail(f'{what}: {a:#x} +{off:#x}: original {fx!r}, port {fy!r}')
+            buf[off:off + 4] = x
+        self.probe.probe_mw_set(self.o2p[pilot], bytes(img), ptrs)
+        for c, buf in paths:
+            ctypes.memmove(c, bytes(buf), 0x18)
+        if self.mm:  # (the MoveMap's goal, which the short path's search was set to)
+            x = struct.unpack('<3f', o.read(self.mm + MM_GOAL, 12))
+            g = (F * 3)()
+            self.probe.probe_mm_goal(self.mm_port, g, 0)
+            for f, y in zip(x, g):
+                if not close(f, y, 1e-4):
+                    raise Fail(f'{what}: the MoveMap\'s goal: original {f!r}, port {y!r}')
+            self.probe.probe_mm_goal(self.mm_port, (F * 3)(*x), 1)
+
+    def route_steps(self, rng, n):
+        """n steps of a long route (GlobalPathStep: its areas, doors and cells the tables have)."""
+        out = b''
+        for _ in range(n):
+            out += struct.pack('<3i', rng.randrange(-1, 40), rng.randrange(-1, 40), rng.randrange(NUM_DOORS))
+            out += rng.randbytes(0x24 - 0xc)
+            out += struct.pack('<2if', rng.randrange(-5, 50), rng.randrange(-5, 50), f32(rng.uniform(0, 900)))
+        return out
+
     def step(self, rng, what):
         o = self.o
         m = rng.choice(self.mine)
@@ -567,7 +1208,9 @@ class MoverPaths(Movers):
         kind = rng.choice(('get_lock', 'get_lock', 'set_lock', 'set_lock', 'adjacent', 'update_lock',
                            'update_lock', 'range_lock', 'range_set', 'range_set', 'range_blocked', 'hustle',
                            'bounce', 'bounce', 'fire_range', 'offset_goal', 'move_goal', 'move_goal', 'move_goal',
-                           'fields', 'pilot', 'path', 'move_path', 'move_path', 'move_path', 'escape_path'))
+                           'fields', 'pilot', 'path', 'move_path', 'move_path', 'move_path', 'escape_path',
+                           'pilot_path', 'pilot_path', 'pilot_path', 'pilot_path', 'pilot_call', 'pilot_call',
+                           'pilot_call', 'pilot_call', 'pilot_call', 'pilot_call', 'manager'))
         w = f'{what} {kind} {m:#x}'
         H, W = self.height, self.width
         if kind in ('get_lock', 'set_lock'):
@@ -587,16 +1230,17 @@ class MoverPaths(Movers):
             row, col = rng.randrange(1, H - 1), rng.randrange(1, W - 1)
             self.vcall(m, 0x214, [row, col, rng.randrange(3), rng.randrange(3), rng.randrange(8)], w)
         elif kind == 'update_lock':
-            # (its own cell's 3 by 3 on the map; setting reads its pilot's +0x1dc4)
-            if o.r32(m + 0x3c) and not self.record_inside(m, 1):
+            # (its own cell's 3 by 3 on the map; it asks its pilot for the path: a pilot)
+            if o.r32(m + 0x3c) and not self.record_inside(m, 1) or not pilot:
                 return
-            s = rng.choice((0, 1, 1))
-            if s and not pilot:
-                return
-            self.vcall(m, 0x218, [s], w)
+            self.vcall(m, 0x218, [rng.choice((0, 1, 1))], w)
         elif kind in ('range_lock', 'range_blocked'):
+            if not pilot:
+                return  # (its pilot's path: a pilot)
             self.vcall(m, 0x21c if kind == 'range_lock' else 0x224, [rng.randrange(-2, 20), rng.randrange(-1, 9)], w)
         elif kind == 'range_set':
+            if not pilot:
+                return  # (its pilot's path: a pilot)
             self.vcall(m, 0x220, [rng.choice((0, 1, 1)), rng.randrange(-1, MAX_LOCKS + 1)], w)
         elif kind == 'hustle':
             if o.r32(m + 0x3c):
@@ -629,9 +1273,18 @@ class MoverPaths(Movers):
                 target = 0  # (scoring reads its pilot's order: a pilot)
             self.move_goal(rng, m, target, goal, params, w)
         elif kind in ('move_path', 'escape_path'):
-            if not self.paths:
-                return
+            if not self.paths or not pilot:
+                return  # (onHomeTeam on its pilot: a pilot)
             self.path_call(rng, m, kind == 'escape_path', w)
+        elif kind == 'pilot_path':
+            if not pilot or not self.pilot_path(rng, m, pilot, w):
+                return
+        elif kind == 'pilot_call':
+            if pilot:
+                self.pilot_call(rng, m, pilot, w)
+        elif kind == 'manager':
+            if rng.random() < 0.2:
+                self.manager_step(rng, w)
         elif kind == 'fields':
             self.mover_fields(rng, m)
         elif kind == 'pilot':
@@ -652,6 +1305,7 @@ def main():
             raise Fail(f'{name}: the map did not load')
         gm = t.o.r32(GAME_MAP)
         t.gm, t.height, t.width = gm, s32(t.o.r32(gm + 4)), s32(t.o.r32(gm + 8))
+        print(f'{name}: {t.height} by {t.width} tiles', flush=True)
         t.anywhere, _ = t.points(rng, 40)
         t.make_move_map(rng)
         for _ in range(worlds):
@@ -665,7 +1319,12 @@ def main():
     calls = ', '.join(f'{k:#x} {v}' for k, v in sorted(t.path_calls.items()))
     answers = '; '.join(f'{k:#x} ' + ', '.join(f'{a}: {n}' for a, n in sorted(v.items()))
                         for k, v in sorted(t.answers.items()))
-    finish(True, f'ok: {worlds} worlds, {t.calls} steps ({calls} by hand; the paths\' answers {answers}), '
+    moves = ', '.join(f'{k[0]} {k[1]}: {n}' for k, n in sorted(t.move_answers.items()))
+    pilot = ', '.join(f'{k} {n}' for k, n in sorted(t.pilot_calls.items()))
+    bridge = ', '.join(f'{k}: {n}' for k, n in sorted(t.bridge_answers.items()))
+    finish(True, f'ok: {worlds} worlds, {t.calls} steps ({calls} by hand; the paths\' answers {answers}; '
+                 f'calcMovePath\'s {moves}; the pilot\'s {pilot}; movingOverBlownBridge {bridge}; '
+                 f'{t.manager_runs} managers), '
                  f'{t.fatals} Fatal reports, {t.compared_heaps} heap comparisons: as the original')
 
 

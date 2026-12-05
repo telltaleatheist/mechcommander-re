@@ -20,27 +20,6 @@ class SensorSystem;
 class Team;
 struct _SystemTracker;
 
-// What a mover reaches that isn't ported yet (the pilots): hooks until then. Unset, each does nothing and answers 0.
-struct MoverWorldHooks {
-  // MechWarrior's orderPowerUp(0, 2), setTeam, clearCurTacOrder(0, 0), setVehicle and handleAlarm(6, cause).
-  void (*pilotOrderPowerUp)(MechWarrior* pilot) = nullptr;
-  void (*pilotSetTeam)(MechWarrior* pilot, Team* team) = nullptr;
-  void (*pilotClearCurTacOrder)(MechWarrior* pilot) = nullptr;
-  void (*pilotSetVehicle)(MechWarrior* pilot, GameObject* mover) = nullptr;
-  void (*pilotHandleAlarm)(MechWarrior* pilot, int32_t alarm, int32_t cause) = nullptr;
-  // A pilot's field at its original offset: a byte written (+0x68 its alignment, +0x1e3c), an int read (+0x964).
-  void (*pilotSetByte)(MechWarrior* pilot, int32_t offset, uint8_t value) = nullptr;
-  int32_t (*pilotField)(MechWarrior* pilot, int32_t offset) = nullptr;
-  // A pilot's float (+0x1dc4, +0x1e14, its move goal's +0xe90...) and byte (+0xe83) at their original offsets.
-  float (*pilotFloat)(MechWarrior* pilot, int32_t offset) = nullptr;
-  uint8_t (*pilotByte)(MechWarrior* pilot, int32_t offset) = nullptr;
-  // MechWarrior's pausePath (0x006a3520), getLastTarget (0x006a3180) and onHomeTeam (0x006a2b50).
-  void (*pilotPausePath)(MechWarrior* pilot) = nullptr;
-  GameObject* (*pilotGetLastTarget)(MechWarrior* pilot) = nullptr;
-  int32_t (*pilotOnHomeTeam)(MechWarrior* pilot) = nullptr;
-};
-extern MoverWorldHooks moverWorldHooks;
-
 extern float FireArc[3];                        // 0x007dfea4 a mech's, a vehicle's and an elemental's
 extern int32_t NumLocationCriticalSpaces[8];    // 0x00790bdc a mech's body locations' critical spaces
 extern int32_t MechSalvageChance;               // 0x00790e3c the percent chance a destroyed mech's left whole
@@ -48,6 +27,7 @@ extern float DefaultAttackRange;                // 0x00791894 getFireRange(-4)
 extern int32_t SimpleMovePathRange;             // 0x0079482c the short path's window, in tiles each way
 extern float ElementalTargetNoJumpDistance;     // 0x0078f100 an elemental this near its target doesn't jump
 extern int32_t goalMap[39][39];                 // 0x007de670 calcMoveGoal's scores
+extern int32_t LongRangeMovementEnabled[3];     // 0x007dfe98 by team: whether its pilots take the long-range map's routes
 extern MoveMap* PathFindMap;                    // 0x007e36f0 the map the movers' short paths are found on
 
 // A mover's network status message (0x30 bytes, vtable 0x0077db18; build, pack and unpack a later story's).

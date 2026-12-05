@@ -6,8 +6,9 @@ every map.
 
 Each map is loaded on both sides as test_terrain.py loads it; then, on it and on a made-up map (the editor's init, of
 a random size, its cells random), `rounds` random calls on a world stood in for on both sides: movers (BigGameObjects
-with a pilot, a type, a weight class, a jump, a name), the mech lists, the long-range map's areas, an object map, a
-path manager, four paths and three chunks:
+with a pilot, a type, a weight class, a jump, a name), real pilots with no vehicle (MechWarriors: the port's class,
+the original's layout), the mech lists, the long-range map's areas, an object map, a path manager, four paths and
+three chunks:
 
 - the lookups (worldCoordToMapCoord and Tile, mapTileCellToWorldPos, mapCellToWorldPos, relativePositionToPoint,
   calcTileTypeFromIndex and calcOverlayTypeFromIndex over every index, cellFacing);
@@ -20,14 +21,18 @@ path manager, four paths and three chunks:
 - the chunks (init, both builds, pack, unpack, equalTo, DebugMoveChunk) on random paths, words and bytes;
 - the path manager (request, remove by pilot and by record, calcPath, update).
 
-After each: the answer, the asserts and Fatals, mvchunk.dbg's text (and ExceptionGameMsg), calcMovePath's calls, the
-module's globals, the map's cells, pathMap and saved cells, each object's record and each pilot's request, every
-path's and chunk's bytes; systemHeap byte for byte (the object map, its rows and records, the manager, the paths and
+After each: the answer, the asserts and Fatals, mvchunk.dbg's text (and ExceptionGameMsg), the module's globals, the
+map's cells, pathMap and saved cells, each object's record and each pilot's request, every path's and chunk's bytes; systemHeap byte for byte (the object map, its rows and records, the manager, the paths and
 chunks) every 50 calls and at the end.
 
 Not compared (each a FIX (A) guard, checked on the port alone in mcgtests): more than 300 saved cells, a side or an
 overlay past getOverlayWeight's tables, an object, a step or a chunk's cell off its map or the tables, a list or map
 not made, a full path manager.
+
+What doesn't reach calcMovePath here: the path manager's calcPath with a pilot that has a vehicle. The world's movers
+are stand-ins (BigGameObjects, not Movers), so every pilot here has none and calcPath only takes the request out;
+the original's calcMovePath is stubbed to fail if it is ever reached. calcPath into a real calcMovePath is
+test_mover_paths.py's, whose movers and pilots are real.
 """
 import ctypes
 import math
@@ -75,7 +80,7 @@ VT_BIG = 0x0077c520
 # A stand-in mover's image: BigGameObject's fields, then what the hooks read.
 OBJ_SIZE, OBJ_NAME, OBJ_CANT_RUN, OBJ_JUMPING, OBJ_GOAL, OBJ_PILOT, OBJ_WEIGHT = 0x900, 0xc4, 0x8a8, 0x8b4, 0x8b8, \
     0x8f0, 0x8f4
-PILOT_SIZE, PILOT_VEHICLE, PILOT_RUN, PILOT_REQUEST = 0x1e50, 0x64, 0x1dd0, 0x1e40
+PILOT_SIZE, PILOT_PATHS, PILOT_RUN, PILOT_REQUEST = 0x1e5c, 0x1dac, 0x1dd0, 0x1e40
 PATH_SIZE, CHUNK_SIZE, MAX_STEPS_PER_PATH = 0x1610, 0x58, 200
 
 I32, U32, U64, F, P, S = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_float, ctypes.c_void_p, \
@@ -84,7 +89,7 @@ PI32, PU32, PU64, PI64 = ctypes.POINTER(I32), ctypes.POINTER(U32), ctypes.POINTE
 SIGNATURES = {
     'probe_mv_setup': ([], None), 'probe_mv_world': ([F, F, PI32, PI32], None), 'probe_mv_type': ([I32, F], P),
     'probe_mv_object': ([U32], P), 'probe_mv_object_set': ([P, PI32, ctypes.POINTER(F), P, P, P, S], None),
-    'probe_mv_object_record': ([P], U32), 'probe_mv_pilot': ([U32], P), 'probe_mv_pilot_set': ([P, I32, I32], None),
+    'probe_mv_object_record': ([P], U32), 'probe_mv_pilot': ([U32], P), 'probe_mv_pilot_set': ([P, I32], None),
     'probe_mv_pilot_request': ([P], U32), 'probe_mv_pilot_unrequest': ([P], None),
     'probe_mv_lists': ([I32, P, P], None),
     'probe_mv_global': ([I32, I32, I32, I32, P], None), 'probe_mv_clear': ([], None),
@@ -94,7 +99,7 @@ SIGNATURES = {
     'probe_mv_chunk_delete': ([P], None), 'probe_mv_address': ([P], U32),
     'probe_mv_path': ([I32, P, P, PU64, PU64], I32), 'probe_mv_chunk': ([I32, P, P, P, P, PU64], I32),
     'probe_mv_manager': ([I32, P, I32, U32, F, I32], I32), 'probe_mv_globals': ([PI32], None),
-    'probe_mv_take': ([S, S, S, PI64, PI32], I32), 'probe_mv_asserts_size': ([], I32), 'probe_smap_cells': ([], P),
+    'probe_mv_take': ([S, S, S], I32), 'probe_mv_asserts_size': ([], I32), 'probe_smap_cells': ([], P),
     'probe_smap_path_map': ([], P),
 }
 
@@ -117,12 +122,12 @@ class Moves(Terrains):
             fn = getattr(self.probe, name)
             fn.argtypes, fn.restype = args, res
         o, p = self.o, self.probe
-        self.orig_asserts, self.orig_calls, self.orig_file = [], [], [None, None]
+        self.orig_asserts, self.orig_file = [], [None, None]
         o.stubs[ASSERT] = (self.orig_assert, 0)  # Terrains' stub replaced, not hooked twice
         # packfiles' stub replaced, not hooked twice (two hooks both return, popping the caller's arguments).
         o.stubs[FATAL] = (lambda o: self.orig_asserts.append(f'F {o.arg(0):08X} - {self.text(o.arg(1))}'), 0)
-        o.stub_function(CALC_MOVE_PATH, lambda o: self.orig_calls.extend((o.ecx, s32(o.arg(0)), o.arg(1),
-                                                                          s32(o.arg(2)))), 12)
+        # The pilots have no vehicle (the movers aren't Movers): calcPath never reaches calcMovePath (docstring).
+        o.stub_function(CALC_MOVE_PATH, self.calc_move_path, 12)
         # The dump's File, stood in for only while a map is loaded (the map's own files are real): the stubs made
         # once, swapped in and out.
         vt = o.alloc(0x40)
@@ -157,6 +162,9 @@ class Moves(Terrains):
         self.fresh = set()
         self.ops = 0
         self.seen = {}
+
+    def calc_move_path(self, o):
+        raise Fail(f'the original reached calcMovePath (pilot {o.ecx:#x}), which a pilot with no vehicle never does')
 
     def orig_assert(self, o):
         if o.arg(0) == 0:
@@ -205,15 +213,12 @@ class Moves(Terrains):
         p = self.probe
         a, n, t = ctypes.create_string_buffer(p.probe_mv_asserts_size()), ctypes.create_string_buffer(64), \
             ctypes.create_string_buffer(0x100000)  # openlist.dbg lists the whole open list
-        calls, num = (ctypes.c_int64 * 256)(), I32()
-        exc = p.probe_mv_take(a, n, t, calls, ctypes.byref(num))
+        exc = p.probe_mv_take(a, n, t)
         port_asserts = []
         for line in a.value.decode('latin1').splitlines():
             flags, _, text = line.partition(' ')
             port_asserts.append(f'{"A" if flags == "68" else "F"} {text}')
         self.check(f'{what}: asserts', self.orig_asserts, port_asserts)
-        self.check(f'{what}: calcMovePath', [s32(v) if k % 4 != 2 else v for k, v in enumerate(self.orig_calls)],
-                   [v if k % 4 != 2 else v & 0xffffffff for k, v in enumerate(calls[:num.value])])
         orig_name, orig_text = self.orig_file
         port_name = n.value.decode('latin1') or None
         port_text = t.value.decode('latin1') if port_name else None
@@ -223,7 +228,7 @@ class Moves(Terrains):
                        bool(exc))
             self.seen['dumps'] = self.seen.get('dumps', 0) + 1
         self.seen['asserts'] = self.seen.get('asserts', 0) + len(self.orig_asserts)
-        self.orig_asserts, self.orig_calls, self.orig_file = [], [], [None, None]
+        self.orig_asserts, self.orig_file = [], [None, None]
 
     def globals(self):
         out = (I32 * 4)()
@@ -234,8 +239,9 @@ class Moves(Terrains):
 class World:
     """A session's stand-ins and the things made on both sides, on the map GameMap is now."""
 
-    def __init__(self, b, rng, name):
-        self.b, self.rng, self.name = b, rng, name
+    def __init__(self, b, rng, name, piloted=False):
+        """piloted: every mover has a pilot (test_movemap's: the original's getMovePath reads through its pilot)."""
+        self.b, self.rng, self.name, self.piloted = b, rng, name, piloted
         o, p = b.o, b.probe
         gm = o.r32(GAME_MAP)
         self.gm = gm
@@ -267,7 +273,7 @@ class World:
             a = o.alloc(PILOT_SIZE)
             o.write(a, bytes(PILOT_SIZE))
             self.pilots.append((a, p.probe_mv_pilot(a)))
-            self.set_pilot(k, rng.randrange(2) * rng.choice((1, 7)), rng.randrange(4) != 0)
+            self.set_pilot(k, rng.randrange(2) * rng.choice((1, 7)))
         self.objects = []
         for k in range(14):
             a = o.alloc(OBJ_SIZE)
@@ -341,11 +347,10 @@ class World:
         out += [(r32(a + 0x3c), 0x24) for a, _ in self.objects if r32(a + 0x3c)]
         return [x for x in out if x[0]]
 
-    def set_pilot(self, k, run, vehicle):
+    def set_pilot(self, k, run):
         a, port = self.pilots[k]
         self.b.o.u32(a + PILOT_RUN, run)
-        self.b.o.u32(a + PILOT_VEHICLE, 0x1234 if vehicle else 0)
-        self.b.probe.probe_mv_pilot_set(port, run, int(vehicle))
+        self.b.probe.probe_mv_pilot_set(port, run)
 
     def point(self, margin=0.0, inner=False):
         """A random point on the map (margin meters inside its edges). inner: off a made-up map's last row and column
@@ -370,6 +375,8 @@ class World:
         name = f'Mech{rng.randrange(1000)}'.encode() if named else None
         pos, goal = self.point(), self.point()
         type_k, pilot_k = rng.randrange(len(self.types)), rng.randrange(len(self.pilots) + 3)
+        if self.piloted:
+            pilot_k %= len(self.pilots)
         pilot = self.pilots[pilot_k] if pilot_k < len(self.pilots) else (0, None)
         o.u32(a, self.vtable_of())
         o.u32(a + 4, cls)
@@ -978,7 +985,7 @@ class World:
             b.call(PM_UPDATE, ecx=self.manager)
             what = 'update'
         else:
-            self.set_pilot(k, rng.randrange(2), rng.randrange(4) != 0)
+            self.set_pilot(k, rng.randrange(2))
             what = f'pilot {k} changed'
         self.compare(f'manager: {what}')
 

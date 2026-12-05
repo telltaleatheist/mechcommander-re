@@ -20,7 +20,9 @@
 #include "Object/mover.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
+#include "Object/team.h"
 #include "Object/Sortlist.h"
+#include "Object/warrior.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "abl/ablgame.h"
@@ -436,33 +438,9 @@ PROBE void probe_mo_set_counts(int32_t movers, int32_t friendly, int32_t enemy) 
 }
 PROBE int32_t probe_mo_strings(const char* exe) { return loadStringResources(exe) ? 1 : 0; }
 
-// The pilots' answers the path functions ask for (their last target, whether on the home team, their path), by
-// pilot: set by the test.
-static std::vector<std::pair<MechWarrior*, GameObject*>> pilotTargets;
-static std::vector<std::pair<MechWarrior*, int32_t>> pilotHome;
-static std::vector<std::pair<MechWarrior*, MovePath*>> pilotPaths;
 static std::string debugName, debugText;
-// A pilot's entry, replaced when it has one already.
-template <typename T>
-static void setEntry(std::vector<std::pair<MechWarrior*, T>>& table, MechWarrior* p, T v) {
-  for (auto& e : table)
-    if (e.first == p) {
-      e.second = v;
-      return;
-    }
-  table.emplace_back(p, v);
-}
-PROBE void probe_mo_pilot_target(MechWarrior* p, GameObject* target) { setEntry(pilotTargets, p, target); }
-PROBE void probe_mo_pilot_home(MechWarrior* p, int32_t home) { setEntry(pilotHome, p, home); }
-PROBE void probe_mo_pilot_path(MechWarrior* p, MovePath* path) { setEntry(pilotPaths, p, path); }
-PROBE void probe_mo_pilot_clear() { pilotTargets.clear(), pilotHome.clear(), pilotPaths.clear(); }
-// After probe_mm_setup: the pilots' paths from the table (the movers' pilots are plain buffers).
+// After probe_mm_setup.
 PROBE void probe_mo_path_hooks() {
-  moveHooks.pilotMovePath = [](MechWarrior* p) -> MovePath* {
-    for (auto& e : pilotPaths)
-      if (e.first == p) return e.second;
-    return nullptr;
-  };
   moveHooks.overlayWeightClass = [](GameObject* m) { return static_cast<Mover*>(m)->getOverlayWeightClass(); };
   moveHooks.moverName = [](GameObject* m) -> const char* { return static_cast<Mover*>(m)->ifaceName; };
   // (the movers here are no GroundVehicles or BattleMechs: probe_mm_setup's MvObj fields aren't theirs)
@@ -494,8 +472,8 @@ PROBE void probe_mo_simple_range(int32_t range) { SimpleMovePathRange = range; }
 // probe_tm_hooks, whose radio message stays) read the real mover: its speed state, its sensor (+0x137) and ECM
 // (+0x139) slots, the slot's master id and broken word (+4), and the pilot's sensor skill (its byte +0x23).
 PROBE void probe_mo_hooks() {
-  moverWorldHooks = MoverWorldHooks{};
-  MoverWorldHooks& h = moverWorldHooks;
+  // (the teams' rosters name the real movers: the ported roster's lookup)
+  teamHooks.moverFromPartId = [](int32_t id) -> GameObject* { return getMoverFromPartId(id); };
   contactHooks.sensorRangeIndex = [](GameObject* o) { return static_cast<Mover*>(o)->getSpeedState(); };
   contactHooks.sensorSlot = [](GameObject* o) { return static_cast<Mover*>(o)->field134[3]; };
   contactHooks.ecmSlot = [](GameObject* o) { return static_cast<Mover*>(o)->field139; };
@@ -505,37 +483,7 @@ PROBE void probe_mo_hooks() {
     return broken;
   };
   contactHooks.slotMasterId = [](GameObject* o, uint8_t s) { return static_cast<Mover*>(o)->inventory[s].masterId; };
-  contactHooks.pilotSensorSkill = [](MechWarrior* p) { return int8_t(reinterpret_cast<uint8_t*>(p)[0x23]); };
-  h.pilotOrderPowerUp = [](MechWarrior* p) { log({29, w(p)}); };
-  h.pilotSetTeam = [](MechWarrior* p, Team* t) { log({30, w(p), w(t)}); };
-  h.pilotClearCurTacOrder = [](MechWarrior* p) { log({31, w(p)}); };
-  h.pilotSetVehicle = [](MechWarrior* p, GameObject* m) { log({32, w(p), w(m)}); };
-  h.pilotHandleAlarm = [](MechWarrior* p, int32_t alarm, int32_t cause) {
-    log({33, w(p), uint32_t(alarm), uint32_t(cause)});
-  };
-  h.pilotSetByte = [](MechWarrior* p, int32_t off, uint8_t v) { reinterpret_cast<uint8_t*>(p)[off] = v; };
-  h.pilotField = [](MechWarrior* p, int32_t off) {
-    int32_t v;
-    std::memcpy(&v, reinterpret_cast<uint8_t*>(p) + off, 4);
-    return v;
-  };
-  h.pilotFloat = [](MechWarrior* p, int32_t off) {
-    float v;
-    std::memcpy(&v, reinterpret_cast<uint8_t*>(p) + off, 4);
-    return v;
-  };
-  h.pilotByte = [](MechWarrior* p, int32_t off) { return reinterpret_cast<uint8_t*>(p)[off]; };
-  h.pilotPausePath = [](MechWarrior* p) { log({40, w(p)}); };
-  h.pilotGetLastTarget = [](MechWarrior* p) -> GameObject* {
-    for (auto& e : pilotTargets)
-      if (e.first == p) return e.second;
-    return nullptr;
-  };
-  h.pilotOnHomeTeam = [](MechWarrior* p) -> int32_t {
-    for (auto& e : pilotHome)
-      if (e.first == p) return e.second;
-    return 0;
-  };
+  contactHooks.pilotSensorSkill = [](MechWarrior* p) { return p->skills[2]; };
   ablGameHooks.addSalvage = [](GameObject* o) -> int32_t {
     log({37, w(o)});
     return 1;
@@ -546,8 +494,6 @@ PROBE void probe_mo_hooks() {
   };
 }
 PROBE void probe_mo_unhook() {
-  moverWorldHooks = MoverWorldHooks{};
-  pilotTargets.clear(), pilotHome.clear(), pilotPaths.clear();
   ablGameHooks.addSalvage = nullptr;
   ablGameHooks.removeSalvage = nullptr;
 }

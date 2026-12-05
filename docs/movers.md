@@ -213,10 +213,9 @@ when it stands on a bridge or ford overlay.
 
 ## What isn't ported yet
 
-The pilots, weapons, the three kinds' own functions and the network messages are hooks (`moverWorldHooks`): power up,
-team, tactical order, vehicle, alarm, a pilot's fields at their original offsets, and its path, last target, home
-team and `pausePath`. Unset, each does nothing and
-answers 0. The empty virtual stand-ins of `mover.h` (the functions the kinds override) are ported as written.
+The pilot is ported (MC1-96, `docs/pilots.md`): a mover calls its pilot's `setTeam`, `setVehicle`, `pausePath`,
+`onHomeTeam` and `getMovePath` and reads its fields directly. The pilot's own orders, alarms and last target (its
+parts 2 and 3) are `warriorHooks` (`warrior.h`): unset, each does nothing and answers 0. The empty virtual stand-ins of `mover.h` (the functions the kinds override) are ported as written.
 
 ## Guards (FIX (A))
 

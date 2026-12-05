@@ -33,6 +33,7 @@ from original import finish  # noqa: E402
 from contacts import Contacts  # noqa: E402
 from objtypes import OBJECT_CACHE  # noqa: E402
 from terrain import GAME_MAP, HEAP_CTOR, HEAP_INIT, TURN, Fail, Terrains, bits, f32  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 
 VT_GAME, VT_BIG = 0x0077c6f0, 0x0077c520
 BIG_INIT = 0x0064eaa0
@@ -327,7 +328,8 @@ class Objects(Terrains):
         try:
             eax = o.call(func, ecx=addr, stack_args=tuple(stack))
         except Exception as e:
-            raise Fail(f'{what}: slot {slot:#x}{tuple(args)}: the original stopped: {e}') from e
+            eip = o.uc.reg_read(UC_X86_REG_EIP)
+            raise Fail(f'{what}: slot {slot:#x}{tuple(args)}: the original stopped at {eip:#x}: {e}') from e
         st0 = f32(o.st0()) if ret == 'f' else None
         out = (U64 * 16)()
         if not self.slot_call(self.o2p[addr], slot, (U64 * 16)(*words), out):

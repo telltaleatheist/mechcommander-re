@@ -23,6 +23,7 @@
 #include "Lib/writefolder.h"
 #include "Object/gameobj.h"
 #include "Object/objque.h"
+#include "Object/warrior.h"
 #include "Terrain/terrain.h"
 #include "abl/ablgen.h"
 #include "ai/move.h"
@@ -34,7 +35,7 @@ namespace {
 std::string reports;
 
 // A mover: its pilot, weight class and name, beside BigGameObject's own fields.
-class Mover : public BigGameObject {
+class Unit : public BigGameObject {
  public:
   MechWarrior* pilot = nullptr;
   int32_t weightClass = 0;
@@ -42,11 +43,6 @@ class Mover : public BigGameObject {
   MechWarrior* getPilot() override { return pilot; }
 };
 
-struct Pilot {
-  int32_t hasVehicle = 1;
-  _PathQueueRec* request = nullptr;
-};
-Pilot* pilotOf(MechWarrior* p) { return reinterpret_cast<Pilot*>(p); }
 
 // Objects the module names by their heap blocks: a 16-byte header first (address 0: none).
 template <class T>
@@ -78,12 +74,8 @@ struct World {
     std::filesystem::create_directories(dir);
     setWriteFolder(dir);  // the Fatal's report (default.1st, default.err)
     moveHooks = MoveHooks{};
-    moveHooks.overlayWeightClass = [](GameObject* m) { return static_cast<Mover*>(m)->weightClass; };
-    moveHooks.moverName = [](GameObject* m) { return static_cast<Mover*>(m)->name.c_str(); };
-    moveHooks.pilotPathRequest = [](MechWarrior* p) { return pilotOf(p)->request; };
-    moveHooks.setPilotPathRequest = [](MechWarrior* p, _PathQueueRec* r) { pilotOf(p)->request = r; };
-    moveHooks.pilotHasVehicle = [](MechWarrior* p) { return pilotOf(p)->hasVehicle; };
-    moveHooks.pilotMoveRun = [](MechWarrior* p) { return pilotOf(p)->hasVehicle; };
+    moveHooks.overlayWeightClass = [](GameObject* m) { return static_cast<Unit*>(m)->weightClass; };
+    moveHooks.moverName = [](GameObject* m) { return static_cast<Unit*>(m)->name.c_str(); };
     assertHooks.stopMovies = [] {};
     assertHooks.symbolFromAddress = [](uint32_t) { return ""; };
     assertHooks.locationFromAddress = [](uint32_t) { return ""; };
@@ -165,7 +157,7 @@ TEST(move_overlay_weight_outside_tables) {
   std::vector<int32_t> table(OverlayWeightTable, OverlayWeightTable + 5 * 0x2a3);
   for (int32_t& x : OverlayWeightIndex) x = 0;
   for (int32_t& x : OverlayWeightTable) x = 7;
-  Mover* m = make<Mover>();
+  Unit* m = make<Unit>();
   m->init();
   w.map->map[0].word1 = 3;
   EXPECT(w.map->getOverlayWeight(0, 0, 1, 1, m) == 7);
@@ -191,7 +183,7 @@ TEST(move_object_off_the_map) {
   om->init(w.map);
   ObjectMap* savedOm = GameObjectMap;
   GameObjectMap = om;
-  Mover* m = make<Mover>();
+  Unit* m = make<Unit>();
   m->init();
   m->objectClass = 2;
   m->position = vector_3d{5.5f * 128.0f - 15360.0f, 15360.0f - 100.5f * 128.0f, 0.0f};  // vertex row 100
@@ -214,35 +206,37 @@ TEST(move_object_off_the_map) {
 }
 
 // A 301st pilot asking for a path: the original's Fatal returned and it went on through address 0; the port's
-// stops there, the queue's 300 left as they were and each found in turn.
+// stops there, the queue's 300 left as they were and each taken in turn (the pilots have no vehicle, so none is
+// sent on to calcMovePath).
 TEST(move_path_manager_full) {
   World w;
-  static int32_t found;
-  found = 0;
-  moveHooks.calcMovePath = [](MechWarrior*, int32_t, uint32_t, int32_t) { return ++found, 0; };
   MovePathManager* pm = new MovePathManager;
   pm->init();
   const int32_t queued = NumPathsInQueue;
-  std::vector<Pilot*> pilots;
+  std::vector<MechWarrior*> pilots;
   for (int32_t i = 0; i < 301; i++) {
-    pilots.push_back(make<Pilot>());
-    pm->request(reinterpret_cast<MechWarrior*>(pilots.back()), i, 0, float(i % 7), 0);
+    pilots.push_back(make<MechWarrior>());
+    pm->request(pilots.back(), i, 0, float(i % 7), 0);
   }
   EXPECT(reports.find("Too many pilots calcing paths") != std::string::npos);
   EXPECT(NumPathsInQueue - queued == 300);
-  EXPECT(pilots.back()->request == nullptr);
+  EXPECT(pilots.back()->pathRequest == nullptr);
+  int32_t waiting = 0;
+  for (MechWarrior* p : pilots) waiting += p->pathRequest != nullptr;
+  EXPECT(waiting == 300);
   for (int32_t i = 0; i < 301; i++) pm->calcPath();
-  EXPECT(found == 300 && pm->queueFront == nullptr);
+  for (MechWarrior* p : pilots) waiting -= p->pathRequest == nullptr;
+  EXPECT(waiting == -1 && pm->queueFront == nullptr);
   pm->destroy();
   delete pm;
-  for (Pilot* p : pilots) unmake(p);
+  for (MechWarrior* p : pilots) unmake(p);
   NumPathsInQueue = queued;
 }
 
 // A mover without a pilot: the original read its run through address 0; the port's chunk doesn't run.
 TEST(move_chunk_without_pilot) {
   World w;
-  Mover* m = make<Mover>();
+  Unit* m = make<Unit>();
   m->init();
   m->position = World::at(3, 4);
   MoveChunk c{};
@@ -312,7 +306,7 @@ TEST(move_no_lists_or_long_range_map) {
 TEST(move_chunk_dump_long_name) {
   World w;
   moveHooks.writeDebugFile = [](const char*, const char*) {};
-  Mover* m = make<Mover>();
+  Unit* m = make<Unit>();
   m->init();
   m->name = std::string(0x2000, 'x');
   MoveChunk a{}, b{};

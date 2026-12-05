@@ -237,6 +237,9 @@ struct _PathQueueRec {
   int32_t initPos = 0;             // +0x18
   _PathQueueRec* prev = nullptr;   // +0x1c
   _PathQueueRec* next = nullptr;   // +0x20
+  // The port's: pilot's block address, the word the original keeps at +0x04. A free record keeps it after its
+  // pilot is gone; storing the record never reads through the old pointer.
+  uint32_t pilotBlock = 0;
 };
 
 constexpr int32_t MAX_PATH_REQUESTS = 300;
@@ -260,7 +263,20 @@ class MovePathManager {
   void update();
 };
 
+// A step of a long-range route (GlobalPathStep, 0x30 bytes): through an area, out by a door.
+struct GlobalPathStep {
+  int32_t field00;      // +0x00
+  int32_t thruArea;     // +0x04
+  int32_t goalDoor;     // +0x08
+  uint8_t field0c[0x18];
+  int32_t goalCell[2];  // +0x24 the door's cell the step ends at (row, col)
+  int32_t costToGoal;   // +0x2c what the doors after it cost
+};
+static_assert(sizeof(GlobalPathStep) == 0x30, "the original's step");
+constexpr int32_t MAX_GLOBAL_PATH_STEPS = 0x50;  // the callers' buffers (and calcPath's assert)
+
 // The long-range map (GlobalMap, MC1-72's): the fields crossesBridge reads so far.
+
 class GlobalMap {
  public:
   int32_t height = 0;                // +0x08 rows
@@ -274,26 +290,22 @@ class GlobalMap {
   int32_t calcArea(int32_t row, int32_t col);
 };
 
+// The long-range map's area of a vertex (the original's inline read of GlobalMoveMap's areaMapSmall or areaMap), -1
+// for none. FIX (A): no long-range map, or a vertex outside its areas, none (the original read address 0 or past
+// the areas).
+int32_t areaAt(int32_t row, int32_t col);
+
 // What this module reads of the parts that are later stories' (the movers, the pilots): hooks until then. Unset,
 // each answers as a world without them would. A "mover" here is the original's Mover (a mech, vehicle or
 // elemental), a GameObject until the movers are ported.
 struct MoveHooks {
   const char* (*moverName)(GameObject* mover) = nullptr;              // a Mover's +0xc4 (unset: "(null)")
   int32_t (*overlayWeightClass)(GameObject* mover) = nullptr;         // Mover::getOverlayWeightClass (slot 0x204): 0
-  int32_t (*pilotMoveRun)(MechWarrior* pilot) = nullptr;         // a MechWarrior's +0x1dd0 (told to run): 0
   int32_t (*mechCantRun)(GameObject* mech) = nullptr;                 // a BattleMech's byte +0x8a8: 0
   // A BattleMech's jump: +0x8b4 not 0 while jumping, to the point at +0x8b8. Unset: not jumping.
   int32_t (*mechJumpGoal)(GameObject* mech, vector_3d& goal) = nullptr;
-  // A MechWarrior's +0x1e40: its waiting path request. Unset: none, and nothing kept.
-  _PathQueueRec* (*pilotPathRequest)(MechWarrior* pilot) = nullptr;
-  void (*setPilotPathRequest)(MechWarrior* pilot, _PathQueueRec* rec) = nullptr;
-  int32_t (*pilotHasVehicle)(MechWarrior* pilot) = nullptr;      // a MechWarrior's +0x64 is set: 0
-  // MechWarrior::calcMovePath (0x006a3a30).
-  int32_t (*calcMovePath)(MechWarrior* pilot, int32_t selectionIndex, uint32_t moveParams, int32_t initPos) = nullptr;
   // The debug dumps' files (openlist.dbg, mvchunk.dbg) written with this text, in the write folder.
   void (*writeDebugFile)(const char* name, const char* text) = nullptr;
-  // MechWarrior::getMovePath (0x006a3700): the pilot's path. Unset: none.
-  MovePath* (*pilotMovePath)(MechWarrior* pilot) = nullptr;
   // GlobalMap::getPathCost (0x006c0820, MC1-72's): what the long-range route costs from one area to another. Unset: 0.
   int32_t (*globalPathCost)(int32_t fromArea, int32_t toArea) = nullptr;
   // A GroundVehicle's (class 3) +0x8d0: not 0, MoveMap::setUp leaves out the mine costs. Unset: 0.
@@ -416,6 +428,9 @@ extern const int8_t rowShift[8];                     // 0x00794838 a direction's
 extern const int8_t colShift[8];                     // 0x00794840
 extern const int8_t mineLayout[4][9];                // 0x00794dd4
 extern const int8_t OverlayIsBridge[76];             // 0x00794ee0
+// OverlayIsBridge read with a 7-bit overlay: past 75, the bytes after it (OverlayIsClosedGate's), as the original
+// read them.
+int8_t isBridge(uint32_t overlay);
 extern const int8_t OverlayIsClosedGate[76];         // 0x00794f2c
 extern const int32_t adjCellTable[9][8][4];          // 0x00795000 a cell's neighbor: tile row and column steps, cell
 extern const int32_t GateOverlayTable[3][8];         // 0x00795480 a gate overlay as a side sees it

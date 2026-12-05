@@ -16,6 +16,7 @@
 #include "Object/bldng.h"
 #include "Object/gameobj.h"
 #include "Object/gate.h"
+#include "Object/mover.h"
 #include "Object/team.h"
 #include "Object/wchunk.h"
 #include "Sound/soundsys.h"
@@ -43,7 +44,6 @@ struct World {
   ElementBuffer* savedElements = ElementList;
   Camera* savedEye = eye;
   Team* savedHome = homeTeam;
-  GateHooks savedHooks = gateHooks;
   AssertHooks savedAsserts = assertHooks;
   int32_t savedExtents = drawExtents, savedTurn = events.turn, savedForced = events.forceGatesClosed;
   int32_t vbs = Terrain::verticesBlockSide, bms = Terrain::blocksMapSide;
@@ -77,7 +77,6 @@ struct World {
     objectCache = &cache;
     systemHeap = &sys;
     land = nullptr, soundSystem = nullptr, ElementList = nullptr, eye = nullptr, homeTeam = nullptr;
-    gateHooks = GateHooks{};
     drawExtents = 0;
     events.turn = 10;
     events.forceGatesClosed = 0;
@@ -96,7 +95,6 @@ struct World {
     delete map;
     objectCache = savedCache, systemHeap = savedSystem, GameMap = savedMap, land = savedLand;
     soundSystem = savedSound, ElementList = savedElements, eye = savedEye, homeTeam = savedHome;
-    gateHooks = savedHooks;
     assertHooks = savedAsserts;
     drawExtents = savedExtents, events.turn = savedTurn, events.forceGatesClosed = savedForced;
     Terrain::verticesBlockSide = vbs, Terrain::blocksMapSide = bms, Terrain::metersPerVertex = mpv;
@@ -252,4 +250,45 @@ TEST(gates_collidee_not_a_gate) {
   g->wantOpen = 0;
   EXPECT(type.handleCollision(g, unit) == 1);
   EXPECT(g->wantOpen == 1 && g->offender == unit);
+}
+
+namespace {
+// A mover whose isJumping answers as the test says (a mech's or an elemental's override, as the virtual reaches it).
+struct JumpingMover : Mover {
+  int32_t jumps = 0;
+  int32_t isJumping(vector_3d*) override { return jumps; }
+};
+}  // namespace
+
+// A unit in a gate asks its own isJumping (the movers' vtable +0x344): a jumping mover opens the gate but isn't the
+// unit it would blow up; standing, it is; a plain Mover answers 0. A unit's class on an object that isn't a mover (the
+// gate standing in as the unit above) is taken as not jumping: the original called whatever its vtable held at +0x344.
+TEST(gates_unit_jumping) {
+  World world;
+  GateType type;
+  gateType(type);
+  auto* g = world.gate(&type, 0, 0);
+  void* block = ::operator new(sizeof(JumpingMover));
+  auto* unit = ::new (block) JumpingMover;
+  unit->objectClass = 2;
+  unit->alignment = -1;
+  unit->position = g->position;
+  unit->jumps = 1;
+  EXPECT(type.handleCollision(g, unit) == 1);
+  EXPECT(g->wantOpen == 1 && g->offender == nullptr);
+  unit->jumps = 0;
+  g->wantOpen = 0;
+  EXPECT(type.handleCollision(g, unit) == 1);
+  EXPECT(g->wantOpen == 1 && g->offender == unit);
+  g->offender = nullptr;
+  auto* plain = ::new (::operator new(sizeof(Mover))) Mover;
+  plain->objectClass = 3;
+  plain->alignment = -1;
+  plain->position = g->position;
+  EXPECT(type.handleCollision(g, plain) == 1);
+  EXPECT(g->offender == plain);
+  g->offender = nullptr;
+  // (let go without destroy: the movers were never made into units)
+  ::operator delete(static_cast<void*>(plain));
+  ::operator delete(block);
 }
