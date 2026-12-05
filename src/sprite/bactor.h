@@ -45,7 +45,7 @@ class VFXBuildingAppearanceType : public AppearanceType {
 class VFXBuildingAppearance : public VFXAppearance {
  public:
   uint32_t damageFrame = 0;                     // +0x84 setDamageLvl's: the frame drawn (getShape's)
-  // +0x88 the tile frame: nothing sets it but setDamageLvl, which makes 10 or more 0. Until a first hit it is the
+  // +0x88 the tile frame: Building::render's, each frame (setDamageLvl makes 10 or more 0). Before the first, the
   // heap block's word, so the port keeps it there (tile, setTile; docs/appearance.md, "A building's tile").
   VFXBuildingAppearanceType* buildingType = nullptr;  // +0x8c
   Shape* tileShape = nullptr;                   // +0x90 the tile frame render last drew

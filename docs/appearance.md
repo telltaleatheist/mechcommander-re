@@ -224,12 +224,13 @@ the **tile frame** (`getTileShape(+0x88)`, packets 0 to 9).
 
 ### A building's tile
 
-Nothing sets `+0x88` but `setDamageLvl`, which makes a value of 10 or more 0. So until the building is first hit
-the tile is whatever the appearance's heap block held. A fresh block (the list's heap is filled with 0xff) holds -1,
-so no tile is drawn until the first hit, then tile 0 is. A reused block could hold anything; when that is 0 to 9,
-that tile is drawn from the start. As with a pop-up's tint (above), the port keeps `+0x88` in its heap block, where
-the original's is, so the same bytes give the same tile (`tile`, `setTile`, FIX (A)). Whether a mission's load ever
-gives a building a reused block is the same open question as the pop-ups' (step 5).
+`Building::render` sets `+0x88` every frame, before the appearance's update, from the building's own tile byte
+(`+0xd4`), which the object block manager sets from the high four bits of the map's record (docs/buildings.md).
+`setDamageLvl` makes a value of 10 or more 0, until the next frame sets it back; 10 or more draws no tile. The
+appearance's constructor never sets it, so the one read before the first set (the first frame's `recalcBounds`, in
+`isVisible`, before `render` sets it) is whatever the appearance's heap block held: a fresh block (the list's heap
+is filled with 0xff) holds -1. As with a pop-up's tint (above), the port keeps `+0x88` in its heap block, where the
+original's is, so the same bytes give the same bounds (`tile`, `setTile`, FIX (A)).
 
 Only tile 0 is a real picture for every building. Of the 1,574 tables for tiles 1 to 9 in the 202 building packets,
 880 are two-frame stand-ins (the first frame's box inverted: no pixels) whose zoomed-out frame lies past their own

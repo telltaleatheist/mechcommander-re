@@ -279,7 +279,7 @@ def unit_world(**changes):
         (0x88, BUILDING_APP, [4, -1, 3]), (0xdc, SENSOR, [7]), (0xe0, WORD, [1]), (0xf0, PILOTS, [-2, 6, -2, -2])])
     by[4098].update(building=1, damage=bits(100.0), t30=80, fields=[
         (0x88, TREE_APP, [3]), (0x110, WORD, [0]), (0x11c, PILOTS, [-2, -2, -2, 7]), (0, SALVAGE, [1, 2, 5, 6]),
-        (0x12c, SOMETHING, []), (0x130, WORD, [0])])
+        (0x12c, WORD, [1]), (0x130, WORD, [0])])
     w['objects'] += [
         thing(0x1e, 4101, building=1, damage=bits(41.0), t30=40, captureable=1, fields=[(0x110, WORD, [1])]),
         thing(0x1f, 4102, damage=bits(10.0), t30=50, fields=[(0xe4, WORD, [1]), (0xd8, WORD, [7]),
@@ -289,15 +289,15 @@ def unit_world(**changes):
         thing(0x18, 4105, damage=bits(0.0), fields=[(0x4c, WORD, [7])]),
         thing(0x18, 4106, damage=bits(2.5), t30=9, fields=[(0x4c, WORD, [3])]),
         thing(0x16, 4107, damage=bits(33.0), t30=100),
-        thing(0x1b, 4108, side=1, refit=bits(5.0), building=1, fields=[(0x12c, SOMETHING, []), (0x130, WORD, [0])]),
-        thing(0x1b, 4109, side=1, refit=bits(5.0), building=1, fields=[(0x12c, SOMETHING, []), (0x130, WORD, [1]),
+        thing(0x1b, 4108, side=1, refit=bits(5.0), building=1, fields=[(0x12c, WORD, [1]), (0x130, WORD, [0])]),
+        thing(0x1b, 4109, side=1, refit=bits(5.0), building=1, fields=[(0x12c, WORD, [1]), (0x130, WORD, [1]),
                                                                       (0x134, OBJECT, [514])]),
-        thing(0x1b, 4110, side=1, refit=bits(0.0), building=1, fields=[(0x12c, SOMETHING, [])]),
+        thing(0x1b, 4110, side=1, refit=bits(0.0), building=1, fields=[(0x12c, WORD, [1])]),
         thing(0x1b, 4111, side=1, refit=bits(5.0), building=1),
         thing(0x10, 4112, building=1, t30=10, damage=bits(-2.0), fields=[(0x88, BUILDING_APP, [4, 1, 2])]),
         thing(0x1d, 4113, damage=bits(250.0), t44=100, fields=[(0xd0, TRAIN, [bits(30.0), bits(10.0)])]),
         thing(0x1d, 4114, fields=[(0xd0, TRAIN, [bits(30.0), bits(10.0)])]),
-        thing(0x1b, 4115, side=1, refit=bits(5.0), building=1, fields=[(0x12c, SOMETHING, []), (0x130, WORD, [0]),
+        thing(0x1b, 4115, side=1, refit=bits(5.0), building=1, fields=[(0x12c, WORD, [1]), (0x130, WORD, [0]),
                                                                       (0x134, OBJECT, [512])]),
         thing(0x1e, 4116, building=1, damage=bits(1.0), t30=40),
     ]

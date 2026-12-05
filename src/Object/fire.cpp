@@ -15,6 +15,7 @@
 #include "Object/collsn.h"
 #include "Object/object.h"
 #include "Object/objque.h"
+#include "Object/tbldng.h"
 #include "Object/team.h"
 #include "Object/terrobj.h"
 #include "Object/tree.h"
@@ -80,7 +81,7 @@ int32_t FireType::handleCollision(GameObject* collidee, GameObject* collider) {
     case 0x10: {
       if (RollDice(10) == 0) break;
       const float time = 10.0f / static_cast<BuildingType*>(collider->getObjectType())->timeToBurnDamage;
-      if (fireHooks.buildingLightOnFire != nullptr) fireHooks.buildingLightOnFire(collider, time);
+      static_cast<Building*>(collider)->lightOnFire(time);
       if (multiplayer() && fireHooks.addLightOnFireChunk != nullptr)
         fireHooks.addLightOnFireChunk(collider, crt_ftol(time));
       break;
@@ -97,7 +98,7 @@ int32_t FireType::handleCollision(GameObject* collidee, GameObject* collider) {
       break;
     case 0x1b:
       if (RollDice(10) == 0) break;
-      if (fireHooks.treeBuildingLightOnFire != nullptr) fireHooks.treeBuildingLightOnFire(collider, 15.0f);
+      static_cast<TreeBuilding*>(collider)->lightOnFire(15.0f);
       if (multiplayer() && fireHooks.addLightOnFireChunk != nullptr) fireHooks.addLightOnFireChunk(collider, 15);
       break;
     default:

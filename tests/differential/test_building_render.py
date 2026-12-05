@@ -1,6 +1,6 @@
 """The building appearances drawn against the original (test_appearance_render.py, docs/appearance.md, "Building
 appearances"): every building appearance id, a few appearances of each, damaged and drawn over many frames, with the
-tile (+0x88, which nothing but setDamageLvl writes) as the original's heap block holds it and some put in both.
+tile (+0x88, which here only setDamageLvl writes; a building's render sets it, test_buildings.py) as the original's heap block holds it and some put in both.
 
     .venv/bin/python tests/differential/test_building_render.py
 """

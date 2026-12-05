@@ -11,6 +11,7 @@
 #include "Appear/apprtype.h"
 #include "Camera/camera.h"
 #include "Engine/celement.h"
+#include "Object/bldng.h"
 #include "Object/gameobj.h"
 #include "Object/objevnt.h"
 #include "Object/objtype.h"
@@ -47,8 +48,14 @@ bool lessEqualOrNan(double a, double b) { return !(a > b); }
 bool isBlockList(const ObjectQueueNode* node) {
   return std::strstr(node->id, "TBlk") != nullptr || std::strstr(node->id, "RBlk") != nullptr;
 }
-// FIX (A): the fields of classes not ported yet, through the hook (their layouts aren't ours).
+// A building's 32-bit field by its offset (bldng.h); FIX (A): the fields of classes not ported yet, through the hook
+// (their layouts aren't ours).
 int32_t field(BaseObject* object, int32_t offset) {
+  if (const void* at = buildingField(object, offset)) {
+    int32_t v;
+    std::memcpy(&v, at, 4);  // (only the int fields are read here: a building's +0x8c to +0x98)
+    return v;
+  }
   return objectQueueHooks.classField ? objectQueueHooks.classField(object, offset) : 0;
 }
 float fieldFloat(BaseObject* object, int32_t offset) {

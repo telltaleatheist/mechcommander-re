@@ -14,7 +14,8 @@ struct ObjectBlockHooks {
   // A field of a class not ported yet set (a bridge's +0x3c vertex, +0x40 block, +0x4c kind, and when it starts
   // damaged +0x44 and +0x54 to 1 and +0x48 its damage as a float): its 4 bytes.
   void (*setClassField)(BaseObject* object, int32_t offset, int32_t bits) = nullptr;
-  // The class's own setup of an object that starts in a state (the record's low four bits, set): class 0x10
+  // The class's own setup of an object that starts in a state (the record's low four bits, set), for an object that
+  // isn't a Building or TreeBuilding (a test's stand-in; those two are set up here): class 0x10
   // keeps the high four bits at +0xd4 (always); 0x1b is made dead (+0xdc, +0xe0 1, after the port sets field24 0 and status 2; its sensor
   // (+0x10c) disabled, its appearance (+0x88) given state 5, 0xff); 0x1f's gate destroyed (Gate::destroyGate 1).
   void (*classSetup)(GameObject* object, int32_t objectClass, uint8_t flags) = nullptr;

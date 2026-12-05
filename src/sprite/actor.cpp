@@ -424,11 +424,12 @@ void VFXAppearance::drawBars() {
   data.vertices[0].vy = uint32_t(crt_ftol(double(barY) - 1.0));
   data.vertices[1].vx = uint32_t(crt_ftol(double(barX) + width + 1.0));
   data.vertices[1].vy = uint32_t(crt_ftol(double(barY) + height + 1.0));
-  const float full = float(obj->standInType()->damageLevel);
+  const int32_t level = damageLevelOf(obj);
+  const float full = float(level);
   float health = float(double(full) - obj->getDamage());
   if (health < 0.0f) health = 0.0f;
   // The fill from the quotient unrounded (as it stays on the FPU's stack), the test against 0.001 from it as stored.
-  const double quotient = double(health) / obj->standInType()->damageLevel;
+  const double quotient = double(health) / level;
   const float ratio = float(quotient);
   double fill = quotient * width;
   if (fill < 1.0 && ratio > 0.001) fill = 1.0;

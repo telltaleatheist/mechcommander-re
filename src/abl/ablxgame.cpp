@@ -1099,12 +1099,14 @@ AblAddr execHbGetHomeTeam(AblAddr /*routineIdPtr*/) {
 }
 // ---- MC1-66: what the scripts ask and set of a unit (docs/abl.md, "The game's built-ins").
 
-// A field of a class still to come, by its offset in the original's object (hooks.classField).
+// A field by its offset in the original's object: a building's or tree building's own (bldng.h), else a class's
+// still to come (hooks.classField).
 template <class T>
 T& classField(GameObject* object, int32_t offset) {
   // FIX (A): those classes' layouts aren't ours yet; with no hook, a cleared field of our own. docs/fixes.md.
   static uint64_t none[4];
-  void* at = hooks.classField ? hooks.classField(object, offset) : nullptr;
+  void* at = buildingField(object, offset);
+  if (at == nullptr && hooks.classField) at = hooks.classField(object, offset);
   if (at == nullptr) {
     std::memset(none, 0, sizeof none);
     at = none;
@@ -2013,7 +2015,7 @@ AblAddr execHbGetFixed(AblAddr /*routineIdPtr*/) {
   pop();
   int32_t result = -1;
   GameObject* bay = findPart(bayPart);
-  if (bay == nullptr || bay->objectClass != 0x1b || classField<void*>(bay, 0x12c) == nullptr) {
+  if (bay == nullptr || bay->objectClass != 0x1b || classField<int32_t>(bay, 0x12c) == 0) {
     result = 8;
   } else if (!(double(bay->getRefitPoints()) > 0.0)) {
     result = 1;

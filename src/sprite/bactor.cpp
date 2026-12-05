@@ -194,14 +194,15 @@ int32_t VFXBuildingAppearance::recalcBounds(Camera* /*camera*/) {
   }
   if (eye == nullptr) return result;
   ObjectStandIn* obj = object;
-  ObjectStandIn* building = obj->objectClass == 0x10 ? obj : nullptr;
+  int32_t offsetX = 0, offsetY = 0;
+  const bool building = buildingDrawOffsetOf(obj, offsetX, offsetY);
   const float scale = eye->cameraScale == 1 ? 0.5f : 1.0f;
   const vector_2d pos = obj->getScreenPos(0);
   double x = pos.x;
   float y = pos.y;
-  if (building != nullptr) {
-    x = double(building->drawOffsetX) * scale + x;
-    y = float(double(building->drawOffsetY) * scale + y);
+  if (building) {
+    x = double(offsetX) * scale + x;
+    y = float(double(offsetY) * scale + y);
   }
   // The left edge stays unrounded for the right's sum, the top rounded (as the original's FPU stack has them).
   const double left = double(scale) * shapeLeft + x;
@@ -225,14 +226,14 @@ int32_t VFXBuildingAppearance::recalcBounds(Camera* /*camera*/) {
   return 1;
 }
 
-// Never called; preserved. The collision box: the frame's (as last drawn, its numbered frame clamped) from the
-// building's draw offset, unscaled.
+// Building::update's, for a type with no extent radius. The collision box: the frame's (as last drawn, its numbered
+// frame clamped) from the building's draw offset, unscaled.
 void VFXBuildingAppearance::calcCollideBounds() {
   float offsetX = 0, offsetY = 0;
-  ObjectStandIn* obj = object;
-  if (obj->objectClass == 0x10 && obj != nullptr) {
-    offsetX = float(obj->drawOffsetX);
-    offsetY = float(obj->drawOffsetY);
+  int32_t dx = 0, dy = 0;
+  if (buildingDrawOffsetOf(object, dx, dy)) {
+    offsetX = float(dx);
+    offsetY = float(dy);
   }
   upperLeftX = offsetX;
   upperLeftY = offsetY;
@@ -255,11 +256,9 @@ void VFXBuildingAppearance::calcCollideBounds() {
 // draws its frame 1 (the half-size picture). Then the bars, the selection and a captured building's flashing box.
 int32_t VFXBuildingAppearance::render(int32_t /*depth*/) {
   const int32_t camera = eye->id - 1;
-  ObjectStandIn* building = nullptr;
-  if (object->objectClass == 0x10 && object != nullptr) {
-    building = object;
-    screenPos = object->getScreenPos(camera);
-  }
+  int32_t offsetX = 0, offsetY = 0;
+  const bool building = buildingDrawOffsetOf(object, offsetX, offsetY);
+  if (building) screenPos = object->getScreenPos(camera);
   Shape* shape = buildingType->getShape(damageFrame);
   currentShape = shape;
   Shape* tileFrame = buildingType->getTileShape(tile());
@@ -272,9 +271,9 @@ int32_t VFXBuildingAppearance::render(int32_t /*depth*/) {
     std::strcpy(e->name, full ? "bactor1" : "bactor2");
     ElementList->add(e);
   }
-  if (building != nullptr) {
-    screenPos.x = float(double(building->drawOffsetX) * scale + screenPos.x);
-    screenPos.y = float(double(building->drawOffsetY) * scale + screenPos.y);
+  if (building) {
+    screenPos.x = float(double(offsetX) * scale + screenPos.x);
+    screenPos.y = float(double(offsetY) * scale + screenPos.y);
   }
   if (shape != nullptr && shape->frameList != nullptr) {
     const float y = screenPos.y;
@@ -353,10 +352,11 @@ void VFXBuildingAppearance::drawBars() {
   data.vertices[0].vy = uint32_t(crt_ftol(double(barY) - 1.0));
   data.vertices[1].vx = uint32_t(crt_ftol(double(barX) + width + 1.0));
   data.vertices[1].vy = uint32_t(crt_ftol(double(barY) + height + 1.0));
-  const float full = float(obj->standInType()->damageLevel);
+  const int32_t level = damageLevelOf(obj);
+  const float full = float(level);
   float health = float(double(full) - obj->getDamage());
   if (health < 0.0f) health = 0.0f;
-  const double quotient = double(health) / obj->standInType()->damageLevel;
+  const double quotient = double(health) / level;
   const float ratio = float(quotient);
   double fill = quotient * width;
   if (fill < 1.0 && ratio > 0.001) fill = 1.0;

@@ -86,6 +86,12 @@ class Appearance {
 };
 
 // The draw offset of the object an appearance draws, for the classes that have one (BigGameObject's +0x8c, +0x90,
-// read only for the classes 0x15, 0x16, 0x17 and 0x1b): true and the offset; false for the others. A tree's and a
-// terrain object's are their own fields (their classes are ported), the others' a stand-in's.
+// read only for the classes 0x15, 0x16, 0x17 and 0x1b): true and the offset; false for the others. A tree's, a
+// terrain object's and a tree building's are their own fields (their classes are ported), the others' a stand-in's.
 bool drawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y);
+// A building's (class 0x10) draw offset, as VFXBuildingAppearance reads it: true and the offset; false for another
+// class. A Building's own fields, a stand-in's otherwise (a test's).
+bool buildingDrawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y);
+// The health bars' full length: the object's type's +0x30 (its DmgLevel). A Building's and a TreeBuilding's from
+// their types, a stand-in's from its stand-in type.
+int32_t damageLevelOf(ObjectStandIn* obj);

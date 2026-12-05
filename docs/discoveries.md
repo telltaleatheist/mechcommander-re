@@ -576,12 +576,29 @@ end, for a moment (`appearance.md`, "PU appearances").
 Like a vehicle's, the box around a bullet, laser, jet or piece of debris is worked out from its pictures and only
 ever widens: it ends up the size of the largest picture it has shown (`appearance.md`, "Arm appearances").
 
-## A building's ground tile appears when it is first hit
+## A building's ground tile comes from the map
 
-A building draws two pictures: itself, and a tile under it. The tile's number is set only when the building is first
-hit. Before that it is whatever the memory held: in fresh memory, "none", so the tile shows up only on the first
-hit. Reused memory could hold a number from 0 to 9 and show that tile from the start (`appearance.md`, "A
-building's tile").
+A building draws two pictures: itself, and a tile under it. The tile's number is the map's: each building on a map
+carries a number from 0 to 15 with it, and the building sets its tile from it every frame. Tiles 10 to 15 draw no
+tile, and a building given 10 also ignores its type's base offset and stands where the map puts it (`buildings.md`,
+`appearance.md`, "A building's tile").
+
+## Buildings
+
+- A building's picture shows its damage in 16 steps: each sixteenth of the damage it can take moves it one picture on.
+- A building whose data gives no side (-1) belongs to the player's side. The game reads a building's side from a
+  list of the three sides, and -1 lands on the word just before the list, which is the player's side. -2, -3 and -4
+  land on the Inner Sphere, the allies and the Clans the same way. (`buildings.md`)
+- A unit that runs into a building damages it (10 points) only while the unit is still in its short spell free of
+  collisions; once that has passed, running into a building does nothing. The test is the wrong way round. Artillery
+  never damages a building this way.
+- A building stops taking damage at the hit that destroys it, and its damage is cut back to exactly what it could
+  take. A building drawn as a tree (towers, repair bays, small buildings) keeps the whole of that last hit, so its
+  damage can end above what it could take.
+- When a building drawn as a tree falls, it always plays its "hit" fall, never the plain one: it is marked hit on
+  every shot, before the game asks which fall to play.
+- A tree-like building counts as on screen when its shadow is, even if the building itself is off the edge.
+- A sensor contact's blinking blip runs one picture past its last before it starts over.
 
 ## Stray lines on some wrecks and damaged buildings
 

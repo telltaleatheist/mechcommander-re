@@ -23,8 +23,10 @@
 #include "Object/tbldng.h"
 #include "Object/terrobj.h"
 #include "Object/tree.h"
+#include "Object/contact.h"
 #include "Object/turret.h"
 #include "Terrain/terrain.h"
+#include "sprite/actor.h"
 #include "gui/asystem.h"
 
 ObjectBlockHooks objectBlockHooks;
@@ -221,7 +223,11 @@ int32_t ObjectBlockManager::setupObjectQueue(uint32_t listIndex, uint32_t packet
     switch (objectClass) {
       case 0x10:
         if (damaged) setDamaged();
-        if (objectBlockHooks.classSetup) objectBlockHooks.classSetup(object, objectClass, r.flags);
+        // Its tile frame from the record's high four bits (10: its own pixel offset kept, not its type's base one).
+        if (auto* building = dynamic_cast<Building*>(object))
+          building->tile = uint8_t(r.flags >> 4);
+        else if (objectBlockHooks.classSetup)
+          objectBlockHooks.classSetup(object, objectClass, r.flags);
         object->setTerrainPosition(position, place);
         break;
       case 0x15:
@@ -236,7 +242,15 @@ int32_t ObjectBlockManager::setupObjectQueue(uint32_t listIndex, uint32_t packet
           setDamaged();
           object->field24 = 0;
           object->status = 2;  // destroyed
-          if (objectBlockHooks.classSetup) objectBlockHooks.classSetup(object, objectClass, r.flags);
+          // Fallen already: its sensor off, its appearance in the fallen state.
+          if (auto* tree = dynamic_cast<TreeBuilding*>(object)) {
+            tree->hit = 1;
+            tree->fallen = 1;
+            if (tree->sensor != nullptr) tree->sensor->disable();
+            if (tree->appearance != nullptr) tree->appearance->setTypeId(5, 0xff);  // FIX (A): no appearance
+          } else if (objectBlockHooks.classSetup) {
+            objectBlockHooks.classSetup(object, objectClass, r.flags);
+          }
         }
         break;
       case 0x1f:

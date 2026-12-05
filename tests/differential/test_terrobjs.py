@@ -18,21 +18,21 @@ object's update, render, isVisible, kill, init, handleEvent, getBlockAndVertexNu
 setTerrainPosition, lightOnFire, getAppearance, the type's handleCollision (a light standing as a mech, a vehicle, a
 fire, artillery or anything) and handleDestruction, a tree's isRevealed, getFrame and setFrame, a terrain object's
 setDamage; a fire's update, render, isVisible, kill, handleStaticCollision (the trees and terrain objects on TBlk0
-and TBlk1, and lights standing as walls and tree buildings), get/setExtentRadius, finishFireNow, addTimeLeftToBurn,
-isRevealed, getAppearancePtr, the type's handleCollision (a tree; a light standing as a building, with a building's
-type for the call, a wall or a tree building) and handleDestruction. Render passes (the draw list: the objects, their
-shadows, fires and lights, the extents' ellipses, the fires' sensor blips). Fires made on the way (a hit, lightOnFire,
-a fire reaching a tree) are followed. After each: the answer, every object compared, what was put on objectList's
-first list, the hooks' log (the network's chunks, the buildings' and walls' lightOnFire), the contact manager's
+and TBlk1, and lights standing as walls), get/setExtentRadius, finishFireNow, addTimeLeftToBurn, isRevealed,
+getAppearancePtr, the type's handleCollision (a tree; a light standing as a wall or anything else; fires reaching
+real buildings and tree buildings are test_buildings.py's) and handleDestruction. Render passes (the draw list: the
+objects, their shadows, fires and lights, the extents' ellipses, the fires' sensor blips). Fires made on the way (a
+hit, lightOnFire, a fire reaching a tree) are followed. After each: the answer, every object compared, what was put
+on objectList's first list, the hooks' log (the network's chunks, the walls' lightOnFire), the contact manager's
 fields and records (contacts.py: the real one on both sides, as test_trains.py's), maxFiresList and
 currentFireIndex, the random seed; the heaps every 200 rounds and at the end.
 
-Stood in for on the original's side as in test_trains.py, and Building::lightOnFire, MiscTerrainObject::lightOnFire,
-TreeBuilding::lightOnFire and MultiPlayer::addLightOnFireChunk (logged). Never asked (the original's crashes, the
-port's FIX (A)s: tests/test_terrobj_bounds.cpp): a vertex off the map, a fire's slot past maxFiresList, a fire with no
-appearance; a forest owner (MiscTerrainObject, not ported). A type's extent too large for the grid ends the
-original's call (Fatal): the port's object and type are then settled as the original left them. Every frame takes
-time (a frame of none can stop the game in an appearance's update: test_appearance_render.py's).
+Stood in for on the original's side as in test_trains.py, and MiscTerrainObject::lightOnFire and
+MultiPlayer::addLightOnFireChunk (logged). Never asked (the original's crashes, the port's FIX (A)s:
+tests/test_terrobj_bounds.cpp): a vertex off the map, a fire's slot past maxFiresList, a fire with no appearance;
+a forest owner (MiscTerrainObject, not ported). A type's extent too large for the grid ends the original's call
+(Fatal): the port's object and type are then settled as the original left them. Every frame takes time (a frame of
+none can stop the game in an appearance's update: test_appearance_render.py's).
 """
 import ctypes
 import random
@@ -65,7 +65,6 @@ fx.SIZES.update({TREE: 0x100, TOBJ: 0xd0, FIRE: 0xb4})
 fx.APPEARANCE_AT.update({TREE: 0x88, TOBJ: 0x88})
 fx.DELETING_DTOR.update({TREE: 0x0069c760, TOBJ: 0x00698570, FIRE: 0x006605f0})
 PACKET_KIND = {TREE: 0, TOBJ: 0xb, FIRE: 5}
-BUILDING_KIND = 1
 FUNCTIONS = {
     TREE: {0: 0x0069ce00, 1: 0x0069d220, 2: 0x0069cc30, 3: 0x0069c730, 4: 0x0069c5f0, 5: 0x0069d140, 6: 0x0069c740,
            7: 0x0069d770, 8: 0x0069c600, 9: 0x0069c610, 10: 0x0069d1a0, 11: 0x0069c720, 12: 0x0069ca10,
@@ -78,7 +77,7 @@ FUNCTIONS = {
 }
 TYPE_FUNCTIONS = (12, 13)  # called on the type (ecx), the object first
 ANSWERS = {TREE: (0, 2, 3, 5, 7, 12, 13, 14), TOBJ: (0, 2, 3, 5, 7, 12, 13), FIRE: (0, 2, 3, 10, 12, 13)}
-BUILDING_LIGHT, MISC_LIGHT, TREE_BUILDING_LIGHT, LIGHT_CHUNK = 0x00652500, 0x00654d30, 0x00695d20, 0x00605d90
+MISC_LIGHT, LIGHT_CHUNK = 0x00654d30, 0x00605d90
 MAX_FIRES_BURNING, CURRENT_FIRE_INDEX, MAX_FIRES_LIST, GRID_RADIUS = 0x007dd0d0, 0x007dd0d4, 0x007dd0d8, 0x007dd06c
 VERTICES_BLOCK_SIDE, TOTAL_BLOCKS, SCREEN_POS_X, SCREEN_POS_Y, BLOCK_OFFSETS = \
     0x00809f0c, 0x00809f18, 0x00809f58, 0x00809f5c, 0x00809f60
@@ -117,13 +116,11 @@ class TerrObjs(Trains):
         self.pieces = []         # the trees and terrain objects
         self.fires = []          # every fire made
         self.settled_apps = set()
-        self.building_type = None
 
         def flog(entry, value=0):
             self.flog.append(entry)
             return value
-        for code, addr in ((30, BUILDING_LIGHT), (31, MISC_LIGHT), (32, TREE_BUILDING_LIGHT)):
-            o.stub_function(addr, lambda o, code=code: flog((code, o.ecx, o.arg(0))), 4)
+        o.stub_function(MISC_LIGHT, lambda o: flog((31, o.ecx, o.arg(0))), 4)
         o.stub_function(LIGHT_CHUNK, lambda o: flog((33, o.arg(0), o.arg(1))), 8)
 
     # The world past test_trains.py's.
@@ -471,7 +468,8 @@ class TerrObjs(Trains):
 
     def compare_draw_list(self, what):
         """The draw list (test_trains.py's): the extents' ellipses (kind 7), VFX elements (4: the objects, the
-        shadows, the sensor blips) and delta elements (3: an appearance's frames drawn over its first)."""
+        shadows, the sensor blips), delta elements (3: an appearance's frames drawn over its first) and polygons (6:
+        a building's damage bars, test_effects.py's compare)."""
         o = self.o
         room = 8 + 3 * fx.MAX_GROUPS + 18 * 4096
         out = (U32 * room)()
@@ -497,6 +495,11 @@ class TerrObjs(Trains):
                     raise Fail(f'{what}: element {i} (an ellipse): original {orig}, port {got}')
                 k += 7
                 self.counts['ellipses'] = self.counts.get('ellipses', 0) + 1
+                continue
+            if vt == fx.POLY_ELEMENT and port[k] == 6:
+                self.compare_polygon(f'{what}: element {i}', e, port[k + 1:k + 3 + 0xbc // 4])
+                k += 3 + 0xbc // 4
+                self.counts['polygons'] = self.counts.get('polygons', 0) + 1
                 continue
             kind = {fx.VFX_ELEMENT: 4, DELTA_ELEMENT: 3, LINE_ELEMENT: 0}.get(vt)
             if kind is None or port[k] != kind:
@@ -533,7 +536,11 @@ class TerrObjs(Trains):
             if kind == 4:
                 name = struct.pack('<2I', *got[10:12])
                 cut = lambda b: b[:b.index(0) + 1].ljust(8, b'\0') if 0 in b else b
-                if name.startswith((b'actor1\0', b'actor2\0', b'gvactor\0')):
+                # (a sensor blip is named only by a building's render, "blipN"; a tree building's keeps the region's
+                # old bytes, whatever element held it)
+                blip = 0x10 <= place[0] < 0x15
+                if name.startswith((b'blip1\0', b'blip2\0', b'blip3\0')) if blip else \
+                        name.startswith((b'actor1\0', b'actor2\0', b'gvactor\0')):
                     for w in (orig, got):
                         b = struct.pack('<4I', *w[10:14])
                         w[10:14] = list(struct.unpack('<4I', cut(b[:8]) + bytes(8)))
@@ -656,24 +663,75 @@ class TerrObjs(Trains):
         self.counts['extent Fatal'] = self.counts.get('extent Fatal', 0) + 1
         self.compare_all(f'{what}: settled after Fatal')
 
-    def as_building(self, collider, on):
-        """A light standing as a building for FireType::handleCollision: its class 0x10 and a building's type (the
-        call reads its TimeToBurnDamage); then put back."""
-        o, p = self.o, self.probe
-        if on:
-            self.saved = (o.read(collider, 0x18), self.port_image(collider)[1][0])
-            img = bytearray(o.read(collider, fx.SIZES[LIGHT]))
-            struct.pack_into('<i', img, 4, 0x10)
-            self.set_object(collider, bytes(img))
-            o.u32(collider + 0x14, self.building_type[0])
-            p.probe_art_set_type(self.o2p[collider], self.building_type[1])
-        else:
-            head, port_type = self.saved
-            img = bytearray(o.read(collider, fx.SIZES[LIGHT]))
-            img[4:8] = head[4:8]
-            self.set_object(collider, bytes(img))
-            o.u32(collider + 0x14, struct.unpack_from('<I', head, 0x14)[0])
-            p.probe_art_set_type(self.o2p[collider], port_type)
+
+def terrobj_world(t, rng, packet_kinds):
+    """The world test_terrobjs.py and test_buildings.py share, on test_trains.py's: startObjects, the contacts, the
+    hooks, the map's sizes, the fires' globals, a TBlk list for every terrain block (TBlk0 and TBlk1 with lights
+    standing as walls) and six colliders (lights). `packet_kinds` maps each test kind to its packets' kind: their
+    packets go in t.idents. Returns the lights' packets and the colliders."""
+    o, p = t.o, t.probe
+    kinds = t.start()
+    t.contacts = Contacts(t, CONTACTS, owner_of=lambda a: t.o2p.get(a))
+    for i in range(CONTACTS):
+        t.pair(*t.contacts.record(i))
+    p.probe_tr_hooks()
+    p.probe_to_hooks()
+    t.idents = {k: sorted(i for i in kinds if kinds[i] == pk and i not in FATAL_PACKETS)
+                for k, pk in packet_kinds.items()}
+    lights = sorted(i for i in kinds if kinds[i] == fx.PACKET_KIND[LIGHT] and i not in FATAL_PACKETS)
+    for k in packet_kinds:
+        if not t.idents[k]:
+            raise Fail(f'no {fx.NAMES[k]} packets')
+    size = (I32 * 2)()
+    p.probe_tr_map_size(size)
+    t.height, t.width = size[0], size[1]
+    t.cells = o.r32(o.r32(GAME_MAP))
+    t.vbs, t.bms = s32(o.r32(VERTICES_BLOCK_SIDE)), s32(o.r32(BLOCKS_SIDE))
+    t.total_blocks = s32(o.r32(TOTAL_BLOCKS))
+    if t.vbs * t.bms > min(t.height, t.width) or t.total_blocks != t.bms * t.bms:
+        raise Fail(f'the map ({t.height} by {t.width}) is smaller than its vertices ({t.bms} blocks of {t.vbs}): '
+                   f'a vertex could be off it (test bug)')
+    out = (U64 * 2)()
+    p.probe_art_first_list(out)
+    t.list_end = (o.r32(o.r32(o.r32(OBJECT_LIST)) + 0x10), out[1])
+    # The fires' globals: MaxFiresBurning, no list yet, the index at its start.
+    o.u32(MAX_FIRES_BURNING, MAX_FIRES)
+    o.u32(CURRENT_FIRE_INDEX, 0)
+    o.u32(MAX_FIRES_LIST, 0)
+    o.u32(GRID_RADIUS, 1000)
+    p.probe_to_fires(MAX_FIRES, 0)
+    p.probe_to_grid(1000)
+    t.train_world()
+    # A TBlk list for every terrain block (handleStaticCollision's), TBlk0 and TBlk1 with lights standing as
+    # walls (0x18) too (a light can't stand as a building: the port's fire reaches the real class).
+    t.block_lists = {}
+    for block in range(t.total_blocks):
+        name = f'TBlk{block}'
+        node = o.alloc(0x18)
+        t.call(QUEUE_NODE_CTOR, ecx=node, args=(t.cstr(name),))
+        t.call(QUEUE_ADD_LIST, ecx=o.r32(OBJECT_LIST), args=(node,))
+        pn = p.probe_art_block_list(name.encode())
+        t.block_lists[block] = (node, pn)
+        if block < 2:
+            for _ in range(rng.choice((1, 2))):
+                a = t.create(rng.choice(lights), f'{name}\'s light')
+                if a:
+                    img = bytearray(o.read(a, fx.SIZES[LIGHT]))
+                    struct.pack_into('<i', img, 4, rng.choice((0x18, 0)))
+                    t.set_object(a, bytes(img))
+                    t.call(QUEUE_ADD_NODE, ecx=node, args=(a,))
+                    p.probe_art_list_add(pn, t.o2p[a])
+                    t.on_block_lists.add(a)
+        t.compare_fatals(f'block list {name}')
+    t.compare_log('the block lists')
+    # Colliders for handleCollision: lights standing as anything.
+    colliders = []
+    while len(colliders) < 6:
+        a = t.create(rng.choice(lights), 'a collider')
+        if a:
+            colliders.append(a)
+    t.compare_log('the colliders')
+    return lights, colliders
 
 
 def main():
@@ -684,74 +742,7 @@ def main():
     o, p = t.o, t.probe
     counts = t.counts
     try:
-        kinds = t.start()
-        t.contacts = Contacts(t, CONTACTS, owner_of=lambda a: t.o2p.get(a))
-        for i in range(CONTACTS):
-            t.pair(*t.contacts.record(i))
-        p.probe_tr_hooks()
-        p.probe_to_hooks()
-        t.idents = {k: sorted(i for i in kinds if kinds[i] == PACKET_KIND[k] and i not in FATAL_PACKETS)
-                    for k in (TREE, TOBJ, FIRE)}
-        lights = sorted(i for i in kinds if kinds[i] == fx.PACKET_KIND[LIGHT] and i not in FATAL_PACKETS)
-        buildings = sorted(i for i in kinds if kinds[i] == BUILDING_KIND and i not in FATAL_PACKETS)
-        for k in (TREE, TOBJ, FIRE):
-            if not t.idents[k]:
-                raise Fail(f'no {fx.NAMES[k]} packets')
-        size = (I32 * 2)()
-        p.probe_tr_map_size(size)
-        t.height, t.width = size[0], size[1]
-        t.cells = o.r32(o.r32(GAME_MAP))
-        t.vbs, t.bms = s32(o.r32(VERTICES_BLOCK_SIDE)), s32(o.r32(BLOCKS_SIDE))
-        t.total_blocks = s32(o.r32(TOTAL_BLOCKS))
-        if t.vbs * t.bms > min(t.height, t.width) or t.total_blocks != t.bms * t.bms:
-            raise Fail(f'the map ({t.height} by {t.width}) is smaller than its vertices ({t.bms} blocks of {t.vbs}): '
-                       f'a vertex could be off it (test bug)')
-        out = (U64 * 2)()
-        p.probe_art_first_list(out)
-        t.list_end = (o.r32(o.r32(o.r32(OBJECT_LIST)) + 0x10), out[1])
-        # The fires' globals: MaxFiresBurning, no list yet, the index at its start.
-        o.u32(MAX_FIRES_BURNING, MAX_FIRES)
-        o.u32(CURRENT_FIRE_INDEX, 0)
-        o.u32(MAX_FIRES_LIST, 0)
-        o.u32(GRID_RADIUS, 1000)
-        p.probe_to_fires(MAX_FIRES, 0)
-        p.probe_to_grid(1000)
-        t.train_world()
-        # A building's type (for a light standing as a building in FireType::handleCollision).
-        if buildings:
-            got = t.ot_load(buildings[0], 1)
-            if not got:
-                raise Fail(f'the building type {buildings[0]} did not load')
-            t.building_type = got
-        # A TBlk list for every terrain block (handleStaticCollision's), TBlk0 and TBlk1 with lights standing as
-        # walls (0x18) and tree buildings (0x1b) too.
-        t.block_lists = {}
-        for block in range(t.total_blocks):
-            name = f'TBlk{block}'
-            node = o.alloc(0x18)
-            t.call(QUEUE_NODE_CTOR, ecx=node, args=(t.cstr(name),))
-            t.call(QUEUE_ADD_LIST, ecx=o.r32(OBJECT_LIST), args=(node,))
-            pn = p.probe_art_block_list(name.encode())
-            t.block_lists[block] = (node, pn)
-            if block < 2:
-                for _ in range(rng.choice((1, 2))):
-                    a = t.create(rng.choice(lights), f'{name}\'s light')
-                    if a:
-                        img = bytearray(o.read(a, fx.SIZES[LIGHT]))
-                        struct.pack_into('<i', img, 4, rng.choice((0x18, 0x1b, 0)))
-                        t.set_object(a, bytes(img))
-                        t.call(QUEUE_ADD_NODE, ecx=node, args=(a,))
-                        p.probe_art_list_add(pn, t.o2p[a])
-                        t.on_block_lists.add(a)
-            t.compare_fatals(f'block list {name}')
-        t.compare_log('the block lists')
-        # Colliders for handleCollision: lights standing as anything.
-        colliders = []
-        while len(colliders) < 6:
-            a = t.create(rng.choice(lights), 'a collider')
-            if a:
-                colliders.append(a)
-        t.compare_log('the colliders')
+        lights, colliders = terrobj_world(t, rng, PACKET_KIND)
 
         # Every packet twice.
         for k in (TREE, TOBJ):
@@ -814,18 +805,13 @@ def main():
                 if fn == 1:
                     t.reset_list()
                 if fn == 12 and t.kind[args[0]] == LIGHT:
-                    cls = rng.choice((0x10, 0x18, 0x1b, 0, 2, 0x16)) if t.building_type else \
-                        rng.choice((0x18, 0x1b, 0, 2, 0x16))
-                    if cls == 0x10:
-                        t.as_building(args[0], True)
-                    else:
-                        img = bytearray(o.read(args[0], fx.SIZES[LIGHT]))
-                        struct.pack_into('<i', img, 4, cls)
-                        struct.pack_into('<i', img, 0x30, rng.choice((0, 0, 0, 2)))  # status: destroyed or not
-                        t.set_object(args[0], bytes(img))
+                    # (not a building or tree building: the port's fire reaches the real class; test_buildings.py)
+                    cls = rng.choice((0x18, 0x18, 0, 2, 0x16))
+                    img = bytearray(o.read(args[0], fx.SIZES[LIGHT]))
+                    struct.pack_into('<i', img, 4, cls)
+                    struct.pack_into('<i', img, 0x30, rng.choice((0, 0, 0, 2)))  # status: destroyed or not
+                    t.set_object(args[0], bytes(img))
                     t.call_fn(addr, fn, what, *args)
-                    if cls == 0x10:
-                        t.as_building(args[0], False)
                     continue
                 t.call_fn(addr, fn, what, *args)
                 if fn == 1:

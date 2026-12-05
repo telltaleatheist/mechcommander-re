@@ -11,6 +11,7 @@
 #include "Terrain/terrain.h"
 #include "Color/Color.h"
 #include "Engine/ceglist.h"
+#include "Engine/cepoly.h"
 #include "Engine/crater.h"
 #include "Engine/elements.h"
 #include "Lib/Heap.h"
@@ -34,6 +35,7 @@ extern "C" void probe_go_get(GameObject* o, uint8_t* img, uint64_t* ptrs);
 extern "C" void probe_go_set(GameObject* o, const uint8_t* img, const uint64_t* ptrs);
 extern "C" int32_t probe_tr_kind(GameObject* o);
 extern "C" int32_t probe_dl_element(int32_t kind, const void* e, uint32_t* out);
+int32_t probe_fx_polygon(const PolygonElement* poly, uint32_t* out);  // (probe_effects.cpp)
 
 namespace {
 
@@ -313,16 +315,13 @@ PROBE int32_t probe_to_something_on_fire(int32_t set) {
   return was;
 }
 
-// The hooks the fires reach, logged as test_terrobjs.py's stand-ins log: 30 Building::lightOnFire, 31
-// MiscTerrainObject's, 32 TreeBuilding's (the object, the time's bits), 33 addLightOnFireChunk (the object, the
-// time). After probe_tr_hooks: the weapon hit chunk goes to probe_trains.cpp's log (its entry 9), as the trains'.
+// The hooks the fires reach, logged as test_terrobjs.py's stand-ins log: 31 MiscTerrainObject::lightOnFire (the
+// object, the time's bits), 33 addLightOnFireChunk (the object, the time). After probe_tr_hooks: the weapon hit chunk goes to probe_trains.cpp's log (its entry 9), as the trains'.
 // The contacts are the real manager's (contacts.py).
 PROBE void probe_to_hooks() {
   toLog.clear();
   fireHooks = FireHooks{};
-  fireHooks.buildingLightOnFire = [](GameObject* o, float t) { log({30, ptr(o), bits(t)}); };
   fireHooks.miscTerrainObjectLightOnFire = [](GameObject* o, float t) { log({31, ptr(o), bits(t)}); };
-  fireHooks.treeBuildingLightOnFire = [](GameObject* o, float t) { log({32, ptr(o), bits(t)}); };
   fireHooks.addLightOnFireChunk = [](GameObject* o, int32_t t) { log({33, ptr(o), uint32_t(t)}); };
   fireHooks.addWeaponHitChunk = [](GameObject* t, _WeaponShotInfo* s, int32_t u) {
     if (trainHooks.addWeaponHitChunk != nullptr) trainHooks.addWeaponHitChunk(t, s, u);
@@ -340,7 +339,8 @@ PROBE int32_t probe_to_log(uint64_t* out, int32_t n) {
   return size;
 }
 
-// The draw list as probe_tr_list gives it, the types' heap's shapes (a tree's shadows) placed too (heap 4).
+// The draw list as probe_tr_list gives it, the types' heap's shapes (a tree's shadows) placed too (heap 4), and
+// polygons (6, probe_fx_list's).
 PROBE int32_t probe_to_list(uint32_t* out, int32_t room) {
   ElementBuffer& b = *ElementList;
   int32_t n = 0;
@@ -361,6 +361,10 @@ PROBE int32_t probe_to_list(uint32_t* out, int32_t room) {
       out[n++] = 0;
       out[n++] = 0, out[n++] = 0;
       n += probe_dl_element(0, l, out + n);
+      continue;
+    }
+    if (const auto* poly = dynamic_cast<const PolygonElement*>(b.elements[i])) {
+      n += probe_fx_polygon(poly, out + n);  // (a building's damage bars)
       continue;
     }
     const auto* v = dynamic_cast<const VFXElement*>(b.elements[i]);

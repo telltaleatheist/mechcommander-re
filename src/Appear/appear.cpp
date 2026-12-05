@@ -6,7 +6,9 @@
 #include "Engine/ceglist.h"
 #include "Engine/elements.h"
 #include "Lib/Heap.h"
+#include "Object/bldng.h"
 #include "Object/objstandin.h"
+#include "Object/tbldng.h"
 #include "Object/terrobj.h"
 #include "Object/tree.h"
 
@@ -50,6 +52,9 @@ bool drawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y) {
   } else if (auto* t = dynamic_cast<Tree*>(object)) {
     x = t->pixelOffsetX;
     y = t->pixelOffsetY;
+  } else if (auto* t = dynamic_cast<TreeBuilding*>(object)) {
+    x = t->pixelOffsetX;
+    y = t->pixelOffsetY;
   } else if (auto* s = dynamic_cast<ObjectStandIn*>(object)) {
     x = s->drawOffsetX;
     y = s->drawOffsetY;
@@ -57,6 +62,29 @@ bool drawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y) {
     return false;
   }
   return true;
+}
+
+bool buildingDrawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y) {
+  if (obj == nullptr || obj->objectClass != 0x10) return false;
+  auto* object = reinterpret_cast<BaseObject*>(obj);
+  if (auto* b = dynamic_cast<Building*>(object)) {
+    x = b->pixelOffsetX;
+    y = b->pixelOffsetY;
+  } else if (auto* s = dynamic_cast<ObjectStandIn*>(object)) {
+    x = s->drawOffsetX;
+    y = s->drawOffsetY;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+int32_t damageLevelOf(ObjectStandIn* obj) {
+  auto* object = reinterpret_cast<BaseObject*>(obj);
+  if (auto* b = dynamic_cast<Building*>(object)) return int32_t(static_cast<BuildingType*>(b->objectType)->dmgLevel);
+  if (auto* t = dynamic_cast<TreeBuilding*>(object))
+    return int32_t(static_cast<TreeBuildingType*>(t->objectType)->dmgLevel);
+  return obj->standInType()->damageLevel;
 }
 
 vector_2d Appearance::getScreenPos(Camera* camera) {

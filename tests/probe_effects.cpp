@@ -314,6 +314,23 @@ PROBE void probe_fx_camera(const uint8_t* w) {
   cameraList = &fxCameras;
 }
 
+// A polygon element as the draw lists give it (kind 6): its depth, active, its data (0xac bytes), the texture (its
+// address in systemHeap, -1 outside it), the texture's size, whether it has a table. Returns the words written.
+int32_t probe_fx_polygon(const PolygonElement* poly, uint32_t* out) {
+  int32_t n = 0;
+  out[n++] = 6;
+  out[n++] = uint32_t(bits(poly->depth)), out[n++] = uint32_t(poly->active);
+  std::memcpy(out + n, &poly->data, 0xac);
+  const uint8_t* texture = poly->data.texture;
+  UserHeap* sys = systemHeap;
+  const bool inSystem = sys != nullptr && sys->heap != nullptr && texture >= sys->heap &&
+                        texture < sys->heap + sys->totalSize;
+  out[n + 0xac / 4] = texture == nullptr ? 0u : inSystem ? sys->addressOf(texture) : 0xffffffffu;
+  out[n + 0xb0 / 4] = uint32_t(poly->data.textureWidth), out[n + 0xb4 / 4] = uint32_t(poly->data.textureHeight);
+  out[n + 0xb8 / 4] = poly->data.table != nullptr ? 1u : 0u;
+  return n + 0xbc / 4;
+}
+
 // The draw list: its groups (depth's bits, sortable, count), then each element's kind (4: VFX; 6: a polygon; 9
 // another). A VFX element: its shape's place (shapePlace, 2 words) and its words (probe_dl_element's, 14). A polygon:
 // its depth's bits, active, and its data's 0xbc bytes in the original's layout, its texture as its address in
@@ -329,17 +346,7 @@ PROBE int32_t probe_fx_list(uint32_t* out, int32_t room) {
   out[n++] = uint32_t(b.count);
   for (int32_t i = 0; i < b.count && n + 64 < room; i++) {
     if (const auto* poly = dynamic_cast<const PolygonElement*>(b.elements[i])) {
-      out[n++] = 6;
-      out[n++] = uint32_t(bits(poly->depth)), out[n++] = uint32_t(poly->active);
-      std::memcpy(out + n, &poly->data, 0xac);
-      const uint8_t* texture = poly->data.texture;
-      UserHeap* sys = systemHeap;
-      const bool inSystem = sys != nullptr && sys->heap != nullptr && texture >= sys->heap &&
-                            texture < sys->heap + sys->totalSize;
-      out[n + 0xac / 4] = texture == nullptr ? 0u : inSystem ? sys->addressOf(texture) : 0xffffffffu;
-      out[n + 0xb0 / 4] = uint32_t(poly->data.textureWidth), out[n + 0xb4 / 4] = uint32_t(poly->data.textureHeight);
-      out[n + 0xb8 / 4] = poly->data.table != nullptr ? 1u : 0u;
-      n += 0xbc / 4;
+      n += probe_fx_polygon(poly, out + n);
       continue;
     }
     const auto* v = dynamic_cast<const VFXElement*>(b.elements[i]);
