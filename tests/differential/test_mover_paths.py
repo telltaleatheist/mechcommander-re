@@ -39,8 +39,8 @@ from test_movemap import (CELL_DISTANCE, CLEAR_BRIDGE, DEBUG_TYPE, DOOR_STATE, F
 from test_globalmap import GM, GM_DELETE, GM_NEW, GM_SIZE, SIGNATURES as GM_SIGNATURES  # noqa: E402
 from test_teams import BUILD_ROSTER, COMPONENT_COUNT, COMPONENTS  # noqa: E402
 from sides import ALLIED_TEAM, CLAN_TEAM, IS_TEAM  # noqa: E402
-from warrior import (IN_COMBAT, PILOT_PATHS, PILOT_RADIO, PILOT_TEAM, SIZE as PILOT_SIZE,  # noqa: E402
-                     TAC_ORDER_QUEUE_POS)
+from warrior import (EXECUTE, IN_COMBAT, PILOT_PATHS, PILOT_RADIO, PILOT_TEAM, PLAY_MESSAGE,  # noqa: E402
+                     SIZE as PILOT_SIZE, STATUS, TAC_ORDER_QUEUE_POS)
 from unicorn import UC_HOOK_CODE  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 
@@ -130,7 +130,8 @@ PILOT_CALLS = ('lobotomy', 'getters', 'setTeam', 'setVehicle', 'isJumping', 'cle
                'vectorOffset', 'withdraw', 'withdraw', 'withdraw', 'blownBridge', 'blownBridge', 'setMoveSpeedType',
                'setMoveSpeedVelocity', 'order', 'order', 'order', 'order', 'order', 'order', 'queue', 'queue',
                'clearCurTacOrder', 'clearCurTacOrder', 'setOrder', 'alarm', 'alarm', 'alarm', 'target', 'target',
-               'target', 'rank', 'radio', 'radio', 'radio', 'fate', 'fate', 'orderNew') + ('orders',) * 24
+               'target', 'rank', 'radio', 'radio', 'radio', 'fate', 'fate', 'orderNew') + ('orders',) * 24 + \
+    ('carry',) * 60
 
 
 class LocationNode(ctypes.Structure):
@@ -173,7 +174,9 @@ class MoverPaths(Movers):
         # The pilots' long routes on the real map: what each route was when its last step's path was found.
         self.routed = {}
         self.order_answers = {}
-        self.order_asked = {}  # (the orders that got as far as asking status)
+        self.carry_answers = {}  # (TacticalOrder's execute and status by code: their answers)
+        self.carriers = 0  # (status asked of a class 4 target)
+        self.refits = 0  # (execute with a refit partner)
         self.manager = 0
         self.move_answers = {}
         self.pilot_calls, self.bridge_answers, self.manager_runs = {}, {}, 0
@@ -1157,7 +1160,6 @@ class MoverPaths(Movers):
             n = rng.choice((0, 1, 1, 3))  # (0 with a fight's order: the assert, said and gone on from)
             o.u32(IN_COMBAT, n)
             self.set_pilot_globals({9: n})
-            self.set_execute_message(rng.choice((-1, 3, 0x14, 0x27, 0x30, rng.randrange(-3, 0x2a))))
             if rng.random() < 0.3 and not o.r32(pilot + PILOT_RADIO):
                 self.give_radio(pilot)
             a = [rng.choice((0, 1, 1)), rng.randrange(-1, 3)]
@@ -1214,6 +1216,8 @@ class MoverPaths(Movers):
             self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
         elif fn == 'orders':
             self.orders_call(rng, m, pilot, w)
+        elif fn == 'carry':
+            self.carry_call(rng, m, pilot, w)
         elif fn == 'orderNew':
             a = self.call(TO_NEW, args=(0x138,)) & 0xffffffff
             c = p.probe_mw_order_new()
@@ -1296,9 +1300,9 @@ class MoverPaths(Movers):
             self.check(w, o.read(at, 40).hex(), bytes(buf).hex())
 
     def orders_call(self, rng, m, pilot, what):
-        """One of part 2b's orders or setters (MC1-99) on both sides, m the pilot's unit, TacticalOrder::status
-        answering at random (logged with the order it was asked about). The answers compared here, the pilot and
-        the log by the step's comparison. What each reaches is kept inside the original's memory: m and the points
+        """One of part 2b's orders or setters (MC1-99) on both sides, m the pilot's unit, TacticalOrder's status
+        and execute (part 2c) running for real. The answers compared here, the pilot and the log by the step's
+        comparison. What each reaches is kept inside the original's memory: m and the points
         and objects ordered to 2 tiles inside the map, a way path of 15 points at most, a withdrawal whose goal is on
         the map. The fields an order leaves unset (the original's stack: warrior.unset_order_bytes) are carried from
         the original's general and alarm orders to the port's after."""
@@ -1308,9 +1312,7 @@ class MoverPaths(Movers):
             return
         name = rng.choice(sorted(ORDER_FUNCTIONS))
         addr, k = ORDER_FUNCTIONS[name]
-        self.status_answer = rng.choice((0, 0, 0, 1, 2, -1))
-        p.probe_mw_status(self.status_answer)
-        w = f'{what}: {name} (status {self.status_answer})'
+        w = f'{what}: {name}'
         unit, now, origin = rng.choice((0, 0, 1)), rng.choice((0, 1, 1)), rng.choice((0, 1, 1, 2, 3))
         flags = rng.choice((0, 1, 0x10, 0x31, 0x4d, rng.getrandbits(8), rng.getrandbits(32)))
         sel = rng.randrange(-1, 4)
@@ -1397,17 +1399,8 @@ class MoverPaths(Movers):
                     u(rng.randrange(-4, 4)), flags)
             a, words = self.call(addr, ecx=pilot, args=args), args
         elif name == 'orderWithdraw':
-            t = o.r32(pilot + PILOT_TEAM)
-            if not t or not self.record_inside(m, 1):
+            if not self.withdraw_goal_inside(rng, m, pilot, w):
                 return
-            if self.rosters_world != self.world_no:
-                self.build_rosters(rng, w)
-            at = o.alloc(12)
-            self.call(MW_WITHDRAW, ecx=pilot, args=(at, bits(1000.0)))
-            gx, gy, gz = struct.unpack('<3f', o.read(at, 12))
-            if not (gx == gx and gy == gy and abs(gx) < 1e7 and abs(gy) < 1e7) or gz < -10 or gz != gz or \
-                    not self.inside(*self.cell_of(gx, gy), 2):
-                return  # (a goal off the map: setMoveGoal's ground there is past the map's memory)
             args = (unit, origin, *vec(point()))
             a, words = self.call(addr, ecx=pilot, args=args), args
         elif name == 'orderEject':
@@ -1432,8 +1425,141 @@ class MoverPaths(Movers):
             self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
         self.carry_unset_order_bytes(pilot)
         self.order_answers[name] = self.order_answers.get(name, 0) + 1
-        if any(e[0] == 58 for e in self.log):
-            self.order_asked[name] = self.order_asked.get(name, 0) + 1
+
+    def withdraw_goal_inside(self, rng, m, pilot, w):
+        """Whether the pilot can be ordered to withdraw with what it reaches inside the original's memory: a team,
+        its unit's record inside the map, and the withdrawal's goal (MechWarrior::calcWithdrawGoal, asked here) 2
+        tiles inside it (setMoveGoal's ground there is otherwise past the map's memory)."""
+        o = self.o
+        if not o.r32(pilot + PILOT_TEAM) or not self.record_inside(m, 1):
+            return False
+        if self.rosters_world != self.world_no:
+            self.build_rosters(rng, w)
+        at = o.alloc(12)
+        self.call(MW_WITHDRAW, ecx=pilot, args=(at, bits(1000.0)))
+        gx, gy, gz = struct.unpack('<3f', o.read(at, 12))
+        return (gx == gx and gy == gy and abs(gx) < 1e7 and abs(gy) < 1e7) and not (gz < -10 or gz != gz) and \
+            self.inside(*self.cell_of(gx, gy), 2)
+
+    def carry_call(self, rng, m, pilot, what):
+        """TacticalOrder::execute or status (part 2c, MC1-100) on one of the pilot's five orders, on both sides, m
+        the pilot's unit: the order's code 1 to 0x14 (0x15 to 0x19 are part 2e's, MC1-108) and every field the two
+        read at random. The answers (and execute's radio message) compared here, the pilot and the log by the step's
+        comparison. As the orders' step, what each reaches is kept inside the original's memory: the points and
+        objects 2 tiles inside the map, a withdrawal only with its goal there."""
+        o, p = self.o, self.probe
+        if rng.random() < 0.1:
+            # Mover::playMessage (code 0x19's, MC1-108): a unit's pilot told, or none
+            # (mostly a pilot with a radio that may speak, its unit under another's command in a network game
+            # now and then: the server sends the message on only when told to)
+            x = rng.choice(self.mine)
+            a = o.r32(x + 0x124)
+            if a and rng.random() < 0.9:
+                if not o.r32(a + PILOT_RADIO):
+                    self.give_radio(a)
+                self.pilot_write(a, 0x34, struct.pack('<i', rng.choice((0, 0, 0, 1))))
+                self.pilot_write_pointer(a, PILOT_VEHICLE, x, self.ports[x])
+                self.mover_set(x, fields=[(0x1d8, struct.pack('<i', rng.choice((-1, 0, 3))))])
+            msg, send = rng.choice((-1, 0, 3, 0x14, 0x1b, 0x27, rng.randrange(-5, 0x2a))), rng.choice((0, 1))
+            slots = [rng.choice(self.mine + [0, 0]) for _ in range(24 + 8 * 12)]
+            self.set_network(rng.choice((0, 1, 1)), rng.choice((0, 1, 1)), slots)
+            try:
+                self.call(PLAY_MESSAGE, ecx=x, args=(u(msg), send))
+                self.mw(pilot, 70, (self.ports[x], u(msg), send))
+            finally:
+                self.set_network(self.mp)
+            if a:
+                self.pilot_write_pointer(a, PILOT_VEHICLE, m if a == pilot else x, self.ports[m if a == pilot else x])
+            self.carry_answers.setdefault(('playMessage', 0), set()).add(1 if o.r32(x + 0x124) else 0)
+            return
+        R, C = self.mover_cell(m)
+        if not self.inside(R, C, 3):
+            return
+        k, code = rng.randrange(5), rng.randrange(1, 0x15)
+        fn = rng.choice(('execute', 'status'))
+        refit = fn == 'execute' and rng.random() < 0.3
+        base = ORDERS[k]
+        w = f'{what}: order {k}\'s {fn}, code {code:#x}'
+        placed = [x for x in self.mine if self.inside(*self.mover_cell(x), 2)]
+        here = struct.unpack('<3f', o.read(m + 0x18, 12))
+
+        def point():
+            return self.point_near(rng, R, C, rng.choice((0, 3, 12)))
+
+        if code == 0x13 and not self.withdraw_goal_inside(rng, m, pilot, w):
+            return
+        if code in (12, 13):
+            self.mover_set(m, [(0x30, struct.pack('<i', rng.choice((0, 1, 4, 5, 5))))])
+        t = self.clock
+        delay = f32(rng.choice((-1.0, -1.0, -1.0, -3.0, t - 5.0, t, t + 5.0)))
+        first = here if code == 4 and rng.random() < 0.5 else point()  # (a plain unit jumps only where it stands)
+        n = rng.randrange(1, 16)
+        points = [first] + [point() for _ in range(14)]
+        attack = code in (0x10, 0x11)
+        origin = rng.choice((0, 0, 1, 2)) if attack else rng.choice((0, 1, 1, 2, 3))  # (0: its message kept)
+        data = struct.pack('<f', delay) + struct.pack('<3i', 0, rng.choice((0, 0, 1)), origin)
+        data += struct.pack('<i', code)
+        if code in (6, 7):  # the way path from +0x1c: its count, a word, 15 points, a run flag each
+            data += struct.pack('<2i', n, rng.randrange(-5, 5))
+            data += b''.join(struct.pack('<3f', *v) for v in points)
+            data += bytes(rng.choice((0, 1)) for _ in range(16))
+        else:
+            data += o.read(pilot + base + 0x1c, 8)
+            data += b''.join(struct.pack('<3f', *v) for v in points)
+            data += bytes([rng.choice((0, 1, 2))]) + o.read(pilot + base + 0xd9, 0xf)
+        data += struct.pack('<4i', *(rng.choice((0, 1, 1, 2)) for _ in range(4)))  # +0xe8 to +0xf4
+        rng_range = rng.choice((-1, -4, -1, rng.randrange(-4, 4))) if attack else rng.randrange(-4, 4)
+        data += struct.pack('<6i', rng.randrange(4), rng.randrange(4), rng_range, rng.randrange(-2, 3),
+                            rng.choice((0, 1)), rng.choice((0, 1)))  # +0xf8 to +0x10c (the kind, the range...)
+        data += struct.pack('<3f', *point())  # +0x110
+        assert len(data) == 0x11c - 8
+        self.pilot_write(pilot, base + 8, data)
+        target = rng.choice(placed + [0]) if placed else 0
+        self.pilot_write_pointer(pilot, base + 0x11c, target, self.ports[target] if target else None)
+        self.pilot_write(pilot, base + 0x120, struct.pack('<2i', rng.randrange(-1, 30), rng.randrange(-1, 4)) +
+                         bytes([rng.choice((0, 1, 2, 3, 0xff))]))
+        # What the original reads past a plain unit's 0x8a0 bytes (the subclasses' fields, MC1-108's to port): the
+        # unit's jump word (+0x8b4) and its appearance's +0xec (status, code 5), a class 4 target's carrier (+0x8d4,
+        # code 0x10). The port's hooks answer what they say.
+        jump, carrier = 0, None
+        if fn == 'status' and code == 5:
+            if o.r32(m + 0x8b4) and not o.r32(m + 0x1c4):
+                return  # (a read through 0)
+            jump = 1 if o.r32(m + 0x8b4) and not o.r32(o.r32(m + 0x1c4) + 0xec) else 0
+        if fn == 'status' and code == 0x10 and target and s32(o.r32(target + 4)) == 4:
+            c = o.r32(target + 0x8d4)
+            if c and c not in self.ports:
+                return  # (not an object of the test's)
+            carrier = self.ports[c] if c else None
+            self.carriers += 1
+        p.probe_mw_unit(jump, carrier)
+        if refit:
+            # A refit partner, paired both ways as a refit pairs them (execute ends the refit first: each lets go)
+            x = rng.choice(self.mine)
+            self.mover_set(m, ptrs=[(0x7cc, x, self.ports[x])])
+            if x != m and rng.random() < 0.8:
+                self.mover_set(x, ptrs=[(0x7cc, m, self.ports[m])])
+            self.refits += 1
+        if fn == 'execute':
+            msg = o.alloc(4)
+            o.u32(msg, 0x5a5a5a5a)
+            a = s32(self.call(EXECUTE, ecx=pilot + base, args=(pilot, msg)) & 0xffffffff)
+            out = self.order_fn(pilot, k, 18)
+            self.check(w, (a, s32(o.r32(msg))), (s32(out[0] & 0xffffffff), s32(out[1] & 0xffffffff)))
+        else:
+            a = s32(self.call(STATUS, ecx=pilot + base, args=(pilot,)) & 0xffffffff)
+            out = self.order_fn(pilot, k, 19)
+            self.check(w, a, s32(out[0] & 0xffffffff))
+        p.probe_mw_unit(0, None)
+        self.carry_unset_order_bytes(pilot)
+        key = (fn, code)
+        self.carry_answers.setdefault(key, set()).add(a)
+
+    def order_fn(self, pilot, k, fn, a=()):
+        """The port's order k's function fn (probe_mw_order) with a's words: its out words."""
+        out = (U64 * 4)()
+        self.probe.probe_mw_order(self.o2p[pilot], k, fn, (U64 * 8)(*[x & 0xffffffffffffffff for x in a]), out)
+        return out
 
     def target_call(self, rng, pilot, w):
         """getLastTarget (its target's state and the pilot's flags at random), setLastTarget, clearAttackOrders,
@@ -1816,9 +1942,21 @@ class MoverPaths(Movers):
         return out
 
     def step(self, rng, what):
+        self.step_once(rng, what)
+        # (TacticalOrder::execute runs inside many: clearCurTacOrder from setGroup, getLastTarget, a pilot's
+        # destroy; the orders it gives keep the original's stack bytes)
+        for a in self.pilots_made:
+            self.carry_unset_order_bytes(a)
+
+    def step_once(self, rng, what):
         o = self.o
         m = rng.choice(self.mine)
         pilot = o.r32(m + 0x124)
+        # Every pilot drives a mover, as in play (a pilot's lobotomy or init lets its vehicle go: m's then):
+        # clearCurTacOrder's TacticalOrder::execute reads it (none: a read through 0, the bounds test's).
+        for a in self.pilots:
+            if not o.r32(a + PILOT_VEHICLE):
+                self.pilot_write_pointer(a, PILOT_VEHICLE, m, self.ports[m])
         kind = rng.choice(('get_lock', 'get_lock', 'set_lock', 'set_lock', 'adjacent', 'update_lock',
                            'update_lock', 'range_lock', 'range_set', 'range_set', 'range_blocked', 'hustle',
                            'bounce', 'bounce', 'fire_range', 'offset_goal', 'move_goal', 'move_goal', 'move_goal',
@@ -1943,10 +2081,11 @@ def main():
     pilot = ', '.join(f'{k} {n}' for k, n in sorted(t.pilot_calls.items()))
     bridge = ', '.join(f'{k}: {n}' for k, n in sorted(t.bridge_answers.items()))
     long_calls = ', '.join(f'{k} {n}' for k, n in sorted(t.long_calls.items()))
-    orders = ', '.join(f'{k} {n} ({t.order_asked.get(k, 0)} asked)' for k, n in sorted(t.order_answers.items()))
+    orders = ', '.join(f'{k} {n}' for k, n in sorted(t.order_answers.items()))
+    carried = ', '.join(f'{fn} {c:#x}: {sorted(a)}' for (fn, c), a in sorted(t.carry_answers.items()))
     finish(True, f'ok: {worlds} worlds, {t.calls} steps ({calls} by hand; the paths\' answers {answers}; '
                  f'calcMovePath\'s {moves}; the long-range map\'s {long_calls}; the pilot\'s {pilot}; '
-                 f'movingOverBlownBridge {bridge}; the orders {orders}; '
+                 f'movingOverBlownBridge {bridge}; the orders {orders}; execute and status {carried} ({t.carriers} of a class 4 target, {t.refits} with a refit partner); '
                  f'{t.manager_runs} managers), '
                  f'{t.fatals} Fatal reports, {t.compared_heaps} heap comparisons: as the original')
 

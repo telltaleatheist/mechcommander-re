@@ -1628,7 +1628,7 @@ void MechWarrior::clearCurTacOrder(int32_t set, int32_t /*mode*/) {
   moveOrders.movePath[0] = paths[0];
   attackOrders.init();
   int32_t message = -1;
-  if (warriorHooks.executeTacOrder) warriorHooks.executeTacOrder(&order, this, &message);
+  order.execute(this, &message);
   if (field1e3c[0] == 1) radioMessage(message, 1);
   order.destroy();
 }
@@ -1868,6 +1868,316 @@ void MechWarrior::radioMessage(int32_t message, int32_t send) {
 // fields that leaves alone are the port's zeros, the original's the stack's old bytes, as for 2a's alarm order), asks
 // TacticalOrder::status about it, and acts on it. A player's order (origin 1) is kept as the general order.
 
+// ---- Carrying an order out (part 2c). docs/pilots.md, "Carrying an order out".
+
+namespace {
+
+// A delayed order's time (+0x08) ended, as the move and jump orders test it: -1 (or a NaN) is no delay; a time still to
+// come is not yet (false), and one come is cleared to -1. The power orders and status test for a time above -1 instead
+// (timeCome).
+bool delayDone(TacticalOrder& order) {
+  const float at = order.field8;
+  if (!(at < -1.0f) && !(at > -1.0f)) return true;  // -1, or unordered
+  if (at > events.scenarioTime) return false;
+  order.field8 = -1.0f;
+  return true;
+}
+
+bool timeCome(TacticalOrder& order) {
+  if (order.field8 > -1.0f) {
+    if (!(events.scenarioTime >= order.field8)) return false;
+    order.field8 = -1.0f;
+  }
+  return true;
+}
+
+// The attack orders' fire range, worked out by the unit for the target (none for a point).
+void optimalRange(Mover* vehicle, GameObject* target) {
+  if (warriorHooks.calcOptimalRange) warriorHooks.calcOptimalRange(vehicle, target);
+}
+
+// The attack orders' last word: 0x20 the target disabled (+0x10c), 0x10 pursue it (+0x108).
+uint32_t attackFlags(const TacticalOrder& order, int32_t disabled) {
+  return (disabled != 0 ? 0x20u : 0u) | (order.field108 != 0 ? 0x10u : 0u);
+}
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006c6030 ?execute@TacticalOrder@@QAEJPAVMechWarrior@@AAJ@Z (TacticalOrder::execute)
+// The order given to the pilot as the order it is: the matching order function, with the radio message it calls for
+// in *message (-1 none). 0 when it was carried out. FIX (A): a pilot with no unit has no refit to end and no off-map
+// flag to clear (the original reads them through 0).
+int32_t TacticalOrder::execute(MechWarrior* pilot, int32_t* message) {
+  int32_t result = 0;
+  Mover* vehicle = pilot->vehicle;
+  *message = -1;
+  if (vehicle != nullptr && vehicle->refitPartner != nullptr) {
+    // Any refit under way ends: both sides let go of each other.
+    GameObject* partner = vehicle->refitPartner;
+    if (vehicle->objectClass == 3 && warriorHooks.endRefit) warriorHooks.endRefit(vehicle);
+    if (partner->objectClass == 3 && warriorHooks.endRefit) warriorHooks.endRefit(partner);
+    const int32_t c = partner->objectClass;
+    if (c == 2 || c == 3 || c == 4 || c == 8)
+      static_cast<Mover*>(partner)->refitPartner = nullptr;
+    else if (c == 0x1b && warriorHooks.endRefit)
+      warriorHooks.endRefit(partner);
+    vehicle->refitPartner = nullptr;
+  }
+  switch (code) {
+    case 2: {
+      if (!delayDone(*this)) return 0;
+      const uint32_t flags = (fieldd8 == 1 ? 1u : 0u) | (fieldec != 0 ? 2u : 0u) | (fieldf0 == 1 ? 8u : 0u) |
+                             (fieldf4 != 0 ? 0x40u : 0u);
+      result = pilot->orderMoveToPoint(unitOrder, 1, origin, wayPoints[0], field124, flags);
+      *message = -1;
+      break;
+    }
+    case 3: {
+      const uint32_t flags = (fieldd8 == 1 ? 1u : 0u) | (fielde8 != 0 ? 4u : 0u) | (fieldf0 == 1 ? 8u : 0u);
+      pilot->orderMoveToObject(unitOrder, 1, origin, target, field124, flags);
+      *message = -1;
+      break;
+    }
+    case 4:
+      if (!delayDone(*this)) return 0;
+      result = pilot->orderJumpToPoint(unitOrder, 1, origin, wayPoints[0], -1);
+      if (result == 0) *message = 2;
+      break;
+    case 5:
+      if (!delayDone(*this)) return 0;
+      if (target == nullptr) return 1;
+      result = pilot->orderJumpToObject(unitOrder, 1, origin, target, -1);
+      if (result == 0) *message = 2;
+      break;
+    case 6:
+      // The way path is the order's own from +0x1c (_WayPath's layout over field1c on).
+      pilot->orderTraversePath(unitOrder, 1, origin, reinterpret_cast<_WayPath*>(&field1c), fieldf0 == 1 ? 8u : 0u);
+      *message = 0;
+      break;
+    case 7:
+      pilot->orderPatrolPath(unitOrder, 1, origin, reinterpret_cast<_WayPath*>(&field1c));
+      *message = 0;
+      break;
+    case 10:
+      *message = 0;
+      fieldf8 = 1;
+      attackKind = 0;
+      field108 = 1;
+      attackRange = -1;
+      break;
+    case 11:
+      *message = 3;
+      pilot->orderStop(unitOrder, 1);
+      break;
+    case 12:
+      *message = 0x10;
+      if (!timeCome(*this)) return 0;
+      pilot->orderPowerUp(unitOrder, origin);
+      break;
+    case 13:
+      *message = 0x10;
+      if (!timeCome(*this)) return 0;
+      pilot->orderPowerDown(unitOrder, origin);
+      break;
+    case 15:
+      pilot->orderEject(unitOrder, 1, origin);
+      break;
+    case 0x10: {
+      *message = 0x1b;
+      result = -1;
+      GameObject* aim = target;
+      if (aim != nullptr) {
+        if (aim->inTransport() != 0) {
+          aim = warriorHooks.carrierOf ? warriorHooks.carrierOf(aim) : nullptr;
+          target = aim;
+        }
+        optimalRange(vehicle, aim);
+        // FIX (A): an elemental's carrier unknown (the hook unset) is no target; the original read it from +0x8d4.
+        if (aim == nullptr) break;
+        field120 = aim->objectClass;
+        const int32_t disabled = aim->isDisabled();
+        field10c = disabled;
+        if (aim->isDestroyed() != 0) break;
+        result = pilot->orderAttackObject(unitOrder, origin, aim, fieldf8, attackKind, attackRange, field104,
+                                          attackFlags(*this, disabled));
+        if (result != 0) break;
+        *message = 4;
+        if (attackKind == 2) {
+          *message = 7;
+        } else if (attackKind == 1) {
+          *message = 8;
+        } else if (attackRange != -1 && attackRange != -4) {
+          *message = 5;
+        } else if (field104 != -1) {
+          *message = 9;
+        } else if (field108 == 0) {
+          *message = 6;
+        }
+        break;
+      }
+      pilot->setLastTarget(nullptr, 0, 0);
+      optimalRange(vehicle, nullptr);
+      result = pilot->orderAttackPoint(unitOrder, origin, field110, fieldf8, attackKind, attackRange,
+                                       attackFlags(*this, field10c));
+      if (result != 0) break;
+      if (attackRange != -1 && attackRange != -4)
+        *message = 5;
+      else if (field108 == 0)
+        *message = 6;
+      break;
+    }
+    case 0x11:
+      *message = 0x1b;
+      pilot->setLastTarget(nullptr, 0, 0);
+      optimalRange(vehicle, nullptr);
+      result = pilot->orderAttackPoint(unitOrder, origin, field110, fieldf8, attackKind, attackRange,
+                                       attackFlags(*this, field10c));
+      if (result != 0) break;
+      if (attackRange != -1 && attackRange != -4)
+        *message = 5;
+      else
+        *message = field108 != 0 ? -1 : 6;
+      break;
+    case 0x12:
+      *message = 3;
+      pilot->orderWait(unitOrder, origin, 0, 1);
+      break;
+    case 0x13:
+      pilot->orderWithdraw(unitOrder, origin, wayPoints[0]);
+      break;
+    case 0x15:
+    case 0x16:
+    case 0x17:
+    case 0x18:
+    case 0x19:
+      result = warriorHooks.executeUnitOrder ? warriorHooks.executeUnitOrder(this, pilot, message) : 1;
+      break;
+    default:  // 8, 9, 0xe, 0x14 and any other: nothing to do
+      break;
+  }
+  if (origin == 0)
+    pilot->triggerAlarm(0xe, uint32_t(code));
+  else
+    *message = -1;
+  // A withdrawal keeps the unit's off-map flag; any other order clears it, unless the unit is destroyed.
+  if (code != 0x13 && vehicle != nullptr && uint8_t(vehicle->status) != 2) vehicle->checkMapEdge = 0;
+  return result;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c6b80 ?status@TacticalOrder@@QAEJPAVMechWarrior@@@Z (TacticalOrder::status)
+// Whether the pilot's order is done (1) or still under way (0). A delayed move or power order whose time has come is
+// carried out first (execute). FIX (A): a pilot with no unit has nothing to measure from: the moves and the attack's
+// aim answer done (the original reads its unit through 0).
+int32_t TacticalOrder::status(MechWarrior* pilot) {
+  TacticalOrder queued;
+  queued.init();
+  // A move order waits next in the queue: the move ends nearer its goal (8 meters).
+  const bool moveQueued = pilot->peekQueuedTacOrder(&queued) == 0 && queued.code == 2;
+  Mover* vehicle = pilot->vehicle;
+  int32_t done = 1;
+  int32_t unused = 0;
+  switch (code) {
+    case 1:
+      done = events.scenarioTime > field8 ? 1 : 0;
+      break;
+    case 2: {
+      if (field8 > -1.0f) {
+        if (!(events.scenarioTime >= field8)) {
+          queued.destroy();
+          return 0;
+        }
+        field8 = -1.0f;
+        execute(pilot, &unused);
+      }
+      if (vehicle == nullptr) break;
+      const float distance = vehicle->distanceFrom(wayPoints[0]);
+      const float margin = moveQueued ? 8.0f : MoveMarginOfError[1];
+      if (distance >= margin) {  // (a NaN counts as there, as the x87 compare falls)
+        done = 0;
+      } else if (fieldec != 0) {
+        code = 1;  // there: now it waits out its time
+        done = 0;
+      }
+      break;
+    }
+    case 3: {
+      if (target == nullptr || vehicle == nullptr) break;
+      const float distance = vehicle->distanceFrom(target->getPosition());
+      if (distance > MoveMarginOfError[1]) {  // (a NaN counts as near)
+        done = 0;
+        break;
+      }
+      if (fielde8 == 0) break;
+      // Facing it too: within the unit's fire arc either way.
+      const float facing = pilot->getVehicle()->relViewFacingTo(target->getPosition());
+      const float arc = vehicle->getFireArc();
+      if (-arc > facing || facing > arc) done = 0;
+      break;
+    }
+    case 4:
+      if (field128 != 3) done = 0;
+      break;
+    case 5:
+      if (vehicle == nullptr || warriorHooks.jumpLanded == nullptr || warriorHooks.jumpLanded(vehicle) == 0) done = 0;
+      break;
+    case 6:
+      done = field128 == 2 ? 1 : 0;
+      break;
+    case 12:
+    case 13:
+      if (field8 > -1.0f) {
+        if (!(events.scenarioTime >= field8)) {
+          queued.destroy();
+          return 0;
+        }
+        field8 = -1.0f;
+        execute(pilot, &unused);
+      }
+      done = code == 12 && pilot->getVehicleStatus() == 0 ? 1 : 0;
+      break;
+    case 0x10: {
+      GameObject* aim = target;
+      if (aim == nullptr) break;
+      if (aim->objectClass == 4 && warriorHooks.carrierOf) {
+        if (GameObject* carrier = warriorHooks.carrierOf(aim)) {
+          target = carrier;
+          aim = carrier;
+        }
+      }
+      if (aim->isDestroyed() != 0) break;
+      if (aim->isDisabled() == 0) {
+        done = 0;
+        break;
+      }
+      done = field10c == 0 ? 1 : 0;
+      break;
+    }
+    case 0x14:
+      done = 0;
+      if (vehicle != nullptr) vehicle->distanceFrom(wayPoints[0]);  // asked, and not used
+      break;
+    case 7:
+    case 10:
+    case 14:
+    case 0x11:
+    case 0x12:
+    case 0x13:
+      done = 0;
+      break;
+    case 0x15:
+    case 0x16:
+    case 0x17:
+    case 0x18:
+    case 0x19:
+      done = warriorHooks.unitOrderStatus ? warriorHooks.unitOrderStatus(this, pilot) : 1;
+      break;
+    default:  // 8, 9, 11, 15 and any other: done
+      break;
+  }
+  queued.destroy();
+  return done;
+}
+
 namespace {
 
 TacticalOrder newOrder(int32_t origin, int32_t code, int32_t unitOrder) {
@@ -1877,10 +2187,7 @@ TacticalOrder newOrder(int32_t origin, int32_t code, int32_t unitOrder) {
   return order;
 }
 
-// TacticalOrder::status (0x006c6b80), part 2c's: a hook until then.
-int32_t orderStatus(TacticalOrder& order, MechWarrior* pilot) {
-  return warriorHooks.tacOrderStatus ? warriorHooks.tacOrderStatus(&order, pilot) : 0;
-}
+int32_t orderStatus(TacticalOrder& order, MechWarrior* pilot) { return order.status(pilot); }
 
 // Whether a group order is carried out at once by the unit's path manager's request (0x1000): a player's own order to
 // a unit (origin 0), when it is the group's point or no group order.

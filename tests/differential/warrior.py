@@ -21,10 +21,10 @@ SIGNATURES = {
     'probe_mw_globals': ([PI32], None), 'probe_mw_set_globals': ([PI32], None),
     'probe_mw_sort_list': ([], P), 'probe_mw_set_sort_list': ([P], None),
     'probe_mw_hooks': ([], None), 'probe_mw_unhook': ([], None),
-    'probe_mw_answers': ([I32, I32, I32, ctypes.POINTER(P), I32], None),
+    'probe_mw_answers': ([I32, I32, ctypes.POINTER(P), I32], None),
     'probe_mw_queue': ([I32, I32, ctypes.c_char_p, ctypes.c_char_p], None), 'probe_mw_radio': ([P, I32], P),
     'probe_mw_order_new': ([], P), 'probe_mw_order_delete': ([P], None), 'probe_mw_order_block': ([P], U32),
-    'probe_mw_manager': ([P, I32, I32, P], U64), 'probe_mw_status': ([I32], None),
+    'probe_mw_manager': ([P, I32, I32, P], U64), 'probe_mw_unit': ([I32, P], None),
     'probe_mw_status_window': ([P, I32], None),
     'probe_mw_system_address': ([P], U32), 'probe_mw_long_range': ([PI32], None),
 }
@@ -38,13 +38,14 @@ TAC_ORDER_QUEUE, TAC_ORDER_QUEUE_POS, IN_COMBAT = 0x007e4960, 0x007f04f4, 0x007f
 MPLAYER, USE_SOUND = 0x007a9e2c, 0x007a5460
 PILOT_QUEUE, PILOT_QUEUED, PILOT_LAST_TARGET, PILOT_RADIO = 0xd84, 0xd80, 0x1e28, 0x1e4c
 NUM_GLOBALS = 22  # probe_mw_globals' ints
-# Stood in for: TacticalOrder::execute (31: the pilot and the order's code; it hands back the test's radio message),
-# Mover::addRadioChunk (57), TacticalOrder::status (58: the pilot, the order's target and the order, its unset bytes
-# cleared; it answers the test's status_answer), the CRT's __assert (said nothing: the port's goes to stderr).
-EXECUTE, ADD_RADIO_CHUNK, STATUS, ASSERT = 0x006c6030, 0x00687bb0, 0x006c6b80, 0x00761671
+# Stood in for: Mover::addRadioChunk (57), Mover::calcOptimalRange (60: the unit and the target; Mover's weapons,
+# not ported), the CRT's __assert (said nothing: the port's goes to stderr). TacticalOrder's execute and status run
+# for real on both sides (MC1-100).
+ADD_RADIO_CHUNK, CALC_OPTIMAL_RANGE, ASSERT = 0x00687bb0, 0x0068bc40, 0x00761671
+EXECUTE, STATUS, PLAY_MESSAGE = 0x006c6030, 0x006c6b80, 0x00687d20
 ORDER_CODE, ORDER_SIZE = 0x18, 0x138  # a TacticalOrder's code; its size
 # The log entries whose second word is a pilot or a unit (the rest are numbers).
-PILOT_ENTRIES = (31, 57)
+PILOT_ENTRIES = (57,)
 # The bytes of an order the orders leave unset (init(origin, code, unitOrder) doesn't write them: the original's stack's
 # old bytes): way points 1 to 14 and the run flags after the first (a way path's order, codes 6 and 7, has them),
 # the pad at +0x12a, pack's two words.
@@ -54,15 +55,6 @@ UNSET_ORDER_BYTES = ((0x30, 0xa8), (0xd9, 0xf), (0x12a, 2), (0x130, 8))
 def unset_order_bytes(code):
     """The ranges of an order of that code its maker leaves unset."""
     return UNSET_ORDER_BYTES[2:] if code in (6, 7) else UNSET_ORDER_BYTES
-
-
-def status_words(data):
-    """An order's 0x138 bytes as status logs them: 78 words, its unset bytes and its target's word cleared."""
-    b = bytearray(data)
-    for at, n in unset_order_bytes(struct.unpack_from('<i', b, ORDER_CODE)[0]):
-        b[at:at + n] = bytes(n)
-    b[0x11c:0x120] = bytes(4)
-    return struct.unpack('<78I', bytes(b))
 
 
 class Pilots:
@@ -79,16 +71,12 @@ class Pilots:
         self.pilot_runs = [(offs[i], lens[i], ptrs[i]) for i in range(count)]
         self.pilot_ptrs = [off for off, _, ptr in self.pilot_runs if ptr]
         self.pilots_made = []
-        self.execute_message = -1
-        self.status_answer = 0
         p.probe_mw_hooks()
         def stub(addr, entry, pop, answer=None):
             # (self.log looked up at each call: the test swaps in a fresh list after each comparison)
             o.stub_function(addr, lambda o: self.log.append(entry(o)) or (answer(o) if answer else 0), pop)
 
-        stub(STATUS, lambda o: (58, o.arg(0), o.r32(o.ecx + 0x11c)) + status_words(o.read(o.ecx, ORDER_SIZE)), 4,
-             lambda o: self.status_answer & 0xffffffff)
-        stub(EXECUTE, lambda o: (31, o.arg(0), o.r32(o.ecx + ORDER_CODE)), 8, self.execute)
+        stub(CALC_OPTIMAL_RANGE, lambda o: (60, o.ecx, o.arg(0)), 4)
         stub(ADD_RADIO_CHUNK, lambda o: (57, o.ecx, o.arg(1)), 8)
         o.stub_function(ASSERT, lambda o: 0, 0)
         o.u32(MPLAYER, 0)
@@ -97,15 +85,6 @@ class Pilots:
         o.u32(TAC_ORDER_QUEUE_POS, 0)
         o.u32(IN_COMBAT, 0)
         self.set_pilot_globals({8: 0, 9: 0, 18: 0})
-
-    def execute(self, o):
-        o.u32(o.arg(1), self.execute_message & 0xffffffff)
-        return 0
-
-    def set_execute_message(self, message):
-        """The radio message TacticalOrder::execute (stood in for) hands back, on both sides."""
-        self.execute_message = message
-        self.send_answers()
 
     def set_network(self, on, server=0, slots=()):
         """A network game (on) or none: the original's MPlayer a block of the test's (its +0x2e8 the server flag,
@@ -126,7 +105,7 @@ class Pilots:
     def send_answers(self):
         on, server, slots = getattr(self, 'network', (0, 0, ()))
         ports = (P * max(len(slots), 1))(*[self.o2p.get(m) or None if m else None for m in slots])
-        self.probe.probe_mw_answers(self.execute_message, on, server, ports, len(slots))
+        self.probe.probe_mw_answers(on, server, ports, len(slots))
 
     def pilot_globals(self):
         g = (I32 * NUM_GLOBALS)()
@@ -162,9 +141,8 @@ class Pilots:
         k, m = c[0], 0xffffffff
         if k in PILOT_ENTRIES:
             return (k, self.name(c[1])) + tuple(x & m for x in c[2:])
-        if k == 58:
-            data = struct.pack('<78I', *(x & m for x in c[3:]))
-            return (58, self.name(c[1]), self.pilot_pointer(c[2])) + status_words(data)
+        if k == 60:
+            return (60, self.name(c[1]), self.name(c[2]))
         if k == 59:
             return (59,)
         return None
@@ -210,11 +188,18 @@ class Pilots:
 
     def carry_unset_order_bytes(self, a):
         """The bytes the original's general and alarm orders hold from its stack (unset_order_bytes) written to the
-        port's, after an order is kept (FIX (A): the port's are zeros)."""
+        port's, after an order is kept (FIX (A): the port's are zeros). Written only when they differ."""
+        img, ptrs = self.pilot_image(a)
+        changed = False
         for base in (0x46c, 0x6dc):  # tacOrder[0], tacOrder[2]
             code = struct.unpack('<i', self.o.read(a + base + ORDER_CODE, 4))[0]
             for at, n in unset_order_bytes(code):
-                self.pilot_write(a, base + at, self.o.read(a + base + at, n))
+                data = self.o.read(a + base + at, n)
+                if img[base + at:base + at + n] != data:
+                    img[base + at:base + at + n] = data
+                    changed = True
+        if changed:
+            self.probe.probe_mw_set(self.o2p[a], bytes(img), ptrs)
 
     def pilot_write_pointer(self, a, off, orig, port):
         img, ptrs = self.pilot_image(a)

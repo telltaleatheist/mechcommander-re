@@ -1339,6 +1339,21 @@ the squares mechs stand on there.
   message in the original).
 - There are orders to circle a point or a unit, but they were never written: each does nothing.
 
+## Carrying out orders (MC1-100)
+
+- Any new order ends a refit or repair under way: the unit and the vehicle or repair bay working on it let go of
+  each other.
+- A move counts as arrived within a set margin of its goal, but within 8 meters when another move is queued after it,
+  so a chain of queued moves keeps the unit close to each point.
+- A move to a unit can also require the mover to face its target within its weapons' fire arc before it counts as
+  done.
+- An attack on an elemental riding in a carrier is an attack on the carrier.
+- When a pilot takes an order itself, it radios how: ramming, chasing, at a set range, and so on. Orders from the
+  player or an alarm are carried out silently by this step.
+- Taking up any order but a withdrawal takes back a unit's permission to leave by the map's edge.
+- A power-down, an attack on a point, a patrol and a withdrawal never count as done on their own; something else
+  ends them.
+
 ## How units plan a route across the whole map
 
 For a long move the game doesn't search square by square. Each mission ships a long-range map (its `.gmm` file)

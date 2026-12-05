@@ -112,6 +112,10 @@ class TacticalOrder {
   int32_t unpack();
   void setGroupFlag(int32_t index, int32_t set);
   int32_t getGroup(int32_t commander, Mover** movers, Mover** point, int32_t unused);
+  // MCX.EXE 2.99.7.2601 @ 0x006c6030 ?execute@TacticalOrder@@QAEJPAVMechWarrior@@AAJ@Z (TacticalOrder::execute)
+  int32_t execute(MechWarrior* pilot, int32_t* message);
+  // MCX.EXE 2.99.7.2601 @ 0x006c6b80 ?status@TacticalOrder@@QAEJPAVMechWarrior@@@Z (TacticalOrder::status)
+  int32_t status(MechWarrior* pilot);
 };
 // The original's layout up to the target (the stores past the way points land here: docs/pilots.md, "Way points past
 // the fifteenth"); from the target on the port's 8-byte pointer moves the rest.
@@ -207,16 +211,28 @@ struct _MoveOrders {
   void init();
 };
 
-// What the pilot reaches that later stories port (TacticalOrder::execute and status, 2c's; the network game, MPlayer
-// 0x007a9e2c, and the unit's radio chunk): hooks.
-// Unset, each does nothing and answers 0 or none (docs/pilots.md lists them).
+// What the pilot reaches that later stories port (the unit classes' own fields and Mover's weapons; the network game,
+// MPlayer 0x007a9e2c, and the unit's radio chunk): hooks.
+// Unset, each does nothing and answers 0 or none, but where it says otherwise (docs/pilots.md lists them).
 struct WarriorHooks {
-  // TacticalOrder::status(pilot) (0x006c6b80): how the order stands for the pilot, 1 when it needs nothing done
-  // (each order then gives up, answering 1).
-  int32_t (*tacOrderStatus)(TacticalOrder* order, MechWarrior* pilot) = nullptr;
-  // TacticalOrder::execute(pilot, &message) (0x006c6030): the order carried out; message is the radio message it
-  // asks for (-1 none).
-  void (*executeTacOrder)(TacticalOrder* order, MechWarrior* pilot, int32_t* message) = nullptr;
+  // The orders that need the unit classes and buildings (MC1-108, part 2e): capture (0x15), a refit at a refit
+  // vehicle (0x16) or a repair bay (0x17), loading into a carrier (0x18) and unloading it (0x19). TacticalOrder's
+  // execute and status run these codes' cases through them (0x006c66f3 to 0x006c6ab8 and 0x006c6f18 to
+  // 0x006c7933); execute's common end (the alarm, the off-map flag) stays the port's. Unset: nothing done, 1.
+  int32_t (*executeUnitOrder)(TacticalOrder* order, MechWarrior* pilot, int32_t* message) = nullptr;
+  int32_t (*unitOrderStatus)(TacticalOrder* order, MechWarrior* pilot) = nullptr;
+  // execute's start, a unit's refit partnership ended (MC1-108): a refit vehicle's (class 3) +0x8cc and a repair
+  // bay's (class 0x1b) +0x134 set to 0, words of classes not yet ported. Called for those two classes only.
+  void (*endRefit)(GameObject* unit) = nullptr;
+  // An elemental's carrier (class 4, its +0x8d4; MC1-108): the attack orders aim at the carrier of an elemental in
+  // one.
+  GameObject* (*carrierOf)(GameObject* elemental) = nullptr;
+  // Status of a jump to an object (code 5): the unit's own jump word (+0x8b4: BattleMech's, Elemental's,
+  // GroundVehicle's) set, and its appearance's +0xec (MechActor::jumping) clear (MC1-108).
+  int32_t (*jumpLanded)(Mover* vehicle) = nullptr;
+  // Mover::calcOptimalRange(target) (0x0068bc40, slot 0x2b8): the unit's fire range for the target (Mover's weapons,
+  // not cut yet).
+  void (*calcOptimalRange)(Mover* vehicle, GameObject* target) = nullptr;
   // MPlayer is set (a network game), and its +0x2e8 (this machine is the server).
   int32_t (*isMultiplayer)() = nullptr;
   int32_t (*isServer)() = nullptr;

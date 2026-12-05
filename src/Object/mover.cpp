@@ -167,7 +167,7 @@ void Mover::init() {
   crashBlockSelf = 1;
   crashBlockPath = 1;
   ammoTypeTotals = nullptr;
-  field7cc = 0;
+  refitPartner = nullptr;
   crashYieldTime = 1.5f;
   pathLockLength = 0;
   overlayWeightClass = 0;
@@ -380,6 +380,11 @@ float Mover::getVelocityTilt() {
   turnEighth(i, j, 0.7853981633955001);
   const vector_3d& n = positionNormal;
   return float(crt_acos(double(j.z) * n.z + double(j.y) * n.y + double(j.x) * n.x) * 57.2957795132);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687d20 ?playMessage@Mover@@QAEXW4RadioMessageType@@H@Z (Mover::playMessage)
+void Mover::playMessage(int32_t message, int32_t send) {
+  if (pilot != nullptr) pilot->radioMessage(message, send);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006861b0 ?getFireArc@Mover@@UAEMXZ (Mover::getFireArc)

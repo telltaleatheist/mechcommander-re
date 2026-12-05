@@ -770,3 +770,65 @@ TEST(warrior_move_order_without_a_path_manager) {
   EXPECT(p.w->moveOrders.running == 1);
   EXPECT(p.w->field460 == 1 && p.w->tacOrder[0].code == 2);  // (kept as the general order)
 }
+
+// ---- Part 2c, carrying an order out (MC1-100).
+
+// No unit: the original's execute read the unit's refit partner through address 0 first, and its status measured the
+// moves and the jump from it. The port's skip both: execute carries the order out with no refit to end, status
+// answers done for the moves (codes 2 and 3) and under way for the jump (5) and code 0x14.
+TEST(warrior_execute_and_status_without_a_unit) {
+  World world;
+  Pilot p, q;
+  Unit there(q.w, 5, 5);
+  TacticalOrder t;
+  t.init();
+  t.init(1, 0xa, 0);
+  int32_t message = 5;
+  EXPECT(t.execute(p.w, &message) == 0 && message == -1);
+  EXPECT(t.fieldf8 == 1 && t.attackRange == -1 && t.field108 == 1);
+  const int32_t codes[] = {2, 3, 5, 0x14};
+  const int32_t answers[] = {1, 1, 0, 0};
+  for (int i = 0; i < 4; ++i) {
+    t.init();
+    t.init(1, codes[i], 0);
+    t.target = there.m;
+    t.wayPoints[0] = World::at(6, 6);
+    EXPECT(t.status(p.w) == answers[i]);
+  }
+  t.destroy();
+}
+
+namespace {
+
+// A unit riding in a carrier (an elemental: inTransport).
+struct Riding : Mover {
+  int32_t inTransport() override { return 1; }
+};
+
+}  // namespace
+
+// An elemental riding a carrier, its carrier none (or unknown, the hook unset): the original's attack read the
+// carrier's class through address 0. The port's has no target: nothing attacked, the order's target let go.
+TEST(warrior_attack_a_rider_without_its_carrier) {
+  World world;
+  Pilot p;
+  Unit u(p.w, 5, 5);
+  Riding* r = ::new Riding;
+  r->objectClass = 4;
+  for (int hooked = 0; hooked < 2; ++hooked) {
+    if (hooked) warriorHooks.carrierOf = [](GameObject*) -> GameObject* { return nullptr; };
+    TacticalOrder t;
+    t.init();
+    t.init(1, 0x10, 0);
+    t.target = r;
+    GameObject* const aimed = p.w->attackOrders.target;
+    int32_t message = 5;
+    EXPECT(t.execute(p.w, &message) == -1 && message == -1);
+    EXPECT(t.target == nullptr && t.field120 == 0);
+    EXPECT(p.w->attackOrders.target == aimed);  // (nothing attacked)
+    t.destroy();
+  }
+  Mover::numMovers = 1;
+  r->~Riding();
+  ::operator delete(static_cast<void*>(r));
+}

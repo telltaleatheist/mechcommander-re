@@ -92,10 +92,10 @@ void log(std::initializer_list<uint64_t> words) {
   probe_go_log_entry(v.data(), int32_t(v.size()));
 }
 
-// The test's answers for the hooks that answer: execute's radio message, the network game's flags and movers.
-int32_t executeMessage = -1;
-int32_t statusAnswer = 0;  // TacticalOrder::status's
+// The test's answers for the hooks that answer: the network game's flags and movers, a unit's jump landed.
 int32_t multiplayer = 0, server = 0;
+int32_t jumpAnswer = 0;
+GameObject* carrierAnswer = nullptr;
 // MPlayer's mover tables as the original lays them out, a pointer each from its +0x64: the roster's (+0x64, by
 // index) and the commanders' (+0xc4, 12 each) overlap, as in the original's memory (the test's fake MPlayer).
 std::vector<Mover*> mplayerSlots;
@@ -262,6 +262,7 @@ PROBE void probe_mw_call(MechWarrior* p, int32_t fn, const uint64_t* a, uint64_t
     case 66: out[0] = uint32_t(p->orderEject(int32_t(a[0]), int32_t(a[1]), int32_t(a[2]))); break;
     case 67: out[0] = uint32_t(p->orderUseFireRange(int32_t(a[0]))); break;
     case 68: out[0] = uint32_t(p->orderUseFireOdds(int32_t(a[0]))); break;
+    case 70: reinterpret_cast<Mover*>(a[0])->playMessage(int32_t(a[1]), int32_t(a[2])); break;
     case 69:
       out[0] = uint32_t(p->orderOrbitPoint(vec(0)));
       out[1] = uint32_t(orderOrbitObject(nullptr));
@@ -280,7 +281,8 @@ PROBE void probe_mw_vector_offset(const float* from, const float* to, int32_t re
 // constructor) into order a[0], 7 destroy; part 2a's (MC1-98): 8 operator= from order a[0], 9 initWayPath(the list at
 // a[0]), 10 addWayPoint(v, run), 11 setId(the pilot), 12 getParamData(a[0] the time or 0, a[1] the 14 words), 13
 // pack, 14 unpack, 15 setGroupFlag(i, set), 16 getGroup(commander, a[1] the movers, a[2] the point), 17 the getters
-// (getRamTarget, getJumpTarget; isGroupOrder, isCombatOrder, isJumpOrder in out[1..3]).
+// (getRamTarget, getJumpTarget; isGroupOrder, isCombatOrder, isJumpOrder in out[1..3]); part 2c's (MC1-100): 18
+// execute(the pilot) (its radio message in out[1]), 19 status(the pilot).
 PROBE void probe_mw_order(MechWarrior* p, int32_t k, int32_t fn, const uint64_t* a, uint64_t* out) {
   TacticalOrder& t = *order(p, uint64_t(k));
   out[0] = out[1] = out[2] = out[3] = 0;
@@ -312,6 +314,13 @@ PROBE void probe_mw_order(MechWarrior* p, int32_t k, int32_t fn, const uint64_t*
       out[0] = w(a[0] == 0 ? t.getRamTarget() : t.getJumpTarget());
       out[1] = uint32_t(t.isGroupOrder()), out[2] = uint32_t(t.isCombatOrder()), out[3] = uint32_t(t.isJumpOrder());
       break;
+    case 18: {
+      int32_t message = 0;
+      out[0] = uint32_t(t.execute(p, &message));
+      out[1] = uint32_t(message);
+      break;
+    }
+    case 19: out[0] = uint32_t(t.status(p)); break;
     default: break;
   }
 }
@@ -362,25 +371,16 @@ PROBE Radio* probe_mw_radio(MechWarrior* p, int32_t make) {
 PROBE SortList* probe_mw_sort_list() { return MechWarrior::sortList; }
 PROBE void probe_mw_set_sort_list(SortList* s) { MechWarrior::sortList = s; }
 
-// ---- The hooks, logged in probe_gameobj's log: 31 TacticalOrder::execute (pilot, the order's code), 57
-// Mover::addRadioChunk (vehicle, message), 58 TacticalOrder::status (pilot, the order's target, then the order's
-// 0x138 bytes in the original's layout as 78 words, its target's word 0; it answers the test's statusAnswer).
+// ---- The hooks, logged in probe_gameobj's log: 57 Mover::addRadioChunk (vehicle, message), 60
+// Mover::calcOptimalRange (vehicle, target). The unit's jump and an elemental's carrier (TacticalOrder::status,
+// codes 5 and 0x10) answer what the test read from the original's memory; the part 2e orders and the refit's end
+// stay unset (the test gives none).
 PROBE void probe_mw_hooks() {
   WarriorHooks& h = warriorHooks;
   h = WarriorHooks{};
-  h.tacOrderStatus = [](TacticalOrder* t, MechWarrior* p) {
-    uint32_t words[0x4e] = {};
-    std::memcpy(words, t, 0x11c);
-    std::memcpy(words + 0x48, &t->field120, 0x18);
-    std::vector<uint64_t> v{58, w(p), w(t->target)};
-    v.insert(v.end(), words, words + 0x4e);
-    probe_go_log_entry(v.data(), int32_t(v.size()));
-    return statusAnswer;
-  };
-  h.executeTacOrder = [](TacticalOrder* t, MechWarrior* p, int32_t* message) {
-    log({31, w(p), uint32_t(t->code)});
-    *message = executeMessage;
-  };
+  h.calcOptimalRange = [](Mover* v, GameObject* t) { log({60, w(v), w(t)}); };
+  h.jumpLanded = [](Mover*) { return jumpAnswer; };
+  h.carrierOf = [](GameObject*) { return carrierAnswer; };
   h.isMultiplayer = [] { return multiplayer; };
   h.isServer = [] { return server; };
   h.rosterMover = [](int32_t i) { return slotAt(int64_t(i)); };
@@ -389,12 +389,13 @@ PROBE void probe_mw_hooks() {
 }
 PROBE void probe_mw_unhook() {
   warriorHooks = WarriorHooks{};
-  executeMessage = -1, multiplayer = server = 0;
-  statusAnswer = 0;
+  multiplayer = server = 0;
+  jumpAnswer = 0;
+  carrierAnswer = nullptr;
   mplayerSlots.clear();
 }
-// TacticalOrder::status's answer.
-PROBE void probe_mw_status(int32_t answer) { statusAnswer = answer; }
+// What the unit's jump and the elemental's carrier hooks answer (TacticalOrder::status, codes 5 and 0x10).
+PROBE void probe_mw_unit(int32_t jump, GameObject* carrier) { jumpAnswer = jump, carrierAnswer = carrier; }
 // The pilot's status window: a stand-in whose destroy is logged (59), or none.
 PROBE void probe_mw_status_window(MechWarrior* p, int32_t open) {
   struct StandIn : aObject {
@@ -403,9 +404,9 @@ PROBE void probe_mw_status_window(MechWarrior* p, int32_t open) {
   static StandIn* window = ::new StandIn;
   p->statusWindow = open ? window : nullptr;
 }
-// The hooks' answers: execute's radio message, the network game's flags, MPlayer's mover slots from its +0x64.
-PROBE void probe_mw_answers(int32_t message, int32_t isMultiplayer, int32_t isServer, Mover* const* slots, int32_t n) {
-  executeMessage = message, multiplayer = isMultiplayer, server = isServer;
+// The hooks' answers: the network game's flags, MPlayer's mover slots from its +0x64.
+PROBE void probe_mw_answers(int32_t isMultiplayer, int32_t isServer, Mover* const* slots, int32_t n) {
+  multiplayer = isMultiplayer, server = isServer;
   mplayerSlots.assign(slots, slots + n);
 }
 // A plain block of systemHeap's (a path, a name), or a request in PathManager's pool (the manager's block plus its

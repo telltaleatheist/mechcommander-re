@@ -88,7 +88,7 @@ const Field FIELDS[] = {
     FLD(0x794, FLOATS, field794), FLD(0x798, BYTES, field798), FLD(0x79c, BYTES, checkMapEdge),
     FLD(0x7a0, BYTES, field7a0), FLD(0x7a4, BYTES, field7a4), FLD(0x7a8, BYTES, field7a8),
     FLD(0x7ac, BYTES, field7ac), FLD(0x7b0, FLOATS, lastValidPosition), FLD(0x7bc, BYTES, field7bc),
-    FLD(0x7c0, FLOATS, lastHustleTime), FLD(0x7c4, BYTES, field7c4), FLD(0x7cc, BYTES, field7cc),
+    FLD(0x7c0, FLOATS, lastHustleTime), FLD(0x7c4, BYTES, field7c4), FLD(0x7cc, POINTER, refitPartner),
     FLD(0x7d0, BYTES, crashAvoidSelf), FLD(0x7d4, BYTES, crashAvoidPath),
     FLD(0x7d8, BYTES, crashBlockSelf),
     FLD(0x7dc, BYTES, crashBlockPath), FLD(0x7e0, FLOATS, crashYieldTime),

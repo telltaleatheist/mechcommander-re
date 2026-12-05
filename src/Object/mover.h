@@ -149,7 +149,7 @@ class Mover : public BigGameObject {
   int32_t field7bc = 0;                    // +0x7bc (init leaves it)
   float lastHustleTime = -999.0f;          // +0x7c0 when it last stood on a bridge or ford (updateHustleTime)
   uint8_t field7c4[8] = {};                // +0x7c4 (init leaves them)
-  int32_t field7cc = 0;                    // +0x7cc
+  GameObject* refitPartner = nullptr;      // +0x7cc the unit refitting it, or that it refits (TacticalOrder 0x16, 0x17)
   int32_t crashAvoidSelf = 1;              // +0x7d0
   int32_t crashAvoidPath = 1;              // +0x7d4
   int32_t crashBlockSelf = 1;              // +0x7d8 the lock's radius where it stands (updatePathLock)
@@ -319,6 +319,9 @@ class Mover : public BigGameObject {
   // +0x344 MCX.EXE 2.99.7.2601 @ 0x0065baa0 ?isJumping@Mover@@UAEHPAVvector_3d@@@Z (Mover::isJumping)
   virtual int32_t isJumping(vector_3d*) { return 0; }
   virtual float getFireArc();  // +0x348
+  // MCX.EXE 2.99.7.2601 @ 0x00687d20 ?playMessage@Mover@@QAEXW4RadioMessageType@@H@Z (Mover::playMessage)
+  // Its pilot's radio message, if it has a pilot. Called by unloading a carrier (TacticalOrder 0x19, MC1-108).
+  void playMessage(int32_t message, int32_t send);
   // +0x34c MCX.EXE 2.99.7.2601 @ 0x0065bab0 ?calcMaxSpeed@Mover@@UAEMXZ (Mover::calcMaxSpeed)
   virtual float calcMaxSpeed() { return 0.0f; }
   // +0x350 MCX.EXE 2.99.7.2601 @ 0x0065bac0 ?calcSlowSpeed@Mover@@UAEMXZ (Mover::calcSlowSpeed)

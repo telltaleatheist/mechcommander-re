@@ -31,6 +31,10 @@ field but the pad at +0x12a), `initWayPath` `0x006c55e0`, `addWayPoint` `0x006c5
 `setId` `0x006c57e0` (the pilot's next id, 1 to 255 and round), `getParamData` `0x006c5830`, `pack` `0x006c59a0`,
 `unpack` `0x006c5c50`, `setGroupFlag` `0x006c5f60`, `getGroup` `0x006c5fa0`.
 
+Part 2c (MC1-100) ported `execute` `0x006c6030` and `status` `0x006c6b80` for codes 1 to 0x14 (below, "Carrying an
+order out"). Their codes 0x15 to 0x19 (capture, the refits, a carrier's load and unload) and `DoRefit` `0x006c7a70` are
+part 2e (MC1-108): they read GroundVehicle's, Elemental's and the buildings' fields, not ported yet.
+
 ## What part 2a ported
 
 | What | Functions |
@@ -59,14 +63,28 @@ field but the pad at +0x12a), `initWayPath` `0x006c55e0`, `addWayPoint` `0x006c5
 `Mover::setAwake` now calls `orderPowerUp` directly (its hook is gone). The five big orders (`orderRefit`,
 `orderGetFixed`, `orderLoadIntoCarrier`, `orderDeployElementals`, `orderCapture`) are part 2d (MC1-104).
 
+## What part 2c ported
+
+| What | Functions |
+|---|---|
+| Carrying an order out | `TacticalOrder::execute` `0x006c6030`, codes 1 to 0x14 |
+| Its progress | `TacticalOrder::status` `0x006c6b80`, codes 1 to 0x14 |
+| The radio, from the unit | `Mover::playMessage` `0x00687d20` (its pilot's `radioMessage`; only code 0x19 calls it, so never yet) |
+
+Mover's +0x7cc is now named: `refitPartner`, the unit or building a refit pairs it with.
+
 ## Calls still to come (`warriorHooks`, `warrior.h`)
 
 The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
 
-- `tacOrderStatus`, `TacticalOrder::status` `0x006c6b80` (part 2c, MC1-100): every order but withdraw and eject
-  asks it about the order it built, and gives up on 1;
-- `executeTacOrder`, `TacticalOrder::execute` `0x006c6030` (part 2c, MC1-100): `clearCurTacOrder` carries out the
-  order below through it, and radios the message it hands back;
+- `executeUnitOrder` and `unitOrderStatus`: `execute`'s and `status`'s codes 0x15 to 0x19 (part 2e, MC1-108);
+  unset, `execute` answers 1 and gives no message, `status` answers 1 (done);
+- the fields past a plain unit's 0x8a0 bytes, read by `execute` and `status` (MC1-108 reads them for real):
+  `endRefit` (a vehicle's refit flag at +0x8cc for class 3, a repair bay's partner at +0x134 for class 0x1b, both let
+  go when a refit ends), `carrierOf` (an elemental's carrier, +0x8d4), `jumpLanded` (a unit's jump flag at +0x8b4 set
+  and its appearance's jump at +0xec over);
+- `calcOptimalRange`, `Mover::calcOptimalRange` `0x0068bc40` (slot 0x2b8, the units' weapons, not ported): the attack
+  orders work out the unit's fire range for the target;
 - the network game (`MPlayer` `0x007a9e2c`): `isMultiplayer`, `isServer`, `rosterMover` (its +0x64 table, for
   `unpack`), `commanderMover` (its +0xc4 table, for `getGroup`);
 - `addRadioChunk`, `Mover::addRadioChunk` `0x00687bb0`: the server sends a radio message on to the others.
@@ -180,7 +198,7 @@ range, +0x104 and two flags.
 ## The orders
 
 Each order builds its `TacticalOrder` where the original does, on its stack: `init()`, then `init(origin, code,
-unitOrder)`, its own fields, and a question to `TacticalOrder::status` (a hook until part 2c). An answer of 1 means
+unitOrder)`, its own fields, and a question to `TacticalOrder::status` (part 2c). An answer of 1 means
 the order is refused: nothing else happens and the order answers 1. Otherwise it acts, and a player's order (origin 1)
 is kept as the general order (`setGeneralTacOrder`); the move, way path and jump orders keep it only when given now
 and `status` said 0.
@@ -211,6 +229,48 @@ The attack orders print three lines to the "Game System" debug window (`GameSyst
 the debugger, so never in play): the pilot's name, its longest-range weapon and that weapon's long range, and its
 optimal range. As the original prints them, a pilot with no name prints as "(null)", and a weapon whose name fills
 all 30 letters runs on into its abbreviation (the table leaves the name no room for its end).
+
+## Carrying an order out
+
+`execute(pilot, message)` gives the pilot the order (`clearCurTacOrder` takes up the order below the one it drops
+through it) and hands back the radio message the pilot says (-1 none); `status(pilot)` answers 1 when the order is
+done, 0 while it is under way. Both read the order's own fields, as the order functions (part 2b) filled them.
+
+`execute` first ends any refit under way: the unit's partner lets go of it (+0x7cc for a unit of class 2, 3, 4 or 8,
+`endRefit` for a repair bay, class 0x1b) and it of its partner. Then, by code:
+
+| Code | `execute` | `status` |
+|---|---|---|
+| 1 wait | nothing | done once the game time is past its time (+0x08) |
+| 2 move to a point | when its delay (+0x08, -1 none) has come: `orderMoveToPoint` with the order's flags (1 +0xd8, 2 +0xec, 8 +0xf0, 0x40 +0xf4) and selection index (+0x124) | a delay whose time has come is carried out first; done within the move margin of its goal (8 meters with a move queued next), and then with +0xec set it turns into a wait (code 1) instead |
+| 3 move to a unit | `orderMoveToObject` (flags 1, 4 +0xe8, 8) | done near the target (the move margin) and, with +0xe8 set, facing it within the unit's fire arc |
+| 4, 5 jump | when its delay has come: `orderJumpToPoint`, `orderJumpToObject` (5 with no target: answers 1 at once); a refused jump says message 2 | 4: done when +0x128 is 3; 5: done when the unit's jump is over (`jumpLanded`) |
+| 6, 7 way paths | `orderTraversePath` (flag 8 +0xf0), `orderPatrolPath`, the way path the order's own from +0x1c; message 0 | 6: done when +0x128 is 2; 7: never |
+| 0xa | sets +0xf8 1, the kind 0, +0x108 1, the range -1; message 0 | never done |
+| 0xb stop | `orderStop`; message 3 | done |
+| 0xc, 0xd power | message 0x10; when the time has come, `orderPowerUp`, `orderPowerDown` | as `execute`'s delay, then 0xc done when the unit's status is 0, 0xd never |
+| 0xf eject | `orderEject` | done |
+| 0x10 attack a unit | message 0x1b; an elemental riding a carrier is aimed at through its carrier (`carrierOf`); `calcOptimalRange`; +0x120 the target's class, +0x10c whether it is disabled; a target not destroyed is attacked (`orderAttackObject`, flags 0x20 disabled, 0x10 +0x108) and the message says how (below). No target: as 0x11 | no target, or the target destroyed: done; an elemental riding a carrier is looked at through its carrier (the order's target becomes the carrier); not disabled: under way; disabled: done unless +0x10c |
+| 0x11 attack a point | message 0x1b; the last target let go, `calcOptimalRange` with none, `orderAttackPoint` at +0x110; given: message 5 with a fire range (not -1 or -4), else -1 with +0x108, else 6 | never done |
+| 0x12 | `orderWait` with no time; message 3 | never done |
+| 0x13 withdraw | `orderWithdraw` to way point 1 | never done |
+| 8, 9, 0xe, 0x14 | nothing | 8, 9: done; 0xe never; 0x14 never (it measures the distance to way point 1 and drops it) |
+
+An attack on a unit says, once given: 7 ramming (kind 2), 8 kind 1, 5 with a fire range, 9 with +0x104 not -1, 6
+without +0x108, else 4. A refused attack keeps 0x1b, and `execute` answers the order's answer (-1 when it never got
+that far).
+
+Last, a pilot's own order (origin 0) raises alarm 14 with the order's code; any other order's message is dropped
+(-1). Every order but a withdrawal clears the unit's off-map flag (`checkMapEdge`), unless the unit is destroyed.
+`execute`'s early returns (a delay not yet come, a jump to no target) skip both.
+
+The comparisons follow the x87's: a distance or facing that is NaN counts as at the goal or within the arc, a delay
+that is NaN as none.
+
+FIX (A): a pilot with no unit has nothing to measure from: `execute` skips the refit and the off-map flag, `status`
+answers done for the moves (codes 2 and 3) and under way for the jump (5) and code 0x14 (the original reads the unit through address 0, which play never
+does). An elemental's carrier answered as none (the hook unset, or no carrier): the attack has no target, nothing
+more (the original read the class through address 0).
 
 ## Packing an order
 
@@ -321,11 +381,10 @@ Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` 
   scan finds something radios through address 0 in the original; the harness stubs that one call (only with no
   pilot) and the port says nothing.
 - Part 2b's orders in `test_mover_paths` (`orders_call`): each order, its setters and the three empty orbit
-  functions on both sides, their arguments and flags at random, `TacticalOrder::status` stubbed on both sides
-  (log entry 58: the pilot, the order's target and the whole order, the bytes the original leaves as its stack's
-  cleared; it answers 0, 1, 2 or -1 at random). The bytes the original's kept orders hold from its stack are copied
+  functions on both sides, their arguments and flags at random, `TacticalOrder::status` running for real since part
+  2c (before, it was stubbed and answered at random). The bytes the original's kept orders hold from its stack are copied
   to the port's after each call. Half the jumps aim at the unit's own place (a plain unit's jump range is 0), so
-  they get past the range check. The test prints how often each order ran and how often it got as far as `status`.
+  they get past the range check. The test prints how often each order ran.
   Not seen there: `orderEject`'s `handleEjection` (a plain unit's does nothing; the mechs' and vehicles' come with
   them). `test_mover.py`'s `setAwake` runs the real `orderPowerUp` (an alarm's, kept as the alarm order), but not for
   a unit whose pilot has no vehicle: the original's reads through 0 (the bounds test covers it).
@@ -334,4 +393,14 @@ Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` 
   `getTerrainElevation`); one world's door height came out 154.00008 in the port against 154.00015 in the original,
   until the height lookups' plane stored its normal as a float where the original does (`docs/terrain.md`, "Heights,
   slopes and facing"; MC1-99's review).
+- Part 2c in `test_mover_paths` (`carry_call`): `execute` or `status` on one of the pilot's five orders, its code 1
+  to 0x14 and every field the two read at random (delays past, now and to come, the way path's points and flags, the
+  attack's kind, range and flags, a target or none), compared with `execute`'s message, the pilot, the log and
+  systemHeap. `execute` sometimes runs with a refit partner. The original's reads past a plain unit's 0x8a0 bytes
+  (the jump flag at +0x8b4, a class 4 target's carrier at +0x8d4) are handed to the port's hooks as the test read
+  them; the carrier there was always none, so an elemental riding a carrier isn't covered until MC1-108.
+  `calcOptimalRange` is stubbed on both sides (log entry 60). `Mover::playMessage` is called on a unit with a pilot
+  or none. The test prints each code's answers. `execute` and `status` also run for real inside every other step
+  (`clearCurTacOrder`, the orders), so each test pilot drives a unit as in play, and the original's stack bytes in
+  its kept orders are copied to the port's after every step.
 - `tests/test_warrior_bounds.cpp` and `tests/test_teams_bounds.cpp`: the FIX (A) cases.
