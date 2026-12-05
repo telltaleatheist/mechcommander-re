@@ -28,9 +28,9 @@ RUN(alignment, field468, 0x068, 0x468);
 RUN(curTacOrder.id, curTacOrder.field118, 0x94c, 0xa64);
 RUN(curTacOrder.field120, curTacOrder.field134, 0xa6c, 0xa80);
 RUN(fielda84, fieldd8c, 0xa84, 0xd8c);
-RUN(moveOrders.time, moveOrders.goalType, 0xd90, 0xda4);
-RUN(moveOrders.goalObjectPosition, moveOrders.pad_1daa, 0xdac, 0x1daa);
-RUN(moveOrders.timeOfLastStep, moveOrders.run, 0x1db4, 0x1dd0);
+RUN(moveOrders.time, moveOrders.goalKind, 0xd90, 0xda4);
+RUN(moveOrders.goalTargetPos, moveOrders.pad_1daa, 0xdac, 0x1daa);
+RUN(moveOrders.rerouteTime, moveOrders.running, 0x1db4, 0x1dd0);
 RUN(attackOrders, field1e3c, 0x1dd4, 0x1e3c);
 RUN(debugFlag, field1e48, 0x1e44, 0x1e48);
 RUN(oldPilot, field1e58, 0x1e50, 0x1e58);
@@ -52,14 +52,14 @@ struct Run {
 #define ORDER(base, t)                                                                               \
   DATA(base, (base) + 0x11c, t.id), PTR((base) + 0x11c, t.target), DATA((base) + 0x120, (base) + 0x138, t.field120)
 const Run RUNS[] = {
-    PTR(0x000, name), PTR(0x004, callsign), PTR(0x008, photo), PTR(0x00c, videoName), PTR(0x010, audioName),
+    PTR(0x000, name), PTR(0x004, callsign), PTR(0x008, picture), PTR(0x00c, pilotVideo), PTR(0x010, pilotAudio),
     PTR(0x014, brainName), DATA(0x018, 0x060, field18), PTR(0x060, team), PTR(0x064, vehicle),
     DATA(0x068, 0x46c, alignment), ORDER(0x46c, tacOrder[0]), ORDER(0x5a4, tacOrder[1]), ORDER(0x6dc, tacOrder[2]),
     ORDER(0x814, lastTacOrder), ORDER(0x94c, curTacOrder), DATA(0xa84, 0xd90, fielda84),
-    DATA(0xd90, 0xda8, moveOrders.time), PTR(0xda8, moveOrders.goalObject),
-    DATA(0xdac, 0x1dac, moveOrders.goalObjectPosition), PTR(0x1dac, moveOrders.path[0]),
-    PTR(0x1db0, moveOrders.path[1]), DATA(0x1db4, 0x1dd4, moveOrders.timeOfLastStep),
-    DATA(0x1dd4, 0x1e40, attackOrders), PTR(0x1e40, pathRequest), DATA(0x1e44, 0x1e4c, debugFlag),
+    DATA(0xd90, 0xda8, moveOrders.time), PTR(0xda8, moveOrders.goalTarget),
+    DATA(0xdac, 0x1dac, moveOrders.goalTargetPos), PTR(0x1dac, moveOrders.movePath[0]),
+    PTR(0x1db0, moveOrders.movePath[1]), DATA(0x1db4, 0x1dd4, moveOrders.rerouteTime),
+    DATA(0x1dd4, 0x1e40, attackOrders), PTR(0x1e40, queuedRequest), DATA(0x1e44, 0x1e4c, debugFlag),
     PTR(0x1e4c, radio), DATA(0x1e50, 0x1e5c, oldPilot),
 };
 #undef DATA
@@ -180,7 +180,7 @@ PROBE void probe_mw_call(MechWarrior* p, int32_t fn, const uint64_t* a, uint64_t
     case 16: p->rethinkPath(uint32_t(a[0])); break;
     case 17: out[0] = bits(p->getMoveDistanceLeft()); break;
     case 18: out[0] = w(p->getMovePath()); break;
-    case 19: p->setMoveWayPath(reinterpret_cast<MoveWayPath*>(a[0]), int32_t(a[1])); break;
+    case 19: p->setMoveWayPath(reinterpret_cast<_WayPath*>(a[0]), int32_t(a[1])); break;
     case 20: p->addMoveWayPoint(vec(0), int32_t(a[3])); break;
     case 21: p->setMoveGlobalPath(reinterpret_cast<GlobalPathStep*>(a[0]), int32_t(a[1])); break;
     case 22: p->requestMovePath(int32_t(a[0]), uint32_t(a[1]), int32_t(a[2])); break;
@@ -230,14 +230,14 @@ PROBE void probe_mw_order(MechWarrior* p, int32_t k, int32_t fn, const uint64_t*
 
 // ---- MechWarrior's globals and the manager
 PROBE void probe_mw_globals(int32_t* out) {
-  out[0] = MechWarrior::numWarriors, out[1] = LastMoveCalcErr, out[2] = int32_t(bits(MoveMarginOfError));
-  out[3] = int32_t(bits(MovementUpdateFrequency)), out[4] = GroupMoveTrailLenMultiplier;
-  out[5] = GroupMoveTrailLenDivisor, out[6] = int32_t(bits(DefaultAttackRadius)), out[7] = InitWayPath;
+  out[0] = MechWarrior::numWarriors, out[1] = LastMoveCalcErr, out[2] = int32_t(bits(MoveMarginOfError[1]));
+  out[3] = int32_t(bits(MovementUpdateFrequency)), out[4] = GroupMoveTrailLen[0];
+  out[5] = GroupMoveTrailLen[1], out[6] = int32_t(bits(DefaultAttackRadius)), out[7] = InitWayPath;
 }
 PROBE void probe_mw_set_globals(const int32_t* in) {
-  MechWarrior::numWarriors = in[0], LastMoveCalcErr = in[1], MoveMarginOfError = fl(uint32_t(in[2]));
-  MovementUpdateFrequency = fl(uint32_t(in[3])), GroupMoveTrailLenMultiplier = in[4];
-  GroupMoveTrailLenDivisor = in[5], DefaultAttackRadius = fl(uint32_t(in[6])), InitWayPath = in[7];
+  MechWarrior::numWarriors = in[0], LastMoveCalcErr = in[1], MoveMarginOfError[1] = fl(uint32_t(in[2]));
+  MovementUpdateFrequency = fl(uint32_t(in[3])), GroupMoveTrailLen[0] = in[4];
+  GroupMoveTrailLen[1] = in[5], DefaultAttackRadius = fl(uint32_t(in[6])), InitWayPath = in[7];
 }
 PROBE SortList* probe_mw_sort_list() { return MechWarrior::sortList; }
 PROBE void probe_mw_set_sort_list(SortList* s) { MechWarrior::sortList = s; }

@@ -1188,11 +1188,12 @@ calls it. Had it been used:
 
 ## Near the map's bottom and right edges, a unit can path over the void
 
-A unit finds its way around nearby obstacles in a square of 15 by 15 map squares around it. The game keeps that
-square on the map at the top and left, but not at the bottom and right, so near those edges part of it lies off
-the map. The game never sets what the squares out there cost, and they keep what they cost in an earlier search.
-A unit can plan a path through them. Right at a mission's start the leftover memory makes them cost less than
-nothing, and two of them side by side would send the search round in circles until the game stops.
+A unit finds its way around nearby obstacles in a square of 21 by 21 map squares around it (10 each way, from the
+game's data file; 15 by 15 by the program's own default). The game keeps that square on the map at the top and left,
+but not at the bottom and right, so near those edges part of it lies off the map. The game never sets what the
+squares out there cost, and they keep what they cost in an earlier search. A unit can plan a path through them.
+Right at a mission's start the leftover memory makes them cost less than nothing, and two of them side by side would
+send the search round in circles until the game stops.
 
 ## A cheaper way found makes a square dearer
 
@@ -1266,8 +1267,8 @@ the squares mechs stand on there.
   the top row of the area it looked at, so a unit with no line of fire can wander off to an odd spot.
 - A goal on ground a unit can't stand on is moved back toward the unit, but one step too far: it lands half a cell
   past the first good cell.
-- A short move (a few tiles) is planned on a small 15 by 15 tile map around the unit; a long one goes through the
-  map's areas. A unit with no top speed gets no path at all.
+- A short move (a few tiles) is planned on a small 21 by 21 tile map around the unit (15 by 15 by the program's own
+  default); a long one goes through the map's areas. A unit with no top speed gets no path at all.
 
 ## Pilots (MC1-96)
 
@@ -1277,8 +1278,12 @@ the squares mechs stand on there.
 - A unit told to withdraw walks away from the enemy, half a cell at a time, until it has gone far enough or reaches
   ground it can't cross or the map's edge. If an enemy unit stands exactly where it does, the direction away comes
   out as "not a number", and the game reads that as "no way to go": the unit withdraws to where it already stands.
-- A move order is taken as done when the unit is within 10 units of the goal, and a distance that comes out as "not
-  a number" also counts as there.
-- A unit with no long routes for its side, sent further than 7 tiles, heads 7 tiles' worth toward the goal and
-  plans again from there.
+- A move order is taken as done when the unit is within a set distance of the goal, and a distance that comes out
+  as "not a number" also counts as there. The game's data file sets the distance to 4 units (the program's own
+  default, which the file replaces, is 10).
+- A unit with no long routes for its side, sent further than the short-path range (10 tiles in the game's data
+  file, 7 by the program's own default), is given a path only that far, straight toward the goal. Its goal stays
+  the far one.
 - When a long route's next door has shut, the unit drops the whole route and asks for a new one.
+- A move goal with a height below -10 is set to the ground's height there, and so is one whose height comes out as
+  "not a number".

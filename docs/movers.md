@@ -157,13 +157,13 @@ cell can be crossed, or the start's distance is reached, and answers that point 
 ## Move paths
 
 - `calcMovePath` (0x00688f60), type 1, a short path: `PathFindMap` (0x007e36f0, the `MoveMap` the scenario makes,
-  `docs/pathfinding.md`) is set up over the 15 by 15 tiles around the start (`SimpleMovePathRange`, 7 each way, held
-  at the map's top and left edges). Any other type: the start's sector of the long-range map (`GlobalMoveMap`'s
+  `docs/pathfinding.md`) is set up over the tiles around the start (`SimpleMovePathRange` each way: 7 by the exe's
+  default, 10 from `gamesys.fit`, `docs/pilots.md`; held at the map's top and left edges). Any other type: the start's sector of the long-range map (`GlobalMoveMap`'s
   `sectorDim`, sector-aligned). A clear cell costs 50 times the seconds it takes to cross it at `maxMoveSpeed`
   (+0x178); a mover with no speed, or a cost under 1, gets no path (0). `pathJump` adds the mover's own jump
   (`getJumpRange`) when the computer runs it on one machine; an elemental near its pilot's last target doesn't jump.
   It sets `DebugMovePathType` to the type, calls `MoveMap::calcPath`, then clears `JumpOnBlocked`.
-- `calcEscapePath` (0x00689360): the same 15 by 15 block with `FindingEscapePath` set, `MoveMap::calcEscapePath`;
+- `calcEscapePath` (0x00689360): the same block with `FindingEscapePath` set, `MoveMap::calcEscapePath`;
   `escapeGoal` is where the way out leads, -999999 each until one is found.
 - The path to an area by `GlobalMap`'s long way (vtable +0x280) comes with MC1-72's `GlobalMap`.
 

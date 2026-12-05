@@ -56,14 +56,26 @@ replaces each with the direct call:
 ## calcMovePath
 
 `calcMovePath(selectionIndex, moveParams, initPos)` finds the path to the pilot's move goal. The path goes in
-`path[0]` when the unit is following none, else in `path[1]` (the next). It is one of three kinds:
+`movePath[0]` when the unit is following none, else in `movePath[1]` (the next). It is one of three kinds:
 
 - an escape path (move params bit 13);
-- a short path, when the goal is within `SimpleMovePathRange` (7) tiles, or when the team's long-range routes are off
+- a short path, when the goal is within `SimpleMovePathRange` tiles, or when the team's long-range routes are off
   (`LongRangeMovementEnabled`), toward a point that far along the way. A short path not found falls to the long
   route when the team has them;
 - otherwise a long-range route through the long-range map's areas, a step at a time. Each step's path runs to the
   door out of its area. The last step's path runs to the goal.
+
+Its settings are the exe's defaults until `loadMoverGameSystem` (`0x00683e00`) reads `gamesys.fit`'s
+`[Pathfinding]` block over them. The shipped file (in `MISSION.FST`) sets:
+
+| Setting | Address | Exe's default | `gamesys.fit` | What it is |
+|---|---|--:|--:|---|
+| `SimpleMovePathRange` (`SimplePathTileRange`) | `0x0079482c` | 7 | 10 | the short path's reach, in tiles each way (and `PathFindMap`'s size, `2n + 1`) |
+| `MoveMarginOfError[2]` | `0x00790e34` | 5.0, 10.0 | 3.0, 4.0 | [0] a path step's (the movers'), [1] the goal's: within it, the unit is there |
+| `GroupMoveTrailLen[2]` (`GroupMoveTrailLength`) | `0x007932fc` | 0, 1 | 1, 3 | a group's trail: [0] steps taken off per [1] places in the selection |
+
+**Quirk (kept, when ported):** the loader reads `GroupMoveTrailLength` twice. The differential tests use the exe's
+defaults, as the original's memory holds them.
 
 Failing, it puts its answer in `LastMoveCalcErr` and raises alarm 0xf with it:
 
@@ -72,7 +84,7 @@ Failing, it puts its answer in `LastMoveCalcErr` and raises alarm 0xf with it:
 | -1 | no goal |
 | -2 | the goal object is gone |
 | -3 | the vehicle's `calcMoveGoal` failed (never: `Mover`'s always answers 0) |
-| -4 | already there (within `MoveMarginOfError`, 10; a NaN distance counts as there), or a group's trail left no steps |
+| -4 | already there (within `MoveMarginOfError[1]`; a NaN distance counts as there), or a group's trail left no steps |
 | -5 | no escape path, or no short path |
 | -7 | no long-range route |
 | -8 | a step's path wasn't found (-12 when the search gave up, its -999) |
@@ -84,7 +96,8 @@ Failing, it puts its answer in `LastMoveCalcErr` and raises alarm 0xf with it:
 From a crossable start it answers that point with the ground's height. Otherwise it walks half-cell steps (from
 `from` toward `to`, or back from `to` when reversed) through uncrossable cells, and answers a step past the first
 crossable one. **Quirk (kept):** the cell tested is the one before the step. It stops once the walk covers the whole
-distance.
+distance (from `from` to `to`, heights included). FIX (A): it also stops at the first tile past the map's memory,
+where the original read on past the map (`docs/fixes.md`).
 
 ## calcWithdrawGoal and the x87 NaN
 
@@ -94,6 +107,16 @@ original's compares test one x87 flag (`test ah, 0x40` after the length's `fcomp
 NaN sets it too. A NaN length happens when a unit of the other side stands exactly on this one (0/0 in
 `calcEscapeVector`). The original then counts the length as zero and answers the unit's own place. A NaN range walks
 on. The port reads both as the original does (`!(len < 0 || len > 0)`, `!(gone >= range)`).
+
+The same single-flag compares are kept in two more places:
+
+- `setMoveGoal` (`0x006a3434`, `0x006a34cd`): a goal under -10 high is put on the ground, and so is one whose height
+  is NaN (`test ah, 1`).
+- `vectorOffset`: a NaN length isn't divided by (`0x006a560a`, `test ah, 0x40`); a NaN step answers `from`
+  (`0x006a5655`), so a NaN or infinite x or y never reaches the walk; and a NaN distance walks on (`0x006a5743`,
+  `test ah, 1`). The distance includes the heights, so a NaN height walks on to a crossable cell, past `to` if it
+  must. The first of these can't change the answer on its own: a NaN length comes from a NaN step, which the
+  second answers with `from` either way.
 
 ## The pilots' list
 

@@ -220,12 +220,12 @@ TEST(move_path_manager_full) {
   }
   EXPECT(reports.find("Too many pilots calcing paths") != std::string::npos);
   EXPECT(NumPathsInQueue - queued == 300);
-  EXPECT(pilots.back()->pathRequest == nullptr);
+  EXPECT(pilots.back()->queuedRequest == nullptr);
   int32_t waiting = 0;
-  for (MechWarrior* p : pilots) waiting += p->pathRequest != nullptr;
+  for (MechWarrior* p : pilots) waiting += p->queuedRequest != nullptr;
   EXPECT(waiting == 300);
   for (int32_t i = 0; i < 301; i++) pm->calcPath();
-  for (MechWarrior* p : pilots) waiting -= p->pathRequest == nullptr;
+  for (MechWarrior* p : pilots) waiting -= p->queuedRequest == nullptr;
   EXPECT(waiting == -1 && pm->queueFront == nullptr);
   pm->destroy();
   delete pm;

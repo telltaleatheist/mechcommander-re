@@ -266,11 +266,11 @@ class MovePathManager {
 // A step of a long-range route (GlobalPathStep, 0x30 bytes): through an area, out by a door.
 struct GlobalPathStep {
   int32_t field00;      // +0x00
-  int32_t thruArea;     // +0x04
-  int32_t goalDoor;     // +0x08
+  int32_t area;         // +0x04
+  int32_t exitDoor;     // +0x08
   uint8_t field0c[0x18];
-  int32_t goalCell[2];  // +0x24 the door's cell the step ends at (row, col)
-  int32_t costToGoal;   // +0x2c what the doors after it cost
+  int32_t exitCell[2];  // +0x24 the door's cell the step ends at (row, col)
+  int32_t costLeft;     // +0x2c what the doors after it cost
 };
 static_assert(sizeof(GlobalPathStep) == 0x30, "the original's step");
 constexpr int32_t MAX_GLOBAL_PATH_STEPS = 0x50;  // the callers' buffers (and calcPath's assert)

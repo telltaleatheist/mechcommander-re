@@ -119,7 +119,8 @@ first, with the unused ones on a free list.
 
 `MoveMap` (0x88 bytes, `0x006c0c60` to `0x006c5190`) finds a unit's way around what stands near it: an A* search
 over the movement cells of a small block of vertices. `Scenario::init` makes the one the game uses (`PathFindMap`)
-and gives it 15 by 15 vertices (45 by 45 cells; `SimpleMovePathRange` is 7). `Mover::calcMovePath` sets it up and
+and gives it `SimpleMovePathRange * 2 + 1` vertices each way: 15 by 15 (45 by 45 cells) with the exe's default 7,
+21 by 21 with `gamesys.fit`'s 10 (`docs/pilots.md`). `Mover::calcMovePath` sets it up and
 runs it for each path.
 
 ### The block and its costs
@@ -352,7 +353,7 @@ Where the original goes past its memory, the test keeps clear:
 - door ways 0 to 3; overlays under 75;
 - more than 32 steps only on blocks of 16 vertices or fewer (the recursion grows fast with them);
 - `calcPath` only after a `setUp` that answered 0, as the game does;
-- no block wider than the nodes' rows. The game's block is always its allocation's 15 by 15; a wider one runs its
+- no block wider than the nodes' rows. The game's block is always its allocation's size; a wider one runs its
   rows into each other in memory, and the walk back from the goal can meet a node no search reached, whose parent
   of -1 the original reads `cellShift` by;
 - no negative step direction in a path before a search (the test's random paths have them; `calcPath` writes 0 to

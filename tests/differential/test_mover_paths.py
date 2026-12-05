@@ -63,12 +63,13 @@ GM_CALC_PATH, GM_DOOR_POS, STEP_PATH = 0x006bfef0, 0x006bf830, 0x0068b110
 LONG_RANGE = 0x007dfe98  # LongRangeMovementEnabled[3]
 NUM_AREAS, AREA_SIZE, AREA_CLOSED, NUM_DOORS, DOOR_SIZE, DOOR_OPEN = 40, 0x29, 0x19, 64, 0x3b, 7
 STEP_SIZE = 0x30
-GROUP_TRAIL_MUL, GROUP_TRAIL_DIV = 0x007932fc, 0x00793300
+GROUP_TRAIL_LEN = 0x007932fc  # (GroupMoveTrailLen[2]: the cells taken off, per this many in the group)
 # The pilot's move orders (docs/pilots.md).
 (GOAL_TYPE, GOAL_OBJECT, GOAL_LOCATION, PATH_TYPE, ORIGINAL_GOALS, GLOBAL_PATH, NUM_STEPS, CUR_STEP, MOVE_STATE_GOAL,
  WAIT_FOR_POINT, RUN) = (0xda4, 0xda8, 0xdb8, 0xe83, 0xe84, 0xea8, 0x1da8, 0x1da9, 0x1dbc, 0x1dcc, 0x1dd0)
 MM_GOAL = 0x48  # (a MoveMap's goal)
-PILOT_GOAL_FLOATS = tuple(range(0x970, 0x97c, 4)) + tuple(range(0xdb8, 0xdc8, 4)) + tuple(range(0xe84, 0xea8, 4))
+# (the heights calcMoveGoal's pick reaches: the order's first way point, the goal, routeGoals[2], pathEnd)
+PILOT_GOAL_HEIGHTS = (0x978, 0xdc0, 0xe8c, 0xe98, 0xea4)
 PILOT_VEHICLE, ORDER_ORIGIN, ORDER_CODE, ORDER_ATTACK_METHOD, ORDER_TARGET = 0x64, 0x960, 0x964, 0xa48, 0xa68
 CLASSES = (4, 8, 9)  # (2's and 3's slots reach the mechs' and vehicles' own, not ported here)
 MAX_LOCKS = 10
@@ -89,8 +90,8 @@ MOVER_SPRITE_SPEED = 0x0065bae0  # (Mover::calcSpriteSpeed, these movers' slot 0
 PILOT_CALLS = ('lobotomy', 'getters', 'setTeam', 'setVehicle', 'isJumping', 'clearMoveOrders', 'setMoveGoal',
                'setMoveGoal', 'setMoveGoal', 'pause', 'resume', 'rethinkPath', 'rethinkPath', 'distanceLeft', 'getMovePath',
                'setMoveWayPath', 'addMoveWayPoint', 'setMoveGlobalPath', 'requestMovePath', 'nextWayPoint',
-               'vectorOffset', 'withdraw', 'withdraw', 'withdraw', 'blownBridge', 'blownBridge', 'speedType', 'speedVelocity', 'order',
-               'order', 'order')
+               'vectorOffset', 'withdraw', 'withdraw', 'withdraw', 'blownBridge', 'blownBridge', 'setMoveSpeedType',
+               'setMoveSpeedVelocity', 'order', 'order', 'order')
 
 
 def u(v):
@@ -849,7 +850,8 @@ class MoverPaths(Movers):
                 return
             x, y, z = self.point_near(rng, R, C, reach)
             if rng.random() < 0.4:
-                z = f32(rng.choice((-11.0, -500.0, -10.0, -10.25, -10.25)))  # (under -10: put on the ground)
+                # (under -10, or NaN (one x87 flag read), put on the ground)
+                z = f32(rng.choice((-11.0, -500.0, -10.0, -10.25, -10.25, float('nan'))))
             kind = rng.random()
             obj = 0
             if kind < 0.25:
@@ -965,10 +967,24 @@ class MoverPaths(Movers):
             frm = self.point_near(rng, R, C, 0)
             to = frm if rng.random() < 0.1 else self.point_near(rng, R, C, rng.choice((1, 3, 8)))
             rev = rng.choice((0, 1, 2))
-            at = o.alloc(12)
-            self.call(MW_VECTOR_OFFSET, args=(at,) + tuple(bits(v) for v in frm + to) + (rev,))
+            # (the x87 compares, one flag each: a NaN or infinite x or y answers `from`; a NaN or infinite height
+            # walks on to a crossable cell)
+            odd = rng.random()
+            if odd < 0.1:
+                pt, k = rng.choice((frm, to)), rng.randrange(2)
+                odd_pt = tuple(rng.choice((float('nan'), float('inf'), float('-inf'))) if i == k else v
+                               for i, v in enumerate(pt))
+                frm, to = (odd_pt, to) if pt is frm else (frm, odd_pt)
+            elif odd < 0.2:
+                pt = rng.choice((frm, to))
+                odd_pt = pt[:2] + (rng.choice((float('nan'), float('inf'))),)
+                frm, to = (odd_pt, to) if pt is frm else (frm, odd_pt)
             fo, to_, out = (F * 3)(*frm), (F * 3)(*to), (F * 3)()
             p.probe_mw_vector_offset(fo, to_, rev, out)
+            if 0.1 <= odd < 0.2 and not self.inside(*self.cell_of(out[0], out[1]), 0):
+                return  # (no crossable cell before the map's memory ends: the original reads on past it, FIX (A))
+            at = o.alloc(12)
+            self.call(MW_VECTOR_OFFSET, args=(at,) + tuple(bits(v) for v in frm + to) + (rev,))
             a = struct.unpack('<3f', o.read(at, 12))
             if not all(close(x, y, 1e-4) for x, y in zip(a, out)):
                 raise Fail(f'{w} {frm} {to} {rev}: original {a}, port {tuple(out)}')
@@ -1010,11 +1026,11 @@ class MoverPaths(Movers):
             out = self.mw(pilot, 26)
             self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
             self.bridge_answers[s32(a & 0xffffffff)] = self.bridge_answers.get(s32(a & 0xffffffff), 0) + 1
-        elif fn == 'speedType':
+        elif fn == 'setMoveSpeedType':
             v = rng.randrange(-1, 6)
             self.call(MW_SPEED_TYPE, ecx=pilot, args=(u(v),))
             self.mw(pilot, 27, (u(v),))
-        elif fn == 'speedVelocity':
+        elif fn == 'setMoveSpeedVelocity':
             if o.r32(o.r32(m) + 0x358) != MOVER_SPRITE_SPEED:
                 raise Fail(f'{w}: the mover\'s slot 0x358 is {o.r32(o.r32(m) + 0x358):#x}')
             v = f32(rng.choice((0.0, 1.5, 20.0, rng.uniform(-10, 200))))
@@ -1158,12 +1174,14 @@ class MoverPaths(Movers):
 
     def sync_goals(self, pilot, what):
         """calcMoveGoal's pick stands on the ground (getTerrainElevation, the same within 1e-5, not to the bit): the
-        goals it reaches (the order's first way point, the goal, the original goals and the long route's, the
-        paths' goals, the MoveMap's) checked within a tolerance, then the port's set to the original's."""
+        heights it reaches (the order's first way point's, the goal's, the original goals' and the long route's, the
+        paths' goals' and targets', the MoveMap's goal's) checked within a tolerance, then the port's set to the
+        original's. Their x and y are compared to the bit."""
         o = self.o
         img, ptrs = self.pilot_image(pilot)
         k = self.pilot_ptrs.index(PILOT_PATHS)
-        places = [(pilot, img, off) for off in PILOT_GOAL_FLOATS]
+        places = [(pilot, img, off) for off in PILOT_GOAL_HEIGHTS]
+        exact = [(pilot, img, off - d) for off in PILOT_GOAL_HEIGHTS for d in (4, 8)]
         paths = []
         for j in range(2):
             a, c = o.r32(pilot + PILOT_PATHS + 4 * j), ptrs[k + j]
@@ -1171,7 +1189,12 @@ class MoverPaths(Movers):
                 continue
             buf = bytearray(ctypes.string_at(c, 0x18))
             paths.append((c, buf))
-            places += [(a, buf, off) for off in range(0, 0x18, 4)]
+            places += [(a, buf, off) for off in (0x8, 0x14)]
+            exact += [(a, buf, off) for off in (0x0, 0x4, 0xc, 0x10)]
+        for a, buf, off in exact:
+            x, y = o.read(a + off, 4), bytes(buf[off:off + 4])
+            if x != y:
+                raise Fail(f'{what}: {a:#x} +{off:#x} (an x or y): original {x.hex()}, port {y.hex()}')
         for a, buf, off in places:
             x, y = o.read(a + off, 4), bytes(buf[off:off + 4])
             if x == y:
@@ -1187,8 +1210,8 @@ class MoverPaths(Movers):
             x = struct.unpack('<3f', o.read(self.mm + MM_GOAL, 12))
             g = (F * 3)()
             self.probe.probe_mm_goal(self.mm_port, g, 0)
-            for f, y in zip(x, g):
-                if not close(f, y, 1e-4):
+            for k, (f, y) in enumerate(zip(x, g)):
+                if not (close(f, y, 1e-4) if k == 2 else struct.pack('<f', f) == struct.pack('<f', y)):
                     raise Fail(f'{what}: the MoveMap\'s goal: original {f!r}, port {y!r}')
             self.probe.probe_mm_goal(self.mm_port, (F * 3)(*x), 1)
 

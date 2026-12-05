@@ -163,12 +163,12 @@ PROBE MechWarrior* probe_mv_pilot(uint32_t address) {
   return p;
 }
 // Told to run or not (no vehicle: the world's movers aren't Movers, so calcPath never reaches calcMovePath here).
-PROBE void probe_mv_pilot_set(MechWarrior* p, int32_t run) { p->moveOrders.run = run; }
+PROBE void probe_mv_pilot_set(MechWarrior* p, int32_t run) { p->moveOrders.running = run; }
 // Its waiting request cleared (as calcPath does after taking it out of the queue).
-PROBE void probe_mv_pilot_unrequest(MechWarrior* p) { p->pathRequest = nullptr; }
+PROBE void probe_mv_pilot_unrequest(MechWarrior* p) { p->queuedRequest = nullptr; }
 // Its waiting request, as the original's address in the manager's block (0 none).
 PROBE uint32_t probe_mv_pilot_request(MechWarrior* p) {
-  const _PathQueueRec* r = p->pathRequest;
+  const _PathQueueRec* r = p->queuedRequest;
   if (r == nullptr || PathManager == nullptr) return 0;
   return heapObjectAddress(systemHeap, PathManager) + uint32_t(r - PathManager->pool) * 0x24;
 }
@@ -523,7 +523,7 @@ PROBE void probe_mm_vehicle(MvObj* o, int32_t skipsMines, int32_t seeksMiddles, 
 }
 // The pilot's paths, both the one given (getMovePath answers it, or clears it when it has no steps).
 PROBE void probe_mm_pilot_path(MechWarrior* p, MovePath* path) {
-  p->moveOrders.path[0] = p->moveOrders.path[1] = path;
+  p->moveOrders.movePath[0] = p->moveOrders.movePath[1] = path;
 }
 // The long-range map's doors (records of 0x3b bytes).
 PROBE void probe_mm_doors(int32_t n, const uint8_t* records) {

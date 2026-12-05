@@ -228,7 +228,7 @@ TEST(mover_range_lock_past_ten_records) {
   path.numStepsWhenNotPaused = 15;
   MechWarrior pilot;  // (its path: getMovePath answers path[0], which has steps)
   static MovePath other;
-  pilot.moveOrders.path[0] = &path, pilot.moveOrders.path[1] = &other;
+  pilot.moveOrders.movePath[0] = &path, pilot.moveOrders.movePath[1] = &other;
   m->pilot = &pilot;
   m->overlayWeightClass = 3, m->timeToClearSelection = 2.5f;
   EXPECT(m->setPathRangeLock(1, 15) == 0);

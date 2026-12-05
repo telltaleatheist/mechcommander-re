@@ -2,6 +2,7 @@
 // guards (FIX (A), docs/fixes.md), which the differential test keeps clear of. Each runs a case the original would
 // take out of bounds; under the address sanitizer, a read or write past our memory fails the run. The pilots, their
 // orders and way paths are made in our own memory (not systemHeap's), so the sanitizer sees past them.
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -120,7 +121,7 @@ struct Pilot {
       std::memset(static_cast<void*>(p), 0, sizeof(MovePath));
       p->globalStep = -1;
     }
-    w->moveOrders.path[0] = paths[0], w->moveOrders.path[1] = paths[1];
+    w->moveOrders.movePath[0] = paths[0], w->moveOrders.movePath[1] = paths[1];
   }
   ~Pilot() {
     w->~MechWarrior();
@@ -212,6 +213,16 @@ TEST(warrior_set_team_none) {
   EXPECT(p.w->team == nullptr && p.w->alignment == -1);
 }
 
+// No vehicle: the original's setVehicle read the class through address 0 before its Fatal. The port's reports the
+// Fatal and leaves the pilot with none.
+TEST(warrior_set_vehicle_none) {
+  World world;
+  Pilot p;
+  p.w->setVehicle(nullptr);
+  EXPECT(reports.find("bad vehicle type") != std::string::npos);
+  EXPECT(p.w->vehicle == nullptr);
+}
+
 // No heap: the original's operator new called through a null systemHeap. The port's makes none.
 TEST(warrior_new_without_a_heap) {
   World world;
@@ -227,28 +238,28 @@ TEST(warrior_new_without_a_heap) {
 TEST(warrior_way_path_past_fifteen) {
   World world;
   Pilot p;
-  auto* way = ::new MoveWayPath;
+  auto* way = ::new _WayPath;
   way->numPoints = 40;
   for (int32_t i = 0; i < TacticalOrder::MAX_WAYPOINTS; i++) way->points[i] = vector_3d{float(i), 1.0f, 2.0f};
   p.w->setMoveWayPath(way, 1);
-  EXPECT(p.w->moveOrders.numWayPts == 40 && p.w->moveOrders.wayPath[14].x == 14.0f);
-  EXPECT(p.w->moveOrders.curWayPt == 0 && p.w->moveOrders.curWayDir == 1);
+  EXPECT(p.w->moveOrders.numWayPoints == 40 && p.w->moveOrders.wayPoints[14].x == 14.0f);
+  EXPECT(p.w->moveOrders.wayPointIndex == 0 && p.w->moveOrders.patrol == 1);
   ::operator delete(static_cast<void*>(way));
 
-  const size_t list = reinterpret_cast<uint8_t*>(&p.w->moveOrders.wayPath[0]) - reinterpret_cast<uint8_t*>(p.w);
-  const size_t count = reinterpret_cast<uint8_t*>(&p.w->moveOrders.numWayPts) - reinterpret_cast<uint8_t*>(p.w);
+  const size_t list = reinterpret_cast<uint8_t*>(&p.w->moveOrders.wayPoints[0]) - reinterpret_cast<uint8_t*>(p.w);
+  const size_t count = reinterpret_cast<uint8_t*>(&p.w->moveOrders.numWayPoints) - reinterpret_cast<uint8_t*>(p.w);
   for (int32_t n : {15, 16, 100, 127, -100}) {
-    p.w->moveOrders.numWayPts = int8_t(n);
+    p.w->moveOrders.numWayPoints = int8_t(n);
     const auto before = p.image();
     p.w->addMoveWayPoint(vector_3d{7.0f, 7.0f, 7.0f}, 0);
-    EXPECT(p.w->moveOrders.numWayPts == int8_t(n + 1));
+    EXPECT(p.w->moveOrders.numWayPoints == int8_t(n + 1));
     EXPECT(within(changed(before, p.image()), count, count + 1));
   }
   // (a point inside the 15 is written)
-  p.w->moveOrders.numWayPts = 3;
+  p.w->moveOrders.numWayPoints = 3;
   const auto before = p.image();
   p.w->addMoveWayPoint(vector_3d{7.0f, 7.0f, 7.0f}, 0);
-  EXPECT(p.w->moveOrders.wayPath[3].x == 7.0f && p.w->moveOrders.numWayPts == 4);
+  EXPECT(p.w->moveOrders.wayPoints[3].x == 7.0f && p.w->moveOrders.numWayPoints == 4);
   EXPECT(within(changed(before, p.image()), list + 3 * sizeof(vector_3d), count + 1));
 }
 
@@ -258,13 +269,13 @@ TEST(warrior_global_path_too_long) {
   World world;
   Pilot p;
   std::vector<GlobalPathStep> route(0x60);
-  for (size_t i = 0; i < route.size(); i++) route[i].thruArea = int32_t(i) + 1;
+  for (size_t i = 0; i < route.size(); i++) route[i].area = int32_t(i) + 1;
   const auto before = p.image();
   p.w->setMoveGlobalPath(route.data(), 0x60);
   EXPECT(reports.find("Global Path Too Long") != std::string::npos);
-  EXPECT(p.w->moveOrders.numGlobalSteps == 0x60 && p.w->moveOrders.globalPath[0].thruArea == 0);
-  EXPECT(p.w->moveOrders.path[0] == p.paths[0] && p.w->moveOrders.path[1] == p.paths[1]);
-  const size_t counts = reinterpret_cast<uint8_t*>(&p.w->moveOrders.numGlobalSteps) - reinterpret_cast<uint8_t*>(p.w);
+  EXPECT(p.w->moveOrders.numRouteSteps == 0x60 && p.w->moveOrders.route[0].area == 0);
+  EXPECT(p.w->moveOrders.movePath[0] == p.paths[0] && p.w->moveOrders.movePath[1] == p.paths[1]);
+  const size_t counts = reinterpret_cast<uint8_t*>(&p.w->moveOrders.numRouteSteps) - reinterpret_cast<uint8_t*>(p.w);
   for (size_t o : changed(before, p.image())) EXPECT(o >= counts && o < counts + 2);
 }
 
@@ -277,8 +288,8 @@ TEST(warrior_distance_left_step_outside_the_route) {
   p.walk(6);
   const float plain = p.w->getMoveDistanceLeft();
   EXPECT(plain > 0.0f);
-  p.w->moveOrders.pathType = 2;
-  p.w->moveOrders.globalPath[0].costToGoal = 1000;
+  p.w->moveOrders.routeKind = 2;
+  p.w->moveOrders.route[0].costLeft = 1000;
   p.paths[0]->globalStep = 0;
   EXPECT(p.w->getMoveDistanceLeft() == plain + 1000.0f);
   for (int32_t bad : {0x50, 500, -1, -500}) {
@@ -293,13 +304,13 @@ TEST(warrior_move_path_missing) {
   World world;
   Pilot p;
   p.walk(3);
-  p.w->moveOrders.path[1] = nullptr;
+  p.w->moveOrders.movePath[1] = nullptr;
   EXPECT(p.w->getMovePath() == p.paths[0]);
   EXPECT(reports.find("NULL move paths") != std::string::npos);
   p.paths[0]->numStepsWhenNotPaused = 0;
-  EXPECT(p.w->getMovePath() == nullptr && p.w->moveOrders.path[0] == p.paths[0]);
-  p.w->moveOrders.path[0] = nullptr, p.w->moveOrders.path[1] = p.paths[1];
-  EXPECT(p.w->getMovePath() == nullptr && p.w->moveOrders.path[1] == p.paths[1]);
+  EXPECT(p.w->getMovePath() == nullptr && p.w->moveOrders.movePath[0] == p.paths[0]);
+  p.w->moveOrders.movePath[0] = nullptr, p.w->moveOrders.movePath[1] = p.paths[1];
+  EXPECT(p.w->getMovePath() == nullptr && p.w->moveOrders.movePath[1] == p.paths[1]);
   EXPECT(movePathOf(nullptr) == nullptr);
 }
 
@@ -309,15 +320,15 @@ TEST(warrior_clear_orders_without_a_path_manager) {
   World world;
   Pilot p;
   p.walk(3);
-  p.w->moveOrders.numWayPts = 4;
+  p.w->moveOrders.numWayPoints = 4;
   _PathQueueRec waiting;
   waiting.pilot = p.w;
-  p.w->pathRequest = &waiting;
+  p.w->queuedRequest = &waiting;
   p.w->clearMoveOrders();
-  EXPECT(p.w->moveOrders.numWayPts == 0 && p.w->moveOrders.goalType == -1);
-  EXPECT(p.paths[0]->numSteps == 0 && p.w->moveOrders.moveState == 1);
-  EXPECT(p.w->pathRequest == &waiting);
-  p.w->pathRequest = nullptr;
+  EXPECT(p.w->moveOrders.numWayPoints == 0 && p.w->moveOrders.goalKind == -1);
+  EXPECT(p.paths[0]->numSteps == 0 && p.w->moveOrders.moveMode == 1);
+  EXPECT(p.w->queuedRequest == &waiting);
+  p.w->queuedRequest = nullptr;
 }
 
 // A team with no long-range table entry (none, or an id outside the 3): the original read the team's id through
@@ -335,17 +346,17 @@ TEST(warrior_calc_path_team_outside_the_table) {
   for (int32_t id : {-1, 3, 5, 1000, -1000, 99}) {
     team.id = id;
     p.w->team = id == 99 ? nullptr : &team;
-    p.w->moveOrders.goalType = 0;
-    p.w->moveOrders.goalObject = nullptr;
-    p.w->moveOrders.goalLocation = World::at(15, 17);
-    p.w->moveOrders.pathType = 0;
+    p.w->moveOrders.goalKind = 0;
+    p.w->moveOrders.goalTarget = nullptr;
+    p.w->moveOrders.goalPoint = World::at(15, 17);
+    p.w->moveOrders.routeKind = 0;
     EXPECT(p.w->calcMovePath(0, 0x20, 0) == -13);
   }
   EXPECT(routes == 0);
   p.w->team = nullptr;
 }
 
-// A long route whose step is outside the list (curGlobalStep past 0x50, or under 0): the original read the step and
+// A long route whose step is outside the list (routeStep past 0x50, or under 0): the original read the step and
 // the one before past the list (from 100 on: past the pilot). The port's reads them as zeros: no door, no area.
 TEST(warrior_calc_path_step_outside_the_route) {
   World world;
@@ -364,22 +375,22 @@ TEST(warrior_calc_path_step_outside_the_route) {
     return 0;
   };
   for (int32_t cur : {0x4f, 99, 110, -6}) {
-    p.w->moveOrders.goalType = 0;
-    p.w->moveOrders.goalLocation = World::at(15, 17);
-    p.w->moveOrders.pathType = 2;
-    p.w->moveOrders.curGlobalStep = int8_t(cur);
-    p.w->moveOrders.numGlobalSteps = 120;
-    p.w->moveOrders.globalPath[0x4f] = GlobalPathStep{};
+    p.w->moveOrders.goalKind = 0;
+    p.w->moveOrders.goalPoint = World::at(15, 17);
+    p.w->moveOrders.routeKind = 2;
+    p.w->moveOrders.routeStep = int8_t(cur);
+    p.w->moveOrders.numRouteSteps = 120;
+    p.w->moveOrders.route[0x4f] = GlobalPathStep{};
     asked.clear();
     EXPECT(p.w->calcMovePath(0, 0, 0) == -8);
-    EXPECT(p.w->moveOrders.curGlobalStep == int8_t(cur));
+    EXPECT(p.w->moveOrders.routeStep == int8_t(cur));
     EXPECT(asked.size() == 5);
     for (int32_t a : asked) EXPECT(a == 0);
   }
 }
 
 // A blown-bridge look at a unit off the long-range map (area -1) and along a route past the list: the original read
-// the area record before the table, and the route's steps past the list (from curGlobalStep on, to the count). The
+// the area record before the table, and the route's steps past the list (from routeStep on, to the count). The
 // port's takes no area as open and stops at the list's end.
 TEST(warrior_blown_bridge_outside_the_tables) {
   World world;
@@ -392,9 +403,9 @@ TEST(warrior_blown_bridge_outside_the_tables) {
   closedAsked.clear(), types = 0;
   warriorHooks.areaClosed = [](int32_t area) { return closedAsked.push_back(area), 0; };
   warriorHooks.areaType = [](int32_t) { return ++types, 1; };
-  p.w->moveOrders.pathType = 2;
-  p.w->moveOrders.curGlobalStep = 0x4d;
-  p.w->moveOrders.numGlobalSteps = 120;
+  p.w->moveOrders.routeKind = 2;
+  p.w->moveOrders.routeStep = 0x4d;
+  p.w->moveOrders.numRouteSteps = 120;
   EXPECT(p.w->movingOverBlownBridge() == 0);
   for (int32_t a : closedAsked) EXPECT(a >= 0);
   EXPECT(types == 3);
@@ -424,13 +435,36 @@ TEST(warrior_manager_outside_the_list) {
   EXPECT(mgr.numWarriors == 0);
 }
 
-// A walk off the map's memory: the original's vectorOffset read tiles past the map. The port's reads off-map tiles
-// as empty cells (not crossable) and walks on to the end.
+// A walk off the map's memory: the original's vectorOffset read tiles past the map. The port's walk ends at the
+// first tile past the map's memory, where it stands.
 TEST(warrior_vector_offset_off_the_map) {
   World world;
   const vector_3d from{-90000.0f, -90000.0f, 0.0f}, to{-89000.0f, -89500.0f, 0.0f};
   const vector_3d r = vectorOffset(from, to, 0);
-  EXPECT(r.x != from.x || r.y != from.y);
+  EXPECT(r.x == from.x && r.y == from.y);
   const vector_3d back = vectorOffset(from, to, 1);
-  EXPECT(back.x != to.x || back.y != to.y);
+  EXPECT(back.x == to.x && back.y == to.y);
+}
+
+// A NaN, infinite or huge height: the distance never runs out, so the walk goes on to a crossable cell (as the
+// original) or, with none, to the end of the map's memory, where the port stops (the original read on past it).
+TEST(warrior_vector_offset_endless_distance) {
+  World world;
+  for (int32_t i = 0; i < World::N * World::N; i++) world.map->map[i].word0 &= 0x3fffu;  // nothing crossable
+  const vector_3d from = World::at(10, 10);
+  for (float z : {std::nanf(""), INFINITY, 1e30f}) {
+    vector_3d to = World::at(10, 12);
+    to.z = z;
+    const vector_3d r = vectorOffset(from, to, 0);
+    int32_t row = 0, col = 0, cellRow = 0, cellCol = 0;
+    GameMap->worldToMapPos(r, row, col, cellRow, cellCol);
+    EXPECT(int64_t(World::N) * row + col >= int64_t(World::N) * World::N);  // past the map's memory
+    EXPECT(r.x > to.x);
+  }
+  // A crossable tile past the goal: the walk stops a step past it, beyond the goal.
+  world.map->map[10 * World::N + 15].word0 |= 0xffffc000u;
+  vector_3d to = World::at(10, 12);
+  to.z = std::nanf("");
+  const vector_3d r = vectorOffset(from, to, 0);
+  EXPECT(r.x > World::at(10, 14).x && r.x < World::at(10, 17).x);
 }

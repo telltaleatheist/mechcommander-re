@@ -25,8 +25,8 @@ class TacticalOrder {
 
   uint32_t id = 0;                      // +0x000
   float time = 0;                       // +0x004 when it was given (scenarioTime)
-  float delayedTime = 0;                // +0x008
-  float lastTime = 0;                   // +0x00c
+  float field8 = 0;                     // +0x008
+  float clearedTime = 0;                // +0x00c
   int32_t unitOrder = 0;                // +0x010
   int32_t origin = 0;                   // +0x014 who gave it (2 the default)
   int32_t code = 0;                     // +0x018 2 or 3 a move, 6 or 7 a way path, 0x10 an attack, 0x13...
@@ -40,7 +40,7 @@ class TacticalOrder {
   int32_t fieldf0 = 0;                  // +0x0f0
   int32_t fieldf4 = 0;                  // +0x0f4
   int32_t fieldf8 = 0;                  // +0x0f8
-  int32_t attackMethod = 0;             // +0x0fc 2: ram the target
+  int32_t attackKind = 0;               // +0x0fc 2: ram the target
   int32_t attackRange = 0;              // +0x100 (Mover::calcMoveGoal reads the current order's)
   int32_t field104 = 0;                 // +0x104
   int32_t field108 = 0;                 // +0x108
@@ -77,9 +77,9 @@ class TacticalOrder {
   // 0x138 bytes, as the default copy.
 };
 
-// A way path: the points a pilot was told to go through, in order (the original's MoveWayPath, read by
+// A way path: the points a pilot was told to go through, in order (the original's _WayPath, read by
 // setMoveWayPath: a count, then the points from +8).
-struct MoveWayPath {
+struct _WayPath {
   int32_t numPoints = 0;                                   // +0x00
   int32_t field04 = 0;                                     // +0x04
   vector_3d points[TacticalOrder::MAX_WAYPOINTS]{};        // +0x08
@@ -90,37 +90,37 @@ struct _MoveOrders {
   float time = 0;                          // +0xd90
   uint8_t origin = 0;                      // +0xd94
   uint8_t pad_d95[3]{};
-  int32_t speedType = 0;                   // +0xd98
-  float speedVelocity = 0;                 // +0xd9c
-  int8_t speedState = 0;                   // +0xda0
-  int8_t speedThrottle = 0;                // +0xda1
+  int32_t moveSpeedType = 0;               // +0xd98
+  float moveSpeedVelocity = 0;             // +0xd9c
+  int8_t spriteState = 0;                  // +0xda0
+  int8_t spritePercent = 0;                // +0xda1
   uint8_t pad_da2[2]{};
-  int32_t goalType = 0;                    // +0xda4 -1 none, 0 a place, else the goal object's part id
-  GameObject* goalObject = nullptr;        // +0xda8
-  vector_3d goalObjectPosition{};          // +0xdac
-  vector_3d goalLocation{};                // +0xdb8
+  int32_t goalKind = 0;                    // +0xda4 -1 none, 0 a place, else the goal object's part id
+  GameObject* goalTarget = nullptr;        // +0xda8
+  vector_3d goalTargetPos{};               // +0xdac
+  vector_3d goalPoint{};                   // +0xdb8
   float fielddc4 = 0;                      // +0xdc4 (calcMovePath: when the path is next looked at)
   int32_t fielddc8 = 0;                    // +0xdc8
-  vector_3d wayPath[TacticalOrder::MAX_WAYPOINTS]{};  // +0xdcc
-  int8_t numWayPts = 0;                    // +0xe80
-  int8_t curWayPt = 0;                     // +0xe81
-  int8_t curWayDir = 0;                    // +0xe82
-  int8_t pathType = 0;                     // +0xe83 0 none, 1 a short path, 2 a long-range route
-  vector_3d originalGlobalGoal[2]{};       // +0xe84 [1] (+0xe90) the long route's last goal
-  vector_3d globalGoalLocation{};          // +0xe9c the way point the path ends at
-  GlobalPathStep globalPath[MAX_GLOBAL_PATH_STEPS]{};  // +0xea8
-  int8_t numGlobalSteps = 0;               // +0x1da8
-  int8_t curGlobalStep = 0;                // +0x1da9
+  vector_3d wayPoints[TacticalOrder::MAX_WAYPOINTS]{};  // +0xdcc
+  int8_t numWayPoints = 0;                 // +0xe80
+  int8_t wayPointIndex = 0;                // +0xe81
+  int8_t patrol = 0;                       // +0xe82
+  int8_t routeKind = 0;                    // +0xe83 0 none, 1 a short path, 2 a long-range route
+  vector_3d routeGoals[2]{};               // +0xe84 [1] (+0xe90) the long route's last goal
+  vector_3d pathEnd{};                     // +0xe9c the way point the path ends at
+  GlobalPathStep route[MAX_GLOBAL_PATH_STEPS]{};       // +0xea8
+  int8_t numRouteSteps = 0;                // +0x1da8
+  int8_t routeStep = 0;                    // +0x1da9
   uint8_t pad_1daa[2]{};
-  MovePath* path[2] = {};                  // +0x1dac the path followed, and the next one
-  float timeOfLastStep = 0;                // +0x1db4
-  int32_t moveState = 0;                   // +0x1db8
-  int32_t moveStateGoal = 0;               // +0x1dbc
+  MovePath* movePath[2] = {};              // +0x1dac the path followed, and the next one
+  float rerouteTime = 0;                   // +0x1db4
+  int32_t moveMode = 0;                    // +0x1db8
+  int32_t moveModeGoal = 0;                // +0x1dbc
   int32_t field1dc0 = 0;                   // +0x1dc0
-  float yieldTime = 0;                     // +0x1dc4 > -1: yielding (its path held) until then
-  int32_t yieldState = 0;                  // +0x1dc8
-  float waitForPointTime = 0;              // +0x1dcc
-  int32_t run = 0;                         // +0x1dd0
+  float yieldUntil = 0;                    // +0x1dc4 > -1: yielding (its path held) until then
+  int32_t yielding = 0;                    // +0x1dc8
+  float waitUntil = 0;                     // +0x1dcc
+  int32_t running = 0;                     // +0x1dd0
 
   // MCX.EXE 2.99.7.2601 @ 0x006a2160 ?init@_MoveOrders@@QAEXXZ (_MoveOrders::init)
   void init();
@@ -173,25 +173,25 @@ class MechWarrior {
  public:
   char* name = nullptr;                    // +0x000 (systemHeap)
   char* callsign = nullptr;                // +0x004
-  char* photo = nullptr;                   // +0x008 its picture's file
-  char* videoName = nullptr;               // +0x00c
-  char* audioName = nullptr;               // +0x010
+  char* picture = nullptr;                 // +0x008 its picture's file
+  char* pilotVideo = nullptr;              // +0x00c
+  char* pilotAudio = nullptr;              // +0x010
   char* brainName = nullptr;               // +0x014
   int32_t field18 = 0;                     // +0x018
   int32_t paintScheme = 0;                 // +0x01c
   int8_t rank = 0;                         // +0x020
   int8_t skills[4] = {};                   // +0x021 piloting, jumping, sensors, gunnery
   int8_t professionalism = 0;              // +0x025
-  int8_t professionalismModifier = 0;      // +0x026
+  int8_t field26 = 0;                      // +0x026
   int8_t decorum = 0;                      // +0x027
-  int8_t decorumModifier = 0;              // +0x028
+  int8_t field28 = 0;                      // +0x028
   int8_t aggressiveness = 0;               // +0x029
   int8_t courage = 0;                      // +0x02a
-  int8_t baseCourage = 0;                  // +0x02b
+  int8_t startCourage = 0;                 // +0x02b
   float wounds = 0;                        // +0x02c
   int32_t field30 = 0;                     // +0x030
   int32_t field34 = 0;                     // +0x034
-  int32_t escapesThruEjection = 0;         // +0x038
+  int32_t ejects = 0;                      // +0x038
   int32_t field3c = 0;                     // +0x03c
   float field40 = 0;                       // +0x040
   int32_t field44 = 0;                     // +0x044
@@ -207,7 +207,7 @@ class MechWarrior {
   uint8_t field69[3]{};                    // +0x069
   uint8_t field6c[0x7c]{};                 // +0x06c
   uint8_t fielde8[0xc]{};                  // +0x0e8
-  float skillRank[4] = {};                 // +0x0f4
+  float skillLevel[4] = {};                // +0x0f4
   float skillPoints[4] = {};               // +0x104
   int8_t originalSkills[4] = {};           // +0x114
   int8_t latestSkills[4] = {};             // +0x118
@@ -259,7 +259,7 @@ class MechWarrior {
   int32_t field1e34 = 0;                   // +0x1e34
   int32_t field1e38 = 0;                   // +0x1e38
   uint8_t field1e3c[4]{};                  // +0x1e3c ([0] cleared when its unit changes sides)
-  _PathQueueRec* pathRequest = nullptr;    // +0x1e40 its waiting path request (MovePathManager's)
+  _PathQueueRec* queuedRequest = nullptr;  // +0x1e40 its waiting path request (MovePathManager's)
   int32_t debugFlag = 0;                   // +0x1e44
   int32_t field1e48 = 0;                   // +0x1e48
   Radio* radio = nullptr;                  // +0x1e4c
@@ -299,9 +299,9 @@ class MechWarrior {
   void rethinkPath(uint32_t strategy);
   float getMoveDistanceLeft();
   MovePath* getMovePath();
-  void setMoveWayPath(MoveWayPath* wayPath, int32_t patrol);
+  void setMoveWayPath(_WayPath* way, int32_t patrol);
   void addMoveWayPoint(vector_3d wayPoint, int32_t patrol);
-  void setMoveGlobalPath(GlobalPathStep* globalPath, int32_t numSteps);
+  void setMoveGlobalPath(GlobalPathStep* steps, int32_t numSteps);
   void requestMovePath(int32_t selectionIndex, uint32_t moveParams, int32_t initPos);
   int32_t calcMovePath(int32_t selectionIndex, uint32_t moveParams, int32_t initPos);
   int32_t getNextWayPoint(vector_3d& wayPoint, int32_t unused);
@@ -337,10 +337,9 @@ class MechWarriorManager {
 vector_3d vectorOffset(vector_3d from, vector_3d to, int32_t reverse);
 
 extern int32_t LastMoveCalcErr;                // 0x007f04f0
-extern float MoveMarginOfError;                // 0x00790e38 (10.0)
+extern float MoveMarginOfError[2];             // 0x00790e34 ({5.0, 10.0}; gamesys.fit sets them)
 extern float MovementUpdateFrequency;          // 0x007932bc (5.0)
-extern int32_t GroupMoveTrailLenMultiplier;    // 0x007932fc (0)
-extern int32_t GroupMoveTrailLenDivisor;       // 0x00793300 (1)
+extern int32_t GroupMoveTrailLen[2];           // 0x007932fc ({0, 1}; gamesys.fit sets them)
 extern float DefaultAttackRadius;              // 0x0079330c (275.0)
 extern int32_t InitWayPath;                    // 0x00793310 (1)
 extern const char* const SkillsTable[4];       // 0x00793248

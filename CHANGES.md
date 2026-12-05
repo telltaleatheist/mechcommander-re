@@ -67,3 +67,6 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   the pilot's memory; the rebuild keeps the first 15 points and drops a route that long. A pilot with no side, or a
   pilot's list asked for a place it doesn't have, would have crashed the game; the rebuild carries on
   (`docs/pilots.md`).
+- Looking for open ground toward a point whose height came out as "not a number" (or endless), the game could walk
+  its search past the end of the map's memory until it crashed; the rebuild stops the search there. A pilot handed no unit would have
+  crashed before its error report; the rebuild reports it (`docs/pilots.md`).

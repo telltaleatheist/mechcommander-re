@@ -764,7 +764,8 @@ void Mover::updatePathLock(int32_t set) {
   // Its pilot's path asked for and not used: the asking still moves on to the next path when this one is done. No
   // pilot: FIX (A), no path and its field read as 0.
   movePathOf(pilot);
-  if (set == 0 || !((pilot != nullptr ? pilot->moveOrders.yieldTime : 0.0f) > -1.0f)) setPathRangeLock(set, crashBlockPath);
+  if (set == 0 || !((pilot != nullptr ? pilot->moveOrders.yieldUntil : 0.0f) > -1.0f))
+    setPathRangeLock(set, crashBlockPath);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068abc0 ?getPathRangeLock@Mover@@UAEHJPAH@Z (Mover::getPathRangeLock)
@@ -1052,8 +1053,8 @@ int32_t Mover::calcMoveGoal(GameObject* target, vector_3d goal, int32_t, int32_t
     for (int32_t i = 0; i < n && i < MAX_MOVERGROUP_COUNT; i++) {  // FIX (A): the list holds 12
       if (mates[i] == this) continue;
       MechWarrior* p = mates[i]->getPilot();
-      if (p == nullptr || p->moveOrders.pathType == 0) continue;
-      const vector_3d g = p->moveOrders.originalGlobalGoal[1];
+      if (p == nullptr || p->moveOrders.routeKind == 0) continue;
+      const vector_3d g = p->moveOrders.routeGoals[1];
       int32_t mr = 0, mc = 0;
       worldCoordToMapCell(g, mr, mc);
       mr -= ulCR, mc -= ulCC;
@@ -1140,8 +1141,8 @@ void pathJump(Mover* m, int32_t& jumpCost, int32_t& offsets) {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x00688f60 ?calcMovePath@Mover@@UAEJPAVMovePath@@JVvector_3d@@1PAJK@Z (Mover::calcMovePath)
-// A path from start to goal on PathFindMap: type 1 inside the 15 by 15 tiles from start's (SimpleMovePathRange
-// each way, from the map's edge at most); any other type inside start's sector of the global map. 0 when it can't
+// A path from start to goal on PathFindMap: type 1 inside the tiles SimpleMovePathRange each way from start's
+// (from the map's edge at most); any other type inside start's sector of the global map. 0 when it can't
 // move. Quirk (kept): a type 1 path's goal cell goes to a local, not goalCell.
 int32_t Mover::calcMovePath(MovePath* path, int32_t pathType, vector_3d start, vector_3d goal, int32_t* goalCell,
                             uint32_t params) {
@@ -1185,7 +1186,7 @@ int32_t Mover::calcMovePath(MovePath* path, int32_t pathType, vector_3d start, v
 
 // MCX.EXE 2.99.7.2601 @ 0x00689360 ?calcEscapePath@Mover@@UAEJPAVMovePath@@Vvector_3d@@1PAJKAAV2@@Z
 // (Mover::calcEscapePath)
-// A way out of where it's stuck, inside the 15 by 15 tiles from start's: escapeGoal is where it leads (-999999 each
+// A way out of where it's stuck, inside the tiles SimpleMovePathRange each way from start's: escapeGoal is where it leads (-999999 each
 // until found). Quirk (kept): goalCell isn't used.
 int32_t Mover::calcEscapePath(MovePath* path, vector_3d start, vector_3d goal, int32_t*, uint32_t params,
                               vector_3d& escapeGoal) {

@@ -1281,7 +1281,7 @@ void MoveChunk::build(GameObject* mover, MovePath* path1, MovePath* path2) {
   if (numSteps < 1 || numSteps > 4) startAtMover(this, mover);
   MechWarrior* pilot = mover->getPilot();
   // FIX (A): no pilot, no run; the original read address 0.
-  run = pilot != nullptr ? pilot->moveOrders.run : 0;
+  run = pilot != nullptr ? pilot->moveOrders.running : 0;
   if (run != 0 && mover->objectClass == 2) run = !(moveHooks.mechCantRun && moveHooks.mechCantRun(mover));
   data = 0;
 }
@@ -1692,10 +1692,10 @@ void MovePathManager::remove(_PathQueueRec* rec) {
 // MCX.EXE 2.99.7.2601 @ 0x006bd1f0 ?remove@MovePathManager@@QAEPAU_PathQueueRec@@PAVMechWarrior@@@Z (MovePathManager::remove)
 // A pilot's waiting request taken out, or none.
 _PathQueueRec* MovePathManager::remove(MechWarrior* pilot) {
-  _PathQueueRec* rec = pilot->pathRequest;
+  _PathQueueRec* rec = pilot->queuedRequest;
   if (rec == nullptr) return nullptr;
   remove(rec);
-  pilot->pathRequest = nullptr;
+  pilot->queuedRequest = nullptr;
   return rec;
 }
 
@@ -1745,7 +1745,7 @@ void MovePathManager::request(MechWarrior* pilot, int32_t selectionIndex, uint32
       queueFront = rec;
     }
   }
-  pilot->pathRequest = rec;
+  pilot->queuedRequest = rec;
   NumPathsInQueue++;
   storeManager(this);
 }
@@ -1757,7 +1757,7 @@ void MovePathManager::calcPath() {
   if (rec == nullptr) return;
   remove(rec);
   MechWarrior* pilot = rec->pilot;
-  pilot->pathRequest = nullptr;
+  pilot->queuedRequest = nullptr;
   if (pilot->vehicle != nullptr) pilot->calcMovePath(rec->selectionIndex, rec->moveParams, rec->initPos);
 }
 
