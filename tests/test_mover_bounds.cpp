@@ -127,20 +127,26 @@ TEST(mover_part_ids_outside_the_roster) {
   deleteMover(m);
 }
 
-// The ammo table's getters with an index outside it: the original reads past its block. The port's give 0.
+// The ammo table's getters with an index outside it: they read on through objectCache's memory, as the original
+// (-1's last word is the block's header's second); only past the heap's memory, or with no table, they give 0.
 TEST(mover_ammo_type_past_its_table) {
   World world;
   Mover* m = newMover();
-  auto* totals = new int32_t[6]{1, 2, 3, 4, 5, 6};
+  auto* totals = static_cast<int32_t*>(world.cache.malloc(0x18));
+  const int32_t words[6] = {1, 2, 3, 4, 5, 6};
+  std::memcpy(totals, words, sizeof words);
   m->ammoTypeTotals = totals;
   m->numAmmoTypes = 2;
   EXPECT(m->getAmmoType(1) == 4 && m->getAmmoTypeTotal(1) == 5 && m->getAmmoTypeStart(1) == 6);
-  for (int32_t i : {-1, 2, 100}) {
-    EXPECT(m->getAmmoType(i) == 0 && m->getAmmoTypeTotal(i) == 0 && m->getAmmoTypeStart(i) == 0);
-  }
+  const auto* header = reinterpret_cast<const HeapBlock*>(reinterpret_cast<uint8_t*>(totals) - 8);
+  EXPECT(m->getAmmoTypeStart(-1) == int32_t(header->upperBlock));
+  int32_t past[3];
+  std::memcpy(past, totals + 6, sizeof past);
+  EXPECT(m->getAmmoType(2) == past[0] && m->getAmmoTypeTotal(2) == past[1] && m->getAmmoTypeStart(2) == past[2]);
+  EXPECT(m->getAmmoType(0x10000) == 0 && m->getAmmoType(-0x10000) == 0);  // (0xc0000 bytes away: off the heap)
   m->ammoTypeTotals = nullptr;
   EXPECT(m->getAmmoType(0) == 0);
-  delete[] totals;
+  world.cache.free(totals);
   deleteMover(m);
 }
 
