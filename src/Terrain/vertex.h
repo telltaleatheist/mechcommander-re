@@ -129,19 +129,29 @@ struct TerrainCorner {
 };
 TerrainCorner terrainCorner(const vector_3d& pos);
 
+// terrainAngle's and terrainNormal's triangle: their edges are vector_3ds in memory, so every step is a float.
 struct TerrainTriangle {
-  // The two edges from the corner (each scaled to length 1), the normal they make and the position's offsets.
+  // The two edges from the corner (each scaled to length 1) and the normal they make.
   float v1[3];
   float v2[3];
   double nx, ny, nz;  // v1 x v2
-  double dx, dy;      // the position's distance from the vertex's left edge and from its top
   float e00;          // the corner's height
-  // The height at the position on the triangle's plane (nz not 0), upward-facing.
-  float height(const TerrainCorner& corner) const;
 };
 // The corners' four cells (top left, top right, bottom right, bottom left) and the triangle the position is over:
 // the upper right one when it is nearer the top edge than the left, else the lower left. The cells are read through
 // ScenarioMap::cellAt (FIX (A): an empty cell off the map, where the original read past it).
 TerrainTriangle terrainTriangle(const TerrainCorner& corner, const vector_3d& pos);
+
+// The two height lookups' plane (ScenarioMap::getTerrainElevation and newTerrainElevation): the same triangle worked
+// on the x87 stack, so most steps keep a double's digits and only what the original stores is a float (docs/
+// terrain.md, "Heights, slopes and facing"). Where the two differ, scenarioMap picks getTerrainElevation's way.
+struct TerrainPlane {
+  float nx, ny, nz;  // the normal, stored as floats
+  float dx, dy;      // the position's distance from the vertex's left edge and from its top, stored as floats
+  double e00;        // the corner's height: a float in getTerrainElevation, unrounded in newTerrainElevation
+  // The height at the position on the plane (nz not 0), upward-facing.
+  float height() const;
+};
+TerrainPlane terrainPlane(const TerrainCorner& corner, const vector_3d& pos, bool scenarioMap);
 // A cell's height in meters: its level plus the map's base, times metersPerElevLevel.
 float cellHeight(uint32_t word0);

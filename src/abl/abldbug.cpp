@@ -960,6 +960,7 @@ void ScrollingTextWindow::draw() { aObject::draw(); }
 // ===== DebuggerWindow.
 
 ScrollingTextWindow* ABLDebuggerOut = nullptr;
+ScrollingTextWindow* GameSystemWindow = nullptr;
 aTextObject* ABLDebuggerIn = nullptr;
 
 // The title window (back color 10), the output pane filling it but the bottom 40, the command line in its bottom 36.

@@ -77,7 +77,23 @@ heights are the scenario map's cells (level plus the base, times `MetersPerElevL
 - **`MapBlockManager::terrainNormal`** (`0x00748ae0`): the normal, length 1, turned to face up.
 
 The four are the same code written out four times in the original; the port shares it (`terrainCorner`,
-`terrainTriangle` in `src/Terrain/vertex.cpp`), with each one's own arithmetic order kept (the tests compare them).
+`terrainTriangle` and `terrainPlane` in `src/Terrain/vertex.cpp`), with each one's own arithmetic order kept (the
+tests compare them).
+
+`terrainAngle` and `terrainNormal` keep the triangle's edges as vectors in memory, so each step is a float
+(`terrainTriangle`). The two heights work it on the x87 stack (`terrainPlane`), where a step keeps a double's digits
+(the tests run the original at a double's precision) unless the original stores it:
+
+- both store the normal, the offsets from the vertex's edges (dx, dy), each edge's height and the first edge's height
+  once scaled; dx is compared with the stored dy before it is stored itself;
+- the lower left triangle's first edge height is taken from its corner's unrounded height, the other corners' from
+  stored ones;
+- `getTerrainElevation` stores the corner's height and both edges' lengths; `newTerrainElevation` keeps them, and
+  sums the second edge's squares in another order.
+
+The normal stored as a float moves a height by a float's last bits (5 of them at 154 meters, in one door's cell);
+held in doubles, the port's heights drifted that far from the original's until MC1-99's review. The terrain test
+compares the heights exactly.
 
 ## The scenario map's lookups
 

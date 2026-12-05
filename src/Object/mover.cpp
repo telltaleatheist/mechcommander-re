@@ -326,7 +326,7 @@ void Mover::setAwake(int32_t awake) {
   flags &= ~1;
   if (awake == 0) return;
   flags |= 1;
-  if (pilot != nullptr && int8_t(status) == 5 && warriorHooks.orderPowerUp) warriorHooks.orderPowerUp(pilot);
+  if (pilot != nullptr && int8_t(status) == 5) pilot->orderPowerUp(0, 2);  // 0x006a9610
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00685dc0 ?relFacingDelta@Mover@@UAEMVvector_3d@@0@Z (Mover::relFacingDelta)

@@ -44,16 +44,36 @@ field but the pad at +0x12a), `initWayPath` `0x006c55e0`, `addWayPoint` `0x006c5
 
 `getAlarmTriggers` wasn't in the story's list; `handleAlarm`'s brain functions read it, so it came along (34 bytes).
 
+## What part 2b ported
+
+| What | Functions |
+|---|---|
+| Moving | `orderWait` `0x006a8630`, `orderStop` `0x006a87c0`, `orderMoveToPoint` `0x006a8830`, `orderMoveToObject` `0x006a8ab0`, `orderTraversePath` `0x006a9220`, `orderPatrolPath` `0x006a9420`, `orderUseSpeed` `0x006a9990` |
+| Jumping | `orderJumpToPoint` `0x006a8d40`, `orderJumpToObject` `0x006a8f80` |
+| Power | `orderPowerUp` `0x006a9610`, `orderPowerDown` `0x006a97f0` |
+| Attacking | `orderAttackObject` `0x006a9a10`, `orderAttackPoint` `0x006a9d90`, `setAttackTarget` `0x006a3160`, `setAttackTargetPoint` `0x006aa0d0`, `orderUseFireRange` `0x006aa450`, `orderUseFireOdds` `0x006aa480` (`FireOddsTable` `0x007931d4`: 20, 35, 50, 65, 80) |
+| Leaving | `orderWithdraw` `0x006aa100`, `orderEject` `0x006aa2e0` |
+| Debug | `closeStatusWindow` `0x006a8610` (the status window `openStatusWindow` `0x006a8550` makes, not ported yet) |
+| Empty, never called (preserved) | `orderOrbitPoint` `0x006a99e0`, the free functions `orderOrbitObject` `0x006a99f0` and `orderUseOrbitRange` `0x006a9a00`: each answers 1 |
+
+`Mover::setAwake` now calls `orderPowerUp` directly (its hook is gone). The five big orders (`orderRefit`,
+`orderGetFixed`, `orderLoadIntoCarrier`, `orderDeployElementals`, `orderCapture`) are part 2d (MC1-104).
+
 ## Calls still to come (`warriorHooks`, `warrior.h`)
 
 The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
 
-- `orderPowerUp` `0x006a9610` (part 2b, MC1-99);
+- `tacOrderStatus`, `TacticalOrder::status` `0x006c6b80` (part 2c, MC1-100): every order but withdraw and eject
+  asks it about the order it built, and gives up on 1;
 - `executeTacOrder`, `TacticalOrder::execute` `0x006c6030` (part 2c, MC1-100): `clearCurTacOrder` carries out the
   order below through it, and radios the message it hands back;
 - the network game (`MPlayer` `0x007a9e2c`): `isMultiplayer`, `isServer`, `rosterMover` (its +0x64 table, for
   `unpack`), `commanderMover` (its +0xc4 table, for `getGroup`);
 - `addRadioChunk`, `Mover::addRadioChunk` `0x00687bb0`: the server sends a radio message on to the others.
+
+The mission scripts' order built-ins (`ablxgame.cpp`) still reach the orders through `ablgame.h`'s hooks, as they do
+`getLastTarget`, `setMoveGoal`, `setCurrentTarget` and `radioMessage`: the ABL test's pilots are stand-ins, so every
+pilot hook there goes at once when that test gets real pilots (MC1-106).
 
 Mover's and the contact code's calls into the pilot (`clearCurTacOrder`, `handleAlarm`, `getLastTarget`, the sensor
 skill, `radioMessage`) now go straight to the port.
@@ -156,6 +176,41 @@ each pilot that asks (`enableTacOrderQueue`) gets 16 places from `TacOrderQueueP
 target's part id, the target's class, 0, +0x124; a move (2, 10) adds its run flag, +0xec and the first way point
 (truncated, `_ftol`), a code 3 order its run flag, +0xec and +0xe8, an attack (0x10) adds the run flag, +0xf8, its kind,
 range, +0x104 and two flags.
+
+## The orders
+
+Each order builds its `TacticalOrder` where the original does, on its stack: `init()`, then `init(origin, code,
+unitOrder)`, its own fields, and a question to `TacticalOrder::status` (a hook until part 2c). An answer of 1 means
+the order is refused: nothing else happens and the order answers 1. Otherwise it acts, and a player's order (origin 1)
+is kept as the general order (`setGeneralTacOrder`); the move, way path and jump orders keep it only when given now
+and `status` said 0.
+The order's fields `init(origin, code, unitOrder)` leaves alone (way points 2 to 15, the run flags after the first,
+the pad at +0x12a, `pack`'s words) are zeros in the port and the stack's old bytes in the original (FIX (A), as for
+the alarm order `calcMovePath` builds). Codes and what each does:
+
+| Order | Code | What it does |
+|---|---|---|
+| `orderWait` | 1 | Until `seconds` from now (+0x08, `fild`/`fadd` in double). Its moves and attack are cleared and a player's order kept *before* `status` is asked, whatever it answers (quirk, kept). `clearTarget` lets go of the target. |
+| `orderStop` | 0xb | Origin 0: the queue, moves, attack and target cleared. |
+| `orderMoveToPoint` | 2 | The goal in way point 1. Flags: 1 run (+0xd8 and the move orders' `running`), 2 (+0xec), 8 (+0xf0), 0x40 (+0xf4 and the path request's 0x2000). The old goal and way path dropped, the new goal set, the reroute time now; given now, the attack is cleared. The path manager is asked for a path (0x101, at priority 255, init position 0xf), with 0x1000 (at once) for a player's own order to a unit that leads its group or has none. |
+| `orderMoveToObject` | 3 | No object: 1. Its place is the goal (`setMoveGoal` with its part id), and `goalTargetPos`. Flag 4 (+0xe8) asks the path with 0x101, else 0x100; init position 0xc. |
+| `orderJumpToPoint`, `orderJumpToObject` | 4 | Only within the unit's jump range (`getJumpRange`, a NaN distance passes) and, for a mech, onto a cell it can stand in. Not onto a unit or building of its own team. Given now, its moves and attack are cleared. Always answers 1. |
+| `orderTraversePath`, `orderPatrolPath` | 6, 7 | The way path (0xcc bytes) copied whole over the order's +0x1c; the goal its first point, the way path set (patrol: round and round), the path asked for (init position 0xd, 0xe). Traverse's flag 8: +0xf0. |
+| `orderPowerUp` | 0xc | Only a unit shut down (status 5); it starts up if it can (`canPowerUp`). An alarm's (origin 2, `Mover::setAwake`) is kept as the alarm order at priority 255. |
+| `orderPowerDown` | 0xd | Not a unit shut down or shutting down (status 5, 4); it shuts down. |
+| `orderAttackObject` | 0x10 | No target, or a unit with no weapons not ramming (method 2): the attack cleared, 1. Ramming fires at range -3. Flag 0x10 pursues (`orderMoveToObject` with flag 4 added), else its moves are cleared; 0x20 keeps at a disabled target. The fire range set, the target and its time, `field1e0c` 1, the last target set. Answers 0. |
+| `orderAttackPoint` | 0x11 | At a point (+0x110), no target (`attackOrders.field1c` -1). Flag 0x10 moves there (`orderMoveToPoint`). Answers 0. |
+| `orderWithdraw` | 0x13 | `status` isn't asked. A run to `calcWithdrawGoal(1000)` (`orderMoveToPoint`, its answer) and the unit may then leave by the map's edge (`checkMapEdge`). The goal given is only kept in the order; the current order's code becomes 0x13. |
+| `orderEject` | 0xf | `status` isn't asked: the unit ejects (`handleEjection`). Quirk (kept): its assert text is `orderWithdraw`'s. |
+
+`orderUseSpeed` sets the move speed and asks the unit for the sprite state and speed percent it moves at
+(`calcSpriteSpeed`). `orderUseFireRange` keeps the unit's fire range for a range code (+0x1e14), `orderUseFireOdds`
+the odds it fires at, 20 to 80 (+0x1e18).
+
+The attack orders print three lines to the "Game System" debug window (`GameSystemWindow` `0x0080a81c`, made only by
+the debugger, so never in play): the pilot's name, its longest-range weapon and that weapon's long range, and its
+optimal range. As the original prints them, a pilot with no name prints as "(null)", and a weapon whose name fills
+all 30 letters runs on into its abbreviation (the table leaves the name no room for its end).
 
 ## Packing an order
 
@@ -265,4 +320,18 @@ Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` 
   and what each last said (+0x40 to +0x58) is compared after every step. A unit with no pilot whose
   scan finds something radios through address 0 in the original; the harness stubs that one call (only with no
   pilot) and the port says nothing.
+- Part 2b's orders in `test_mover_paths` (`orders_call`): each order, its setters and the three empty orbit
+  functions on both sides, their arguments and flags at random, `TacticalOrder::status` stubbed on both sides
+  (log entry 58: the pilot, the order's target and the whole order, the bytes the original leaves as its stack's
+  cleared; it answers 0, 1, 2 or -1 at random). The bytes the original's kept orders hold from its stack are copied
+  to the port's after each call. Half the jumps aim at the unit's own place (a plain unit's jump range is 0), so
+  they get past the range check. The test prints how often each order ran and how often it got as far as `status`.
+  Not seen there: `orderEject`'s `handleEjection` (a plain unit's does nothing; the mechs' and vehicles' come with
+  them). `test_mover.py`'s `setAwake` runs the real `orderPowerUp` (an alarm's, kept as the alarm order), but not for
+  a unit whose pilot has no vehicle: the original's reads through 0 (the bounds test covers it).
+- `test_mover_paths` compares systemHeap byte for byte, the move map's start and goal points (+0x34, +0x48)
+  included. A long route's step starts at a door's cell on the ground (`GlobalMap::getDoorWorldPos`,
+  `getTerrainElevation`); one world's door height came out 154.00008 in the port against 154.00015 in the original,
+  until the height lookups' plane stored its normal as a float where the original does (`docs/terrain.md`, "Heights,
+  slopes and facing"; MC1-99's review).
 - `tests/test_warrior_bounds.cpp` and `tests/test_teams_bounds.cpp`: the FIX (A) cases.

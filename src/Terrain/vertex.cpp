@@ -72,12 +72,12 @@ TerrainTriangle terrainTriangle(const TerrainCorner& corner, const vector_3d& po
   const float x = float(std::floor(corner.colScale) * meters);
   const float y = float(std::floor(double(corner.rowScale)) * meters);
   t.e00 = cellHeight(c00.word0);
-  t.dx = std::fabs(double(pos.x) - double(corner.left));
-  t.dy = std::fabs(double(corner.top) - double(pos.y));
+  const double dx = std::fabs(double(pos.x) - double(corner.left));
+  const double dy = std::fabs(double(corner.top) - double(pos.y));
   const float stepX = float((double(x) + meters) - double(x));
   const float stepY = float((double(y) - meters) - double(y));
   auto rise = [&](const MapTile& c) { return float(double(cellHeight(c.word0)) - double(t.e00)); };
-  if (t.dx <= t.dy) {
+  if (dx <= dy) {
     t.v1[0] = 0.0f;
     t.v1[1] = stepY;
     t.v1[2] = rise(c10);
@@ -97,14 +97,73 @@ TerrainTriangle terrainTriangle(const TerrainCorner& corner, const vector_3d& po
   return t;
 }
 
-float TerrainTriangle::height(const TerrainCorner& /*corner*/) const {
+// Traced from the x87 code of both (getTerrainElevation 0x006ba9db on, newTerrainElevation 0x007493b9 on); the tests
+// run the original at a double's precision, so every step not stored is a double here.
+TerrainPlane terrainPlane(const TerrainCorner& corner, const vector_3d& pos, bool scenarioMap) {
+  TerrainPlane p;
+  const MapTile c00 = GameMap->cellAt(corner.row, corner.col);
+  const MapTile c01 = GameMap->cellAt(corner.row, corner.col + 1);
+  const MapTile c11 = GameMap->cellAt(corner.row + 1, corner.col + 1);
+  const MapTile c10 = GameMap->cellAt(corner.row + 1, corner.col);
+  const double meters = Terrain::metersPerVertex;
+  const float x = float(std::floor(corner.colScale) * meters);
+  const float y = float(std::floor(double(corner.rowScale)) * meters);
+  auto level = [](const MapTile& c) {  // a cell's height, unrounded (fild, then times a float)
+    return double(((c.word0 >> 7) & 0x3f) + uint32_t(GameMap->baseElevation)) * double(Terrain::metersPerElevLevel);
+  };
+  p.e00 = scenarioMap ? double(float(level(c00))) : level(c00);
+  // dx is compared before it is stored, against the stored dy.
+  const double dx = std::fabs(double(pos.x) - double(corner.left));
+  p.dx = float(dx);
+  p.dy = float(std::fabs(double(corner.top) - double(pos.y)));
+  const double stepY = float(double(float(double(y) - meters)) - double(y));
+  // a and b: the edges from the corner (terrainTriangle's v1 and v2); a's height is the one stored (a float).
+  double a[2], b[3];
+  float a3;
+  if (dx <= double(p.dy)) {
+    a[0] = 0.0;
+    a[1] = stepY;
+    a3 = float(level(c10) - p.e00);  // this corner's height is not stored first
+    b[0] = double(float(double(x) + meters)) - double(x);
+  } else {
+    a[0] = (double(x) + meters) - double(x);
+    a[1] = 0.0;
+    a3 = float(double(float(level(c01))) - p.e00);
+    b[0] = float(a[0]);
+  }
+  b[1] = stepY;
+  b[2] = float(double(float(level(c11))) - p.e00);
+  // Each scaled to length 1: getTerrainElevation stores the lengths (floats), newTerrainElevation keeps them; the
+  // sums' orders are each one's.
+  double la = std::sqrt(a[1] * a[1] + double(a3) * double(a3) + a[0] * a[0]);
+  if (scenarioMap) la = float(la);
+  double ra = double(a3);
+  if (la != 0.0) {
+    a[0] /= la;
+    a[1] /= la;
+    ra = float(double(a3) / la);
+  }
+  double lb = scenarioMap ? double(float(std::sqrt(b[1] * b[1] + b[0] * b[0] + b[2] * b[2])))
+                          : std::sqrt(b[0] * b[0] + b[2] * b[2] + b[1] * b[1]);
+  if (lb != 0.0) {
+    b[0] /= lb;
+    b[1] /= lb;
+    b[2] /= lb;
+  }
+  p.nx = float(b[2] * a[1] - b[1] * ra);
+  p.ny = float(ra * b[0] - b[2] * a[0]);
+  p.nz = float(b[1] * a[0] - a[1] * b[0]);
+  return p;
+}
+
+float TerrainPlane::height() const {
   double x = nx, y = ny, z = nz;
   if (z < 0.0) {
     x = -x;
     y = -y;
     z = -z;
   }
-  return float(-((x / z) * dx + -dy * (y / z)) + double(e00));
+  return float(-(-double(dy) * (y / z) + (x / z) * double(dx)) + e00);
 }
 
 // ---- MapBlockManager
@@ -420,9 +479,9 @@ float newTerrainElevation(vector_3d& pos) {
     }
     return float(double(int32_t(uint32_t(GameMap->baseElevation) + l00)) * double(Terrain::metersPerElevLevel));
   }
-  const TerrainTriangle t = terrainTriangle(corner, pos);
-  if (t.nz != 0.0) return t.height(corner);
-  return t.e00;
+  const TerrainPlane t = terrainPlane(corner, pos, false);
+  if (t.nz != 0.0f) return t.height();
+  return float(t.e00);
 }
 
 // ---- The windows' pools

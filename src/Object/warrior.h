@@ -10,6 +10,7 @@
 #include "ai/move.h"
 
 class FitIniFile;
+class aObject;
 class GameObject;
 class Mover;
 class MoverGroup;
@@ -133,12 +134,12 @@ struct _AttackOrders {
   float issuedAt = 0;             // +0x00 (init: the scenario's time)
   uint8_t field04 = 0;            // +0x04 (init: 1)
   uint8_t pad05[3]{};
-  int32_t field08 = 0;            // +0x08
-  GameObject* field0c = nullptr;  // +0x0c
-  vector_3d field10{};            // +0x10
-  int32_t field1c = 0;            // +0x1c (init: -1)
-  int32_t field20 = 0;            // +0x20
-  float field24 = 0;              // +0x24 (clearAttackOrders: -1)
+  int32_t type = 0;               // +0x08 the attack orders' attack type (3: kept on a disabled target)
+  GameObject* target = nullptr;   // +0x0c setAttackTarget's
+  vector_3d targetPoint{};        // +0x10 setAttackTargetPoint's
+  int32_t field1c = 0;            // +0x1c (init: -1; orderAttackObject's last word, orderAttackPoint's -1)
+  int32_t pursue = 0;             // +0x20 the unit moves to its target (the orders' flag 0x10)
+  float targetTime = 0;           // +0x24 when setAttackTarget set it (clearAttackOrders: -1)
 
   void init();
 };
@@ -159,7 +160,11 @@ struct _WayPath {
   int32_t numPoints = 0;                                   // +0x00
   int32_t field04 = 0;                                     // +0x04
   vector_3d points[TacticalOrder::MAX_WAYPOINTS]{};        // +0x08
+  uint8_t mode[TacticalOrder::MAX_WAYPOINTS] = {};         // +0xbc each point's (run) flag
+  uint8_t pad_cb = 0;
 };
+// orderTraversePath and orderPatrolPath copy a way path whole over an order's +0x1c to +0xe8.
+static_assert(sizeof(_WayPath) == 0xcc, "_WayPath");
 
 // A pilot's movement (_MoveOrders, 0x1044 bytes at the pilot's +0xd90; the comments give the pilot's offsets).
 struct _MoveOrders {
@@ -202,12 +207,13 @@ struct _MoveOrders {
   void init();
 };
 
-// What the pilot reaches that later stories port (orderPowerUp, part 2b's; TacticalOrder::execute, 2c's; the network
-// game, MPlayer 0x007a9e2c, and the unit's radio chunk): hooks.
+// What the pilot reaches that later stories port (TacticalOrder::execute and status, 2c's; the network game, MPlayer
+// 0x007a9e2c, and the unit's radio chunk): hooks.
 // Unset, each does nothing and answers 0 or none (docs/pilots.md lists them).
 struct WarriorHooks {
-  // orderPowerUp(0, 2) (0x006a9610).
-  void (*orderPowerUp)(MechWarrior* pilot) = nullptr;
+  // TacticalOrder::status(pilot) (0x006c6b80): how the order stands for the pilot, 1 when it needs nothing done
+  // (each order then gives up, answering 1).
+  int32_t (*tacOrderStatus)(TacticalOrder* order, MechWarrior* pilot) = nullptr;
   // TacticalOrder::execute(pilot, &message) (0x006c6030): the order carried out; message is the radio message it
   // asks for (-1 none).
   void (*executeTacOrder)(TacticalOrder* order, MechWarrior* pilot, int32_t* message) = nullptr;
@@ -319,7 +325,7 @@ class MechWarrior {
   uint8_t field1e3c[4]{};                  // +0x1e3c [0]: whose order it follows (0 general, 1 player, 2 alarm)
   _PathQueueRec* queuedRequest = nullptr;  // +0x1e40 its waiting path request (MovePathManager's)
   int32_t debugFlag = 0;                   // +0x1e44
-  int32_t field1e48 = 0;                   // +0x1e48
+  aObject* statusWindow = nullptr;         // +0x1e48 openStatusWindow's (a debug window)
   Radio* radio = nullptr;                  // +0x1e4c
   uint8_t oldPilot = 0;                    // +0x1e50
   uint8_t field1e51[3]{};                  // +0x1e51
@@ -387,7 +393,46 @@ class MechWarrior {
   int32_t handleOwnVehicleIncapacitation(uint32_t cause);
   int32_t handleOwnVehicleDestruction(uint32_t cause);
   int32_t handleOwnVehicleWithdrawn();
+
+  // Part 2b (MC1-99): the orders. The first words are the order's group flag (its unitOrder) and, for most, whether
+  // to act on it now, then its origin (who gave it: 1 a player's, which is kept as the general order).
+  int32_t setAttackTarget(GameObject* target);
+  // MCX.EXE 2.99.7.2601 @ 0x006aa0d0 ?setAttackTargetPoint@MechWarrior@@QAEXVvector_3d@@@Z
+  // (MechWarrior::setAttackTargetPoint)
+  void setAttackTargetPoint(vector_3d point) { attackOrders.targetPoint = point; }
+  int32_t closeStatusWindow();
+  int32_t orderWait(int32_t unitOrder, int32_t origin, int32_t seconds, int32_t clearTarget);
+  int32_t orderStop(int32_t unitOrder, int32_t unused);
+  int32_t orderMoveToPoint(int32_t unitOrder, int32_t now, int32_t origin, vector_3d goal, int32_t selectionIndex,
+                           uint32_t flags);
+  int32_t orderMoveToObject(int32_t unitOrder, int32_t now, int32_t origin, GameObject* object,
+                            int32_t selectionIndex, uint32_t flags);
+  int32_t orderJumpToPoint(int32_t unitOrder, int32_t now, int32_t origin, vector_3d goal, int32_t selectionIndex);
+  int32_t orderJumpToObject(int32_t unitOrder, int32_t now, int32_t origin, GameObject* object,
+                            int32_t selectionIndex);
+  int32_t orderTraversePath(int32_t unitOrder, int32_t now, int32_t origin, _WayPath* way, uint32_t flags);
+  int32_t orderPatrolPath(int32_t unitOrder, int32_t now, int32_t origin, _WayPath* way);
+  int32_t orderPowerUp(int32_t unitOrder, int32_t origin);
+  int32_t orderPowerDown(int32_t unitOrder, int32_t origin);
+  int32_t orderUseSpeed(float speed);
+  // MCX.EXE 2.99.7.2601 @ 0x006a99e0 ?orderOrbitPoint@MechWarrior@@QAEJVvector_3d@@@Z (MechWarrior::orderOrbitPoint):
+  // empty; never called, preserved.
+  int32_t orderOrbitPoint(vector_3d) { return 1; }
+  int32_t orderAttackObject(int32_t unitOrder, int32_t origin, GameObject* target, int32_t type, int32_t method,
+                            int32_t range, int32_t word, uint32_t flags);
+  int32_t orderAttackPoint(int32_t unitOrder, int32_t origin, vector_3d point, int32_t type, int32_t method,
+                           int32_t range, uint32_t flags);
+  int32_t orderWithdraw(int32_t unitOrder, int32_t origin, vector_3d goal);
+  int32_t orderEject(int32_t unitOrder, int32_t unused, int32_t origin);
+  int32_t orderUseFireRange(int32_t range);
+  int32_t orderUseFireOdds(int32_t odds);
 };
+
+// MCX.EXE 2.99.7.2601 @ 0x006a99f0 ?orderOrbitObject@@YAJPAVGameObject@@@Z (orderOrbitObject) and 0x006a9a00
+// ?orderUseOrbitRange@@YAJJM@Z (orderUseOrbitRange): empty, each answers 1; never called, preserved (free functions
+// in the exe, beside MechWarrior::orderOrbitPoint).
+inline int32_t orderOrbitObject(GameObject*) { return 1; }
+inline int32_t orderUseOrbitRange(int32_t, float) { return 1; }
 
 // Every pilot in the mission (MechWarriorManager, 8 bytes).
 class MechWarriorManager {
@@ -417,6 +462,7 @@ extern float MovementUpdateFrequency;          // 0x007932bc (5.0)
 extern int32_t GroupMoveTrailLen[2];           // 0x007932fc ({0, 1}; gamesys.fit sets them)
 extern float DefaultAttackRadius;              // 0x0079330c (275.0)
 extern int32_t InitWayPath;                    // 0x00793310 (1)
+extern float FireOddsTable[5];                 // 0x007931d4 ({20, 35, 50, 65, 80}): orderUseFireOdds' odds
 extern const char* const SkillsTable[4];       // 0x00793248
 extern QueuedTacOrder TacOrderQueue[TAC_ORDER_QUEUE_LEN];  // 0x007e4960
 extern int32_t TacOrderQueuePos;               // 0x007f04f4

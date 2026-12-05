@@ -676,7 +676,11 @@ class Movers(Teams, Pilots):
         elif kind == 'velocity':
             self.vcall(m, 0xa8, [tuple(f32(rng.uniform(-30, 30)) for _ in range(3))], w)
         elif kind == 'awake':
+            if pilot and not o.r32(pilot + 0x64):
+                return  # (orderPowerUp with no vehicle: the original reads through 0; test_warrior_bounds)
             self.vcall(m, 0x38, [rng.choice((0, 1, 2))], w)
+            if pilot:
+                self.carry_unset_order_bytes(pilot)  # (its power-up kept as the alarm order)
         elif kind == 'selected':
             self.vcall(m, 0xfc, [rng.choice((0, 0, 1))], w)
         elif kind == 'commander':

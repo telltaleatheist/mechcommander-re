@@ -101,6 +101,19 @@ MW_SET_GENERAL, MW_SET_ALARM_ORDER, MW_TRIGGER_ALARM, MW_HANDLE_ALARM = 0x006a6e
 MW_ALARM_TRIGGERS, MW_CLEAR_ALARM, MW_GET_LAST_TARGET, MW_SET_LAST_TARGET = 0x006a7410, 0x006a7440, 0x006a3180, 0x006a3240
 MW_CLEAR_ATTACK, AO_INIT, MW_CALC_RANK, MW_RADIO = 0x006a3350, 0x006a2250, 0x006ab190, 0x006a2280
 MW_INCAPACITATED, MW_DESTROYED, MW_WITHDRAWN = 0x006aada0, 0x006aae60, 0x006aae90
+# Part 2b's (MC1-99): the orders and their setters, by name: (address, probe_mw_call's number).
+ORDER_FUNCTIONS = {
+    'setAttackTarget': (0x006a3160, 49), 'setAttackTargetPoint': (0x006aa0d0, 50),
+    'closeStatusWindow': (0x006a8610, 51), 'orderWait': (0x006a8630, 52), 'orderStop': (0x006a87c0, 53),
+    'orderMoveToPoint': (0x006a8830, 54), 'orderMoveToObject': (0x006a8ab0, 55),
+    'orderJumpToPoint': (0x006a8d40, 56), 'orderJumpToObject': (0x006a8f80, 57),
+    'orderTraversePath': (0x006a9220, 58), 'orderPatrolPath': (0x006a9420, 59), 'orderPowerUp': (0x006a9610, 60),
+    'orderPowerDown': (0x006a97f0, 61), 'orderUseSpeed': (0x006a9990, 62), 'orderAttackObject': (0x006a9a10, 63),
+    'orderAttackPoint': (0x006a9d90, 64), 'orderWithdraw': (0x006aa100, 65), 'orderEject': (0x006aa2e0, 66),
+    'orderUseFireRange': (0x006aa450, 67), 'orderUseFireOdds': (0x006aa480, 68), 'orbit': (0x006a99e0, 69),
+}
+ORBIT_OBJECT, ORBIT_RANGE = 0x006a99f0, 0x006a9a00
+WAY_PATH_SIZE = 0xcc
 TO_NEW, TO_DELETE, TO_ASSIGN, TO_INIT_WAY_PATH, TO_ADD_WAY_POINT = 0x006c54a0, 0x006c54c0, 0x006a6b50, 0x006c55e0, 0x006c56c0
 TO_SET_ID, TO_PARAM_DATA, TO_PACK, TO_UNPACK, TO_SET_GROUP_FLAG = 0x006c57e0, 0x006c5830, 0x006c59a0, 0x006c5c50, 0x006c5f60
 TO_GET_GROUP, TO_RAM_TARGET, TO_JUMP_TARGET = 0x006c5fa0, 0x006c5720, 0x006c5740
@@ -117,7 +130,7 @@ PILOT_CALLS = ('lobotomy', 'getters', 'setTeam', 'setVehicle', 'isJumping', 'cle
                'vectorOffset', 'withdraw', 'withdraw', 'withdraw', 'blownBridge', 'blownBridge', 'setMoveSpeedType',
                'setMoveSpeedVelocity', 'order', 'order', 'order', 'order', 'order', 'order', 'queue', 'queue',
                'clearCurTacOrder', 'clearCurTacOrder', 'setOrder', 'alarm', 'alarm', 'alarm', 'target', 'target',
-               'target', 'rank', 'radio', 'radio', 'radio', 'fate', 'fate', 'orderNew')
+               'target', 'rank', 'radio', 'radio', 'radio', 'fate', 'fate', 'orderNew') + ('orders',) * 24
 
 
 class LocationNode(ctypes.Structure):
@@ -159,6 +172,8 @@ class MoverPaths(Movers):
             o.uc.hook_add(UC_HOOK_CODE, count, name, begin=at, end=at)
         # The pilots' long routes on the real map: what each route was when its last step's path was found.
         self.routed = {}
+        self.order_answers = {}
+        self.order_asked = {}  # (the orders that got as far as asking status)
         self.manager = 0
         self.move_answers = {}
         self.pilot_calls, self.bridge_answers, self.manager_runs = {}, {}, 0
@@ -872,7 +887,7 @@ class MoverPaths(Movers):
     def mw(self, pilot, fn, a=()):
         """The port's pilot function fn (probe_mw_call) with a's words: its out words."""
         out = (U64 * 4)()
-        self.probe.probe_mw_call(self.o2p[pilot], fn, (U64 * 8)(*[x & 0xffffffffffffffff for x in a]), out)
+        self.probe.probe_mw_call(self.o2p[pilot], fn, (U64 * 12)(*[x & 0xffffffffffffffff for x in a]), out)
         return out
 
     def port_vector(self, out, first=1):
@@ -1197,6 +1212,8 @@ class MoverPaths(Movers):
                 a = self.call(MW_WITHDRAWN, ecx=pilot)
                 out = self.mw(pilot, 48)
             self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+        elif fn == 'orders':
+            self.orders_call(rng, m, pilot, w)
         elif fn == 'orderNew':
             a = self.call(TO_NEW, args=(0x138,)) & 0xffffffff
             c = p.probe_mw_order_new()
@@ -1277,6 +1294,146 @@ class MoverPaths(Movers):
             out = self.mw(pilot, 39, (alarm, ctypes.addressof(buf)))
             self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
             self.check(w, o.read(at, 40).hex(), bytes(buf).hex())
+
+    def orders_call(self, rng, m, pilot, what):
+        """One of part 2b's orders or setters (MC1-99) on both sides, m the pilot's unit, TacticalOrder::status
+        answering at random (logged with the order it was asked about). The answers compared here, the pilot and
+        the log by the step's comparison. What each reaches is kept inside the original's memory: m and the points
+        and objects ordered to 2 tiles inside the map, a way path of 15 points at most, a withdrawal whose goal is on
+        the map. The fields an order leaves unset (the original's stack: warrior.unset_order_bytes) are carried from
+        the original's general and alarm orders to the port's after."""
+        o, p = self.o, self.probe
+        R, C = self.mover_cell(m)
+        if not self.inside(R, C, 3):
+            return
+        name = rng.choice(sorted(ORDER_FUNCTIONS))
+        addr, k = ORDER_FUNCTIONS[name]
+        self.status_answer = rng.choice((0, 0, 0, 1, 2, -1))
+        p.probe_mw_status(self.status_answer)
+        w = f'{what}: {name} (status {self.status_answer})'
+        unit, now, origin = rng.choice((0, 0, 1)), rng.choice((0, 1, 1)), rng.choice((0, 1, 1, 2, 3))
+        flags = rng.choice((0, 1, 0x10, 0x31, 0x4d, rng.getrandbits(8), rng.getrandbits(32)))
+        sel = rng.randrange(-1, 4)
+        placed = [x for x in self.mine if self.inside(*self.mover_cell(x), 2)]
+
+        def point():
+            return self.point_near(rng, R, C, rng.choice((0, 3, 12)))
+
+        def vec(v):
+            return [bits(x) for x in v]
+
+        if name in ('orderPowerUp', 'orderPowerDown'):
+            self.mover_set(m, [(0x30, struct.pack('<i', rng.choice((0, 1, 4, 5, 5))))])
+        if name in ('orderAttackObject', 'orderAttackPoint') and rng.random() < 0.5:
+            self.pilot_write(pilot, 0x1df0, struct.pack('<i', rng.randrange(-3, 9)))  # (attackOrders' +0x1c)
+        if name == 'closeStatusWindow':
+            # (a window, or none (the original's call through 0 is the bounds test's)): its destroy logged 59
+            if getattr(self, 'window_world', None) != self.world_no:  # (each world's memory its own)
+                self.window_world = self.world_no
+                code = o.alloc(4)
+                o.write(code, b'\xc3')
+                o.stub_function(code, lambda o: self.log.append((59,)) or 0, 0)
+                vt = o.alloc(16)
+                o.write(vt, struct.pack('<4I', code, code, code, code))
+                self.window = o.alloc(0x20)
+                o.u32(self.window, vt)
+            self.pilot_write_pointer(pilot, 0x1e48, self.window, None)
+            p.probe_mw_status_window(self.o2p[pilot], 1)
+            a, words = self.call(addr, ecx=pilot), ()
+        elif name == 'setAttackTarget':
+            t = rng.choice(self.mine + [0])
+            a, words = self.call(addr, ecx=pilot, args=(t,)), (self.o2p[t] if t else 0,)
+        elif name == 'setAttackTargetPoint':
+            v = vec(point())
+            a, words = self.call(addr, ecx=pilot, args=v), v
+        elif name == 'orderWait':
+            args = (unit, origin, u(rng.choice((0, 5, 30, rng.randrange(-100, 10000)))), rng.randrange(2))
+            a, words = self.call(addr, ecx=pilot, args=args), args
+        elif name == 'orderStop':
+            args = (unit, rng.randrange(2))
+            a, words = self.call(addr, ecx=pilot, args=args), args
+        elif name in ('orderMoveToPoint', 'orderJumpToPoint'):
+            # (a plain unit's jump range is 0: half the jumps to where it stands, the one place in reach)
+            here = struct.unpack('<3f', o.read(m + 0x18, 12))
+            v = vec(here if name == 'orderJumpToPoint' and rng.random() < 0.5 else point())
+            args = (unit, now, origin, *v, u(sel)) + ((flags,) if name == 'orderMoveToPoint' else ())
+            a, words = self.call(addr, ecx=pilot, args=args), args + ((0,) if name == 'orderJumpToPoint' else ())
+        elif name in ('orderMoveToObject', 'orderJumpToObject'):
+            if not placed:
+                return
+            x = rng.choice(placed + ([0] if name == 'orderMoveToObject' else []))
+            if name == 'orderJumpToObject' and x != m and rng.random() < 0.5:
+                self.vcall(x, 0x74, [struct.unpack('<3f', o.read(m + 0x18, 12))], f'{w}: setPosition')
+            tail = (u(sel), flags) if name == 'orderMoveToObject' else (u(sel),)
+            a = self.call(addr, ecx=pilot, args=(unit, now, origin, x) + tail)
+            words = (unit, now, origin, self.ports[x] if x else 0) + tail
+        elif name in ('orderTraversePath', 'orderPatrolPath'):
+            n = rng.randrange(1, 16)
+            pts = b''.join(struct.pack('<3f', *point()) for _ in range(n))
+            data = struct.pack('<2i', n, rng.randrange(-5, 5)) + pts + bytes(0xbc - 8 - len(pts)) + \
+                rng.randbytes(WAY_PATH_SIZE - 0xbc)
+            at = o.alloc(WAY_PATH_SIZE)
+            o.write(at, data)
+            self.way_buf = ctypes.create_string_buffer(data, WAY_PATH_SIZE)
+            tail = (flags,) if name == 'orderTraversePath' else ()
+            a = self.call(addr, ecx=pilot, args=(unit, now, origin, at) + tail)
+            words = (unit, now, origin, ctypes.addressof(self.way_buf)) + tail
+        elif name in ('orderPowerUp', 'orderPowerDown'):
+            args = (unit, rng.choice((0, 1, 2, 2, 3)))  # (2: an alarm's, Mover::setAwake's)
+            a, words = self.call(addr, ecx=pilot, args=args), args
+        elif name == 'orderUseSpeed':
+            v = bits(f32(rng.choice((0.0, 1.0, 25.5, rng.uniform(-10, 200)))))
+            a, words = self.call(addr, ecx=pilot, args=(v,)), (v,)
+        elif name == 'orderAttackObject':
+            if not placed:
+                return
+            t = rng.choice(placed + [0])
+            args = (unit, origin, t, rng.choice((0, 1, 2, 3)), rng.choice((0, 1, 2, 3)), u(rng.randrange(-4, 4)),
+                    u(rng.randrange(-2, 3)), flags)
+            a = self.call(addr, ecx=pilot, args=args)
+            words = args[:2] + (self.ports[t] if t else 0,) + args[3:]
+        elif name == 'orderAttackPoint':
+            args = (unit, origin, *vec(point()), rng.choice((0, 1, 2, 3)), rng.choice((0, 1, 2, 3)),
+                    u(rng.randrange(-4, 4)), flags)
+            a, words = self.call(addr, ecx=pilot, args=args), args
+        elif name == 'orderWithdraw':
+            t = o.r32(pilot + PILOT_TEAM)
+            if not t or not self.record_inside(m, 1):
+                return
+            if self.rosters_world != self.world_no:
+                self.build_rosters(rng, w)
+            at = o.alloc(12)
+            self.call(MW_WITHDRAW, ecx=pilot, args=(at, bits(1000.0)))
+            gx, gy, gz = struct.unpack('<3f', o.read(at, 12))
+            if not (gx == gx and gy == gy and abs(gx) < 1e7 and abs(gy) < 1e7) or gz < -10 or gz != gz or \
+                    not self.inside(*self.cell_of(gx, gy), 2):
+                return  # (a goal off the map: setMoveGoal's ground there is past the map's memory)
+            args = (unit, origin, *vec(point()))
+            a, words = self.call(addr, ecx=pilot, args=args), args
+        elif name == 'orderEject':
+            args = (unit, rng.randrange(2), origin)
+            a, words = self.call(addr, ecx=pilot, args=args), args
+        elif name == 'orderUseFireRange':
+            args = (u(rng.randrange(-5, 4)),)
+            a, words = self.call(addr, ecx=pilot, args=args), args
+        elif name == 'orderUseFireOdds':
+            args = (rng.randrange(5),)
+            a, words = self.call(addr, ecx=pilot, args=args), args
+        else:
+            v = vec(point())
+            a = (self.call(addr, ecx=pilot, args=v) & 0xffffffff, self.call(ORBIT_OBJECT, args=(0,)) & 0xffffffff,
+                 self.call(ORBIT_RANGE, args=(0, 0)) & 0xffffffff)
+            out = self.mw(pilot, k, v)
+            self.check(w, list(a), [out[i] & 0xffffffff for i in range(3)])
+            self.order_answers[name] = self.order_answers.get(name, 0) + 1
+            return
+        out = self.mw(pilot, k, words)
+        if name != 'setAttackTargetPoint':
+            self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+        self.carry_unset_order_bytes(pilot)
+        self.order_answers[name] = self.order_answers.get(name, 0) + 1
+        if any(e[0] == 58 for e in self.log):
+            self.order_asked[name] = self.order_asked.get(name, 0) + 1
 
     def target_call(self, rng, pilot, w):
         """getLastTarget (its target's state and the pilot's flags at random), setLastTarget, clearAttackOrders,
@@ -1786,9 +1943,10 @@ def main():
     pilot = ', '.join(f'{k} {n}' for k, n in sorted(t.pilot_calls.items()))
     bridge = ', '.join(f'{k}: {n}' for k, n in sorted(t.bridge_answers.items()))
     long_calls = ', '.join(f'{k} {n}' for k, n in sorted(t.long_calls.items()))
+    orders = ', '.join(f'{k} {n} ({t.order_asked.get(k, 0)} asked)' for k, n in sorted(t.order_answers.items()))
     finish(True, f'ok: {worlds} worlds, {t.calls} steps ({calls} by hand; the paths\' answers {answers}; '
                  f'calcMovePath\'s {moves}; the long-range map\'s {long_calls}; the pilot\'s {pilot}; '
-                 f'movingOverBlownBridge {bridge}; '
+                 f'movingOverBlownBridge {bridge}; the orders {orders}; '
                  f'{t.manager_runs} managers), '
                  f'{t.fatals} Fatal reports, {t.compared_heaps} heap comparisons: as the original')
 

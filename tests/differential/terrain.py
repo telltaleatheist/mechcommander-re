@@ -461,9 +461,9 @@ class Terrains(Fits):
         o, p = self.o, self.probe
         where = f'{name} at ({x!r}, {y!r}, {z!r})'
         self.call(NEW_ELEVATION, args=(self.vec(x, y, z),))
-        self.close(f'{where}: newTerrainElevation', self.st0(), p.probe_ter_new_elevation(x, y, z))
+        self.close(f'{where}: newTerrainElevation', self.st0(), p.probe_ter_new_elevation(x, y, z), rel=0)
         self.call(SMAP_ELEVATION, ecx=self.gamemap, args=(bits(x), bits(y), bits(z)))
-        self.close(f'{where}: ScenarioMap::getTerrainElevation', self.st0(), p.probe_smap_elevation(x, y, z))
+        self.close(f'{where}: ScenarioMap::getTerrainElevation', self.st0(), p.probe_smap_elevation(x, y, z), rel=0)
         r = o.alloc(32)
         o.write(r, bytes(32))
         self.call(SMAP_TO_MAP, ecx=self.gamemap, args=(bits(x), bits(y), bits(z), r, r + 4, r + 8, r + 12))
@@ -485,7 +485,7 @@ class Terrains(Fits):
         where = f'{name} at ({x!r}, {y!r}, {z!r})'
         v = self.vec(x, y, z)
         self.call(TER_ELEVATION, ecx=self.land, args=(v,))
-        self.close(f'{where}: getTerrainElevation', self.st0(), p.probe_ter_elevation(x, y, z))
+        self.close(f'{where}: getTerrainElevation', self.st0(), p.probe_ter_elevation(x, y, z), rel=0)
         n = o.alloc(12)
         self.call(TER_ANGLE, ecx=self.land, args=(v, n))
         normal = (F * 3)()

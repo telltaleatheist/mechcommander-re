@@ -181,4 +181,7 @@ class DebuggerWindow : public aTitleWindow {
 };
 
 extern ScrollingTextWindow* ABLDebuggerOut;  // 0x0080a820
+// The "Game System" window userInit makes (a debug pane; none until the game's userInit is ported): the attack orders
+// print the pilot's weapon ranges to it.
+extern ScrollingTextWindow* GameSystemWindow;  // 0x0080a81c
 extern aTextObject* ABLDebuggerIn;           // 0x0080a824

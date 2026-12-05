@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <new>
 
@@ -13,6 +14,7 @@
 #include "Lib/Packet.h"
 #include "Lib/aError.h"
 #include "Lib/cvmath.h"
+#include "Object/cmponent.h"
 #include "Object/gameobj.h"
 #include "Object/group.h"
 #include "Object/mover.h"
@@ -21,11 +23,13 @@
 #include "Object/team.h"
 #include "Sound/radio.h"
 #include "Terrain/terrain.h"
+#include "abl/abldbug.h"
 #include "abl/ablgame.h"
 #include "abl/ablgen.h"
 #include "ai/move.h"
 #include "crt/assert.h"
 #include "crt/ftol.h"
+#include "gui/aobject.h"
 #include "gui/events.h"
 
 WarriorHooks warriorHooks;
@@ -40,6 +44,7 @@ float MovementUpdateFrequency = 5.0f;        // 0x007932bc
 int32_t GroupMoveTrailLen[2] = {0, 1};       // 0x007932fc the cells taken off, per this many in the group
 float DefaultAttackRadius = 275.0f;          // 0x0079330c
 int32_t InitWayPath = 1;                     // 0x00793310
+float FireOddsTable[5] = {20.0f, 35.0f, 50.0f, 65.0f, 80.0f};  // 0x007931d4
 const char* const SkillsTable[4] = {"Piloting", "Jumping", "Sensors", "Gunnery"};
 QueuedTacOrder TacOrderQueue[TAC_ORDER_QUEUE_LEN];  // 0x007e4960
 int32_t TacOrderQueuePos = 0;                // 0x007f04f4
@@ -1522,12 +1527,12 @@ void MechWarrior::setMoveSpeedVelocity(float velocity) {
 void _AttackOrders::init() {
   issuedAt = events.scenarioTime;
   field04 = 1;
-  field08 = 0;
-  field0c = nullptr;
-  field10 = vector_3d{0.0f, 0.0f, 0.0f};
+  type = 0;
+  target = nullptr;
+  targetPoint = vector_3d{0.0f, 0.0f, 0.0f};
   field1c = -1;
-  field20 = 0;
-  field24 = 0.0f;
+  pursue = 0;
+  targetTime = 0.0f;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006a25a0 ?enableTacOrderQueue@MechWarrior@@QAEJXZ (MechWarrior::enableTacOrderQueue)
@@ -1789,11 +1794,11 @@ void MechWarrior::setLastTarget(GameObject* target, int32_t keepDisabled, int32_
 // MCX.EXE 2.99.7.2601 @ 0x006a3350 ?clearAttackOrders@MechWarrior@@QAEXXZ (MechWarrior::clearAttackOrders)
 void MechWarrior::clearAttackOrders() {
   attackOrders.field04 = 1;
-  attackOrders.field08 = 0;
-  attackOrders.field0c = nullptr;
+  attackOrders.type = 0;
+  attackOrders.target = nullptr;
   attackOrders.field1c = -1;
-  attackOrders.field20 = 0;
-  attackOrders.field24 = -1.0f;
+  attackOrders.pursue = 0;
+  attackOrders.targetTime = -1.0f;
 }
 
 // --- MechWarrior: its rank and radio ----------------------------------------------------------------------------
@@ -1856,6 +1861,471 @@ void MechWarrior::radioMessage(int32_t message, int32_t send) {
   field58 = events.scenarioTime;
   field54 = radio->playMessage(message);
   field50 = message;
+}
+
+// --- MechWarrior: the orders (part 2b, docs/pilots.md "The orders") ------------------------------------------------
+// Each makes its order as the original does on its stack (init(), then init(origin, code, unitOrder): FIX (A), the
+// fields that leaves alone are the port's zeros, the original's the stack's old bytes, as for 2a's alarm order), asks
+// TacticalOrder::status about it, and acts on it. A player's order (origin 1) is kept as the general order.
+
+namespace {
+
+TacticalOrder newOrder(int32_t origin, int32_t code, int32_t unitOrder) {
+  TacticalOrder order;
+  order.init();
+  order.init(origin, code, unitOrder);
+  return order;
+}
+
+// TacticalOrder::status (0x006c6b80), part 2c's: a hook until then.
+int32_t orderStatus(TacticalOrder& order, MechWarrior* pilot) {
+  return warriorHooks.tacOrderStatus ? warriorHooks.tacOrderStatus(&order, pilot) : 0;
+}
+
+// Whether a group order is carried out at once by the unit's path manager's request (0x1000): a player's own order to
+// a unit (origin 0), when it is the group's point or no group order.
+bool pointsTheWay(MechWarrior* pilot, int32_t now, int32_t origin, int32_t unitOrder) {
+  return now != 0 && origin == 0 && (unitOrder == 0 || pilot->getPoint() == pilot->vehicle);
+}
+
+// The debug lines the attack orders print to the "Game System" window: the pilot, its longest-range weapon and its
+// optimal range. FIX (A): an inventory index (0xff: none) or a master id outside the lists names nothing, range 0
+// (the original read past them).
+void printRanges(MechWarrior* pilot) {
+  if (GameSystemWindow == nullptr) return;
+  char line[200];
+  GameSystemWindow->print(const_cast<char*>(""));
+  GameSystemWindow->print(const_cast<char*>("-----------------------------------"));
+  // A null name prints as MSVC's sprintf prints one.
+  std::snprintf(line, sizeof line, "%s:", pilot->name ? pilot->name : "(null)");
+  GameSystemWindow->print(line);
+  Mover* unit = pilot->vehicle;
+  const char* weapon = "";
+  float range = 0.0f;
+  if (unit != nullptr && unit->inventory != nullptr &&
+      unit->longRangeWeapon < unit->numOther + unit->numWeapons + unit->numAmmos) {
+    const uint8_t id = unit->inventory[unit->longRangeWeapon].masterId;
+    if (MasterComponentList != nullptr && id < NumMasterComponents) {
+      weapon = MasterComponentList[id].name;
+      range = MasterComponentList[id].weapon.range[3];
+    }
+  }
+  // Quirk (kept): a 30-letter name has no end of its own and runs on into the part's abbreviation (cmponent.h).
+  std::snprintf(line, sizeof line, "Longest Range Weapon = %s (%.4f)", weapon, double(range));
+  GameSystemWindow->print(line);
+  std::snprintf(line, sizeof line, "Optimal Range = %.4f", double(unit ? unit->optimalRange : 0.0f));
+  GameSystemWindow->print(line);
+  GameSystemWindow->print(const_cast<char*>("-----------------------------------"));
+}
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3160 ?setAttackTarget@MechWarrior@@QAEJPAVGameObject@@@Z (MechWarrior::setAttackTarget)
+int32_t MechWarrior::setAttackTarget(GameObject* target) {
+  attackOrders.target = target;
+  attackOrders.targetTime = events.scenarioTime;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a8610 ?closeStatusWindow@MechWarrior@@QAEJXZ (MechWarrior::closeStatusWindow)
+// The debug window's destroy (its vtable +8), and it is forgotten. FIX (A): none open, none destroyed (the original
+// called through 0).
+int32_t MechWarrior::closeStatusWindow() {
+  if (statusWindow != nullptr) statusWindow->destroy();
+  statusWindow = nullptr;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a8630 ?orderWait@MechWarrior@@QAEJHJJH@Z (MechWarrior::orderWait)
+// Code 1, until seconds from now (+0x08). Quirk (kept): its moves and attack are cleared and a player's order kept
+// before status is asked, whatever it answers.
+int32_t MechWarrior::orderWait(int32_t unitOrder, int32_t origin, int32_t seconds, int32_t clearTarget) {
+  TacticalOrder order = newOrder(origin, 1, unitOrder);
+  order.field8 = float(double(seconds) + double(events.scenarioTime));  // (fild, fadd)
+  clearMoveOrders();
+  clearAttackOrders();
+  if (clearTarget) setLastTarget(nullptr, 0, 0);
+  if (origin == 1) setGeneralTacOrder(order);
+  const int32_t result = orderStatus(order, this);
+  order.destroy();
+  return result;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a87c0 ?orderStop@MechWarrior@@QAEJHH@Z (MechWarrior::orderStop)
+// Code 0xb, origin 0: the queue, moves, attack and target all cleared.
+int32_t MechWarrior::orderStop(int32_t unitOrder, int32_t /*unused*/) {
+  TacticalOrder order = newOrder(0, 0xb, unitOrder);
+  clearTacOrderQueue();
+  clearMoveOrders();
+  clearAttackOrders();
+  setLastTarget(nullptr, 0, 0);
+  const int32_t result = orderStatus(order, this);
+  order.destroy();
+  return result;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a8830 ?orderMoveToPoint@MechWarrior@@QAEJHHJVvector_3d@@JK@Z (MechWarrior::orderMoveToPoint)
+// Code 2. The flags: 1 run (+0xd8, and the move orders' running), 2 (+0xec), 8 (+0xf0), 0x40 (+0xf4, and the path
+// request's 0x2000).
+int32_t MechWarrior::orderMoveToPoint(int32_t unitOrder, int32_t now, int32_t origin, vector_3d goal,
+                                      int32_t selectionIndex, uint32_t flags) {
+  const uint32_t run = flags & 1, bit6 = (flags >> 6) & 1;
+  TacticalOrder order = newOrder(origin, 2, unitOrder);
+  order.wayPoints[0] = goal;
+  order.field124 = selectionIndex;
+  order.fieldd8 = run != 0;
+  order.fieldec = int32_t((flags >> 1) & 1);
+  order.fieldf0 = int32_t((flags >> 3) & 1);
+  order.fieldf4 = int32_t(bit6);
+  const int32_t result = orderStatus(order, this);
+  if (result == 1) {
+    order.destroy();
+    return 1;
+  }
+  setMoveGoal(-1, nullptr, nullptr);
+  setMoveWayPath(nullptr, 0);
+  setMoveGoal(0, &goal, nullptr);
+  moveOrders.rerouteTime = events.scenarioTime;
+  moveOrders.running = int32_t(run);
+  if (now) clearAttackOrders();
+  uint32_t params = bit6 ? 0x2101 : 0x101;
+  if (pointsTheWay(this, now, origin, unitOrder)) params |= 0x1000;
+  // MovePathManager::request (0x006bd230). FIX (A): no path manager (only in tests), no request.
+  if (PathManager) PathManager->request(this, selectionIndex, params, 255.0f, 0xf);
+  if (now && result == 0 && origin == 1) setGeneralTacOrder(order);
+  order.destroy();
+  return result;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a8ab0 ?orderMoveToObject@MechWarrior@@QAEJHHJPAVGameObject@@JK@Z
+// (MechWarrior::orderMoveToObject)
+// Code 3, to the object's place (its own move goal, and +0xdac). The flags: 1 run, 4 (+0xe8, the request's 1), 8
+// (+0xf0). No object: 1.
+int32_t MechWarrior::orderMoveToObject(int32_t unitOrder, int32_t now, int32_t origin, GameObject* object,
+                                       int32_t selectionIndex, uint32_t flags) {
+  const uint32_t run = flags & 1, bit2 = (flags >> 2) & 1;
+  if (object == nullptr) return 1;
+  TacticalOrder order = newOrder(origin, 3, unitOrder);
+  order.field124 = selectionIndex;
+  order.fielde8 = int32_t(bit2);
+  order.target = object;
+  order.fieldd8 = run != 0;
+  order.fieldec = 0;
+  order.fieldf0 = int32_t((flags >> 3) & 1);
+  const int32_t result = orderStatus(order, this);
+  if (result == 1) {
+    order.destroy();
+    return 1;
+  }
+  vector_3d at = object->getPosition();
+  setMoveGoal(int32_t(object->partId), &at, object);
+  moveOrders.running = int32_t(run);
+  if (now) clearAttackOrders();
+  uint32_t params = bit2 ? 0x101 : 0x100;
+  if (pointsTheWay(this, now, origin, unitOrder)) params |= 0x1000;
+  requestMovePath(selectionIndex, params, 0xc);
+  moveOrders.goalTargetPos = object->getPosition();
+  if (now && result == 0 && origin == 1) setGeneralTacOrder(order);
+  order.destroy();
+  return result;
+}
+
+namespace {
+
+// Whether the unit may jump to goal: within its jump range (a NaN distance may: `test ah, 0x41`), and for a mech
+// (class 2) onto a cell it can stand in (ScenarioMap::cellPassable's test, inline in the original).
+bool canJumpTo(Mover* unit, vector_3d goal) {
+  const float range = unit->getJumpRange(nullptr, nullptr);
+  if (unit->distanceFrom(goal) > range) return false;
+  return unit->objectClass != 2 || GameMap->cellPassable(goal) != 0;
+}
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006a8d40 ?orderJumpToPoint@MechWarrior@@QAEJHHJVvector_3d@@J@Z (MechWarrior::orderJumpToPoint)
+// Code 4. Out of reach: nothing, 1. FIX (A): no unit, nothing (the original read through 0).
+int32_t MechWarrior::orderJumpToPoint(int32_t unitOrder, int32_t now, int32_t origin, vector_3d goal,
+                                      int32_t selectionIndex) {
+  if (vehicle == nullptr || !canJumpTo(vehicle, goal)) return 1;
+  TacticalOrder order = newOrder(origin, 4, unitOrder);
+  order.field124 = selectionIndex;
+  order.wayPoints[0] = goal;
+  const int32_t result = orderStatus(order, this);
+  if (result != 1 && now) {
+    clearMoveOrders();
+    clearAttackOrders();
+    if (result == 0 && origin == 1) setGeneralTacOrder(order);
+  }
+  order.destroy();
+  return 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a8f80 ?orderJumpToObject@MechWarrior@@QAEJHHJPAVGameObject@@J@Z
+// (MechWarrior::orderJumpToObject)
+// Code 4, to the object's place. Not onto a unit or building of its own team (classes 2, 3, 4 and 8). FIX (A): no
+// unit, nothing (the original read through 0).
+int32_t MechWarrior::orderJumpToObject(int32_t unitOrder, int32_t now, int32_t origin, GameObject* object,
+                                       int32_t selectionIndex) {
+  const vector_3d goal = object->getPosition();
+  if (vehicle == nullptr) return 1;
+  const int32_t kind = object->objectClass;
+  if ((kind == 2 || kind == 3 || kind == 4 || kind == 8) && object->getTeam() == vehicle->getTeam()) return 1;
+  if (!canJumpTo(vehicle, goal)) return 1;
+  TacticalOrder order = newOrder(origin, 4, unitOrder);
+  order.field124 = selectionIndex;
+  order.wayPoints[0] = goal;
+  order.target = object;
+  const int32_t result = orderStatus(order, this);
+  if (result != 1 && now) {
+    clearMoveOrders();
+    clearAttackOrders();
+    if (result == 0 && origin == 1) setGeneralTacOrder(order);
+  }
+  order.destroy();
+  return 1;
+}
+
+namespace {
+
+// The way path over the order's +0x1c to +0xe8 (its count, its +0x04, its points and their flags), whole.
+void copyWayPath(TacticalOrder& order, const _WayPath* way) {
+  static_assert(offsetof(TacticalOrder, fielde8) - offsetof(TacticalOrder, field1c) == sizeof(_WayPath), "way");
+  std::memcpy(&order.field1c, way, sizeof(_WayPath));
+}
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006a9220 ?orderTraversePath@MechWarrior@@QAEJHHJPAU_WayPath@@K@Z
+// (MechWarrior::orderTraversePath)
+// Code 6, along the way path from its first point. The flag 8: +0xf0.
+int32_t MechWarrior::orderTraversePath(int32_t unitOrder, int32_t now, int32_t origin, _WayPath* way,
+                                       uint32_t flags) {
+  TacticalOrder order = newOrder(origin, 6, unitOrder);
+  copyWayPath(order, way);
+  order.fieldf0 = int32_t((flags >> 3) & 1);
+  const int32_t result = orderStatus(order, this);
+  if (result == 1) {
+    order.destroy();
+    return 1;
+  }
+  vector_3d first = order.wayPoints[0];
+  setMoveGoal(0, &first, nullptr);
+  setMoveWayPath(way, 0);
+  if (now) clearAttackOrders();
+  requestMovePath(-1, 0x101, 0xd);
+  if (now && result == 0 && origin == 1) setGeneralTacOrder(order);
+  order.destroy();
+  return result;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a9420 ?orderPatrolPath@MechWarrior@@QAEJHHJPAU_WayPath@@@Z (MechWarrior::orderPatrolPath)
+// Code 7: orderTraversePath's, round and round (setMoveWayPath's patrol).
+int32_t MechWarrior::orderPatrolPath(int32_t unitOrder, int32_t now, int32_t origin, _WayPath* way) {
+  TacticalOrder order = newOrder(origin, 7, unitOrder);
+  copyWayPath(order, way);
+  const int32_t result = orderStatus(order, this);
+  if (result == 1) {
+    order.destroy();
+    return 1;
+  }
+  vector_3d first = order.wayPoints[0];
+  setMoveGoal(0, &first, nullptr);
+  setMoveWayPath(way, 1);
+  if (now) clearAttackOrders();
+  requestMovePath(-1, 0x101, 0xe);
+  if (now && result == 0 && origin == 1) setGeneralTacOrder(order);
+  order.destroy();
+  return result;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a9610 ?orderPowerUp@MechWarrior@@QAEJHJ@Z (MechWarrior::orderPowerUp)
+// Code 0xc, only for a unit shut down (status 5): it starts up when it can. A player's order is kept as the general
+// order, an alarm's (origin 2: Mover::setAwake's) as the alarm order at priority 255. FIX (A): no unit, nothing (the
+// original read its status through 0 before its own check).
+int32_t MechWarrior::orderPowerUp(int32_t unitOrder, int32_t origin) {
+  Mover* unit = vehicle;
+  if (unit == nullptr || int8_t(unit->status) != 5) return 1;
+  TacticalOrder order = newOrder(origin, 0xc, unitOrder);
+  const int32_t result = orderStatus(order, this);
+  if (result == 1) {
+    order.destroy();
+    return 1;
+  }
+  clearMoveOrders();
+  clearAttackOrders();
+  if (unit->canPowerUp()) unit->startUp();
+  if (origin == 1) {
+    setGeneralTacOrder(order);
+  } else if (origin == 2) {
+    setAlarmTacOrder(order, 0xff);
+  }
+  order.destroy();
+  return result;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a97f0 ?orderPowerDown@MechWarrior@@QAEJHJ@Z (MechWarrior::orderPowerDown)
+// Code 0xd, for a unit not already shut down or shutting down (status 5 or 4). FIX (A): no unit, nothing (the
+// original read its status through 0).
+int32_t MechWarrior::orderPowerDown(int32_t unitOrder, int32_t origin) {
+  Mover* unit = vehicle;
+  if (unit == nullptr || int8_t(unit->status) == 5 || int8_t(unit->status) == 4) return 1;
+  TacticalOrder order = newOrder(origin, 0xd, unitOrder);
+  const int32_t result = orderStatus(order, this);
+  if (result == 1) {
+    order.destroy();
+    return 1;
+  }
+  clearMoveOrders();
+  clearAttackOrders();
+  unit->shutDown();
+  if (origin == 1) setGeneralTacOrder(order);
+  order.destroy();
+  return result;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a9990 ?orderUseSpeed@MechWarrior@@QAEJM@Z (MechWarrior::orderUseSpeed)
+// The move speed, and the unit's sprite state and percent for it (Mover::calcSpriteSpeed). FIX (A): no unit, the
+// speed only (the original called through 0).
+int32_t MechWarrior::orderUseSpeed(float speed) {
+  moveOrders.moveSpeedVelocity = speed;
+  if (vehicle == nullptr) return 1;
+  int32_t state = 0, percent = 0;
+  std::memcpy(&state, &speed, 4);  // (the original's slot for it is the speed's own)
+  vehicle->calcSpriteSpeed(speed, 0, state, percent);
+  moveOrders.spriteState = int8_t(state);
+  moveOrders.spritePercent = int8_t(percent);
+  return 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a9a10 ?orderAttackObject@MechWarrior@@QAEJHJPAVGameObject@@JJJJK@Z
+// (MechWarrior::orderAttackObject)
+// Code 0x10. The flags: 0x10 pursue it (orderMoveToObject, its flag 4 added), 0x20 keep it while disabled. Method 2
+// (ramming) needs no weapons and fires at range -3. No target, or no weapons: the attack cleared, 1. Otherwise 0, and
+// the debug window's lines.
+int32_t MechWarrior::orderAttackObject(int32_t unitOrder, int32_t origin, GameObject* target, int32_t type,
+                                       int32_t method, int32_t range, int32_t word, uint32_t flags) {
+  const uint32_t pursue = (flags >> 4) & 1, keep = (flags >> 5) & 1;
+  const int32_t typeThree = type == 3;
+  // FIX (A): no unit counts as no weapons (the original read its weapons through 0).
+  if (target == nullptr || ((vehicle == nullptr || vehicle->numWeapons == 0) && method != 2)) {
+    clearAttackOrders();
+    return 1;
+  }
+  TacticalOrder order = newOrder(origin, 0x10, unitOrder);
+  order.target = target;
+  order.fieldf8 = type;
+  order.attackKind = method;
+  order.field104 = word;
+  if (method == 2) range = -3;
+  order.attackRange = range;
+  order.field108 = int32_t(pursue);
+  order.field10c = int32_t(keep);
+  const int32_t result = orderStatus(order, this);
+  if (result == 1) {
+    order.destroy();
+    return 1;
+  }
+  orderUseFireRange(range);
+  if (pursue) {
+    orderMoveToObject(unitOrder, 0, origin, target, -1, flags | 4);
+  } else {
+    clearMoveOrders();
+  }
+  attackOrders.type = type;
+  setAttackTarget(target);
+  attackOrders.pursue = int32_t(pursue);
+  attackOrders.field1c = word;
+  field1e0c = 1;
+  setLastTarget(target, int32_t(keep), typeThree);
+  if (origin == 1) setGeneralTacOrder(order);
+  printRanges(this);
+  order.destroy();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a9d90 ?orderAttackPoint@MechWarrior@@QAEJHJVvector_3d@@JJJK@Z
+// (MechWarrior::orderAttackPoint)
+// Code 0x11, at a point (+0x110): no target. The flag 0x10: move there (orderMoveToPoint). 0, and the debug lines.
+int32_t MechWarrior::orderAttackPoint(int32_t unitOrder, int32_t origin, vector_3d point, int32_t type,
+                                      int32_t method, int32_t range, uint32_t flags) {
+  const uint32_t pursue = (flags >> 4) & 1;
+  TacticalOrder order = newOrder(origin, 0x11, unitOrder);
+  order.fieldf8 = type;
+  order.attackKind = method;
+  order.attackRange = range;
+  order.field110 = point;
+  order.field108 = int32_t(pursue);
+  const int32_t result = orderStatus(order, this);
+  if (result == 1) {
+    order.destroy();
+    return 1;
+  }
+  orderUseFireRange(range);
+  if (pursue) {
+    orderMoveToPoint(unitOrder, 0, origin, point, -1, flags);
+  } else {
+    clearMoveOrders();
+  }
+  attackOrders.type = type;
+  setAttackTarget(nullptr);
+  setAttackTargetPoint(point);
+  attackOrders.field1c = -1;
+  attackOrders.pursue = int32_t(pursue);
+  field1e0c = 1;
+  setLastTarget(nullptr, 0, 0);
+  if (origin == 1) setGeneralTacOrder(order);
+  printRanges(this);
+  order.destroy();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aa100 ?orderWithdraw@MechWarrior@@QAEJHJVvector_3d@@@Z (MechWarrior::orderWithdraw)
+// Code 0x13 (status isn't asked): a run to calcWithdrawGoal(1000) off the map, which the unit may leave
+// (checkMapEdge); goal is only kept in the order. orderMoveToPoint's answer. FIX (A): no unit, its assert and 1,
+// nothing else (the original's calcWithdrawGoal read the unit through 0 before it got there).
+int32_t MechWarrior::orderWithdraw(int32_t unitOrder, int32_t origin, vector_3d goal) {
+  if (vehicle == nullptr) {
+    Assert(false, 0, " orderWithdraw:Warrior has no Vehicle ", nullptr);
+    return 1;
+  }
+  TacticalOrder order = newOrder(origin, 0x13, unitOrder);
+  order.wayPoints[0] = goal;
+  const vector_3d away = calcWithdrawGoal(1000.0f);
+  const int32_t result = orderMoveToPoint(unitOrder, 1, origin, away, -1, 1);
+  Assert(vehicle != nullptr, 0, " orderWithdraw:Warrior has no Vehicle ", nullptr);
+  vehicle->checkMapEdge = 1;
+  if (origin == 1) setGeneralTacOrder(order);
+  curTacOrder.code = 0x13;
+  order.destroy();
+  return result;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aa2e0 ?orderEject@MechWarrior@@QAEJHHJ@Z (MechWarrior::orderEject)
+// Code 0xf (status isn't asked): the unit's handleEjection. Quirk (kept): orderWithdraw's assert text. FIX (A): no
+// unit, after the assert, nothing (the original called through 0).
+int32_t MechWarrior::orderEject(int32_t unitOrder, int32_t /*unused*/, int32_t origin) {
+  TacticalOrder order = newOrder(origin, 0xf, unitOrder);
+  Assert(vehicle != nullptr, 0, " orderWithdraw:Warrior has no Vehicle ", nullptr);
+  if (vehicle != nullptr) vehicle->handleEjection();
+  if (origin == 1) setGeneralTacOrder(order);
+  order.destroy();
+  return 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aa450 ?orderUseFireRange@MechWarrior@@QAEJJ@Z (MechWarrior::orderUseFireRange)
+// The range it keeps (+0x1e14): the unit's getFireRange for the range code. FIX (A): no unit, unchanged (the
+// original called through 0).
+int32_t MechWarrior::orderUseFireRange(int32_t range) {
+  if (vehicle != nullptr) field1e14 = vehicle->getFireRange(range);
+  return 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aa480 ?orderUseFireOdds@MechWarrior@@QAEJJ@Z (MechWarrior::orderUseFireOdds)
+// The odds it fires at (+0x1e18), from FireOddsTable. FIX (A): an index outside its 5, unchanged (the original read
+// past the table).
+int32_t MechWarrior::orderUseFireOdds(int32_t odds) {
+  if (odds >= 0 && odds < 5) field1e18 = FireOddsTable[odds];
+  return 1;
 }
 
 // --- MechWarriorManager -----------------------------------------------------------------------------------------

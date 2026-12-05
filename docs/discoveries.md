@@ -1323,6 +1323,22 @@ the squares mechs stand on there.
 - A target is let go once it is destroyed, disabled (unless the order said to keep at it) or turns out to be on the
   pilot's own side; letting go ends the attack order.
 
+## Pilots' orders (MC1-99)
+
+- Every order a pilot is given is first checked by its order system, which can refuse it; a refused order changes
+  nothing. A player's order that goes through becomes the pilot's standing order, so the pilot goes back to it when an
+  alarm's order is done. A wait order is kept even when it is refused.
+- A unit can only be ordered to jump within its jump range, and a mech only onto ground it can stand on. It can't jump
+  onto a unit or building of its own side. A jump order always answers as a refused order would, even when the
+  unit jumps.
+- A unit with no weapons can't be ordered to attack, except to ram. A ramming unit closes to range zero. An attack
+  order can tell the unit to chase its target, and to keep at it even once the target is disabled.
+- Fire odds come in five steps: 20, 35, 50, 65 and 80 percent.
+- A withdraw order ignores the place it is given: the unit runs about 1000 meters away from the enemy (or to the map's
+  edge) and is then allowed to leave the map. Ejecting reports a problem as if it were a withdraw order (a copied
+  message in the original).
+- There are orders to circle a point or a unit, but they were never written: each does nothing.
+
 ## How units plan a route across the whole map
 
 For a long move the game doesn't search square by square. Each mission ships a long-range map (its `.gmm` file)

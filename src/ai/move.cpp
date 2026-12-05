@@ -290,12 +290,12 @@ float ScenarioMap::getTerrainElevation(vector_3d pos) {
   for (int32_t i = 0; i < 4; i++)
     Assert(rows[i] >= 0 && rows[i] < GameMap->height && cols[i] >= 0 && cols[i] < GameMap->width, 0,
            " Map Tile out of bounds ", nullptr);
-  TerrainTriangle t = terrainTriangle(corner, pos);
-  if (t.nz == 0.0) {
+  const TerrainPlane t = terrainPlane(corner, pos, true);
+  if (t.nz == 0.0f) {
     Fatal(0, " Vertical Terrain ", nullptr);
     return 0.0f;
   }
-  return t.height(corner);
+  return t.height();
 }
 
 namespace {

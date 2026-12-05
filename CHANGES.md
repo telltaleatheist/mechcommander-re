@@ -77,3 +77,7 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   points, and an attack order sent over the network with no target would each have crashed the game or written over
   memory past the order; the rebuild steps past them (whether the game ever does any of these is still to be checked,
   `docs/pilots.md`).
+- Ordering a pilot without a unit to jump, power up or down, attack, withdraw, eject or change its speed or fire
+  range, asking for fire odds past the game's five, or closing a pilot's debug window that wasn't open would have
+  crashed the game or read stray memory; the rebuild steps past them (none is known to happen in play,
+  `docs/pilots.md`).

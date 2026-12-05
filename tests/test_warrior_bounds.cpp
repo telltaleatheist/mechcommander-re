@@ -2,6 +2,8 @@
 // guards (FIX (A), docs/fixes.md), which the differential test keeps clear of. Each runs a case the original would
 // take out of bounds; under the address sanitizer, a read or write past our memory fails the run. The pilots, their
 // orders and way paths are made in our own memory (not systemHeap's), so the sanitizer sees past them.
+#include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -18,8 +20,13 @@
 #include "Object/team.h"
 #include "Object/warrior.h"
 #include "Terrain/terrain.h"
+#include "abl/abldbug.h"
 #include "ai/move.h"
 #include "check.h"
+#include "gui/afont.h"
+#include "gui/aobject.h"
+#include "gui/aport.h"
+#include "gui/asystem.h"
 #include "main.h"
 
 namespace {
@@ -586,4 +593,180 @@ TEST(warrior_incapacitated_without_a_vehicle_path_or_manager) {
   EXPECT(p.w->moveOrders.movePath[1] == nullptr && p.w->queuedRequest == &waiting);
   p.w->queuedRequest = nullptr;
   p.w->moveOrders.movePath[1] = p.paths[1];
+}
+
+// ---- Part 2b, the orders (MC1-99).
+
+namespace {
+
+// A status window whose destroy is counted.
+struct CountedWindow : aObject {
+  int32_t destroyed = 0;
+  void destroy() override { ++destroyed; }
+};
+
+// guiHeap, an application and a 64 by 48 screen port, with a system font of 128 characters 3 by 4 pixels, for the
+// "Game System" window's lines; all gone again on leaving.
+struct Screen {
+  std::vector<uint8_t> pixels = std::vector<uint8_t>(64 * 48, 0);
+  std::vector<uint8_t> fontData;
+  aFont font;
+  aFont* savedFont = guiFonts.systemFont;
+  aSystem* madeApp = nullptr;
+  Screen() {
+    guiHeap = new UserHeap;
+    guiHeap->init(0x100000, "GuiHeap");
+    if (!application) application = madeApp = new aSystem;
+    application->screenWidth = 64;
+    application->screenHeight = 48;
+    screenPort = new aPort;
+    screenPort->init(64, 48);
+    screenPort->bitmap()->buffer = pixels.data();
+    constexpr uint32_t kCount = 128, kTable = 0x10 + kCount * 4, kGlyph = 4 + 3 * 4;
+    fontData.assign(kTable + kCount * kGlyph, 0);
+    auto put = [&](uint32_t at, uint32_t v) { std::memcpy(&fontData[at], &v, 4); };
+    put(0, 0x2e31);
+    put(4, kCount);
+    put(8, 4);
+    for (uint32_t k = 0; k < kCount; ++k) {
+      put(0x10 + 4 * k, kTable + k * kGlyph);
+      put(kTable + k * kGlyph, 3);
+      std::memset(&fontData[kTable + k * kGlyph + 4], int(k + 1), 12);
+    }
+    font.data = fontData.data();
+    for (int i = 0; i < 256; ++i) font.colors[i] = uint8_t(i);
+    guiFonts.systemFont = &font;
+  }
+  ~Screen() {
+    guiFonts.systemFont = savedFont;
+    screenPort->bitmap()->buffer = nullptr;
+    screenPort->destroy();
+    delete screenPort;
+    screenPort = nullptr;
+    if (madeApp) {
+      delete madeApp;
+      application = nullptr;
+    }
+    guiHeap->destroy();
+    delete guiHeap;
+    guiHeap = nullptr;
+  }
+};
+
+}  // namespace
+
+// No unit: the original's jump, power and fire-range orders read or called through address 0, its attack order read
+// the weapons through 0, its withdraw order read the unit through 0 (in calcWithdrawGoal) and its eject order called
+// through 0 after its assert. The port's change nothing but the speed (orderUseSpeed) and the cleared attack, and
+// assert for the withdraw and eject orders.
+TEST(warrior_orders_without_a_unit) {
+  World world;
+  Pilot p, q;
+  Unit there(q.w, 5, 5);
+  const vector_3d goal = World::at(6, 6);
+  auto before = p.image();
+  EXPECT(p.w->orderJumpToPoint(0, 1, 1, goal, -1) == 1);
+  EXPECT(p.w->orderJumpToObject(0, 1, 1, there.m, -1) == 1);
+  EXPECT(p.w->orderPowerUp(0, 1) == 1 && p.w->orderPowerUp(0, 2) == 1);
+  EXPECT(p.w->orderPowerDown(0, 1) == 1);
+  EXPECT(p.w->orderUseFireRange(2) == 1);
+  EXPECT(changed(before, p.image()).empty());
+
+  EXPECT(p.w->orderUseSpeed(30.0f) == 1);
+  const size_t speedAt = size_t(reinterpret_cast<uint8_t*>(&p.w->moveOrders.moveSpeedVelocity) -
+                                reinterpret_cast<uint8_t*>(p.w));
+  EXPECT(within(changed(before, p.image()), speedAt, speedAt + 4) && p.w->moveOrders.moveSpeedVelocity == 30.0f);
+
+  p.w->attackOrders.target = there.m;
+  EXPECT(p.w->orderAttackObject(0, 1, there.m, 0, 0, 0, -1, 0) == 1);
+  EXPECT(p.w->attackOrders.target == nullptr);
+
+  before = p.image();
+  EXPECT(p.w->orderWithdraw(0, 1, goal) == 1);
+  EXPECT(reports.find("orderWithdraw:Warrior has no Vehicle") != std::string::npos);
+  EXPECT(changed(before, p.image()).empty());
+  reports.clear();
+  EXPECT(p.w->orderEject(0, 0, 0) == 1);
+  EXPECT(reports.find("orderWithdraw:Warrior has no Vehicle") != std::string::npos);
+  EXPECT(changed(before, p.image()).empty());
+}
+
+// Fire odds outside FireOddsTable's 5: the original read past the table. The port's keep the odds.
+TEST(warrior_fire_odds_outside_the_table) {
+  World world;
+  Pilot p;
+  p.w->field1e18 = 7.0f;
+  for (int32_t bad : {-1, 5, 6, 1000, -1000, INT32_MIN, INT32_MAX}) {
+    EXPECT(p.w->orderUseFireOdds(bad) == 1);
+    EXPECT(p.w->field1e18 == 7.0f);
+  }
+  const float odds[5] = {20.0f, 35.0f, 50.0f, 65.0f, 80.0f};
+  for (int32_t i = 0; i < 5; i++) {
+    EXPECT(p.w->orderUseFireOdds(i) == 1);
+    EXPECT(p.w->field1e18 == odds[i]);
+  }
+}
+
+// No status window: the original's closeStatusWindow called destroy through address 0. The port's destroys none; an
+// open one is destroyed once and forgotten.
+TEST(warrior_close_status_window_none) {
+  World world;
+  Pilot p;
+  EXPECT(p.w->statusWindow == nullptr);
+  EXPECT(p.w->closeStatusWindow() == 0 && p.w->statusWindow == nullptr);
+  auto* window = ::new CountedWindow;
+  p.w->statusWindow = window;
+  EXPECT(p.w->closeStatusWindow() == 0);
+  EXPECT(window->destroyed == 1 && p.w->statusWindow == nullptr);
+  EXPECT(p.w->closeStatusWindow() == 0 && window->destroyed == 1);
+  ::operator delete(static_cast<void*>(window));
+}
+
+// The attack orders' "Game System" lines with no longest-range weapon (index 0xff), an index past the inventory, and a
+// master id past the list: the original read inventory[0xff], past the inventory, and past the master list. The
+// port's name no weapon, range 0.
+TEST(warrior_attack_lines_outside_the_lists) {
+  World world;
+  Screen screen;
+  ScrollingTextWindow window;
+  window.init();
+  EXPECT(window.init(0, 0, 60, 40, "Game System") == 0);
+  ScrollingTextWindow* savedWindow = GameSystemWindow;
+  GameSystemWindow = &window;
+  MasterComponent* savedList = MasterComponentList;
+  const int32_t savedCount = NumMasterComponents;
+  MasterComponentList = nullptr, NumMasterComponents = 0;
+  Pilot p;
+  Unit u(p.w, 5, 5);
+  auto* items = ::new MoverInventoryItem[1];
+  items[0].masterId = 200;
+  u.m->inventory = items;
+  u.m->numWeapons = 1;
+  const vector_3d point = World::at(6, 6);
+  WINDOW* b = window.port()->bitmap();
+  uint8_t* pixels = b->buffer;
+  const size_t count = size_t(b->x_max + 1) * size_t(b->y_max + 1);
+  for (uint8_t index : {uint8_t(0xff), uint8_t(1), uint8_t(0)}) {
+    u.m->longRangeWeapon = index;
+    std::fill(pixels, pixels + count, uint8_t(0));
+    EXPECT(p.w->orderAttackPoint(0, 0, point, 0, 0, 0, 0) == 0);
+    EXPECT(std::any_of(pixels, pixels + count, [](uint8_t c) { return c > 1; }));  // (lines written)
+  }
+  u.m->inventory = nullptr, u.m->numWeapons = 0;
+  ::delete[] items;
+  MasterComponentList = savedList, NumMasterComponents = savedCount;
+  GameSystemWindow = savedWindow;
+}
+
+// No path manager (only in tests): the original's orderMoveToPoint called request through address 0. The port's
+// sets the goal and asks for no path.
+TEST(warrior_move_order_without_a_path_manager) {
+  World world;
+  Pilot p;
+  Unit u(p.w, 5, 5);
+  EXPECT(PathManager == nullptr);
+  const vector_3d goal = World::at(6, 7);
+  EXPECT(p.w->orderMoveToPoint(0, 1, 1, goal, -1, 1) == 0);
+  EXPECT(p.w->moveOrders.running == 1);
+  EXPECT(p.w->field460 == 1 && p.w->tacOrder[0].code == 2);  // (kept as the general order)
 }
