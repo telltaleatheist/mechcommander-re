@@ -77,6 +77,7 @@ PATH_FIND_MAP, SIMPLE_RANGE, CUR_PLANET, BLOCK_WALL = 0x007e36f0, 0x0079482c, 0x
 MIN_TILE = 0x00807fa8  # minTileR, maxTileR, minTileC, maxTileC
 GM_SIZE, DOOR, AREA, STEP, STEPS = 0x58, 0x3b, 0x29, 0x30, 0x50
 BUF = 0x1000
+REOPEN = 0x006c01c6  # calcPath: a closed door reached again, and cheaper
 BUILD_CALLS = 40_000_000_000  # init(ScenarioMap*)'s cap (docstring)
 HEAP_EVERY = 25  # calls between systemHeap's compares
 
@@ -102,6 +103,13 @@ class GlobalMaps(MoveMaps):
         self.o.stubs.pop(GET_PATH_COST, None)
         self.orig_buf = self.o.alloc(BUF)
         self.port_buf = (ctypes.c_uint8 * BUF)()
+        # calcPath's reopen (0x6c01c6, inlined): a closed door reached again more cheaply. Mission maps never take it
+        # (their guesses never overestimate); reopen_searches does.
+        from unicorn import UC_HOOK_CODE
+
+        def reopened(*_):
+            self.seen['reopened'] = self.seen.get('reopened', 0) + 1
+        self.o.uc.hook_add(UC_HOOK_CODE, reopened, begin=REOPEN, end=REOPEN)
 
     def compare_system_heap(self, name):
         """As Moves', less the open list's node words after the key and id (the original's, its stack's), and its
@@ -557,7 +565,7 @@ def gmm_version(b, name):
     return None
 
 
-def mission(b, rng, name, rounds):
+def mission(b, rng, name, rounds, reopen=0):
     """The mission's .gmm, searched."""
     w = World(b, rng, name)
     m = Maps(b, w, rng)
@@ -570,8 +578,49 @@ def mission(b, rng, name, rounds):
         b.seen['areas'] = b.seen.get('areas', 0) + m.num_areas(k)
         b.seen['doors'] = b.seen.get('doors', 0) + m.num_doors(k)
         m.run(k, rounds)
+        if reopen:
+            reopen_searches(b, m, k, random.Random(f'{name} reopen'), reopen)
     m.teardown()
     w.teardown()
+
+
+def reopen_searches(b, m, k, rng, searches):
+    """calcPath's reopen (a closed door reached again more cheaply, the cost spread on through propogateCost), which
+    a mission's .gmm never reaches: its link costs are cell searches' (tens to thousands), its guess a few sectors, so
+    the guess never overestimates and A* never closes a door before its cheapest way. Here every link under 10000
+    costs 1 to 3 on both sides, so a guess of sectors overestimates: a door closes through a link that looks
+    cheap by the guess, and a cheaper way to it turns up later."""
+    o = b.o
+    doors = o.r32(m.maps[k][0] + 0x38)
+    for d in range(m.num_doors(k)):
+        rec = doors + d * DOOR
+        for side in (0, 1):
+            links, n = o.r32(rec + 0x17 + 4 * side), struct.unpack('<b', o.read(rec + 0x15 + side, 1))[0]
+            for j in range(n):
+                at = links + j * 7 + 3
+                if s32(o.r32(at)) < 10000:
+                    data = struct.pack('<i', rng.randrange(1, 4))
+                    o.write(at, data)
+                    b.port_write(at, data)
+    m.compare('cheap links', k)
+    saved, m.rng = m.rng, rng
+    try:
+        for _ in range(searches):
+            # The open list's entries past its items, the start door on both sides. A reopen spreads its saving to a
+            # door on the open list, whose key is changed at the door's number (quirk): past the items, that entry
+            # rises into the list and comes off it. There the original's held what the heap held before the list,
+            # and earlier searches' doors (garbage to this search: a door not reached has no side), so it read wild.
+            # The start comes off harmlessly: its links are followed again.
+            ol = o.r32(OPEN_LIST)
+            if ol and o.r32(ol):
+                pq, size = o.r32(ol), s32(o.r32(ol + 4))  # maxItems, the block's nodes
+                stale = (struct.pack('<2i', 1000000, m.num_doors(k)) + bytes(8)) * (size - 1)
+                o.write(pq + 16, stale)
+                b.port_write(pq + 16, stale)
+            m.search(k)
+    finally:
+        m.rng = saved
+    b.compare_system_heap(f'{m.name}: the reopen searches')
 
 
 def steps(b, rng, m, name):
@@ -704,7 +753,7 @@ def made_up_map(b, rng, name, rounds):
     b.compare_system_heap(f'{name}: after the made-up map')
 
 
-def run(names, rounds, seed, build_real=False):
+def run(names, rounds, seed, build_real=False, reopen=0):
     """Each map its own random stream, from the seed and its name, so a run of some of the maps does just what the
     whole sweep does on them; a line a map as it finishes (its phases and their seconds), so a stall shows its map."""
     b = GlobalMaps()
@@ -722,7 +771,7 @@ def run(names, rounds, seed, build_real=False):
             r = b.load(name)
             if r == 0:
                 b.dump_files(True)
-                mission(b, rng, name, rounds)
+                mission(b, rng, name, rounds, reopen)
                 lap('mission')
                 if build_real:
                     w = World(b, rng, name)
@@ -744,11 +793,12 @@ def run(names, rounds, seed, build_real=False):
 
 
 MAPS = ('Achilles', 'Bakwoods', 'm0506')
+REOPEN_SEARCHES = 60  # a mission's searches after its links are made cheap (reopen_searches)
 
 
 def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 300
-    b, done = run(MAPS, rounds, 7401)
+    b, done = run(MAPS, rounds, 7401, reopen=REOPEN_SEARCHES)
     seen = ', '.join(f'{k} {v}' for k, v in sorted(b.seen.items()))
     finish(True, f'{done} maps and their made-up ones, {rounds} rounds each ({seen}), {b.calls} calls into the '
                  f'original: the port matched the original')

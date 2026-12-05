@@ -295,8 +295,11 @@ GlobalMap's:
   way from the scenario map, and both sector counts come from the first. The maps are all square.
 - **The open list's key is changed by door number.** When a cheaper way reaches a door already on the open list,
   `calcPath` and `propogateCost` change the key of the queue's item at the door's number, not the door's place in
-  the queue. Some other door's key changes (or none, past the queue's end), and the door keeps its old one. This
-  can change which route the search finds first.
+  the queue. Some other door's key changes, and the door keeps its old one. This can change which route the search
+  finds first. Past the queue's items, the entry there (a leftover of an earlier search, or what the heap held
+  before the list) can rise into the list and come off it as the next door; a door this search never reached has no
+  side, and the original reads wild. Only a reopen spreads that far, and the mission maps never reopen (their
+  guess never overestimates); the test's reopen case (`reopen_searches`) fills those entries with the start door.
 - **A door reached again through its parent gets the wrong side.** `calcPath` passes on its own door's side, not
   the next door's, when it carries a cheaper way through a door whose parent it is.
 - **GlobalMap's open-list items leave their row and column unset.** The search fills only the key and the door,
