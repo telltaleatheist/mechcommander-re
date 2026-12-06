@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "network/multplyr.h"
 #include "Lib/aError.h"
 #include "Lib/writefolder.h"
 #include "Object/gameobj.h"
@@ -35,7 +36,7 @@ int64_t bitsOf(float f) {
 }
 
 int32_t seedValue = 0;
-std::vector<Mover*> roster24;
+static MultiPlayer mfPlayer;
 
 class MFObj : public Mover {
  public:
@@ -65,7 +66,7 @@ std::string lastAssert;
 PROBE void probe_mf_reset(const char* writeFolder) {
   setWriteFolder(writeFolder);
   mlog.clear();
-  roster24.assign(24, nullptr);
+  for (auto& r : mfPlayer.roster) r = nullptr;
   for (auto& r : MoverRoster) r = nullptr;
   delete node;
   node = new ObjectQueueNode("DEFAULT");
@@ -73,8 +74,7 @@ PROBE void probe_mf_reset(const char* writeFolder) {
   queue.tail = node;
   objectList = &queue;
   warriorHooks = WarriorHooks{};
-  warriorHooks.isMultiplayer = [] { return 1; };
-  warriorHooks.rosterMover = [](int32_t i) -> Mover* { return roster24[size_t(i)]; };
+  events.MPlayer = &mfPlayer;
   weaponChunkHooks = WeaponChunkHooks{};
   weaponChunkHooks.writeDebugFile = [](const char*, const char*) { L(0, 0xdb6); };
   assertHooks.stopMovies = [] {};
@@ -99,6 +99,7 @@ PROBE void probe_mf_reset(const char* writeFolder) {
   };
 }
 PROBE void probe_mf_unhook() {
+  events.MPlayer = nullptr;
   warriorHooks = WarriorHooks{};
   weaponChunkHooks = WeaponChunkHooks{};
   objectList = nullptr;
@@ -118,7 +119,7 @@ PROBE MFObj* probe_mf_mover_new(int32_t id, int32_t partId) {
   m->partId = partId;
   return m;
 }
-PROBE void probe_mf_roster(int32_t index, MFObj* m) { roster24[size_t(index)] = m; }
+PROBE void probe_mf_roster(int32_t index, MFObj* m) { mfPlayer.roster[size_t(index)] = m; }
 PROBE void probe_mf_mover_roster(int32_t slot, MFObj* m) { MoverRoster[slot] = m; }
 // The objects the object list holds, in order (their parts' ids searched in it).
 PROBE void probe_mf_list(MFObj* const* objects, int32_t n) {

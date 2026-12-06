@@ -7,6 +7,9 @@
 #include <utility>
 #include <vector>
 
+#include "network/multplyr.h"
+
+MultiPlayer& testMultiPlayer();  // probe_netchunks.cpp
 #include "Lib/cvmath.h"
 #include "Object/artlry.h"
 #include "Object/gvehicl.h"
@@ -57,7 +60,12 @@ PROBE void probe_gh_hooks() {
   weaponChunkHooks.isServer = []() -> int32_t { return ghServer; };
   weaponChunkHooks.applyDifficultyWeapon = [](float damage, int32_t) { return damage; };  // (the original's stood in alike)
 }
-PROBE void probe_gh_network(int32_t on, int32_t server) { ghNetwork = on, ghServer = server; }
+PROBE void probe_gh_network(int32_t on, int32_t server) {
+  MultiPlayer& player = testMultiPlayer();
+  ghNetwork = on, ghServer = server;
+  player.isServer = server;
+  events.MPlayer = on != 0 ? static_cast<void*>(&player) : nullptr;
+}
 // What the stand-in handleDestruction does to the vehicle's status (0 nothing, 1 disables it, 2 destroys it).
 PROBE void probe_gh_disables(int32_t status) { ghDisables = status; }
 PROBE void probe_gh_unhook() {

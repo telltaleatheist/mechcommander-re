@@ -1083,7 +1083,7 @@ void DebugMoveChunk(GameObject* mover, MoveChunk* chunk1, MoveChunk* chunk2) {
     appendChunkMsg(line);
     if (mover->getPilot() == nullptr) appendChunkMsg("NULL pilot!\n");
     vector_3d goal{};
-    if (mover->objectClass == 2 && moveHooks.mechJumpGoal && moveHooks.mechJumpGoal(mover, goal)) {
+    if (mover->objectClass == 2 && static_cast<Mover*>(mover)->isJumping(&goal)) {
       int32_t tileRow, tileCol, cellRow, cellCol;
       worldCoordToMapCoord(goal, tileRow, tileCol, cellRow, cellCol);
       snprintf(line, sizeof(line), "Jumping to [%d, %d, %d, %d]\n", tileRow, tileCol, cellRow, cellCol);
@@ -1204,8 +1204,6 @@ void MoveChunk::build(GameObject* mover, MovePath* path1, MovePath* path2) {
   if (run != 0 && mover->objectClass == 2) {
     if (const auto* mech = dynamic_cast<const BattleMech*>(mover))
       run = mech->legStatus == 0 ? 1 : 0;  // 0x6bc5cf: +0x8a8
-    else
-      run = !(moveHooks.mechCantRun && moveHooks.mechCantRun(mover));
   }
   data = 0;
 }

@@ -1,5 +1,6 @@
 // The original's L:\mcx\Object\Elemntl.cpp (the type). docs/objects.md.
 #include "Object/elemntl.h"
+#include "network/multplyr.h"
 
 #include <cmath>
 #include <cstdio>
@@ -1175,7 +1176,7 @@ int32_t Elemental::fireWeapon(GameObject* target, float, int32_t weapon, int32_t
     distance = distanceFrom(*targetPoint);
   }
   const int32_t inRange = weaponInRange(weapon, distance);
-  if (!(events.MPlayer != nullptr && !(warriorHooks.isServer && warriorHooks.isServer())) && inRange == 0) return 4;
+  if (!(inNetworkGame() && !isNetworkServer()) && inRange == 0) return 4;
   const uint8_t masterId = inventory[weapon].masterId;
   const MasterComponent& master = MasterComponentList[masterId];
   if (master.weapon.missileType != 1 && master.weapon.missileType != 2 && master.weapon.missileType != 3) {

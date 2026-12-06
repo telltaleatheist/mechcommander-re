@@ -32,6 +32,15 @@ int32_t MultiPlayer::addWeaponHitChunk(GameObject* target, _WeaponShotInfo* shot
   return addWeaponHitChunk(&chunk);
 }
 
+bool inNetworkGame() { return events.MPlayer != nullptr; }
+
+bool isNetworkServer() { return events.MPlayer != nullptr && static_cast<MultiPlayer*>(events.MPlayer)->isServer != 0; }
+
+GameObject* networkRosterMover(int32_t index) {
+  if (events.MPlayer == nullptr || index < 0 || index >= 32) return nullptr;
+  return static_cast<MultiPlayer*>(events.MPlayer)->roster[index];
+}
+
 void sendWeaponHitChunk(GameObject* target, _WeaponShotInfo* shot, int32_t refit) {
   if (events.MPlayer != nullptr) static_cast<MultiPlayer*>(events.MPlayer)->addWeaponHitChunk(target, shot, refit);
 }

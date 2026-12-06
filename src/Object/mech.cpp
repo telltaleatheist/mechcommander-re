@@ -1,5 +1,6 @@
 // The original's L:\mcx\Object\Mech.cpp (the type). docs/objects.md.
 #include "Object/mech.h"
+#include "network/multplyr.h"
 
 #include <algorithm>
 #include <cmath>
@@ -899,7 +900,7 @@ vector_3d BattleMech::getPositionFromHS(uint32_t hotSpot) {
 namespace {
 
 bool networkClient() {
-  return warriorHooks.isMultiplayer && warriorHooks.isMultiplayer() && !(warriorHooks.isServer && warriorHooks.isServer());
+  return inNetworkGame() && !isNetworkServer();
 }
 
 // 0x678e9c, 0x67951b: the move chunk's run on a client of a network game, the pilot's otherwise.
@@ -1832,7 +1833,7 @@ int32_t BattleMech::handleStatusChunk(int32_t, uint32_t word) {
   int32_t part = 0;
   if (chunk->field24 == 0 && int8_t(chunk->field08) > 0) {
     if (chunk->field08 == 1) {
-      part = warriorHooks.rosterMover(chunk->field0c)->partId;  // 0x67f4ba: MPlayer's roster
+      part = static_cast<Mover*>(networkRosterMover(chunk->field0c))->partId;  // 0x67f4ba: MPlayer's roster
     } else if (int8_t(chunk->field08) > 1 && int8_t(chunk->field08) < 4) {
       part = chunk->field0c;
     }
@@ -1911,7 +1912,7 @@ int32_t BattleMech::handleMoveChunk(uint32_t word) {
 
 namespace {
 
-bool networkGame() { return warriorHooks.isMultiplayer && warriorHooks.isMultiplayer(); }
+bool networkGame() { return inNetworkGame(); }
 
 void sendMine(int32_t row, int32_t col, int32_t side, int32_t size, int32_t kind) {
   if (networkGame() && artilleryHooks.addMineChunk != nullptr) artilleryHooks.addMineChunk(row, col, side, size, kind);

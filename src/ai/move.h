@@ -379,8 +379,6 @@ int32_t areaAt(int32_t row, int32_t col);
 struct MoveHooks {
   const char* (*moverName)(GameObject* mover) = nullptr;
   int32_t (*overlayWeightClass)(GameObject* mover) = nullptr;
-  int32_t (*mechCantRun)(GameObject* mech) = nullptr;
-  int32_t (*mechJumpGoal)(GameObject* mech, vector_3d& goal) = nullptr;
   void (*writeDebugFile)(const char* name, const char* text) = nullptr;
   int32_t (*globalPathCost)(int32_t fromArea, int32_t toArea) = nullptr;
   int32_t (*vehicleSkipsMines)(GameObject* vehicle) = nullptr;

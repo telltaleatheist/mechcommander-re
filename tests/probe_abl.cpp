@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "gui/events.h"
+#include "network/multplyr.h"
 #include "Lib/Heap.h"
 #include "abl/abldbug.h"
 #include "abl/ablgame.h"
@@ -444,12 +446,13 @@ PROBE int probe_abl_check_alarms(uint32_t brain, const uint32_t* fns, const uint
   CurAlarm = curAlarm;
   static int32_t network;
   network = net;
-  const WarriorHooks saved = warriorHooks;
-  warriorHooks.isMultiplayer = [] { return int32_t(network != 0); };
-  warriorHooks.isServer = [] { return int32_t(network == 1); };
+  static MultiPlayer player;
+  void* const savedPlayer = events.MPlayer;
+  player.isServer = network == 1;
+  events.MPlayer = network != 0 ? &player : nullptr;
   out[0] = -0x55555556;
   const int kind = stopping([&] { out[0] = pilot->checkAlarms(); });
-  warriorHooks = saved;
+  events.MPlayer = savedPlayer;
   pilot->vehicle = nullptr;
   out[1] = CurAlarm;
   for (int32_t k = 0; k < NUM_ALARMS; k++) out[2 + k] = pilot->alarms[k].triggerCount;

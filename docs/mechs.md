@@ -195,7 +195,7 @@ parts:
   otherwise the pilot's last target, by the vehicles' classes. Fatal " BattleMech.buildStatusChunk: bad target type "
   for any other class, " BAD status chunk in mech: save stchunk.dbg file! " when the word doesn't unpack to the same.
 - **`handleStatusChunk`** (`0x0067f430`, slot +0x258) is the vehicles' (the roster's mover from MPlayer's table at
-  `0x0067f4ba`, `warriorHooks.rosterMover` in the port until MC1-161); its ejection is the mech's slot +0x360.
+  `0x0067f4ba`, `networkRosterMover`); its ejection is the mech's slot +0x360.
   `StatusChunk::unpack` has already turned down a roster place outside the roster or an empty one (its check sets
   `StatusChunkUnpackErr`), so the table is read only for a mover that is there.
 - **`buildMoveChunk`** (`0x0067f540`, slot +0x260) and **`handleMoveChunk`** (`0x0067f6f0`, slot +0x264) are the

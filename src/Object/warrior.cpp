@@ -440,8 +440,7 @@ int32_t TacticalOrder::unpack() {
     const int32_t type = t & 3;
     t >>= 2;
     if (type == 0) {
-      if (warriorHooks.isMultiplayer && warriorHooks.isMultiplayer())
-        target = warriorHooks.rosterMover ? warriorHooks.rosterMover(t & 0x1f) : nullptr;
+      if (inNetworkGame()) target = static_cast<Mover*>(networkRosterMover(t & 0x1f));
     } else if (type == 2) {
       const int32_t part = (t & 0xff) + 100 * (((t >> 8) & 0xff) + 0x1400);
       target = static_cast<GameObject*>(objectList->findObjectFromPart(part));
@@ -490,7 +489,7 @@ void TacticalOrder::setGroupFlag(int32_t index, int32_t set) {
 // In a network game, the commander's movers the group's bits name (12 places), and its point; else none. Answers
 // how many.
 int32_t TacticalOrder::getGroup(int32_t commander, Mover** movers, Mover** point, int32_t /*unused*/) {
-  if (!(warriorHooks.isMultiplayer && warriorHooks.isMultiplayer())) return 0;
+  if (!inNetworkGame()) return 0;
   auto at = [&](int32_t i) {
     return warriorHooks.commanderMover ? warriorHooks.commanderMover(commander, i) : nullptr;
   };
@@ -1720,8 +1719,7 @@ int32_t MechWarrior::handleAlarm(int32_t alarm, uint32_t cause) {
     default:
       break;
   }
-  const bool client = warriorHooks.isMultiplayer && warriorHooks.isMultiplayer() &&
-                      !(warriorHooks.isServer && warriorHooks.isServer());
+  const bool client = inNetworkGame() && !isNetworkServer();
   if (client || alarmFns[alarm] == 0) return 0;
   IsUnitOrder = 0;
   CurGroup = getGroup();
@@ -1829,8 +1827,7 @@ int32_t MechWarrior::checkAlarms() {
       case 16: handleGateClosing(); break;
       default: break;
     }
-    const bool client = warriorHooks.isMultiplayer && warriorHooks.isMultiplayer() &&
-                        !(warriorHooks.isServer && warriorHooks.isServer());
+    const bool client = inNetworkGame() && !isNetworkServer();
     if (!client && brain != 0 && alarmFns[alarm] != 0) {
       CurAlarm = alarm;
       ABLModule::at(brain)->execute(0, AblAddr(alarmFns[alarm]), 0);
@@ -1952,8 +1949,7 @@ int32_t MechWarrior::handleKilledTarget() {
   const uint32_t d = uint32_t(target->getAlignment()) - uint32_t(int32_t(alignment)), sign = uint32_t(int32_t(d) >> 31);
   if (int32_t((d ^ sign) - sign) < 2) points *= double(0.1f);
   skillPoints[3] = float(points + double(skillPoints[3]));
-  const bool server = warriorHooks.isMultiplayer && warriorHooks.isMultiplayer() && warriorHooks.isServer &&
-                      warriorHooks.isServer();
+  const bool server = inNetworkGame() && isNetworkServer();
   if (server && killClass != -1 && warriorHooks.addPilotKillStat != nullptr)
     warriorHooks.addPilotKillStat(vehicle, killClass);
   return 0;
@@ -2178,8 +2174,7 @@ void MechWarrior::calcRank() {
 void MechWarrior::radioMessage(int32_t message, int32_t send) {
   if (message >= 0x28 || radio == nullptr || field34 != 0 || message == -1 || events.turn <= 0) return;
   if (!underHomeCommand()) {
-    if (warriorHooks.isMultiplayer && warriorHooks.isMultiplayer() && warriorHooks.isServer &&
-        warriorHooks.isServer() && send && warriorHooks.addRadioChunk)
+    if (inNetworkGame() && isNetworkServer() && send && warriorHooks.addRadioChunk)
       warriorHooks.addRadioChunk(vehicle, message);
     return;
   }

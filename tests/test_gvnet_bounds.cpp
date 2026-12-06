@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <string>
 
+#include "network/multplyr.h"
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
 #include "Lib/writefolder.h"
@@ -229,9 +230,11 @@ TEST(gvnet_status_and_move_words_past_the_tables) {
   static Mover* roster[24];
   WarriorHooks savedWarrior = warriorHooks;
   WeaponChunkHooks savedChunks = weaponChunkHooks;
-  warriorHooks.isMultiplayer = [] { return 1; };
-  warriorHooks.isServer = [] { return 1; };
-  warriorHooks.rosterMover = [](int32_t index) -> Mover* { return roster[index]; };
+  static MultiPlayer player;
+  player.isServer = 1;
+  for (int32_t i = 0; i < 24; i++) player.roster[i] = roster[i];
+  void* const savedPlayer = events.MPlayer;
+  events.MPlayer = &player;
   weaponChunkHooks.numMovers = [] { return 24; };
   for (uint32_t index : {0u, 23u, 24u, 31u, 1023u}) {
     for (uint32_t kind : {1u, 2u, 3u, 4u, 5u, 7u}) {
@@ -240,6 +243,7 @@ TEST(gvnet_status_and_move_words_past_the_tables) {
     }
   }
   warriorHooks = savedWarrior;
+  events.MPlayer = savedPlayer;
   weaponChunkHooks = savedChunks;
   v->handleMoveChunk(0x12345678u);
   v->buildMoveChunk();

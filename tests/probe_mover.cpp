@@ -456,7 +456,6 @@ PROBE void probe_mo_path_hooks() {
   // (the movers here are no GroundVehicles or BattleMechs: probe_mm_setup's MvObj fields aren't theirs)
   moveHooks.vehicleSkipsMines = nullptr;
   moveHooks.vehicleSeeksMiddles = nullptr;
-  moveHooks.mechJumpGoal = nullptr;
   moveHooks.writeDebugFile = [](const char* name, const char* text) {
     debugName = name;
     debugText = text;

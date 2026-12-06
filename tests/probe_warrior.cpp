@@ -6,6 +6,10 @@
 #include <cstring>
 #include <vector>
 
+#include "gui/events.h"
+#include "network/multplyr.h"
+
+MultiPlayer& testMultiPlayer();  // probe_netchunks.cpp
 #include "Lib/Heap.h"
 #include "Sound/radio.h"
 #include "Sound/soundsys.h"
@@ -422,9 +426,6 @@ PROBE void probe_mw_hooks() {
   h = WarriorHooks{};
   h.calcOptimalRange = [](Mover* v, GameObject* t) { log({60, w(v), w(t)}); };
   h.jumpLanded = [](Mover*) { return jumpAnswer; };
-  h.isMultiplayer = [] { return multiplayer; };
-  h.isServer = [] { return server; };
-  h.rosterMover = [](int32_t i) { return slotAt(int64_t(i)); };
   h.commanderMover = [](int32_t c, int32_t i) { return slotAt((0xc4 - 0x64) / 4 + int64_t(c) * 12 + i); };
   h.addRadioChunk = [](Mover* v, int32_t message) { log({57, w(v), uint32_t(message)}); };
   h.objectAttacked = [](int32_t partId) { log({61, uint32_t(partId)}); };
@@ -453,6 +454,7 @@ PROBE void probe_mw_kill_skill(const float* six) { std::memcpy(KillSkill, six, s
 PROBE void probe_mw_unhook() {
   warriorHooks = WarriorHooks{};
   multiplayer = server = 0;
+  events.MPlayer = nullptr;
   jumpAnswer = 0;
   carrierAnswer = nullptr;
   mplayerSlots.clear();
@@ -469,8 +471,12 @@ PROBE void probe_mw_status_window(MechWarrior* p, int32_t open) {
 }
 // The hooks' answers: the network game's flags, MPlayer's mover slots from its +0x64.
 PROBE void probe_mw_answers(int32_t isMultiplayer, int32_t isServer, Mover* const* slots, int32_t n) {
+  MultiPlayer& player = testMultiPlayer();
   multiplayer = isMultiplayer, server = isServer;
   mplayerSlots.assign(slots, slots + n);
+  player.isServer = isServer;
+  for (int32_t i = 0; i < 32; i++) player.roster[i] = slotAt(i);
+  events.MPlayer = isMultiplayer ? &player : nullptr;
 }
 // A plain block of systemHeap's (a path, a name), or a request in PathManager's pool (the manager's block plus its
 // record's 0x24 bytes): its 32-bit address. 0 for none.

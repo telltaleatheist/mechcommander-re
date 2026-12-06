@@ -269,6 +269,7 @@ class GVNet(GVMove):
         if on:
             self.o.u32(self.mplayer + netchunks.CHUNK_COUNT, 0)
         self.probe.probe_nc_player(on)
+        self.probe.probe_nc_server(server)
 
     def fatals_logged(self):
         """Fatal reports counted, not ended: both sides go on past one."""

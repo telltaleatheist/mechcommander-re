@@ -715,8 +715,8 @@ int32_t dynamicsRate(GroundVehicle* v, int32_t GroundVehicleDynamicsType::*rate)
 }
 
 // A network game (MPlayer set), and this machine not its server (its +0x2e8 clear).
-bool networkGame() { return warriorHooks.isMultiplayer && warriorHooks.isMultiplayer(); }
-bool networkClient() { return networkGame() && !(warriorHooks.isServer && warriorHooks.isServer()); }
+bool networkGame() { return inNetworkGame(); }
+bool networkClient() { return networkGame() && !isNetworkServer(); }
 
 int32_t runningFlag(GroundVehicle* v, MechWarrior* pilot) {
   if (networkClient()) return v->moveChunk.run;
@@ -1313,8 +1313,8 @@ int32_t GroundVehicle::handleStatusChunk(int32_t, uint32_t word) {
   if (chunk->field24 == 0 && int8_t(chunk->field08) > 0) {
     if (chunk->field08 == 1) {
       // FIX (A): a roster index outside the table, or an empty slot, names no part.
-      const Mover* roster = warriorHooks.rosterMover != nullptr && chunk->field0c >= 0 && chunk->field0c < 24
-                                ? warriorHooks.rosterMover(chunk->field0c)
+      const Mover* roster = chunk->field0c >= 0 && chunk->field0c < 24
+                                ? static_cast<Mover*>(networkRosterMover(chunk->field0c))
                                 : nullptr;
       part = roster != nullptr ? roster->partId : 0;
     } else if (int8_t(chunk->field08) > 1 && int8_t(chunk->field08) < 4) {

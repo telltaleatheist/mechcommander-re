@@ -1,5 +1,6 @@
 // object\mover: the base of every unit that moves (the original's L:\mcx\Object\Mover.cpp, its core). docs/movers.md.
 #include "Object/mover.h"
+#include "network/multplyr.h"
 
 #include <cmath>
 #include <cstdint>
@@ -87,10 +88,10 @@ void StatusChunk::build(Mover*) {
 namespace {
 // The roster's mover at an index (MPlayer's +0x64 table) and its size (+0x2c). FIX (A): docs/fixes.md
 // (StatusChunk::pack): no MPlayer, no roster; an index outside the table's 24 names none.
-bool onNetwork() { return warriorHooks.isMultiplayer != nullptr && warriorHooks.isMultiplayer() != 0; }
+bool onNetwork() { return inNetworkGame(); }
 Mover* rosterMoverAt(int32_t index) {
-  if (!onNetwork() || index < 0 || index >= 24 || warriorHooks.rosterMover == nullptr) return nullptr;
-  return warriorHooks.rosterMover(index);
+  if (!onNetwork() || index < 0 || index >= 24) return nullptr;
+  return static_cast<Mover*>(networkRosterMover(index));
 }
 int32_t rosterCount() { return onNetwork() && weaponChunkHooks.numMovers != nullptr ? weaponChunkHooks.numMovers() : 0; }
 
@@ -1525,8 +1526,7 @@ void Mover::setPathLock(int32_t row, int32_t col, int32_t cellRow, int32_t cellC
 // Locks (or frees) where it stands (crashBlockSelf's radius) and, freeing or with its pilot's +0x1dc4 at -1 or
 // below, the steps ahead (crashBlockPath). A mech in a jump does nothing.
 void Mover::updatePathLock(int32_t set) {
-  vector_3d jumpGoal{};
-  if (objectClass == 2 && moveHooks.mechJumpGoal && moveHooks.mechJumpGoal(this, jumpGoal) != 0) return;
+  if (objectClass == 2 && isJumping(nullptr) != 0) return;  // 0x68ae18: [+4] == 2, then +0x8b4
   if (objPosition != nullptr) {
     setPathLock(objPosition->row, objPosition->col, objPosition->cellRow, objPosition->cellCol, set, crashBlockSelf);
   }

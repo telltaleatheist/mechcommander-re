@@ -15,6 +15,7 @@
 #include "Lib/Pqueue.h"
 #include "main.h"
 #include "Object/gameobj.h"
+#include "Object/mech.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/warrior.h"
@@ -42,11 +43,10 @@ uint64_t bits(float f) {
 vector_3d vec(const uint64_t* a) { return vector_3d{fl(a[0]), fl(a[1]), fl(a[2])}; }
 
 // A mover: what the hooks answer of it, beside BigGameObject's own fields.
-class MvObj : public BigGameObject {
+class MvObj : public BattleMech {
  public:
   MechWarrior* pilot = nullptr;
-  int32_t weightClass = 0, cantRun = 0, jumping = 0;
-  vector_3d jumpGoal{};
+  int32_t weightClass = 0;
   int32_t hasName = 0;
   std::string name;
   int32_t skipsMines = 0, seeksMiddles = 0;  // a vehicle's +0x8d0, and +0x8d8 with its pilot's +0xa3c 1 (MC1-71)
@@ -86,12 +86,6 @@ PROBE void probe_mv_setup() {
     return o->hasName ? o->name.c_str() : nullptr;
   };
   h.overlayWeightClass = [](GameObject* m) { return static_cast<MvObj*>(m)->weightClass; };
-  h.mechCantRun = [](GameObject* m) { return static_cast<MvObj*>(m)->cantRun & 0xff; };
-  h.mechJumpGoal = [](GameObject* m, vector_3d& goal) {
-    auto* o = static_cast<MvObj*>(m);
-    if (o->jumping) goal = o->jumpGoal;
-    return o->jumping;
-  };
   h.writeDebugFile = [](const char* name, const char* text) {
     dumpName = name;
     dumpText = text;
@@ -137,7 +131,7 @@ PROBE ObjectType* probe_mv_type(int32_t typeNum, float extentRadius) {
 
 PROBE MvObj* probe_mv_object(uint32_t address) {
   auto* o = ::new (withHeader(address, sizeof(MvObj))) MvObj;
-  o->init();
+  o->BigGameObject::init();  // (not BattleMech::init: it makes the mech's body in objectCache)
   objects.push_back(o);
   return o;
 }
@@ -147,7 +141,7 @@ PROBE MvObj* probe_mv_object(uint32_t address) {
 PROBE void probe_mv_object_set(MvObj* o, const int32_t* i, const float* f, ObjectType* type, MvObj* next,
                                MechWarrior* pilot, const char* name) {
   o->objectClass = i[0], o->partId = i[1], o->flags = uint8_t(i[2]), o->alignment = i[3];
-  o->weightClass = i[4], o->cantRun = i[5], o->jumping = i[6], o->hasName = i[7];
+  o->weightClass = i[4], o->legStatus = int8_t(i[5]), o->jumping = i[6], o->hasName = i[7];
   o->position = {f[0], f[1], f[2]};
   o->jumpGoal = {f[3], f[4], f[5]};
   o->objectType = type;

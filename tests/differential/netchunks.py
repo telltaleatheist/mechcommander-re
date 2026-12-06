@@ -8,7 +8,7 @@ MPLAYER_SIZE = 0x1500       # the chunk list's words end at +0x143c + 4 * 0x400
 CHUNK_COUNT, CHUNK_WORDS, MAX_CHUNKS = 0x438, 0x43c, 0x400
 U32 = ctypes.c_uint32
 I32 = ctypes.c_int32
-SIGNATURES = {'probe_nc_player': ([I32], None), 'probe_nc_words': ([ctypes.POINTER(U32), I32], I32)}
+SIGNATURES = {'probe_nc_player': ([I32], None), 'probe_nc_server': ([I32], None), 'probe_nc_words': ([ctypes.POINTER(U32), I32], I32)}
 
 
 def terrain_part(addr, first_block=0):

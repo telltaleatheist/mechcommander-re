@@ -223,11 +223,7 @@ struct WarriorHooks {
   // Mover::calcOptimalRange(target) (0x0068bc40, slot 0x2b8): the unit's fire range for the target (Mover's weapons,
   // not cut yet).
   void (*calcOptimalRange)(Mover* vehicle, GameObject* target) = nullptr;
-  // MPlayer is set (a network game), and its +0x2e8 (this machine is the server).
-  int32_t (*isMultiplayer)() = nullptr;
-  int32_t (*isServer)() = nullptr;
-  // MPlayer's movers: its +0x64 table by roster index, and its +0xc4 table (12 for each commander).
-  Mover* (*rosterMover)(int32_t index) = nullptr;
+  // MPlayer's +0xc4 table (12 movers for each commander).
   Mover* (*commanderMover)(int32_t commander, int32_t index) = nullptr;
   // Mover::addRadioChunk(0, message) (0x00687bb0) on the pilot's unit: the message sent to the other machines.
   // When Mover::addRadioChunk is ported, the call passes the original's (0, uint8_t(message)).

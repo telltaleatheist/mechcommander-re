@@ -151,8 +151,9 @@ The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
   ported);
 - `calcOptimalRange`, `Mover::calcOptimalRange` `0x0068bc40` (slot 0x2b8, the units' weapons, not ported): the attack
   orders work out the unit's fire range for the target;
-- the network game (`MPlayer` `0x007a9e2c`): `isMultiplayer`, `isServer`, `rosterMover` (its +0x64 table, for
-  `unpack`), `commanderMover` (its +0xc4 table, for `getGroup`);
+- `commanderMover` (MPlayer's +0xc4 table, for `getGroup`). The network game itself is the real `MultiPlayer`
+  (`events.MPlayer`, `0x007a9e2c`): a network game when it is set, the server when its +0x2e8 is, and the roster's movers
+  from its +0x64 table (`inNetworkGame`, `isNetworkServer`, `networkRosterMover`: `src/network/multplyr.cpp`);
 - `injure`, `MechWarrior::injure` `0x006a2c10`: a ground vehicle's critical hit wounds its crew (`calcCriticalHitV`, 6 points);
 - `addRadioChunk`, `Mover::addRadioChunk` `0x00687bb0`: the server sends a radio message on to the others.
 - `objectAttacked`, `InterfaceObject::ObjectAttacked` `0x006d0ea0` on `theInterface`: the player's unit is under fire
