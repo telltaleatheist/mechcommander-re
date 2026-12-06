@@ -87,6 +87,40 @@ The sum goes through `_ftol`.
   turret's (1 when it has no plate) and the weapons' share (1 when none can fire).
 - `getPositionFromHS` answers its position; `getIfaceName` its interface name.
 
+## Movement
+
+Every frame `updateMovement` (`0x0066cf10`, slot 0x234) turns what the pilot wants into the control's orders:
+
+- A disable, shutdown or start-up asked for this frame sets the status (1, 5, 0) and the throttle (0, 0, 100) and ends it.
+  A captured or disabled vehicle's throttle is 0. While `field170` is above -1 nothing else is done.
+- `pivotTo` (`0x0066bd90`) turns the vehicle in place by the pilot's move mode (+0x1db8) and the goal (+0x1dbc): mode 3
+  toward the next path point, 4 away from it, 5 toward the target (or the attack point, order `0x11`), each while the
+  point is more than 45 degrees (3), within 135 (4) or outside the fire arc (5). It sets the steering (+0xa) and the
+  turret's turn, and answers 1 while it does. Aimed at a target, the way round is the way the target lay when the turn
+  began, kept in the byte at +0x7bc (-1 when not chosen). With nothing to turn for, the mode follows the goal.
+- Otherwise `calcThrottleLimits` (`0x0066c3f0`) scales the limits (-100, 100) by the tile and the overlay the vehicle
+  stands on (`TileThrottleMultiplier` and `OverlayThrottleMultiplier` by chassis; every entry the executable holds is
+  1.0, and their loader isn't ported), each result cut to 16 bits. `updateMoveStateGoal` (`0x0066c500`) asks, once, for
+  the other way round (goal 2 or 1) when the next point lies more than the turret's yaw limit (the type's, +0x18)
+  off the bearing and nearer the opposite one. `updateMovePath` (`0x0066c6f0`) holds or releases the pilot's path
+  when this vehicle yields to the vehicle it escorts (the group's point, in a group move order, when this one is nearer
+  its goal and not hustling), takes the step reached (within `MoveMarginOfError`: 5, or 10 on the last), sets
+  `MaxVelocityMag` (100 meters, or what is left on the last step), and asks for the throttle and steering the move
+  mode and goal give (forward 100, reverse -100 or -50 when the turn is cut, the steering a share of the type's yaw
+  rate); the mine sweeper's and layer's throttle limits (`gvSweepTime`, `MineSweepThrottle`, `MineLayThrottle`, all 0
+  until their loader is ported) cap the upper one. A finished path (not the long route's last) is cleared.
+  `setNextMovePath` (`0x0066cca0`) clears the move orders when the order isn't a move (or the pilot has no +0xd74).
+  `setControlSettings` (`0x0066ccf0`) cuts the throttle to the limits and gives the control the throttle, the steering
+  and the run flag (`MoveChunk::run` on a network client, else the pilot's).
+- `updateTurret(yawDelta)` (`0x0066cdb0`) turns the turret toward the target or the attack point, the vehicle's own
+  turn taken off (within 2 degrees nothing); the order is a share of the type's turret rate.
+- `getSpeedState` (`0x0066c4e0`) is 2 while the appearance's +0x74 is 1 (a GVAppearance's state); `canMove`
+  (`0x0066a320`) is the vehicle's +0x8a4; `getThrottle` (`0x0066a330`, a slot of its own at +0x378) the control's
+  throttle.
+
+The original's own `relFacingTo` for a vehicle (`0x0066f730`, slot 0xe8) isn't ported: the vehicle takes Mover's, and
+the differential test's original vtable does the same.
+
 ## Guards (FIX (A))
 
 Each is listed in `docs/fixes.md` and tested in `tests/test_gvehicles_bounds.cpp`, plain and under the address
@@ -100,6 +134,10 @@ sanitizer:
 - **`calcCV`:** a speed past the table's last row.
 - **`getTotalEffectiveness`:** no pilot is no wounds; wounds outside 0 to 6 (or NaN) take the table's ends.
 - **`createVehiclePilot`:** no marine made leaves it at the Fatal; no pilot leaves the pilot's calls out.
+- **Movement** (`tests/test_gvmove_bounds.cpp`): no appearance, control or orders is state 0, throttle 0 and no
+  orders written; no pilot is no pivot, goal or path, and a throttle of 0; no type or dynamics has the rates at 0; no
+  position, no map or a cell off it leaves the limits; a table entry past the tables is 1.0; a step past the path's
+  list is no step; a group's point with no pilot is nobody to yield to.
 
 ## Tests
 
@@ -116,6 +154,14 @@ sanitizer:
   window on a vehicle (the original calls a function we haven't ported), a pilot-less vehicle's effectiveness. A
   pilot-less vehicle's `createVehiclePilot` is asked of the port alone, at the end.
 - The refit calls (MC1-108): `tests/differential/test_refit.py` and `test_refit_direct.py`.
+- `tests/differential/test_gvmove.py` (`diff_gvmove`, about 15 s) is `test_refit.py`'s world with each vehicle given a
+  type with rates, a GVAppearance and orders in its control. Each of 2000 rounds draws the vehicle's place, flags and
+  fields, its pilot's mode, goal, target, order and paths (the current step near the vehicle now and then), the rates
+  and the globals, then calls `updateMovement` (a third of the rounds) or one of the other functions on both sides,
+  in a network game now and then, and compares the answer, the out parameters, the control's orders,
+  `MaxVelocityMag`, and the world (movers, pilots with their paths, heaps, logs). It also checks that the throttle
+  tables the port starts with are the executable's, and that each branch it lists was run in the original.
+- `tests/test_gvmove_bounds.cpp` (6 tests): the movement's guards.
 
 ## Refit and capture
 

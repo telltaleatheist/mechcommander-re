@@ -18,6 +18,7 @@ int32_t DefaultMechCrashAvoidPath = 1;
 int32_t DefaultMechCrashBlockSelf = 1;
 int32_t DefaultMechCrashBlockPath = 1;
 float DefaultMechCrashYieldTime = 2.0f;
+float MaxVelocityMag = 0.0f;
 
 // MCX.EXE 2.99.7.2601 @ 0x00674db0 ?init@BattleMechType@@QAEXXZ (BattleMechType::init)
 void BattleMechType::init() {

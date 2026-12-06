@@ -11,6 +11,8 @@ extern int32_t DefaultMechCrashAvoidPath;  // 0x00790e44 1
 extern int32_t DefaultMechCrashBlockSelf;  // 0x00790e48 1
 extern int32_t DefaultMechCrashBlockPath;  // 0x00790e4c 1
 extern float DefaultMechCrashYieldTime;    // 0x00790e50 2.0
+// The speed the last move step allows the vehicle (updateMovePath's: 100 meters, or what is left of the last step).
+extern float MaxVelocityMag;               // 0x007de664
 
 class BattleMechType : public ObjectType {
  public:

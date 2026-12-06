@@ -1,6 +1,7 @@
 // The original's L:\mcx\Object\Gvehicl.cpp (the type). docs/objects.md.
 #include "Object/gvehicl.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -16,6 +17,7 @@
 #include "Object/elemntl.h"
 #include "Object/gvehctrl.h"
 #include "Object/gvehdyn.h"
+#include "Object/mech.h"
 #include "Object/netctrl.h"
 #include "Object/object.h"
 #include "Object/objque.h"
@@ -26,6 +28,7 @@
 #include "crt/ftol.h"
 #include "crt/x87cmp.h"
 #include "gui/asystem.h"
+#include "gui/events.h"
 #include "main.h"
 #include "mission/scenario.h"
 #include "sprite/gvactor.h"
@@ -38,6 +41,20 @@ int32_t DefaultGroundVehicleCrashBlockSelf = 1;
 int32_t DefaultGroundVehicleCrashBlockPath = 1;
 float DefaultGroundVehicleCrashYieldTime = 2.0f;
 float gvWalkSpeed = 0.0f;  // 0x007de51c
+float TileThrottleMultiplier[177];
+float OverlayThrottleMultiplier[225];
+float gvSweepTime = 0.0f;
+int32_t MineSweepThrottle = 0;
+int32_t MineLayThrottle = 0;
+
+namespace {
+// The tables the executable starts with (every entry 1.0).
+[[maybe_unused]] const bool throttleTablesFilled = [] {
+  std::fill(std::begin(TileThrottleMultiplier), std::end(TileThrottleMultiplier), 1.0f);
+  std::fill(std::begin(OverlayThrottleMultiplier), std::end(OverlayThrottleMultiplier), 1.0f);
+  return true;
+}();
+}  // namespace
 int32_t DefaultPilotId = 653;
 char marineProfileName[80] = "PEM00001";
 int32_t NumMarines = 0;
@@ -657,4 +674,505 @@ void GroundVehicle::createVehiclePilot() {
     crewPilot->clearMoveOrders();
     crewPilot->orderMoveToPoint(0, 1, 0, vector_3d{0.0f, 0.0f, 0.0f}, -1, 1);
   }
+}
+
+// ---- GroundVehicle movement.
+
+namespace {
+
+GroundVehicleControlData* controlOf(GroundVehicle* v) {
+  return v->control != nullptr && v->control->data != nullptr ? static_cast<GroundVehicleControlData*>(v->control->data)
+                                                                : nullptr;
+}
+
+// The type's dynamics rate at an offset (+4 turret, +8 yaw, +0xc pivot, +0x18 turret yaw limit).
+// FIX (A): no type or dynamics, 0 (the original reads through 0).
+int32_t dynamicsRate(GroundVehicle* v, int32_t GroundVehicleDynamicsType::*rate) {
+  auto* type = static_cast<GroundVehicleType*>(v->objectType);
+  if (type == nullptr || type->dynamics == nullptr) return 0;
+  return static_cast<GroundVehicleDynamicsType*>(type->dynamics)->*rate;
+}
+
+// The running flag pivotTo, updateMoveStateGoal and setControlSettings read: the unit's own move chunk's on a client
+// of a network game, the pilot's otherwise.
+int32_t runningFlag(GroundVehicle* v, MechWarrior* pilot) {
+  const bool client = warriorHooks.isMultiplayer && warriorHooks.isMultiplayer() &&
+                      !(warriorHooks.isServer && warriorHooks.isServer());
+  if (client) return v->moveChunk.run;
+  return pilot != nullptr ? pilot->moveOrders.running : 0;
+}
+
+// The path point a step index names. FIX (A): an index outside the list, none (the original reads past it).
+const vector_3d* stepPoint(const MovePath* path, int32_t index) {
+  if (path == nullptr || index < 0 || index >= MAX_STEPS_PER_MOVEPATH) return nullptr;
+  return &path->stepList[index].destination;
+}
+
+// The point the path is at, while it has steps left.
+const vector_3d* currentPoint(const MovePath* path) {
+  if (path == nullptr || path->numStepsWhenNotPaused <= 0 || path->curStep >= path->numStepsWhenNotPaused)
+    return nullptr;
+  return stepPoint(path, path->curStep);
+}
+
+// The byte at the original's +0x7bc (which way pivotTo turns toward a target, -1 not chosen yet).
+int8_t& turnSide(GroundVehicle* v) { return *reinterpret_cast<int8_t*>(&v->field7bc); }
+
+int8_t low8(int32_t value) { return int8_t(value & 0xff); }
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x0066c4e0 ?getSpeedState@GroundVehicle@@UAEJXZ (GroundVehicle::getSpeedState)
+// 2 while its appearance's +0x74 is 1 (a GVAppearance's state), else 0. FIX (A): no appearance, 0.
+int32_t GroundVehicle::getSpeedState() {
+  if (appearance == nullptr) return 0;
+  int32_t state;
+  if (field8b8 != 0) {
+    state = static_cast<GVAppearance*>(appearance)->state;
+  } else {
+    const float height = static_cast<PUAppearance*>(appearance)->shapeHeight;
+    std::memcpy(&state, &height, sizeof state);
+  }
+  return state == 1 ? 2 : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066a330 ?getThrottle@GroundVehicle@@UAEJXZ (GroundVehicle::getThrottle)
+int32_t GroundVehicle::getThrottle() {
+  // FIX (A): no control or orders, 0 (the original reads the throttle through address 0).
+  GroundVehicleControlData* orders = controlOf(this);
+  return orders != nullptr ? orders->throttle : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066c3f0 ?calcThrottleLimits@GroundVehicle@@QAEXAAJ0@Z (GroundVehicle::calcThrottleLimits)
+// Both limits scaled by the tile the vehicle stands on, then by the tile's overlay, each result cut to 16 bits.
+// FIX (A): no position or map, or a tile off the map, the limits stay; a table entry past the table, 1.0.
+void GroundVehicle::calcThrottleLimits(int32_t& low, int32_t& high) {
+  if (objPosition == nullptr || GameMap == nullptr || GameMap->map == nullptr) return;
+  const int64_t cell = int64_t(objPosition->row) * GameMap->width + objPosition->col;
+  if (cell < 0 || cell >= int64_t(GameMap->width) * GameMap->height) return;
+  const MapTile& tile = GameMap->map[cell];
+  const uint32_t chassis = *nameAt(this, 0xdc);
+  const uint32_t tileIndex = (tile.word0 & 0x7f) + chassis * 0x3b;
+  const uint32_t overlayIndex = (tile.word1 & 0x7f) + chassis * 0x4b;
+  const float tileScale = tileIndex < 177 ? TileThrottleMultiplier[tileIndex] : 1.0f;
+  const float overlayScale = overlayIndex < 225 ? OverlayThrottleMultiplier[overlayIndex] : 1.0f;
+  auto scaled = [](int32_t value, float scale) {
+    return int32_t(int16_t(crt_ftol(std::floor(double(value) * double(scale)))));
+  };
+  const int32_t newHigh = scaled(high, tileScale);
+  high = newHigh;
+  const int32_t newLow = scaled(low, tileScale);
+  low = newLow;
+  high = scaled(newHigh, overlayScale);
+  low = scaled(newLow, overlayScale);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066c500 ?updateMoveStateGoal@GroundVehicle@@QAEXXZ (GroundVehicle::updateMoveStateGoal)
+// Chooses whether the next move step is driven forward or backward: it asks for the other way (moveModeGoal 2 or 1)
+// once, when the step is more than the type's turret yaw limit off the vehicle's bearing and nearer the opposite one.
+void GroundVehicle::updateMoveStateGoal() {
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return;  // FIX (A): no pilot, nothing to choose
+  MovePath* const path = p->getMovePath();
+  const int32_t goal = p->moveOrders.moveModeGoal;
+  if (path == nullptr || path->numSteps <= 0) {
+    if (goal != 5 && goal != 3 && goal != 4) p->moveOrders.moveModeGoal = 1;
+    return;
+  }
+  if (runningFlag(this, p) != 0) {
+    p->moveOrders.moveModeGoal = 1;
+    return;
+  }
+  vector_3d target;
+  if (GameObject* object = p->getLastTarget()) {
+    target = object->getPosition();
+  } else if (p->curTacOrder.code == 0x11) {
+    target = p->attackOrders.targetPoint;
+  } else {
+    p->moveOrders.moveModeGoal = 1;
+    return;
+  }
+  const vector_3d* point = currentPoint(path);
+  if (point == nullptr) return;
+  const double delta = relFacingDelta(*point, target);
+  const double maxYaw = double(dynamicsRate(this, &GroundVehicleDynamicsType::maxTurretYaw));
+  if (p->moveOrders.moveModeGoal == 1) {
+    if (!(delta > maxYaw) || !(180.0 - delta <= maxYaw) || p->moveOrders.field1dc0 != 0) return;
+    p->moveOrders.field1dc0 = 1;
+    p->moveOrders.moveModeGoal = 2;
+  } else {
+    if (!x87Below(maxYaw, 180.0 - delta) || delta > maxYaw || p->moveOrders.field1dc0 != 0) return;
+    p->moveOrders.field1dc0 = 1;
+    p->moveOrders.moveModeGoal = 1;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066cdb0 ?updateTurret@GroundVehicle@@QAEXM@Z (GroundVehicle::updateTurret)
+// Turns the turret toward the target (or the attack point), the vehicle's own turn (yawDelta) taken off; the
+// turret's order is a share of the type's turret rate, none while within 2 degrees.
+void GroundVehicle::updateTurret(float yawDelta) {
+  MechWarrior* const p = pilot;
+  GameObject* const target = p != nullptr ? p->getLastTarget() : nullptr;
+  double angle;
+  if (target != nullptr) {
+    angle = double(relFacingTo(target->getPosition(), -1)) + double(turretRotation) + double(yawDelta);
+  } else if (p != nullptr && p->curTacOrder.code == 0x11) {
+    angle = double(relFacingTo(p->attackOrders.targetPoint, -1)) + double(turretRotation) + double(yawDelta);
+  } else {
+    angle = double(turretRotation);
+  }
+  if (x87Below(angle, -180.0))
+    angle += 360.0;
+  else if (angle > 180.0)
+    angle -= 360.0;
+  if (!(x87Below(angle, -2.0) || angle > 2.0)) return;
+  GroundVehicleControlData* const orders = controlOf(this);
+  if (orders == nullptr) return;  // FIX (A): no control or orders
+  const double wanted = -angle;
+  const float limit = float(double(dynamicsRate(this, &GroundVehicleDynamicsType::maxTurretYawRate)) *
+                            double(shell.frameLength));
+  double share = wanted;
+  if (x87Below(double(limit), std::fabs(wanted))) share = x87Below(wanted, 0.0) ? -double(limit) : double(limit);
+  orders->field08 = low8(crt_ftol(share / double(limit) * 64.0));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066bd90 ?pivotTo@GroundVehicle@@QAEHXZ (GroundVehicle::pivotTo)
+// Turns the vehicle on the spot (throttle 0, steering, turret) while its move mode is a pivot (3 toward the next
+// path point, 4 away from it, 5 toward the target); 1 while it does, 0 when the move goes on.
+int32_t GroundVehicle::pivotTo() {
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return 0;  // FIX (A): no pilot, nothing to pivot for
+  MovePath* const path = p->getMovePath();
+  const int32_t goal = p->moveOrders.moveModeGoal;
+  const int32_t mode = p->moveOrders.moveMode;
+  const int32_t running = runningFlag(this, p);
+  vector_3d targetPoint;
+  float targetFacing = 0.0f;
+  int32_t hasTarget = 0;
+  GameObject* const target = p->getLastTarget();
+  const double pivotRate = double(dynamicsRate(this, &GroundVehicleDynamicsType::maxVehiclePivotRate));
+  const float maxRate = float(pivotRate * double(shell.frameLength));
+  if (target != nullptr) {
+    targetPoint = target->getPosition();
+    targetFacing = relFacingTo(targetPoint, -1);
+    hasTarget = 1;
+  } else if (p->curTacOrder.code == 0x11) {
+    targetPoint = p->attackOrders.targetPoint;
+    targetFacing = relFacingTo(targetPoint, -1);
+    hasTarget = 1;
+  }
+  GroundVehicleControlData* const orders = controlOf(this);
+
+  // The turn of a pivot: at most the type's pivot rate for a frame, as a steering byte and the turret's share.
+  auto pivot = [&](float turn) {
+    const double limit = pivotRate * double(shell.frameLength);
+    if (x87Below(limit, std::fabs(double(turn)))) turn = turn > 0.0f ? float(limit) : float(-limit);
+    if (orders != nullptr) {
+      orders->field0a = low8(crt_ftol(double(turn) / limit * 64.0));
+      orders->field10 = 1;
+    }
+    updateTurret(turn);
+    return 1;
+  };
+  // Which way a pivot toward a target goes round: the way the target lay when it began.
+  auto side = [&]() {
+    if (turnSide(this) == -1) turnSide(this) = x87Below(targetFacing, 0.0) ? 0 : 1;
+    return turnSide(this);
+  };
+  auto zeroThrottle = [&] {
+    if (orders != nullptr) orders->throttle = 0;
+  };
+
+  if (mode == 3) {
+    if (goal != 3 && goal != 1) {
+      p->moveOrders.moveMode = 1;
+    } else if (const vector_3d* point = currentPoint(path); point == nullptr) {
+      p->moveOrders.moveModeGoal = 1;
+    } else {
+      zeroThrottle();
+      const float facing = relFacingTo(*point, -1);
+      if (!(x87Below(facing, -45.0) || facing > 45.0)) {
+        p->moveOrders.moveMode = 1;
+        if (p->moveOrders.field1dc0 != 0) p->moveOrders.field1dc0 = 0;
+      } else {
+        float turn = -facing;
+        if (hasTarget != 0 && running == 0) {
+          if (side() == 0) {
+            if (!x87Below(facing, 0.0)) turn = float(360.0 - double(facing));
+          } else if (x87Below(facing, 0.0)) {
+            turn = float(-360.0 - double(facing));
+          }
+        }
+        return pivot(turn);
+      }
+    }
+  } else if (mode == 4) {
+    if (goal != 4 && goal != 2) {
+      p->moveOrders.moveMode = 1;
+    } else if (const vector_3d* point = currentPoint(path); point == nullptr) {
+      p->moveOrders.moveModeGoal = 1;
+    } else {
+      zeroThrottle();
+      const float facing = relFacingTo(*point, -1);
+      if (facing > -135.0 && x87Below(facing, 135.0)) {
+        double wanted;
+        if (hasTarget != 0 && running == 0)
+          wanted = (side() == 0 ? 180.0 : -180.0) - double(facing);
+        else
+          wanted = (x87Below(facing, 0.0) ? -180.0 : 180.0) - double(facing);
+        return pivot(float(wanted));
+      }
+      if (p->moveOrders.field1dc0 != 0) p->moveOrders.field1dc0 = 0;
+      if (goal == 2)
+        p->moveOrders.moveMode = 2;
+      else
+        p->moveOrders.moveModeGoal = 1;
+    }
+  } else if (mode == 5) {
+    if (goal != 5) {
+      p->moveOrders.moveMode = 1;
+    } else if (running == 0 && hasTarget != 0) {
+      zeroThrottle();
+      const float facing = relFacingTo(targetPoint, -1);
+      const double arc = double(getFireArc());
+      if ((-arc > double(facing)) || (double(facing) > arc)) {
+        float turn = -facing;
+        double share = -double(facing);
+        if (x87Below(double(maxRate), std::fabs(share))) {
+          turn = share > 0.0 ? maxRate : -maxRate;
+          share = double(turn);
+        }
+        if (orders != nullptr) {
+          orders->field0a = low8(crt_ftol(share / double(maxRate) * 64.0));
+          orders->field10 = 1;
+        }
+        updateTurret(turn);
+        return 1;
+      }
+      p->moveOrders.moveModeGoal = 1;
+    } else {
+      p->moveOrders.moveModeGoal = 1;
+    }
+  } else if (goal == 5 || goal == 3 || goal == 4) {
+    p->moveOrders.moveMode = goal;
+  }
+  if (!(p->moveOrders.yieldUntil > -1.0) && !(p->moveOrders.waitUntil > -1.0)) p->resumePath();
+  turnSide(this) = -1;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066c6f0 ?updateMovePath@GroundVehicle@@QAEHAAD0AAMAAJ22@Z (GroundVehicle::updateMovePath)
+// Follows the path one step: the throttle and steering the next point asks for (mode and goal of the move), the
+// hold or release of the path when this vehicle yields to the one it escorts, and the mine throttles. 1 when the
+// path is done. low and high are the throttle limits; newMode is the move mode to take (-1 none).
+int32_t GroundVehicle::updateMovePath(int8_t& steer, int8_t& throttle, float& turn, int32_t& newMode, int32_t&,
+                                      int32_t& high) {
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return 0;  // FIX (A): no pilot, no path
+  GroundVehicleControlData* const orders = controlOf(this);
+  MovePath* const path = p->getMovePath();
+  throttle = orders != nullptr ? orders->throttle : int8_t(0);
+  const int32_t running = p->moveOrders.running;
+  turn = 0.0f;
+  updateHustleTime();
+  const bool hustling = x87Below(double(events.scenarioTime), double(lastHustleTime) + 2.0);
+  Mover* const escorted = p->getPoint();
+  const bool groupMove = p->curTacOrder.isGroupOrder() != 0 && p->curTacOrder.isMoveOrder() != 0;
+
+  MechWarrior* other = nullptr;
+  if (running == 0 && !hustling && escorted != nullptr && escorted->isDisabled() == 0 && escorted != this && groupMove) {
+    other = escorted->getPilot();  // FIX (A): no pilot to compare with, no yielding
+  }
+  if (other != nullptr) {
+    other->getMovePath();
+    const float otherLeft = other->getMoveDistanceLeft();
+    const double ownLeft = p->getMoveDistanceLeftExact();
+    if (x87Below(ownLeft, double(otherLeft))) {
+      if (getSpeedState() == 2) {
+        if (!(p->moveOrders.waitUntil > -1.0)) p->moveOrders.waitUntil = float(double(events.scenarioTime) + 5.0);
+      } else if (x87Below(double(p->moveOrders.waitUntil), double(events.scenarioTime))) {
+        p->pausePath();
+        const uint32_t held = 0x497423f0;
+        std::memcpy(&p->moveOrders.waitUntil, &held, sizeof held);
+      }
+    } else {
+      p->moveOrders.waitUntil = -1.0f;
+      if (!(p->moveOrders.yieldUntil > -1.0)) p->resumePath();
+    }
+  } else {
+    p->moveOrders.waitUntil = -1.0f;
+  }
+
+  int32_t done = 0;
+  auto pause = [&](int32_t mode) {
+    p->pausePath();
+    newMode = mode;
+  };
+  auto follow = [&]() {
+    if (path == nullptr || path->numSteps <= 0) {
+      throttle = 0;
+      return;
+    }
+    if (path->curStep == path->numSteps) {
+      done = 1;
+      return;
+    }
+    const vector_3d* step = stepPoint(path, path->curStep);
+    if (step == nullptr) {  // FIX (A): a step past the list, no steps left
+      throttle = 0;
+      return;
+    }
+    vector_3d point = *step;
+    lastValidPosition = point;
+    const float distance = distanceFrom(point);
+    const float margin = MoveMarginOfError[path->curStep == path->numSteps - 1 ? 1 : 0];
+    MaxVelocityMag = float(double(worldUnitsPerMeter) * 100.0);
+    if (x87Below(double(distance), double(margin))) {
+      p->moveOrders.rerouteTime = events.scenarioTime;
+      path->curStep++;
+      if (path->curStep >= path->numSteps) {
+        done = 1;
+        MaxVelocityMag = float(double(worldUnitsPerMeter) * double(distance));
+        return;
+      }
+      step = stepPoint(path, path->curStep);
+      if (step == nullptr) {  // FIX (A)
+        throttle = 0;
+        return;
+      }
+      point = *step;
+    }
+    const float facing = relFacingTo(point, -1);
+    const int32_t mode = p->moveOrders.moveMode;
+    const int32_t goal = p->moveOrders.moveModeGoal;
+    if (mode == 1) {
+      if (goal == 1) {
+        throttle = 100;
+        if (x87Below(facing, -5.0) || facing > 5.0) {
+          turn = -facing;
+          const double limit = double(dynamicsRate(this, &GroundVehicleDynamicsType::maxVehicleYawRate)) *
+                               double(shell.frameLength);
+          const float limitF = float(limit);
+          if (x87Below(limit, std::fabs(double(turn)))) turn = turn > 0.0f ? limitF : -limitF;
+          steer = low8(crt_ftol(double(turn) / double(limitF) * 64.0));
+        }
+      } else if (goal == 3) {
+        pause(3);
+      } else if (goal == 2 || goal == 4) {
+        pause(4);
+      } else {
+        pause(1);
+      }
+    } else if (mode == 2) {
+      if (goal == 1 || goal == 3) {
+        pause(3);
+      } else if (goal == 2) {
+        throttle = -100;
+        turn = x87Below(facing, 0.0) ? float(-(double(facing) + 180.0)) : float(-(double(facing) - 180.0));
+        const double limit = double(dynamicsRate(this, &GroundVehicleDynamicsType::maxVehicleYawRate)) *
+                             double(shell.frameLength);
+        if (x87Below(limit, std::fabs(double(turn)))) {
+          turn = turn > 0.0f ? float(limit) : float(-limit);
+          throttle = -50;
+        }
+        steer = low8(crt_ftol(double(turn) / limit * 64.0));
+      } else if (goal == 4) {
+        pause(4);
+      } else {
+        pause(1);
+      }
+    } else if (goal == 1 || goal == 3) {
+      pause(3);
+    } else if (goal == 2 || goal == 4) {
+      pause(4);
+    }
+  };
+  follow();
+
+  if (mineSweeper != 0 && 0.0 < double(field8d4) && x87Below(double(field8d4), double(gvSweepTime)))
+    high = MineSweepThrottle;
+  if (layingMines != 0 && p->curTacOrder.fieldf0 == 1) high = MineLayThrottle;
+
+  if (done != 0) {
+    MovePath* const first = p->moveOrders.movePath[0];
+    if (p->moveOrders.routeKind == 2 && first->globalStep < int32_t(p->moveOrders.numRouteSteps) - 1) done = 0;
+    first->clear();
+    throttle = 0;
+  }
+  return done;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066cca0 ?setNextMovePath@GroundVehicle@@QAEXAAD@Z (GroundVehicle::setNextMovePath)
+void GroundVehicle::setNextMovePath(int8_t& throttle) {
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return;  // FIX (A): no pilot
+  if (p->fieldd74 != 0 && p->curTacOrder.isMoveOrder() != 0) {
+    if (MovePath* path = p->moveOrders.movePath[0]) path->clear();
+    return;
+  }
+  p->clearMoveOrders();
+  throttle = 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066ccf0 ?setControlSettings@GroundVehicle@@QAEXAAD0AAMAAJ2@Z (GroundVehicle::setControlSettings)
+// Hands the control its throttle (cut to the limits, none while it is -1) and steering, and whether to walk.
+void GroundVehicle::setControlSettings(int8_t& steer, int8_t& throttle, float&, int32_t& low, int32_t& high) {
+  MechWarrior* const p = pilot;  // FIX (A): no pilot, no path and not running
+  MovePath* const path = p != nullptr ? p->getMovePath() : nullptr;
+  const int32_t running = runningFlag(this, p);
+  GroundVehicleControlData* const orders = controlOf(this);
+  if (path == nullptr || path->numSteps == 0) throttle = 0;
+  if (throttle != -1) {
+    if (int32_t(throttle) < low)
+      throttle = low8(low);
+    else if (int32_t(throttle) > high)
+      throttle = low8(high);
+    if (orders != nullptr) orders->throttle = throttle;
+  }
+  if (steer != 0 && orders != nullptr) orders->field0a = steer;
+  if (orders != nullptr) orders->field14 = running != 0 ? 0 : 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066cf10 ?updateMovement@GroundVehicle@@UAEXXZ (GroundVehicle::updateMovement)
+// Every frame: a disable, shutdown or start-up asked for sets the throttle and status; otherwise the pivot or the
+// path followed sets the control's throttle, steering and turret.
+void GroundVehicle::updateMovement() {
+  GroundVehicleControlData* const orders = controlOf(this);
+  if (orders == nullptr) return;  // FIX (A): no control or orders
+  if (disableThisFrame != 0) {
+    disableThisFrame = 0;
+    shutDownThisFrame = 0;
+    startUpThisFrame = 0;
+    status = 1;
+    orders->throttle = 0;
+    return;
+  }
+  if (shutDownThisFrame != 0) {
+    orders->throttle = 0;
+    shutDownThisFrame = 0;
+    startUpThisFrame = 0;
+    status = 5;
+    return;
+  }
+  if (startUpThisFrame != 0) {
+    orders->throttle = 100;
+    startUpThisFrame = 0;
+    status = 0;
+    return;
+  }
+  if (isCaptured() != 0 || isDisabled() != 0 || pilot == nullptr) {  // FIX (A): no pilot, no movement
+    orders->throttle = 0;
+    return;
+  }
+  if (double(field170) > -1.0) return;
+  if (pivotTo() != 0) return;
+  int32_t low = -100, high = 100, newMode = -1;
+  int8_t steer = 0, throttle = 0;
+  float turn = 0.0f;
+  calcThrottleLimits(low, high);
+  updateMoveStateGoal();
+  if (updateMovePath(steer, throttle, turn, newMode, low, high) != 0) setNextMovePath(throttle);
+  if (newMode != -1) pilot->moveOrders.moveMode = newMode;
+  setControlSettings(steer, throttle, turn, low, high);
+  updateTurret(turn);
 }

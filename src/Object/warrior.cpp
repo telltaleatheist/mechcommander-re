@@ -945,6 +945,22 @@ float MechWarrior::getMoveDistanceLeft() {
   return distance;
 }
 
+// What 0x006a3660 leaves in st0 (getMoveDistanceLeft before it is rounded to a float: the long route's cost added to
+// the path's distance as a double).
+double MechWarrior::getMoveDistanceLeftExact() {
+  double distance = 0.0;
+  MovePath* p = moveOrders.movePath[0];
+  if (p && p->numStepsWhenNotPaused > 0) {
+    distance = p->getDistanceLeftExact(getVehicle()->getPosition(), -1);
+    if (moveOrders.routeKind == 2) {
+      // FIX (A): as getMoveDistanceLeft's.
+      const int32_t s = p->globalStep;
+      distance = distance + double(s >= 0 && s < MAX_GLOBAL_PATH_STEPS ? moveOrders.route[s].costLeft : 0);
+    }
+  }
+  return distance;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x006a3700 ?getMovePath@MechWarrior@@QAEPAVMovePath@@XZ (MechWarrior::getMovePath)
 // The path being followed. When it is done, the next one (if found) takes its place: its target updated, the
 // pilot yielding or waiting as before, and the move goal set from it.

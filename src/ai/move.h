@@ -182,6 +182,7 @@ class MovePath {
   void clear();
   void destroy();
   float getDistanceLeft(vector_3d position, int32_t step);
+  double getDistanceLeftExact(vector_3d position, int32_t step);
   void mark();
   void unmark();
   void lock(int32_t start, int32_t range, uint32_t setting);

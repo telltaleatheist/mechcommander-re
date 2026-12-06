@@ -14,6 +14,14 @@ extern int32_t DefaultGroundVehicleCrashBlockPath;  // 0x007903f8 1
 extern float DefaultGroundVehicleCrashYieldTime;    // 0x007903fc 2.0
 // A ground vehicle's speed when its orders say walk (WalkSpeed in the game system file, not ported yet: 0 until).
 extern float gvWalkSpeed;                           // 0x007de51c
+// What a ground vehicle's movement reads that later stories load (gamesys.fit): the throttle each tile and overlay
+// allows a chassis ([3][59] and [3][75], all 1.0), how long a mine sweeper sweeps, and the throttle limits while
+// sweeping and laying mines (0 until they are loaded).
+extern float TileThrottleMultiplier[177];           // 0x0078fd8c
+extern float OverlayThrottleMultiplier[225];        // 0x00790050
+extern float gvSweepTime;                           // 0x007de518
+extern int32_t MineSweepThrottle;                   // 0x00808fdc
+extern int32_t MineLayThrottle;                     // 0x00808ca4
 // The buildings' marines (Building and TreeBuilding::createBuildingMarines): the type each is made from (the
 // ElementalType "Hicks"), its profile's name in profilePath, and the marines made so far (each one's part id is
 // 0xfff less it).
@@ -122,4 +130,28 @@ class GroundVehicle : public Mover {
   const char* getIfaceName() override { return ifaceName; }
   // MCX.EXE 2.99.7.2601 @ 0x0066dc40 ?createVehiclePilot@GroundVehicle@@QAEXXZ (GroundVehicle::createVehiclePilot)
   void createVehiclePilot();
+
+  // ---- Movement (docs/vehicles.md).
+  // +0x1d4 MCX.EXE 2.99.7.2601 @ 0x0066c4e0 ?getSpeedState@GroundVehicle@@UAEJXZ (GroundVehicle::getSpeedState)
+  int32_t getSpeedState() override;
+  // +0x234 MCX.EXE 2.99.7.2601 @ 0x0066cf10 ?updateMovement@GroundVehicle@@UAEXXZ (GroundVehicle::updateMovement)
+  void updateMovement() override;
+  // +0x338 MCX.EXE 2.99.7.2601 @ 0x0066a320 ?canMove@GroundVehicle@@UAEHXZ (GroundVehicle::canMove)
+  int32_t canMove() override { return field8a4; }
+  // +0x378 MCX.EXE 2.99.7.2601 @ 0x0066a330 ?getThrottle@GroundVehicle@@UAEJXZ (GroundVehicle::getThrottle)
+  virtual int32_t getThrottle();
+  // MCX.EXE 2.99.7.2601 @ 0x0066bd90 ?pivotTo@GroundVehicle@@QAEHXZ (GroundVehicle::pivotTo)
+  int32_t pivotTo();
+  // MCX.EXE 2.99.7.2601 @ 0x0066c3f0 ?calcThrottleLimits@GroundVehicle@@QAEXAAJ0@Z (GroundVehicle::calcThrottleLimits)
+  void calcThrottleLimits(int32_t& low, int32_t& high);
+  // MCX.EXE 2.99.7.2601 @ 0x0066c500 ?updateMoveStateGoal@GroundVehicle@@QAEXXZ (GroundVehicle::updateMoveStateGoal)
+  void updateMoveStateGoal();
+  // MCX.EXE 2.99.7.2601 @ 0x0066c6f0 ?updateMovePath@GroundVehicle@@QAEHAAD0AAMAAJ22@Z (GroundVehicle::updateMovePath)
+  int32_t updateMovePath(int8_t& steer, int8_t& throttle, float& turn, int32_t& newMode, int32_t& low, int32_t& high);
+  // MCX.EXE 2.99.7.2601 @ 0x0066cca0 ?setNextMovePath@GroundVehicle@@QAEXAAD@Z (GroundVehicle::setNextMovePath)
+  void setNextMovePath(int8_t& throttle);
+  // MCX.EXE 2.99.7.2601 @ 0x0066ccf0 ?setControlSettings@GroundVehicle@@QAEXAAD0AAMAAJ2@Z (GroundVehicle::setControlSettings)
+  void setControlSettings(int8_t& steer, int8_t& throttle, float& turn, int32_t& low, int32_t& high);
+  // MCX.EXE 2.99.7.2601 @ 0x0066cdb0 ?updateTurret@GroundVehicle@@QAEXM@Z (GroundVehicle::updateTurret)
+  void updateTurret(float yawDelta);
 };

@@ -373,6 +373,7 @@ class MechWarrior {
   void resumePath();
   void rethinkPath(uint32_t strategy);
   float getMoveDistanceLeft();
+  double getMoveDistanceLeftExact();
   MovePath* getMovePath();
   void setMoveWayPath(_WayPath* way, int32_t patrol);
   void addMoveWayPoint(vector_3d wayPoint, int32_t patrol);

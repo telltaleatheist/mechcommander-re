@@ -1433,6 +1433,19 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
   profile, on the vehicle's side and with the vehicle's pilot, which stops thinking and is told to run to the
   point (0, 0, 0).
 
+## Ground vehicles' movement (MC1-119)
+
+- A vehicle turns on the spot before it drives: toward the next point of its path when it lies more than 45 degrees
+  off, away from it when it lies more than 135 degrees off and the vehicle is reversing, and toward its target when it
+  is outside the fire arc. Aimed at a target, it turns whichever way round the target lay when the turn began, so it
+  doesn't change its mind halfway.
+- It asks to drive the other way round (throttle -100, or -50 when the turn is cut short) when the next point is behind
+  it by more than its turret's yaw limit and nearer the opposite bearing; it asks once, until it has finished turning.
+- A vehicle escorting another in a group move holds its path while it is nearer its goal than the one it follows: with
+  its appearance in state 1 it sets a five-second wait, otherwise it pauses its path until the wait is up; when it is
+  not nearer it releases the wait.
+- A mine sweeper limits its throttle for a time after it sweeps, and a mine layer while it lays.
+
 ## Marines (MC1-91)
 
 - A destroyed building's marines need pilots: each takes one of the mission's pilots who isn't on your side and has no
