@@ -192,7 +192,7 @@ PROBE void probe_mw_call(MechWarrior* p, int32_t fn, const uint64_t* a, uint64_t
     case 14: p->pausePath(); break;
     case 15: p->resumePath(); break;
     case 16: p->rethinkPath(uint32_t(a[0])); break;
-    case 17: out[0] = bits(p->getMoveDistanceLeft()); break;
+    case 17: out[0] = bits(float(p->getMoveDistanceLeft())); break;
     case 18: out[0] = w(p->getMovePath()); break;
     case 19: p->setMoveWayPath(reinterpret_cast<_WayPath*>(a[0]), int32_t(a[1])); break;
     case 20: p->addMoveWayPoint(vec(0), int32_t(a[3])); break;

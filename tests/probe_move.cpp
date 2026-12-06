@@ -369,7 +369,7 @@ PROBE int32_t probe_mv_path(int32_t op, MovePath* p, void* q, const uint64_t* a,
       p->destroy();
       return 0;
     case 3:
-      out[0] = bits(p->getDistanceLeft(vec(a), i(3)));
+      out[0] = bits(float(p->getDistanceLeft(vec(a), i(3))));
       return 0;
     case 4:
       p->mark();

@@ -985,8 +985,8 @@ int32_t GroundVehicle::updateMovePath(int8_t& steer, int8_t& throttle, float& tu
   }
   if (other != nullptr) {
     other->getMovePath();
-    const float otherLeft = other->getMoveDistanceLeft();
-    const double ownLeft = p->getMoveDistanceLeftExact();
+    const float otherLeft = float(other->getMoveDistanceLeft());
+    const double ownLeft = p->getMoveDistanceLeft();
     if (x87Below(ownLeft, double(otherLeft))) {
       if (getSpeedState() == 2) {
         if (!(p->moveOrders.waitUntil > -1.0)) p->moveOrders.waitUntil = float(double(events.scenarioTime) + 5.0);

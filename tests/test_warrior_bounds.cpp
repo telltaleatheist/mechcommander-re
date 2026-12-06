@@ -306,12 +306,12 @@ TEST(warrior_distance_left_step_outside_the_route) {
   Pilot p;
   Unit u(p.w, 5, 2);
   p.walk(6);
-  const float plain = p.w->getMoveDistanceLeft();
+  const double plain = p.w->getMoveDistanceLeft();
   EXPECT(plain > 0.0f);
   p.w->moveOrders.routeKind = 2;
   p.w->moveOrders.route[0].costLeft = 1000;
   p.paths[0]->globalStep = 0;
-  EXPECT(p.w->getMoveDistanceLeft() == plain + 1000.0f);
+  EXPECT(p.w->getMoveDistanceLeft() == plain + 1000.0);
   for (int32_t bad : {0x50, 500, -1, -500}) {
     p.paths[0]->globalStep = bad;
     EXPECT(p.w->getMoveDistanceLeft() == plain);

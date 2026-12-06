@@ -929,31 +929,14 @@ void MechWarrior::rethinkPath(uint32_t /*strategy*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006a3660 ?getMoveDistanceLeft@MechWarrior@@QAEMXZ (MechWarrior::getMoveDistanceLeft)
-// The path's distance left, plus, on a long route, what the doors after its step cost.
-float MechWarrior::getMoveDistanceLeft() {
-  float distance = 0.0f;
+// The path's distance left, plus, on a long route, what the doors after its step cost. Returned as st0 holds it.
+double MechWarrior::getMoveDistanceLeft() {
+  double distance = 0.0;
   MovePath* p = moveOrders.movePath[0];
   if (p && p->numStepsWhenNotPaused > 0) {
     distance = p->getDistanceLeft(getVehicle()->getPosition(), -1);
     if (moveOrders.routeKind == 2) {
       // FIX (A): a step outside the route adds nothing (the original read past it).
-      const int32_t s = p->globalStep;
-      const int32_t cost = s >= 0 && s < MAX_GLOBAL_PATH_STEPS ? moveOrders.route[s].costLeft : 0;
-      distance = distance + float(cost);
-    }
-  }
-  return distance;
-}
-
-// What 0x006a3660 leaves in st0 (getMoveDistanceLeft before it is rounded to a float: the long route's cost added to
-// the path's distance as a double).
-double MechWarrior::getMoveDistanceLeftExact() {
-  double distance = 0.0;
-  MovePath* p = moveOrders.movePath[0];
-  if (p && p->numStepsWhenNotPaused > 0) {
-    distance = p->getDistanceLeftExact(getVehicle()->getPosition(), -1);
-    if (moveOrders.routeKind == 2) {
-      // FIX (A): as getMoveDistanceLeft's.
       const int32_t s = p->globalStep;
       distance = distance + double(s >= 0 && s < MAX_GLOBAL_PATH_STEPS ? moveOrders.route[s].costLeft : 0);
     }

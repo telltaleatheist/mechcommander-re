@@ -1343,18 +1343,8 @@ void MovePath::clear() {
 void MovePath::destroy() { numSteps = 0; }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bca90 ?getDistanceLeft@MovePath@@QAEMVvector_3d@@J@Z (MovePath::getDistanceLeft)
-float MovePath::getDistanceLeft(vector_3d position, int32_t step) {
-  if (step == -1) step = curStep;
-  const PathStep s = stepOf(this, step);
-  const double a = double(position.x) - double(s.destination.x);
-  const double b = double(position.y) - double(s.destination.y);
-  const float c = float(double(position.z) - double(s.destination.z));
-  const double len = std::sqrt((b * b + double(c) * c) + a * a);
-  return float(len * double(metersPerWorldUnit) + double(s.distanceToGoal));
-}
-
-// What 0x006bca90 leaves in st0 (getDistanceLeft before it is rounded to a float).
-double MovePath::getDistanceLeftExact(vector_3d position, int32_t step) {
+// Returned as st0 holds it.
+double MovePath::getDistanceLeft(vector_3d position, int32_t step) {
   if (step == -1) step = curStep;
   const PathStep s = stepOf(this, step);
   const double a = double(position.x) - double(s.destination.x);
