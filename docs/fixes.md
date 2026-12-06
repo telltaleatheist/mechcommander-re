@@ -520,3 +520,7 @@ place it is made, when the code it touches is ported.
 | FIX (bug) | `src/Object/tree.cpp` `Tree::handleWeaponHit` (`0x0069d770`) | Every shot counts 1 damage, whatever its own: the type's DmgLevel is never compared. It may be meant (a tree falls to anything). A guess at intent, for Owen. (`docs/fire.md`, MC1-78.) |
 | FIX (bug) | `src/Object/terrobj.cpp` `mapVertex` (`TerrainObject::update`, `Tree::update`) | `0x00698860`, `0x0069ce00`: the vertex's height is the cell's elevation plus the map's base read as unsigned, so a negative sum is over 4 billion levels. Nothing reads the field (+0xc4), so nothing changes. (`docs/fire.md`, MC1-78.) |
 | FIX (bug) | `src/Object/mover.cpp` `Mover::setTeam` (`0x00687430`) | A unit that changes sides puts its ECM and jammer on its new team's lists and leaves them on the old one's, so it goes on jamming for its old side while it lives (its old side's ECM check counts it if it's the first working one in range). The fix would take them off the old team's lists, but it would change play, so it stays a candidate. The memory half (what's left after it's destroyed) is fixed above (`docs/movers.md`, "Its side", MC1-87). |
+
+## The settings file (`src/fixes/settings.cpp`)
+
+The rebuild's settings file (mcg.cfg in the player's write folder): lines of `name = value`, `#` starting a comment. Read: bugfixes (0 or 1). A missing file changes nothing; false when it is there and can't be read whole (a bad line is skipped and reported on stderr).

@@ -1,4 +1,4 @@
-// The rebuild's settings file (fixes.h). Not original code.
+// docs/fixes.md, "The bug-fix switch" (fixes.h).
 #include <cctype>
 #include <cstdio>
 #include <fstream>
