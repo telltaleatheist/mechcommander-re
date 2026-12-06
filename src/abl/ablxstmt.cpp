@@ -11,8 +11,6 @@ int32_t ProfileLogFunctionTimeLimit = 5;  // 0x0078b1a8
 
 // MCX.EXE 2.99.7.2601 @ 0x006374c0 ?execStatement@@YAXXZ (execStatement)
 // One statement. An orders block runs to its end (0x27, or 0x28 / 0x29 by whether a library was being compiled
-// last: CurLibrary is the compiler's).
-// With the debugger, it's told before each statement (its breakpoints, its step mode).
 void execStatement() {
   if (codeToken == TKN_STATEMENT_MARKER) {
     execLineNumber = getCodeStatementMarker();
@@ -56,9 +54,6 @@ void execStatement() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00637650 ?execAssignmentStatement@@YAXPAU_SymTableNode@@@Z (execAssignmentStatement)
-// target = expression: an integer into a real converted, an array copied whole (its type's size), a char's one
-// byte, anything else the word.
-// With the debugger, the store is traced (a watched variable's).
 void execAssignmentStatement(AblAddr idPtr) {
   AblAddr targetType = execVariable(idPtr, USE_TARGET);
   AblAddr target = static_cast<AblAddr>(ablGet32(tos));
@@ -71,7 +66,7 @@ void execAssignmentStatement(AblAddr idPtr) {
   } else if (typ(targetType)->form == FRM_ARRAY) {
     uint32_t size = static_cast<uint32_t>(typ(targetType)->size);
     AblAddr src = static_cast<AblAddr>(ablGet32(tos));
-    for (uint32_t i = 0; i < size; i++) ablByte(target + i) = ablByte(src + i);  // (rep movs, forward)
+    for (uint32_t i = 0; i < size; i++) ablByte(target + i) = ablByte(src + i);
   } else if (targetBase == IntegerTypePtr || typ(targetType)->form == FRM_ENUM) {
     ablPut32(target, ablGet32(tos));
   } else if (targetBase == CharTypePtr) {
@@ -90,10 +85,6 @@ AblAddr execRoutineCall(AblAddr routineIdPtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00637770 ?execDeclaredRoutineCall@@YAPAU_Type@@PAU_SymTableNode@@@Z (execDeclaredRoutineCall)
-// A script's own function or procedure: its frame, its arguments, its code. One in a library other than the
-// caller's runs with that library as the current module (its static data, its "init" on its first call).
-// With a profile log open, a call over ProfileLogFunctionTimeLimit ms is written to it.
-// With the debugger, it follows the module both ways.
 AblAddr execDeclaredRoutineCall(AblAddr routineIdPtr) {
   AblAddr oldTos = tos;
   int32_t newLevel = sym(routineIdPtr)->level;
@@ -132,7 +123,6 @@ AblAddr execDeclaredRoutineCall(AblAddr routineIdPtr) {
     execute(routineIdPtr);
     int32_t time = static_cast<int32_t>(ablGameState.timeGetTime() - start);
     if (ProfileLogFunctionTimeLimit < time) {
-      // (the original's two 512-byte buffers; the indents and the name fit, to a call depth of about 480)
       char line[512];
       char entry[512];
       snprintf(line, sizeof(line), "[%08d] ", NumExecutions);
@@ -155,7 +145,6 @@ AblAddr execDeclaredRoutineCall(AblAddr routineIdPtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006379c0 ?setOpenArray@@YAXPAU_Type@@J@Z (setOpenArray)
-// Never called; preserved. An open array's type given a size: the innermost dimension's count from it.
 void setOpenArray(AblAddr typePtr, int32_t size) {
   int32_t oldSize = typ(typePtr)->size;
   typ(typePtr)->size = size;
@@ -173,8 +162,6 @@ void setOpenArray(AblAddr typePtr, int32_t size) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00637a00 ?execActualParams@@YAXPAU_SymTableNode@@@Z (execActualParams)
-// The arguments pushed: a value parameter's expression (an integer for a real converted; an array copied into a
-// fresh AblStackHeap block, freed by routineExit), a reference parameter's variable's address.
 void execActualParams(AblAddr routineIdPtr) {
   for (AblAddr formal = sym(routineIdPtr)->defn.routine.params; formal != 0; formal = sym(formal)->next) {
     AblAddr formalType = sym(formal)->typePtr;
@@ -204,8 +191,6 @@ void execActualParams(AblAddr routineIdPtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00637af0 ?execSwitchStatement@@YAXXZ (execSwitchStatement)
-// The value (an integer's or enumeration's word, else its byte) looked up in the case table (count, then value
-// and address pairs); none matching skips the switch.
 void execSwitchStatement() {
   getCodeToken();
   AblAddr caseTable = getCodeAddressMarker();
@@ -248,8 +233,6 @@ void execSwitchStatement() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00637bd0 ?execForStatement@@YAXXZ (execForStatement)
-// for v = a to (or downto) b: v set each pass (a char's byte); the bounds compared signed. A loop's
-// MaxLoopIterations-th pass is runtime error 1.
 void execForStatement() {
   getCodeToken();
   AblAddr loopEnd = getCodeAddressMarker();
@@ -291,7 +274,6 @@ void execForStatement() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00637d90 ?execIfStatement@@YAXXZ (execIfStatement)
-// The then part runs only when the condition is exactly 1 (a number other than 0 or 1 runs the else part).
 void execIfStatement() {
   getCodeToken();
   AblAddr elseAddress = getCodeAddressMarker();
@@ -328,7 +310,6 @@ void execIfStatement() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00637e80 ?execRepeatStatement@@YAXXZ (execRepeatStatement)
-// repeat ... until c: again while c is 0.
 void execRepeatStatement() {
   AblAddr body = codeSegmentPtr;
   int32_t passes = 0;
@@ -348,7 +329,6 @@ void execRepeatStatement() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00637f00 ?execWhileStatement@@YAXXZ (execWhileStatement)
-// while c do ...: again until c is 0.
 void execWhileStatement() {
   getCodeToken();
   AblAddr loopEnd = getCodeAddressMarker();

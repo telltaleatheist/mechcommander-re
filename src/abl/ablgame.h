@@ -25,11 +25,11 @@ struct AblGameHooks {
   // MoverGroup::statusCount (0x00667980) on that group: an array of counts at an ABL address, one more for each
   void (*groupStatusCount)(int32_t commander, int32_t group, AblAddr counts) = nullptr;
 
-  // A mover's group (its +0x188), its movers put in list (getMovers): how many, or -1 for a mover with no group.
+  // +0x188
   int32_t (*moverGroupMovers)(GameObject* mover, GameObject** list) = nullptr;
   // A pilot's status (its +0x34; 2 is gone).
   int32_t (*pilotStatus)(MechWarrior* pilot) = nullptr;
-  // mover's inventory (+0x114), sensor (+0x128) and current weapon (+0x141, 0xff none); a vehicle's elementals
+  // +0x114, +0x128, +0x141
   // (+0x8e8).
   void* (*classField)(GameObject* object, int32_t offset) = nullptr;
   // A pilot's field (MechWarrior), the same way: +0x18 its id, +0x2c its wounds (a float); MC1-67's: +0x64 its
@@ -128,7 +128,7 @@ constexpr int32_t kCreatedPartRosterSize = 100;
 extern CreatedPartRoster createdPartRoster[kCreatedPartRosterSize];
 extern int32_t currentCreatorPart;
 
-// A Mover's armor (its +0x10c, +0x110 how many as a signed byte): 8 bytes a location.
+// +0x10c, +0x110
 struct ArmorLocationStandIn {
   float curArmor = 0;     // +0x00
   uint8_t maxArmor = 0;   // +0x04

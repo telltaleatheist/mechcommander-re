@@ -155,7 +155,7 @@ class ScrollingTextWindow : public aObject {
 
 class aTextObject;
 
-// output pane above a 260-wide command line ("\"?\" for help"). Vtable 0x00784a80, 0x4c0 bytes (aTitleWindow's).
+// 0x00784a80
 class DebuggerWindow : public aTitleWindow {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x0075a850 ??_EDebuggerWindow@@UAEPAXI@Z (DebuggerWindow::`vector deleting destructor'):

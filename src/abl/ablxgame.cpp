@@ -63,19 +63,15 @@ AblAddr oneArgument() {
   getCodeToken();
   return execExpression();
 }
-// The next argument's value on the stack: "," expression.
 void nextArgument() {
   getCodeToken();
   execExpression();
 }
-// The address of the variable passed by reference next.
 AblAddr refArgument() {
   getCodeToken();
   baseType(execVariable(getCodeSymTableNodePtr(), USE_REFPARAM));
   return static_cast<AblAddr>(ablGet32(tos));
 }
-// A double stored as a float as the x87's fstp does it: rounded to nearest, infinity past the float range (a
-// C++ cast leaves that undefined).
 float storeFloat(double v) {
   if (v > FLT_MAX || v < -FLT_MAX) {
     float f = std::fabs(v) >= 0x1.ffffffp+127 ? INFINITY : FLT_MAX;
@@ -83,7 +79,6 @@ float storeFloat(double v) {
   }
   return static_cast<float>(v);
 }
-// A float copied through the x87 (fld then fstp): a signaling NaN comes out quiet.
 float x87Copy(float v) {
   uint32_t u;
   memcpy(&u, &v, 4);
@@ -96,7 +91,6 @@ bool isUnit(int32_t id) { return id >= 1 && id <= 0x1ff; }
 GameObject* asGameObject(BaseObject* object) { return static_cast<GameObject*>(object); }
 GameObject* findPart(int32_t partId) { return asGameObject(objectList->findObjectFromPart(partId)); }
 GameObject* currentObject() { return asGameObject(static_cast<BaseObject*>(CurObject)); }
-// A part id, or -1 for the object the script has selected.
 GameObject* objectOrCurrent(int32_t partId) { return partId == -1 ? currentObject() : findPart(partId); }
 
 int32_t groupMovers(int32_t commander, int32_t group) {
@@ -123,9 +117,6 @@ void activateMech(int32_t partId) {
   if (hooks.activateMech) hooks.activateMech(partId);
 }
 
-// A unit's movers (an id from 1 to 511) put in moverList: how many. 1 to 32 are the Inner Sphere commander's
-// groups, 165 to 196 the Clans', 329 to 360 the allies'; 500, 501 and 502 the Inner Sphere's, the Clans' and the
-// allies' teams. Written out in each built-in in the original, in this order.
 int32_t unitMovers(int32_t id) {
   if (id < 0x21) return groupMovers(0, id - 1);
   if (id >= 0x149 && id < 0x169) return groupMovers(2, id - 0x149);
@@ -136,7 +127,6 @@ int32_t unitMovers(int32_t id) {
   return 0;
 }
 
-// The flat distance from (x, y) to a position, in world units (the z difference is taken as 0).
 double flatDistance(float x, float y, const vector_3d& p) {
   float dx = x87Result(storeFloat(double(x) - double(p.x)), x, p.x);
   float dy = x87Result(storeFloat(double(y) - double(p.y)), y, p.y);
@@ -145,7 +135,6 @@ double flatDistance(float x, float y, const vector_3d& p) {
 }
 
 // Each mover's part id into an array of integers. FIX (A): only what lands in ABL's memory; the original writes
-// as many as the unit has, past the array. docs/fixes.md.
 void putPartIds(AblAddr array, int32_t count) {
   for (int32_t i = 0; i < count; i++) {
     AblAddr slot = array + static_cast<AblAddr>(i) * 4;
@@ -153,14 +142,12 @@ void putPartIds(AblAddr array, int32_t count) {
   }
 }
 
-// Takes an object out of the mission: the first of objectList's lists that has it removes and deletes it.
 void removeObject(BaseObject* object) {
   for (ObjectQueueNode* list = objectList->head; list != nullptr; list = list->next)
     if (list->remove(object)) break;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f8a0 ?execHbGetId@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetId)
-// The selected object's part id; 0 with none.
 AblAddr execHbGetId(AblAddr /*routineIdPtr*/) {
   pushInteger(0);
   if (CurObject) ablPut32(tos, currentObject()->partId);
@@ -169,8 +156,6 @@ AblAddr execHbGetId(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062fc10 ?execHbSelectObject@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSelectObject)
-// Selects an object by part id: the one selected before's id (0 for none), or -1 when there is no such object
-// (the selection then stays).
 AblAddr execHbSelectObject(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t partId = ablGet32(tos);
@@ -186,8 +171,6 @@ AblAddr execHbSelectObject(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062fe10 ?execHbGetEnemyCount@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetEnemyCount)
-// The enemies a team has in contact (500 to 502), or a unit's team: a mover's own; a building's or turret's
-// (classes 7, 16 and 27) by its side. -1 for anything else, a commander's group included.
 AblAddr execHbGetEnemyCount(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -216,8 +199,6 @@ AblAddr execHbGetEnemyCount(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630290 ?execHbSetPotentialContact@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetPotentialContact)
-// setpotentialcontact(unit, level): each of a unit's movers, or one object, made a potential contact. Gives back
-// the level.
 AblAddr execHbSetPotentialContact(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -235,7 +216,6 @@ AblAddr execHbSetPotentialContact(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630c30 ?execHbGetObjectPosition@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetObjectPosition)
-// getobjectposition(object, position): an object's position into the variable; a unit's is (0, 0, 0). Gives 0.
 AblAddr execHbGetObjectPosition(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -258,8 +238,6 @@ AblAddr execHbGetObjectPosition(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630e40 ?execHbGetUnitMates@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetUnitMates)
-// getunitmates(unit, ids): the part ids of a unit's movers, or of a mover's group, into the array; how many (0
-// for anything else). The unit's id stays on the stack under the result (docs/discoveries.md).
 AblAddr execHbGetUnitMates(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -284,7 +262,6 @@ AblAddr execHbGetUnitMates(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00631800 ?execHbObjectChangeSides@@YAXPAU_SymTableNode@@@Z (execHbObjectChangeSides)
-// objectchangesides(object, side): a procedure (0). Movers can't change sides: a unit's id stops the game.
 AblAddr execHbObjectChangeSides(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -304,8 +281,6 @@ AblAddr execHbObjectChangeSides(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00631890 ?execHbDistanceToObject@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbDistanceToObject)
-// distancetoobject(unit, object): meters, flat, from an object or the nearest of a unit's movers that exist and
-// are awake; -1 with no such object. A unit with none of them gives about 1.0e38 (docs/discoveries.md).
 AblAddr execHbDistanceToObject(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -317,7 +292,7 @@ AblAddr execHbDistanceToObject(AblAddr /*routineIdPtr*/) {
     vector_3d p = target->getPosition();
     float x = p.x, y = p.y;
     if (isUnit(id)) {
-      float nearest = bitsToFloat(0x7f7fc99e);  // 3.4e38 as a float: just under the 3.4e38 it is checked against
+      float nearest = bitsToFloat(0x7f7fc99e);
       int32_t count = unitMovers(id);
       for (int32_t i = 0; i < count; i++) {
         GameObject* mover = moverList[i];
@@ -335,7 +310,6 @@ AblAddr execHbDistanceToObject(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00631b20 ?execHbDistanceToPosition@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbDistanceToPosition)
-// distancetoposition(unit, position): as distancetoobject, from a position's x and y.
 AblAddr execHbDistanceToPosition(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -362,8 +336,6 @@ AblAddr execHbDistanceToPosition(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00631da0 ?execHbObjectSuicide@@YAXPAU_SymTableNode@@@Z (execHbObjectSuicide)
-// objectsuicide(object): a procedure (0). An object, or each of a unit's movers, taken out of the mission and
-// deleted.
 AblAddr execHbObjectSuicide(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -379,8 +351,6 @@ AblAddr execHbObjectSuicide(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00631f20 ?execHbObjectCreate@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbObjectCreate)
-// objectcreate(part): a part the mission held back put into the world, once (the teams then look again). The
-// part's id, or 0 when it isn't one or is made already.
 AblAddr execHbObjectCreate(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t part = ablGet32(tos);
@@ -402,7 +372,6 @@ AblAddr execHbObjectCreate(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00631fb0 ?execHbObjectExists@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbObjectExists)
-// 1 for an object that is there or a unit with movers, else 0.
 AblAddr execHbObjectExists(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -417,9 +386,6 @@ AblAddr execHbObjectExists(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006320d0 ?execHbObjectStatus@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbObjectStatus)
-// An object's status (0 fine, 1 disabled, 2 destroyed), -1 with no object. A unit: 1 when it is out of the
-// fight (each mover disabled, destroyed, without a pilot or with its pilot gone), else 0; one with no movers is
-// out too.
 AblAddr execHbObjectStatus(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -447,8 +413,6 @@ AblAddr execHbObjectStatus(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00632250 ?execHbObjectStatusCount@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbObjectStatusCount)
-// objectstatuscount(unit, counts): one more in the array at each mover's status (an object's, for an object).
-// Gives back no type (0).
 AblAddr execHbObjectStatusCount(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -480,7 +444,6 @@ AblAddr execHbObjectStatusCount(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006323d0 ?execHbObjectVisible@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbObjectVisible)
-// objectvisible(unit, target): whether an object, or any mover of a unit's, can see the target. 0 with no target.
 AblAddr execHbObjectVisible(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -505,7 +468,6 @@ AblAddr execHbObjectVisible(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006324c0 ?execHbObjectSide@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbObjectSide)
-// An object's side; 0 with none or one without a type.
 AblAddr execHbObjectSide(AblAddr /*routineIdPtr*/) {
   oneArgument();
   GameObject* object = findPart(ablGet32(tos));
@@ -515,7 +477,6 @@ AblAddr execHbObjectSide(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00632530 ?execHbObjectCommander@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbObjectCommander)
-// An object's commander; -1 with none, or for a unit.
 AblAddr execHbObjectCommander(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -527,7 +488,6 @@ AblAddr execHbObjectCommander(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006325a0 ?execHbObjectClass@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbObjectClass)
-// An object's class; -1 with none.
 AblAddr execHbObjectClass(AblAddr /*routineIdPtr*/) {
   oneArgument();
   GameObject* object = findPart(ablGet32(tos));
@@ -537,11 +497,6 @@ AblAddr execHbObjectClass(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00632600 ?execHbInArea@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbInArea)
-// inarea(unit, position, radius, count): whether objects are within the radius of a position. An object: 1 when
-// it exists, is awake, and is neither disabled nor destroyed (a count of 0 always gives 1). A unit, count -1:
-// 1 when every mover not disabled that exists and is awake is inside, and there is a mover not disabled. Another
-// count: 1 once that many movers that are in the fight are inside (so 0 never). A distance that is NaN counts as
-// inside (docs/discoveries.md).
 AblAddr execHbInArea(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -599,7 +554,6 @@ AblAddr execHbInArea(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00632960 ?execHbSetTimer@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetTimer)
-// settimer(id, seconds): starts one of the mission's timers (7 to 14). Its id, or 0 for another.
 AblAddr execHbSetTimer(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int16_t id = static_cast<int16_t>(ablGet32(tos));
@@ -620,7 +574,6 @@ AblAddr execHbSetTimer(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00632a60 ?execHbEndTimer@@YAXPAU_SymTableNode@@@Z (execHbEndTimer)
-// endtimer(id): a procedure (0). Stops one of the mission's timers (7 to 14).
 AblAddr execHbEndTimer(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int16_t id = static_cast<int16_t>(ablGet32(tos));
@@ -636,7 +589,6 @@ AblAddr execHbEndTimer(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00632aa0 ?execHbSetObjectiveTimer@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetObjectiveTimer)
-// setobjectivetimer(objective, seconds): the scenario's answer.
 AblAddr execHbSetObjectiveTimer(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t objective = ablGet32(tos);
@@ -700,7 +652,6 @@ AblAddr execHbCheckObjectiveType(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00632c70 ?execHbPlayDigitalMusic@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbPlayDigitalMusic)
-// Each of these four plays only with a sound system, and gives 0.
 AblAddr execHbPlayDigitalMusic(AblAddr /*routineIdPtr*/) {
   oneArgument();
   if (soundSystem) {
@@ -716,7 +667,6 @@ AblAddr execHbPlayDigitalMusic(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00632cb0 ?execHbStopMusic@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbStopMusic)
-// The 0 goes over whatever is on top of the stack: nothing is pushed for it (docs/discoveries.md).
 AblAddr execHbStopMusic(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   if (soundSystem) {
@@ -761,7 +711,6 @@ AblAddr execHbPlayVideo(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00632e80 ?execHbPlayBetty@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbPlayBetty)
-// Betty's sample: what the sound system answers.
 AblAddr execHbPlayBetty(AblAddr /*routineIdPtr*/) {
   oneArgument();
   uint32_t sample = static_cast<uint32_t>(ablGet32(tos));
@@ -772,7 +721,6 @@ AblAddr execHbPlayBetty(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00633070 ?execHbObjInWithdraw@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbObjInWithdraw)
-// 1 unless an object, or a mover of a unit's, isn't withdrawing (an object without a type, or none, gives 1).
 AblAddr execHbObjInWithdraw(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -789,7 +737,6 @@ AblAddr execHbObjInWithdraw(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00633140 ?execHbObjTypeId@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbObjTypeId)
-// An object's type's number in the object file; -1 with none.
 AblAddr execHbObjTypeId(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -801,8 +748,6 @@ AblAddr execHbObjTypeId(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00632ec0 ?execHbSetObjActive@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetObjActive)
-// setobjactive(unit, active): wakes an object (active 1) or puts it to sleep (anything else); how many changed.
-// A unit's movers stop at the first already so: those after it are left (docs/discoveries.md).
 AblAddr execHbSetObjActive(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -831,7 +776,6 @@ AblAddr execHbSetObjActive(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00633710 ?execHbGetObjActive@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetObjActive)
-// 1 for an object that is awake; for a unit, how many of its movers are.
 AblAddr execHbGetObjActive(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -850,8 +794,6 @@ AblAddr execHbGetObjActive(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00635ce0 ?execHbRelPosObject@@YAXPAU_SymTableNode@@@Z (execHbRelPosObject)
-// relposobject(object, angle, distance, flags, result): a procedure (0). The point at an angle and distance from
-// an object, as the object works it out. The angle and distance are read as reals whatever their type.
 AblAddr execHbRelPosObject(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -878,8 +820,6 @@ AblAddr execHbRelPosObject(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006307b0 ?execHbGetFireRanges@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetFireRanges)
-// getfireranges(ranges): the short, medium and long weapon ranges and the scenario's fourth into the array. Gives
-// back no type (0) and pushes nothing.
 AblAddr execHbGetFireRanges(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   AblAddr ranges = refArgument();
@@ -893,7 +833,6 @@ AblAddr execHbGetFireRanges(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006340e0 ?execHbSetObjectivePos@@YAXPAU_SymTableNode@@@Z (execHbSetObjectivePos)
-// setobjectivepos(objective, x, y, z): a procedure (0). The coordinates are read as reals whatever their type.
 AblAddr execHbSetObjectivePos(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t objective = ablGet32(tos);
@@ -913,8 +852,6 @@ AblAddr execHbSetObjectivePos(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634700 ?execHbSetRevealed@@YAXPAU_SymTableNode@@@Z (execHbSetRevealed)
-// setrevealed(side, radius, position): a procedure (0). The map seen by a side around a point (x, y); then the
-// Inner Sphere's team (side 1) or the Clans' (any other), and the allies', look again.
 AblAddr execHbSetRevealed(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t side = ablGet32(tos);
@@ -948,8 +885,6 @@ void callStrike(int32_t type, vector_3d* position, GameObject* target, int32_t a
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634f90 ?execHbCallStrike@@YAXPAU_SymTableNode@@@Z (execHbCallStrike)
-// callstrike(type, target, x, y, z, flag): a procedure (0). An artillery strike on an object, or on the ground at
-// (x, y) (z taken from the terrain). Stops a network game.
 AblAddr execHbCallStrike(AblAddr /*routineIdPtr*/) {
   if (hooks.networkGame && hooks.networkGame()) Fatal(0, " ABL: Calling ArtilleryStrike in Multiplayer game ", nullptr);
   oneArgument();
@@ -982,8 +917,6 @@ AblAddr execHbCallStrike(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006350c0 ?execHbCallStrikeEx@@YAXPAU_SymTableNode@@@Z (execHbCallStrikeEx)
-// callstrikeex(type, target, x, y, z, flag, time): a procedure (0). As callstrike, with a time (below 0 or NaN:
-// 0) and the flag passed for an object too.
 AblAddr execHbCallStrikeEx(AblAddr /*routineIdPtr*/) {
   if (hooks.networkGame && hooks.networkGame()) Fatal(0, " ABL: Calling ArtilleryStrike in Multiplayer game ", nullptr);
   oneArgument();
@@ -1020,7 +953,6 @@ AblAddr execHbCallStrikeEx(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006360c0 ?execHbIsTeamTargeting@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbIsTeamTargeting)
-// isteamtargeting(team, target, attacker): whether a team (500 to 502) is targeting; false for another id.
 AblAddr execHbIsTeamTargeting(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -1039,7 +971,6 @@ AblAddr execHbIsTeamTargeting(AblAddr /*routineIdPtr*/) {
   return BooleanTypePtr;
 }
 
-// A commander and a kind of strike (0 small, 1 large, 2 sensor, 3 camera drone) that exist.
 // FIX (A): a commander not made (or past the table): the original reads and writes through it.
 bool strikeKind(int32_t commander, int32_t kind) {
   return commander > -1 && commander < NumCommanders && kind > -1 && kind < 4 && commanderAt(commander) != nullptr;
@@ -1056,7 +987,6 @@ void setStrikes(int32_t commander, int32_t kind, int32_t count) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006365c0 ?execHbGetStrikes@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetStrikes)
-// getstrikes(commander, kind): the strikes a commander has left; 0 for one that doesn't exist.
 AblAddr execHbGetStrikes(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t commander = ablGet32(tos);
@@ -1070,7 +1000,6 @@ AblAddr execHbGetStrikes(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006366a0 ?execHbSetStrikes@@YAXPAU_SymTableNode@@@Z (execHbSetStrikes)
-// setstrikes(commander, kind, count): a procedure (0).
 AblAddr execHbSetStrikes(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t commander = ablGet32(tos);
@@ -1087,7 +1016,6 @@ AblAddr execHbSetStrikes(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00636780 ?execHbAddStrikes@@YAXPAU_SymTableNode@@@Z (execHbAddStrikes)
-// addstrikes(commander, kind, count): a procedure (0).
 AblAddr execHbAddStrikes(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t commander = ablGet32(tos);
@@ -1108,16 +1036,12 @@ AblAddr execHbAddStrikes(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006368d0 ?execHbGetHomeTeam@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetHomeTeam)
-// The player's team as a unit id (500 to 502).
 AblAddr execHbGetHomeTeam(AblAddr /*routineIdPtr*/) {
   pushInteger(static_cast<int32_t>(static_cast<uint32_t>(homeTeam->id) + 0x1f4u));
   getCodeToken();
   return IntegerTypePtr;
 }
-// ---- MC1-66: what the scripts ask and set of a unit (docs/abl.md, "The game's built-ins").
 
-// A field by its offset in the original's object: a building's or tree building's own (bldng.h), else a class's
-// still to come (hooks.classField).
 template <class T>
 T& classField(GameObject* object, int32_t offset) {
   // FIX (A): those classes' layouts aren't ours yet; with no hook, a cleared field of our own. docs/fixes.md.
@@ -1151,9 +1075,7 @@ bool networkClient() {
 }
 bool networkGame() { return hooks.networkGame && hooks.networkGame(); }
 
-// The damage that destroys a building or terrain object, from its type (getObjectType, called again): classes
-// 0x10, 0x16, 0x1b and 0x1e their type's +0x30; a MiscTerrainObject (0x18) by its kind (+0x4c: 5 a bridge, 6 a
-// forest, 7 to 9 the walls). False for the other classes and kinds.
+// +0x30, +0x4c
 bool damageLevel(GameObject* object, int32_t& level) {
   switch (object->objectClass) {
   case 0x10:
@@ -1181,15 +1103,12 @@ bool damageLevel(GameObject* object, int32_t& level) {
     return false;
   }
 }
-// What the damage built-ins take: an object with a type that is a building, a terrain object or a
-// MiscTerrainObject.
 bool damageable(GameObject* object) {
   if (object == nullptr || object->getObjectType() == nullptr) return false;
   return object->isBuilding() || object->objectClass == 0x16 || object->objectClass == 0x18;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00633360 ?execHbGetBRValue@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetBRValue)
-// getcurrentbrvalue(object): its battle rating (getCurCV); -1 with no object.
 AblAddr execHbGetBRValue(AblAddr /*routineIdPtr*/) {
   oneArgument();
   GameObject* object = objectOrCurrent(ablGet32(tos));
@@ -1199,7 +1118,6 @@ AblAddr execHbGetBRValue(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006333d0 ?execHbSetBRValue@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetBRValue)
-// Sets an object's battle rating. Never called; preserved (no key reaches it: setcurrentbrvalue's has none).
 AblAddr execHbSetBRValue(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -1213,7 +1131,6 @@ AblAddr execHbSetBRValue(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00633440 ?execHbGetArmor@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetArmor)
-// getarmorpts(part): a mover's armor left, every location's added (truncated at each step); 0 for the rest.
 AblAddr execHbGetArmor(AblAddr /*routineIdPtr*/) {
   oneArgument();
   GameObject* object = findPart(ablGet32(tos));
@@ -1229,7 +1146,6 @@ AblAddr execHbGetArmor(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006334e0 ?execHbGetMaxArmor@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetMaxArmor)
-// A mover's full armor. Never called; preserved (getmaxarmor's key has nothing in the dispatcher).
 AblAddr execHbGetMaxArmor(AblAddr /*routineIdPtr*/) {
   oneArgument();
   GameObject* object = findPart(ablGet32(tos));
@@ -1245,7 +1161,6 @@ AblAddr execHbGetMaxArmor(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00633570 ?execHbGetPilotId@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetPilotId)
-// getpilotid(part): a mover's pilot's id; -1 for the rest.
 AblAddr execHbGetPilotId(AblAddr /*routineIdPtr*/) {
   oneArgument();
   GameObject* object = findPart(ablGet32(tos));
@@ -1258,7 +1173,6 @@ AblAddr execHbGetPilotId(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006335f0 ?execHbGetPilotWounds@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetPilotWounds)
-// getpilotwounds(part), and setpilotwounds (the compiler gives it this key): a mover's pilot's wounds; 0.
 AblAddr execHbGetPilotWounds(AblAddr /*routineIdPtr*/) {
   oneArgument();
   GameObject* object = findPart(ablGet32(tos));
@@ -1271,7 +1185,6 @@ AblAddr execHbGetPilotWounds(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00633670 ?execHbSetPilotWounds@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetPilotWounds)
-// Sets a mover's pilot's wounds (at most 6). Never called; preserved (setpilotwounds compiles to getpilotwounds).
 AblAddr execHbSetPilotWounds(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t part = ablGet32(tos);
@@ -1287,8 +1200,6 @@ AblAddr execHbSetPilotWounds(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006337e0 ?execHbGetObjDamage@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetObjDamage)
-// getobjectdamage(part): a building's or terrain object's damage, a percentage of what destroys it (rounded down);
-// with no level for its class, the damage times 100. 0 for the rest.
 AblAddr execHbGetObjDamage(AblAddr /*routineIdPtr*/) {
   oneArgument();
   GameObject* object = findPart(ablGet32(tos));
@@ -1305,7 +1216,6 @@ AblAddr execHbGetObjDamage(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00633950 ?execHbGetObjDmgPts@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetObjDmgPts)
-// getobjectmaxdmg(part) (getobjectdmgpts's key reaches nothing): a building's or terrain object's damage points.
 AblAddr execHbGetObjDmgPts(AblAddr /*routineIdPtr*/) {
   oneArgument();
   GameObject* object = findPart(ablGet32(tos));
@@ -1315,7 +1225,6 @@ AblAddr execHbGetObjDmgPts(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006339e0 ?execHbGetMaxDmg@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetMaxDmg)
-// The damage that destroys a building or terrain object. Never called; preserved (no key).
 AblAddr execHbGetMaxDmg(AblAddr /*routineIdPtr*/) {
   oneArgument();
   GameObject* object = findPart(ablGet32(tos));
@@ -1327,8 +1236,6 @@ AblAddr execHbGetMaxDmg(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00633b70 ?execHbSetObjDamage@@YAXPAU_SymTableNode@@@Z (execHbSetObjDamage)
-// setobjectdamage(part, percent): a building or terrain object hit until its damage is that much of what destroys
-// it (at most 100); never repaired. On a network game's client, nothing (the server's hit comes to it).
 AblAddr execHbSetObjDamage(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t part = ablGet32(tos);
@@ -1358,9 +1265,6 @@ AblAddr execHbSetObjDamage(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00633d20 ?execHbDamageObject@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbDamageObject)
-// damageobject(target, attacker, weapon, damage, location, (unused), angle): a shot at an object, or at each of a
-// unit's movers: how many were hit (1 for an object), -1 with no attacker, -2 with no target. On a network game's
-// client, nothing is hit but the count is the same.
 AblAddr execHbDamageObject(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t target = ablGet32(tos);
@@ -1403,9 +1307,7 @@ AblAddr execHbDamageObject(AblAddr /*routineIdPtr*/) {
   return IntegerTypePtr;
 }
 
-// An object for the setters below: none for a unit's id, the selected object for -1.
 GameObject* notUnit(int32_t id) { return isUnit(id) ? nullptr : objectOrCurrent(id); }
-// id, then a word: both taken off the stack.
 int32_t twoArguments(int32_t& word) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -1417,7 +1319,6 @@ int32_t twoArguments(int32_t& word) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634180 ?execHbSetTonnage@@YAXPAU_SymTableNode@@@Z (execHbSetTonnage)
-// settonnage(object, tons): not for a unit.
 AblAddr execHbSetTonnage(AblAddr /*routineIdPtr*/) {
   int32_t tons = 0;
   if (GameObject* object = notUnit(twoArguments(tons))) object->setTonnage(bitsToFloat(tons));
@@ -1426,8 +1327,6 @@ AblAddr execHbSetTonnage(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634200 ?execHbSetSensorRange@@YAXPAU_SymTableNode@@@Z (execHbSetSensorRange)
-// setsensorrange(object, range): a mech's, vehicle's or elemental's sensors (not a plain mover's), artillery's,
-// or a building's (its stack slot -1 when it has none).
 AblAddr execHbSetSensorRange(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -1458,7 +1357,6 @@ AblAddr execHbSetSensorRange(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634320 ?execHbSetExplDmg@@YAXPAU_SymTableNode@@@Z (execHbSetExplDmg)
-// setexplosiondamage(object, damage): not for a unit.
 AblAddr execHbSetExplDmg(AblAddr /*routineIdPtr*/) {
   int32_t value = 0;
   if (GameObject* object = notUnit(twoArguments(value))) object->setExplDmg(bitsToFloat(value));
@@ -1467,7 +1365,6 @@ AblAddr execHbSetExplDmg(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006343a0 ?execHbSetExplRad@@YAXPAU_SymTableNode@@@Z (execHbSetExplRad)
-// setexplosionradius(object, radius): not for a unit.
 AblAddr execHbSetExplRad(AblAddr /*routineIdPtr*/) {
   int32_t value = 0;
   if (GameObject* object = notUnit(twoArguments(value))) object->setExplRad(bitsToFloat(value));
@@ -1476,8 +1373,6 @@ AblAddr execHbSetExplRad(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634420 ?execHbSetSalvage@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetSalvage)
-// setsalvage(object, a, b): an item (the two numbers' low bytes) put at the end of an object's salvage; true once
-// made (not for a unit).
 AblAddr execHbSetSalvage(AblAddr /*routineIdPtr*/) {
   int32_t first = 0;
   GameObject* object = notUnit(twoArguments(first));
@@ -1504,8 +1399,6 @@ AblAddr execHbSetSalvage(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634530 ?execHbSetSalvageStatus@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetSalvageStatus)
-// setsalvagestatus(object, on): a mover's or building's salvage shown on the tactical map (on 1) or taken off;
-// what the map answers, 0 for the rest.
 AblAddr execHbSetSalvageStatus(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -1526,8 +1419,6 @@ AblAddr execHbSetSalvageStatus(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634600 ?execHbSetAnimation@@YAXPAU_SymTableNode@@@Z (execHbSetAnimation)
-// setanimation(object, state, sub): a building's animation state (-1, none, past its type's states); a tree
-// building's appearance's state and sub-state (setTypeId).
 AblAddr execHbSetAnimation(AblAddr /*routineIdPtr*/) {
   int32_t state = 0;
   int32_t id = twoArguments(state);
@@ -1549,15 +1440,10 @@ AblAddr execHbSetAnimation(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006347e0 ?execHbGetSalvage@@YAXPAU_SymTableNode@@@Z (execHbGetSalvage)
-// getsalvage(part, count, firsts, seconds): count entries of both arrays made -1, then an object's salvage items'
-// two numbers put in (as many as it has, up to count).
 AblAddr execHbGetSalvage(AblAddr routineIdPtr) {
   int32_t count = 0;
   int32_t part = twoArguments(count);
   // FIX (A): called by its own name (key 0xa6), the code holds the token its compiler skipped before the first array
-  // (docs/abl.md), so the original reads that array's symbol pointer one byte off and crashes reading through it.
-  // Read as it does, then the script stops with ABL's runtime error "Invalid function argument"; passed over, the
-  // arrays are read where the compiler put them (from the byte after the skipped token). docs/fixes.md.
   if (sym(routineIdPtr)->defn.routine.key == 0xa6) {
     getCodeToken();
     getCodeSymTableNodePtr();
@@ -1589,7 +1475,6 @@ AblAddr execHbGetSalvage(AblAddr routineIdPtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634980 ?execHbSetCaptured@@YAXPAU_SymTableNode@@@Z (execHbSetCaptured)
-// setcaptured(part).
 AblAddr execHbSetCaptured(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t part = ablGet32(tos);
@@ -1600,13 +1485,11 @@ AblAddr execHbSetCaptured(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006349c0 ?execHbCaptureObject@@YAXPAU_SymTableNode@@@Z (execHbCaptureObject)
-// captureobject(part, how): the selected mover's pilot ordered to capture it.
 AblAddr execHbCaptureObject(AblAddr /*routineIdPtr*/) {
   int32_t how = 0;
   int32_t part = twoArguments(how);
   GameObject* current = currentObject();
   // FIX (A): with no mover selected the original went on with an unset word for the target (and the selection's
-  // pilot, none or not a mover's); nothing here. docs/fixes.md.
   if (current && isMover(current)) {
     if (GameObject* target = findPart(part)) {
       // FIX (A): no pilot, nothing (the original calls through 0).
@@ -1617,8 +1500,6 @@ AblAddr execHbCaptureObject(AblAddr /*routineIdPtr*/) {
   return 0;
 }
 
-// The flag that says an object can be captured: a vehicle's, a building's, a tree building's or a turret's;
-// nullptr for the other classes.
 int32_t* captureableFlag(GameObject* object) {
   switch (object->objectClass) {
   case 3:
@@ -1634,7 +1515,6 @@ int32_t* captureableFlag(GameObject* object) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634a60 ?execHbSetCaptureable@@YAXPAU_SymTableNode@@@Z (execHbSetCaptureable)
-// setcaptureable(part, on): whether it can be captured (on 1). In a network game it is first let go.
 AblAddr execHbSetCaptureable(AblAddr /*routineIdPtr*/) {
   int32_t on = 0;
   int32_t part = twoArguments(on);
@@ -1648,7 +1528,6 @@ AblAddr execHbSetCaptureable(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634b40 ?execHbIsCaptured@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbIsCaptured)
-// iscaptured(id): how many of a unit's movers are captured, or 1 for a captured object (0).
 AblAddr execHbIsCaptured(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -1666,7 +1545,6 @@ AblAddr execHbIsCaptured(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634c90 ?execHbIsCapturable@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbIsCapturable)
-// iscapturable(part): whether it can be captured now (isCaptureable).
 AblAddr execHbIsCapturable(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t yes = 0;
@@ -1677,7 +1555,6 @@ AblAddr execHbIsCapturable(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634ce0 ?execHbWasEverCapturable@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbWasEverCapturable)
-// wasevercapturable(part): its flag (setcaptureable's), whatever it is now.
 AblAddr execHbWasEverCapturable(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t yes = 0;
@@ -1689,8 +1566,6 @@ AblAddr execHbWasEverCapturable(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634d80 ?execHbSetBuildingName@@YAXPAU_SymTableNode@@@Z (execHbSetBuildingName)
-// setbuildingname(part, text id): a building's, tree building's or turret's name, from the string table, a copy
-// of its own in systemHeap (the old one let go).
 AblAddr execHbSetBuildingName(AblAddr /*routineIdPtr*/) {
   int32_t textId = 0;
   int32_t part = twoArguments(textId);
@@ -1712,9 +1587,6 @@ AblAddr execHbSetBuildingName(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006352e0 ?execHbAddPrisoner@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbAddPrisoner)
-// addprisoner(building, pilot id): the mission's pilot of that id put in every empty cell of a building or tree
-// building: 0, or -1 (no such building or pilot, or a class with no cells). With no pilots at all the "pilot" put
-// in is -1 (docs/discoveries.md).
 AblAddr execHbAddPrisoner(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t part = ablGet32(tos);
@@ -1726,7 +1598,6 @@ AblAddr execHbAddPrisoner(AblAddr /*routineIdPtr*/) {
   int32_t count = 0;
   MechWarrior** warriors = nullptr;
   if (object && object->isBuilding() && scenarioHooks.warriors && (warriors = scenarioHooks.warriors(&count))) {
-    // The original's pilot is its result's word, -1, when the mission has none: the loop never ran.
     MechWarrior* pilot = reinterpret_cast<MechWarrior*>(static_cast<intptr_t>(-1));
     bool found = count < 1;
     for (int32_t i = 1; !found && i <= count; i++) {
@@ -1748,8 +1619,6 @@ AblAddr execHbAddPrisoner(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006353f0 ?execHbSetTrainSpeed@@YAXPAU_SymTableNode@@@Z (execHbSetTrainSpeed)
-// settrainspeed(car, speed): its train's speed, held to its top speed either way (past it backward, or NaN, the
-// top speed backward).
 AblAddr execHbSetTrainSpeed(AblAddr /*routineIdPtr*/) {
   int32_t bits = 0;
   GameObject* object = findPart(twoArguments(bits));
@@ -1816,7 +1685,6 @@ AblAddr execHbIsGateOpen(AblAddr /*routineIdPtr*/) {
   return IntegerTypePtr;
 }
 
-// The pilot's share of a mover's status, by its wounds: the 7 of the original's table, then (8 to 11 wounds,
 // past it) the words its frame holds after the table, as it reads them. FIX (A): past those, 0. docs/abl.md.
 double woundsFactor(GameObject* mover, const float* afterTable) {
   static const float table[7] = {1.0f, 0.95f, 0.85f, 0.75f, 0.5f, 0.3f, 0.0f};
@@ -1826,7 +1694,6 @@ double woundsFactor(GameObject* mover, const float* afterTable) {
   return 0.0;
 }
 
-// An armor location's share: 0.4 to 1 as it goes from none to full.
 double armorShare(const ArmorLocationStandIn& a) { return double(a.curArmor) / double(a.maxArmor) * 0.6 + 0.4; }
 
 // A building's, tree building's, turret's or gate's type's +0x30 (what destroys it).
@@ -1845,9 +1712,6 @@ int32_t level30(GameObject* object) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00635600 ?execHbGetUnitStatus@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetUnitStatus)
-// getunitstatus(part): how whole an object is, a percentage: a mech's or vehicle's from its armor, speed and
-// pilot (0 once disabled or destroyed); a building's, a terrain piece's, a turret's or a gate's from its damage;
-// a train car's is its damage instead (docs/discoveries.md). 0 with no object.
 AblAddr execHbGetUnitStatus(AblAddr /*routineIdPtr*/) {
   oneArgument();
   GameObject* object = findPart(ablGet32(tos));
@@ -1857,7 +1721,6 @@ AblAddr execHbGetUnitStatus(AblAddr /*routineIdPtr*/) {
     return RealTypePtr;
   }
   double status = 0.0;
-  // A damage over a level, the damage taken first: min(ftol(damage), level) / level.
   auto damageShare = [&](auto level) {
     int32_t damage = crt_ftol(object->getDamage());
     int32_t full = level();
@@ -1921,7 +1784,7 @@ AblAddr execHbGetUnitStatus(AblAddr /*routineIdPtr*/) {
                  return level;
                });
     } else {
-      status = 1.0 - std::nan("");  // the original's 0 / 0
+      status = 1.0 - std::nan("");
     }
     break;
   }
@@ -1937,13 +1800,11 @@ AblAddr execHbGetUnitStatus(AblAddr /*routineIdPtr*/) {
     status = 0.0;
     break;
   }
-  // A NaN made here is the x87's (its real indefinite).
   ablPutReal(tos, x87Result(storeFloat(status * 100.0), 0.0f, 0.0f));
   getCodeToken();
   return RealTypePtr;
 }
 
-// The state of the body location behind armor location j of n body locations (the rear armor, past them, reads
 // location j - n + 1's). FIX (A): past the body, not destroyed. docs/fixes.md.
 int32_t armorState(BodyLocationStandIn* body, int32_t bodyCount, int32_t j) {
   int32_t k = j < bodyCount ? j : j - bodyCount + 1;
@@ -1951,8 +1812,6 @@ int32_t armorState(BodyLocationStandIn* body, int32_t bodyCount, int32_t j) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00635dd0 ?execHbRepair@@YAXPAU_SymTableNode@@@Z (execHbRepair)
-// repair(part, points): a mech's body, then its armor, mended in order with the points until they run out (a
-// destroyed location's left as it is).
 AblAddr execHbRepair(AblAddr /*routineIdPtr*/) {
   int32_t bits = 0;
   GameObject* object = findPart(twoArguments(bits));
@@ -1995,8 +1854,6 @@ AblAddr execHbRepair(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00635f80 ?execHbGetRepairState@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetRepairState)
-// getrepairstate(part): how whole a mover's body and armor are, a percentage (destroyed locations left out). With
-// no mover (or nothing to count) 0 over 0: -2147483648 (docs/discoveries.md).
 AblAddr execHbGetRepairState(AblAddr /*routineIdPtr*/) {
   int32_t part = onePart();
   GameObject* object = findPart(part);
@@ -2019,9 +1876,6 @@ AblAddr execHbGetRepairState(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00636170 ?execHbGetFixed@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetFixed)
-// getfixed(mover, repair bay, how): the mover's pilot ordered to the bay: 0 given (-1 refused), or why not: 1 the
-// bay has no refit points, 2 the wrong bay (a mech's or a vehicle's), 3 already there, 4 the bay is busy, 5 the
-// mover is already being refit, 6 it needs none, 7 not a mech or vehicle, 8 not a repair bay, 9 not its side's.
 AblAddr execHbGetFixed(AblAddr /*routineIdPtr*/) {
   int32_t moverPart = onePart();
   nextArgument();
@@ -2062,18 +1916,15 @@ AblAddr execHbGetFixed(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   return IntegerTypePtr;
 }
-// ---- MC1-67: the pilots' built-ins (docs/abl.md, "The game's built-ins").
 
 MechWarrior* currentWarrior() { return static_cast<MechWarrior*>(CurWarrior); }
 MoverGroup* currentGroup() { return static_cast<MoverGroup*>(CurGroup); }
 GameObject* currentContact() { return static_cast<GameObject*>(CurContact); }
 // The selected object, a mover. FIX (A): the original reads its class without a test; with none selected, as an
-// object that isn't one. docs/fixes.md.
 bool currentIsMover() { return CurObject != nullptr && isMover(currentObject()); }
 // MechWarrior::getLastTarget (0x006a3180). FIX (A) (docs/fixes.md).
 GameObject* lastTarget(MechWarrior* pilot) { return pilot ? pilot->getLastTarget() : nullptr; }
 int32_t partIdOf(GameObject* object) { return object->partId; }
-// A real from the x87 (a hook's answer, or a field loaded and stored): a signaling NaN comes out quiet.
 float fromX87(float v) { return x87Copy(v); }
 
 // The mission's pilot n (counted from 1, its +0x218), or nullptr past its count (its +0x214, compared unsigned).
@@ -2084,12 +1935,10 @@ MechWarrior* missionWarrior(int32_t n) {
   if (list == nullptr || n < 1 || static_cast<uint32_t>(n) > static_cast<uint32_t>(count)) return nullptr;
   return list[n];
 }
-// A pilot named as the radio built-ins take one: -1 the selected pilot, else the mission's pilot n.
 MechWarrior* namedWarrior(int32_t n) { return n == -1 ? currentWarrior() : missionWarrior(n); }
 
 // A memory cell of the selected pilot (its +0x2c0, four bytes each), nullptr when none. FIX (A): the original
 // takes any index, and no pilot, through the pilot's block; only cells inside the pilot's own 0x1e5c bytes here
-// (reads 0, writes nothing past them). docs/fixes.md.
 int32_t* memoryCell(int32_t index) {
   MechWarrior* pilot = currentWarrior();
   int64_t offset = 0x2c0 + int64_t(index) * 4;
@@ -2098,8 +1947,6 @@ int32_t* memoryCell(int32_t index) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f950 ?execHbGetTarget@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetTarget)
-// gettarget(object): its pilot's target's part id, 0 for none (and for a unit's id). In a unit's orders the
-// group's point pilot's, whatever the argument.
 AblAddr execHbGetTarget(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -2121,7 +1968,6 @@ AblAddr execHbGetTarget(AblAddr /*routineIdPtr*/) {
   return IntegerTypePtr;
 }
 
-// One mover's pilot given a target, its mover's best range worked out again for it.
 void setPilotTarget(GameObject* mover, GameObject* target) {
   MechWarrior* pilot = mover->getPilot();
   if (pilot == nullptr) return;
@@ -2132,8 +1978,6 @@ void setPilotTarget(GameObject* mover, GameObject* target) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062fa30 ?execHbSetTarget@@YAXPAU_SymTableNode@@@Z (execHbSetTarget)
-// settarget(who, target): the pilot of an object (any class), or of each of a unit's movers, given the target
-// (-1 the selected object; none when no such part).
 AblAddr execHbSetTarget(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t who = ablGet32(tos);
@@ -2153,8 +1997,6 @@ AblAddr execHbSetTarget(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062fc80 ?execHbSelectWarrior@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSelectWarrior)
-// selectwarrior(n): the mission's pilot n selected (none past their count); the one selected before's id, 0 for
-// none.
 AblAddr execHbSelectWarrior(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t n = ablGet32(tos);
@@ -2166,12 +2008,9 @@ AblAddr execHbSelectWarrior(AblAddr /*routineIdPtr*/) {
 }
 
 // The selected mover's team, nullptr when it has none. FIX (A): the original calls through the team without a
-// test; with none, as an object that isn't a mover. docs/fixes.md.
 Team* currentTeam() { return currentObject()->getTeam(); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062fd60 ?execHbGetContacts@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetContacts)
-// getcontacts(list, a, b): the selected mover's team's contacts into the list (Team::getContacts), how many; -1
-// when the selection isn't a mover.
 AblAddr execHbGetContacts(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   AblAddr list = refArgument();
@@ -2191,8 +2030,6 @@ AblAddr execHbGetContacts(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062ff40 ?execHbSelectContact@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSelectContact)
-// selectcontact(unused, object): the object selected as the contact when the selected mover's team has it as one
-// (getContactType): 0; 1 when not (the contact stays); -1 when the selection isn't a mover.
 AblAddr execHbSelectContact(AblAddr /*routineIdPtr*/) {
   oneArgument();
   pop();
@@ -2214,8 +2051,6 @@ AblAddr execHbSelectContact(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062fff0 ?execHbIsContact@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbIsContact)
-// iscontact(object, how, select): the object's id when the selected mover's team has it as a contact
-// (Team::isContact), selected as the contact when select isn't 0; 0 when not; -1 when the selection isn't a mover.
 AblAddr execHbIsContact(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -2242,7 +2077,6 @@ AblAddr execHbIsContact(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006300e0 ?execHbGetContactId@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetContactId)
-// The selected contact's part id, 0 for none.
 AblAddr execHbGetContactId(AblAddr /*routineIdPtr*/) {
   pushInteger(currentContact() ? partIdOf(currentContact()) : 0);
   getCodeToken();
@@ -2250,15 +2084,12 @@ AblAddr execHbGetContactId(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630110 ?execHbGetContactStatus@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetContactStatus)
-// getcontactstatus(tagged): the selected contact's contact type for the selected object's team, and whether
-// it's tagged into the variable; 0 with no contact.
 AblAddr execHbGetContactStatus(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   AblAddr tagged = refArgument();
   ablPut32(tos, 0);
   ablPut32(tagged, 0);
   // FIX (A): the original reads the selection's team's number through null with no selection or no team; as
-  // no contact here. docs/fixes.md.
   Team* team = currentContact() && CurObject ? currentTeam() : nullptr;
   if (team) {
     int32_t isTagged = 0;
@@ -2271,8 +2102,6 @@ AblAddr execHbGetContactStatus(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006301a0 ?execHbGetContactRelativePosition@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetContactRelativePosition)
-// getcontactrelativeposition(distance, facing): from the selected object to the selected contact: 0, or 1 with
-// either missing (distance -1, facing 0).
 AblAddr execHbGetContactRelativePosition(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   AblAddr distance = refArgument();
@@ -2293,9 +2122,6 @@ AblAddr execHbGetContactRelativePosition(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006303f0 ?execHbGetWeapons@@YAPAU_Type@@PAU_SymTableNode@@J@Z (execHbGetWeapons)
-// getweaponsready, getweaponslocked, getweaponsinrange (list, count), by the key: the selected mover's weapons
-// into the list, how many; -1 when not a mover (or, in range, with no target). The pilot's target is asked for
-// every time.
 AblAddr execHbGetWeapons(AblAddr /*routineIdPtr*/, int32_t key) {
   getCodeToken();
   AblAddr list = refArgument();
@@ -2318,13 +2144,11 @@ AblAddr execHbGetWeapons(AblAddr /*routineIdPtr*/, int32_t key) {
   getCodeToken();
   return IntegerTypePtr;
 }
-// The dispatcher's call: the routine's own key (execStandardRoutineCall's).
 AblAddr execHbGetWeaponsByKey(AblAddr routineIdPtr) {
   return execHbGetWeapons(routineIdPtr, sym(routineIdPtr)->defn.routine.key);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006304f0 ?execHbGetWeaponShots@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetWeaponShots)
-// getweaponshots(weapon): the selected mover's shots left for it; -1 when not a mover.
 AblAddr execHbGetWeaponShots(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t weapon = ablGet32(tos);
@@ -2339,9 +2163,7 @@ float fireRange(GameObject* mover, int32_t which) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630550 ?execHbGetWeaponRanges@@YAXPAU_SymTableNode@@@Z (execHbGetWeaponRanges)
-// getweaponranges(object, ranges): a mover's ranges into three reals: its current weapon's short range (-1 with
-// none, its +0x141), its fire range (worked out first when -1) and its other (getFireRange -1 and -2); 0, 0, 0 for
-// anything else.
+// +0x141
 AblAddr execHbGetWeaponRanges(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -2356,7 +2178,6 @@ AblAddr execHbGetWeaponRanges(AblAddr /*routineIdPtr*/) {
     } else {
       uint8_t master = classField<InventoryStandIn*>(mover, 0x114)[weapon].masterID;
       // FIX (A): a part past MasterComponentList is read past its block in the original; -1 here (none on the
-      // disc). docs/fixes.md.
       float range = -1.0f;
       if (MasterComponentList && master < NumMasterComponents)
         range = x87Copy(MasterComponentList[master].weapon.range[1]);
@@ -2364,7 +2185,6 @@ AblAddr execHbGetWeaponRanges(AblAddr /*routineIdPtr*/) {
     }
     float fire = fireRange(mover, -1);
     ablPutReal(ranges + 4, fire);
-    // The original's test (fcomp, then C3) takes a NaN as equal to -1 too.
     if (fire == -1.0f || std::isnan(fire)) {
       if (hooks.calcOptimalRange) hooks.calcOptimalRange(mover, nullptr);
       ablPutReal(ranges + 4, fireRange(mover, -1));
@@ -2380,8 +2200,7 @@ AblAddr execHbGetWeaponRanges(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630680 ?execHbSetMoveGoal@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetMoveGoal)
-// setmovegoal(how, position): the selected pilot's move goal (setMoveGoal, which may move the position: the
-// array gets it back), marked set (its +0xdc8). 0.
+// +0xdc8
 AblAddr execHbSetMoveGoal(AblAddr /*routineIdPtr*/) {
   oneArgument();
   uint32_t how = static_cast<uint32_t>(ablGet32(tos));
@@ -2406,7 +2225,6 @@ AblAddr execHbSetMoveGoal(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630730 ?execHbGetChallenger@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetChallenger)
-// getchallenger(mover): its challenger's part id, 0 for none (and for a unit's id).
 AblAddr execHbGetChallenger(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -2422,8 +2240,6 @@ AblAddr execHbGetChallenger(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630810 ?execHbGetAttackers@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetAttackers)
-// getattackers(list, seconds): who attacked the selected pilot in that time into the list, how many; 0 with no
-// pilot.
 AblAddr execHbGetAttackers(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   AblAddr list = refArgument();
@@ -2438,8 +2254,6 @@ AblAddr execHbGetAttackers(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630890 ?execHbGetAttackerInfo@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetAttackerInfo)
-// getattackerinfo(attacker): the seconds since it last attacked the selected pilot; a million when it never did
-// (or for a unit's id, or with no pilot).
 AblAddr execHbGetAttackerInfo(AblAddr /*routineIdPtr*/) {
   oneArgument();
   uint32_t id = static_cast<uint32_t>(ablGet32(tos));
@@ -2471,8 +2285,6 @@ AblAddr execHbGetTimeWithoutOrders(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630940 ?execHbSetChallenger@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetChallenger)
-// setchallenger(mover, challenger): the mover's challenger set (none when no such part): 0; -1 for a unit's id as
-// the challenger, -2 when the first isn't a mover.
 AblAddr execHbSetChallenger(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t moverId = ablGet32(tos);
@@ -2496,7 +2308,6 @@ AblAddr execHbSetChallenger(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630a20 ?execHbSetMemoryInteger@@YAXPAU_SymTableNode@@@Z (execHbSetMemoryInteger)
-// setintegermemory(cell, value): the selected pilot's memory cell.
 AblAddr execHbSetMemoryInteger(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t index = ablGet32(tos);
@@ -2510,7 +2321,6 @@ AblAddr execHbSetMemoryInteger(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630a70 ?execHbSetMemoryReal@@YAXPAU_SymTableNode@@@Z (execHbSetMemoryReal)
-// setrealmemory(cell, value): the same cells as reals.
 AblAddr execHbSetMemoryReal(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t index = ablGet32(tos);
@@ -2534,7 +2344,6 @@ AblAddr execHbHasMoveGoal(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630b20 ?execHbHasMovePath@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbHasMovePath)
-// Whether the selected pilot has a move path and no move goal set.
 AblAddr execHbHasMovePath(AblAddr /*routineIdPtr*/) {
   bool has = false;
   if (MechWarrior* pilot = currentWarrior()) {
@@ -2547,8 +2356,6 @@ AblAddr execHbHasMovePath(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630b80 ?execHbSortWeapons@@YAXPAU_SymTableNode@@@Z (execHbSortWeapons)
-// sortweapons(list, a, b): the selected mover's weapons in the list sorted (Mover::sortWeapons, with 50 words of
-// its own to work in).
 AblAddr execHbSortWeapons(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   AblAddr list = refArgument();
@@ -2568,8 +2375,6 @@ AblAddr execHbSortWeapons(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630d10 ?execHbGetVisualRange@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetVisualRange)
-// getvisualrange(mover): how far it sees; -1 for a unit's id. Anything not a mover leaves the argument there, as
-// the real's bits.
 AblAddr execHbGetVisualRange(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -2584,7 +2389,6 @@ AblAddr execHbGetVisualRange(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630d90 ?execHbGetMemoryInteger@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetMemoryInteger)
-// getintegermemory(cell): the selected pilot's memory cell.
 AblAddr execHbGetMemoryInteger(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t* cell = memoryCell(ablGet32(tos));
@@ -2594,7 +2398,6 @@ AblAddr execHbGetMemoryInteger(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630dc0 ?execHbGetMemoryReal@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetMemoryReal)
-// getrealmemory(cell): the cell as a real.
 AblAddr execHbGetMemoryReal(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t* cell = memoryCell(ablGet32(tos));
@@ -2604,7 +2407,6 @@ AblAddr execHbGetMemoryReal(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00630df0 ?execHbGetAlarmTriggers@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetAlarmTriggers)
-// getalarmtriggers(list): what set off the alarm the selected pilot's brain runs for, into the list; how many.
 AblAddr execHbGetAlarmTriggers(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   AblAddr list = refArgument();
@@ -2613,9 +2415,6 @@ AblAddr execHbGetAlarmTriggers(AblAddr /*routineIdPtr*/) {
   return IntegerTypePtr;
 }
 
-// gettacorder's and getlasttacorder's: a mover's pilot's order at that offset, its parameters into the two
-// variables (TacticalOrder::getParamData): what that gives; 0 for a unit's id or anything else. The object's id
-// stays on ABL's stack under the answer (the original never pops it): each call leaves a word there.
 AblAddr tacOrder(int32_t offset) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -2643,8 +2442,6 @@ AblAddr execHbGetTacOrder(AblAddr /*routineIdPtr*/) { return tacOrder(0x94c); }
 AblAddr execHbGetLastTacOrder(AblAddr /*routineIdPtr*/) { return tacOrder(0x814); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006311f0 ?execHbWait@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbWait)
-// orderwait(seconds, flag): the selected pilot ordered to wait, the seconds rounded to nearest (the original's
-// own: add 1.5 * 2^52, keep the double's low word). A unit's orders stop the game (not supported).
 AblAddr execHbWait(AblAddr /*routineIdPtr*/) {
   oneArgument();
   float seconds = bitsToFloat(ablGet32(tos));
@@ -2683,8 +2480,6 @@ AblAddr execHbSetAttackRadius(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006312d0 ?execHbMoveToPoint@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbMoveToPoint)
-// ordermoveto(position, flag): the selected pilot (or, in a unit's orders, the group) ordered there: what the
-// order gives.
 AblAddr execHbMoveToPoint(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   AblAddr position = refArgument();
@@ -2707,8 +2502,6 @@ AblAddr execHbMoveToPoint(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006313a0 ?execHbMoveToObject@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbMoveToObject)
-// ordermovetoobject(object, flag): ordered to the object (the unit's order takes 1 for the flag): what the order
-// gives; 1 for a unit's id or no such object.
 AblAddr execHbMoveToObject(AblAddr /*routineIdPtr*/) {
   oneArgument();
   uint32_t id = static_cast<uint32_t>(ablGet32(tos));
@@ -2729,7 +2522,6 @@ AblAddr execHbMoveToObject(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00631480 ?execHbMoveToContact@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbMoveToContact)
-// ordermovetocontact(flag): ordered to the selected contact: what the order gives; -1 with no contact.
 AblAddr execHbMoveToContact(AblAddr /*routineIdPtr*/) {
   oneArgument();
   uint32_t flag = ablGet32(tos) == 1 ? 1 : 0;
@@ -2746,7 +2538,6 @@ AblAddr execHbMoveToContact(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00631510 ?execHbOrderPowerDown@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbOrderPowerDown)
-// orderpowerdown: the selected pilot (or the unit's group) powered down, as TacOrderOrigin says; what that gives.
 AblAddr execHbOrderPowerDown(AblAddr /*routineIdPtr*/) {
   pushInteger(0);
   if (IsUnitOrder)
@@ -2758,7 +2549,6 @@ AblAddr execHbOrderPowerDown(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00631570 ?execHbOrderPowerUp@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbOrderPowerUp)
-// orderpowerup: the same, powered up.
 AblAddr execHbOrderPowerUp(AblAddr /*routineIdPtr*/) {
   pushInteger(0);
   if (IsUnitOrder)
@@ -2771,7 +2561,6 @@ AblAddr execHbOrderPowerUp(AblAddr /*routineIdPtr*/) {
 
 // MCX.EXE 2.99.7.2601 @ 0x006315d0 ?execHbOrderAttackObject@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbOrderAttackObject)
 // orderattackobject(object, a, b, c, flag): ordered to attack it (0: no target; the flag as 0x10): what the order
-// gives; 1 for a unit's id.
 AblAddr execHbOrderAttackObject(AblAddr /*routineIdPtr*/) {
   oneArgument();
   uint32_t id = static_cast<uint32_t>(ablGet32(tos));
@@ -2803,8 +2592,6 @@ AblAddr execHbOrderAttackObject(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00631700 ?execHbOrderAttackContact@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbOrderAttackContact)
-// orderattackcontact(a, b, c, flag): the selected pilot ordered to attack the selected contact (in a unit's orders
-// too): what the order gives; -2 with no contact.
 AblAddr execHbOrderAttackContact(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t a = ablGet32(tos);
@@ -2842,7 +2629,6 @@ AblAddr execHbSetRadio(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00632e00 ?execHbPlaySpeech@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbPlaySpeech)
-// playspeech(pilot, message): the pilot's radio message played (as setradio names pilots). 0.
 AblAddr execHbPlaySpeech(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t n = ablGet32(tos);
@@ -2858,8 +2644,6 @@ AblAddr execHbPlaySpeech(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00632fd0 ?execHbObjWithdraw@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbObjWithdraw)
-// orderwithdraw: the selected pilot (or the unit's group) ordered to withdraw (to 0, 0, 0): 0; -1 with no group,
-// -2 with no pilot. It pushes two words (the original's): each call leaves one on ABL's stack.
 AblAddr execHbObjWithdraw(AblAddr /*routineIdPtr*/) {
   pushInteger(0);
   pushInteger(0);
@@ -2881,8 +2665,6 @@ AblAddr execHbObjWithdraw(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00633230 ?execHbGetWeaponAmmo@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetWeaponAmmo)
-// getweaponammo(mover, weapon): its shots left for the weapon (the number through a real first: past 2^24 it
-// rounds); -1 when not a mover.
 AblAddr execHbGetWeaponAmmo(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -2899,7 +2681,6 @@ AblAddr execHbGetWeaponAmmo(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006332e0 ?execHbGetSensors@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetSensors)
-// getsensorsworking(mover): whether its sensors work (SensorSystem::enabled); -1 when not a mover or with none.
 AblAddr execHbGetSensors(AblAddr /*routineIdPtr*/) {
   oneArgument();
   GameObject* mover = findPart(ablGet32(tos));
@@ -2913,8 +2694,6 @@ AblAddr execHbGetSensors(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006348f0 ?execHbRefit@@YAXPAU_SymTableNode@@@Z (execHbRefit)
-// orderrefit(bay, how): the selected mover's pilot ordered to refit from a part of class 2 (a refit vehicle's
-// bay).
 AblAddr execHbRefit(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -2933,8 +2712,7 @@ AblAddr execHbRefit(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00635220 ?execHbLoadElementals@@YAXPAU_SymTableNode@@@Z (execHbLoadElementals)
-// orderloadelementals(carrier): the selected elemental (class 4) ordered into a carrier (a vehicle, class 3,
-// that carries them: its +0x8e8).
+// +0x8e8
 AblAddr execHbLoadElementals(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t id = ablGet32(tos);
@@ -2952,7 +2730,6 @@ AblAddr execHbLoadElementals(AblAddr /*routineIdPtr*/) {
 
 // MCX.EXE 2.99.7.2601 @ 0x00635290 ?execHbDeployElementals@@YAXPAU_SymTableNode@@@Z (execHbDeployElementals)
 // orderdeployelementals(arg): the selected carrier (a vehicle with elementals, its +0x8e8) ordered to let them
-// out.
 AblAddr execHbDeployElementals(AblAddr /*routineIdPtr*/) {
   oneArgument();
   uint32_t arg = static_cast<uint32_t>(ablGet32(tos));
@@ -2964,11 +2741,10 @@ AblAddr execHbDeployElementals(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   return 0;
 }
-}  // namespace
+}
 
 // Team::statusCount (0x00698180) on an array of counts at an ABL address (it adds one to a slot of the nine for each
 // mover). FIX (A): only the slots that are ABL's memory are read and written back (the original writes into them
-// wherever they are).
 void ablTeamStatusCount(Team* team, AblAddr counts) {
   int32_t values[9] = {};
   bool inMemory[9];
@@ -2982,7 +2758,6 @@ void ablTeamStatusCount(Team* team, AblAddr counts) {
 }
 // Team::getContacts (its vtable +0x24) into an array at an ABL address: how many. The team's lists hold no more than
 // 1006 entries (team.h), so the buffer holds what it can write. FIX (A): each id is written only where it is ABL's
-// memory (the original writes them all, past a short array).
 int32_t ablTeamContacts(Team* team, GameObject* looker, AblAddr list, int32_t flags, int32_t sortType) {
   int32_t ids[1024] = {};
   const int32_t n = team->getContacts(looker, ids, flags, sortType);
@@ -3030,7 +2805,6 @@ int32_t ablTacOrderParams(MechWarrior* pilot, int32_t offset, AblAddr reals, Abl
   return code;
 }
 
-// The built-ins by their keys (the dispatcher's, execStandardRoutineCall); null for those not ported yet.
 AblGameRoutine ablGameRoutines[0xc9] = {
     nullptr, nullptr, nullptr, nullptr,  // 0x00
     nullptr, nullptr, nullptr, nullptr,  // 0x04
@@ -3085,7 +2859,6 @@ AblGameRoutine ablGameRoutines[0xc9] = {
     execHbAddStrikes,  // 0xc8
 };
 
-// The built-ins the dispatcher has no key for: never called; preserved.
 const AblPreservedRoutine ablPreservedGameRoutines[kAblPreservedRoutines] = {
     {0x006333d0, execHbSetBRValue},
     {0x006334e0, execHbGetMaxArmor},

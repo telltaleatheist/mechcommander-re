@@ -27,7 +27,6 @@ float bitsToFloat(int32_t w) {
   memcpy(&f, &w, 4);
   return f;
 }
-// The one argument's value on the stack: "(" expression.
 AblAddr oneArgument() {
   getCodeToken();
   getCodeToken();
@@ -35,14 +34,10 @@ AblAddr oneArgument() {
 }
 float actualTime() { return ablGameState.actualTime ? ablGameState.actualTime() : 0.0f; }
 bool isServer() { return ablGameState.isServer && ablGameState.isServer(); }
-// The frame of the routine being run, which the return value goes into (its level's, through the static links).
 // The source file's name for the debugger's reports. FIX (A): with no file number (-1: a module compiled before
-// the debugger was made) the original reads the word before the module's file list as the name; here it's empty.
-// docs/fixes.md.
 const char* debugSourceFile() {
   return FileNumber < 0 ? "" : str(ABLModule::at(CurModule)->getSourceFile(FileNumber));
 }
-// fatal's and assert's report to the debugger: the line given, then the module, file and line; its debug mode.
 void debuggerStop(const char* format, int32_t code, const char* message) {
   char text[0x200];  // FIX (A): snprintf, as the original's sprintf runs past its 512 bytes for a long message
   snprintf(text, sizeof(text), format, code, message);
@@ -62,7 +57,7 @@ AblAddr routineFrame() {
     frame = static_cast<AblAddr>(ablGet32(frame + 4));
   return frame;
 }
-}  // namespace
+}
 
 const char* const ablGameRoutineNames[0xc9] = {
     nullptr, nullptr, "execStdReturn", "execStdPrint",
@@ -120,8 +115,6 @@ const char* const ablGameRoutineNames[0xc9] = {
 
 // MCX.EXE 2.99.7.2601 @ 0x0062ef30 ?execOrderReturn@@YAXPAU_SymTableNode@@J@Z (execOrderReturn)
 // An order's result (the order built-ins', in ablxgame.cpp) as the routine's return value; anything but 1
-// (done) leaves the routine at once.
-// With the debugger, the store is traced (the function's watched).
 void execOrderReturn(AblAddr /*routineIdPtr*/, int32_t returnVal) {
   AblAddr frame = routineFrame();
   ablPut32(frame, returnVal);
@@ -139,9 +132,6 @@ void execOrderReturn(AblAddr /*routineIdPtr*/, int32_t returnVal) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062efa0 ?execStdReturn@@YAXPAU_SymTableNode@@@Z (execStdReturn)
-// return [(value)]: a function's value into its frame (an integer for a real converted, an array copied over the
-// frame's items), then on to the routine's end.
-// With the debugger, the store is traced (the function's watched).
 void execStdReturn(AblAddr /*routineIdPtr*/) {
   returnValue = 0;
   AblAddr returnType = sym(CurRoutineIdPtr)->typePtr;
@@ -170,14 +160,11 @@ void execStdReturn(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f0c0 ?execStdPrint@@YAXPAU_SymTableNode@@@Z (execStdPrint)
-// print(value): an integer, char, real (to four places) or string, to the debugger (with the module, file and
-// line), else to the tactical map's chat window. The compiler takes it only with the debugger or "print_on".
 void execStdPrint(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   getCodeToken();
   AblAddr base = baseType(execExpression());
   // FIX (A): the original's buffer is 20 bytes (a real past 1e15 or so runs over its frame), and left unset for a
-  // value of another type, which prints whatever was there. Here it is bigger, and empty. docs/fixes.md.
   char buffer[64] = "";
   const char* text = buffer;
   if (base == IntegerTypePtr)
@@ -207,8 +194,6 @@ void execStdPrint(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f270 ?execStdConcat@@YAPAU_Type@@PAU_SymTableNode@@@Z (execStdConcat)
-// concat(string, value): the value (an integer, char, real to four places, or string) appended to the string's
-// memory, unchecked: a longer result runs on over what follows it in the heap, as in the original. Returns 0.
 AblAddr execStdConcat(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   getCodeToken();
@@ -218,7 +203,6 @@ AblAddr execStdConcat(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   AblAddr t = baseType(execExpression());
   // FIX (A): the original's buffer is 20 bytes; a real's text past 23 characters (1e20 and up) overruns its stack
-  // frame. Here the whole text is appended. docs/fixes.md.
   char text[64];
   bool append = true;
   AblAddr src = 0;
@@ -235,7 +219,6 @@ AblAddr execStdConcat(AblAddr /*routineIdPtr*/) {
   }
   if (append) {
     // FIX (A): the writes and reads stop at the end of ABL's memory, where the original's would run on into
-    // whatever followed. docs/fixes.md.
     AblAddr end = dest;
     while (ablIsMemory(end, 1) && ablByte(end) != 0) end++;
     for (uint32_t i = 0;; i++) {
@@ -257,7 +240,6 @@ AblAddr execStdConcat(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f380 ?execStdAbs@@YAPAU_Type@@PAU_SymTableNode@@@Z (execStdAbs)
-// An integer's (the lowest stays itself) or anything else's as a real (its sign flipped when below 0 or NaN).
 AblAddr execStdAbs(AblAddr /*routineIdPtr*/) {
   if (baseType(oneArgument()) == IntegerTypePtr) {
     int32_t v = ablGet32(tos);
@@ -273,7 +255,6 @@ AblAddr execStdAbs(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f3e0 ?execStdRound@@YAPAU_Type@@PAU_SymTableNode@@@Z (execStdRound)
-// The nearest integer, halves away from 0. The value is read as a real whatever its type (an integer's bits).
 AblAddr execStdRound(AblAddr /*routineIdPtr*/) {
   oneArgument();
   double v = ablGetReal(tos);
@@ -283,7 +264,6 @@ AblAddr execStdRound(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f440 ?execStdSqrt@@YAPAU_Type@@PAU_SymTableNode@@@Z (execStdSqrt)
-// Below 0 (or NaN) is runtime error 6.
 AblAddr execStdSqrt(AblAddr /*routineIdPtr*/) {
   if (baseType(oneArgument()) == IntegerTypePtr) ablPutReal(tos, static_cast<float>(ablGet32(tos)));
   float v = ablGetReal(tos);
@@ -298,7 +278,6 @@ AblAddr execStdSqrt(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f4b0 ?execStdTrunc@@YAPAU_Type@@PAU_SymTableNode@@@Z (execStdTrunc)
-// A real cut toward 0 (an integer stays).
 AblAddr execStdTrunc(AblAddr /*routineIdPtr*/) {
   if (baseType(oneArgument()) == RealTypePtr) ablPut32(tos, crt_ftol(ablGetReal(tos)));
   getCodeToken();
@@ -306,7 +285,6 @@ AblAddr execStdTrunc(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f4f0 ?execStdRandom@@YAPAU_Type@@PAU_SymTableNode@@@Z (execStdRandom)
-// 0 to n - 1, from the C runtime's rand (RandomNumber).
 AblAddr execStdRandom(AblAddr /*routineIdPtr*/) {
   oneArgument();
   ablPut32(tos, RandomNumber(ablGet32(tos)));
@@ -322,11 +300,9 @@ AblAddr execStdGetModHandle(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f550 ?execStdGetModName@@YAPAU_Type@@PAU_SymTableNode@@@Z (execStdGetModName)
-// Never called; preserved (the dispatcher has no key for it: getmodname stops the game as an undefined key).
 AblAddr execStdGetModName(AblAddr /*routineIdPtr*/) { return 0; }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f560 ?execStdSetModName@@YAXPAU_SymTableNode@@@Z (execStdSetModName)
-// Never called; preserved (as getmodname). A name that isn't a string is runtime error 6; nothing is set.
 void execStdSetModName(AblAddr /*routineIdPtr*/) {
   AblAddr t = baseType(oneArgument());
   if (typ(t)->form != FRM_ARRAY || typ(t)->info.array.elementTypePtr != CharTypePtr) runtimeError(6);
@@ -334,7 +310,6 @@ void execStdSetModName(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f5a0 ?execStdSetMaxLoops@@YAPAU_Type@@PAU_SymTableNode@@@Z (execStdSetMaxLoops)
-// A loop may run n passes (its n+1th is runtime error 1), for every module from now on.
 AblAddr execStdSetMaxLoops(AblAddr /*routineIdPtr*/) {
   oneArgument();
   MaxLoopIterations = static_cast<int32_t>(static_cast<uint32_t>(ablGet32(tos)) + 1);
@@ -344,9 +319,6 @@ AblAddr execStdSetMaxLoops(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f5d0 ?execStdFatal@@YAPAU_Type@@PAU_SymTableNode@@@Z (execStdFatal)
-// fatal(code, message): the game stops with the message. (The original also formats "ABL FATAL: [code] message"
-// into a 512-byte buffer it never uses; left out.) With the debugger, the code, message, module, file and line
-// are printed to it and the script stops in its debug mode instead.
 AblAddr execStdFatal(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t code = ablGet32(tos);
@@ -366,7 +338,6 @@ AblAddr execStdFatal(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f720 ?execStdAssert@@YAPAU_Type@@PAU_SymTableNode@@@Z (execStdAssert)
-// assert(condition, code, message): the game stops when the condition is 0 (with the debugger: as fatal's).
 AblAddr execStdAssert(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t condition = ablGet32(tos);
@@ -383,7 +354,6 @@ AblAddr execStdAssert(AblAddr /*routineIdPtr*/) {
     debuggerStop("ASSERT:  [%d] \"%s\"", code, str(message));
   } else if (condition == 0) {
     // FIX (A): snprintf; the original's sprintf overruns its 512-byte buffer for a message near that long.
-    // docs/fixes.md.
     char text[512];
     snprintf(text, sizeof(text), "ABL ASSERT: [%d] %s", code, str(message));
     Fatal(0, text);
@@ -393,7 +363,6 @@ AblAddr execStdAssert(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f8d0 ?execHbGetTime@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetTime)
-// The mission's clock, in seconds.
 AblAddr execHbGetTime(AblAddr /*routineIdPtr*/) {
   pushReal(actualTime());
   getCodeToken();
@@ -401,7 +370,6 @@ AblAddr execHbGetTime(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062f8f0 ?execHbGetTimeLeft@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetTimeLeft)
-// The seconds left of the mission's time limit (not below 0), or -1 with none.
 AblAddr execHbGetTimeLeft(AblAddr /*routineIdPtr*/) {
   int32_t limit = ablGameState.timeLimit ? ablGameState.timeLimit() : -1;
   if (limit <= -1) {
@@ -415,7 +383,6 @@ AblAddr execHbGetTimeLeft(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062fbe0 ?execHbSelectUnit@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSelectUnit)
-// Does nothing in this version: always -1.
 AblAddr execHbSelectUnit(AblAddr /*routineIdPtr*/) {
   oneArgument();
   ablPut32(tos, -1);
@@ -424,7 +391,6 @@ AblAddr execHbSelectUnit(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062fd00 ?execHbGetWarriorStatus@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetWarriorStatus)
-// A pilot's status by the mission's pilot number (1 up), or -1 for none.
 AblAddr execHbGetWarriorStatus(AblAddr /*routineIdPtr*/) {
   oneArgument();
   uint32_t id = static_cast<uint32_t>(ablGet32(tos));
@@ -439,7 +405,6 @@ AblAddr execHbGetWarriorStatus(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006311b0 ?execHbSetOrderMode@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbSetOrderMode)
-// The argument is not used: whether the orders were the unit's (then cleared).
 AblAddr execHbSetOrderMode(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t was = IsUnitOrder != 0;
@@ -450,7 +415,6 @@ AblAddr execHbSetOrderMode(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006317b0 ?execHbOrderTest@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbOrderTest)
-// Its argument back.
 AblAddr execHbOrderTest(AblAddr /*routineIdPtr*/) {
   oneArgument();
   getCodeToken();
@@ -458,7 +422,6 @@ AblAddr execHbOrderTest(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006317d0 ?execHbPlaySmacker@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbPlaySmacker)
-// Does nothing in this version: 0.
 AblAddr execHbPlaySmacker(AblAddr /*routineIdPtr*/) {
   oneArgument();
   ablPut32(tos, 0);
@@ -467,7 +430,6 @@ AblAddr execHbPlaySmacker(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006329e0 ?execHbChkTimer@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbChkTimer)
-// The seconds left on a timer (SetTimer's), unsigned: one run out reads as about 4.29 million; 0 for none.
 AblAddr execHbChkTimer(AblAddr /*routineIdPtr*/) {
   oneArgument();
   uint32_t start = 0, duration = 0;
@@ -480,7 +442,6 @@ AblAddr execHbChkTimer(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006331a0 ?execHbTerrainObjectId@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbTerrainObjectId)
-// A terrain object's id from its map row and column.
 AblAddr execHbTerrainObjectId(AblAddr /*routineIdPtr*/) {
   oneArgument();
   uint32_t row = static_cast<uint32_t>(ablGet32(tos));
@@ -493,7 +454,6 @@ AblAddr execHbTerrainObjectId(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006331f0 ?execHbVehicleId@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbVehicleId)
-// Does nothing in this version: -1.
 AblAddr execHbVehicleId(AblAddr /*routineIdPtr*/) {
   oneArgument();
   pop();
@@ -505,7 +465,6 @@ AblAddr execHbVehicleId(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634040 ?execHbGetGlobalValue@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetGlobalValue)
-// One of the 50 values the mission's scripts share (0 outside them). A real, but typed as an integer: its bits.
 AblAddr execHbGetGlobalValue(AblAddr /*routineIdPtr*/) {
   oneArgument();
   int32_t index = ablGet32(tos);
@@ -529,7 +488,6 @@ void execHbSetGlobalValue(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006346e0 ?execHbPlayWave@@YAXPAU_SymTableNode@@@Z (execHbPlayWave)
-// Does nothing in this version.
 void execHbPlayWave(AblAddr /*routineIdPtr*/) {
   oneArgument();
   pop();
@@ -537,8 +495,6 @@ void execHbPlayWave(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00635be0 ?execHbRelPosPoint@@YAXPAU_SymTableNode@@@Z (execHbRelPosPoint)
-// relpospoint(point, angle, distance, flags, result): the point (x, y) at an angle and distance from another.
-// The angle and distance are read as reals whatever their type.
 void execHbRelPosPoint(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   getCodeToken();
@@ -571,8 +527,6 @@ void execHbRelPosPoint(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006364a0 ?execHbSendMessage@@YAXPAU_SymTableNode@@@Z (execHbSendMessage)
-// sendmessage(code, param): kept for getmessage, and on a network game's server sent to the players and logged
-// (the 1000th stops the game, after writing the log to scriptmsg.dbg).
 void execHbSendMessage(AblAddr /*routineIdPtr*/) {
   oneArgument();
   CurMultiplayCode = ablGet32(tos);
@@ -600,7 +554,6 @@ void execHbSendMessage(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00636570 ?execHbGetMessage@@YAPAU_Type@@PAU_SymTableNode@@@Z (execHbGetMessage)
-// getmessage(param): the last message's code, its parameter into the variable.
 AblAddr execHbGetMessage(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   getCodeToken();
@@ -621,10 +574,8 @@ AblAddr execHbIsServer(AblAddr /*routineIdPtr*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00636370 ?DebugMissionScriptMessages@@YAXXZ (DebugMissionScriptMessages)
-// The message log written to scriptmsg.dbg and handed to the exception handler's text.
 void DebugMissionScriptMessages() {
   // FIX (A): the text stops at the buffer's end; the original's 1000 lines (about 22,000 bytes) run about
-  // 17,000 bytes past it. docs/fixes.md.
   ChunkDebugMsg[0] = 0;
   char line[512];
   snprintf(line, sizeof(line), "\n%d Mission Script Messages\n\n", NumMissionScriptMessages);
@@ -642,7 +593,6 @@ namespace {
 AblAddr gameRoutine(AblAddr routineIdPtr) {
   int32_t key = sym(routineIdPtr)->defn.routine.key;
   if (ablGameRoutines[key] == nullptr) {
-    // The port's own stop for a game built-in with no routine: none since MC1-67 (only a test's table can).
     char text[256];
     snprintf(text, sizeof(text), " ABL: %s isn't ported yet", ablGameRoutineNames[key]);
     Fatal(0, text);
@@ -650,11 +600,9 @@ AblAddr gameRoutine(AblAddr routineIdPtr) {
   }
   return ablGameRoutines[key](routineIdPtr);
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00636900 ?execStandardRoutineCall@@YAPAU_Type@@PAU_SymTableNode@@@Z (execStandardRoutineCall)
-// A built-in by its key; returns its type (0 for a procedure). A few keys do nothing (not even their arguments
-// are read: the compiler has no names for them); one with no built-in stops the game.
 AblAddr execStandardRoutineCall(AblAddr routineIdPtr) {
   switch (sym(routineIdPtr)->defn.routine.key) {
   case 0x2:

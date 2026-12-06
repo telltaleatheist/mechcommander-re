@@ -375,7 +375,6 @@ void accumulateValue(float* valuePtr, SyntaxErrorType errCode) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00625ee0 ?getNumber@@YAXXZ (getNumber)
-// error 7 (invalid exponent). An integer is the float's _ftol, which wraps past 2^31; only 0x80000000 itself is
 void getNumber() {
   int32_t exponent = 0;
   float numberValue = 0.0f;

@@ -262,7 +262,6 @@ struct StandardRoutine {
   int32_t key;
   int32_t orders;
 };
-// and setpilotwounds are both 0x94. docs/abl.md, "Built-in functions".
 const StandardRoutine standardRoutines[] = {
   {"return", 2, 0},
   {"print", 3, 0},

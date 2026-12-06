@@ -487,7 +487,6 @@ void ablPut32(AblAddr address, int32_t value);
 float ablGetReal(AblAddr address);
 void ablPutReal(AblAddr address, float value);
 
-// 0x27 then 0x0e), at their original addresses like DummyType.
 constexpr AblAddr kExitRoutineCodeSegment = 0x0078d328;
 constexpr AblAddr kExitOrderCodeSegment = 0x0078d330;
 extern uint8_t ExitCodeSegments[16];

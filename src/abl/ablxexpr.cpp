@@ -19,10 +19,9 @@ uint32_t bits(float f) {
 }
 int32_t at(AblAddr a) { return ablGet32(a); }
 float real(AblAddr a) { return ablGetReal(a); }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0062e4e0 ?execField@@YAPAU_Type@@XZ (execField)
-// Never called; preserved (a record's field: ABL has no records, "No record types").
 AblAddr execField() {
   getCodeToken();
   AblAddr fieldIdPtr = getCodeSymTableNodePtr();
@@ -32,8 +31,6 @@ AblAddr execField() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062e510 ?execSubscripts@@YAPAU_Type@@PAU1@@Z (execSubscripts)
-// "[i, j]" or "[i][j]": the address on the stack moved to the element. An index outside the array is runtime
-// error 4. Returns the element's type.
 AblAddr execSubscripts(AblAddr typePtr) {
   if (codeToken != TKN_LBRACKET) return typ(typePtr)->info.array.elementTypePtr;
   AblAddr arrayTypePtr;
@@ -57,8 +54,6 @@ AblAddr execSubscripts(AblAddr typePtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062e5a0 ?execConstant@@YAPAU_Type@@PAU_SymTableNode@@@Z (execConstant)
-// A named constant's value: a char's as an integer (sign-extended), a string's address.
-// With the debugger, the read is traced (a watched constant's).
 AblAddr execConstant(AblAddr idPtr) {
   SymTableNode* id = sym(idPtr);
   AblAddr typePtr = id->typePtr;
@@ -77,10 +72,6 @@ AblAddr execConstant(AblAddr idPtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062e630 ?execVariable@@YAPAU_Type@@PAU_SymTableNode@@W4UseType@@@Z (execVariable)
-// A variable's address pushed (a local's through the static links to its level's frame, a static's in its
-// module's or library's static data, an eternal's at the stack's bottom), subscripted; as a value (USE_EXPR) the
-// address is replaced by what is there, but for an array: a char's only in the item's low byte.
-// With the debugger, a value's read is traced (a watched variable's; an array's item holds its address).
 AblAddr execVariable(AblAddr idPtr, UseType use) {
   SymTableNode* id = sym(idPtr);
   int32_t varType = id->defn.data.varType;
@@ -97,10 +88,9 @@ AblAddr execVariable(AblAddr idPtr, UseType use) {
     address = StaticDataPtr + static_cast<AblAddr>(id->defn.data.offset * 4);
     if (library != 0 && library != CurModule) StaticDataPtr = ABLModule::at(CurModule)->staticData;
   } else {
-    address = idPtr;  // (no other kind is made)
+    address = idPtr;
     if (varType == VAR_TYPE_ETERNAL) address = stack + static_cast<AblAddr>(id->defn.data.offset * 4);
   }
-  // A reference parameter's item, and an array's, hold the address of the data.
   if (id->defnKey == DFN_REFPARAM || typ(typePtr)->form == FRM_ARRAY) address = static_cast<AblAddr>(at(address));
   pushAddress(address);
   getCodeToken();
@@ -121,8 +111,6 @@ AblAddr execVariable(AblAddr idPtr, UseType use) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062e780 ?execFactor@@YAPAU_Type@@XZ (execFactor)
-// A function call, constant, variable, number, string (one character long: a char), "( expression )" or
-// "not factor" (1 - value: true only for exactly 0 or 1).
 AblAddr execFactor() {
   switch (codeToken) {
   case TKN_IDENTIFIER: {
@@ -180,8 +168,6 @@ AblAddr execFactor() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062e930 ?execTerm@@YAPAU_Type@@XZ (execTerm)
-// factor { * / div mod and factor }. Two integers stay integers ("/" too: integer division); a real makes both
-// real. Dividing by 0 (or a real by NaN) gives 0. "and" is 1 unless either is 0, and doesn't skip the second.
 AblAddr execTerm() {
   AblAddr resultType = execFactor();
   for (;;) {
@@ -233,7 +219,7 @@ AblAddr execTerm() {
       }
       if (operand2Type == IntegerTypePtr) ablPutReal(b, static_cast<float>(at(b)));
       resultType = RealTypePtr;
-      if (real(b) == 0.0f || std::isnan(real(b)))  // (fcomp: equal or unordered)
+      if (real(b) == 0.0f || std::isnan(real(b)))
         ablPut32(a, 0);
       else
         ablPutReal(a, x87Result(real(a) / real(b), real(a), real(b)));
@@ -258,7 +244,6 @@ AblAddr execTerm() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062eb40 ?execSimpleExpression@@YAPAU_Type@@XZ (execSimpleExpression)
-// [+ -] term { + - or term }. "or" is 0 only when both are 0.
 AblAddr execSimpleExpression() {
   int32_t unaryOp = TKN_PLUS;
   if (codeToken == TKN_PLUS || codeToken == TKN_MINUS) {
@@ -270,7 +255,7 @@ AblAddr execSimpleExpression() {
     if (resultType == IntegerTypePtr)
       ablPut32(tos, static_cast<int32_t>(0u - static_cast<uint32_t>(at(tos))));
     else
-      ablPut32(tos, static_cast<int32_t>(bits(real(tos)) ^ 0x80000000u));  // (fchs)
+      ablPut32(tos, static_cast<int32_t>(bits(real(tos)) ^ 0x80000000u));
   }
   for (;;) {
     int32_t op = codeToken;
@@ -308,8 +293,6 @@ AblAddr execSimpleExpression() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062ec80 ?execExpression@@YAPAU_Type@@XZ (execExpression)
-// simpleExpression [relation simpleExpression], a boolean. Two strings always compare true; reals compare as the
-// x87 does (with a NaN, < <= and == are true, > >= and <> false). docs/abl.md, "Running a module".
 AblAddr execExpression() {
   AblAddr resultType = execSimpleExpression();
   int32_t op = codeToken;
@@ -358,7 +341,6 @@ AblAddr execExpression() {
     }
   } else {
     // FIX (bug): two other types (arrays of a type not char): the original's answer is whatever ECX held when it
-    // was called. Here false.
     result = 0;
   }
   ablPut32(a, result);

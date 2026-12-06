@@ -183,7 +183,6 @@ void getCodeToken() {
 }
 
 // The pushes check for 0xa000 bytes of stack, but the game's is system.cfg's 20479 (rounded down to 20476): a
-// 0xa000, runtimeError(0); the item is still written. docs/abl.md, "The interpreter".
 // MCX.EXE 2.99.7.2601 @ 0x00623330 ?pushInteger@@YAXJ@Z (pushInteger)
 void pushInteger(int32_t value) {
   tos += 4;
