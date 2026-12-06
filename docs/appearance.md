@@ -585,6 +585,114 @@ The port draws these as the original does inside the window and nothing outside 
 `diff_gv_render` and `diff_building_render` draw each of these types, at random states, damage and facings, pixel
 for pixel against the original (not each of these frames by name).
 
+## The source comments (`src/Appear`)
+
+### `appear.h`
+
+- From AppearanceTypeList's heap while it runs, else nullptr. FIX (A): a block of the original's size there, the object beside it (heapObjectNew); each class names its size.
+- An appearance: one object's look on the map, using its type's frames (the original's L:\mcx\Appear\Appear.cpp and appear\appear.h). The base class: where the object is on screen, its bounds there, and the select boxes and brackets drawn around it. Each kind's own (VFX, vehicle, pop-up, arm, building, line, Elemental) is in src/sprite/ and src/Appear/lineappr.*; a mech's is MC1-52's. docs/appearance.md.
+- +0x00 the vtable
+- init's 0x70000000 (getAppearanceClass doesn't read it: it answers 0)
+- init's 0
+- 1 once recalcBounds read a frame's size
+- the object it draws (a stand-in until the movers and buildings come)
+- where render last put the object on screen
+- a captured object's select box: seconds left to flash it
+- its box flashing
+- done flashing (not again)
+- the bounds on screen (recalcBounds)
+- Each class's runs its destroy first.
+- In the vtable's order (0x0077cb18).
+- Where the object is on the camera's screen (where render last put it, with no camera). Called by the object
+- queue and the interface (step 5).
+- The box drawSelectBox and drawSelectBrackets go around, and drawBars' top: the type's Bounds (halved when zoomed out) from where the object is, or the bounds on screen when the type has none.
+- The draw offset of the object an appearance draws, for the classes that have one (BigGameObject's +0x8c, +0x90, read only for the classes 0x15, 0x16, 0x17 and 0x1b): true and the offset; false for the others. A tree's, a terrain object's and a tree building's are their own fields (their classes are ported), the others' a stand-in's.
+- A building's (class 0x10) draw offset, as VFXBuildingAppearance reads it: true and the offset; false for another class. A Building's own fields, a stand-in's otherwise (a test's).
+- A pop-up's (a turret, class 0x1e, or a gate, 0x1f) draw offset, as PUAppearance reads it: true and the offset; false for another class. A Gate's own fields, a stand-in's otherwise (a turret's until its class).
+- The health bars' full length: the object's type's +0x30 (its DmgLevel). A Building's, TreeBuilding's and Gate's from their types, a stand-in's from its stand-in type.
+
+### `apprtype.h`
+
+- The appearances using a type, a list in the sprite manager's data heap (8 bytes a node in the original: the next one and the appearance). FIX (A): the node lives beside a block of 8 bytes there, which holds the next node's and the appearance's blocks (docs/heaps.md, "Objects in a heap").
+- From AppearanceTypeList's heap while it runs, else nullptr. FIX (A): a block of the original's size there, the object beside it (heapObjectNew); each class's operator new names its size.
+- The original's deleting destructors: the class's destroy, then AppearanceType::destroy, each called directly. FIX (A): then the frames still naming it forget it (SpriteManager::forgetOwner).
+- Appearance types: how one kind of thing looks, loaded once from the sprite file and shared by every object of that kind (the original's L:\mcx\Appear\Apprtype.cpp and appear\apprtype.h). docs/appearance.md.
+- +0x00 the vtable
+- getAppearance's count of those that asked for it
+- its id: the class in the top byte, the sprite file's packet below
+- the list's
+- init's third argument: kept when the last user lets it go
+- the FIT's Bounds block (in pixels from its hot spot)
+- In the vtable's order (0x007803c8): init, destroy, the deleting destructor, removeShape, addUsers, removeUsers.
+- The port's: the type's table of frames (nullptr for a type without one), for SpriteManager::dropFromTables.
+- The port's: the 32-bit address of an object in the list's heap (an appearance's or a type's block), 0 for none.
+- the sprite file: a FIT file a packet, one for each appearance
+
+### `apprtype.cpp`
+
+- FIX (A): a type that doesn't fit in the heap is nullptr; the original writes its id at address 8 and crashes.
+- The original's L:\mcx\Appear\Apprtype.cpp. docs/appearance.md, "Appearance types".
+- namespace
+- The Bounds block of the appearance's FIT file, if it has one (all four corners, or the first missing one's error).
+- A user node's 8 bytes in the data heap: the next node's block and the appearance's.
+- namespace
+- An appearance onto the end of the users' list (8 bytes of the data heap).
+- The users' list let go.
+- The heap (heapSize bytes, the FIT's SpriteHeapSize) and the sprite file "<name>.pak", from the data files' place
+- or the CD's.
+- getAppearance's new type of class `kind` (its operator new and constructor), nullptr for none (the heap full, or no such class: 3 and past 9).
+- namespace
+- The type with id `appearanceNum`, one more user counted; else made from its packet of the sprite file (its class
+- from the id's top byte), its init and Bounds read, and put at the list's end with one user. nullptr for class 0,
+- a packet the file lacks, an unknown class, or a type that didn't load (left taken in the heap, as the original).
+- One user less; at none, a type not kept is unlinked and deleted. -0x5225fffd when it isn't in the list.
+- The sprite file closed and deleted, every type's destroy (not deleted: the heap goes with them), then the heap.
+- the port's side only: its block goes with the heap
+
+### `lineappr.cpp`
+
+- FIX (A): a table past the fade tables draws with none; the original reads past them there.
+- The original's L:\mcx\Appear\lineappr.cpp: LineAppearanceType. LineAppearance is MC1-48's. docs/appearance.md.
+- Never called; preserved: the class's vtable holds AppearanceType::init in its place (0x00780308). Only the FIT
+- file (the third argument isn't looked at).
+- Main Info's Name (8 characters) and HeapSize, a heap of that size for the states, then States: NumStates must
+- be 3 (else -0x4152fff5), and each State<n>'s State, StartColor, EndColor, FadeTable, SingleColor.
+- Its heap, states and all.
+- --------------------------------------------------------------------------------------------------------------- LineAppearance: never called; preserved (nothing in the exe makes one).
+- the objects drawn are stand-ins until their classes come
+- A point in the world on the eye's screen, as the line's recalcBounds turns it: from the eye's position, scaled, then x from their sum by the cosine and y from their difference by the sine (the map's 45 degrees, where the two are equal), less the height.
+- namespace
+- Both ends on the eye's screen; the bounds from the end further left (or the end when level or not a number). 1 when on the camera's screen.
+- Only when +0x08 is set: the line from its start's screen y as the depth, in the state's colors and fade table.
+
+### `appear.cpp`
+
+- The original's L:\mcx\Appear\Appear.cpp and the inline functions of appear\appear.h. docs/appearance.md.
+- The view's scale: 0.5 zoomed out (CameraScale 1), else 1.
+- namespace
+- the objects drawn are stand-ins until their classes come
+- The appearance holds whatever object it was given as a stand-in; its own class tells which it is.
+- namespace
+- Eight lines: each corner's two sides, 5 pixels (2.5 zoomed out) out from the box.
+- Seven lines: the top and the bottom across, 5 pixels (2.5 zoomed out) out from the box, with a short tick down from each end, and one more along the top left (inside the top line).
+
+### `lineappr.h`
+
+- Line appearances: a beam drawn as a line, its colors for each of three states (the original's L:\mcx\Appear\lineappr.cpp). docs/appearance.md, "Line appearances".
+- A state's colors (0x14 bytes, in the type's own heap): the FIT's State<n>.
+- 3 of them (0x3c bytes), in its heap
+- its own, Main Info's HeapSize bytes
+- Not in the vtable: its first slot is AppearanceType::init, so getAppearance's init of a line type reads nothing (docs/appearance.md, "Line types"). Never called; preserved.
+- A line appearance: a line between two points in the world, colored by its type's state. Nothing in the exe makes one (it has no vtable, and no code names its functions): each function is never called; preserved. Its size is the fields' extent (no constructor gives one).
+- 0 to 2: which of the type's colors
+- the line's ends in the world (nothing sets them)
+- on screen (recalcBounds)
+- The original's takes no depth (and pops none); the port's slot's depth is unread.
+
+### Global description (`apprtype.h`)
+
+- the types' and the appearances' heap
+
 ## Tests
 
 `tests/differential/appearance.py`, against the original in Unicorn:

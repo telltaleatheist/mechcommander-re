@@ -1,4 +1,3 @@
-// The original's L:\mcx\Appear\Apprtype.cpp. docs/appearance.md, "Appearance types".
 #include "Appear/apprtype.h"
 
 #include <cstring>
@@ -53,7 +52,6 @@ int32_t AppearanceType::init(PacketFile*, uint32_t, int32_t) { return 0; }
 void AppearanceType::removeShape(Shape*) {}
 
 // MCX.EXE 2.99.7.2601 @ 0x006ac0d0 ?initType@AppearanceType@@QAEJPAVFile@@K@Z (AppearanceType::initType)
-// The Bounds block of the appearance's FIT file, if it has one (all four corners, or the first missing one's error).
 int32_t AppearanceType::initType(File* file, uint32_t size) {
   FitIniFile fit;
   int32_t result = fit.open(file, size, 50);
@@ -73,7 +71,6 @@ int32_t AppearanceType::initType(File* file, uint32_t size) {
 }
 
 namespace {
-// A user node's 8 bytes in the data heap: the next node's block and the appearance's.
 void mirrorUser(AppearanceUser* node) {
   if (node == nullptr) return;
   uint8_t* block = spriteManager->dataHeap->at(heapObjectAddress(spriteManager->dataHeap, node));
@@ -84,7 +81,6 @@ void mirrorUser(AppearanceUser* node) {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006ac1e0 ?addUsers@AppearanceType@@UAEXPAVAppearance@@@Z (AppearanceType::addUsers)
-// An appearance onto the end of the users' list (8 bytes of the data heap).
 void AppearanceType::addUsers(Appearance* appearance) {
   void* p = heapObjectNew(spriteManager->dataHeap, sizeof(AppearanceUser), 8);
   Assert(p != nullptr, 0, " Too much sprite data ");
@@ -124,7 +120,6 @@ void AppearanceType::removeUsers(Appearance* appearance) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ac240 ?destroy@AppearanceType@@UAEXXZ (AppearanceType::destroy)
-// The users' list let go.
 void AppearanceType::destroy() {
   AppearanceUser* node = usersHead;
   while (node != nullptr) {
@@ -139,8 +134,6 @@ void AppearanceType::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ac2d0 ?init@AppearanceTypeList@@QAEJPADK@Z (AppearanceTypeList::init)
-// The heap (heapSize bytes, the FIT's SpriteHeapSize) and the sprite file "<name>.pak", from the data files' place
-// or the CD's.
 int32_t AppearanceTypeList::init(const char* fileName, uint32_t heapSize) {
   appearanceHeap = new UserHeap;
   if (appearanceHeap == nullptr) return -0x5225ffff;
@@ -162,8 +155,6 @@ int32_t AppearanceTypeList::init(const char* fileName, uint32_t heapSize) {
 }
 
 namespace {
-// getAppearance's new type of class `kind` (its operator new and constructor), nullptr for none (the heap full,
-// or no such class: 3 and past 9).
 AppearanceType* makeType(uint32_t kind) {
   switch (kind) {
     case 1: return new SpriteTree;
@@ -180,9 +171,6 @@ AppearanceType* makeType(uint32_t kind) {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006ac400 ?getAppearance@AppearanceTypeList@@QAEPAVAppearanceType@@KJ@Z (AppearanceTypeList::getAppearance)
-// The type with id `appearanceNum`, one more user counted; else made from its packet of the sprite file (its class
-// from the id's top byte), its init and Bounds read, and put at the list's end with one user. nullptr for class 0,
-// a packet the file lacks, an unknown class, or a type that didn't load (left taken in the heap, as the original).
 AppearanceType* AppearanceTypeList::getAppearance(uint32_t appearanceNum, int32_t keep) {
   const uint32_t packet = appearanceNum & 0xffffff;
   const uint32_t kind = appearanceNum >> 24;
@@ -196,7 +184,7 @@ AppearanceType* AppearanceTypeList::getAppearance(uint32_t appearanceNum, int32_
   PacketFile* file = spriteFile;
   if (file->seekPacket(int32_t(packet)) != 0) return nullptr;
   const uint32_t size = uint32_t(file->getPacketSize());
-  // FIX (A): a type that doesn't fit in the heap is nullptr; the original writes its id at address 8 and crashes.
+  // FIX (A): docs/fixes.md (AppearanceTypeList::getAppearance).
   AppearanceType* type = makeType(kind);
   if (type == nullptr) return nullptr;
   type->appearanceNum = appearanceNum;
@@ -217,7 +205,6 @@ AppearanceType* AppearanceTypeList::getAppearance(uint32_t appearanceNum, int32_
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006aca80 ?removeAppearance@AppearanceTypeList@@QAEJPAVAppearanceType@@@Z (AppearanceTypeList::removeAppearance)
-// One user less; at none, a type not kept is unlinked and deleted. -0x5225fffd when it isn't in the list.
 int32_t AppearanceTypeList::removeAppearance(AppearanceType* which) {
   AppearanceType* prev = nullptr;
   AppearanceType* t = head;
@@ -241,7 +228,6 @@ int32_t AppearanceTypeList::removeAppearance(AppearanceType* which) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006acae0 ?destroy@AppearanceTypeList@@QAEXXZ (AppearanceTypeList::destroy)
-// The sprite file closed and deleted, every type's destroy (not deleted: the heap goes with them), then the heap.
 void AppearanceTypeList::destroy() {
   PacketFile* file = spriteFile;
   if (file != nullptr) {
@@ -253,8 +239,8 @@ void AppearanceTypeList::destroy() {
   while (t != nullptr) {
     AppearanceType* next = t->next;
     t->destroy();
-    if (spriteManager != nullptr) spriteManager->forgetOwner(t);  // FIX (A), as ~AppearanceType
-    heapObjectAbandon(t);  // the port's side only: its block goes with the heap
+    if (spriteManager != nullptr) spriteManager->forgetOwner(t);  // FIX (A): docs/fixes.md (SpriteManager::forgetOwner).
+    heapObjectAbandon(t);
     t = next;
   }
   tail = nullptr;

@@ -1,4 +1,3 @@
-// The original's L:\mcx\Appear\lineappr.cpp: LineAppearanceType. LineAppearance is MC1-48's. docs/appearance.md.
 #include "Appear/lineappr.h"
 
 #include <cmath>
@@ -16,13 +15,9 @@
 #include "crt/ftol.h"
 
 // MCX.EXE 2.99.7.2601 @ 0x006acb50 ?init@LineAppearanceType@@UAEJPAVFile@@KJ@Z (LineAppearanceType::init)
-// Never called; preserved: the class's vtable holds AppearanceType::init in its place (0x00780308). Only the FIT
-// file (the third argument isn't looked at).
 int32_t LineAppearanceType::initLine(PacketFile* file, uint32_t size, int32_t) { return loadIniFile(file, size); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006acb70 ?loadIniFile@LineAppearanceType@@QAEJPAVFile@@K@Z (LineAppearanceType::loadIniFile)
-// Main Info's Name (8 characters) and HeapSize, a heap of that size for the states, then States: NumStates must
-// be 3 (else -0x4152fff5), and each State<n>'s State, StartColor, EndColor, FadeTable, SingleColor.
 int32_t LineAppearanceType::loadIniFile(PacketFile* file, uint32_t size) {
   FitIniFile fit;
   int32_t result = fit.open(file, size, 50);
@@ -67,7 +62,6 @@ int32_t LineAppearanceType::loadIniFile(PacketFile* file, uint32_t size) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ace10 ?destroy@LineAppearanceType@@UAEXXZ (LineAppearanceType::destroy)
-// Its heap, states and all.
 void LineAppearanceType::destroy() {
   if (lineHeap != nullptr) {
     delete lineHeap;
@@ -75,11 +69,9 @@ void LineAppearanceType::destroy() {
   }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// LineAppearance: never called; preserved (nothing in the exe makes one).
 
 int32_t LineAppearance::init(AppearanceType* t, GameObject* obj) {
-  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
+  object = static_cast<ObjectStandIn*>(obj);
   appearanceClass = 0x70000000;
   field08 = 0;
   type = static_cast<LineAppearanceType*>(t);
@@ -88,9 +80,6 @@ int32_t LineAppearance::init(AppearanceType* t, GameObject* obj) {
 }
 
 namespace {
-// A point in the world on the eye's screen, as the line's recalcBounds turns it: from the eye's position, scaled,
-// then x from their sum by the cosine and y from their difference by the sine (the map's 45 degrees, where the two
-// are equal), less the height.
 vector_2d lineScreenPoint(const vector_3d& p) {
   Camera* e = eye;
   const vector_3d at = e->position;
@@ -102,8 +91,6 @@ vector_2d lineScreenPoint(const vector_3d& p) {
 }
 }  // namespace
 
-// Both ends on the eye's screen; the bounds from the end further left (or the end when level or not a number).
-// 1 when on the camera's screen.
 int32_t LineAppearance::recalcBounds(Camera* camera) {
   if (camera == nullptr) return 0;
   screenStart = lineScreenPoint(start);
@@ -121,7 +108,6 @@ int32_t LineAppearance::recalcBounds(Camera* camera) {
   return 1;
 }
 
-// Only when +0x08 is set: the line from its start's screen y as the depth, in the state's colors and fade table.
 int32_t LineAppearance::render(int32_t /*depth*/) {
   if (field08 == 0) return 0;
   const int32_t depth = crt_ftol(screenStart.y);
@@ -130,7 +116,7 @@ int32_t LineAppearance::render(int32_t /*depth*/) {
   uint8_t* table = nullptr;
   if (st.fadeTable != -1 && st.fadeTable >= 0) {
     const uint32_t offset = (uint32_t(st.fadeTable) + uint32_t(gamePalette->numBitmapHazeLevels) * 2) << 8;
-    // FIX (A): a table past the fade tables draws with none; the original reads past them there.
+    // FIX (A): docs/fixes.md (LineAppearance::render).
     if (offset < gamePalette->numFadeTables * 0x100u) table = gamePalette->fadeTables + offset;
   }
   ElementList->add(new LineElement(screenStart, screenEnd, st.startColor, table, depth, st.endColor));

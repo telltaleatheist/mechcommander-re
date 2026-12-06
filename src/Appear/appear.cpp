@@ -1,4 +1,3 @@
-// The original's L:\mcx\Appear\Appear.cpp and the inline functions of appear\appear.h. docs/appearance.md.
 #include "Appear/appear.h"
 
 #include "Appear/apprtype.h"
@@ -17,7 +16,6 @@ namespace {
 bool heapRunning() {
   return AppearanceTypeList::appearanceHeap != nullptr && AppearanceTypeList::appearanceHeap->heapSize != 0;
 }
-// The view's scale: 0.5 zoomed out (CameraScale 1), else 1.
 float zoom() { return eye->cameraScale == 1 ? 0.5f : 1.0f; }
 }  // namespace
 
@@ -31,7 +29,7 @@ void Appearance::operator delete(void* p) {
 
 int32_t Appearance::init(AppearanceType* /*type*/, GameObject* obj) {
   appearanceClass = 0x70000000;
-  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
+  object = static_cast<ObjectStandIn*>(obj);
   field08 = 0;
   return 0;
 }
@@ -45,7 +43,6 @@ int32_t Appearance::recalcBounds(Camera* /*camera*/) {
 bool drawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y) {
   const int32_t c = obj->objectClass;
   if (c != 0x15 && c != 0x16 && c != 0x17 && c != 0x1b) return false;
-  // The appearance holds whatever object it was given as a stand-in; its own class tells which it is.
   auto* object = reinterpret_cast<BaseObject*>(obj);
   if (auto* t = dynamic_cast<TerrainObject*>(object)) {
     x = t->pixelOffsetX;
@@ -139,7 +136,6 @@ void addLine(float x1, float y1, float x2, float y2, uint8_t color) {
 }
 }  // namespace
 
-// Eight lines: each corner's two sides, 5 pixels (2.5 zoomed out) out from the box.
 void Appearance::drawSelectBox(uint8_t color) {
   float left, top, right, bottom;
   boxCorners(left, top, right, bottom);
@@ -158,8 +154,6 @@ void Appearance::drawSelectBox(uint8_t color) {
   addLine(x0, y1, left, y1, color);
 }
 
-// Seven lines: the top and the bottom across, 5 pixels (2.5 zoomed out) out from the box, with a short tick down
-// from each end, and one more along the top left (inside the top line).
 void Appearance::drawSelectBrackets(uint8_t color) {
   const float d = zoom() * 5.0f;
   float left, top, right, bottom;
