@@ -97,7 +97,7 @@ def blocks_of(asm_lo, asm_hi):
     """The basic blocks of a function from the exe's own disassembly (the repo's analysis-output)."""
     path = Path(__file__).resolve().parents[2] / 'analysis-output' / 'mcx.asm'
     if not path.exists():
-        path = Path('/Volumes/Callisto/Projects/mechcommander-re/analysis-output/mcx.asm')
+        raise SystemExit(f'test_gvupdate.py: no {path} (the exe\'s disassembly, made from the game files)')
     rows = []
     for line in path.read_text().splitlines():
         t = line.split(':', 1)

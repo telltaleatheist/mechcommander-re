@@ -179,8 +179,8 @@ vertices and map blocks, and the tactical map (see above).
 
 ABL, the missions' and the AI's script language: scanner, parser, symbol tables, the interpreter, the standard
 library (`Ablstd`, `Ablxstd`: the functions scripts call into the game) and a debugger. MechCommander 2 kept it
-nearly file for file. Of ABLDBUG's 57, 54 are ported (MC1-55); `DebuggerWindow`'s three wait on MC1-65, which
-ports their bases `aTitleWindow` and `aTextObject`.
+nearly file for file. Of ABLDBUG's 57, 54 are ported (MC1-55); `DebuggerWindow`'s three (its init, destroy and resize, `src/abl/abldbug.cpp`) are ported too,
+on the bases `aTitleWindow` and `aTextObject` (MC1-65).
 
 <!-- modmap: abl -->
 | Object | Source | Functions | KB | Addresses | Main classes | MC2 |
