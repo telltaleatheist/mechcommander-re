@@ -1,19 +1,15 @@
 #pragma once
-// The VFX library's polygons (the original's vfx3d.asm): flat, Gouraud shaded, dithered, translated, lit and
-// texture mapped. docs/vfx.md, "Polygons".
 #include <cstdint>
 
 #include "Vfx/vfx.h"
 
-// A polygon's vertex (docs/debug-types.h, SCRNVERTEX, 24 bytes): x and y in pixels from the pane's clipped corner;
-// the color, u and v in 16.16 fixed point.
 struct SCRNVERTEX {
   uint32_t vx;  // +0x00
   uint32_t vy;  // +0x04
   uint32_t vc;  // +0x08
   uint32_t u;   // +0x0c
   uint32_t v;   // +0x10
-  uint32_t w;   // +0x14 (not read)
+  uint32_t w;   // +0x14
 };
 
 // MCX.EXE 2.99.7.2601 @ 0x00772648 _VFX_flat_polygon (VFX_flat_polygon)

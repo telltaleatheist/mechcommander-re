@@ -312,3 +312,5 @@ sets up `sscanf`'s `%f`; without it, the runtime reports R6002.
 
 `SPRITES_ALONE=1` redraws a failing window's pieces one by one, to find which one differs. A number on the command
 line stops after that many tables and tiles.
+
+## The sprite and shape code's comments (`src/Vfx/` shapes and canvas, MC1-141)

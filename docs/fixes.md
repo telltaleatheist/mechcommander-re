@@ -79,6 +79,7 @@ The rebuild's settings file (mcg.cfg in the player's write folder): lines of `na
 | FIX (A) | `src/Vfx/vfx_map_polygon.cpp` `AG_StatusBar` | `0x006b6d00` | A color past AlphaTable's 280 rows fills nothing; the original reads whatever follows the table. The game passes 0x109 and 0x10a. |
 | FIX (A) | `src/Vfx/vfx_map_polygon.cpp` `DrawTransparent` | `0x006b6f20` | A block of no width or height (a pane whose far edge is before its near one) draws nothing; the original's loops run through 2^32. A byte outside the source window's buffer is transparent. |
 | FIX (A) | `src/Vfx/vfx_map_polygon.cpp` `DrawTransparent` | `0x006b6f20` | The MMX loop (when `Processor` is 2) and the 4-byte one: one plain loop, the same pixels. |
+| FIX (A) | `src/Vfx/vfx_map_polygon.cpp` `AG_pixel_write` | `0x006b6ed0` | A pixel outside its buffer is dropped; the original writes it without a check. |
 | FIX (A) | `src/Vfx/fastshp.cpp` `fastShapeDraw` | `0x006b5dd0` | A literal of no pixels draws nothing (the original's plain and alpha loops run through 2^32), and a row whose data runs past its end stops there (the original reads on until a token lands on it). |
 | FIX (A) | `src/Vfx/vfxtile.cpp` `VFX_nTile_draw` | `0x006b89b0` | A pane whose bottom is above its top draws nothing, and so does a recolored row of no pixels; the original's loops run through 2^32. |
 | FIX (A) | `src/Color/Color.cpp` `Palette::savePalette` (never called) | `0x006b34a0` | A palette of fewer than 256 colors saves zeros past them; the original reads on past its block. |

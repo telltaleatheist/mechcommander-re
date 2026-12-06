@@ -1,5 +1,3 @@
-// The blend table for alpha sprites (the original's L:\mcx\Vfx\AlphaPalette.cpp): AlphaPal.ini read into AlphaTable.
-// docs/sprites.md.
 #include <cstdio>
 #include <cstring>
 
@@ -14,21 +12,16 @@ uint8_t AlphaTable[ALPHA_COLORS * 256];
 uint8_t SpecialColor[ALPHA_COLORS];
 
 namespace {
-// One line of AlphaPal.ini: the source color (R, G, B, 0 to 255) and the source and destination alphas.
 struct AlphaEntry {
   float r, g, b, source, destination;
 };
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006b51b0 ?InitAlphaLookup@@YAXPAUVFX_RGB@@@Z (InitAlphaLookup)
-// Each listed color's row: for each screen color j from 10 to 245, the palette color nearest
-// screen * destination + source color * source alpha; or, when both alphas are 0, 255 * screen / (255 - source
-// color) (a "light"). Screen colors 0 to 9 and 246 to 255 become 255. Rows 0 and 255 leave the screen as it is; a
-// color not listed becomes itself. `palette` is in 6-bit steps.
 void InitAlphaLookup(VFX_RGB* palette) {
   AlphaEntry entries[ALPHA_COLORS] = {};
   std::memset(SpecialColor, 0, sizeof SpecialColor);
-  File file;  // the original's comes from File's own heap, as Color.cpp's do
+  File file;
   const int32_t result = file.open("AlphaPal.ini", READ, 50);
   Assert(result == 0, uint32_t(result), "Could not open alphapal.ini", nullptr);
   int32_t lineNumber = 0;
@@ -43,7 +36,7 @@ void InitAlphaLookup(VFX_RGB* palette) {
     if (index < 0 || index >= ALPHA_COLORS) {
       std::snprintf(message, sizeof message, "Invalid index field in AlphaPal.ini, line %d", lineNumber);
       Fatal(0, message, nullptr);
-      continue;  // FIX (A): the original goes on to write the line's entry outside the tables
+      continue;  // FIX (A): docs/fixes.md (InitAlphaLookup).
     }
     SpecialColor[index] = 1;
     AlphaEntry& e = entries[index];
@@ -76,7 +69,6 @@ void InitAlphaLookup(VFX_RGB* palette) {
         const uint8_t screen[3] = {c.r, c.g, c.b};
         for (int k = 0; k < 3; ++k) {
           const double s = double(int32_t(screen[k]) * 4);
-          // The x87 at the original's 53 bits: the products are exact, the sum and the quotient round to doubles.
           const double v = (e.source == 0.0 && e.destination == 0.0)
                                ? s * 255.0 / (255.0 - double(source[k]))
                                : s * double(e.destination) + double(source[k]) * double(e.source);
@@ -91,7 +83,6 @@ void InitAlphaLookup(VFX_RGB* palette) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b55d0 ?FindClosest@@YAEPAUVFX_RGB@@HHH@Z (FindClosest)
-// The palette color from 10 to 245 nearest (r, g, b), weighing red 39, green 51 and blue 10; the first of equals.
 uint8_t FindClosest(VFX_RGB* palette, int r, int g, int b) {
   int32_t best = 0xfd02ff;
   uint8_t found = 10;

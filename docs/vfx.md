@@ -481,3 +481,47 @@ MW3's rule: every function in the exe is ported, with "never called; preserved" 
   assembly sprite encoder the game's C++ one was copied from. It is the same but for the copy's bug: it keeps its
   place in the row, and works (`docs/sprites.md`). The port runs both through one encoder, as
   `VFX_shape_scan_lib`.
+
+## The VFX functions' comments (`src/Vfx/` routines and structs, MC1-141)
+
+Struct fields (the offset and what the header says the field holds):
+
+### WINDOW (`vfx.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `x_max` | +0x04 | wnd_x1: the width less 1 |
+| `y_max` | +0x08 | wnd_y1: the height less 1 |
+
+### FONT (`vfx.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `version` | +0x00 | "1." and two zeros |
+| `char_count` | +0x04 | the offsets' count (140, 280 or 770); not read by the drawing |
+| `font_background` | +0x0c | not read by the drawing |
+| `char_offset` | +0x10 | (the drawing reads 256, past the table when it is shorter) |
+
+### SCRNVERTEX (`vfx3d.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `w` | +0x14 | (not read) |
+
+Functions not named above:
+
+- `VFX_shape_resolution` (0x00771f30): The width in the high 16 bits, the height in the low.
+- `VFX_shape_minxy` (0x00771f64): xmin in the high 16 bits, ymin in the low.
+- `VFX_character_draw` (0x007714bb): The character with its top left at (x, y) in the pane, clipped to it. With a translation table each pixel is looked up in it and an entry of 255 is left out; without, every pixel is copied, 0 included. Returns the character's width, drawn or not (the step to the next), or -1 or -2.
+- `VFX_string_draw` (0x0077164e): Each character at x, x moved on by what VFX_character_draw returns. Returns the last one's result. The first byte is drawn before the end is checked, so an empty string draws character 0 (kept). FIX (bug): it stops there; the original goes on to the byte after the string's end, and draws on until a 0 (docs/fonts.md).
+- `(VFX_describe_driver` (0x007a80cc): set only by VFX_register_driver, which nothing calls; they are all null in the game.
+- `_VFX_shape_scan` (0x0076f151): is in Vfx/sprites.h)
+- `AG_pixel_write` (0x006b6ed0): A pixel at (x, y) in the pane, only strictly inside it: a pixel on the pane's own edges is left out. The window isn't checked (FIX (A): a pixel outside its buffer is dropped, docs/sprites.md).
+- `DrawTransparent` (0x006b6f20): The top left width by height of `source` copied into the pane at (x, y) from its corner (as clipped to 0), each byte but 255 (transparent). Returns 0, or 1 when the block is wholly outside the pane. The original has an MMX loop (Processor 2) and a 4-byte one; both copy the same pixels (docs/sprites.md).
+- `AG_shape_transform` (0x006b7220): The shape filled into tempBuffer (as large as the shape: nothing is drawn for one of 360 by 360 or more), then CopySprite'd to (x, y) at full size or half, mirrored or not.
+- `AG_shape_translate_transform` (0x006b73f0): (AG_shape_translate_transform): as AG_shape_transform, recolored through lookaside.
+- `CopySprite` (0x006b75c0): A width by height block of `source` blended into the pane at (x, y) from the pane's corner (its corner as clipped to 0, not its own), each pixel AlphaTable[source * 256 + screen]: at full size, or every second pixel of every second row (half size), mirrored when `flip`. docs/sprites.md for its clipping and quirks.
+- `AG_shape_translate_draw` (0x006b83d0): As AG_shape_draw, each pixel through lookaside.
+- `VFX_nTile_draw` (0x006b89b0): A terrain tile with its origin at (x, y) from the pane's corner (as clipped to 0). `table` picks how: 0 copies the pixels, -1 fills them with color 0x10, anything else is a recolor table (the haze palettes). Returns 0, or 0xcdcf0001 when the tile is wholly outside the pane.
+- `InitAlphaLookup` (0x006b51b0): Each listed color's row: for each screen color j from 10 to 245, the palette color nearest screen * destination + source color * source alpha; or, when both alphas are 0, 255 * screen / (255 - source color) (a "light"). Screen colors 0 to 9 and 246 to 255 become 255. Rows 0 and 255 leave the screen as it is; a color not listed becomes itself. `palette` is in 6-bit steps.
+- `FindClosest` (0x006b55d0): The palette color from 10 to 245 nearest (r, g, b), weighing red 39, green 51 and blue 10; the first of equals.

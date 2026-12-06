@@ -1,9 +1,4 @@
-// vfx.lib's picture readers: GIF, PCX and IFF (ILBM and PBM) pictures drawn into a pane a row at a time, and their
-// palettes and sizes (docs/pictures.md).
-//
-// Every reader takes the file's size as its last argument (FIX (A)): the original takes only the file's address and
-// trusts its numbers, reading on past its end (a chunk it can't find, a truncated picture); the port reads 0 there and
-// stops the draw at the first row or code that starts past the end.
+// FIX (A): docs/fixes.md (VFX_GIF_*).
 #include <cstring>
 #include <vector>
 
@@ -12,8 +7,9 @@
 namespace {
 
 // MCX.EXE 2.99.7.2601 @ 0x007a8645 (the row buffer, 0xd00 bytes), 0x007a9345 (the IFF row's unpacked bytes, 0x600),
-// 0x007a9945 (the GIF code masks, 9 bytes), 0x007a994e (the interlace steps, 5), 0x007a9953 (the interlace starts, 5):
-// one block, as in the exe, so a row that overruns one runs into the next as there (docs/pictures.md).
+// GIF code masks 0x007a9945
+// interlace steps 0x007a994e
+// interlace starts 0x007a9953
 constexpr uint32_t ROW = 0, UNPACKED = 0xd00, MASKS = 0x1300, STEPS = 0x1309, STARTS = 0x130e, ROOM = 0x1313;
 uint8_t statics[ROOM] = {};
 PANE* gifPane = nullptr;  // 0x007a9958
@@ -29,19 +25,17 @@ struct Init {
   Init() { resetStatics(); }
 } init;
 
-// FIX (A): the block's bytes past its end (the pane pointer and the exe's other data in the original) aren't
-// written, and read as 0.
+// FIX (A): docs/fixes.md (VFX_GIF_*).
 uint8_t getStatic(uint64_t i) { return i < ROOM ? statics[i] : 0; }
 void putStatic(uint32_t i, uint8_t v) {
   if (i < ROOM) statics[i] = v;
 }
 
-// The row buffer copied into the pane. FIX (A): a row longer than the block copies the part inside it.
+// FIX (A): docs/fixes.md (VFX_GIF_*).
 void rowToPane(PANE* pane, int32_t y, int32_t count) {
   VFX_line_to_pane(pane, y, statics + ROW, count > int32_t(ROOM) ? int32_t(ROOM) : count);
 }
 
-// The file, read a byte at a time; past its end 0 (and `over` set).
 struct In {
   const uint8_t* data;
   uint32_t size;
@@ -64,9 +58,7 @@ struct In {
 };
 
 // MCX.EXE 2.99.7.2601 @ 0x00771794 _find_ILBM_property (find_ILBM_property)
-// The data of the first chunk with this tag after the 12-byte FORM head: zero bytes between chunks skipped, each
-// chunk's length taken from the low 16 bits of its 32-bit big-endian length. FIX (A): -1 when the file ends first;
-// the original searches on through memory.
+// FIX (A): docs/fixes.md (VFX_GIF_*).
 int64_t findProperty(const char* tag, In& in) {
   uint32_t at = 12;
   for (;;) {
@@ -80,19 +72,13 @@ int64_t findProperty(const char* tag, In& in) {
   }
 }
 
-// The GIF decoder's state, in the caller's buffer of 0x502e bytes (VFX_GIF_draw):
-//   +0 the next code, +4 the code at which the code size grows, +8 the row's next pixel, +0xc the row,
-//   +0x10 the bytes left in the data block, +0x14 the bits read ahead, +0x18 their count, +0x1c the code size,
-//   +0x20 the pixels left in the row, +0x24 the width, +0x28 the height, +0x2c the interlace flag (byte),
-//   +0x2d the interlace pass (byte), +0x2e a code's bytes as they are found (4,096), +0x102e each code's first
-//   byte, +0x202e its last, +0x302e the code before it (16 bits; 0xffff none, 0xfffe not yet a code).
-// Addresses wrap at 32 bits as the original's do. FIX (A): a byte past the buffer isn't written and reads as 0.
+// FIX (A): docs/fixes.md (VFX_GIF_*).
 constexpr uint32_t WORK = 0x502e, STACK = 0x2e, FIRST = 0x102e, LAST = 0x202e, PREFIX = 0x302e;
 
 struct Gif {
   uint8_t* w;
   In in;
-  bool stop = false;  // FIX (A): the draw ends (the data ran out, or a code's bytes ran past the buffer)
+  bool stop = false;  // FIX (A): docs/fixes.md (VFX_GIF_*).
 
   uint8_t rd8(uint32_t o) const { return o < WORK ? w[o] : 0; }
   void wr8(uint32_t o, uint8_t v) {
@@ -115,7 +101,7 @@ struct Gif {
     wr32(4, clear << 1);
     int32_t i = 0;
     for (; i < int32_t(clear); ++i) {
-      if (uint32_t(i) >= WORK) {  // every write from here on lies past the buffer (FIX (A), above)
+      if (uint32_t(i) >= WORK) {  // FIX (A): docs/fixes.md (VFX_GIF_*).
         i = int32_t(clear);
         break;
       }
@@ -135,7 +121,6 @@ struct Gif {
   }
 
   // MCX.EXE 2.99.7.2601 @ 0x00771b30 _GIF_getbcode (GIF_getbcode): the next n bits (n up to 8; the mask from the
-  // table after the row buffers, so a larger n takes the bytes after it).
   uint32_t getbcode(uint32_t n) {
     if (rd32(0x18) == 0) {
       wr32(0x14, getb());
@@ -153,9 +138,7 @@ struct Gif {
   }
 
   // MCX.EXE 2.99.7.2601 @ 0x00771b76 _GIF_insertcode (GIF_insertcode): a new code, `prev` followed by the first
-  // byte of `of`.
   void insertCode(uint32_t prev, uint32_t of) {
-    // `next` read again before each write, as the original does (a write may land on it).
     wr16(PREFIX + 2 * rd32(0), prev);
     const uint8_t last = rd8(FIRST + of);
     wr8(LAST + rd32(0), last);
@@ -190,50 +173,45 @@ struct Gif {
   }
 };
 
-// A GIF's color tables: 3 << ((flags & 7) + 1) bytes when bit 7 is set.
 uint32_t tableBytes(uint8_t flags) { return (flags & 0x80) ? 3u << ((flags & 7) + 1) : 0; }
 
 }  // namespace
 
-// For the tests: the block of row buffers and tables (ROOM bytes), read or set.
 void VFX_picture_statics(uint8_t* out) { std::memcpy(out, statics, ROOM); }
 void VFX_picture_statics_set(const uint8_t* in) { std::memcpy(statics, in, ROOM); }
 
 // MCX.EXE 2.99.7.2601 @ 0x007717d6 _VFX_ILBM_draw (VFX_ILBM_draw)
-// Never called; preserved. An IFF picture (FORM ILBM: 8 bit planes; any other FORM type: one byte a pixel) drawn
-// from the pane's corner, cut to the pane's width and height. Returns the low byte of BMHD's transparent color; the
-// original returns what was on its stack when masking is 1 (nothing drawn); the port returns 0.
 int32_t VFX_ILBM_draw(PANE* pane, const uint8_t* ilbm, uint32_t size) {
   In in{ilbm, size};
   const int32_t paneW = int32_t(uint32_t(pane->x1) - uint32_t(pane->x0) + 1);
   const int32_t paneH = int32_t(uint32_t(pane->y1) - uint32_t(pane->y0) + 1);
   const bool planar = (uint32_t(in.at8(8)) | uint32_t(in.at8(9)) << 8 | uint32_t(in.at8(10)) << 16 |
-                       uint32_t(in.at8(11)) << 24) == 0x4d424c49;  // "ILBM"
+                       uint32_t(in.at8(11)) << 24) == 0x4d424c49;
   const int64_t bmhd = findProperty("BMHD", in);
-  if (bmhd < 0) return 0;  // FIX (A): no BMHD in the file
+  if (bmhd < 0) return 0;  // FIX (A): docs/fixes.md (VFX_ILBM_*).
   const uint32_t at = uint32_t(bmhd);
   int32_t width = int32_t(in.be16(at));
   int32_t height = int32_t(in.be16(at + 2));
   if (height >= paneH) height = paneH;
-  uint32_t rows = uint32_t(height);  // counted down to 0, so 0 or less runs through 2^32 (the file ends first)
-  if (in.at8(at + 9) == 1) return 0;  // masking 1: nothing drawn
+  uint32_t rows = uint32_t(height);
+  if (in.at8(at + 9) == 1) return 0;
   const uint8_t compression = in.at8(at + 10);
   const int32_t transparent = in.at8(at + 13);
   int32_t planeRow = (width >> 3) + ((width & 7) != 0);
   planeRow += planeRow & 1;
   const int32_t rowBytes = width + (width & 1);
-  // FIX (A): a picture of no width draws nothing; the original's row copy runs through 2^32 bytes.
+  // FIX (A): docs/fixes.md (VFX_ILBM_*).
   if (width == 0) return transparent;
   if (width >= paneW) width = paneW;
   const int64_t body = findProperty("BODY", in);
-  if (body < 0) return transparent;  // FIX (A): no BODY in the file
+  if (body < 0) return transparent;  // FIX (A): docs/fixes.md (VFX_ILBM_*).
   uint32_t src = uint32_t(body);
   int32_t y = 0;
   do {
-    if (src >= size) break;  // FIX (A): the rows end with the file
+    if (src >= size) break;  // FIX (A): docs/fixes.md (VFX_ILBM_*).
     bool fromFile = true;
     uint32_t row = src;
-    if (compression == 1) {  // ByteRun1, into the unpacked row
+    if (compression == 1) {
       uint32_t o = UNPACKED;
       while (o < UNPACKED + uint32_t(rowBytes)) {
         const uint32_t n = in.at8(src++);
@@ -252,7 +230,6 @@ int32_t VFX_ILBM_draw(PANE* pane, const uint8_t* ilbm, uint32_t size) {
     }
     auto source = [&](uint32_t i) { return fromFile ? in.at8(row + i) : getStatic(row + i); };
     if (planar) {
-      // Each pixel's bit from each of the 8 planes (rows of planeRow bytes, one after another).
       int32_t left = width, bytes = planeRow;
       uint32_t o = ROW, b = 0;
       for (;;) {
@@ -276,7 +253,7 @@ int32_t VFX_ILBM_draw(PANE* pane, const uint8_t* ilbm, uint32_t size) {
     } else if (fromFile) {
       if (width <= 0 || uint64_t(row) + uint32_t(width) <= size) {
         VFX_line_to_pane(pane, y, ilbm + row, width);
-      } else {  // FIX (A): a row running past the file's end copied with 0 there; the original copies what follows
+      } else {  // FIX (A): docs/fixes.md (VFX_ILBM_*).
         std::vector<uint8_t> copy(static_cast<size_t>(width));
         for (int32_t i = 0; i < width; ++i) copy[size_t(i)] = in.at8(row + uint32_t(i));
         VFX_line_to_pane(pane, y, copy.data(), width);
@@ -291,34 +268,29 @@ int32_t VFX_ILBM_draw(PANE* pane, const uint8_t* ilbm, uint32_t size) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0077199d _VFX_ILBM_palette (VFX_ILBM_palette)
-// Never called; preserved. CMAP's first 256 colors, each byte taken to 6 bits.
 void VFX_ILBM_palette(const uint8_t* ilbm, uint8_t* palette, uint32_t size) {
   In in{ilbm, size};
   const int64_t cmap = findProperty("CMAP", in);
-  if (cmap < 0) return;  // FIX (A): no CMAP in the file
+  if (cmap < 0) return;  // FIX (A): docs/fixes.md (VFX_ILBM_*).
   for (uint32_t i = 0; i < 0x300; ++i) palette[i] = in.at8(uint32_t(cmap) + i) >> 2;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x007719ce _VFX_ILBM_resolution (VFX_ILBM_resolution)
-// Never called; preserved. BMHD's width << 16 | height.
 uint32_t VFX_ILBM_resolution(const uint8_t* ilbm, uint32_t size) {
   In in{ilbm, size};
   const int64_t bmhd = findProperty("BMHD", in);
-  if (bmhd < 0) return 0;  // FIX (A): no BMHD in the file
+  if (bmhd < 0) return 0;  // FIX (A): docs/fixes.md (VFX_ILBM_*).
   return in.be16(uint32_t(bmhd)) << 16 | in.be16(uint32_t(bmhd) + 2);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x007719fb _VFX_PCX_draw (VFX_PCX_draw)
-// Never called; preserved. A PCX picture's rows (ymax - ymin in 16 bits, plus one) of bytesPerLine bytes each,
-// unpacked into the row buffer (a run may overshoot the row; the overshoot isn't carried) and copied into the pane
-// from its corner. Returns 0.
 int32_t VFX_PCX_draw(PANE* pane, const uint8_t* pcx, uint32_t size) {
   In in{pcx, size};
   const int32_t rows = int32_t((in.le16(0xa) - in.le16(6)) & 0xffff);
   const uint32_t lineBytes = in.le16(0x42);
   in.at = 0x80;
   for (int32_t y = 0; y <= rows; ++y) {
-    if (in.at >= size) break;  // FIX (A): the rows end with the file
+    if (in.at >= size) break;  // FIX (A): docs/fixes.md (VFX_PCX_*).
     uint32_t o = ROW;
     do {
       const uint8_t b = in.next();
@@ -335,24 +307,19 @@ int32_t VFX_PCX_draw(PANE* pane, const uint8_t* pcx, uint32_t size) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00771a7d _VFX_PCX_palette (VFX_PCX_palette)
-// Never called; preserved. The file's last 768 bytes, each taken to 6 bits.
 void VFX_PCX_palette(const uint8_t* pcx, int32_t size, uint8_t* palette) {
   In in{pcx, uint32_t(size)};
   for (uint32_t i = 0; i < 0x300; ++i) palette[i] = in.at8(uint32_t(size) - 0x300 + i) >> 2;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00771aa8 _VFX_PCX_resolution (VFX_PCX_resolution)
-// Never called; preserved. (xmax - xmin + 1) << 16 | (ymax - ymin + 1), each in 16 bits.
 uint32_t VFX_PCX_resolution(const uint8_t* pcx, uint32_t size) {
   In in{pcx, size};
   return ((in.le16(8) - in.le16(4) + 1) & 0xffff) << 16 | ((in.le16(0xa) - in.le16(6) + 1) & 0xffff);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00771c39 _VFX_GIF_draw (VFX_GIF_draw)
-// A GIF's first picture (the descriptor right after the global color table: no extension blocks skipped) drawn from
-// the pane's corner, its rows in order or interlaced, through `work` (0x502e bytes, the decoder's state, above).
-// Returns the background color's index. FIX (A): the draw ends where the data runs out or a code's bytes would run
-// past `work`; the original reads and writes on through memory.
+// FIX (A): docs/fixes.md (VFX_GIF_*).
 int32_t VFX_GIF_draw(PANE* pane, const uint8_t* gif, uint8_t* work, uint32_t size) {
   gifPane = pane;
   Gif g{work, In{gif, size}};
@@ -376,9 +343,9 @@ int32_t VFX_GIF_draw(PANE* pane, const uint8_t* gif, uint8_t* work, uint32_t siz
   g.wr32(0x20, g.rd32(0x24));
   g.wr32(8, 0);
   g.wr32(0xc, 0);
-  constexpr uint32_t depth = 8;  // the bits a pixel (edx); always 8, so the two-pixels-a-byte path below never runs
+  constexpr uint32_t depth = 8;
   for (;;) {
-    if (in.over) return background;  // FIX (A), above
+    if (in.over) return background;  // FIX (A): docs/fixes.md (VFX_GIF_*).
     const uint32_t bits = g.rd32(0x1c);
     uint32_t code;
     if (int32_t(bits) <= 8) {
@@ -394,7 +361,7 @@ int32_t VFX_GIF_draw(PANE* pane, const uint8_t* gif, uint8_t* work, uint32_t siz
       prev = 0xffff;
       continue;
     }
-    if (code == end) {  // the rest of the data blocks skipped
+    if (code == end) {
       for (;;) {
         while (g.rd32(0x10) != 0) {
           in.next();
@@ -411,10 +378,9 @@ int32_t VFX_GIF_draw(PANE* pane, const uint8_t* gif, uint8_t* work, uint32_t siz
     } else {
       g.insertCode(prev, prev);
     }
-    // The code's bytes, last first, then drawn first first.
     uint32_t c = code, sp = STACK, count = 0;
     do {
-      if (sp >= WORK) return background;  // FIX (A), above
+      if (sp >= WORK) return background;  // FIX (A): docs/fixes.md (VFX_GIF_*).
       g.wr8(sp++, g.rd8(LAST + c));
       ++count;
       c = g.rd16(PREFIX + 2 * c);
@@ -436,7 +402,6 @@ int32_t VFX_GIF_draw(PANE* pane, const uint8_t* gif, uint8_t* work, uint32_t siz
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00771e52 _VFX_GIF_palette (VFX_GIF_palette)
-// The global color table, then the first picture's own table over it, each byte taken to 6 bits.
 void VFX_GIF_palette(const uint8_t* gif, uint8_t* palette, uint32_t size) {
   In in{gif, size};
   uint32_t at = 0xd;
@@ -448,7 +413,6 @@ void VFX_GIF_palette(const uint8_t* gif, uint8_t* palette, uint32_t size) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00771eb3 _VFX_GIF_resolution (VFX_GIF_resolution)
-// The first picture's width << 16 | height.
 uint32_t VFX_GIF_resolution(const uint8_t* gif, uint32_t size) {
   In in{gif, size};
   const uint32_t at = 0xd + tableBytes(in.at8(0xa));

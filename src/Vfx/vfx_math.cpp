@@ -1,5 +1,3 @@
-// vfx.lib's fixed-point helpers (VFX_Cos_Sin, VFX_fixed_mul, VFX_point_transform) and the shape rotation built on
-// them (VFX_shape_transform), from vfxa.asm, ported by their behavior. docs/vfx.md, "Rotation and the math".
 #include <initializer_list>
 #include <utility>
 
@@ -16,14 +14,11 @@ const int32_t cosTable[901] = {
 #include "Vfx/costable.inc"
 };
 
-// The high 32 bits of a 64-bit product rounded at bit 16 (imul, add 0x8000, adc), as fixed_mul's caller uses them.
 int32_t high(int32_t a, int32_t b) { return int32_t((int64_t(a) * b + 0x8000) >> 32); }
 
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x007712e3 _VFX_Cos_Sin (VFX_Cos_Sin)
-// The cosine and sine of `angle` in tenths of a degree, in 16.16. The angle is brought into 0 to 3,600 (a
-// multiple of 3,600 above it becomes 3,600, which gives the same as 0); returns the cosine.
 int32_t VFX_Cos_Sin(int32_t angle, int32_t* cos, int32_t* sin) {
   if (angle < 0) {
     angle %= 3600;
@@ -57,17 +52,12 @@ int32_t VFX_Cos_Sin(int32_t angle, int32_t* cos, int32_t* sin) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0077139b _VFX_fixed_mul (VFX_fixed_mul)
-// Never called; preserved. a times b in 16.16, rounded (bits 16 to 47 of the product plus 0x8000), into *result;
-// returns it too.
 int32_t VFX_fixed_mul(int32_t a, int32_t b, int32_t* result) {
   *result = int32_t(uint32_t(uint64_t(int64_t(a) * b + 0x8000) >> 16));
   return *result;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x007713c1 _VFX_point_transform (VFX_point_transform)
-// `in` scaled by xScale and yScale (16.16) and turned by `angle` (tenths of a degree) about `origin`, into `out`.
-// The offset from the origin is taken to 16.16 in 32 bits, so one past 32,767 pixels wraps (kept). Returns the
-// last product it worked out (y's offset times the sine).
 int32_t VFX_point_transform(const VFX_POINT* in, VFX_POINT* out, const VFX_POINT* origin, int32_t angle,
                             int32_t xScale, int32_t yScale) {
   int32_t c, s;
@@ -84,7 +74,6 @@ int32_t VFX_point_transform(const VFX_POINT* in, VFX_POINT* out, const VFX_POINT
 
 namespace {
 
-// idiv as the original's: false where it faults.
 bool idiv(int64_t dividend, int32_t divisor, int32_t& q) {
   if (divisor == 0) return false;
   const int64_t r = dividend / divisor;
@@ -92,16 +81,13 @@ bool idiv(int64_t dividend, int32_t divisor, int32_t& q) {
   q = int32_t(r);
   return true;
 }
-// Every edge value here is a whole number: its difference cut to 16 bits, over the rows shifted up 16.
 bool edgeStep(uint32_t d, uint32_t rows, int32_t& q) {
   return idiv(int64_t(int16_t(d)) * 4294967296LL, int32_t(rows << 16), q);
 }
-// A span's u or v step: the whole 32-bit difference over the pixels.
 bool spanStep(uint32_t d, uint32_t n, int32_t& q) { return idiv(int64_t(int32_t(d)) * 65536, int32_t(n << 16), q); }
 uint32_t mulShift(int32_t a, uint32_t b) { return uint32_t(uint64_t(int64_t(a) * int64_t(int32_t(b))) >> 16); }
 
-// A corner of the turned shape (20 bytes in the original, from 0x007a9a5c): its place in the window, and its place
-// in the shape's own picture.
+// turned shape corner, 20 bytes at 0x007a9a5c
 struct Corner {
   int32_t x, y, u, v;
 };
@@ -114,7 +100,6 @@ struct Edge {
   int32_t dx, du, dv;
 };
 
-// The turned shape filled from its picture (the texture): VFX_map_polygon's way, with its own copy of the code.
 class Quad {
  public:
   Quad(const PANE* pane, const WINDOW* picture, const Corner* corners, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
@@ -136,7 +121,7 @@ class Quad {
       outside &= sides;
     }
     if (outside) return;
-    // FIX (A): corners all below row 32,767 leave the top unset; the original uses whatever its stack held.
+    // FIX (A): docs/fixes.md (VFX_shape_transform).
     if (!top) return;
     if (maxY == minY) return;
     Edge l{}, r{};
@@ -200,11 +185,9 @@ class Quad {
     e.v = (uint32_t(from->v) << 16) + 0x8000;
     return true;
   }
-  // The first edge on a side: edges above the box's top and flat ones skipped. Unlike the polygons, an edge that
-  // runs up is taken (kept).
   bool firstEdge(Edge& e, bool left, const Corner* top) const {
     const Corner* cur = top;
-    for (int k = 0; k < 4; ++k) {  // all four skipped can't happen (the box test rejects it)
+    for (int k = 0; k < 4; ++k) {
       const Corner* to = left ? before(cur) : after(cur);
       if (cur->y < y0_ && to->y <= y0_) {
         cur = to;
@@ -277,14 +260,13 @@ class Quad {
       const int32_t over = int32_t(uint32_t(right) - uint32_t(x1_));
       if (over > 0) right = int32_t(uint32_t(right) - uint32_t(over));
     }
-    // A span of one pixel keeps the last span's steps (they are never used).
     uint32_t at = (v >> 16) * texStride_ + (u >> 16);
     uint32_t uAcc = (du_ < 0 ? ~u : u) << 16, uAdd = (du_ < 0 ? 0u - uint32_t(du_) : uint32_t(du_)) << 16;
     uint32_t vAcc = (dv_ < 0 ? ~v : v) << 16, vAdd = (dv_ < 0 ? 0u - uint32_t(dv_) : uint32_t(dv_)) << 16;
     const uint32_t p = row + uint32_t(left);
     const int32_t n = int32_t(uint32_t(right) - uint32_t(left));
     for (int32_t j = 0; j <= n; ++j) {
-      // FIX (A): a texel outside the picture reads as 0; the original reads the memory there.
+      // FIX (A): docs/fixes.md (VFX_shape_transform).
       const uint8_t t = tex_.get(off32(at));
       if (t != 0xff) dst_.put(off32(p + uint32_t(j)), t);
       const uint32_t u2 = uAcc + uAdd, v2 = vAcc + vAdd;
@@ -307,12 +289,8 @@ class Quad {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x0076e42d _VFX_shape_transform (VFX_shape_transform)
-// Never called; preserved. The shape drawn at (x, y) scaled by xScale and yScale (16.16) and turned by `angle`
-// (tenths of a degree) about its origin. Unscaled and unturned, it is VFX_shape_draw (VFX_shape_translate_draw
-// with flags bit 0) and returns its result. Otherwise the shape is first drawn into `buffer` (its width by height,
-// cleared to 255; through the lookaside with bit 0; not at all with bit 1, the buffer already holding it), its four
-// corners turned, and the quad between them filled from the buffer, 255 left clear. Returns -1 or -2 as the other
-// routines, else 0 (FIX (A): the original returns whatever its registers held; nothing reads it).
+// (tenths of a degree)
+// FIX (A): docs/fixes.md (VFX_shape_transform).
 int32_t VFX_shape_transform(PANE* pane, const uint8_t* shapeTable, int32_t shapeNumber, int32_t x, int32_t y,
                             uint8_t* buffer, int32_t angle, int32_t xScale, int32_t yScale, int32_t flags) {
   if (xScale == 0x10000 && yScale == 0x10000 && angle == 0)
@@ -320,7 +298,7 @@ int32_t VFX_shape_transform(PANE* pane, const uint8_t* shapeTable, int32_t shape
                        : VFX_shape_draw(pane, shapeTable, shapeNumber, x, y);
   const uint32_t size = VFX_shape_resolution(shapeTable, shapeNumber);
   const int32_t wLast = int32_t((size >> 16) - 1), hLast = int32_t((size & 0xffff) - 1);
-  WINDOW picture{buffer, wLast, hLast, nullptr, nullptr};  // the original's, on its stack
+  WINDOW picture{buffer, wLast, hLast, nullptr, nullptr};
   PANE whole{&picture, 0, 0, wLast, hLast};
   const uint32_t minxy = VFX_shape_minxy(shapeTable, shapeNumber);
   const VFX_POINT origin{int32_t(0u - uint32_t(int32_t(minxy) >> 16)), -int32_t(int16_t(minxy & 0xffff))};

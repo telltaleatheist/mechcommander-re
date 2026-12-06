@@ -1,20 +1,18 @@
-// The original's own sprite encoder (L:\mcx\Vfx\encode_vfx.cpp, inline assembly), ported by its behavior. Never
-// called; preserved (docs/sprites.md).
 #include "Vfx/sprites.h"
 #include "Vfx/vfx.h"
 
 namespace {
 
-// The encoder's state (the original's globals from 0x008022e8 on).
+// globals 0x008022e8
 struct Encoder {
-  uint8_t* out;              // where the shape goes, or null to only count (0x00802310)
-  int64_t size;              // bytes so far, the header's 24 included (0x00802324, less `out`)
-  const uint8_t* rowStart;   // the row being encoded, at the box's left (0x008022fc)
-  const uint8_t* start;      // the first pixel not yet written (0x0080233c)
-  int32_t pendingSkip;       // background pixels not yet written (0x00802328)
-  int32_t base;              // the pane's left, as clipped (0x00802318)
-  int32_t minX, maxX;        // the box (0x0080234c, 0x00802338), which the writer widens
-  bool keepPlace;            // vfx.lib's: the row is read on from where it was (below)
+  uint8_t* out;  // 0x00802310
+  int64_t size;  // 0x00802324
+  const uint8_t* rowStart;  // 0x008022fc
+  const uint8_t* start;  // 0x0080233c
+  int32_t pendingSkip;  // 0x00802328
+  int32_t base;  // 0x00802318
+  int32_t minX, maxX;  // 0x0080234c, 0x00802338
+  bool keepPlace;
 
   void put(uint8_t v) {
     if (out) out[size] = v;
@@ -32,8 +30,9 @@ struct Encoder {
   }
 
   // MCX.EXE 2.99.7.2601 @ 0x006b5bdb (VFX_shape_scan's writer): what ended at `cur`, less `adjust` pixels
+
   // already read past it. vfx.lib's (MCX.EXE 2.99.7.2601 @ 0x0076f5ef _FlushPacket) is the same, with its globals
-  // from 0x007a810d. 0 starts a row, 1 ends a literal, 2 a run, 3 a background stretch, 4 ends the row.
+  // vfx.lib _FlushPacket globals 0x007a810d
   void emit(int32_t kind, const uint8_t* cur, int32_t adjust) {
     switch (kind) {
       case 0:
@@ -47,8 +46,6 @@ struct Encoder {
         int32_t x = base + int32_t(start - rowStart);
         if (x < minX) minX = x;
         x += n - 1;
-        // The original goes straight into the loop's body unless this widens the box (kept: a piece of no pixels
-        // then writes a token of 0).
         if (x > maxX) {
           maxX = x;
           if (n == 0) return;
@@ -59,8 +56,7 @@ struct Encoder {
             put(uint8_t(c * 2));
             put(*start);
           } else if (out && c < 0) {
-            // FIX (A): a literal of negative length (the encoder's own fault, docs/sprites.md) copies nothing; the
-            // original copies about 4 GB and crashes. Only counting, it adds the negative length, as here.
+            // FIX (A): docs/fixes.md (VFX_shape_scan).
             put(uint8_t(c * 2 + 1));
           } else {
             put(uint8_t(c * 2 + 1));
@@ -84,9 +80,8 @@ struct Encoder {
   }
 
   // MCX.EXE 2.99.7.2601 @ 0x006b5973 (VFX_shape_scan's row encoder): `length` pixels from `p`. Three equal pixels
-  // (two at a literal's start) make a run; the background makes a skip; a row's trailing background is dropped.
-  // The game's C++ copy has its writer leave its own place as the read position, and the count isn't wound back
-  // (kept, docs/sprites.md): after each piece written the row is read on from there. vfx.lib's (MCX.EXE 2.99.7.2601
+  // (two at a literal's start)
+  // (kept, docs/sprites.md)
   // @ 0x0076f466 _ScanLine), which it was copied from, keeps its place.
   void row(const uint8_t* p, uint32_t length, uint8_t background) {
     const uint8_t* s = p;
@@ -165,7 +160,6 @@ struct Encoder {
 
 namespace {
 
-// Both encoders: the box, then the rows.
 int32_t scan(PANE* pane, uint8_t background, int32_t x, int32_t y, void* out, bool keepPlace) {
   const WINDOW* w = pane->window;
   const int32_t width = int32_t(uint32_t(w->x_max) + 1), height = int32_t(uint32_t(w->y_max) + 1);
@@ -221,17 +215,11 @@ int32_t scan(PANE* pane, uint8_t background, int32_t x, int32_t y, void* out, bo
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006b5670 ?VFX_shape_scan@@YAHPAU_pane@@EHHPAX@Z (VFX_shape_scan)
-// Never called; preserved. Encodes the pane's pixels other than `background` as a VFX shape into `out` (or, with
-// `out` null, only counts): a header of the pane's size, the origin (x, y), and the box of the pixels found from it,
-// then the box's rows. Returns the shape's size in bytes, -1 for a window of no width or height, -2 for a pane with
-// nothing of the window in it. A pane with no pixel found gives a box of 0x7fffffff and no rows.
 int32_t VFX_shape_scan(PANE* pane, uint8_t background, int32_t x, int32_t y, void* out) {
   return scan(pane, background, x, y, out, false);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0076f151 _VFX_shape_scan (VFX_shape_scan, vfx.lib's)
-// Never called; preserved. The game's C++ VFX_shape_scan (above) was copied from it; this one keeps its place in the
-// row and works (docs/sprites.md).
 int32_t VFX_shape_scan_lib(PANE* pane, uint8_t background, int32_t x, int32_t y, void* out) {
   return scan(pane, background, x, y, out, true);
 }

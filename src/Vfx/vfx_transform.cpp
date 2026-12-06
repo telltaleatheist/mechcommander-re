@@ -1,6 +1,3 @@
-// Scaled and mirrored shapes (the original's L:\mcx\Vfx\vfx_transform.cpp, inline assembly), ported by their
-// behavior: a shape filled into a buffer of its own (AG_shape_fill), then blended into a pane at full or half size,
-// mirrored or not (CopySprite). docs/sprites.md.
 #include "Lib/Routines.h"
 #include "Vfx/canvas.h"
 #include "Vfx/sprites.h"
@@ -20,10 +17,8 @@ TPtr skipRow(TPtr p) {
   }
 }
 
-// AG_shape_fill: the shape's pixels written, its skips written as 0. A skip of 0 writes 256 zeros (the count is
-// taken down before it is tested). `recolor` puts each pixel through lookaside.
 void fill(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t x, int32_t y) {
-  // FIX (A): read only inside the table, the rows ending with it (Vfx/canvas.h, docs/sprites.md).
+  // FIX (A): docs/fixes.md (fill).
   TPtr p = sprites::shapeData(shapeTable, shapeNumber) + 0x18;
   const WINDOW* w = pane->window;
   const uint32_t cx0 = uint32_t(pane->x0 & ~(pane->x0 >> 31));
@@ -38,7 +33,7 @@ void fill(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, int32
     uint32_t k = cy0 - top;
     if (rows <= k) return;
     rows -= k;
-    for (; k && !p.past(); --k) p = skipRow(p);  // past the table every row is empty
+    for (; k && !p.past(); --k) p = skipRow(p);
     top = cy0;
   }
   const uint32_t last = top + rows - 1;
@@ -58,7 +53,7 @@ void fill(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, int32
     clipped = recolor ? right >= cx1 : right > cx1;
     if (clipped && left <= right - cx1) return;
   }
-  if (rows == 0) return;  // FIX (A): as AG_shape_draw's
+  if (rows == 0) return;  // FIX (A): docs/fixes.md (fill).
   const Canvas canvas(w);
   auto of = [&](uint8_t c) { return recolor ? lookaside[c] : c; };
   int64_t rowStart = off32(top * width + left);
@@ -71,7 +66,7 @@ void fill(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, int32
         if (t == 0) break;
         uint32_t n = t >> 1;
         if (t == 1) {
-          n = uint8_t(*p++ - 1) + 1u;  // 0 is 256
+          n = uint8_t(*p++ - 1) + 1u;
           for (; n; --n) canvas.put(pos++, 0);
         } else if (t & 1) {
           for (; n; --n) canvas.put(pos++, of(*p++));
@@ -83,7 +78,6 @@ void fill(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, int32
     }
     return;
   }
-  // The recolored fill's far edge is its last column less one (it stops at hi itself, the plain one past it).
   const int64_t stop = recolor ? 0 : 1;
   int64_t lo = off32(top * width + cx0), hi = off32(top * width + cx1);
   int64_t pos = rowStart;
@@ -117,7 +111,6 @@ void fill(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, int32
       for (; n; --n, ++pos) {
         if (pos < lo) continue;
         if (pos >= hi + stop) break;
-        // As the recolored draw's: the color recolored again for each pixel written (docs/sprites.md).
         c = of(c);
         canvas.put(pos, c);
       }
@@ -125,7 +118,7 @@ void fill(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, int32
   }
 }
 
-// The shape's box, as AG_shape_transform keeps it (0x00802428 on).
+// AG_shape_transform's box 0x00802428
 struct Box {
   int32_t xmin, ymin, xmax, width, height;
 };
@@ -139,13 +132,12 @@ void transform(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, 
   b.xmax = int32_t(u32at(d + 0x10));
   b.width = int32_t(uint32_t(b.xmax) - uint32_t(b.xmin) + 1);
   b.height = int32_t(u32at(d + 0x14) - uint32_t(b.ymin) + 1);
-  // A buffer of the shape's size, in a window and pane of its own (0x00802450, 0x00802470).
+  // shape buffer 0x00802450, its window 0x00802470
   WINDOW tempWindow{tempBuffer, b.width - 1, b.height - 1, nullptr, nullptr};
   PANE tempPane{&tempWindow, 0, 0, b.width - 1, b.height - 1};
   const uint32_t area = uint32_t(b.height) * uint32_t(b.width);
-  if (area >= 0x1fa40) return;  // 360 by 360 at most
-  // FIX (A): a box whose area wraps in 32 bits (65,536 by 65,536 is 0) passes that test; its window would reach
-  // far past the buffer (docs/sprites.md "Damaged shapes").
+  if (area >= 0x1fa40) return;
+  // FIX (A): docs/fixes.md (transform).
   if (int64_t(b.width) * int64_t(b.height) != int64_t(area)) return;
   memclear(tempBuffer, int32_t(area));
   fill(recolor, &tempPane, shapeTable, shapeNumber, -b.xmin, -b.ymin);
@@ -166,15 +158,13 @@ void transform(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, 
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006b7220 ?AG_shape_transform@@YAXPAU_pane@@PAXJJJ1JJ@Z (AG_shape_transform)
-// The shape filled into tempBuffer (as large as the shape: nothing is drawn for one of 360 by 360 or more), then
-// CopySprite'd to (x, y) at full size or half, mirrored or not.
 void AG_shape_transform(PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t x, int32_t y, void* tempBuffer,
                         int32_t flip, int32_t fullSize) {
   transform(false, pane, shapeTable, shapeNumber, x, y, static_cast<uint8_t*>(tempBuffer), flip, fullSize);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b73f0 ?AG_shape_translate_transform@@YAXPAU_pane@@PAXJJJ1JJ@Z
-// (AG_shape_translate_transform): as AG_shape_transform, recolored through lookaside.
+// (AG_shape_translate_transform)
 void AG_shape_translate_transform(PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t x, int32_t y,
                                   void* tempBuffer, int32_t flip, int32_t fullSize) {
   transform(true, pane, shapeTable, shapeNumber, x, y, static_cast<uint8_t*>(tempBuffer), flip, fullSize);
@@ -191,9 +181,6 @@ void AG_shape_translate_fill(PANE* pane, void* shapeTable, int32_t shapeNumber, 
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b75c0 ?CopySprite@@YAXPAU_pane@@PAXHHHHHH@Z (CopySprite)
-// A width by height block of `source` blended into the pane at (x, y) from the pane's corner (its corner as clipped
-// to 0, not its own), each pixel AlphaTable[source * 256 + screen]: at full size, or every second pixel of every
-// second row (half size), mirrored when `flip`. docs/sprites.md for its clipping and quirks.
 void CopySprite(PANE* pane, void* source, int32_t x, int32_t y, int32_t width, int32_t height, int32_t flip,
                 int32_t fullSize) {
   const WINDOW* w = pane->window;
@@ -205,11 +192,11 @@ void CopySprite(PANE* pane, void* source, int32_t x, int32_t y, int32_t width, i
   auto add = [](int32_t a, int32_t b) { return int32_t(uint32_t(a) + uint32_t(b)); };
   auto sub = [](int32_t a, int32_t b) { return int32_t(uint32_t(a) - uint32_t(b)); };
   const int32_t sourceWidth = width;
-  int64_t from = 0;  // where in `source` the first row starts (an offset, 32-bit as the original's)
+  int64_t from = 0;
   x = add(x, cx0);
   y = add(y, cy0);
   if (x < cx0) {
-    const int32_t cut = sub(x, cx0);  // negative
+    const int32_t cut = sub(x, cx0);
     if (fullSize) {
       width = add(width, cut);
       from = flip ? off32(uint32_t(cut)) : off32(uint32_t(-cut));
@@ -221,7 +208,6 @@ void CopySprite(PANE* pane, void* source, int32_t x, int32_t y, int32_t width, i
   }
   if (y < cy0) {
     const int32_t cut = sub(y, cy0);
-    // The rows skipped are counted in the width left after the left edge's cut, not the source's (kept).
     if (fullSize) {
       height = add(height, cut);
       from += off32(uint32_t(-cut) * uint32_t(width));
@@ -246,7 +232,6 @@ void CopySprite(PANE* pane, void* source, int32_t x, int32_t y, int32_t width, i
     canvas.put(at, AlphaTable[(uint32_t(src[s]) << 8) | canvas.get(at)]);
   };
   if (fullSize) {
-    // Mirrored, each row is read backward from the source row's last pixel.
     int64_t s = flip ? from + sourceWidth - 1 : from;
     for (int32_t row = height; row; --row) {
       for (int32_t k = 0; k < width; ++k) blend(to + k, flip ? s - k : s + k);
@@ -257,7 +242,6 @@ void CopySprite(PANE* pane, void* source, int32_t x, int32_t y, int32_t width, i
   }
   const int32_t rows = int32_t(uint32_t(height) >> 1), cols = int32_t(uint32_t(width) >> 1);
   if (rows == 0 || cols == 0) return;
-  // Half size, mirrored: from the end of the second row, so the odd rows are the ones read (kept).
   int64_t s = flip ? from + 2 * int64_t(sourceWidth) - 1 : from;
   for (int32_t row = rows; row; --row) {
     for (int32_t k = 0; k < cols; ++k) blend(to + k, flip ? s - 2 * k : s + 2 * k);

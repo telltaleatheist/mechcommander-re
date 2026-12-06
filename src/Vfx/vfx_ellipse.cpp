@@ -1,10 +1,3 @@
-// Ellipses: vfx.lib's VFX_ellipse_draw and VFX_ellipse_fill (vfxa.asm) and the game's own copies in
-// L:\mcx\Vfx\vfx_ellipse.cpp (AG_ellipse_draw, AG_ellipse_fill, inline assembly), ported by their behavior.
-// docs/vfx.md, "Ellipses".
-//
-// All four walk the same midpoint ellipse: the first quarter's points from the top, x stepping, then from where the
-// slope passes 1, y stepping, each point mirrored into all four quarters (a point on an axis is drawn twice). The
-// arithmetic is 32-bit and wraps, as the original's.
 #include "Vfx/canvas.h"
 #include "Vfx/sprites.h"
 #include "Vfx/vfx.h"
@@ -14,8 +7,6 @@ using sprites::off32;
 
 namespace {
 
-// The walk: `plot(x, y)` for each point of the quarter, x and y from the center. Returns what the original leaves
-// in eax (the last step's value), which VFX_ellipse_draw and _fill return.
 template <class Plot>
 uint32_t walk(int32_t a, int32_t b, Plot plot) {
   const uint32_t b2 = uint32_t(b) * uint32_t(b), twoB2 = b2 << 1;  // 0x008023c4, 0x008023c8
@@ -52,13 +43,11 @@ uint32_t walk(int32_t a, int32_t b, Plot plot) {
   }
 }
 
-// The box a routine clips to, in the window's pixels.
 struct Box {
   int32_t x0, y0, x1, y1;
   bool has(int32_t x, int32_t y) const { return x >= x0 && x <= x1 && y >= y0 && y <= y1; }
 };
 
-// The four mirrored points: (+x, +y), (+x, -y), (-x, +y), (-x, -y).
 template <class Put>
 void four(int32_t cx, int32_t cy, int32_t x, int32_t y, Put put) {
   put(int32_t(uint32_t(cx) + uint32_t(x)), int32_t(uint32_t(cy) + uint32_t(y)));
@@ -67,8 +56,6 @@ void four(int32_t cx, int32_t cy, int32_t x, int32_t y, Put put) {
   put(int32_t(uint32_t(cx) - uint32_t(x)), int32_t(uint32_t(cy) - uint32_t(y)));
 }
 
-// A fill's two rows: the span from -x to +x clipped to the box, at +y then -y. A span wholly left or right of the
-// box draws neither row, nor does a +y row above the box; a +y row below it skips to the -y row.
 template <class Fill>
 void rows(const Box& box, int32_t cx, int32_t cy, int32_t x, int32_t y, Fill fill) {
   int32_t right = int32_t(uint32_t(cx) + uint32_t(x));
@@ -78,8 +65,7 @@ void rows(const Box& box, int32_t cx, int32_t cy, int32_t x, int32_t y, Fill fil
   if (left > box.x1) return;
   if (!(left > box.x0)) left = box.x0;
   const int32_t n = int32_t(uint32_t(right) - uint32_t(left)) + 1;
-  // FIX (A): a span of no pixels (an empty box, or a center at the 32-bit edge) draws nothing; the original's count
-  // runs through 2^32.
+  // FIX (A): docs/fixes.md (VFX_ellipse_fill).
   const int32_t lower = int32_t(uint32_t(cy) + uint32_t(y));
   if (lower < box.y0) return;
   if (!(lower > box.y1) && n > 0) fill(lower, left, n);
@@ -92,8 +78,6 @@ int64_t at(const WINDOW* w, int32_t x, int32_t y) {
   return off32(uint32_t(y) * (uint32_t(w->x_max) + 1) + uint32_t(x));
 }
 
-// VFX_ellipse_draw's and _fill's start: the pane clipped to the window (-1, -2 as the other VFX routines), the
-// center moved by the pane's corner (not clipped).
 bool vfxBox(const PANE* pane, Box& box, int32_t& result) {
   const WINDOW* w = pane->window;
   const int32_t width = int32_t(uint32_t(w->x_max) + 1), height = int32_t(uint32_t(w->y_max) + 1);
@@ -112,7 +96,6 @@ bool vfxBox(const PANE* pane, Box& box, int32_t& result) {
   return true;
 }
 
-// AG_ellipse_draw's and _fill's box: the pane cut to the window, with no check; the center moved by the box's corner.
 Box agBox(const PANE* pane) {
   const WINDOW* w = pane->window;
   Box box;
@@ -123,9 +106,8 @@ Box agBox(const PANE* pane) {
   return box;
 }
 
-// A color AlphaPal.ini lists is drawn through AlphaTable: each pixel becomes AlphaTable[color][pixel].
 bool special(int32_t color) {
-  // FIX (A): a color past SpecialColor's table is a plain one; the original reads the memory after the table.
+  // FIX (A): docs/fixes.md (VFX_ellipse_fill).
   return color >= 0 && color < ALPHA_COLORS && SpecialColor[color] == 1;
 }
 uint8_t alpha(int32_t color, uint8_t pixel) { return AlphaTable[uint32_t(uint8_t(color)) << 8 | pixel]; }
@@ -133,8 +115,6 @@ uint8_t alpha(int32_t color, uint8_t pixel) { return AlphaTable[uint32_t(uint8_t
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x0076fe90 _VFX_ellipse_draw (VFX_ellipse_draw)
-// Never called; preserved. The outline of the ellipse of radii `a` and `b` around (cx, cy), from the pane's corner,
-// in `color`. A radius of 0 draws the line from corner to corner of its box instead (VFX_line_draw's result).
 int32_t VFX_ellipse_draw(PANE* pane, int32_t cx, int32_t cy, int32_t a, int32_t b, int32_t color) {
   if (a == 0 || b == 0)
     return VFX_line_draw(pane, int32_t(uint32_t(cx) - uint32_t(a)), int32_t(uint32_t(cy) - uint32_t(b)),
@@ -153,7 +133,6 @@ int32_t VFX_ellipse_draw(PANE* pane, int32_t cx, int32_t cy, int32_t a, int32_t 
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x007701d1 _VFX_ellipse_fill (VFX_ellipse_fill)
-// As VFX_ellipse_draw, filled: each point's row from -x to +x.
 int32_t VFX_ellipse_fill(PANE* pane, int32_t cx, int32_t cy, int32_t a, int32_t b, int32_t color) {
   if (a == 0 || b == 0)
     return VFX_line_draw(pane, int32_t(uint32_t(cx) - uint32_t(a)), int32_t(uint32_t(cy) - uint32_t(b)),
@@ -173,8 +152,6 @@ int32_t VFX_ellipse_fill(PANE* pane, int32_t cx, int32_t cy, int32_t a, int32_t 
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b6580 ?AG_ellipse_draw@@YAXPAU_pane@@JJJJJ@Z (AG_ellipse_draw)
-// The game's copy of VFX_ellipse_draw: no window check, the center moved by the clipped corner, and a color
-// AlphaPal.ini lists drawn through AlphaTable (a point on an axis twice).
 void AG_ellipse_draw(PANE* pane, int32_t cx, int32_t cy, int32_t a, int32_t b, int32_t color) {
   if (a == 0 || b == 0) {
     VFX_line_draw(pane, int32_t(uint32_t(cx) - uint32_t(a)), int32_t(uint32_t(cy) - uint32_t(b)),
@@ -196,7 +173,6 @@ void AG_ellipse_draw(PANE* pane, int32_t cx, int32_t cy, int32_t a, int32_t b, i
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b6970 ?AG_ellipse_fill@@YAXPAU_pane@@JJJJJ@Z (AG_ellipse_fill)
-// The game's copy of VFX_ellipse_fill, as AG_ellipse_draw is of the outline (a row on the axis translated twice).
 void AG_ellipse_fill(PANE* pane, int32_t cx, int32_t cy, int32_t a, int32_t b, int32_t color) {
   if (a == 0 || b == 0) {
     VFX_line_draw(pane, int32_t(uint32_t(cx) - uint32_t(a)), int32_t(uint32_t(cy) - uint32_t(b)),

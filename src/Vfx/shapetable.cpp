@@ -1,4 +1,4 @@
-// The registry of shape tables' ranges (Vfx/canvas.h, docs/sprites.md "Damaged shapes"). FIX (A).
+// FIX (A): docs/fixes.md (sprites::TPtr).
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -12,10 +12,10 @@ namespace {
 
 struct Range {
   uintptr_t end;
-  uint32_t holders;  // registrations of this exact range (a block shared by two holders)
+  uint32_t holders;
 };
-std::map<uintptr_t, Range> ranges;  // by start
-uintptr_t lastStart = 0, lastEnd = 0;   // the last range found
+std::map<uintptr_t, Range> ranges;
+uintptr_t lastStart = 0, lastEnd = 0;
 uint32_t stale = 0;
 #if !defined(NDEBUG) || defined(__SANITIZE_ADDRESS__)
 bool assertStale = true;
@@ -39,7 +39,6 @@ void registerTable(const void* base, size_t size) {
     ++same->second.holders;
     return;
   }
-  // Every range overlapping the new one: blocks freed without a forget.
   auto it = ranges.upper_bound(start);
   if (it != ranges.begin()) --it;
   while (it != ranges.end() && it->first < end) {

@@ -93,6 +93,12 @@ the pixels. `writeTGA` (`0x006b50d0`, never called): a 24-bit head and each pixe
 
 ## The screenshot writer's functions (`src/Engine/Writegif.*`, MC1-141)
 
+## The picture readers' comments (`src/Vfx/vfx_pictures.cpp`, MC1-141)
+
+Functions not named above:
+
+- `(the` (0x007a8645): 0x007a9945 (the GIF code masks, 9 bytes), 0x007a994e (the interlace steps, 5), 0x007a9953 (the interlace starts, 5): one block, as in the exe, so a row that overruns one runs into the next as there (docs/pictures.md).
+
 ## Tests
 
 - `test_pictures.py`: every GIF the game ships through random panes, with its palette and size; then made-up GIF,
