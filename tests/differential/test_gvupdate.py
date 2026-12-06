@@ -758,7 +758,8 @@ class GVUpdate(GVNet):
                     kept = o.read(contact + 8, 3)
                     self.contacts.write(contact, 8, bytes(rng.randrange(3) for _ in range(3)))
                 if fn == 0:  # (the network game's mine chunks, the roster and the client's and server's ways)
-                    oret, pret, out, buf = self.with_net(rng, lambda: self.call_both_gu(m, fn, args, tag), rng.random() < 0.25)
+                    self.mover_set(m, [(0x1dc, struct.pack('<i', 0))])  # (a hit sent packs the vehicle's roster place: one inside the roster)
+                    oret, pret, out, buf = self.with_net(rng, lambda: self.call_both_gu(m, fn, args, tag), rng.random() < 0.25, roster_min=1)
                 else:
                     oret, pret, out, buf = self.call_both_gu(m, fn, args, tag)
                 if fn == 0:
