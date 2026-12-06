@@ -33,7 +33,8 @@ from fastfiles import s32  # noqa: E402
 
 F = ctypes.c_float
 SIGNATURES = {
-    'probe_gh_hooks': ([], None), 'probe_gh_network': ([I32, I32], None), 'probe_gh_disables': ([I32], None), 'probe_gh_unhook': ([], None), 'probe_gh_seed': ([], ctypes.c_uint32),
+    'probe_gh_hooks': ([], None), 'probe_gh_network': ([I32, I32], None), 'probe_gh_disables': ([I32], None), 'probe_gh_table': ([I32], None),
+    'probe_gh_words': ([P, ctypes.POINTER(ctypes.c_uint32)], None), 'probe_gh_unhook': ([], None), 'probe_gh_seed': ([], ctypes.c_uint32),
     'probe_gh_log': ([ctypes.POINTER(U64), I32], I32),
     'probe_gh_env': ([F, ctypes.c_uint32, I32, F], None),
     'probe_gh_set': ([P, I32, I32, F, F, I32], None),
@@ -246,7 +247,8 @@ class GVHits(GVNet):
         self.environment(rng)
         rating = rng.choice((0, 30, 400, 0x7fffffff))
         self.mover_set(m, [(0x938, struct.pack('<i', rating))])
-        p.probe_gh_set(self.ports[m], 5, 0, 0.0, 0.0, rating)  # (calcCV's own sum is the vehicles' part 3)
+        p.probe_gh_set(self.ports[m], 5, 0, 0.0, 0.0, rating)
+        self.draw_words(rng, m)  # (calcCV's own sum is the vehicles' part 3)
         S = self.shot_cell
         args = ()
         att, att_saved = 0, None
@@ -290,6 +292,11 @@ class GVHits(GVNet):
             self.draw_plates(rng, m, 0)
         if fn in (5, 8):
             self.draw_plates(rng, m, min(narm, 5) if fn == 5 else 0)
+        forced = fn == 9 and rng.random() < 0.7
+        if forced:
+            k = rng.randrange(11)
+            o.write(0x0078fd60, struct.pack('<11i', *[100 if i == k else 0 for i in range(11)]))
+            p.probe_gh_table(k)
         if fn == 9:
             args = (S,)
             o.u32(S, 0)
@@ -315,6 +322,10 @@ class GVHits(GVNet):
             part = rng.choice((-4, -1, -2, -7, 0, 5, 100, 399))
             damage = f32(rng.choice((0.0, 1.0, 2.5, 10.0, 30.0, rng.uniform(0, 80), rng.uniform(0, 80), -3.0,
                                      float('nan'), 255.0)))  # (past 255 init's Assert: the shots' own test)
+            if armor and rng.random() < 0.3:  # (as much as the plate holds, and a little over and under)
+                cur = struct.unpack('<f', o.read(armor + 8 * loc, 4))[0]
+                if cur == cur and 0 < cur < 255:
+                    damage = f32(cur + rng.choice((0.0, 0.0, 1.0, -1.0)))
             angle = f32(rng.uniform(-180, 180))
             chunk = rng.choice((0, 1))
             shot = (att, part, damage, loc, angle, chunk)
@@ -355,6 +366,9 @@ class GVHits(GVNet):
             raise Fail(f'{what}: the original stopped ({e}) at {o.uc.reg_read(UC_X86_REG_EIP):#x}; vehicle {m:#x}, attacker {att:#x}, disables {self.disables}')
         finally:
             self.fatals_ended()
+            if forced:
+                o.write(0x0078fd60, struct.pack('<11i', 63, 1, 1, 1, 1, 1, 1, 6, 8, 11, 6))
+                p.probe_gh_table(-1)
             if att_saved is not None:
                 self.mover_set(att, [(4, struct.pack('<i', att_saved))])
         if fn in (0, 1, 2, 3):
@@ -371,6 +385,9 @@ class GVHits(GVNet):
             print('   path', ' '.join(self.path), 'log', self.hlog, flush=True)
         self.check(f'{what}: the random seed', o.r32(RAND_SEED), p.probe_gh_seed())
         self.compare_hlog(what)
+        words = (ctypes.c_uint32 * 3)()
+        p.probe_gh_words(c, words)
+        self.check(f'{what}: the vehicle\'s words', tuple(o.r32(m + off) for off in (0x8a4, 0x8a8, 0x8d0)), tuple(words))
         self.compare_everything(what)
 
     def step(self, rng, what):

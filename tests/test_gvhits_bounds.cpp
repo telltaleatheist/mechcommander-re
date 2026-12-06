@@ -136,6 +136,13 @@ TEST(gvhits_bare_vehicle_takes_a_hit) {
   }
   EXPECT(v->handleWeaponHit(nullptr, 0) == 0);
   EXPECT(v->injureBodyLocation(2, 5.0f) == 0);
+  MoverBodyLocation body[5] = {};  // (a location that is destroyed by the hit: no pilot to tell, no type to destroy it)
+  for (auto& part : body) part.curStructure = 1.0f, part.maxStructure = 10;
+  v->body = body;
+  _WeaponShotInfo shot;
+  shot.init(nullptr, 5, 12.0f, 1, 30.0f);
+  EXPECT(v->handleWeaponHit(&shot, 0) == 0 && body[1].curStructure == 0.0f);
+  v->body = nullptr;
   deleteVehicle(v);
 }
 

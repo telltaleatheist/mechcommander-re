@@ -166,3 +166,22 @@ PROBE int32_t probe_gh_hit(Mover* m, GameObject* attacker, int32_t part, float d
   out[3] = uint32_t(bits(shot.entryAngle));
   return answer;
 }
+
+// The critical hit table put on one entry (a roll lands there), or put back with -1.
+PROBE void probe_gh_table(int32_t entry) {
+  static int32_t saved[11];
+  static bool kept = false;
+  if (entry >= 0) {
+    if (!kept) std::memcpy(saved, GroundVehicleCriticalHitTable, sizeof saved), kept = true;
+    for (int32_t i = 0; i < 11; ++i) GroundVehicleCriticalHitTable[i] = i == entry ? 100 : 0;
+  } else if (kept) {
+    std::memcpy(GroundVehicleCriticalHitTable, saved, sizeof saved);
+    kept = false;
+  }
+}
+// The vehicle's words (+0x8a4, +0x8a8, +0x8d0) and its speed.
+PROBE void probe_gh_words(Mover* m, uint32_t* out) {
+  out[0] = uint32_t(vehicle(m)->field8a4);
+  out[1] = uint32_t(vehicle(m)->field8a8);
+  out[2] = uint32_t(vehicle(m)->mineSweeper);
+}
