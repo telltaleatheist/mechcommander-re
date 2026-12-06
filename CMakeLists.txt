@@ -308,7 +308,7 @@ else()
 endif()
 set(MCG_PYTHON "${MCG_PYTHON_DEFAULT}" CACHE FILEPATH "The Python with Unicorn the differential tests run on")
 add_executable(mcgdifftests tests/main.cpp tests/test_differential.cpp)
-target_include_directories(mcgdifftests PRIVATE tests)
+target_include_directories(mcgdifftests PRIVATE tests src)
 target_link_libraries(mcgdifftests PRIVATE mcgprobe)  # a real input of the binary, so the ledger fingerprints the probe
 target_compile_definitions(mcgdifftests PRIVATE MCG_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}"
   MCG_SOURCE_DIR="${CMAKE_SOURCE_DIR}" MCG_PYTHON="${MCG_PYTHON}" MCG_PROBE_PATH="$<TARGET_FILE:mcgprobe>")
