@@ -1,11 +1,11 @@
-// The original's L:\mcx\network\multplyr.cpp (the weapon hit queue). docs/pilots.md.
+// The original's L:\mcx\network\multplyr.cpp. docs/pilots.md.
 #include "network/multplyr.h"
 
 #include "Lib/aError.h"
 #include "Object/wchunk.h"
 
 // MCX.EXE 2.99.7.2601 @ 0x00605f50 ?addWeaponHitChunk@MultiPlayer@@QAEJPAVWeaponHitChunk@@@Z (MultiPlayer::addWeaponHitChunk)
-// FIX (A): a full queue (the original writes past it after the Fatal, into the object's next fields) queues nothing.
+// FIX (A): docs/fixes.md (MultiPlayer::addWeaponHitChunk).
 int32_t MultiPlayer::addWeaponHitChunk(WeaponHitChunk* chunk) {
   if (numWeaponHitChunks == MAX_WEAPON_HIT_CHUNKS) {
     Fatal(0, " MultiPlayer::addWeaponHitChunk--Too many weaponhit chunks ");
