@@ -1,4 +1,3 @@
-// The sound renderer's channels (the original's L:\mcx\Game OS\Sound Renderer\Sound Channel.cpp): docs/sound.md.
 #include <cstring>
 #include <mutex>
 
@@ -11,11 +10,9 @@
 namespace {
 SoundChannel* channel(int32_t i) { return g_SRData.channels[i]; }
 
-// FIX (A): the game's thread changes a channel's buffer while the timer thread may be refilling it (the original
-// takes SoundCritSec only around the refills): each call that changes a channel takes it too.
+// FIX (A): docs/fixes.md (the gos_ channel calls).
 using SoundLock = std::lock_guard<std::recursive_mutex>;
 
-// DirectSound's buffer flags for a channel's properties.
 uint32_t bufferFlags(uint32_t properties) {
   uint32_t flags = 0;
   if (properties & SOUND_STATIC) flags = dsound::DSBCAPS_STATIC;
@@ -25,15 +22,11 @@ uint32_t bufferFlags(uint32_t properties) {
   return flags;
 }
 
-// DirectSound's pan for the channel's -1..1. FIX (bug): the original cuts the pan to a whole number before scaling
-// it, so only -1, 0 and 1 move a sound, and the game's own pans (never past a half) all play in the middle; with
-// the fix, scaled first (docs/sound.md, "Volume and pan").
+// FIX (bug): docs/fixes.md (gos_SetChannelPanning).
 int32_t panOf(float panning) {
   return mcfix::bugFixes() ? crt_ftol(double(panning) * 10000.0) : crt_ftol(double(panning)) * 10000;
 }
 
-// The channel's volume, frequency and pan on its new buffer, those its properties allow. Quirk (kept): the volume
-// runs from -20 dB (0) to full (1), never silent.
 void applyControls(SoundChannel* c, dsound::Buffer* b) {
   if (c->properties & SOUND_VOLUME) b->SetVolume(-2000 - crt_ftol(double(c->volume) * -2000.0));
   if (c->properties & SOUND_FREQUENCY) {
@@ -65,7 +58,6 @@ void gos_SetChannelPanning(int32_t ch, float panning) {
 
 float gos_GetChannelFrequency(int32_t ch) { return channel(ch)->frequency; }
 
-// The buffer's frequency times this, no more than 100 kHz.
 void gos_SetChannelFrequency(int32_t ch, float frequency) {
   SoundLock lock(soundCritSec());
   dsound::Buffer* b = channel(ch)->buffer;
@@ -89,8 +81,6 @@ void gos_SetChannelPosition(int32_t, int32_t) {}
 void gos_SetChannelLooping(int32_t ch, bool looping) { channel(ch)->looping = looping; }
 bool gos_GetChannelLooping(int32_t ch) { return channel(ch)->looping; }
 
-// A sound in memory: a new buffer, then played from the start (or on, when paused). A stream: the one playing
-// stopped, a ring for the new one, then played.
 int32_t gos_PlayChannel(int32_t ch, void* resource) {
   SoundLock lock(soundCritSec());
   if (!resource) return 0;
@@ -137,7 +127,6 @@ void gos_PauseChannel(int32_t ch) {
   c->PauseStream();
 }
 
-// Stopped with no sound; paused; playing while its buffer plays or it streams; else stopped.
 gosEnum_ChannelStatus gos_GetChannelStatus(int32_t ch) {
   SoundLock lock(soundCritSec());
   SoundChannel* c = channel(ch);
@@ -160,7 +149,6 @@ SoundChannel::~SoundChannel() {
   }
 }
 
-// A buffer the sound's size, the sound copied in, then the channel's controls.
 void SoundChannel::CreateAndLoadBuffer(SoundResource* r) {
   if (buffer) buffer->Release();
   resource = r;
@@ -170,7 +158,7 @@ void SoundChannel::CreateAndLoadBuffer(SoundResource* r) {
   void* p1 = nullptr;
   void* p2 = nullptr;
   uint32_t n1 = 0, n2 = 0;
-  // FIX (A): when Lock refuses (a sound with no data), the original copies through the pointers it never got.
+  // FIX (A): docs/fixes.md (SoundChannel::CreateAndLoadBuffer).
   if (b->Lock(0, r->waveSize, &p1, &n1, &p2, &n2, 0) == dsound::DS_OK) {
     std::memcpy(p1, r->waveData, n1);
     if (n2 != 0) std::memcpy(p2, r->waveData + n1, n2);
@@ -198,7 +186,6 @@ void SoundChannel::Stop() {
   }
 }
 
-// From the start unless paused; looping as the channel says.
 void SoundChannel::Play() {
   dsound::Buffer* b = buffer;
   uint32_t status;
@@ -209,7 +196,6 @@ void SoundChannel::Play() {
   b->Play(0, 0, looping ? dsound::DSBPLAY_LOOPING : 0);
 }
 
-// The ring filled first (unless paused or already), then played round and round; the clock started.
 void SoundChannel::PlayStream() {
   if (!buffer) return;
   if (streaming != 0) StopStream();
@@ -224,7 +210,6 @@ void SoundChannel::PlayStream() {
   Fatal(0xffffffff, "Error, playstream failed\n\r");
 }
 
-// A ring of ringMilliseconds of the stream (4 seconds), or the sound's size if more (a stream's is 0).
 void SoundChannel::CreateStreamBuffer(SoundResource* r) {
   if (buffer) buffer->Release();
   resource = r;
@@ -248,8 +233,6 @@ void SoundChannel::Cue() {
   cued = 1;
 }
 
-// The next `bytes` of the stream into the ring from writePosition (looping back to the stream's start if the
-// channel loops; else silence after its end).
 void SoundChannel::WriteWaveData(uint32_t bytes) {
   dsound::Buffer* b = buffer;
   uint8_t* p1 = nullptr;
@@ -290,8 +273,6 @@ int32_t SoundChannel::TimerCallback(uintptr_t user) {
   return 1;
 }
 
-// The ring topped up to the play cursor; a stream that doesn't loop stops once its length has played (by the
-// clock). 0 when a refill is already under way.
 int32_t SoundChannel::ServiceBuffer() {
   if (servicing.exchange(1) != 0) return 0;
   elapsed = soundTime() - startTime;
@@ -302,7 +283,6 @@ int32_t SoundChannel::ServiceBuffer() {
   return 1;
 }
 
-// Quirk (kept): past the ring's end, the silence goes over the first part again, not the second (both in the ring).
 void SoundChannel::WriteSilence(uint32_t bytes) {
   uint8_t* p1 = nullptr;
   uint8_t* p2 = nullptr;
@@ -323,7 +303,6 @@ void SoundChannel::WriteSilence(uint32_t bytes) {
   buffer->Unlock(p1, n1, p2, second);
 }
 
-// From writePosition up to the play cursor, round the ring.
 uint32_t SoundChannel::GetMaxWriteSize() {
   uint32_t play, write;
   if (buffer->GetCurrentPosition(&play, &write) != dsound::DS_OK) {

@@ -1,4 +1,4 @@
-// FIX (A): DirectSound's device, buffers and mixer, a stand-in of our own (docs/sound.md, "DirectSound").
+// FIX (A): docs/fixes.md (DirectSoundCreate).
 #include "GameOS/dsound.h"
 
 #include <algorithm>
@@ -14,12 +14,11 @@ void (*trace)(int32_t, int32_t, uint32_t, uint32_t, uint32_t) = nullptr;
 namespace {
 Device theDevice;
 bool deviceMade = false;
-Buffer* buffers = nullptr;  // every secondary buffer, newest first
+Buffer* buffers = nullptr;
 Buffer* primaryBuffer = nullptr;
-WaveFormat mixFormat;       // the primary's (SetFormat), 22050 Hz 16-bit stereo when the renderer installs
+WaveFormat mixFormat;
 int32_t nextId = 1;
 
-// The vtable offsets, for the trace.
 enum : int32_t {
   RELEASE = 0x08, GET_POSITION = 0x10, GET_FREQUENCY = 0x20, GET_STATUS = 0x24, LOCK = 0x2c, PLAY = 0x30,
   SET_POSITION = 0x34, SET_FORMAT = 0x38, SET_VOLUME = 0x3c, SET_PAN = 0x40, SET_FREQUENCY = 0x44, STOP = 0x48,
@@ -32,7 +31,6 @@ void note(int32_t method, const Buffer* b, uint32_t x = 0, uint32_t y = 0, uint3
 
 uint32_t frameBytes(const WaveFormat& f) { return f.blockAlign ? f.blockAlign : 1; }
 
-// A decibel level (hundredths) as a gain.
 double gain(int32_t hundredths) { return hundredths >= 0 ? 1.0 : std::pow(10.0, double(hundredths) / 2000.0); }
 }  // namespace
 
@@ -66,7 +64,6 @@ int32_t Buffer::GetStatus(uint32_t* status) {
   return DS_OK;
 }
 
-// Up to `bytes` from `offset`, in two parts when it runs past the end (the second from the start).
 int32_t Buffer::Lock(uint32_t offset, uint32_t bytes, void** p1, uint32_t* n1, void** p2, uint32_t* n2, uint32_t) {
   note(LOCK, this, offset, bytes);
   if (primary_ || bytes == 0 || bytes > bytes_ || offset >= bytes_) return DSERR_INVALIDPARAM;
@@ -102,7 +99,6 @@ int32_t Buffer::SetFormat(const WaveFormat* format) {
   return DS_OK;
 }
 
-// A level out of DirectSound's range is refused, the old one kept.
 int32_t Buffer::SetVolume(int32_t volume) {
   std::lock_guard<std::recursive_mutex> g(mixLock());
   note(SET_VOLUME, this, uint32_t(volume));
@@ -203,9 +199,6 @@ int32_t DirectSoundCreate(void*, Device** out, void*) {
   return DS_OK;
 }
 
-// Each playing buffer's frames, at its frequency over the mix's rate (the nearest frame), mono to both sides, scaled
-// by its volume and pan as DirectSound's levels (hundredths of a decibel; the pan lowers the other side), added and
-// clipped. A buffer played once stops at its end, its cursor back at the start; one looping wraps.
 void mix(int16_t* out, int32_t frames) {
   std::lock_guard<std::recursive_mutex> g(mixLock());
   const int32_t outChannels = mixFormat.channels ? mixFormat.channels : 2;

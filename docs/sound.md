@@ -366,6 +366,136 @@ source comment gave.
 `[UseMusic]`); `--play-sample N` plays bite N and `--play-music N` tune N (looped) at the first frame, and
 `SoundSystem::update` runs each frame.
 
+## The source comments (`src/GameOS`)
+
+### `soundrenderer.cpp`
+
+- SoundTimer: never made. FIX (A): timeSetEvent and timeKillEvent are a thread of our own, ticking every period.
+- The sound renderer's install and the timer (the original's L:\mcx\Game OS\Sound Renderer\Sound Renderer.cpp and Sound Timer.cpp): docs/sound.md.
+- namespace
+- DirectSound made (a Fatal when it can't be), the primary buffer at 22050 Hz, 16-bit stereo, played; then the channels made.
+- the application's window, DSSCL_EXCLUSIVE
+- Once: the channels and every sound deleted, DirectSound let go.
+- MouseTimer's every 11th tick: each channel with a stream playing has its ring refilled.
+- namespace
+
+### `soundresource.cpp`
+
+- FIX (A): CreateFileA and its kin are win32file's. Quirk (kept): a missing file is INVALID_HANDLE_VALUE in the original, which isn't the 0 it checks; the stand-in's is nullptr, so here it is the Fatal (nothing reaches this).
+- The sound renderer's sounds (the original's L:\mcx\Game OS\Sound Renderer\Sound Resource.cpp): docs/sound.md.
+- ~File, then File's operator delete, as the original.
+- namespace
+- the original reads the empty list's head (none is ever destroyed with the list empty)
+- gos_CreateSoundResource: a new sound (nullptr when there's no memory).
+- Every channel playing it stopped and let go of it, then the sound deleted if it is in the list.
+- A file read whole, a WAV image (the caller's memory, kept) or a file opened to stream; then listed.
+- The name freed, a stream's format and file let go, the sound out of the list. Quirk (kept): a file read whole keeps its image (LoadFile's, never freed), and a stream's file is closed only here.
+- The fmt and data chunks of a RIFF WAVE image, walking its chunks (to the RIFF's own length).
+- `bytes` of the stream: what the file has, then (looping) again from the data's start, or silence after its end. Always `bytes`. Quirk (kept): the stream reads on past its data chunk to the file's end, any chunk after it played as sound (the disc's music has none: docs/sound.md).
+- The stream's file opened and its RIFF header read: the fmt chunk (PCM only) into a format of its own, the data chunk's size cut to whole frames, its length in milliseconds. Any fault is a Fatal naming the file.
+
+### `soundrenderer.h`
+
+- MCX.EXE 2.99.7.2601 @ 0x00758ce0 ?Create@SoundTimer@@QAEXIIKP6AHK@Z@Z (SoundTimer::Create). Never called; preserved. FIX (A): timeSetEvent is a thread of our own.
+- The sound renderer (the original's L:\mcx\Game OS\Sound Renderer\): numbered channels, each a DirectSound buffer playing one sound resource, a WAV in memory or one streamed from its file in a ring the timer thread refills. DirectSound is the stand-in in dsound.h. docs/sound.md.
+- gosEnum_SoundResourceType: a file read whole (LoadFile, which nothing uses), a WAV already in memory, a file streamed.
+- gosEnum_ChannelStatus.
+- A channel's properties (gos_SetChannelProperties): the buffer's controls.
+- One sound (0x40 bytes).
+- A file resource's (type 0), which nothing makes. Never called; preserved.
+- a copy (file and stream)
+- the RIFF image (memory: the caller's)
+- its data chunk
+- the data chunk's size (0 for a stream)
+- into the image, or 0x12 bytes of its own (a stream)
+- where the stream's data starts in its file
+- the stream's length
+- its data chunk's size, whole blocks
+- Cue clears it; nothing reads it
+- One channel (0x4c bytes).
+- SoundTimer's callback; no SoundTimer is ever made. Never called; preserved.
+- WriteSilence's only. Never called; preserved.
+- gos_PauseChannel's only. Never called; preserved.
+- gos_PauseChannel's only. Never called; preserved.
+- a multiple of the sound's own
+- never made
+- the stream's ring filled from its start
+- ServiceBuffer's guard (InterlockedExchange)
+- where the ring is filled up to
+- SoundTimer's, never used
+- the stream's length
+- timeGetTime when it started
+- SoundTimer (0x14 bytes): a multimedia timer calling a channel's callback. Nothing makes one.
+- preserved.
+- the timer (timeSetEvent's id)
+- SRLink (0x10 bytes, with a vtable) and SRLinkedList: the list of every sound resource.
+- link let go, the resources left.
+- inline in SoundResource's constructor
+- inline in its destructor
+- (0x0080a6a8)
+- _srdata g_SRData (0x0080a6b0, 0x90 bytes).
+- timeGetTime (the streams' clock, milliseconds); a test may set its own.
+- preserved.
+- MouseTimer's refill (updisp.cpp, 0x0061ef6f..): each channel streaming a file, its ring topped up.
+
+- SoundResource::Read's depth (`readEntries`, 0x0080a74c).
+
+### `dsound.h`
+
+- FIX (A): DirectSound, which the sound renderer (src/GameOS/) plays through, as a stand-in of our own: the device, its primary buffer and the secondary buffers with the methods the original calls, each as DirectSound answers it, and a mixer of our own in place of DirectSound's. The front end pulls the mix (src/frontend/sdl/audio_sdl.cpp); a test can pull it itself. docs/sound.md, "DirectSound".
+- The results the original checks (DS_OK, and DirectSound's errors as the stand-in gives them).
+- DSBUFFERDESC flags and the status and play flags.
+- WAVEFORMATEX (0x12 bytes in the original; packed so).
+- 1: PCM
+- DSBUFFERDESC (0x14 bytes).
+- IDirectSoundBuffer: a block of sound in its own format, played from its play cursor, at its volume, pan and frequency. The primary buffer only takes its format (the mix's) and Play.
+- The test's view (not DirectSound's).
+- in frames, the mixer's
+- hundredths of a decibel, 0 full
+- hundredths of a decibel off the other side
+- 0: the format's
+- IDirectSound.
+- DirectSoundCreate: the one device (DSERR_NODRIVER when the front end has no sound to give: audioOut.open).
+- The mix of every playing buffer, `frames` frames in the primary buffer's format (16-bit stereo), into `out`; each buffer's play cursor moved on. The front end's audio thread calls it (and a test may).
+- What the front end gives (src/frontend/sdl/audio_sdl.cpp): open starts pulling mix at the primary format's rate (false: no sound device), close stops. Without a front end, nothing pulls the mix: buffers then stand still.
+- Each call the original makes on a buffer, for the differential tests: the method's vtable offset, the buffer's id and its arguments. nullptr: none.
+- Taken around the mix and every buffer change (the audio thread's and the game's).
+- namespace dsound
+
+### `soundchannel.cpp`
+
+- FIX (A): the game's thread changes a channel's buffer while the timer thread may be refilling it (the original takes SoundCritSec only around the refills): each call that changes a channel takes it too.
+- DirectSound's pan for the channel's -1..1. FIX (bug): the original cuts the pan to a whole number before scaling it, so only -1, 0 and 1 move a sound, and the game's own pans (never past a half) all play in the middle; with the fix, scaled first (docs/sound.md, "Volume and pan").
+- FIX (A): when Lock refuses (a sound with no data), the original copies through the pointers it never got.
+- The sound renderer's channels (the original's L:\mcx\Game OS\Sound Renderer\Sound Channel.cpp): docs/sound.md.
+- DirectSound's buffer flags for a channel's properties.
+- The channel's volume, frequency and pan on its new buffer, those its properties allow. Quirk (kept): the volume runs from -20 dB (0) to full (1), never silent.
+- namespace
+- The buffer's frequency times this, no more than 100 kHz.
+- A sound in memory: a new buffer, then played from the start (or on, when paused). A stream: the one playing stopped, a ring for the new one, then played.
+- Stopped with no sound; paused; playing while its buffer plays or it streams; else stopped.
+- A buffer the sound's size, the sound copied in, then the channel's controls.
+- From the start unless paused; looping as the channel says.
+- The ring filled first (unless paused or already), then played round and round; the clock started.
+- A ring of ringMilliseconds of the stream (4 seconds), or the sound's size if more (a stream's is 0).
+- The next `bytes` of the stream into the ring from writePosition (looping back to the stream's start if the channel loops; else silence after its end).
+- The ring topped up to the play cursor; a stream that doesn't loop stops once its length has played (by the clock). 0 when a refill is already under way.
+- Quirk (kept): past the ring's end, the silence goes over the first part again, not the second (both in the ring).
+- From writePosition up to the play cursor, round the ring.
+
+### `dsound.cpp`
+
+- FIX (A): DirectSound's device, buffers and mixer, a stand-in of our own (docs/sound.md, "DirectSound").
+- every secondary buffer, newest first
+- the primary's (SetFormat), 22050 Hz 16-bit stereo when the renderer installs
+- The vtable offsets, for the trace.
+- A decibel level (hundredths) as a gain.
+- namespace
+- Up to `bytes` from `offset`, in two parts when it runs past the end (the second from the start).
+- A level out of DirectSound's range is refused, the old one kept.
+- Each playing buffer's frames, at its frequency over the mix's rate (the nearest frame), mono to both sides, scaled by its volume and pan as DirectSound's levels (hundredths of a decibel; the pan lowers the other side), added and clipped. A buffer played once stops at its end, its cursor back at the start; one looping wraps.
+- namespace dsound
+
 ## Tests
 
 - Differential (`tests/differential`, the original x86 in Unicorn over a fake DirectSound that answers as the

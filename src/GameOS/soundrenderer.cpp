@@ -1,5 +1,3 @@
-// The sound renderer's install and the timer (the original's L:\mcx\Game OS\Sound Renderer\Sound Renderer.cpp and
-// Sound Timer.cpp): docs/sound.md.
 #include "GameOS/soundrenderer.h"
 
 #include <atomic>
@@ -20,8 +18,6 @@ uint32_t steadyMilliseconds() {
 
 uint32_t (*soundTime)() = steadyMilliseconds;
 
-// DirectSound made (a Fatal when it can't be), the primary buffer at 22050 Hz, 16-bit stereo, played; then the
-// channels made.
 void SoundRendererInstall(int32_t channels) {
   g_SRData = SRData{};
   if (dsound::DirectSoundCreate(nullptr, &g_SRData.directSound, nullptr) != dsound::DS_OK)
@@ -30,7 +26,7 @@ void SoundRendererInstall(int32_t channels) {
   const dsound::WaveFormat primary{1, 2, 0x5622, 0x15888, 4, 16, 0};
   dsound::BufferDesc desc;
   desc.flags = dsound::DSBCAPS_PRIMARYBUFFER;
-  g_SRData.directSound->SetCooperativeLevel(nullptr, 3);  // the application's window, DSSCL_EXCLUSIVE
+  g_SRData.directSound->SetCooperativeLevel(nullptr, 3);
   g_SRData.directSound->CreateSoundBuffer(&desc, &g_SRData.primary, nullptr);
   g_SRData.primary->SetFormat(&primary);
   g_SRData.primary->Play(0, 0, dsound::DSBPLAY_LOOPING);
@@ -38,7 +34,6 @@ void SoundRendererInstall(int32_t channels) {
   for (int32_t i = 0; i < channels; ++i) g_SRData.channels[i] = new SoundChannel;
 }
 
-// Once: the channels and every sound deleted, DirectSound let go.
 void SoundRendererUninstall() {
   if (globalSoundUninstalled != 0) return;
   for (int32_t i = 0; i < g_SRData.numChannels; ++i) {
@@ -56,7 +51,6 @@ void SoundRendererUninstall() {
 
 void SoundRendererUpdate() {}
 
-// MouseTimer's every 11th tick: each channel with a stream playing has its ring refilled.
 void serviceStreams() {
   for (int32_t i = 0; i < g_SRData.numChannels; ++i) {
     SoundChannel* c = g_SRData.channels[i];
@@ -64,7 +58,7 @@ void serviceStreams() {
   }
 }
 
-// SoundTimer: never made. FIX (A): timeSetEvent and timeKillEvent are a thread of our own, ticking every period.
+// FIX (A): docs/fixes.md (SoundTimer).
 namespace {
 struct TimerThread {
   std::atomic<bool> running{true};

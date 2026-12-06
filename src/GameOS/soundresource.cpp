@@ -1,4 +1,3 @@
-// The sound renderer's sounds (the original's L:\mcx\Game OS\Sound Renderer\Sound Resource.cpp): docs/sound.md.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -23,7 +22,6 @@ char* copyName(const char* name) {
   return s;
 }
 
-// ~File, then File's operator delete, as the original.
 void freeFile(File* f) {
   f->File::~File();
   File::operator delete(f);
@@ -56,7 +54,7 @@ void SRLinkedList::add(SoundResource* item) {
 
 void SRLinkedList::remove(SoundResource* item) {
   SRLink* first = head;
-  if (!first) return;  // the original reads the empty list's head (none is ever destroyed with the list empty)
+  if (!first) return;
   SRLink* second = first->next;
   if (first->item == item) {
     --count;
@@ -86,12 +84,10 @@ SRLinkedList::~SRLinkedList() {
   }
 }
 
-// gos_CreateSoundResource: a new sound (nullptr when there's no memory).
 void gos_CreateSoundResource(void** out, const char* name, gosEnum_SoundResourceType type, uint32_t flags) {
   *out = new SoundResource(name, type, flags);
 }
 
-// Every channel playing it stopped and let go of it, then the sound deleted if it is in the list.
 void gos_DestroySoundResource(void* resource) {
   std::lock_guard<std::recursive_mutex> lock(soundCritSec());
   for (int32_t i = 0; i < g_SRData.numChannels; ++i) {
@@ -108,7 +104,6 @@ void gos_DestroySoundResource(void* resource) {
   }
 }
 
-// A file read whole, a WAV image (the caller's memory, kept) or a file opened to stream; then listed.
 SoundResource::SoundResource(const char* name, gosEnum_SoundResourceType t, uint32_t f) : type(t), flags(f) {
   if (t == SOUNDRESOURCE_FILE) {
     fileName = copyName(name);
@@ -123,8 +118,6 @@ SoundResource::SoundResource(const char* name, gosEnum_SoundResourceType t, uint
   m_soundResources.add(this);
 }
 
-// The name freed, a stream's format and file let go, the sound out of the list. Quirk (kept): a file read whole
-// keeps its image (LoadFile's, never freed), and a stream's file is closed only here.
 SoundResource::~SoundResource() {
   if (fileName) std::free(fileName);
   File* f = stream;
@@ -141,8 +134,7 @@ SoundResource::~SoundResource() {
   m_soundResources.remove(this);
 }
 
-// FIX (A): CreateFileA and its kin are win32file's. Quirk (kept): a missing file is INVALID_HANDLE_VALUE in the
-// original, which isn't the 0 it checks; the stand-in's is nullptr, so here it is the Fatal (nothing reaches this).
+// FIX (A): docs/fixes.md (SoundResource::LoadFile).
 void SoundResource::LoadFile() {
   win32::HANDLE h = win32::CreateFileA(fileName, win32::GENERIC_READ, win32::OPEN_EXISTING);
   if (!h) Fatal(0xffffffff, "Cannot load sound resource!\n");
@@ -157,7 +149,6 @@ void SoundResource::LoadFile() {
   win32::CloseHandle(h);
 }
 
-// The fmt and data chunks of a RIFF WAVE image, walking its chunks (to the RIFF's own length).
 void SoundResource::GetWaveInfo(uint8_t* riff, dsound::WaveFormat** fmt, uint8_t** wave, uint32_t* size) {
   const uint32_t length = u32(riff + 4);
   uint8_t* p = riff + 12;
@@ -178,9 +169,6 @@ void SoundResource::GetWaveInfo(uint8_t* riff, dsound::WaveFormat** fmt, uint8_t
   }
 }
 
-// `bytes` of the stream: what the file has, then (looping) again from the data's start, or silence after its end.
-// Always `bytes`. Quirk (kept): the stream reads on past its data chunk to the file's end, any chunk after it
-// played as sound (the disc's music has none: docs/sound.md).
 uint32_t SoundResource::Read(uint8_t* buffer, uint32_t bytes, bool loop) {
   ++readEntries;
   if (readEntries > 3) Fatal(bytes, " Recursed more than 3 times into Sound Read ");
@@ -224,8 +212,6 @@ void SoundResource::Cue() {
   readPosition = 0;
 }
 
-// The stream's file opened and its RIFF header read: the fmt chunk (PCM only) into a format of its own, the data
-// chunk's size cut to whole frames, its length in milliseconds. Any fault is a Fatal naming the file.
 void SoundResource::Open() {
   char message[1024];
   File* f = new File;
