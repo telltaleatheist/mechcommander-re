@@ -58,7 +58,7 @@ table, and makes the module registry (`maxModules` entries) and the library regi
 The scanner reads a line at a time into a 2,048-byte buffer (`sourceBuffer`), through the game's `File` (so loose
 files and the FastFiles both work, `docs/fastfile.md`). At most six files are open at once (the script and its
 includes) and 256 read in all; the end of a file is the character 0x7f. `//` comments run to the end of the line,
-`/* */` to the closing `*/`. Names are lowercased (A to Z only) before they are looked up, so `Order1Status` and
+`/* */` to the closing `*/`. Names are lowercased (A to Z only, the VC6 runtime's `_strlwr` in the "C" locale) before they are looked up, so `Order1Status` and
 `order1status` are one name, and so are `T` and `t`.
 
 ## Tokens
@@ -76,7 +76,8 @@ Digits are added up as a float, one at a time (`value * 10 + digit`, rounded to 
 they are only counted. An integer is that float through `_ftol`, which wraps past 2^31, so 99999999999 compiles as
 some other integer; only 0x80000000 itself is "out of range". The exponent never parses: after the 'e' the code
 looks at the 'e' itself again, so `1.5e3` is error 7, "Invalid exponent". A number at the very end of a file (no
-newline after it) is error 7 too: the end-of-file character is read as an exponent.
+newline after it) is error 7 too: the end-of-file character is read as an exponent. A fraction's digits scale by
+`__CIpow(10.0, n)`, exact for 10^-1 to 10^-20 (the differential test checks each against the original's).
 
 ## Directives
 
@@ -97,7 +98,9 @@ Binary trees by name, one per scope, in a display of three levels: 0 the built-i
 module, 2 a function. A deeper scope is error 17 and ends the program. Each node (0x4c bytes) is
 a name, its kind (constant, type, variable, value or `@` reference parameter, function), its type, and the kind's
 details (a constant's value, a variable's offset, a function's parameters, locals, table and code). A name looked
-up and not found is error 13, and is then entered as an undefined name of `DummyType`.
+up and not found is error 13, and is then entered as an undefined name of `DummyType`. A name entered into an empty
+local table is lost to the caller's root. Removing a node with two children (never called) takes the left subtree's
+leftmost node; the successor branch, whose test sits inside the "both children" one, is dead.
 
 Numbers and strings in the code are entered in the module's table too, once per spelling (the text itself as the
 name). A library's names are
@@ -116,8 +119,8 @@ names share a key: `getpilotwounds` and `setpilotwounds` are both 0x94.
 A module or function's declarations come in a fixed order: `const`, `type`, `var`, then (at the module level only)
 the functions. A function inside a function is error 45.
 
-- A constant is a number (with a sign), another constant's name, or a string: one character is a char, longer
-  an array of chars.
+- A constant is a number (with a sign, which wraps: the negated minimum stays the minimum), another constant's name,
+  or a string: one character is a char, longer an array of chars (element count one more, for the 0).
 - Types are `integer`, `real`, `char`, `boolean`, a type's name, a type with dimensions (`real[2,3]`), or an
   enumeration (`(red, green, blue)`). A dimension is an integer or an integer constant's name. A number, string or
   sign where a type should be ends the program (`_exit(666)`).
@@ -171,7 +174,8 @@ before each statement's first token, and with debug information the file number 
 marker ('D') holds 4 bytes for a jump (an `if`'s else, a loop's end), later replaced with the offset to where it
 lands. A `switch` ends in a table of its labels' values and branches' offsets. At a routine's end
 `createCodeSegment` copies the buffer to a segment of its own in the code heap. Within 100 bytes of the buffer's
-end the code is too big: error 18, and the program ends.
+end the code is too big: error 18, and the program ends. The two segments a `return` jumps to
+(`ExitRoutineCodeSegment`, `ExitOrderCodeSegment`, two tokens each: 0x27, then 0x0e) are static objects at their original addresses, like `DummyType`.
 
 ## Compiling a module
 
@@ -374,6 +378,12 @@ Where the original reads or writes outside its memory the port guards it, FIX (A
 local when its routine isn't running (the original walks a frame long gone, address 0x10 after a module's run)
 prints nothing; a watch added while the count is below 0 isn't written before the list; texts stop at their
 buffers. The print callback's 32-bit field holds a number for the callback, not a pointer.
+
+`Debugger::sprintArrayValue` gives an array element by its subscripts ("[i,j]", each checked against its dimension), a
+char array as a quoted string and another array as "Could you be more specific?"; `showValue` prints "SHOW ARRAY" for
+an array. With the debugger on, the game's `userInit` makes the debugger window ("ABL Developer Studio (tm)") and a
+"Game System" window, to which the attack orders print the pilot's weapon ranges; each frame in debug mode the game
+also runs `MultiPlayer::processReceiveList`, when there is an `MPlayer`.
 
 The window: `ScrollingTextWindow` (the output pane: a line printed at its foot scrolls everything up 10 pixels, in
 the system font) is ported. `DebuggerWindow` (its three functions: the pane, a title bar and the command line)

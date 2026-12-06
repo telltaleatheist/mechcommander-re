@@ -41,8 +41,6 @@ uint32_t callbackNumber(void (*callback)(char*)) {
 }
 
 // FIX (A): the original's sprintf and strcat write any length into the debugger's 512-byte message (or the 512
-// it was handed); a longer text runs on over what follows (the debugger pointer, the caller's frame). Here it
-// stops at 511 characters. docs/fixes.md.
 constexpr size_t kText = sizeof(Debugger::message);
 void format(char* dest, const char* f, ...) {
   va_list args;
@@ -57,12 +55,8 @@ void append(char* dest, const char* text) {
 
 ABLModule* moduleAt(AblAddr module) { return ABLModule::at(module); }
 
-// A variable's item: a local's in its level's frame (through the static links), a static's in the static data, an
-// eternal's at the stack's bottom (sprintSimpleValue's and sprintArrayValue's own copies of execVariable's).
-// 0 for another kind, which is never made (the original reads the caller's text buffer as the item).
 // FIX (A): asked for a local when its routine isn't running (the window's "p" between stops), the original walks
 // whatever frame is left and reads outside ABL's memory (address 0x10 after a module's run), which crashes. Here
-// the variable has no value: 0, and nothing is written. docs/fixes.md.
 AblAddr itemOf(const SymTableNode* s) {
   AblAddr item = 0;
   switch (s->defn.data.varType) {
@@ -86,19 +80,16 @@ AblAddr itemOf(const SymTableNode* s) {
   }
   return ablIsMemory(item, 4) ? item : 0;
 }
-}  // namespace
+}
 
-// ===== WatchManager.
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f430 ??2WatchManager@@SAPAXI@Z (WatchManager::operator new): never called; preserved.
-// From AblStackHeap.
 AblAddr WatchManager::operator_new(uint32_t size) { return ablMalloc(AblStackHeap, size); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f450 ??3WatchManager@@SAXPAX@Z (WatchManager::operator delete): never called; preserved.
 void WatchManager::operator_delete(AblAddr manager) { ablFree(AblStackHeap, manager); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f470 ?init@WatchManager@@QAEJJ@Z (WatchManager::init): never called; preserved. Room for
-// max watches, none yet. -1: no memory for the list.
 int32_t WatchManager::init(int32_t max) {
   maxWatches = max;
   numWatches = 0;
@@ -107,7 +98,6 @@ int32_t WatchManager::init(int32_t max) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f4b0 ?destroy@WatchManager@@QAEXXZ (WatchManager::destroy): never called; preserved. The
-// list freed. The watched nodes keep their watches' addresses.
 void WatchManager::destroy() {
   if (watches != 0) {
     ablFree(AblStackHeap, watches);
@@ -118,8 +108,6 @@ void WatchManager::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f4e0 ?add@WatchManager@@QAEPAU_Watch@@PAU_SymTableNode@@@Z (WatchManager::add): never
-// called; preserved. A variable's or parameter's watch (a constant's too): the one it has, else a new one at the list's
-// end, all off. 0 for another kind of node, or a full list.
 AblAddr WatchManager::add(AblAddr idPtr) {
   SymTableNode* id = sym(idPtr);
   int32_t key = id->defnKey;
@@ -127,8 +115,6 @@ AblAddr WatchManager::add(AblAddr idPtr) {
   if (id->info != 0) return id->info;
   if (numWatches >= maxWatches) return 0;
   // FIX (A): after removeAll a stale watch's removal (see remove) can take the count below 0; the original then
-  // writes the new watch before the list, over the heap's own words. Here no watch is added: the full list's
-  // answer. docs/fixes.md.
   if (numWatches < 0) return 0;
   AblAddr w = watches + static_cast<AblAddr>(numWatches * 0x14);
   id->info = w;
@@ -138,10 +124,6 @@ AblAddr WatchManager::add(AblAddr idPtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f570 ?remove@WatchManager@@QAEJPAU_SymTableNode@@@Z (WatchManager::remove): never called;
-// preserved. A node's watch taken off: 1 for no node, 2 for one not watched. The original's shift never moves on: the
-// watch after the removed one is copied into its place once for each watch after it, so that one is in the list twice
-// and the last is dropped (its node still holds an address past the count). One not found in the list (such a stale
-// one) only takes the count down. docs/abl.md, "The debugger".
 int32_t WatchManager::remove(AblAddr idPtr) {
   if (idPtr == 0) return 1;
   SymTableNode* id = sym(idPtr);
@@ -162,7 +144,6 @@ int32_t WatchManager::remove(AblAddr idPtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f610 ?removeAll@WatchManager@@QAEJXZ (WatchManager::removeAll): never called; preserved.
-// Every watch in the count cleared and its node's address with it; returns how many there were.
 int32_t WatchManager::removeAll() {
   int32_t count = numWatches;
   Watch* w = ablPtr<Watch>(watches);
@@ -176,8 +157,6 @@ int32_t WatchManager::removeAll() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f650 ?setStore@WatchManager@@QAEJPAU_SymTableNode@@HH@Z (WatchManager::setStore): never
-// called; preserved. A variable's stores watched (and stopped at, by breakToDebug), or not: turning it off removes the
-// watch unless its reads are watched. 1 for no node, 2 for no room.
 int32_t WatchManager::setStore(AblAddr idPtr, int32_t state, int32_t breakToDebug) {
   if (idPtr == 0) return 1;
   AblAddr w = sym(idPtr)->info;
@@ -199,7 +178,6 @@ int32_t WatchManager::setStore(AblAddr idPtr, int32_t state, int32_t breakToDebu
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f6d0 ?setFetch@WatchManager@@QAEJPAU_SymTableNode@@HH@Z (WatchManager::setFetch): never
-// called; preserved. As setStore, for its reads.
 int32_t WatchManager::setFetch(AblAddr idPtr, int32_t state, int32_t breakToDebug) {
   if (idPtr == 0) return 1;
   AblAddr w = sym(idPtr)->info;
@@ -221,31 +199,25 @@ int32_t WatchManager::setFetch(AblAddr idPtr, int32_t state, int32_t breakToDebu
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f750 ?getStore@WatchManager@@QAEJPAU_SymTableNode@@@Z (WatchManager::getStore): never
-// called; preserved.
 int32_t WatchManager::getStore(AblAddr idPtr) {
   AblAddr w = sym(idPtr)->info;
   return w == 0 ? 0 : ablPtr<Watch>(w)->store;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f770 ?getFetch@WatchManager@@QAEJPAU_SymTableNode@@@Z (WatchManager::getFetch): never
-// called; preserved.
 int32_t WatchManager::getFetch(AblAddr idPtr) {
   AblAddr w = sym(idPtr)->info;
   return w == 0 ? 0 : ablPtr<Watch>(w)->fetch;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f790 ?print@WatchManager@@QAEXXZ (WatchManager::print): never called; preserved. Nothing
-// (the list was never printed).
 void WatchManager::print() {}
 
-// ===== BreakPointManager.
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f7a0 ??2BreakPointManager@@SAPAXI@Z (BreakPointManager::operator new): never called;
-// preserved.
 AblAddr BreakPointManager::operator_new(uint32_t size) { return ablMalloc(AblStackHeap, size); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f7c0 ??3BreakPointManager@@SAXPAX@Z (BreakPointManager::operator delete): never called;
-// preserved.
 void BreakPointManager::operator_delete(AblAddr manager) { ablFree(AblStackHeap, manager); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f7e0 ?init@BreakPointManager@@QAEJJ@Z (BreakPointManager::init): never called; preserved.
@@ -257,7 +229,6 @@ int32_t BreakPointManager::init(int32_t max) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f810 ?destroy@BreakPointManager@@QAEXXZ (BreakPointManager::destroy): never called;
-// preserved.
 void BreakPointManager::destroy() {
   if (breakPoints != 0) {
     ablFree(AblStackHeap, breakPoints);
@@ -268,9 +239,6 @@ void BreakPointManager::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f840 ?add@BreakPointManager@@QAEJJ@Z (BreakPointManager::add): never called; preserved. A
-// line put in order: 1 for a full list, 2 for a line below 1, 0 otherwise (one there already too). The original's shift
-// copies forward, so the line at the new one's place fills every slot after it: adding 15 to 10, 20, 30 gives 10, 15,
-// 20, 20. docs/abl.md, "The debugger".
 int32_t BreakPointManager::add(int32_t lineNumber) {
   int32_t count = numBreakPoints;
   if (count == maxBreakPoints) return 1;
@@ -291,7 +259,6 @@ int32_t BreakPointManager::add(int32_t lineNumber) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f8c0 ?remove@BreakPointManager@@QAEJJ@Z (BreakPointManager::remove): never called;
-// preserved. A line taken out, those after it moved down. A line not there still takes the count down (below 0 even).
 int32_t BreakPointManager::remove(int32_t lineNumber) {
   int32_t index = 0;
   for (; index < numBreakPoints; index++)
@@ -305,7 +272,6 @@ int32_t BreakPointManager::remove(int32_t lineNumber) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f910 ?removeAll@BreakPointManager@@QAEJXZ (BreakPointManager::removeAll): never called;
-// preserved.
 int32_t BreakPointManager::removeAll() {
   int32_t count = numBreakPoints;
   numBreakPoints = 0;
@@ -313,7 +279,6 @@ int32_t BreakPointManager::removeAll() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f920 ?isBreakPoint@BreakPointManager@@QAEHJ@Z (BreakPointManager::isBreakPoint): never
-// called; preserved.
 int32_t BreakPointManager::isBreakPoint(int32_t lineNumber) {
   for (int32_t i = 0; i < numBreakPoints; i++)
     if (lineNumber == ablGet32(breakPoints + static_cast<AblAddr>(i * 4))) return 1;
@@ -321,20 +286,16 @@ int32_t BreakPointManager::isBreakPoint(int32_t lineNumber) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f960 ?print@BreakPointManager@@QAEXXZ (BreakPointManager::print): never called;
-// preserved. Nothing.
 void BreakPointManager::print() {}
 
-// ===== Debugger.
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f970 ??2Debugger@@SAPAXI@Z (Debugger::operator new): never called; preserved. From
-// AblStackHeap.
 AblAddr Debugger::operator_new(uint32_t size) { return ablMalloc(AblStackHeap, size); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f990 ??3Debugger@@SAXPAX@Z (Debugger::operator delete): never called; preserved.
 void Debugger::operator_delete(AblAddr d) { ablFree(AblStackHeap, d); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f9b0 ?init@Debugger@@QAEJP6AXPAD@ZPAVABLModule@@@Z (Debugger::init): never called;
-// preserved. The print callback, and the module (its watches and breakpoints) when one is given (ABLi_init gives none).
 int32_t Debugger::init(void (*callback)(char* s), AblAddr newModule) {
   printCallback = callbackNumber(callback);
   module = newModule;
@@ -349,15 +310,12 @@ int32_t Debugger::init(void (*callback)(char* s), AblAddr newModule) {
 void Debugger::destroy() {}
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f9f0 ?print@Debugger@@QAEJPAD@Z (Debugger::print): never called; preserved. The text to
-// the callback (the game's ABLDebuggerPrintCallback, HonorB: the debugger window's output).
 int32_t Debugger::print(const char* s) {
   if (printCallback != 0 && printCallback <= kMaxCallbacks) printCallbacks[printCallback - 1](const_cast<char*>(s));
   return 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061fa10 ?setModule@Debugger@@QAEXPAVABLModule@@@Z (Debugger::setModule): never called;
-// preserved. The module now running, its watches, breakpoints, step and trace. Its traceEntry and traceExit aren't
-// read: the debugger's follow the module's trace.
 void Debugger::setModule(AblAddr newModule) {
   ABLModule* m = moduleAt(newModule);
   module = newModule;
@@ -370,8 +328,6 @@ void Debugger::setModule(AblAddr newModule) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061fa40 ?setWatch@Debugger@@QAEJJ@Z (Debugger::setWatch): never called; preserved.
-// A watch set from the scanner's next tokens: a name (and the token after it read), states as WATCH_*; a ';'
-// lists the watches (the list prints nothing).
 int32_t Debugger::setWatch(int32_t states) {
   getToken();
   if (curToken != TKN_IDENTIFIER) {
@@ -397,8 +353,6 @@ int32_t Debugger::setWatch(int32_t states) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061fb10 ?addBreakPoint@Debugger@@QAEJXZ (Debugger::addBreakPoint): never called;
-// preserved. A breakpoint at the scanner's next number (an integer's), or the list (nothing) for a ';'; its
-// heading is the watches' own.
 int32_t Debugger::addBreakPoint() {
   getToken();
   if (curToken == TKN_NUMBER) {
@@ -412,7 +366,6 @@ int32_t Debugger::addBreakPoint() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061fb60 ?removeBreakPoint@Debugger@@QAEJXZ (Debugger::removeBreakPoint): never called;
-// preserved. As addBreakPoint; a ';' removes them all.
 int32_t Debugger::removeBreakPoint() {
   getToken();
   if (curToken == TKN_NUMBER) {
@@ -425,8 +378,6 @@ int32_t Debugger::removeBreakPoint() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061fbb0 ?sprintStatement@Debugger@@QAEXPAD@Z (Debugger::sprintStatement): never called;
-// preserved. The statement about to run, read back from its code, appended: each token's word (a name's or literal's
-// node's name) after a space, up to and with the first ';', end word or then, or to the next statement.
 void Debugger::sprintStatement(char* dest) {
   AblAddr p = statementStartPtr;
   bool last = false;
@@ -465,13 +416,9 @@ void Debugger::sprintStatement(char* dest) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061fd80 ?sprintLineNumber@Debugger@@QAEXPAD@Z (Debugger::sprintLineNumber): never
-// called; preserved. Only "LINE#" (the number was never put after it).
 void Debugger::sprintLineNumber(char* dest) { format(dest, "LINE#"); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061fda0 ?sprintDataValue@Debugger@@QAEXPADPATStackItem@@PAU_Type@@@Z
-// (Debugger::sprintDataValue): never called; preserved. A value's text by its type: an enumeration's (but a boolean's)
-// as an integer, a real to six places, a boolean "true" for 1 (anything else "false"), a char, "CHAR ARRAY" or "ARRAY";
-// nothing written for another type.
 void Debugger::sprintDataValue(char* dest, AblAddr data, AblAddr dataType) {
   if (typ(dataType)->form == FRM_ENUM && dataType != BooleanTypePtr) dataType = IntegerTypePtr;
   if (dataType == IntegerTypePtr) {
@@ -488,9 +435,6 @@ void Debugger::sprintDataValue(char* dest, AblAddr data, AblAddr dataType) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061fea0 ?sprintSimpleValue@Debugger@@QAEJPADPAU_SymTableNode@@@Z
-// (Debugger::sprintSimpleValue): never called; preserved. A name's value: a constant's (an integer, a char, else a real
-// to four places), a variable's from its item (a reference parameter's through it): "ARRAY", an integer (an
-// enumeration's too), a quoted char, else a real.
 int32_t Debugger::sprintSimpleValue(char* dest, AblAddr symbol) {
   const SymTableNode* s = sym(symbol);
   AblAddr type = s->typePtr;
@@ -525,9 +469,6 @@ int32_t Debugger::sprintSimpleValue(char* dest, AblAddr symbol) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00620030 ?sprintArrayValue@Debugger@@QAEJPADPAU_SymTableNode@@0@Z
-// (Debugger::sprintArrayValue): never called; preserved. An array's element by subscripts ("[i,j]", each checked
-// against its dimension: 1 when out of range), or the whole array: a char array's as a quoted string, another array's
-// "Could you be more specific?". A constant's is its string.
 int32_t Debugger::sprintArrayValue(char* dest, AblAddr symbol, char* subscriptString) {
   const SymTableNode* s = sym(symbol);
   if (s->defnKey == DFN_CONST) {
@@ -566,8 +507,6 @@ int32_t Debugger::sprintArrayValue(char* dest, AblAddr symbol, char* subscriptSt
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006201d0 ?sprintValue@Debugger@@QAEJPAD0@Z (Debugger::sprintValue): never called; preserved.
-// "name" or "name[i,j]" found in the debugged module (the routine running's scope first): its value's text, 1 when
-// there is no such name (or a subscript is out of range). The '[' is cut off the caller's text.
 int32_t Debugger::sprintValue(char* dest, char* exprString) {
   char* bracket = strchr(exprString, '[');
   if (bracket == nullptr) {
@@ -589,14 +528,11 @@ int32_t Debugger::sprintValue(char* dest, char* exprString) {
   *bracket = 0;
   AblAddr symbol = moduleAt(debugModule)->findSymbol(exprString, CurRoutineIdPtr, 0);
   if (symbol == 0) return 1;
-  // (the original returns sprintArrayValue's 0 whatever it says)
   sprintArrayValue(dest, symbol, subscripts);
   return 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006202f0 ?traceStatementExecution@Debugger@@QAEJXZ (Debugger::traceStatementExecution): never
-// called; preserved. Before each statement: a breakpoint on its line is announced and stops; in step mode every
-// statement stops.
 int32_t Debugger::traceStatementExecution() {
   int32_t stepping = step;
   if (breakPointManager != 0 && BreakPointManager::at(breakPointManager)->isBreakPoint(execLineNumber) != 0) {
@@ -611,7 +547,6 @@ int32_t Debugger::traceStatementExecution() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00620360 ?traceRoutineEntry@Debugger@@QAEJPAU_SymTableNode@@@Z (Debugger::traceRoutineEntry):
-// never called; preserved.
 int32_t Debugger::traceRoutineEntry(AblAddr idPtr) {
   if (traceEntry != 0) {
     ABLModule* m = moduleAt(module);
@@ -622,7 +557,6 @@ int32_t Debugger::traceRoutineEntry(AblAddr idPtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006203b0 ?traceRoutineExit@Debugger@@QAEJPAU_SymTableNode@@@Z (Debugger::traceRoutineExit):
-// never called; preserved.
 int32_t Debugger::traceRoutineExit(AblAddr idPtr) {
   if (traceExit != 0) {
     ABLModule* m = moduleAt(module);
@@ -633,8 +567,6 @@ int32_t Debugger::traceRoutineExit(AblAddr idPtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00620400 ?traceDataStore@Debugger@@QAEJPAU_SymTableNode@@PAU_Type@@PATStackItem@@1@Z
-// (Debugger::traceDataStore): never called; preserved. A store into a watched variable: the module, line, name ("[#]"
-// after an array's) and the value stored; stops when the watch says so.
 int32_t Debugger::traceDataStore(AblAddr id, AblAddr idType, AblAddr target, AblAddr targetType) {
   AblAddr w = sym(id)->info;
   if (w == 0 || ablPtr<Watch>(w)->store == 0) return 0;
@@ -651,8 +583,6 @@ int32_t Debugger::traceDataStore(AblAddr id, AblAddr idType, AblAddr target, Abl
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006204a0 ?traceDataFetch@Debugger@@QAEJPAU_SymTableNode@@PAU_Type@@PATStackItem@@@Z
-// (Debugger::traceDataFetch): never called; preserved. As traceDataStore, for a read ("[#]" by the variable's own
-// type).
 int32_t Debugger::traceDataFetch(AblAddr id, AblAddr idType, AblAddr data) {
   AblAddr w = sym(id)->info;
   if (w == 0 || ablPtr<Watch>(w)->fetch == 0) return 0;
@@ -669,8 +599,6 @@ int32_t Debugger::traceDataFetch(AblAddr id, AblAddr idType, AblAddr data) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00620540 ?showValue@Debugger@@QAEXXZ (Debugger::showValue): never called; preserved.
-// An expression from the scanner compiled and run, its value printed ("SHOW ARRAY" for an array). The code it
-// runs is wherever codeSegmentPtr was, not the expression just compiled.
 void Debugger::showValue() {
   getToken();
   if (curToken == TKN_SEMICOLON) {
@@ -696,12 +624,9 @@ void Debugger::showValue() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00620620 ?assignVariable@Debugger@@QAEXXZ (Debugger::assignVariable): never called;
-// preserved. Only reads a token (never written).
 void Debugger::assignVariable() { getToken(); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00620630 ?displayModuleInstanceRegistry@Debugger@@QAEXJ@Z
-// (Debugger::displayModuleInstanceRegistry): never called; preserved. Every module instance, two to a line: "(id)
-// name". The column count isn't used.
 void Debugger::displayModuleInstanceRegistry(int32_t /*columns*/) {
   for (int32_t row = 0, right = 1; row < (NumModuleInstances + 1) / 2; row++, right += 2) {
     char line[200];
@@ -718,9 +643,6 @@ void Debugger::displayModuleInstanceRegistry(int32_t /*columns*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00620720 ?processCommand@Debugger@@QAEXJPADJPAVABLModule@@@Z (Debugger::processCommand):
-// never called; preserved. A command from the debugger window (the game's ABLDebuggerEventRoutine reads the command
-// line): DebugCommandCode. Trace and step set the debugged module's flags, and the debugger's own when that module is
-// the one running.
 void Debugger::processCommand(int32_t commandId, char* strParam1, int32_t numParam1, AblAddr moduleParam1) {
   switch (commandId) {
   case DEBUG_COMMAND_SET_MODULE:
@@ -863,8 +785,6 @@ void Debugger::processCommand(int32_t commandId, char* strParam1, int32_t numPar
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00620c50 ?debugMode@Debugger@@QAEXXZ (Debugger::debugMode): never called; preserved. The
-// script stops: its statement printed, then the shell's frames run (the screen, the mouse, the network) until a command
-// continues (processCommand 8, from the window's events) or the program quits (every mode off).
 void Debugger::debugMode() {
   message[0] = 0;
   debugModule = module;
@@ -874,7 +794,6 @@ void Debugger::debugMode() {
   do {
     shell.startTime = ::display.counter();
     // FIX (A): Windows' PeekMessage, TranslateMessage and DispatchMessage are the front end's and the shell's own
-    // (as aSystem::run, docs/shell.md).
     DisplayMessage msg;
     while (::display.peekMessage(&msg)) {
       if (msg.message == WM_QUIT) {
@@ -891,8 +810,6 @@ void Debugger::debugMode() {
       if (ablGameState.processReceiveList) ablGameState.processReceiveList();
       CheckMouse();
     }
-    // The frame rate: the counts a second over the frame's counts (high halves' difference times 2^32 plus the
-    // low halves', unsigned); the counts a second's low half signed.
     const int32_t hiDiff = int32_t(uint32_t(shell.stopTime >> 32) - uint32_t(shell.startTime >> 32));
     const uint32_t loDiff = uint32_t(shell.stopTime) - uint32_t(shell.startTime);
     shell.prevStart = shell.startTime;
@@ -903,14 +820,10 @@ void Debugger::debugMode() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00620d90 ?ABLi_getDebugger@@YAPAVDebugger@@XZ (ABLi_getDebugger): never called;
-// preserved.
 Debugger* ABLi_getDebugger() { return debugger; }
 
-// ===== ScrollingTextWindow.
 
 // MCX.EXE 2.99.7.2601 @ 0x00620ef0 ??_GScrollingTextWindow@@UAEPAXI@Z (ScrollingTextWindow::`vector deleting
-// destructor')
-// aObject's destroy, then aObject's destructor (which destroys again).
 ScrollingTextWindow::~ScrollingTextWindow() { aObject::destroy(); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00620fe0 ?init@ScrollingTextWindow@@UAEXXZ (ScrollingTextWindow::init)
@@ -920,7 +833,6 @@ void ScrollingTextWindow::init() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00620ff0 ?init@ScrollingTextWindow@@UAEJJJJJPAD@Z (ScrollingTextWindow::init)
-// An aObject; a line every 10 pixels, its port wiped to its back color.
 int32_t ScrollingTextWindow::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   int32_t result = aObject::init(atX, atY, w, h, name);
   if (result != 0) return result;
@@ -931,11 +843,9 @@ int32_t ScrollingTextWindow::init(int32_t atX, int32_t atY, int32_t w, int32_t h
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00621080 ?handleEvent@ScrollingTextWindow@@UAEXPAVaEvent@@@Z
-// (ScrollingTextWindow::handleEvent)
 void ScrollingTextWindow::handleEvent(aEvent* event) { aObject::handleEvent(event); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00621090 ?resize@ScrollingTextWindow@@UAEXJJ@Z (ScrollingTextWindow::resize)
-// The lines kept are lost: the port is wiped.
 void ScrollingTextWindow::resize(int32_t w, int32_t h) {
   cols = w / 10;
   rows = h / 10;
@@ -945,9 +855,6 @@ void ScrollingTextWindow::resize(int32_t w, int32_t h) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00621100 ?print@ScrollingTextWindow@@UAEXPAD@Z (ScrollingTextWindow::print)
-// Every line up 10 pixels (the top one gone, the foot filled with the back color), the text written in the system
-// font on the last line, 2 pixels in. In the original a pane 10 high or less crashed here (VFX_pane_scroll's wipe
-// spoiled esi, edi and ebx: docs/discoveries.md); the port's scroll has no such slip.
 void ScrollingTextWindow::print(char* s) {
   PANE* pane = port()->frame();
   VFX_pane_scroll(pane, 0, -10, 0, backColor());
@@ -957,13 +864,11 @@ void ScrollingTextWindow::print(char* s) {
 // MCX.EXE 2.99.7.2601 @ 0x00621160 ?draw@ScrollingTextWindow@@UAEXXZ (ScrollingTextWindow::draw)
 void ScrollingTextWindow::draw() { aObject::draw(); }
 
-// ===== DebuggerWindow.
 
 ScrollingTextWindow* ABLDebuggerOut = nullptr;
 ScrollingTextWindow* GameSystemWindow = nullptr;
 aTextObject* ABLDebuggerIn = nullptr;
 
-// The title window (back color 10), the output pane filling it but the bottom 40, the command line in its bottom 36.
 int32_t DebuggerWindow::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   int32_t error = aTitleWindow::init(atX, atY, w, h, name);
   if (error != 0) return error;
@@ -1006,7 +911,6 @@ void DebuggerWindow::destroy() {
   aTitleWindow::destroy();
 }
 
-// The panes follow, then the title window's resize, then drawn.
 void DebuggerWindow::resize(int32_t w, int32_t h) {
   ABLDebuggerOut->resize(w, h - 0x28);
   ABLDebuggerIn->resize(w, 0x24);

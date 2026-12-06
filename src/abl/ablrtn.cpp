@@ -20,7 +20,6 @@ const TokenCodeType followRoutineDeclsList[] = {TKN_SEMICOLON, TKN_CODE, TKN_EOF
 const TokenCodeType followDeclsList[] = {TKN_SEMICOLON, TKN_EOF, TKN_NONE};                             // 0x0078bcf4
 
 namespace {
-// After a header: ';', or error 20 when a declaration or statement follows without one.
 void endHeader() {
   synchronize(followHeaderList, declarationStartList, statementStartList);
   if (curToken == TKN_SEMICOLON) {
@@ -30,7 +29,6 @@ void endHeader() {
   }
 }
 
-// A block's statements up to its end word (not past it), resynchronizing after each.
 void blockStatements(TokenCodeType endToken) {
   if (curToken == endToken) return;
   do {
@@ -45,7 +43,6 @@ ModuleEntry* entry(int32_t index) {
   return reinterpret_cast<ModuleEntry*>(ablAt(ModuleRegistry + sizeof(ModuleEntry) * index));
 }
 
-// A copy of a string in AblStackHeap (the registry's names).
 AblAddr stackHeapString(const char* s) {
   AblAddr copy = ablMalloc(AblStackHeap, static_cast<uint32_t>(strlen(s) + 1));
   if (copy) memcpy(str(copy), s, strlen(s) + 1);
@@ -53,7 +50,6 @@ AblAddr stackHeapString(const char* s) {
 }
 
 UserHeap* makeHeap(uint32_t size, const char* failure) {
-  // (ABLi_init makes each with the C runtime's operator new; failing that the pointer is 0 and init crashes)
   UserHeap* heap = new UserHeap;
   if (heap->init(size, nullptr) != 0) {
     systemHeap->MemoryDump();
@@ -62,12 +58,9 @@ UserHeap* makeHeap(uint32_t size, const char* failure) {
   }
   return heap;
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00623f40 ?ABLi_init@@YAXKKKKKKKP6AXPAD@ZHHH@Z (ABLi_init)
-// Every ABL global to its start, the three heaps, the code buffer, the static variables' sizes, the run-time
-// stack, the standard routines, and the registries. The game passes system.cfg's sizes, no debug information, no
-// debugger and no profile. docs/abl.md, "Starting ABL".
 void ABLi_init(uint32_t symTableHeapSize, uint32_t stackHeapSize, uint32_t codeHeapSize, uint32_t stackSize,
                uint32_t maxCodeBufferSize, uint32_t maxModules, uint32_t maxStaticVariables,
                void (*debugPrintCallback)(char*), int debugInfo, int debugMode, int profile) {
@@ -150,7 +143,7 @@ void ABLi_init(uint32_t symTableHeapSize, uint32_t stackHeapSize, uint32_t codeH
   AblStackHeap = makeHeap(stackHeapSize, "unable to create ABL stack heap\n");
   AblCodeHeap = makeHeap(codeHeapSize, "unable to create ABL code heap\n");
 
-  ablFillCharTable();  // (written out inline here in the original, the same table)
+  ablFillCharTable();
 
   MaxCodeBufferSize = static_cast<int32_t>(maxCodeBufferSize);
   codeBuffer = ablMalloc(AblCodeHeap, maxCodeBufferSize);
@@ -170,7 +163,6 @@ void ABLi_init(uint32_t symTableHeapSize, uint32_t stackHeapSize, uint32_t codeH
   initLibraryRegistry(10);
   IncludeDebugInfo = debugInfo;
   if (debugMode != 0) {
-    // The debugger (abldbug.h): the game passes 0, so it is never made. docs/abl.md, "The debugger".
     IncludeDebugInfo = 1;
     AblAddr d = Debugger::operator_new(0x30);
     debugger = d != 0 ? Debugger::at(d) : nullptr;
@@ -185,9 +177,6 @@ void ABLi_init(uint32_t symTableHeapSize, uint32_t stackHeapSize, uint32_t codeH
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00624390 ?ABLi_preProcess@@YAJPADPAJ11H@Z (ABLi_preProcess)
-// Compiles one module (or library: CurLibrary set) and registers it. Returns its registry index: an existing
-// one's when the name (lowercased in place) is registered already, else the new one's, or openSourceFile's error.
-// docs/abl.md, "Compiling a module".
 int32_t ABLi_preProcess(char* sourceFileName, int32_t* numErrors, int32_t* numLinesProcessed,
                         int32_t* numFilesProcessed, int printLines) {
   for (int32_t i = 0; i < NumModulesRegistered; i++) {
@@ -245,7 +234,6 @@ int32_t ABLi_preProcess(char* sourceFileName, int32_t* numErrors, int32_t* numLi
   AblAddr codeSegment = createCodeSegment();
   sym(moduleIdPtr)->defn.routine.codeSegment = codeSegment;
   ifTokenGetElseError(TKN_PERIOD, ABL_ERR_SYNTAX_MISSING_PERIOD);
-  // Anything after the '.' is error 66 (the runtime table's "Value out of range"), token by token.
   while (curToken != TKN_EOF) {
     syntaxError(0x42);
     getToken();
@@ -264,7 +252,6 @@ int32_t ABLi_preProcess(char* sourceFileName, int32_t* numErrors, int32_t* numLi
   entry(index)->sourceFiles = sourceFiles;
   if (sourceFiles == 0) Fatal(0, " ABL: Unable to AblStackHeap->malloc sourceFiles ");
   for (int32_t i = 0; i < NumSourceFiles; i++) {
-    // (a failed malloc here goes unchecked in the original: the copy writes to address 0)
     AblAddr name = stackHeapString(SourceFiles[i]);
     ablWord(entry(index)->sourceFiles + 4 * i) = static_cast<int32_t>(name);
   }
@@ -298,7 +285,6 @@ int32_t ABLi_preProcess(char* sourceFileName, int32_t* numErrors, int32_t* numLi
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00624aa0 ?ABLi_deleteModule@@YAJPAU_SymTableNode@@@Z (ABLi_deleteModule)
-// Never called; preserved (does nothing in the original).
 int32_t ABLi_deleteModule(AblAddr) { return 0; }
 
 // MCX.EXE 2.99.7.2601 @ 0x00624ab0 ?ABLi_close@@YAXXZ (ABLi_close)
@@ -333,8 +319,6 @@ void ABLi_close() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00624ba0 ?ABLi_loadLibrary@@YAJPADPAJ11H@Z (ABLi_loadLibrary)
-// Compiles a library and makes its one instance (the missions load orders.abx and miscfunc.abx, their
-// [ABLibraries], before their script). A library compiled before (preProcess returning an older index) is -1.
 int32_t ABLi_loadLibrary(char* sourceFileName, int32_t* numErrors, int32_t* numLinesProcessed,
                          int32_t* numFilesProcessed, int printLines) {
   AblAddr library = ABLModule::create();
@@ -349,7 +333,7 @@ int32_t ABLi_loadLibrary(char* sourceFileName, int32_t* numErrors, int32_t* numL
     return -1;
   }
   int32_t err = lib->init(index);
-  if (err != 0) Fatal(err, " Error Loading ABL Library ");  // Assert(err == 0, ...)
+  if (err != 0) Fatal(err, " Error Loading ABL Library ");
   lib->setName(sourceFileName);
   CurLibrary = 0;
   ablWord(LibraryInstanceRegistry + 4 * numLibrariesLoaded) = static_cast<int32_t>(library);
@@ -358,7 +342,6 @@ int32_t ABLi_loadLibrary(char* sourceFileName, int32_t* numErrors, int32_t* numL
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00624c80 ?ABLi_createParamList@@YAPAUABLParam@@J@Z (ABLi_createParamList)
-// numParameters + 1 parameters of 12 bytes (type, integer, real), zeroed, in AblStackHeap.
 AblAddr ABLi_createParamList(int32_t numParameters) {
   if (numParameters == 0) return 0;
   uint32_t words = static_cast<uint32_t>(numParameters) * 3 + 3;
@@ -397,8 +380,6 @@ AblAddr ABLi_getModule(int32_t id) {
 int ABLi_enabled() { return ABLenabled; }
 
 // MCX.EXE 2.99.7.2601 @ 0x00624d80 ?moduleHeader@@YAPAU_SymTableNode@@XZ (moduleHeader)
-// "module name" (or "library name"), entered in the module's table, then a new scope; optional parameters and
-// ": type". A header with no name goes on with a null node (the original writes through it).
 AblAddr moduleHeader() {
   AblAddr moduleIdPtr = 0;
   if (CurLibrary)
@@ -427,7 +408,6 @@ AblAddr moduleHeader() {
   synchronize(followModuleIdList, declarationStartList, statementStartList);
   enterScope(0);
   // FIX (A): from here the original writes through the node even when the header had no name (address 0 and
-  // up); here those writes are skipped.
   if (curToken == TKN_LPAREN) {
     int32_t paramCount, totalParamSize;
     AblAddr params = formalParamList(&paramCount, &totalParamSize);
@@ -456,8 +436,6 @@ AblAddr moduleHeader() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00624ef0 ?routine@@YAXXZ (routine)
-// A function: its header, then "forward" (the last word read, checked before the next token is) or its
-// declarations and code up to "endfunction".
 void routine() {
   AblAddr routineIdPtr = functionHeader();
   AblAddr savedRoutineIdPtr = CurRoutineIdPtr;
@@ -491,8 +469,6 @@ void routine() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00625080 ?functionHeader@@YAPAU_SymTableNode@@XZ (functionHeader)
-// "function name(params): type". A name already forwarded takes the body; a forwarded function's header may not
-// repeat its parameters or type (error 40). Any other name already in the table is error 14.
 AblAddr functionHeader() {
   getToken();
   bool forwardFlag = false;
@@ -539,7 +515,6 @@ AblAddr functionHeader() {
     sym(routineIdPtr)->defn.routine.totalParamSize = 0;
     sym(routineIdPtr)->defn.routine.params = 0;
   }
-  // (a forwarded function's type is cleared here and set again only by a repeated ": type", which is an error)
   if (routineIdPtr) sym(routineIdPtr)->typePtr = 0;
   if (curToken == TKN_COLON) {
     getToken();
@@ -559,8 +534,6 @@ AblAddr functionHeader() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00625240 ?formalParamList@@YAPAU_SymTableNode@@PAJ0@Z (formalParamList)
-// "(type name, ref type name)": each parameter a slot from 4 (after the frame's header). The size returned is
-// the count (one slot each).
 AblAddr formalParamList(int32_t* count, int32_t* totalSize) {
   AblAddr lastIdPtr = 0;
   AblAddr firstIdPtr = 0;
@@ -583,7 +556,7 @@ AblAddr formalParamList(int32_t* count, int32_t* totalSize) {
         }
       }
       if (haveType) {
-        AblAddr typeIdPtr = 0;  // (left as it was before in the original: unset the first time)
+        AblAddr typeIdPtr = 0;
         searchAndFindAllSymTables(typeIdPtr);
         if (sym(typeIdPtr)->defnKey != DFN_TYPE) syntaxError(ABL_ERR_SYNTAX_INVALID_TYPE);
         paramType = sym(typeIdPtr)->typePtr;
@@ -636,12 +609,9 @@ AblAddr declaredRoutineCall(AblAddr routineIdPtr, int callFlag) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006253e0 ?actualParamList@@YAXPAU_SymTableNode@@H@Z (actualParamList)
-// A call's arguments against the function's parameters: a value parameter takes any expression its type takes,
-// a ref parameter a variable of its type exactly (error 41 for anything else). Too many or too few is error 42.
-// Without callFlag (a variable followed by '(') the arguments are parsed and their count is not checked.
 void actualParamList(AblAddr routineIdPtr, int callFlag) {
   AblAddr formalIdPtr = callFlag ? sym(routineIdPtr)->defn.routine.params : 0;
-  int32_t formalDefn = callFlag;          // (the original's registers before the first parameter)
+  int32_t formalDefn = callFlag;
   AblAddr formalType = static_cast<AblAddr>(callFlag);
   if (curToken == TKN_LPAREN) {
     do {
@@ -662,7 +632,7 @@ void actualParamList(AblAddr routineIdPtr, int callFlag) {
         }
       } else {
         if (curToken == TKN_IDENTIFIER) {
-          AblAddr idPtr = routineIdPtr;  // (the original reuses its parameter for the search)
+          AblAddr idPtr = routineIdPtr;
           searchAndFindAllSymTables(idPtr);
           if (formalType != variable(idPtr, USE_REFPARAM)) syntaxError(ABL_ERR_SYNTAX_INCOMPATIBLE_TYPES);
         } else {
@@ -679,8 +649,6 @@ void actualParamList(AblAddr routineIdPtr, int callFlag) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00624900 ?ABLi_execute@@YAJPAU_SymTableNode@@0PAUABLParam@@PATStackItem@@@Z (ABLi_execute)
-// Never called; preserved. A module run by its node with no ABLModule: no CurModule, static data or init call set
-// up (they stay as the last run left them). The function node is not used.
 int32_t ABLi_execute(AblAddr moduleIdPtr, AblAddr /*functionIdPtr*/, AblAddr paramList, int32_t* returnVal) {
   NumExecutions++;
   tos = stack + static_cast<AblAddr>(eternalOffset * 4);

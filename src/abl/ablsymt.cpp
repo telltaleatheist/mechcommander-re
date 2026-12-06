@@ -27,7 +27,6 @@ void searchAllSymTables(AblAddr& idPtr) { idPtr = searchSymTableDisplay(wordStri
 void enterLocalSymTable(AblAddr& idPtr) { idPtr = enterSymTable(wordString, &SymTableDisplay[level]); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062cef0 ?searchAndFindAllSymTables@@YAXAAPAU_SymTableNode@@@Z (searchAndFindAllSymTables)
-// Not found: error 13, and the name entered here, undefined, of DummyType.
 void searchAndFindAllSymTables(AblAddr& idPtr) {
   idPtr = searchSymTableDisplay(wordString);
   if (idPtr == 0) {
@@ -40,7 +39,6 @@ void searchAndFindAllSymTables(AblAddr& idPtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062cf40 ?searchAndEnterLocalSymTable@@YAXAAPAU_SymTableNode@@@Z (searchAndEnterLocalSymTable)
-// (searchAndEnterLocalSymTable)
 void searchAndEnterLocalSymTable(AblAddr& idPtr) {
   idPtr = searchSymTable(wordString, SymTableDisplay[level]);
   if (idPtr == 0) {
@@ -51,7 +49,6 @@ void searchAndEnterLocalSymTable(AblAddr& idPtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062cfa0 ?searchAndEnterThisTable@@YAXAAPAU_SymTableNode@@PAU1@@Z (searchAndEnterThisTable)
-// The new node goes into the local copy of the root: entered into an empty table it is lost to the caller's root.
 void searchAndEnterThisTable(AblAddr& idPtr, AblAddr root) {
   idPtr = searchSymTable(wordString, root);
   if (idPtr == 0) {
@@ -109,7 +106,6 @@ AblAddr searchSymTable(const char* name, AblAddr nodePtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062d140 ?searchLibrarySymTable@@YAPAU_SymTableNode@@PADPAU1@@Z (searchLibrarySymTable)
-// The whole tree, and inside each library module's own table.
 AblAddr searchLibrarySymTable(const char* name, AblAddr nodePtr) {
   if (nodePtr) {
     SymTableNode* node = sym(nodePtr);
@@ -127,12 +123,9 @@ AblAddr searchLibrarySymTable(const char* name, AblAddr nodePtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062d1d0 ?searchLibrarySymTableDisplay@@YAPAU_SymTableNode@@PAD@Z (searchLibrarySymTableDisplay)
-// (searchLibrarySymTableDisplay)
 AblAddr searchLibrarySymTableDisplay(const char* name) { return searchLibrarySymTable(name, SymTableDisplay[0]); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062d1f0 ?searchSymTableDisplay@@YAPAU_SymTableNode@@PAD@Z (searchSymTableDisplay)
-// "library.name": the name in that library module's table. A '.' in the name is cut there for good (the caller's
-// wordString keeps only the library's name).
 AblAddr searchSymTableDisplay(char* name) {
   char* dot = strchr(name, '.');
   if (!dot) {
@@ -190,7 +183,6 @@ AblAddr enterSymTable(const char* name, AblAddr* ptrToNodePtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062d3a0 ?insertSymTable@@YAPAU_SymTableNode@@PAPAU1@PAU1@@Z (insertSymTable)
-// Never called; preserved.
 AblAddr insertSymTable(AblAddr* tableRoot, AblAddr newNode) {
   SymTableNode* node = sym(newNode);
   node->left = 0;
@@ -211,13 +203,10 @@ AblAddr insertSymTable(AblAddr* tableRoot, AblAddr newNode) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062d410 ?extractSymTable@@YAPAU_SymTableNode@@PAPAU1@PAU1@@Z (extractSymTable)
-// Never called; preserved. A node with two children takes the place of the left subtree's leftmost node (its test
-// for "no right child" sits inside the test for "both children", so the successor branch is dead).
 AblAddr extractSymTable(AblAddr* tableRoot, AblAddr nodeKill) {
   AblAddr spliced = nodeKill;
   SymTableNode* kill = sym(nodeKill);
   if (kill->left != 0 && kill->right != 0) {
-    // (the original's "right == 0" branch, never taken: up the parents while coming from the right)
     for (AblAddr at = kill->left; at; at = sym(at)->left) spliced = at;
   }
   SymTableNode* s = sym(spliced);
@@ -244,8 +233,6 @@ AblAddr extractSymTable(AblAddr* tableRoot, AblAddr nodeKill) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062d4c0 ?enterStandardRoutine@@YAXPADW4RoutineKey@@W4DefinitionType@@H@Z (enterStandardRoutine)
-// (enterStandardRoutine)
-// The last argument (1 for the orders) is not kept.
 void enterStandardRoutine(const char* name, int32_t routineKey, int32_t defnKey, int32_t /*paramCount*/) {
   AblAddr node = enterSymTable(name, &SymTableDisplay[level]);
   SymTableNode* n = sym(node);
@@ -275,7 +262,6 @@ struct StandardRoutine {
   int32_t key;
   int32_t orders;
 };
-// initSymTable's built-ins, in its order (the order they enter the tree). Two names share a key: getpilotwounds
 // and setpilotwounds are both 0x94. docs/abl.md, "Built-in functions".
 const StandardRoutine standardRoutines[] = {
   {"return", 2, 0},
@@ -474,11 +460,9 @@ const StandardRoutine standardRoutines[] = {
   {"addstrikes", 200, 0},
   {"isserver", 199, 0},
 };
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0062d550 ?initSymTable@@YAXXZ (initSymTable)
-// The module level's table (display 0): the types integer, char, real and boolean, the constants false and true,
-// and the built-in functions.
 void initSymTable() {
   SymTableDisplay[0] = 0;
   AblAddr integerIdPtr = enterSymTable("integer", &SymTableDisplay[level]);
@@ -525,5 +509,4 @@ void initSymTable() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062e4d0 ?freeSymTable@@YAXPAU_SymTableNode@@@Z (freeSymTable)
-// Empty in the original.
 void freeSymTable(AblAddr) {}

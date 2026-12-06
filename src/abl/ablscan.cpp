@@ -14,7 +14,6 @@ TokenCodeType curToken = TKN_NONE;   // 0x007d6954
 Literal curLiteral = {};             // 0x007c4528
 int32_t charTable[256] = {};         // 0x007c4d34
 // FIX (A): two bytes of slack. readLineEx ends a line of the buffer's full length one byte past it (into the
-// SourceFiles table that follows in the original).
 char sourceBuffer[0x800 + 2] = {};   // 0x007c5938
 char tokenString[0x800] = {};        // 0x007c5134
 char wordString[0x800] = {};         // 0x007d6154
@@ -37,7 +36,6 @@ int32_t lineCount = 0x32;            // 0x0078c2a0
 int32_t eofFlag = 0;                 // 0x007d86e0
 char SourceFiles[256][256] = {};     // 0x007c6138
 // FIX (A): one slot more than the original's six. closeSourceFile clears the slot above the one it closes, which
-// with all six open is past the table (inside curLiteral's string in the original).
 SourceFile openFiles[7] = {};        // 0x007c3ee0
 char sourceName[256] = {};           // 0x007d6958
 char date[28] = {};                  // 0x007d6138
@@ -56,7 +54,6 @@ struct ReservedWord {
   TokenCodeType tokenCode;
 };
 // The reserved words by length (reservedWordTable, 0x0078c0f8, each list ending in a null word). No "orders", "of",
-// "div", "endvar", "endcode", "elsif" or "return": they scan as identifiers (docs/abl.md, "Tokens").
 const ReservedWord rw2[] = {{"if", TKN_IF}, {"or", TKN_OR}, {"do", TKN_DO}, {"to", TKN_TO}, {nullptr, TKN_NONE}};
 const ReservedWord rw3[] = {{"and", TKN_AND}, {"for", TKN_FOR}, {"mod", TKN_MOD}, {"not", TKN_NOT},
                             {"var", TKN_VAR}, {nullptr, TKN_NONE}};
@@ -76,7 +73,6 @@ const ReservedWord* const reservedWordTable[12] = {nullptr, nullptr, rw2, rw3, r
                                                    rw6,     rw7,     rw8, rw9, rw10, rw11};
 
 // FIX (A): the original indexes charTable with a signed char, so a byte of 0x80 or more reads the 512 bytes before
-// the table. Here it reads the table's own entry for it (3, special). No script on the disc has such a byte.
 inline int32_t charCode(char c) { return charTable[static_cast<uint8_t>(c)]; }
 
 // The table as ABLi_init and initScanner fill it: 3 (special) but for digits 1, letters 0, '"' 2 and 0x7f 4 (EOF).
@@ -88,7 +84,7 @@ void fillCharTable() {
   charTable['"'] = CHR_DQUOTE;
   charTable[0x7f] = CHR_EOF;
 }
-}  // namespace
+}
 
 const TokenCodeType statementStartList[] = {TKN_FOR, TKN_IF, TKN_REPEAT, TKN_WHILE, TKN_SWITCH, TKN_IDENTIFIER,
                                             TKN_NONE};  // 0x0078c128
@@ -117,7 +113,6 @@ int isReservedWord() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00625570 ?initScanner@@YAXPAD@Z (initScanner)
-// Never called; preserved (ABLi_preProcess opens the source through openSourceFile).
 void initScanner(const char* fileName) {
   fillCharTable();
   if (fileName) {
@@ -133,7 +128,6 @@ void initScanner(const char* fileName) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00625630 ?quitScanner@@YAXXZ (quitScanner)
-// Never called; preserved.
 void quitScanner() {
   sourceFile->close();
   delete sourceFile;
@@ -147,7 +141,6 @@ void skipLineComment() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00625680 ?skipBlockComment@@YAXXZ (skipBlockComment)
-// An unclosed comment is an error at the end of the file, and then (the error being Fatal) reads on.
 void skipBlockComment() {
   DumbGetCharOn = 1;
   getChar();
@@ -176,8 +169,6 @@ void skipBlanks() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00625710 ?languageDirective@@YAXXZ (languageDirective)
-// '#' and a word: include "file" (as named), include_ "file" (beside the module's first source file), assert_on,
-// assert_off, print_on, print_off, stringfuncs_on, stringfuncs_off. docs/abl.md, "Directives".
 void languageDirective() {
   char directive[32];
   char fileName[128];
@@ -219,7 +210,6 @@ void languageDirective() {
       getChar();
     }
     fileName[i] = 0;
-    // The directory of the module's own source (the first file), then the name.
     int32_t last = static_cast<int32_t>(strlen(SourceFiles[0])) - 1;
     DumbGetCharOn = 0;
     while (last >= 0 && SourceFiles[0][last] != '\\') last--;
@@ -245,7 +235,6 @@ void languageDirective() {
     } else if (strcmp(directive, "stringfuncs_off") == 0) {
       StringFunctionsEnabled = 0;
     } else {
-      // DumbGetCharOn stays on (so does the include's when the '"' is missing): the error is Fatal in the game.
       syntaxError(ABL_ERR_SYNTAX_UNKNOWN_LANGUAGE_DIRECTIVE);
       curToken = TKN_ERROR;
       return;
@@ -261,8 +250,6 @@ void languageDirective() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00625b40 ?getChar@@YAXXZ (getChar)
-// At an include's end the include is closed and curChar left as it was; what followed the directive on its line
-// is lost (the buffer then held the include's lines). docs/abl.md, "Directives".
 void getChar() {
   if (*bufferp == 0) {
     if (!getSourceLine()) {
@@ -307,7 +294,6 @@ void getChar() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00625c50 ?downShiftWord@@YAXXZ (downShiftWord)
-// tokenString lowercased into wordString (A to Z only).
 void downShiftWord() {
   if (static_cast<int32_t>(strlen(wordString)) >= 0x800 || static_cast<int32_t>(strlen(tokenString)) >= 0x800)
     Fatal(0xffffffff, " Boy did Glenn screw the pooch here!! ");
@@ -347,8 +333,6 @@ void getToken() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00625d40 ?getWord@@YAXXZ (getWord)
-// A word and a '.' then another word is one identifier ("module.name"), unless the first word is endmodule (or
-// endlibrary, compiling a library).
 void getWord() {
   while (charCode(curChar) == CHR_LETTER || charCode(curChar) == CHR_DIGIT || curChar == '_') {
     *tokenp++ = curChar;
@@ -371,8 +355,6 @@ void getWord() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00625e40 ?accumulateValue@@YAXPAMW4SyntaxErrorType@@@Z (accumulateValue)
-// Each digit as float(value * 10 + digit), the sum at the FPU's precision (53 bits in the game) and rounded to a
-// float each time; past 20 digits only counted (countError).
 void accumulateValue(float* valuePtr, SyntaxErrorType errCode) {
   float value = *valuePtr;
   if (charCode(curChar) != CHR_DIGIT) {
@@ -393,9 +375,7 @@ void accumulateValue(float* valuePtr, SyntaxErrorType errCode) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00625ee0 ?getNumber@@YAXXZ (getNumber)
-// The exponent never reads: after the 'E' the sign test and accumulateValue look at the 'E' itself, so "1e5" is
 // error 7 (invalid exponent). An integer is the float's _ftol, which wraps past 2^31; only 0x80000000 itself is
-// out of range. docs/abl.md, "Numbers".
 void getNumber() {
   int32_t exponent = 0;
   float numberValue = 0.0f;
@@ -419,7 +399,7 @@ void getNumber() {
   if (curChar == 'E' || curChar == 'e') {
     curLiteral.type = LIT_REAL;
     *tokenp++ = curChar;
-    if (curChar == '+' || curChar == '-') {  // never true: curChar is still the 'E'
+    if (curChar == '+' || curChar == '-') {
       exponentSign = curChar;
       *tokenp++ = exponentSign;
       getChar();
@@ -459,8 +439,6 @@ void getNumber() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00626090 ?getString@@YAXXZ (getString)
-// The opening '"' is written to tokenString and then written over by the first character. The string runs to the
-// next '"' (or the end of the file), across lines; curChar is then a blank, not the character after it.
 void getString() {
   char* stringPtr = curLiteral.string;
   *tokenp = '"';
@@ -576,8 +554,6 @@ int getSourceLine() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00626590 ?openSourceFile@@YAJPAD@Z (openSourceFile)
-// -1 no name, -2 six files open already, -3 256 files read already or the file won't open (whose File is then
-// never freed). docs/abl.md, "Directives".
 int32_t openSourceFile(const char* sourceFileName) {
   if (!sourceFileName) return -1;
   if (NumOpenFiles == 6) return -2;
@@ -603,8 +579,6 @@ int32_t openSourceFile(const char* sourceFileName) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006266f0 ?closeSourceFile@@YAJXZ (closeSourceFile)
-// It clears the File of the slot above the one it closes (openFiles[NumOpenFiles], before the count drops), so the
-// closed slot keeps its stale pointer.
 int32_t closeSourceFile() {
   if (NumOpenFiles == 0) return -1;
   sourceFile->close();
@@ -621,7 +595,6 @@ int32_t closeSourceFile() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00626790 ?printLine@@YAXPAD@Z (printLine)
-// The listing: at most 80 characters of a line to stdout, a page header every 50 lines.
 void printLine(char* line) {
   if (++lineCount > 0x32) {
     printPageHeader();
@@ -639,7 +612,6 @@ void printLine(char* line) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00626800 ?initPageHeader@@YAXPAD@Z (initPageHeader)
-// Never called; preserved.
 void initPageHeader(const char* fileName) {
   strncpy(sourceName, fileName, 0xff);
   time_t timer;

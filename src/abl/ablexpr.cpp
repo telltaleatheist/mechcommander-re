@@ -12,11 +12,9 @@ const TokenCodeType multiplyOperatorList[] = {TKN_STAR, TKN_FSLASH, TKN_DIV, TKN
                                               TKN_NONE};                                     // 0x0078bc34
 
 // MCX.EXE 2.99.7.2601 @ 0x006237b0 ?baseType@@YAPAU_Type@@PAU1@@Z (baseType)
-// The type itself (no subranges in ABL).
 AblAddr baseType(AblAddr typePtr) { return typePtr; }
 
 // MCX.EXE 2.99.7.2601 @ 0x006237c0 ?checkRelationalOpTypes@@YAXPAU_Type@@0@Z (checkRelationalOpTypes)
-// Compared: one scalar or enumeration type with itself, an integer with a real, or two strings of one length.
 void checkRelationalOpTypes(AblAddr type1, AblAddr type2) {
   if (type1 == type2 && (typ(type1)->form == FRM_SCALAR || typ(type1)->form == FRM_ENUM)) return;
   if (type1 == IntegerTypePtr && type2 == RealTypePtr) return;
@@ -30,7 +28,6 @@ void checkRelationalOpTypes(AblAddr type1, AblAddr type2) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00623840 ?isAssignTypeCompatible@@YAHPAU_Type@@0@Z (isAssignTypeCompatible)
-// The same type, an integer into a real, or a string into one at least as long.
 int isAssignTypeCompatible(AblAddr type1, AblAddr type2) {
   type1 = baseType(type1);
   type2 = baseType(type2);
@@ -45,8 +42,6 @@ int isAssignTypeCompatible(AblAddr type1, AblAddr type2) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006238c0 ?variable@@YAPAU_Type@@PAU_SymTableNode@@W4UseType@@@Z (variable)
-// A variable (or a parameter, or a function's name as its return value), with its subscripts. A '(' after it is
-// error 15 and a parameter list; a '.' (a record field) ends the program (_exit(666)).
 AblAddr variable(AblAddr variableIdPtr, UseType /*use*/) {
   AblAddr typePtr = sym(variableIdPtr)->typePtr;
   int32_t defnKey = sym(variableIdPtr)->defnKey;
@@ -74,7 +69,6 @@ AblAddr variable(AblAddr variableIdPtr, UseType /*use*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00623960 ?arraySubscriptList@@YAPAU_Type@@PAU1@@Z (arraySubscriptList)
-// "[i, j]": each subscript an expression the index type takes; too many is error 29 and a skip to the ']'.
 AblAddr arraySubscriptList(AblAddr typePtr) {
   AblAddr elementTypePtr;
   do {
@@ -96,9 +90,6 @@ AblAddr arraySubscriptList(AblAddr typePtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006239f0 ?factor@@YAPAU_Type@@XZ (factor)
-// A name (constant, function call or variable), a number or string (entered in the literals' table,
-// SymTableDisplay[1], once per spelling: the last one's value wins), "(expression)", or "not" and a factor (not
-// checked for a boolean). docs/abl.md, "Expressions".
 AblAddr factor() {
   switch (curToken) {
     case TKN_IDENTIFIER: {
@@ -137,7 +128,6 @@ AblAddr factor() {
       if (nodePtr == 0) nodePtr = enterSymTable(tokenString, &SymTableDisplay[1]);
       AblAddr typePtr = CharTypePtr;
       if (length == 1) {
-        // (a one-character string's node keeps whatever type it had: none when new)
         sym(nodePtr)->defn.constant.character = curLiteral.string[0];
       } else {
         typePtr = makeStringType(length);
@@ -167,7 +157,6 @@ AblAddr factor() {
 }
 
 namespace {
-// '*', '/', '+' and '-': integer with integer is an integer, either with a real a real, anything else error 16.
 AblAddr arithmeticResult(AblAddr left, AblAddr right) {
   if (left == IntegerTypePtr && right == IntegerTypePtr) return IntegerTypePtr;
   if ((left == RealTypePtr && (right == RealTypePtr || right == IntegerTypePtr)) ||
@@ -177,15 +166,13 @@ AblAddr arithmeticResult(AblAddr left, AblAddr right) {
   return kDummyType;
 }
 
-// "and", "or", "div" and "mod": both of one type, else error 16 (the result that type all the same).
 AblAddr sameTypeResult(AblAddr left, AblAddr right, AblAddr want) {
   if (left != want || right != want) syntaxError(ABL_ERR_SYNTAX_INCOMPATIBLE_TYPES);
   return want;
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00623c50 ?term@@YAPAU_Type@@XZ (term)
-// '/' of two integers is an integer, as '*' (docs/discoveries.md).
 AblAddr term() {
   AblAddr resultType = factor();
   while (tokenIn(multiplyOperatorList)) {

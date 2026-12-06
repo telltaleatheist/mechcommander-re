@@ -14,10 +14,6 @@ class Team;
 struct AttackerRecStandIn;
 class SensorSystem;
 
-// The calls the built-ins make into the game. Those into classes still to come (the commanders, their groups, the
-// teams, the movers' groups, the pilots, the scenario, the interface) are hooks until their stories; unset, each
-// answers as a world without it (none, 0). Those into classes already ported (the sound system, the timers, the
-// terrain) are the real calls when unset; a hook set takes their place (the tests record them).
 struct AblGameHooks {
   // MPlayer (0x007a9e2c) is set: a network game, at either end.
   int (*networkGame)() = nullptr;
@@ -27,18 +23,12 @@ struct AblGameHooks {
   // the group's vtable +0x30): how many. Commander 0 is the Inner Sphere's, 1 the Clans', 2 the allies'.
   int32_t (*groupMovers)(int32_t commander, int32_t group, GameObject** list) = nullptr;
   // MoverGroup::statusCount (0x00667980) on that group: an array of counts at an ABL address, one more for each
-  // mover's status.
   void (*groupStatusCount)(int32_t commander, int32_t group, AblAddr counts) = nullptr;
 
-  // ---- The movers and their pilots (Mover, MechWarrior).
   // A mover's group (its +0x188), its movers put in list (getMovers): how many, or -1 for a mover with no group.
   int32_t (*moverGroupMovers)(GameObject* mover, GameObject** list) = nullptr;
   // A pilot's status (its +0x34; 2 is gone).
   int32_t (*pilotStatus)(MechWarrior* pilot) = nullptr;
-  // MC1-66: a field of an object whose class is still to come (Mover, BattleMech, GroundVehicle, Building,
-  // TreeBuilding, Turret, Gate, TrainCar, MiscTerrainObject), by its offset in the original's object: its address,
-  // the field as the built-ins read it (a pointer field holds a pointer of the port's; an array its first item).
-  // Unset: a cleared field of the port's own (a world with no such classes has no such objects). MC1-67's: a
   // mover's inventory (+0x114), sensor (+0x128) and current weapon (+0x141, 0xff none); a vehicle's elementals
   // (+0x8e8).
   void* (*classField)(GameObject* object, int32_t offset) = nullptr;
@@ -105,8 +95,6 @@ struct AblGameHooks {
   void (*callStrike)(int32_t strikeType, vector_3d* position, GameObject* target, int32_t arg4, int32_t arg5,
                      float arg6) = nullptr;
 
-  // ---- Ported (unset: the real calls).
-  // soundSystem's playABLDigitalMusic, stopABLMusic, playABLSFX, playABLVideo and playBettySample.
   void (*playABLDigitalMusic)(int32_t tune) = nullptr;
   void (*stopABLMusic)() = nullptr;
   void (*playABLSFX)(int32_t effect) = nullptr;
@@ -115,7 +103,6 @@ struct AblGameHooks {
   // application's AddTimer(application, id, milliseconds, 0x1406, 0, 0) and RemoveTimer(application, id).
   int32_t (*addTimer)(int16_t id, int32_t milliseconds) = nullptr;
   void (*removeTimer)(int16_t id) = nullptr;
-  // land's getTerrainElevation and markRadiusSeen.
   float (*terrainElevation)(vector_3d& position) = nullptr;
   void (*markRadiusSeen)(vector_3d& position, vector_3d& facing, float arc, float range, uint8_t who) = nullptr;
 };
@@ -125,7 +112,6 @@ extern AblGameHooks ablGameHooks;
 constexpr int32_t kMoverListSize = 256;
 extern GameObject* moverList[kMoverListSize];
 // The team built-ins' bridges to ABL's memory (ablxgame.cpp): Team::statusCount's counts and Team::getContacts' ids
-// written at an ABL address, only where it is ABL's memory. Public for their test.
 void ablTeamStatusCount(Team* team, AblAddr counts);
 int32_t ablAlarmTriggers(MechWarrior* pilot, int32_t alarm, AblAddr list);
 int32_t ablTacOrderParams(MechWarrior* pilot, int32_t offset, AblAddr reals, AblAddr ints);
@@ -142,7 +128,6 @@ constexpr int32_t kCreatedPartRosterSize = 100;
 extern CreatedPartRoster createdPartRoster[kCreatedPartRosterSize];
 extern int32_t currentCreatorPart;
 
-// What the built-ins read of the movers' and trains' memory (MC1-66), through classField until their classes.
 // A Mover's armor (its +0x10c, +0x110 how many as a signed byte): 8 bytes a location.
 struct ArmorLocationStandIn {
   float curArmor = 0;     // +0x00
@@ -179,8 +164,6 @@ struct TrainStandIn {
   float speed = 0;     // +0x18
 };
 
-// The built-ins the dispatcher has no key for (docs/abl.md, "The game's built-ins"),
-// never called; preserved. By the original's address.
 struct AblPreservedRoutine {
   uint32_t address;
   AblGameRoutine routine;

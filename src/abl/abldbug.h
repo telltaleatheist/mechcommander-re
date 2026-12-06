@@ -19,7 +19,6 @@ enum DebugCommandCode : int32_t {
   DEBUG_COMMAND_CONTINUE, DEBUG_COMMAND_HELP, DEBUG_COMMAND_INFO, NUM_DEBUG_COMMANDS
 };
 
-// setWatch's and the watch command's states.
 enum : int32_t { WATCH_STORE_OFF = 1, WATCH_STORE_ON = 2, WATCH_FETCH_OFF = 4, WATCH_FETCH_ON = 8, WATCH_BREAK = 16 };
 
 // A watched variable (0x14 bytes, in its WatchManager's list).
@@ -40,10 +39,8 @@ struct WatchManager {
 
   static WatchManager* at(AblAddr manager) { return ablPtr<WatchManager>(manager); }
   // MCX.EXE 2.99.7.2601 @ 0x0061f430 ??2WatchManager@@SAPAXI@Z (WatchManager::operator new): never called; preserved.
-  // From AblStackHeap.
   static AblAddr operator_new(uint32_t size);
   // MCX.EXE 2.99.7.2601 @ 0x0061f450 ??3WatchManager@@SAXPAX@Z (WatchManager::operator delete): never called;
-  // preserved.
   static void operator_delete(AblAddr manager);
   int32_t init(int32_t max);
   void destroy();
@@ -66,10 +63,8 @@ struct BreakPointManager {
 
   static BreakPointManager* at(AblAddr manager) { return ablPtr<BreakPointManager>(manager); }
   // MCX.EXE 2.99.7.2601 @ 0x0061f7a0 ??2BreakPointManager@@SAPAXI@Z (BreakPointManager::operator new): never called;
-  // preserved.
   static AblAddr operator_new(uint32_t size);
   // MCX.EXE 2.99.7.2601 @ 0x0061f7c0 ??3BreakPointManager@@SAXPAX@Z (BreakPointManager::operator delete): never called;
-  // preserved.
   static void operator_delete(AblAddr manager);
   int32_t init(int32_t max);
   void destroy();
@@ -95,7 +90,6 @@ struct Debugger {
   int32_t traceEntry;         // +0x24 routines' entries printed
   int32_t traceExit;          // +0x28 and their exits
   // +0x2c the print callback. FIX (A): a 32-bit field can't hold our function pointer; it holds the callback's
-  // number among those debuggers were given (0: none). docs/fixes.md.
   uint32_t printCallback;
 
   // MCX.EXE 2.99.7.2601 @ 0x007bbbd4 ?message@Debugger@@1PADA (Debugger::message)
@@ -103,7 +97,6 @@ struct Debugger {
 
   static Debugger* at(AblAddr d) { return ablPtr<Debugger>(d); }
   // MCX.EXE 2.99.7.2601 @ 0x0061f970 ??2Debugger@@SAPAXI@Z (Debugger::operator new): never called; preserved. From
-  // AblStackHeap.
   static AblAddr operator_new(uint32_t size);
   // MCX.EXE 2.99.7.2601 @ 0x0061f990 ??3Debugger@@SAXPAX@Z (Debugger::operator delete): never called; preserved.
   static void operator_delete(AblAddr d);
@@ -137,20 +130,17 @@ static_assert(sizeof(Debugger) == 0x30, "Debugger");
 Debugger* ABLi_getDebugger();
 
 // The debugger window's output pane (0x4b4 bytes in the original): an aObject whose port scrolls up a line for
-// each line printed at its foot, in the system font. DebuggerWindow below makes it.
 class ScrollingTextWindow : public aObject {
  public:
-  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4b4); }  // guiHeap (gui.md, "Ports")
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4b4); }
   ScrollingTextWindow() = default;
   // MCX.EXE 2.99.7.2601 @ 0x00620ef0 ??_GScrollingTextWindow@@UAEPAXI@Z (ScrollingTextWindow::`vector deleting
-  // destructor')
   ~ScrollingTextWindow() override;
   // MCX.EXE 2.99.7.2601 @ 0x00620fe0 ?init@ScrollingTextWindow@@UAEXXZ (ScrollingTextWindow::init)
   void init();
   // MCX.EXE 2.99.7.2601 @ 0x00620ff0 ?init@ScrollingTextWindow@@UAEJJJJJPAD@Z (ScrollingTextWindow::init)
   int32_t init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name = nullptr) override;
   // MCX.EXE 2.99.7.2601 @ 0x00621080 ?handleEvent@ScrollingTextWindow@@UAEXPAVaEvent@@@Z
-  // (ScrollingTextWindow::handleEvent)
   void handleEvent(aEvent* event) override;
   // MCX.EXE 2.99.7.2601 @ 0x00621090 ?resize@ScrollingTextWindow@@UAEXJJ@Z (ScrollingTextWindow::resize)
   void resize(int32_t w, int32_t h) override;
@@ -165,12 +155,10 @@ class ScrollingTextWindow : public aObject {
 
 class aTextObject;
 
-// The ABL debugger's window ("ABL Developer Studio (tm)", made by the game's userInit when the debugger is on): the
 // output pane above a 260-wide command line ("\"?\" for help"). Vtable 0x00784a80, 0x4c0 bytes (aTitleWindow's).
 class DebuggerWindow : public aTitleWindow {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x0075a850 ??_EDebuggerWindow@@UAEPAXI@Z (DebuggerWindow::`vector deleting destructor'):
-  // aTitleWindow's destroy only (the panes are left).
   ~DebuggerWindow() override = default;
   // MCX.EXE 2.99.7.2601 @ 0x00620da0 ?init@DebuggerWindow@@UAEJJJJJPAD@Z (DebuggerWindow::init)
   int32_t init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name = nullptr) override;
@@ -181,7 +169,5 @@ class DebuggerWindow : public aTitleWindow {
 };
 
 extern ScrollingTextWindow* ABLDebuggerOut;  // 0x0080a820
-// The "Game System" window userInit makes (a debug pane; none until the game's userInit is ported): the attack orders
-// print the pilot's weapon ranges to it.
 extern ScrollingTextWindow* GameSystemWindow;  // 0x0080a81c
 extern aTextObject* ABLDebuggerIn;           // 0x0080a824

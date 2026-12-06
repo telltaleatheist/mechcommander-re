@@ -29,10 +29,8 @@ void ifTokenGetElseError(TokenCodeType tokenCode, SyntaxErrorType errCode) {
 }
 
 namespace {
-// x86 NEG: wraps (INT32_MIN stays INT32_MIN).
 int32_t negate(int32_t v) { return static_cast<int32_t>(0u - static_cast<uint32_t>(v)); }
 
-// After a definition: ';', or error 20 when the next declaration or statement starts with none.
 void endDefinition() {
   if (curToken == TKN_SEMICOLON) {
     getToken();
@@ -40,10 +38,9 @@ void endDefinition() {
     syntaxError(ABL_ERR_SYNTAX_MISSING_SEMICOLON);
   }
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006211c0 ?declarations@@YAXPAU_SymTableNode@@H@Z (declarations)
-// const, type (the word "type"), var, then the functions (only where allowed: the module's level).
 void declarations(AblAddr routineIdPtr, int allowFunctions) {
   if (curToken == TKN_CONST) {
     getToken();
@@ -70,7 +67,7 @@ void declarations(AblAddr routineIdPtr, int allowFunctions) {
 
 // MCX.EXE 2.99.7.2601 @ 0x00621290 ?constDefinitions@@YAXXZ (constDefinitions)
 void constDefinitions() {
-  AblAddr constantIdPtr = 0;  // the original's starts as whatever ECX held; the search sets it
+  AblAddr constantIdPtr = 0;
   while (curToken == TKN_IDENTIFIER) {
     searchAndEnterLocalSymTable(constantIdPtr);
     sym(constantIdPtr)->defnKey = DFN_CONST;
@@ -84,7 +81,6 @@ void constDefinitions() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00621340 ?makeStringType@@YAPAU_Type@@J@Z (makeStringType)
-// A string constant's type: an array of length chars (elementCount one more, for the 0).
 AblAddr makeStringType(int32_t length) {
   AblAddr stringTypePtr = createType();
   if (stringTypePtr == 0) Fatal(0, " ABL: Unable to AblStackHeap->malloc stringType ");
@@ -99,8 +95,6 @@ AblAddr makeStringType(int32_t length) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00621390 ?doConst@@YAXPAU_SymTableNode@@@Z (doConst)
-// A number (with a sign), a constant's name (with a sign for numbers), or a string: one character is a char, longer
-// a copy in AblSymTableHeap. A name of another kind of type leaves the type unset.
 void doConst(AblAddr constantIdPtr) {
   SymTableNode* c = sym(constantIdPtr);
   TokenCodeType sign = TKN_PLUS;
@@ -133,7 +127,7 @@ void doConst(AblAddr constantIdPtr) {
         c->typePtr = setType(IntegerTypePtr);
       } else if (idType == CharTypePtr) {
         if (sawSign) syntaxError(ABL_ERR_SYNTAX_INVALID_CONSTANT);
-        c->defn.constant.character = id->defn.constant.character;  // one byte
+        c->defn.constant.character = id->defn.constant.character;
         c->typePtr = setType(CharTypePtr);
       } else if (idType == RealTypePtr) {
         c->defn.constant.real = sign == TKN_PLUS ? id->defn.constant.real : -id->defn.constant.real;
@@ -169,7 +163,6 @@ void doConst(AblAddr constantIdPtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006216e0 ?typeDefinitions@@YAXXZ (typeDefinitions)
-// Never reached from a script that compiles: "type" is a reserved word, but no script on the disc has one.
 void typeDefinitions() {
   AblAddr typeIdPtr = 0;
   while (curToken == TKN_IDENTIFIER) {
@@ -188,9 +181,6 @@ void typeDefinitions() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006217a0 ?doType@@YAPAU_Type@@XZ (doType)
-// A type's name, optionally with dimensions ("integer[4, 5]"), or an enumeration ("(a, b, c)"). A number, a
-// string or a sign where the type should be ends the program (_exit(666)). Each dimension is an integer or the name
-// of an integer constant. docs/abl.md, "Declarations".
 AblAddr doType() {
   switch (curToken) {
     case TKN_IDENTIFIER:
@@ -279,7 +269,6 @@ AblAddr identifierType(AblAddr idPtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006219a0 ?enumerationType@@YAPAU_Type@@XZ (enumerationType)
-// Never reached from a script that compiles (an enumeration only follows "type").
 AblAddr enumerationType() {
   AblAddr constantIdPtr = 0;
   AblAddr newTypePtr = createType();
@@ -313,15 +302,12 @@ AblAddr enumerationType() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00621a70 ?subrangeType@@YAPAU_Type@@XZ (subrangeType)
-// Never called; preserved (empty in the original).
 AblAddr subrangeType() { return 0; }
 
 // MCX.EXE 2.99.7.2601 @ 0x00621a80 ?getSubrangeLimit@@YAXPAU_SymTableNode@@PAJPAPAU_Type@@@Z (getSubrangeLimit)
-// Never called; preserved (empty in the original).
 void getSubrangeLimit(AblAddr, int32_t*, AblAddr*) {}
 
 // MCX.EXE 2.99.7.2601 @ 0x00621a90 ?arraySize@@YAJPAU_Type@@@Z (arraySize)
-// The element's size (worked out first if 0) times the count; a count of -1 is the element's size.
 int32_t arraySize(AblAddr typePtr) {
   AblAddr elementType = typ(typePtr)->info.array.elementTypePtr;
   if (typ(elementType)->size == 0) {
@@ -334,17 +320,11 @@ int32_t arraySize(AblAddr typePtr) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00621ad0 ?varDeclarations@@YAXPAU_SymTableNode@@@Z (varDeclarations)
-// Locals number from the routine's parameter count plus 4 (the stack frame's header, docs/abl.md).
 void varDeclarations(AblAddr routineIdPtr) {
   varOrFieldDeclarations(routineIdPtr, 0, sym(routineIdPtr)->defn.routine.paramCount + 4);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00621af0 ?varOrFieldDeclarations@@YAXPAU_SymTableNode@@PAU_Type@@J@Z (varOrFieldDeclarations)
-// "type name, name;" lines, each optionally "static" or "eternal". A plain variable takes the next stack slot; a
-// static the next of the module's static variables (its size noted for arrays, else 0); an eternal one a slot of
-// the run-time stack from the bottom (eternalOffset), entered in the module level's table, an array's memory
-// made now in AblStackHeap. The plain and static ones are chained (the routine's locals); the eternal ones not.
-// docs/abl.md, "Declarations".
 void varOrFieldDeclarations(AblAddr routineIdPtr, AblAddr /*recordTypePtr*/, int32_t offset) {
   bool varFlag = routineIdPtr != 0;
   AblAddr idPtr = 0;
@@ -414,7 +394,6 @@ void varOrFieldDeclarations(AblAddr routineIdPtr, AblAddr /*recordTypePtr*/, int
         } else if (varType == VAR_TYPE_STATIC) {
           if (NumStaticVariables == MaxStaticVariables) syntaxError(ABL_ERR_SYNTAX_TOO_MANY_STATIC_VARS);
           id->defn.data.offset = NumStaticVariables;
-          // (past MaxStaticVariables this writes on past the sizes' block, inside AblStackHeap, as the original)
           ablWord(StaticVariablesSizes + 4 * NumStaticVariables++) =
               typePtr && typ(typePtr)->form == FRM_ARRAY ? size : 0;
         } else if (varType == VAR_TYPE_ETERNAL) {

@@ -8,8 +8,6 @@ const TokenCodeType CaseLabelStartList[] = {TKN_IDENTIFIER, TKN_NUMBER, TKN_PLUS
                                             TKN_NONE};  // 0x0078c55c
 
 namespace {
-// Statements up to (not past) one of the two ends, each followed by any number of ';'. At least one is parsed
-// unless the end is already there; a token that starts no statement stops the run.
 void statementsUntil(TokenCodeType end1, TokenCodeType end2) {
   if (curToken == end1 || curToken == end2) return;
   do {
@@ -18,9 +16,8 @@ void statementsUntil(TokenCodeType end1, TokenCodeType end2) {
   } while (curToken != end1 && curToken != end2 && tokenIn(statementStartList));
 }
 
-// x86 NEG: wraps.
 int32_t negate(int32_t v) { return static_cast<int32_t>(0u - static_cast<uint32_t>(v)); }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0062c570 ?assignmentStatement@@YAXPAU_SymTableNode@@@Z (assignmentStatement)
 void assignmentStatement(AblAddr varIdPtr) {
@@ -50,7 +47,6 @@ void whileStatement() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062c6b0 ?ifStatement@@YAXXZ (ifStatement)
-// No "elsif" here: it ends a statement (statementEndList) but nothing parses it, so it is an error.
 void ifStatement() {
   getToken();
   AblAddr falseLocation = crunchAddressMarker(0);
@@ -99,9 +95,6 @@ void forStatement() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062c900 ?caseLabel@@YAPAU_Type@@AAPAUCaseItem@@0AAJ@Z (caseLabel)
-// A case's label, as a new item at the list's tail (in AblStackHeap, 12 bytes): a number (entered in the literals'
-// table, crunched, but its value not set there), an integer, char or enumeration constant's name, or a string (no
-// error; the label's value left as the heap had it). A real number is error 21. Returns the label's type.
 AblAddr caseLabel(AblAddr& caseItemHead, AblAddr& caseItemTail, int32_t& caseLabelCount) {
   AblAddr newItem = ablMalloc(AblStackHeap, sizeof(CaseItem));
   bool sawSign = false;
@@ -158,15 +151,13 @@ AblAddr caseLabel(AblAddr& caseItemHead, AblAddr& caseItemTail, int32_t& caseLab
       item->labelValue = label->defn.constant.integer;
       return label->typePtr;
     }
-    return kDummyType;  // a real or string constant: no error here
+    return kDummyType;
   }
   if (curToken != TKN_STRING) syntaxError(ABL_ERR_SYNTAX_INVALID_CONSTANT);
   return kDummyType;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062cac0 ?caseBranch@@YAXAAPAUCaseItem@@0AAJPAU_Type@@@Z (caseBranch)
-// "case a, b: statements endcase;": each label must have the switch's type; the new items take the branch's
-// place in the code.
 void caseBranch(AblAddr& caseItemHead, AblAddr& caseItemTail, int32_t& caseLabelCount, AblAddr exprType) {
   AblAddr oldCaseItemTail = caseItemTail;
   for (;;) {
@@ -193,8 +184,6 @@ void caseBranch(AblAddr& caseItemHead, AblAddr& caseItemTail, int32_t& caseLabel
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062cbc0 ?switchStatement@@YAXXZ (switchStatement)
-// The code: the switch's address marker (to the table), each branch followed by a marker chained to the last
-// (all fixed up to the switch's end), then the table: the label count, and each label's value and offset.
 void switchStatement() {
   getToken();
   AblAddr branchTableLocation = crunchAddressMarker(0);
@@ -227,8 +216,6 @@ void switchStatement() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0062cce0 ?statement@@YAXXZ (statement)
-// A statement marker before every statement but "code". A call to assert, print or concat while its directive is
-// off (#assert_off, #print_off, #stringfuncs_off) is parsed but leaves no code. docs/abl.md.
 void statement() {
   if (curToken != TKN_CODE) crunchStatementMarker();
   switch (curToken) {

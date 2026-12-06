@@ -18,7 +18,7 @@ namespace {
 bool inHeap(UserHeap* h, AblAddr address) {
   return h && h->heap && address >= h->heapAddress && address - h->heapAddress < h->totalSize;
 }
-}  // namespace
+}
 
 // FIX (A): the original's links are its own pointers; here they are the heaps' 32-bit addresses.
 void* ablAt(AblAddr address) {
@@ -29,7 +29,6 @@ void* ablAt(AblAddr address) {
     return ExitCodeSegments + (address - kExitRoutineCodeSegment);
   for (UserHeap* h : {AblSymTableHeap, AblStackHeap, AblCodeHeap, systemHeap})
     if (inHeap(h, address)) return h->at(address);
-  // Nothing of ABL's: the original would read or write whatever was there. Stop here instead.
   fprintf(stderr, "ABL: address %#x is in none of its heaps\n", address);
   abort();
 }
@@ -95,6 +94,4 @@ void ablPrintf(const char* format, ...) {
   }
 }
 
-// __CIpow(10.0, n) as the C library's pow: exact for the scale's 10^-1..10^-20 (the differential test checks each
-// against the original's).
 double ablPow10(int32_t n) { return std::pow(10.0, static_cast<double>(n)); }

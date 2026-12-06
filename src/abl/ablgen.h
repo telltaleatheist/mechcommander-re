@@ -16,7 +16,6 @@ struct Debugger;
 using AblAddr = uint32_t;
 
 // The tokens (the exe's TokenStrings, 0x0078c180). Some have no reserved word: "orders", "of", "endvar", "elsif"
-// and "return" scan as identifiers (docs/abl.md, "Tokens").
 enum TokenCodeType : int32_t {
   TKN_NONE, TKN_IDENTIFIER, TKN_NUMBER, TKN_TYPE, TKN_STRING, TKN_STAR, TKN_LPAREN, TKN_RPAREN, TKN_MINUS,
   TKN_PLUS, TKN_EQUAL, TKN_LBRACKET, TKN_RBRACKET, TKN_COLON, TKN_SEMICOLON, TKN_LT, TKN_GT, TKN_COMMA,
@@ -35,9 +34,7 @@ enum DefinitionType : int32_t {
 };
 enum FormType : int32_t { FRM_NONE, FRM_SCALAR, FRM_ENUM, FRM_ARRAY };
 enum VariableType : int32_t { VAR_TYPE_NORMAL, VAR_TYPE_STATIC, VAR_TYPE_ETERNAL };
-// The routines' keys: 0 declared, 1 forward, then the built-ins (initSymTable's list, docs/abl.md).
 enum RoutineKey : int32_t { RTN_DECLARED, RTN_FORWARD, RTN_RETURN, RTN_PRINT, RTN_CONCAT, RTN_ASSERT = 0xc };
-// The syntax errors used by name; the rest are numbers, as syntaxErrorMessages lists them.
 enum SyntaxErrorType : int32_t {
   ABL_ERR_SYNTAX_SOURCE_FILE_OPEN = 3, ABL_ERR_SYNTAX_UNEXPECTED_EOF = 4, ABL_ERR_SYNTAX_INVALID_NUMBER = 5,
   ABL_ERR_SYNTAX_INVALID_FRACTION = 6, ABL_ERR_SYNTAX_INVALID_EXPONENT = 7, ABL_ERR_SYNTAX_TOO_MANY_DIGITS = 8,
@@ -71,8 +68,8 @@ enum UseType : int32_t { USE_EXPR, USE_TARGET, USE_REFPARAM };
 // A literal (curLiteral, 0x007c4528): +0 its type, +4 an integer, +8 a real, +0xc a string.
 struct Literal {
   int32_t type;
-  int32_t integer;  // value.integer
-  float real;       // value.real
+  int32_t integer;
+  float real;
   char string[256];
 };
 static_assert(sizeof(Literal) == 0x10c, "curLiteral");
@@ -191,7 +188,6 @@ struct ABLModule {
   char* getSourceDirectory(int32_t fileNumber, char* directory);
   void getInfo(int32_t& numStaticVars, int32_t& totalSizeStaticVars, int32_t* sizeStaticVars);
   void destroy();
-  // The run side (MC1-50).
   int32_t execute(AblAddr paramList);
   int32_t execute(AblAddr paramList, AblAddr fnIdPtr, AblAddr fnParamList);
   AblAddr findSymbol(char* symbolName, AblAddr curFunction, int searchLibraries);
@@ -204,7 +200,6 @@ struct ABLModule {
 static_assert(sizeof(ABLModule) == 0x48, "ABLModule");
 
 // ----- Memory (FIX (A), docs/abl.md "Memory").
-// The memory at an address in the ABL heaps, systemHeap, or DummyType's. nullptr for 0.
 void* ablAt(AblAddr address);
 template <class T>
 T* ablPtr(AblAddr address) {
@@ -213,24 +208,19 @@ T* ablPtr(AblAddr address) {
 inline SymTableNode* sym(AblAddr a) { return ablPtr<SymTableNode>(a); }
 // FIX (A): a type of 0 (a call to a function with no type used as a value, a declaration after an error) is read
 // at addresses 0..0x1b in the original, which crashes. Here it reads as an empty type (no form, size 0), fresh at
-// every call, so a write through it goes nowhere. docs/fixes.md.
 Type* typNone();
 inline Type* typ(AblAddr a) { return a ? ablPtr<Type>(a) : typNone(); }
 inline char* str(AblAddr a) { return ablPtr<char>(a); }
-// An address in one of those heaps from a pointer into it (malloc's result).
 AblAddr ablAddress(UserHeap* heap, const void* p);
-// A heap's malloc, as an address (0 when it fails).
 AblAddr ablMalloc(UserHeap* heap, uint32_t size);
 int32_t ablFree(UserHeap* heap, AblAddr address);
-// The 32-bit words at an address (the code buffer, the stack, the registry's tables).
 int32_t& ablWord(AblAddr address);
 uint8_t& ablByte(AblAddr address);
 // FIX (A): the original's _exit (doType's literal types, enterScope too deep, a full code buffer). Ends the
-// program, as it did; the tests stand in for it.
 [[noreturn]] void ablExit(int32_t code);
 extern void (*ablExitHook)(int32_t code);
 
-constexpr AblAddr kDummyType = 0x007d6b28;  // DummyType's original address, which the heaps hold
+constexpr AblAddr kDummyType = 0x007d6b28;
 
 // ----- Ablscan (0x006254e0..0x00626860).
 constexpr int32_t MAXLEN_TOKENSTRING = 0x800;
@@ -296,7 +286,6 @@ void ablFillCharTable();
 // FIX (A): the listing's printf (stdout in the original), through a hook the tests can set.
 void ablPrintf(const char* format, ...);
 extern void (*ablPrintHook)(const char* text);
-// __CIpow(10.0, n), getNumber's scale for n fraction digits.
 double ablPow10(int32_t n);
 
 // ----- Ablsymt (0x0062ce70..0x0062e4d0).
@@ -333,14 +322,12 @@ AblAddr exitScope();
 void initSymTable();
 void freeSymTable(AblAddr symTableRoot);
 
-// The VC6 runtime's _strlwr in the "C" locale: 'A'..'Z' lowered in place.
 inline char* ablStrlwr(char* s) {
   for (char* p = s; *p; p++)
     if (*p >= 'A' && *p <= 'Z') *p = static_cast<char>(*p + 0x20);
   return s;
 }
 
-// The parser's token lists (each ending in TKN_NONE).
 extern const TokenCodeType followRoutineList[], followDeclarationList[], followVariablesList[],
     followVarBlockList[], followDimensionList[], indexTypeStartList[], followIndexesList[];
 extern const TokenCodeType relationalOperatorList[], addOperatorList[], multiplyOperatorList[];
@@ -413,7 +400,6 @@ AblAddr routineCall(AblAddr routineIdPtr, int callFlag);
 AblAddr declaredRoutineCall(AblAddr routineIdPtr, int callFlag);
 void actualParamList(AblAddr routineIdPtr, int callFlag);
 
-// The environment (Ablenv's and Ablrtn's globals; the run side's ones that ABLi_init sets are here too).
 extern UserHeap* AblSymTableHeap;           // 0x007d6a58
 extern UserHeap* AblStackHeap;              // 0x007d6a5c
 extern UserHeap* AblCodeHeap;               // 0x007d6a60
@@ -449,7 +435,7 @@ extern int32_t ABLenabled;                  // 0x007c3ed0
 extern int32_t numLibrariesLoaded;          // 0x007c3ed4
 extern int32_t PrintEnabled;                // 0x0078bb88
 extern int32_t StringFunctionsEnabled;      // 0x0078bb8c
-extern int32_t MaxLoopIterations;           // set by ABLi_init
+extern int32_t MaxLoopIterations;
 extern int32_t MaxWatchesPerModule, MaxBreakPointsPerModule, MaxBreaks, MaxWatches;
 extern Debugger* debugger;                  // 0x007bbdd8 the ABL debugger (abldbug.h): made only in debug mode
 extern int32_t IsUnitOrder, TacOrderOrigin, CurObjectClass, ExitWithReturn, ExitFromTacOrder, dummyCount;
@@ -493,23 +479,14 @@ extern const char* const* const runtimeErrorMessages;  // 0x0078b4e8
 void syntaxError(int32_t errCode);
 void runtimeError(int32_t errCode);
 
-// ===== The run side (MC1-50): the interpreter that runs the compiled code. docs/abl.md, "Running a module".
-// The stack holds 4-byte items (an integer, a real, a byte in the low byte, or an address) at AblStackHeap's
-// addresses; tos is its top, stackFrameBasePtr a frame's base: its return value, static link, dynamic link and
-// return address, then its parameters and locals.
 
-// Whether size bytes at an address are all ABL's memory (the guards' test).
 bool ablIsMemory(AblAddr address, uint32_t size);
-// A module's parameters pushed from a parameter list, as ABLModule::execute and ABLi_execute do (the same code in
-// each): false when one's type doesn't fit (they return 0 then). The port's own helper.
 bool ablPushParams(AblAddr moduleIdPtr, AblAddr paramList, const char* arrayFailMessage);
-// 32-bit and float words at an address, unaligned as the code buffer's are.
 int32_t ablGet32(AblAddr address);
 void ablPut32(AblAddr address, int32_t value);
 float ablGetReal(AblAddr address);
 void ablPutReal(AblAddr address, float value);
 
-// The two code segments a return jumps to (ExitRoutineCodeSegment, ExitOrderCodeSegment: TokenCodeType[2] each,
 // 0x27 then 0x0e), at their original addresses like DummyType.
 constexpr AblAddr kExitRoutineCodeSegment = 0x0078d328;
 constexpr AblAddr kExitOrderCodeSegment = 0x0078d330;
@@ -539,8 +516,6 @@ void routineExit(AblAddr routineIdPtr);
 void execute(AblAddr routineIdPtr);
 void executeChild(AblAddr routineIdPtr, AblAddr childRoutineIdPtr, AblAddr paramList);
 
-// ----- The run side's entry point that isn't ABLModule's (Ablrtn's ABLi_execute). A parameter list
-// (ABLi_createParamList) is 12 bytes a parameter: +0 its type (1 integer, 2 real), +4 integer, +8 real.
 int32_t ABLi_execute(AblAddr moduleIdPtr, AblAddr functionIdPtr, AblAddr paramList, int32_t* returnVal);
 
 // ----- Ablxexpr (0x0062e4e0..0x0062ec80).
@@ -610,33 +585,28 @@ AblAddr execHbIsServer(AblAddr routineIdPtr);
 void DebugMissionScriptMessages();
 AblAddr execStandardRoutineCall(AblAddr routineIdPtr);
 
-// The game's state those built-ins read (the original's globals: actualTime, scenario, application, MPlayer), set
-// by the game or a test. A null hook reads as nothing there (0, none, not a network game).
 struct AblGameState {
   float (*actualTime)();                    // actualTime (0x008093f8), the mission's clock in seconds
   int32_t (*timeLimit)();                   // scenario +0x290, seconds (below 0: none)
   uint32_t (*numWarriors)();                // scenario +0x214
   int32_t (*warrior)(uint32_t id);          // scenario +0x218's warrior id is there (not 0)
   int32_t (*warriorStatus)(uint32_t id);    // its +0x34
-  int (*getTimer)(int16_t id, uint32_t* startTime, uint32_t* duration);  // application's aTimerManager::GetTimer
-  uint32_t (*tickCount)();                  // GetTickCount
+  int (*getTimer)(int16_t id, uint32_t* startTime, uint32_t* duration);
+  uint32_t (*tickCount)();
   int (*isServer)();                        // MPlayer and its +0x2e8
-  void (*addMissionScriptMessageChunk)(int32_t code, int32_t param);  // MultiPlayer's
+  void (*addMissionScriptMessageChunk)(int32_t code, int32_t param);
   // relativePositionToPoint (0x006b8fb0, ai\Move): the point at angle and distance from point.
   void (*relativePositionToPoint)(float result[3], const float point[3], float angle, float distance,
                                   uint32_t flags);
-  void (*writeDebugFile)(const char* fileName, const char* text);  // a File's open, writeString and close
-  uint32_t (*timeGetTime)();                // timeGetTime (the profile log's routine timing)
+  void (*writeDebugFile)(const char* fileName, const char* text);
+  uint32_t (*timeGetTime)();
   // print's text without the debugger: the tactical map's chat window (Terrain::terrainTacticalMap +0x7bc), its
-  // aChatWindow::processChatString(0, text, -1), when there is one.
   void (*chatPrint)(char* text);
-  // The debugger's debug mode, each frame: MultiPlayer::processReceiveList, when there is an MPlayer.
   void (*processReceiveList)();
 };
 extern AblGameState ablGameState;
 
 // The game's built-ins (ablxgame.cpp; by the dispatcher's key; the names are the original's exec functions). Each takes
-// the routine's node and returns its type (0 for a procedure).
 using AblGameRoutine = AblAddr (*)(AblAddr routineIdPtr);
 extern AblGameRoutine ablGameRoutines[0xc9];
 extern const char* const ablGameRoutineNames[0xc9];

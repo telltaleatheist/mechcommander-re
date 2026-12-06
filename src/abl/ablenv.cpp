@@ -57,7 +57,7 @@ namespace {
 ModuleEntry* entry(int32_t index) {
   return reinterpret_cast<ModuleEntry*>(ablAt(ModuleRegistry + sizeof(ModuleEntry) * index));
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00621e70 ?DumpProfileLog@@YAXXZ (DumpProfileLog)
 void DumpProfileLog() {
@@ -80,7 +80,6 @@ void ABL_CloseProfileLog() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00621f50 ?ABL_OpenProfileLog@@YAXXZ (ABL_OpenProfileLog)
-// Never reached in play (ABLi_init's profile flag is 0). "abl.log" in the current folder.
 void ABL_OpenProfileLog() {
   if (ProfileLog) ABL_CloseProfileLog();
   NumProfileLogLines = 0;
@@ -109,9 +108,6 @@ void initModuleRegistry(int32_t maxModules) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006220d0 ?destroyModuleRegistry@@YAXXZ (destroyModuleRegistry)
-// The source files' names are freed along a diagonal: for every module, entry k's name k for k = 0, 1, ... while
-// entry k has more than k files (and each set to 0, so the next module's pass frees nulls). The rest stay in the
-// heap, which ABLi_close then destroys. docs/abl.md, "Closing".
 void destroyModuleRegistry() {
   if (AblStackHeap == nullptr) return;
   for (int32_t i = 0; i < NumModulesRegistered; i++) {
@@ -170,7 +166,6 @@ void ABLModule::operator_delete(AblAddr module) {
   if (systemHeap && systemHeap->heapSize != 0) ablFree(systemHeap, module);
 }
 
-// The constructor, written out inline where an ABLModule is made (ABLi_loadLibrary here; the game's too).
 AblAddr ABLModule::create() {
   AblAddr module = operator_new(sizeof(ABLModule));
   if (module == 0) return 0;
@@ -190,8 +185,6 @@ AblAddr ABLModule::create() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006222c0 ?init@ABLModule@@QAEJJ@Z (ABLModule::init)
-// An instance of a registered module: its id, its static variables (an array's memory made now), and its place in
-// ModuleInstanceRegistry. An array's failed malloc goes unnoticed: the original checks the table instead.
 int32_t ABLModule::init(int32_t moduleHandle) {
   handle = moduleHandle;
   id = NumModules++;
@@ -226,7 +219,6 @@ int32_t ABLModule::init(int32_t moduleHandle) {
   ablWord(ModuleInstanceRegistry + 4 * instance) = static_cast<int32_t>(ablAddress(systemHeap, this));
   if (debugger != nullptr) {
     // The debugger's lists for this module (abldbug.h; never in the game). FIX (A): where Fatal returns, the
-    // original's init writes through the null manager; here it isn't made. docs/fixes.md.
     AblAddr wm = WatchManager::operator_new(0xc);
     if (wm != 0) {
       WatchManager::at(wm)->maxWatches = 0;
@@ -253,13 +245,11 @@ void ABLModule::setName(const char* newName) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00622bd0 ?getSourceFile@ABLModule@@QAEPADJ@Z (ABLModule::getSourceFile)
-// Called by runtimeError only when the code has file numbers (IncludeDebugInfo), which the game's never has.
 AblAddr ABLModule::getSourceFile(int32_t fileNumber) {
   return static_cast<AblAddr>(ablWord(entry(handle)->sourceFiles + 4 * fileNumber));
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00622bf0 ?getSourceDirectory@ABLModule@@QAEPADJPAD@Z (ABLModule::getSourceDirectory)
-// Never called; preserved. The file's name up to its last '\', or null when it has none.
 char* ABLModule::getSourceDirectory(int32_t fileNumber, char* directory) {
   const char* fileName = str(static_cast<AblAddr>(ablWord(entry(handle)->sourceFiles + 4 * fileNumber)));
   int32_t curChar = static_cast<int32_t>(strlen(fileName)) - 1;
@@ -271,7 +261,6 @@ char* ABLModule::getSourceDirectory(int32_t fileNumber, char* directory) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00622c70 ?getInfo@ABLModule@@QAEXAAJ0PAJ@Z (ABLModule::getInfo)
-// Never called; preserved.
 void ABLModule::getInfo(int32_t& numStaticVars, int32_t& totalSizeStaticVars, int32_t* sizeStaticVars) {
   ModuleEntry* e = entry(handle);
   numStaticVars = e->numStaticVars;
@@ -281,8 +270,6 @@ void ABLModule::getInfo(int32_t& numStaticVars, int32_t& totalSizeStaticVars, in
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00622cb0 ?destroy@ABLModule@@QAEXXZ (ABLModule::destroy)
-// Out of ModuleInstanceRegistry (the last instance takes its place) and its static data's table freed; an
-// array's memory stays in the heap.
 void ABLModule::destroy() {
   AblAddr self = ablAddress(systemHeap, this);
   if (id >= 0 && ModuleInstanceRegistry != 0) {
@@ -311,16 +298,10 @@ void ABLModule::destroy() {
   }
 }
 
-// ===== The run side (MC1-50).
 
-// The original's code for this sits in ABLModule::execute (both) and ABLi_execute, the same each time. Each
-// parameter in turn: a value parameter's integer or real pushed (an integer parameter given a real stops it; a
-// real one given neither pushes nothing), a reference parameter's address in the list (to its integer or real).
-// An array value parameter gets a fresh block copied from what the stack's top points to (nothing was pushed for
-// it), and the block's address replaces that top item. docs/abl.md, "Running a module".
 bool ablPushParams(AblAddr moduleIdPtr, AblAddr paramList, const char* arrayFailMessage) {
   if (paramList == 0) return true;
-  AblAddr param = paramList + 4;  // the parameter's value; its type byte is 4 before it
+  AblAddr param = paramList + 4;
   for (AblAddr formal = sym(moduleIdPtr)->defn.routine.params; formal != 0; formal = sym(formal)->next) {
     AblAddr formalType = sym(formal)->typePtr;
     if (sym(formal)->defnKey == DFN_VALPARAM) {
@@ -340,8 +321,6 @@ bool ablPushParams(AblAddr moduleIdPtr, AblAddr paramList, const char* arrayFail
         AblAddr src = static_cast<AblAddr>(ablGet32(tos));
         ablPut32(tos, static_cast<int32_t>(dest));
         // FIX (A): the source is whatever the top item held (the frame's return address, 0, or the last
-        // parameter's value), which the original reads as an address and crashes on; here nothing is copied
-        // unless it is ABL's memory. The game passes no arrays. docs/fixes.md.
         if (size != 0 && ablIsMemory(src, size)) memmove(ablAt(dest), ablAt(src), size);
       }
     } else {
@@ -360,7 +339,6 @@ bool ablPushParams(AblAddr moduleIdPtr, AblAddr paramList, const char* arrayFail
 }
 
 namespace {
-// The module's frame (its routine's level 1, no links), as both executes start.
 AblAddr startModule(ABLModule* m, AblAddr self) {
   CurModule = self;
   if (debugger != nullptr) debugger->setModule(self);
@@ -382,11 +360,9 @@ AblAddr startModule(ABLModule* m, AblAddr self) {
   pushAddress(0);
   return moduleIdPtr;
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006224d0 ?execute@ABLModule@@QAEJPAUABLParam@@@Z (ABLModule::execute)
-// One run of the module's code (a scenario's or a brain's every update), with its parameters; returns the
-// statements run, and keeps the module's return value. docs/abl.md, "Running a module".
 int32_t ABLModule::execute(AblAddr paramList) {
   AblAddr moduleIdPtr = startModule(this, ablAddress(systemHeap, this));
   char message[256];
@@ -401,7 +377,6 @@ int32_t ABLModule::execute(AblAddr paramList) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006226f0 ?execute@ABLModule@@QAEJPAUABLParam@@PAU_SymTableNode@@0@Z (ABLModule::execute)
-// One function of the module (a warrior's alarm handler) run in the module's frame: executeChild.
 int32_t ABLModule::execute(AblAddr paramList, AblAddr fnIdPtr, AblAddr fnParamList) {
   AblAddr moduleIdPtr = startModule(this, ablAddress(systemHeap, this));
   char message[256];
@@ -418,8 +393,6 @@ int32_t ABLModule::execute(AblAddr paramList, AblAddr fnIdPtr, AblAddr fnParamLi
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00622910 ?findSymbol@ABLModule@@QAEPAU_SymTableNode@@PADPAU2@H@Z (ABLModule::findSymbol)
-// A name (lowercased in place) in the function's table, then the module's, then (searchLibraries) each library's.
-// Called by the debugger only (Debugger::sprintValue, processCommand) and the static setters.
 AblAddr ABLModule::findSymbol(char* symbolName, AblAddr curFunction, int searchLibraries) {
   if (curFunction != 0) {
     AblAddr found = searchSymTable(ablStrlwr(symbolName), sym(curFunction)->defn.routine.localSymTable);
@@ -440,8 +413,6 @@ AblAddr ABLModule::findSymbol(char* symbolName, AblAddr curFunction, int searchL
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006229c0 ?findFunction@ABLModule@@QAEPAU_SymTableNode@@PADH@Z (ABLModule::findFunction)
-// A name in the module's table as given (not lowercased: the game's names are lowercase already), then each
-// library's lowercased. (Any symbol: the game asks only for its handlers' names.)
 AblAddr ABLModule::findFunction(char* functionName, int searchLibraries) {
   ModuleEntry* e = entry(handle);
   AblAddr found = searchSymTable(functionName, sym(e->moduleIdPtr)->defn.routine.localSymTable);
@@ -458,7 +429,6 @@ AblAddr ABLModule::findFunction(char* functionName, int searchLibraries) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00622a50 ?setStaticInteger@ABLModule@@QAEJPADJ@Z (ABLModule::setStaticInteger)
-// A static integer set from outside (a warrior's brain parameters): 1 no such name, 2 not an integer, 3 not static.
 int32_t ABLModule::setStaticInteger(char* name, int32_t value) {
   AblAddr idPtr = findSymbol(name, 0, 0);
   if (idPtr == 0) return 1;
@@ -479,8 +449,6 @@ int32_t ABLModule::setStaticReal(char* name, float value) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00622b30 ?setStaticIntegerArray@ABLModule@@QAEJPADJPAJ@Z (ABLModule::setStaticIntegerArray)
-// size integers into a static array's memory; its type and size are not checked (the brain file's count is
-// trusted: past the array, the writes run on into the next AblStackHeap block).
 int32_t ABLModule::setStaticIntegerArray(char* name, int32_t size, const int32_t* values) {
   AblAddr idPtr = findSymbol(name, 0, 0);
   if (idPtr == 0) return 1;
