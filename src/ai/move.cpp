@@ -1,5 +1,3 @@
-// G:\mcx\ai\Move.cpp and ai\move.h: the map units move on, its sight lines, the objects on it, the paths and the
-// chunks they're sent in. docs/terrain.md, "The scenario map", and docs/pathfinding.md.
 #include "ai/move.h"
 
 #include <cmath>
@@ -27,7 +25,7 @@
 #include "crt/fixed.h"
 #include "crt/ftol.h"
 
-extern const char* ExceptionGameMsg;  // 0x0080bb04 (abl\ablxstd)
+extern const char* ExceptionGameMsg;  // 0x0080bb04
 
 static_assert(sizeof(MapTile) == 8 && sizeof(PreservedTile) == 8, "the map's cells are the original's");
 static_assert(sizeof(MoveChunk) == 0x58 && offsetof(MoveChunk, data) == 0x54, "MoveChunk is laid out as the original");
@@ -89,15 +87,12 @@ const int32_t GateOverlayTable[3][8] = {
     {71, 72, 73, 74, 67, 68, 69, 70}, {-1, -1, -1, -1, -1, -1, -1, -1}, {67, 68, 69, 70, 71, 72, 73, 74}};
 
 namespace {
-// The tables' entries the original fills: a row or column count from the file, which the disc keeps within the
-// tables (FIX (A): a larger one is cut there; the original wrote on over the globals after them).
+// FIX (A): docs/fixes.md (worldToMapPos).
 int32_t upTo(int32_t n, int32_t size) { return n < size ? n : size; }
 
-// A table entry the original read without a check (worldToMapPos off the map). FIX (A): 0 outside the table, where
-// the original read its neighbors (docs/terrain.md).
+// FIX (A): docs/fixes.md (worldToMapPos).
 float entry(const float* table, int32_t size, int32_t i) { return i >= 0 && i < size ? table[i] : 0.0f; }
 
-// What every init does first: the vertex and cell tables, from the terrain's sizes.
 void fillTables(int32_t rows, int32_t cols) {
   for (int32_t i = 0; i < MAX_MAP_TILES; i++) tileMulMAPCELL_DIM[i] = i * 3;
   const float half = Terrain::metersMapSide * 0.5f;
@@ -111,14 +106,12 @@ void fillTables(int32_t rows, int32_t cols) {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006b9660 ??2ScenarioMap@@SAPAXI@Z (ScenarioMap::operator_new)
-// From systemHeap, a block of the original's 0x978 bytes (docs/heaps.md, "Objects in a heap").
 void* ScenarioMap::operator new(size_t size) noexcept { return heapObjectNew(systemHeap, size, 0x978); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b9680 ??3ScenarioMap@@SAXPAX@Z (ScenarioMap::operator_delete)
 void ScenarioMap::operator delete(void* p) { heapObjectDelete(systemHeap, p); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b96a0 ?init@ScenarioMap@@QAEXJJ@Z (ScenarioMap::init)
-// An empty map of numRows by numColumns (the editor's). Never called; preserved.
 void ScenarioMap::init(int32_t numColumns, int32_t numRows) {
   MetersPerCell = Terrain::metersPerVertexDivMAPCELL_DIM;
   fillTables(numRows, numColumns);
@@ -139,7 +132,6 @@ void ScenarioMap::init(int32_t numColumns, int32_t numRows) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b9840 ?init@ScenarioMap@@QAEJPAVFile@@@Z (ScenarioMap::init)
-// The terrain's .dat: rows, columns, the base height, then the cells, row after row.
 int32_t ScenarioMap::init(File* mapFile) {
   MetersPerCell = Terrain::metersPerVertexDivMAPCELL_DIM;
   MapCellDiagonal = float(double(Terrain::metersPerVertex) * double(0.33333334f) * double(metersPerWorldUnit) * 1.4142);
@@ -168,11 +160,9 @@ int32_t ScenarioMap::init(File* mapFile) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ba060 ?init@ScenarioMap@@QAEJPAVScenario@@@Z (ScenarioMap::init)
-// Never called; preserved.
 int32_t ScenarioMap::init(void* /*scenario*/) { return 0; }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b9a80 ?write@ScenarioMap@@QAEJPAVFile@@@Z (ScenarioMap::write)
-// The .dat as init reads it (the editor's). Never called; preserved.
 int32_t ScenarioMap::write(File* mapFile) {
   mapFile->writeLong(height);
   const int32_t cols = width;
@@ -194,8 +184,6 @@ void ScenarioMap::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bb290 ?print@ScenarioMap@@QAEXPADJJJJ@Z (ScenarioMap::print)
-// A debug picture of part of the map into a text file: "." for a vertex with a cell that can be crossed, "X" for
-// one without. Never called; preserved.
 void ScenarioMap::print(char* fileName, int32_t row, int32_t col, int32_t rows, int32_t cols) {
   File* f = new File;
   f->create(fileName);
@@ -230,8 +218,6 @@ MapTile ScenarioMap::getTile(int32_t row, int32_t col) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064fd80 ?worldToMapPos@ScenarioMap@@QAEXVvector_3d@@AAJ111@Z (ScenarioMap::worldToMapPos)
-// A world position's vertex and its movement cell in it. Quirk (kept): the vertex's row and column are cut to 16
-// bits (the original keeps them in shorts).
 void ScenarioMap::worldToMapPos(vector_3d pos, int32_t& tileRow, int32_t& tileCol, int32_t& cellRow,
                                 int32_t& cellCol) {
   const int32_t c = int16_t(crt_ftol(std::floor(double(Terrain::OneOvermetersPerVertex) * double(pos.x) +
@@ -253,8 +239,7 @@ void ScenarioMap::worldToMapTilePos(vector_3d pos, int32_t& tileRow, int32_t& ti
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b9ad0 ?cellPassable@ScenarioMap@@QAEHVvector_3d@@@Z (ScenarioMap::cellPassable)
-// Whether the movement cell under a world position can be crossed. FIX (A): off the map, the original read past
-// its cells; an empty cell here (cannot be crossed).
+// FIX (A): docs/fixes.md (ScenarioMap::cellPassable).
 int32_t ScenarioMap::cellPassable(vector_3d pos) {
   int32_t tileRow, tileCol, cellRow, cellCol;
   worldToMapPos(pos, tileRow, tileCol, cellRow, cellCol);
@@ -263,15 +248,12 @@ int32_t ScenarioMap::cellPassable(vector_3d pos) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b8f70 ?worldCoordToMapCell@@YAXVvector_3d@@AAJ1@Z (worldCoordToMapCell)
-// A world position's movement cell, counted from the map's top left.
 void worldCoordToMapCell(vector_3d pos, int32_t& row, int32_t& col) {
   col = crt_ftol((double(MetersMapSideDivTwo) + double(pos.x)) / double(Terrain::metersPerVertexDivMAPCELL_DIM));
   row = crt_ftol((double(MetersMapSideDivTwo) - double(pos.y)) / double(Terrain::metersPerVertexDivMAPCELL_DIM));
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ba540 ?getTerrainElevation@ScenarioMap@@QAEMVvector_3d@@@Z (ScenarioMap::getTerrainElevation)
-// The ground's height under a world position, as newTerrainElevation finds it (docs/terrain.md, "Heights"), with
-// the vertex held inside the map and no bridge decks. A vertical triangle is fatal.
 float ScenarioMap::getTerrainElevation(vector_3d pos) {
   TerrainCorner corner = terrainCorner(pos);
   const int32_t last = Terrain::blocksMapSide * Terrain::verticesBlockSide - 2;
@@ -284,7 +266,6 @@ float ScenarioMap::getTerrainElevation(vector_3d pos) {
   Assert(corner.row + 1 >= 0 && corner.row + 1 < GameMap->height && corner.col + 1 >= 0 &&
              corner.col + 1 < GameMap->width,
          0, " move:terrelev2 MapTile Out of Bounds ", nullptr);
-  // The four corners' getTile asserts, inlined in the original, in the order terrainTriangle reads them.
   const int32_t rows[4] = {corner.row, corner.row, corner.row + 1, corner.row + 1};
   const int32_t cols[4] = {corner.col, corner.col + 1, corner.col + 1, corner.col};
   for (int32_t i = 0; i < 4; i++)
@@ -299,11 +280,9 @@ float ScenarioMap::getTerrainElevation(vector_3d pos) {
 }
 
 namespace {
-// tileMulMAPCELL_DIM[i], i * 3. FIX (A): past the table (a row or column off a 240-vertex map, a corrupt chunk) the
-// original read the globals after it; the value the table would hold here.
+// FIX (A): docs/fixes.md (tileMul).
 int32_t tileMul(int32_t i) { return i >= 0 && i < MAX_MAP_TILES ? tileMulMAPCELL_DIM[i] : i * 3; }
 
-// A movement cell's bit pair in word0 (k = cellRow * 3 + cellCol): x86's shifts, which take the count mod 32.
 uint32_t cellBits(uint32_t word, int32_t cellRow, int32_t cellCol, uint32_t low, uint32_t first) {
   const uint32_t shift = uint32_t((cellRow * 3 + cellCol) * 2);
   return (word & (low << (shift & 31))) >> ((shift + first) & 31);
@@ -312,8 +291,7 @@ uint32_t passableBit(uint32_t word0, int32_t cellRow, int32_t cellCol) {
   return cellBits(word0, cellRow, cellCol, 0x4000, 14);
 }
 
-// The cell the original reads at map[width * row + col]: a row's columns run on into the next row's, as there.
-// FIX (A): outside the map's memory, none (the original read past it).
+// FIX (A): docs/fixes.md (cellAt).
 MapTile* cellPtr(ScenarioMap* m, int32_t row, int32_t col) {
   const int64_t i = int64_t(m->width) * row + col;
   if (m->map == nullptr || i < 0 || i >= int64_t(m->width) * m->height) return nullptr;
@@ -321,15 +299,13 @@ MapTile* cellPtr(ScenarioMap* m, int32_t row, int32_t col) {
 }
 MapTile cellOf(ScenarioMap* m, int32_t row, int32_t col) { return m->cellAt(row, col); }
 
-// vector_3d::magnitude (0x00664a30): sqrt(x*x + y*y + z*z) in the x87's double, not rounded to a float.
+// vector_3d::magnitude 0x00664a30
 double magnitude(float x, float y, float z) {
   return std::sqrt(double(x) * x + double(y) * y + double(z) * z);
 }
 
-// The original's 32-bit address of something kept beside a heap block (docs/heaps.md, "Objects in a heap"), or 0.
 uint32_t blockAddress(const void* p) { return p ? heapObjectAddress(systemHeap, p) : 0; }
 
-// Writes the original's words for p into its systemHeap block, so the heap's memory is the original's.
 void storeWords(const void* p, const uint32_t* words, int32_t count) {
   if (p == nullptr || systemHeap == nullptr) return;
   std::memcpy(systemHeap->at(heapObjectAddress(systemHeap, p)), words, size_t(count) * 4);
@@ -343,7 +319,6 @@ void storeRecord(const _ObjectPosition* r) {
   storeWords(r, w, 9);
 }
 
-// ObjectMap's rows as the original's words.
 void storeRows(const ObjectMap* m) {
   if (m->rows == nullptr) return;
   for (int32_t i = 0; i < m->height; i++) {
@@ -357,7 +332,6 @@ void storeObjectMap(const ObjectMap* m) {
   storeWords(m, w, 4);
 }
 
-// MovePathManager as the original's 0x2a3c bytes.
 void storeManager(const MovePathManager* m) {
   if (m == nullptr || systemHeap == nullptr) return;
   std::vector<uint32_t> w(0x2a3c / 4);
@@ -375,7 +349,6 @@ void storeManager(const MovePathManager* m) {
                           sizeof(_PathQueueRec) * 0x24
              : 0u;
   };
-  // The records' links are into the manager itself: the block's own addresses.
   for (int32_t i = 0; i < MAX_PATH_REQUESTS; i++) {
     w[size_t(i) * 9 + 7] = at(m->pool[i].prev);
     w[size_t(i) * 9 + 8] = at(m->pool[i].next);
@@ -384,8 +357,7 @@ void storeManager(const MovePathManager* m) {
   std::memcpy(systemHeap->at(base), w.data(), 0x2a3c);
 }
 
-// A path's step as the original reads it, at this + 0x28 + i * 0x1c: steps outside the list are the path's own
-// bytes there. FIX (A): outside the path's memory, a step of zeros (the original read the heap beyond).
+// FIX (A): docs/fixes.md (stepOf).
 PathStep stepOf(const MovePath* path, int32_t i) {
   PathStep s{};
   const int64_t at = 0x28 + int64_t(i) * 0x1c;
@@ -404,7 +376,6 @@ void ScenarioMap::setCellPathLocked(int32_t row, int32_t col, int32_t cellRow, i
 
 namespace {
 
-// The end of a run of steps from start (-1: the current one): start + range, held to the steps there are.
 int32_t runEnd(const MovePath* path, int32_t& start, int32_t range) {
   if (start == -1) start = path->curStep;
   int32_t end = start + range;
@@ -412,8 +383,6 @@ int32_t runEnd(const MovePath* path, int32_t& start, int32_t range) {
   return end;
 }
 
-// cellDirToCell (inlined in MoveChunk::build): the direction from one movement cell to the next, -2 if not next to
-// each other.
 const int32_t deltaDir[3][3] = {{7, 0, 1}, {6, -1, 2}, {5, 4, 3}};  // 0x00795880
 int32_t cellDirToCell(int32_t tileRow1, int32_t tileCol1, int32_t cellRow1, int32_t cellCol1, int32_t tileRow2,
                       int32_t tileCol2, int32_t cellRow2, int32_t cellCol2) {
@@ -427,7 +396,7 @@ void writeDebugFile(const char* name, const char* text) {
   if (moveHooks.writeDebugFile) moveHooks.writeDebugFile(name, text);
 }
 
-// FIX (A): bounded by ChunkDebugMsg's size, where the original's strcat runs on.
+// FIX (A): docs/fixes.md (appendChunkMsg).
 void appendChunkMsg(const char* text) {
   strncat(ChunkDebugMsg, text, sizeof(ChunkDebugMsg) - strlen(ChunkDebugMsg) - 1);
 }
@@ -439,7 +408,6 @@ const char* moverName(GameObject* mover) {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006b8eb0 ?worldCoordToMapCoord@@YAXVvector_3d@@AAJ111@Z (worldCoordToMapCoord)
-// A world position's vertex and its movement cell in it, cut toward 0 (worldToMapPos floors).
 void worldCoordToMapCoord(vector_3d pos, int32_t& tileRow, int32_t& tileCol, int32_t& cellRow, int32_t& cellCol) {
   const int32_t c = crt_ftol(double(Terrain::OneOvermetersPerVertex) * double(pos.x) + double(VerticesMapSideDivTwo));
   tileCol = c;
@@ -456,9 +424,6 @@ void worldCoordToMapTile(vector_3d pos, int32_t& tileRow, int32_t& tileCol) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b8fb0 ?relativePositionToPoint@@YA?AVvector_3d@@V1@MMK@Z (relativePositionToPoint)
-// The point distance meters from point at angle degrees (0 ahead, the world's +y; distance > 0 goes the other way),
-// walked back toward point while its cells can't be crossed; with flags bit 1 (2), walked out from point while
-// they can. Quirk (kept): it stops a step short of the first cell that changes (docs/pathfinding.md).
 vector_3d relativePositionToPoint(vector_3d point, float angle, float distance, uint32_t flags) {
   const double d = -(double(worldUnitsPerMeter) * double(distance));
   const double rad = double(angle) * 0.017453292519943295;
@@ -492,7 +457,7 @@ vector_3d relativePositionToPoint(vector_3d point, float angle, float distance, 
   const float stepY = float(stepYd);
   if (std::sqrt(stepYd * double(stepY) + double(stepX) * stepX) == 0.0) return vector_3d{point.x, point.y, 0.0f};
 
-  // vector_2d's operator- (0x00664e40): float fields.
+  // vector_2d's operator- 0x00664e40
   const float diffX = float(double(startX) - double(toX));
   const float diffY = float(double(startY) - double(toY));
   const float dist = float(std::sqrt(double(diffX) * diffX + double(diffY) * diffY));
@@ -522,7 +487,6 @@ vector_3d relativePositionToPoint(vector_3d point, float angle, float distance, 
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b93f0 ?mapTileCellToWorldPos@@YAXJJJJAAVvector_3d@@@Z (mapTileCellToWorldPos)
-// A movement cell's middle.
 void mapTileCellToWorldPos(int32_t tileRow, int32_t tileCol, int32_t cellRow, int32_t cellCol, vector_3d& pos) {
   pos.z = 0.0f;
   pos.x = float(double(entry(tileColToWorldCoord, MAX_MAP_TILES, tileCol)) +
@@ -532,7 +496,6 @@ void mapTileCellToWorldPos(int32_t tileRow, int32_t tileCol, int32_t cellRow, in
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b9440 ?mapCellToWorldPos@@YAXJJAAVvector_3d@@@Z (mapCellToWorldPos)
-// A movement cell's middle, the cell counted from the map's top left.
 void mapCellToWorldPos(int32_t cellRow, int32_t cellCol, vector_3d& pos) {
   pos.x = float(double(HalfMapCell) + double(entry(cellColToWorldCoord, MAX_MAP_CELLS, cellCol)));
   pos.y = float(double(entry(cellRowToWorldCoord, MAX_MAP_CELLS, cellRow)) - double(HalfMapCell));
@@ -540,8 +503,6 @@ void mapCellToWorldPos(int32_t cellRow, int32_t cellCol, vector_3d& pos) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b9480 ?DebugOpenList@@YAXPAD@Z (DebugOpenList)
-// MoveMap's search's open list written to openlist.dbg after a message. Quirk (kept): it lists the queue's first
-// numItems nodes from [0], the sentinel, so the last item is left out (docs/pathfinding.md).
 void DebugOpenList(char* message) {
   std::string text = message ? message : "";
   char line[512];
@@ -555,7 +516,7 @@ void DebugOpenList(char* message) {
   snprintf(line, sizeof(line), "NumItems = %d\n", n);
   text += line;
   for (int32_t i = 0; i < n; i++) {
-    // FIX (A): past the queue's list (a count over its size), stops: the original read on.
+    // FIX (A): docs/fixes.md (DebugOpenList).
     if (openList->pqList == nullptr || i > openList->maxItems) break;
     const PQNode& item = openList->pqList[i];
     snprintf(line, sizeof(line), "Item: %04d\n     key: %d\n      id: %d\n     row: %d\n     col: %d\n", i,
@@ -566,9 +527,7 @@ void DebugOpenList(char* message) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b9b40 ?calcTileTypeFromIndex@@YAJJ@Z (calcTileTypeFromIndex)
-// A terrain tile's type from its index in the tile set (the editor's). Never called; preserved.
 int32_t calcTileTypeFromIndex(int32_t index) {
-  // Types 1 to 0x28 are 79 tiles each.
   for (int32_t t = 1; t <= 0x28; t++)
     if (index < t * 0x4f) return t;
   static const int32_t limits[][2] = {{0xc6e, 0x29}, {0xc84, 0x2a}, {0xc88, 0x2b}, {0xc96, 0x2c}, {0xca4, 0x2d},
@@ -581,7 +540,6 @@ int32_t calcTileTypeFromIndex(int32_t index) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b9e80 ?calcOverlayTypeFromIndex@@YAJJ@Z (calcOverlayTypeFromIndex)
-// An overlay's type from its tile index (the editor's). Never called; preserved.
 int32_t calcOverlayTypeFromIndex(int32_t i) {
   if (i == 0x29) return 0;
   if ((0xd01 < i && i < 0xd0a) || (0xe7d < i && i < 0xe82)) return 0x3b;
@@ -620,26 +578,21 @@ int8_t isBridge(uint32_t overlay) {
 }
 
 namespace {
-// The overlay tables read with a 7-bit overlay: past 75, the bytes after each table, as the original read them.
 int8_t isClosedGate(uint32_t overlay) {
   return overlay < 76 ? OverlayIsClosedGate[overlay] : OverlayIsDirtRoad[overlay - 76];
 }
 
-// The map's cell under a path step (map[width * tileRow + tileCol], GameMap's).
 MapTile* stepCell(const PathStep& s) { return GameMap ? cellPtr(GameMap, s.tileRow, s.tileCol) : nullptr; }
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006ba070 ?spreadState@ScenarioMap@@QAEXJJJ@Z (ScenarioMap::spreadState)
-// Marks a movement cell and those around it, depth cells out, as not crossable (an object stood there), saving each
-// vertex's word0 first while PreserveMapTiles is set. Quirk (kept): it walks every path of depth steps, 8 ways at
-// each, so a cell is visited many times over (docs/pathfinding.md).
 void ScenarioMap::spreadState(int32_t cellRow, int32_t cellCol, int32_t radius) {
   if (cellRow < 0 || cellRow >= height * 3 || cellCol < 0 || cellCol >= width * 3 || radius <= 0) return;
   const int32_t tileRow = cellRow / 3, tileCol = cellCol / 3;
   MapTile& cell = map[width * tileRow + tileCol];
   if (PreserveMapTiles && (cell.word0 & 0x2000) == 0) {
     const PreservedTile saved{int16_t(tileRow), int16_t(tileCol), cell.word0};
-    // FIX (A): past the 300, the original wrote on over pathMap and the heap after the map; kept apart here.
+    // FIX (A): docs/fixes.md (ScenarioMap::spreadState).
     if (numPreserved < MAX_PRESERVED_TILES)
       preserved[numPreserved] = saved;
     else
@@ -653,8 +606,6 @@ void ScenarioMap::spreadState(int32_t cellRow, int32_t cellCol, int32_t radius) 
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ba190 ?placeObject@ScenarioMap@@QAEJVvector_3d@@M@Z (ScenarioMap::placeObject)
-// An object of the given radius (world units) at a position: its cells marked, radius in movement cells deep, a
-// radius of half a cell to one counting as one.
 int32_t ScenarioMap::placeObject(vector_3d position, float radius) {
   int32_t row, col;
   worldCoordToMapCell(position, row, col);
@@ -665,7 +616,6 @@ int32_t ScenarioMap::placeObject(vector_3d position, float radius) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ba210 ?placeObjects@ScenarioMap@@QAEJPAUObjectQueueNode@@@Z (ScenarioMap::placeObjects)
-// Each object in a list that's in use and has a type, placed.
 int32_t ScenarioMap::placeObjects(ObjectQueueNode* objects) {
   for (BaseObject* o = objects->head; o != nullptr; o = o->queueNext) {
     if (o->getUseMe() == 0 || o->getObjectType() == nullptr) continue;
@@ -676,12 +626,9 @@ int32_t ScenarioMap::placeObjects(ObjectQueueNode* objects) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ba290 ?placeTerrainObject@ScenarioMap@@QAEXPAVGameObject@@@Z (ScenarioMap::placeTerrainObject)
-// Empty in this game.
 void ScenarioMap::placeTerrainObject(GameObject* /*object*/) {}
 
 // MCX.EXE 2.99.7.2601 @ 0x006ba2a0 ?placeTerrainObjects@ScenarioMap@@QAEXPAVObjectBlockManager@@@Z (ScenarioMap::placeTerrainObjects)
-// Each terrain object of each block made, updated and placed (placeTerrainObject is empty), then each cell's word1
-// bits 7 and 8 cleared (a buffer nothing fills, or'd in). Never called; preserved.
 void ScenarioMap::placeTerrainObjects(ObjectBlockManager* manager) {
   PacketFile* file = manager->objectFile;
   const uint32_t cells = uint32_t(width * height);
@@ -695,7 +642,7 @@ void ScenarioMap::placeTerrainObjects(ObjectBlockManager* manager) {
     uint8_t* data = static_cast<uint8_t*>(systemHeap->malloc(uint32_t(size)));
     if (data == nullptr) {
       Fatal(0, "Cannot place terrain objects", nullptr);
-      continue;  // FIX (A): the original went on through address 0
+      continue;  // FIX (A): docs/fixes.md (ScenarioMap::placeTerrainObjects).
     }
     std::memset(data, 0xff, size_t(size));
     file->readPacket(block, data);
@@ -720,16 +667,14 @@ void ScenarioMap::placeTerrainObjects(ObjectBlockManager* manager) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ba4c0 ?updateMovingObjects@ScenarioMap@@QAEXXZ (ScenarioMap::updateMovingObjects)
-// Every mech placed on the map, the cells it marks saved for restorePreservedMap.
 void ScenarioMap::updateMovingObjects() {
   PreserveMapTiles = 1;
-  if (clanMechList) placeObjects(clanMechList);  // FIX (A): no lists made, none placed (the original read address 0)
+  if (clanMechList) placeObjects(clanMechList);  // FIX (A): docs/fixes.md (ScenarioMap::updateMovingObjects).
   if (innerSphereMechList) placeObjects(innerSphereMechList);
   PreserveMapTiles = 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ba500 ?restorePreservedMap@ScenarioMap@@QAEXXZ (ScenarioMap::restorePreservedMap)
-// The saved word0s put back.
 void ScenarioMap::restorePreservedMap() {
   for (int32_t i = 0; i < numPreserved; i++) {
     const PreservedTile& p = i < MAX_PRESERVED_TILES ? preserved[i] : overflow[size_t(i - MAX_PRESERVED_TILES)];
@@ -740,7 +685,6 @@ void ScenarioMap::restorePreservedMap() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006baa80 ?getLOS@ScenarioMap@@QAEJVvector_3d@@@Z (ScenarioMap::getLOS)
-// Whether the movement cell under a position can be seen across.
 int32_t ScenarioMap::getLOS(vector_3d pos) {
   int32_t tileRow, tileCol, cellRow, cellCol;
   worldToMapPos(pos, tileRow, tileCol, cellRow, cellCol);
@@ -748,7 +692,7 @@ int32_t ScenarioMap::getLOS(vector_3d pos) {
 }
 
 namespace {
-// A mine layout's movement cell: mineLayout[layout][cellRow * 3 + cellCol]. FIX (A): 0 outside the table.
+// FIX (A): docs/fixes.md (mineAt).
 uint32_t mineAt(uint32_t layout, int32_t cellRow, int32_t cellCol) {
   const int64_t i = int64_t(layout) * 9 + cellRow * 3 + cellCol;
   return i >= 0 && i < 36 ? uint32_t(int32_t(mineLayout[i / 9][i % 9])) : 0;
@@ -756,7 +700,6 @@ uint32_t mineAt(uint32_t layout, int32_t cellRow, int32_t cellCol) {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006baaf0 ?getInnerSphereMine@ScenarioMap@@QAEKJJJJ@Z (ScenarioMap::getInnerSphereMine)
-// Whether the Inner Sphere's mines lie in a movement cell.
 uint32_t ScenarioMap::getInnerSphereMine(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol) {
   return mineAt((cellOf(this, row, col).word1 >> 0xb) & 3, cellRow, cellCol);
 }
@@ -767,7 +710,6 @@ uint32_t ScenarioMap::getClanMine(int32_t row, int32_t col, int32_t cellRow, int
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bab70 ?getLOF@ScenarioMap@@QAEJVvector_3d@@@Z (ScenarioMap::getLOF)
-// Whether a shot passes a position: above the ground and over a crossable cell. Never called; preserved.
 int32_t ScenarioMap::getLOF(vector_3d pos) {
   if (pos.z < getTerrainElevation(pos)) return 0;
   int32_t tileRow, tileCol, cellRow, cellCol;
@@ -776,8 +718,6 @@ int32_t ScenarioMap::getLOF(vector_3d pos) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bac10 ?lineOfSight@ScenarioMap@@QAEHVvector_3d@@0@Z (ScenarioMap::lineOfSight)
-// Whether every movement cell from one point to another, a third of a cell at a time, can be seen across, with the
-// mechs placed on the map meanwhile.
 int32_t ScenarioMap::lineOfSight(vector_3d from, vector_3d to) {
   const double dx = double(to.x) - double(from.x);
   float dy = float(double(to.y) - double(from.y));
@@ -821,7 +761,6 @@ int32_t ScenarioMap::lineOfSight(vector_3d from, vector_3d to) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bae00 ?lineOfFire@ScenarioMap@@QAEHVvector_3d@@0@Z (ScenarioMap::lineOfFire)
-// The same across the map's flat plan, without the mechs.
 int32_t ScenarioMap::lineOfFire(vector_3d from, vector_3d to) {
   const double dx = double(to.x) - double(from.x);
   const double dyd = double(to.y) - double(from.y);
@@ -853,8 +792,7 @@ int32_t ScenarioMap::lineOfFire(vector_3d from, vector_3d to) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006baf30 ?lineOfSensor@ScenarioMap@@QAEXVvector_3d@@0AAJ1@Z (ScenarioMap::lineOfSensor)
-// What stands between two points, two movement cells at a time: each vertex passed whose ground is above the line
-// (terrainBlocks), and the objects on it and its sensor-blocking mark (objectBlocks).
+// (terrainBlocks)
 void ScenarioMap::lineOfSensor(vector_3d from, vector_3d to, int32_t& terrainBlocks, int32_t& objectBlocks) {
   float dX = float(double(to.x) - double(from.x));
   float dY = float(double(to.y) - double(from.y));
@@ -889,7 +827,7 @@ void ScenarioMap::lineOfSensor(vector_3d from, vector_3d to, int32_t& terrainBlo
     worldToMapTilePos(cur, row, col);
     if (row != lastRow || col != lastCol) {
       if (getTerrainElevation(cur) > cur.z) terrainBlocks++;
-      // FIX (A): no object map yet, no objects (the original read address 0).
+      // FIX (A): docs/fixes.md (ScenarioMap::lineOfSensor).
       if (GameObjectMap) objectBlocks += GameObjectMap->getNumSensorBlockingObjects(row, col);
       objectBlocks += (cellOf(this, row, col).word1 & 0x1000000) == 0x1000000;
       lastRow = row, lastCol = col;
@@ -906,28 +844,24 @@ void ScenarioMap::lineOfSensor(vector_3d from, vector_3d to, int32_t& terrainBlo
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bb1d0 ?getOverlayWeight@ScenarioMap@@QAEJJJJJPAVMover@@@Z (ScenarioMap::getOverlayWeight)
-// What a mover pays to cross a movement cell's overlay, by its weight class; a gate as its side sees it, 20000 for
-// one closed to it.
 int32_t ScenarioMap::getOverlayWeight(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol, GameObject* mover) {
   int32_t overlay = int32_t(cellOf(this, row, col).word1 & 0x7f);
   if (overlay == 0) return 0;
   const int32_t weightClass = moveHooks.overlayWeightClass ? moveHooks.overlayWeightClass(mover) : 0;
   if (overlay >= 0x43 && overlay <= 0x4a) {
-    // FIX (A): a side outside the table (-1, 0 and 1 are in it) counts as closed; the original read past it.
+    // FIX (A): docs/fixes.md (ScenarioMap::getOverlayWeight).
     const int64_t i = (int64_t(mover->getAlignment()) + 1) * 8 + (overlay - 67);
     overlay = i >= 0 && i < 24 ? GateOverlayTable[i / 8][i % 8] : -1;
     if (overlay == -1) return 20000;
   }
-  // FIX (A): 0 outside the tables (an overlay past 74, a weight class past 4); the original read past them.
+  // FIX (A): docs/fixes.md (ScenarioMap::getOverlayWeight).
   if (overlay < 0 || overlay >= 75) return 0;
   const int64_t i = int64_t(OverlayWeightIndex[overlay]) + int64_t(weightClass) * 0x2a3 + cellRow * 3 + cellCol;
   return i >= 0 && i < 5 * 0x2a3 ? OverlayWeightTable[i] : 0;
 }
 
-// ---- ObjectMap
 
 namespace {
-// Each record of a row's list and the row's word stored as the original's (a bad list's loop is cut off).
 void storeRow(const ObjectMap* m, int32_t row) {
   if (m->rows == nullptr || row < 0 || row >= m->height) return;
   int32_t n = 0;
@@ -935,9 +869,8 @@ void storeRow(const ObjectMap* m, int32_t row) {
   storeRows(m);
 }
 
-// Links a record into its row's list, sorted by column: before the first at or past its column, else at the end.
 void linkRecord(ObjectMap* m, _ObjectPosition* rec, int32_t row) {
-  // FIX (A): off the object map's rows, left unlinked; the original wrote past its rows.
+  // FIX (A): docs/fixes.md (linkRecord).
   if (m->rows == nullptr || row < 0 || row >= m->height) return;
   _ObjectPosition* node = m->rows[row];
   if (node == nullptr) {
@@ -972,7 +905,7 @@ void linkRecord(ObjectMap* m, _ObjectPosition* rec, int32_t row) {
 void unlinkRecord(ObjectMap* m, _ObjectPosition* rec) {
   if (rec->prev)
     rec->prev->next = rec->next;
-  else if (m->rows != nullptr && rec->row >= 0 && rec->row < m->height)  // FIX (A): as linkRecord
+  else if (m->rows != nullptr && rec->row >= 0 && rec->row < m->height)  // FIX (A): docs/fixes.md (unlinkRecord).
     m->rows[rec->row] = rec->next;
   if (rec->next) rec->next->prev = rec->prev;
 }
@@ -989,18 +922,16 @@ void* ObjectMap::operator new(size_t size) noexcept { return heapObjectNew(syste
 void ObjectMap::operator delete(void* p) { heapObjectDelete(systemHeap, p); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bb470 ?init@ObjectMap@@QAEXPAVScenarioMap@@@Z (ObjectMap::init)
-// An empty list for each of the map's rows.
 void ObjectMap::init(ScenarioMap* scenarioMap) {
   map = scenarioMap;
   width = scenarioMap->width;
   height = scenarioMap->height;
-  // The rows are the original's height * 4 bytes in systemHeap, the pointers beside them (heapObjectNew).
   rows = static_cast<_ObjectPosition**>(heapObjectNew(systemHeap, size_t(height) * sizeof(_ObjectPosition*),
                                                       uint32_t(height) * 4));
   if (rows == nullptr) {
     Fatal(0, "Not enough Memory for ObjectMap", nullptr);
     storeObjectMap(this);
-    return;  // FIX (A): the original cleared through address 0
+    return;  // FIX (A): docs/fixes.md (ObjectMap::init).
   }
   std::memset(rows, 0, size_t(height) * sizeof(_ObjectPosition*));
   memclear(systemHeap->at(heapObjectAddress(systemHeap, rows)), height * 4);
@@ -1008,15 +939,13 @@ void ObjectMap::init(ScenarioMap* scenarioMap) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bb4d0 ?addObject@ObjectMap@@QAEXPAVGameObject@@@Z (ObjectMap::addObject)
-// An object put in its tile's row list. Quirk (kept): its record's map cell (mapCellRow, mapCellCol) is left as the
-// heap had it until updateObject.
 void ObjectMap::addObject(GameObject* object) {
   int32_t tileRow, tileCol, cellRow, cellCol;
   GameMap->worldToMapPos(object->getPosition(), tileRow, tileCol, cellRow, cellCol);
   void* block = heapObjectNew(systemHeap, sizeof(_ObjectPosition), 0x24);
   if (block == nullptr) {
     Fatal(0, " No RAM for ObjectPosition ", nullptr);
-    return;  // FIX (A): the original wrote through address 0
+    return;  // FIX (A): docs/fixes.md (ObjectMap::addObject).
   }
   uint32_t left[2];
   std::memcpy(left, systemHeap->at(heapObjectAddress(systemHeap, block)) + 0x14, 8);
@@ -1032,12 +961,10 @@ void ObjectMap::addObject(GameObject* object) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bb5f0 ?updateObject@ObjectMap@@QAEHPAVGameObject@@H@Z (ObjectMap::updateObject)
-// An object moved to its tile's row list and its cells recorded; off the map, it's taken off (asserting it isn't a
-// mover) and 0 returned.
 int32_t ObjectMap::updateObject(GameObject* object, int32_t /*unused*/) {
   int32_t row, col, cellRow, cellCol;
   GameMap->worldToMapPos(object->getPosition(), row, col, cellRow, cellCol);
-  // FIX (A): no type, 0; the original read address 4.
+  // FIX (A): docs/fixes.md (ObjectMap::updateObject).
   const int32_t typeId = object->getObjectType() ? object->getObjectType()->objTypeNum : 0;
   char text[0x400];
   snprintf(text, sizeof(text), "Bad Cell - Object: %d   Positionx: %s   Positiony: %s\t CRow: %d   CCol: %d", typeId,
@@ -1056,7 +983,7 @@ int32_t ObjectMap::updateObject(GameObject* object, int32_t /*unused*/) {
   Assert(row >= 0 && row < height, 0, " Object moved off map ", nullptr);
   Assert(col >= 0 && col < width, 0, " Object moved off map ", nullptr);
   _ObjectPosition* rec = object->getObjPosition();
-  if (rec == nullptr) return 1;  // FIX (A): never added; the original wrote through address 0
+  if (rec == nullptr) return 1;  // FIX (A): docs/fixes.md (ObjectMap::updateObject).
   if (rec->row != row || rec->col != col) {
     const int32_t oldRow = rec->row;
     unlinkRecord(this, rec);
@@ -1087,11 +1014,9 @@ void ObjectMap::removeObject(GameObject* object) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bb960 ?getNumObjects@ObjectMap@@QAEJJJ@Z (ObjectMap::getNumObjects)
-// How many objects stand on a tile. Quirk (kept): it reads GameObjectMap, whichever map it's called on. Never
-// called; preserved.
 int32_t ObjectMap::getNumObjects(int32_t row, int32_t col) {
   ObjectMap* m = GameObjectMap;
-  // FIX (A): no row there, none; the original read past its rows.
+  // FIX (A): docs/fixes.md (ObjectMap::getNumObjects).
   if (m == nullptr || m->rows == nullptr || row < 0 || row >= m->height) return 0;
   const _ObjectPosition* r = m->rows[row];
   while (r != nullptr && r->col < col) r = r->next;
@@ -1102,10 +1027,9 @@ int32_t ObjectMap::getNumObjects(int32_t row, int32_t col) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bb9b0 ?getNumSensorBlockingObjects@ObjectMap@@QAEJJJ@Z (ObjectMap::getNumSensorBlockingObjects)
-// How many objects on a tile block sensors: all but class 0x15. Quirk (kept): GameObjectMap's, as getNumObjects.
 int32_t ObjectMap::getNumSensorBlockingObjects(int32_t row, int32_t col) {
   ObjectMap* m = GameObjectMap;
-  if (m == nullptr || m->rows == nullptr || row < 0 || row >= m->height) return 0;  // FIX (A): as getNumObjects
+  if (m == nullptr || m->rows == nullptr || row < 0 || row >= m->height) return 0;  // FIX (A): docs/fixes.md (ObjectMap::getNumSensorBlockingObjects).
   const _ObjectPosition* r = m->rows[row];
   while (r != nullptr && r->col < col) r = r->next;
   int32_t n = 0;
@@ -1115,7 +1039,6 @@ int32_t ObjectMap::getNumSensorBlockingObjects(int32_t row, int32_t col) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bba10 ?freeObjectList@@YAXPAU_ObjectPosition@@@Z (freeObjectList)
-// A row's records freed from its end back, each object told it's off the map.
 void freeObjectList(_ObjectPosition* list) {
   if (list == nullptr) return;
   freeObjectList(list->next);
@@ -1137,12 +1060,10 @@ void ObjectMap::destroy() {
   storeObjectMap(this);
 }
 
-// ---- MoveChunk
 
 // MCX.EXE 2.99.7.2601 @ 0x006bbaa0 ?DebugMoveChunk@@YAXPAVMover@@PAVMoveChunk@@1@Z (DebugMoveChunk)
-// A mover and one or two chunks written to mvchunk.dbg, the text left in ChunkDebugMsg for the error screen.
 void DebugMoveChunk(GameObject* mover, MoveChunk* chunk1, MoveChunk* chunk2) {
-  // FIX (A): each line cut at its 0x200 (snprintf); the original's sprintf ran on over its stack (a longer name).
+  // FIX (A): docs/fixes.md (DebugMoveChunk).
   char line[0x200];
   ChunkDebugMsg[0] = '\0';
   if (mover) {
@@ -1153,7 +1074,7 @@ void DebugMoveChunk(GameObject* mover, MoveChunk* chunk1, MoveChunk* chunk2) {
              crtFixed(p.y, 4).c_str(), crtFixed(p.z, 4).c_str());
     appendChunkMsg(line);
     const _ObjectPosition* at = mover->getObjPosition();
-    _ObjectPosition none;  // FIX (A): off the object map, zeros; the original read address 0
+    _ObjectPosition none;  // FIX (A): docs/fixes.md (DebugMoveChunk).
     if (at == nullptr) at = &none;
     snprintf(line, sizeof(line), "Mover Obj Pos = [%d, %d, %d, %d]\n", at->row, at->col, at->cellRow, at->cellCol);
     appendChunkMsg(line);
@@ -1190,7 +1111,6 @@ void DebugMoveChunk(GameObject* mover, MoveChunk* chunk1, MoveChunk* chunk2) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bc060 ??2MoveChunk@@SAPAXI@Z (MoveChunk::operator_new)
-// From systemHeap once it's made, else the C library. The chunk is laid out as the original's, in the block.
 void* MoveChunk::operator new(size_t size) noexcept {
   return systemHeap ? systemHeap->malloc(uint32_t(size)) : std::malloc(size);
 }
@@ -1213,7 +1133,6 @@ void MoveChunk::init() {
 }
 
 namespace {
-// A chunk's step i from a path's step.
 void setChunkStep(MoveChunk* c, int32_t i, const PathStep& s) {
   c->stepCoords[i][0] = s.tileRow, c->stepCoords[i][1] = s.tileCol;
   c->stepCoords[i][2] = s.cellRow, c->stepCoords[i][3] = s.cellCol;
@@ -1225,10 +1144,9 @@ void setChunkStep(MoveChunk* c, int32_t i, const PathStep& s) {
     c->stepRelation[i - 1] = s.direction;
 }
 
-// A mover's spot on the object map as a chunk's first step, and nothing after it.
 void startAtMover(MoveChunk* c, GameObject* mover) {
   const _ObjectPosition* at = mover->getObjPosition();
-  _ObjectPosition none;  // FIX (A): off the object map, zeros; the original read address 0
+  _ObjectPosition none;  // FIX (A): docs/fixes.md (startAtMover).
   if (at == nullptr) at = &none;
   c->stepCoords[0][0] = at->row, c->stepCoords[0][1] = at->col;
   c->stepCoords[0][2] = at->cellRow, c->stepCoords[0][3] = at->cellCol;
@@ -1238,8 +1156,6 @@ void startAtMover(MoveChunk* c, GameObject* mover) {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006bc0c0 ?build@MoveChunk@@QAEXPAVMover@@PAVMovePath@@1@Z (MoveChunk::build)
-// The next steps a mover sends: where it stands (or, when not next to its path's current step, that step), then up
-// to 3 of its path's steps, and when the path ends there and path2 is the next part of the route, path2's first.
 void MoveChunk::build(GameObject* mover, MovePath* path1, MovePath* path2) {
   startAtMover(this, mover);
   if (path1 != nullptr && path1->numSteps > 0) {
@@ -1271,7 +1187,7 @@ void MoveChunk::build(GameObject* mover, MovePath* path1, MovePath* path2) {
       int32_t i = numSteps;
       for (int32_t k = 0; k < n; k++, i++) {
         Assert(i <= 3, uint32_t(i), " MoveChunk.build: path2 and bad curStep > MOVECHUNK_NUM_STEPS ", nullptr);
-        if (i > 3) break;  // FIX (A): past the 4 steps; the original wrote on over the relations
+        if (i > 3) break;  // FIX (A): docs/fixes.md (MoveChunk::build).
         setChunkStep(this, i, stepOf(path2, k));
       }
       numSteps += n;
@@ -1280,14 +1196,13 @@ void MoveChunk::build(GameObject* mover, MovePath* path1, MovePath* path2) {
   }
   if (numSteps < 1 || numSteps > 4) startAtMover(this, mover);
   MechWarrior* pilot = mover->getPilot();
-  // FIX (A): no pilot, no run; the original read address 0.
+  // FIX (A): docs/fixes.md (MoveChunk::build).
   run = pilot != nullptr ? pilot->moveOrders.running : 0;
   if (run != 0 && mover->objectClass == 2) run = !(moveHooks.mechCantRun && moveHooks.mechCantRun(mover));
   data = 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bc5f0 ?build@MoveChunk@@QAEXPAVMover@@Vvector_3d@@@Z (MoveChunk::build)
-// A chunk of the one cell at a position (a jump's). Never called; preserved.
 void MoveChunk::build(GameObject* /*mover*/, vector_3d jumpGoal) {
   worldCoordToMapCoord(jumpGoal, stepCoords[0][0], stepCoords[0][1], stepCoords[0][2], stepCoords[0][3]);
   stepRelation[0] = stepRelation[1] = stepRelation[2] = 0;
@@ -1296,9 +1211,7 @@ void MoveChunk::build(GameObject* /*mover*/, vector_3d jumpGoal) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bc660 ?pack@MoveChunk@@QAEXPAVMover@@@Z (MoveChunk::pack)
-// The chunk in a word: from the top, the first step's map cell row (10 bits) and column (10), numSteps - 1 (2), run
-// (1), then the 3 directions (3 bits each). Quirk (kept): a direction of -2 (not next to the step before) isn't
-// masked and spills into the bits above it (docs/pathfinding.md).
+// (1)
 void MoveChunk::pack(GameObject* mover) {
   uint32_t d = (uint32_t(tileMul(stepCoords[0][1]) + stepCoords[0][3]) << 3) |
                (uint32_t(tileMul(stepCoords[0][0]) + stepCoords[0][2]) << 13) | uint32_t(numSteps * 2 - 2);
@@ -1316,8 +1229,6 @@ void MoveChunk::pack(GameObject* mover) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bc710 ?unpack@MoveChunk@@QAEXPAVMover@@@Z (MoveChunk::unpack)
-// The word back into steps, each after the first its neighbor in its direction (adjCellTable); MoveChunkUnpackErr
-// says what was wrong (1 numSteps, 2 a step past 3, 3 a direction past 7).
 void MoveChunk::unpack(GameObject* mover) {
   MoveChunkUnpackErr = 0;
   const uint32_t d = data;
@@ -1362,8 +1273,7 @@ void MoveChunk::unpack(GameObject* mover) {
 }
 
 namespace {
-// A chunk's word at a byte offset as the original reads it. FIX (A): past the chunk's 0x58 bytes, 0 (the original
-// read the memory after it).
+// FIX (A): docs/fixes.md (chunkWord).
 int32_t chunkWord(const MoveChunk* c, int64_t offset) {
   if (offset < 0 || offset + 4 > int64_t(sizeof(MoveChunk))) return 0;
   int32_t w;
@@ -1373,7 +1283,6 @@ int32_t chunkWord(const MoveChunk* c, int64_t offset) {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006bc8d0 ?equalTo@MoveChunk@@QAEHPAVMover@@PAV1@@Z (MoveChunk::equalTo)
-// Whether two chunks are the same; when not, both written out (DebugMoveChunk).
 int32_t MoveChunk::equalTo(GameObject* mover, MoveChunk* chunk) {
   if (numSteps != chunk->numSteps || run != chunk->run) {
     DebugMoveChunk(mover, this, chunk);
@@ -1393,10 +1302,8 @@ int32_t MoveChunk::equalTo(GameObject* mover, MoveChunk* chunk) {
   return 1;
 }
 
-// ---- MovePath
 
 // MCX.EXE 2.99.7.2601 @ 0x006bc9b0 ??2MovePath@@SAPAXI@Z (MovePath::operator_new)
-// As MoveChunk's: the path is laid out as the original's, in the block.
 void* MovePath::operator new(size_t size) noexcept {
   return systemHeap ? systemHeap->malloc(uint32_t(size)) : std::malloc(size);
 }
@@ -1410,7 +1317,6 @@ void MovePath::operator delete(void* p) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bca10 ?init@MovePath@@QAEJJ@Z (MovePath::init)
-// The step counts set; the new most steps any path was made for, or -1.
 int32_t MovePath::init(int32_t steps) {
   numSteps = steps;
   numStepsWhenNotPaused = steps;
@@ -1437,7 +1343,6 @@ void MovePath::clear() {
 void MovePath::destroy() { numSteps = 0; }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bca90 ?getDistanceLeft@MovePath@@QAEMVvector_3d@@J@Z (MovePath::getDistanceLeft)
-// The distance from a position to a step (-1: the current one), in meters, plus that step's distance to the goal.
 float MovePath::getDistanceLeft(vector_3d position, int32_t step) {
   if (step == -1) step = curStep;
   const PathStep s = stepOf(this, step);
@@ -1449,7 +1354,7 @@ float MovePath::getDistanceLeft(vector_3d position, int32_t step) {
 }
 
 namespace {
-// The path-count byte under a step. FIX (A): off the map's memory, none (the original wrote past pathMap).
+// FIX (A): docs/fixes.md (pathCount).
 uint8_t* pathCount(const PathStep& s) {
   if (GameMap == nullptr || GameMap->pathMap == nullptr) return nullptr;
   const int64_t i = int64_t(GameMap->width) * s.tileRow + s.tileCol;
@@ -1458,7 +1363,6 @@ uint8_t* pathCount(const PathStep& s) {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006bcaf0 ?mark@MovePath@@QAEXXZ (MovePath::mark)
-// Each step's vertex counted in GameMap's pathMap. Never called; preserved.
 void MovePath::mark() {
   if (marked) return;
   for (int32_t i = 0; i < numSteps; i++) {
@@ -1479,23 +1383,18 @@ void MovePath::unmark() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bcbf0 ?lock@MovePath@@QAEXJJK@Z (MovePath::lock)
-// Sets each step's path-locked bit (word1 bit 15 + its cell) to setting, range steps from start (-1: the current
-// one). Quirk (kept): setting is shifted in whole, so a value over 1 sets the bits above too. Never called;
-// preserved.
 void MovePath::lock(int32_t start, int32_t range, uint32_t setting) {
   const int32_t end = runEnd(this, start, range);
   for (int32_t i = start; i < end; i++) {
     const PathStep s = stepOf(this, i);
     MapTile* t = stepCell(s);
-    if (t == nullptr) continue;  // FIX (A): off the map's memory, nothing written
+    if (t == nullptr) continue;  // FIX (A): docs/fixes.md (MovePath::lock).
     const uint32_t k = uint32_t(s.cellRow * 3 + s.cellCol);
     t->word1 = (setting << ((k + 15) & 31)) | (t->word1 & ~(0x8000u << (k & 31)));
   }
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bcc90 ?isLocked@MovePath@@QAEHJJPAH@Z (MovePath::isLocked)
-// Whether any of range steps from start (-1: the current one) is locked; reachedEnd set when the run went to the
-// path's end.
 int32_t MovePath::isLocked(int32_t start, int32_t range, int32_t* reachedEnd) {
   if (start == -1) start = curStep;
   int32_t end = start + range;
@@ -1514,7 +1413,6 @@ int32_t MovePath::isLocked(int32_t start, int32_t range, int32_t* reachedEnd) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bcd40 ?isBlocked@MovePath@@QAEHJJPAH@Z (MovePath::isBlocked)
-// Whether any of the steps can't be crossed now (an object spread over it), as isLocked.
 int32_t MovePath::isBlocked(int32_t start, int32_t range, int32_t* reachedEnd) {
   if (start == -1) start = curStep;
   int32_t end = start + range;
@@ -1532,7 +1430,6 @@ int32_t MovePath::isBlocked(int32_t start, int32_t range, int32_t* reachedEnd) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bce00 ?crossesBridge@MovePath@@QAEJJJ@Z (MovePath::crossesBridge)
-// The long-range map's area of the first bridge among range steps from start (-1: the current one), or -1.
 int32_t MovePath::crossesBridge(int32_t start, int32_t range) {
   const int32_t end = runEnd(this, start, range);
   for (int32_t i = start; i < end; i++) {
@@ -1540,9 +1437,9 @@ int32_t MovePath::crossesBridge(int32_t start, int32_t range) {
     const MapTile* t = stepCell(s);
     if (!isBridge((t ? t->word1 : 0) & 0x7f)) continue;
     GlobalMap* g = GlobalMoveMap;
-    if (g == nullptr) return -1;  // FIX (A): no long-range map, no area (the original read address 0)
+    if (g == nullptr) return -1;  // FIX (A): docs/fixes.md (MovePath::crossesBridge).
     const int64_t at = int64_t(g->width) * s.tileRow + s.tileCol;
-    // FIX (A): outside the long-range map, no area; the original read past it.
+    // FIX (A): docs/fixes.md (MovePath::crossesBridge).
     if (at < 0 || at >= int64_t(g->width) * g->height) return -1;
     if (g->areaMapSmall) {
       const int32_t area = g->areaMapSmall[at];
@@ -1556,7 +1453,6 @@ int32_t MovePath::crossesBridge(int32_t start, int32_t range) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bcee0 ?crossesTile@MovePath@@QAEJJJJJ@Z (MovePath::crossesTile)
-// The first of the steps on a vertex, or -1. Never called; preserved.
 int32_t MovePath::crossesTile(int32_t start, int32_t range, int32_t tileRow, int32_t tileCol) {
   const int32_t end = runEnd(this, start, range);
   for (int32_t i = start; i < end; i++) {
@@ -1567,15 +1463,12 @@ int32_t MovePath::crossesTile(int32_t start, int32_t range, int32_t tileRow, int
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bcf40 ?crossesClosedClanGate@MovePath@@QAEJJJ@Z (MovePath::crossesClosedClanGate)
-// Never called; preserved.
 int32_t MovePath::crossesClosedClanGate(int32_t /*start*/, int32_t /*range*/) { return -1; }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bcf50 ?crossesClosedISGate@MovePath@@QAEJJJ@Z (MovePath::crossesClosedISGate)
-// Never called; preserved.
 int32_t MovePath::crossesClosedISGate(int32_t /*start*/, int32_t /*range*/) { return -1; }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bcf60 ?crossesClosedGate@MovePath@@QAEJJJ@Z (MovePath::crossesClosedGate)
-// The first of the steps on a closed gate, or -1.
 int32_t MovePath::crossesClosedGate(int32_t start, int32_t range) {
   const int32_t end = runEnd(this, start, range);
   for (int32_t i = start; i < end; i++) {
@@ -1586,8 +1479,6 @@ int32_t MovePath::crossesClosedGate(int32_t start, int32_t range) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bcfd0 ?setMoveChunk@MovePath@@QAEXPAVMoveChunk@@@Z (MovePath::setMoveChunk)
-// The path made from a chunk another machine sent: its steps' cells, each with its middle, the goal the last.
-// Quirk (kept): with no steps, the goal is read from the path's own counts (zeros).
 void MovePath::setMoveChunk(MoveChunk* chunk) {
   const int32_t n = chunk->numSteps;
   for (int32_t i = 0; i < n; i++) {
@@ -1603,7 +1494,7 @@ void MovePath::setMoveChunk(MoveChunk* chunk) {
     s.distanceToGoal = 0.0f;
     s.destination.z = 0.0f;
     s.direction = 0;
-    if (i < MAX_STEPS_PER_MOVEPATH) stepList[i] = s;  // FIX (A): past the 200, not written (past the path)
+    if (i < MAX_STEPS_PER_MOVEPATH) stepList[i] = s;  // FIX (A): docs/fixes.md (MovePath::setMoveChunk).
   }
   numStepsWhenNotPaused = n;
   numSteps = n;
@@ -1617,18 +1508,16 @@ void MovePath::setMoveChunk(MoveChunk* chunk) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bd0d0 ?getMoveChunk@MovePath@@QAEXPAVMoveChunk@@JJH@Z (MovePath::getMoveChunk)
-// Empty in this game. Never called; preserved.
 void MovePath::getMoveChunk(MoveChunk* /*chunk*/, int32_t /*start*/, int32_t /*range*/, int32_t /*run*/) {}
 
 // MCX.EXE 2.99.7.2601 @ 0x006c39b0 ?setDestination@MovePath@@QAEXJVvector_3d@@@Z (MovePath::setDestination)
 void MovePath::setDestination(int32_t step, vector_3d destination) {
   const int64_t at = 0x34 + int64_t(step) * 0x1c;
-  // FIX (A): outside the path, nothing written; the original wrote past it.
+  // FIX (A): docs/fixes.md (MovePath::setDestination).
   if (at >= 0 && at + 12 <= int64_t(sizeof(MovePath)))
     std::memcpy(reinterpret_cast<uint8_t*>(this) + at, &destination, 12);
 }
 
-// ---- MovePathManager
 
 // MCX.EXE 2.99.7.2601 @ 0x006bd0e0 ??2MovePathManager@@SAPAXI@Z (MovePathManager::operator_new)
 void* MovePathManager::operator new(size_t size) noexcept { return heapObjectNew(systemHeap, size, 0x2a3c); }
@@ -1637,9 +1526,7 @@ void* MovePathManager::operator new(size_t size) noexcept { return heapObjectNew
 void MovePathManager::operator delete(void* p) { heapObjectDelete(systemHeap, p); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bd120 ?init@MovePathManager@@QAEJXZ (MovePathManager::init)
-// Every record free, in order; the rest of each record left as the heap had it.
 int32_t MovePathManager::init() {
-  // The fields init leaves, as the block holds them.
   if (systemHeap) {
     const uint8_t* block = systemHeap->at(heapObjectAddress(systemHeap, this));
     for (int32_t i = 0; i < MAX_PATH_REQUESTS; i++) {
@@ -1670,7 +1557,6 @@ int32_t MovePathManager::init() {
 void MovePathManager::destroy() {}
 
 // MCX.EXE 2.99.7.2601 @ 0x006bd190 ?remove@MovePathManager@@QAEXPAU_PathQueueRec@@@Z (MovePathManager::remove)
-// A request taken out of the queue and put at the free list's head.
 void MovePathManager::remove(_PathQueueRec* rec) {
   _PathQueueRec* prev = rec->prev;
   _PathQueueRec* next = rec->next;
@@ -1690,7 +1576,6 @@ void MovePathManager::remove(_PathQueueRec* rec) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bd1f0 ?remove@MovePathManager@@QAEPAU_PathQueueRec@@PAVMechWarrior@@@Z (MovePathManager::remove)
-// A pilot's waiting request taken out, or none.
 _PathQueueRec* MovePathManager::remove(MechWarrior* pilot) {
   _PathQueueRec* rec = pilot->queuedRequest;
   if (rec == nullptr) return nullptr;
@@ -1700,15 +1585,13 @@ _PathQueueRec* MovePathManager::remove(MechWarrior* pilot) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bd230 ?request@MovePathManager@@QAEXPAVMechWarrior@@JKMJ@Z (MovePathManager::request)
-// A pilot's path asked for, queued by priority, highest first. Quirk (kept): among equal priorities the newest
-// goes first (docs/pathfinding.md).
 void MovePathManager::request(MechWarrior* pilot, int32_t selectionIndex, uint32_t moveParams, float priority,
                               int32_t initPos) {
   remove(pilot);
   _PathQueueRec* rec = freeList;
   if (rec == nullptr) {
     Fatal(0, " Too many pilots calcing paths ", nullptr);
-    return;  // FIX (A): the original went on through address 0
+    return;  // FIX (A): docs/fixes.md (MovePathManager::request).
   }
   freeList = rec->next;
   if (freeList) freeList->prev = nullptr;
@@ -1751,7 +1634,6 @@ void MovePathManager::request(MechWarrior* pilot, int32_t selectionIndex, uint32
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bd310 ?calcPath@MovePathManager@@QAEXXZ (MovePathManager::calcPath)
-// The front request taken out and its pilot's path found, when the pilot has a unit.
 void MovePathManager::calcPath() {
   _PathQueueRec* rec = queueFront;
   if (rec == nullptr) return;
@@ -1762,13 +1644,11 @@ void MovePathManager::calcPath() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bd350 ?update@MovePathManager@@QAEXXZ (MovePathManager::update)
-// Up to 5 paths found a frame.
 void MovePathManager::update() {
   for (int32_t i = 0; i < 5 && queueFront != nullptr; i++) calcPath();
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006bdf80 ?isLRBlocked@@YAHPAU_MapTile@@@Z (isLRBlocked)
-// Whether a vertex's 3 by 3 movement cells hold a full row or column that can't be crossed.
 int32_t isLRBlocked(MapTile* tile) {
   const uint32_t w = tile->word0;
   bool b[9];
@@ -1778,8 +1658,6 @@ int32_t isLRBlocked(MapTile* tile) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c1470 ?cellFacing@@YAJPAVGameObject@@@Z (cellFacing)
-// Which of the 8 directions (0 north, clockwise) an object faces, from its facing toward a point 50 meters north of
-// it. Never called; preserved.
 int32_t cellFacing(GameObject* object) {
   if (object == nullptr) return 0;
   vector_3d p = object->getPosition();
@@ -1796,7 +1674,6 @@ int32_t cellFacing(GameObject* object) {
   return 4;
 }
 
-// ---- MoveMap: the short-range search (docs/pathfinding.md, "The short-range search")
 
 static_assert(sizeof(MoveMapNode) == 0x18, "a MoveMap node is the original's");
 
@@ -1833,11 +1710,9 @@ float cellShiftDistance[NUM_CELL_OFFSETS];
 char doorCellState[0x400];
 
 namespace {
-int32_t PathDistancesSet = 0;    // 0x00808024 calcPath's: cellShiftDistance filled
-int32_t EscapeDistancesSet = 0;  // 0x00808028 calcEscapePath's
+int32_t PathDistancesSet = 0;    // 0x00808024
+int32_t EscapeDistancesSet = 0;  // 0x00808028
 
-// The 12 weights ClearBridgeTiles moves by 10000, as indexes into a weight class's table (the original's byte
-// offsets 0x538..0x820): the bridge overlays' cells.
 const int32_t BridgeWeights[12] = {0x14e, 0x151, 0x154, 0x160, 0x163, 0x166, 0x1f0, 0x1f3, 0x1f6, 0x202, 0x205, 0x208};
 
 const vector_3d NoPosition = {-999999.0f, -999999.0f, -999999.0f};
@@ -1846,9 +1721,7 @@ int32_t wrapAdd(int32_t a, int32_t b) { return int32_t(uint32_t(a) + uint32_t(b)
 int32_t wrapMul(int32_t a, int32_t b) { return int32_t(uint32_t(a) * uint32_t(b)); }
 int32_t cellDistance(int32_t a, int32_t b) { return a < b ? wrapAdd(b, -a) : wrapAdd(a, -b); }
 
-// FIX (A): the node the original would have reached past the MoveMap's allocation. One of the port's own, set
-// afresh each time it is handed out (a write is lost): a cell that can't be crossed, unreached, so a search never
-// steps onto it.
+// FIX (A): docs/fixes.md (cellDistance).
 MoveMapNode OutsideNode;
 
 MoveMapNode* nodeAt(MoveMap* m, int64_t i) {
@@ -1857,14 +1730,12 @@ MoveMapNode* nodeAt(MoveMap* m, int64_t i) {
   return &OutsideNode;
 }
 
-// A node's cost plus add, at least 1.
 void addCost(MoveMapNode* n, int32_t add) {
   const int32_t v = wrapAdd(n->cost, add);
   n->cost = v < 1 ? 1 : v;
 }
 
-// The weight at weights[i]. FIX (A): in OverlayWeightTable (the default and every weight class's), 0 outside it,
-// where the original read on; a table of the caller's own is read as given.
+// FIX (A): docs/fixes.md (weightAt).
 int32_t weightAt(const int32_t* weights, int64_t i) {
   const uintptr_t p = reinterpret_cast<uintptr_t>(weights);
   const uintptr_t lo = reinterpret_cast<uintptr_t>(OverlayWeightTable);
@@ -1887,12 +1758,10 @@ void addWeight(int32_t* weights, int32_t i, int32_t add) {
   if (at >= 0 && at < 5 * 0x2a3) OverlayWeightTable[at] = wrapAdd(OverlayWeightTable[at], add);
 }
 
-// ClearBridgeTiles: the bridges' weights moved by add (-10000 in setUp, back by 10000 when the search ends).
 void shiftBridgeWeights(MoveMap* m, int32_t add) {
   for (int32_t w : BridgeWeights) addWeight(m->overlayWeightTable, w, add);
 }
 
-// The original's address of a weight table: OverlayWeightTable's in the exe, or a block of systemHeap's.
 uint32_t weightsAddress(const int32_t* weights) {
   const uintptr_t p = reinterpret_cast<uintptr_t>(weights);
   const uintptr_t lo = reinterpret_cast<uintptr_t>(OverlayWeightTable);
@@ -1910,7 +1779,6 @@ uint32_t floatBits(float f) {
   return w;
 }
 
-// Writes the MoveMap's words into its systemHeap block as the original's (docs/heaps.md, "Objects in a heap").
 void storeMoveMap(const MoveMap* m) {
   const uint32_t w[34] = {uint32_t(m->ULr), uint32_t(m->ULc), uint32_t(m->cellULr), uint32_t(m->cellULc),
                           uint32_t(m->maxWidth), uint32_t(m->maxHeight), uint32_t(m->maxCellWidth),
@@ -1928,19 +1796,18 @@ void storeMoveMap(const MoveMap* m) {
   storeWords(m, w, 34);
 }
 
-// GameMap->worldToMapPos. FIX (A): no map, vertex and cell 0 (the original called through address 0).
+// FIX (A): docs/fixes.md (mapPos).
 void mapPos(vector_3d pos, int32_t& tileRow, int32_t& tileCol, int32_t& cellRow, int32_t& cellCol) {
   tileRow = tileCol = cellRow = cellCol = 0;
   if (GameMap) GameMap->worldToMapPos(pos, tileRow, tileCol, cellRow, cellCol);
 }
 
-// MovingObject's side. FIX (A): none set, side 0 (the original called through address 0).
+// FIX (A): docs/fixes.md (movingAlignment).
 int32_t movingAlignment() { return MovingObject ? MovingObject->getAlignment() : 0; }
 
-// MovingObject is a ground vehicle (class 3). FIX (A): none set, not one (the original read address 4).
+// FIX (A): docs/fixes.md (movingIsVehicle).
 bool movingIsVehicle() { return MovingObject != nullptr && MovingObject->objectClass == 3; }
 
-// A mech the search steps around: not an elemental, not the unit itself or the one it rams, and not disabled.
 bool countsAsMover(GameObject* m) {
   return m->objectClass != 4 && m != MovingObject && m != RamObject && m->isDisabled() == 0;
 }
@@ -1959,8 +1826,6 @@ int32_t areaAt(int32_t row, int32_t col) {
 
 namespace {
 
-// A door of the long-range map (0x3b bytes): its first vertex and cell, its length in cells, the area on one side
-// and which way it runs (1: down the rows, 2: along the columns).
 struct DoorRecord {
   int16_t row = 0;        // +0x00
   int16_t col = 0;        // +0x02
@@ -1970,7 +1835,7 @@ struct DoorRecord {
   int16_t area = 0;       // +0x0d
   int8_t direction = 0;   // +0x13
 };
-// FIX (A): a door outside the long-range map's list reads as zeros (the original read past it).
+// FIX (A): docs/fixes.md (doorAt).
 DoorRecord doorAt(int32_t door) {
   DoorRecord d;
   const GlobalMap* g = GlobalMoveMap;
@@ -1986,24 +1851,20 @@ DoorRecord doorAt(int32_t door) {
   return d;
 }
 
-// What a step costs onto a cell of cost cost: a diagonal one half again, one past the 8 around jumpCost more (or
-// only jumpCost, JumpOnBlocked).
 int32_t stepCost(const MoveMap* m, int32_t i, int32_t cost) {
   if (i < 8) return IsDiagonalStep[i] ? wrapAdd(cost, cost / 2) : cost;
   return JumpOnBlocked ? m->jumpCost : wrapAdd(cost, m->jumpCost);
 }
 
-// FIX (A): cellShift's 104 steps at most; the original read past its tables with more.
+// FIX (A): docs/fixes.md (offsetsTried).
 int32_t offsetsTried(const MoveMap* m) { return m->numOffsets < NUM_CELL_OFFSETS ? m->numOffsets : NUM_CELL_OFFSETS; }
 
-// A diagonal step needs one of the two straight steps beside it open.
 bool stepOpen(MoveMap* m, int32_t row, int32_t col, int32_t i) {
   return !IsDiagonalStep[i] || m->adjacentCellOpen(row, col, StepAdjDir[i]) ||
          m->adjacentCellOpen(row, col, StepAdjDir[i + 1]);
 }
 
-// A path's step. FIX (A): past the 200 steps, one of the port's own, cleared each time (the original went on past
-// the path).
+// FIX (A): docs/fixes.md (stepOpen).
 PathStep OutsideStep;
 PathStep* stepAt(MovePath* path, int32_t i) {
   if (i >= 0 && i < MAX_STEPS_PER_MOVEPATH) return &path->stepList[i];
@@ -2013,7 +1874,6 @@ PathStep* stepAt(MovePath* path, int32_t i) {
 
 }  // namespace
 
-// A movement cell's middle, counted from the map's top left (the x87's sums at 53 bits, stored as floats).
 float cellX(int32_t col) {
   return float((double(col) + 0.5) * double(MetersPerCell) - double(Terrain::metersMapSide) * 0.5);
 }
@@ -2033,15 +1893,12 @@ void setStepCell(PathStep* s, int32_t row, int32_t col) {
   s->cellCol = int16_t(int16_t(col) - tileCol * 3);
 }
 
-// The search both calcPath and calcEscapePath run: A* from the start cell to the first goal cell it closes. They
-// differ only in the guess to the goal (escape: always 10, so the search spreads evenly), the farthest guess
-// (MaxHPrime) and the message for a node missing from the open list.
 int32_t findPath(MoveMap* m, MovePath* path, vector_3d* goalWorldPos, int32_t* cellReached, bool escape) {
   if (escape) {
     MaxHPrime = 500;
   } else {
     if (m->goalR < 0 || m->goalR >= m->cellHeight || m->goalC < 0 || m->goalC >= m->cellWidth) {
-      // FIX (A): the original's buffer is 72 bytes, and a long message ran on over the buffer after it.
+      // FIX (A): docs/fixes.md (findPath).
       char text[256];
       const double y = (double(Terrain::metersMapSide) * 0.5 - double(m->goalR) * double(MetersPerCell)) -
                        double(MetersPerCell) * 0.5;
@@ -2117,14 +1974,13 @@ int32_t findPath(MoveMap* m, MovePath* path, vector_3d* goalWorldPos, int32_t* c
           }
         }
       } else if (nb->flags & 2) {
-        // A shorter way to a closed cell: propogateCost, inlined, carries it on to the cells reached through it.
         if (newG < nb->g) {
           nb->parent = dir;
           Assert(cost > 0, 0, " MoveMap.propogateCost: bad cost ", nullptr);
           if (parentG < 0) Fatal(0, "Negative g-cost in MoveMap", nullptr);
           if (newG < nb->g) {
             nb->g = newG;
-            nb->cost = cost;  // quirk (kept): the step's cost replaces the cell's own (docs/pathfinding.md)
+            nb->cost = cost;
             nb->fPrime = wrapAdd(nb->hPrime, newG);
             if ((nb->flags & 1) == 0) {
               for (int32_t j = 0; j < offsetsTried(m); j++) {
@@ -2166,7 +2022,7 @@ int32_t findPath(MoveMap* m, MovePath* path, vector_3d* goalWorldPos, int32_t* c
   if (ClearBridgeTiles) shiftBridgeWeights(m, 10000);
   if (!found) return 0;
 
-  // FIX (A): cellReached may be null; the original wrote through it.
+  // FIX (A): docs/fixes.md (findPath).
   int32_t ignored[2];
   if (cellReached == nullptr) cellReached = ignored;
   cellReached[0] = row;
@@ -2175,8 +2031,7 @@ int32_t findPath(MoveMap* m, MovePath* path, vector_3d* goalWorldPos, int32_t* c
   for (int32_t r = row, c = col; r != m->startR || c != m->startC;) {
     const int32_t parent = m->node(r, c)->parent;
     numSteps++;
-    // FIX (A): a parent outside cellShift (a cell the search never reached) ends the walk; the original read
-    // before or past the table.
+    // FIX (A): docs/fixes.md (findPath).
     if (parent < 0 || parent >= NUM_CELL_OFFSETS) break;
     r += cellShift[parent][0];
     c += cellShift[parent][1];
@@ -2209,10 +2064,9 @@ int32_t findPath(MoveMap* m, MovePath* path, vector_3d* goalWorldPos, int32_t* c
       path->goal.y = y;
     }
   } else {
-    // The last step goes through the door, to the cell beyond it.
     step = numSteps - 1;
     stepAt(path, step)->direction = int8_t(m->doorDirection << 1);
-    const int32_t d = m->doorDirection >= 0 && m->doorDirection < 4 ? m->doorDirection : 0;  // FIX (A)
+    const int32_t d = m->doorDirection >= 0 && m->doorDirection < 4 ? m->doorDirection : 0;  // FIX (A): docs/fixes.md (findPath).
     const int32_t r = adjTile[d][0] + m->cellULr + row;
     const int32_t c = m->cellULc + adjTile[d][1] + col;
     cellReached[0] = r;
@@ -2240,7 +2094,7 @@ int32_t findPath(MoveMap* m, MovePath* path, vector_3d* goalWorldPos, int32_t* c
     step--;
     MoveMapNode* n = m->node(r, c);
     const int32_t parent = n->parent;
-    if (parent < 0 || parent >= NUM_CELL_OFFSETS) break;  // FIX (A), as above
+    if (parent < 0 || parent >= NUM_CELL_OFFSETS) break;  // FIX (A): docs/fixes.md (findPath).
     const int8_t dir = reverseShift[parent];
     stepAt(path, step)->direction = dir;
     const int32_t absRow = m->cellULr + r;
@@ -2249,7 +2103,7 @@ int32_t findPath(MoveMap* m, MovePath* path, vector_3d* goalWorldPos, int32_t* c
     float distance = 0;
     if (step != numSteps - 1 || dir > 7) {
       const PathStep* next = stepAt(path, step + 1);
-      // FIX (A): a direction outside the table adds 0 (the original read past it).
+      // FIX (A): docs/fixes.md (findPath).
       const float add = next->direction >= 0 ? cellShiftDistance[next->direction] : 0.0f;
       distance = next->distanceToGoal + add;
     }
@@ -2265,11 +2119,10 @@ int32_t findPath(MoveMap* m, MovePath* path, vector_3d* goalWorldPos, int32_t* c
 }  // namespace
 
 namespace {
-const void* NewMoveMap = nullptr;  // operator new's last, so the constructor knows its block is systemHeap's
+const void* NewMoveMap = nullptr;
 }  // namespace
 
-// The original's constructor, inlined where Scenario::init news the MoveMap (0x00733125): the defaults in move.h,
-// written into the block as the original's.
+// MoveMap::MoveMap 0x00733125
 MoveMap::MoveMap() {
   if (this == NewMoveMap) storeMoveMap(this);
   NewMoveMap = nullptr;
@@ -2287,7 +2140,6 @@ void MoveMap::operator delete(void* p) { heapObjectDelete(systemHeap, p); }
 MoveMapNode* MoveMap::node(int32_t row, int32_t col) { return nodeAt(this, int64_t(maxCellWidth) * row + col); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c0ca0 ?init@MoveMap@@QAEXJJ@Z (MoveMap::init)
-// The nodes for newWidth by newHeight vertices, from systemHeap.
 void MoveMap::init(int32_t newWidth, int32_t newHeight) {
   maxWidth = width = newWidth;
   maxHeight = height = newHeight;
@@ -2301,10 +2153,9 @@ void MoveMap::init(int32_t newWidth, int32_t newHeight) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c0d10 ?clear@MoveMap@@QAEXXZ (MoveMap::clear)
-// Every node of the block in use unreached, the goal 0 and the target none. The costs and g are left.
 void MoveMap::clear() {
   const int32_t count = wrapMul(cellHeight, maxCellWidth);
-  // FIX (A): no further than the nodes; the original's count could run past them after setUp's resize.
+  // FIX (A): docs/fixes.md (MoveMap::clear).
   for (int32_t i = 0; i < count && i < numNodes; i++) {
     map[i].parent = -1;
     map[i].flags = 0;
@@ -2316,17 +2167,15 @@ void MoveMap::clear() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c0d60 ?placeMovers@MoveMap@@QAEXH@Z (MoveMap::placeMovers)
-// Each standing mech (one whose path is done) marks its cell: an Inner Sphere one costs 20000 more to cross, 0xd05
-// on a bridge; a Clan one 20000, nothing on a bridge.
 void MoveMap::placeMovers(int32_t /*unused*/) {
   for (int32_t side = 0; side < 2; side++) {
     ObjectQueueNode* list = side == 0 ? innerSphereMechList : clanMechList;
-    if (list == nullptr) continue;  // FIX (A): no list, no mechs (the original read address 0xc)
+    if (list == nullptr) continue;  // FIX (A): docs/fixes.md (MoveMap::placeMovers).
     for (BaseObject* o = list->head; o != nullptr; o = o->queueNext) {
       GameObject* mech = static_cast<GameObject*>(o);
       if (!countsAsMover(mech)) continue;
       const _ObjectPosition* pos = mech->getObjPosition();
-      if (pos == nullptr) continue;  // FIX (A): no record, not placed (the original read address 4)
+      if (pos == nullptr) continue;  // FIX (A): docs/fixes.md (MoveMap::placeMovers).
       const int32_t r = (pos->row - ULr) * 3 + pos->cellRow;
       const int32_t c = (pos->col - ULc) * 3 + pos->cellCol;
       if (r < 0 || r >= cellHeight || c < 0 || c >= cellWidth || (r == startR && c == startC)) continue;
@@ -2348,9 +2197,6 @@ void MoveMap::placeMovers(int32_t /*unused*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c0ff0 ?init@MoveMap@@QAEJPAVFitIniFile@@@Z (MoveMap::init)
-// A MoveMap from a "MoveMap" file: its height and width in vertices and a cost for each, given to its 9 cells.
-// Never called; preserved. Quirks (kept): init is given (height, width), so the sizes it sets are swapped from the
-// file's; and the buffer isn't freed when VertexCost can't be read.
 int32_t MoveMap::init(FitIniFile* file) {
   int32_t result = file->seekBlock("Header");
   if (result != 0) return result;
@@ -2373,7 +2219,7 @@ int32_t MoveMap::init(FitIniFile* file) {
     for (int32_t c = 0; c < width; c++)
       for (int32_t dr = 0; dr < 3; dr++)
         for (int32_t dc = 0; dc < 3; dc++) {
-          // FIX (A): a cost outside the buffer reads 0 (the original read on).
+          // FIX (A): docs/fixes.md (MoveMap::init).
           const int64_t at = int64_t(width) * r + c;
           const int32_t cost = costs && at >= 0 && at < int64_t(size) ? int8_t(costs[at]) : 0;
           nodeAt(this, int64_t(cellWidth) * (r * 3 + dr) + c * 3 + dc)->cost = cost;
@@ -2383,18 +2229,16 @@ int32_t MoveMap::init(FitIniFile* file) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c11b0 ?setTarget@MoveMap@@QAEXVvector_3d@@@Z (MoveMap::setTarget)
-// Never called; preserved.
 void MoveMap::setTarget(vector_3d newTarget) {
   target = newTarget;
   storeMoveMap(this);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c11d0 ?setStart@MoveMap@@QAEXPAVvector_3d@@JJ@Z (MoveMap::setStart)
-// The start: a world position (none: -999999), and its cell, given or (row -1) found from the position.
 void MoveMap::setStart(vector_3d* pos, int32_t row, int32_t col) {
   start = pos ? *pos : NoPosition;
   if (row == -1) {
-    // FIX (A): no position, the start's -999999 (the original copied through address 0).
+    // FIX (A): docs/fixes.md (MoveMap::setStart).
     int32_t tileRow, tileCol, cellRow, cellCol;
     mapPos(pos ? *pos : NoPosition, tileRow, tileCol, cellRow, cellCol);
     startR = cellRow + (tileRow - ULr) * 3;
@@ -2407,7 +2251,6 @@ void MoveMap::setStart(vector_3d* pos, int32_t row, int32_t col) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c1270 ?setGoal@MoveMap@@QAEXVvector_3d@@JJ@Z (MoveMap::setGoal)
-// The goal: a world position, and its cell, given or (row -1) found from the position.
 void MoveMap::setGoal(vector_3d pos, int32_t row, int32_t col) {
   goal = pos;
   if (row == -1) {
@@ -2425,8 +2268,6 @@ void MoveMap::setGoal(vector_3d pos, int32_t row, int32_t col) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c1310 ?setGoal@MoveMap@@QAEXJJ@Z (MoveMap::setGoal)
-// The goal: a door of the long-range map, crossed from area. The goal cell is the door's middle cell on the near
-// side, and doorDirection the way through it.
 void MoveMap::setGoal(int32_t area, int32_t doorIndex) {
   goal = NoPosition;
   door = doorIndex;
@@ -2436,8 +2277,7 @@ void MoveMap::setGoal(int32_t area, int32_t doorIndex) {
   areaSide = d.area == area;
   Assert(d.direction == 1 || d.direction == 2, 0, " MoveMap: Bad Area Door Direction in setGoal() ", nullptr);
   const int64_t i = areaSide + int64_t(d.direction) * 2;
-  // FIX (A): outside the table, -1. The table is on the original's stack: past it lie the saved frame pointer and
-  // the return address (never a direction, so neither way below), before it the caller's saved registers.
+  // FIX (A): docs/fixes.md (MoveMap::setGoal).
   doorDirection = i >= 0 && i < 8 ? directions[i] : -1;
   const int32_t half = d.length / 2;
   if (doorDirection == 0 || doorDirection == 2) {
@@ -2451,8 +2291,6 @@ void MoveMap::setGoal(int32_t area, int32_t doorIndex) {
 }
 
 namespace {
-// setUp's first steps, both versions: the block sized (init's the first time, quirk: with the sizes swapped, as
-// setUp gives init (rows, cols)), placed and its costs' settings taken.
 void setUpBlock(MoveMap* m, int32_t ulRow, int32_t ulCol, int32_t rows, int32_t cols, int32_t* weights,
                 int32_t clearCost, int32_t jumpCost, int32_t offsets) {
   if (m->map == nullptr) {
@@ -2475,8 +2313,6 @@ void setUpBlock(MoveMap* m, int32_t ulRow, int32_t ulCol, int32_t rows, int32_t 
   storeMoveMap(m);
 }
 
-// A vertex's 9 cells: each clearCost when crossable, else 10000; then what its overlay adds (a gate closed to
-// MovingObject's side 20000); then, with moveParams 0x80, lockCost on each cell a path has locked.
 void setTileCosts(MoveMap* m, int32_t tileRow, int32_t tileCol, MapTile tile, int32_t lockCost, uint32_t moveParams) {
   const int32_t r0 = tileRow * 3;
   const int32_t c0 = tileCol * 3;
@@ -2486,14 +2322,14 @@ void setTileCosts(MoveMap* m, int32_t tileRow, int32_t tileCol, MapTile tile, in
   if (overlay != 0) {
     int32_t gate = int32_t(overlay);
     if (overlay >= 0x43 && overlay <= 0x4a) {
-      // FIX (A): a side outside the gate table (-1, 0 and 1 are in it) counts as closed; the original read on.
+      // FIX (A): docs/fixes.md (setTileCosts).
       const int64_t i = (int64_t(movingAlignment()) + 1) * 8 + (int32_t(overlay) - 67);
       gate = i >= 0 && i < 24 ? GateOverlayTable[i / 8][i % 8] : -1;
     }
     if (gate == -1) {
       for (int32_t k = 0; k < 9; k++) addCost(m->node(r0 + k / 3, c0 + k % 3), 20000);
     } else {
-      // FIX (A): an overlay past the index table's 75 reads index 0 (the original read on).
+      // FIX (A): docs/fixes.md (setTileCosts).
       const int32_t base = gate < 75 ? OverlayWeightIndex[gate] : 0;
       for (int32_t k = 0; k < 9; k++)
         addCost(m->node(r0 + k / 3, c0 + k % 3), weightAt(m->overlayWeightTable, int64_t(base) + k));
@@ -2505,17 +2341,12 @@ void setTileCosts(MoveMap* m, int32_t tileRow, int32_t tileCol, MapTile tile, in
       if (locks & 1) addCost(m->node(r0 + k / 3, c0 + k % 3), lockCost);
 }
 
-// The vertex's cells cost add more each, clamped.
 void addTileCost(MoveMap* m, int32_t tileRow, int32_t tileCol, int32_t add) {
   for (int32_t k = 0; k < 9; k++) addCost(m->node(tileRow * 3 + k / 3, tileCol * 3 + k % 3), add);
 }
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006c15a0 ?setUp@MoveMap@@QAEJPAVScenarioMap@@JJJJPAVvector_3d@@JJV3@JJPAJJJJK@Z (MoveMap::setUp)
-// The block of rows by cols vertices from (ulRow, ulCol) of scenarioMap, ready for a search from the start to a
-// goal cell. Each cell's cost: crossable or not, the overlay, the path locks (moveParams 0x80), the side's danger
-// and mines (word1 bits 25..28 and 11..14) unless MovingObject is a vehicle that skips them, and a vehicle seeking
-// the vertices' middles finds them cheap. With moveParams 0x40 the standing mechs are placed.
 int32_t MoveMap::setUp(ScenarioMap* scenarioMap, int32_t ulRow, int32_t ulCol, int32_t rows, int32_t cols,
                        vector_3d* startPos, int32_t startRow, int32_t startCol, vector_3d goalPos, int32_t goalRow,
                        int32_t goalCol, int32_t* weights, int32_t newClearCost, int32_t newJumpCost, int32_t offsets,
@@ -2554,8 +2385,6 @@ int32_t MoveMap::setUp(ScenarioMap* scenarioMap, int32_t ulRow, int32_t ulCol, i
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c1c00 ?markEscapeGoalCells@MoveMap@@QAEJVvector_3d@@@Z (MoveMap::markEscapeGoalCells)
-// An escape's goal: every vertex of the block in the area under pos, or in an area the long-range route can reach
-// from it.
 int32_t MoveMap::markEscapeGoalCells(vector_3d pos) {
   int32_t tileRow, tileCol, cellRow, cellCol;
   mapPos(pos, tileRow, tileCol, cellRow, cellCol);
@@ -2566,7 +2395,7 @@ int32_t MoveMap::markEscapeGoalCells(vector_3d pos) {
       const int32_t col = ULc + tc;
       if (GameMap == nullptr || !GameMap->inBounds(row, col)) continue;
       const int32_t area = areaAt(row, col);
-      // FIX (A): no long-range map, 0 (the original called through address 0).
+      // FIX (A): docs/fixes.md (MoveMap::markEscapeGoalCells).
       const int32_t cost = moveHooks.globalPathCost ? moveHooks.globalPathCost(area, startArea)
                            : GlobalMoveMap        ? GlobalMoveMap->getPathCost(area, startArea)
                                                   : 0;
@@ -2577,8 +2406,6 @@ int32_t MoveMap::markEscapeGoalCells(vector_3d pos) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c1db0 ?setUp@MoveMap@@QAEJPAVScenarioMap@@JJJJPAVvector_3d@@JJJJV3@PAJJJJK@Z (MoveMap::setUp)
-// As the other setUp, to a door of the long-range map: a lock costs clearCost, the side's danger counts always, no
-// mines and no vehicle's middles, and the goal cells are the door's (markGoalCells). -1 when none is free.
 int32_t MoveMap::setUp(ScenarioMap* scenarioMap, int32_t ulRow, int32_t ulCol, int32_t rows, int32_t cols,
                        vector_3d* startPos, int32_t startRow, int32_t startCol, int32_t area, int32_t doorIndex,
                        vector_3d goalPos, int32_t* weights, int32_t newClearCost, int32_t newJumpCost,
@@ -2604,9 +2431,6 @@ int32_t MoveMap::setUp(ScenarioMap* scenarioMap, int32_t ulRow, int32_t ulCol, i
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c22f0 ?markGoalCells@MoveMap@@QAEJVvector_3d@@@Z (MoveMap::markGoalCells)
-// The door's cells on the goal's row (or column) are the goal, except those a standing mech is on; each costs
-// clearCost / 2 more for every cell it lies from the door's middle. When pos (where the unit is headed) is just
-// across the door from one of them, that one alone is the goal. The number of goal cells, or 1.
 int32_t MoveMap::markGoalCells(vector_3d pos) {
   const DoorRecord d = doorAt(door);
   if (d.length > 0) std::memset(doorCellState, 1, size_t(d.length));
@@ -2618,14 +2442,14 @@ int32_t MoveMap::markGoalCells(vector_3d pos) {
   const int32_t colStart = tileMul(d.col) + d.cellCol;
   for (int32_t side = 0; side < 2; side++) {
     ObjectQueueNode* list = side == 0 ? innerSphereMechList : clanMechList;
-    if (list == nullptr) continue;  // FIX (A): no list, no mechs
+    if (list == nullptr) continue;  // FIX (A): docs/fixes.md (MoveMap::markGoalCells).
     BaseObject* at = nullptr;
     for (BaseObject* o = list->Traverse(at); o != nullptr; o = list->Traverse(at)) {
       at = o;
       GameObject* mech = static_cast<GameObject*>(o);
       if (!countsAsMover(mech)) continue;
       const _ObjectPosition* p = mech->getObjPosition();
-      if (p == nullptr) continue;  // FIX (A)
+      if (p == nullptr) continue;  // FIX (A): docs/fixes.md (MoveMap::markGoalCells).
       int32_t index;
       if (d.direction == 1) {
         if (p->mapCellRow < rowStart || p->mapCellRow >= d.length + rowStart || p->mapCellCol < colStart ||
@@ -2639,7 +2463,7 @@ int32_t MoveMap::markGoalCells(vector_3d pos) {
         index = p->mapCellCol - colStart;
       }
       Assert(index >= 0 && index < d.length, 0, " Bad Cell Index ", nullptr);
-      if (index >= 0 && index < 0x400) doorCellState[index] = 0;  // FIX (A): inside the table
+      if (index >= 0 && index < 0x400) doorCellState[index] = 0;  // FIX (A): docs/fixes.md (MoveMap::markGoalCells).
     }
   }
   int32_t tileRow, tileCol, cellRow, cellCol;
@@ -2649,7 +2473,7 @@ int32_t MoveMap::markGoalCells(vector_3d pos) {
   const int32_t half = length / 2;
   const int32_t spread = clearCost / 2;
   int32_t count = 0;
-  // FIX (A): doorCellState's 0x400 entries at most (a length is at most 127, so always).
+  // FIX (A): docs/fixes.md (MoveMap::markGoalCells).
   auto cellFree = [](int32_t i) { return i >= 0 && i < 0x400 && doorCellState[i] != 0; };
   if (doorDirection == 0 || doorDirection == 2) {
     const int32_t first = goalC - half;
@@ -2682,18 +2506,13 @@ int32_t MoveMap::markGoalCells(vector_3d pos) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c2b10 ?calcPath@MoveMap@@QAEJPAVMovePath@@PAVvector_3d@@PAJ@Z (MoveMap::calcPath)
-// The cheapest path from the start to a goal cell, into path: its steps and its goal (to goalWorldPos too when
-// given), the cell reached into cellReached. The number of steps, 0 when no goal can be reached.
 int32_t MoveMap::calcPath(MovePath* path, vector_3d* goalWorldPos, int32_t* cellReached) {
   return findPath(this, path, goalWorldPos, cellReached, false);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c39e0 ?adjacentCellOpen@MoveMap@@IAEHJJJ@Z (MoveMap::adjacentCellOpen)
-// Whether the cell a straight step dir from (row, col) can be crossed: in the block, no standing mech, nothing of
-// the other side's on it (word1 bits 25..26 or 27..28), cost under 10000. Quirk (kept): the map cell it reads
-// and asserts on is GameMap's vertex at the MoveMap's cell numbers.
 int32_t MoveMap::adjacentCellOpen(int32_t row, int32_t col, int32_t dir) {
-  // FIX (A): a step outside cellShift is not open (the original read past it).
+  // FIX (A): docs/fixes.md (MoveMap::adjacentCellOpen).
   if (dir < 0 || dir >= NUM_CELL_OFFSETS) return 0;
   const int32_t r = row + cellShift[dir][0];
   const int32_t c = col + cellShift[dir][1];
@@ -2708,8 +2527,7 @@ int32_t MoveMap::adjacentCellOpen(int32_t row, int32_t col, int32_t dir) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c3b30 ?propogateCost@MoveMap@@IAEXJJJJ@Z (MoveMap::propogateCost)
-// A cheaper way found to a closed cell: its g lowered to g + cost, and carried on to each cell reached through it
-// (or the open list's key changed, when it is open). Quirk (kept): the step's cost replaces the cell's own.
+// (or the open list's key changed, when it is open)
 void MoveMap::propogateCost(int32_t row, int32_t col, int32_t cost, int32_t g) {
   Assert(cost > 0, 0, " MoveMap.propogateCost: bad cost ", nullptr);
   if (g < 0) Fatal(0, "Negative g-cost in MoveMap", nullptr);
@@ -2750,16 +2568,12 @@ void MoveMap::propogateCost(int32_t row, int32_t col, int32_t cost, int32_t g) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c3fb0 ?calcEscapePath@MoveMap@@QAEJPAVMovePath@@PAVvector_3d@@PAJ@Z (MoveMap::calcEscapePath)
-// As calcPath, to the nearest goal cell (markEscapeGoalCells'): every guess to the goal is 10, so the search
-// spreads evenly, and it gives up at a guess of 500.
 int32_t MoveMap::calcEscapePath(MovePath* path, vector_3d* goalWorldPos, int32_t* cellReached) {
   return findPath(this, path, goalWorldPos, cellReached, true);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006c4c90 ?writeDebug@MoveMap@@QAEXPAVFile@@@Z (MoveMap::writeDebug)
-// The search drawn as text: each cell's parent, its cost and the path. Never called; preserved. Quirk (kept): in
-// the MAP drawing a cell of cost 256 to 9999 other than clearCost repeats the cell before it. FIX (A): a row's text
-// is a string; the original's 512 bytes ran over on a block wider than about 170 cells.
+// FIX (A): docs/fixes.md (MoveMap::writeDebug).
 void MoveMap::writeDebug(File* file) {
   char line[128];
   snprintf(line, sizeof line, "Time = %.6f\n\n", double(calcTime));
