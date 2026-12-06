@@ -469,6 +469,15 @@ The logistics screens draw into ports of their own, made in the logistics heap (
     heap (the original handed it to the C library, a crash). Iconized with no icon, nothing is drawn. The heap full,
     `init` returns 3 instead of going on with no port.
 
+Its fields (`src/logistics/lport.h`):
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `lportValue` | +0x4ac | its pixels (its own, made by init; or a scroll pane's content) |
+| `displayPort` | +0x4b0 | the port init was given in place of its own (only kept) |
+| `lbackground` | +0x4b4 | drawn into its port first (setBackground) |
+| `field4b8` | +0x4b8 | init: 0; read by the logistics screens |
+
 ## The scroll pane (`scrlpane.cpp`, `src/gui/scrlpane.*`)
 
 **`ScrollPane`** (0x508 bytes): an `lObject` that shows a window onto a taller content port, with a 13-pixel scroll
@@ -541,6 +550,20 @@ clears it (`logisticsTicker` here, a stand-in until `Logistics` is ported).
 - **FIX (A):** a port the logistics heap had no room for (no port, or `lPort::init` failing so it has no pane) is
   neither drawn from nor into; nor is a port never given (`setPort`), and with no font the text measures 0 wide. In
   each case the original works through the null port, pane or font: a crash.
+
+Its fields (`src/logistics/ticker.h`):
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `text` | +0x4bc | the string shown (254 characters at most, setString) |
+| `scroll` | +0x5bc | how far the text has scrolled, in pixels |
+| `font` | +0x5c0 | the text is measured in it (and drawn in medWhiteFont) |
+| `backPane` | +0x5c4 | a copy of the background under the strip |
+| `textPort` | +0x5c8 | the text drawn, as wide as it is (and half the strip before it, scrolling) |
+| `stripPort` | +0x5cc | the strip, maxWidth wide: the scrolled text put together here |
+| `stripX` | +0x5d0 | where in the port the strip goes |
+| `textWidth` | +0x5d8 | the text port's width; 0 with no text |
+| `maxWidth` | +0x5dc | the strip's width |
 
 ## Events and the widgets
 
