@@ -1,5 +1,3 @@
-// L:\mcx\Terrain\Vertex.cpp: the map's blocks of vertices and the ground's height, slope and facing.
-// docs/terrain.md.
 #include "Terrain/vertex.h"
 
 #include <cmath>
@@ -26,11 +24,9 @@
 #include "gui/events.h"
 
 namespace {
-// The .elv sizes of the old map format, refused.
 constexpr uint32_t OLD_FORMAT_SIZE_1 = 0x23318;
 constexpr uint32_t OLD_FORMAT_SIZE_2 = 0x4f2ec;
 
-// A vector of floats scaled to length 1 by its length (vector_3d::magnitude, kept unrounded), unless that is 0.
 void unit(float v[3]) {
   const double length = std::sqrt(double(v[2]) * double(v[2]) + double(v[1]) * double(v[1]) + double(v[0]) * double(v[0]));
   if (length != 0.0) {
@@ -41,7 +37,6 @@ void unit(float v[3]) {
 }
 }  // namespace
 
-// ---- The lookups' shared part (each the same code inline in the original)
 
 float cellHeight(uint32_t word0) {
   const uint32_t level = ((word0 >> 7) & 0x3f) + uint32_t(GameMap->baseElevation);
@@ -166,10 +161,8 @@ float TerrainPlane::height() const {
   return float(-(-double(dy) * (y / z) + (x / z) * double(dx)) + e00);
 }
 
-// ---- MapBlockManager
 
 // MCX.EXE 2.99.7.2601 @ 0x00747cf0 ??2MapBlockManager@@SAPAXI@Z (MapBlockManager::operator_new)
-// From terrainHeap, a block of the original's 0x3c bytes (docs/heaps.md, "Objects in a heap").
 void* MapBlockManager::operator new(size_t size) noexcept {
   return heapObjectNew(Terrain::terrainHeap, size, 0x3c);
 }
@@ -190,13 +183,10 @@ void MapBlockManager::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00747d80 ?init@MapBlockManager@@QAEJPADJJ@Z (MapBlockManager::init)
-// The .elv (terrainPath + name.elv, a packet a block) read whole into the heap, numBlocks + 1 blocks of blockBytes:
-// the last is read from a packet the file doesn't have, so it stays as the heap began (zero). Then the drawing's
-// lists, from terrainHeap. A file the size of the old format is fatal.
 int32_t MapBlockManager::init(const char* name, int32_t numBlocks, int32_t blockBytes) {
   FullPathFileName elvName;
   elvName.init(terrainPath, name, ".elv");
-  auto* file = new PacketFile;  // the original returns -0x4555fff2 when new fails
+  auto* file = new PacketFile;
   elvFile = file;
   int32_t result = file->open(elvName, READ, 50);
   if (result != 0) return result;
@@ -228,7 +218,6 @@ int32_t MapBlockManager::init(const char* name, int32_t numBlocks, int32_t block
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00747f70 ?blockPtr@MapBlockManager@@QAEPAUPrecompVertex@@J@Z (MapBlockManager::blockPtr)
-// A block off the map gives the spare one past the last (read from the packet the .elv doesn't have: zeros).
 PrecompVertex* MapBlockManager::blockPtr(int32_t block) {
   const int32_t count = Terrain::blocksMapSide * Terrain::blocksMapSide;
   if (block < 0 || block >= count) block = count;
@@ -236,14 +225,12 @@ PrecompVertex* MapBlockManager::blockPtr(int32_t block) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00747fa0 ?getTopLeftElevation@MapBlockManager@@QAEMXZ (MapBlockManager::getTopLeftElevation)
-// The map's first vertex's height in meters (0 before the .elv is open).
 float MapBlockManager::getTopLeftElevation() {
   if (elvFile == nullptr) return 0.0f;
   return float(double(float(blockPtr(0)[0].elevation)) * double(Terrain::metersPerElevLevel));
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00748590 ?setOverlayTile@MapBlockManager@@QAEXJJJ@Z (MapBlockManager::setOverlayTile)
-// Quirk (kept): adds tile to what is there rather than setting it.
 void MapBlockManager::setOverlayTile(int32_t block, int32_t vertex, int32_t tile) {
   int16_t& t = reinterpret_cast<PrecompVertex*>(at(blocks[block]))[vertex].overlayTile;
   t = int16_t(t + int16_t(tile));
@@ -255,7 +242,6 @@ int32_t MapBlockManager::getOverlayTile(int32_t block, int32_t vertex) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x007485d0 ?setTile@MapBlockManager@@QAEXJJJ@Z (MapBlockManager::setTile)
-// Quirk (kept): adds, as setOverlayTile.
 void MapBlockManager::setTile(int32_t block, int32_t vertex, int32_t tile) {
   int16_t& t = reinterpret_cast<PrecompVertex*>(at(blocks[block]))[vertex].tile;
   t = int16_t(t + int16_t(tile));
@@ -267,9 +253,6 @@ int32_t MapBlockManager::getTile(int32_t block, int32_t vertex) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00747fd0 ?update@MapBlockManager@@QAEJAAVvector_3d@@J@Z (MapBlockManager::update)
-// Where window `window`'s camera is: the block under it, and the window's top left vertex (visibleVerticesPerSide / 2
-// up and left of it) as a world position (the window's topLeft) and as a place in a block (field34). On the first
-// frame the spare block's heights are set one level over the map's base. Always 0.
 int32_t MapBlockManager::update(vector_3d& pos, int32_t window) {
   if (events.turn == 1) {
     auto* spare = reinterpret_cast<PrecompVertex*>(at(blocks[Terrain::blocksMapSide * Terrain::blocksMapSide]));
@@ -294,8 +277,6 @@ int32_t MapBlockManager::update(vector_3d& pos, int32_t window) {
   const int32_t top = crt_ftol(std::floor(double(float(double(row) - double(half)))));
   land->getTerrainWindow(window)->topLeft.x = float(double(left) * double(Terrain::metersPerVertex) + double(tl.x));
   land->getTerrainWindow(window)->topLeft.y = float(double(tl.y) - double(top) * double(Terrain::metersPerVertex));
-  // The window's first vertex inside its block: 20 and 15 are written in, a block of 20 vertices and a window of 10
-  // (docs/terrain.md, "Drawing").
   int32_t c = left < 0 ? left + 20 : left % Terrain::verticesBlockSide;
   int32_t r = top < 0 ? top + 20 : top % Terrain::verticesBlockSide;
   if (colInBlock >= 15) c += 20;
@@ -306,9 +287,6 @@ int32_t MapBlockManager::update(vector_3d& pos, int32_t window) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00748200 ?makeLists@MapBlockManager@@QAEXPAVVertex@@AAJPAVTerrainBlock@@1J@Z (MapBlockManager::makeLists)
-// Window `window`'s vertices, visibleVerticesPerSide a side from its first (update's), each pointed at its
-// PrecompVertex across the blocks it spans (blocks off the map read the spare one), then a TerrainBlock for each
-// square between four of them. A first vertex a whole block in moves to the next block, once each way.
 void MapBlockManager::makeLists(Vertex* vertices, int32_t& numVertices, TerrainBlock* tiles, int32_t& numTiles,
                                 int32_t window) {
   const int32_t vbs = Terrain::verticesBlockSide, bms = Terrain::blocksMapSide;
@@ -370,7 +348,6 @@ void MapBlockManager::makeLists(Vertex* vertices, int32_t& numVertices, TerrainB
     if (pv == nullptr) Fatal(0, " MapBlock Not Cached ");
     pv += vbs * vrow + firstCol;
   }
-  // The squares, a row at a time: each from its top left vertex, the one right of it, and the two below.
   const int32_t side = Terrain::visibleVerticesPerSide;
   numTiles = 0;
   Vertex* row = vertices;
@@ -385,14 +362,10 @@ void MapBlockManager::makeLists(Vertex* vertices, int32_t& numVertices, TerrainB
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00748610 ?markSeen@MapBlockManager@@QAEXAAVvector_2d@@PAVVertex@@AAVvector_3d@@2MME@Z (MapBlockManager::markSeen)
-// Empty in the original.
 void MapBlockManager::markSeen(vector_2d*, Vertex*, vector_3d&, vector_3d&, float, float, uint8_t) {}
 
 // MCX.EXE 2.99.7.2601 @ 0x00748620 ?terrainAngle@MapBlockManager@@QAEMAAVvector_3d@@PAV2@@Z (MapBlockManager::terrainAngle)
-// The angle in degrees between the ground's normal under pos and straight up, and the normal itself into *normal.
-// Quirk (kept): the normal is the triangle's edges' cross product taken the way that points down on level ground,
-// so level ground is 180 degrees and a slope less (docs/discoveries.md); a normal with no height (never on a real
-// map) answers the corner's height instead of an angle. Off the map: asserted, then (FIX (A)) empty cells.
+// FIX (A): docs/fixes.md (MapBlockManager::terrainAngle).
 float MapBlockManager::terrainAngle(vector_3d& pos, vector_3d* normal) {
   const TerrainCorner corner = terrainCorner(pos);
   for (int32_t i = 0; i < 4; i++) {
@@ -415,8 +388,6 @@ float MapBlockManager::terrainAngle(vector_3d& pos, vector_3d* normal) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00748ae0 ?terrainNormal@MapBlockManager@@QAE?AVvector_3d@@AAV2@@Z (MapBlockManager::terrainNormal)
-// The ground's normal under pos, length 1, facing up: the edges' cross product the other way from terrainAngle's,
-// turned over (operator&) when it points down. Off the map: as terrainAngle.
 vector_3d MapBlockManager::terrainNormal(vector_3d& pos) {
   const TerrainCorner corner = terrainCorner(pos);
   for (int32_t i = 0; i < 4; i++) {
@@ -430,7 +401,7 @@ vector_3d MapBlockManager::terrainNormal(vector_3d& pos) {
               float(double(b[2]) * double(a[0]) - double(a[2]) * double(b[0])),
               float(double(a[1]) * double(b[0]) - double(b[1]) * double(a[0]))};
   if (double(n.z) < 0.0) {
-    // operator& (0x006649e0): v1 x v2.
+    // operator& 0x006649e0
     n = vector_3d{float(double(b[2]) * double(a[1]) - double(b[1]) * double(a[2])),
                   float(double(b[0]) * double(a[2]) - double(b[2]) * double(a[0])),
                   float(double(b[1]) * double(a[0]) - double(b[0]) * double(a[1]))};
@@ -443,7 +414,6 @@ vector_3d MapBlockManager::terrainNormal(vector_3d& pos) {
 float MapBlockManager::terrainElevation(vector_3d& pos) { return newTerrainElevation(pos); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00749500 ?generateRandomBlock@MapBlockManager@@QAEXPAUPrecompVertex@@@Z (MapBlockManager::generateRandomBlock)
-// A block of level ground at the map's base, tile 0x29 under and over. Never called; preserved.
 void MapBlockManager::generateRandomBlock(PrecompVertex* block) {
   const int32_t n = Terrain::verticesBlockSide * Terrain::verticesBlockSide;
   for (int32_t i = 0; i < n; i++) {
@@ -455,9 +425,6 @@ void MapBlockManager::generateRandomBlock(PrecompVertex* block) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00748fa0 ?newTerrainElevation@@YAMAAVvector_3d@@@Z (newTerrainElevation)
-// The ground's height in meters under a world position: on the plane of the triangle it is over (docs/terrain.md,
-// "Heights"). 0 off the map (its last row and column included). On a bridge's deck (the corner's overlay 0x25 to
-// 0x28), level with its highest corner, or one level above when all four are level.
 float newTerrainElevation(vector_3d& pos) {
   const TerrainCorner corner = terrainCorner(pos);
   const int32_t row = corner.row, col = corner.col;
@@ -484,7 +451,6 @@ float newTerrainElevation(vector_3d& pos) {
   return float(t.e00);
 }
 
-// ---- The windows' pools
 
 // MCX.EXE 2.99.7.2601 @ 0x00749540 ??2VertexManager@@SAPAXI@Z (VertexManager::operator_new)
 void* VertexManager::operator new(size_t size) noexcept {
@@ -502,7 +468,6 @@ void* TerrainTileManager::operator new(size_t size) noexcept {
 // MCX.EXE 2.99.7.2601 @ 0x007495a0 ??3TerrainTileManager@@SAXPAX@Z (TerrainTileManager::operator_delete)
 void TerrainTileManager::operator delete(void* p) { heapObjectDelete(Terrain::terrainHeap, p); }
 
-// ---- The squares between a window's vertices
 
 PrecompVertex* Vertex::precomp() { return reinterpret_cast<PrecompVertex*>(Terrain::mapBlockManager->at(pVertex)); }
 
@@ -511,10 +476,8 @@ Vertex* TerrainBlock::vertex(int32_t i) {
 }
 
 namespace {
-constexpr uint32_t SHAPE_TABLE_ID = 0x48414e44;  // "DNAH": a shape table's first word (an overlay's picture)
+constexpr uint32_t SHAPE_TABLE_ID = 0x48414e44;
 
-// The cache's entry for tile `tile` (already moved to the zoom's half of the files): read in when not yet, its frame
-// stamped when it was, nullptr for no such tile or none to be had. Each caller counts tileCacheReqs itself.
 TerrainTile* cachedTile(int32_t tile) {
   TerrainTiles* tiles = Terrain::terrainTiles;
   if (tile >= tiles->numTiles) return nullptr;
@@ -529,14 +492,11 @@ TerrainTile* cachedTile(int32_t tile) {
   return entry;
 }
 
-// Where the zoom's tiles start in the files: the second half zoomed out.
 int32_t zoomOffset() {
   const uint32_t half = eye->cameraScale == 1 ? 1u : 0u;
   return half == 1 ? Terrain::terrainTiles->halfTiles : Terrain::terrainTiles->field04;
 }
 
-// How many of the four corners the home side sees now (the Clans' map when the home team's +0x8 is -1), and the
-// haze table for that many: none when all four, -1 (fogged black) when none or for hazeLevel 0x7fff.
 uint32_t visibleCorners(TerrainBlock& b) {
   uint32_t visible = 0;
   for (int32_t i = 0; i < 4; i++) {
@@ -545,7 +505,7 @@ uint32_t visibleCorners(TerrainBlock& b) {
     ByteFlag* now = homeTeam->alignment != -1 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;
     if (now->getFlag(row, col) != 0) visible++;
     BitFlag* seen = homeTeam->alignment == -1 ? Terrain::ClanSeenBits : Terrain::ISSeenBits;
-    (void)seen->getFlag(row, col);  // read and not used
+    (void)seen->getFlag(row, col);
   }
   return visible;
 }
@@ -570,9 +530,6 @@ int32_t TerrainBlock::init(Vertex* topLeft, Vertex* topRight, Vertex* bottomRigh
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x007495e0 ?draw@TerrainBlock@@QAEXJE@Z (TerrainBlock::draw)
-// The square's tile, at its top left vertex, when a corner is to be redrawn: hazed by how many corners the home side
-// sees, black when none. Nothing when all four corners are off the pane. A change in how many are seen since
-// drawOverlay last counted redraws it too.
 void TerrainBlock::draw(int32_t hazeLevel, uint8_t /*pass*/) {
   Vertex* v0 = vertex(0);
   int32_t redraws = v0->redraw + vertex(1)->redraw + vertex(2)->redraw + vertex(3)->redraw;
@@ -600,9 +557,6 @@ void TerrainBlock::draw(int32_t hazeLevel, uint8_t /*pass*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00749860 ?drawOverlay@TerrainBlock@@QAEXJE@Z (TerrainBlock::drawOverlay)
-// What lies on the square (its top left vertex's overlay tile), hazed as draw hazes the ground, when any corner is
-// seen; then the cliff edges the map's cell marks for the home side (word1 bits 11-12 the Inner Sphere's, 13-14 the
-// Clans'; 2 an edge picked by the corners' heights, 3 the one tile 3873). An overlay that isn't a shape table ends it.
 void TerrainBlock::drawOverlay(int32_t hazeLevel, uint8_t /*pass*/) {
   Vertex* v0 = vertex(0);
   Vertex* v1 = vertex(1);
@@ -618,7 +572,6 @@ void TerrainBlock::drawOverlay(int32_t hazeLevel, uint8_t /*pass*/) {
   numTerrainFaces++;
   TerrainTiles* tiles = Terrain::terrainTiles;
   const int32_t offset = zoomOffset();
-  // A tile drawn as a shape at the top left vertex; false (the drawing ends) when its picture isn't a shape table.
   auto drawShape = [&](TerrainTile* entry) {
     uint8_t* picture = entry == nullptr ? nullptr : tiles->picture(*entry);
     if (picture == nullptr) return true;
@@ -640,7 +593,6 @@ void TerrainBlock::drawOverlay(int32_t hazeLevel, uint8_t /*pass*/) {
   Assert(row >= 0 && row < GameMap->height && col >= 0 && col < GameMap->width, 0, " bldng MapTile Out of Bounds ");
   const uint32_t word1 = GameMap->cellAt(row, col).word1;
   const uint32_t clanEdge = word1 >> 13 & 3, isEdge = word1 >> 11 & 3;
-  // The edge between the corners' heights: each corner's height over the lowest, a base-3 digit, from tile 3793.
   auto drawEdge = [&]() {
     const uint8_t e0 = p0->elevation, e1 = v1->precomp()->elevation, e3 = v3->precomp()->elevation,
                   e2 = v2->precomp()->elevation;
@@ -653,7 +605,7 @@ void TerrainBlock::drawOverlay(int32_t hazeLevel, uint8_t /*pass*/) {
     if (edge < 0) return true;
     return drawShape(cachedTile(edge + offset));
   };
-  bool cliff = false;  // the edge tile 3873 (the original's goto into the end)
+  bool cliff = false;
   if (homeTeam == innerSphereTeam) {
     if (isEdge == 2 && !drawEdge()) return;
     if (homeTeam != innerSphereTeam || events.scenario->godMode != 0) {
@@ -676,8 +628,6 @@ void TerrainBlock::drawOverlay(int32_t hazeLevel, uint8_t /*pass*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00749ee0 ?drawLine@TerrainBlock@@QAEXJH@Z (TerrainBlock::drawLine)
-// The square's outline in `color` on the draw list, at its top left vertex's depth (TerrainWindow::drawLines, the
-// debug grid). Nothing when all four corners are off the pane.
 void TerrainBlock::drawLine(int32_t color, int32_t /*pass*/) {
   Vertex* v[4] = {vertex(0), vertex(1), vertex(2), vertex(3)};
   if (v[0]->clipped + v[1]->clipped + v[2]->clipped + v[3]->clipped == 4) return;
@@ -690,5 +640,4 @@ void TerrainBlock::drawLine(int32_t color, int32_t /*pass*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0074a0a0 ?drawHaze@TerrainBlock@@QAEXJE@Z (TerrainBlock::drawHaze)
-// Empty.
 void TerrainBlock::drawHaze(int32_t, uint8_t) {}

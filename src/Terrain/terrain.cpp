@@ -1,5 +1,3 @@
-// L:\mcx\Terrain\Terrain.cpp: the terrain read from the game's files, the lookups on it and its drawing.
-// docs/terrain.md.
 #include "Terrain/terrain.h"
 
 #include <cmath>
@@ -75,7 +73,6 @@ namespace {
 constexpr int32_t NO_RAM_FOR_TERRAIN = -0x4555fff0;  // 0xbaaa0010
 constexpr int32_t LIST_LONGS = 0x144;
 
-// The vertex a world position lies in, counted from the map's top left (markSeen's and markRadiusSeen's).
 void vertexOf(const vector_3d& pos, int32_t& col, int32_t& row) {
   const double over = Terrain::OneOvermetersPerVertex;
   const float fromTop = float(double(Terrain::mapTopLeft3d100.y) - double(pos.y));
@@ -97,22 +94,20 @@ void addToList(int32_t* list, int32_t block) {
 
 void clearOne(int32_t* list) {
   if (blockMemSize == 0) blockMemSize = 0x510;
-  // FIX (A): a size past the list is cut to it (the original filled on over what follows).
+  // FIX (A): docs/fixes.md (clearList).
   std::memset(list, 0xff, blockMemSize < sizeof(usedBlockList) ? blockMemSize : sizeof(usedBlockList));
 }
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x0073b1f0 ?RevealAll@@YAXXZ (RevealAll)
-// The whole map seen by the Inner Sphere (a cheat's): a circle of 10000 meters round the map's middle.
 void RevealAll() {
   if (land == nullptr) return;
   vector_3d middle{0.0f, 0.0f, 0.0f};
-  vector_3d facing{0.0f, 0.0f, 0.0f};  // not looked at
+  vector_3d facing{0.0f, 0.0f, 0.0f};
   land->markRadiusSeen(middle, facing, 360.0f, 10000.0f, 1);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073b240 ?addBlockToList@@YAXJ@Z (addBlockToList)
-// A block added to the drawing's list unless there already; a full list (324) takes no more.
 void addBlockToList(int32_t block) { addToList(usedBlockList, block); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073b280 ?addMoverToList@@YAXJ@Z (addMoverToList)
@@ -139,9 +134,6 @@ void Terrain::init() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073b360 ?init@Terrain@@QAEJPAD@Z (Terrain::init)
-// The map `name` (its .fit, .elv and .pre in terrainPath, its tiles in tilePath): the sizes, the heap, the tile
-// cache, what each side has seen, the windows' pools, then the objects on it and the tactical map (hooks). 0, or
-// the first error met.
 int32_t Terrain::init(const char* name) {
   clearList();
   clearMoverList();
@@ -171,7 +163,7 @@ int32_t Terrain::init(const char* name) {
   terrainHeap = new UserHeap;
   terrainHeapSize = uint32_t((verticesBlockSide * verticesBlockSide * 8 + 4) * blocksMapSide * blocksMapSide) +
                     0x18 + terrainHeapSize / 100;
-  terrainHeap->init(terrainHeapSize, nullptr);  // what it answers isn't looked at
+  terrainHeap->init(terrainHeapSize, nullptr);
   totalBlocks = blocksMapSide * blocksMapSide;
   totalVertices = verticesBlockSide * verticesBlockSide;
   const int32_t mapVertices = totalBlocks * totalVertices;
@@ -212,15 +204,14 @@ int32_t Terrain::init(const char* name) {
   windows = new TerrainWindow[size_t(numberOfWindows)];
 
   mapBlockManager = new MapBlockManager;
-  if (mapBlockManager == nullptr) return NO_RAM_FOR_TERRAIN;  // FIX (A): the original reads the blocks at address 0
+  if (mapBlockManager == nullptr) return NO_RAM_FOR_TERRAIN;  // FIX (A): docs/fixes.md (Terrain::init).
   result = mapBlockManager->init(name, totalBlocks, totalVertices * 8);
   if (result != 0) return result;
   mapTopLeft3d100.z = mapBlockManager->getTopLeftElevation();
 
-  // The windows' pools: a table of numberOfWindows stretches at each heap's start, then the stretches.
   const int32_t vertexBytes = visibleVerticesPerSide * visibleVerticesPerSide * 0x18;
   vertexManager = new VertexManager;
-  if (vertexManager == nullptr) return NO_RAM_FOR_TERRAIN;  // FIX (A): the original reads +0x20 of address 0
+  if (vertexManager == nullptr) return NO_RAM_FOR_TERRAIN;  // FIX (A): docs/fixes.md (Terrain::init).
   if (vertexManager->windowVertices == nullptr) {
     if ((result = vertexManager->createHeap(uint32_t((vertexBytes + 4) * numberOfWindows))) != 0) return result;
     if ((result = vertexManager->commitHeap(0)) != 0) return result;
@@ -231,7 +222,7 @@ int32_t Terrain::init(const char* name) {
   }
   const int32_t tileBytes = visibleVerticesPerSide * visibleVerticesPerSide * 0x1c;
   terrainTileManager = new TerrainTileManager;
-  if (terrainTileManager == nullptr) return NO_RAM_FOR_TERRAIN;  // FIX (A): as vertexManager's
+  if (terrainTileManager == nullptr) return NO_RAM_FOR_TERRAIN;  // FIX (A): docs/fixes.md (Terrain::init).
   if (terrainTileManager->windowTiles == nullptr) {
     if ((result = terrainTileManager->createHeap(uint32_t((tileBytes + 4) * numberOfWindows))) != 0) return result;
     if ((result = terrainTileManager->commitHeap(0)) != 0) return result;
@@ -241,7 +232,6 @@ int32_t Terrain::init(const char* name) {
           terrainTileManager->addressOf(terrainTileManager->getHeapPtr() + i * tileBytes + numberOfWindows * 4);
   }
 
-  // ObjectBlockManager (0x18 bytes, cleared) and the tactical map: step 5's, through the hooks.
   terrainObjectManager = ::operator new(0x18);
   std::memset(terrainObjectManager, 0, 0x18);
   if (terrainHooks.objectBlocksInit && (result = terrainHooks.objectBlocksInit(name)) != 0) return result;
@@ -255,7 +245,6 @@ int32_t Terrain::init(const char* name) {
   field2c = 0;
   viewSin = s;
   viewCos = c;
-  // The corner turned 30 degrees (the drawing's view), and both at half scale.
   const vector_3d& tl = mapTopLeft3d100;
   mapTopLeft2d100.x = float(double(tl.x) * double(c) + double(tl.y) * double(c));
   mapTopLeft2d100.y = float(double(tl.x) * double(s) - double(tl.y) * double(s));
@@ -272,7 +261,7 @@ int32_t Terrain::init(const char* name) {
 void Terrain::destroy() {
   if (terrainTiles) {
     terrainTiles->destroy();
-    delete terrainTiles;  // its destructor destroys it again
+    delete terrainTiles;
     terrainTiles = nullptr;
   }
   delete[] windows;
@@ -360,9 +349,7 @@ void Terrain::updateAllObjects() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c3d0 ?markSeen@Terrain@@QAEXAAVvector_3d@@0MME@Z (Terrain::markSeen)
-// What a unit at pos sees, marked on its side's map (who 1 the Inner Sphere, else the Clans): a circle as far as
-// visualRangeTable gives for the highest corner of the vertex it stands in. Only an all-round look (arc 360) marks
-// anything; facing and range aren't used. Off the map: asserted, then (FIX (A)) empty cells.
+// FIX (A): docs/fixes.md (Terrain::markSeen).
 void Terrain::markSeen(vector_3d& pos, vector_3d& /*facing*/, float arc, float /*range*/, uint8_t who) {
   if (arc != 360.0f) return;
   int32_t col, row;
@@ -383,8 +370,6 @@ void Terrain::markSeen(vector_3d& pos, vector_3d& /*facing*/, float arc, float /
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c600 ?markRadiusSeen@Terrain@@QAEXAAVvector_3d@@0MME@Z (Terrain::markRadiusSeen)
-// A circle of `range` meters round pos marked seen by side `who` (1 the Inner Sphere, else the Clans), when arc is
-// 360.
 void Terrain::markRadiusSeen(vector_3d& pos, vector_3d& /*facing*/, float arc, float range, uint8_t who) {
   if (arc != 360.0f) return;
   const float vertices = float(double(worldUnitsPerMeter) * double(range) * double(OneOvermetersPerVertex));
@@ -395,16 +380,12 @@ void Terrain::markRadiusSeen(vector_3d& pos, vector_3d& /*facing*/, float arc, f
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c6e0 ?flipBuffers@Terrain@@QAEXXZ (Terrain::flipBuffers)
-// Empty in the original.
 void Terrain::flipBuffers() {}
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c6f0 ?copyBuffers@Terrain@@QAEXJJ@Z (Terrain::copyBuffers)
-// Empty in the original.
 void Terrain::copyBuffers(int32_t, int32_t) {}
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c700 ??2TerrainWindow@@SAPAXI@Z (TerrainWindow::operator_new)
-// A single window from the terrain's heap (Terrain::init makes its array with the plain new[]). Never called;
-// preserved.
 void* TerrainWindow::operator new(size_t size) noexcept { return heapObjectNew(Terrain::terrainHeap, size, 0x34); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c720 ??3TerrainWindow@@SAXPAX@Z (TerrainWindow::operator_delete)
@@ -419,7 +400,6 @@ void TerrainWindow::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c7e0 ?cameraIsActive@TerrainWindow@@QAEHXZ (TerrainWindow::cameraIsActive)
-// Whether its camera is active (0 without one).
 int32_t TerrainWindow::cameraIsActive() { return camera == nullptr ? 0 : camera->active; }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c800 ?getTerrainElevation@TerrainWindow@@QAEMAAVvector_3d@@@Z (TerrainWindow::getTerrainElevation)
@@ -430,7 +410,6 @@ void TerrainWindow::markSeen(vector_3d& pos, vector_3d& facing, float arc, float
   Terrain::mapBlockManager->markSeen(&topLeft, vertices, pos, facing, arc, range, who);
 }
 
-// ---- Drawing (docs/terrain.md, "Drawing")
 
 int32_t drawTerrainTiles = 1;
 int32_t drawTerrainOverlays = 1;
@@ -441,7 +420,6 @@ uint8_t forceAlways = 0;
 int32_t numTerrainFaces = 0;
 
 // MCX.EXE 2.99.7.2601 @ 0x0073bfa0 ?newWindow@Terrain@@QAEPAVTerrainWindow@@PAVCamera@@@Z (Terrain::newWindow)
-// The first window without a camera that takes this one; nullptr when none does.
 TerrainWindow* Terrain::newWindow(Camera* camera) {
   for (int32_t i = 0; i < numberOfWindows; i++)
     if (windows[i].camera == nullptr && windows[i].init(camera, i) == 0) return &windows[i];
@@ -461,8 +439,6 @@ int32_t Terrain::update() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c0c0 ?projectTerrain@Terrain@@QAEXAAVvector_3d@@AAVvector_2d@@1@Z (Terrain::projectTerrain)
-// A map position on the whole map's picture, at full size and at half: the ground turned 45 degrees with its rows
-// squashed by sin 30, raised by its height, each part rounded down to a pixel (docs/camera.md, "The projection").
 void Terrain::projectTerrain(vector_3d& pos, vector_2d& screen100, vector_2d& screen50) {
   auto project = [this](double x, double y, float z, const vector_3d& topLeft, const vector_2d& topLeft2d,
                         vector_2d& out) {
@@ -486,21 +462,18 @@ void Terrain::render(int32_t hazeLevel, uint8_t pass, Camera* camera) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c270 ?renderHaze@Terrain@@QAEXJE@Z (Terrain::renderHaze)
-// Never called; preserved.
 void Terrain::renderHaze(int32_t hazeLevel, uint8_t pass) {
   for (int32_t i = 0; i < numberOfWindows; i++)
     if (windows[i].cameraIsActive()) windows[i].renderHaze(hazeLevel, pass);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c2b0 ?drawTopView@Terrain@@QAEXXZ (Terrain::drawTopView)
-// Never called; preserved.
 void Terrain::drawTopView() {
   for (int32_t i = 0; i < numberOfWindows; i++)
     if (windows[i].cameraIsActive()) windows[i].drawTopView();
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c2e0 ?drawVertices@Terrain@@QAEXXZ (Terrain::drawVertices)
-// Never called; preserved.
 void Terrain::drawVertices() {
   for (int32_t i = 0; i < numberOfWindows; i++)
     if (windows[i].cameraIsActive()) windows[i].drawVertices();
@@ -513,8 +486,6 @@ void Terrain::drawLines() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c740 ?init@TerrainWindow@@QAEJPAVCamera@@J@Z (TerrainWindow::init)
-// Window `number` for `camera`: its stretch of the vertex and square pools, then its lists made for where the
-// camera is. 0, or an error when a pool has no stretch for it.
 int32_t TerrainWindow::init(Camera* cam, int32_t number) {
   VertexManager* vm = Terrain::vertexManager;
   TerrainTileManager* tm = Terrain::terrainTileManager;
@@ -536,7 +507,6 @@ int32_t TerrainWindow::init(Camera* cam, int32_t number) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c820 ?getVertexScreenPos@TerrainWindow@@QAEHJJAAVvector_2d@@@Z (TerrainWindow::getVertexScreenPos)
-// Where the window's vertex `vertex` of block `block` is on the screen: 0 and (-10000, -10000) when it has none.
 int32_t TerrainWindow::getVertexScreenPos(int32_t block, int32_t vertex, vector_2d& screen) {
   if (vertices != nullptr && numVertices != 0) {
     for (int32_t i = 0; i < numVertices; i++) {
@@ -554,7 +524,6 @@ int32_t TerrainWindow::getVertexScreenPos(int32_t block, int32_t vertex, vector_
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c8c0 ?cameraShowsPosition@TerrainWindow@@QAEHAAVvector_3d@@@Z (TerrainWindow::cameraShowsPosition)
-// Whether an active camera's window holds `pos`: the square of its vertices from its top left.
 int32_t TerrainWindow::cameraShowsPosition(vector_3d& pos) {
   if (camera == nullptr || camera->active == 0) return 0;
   const double side = double(float(Terrain::visibleVerticesPerSide)) * double(Terrain::metersPerVertex);
@@ -565,8 +534,6 @@ int32_t TerrainWindow::cameraShowsPosition(vector_3d& pos) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073c940 ?update@TerrainWindow@@QAEHH@Z (TerrainWindow::update)
-// A frame's start: what the home side sees cleared (unless the mission keeps it; all of it seen in god mode), then
-// the window's vertices and squares made again round the camera.
 int32_t TerrainWindow::update(int32_t /*force*/) {
   if (events.scenario->alwaysRevealed == 0) Terrain::terrainVisibleBits->resetAll(0);
   if (events.scenario->godMode != 0) {
@@ -584,8 +551,6 @@ int32_t TerrainWindow::update(int32_t /*force*/) {
 }
 
 namespace {
-// The debug grid's projection of a map point (the camera's own, written out in render each time it's used): its
-// offset from the eye, at the zoom's size, turned and squashed by the projection angle round the view's middle.
 vector_2d gridProject(const vector_3d& p) {
   const double scale = eye->cameraScale == 1 ? 0.5 : 1.0;
   const double vx = double(float(double(p.x) - double(eye->position.x))) * scale;
@@ -595,7 +560,6 @@ vector_2d gridProject(const vector_3d& p) {
   return {float((vy * c + vx * c) + double(eye->halfWidth)), float(((vx * s + double(eye->halfHeight)) - vy * s) - vz)};
 }
 
-// A box's outline on the draw list (the grid's): its corners in order round, the lines 1-2, 2-3, 3-0 and 1-0.
 void gridBox(TerrainWindow* w, vector_3d corner, double width, double height, int32_t color) {
   constexpr int32_t GRID_DEPTH = -78000000;
   vector_2d p[4];
@@ -618,11 +582,6 @@ void gridBox(TerrainWindow* w, vector_3d corner, double width, double height, in
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x0073ca10 ?render@TerrainWindow@@UAEXJE@Z (TerrainWindow::render)
-// The window's ground: each vertex placed on the screen (the first projected, the rest stepped from it a column and
-// a row at a time, rounded to whole pixels unless useNonIntegerAdditive), its place kept in screenPosX/Y, marked
-// off the pane, and marked to be redrawn where the view moved past it (or all of them when it moved a screen or
-// more, or forceRedraw). Then each square's tile, and each square's overlay, onto the pane in two draw-list groups.
-// With drawTerrainGrid (a debug key), each movement cell and door box outlined. docs/terrain.md, "Drawing".
 void TerrainWindow::render(int32_t hazeLevel, uint8_t pass) {
   const vector_2d corner{float(double(topLeft.x) + 0.0), float(double(topLeft.y) - 0.0)};
   const int32_t total = Terrain::blocksMapSide * Terrain::blocksMapSide * Terrain::verticesBlockSide *
@@ -631,7 +590,6 @@ void TerrainWindow::render(int32_t hazeLevel, uint8_t pass) {
   Terrain::forceRedraw = 1;
   Vertex* v = vertices;
   float lastElevation = float(v->precomp()->elevation);
-  // The movement map's cell (debug grid): its row and column, the window's first vertex's on the whole map.
   int32_t gridCol = 0, gridRow = 0;
   if (events.drawTerrainGrid != 0) {
     const double inv = Terrain::OneOvermetersPerVertex, mpv = Terrain::metersPerVertex;
@@ -649,10 +607,10 @@ void TerrainWindow::render(int32_t hazeLevel, uint8_t pass) {
     if (gridRow >= side) gridRow = side - 1;
   }
   const double scale = eye->cameraScale == 1 ? 0.5 : 1.0;
-  const float step = float(scale * double(Terrain::metersPerVertex));      // local_18
-  const float rise = float(scale * double(Terrain::metersPerElevLevel));   // local_30
+  const float step = float(scale * double(Terrain::metersPerVertex));
+  const float rise = float(scale * double(Terrain::metersPerElevLevel));
   const int32_t rowStartCol = gridCol;
-  vector_2d rowStart{};  // local_a0, local_9c
+  vector_2d rowStart{};
   if (useOldProject != 0) {
     const double s = camera->cameraScale == 1 ? 0.5 : 1.0;
     const double vx = double(float(double(corner.x) - double(camera->position.x))) * s;
@@ -662,18 +620,16 @@ void TerrainWindow::render(int32_t hazeLevel, uint8_t pass) {
     rowStart.x = float((vx * camera->projCos + vy * camera->projCos) + double(camera->halfWidth));
     rowStart.y = float(((vx * camera->projSin + double(camera->halfHeight)) - vy * camera->projSin) - vz);
   }
-  float stepX = float(double(camera->projCos) * double(step));  // local_84
-  float stepY = float(double(camera->projSin) * double(step));  // local_74
-  float riseY = rise;                                            // local_b8
+  float stepX = float(double(camera->projCos) * double(step));
+  float stepY = float(double(camera->projSin) * double(step));
+  float riseY = rise;
   if (useNonIntegerAdditive == 0) {
     stepX = float(std::floor(double(stepX)));
     stepY = float(std::floor(double(stepY)));
     riseY = float(std::floor(double(rise)));
   }
-  // The view's move since the last frame, in whole pixels (FIX (A): left unset by the original when useOldProject
-  // is on; it never is).
+  // FIX (A): docs/fixes.md (TerrainWindow::render).
   int32_t movedX = 0, movedY = 0;
-  // The window's first vertex projected (and with projectAll, each one): where it falls in the view.
   auto place = [&](const vector_3d& p, vector_2d& at) {
     vector_2d s100, s50;
     land->projectTerrain(const_cast<vector_3d&>(p), s100, s50);
@@ -699,7 +655,7 @@ void TerrainWindow::render(int32_t hazeLevel, uint8_t pass) {
       land->projectTerrain(const_cast<vector_3d&>(first), s100, s50);
     }
   }
-  float rowElevation = lastElevation;  // local_34: the row's first vertex's height
+  float rowElevation = lastElevation;
   const int32_t left = int16_t(crt_ftol(std::floor(-double(stepX))));
   const int32_t top = int16_t(crt_ftol(std::floor(-double(stepY))));
   const int32_t right = (globalPane->x1 - globalPane->x0) + int16_t(crt_ftol(std::floor(double(stepX))));
@@ -745,7 +701,6 @@ void TerrainWindow::render(int32_t hazeLevel, uint8_t pass) {
     }
     if (v->clipped == 0) {
       addBlockToList(block);
-      // The edges the view moved past: redrawn (+0x15) beyond them, marked (+0x16) within two steps of them.
       const int32_t dx = px - movedX;
       if (dx < 0 && movedX > 0) v->redraw = 1;
       const double twoX = double(stepX) + double(stepX);
@@ -761,8 +716,6 @@ void TerrainWindow::render(int32_t hazeLevel, uint8_t pass) {
       if (!(double(dy) <= double(height) - double(stepY)) && movedY < 0) v->redraw = 1;
       if (!(double(dy) < double(height) - twoY) && movedY < 0) v->moved = 1;
       if (v->clipped == 0 && events.drawTerrainGrid != 0 && eye->cameraScale != 1) {
-        // The movement cells: each of the vertex's 3 by 3 that can't be crossed (two kinds) and each marked in
-        // word1, as boxes of 0xfd, 0xfc and 0xfe.
         const double cell = double(Terrain::metersPerVertexDivMAPCELL_DIM) - 5.0;
         Assert(gridRow >= 0 && gridRow < GameMap->height && gridCol >= 0 && gridCol < GameMap->width, 0,
                " terrwindow:render MapTile Out of Bounds ");
@@ -783,7 +736,6 @@ void TerrainWindow::render(int32_t hazeLevel, uint8_t pass) {
       }
     }
     if (events.drawTerrainGrid != 0 && eye->cameraScale != 1) {
-      // The doors' boxes (GlobalMap's records on this cell), in 0xea.
       const double cell = double(Terrain::metersPerVertexDivMAPCELL_DIM) - 5.0;
       const float d = float(cell);
       Assert(gridRow >= 0 && gridRow < GameMap->height && gridCol >= 0 && gridCol < GameMap->width, 0,
@@ -838,21 +790,18 @@ void TerrainWindow::render(int32_t hazeLevel, uint8_t pass) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073eb00 ?renderHaze@TerrainWindow@@QAEXJE@Z (TerrainWindow::renderHaze)
-// Each square's haze (TerrainBlock::drawHaze, empty).
 void TerrainWindow::renderHaze(int32_t hazeLevel, uint8_t pass) {
   for (int32_t i = 0; i < numTiles; i++) tiles[i].drawHaze(hazeLevel, pass);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073eb30 ?drawLines@TerrainWindow@@QAEXXZ (TerrainWindow::drawLines)
-// Each square outlined in 0xff (a debug view).
 void TerrainWindow::drawLines() {
   ElementList->openGroup(0x2fac970, 0);
   for (int32_t i = 0; i < numTiles; i++) tiles[i].drawLine(0xff, 1);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073eb70 ?drawTopView@TerrainWindow@@QAEXXZ (TerrainWindow::drawTopView)
-// On pass 0, each vertex's screen position set from values its code never computes (_ftol on whatever the FPU held).
-// FIX (A): 0 here. A debug view, reached only from Terrain::drawTopView; never called; preserved.
+// FIX (A): docs/fixes.md (TerrainWindow::drawTopView).
 void TerrainWindow::drawTopView() {
   if (Terrain::currentPass != 0) return;
   for (int32_t i = 0; i < numVertices; i++) {
@@ -862,8 +811,7 @@ void TerrainWindow::drawTopView() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073ec00 ?drawVertices@TerrainWindow@@QAEXXZ (TerrainWindow::drawVertices)
-// A pixel of 0x10 for each vertex, at positions its code never computes (as drawTopView). FIX (A): at (0, 0). A debug
-// view, reached only from Terrain::drawVertices; never called; preserved.
+// FIX (A): docs/fixes.md (TerrainWindow::drawVertices).
 void TerrainWindow::drawVertices() {
   for (int32_t i = 0; i < numVertices; i++) AG_pixel_write(globalPane, 0, 0, 0x10);
 }

@@ -1,4 +1,3 @@
-// L:\mcx\Terrain\TerrTxm.cpp: the terrain's tile cache. docs/terrain.md, "Tiles".
 #include "Terrain/terrtxm.h"
 
 #include "Lib/Cident.h"
@@ -18,16 +17,13 @@ char tilePath[80];
 char tile90Path[80];
 
 // MCX.EXE 2.99.7.2601 @ 0x00747820 ?init@TerrainTiles@@QAEJPADJ@Z (TerrainTiles::init)
-// The cache for the tile files `name` (tilePath + name.pak, tile90Path + name90.pak): a heap of heapSize bytes and
-// an empty entry for each tile.
 int32_t TerrainTiles::init(const char* name, int32_t heapSize) {
   tileCacheReqs = 0;
   tileCacheHits = 0;
   tileCacheMiss = 0;
-  // Declared so they go in the original's order at the end: the 90 file's name freed first (systemHeap's free list).
   FullPathFileName tileName;
   FullPathFileName tile90Name;
-  UserHeap* heap = new UserHeap;  // the original returns -0x4555fffd when new fails
+  UserHeap* heap = new UserHeap;
   tileHeap = heap;
   int32_t result = heap->init(uint32_t(heapSize), nullptr);
   if (result != 0) return result;
@@ -42,7 +38,7 @@ int32_t TerrainTiles::init(const char* name, int32_t heapSize) {
   auto* file90 = new PacketFile;  // -0x4555fffe when new fails
   tile90File = file90;
   tile90Name.init(tile90Path, name, "90.pak");
-  file90->open(tile90Name, READ, 50);  // what it answers isn't looked at
+  file90->open(tile90Name, READ, 50);
   field04 = 0;
   halfTiles = half;
   tiles = static_cast<TerrainTile*>(heap->malloc(uint32_t(count) * 8));
@@ -54,8 +50,6 @@ int32_t TerrainTiles::init(const char* name, int32_t heapSize) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00747a30 ?preload@TerrainTiles@@QAEJPAD@Z (TerrainTiles::preload)
-// The tiles the map's .pre lists (a long each, counted from numTiles / 2), read now, stamped turn -1 so dumpLRU
-// keeps them. The .pre's error when there isn't one (some maps have none), else 0.
 int32_t TerrainTiles::preload(const char* terrainName) {
   FullPathFileName preName;
   preName.init(terrainPath, terrainName, ".pre");
@@ -88,15 +82,13 @@ void TerrainTiles::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00747b60 ?dumpLRU@TerrainTiles@@QAEXJ@Z (TerrainTiles::dumpLRU)
-// Room made: every tile read before this frame let go (those stamped -1, the preloaded, kept). bytesNeeded isn't
-// used.
 void TerrainTiles::dumpLRU(int32_t /*bytesNeeded*/) {
   UserHeap* heap = tileHeap;
   heap->coreLeft();
   for (int32_t i = 0; i < numTiles; i++) {
     TerrainTile& t = tiles[i];
     if (t.data != NO_TILE && t.data != 0 && t.turn > -1 && events.turn != t.turn && events.turn - t.turn > -1) {
-      sprites::forgetTable(heap->at(t.data));  // FIX (A): the drawing's guard (registerTile)
+      sprites::forgetTable(heap->at(t.data));  // FIX (A): docs/fixes.md (TerrainTiles::dumpLRU).
       heap->free(heap->at(t.data));
       t.data = 0;
     }
@@ -104,13 +96,9 @@ void TerrainTiles::dumpLRU(int32_t /*bytesNeeded*/) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00747bc0 ?readTile@TerrainTiles@@QAEPAUTerrainTile@@J@Z (TerrainTiles::readTile)
-// A tile read into the cache (whether or not it was there already: the callers look first), from name90.pak below
-// numTiles / 2 and name.pak from there on, stamped with the frame. nullptr past numTiles, for a tile with no
-// picture, or when the heap stays full after dumpLRU.
 TerrainTile* TerrainTiles::readTile(int32_t tile) {
   if (tile > numTiles) return nullptr;
-  // FIX (A): tile numTiles (let through by the check above) and a negative one have no entry: the original wrote
-  // its marks past the table's ends, into the heap's block headers (docs/terrain.md).
+  // FIX (A): docs/fixes.md (TerrainTiles::readTile).
   if (tile < 0 || tile == numTiles) return nullptr;
   PacketFile* file = tile < (numTiles >> 1) ? tile90File : tileFile;
   TerrainTile* entry = &tiles[tile];
@@ -128,7 +116,7 @@ TerrainTile* TerrainTiles::readTile(int32_t tile) {
   }
   file->readPacket(tile, picture);
   entry->data = tileHeap->addressOf(picture);
-  if (entry->data != NO_TILE) sprites::registerTable(picture, uint32_t(size));  // FIX (A), below
+  if (entry->data != NO_TILE) sprites::registerTable(picture, uint32_t(size));  // FIX (A): docs/fixes.md (TerrainTiles::readTile).
   entry->turn = events.turn;
   return entry->data == NO_TILE ? nullptr : entry;
 }
@@ -137,10 +125,7 @@ uint8_t* TerrainTiles::picture(const TerrainTile& t) {
   return t.data == 0 || t.data == NO_TILE ? nullptr : tileHeap->at(t.data);
 }
 
-// FIX (A) (docs/sprites.md "Damaged shapes"): the drawing reads a tile's picture only inside it, so each picture is
-// registered as a table when read and forgotten when let go; the original trusts the offsets in it. At the end every
-// one in the heap is forgotten: those a second readTile of a cached tile left behind too (still taken: the original
-// leaks them).
+// FIX (A): docs/fixes.md (TerrainTiles::forgetTiles).
 void TerrainTiles::forgetTiles() {
   if (tileHeap != nullptr && tileHeap->heap != nullptr) sprites::forgetTablesIn(tileHeap->heap, tileHeap->totalSize);
 }

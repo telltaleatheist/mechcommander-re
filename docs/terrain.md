@@ -256,6 +256,118 @@ plain fields at their offsets.
   (`docs/heaps.md`, "The files' memory"), the blocks' table, the scenario map and its cells and `pathMap`. The
   tests compare it byte for byte, but the file objects' and the scenario map's blocks and the free blocks' contents.
 
+## The structures and the functions' comments (`src/Terrain/`, MC1-141)
+
+Struct fields (the offset and what the header says the field holds):
+
+### TerrainWindow (`terrain.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `cameraActive` | +0x08 | the camera's +0xd8 when made |
+| `vertices` | +0x18 | its stretch of VertexManager's heap |
+| `tiles` | +0x1c | its stretch of TerrainTileManager's |
+
+### Terrain (`terrain.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `field04` | +0x04 | BaseObject's (1) |
+| `field08` | +0x08 | BaseObject's |
+| `field0c` | +0x0c | BaseObject's (-1) |
+| `windows` | +0x14 | numberOfWindows of them |
+| `numberOfWindows` | +0x18 | the FIT's NumberOfWindows |
+| `terrainHeapSize` | +0x1c | the FIT's TerrainHeapSize, then the heap's size |
+| `viewSin` | +0x24 | sin 30 degrees |
+| `viewCos` | +0x28 | cos 30 degrees |
+
+### TerrainTiles (`terrtxm.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `numTiles` | +0x00 | the tile file's packets |
+| `halfTiles` | +0x08 | numTiles / 2 |
+| `tiles` | +0x0c | numTiles entries, in the heap |
+| `tileFile` | +0x10 | name.pak: the tiles from numTiles / 2 on |
+| `tile90File` | +0x14 | name90.pak: those before |
+| `notDefaultTiles` | +0x1c | 1 unless the files are "tiles" |
+
+### Vertex (`vertex.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `pVertex` | +0x00 | its PrecompVertex: an address in mapBlockManager's heap |
+| `px` | +0x04 | where it is on the screen |
+| `blockNum` | +0x0c | its block |
+| `vertexNum` | +0x0e | its place in the block |
+| `posTile` | +0x10 | its row on the map << 16 | its column |
+| `clipped` | +0x14 | off the pane |
+| `redraw` | +0x15 | its tiles drawn again (the view moved more than a screen, or forceRedraw) |
+| `moved` | +0x16 | near an edge the view moved past (not read) |
+
+### TerrainBlock (`vertex.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `vertices` | +0x00 | top left, top right, bottom right, bottom left: addresses in VertexManager's heap |
+| `tile` | +0x10 | its tile's TerrainTile as last drawn: an address in the tile heap, 0 for none |
+| `overlay` | +0x14 | its overlay's, the same way |
+| `visibleCount` | +0x1b | how many of its corners drawOverlay last saw visible |
+
+### MapBlockManager (`vertex.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `blockList` | +0x20 | the block each window's camera is over (numBlocks of them, -1 to start) |
+| `field24` | +0x24 | each window's: that block, moved on by makeLists to its first vertex's |
+| `blockCol` | +0x28 | update's and makeLists' block column and row |
+| `elvFile` | +0x30 | the .elv, closed once read |
+| `field34` | +0x34 | each window's first vertex inside its block (column, row) (numBlocks pairs) |
+| `field38` | +0x38 | each window's: makeLists' steps right (1) and down (blocksMapSide) |
+
+### VertexManager (`vertex.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `windowVertices` | +0x20 | each window's stretch (its address), the table at the heap's start |
+
+### TerrainTileManager (`vertex.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `windowTiles` | +0x20 | as VertexManager's |
+
+Functions not named above:
+
+- `addBlockToList` (0x0073b240): A block added to the drawing's list unless there already; a full list (324) takes no more.
+- `Terrain::markSeen` (0x0073c3d0): What a unit at pos sees, marked on its side's map (who 1 the Inner Sphere, else the Clans): a circle as far as visualRangeTable gives for the highest corner of the vertex it stands in. Only an all-round look (arc 360) marks anything; facing and range aren't used. Off the map: asserted, then (FIX (A)) empty cells.
+- `Terrain::markRadiusSeen` (0x0073c600): A circle of `range` meters round pos marked seen by side `who` (1 the Inner Sphere, else the Clans), when arc is 360.
+- `Terrain::flipBuffers` (0x0073c6e0): Empty in the original.
+- `Terrain::copyBuffers` (0x0073c6f0): Empty in the original.
+- `TerrainWindow::operator_new` (0x0073c700): A single window from the terrain's heap (Terrain::init makes its array with the plain new[]). Never called; preserved.
+- `TerrainWindow::cameraIsActive` (0x0073c7e0): Whether its camera is active (0 without one).
+- `Terrain::projectTerrain` (0x0073c0c0): A map position on the whole map's picture, at full size and at half: the ground turned 45 degrees with its rows squashed by sin 30, raised by its height, each part rounded down to a pixel (docs/camera.md, "The projection").
+- `Terrain::drawTopView` (0x0073c2b0): Never called; preserved.
+- `Terrain::drawVertices` (0x0073c2e0): Never called; preserved.
+- `TerrainWindow::getVertexScreenPos` (0x0073c820): Where the window's vertex `vertex` of block `block` is on the screen: 0 and (-10000, -10000) when it has none.
+- `TerrainWindow::cameraShowsPosition` (0x0073c8c0): Whether an active camera's window holds `pos`: the square of its vertices from its top left.
+- `TerrainWindow::renderHaze` (0x0073eb00): Each square's haze (TerrainBlock::drawHaze, empty).
+- `TerrainWindow::drawLines` (0x0073eb30): Each square outlined in 0xff (a debug view).
+- `TerrainWindow::drawVertices` (0x0073ec00): A pixel of 0x10 for each vertex, at positions its code never computes (as drawTopView). FIX (A): at (0, 0). A debug view, reached only from Terrain::drawVertices; never called; preserved.
+- `TerrainTiles::preload` (0x00747a30): The tiles the map's .pre lists (a long each, counted from numTiles / 2), read now, stamped turn -1 so dumpLRU keeps them. The .pre's error when there isn't one (some maps have none), else 0.
+- `TerrainTiles::dumpLRU` (0x00747b60): Room made: every tile read before this frame let go (those stamped -1, the preloaded, kept). bytesNeeded isn't used.
+- `TerrainTiles::readTile` (0x00747bc0): A tile read into the cache (whether or not it was there already: the callers look first), from name90.pak below numTiles / 2 and name.pak from there on, stamped with the frame. nullptr past numTiles, for a tile with no picture, or when the heap stays full after dumpLRU.
+- `MapBlockManager::operator_new` (0x00747cf0): From terrainHeap, a block of the original's 0x3c bytes (docs/heaps.md, "Objects in a heap").
+- `MapBlockManager::blockPtr` (0x00747f70): A block off the map gives the spare one past the last (read from the packet the .elv doesn't have: zeros).
+- `MapBlockManager::getTopLeftElevation` (0x00747fa0): The map's first vertex's height in meters (0 before the .elv is open).
+- `MapBlockManager::setOverlayTile` (0x00748590): Quirk (kept): adds tile to what is there rather than setting it.
+- `MapBlockManager::setTile` (0x007485d0): Quirk (kept): adds, as setOverlayTile.
+- `MapBlockManager::makeLists` (0x00748200): Window `window`'s vertices, visibleVerticesPerSide a side from its first (update's), each pointed at its PrecompVertex across the blocks it spans (blocks off the map read the spare one), then a TerrainBlock for each square between four of them. A first vertex a whole block in moves to the next block, once each way.
+- `MapBlockManager::markSeen` (0x00748610): Empty in the original.
+- `MapBlockManager::generateRandomBlock` (0x00749500): A block of level ground at the map's base, tile 0x29 under and over. Never called; preserved.
+- `TerrainBlock::drawLine` (0x00749ee0): The square's outline in `color` on the draw list, at its top left vertex's depth (TerrainWindow::drawLines, the debug grid). Nothing when all four corners are off the pane.
+- `TerrainBlock::drawHaze` (0x0074a0a0): Empty.
+
 ## Tests
 
 `tests/differential/test_terrain.py` (three maps: 6, 9 and 12 blocks, the three tile files) and
