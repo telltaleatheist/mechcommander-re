@@ -37,8 +37,9 @@ FIX (A). The compiler builds everything in three heaps of its own (`AblSymTableH
 with pointers. The port keeps every record exactly as laid out (`src/abl/ablgen.h` has the layouts and offsets),
 with each link a 32-bit address, and puts each heap at the address the original's had (`docs/heaps.md`), so a
 compiled script's heaps are the same bytes in both. `ablAt` turns an address into memory; an address in none of
-the heaps stops the program, where the original would read whatever was there. The one static object a heap points
-to, `DummyType` (the type of anything undefined), keeps its original address, 0x007d6b28.
+the heaps stops the program, where the original would read whatever was there. The static objects a heap points
+to keep their original addresses: `DummyType` (the type of anything undefined, 0x007d6b28), and the two exit segments
+below.
 
 A type of 0 is read in the original at addresses 0..0x1b (a crash). That happens only after an error or with a
 function of no type used as a value; here it reads as an empty type (`typNone`). The other places the original
@@ -389,8 +390,10 @@ an array. With the debugger on, the game's `userInit` makes the debugger window 
 also runs `MultiPlayer::processReceiveList`, when there is an `MPlayer`.
 
 The window: `ScrollingTextWindow` (the output pane: a line printed at its foot scrolls everything up 10 pixels, in
-the system font) is ported. `DebuggerWindow` (its three functions: the pane, a title bar and the command line)
-waits on MC1-65, which ports its bases `aTitleWindow` and `aTextObject`.
+the system font) is ported. `DebuggerWindow` (its three functions: the pane, a title bar and the command line) is
+ported too (`src/abl/abldbug.cpp`), on the ported bases `aTitleWindow` and `aTextObject`. The port's `userInit`
+(`src/gui/debugstart.cpp`) does not make it yet: it makes its own debug screen and a plain window, not the ABL developer
+window.
 
 ## The disc's scripts
 
@@ -478,7 +481,7 @@ What each of these answers (a unit's form is the ids above; "none" is no such ob
 - `objectclass`: an object's class; -1 with none.
 - `endtimer(id)`: a procedure (0). Stops one of the mission's timers (7 to 14).
 - `setobjectivetimer(objective, seconds)`: the scenario's answer.
-- `playdigitalmusic`: each of these four plays only with a sound system, and gives 0.
+- `playdigitalmusic`, `playsoundeffect` and `playvideo`: each plays only with a sound system, and gives 0.
 - `playbetty`: betty's sample: what the sound system answers.
 - `objecttypeid`: an object's type's number in the object file; -1 with none.
 - `getrelativepositiontoobject(object, angle, distance, flags, result)`: a procedure (0). The point at an angle and distance from an
@@ -645,10 +648,10 @@ guarded, FIX (A) in `docs/fixes.md`. In plain words in `docs/discoveries.md`.
 
 - `setobjectactive` on a unit stops at the first mover already in the wanted state: those after it are left. The answer
   is how many changed (active 1 wakes, anything else sleeps).
-- `inarea`: an object is in when it exists, is awake, and is neither disabled nor destroyed (a count of 0 always gives 1).
-  A unit with count -1 is in when every mover not disabled that exists and is awake is inside, and one is not disabled.
-  A NaN distance counts as inside. For a unit a count of 0 never matches; another count asks for that many movers in
-  the fight inside (so 0 never).
+- `inarea`: a NaN distance counts as inside. For a unit a count of 0 never matches; for one object a count of 0 always
+  gives 1, whatever the object (another count asks whether it is in the fight and inside; for a unit, that many movers in
+  the fight inside, so 0 never). An object is in when it exists, is awake, and is neither disabled nor destroyed. A unit
+  with count -1 is in when every mover not disabled that exists and is awake is inside, and one is not disabled.
 - `distancetoobject` and `distancetoposition` give meters, flat, from an object (or, for a unit, its nearest mover that
   exists and is awake); -1 with no such object. A unit with none of those gives about 1.018e38 (the starting "nearest").
 - `getunitmates` leaves the unit's id on the stack under its result, and writes as many ids as the unit has (a unit's
@@ -684,7 +687,8 @@ MC1-66's:
   in the scenario, it puts -1 in each. It answers 0, or -1 (no such building or pilot, or a class with no cells).
 - `getunitstatus`: how whole an object is, a percentage (0 with no object, and 0 once a mech or vehicle is disabled or
   destroyed): a mech's or vehicle's from its armor, speed and pilot; a building's, terrain piece's, turret's or gate's from
-  its damage; a train car's is its damage. A train's is its damage percentage (the others' is what's left). A mech's centre torso
+  its damage, as what's left of it; a train car's is its damage share, the one exception (the quirk below). A mech's centre
+  torso
   is whichever of its front and rear armor has less left; for a pilot wounded 7 to 10 times the original reads past
   its 7-entry wounds table into the words its frame holds next: a mech's head share, its armor's share, its speed
   share and its body armor's most (an integer read as a float); a vehicle's last location's most (likewise), the
