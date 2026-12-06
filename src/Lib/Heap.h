@@ -94,6 +94,9 @@ class UserHeap : public HeapManager {
   void resort(uint32_t b, uint32_t& head);
 };
 
+// 0x00648020 (UserHeap::malloc): zeroes what it hands out when set (docs/elementals.md, "Tests").
+extern bool heapZeroAllocations;
+
 // FIX (A): docs/fixes.md (UserHeap).
 void* heapObjectNew(UserHeap* heap, size_t size, uint32_t originalSize) noexcept;
 void heapObjectDelete(UserHeap* heap, void* p) noexcept;

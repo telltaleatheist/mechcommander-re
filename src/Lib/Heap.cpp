@@ -206,6 +206,8 @@ void UserHeap::resort(uint32_t b, uint32_t& head) {
   if (size < block(head)->blockSize) head = b;
 }
 
+bool heapZeroAllocations = false;
+
 // MCX.EXE 2.99.7.2601 @ 0x00648020 ?malloc@UserHeap@@QAEPAXK@Z (UserHeap::malloc)
 void* UserHeap::malloc(uint32_t memSize) {
   uint32_t head = firstNearBlock;
@@ -240,6 +242,7 @@ void* UserHeap::malloc(uint32_t memSize) {
     }
   }
   firstNearBlock = head;
+  if (result != 0 && heapZeroAllocations) std::memset(at(result + 8), 0, (block(result)->blockSize & ~1u) - 8);
   return result ? at(result + 8) : nullptr;
 }
 

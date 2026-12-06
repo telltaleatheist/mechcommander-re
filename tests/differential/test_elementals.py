@@ -3,7 +3,7 @@ makes one, and the functions a building's marines need, against the original x86
 (OBJECT2.PAK's types, the sides, the sensor manager), with real pilots (warrior.py) and the game's parts table
 (compbas.csv, read from MISC.FST as test_cmponent.py reads it).
 
-    .venv/bin/python tests/differential/test_elementals.py [rounds]
+    .venv/bin/python tests/differential/test_elementals.py [rounds [seed]]
 
 First loadElementalGameSystem on FIT files of the test's (both figures, one missing, a block missing). Then elementals
 made with createObject from every ElementalType packet (653, "Hicks", the buildings' marines, among them), each
@@ -46,9 +46,12 @@ from original import finish  # noqa: E402
 from packfiles import FIT_CLOSE, FIT_CTOR, FIT_OPEN  # noqa: E402
 from terrain import Fail, bits, f32  # noqa: E402
 from test_effects import F, I32, P, U32, U64, close, fl  # noqa: E402
+
 from test_move import FILE_DELETE, FILE_NEW  # noqa: E402
 from test_terrobjs import terrobj_world  # noqa: E402
 from warrior import Pilots  # noqa: E402
+
+MASTER_LIST = 0x007dd054  # MasterComponentList
 
 ELEMENTAL = 13
 SIZE = 0x8d8
@@ -697,6 +700,13 @@ class Elementals(tb.Buildings, Pilots):
             return
         if fn in (23,) and not (0 <= index < n):
             index = max(0, min(index, n - 1))
+        if fn in (20, 22, 23) and not o.r32(addr + 0x11c) and o.r32(addr + 0x114):
+            # No ammo totals: the original reads them through address 0 for a weapon that takes ammo (0x68b7bc).
+            other, weapons, _ = self.item_counts(addr)
+            inv = o.r32(addr + 0x114)
+            for i in ([index] if fn == 23 else range(other, other + weapons)):
+                if 0 <= i < n and o.read(o.r32(MASTER_LIST) + 0x84 * o.read(inv + 0x1c * i, 1)[0] + 0x64, 1)[0]:
+                    return
         if fn == 21:
             old = o.r32(addr + 0x11c)  # (a new table each time: the old one kept, as the game would lose it)
         if fn == 3:
@@ -847,11 +857,24 @@ class Elementals(tb.Buildings, Pilots):
 def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 1500
     start = time.time()
-    rng = random.Random(1109)
+    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1109)
     t = Elementals(rng)
     o, p = t.o, t.probe
     counts = t.counts
     t.ident_of = {}
+    # The original's blocks hold what their last use left, the port's objects keep their fields beside the block:
+    # every block malloc hands out is zeroed on both sides (UserHeap::malloc's return, 0x648225).
+    p.probe_el_zero_allocs.argtypes, p.probe_el_zero_allocs.restype = [I32], None
+
+    def zero_block(uc, address, size, user):
+        block = uc.reg_read(UC_X86_REG_EAX)
+        if block:
+            n = (o.r32(block - 8) & ~1) - 8
+            if 0 < n < 0x1000000:
+                uc.mem_write(block, bytes(n))
+    for ret in (0x648225,):
+        o.uc.hook_add(UC_HOOK_CODE, zero_block, begin=ret, end=ret)
+    p.probe_el_zero_allocs(1)
     try:
         terrobj_world(t, rng, PACKET_KIND)
         t.make_sides()

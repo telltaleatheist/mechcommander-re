@@ -147,6 +147,8 @@ PROBE void probe_el_hooks() {
     return 1;
   };
 }
+PROBE void probe_el_zero_allocs(int32_t on) { heapZeroAllocations = on != 0; }
+
 PROBE void probe_el_unhook() {
   elementalHooks = ElementalHooks{};
   objectTypeHooks.handleDestruction = nullptr;

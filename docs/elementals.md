@@ -250,6 +250,8 @@ sanitizer:
   6. Deletes every elemental.
 - What it masks:
   - The fresh block, zeroed on the original as `operator new` hands it out, so fields no init writes match the port's.
+  - Every block `UserHeap::malloc` hands out, zeroed on both sides (`heapZeroAllocations` in the port, the hook at `0x00648225` on the original): a freed C++ part leaves its words in the original's block (a control's pilot and dynamics type, `0x0064dcf0` and `0x0064dcf9`), where the port's objects keep their fields beside the block, so a smaller block made over it showed the difference (MC1-164: stream 4, `diff_elementals_seed4`).
+  - A draw whose weapon takes ammo while the elemental has no ammo totals: the original reads them through address 0 (`0x0068b7bc`), so `calcWeaponEffectiveness`, `calcLongestRangeWeapon` and `getWeaponShots` are not asked then.
   - The actor's two unwritten words.
   - The C++ parts' blocks (actor, control, orders, dynamics, the inventory's 0x20-byte items), compared field by field.
   - The pilots' blocks.

@@ -149,6 +149,8 @@ TEST(diff_gates) { EXPECT(run_script("test_gates.py")); }
 TEST(diff_scenario) { EXPECT(run_script("test_scenario.py")); }
 TEST(diff_scenario_parts) { EXPECT(run_script("test_scenario_parts.py")); }
 TEST(diff_elementals) { EXPECT(run_script("test_elementals.py")); }
+// The stream whose heap compare failed before the heaps were zeroed on allocation (MC1-164).
+TEST(diff_elementals_seed4) { EXPECT(run_script("test_elementals.py", "1500 4")); }
 TEST(diff_marines) { EXPECT(run_script("test_marines.py")); }
 TEST(diff_elemmove) { EXPECT(run_script("test_elemmove.py")); }
 TEST(diff_elemscreen) { EXPECT(run_script("test_elemscreen.py")); }
