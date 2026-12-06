@@ -86,6 +86,32 @@ slot in the code:
 - **The port (FIX (A)):** it also frees the palette `activatePalette` held. The original leaves that pointer
   dangling and destroys the heap under it; a second start in one process (the tests) would use it.
 
+
+### aSystem (`asystem.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `directDraw` | +0x4ac | /+0x4b0 DirectDraw made |
+| `primarySurface` | +0x4b4 | the full-screen surface |
+| `flipToGDIFlag` | +0x4cc | setFlipToGDI's -1 |
+| `palette` | +0x4d0 | the colors as last set, before gamma |
+| `gamma` | +0x7d0 | 0 to 3: GammaColorTranslation applied that many times |
+| `screenOffsetXValue` | +0x904 | the window's place (WM_MOVE) |
+| `windowMade` | +0x90c | the window |
+| `callbacks` | +0x914 | run each frame |
+| `grabbedObjectValue` | +0xaa0 | the object that has the mouse (grab) |
+| `textObjectValue` | +0xaa4 | the text box that has the keys (setText) |
+| `currentObjectValue` | +0xaa8 | the object under the cursor |
+| `cursorType` | +0xadc | the cursor asked for (SetCurrentCursor) |
+| `fieldae0` | +0xae0 | -1: the cursor hidden (showCursor), SetCurrentCursor does nothing |
+| `smackerWindow` | +0xaec | the movie the screen shows alone (startSmackerMovie's last) |
+| `smackerMovie` | +0xaf0 | never set in this exe; ended and cleared as +0xaec is |
+| `openingMovie` | +0xaf4 | aOpeningSmackerWindow::init's (never called) |
+| `scrollLeft` | +0xaf8 | the screen's edges where the map scrolls (setScrollRect) |
+| `cursor` | +0xb08 | the cursor shape shown (cursorShapes), -1 none |
+- `FatalMsg` (0x006440d0): The crash report's header (McMsg1: the message, missionAppName, the scenario's time and turn) comes with the mission; then Fatal.
+- `RollDice` (0x00644b80): True `percent` times in a hundred: rand() scaled to 0..99 (rand's 15 bits times 100, shifted).
+
 ## The main loop (`aSystem::run`, `0x00614490`)
 
 Before the loop, each of `screenWindow`'s children is drawn (`draw`, vtable +0x40), then `UpdateDisplay`. Each pass of
@@ -117,6 +143,10 @@ the loop:
   callback isn't there.
 - The decompiler shows a different removal (all matches, skipping one after each); the assembly and the test settle
   it.
+- `aSystem::RemoveTimer` (0x006155f0): Nothing without the manager (before start's, after stop's), as RemoveTimers.
+- `aSystem::addCallback` (0x006147f0): 3 when 98 are held (the last of the 99 slots is never used), 2 for none, else 0.
+- `aSystem::removeCallback` (0x00614840): The first slot holding it taken out, the rest moved down: 0; 1 when it isn't there, 2 for none.
+- `smackWindowPointer` (0x007ab144): last (written, never read).
 
 ## The window's messages (`WndProc`, `0x00612080`)
 
@@ -200,6 +230,8 @@ above don't end, and a non-zero result ends there (it always returns 0). Then:
 `blankScreen` (`0x0061e080`) wipes the screen to color 0 and shows it at once, with the cursor.
 `LockScreen`/`UnLockScreen` (`0x0061f2f0`, `0x0061f3f0`) are the mouse thread's: the primary surface locked (1, or
 1 when already locked; 0 when it can't be), then unlocked, which shows what was drawn (`input.md`).
+- `aSystem::setScrollRect` (0x0060e400): The map scrolls when the cursor leaves 1..width-4, 1..height-4 (ScrollScreen).
+- `aSystem::resetDirectDraw` (0x0060df40): After a switch between a window and the whole display: the old surface wiped and released, the new one made.
 
 ## The colors
 
@@ -229,6 +261,9 @@ above don't end, and a non-zero result ends there (it always returns 0). Then:
   - **The port (FIX (A)):** each step is presented, as the original's palette change showed at once.
 - **`activatePaletteFromGIF`** (`0x00615400`) reads a GIF's colors into a local and drops them. Never called;
   preserved.
+- `aSystem::tweakDDPalette` (0x00614a70): `count` colors from `first` (6-bit values when `sixBit`, taken to 8 by a shift) into the colors as set (+0x4d0), then on screen through the gamma level. Outside a movie in a window, colors 0..9 and 246..255 stay Windows'.
+- `aSystem::gammaCorrectCurrentPalette` (0x00614d60): The next gamma level, 0 after 3.
+- `aSystem::activatePaletteFromGIF` (0x00615400): Reads a GIF (palettePath + name, else the name as given) and takes its colors out, into a local that is then dropped: nothing changes on screen (docs/discoveries.md). Never called; preserved.
 
 ## The command line (`ParseCommandLine`, `0x00610940`)
 

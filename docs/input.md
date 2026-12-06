@@ -168,6 +168,9 @@ Betty (the computer's voice) answers each one: sample 0x16 for `lordbunny`, 0x1c
 - `timeSetEvent` is a thread of our own ticking every 50 ms; `MouseTimerKill` stops and joins it.
 - A cursor box of no width or height, or larger than `MouseBuffer`, copies nothing (the original's loops would run
   on). A cursor's box never comes near 64 KB.
+- `aSystem::SetCurrentCursor` (0x00615690): The cursor shown. 0xf, 0x10 and 0x11 are the interface's own (their shapes from its cursor base: +0xf, +0x2f, +0x4f), 0x12 shows shape 1. Nothing while the cursor is hidden (showCursor).
+- `aSystem::showCursor` (0x00615730): Hidden (no shape, SetCurrentCursor held off) or shown again as the arrow (0).
+- `aSystem::grab` (0x00614910): The object gets every mouse event until release; the window keeps the mouse (SetCapture).
 
 ## Windows' side, and SDL into it (FIX (A))
 
