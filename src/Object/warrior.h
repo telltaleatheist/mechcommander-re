@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "ai/move.h"
+#include "gui/awindow.h"
 
 class File;
 class FitIniFile;
@@ -336,7 +337,7 @@ class MechWarrior {
   uint8_t field1e3c[4]{};                  // +0x1e3c [0]: whose order it follows (0 general, 1 player, 2 alarm)
   _PathQueueRec* queuedRequest = nullptr;  // +0x1e40 its waiting path request (MovePathManager's)
   int32_t debugFlag = 0;                   // +0x1e44
-  aObject* statusWindow = nullptr;         // +0x1e48 openStatusWindow's (a debug window)
+  aObject* statusWindow = nullptr;         // +0x1e48 its WarriorStatusWindow
   Radio* radio = nullptr;                  // +0x1e4c
   uint8_t oldPilot = 0;                    // +0x1e50
   uint8_t field1e51[3]{};                  // +0x1e51
@@ -434,6 +435,8 @@ class MechWarrior {
   // MCX.EXE 2.99.7.2601 @ 0x006aa0d0 ?setAttackTargetPoint@MechWarrior@@QAEXVvector_3d@@@Z
   // (MechWarrior::setAttackTargetPoint)
   void setAttackTargetPoint(vector_3d point) { attackOrders.targetPoint = point; }
+  // MCX.EXE 2.99.7.2601 @ 0x006a8550 ?openStatusWindow@MechWarrior@@QAEJJJJJ@Z (MechWarrior::openStatusWindow)
+  int32_t openStatusWindow(int32_t x, int32_t y, int32_t w, int32_t h);
   int32_t closeStatusWindow();
   // MCX.EXE 2.99.7.2601 @ 0x006a2940 ?getTacOrderQueue@MechWarrior@@QAEJPAU_QueuedTacOrder@@@Z (MechWarrior::getTacOrderQueue)
   int32_t getTacOrderQueue(QueuedTacOrder* out);
@@ -473,6 +476,24 @@ class MechWarrior {
   int32_t orderCapture(int32_t origin, GameObject* target, uint32_t flags);
   int32_t orderUseFireRange(int32_t range);
   int32_t orderUseFireOdds(int32_t odds);
+};
+
+// The pilot's status window: an aTitleWindow, 0x4c4 bytes, vtable 0x007801d0. docs/pilots.md.
+class WarriorStatusWindow : public aTitleWindow {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4c4); }
+  // MCX.EXE 2.99.7.2601 @ 0x006a85e0 ??_EWarriorStatusWindow@@UAEPAXI@Z (WarriorStatusWindow::`vector deleting destructor')
+  ~WarriorStatusWindow() override = default;
+  using aTitleWindow::init;
+  void init(int32_t x, int32_t y, int32_t w, int32_t h, MechWarrior* forWarrior);
+  void resize(int32_t w, int32_t h) override;
+  void draw() override;
+  void handleEvent(aEvent* event) override;
+  void display() override;
+  // +0x134 MCX.EXE 2.99.7.2601 @ 0x006a85d0 ?getWarrior@WarriorStatusWindow@@UAEPAVMechWarrior@@XZ (WarriorStatusWindow::getWarrior)
+  virtual MechWarrior* getWarrior() { return warrior; }
+
+  MechWarrior* warrior = nullptr;  // +0x4c0
 };
 
 // MCX.EXE 2.99.7.2601 @ 0x006a99f0 ?orderOrbitObject@@YAJPAVGameObject@@@Z (orderOrbitObject) and 0x006a9a00

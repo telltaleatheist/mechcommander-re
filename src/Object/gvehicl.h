@@ -2,6 +2,7 @@
 // object\gvehicl: a ground vehicle and its type (the original's L:\mcx\Object\Gvehicl.cpp). docs/objects.md, docs/vehicles.md.
 #include "Object/mover.h"
 #include "Object/objtype.h"
+#include "gui/awindow.h"
 
 class DynamicsType;
 class FitIniFile;
@@ -77,15 +78,24 @@ class GroundVehicleType : public ObjectType {
   int32_t loadHotSpots(FitIniFile*) { return 0; }
 };
 
-// The window's calls (docs/vehicles.md).
-struct GroundVehicleHooks {
-  // openStatusWindow's `new GroundVehicleStatusWindow` (0x006723d0: an aTitleWindow's block, its vtable set) and its
-  // init(x, y, width, height, vehicle) (0x006726a0): the window.
-  aObject* (*newStatusWindow)(GroundVehicle* vehicle, int32_t x, int32_t y, int32_t width, int32_t height) = nullptr;
-  // MechWarrior::openStatusWindow (0x006a8550) on the vehicle's pilot.
-  void (*openPilotStatusWindow)(MechWarrior* pilot, int32_t x, int32_t y, int32_t width, int32_t height) = nullptr;
+// The vehicle's status window: an aTitleWindow, 0x4c4 bytes, vtable 0x0077e5f0. docs/vehicles.md.
+class GroundVehicleStatusWindow : public aTitleWindow {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4c4); }
+  // MCX.EXE 2.99.7.2601 @ 0x00672480 ??_EGroundVehicleStatusWindow@@UAEPAXI@Z (GroundVehicleStatusWindow::`vector deleting destructor')
+  ~GroundVehicleStatusWindow() override = default;
+  using aTitleWindow::init;
+  void init(int32_t x, int32_t y, int32_t w, int32_t h, GroundVehicle* forVehicle);
+  void resize(int32_t w, int32_t h) override;
+  void draw() override;
+  void handleEvent(aEvent* event) override;
+  void display() override;
+  // +0x134 MCX.EXE 2.99.7.2601 @ 0x00672470 ?getVehicle@GroundVehicleStatusWindow@@UAEPAVGroundVehicle@@XZ
+  // (GroundVehicleStatusWindow::getVehicle)
+  virtual GroundVehicle* getVehicle() { return vehicle; }
+
+  GroundVehicle* vehicle = nullptr;  // +0x4c0
 };
-extern GroundVehicleHooks groundVehicleHooks;
 
 // ---- GroundVehicle: class 3, 0x948 bytes, vtable 0x0077e208. docs/vehicles.md.
 class GroundVehicle : public Mover {

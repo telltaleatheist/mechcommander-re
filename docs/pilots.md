@@ -57,12 +57,22 @@ part 2e (MC1-108, below, "What part 2e ported").
 | Power | `orderPowerUp` `0x006a9610`, `orderPowerDown` `0x006a97f0` |
 | Attacking | `orderAttackObject` `0x006a9a10`, `orderAttackPoint` `0x006a9d90`, `setAttackTarget` `0x006a3160`, `setAttackTargetPoint` `0x006aa0d0`, `orderUseFireRange` `0x006aa450`, `orderUseFireOdds` `0x006aa480` (`FireOddsTable` `0x007931d4`: 20, 35, 50, 65, 80) |
 | Leaving | `orderWithdraw` `0x006aa100`, `orderEject` `0x006aa2e0` |
-| Debug | `closeStatusWindow` `0x006a8610` (the status window `openStatusWindow` `0x006a8550` makes, not ported yet) |
+| Debug | `openStatusWindow` `0x006a8550` (the `WarriorStatusWindow` below), `closeStatusWindow` `0x006a8610` |
 | Empty, never called (preserved) | `orderOrbitPoint` `0x006a99e0`, the free functions `orderOrbitObject` `0x006a99f0` and `orderUseOrbitRange` `0x006a9a00`: each answers 1 |
 
 `Mover::setAwake` now calls `orderPowerUp` directly (its hook is gone). The five big orders (`orderRefit`,
 `orderGetFixed`, `orderLoadIntoCarrier`, `orderDeployElementals`, `orderCapture`) are part 2f (MC1-116, below, "What
 part 2f ported").
+
+## The pilot's status window (MC1-145)
+
+`openStatusWindow` (`0x006a8550`) makes a `WarriorStatusWindow` (`0x007801d0`): an `aTitleWindow` 0x4c4 bytes long with the
+pilot at +0x4c0, kept at +0x1e48, set to back color 0, drawn and added to the screen window. A vehicle opens it 0x1e
+in from its own window (docs/vehicles.md). Its `init` (`0x006ab690`), `resize` (`0x006ab6d0`), `handleEvent`
+(`0x006ab6c0`, aObject's), `getWarrior` (`0x006a85d0`, a new slot at +0x134) and deleting destructor (`0x006a85e0`) are
+the vehicle window's without the close message. `draw` (`0x006ab7d0`) sets the title "callsign - name"; `display`
+(`0x006ab6f0`) wipes the port, sets it, and writes "Wounds:" at (0x7d, 0x14) and the wounds to one decimal at
+(0xbc, 0x14) in the system font.
 
 ## What part 2c ported
 

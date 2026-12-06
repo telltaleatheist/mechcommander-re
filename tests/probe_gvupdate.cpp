@@ -25,7 +25,9 @@
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "gui/aobject.h"
+#include "gui/aport.h"
 #include "gui/asystem.h"
+#include "gui/awindow.h"
 #include "gui/events.h"
 #include "mission/scenario.h"
 #include "sprite/gvactor.h"
@@ -333,17 +335,39 @@ PROBE void* probe_gu_made(int32_t which, float* out, int32_t* last) {
 }
 // The vehicle's smoke forgotten (the made one is not a Smoke: its next turn would treat it as one).
 PROBE void probe_gu_clear_smoke(GroundVehicle* v) { v->smoke = nullptr; }
-PROBE void probe_gu_hooks() {
-  guLog.clear();
-  groundVehicleHooks.newStatusWindow = [](GroundVehicle*, int32_t x, int32_t y, int32_t w, int32_t h) -> aObject* {
-    log({40, uint32_t(x), uint32_t(y), uint32_t(w), uint32_t(h)});
-    return &guWindows[0];
-  };
-  groundVehicleHooks.openPilotStatusWindow = [](MechWarrior*, int32_t x, int32_t y, int32_t w, int32_t h) {
-    log({41, uint32_t(x), uint32_t(y), uint32_t(w), uint32_t(h)});
-  };
-}
 // A stand-in window's address.
+// The title GroundVehicleStatusWindow's draw (variant 0) or display (1) sets, for the pilot's callsign, the vehicle's
+// interface name and side given (null: none), on a window over a 4 by 4 port of the back color; the color the port was
+// wiped to is out.
+PROBE void probe_gu_title(Mover* m, int32_t variant, const char* callsign, const char* name, int32_t side, int32_t color,
+                          char* title, int32_t* wiped) {
+  auto* v = static_cast<GroundVehicle*>(m);
+  UserHeap heap;
+  heap.init(0x40000, "title window");
+  UserHeap* const savedGui = guiHeap;
+  guiHeap = &heap;
+  auto* window = new GroundVehicleStatusWindow;
+  window->portValue = new aPort;
+  window->portValue->init(4, 4);
+  window->titleBar = new aTitleBar;
+  window->showing = 0;
+  window->vehicle = v;
+  window->backColorValue = color;
+  char* const savedCallsign = v->pilot->callsign;
+  char* const savedName = v->ifaceName;
+  const int32_t savedSide = v->alignment;
+  v->pilot->callsign = const_cast<char*>(callsign), v->ifaceName = const_cast<char*>(name), v->alignment = side;
+  std::memset(window->portValue->bits(), 0, 16);
+  if (variant == 0)
+    window->draw();
+  else
+    window->display();
+  std::strcpy(title, window->titleBar->title);
+  *wiped = static_cast<const uint8_t*>(window->portValue->bits())[0];
+  v->pilot->callsign = savedCallsign, v->ifaceName = savedName, v->alignment = savedSide;
+  guiHeap = savedGui;
+  heap.destroy();
+}
 PROBE void* probe_gu_window_address(int32_t k) { return &guWindows[k]; }
 // The windows the vehicle works with: the vehicle's own, its pilot's and the screen's, each there or not.
 PROBE void probe_gu_windows(Mover* m, int32_t own, int32_t pilot, int32_t screen) {
@@ -370,7 +394,6 @@ PROBE void probe_gu_mover_hooks() {
 PROBE void probe_gu_unhook() {
   moverHooks = MoverHooks{};
   events.screenWindow = nullptr;
-  groundVehicleHooks = GroundVehicleHooks{};
   artilleryHooks.scenarioSightRange = nullptr;
   events.scenario = nullptr;
   waypointMarkers = nullptr;
@@ -389,7 +412,7 @@ PROBE int32_t probe_gu_log(uint64_t* out, int32_t cap) {
 }
 
 // The functions by number: 0 update, 1 onScreen, 2 render, 3 getProbeEffect (the float's bits), 4 getVitalInfo (the
-// size; `out` the bytes when `bytes` is set), 5 openStatusWindow(x, y, w, h), 6 closeStatusWindow. The screen
+// size; `out` the bytes when `bytes` is set), 6 closeStatusWindow. The screen
 // position onScreen leaves is out[0..1] (bits), windowsVisible out[2].
 PROBE int64_t probe_gu_call(Mover* m, int32_t fn, const int32_t* a, uint8_t* bytes, uint32_t* out) {
   auto* v = static_cast<GroundVehicle*>(m);
@@ -400,7 +423,6 @@ PROBE int64_t probe_gu_call(Mover* m, int32_t fn, const int32_t* a, uint8_t* byt
     case 2: v->render(); break;
     case 3: r = bits(v->getProbeEffect()); break;
     case 4: r = v->getVitalInfo(bytes); break;
-    case 5: r = v->openStatusWindow(a[0], a[1], a[2], a[3]); break;
     case 6: r = v->closeStatusWindow(); break;
     default: r = -1;
   }

@@ -7,11 +7,13 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "Camera/camera.h"
 #include "Camera/camlist.h"
 #include "Engine/ceglist.h"
 #include "Lib/Heap.h"
+#include "Lib/Packet.h"
 #include "Lib/aError.h"
 #include "Lib/writefolder.h"
 #include "Object/cmponent.h"
@@ -24,8 +26,12 @@
 #include "Object/warrior.h"
 #include "Terrain/terrain.h"
 #include "check.h"
+#include "gui/afont.h"
 #include "gui/aobject.h"
+#include "gui/aport.h"
 #include "gui/asystem.h"
+#include "gui/atimer.h"
+#include "gui/awindow.h"
 #include "gui/events.h"
 #include "main.h"
 #include "mission/scenario.h"
@@ -55,7 +61,6 @@ struct World {
   aObject* savedScreen = events.screenWindow;
   uint8_t* savedMarkers = waypointMarkers;
   int32_t savedExtents = drawExtents, savedGrid = events.drawTerrainGrid;
-  GroundVehicleHooks savedHooks = groundVehicleHooks;
   AssertHooks savedAsserts = assertHooks;
   std::string dir;
 
@@ -89,7 +94,6 @@ struct World {
     GameMap = nullptr, land = nullptr, cameraList = nullptr, eye = nullptr, ElementList = nullptr, homeTeam = nullptr;
     events.scenario = nullptr, events.screenWindow = nullptr, waypointMarkers = nullptr;
     drawExtents = 0, events.drawTerrainGrid = 0;
-    groundVehicleHooks = GroundVehicleHooks{};
   }
   ~World() {
     objectCache = savedCache, systemHeap = savedSystem;
@@ -101,7 +105,6 @@ struct World {
     homeTeam = savedHome;
     events.scenario = savedScenario, events.screenWindow = savedScreen, waypointMarkers = savedMarkers;
     drawExtents = savedExtents, events.drawTerrainGrid = savedGrid;
-    groundVehicleHooks = savedHooks;
     assertHooks = savedAsserts;
     cache.destroy();
     sys.destroy();
@@ -216,46 +219,255 @@ TEST(gvupdate_status_chunk_off_the_map) {
   deleteVehicle(v);
 }
 
-// The status window with no class to make it from, with one but no screen window to add it to, and closed with none
-// open (the original calls through address 0 for each).
-TEST(gvupdate_status_window_without_its_pieces) {
+// A VFX font of every character 1 by 2 pixels of color 0x77 (character 0 ends a string).
+std::vector<uint8_t> dotFont() {
+  constexpr uint32_t count = 256, glyph = 4 + 2, tableEnd = 0x10 + count * 4;
+  std::vector<uint8_t> f(tableEnd + count * glyph, 0);
+  auto put = [&](uint32_t at, uint32_t v) { std::memcpy(f.data() + at, &v, 4); };
+  put(0, 0x2e31);
+  put(4, count);
+  put(8, 2);
+  for (uint32_t k = 0; k < count; ++k) {
+    const uint32_t at = tableEnd + k * glyph;
+    put(0x10 + k * 4, at);
+    put(at, 1);
+    f[at + 4] = f[at + 5] = 0x77;
+  }
+  return f;
+}
+
+// guiHeap, art.pak (the title bar's buttons' pictures), an application with a timer manager, a 64 by 48 screen port
+// and a screen window over it.
+struct WindowGui {
+  std::vector<uint8_t> pixels = std::vector<uint8_t>(64 * 48, 0);
+  aSystem* madeApp = nullptr;
+  UserHeap* savedHeap = guiHeap;
+  aObject* screen = nullptr;
+  PacketFile* savedArt = artFile;
+
+  WindowGui() {
+    guiHeap = new UserHeap;
+    guiHeap->init(0x100000, "GuiHeap");
+    artFile = new PacketFile;
+    EXPECT(artFile->open((std::string(MCG_GAME_DIR) + "/install/data/art/ART.PAK").c_str()) == 0);
+    if (application == nullptr) application = madeApp = new aSystem;
+    application->screenWidth = 64;
+    application->screenHeight = 48;
+    screenPort = new aPort;
+    screenPort->init(64, 48);
+    screenPort->bitmap()->buffer = pixels.data();
+    application->timerManager = new aTimerManager;
+    application->timerManager->Init();
+    screen = new aObject;
+    EXPECT(screen->init(0, 0, 64, 48, nullptr) == 0);
+    events.screenWindow = screen;
+  }
+  ~WindowGui() {
+    events.screenWindow = nullptr;
+    application->timerManager->destroy();
+    aTimerManager::operator delete(application->timerManager);
+    application->timerManager = nullptr;
+    application->numCallbacks = 0;
+    screenPort->bitmap()->buffer = nullptr;
+    screenPort->destroy();
+    delete screenPort;
+    screenPort = nullptr;
+    artFile->close();
+    delete artFile;
+    artFile = savedArt;
+    guiHeap->destroy();
+    delete guiHeap;
+    guiHeap = savedHeap;
+    if (madeApp != nullptr) {
+      delete madeApp;
+      application = nullptr;
+    }
+  }
+};
+
+// The windows a vehicle and its pilot open: made where and as big as asked (the pilot's 0x1e further in), named for
+// their owner, set to color 0, drawn and added to the screen window; closed, both let go. Heap full, or no screen
+// window: the original calls init on 0 or the screen window's addChild through 0, guarded.
+TEST(gvupdate_status_windows_open_and_close) {
   World world;
+  WindowGui gui;
   GroundVehicleType type;
   GroundVehicle* v = newVehicle(&type);
-  if (application == nullptr) application = new aSystem;  // (the window's destructor takes its timers off it)
-  struct Window : aObject {
-    int32_t destroyed = 0, drawn = 0, backColor = -1;
-    void destroy() override { ++destroyed; }
-    void draw() override { ++drawn; }
-    void setBackColor(int32_t color) override { backColor = color; }
-  } window;
-  static aObject* made;
-  static int32_t asked[4], pilotAsked[4];
-  static MechWarrior* pilotFor;
-  made = &window;
-  pilotFor = nullptr;
-  asked[0] = pilotAsked[0] = -1;
-  groundVehicleHooks.newStatusWindow = [](GroundVehicle*, int32_t x, int32_t y, int32_t w, int32_t h) {
-    asked[0] = x, asked[1] = y, asked[2] = w, asked[3] = h;
-    return made;
-  };
-  groundVehicleHooks.openPilotStatusWindow = [](MechWarrior* pilot, int32_t x, int32_t y, int32_t w, int32_t h) {
-    pilotFor = pilot;
-    pilotAsked[0] = x, pilotAsked[1] = y, pilotAsked[2] = w, pilotAsked[3] = h;
-  };
-  // no pilot: the pilot's window is not asked; no screen window: the window is not added
-  EXPECT(v->GroundVehicle::openStatusWindow(5, 6, 10, 11) == 0 && v->statusWindow == &window);
-  EXPECT(asked[0] == 5 && asked[1] == 6 && asked[2] == 10 && asked[3] == 11);
-  EXPECT(window.backColor == 0 && window.drawn == 1 && pilotAsked[0] == -1);
+  char interfaceName[] = "Bushwacker", callsign[] = "Ace", pilotName[] = "Jo";
+  v->ifaceName = interfaceName;
+  v->alignment = -1;
+  EXPECT(v->GroundVehicle::openStatusWindow(5, 6, 40, 30) == 0);
+  auto* window = dynamic_cast<GroundVehicleStatusWindow*>(v->statusWindow);
+  EXPECT(window != nullptr && window->getVehicle() == v && window->vehicle == v);
+  EXPECT(window->x() == 5 && window->y() == 19 && window->width() == 40 && window->height() == 30);
+  EXPECT(window->backColor() == 0 && window->parent == gui.screen && gui.screen->numChildren == 1);
+  EXPECT(std::strcmp(window->titleBar->title, "Clan Bushwacker ((null))") == 0);
+  EXPECT(v->GroundVehicle::closeStatusWindow() == 0 && v->statusWindow == nullptr && window->numChildren == 0);
+
   MechWarrior* pilot = newPilot(v);
-  EXPECT(v->GroundVehicle::openStatusWindow(5, 6, 10, 11) == 0);
-  EXPECT(pilotFor == pilot && pilotAsked[0] == 35 && pilotAsked[1] == 36 && pilotAsked[2] == 10 && pilotAsked[3] == 11);
-  EXPECT(v->GroundVehicle::closeStatusWindow() == 0 && v->statusWindow == nullptr && window.destroyed == 1);
-  EXPECT(v->GroundVehicle::closeStatusWindow() == 0 && v->statusWindow == nullptr && window.destroyed == 1);
-  groundVehicleHooks = GroundVehicleHooks{};  // none to make the window: none held, the pilot's not asked
-  EXPECT(v->GroundVehicle::openStatusWindow(1, 2, 3, 4) == 0 && v->statusWindow == nullptr);
+  pilot->callsign = callsign;
+  pilot->name = pilotName;
+  EXPECT(v->GroundVehicle::openStatusWindow(5, 6, 40, 30) == 0);
+  window = dynamic_cast<GroundVehicleStatusWindow*>(v->statusWindow);
+  auto* pilotWindow = dynamic_cast<WarriorStatusWindow*>(pilot->statusWindow);
+  EXPECT(window != nullptr && pilotWindow != nullptr && pilotWindow->getWarrior() == pilot && pilotWindow->warrior == pilot);
+  EXPECT(std::strcmp(window->titleBar->title, "Clan Bushwacker (Ace)") == 0);
+  EXPECT(std::strcmp(pilotWindow->titleBar->title, "Ace - Jo") == 0);
+  EXPECT(pilotWindow->x() == 35 && pilotWindow->y() == 49 && pilotWindow->width() == 40 && pilotWindow->height() == 30);
+  EXPECT(pilotWindow->backColor() == 0);
+  EXPECT(pilotWindow->parent == gui.screen);
+  EXPECT(gui.screen->numChildren == 2);
+  EXPECT(v->GroundVehicle::closeStatusWindow() == 0 && v->statusWindow == nullptr && pilot->statusWindow == nullptr);
+  EXPECT(window->numChildren == 0 && pilotWindow->numChildren == 0);
+  EXPECT(v->GroundVehicle::closeStatusWindow() == 0 && v->statusWindow == nullptr);
+
+  events.screenWindow = nullptr;
+  EXPECT(v->GroundVehicle::openStatusWindow(1, 2, 40, 30) == 0);
+  window = dynamic_cast<GroundVehicleStatusWindow*>(v->statusWindow);
+  pilotWindow = dynamic_cast<WarriorStatusWindow*>(pilot->statusWindow);
+  EXPECT(window != nullptr && pilotWindow != nullptr && window->parent == nullptr && pilotWindow->parent == nullptr);
+  EXPECT(v->GroundVehicle::closeStatusWindow() == 0);
+  events.screenWindow = gui.screen;
+
+  UserHeap full;
+  EXPECT(full.init(0x300, "full") == 0);
+  UserHeap* const roomy = guiHeap;
+  guiHeap = &full;
+  EXPECT(v->GroundVehicle::openStatusWindow(1, 2, 40, 30) == 0);
+  EXPECT(v->statusWindow == nullptr && pilot->statusWindow == nullptr);
+  guiHeap = roomy;
+  full.destroy();
   deletePilot(pilot);
   deleteVehicle(v);
+}
+
+// The vehicle's window by call: init keeps the vehicle, a close message (0xd) closes it through the vehicle and any
+// other does not, resize goes to the title window's, display wipes the port to the back color and sets the title, as
+// draw does, and with no vehicle neither sets one. The side is -1 Clan, 0 Neutral, 1 Inner Sphere (past those the
+// original reads the stack past its table, FIX (A): Neutral); no pilot or no name print "(null)", as the original's
+// sprintf.
+TEST(gvupdate_status_window_calls) {
+  World world;
+  WindowGui gui;
+  GroundVehicleType type;
+  struct Closing : GroundVehicle {
+    int32_t closed = 0;
+    int32_t closeStatusWindow() override { return ++closed, 0; }
+  };
+  auto* v = ::new Closing;
+  v->objectType = &type;
+  v->GroundVehicle::init();
+  char interfaceName[] = "Bushwacker", callsign[] = "Ace";
+  v->ifaceName = interfaceName;
+  auto* window = new GroundVehicleStatusWindow;
+  window->init(2, 3, 40, 30, v);
+  gui.screen->addChild(window);
+  EXPECT(window->getVehicle() == v);
+  window->resize(60, 50);
+  EXPECT(window->width() == 60 && window->height() == 50);
+
+  window->setBackColor(5);
+  window->display();
+  EXPECT(std::strcmp(window->titleBar->title, "Neutral Bushwacker ((null))") == 0);
+  const auto* corner = static_cast<const uint8_t*>(window->port()->bits());
+  EXPECT(corner[0] == 5 && corner[60 * 50 - 1] == 5);
+  MechWarrior* pilot = newPilot(v);
+  pilot->callsign = callsign;
+  const struct { int32_t side; const char* title; } sides[] = {
+      {-1, "Clan Bushwacker (Ace)"}, {0, "Neutral Bushwacker (Ace)"}, {1, "Inner Sphere Bushwacker (Ace)"},
+      {2, "Neutral Bushwacker (Ace)"}, {-2, "Neutral Bushwacker (Ace)"}};
+  for (const auto& row : sides) {
+    v->alignment = row.side;
+    window->setTitle("x");
+    window->draw();
+    EXPECT(std::strcmp(window->titleBar->title, row.title) == 0);
+    window->setTitle("x");
+    window->display();
+    EXPECT(std::strcmp(window->titleBar->title, row.title) == 0);
+  }
+  v->ifaceName = nullptr;
+  window->draw();
+  EXPECT(std::strcmp(window->titleBar->title, "Neutral (null) (Ace)") == 0);
+  window->vehicle = nullptr;
+  window->setTitle("x");
+  window->draw();
+  window->display();
+  EXPECT(std::strcmp(window->titleBar->title, "x") == 0);
+  window->vehicle = v;
+  aEvent e;
+  e.clear();
+  e.type = EVENT_LEFT_DOWN;
+  window->handleEvent(&e);
+  EXPECT(v->closed == 0 && window->numChildren > 0);
+  e.type = 0xd;
+  window->handleEvent(&e);
+  EXPECT(v->closed == 1 && window->numChildren == 0);
+  delete window;
+  deletePilot(pilot);
+  deleteVehicle(v);
+}
+
+// The pilot's window by call: init keeps the pilot, any message goes on to aObject's handler, resize is the title
+// window's, and draw and display set the title "callsign - name" ("(null)" for a missing one, as the original's
+// sprintf); display wipes the port to the back color, writes "Wounds:" at (0x7d, 0x14) and the wounds at (0xbc, 0x14),
+// in the system font, one decimal.
+TEST(gvupdate_warrior_window_calls) {
+  World world;
+  WindowGui gui;
+  std::vector<uint8_t> fontData = dotFont();
+  aFont dots;
+  dots.data = fontData.data();
+  for (int i = 0; i < 256; ++i) dots.colors[i] = uint8_t(i);
+  aFont* const savedFont = guiFonts.systemFont;
+  guiFonts.systemFont = &dots;
+  auto* pilot = ::new MechWarrior;
+  pilot->init();
+  char callsign[] = "Ace", pilotName[] = "Jo";
+  pilot->callsign = callsign;
+  pilot->name = pilotName;
+  pilot->wounds = 12.5f;
+  auto* window = new WarriorStatusWindow;
+  window->init(0, 0, 300, 40, pilot);
+  gui.screen->addChild(window);
+  EXPECT(window->getWarrior() == pilot);
+  window->resize(280, 60);
+  EXPECT(window->width() == 280 && window->height() == 60);
+  window->resize(300, 40);
+  window->setBackColor(5);
+  window->draw();
+  EXPECT(std::strcmp(window->titleBar->title, "Ace - Jo") == 0);
+  window->setTitle("x");
+  std::memset(window->port()->bits(), 0, 300 * 40);
+  window->display();
+  EXPECT(std::strcmp(window->titleBar->title, "Ace - Jo") == 0);
+  const auto* bits = static_cast<const uint8_t*>(window->port()->bits());
+  const auto count = [&](int32_t row, int32_t from, int32_t to) {
+    int32_t n = 0;
+    for (int32_t x = from; x < to; ++x) n += bits[row * 300 + x] == 0x77;
+    return n;
+  };
+  EXPECT(bits[0] == 5 && bits[300 * 40 - 1] == 5);
+  EXPECT(count(0x14, 0, 0x7d) == 0 && count(0x14, 0x7d, 0xbc) == 7 && count(0x14, 0xbc, 300) == 4);
+  EXPECT(count(0x13, 0, 300) == 0);
+  pilot->callsign = nullptr;
+  pilot->name = nullptr;
+  window->draw();
+  EXPECT(std::strcmp(window->titleBar->title, "(null) - (null)") == 0);
+  window->warrior = nullptr;
+  window->setTitle("x");
+  window->draw();
+  window->display();
+  EXPECT(std::strcmp(window->titleBar->title, "x") == 0);
+  aEvent e;
+  e.clear();
+  e.type = 0xd;
+  EXPECT(window->numChildren > 0);
+  window->handleEvent(&e);
+  EXPECT(window->numChildren == 0);
+  delete window;
+  guiFonts.systemFont = savedFont;
+  pilot->~MechWarrior();
+  ::operator delete(static_cast<void*>(pilot));
 }
 
 // A vehicle laying mines with no pilot, then with a pilot but no place (position record) or no map: the original

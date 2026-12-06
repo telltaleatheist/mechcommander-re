@@ -41,7 +41,10 @@
 #include "crt/assert.h"
 #include "crt/ftol.h"
 #include "crt/x87cmp.h"
+#include "Vfx/vfx.h"
+#include "gui/afont.h"
 #include "gui/aobject.h"
+#include "gui/aport.h"
 #include "gui/events.h"
 
 WarriorHooks warriorHooks;
@@ -3071,6 +3074,59 @@ int32_t MechWarrior::setAttackTarget(GameObject* target) {
   attackOrders.target = target;
   attackOrders.targetTime = events.scenarioTime;
   return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a8550 ?openStatusWindow@MechWarrior@@QAEJJJJJ@Z (MechWarrior::openStatusWindow)
+int32_t MechWarrior::openStatusWindow(int32_t x, int32_t y, int32_t w, int32_t h) {
+  auto* window = new WarriorStatusWindow;
+  statusWindow = window;
+  if (window != nullptr) {  // FIX (A): the interface heap full, where the original called init on 0
+    window->init(x, y, w, h, this);
+    window->setBackColor(0);
+    window->draw();
+    if (events.screenWindow != nullptr) events.screenWindow->addChild(window);  // FIX (A): no screen window
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab690 ?init@WarriorStatusWindow@@QAEXJJJJPAVMechWarrior@@@Z (WarriorStatusWindow::init)
+void WarriorStatusWindow::init(int32_t x, int32_t y, int32_t w, int32_t h, MechWarrior* forWarrior) {
+  aTitleWindow::init(x, y, w, h, nullptr);
+  warrior = forWarrior;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab6c0 ?handleEvent@WarriorStatusWindow@@UAEXPAVaEvent@@@Z (WarriorStatusWindow::handleEvent)
+void WarriorStatusWindow::handleEvent(aEvent* event) { aObject::handleEvent(event); }
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab6d0 ?resize@WarriorStatusWindow@@UAEXJJ@Z (WarriorStatusWindow::resize)
+void WarriorStatusWindow::resize(int32_t w, int32_t h) { aTitleWindow::resize(w, h); }
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab6f0 ?display@WarriorStatusWindow@@UAEXXZ (WarriorStatusWindow::display)
+void WarriorStatusWindow::display() {
+  VFX_pane_wipe(portValue->frame(), backColorValue);
+  if (warrior != nullptr) {
+    char text[0x100];
+    std::snprintf(text, sizeof text, "%s - %s", warrior->callsign != nullptr ? warrior->callsign : "(null)",
+                  warrior->name != nullptr ? warrior->name : "(null)");
+    setTitle(text);
+    aPort* port = portValue;
+    aFont::writeString(guiFonts.systemFont, port->frame(), 0x7d, 0x14, reinterpret_cast<uint8_t*>(const_cast<char*>("Wounds:")),
+                       -1);
+    std::snprintf(text, sizeof text, "%.1f", double(warrior->wounds));
+    aFont::writeString(guiFonts.systemFont, port->frame(), 0xbc, 0x14, reinterpret_cast<uint8_t*>(text), -1);
+  }
+  aObject::display();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab7d0 ?draw@WarriorStatusWindow@@UAEXXZ (WarriorStatusWindow::draw)
+void WarriorStatusWindow::draw() {
+  if (warrior != nullptr) {
+    char text[0x100];
+    std::snprintf(text, sizeof text, "%s - %s", warrior->callsign != nullptr ? warrior->callsign : "(null)",
+                  warrior->name != nullptr ? warrior->name : "(null)");
+    setTitle(text);
+  }
+  aTitleWindow::draw();
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006a8610 ?closeStatusWindow@MechWarrior@@QAEJXZ (MechWarrior::closeStatusWindow)

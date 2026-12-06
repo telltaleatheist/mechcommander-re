@@ -43,6 +43,7 @@
 #include "crt/ftol.h"
 #include "crt/x87cmp.h"
 #include "fixes/fixes.h"
+#include "gui/aport.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "main.h"
@@ -62,7 +63,6 @@ float OverlayThrottleMultiplier[225];
 float gvSweepTime = 0.0f;
 float gvHillSpeedFactor = 0.0f;  // 0x007de520
 float WarpFactor = 0.0f;         // 0x007a9e30
-GroundVehicleHooks groundVehicleHooks;
 int32_t MineSweepThrottle = 0;
 int32_t MineLayThrottle = 0;
 
@@ -2018,16 +2018,61 @@ void GroundVehicle::render() {
 
 // MCX.EXE 2.99.7.2601 @ 0x006723d0 ?openStatusWindow@GroundVehicle@@UAEJJJJJ@Z (GroundVehicle::openStatusWindow)
 int32_t GroundVehicle::openStatusWindow(int32_t x, int32_t y, int32_t w, int32_t h) {
-  statusWindow = groundVehicleHooks.newStatusWindow != nullptr ? groundVehicleHooks.newStatusWindow(this, x, y, w, h)
-                                                               : nullptr;
-  if (statusWindow != nullptr) {  // FIX (A): no window class: nothing to set up, as the original's would crash
-    statusWindow->setBackColor(0);
-    statusWindow->draw();
-    if (events.screenWindow != nullptr) events.screenWindow->addChild(statusWindow);  // FIX (A): no screen window
+  auto* window = new GroundVehicleStatusWindow;
+  statusWindow = window;
+  if (window != nullptr) {  // FIX (A): the interface heap full, where the original called init on 0
+    window->init(x, y, w, h, this);
+    window->setBackColor(0);
+    window->draw();
+    if (events.screenWindow != nullptr) events.screenWindow->addChild(window);  // FIX (A): no screen window
   }
-  if (pilot != nullptr && groundVehicleHooks.openPilotStatusWindow != nullptr)
-    groundVehicleHooks.openPilotStatusWindow(pilot, x + 0x1e, y + 0x1e, w, h);
+  if (pilot != nullptr) pilot->openStatusWindow(x + 0x1e, y + 0x1e, w, h);
   return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006726a0 ?init@GroundVehicleStatusWindow@@QAEXJJJJPAVGroundVehicle@@@Z (GroundVehicleStatusWindow::init)
+void GroundVehicleStatusWindow::init(int32_t x, int32_t y, int32_t w, int32_t h, GroundVehicle* forVehicle) {
+  aTitleWindow::init(x, y, w, h, nullptr);
+  if (titleBar != nullptr) titleBar->showCloseButton(1);
+  vehicle = forVehicle;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006726f0 ?handleEvent@GroundVehicleStatusWindow@@UAEXPAVaEvent@@@Z (GroundVehicleStatusWindow::handleEvent)
+void GroundVehicleStatusWindow::handleEvent(aEvent* event) {
+  if (event->type == 0xd) vehicle->closeStatusWindow();
+  aObject::handleEvent(event);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00672720 ?resize@GroundVehicleStatusWindow@@UAEXJJ@Z (GroundVehicleStatusWindow::resize)
+void GroundVehicleStatusWindow::resize(int32_t w, int32_t h) { aTitleWindow::resize(w, h); }
+
+namespace {
+void setVehicleTitle(GroundVehicleStatusWindow* window) {
+  static const char* const sides[3] = {"Clan", "Neutral", "Inner Sphere"};
+  GroundVehicle* vehicle = window->vehicle;
+  MechWarrior* pilot = vehicle->getPilot();
+  const int32_t side = vehicle->getAlignment();
+  // FIX (A): an alignment past -1..1 reads the stack past the original's table, a vehicle with no pilot reads address 4.
+  const char* sideName = side >= -1 && side <= 1 ? sides[side + 1] : sides[1];
+  const char* callsign = pilot != nullptr ? pilot->callsign : nullptr;
+  char text[0x100];
+  std::snprintf(text, sizeof text, "%s %s (%s)", sideName, vehicle->ifaceName != nullptr ? vehicle->ifaceName : "(null)",
+                callsign != nullptr ? callsign : "(null)");
+  window->setTitle(text);
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x00672740 ?display@GroundVehicleStatusWindow@@UAEXXZ (GroundVehicleStatusWindow::display)
+void GroundVehicleStatusWindow::display() {
+  VFX_pane_wipe(portValue->frame(), backColorValue);
+  if (vehicle != nullptr) setVehicleTitle(this);
+  aObject::display();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006727e0 ?draw@GroundVehicleStatusWindow@@UAEXXZ (GroundVehicleStatusWindow::draw)
+void GroundVehicleStatusWindow::draw() {
+  if (vehicle != nullptr) setVehicleTitle(this);
+  aTitleWindow::draw();
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006724b0 ?closeStatusWindow@GroundVehicle@@UAEJXZ (GroundVehicle::closeStatusWindow)

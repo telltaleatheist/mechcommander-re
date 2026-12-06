@@ -102,6 +102,12 @@ python3 -I tools/test_ledger.py run build/mcgdifftests --tests diff_cvmath_dot
   `tests/differential/` too. Neither CTest nor CI runs it (no game files there).
 - A new differential test: a probe function in `tests/probe.cpp`, a script, and its `TEST` line in
   `tests/test_differential.cpp`. And its break, as for every test.
+- **The status windows are compared in part** (MC1-145). `GroundVehicle::openStatusWindow` and
+  `MechWarrior::openStatusWindow` build an `aTitleWindow` that needs the interface running (art.pak's pictures, the
+  heaps, a screen), which `test_widgets.py` sets up for the widgets and `test_gvupdate.py` does not. So that script
+  compares what the windows' own code decides, the title `draw` and `display` set, with the interface's calls stood in;
+  the placement, the added window and the pilot's window are port-only, in `tests/test_gvupdate_bounds.cpp` on the real
+  art.pak.
 - **Long sweeps are split in two.** The default test is a sample that runs in a few minutes; the full sweep is a test
   of its own named `_all`, run once per change to the code it reaches:
   - `diff_fastfile` and `diff_fastfile_all`;

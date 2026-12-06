@@ -1,6 +1,6 @@
 """The ground vehicles, part 4 (docs/vehicles.md, MC1-121): GroundVehicle::update (several turns running), onScreen,
-render (the draw list compared), openStatusWindow, closeStatusWindow, getVitalInfo, and the two functions they reach,
-Mover::getProbeEffect and MechWarrior::getTacOrderQueue, against the original x86.
+render (the draw list compared), closeStatusWindow, getVitalInfo, the two functions they reach, Mover::getProbeEffect
+and MechWarrior::getTacOrderQueue, and the title GroundVehicleStatusWindow's draw and display set, against the original x86.
 
     .venv/bin/python tests/differential/test_gvupdate.py [worlds [steps]]
 
@@ -11,11 +11,16 @@ frame, the clock, the hill and warp factors, the mission's sensor shapes and way
 drawExtents, the home team) and the vehicle's own fields (the state it is in: disabled, destroyed, ejected, selected,
 laying mines, a status chunk to take). Both sides run it, update for 1 to 4 turns, and compare the answer, the mover
 (its chunks too), what the appearance was asked (logged), the screen position onScreen leaves, the map's cells, the Fatal
-reports, the windows' calls (logged) and everything else the world compares.
+reports, the windows' calls (logged) and everything else the world compares. A round of the title sets a callsign, an
+interface name and a side, runs the window's draw or display and compares the title set (and, for display, the color the
+port is wiped to).
 
 Stood in for on the original's side: the appearance's update, render, recalcBounds and setTypeId (logged), the window's
-new, init, setBackColor, draw, addChild and destroy (logged), camera 1, the draw list, the sound. The port's: the
-appearance and the windows (probe_gvupdate.cpp's, logging the same calls).
+setBackColor, draw, addChild and destroy (logged), camera 1, the draw list, the sound; for the title, sprintf (read off
+the stack), setTitle, aTitleWindow::draw, aObject::display, aPort::frame and VFX_pane_wipe (logged). The port's: the
+appearance and the windows (probe_gvupdate.cpp's, logging the same calls). Not compared: the window made by
+openStatusWindow (it needs the interface's art.pak and a screen: tests/test_gvupdate_bounds.cpp runs it with the real
+ones, docs/testing.md).
 """
 import ctypes
 import math
@@ -58,8 +63,9 @@ SIGNATURES = {
     'probe_gu_app_get': ([P, PI32], None), 'probe_gu_pu_set': ([PI32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32], None), 'probe_gu_use_pu': ([P, ctypes.c_int32, P], None),
     'probe_gu_pu_get': ([PI32], None), 'probe_gu_app_sync': ([P, ctypes.c_int32, ctypes.c_int32], None), 'probe_gu_pu_ptr': ([], P),
     'probe_gu_world': ([ctypes.POINTER(F), PI32, PI32], None), 'probe_gu_markers': ([ctypes.c_char_p, ctypes.c_int32], None), 'probe_gu_setup': ([ctypes.c_int32] * 3, None),
-    'probe_gu_hooks': ([], None), 'probe_gu_mover_hooks': ([], None), 'probe_gu_unhook': ([], None),
+    'probe_gu_mover_hooks': ([], None), 'probe_gu_unhook': ([], None),
     'probe_gu_windows': ([P, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32], None),
+    'probe_gu_title': ([P, ctypes.c_int32, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_char_p, PI32], None),
     'probe_gu_turn': ([ctypes.c_int32], None), 'probe_gu_window_address': ([ctypes.c_int32], P), 'probe_gu_windows_get': ([P, PI32], None),
     'probe_gu_log': ([ctypes.POINTER(U64), ctypes.c_int32], ctypes.c_int32),
     'probe_gu_call': ([P, ctypes.c_int32, PI32, ctypes.c_char_p, PU32], ctypes.c_int64),
@@ -67,13 +73,15 @@ SIGNATURES = {
     'probe_gu_queue_block': ([ctypes.c_char_p], P), 'probe_gu_smoke': ([], P), 'probe_gu_smoke_get': ([ctypes.POINTER(F)], P),
 }
 # The original's functions.
-UPDATE, ONSCREEN, RENDER, OPEN, CLOSE, VITAL = 0x0066df10, 0x0066d670, 0x0066ea70, 0x006723d0, 0x006724b0, 0x006724e0
+UPDATE, ONSCREEN, RENDER, CLOSE, VITAL = 0x0066df10, 0x0066d670, 0x0066ea70, 0x006724b0, 0x006724e0
 PROBE_EFFECT, TAC_QUEUE = 0x00687ff0, 0x006a2940
 SOUND_SYSTEM = 0x00809454
 CREATE_OBJECT, CREATE_PILOT, VT_BIG, OBJECT_LIST = 0x0068dea0, 0x0066dc40, 0x0077c520, 0x007e3718
-GU_SLOTS = {0x18: UPDATE, 0x1c: RENDER, 0x4c: ONSCREEN, 0xf0: OPEN, 0xf4: CLOSE, 0x1cc: VITAL}
-# What the vehicle calls that the original's side stands in for (the unported windows), and the globals.
-WINDOW_NEW, WINDOW_CTOR, WINDOW_INIT, PILOT_OPEN = 0x0060e4e0, 0x00618d60, 0x006726a0, 0x006a8550
+GU_SLOTS = {0x18: UPDATE, 0x1c: RENDER, 0x4c: ONSCREEN, 0xf4: CLOSE, 0x1cc: VITAL}
+# The title's functions and what they call, and the globals.
+GVSW_DISPLAY, GVSW_DRAW = 0x00672740, 0x006727e0
+SPRINTF, SET_TITLE, TITLE_DRAW, OBJECT_DISPLAY, PORT_FRAME, PANE_WIPE = 0x0075f973, 0x00619360, 0x00619180, 0x0060f790, 0x0060cbe0, 0x0076f7cc
+FRAME_MARK = 0x0badf00d
 SCREEN_WINDOW, WAYPOINT_MARKERS, USE_OLD_PROJECT = 0x007ab154, 0x00809440, 0x0080941c
 SCENARIO_TIME, HILL, WARP, MINE_WAIT, DRAW_EXTENTS = 0x007f09c4, 0x007de520, 0x007a9e30, 0x008093e0, 0x007dd020
 SCENARIO, USE_SOUND = 0x00809404, 0x007a5460
@@ -81,7 +89,7 @@ ELLIPSE_ELEMENT, LINE_ELEMENT = 0x007806cc, 0x007806c8
 PILOT_WINDOW = 0x1e48
 # update's and render's basic blocks (a jump's target and the instruction after a conditional one) are counted as
 # they run: the reached ones listed at the end, the others with the reason.
-NAMES = ('update', 'onScreen', 'render', 'getProbeEffect', 'getVitalInfo', 'openStatusWindow', 'closeStatusWindow',
+NAMES = ('update', 'onScreen', 'render', 'getProbeEffect', 'getVitalInfo', 'windowTitle', 'closeStatusWindow',
          'getTacOrderQueue')
 
 
@@ -224,16 +232,26 @@ class GVUpdate(GVNet):
             o.u32(w, self.win_vt)
         for k, w in enumerate(self.windows):
             self.pair(w, p.probe_gu_window_address(k))
-        o.stub_function(WINDOW_NEW, lambda o: self.windows[0] if o.arg(0) == 0x4c4 else o.alloc(max(o.arg(0), 1)), 0)  # (the map's loading makes aObjects through it too: terrain.py's)
-        o.stub_function(WINDOW_CTOR, lambda o: o.ecx, 0)
+        self.title_mode, self.titles, self.wipes, self.frames, self.shown = False, [], [], [], []
 
-        def window_init(o):  # init(x, y, w, h, vehicle), this = the window
-            self.ulog.append((40,) + tuple(o.arg(k) & 0xffffffff for k in range(4)))
-            o.u32(o.ecx, self.win_vt)
+        def title_sprintf(o):
+            fmt, args = self.title_text(o.arg(1)), 2
+            text = ''
+            for part in fmt.split('%s'):
+                text += part
+                if args < 2 + fmt.count('%s'):
+                    ptr = o.arg(args)
+                    text += self.title_text(ptr) if ptr else '(null)'
+                    args += 1
+            o.write(o.arg(0), text.encode('latin-1') + b'\0')
             return 0
-        o.stub_function(WINDOW_INIT, window_init, 20)
-        o.stub_function(PILOT_OPEN, lambda o: self.ulog.append((41,) + tuple(o.arg(k) & 0xffffffff for k in range(4))) or 0,
-                        16)
+        when = lambda o: self.title_mode  # noqa: E731
+        o.stub_function(SPRINTF, title_sprintf, 0, when)
+        o.stub_function(SET_TITLE, lambda o: self.titles.append(self.title_text(o.arg(0))) or 0, 4, when)
+        o.stub_function(TITLE_DRAW, lambda o: 0, 0, when)
+        o.stub_function(OBJECT_DISPLAY, lambda o: self.shown.append(o.ecx) or 0, 0, when)
+        o.stub_function(PORT_FRAME, lambda o: self.frames.append(o.ecx) or FRAME_MARK, 0, when)
+        o.stub_function(PANE_WIPE, lambda o: self.wipes.append((o.arg(0), o.arg(1))) or 0, 0, when)
         # Camera 1, the screen and the draw list (test_effects.py's).
         self.screen_setup()
 
@@ -243,7 +261,6 @@ class GVUpdate(GVNet):
             o.uc.hook_add(UC_HOOK_CODE, hit, name, begin=address, end=address)
         p.probe_gu_setup(fx.POOL_SIZE, fx.MAX_ELEMENTS, fx.MAX_GROUPS)
         p.probe_heap_next_address(self.next_reserve)  # (the port's list and pool took heap addresses the original's did not)
-        p.probe_gu_hooks()
         p.probe_gu_objects()
         p.probe_gu_mover_hooks()
         self.vital_buf = o.alloc(0x1000)
@@ -607,6 +624,54 @@ class GVUpdate(GVNet):
         return m, pilot
 
     # Calls on both sides.
+    def title_text(self, addr):
+        out = bytearray()
+        while True:
+            byte = self.o.read(addr + len(out), 1)[0]
+            if byte == 0:
+                return out.decode('latin-1')
+            out.append(byte)
+
+    def window_title(self, rng, m, pilot, what):
+        """GroundVehicleStatusWindow's draw or display on a vehicle with a callsign, an interface name and a side."""
+        o, p = self.o, self.probe
+        variant = rng.choice((0, 1))
+        callsign = rng.choice((None, b'', b'Ace', b'Hawk Eye', b'x' * 30))
+        name = rng.choice((None, b'Bushwacker', b'Mad Cat', b''))
+        side = rng.choice((-1, 0, 1))
+        color = rng.randrange(256)
+
+        def text(value):
+            if value is None:
+                return 0
+            at = o.alloc(len(value) + 1)
+            o.write(at, value + b'\0')
+            return at
+        saved = (o.r32(pilot + 4), o.r32(m + 0xc4), o.r32(m + 0x34))
+        o.u32(pilot + 4, text(callsign)), o.u32(m + 0xc4, text(name)), o.u32(m + 0x34, side & 0xffffffff)
+        window, port = o.alloc(0x4c8), o.alloc(0x20)
+        o.write(window, bytes(0x4c8))
+        o.u32(window + 0x494, color), o.u32(window + 0x498, port), o.u32(window + 0x4c0, m)
+        self.titles, self.wipes, self.frames, self.shown = [], [], [], []
+        self.title_mode = True
+        try:
+            o.call(GVSW_DISPLAY if variant else GVSW_DRAW, ecx=window)
+        finally:
+            self.title_mode = False
+        o.u32(pilot + 4, saved[0]), o.u32(m + 0xc4, saved[1]), o.u32(m + 0x34, saved[2])
+        out, wiped = ctypes.create_string_buffer(0x100), ctypes.c_int32()
+        p.probe_gu_title(self.ports[m], variant, callsign, name, side, color, out, ctypes.byref(wiped))
+        tag = f'{what}: {"display" if variant else "draw"}'
+        self.check(f'{tag}: the title set', self.titles, [out.value.decode('latin-1')])
+        if variant:
+            self.check(f'{tag}: the pane wiped and its color', self.wipes, [(FRAME_MARK, color)])
+            self.check(f'{tag}: the port asked for its frame', self.frames, [port])
+            self.check(f'{tag}: aObject::display', self.shown, [window])
+            self.check(f'{tag}: the port wiped to', color, wiped.value)
+        else:
+            self.check(f'{tag}: nothing wiped or shown', (self.wipes, self.frames, self.shown), ([], [], []))
+        self.compare_everything(tag)
+
     def call_both_gu(self, m, fn, args, what):
         o, p = self.o, self.probe
         c = self.ports[m]
@@ -629,8 +694,6 @@ class GVUpdate(GVNet):
             elif fn == 4:
                 o.write(self.vital_buf, bytes(0x1000))
                 oret = self.call(VITAL, ecx=m, args=(self.vital_buf,))
-            elif fn == 5:
-                oret = self.call(OPEN, ecx=m, args=tuple(args))
             else:
                 oret = self.call(CLOSE, ecx=m)
             pret = p.probe_gu_call(c, fn, a, buf, out)
@@ -667,20 +730,17 @@ class GVUpdate(GVNet):
                 self.check(f'{what}: the entries', orig, got)
                 self.compare_everything(what)
                 return
+            if fn == 5:  # the window's title
+                self.window_title(rng, m, pilot, what)
+                return
             if fn == 4 and not o.r32(m + 0xc4):  # (test_mover.py's: a vehicle with no name block, the original reads through it)
                 return
             if fn == 0 and not o.r32(m + 0x10c):  # (test_gvnet.py's: no armor block, a mine the warp lands on has the original read through 0)
                 return
             turns = rng.choice((1, 1, 2, 3, 4)) if fn == 0 else 1
-            args = (rng.randrange(0, 640), rng.randrange(0, 480), rng.randrange(1, 400), rng.randrange(1, 300)) \
-                if fn == 5 else (0, 0, 0, 0)
-            if fn in (5, 6):  # the windows there or not, the screen's too
-                own, pw, scr = rng.choice((0, 1, 1)), rng.choice((0, 1, 1)), rng.choice((0, 1, 1))
-                if fn == 5:
-                    scr = 1  # (the original adds to the screen window through the global: it crashes with none)
-                if fn == 6:
-                    own = 1  # (the original destroys through the window it holds: it crashes with none)
-                    pw = 1 if o.r32(m + 0x124) else 0
+            args = (0, 0, 0, 0)
+            if fn == 6:  # the windows there or not, the screen's too
+                own, pw, scr = 1, 1 if o.r32(m + 0x124) else 0, rng.choice((0, 1, 1))  # (the original destroys through the window it holds: it crashes with none)
                 o.u32(m + 0x8bc, self.windows[0] if own else 0)
                 o.u32(pilot + PILOT_WINDOW, self.windows[1] if pw else 0)
                 o.u32(SCREEN_WINDOW, self.windows[2] if scr else 0)
@@ -704,7 +764,7 @@ class GVUpdate(GVNet):
                     oret, pret, out, buf = self.call_both_gu(m, fn, args, tag)
                 if fn == 0:
                     self.compare_made(tag)
-                if fn in (0, 1, 3, 5, 6):
+                if fn in (0, 1, 3, 6):
                     self.check(f'{tag}: the answer', s32(oret), s32(pret))
                 if fn == 4:
                     self.check(f'{tag}: the size', oret, pret)
@@ -717,7 +777,7 @@ class GVUpdate(GVNet):
                     self.compare_appearance(m, tag)
                 if fn == 2:
                     self.compare_list(tag)
-                if fn in (5, 6):
+                if fn == 6:
                     got = (ctypes.c_int32 * 2)()
                     p.probe_gu_windows_get(self.ports[m], got)
                     ow = [self.win_id(o.r32(m + 0x8bc)) + 1 if o.r32(m + 0x8bc) else 0,

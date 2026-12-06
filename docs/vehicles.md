@@ -177,11 +177,16 @@ A vehicle the host moves is told its place by chunks, not by `updateMovement`:
 - `openStatusWindow` (`0x006723d0`, slot 0xf0), `closeStatusWindow` (`0x006724b0`, slot 0xf4) and `getVitalInfo`
   (`0x006724e0`, slot 0x1cc: `Mover`'s record and one byte, whether it can move).
 - Also ported for them: `MechWarrior::getTacOrderQueue` (`0x006a2940`) and `Mover::getProbeEffect` (`0x00687ff0`).
-- The window's two calls are hooks, as the other GUI calls are (`groundVehicleHooks`): `newStatusWindow` stands for
-  `new GroundVehicleStatusWindow` and its init (`0x006726a0`), `openPilotStatusWindow` for
-  `MechWarrior::openStatusWindow` (`0x006a8550`). Not ported: the window's handleEvent (`0x006726f0`), resize
-  (`0x00672720`), display (`0x00672740`), draw (`0x006727e0`), getVehicle (`0x00672470`) and deleting destructor
-  (`0x00672480`).
+- The vehicle's window is a `GroundVehicleStatusWindow` (`0x0077e5f0`): an `aTitleWindow` 0x4c4 bytes long with the
+  vehicle at +0x4c0. `openStatusWindow` makes it, sets its back color to 0, draws it, adds it to the screen window and
+  opens the pilot's window (`WarriorStatusWindow`, docs/pilots.md) 0x1e further in. Its `init` (`0x006726a0`) shows the
+  title bar's close button; a close message (0xd) in `handleEvent` (`0x006726f0`) closes the window through the vehicle's
+  `closeStatusWindow`. `draw` (`0x006727e0`) and `display` (`0x00672740`) set the title, "side interface-name
+  (callsign)": the side is -1 Clan, 0 Neutral, 1 Inner Sphere. `getAlignment` takes no arguments; the two words
+  pushed for it (the callsign and the interface name) stay on the stack, and they are sprintf's second and third
+  strings. `display` first wipes the port to the back color. `resize`
+  (`0x00672720`) is the title window's, `getVehicle` (`0x00672470`, a new slot at +0x134) and the deleting destructor
+  (`0x00672480`) as written.
 - `moverHooks` (`GroundVehicleDynamics::update`'s `control` call) is set only by the tests (MC1-146).
 - The original's `render` keeps the queued orders in a stack buffer of 16 entries and unpacks the player's order into
   the 17th, which lies on the same stack as the order object; with 17 orders waiting, the unpack overwrites that entry.
@@ -211,7 +216,9 @@ sanitizer:
 - **Turn and drawing** (`tests/test_gvupdate_bounds.cpp`): no camera list, terrain, pilot, team, home team, appearance,
   control, dynamics, position record, map, element list, camera or sensor shapes leaves out what reads it; a contact
   with no team is skipped; a mine laid on a tile past the map, or with no map, marks none; a status chunk's cell off the map is the Fatal "newMoveChunk
-  stepPos not on map" and the turn goes on; no hook or no screen window opens no window; none open closes none; no
+  stepPos not on map" and the turn goes on; no screen window leaves the window unadded; the interface heap full
+  makes no window; none open closes none; an alignment past -1 to 1 is Neutral in the title and no pilot or no name
+  prints "(null)"; no
   queue block queues nothing; a part past the master list, or none, has no probe range.
 
 ## Tests
@@ -226,7 +233,7 @@ sanitizer:
   field); the slack past what was asked in the crew's name and the armor block; the marines' map records and the
   string cache's blocks.
 - Never asked of the original, which crashes (the bounds tests' for the first three): a type with no dynamics, a status
-  window on a vehicle (the original calls a function we haven't ported), a pilot-less vehicle's effectiveness. A
+  window on a vehicle (the interface it opens on is not set up there), a pilot-less vehicle's effectiveness. A
   pilot-less vehicle's `createVehiclePilot` is asked of the port alone, at the end.
 - The refit calls (MC1-108): `tests/differential/test_refit.py` and `test_refit_direct.py`.
 - `tests/differential/test_gvmove.py` (`diff_gvmove`, about 30 s) is `test_refit.py`'s world with each vehicle given a
@@ -248,7 +255,10 @@ sanitizer:
 - `tests/test_gvnet_bounds.cpp` (5 tests): the guards above, and the bug-fix switch's step past an object with no type.
 
 - `tests/differential/test_gvupdate.py` (`diff_gvupdate`, about 2 minutes for 200 worlds of 30 rounds) calls `update`,
-  `onScreen`, `render`, `getVitalInfo` and `getTacOrderQueue` by number on both sides, with the vehicle's fields, team,
+  `onScreen`, `render`, `closeStatusWindow`, `getVitalInfo` and `getTacOrderQueue` by number on both sides, and the
+  window's `draw` and `display` (the title they set, with the pilot's callsign, the interface name and the side drawn
+  at random; the original's sprintf, setTitle, aTitleWindow::draw, aObject::display, aPort::frame and VFX_pane_wipe
+  stand in, logged), with the vehicle's fields, team,
   contacts, pilot's queue, smoke and mines drawn at random, and compares the movers, the pilot's, the logs of the
   stand-ins (appearance, control, smoke, windows) and the draw list. It counts each basic block of the functions in the
   original and fails when one not listed in `NOT_REACHED` (with its reason) is not run.
@@ -261,7 +271,10 @@ sanitizer:
 - Not reached, each with its reason in the test: a slope of exactly 90 degrees, the draw list's pool full (the
   original's `Element::operator new` stops the game first), and a status chunk's cell off the map (the bounds test).
   The chunk cells are kept off the last row and column.
-- `tests/test_gvupdate_bounds.cpp` (8 tests): the guards above.
+- `tests/test_gvupdate_bounds.cpp` (10 tests): the guards above, and three that open and run the windows with the
+  real interface (`art.pak`, a screen window and port): `gvupdate_status_windows_open_and_close`,
+  `gvupdate_status_window_calls`, `gvupdate_warrior_window_calls`. `openStatusWindow` is not in the differential: the
+  original's window needs the interface running (`docs/testing.md`).
 
 ## Refit and capture
 
