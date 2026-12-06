@@ -461,7 +461,7 @@ unset; the tests set them to record.
 | `classField` | the fields of the object classes not ported yet that MC1-66's built-ins read and write, by their offset in the original's object: a mech's and a vehicle's armor (+0x10c, its count +0x110) and body (+0xf8, +0xfc), speeds (+0x144, +0x148) and sensor (+0x128), a vehicle's capture flag (+0x8c4), a building's appearance (+0x88), sensor, flags, prisoners and name, a gate's locks (+0xd8, +0xdc), a train's car (+0xd0), a terrain piece's kind (+0x4c), a repair bay's (+0x12c to +0x134); MC1-67's: a mover's inventory (+0x114, 0x1c bytes an item, its master component first) and current weapon (+0x141), a vehicle's elementals (+0x8e8) | each class's story (not cut yet) |
 | `pilotField` | where `MechWarrior`'s field at the original's offset is: its id (+0x18), wounds (+0x2c); MC1-67's: its vehicle (+0x64), last orders' time (+0x124), attack radius (+0x2bc), memory cells (+0x2c0 on), move goal (+0xda4, +0xdc8), radio (+0x1e4c). The pilot is real since MC1-106, but the port's layout is not the original's (its pointers are wider), so the memory cells' offsets need this map; the test's is `probe_mw_field` (`tests/probe_warrior.cpp`, from its layout runs) | the game's own map of the pilot, when a mission loader makes pilots (MC1-137) |
 | `attackerInfo`, `attackers` | `MechWarrior::getAttackerInfo` (0x006a30c0) and `getAttackers` (0x006a3100) | the pilots (not ported yet) |
-| `orderWait`, `orderMoveToPoint`, `orderMoveToObject`, `orderPowerUp`, `orderPowerDown`, `orderAttackObject`, `orderWithdraw`, `orderRefit`, `orderLoadIntoCarrier`, `orderDeployElementals` | `MechWarrior`'s orders, 0x006a8630 to 0x006aa9a0, with the original's arguments | the pilots (not cut yet) |
+| `orderRefit`, `orderLoadIntoCarrier`, `orderDeployElementals` | `MechWarrior`'s orders, 0x006aa4a0, 0x006aa800 and 0x006aa9a0, with the original's arguments | the three orders not ported yet |
 | `pointPilot`, `groupMoveToPoint`, `groupMoveToObject`, `groupPowerDown`, `groupPowerUp`, `groupAttackObject`, `groupWithdraw` | `MoverGroup::getPointPilot` (0x00667960) and its orders (0x006686f0 to 0x00668a70) | the commanders and their groups (not cut yet) |
 | `visualRange`, `challenger`, `setChallenger`, `weaponsReady`, `weaponsLocked`, `weaponsInRange`, `weaponShots`, `calcOptimalRange`, `fireRange`, `sortWeapons` | `Mover::getVisualRange` (0x00688040), `getChallenger` (0x00688060), `setChallenger` (0x00688050); the movers' vtable +0x298, +0x29c, +0x2a0, +0x2a4, +0x2b8, +0x2c0, +0x2fc | the movers (not cut yet) |
 | `needsRefit`, `orderCapture`, `orderGetFixed` | `Mover::needsRefit` (slot 0x2f8), `MechWarrior::orderCapture` (0x006aab20), `orderGetFixed` (0x006aa630) | the movers, the pilots (not cut yet) |
@@ -494,7 +494,7 @@ own hooks (`teamHooks`, `contactHooks`): the mover for a part id, the challenger
 sensor's and ECM's slots in a mover's inventory. `test_abl_game` sets them from its stand-in movers and pilots; nothing
 in the game sets them yet.
 
-### The pilots' state (MC1-106)
+### The pilots' state and orders (MC1-106, MC1-138)
 
 Seven of the hooks were the pilot's own functions; they are the real `MechWarrior` and `TacticalOrder` now, each called
 as the original's built-in calls it:
@@ -508,13 +508,22 @@ as the original's built-in calls it:
 | `getalarmtriggers` (0x00630df0) | `MechWarrior::getAlarmTriggers` (0x006a7410) on the pilot's alarm `CurAlarm` |
 | `playspeech` (0x00632e00) | `MechWarrior::radioMessage` (0x006a2280) with send 1 |
 | `gettacorder` (0x00630ff0), `getlasttacorder` (0x006310d0) | `TacticalOrder::getParamData` (0x006c5830) on the pilot's order at +0x94c, or +0x814 |
+| `orderwait` (0x006311f0) | `MechWarrior::orderWait` (0x006a8630): unit order 0, origin 1, the seconds rounded, the flag |
+| `ordermoveto` (0x006312d0) | `orderMoveToPoint` (0x006a8830): 0, now 1, origin 1, the goal, selection index -1, the flag |
+| `ordermovetoobject` (0x006313a0), `ordermovetocontact` (0x00631480) | `orderMoveToObject` (0x006a8ab0): the same arguments |
+| `orderpowerdown` (0x00631510), `orderpowerup` (0x00631570) | `orderPowerDown` (0x006a97f0), `orderPowerUp` (0x006a9610): 0 and `TacOrderOrigin` |
+| `orderattackobject` (0x006315d0), `orderattackcontact` (0x00631700) | `orderAttackObject` (0x006a9a10): 0, origin 1, the target, the three numbers, -1, the flag (0x10 when set) |
+| `orderwithdraw` (0x00632fd0) | `orderWithdraw` (0x006aa100): 0, origin 1, the point 0, 0, 0 |
 
+With no pilot selected an order answers 0 (the contact orders and `orderwithdraw` keep their own answers; FIX (A): the
+original calls through 0).
 Two of them write numbers into the script's arrays (`getalarmtriggers`' causes, the order's time and up to 14 numbers)
 through `ablAlarmTriggers` and `ablTacOrderParams`, each number only where it is ABL's memory (FIX (A): the original
 writes past a short array); a pilot or an alarm that isn't there answers 0 (FIX (A)). What the pilot's functions reach
 in the world (its target's `isDestroyed`, `isDisabled`, `getAlignment`, `incrementAttackers`, `decrementAttackers`, its
-vehicle's `localMoverId`) is the stand-in objects' own. `getAttackerInfo` and `getAttackers` (not ported) and the
-orders are still hooks (MC1-138 makes the orders real).
+vehicle's `localMoverId`) is the stand-in objects' own. Still hooks: `getAttackerInfo` and `getAttackers` (not ported),
+`orderCapture` and `orderGetFixed` and the three orders of the table above (not ported), and the group's orders and its
+point pilot (`MoverGroup` is not ported).
 
 The mission's pilots (`Scenario`'s +0x218, their count +0x214) come from `scenarioHooks.warriors`
 (`mission/scenario.h`), which the buildings' marines share (MC1-91).
@@ -672,6 +681,25 @@ start), each kind of order through `gettacorder` and `getlasttacorder`, and the 
 compared: `radioMessage`'s send flag (a network game's server: the hook that sends is unset), the move goal's height
 under -10 (the land's elevation: `test_move`), and what the original reads through a missing pilot
 (`weapons_no_warrior` and `alarm_none` moved to `abl_pilots_nothing_selected`, and an alarm off the pilot's ends, with the order's numbers, to `abl_pilots_alarms_and_orders_off_the_ends`, both in `tests/test_abl_pilots.cpp`, under the address sanitizer too).
+
+MC1-138 made the pilots' orders real. A mover-class stand-in is a `Mover` on the port's side (`GMover`, in
+`tests/probe_ablgame.cpp`) and a 0x900-byte block on the original's; what an order asks of the unit goes through the
+stand-in vtable and is logged and compared in order, the answers varying per unit: `getFireRange` (+0x2c0),
+`distanceFrom` (+0xd8), `relViewFacingTo` (+0xec), `shutDown` (+0x310), `startUp` (+0x314), `canPowerUp` (+0x334),
+`getFireArc` (+0x348), each slot read from the decompilation of the orders and of `TacticalOrder::status`
+(0x006c6b80). The members they read and write are compared after each run: status (+0x30), `checkMapEdge` (+0x79c),
+`numWeapons` (+0x119), `localMoverId` (+0x1d8). The path manager is real on both sides (`MovePathManager`, block in
+systemHeap before the pilots'), its first sixteen requests compared. The bytes of a pilot's orders that
+`TacticalOrder::init` (0x006c5510) never writes (+0x30 to +0xd7, +0xd9 to +0xe7, +0x12a, +0x12b, +0x130 to +0x137) are
+the original's stack residue and are left out of the comparison. New scripts: each unit's status and `canPowerUp`
+through `orderpowerup` and `orderpowerdown` (the player's origin and an alarm's), moves with the unit's distance
+near, at the goal's margin, past it and NaN, attacks on live, destroyed and disabled targets by units with and
+without weapons (and ramming), the contact orders with their flag set and not, waits that clear the target and
+waits that keep it, and `orderwithdraw` where no unit is near. Not driven: the facing check of a move to an object
+(`fielde8` is set only by flag 4, which the built-ins never give), a delayed move or a queued move after it (the
+margin of 8; a queued order record), `orderMoveToObject`'s no-object answer (the built-in answers 1 before it),
+and `calcWithdrawGoal`'s walk over the map (this world has none; `test_mover_paths`). No pilot, and a pilot with no
+unit, are `abl_pilots_orders_with_no_pilot` and `abl_pilots_orders_with_no_vehicle` (the original faults on both).
 
 ## Tests
 

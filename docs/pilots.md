@@ -133,8 +133,9 @@ The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
 
 The mission scripts' state built-ins (`ablxgame.cpp`) call `getLastTarget`, `setCurrentTarget`, `setMoveGoal`,
 `getMovePath`, `getAlarmTriggers`, `radioMessage` and `TacticalOrder::getParamData` directly since MC1-106 (`docs/abl.md`,
-"The pilots' state"). Their order built-ins still reach the orders through `ablgame.h`'s hooks until the ABL test has real
-units to give them (MC1-138).
+"The pilots' state and orders"), as do the seven orders (`orderWait`, `orderMoveToPoint`, `orderMoveToObject`,
+`orderPowerUp`, `orderPowerDown`, `orderAttackObject`, `orderWithdraw`) since MC1-138; the refit, repair, carrier and
+elemental orders and a unit's group orders are still hooks.
 
 Mover's and the contact code's calls into the pilot (`clearCurTacOrder`, `handleAlarm`, `getLastTarget`, the sensor
 skill, `radioMessage`) now go straight to the port.

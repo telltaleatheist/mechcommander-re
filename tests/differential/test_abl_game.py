@@ -40,6 +40,7 @@ from winfiles import cstr  # noqa: E402
 
 I32, I64, P = ctypes.c_int32, ctypes.c_int64, ctypes.c_void_p
 SIGNATURES = {
+    'probe_mv_manager': ([ctypes.c_int32, ctypes.c_void_p, ctypes.c_int32, ctypes.c_uint32, ctypes.c_float, ctypes.c_int32], ctypes.c_int32),
     'probe_ag_real': ([], None), 'probe_ag_is_real': ([I32], I32),
     'probe_ag_world': ([ctypes.POINTER(I32), I32, ctypes.POINTER(I32), ctypes.POINTER(I32)], None),
     'probe_ag_pilots': ([], None), 'probe_ag_pilot_free': ([I32], ctypes.c_uint32),
@@ -56,6 +57,8 @@ SIGNATURES = {
     'probe_ag_pilot_field': ([I32, I32, I32], None),
     'probe_ag_scenario': ([I32, ctypes.POINTER(I32), I32, I32], None),
     'probe_ag_field': ([P, I32, I32, ctypes.POINTER(I32), I32, P], None),
+    'probe_ag_requests': ([ctypes.POINTER(I32)], None),
+    'probe_ag_members': ([P, ctypes.POINTER(I32)], None),
     'probe_ag_watch': ([P, I32, I32, I32, ctypes.POINTER(I32)], I32),
     'probe_ag_strings': ([ctypes.c_char_p], I32), 'probe_ag_redirect': ([I32, ctypes.c_uint32, I32], I32),
     'probe_ag_pilot_word': ([I32, I32], I32), 'probe_abl_run_server': ([I32], None),
@@ -123,6 +126,7 @@ VISUAL_RANGE, SET_CHALLENGER, CHALLENGER = 0x00688040, 0x00688050, 0x00688060
 VT_TEAM, CONTACT_MANAGER, CONTACT_SORT_LIST, TEAM_SIZE = 0x007841fc, 0x007dd0b0, 0x007e4954, 0x818
 PILOT_SIZE = 0x1e60  # a MechWarrior's 0x1e5c bytes, rounded up
 # MechWarrior::init and destroy (MC1-106: the pilots are real, made on both sides as warrior.py makes them).
+PM_NEW, PM_INIT, PATH_MANAGER = 0x006bd0e0, 0x006bd120, 0x00807fe4
 PILOT_NEW, PILOT_DELETE, PILOT_INIT, PILOT_DESTROY = 0x006a17d0, 0x006a17f0, 0x006a1850, 0x006a2450
 PILOT_TARGET, PILOT_RADIO, PILOT_SORT_LIST = 0x1e28, 0x1e4c, 0x007f04ec
 TURN, USE_SOUND = 0x007f09c0, 0x007a5460
@@ -164,11 +168,22 @@ def s16(v):
     return v - 0x10000 if v & 0x8000 else v
 
 
+# The bytes of a pilot's orders (five, at these bases) that TacticalOrder::init (0x006c5510) never writes: the
+# original's copy of an order carries what the stack held there (its writes: +0 to +0x2f, +0xd8, +0xe8 to +0x129,
+# +0x12c).
+ORDER_BASES = (0x46c, 0x5a4, 0x6dc, 0x814, 0x94c)
+ORDER_UNWRITTEN = ((0x30, 0xd8), (0xd9, 0xe8), (0x12a, 0x12c), (0x130, 0x138))
+
+
+def residue(offset):
+    return any(base + lo <= offset < base + hi for base in ORDER_BASES for lo, hi in ORDER_UNWRITTEN)
+
+
 # ---- The world.
 OBJECT_INTS = ('cls', 'part', 'status', 'awake', 'exists', 'disabled', 'destroyed', 'withdrawing', 'commander', 'side',
                'control', 'group', 'team', 'pilot', 'mgroup', 'typenum', 'cv', 'building', 'captured',
                'captureable', 'damage', 'refit', 'need_refit', 'artillery', 't30', 't34', 't38', 't3c', 't40', 't44',
-               'fire1', 'fire2', 'optimal', 'facing', 'visual', 'ctype', 'tagged', 'challenger', 'sslot', 'sbroken', 'local')
+               'fire1', 'fire2', 'optimal', 'facing', 'visual', 'ctype', 'tagged', 'challenger', 'sslot', 'sbroken', 'local', 'arc', 'view', 'canpower', 'nweap', 'edge')
 
 
 def thing(cls, part, x=0.0, y=0.0, z=0.0, distance=0.0, sees=(), **kw):
@@ -176,7 +191,7 @@ def thing(cls, part, x=0.0, y=0.0, z=0.0, distance=0.0, sees=(), **kw):
              side=0, control=0, group=0, team=-1, pilot=-1, mgroup=-1, typenum=part & 0xff, cv=0, building=0,
              captured=0, captureable=0, damage=0, refit=0, need_refit=0, artillery=0, t30=0, t34=0, t38=0, t3c=0,
              t40=0, t44=0, fire1=0, fire2=0, optimal=0, facing=0, visual=0, ctype=0, tagged=0, challenger=0,
-             sslot=0xff, sbroken=0, local=-1,
+             sslot=0xff, sbroken=0, local=-1, arc=0, view=0, canpower=1, nweap=0, edge=0,
              fields=[], xyz=[bits(x), bits(y), bits(z)], distance=bits(distance), sees=set(sees))
     for k, v in kw.items():
         if k not in o:
@@ -756,13 +771,53 @@ CASES = [
         'gettacorder(512, d1, a)', 'getlasttacorder(-1, d2, g)', 'gettacorder(1, d1, h)', 'gettacorder(4097, d1, h)',
         'gettacorder(515, d1, h)', 'gettacorder(9999, d1, h)', 'getlasttacorder(529, d1, m)']) +
         '    rr[0] = d1;\n    rr[1] = d2;\n'), pilot_world(current=528), None),
-    ('orders', module(POSITION + assign('res', ORDERS)), pilot_world(warrior=0, current=512, contact=528, origin=3),
+    ('orders', module(POSITION + assign('res', [o for o in ORDERS if o != 'orderwithdraw'])),
+     pilot_world(warrior=0, current=512, contact=528, origin=3), None),
+    # MC1-138: each of the seven orders through a script, on units whose answers vary (the order's own branches: the unit's
+    # status and canPowerUp, its distance from the goal (near, at the margin, past it, NaN), its weapons, the target's
+    # state, the waits' target clearing).
+    ('order_power', module(assign('res', [e for n in (1, 2, 4, 5, 6, 7) for e in (
+        f'selectwarrior({n})', 'orderpowerup', 'orderpowerdown')])),
+     pilot_world(warrior=0, origin=1, p512_status=5, p513_status=5, p513_canpower=0, p514_status=4, p528_status=2,
+                 p529_status=0, p530_status=5, p530_local=0, p512_local=0), None),
+    ('order_power_alarm', module(assign('res', [e for n in (1, 2, 4, 5, 6, 7) for e in (
+        f'selectwarrior({n})', 'orderpowerup', 'orderpowerdown')])),
+     pilot_world(warrior=0, origin=2, p512_status=5, p513_status=5, p513_canpower=0, p514_status=4, p528_status=2,
+                 p529_status=0, p530_status=5), None),
+    ('order_move_distances', module(POSITION + assign('res', [e for n in (1, 2, 4, 5, 6, 7) for e in (
+        f'selectwarrior({n})', 'ordermoveto(p, true)', 'ordermovetoobject(528, false)')])),
+     pilot_world(warrior=0, p512_distance=bits(0.0), p513_distance=bits(5.0), p514_distance=bits(10.0),
+                 p528_distance=bits(1e30), p529_distance=0x7fc00000, p530_distance=bits(9.99)), None),
+    ('order_attacks', module(assign('res', [e for n in (1, 2, 4) for e in (
+        f'selectwarrior({n})', 'orderattackobject(528, 1, 0, 3, false)', 'orderattackobject(529, 1, 2, 3, true)',
+        'orderattackobject(530, 0, 1, 5, true)', 'orderattackcontact(2, 2, 1, false)')])),
+     pilot_world(warrior=0, contact=530, p529_destroyed=1, p530_disabled=1, p512_nweap=3, p513_nweap=0, p514_nweap=2,
+                 p512_local=0), None),
+    ('order_attacks_ram', module(assign('res', [e for n in (1, 2, 4) for e in (
+        f'selectwarrior({n})', 'orderattackobject(528, 3, 2, 7, true)', 'orderattackobject(530, 1, 2, 3, false)',
+        'orderattackcontact(1, 2, 3, true)')])),
+     pilot_world(warrior=0, contact=529, p530_disabled=1, p512_nweap=3, p513_nweap=0, p514_nweap=0), None),
+    ('order_waits', module(assign('res', [
+        'selectwarrior(1)', 'orderwait(2.5, true)', 'selectwarrior(4)', 'orderwait(1.0, false)',
+        'selectwarrior(5)', 'orderwait(0.0, true)', 'selectwarrior(6)', 'orderwait(3.0, false)'])),
+     pilot_world(warrior=0, p512_local=0, p528_local=2, p529_local=-1, targets={0: 528, 2: 529, 3: 512, 4: 528}),
      None),
+    ('order_move_contact_run', module(assign('res', ['selectwarrior(1)', 'ordermovetocontact(true)'])),
+     pilot_world(warrior=0, contact=528), None),
+    ('order_move_contact_walk', module(assign('res', ['selectwarrior(1)', 'ordermovetocontact(false)'])),
+     pilot_world(warrior=0, contact=528), None),
+    ('order_attack_contact_pursue', module(assign('res', ['selectwarrior(1)', 'orderattackcontact(1, 2, 3, true)'])),
+     pilot_world(warrior=0, contact=528, p512_nweap=3), None),
+    ('order_attack_contact_stand', module(assign('res', ['selectwarrior(1)', 'orderattackcontact(1, 2, 3, false)'])),
+     pilot_world(warrior=0, contact=528, p512_nweap=3), None),
+    # (no unit on the side it withdraws from: the escape vector is zero, so the walk over the map, which this world has none of,
+    # isn't reached)
+    ('withdraw_pilot', module(assign('res', ['orderwithdraw', 'orderwithdraw'])),
+     pilot_world(warrior=0, rosters={0: [], 1: [], 2: []}), None),
     ('orders_unit', module(POSITION + assign('res', [o for o in ORDERS if not o.startswith('orderwait')])),
-     pilot_world(unit_order=1, cur_group=33, contact=513, origin=2), None),
+     pilot_world(unit_order=1, cur_group=33, contact=513, origin=2, warrior=0), None),
     ('orders_unit_wait', module(calls(['x = 5', 'x = orderwait(1.0, true)', 'x = 6'])),
      pilot_world(unit_order=1, cur_group=0), ' Team orderwait needs support '),
-    ('orders_none', module(POSITION + assign('res', ORDERS)), pilot_world(), None),
     ('withdraw_unit_none', module(assign('res', ['orderwithdraw', 'orderwithdraw'])), pilot_world(unit_order=1), None),
     ('radio', module(calls([f'setradio({n}, {v})' for n, v in (
         (1, 'false'), (-1, 'false'), (3, 'true'), (7, 'true'), (2, 'true'), (5, 'false'), (9, 'true'), (6, 'false'),
@@ -1061,6 +1116,17 @@ class Game(AblRun):
         simple(0x114, lambda x: x['building'])
         simple(0x120, lambda x: x['captureable'])
         simple(0x13c, lambda x: 0)
+        # A unit's: shutDown, startUp, canPowerUp, getFireArc, relViewFacingTo (the original's slots, from the
+        # decompilation of orderPowerDown 0x006a97f0, orderPowerUp 0x006a9610 and TacticalOrder::status 0x006c6b80).
+        simple(0x310, lambda x: 0)
+        simple(0x314, lambda x: 0)
+        simple(0x334, lambda x: x['canpower'])
+        answer_float(0x348, 'arc')
+
+        def view_facing(o, arg):
+            entry(0xec, a(o)['part'], *(arg(k) for k in range(3)))
+            return a(o)['view']
+        o.u32(vt + 0xec, self.float_code(view_facing, 12))
         simple(0x1b8, lambda x: 0)  # incrementAttackers, decrementAttackers (MechWarrior::setLastTarget's)
         simple(0x1bc, lambda x: 0)
         simple(0x140, lambda x: 0)
@@ -1177,6 +1243,9 @@ class Game(AblRun):
         # empty one, made on both sides, spares objectCache).
         o.u32(PILOT_SORT_LIST, o.alloc(8))
         self.radio_addrs = [o.alloc(0x10) for _ in range(16)]
+        # _atexit (a function-local static's registration in Team::calcEscapeVector, which the orders' status reaches; the
+        # runtime's startup table isn't set up here).
+        o.stub_function(0x007619c8, lambda o: 0, 4)
         o.stub_function(GROUP_STATUS, lambda o: entry(L_GROUP_STATUS, self.group_of[o.ecx] // 32,
                                                       self.group_of[o.ecx] % 32, o.arg(0)), 4)
 
@@ -1317,13 +1386,6 @@ class Game(AblRun):
                 entry(code, pilot(o.ecx) if code < L_GROUP_MOVE_POINT else self.group_key(o.ecx), *values)
                 return answer(values) & M32
             return stub
-        o.stub_function(ORDER_WAIT, order(L_ORDER_WAIT, 16, lambda v: v[2] + 1), 16)
-        o.stub_function(ORDER_MOVE_POINT, order(L_ORDER_MOVE_POINT, 32, lambda v: 5, vector=3), 32)
-        o.stub_function(ORDER_MOVE_OBJECT, order(L_ORDER_MOVE_OBJECT, 24, lambda v: v[3] & 7, objects=(3,)), 24)
-        o.stub_function(ORDER_POWER_UP, order(L_ORDER_POWER_UP, 8, lambda v: 11), 8)
-        o.stub_function(ORDER_POWER_DOWN, order(L_ORDER_POWER_DOWN, 8, lambda v: 12), 8)
-        o.stub_function(ORDER_ATTACK, order(L_ORDER_ATTACK, 32, lambda v: 13, objects=(2,)), 32)
-        o.stub_function(ORDER_WITHDRAW, order(L_ORDER_WITHDRAW, 20, lambda v: 14, vector=2), 20)
         o.stub_function(ORDER_REFIT, order(L_ORDER_REFIT, 12, lambda v: 15, objects=(1,)), 12)
         o.stub_function(ORDER_LOAD, order(L_ORDER_LOAD, 12, lambda v: 16, objects=(1,)), 12)
         o.stub_function(ORDER_DEPLOY, order(L_ORDER_DEPLOY, 8, lambda v: 17), 8)
@@ -1531,6 +1593,13 @@ class Game(AblRun):
         o.u32(USE_SOUND, 0)
         # The pilots, real on both sides, in systemHeap one at a time: the last world's let go (destroy, then the
         # block), each made again (new, init), its status set.
+        if not self.pilots_live:
+            # The path manager the move orders ask (real on both sides, its block in systemHeap before the pilots').
+            a = self.call(PM_NEW, args=(0x2a3c,)) & M32
+            self.call(PM_INIT, ecx=a)
+            o.u32(PATH_MANAGER, a)
+            self.path_manager = a
+            self.check('the path manager\'s block', a, p.probe_mv_manager(0, None, 0, 0, 0.0, 0) & M32)
         for k, status in enumerate(w['pilots']):
             if self.pilots_live:
                 self.call(PILOT_DESTROY, ecx=self.pilot_addrs[k])
@@ -1583,6 +1652,10 @@ class Game(AblRun):
                 # the other classes keep their own fields there)
                 o.write(addr + 0x137, bytes([x['sslot'] & 0xff]))
                 o.u32(addr + 0x1d8, x['local'] & M32)  # localMoverId: -1 a mover another machine runs, else this one's
+                # (the decompilation's offsets: numWeapons, a byte, at +0x119 (orderAttackObject 0x006a9a10); checkMapEdge
+                # at +0x79c (orderWithdraw 0x006aa100, orderStatus's end); status at +0x30)
+                o.write(addr + 0x119, bytes([x['nweap'] & 0xff]))
+                o.u32(addr + 0x79c, x['edge'] & M32)
                 slots = o.alloc(0x1c * 4)
                 o.write(slots, bytes(0x1c * 4))
                 for k in range(4):
@@ -1854,6 +1927,26 @@ class Game(AblRun):
                 if want != list(buf[:k]):
                     raise Fail(f'{what}: object {x["part"]}\'s field +{offset:#x} (kind {kind}): original {want}, '
                                f'port {list(buf[:k])}')
+        # The path manager's queue (the orders' requests: MovePathManager's pool, 0x24 bytes a record).
+        requests = (I32 * (7 * 16))()
+        p.probe_ag_requests(requests)
+        for i in range(16):
+            want = [s32(w) for w in struct.unpack_from('<7I', o.read(self.path_manager + 0x24 * i, 0x1c))]
+            if want != list(requests[7 * i:7 * i + 7]):
+                raise Fail(f'{what}: path request {i}: original {want}, port {list(requests[7 * i:7 * i + 7])}')
+        # A unit's members the orders read and write: status (+0x30), checkMapEdge (+0x79c), numWeapons (+0x119),
+        # localMoverId (+0x1d8).
+        for addr in self.objects:
+            x = self.answers[addr]
+            if addr in self.deleted or x['cls'] not in (2, 3, 4, 8):
+                continue
+            members = (I32 * 4)()
+            p.probe_ag_members(self.port_of[x['part']], members)
+            want = [s32(o.r32(addr + 0x30)), s32(o.r32(addr + 0x79c)), o.read(addr + 0x119, 1)[0],
+                    s32(o.r32(addr + 0x1d8))]
+            if want != list(members):
+                raise Fail(f'{what}: unit {x["part"]}: status, checkMapEdge, numWeapons, localMoverId: original '
+                           f'{want}, port {list(members)}')
         # The pilots' blocks (the plain data whole, each pointer by what it names), their radios, the selections.
         block, names = (I32 * (PILOT_SIZE // 4))(), (I32 * 32)()
         offs, lens, ptrs = (I32 * 64)(), (I32 * 64)(), (I32 * 64)()
@@ -1874,8 +1967,9 @@ class Game(AblRun):
                 mine = bytes(image[off:off + size])
                 theirs = struct.pack(f'<{size // 4}i', *block[off // 4:off // 4 + size // 4]) if size % 4 == 0 and off % 4 == 0 \
                     else bytes((block[(off + i) // 4] >> (8 * ((off + i) % 4))) & 0xff for i in range(size))
-                if mine != theirs:
-                    at = next(i for i in range(size) if mine[i] != theirs[i])
+                differ = [i for i in range(size) if mine[i] != theirs[i] and not residue(off + i)]
+                if differ:
+                    at = differ[0]
                     raise Fail(f'{what}: pilot {k}\'s +{off + at:#x}: original {mine[at]:#x}, port {theirs[at]:#x}')
             addr = o.r32(self.pilot_addrs[k] + PILOT_RADIO)
             mine = s32(o.r32(addr + 0xc)) if addr else -1

@@ -144,6 +144,8 @@ struct Data {
   // MC1-67's: getFireRange's -1 and -2 (the first set to optimal by calcOptimalRange), getContactType's answer and
   // tag, relFacingTo's and getVisualRange's answers, the challenger (its part id, 0 none).
   float fire1 = 0, fire2 = 0, optimal = 0, facing = 0, visual = 0;
+  float fireArc = 0, viewFacing = 0;
+  int32_t canPower = 1;
   int32_t contactType = 0, tagged = 0, challenger = 0;
   // The mover's sensor slot (its +0x137; 0xff none) and whether its slot is broken (the slot's +4 in its inventory).
   int32_t sensorSlot = 0xff, slotBroken = 0;
@@ -329,7 +331,30 @@ GameObject* objectOfPart(int32_t part) {
 }
 int64_t vecBits(const vector_3d& v, int k) { return bits(k == 0 ? v.x : k == 1 ? v.y : v.z); }
 using GArt = GObjT<Artillery>;
-using GMover = GObjT<Mover>;  // a unit a pilot can drive: its Mover fields are the port's own
+// A unit a pilot can drive: its Mover fields are the port's own, the calls the orders make on it logged and answered
+// from its data (slots as the original's: shutDown 0x310, startUp 0x314, canPowerUp 0x334, getFireArc 0x348,
+// relViewFacingTo 0xec).
+class GMover : public GObjT<Mover> {
+ public:
+  void shutDown() override { L({0x310, partId}); }
+  void startUp() override { L({0x314, partId}); }
+  int32_t canPowerUp() override {
+    L({0x334, partId});
+    return d.canPower;
+  }
+  float getFireRange(int32_t which) override {
+    L({0x2c0, partId, which});
+    return which == -1 ? d.fire1 : which == -2 ? d.fire2 : 0.0f;
+  }
+  float getFireArc() override {
+    L({0x348, partId});
+    return d.fireArc;
+  }
+  float relViewFacingTo(vector_3d goal) override {
+    L({0xec, partId, bits(goal.x), bits(goal.y), bits(goal.z)});
+    return d.viewFacing;
+  }
+};
 
 // The sensors (the real ones: setsensorrange's), by the test's number.
 std::map<const SensorSystem*, int32_t> sensorIds;
@@ -465,36 +490,6 @@ void setHooks() {
     L({ATTACKERS, pilotIndex(p), list, bits(secs)});
     ablPut32(list, int32_t(pilotIndex(p) + 50));
     return 1;
-  };
-  h.orderWait = [](MechWarrior* p, int32_t a, int32_t b, int32_t secs, int32_t flag) {
-    L({ORDER_WAIT, pilotIndex(p), a, b, secs, flag});
-    return secs + 1;
-  };
-  h.orderMoveToPoint = [](MechWarrior* p, int32_t a, int32_t b, int32_t c, vector_3d v, int32_t d, uint32_t flag) {
-    L({ORDER_MOVE_POINT, pilotIndex(p), a, b, c, vecBits(v, 0), vecBits(v, 1), vecBits(v, 2), d, flag});
-    return 5;
-  };
-  h.orderMoveToObject = [](MechWarrior* p, int32_t a, int32_t b, int32_t c, GameObject* o, int32_t d,
-                           uint32_t flag) {
-    L({ORDER_MOVE_OBJECT, pilotIndex(p), a, b, c, partOf(o), d, flag});
-    return int32_t(partOf(o) & 7);
-  };
-  h.orderPowerUp = [](MechWarrior* p, int32_t a, int32_t origin) {
-    L({ORDER_POWER_UP, pilotIndex(p), a, origin});
-    return 11;
-  };
-  h.orderPowerDown = [](MechWarrior* p, int32_t a, int32_t origin) {
-    L({ORDER_POWER_DOWN, pilotIndex(p), a, origin});
-    return 12;
-  };
-  h.orderAttackObject = [](MechWarrior* p, int32_t a, int32_t b, GameObject* t, int32_t c, int32_t d, int32_t e,
-                           int32_t f, uint32_t flag) {
-    L({ORDER_ATTACK, pilotIndex(p), a, b, partOf(t), c, d, e, f, flag});
-    return 13;
-  };
-  h.orderWithdraw = [](MechWarrior* p, int32_t a, int32_t b, vector_3d v) {
-    L({ORDER_WITHDRAW, pilotIndex(p), a, b, vecBits(v, 0), vecBits(v, 1), vecBits(v, 2)});
-    return 14;
   };
   h.orderRefit = [](MechWarrior* p, int32_t origin, GameObject* bay, uint32_t how) {
     L({ORDER_REFIT, pilotIndex(p), origin, partOf(bay), how});
@@ -765,7 +760,13 @@ PROBE GameObject* probe_ag_object(const int32_t* ints, const int32_t* floats) {
   d.withdrawing = ints[7], d.commander = ints[8], d.side = ints[9], d.control = ints[10];
   d.groupId = ints[11], d.team = ints[12], d.pilot = ints[13], d.moverGroup = ints[14];
   d.sensorSlot = ints[38], d.slotBroken = ints[39];
-  if (moverClass) static_cast<Mover*>(o)->localMoverId = ints[40];
+  if (moverClass) {
+    auto* m = static_cast<Mover*>(o);
+    m->localMoverId = ints[40];
+    D(o).fireArc = fromBits(ints[41]), D(o).viewFacing = fromBits(ints[42]), D(o).canPower = ints[43];
+    m->numWeapons = uint8_t(ints[44]);
+    m->checkMapEdge = ints[45];
+  }
   if (ints[15] >= 0) {
     // Its class's type, its words from the original's +0x30 to +0x44 (ints[24] to ints[29]) where it has them.
     const uint32_t w30 = uint32_t(ints[24]);
@@ -812,6 +813,21 @@ PROBE GameObject* probe_ag_object(const int32_t* ints, const int32_t* floats) {
   partOfPointer[o] = o->partId;
   partOfPointer[static_cast<BaseObject*>(o)] = o->partId;
   return o;
+}
+// The Mover members the orders read and write, after a run: status, checkMapEdge, numWeapons, localMoverId.
+PROBE void probe_ag_members(GameObject* o, int32_t* out) {
+  auto* m = static_cast<Mover*>(o);
+  out[0] = int32_t(uint32_t(m->status)), out[1] = m->checkMapEdge, out[2] = m->numWeapons, out[3] = m->localMoverId;
+}
+// The path manager's first sixteen records (priority's bits, the pilot's block, selection index, move params, +0x10,
+// +0x14, initPos), seven words each.
+PROBE void probe_ag_requests(int32_t* out) {
+  for (int32_t i = 0; i < 16; i++) {
+    const _PathQueueRec& r = PathManager->pool[i];
+    int32_t* w = out + 7 * i;
+    w[0] = int32_t(bits(r.priority)), w[1] = int32_t(r.pilotBlock), w[2] = r.selectionIndex;
+    w[3] = int32_t(r.moveParams), w[4] = r.field10, w[5] = r.field14, w[6] = r.initPos;
+  }
 }
 PROBE void probe_ag_sees(GameObject* o, int32_t part) { D(o).sees.insert(part); }
 

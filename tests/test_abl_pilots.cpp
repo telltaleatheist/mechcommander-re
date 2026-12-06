@@ -226,6 +226,36 @@ TEST(abl_pilots_alarms_and_orders_off_the_ends) {
   ::delete w;
 }
 
+// MC1-138: the order built-ins with no pilot selected (FIX (A), docs/fixes.md: the original calls the pilot's order
+// through 0 and writes through it).
+TEST(abl_pilots_orders_with_no_pilot) {
+  assertStops();
+  std::string stop = run(
+      "    x = orderwait(2.5, true);\n    x = ordermoveto(p, true);\n    x = ordermovetoobject(528, true);\n"
+      "    x = ordermovetocontact(true);\n    x = orderpowerup;\n    x = orderpowerdown;\n"
+      "    x = orderattackobject(528, 1, 2, 3, true);\n    x = orderattackcontact(7, 8, 9, true);\n"
+      "    x = orderwithdraw;\n",
+      [] { CurWarrior = nullptr; });
+  EXPECT(stop.empty());
+  EXPECT(reachedEnd);
+}
+
+// MC1-138: the order built-ins for a pilot with no unit (FIX (A): the original's status and orders read through it).
+TEST(abl_pilots_orders_with_no_vehicle) {
+  assertStops();
+  MechWarrior* w = ::new MechWarrior;
+  std::string stop = run(
+      "    x = orderwait(2.5, true);\n    x = ordermoveto(p, true);\n    x = ordermovetoobject(528, true);\n"
+      "    x = orderpowerup;\n    x = orderpowerdown;\n    x = orderattackobject(528, 1, 2, 3, true);\n",
+      [w] { CurWarrior = w; });
+  EXPECT(stop.empty());
+  EXPECT(reachedEnd);
+  // (orderwithdraw reports it itself, as the original's Assert does)
+  stop = run("    x = orderwithdraw;\n", [w] { CurWarrior = w; });
+  EXPECT(stop.find("orderWithdraw:Warrior has no Vehicle") != std::string::npos);
+  ::delete w;
+}
+
 // MC1-85: the strikes' built-ins on commanders not made, and setsensorrange on an artillery piece with no sensor
 // (each a FIX (A): the original reads and writes through the empty slot, or calls setRange on 0).
 TEST(abl_strikes_and_sensor_range_with_none) {

@@ -55,20 +55,7 @@ struct AblGameHooks {
   // MechWarrior::getAttackerInfo 0x006a30c0, getAttackers 0x006a3100
   AttackerRecStandIn* (*attackerInfo)(MechWarrior* pilot, uint32_t attackerId) = nullptr;
   int32_t (*attackers)(MechWarrior* pilot, AblAddr list, float seconds) = nullptr;
-  // The pilots' orders, their arguments as the original's (the first two: the origin, and 1): orderWait
-  // (0x006a8630), orderMoveToPoint (0x006a8830), orderMoveToObject (0x006a8ab0), orderPowerUp (0x006a9610),
-  // orderPowerDown (0x006a97f0), orderAttackObject (0x006a9a10), orderWithdraw (0x006aa100), orderRefit
-  // (0x006aa4a0), orderLoadIntoCarrier (0x006aa800), orderDeployElementals (0x006aa9a0).
-  int32_t (*orderWait)(MechWarrior* pilot, int32_t a, int32_t b, int32_t seconds, int32_t flag) = nullptr;
-  int32_t (*orderMoveToPoint)(MechWarrior* pilot, int32_t a, int32_t b, int32_t c, vector_3d goal, int32_t d,
-                              uint32_t flag) = nullptr;
-  int32_t (*orderMoveToObject)(MechWarrior* pilot, int32_t a, int32_t b, int32_t c, GameObject* object, int32_t d,
-                               uint32_t flag) = nullptr;
-  int32_t (*orderPowerUp)(MechWarrior* pilot, int32_t a, int32_t origin) = nullptr;
-  int32_t (*orderPowerDown)(MechWarrior* pilot, int32_t a, int32_t origin) = nullptr;
-  int32_t (*orderAttackObject)(MechWarrior* pilot, int32_t a, int32_t b, GameObject* target, int32_t c, int32_t d,
-                               int32_t e, int32_t f, uint32_t flag) = nullptr;
-  int32_t (*orderWithdraw)(MechWarrior* pilot, int32_t a, int32_t b, vector_3d goal) = nullptr;
+  // MechWarrior::orderRefit 0x006aa4a0, orderLoadIntoCarrier 0x006aa800, orderDeployElementals 0x006aa9a0
   int32_t (*orderRefit)(MechWarrior* pilot, int32_t origin, GameObject* bay, uint32_t how) = nullptr;
   int32_t (*orderLoadIntoCarrier)(MechWarrior* pilot, int32_t origin, GameObject* carrier, uint32_t arg) = nullptr;
   int32_t (*orderDeployElementals)(MechWarrior* pilot, int32_t origin, uint32_t arg) = nullptr;

@@ -2656,7 +2656,8 @@ AblAddr execHbWait(AblAddr /*routineIdPtr*/) {
     uint64_t sumBits;
     std::memcpy(&sumBits, &sum, 8);
     int32_t rounded = static_cast<int32_t>(static_cast<uint32_t>(sumBits));
-    result = hooks.orderWait ? hooks.orderWait(currentWarrior(), 0, 1, rounded, flag) : 0;
+    // MechWarrior::orderWait (0x006a8630). FIX (A): no pilot, 0 (docs/fixes.md).
+    if (MechWarrior* pilot = currentWarrior()) result = pilot->orderWait(0, 1, rounded, flag);
   }
   ablPut32(tos, result);
   getCodeToken();
@@ -2695,7 +2696,8 @@ AblAddr execHbMoveToPoint(AblAddr /*routineIdPtr*/) {
   if (IsUnitOrder)
     result = hooks.groupMoveToPoint ? hooks.groupMoveToPoint(currentGroup(), 1, 1, goal, flag) : 0;
   else
-    result = hooks.orderMoveToPoint ? hooks.orderMoveToPoint(currentWarrior(), 0, 1, 1, goal, -1, flag) : 0;
+    // MechWarrior::orderMoveToPoint (0x006a8830). FIX (A): no pilot, 0.
+    result = currentWarrior() ? currentWarrior()->orderMoveToPoint(0, 1, 1, goal, -1, flag) : 0;
   ablPut32(tos, result);
   getCodeToken();
   return IntegerTypePtr;
@@ -2716,8 +2718,8 @@ AblAddr execHbMoveToObject(AblAddr /*routineIdPtr*/) {
   } else if (IsUnitOrder) {
     ablPut32(tos, hooks.groupMoveToObject ? hooks.groupMoveToObject(currentGroup(), 1, 1, object, 1) : 0);
   } else {
-    ablPut32(tos, hooks.orderMoveToObject ? hooks.orderMoveToObject(currentWarrior(), 0, 1, 1, object, -1, flag)
-                                          : 0);
+    // MechWarrior::orderMoveToObject (0x006a8ab0). FIX (A): no pilot, 0.
+    ablPut32(tos, currentWarrior() ? currentWarrior()->orderMoveToObject(0, 1, 1, object, -1, flag) : 0);
   }
   getCodeToken();
   return IntegerTypePtr;
@@ -2733,7 +2735,7 @@ AblAddr execHbMoveToContact(AblAddr /*routineIdPtr*/) {
     if (IsUnitOrder)
       result = hooks.groupMoveToObject ? hooks.groupMoveToObject(currentGroup(), 1, 1, contact, 1) : 0;
     else
-      result = hooks.orderMoveToObject ? hooks.orderMoveToObject(currentWarrior(), 0, 1, 1, contact, -1, flag) : 0;
+      result = currentWarrior() ? currentWarrior()->orderMoveToObject(0, 1, 1, contact, -1, flag) : 0;  // 0x006a8ab0
   }
   ablPut32(tos, result);
   getCodeToken();
@@ -2747,7 +2749,7 @@ AblAddr execHbOrderPowerDown(AblAddr /*routineIdPtr*/) {
   if (IsUnitOrder)
     ablPut32(tos, hooks.groupPowerDown ? hooks.groupPowerDown(currentGroup(), TacOrderOrigin) : 0);
   else
-    ablPut32(tos, hooks.orderPowerDown ? hooks.orderPowerDown(currentWarrior(), 0, TacOrderOrigin) : 0);
+    ablPut32(tos, currentWarrior() ? currentWarrior()->orderPowerDown(0, TacOrderOrigin) : 0);  // 0x006a97f0
   getCodeToken();
   return IntegerTypePtr;
 }
@@ -2759,7 +2761,7 @@ AblAddr execHbOrderPowerUp(AblAddr /*routineIdPtr*/) {
   if (IsUnitOrder)
     ablPut32(tos, hooks.groupPowerUp ? hooks.groupPowerUp(currentGroup(), TacOrderOrigin) : 0);
   else
-    ablPut32(tos, hooks.orderPowerUp ? hooks.orderPowerUp(currentWarrior(), 0, TacOrderOrigin) : 0);
+    ablPut32(tos, currentWarrior() ? currentWarrior()->orderPowerUp(0, TacOrderOrigin) : 0);  // 0x006a9610
   getCodeToken();
   return IntegerTypePtr;
 }
@@ -2790,9 +2792,7 @@ AblAddr execHbOrderAttackObject(AblAddr /*routineIdPtr*/) {
     if (IsUnitOrder)
       result = hooks.groupAttackObject ? hooks.groupAttackObject(currentGroup(), 1, target, a, b, c, -1, flag) : 0;
     else
-      result = hooks.orderAttackObject
-                   ? hooks.orderAttackObject(currentWarrior(), 0, 1, target, a, b, c, -1, flag)
-                   : 0;
+      result = currentWarrior() ? currentWarrior()->orderAttackObject(0, 1, target, a, b, c, -1, flag) : 0;  // 0x006a9a10
     ablPut32(tos, result);
   }
   getCodeToken();
@@ -2816,8 +2816,7 @@ AblAddr execHbOrderAttackContact(AblAddr /*routineIdPtr*/) {
   uint32_t flag = ablGet32(tos) != 0 ? 0x10 : 0;
   int32_t result = -2;
   if (GameObject* contact = currentContact())
-    result = hooks.orderAttackObject ? hooks.orderAttackObject(currentWarrior(), 0, 1, contact, a, b, c, -1, flag)
-                                     : 0;
+    result = currentWarrior() ? currentWarrior()->orderAttackObject(0, 1, contact, a, b, c, -1, flag) : 0;  // 0x006a9a10
   ablPut32(tos, result);
   getCodeToken();
   return IntegerTypePtr;
@@ -2870,7 +2869,7 @@ AblAddr execHbObjWithdraw(AblAddr /*routineIdPtr*/) {
       ablPut32(tos, -1);
     }
   } else if (currentWarrior()) {
-    if (hooks.orderWithdraw) hooks.orderWithdraw(currentWarrior(), 0, 1, nowhere);
+    currentWarrior()->orderWithdraw(0, 1, nowhere);  // 0x006aa100
   } else {
     ablPut32(tos, -2);
   }
