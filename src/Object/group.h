@@ -64,6 +64,11 @@ class MoverGroup {
     return numMovers;
   }
 
+  // MCX.EXE 2.99.7.2601 @ 0x00668b60 ?triggerAlarm@MoverGroup@@QAEXJK@Z (MoverGroup::triggerAlarm)
+  void triggerAlarm(int32_t alarm, uint32_t cause);
+  // MCX.EXE 2.99.7.2601 @ 0x00668c00 ?handleMateFiredWeapon@MoverGroup@@QAEXK@Z (MoverGroup::handleMateFiredWeapon)
+  void handleMateFiredWeapon(uint32_t cause) { triggerAlarm(0xd, cause); }
+
   int32_t add(GameObject* mover) { return groupHooks.add ? groupHooks.add(this, mover) : 0; }
   int32_t remove(GameObject* mover) { return groupHooks.remove ? groupHooks.remove(this, mover) : 0; }
   void disband() {

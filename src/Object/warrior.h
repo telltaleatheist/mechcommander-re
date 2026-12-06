@@ -396,6 +396,8 @@ class MechWarrior {
   void setGeneralTacOrder(TacticalOrder order);
   void setAlarmTacOrder(TacticalOrder order, int32_t priority);
   int32_t triggerAlarm(int32_t alarm, uint32_t cause);
+  // MCX.EXE 2.99.7.2601 @ 0x006a3060 ?updateAttackerStatus@MechWarrior@@QAEXKM@Z (MechWarrior::updateAttackerStatus)
+  void updateAttackerStatus(uint32_t attackerPartId, float time);
   int32_t handleAlarm(int32_t alarm, uint32_t cause);
   void clearAlarm(int32_t alarm);
   int32_t getAlarmTriggers(int32_t alarm, uint32_t* triggers);

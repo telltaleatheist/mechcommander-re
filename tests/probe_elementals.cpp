@@ -21,7 +21,12 @@
 #include "mission/scenario.h"
 #include "Object/contact.h"
 #include "ai/move.h"
+#include "Object/cmponent.h"
+#include "Object/group.h"
 #include "Object/team.h"
+#include "Object/warrior.h"
+#include "abl/ablgame.h"
+#include "mission/scenario.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "Vfx/canvas.h"
@@ -62,7 +67,6 @@ T at(const uint8_t* img, int off) {
   return v;
 }
 
-float attackAnswer = 0.0f;
 
 }  // namespace
 
@@ -116,18 +120,21 @@ PROBE void probe_el_set_ammo_word(Mover* m, int32_t k, int32_t v) {
   if (m->ammoTypeTotals != nullptr) m->ammoTypeTotals[k] = v;
 }
 
-PROBE void probe_el_attack_answer(float answer) { attackAnswer = answer; }
+// Mover::calcAttackChance's world: the difficulty, the skills (player's 2, enemy's 2), WeaponRange (3), how long a
+// target must stand still, the fire modifiers (30) and the frame's length.
+PROBE void probe_el_fire_world(int32_t difficulty, const int32_t* skills, const float* ranges, float stationary,
+                               const float* modifiers, float frameLength) {
+  shell.frameLength = frameLength;
+  GameDifficulty = difficulty;
+  globalPlayerSkills[0] = skills[0], globalPlayerSkills[1] = skills[1];
+  globalEnemySkills[0] = skills[2], globalEnemySkills[1] = skills[3];
+  for (int k = 0; k < 3; k++) WeaponRange[k] = ranges[k];
+  MaxStationaryTime = stationary;
+  for (int k = 0; k < 30; k++) WeaponFireModifiers[k] = modifiers[k];
+}
 
-// The hooks: Mover::calcAttackChance (44: the unit, the target, aim, range, weapon, modifiers, whether it was given
-// a range class and a point, the point), answering the test's; InterfaceObject::RemoveMech (43: the part id).
+// The hooks: InterfaceObject::RemoveMech (43: the part id).
 PROBE void probe_el_hooks() {
-  elementalHooks.moverAttackChance = [](Mover* m, GameObject* target, int32_t aim, float range, int32_t weapon,
-                                        float modifiers, int32_t* rangeClass, vector_3d* point) {
-    log({44, w(m), w(target), uint32_t(aim), bits(range), uint32_t(weapon), bits(modifiers), rangeClass ? 1u : 0u,
-         point ? bits(point->x) : 0u, point ? bits(point->y) : 0u, point ? bits(point->z) : 0u});
-    if (rangeClass != nullptr) *rangeClass = 2;
-    return attackAnswer;
-  };
   elementalHooks.removeMech = [](int32_t partId) { log({43, uint32_t(partId)}); };
   // ElementalType::handleDestruction (45: the type, the collidee, the collider; 1), unported; other types' as unset.
   objectTypeHooks.handleDestruction = [](ObjectType* type, GameObject* collidee, GameObject* collider) -> int32_t {
@@ -242,6 +249,18 @@ PROBE int32_t probe_el_call(Elemental* e, int32_t fn, const uint64_t* a, uint64_
     case 33: return e->Elemental::update();
     case 34: out[0] = bits(e->getProbeEffect()); return 0;
     case 36: return e->Elemental::render(), 0;
+    case 37: return e->weaponInRange(I(0), fl(a[1]));
+    case 38: return e->isWeaponReady(I(0));
+    case 39: return e->reduceAmmo(I(0), I(1));
+    case 40: return e->deductWeaponShot(I(0), I(1)), 0;
+    case 41: return e->reduceAntiMissileAmmo(I(0)), 0;
+    case 42: {
+      int32_t shot = -7;
+      const int32_t r = e->fireAntiMissileSystem(I(0), shot);
+      out[0] = uint32_t(shot);
+      return r;
+    }
+    case 43: return e->pilot->updateAttackerStatus(uint32_t(a[0]), fl(a[1])), 0;
     case 35: {
       // Elemental's onScreen, then BigGameObject's on the same camera (its answer and screen position in out[2..4],
       // the elemental's state put back after).
@@ -363,6 +382,22 @@ PROBE int32_t probe_em_list(uint32_t* out, int32_t room) {
   return n;
 }
 
+// The anti-missile systems' figures (AntiMissileSystemStats, 4 words) and the Clan system's master id; scenarioTime.
+PROBE void probe_em_anti(const int32_t* stats, int32_t clanId, float time) {
+  for (int k = 0; k < 4; k++) AntiMissileSystemStats[k / 2][k % 2] = stats[k];
+  MasterClanAntiMissileSystemID = clanId;
+  events.scenarioTime = time;
+}
+// A group of `count` elementals, its handleMateFiredWeapon asked for `cause` when called as function 45.
+namespace {
+MoverGroup emGroup;
+}
+PROBE void probe_em_group(int32_t count, Elemental** list) {
+  emGroup = MoverGroup{};
+  emGroup.numMovers = count;
+  for (int32_t k = 0; k < count && k < MAX_MOVERGROUP_COUNT; k++) emGroup.movers[k] = list[k];
+}
+PROBE void probe_em_mate_fired(uint32_t cause) { emGroup.handleMateFiredWeapon(cause); }
 // The terrain projection and the turn onScreen reads (useOldProject, events.turn).
 PROBE void probe_em_project(int32_t old, int32_t turn) { useOldProject = old, events.turn = turn; }
 

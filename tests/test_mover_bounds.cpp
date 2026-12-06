@@ -286,7 +286,7 @@ TEST(mover_range_lock_past_ten_records) {
   const int32_t five = 5;
   std::memcpy(&m->timeToClearSelection, &five, 4);
   const uint8_t cells[8] = {1, 0, 0, 0, 1, 0, 0, 0};
-  std::memcpy(m->field890, cells, 8);
+  std::memcpy(&m->stationaryTime, cells, 4);
   world.map->setCellPathLocked(2, 5, 1, 1, 1);
   m->pathLockLength = 14;
   EXPECT(m->setPathRangeLock(0, 0) == 0);

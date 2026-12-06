@@ -1,6 +1,6 @@
 // The ground vehicles' hits probe (tests/differential/test_gvhits.py): each function of the hits and damage group
-// called by number, the stand-ins for what it reaches (the network's hit chunk, a crew member's injury, Mover's attack
-// chance, its type's handleDestruction; each call logged), and the setters of the parts it reads.
+// called by number, the stand-ins for what it reaches (the network's hit chunk, a crew member's injury,
+// its type's handleDestruction; each call logged), and the setters of the parts it reads.
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -20,7 +20,6 @@
 
 namespace {
 std::vector<uint64_t> ghLog;
-float attackValue = 0.0f;
 int32_t ghNetwork = 0, ghServer = 0, ghDisables = 0;
 uint64_t ptr(const void* p) { return uint64_t(reinterpret_cast<uintptr_t>(p)); }
 uint64_t bits(float f) {
@@ -54,8 +53,6 @@ PROBE void probe_gh_hooks() {
     ghLog.insert(ghLog.end(), {30, ptr(pilot), bits(damage), uint32_t(flag)});
     return 0;
   };
-  gvehicleHooks.moverAttackChance = [](Mover*, GameObject*, int32_t, float, int32_t, float, int32_t*,
-                                       vector_3d*) -> float { return attackValue; };
   weaponChunkHooks.isMultiplayer = []() -> int32_t { return ghNetwork; };
   weaponChunkHooks.isServer = []() -> int32_t { return ghServer; };
   weaponChunkHooks.applyDifficultyWeapon = [](float damage, int32_t) { return damage; };  // (the original's stood in alike)
@@ -65,7 +62,6 @@ PROBE void probe_gh_network(int32_t on, int32_t server) { ghNetwork = on, ghServ
 PROBE void probe_gh_disables(int32_t status) { ghDisables = status; }
 PROBE void probe_gh_unhook() {
   warriorHooks.injure = nullptr;
-  gvehicleHooks.moverAttackChance = nullptr;
   weaponChunkHooks.isMultiplayer = nullptr;
   weaponChunkHooks.isServer = nullptr;
   weaponChunkHooks.applyDifficultyWeapon = nullptr;
@@ -78,12 +74,11 @@ PROBE int32_t probe_gh_log(uint64_t* out, int32_t cap) {
 }
 PROBE uint32_t probe_gh_seed() { return crt::randSeed(); }
 
-// The world a call reads: the time, the random seed, the invulnerability flag, what the attack chance answers.
-PROBE void probe_gh_env(float time, uint32_t seed, int32_t cantTouch, float attack) {
+// The world a call reads: the time, the random seed, the invulnerability flag, 
+PROBE void probe_gh_env(float time, uint32_t seed, int32_t cantTouch) {
   events.scenarioTime = time;
   crt_srand(seed);
   events.CantTouchThis = cantTouch;
-  attackValue = attack;
 }
 
 // The vehicle's parts, set: 0 an armor location's points, 1 a body location (structure a, state b, most c), 2 the

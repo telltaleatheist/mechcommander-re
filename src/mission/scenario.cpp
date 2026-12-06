@@ -696,3 +696,15 @@ void Scenario::destroy() {
   ::operator delete(waypointMarkers);
   waypointMarkers = nullptr;
 }
+
+int32_t GameDifficulty = 0;
+int32_t globalPlayerSkills[2] = {};
+int32_t globalEnemySkills[2] = {};
+
+// MCX.EXE 2.99.7.2601 @ 0x0072fc60 ?applyDifficultySkill@@YAMMH@Z (applyDifficultySkill)
+float applyDifficultySkill(float skill, int32_t isPlayer) {
+  const int32_t* const percent = isPlayer != 0 ? globalPlayerSkills : globalEnemySkills;
+  if (GameDifficulty == 0) return float(double(skill) * (double(percent[0]) / 100.0));
+  if (GameDifficulty == 2) return float(double(skill) * (double(percent[1]) / 100.0));
+  return skill;
+}

@@ -12,7 +12,9 @@
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
 #include "Object/contact.h"
+#include "Lib/cvmath.h"
 #include "Object/cmponent.h"
+#include "mission/scenario.h"
 #include "Object/control.h"
 #include "Object/dyn.h"
 #include "Object/group.h"
@@ -833,6 +835,144 @@ int32_t Mover::isRevealed() {
   if (bits->getFlag(row, col) != 0 || bits->getFlag(row + 1, col) != 0 || bits->getFlag(row + 1, col + 1) != 0)
     return 1;
   return bits->getFlag(row, col + 1) != 0 ? 1 : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068b390 ?weaponInRange@Mover@@UAEJJM@Z (Mover::weaponInRange)
+int32_t Mover::weaponInRange(int32_t itemIndex, float distance) {
+  const float* const range = MasterComponentList[inventory[itemIndex].masterId].weapon.range;
+  if (!x87Below(double(range[0]), double(distance))) return 0;
+  if (!x87Below(double(range[1]), double(distance))) return 2;
+  if (!x87Below(double(range[2]), double(distance))) return 3;
+  return x87Below(double(range[3]), double(distance)) ? 0 : 4;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068c1e0 ?isWeaponReady@Mover@@UAEHJ@Z (Mover::isWeaponReady)
+int32_t Mover::isWeaponReady(int32_t itemIndex) {
+  const MoverInventoryItem& item = inventory[itemIndex];
+  if (item.broken != 0) return 0;
+  return x87BelowOrEqual(double(item.readyTime), double(events.scenarioTime)) ? 1 : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068c3f0 ?reduceAmmo@Mover@@UAEJJJ@Z (Mover::reduceAmmo)
+int32_t Mover::reduceAmmo(int32_t ammoMasterId, int32_t amount) {
+  const int32_t first = numWeapons + numOther, end = int32_t(numAmmos) + first;
+  int32_t left = amount;
+  for (int32_t i = first; i < end; i++) {
+    MoverInventoryItem& item = inventory[i];
+    if (uint32_t(item.masterId) != uint32_t(ammoMasterId)) continue;
+    if (left < item.amount) {
+      item.amount = int16_t(item.amount - int16_t(left));
+      break;
+    }
+    left -= item.amount;
+    item.amount = 0;
+  }
+  for (int32_t i = 0; i < numAmmoTypes; i++) {
+    if (ammoTypeTotals[i * 3] != ammoMasterId) continue;
+    int32_t& total = ammoTypeTotals[i * 3 + 1];
+    const int32_t old = total;
+    total = old - amount;
+    if (old - amount < 1) {
+      total = 0;
+      calcLongestRangeWeapon();
+      calcWeaponEffectiveness(0);
+      calcOptimalRange(nullptr);
+    }
+    return amount;
+  }
+  return amount;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068c4f0 ?deductWeaponShot@Mover@@UAEXJJ@Z (Mover::deductWeaponShot)
+void Mover::deductWeaponShot(int32_t itemIndex, int32_t shots) {
+  if (shots > 0) reduceAmmo(MasterComponentList[inventory[itemIndex].masterId].weapon.ammoMasterId, shots);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687290 ?reduceAntiMissileAmmo@Mover@@UAEXJ@Z (Mover::reduceAntiMissileAmmo)
+void Mover::reduceAntiMissileAmmo(int32_t shots) {
+  if (shots > 0) reduceAmmo(MasterComponentList[inventory[field150[1]].masterId].weapon.ammoMasterId, shots);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006872e0 ?fireAntiMissileSystem@Mover@@UAEJJAAJ@Z (Mover::fireAntiMissileSystem)
+int32_t Mover::fireAntiMissileSystem(int32_t missiles, int32_t& shot) {
+  for (int32_t i = 0; i < int8_t(field150[0]); i++) {
+    if (missiles <= 0) continue;
+    const MoverInventoryItem& item = inventory[field150[1 + i]];
+    if (ammoTypeTotals[item.ammoType * 3 + 1] <= 0) continue;
+    const int32_t system = int32_t(item.masterId) == MasterClanAntiMissileSystemID ? 1 : 0;
+    for (int32_t k = 0; k < AntiMissileSystemStats[system][0]; k++) missiles += -1 - RandomNumber(6);
+    shot = (RandomNumber(6) + 1) * AntiMissileSystemStats[system][1];
+  }
+  return missiles < 0 ? 0 : missiles;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068c770 ?calcAttackChance@Mover@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z
+float Mover::calcAttackChance(GameObject* target, int32_t aimLocation, float, int32_t weapon, float modifiers,
+                              int32_t* rangeClass, vector_3d* targetPoint) {
+  if (weapon < numOther || weapon >= numOther + numWeapons) return -9999.0f;
+  vector_3d at;
+  if (target != nullptr) {
+    at = target->getPosition();
+  } else {
+    if (targetPoint == nullptr) return -9999.0f;
+    at = *targetPoint;
+  }
+  float skill = pilot != nullptr ? float(int32_t(pilot->skills[3])) : 0.0f;  // FIX (A): no pilot, skill 0
+  if (events.MPlayer == nullptr && homeTeam != nullptr)  // FIX (A): no home team, the skill as it is
+    skill = applyDifficultySkill(skill, getAlignment() == homeTeam->alignment ? 1 : 0);
+  const float distance = distanceFrom(at);
+  if (rangeClass != nullptr) {
+    if (!x87BelowOrEqual(double(distance), double(WeaponRange[0]))) {
+      *rangeClass = x87BelowOrEqual(double(distance), double(WeaponRange[1])) ? 1 : 2;
+    } else {
+      *rangeClass = 0;
+    }
+  }
+  const float* const range = MasterComponentList[inventory[weapon].masterId].weapon.range;
+  float rangeModifier;
+  if (!x87Below(double(range[0]), double(distance))) return -1.0f;
+  if (!x87Below(double(range[1]), double(distance))) {
+    rangeModifier = WeaponFireModifiers[0];
+  } else if (!x87Below(double(range[2]), double(distance))) {
+    rangeModifier = WeaponFireModifiers[1];
+  } else if (!x87Below(double(range[3]), double(distance))) {
+    rangeModifier = WeaponFireModifiers[2];
+  } else {
+    return -1.0f;
+  }
+  modifiers = float(double(rangeModifier) + double(modifiers));
+  const int32_t kind = target != nullptr ? target->objectClass : 0;  // FIX (A): no target to read a class from
+  if (aimLocation != -1 && kind == 2) {
+    if (aimLocation > -1 && aimLocation <= 7) {
+      const float aimModifier = aimLocation == 0 ? WeaponFireModifiers[3]
+                                : aimLocation <= 3 ? WeaponFireModifiers[4] : WeaponFireModifiers[5];
+      modifiers = float(double(aimModifier) + double(modifiers));
+    }
+  } else if (target != nullptr) {
+    if (kind == 2 || kind == 3 || kind == 4 || kind == 8) {
+      const vector_3d v = target->getVelocity();
+      if (target == stationaryTarget) {
+        const double speed = std::sqrt(double(v.x) * double(v.x) + double(v.y) * double(v.y) + double(v.z) * double(v.z));
+        if (x87Equal(speed, 0.0)) {
+          stationaryTime = float(double(shell.frameLength) + double(stationaryTime));
+        } else {
+          stationaryTime = 0.0f;
+        }
+        if (!x87Equal(double(stationaryTime), 0.0)) {
+          double fraction = 1.0;
+          if (x87Below(double(stationaryTime), double(MaxStationaryTime)))
+            fraction = double(stationaryTime) / double(MaxStationaryTime);
+          modifiers = float(double(WeaponFireModifiers[23]) * fraction + double(modifiers));
+        }
+      } else {
+        stationaryTarget = target;
+        stationaryTime = 0.0f;
+      }
+    } else {
+      modifiers = float(double(WeaponFireModifiers[6]) + double(modifiers));
+    }
+  }
+  return float((double(modifiers) + 100.0) * 0.01 * double(skill));
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068cde0 ?isWithdrawing@Mover@@UAEHXZ (Mover::isWithdrawing)

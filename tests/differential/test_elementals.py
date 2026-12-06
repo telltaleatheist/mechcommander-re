@@ -22,7 +22,7 @@ answer, the elemental's 0x8d8 bytes (pointers by what they name, floats within a
 control and orders, its appearance, its pilot, the logs, the Fatal reports; the heaps every 100 rounds and at the
 end, after every elemental is deleted (its destructor).
 
-Stood in for on both sides, logged and compared in order: Mover::calcAttackChance (44), InterfaceObject::RemoveMech
+Stood in for on both sides, logged and compared in order: InterfaceObject::RemoveMech
 (43), ElementalType::handleDestruction (45). Never asked (the original's crashes; tests/test_elementals_bounds.cpp):
 a hit on an elemental with no pilot, getThrottle with no control, getVitalInfo with no interface name (a profile that
 failed before its Name).
@@ -45,7 +45,7 @@ from fastfiles import FAST_FILES, FF_INIT, MAX_FAST_FILES, archives, s32  # noqa
 from original import finish  # noqa: E402
 from packfiles import FIT_CLOSE, FIT_CTOR, FIT_OPEN  # noqa: E402
 from terrain import Fail, bits, f32  # noqa: E402
-from test_effects import I32, P, U32, U64, close, fl  # noqa: E402
+from test_effects import F, I32, P, U32, U64, close, fl  # noqa: E402
 from test_move import FILE_DELETE, FILE_NEW  # noqa: E402
 from test_terrobjs import terrobj_world  # noqa: E402
 from warrior import Pilots  # noqa: E402
@@ -70,7 +70,9 @@ NAMES = {0: 'init()', 4: 'calcCV', 5: 'handleWeaponHit', 6: 'getVitalInfo', 7: '
          22: 'calcLongestRangeWeapon', 23: 'getWeaponShots', 24: 'isWeaponIndex'}
 LOAD_GAME_SYSTEM = 0x0065a8b0
 DAMAGE_ON_IMPACT, NO_JUMP_RANGE = 0x007dd0c8, 0x0078f100
-REMOVE_MECH, ATTACK_CHANCE, EL_DESTRUCTION = 0x006d05f0, 0x0068c770, 0x0065b3b0
+REMOVE_MECH, EL_DESTRUCTION = 0x006d05f0, 0x0065b3b0
+DIFFICULTY, PLAYER_SKILLS, ENEMY_SKILLS = 0x007a5510, 0x00808fd0, 0x00808c9c
+WEAPON_RANGE, MAX_STATIONARY, FIRE_MODIFIERS = 0x00791888, 0x007e3704, 0x00790cb8
 CREATE_RETURN = 0x0065b4be  # createInstance, just past its operator new
 INIT_LIST, COMPONENT_LIST, CLAN_AMS, IS_AMS = 0x00656810, 0x007dd054, 0x0078ebc0, 0x0078ebc4
 PLAYER_CONTROL_VT, AI_CONTROL_VT, CONTROL_DATA_VT = 0x0077db70, 0x0077db80, 0x0077db5c
@@ -83,7 +85,7 @@ ITEM_UNSET = {0: (2, 3, 8, 9, 0xa, 0xb, 0x15, 0x16, 0x17), 1: (2, 3, 9, 0xa, 0xb
                                                                                             0x17)}
 # The pointers past BigGameObject's, by offset: how the port's is named (1 to 7 probe_el_block's kinds, 0 paired).
 MOVER_POINTERS = {0xc4: 3, 0xf8: 1, 0x10c: 2, 0x114: 1, 0x11c: 2, 0x124: 0, 0x128: 0, 0x12c: 0, 0x130: 0,
-                  0x188: 0, 0x1c4: 4, 0x1c8: 5, 0x1cc: 6, 0x1d4: 0, 0x7cc: 0}
+                  0x188: 0, 0x1c4: 4, 0x1c8: 5, 0x1cc: 6, 0x1d4: 0, 0x7cc: 0, 0x894: 0}
 TAIL_FLOATS = (0x8a0, 0x8a4, 0x8ac, 0x8b0, 0x8b4)
 # The ElementalActor's words nothing writes (test_appearance_render.py's), its block's fill.
 ACTOR_UNWRITTEN = (0x68, 0x88)
@@ -94,7 +96,7 @@ SIGNATURES = {
     'probe_el_kind': ([P], I32), 'probe_el_block': ([I32, P], U32),
     'probe_el_tail': ([P, ctypes.c_char_p, PU64], None), 'probe_el_set_tail': ([P, ctypes.c_char_p, P], None),
     'probe_el_item': ([P, I32, ctypes.c_char_p], None), 'probe_el_set_item': ([P, I32, ctypes.c_char_p], None),
-    'probe_el_set_ammo_word': ([P, I32, I32], None), 'probe_el_attack_answer': ([ctypes.c_float], None), 'probe_el_hooks': ([], None),
+    'probe_el_set_ammo_word': ([P, I32, I32], None), 'probe_el_fire_world': ([I32, ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_float), ctypes.c_float, ctypes.POINTER(ctypes.c_float), ctypes.c_float], None), 'probe_el_hooks': ([], None),
     'probe_el_unhook': ([], None), 'probe_el_log': ([PU64, I32], I32), 'probe_el_call': ([P, I32, PU64, PU64], I32),
     'probe_el_game_system': ([P], I32), 'probe_el_game_globals': ([ctypes.POINTER(ctypes.c_float)], None),
     'probe_mo_layout': ([PI32, PI32, PI32], I32), 'probe_mo_get': ([P, ctypes.c_char_p, PU64], None),
@@ -138,21 +140,10 @@ class Elementals(tb.Buildings, Pilots):
         o.uc.hook_add(UC_HOOK_CODE, fresh, begin=CREATE_RETURN, end=CREATE_RETURN)
         o.stub_function(REMOVE_MECH, lambda o: elog((43, o.arg(0))), 4)
         o.stub_function(EL_DESTRUCTION, lambda o: elog((45, o.ecx, o.arg(0), o.arg(1)), 1), 8)
-        # Mover::calcAttackChance answers a float: a routine that logs (a stub), then loads the test's answer.
-        self.answer_at = o.alloc(4)
-        o.write(self.answer_at, struct.pack('<f', 0.0))
-        logger = o.code(b'\xc3')
 
-        def chance(o):
-            point = o.arg(7)
-            xyz = struct.unpack('<3I', bytes(o.read(point, 12))) if point else (0, 0, 0)
-            if o.arg(6):
-                o.u32(o.arg(6), 2)
-            return elog((44, o.ecx, o.arg(1), o.arg(2), o.arg(3), o.arg(4), o.arg(5), int(o.arg(6) != 0)) + xyz)
-        o.stub_function(logger, chance, 0)
-        routine = o.code(b'\xe8\0\0\0\0\xd9\x05' + struct.pack('<I', self.answer_at) + b'\xc2\x1c\x00')
-        o.write(routine + 1, struct.pack('<i', logger - (routine + 5)))
-        o.write(ATTACK_CHANCE, b'\xe9' + struct.pack('<i', routine - (ATTACK_CHANCE + 5)))
+    def write_pilot_skill(self, addr, value):
+        """The pilot's gunnery (+0x24, a byte) on both sides."""
+        self.pilot_write(self.pilot_of[addr], 0x24, bytes([value & 0xff]))
 
     def world(self, mp=None):
         """Never a network game: Mover::init's player name (a string table's) is the mover tests'."""
@@ -733,27 +724,51 @@ class Elementals(tb.Buildings, Pilots):
                     raise Fail(f'{what}: getVitalInfo\'s record at +{k:#x}: original {x[k:k + 16].hex()}, port '
                                f'{y[k:k + 16].hex()} ({len(x)} and {len(y)} bytes)')
         elif fn == 7:
+            # Mover::calcAttackChance, real on both sides: the difficulty and skills, the range classes, the fire
+            # modifiers, how long a target must stand still, the pilot's gunnery, and a target (an object or a place).
+            # (The world is drawn from its own generator: the rounds' draws are the earlier tests' stream.)
             target = rng.choice([0] + [x for x in self.kind if x != addr][:20])
-            answer = f32(rng.choice((0.0, 55.5, -1.0)))
-            o.write(self.answer_at, struct.pack('<f', answer))
-            self.probe.probe_el_attack_answer(answer)
+            rng.choice((0.0, 55.5, -1.0))
             given_class, given_point = rng.choice((0, 1)), rng.choice((0, 1))
             point = o.alloc(12)
             xyz = [f32(rng.uniform(-300, 300)) for _ in range(3)]
             o.write(point, struct.pack('<3f', *xyz))
             cls = o.alloc(4)
             o.u32(cls, u32(-7))
-            rng_, mods = f32(rng.uniform(0, 400)), f32(rng.uniform(-30, 30))
+            rng_, extra = f32(rng.uniform(0, 400)), f32(rng.uniform(-30, 30))
             aim = rng.choice((-1, 0, 3))
-            self.call(FUNCTIONS[7], ecx=addr, args=(target, u32(aim), bits(rng_), u32(index), bits(mods),
+            more = random.Random(bits(rng_) ^ bits(extra) ^ index)
+            if target == 0:
+                aim = -1  # (the original reads the target's class through 0)
+            elif more.random() < 0.3:
+                aim = more.choice((1, 2, 4, 5, 7, 9, -4))
+            diff = more.choice((0, 1, 2))
+            skills = [more.randrange(0, 150) for _ in range(4)]
+            ranges = [f32(more.uniform(0, 300)) for _ in range(3)]
+            ranges[1] = f32(ranges[0] + more.uniform(0, 400))
+            stationary = f32(more.choice((0.0, 1.0, 5.0, more.uniform(0, 20))))
+            mods = [f32(more.uniform(-100, 100)) for _ in range(30)]
+            length = f32(more.choice((0.016, 0.05, 0.25)))
+            o.u32(DIFFICULTY, diff)
+            o.write(PLAYER_SKILLS, struct.pack('<2i', *skills[:2]))
+            o.write(ENEMY_SKILLS, struct.pack('<2i', *skills[2:]))
+            o.write(WEAPON_RANGE, struct.pack('<3f', *ranges))
+            o.write(MAX_STATIONARY, struct.pack('<f', stationary))
+            o.write(FIRE_MODIFIERS, struct.pack('<30f', *mods))
+            o.write(0x00794730, struct.pack('<f', length))
+            self.probe.probe_el_fire_world(diff, (I32 * 4)(*skills), (F * 3)(*ranges), stationary, (F * 30)(*mods), length)
+            self.write_pilot_skill(addr, more.randrange(-5, 20))
+            self.call(FUNCTIONS[7], ecx=addr, args=(target, u32(aim), bits(rng_), u32(index), bits(extra),
                                                     cls if given_class else 0, point if given_point else 0))
             a = f32(float(o.st0()))
             out = (U64 * 8)()
-            words = [self.o2p.get(target, 0) if target else 0, u32(aim), bits(rng_), u32(index), bits(mods),
+            words = [self.o2p.get(target, 0) if target else 0, u32(aim), bits(rng_), u32(index), bits(extra),
                      given_class, given_point] + [bits(v) for v in xyz]
             self.probe.probe_el_call(self.o2p[addr], 7, (U64 * 12)(*words), out)
-            self.check(f'{what}: calcAttackChance({index})', (a, s32(o.r32(cls)) if given_class else -7),
-                       (fl(out[0]), s32(out[1])))
+            if not close(a, fl(out[0])) and not (a != a and fl(out[0]) != fl(out[0])):
+                raise Fail(f'{what}: calcAttackChance({index}): original {a!r}, port {fl(out[0])!r}')
+            self.check(f'{what}: calcAttackChance({index}) range class', s32(o.r32(cls)) if given_class else -7,
+                       s32(out[1]))
         elif fn == 8:
             flag = rng.choice((0, 1))
             v = o.alloc(12)

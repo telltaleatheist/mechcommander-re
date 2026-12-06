@@ -1672,6 +1672,24 @@ void MechWarrior::setAlarmTacOrder(TacticalOrder order, int32_t priority) {
 // --- MechWarrior: its alarms ------------------------------------------------------------------------------------
 // The alarms are the callers' numbers, 0 to 16 (docs/pilots.md, "Alarms").
 
+// MCX.EXE 2.99.7.2601 @ 0x006a3060 ?updateAttackerStatus@MechWarrior@@QAEXKM@Z (MechWarrior::updateAttackerStatus)
+void MechWarrior::updateAttackerStatus(uint32_t attackerPartId, float time) {
+  const int32_t count = field2b8;
+  int32_t at = 0;
+  while (at < count) {
+    uint32_t id;
+    std::memcpy(&id, field128 + 8 * at, 4);
+    if (id == attackerPartId) break;
+    at++;
+  }
+  if (at == count) {
+    if (count == 0x32) return;
+    std::memcpy(field128 + 8 * count, &attackerPartId, 4);
+    field2b8 = count + 1;
+  }
+  std::memcpy(field128 + 8 * at + 4, &time, 4);
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x006a72c0 ?triggerAlarm@MechWarrior@@QAEJJK@Z (MechWarrior::triggerAlarm)
 // The cause kept, up to 10 a round: -1 when the record is full.
 int32_t MechWarrior::triggerAlarm(int32_t alarm, uint32_t cause) {

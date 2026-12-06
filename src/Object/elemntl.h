@@ -32,9 +32,6 @@ class ElementalType : public ObjectType {
 
 // What an elemental reaches that later stories port: hooks until then. Unset, nothing is done.
 struct ElementalHooks {
-  // Mover::calcAttackChance (0x0068c770): a weapon's chance to hit. Unset: 0.
-  float (*moverAttackChance)(Mover* mover, GameObject* target, int32_t aimLocation, float range, int32_t weapon,
-                             float modifiers, int32_t* rangeClass, vector_3d* targetPoint) = nullptr;
   // InterfaceObject::RemoveMech (0x006d05f0): the interface lets a dead marine go (its part id).
   void (*removeMech)(int32_t partId) = nullptr;
 };
@@ -92,9 +89,9 @@ class Elemental : public Mover {
   int32_t calcCV(int maximum) override;                                   // +0x268
   // +0x270 MCX.EXE 2.99.7.2601 @ 0x0065e580 ?getBodyState@Elemental@@UAEJXZ (Elemental::getBodyState)
   int32_t getBodyState() override { return 0; }
-  // +0x300 (Mover's isn't declared until it is ported)
+  // +0x300 MCX.EXE 2.99.7.2601 @ 0x0065e590 ?calcAttackChance@Elemental@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z
   float calcAttackChance(GameObject* target, int32_t aimLocation, float range, int32_t weapon, float modifiers,
-                         int32_t* rangeClass, vector_3d* targetPoint);
+                         int32_t* rangeClass, vector_3d* targetPoint) override;
   // +0x308 MCX.EXE 2.99.7.2601 @ 0x0065e5f0 ?hitInventoryItem@Elemental@@UAEJJH@Z (Elemental::hitInventoryItem)
   int32_t hitInventoryItem(int32_t, int) override { return 0; }
   // +0x33c MCX.EXE 2.99.7.2601 @ 0x0065bc10 ?canJump@Elemental@@UAEHXZ (Elemental::canJump)

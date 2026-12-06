@@ -1,5 +1,7 @@
 // object\group: a group of movers (the original's L:\mcx\Object\group.cpp; only its memory so far). docs/teams.md.
 #include "Object/group.h"
+#include "Object/gameobj.h"
+#include "Object/warrior.h"
 
 #include "Lib/Heap.h"
 
@@ -11,4 +13,13 @@ void* MoverGroup::operator new(size_t size) noexcept {
 
 void MoverGroup::operator delete(void* p) noexcept {
   if (p != nullptr) heapObjectDelete(systemHeap, p);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00668b60 ?triggerAlarm@MoverGroup@@QAEXJK@Z (MoverGroup::triggerAlarm)
+// FIX (A): docs/fixes.md (MoverGroup::triggerAlarm).
+void MoverGroup::triggerAlarm(int32_t alarm, uint32_t cause) {
+  for (int32_t i = 0; i < numMovers && i < MAX_MOVERGROUP_COUNT; i++) {
+    if (movers[i] == nullptr) continue;
+    if (MechWarrior* pilot = movers[i]->getPilot()) pilot->triggerAlarm(alarm, cause);
+  }
 }

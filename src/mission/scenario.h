@@ -75,6 +75,11 @@ struct ScenarioHooks {
 };
 extern ScenarioHooks scenarioHooks;
 
+extern int32_t GameDifficulty;        // 0x007a5510 0 easy, 2 hard
+extern int32_t globalPlayerSkills[2];  // 0x00808fd0 the player's skill percent at difficulty 0 and 2
+extern int32_t globalEnemySkills[2];   // 0x00808c9c the enemy's
+// MCX.EXE 2.99.7.2601 @ 0x0072fc60 ?applyDifficultySkill@@YAMMH@Z (applyDifficultySkill)
+float applyDifficultySkill(float skill, int32_t isPlayer);
 extern float minFrameLength;          // 0x007a1c28
 extern uint32_t MissionStartTime;     // 0x008093f0
 extern float runningTime;             // 0x008093f4

@@ -18,9 +18,12 @@
 #include "Object/control.h"
 #include "Object/bldng.h"
 #include "Object/elemntl.h"
+#include "Object/group.h"
+#include "Object/team.h"
 #include "Object/gvehicl.h"
 #include "Object/gameobj.h"
 #include "Object/mover.h"
+#include "mission/scenario.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/warrior.h"
@@ -395,4 +398,46 @@ TEST(elementals_marine_with_no_mech_list) {
   EXPECT(NumMarines == 2);
   NumMarines = savedMarines;
   clanMechList = savedLists[0], innerSphereMechList = savedLists[1];
+}
+
+// calcAttackChance with no pilot, with no home team, and with a place and an aim (no target to read a class from):
+// the original reads through 0 at +0x964, the home team and the target's class; the port takes skill 0, the skill as
+// it is, and class 0.
+TEST(elementals_attack_chance_without_pilot_team_or_target) {
+  World world;
+  MasterComponent& w = MasterComponentList[6];
+  w.weapon.range[0] = -1.0f, w.weapon.range[1] = w.weapon.range[2] = w.weapon.range[3] = 1e30f;
+  Elemental* e = newElemental();
+  MoverInventoryItem item{};
+  item.masterId = 6;
+  e->inventory = &item;
+  e->numOther = 0, e->numWeapons = 1;
+  e->position = vector_3d{0, 0, 0};
+  Team* savedHome = homeTeam;
+  homeTeam = nullptr;
+  EXPECT(e->pilot == nullptr);
+  vector_3d point{3.0f, 0.0f, 0.0f};
+  int32_t rangeClass = -1;
+  const float chance = e->Mover::calcAttackChance(nullptr, 2, 0.0f, 0, 0.0f, &rangeClass, &point);
+  EXPECT(chance == 0.0f);  // (no pilot: skill 0)
+  EXPECT(rangeClass == 0);
+  EXPECT(e->Mover::calcAttackChance(nullptr, -1, 0.0f, 0, 0.0f, nullptr, nullptr) == -9999.0f);
+  homeTeam = savedHome;
+  e->inventory = nullptr;
+  deleteElemental(e);
+}
+
+// triggerAlarm on a group of more than 12 movers, with a null mover and with a mover with no pilot: the original
+// walks numMovers slots (past its 12) and calls through a null pilot's alarm; the port keeps to the 12 and skips both.
+TEST(elementals_group_alarm_past_its_movers_or_without_a_pilot) {
+  World world;
+  MoverGroup group{};
+  Elemental* e = newElemental();
+  group.numMovers = 40;
+  group.movers[0] = nullptr;
+  group.movers[1] = e;
+  EXPECT(e->getPilot() == nullptr);
+  group.handleMateFiredWeapon(5);
+  group.triggerAlarm(0xd, 0);
+  deleteElemental(e);
 }

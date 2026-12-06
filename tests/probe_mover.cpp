@@ -96,7 +96,7 @@ const Field FIELDS[] = {
     FLD(0x7dc, BYTES, crashBlockPath), FLD(0x7e0, FLOATS, crashYieldTime),
     FLD(0x7e4, BYTES, pathLockLength),
     FLD(0x7e8, BYTES, pathLockList), FLD(0x888, BYTES, overlayWeightClass), FLD(0x88c, FLOATS, timeToClearSelection),
-    FLD(0x890, BYTES, field890), FLD(0x898, BYTES, salvageRoll), FLD(0x89c, BYTES, field89c),
+    FLD(0x890, FLOATS, stationaryTime), FLD(0x894, POINTER, stationaryTarget), FLD(0x898, BYTES, salvageRoll), FLD(0x89c, BYTES, field89c),
 };
 #undef FLD
 #undef SUB

@@ -223,6 +223,16 @@ original's size (`heapObjectNew`). Ported with the elementals (MC1-109):
   range k × `RangeRatingIncrement`: the pilot's gunnery, less 1000 when the weapon can't hit at that range (its short
   range isn't below it, or all of the others are), then damage × that × 10 ÷ the recycle time.
 
+The shared fire rules (MC1-162):
+
+- **`weaponInRange`** (`0x0068b390`, slot 0x294): the weapon's four ranges (+0x68 of its master part). 0 when the distance is within the first (the minimum), else 2, 3 or 4 by the next three, 0 past the last.
+- **`isWeaponReady`** (`0x0068c1e0`, slot 0x2cc): 0 for a broken item, else 1 when its ready time (+0x10) is not past the scenario time.
+- **`reduceAmmo`** (`0x0068c3f0`, slot 0x2e0): takes the amount from the ammo items of that master id in order, then from the ammo type's total; a total under 1 becomes 0 and runs `calcLongestRangeWeapon`, `calcWeaponEffectiveness(0)` and `calcOptimalRange(0)`. Answers the amount.
+- **`deductWeaponShot`** (`0x0068c4f0`, slot 0x2f4) and **`reduceAntiMissileAmmo`** (`0x00687290`, slot 0x54) call it with the weapon's (or the first anti-missile item's) ammo master id when the shots are above 0.
+- **`fireAntiMissileSystem`** (`0x006872e0`, slot 0x58): each anti-missile item (count at +0x150, indices after it) with ammo shoots down 1 + a roll of 6 missiles times the system's first figure (`AntiMissileSystemStats`, `0x007918cc`: the Clan system's master id is `MasterClanAntiMissileSystemID`), and sets the shot to (a roll of 6 + 1) times its second. Answers the missiles left, at least 0.
+- **`calcAttackChance`** (`0x0068c770`, slot 0x300): -9999 for an index outside the weapons, or with neither target nor point. The pilot's gunnery, changed by `applyDifficultySkill` (`0x0072fc60`: `GameDifficulty` 0 scales by the player's or enemy's first percent, 2 by the second) when there is no network game and a home team. The range classes from `WeaponRange`; -1 outside the weapon's ranges; the modifiers add the range's, the aim's against a mover (class 2), and for the other movers (2, 3, 4, 8) the stationary bonus (`MaxStationaryTime`, `WeaponFireModifiers[23]`), else `WeaponFireModifiers[6]`. The answer is (modifiers + 100) × 0.01 × the skill.
+- **`MechWarrior::updateAttackerStatus`** (`0x006a3060`) keeps (part id, time) pairs, up to 50, at +0x128 (count +0x2b8); **`MoverGroup::handleMateFiredWeapon`** (`0x00668c00`) raises alarm 0xd on each member's pilot through `triggerAlarm` (`0x00668b60`).
+
 ## Each frame
 
 The AI's controls call `updateDamageTakenRate` (vtable +0x1f8); the network's call the three chunk functions

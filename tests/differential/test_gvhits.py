@@ -9,8 +9,7 @@ function on a vehicle whose armor, structure, inventory and words are drawn: sho
 attacker standing as a mover or as another class, or none), at each location, with parts and damage of every kind, in
 and out of a network game. The random seed, the answers, the shot after, the vehicle and the pilots, the network's hit
 chunk, a crew injury and the type's handleDestruction (each logged) are compared. MechWarrior::injure and
-Mover::calcAttackChance are stood in for on both sides (the original's by a stub and a few bytes of code, the port's
-hooks). calcHitLocation is also called with EDI drawn (the original ignores it: relFacingTo's second word is a stack slot). A hit location outside the five is not drawn (the original goes on through the armor table after its Fatal; the
+is stood in for on both sides (the original's by a stub and a few bytes of code, the port's hooks). Mover::calcAttackChance is real on both sides. calcHitLocation is also called with EDI drawn (the original ignores it: relFacingTo's second word is a stack slot). A hit location outside the five is not drawn (the original goes on through the armor table after its Fatal; the
 port's FIX (A) answers after it: the bounds test).
 """
 import ctypes
@@ -38,14 +37,17 @@ SIGNATURES = {
     'probe_gh_items': ([P, I32, ctypes.POINTER(ctypes.c_uint32)], None),
     'probe_gh_words': ([P, ctypes.POINTER(ctypes.c_uint32)], None), 'probe_gh_unhook': ([], None), 'probe_gh_seed': ([], ctypes.c_uint32),
     'probe_gh_log': ([ctypes.POINTER(U64), I32], I32),
-    'probe_gh_env': ([F, ctypes.c_uint32, I32, F], None),
+    'probe_gh_env': ([F, ctypes.c_uint32, I32], None),
+    'probe_el_fire_world': ([I32, ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_float), ctypes.c_float, ctypes.POINTER(ctypes.c_float), ctypes.c_float], None),
     'probe_gh_set': ([P, I32, I32, F, F, I32], None),
     'probe_gh_log_type': ([P], P), 'probe_gh_restore_type': ([P, P], None),
     'probe_gh_call': ([P, I32, P, F32P, ctypes.POINTER(I32)], F),
     'probe_gh_hit': ([P, P, I32, F, I32, F, I32, ctypes.POINTER(ctypes.c_uint32)], I32),
 }
 RAND_SEED, SCENARIO_TIME, CANT_TOUCH, NUM_COMPONENTS = 0x007a7074, 0x007f09c4, 0x007ab0f0, 0x007dd050
-INJURE, ATTACK_CHANCE = 0x006a2c10, 0x0068c770
+INJURE = 0x006a2c10
+DIFFICULTY, PLAYER_SKILLS, ENEMY_SKILLS = 0x007a5510, 0x00808fd0, 0x00808c9c
+WEAPON_RANGE, MAX_STATIONARY, FIRE_MODIFIERS = 0x00791888, 0x007e3704, 0x00790cb8
 FUNCTIONS = {0: 0x0066f730, 1: 0x0066a2e0, 2: 0x006700a0, 3: 0x0066f790, 4: 0x0066f7e0, 5: 0x006700d0, 6: 0x0066f8e0,
              7: 0x0066f900, 8: 0x0066fad0, 9: 0x0066f910, 10: 0x0066b8a0}
 NAMES = ('relFacingTo', 'relViewFacingTo', 'weaponLocked', 'calcAttackChance', 'calcHitLocation', 'handleWeaponHit',
@@ -98,9 +100,7 @@ class GVHits(GVNet):
         self.hits_off = False
         self.hlog = []
         self.hit_rounds = {}
-        self.attack_cell = o.alloc(4)
         self.shot_cell = o.alloc(0x40)
-        o.write(ATTACK_CHANCE, b'\xd9\x05' + struct.pack('<I', self.attack_cell) + b'\xc2\x1c\x00')
         self.reached_h = {}
         self.path = []
 
@@ -175,12 +175,26 @@ class GVHits(GVNet):
         t = f32(rng.choice((0.0, 10.0, 200.0, rng.uniform(0, 1000))))
         seed = rng.getrandbits(32)
         cant = rng.choice((0, 0, 0, 1))
-        attack = f32(rng.uniform(-30, 130))
         o.write(SCENARIO_TIME, struct.pack('<f', t))
         o.u32(RAND_SEED, seed)
         o.u32(CANT_TOUCH, cant)
-        o.write(self.attack_cell, struct.pack('<f', attack))
-        self.probe.probe_gh_env(t, seed, cant, attack)
+        self.probe.probe_gh_env(t, seed, cant)
+        # Mover::calcAttackChance's world, real on both sides.
+        diff = rng.choice((0, 1, 2))
+        skills = [rng.randrange(0, 150) for _ in range(4)]
+        ranges = [f32(rng.uniform(0, 300)) for _ in range(3)]
+        ranges[1] = f32(ranges[0] + rng.uniform(0, 400))
+        stationary = f32(rng.choice((0.0, 1.0, 5.0)))
+        mods = [f32(rng.uniform(-100, 100)) for _ in range(30)]
+        o.u32(DIFFICULTY, diff)
+        o.write(PLAYER_SKILLS, struct.pack('<2i', *skills[:2]))
+        o.write(ENEMY_SKILLS, struct.pack('<2i', *skills[2:]))
+        o.write(WEAPON_RANGE, struct.pack('<3f', *ranges))
+        o.write(MAX_STATIONARY, struct.pack('<f', stationary))
+        o.write(FIRE_MODIFIERS, struct.pack('<30f', *mods))
+        length = f32(rng.choice((0.016, 0.05, 0.25)))
+        o.write(0x00794730, struct.pack('<f', length))
+        self.probe.probe_el_fire_world(diff, (I32 * 4)(*skills), (F * 3)(*ranges), stationary, (F * 30)(*mods), length)
 
     def attacker(self, rng, m):
         """None, or another unit standing as a mover class or as another, with a drawn part id."""
@@ -271,7 +285,7 @@ class GVHits(GVNet):
         if fn == 3:
             lo, count = o.read(m + 0x118, 2)
             ints[0] = rng.choice((lo, lo + count - 1, lo - 1, lo + count, rng.randrange(0, 256)))
-            ints[1] = rng.randrange(0, 5)
+            ints[1] = -1  # (no target: the original reads its class through 0 when an aim is given; the bounds test)
             args = (0, ints[1], bits(f[3]), ints[0] & 0xffffffff, bits(f[4]), S, S + 0x10)
         if fn in (4, 5):
             att, att_saved = self.attacker(rng, m)

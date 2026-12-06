@@ -212,7 +212,8 @@ class Mover : public BigGameObject {
   int32_t pathLockList[10][4] = {};        // +0x7e8 each locked step's tile row, col, cell row, col
   int32_t overlayWeightClass = 0;          // +0x888
   float timeToClearSelection = 0;          // +0x88c
-  uint8_t field890[8] = {};                // +0x890 (init leaves them)
+  float stationaryTime = 0;                // +0x890 how long the target has stood still (init leaves it)
+  GameObject* stationaryTarget = nullptr;  // +0x894 the target calcAttackChance counts it for (init leaves it)
   int32_t salvageRoll = -999;              // +0x898 RollDice(MechSalvageChance) once, -999 before
   int32_t field89c = 0;                    // +0x89c
 
@@ -257,6 +258,10 @@ class Mover : public BigGameObject {
   float relViewFacingTo(vector_3d goal) override;
   void setSelected(int32_t set) override;
   int32_t isWithdrawing() override;
+  // +0x54 MCX.EXE 2.99.7.2601 @ 0x00687290 ?reduceAntiMissileAmmo@Mover@@UAEXJ@Z (Mover::reduceAntiMissileAmmo)
+  void reduceAntiMissileAmmo(int32_t shots) override;
+  // +0x58 MCX.EXE 2.99.7.2601 @ 0x006872e0 ?fireAntiMissileSystem@Mover@@UAEJJAAJ@Z (Mover::fireAntiMissileSystem)
+  int32_t fireAntiMissileSystem(int32_t missiles, int32_t& shot) override;
   // +0x190 MCX.EXE 2.99.7.2601 @ 0x00687d40 ?isRevealed@Mover@@UAEHXZ (Mover::isRevealed)
   int32_t isRevealed() override;
   // MCX.EXE 2.99.7.2601 @ 0x0065b890 ?getPilot@Mover@@UAEPAVMechWarrior@@XZ (Mover::getPilot)
@@ -370,16 +375,28 @@ class Mover : public BigGameObject {
   }
   // +0x2d4 MCX.EXE 2.99.7.2601 @ 0x0068c1a0 ?isWeaponMissile@Mover@@UAEHJ@Z (Mover::isWeaponMissile)
   virtual int32_t isWeaponMissile(int32_t itemIndex);
+  // +0x294 MCX.EXE 2.99.7.2601 @ 0x0068b390 ?weaponInRange@Mover@@UAEJJM@Z (Mover::weaponInRange)
+  // 0 out of range or under the minimum, 2 short, 3 medium, 4 long (a weapon's range classes against the distance).
+  virtual int32_t weaponInRange(int32_t itemIndex, float distance);
+  // +0x2cc MCX.EXE 2.99.7.2601 @ 0x0068c1e0 ?isWeaponReady@Mover@@UAEHJ@Z (Mover::isWeaponReady)
+  virtual int32_t isWeaponReady(int32_t itemIndex);
   // +0x2d8 MCX.EXE 2.99.7.2601 @ 0x0068c270 ?startWeaponRecycle@Mover@@UAEXJ@Z (Mover::startWeaponRecycle)
   virtual void startWeaponRecycle(int32_t itemIndex);
+  // +0x2e0 MCX.EXE 2.99.7.2601 @ 0x0068c3f0 ?reduceAmmo@Mover@@UAEJJJ@Z (Mover::reduceAmmo)
+  virtual int32_t reduceAmmo(int32_t ammoMasterId, int32_t amount);
   // +0x2e4 MCX.EXE 2.99.7.2601 @ 0x0065b930 ?getNumAmmoTypes@Mover@@UAEJXZ (Mover::getNumAmmoTypes)
   virtual int32_t getNumAmmoTypes() { return numAmmoTypes; }
   virtual int32_t getAmmoType(int32_t ammoIndex);       // +0x2e8
   virtual int32_t getAmmoTypeTotal(int32_t ammoIndex);  // +0x2ec
   virtual int32_t getAmmoTypeStart(int32_t ammoIndex);  // +0x2f0
+  // +0x2f4 MCX.EXE 2.99.7.2601 @ 0x0068c4f0 ?deductWeaponShot@Mover@@UAEXJJ@Z (Mover::deductWeaponShot)
+  virtual void deductWeaponShot(int32_t itemIndex, int32_t shots);
   // +0x2f8 MCX.EXE 2.99.7.2601 @ 0x0068c310 ?needsRefit@Mover@@UAEHH@Z (Mover::needsRefit)
   // A mech with no refit under way and something short: armor or structure (not when ammoOnly), or ammo.
   virtual int32_t needsRefit(int32_t ammoOnly);
+  // +0x300 MCX.EXE 2.99.7.2601 @ 0x0068c770 ?calcAttackChance@Mover@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z
+  virtual float calcAttackChance(GameObject* target, int32_t aimLocation, float range, int32_t weapon, float modifiers,
+                                 int32_t* rangeClass, vector_3d* targetPoint);
   // +0x304 MCX.EXE 2.99.7.2601 @ 0x0065b9a0 ?calcAttackModifier@Mover@@UAEMPAVGameObject@@JH@Z (Mover::calcAttackModifier)
   virtual float calcAttackModifier(GameObject*, int32_t, int) { return 0.0f; }
   // +0x308 MCX.EXE 2.99.7.2601 @ 0x0065b9b0 ?hitInventoryItem@Mover@@UAEJJH@Z (Mover::hitInventoryItem)

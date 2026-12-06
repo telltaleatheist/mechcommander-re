@@ -37,12 +37,6 @@ extern int32_t NumMarines;                          // 0x007de524
 // The chance (in a hundred) of each critical hit calcCriticalHitV rolls, 0 to 10.
 extern int32_t GroundVehicleCriticalHitTable[11];   // 0x0078fd60
 
-struct GroundVehicleHooks {
-  // Mover::calcAttackChance (0x0068c770). Unset: 0.
-  float (*moverAttackChance)(Mover* mover, GameObject* target, int32_t aimLocation, float range, int32_t weapon,
-                             float modifiers, int32_t* rangeClass, vector_3d* targetPoint) = nullptr;
-};
-extern GroundVehicleHooks gvehicleHooks;
 
 class GroundVehicleType : public ObjectType {
  public:
@@ -211,8 +205,8 @@ class GroundVehicle : public Mover {
   // +0x290 MCX.EXE 2.99.7.2601 @ 0x006700a0 ?weaponLocked@GroundVehicle@@UAEMJVvector_3d@@@Z (GroundVehicle::weaponLocked)
   virtual float weaponLocked(int32_t weapon, vector_3d goal);
   // +0x300 MCX.EXE 2.99.7.2601 @ 0x0066f790 ?calcAttackChance@GroundVehicle@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z
-  virtual float calcAttackChance(GameObject* target, int32_t aimLocation, float range, int32_t weapon, float modifiers,
-                                 int32_t* rangeClass, vector_3d* targetPoint);
+  float calcAttackChance(GameObject* target, int32_t aimLocation, float range, int32_t weapon, float modifiers,
+                         int32_t* rangeClass, vector_3d* targetPoint) override;
   // +0x50 MCX.EXE 2.99.7.2601 @ 0x0066f7e0 ?calcHitLocation@GroundVehicle@@UAEJPAVGameObject@@JJJ@Z (GroundVehicle::calcHitLocation)
   int32_t calcHitLocation(GameObject* attacker, int32_t weapon, int32_t attackSource, int32_t attackType) override;
   // +0x5c MCX.EXE 2.99.7.2601 @ 0x006700d0 ?handleWeaponHit@GroundVehicle@@UAEJPAU_WeaponShotInfo@@H@Z (GroundVehicle::handleWeaponHit)

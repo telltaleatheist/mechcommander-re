@@ -1069,13 +1069,10 @@ void Elemental::render() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0065e590 ?calcAttackChance@Elemental@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z
-// A weapon's chance, Mover's (a hook until ported); -1000 for an item that isn't a weapon.
 float Elemental::calcAttackChance(GameObject* target, int32_t aimLocation, float range, int32_t weapon,
                                   float modifiers, int32_t* rangeClass, vector_3d* targetPoint) {
   if (weapon >= numOther && weapon < numOther + numWeapons) {
-    if (elementalHooks.moverAttackChance == nullptr) return 0.0f;
-    return elementalHooks.moverAttackChance(this, target, aimLocation, range, weapon, modifiers, rangeClass,
-                                            targetPoint);
+    return Mover::calcAttackChance(target, aimLocation, range, weapon, modifiers, rangeClass, targetPoint);
   }
   return -1000.0f;
 }

@@ -80,7 +80,6 @@ int32_t DefaultPilotId = 653;
 char marineProfileName[80] = "PEM00001";
 int32_t NumMarines = 0;
 int32_t GroundVehicleCriticalHitTable[11] = {63, 1, 1, 1, 1, 1, 1, 6, 8, 11, 6};  // 0x0078fd60
-GroundVehicleHooks gvehicleHooks;
 
 // MCX.EXE 2.99.7.2601 @ 0x006692e0 ?init@GroundVehicleType@@QAEXXZ (GroundVehicleType::init)
 void GroundVehicleType::init() {
@@ -2119,8 +2118,7 @@ float GroundVehicle::weaponLocked(int32_t, vector_3d goal) { return relFacingTo(
 float GroundVehicle::calcAttackChance(GameObject* target, int32_t aimLocation, float range, int32_t weapon,
                                       float modifiers, int32_t* rangeClass, vector_3d* targetPoint) {
   if (weapon >= numOther && weapon < numOther + numWeapons) {
-    if (gvehicleHooks.moverAttackChance == nullptr) return 0.0f;
-    return gvehicleHooks.moverAttackChance(this, target, aimLocation, range, weapon, modifiers, rangeClass, targetPoint);
+    return Mover::calcAttackChance(target, aimLocation, range, weapon, modifiers, rangeClass, targetPoint);
   }
   return -1000.0f;
 }

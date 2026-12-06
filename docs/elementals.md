@@ -177,7 +177,6 @@ original's order, from the asm:
 
 Each is unset until its code is ported:
 
-- `elementalHooks.moverAttackChance`: `Mover::calcAttackChance` (`0x0068c770`, not ported yet). Unset, it answers 0.
 - `elementalHooks.removeMech`: `InterfaceObject::RemoveMech` (`0x006d05f0`).
 - `objectTypeHooks.handleDestruction`: `ElementalType::handleDestruction` (`0x0065b3b0`).
 

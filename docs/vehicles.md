@@ -221,7 +221,7 @@ A vehicle the host moves is told its place by chunks, not by `updateMovement`:
 - `relFacingTo` (`0x0066f730`, slot 0xe8): `Mover::relFacingTo` against the vehicle, plus the turret's rotation when its
   second word is 4, wrapped to -180 to 180. `relViewFacingTo` (`0x0066a2e0`) and `weaponLocked` (`0x006700a0`) are
   `relFacingTo` with 4: the way the turret has to turn.
-- `calcAttackChance` (`0x0066f790`): `Mover::calcAttackChance` (a hook, `gvehicleHooks.moverAttackChance`) for a weapon
+- `calcAttackChance` (`0x0066f790`): `Mover::calcAttackChance` (`0x0068c770`, `docs/movers.md`) for a weapon
   of the inventory, -1000 for anything else.
 - `calcCriticalHitV` (`0x0066f910`, slot 0x374): a network client rolls nothing. Otherwise a roll of 100 against
   `GroundVehicleCriticalHitTable` (`0x0078fd60`: 63, 1, 1, 1, 1, 1, 1, 6, 8, 11, 6) picks the critical, and a network
@@ -235,8 +235,7 @@ A vehicle the host moves is told its place by chunks, not by `updateMovement`:
   (`0x0066f900`) and `pilotingCheck` (`0x0066b8a0`) do nothing.
 - Also ported for them: `Mover::startWeaponRecycle` (`0x0068c270`, slot 0x2d8: the weapon's ready time is its recycle time
   after now) and `Mover::addCriticalHitChunk` (`0x00687a50`: part and critical in one byte, up to 0x80 a list).
-- Hooks, unset doing nothing: `gvehicleHooks.moverAttackChance` (`Mover::calcAttackChance` `0x0068c770`, not ported
-  yet; unset it answers 0), `warriorHooks.injure` (`MechWarrior::injure` `0x006a2c10`).
+- Hook, unset doing nothing: `warriorHooks.injure` (`MechWarrior::injure` `0x006a2c10`).
 
 ## Guards (FIX (A))
 
@@ -343,8 +342,8 @@ The orders that use them are in `docs/pilots.md` ("Capture, refit and carrying")
   class, or none), in a network game or out of one as a server or client, with the difficulty's change and the
   invulnerability flag drawn; the random seed, the answers, the shot after, the vehicle and the pilots, and the stand-ins'
   logs (the hit chunk, the crew's injury, the type's `handleDestruction`, which may disable or destroy the vehicle) are
-  compared. `MechWarrior::injure` and `Mover::calcAttackChance` are stood in for on both sides, the difficulty's change
-  is the identity. It counts each basic block of the functions in the original and fails when one not listed in
+  compared. `MechWarrior::injure` is stood in for on both sides, the difficulty's change is the identity; `Mover::calcAttackChance`
+  runs for real on both, with the difficulty, skills, range classes, fire modifiers and frame length drawn. It counts each basic block of the functions in the original and fails when one not listed in
   `NOT_REACHED` is not run. Not drawn, each in the bounds test: a hit location outside the five, an engine item of 0xff,
   an attacker mover with no crew, a damage past 255 (the shot's `init` Assert).
 - `tests/test_gvhits_bounds.cpp` (6 tests): the guards above.
