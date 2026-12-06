@@ -20,13 +20,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from original import finish  # noqa: E402
 from test_abl import I32, STOPS, U32, Fail, s32  # noqa: E402
-from test_abl_run import AblRun  # noqa: E402
+from test_abl_run import MPLAYER, AblRun  # noqa: E402
 from packfiles import FIT_CLOSE, FIT_CTOR, FIT_OPEN  # noqa: E402
 
 ABLI_CREATE_PARAM_LIST, ABLI_SET_INTEGER_PARAM, ABLI_SET_REAL_PARAM = 0x00624c80, 0x00624ce0, 0x00624d00
 ABLMODULE_FIND_SYMBOL = 0x00622910
 ABLMODULE_SET_STATIC = [0x00622a50, 0x00622ac0, 0x00622b30, 0x00622b80]  # integer, real, integer array, real array
 MW_LOAD_BRAIN = 0x006ab200  # MechWarrior::loadBrainParameters (MC1-104)
+MW_CHECK_ALARMS, CUR_ALARM = 0x006a7460, 0x007d86b8  # MechWarrior::checkAlarms (MC1-104), Warrior.obj's CurAlarm
+ALARM_FNS, ALARMS, ALARM_SIZE, MW_SIZE = 0x38c, 0xa84, 0x2c, 0x1e5c  # the pilot's alarm functions and records
 BRAIN_RUN = 0x404  # the pilot's plain data from +0x068 to +0x46c: its brain at +0x388, the cells from +0x2c0
 NAN_BITS = 0x7fc00000  # a quiet NaN's bits, as an integer the scripts pass where a real is read raw
 
@@ -46,6 +48,10 @@ FUNCTIONS = ('function init;\n    code\n        e = 40;\nendfunction;\n'
              '        t[1] = 2;\n        t[2] = 3;\n        return(t);\nendfunction;\n'
              'function onalarm (integer v, real w) : integer;\n    code\n        runs = runs + v;\n'
              '        sr = sr + w;\n        return(v + 1);\nendfunction;\n')
+
+# Alarm functions for checkAlarms' case: each folds its own number into runs, so the order they ran in shows.
+ALARM_FUNCTIONS = ''.join(f'function alarm{k};\n    code\n        runs = runs * {k + 2} + {k};\n'
+                          f'        sr = sr + {k}.5;\nendfunction;\n' for k in range(3))
 
 
 def brain_fit(index, cells=(), statics=(), counts=None):
@@ -322,6 +328,33 @@ CASES = [
       ('brain', brain_fit(0, [], [(2, 'sa', [9, 8, 7, 6], 3)]), 0, True),
       ('brain', brain_fit(0, [], [(3, 'sra', [2.0, 4.0, 8.0], 2)]), 0, True),
       ('brain', brain_fit(0, [], [(2, 'sa', [5, 6], 0)]), 0, True),
+      # The cell's address wraps in 32 bits as the original's [pilot + 4*Cell + 0x2c0]: 0x40000003 is cell 3,
+      # -0x3ffffffb cell 5, 0x7fffffff cell -1; 0x4000006b wraps to +0x46c, past the plain data (not stored).
+      ('brain', brain_fit(0, [(0x40000003, 0, 77), (-0x3ffffffb, 1, 6.25), (0x7fffffff, 0, 13),
+                              (0x4000006b, 0, 21)]), 0, True),
+      # NumValues below 0: the reader takes it unsigned (any line fits), the set answers no for a name the module
+      # lacks or one not static before its copy, and the statics after are set.
+      ('brain', brain_fit(0, [], [(2, 'nothere', [1, 2], -1), (3, 'nothere', [1.5], -7), (2, 'x', [4], -2),
+                                  (3, 'r', [0.5, 2.0], -3), (0, 'runs', 31), (1, 'sr', 0.25)]), 0, True),
+      # Cell 50 is the brain itself: a cell naming a second instance of the module first, the statics after go to it
+      # (the original reads +0x388 again for each).
+      ('second', 'Pilot2'),
+      ('brain', brain_fit(0, [(50, 0, 'SECOND')], [(0, 'runs', 77), (2, 'sa', [3, 1, 4, 1]), (1, 'sr', 2.5)]), 0,
+       True),
+      ('run', None)], None),
+    # MechWarrior::checkAlarms (MC1-104) on a pilot whose brain is the module, with real alarm functions: each alarm
+    # set off (its count) runs its handler, then its function (when it has one, CurAlarm its number, unless a
+    # network game's client), and its count is cleared. The handlers chosen need no world (2, 4, 5, 11, 13, 16 do
+    # nothing; 1, 14, 15 nothing with these causes, status and order). Steps: (alarms, {alarm: function},
+    # {alarm: count}, network: 0 none, 1 server, 2 client, CurAlarm before).
+    ('check_alarms', module('    return(runs);\n', decls=VARS + FUNCTIONS + ALARM_FUNCTIONS),
+     [('alarms', {2: 'alarm0', 5: 'alarm1', 16: 'alarm2', 11: 'alarm0', 4: 'alarm2'},
+       {2: 1, 5: 3, 11: 1, 16: 2, 13: 1, 1: 1}, 0, 99),
+      ('run', None),
+      ('alarms', {14: 'alarm1', 15: 'alarm0', 0: 'alarm2'}, {14: 255, 15: 1, 1: 4}, 1, 7),
+      ('alarms', {2: 'alarm2', 5: 'alarm1'}, {2: 1, 5: 1}, 2, 7),
+      ('alarms', {}, {1: 1, 14: 1, 15: 1, 2: 2}, 0, 3),
+      ('alarms', {13: 'alarm0', 4: 'alarm1', 5: 'alarm2', 16: 'alarm0'}, {16: 9, 4: 1, 13: 0x80, 5: 1}, 0, -1),
       ('run', None)], None),
     # No brain: it says so (Fatal) before anything else.
     ('brain_parameters_no_brain', module('    x = 1;\n'),
@@ -366,6 +399,10 @@ class Cases(AblRun):
         super().__init__()
         fn = self.probe.probe_abl_load_brain
         fn.argtypes, fn.restype = [ctypes.c_void_p, I32, ctypes.c_char_p, ctypes.POINTER(I32)], I32
+        fn = self.probe.probe_abl_check_alarms
+        fn.argtypes = [ctypes.c_uint32, ctypes.POINTER(U32), ctypes.POINTER(ctypes.c_uint8), I32, I32,
+                       ctypes.POINTER(I32)]
+        fn.restype = I32
 
     def param_list(self, what, values):
         """ABLi_createParamList and its setters on both sides; returns the list (the same address on both)."""
@@ -443,6 +480,50 @@ class Cases(AblRun):
         self.compare(what)
         return kind
 
+    def check_alarms(self, what, module, functions, counts, net, cur_alarm):
+        """checkAlarms on both sides: a pilot whose brain is the module, each alarm's function (found by name on
+        both sides) and count, its unit a zeroed stand-in; the answer, CurAlarm and the counts after compared, then
+        everything."""
+        o, p = self.o, self.probe
+        fns = [0] * 17
+        for alarm, name in functions.items():
+            kind, fns[alarm] = self.find_function(what, module, name)
+            if kind or not fns[alarm]:
+                raise Fail(f'{what}: no function {name}')
+        pilot, unit = o.alloc(MW_SIZE), o.alloc(0x900)
+        o.write(pilot, bytes(MW_SIZE))
+        o.write(unit, bytes(0x900))
+        o.u32(pilot + 0x64, unit)
+        o.u32(pilot + 0x388, module)
+        o.write(pilot + ALARM_FNS, struct.pack('<17I', *fns))
+        for alarm, count in counts.items():
+            o.write(pilot + ALARMS + alarm * ALARM_SIZE + 1, bytes([count]))
+        o.u32(CUR_ALARM, cur_alarm & 0xffffffff)
+        mp_was = o.r32(MPLAYER)
+        o.u32(MPLAYER, self.mplayer if net else 0)
+        o.u32(self.mplayer + 0x2e8, 1 if net == 1 else 0)
+        result, out = [], (I32 * 19)()
+        try:
+            kind, _ = self.both(what, lambda: result.append(s32(self.call(MW_CHECK_ALARMS, ecx=pilot))),
+                                lambda: p.probe_abl_check_alarms(module, (U32 * 17)(*fns),
+                                                                 (ctypes.c_uint8 * 17)(*[counts.get(k, 0)
+                                                                                         for k in range(17)]),
+                                                                 cur_alarm, net, out))
+        finally:
+            o.u32(MPLAYER, mp_was)
+            o.u32(self.mplayer + 0x2e8, 1)
+        if kind:
+            return kind
+        self.check_records(what)
+        self.check(f'{what}: the answer', result[0], out[0])
+        self.check(f'{what}: CurAlarm after', s32(o.r32(CUR_ALARM)), out[1])
+        self.check(f'{what}: the counts after',
+                   [o.read(pilot + ALARMS + k * ALARM_SIZE + 1, 1)[0] for k in range(17)], list(out[2:19]))
+        if net != 2:
+            self.alarm_functions_run += sum(1 for k in range(17) if counts.get(k, 0) and fns[k])
+        self.compare(what)
+        return 0
+
     def set_static(self, what, module, which, name, values):
         o, p = self.o, self.probe
         words = [struct.unpack('<I', struct.pack('<f', v))[0] if which in (1, 3) else v & 0xffffffff
@@ -473,8 +554,10 @@ class Cases(AblRun):
 
 def main():
     t = Cases()
-    steps_run = static_results = brains_loaded = 0
+    steps_run = static_results = brains_loaded = alarm_calls = 0
+    second = 0
     t.brain_answers = set()
+    t.alarm_functions_run = 0
     try:
         for number, (name, text, steps, want) in enumerate(CASES):
             if os.environ.get('ABL_VERBOSE'):
@@ -497,8 +580,14 @@ def main():
                     t.state(time, limit, statuses[:warriors + 1], tick)
                 elif step[0] == 'server':
                     t.server(step[1])
+                elif step[0] == 'second':
+                    kind = t.start_module(what, result, step[1], 0)
+                    second = t.last_module()
+                elif step[0] == 'alarms':
+                    kind = t.check_alarms(what, module, *step[1:])
+                    alarm_calls += 1
                 elif step[0] == 'brain':
-                    kind = t.load_brain(what[:60], module, step[1], step[2], step[3])
+                    kind = t.load_brain(what[:60], module, step[1].replace('SECOND', str(second)), step[2], step[3])
                     brains_loaded += 1
                 elif step[0] == 'static':
                     t.set_static(what, module, step[1], step[2], step[3])
@@ -535,7 +624,8 @@ def main():
     os.chdir(t.folder.parent)
     shutil.rmtree(t.folder, ignore_errors=True)
     finish(True, f'ok: {len(CASES)} hand-written scripts, {steps_run} runs, {static_results} static sets and '
-                 f'{brains_loaded} brain parameter loads (answers {sorted(hex(a & 0xffffffff) for a in t.brain_answers)}), each '
+                 f'{brains_loaded} brain parameter loads (answers {sorted(hex(a & 0xffffffff) for a in t.brain_answers)}), '
+                 f'{alarm_calls} checkAlarms ({t.alarm_functions_run} alarm functions run), each '
                  f'ending as the original does, everything compared after each step ({t.calls} calls)')
 
 

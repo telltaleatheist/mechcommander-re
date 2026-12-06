@@ -9,7 +9,9 @@
 
 #include "Lib/Heap.h"
 #include "abl/abldbug.h"
+#include "abl/ablgame.h"
 #include "abl/ablgen.h"
+#include "Object/mover.h"
 #include "Object/warrior.h"
 #include "crt/rand.h"
 #include "main.h"
@@ -410,12 +412,47 @@ PROBE int probe_abl_set_static(uint32_t module, int which, char* name, int32_t s
 // MechWarrior::loadBrainParameters (MC1-104) on a pilot whose plain data from +0x068 to +0x46c (its brain at
 // +0x388, the cells from +0x2c0) is run's 0x404 bytes, the FIT file f open: run then holds them after, out[0] the
 // result.
-PROBE int probe_abl_load_brain(FitIniFile* f, int32_t index, uint8_t* run, int32_t* out) {
+static MechWarrior* brainPilot() {
   static MechWarrior* pilot = ::new MechWarrior;  // (never deleted)
+  return pilot;
+}
+PROBE int probe_abl_load_brain(FitIniFile* f, int32_t index, uint8_t* run, int32_t* out) {
+  MechWarrior* pilot = brainPilot();
   std::memcpy(&pilot->alignment, run, 0x404);
   out[0] = -0x55555556;
   const int kind = stopping([&] { out[0] = pilot->loadBrainParameters(f, index); });
   std::memcpy(run, &pilot->alignment, 0x404);
+  return kind;
+}
+
+// MechWarrior::checkAlarms (MC1-104) on the same pilot, its brain the module brain, each alarm's function fns[k]
+// and count counts[k] (the causes 0), its unit a zeroed stand-in (class 0, no group, status 0), CurAlarm first
+// curAlarm; net 0 no network game, 1 its server, 2 a client. out: the answer, CurAlarm after, the 17 counts after.
+PROBE int probe_abl_check_alarms(uint32_t brain, const uint32_t* fns, const uint8_t* counts, int32_t curAlarm,
+                                 int32_t net, int32_t* out) {
+  MechWarrior* pilot = brainPilot();
+  alignas(16) static uint8_t unit[sizeof(Mover)] = {};  // (never constructed: only its plain fields are read)
+  std::memset(unit, 0, sizeof unit);
+  pilot->vehicle = reinterpret_cast<Mover*>(unit);
+  pilot->brain = brain;
+  for (int32_t k = 0; k < NUM_ALARMS; k++) {
+    pilot->alarmFns[k] = int32_t(fns[k]);
+    pilot->alarms[k] = AlarmRecord{};
+    pilot->alarms[k].triggerCount = counts[k];
+  }
+  pilot->curTacOrder.code = 0;
+  CurAlarm = curAlarm;
+  static int32_t network;
+  network = net;
+  const WarriorHooks saved = warriorHooks;
+  warriorHooks.isMultiplayer = [] { return int32_t(network != 0); };
+  warriorHooks.isServer = [] { return int32_t(network == 1); };
+  out[0] = -0x55555556;
+  const int kind = stopping([&] { out[0] = pilot->checkAlarms(); });
+  warriorHooks = saved;
+  pilot->vehicle = nullptr;
+  out[1] = CurAlarm;
+  for (int32_t k = 0; k < NUM_ALARMS; k++) out[2 + k] = pilot->alarms[k].triggerCount;
   return kind;
 }
 

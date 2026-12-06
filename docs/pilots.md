@@ -385,11 +385,19 @@ another type is skipped). A FIT error stops it with that error; what came before
 The cells are the ABL's memory cells (`getintegermemory`/`setintegermemory` read the same words): the 50 at +0x2c0
 are the brain's own, and a Cell past them lands on the pilot's other fields (50 is the brain itself, 51 to 67 the
 alarms' functions). Kept while the word stays in the pilot's run of plain data, +0x068 to +0x46c, which the port
-lays out byte for byte as the original (Cells -150 to 106). FIX (A): a Cell outside that run isn't stored (the
-original wrote over the pilot's pointers, and past the pilot); with no brain (the `Fatal` returned) no static is set
-(the original called through 0); an array's `NumValues` is cut to 0..1024, the original's stack arrays (it read the
-`Values` line on past them, and a negative count is huge unsigned); values the `Values` line doesn't give are 0 (the
-original's are its stack's old bytes, often an earlier array's). No file on the disc has brain parameters (none of
+lays out byte for byte as the original (Cells -150 to 106). The address wraps in 32 bits as the original's
+(`[pilot + 4*Cell + 0x2c0]`), so Cell 0x40000003 is cell 3. The brain is read again for each static, so a cell
+written to 50 sends the statics after it to that module.
+
+An array's `NumValues` goes to the `Values` reader unsigned, so a line longer than it fails (`FIT_TOO_MANY`), but a
+negative count reads any line; the module's set then answers no for a name it lacks or one not static (and loading
+goes on).
+
+FIX (A): a Cell outside that run isn't stored (the original wrote over the pilot's pointers, and past the pilot);
+with no brain (the `Fatal` returned) no static is set (the original called through 0); the reader takes at most
+1024 values, the original's stack arrays (it read a longer line on past them); a static array the brain has is not
+set from a negative count (the original copied with it as a huge count), and from one past 1024 gets 1024 values;
+values the `Values` line doesn't give are 0 (the original's are its stack's old bytes, often an earlier array's). No file on the disc has brain parameters (none of
 `MISSION.FST`'s 2,144 files has `NumCells` or `NumStaticVars`), so none of this comes up in the campaigns.
 
 ## The mission log
@@ -500,14 +508,17 @@ Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` 
   not, its functions none: the ABL's selection (`IsUnitOrder`, `CurGroup`, `CurObject`, `CurObjectClass`,
   `CurWarrior`, `CurContact`, `CurAlarm`) is set at random before and compared after. The original's world has an
   `objectList` (a list with no objects), so the port's gets one for the call too. The test prints each handler's
-  count and the kinds of kill. The brain's functions running is ABL's own test (`test_abl_run.py` runs each
-  brain's alarm functions as `checkAlarms` does).
+  count and the kinds of kill. The brain's functions running is the next bullet's.
 - `loadBrainParameters` in `tests/differential/test_abl_run_cases.py` (cases `brain_parameters` and
   `brain_parameters_no_brain`): a pilot whose brain is the case's compiled module reads hand-written files on both
   sides (cells inside and past the 50, statics of each kind, names the module lacks or of the wrong type, each way
   it stops: no block, a count missing, an unknown `MemType` or `type`, a value missing, an array longer than its
-  `NumValues`, no brain), then the module runs on what was set; the answer, the pilot's plain data and the ABL's
-  heaps are compared.
+  `NumValues`, no brain; Cells that wrap in 32 bits, negative `NumValues`, cell 50 naming a second instance of the
+  module before statics), then the module runs on what was set; the answer, the pilot's plain data and the ABL's
+  heaps are compared. Case `check_alarms`: `checkAlarms` on a pilot whose brain is the module, with real alarm
+  functions (each folds its number into a static, so the order shows), alarms set off with and without functions,
+  out of a network game, on its server and on a client (no function runs); its unit a zeroed stand-in and alarms
+  whose handlers need no world. The answer, `CurAlarm`, the counts after and the heaps are compared.
 - Until MC1-104, `test_mover.py` and `test_mover_paths.py` compared the pilots only through `Teams.compare_pilots`
   (what each last said): it hid `warrior.py`'s compare of every pilot whole in the class order. `Movers` now runs
   both after every step.

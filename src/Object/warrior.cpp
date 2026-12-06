@@ -2,6 +2,7 @@
 // order queue, alarms, last target, rank and radio, and the tactical order. docs/pilots.md.
 #include "Object/warrior.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -2015,11 +2016,12 @@ int32_t MechWarrior::loadBrainParameters(FitIniFile* file, int32_t index) {
     }
     // The cell's word at +0x2c0 + Cell * 4, any Cell: past the 50 cells it lands on the pilot's other fields (its
     // brain, the alarms' functions...), kept while it stays in the pilot's run of plain data, +0x068 to +0x46c (the
-    // port's bytes from alignment, the original's layout). FIX (A): a Cell outside that run is not stored; the
+    // port's bytes from alignment, the original's layout). The address wraps in 32 bits as the original's
+    // [reg + 4*Cell + 0x2c0] does: Cell 0x40000000 is cell 0. FIX (A): a Cell outside that run is not stored; the
     // original wrote there all the same (the pilot's pointers, the next block). docs/fixes.md.
-    const int64_t at = 0x2c0 + int64_t(cell) * 4;
-    if (at >= 0x68 && at <= 0x46c - 4)
-      std::memcpy(reinterpret_cast<uint8_t*>(&alignment) + (at - 0x68), &bits, 4);
+    const uint32_t at = 0x2c0u + uint32_t(cell) * 4u;
+    if (at - 0x68u <= 0x400u)
+      std::memcpy(reinterpret_cast<uint8_t*>(&alignment) + (at - 0x68u), &bits, 4);
   }
   for (int32_t i = 0; i < numStatics; ++i) {
     // (the brain read again for each static, as the original reads +0x388: a cell may have changed it)
@@ -2030,8 +2032,10 @@ int32_t MechWarrior::loadBrainParameters(FitIniFile* file, int32_t index) {
     if ((result = file->readIdLong("type", type)) != 0) return result;
     if ((result = file->readIdString("Name", varName, 0xff)) != 0) return result;
     // FIX (A): with no brain (the Fatal returned) the statics are read but set nowhere; the original called through
-    // 0. An array's NumValues past the original's 1024-value stack array, or below 0, is cut to 0..1024. Values
-    // past the line's own count are 0 here; the original's are its stack's old bytes. docs/fixes.md.
+    // 0. An array's NumValues is the reader's count unsigned, as the original's (a negative one reads any line),
+    // cut to the original's 1024-value stack array; the setter gets it cut to 1024 and is not called below 0 (the
+    // original's copy ran on with it as a huge count, after the name's checks). Values past the line's own count
+    // are 0 here; the original's are its stack's old bytes. docs/fixes.md.
     switch (type) {
       case 0: {
         int32_t value = 0;
@@ -2048,19 +2052,19 @@ int32_t MechWarrior::loadBrainParameters(FitIniFile* file, int32_t index) {
       case 2: {
         int32_t n = 0;
         if ((result = file->readIdLong("NumValues", n)) != 0) return result;
-        n = n < 0 ? 0 : n > ARRAY_MAX ? ARRAY_MAX : n;
         int32_t values[ARRAY_MAX] = {};
-        if ((result = file->readIdLongArray("Values", values, uint32_t(n))) != 0) return result;
-        if (module) module->setStaticIntegerArray(varName, n, values);
+        const uint32_t count = std::min(uint32_t(n), uint32_t(ARRAY_MAX));
+        if ((result = file->readIdLongArray("Values", values, count)) != 0) return result;
+        if (module && n >= 0) module->setStaticIntegerArray(varName, std::min(n, ARRAY_MAX), values);
         break;
       }
       case 3: {
         int32_t n = 0;
         if ((result = file->readIdLong("NumValues", n)) != 0) return result;
-        n = n < 0 ? 0 : n > ARRAY_MAX ? ARRAY_MAX : n;
         float values[ARRAY_MAX] = {};
-        if ((result = file->readIdFloatArray("Values", values, uint32_t(n))) != 0) return result;
-        if (module) module->setStaticRealArray(varName, n, values);
+        const uint32_t count = std::min(uint32_t(n), uint32_t(ARRAY_MAX));
+        if ((result = file->readIdFloatArray("Values", values, count)) != 0) return result;
+        if (module && n >= 0) module->setStaticRealArray(varName, std::min(n, ARRAY_MAX), values);
         break;
       }
       default:

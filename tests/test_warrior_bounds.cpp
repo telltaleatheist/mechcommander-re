@@ -6,6 +6,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <new>
@@ -929,8 +930,8 @@ TEST(warrior_brain_parameters_outside_the_pilot) {
 }
 
 // An array static whose NumValues is past the original's 1024-value stack array, or below 0 (taken unsigned), with a
-// Values line as long: the original read the line's values on past its array. The port's cuts NumValues to
-// 0..1024, so the line is too many for it (and the static isn't set).
+// Values line as long: the original read the line's values on past its array. The port's reader takes at most
+// 1024, so the line is too many for it (and the static isn't set).
 TEST(warrior_brain_parameters_array_past_the_stack) {
   World world;
   Pilot p;
@@ -948,4 +949,64 @@ TEST(warrior_brain_parameters_array_past_the_stack) {
       fit.close();
     }
   }
+}
+
+// An array static the brain has, with NumValues below 0: the original's reader took any line (the count unsigned)
+// and its set copied with the count as 0xffffffff-odd words, over the brain's static data and on. The port doesn't
+// set it; the statics after it are set as the original's.
+TEST(warrior_brain_parameters_array_count_below_zero) {
+  World world;
+  Pilot p;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/warrior_bounds";
+  const std::filesystem::path saved = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  if (FILE* f = std::fopen("brain.abl", "w")) {
+    std::fputs("module Brain : integer;\nvar\n    static integer runs;\n    static integer[4] sa;\n"
+               "    static real[2] sra;\ncode\n    runs = runs + 1;\nendmodule.\n", f);
+    std::fclose(f);
+  }
+  ABLi_init(1023999, 511999, 307199, 20479, 51199, 200, 1000, nullptr, 0, 0, 0);
+  char name[] = "brain.abl";
+  int32_t errors = 0, lines = 0, files = 0;
+  const int32_t handle = ABLi_preProcess(name, &errors, &lines, &files, 0);
+  EXPECT(handle >= 0 && errors == 0);
+  const AblAddr address = ABLModule::operator_new(sizeof(ABLModule));
+  ABLModule* m = ABLModule::at(address);
+  m->id = -1;
+  m->name[0] = 0;
+  m->handle = -1;
+  m->staticData = 0;
+  m->initCalled = 0;
+  m->watchManager = m->breakPointManager = 0;
+  m->trace = m->step = m->traceEntry = m->traceExit = 0;
+  EXPECT(m->init(handle) == 0);
+  p.w->brain = address;
+  const std::string text =
+      "FITini\r\n[Warrior0]\r\nl NumCells=0\r\nl NumStaticVars=3\r\n"
+      "[Warrior0Static0]\r\nl type=2\r\nst Name=\"sa\"\r\nl NumValues=-1\r\nl[2] Values=9,8\r\n"
+      "[Warrior0Static1]\r\nl type=3\r\nst Name=\"sra\"\r\nl NumValues=-5\r\nf[1] Values=1.5\r\n"
+      "[Warrior0Static2]\r\nl type=0\r\nst Name=\"runs\"\r\nl Value=31\r\nFITend\r\n";
+  auto slot = [&](const char* symbol) {
+    char n[16];
+    std::snprintf(n, sizeof n, "%s", symbol);
+    const AblAddr id = m->findSymbol(n, 0, 0);
+    EXPECT(id != 0);
+    return ablGet32(m->staticData + static_cast<AblAddr>(sym(id)->defn.data.offset * 4));
+  };
+  const AblAddr sa = AblAddr(slot("sa")), sra = AblAddr(slot("sra"));
+  std::vector<int32_t> before;
+  for (int32_t i = 0; i < 4; i++) before.push_back(ablGet32(sa + 4 * i));
+  for (int32_t i = 0; i < 2; i++) before.push_back(ablGet32(sra + 4 * i));
+  FitIniFile fit;
+  EXPECT(fit.open(brainFile(text).c_str()) == 0);
+  EXPECT(p.w->loadBrainParameters(&fit, 0) == 0);
+  fit.close();
+  EXPECT(slot("runs") == 31);
+  for (int32_t i = 0; i < 4; i++) EXPECT(ablGet32(sa + 4 * i) == before[i]);
+  for (int32_t i = 0; i < 2; i++) EXPECT(ablGet32(sra + 4 * i) == before[4 + i]);
+  EXPECT(reports.empty());
+  p.w->brain = 0;
+  NumOpenFiles = 0;
+  ABLi_close();
+  std::filesystem::current_path(saved);
 }
