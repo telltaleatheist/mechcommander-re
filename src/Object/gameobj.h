@@ -64,8 +64,6 @@ struct GameObjectHooks {
   // ScenarioMap::lineOfSight and lineOfFire on GameMap, from one point to another: 1 when clear (unset: 1).
   int32_t (*mapLineOfSight)(vector_3d from, vector_3d to) = nullptr;
   int32_t (*mapLineOfFire)(vector_3d from, vector_3d to) = nullptr;
-  // ScenarioMap::getTerrainElevation on GameMap (unset: 0).
-  float (*terrainElevation)(vector_3d position) = nullptr;
 };
 extern GameObjectHooks gameObjectHooks;
 

@@ -364,6 +364,8 @@ class Mover : public BigGameObject {
   virtual int32_t isWeaponIndex(int32_t itemIndex) {
     return itemIndex >= numOther && itemIndex < numOther + numWeapons ? 1 : 0;
   }
+  // +0x2d4 MCX.EXE 2.99.7.2601 @ 0x0068c1a0 ?isWeaponMissile@Mover@@UAEHJ@Z (Mover::isWeaponMissile)
+  virtual int32_t isWeaponMissile(int32_t itemIndex);
   // +0x2e4 MCX.EXE 2.99.7.2601 @ 0x0065b930 ?getNumAmmoTypes@Mover@@UAEJXZ (Mover::getNumAmmoTypes)
   virtual int32_t getNumAmmoTypes() { return numAmmoTypes; }
   virtual int32_t getAmmoType(int32_t ammoIndex);       // +0x2e8

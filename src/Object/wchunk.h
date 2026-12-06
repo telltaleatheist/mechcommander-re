@@ -9,8 +9,8 @@
 class GameObject;
 class BigGameObject;
 
-// What the chunks read of the world that later stories port (MultiPlayer, Mover, Turret, the component list, the
-// object list). Unset, each answers 0 or none.
+// What the chunks read of the world that later stories port (MultiPlayer, Turret, the scenario's difficulty, the
+// dumps' file). Unset, each answers 0 or none.
 struct WeaponChunkHooks {
   int32_t (*isMultiplayer)() = nullptr;               // MPlayer (0x007a9e2c) is set
   int32_t (*isServer)() = nullptr;                    // MPlayer's +0x2e8: damage sent in quarter points
@@ -18,14 +18,8 @@ struct WeaponChunkHooks {
   GameObject* (*rosterMover)(int32_t index) = nullptr;  // MPlayer's +0x64 table, by roster index
   // applyDifficultyWeapon (0x0072fd00, mission\Scenario): a shot's damage for the difficulty, the player's or not.
   float (*applyDifficultyWeapon)(float damage, int32_t isPlayer) = nullptr;
-  int32_t (*moverRosterIndex)(BigGameObject* mover) = nullptr;  // a Mover's +0x1dc
-  uint8_t (*moverFirstWeapon)(BigGameObject* mover) = nullptr;  // a Mover's byte +0x118
-  // Mover::isWeaponMissile (0x0068c1a0, slot 0x2d4) and Turret::isWeaponMissile (0x0069e6b0).
-  int32_t (*moverIsWeaponMissile)(BigGameObject* mover, int32_t weapon) = nullptr;
+  // Turret::isWeaponMissile (0x0069e6b0).
   int32_t (*turretIsWeaponMissile)(BigGameObject* turret) = nullptr;
-  const char* (*moverName)(GameObject* mover) = nullptr;     // a Mover's +0xc4
-  int32_t (*componentForm)(int32_t masterId) = nullptr;      // MasterComponentList[id]'s +0x08 (10: a missile)
-  GameObject* (*findObjectFromPart)(int32_t part) = nullptr;  // ObjectQueue::findObjectFromPart on objectList
   // The debug dump's file (wfchunk.dbg, whchunk.dbg) written with this text, in the write folder.
   void (*writeDebugFile)(const char* name, const char* text) = nullptr;
 };

@@ -237,8 +237,9 @@ The AI's controls call `updateDamageTakenRate` (vtable +0x1f8); the network's ca
   target in MPlayer's roster, types 1 and 2 by their part id in the object list; none found is an Assert (a dump is
   written first, the texts say Mover, Terrain or Special target) and the shot is still fired at none. Type 3 fires
   at the middle of its map cell, with the ground's height there (`GameMap`'s `getTerrainElevation`, `0x006ba540`).
-  The original passes the point's z from its stack slot `[ebp-0x10]`, never written before the call; the function
-  writes that slot before it reads it, so it has no effect. The shot goes through `handleWeaponFire` (slot
+  The original passes the point's z from its stack slot `[ebp-0x10]`: after a list's first cell shot it holds the
+  last shot's height (stored at `0x006879a4`), before that stale stack; `0x006ba540`'s first touch of the slot is a
+  write (`0x006ba84a`), so it has no effect. The shot goes through `handleWeaponFire` (slot
   +0x32c) with the entry angle from a table (0, 180, -90, 90 degrees; none for a cell). The list is emptied.
 - **`updateCriticalHitChunks`** (`0x00687b70`): empties the list (+0x670). A mech's own (`0x0067f0d0`) is for the
   mechs.

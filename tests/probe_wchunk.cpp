@@ -9,7 +9,10 @@
 
 #include "Lib/Heap.h"
 #include "Lib/writefolder.h"
+#include "Object/cmponent.h"
 #include "Object/gameobj.h"
+#include "Object/mover.h"
+#include "Object/objque.h"
 #include "Object/team.h"
 #include "Object/wchunk.h"
 #include "network/multplyr.h"
@@ -54,6 +57,9 @@ std::string dumpName;      // the debug file's name and text
 std::string dumpText;
 std::vector<int32_t> calls;  // the missile questions asked, in order: weapon (mover) or -1 (turret)
 
+ObjectQueueNode* listNode = nullptr;
+ObjectQueue objectQueue;
+
 }  // namespace
 
 // The world the chunks ask about, set fresh; asserts and Fatal report into a list and return (as "ignore").
@@ -72,23 +78,19 @@ PROBE void probe_wc_hooks(const char* writeFolder) {
     return i >= 0 && size_t(i) < roster.size() ? roster[size_t(i)] : nullptr;
   };
   h.applyDifficultyWeapon = [](float damage, int32_t isPlayer) { return damage * (isPlayer ? 0.75f : 1.5f); };
-  h.moverRosterIndex = [](BigGameObject* m) { return infos[m].rosterIndex; };
-  h.moverFirstWeapon = [](BigGameObject* m) { return uint8_t(infos[m].firstWeapon); };
-  h.moverIsWeaponMissile = [](BigGameObject* m, int32_t w) {
-    calls.push_back(w);
-    return (w * 7 + infos[m].missileSeed) & 1;
-  };
   h.turretIsWeaponMissile = [](BigGameObject* t) {
     calls.push_back(-1);
     return infos[t].missileSeed & 1;
   };
-  h.moverName = [](GameObject* m) { return infos[m].name.c_str(); };
-  h.componentForm = [](int32_t id) { return id % 3 == 0 ? 10 : 5; };
-  h.findObjectFromPart = [](int32_t part) -> GameObject* {
-    for (GameObject* o : objects)
-      if (o->partId == part) return o;
-    return nullptr;
-  };
+  delete[] MasterComponentList;
+  MasterComponentList = new MasterComponent[400];
+  NumMasterComponents = 400;
+  for (int32_t i = 0; i < 400; ++i) MasterComponentList[i].form = i % 3 == 0 ? 10 : i % 3 == 1 ? 9 : 5;
+  delete listNode;
+  listNode = new ObjectQueueNode("DEFAULT");
+  objectQueue.head = objectQueue.tail = listNode;
+  objectList = &objectQueue;
+  for (auto& r : MoverRoster) r = nullptr;
   h.writeDebugFile = [](const char* name, const char* text) {
     dumpName = name;
     dumpText = text;
@@ -116,8 +118,19 @@ PROBE void probe_wc_world(int32_t multi, int32_t server, int32_t movers, int32_t
 // An object of a class with its part id, alignment and what the hooks say of it; in the world's list.
 PROBE GameObject* probe_wc_object(int32_t objClass, int32_t partId, int32_t alignment, int32_t rosterIndex,
                                   int32_t firstWeapon, const char* name, int32_t missileSeed) {
-  auto* o = ::new BigGameObject;
-  o->init();
+  BigGameObject* o;
+  if (objClass == 2 || objClass == 3 || objClass == 4 || objClass == 8) {
+    auto* m = ::new Mover;
+    m->numOther = uint8_t(firstWeapon);
+    m->inventory = new MoverInventoryItem[0x40]();
+    for (int32_t i = 0; i < 0x40; ++i) m->inventory[i].masterId = uint8_t(i * 7 + missileSeed);
+    m->netRosterIndex = rosterIndex;
+    m->ifaceName = ::strdup(name ? name : "");
+    o = m;
+  } else {
+    o = ::new BigGameObject;
+  }
+  o->BigGameObject::init();
   o->objectClass = objClass;
   o->partId = partId;
   o->alignment = alignment;
@@ -125,6 +138,21 @@ PROBE GameObject* probe_wc_object(int32_t objClass, int32_t partId, int32_t alig
   objects.push_back(o);
   return o;
 }
+// The object list: the objects (not movers) in order, and the movers by part id in MoverRoster.
+PROBE void probe_wc_list(GameObject** list, int32_t n) {
+  BaseObject* last = nullptr;
+  listNode->head = nullptr;
+  for (int32_t i = 0; i < n; ++i) {
+    list[i]->queueNext = nullptr;
+    if (last == nullptr)
+      listNode->head = list[i];
+    else
+      last->queueNext = list[i];
+    last = list[i];
+  }
+  listNode->tail = last;
+}
+PROBE void probe_wc_mover_roster(int32_t slot, GameObject* m) { MoverRoster[slot] = m; }
 PROBE void probe_wc_roster(GameObject** movers, int32_t n) { roster.assign(movers, movers + n); }
 PROBE void probe_wc_clear() {
   for (GameObject* o : objects) ::operator delete(static_cast<void*>(o));

@@ -44,6 +44,10 @@ class MFObj : public Mover {
     L(id, 0x2c8, i);
     return (i * 5 + seedValue) % 3 != 0 ? 1 : 0;
   }
+  int32_t isWeaponMissile(int32_t w) override {
+    L(id, 0x2d4, w);
+    return (w * 7 + seedValue) & 1;
+  }
   int32_t handleWeaponFire(int32_t weapon, GameObject* target, vector_3d* where, int hit, float angle,
                            int32_t numMissiles, int32_t numMissilesHit, int32_t numAnti, int32_t hitLocation) override {
     L(id, 0x32c, weapon, target != nullptr ? static_cast<MFObj*>(target)->id : 0, where != nullptr,
@@ -72,11 +76,6 @@ PROBE void probe_mf_reset(const char* writeFolder) {
   warriorHooks.isMultiplayer = [] { return 1; };
   warriorHooks.rosterMover = [](int32_t i) -> Mover* { return roster24[size_t(i)]; };
   weaponChunkHooks = WeaponChunkHooks{};
-  weaponChunkHooks.moverFirstWeapon = [](BigGameObject* m) { return static_cast<Mover*>(m)->numOther; };
-  weaponChunkHooks.moverIsWeaponMissile = [](BigGameObject* m, int32_t w) {
-    L(static_cast<MFObj*>(m)->id, 0x2d4, w);
-    return (w * 7 + seedValue) & 1;
-  };
   weaponChunkHooks.writeDebugFile = [](const char*, const char*) { L(0, 0xdb6); };
   assertHooks.stopMovies = [] {};
   assertHooks.symbolFromAddress = [](uint32_t) { return ""; };

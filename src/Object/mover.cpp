@@ -1153,6 +1153,15 @@ void Mover::calcWeaponRangeRatings() {
   }
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x0068c1a0 ?isWeaponMissile@Mover@@UAEHJ@Z (Mover::isWeaponMissile)
+// FIX (A): no inventory or master list, or a part past the list: 0 (the original read through 0 or past the list).
+int32_t Mover::isWeaponMissile(int32_t itemIndex) {
+  if (inventory == nullptr || MasterComponentList == nullptr) return 0;
+  const int32_t id = inventory[itemIndex].masterId;
+  if (id >= NumMasterComponents) return 0;
+  return MasterComponentList[id].form == 9 ? 1 : 0;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x0068ba50 ?calcAmmoTotals@Mover@@UAEXXZ (Mover::calcAmmoTotals)
 // The ammo types its weapons use, in the order they first appear (each its master id, then its total and starting
 // amount: the ammo items' amounts, or 9999 for a weapon that takes none), into a new block from objectCache. Only

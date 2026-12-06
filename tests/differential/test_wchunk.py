@@ -31,7 +31,7 @@ from terrain import Fail, Terrains  # noqa: E402
 MPLAYER, HOME_TEAM, COMPONENTS, OBJECT_LIST = 0x007a9e2c, 0x007e4944, 0x007dd054, 0x007e3718
 CHUNK_MSG, EXCEPTION_MSG = 0x007dd100, 0x0080bb04
 DIFFICULTY, FATAL, ASSERT = 0x0072fd00, 0x00644180, 0x00644250
-TURRET_MISSILE, FIND_PART = 0x0069e6b0, 0x0068e720
+TURRET_MISSILE, FIND_PART, MOVER_MISSILE = 0x0069e6b0, 0x0068e720, 0x0068c1a0
 CFLTCVT_INIT = 0x0075f92b  # the runtime's float conversions (sprintf's %f), which its startup (_fpmath) sets up
 FILE_NEW, FILE_CTOR, FILE_WRITE_STRING, FILE_DTOR, FILE_DELETE = 0x006453a0, 0x00645400, 0x006466b0, 0x00645450, \
     0x006453d0
@@ -48,7 +48,8 @@ PU32, PI32 = ctypes.POINTER(U32), ctypes.POINTER(I32)
 SIGNATURES = {
     'probe_wc_hooks': ([S], None), 'probe_wc_world': ([I32, I32, I32, I32], None),
     'probe_wc_object': ([I32, I32, I32, I32, I32, S, I32], P), 'probe_wc_roster': ([ctypes.POINTER(P), I32], None),
-    'probe_wc_clear': ([], None), 'probe_wc_shot': ([I32, ctypes.c_char_p, P, PU32], None),
+    'probe_wc_clear': ([], None), 'probe_wc_list': ([ctypes.POINTER(P), I32], None),
+    'probe_wc_mover_roster': ([I32, P], None), 'probe_wc_shot': ([I32, ctypes.c_char_p, P, PU32], None),
     'probe_wc_fire': ([I32, ctypes.c_char_p, P, PU32, ctypes.c_char_p], I32),
     'probe_wc_hit': ([I32, ctypes.c_char_p, P, PU32, ctypes.c_char_p], I32),
     'probe_wc_debug_fire': ([ctypes.c_char_p, ctypes.c_char_p, P], None),
@@ -121,9 +122,14 @@ class Chunks(Terrains):
         o.u32(HOME_TEAM, self.home)
         components = o.alloc(0x84 * 400)
         for i in range(400):
-            o.u32(components + 0x84 * i + 8, 10 if i % 3 == 0 else 5)
+            o.u32(components + 0x84 * i + 8, 10 if i % 3 == 0 else 9 if i % 3 == 1 else 5)
         o.u32(COMPONENTS, components)
-        o.u32(OBJECT_LIST, o.alloc(0x10))
+        self.objq = o.alloc(8)
+        self.node = o.alloc(0x18)
+        o.write(self.node, b'DEFAULT\0' + bytes(0x10))
+        o.u32(self.objq, self.node)
+        o.u32(self.objq + 4, self.node)
+        o.u32(OBJECT_LIST, self.objq)
         # applyDifficultyWeapon(damage, isPlayer): the damage times 0.75 for the player's side, else 1.5.
         factors = o.alloc(8)
         o.write(factors, struct.pack('<ff', 0.75, 1.5))
@@ -133,10 +139,9 @@ class Chunks(Terrains):
         o.stubs[ASSERT] = (self.orig_assert, 0)  # Terrains' stub replaced, not hooked twice
         o.stubs[FATAL] = (lambda o: self.orig_asserts.append(f'F {o.arg(0):08X} - {self.text(o.arg(1))}'), 0)
         o.stub_function(TURRET_MISSILE, self.turret_missile)
-        o.stub_function(FIND_PART, self.find_part, 4)
         self.vtable = o.alloc(0x400)
         o.stub_import(self.vtable + 0x174, lambda o: o.r32(o.ecx + 0x34))
-        o.stub_import(self.vtable + 0x2d4, self.mover_missile, 4)
+        o.u32(self.vtable + 0x2d4, MOVER_MISSILE)
         self.info = {}  # original address -> (missile seed)
         self.seen = {}  # how often each dump line and the asserts came
         self.call(CFLTCVT_INIT)
@@ -149,11 +154,6 @@ class Chunks(Terrains):
     def turret_missile(self, o):
         self.orig_calls.append(-1)
         return self.info[o.ecx] & 1
-
-    def mover_missile(self, o):
-        w = s32(o.arg(0))
-        self.orig_calls.append(w)
-        return (w * 7 + self.info[o.ecx]) & 1
 
     def find_part(self, o):
         part = s32(o.arg(0))
@@ -192,7 +192,7 @@ class Chunks(Terrains):
         roster_o, roster_p = [], []
         specs = []
         for k in range(10):
-            specs.append((rng.choice(MOVERS), 0x100 + k))
+            specs.append((rng.choice(MOVERS), 0x200 + k))
         for k in range(16):
             specs.append((rng.choice(TERRAIN + (TURRET,)), 0x1000 + rng.randrange(0, 0xc80 * 60)))
         for k in range(6):
@@ -214,6 +214,9 @@ class Chunks(Terrains):
             o.u32(a + 0x34, align & 0xffffffff)
             o.u32(a + 0xc4, self.cstr(name.decode()))
             o.write(a + 0x118, bytes([first]))
+            inv = o.alloc(0x1c * 0x40)
+            o.write(inv, b''.join(bytes([(i * 7 + seed) & 0xff]) + bytes(0x1b) for i in range(0x40)))
+            o.u32(a + 0x114, inv)
             o.u32(a + 0x1dc, rost)
             c = p.probe_wc_object(cls, part, align, rost, first, name, seed)
             self.info[a] = seed
@@ -224,6 +227,15 @@ class Chunks(Terrains):
                 roster_p.append(c)
         for i, a in enumerate(roster_o):
             o.u32(self.mplayer + 0x64 + 4 * i, a)
+        others = [(a, c) for a, c, cls, _, _ in self.objects if cls not in MOVERS]
+        for (a, _), (b, _) in zip(others, others[1:]):
+            o.u32(a + 0x10, b)
+        o.u32(self.node + 0xc, others[0][0] if others else 0)
+        p.probe_wc_list((P * len(others))(*[c for _, c in others]), len(others))
+        for a, c, cls, part, _ in self.objects:
+            if cls in MOVERS:
+                o.u32(0x007dfec0 + 4 * (part - 0x200), a)
+                p.probe_wc_mover_roster(part - 0x200, c)
         arr = (P * len(roster_p))(*roster_p)
         p.probe_wc_roster(arr, len(roster_p))
         return len(roster_o)

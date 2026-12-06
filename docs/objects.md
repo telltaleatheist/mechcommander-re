@@ -258,7 +258,8 @@ target (a mover's index (5), hit location + 2 (4) and entry quarter (2); a terra
 a train's car, train and quarter; a point's row and column (10 each)), and, when there are missiles, their counts
 (4 bits each: a mover's three, the others' one). `unpack` reads them back; whether the missile counts are there is
 the attacker's: `Mover::isWeaponMissile` of its weapon (its first weapon plus the index) for a mech, vehicle or
-Elemental (classes 2, 3, 4, 8), `Turret::isWeaponMissile` for a turret, none for anything else.
+Elemental (classes 2, 3, 4, 8), `Turret::isWeaponMissile` for a turret (still a hook, `weaponChunkHooks.turretIsWeaponMissile`), none for anything else.
+A mover's weapon is a missile when its part's form in the master list is 9 (`0x0068c1a0`; the mover's slot +0x2d4).
 
 A hit chunk (`WeaponHitChunk`, 0x24 bytes) is a hit landed: its target as a fire chunk's (no points), the damage in
 quarter points (10 bits, so at most 255.75), and for a mover the cause (`build` turns the shot's weapon into -4 for a

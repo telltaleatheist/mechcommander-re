@@ -392,6 +392,32 @@ TEST(mover_fire_range_weapon_outside_its_tables) {
   deleteMover(m);
 }
 
+// isWeaponMissile with no inventory or master list, or a master id past the list: the original reads through 0 or past
+// the list. The port's answer is 0; a part of form 9 answers 1.
+TEST(mover_is_weapon_missile_outside_its_tables) {
+  World world;
+  Mover* m = newMover();
+  EXPECT(m->isWeaponMissile(0) == 0);
+  MasterComponentList = new MasterComponent[0x30]();
+  NumMasterComponents = 0x30;
+  MasterComponentList[7].form = 9;
+  MasterComponentList[8].form = 5;
+  auto* items = new MoverInventoryItem[4]();
+  items[0].masterId = 7, items[1].masterId = 8, items[2].masterId = 0x40, items[3].masterId = -1;
+  m->inventory = nullptr;
+  EXPECT(m->isWeaponMissile(0) == 0);
+  m->inventory = items;
+  EXPECT(m->isWeaponMissile(0) == 1);
+  EXPECT(m->isWeaponMissile(1) == 0);
+  EXPECT(m->isWeaponMissile(2) == 0);
+  EXPECT(m->isWeaponMissile(3) == 0);
+  m->inventory = nullptr;
+  delete[] items;
+  delete[] MasterComponentList;
+  MasterComponentList = nullptr;
+  deleteMover(m);
+}
+
 // A group's count past the 12 it holds: the original's getMovers copies on past its list (and the caller's). The
 // port's copies 12 and answers the count.
 TEST(group_movers_past_twelve) {

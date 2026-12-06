@@ -243,7 +243,6 @@ PROBE void probe_rf_network(int32_t on) {
     weaponChunkHooks.isMultiplayer = [] { return 1; };
     weaponChunkHooks.isServer = [] { return 1; };
     weaponChunkHooks.numMovers = [] { return 32; };
-    weaponChunkHooks.moverRosterIndex = [](BigGameObject* m) { return static_cast<Mover*>(m)->netRosterIndex; };
   }
   events.MPlayer = on ? &network() : nullptr;
 }

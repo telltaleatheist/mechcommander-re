@@ -9,7 +9,10 @@
 
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
+#include "Object/cmponent.h"
 #include "Object/gameobj.h"
+#include "Object/mover.h"
+#include "Object/objque.h"
 #include "Object/team.h"
 #include "Terrain/terrain.h"
 #include "abl/ablgen.h"
@@ -51,7 +54,7 @@ int32_t isServer() {
 }
 int32_t numMovers() { return weaponChunkHooks.numMovers ? weaponChunkHooks.numMovers() : 0; }
 GameObject* findObjectFromPart(int32_t part) {
-  return weaponChunkHooks.findObjectFromPart ? weaponChunkHooks.findObjectFromPart(part) : nullptr;
+  return objectList != nullptr ? static_cast<GameObject*>(objectList->findObjectFromPart(part)) : nullptr;  // FIX (A)
 }
 // FIX (A): the original reads MPlayer's roster through null out of a network game; none found here.
 GameObject* rosterMover(int32_t index) {
@@ -68,7 +71,7 @@ void append(const char* text) {
 void appendTarget(GameObject* target) {
   char line[512];
   if (isMoverClass(target->objectClass)) {
-    const char* name = weaponChunkHooks.moverName ? weaponChunkHooks.moverName(target) : nullptr;
+    const char* name = static_cast<Mover*>(target)->ifaceName;
     snprintf(line, sizeof(line), "target = %s (%d)\n", name ? name : "(null)", target->partId);
   } else {
     snprintf(line, sizeof(line), "target = objClass %d (%d)\n", target->objectClass, target->partId);
@@ -220,7 +223,7 @@ void DebugWeaponFireChunk(WeaponFireChunk* chunk1, WeaponFireChunk* chunk2, Game
     append("attacker = ???\n");
   } else {
     if (isMoverClass(attacker->objectClass)) {
-      const char* name = weaponChunkHooks.moverName ? weaponChunkHooks.moverName(attacker) : nullptr;
+      const char* name = static_cast<Mover*>(attacker)->ifaceName;
       snprintf(line, sizeof(line), "attacker = %s (%d)\n", name ? name : "(null)", attacker->partId);
     } else {
       snprintf(line, sizeof(line), "attacker = objClass %d (%d)\n", attacker->objectClass, attacker->partId);
@@ -274,7 +277,7 @@ void WeaponFireChunk::init() {
 void WeaponFireChunk::buildMoverTarget(BigGameObject* target, int32_t newWeaponIndex, int32_t newHit,
                                        float newEntryAngle, int32_t newNumMissiles, int32_t newNumMissilesHit,
                                        int32_t newNumAntiMissiles, int32_t newHitLocation) {
-  const int32_t index = weaponChunkHooks.moverRosterIndex ? weaponChunkHooks.moverRosterIndex(target) : 0;
+  const int32_t index = static_cast<Mover*>(target)->netRosterIndex;
   hit = newHit;
   targetType = 0;
   targetId = index;
@@ -422,10 +425,8 @@ void WeaponFireChunk::unpack(BigGameObject* attacker) {
   int32_t missile = 0;
   const int32_t objClass = attacker->objectClass;
   if (isMoverClass(objClass)) {
-    if (weaponChunkHooks.moverIsWeaponMissile) {
-      const uint8_t first = weaponChunkHooks.moverFirstWeapon ? weaponChunkHooks.moverFirstWeapon(attacker) : 0;
-      missile = weaponChunkHooks.moverIsWeaponMissile(attacker, int32_t(first) + int32_t(weaponIndex));
-    }
+    auto* mover = static_cast<Mover*>(attacker);
+    missile = mover->isWeaponMissile(int32_t(mover->numOther) + int32_t(weaponIndex));
   } else if (objClass == 0x1e) {
     missile = weaponChunkHooks.turretIsWeaponMissile ? weaponChunkHooks.turretIsWeaponMissile(attacker) : 0;
   }
@@ -539,7 +540,7 @@ void WeaponHitChunk::operator delete(void* p) noexcept { chunkDelete(p); }
 void WeaponHitChunk::buildMoverTarget(BigGameObject* target, int32_t newCause, float newDamage,
                                       int32_t newHitLocation, float newEntryAngle, int32_t newRefit) {
   targetType = 0;
-  targetId = weaponChunkHooks.moverRosterIndex ? weaponChunkHooks.moverRosterIndex(target) : 0;
+  targetId = static_cast<Mover*>(target)->netRosterIndex;
   cause = int8_t(newCause);
   damage = newDamage;
   hitLocation = int8_t(newHitLocation);
@@ -598,7 +599,10 @@ void WeaponHitChunk::build(GameObject* target, _WeaponShotInfo* shotInfo, int32_
   auto* big = static_cast<BigGameObject*>(target);
   if (isMoverClass(objClass)) {
     if (shotInfo->masterId > 0) {
-      const int32_t form = weaponChunkHooks.componentForm ? weaponChunkHooks.componentForm(shotInfo->masterId) : 0;
+      // FIX (A): no master list, or an id past it: no form.
+      const int32_t form = MasterComponentList != nullptr && shotInfo->masterId < NumMasterComponents
+                               ? MasterComponentList[shotInfo->masterId].form
+                               : 0;
       shotInfo->masterId = form == 10 ? -4 : 0;
     }
     buildMoverTarget(big, shotInfo->masterId, shotDamage, shotInfo->hitLocation, shotInfo->entryAngle, newRefit);
