@@ -3,7 +3,9 @@
 // vehicle asks of it, the functions called by number, and the draw list with the lines it holds.
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <new>
 #include <vector>
 
 #include "Camera/camera.h"
@@ -15,15 +17,19 @@
 #include "Object/gvehdyn.h"
 #include "Object/gvehicl.h"
 #include "Object/mover.h"
+#include "Object/objque.h"
+#include "Object/objtype.h"
 #include "Object/smoke.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
+#include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "gui/aobject.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "mission/scenario.h"
 #include "sprite/gvactor.h"
+#include "sprite/puactor.h"
 #include "sprite/sprtmgr.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
@@ -146,6 +152,22 @@ PROBE void* probe_gu_smoke_get(float* out) {
   out[3] = smoke->ownerVelocity->x, out[4] = smoke->ownerVelocity->y, out[5] = smoke->ownerVelocity->z;
   return smoke->owner;
 }
+// A vehicle whose isRevealed answers what the test says and logs it (55, the answer).
+int32_t guRevealed = 0;
+struct RevealingVehicle : GroundVehicle {
+  int32_t isRevealed() override {
+    log({55, uint64_t(uint32_t(guRevealed))});
+    return guRevealed;
+  }
+};
+PROBE void probe_gu_swap_vehicle(GroundVehicle* v) { takeVtable<RevealingVehicle>(v); }
+PROBE void probe_gu_revealed(int32_t r) { guRevealed = r; }
+// A sound system of zeros (no bites: playDigitalSample answers -1 at once) or none, and useSound.
+PROBE void probe_gu_sound(int32_t have, int32_t use) {
+  static SoundSystem* system = new SoundSystem();
+  soundSystem = have != 0 ? system : nullptr;
+  useSound = use;
+}
 PROBE void probe_gu_swap_app(GVAppearance* a) { takeVtable<LoggingAppearance>(a); }
 PROBE void probe_gu_swap_control(Mover* m) { takeVtable<LoggingControl>(m->control); }
 // The vehicle's dynamics given its owner and its type's dynamics (what Dynamics::init leaves).
@@ -161,6 +183,51 @@ PROBE void probe_gu_seen(int32_t seen) { guSeen = seen; }
 PROBE void probe_gu_app_get(GVAppearance* a, int32_t* out) {
   out[0] = a->field08;
   out[1] = a->state;
+}
+// A PUAppearance (the one a vehicle's appearance is for a round, field8b8 clear): its type's frame counts for states 0 to 3,
+// its current frame and state; it logs update (30), render (31) and recalcBounds (32) as the GVAppearance does.
+namespace {
+struct LoggingPU : PUAppearance {
+  int32_t update() override {
+    log({30});
+    return 0;
+  }
+  int32_t render(int32_t depth) override {
+    log({31, uint32_t(depth)});
+    return 0;
+  }
+  int32_t recalcBounds(Camera*) override {
+    log({32});
+    return guSeen;
+  }
+};
+PUAppearance* guPu = nullptr;
+GVActorData guPuStates[4];
+}  // namespace
+PROBE void probe_gu_pu_set(const int32_t* numFrames, int32_t frame, int32_t state, int32_t field08) {
+  if (guPu == nullptr) {
+    alignas(PUAppearance) static unsigned char block[sizeof(PUAppearance)];
+    guPu = ::new (static_cast<void*>(block)) PUAppearance;
+    takeVtable<LoggingPU>(guPu);
+    guPu->type = static_cast<PUAppearanceType*>(std::calloc(1, sizeof(PUAppearanceType)));
+    guPu->type->states = guPuStates;
+  }
+  for (int32_t k = 0; k < 4; k++) guPuStates[k].numFrames = uint32_t(numFrames[k]);
+  guPu->currentFrame = frame;
+  guPu->state = state;
+  guPu->field08 = field08;
+}
+// The vehicle's appearance for the round: the PUAppearance or its own.
+PROBE void probe_gu_use_pu(GroundVehicle* v, int32_t on, GVAppearance* own) {
+  v->appearance = on != 0 ? static_cast<Appearance*>(guPu) : static_cast<Appearance*>(own);
+}
+PROBE void probe_gu_app_sync(GVAppearance* a, int32_t field08, int32_t state) {
+  a->field08 = field08;
+  a->state = state;
+}
+PROBE void* probe_gu_pu_ptr() { return guPu; }
+PROBE void probe_gu_pu_get(int32_t* out) {
+  out[0] = guPu->field08, out[1] = guPu->currentFrame, out[2] = guPu->state;
 }
 
 // The world past test_effects.py's: the frame and turn, the scenario's time, the hill and warp factors, the mine wait,
@@ -208,6 +275,64 @@ PROBE void probe_gu_setup(int32_t poolSize, int32_t maxElements, int32_t maxGrou
 }
 
 // The hooks the vehicle's windows go through, logged: 40 the vehicle's window (x, y, w, h), 41 the pilot's.
+// What createObject makes: types of the numbers an explosion (0x30), the smoke (0x1c2) and the marine (DefaultPilotId) have; the
+// first two make a BigGameObject (its type the one asked), the marine none. Each is logged (53, number). A first list to put
+// an explosion on.
+namespace {
+BigGameObject* guMade[2] = {nullptr, nullptr};  // the explosion, the smoke
+ObjectQueue* guQueue = nullptr;
+ObjectTypeManager* guTypes = nullptr;
+}  // namespace
+PROBE void probe_gu_objects() {
+  if (guTypes == nullptr) {
+    guTypes = ::new ObjectTypeManager;
+    guQueue = ::new ObjectQueue;
+    guQueue->addList(::new ObjectQueueNode(DEFAULT_LIST_ID));
+    for (int32_t number : {0x30, 0x1c2, DefaultPilotId}) {
+      auto* type = ::new ObjectType;
+      type->objTypeNum = number;
+      guTypes->add(type);
+    }
+  }
+  objectTypeManager = guTypes, objectList = guQueue;
+  objectTypeHooks.createInstance = [](ObjectType* type) -> GameObject* {
+    log({53, uint64_t(uint32_t(type->objTypeNum))});
+    if (type->objTypeNum != 0x30 && type->objTypeNum != 0x1c2) return nullptr;
+    auto* raw = static_cast<uint8_t*>(std::calloc(1, 16 + sizeof(BigGameObject)));
+    auto* made = ::new (raw + 16) BigGameObject;
+    made->init();
+    made->objectType = type;
+    guMade[type->objTypeNum == 0x30 ? 0 : 1] = made;
+    return made;
+  };
+}
+PROBE void probe_gu_objects_end() {
+  objectTypeManager = nullptr, objectList = nullptr;
+  objectTypeHooks.createInstance = nullptr;
+}
+// The vehicle's type's explosion (an object number or -1), its damage and radius.
+PROBE void probe_gu_type_set(GroundVehicleType* type, int32_t explosion, float damage, float radius) {
+  type->explosionObject = explosion, type->explosionDamage = damage, type->explosionRadius = radius;
+}
+// The first list emptied and the objects made forgotten.
+PROBE void probe_gu_made_reset() {
+  guMade[0] = guMade[1] = nullptr;
+  for (int32_t number : {0x30, 0x1c2}) guTypes->find(number)->extentRadius = 0;  // (an explosion's radius is set on its type)
+  ObjectQueueNode* first = guQueue->head;
+  first->head = first->tail = nullptr;
+}
+// What an object made came to: 0 the explosion, 1 the smoke: its place, its type's extent radius, its damage (5 floats),
+// whether it is the first list's last. Returns the object (none: null).
+PROBE void* probe_gu_made(int32_t which, float* out, int32_t* last) {
+  BigGameObject* made = guMade[which];
+  if (made == nullptr) return nullptr;
+  out[0] = made->position.x, out[1] = made->position.y, out[2] = made->position.z;
+  out[3] = made->objectType->extentRadius, out[4] = made->explDmg;
+  *last = guQueue->head->tail == made ? 1 : 0;
+  return made;
+}
+// The vehicle's smoke forgotten (the made one is not a Smoke: its next turn would treat it as one).
+PROBE void probe_gu_clear_smoke(GroundVehicle* v) { v->smoke = nullptr; }
 PROBE void probe_gu_hooks() {
   guLog.clear();
   groundVehicleHooks.newStatusWindow = [](GroundVehicle*, int32_t x, int32_t y, int32_t w, int32_t h) -> aObject* {
@@ -251,6 +376,9 @@ PROBE void probe_gu_unhook() {
   waypointMarkers = nullptr;
   drawExtents = 0;
   useOldProject = 0;
+  soundSystem = nullptr;
+  useSound = 0;
+  probe_gu_objects_end();
 }
 // The log since the last call, cleared: how many words it has, and the first `cap` of them.
 PROBE int32_t probe_gu_log(uint64_t* out, int32_t cap) {

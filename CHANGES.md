@@ -95,5 +95,3 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
 - A mission script that asked for the alarm that woke a unit's pilot, the target of a unit with no pilot, or an alarm
   that isn't one of the pilot's would have crashed the game or read stray memory; no mission does, and the rebuild
   answers none (`docs/abl.md`).
-- A ground vehicle now thinks each turn, is drawn (its appearance, smoke, blip, path lines and way point markers) and
-  opens and closes its status window, as in the original; the window's own drawing is still to come.

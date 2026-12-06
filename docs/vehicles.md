@@ -168,8 +168,8 @@ A vehicle the host moves is told its place by chunks, not by `updateMovement`:
   projection, or the old one when `useOldProject` is set), and answers whether its appearance's bounds touch the
   camera's window; `windowsVisible` is set to the turn when they do.
 - `update` (`0x0066df10`, slot 0x18) is one turn: the appearance's place and facing, the terrain's normal under it
-  (a slope past 90 degrees is a roll-over), the hill's pull on the speed (`gvHillSpeedFactor`), the pilot's contact
-  bookkeeping with the team, the smoke while it burns, a destroyed vehicle's timer, the warp past `WarpFactor`, the
+  (its angle feeds only the hill's pull on the speed, `gvHillSpeedFactor`: exactly 90 degrees skips it, past 90 the
+  cosine turns its sign), the pilot's contact bookkeeping with the team, the smoke while it burns, a destroyed vehicle's timer, the warp past `WarpFactor`, the
   mines it lays (waiting `MineWaitTime`, `0x008093e0`), and the status and move chunks in a network game.
 - `render` (`0x0066ea70`, slot 0x1c) draws it by who sees it: its own side's appearance and smoke while seen; another
   side's by what the home team knows of it (the appearance, shot up when destroyed or disabled, or its blip on the
@@ -182,7 +182,7 @@ A vehicle the host moves is told its place by chunks, not by `updateMovement`:
   `MechWarrior::openStatusWindow` (`0x006a8550`). Not ported: the window's handleEvent (`0x006726f0`), resize
   (`0x00672720`), display (`0x00672740`), draw (`0x006727e0`), getVehicle (`0x00672470`) and deleting destructor
   (`0x00672480`).
-- `moverHooks` (`GroundVehicleDynamics::update`'s `control` call) is set only by tests; nothing sets it in the game yet.
+- `moverHooks` (`GroundVehicleDynamics::update`'s `control` call) is set only by the tests (MC1-146).
 - The original's `render` keeps the queued orders in a stack buffer of 16 entries and unpacks the player's order into
   the 17th, which lies on the same stack as the order object; with 17 orders waiting, the unpack overwrites that entry.
   The port lays its buffer out the same way, so the draw list matches.
@@ -251,9 +251,16 @@ sanitizer:
   `onScreen`, `render`, `getVitalInfo` and `getTacOrderQueue` by number on both sides, with the vehicle's fields, team,
   contacts, pilot's queue, smoke and mines drawn at random, and compares the movers, the pilot's, the logs of the
   stand-ins (appearance, control, smoke, windows) and the draw list. It counts each basic block of the functions in the
-  original and fails when one not listed in `NOT_REACHED` (with its reason) is not run: the destroyed vehicle's
-  explosion, the PUAppearance branch, a slope of exactly 90 degrees, the sound calls (no sound system), the pool-full
-  null returns of `new Element` and an off-map cell. Its chunk cells are kept off the last row and column.
+  original and fails when one not listed in `NOT_REACHED` (with its reason) is not run.
+- What the calls reach is made on both sides: the destroyed vehicle's timer running out makes its explosion and smoke
+  through `createObject` (the explosion's place, its type's radius and damage, and its place on the first list are
+  compared); `createVehiclePilot` is stubbed in the original (logged as the marine's `createObject`, answered none, with
+  its Fatal) and runs in the port with no marine type; a PUAppearance takes the vehicle's place when `field8b8` is clear
+  (its combat mode against a type's frame counts); `isRevealed` answers what the round says; a sound system of zeros
+  makes the blip's sample a call that plays nothing (its arguments are not compared).
+- Not reached, each with its reason in the test: a slope of exactly 90 degrees, the draw list's pool full (the
+  original's `Element::operator new` stops the game first), and a status chunk's cell off the map (the bounds test).
+  The chunk cells are kept off the last row and column.
 - `tests/test_gvupdate_bounds.cpp` (8 tests): the guards above.
 
 ## Refit and capture

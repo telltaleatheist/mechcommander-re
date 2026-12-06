@@ -3083,8 +3083,6 @@ int32_t MechWarrior::closeStatusWindow() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006a2940 ?getTacOrderQueue@MechWarrior@@QAEJPAU_QueuedTacOrder@@@Z (MechWarrior::getTacOrderQueue)
-// The orders waiting, copied to out when given (the player's current order first, its first way point and packed
-// words, then the queued ones), and how many there are.
 int32_t MechWarrior::getTacOrderQueue(QueuedTacOrder* out) {
   int32_t count = 0;
   if (fieldd74 != 0) {

@@ -24,7 +24,7 @@ extern float TileThrottleMultiplier[177];           // 0x0078fd8c
 extern float OverlayThrottleMultiplier[225];        // 0x00790050
 extern float gvSweepTime;                           // 0x007de518
 extern float gvHillSpeedFactor;                     // 0x007de520 how much a slope slows a vehicle
-extern float WarpFactor;                            // 0x007a9e30 the far a vehicle's move chunk may put it, in meters
+extern float WarpFactor;                            // 0x007a9e30 how far a vehicle's move chunk may put it, in meters
 extern int32_t MineSweepThrottle;                   // 0x00808fdc
 extern int32_t MineLayThrottle;                     // 0x00808ca4
 // The buildings' marines (Building and TreeBuilding::createBuildingMarines): the type each is made from (the
@@ -77,8 +77,7 @@ class GroundVehicleType : public ObjectType {
   int32_t loadHotSpots(FitIniFile*) { return 0; }
 };
 
-// The parts of a ground vehicle's windows that later stories port: hooks until then (docs/vehicles.md). Unset, no
-// window is made.
+// The window's calls (docs/vehicles.md).
 struct GroundVehicleHooks {
   // openStatusWindow's `new GroundVehicleStatusWindow` (0x006723d0: an aTitleWindow's block, its vtable set) and its
   // init(x, y, width, height, vehicle) (0x006726a0): the window.

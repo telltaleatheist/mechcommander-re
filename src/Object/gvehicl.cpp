@@ -1651,8 +1651,6 @@ void GroundVehicle::netUpdateMovement() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0066d670 ?onScreen@GroundVehicle@@UAEHXZ (GroundVehicle::onScreen)
-// Camera 1's view of it: where it falls in screenPos, and (the old projection) whether that is inside the camera's
-// window; then its appearance's bounds against the camera, and the turn it was seen.
 int32_t GroundVehicle::onScreen() {
   Camera* const camera = cameraList != nullptr ? cameraList->findCameraFromIDNumber(1) : nullptr;  // FIX (A): no list
   screenPos = {0.0f, 0.0f};
@@ -1816,7 +1814,6 @@ int32_t GroundVehicle::update() {
   }
   if (checkMapEdge != 0 && seen == 0 && !ejected) objectType->handleDestruction(this, nullptr);
 
-  // The hill: the vehicle's speed less the slope's share, its frame turned a quarter-turn's half, its velocity along it.
   float v = -speed;
   const vector_3d iOld = frame.i, jOld = frame.j;
   vector_3d groundNormal{0.0f, 0.0f, 0.0f};  // FIX (A): no terrain
@@ -1856,7 +1853,8 @@ int32_t GroundVehicle::update() {
         stepY = float(double(target.y) - double(position.y));
         stepZ = target.z;
       }
-      if (GameMap == nullptr || row <= -1 || row >= GameMap->height || col <= -1 || col >= GameMap->width)
+      if (GameMap == nullptr ||  // FIX (A): no map (the original reads its height at 0x66e789)
+          row <= -1 || row >= GameMap->height || col <= -1 || col >= GameMap->width)
         Fatal(0, " gvehicl.update: newMoveChunk stepPos not on map! ", nullptr);
     }
     statusChunk.data = 0;
@@ -1877,7 +1875,7 @@ int32_t GroundVehicle::update() {
         const int32_t mineRow = where->row;
         field8e4 = mineRow;
         mineWaitTime = 0.0f;
-        if (GameMap != nullptr) {  // FIX (A): no map, or a tile past it
+        if (GameMap != nullptr) {  // FIX (A): no map
           if (MapTile* tile = GameMap->tileAt(mineRow, field8e0))
             tile->word1 = alignment == -1 ? ((tile->word1 & 0xffffdfffu) | 0x4000u) : ((tile->word1 & 0xfffff7ffu) | 0x1000u);
         }
@@ -1897,9 +1895,6 @@ int32_t GroundVehicle::update() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0066ea70 ?render@GroundVehicle@@UAEXXZ (GroundVehicle::render)
-// Its own side's: the appearance and smoke while seen. Another side's: by what the home team knows of it, the
-// appearance (shown shot up when destroyed or disabled), or its blip on the sensor. Then the debug extents, the path's
-// lines and the way point markers of a selected vehicle. docs/vehicles.md.
 void GroundVehicle::render() {
   if (events.gamePaused != 0) onScreen();
   MechWarrior* const crew = pilot;
@@ -1946,7 +1941,6 @@ void GroundVehicle::render() {
       }
     }
   }
-  // The scale and the point a camera shows (the viewer's x, y and height taken off, scaled, then turned).
   auto project = [&](float x, float y, float z) -> vector_2d {
     const float scale = eye->cameraScale == 1 ? 0.5f : 1.0f;
     const float vx = float(double(x) - double(eye->position.x)) * scale;
@@ -1983,10 +1977,10 @@ void GroundVehicle::render() {
       // The sixteen queued orders and the player's one beyond them, with the order unpacked into where the original's
       // stack put it: on the seventeenth entry's first 0x18 bytes (0x0066f44a, 0x0066f458, 0x0066f5d2).
       static_assert(sizeof(QueuedTacOrder) == 0x18, "a queued order is the original's 0x18 bytes");
-      alignas(TacticalOrder) unsigned char frame[sizeof(QueuedTacOrder) * PILOT_QUEUE_LEN + sizeof(TacticalOrder)];
-      TacticalOrder& order = *::new (static_cast<void*>(frame + sizeof(QueuedTacOrder) * PILOT_QUEUE_LEN)) TacticalOrder;
+      alignas(TacticalOrder) unsigned char queueFrame[sizeof(QueuedTacOrder) * PILOT_QUEUE_LEN + sizeof(TacticalOrder)];
+      TacticalOrder& order = *::new (static_cast<void*>(queueFrame + sizeof(QueuedTacOrder) * PILOT_QUEUE_LEN)) TacticalOrder;
       order.init();
-      QueuedTacOrder* const queue = reinterpret_cast<QueuedTacOrder*>(frame);
+      QueuedTacOrder* const queue = reinterpret_cast<QueuedTacOrder*>(queueFrame);
       const int32_t count = crew->getTacOrderQueue(queue);
       const float scale = eye->cameraScale == 1 ? 0.5f : 1.0f;
       auto marker = [&](float x, float y, float z) -> vector_2d {
@@ -2023,8 +2017,6 @@ void GroundVehicle::render() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006723d0 ?openStatusWindow@GroundVehicle@@UAEJJJJJ@Z (GroundVehicle::openStatusWindow)
-// Its status window made (a hidden title window of its own kind with a black back), drawn once and added to the
-// screen; the pilot's opened 30 pixels in. The window's classes are hooks (docs/vehicles.md).
 int32_t GroundVehicle::openStatusWindow(int32_t x, int32_t y, int32_t w, int32_t h) {
   statusWindow = groundVehicleHooks.newStatusWindow != nullptr ? groundVehicleHooks.newStatusWindow(this, x, y, w, h)
                                                                : nullptr;
@@ -2039,8 +2031,7 @@ int32_t GroundVehicle::openStatusWindow(int32_t x, int32_t y, int32_t w, int32_t
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006724b0 ?closeStatusWindow@GroundVehicle@@UAEJXZ (GroundVehicle::closeStatusWindow)
-// The pilot's window closed, then its own destroyed (its vtable +8) and forgotten. FIX (A): none open, none destroyed
-// (the original called through 0).
+// FIX (A): none open, none destroyed (the original called through 0).
 int32_t GroundVehicle::closeStatusWindow() {
   if (pilot != nullptr) pilot->closeStatusWindow();
   if (statusWindow != nullptr) statusWindow->destroy();
@@ -2049,7 +2040,6 @@ int32_t GroundVehicle::closeStatusWindow() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006724e0 ?getVitalInfo@GroundVehicle@@UAEJPAX@Z (GroundVehicle::getVitalInfo)
-// Mover's record, and one more byte after it: whether it can move.
 int32_t GroundVehicle::getVitalInfo(void* info) {
   const int32_t size = Mover::getVitalInfo(nullptr);
   if (info != nullptr) {

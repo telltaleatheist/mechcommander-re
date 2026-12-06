@@ -49,9 +49,14 @@ PU8 = ctypes.POINTER(ctypes.c_uint8)
 SIGNATURES = {
     'probe_gv_tail': ([P, ctypes.c_char_p, ctypes.POINTER(U64)], None),
     'probe_gv_set_tail': ([P, ctypes.c_char_p, ctypes.POINTER(U64)], None),
+    'probe_gu_objects': ([], None), 'probe_gu_type_set': ([P, ctypes.c_int32, F, F], None), 'probe_gu_made_reset': ([], None), 'probe_gu_clear_smoke': ([P], None),
+    'probe_gu_made': ([ctypes.c_int32, ctypes.POINTER(F), PI32], P),
+    'probe_gu_swap_vehicle': ([P], None), 'probe_gu_revealed': ([ctypes.c_int32], None),
+    'probe_gu_sound': ([ctypes.c_int32, ctypes.c_int32], None),
     'probe_gu_swap_app': ([P], None), 'probe_gu_swap_control': ([P], None),
     'probe_gu_dynamics_link': ([P, P], None), 'probe_gu_control_result': ([ctypes.c_int32], None), 'probe_gu_seen': ([ctypes.c_int32], None),
-    'probe_gu_app_get': ([P, PI32], None),
+    'probe_gu_app_get': ([P, PI32], None), 'probe_gu_pu_set': ([PI32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32], None), 'probe_gu_use_pu': ([P, ctypes.c_int32, P], None),
+    'probe_gu_pu_get': ([PI32], None), 'probe_gu_app_sync': ([P, ctypes.c_int32, ctypes.c_int32], None), 'probe_gu_pu_ptr': ([], P),
     'probe_gu_world': ([ctypes.POINTER(F), PI32, PI32], None), 'probe_gu_markers': ([ctypes.c_char_p, ctypes.c_int32], None), 'probe_gu_setup': ([ctypes.c_int32] * 3, None),
     'probe_gu_hooks': ([], None), 'probe_gu_mover_hooks': ([], None), 'probe_gu_unhook': ([], None),
     'probe_gu_windows': ([P, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32], None),
@@ -64,6 +69,8 @@ SIGNATURES = {
 # The original's functions.
 UPDATE, ONSCREEN, RENDER, OPEN, CLOSE, VITAL = 0x0066df10, 0x0066d670, 0x0066ea70, 0x006723d0, 0x006724b0, 0x006724e0
 PROBE_EFFECT, TAC_QUEUE = 0x00687ff0, 0x006a2940
+SOUND_SYSTEM = 0x00809454
+CREATE_OBJECT, CREATE_PILOT, VT_BIG, OBJECT_LIST = 0x0068dea0, 0x0066dc40, 0x0077c520, 0x007e3718
 GU_SLOTS = {0x18: UPDATE, 0x1c: RENDER, 0x4c: ONSCREEN, 0xf0: OPEN, 0xf4: CLOSE, 0x1cc: VITAL}
 # What the vehicle calls that the original's side stands in for (the unported windows), and the globals.
 WINDOW_NEW, WINDOW_CTOR, WINDOW_INIT, PILOT_OPEN = 0x0060e4e0, 0x00618d60, 0x006726a0, 0x006a8550
@@ -119,18 +126,10 @@ BLOCK_ADDRS = {name: blocks_of(lo, hi) for name, (lo, hi) in BLOCKS.items()}
 COVER = {a: f'{name} {a:#x}' for name, addrs in BLOCK_ADDRS.items() for a in addrs}
 # Blocks the rounds do not reach, each with why (the check-in lists them as not checked).
 NOT_REACHED = {}
-for _a in (0x66e149, 0x66e159, 0x66e164, 0x66e16b, 0x66e16f, 0x66e184, 0x66e1c6, 0x66e1d8):
-    NOT_REACHED[_a] = 'the destroyed vehicle\'s timer running out: createExplosion, createObject and createVehiclePilot, made by the object tests'
-for _a in (0x66e426, 0x66e435, 0x66e444, 0x66e448, 0x66e44a, 0x66e456, 0x66e462):
-    NOT_REACHED[_a] = 'a PUAppearance (field8b8 clear): its setCombatMode, not made here'
 NOT_REACHED[0x66e597] = 'the ground slope exactly 90 degrees (fcom equal): no terrain normal gives it'
 NOT_REACHED[0x66e79d] = 'a status chunk\'s cell off the map (Fatal): test_gvupdate_bounds.cpp'
-for _a in (0x66eb9c, 0x66eba5, 0x66ec52, 0x66ec5b, 0x66ed3b, 0x66ed44, 0x66edf1, 0x66edfa, 0x66eec0, 0x66eec9, 0x66efcf, 0x66efd8):
-    NOT_REACHED[_a] = 'a sound system (the blip\'s sample): playDigitalSample is the sound tests\''
 for _a in (0x66ec06, 0x66ecbc, 0x66eda5, 0x66ee5b, 0x66ef2a, 0x66f039, 0x66f1d3, 0x66f3ea, 0x66f642, 0x66f6d7):
     NOT_REACHED[_a] = 'the draw list\'s pool full: Element::operator new stops the game first (Fatal)'
-for _a in (0x66f077, 0x66f085):
-    NOT_REACHED[_a] = 'its own side, seen, not awake: isRevealed (the object tests\')'
 WIDTH, HEIGHT = fx.WIDTH, fx.HEIGHT
 
 
@@ -151,6 +150,37 @@ class GVUpdate(GVNet):
         vt = self.vtables[VEHICLE]
         for slot, fn in GU_SLOTS.items():
             o.u32(vt + slot, fn)
+        at = o.code(b'\xc3')  # (isRevealed, slot 0x190: what the round says)
+        o.stub_function(at, lambda o: (self.ulog.append((55, self.revealed)), self.revealed)[1], 0)
+        o.u32(vt + 0x190, at)
+        self.revealed = 0
+        # createObject (logged 53, the number; the blocks made for the round, by number) and the original's createVehiclePilot
+        # (logged as the createObject of the marine it starts with, answered none: its Fatal at 0x66dc6d), and the first list.
+        self.made_by_id, self.consumed, self.made_types = {}, set(), {}
+
+        def create_object(o):
+            n = s32(o.arg(0))
+            self.ulog.append((53, n & 0xffffffff))
+            if n in self.made_by_id:
+                self.consumed.add(n)
+                return self.made_by_id[n]
+            return 0
+
+        def create_pilot(o):
+            self.ulog.append((53, 653))
+            o.u32(o.ecx + 0x930, 0)
+            self.orig_fatals.append(0xffffffff)
+            return 0
+        o.stub_function(CREATE_OBJECT, create_object, 0)
+        o.stub_function(CREATE_PILOT, create_pilot, 0)
+        self.list_queue, self.list_node = o.alloc(0x20), o.alloc(0x40)
+        o.write(self.list_queue, bytes(0x20))
+        o.write(self.list_node, bytes(0x40))
+        o.u32(self.list_queue, self.list_node)
+        o.u32(OBJECT_LIST, self.list_queue)
+        self.gv_port, self.pu_type, self.pu_states, self.pu_user = {}, None, 0, None
+        self.sound_block = o.alloc(0x1000)
+        o.write(self.sound_block, bytes(0x1000))
         self.rounds = {}
         self.ulog = []
         self.seen = 0
@@ -214,6 +244,7 @@ class GVUpdate(GVNet):
         p.probe_gu_setup(fx.POOL_SIZE, fx.MAX_ELEMENTS, fx.MAX_GROUPS)
         p.probe_heap_next_address(self.next_reserve)  # (the port's list and pool took heap addresses the original's did not)
         p.probe_gu_hooks()
+        p.probe_gu_objects()
         p.probe_gu_mover_hooks()
         self.vital_buf = o.alloc(0x1000)
         self.queue_block = o.alloc(0x18 * 16)
@@ -232,6 +263,39 @@ class GVUpdate(GVNet):
         o.u32(d + 4, self.eq[a][0])
         o.u32(d + 8, a)
         p.probe_gu_dynamics_link(self.ports[a], dc)
+        p.probe_gu_swap_vehicle(self.ports[a])
+
+    def restore_pu(self):
+        """The vehicle that had the PUAppearance for its round has its own again."""
+        if self.pu_user:
+            m, ap = self.pu_user
+            self.probe.probe_gu_use_pu(self.ports[m], 0, self.gv_port[ap])
+            self.pair(ap, self.gv_port[ap])
+            self.pu_user = None
+
+    def world_ending(self, rng, w):
+        self.restore_pu()
+        super().world_ending(rng, w)
+
+    def compare_made(self, what):
+        """The objects the update made (the explosion and the smoke): that each was, and what it came to."""
+        o = self.o
+        for which, number in enumerate((0x30, 0x1c2)):
+            out, last = (ctypes.c_float * 5)(), ctypes.c_int32()
+            got = self.probe.probe_gu_made(which, out, ctypes.byref(last))
+            self.check(f'{what}: object {number:#x} made', number in self.consumed, got is not None)
+            if got is None:
+                continue
+            blk, typ = self.made_by_id[number], self.made_types[number]
+            self.pair(blk, got)
+            self.check(f'{what}: object {number:#x}: its place, its type\'s extent radius and its damage',
+                       list(struct.unpack('<3f', o.read(blk + 0x18, 12))) + list(struct.unpack('<f', o.read(typ + 0x20, 4)))
+                       + list(struct.unpack('<f', o.read(blk + 0x68, 4))), list(out))
+            if which == 0:
+                self.check(f'{what}: the explosion is the first list\'s last', o.r32(self.list_node + 0x10) == blk, bool(last.value))
+
+    def pu_ptr(self):
+        return self.probe.probe_gu_pu_ptr()
 
     def compare_fatals(self, what):
         """Fatal reports counted on both sides (render unpacks several queued orders, each can report)"""
@@ -291,7 +355,6 @@ class GVUpdate(GVNet):
         self.camera_there = True
         self.orig_eye = o.alloc(0x100)
         o.stub_function(fx.FIND_CAMERA, lambda o: self.orig_eye if s32(o.arg(0)) == 1 and self.camera_there else 0, 4)
-        o.u32(USE_SOUND, 0)
 
     def reset_list(self):
         self.draw_groups[:] = [(0, 1, [])]
@@ -356,6 +419,10 @@ class GVUpdate(GVNet):
         o.u32(DRAW_EXTENTS, extents)
         o.u32(USE_OLD_PROJECT, old)
         o.u32(fx.DRAW_GRID, grid)
+        have, use = rng.choice((0, 1, 1)), rng.choice((0, 1, 1))  # (a sound system with no bites, and whether sound is on)
+        o.u32(SOUND_SYSTEM, self.sound_block if have else 0)
+        o.u32(USE_SOUND, use)
+        p.probe_gu_sound(have, use)
         self.set_mines(rng)  # (no explosion id: a mine the update's warp lands on makes no object)
         # The sensor shapes (each a table's header: its version, its frames) at the scenario's +0x260, the markers.
         self.scenario = o.alloc(0x300)  # (a block kept from an earlier world could be one the world's own allocations came to reuse)
@@ -390,7 +457,7 @@ class GVUpdate(GVNet):
         out = (U64 * 512)()
         n = self.probe.probe_gu_log(out, 512)
         port, i = [], 0
-        sizes = {30: 1, 31: 2, 32: 1, 33: 2, 50: 1, 51: 1, 52: 1, 40: 5, 41: 5, 42: 3, 43: 2, 44: 2, 45: 2}
+        sizes = {53: 2, 55: 2, 30: 1, 31: 2, 32: 1, 33: 2, 50: 1, 51: 1, 52: 1, 40: 5, 41: 5, 42: 3, 43: 2, 44: 2, 45: 2}
         while i < n:
             size = sizes[out[i]]
             port.append(tuple(int(x) for x in out[i:i + size]))
@@ -401,18 +468,40 @@ class GVUpdate(GVNet):
     def compare_appearance(self, m, what):
         o = self.o
         ap = o.r32(m + 0x1c4)
-        out = (ctypes.c_int32 * 2)()
+        out = (ctypes.c_int32 * 3)()
+        if o.r32(m + 0x8b8) == 0:  # (a PUAppearance)
+            self.probe.probe_gu_pu_get(out)
+            self.check(f'{what}: the PUAppearance\'s field08, current frame and state',
+                       [o.r32(ap + 8), o.r32(ap + 0x40), o.r32(ap + 0x58)], [x & 0xffffffff for x in out])
+            return
         self.probe.probe_gu_app_get(self.o2p[ap], out)
         self.check(f'{what}: the appearance\'s field08 and state', [o.r32(ap + 8), o.r32(ap + 0x74)], [out[0] & 0xffffffff, out[1] & 0xffffffff])
 
     # The vehicle's own state for a round (both sides).
     def draw_state(self, rng, m, pilot):
         o = self.o
+        self.restore_pu()
+        # The vehicle's type's explosion, and the objects its destroyed timer's end makes (the blocks the original's createObject
+        # hands out, the first list they go on).
+        t, p = o.r32(m + 0x14), self.probe
+        expl, dmg, rad = rng.choice((-1, 0x30, 0x30)), f32(rng.choice((0.0, 25.5, 100.0))), f32(rng.choice((0.0, 0.0, 12.5, 40.0)))
+        o.u32(t + 0x14, expl & 0xffffffff)
+        o.write(t + 0x78, struct.pack('<ff', dmg, rad))
+        p.probe_gu_type_set(self.o2p[t], expl, dmg, rad)
+        self.made_by_id, self.consumed, self.made_types = {}, set(), {}
+        for number in (0x30, 0x1c2):
+            blk, typ = o.alloc(0x200), o.alloc(0x100)
+            o.write(blk, bytes(0x200)), o.write(typ, bytes(0x100))
+            o.u32(blk, VT_BIG)
+            o.u32(blk + 0x14, typ)
+            self.made_by_id[number], self.made_types[number] = blk, typ
+        o.write(self.list_node, bytes(0x40))
+        p.probe_gu_made_reset()
         self.pilot_write(pilot, 0x34, struct.pack('<i', rng.choice((0, 0, 1, 2))))
         scen = struct.unpack('<f', o.read(SCENARIO_TIME, 4))[0]
         smoke_on = rng.choice((0, 1, 1))
         fields = [(0x79c, struct.pack('<i', rng.choice((0, 0, 0, 1)))),
-                  (0x794, struct.pack('<f', f32(rng.choice((-1.0, -10.0, -40.0, 1.0e9, 1.0e9))))),  # (a destroyed vehicle's timer never runs out here: its explosion is createObject's)
+                  (0x794, struct.pack('<f', f32(rng.choice((-1.0, -10.0, -40.0, 1.0e9, 1.0e9, 0.0, 0.01, 0.05))))),
                   (0x38, struct.pack('<f', f32(rng.choice((0.0, 20.0, 40.0, 60.0, 100.0))))), (0x5c, bytes([rng.choice((5, 5, 5, 4, 7, 6, 1))])),
                   (0x78, struct.pack('<i', rng.choice((0, 1, 2, 5, 60)))), (0x7c, struct.pack('<f', f32(rng.choice((0.0, 0.03, 0.06, 0.2))))),
                   (0x7c8, struct.pack('<f', f32(rng.choice((0.0, 5.0, 100.0, 1000.0))))),
@@ -420,7 +509,7 @@ class GVUpdate(GVNet):
                   (0x28, struct.pack('<i', rng.choice((0, 1)))),
                   (0x89c, struct.pack('<i', rng.choice((0, 1)))),
                   (0x8b4, struct.pack('<i', rng.choice((0, 1)))),
-                  (0x8b8, struct.pack('<i', 1)),
+                  (0x8b8, struct.pack('<i', rng.choice((1, 1, 0)))),  # (0: a PUAppearance's calls, on the appearance's own memory)
                   (0x30, struct.pack('<i', rng.choice((0, 0, 0, 1, 2)))),
                   (0x20c, struct.pack('<i', rng.choice((0, 1)))), (0x204, struct.pack('<i', rng.choice((0, 0, 1)))),
                   (0x210, struct.pack('<4i', rng.randrange(self.height - 2), rng.randrange(self.width - 2), rng.randrange(3), rng.randrange(3))),  # (the last row and column: the terrain's normal there is read past the vertices, the original's own garbage; a cell off the map: the original's Fatal, then its table read past the start; the bounds test's)
@@ -442,6 +531,26 @@ class GVUpdate(GVNet):
             self.mover_set(m, ptrs=[(0x44, 0, 0)])
         self.mover_set(m, [f for f in fields if f[0] < 0x8a0])
         self.tail_set(m, [f for f in fields if f[0] >= 0x8a0], smoke_on)
+        # A PUAppearance's type has the frame counts its combat mode compares the current frame with.
+        ap = o.r32(m + 0x1c4)
+        self.gv_port.setdefault(ap, self.o2p[ap])
+        pu = o.r32(m + 0x8b8) == 0
+        self.probe.probe_gu_app_sync(self.gv_port[ap], s32(o.r32(ap + 8)), s32(o.r32(ap + 0x74)))  # (the PUAppearance's rounds changed only the original's block)
+        counts = [rng.randrange(1, 6) for _ in range(4)]
+        cur = rng.choice([-1, 0, 1, 2, counts[1] - 1, counts[3] - 1, counts[1] - 1, counts[3] - 1])
+        st = rng.choice((0, 1, 2, 3, 3, 1, 2))
+        self.pu_type, self.pu_states = o.alloc(0x40), o.alloc(0x14 * 4)  # (fresh: the world's heap is reset between worlds)
+        o.write(self.pu_type, bytes(0x40)), o.write(self.pu_states, bytes(0x14 * 4))
+        o.u32(self.pu_type + 0x2c, self.pu_states)
+        for k in range(4):
+            o.u32(self.pu_states + 0x14 * k + 8, counts[k])
+        o.u32(ap + 0x38, self.pu_type)
+        o.u32(ap + 0x40, cur & 0xffffffff)
+        o.u32(ap + 0x58, st)
+        self.probe.probe_gu_pu_set((ctypes.c_int32 * 4)(*counts), cur, st, s32(o.r32(ap + 8)))
+        self.probe.probe_gu_use_pu(self.ports[m], int(pu), self.gv_port[ap])
+        self.pair(ap, self.pu_ptr() if pu else self.gv_port[ap])
+        self.pu_user = (m, ap) if pu else None
         # The pilot's order (the mines: curTacOrder +0xa3c) and the order queue.
         base = 0x94c
         self.pilot_write(pilot, base + ORDER_CODE, struct.pack('<i', rng.choice((0, 2, 0x11, 0x11))))
@@ -580,6 +689,8 @@ class GVUpdate(GVNet):
             for turn in range(turns):
                 self.seen = rng.choice((0, 1, 1, 1))
                 p.probe_gu_seen(self.seen)
+                self.revealed = rng.choice((0, 1))
+                p.probe_gu_revealed(self.revealed)
                 self.control_result = rng.choice((1, 1, 1, 1, 1, 1, 0, 2))
                 p.probe_gu_control_result(self.control_result)
                 tag = f'{what} turn {turn}'
@@ -591,6 +702,8 @@ class GVUpdate(GVNet):
                     oret, pret, out, buf = self.with_net(rng, lambda: self.call_both_gu(m, fn, args, tag), rng.random() < 0.25)
                 else:
                     oret, pret, out, buf = self.call_both_gu(m, fn, args, tag)
+                if fn == 0:
+                    self.compare_made(tag)
                 if fn in (0, 1, 3, 5, 6):
                     self.check(f'{tag}: the answer', s32(oret), s32(pret))
                 if fn == 4:
@@ -617,6 +730,9 @@ class GVUpdate(GVNet):
                     self.check(f'{tag}: the smoke\'s place and speed', struct.unpack('<6f', o.read(self.smoke_at, 24)), tuple(sm))
                 self.compare_log(tag)
                 self.compare_everything(tag)
+                if fn == 0 and 0x1c2 in self.consumed:  # (the smoke made is no Smoke: the next turn would treat it as one)
+                    o.u32(m + 0x8c0, 0)
+                    p.probe_gu_clear_smoke(self.ports[m])
                 if kept:
                     self.contacts.write(contact, 8, kept)
                 if fn == 0:  # the next turn: a new turn number and the camera as it was

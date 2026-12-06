@@ -747,8 +747,7 @@ int32_t Mover::getGroupId() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00687ff0 ?getProbeEffect@Mover@@QAEMXZ (Mover::getProbeEffect)
-// Its probe's range from the master list; 0 with none or a broken one. FIX (A): no inventory or master list, or a part
-// past the list: 0 (the original read through 0 or past the list).
+// FIX (A): no inventory or master list, or a part past the list: 0 (the original read through 0 or past the list).
 float Mover::getProbeEffect() {
   if (field139 == 0xff) return 0.0f;
   if (inventory == nullptr) return 0.0f;
