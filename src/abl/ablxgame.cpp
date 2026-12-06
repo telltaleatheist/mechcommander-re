@@ -2067,7 +2067,7 @@ GameObject* currentContact() { return static_cast<GameObject*>(CurContact); }
 // The selected object, a mover. FIX (A): the original reads its class without a test; with none selected, as an
 // object that isn't one. docs/fixes.md.
 bool currentIsMover() { return CurObject != nullptr && isMover(currentObject()); }
-// MechWarrior::getLastTarget (0x006a3180). FIX (A): no pilot, no target (the original reads its target through 0).
+// MechWarrior::getLastTarget (0x006a3180). FIX (A) (docs/fixes.md).
 GameObject* lastTarget(MechWarrior* pilot) { return pilot ? pilot->getLastTarget() : nullptr; }
 int32_t partIdOf(GameObject* object) { return object->partId; }
 // A real from the x87 (a hook's answer, or a field loaded and stored): a signaling NaN comes out quiet.
@@ -2991,10 +2991,7 @@ int32_t ablTeamContacts(Team* team, GameObject* looker, AblAddr list, int32_t fl
   return n;
 }
 
-// MechWarrior::getAlarmTriggers (0x006a7410): the causes of an alarm this round into a list at an ABL address, how
-// many. FIX (A): no pilot or an alarm that isn't one of the pilot's 0x11 is none (the original reads the pilot's
-// block through address 0 or past its alarms); each cause is written only where it is ABL's memory (the original
-// writes them all).
+// MechWarrior::getAlarmTriggers (0x006a7410). FIX (A) (docs/fixes.md).
 int32_t ablAlarmTriggers(MechWarrior* pilot, int32_t alarm, AblAddr list) {
   if (pilot == nullptr || alarm < 0 || alarm >= NUM_ALARMS) return 0;
   uint32_t causes[0x100] = {};
@@ -3005,9 +3002,7 @@ int32_t ablAlarmTriggers(MechWarrior* pilot, int32_t alarm, AblAddr list) {
   }
   return n;
 }
-// TacticalOrder::getParamData (0x006c5830) on the pilot's order at that offset (+0x94c its current one, +0x814 its
-// last), its parameters into the two variables at ABL addresses (a time, and up to 14 words). FIX (A): each word is
-// written only where it is ABL's memory (the original writes all of those it has, past a short array).
+// TacticalOrder::getParamData (0x006c5830) on the order at +0x94c (current) or +0x814 (last). FIX (A) (docs/fixes.md).
 int32_t ablTacOrderParams(MechWarrior* pilot, int32_t offset, AblAddr reals, AblAddr ints) {
   TacticalOrder& order = offset == 0x814 ? pilot->lastTacOrder : pilot->curTacOrder;
   float time = 0;

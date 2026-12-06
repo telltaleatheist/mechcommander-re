@@ -2120,7 +2120,6 @@ void MechWarrior::setLastTarget(GameObject* target, int32_t keepDisabled, int32_
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006a32e0 ?setCurrentTarget@MechWarrior@@QAEXPAVGameObject@@@Z (MechWarrior::setCurrentTarget)
-// setLastTarget with no kept-disabled and no flag (the whole of the original's 0x20 bytes).
 void MechWarrior::setCurrentTarget(GameObject* target) { setLastTarget(target, 0, 0); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006a3350 ?clearAttackOrders@MechWarrior@@QAEXXZ (MechWarrior::clearAttackOrders)

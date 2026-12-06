@@ -52,10 +52,7 @@ struct AblGameHooks {
   int32_t (*orderCapture)(MechWarrior* pilot, int32_t origin, GameObject* target, int32_t arg) = nullptr;
   int32_t (*orderGetFixed)(MechWarrior* pilot, int32_t origin, GameObject* repairBay, int32_t arg) = nullptr;
 
-  // ---- MC1-67: the pilots' built-ins. The arrays they fill are the scripts' (ABL addresses). MechWarrior's
-  // (Warrior.cpp) getAttackerInfo (0x006a30c0, nullptr for none) and getAttackers (0x006a3100) are not ported; the
-  // other state calls (getLastTarget, setCurrentTarget, setMoveGoal, getMovePath, getAlarmTriggers, radioMessage,
-  // TacticalOrder::getParamData) are called directly (MC1-106).
+  // MechWarrior::getAttackerInfo 0x006a30c0, getAttackers 0x006a3100
   AttackerRecStandIn* (*attackerInfo)(MechWarrior* pilot, uint32_t attackerId) = nullptr;
   int32_t (*attackers)(MechWarrior* pilot, AblAddr list, float seconds) = nullptr;
   // The pilots' orders, their arguments as the original's (the first two: the origin, and 1): orderWait
