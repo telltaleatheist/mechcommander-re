@@ -92,8 +92,8 @@ TerrainTriangle terrainTriangle(const TerrainCorner& corner, const vector_3d& po
   return t;
 }
 
-// Traced from the x87 code of both (getTerrainElevation 0x006ba9db on, newTerrainElevation 0x007493b9 on); the tests
-// run the original at a double's precision, so every step not stored is a double here.
+// getTerrainElevation 0x006ba9db
+// newTerrainElevation 0x007493b9
 TerrainPlane terrainPlane(const TerrainCorner& corner, const vector_3d& pos, bool scenarioMap) {
   TerrainPlane p;
   const MapTile c00 = GameMap->cellAt(corner.row, corner.col);
@@ -103,22 +103,20 @@ TerrainPlane terrainPlane(const TerrainCorner& corner, const vector_3d& pos, boo
   const double meters = Terrain::metersPerVertex;
   const float x = float(std::floor(corner.colScale) * meters);
   const float y = float(std::floor(double(corner.rowScale)) * meters);
-  auto level = [](const MapTile& c) {  // a cell's height, unrounded (fild, then times a float)
+  auto level = [](const MapTile& c) {
     return double(((c.word0 >> 7) & 0x3f) + uint32_t(GameMap->baseElevation)) * double(Terrain::metersPerElevLevel);
   };
   p.e00 = scenarioMap ? double(float(level(c00))) : level(c00);
-  // dx is compared before it is stored, against the stored dy.
   const double dx = std::fabs(double(pos.x) - double(corner.left));
   p.dx = float(dx);
   p.dy = float(std::fabs(double(corner.top) - double(pos.y)));
   const double stepY = float(double(float(double(y) - meters)) - double(y));
-  // a and b: the edges from the corner (terrainTriangle's v1 and v2); a's height is the one stored (a float).
   double a[2], b[3];
   float a3;
   if (dx <= double(p.dy)) {
     a[0] = 0.0;
     a[1] = stepY;
-    a3 = float(level(c10) - p.e00);  // this corner's height is not stored first
+    a3 = float(level(c10) - p.e00);
     b[0] = double(float(double(x) + meters)) - double(x);
   } else {
     a[0] = (double(x) + meters) - double(x);
@@ -128,8 +126,6 @@ TerrainPlane terrainPlane(const TerrainCorner& corner, const vector_3d& pos, boo
   }
   b[1] = stepY;
   b[2] = float(double(float(level(c11))) - p.e00);
-  // Each scaled to length 1: getTerrainElevation stores the lengths (floats), newTerrainElevation keeps them; the
-  // sums' orders are each one's.
   double la = std::sqrt(a[1] * a[1] + double(a3) * double(a3) + a[0] * a[0]);
   if (scenarioMap) la = float(la);
   double ra = double(a3);

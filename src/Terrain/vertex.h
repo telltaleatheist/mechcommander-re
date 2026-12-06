@@ -115,7 +115,6 @@ struct TerrainCorner {
 };
 TerrainCorner terrainCorner(const vector_3d& pos);
 
-// terrainAngle's and terrainNormal's triangle: their edges are vector_3ds in memory, so every step is a float.
 struct TerrainTriangle {
   float v1[3];
   float v2[3];

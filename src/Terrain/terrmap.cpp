@@ -1,4 +1,3 @@
-// The original's L:\mcx\Terrain\terrmap.cpp (the salvage list). docs/pilots.md.
 #include "Terrain/terrmap.h"
 
 #include "Object/gameobj.h"
@@ -9,8 +8,7 @@ TacticalMapHooks tacticalMapHooks;
 int32_t realSalvageCount = 0;  // 0x0080a3f0
 
 // MCX.EXE 2.99.7.2601 @ 0x00745b00 ?AddSalvage@TacticalMap@@QAEHPAVGameObject@@@Z (TacticalMap::AddSalvage)
-// A full list is cut back to 99 and takes nothing. A destroyed mech (status 2) leaves none. Each building
-// newly listed in a game with no network says so (Betty sample 2). FIX (A): no Betty sound system, no sample.
+// FIX (A): docs/fixes.md (TacticalMap::AddSalvage).
 int32_t TacticalMap::AddSalvage(GameObject* object) {
   const int32_t n = numSalvage;
   if (n >= MAX_SALVAGE) {
