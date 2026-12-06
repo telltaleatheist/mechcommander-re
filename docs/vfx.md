@@ -372,7 +372,7 @@ polygons aren't in the tests yet.
   multiplied by its scale keeping the high 32 bits rounded, then by the cosine and sine as `VFX_fixed_mul`:
   `x' = xc - ys`, `y' = yc + xs`, plus the origin. Returns the last product (`ys`).
 - **`VFX_shape_transform(pane, table, shape, x, y, buffer, angle, xScale, yScale, flags)`** (`0x0076e42d`, never
-  called; preserved). Unscaled and unturned it is `VFX_shape_draw` (`VFX_shape_translate_draw` with flags bit 0)
+  called; preserved). Its `angle` is in tenths of a degree, as `VFX_Cos_Sin`'s is. Unscaled and unturned it is `VFX_shape_draw` (`VFX_shape_translate_draw` with flags bit 0)
   and returns its result. Otherwise the shape is drawn into `buffer` (a window of the shape's width and height)
   with its least corner at 0, after the buffer is wiped to 255 (bit 1: neither, the buffer already holding it; bit 0:
   through the lookaside). Its four corners are turned about its origin by `VFX_point_transform`, moved to (x, y) and

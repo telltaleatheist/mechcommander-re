@@ -103,8 +103,8 @@ the pilot's index (+0x50) and the unit number (+0x54).
   markers. The open list's destroy (`0x6c5480`) is called twice, at `0x7370a2` and `0x7370b3`: once under the test
   of the global at `0x73709e` and again, after the global is read again (`0x7370a7`), before its block is freed
   (`0x7370b9`); the port does both. It reports ` X already NULL ` (an Assert, `0x644250`) for each sub-system that
-  isn't there and goes on. `Scenario::destroy` (`0x00736a50`) frees the mission's objects in the original's order, lets a
-  world global that is already null be, and tests the rest as the original does (the ones with no Assert too).
+  isn't there and goes on; a world global that is already null is let be, and the rest are tested as the original
+  does (the ones with no Assert too).
 
 Ground vehicles, elementals and buildings are driven by the test; a mech is not (its appearance isn't in the test world).
 The network game's rosters (`MultiPlayer`, `0x006059c0`, `0x00605a20`, `0x00605960`) and the local player

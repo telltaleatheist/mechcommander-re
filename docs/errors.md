@@ -13,7 +13,7 @@ player picks. `Fatal` (`0x00644180`, `L:\mcx\Lib\aError.cpp`) is the usual way i
 2. **`default.1st`**, in the current folder (the port: the player's write folder, FIX (A), `fixes.md`): the symbol and the source location of the last saved address
    (`SavedContext.Eip`, an exception's), and the text. It is written first, in case the rest of the report fails.
 3. The address the report is about: with any of the flags `0x8e` (assert, verify, user break, and `0x02`), the
-   address `AssertTest` was called from; then the stack walk, taking one frame more with any of `0x2c` (titled,
+   address `AssertTest` was called from; then the stack walk (which first steps past `AssertTest`'s own frame), taking one frame more with any of `0x2c` (titled,
    assert, verify) and one more with `0x40`, each replacing the address.
 4. The report (up to 8 KB, the text cut to fit):
    - `0x20` (titled): `<ErrorTitle> : <text>`; otherwise the title becomes `ERROR`.
@@ -22,12 +22,12 @@ player picks. `Fatal` (`0x00644180`, `L:\mcx\Lib\aError.cpp`) is the usual way i
    - `0x80`: `USER BREAK`. Otherwise: `Address  : 0x<address>`, the location and file (or "No .PDB file found"), and
      the processor's details.
    - Then the machine's details and the game's (`GetMachineDetails` `0x0075d7b0`, `GetGameDetails` `0x0075e180`).
-   A one-line summary (`<file> : (<address>) - <title> : <text>'`) is built along the way and thrown away unused.
+   A one-line summary (`<file> : (<address>) - <title> : <text>'`) is built along the way and thrown away unused. Whether it was meant as a log line, once, is an open question.
 5. **`default.err`** (beside it): the report. Then the cursor is shown (and full screen left) for any but an exception, and the
    dialog (resource 0x69) shows the report.
 6. The player's answer (`ErrorReturn` `0x0080ba78`): **continue** (0x3eb) returns 1; **ignore** (3) hides the cursor
    and returns 0; anything else shuts the game down (multiplayer, the mouse timer, sound, DirectDraw, the art file,
-   the screen saver's settings put back) and quits with `_exit(1)`.
+   the screen saver's settings put back) and quits with `_exit(1)`. The report's text (`delete[] report.text`) is freed only when `exitGame` returns, which only a test's hook does; after the game's own exit it is not reached.
 
 ## Fatal(code, message, message2)
 

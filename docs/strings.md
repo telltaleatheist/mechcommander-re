@@ -9,9 +9,10 @@ returns the count copied, 0 for an id with no string.
 ## The port
 
 The port can't ask Windows for the running exe's strings, so it reads them from the player's `MCX.EXE` once
-(`loadStringResources`, `src/main.cpp`, FIX (A)): the PE file's resource table, its `RT_STRING` entries (16 strings
-to a block, each a length and UTF-16 text), the first language, each string turned into Windows-1252 as
-`LoadStringA` does on an English Windows. It returns false when the file can't be read or has no strings.
+(`loadStringResources`, `src/main.cpp`, FIX (A)): the PE file's resource table, its `RT_STRING` entries (type 6; a
+string's block is its id/16 + 1, 16 strings to a block, each a length and UTF-16 text), the first language, each string
+turned into Windows-1252 as `LoadStringA` does on an English Windows (a unit with no Windows-1252 equivalent becomes
+`?`). It returns false when the file is unreadable or has no strings.
 `cLoadString` itself is the original's steps.
 
 `test_cloadstring.py` checks it against the original running in the emulator, with `LoadStringA` stood in for by a

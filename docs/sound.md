@@ -77,6 +77,8 @@ With no sound device, or under `SDL_AUDIO_DRIVER=dummy` (every test), the mix st
 | 15 | A building on fire (bite 22, looped); the static as a mission loads (`playStaticNoise`, looped and marked to fade out at once) | `update`, `Scenario::init` |
 | 16, 17 | Music: the new tune fades in on one while the old fades out on the other | `playDigitalMusic` |
 
+The channel names (`RADIO_CHANNEL`, `BETTY_CHANNEL`, `FIRE_CHANNEL`, `STREAM1CHANNEL` and the rest in `src/Sound/soundsys.h`) are MC2's names, not the original's.
+
 ## Volume and pan
 
 - **Volume:** `gos_SetChannelVolume` takes 0..1 and gives DirectSound `-2000 - ftol(v * -2000)`: 1 is full, 0 is
