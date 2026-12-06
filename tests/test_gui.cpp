@@ -34,6 +34,7 @@
 #include "logistics/lport.h"
 #include "logistics/ticker.h"
 #include "main.h"
+#include "mission/scenario.h"
 
 namespace {
 
@@ -986,7 +987,7 @@ TEST(gui_shell_leftover_guards) {
   camera.init();
   camera.cameraScale = 1;
   void* const savedInterface = events.theInterface;
-  ScenarioStandIn* const savedScenario = events.scenario;
+  Scenario* const savedScenario = events.scenario;
   static int interfaceStandIn;
   events.theInterface = &interfaceStandIn;
   events.scenario = nullptr;

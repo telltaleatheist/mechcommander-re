@@ -27,6 +27,7 @@
 #include "gui/events.h"
 #include "sprite/actor.h"
 #include "sprite/sprtmgr.h"
+#include "mission/scenario.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 

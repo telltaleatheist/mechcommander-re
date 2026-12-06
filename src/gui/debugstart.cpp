@@ -21,6 +21,7 @@
 #include "crt/strnicmp.h"
 #include "Lib/writefolder.h"
 #include "Object/team.h"
+#include "mission/scenario.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "Terrain/terrtxm.h"
@@ -83,7 +84,7 @@ class DebugScreen : public aObject {
 DebugScreen* debugScreen = nullptr;
 aObject* debugWindow = nullptr;
 
-ScenarioStandIn mapScenario;
+Scenario mapScenario;
 Team mapTeams[2];
 GlobalMap mapDoors;
 ElementBuffer* mapList = nullptr;

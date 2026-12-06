@@ -200,7 +200,7 @@ whatever the FPU held). The port uses 0 (FIX (A)).
 - The tile cache registers each picture it reads as a shape table, and forgets it when the picture is let go
   (`dumpLRU`, `destroy`). Drawing reads a tile only inside its picture (FIX (A), `sprites.md` "Damaged shapes").
 - `movedX/Y` start at 0. The original left them unset on its `useOldProject` path, which is never on (FIX (A)).
-- The stand-ins: the scenario's AlwaysRevealed (+0x288) and GodMode (+0x289) (`ScenarioStandIn`), the home team's
+- The stand-ins: the scenario's AlwaysRevealed (+0x288) and GodMode (+0x289) (`Scenario`), the home team's
   alignment (`Team`, +0x08, the Clans' -1). `GlobalMoveMap`'s doors are the fields of `GlobalMap` read so far (`ai/move.h`),
   until MC1-72 ports it.
 

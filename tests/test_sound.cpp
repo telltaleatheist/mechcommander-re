@@ -26,6 +26,7 @@
 #include "gui/asystem.h"
 #include "gui/debugstart.h"
 #include "gui/events.h"
+#include "mission/scenario.h"
 
 namespace {
 
@@ -36,7 +37,7 @@ std::string install() { return std::string(MCG_GAME_DIR) + "/install"; }
 // The game's folder current, its archives open, SoundSystem made from sound.snd (as userInit does); all let go after.
 struct Game {
   fs::path before = fs::current_path();
-  ScenarioStandIn scenario;
+  Scenario scenario;
   Game() {
     fs::current_path(install());
     openFastFiles();

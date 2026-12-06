@@ -35,6 +35,7 @@
 #include "gui/mouse.h"
 #include "gui/winput.h"
 #include "main.h"
+#include "mission/scenario.h"
 
 aSystem* application = nullptr;
 ShellState shell;

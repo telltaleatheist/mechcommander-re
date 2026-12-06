@@ -26,6 +26,7 @@
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "main.h"
+#include "mission/scenario.h"
 
 namespace {
 
@@ -44,7 +45,7 @@ struct World {
   SoundSystem* savedSound = soundSystem;
   ObjectQueue* savedList = objectList;
   Team* savedTeam = homeTeam;
-  ScenarioStandIn* savedScenario = events.scenario;
+  Scenario* savedScenario = events.scenario;
   ElementBuffer* savedElements = ElementList;
   Camera* savedEye = eye;
   int32_t savedMine = MineExplosion, savedExtents = drawExtents;
@@ -297,7 +298,7 @@ TEST(trains_car_bare_world) {
   c->potentialContact = &contact;
   contact.contactType[0] = 2;
   c->render();
-  ScenarioStandIn scenario;
+  Scenario scenario;
   uint8_t shape[16] = {'1', '.', '1', '0', 1};
   scenario.sensorShapes[0] = scenario.sensorShapes[2] = scenario.sensorShapes[4] = shape;
   events.scenario = &scenario;

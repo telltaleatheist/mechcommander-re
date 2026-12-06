@@ -19,6 +19,7 @@
 #include "Object/objque.h"
 #include "Object/team.h"
 #include "Terrain/terrain.h"
+#include "mission/scenario.h"
 #include "Terrain/vertex.h"
 #include "Vfx/canvas.h"
 #include "Vfx/sprites.h"

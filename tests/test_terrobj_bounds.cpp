@@ -28,6 +28,7 @@
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "main.h"
+#include "mission/scenario.h"
 
 namespace {
 
@@ -45,7 +46,7 @@ struct World {
   Terrain* savedLand = land;
   ObjectQueue* savedList = objectList;
   Team* savedTeam = homeTeam;
-  ScenarioStandIn* savedScenario = events.scenario;
+  Scenario* savedScenario = events.scenario;
   ElementBuffer* savedElements = ElementList;
   Camera* savedEye = eye;
   CameraList* savedCameras = cameraList;

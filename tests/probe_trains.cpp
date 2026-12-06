@@ -24,6 +24,7 @@
 #include "gui/events.h"
 #include "sprite/gvactor.h"
 #include "sprite/sprtmgr.h"
+#include "mission/scenario.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -65,7 +66,7 @@ void log(std::initializer_list<uint64_t> words) {
   trLog.insert(trLog.end(), words);
 }
 int32_t trMultiplayer = 0, trServer = 0;
-ScenarioStandIn trScenario;
+Scenario trScenario;
 uint8_t trShapes[5][16];
 
 // A block of systemHeap's (a car's name), its 32-bit address.

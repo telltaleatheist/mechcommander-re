@@ -28,6 +28,7 @@
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "sprite/actor.h"
+#include "mission/scenario.h"
 
 FireHooks fireHooks;
 float maxFireBurnTime = 5.0f;

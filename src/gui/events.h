@@ -44,16 +44,7 @@ enum aEventType : int32_t {
   EVENT_USER = 0x1400,
 };
 
-struct ScenarioStandIn {
-  uint8_t* sensorShapes[5] = {};
-  uint8_t alwaysRevealed = 0;  // +0x288
-  uint8_t godMode = 0;         // +0x289
-  int32_t timeLimit = 0;       // +0x290
-  int32_t noise = 0;        // +0x29c
-  int32_t noiseOdds = 0;    // +0x2a0
-  int32_t turnsA = 0;       // +0x2a4
-  int32_t turnsB = 0;       // +0x2a8
-};
+class Scenario;
 struct MissionStandIn {
   aObject* resultsScreen = nullptr;  // +0x08
   int32_t over = 0;                  // +0x44
@@ -73,7 +64,7 @@ extern EventHooks eventHooks;
 struct EventState {
   aObject* screenWindow = nullptr;      // 0x007ab154
   void* theInterface = nullptr;         // 0x007ab1dc
-  ScenarioStandIn* scenario = nullptr;  // 0x00809404
+  Scenario* scenario = nullptr;         // 0x00809404
   MissionStandIn* mission = nullptr;    // 0x008087a8
   void* MPlayer = nullptr;              // 0x007a9e2c
   int32_t turn = 0;                     // 0x007f09c0

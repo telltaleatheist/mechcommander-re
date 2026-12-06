@@ -12,6 +12,7 @@
 #include "gui/mouse.h"
 #include "gui/winput.h"
 #include "main.h"
+#include "mission/scenario.h"
 
 EventHooks eventHooks;
 EventState events;

@@ -31,6 +31,7 @@
 #include "gui/events.h"
 #include "main.h"
 #include "sprite/gvactor.h"
+#include "mission/scenario.h"
 
 TrainHooks trainHooks;
 float carOffset = 84.0f;

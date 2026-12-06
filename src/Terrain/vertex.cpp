@@ -22,6 +22,7 @@
 #include "crt/ftol.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
+#include "mission/scenario.h"
 
 namespace {
 constexpr uint32_t OLD_FORMAT_SIZE_1 = 0x23318;

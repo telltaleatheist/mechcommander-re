@@ -47,7 +47,7 @@ struct World {
   SensorSystemManager* savedSensors = sensorSystemManager;
   ObjectQueue* savedList = objectList;
   Team* savedTeams[7] = {homeTeam, innerSphereTeam, alliedTeam, clanTeam, TeamTable[0], TeamTable[1], TeamTable[2]};
-  ScenarioStandIn* savedScenario = events.scenario;
+  Scenario* savedScenario = events.scenario;
   ElementBuffer* savedElements = ElementList;
   Camera* savedEye = eye;
   Palette* savedPalette = gamePalette;

@@ -21,6 +21,7 @@
 #include "Vfx/vfx.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
+#include "mission/scenario.h"
 
 int32_t Terrain::verticesBlockSide = 0;
 int32_t Terrain::blocksMapSide = 0;

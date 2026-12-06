@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 
+#include "mission/scenario.h"
 #include "Lib/cvmath.h"
 #include "fixes/fixes.h"
 
@@ -1505,7 +1506,7 @@ namespace {
 // each event handed on in the original's 0x28-byte layout (objects by their emulator address).
 std::vector<int32_t> inputCalls;
 std::vector<uint8_t> inputEvents;
-ScenarioStandIn probeScenario;
+Scenario probeScenario;
 MissionStandIn probeMission;
 std::vector<uint32_t> objectIds, objectFinds, objectParents;
 int32_t probeCursorBase = 0;
@@ -2472,7 +2473,7 @@ PROBE void probe_snd_set_global(uint32_t address, uint32_t v) {
     case 0x807fe8: events.CurPlanet = int32_t(v); break;
     case 0x794730: shell.frameLength = fromBits(v); break;
     case 0x7a7074: crt::randSeed() = v; break;
-    case 0x809404: events.scenario = v ? reinterpret_cast<ScenarioStandIn*>(uintptr_t(0x1000)) : nullptr; break;
+    case 0x809404: events.scenario = v ? reinterpret_cast<Scenario*>(uintptr_t(0x1000)) : nullptr; break;
     default: break;
   }
 }
@@ -2846,7 +2847,7 @@ PROBE const uint8_t* probe_smap_path_map() { return GameMap->pathMap; }
 #include "Camera/camera.h"
 namespace {
 Camera camProbe;
-ScenarioStandIn camScenario;
+Scenario camScenario;
 Team camTeams[2];
 GlobalMap camGlobalMap;
 Palette camPalette;
@@ -4372,7 +4373,7 @@ int32_t CwCamera::changeTarget(void* object, int32_t jump) {
 }
 // The mission (its time limit), the terrain (no windows: newWindow finds none) and the camera list (destroying:
 // remove does nothing), each made once and never deleted; GetStats' result (op 142).
-ScenarioStandIn cwScenario;
+Scenario cwScenario;
 alignas(Terrain) unsigned char cwLandAt[sizeof(Terrain)];
 alignas(CameraList) unsigned char cwListAt[sizeof(CameraList)];
 Terrain* cwLand = nullptr;
@@ -4893,7 +4894,7 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
     case 105: static_cast<ScrollingTextWindow*>(o)->print(text); return 0;
     case 106:  // a global the widgets read
       switch (a) {
-        case 0: events.scenario = b ? reinterpret_cast<ScenarioStandIn*>(&wgDummy) : nullptr; break;
+        case 0: events.scenario = b ? reinterpret_cast<Scenario*>(&wgDummy) : nullptr; break;
         case 1: events.EventsToMissionResultsScreen = b; break;
         case 2: events.gameAsked = b; break;
         case 3: events.MPlayer = b ? &wgDummy : nullptr; break;
@@ -5362,7 +5363,7 @@ PROBE void probe_sl_scroll(const int32_t* in, uint32_t* out) {
   a->scrollRight = in[2];
   a->scrollBottom = in[3];
   void* const savedInterface = events.theInterface;
-  ScenarioStandIn* const savedScenario = events.scenario;
+  Scenario* const savedScenario = events.scenario;
   events.theInterface = in[4] ? &slInterface : nullptr;
   events.scenario = in[5] ? &camScenario : nullptr;
   events.turn = in[6];

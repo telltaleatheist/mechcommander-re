@@ -875,7 +875,7 @@ receives one reads `wParam`.
 | `wParam` | +0x1c | the message's; a text box's 7 gained, 8 lost |
 
 
-### ScenarioStandIn (`events.h`)
+### Scenario (`mission/scenario.h`, the fields read so far)
 
 | Field | Offset | Meaning |
 |---|---|---|
