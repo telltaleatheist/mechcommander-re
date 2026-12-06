@@ -39,15 +39,12 @@ void chunkWords(const StatusChunk* c) {
 }
 }  // namespace
 
-// The stand-ins, each call logged as (kind, words...): 8 addMineChunk (row, col, state, size, kind), 9
-// addWeaponHitChunk (target, damage, unused), 20 DebugStatusChunk (the seven words each of its two chunks).
+// The stand-ins, each call logged as (kind, words...): 8 addMineChunk (row, col, state, size, kind), 20
+// DebugStatusChunk (the seven words each of its two chunks).
 PROBE void probe_gn_hooks() {
   gnLog.clear();
   artilleryHooks.addMineChunk = [](int32_t r, int32_t c, int32_t s, int32_t n, int32_t k) {
     gnLog.insert(gnLog.end(), {8, uint32_t(r), uint32_t(c), uint32_t(s), uint32_t(n), uint32_t(k)});
-  };
-  artilleryHooks.addWeaponHitChunk = [](GameObject* t, _WeaponShotInfo* s, int32_t u) {
-    gnLog.insert(gnLog.end(), {9, ptr(t), bits(s->damage), uint32_t(u)});
   };
   statusChunkHooks.debugStatusChunk = [](StatusChunk* a, StatusChunk* b) {
     gnLog.push_back(20);
@@ -58,7 +55,6 @@ PROBE void probe_gn_hooks() {
 }
 PROBE void probe_gn_unhook() {
   artilleryHooks.addMineChunk = nullptr;
-  artilleryHooks.addWeaponHitChunk = nullptr;
   statusChunkHooks.debugStatusChunk = nullptr;
   weaponChunkHooks.numMovers = nullptr;
 }

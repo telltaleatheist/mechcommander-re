@@ -25,7 +25,8 @@ from unicorn import UC_HOOK_CODE, UcError  # noqa: E402
 from original import finish  # noqa: E402
 from terrain import GAME_MAP, Fail, f32  # noqa: E402
 from test_effects import I32, P, U64  # noqa: E402
-from test_gvnet import GVNet, HIT_CHUNK  # noqa: E402
+from test_gvnet import GVNet  # noqa: E402
+import netchunks  # noqa: E402
 from test_gvmove import F32P  # noqa: E402
 from test_wchunk import FILE_CTOR, FILE_DELETE, FILE_DTOR, FILE_NEW, FILE_WRITE_STRING  # noqa: E402
 from test_refit import TMAP_GLOBAL, VEHICLE  # noqa: E402
@@ -108,7 +109,6 @@ class GVHits(GVNet):
             self.path.append(hex(address))
         for address, name in COVER.items():
             o.uc.hook_add(UC_HOOK_CODE, hit, name, begin=address, end=address)
-        o.stub_function(HIT_CHUNK, lambda o: self.hlog.append((9, o.arg(0), o.r32(o.arg(1) + 8), o.arg(2))), 12)
         o.stub_function(INJURE, lambda o: self.hlog.append((30, o.ecx, o.arg(0), o.arg(1))) or 0, 8)
         self.disables = 0
 
@@ -208,11 +208,9 @@ class GVHits(GVNet):
         port, i = [], 0
         while i < n:
             kind = out[i]
-            size = {9: 4, 30: 4, 13: 3}[kind]
+            size = {30: 4, 13: 3}[kind]
             entry = [int(x) for x in out[i:i + size]]
-            if kind == 9:
-                entry[1] = p2o.get(entry[1], entry[1])
-            elif kind == 30:
+            if kind == 30:
                 entry[1] = p2o.get(entry[1], entry[1])
             else:
                 entry[1] = p2o.get(entry[1], entry[1])
@@ -223,6 +221,8 @@ class GVHits(GVNet):
         orig = [tuple(e) for e in orig]
         port = [tuple(x & 0xffffffff for x in e) for e in port]
         self.check(f'{what}: the network, injury and destruction calls', orig, port)
+        self.check(f'{what}: the hit chunks sent', *self.sent)
+        self.sent = ((0, []), (0, []))
 
     def hit_step(self, rng, w):
         prep = self.prepare(rng, w)
@@ -332,7 +332,10 @@ class GVHits(GVNet):
                 if cur == cur and 0 < cur < 255:
                     damage = f32(cur + rng.choice((0.0, 0.0, 1.0, -1.0)))
             angle = f32(rng.uniform(-180, 180))
-            chunk = rng.choice((0, 1))
+            # (a chunk packs quarter points, 0 to 255, and a roster index inside the game's roster: unpack asserts)
+            chunk = int(damage == damage and 0 <= damage <= 255 and damage * 4 == int(damage * 4) and rng.random() < 0.6)
+            if chunk:
+                self.mover_set(m, [(0x1dc, struct.pack('<i', 0))])
             shot = (att, part, damage, loc, angle, chunk)
             o.write(S, struct.pack('<iiflf', att, part, damage, loc, angle))
             args = (S, chunk)
@@ -349,13 +352,14 @@ class GVHits(GVNet):
             p.probe_gh_disables(self.disables)
             if fn == 5:
                 old = self.o2p[o.r32(m + 0x14)]
-            ret = self.call(FUNCTIONS[fn], ecx=m, args=args) & 0xffffffff
+            chunk_now = shot[5] if on and fn == 5 else 0  # (a hit is sent only in a network game: the original calls MPlayer)
+            ret = self.call(FUNCTIONS[fn], ecx=m, args=(S, chunk_now) if fn == 5 else args) & 0xffffffff
             fret = self.st0() if fn in (0, 1, 2, 3) else 0.0
             if fn == 5:
                 old = p.probe_gh_log_type(c)
                 try:
                     pret = p.probe_gh_hit(c, self.ports.get(att, None) if att else None, shot[1], F(shot[2]), shot[3],
-                                          F(shot[4]), shot[5], out)
+                                          F(shot[4]), chunk_now, out)
                 finally:
                     p.probe_gh_restore_type(c, old)
                 pf = 0.0
@@ -365,7 +369,9 @@ class GVHits(GVNet):
             return ret, fret, pret, pf
         net = None if fn in (9,) else None
         try:
-            ret, fret, pret, pf = self.with_net(rng, both, True if fn == 9 and rng.random() < 0.5 else None)
+            sends = fn == 5 and shot[5]
+            ret, fret, pret, pf = self.with_net(rng, both, True if sends or (fn == 9 and rng.random() < 0.5) else None,
+                                                roster_min=1 if sends else 0)
         except UcError as e:
             from unicorn.x86_const import UC_X86_REG_EIP
             raise Fail(f'{what}: the original stopped ({e}) at {o.uc.reg_read(UC_X86_REG_EIP):#x}; vehicle {m:#x}, attacker {att:#x}, disables {self.disables}')

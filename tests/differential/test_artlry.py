@@ -56,6 +56,7 @@ from original import finish  # noqa: E402
 from sides import (Sensors, commander_blocks, compare_commander, compare_team_bytes, new_commander,  # noqa: E402
                    new_team, set_alignment, set_commander, set_commanders, set_teams, table_slack, MAX_COMMANDERS,
                    MAX_SENSORS)
+import netchunks  # noqa: E402
 import sides  # noqa: E402
 from terrain import Fail, bits, f32  # noqa: E402
 
@@ -65,7 +66,7 @@ CHUNK_BUILD, CHUNK_PACK, CHUNK_UNPACK, CHUNK_EQUAL = 0x0064e000, 0x0064e050, 0x0
 QUEUE_NODE_CTOR, QUEUE_ADD_LIST, QUEUE_ADD_NODE = 0x0068e220, 0x0068e260, 0x00674550
 # The stand-ins' functions.
 MAP_CELL_POS, COLLISION_SYSTEM, DETECT_STATIC, CHECK_EXTENTS = 0x006b93f0, 0x007dd05c, 0x006577e0, 0x00657d50
-MAP_ADD, MAP_UPDATE, MINE_CHUNK, ART_CHUNK, HIT_CHUNK = 0x006bb4d0, 0x006bb5f0, 0x00605d10, 0x00605c80, 0x00606040
+MAP_ADD, MAP_UPDATE, MINE_CHUNK, ART_CHUNK = 0x006bb4d0, 0x006bb5f0, 0x00605d10, 0x00605c80
 MARK_SEEN, MAP_REMOVE = 0x0073c600, 0x006bb900
 CONTACTS = 1000  # the contact manager's records
 # The globals.
@@ -151,7 +152,7 @@ def fl(word):
 class Artillery(ObjectTypes):
     def __init__(self):
         super().__init__()
-        for name, (args, res) in SIGNATURES.items():
+        for name, (args, res) in {**SIGNATURES, **netchunks.SIGNATURES}.items():
             fn = getattr(self.probe, name)
             fn.argtypes, fn.restype = args, res
         o, p = self.o, self.probe
@@ -167,8 +168,8 @@ class Artillery(ObjectTypes):
         o.u32(COLLISION_SYSTEM, 0x0e000100)
         o.u32(OBJECT_MAP, 0x0e000200)
         o.stub_function(ART_CHUNK, lambda o: self.log.append((7,) + tuple(o.arg(k) for k in range(6))), 24)
+        netchunks.show_mismatch(o)
         o.stub_function(MINE_CHUNK, lambda o: self.log.append((8,) + tuple(o.arg(k) for k in range(5))), 20)
-        o.stub_function(HIT_CHUNK, lambda o: self.log.append((9, o.arg(0), o.r32(o.arg(1) + 8), o.arg(2))), 12)
 
         def cell_pos(o):
             r, c, cr, cc = (s32(o.arg(k)) for k in range(4))
@@ -204,8 +205,8 @@ class Artillery(ObjectTypes):
             o.u32(button, vt)
             o.stub_import(vt + 0x40, (lambda o: self.log.append((6,))) if k == 0 else (lambda o: 0), 0)
             o.u32(panel + 0x74c + 4 * k, button)
-        self.mplayer = o.alloc(0x300)
-        o.write(self.mplayer, bytes(0x300))
+        self.mplayer = o.alloc(netchunks.MPLAYER_SIZE)  # (a MultiPlayer: the hits the objects send are in its chunk list)
+        o.write(self.mplayer, bytes(netchunks.MPLAYER_SIZE))
         self.scenario = o.alloc(0x300)
         o.write(self.scenario, bytes(0x300))
         o.u32(SCENARIO, self.scenario)
@@ -273,6 +274,11 @@ class Artillery(ObjectTypes):
         super().heap_memory(what, oh, ph, masks)
 
     # The logs.
+    def check_chunks(self, what):
+        orig, port = netchunks.original_words(self.o, self.mplayer), netchunks.port_words(self.probe)
+        if orig != port:
+            raise Fail(f'{what}: the hit chunks sent: original {orig}, port {port}')
+
     def compare_logs(self, what):
         buf = (U64 * 4096)()
         n = self.probe.probe_art_log(buf, 4096)
@@ -290,6 +296,7 @@ class Artillery(ObjectTypes):
             port.append(tuple(w & 0xffffffff for w in words))
             k += 1 + size
         orig, self.log = self.log, []
+        self.check_chunks(what)
         if orig != port:
             for i, (a, c) in enumerate(zip(orig, port)):
                 if a != c:
@@ -358,6 +365,8 @@ class Artillery(ObjectTypes):
         for off in range(4, size, 4):
             if off not in pointers:
                 orig[off:off + 4] = image[off:off + 4]
+        if kind == DRONE:  # (a camera drone's chunk holds its id less 0x802c8 in a byte: an id that packs)
+            orig[0xc:0x10] = struct.pack('<i', 0x802c8 + (addr >> 4) % 256)
         self.o.write(addr, orig)
         self.probe.probe_art_set(self.o2p[addr], bytes(orig) + bytes(0xd8 - size))
 
@@ -399,6 +408,8 @@ class Artillery(ObjectTypes):
         o.u32(NUM_DRONES, i[3])
         o.u32(MPLAYER, self.mplayer if mp else 0)
         o.u32(self.mplayer + 0x2e8, int(server))
+        o.u32(self.mplayer + netchunks.CHUNK_COUNT, 0)
+        self.probe.probe_nc_player(int(mp))
         set_commanders(self, self.commanders, self.commanders[home] if home >= 0 else 0)
         set_alignment(self, self.clan, i[7])
         set_alignment(self, self.inner, i[8])
@@ -826,6 +837,8 @@ def main():
                 attacker = rng.choice([0] + alive)
                 dmg = f32(rng.choice((0.0, -1.0, rng.uniform(0, 30), rng.uniform(0, 200))))
                 hit, angle, chunk = rng.randrange(-1, 8), f32(rng.uniform(-180, 180)), int(mp and rng.random() < 0.5)
+                if chunk:  # (a chunk's damage is in quarter points, 0 to 255: build asserts otherwise)
+                    dmg = f32(max(0.0, min(255.0, round(dmg * 4) / 4)))
                 shot = o.alloc(0x14)
                 o.write(shot, struct.pack('<Iifif', attacker, 7, dmg, hit, angle))
                 words[:6] = [t.o2p[attacker], 7, bits(dmg), hit & 0xffffffff, bits(angle), chunk]
@@ -955,7 +968,9 @@ def main():
         finish(False, f'FAIL: {e}')
     except UcError as e:
         eip = o.uc.reg_read(UC_X86_REG_EIP)
-        finish(False, f'FAIL: the original stopped at {eip:#x} ({e}), after {counts}')
+        from unicorn.x86_const import UC_X86_REG_ESP
+        esp = o.uc.reg_read(UC_X86_REG_ESP)
+        finish(False, f'FAIL: the original stopped at {eip:#x} ({e}), stack {[hex(o.r32(esp + 4 * k)) for k in range(10)]}, after {counts}')
     counts['detects'], counts['in reach'] = t.detects
     fns = ', '.join(f'{k}: {v}' for k, v in sorted(counts.items(), key=str))
     finish(True, f'PASS: startObjects and createObject of {len(arts)} artillery and {len(drones)} drone packets '

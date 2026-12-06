@@ -225,8 +225,8 @@ class Effects(ObjectTypes):
         collisions = o.alloc(0x24)
         o.write(collisions, bytes(0x24))
         o.u32(COLLISION_SYSTEM, collisions)
-        self.mplayer = o.alloc(0x300)
-        o.write(self.mplayer, bytes(0x300))
+        self.mplayer = o.alloc(0x1500)  # (a MultiPlayer: the chunk list ends at +0x143c + 4 * 0x400)
+        o.write(self.mplayer, bytes(0x1500))
         p.probe_heap_next_address(self.next_reserve)
         self.places, self.spots = [], 0  # (set_eye's: where the camera looks, and room for projectTerrain's answer)
 
@@ -257,6 +257,7 @@ class Effects(ObjectTypes):
         o.u32(GAME_PAUSED, paused)
         o.u32(MPLAYER, self.mplayer if mp else 0)
         o.u32(self.mplayer + 0x2e8, 0)
+        p.probe_nc_player(int(mp))
         home, grid = r.randrange(0, 3), 0
         o.u32(self.team + 8, home)
         o.u32(DRAW_GRID, grid)

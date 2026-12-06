@@ -37,6 +37,7 @@
 #include "Object/mover.h"
 #include "Object/objque.h"
 #include "Object/warrior.h"
+#include "network/multplyr.h"
 #include "sprite/bactor.h"
 #include "sprite/lactor.h"
 
@@ -408,7 +409,7 @@ int32_t Building::init(ObjectType* type) {
 // the damage kept at the DmgLevel.
 int32_t Building::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
-  if (addMultiplayChunk != 0 && fireHooks.addWeaponHitChunk != nullptr) fireHooks.addWeaponHitChunk(this, shot, 0);
+  if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
   if (isDestroyed() != 0) return 0;
   auto* type = static_cast<BuildingType*>(objectType);
   float total = float(double(getDamage()) + shot->damage);

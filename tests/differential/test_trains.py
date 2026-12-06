@@ -40,6 +40,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from unicorn import UC_HOOK_CODE, UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EIP, UC_X86_REG_ESP  # noqa: E402
 
+import netchunks  # noqa: E402
 import test_effects as fx  # noqa: E402
 from contacts import Contacts  # noqa: E402
 from fastfiles import s32  # noqa: E402
@@ -67,7 +68,14 @@ ADD_CAR, REMOVE_CAR, RECALC, UPDATE, TONNAGE = 0x00699c20, 0x00699ea0, 0x00699fc
 MANAGER_NEW, MANAGER_DELETE, MANAGER_INIT, MANAGER_DESTROY = 0x0069c3a0, 0x0069c3c0, 0x0069c3e0, 0x0069c400
 CREATE_TRAIN, REMOVE_TRAIN, UPDATE_TRAINS, TRAIN_DESTROY = 0x0069c440, 0x0069c480, 0x0069c4e0, 0x00699230
 TRAIN_MANAGER, SCENARIO, DRAW_EXTENTS, MINE_HIT = 0x007e4958, 0x00809404, 0x007dd020, 0x00808fd8
-HIT_CHUNK, MINE_CHUNK = 0x00606040, 0x00605d10
+MINE_CHUNK = 0x00605d10
+
+
+def packs_car(part):
+    """Whether a hit chunk holds this car's id: its train number a byte, not 0x80 (the camera drone's), its car number 0 to 99."""
+    train, car = divmod(part - 0x7d000, 100)
+    return 0 <= train < 0x100 and train != 0x80
+
 CONTACTS = 1000  # the contact manager's records
 STOP_SAMPLE, SET_FLAG, ELLIPSE_ELEMENT, MAP_REMOVE = 0x0073abd0, 0x00644780, 0x007806cc, 0x006bb900
 VISIBLE_BITS, CLAN_VISIBLE_BITS, BLOCKS_SIDE = 0x00809ef8, 0x00809f00, 0x00809f10
@@ -115,7 +123,7 @@ class Trains(Shots):
         def log(entry, value=0):
             self.log.append(entry)
             return value
-        o.stub_function(HIT_CHUNK, lambda o: log((9, o.arg(0), o.r32(o.arg(1) + 8), o.arg(2))), 12)
+        netchunks.show_mismatch(o)
         o.stub_function(MINE_CHUNK, lambda o: log((8,) + tuple(o.arg(k) for k in range(5))), 20)
 
         o.stub_function(MAP_REMOVE, lambda o: log((19, o.arg(0))), 4)
@@ -209,6 +217,7 @@ class Trains(Shots):
             return super().add_object(addr, port, what)
         self.pair(addr, port)
         self.kind[addr] = TRAIN
+        self.set_object(addr, self.o.read(addr, 0xd4))  # (its id one a hit chunk packs)
         self.compare_log(what)
         return TRAIN
 
@@ -271,14 +280,21 @@ class Trains(Shots):
             out.append(b)
         return out.decode('latin-1')
 
+    def part_of(self, addr):
+        ids = self.__dict__.setdefault('part_ids', {})
+        return ids.setdefault(addr, len(ids))
+
     def set_object(self, addr, image):
         if self.kind[addr] != TRAIN:
-            return super().set_object(addr, image)
+            image = bytearray(image)
+            image[0xc:0x10] = struct.pack('<i', netchunks.terrain_part(addr, 200))  # (what a bridge a car hits sends; no block of the map's)
+            return super().set_object(addr, bytes(image))
         orig = bytearray(self.o.read(addr, 0xd4))
         pointers = {**fx.POINTERS, **CAR_POINTERS}
         for off in range(4, 0xd4, 4):
             if off not in pointers:
                 orig[off:off + 4] = image[off:off + 4]
+        orig[0xc:0x10] = struct.pack('<i', 0x7d000 + self.part_of(addr) * 8 + 1)  # (a distinct id a hit chunk packs, not one a bridge's hit looks up)
         self.o.write(addr, orig)
         self.probe.probe_tr_set(self.o2p[addr], bytes(orig) + bytes(0xe0 - 0xd4))
 
@@ -294,7 +310,7 @@ class Trains(Shots):
         struct.pack_into('<i', img, 0x24, r.choice((0, 1, 1)))  # field24
         struct.pack_into('<i', img, 0x34, r.choice((-1, 0, 1, 2)))  # alignment
         if r.random() < 0.3:
-            struct.pack_into('<f', img, 0x38, f32(r.choice((10.0, 35.0, 50.0, r.uniform(10, 90)))))  # tonnage
+            struct.pack_into('<f', img, 0x38, f32(r.choice((10.0, 35.0, 50.0, r.uniform(10, 90)))))  # tonnage (a derailed car's hit on a bridge, a tenth of it, is sent in quarter points)
         if r.random() < 0.3:
             struct.pack_into('<f', img, 0x48, f32(r.uniform(-5, 90)))  # damage (its health left)
         struct.pack_into('<2f', img, 0x54, f32(r.uniform(-50, 700)), f32(r.uniform(-50, 500)))  # screenPos
@@ -505,12 +521,13 @@ class Trains(Shots):
         for e in port:
             if e[0] == 19:
                 got.append((e[0], self.p2o.get(e[1], 0xbad)))
-            elif e[0] == 9:
-                got.append((9, self.p2o.get(e[1], 0xbad), e[2], e[3]))
             else:
                 got.append(e)
         self.check(f'{what}: the hooks\' log', [tuple(hex(v) for v in x) for x in orig],
                    [tuple(hex(v) for v in x) for x in got])
+        sent = netchunks.original_words(self.o, self.mplayer)
+        self.counts['hit chunks sent'] = self.counts.get('hit chunks sent', 0) + sent[0]
+        self.check(f'{what}: the hit chunks sent', sent, netchunks.port_words(self.probe))
         if self.contacts:
             self.contacts.compare(what)
 
@@ -906,7 +923,8 @@ def main():
                         rng.choice((-1, 0, 3)), f32(rng.uniform(-180, 180)))
                 block = o.alloc(0x14)
                 o.write(block, struct.pack('<IifIf', shot[0], shot[1], shot[2], shot[3] & 0xffffffff, shot[4]))
-                chunk = rng.choice((0, 1))
+                # (a hit is sent only in a network game, in quarter points: the original's MPlayer is called)
+                chunk = rng.choice((0, 1)) and int(bool(o.r32(fx.MPLAYER)) and 0 <= shot[2] <= 255 and shot[2] == netchunks.quarter(shot[2]) and packs_car(o.r32(addr + 0xc)))
                 words[:7] = [t.o2p[attacker], shot[1] & 0xffffffff, bits(shot[2]), shot[3] & 0xffffffff,
                              bits(shot[4]), 1, chunk]
                 args = (block, chunk)

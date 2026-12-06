@@ -25,6 +25,7 @@
 #include "gui/events.h"
 #include "mission/scenario.h"
 #include "Object/mover.h"
+#include "network/multplyr.h"
 #include "sprite/actor.h"
 
 namespace {
@@ -344,7 +345,7 @@ void TreeBuilding::createBuildingMarines() {
 // BlownEffectId made or 2 more seconds for its fire, and its explosion.
 int32_t TreeBuilding::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
-  if (addMultiplayChunk != 0 && fireHooks.addWeaponHitChunk != nullptr) fireHooks.addWeaponHitChunk(this, shot, 0);
+  if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
   if (isDestroyed() != 0) return 0;
   auto* type = static_cast<TreeBuildingType*>(objectType);
   const float total = float(double(getDamage()) + shot->damage);

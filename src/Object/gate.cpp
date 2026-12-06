@@ -16,6 +16,7 @@
 #include "ai/move.h"
 #include "crt/ftol.h"
 #include "gui/events.h"
+#include "network/multplyr.h"
 #include "sprite/puactor.h"
 
 
@@ -277,7 +278,7 @@ void Gate::render() {
 // The shot's damage added, destroyed or not; reaching its DmgLevel, destroyed (again each time: another explosion).
 int32_t Gate::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
-  if (addMultiplayChunk != 0 && fireHooks.addWeaponHitChunk != nullptr) fireHooks.addWeaponHitChunk(this, shot, 0);
+  if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
   const float total = float(double(getDamage()) + shot->damage);
   setDamage(total);
   if (float(int32_t(static_cast<GateType*>(objectType)->dmgLevel)) <= total) destroyGate(0);

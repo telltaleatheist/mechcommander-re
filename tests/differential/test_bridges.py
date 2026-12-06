@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from unicorn import UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 
+import netchunks  # noqa: E402
 import test_effects as fx  # noqa: E402
 from fastfiles import s32  # noqa: E402
 from objtypes import GameEnded  # noqa: E402
@@ -233,6 +234,7 @@ class Bridges(TerrObjs):
         for off in range(4, 0x58, 4):
             if off not in POINTERS:
                 orig[off:off + 4] = image[off:off + 4]
+        orig[0xc:0x10] = struct.pack('<i', netchunks.terrain_part(addr))  # (an id a hit chunk packs)
         self.o.write(addr, orig)
         self.probe.probe_mt_set(self.o2p[addr], bytes(orig))
 
@@ -243,7 +245,9 @@ class Bridges(TerrObjs):
         img = self.port_image(addr)[0]
         for off in UNSET:
             orig[off:off + 4] = img[off:off + 4]
+        orig[0xc:0x10] = struct.pack('<i', netchunks.terrain_part(addr))
         self.o.write(addr, bytes(orig))
+        self.probe.probe_mt_set(self.o2p[addr], bytes(orig))
 
     def place_of(self, addr):
         """Its block and vertex (+0x40, +0x3c)."""
@@ -653,10 +657,10 @@ def main():
                 attacker = rng.choice(colliders)
                 kind = s32(o.r32(addr + 0x4c))
                 level = s32(o.r32(o.r32(addr + 0x14) + LEVEL_AT[kind])) if kind in LEVEL_AT else 10
-                args = (attacker, rng.randrange(-2, 60), f32(rng.choice((0.0, 1.0, 10.0, float(level),
-                                                                         rng.uniform(0, level + 10)))),
+                damage = f32(rng.choice((0.0, 1.0, 10.0, float(level), netchunks.quarter(rng.uniform(0, level + 10)))))
+                args = (attacker, rng.randrange(-2, 60), damage,
                         rng.choice((-1, 0, 3)), f32(rng.uniform(-180, 180)), int(rng.random() < 0.95),
-                        rng.choice((0, 1)))
+                        netchunks.chunk_flag(rng, o, damage))
             elif fn == 10:
                 args = (rng.choice((15.0, 10.0, 2.0, rng.uniform(-2, 8))),)
             elif fn == 12:

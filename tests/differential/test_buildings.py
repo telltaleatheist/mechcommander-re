@@ -40,6 +40,7 @@ from unicorn import UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 
 import sides  # noqa: E402
+import netchunks  # noqa: E402
 import test_effects as fx  # noqa: E402
 from appearance import EYE  # noqa: E402
 from fastfiles import s32  # noqa: E402
@@ -277,6 +278,7 @@ class Buildings(TerrObjs):
         for off in range(4, size, 4):
             if off not in keep:
                 orig[off:off + 4] = image[off:off + 4]
+        orig[0xc:0x10] = struct.pack('<i', netchunks.terrain_part(addr))  # (an id a hit chunk packs)
         self.o.write(addr, orig)
         self.probe.probe_bd_set(self.o2p[addr], bytes(orig) + bytes(0x140 - size))
 
@@ -289,7 +291,9 @@ class Buildings(TerrObjs):
             orig[off:off + 4] = img[off:off + 4]
         for off in PADDING[self.kind[addr]]:
             orig[off] = img[off]
+        orig[0xc:0x10] = struct.pack('<i', netchunks.terrain_part(addr))
         self.o.write(addr, bytes(orig))
+        self.probe.probe_bd_set(self.o2p[addr], bytes(orig) + bytes(0x140 - len(orig)))
 
     def random_building(self, addr):
         """A building's fields at random, as play leaves them."""
@@ -679,9 +683,10 @@ def main():
                 img = bytearray(o.read(attacker, fx.SIZES[LIGHT]))
                 struct.pack_into('<i', img, 4, rng.choice((2, 3, 4, 8, 6, 0x10, 0)))
                 t.set_object(attacker, bytes(img))
-                args = (attacker, rng.randrange(-2, 60), f32(rng.choice((0.0, 1.0, 10.0, rng.uniform(0, 40)))),
+                damage = f32(rng.choice((0.0, 1.0, 10.0, netchunks.quarter(rng.uniform(0, 40)))))
+                args = (attacker, rng.randrange(-2, 60), damage,
                         rng.choice((-1, 0, 3)), f32(rng.uniform(-180, 180)), int(rng.random() < 0.95),
-                        rng.choice((0, 1)))
+                        netchunks.chunk_flag(rng, o, damage))
             elif fn == 9:
                 block, vertex = t.random_place()
                 args = (rng.uniform(-40, 40), rng.uniform(-40, 40), vertex + rng.choice((0.0, 0.4, 0.6)), block)

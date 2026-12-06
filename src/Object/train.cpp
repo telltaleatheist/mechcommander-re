@@ -30,6 +30,7 @@
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "main.h"
+#include "network/multplyr.h"
 #include "sprite/gvactor.h"
 #include "mission/scenario.h"
 
@@ -644,7 +645,7 @@ void TrainCar::render() {
 // The hit's damage taken from its health; at 0 it's destroyed, derails at a random angle and leaves its train.
 int32_t TrainCar::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
-  if (addMultiplayChunk != 0 && trainHooks.addWeaponHitChunk != nullptr) trainHooks.addWeaponHitChunk(this, shot, 0);
+  if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
   if (!(shot->damage > 0.0f) || isDestroyed()) return 0;
   damageTaken = shot->damage + damageTaken;
   lastHitAngle = shot->entryAngle;

@@ -22,6 +22,7 @@
 #include "ai/move.h"
 #include "crt/ftol.h"
 #include "gui/events.h"
+#include "network/multplyr.h"
 #include "sprite/actor.h"
 
 namespace {
@@ -267,7 +268,7 @@ void TerrainObject::lightOnFire(float time) {
 // a fire), or 2 more when already burning.
 int32_t TerrainObject::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
-  if (addMultiplayChunk != 0 && fireHooks.addWeaponHitChunk != nullptr) fireHooks.addWeaponHitChunk(this, shot, 0);
+  if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
   double total = double(getDamage()) + shot->damage;
   const float level = float(int32_t(static_cast<TerrainObjectType*>(objectType)->dmgLevel));
   if (total > level) total = level;

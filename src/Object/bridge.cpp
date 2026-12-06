@@ -27,6 +27,7 @@
 #include "ai/move.h"
 #include "crt/ftol.h"
 #include "gui/asystem.h"
+#include "network/multplyr.h"
 
 int32_t cellArray[9];
 
@@ -447,7 +448,7 @@ void MiscTerrainObject::restoreLineOfFire() {
 // with a sound). A forest hit (whatever the damage) with no fire gets its ForestFireFX, then 1 second more to burn.
 int32_t MiscTerrainObject::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
-  if (addMultiplayChunk != 0 && fireHooks.addWeaponHitChunk != nullptr) fireHooks.addWeaponHitChunk(this, shot, 0);
+  if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
   if (destroyed != 0) return 0;
   auto* type = static_cast<MiscTerrainObjectType*>(objectType);
   const float total = float(double(getDamage()) + shot->damage);

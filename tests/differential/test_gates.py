@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from unicorn import UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 
+import netchunks  # noqa: E402
 import test_effects as fx  # noqa: E402
 from appearance import EYE  # noqa: E402
 from fastfiles import s32  # noqa: E402
@@ -241,6 +242,7 @@ class Gates(TerrObjs):
         for off in range(4, 0x100, 4):
             if off not in keep:
                 orig[off:off + 4] = image[off:off + 4]
+        orig[0xc:0x10] = struct.pack('<i', netchunks.terrain_part(addr))  # (an id a hit chunk packs)
         self.o.write(addr, orig)
         self.probe.probe_gt_set(self.o2p[addr], bytes(orig))
 
@@ -255,7 +257,9 @@ class Gates(TerrObjs):
         img = self.port_image(addr)[0]
         for off in UNSET:
             orig[off:off + 4] = img[off:off + 4]
+        orig[0xc:0x10] = struct.pack('<i', netchunks.terrain_part(addr))
         self.o.write(addr, bytes(orig))
+        self.probe.probe_gt_set(self.o2p[addr], bytes(orig))
 
     def random_gate(self, addr):
         """A gate's fields at random, as play and the scripts leave them."""
@@ -605,10 +609,10 @@ def main():
             elif fn == 7:
                 attacker = rng.choice(colliders)
                 level = s32(o.r32(o.r32(addr + 0x14) + 0x30))
-                args = (attacker, rng.randrange(-3, 60),
-                        f32(rng.choice((0.0, 1.0, 10.0, float(level), rng.uniform(0, level + 10)))),
+                damage = f32(rng.choice((0.0, 1.0, 10.0, float(level), netchunks.quarter(rng.uniform(0, level + 10)))))
+                args = (attacker, rng.randrange(-3, 60), damage,
                         rng.choice((-1, 0, 3)), f32(rng.uniform(-180, 180)), int(rng.random() < 0.95),
-                        rng.choice((0, 1)))
+                        netchunks.chunk_flag(rng, o, damage))
             elif fn == 9:
                 block, vertex = t.random_place()
                 args = (rng.uniform(-40, 40), rng.uniform(-40, 40), vertex + rng.choice((0.0, 0.4, 0.6)), block)

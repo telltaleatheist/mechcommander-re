@@ -26,6 +26,7 @@
 #include "crt/ftol.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
+#include "network/multplyr.h"
 #include "sprite/actor.h"
 
 // Written out in each reader in the original.
@@ -294,7 +295,7 @@ int32_t Tree::init(ObjectType* type) {
 // fallen one), destroyed, set burning by a fire from its type's explosion object (or 2 seconds more of it).
 int32_t Tree::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
-  if (addMultiplayChunk != 0 && fireHooks.addWeaponHitChunk != nullptr) fireHooks.addWeaponHitChunk(this, shot, 0);
+  if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
   setDamage(float(double(getDamage()) + 1.0));
   hit = 1;
   if (falling == 0 && appearance != nullptr) {  // FIX (A): no appearance: the original read through 0

@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from unicorn import UC_HOOK_CODE, UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_ESP  # noqa: E402
+import netchunks  # noqa: E402
 from original import finish  # noqa: E402
 from terrain import GAME_MAP, Fail, f32  # noqa: E402
 from test_artlry import OBJECT_LIST, QUEUE_ADD_LIST, QUEUE_ADD_NODE, QUEUE_NODE_CTOR  # noqa: E402
@@ -63,7 +64,7 @@ FUNCTIONS = {0: 0x0066a460, 1: 0x0066d890, 2: 0x0066b8f0, 3: 0x0066d080, 4: 0x00
 NAMES = ('handleStaticCollision', 'crashAvoidanceSystem', 'mineCheck', 'netUpdateMovePath', 'netUpdateMovement',
          'buildStatusChunk', 'handleStatusChunk', 'buildMoveChunk', 'handleMoveChunk', 'getBodyState')
 GV_DYNAMICS_VT, GV_CONTROL_VT, STATUS_CHUNK_VT = 0x0077e1e0, 0x0077e584, 0x0077db18
-MINE_CHUNK, HIT_CHUNK, DEBUG_STATUS = 0x00605d10, 0x00606040, 0x006848a0
+MINE_CHUNK, DEBUG_STATUS = 0x00605d10, 0x006848a0
 MAP_CELL_DIAGONAL = 0x00807ff4
 MINE_EXPLOSION, MINE_SPLASH_DAMAGE, MINE_SPLASH_RANGE, MINE_DAMAGE = 0x00808c98, 0x00808c8c, 0x00808bc0, 0x00808fd8
 MAX_VELOCITY = 0x007de664
@@ -130,13 +131,14 @@ class GVNet(GVMove):
     def __init__(self):
         super().__init__()
         o = self.o
-        for name, (args, res) in SIGNATURES.items():
+        for name, (args, res) in {**SIGNATURES, **netchunks.SIGNATURES}.items():
             fn = getattr(self.probe, name)
             fn.argtypes, fn.restype = args, res
         vt = self.vtables[VEHICLE]
         for slot, fn in SLOT_FUNCTIONS.items():
             o.u32(vt + slot, fn)
         self.olog = []
+        self.sent = ((0, []), (0, []))  # (the original's chunk list and the port's, from with_net)
         self.swapped = {}
         self.struck = 0
         o.write(TILE_MUL, struct.pack('<240i', *[3 * i for i in range(240)]))
@@ -158,7 +160,6 @@ class GVNet(GVMove):
         o.u32(self.type_vt + 0x10, at)
         o.stub_function(MINE_CHUNK, lambda o: self.olog.append((8,) + tuple(o.arg(k) & 0xffffffff for k in range(5))),
                         20)
-        o.stub_function(HIT_CHUNK, lambda o: self.olog.append((9, o.arg(0), o.r32(o.arg(1) + 8), o.arg(2))), 12)
 
         def debug_status(o):
             entry = [20]
@@ -237,17 +238,18 @@ class GVNet(GVMove):
             raise Fail(f'{what}: the control\'s orders +{k + 4:#x}: original {orig.hex()}, port {port.hex()}')
 
     # The network game: MPlayer's flags, roster size and mover table (none beyond the roster's 24).
-    def with_net(self, rng, call, force=None):
+    def with_net(self, rng, call, force=None, roster_min=0):
         o = self.o
         on = rng.random() < 0.5 if force is None else force
+        self.sent = ((0, []), (0, []))
         if not on:
             return call()
         slots = [rng.choice(self.mine + [0, 0]) for _ in range(24)] + [0] * (8 * 12)
         if not getattr(self, 'mplayer', 0):
-            self.mplayer = o.alloc(0x1200)
-        o.write(self.mplayer, bytes(0x1200))
+            self.mplayer = o.alloc(netchunks.MPLAYER_SIZE)
+        o.write(self.mplayer, bytes(netchunks.MPLAYER_SIZE))
         self.set_network(1, rng.choice((0, 1)), slots)
-        n = rng.choice((0, 3, 24, rng.randrange(25), rng.randrange(25)))
+        n = max(roster_min, rng.choice((0, 3, 24, rng.randrange(25), rng.randrange(25))))
         o.u32(self.mplayer + 0x2c, n)
         self.probe.probe_gn_roster(n)
         self.net_rounds += 1
@@ -255,8 +257,18 @@ class GVNet(GVMove):
         try:
             return call()
         finally:
+            self.sent = (netchunks.original_words(o, self.mplayer), netchunks.port_words(self.probe))
             self.set_network(self.mp)
             self.mplayer = 0
+
+    # The network game's MPlayer is a MultiPlayer on both sides: the hits the vehicle sends are in its chunk list.
+    def set_network(self, on, server=0, slots=()):
+        if on and not getattr(self, 'mplayer', 0):
+            self.mplayer = self.o.alloc(netchunks.MPLAYER_SIZE)
+        super().set_network(on, server, slots)
+        if on:
+            self.o.u32(self.mplayer + netchunks.CHUNK_COUNT, 0)
+        self.probe.probe_nc_player(on)
 
     def fatals_logged(self):
         """Fatal reports counted, not ended: both sides go on past one."""
@@ -514,7 +526,9 @@ class GVNet(GVMove):
             pret = p.probe_gn_call(c, fn, first, word, bytes_, longs_, ctypes.byref(turn_))
             return oret, pret
         try:
-            oret, pret = self.with_net(rng, both, True if fn in (5, 6) else None)  # (the chunks' roster is MPlayer's: the original reads through none)
+            if fn == 2:  # (the mine's hit packs the vehicle's roster place: one inside the roster)
+                self.mover_set(m, [(0x1dc, struct.pack('<i', 0))])
+            oret, pret = self.with_net(rng, both, True if fn in (5, 6) else None, roster_min=1 if fn == 2 else 0)  # (the chunks' roster is MPlayer's: the original reads through none)
         finally:
             self.fatals_ended()
             self.trace('called')
@@ -557,11 +571,10 @@ class GVNet(GVMove):
         port, i = [], 0
         while i < n:
             kind = out[i]
-            size = {8: 6, 9: 4, 12: 3, 20: 15}[kind]
+            size = {8: 6, 12: 3, 20: 15}[kind]
             entry = [int(x) for x in out[i:i + size]]
-            if kind in (9, 12):
-                entry[1] = p2o.get(entry[1], entry[1])
             if kind == 12:
+                entry[1] = p2o.get(entry[1], entry[1])
                 self.struck += 1
                 entry[2] = p2o.get(entry[2], entry[2])
             port.append(tuple(entry))
@@ -570,6 +583,8 @@ class GVNet(GVMove):
         if os.environ.get('GVNET_TRACE') and orig != port:
             print('MOVERS', [hex(a) for a in self.mine], flush=True)
         self.check(f'{what}: the network and debug calls', orig, port)
+        self.check(f'{what}: the hit chunks sent', *self.sent)
+        self.sent = ((0, []), (0, []))
 
     def net_step(self, rng, w):
         prep = self.prepare(rng, w)

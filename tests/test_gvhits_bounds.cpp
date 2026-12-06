@@ -80,7 +80,6 @@ struct World {
     homeTeam = savedHome;
     delete home;
     warriorHooks.injure = nullptr;
-    artilleryHooks.addWeaponHitChunk = nullptr;
     cache.destroy();
     sys.destroy();
   }

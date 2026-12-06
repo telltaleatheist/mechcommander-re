@@ -44,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from unicorn import UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 
+import netchunks  # noqa: E402
 import test_effects as fx  # noqa: E402
 from appearance import EYE  # noqa: E402
 from contacts import Contacts  # noqa: E402
@@ -282,6 +283,8 @@ class TerrObjs(Trains):
         for off in range(4, size, 4):
             if off not in keep:
                 orig[off:off + 4] = image[off:off + 4]
+        if kind != FIRE:  # (an id the hit chunk packs)
+            orig[0xc:0x10] = struct.pack('<i', netchunks.terrain_part(addr))
         self.o.write(addr, orig)
         self.probe.probe_to_set(self.o2p[addr], bytes(orig) + bytes(0x100 - size))
 
@@ -291,7 +294,11 @@ class TerrObjs(Trains):
         img = self.port_image(addr)[0]
         for off in UNSET[self.kind[addr]]:
             orig[off:off + 4] = img[off:off + 4]
+        if self.kind[addr] != FIRE:
+            orig[0xc:0x10] = struct.pack('<i', netchunks.terrain_part(addr))
         self.o.write(addr, bytes(orig))
+        if self.kind[addr] != FIRE:
+            self.probe.probe_to_set(self.o2p[addr], bytes(orig) + bytes(0x100 - len(orig)))
 
     def random_place(self):
         """A block (0 or 1 often: a fire's handleStaticCollision looks there) and a vertex in it."""
@@ -440,6 +447,8 @@ class TerrObjs(Trains):
             self.counts[f'log {x[0]}'] = self.counts.get(f'log {x[0]}', 0) + 1
         self.check(f'{what}: the fires\' hooks\' log', [tuple(hex(v) for v in x) for x in orig],
                    [tuple(hex(v) for v in x) for x in port])
+        self.check(f'{what}: the hit chunks sent', netchunks.original_words(self.o, self.mplayer),
+                   netchunks.port_words(self.probe))
 
     def compare_fire_list(self, what):
         o = self.o
@@ -838,9 +847,9 @@ def main():
                 args = (rng.randrange(-2, 50), rng.randrange(-2, 50))
             elif fn == 7:
                 attacker = rng.choice(colliders)
-                args = (attacker, rng.randrange(-2, 60), f32(rng.choice((0.0, 1.0, rng.uniform(0, 40)))),
+                args = (attacker, rng.randrange(-2, 60), f32(rng.choice((0.0, 1.0, round(rng.uniform(0, 40) * 4) / 4))),
                         rng.choice((-1, 0, 3)), f32(rng.uniform(-180, 180)), int(rng.random() < 0.95),
-                        rng.choice((0, 1)))
+                        rng.choice((0, 1)) if o.r32(fx.MPLAYER) else 0)  # (a hit is sent only in a network game)
             elif fn == 9:
                 block, vertex = t.random_place()
                 args = (rng.uniform(-40, 40), rng.uniform(-40, 40), vertex + rng.choice((0.0, 0.4, 0.6)), block)

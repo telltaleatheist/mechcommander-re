@@ -20,3 +20,7 @@ class MultiPlayer {
   // (MultiPlayer::addWeaponHitChunk)
   int32_t addWeaponHitChunk(GameObject* target, _WeaponShotInfo* shot, int32_t refit);
 };
+
+// The call each handleWeaponHit (and the mine's hit) makes through MPlayer (0x007a9e2c) to 0x00606040.
+// FIX (A): no MPlayer, nothing is sent (the original calls through address 0).
+void sendWeaponHitChunk(GameObject* target, _WeaponShotInfo* shot, int32_t refit);

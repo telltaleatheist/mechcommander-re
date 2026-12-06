@@ -317,15 +317,11 @@ PROBE int32_t probe_to_something_on_fire(int32_t set) {
 }
 
 // The hooks the fires reach, logged as test_terrobjs.py's stand-ins log: 33 addLightOnFireChunk (the object, the
-// time). After probe_tr_hooks: the weapon hit chunk goes to probe_trains.cpp's log (its entry 9), as the trains'.
-// The contacts are the real manager's (contacts.py).
+// time). The contacts are the real manager's (contacts.py).
 PROBE void probe_to_hooks() {
   toLog.clear();
   fireHooks = FireHooks{};
   fireHooks.addLightOnFireChunk = [](GameObject* o, int32_t t) { log({33, ptr(o), uint32_t(t)}); };
-  fireHooks.addWeaponHitChunk = [](GameObject* t, _WeaponShotInfo* s, int32_t u) {
-    if (trainHooks.addWeaponHitChunk != nullptr) trainHooks.addWeaponHitChunk(t, s, u);
-  };
 }
 PROBE void probe_to_unhook() {
   fireHooks = FireHooks{};

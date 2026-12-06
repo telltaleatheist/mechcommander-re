@@ -46,13 +46,10 @@ struct NoHitVehicle : GroundVehicle {
 std::vector<std::pair<Mover*, void*>> swappedVptrs;
 }  // namespace
 
-// The stand-ins, each call logged as (kind, words...): 9 addWeaponHitChunk (target, damage, unused), 30 a crew
+// The stand-ins, each call logged as (kind, words...): 30 a crew
 // member's injure (pilot, damage, flag), 13 the type's handleDestruction (collidee, collider).
 PROBE void probe_gh_hooks() {
   ghLog.clear();
-  artilleryHooks.addWeaponHitChunk = [](GameObject* t, _WeaponShotInfo* s, int32_t u) {
-    ghLog.insert(ghLog.end(), {9, ptr(t), bits(s->damage), uint32_t(u)});
-  };
   warriorHooks.injure = [](MechWarrior* pilot, float damage, int32_t flag) -> int32_t {
     ghLog.insert(ghLog.end(), {30, ptr(pilot), bits(damage), uint32_t(flag)});
     return 0;
@@ -67,7 +64,6 @@ PROBE void probe_gh_network(int32_t on, int32_t server) { ghNetwork = on, ghServ
 // What the stand-in handleDestruction does to the vehicle's status (0 nothing, 1 disables it, 2 destroys it).
 PROBE void probe_gh_disables(int32_t status) { ghDisables = status; }
 PROBE void probe_gh_unhook() {
-  artilleryHooks.addWeaponHitChunk = nullptr;
   warriorHooks.injure = nullptr;
   gvehicleHooks.moverAttackChance = nullptr;
   weaponChunkHooks.isMultiplayer = nullptr;

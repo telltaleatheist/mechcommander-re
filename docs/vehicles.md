@@ -196,8 +196,8 @@ A vehicle the host moves is told its place by chunks, not by `updateMovement`:
 - `handleWeaponHit` (`0x006700d0`, slot 0x5c) takes a shot (`_WeaponShotInfo`: attacker, part, damage, location, entry
   angle) in the order below, and answers 0.
   - Out of a network game, with `CantTouchThis` set and a pilot on the home team, the shot is ignored. A network
-    game's `addMultiplayChunk` sends the shot first (`addWeaponHitChunk`, `0x00606040`, a hook shared with the
-    artillery). No damage, or a destroyed vehicle, ends it.
+    game's `addMultiplayChunk` sends the shot first (`MultiPlayer::addWeaponHitChunk`, `0x00606040`, on MPlayer, `sendWeaponHitChunk`:
+    with none, nothing is sent, FIX (A)). No damage, or a destroyed vehicle, ends it.
   - The hit location is 0 to 4 (front, left, right, back, the turret). Anywhere else is the Fatal
     "GVehicle.handleWeaponHit: [attacker]part for damage at location": the attacker is its interface name when it is a
     mover (classes 2, 3, 4, 8), "ID:" and its part id when it is another thing, or "attacker?".
@@ -236,7 +236,7 @@ A vehicle the host moves is told its place by chunks, not by `updateMovement`:
 - Also ported for them: `Mover::startWeaponRecycle` (`0x0068c270`, slot 0x2d8: the weapon's ready time is its recycle time
   after now) and `Mover::addCriticalHitChunk` (`0x00687a50`: part and critical in one byte, up to 0x80 a list).
 - Hooks, unset doing nothing: `gvehicleHooks.moverAttackChance` (`Mover::calcAttackChance` `0x0068c770`, not ported
-  yet; unset it answers 0), `warriorHooks.injure` (`MechWarrior::injure` `0x006a2c10`), `artilleryHooks.addWeaponHitChunk`.
+  yet; unset it answers 0), `warriorHooks.injure` (`MechWarrior::injure` `0x006a2c10`).
 
 ## Guards (FIX (A))
 
@@ -301,7 +301,7 @@ sanitizer:
   `handleStaticCollision` looks at (each struck pair is logged on both sides as `checkExtents`' call), tiles about it
   with random mines, a roster in a network game, a pilot's last target of each class `buildStatusChunk` knows, words
   from earlier chunks and random ones for the handlers. Chunks are built on both sides and compared, with the logs of
-  the stand-ins (`addMineChunk`, `addWeaponHitChunk`, `DebugStatusChunk`), the mover images and the heaps. It counts
+  the stand-ins (`addMineChunk`, `DebugStatusChunk`), the hit chunks sent (the real `MultiPlayer`'s list on both sides), the mover images and the heaps. It counts
   each basic block of the ten functions in the original and fails when one not listed in `NOT_REACHED` is not run.
   Its path steps and chunk words are kept on the map: past it the original reads memory the port guards.
 - `tests/test_gvnet_bounds.cpp` (5 tests): the guards above, and the bug-fix switch's step past an object with no type.

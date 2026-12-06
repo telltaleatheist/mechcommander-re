@@ -9,9 +9,8 @@ struct _WeaponShotInfo;
 
 // What a fire and the burning objects reach that isn't ported yet: hooks until then. Unset, nothing.
 struct FireHooks {
-  // MultiPlayer::addLightOnFireChunk (0x00605d90) and addWeaponHitChunk (0x00606040): the network game's messages.
+  // MultiPlayer::addLightOnFireChunk (0x00605d90): the network game's message.
   void (*addLightOnFireChunk)(GameObject* object, int32_t time) = nullptr;
-  void (*addWeaponHitChunk)(GameObject* target, _WeaponShotInfo* shot, int32_t unused) = nullptr;
 };
 extern FireHooks fireHooks;
 

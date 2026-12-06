@@ -3,6 +3,7 @@
 
 #include "Lib/aError.h"
 #include "Object/wchunk.h"
+#include "gui/events.h"
 
 // MCX.EXE 2.99.7.2601 @ 0x00605f50 ?addWeaponHitChunk@MultiPlayer@@QAEJPAVWeaponHitChunk@@@Z (MultiPlayer::addWeaponHitChunk)
 // FIX (A): docs/fixes.md (MultiPlayer::addWeaponHitChunk).
@@ -29,4 +30,8 @@ int32_t MultiPlayer::addWeaponHitChunk(GameObject* target, _WeaponShotInfo* shot
   chunk.hitLocation = int8_t(0xff);
   chunk.build(target, shot, refit);
   return addWeaponHitChunk(&chunk);
+}
+
+void sendWeaponHitChunk(GameObject* target, _WeaponShotInfo* shot, int32_t refit) {
+  if (events.MPlayer != nullptr) static_cast<MultiPlayer*>(events.MPlayer)->addWeaponHitChunk(target, shot, refit);
 }

@@ -241,9 +241,6 @@ PROBE void probe_art_hooks() {
   artilleryHooks.addMineChunk = [](int32_t r, int32_t c, int32_t s, int32_t n, int32_t k) {
     log({8, uint32_t(r), uint32_t(c), uint32_t(s), uint32_t(n), uint32_t(k)});
   };
-  artilleryHooks.addWeaponHitChunk = [](GameObject* t, _WeaponShotInfo* s, int32_t u) {
-    log({9, ptr(t), bits(s->damage), uint32_t(u)});
-  };
   artilleryHooks.mapTileCellToWorldPos = [](int32_t r, int32_t c, int32_t cr, int32_t cc, vector_3d& p) {
     log({10, uint32_t(r), uint32_t(c), uint32_t(cr), uint32_t(cc)});
     p = vector_3d{float(c * 10 + cc), float(r * 10 + cr), 3.0f};

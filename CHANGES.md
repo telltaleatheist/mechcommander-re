@@ -98,3 +98,4 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
 - A ground vehicle hit at a place it has no plate for would have gone on through the memory past its armor, and a
   critical hit on one with no engine part would have written far past its parts (no mission makes either); the
   rebuild reports the first and leaves the vehicle as it was, and does nothing for the second (`docs/vehicles.md`).
+- A hit on a building, bridge, gate, tree, terrain object, train car, artillery drone or ground vehicle in a network game is now sent to the other players through the game's own network code, as the original did. Until now the rebuild built the hit but never sent it; with no network game running, nothing is sent (`docs/fixes.md`).

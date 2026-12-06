@@ -49,6 +49,7 @@
 #include "gui/events.h"
 #include "main.h"
 #include "mission/scenario.h"
+#include "network/multplyr.h"
 #include "sprite/gvactor.h"
 #include "sprite/lactor.h"
 #include "sprite/puactor.h"
@@ -1552,10 +1553,10 @@ void GroundVehicle::mineCheck() {
     vector_3d at = getPosition();
     CreateExplosion(MineExplosion, at, 0.0f, 0.0f);
     if (armorLocations != nullptr) armorLocations[0].cur = float(double(armorLocations[0].cur) - 1.0);  // FIX (A)
-    if (networkGame() && artilleryHooks.addWeaponHitChunk != nullptr) {
+    if (networkGame()) {
       _WeaponShotInfo shot;
       shot.init(nullptr, -2, 1.0f, 0, 0.0f);
-      artilleryHooks.addWeaponHitChunk(this, &shot, 0);
+      sendWeaponHitChunk(this, &shot, 0);
     }
     if (armorLocations != nullptr && x87Equal(double(armorLocations[0].cur), 0.0)) {
       mineSweeper = 0;
@@ -2221,7 +2222,7 @@ int32_t GroundVehicle::calcCriticalHitV(int32_t& critical) {
 int32_t GroundVehicle::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (!networkGame() && events.CantTouchThis != 0 && pilot != nullptr && pilot->onHomeTeam() != 0) return 0;
   if (shot == nullptr) return 0;
-  if (addMultiplayChunk != 0 && artilleryHooks.addWeaponHitChunk != nullptr) artilleryHooks.addWeaponHitChunk(this, shot, 0);
+  if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
   if (!(shot->damage > 0.0f)) return 0;
   if (isDestroyed() != 0) return 0;
   const _WeaponShotInfo saved = *shot;

@@ -319,9 +319,6 @@ PROBE void probe_tr_hooks() {
   }
   trLog.clear();
   trainHooks = TrainHooks{};
-  trainHooks.addWeaponHitChunk = [](GameObject* t, _WeaponShotInfo* s, int32_t u) {
-    log({9, ptr(t), bits(s->damage), uint32_t(u)});
-  };
   trainHooks.addMineChunk = [](int32_t r, int32_t c, int32_t s, int32_t n, int32_t k) {
     log({8, uint32_t(r), uint32_t(c), uint32_t(s), uint32_t(n), uint32_t(k)});
   };

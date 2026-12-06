@@ -13,8 +13,7 @@ struct _WeaponShotInfo;
 
 // The network game's messages a train sends (MPlayer's, 0x007a9e2c, a later story's): hooks until then. Unset, none.
 struct TrainHooks {
-  // MultiPlayer::addWeaponHitChunk and addMineChunk.
-  void (*addWeaponHitChunk)(GameObject* target, _WeaponShotInfo* shot, int32_t unused) = nullptr;
+  // MultiPlayer::addMineChunk (0x00605d10).
   void (*addMineChunk)(int32_t row, int32_t col, int32_t state, int32_t size, int32_t kind) = nullptr;
 };
 extern TrainHooks trainHooks;

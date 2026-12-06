@@ -17,10 +17,9 @@ class SensorSystem;
 struct ArtilleryHooks {
   // theInterface's four artillery buttons (its +0x9c, then +0x74c on): each one's vtable +0x40.
   void (*refreshStrikeButtons)() = nullptr;
-  // MPlayer's (0x007a9e2c) addArtilleryChunk, addMineChunk and addWeaponHitChunk.
+  // MPlayer's (0x007a9e2c) addArtilleryChunk (0x00605c80) and addMineChunk (0x00605d10).
   void (*addArtilleryChunk)(int32_t commanderId, int32_t strikeType, vector_3d position, int32_t time) = nullptr;
   void (*addMineChunk)(int32_t row, int32_t col, int32_t state, int32_t size, int32_t kind) = nullptr;
-  void (*addWeaponHitChunk)(GameObject* target, _WeaponShotInfo* shot, int32_t unused) = nullptr;
   // mapTileCellToWorldPos (0x006b93f0): a movement cell's world position.
   void (*mapTileCellToWorldPos)(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol, vector_3d& pos) = nullptr;
   // GameObjectMap's (0x00807fe0) addObject and updateObject.

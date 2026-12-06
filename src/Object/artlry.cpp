@@ -38,6 +38,7 @@
 #include "gui/afont.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
+#include "network/multplyr.h"
 #include "sprite/gvactor.h"
 #include "sprite/sprtmgr.h"
 
@@ -631,8 +632,7 @@ void CameraDrone::render() {
 // shows its wreck.
 int32_t CameraDrone::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
-  if (addMultiplayChunk != 0 && artilleryHooks.addWeaponHitChunk != nullptr)
-    artilleryHooks.addWeaponHitChunk(this, shot, 0);
+  if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
   if (isDestroyed() != 0) return 0;
   if (!(shot->damage > 0.0f)) return 0;
   BadGuy = shot->attacker;
