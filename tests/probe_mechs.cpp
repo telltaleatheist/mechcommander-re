@@ -9,9 +9,15 @@
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Object/mech.h"
+#include "Object/mechctrl.h"
 #include "Object/mover.h"
 #include "Object/objtype.h"
 #include "Object/team.h"
+#include "Object/warrior.h"
+#include "Sound/soundsys.h"
+#include "gui/events.h"
+#include "main.h"
+#include "sprite/mactor.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -35,6 +41,8 @@ T at(const uint8_t* img, int off) {
 }
 // hitInventoryItem's calls (battleMechHooks'): the mech, the item, the amount.
 std::vector<uint64_t> bmLog;
+// updateJump's answer (battleMechHooks').
+int32_t jumpAnswer = 0;
 }  // namespace
 
 // 15 for a BattleMech, else the vehicles' probe's kinds.
@@ -52,8 +60,8 @@ PROBE void probe_bm_tail(BattleMech* m, uint8_t* out) {
   out[0x0a] = m->armActuator[0], out[0x0b] = m->armActuator[1];
   out[0x0c] = m->legActuator[0], out[0x0d] = m->legActuator[1];
   out[0x0e] = m->gyro, out[0x0f] = m->numJumpJets;
-  put(out, 0x10, m->field8b0), put(out, 0x14, m->field8b4), put(out, 0x18, m->field8b8);
-  put(out, 0x1c, m->field8bc), put(out, 0x20, m->field8c0), put(out, 0x24, m->field8c4);
+  put(out, 0x10, m->field8b0), put(out, 0x14, m->jumping), put(out, 0x18, m->jumpGoal);
+  put(out, 0x24, m->field8c4);
   put(out, 0x28, m->field8c8), put(out, 0x2c, m->field8cc), put(out, 0x30, m->field8d0);
   put(out, 0x34, m->field8d4), put(out, 0x38, m->field8d8), put(out, 0x3c, m->field8dc);
   put(out, 0x40, m->torsoRotation), put(out, 0x44, m->rightArmRotation), put(out, 0x48, m->leftArmRotation);
@@ -75,8 +83,8 @@ PROBE void probe_bm_set_tail(BattleMech* m, const uint8_t* in) {
   m->armActuator[0] = in[0x0a], m->armActuator[1] = in[0x0b];
   m->legActuator[0] = in[0x0c], m->legActuator[1] = in[0x0d];
   m->gyro = in[0x0e], m->numJumpJets = in[0x0f];
-  m->field8b0 = at<float>(in, 0x10), m->field8b4 = at<int32_t>(in, 0x14), m->field8b8 = at<int32_t>(in, 0x18);
-  m->field8bc = at<int32_t>(in, 0x1c), m->field8c0 = at<int32_t>(in, 0x20), m->field8c4 = at<float>(in, 0x24);
+  m->field8b0 = at<float>(in, 0x10), m->jumping = at<int32_t>(in, 0x14), m->jumpGoal = at<vector_3d>(in, 0x18);
+  m->field8c4 = at<float>(in, 0x24);
   m->field8c8 = at<int32_t>(in, 0x28), m->field8cc = at<int32_t>(in, 0x2c), m->field8d0 = at<int32_t>(in, 0x30);
   m->field8d4 = at<int32_t>(in, 0x34), m->field8d8 = at<int32_t>(in, 0x38), m->field8dc = at<int32_t>(in, 0x3c);
   m->torsoRotation = at<float>(in, 0x40), m->rightArmRotation = at<float>(in, 0x44);
@@ -146,6 +154,68 @@ PROBE void probe_bm_hooks() {
   };
 }
 PROBE void probe_bm_unhook() { battleMechHooks = BattleMechHooks{}; }
+// updateJump through battleMechHooks, logged (71, the mech, 0, 0); answer back.
+PROBE void probe_bm_move_hooks(int32_t answer) {
+  jumpAnswer = answer;
+  battleMechHooks.updateJump = [](BattleMech* m) {
+    bmLog.insert(bmLog.end(), {71, reinterpret_cast<uint64_t>(m), 0, 0});
+    return jumpAnswer;
+  };
+}
+
+// The globals the movement reads: the frame's length, the clock, MoveMarginOfError, a mech's FireArc; quiet 1: a
+// SoundSystem with useSound 0 (playDigitalSample answers at once), 0: none.
+PROBE void probe_bm_world(float frameLength, float clock, float margin0, float margin1, float fireArc,
+                          int32_t quiet) {
+  static SoundSystem* still = nullptr;
+  FireArc[0] = fireArc;
+  shell.frameLength = frameLength;
+  events.scenarioTime = clock;
+  MoveMarginOfError[0] = margin0;
+  MoveMarginOfError[1] = margin1;
+  if (quiet != 0) {
+    if (still == nullptr) still = new SoundSystem;
+    useSound = 0;
+    soundSystem = still;
+  } else {
+    soundSystem = nullptr;
+  }
+}
+
+// The orders (MechControlData) from +4 in the original's 0x24 bytes (+0x0d..+0x0f 0); 0 back with none.
+PROBE int32_t probe_bm_orders(BattleMech* m, int32_t set, uint8_t* img) {
+  if (m->control == nullptr || m->control->data == nullptr) return 0;
+  auto* d = static_cast<MechControlData*>(m->control->data);
+  if (set != 0) {
+    d->flags = at<uint32_t>(img, 0);
+    d->field08 = at<int8_t>(img, 4), d->throttle = at<int8_t>(img, 5), d->field0a = at<int8_t>(img, 6);
+    d->field0b = at<int8_t>(img, 7), d->field0c = at<int8_t>(img, 8);
+    d->gestureGoal = at<int32_t>(img, 0xc), d->field14 = at<int32_t>(img, 0x10), d->field18 = at<int32_t>(img, 0x14);
+    d->field1c = at<int32_t>(img, 0x18), d->field20 = at<int32_t>(img, 0x1c), d->field24 = at<int32_t>(img, 0x20);
+    return 1;
+  }
+  std::memset(img, 0, 0x24);
+  put(img, 0, d->flags);
+  put(img, 4, d->field08), put(img, 5, d->throttle), put(img, 6, d->field0a), put(img, 7, d->field0b);
+  put(img, 8, d->field0c);
+  put(img, 0xc, d->gestureGoal), put(img, 0x10, d->field14), put(img, 0x14, d->field18), put(img, 0x18, d->field1c);
+  put(img, 0x1c, d->field20), put(img, 0x20, d->field24);
+  return 1;
+}
+
+// The actor's gesture, goal, state, jumping, jumpReady, inTransition and goalSet; 0 back with none.
+PROBE int32_t probe_bm_actor(BattleMech* m, int32_t set, int32_t* w) {
+  auto* a = static_cast<MechActor*>(m->appearance);
+  if (a == nullptr) return 0;
+  int32_t* f[] = {&a->gesture, &a->goal, &a->state, &a->jumping, &a->jumpReady, &a->inTransition, &a->goalSet};
+  for (int k = 0; k < 7; ++k) {
+    if (set != 0)
+      *f[k] = w[k];
+    else
+      w[k] = *f[k];
+  }
+  return 1;
+}
 // The log's words, up to n; then cleared. Its length back.
 PROBE int32_t probe_bm_log(uint64_t* out, int32_t n) {
   const int32_t len = int32_t(bmLog.size());
@@ -196,6 +266,46 @@ PROBE int32_t probe_bm_call(BattleMech* m, int32_t fn, const uint64_t* a, uint64
     case 15: return m->setTeam(static_cast<Team*>(P(0)));
     case 16: return m->BattleMech::init(static_cast<File*>(P(0)));
     case 18: out[0] = bits(float(m->frame.myAcos(F(0)))); return 0;
+    case 20: return m->pivotTo();
+    case 21: return m->updateMoveStateGoal(), 0;
+    case 22: {  // steer, throttle, turn, gesture, newMode, low, high
+      int8_t steer = int8_t(a[0]), throttle = int8_t(a[1]);
+      float turn = F(2);
+      int32_t gesture = I(3), newMode = I(4), low = I(5), high = I(6);
+      const int32_t r = m->updateMovePath(steer, throttle, turn, gesture, newMode, low, high);
+      out[0] = uint8_t(steer), out[1] = uint8_t(throttle), out[2] = bits(turn), out[3] = uint32_t(gesture);
+      out[4] = uint32_t(newMode), out[5] = uint32_t(low), out[6] = uint32_t(high);
+      return r;
+    }
+    case 25: {  // steer, throttle, turn, gesture, low, high
+      int8_t steer = int8_t(a[0]), throttle = int8_t(a[1]);
+      float turn = F(2);
+      int32_t gesture = I(3), low = I(4), high = I(5);
+      m->setControlSettings(steer, throttle, turn, gesture, low, high);
+      out[0] = uint8_t(steer), out[1] = uint8_t(throttle), out[2] = bits(turn), out[3] = uint32_t(gesture);
+      out[4] = uint32_t(low), out[5] = uint32_t(high);
+      return 0;
+    }
+    case 23: {
+      int8_t throttle = int8_t(a[0]);
+      int32_t gesture = I(1);
+      m->setNextMovePath(throttle, gesture);
+      out[0] = uint8_t(throttle), out[1] = uint32_t(gesture);
+      return 0;
+    }
+    case 24: return m->updateTorso(F(0)), 0;
+    case 26: return m->BattleMech::updateMovement(), 0;
+    case 27: return m->BattleMech::getSpeedState();
+    case 28: return m->BattleMech::getBodyState();
+    case 29: out[0] = bits(m->BattleMech::calcMaxSpeed()); return 0;
+    case 30: out[0] = bits(m->BattleMech::calcSlowSpeed()); return 0;
+    case 31: out[0] = bits(m->BattleMech::calcModerateSpeed()); return 0;
+    case 32: {
+      int32_t state = -7, percent = -7;
+      const int32_t r = m->BattleMech::calcSpriteSpeed(F(0), uint32_t(a[1]), state, percent);
+      out[0] = uint32_t(state), out[1] = uint32_t(percent);
+      return r;
+    }
   }
   return -0x7777;
 }

@@ -14,6 +14,7 @@
 #include "Lib/Heap.h"
 #include "Lib/Packet.h"
 #include "Lib/aError.h"
+#include "Object/mech.h"
 #include "Object/objstandin.h"
 #include "Object/team.h"
 #include "Sound/soundsys.h"
@@ -291,7 +292,9 @@ int32_t MechActor::setGestureGoal(int32_t g) {
   if (dot > 1.0) dot = 1.0f;
   double degrees = crt_acos(dot) * 57.2957795132;
   if (below(i.y, 0.0)) degrees = -degrees;
-  const double facing = degrees + double(object->torsoRotation);
+  // +0x8e0 (BattleMech::torsoRotation; ObjectStandIn for the other classes)
+  auto* mech = dynamic_cast<BattleMech*>(static_cast<GameObject*>(object));
+  const double facing = degrees + double(mech != nullptr ? mech->torsoRotation : object->torsoRotation);
   const SpriteTreeGesture& rec = type->gestures[g];
   if ((below(facing, 0.0) || facing >= 180.0) && (rec.symmetrical != 0 || rec.armSymmetrical != 0) && g == 8) g = 7;
   transitionStep = 0;

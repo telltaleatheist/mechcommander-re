@@ -76,7 +76,10 @@ class BattleMech;
 struct BattleMechHooks {
   // BattleMech::hitInventoryItem (0x0067e800, slot +0x308; MC1-133). Unset: Mover's, 0.
   int32_t (*hitInventoryItem)(BattleMech* mech, int32_t item, int amount) = nullptr;
+  // BattleMech::updateJump (0x00678c60; MC1-128). Unset: 0.
+  int32_t (*updateJump)(BattleMech* mech) = nullptr;
 };
+extern const int8_t MechStateByGesture[28];  // 0x00790bc0
 extern BattleMechHooks battleMechHooks;
 
 // ---- BattleMech: class 2, 0x958 bytes, vtable 0x0077ecb0. docs/mechs.md.
@@ -91,10 +94,8 @@ class BattleMech : public Mover {
   uint8_t gyro = 0;            // +0x8ae
   uint8_t numJumpJets = 0;     // +0x8af
   float field8b0 = 0;          // +0x8b0
-  int32_t field8b4 = 0;        // +0x8b4
-  int32_t field8b8 = 0;        // +0x8b8
-  int32_t field8bc = 0;        // +0x8bc
-  int32_t field8c0 = 0;        // +0x8c0
+  int32_t jumping = 0;         // +0x8b4 set once the actor takes the jump gesture
+  vector_3d jumpGoal{};        // +0x8b8 the jump's landing point
   float field8c4 = 0;          // +0x8c4
   int32_t field8c8 = 0;        // +0x8c8
   int32_t field8cc = 0;        // +0x8cc
@@ -155,6 +156,30 @@ class BattleMech : public Mover {
   virtual int32_t init(File*) { return 0; }
   virtual float getWeaponHeat(int32_t item);  // +0x370
   virtual float calcMaxTargetDamage();        // +0x380
+  int32_t getSpeedState() override;           // +0x1d4
+  void updateMovement() override;             // +0x234
+  int32_t getBodyState() override;            // +0x270
+  float calcMaxSpeed() override;              // +0x34c
+  float calcSlowSpeed() override;             // +0x350
+  float calcModerateSpeed() override;         // +0x354
+  int32_t calcSpriteSpeed(float speed, uint32_t flags, int32_t& state, int32_t& percent) override;  // +0x358
+
+  // 0x00678c60 ?updateJump@BattleMech@@QAEHXZ (BattleMech::updateJump, MC1-128): battleMechHooks'.
+  int32_t updateJump() { return battleMechHooks.updateJump != nullptr ? battleMechHooks.updateJump(this) : 0; }
+  // MCX.EXE 2.99.7.2601 @ 0x00678e70 ?pivotTo@BattleMech@@QAEHXZ (BattleMech::pivotTo)
+  int32_t pivotTo();
+  // MCX.EXE 2.99.7.2601 @ 0x006794f0 ?updateMoveStateGoal@BattleMech@@QAEXXZ (BattleMech::updateMoveStateGoal)
+  void updateMoveStateGoal();
+  // MCX.EXE 2.99.7.2601 @ 0x006796f0 ?updateMovePath@BattleMech@@QAEHAAD0AAMAAJ222@Z (BattleMech::updateMovePath)
+  int32_t updateMovePath(int8_t& steer, int8_t& throttle, float& turn, int32_t& gesture, int32_t& newMode,
+                         int32_t& low, int32_t& high);
+  // MCX.EXE 2.99.7.2601 @ 0x00679e10 ?setNextMovePath@BattleMech@@QAEXAADAAJ@Z (BattleMech::setNextMovePath)
+  void setNextMovePath(int8_t& throttle, int32_t& gesture);
+  // MCX.EXE 2.99.7.2601 @ 0x00679e60 ?updateTorso@BattleMech@@QAEXM@Z (BattleMech::updateTorso)
+  void updateTorso(float yawDelta);
+  // MCX.EXE 2.99.7.2601 @ 0x00679f90 ?setControlSettings@BattleMech@@QAEXAAD0AAMAAJ22@Z (BattleMech::setControlSettings)
+  void setControlSettings(int8_t& steer, int8_t& throttle, float& turn, int32_t& gesture, int32_t& low,
+                          int32_t& high);
 
   // MCX.EXE 2.99.7.2601 @ 0x006785b0 ?calcLegStatus@BattleMech@@QAEJXZ (BattleMech::calcLegStatus)
   int32_t calcLegStatus();

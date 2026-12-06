@@ -1541,6 +1541,25 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
   items left out of the current value.
 - A mech can jump when it has at least one jump jet among its items.
 
+## How BattleMechs move (MC1-127)
+
+- A mech turns on the spot before it walks when its next point lies more than 15 degrees off. Aimed at a target, it
+  keeps turning the way it chose when the turn began, even when that is the long way round. Told to back up, it
+  turns until the point is behind it (within 15 degrees of straight back).
+- A mech with a target walks backward when its target lies further from the way it is heading than its torso can
+  twist, but within that twist of the opposite way: going backward, it can keep firing. It switches once, and back
+  when the angles change.
+- A walking mech eases into its pace: each frame its throttle moves 10 points toward the walk's pace (straight to it
+  when it is within 10), and never below 35. Running or limping it goes at full throttle; a hard turn keeps the
+  throttle it had.
+- A mech that has lost a leg limps at full throttle whatever its orders say.
+- A mech escorting another in a group move waits for it the way the ground vehicles do (above): a five-second wait
+  when its legs are running, otherwise its path holds until the wait is up.
+- Shutting down plays one sound and starting up another. A mech powering down falls forward or backward at random,
+  unless it already has a way to fall set.
+- The torso turns toward the target by itself, a little each frame, and stops once it is within 2 degrees; with no
+  target it turns back to face forward.
+
 ## Cluster sizes that can't be changed
 
 `gamesys.fit` has `ClusterSizeSRM` and `ClusterSizeLRM` (the shipped file says 1 and 5). The game reads them and then

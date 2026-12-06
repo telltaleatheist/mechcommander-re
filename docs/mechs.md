@@ -1,7 +1,8 @@
 # Mechs
 
 `BattleMech` (`src/Object/mech.h`) is the mechs' own class, class 2: 0x958 bytes, vtable `0x0077ecb0`. MC1-108 ported
-what the pilots' orders reach; MC1-126 ported how a mech is made, set up from its profile and saved.
+what the pilots' orders reach; MC1-126 ported how a mech is made, set up from its profile and saved; MC1-127
+how it moves.
 
 - Tail fields past a mover's 0x8a0 bytes (every one in `mech.h` with its offset): +0x8a0 the weight class
   (`getMechClass`'s), +0x8a4 the chassis rating, +0x8a8 the legs' status (0 sound, 2 one leg gone, 3 both gone),
@@ -63,3 +64,63 @@ Checked against the original in `tests/differential/test_refit_direct.py` (the t
 Checked against the original in `tests/differential/test_mechs.py` (every BattleMechType packet, the disc's 89
 profiles and the test's, write's file byte for byte) and `tests/test_mechs_bounds.cpp` (the guards).
 
+
+## Movement (MC1-127)
+
+Each frame `updateMovement` (`0x0067a190`, slot +0x234) runs a mech's legs and torso from its pilot's move orders and
+writes the result into its orders (`MechControlData`: +0x08 the torso's steering, +0x09 the throttle, +0x0a the
+legs' steering) and its MechActor's gesture. In order:
+
+- **Asks first.** A disable (+0x184) or a pilot's +0x1a8 ask powers the mech down (gesture 7 or 8: at random, unless
+  +0x8c8 forces 7 or +0x8cc forces 8); a shutdown (+0x17c) asks gesture 0 and plays sample 0x3c, a startup (+0x180)
+  gesture 1 and sample 0x3d. Each is cleared once the actor takes the gesture or is already in it
+  (`0xeade0001`, which also sets status 5 for a shutdown and 0 for a startup). The throttle goes to 100.
+- Status 1, 4 or 5, captured, or +0x170 above -1: nothing more.
+- **`updateJump`** (`0x00678c60`, MC1-128; until then `battleMechHooks.updateJump`, else 0), then **`pivotTo`**
+  (`0x00678e70`): the move modes that turn on the spot. Mode 3 turns toward the path's point until it is within 15
+  degrees; aimed at a target (and not running), it keeps turning the way it chose first (+0x7bc: 0 left, 1 right),
+  the long way round if need be. Mode 4 turns its back to the point (within 165 degrees of facing it), then walks
+  backward (mode 2) or goes on (goal 1). Mode 5 turns toward its target until it is inside `FireArc[0]`. A turn is
+  at most the type's `maxMechPivotRate` times the frame's length; the legs' steering is the share of that times 64.
+  The mode's goal becomes the mode when it is 3, 4 or 5, and a paused path resumes when the pilot neither yields nor
+  waits.
+- **`updateMoveStateGoal`** (`0x006794f0`): with a target (or an attack point) the mech walks backward (goal 2) when
+  the point it walks to and the target are more than `maxTorsoYaw` apart and the target lies within `maxTorsoYaw`
+  of straight behind; forward again (goal 1) the other way round. Running, a client's run, a lost leg or no target:
+  goal 1. Each change once (`+0x1dc0`).
+- **`updateMovePath`** (`0x006796f0`): an escort in a group move that neither runs nor hustles waits for its group's
+  point while it is nearer its goal (a running sprite sets a five-second wait; otherwise the path pauses until the
+  wait is up, the wait then 999999), and lets go of the wait when it is not. A step within `MoveMarginOfError` (its
+  second value for the last step) is reached; the path's end clears the first path (a route of kind 2 not yet at its
+  last step is not done). A step whose direction is past 7 is a jump (gesture 6). Mode 1, goal 1 walks: limping
+  (gesture 5) on one leg, running (3) or walking (2), turning when the point is more than 5 degrees off, at most
+  `maxMechYawRate` a frame; a walk not cut short eases its throttle toward the pilot's sprite percent (`+0xda1`) by
+  10 a frame (`docs/discoveries.md`). Mode 2, goal 2 walks backward (gesture 4); cut short, the throttle drops 10 from
+  the ordered one. Any other mode and goal pauses the path and asks for the pivot that fits (new mode 1, 3 or 4).
+- **`setNextMovePath`** (`0x00679e10`): when a path is done, a pilot with +0xd74 on a move order just clears it;
+  otherwise its move orders are cleared and the mech stands (gesture 1).
+- **`setControlSettings`** (`0x00679f90`): a finished jump resumes the path; a jump (gesture 6, a network client's
+  jump cell more than 8 away, or a jump order) sets the actor's jump to `jumpGoal` (+0x8b8). The gesture is asked of
+  the actor; taken, a jump sets `jumping` (+0x8b4) and anything but a walk sets the throttle to 100; refused while the
+  actor walks (state 2), the throttle is kept between 0x23 and 100.
+- **`updateTorso`** (`0x00679e60`) turns the torso toward its target (or attack point) less the legs' turn, wrapped to
+  ±180 and left alone within 2 degrees, at most `maxTorsoYawRate` a frame.
+
+The speeds: **`getSpeedState`** (`0x006794d0`) and **`getBodyState`** (`0x0067e360`, slot +0x270, ported here for the
+throttle) read the actor's gesture through `mechSpeedStateArray` (`0x0078d760`) and `MechStateByGesture`
+(`0x00790bc0`); **`calcMaxSpeed`** (`0x00682770`) is the run's, walk's or limp's start velocity by the legs' status;
+**`calcSlowSpeed`** and **`calcModerateSpeed`** a quarter and 0.4 of the top speed (0.2 and 0.3 limping);
+**`calcSpriteSpeed`** (`0x00682820`) picks the sprite (stand, walk, run) and its percent for a speed.
+
+MechActor::setGestureGoal reads the facing's torso turn from the real BattleMech (+0x8e0) now that there is one; the
+other classes still go through `ObjectStandIn`.
+
+Checked against the original in `tests/differential/test_mechmove.py` (`diff_mechmove`, about 75 s) on
+`test_mechs.py`'s world: real mechs from OBJECT2.PAK with the disc's profiles and their MechActors, an AI control,
+a place on the map's object map, a group and two paths each. 10000 rounds each draw one mech's state (heading,
+status, the asks, legs, jumping, the jump goal, torso, turn side, hustle time, the network chunks, its orders, its
+actor's gesture fields, its pilot's move mode, goal, waits, target, tactical order and paths, the group's point, the
+frame's length, the clock, the margins, `FireArc`, a network game now and then, the seed) and call one of the
+thirteen functions on both sides; the answer, the out words, the mech, its actor, its pilot, its orders, its paths,
+the logs and the seed are compared. It fails unless each of 92 branches of the original is reached. The guards are
+in `tests/test_mechmove_bounds.cpp`.

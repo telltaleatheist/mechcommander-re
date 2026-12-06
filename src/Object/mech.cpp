@@ -11,6 +11,7 @@
 #include "Lib/File.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
+#include "Lib/cvmath.h"
 #include "Lib/Packet.h"
 #include "Lib/aError.h"
 #include "Object/aictrl.h"
@@ -23,9 +24,12 @@
 #include "Object/plyrctrl.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
+#include "Sound/soundsys.h"
+#include "ai/move.h"
 #include "crt/ftol.h"
 #include "crt/x87cmp.h"
 #include "gui/aobject.h"
+#include "gui/events.h"
 #include "main.h"
 #include "sprite/mactor.h"
 
@@ -36,6 +40,8 @@ int32_t DefaultMechCrashBlockPath = 1;
 float DefaultMechCrashYieldTime = 2.0f;
 float MaxVelocityMag = 0.0f;
 BattleMechHooks battleMechHooks;
+const int8_t MechStateByGesture[28] = {0, 1, 1, 2, 2, 2, 2, 3, 3, 4, 4, 5, 2, 2,
+                                       8, 7, 8, 7, 8, 7, 6, 7, 7, 7, 8, 0, 0, 0};
 
 // MCX.EXE 2.99.7.2601 @ 0x00674db0 ?init@BattleMechType@@QAEXXZ (BattleMechType::init)
 void BattleMechType::init() {
@@ -323,10 +329,10 @@ void BattleMech::init() {
   torsoStatus = 0;
   numJumpJets = 0;
   field8b0 = -100.0f;
-  field8b4 = 0;
-  field8c0 = 0;
-  field8bc = 0;
-  field8b8 = 0;
+  jumping = 0;
+  jumpGoal.z = 0.0f;
+  jumpGoal.y = 0.0f;
+  jumpGoal.x = 0.0f;
   field8c4 = -1.0f;
   field8c8 = 0;
   field8cc = 0;
@@ -873,4 +879,603 @@ vector_3d BattleMech::getPositionFromHS(uint32_t hotSpot) {
   const float scaledZ = float(double(point.z) * 20.0);
   return {float(double(scaledX) + double(position.x)), float(y * 20.0 + double(position.y)),
           float(double(scaledZ) + double(position.z))};
+}
+
+// ---- Movement. docs/mechs.md, "Movement".
+
+namespace {
+
+bool networkClient() {
+  return warriorHooks.isMultiplayer && warriorHooks.isMultiplayer() && !(warriorHooks.isServer && warriorHooks.isServer());
+}
+
+// 0x678e9c, 0x67951b: the move chunk's run on a client of a network game, the pilot's otherwise.
+int32_t runningFlag(BattleMech* m, MechWarrior* p) {
+  if (networkClient()) return m->moveChunk.run;
+  return p != nullptr ? p->moveOrders.running : 0;
+}
+
+// FIX (A): an index outside the list, none (the original reads past it).
+const vector_3d* stepPoint(const MovePath* path, int32_t index) {
+  if (path == nullptr || index < 0 || index >= MAX_STEPS_PER_MOVEPATH) return nullptr;
+  return &path->stepList[index].destination;
+}
+
+const vector_3d* currentPoint(const MovePath* path) {
+  if (path == nullptr || path->numStepsWhenNotPaused <= 0 || path->curStep >= path->numStepsWhenNotPaused)
+    return nullptr;
+  return stepPoint(path, path->curStep);
+}
+
+// The byte at +0x7bc.
+int8_t& turnSide(BattleMech* m) { return *reinterpret_cast<int8_t*>(&m->field7bc); }
+
+int8_t low8(int32_t value) { return int8_t(value & 0xff); }
+
+MechControlData* ordersOf(BattleMech* m) {
+  return m->control != nullptr && m->control->data != nullptr ? static_cast<MechControlData*>(m->control->data)
+                                                              : nullptr;
+}
+
+MechActor* actorOf(BattleMech* m) { return static_cast<MechActor*>(m->appearance); }
+
+// FIX (A): no type or dynamics, 0 (the original reads through 0).
+int32_t dynamicsRate(BattleMech* m, int32_t MechDynamicsType::*rate) {
+  auto* type = static_cast<BattleMechType*>(m->objectType);
+  if (type == nullptr || type->dynamics == nullptr) return 0;
+  return static_cast<MechDynamicsType*>(type->dynamics)->*rate;
+}
+
+float frameRate(BattleMech* m, int32_t MechDynamicsType::*rate) {
+  return float(double(dynamicsRate(m, rate)) * double(shell.frameLength));
+}
+
+// 0x679b51, 0x679cf0
+int32_t walkThrottle(BattleMech* m, int32_t throttle) {
+  if (m->getBodyState() != 2) return 100;
+  const int32_t percent = m->pilot->moveOrders.spritePercent;
+  if (throttle < percent - 10) return throttle + 10;
+  if (throttle < percent) return percent;
+  if (throttle < percent + 10) return percent;
+  return throttle - 10;
+}
+
+// 0x67a1c1, 0x67a335
+int32_t powerDownGesture(BattleMech* m) {
+  int32_t gesture = RandomNumber(2) != 0 ? 7 : 8;
+  if (m->field8c8 != 0)
+    gesture = 7;
+  else if (m->field8cc != 0)
+    gesture = 8;
+  return gesture;
+}
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006794d0 ?getSpeedState@BattleMech@@UAEJXZ (BattleMech::getSpeedState)
+int32_t BattleMech::getSpeedState() {
+  MechActor* const actor = actorOf(this);
+  // FIX (A): no actor, or a gesture past the table (the original reads past it), 0.
+  if (actor == nullptr || uint32_t(actor->gesture) >= sizeof mechSpeedStateArray) return 0;
+  return mechSpeedStateArray[actor->gesture];
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067e360 ?getBodyState@BattleMech@@UAEJXZ (BattleMech::getBodyState)
+int32_t BattleMech::getBodyState() {
+  MechActor* const actor = actorOf(this);
+  // FIX (A): no actor, or a gesture past the table (the original reads past it), 0.
+  if (actor == nullptr || uint32_t(actor->gesture) >= sizeof MechStateByGesture) return 0;
+  return MechStateByGesture[actor->gesture];
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00682770 ?calcMaxSpeed@BattleMech@@UAEMXZ (BattleMech::calcMaxSpeed)
+float BattleMech::calcMaxSpeed() {
+  MechActor* const actor = actorOf(this);
+  if (legStatus > 2) return 0.0f;
+  if (actor == nullptr) return 0.0f;  // FIX (A): no actor
+  if (legStatus == 0) return actor->getVelocityOfGesture(7);
+  if (legStatus < 2) return actor->getVelocityOfGesture(4);
+  return actor->getVelocityOfGesture(0xb);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006827c0 ?calcSlowSpeed@BattleMech@@UAEMXZ (BattleMech::calcSlowSpeed)
+float BattleMech::calcSlowSpeed() {
+  if (legStatus < 2) return float(double(maxMoveSpeed) * 0.25);
+  if (legStatus == 2) return float(double(maxMoveSpeed) * 0.2);
+  return 0.0f;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006827f0 ?calcModerateSpeed@BattleMech@@UAEMXZ (BattleMech::calcModerateSpeed)
+float BattleMech::calcModerateSpeed() {
+  if (legStatus < 2) return float(double(maxMoveSpeed) * 0.4);
+  if (legStatus == 2) return float(double(maxMoveSpeed) * 0.3);
+  return 0.0f;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00682820 ?calcSpriteSpeed@BattleMech@@UAEJMKAAJ0@Z (BattleMech::calcSpriteSpeed)
+int32_t BattleMech::calcSpriteSpeed(float speed, uint32_t flags, int32_t& state, int32_t& percent) {
+  state = 3;
+  percent = 100;
+  MechActor* const actor = actorOf(this);
+  // FIX (A): no actor, both speeds 0.
+  const float walk = actor != nullptr ? actor->getVelocityOfGesture(4) : 0.0f;
+  const float run = actor != nullptr ? actor->getVelocityOfGesture(7) : 0.0f;
+  if (x87Equal(speed, 0.0)) {
+    state = 1;
+    return 0;
+  }
+  if (double(walk) * 0.5 > double(speed)) {
+    state = 2;
+    percent = 50;
+    return 1;
+  }
+  if (x87BelowOrEqual(speed, walk)) {
+    state = 2;
+    percent = crt_ftol(double(speed) / double(walk) * 100.0);
+    return 0;
+  }
+  if (x87Below(speed, run)) {
+    if ((flags & 1) != 0) {
+      state = 2;
+      percent = crt_ftol(double(speed) / double(walk) * 100.0);
+      return 2;
+    }
+    state = 3;
+    return 2;
+  }
+  if (x87BelowOrEqual(speed, run)) return 0;
+  state = 3;
+  return 3;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00679e60 ?updateTorso@BattleMech@@QAEXM@Z (BattleMech::updateTorso)
+void BattleMech::updateTorso(float yawDelta) {
+  MechWarrior* const p = pilot;
+  GameObject* const target = p != nullptr ? p->getLastTarget() : nullptr;  // FIX (A): no pilot, no target
+  double angle;
+  if (target != nullptr) {
+    angle = double(relFacingTo(target->getPosition(), -1)) + double(torsoRotation) + double(yawDelta);
+  } else if (p != nullptr && p->curTacOrder.code == 0x11) {
+    angle = double(relFacingTo(p->attackOrders.targetPoint, -1)) + double(torsoRotation) + double(yawDelta);
+  } else {
+    angle = double(torsoRotation);
+  }
+  if (x87Below(angle, -180.0))
+    angle += 360.0;
+  else if (angle > 180.0)
+    angle -= 360.0;
+  if (!(x87Below(angle, -2.0) || angle > 2.0)) return;
+  const double wanted = -angle;
+  const float limit = frameRate(this, &MechDynamicsType::maxTorsoYawRate);
+  double share = wanted;
+  if (x87Below(double(limit), std::fabs(wanted))) share = x87Below(wanted, 0.0) ? -double(limit) : double(limit);
+  MechControlData* const orders = ordersOf(this);
+  if (orders == nullptr) return;  // FIX (A): no control or orders
+  orders->field08 = low8(crt_ftol(share / double(limit) * 64.0));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00678e70 ?pivotTo@BattleMech@@QAEHXZ (BattleMech::pivotTo)
+int32_t BattleMech::pivotTo() {
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return 0;  // FIX (A): no pilot, nothing to pivot for
+  MovePath* const path = p->getMovePath();
+  const int32_t goal = p->moveOrders.moveModeGoal;
+  const int32_t mode = p->moveOrders.moveMode;
+  const int32_t running = runningFlag(this, p);
+  int32_t hasTarget = 0;
+  float targetFacing = 0.0f;
+  GameObject* const target = p->getLastTarget();
+  const float maxRate = frameRate(this, &MechDynamicsType::maxMechPivotRate);
+  if (target != nullptr) {
+    targetFacing = relFacingTo(target->getPosition(), -1);
+    hasTarget = 1;
+  } else if (p->curTacOrder.code == 0x11) {
+    targetFacing = relFacingTo(p->attackOrders.targetPoint, -1);
+    hasTarget = 1;
+  }
+  MechControlData* const orders = ordersOf(this);  // FIX (A): no orders, none written
+  MechActor* const actor = actorOf(this);
+
+  auto standStill = [&] {
+    if (actor != nullptr) actor->setGestureGoal(1);  // FIX (A): no actor
+    if (orders != nullptr) orders->throttle = 100;
+  };
+  // 0x6790f5, 0x679296, 0x6793c9
+  auto pivot = [&](double wanted) {
+    float turn = float(wanted);
+    double share = wanted;
+    if (x87Below(double(maxRate), std::fabs(wanted))) {
+      turn = wanted > 0.0 ? maxRate : -maxRate;
+      share = double(turn);
+    }
+    if (orders != nullptr) {
+      orders->field0a = low8(crt_ftol(share / double(maxRate) * 64.0));
+      orders->field24 = 1;
+    }
+    updateTorso(turn);
+    return 1;
+  };
+  auto side = [&]() {
+    if (turnSide(this) == -1) turnSide(this) = x87Below(targetFacing, 0.0) ? 0 : 1;
+    return turnSide(this);
+  };
+
+  if (mode == 3) {
+    if (goal != 3 && goal != 1) {
+      p->moveOrders.moveMode = 1;
+    } else if (const vector_3d* point = currentPoint(path); point == nullptr) {
+      p->moveOrders.moveModeGoal = 1;
+    } else {
+      const vector_3d at = *point;
+      standStill();
+      const float facing = relFacingTo(at, -1);
+      if (!(x87Below(facing, -15.0) || facing > 15.0)) {
+        p->moveOrders.moveMode = 1;
+        if (p->moveOrders.field1dc0 != 0) p->moveOrders.field1dc0 = 0;
+      } else {
+        float turn = -facing;
+        if (hasTarget != 0 && running == 0) {
+          if (side() == 0) {
+            if (!x87Below(facing, 0.0)) turn = float(360.0 - double(facing));
+          } else if (x87Below(facing, 0.0)) {
+            turn = float(-360.0 - double(facing));
+          }
+        }
+        return pivot(double(turn));
+      }
+    }
+  } else if (mode == 4) {
+    if (goal != 4 && goal != 2) {
+      p->moveOrders.moveMode = 1;
+    } else if (const vector_3d* point = currentPoint(path); point == nullptr) {
+      p->moveOrders.moveModeGoal = 1;
+    } else {
+      const vector_3d at = *point;
+      standStill();
+      const float facing = relFacingTo(at, -1);
+      if (facing > -165.0 && x87Below(facing, 165.0)) {
+        double wanted;
+        if (hasTarget != 0 && running == 0)
+          wanted = (side() != 0 ? -180.0 : 180.0) - double(facing);
+        else
+          wanted = (x87Below(facing, 0.0) ? -180.0 : 180.0) - double(facing);
+        return pivot(wanted);
+      }
+      if (p->moveOrders.field1dc0 != 0) p->moveOrders.field1dc0 = 0;
+      if (goal == 2)
+        p->moveOrders.moveMode = 2;
+      else
+        p->moveOrders.moveModeGoal = 1;
+    }
+  } else if (mode == 5) {
+    if (goal != 5) {
+      p->moveOrders.moveMode = 1;
+    } else if (running == 0 && hasTarget != 0) {
+      standStill();
+      const double arc = double(getFireArc());
+      if (-arc > double(targetFacing) || double(targetFacing) > arc) return pivot(-double(targetFacing));
+      p->moveOrders.moveModeGoal = 1;
+    } else {
+      p->moveOrders.moveModeGoal = 1;
+    }
+  } else if (goal == 5 || goal == 3 || goal == 4) {
+    p->moveOrders.moveMode = goal;
+  }
+  if (!(p->moveOrders.yieldUntil > -1.0) && !(p->moveOrders.waitUntil > -1.0)) p->resumePath();
+  turnSide(this) = -1;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006794f0 ?updateMoveStateGoal@BattleMech@@QAEXXZ (BattleMech::updateMoveStateGoal)
+void BattleMech::updateMoveStateGoal() {
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return;  // FIX (A): no pilot
+  MovePath* const path = p->getMovePath();
+  const int32_t goal = p->moveOrders.moveModeGoal;
+  if (path == nullptr || path->numSteps <= 0) {  // FIX (A): no path
+    if (goal != 5 && goal != 3 && goal != 4) p->moveOrders.moveModeGoal = 1;
+    return;
+  }
+  if (runningFlag(this, p) != 0 || legStatus == 2) {
+    p->moveOrders.moveModeGoal = 1;
+    return;
+  }
+  vector_3d target;
+  if (GameObject* object = p->getLastTarget()) {
+    target = object->getPosition();
+  } else if (p->curTacOrder.code == 0x11) {
+    target = p->attackOrders.targetPoint;
+  } else {
+    p->moveOrders.moveModeGoal = 1;
+    return;
+  }
+  const vector_3d* point = currentPoint(path);
+  if (point == nullptr) return;
+  const double delta = relFacingDelta(*point, target);
+  const double maxYaw = double(dynamicsRate(this, &MechDynamicsType::maxTorsoYaw));
+  if (p->moveOrders.moveModeGoal == 1) {
+    if (!(delta > maxYaw) || !(180.0 - delta <= maxYaw) || p->moveOrders.field1dc0 != 0) return;
+    p->moveOrders.field1dc0 = 1;
+    p->moveOrders.moveModeGoal = 2;
+  } else {
+    if (!x87Below(maxYaw, 180.0 - delta) || delta > maxYaw || p->moveOrders.field1dc0 != 0) return;
+    p->moveOrders.field1dc0 = 1;
+    p->moveOrders.moveModeGoal = 1;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006796f0 ?updateMovePath@BattleMech@@QAEHAAD0AAMAAJ222@Z (BattleMech::updateMovePath)
+int32_t BattleMech::updateMovePath(int8_t& steer, int8_t& throttle, float& turn, int32_t& gesture, int32_t& newMode,
+                                   int32_t&, int32_t&) {
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return 0;  // FIX (A): no pilot, no path
+  MechControlData* const orders = ordersOf(this);
+  MovePath* const path = p->getMovePath();
+  const int32_t running = legStatus == 0 && p->moveOrders.running != 0 ? 1 : 0;
+  throttle = orders != nullptr ? orders->throttle : int8_t(0);  // FIX (A): no orders
+  turn = 0.0f;
+  updateHustleTime();
+  const bool hustling = x87Below(double(events.scenarioTime), double(lastHustleTime) + 2.0);
+  Mover* const escorted = p->getPoint();
+  const bool groupMove = p->curTacOrder.isGroupOrder() != 0 && p->curTacOrder.isMoveOrder() != 0;
+
+  MechWarrior* other = nullptr;
+  if (running == 0 && !hustling && escorted != nullptr && escorted->isDisabled() == 0 && escorted != this && groupMove) {
+    other = escorted->getPilot();  // FIX (A): no pilot to compare with, no waiting
+  }
+  if (other != nullptr) {
+    other->getMovePath();
+    const float otherLeft = float(other->getMoveDistanceLeft());
+    const double ownLeft = p->getMoveDistanceLeft();
+    if (x87Below(ownLeft, double(otherLeft))) {
+      if (getSpeedState() == 2) {
+        if (!(p->moveOrders.waitUntil > -1.0)) p->moveOrders.waitUntil = float(double(events.scenarioTime) + 5.0);
+      } else if (x87Below(double(p->moveOrders.waitUntil), double(events.scenarioTime))) {
+        p->pausePath();
+        p->moveOrders.waitUntil = 999999.0f;
+      }
+    } else {
+      p->moveOrders.waitUntil = -1.0f;
+      if (!(p->moveOrders.yieldUntil > -1.0)) p->resumePath();
+    }
+  } else {
+    p->moveOrders.waitUntil = -1.0f;
+  }
+
+  int32_t done = 0;
+  if (legStatus != 0 && legStatus != 1 && legStatus != 2) {
+    gesture = 1;
+    return done;
+  }
+  if (path == nullptr || path->numSteps <= 0) {  // FIX (A): no path
+    gesture = 1;
+    return done;
+  }
+  auto finish = [&]() {  // 0x679918
+    done = 1;
+    MovePath* const first = p->moveOrders.movePath[0];
+    if (p->moveOrders.routeKind == 2 && first->globalStep < int32_t(p->moveOrders.numRouteSteps) - 1) done = 0;
+    first->clear();
+    return done;
+  };
+  if (path->curStep == path->numSteps) return finish();
+  const vector_3d* step = stepPoint(path, path->curStep);
+  if (step == nullptr) {  // FIX (A): a step past the list, none left
+    gesture = 1;
+    return done;
+  }
+  vector_3d point = *step;
+  lastValidPosition = point;
+  const float distance = distanceFrom(point);
+  distanceFrom(path->goal);  // 0x6799af: its answer is dropped
+  const float margin = MoveMarginOfError[path->curStep == path->numSteps - 1 ? 1 : 0];
+  if (x87Below(double(distance), double(margin))) {
+    p->moveOrders.rerouteTime = events.scenarioTime;
+    path->curStep++;
+    if (path->curStep >= path->numSteps) return finish();
+    step = stepPoint(path, path->curStep);
+    if (step == nullptr) {  // FIX (A)
+      gesture = 1;
+      return done;
+    }
+    if (path->stepList[path->curStep].direction > 7) {
+      gesture = 6;
+      return 0;
+    }
+    point = *step;
+  } else if (path->stepList[path->curStep].direction > 7) {
+    gesture = 6;
+    return 0;
+  }
+  const float facing = relFacingTo(point, 6);
+  const int32_t mode = p->moveOrders.moveMode;
+  const int32_t goal = p->moveOrders.moveModeGoal;
+  auto pause = [&](int32_t next) {
+    p->pausePath();
+    newMode = next;
+    return done;
+  };
+  // FIX (A): no orders, the throttle given.
+  auto orderedThrottle = [&]() { return orders != nullptr ? int32_t(orders->throttle) : int32_t(throttle); };
+  if (mode == 1) {
+    if (goal == 1) {
+      if (legStatus == 2) {
+        gesture = 5;
+        throttle = 100;
+      } else if (running != 0) {
+        throttle = 100;
+        gesture = 3;
+      } else {
+        gesture = 2;
+      }
+      if (!(x87Below(facing, -5.0) || facing > 5.0)) return done;
+      const double wanted = -double(facing);
+      turn = float(wanted);
+      const float limit = frameRate(this, &MechDynamicsType::maxMechYawRate);
+      if (x87Below(double(limit), std::fabs(wanted)))
+        turn = x87BelowOrEqual(wanted, 0.0) ? -limit : limit;
+      else if (gesture == 2)
+        throttle = low8(walkThrottle(this, orderedThrottle()));
+      steer = low8(crt_ftol(std::floor(double(turn) / double(limit) * 64.0)));
+      return done;
+    }
+    if (goal == 2) return pause(4);
+    if (goal == 3) return pause(3);
+    if (goal == 4) return pause(4);
+    return pause(1);
+  }
+  if (mode == 2) {
+    if (goal == 1) return pause(3);
+    if (goal == 2) {
+      gesture = 4;
+      const double wanted = x87Below(facing, 0.0) ? double(facing) + 180.0 : double(facing) - 180.0;
+      turn = float(-wanted);
+      const float limit = frameRate(this, &MechDynamicsType::maxMechYawRate);
+      int32_t next;
+      if (x87Below(double(limit), std::fabs(double(turn)))) {
+        turn = x87BelowOrEqual(double(turn), 0.0) ? -limit : limit;
+        next = orderedThrottle() - 10;
+      } else {
+        next = walkThrottle(this, orderedThrottle());
+      }
+      throttle = low8(next);
+      steer = low8(crt_ftol(double(turn) / double(limit) * 64.0));
+      return done;
+    }
+    if (goal == 3) return pause(3);
+    if (goal == 4) return pause(4);
+    return pause(1);
+  }
+  if (goal == 1 || goal == 3) return pause(3);
+  if (goal == 2 || goal == 4) return pause(4);
+  return done;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00679e10 ?setNextMovePath@BattleMech@@QAEXAADAAJ@Z (BattleMech::setNextMovePath)
+void BattleMech::setNextMovePath(int8_t&, int32_t& gesture) {
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return;  // FIX (A): no pilot
+  if (p->fieldd74 != 0 && p->curTacOrder.isMoveOrder() != 0) {
+    if (MovePath* path = p->moveOrders.movePath[0]) path->clear();
+    return;
+  }
+  p->clearMoveOrders();
+  gesture = 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00679f90 ?setControlSettings@BattleMech@@QAEXAAD0AAMAAJ22@Z (BattleMech::setControlSettings)
+void BattleMech::setControlSettings(int8_t& steer, int8_t& throttle, float&, int32_t& gesture, int32_t& low,
+                                    int32_t& high) {
+  MechActor* const actor = actorOf(this);
+  MechWarrior* const p = pilot;
+  if (jumping != 0 && actor != nullptr && actor->jumping == 0) {  // FIX (A): no actor
+    jumping = 0;
+    if (p != nullptr) p->resumePath();  // FIX (A): no pilot
+  }
+  if (gesture == 6) {
+    if (p != nullptr) {  // FIX (A): no pilot, the goal as it was
+      MovePath* const path = p->getMovePath();
+      p->pausePath();
+      if (const vector_3d* point = stepPoint(path, path != nullptr ? path->curStep : -1)) jumpGoal = *point;
+    }
+    if (actor != nullptr) actor->setJumpParameters(jumpGoal, 0);  // FIX (A): no actor
+  }
+  if (networkClient()) {
+    if (statusChunk.field24 != 0 && jumping == 0) {
+      mapCellToWorldPos(statusChunk.field1a, statusChunk.field1c, jumpGoal);
+      if (distanceFrom(jumpGoal) > 8.0) {
+        gesture = 6;
+        if (actor != nullptr) actor->setJumpParameters(jumpGoal, 0);  // FIX (A): no actor
+      }
+    }
+  } else if (p != nullptr && p->curTacOrder.isJumpOrder() != 0 && jumping == 0) {  // FIX (A): no pilot
+    jumpGoal = p->curTacOrder.wayPoints[0];
+    gesture = 6;
+    if (actor != nullptr) actor->setJumpParameters(jumpGoal, 0);  // FIX (A): no actor
+  }
+  MechControlData* const orders = ordersOf(this);  // FIX (A): no orders, none written
+  const int32_t asked = gesture;
+  if (asked != -1 && actor != nullptr && actor->inTransition == 0) {  // FIX (A): no actor
+    if (actor->setGestureGoal(asked) == 0) {
+      if (asked == 6) jumping = 1;
+      if (asked != 2 && orders != nullptr) orders->throttle = 100;
+    } else if (actor->inTransition == 0 && actor->state == 2 && throttle != -1) {
+      if (int32_t(throttle) < low)
+        throttle = low8(low);
+      else if (int32_t(throttle) > high)
+        throttle = low8(high);
+      if (orders != nullptr) orders->throttle = throttle;
+    }
+  }
+  if (steer != 0 && orders != nullptr) orders->field0a = steer;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067a190 ?updateMovement@BattleMech@@UAEXXZ (BattleMech::updateMovement)
+void BattleMech::updateMovement() {
+  MechControlData* const orders = ordersOf(this);  // FIX (A): no orders, none written
+  MechActor* const actor = actorOf(this);
+  int32_t low = 0x23;
+  int32_t high = 100;
+  auto fullThrottle = [&] {
+    if (orders != nullptr) orders->throttle = low8(high);
+  };
+  // FIX (A): no actor, as if it answered 0.
+  auto ask = [&](int32_t g) { return actor != nullptr ? actor->setGestureGoal(g) : 0; };
+  auto sound = [&](uint32_t bite) {
+    if (soundSystem != nullptr) soundSystem->playDigitalSample(bite, 1, this, 0, 0);  // FIX (A): no sound system
+  };
+  if (disableThisFrame != 0) {
+    if (ask(powerDownGesture(this)) == 0) {
+      disableThisFrame = 0;
+      shutDownThisFrame = 0;
+      startUpThisFrame = 0;
+      field8cc = 0;
+      field8c8 = 0;
+    }
+    fullThrottle();
+    return;
+  }
+  if (shutDownThisFrame != 0) {
+    const uint32_t r = uint32_t(ask(0));
+    sound(0x3c);
+    if (r == 0 || r == 0xeade0001u) {
+      shutDownThisFrame = 0;
+      startUpThisFrame = 0;
+      if (r == 0xeade0001u) status = 5;
+    }
+    fullThrottle();
+    return;
+  }
+  if (startUpThisFrame != 0) {
+    const uint32_t r = uint32_t(ask(1));
+    sound(0x3d);
+    if (r == 0 || r == 0xeade0001u) {
+      startUpThisFrame = 0;
+      shutDownThisFrame = 0;
+      if (r == 0xeade0001u) status = 0;
+    }
+    fullThrottle();
+    return;
+  }
+  if (status == 4 || status == 5 || status == 1) return;
+  if (isCaptured() != 0) return;
+  if (double(field170) > -1.0) return;
+  if (field1a8 != 0) {
+    const uint32_t r = uint32_t(ask(powerDownGesture(this)));
+    if (r == 0 || r == 0xeade0001u) field1a8 = 0;
+    fullThrottle();
+    return;
+  }
+  if (updateJump() != 0) return;
+  if (pivotTo() != 0) return;
+  int8_t steer = 0;
+  int8_t throttle = -1;
+  float turn = 0.0f;
+  int32_t gesture = -1;
+  int32_t newMode = -1;
+  updateMoveStateGoal();
+  if (updateMovePath(steer, throttle, turn, gesture, newMode, low, high) != 0) setNextMovePath(throttle, gesture);
+  if (newMode != -1) pilot->moveOrders.moveMode = newMode;
+  setControlSettings(steer, throttle, turn, gesture, low, high);
+  updateTorso(turn);
 }
