@@ -27,8 +27,8 @@ cellCol. `move.h` gives the bits:
 
 A world position becomes a vertex and a cell in two ways:
 
-- `worldToMapPos` floors.
-- `worldCoordToMapCoord` cuts toward 0.
+- `worldToMapPos` floors, and cuts its vertex's row and column to 16 bits (the original keeps them in shorts).
+- `worldCoordToMapCoord` cuts toward 0. `worldCoordToMapCell` and `mapCellToWorldPos` count the cell from the map's top left, and `mapCellToWorldPos` gives its middle.
 
 Both use the tables `tileRowToWorldCoord`, `tileColToWorldCoord` and `cellToWorldCoord`. Every init fills these
 tables, up to 240 vertices.
@@ -62,7 +62,7 @@ over `pathMap` and then the heap after it. The port keeps the extra cells in a l
 
 `relativePositionToPoint` gives the point a distance away at an angle. Without flag 2 it walks back toward the
 start while the cells can't be crossed; with flag 2 it walks out while they can. The height comes from
-`getTerrainElevation`.
+`getTerrainElevation` (as `newTerrainElevation` finds it, `docs/terrain.md`, "Heights"): it holds the corner to the terrain's 240 vertices, not the map's (in the game the scenario map is the land's size, so the corner is inside it), and skips bridge decks; a vertical triangle is fatal.
 
 ### ScenarioMap (`move.h`)
 
@@ -86,49 +86,15 @@ start while the cells can't be crossed; with flag 2 it walks out while they can.
 
 - `ScenarioMap::print` (0x006bb290): A debug picture of part of the map into a text file: "." for a vertex with a cell that can be crossed, "X" for one without. Never called; preserved.
 
-- `ScenarioMap::worldToMapPos` (0x0064fd80): A world position's vertex and its movement cell in it. Quirk (kept): the vertex's row and column are cut to 16 bits (the original keeps them in shorts).
-
 - `ScenarioMap::cellPassable` (0x006b9ad0): Whether the movement cell under a world position can be crossed.
 
-- `worldCoordToMapCell` (0x006b8f70): A world position's movement cell, counted from the map's top left.
-
-- `ScenarioMap::getTerrainElevation` (0x006ba540): The ground's height under a world position, as newTerrainElevation finds it (docs/terrain.md, "Heights"), with the vertex held inside the map and no bridge decks. A vertical triangle is fatal.
-
 - `mapTileCellToWorldPos` (0x006b93f0): A movement cell's middle.
-
-- `mapCellToWorldPos` (0x006b9440): A movement cell's middle, the cell counted from the map's top left.
 
 - `calcTileTypeFromIndex` (0x006b9b40): A terrain tile's type from its index in the tile set (the editor's). Never called; preserved.
 
 - `calcOverlayTypeFromIndex` (0x006b9e80): An overlay's type from its tile index (the editor's). Never called; preserved.
 
-- `ScenarioMap::spreadState` (0x006ba070): Marks a movement cell and those around it, depth cells out, as not crossable (an object stood there), saving each vertex's word0 first while PreserveMapTiles is set. Quirk (kept): it walks every path of depth steps, 8 ways at each, so a cell is visited many times over (docs/pathfinding.md).
-
-- `ScenarioMap::placeObject` (0x006ba190): An object of the given radius (world units) at a position: its cells marked, radius in movement cells deep, a radius of half a cell to one counting as one.
-
-- `ScenarioMap::placeObjects` (0x006ba210): Each object in a list that's in use and has a type, placed.
-
 - `ScenarioMap::placeTerrainObject` (0x006ba290): Empty in this game.
-
-- `ScenarioMap::placeTerrainObjects` (0x006ba2a0): Each terrain object of each block made, updated and placed (placeTerrainObject is empty), then each cell's word1 bits 7 and 8 cleared (a buffer nothing fills, or'd in). Never called; preserved.
-
-- `ScenarioMap::updateMovingObjects` (0x006ba4c0): Every mech placed on the map, the cells it marks saved for restorePreservedMap.
-
-- `ScenarioMap::restorePreservedMap` (0x006ba500): The saved word0s put back.
-
-- `ScenarioMap::getLOS` (0x006baa80): Whether the movement cell under a position can be seen across.
-
-- `ScenarioMap::getInnerSphereMine` (0x006baaf0): Whether the Inner Sphere's mines lie in a movement cell.
-
-- `ScenarioMap::getLOF` (0x006bab70): Whether a shot passes a position: above the ground and over a crossable cell. Never called; preserved.
-
-- `ScenarioMap::lineOfSight` (0x006bac10): Whether every movement cell from one point to another, a third of a cell at a time, can be seen across, with the mechs placed on the map meanwhile.
-
-- `ScenarioMap::lineOfFire` (0x006bae00): The same across the map's flat plan, without the mechs.
-
-- `ScenarioMap::lineOfSensor` (0x006baf30): What stands between two points, two movement cells at a time: each vertex passed whose ground is above the line (terrainBlocks), and the objects on it and its sensor-blocking mark (objectBlocks).
-
-- `ScenarioMap::getOverlayWeight` (0x006bb1d0): What a mover pays to cross a movement cell's overlay, by its weight class; a gate as its side sees it, 20000 for one closed to it.
 
 ## The object map
 
@@ -141,7 +107,7 @@ start while the cells can't be crossed; with flag 2 it walks out while they can.
 - links to the records before and after it in the row.
 
 `addObject` makes a record and links it in. `updateObject` moves the record to the object's new row and sets its
-cells. An object off the map is taken off, with an assert when it is a mover (class 2, 3, 4 or 8).
+cells. An object off the map is taken off, with an assert when it is a mover (class 2, 3, 4 or 8), and `updateObject` returns 0.
 
 `getNumObjects` and `getNumSensorBlockingObjects` count a tile's records. Every class blocks sensors except 0x15.
 
@@ -151,7 +117,6 @@ cells. An object off the map is taken off, with an assert when it is a mover (cl
 |---|---|---|
 | `row` | +0x04 | its tile |
 | `cellRow` | +0x0c | its movement cell in the tile |
-| `mapCellRow` | +0x14 | the movement cell counted from the map's top left |
 
 ### ObjectMap (`move.h`)
 
@@ -161,27 +126,17 @@ cells. An object off the map is taken off, with an assert when it is a mover (cl
 | `width` | +0x08 | columns |
 | `rows` | +0x0c | a list a row (systemHeap) |
 
-- `ObjectMap::init` (0x006bb470): An empty list for each of the map's rows.
-
-- `ObjectMap::addObject` (0x006bb4d0): An object put in its tile's row list. Quirk (kept): its record's map cell (mapCellRow, mapCellCol) is left as the heap had it until updateObject.
-
-- `ObjectMap::updateObject` (0x006bb5f0): An object moved to its tile's row list and its cells recorded; off the map, it's taken off (asserting it isn't a mover) and 0 returned.
-
-- `ObjectMap::getNumObjects` (0x006bb960): How many objects stand on a tile. Quirk (kept): it reads GameObjectMap, whichever map it's called on. Never called; preserved.
-
-- `ObjectMap::getNumSensorBlockingObjects` (0x006bb9b0): How many objects on a tile block sensors: all but class 0x15. Quirk (kept): GameObjectMap's, as getNumObjects.
-
 ## Paths
 
 A `MovePath` (0x1610 bytes) holds 200 steps of 0x1c bytes. Each step has a vertex and a cell, the distance to the
 goal, the cell's middle and the direction from the step before. Around the steps sit the goal, the counts,
 `marked` and the long-range route's step (`globalStep`).
 
-- `mark` and `unmark` count the path's vertices in `GameMap`'s `pathMap`.
-- `lock` sets the steps' lock bits.
+- `mark` (never called; preserved) and `unmark` count the path's vertices in `GameMap`'s `pathMap`.
+- `lock` sets the steps' lock bits (never called; preserved).
 - `isLocked`, `isBlocked`, `crossesBridge`, `crossesTile` and `crossesClosedGate` (and the Clan and Inner Sphere
   versions) look at a run of steps from `start`, where -1 means the current step. `crossesBridge` answers with the
-  long-range map's area.
+  long-range map's area. `isLocked` also sets `reachedEnd` when the run reaches the path's end, and `crossesTile`, `crossesClosedClanGate` and `crossesClosedISGate` are never called.
 - `setMoveChunk` makes a path from a chunk another machine sent.
 - `setDestination` sets one step's middle.
 
@@ -201,7 +156,7 @@ A `MoveChunk` (0x58 bytes) holds up to 4 steps, as they go over the network.
 ### The path manager
 
 `MovePathManager` (0x2a3c bytes) keeps 300 requests (`_PathQueueRec`, 0x24 bytes) in a queue, highest priority
-first, with the unused ones on a free list.
+first, with the unused ones on a free list (at `init`, every record is free, in order, the rest of each as the heap had it).
 
 - `request` takes out the pilot's earlier request and queues the new one.
 - `calcPath` takes the front request and has its pilot find the path (`MechWarrior::calcMovePath`), when the pilot
@@ -240,57 +195,17 @@ first, with the unused ones on a free list.
 
 - `freeObjectList` (0x006bba10): A row's records freed from its end back, each object told it's off the map.
 
-- `MoveChunk::operator_new` (0x006bc060): From systemHeap once it's made, else the C library. The chunk is laid out as the original's, in the block.
-
-- `MoveChunk::build` (0x006bc0c0): The next steps a mover sends: where it stands (or, when not next to its path's current step, that step), then up to 3 of its path's steps, and when the path ends there and path2 is the next part of the route, path2's first.
-
 - `MoveChunk::build` (0x006bc5f0): A chunk of the one cell at a position (a jump's). Never called; preserved.
-
-- `MoveChunk::pack` (0x006bc660): The chunk in a word: from the top, the first step's map cell row (10 bits) and column (10), numSteps - 1 (2), run (1), then the 3 directions (3 bits each). Quirk (kept): a direction of -2 (not next to the step before) isn't masked and spills into the bits above it (docs/pathfinding.md).
-
-- `MoveChunk::unpack` (0x006bc710): The word back into steps, each after the first its neighbor in its direction (adjCellTable); MoveChunkUnpackErr says what was wrong (1 numSteps, 2 a step past 3, 3 a direction past 7).
-
-- `MoveChunk::equalTo` (0x006bc8d0): Whether two chunks are the same; when not, both written out (DebugMoveChunk).
-
-- `MovePath::operator_new` (0x006bc9b0): As MoveChunk's: the path is laid out as the original's, in the block.
 
 - `MovePath::init` (0x006bca10): The step counts set; the new most steps any path was made for, or -1.
 
 - `MovePath::getDistanceLeft` (0x006bca90): The distance from a position to a step (-1: the current one), in meters, plus that step's distance to the goal.
 
-- `MovePath::mark` (0x006bcaf0): Each step's vertex counted in GameMap's pathMap. Never called; preserved.
-
-- `MovePath::lock` (0x006bcbf0): Sets each step's path-locked bit (word1 bit 15 + its cell) to setting, range steps from start (-1: the current one). Quirk (kept): setting is shifted in whole, so a value over 1 sets the bits above too. Never called; preserved.
-
-- `MovePath::isLocked` (0x006bcc90): Whether any of range steps from start (-1: the current one) is locked; reachedEnd set when the run went to the path's end.
-
-- `MovePath::isBlocked` (0x006bcd40): Whether any of the steps can't be crossed now (an object spread over it), as isLocked.
-
-- `MovePath::crossesBridge` (0x006bce00): The long-range map's area of the first bridge among range steps from start (-1: the current one), or -1.
-
-- `MovePath::crossesTile` (0x006bcee0): The first of the steps on a vertex, or -1. Never called; preserved.
-
-- `MovePath::crossesClosedClanGate` (0x006bcf40): Never called; preserved.
-
-- `MovePath::crossesClosedISGate` (0x006bcf50): Never called; preserved.
-
-- `MovePath::crossesClosedGate` (0x006bcf60): The first of the steps on a closed gate, or -1.
-
-- `MovePath::setMoveChunk` (0x006bcfd0): The path made from a chunk another machine sent: its steps' cells, each with its middle, the goal the last. Quirk (kept): with no steps, the goal is read from the path's own counts (zeros).
-
 - `MovePath::getMoveChunk` (0x006bd0d0): Empty in this game. Never called; preserved.
-
-- `MovePathManager::init` (0x006bd120): Every record free, in order; the rest of each record left as the heap had it.
 
 - `MovePathManager::remove` (0x006bd190): A request taken out of the queue and put at the free list's head.
 
 - `MovePathManager::remove` (0x006bd1f0): A pilot's waiting request taken out, or none.
-
-- `MovePathManager::request` (0x006bd230): A pilot's path asked for, queued by priority, highest first. Quirk (kept): among equal priorities the newest goes first (docs/pathfinding.md).
-
-- `MovePathManager::calcPath` (0x006bd310): The front request taken out and its pilot's path found, when the pilot has a unit.
-
-- `MovePathManager::update` (0x006bd350): Up to 5 paths found a frame.
 
 ## The short-range search
 
@@ -302,7 +217,7 @@ runs it for each path.
 
 ### The block and its costs
 
-`setUp` places the block (its upper-left vertex, rows and columns), the start and the goal, then gives each cell a
+`setUp` places the block (its upper-left vertex, rows and columns), the start and the goal (a start with no position is -999999), then gives each cell a
 cost:
 
 - `clearCost` when the cell can be crossed, 10000 when it can't (10000 and over is a wall);
@@ -346,14 +261,14 @@ the cell beyond it. `cellReached` gets the cell it ends on (its row and column),
 
 ### Doors and escapes
 
-`setUp`'s second version sets a door of the long-range map as the goal (`setGoal(area, door)`). The goal cells
+`setUp`'s second version sets a door of the long-range map as the goal (`setGoal(area, door)`); its goal cell is the door's middle cell on the near side, with `doorDirection` the way through it. The goal cells
 are the door's cells on the near side, except those a mech stands on, each costing `clearCost / 2` more for every
 cell it lies from the door's middle (`markGoalCells`). When the unit is headed to a cell just across the door,
-that one alone is the goal. No free cell: `setUp` answers -1, and `Mover::calcMovePath` doesn't search.
+that one alone is the goal. No free cell: `setUp` answers -1, and `Mover::calcMovePath` doesn't search. This version has no mines and no vehicle's middles, and its side's danger counts always.
 
 `calcEscapePath` (with `FindingEscapePath` set) searches to the nearest of many goal cells: every vertex in the
 goal's area, or in an area the long-range route reaches from it (`markEscapeGoalCells`). Every guess is 10, so the
-search spreads evenly and stops at the nearest goal cell.
+search spreads evenly and stops at the nearest goal cell, and gives up at a guess of 500.
 
 `writeDebug` (never called; preserved) draws the search as text: each cell's parent, its cost, and the path.
 `init(FitIniFile*)` (never called; preserved) reads a MoveMap file's vertex costs.
@@ -391,39 +306,9 @@ search spreads evenly and stops at the nearest goal cell.
 | `calcTime` | +0x80 | (only writeDebug reads it) |
 | `overlayWeightTable` | +0x84 | a weight class's overlay costs (OverlayWeightTable's by default) |
 
-- `MoveMap::init` (0x006c0ca0): The nodes for newWidth by newHeight vertices, from systemHeap.
-
-- `MoveMap::clear` (0x006c0d10): Every node of the block in use unreached, the goal 0 and the target none. The costs and g are left.
-
-- `MoveMap::placeMovers` (0x006c0d60): Each standing mech (one whose path is done) marks its cell: an Inner Sphere one costs 20000 more to cross, 0xd05 on a bridge; a Clan one 20000, nothing on a bridge.
-
-- `MoveMap::init` (0x006c0ff0): A MoveMap from a "MoveMap" file: its height and width in vertices and a cost for each, given to its 9 cells. Never called; preserved. Quirks (kept): init is given (height, width), so the sizes it sets are swapped from the file's; and the buffer isn't freed when VertexCost can't be read.
-
 - `MoveMap::setTarget` (0x006c11b0): Never called; preserved.
 
-- `MoveMap::setStart` (0x006c11d0): The start: a world position (none: -999999), and its cell, given or (row -1) found from the position.
-
 - `MoveMap::setGoal` (0x006c1270): The goal: a world position, and its cell, given or (row -1) found from the position.
-
-- `MoveMap::setGoal` (0x006c1310): The goal: a door of the long-range map, crossed from area. The goal cell is the door's middle cell on the near side, and doorDirection the way through it.
-
-- `MoveMap::setUp` (0x006c15a0): The block of rows by cols vertices from (ulRow, ulCol) of scenarioMap, ready for a search from the start to a goal cell. Each cell's cost: crossable or not, the overlay, the path locks (moveParams 0x80), the side's danger and mines (word1 bits 25..28 and 11..14) unless MovingObject is a vehicle that skips them, and a vehicle seeking the vertices' middles finds them cheap. With moveParams 0x40 the standing mechs are placed.
-
-- `MoveMap::markEscapeGoalCells` (0x006c1c00): An escape's goal: every vertex of the block in the area under pos, or in an area the long-range route can reach from it.
-
-- `MoveMap::setUp` (0x006c1db0): As the other setUp, to a door of the long-range map: a lock costs clearCost, the side's danger counts always, no mines and no vehicle's middles, and the goal cells are the door's (markGoalCells). -1 when none is free.
-
-- `MoveMap::markGoalCells` (0x006c22f0): The door's cells on the goal's row (or column) are the goal, except those a standing mech is on; each costs clearCost / 2 more for every cell it lies from the door's middle. When pos (where the unit is headed) is just across the door from one of them, that one alone is the goal. The number of goal cells, or 1.
-
-- `MoveMap::calcPath` (0x006c2b10): The cheapest path from the start to a goal cell, into path: its steps and its goal (to goalWorldPos too when given), the cell reached into cellReached. The number of steps, 0 when no goal can be reached.
-
-- `MoveMap::adjacentCellOpen` (0x006c39e0): Whether the cell a straight step dir from (row, col) can be crossed: in the block, no standing mech, nothing of the other side's on it (word1 bits 25..26 or 27..28), cost under 10000. Quirk (kept): the map cell it reads and asserts on is GameMap's vertex at the MoveMap's cell numbers.
-
-- `MoveMap::propogateCost` (0x006c3b30): A cheaper way found to a closed cell: its g lowered to g + cost, and carried on to each cell reached through it (or the open list's key changed, when it is open). Quirk (kept): the step's cost replaces the cell's own.
-
-- `MoveMap::calcEscapePath` (0x006c3fb0): As calcPath, to the nearest goal cell (markEscapeGoalCells'): every guess to the goal is 10, so the search spreads evenly, and it gives up at a guess of 500.
-
-- `MoveMap::writeDebug` (0x006c4c90): The search drawn as text: each cell's parent, its cost and the path. Never called; preserved. Quirk (kept): in the MAP drawing a cell of cost 256 to 9999 other than clearCost repeats the cell before it.
 
 ## The long-range map
 
@@ -432,7 +317,7 @@ cut into sectors of 10 by 10 vertices. Each sector is split into areas, ground o
 the sector. Between areas lie doors: runs of movement cells along a vertex's edge where one area meets another.
 `Scenario::init` makes the one the game uses (`GlobalMoveMap`) and reads it from the mission's
 `data\terrain\<name>.gmm` (`init(File*)`). The game never builds one; the map tool did, with `init(ScenarioMap*, ...)`,
-and `write` saved it. Both are ported and tested.
+and `write` saved it (the records' list addresses are set afresh on reading). Both are ported and tested.
 
 ### The build
 
@@ -451,11 +336,11 @@ and `write` saved it. Both are ported and tested.
 - **Links** (`calcDoorLinks`): for each door and each of its two areas, a link to every other door of that area
   with what crossing the area between them costs (`calcLinkCost`). That cost is a short-range search: it uses
   `PathFindMap` over the area's sector, from the first door's middle cell to the second's, with bridges made cheap.
-  It is 9999 when there is no way. On planet 1 the first 0x87 weights of each weight class are cleared first.
+  It is 9999 when there is no way, and -1 or -2 when a door isn't on the area. On planet 1 the first 0x87 weights of each weight class are cleared first.
 - **The area map** stays a word a vertex (`areaMap`, -1 none, -2 can't be crossed), or becomes a byte a vertex
   (`areaMapSmall`, 0xff none) when there are under 256 areas.
 - **The cost table** (`calcPathCostTable`): for every pair of areas, how many doors the route between them takes
-  (0xff for 255 and over). `getPathCost` reads it; the short-range search's escapes use it (`markEscapeGoalCells`).
+  (0xff for 255 and over; 0 to itself). `getPathCost` reads it; the short-range search's escapes use it (`markEscapeGoalCells`).
 
 ### The long-range search
 
@@ -505,7 +390,6 @@ called; preserved.
 | `type` | +0x08 | 0 ground, 1 a north-south bridge, 2 an east-west one |
 | `field0d` | +0x0d | 1 when made (nothing here reads it) |
 | `field11` | +0x11 | -1 when made |
-| `field15` | +0x15 | never set: what the block held |
 | `closed` | +0x19 | closeArea's 1 |
 | `field1d` | +0x1d | 0 when made |
 
@@ -556,67 +440,13 @@ called; preserved.
 | `costTableCol` | +0x4c | calcPathCostTable's column (the constructor leaves it; 0 here) |
 | `goalSectorRow` | +0x50 | the goal area's sector (calcHPrime's) |
 
-- `GlobalMap::init` (0x006bd3b0): The build's start: a large area map, every vertex no area yet, sectors of 10. Quirk (kept): the first count goes to the width and the second to the height, the other way from the scenario map, and both sector counts come from the first (the maps are all square).
-
-- `GlobalMap::init` (0x006bd480): The mission's .gmm: the counts, the area map (bytes under 256 areas), the areas' door lists, the areas, the links, the doors with the search's start and goal records, and the cost table. The lists' addresses in the records are the map tool's, set afresh here.
-
-- `GlobalMap::write` (0x006bd860): The map tool's .gmm, as init(File*) reads it; the cost table made afresh first (the old one left in the heap).
-
-- `GlobalMap::setTempArea` (0x006bda60): The area after the last, set to the vertex's sector with no doors; its number. Never called; preserved.
-
-- `GlobalMap::fillArea` (0x006be0a0): A flood fill of the sector's ground from a vertex: one with a cell that can be crossed, not blocked, not a wall (0x3e overlay, 0x29 or 0x2a type) and, with BlockWallTiles, no 0x3c overlay, takes the area and spreads to its four neighbors; any other is marked -2, no area. Bridges are left to their fills, and on planet 1 dirt roads too.
-
-- `GlobalMap::calcSectorAreas` (0x006be2b0): Each vertex of the sector with no area yet starts a new one, by its overlay's fill.
-
-- `GlobalMap::calcAreas` (0x006be3c0): Every sector's areas, then their records (one more than there are; +0x15 left as the block held it), each with its sector.
-
-- `GlobalMap::calcBridges` (0x006be560): A bridge vertex's area is a bridge: 1 north-south, 2 east-west (railroad bridges the same).
-
-- `GlobalMap::beginDoorProcessing` (0x006be600): Room for 5000 doors while they're found.
-
-- `GlobalMap::addDoor` (0x006be630): A door found, unless one at the same place, length and way is already listed. Past the list's 5000 the original wrote on into the heap (kept).
-
-- `GlobalMap::endDoorProcessing` (0x006be820): The doors found into their own block, with room for the search's start and goal records after them.
-
-- `GlobalMap::getAreaDoors` (0x006be8c0): The area's doors, and which side of each it is. A list in systemHeap is written as the heap's bytes; one elsewhere (a caller's own) directly.
-
-- `GlobalMap::calcGlobalDoors` (0x006be910): The doors between areas, sector by sector, east (1) then south (2): each vertex whose neighbor that way is in another area (bridges only along their own way) marks the movement cells on its edge that cross over, in a grid of the sector's cells (rows of 120). Runs of marked cells to the same area, in the same vertex column (east) or row (south), become doors, gathered from the sector's last cell column (or row) back.
-
-- `GlobalMap::calcAreaDoors` (0x006befe0): Each area's list of its doors (its count kept in a byte: over 127 the original's list went wrong).
-
-- `GlobalMap::calcLinkCost` (0x006bf060): What it costs to cross an area from one door to another: a MoveMap search over the area's sector, from the first door's middle cell to the second's, with bridges made cheap. -1 or -2 when a door isn't on the area, 9999 when there is no way. On planet 1 the first 0x87 weights of each of the five weight classes are cleared first.
-
-- `GlobalMap::calcDoorLinks` (0x006bf3b0): Each door's links across each of its two areas to the area's other doors, with what each costs; room for two more on each (the search's start and goal). The start and goal records get room for the most any area has.
-
-- `GlobalMap::calcSectorPaths` (0x006bf6d0): Empty in the original. Never called; preserved.
-
-- `GlobalMap::calcPathCostTable` (0x006bf6e0): The table of how many doors each area's route to each other takes (calcPath writes it as it goes; 0 to itself).
-
 - `GlobalMap::exitDirection` (0x006bf790): The way a door is crossed leaving an area, -1 when the door isn't on it.
 
 - `GlobalMap::getDoorTiles` (0x006bf7e0): A copy of the area's door'th door.
 
 - `GlobalMap::getDoorWorldPos` (0x006bf830): A movement cell's middle (cell[0] its row, cell[1] its column) on the ground; the area and door aren't read.
 
-- `GlobalMap::init` (0x006bf8b0): The map tool's build from a scenario map (the whole map for -1, -1): the areas, the bridges, the doors, each area's doors and each door's links; under 256 areas the area map becomes bytes. Never called in the game.
-
-- `GlobalMap::setStartDoor` (0x006bf9f0): The search's start: the record after the doors, in the start area, linked at cost 1 to each of the area's doors, and each of those linked back to it (in its links' spare room).
-
 - `GlobalMap::resetStartDoor` (0x006bfb40): The start's links back taken off the area's doors.
-
-- `GlobalMap::setGoalDoor` (0x006bfbd0): The search's goal: the record after the start, as the start's, and the goal area's sector for the guesses.
-
-- `GlobalMap::calcHPrime` (0x006bfe30): The search's guess from a door to the goal: sectors across and down from the middle of its two areas' sectors.
-
-- `GlobalMap::calcPath` (0x006bfef0): The A* search over the doors from the start area to the goal area (docs/pathfinding.md, "The long-range search"): links of 10000 and over and closed doors are walls. The route, its steps written from the last back: the area each crosses and the door it leaves by. Its length (0: none; -1: an area of -1), also kept in the cost table (255 for longer).
-
-- `GlobalMap::propogateCost` (0x006c0540): A cheaper way to a door, carried on through its links to the doors it leads to; one on the open list has its key changed instead (quirk, kept: by its door number, not its place in the queue).
-
-- `GlobalMap::calcPath` (0x006c0740): The route between two world positions' areas.
-
-- `GlobalMap::closeArea` (0x006c08c0): An area shut (a bridge destroyed): its doors closed and no route to or from it in the cost table.
-
-- `GlobalMap::print` (0x006c0950): A debug picture of the large area map into a text file: each vertex's area in hex, "** " none, ">< " can't be crossed. Quirk (kept): it prints only when there is no large map, so the original read through address 0. Never called; preserved.
 
 - `GlobalMap::destroy` (0x006c0b20): Everything freed. The areas' door lists and the doors' links are freed one by one only when they aren't in the .gmm's single blocks.
 
@@ -727,7 +557,7 @@ search a cost table of their own with it. Unset, `GlobalMoveMap`'s own answers.
 
 - **The layouts are the original's** (`docs/class-layouts.md`, "The path classes"), since the tests compare their
   bytes:
-  - `MoveChunk` and `MovePath` live in their heap blocks.
+  - `MoveChunk` and `MovePath` live in their heap blocks (from `systemHeap` once it is made, else the C library).
   - `ObjectMap`, its records and rows, and `MovePathManager` live beside blocks of the original's sizes, with
     their pointers as C++ pointers. Each change is written into the block as the original's words: records,
     rows and links as the original's block addresses (`storeRecord`, `storeRows`, `storeObjectMap`,
@@ -748,7 +578,7 @@ search a cost table of their own with it. Unset, `GlobalMoveMap`'s own answers.
 - **`cellAt` reads `map[width * row + col]`,** as the original does once it has asserted the cell is on the map.
   A column past the edge runs on into the next row. Only outside the map's memory is the cell empty.
 - `placeTerrainObjects` (`0x006ba2a0`, never called) makes and updates each block's terrain objects. It needs
-  `ObjectBlockManager` and `createObject` (later stories), and isn't tested.
+  `ObjectBlockManager` and `createObject` (later stories), and isn't tested. Its last step clears word1 bits 7 and 8 of each cell (a buffer nothing fills, or'd in).
 - **MoveMap** lives in its heap block, with the original's constructor (inlined in `Scenario::init` at
   `0x00733125`) as its defaults; each change is written into the block (`storeMoveMap`). Its nodes (0x18 bytes
   each) are a `systemHeap` block of the original's layout. Its FIX (A) guards (`docs/fixes.md`):
