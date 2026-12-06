@@ -248,6 +248,12 @@ class GVMove(Refit):
             self.pilot_write(pilot, off, data)
         if rng.random() < 0.5:
             self.set_last_target(pilot, rng.choice([t for t in self.mine if t != m] + [0]))
+        # (the group's point has a pilot: the original asks it for its path, and crashes with none: the bounds test)
+        group = o.r32(m + 0x188)
+        point = o.r32(group + 0x3c) if group else 0
+        if point in self.kinds and not o.r32(point + 0x124):
+            other = rng.choice(self.pilots)
+            self.mover_set(point, ptrs=[(0x124, other, self.o2p[other])])
 
     def draw_paths(self, rng, m, pilot):
         o = self.o
@@ -336,6 +342,9 @@ class GVMove(Refit):
             pilot = rng.choice(self.pilots)
             self.mover_set(m, ptrs=[(0x124, pilot, self.o2p[pilot])])
         self.pilot_write_pointer(pilot, PILOT_VEHICLE, m, self.ports[m])
+        for a in self.pilots:  # (the pilots asked for their distance have a unit, as in play)
+            if not o.r32(a + PILOT_VEHICLE):
+                self.pilot_write_pointer(a, PILOT_VEHICLE, m, self.ports[m])
         self.draw_vehicle(rng, m, pilot)
         self.draw_pilot(rng, m, pilot)
         self.draw_paths(rng, m, pilot)
@@ -346,14 +355,17 @@ class GVMove(Refit):
             self.call_both(rng, m, fn, what)
             self.compare_everything(what)
         except UcError as e:
-            raise Fail(f'{what}: the original stopped ({e})')
+            o = self.o
+            from unicorn.x86_const import UC_X86_REG_EIP, UC_X86_REG_ECX
+            raise Fail(f'{what}: the original stopped at {o.uc.reg_read(UC_X86_REG_EIP):#x} with ecx '
+                       f'{o.uc.reg_read(UC_X86_REG_ECX):#x} ({e}); vehicle {m:#x}, pilot {o.r32(m + 0x124):#x}')
 
     def step(self, rng, what):
         self.move_step(rng, what)
 
 
 def main():
-    worlds = int(sys.argv[1]) if len(sys.argv) > 1 else 40
+    worlds = int(sys.argv[1]) if len(sys.argv) > 1 else 100
     steps = int(sys.argv[2]) if len(sys.argv) > 2 else 50
     rng = random.Random(11901)
     t = GVMove()

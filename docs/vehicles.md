@@ -154,8 +154,8 @@ sanitizer:
   window on a vehicle (the original calls a function we haven't ported), a pilot-less vehicle's effectiveness. A
   pilot-less vehicle's `createVehiclePilot` is asked of the port alone, at the end.
 - The refit calls (MC1-108): `tests/differential/test_refit.py` and `test_refit_direct.py`.
-- `tests/differential/test_gvmove.py` (`diff_gvmove`, about 15 s) is `test_refit.py`'s world with each vehicle given a
-  type with rates, a GVAppearance and orders in its control. Each of 2000 rounds draws the vehicle's place, flags and
+- `tests/differential/test_gvmove.py` (`diff_gvmove`, about 30 s) is `test_refit.py`'s world with each vehicle given a
+  type with rates, a GVAppearance and orders in its control. Each of 5000 rounds draws the vehicle's place, flags and
   fields, its pilot's mode, goal, target, order and paths (the current step near the vehicle now and then), the rates
   and the globals, then calls `updateMovement` (a third of the rounds) or one of the other functions on both sides,
   in a network game now and then, and compares the answer, the out parameters, the control's orders,
