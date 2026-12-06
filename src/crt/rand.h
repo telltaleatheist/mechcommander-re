@@ -1,11 +1,10 @@
 #pragma once
-// The C runtime's rand and srand (MCX.EXE 0x00760417 _rand, 0x0076040d _srand): one seed for the whole game, the
-// same numbers on every system (the platform's rand differs).
+// _rand (MCX.EXE 0x00760417), _srand (MCX.EXE 0x0076040d).
 #include <cstdint>
 
 namespace crt {
 inline uint32_t& randSeed() {
-  static uint32_t seed = 1;  // the runtime's holdrand before any srand
+  static uint32_t seed = 1;
   return seed;
 }
 }  // namespace crt

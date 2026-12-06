@@ -1,6 +1,5 @@
 #pragma once
-// The C runtime's _strcmpi (MCX.EXE 0x00778520) in the "C" locale: compared as lower case, the difference of the
-// first pair that differs.
+// _strcmpi (MCX.EXE 0x00778520).
 inline int crt_strcmpi(const char* a, const char* b) {
   for (;; ++a, ++b) {
     const int x = static_cast<unsigned char>(*a), y = static_cast<unsigned char>(*b);
@@ -9,6 +8,5 @@ inline int crt_strcmpi(const char* a, const char* b) {
   }
 }
 
-// The C runtime's tolower (MCX.EXE 0x00760519) in the "C" locale: 'A'..'Z' lowered, anything else (negative too)
-// as it is.
+// tolower (MCX.EXE 0x00760519).
 inline int crt_tolower(int c) { return c >= 'A' && c <= 'Z' ? c + 0x20 : c; }

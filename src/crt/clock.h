@@ -1,6 +1,5 @@
 #pragma once
-// VC6's clock(): milliseconds since the program started (CLOCKS_PER_SEC 1000), from the display layer's
-// GetTickCount (FIX (A): GetSystemTimeAsFileTime's in the original), so a test's clock moves it too.
+// FIX (A): docs/fixes.md (crt_clock).
 #include <cstdint>
 
 #include "gui/display.h"

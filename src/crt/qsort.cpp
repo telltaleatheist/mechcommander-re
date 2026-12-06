@@ -1,11 +1,11 @@
-// The C library's qsort, step for step as the exe's copy (docs/heaps.md, Sorting).
+// qsort (docs/heaps.md, Sorting).
 #include "crt/qsort.h"
 
 #include <cstdint>
 
 namespace {
 
-// 0x00761c1d: byte by byte, nothing when the two are the same.
+// 0x00761c1d
 void swapItems(uint8_t* a, uint8_t* b, size_t width) {
   if (a == b) return;
   while (width--) {
@@ -15,7 +15,7 @@ void swapItems(uint8_t* a, uint8_t* b, size_t width) {
   }
 }
 
-// 0x00761bcf: for 8 items or fewer, the largest swapped to the end, again and again; of equal largest, the first.
+// 0x00761bcf
 void shortsort(uint8_t* lo, uint8_t* hi, size_t width, CrtCompare comp) {
   while (hi > lo) {
     uint8_t* max = lo;
@@ -29,8 +29,6 @@ void shortsort(uint8_t* lo, uint8_t* hi, size_t width, CrtCompare comp) {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x00761a7b _qsort (qsort)
-// Quicksort on the middle item, swapped to the front; the smaller side next and the larger kept on a stack of 30;
-// 8 items or fewer by shortsort.
 void crt_qsort(void* base, size_t num, size_t width, CrtCompare comp) {
   if (num < 2 || width == 0) return;
   uint8_t* lostk[30];
@@ -58,7 +56,6 @@ void crt_qsort(void* base, size_t num, size_t width, CrtCompare comp) {
         swapItems(loguy, higuy, width);
       }
       swapItems(lo, higuy, width);
-      // Signed, as the original compares them (a jl).
       if (int32_t(higuy - 1 - lo) >= int32_t(hi - loguy)) {
         if (lo + width < higuy) {
           lostk[stkptr] = lo;

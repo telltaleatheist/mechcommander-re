@@ -1,7 +1,5 @@
 #pragma once
-// The C runtime's _ftol (MCX.EXE 0x00760258), which the compiler calls for every float-to-int cast: truncated to a
-// 64-bit integer (fistp qword) and the low 32 bits kept. So a value past 32 bits wraps (-3e9 gives 1294967296) and
-// one past 64 bits or NaN gives 0 (the x87's 0x8000000000000000). docs/discoveries.md.
+// _ftol (MCX.EXE 0x00760258).
 #include <cmath>
 #include <cstdint>
 

@@ -441,3 +441,67 @@ Each of these, and each group above, is a candidate in `docs/fixes.md`.
   thread is the porting-order question for MC1-12.
 - **Multiplayer:** DirectPlay has no stand-in in SDL. What replaces it is a decision for later; `SessionManager`'s
   calls above are its whole interface.
+
+## The C runtime's source comments (`src/crt`)
+
+### `strnicmp.h`
+
+- The C runtime's _strnicmp (MCX.EXE 0x00778650) in the "C" locale: compared as lower case, the difference of the first pair that differs.
+
+### `strcmpi.h`
+
+- The C runtime's _strcmpi (MCX.EXE 0x00778520) in the "C" locale: compared as lower case, the difference of the first pair that differs.
+- The C runtime's tolower (MCX.EXE 0x00760519) in the "C" locale: 'A'..'Z' lowered, anything else (negative too) as it is.
+
+### `fixed.h`
+
+- "%.<precision>f" as VC6's printf writes it (_cftof): the number's first 17 significant digits, rounded half up on those digits (not on its exact value, as the C library here does), and a negative zero with no sign (docs/fit.md). Infinity and NaN are the digits "1#INF", "1#IND" (the x87's indefinite, negative) or "1#QNAN", rounded as digits are: "%.4f" of a quiet NaN is "1.#QNB", "%.2f" of infinity "1.#J" (docs/discoveries.md).
+- d.dddddddddddddddde[+-]xx
+- the digits kept
+
+### `acos.h`
+
+- The C runtime's acos with the game's own _matherr (docs/discoveries.md, "Sounds straight behind you"): what the original's acos gives for every input, out-of-range ones included. The platform's acos gives NaN past 1 and -1; the original's gives 0 or 3.14159265359, which a dot product of two unit vectors a hair past -1 reaches.
+- MCX.EXE 2.99.7.2601 @ 0x0075a9a0 __matherr (main.cpp): the game's math error handler. For acos's domain error (its argument past 1 or -1, or NaN): 0 at 1 and above, 3.14159265359 (pi to the twelve places its source has, 0x400921fb54442eea) at -1 and below; 1, the value taken. Every other error: 0, the runtime's own answer kept (only acos's reaches it here). Its x87 compares count NaN as below both, so NaN gives 3.14159265359.
+- MCX.EXE 2.99.7.2601 @ 0x007611e0 _acos (the runtime's x87 acos): inside -1..1, atan2 of sqrt((1+x)(1-x)) and x, each step at double precision as the x87 runs at 53 bits; exactly 1 or -1, 0 or pi; past them (infinities and NaN too), a domain error the game's _matherr answers.
+
+### `ftol.h`
+
+- The C runtime's _ftol (MCX.EXE 0x00760258), which the compiler calls for every float-to-int cast: truncated to a 64-bit integer (fistp qword) and the low 32 bits kept. So a value past 32 bits wraps (-3e9 gives 1294967296) and one past 64 bits or NaN gives 0 (the x87's 0x8000000000000000). docs/discoveries.md.
+
+### `rand.h`
+
+- The C runtime's rand and srand (MCX.EXE 0x00760417 _rand, 0x0076040d _srand): one seed for the whole game, the same numbers on every system (the platform's rand differs).
+- the runtime's holdrand before any srand
+- namespace crt
+
+### `qsort.cpp`
+
+- The C library's qsort, step for step as the exe's copy (docs/heaps.md, Sorting).
+- 0x00761c1d: byte by byte, nothing when the two are the same.
+- 0x00761bcf: for 8 items or fewer, the largest swapped to the end, again and again; of equal largest, the first.
+- Quicksort on the middle item, swapped to the front; the smaller side next and the larger kept on a stack of 30; 8 items or fewer by shortsort.
+- namespace
+- Signed, as the original compares them (a jl).
+
+### `qsort.h`
+
+- The C library's qsort as Visual C++ 6 shipped it (libc.lib qsort.obj, linked into MCX.EXE). Equal items end up in the order its steps leave them, so the game's sorts give the original's order on ties (docs/heaps.md, Sorting).
+
+### `assert.h`
+
+- The C runtime's _assert (MCX.EXE 0x00761671): the original shows the failed test in a Windows message box (abort, retry, ignore). FIX (A): the port writes the same line to stderr and carries on, as "ignore".
+
+### `clock.h`
+
+- VC6's clock(): milliseconds since the program started (CLOCKS_PER_SEC 1000), from the display layer's GetTickCount (FIX (A): GetSystemTimeAsFileTime's in the original), so a test's clock moves it too.
+
+### `x87.h`
+
+- The NaN an x87 operation gives (docs/abl.md, "The interpreter"). An invalid operation (infinity minus infinity, zero times infinity) makes the "real indefinite", 0xffc00000 (a negative quiet NaN); ARM's default NaN is 0x7fc00000. With a NaN operand the x87 gives it back quieted, the one of larger significand when both are (ARM gives the first), the same on every machine this builds for.
+
+### `x87cmp.h`
+
+- The x87's float compares (fcom/fcomp, then the status word's C0 and C3), for the ports of the original's branches. A NaN on either side sets C0, C2 and C3 together: it is "below" and "equal" at once.
+- `test ah, 0x01` after the compare: a is below b, or either is not a number.
+- `test ah, 0x40`: a equals b, or either is not a number.

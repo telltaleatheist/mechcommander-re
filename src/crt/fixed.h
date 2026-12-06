@@ -1,8 +1,5 @@
 #pragma once
-// "%.<precision>f" as VC6's printf writes it (_cftof): the number's first 17 significant digits, rounded half up
-// on those digits (not on its exact value, as the C library here does), and a negative zero with no sign
-// (docs/fit.md). Infinity and NaN are the digits "1#INF", "1#IND" (the x87's indefinite, negative) or "1#QNAN",
-// rounded as digits are: "%.4f" of a quiet NaN is "1.#QNB", "%.2f" of infinity "1.#J" (docs/discoveries.md).
+// _cftof.
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -21,12 +18,12 @@ inline std::string crtFixed(double x, int precision) {
     decpt = 1;
   } else {
     char e[40];
-    std::snprintf(e, sizeof e, "%.16e", std::fabs(x));  // d.dddddddddddddddde[+-]xx
+    std::snprintf(e, sizeof e, "%.16e", std::fabs(x));
     digits = std::string(1, e[0]) + std::string(e + 2, 16);
     decpt = std::atoi(std::strchr(e, 'e') + 1) + 1;
     if (x == 0) decpt = 1;
   }
-  int n = decpt + precision;  // the digits kept
+  int n = decpt + precision;
   if (n < 0) {
     digits.clear();
   } else if (n < int(digits.size())) {

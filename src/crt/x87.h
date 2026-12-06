@@ -1,8 +1,5 @@
 #pragma once
-// The NaN an x87 operation gives (docs/abl.md, "The interpreter"). An invalid operation (infinity minus infinity,
-// zero times infinity) makes the "real indefinite", 0xffc00000 (a negative quiet NaN); ARM's default NaN is
-// 0x7fc00000. With a NaN operand the x87 gives it back quieted, the one of larger significand when both are (ARM
-// gives the first), the same on every machine this builds for.
+// docs/abl.md, "The interpreter".
 #include <cmath>
 #include <cstdint>
 #include <cstring>

@@ -1,6 +1,5 @@
 #pragma once
-// The C runtime's _strnicmp (MCX.EXE 0x00778650) in the "C" locale: compared as lower case, the difference of the
-// first pair that differs.
+// _strnicmp (MCX.EXE 0x00778650).
 #include <cstddef>
 
 inline int crt_strnicmp(const char* a, const char* b, size_t n) {
