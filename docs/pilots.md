@@ -61,8 +61,8 @@ part 2e (MC1-108, below, "What part 2e ported").
 | Empty, never called (preserved) | `orderOrbitPoint` `0x006a99e0`, the free functions `orderOrbitObject` `0x006a99f0` and `orderUseOrbitRange` `0x006a9a00`: each answers 1 |
 
 `Mover::setAwake` now calls `orderPowerUp` directly (its hook is gone). The five big orders (`orderRefit`,
-`orderGetFixed`, `orderLoadIntoCarrier`, `orderDeployElementals`, `orderCapture`) are part 2e (MC1-108): their
-checks read the buildings' and vehicles' fields that story ports.
+`orderGetFixed`, `orderLoadIntoCarrier`, `orderDeployElementals`, `orderCapture`) are part 2f (MC1-116, below, "What
+part 2f ported").
 
 ## What part 2c ported
 
@@ -91,6 +91,25 @@ Its callers are the network controls' updates (`MechNetControl` and `GroundVehic
 `pilotThink` in `control.cpp`) and `mainDecisionTree` (part 3, the AI's thinking, which runs it first). The controls
 still reach it through `moverHooks.pilotCall(pilot, 1)` (`mainDecisionTree` is 0): `test_control.py`'s pilots are
 stand-ins, so the call goes direct when that test gets real pilots.
+
+## What part 2f ported
+
+Part 2f (MC1-116) ported the five orders that give codes 0x15 to 0x19, each with the gates that refuse it (each answers
+1 when refused and 0 when given; the order is passed to `setGeneralTacOrder` only when `origin` is 1):
+
+| Order | Code | Refused when |
+|---|---|---|
+| `orderCapture` `0x006aab20` | 0x15 | no target; the target's `isCaptureable` (slot 0x120) answers nonzero; the target is on the pilot's side (`getAlignment`, slot 0x174); the target's `getCaptureBlocker` (slot 0x194) for the pilot's side names a unit |
+| `orderRefit` `0x006aa4a0` | 0x16 | no target, or a target that is not a mech (class 2) |
+| `orderGetFixed` `0x006aa630` | 0x17 | no target; a target that is not a repair bay (class 0x1b) and has no refit points (a NaN counts as none); the unit is a mech (class 2) and the bay's +0x130 is 0 (a vehicle's bay), or the unit is a vehicle (class 3) and the bay's +0x130 is 1 (a mech's bay) |
+| `orderLoadIntoCarrier` `0x006aa800` | 0x18 | the unit is not an elemental (class 4); no target, or a target that is not a vehicle (class 3) or cannot carry elementals (+0x8e8) |
+| `orderDeployElementals` `0x006aa9a0` | 0x19 | the unit is not a vehicle that can carry elementals |
+
+The four with a target put it in the order (+0x11c), with -1 in +0x124, the pilot's run flag (bit 0 of the flags) in
++0xd8, 1 in +0xe8 and 0 in +0xec; the unload has only +0xd8 and +0xec. A capture is refused when its target answers
+`isCaptureable`; `status` for code 0x15 refuses the other way round (`docs/discoveries.md`).
+
+The pilots' hooks for these five stay in `ablgame.h` (`docs/abl.md`).
 
 ## What part 2e ported
 
@@ -595,4 +614,8 @@ Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` 
     `AddSalvage` with the list empty, short, holding the object, and full.
   - `test_multiplayer_hits.py` (`diff_multiplayer_hits`): both `MultiPlayer::addWeaponHitChunk` forms on queues of
     0 to 0x3ff words (a full queue is the bounds test's: the original goes on writing past it).
+- Part 2f (MC1-116): `test_refit.py` also gives each of the five orders on both sides (`orders_step`): a unit of any
+  kind and a target of any kind (or none) with random sides, flags and origins, and the order's answer, the pilot's
+  orders and everything else compared as after `execute`. The capture's blocker gate is reached there: both mech lists are filled with some of the units (their +0x119 at random, the capture range at random) for a capture. `warrior_get_fixed_by_a_repair_vehicle` checks the
+  bay gates for a repair vehicle, which the original's world cannot give an ECM tracker.
 - `tests/test_warrior_bounds.cpp` and `tests/test_teams_bounds.cpp`: the FIX (A) cases.

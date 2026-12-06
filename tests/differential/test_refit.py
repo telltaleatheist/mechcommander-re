@@ -32,6 +32,7 @@ from test_effects import I32, P, U64  # noqa: E402
 from test_gameobj import POINTERS  # noqa: E402
 from test_move import OM_ADD, OM_REMOVE  # noqa: E402
 from test_mover import ADD_SALVAGE, HEAP_FREE, HEAP_MALLOC, VT_MOVER  # noqa: E402
+from test_gameobj import CLAN_LIST, IS_LIST, CAPTURE_RANGE  # noqa: E402
 from test_mover_paths import MoverPaths, ORDERS, PILOT_VEHICLE  # noqa: E402
 from warrior import CALC_OPTIMAL_RANGE  # noqa: E402
 from test_teams import FATAL  # noqa: E402
@@ -814,7 +815,86 @@ class Refit(MoverPaths):
             if real is not None:
                 o.stubs[CALC_OPTIMAL_RANGE] = real
 
+    ORDER_CALLS = {'orderRefit': (0x006aa4a0, 73), 'orderGetFixed': (0x006aa630, 74),
+                   'orderLoadIntoCarrier': (0x006aa800, 75), 'orderDeployElementals': (0x006aa9a0, 76),
+                   'orderCapture': (0x006aab20, 77)}
+
+    def capture_lists(self, rng, units):
+        o, p = self.o, self.probe
+        self.weapon_bytes = {}
+        chosen = rng.sample(units, rng.randrange(0, min(len(units), 4) + 1))
+        halves = (chosen[:len(chosen) // 2], chosen[len(chosen) // 2:])
+        for lst, members in zip((CLAN_LIST, IS_LIST), halves):
+            for k, a in enumerate(members):
+                nxt = members[k + 1] if k + 1 < len(members) else 0
+                self.mover_set(a, ptrs=[(0x10, nxt, self.ports[nxt] if nxt else 0)])
+                self.weapon_bytes[a] = o.read(a + 0x119, 1)
+                self.mover_set(a, fields=[(0x119, bytes([rng.choice((0, 1, 1, 3))]))])
+            o.u32(o.r32(lst) + 0xc, members[0] if members else 0)
+        p.probe_go_mech_lists(*[self.ports[m[0]] if m else None for m in halves])
+        rng_range = f32(rng.choice((0.0, 50.0, 400.0, rng.uniform(0, 600))))
+        o.write(CAPTURE_RANGE, struct.pack('<f', rng_range))
+        p.probe_go_range(rng_range)
+        self.count('capture lists')
+        return chosen
+
+    def release_capture_lists(self, chosen):
+        o, p = self.o, self.probe
+        for lst in (CLAN_LIST, IS_LIST):
+            o.u32(o.r32(lst) + 0xc, 0)
+        p.probe_go_mech_lists(None, None)
+        for a in chosen:
+            self.mover_set(a, fields=[(0x119, self.weapon_bytes.pop(a))], ptrs=[(0x10, 0, 0)])
+
+    def orders_step(self, rng, what):
+        o = self.o
+        name = rng.choice(sorted(self.ORDER_CALLS))
+        addr, fn = self.ORDER_CALLS[name]
+        units = [a for a in self.mine if a in self.kinds]
+        role = {'orderRefit': VEHICLE, 'orderGetFixed': MECH, 'orderLoadIntoCarrier': ELEMENTAL,
+                'orderDeployElementals': VEHICLE, 'orderCapture': VEHICLE}[name]
+        fit = [a for a in units if self.kinds[a] == role]
+        if name == 'orderGetFixed':
+            fit += [a for a in units if self.kinds[a] == VEHICLE]
+        m = rng.choice(fit if fit and rng.random() < 0.8 else units)
+        pool = [a for a in units + self.buildings if a != m and o.r32(a + 0x3c)]
+        target = rng.choice(pool + [0]) if name != 'orderDeployElementals' else 0
+        for a in dict.fromkeys([m] + ([target] if target else [])):
+            self.unit_state(rng, a)
+        for a in self.mine:
+            if not o.r32(a + 0x124):
+                x = rng.choice(self.pilots)
+                self.mover_set(a, ptrs=[(0x124, x, self.o2p[x])])
+        pilot = o.r32(m + 0x124)
+        self.pilot_write_pointer(pilot, PILOT_VEHICLE, m, self.ports[m])
+        for a in self.pilots:
+            if not o.r32(a + PILOT_VEHICLE):
+                self.pilot_write_pointer(a, PILOT_VEHICLE, m, self.ports[m])
+        self.pilot_write(pilot, PILOT_ALIGNMENT, bytes([rng.choice((0, 1, 0xff, 2))]))
+        listed = self.capture_lists(rng, units) if name == "orderCapture" and rng.random() < 0.6 else []
+        origin = rng.choice((0, 1, 1, 2, 3))
+        flags = rng.choice((0, 1, 2, 3, rng.getrandbits(32)))
+        w = f'{what}: {name} by {m:#x} ({self.kinds[m]}) on {target:#x} ({self.kinds.get(target)}), origin {origin}'
+        if name == 'orderDeployElementals':
+            a = self.call(addr, ecx=pilot, args=(origin, flags))
+            words = (origin, flags)
+        else:
+            a = self.call(addr, ecx=pilot, args=(origin, target, flags))
+            words = (origin, self.ports[target] if target else 0, flags)
+        out = self.mw(pilot, fn, words)
+        self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+        self.release_capture_lists(listed)
+        self.carry_unset_order_bytes(pilot)
+        self.compare_everything(w)
+        self.count(f'{name} answers {s32(a & 0xffffffff)}')
+        self.count(f'{name} origin {origin == 1}')
+
     def step(self, rng, what):
+        if self.net_rng.random() < 0.4:
+            self.orders_step(rng, what)
+            for a in self.pilots_made:
+                self.carry_unset_order_bytes(a)
+            return
         self.refit_step(rng, what)
         for a in self.pilots_made:
             self.carry_unset_order_bytes(a)

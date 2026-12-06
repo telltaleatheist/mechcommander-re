@@ -12,6 +12,7 @@
 #include "Lib/aError.h"
 #include "Object/object.h"
 #include "Object/objtype.h"
+#include "Object/mover.h"
 #include "Object/objwtch.h"
 #include "Terrain/terrain.h"
 #include "ai/move.h"
@@ -455,7 +456,7 @@ GameObject* GameObject::getCaptureBlocker(int32_t forAlignment) {
     const int32_t cls = mover->objectClass;
     if (cls != 2 && cls != 3 && cls != 4 && cls != 8) continue;
     if (forAlignment == 1 && mover->isMarine() != 0) continue;
-    if (gameObjectHooks.moverCanBlock == nullptr || gameObjectHooks.moverCanBlock(mover) == 0) continue;
+    if (static_cast<Mover*>(mover)->numWeapons == 0) continue;  // +0x119
     const vector_3d there = mover->getPosition();
     if (distanceFrom(there) < BlockCaptureRange && mover->isDestroyed() == 0 && mover->isDisabled() == 0 &&
         mover->getAwake() != 0)

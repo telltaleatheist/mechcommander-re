@@ -467,6 +467,11 @@ unset; the tests set them to record.
 | `needsRefit`, `orderCapture`, `orderGetFixed` | `Mover::needsRefit` (slot 0x2f8), `MechWarrior::orderCapture` (0x006aab20), `orderGetFixed` (0x006aa630) | the movers, the pilots (not cut yet) |
 | `addSalvage`, `removeSalvage` | `TacticalMap::AddSalvage` (0x00745b00), `RemoveSalvage` (0x00745be0) | the tactical map (not cut yet) |
 
+The five orders `orderRefit`, `orderGetFixed`, `orderLoadIntoCarrier`, `orderDeployElementals` and `orderCapture` are ported
+(`MechWarrior`, MC1-116, `docs/pilots.md`). Their hooks are swapped in MC1-143, which needs the ABL test's real
+pilots (MC1-106) and movers; the built-ins' `classField` reads of a vehicle's +0x8e8 and a repair bay's
++0x130 by the original's offsets must become the ported fields then (the port's objects are laid out differently).
+
 ### The teams and sensors (MC1-89)
 
 Nine of the hooks were the teams' and the sensors' calls; they are the real ones now (`Team`, `SensorSystem`,

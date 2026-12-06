@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <new>
 #include <string>
+#include <limits>
 #include <vector>
 
 #include "Lib/File.h"
@@ -891,6 +892,63 @@ TEST(warrior_capture_refit_and_carrier_orders_without_a_unit_or_target) {
     EXPECT(answer == 0 || answer == 1);
     t.destroy();
   }
+}
+
+// MC1-116. The orders for a bay, a carrier and an unload with no unit: the original read the unit's class through
+// address 0; the port refuses them (1).
+TEST(warrior_bay_and_carrier_orders_without_a_unit) {
+  World world;
+  Pilot p, q;
+  Unit there(q.w, 5, 5);
+  GroundVehicle* g = ::new GroundVehicle;
+  MoverArmorLocation locations[5] = {};
+  g->objectClass = 3;
+  g->canRefit = 1;
+  g->armor = locations;
+  locations[4].cur = 10.0f;
+  EXPECT(p.w->orderGetFixed(1, g, 0) == 1);
+  g->armor = nullptr;
+  Mover::numMovers = 1;
+  g->~GroundVehicle();
+  ::operator delete(static_cast<void*>(g));
+  EXPECT(p.w->orderGetFixed(1, there.m, 0) == 1);
+  EXPECT(p.w->orderLoadIntoCarrier(1, there.m, 0) == 1);
+  EXPECT(p.w->orderDeployElementals(1, 0) == 1);
+  EXPECT(p.w->orderGetFixed(1, nullptr, 0) == 1);
+}
+
+// MC1-116. orderGetFixed to a repair vehicle (not a bay): it needs refit points above 0 (a NaN counts as none), and its
+// +0x130 (the ECM tracker) decides which units it takes: a mech needs it set, a vehicle needs it not 1.
+TEST(warrior_get_fixed_by_a_repair_vehicle) {
+  World world;
+  Pilot p;
+  Unit unit(p.w, 4, 4);
+  GroundVehicle* g = ::new GroundVehicle;
+  g->objectClass = 3;
+  g->canRefit = 1;
+  MoverArmorLocation locations[5] = {};
+  g->armor = locations;
+  _SystemTracker* const fake = reinterpret_cast<_SystemTracker*>(uintptr_t(8));
+  locations[4].cur = 10.0f;
+  g->ecm = fake;
+  unit.m->objectClass = 2;
+  EXPECT(p.w->orderGetFixed(0, g, 0) == 0);
+  unit.m->objectClass = 3;
+  EXPECT(p.w->orderGetFixed(0, g, 0) == 0);
+  g->ecm = nullptr;
+  EXPECT(p.w->orderGetFixed(0, g, 0) == 0);
+  unit.m->objectClass = 2;
+  EXPECT(p.w->orderGetFixed(0, g, 0) == 1);
+  g->ecm = fake;
+  locations[4].cur = 0.0f;
+  EXPECT(p.w->orderGetFixed(0, g, 0) == 1);
+  locations[4].cur = std::numeric_limits<float>::quiet_NaN();
+  EXPECT(p.w->orderGetFixed(0, g, 0) == 1);
+  g->ecm = nullptr;
+  g->armor = nullptr;
+  Mover::numMovers = 1;
+  g->~GroundVehicle();
+  ::operator delete(static_cast<void*>(g));
 }
 
 // MC1-108. DoRefit on a unit with no pilot, no armor and no body: the original asked the pilot for its messages through

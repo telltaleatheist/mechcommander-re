@@ -3459,6 +3459,87 @@ int32_t MechWarrior::orderEject(int32_t unitOrder, int32_t /*unused*/, int32_t o
   return 1;
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x006aa4a0 ?orderRefit@MechWarrior@@QAEJJPAVGameObject@@K@Z (MechWarrior::orderRefit)
+int32_t MechWarrior::orderRefit(int32_t origin, GameObject* bay, uint32_t flags) {
+  if (bay == nullptr || bay->objectClass != 2) return 1;
+  TacticalOrder order = newOrder(origin, 0x16, 0);
+  order.target = bay;
+  order.field124 = -1;
+  order.fieldd8 = int32_t(flags & 1);
+  order.fielde8 = 1;
+  order.fieldec = 0;
+  if (origin == 1) setGeneralTacOrder(order);
+  order.destroy();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aa630 ?orderGetFixed@MechWarrior@@QAEJJPAVGameObject@@K@Z (MechWarrior::orderGetFixed)
+// FIX (A): no unit, refused (the original reads its class through 0).
+int32_t MechWarrior::orderGetFixed(int32_t origin, GameObject* bay, uint32_t flags) {
+  if (bay == nullptr || vehicle == nullptr) return 1;
+  if (bay->objectClass != 0x1b && !(bay->getRefitPoints() > 0.0f)) return 1;
+  const int32_t bayWord = bay->objectClass == 0x1b ? static_cast<TreeBuilding*>(bay)->mechBay  // +0x130
+                                                    : (static_cast<Mover*>(bay)->ecm != nullptr ? 2 : 0);
+  if (vehicle->objectClass == 2 && bayWord == 0) return 1;
+  if (vehicle->objectClass == 3 && bayWord == 1) return 1;
+  TacticalOrder order = newOrder(origin, 0x17, 0);
+  order.target = bay;
+  order.field124 = -1;
+  order.fieldd8 = int32_t(flags & 1);
+  order.fielde8 = 1;
+  order.fieldec = 0;
+  if (origin == 1) setGeneralTacOrder(order);
+  order.destroy();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aa800 ?orderLoadIntoCarrier@MechWarrior@@QAEJJPAVGameObject@@K@Z
+// (MechWarrior::orderLoadIntoCarrier)
+// FIX (A): no unit, refused (the original reads its class through 0).
+int32_t MechWarrior::orderLoadIntoCarrier(int32_t origin, GameObject* carrier, uint32_t flags) {
+  if (vehicle == nullptr || vehicle->objectClass != 4 || carrier == nullptr || carrier->objectClass != 3 ||
+      static_cast<GroundVehicle*>(carrier)->canCarry == 0)
+    return 1;
+  TacticalOrder order = newOrder(origin, 0x18, 0);
+  order.target = carrier;
+  order.field124 = -1;
+  order.fieldd8 = int32_t(flags & 1);
+  order.fielde8 = 1;
+  order.fieldec = 0;
+  if (origin == 1) setGeneralTacOrder(order);
+  order.destroy();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aa9a0 ?orderDeployElementals@MechWarrior@@QAEJJK@Z (MechWarrior::orderDeployElementals)
+// FIX (A): no unit, refused (the original reads its class through 0).
+int32_t MechWarrior::orderDeployElementals(int32_t origin, uint32_t flags) {
+  if (vehicle == nullptr || vehicle->objectClass != 3 || static_cast<GroundVehicle*>(vehicle)->canCarry == 0) return 1;
+  TacticalOrder order = newOrder(origin, 0x19, 0);
+  order.fieldd8 = int32_t(flags & 1);
+  order.fieldec = 0;
+  if (origin == 1) setGeneralTacOrder(order);
+  order.destroy();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aab20 ?orderCapture@MechWarrior@@QAEJJPAVGameObject@@K@Z (MechWarrior::orderCapture)
+// Quirk (kept): refused when the target answers isCaptureable (docs/pilots.md).
+int32_t MechWarrior::orderCapture(int32_t origin, GameObject* target, uint32_t flags) {
+  if (target == nullptr || target->isCaptureable() != 0 || alignment == target->getAlignment() ||
+      target->getCaptureBlocker(alignment) != nullptr)
+    return 1;
+  TacticalOrder order = newOrder(origin, 0x15, 0);
+  order.target = target;
+  order.field124 = -1;
+  order.fieldd8 = int32_t(flags & 1);
+  order.fielde8 = 1;
+  order.fieldec = 0;
+  if (origin == 1) setGeneralTacOrder(order);
+  order.destroy();
+  return 0;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x006aa450 ?orderUseFireRange@MechWarrior@@QAEJJ@Z (MechWarrior::orderUseFireRange)
 // The range it keeps (+0x1e14): the unit's getFireRange for the range code. FIX (A): no unit, unchanged (the
 // original called through 0).

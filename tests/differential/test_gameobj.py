@@ -62,7 +62,7 @@ SIGNATURES = {
     'probe_go_unhook': ([], None), 'probe_go_world': ([F, F, F, I32], None),
     'probe_go_kill_world': ([I32, ctypes.POINTER(I32), I32], None), 'probe_go_listed': ([ctypes.POINTER(P), I32], I32),
     'probe_go_mech_lists': ([P, P], None), 'probe_go_can_block': ([P, I32], None),
-    'probe_go_can_block_clear': ([], None), 'probe_go_camera': ([I32, S], None),
+    'probe_go_can_block_clear': ([], None), 'probe_go_range': ([ctypes.c_float], None), 'probe_go_camera': ([I32, S], None),
     'probe_go_tile_word': ([I32, I32], U32), 'probe_go_set_tile_word': ([I32, I32, U32], None),
     'probe_go_cells': ([ctypes.POINTER(I32)], None), 'probe_go_set_cells': ([ctypes.POINTER(I32)], None),
     'probe_go_write': ([P, S], I32), 'probe_ow_reset': ([], None), 'probe_ow_op': ([I32, I32, P], I32),
@@ -192,7 +192,7 @@ class Objects(Terrains):
         addr = o.alloc(0x200)
         o.write(addr, bytes(0x200))
         o.u32(addr, VT_BIG if big else VT_GAME)
-        port = p.probe_go_new(1 if big else 0, addr)
+        port = p.probe_go_new(big if big == 2 else (1 if big else 0), addr)
         self.pair(addr, port)
         self.big[addr] = big
         o.write(addr + 4, self.port_image(addr)[4:])
@@ -618,7 +618,7 @@ class Objects(Terrains):
             heads = []
             p.probe_go_can_block_clear()
             for lst in (CLAN_LIST, IS_LIST):
-                movers = [self.new_object(True) for _ in range(rng.randrange(0, 6))]
+                movers = [self.new_object(2) for _ in range(rng.randrange(0, 6))]
                 for m in movers:
                     self.random_image(rng, m, [0], [self.new_type(rng)], [0])
                     x, y = (f32(rng.uniform(-300, 300)) for _ in range(2))

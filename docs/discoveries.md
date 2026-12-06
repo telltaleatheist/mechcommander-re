@@ -1444,6 +1444,8 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
 
 ## Capture, refit and carrying (MC1-108)
 
+- Ordering a capture (MC1-116): the order is refused when the target can be captured now, the opposite of what its
+  status asks for later; one on the pilot's own side, or one something else blocks, is refused too.
 - A refit vehicle's repair points are its fifth armor location's number: it spends them as it mends, and when they run
   out it can't refit. A repair bay has its own.
 - A refit mends a third of its amount each round, shared among the locations that are short: armor first, then

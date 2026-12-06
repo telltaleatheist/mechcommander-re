@@ -275,6 +275,19 @@ PROBE void probe_mw_call(MechWarrior* p, int32_t fn, const uint64_t* a, uint64_t
     case 66: out[0] = uint32_t(p->orderEject(int32_t(a[0]), int32_t(a[1]), int32_t(a[2]))); break;
     case 67: out[0] = uint32_t(p->orderUseFireRange(int32_t(a[0]))); break;
     case 68: out[0] = uint32_t(p->orderUseFireOdds(int32_t(a[0]))); break;
+    case 73:
+      out[0] = uint32_t(p->orderRefit(int32_t(a[0]), reinterpret_cast<GameObject*>(a[1]), uint32_t(a[2])));
+      break;
+    case 74:
+      out[0] = uint32_t(p->orderGetFixed(int32_t(a[0]), reinterpret_cast<GameObject*>(a[1]), uint32_t(a[2])));
+      break;
+    case 75:
+      out[0] = uint32_t(p->orderLoadIntoCarrier(int32_t(a[0]), reinterpret_cast<GameObject*>(a[1]), uint32_t(a[2])));
+      break;
+    case 76: out[0] = uint32_t(p->orderDeployElementals(int32_t(a[0]), uint32_t(a[1]))); break;
+    case 77:
+      out[0] = uint32_t(p->orderCapture(int32_t(a[0]), reinterpret_cast<GameObject*>(a[1]), uint32_t(a[2])));
+      break;
     case 70: reinterpret_cast<Mover*>(a[0])->playMessage(int32_t(a[1]), int32_t(a[2])); break;
     // Part 2d's (MC1-104): checkAlarms; an alarm's own handler by the alarm's number (6 and 7 with the cause a[1]).
     case 71: out[0] = uint32_t(p->checkAlarms()); break;

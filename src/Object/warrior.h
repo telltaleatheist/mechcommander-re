@@ -458,6 +458,17 @@ class MechWarrior {
                            int32_t range, uint32_t flags);
   int32_t orderWithdraw(int32_t unitOrder, int32_t origin, vector_3d goal);
   int32_t orderEject(int32_t unitOrder, int32_t unused, int32_t origin);
+  // MCX.EXE 2.99.7.2601 @ 0x006aa4a0 ?orderRefit@MechWarrior@@QAEJJPAVGameObject@@K@Z (MechWarrior::orderRefit)
+  int32_t orderRefit(int32_t origin, GameObject* bay, uint32_t flags);
+  // MCX.EXE 2.99.7.2601 @ 0x006aa630 ?orderGetFixed@MechWarrior@@QAEJJPAVGameObject@@K@Z (MechWarrior::orderGetFixed)
+  int32_t orderGetFixed(int32_t origin, GameObject* bay, uint32_t flags);
+  // MCX.EXE 2.99.7.2601 @ 0x006aa800 ?orderLoadIntoCarrier@MechWarrior@@QAEJJPAVGameObject@@K@Z
+  // (MechWarrior::orderLoadIntoCarrier)
+  int32_t orderLoadIntoCarrier(int32_t origin, GameObject* carrier, uint32_t flags);
+  // MCX.EXE 2.99.7.2601 @ 0x006aa9a0 ?orderDeployElementals@MechWarrior@@QAEJJK@Z (MechWarrior::orderDeployElementals)
+  int32_t orderDeployElementals(int32_t origin, uint32_t flags);
+  // MCX.EXE 2.99.7.2601 @ 0x006aab20 ?orderCapture@MechWarrior@@QAEJJPAVGameObject@@K@Z (MechWarrior::orderCapture)
+  int32_t orderCapture(int32_t origin, GameObject* target, uint32_t flags);
   int32_t orderUseFireRange(int32_t range);
   int32_t orderUseFireOdds(int32_t odds);
 };

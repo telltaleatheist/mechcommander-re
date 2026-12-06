@@ -12,6 +12,7 @@
 #include "Lib/File.h"
 #include "Lib/Heap.h"
 #include "Object/gameobj.h"
+#include "Object/mover.h"
 #include "Object/objevnt.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
@@ -52,7 +53,6 @@ void log(std::initializer_list<uint64_t> words) {
   goLog.insert(goLog.end(), words);
 }
 int32_t goLineAnswer = 1;
-std::vector<std::pair<GameObject*, int32_t>> goCanBlock;
 CameraList goCameras;
 Camera goCamera;
 int32_t goCameraAdded = 0;
@@ -64,10 +64,12 @@ int32_t goCameraAdded = 0;
 // A GameObject (kind 0) or a BigGameObject (1), in ordinary memory, init() run. Its block (BaseObject::blockOf, the
 // heapObjectNew header) is the original's object's address, so a contact names it as the original's does.
 PROBE GameObject* probe_go_new(int32_t kind, uint32_t block) {
-  const size_t size = kind == 0 ? sizeof(GameObject) : sizeof(BigGameObject);
+  const size_t size = kind == 0 ? sizeof(GameObject) : kind == 2 ? sizeof(Mover) : sizeof(BigGameObject);
   auto* raw = static_cast<uint8_t*>(std::calloc(1, 16 + size));
   std::memcpy(raw, &block, 4);
-  GameObject* o = kind == 0 ? static_cast<GameObject*>(::new (raw + 16) GameObject) : ::new (raw + 16) BigGameObject;
+  GameObject* o = kind == 0   ? static_cast<GameObject*>(::new (raw + 16) GameObject)
+                  : kind == 2 ? static_cast<GameObject*>(::new (raw + 16) Mover)
+                              : ::new (raw + 16) BigGameObject;
   o->init();
   return o;
 }
@@ -325,11 +327,6 @@ PROBE void probe_go_hooks(int32_t lineAnswer) {
   static decltype(line) lineFn = line;
   gameObjectHooks.mapLineOfSight = [](vector_3d f, vector_3d t) { return lineFn(6, f, t); };
   gameObjectHooks.mapLineOfFire = [](vector_3d f, vector_3d t) { return lineFn(7, f, t); };
-  gameObjectHooks.moverCanBlock = [](GameObject* o) -> int32_t {
-    for (auto& [obj, can] : goCanBlock)
-      if (obj == o) return can;
-    return 0;
-  };
   // What createObject makes (through probe_go_kill_world's types): an object, logged with its type's number.
   objectTypeHooks.createInstance = [](ObjectType* type) -> GameObject* {
     auto* made = static_cast<GameObject*>(::new BigGameObject);
@@ -410,8 +407,9 @@ PROBE void probe_go_mech_lists(GameObject* clan, GameObject* innerSphere) {
   lists[0].head = clan, lists[1].head = innerSphere;
   clanMechList = &lists[0], innerSphereMechList = &lists[1];
 }
-PROBE void probe_go_can_block(GameObject* o, int32_t can) { goCanBlock.emplace_back(o, can); }
-PROBE void probe_go_can_block_clear() { goCanBlock.clear(); }
+PROBE void probe_go_range(float range) { BlockCaptureRange = range; }
+PROBE void probe_go_can_block(GameObject* o, int32_t can) { static_cast<Mover*>(o)->numWeapons = uint8_t(can); }
+PROBE void probe_go_can_block_clear() {}
 
 // Camera 1 for onScreen: its fields from the original's 0x100 bytes (active, scale, position, the projection), or
 // none (present 0).

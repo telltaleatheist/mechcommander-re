@@ -61,8 +61,6 @@ struct GameObjectHooks {
   int32_t (*mapLineOfFire)(vector_3d from, vector_3d to) = nullptr;
   // ScenarioMap::getTerrainElevation on GameMap (unset: 0).
   float (*terrainElevation)(vector_3d position) = nullptr;
-  // A mover's byte +0x119 (getCaptureBlocker: not 0 for one that can block a capture). Unset: 0.
-  int32_t (*moverCanBlock)(class GameObject* mover) = nullptr;
 };
 extern GameObjectHooks gameObjectHooks;
 
