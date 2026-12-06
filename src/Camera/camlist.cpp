@@ -1,4 +1,3 @@
-// L:\mcx\Camera\Camlist.cpp: the camera list. docs/camera.md, "The camera list".
 #include "Camera/camlist.h"
 
 #include <cctype>
@@ -16,13 +15,12 @@ CameraList* cameraList = nullptr;
 char cameraPath[80];
 
 namespace {
-constexpr int32_t CAMERA_NOT_FOUND = int32_t(0xcabb0001);   // remove: not in the list
-constexpr int32_t CAMERA_GONE = int32_t(0xcabb0002);        // a camera's update: it ended (update goes back)
-constexpr int32_t CAMERA_NO_BLOCK = int32_t(0xcabb0003);    // init: neither Camera<n> nor ObjectCamera<n>
-constexpr int32_t CAMERA_NO_HEAP = int32_t(0xcabb0004);     // init: no memory for the heap
-constexpr int32_t CAMERA_TOO_MANY = int32_t(0xcabb0005);    // init: NumCameras over 4
+constexpr int32_t CAMERA_NOT_FOUND = int32_t(0xcabb0001);
+constexpr int32_t CAMERA_GONE = int32_t(0xcabb0002);
+constexpr int32_t CAMERA_NO_BLOCK = int32_t(0xcabb0003);
+constexpr int32_t CAMERA_NO_HEAP = int32_t(0xcabb0004);
+constexpr int32_t CAMERA_TOO_MANY = int32_t(0xcabb0005);
 
-// A name against a camera's (+0xc8, 8 bytes): equal up to the first NUL, or in all 8 bytes.
 bool sameName(const char* name, const uint8_t* cameraName) {
   for (int i = 0; i < 8; i++) {
     if (uint8_t(name[i]) != cameraName[i]) return false;
@@ -31,8 +29,7 @@ bool sameName(const char* name, const uint8_t* cameraName) {
   return true;
 }
 
-// _strupr in place. FIX (A): at most the name's 8 bytes (the original runs to a NUL; nothing ever writes the name,
-// so it is always the constructor's 8 zero bytes).
+// FIX (A): docs/fixes.md (CameraList::find).
 void upperName(uint8_t* name) {
   for (int i = 0; i < 8 && name[i] != 0; i++) name[i] = uint8_t(std::toupper(name[i]));
 }
@@ -48,8 +45,6 @@ CameraList::~CameraList() {
   Kill();
 }
 
-// The cameras let go, then their heap; the scale table (in that heap) and the pause and asked shapes forgotten, and
-// the interface's main window let go (a hook: the interface's, step 5).
 void CameraList::destroy() {
   destroying = 1;
   removeAll();
@@ -57,12 +52,12 @@ void CameraList::destroy() {
   field18 = nullptr;
   if (heap != nullptr) delete heap;
   heap = nullptr;
-  cameraHeap = nullptr;  // the port's copy of +0x1c (Camera::operator new reads it)
+  cameraHeap = nullptr;
   currentClass = -1;
   current = nullptr;
   lastCamera = nullptr;
   scaleTable = nullptr;
-  // FIX (A): their registrations for the shape drawing dropped with them (loadShape's, camera.cpp).
+  // FIX (A): docs/fixes.md (CameraList::destroy).
   if (pauseShape != nullptr) sprites::forgetTable(pauseShape);
   if (askedShape != nullptr) sprites::forgetTable(askedShape);
   pauseShape = nullptr;
@@ -71,9 +66,6 @@ void CameraList::destroy() {
 }
 
 namespace {
-// The fields the list's inline constructor doesn't write hold its block's bytes (a fresh heap's 0xff fill, or what
-// an earlier block left) until something writes them: render, update, or Camera::init's window or object-camera
-// keys. The port's camera lives outside its block, so they're copied from it (docs/camera.md, "The camera list").
 void leftFromBlock(Camera* c) {
   const uint8_t* b = cameraHeap->at(heapObjectAddress(cameraHeap, c));
   auto f = [b](uint32_t off) {
@@ -97,10 +89,6 @@ void leftFromBlock(Camera* c) {
 }
 }  // namespace
 
-// The cameras' heap made, then each of the FIT's NumCameras (at most 4): Camera<n>, or ObjectCamera<n> (one that
-// follows an object) when there is no Camera<n> (or no memory for one). Each is made with the constructor's
-// defaults, read from its block (Camera::init, id n + 1) and added. A camera whose init fails is left made, not
-// added.
 int32_t CameraList::init(const char* fitName, uint32_t heapSize) {
   heap = new UserHeap;
   cameraHeap = heap;
@@ -130,7 +118,6 @@ int32_t CameraList::init(const char* fitName, uint32_t heapSize) {
         hasTarget = 1;
         if (camera == nullptr) return CAMERA_NO_BLOCK;
       }
-      // The inline constructor: Camera::init's defaults (the same values), and the fields it leaves as the block's.
       camera->Camera::init();
       leftFromBlock(camera);
       n++;
@@ -141,7 +128,6 @@ int32_t CameraList::init(const char* fitName, uint32_t heapSize) {
   return 0;
 }
 
-// Always 0 (a link that couldn't be made is added as none: AddToTail ignores it).
 int32_t CameraList::add(Camera* camera) {
   auto* node = new CameraNode;
   node->camera = camera;
@@ -149,7 +135,6 @@ int32_t CameraList::add(Camera* camera) {
   return 0;
 }
 
-// The camera's link let go (not the camera); nothing while destroying.
 int32_t CameraList::remove(Camera* camera) {
   if (destroying != 0) return 0;
   Link* l = nullptr;
@@ -165,8 +150,6 @@ int32_t CameraList::remove(Camera* camera) {
   return 0;
 }
 
-// By name: the first 7 letters given, uppercased, against each camera's name, which is uppercased in place first.
-// The last camera looked at when none matches is not returned: none is.
 Camera* CameraList::find(const char* name) {
   Link* l = nullptr;
   int32_t more = Traverse(l);
@@ -183,7 +166,6 @@ Camera* CameraList::find(const char* name) {
   return nullptr;
 }
 
-// By class, and by name (as written, no case changed) when one is given.
 Camera* CameraList::find(int32_t cameraClass, const char* name) {
   Link* l = nullptr;
   int32_t more = Traverse(l);
@@ -195,8 +177,6 @@ Camera* CameraList::find(int32_t cameraClass, const char* name) {
   return nullptr;
 }
 
-// The next camera of the class after `camera`, wrapping around to the ones before it. A camera not in the list:
-// every camera of the class from the head (twice over), the first found.
 Camera* CameraList::findNext(Camera* camera, int32_t cameraClass) {
   Link* l = nullptr;
   int32_t more = Traverse(l);
@@ -220,7 +200,6 @@ Camera* CameraList::findNext(Camera* camera, int32_t cameraClass) {
   return nullptr;
 }
 
-// Every camera let go (the inline destructor: its view window let go, a hook, the interface's) with its link.
 void CameraList::removeAll() {
   Link* l = nullptr;
   int32_t more = Traverse(l);
@@ -242,7 +221,6 @@ void CameraList::removeAll() {
   current = nullptr;
 }
 
-// Every ready camera activated; the first that activates is shown.
 Camera* CameraList::activateAllReady() {
   current = nullptr;
   Link* l = nullptr;
@@ -255,8 +233,6 @@ Camera* CameraList::activateAllReady() {
   return current;
 }
 
-// The camera of that name activated when it isn't active, and shown when none is; returned even when its activate
-// failed.
 Camera* CameraList::activate(const char* name) {
   Link* l = nullptr;
   int32_t more = Traverse(l);
@@ -271,7 +247,6 @@ Camera* CameraList::activate(const char* name) {
   return nullptr;
 }
 
-// The same by class (and name when given); none when its activate fails.
 Camera* CameraList::activate(int32_t cameraClass, const char* name) {
   Link* l = nullptr;
   int32_t more = Traverse(l);
@@ -299,7 +274,6 @@ void CameraList::deactivateAll() {
   current = nullptr;
 }
 
-// Every active camera of that name deactivated; none is shown when it was.
 void CameraList::deactivate(const char* name) {
   Link* l = nullptr;
   int32_t more = Traverse(l);
@@ -313,7 +287,6 @@ void CameraList::deactivate(const char* name) {
   }
 }
 
-// The first camera of the class (and name) shown, unless that class is shown already.
 int32_t CameraList::changeCamera(int32_t cameraClass, const char* name) {
   if (currentClass != cameraClass) {
     Camera* camera = find(cameraClass, name);
@@ -322,7 +295,6 @@ int32_t CameraList::changeCamera(int32_t cameraClass, const char* name) {
   return 0;
 }
 
-// The camera shown deactivated and `camera` activated; shown when that succeeds (the old one kept to go back to).
 int32_t CameraList::changeCamera(Camera* camera) {
   int32_t result = 0;
   Camera* old = current;
@@ -338,8 +310,6 @@ int32_t CameraList::changeCamera(Camera* camera) {
   return result;
 }
 
-// The frame's view: the terrain's block lists cleared, then each active camera of that view window drawn as the
-// eye.
 void CameraList::renderView(void* window) {
   clearMoverList();
   clearList();
@@ -355,8 +325,6 @@ void CameraList::renderView(void* window) {
   eye = saved;
 }
 
-// Each active camera's update. One that ended (CAMERA_GONE) is deactivated; when it was shown, the one before it is
-// shown again if it activates. The last active camera's answer.
 int32_t CameraList::update() {
   int32_t result = 0;
   Link* l = nullptr;
@@ -383,7 +351,6 @@ Camera* CameraList::findCameraFromIDNumber(int32_t id) {
   return nullptr;
 }
 
-// The camera following that object.
 Camera* CameraList::findCameraFromObject(void* object) {
   if (object == nullptr) return nullptr;
   Link* l = nullptr;
@@ -392,7 +359,6 @@ Camera* CameraList::findCameraFromObject(void* object) {
   return nullptr;
 }
 
-// The first camera not active.
 Camera* CameraList::findNextAvailable() {
   Link* l = nullptr;
   for (int32_t more = Traverse(l); more != 0; more = Traverse(l))
@@ -400,10 +366,7 @@ Camera* CameraList::findNextAvailable() {
   return nullptr;
 }
 
-// Meant to find the ready, active camera whose window is on top (the window's vtable +0x88). As written, the window
-// compared with is read from address 0xdc (the top camera so far, always none, its +0xdc): the original faults on
-// the first ready, active camera. FIX (A): none is returned there instead. Otherwise the answer is reset for each
-// camera, so it could only have been the last one's.
+// FIX (A): docs/fixes.md (CameraList::findTopCameraWindow).
 Camera* CameraList::findTopCameraWindow() {
   Link* l = nullptr;
   int32_t more = Traverse(l);

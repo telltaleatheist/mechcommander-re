@@ -1,5 +1,3 @@
-// L:\mcx\Camera\Camera.cpp: the camera's core (where it looks, the ground's projection and its inverse, scrolling).
-// docs/camera.md.
 #include "Camera/camera.h"
 
 #include <cmath>
@@ -39,7 +37,7 @@ CameraHooks cameraHooks;
 
 Camera* eye = nullptr;
 uint8_t* scaleTable = nullptr;
-int32_t leaveSwoopyOff = 0x111d30;  // as the exe's data has it until a FIT sets it
+int32_t leaveSwoopyOff = 0x111d30;
 int32_t scaleEntry[7] = {9, 4, 3, 2, 1, -2, -4};
 UserHeap* cameraHeap = nullptr;
 int32_t drawCameraCircle = 0;
@@ -49,15 +47,12 @@ float currentScaleFactor = 0;
 int32_t lastZoom = 0;
 
 namespace {
-constexpr double DEGREES_TO_RADIANS = 0.0174532925199;  // the exe's (Camera.cpp's) constant
+constexpr double DEGREES_TO_RADIANS = 0.0174532925199;
 constexpr double RADIANS_TO_DEGREES = 57.2957795132;
 constexpr double SIXTY_DEGREES = 1.047197551194;
 
-// The x87's fcom equal test (C3): also true when either is a NaN.
 bool x87Equal(double a, double b) { return a == b || std::isnan(a) || std::isnan(b); }
 
-// render's paused screen: the whole screen darkened (its haze table -7, one polygon over the screen port), then the
-// shape (art's pause.shp or asked.shp, read into the object cache the first time) drawn.
 void darkenScreen() {
   const uint8_t* table = gamePalette->getHazePalette(-7);
   SCRNVERTEX corners[4] = {};
@@ -78,7 +73,7 @@ uint8_t* loadShape(uint8_t*& shape, const char* name, const char* error) {
     shape = static_cast<uint8_t*>(objectCache->malloc(size));
     file.read(shape, int32_t(size));
     file.close();
-    // FIX (A): the shape drawing reads a table only inside a registered range (Vfx/canvas.h, docs/sprites.md).
+    // FIX (A): docs/fixes.md (loadShape).
     sprites::registerTable(shape, size);
   }
   return shape;
@@ -98,8 +93,6 @@ void* Camera::operator new(size_t size) noexcept { return heapObjectNew(cameraHe
 void Camera::operator delete(void* p) { heapObjectDelete(cameraHeap, p); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006adef0 ?buildScaleTable@Camera@@QAEJXZ (Camera::buildScaleTable)
-// Seven tables of 256 bytes, each j / (entry + 1), from the camera list's heap. Its loop runs to the end of
-// scaleEntry by address, as written. Read by nothing ported yet (a sprite's scaled draw, MC1-44).
 int32_t Camera::buildScaleTable() {
   auto* table = static_cast<uint8_t*>(cameraHeap->malloc(0x700));
   scaleTable = table;
@@ -110,9 +103,6 @@ int32_t Camera::buildScaleTable() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006adf50 ?init@Camera@@UAEJPAVFitIniFile@@HJ@Z (Camera::init)
-// The camera's FIT block: its look, its view window (a window of its own, or the screen's pane when the FIT has
-// none) and, for a camera that follows (`hasTarget`), the following's settings, each with a default. A missing
-// MinScrollSpeed sets DistanceThreshold to 90, not itself (docs/camera.md).
 int32_t Camera::init(FitIniFile* file, int32_t hasTarget, int32_t cameraId) {
   int32_t result;
   if (scaleTable == nullptr && (result = buildScaleTable()) != 0) return result;
@@ -163,7 +153,7 @@ int32_t Camera::init(FitIniFile* file, int32_t hasTarget, int32_t cameraId) {
   if (file->readIdLong("SwoopyCamOff", leaveSwoopyOff) != 0) leaveSwoopyOff = 0;
   if (file->readIdLong("ScrollyCam", scrollyCam) != 0) scrollyCam = 0;
   if (file->readIdFloat("DistanceThreshold", distanceThreshold) != 0) distanceThreshold = 10.0f;
-  if (file->readIdFloat("MinScrollSpeed", minScrollSpeed) != 0) distanceThreshold = 90.0f;  // as written
+  if (file->readIdFloat("MinScrollSpeed", minScrollSpeed) != 0) distanceThreshold = 90.0f;
   if (file->readIdFloat("SpeedFactor", speedFactor) != 0) speedFactor = 50.0f;
   if (file->readIdFloat("CamDistance", camDistance) != 0) camDistance = 50.0f;
   if (file->readIdFloat("DistanceFactor", distanceFactor) != 0) distanceFactor = 25.0f;
@@ -175,15 +165,9 @@ int32_t Camera::init(FitIniFile* file, int32_t hasTarget, int32_t cameraId) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ae7c0 ?prepareBackground@Camera@@QAEXXZ (Camera::prepareBackground)
-// Empty.
 void Camera::prepareBackground() {}
 
 // MCX.EXE 2.99.7.2601 @ 0x006ae7d0 ?inverseProject@Camera@@QAEKAAVvector_2d@@AAVvector_3d@@@Z (Camera::inverseProject)
-// The map position under a screen point: the window's vertex nearest it, a square with that vertex as a corner
-// that holds the point (its corners' directions from the point all within 180 degrees of the next), then the
-// point's distance and angle from the square's top left vertex turned back through the 60-degree diamond the ground
-// is drawn as. Its height is that vertex's. With no such square, the nearest vertex at angle 0 and 10,000,000
-// pixels: far off the map. Always 0. docs/camera.md, "Screen to map".
 uint32_t Camera::inverseProject(vector_2d& screen, vector_3d& world) {
   TerrainWindow* w = terrainWindow;
   VertexManager* vm = Terrain::vertexManager;
@@ -191,11 +175,11 @@ uint32_t Camera::inverseProject(vector_2d& screen, vector_3d& world) {
   const int32_t sy = int16_t(crt_ftol(std::floor(double(screen.y))));
   uint32_t nearest = 0;
   int32_t index = 0;
-  int32_t best = 0x40000000;  // the bits of 2.0f, compared as an integer
+  int32_t best = 0x40000000;
   for (int32_t i = 0; i < w->numVertices; i++) {
     const Vertex& v = w->vertices[i];
     const int32_t dx = sx - v.px, dy = sy - v.py;
-    const int32_t d = int32_t(uint32_t(dy) * uint32_t(dy) + uint32_t(dx) * uint32_t(dx));  // imul: wraps
+    const int32_t d = int32_t(uint32_t(dy) * uint32_t(dy) + uint32_t(dx) * uint32_t(dx));
     if (d < best) {
       best = d;
       nearest = vm->addressOf(&v);
@@ -225,9 +209,9 @@ uint32_t Camera::inverseProject(vector_2d& screen, vector_3d& world) {
       }
       const double deg = std::acos(double(dx)) * RADIANS_TO_DEGREES;
       a[k] = float(deg);
-      if (!(dy >= 0.0f)) a[k] = float(360.0 - deg);  // x87 C0: less, or unordered
+      if (!(dy >= 0.0f)) a[k] = float(360.0 - deg);
     }
-    double d1 = double(a[1]) - double(a[0]);  // kept unrounded
+    double d1 = double(a[1]) - double(a[0]);
     if (d1 < 0.0) d1 += 360.0;
     float d2 = float(double(a[2]) - double(a[1]));
     if (d2 < 0.0f) d2 = float(double(d2) + 360.0);
@@ -235,7 +219,6 @@ uint32_t Camera::inverseProject(vector_2d& screen, vector_3d& world) {
     if (d3 < 0.0f) d3 = float(double(d3) + 360.0);
     float d4 = float(double(a[0]) - double(a[3]));
     if (d4 < 0.0f) d4 = float(double(d4) + 360.0);
-    // Each <= 180, unordered passing as x87's compare does.
     auto within = [](double d) { return !(d > 180.0); };
     if (!within(d1) || !within(d2) || !within(d3) || !within(d4)) continue;
     found = &b;
@@ -267,9 +250,6 @@ uint32_t Camera::inverseProject(vector_2d& screen, vector_3d& world) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006aeb80 ?update@Camera@@UAEJXZ (Camera::update)
-// A frame's move: following its target (a hook until BaseObject, MC1-44), then setPosition, the terrain window
-// updated when the target changed or the game is paused, and the position projected for the terrain's drawing.
-// -1 for a camera not yet set (mode -1).
 int32_t Camera::update() {
   vector_3d pos = position;
   if (mode != 0) {
@@ -287,11 +267,6 @@ int32_t Camera::update() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006af420 ?render@Camera@@UAEXXZ (Camera::render)
-// A frame of the view, as the eye (the camera list's renderView): drawn in its view window's pane (a hook, the
-// interface's), its sizes and the projection's sin and cos redone when the pane's size changed, every sprite frame
-// let go when the zoom changed, then the terrain, the grid, the craters and the objects (hooks: step 5) added to the
-// draw list, again if the sprites were let go meanwhile, sorted and drawn. Over them: the camera circle (a debug
-// view), and the paused game's darkened screen and shape. docs/camera.md, "Drawing a frame".
 void Camera::render() {
   MaxObjectsDrawn = 0;
   PANE* savedPane = globalPane;
@@ -330,8 +305,6 @@ void Camera::render() {
   ElementList->sort();
   ElementList->draw();
   if (drawCameraCircle != 0) {
-    // The window's point turned to a map position and drawn back as a dot (color 0xfe): the ground's projection
-    // from the camera's position, without its height's (only the difference's).
     vector_2d point{0, 0};
     int32_t px, py;
     if (cameraHooks.circlePoint && cameraHooks.circlePoint(this, px, py) != 0) {
@@ -367,8 +340,6 @@ void Camera::render() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006afa70 ?activate@Camera@@UAEJXZ (Camera::activate)
-// Ready cameras become active (an active one stops here); its window shown (a hook: the interface's); a terrain
-// window made for it the first time and updated; a following camera finds its target again.
 int32_t Camera::activate() {
   if (ready != 0) {
     if (active != 0) return 0;
@@ -391,7 +362,6 @@ void Camera::deactivate() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006afb30 ?changeTarget@Camera@@UAEJPAVBaseObject@@H@Z (Camera::changeTarget)
-// Follows `object` (or the fallback, or nothing); `jump` puts the camera on it at once, else update moves it there.
 int32_t Camera::changeTarget(void* object, int32_t jump) {
   target = object;
   if (object == nullptr) object = fallbackTarget;
@@ -408,7 +378,6 @@ int32_t Camera::changeTarget(void* object, int32_t jump) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006afbc0 ?changeTarget@Camera@@UAEJJJH@Z (Camera::changeTarget)
-// The same for the object with that part number (on a mission) or id (-1: the target kept).
 int32_t Camera::changeTarget(int32_t part, int32_t objectId, int32_t jump) {
   if (part == 0) {
     if (objectId != -1) target = cameraHooks.findObject ? cameraHooks.findObject(0, objectId) : nullptr;
@@ -429,7 +398,6 @@ int32_t Camera::changeTarget(int32_t part, int32_t objectId, int32_t jump) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006afc80 ?vertexProject@Camera@@QAEHJJAAVvector_2d@@@Z (Camera::vertexProject)
-// Where a map vertex was last drawn (its block and place clamped to the map): 0 and (10000, 10000) when it wasn't.
 int32_t Camera::vertexProject(int32_t block, int32_t vertex, vector_2d& screen) {
   if (block < 0) block = 0;
   if (block >= Terrain::totalBlocks) block = Terrain::totalBlocks - 1;
@@ -447,8 +415,6 @@ int32_t Camera::vertexProject(int32_t block, int32_t vertex, vector_2d& screen) 
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006afd10 ?scrollCamera@Camera@@QAEXJJ@Z (Camera::scrollCamera)
-// Moves the view `dx` right and `dy` down the screen: on the map, turned 45 degrees. A following camera lets go of
-// its target first (changeTarget(nullptr, 0), which updates it).
 void Camera::scrollCamera(int32_t dx, int32_t dy) {
   const vector_3d from = position;
   if (target != nullptr) changeTarget(nullptr, 0);
@@ -457,9 +423,6 @@ void Camera::scrollCamera(int32_t dx, int32_t dy) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006afd90 ?setPosition@Camera@@QAEXVvector_3d@@@Z (Camera::setPosition)
-// Puts the camera at `pos`, kept inside the map's diamond: the map's half side less a margin that shrinks as the
-// view nears an edge's middle (where it shows past the map), more zoomed out. Inside, its height is the ground's.
-// docs/camera.md, "Keeping to the map".
 void Camera::setPosition(vector_3d pos) {
   position = pos;
   const double half = double(Terrain::verticesBlockSide * Terrain::blocksMapSide) * double(Terrain::metersPerVertex) * 0.5;
@@ -474,7 +437,7 @@ void Camera::setPosition(vector_3d pos) {
   if (cameraScale != 1) {
     double v = 375.0;
     for (float d : {d1, d2, d3, d4})
-      if (!(d >= 1675.0f)) {  // x87 C0: less, or unordered
+      if (!(d >= 1675.0f)) {
         v = double(d) - 1300.0;
         break;
       }
@@ -493,7 +456,7 @@ void Camera::setPosition(vector_3d pos) {
   const float sum = float(x + y);
   const float negEdge = float(-edge);
   const bool a = edge < yMinusX;
-  const bool b = !(yMinusX >= double(negEdge));  // x87 C0: less, or unordered
+  const bool b = !(yMinusX >= double(negEdge));
   const bool c = edge < double(sum);
   const bool d = !(double(sum) >= double(negEdge));
   if (a) {
@@ -534,7 +497,6 @@ void Camera::setPosition(vector_3d pos) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b0840 ?init@Camera@@UAEXXZ (Camera::init, emitted in Camlist.obj)
-// The constructor's defaults.
 void Camera::init() {
   pixelScalar = 1.0f;
   width = 400.0f;
@@ -573,19 +535,13 @@ void Camera::init() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b01c0 ?init@TerrainCamera@@UAEXXZ (TerrainCamera::init)
-// Camera's defaults, written out again. Never called; preserved.
 void TerrainCamera::init() { Camera::init(); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b02d0 ?init@TerrainCamera@@UAEJPAVFitIniFile@@@Z (TerrainCamera::init)
-// Never called; preserved.
 int32_t TerrainCamera::init(FitIniFile* file) { return Camera::init(file, 0, 0); }
 
-// ---- Camera::init from a CamData, and the camera's windows (MC1-97): the view window, the interface's main window
-// (mainHolder) and ToggleZoom, and the hooks they fill. docs/camera.md, "The windows".
 
 // MCX.EXE 2.99.7.2601 @ 0x006ae550 ?init@Camera@@UAEJPAUCamData@@H@Z (Camera::init)
-// init(FIT)'s work from a saved layout: the look copied, a view window of its own (never a pane of mainHolder), and
-// a terrain window. One that follows takes the last of the home side's mechs this machine runs as its part.
 int32_t Camera::init(CamData* data, int32_t hasTarget) {
   int32_t result;
   if (scaleTable == nullptr && (result = buildScaleTable()) != 0) return result;
@@ -602,14 +558,13 @@ int32_t Camera::init(CamData* data, int32_t hasTarget) {
   const int32_t right = crt_ftol(double(data->left) + double(data->width));
   auto* view = new viewWindow;
   window = view;
-  // FIX (A): the original calls init on a window it failed to make; here the error init(FIT) gives then.
+  // FIX (A): docs/fixes.md (Camera::init).
   if (view == nullptr) return -0x303fffe;
   const uint32_t w = uint32_t(right - int32_t(data->left));
   const uint32_t h = uint32_t(bottom - int32_t(data->top));
   if ((result = view->init(int32_t(data->left), int32_t(data->top), int32_t(w), int32_t(h), nullptr)) != 0)
     return result;
   view->setWindowCamera(this);
-  // 150 pixels here, 250 in viewWindow::resize (docs/camera.md).
   if (leaveSwoopyOff == 0) swoopy = view->width() < 150 || view->height() < 150 ? 0 : 1;
   width = float(double(w));
   height = float(double(h));
@@ -617,7 +572,7 @@ int32_t Camera::init(CamData* data, int32_t hasTarget) {
   projCos = float(std::cos(double(projectionAngle) * DEGREES_TO_RADIANS));
   halfWidth = float(double(w) * 0.5);
   halfHeight = float(double(height) * 0.5);
-  // FIX (A): no terrain (the original's newWindow reads through null): no terrain window.
+  // FIX (A): docs/fixes.md (Camera::init).
   terrainWindow = land != nullptr ? land->newWindow(this) : nullptr;
   if (terrainWindow != nullptr) {
     if (hasTarget == 0) {
@@ -626,7 +581,7 @@ int32_t Camera::init(CamData* data, int32_t hasTarget) {
       partNumber = data->partNumber;
       objectClassId = data->objectClassId;
       mode = 1;
-      // FIX (A): no home team or mech list (the original reads through null): nothing taken.
+      // FIX (A): docs/fixes.md (Camera::init, the home team and mech list).
       ObjectQueueNode* list = nullptr;
       if (homeTeam != nullptr) list = homeTeam->alignment == 1 ? innerSphereMechList : clanMechList;
       for (BaseObject* obj = list != nullptr ? list->head : nullptr; obj != nullptr; obj = obj->queueNext) {
@@ -644,7 +599,6 @@ aMainWindow* mainHolder = nullptr;
 ViewBoxDrawn viewBoxDrawn;
 
 // MCX.EXE 2.99.7.2601 @ 0x006ad150 ?init@viewWindow@@UAEJJJJJPAD@Z (viewWindow::init)
-// aObject's init (not aTitleWindow's: no bars), then its own fields cleared.
 int32_t viewWindow::init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name) {
   const int32_t result = aObject::init(x, y, w, h, name);
   if (result != 0) return result;
@@ -660,17 +614,13 @@ int32_t viewWindow::init(int32_t x, int32_t y, int32_t w, int32_t h, const char*
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ad1b0 ?destroy@viewWindow@@UAEXXZ (viewWindow::destroy)
-// Its camera taken off the camera list (the camera itself kept), then aObject's destroy.
 void viewWindow::destroy() {
-  // FIX (A): no camera list (the original's remove reads through null).
+  // FIX (A): docs/fixes.md (viewWindow::destroy).
   if (GetCamera() != nullptr && cameraList != nullptr) cameraList->remove(GetCamera());
   aObject::destroy();
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ad1e0 ?handleEvent@viewWindow@@UAEXPAVaEvent@@@Z (viewWindow::handleEvent)
-// Closing it deactivates its camera; the zoom key toggles full size and zoomed out (zoomed out only, when paused,
-// in a network game or on a 45-degree-only machine); a pane of mainHolder hands its events to the interface. A
-// click in a view that isn't the active pane swaps the two cameras' targets (or places).
 void viewWindow::handleEvent(aEvent* event) {
   lastEvent = *event;
   const int32_t type = event->type;
@@ -708,7 +658,7 @@ void viewWindow::handleEvent(aEvent* event) {
     aObject::handleEvent(event);
     return;
   }
-  // FIX (A): no mainHolder (the original reads through null; a view's click always has one in the game).
+  // FIX (A): docs/fixes.md (viewWindow::handleEvent).
   if (type == 1 && mainHolder != nullptr && mainHolder->GetActivePane() != nullptr) {
     Camera* active = mainHolder->GetActivePane()->GetCamera();
     Camera* mine = GetCamera();
@@ -735,7 +685,6 @@ void viewWindow::handleEvent(aEvent* event) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ad4e0 ?resize@viewWindow@@UAEXJJ@Z (viewWindow::resize)
-// On the 40-pixel grid when it snaps; its camera takes the new size (swoopy only from 250 pixels each way).
 void viewWindow::resize(int32_t w, int32_t h) {
   if (gridSnap != 0) {
     w -= w % 40;
@@ -758,15 +707,13 @@ void viewWindow::resize(int32_t w, int32_t h) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ad5f0 ?display@viewWindow@@UAEXXZ (viewWindow::display)
-// The mission drawn into it (until scenarioEndTurn), the network statistics on the first camera's view, its
-// children, the drag box (wiped once when it goes), and its frame.
 void viewWindow::display() {
   if (showing == 0) return;
   if (IsHidden() != 0 && slide == 0) return;
   if (events.scenario != nullptr &&
       (events.scenarioEndTurn == -1 || events.turn < events.scenarioEndTurn)) {
     if (cameraHooks.scenarioRender) cameraHooks.scenarioRender(this);
-    // FIX (A): a view with no camera (the original reads its id through null).
+    // FIX (A): docs/fixes.md (viewWindow::display).
     Camera* cam = GetCamera();
     void* session = events.MPlayer != nullptr && cameraHooks.session ? cameraHooks.session() : nullptr;
     if (cam != nullptr && cam->id == 1 && session != nullptr && events.displayProfileData == 2 &&
@@ -812,7 +759,6 @@ void viewWindow::leave() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ad820 ?setWindowCamera@viewWindow@@QAEXPAVCamera@@@Z (viewWindow::setWindowCamera)
-// Camera 1's view gets back color 0xef, camera 2's 0xf8 (others keep theirs).
 void viewWindow::setWindowCamera(Camera* cam) {
   camera = cam;
   if (cam == nullptr) return;
@@ -823,7 +769,6 @@ void viewWindow::setWindowCamera(Camera* cam) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ad860 ?drawBox@viewWindow@@UAEXEJJJJ@Z (viewWindow::drawBox)
-// Four lines on its pane; -1 for a side: its edge.
 void viewWindow::drawBox(uint8_t color, int32_t left, int32_t top, int32_t right, int32_t bottom) {
   if (left == -1) left = 0;
   if (top == -1) top = 0;
@@ -837,12 +782,11 @@ void viewWindow::drawBox(uint8_t color, int32_t left, int32_t top, int32_t right
 
 // MCX.EXE 2.99.7.2601 @ 0x006ad930 ?ToggleZoom@@YAXXZ (ToggleZoom)
 void ToggleZoom() {
-  // FIX (A): no mainHolder (the original reads through null).
+  // FIX (A): docs/fixes.md (ToggleZoom).
   if (mainHolder != nullptr) mainHolder->ZoomActivePane();
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ad940 ?init@aMainWindow@@QAEJXZ (aMainWindow::init)
-// The whole screen; the clock drawn on the first display.
 int32_t aMainWindow::init() {
   clockTime = -1.0f;
   const int32_t h = application->height();
@@ -851,8 +795,6 @@ int32_t aMainWindow::init() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ad980 ?init@aMainWindow@@UAEJJJJJPAD@Z (aMainWindow::init)
-// The holder, and its clock: 40 pixels wide, lineFont's height at 1.5 plus 4 high (24 without whiteFont), back
-// color 0x10, put at the active pane's top right; the holder behind everything (depth -50).
 int32_t aMainWindow::init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name) {
   const int32_t result = aHolderObject::init(x, y, w, h, name);
   if (result != 0) return result;
@@ -862,7 +804,6 @@ int32_t aMainWindow::init(int32_t x, int32_t y, int32_t w, int32_t h, const char
   font->scale = 1.5f;
   font->scaled = 1;
   int32_t high;
-  // whiteFont tested, lineFont measured, as written.
   if (guiFonts.whiteFont == nullptr) {
     high = 0x18;
   } else {
@@ -888,7 +829,6 @@ void aMainWindow::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006adab0 ?handleEvent@aMainWindow@@UAEXPAVaEvent@@@Z (aMainWindow::handleEvent)
-// The screen's size changed (0x12): resized to it.
 void aMainWindow::handleEvent(aEvent* event) {
   if (event->type == 0x12) {
     const int32_t h = application->height();
@@ -899,13 +839,11 @@ void aMainWindow::handleEvent(aEvent* event) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006adaf0 ?display@aMainWindow@@UAEXXZ (aMainWindow::display)
-// The panes, then, in a mission with a time limit, the clock redrawn whenever actualTime moved: the minutes and
-// seconds left in white, "00:00" in red once the time is up.
 void aMainWindow::display() {
   if (showing == 0) return;
   if (IsHidden() != 0 && slide == 0) return;
   aHolderObject::display();
-  // FIX (A): no scenario (the original reads its time limit through null).
+  // FIX (A): docs/fixes.md (aMainWindow::display).
   if (events.scenario == nullptr || events.scenario->timeLimit == 0) return;
   if (x87Equal(double(clockTime), double(events.actualTime))) return;
   clockTime = events.actualTime;
@@ -920,7 +858,7 @@ void aMainWindow::display() {
     letter = uint32_t(int32_t(int16_t(crt_ftol(std::floor(double(int32_t(letter)) * double(font->scale))))));
   const int32_t high = c->height();
   const double left = double(events.scenario->timeLimit) - double(events.actualTime);
-  char text[32];  // FIX (A): the original's 8 bytes on the stack, overrun from 10,000 minutes on
+  char text[32];  // FIX (A): docs/fixes.md (aMainWindow::display).
   int32_t color;
   int32_t room;
   PANE* pane;
@@ -942,7 +880,6 @@ void aMainWindow::display() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006add10 ?Retile@aMainWindow@@UAEXXZ (aMainWindow::Retile)
-// The panes laid out, then the clock put 2 pixels in from the active pane's right edge, 2 down.
 void aMainWindow::Retile() {
   aHolderObject::Retile();
   aObject* pane = GetActivePane();
@@ -956,9 +893,8 @@ void aMainWindow::SetVertical(int32_t on) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006add90 ?SetTiled@aMainWindow@@UAEXH@Z (aMainWindow::SetTiled)
-// Tiling shows the other pane, so its camera is activated first; untiling deactivates it after.
 void aMainWindow::SetTiled(int32_t on) {
-  // FIX (A): a pane with no camera (the original calls through null), here and below.
+  // FIX (A): docs/fixes.md (aMainWindow::SetTiled).
   if (on != 0 && GetInactivePane() != nullptr) {
     if (Camera* cam = GetInactivePane()->GetCamera()) cam->activate();
   }
@@ -969,10 +905,9 @@ void aMainWindow::SetTiled(int32_t on) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ade00 ?ZoomActivePane@aMainWindow@@QAEXXZ (aMainWindow::ZoomActivePane)
-// The active pane's camera toggled as the view window's zoom key does.
 void aMainWindow::ZoomActivePane() {
   if (activePane < 0) return;
-  // FIX (A): a pane number past the two, or an empty pane (the original reads past the panes or through null).
+  // FIX (A): docs/fixes.md (aMainWindow::ZoomActivePane).
   if (activePane > 1 || panes[activePane] == nullptr) return;
   Camera* cam = panes[activePane]->GetCamera();
   if (cam == nullptr) return;
@@ -988,17 +923,12 @@ void aMainWindow::ZoomActivePane() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ade90 ?SetActivePane@aMainWindow@@UAEXPAVaObject@@@Z (aMainWindow::SetActivePane)
-// The holder's, then the active pane asked for and not used.
 void aMainWindow::SetActivePane(aObject* pane) {
   aHolderObject::SetActivePane(pane);
   GetActivePane();
 }
 
-// The hooks the windows fill (useViewWindows).
 namespace {
-// Camera::init(FIT)'s view window (0x006adf50, from its window part): a viewWindow, in a window of its own (an
-// aEmptyTitleWindow with its zoom and close buttons and the resize corner) or, for the FIT's MainWindow, a pane of
-// mainHolder (made the first time), added only for a ready camera.
 int32_t makeViewWindow(Camera* camera, uint32_t left, uint32_t top, uint32_t right, uint32_t bottom,
                        int32_t cameraId) {
   auto* view = new viewWindow;
@@ -1042,16 +972,14 @@ viewWindow* viewOf(Camera* camera) { return static_cast<viewWindow*>(static_cast
 
 void useViewWindows() {
   cameraHooks.makeWindow = makeViewWindow;
-  // activate's (0x006afa70): the window's holder put back on the screen, then the window drawn.
   cameraHooks.showWindow = [](Camera* camera) {
     viewWindow* view = viewOf(camera);
-    // FIX (A): no window (the original draws through null).
+    // FIX (A): docs/fixes.md (useViewWindows).
     if (view == nullptr) return;
     if (view->parent != nullptr) events.screenWindow->addChild(view->parent);
     view->draw();
   };
   cameraHooks.windowPane = [](Camera* camera) { return viewOf(camera)->frame(); };
-  // render's (0x006af420): the last event's point in the object it went to.
   cameraHooks.circlePoint = [](Camera* camera, int32_t& x, int32_t& y) {
     viewWindow* view = viewOf(camera);
     aObject* object = view->lastEvent.object;
@@ -1060,7 +988,6 @@ void useViewWindows() {
     x = view->lastEvent.x - object->globalX();
     return int32_t(1);
   };
-  // The camera list's (0x006b0cc0, 0x006b0a80).
   cameraHooks.destroyWindow = [](Camera* camera) {
     viewWindow* view = viewOf(camera);
     view->destroy();
@@ -1072,7 +999,6 @@ void useViewWindows() {
     delete mainHolder;
     mainHolder = nullptr;
   };
-  // ScrollScreen's (0x00611cd0).
   scrollHooks.mainCamera = []() -> Camera* {
     if (mainHolder == nullptr || mainHolder->GetActivePane() == nullptr) return nullptr;
     return mainHolder->GetActivePane()->GetCamera();
