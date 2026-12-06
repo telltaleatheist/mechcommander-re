@@ -1420,6 +1420,19 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
   its group), and past 127 over the ones before the list (its weapon and pilot pointers), which would break it. Only a
   hand-made profile could carry that many.
 
+## Ground vehicles (MC1-118)
+
+- A vehicle's combat value is its profile's BattleRating when it has one; only without it is the value added up from
+  its weapons, its structure and armor, its speed and its parts, as the elementals' (the last four bytes of its name
+  field counted as a number, ten times the target-movement modifier for its speed).
+- How well a vehicle works, for its effectiveness, is its armor and its weapons' share times its pilot's wounds: 1,
+  0.95, 0.85, 0.75, 0.5, 0.3, and 0 for the sixth wound. Each side's armor counts for 40 to 100 percent by what is
+  left, the turret's only if it has armor at all. A destroyed or disabled vehicle is worth 0.
+- A disabled vehicle smokes: a smoke object is made for it, at its position.
+- A vehicle's marine (the crew that gets out) is the same "Hicks" elemental a building's marines are, from the same
+  profile, on the vehicle's side and with the vehicle's pilot, which stops thinking and is told to run to the
+  point (0, 0, 0).
+
 ## Marines (MC1-91)
 
 - A destroyed building's marines need pilots: each takes one of the mission's pilots who isn't on your side and has no

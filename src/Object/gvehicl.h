@@ -1,9 +1,10 @@
 #pragma once
-// object\gvehicl: a ground vehicle's type (the original's L:\mcx\Object\Gvehicl.cpp, the type). docs/objects.md.
+// object\gvehicl: a ground vehicle and its type (the original's L:\mcx\Object\Gvehicl.cpp). docs/objects.md, docs/vehicles.md.
 #include "Object/mover.h"
 #include "Object/objtype.h"
 
 class DynamicsType;
+class FitIniFile;
 
 // How vehicles avoid crashing into each other, when their type's MovementSystem block doesn't say.
 extern int32_t DefaultGroundVehicleCrashAvoidSelf;  // 0x007903ec 1
@@ -63,23 +64,62 @@ class GroundVehicleType : public ObjectType {
   int32_t loadHotSpots(FitIniFile*) { return 0; }
 };
 
-// ---- GroundVehicle: class 3, vtable 0x0077e208. What a refit vehicle, a carrier and a prison truck keep
-// (MC1-108); the rest of it is the vehicles' story. docs/vehicles.md.
+// ---- GroundVehicle: class 3, 0x948 bytes, vtable 0x0077e208. docs/vehicles.md.
 class GroundVehicle : public Mover {
  public:
-  int32_t field8c4 = 0;                      // +0x8c4 (a captured vehicle's, isCaptureable)
-  int32_t canRefit = 0;                      // +0x8c8 its type's refit points are kept in its armor (a refit vehicle)
-  int32_t refitting = 0;                     // +0x8cc 1 while it refits a unit (TacticalOrder 0x16's status)
-  int32_t canCarry = 0;                      // +0x8e8 its type's ElementalCarrier
-  GameObject* carried[10] = {};              // +0x8ec the elementals it carries (loaded: 0x18, unloaded: 0x19)
-  MechWarrior* seatPilots[4] = {};           // +0x914 the pilots it carries to a prison, one a seat
-  uint8_t seats = 0;                         // +0x924 its type's Seats
+  int32_t field8a0 = 0;                      // +0x8a0
+  int32_t field8a4 = 1;                      // +0x8a4
+  int32_t field8a8 = 1;                      // +0x8a8
+  float turretRotation = 0;                  // +0x8ac
+  int32_t field8b0 = 0;                      // +0x8b0
+  int32_t field8b4 = 1;                      // +0x8b4 init(type) writes it with field8b8
+  int32_t field8b8 = 0;                      // +0x8b8 1 a GVAppearance, 0 a PUAppearance
+  int32_t statusWindow = 0;                  // +0x8bc
+  GameObject* smoke = nullptr;               // +0x8c0
+  int32_t field8c4 = 0;                      // +0x8c4
+  int32_t canRefit = 0;                      // +0x8c8
+  int32_t refitting = 0;                     // +0x8cc
+  int32_t mineSweeper = 0;                   // +0x8d0 its type's MineSweeper
+  float field8d4 = -1.0f;                    // +0x8d4
+  int32_t layingMines = 0;                   // +0x8d8
+  int32_t minesToLay = 0;                    // +0x8dc its type's MinesToLay
+  int32_t field8e0 = -1;                     // +0x8e0
+  int32_t field8e4 = -1;                     // +0x8e4
+  int32_t canCarry = 0;                      // +0x8e8
+  GameObject* carried[10] = {};              // +0x8ec
+  MechWarrior* seatPilots[4] = {};           // +0x914
+  uint8_t seats = 0;                         // +0x924
+  char* crew = nullptr;                      // +0x928 in systemHeap
+  int32_t notMineYet = 0;                    // +0x92c
+  Mover* marine = nullptr;                   // +0x930 the pilot createVehiclePilot made
+  int32_t field934 = 0;                      // +0x934
+  int32_t battleRating = 0;                  // +0x938 the profile's BattleRating (-1 none)
+  int32_t descIndex = 0;                     // +0x93c
+  int32_t nameIndex = 0;                     // +0x940
+  int32_t field944 = 0;                      // +0x944
 
   GroundVehicle() { objectClass = 3; }
+  // MCX.EXE 2.99.7.2601 @ 0x0066a3f0 ??_EGroundVehicle@@UAEPAXI@Z (GroundVehicle's vector deleting destructor)
+  ~GroundVehicle() override { GroundVehicle::destroy(); }
+
+  int32_t init(ObjectType* type) override;  // +0x00
+  void init() override;                     // +0x04
+  void destroy() override;                  // +0x08
+  // +0x28 MCX.EXE 2.99.7.2601 @ 0x0066d650 ?getPositionFromHS@GroundVehicle@@UAE?AVvector_3d@@K@Z
+  vector_3d getPositionFromHS(uint32_t) override { return position; }
+  int32_t init(FitIniFile* file) override;  // +0x48
+  int32_t setControl(uint32_t controlType, uint32_t dataType, int32_t id) override;  // +0x60
   // +0x120 MCX.EXE 2.99.7.2601 @ 0x0066a340 ?isCaptureable@GroundVehicle@@UAEHXZ (GroundVehicle::isCaptureable)
   int32_t isCaptureable() override;
   // +0x1b0 MCX.EXE 2.99.7.2601 @ 0x0066a390 ?getRefitPoints@GroundVehicle@@UAEMXZ (GroundVehicle::getRefitPoints)
   float getRefitPoints() override;
   // +0x1b4 MCX.EXE 2.99.7.2601 @ 0x0066a3b0 ?burnRefitPoints@GroundVehicle@@UAEHM@Z (GroundVehicle::burnRefitPoints)
   int32_t burnRefitPoints(float points) override;
+  int32_t calcCV(int maximum) override;     // +0x268
+  float getTotalEffectiveness() override;   // +0x274
+  void disable(int32_t cause) override;     // +0x30c
+  // +0x368 MCX.EXE 2.99.7.2601 @ 0x0066a380 ?getIfaceName@GroundVehicle@@UAEPADXZ (GroundVehicle::getIfaceName)
+  const char* getIfaceName() override { return ifaceName; }
+  // MCX.EXE 2.99.7.2601 @ 0x0066dc40 ?createVehiclePilot@GroundVehicle@@QAEXXZ (GroundVehicle::createVehiclePilot)
+  void createVehiclePilot();
 };
