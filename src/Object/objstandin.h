@@ -1,13 +1,8 @@
 #pragma once
-// What the appearances and actors read of the objects that are still to come (Mover, BattleMech, GroundVehicle,
-// Turret and their types, MechWarrior): one stand-in object, a BigGameObject (gameobj.h, the real base) with those
-// classes' fields at their original offsets and the answers of their virtual functions. Each later story replaces
-// its part with the real class. docs/appearance.md, "The objects drawn".
 #include <cstdint>
 
 #include "Object/gameobj.h"
 
-// An object's type, as the appearances read it (the movers' and buildings' types, still to come).
 struct ObjectTypeStandIn {
   int32_t objectTypeNum = 0;  // +0x04 its number (an arm's crash-report name: "%i")
   int32_t damageLevel = 0;    // +0x30 the damage that destroys it (the health bars' full length)
@@ -16,7 +11,6 @@ struct ObjectTypeStandIn {
   float** hotSpotHeights = nullptr;
 };
 
-// A mover's pilot (MechWarrior), as MechActor reads it.
 struct MechWarriorStandIn {
   int32_t field964 = 0;  // +0x964 while 4, the jump sets +0xa74
   uint8_t fieldA74 = 0;  // +0xa74 2 at a jump's start, 3 at its landing
@@ -40,14 +34,12 @@ class ObjectStandIn : public BigGameObject {
   float leftArmRotation = 0;  // +0x8e8
   float field934 = 0;         // +0x934 a mech's: drawTargetDamage's damage scale
 
-  // A stand-in is no object of the world's: ordinary memory, not objectCache.
   static void* operator new(size_t size) { return ::operator new(size); }
   static void operator delete(void* p) noexcept { ::operator delete(p); }
 
   // The type, as the appearances read it (getObjectType, +0x10, on the classes still to come).
   ObjectTypeStandIn* standInType() { return typeStandIn; }
-  // The subclasses' answers the appearances call (each on its class's vtable).
-  // getTeam's +0x04, the one word read of the team (MechActor::drawTargetDamage).
+  // +0x04
   virtual int32_t getTeamWord4() { return 0; }
   // Mover::getPilot (0x0065b890, +0x110), as MechActor reads it.
   virtual MechWarriorStandIn* standInPilot() { return nullptr; }

@@ -13,13 +13,10 @@ class SensorSystem;
 class SortList;
 struct _PotentialContact;
 
-// The parts of the movers, their pilots, the scenario and the network the teams reach, which later stories port:
 // hooks until then. FIX (A): the original reads their fields and calls their own functions directly. Unset, each
-// answers as a world with no movers would.
 struct TeamHooks {
   // getMoverFromPartId (0x00684880): the mover with a part id, nullptr for none.
   GameObject* (*moverFromPartId)(int32_t partId) = nullptr;
-  // Mover::getChallenger: the unit fighting it hand to hand, nullptr for none.
   GameObject* (*challenger)(GameObject* mover) = nullptr;
   // MechWarrior::getLastTarget, and the pilot's state (+0x34: 2 ejected).
   GameObject* (*lastTarget)(MechWarrior* pilot) = nullptr;
@@ -34,8 +31,7 @@ struct TeamHooks {
 };
 extern TeamHooks teamHooks;
 
-// A jammer or an ECM a team has (0x14 bytes in systemHeap; the port's object beside its block), on one of its lists
-// strongest first.
+// 0x14 bytes.
 struct _SystemTracker {
   GameObject* object = nullptr;    // +0x00 what carries it (0: let go)
   int32_t component = 0;           // +0x04 its master component
@@ -50,7 +46,6 @@ struct _SystemTracker {
 constexpr int32_t MAX_TEAM_CONTACTS = 500;
 
 // A team's sight and sensor lists (+0x28 to +0x804), as the original lays them out: the bytes addLOSContact can
-// write past its list into (docs/teams.md, "Quirks kept").
 struct TeamContactLists {
   int16_t losContacts[MAX_TEAM_CONTACTS];     // +0x028 the contacts it sees, by index
   int32_t numLOSContacts;                     // +0x410
@@ -81,8 +76,8 @@ class Team {
   int32_t numSensors = 0;              // +0x80c
   _SystemTracker* ecmList = nullptr;   // +0x810
   _SystemTracker* jammerList = nullptr;  // +0x814
-  SensorSystem** sensors = nullptr;    // the port's: the sensors themselves
-  uint32_t* sensorBlocks = nullptr;    // the table's memory
+  SensorSystem** sensors = nullptr;
+  uint32_t* sensorBlocks = nullptr;
 
   Team() { init(); }
   virtual ~Team();
@@ -125,7 +120,6 @@ class Team {
   void statusCount(int32_t* counts);
   int32_t lineOfSight(vector_3d position);
 
-  // The port's: a list's entry as the original reads and writes it, by its index from the list's start, within
   // the lists' bytes (FIX (A): past them, nothing; the original goes on into the team's other fields and beyond).
   bool listEntry(const int16_t* list, int32_t index, int16_t& value) const;
   void setListEntry(int16_t* list, int32_t index, int16_t value);

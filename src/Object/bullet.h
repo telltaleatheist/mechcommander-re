@@ -77,19 +77,12 @@ class Bullet : public BigGameObject {
   }
 };
 
-// The shots' shared steps (Bullet's and ProjectileLaser's update, inline in each).
 namespace shots {
 
-// The draw depth of a shot fired by owner: -150, or 150 when a mech (class 2) faces more than 90 degrees from
-// UnitX, which puts the shot behind it. acos is the C runtime's (Bullet) or frame_of_ref::my_acos (ProjectileLaser),
-// the same function after the same clamp.
 int32_t depthFor(GameObject* owner);
 
-// handleWeaponHit for each shot: 0 single-player, 1 on a multiplayer server; none on a client.
 void hit(GameObject* target, _WeaponShotInfo* shots, int32_t count);
 
-// A miss on the ground at position: a crater of craterType when the shot is on the map's lists (inList), and a
-// mine on its tile set off (its explosion made, both mine fields marked).
 void groundHit(vector_3d& position, int32_t craterType, bool inList);
 
-}  // namespace shots
+}

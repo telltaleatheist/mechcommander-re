@@ -8,10 +8,8 @@ ObjectWatcherList* objectWatchers = nullptr;
 
 // MCX.EXE 2.99.7.2601 @ 0x00690bd0 ?init@ObjectWatcherList@@QAEXJ@Z (ObjectWatcherList::init)
 void ObjectWatcherList::init(int32_t) {
-  // The count asked for goes unused: always 200.
   maxWatchers = 200;
   // FIX (A): the original's 800 bytes held 200 4-byte pointers; the block is taken as the original took it, the
-  // pointers kept beside it (heapObjectNew).
   watchers = static_cast<BaseObject***>(heapObjectNew(systemHeap, 200 * sizeof(BaseObject**), 800));
 }
 
@@ -32,7 +30,6 @@ void ObjectWatcherList::watch(BaseObject** watcher) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00690c60 ?removeAnyWatches@ObjectWatcherList@@QAEJPAVBaseObject@@@Z (ObjectWatcherList::removeAnyWatches)
-// Each watcher on the object cleared and taken off (the last put in its place, then looked at again); how many.
 int32_t ObjectWatcherList::removeAnyWatches(BaseObject* object) {
   int32_t removed = 0;
   if (object == nullptr) return 0;
@@ -54,7 +51,6 @@ int32_t ObjectWatcherList::removeAnyWatches(BaseObject* object) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00690cd0 ?removeWatch@ObjectWatcherList@@QAEJPAPAVBaseObject@@@Z (ObjectWatcherList::removeWatch)
-// The watcher cleared and taken off (the last put in its place); 1, or 0 when it isn't on the list.
 int32_t ObjectWatcherList::removeWatch(BaseObject** watcher) {
   const int32_t count = numWatchers;
   for (int32_t i = 0; i < count; ++i) {
@@ -69,7 +65,6 @@ int32_t ObjectWatcherList::removeWatch(BaseObject** watcher) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00690d20 ?restart@ObjectWatcherList@@QAEXXZ (ObjectWatcherList::restart)
-// Every watcher cleared, the list emptied.
 void ObjectWatcherList::restart() {
   for (int32_t i = 0; i < numWatchers; ++i)
     if (watchers[i] != nullptr) *watchers[i] = nullptr;

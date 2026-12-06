@@ -33,7 +33,6 @@ int32_t LightType::init(File* objFile, uint32_t fileSize) {
   return ObjectType::init(&fit);
 }
 
-// ---- Light
 
 // MCX.EXE 2.99.7.2601 @ 0x00674680 ?init@Light@@UAEXXZ (Light::init)
 void Light::init() {
@@ -42,7 +41,6 @@ void Light::init() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006749c0 ?init@Light@@UAEJPAVObjectType@@@Z (Light::init)
-// Its appearance (a VFXAppearance of an effect's appearance type).
 int32_t Light::init(ObjectType* type) {
   int32_t result = GameObject::init(type);
   if (result != 0) return result;
@@ -76,8 +74,6 @@ int32_t Light::onScreen() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006748e0 ?update@Light@@UAEJXZ (Light::update)
-// Until it is done: raised by its type's AltitudeOffset (each update: an explosion's light is put back on the
-// explosion first) and animated; a one-shot light is done when its animation ends. Always 1.
 int32_t Light::update() {
   if (done != 0) return 1;
   position.z = float(double(static_cast<LightType*>(objectType)->altitudeOffset) + position.z);
@@ -92,7 +88,6 @@ int32_t Light::update() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00674950 ?render@Light@@UAEXXZ (Light::render)
-// Drawn (depth -500) from its second update on, when onScreen saw it this turn, until it is done.
 void Light::render() {
   if (events.gamePaused != 0) onScreen();
   if (justCreated == 0 && windowsVisible == events.turn && done == 0) appearance->render(-500);

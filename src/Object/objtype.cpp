@@ -77,8 +77,6 @@ bool typeHeapRunning() {
   return ObjectTypeManager::objectTypeCache != nullptr && ObjectTypeManager::objectTypeCache->heapSize != 0;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// ObjectType
 
 void* ObjectType::operator new(size_t size, uint32_t originalSize) noexcept {
   return heapObjectNew(ObjectTypeManager::objectTypeCache, size, originalSize);
@@ -90,7 +88,7 @@ void ObjectType::operator delete(ObjectType* p, std::destroying_delete_t) {
   if (unused) {
     heapObjectDelete(ObjectTypeManager::objectTypeCache, p);
   } else {
-    heapObjectAbandon(p);  // its block stays in the heap, as the original's
+    heapObjectAbandon(p);
   }
 }
 
@@ -134,8 +132,6 @@ void ObjectType::init() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068f520 ?init@ObjectType@@QAEJPAVFitIniFile@@@Z (ObjectType::init)
-// The ObjectType block: Type, Appearance, ExplosionObject, DestroyedObject and ExtentRadius needed; KeepMe,
-// IconNumber and Alignment optional (0, -1, 0).
 int32_t ObjectType::init(FitIniFile* objFile) {
   int32_t result = objFile->seekBlock("ObjectType");
   if (result != 0) return result;
@@ -152,7 +148,6 @@ int32_t ObjectType::init(FitIniFile* objFile) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068f610 ?createExplosion@ObjectType@@QAEXAAVvector_3d@@MM@Z (ObjectType::createExplosion)
-// An object of the explosion type, placed and put on objectList; its damage set only when the radius isn't 0.
 void ObjectType::createExplosion(const vector_3d& position, float damage, float radius) {
   if (explosionObject == -1) return;
   GameObject* explosion = createObject(explosionObject);
@@ -165,11 +160,8 @@ void ObjectType::createExplosion(const vector_3d& position, float damage, float 
   addToFirstList(explosion);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// ObjectTypeManager
 
 // MCX.EXE 2.99.7.2601 @ 0x0068f6f0 ?init@ObjectTypeManager@@QAEJPADJJ@Z (ObjectTypeManager::init)
-// The object file (objectPath + name + ".pak") opened, then the types' heap and the objects' heap made.
 int32_t ObjectTypeManager::init(const char* objectFileName, int32_t typeHeapSize, int32_t objectHeapSize) {
   FullPathFileName name;
   name.init(objectPath, objectFileName, ".pak");
@@ -193,7 +185,6 @@ void ObjectTypeManager::destroy() {
   if (objectFile != nullptr) objectFile->close();
   delete objectFile;
   objectFile = nullptr;
-  // (a PPC's shape is a table read inside its data: forgotten with the heap that holds it)
   if (objectTypeCache != nullptr && objectTypeCache->heap != nullptr)
     sprites::forgetTablesIn(objectTypeCache->heap, objectTypeCache->totalSize);
   delete objectTypeCache;
@@ -226,7 +217,6 @@ void ObjectTypeManager::remove(ObjectType* type) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068fa20 ?remove@ObjectTypeManager@@QAEXPAUObjectTypeNode@@@Z (ObjectTypeManager::remove)
-// One user fewer; with none left and not kept, the type deleted and its link taken out.
 void ObjectTypeManager::remove(ObjectTypeNode* node) {
   if (node == nullptr) return;
   ObjectType* type = node->objectType;
@@ -259,7 +249,6 @@ ObjectType* ObjectTypeManager::element(int32_t index) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068fb00 ?get@ObjectTypeManager@@QAEPAVBaseObject@@J@Z (ObjectTypeManager::get)
-// An object of the type, the type read first if it isn't yet; the type gains a user.
 GameObject* ObjectTypeManager::get(int32_t typeNum) {
   ObjectType* type = find(typeNum);
   if (type == nullptr) type = load(typeNum, 0);
@@ -271,17 +260,13 @@ GameObject* ObjectTypeManager::get(int32_t typeNum) {
 }
 
 namespace {
-// The header every type's constructor writes inline before its class's own (load's cases).
 template <class T>
 T* makeType(uint32_t originalSize) {
   return new (originalSize) T;
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0068fb50 ?load@ObjectTypeManager@@QAEPAVObjectType@@JH@Z (ObjectTypeManager::load)
-// The type in packet typeNum of the object file: its [ObjectClass] ObjectTypeNum picks the class, which reads the
-// rest. keep: kept for good, its appearance and explosion read too. nullptr for 0 and below, one already read, or a
-// packet that isn't there. docs/objects.md, "Reading a type".
 ObjectType* ObjectTypeManager::load(int32_t typeNum, int32_t keep) {
   dynamicFrameTiming = 0;
   if (typeNum < 1 || find(typeNum) != nullptr || objectFile->seekPacket(typeNum) != 0) return nullptr;

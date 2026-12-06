@@ -9,7 +9,6 @@
 class BaseObject;
 struct ObjectEvent;
 
-// The parts of the world the queue reaches that later stories port: hooks until then.
 struct ObjectQueueHooks {
   // The event window's camera (its vtable +0x100, the game's camera window's): its +0xe0 is the camera's scale.
   class Camera* (*eventCamera)(class aObject* window) = nullptr;
@@ -32,7 +31,7 @@ struct ObjData {
 #pragma pack(pop)
 static_assert(sizeof(ObjData) == 11, "ObjData is 11 bytes");
 
-// A named list of objects (0x18 bytes): "TBlk<n>" a block's terrain objects, "RBlk<n>" the rest of its objects.
+// 0x18 bytes.
 struct ObjectQueueNode : public IDString {
   ObjectQueueNode* next = nullptr;  // +0x08 the next list in its ObjectQueue
   BaseObject* head = nullptr;       // +0x0c the first object (each next at its +0x10)
@@ -59,7 +58,6 @@ struct ObjectQueueNode : public IDString {
   int32_t makeObjDataBlock(ObjData* data);
 };
 
-// The lists, in turn (8 bytes).
 class ObjectQueue {
  public:
   ObjectQueueNode* head = nullptr;  // +0x00
@@ -93,8 +91,6 @@ extern ObjectQueueNode* clanMechList;         // 0x007e371c the Clan's mechs
 extern ObjectQueueNode* innerSphereMechList;  // 0x007e3720 the Inner Sphere's
 extern ObjectQueueNode* iconList;             // 0x007e3724 ICONS
 extern ObjectQueueNode* weaponList;           // 0x007e3728 WEAPON
-// The first lists' names (startObjects): "DEFAULT", "CLANMEC" (seven letters, the longest a name keeps), "ISMECH",
-// "ICONS", "WEAPON".
 extern char DEFAULT_LIST_ID[8];   // 0x007928a4
 extern char CLANMECH_LIST_ID[8];  // 0x007928ac
 extern char ISMECH_LIST_ID[8];    // 0x007928b4
@@ -102,7 +98,6 @@ extern char ICON_LIST_ID[8];      // 0x007928bc
 extern char WEAPON_LIST_ID[8];    // 0x007928c4
 // The movers by part id less 0x200 (ids 0x200 to 0xfff): Mover.obj's, here until the movers are ported.
 extern BaseObject* MoverRoster[0xe00];  // 0x007dfec0
-// Scenario.obj's switches (gamesys.fit, a later story's): update and draw the objects and the terrain objects.
 extern int32_t updateObjects;         // 0x007a1c38 1
 extern int32_t renderTerrainObjects;  // 0x007a1c3c 1
 extern int32_t renderObjects;         // 0x007a1c40 1

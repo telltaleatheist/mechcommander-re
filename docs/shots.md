@@ -16,8 +16,8 @@ their update answers 0. Their hit and miss effects are the effects of `docs/effe
 
 Each type's `createInstance` runs the object's inline constructor, then `init(type)`, then gives it its id. The
 constructors leave some fields as the heap block held them: a bullet's shots and flight, a laser's shot's attacker and
-entry angle, a projectile laser's shot and points. A bullet or projectile laser makes its type's smoke trail and light
-with it, and lets them go with it.
+entry angle, a projectile laser's shot and points. A projectile laser's constructor resets its frame to the world's and sets its axes again. A bullet or projectile laser makes its type's smoke trail and light
+with it, and lets them go with it. A shot's hit, miss and smoke types are read and kept with it, even when its type has no block of its own (`BulletData`, `ProjectileLaserData`).
 
 `connect` gives a shot its owner, the owner's hot spot it starts from and the spot it flies at (`targetPosition`,
 made on first use); the weapon then sets its target, if it has one, and its shot (`_WeaponShotInfo`: the attacker,
@@ -25,47 +25,47 @@ damage, hit location and entry angle). A shot's damage passes through the diffic
 the player's side, or fired by a mech, vehicle, elemental or turret.
 
 Every shot is drawn in front of its owner (depth -150), or behind it (150) when the owner is a mech facing more than
-90 degrees from the map's x axis.
+90 degrees from the map's x axis. The angle is the C runtime's `acos` for a bullet and `frame_of_ref::my_acos` for a projectile laser, the same function after the same clamp.
 
 ## Bullets
 
 The first update plays the type's sound and starts the bullet at its owner's hot spot. Each update it flies its
 type's `Velocity` (per second) towards its target's hot spot (a turret's: hot spot -1), or the target position. It has
 arrived once it is no nearer across the ground than the update before (its height is not counted). Then it hits its
-target with each of its shots (up to 5), makes its hit effect at the target (`targetHotSpot`) or its miss effect
+target with each of its shots (up to 5), through `handleWeaponHit` (0 in single-player, 1 on a multiplayer server, none on a client), makes its hit effect at the target (`targetHotSpot`) or its miss effect
 where it landed, and answers 0. A miss on the ground makes a crater (type 6) and sets off a mine on the cell it lands
 in (`MineExplosion`, `MineSplashDamage` and `MineSplashRange`), marking the cell's mine fields as gone off.
 
 Its position stays its owner's hot spot; where it is in flight is a field of its own (+0x110), which the smoke trail
-and the light follow. A smoking bullet answers 1 while its smoke runs, and arrives with its smoke stopped.
+and the light follow. A smoking bullet answers 1 while its smoke runs, and arrives with its smoke stopped. It is drawn when on camera 1 and, with an appearance, inside its bounds, seen this turn.
 
 ## Lasers
 
 A beam runs through its type's stages, each for its `StageDuration`: the home side's owner (alignment 1) the `FLaser`
-stages, anyone else's the `ELaser` ones. After the last it hits its target and answers 0. A beam is drawn from its
+stages, anyone else's the `ELaser` ones. After the last it hits its target and answers 0. A laser's init answer is dropped: a laser always inits. Past the last stage a beam's time is -1 and its colors 0. Its shot is dealt once: 0 in single-player, 1 on a multiplayer server, none on a client (the laser is marked dealt all the same). A beam is drawn from its
 owner's hot spot to its target's (or the target position), from its second update while its owner lives: a quad of
-`PixelWidth` across, and a second, half as wide, over it when the stage's hot color isn't its cool one. Both quads
+`PixelWidth` across, and a second, half as wide, over it when the stage's hot color isn't its cool one. The angle, in radians, is multiplied as if it were in degrees before its cosine and sine. Both quads
 take the cool color.
 
 Over the first stage the end grows out from the owner, by the `ELaser0` stage's time (whatever the owner's side) less
 the time left, times the distance. The hit or miss effect is made once, at the first render after the first stage,
-with a crater (type 7) for a miss.
+with a crater (type 7) for a miss. The original orders the ends by x and tests them against the view, but does not use the answers.
 
 A laser type with a `LaserEffectShape` is a PPC: its update steps the shape's frames every `LengthPPC` seconds, hits
 at frame `HitPPC` and answers 0 at `NumPPCFrames`. Its frame is drawn into the laser buffer (`laserEffectBuffer`,
 0x10000 bytes from `systemHeap`, made at the first PPC drawn, with its pane and window of `LPPC`..`RPPC` by
-`TPPC`..`BPPC`), which is then mapped onto a quad as a texture. No object file on the disc has a PPC type, so this is
-reached only by a mod.
+`TPPC`..`BPPC`), which is then mapped onto a quad as a texture. The buffer is not cleared, so each frame is drawn over the last ones, and the texture is the window's x_max wide (one less than its rows), so the picture is read sheared. A picture that reaches past the buffer is drawn and read past it in the original; nothing is drawn here. No object file on the disc has a PPC type, so this is
+reached only by a mod. Its pane and window are the original's 20-byte blocks, their pointers the heap's addresses.
 
 ## Projectile lasers
 
-A bolt flying at its type's `Velocity` from its owner's hot spot, drawn as two quads: its head, a side of its bulge
+A bolt flying at its type's `Velocity` from `ProjectileLength` ahead of its owner's hot spot, drawn as two quads: its head, a side of its bulge
 (`BulgeWidth` across, `BulgeLength` back), its tail (`ProjectileLength` back) and the bulge's middle. It arrives as a
 bullet does, or, with a smoke trail, once its tail is within a step and `CloseDistance` of the target (its smoke
-stopped). It hits with its one shot; its miss makes a crater of type 7 and sets off a mine.
+stopped). It hits with its one shot; its miss makes a crater of type 7 and sets off a mine. Without an appearance it is not seen.
 
 The head takes the type's `f0Color` when its owner is on a side (alignment not -1), else `e0Color`; the other corners
-always take the `e` colors.
+always take the `e` colors. The original tests for no owner where it meant an owner, and its projection rounds each step as the original does.
 
 ## Quirks kept
 

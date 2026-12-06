@@ -18,7 +18,6 @@
 #include "gui/events.h"
 #include "sprite/armactor.h"
 
-// ---- ProjectileLaserType
 
 // MCX.EXE 2.99.7.2601 @ 0x00691490 ?createInstance@ProjectileLaserType@@UAEPAVBaseObject@@XZ (ProjectileLaserType::createInstance)
 // A new projectile laser (GameObject's constructor, BigGameObject::init(), its frame the world's, then its fields;
@@ -27,9 +26,8 @@
 GameObject* ProjectileLaserType::createInstance() {
   auto* bolt = new (0x130) ProjectileLaser;
   if (bolt == nullptr) return nullptr;
-  bolt->GameObject::init();  // (GameObject's constructor: the same fields)
+  bolt->GameObject::init();
   bolt->BigGameObject::init();
-  // (frame_of_ref::reset_to_world_frame, then the same axes set again)
   bolt->frame.i = UnitX;
   bolt->frame.j = UnitY;
   bolt->frame.k = UnitZ;
@@ -53,7 +51,6 @@ GameObject* ProjectileLaserType::createInstance() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00691700 ?init@ProjectileLaserType@@UAEJPAVFile@@K@Z (ProjectileLaserType::init)
-// Its hit and miss types are read and kept with it (even when it has no ProjectileLaserData block).
 int32_t ProjectileLaserType::init(File* objFile, uint32_t fileSize) {
   FitIniFile fit;
   int32_t result = fit.open(objFile, fileSize, 50);
@@ -84,11 +81,8 @@ int32_t ProjectileLaserType::init(File* objFile, uint32_t fileSize) {
   return result;
 }
 
-// ---- ProjectileLaser
 
 // MCX.EXE 2.99.7.2601 @ 0x00692b30 ?init@ProjectileLaser@@UAEJPAVObjectType@@@Z (ProjectileLaser::init)
-// Its appearance when its type names one (an ArmAppearance of an arm's appearance type, its owner the bolt), and its
-// type's smoke trail and light made.
 int32_t ProjectileLaser::init(ObjectType* type) {
   int32_t result = GameObject::init(type);
   if (result != 0) return result;
@@ -141,8 +135,6 @@ void ProjectileLaser::connect(GameObject* newOwner, vector_3d position, _WeaponS
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00691990 ?isVisible@ProjectileLaser@@QAEHXZ (ProjectileLaser::isVisible)
-// On camera 1 (its screen position set) and inside its appearance's bounds: seen this turn. Without an appearance it
-// is never seen.
 int32_t ProjectileLaser::isVisible() {
   Camera* camera = projectOnScreen(this);
   if (camera == nullptr || appearance == nullptr || appearance->recalcBounds(camera) == 0) return 0;
@@ -151,11 +143,6 @@ int32_t ProjectileLaser::isVisible() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00691a40 ?update@ProjectileLaser@@UAEJXZ (ProjectileLaser::update)
-// It starts ProjectileLength ahead of its owner's hot spot and flies at its type's Velocity towards its target's hot
-// spot (or its target position); its bulge and tail are set back from its head along its flight. It has arrived once
-// it is no nearer across the ground than the update before, or, with a smoke trail, once its tail is within a step and
-// CloseDistance of the target (its smoke stopped): it hits its target with its shot (or makes a crater and sets off a
-// mine on the ground), its hit or miss effect is made there, and it answers 0.
 int32_t ProjectileLaser::update() {
   auto* type = static_cast<ProjectileLaserType*>(objectType);
   if (justCreated != 0) {
@@ -205,7 +192,6 @@ int32_t ProjectileLaser::update() {
   }
   depth = shots::depthFor(shooter);
 
-  // The head: on towards the target by a step, its least distance across the ground kept.
   const vector_3d from = head;
   if (target != nullptr)
     setTargetPosition(target->getPositionFromHS(target->objectClass == 0x1e ? uint32_t(-1) : ownerHotSpot));
@@ -240,8 +226,6 @@ int32_t ProjectileLaser::update() {
   head.y = float(double(vy) + head.y);
   head.z = float(double(vz) + head.z);
 
-  // Backwards along the step, as a unit vector: the bulge BulgeLength back and BulgeWidth to each side (across the
-  // ground), the tail ProjectileLength back.
   const float bxf = float(-vx);
   const float byf = -vy, bzf = -vz;
   const double backLength = std::sqrt((double(bzf) * bzf + double(byf) * byf) + double(bxf) * bxf);
@@ -267,7 +251,6 @@ int32_t ProjectileLaser::update() {
   tail.z = float(double(float(double(bz) * length2)) + head.z);
 
   if (smoke != nullptr) {
-    // With a smoke trail, arriving is the tail coming within a step and CloseDistance of the target.
     arrived = 0;
     const vector_3d at = tail;
     if (target != nullptr)
@@ -333,11 +316,8 @@ int32_t ProjectileLaser::update() {
 
 namespace {
 
-// Camera's projection of a point onto the screen, inline in render three ways, each rounding at its own steps.
-// scale: 0.5 zoomed out (cameraScale 1), else 1.
 float cameraScale(const Camera* eye) { return eye->cameraScale == 1 ? 0.5f : 1.0f; }
 
-// The head's: x's difference scaled unrounded, the scaled x and y rounded, the screen x rounded.
 void projectHead(const Camera* eye, const vector_3d& p, SCRNVERTEX& v) {
   const float scale = cameraScale(eye);
   const double dx = double(p.x) - eye->position.x;
@@ -352,7 +332,6 @@ void projectHead(const Camera* eye, const vector_3d& p, SCRNVERTEX& v) {
   v.vy = uint32_t(crt_ftol(screenY));
 }
 
-// The left bulge's: the differences rounded, scaled unrounded, the screen x rounded.
 void projectLeft(const Camera* eye, const vector_3d& p, SCRNVERTEX& v) {
   const float scale = cameraScale(eye);
   const float dx = float(double(p.x) - eye->position.x);
@@ -365,7 +344,6 @@ void projectLeft(const Camera* eye, const vector_3d& p, SCRNVERTEX& v) {
   v.vy = uint32_t(crt_ftol(screenY));
 }
 
-// The others' (vector_3d's operators): the differences and scaled ones rounded, the screen y rounded.
 void projectOther(const Camera* eye, const vector_3d& p, SCRNVERTEX& v) {
   const float scale = cameraScale(eye);
   const float x = float(double(float(double(p.x) - eye->position.x)) * scale);
@@ -377,13 +355,9 @@ void projectOther(const Camera* eye, const vector_3d& p, SCRNVERTEX& v) {
   v.vy = uint32_t(crt_ftol(screenY));
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006923d0 ?render@ProjectileLaser@@UAEXXZ (ProjectileLaser::render)
-// From its second update on, on the map's lists: its appearance (at its depth), then two quads in a group of their
-// own, head, a bulge side, tail and bulge middle, at the head's screen height; then its smoke and light. The head
-// takes the type's f0Color for an owner on a side (alignment not -1), else e0Color; the other corners always take the
-// e colors (the original tests for no owner where it meant an owner).
 void ProjectileLaser::render() {
   if (events.gamePaused != 0) onScreen();
   if (justCreated != 0 || field2c != 0) return;

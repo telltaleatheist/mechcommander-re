@@ -27,12 +27,8 @@ uint8_t* laserEffectBuffer = nullptr;
 uint8_t* laserPane = nullptr;
 uint8_t* laserWindow = nullptr;
 
-// ---- LaserType
 
 // MCX.EXE 2.99.7.2601 @ 0x00672f70 ?createInstance@LaserType@@UAEPAVBaseObject@@XZ (LaserType::createInstance)
-// A new laser (its constructor inline: the bases' init(), its watchers emptied, GameObject::init() again, then its
-// fields; its shot's attacker and entry angle left as the block held them), init(type) run; its id given. When init
-// fails: none, its block left in objectCache (as the original).
 GameObject* LaserType::createInstance() {
   auto* laser = new (0xd4) Laser;
   if (laser == nullptr) return nullptr;
@@ -63,9 +59,7 @@ GameObject* LaserType::createInstance() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006731e0 ?destroy@LaserType@@UAEXXZ (LaserType::destroy)
-// The shape file stays in the heap (the heap itself goes with the table).
 void LaserType::destroy() {
-  // (the shape's block stays in the types' heap, as the original's: only its registration goes)
   if (effectShape != nullptr) sprites::forgetTable(effectShape);
   if (typeHeapRunning()) {
     typeHeapFree(stageDuration);
@@ -78,7 +72,6 @@ void LaserType::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00673240 ?init@LaserType@@UAEJPAVFile@@K@Z (LaserType::init)
-// The LaserData block, its PPC shape and PPCData when it has one, then each stage's FLaser%d and ELaser%d block.
 int32_t LaserType::init(File* objFile, uint32_t fileSize) {
   constexpr int32_t kNoRam = int32_t(0xdcdc0001);
   FitIniFile fit;
@@ -125,7 +118,6 @@ int32_t LaserType::init(File* objFile, uint32_t fileSize) {
     if (stageHot == nullptr) return kNoRam;
   } else if (stages != 0 && stageDuration == nullptr) {
     // FIX (A): without the types' heap the original writes its stages through null pointers (it can't happen in
-    // play: types load only after the heap is made). docs/fixes.md.
     return kNoRam;
   }
   char block[20];
@@ -149,11 +141,8 @@ int32_t LaserType::init(File* objFile, uint32_t fileSize) {
   return result;
 }
 
-// ---- Laser
 
 // MCX.EXE 2.99.7.2601 @ 0x00673070 ?init@Laser@@UAEXXZ (Laser::init)
-// GameObject::init()'s fields (inline), then its own: its watchers emptied, its target position forgotten (not
-// freed).
 void Laser::init() {
   GameObject::init();
   stage = 0xff;
@@ -174,7 +163,6 @@ void Laser::init() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00674580 ?init@Laser@@UAEJPAVObjectType@@@Z (Laser::init)
-// GameObject::init(type)'s answer is dropped: a laser always inits.
 int32_t Laser::init(ObjectType* type) {
   init();
   GameObject::init(type);
@@ -207,8 +195,6 @@ void Laser::connect(GameObject* newOwner, vector_3d position, _WeaponShotInfo* i
   }
 }
 
-// A beam's stage (inline in update): its time and colors from its type's tables at base + at, while at is below
-// numStages; past them a time of -1 and colors 0.
 void Laser::startStage(int32_t base, uint32_t at) {
   auto* type = static_cast<LaserType*>(objectType);
   const bool inTable = at < type->numStages;
@@ -218,8 +204,6 @@ void Laser::startStage(int32_t base, uint32_t at) {
   cool = inTable ? type->stageCool[i] : 0;
 }
 
-// Its shot dealt to its target once (inline in update): 0 single-player, 1 on a multiplayer server, none on a client
-// (marked dealt all the same).
 void Laser::dealHit() {
   auto* struck = static_cast<GameObject*>(target.object);
   if (struck == nullptr || hitDealt != 0) return;
@@ -228,9 +212,6 @@ void Laser::dealHit() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00673770 ?update@Laser@@UAEJXZ (Laser::update)
-// A beam runs through its type's stages, each for its StageDuration: a home-side (alignment 1) owner's the FLaser
-// stages, anyone else's the ELaser ones. Past the last it hits its target and answers 0. A PPC bolt steps its shape's
-// frames every LengthPPC seconds, hits at frame HitPPC and answers 0 at NumPPCFrames.
 int32_t Laser::update() {
   auto* type = static_cast<LaserType*>(objectType);
   if (type->effectShape != nullptr) {
@@ -291,14 +272,9 @@ void setVertex(SCRNVERTEX& v, double x, double y, uint32_t color) {
   v.vc = color;
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00673b90 ?render@Laser@@UAEXXZ (Laser::render)
-// From its second update on, while its owner lives: a beam from the owner's hot spot to the target's (or its target
-// position), whose end grows from the owner over the first stage (a PPC: its first frame); the hit or miss effect
-// made once when it arrives (and a crater for a miss). A beam is a quad of its pixel width across the screen, with a
-// half-width second quad over it when its hot color differs from its cool; a PPC bolt is the frame of its shape drawn
-// into the laser buffer, mapped onto a quad.
 void Laser::render() {
   if (justCreated != 0) return;
   auto* shooter = static_cast<GameObject*>(owner.object);
@@ -310,8 +286,6 @@ void Laser::render() {
   auto* type = static_cast<LaserType*>(objectType);
   const bool ppc = type->effectShape != nullptr;
 
-  // The end grows from the owner: its reach is the ELaser0 stage's time (whatever the owner's side) less the time
-  // left, times the distance (a PPC's: LengthPPC less its frame's time left).
   if ((ppc ? frame == 0 : stage == 0) && struck != nullptr && targetPosition != nullptr) {
     vector_3d& to = *targetPosition;
     const double dx = double(to.x) - from.x;
@@ -355,7 +329,6 @@ void Laser::render() {
   }
 
   // FIX (A): no target position (never connected), no camera or no element list: the original reads through the
-  // null ones. Nothing is drawn.
   if (targetPosition == nullptr || eye == nullptr || ElementList == nullptr) return;
   vector_3d start = from, end = *targetPosition;
   // FIX (A): with no terrain the original used uninitialized stack vectors; 0 here.
@@ -376,13 +349,10 @@ void Laser::render() {
     x2 = float(double(end100.x) - eye->screen100.x + eye->halfWidth);
     y2 = float(double(end100.y) - eye->screen100.y + eye->halfHeight);
   }
-  // (Here the original orders the ends by x and tests them against the view: its answers are never used.)
 
   PolyElementData data{};
   data.numVertices = 4;
   if (!ppc) {
-    // Its half width across the beam: the pixel width turned by the angle to the target. The angle (radians) is
-    // multiplied as if it were turned to degrees before its cosine and sine.
     const float width = float(int32_t(type->pixelWidth));
     const float across = float(std::cos(double(shooter->relViewFacingTo(*targetPosition)) * 57.2957795132) * width);
     const float down = float(std::sin(double(shooter->relViewFacingTo(*targetPosition)) * 57.2957795132) * width);
@@ -395,7 +365,6 @@ void Laser::render() {
     setVertex(data.vertices[3], double(x1) - across, double(y1) - down, color);
     ElementList->add(new PolygonElement(&data, depth));
     if (hot == cool) return;
-    // The core: half as wide, in the cool color too.
     const double halfAcross = double(across) * 0.5;
     const float halfDown = float(double(down) * 0.5);
     setVertex(data.vertices[0], halfAcross + x1, double(y1) + halfDown, color);
@@ -431,15 +400,12 @@ void Laser::render() {
   WINDOW window{laserEffectBuffer, intAt(laserWindow, 4), intAt(laserWindow, 8), nullptr, nullptr};
   PANE pane{&window, intAt(laserPane, 4), intAt(laserPane, 8), intAt(laserPane, 0xc), intAt(laserPane, 0x10)};
   // FIX (A): a window larger than its buffer of 0x10000 bytes (LPPC..BPPC over about 255 x 255 pixels): the
-  // original's picture is drawn and read past the buffer. Nothing is drawn.
   const int64_t windowWidth = int64_t(window.x_max) + 1, windowHeight = int64_t(window.y_max) + 1;
   if (windowWidth > 0 && windowHeight > 0 && windowWidth * windowHeight > 0x10000) return;
-  // The buffer is never cleared: each frame is drawn over the last ones.
   AG_shape_draw(&pane, type->effectShape, frame, 0, 0);
   const int32_t width = type->pixelWidth;
   const int32_t top = crt_ftol(y1);
   ElementList->openGroup(top, 1);
-  // The texture is the window's x_max wide (one less than its rows), so the picture is read sheared.
   data.vertices[0] = {uint32_t(crt_ftol(x1)), uint32_t(top), 0, uint32_t(pane.x0) << 16, uint32_t(pane.y0) << 16, 0};
   data.vertices[3] = {uint32_t(crt_ftol(x1)), uint32_t(crt_ftol(double(y1) - width)), 0, uint32_t(pane.x0) << 16,
                       uint32_t(pane.y1) << 16, 0};

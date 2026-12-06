@@ -41,15 +41,12 @@ int32_t renderObjects = 1;
 int32_t updateTerrainObjects = 0;
 
 namespace {
-// x87 compares as the original makes them: "a < b or unordered" (test ah,1) and "a <= b or unordered" (test ah,0x41).
 bool lessOrNan(double a, double b) { return !(a >= b); }
 bool lessEqualOrNan(double a, double b) { return !(a > b); }
-// The block lists' names hold "TBlk" (a block's terrain objects) or "RBlk" (its other objects).
 bool isBlockList(const ObjectQueueNode* node) {
   return std::strstr(node->id, "TBlk") != nullptr || std::strstr(node->id, "RBlk") != nullptr;
 }
 // A building's 32-bit field by its offset (bldng.h); FIX (A): the fields of classes not ported yet, through the hook
-// (their layouts aren't ours).
 int32_t field(BaseObject* object, int32_t offset) {
   if (const void* at = buildingField(object, offset)) {
     int32_t v;
@@ -65,9 +62,8 @@ float fieldFloat(BaseObject* object, int32_t offset) {
   return f;
 }
 BaseObject* nextIn(const ObjectQueueNode* node, BaseObject* at) { return at == nullptr ? node->head : at->queueNext; }
-}  // namespace
+}
 
-// ---- ObjectQueueNode
 
 // MCX.EXE 2.99.7.2601 @ 0x0068e220 ??0ObjectQueueNode@@QAE@PAD@Z (ObjectQueueNode::ObjectQueueNode)
 ObjectQueueNode::ObjectQueueNode(const char* name) {
@@ -110,7 +106,6 @@ BaseObject* ObjectQueueNode::Traverse(BaseObject*& at) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00737b50 ?removeNode@ObjectQueueNode@@QAEXPAVBaseObject@@0@Z (ObjectQueueNode::removeNode)
-// The object taken off the list, given the one before it (none: it is the first).
 void ObjectQueueNode::removeNode(BaseObject* previous, BaseObject* object) {
   if (head == object) head = object->queueNext;
   if (tail == object) tail = previous;
@@ -119,7 +114,6 @@ void ObjectQueueNode::removeNode(BaseObject* previous, BaseObject* object) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068ea90 ?destroy@ObjectQueueNode@@QAEXXZ (ObjectQueueNode::destroy)
-// Every object on the list deleted.
 void ObjectQueueNode::destroy() {
   BaseObject* object = head;
   while (object != nullptr) {
@@ -132,7 +126,6 @@ void ObjectQueueNode::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068ead0 ?remove@ObjectQueueNode@@QAEHPAVBaseObject@@@Z (ObjectQueueNode::remove)
-// The object taken off and deleted: 1, or 0 when it isn't on the list.
 int32_t ObjectQueueNode::remove(BaseObject* object) {
   BaseObject* previous = nullptr;
   BaseObject* at = head;
@@ -151,15 +144,12 @@ int32_t ObjectQueueNode::remove(BaseObject* object) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068eb40 ?render@ObjectQueueNode@@QAEXXZ (ObjectQueueNode::render)
-// A block's lists drawn when renderTerrainObjects is on, any other when renderObjects is; only a block on screen
-// (blockInList). Stops when the frames were let go mid-frame (gRestartRender) or the draw list is full.
 void ObjectQueueNode::render() {
   const bool block = isBlockList(this);
   if (!(block && renderTerrainObjects != 0)) {
     if (block || renderObjects == 0) return;
   }
   // FIX (A): the original breaks into the debugger (int 3) on a "TBlk" name not at its start (none is made so):
-  // here the program stops.
   if (std::strstr(id, "TBlk") != nullptr && std::strstr(id, "TBlk") != id) std::abort();
   if (blockInList(blockNumber) == 0) return;
   BaseObject* at = nullptr;
@@ -171,8 +161,6 @@ void ObjectQueueNode::render() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068ec10 ?update@ObjectQueueNode@@QAEXXZ (ObjectQueueNode::update)
-// Each object updated (counted in objectsInList); one whose update answers 0 and that has a type is taken off and
-// deleted. A block's lists only with updateTerrainObjects on, any other with updateObjects; a block on screen only.
 void ObjectQueueNode::update() {
   const bool block = isBlockList(this);
   if (!((block && updateTerrainObjects != 0) || (!block && updateObjects != 0))) return;
@@ -196,10 +184,7 @@ void ObjectQueueNode::update() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068ed00 ?findObjectFromEvent@ObjectQueueNode@@QAEPAVBaseObject@@PAVObjectEvent@@H@Z
-// The object under the event's cursor, on a block that is on screen. One drawn (an appearance shown, seen within
-// the last 3 turns) by its type's bounds round its screen position (halved zoomed out), or without them by its
-// appearance's bounds on screen; a disabled or destroyed one is passed over when skipDead is set. A bridge (class
-// 0x14) by its four floats at +0x94; a class 0x18 object by a box round its vertex's screen position.
+// +0x94
 BaseObject* ObjectQueueNode::findObjectFromEvent(ObjectEvent* event, int32_t skipDead) {
   if (blockInList(blockNumber) == 0) return nullptr;
   aObject* window = event->eventObject;
@@ -214,7 +199,6 @@ BaseObject* ObjectQueueNode::findObjectFromEvent(ObjectEvent* event, int32_t ski
       const float mx = float(double(float(event->event.x)) - double(window->globalX()));
       const float my = float(double(float(event->event.y)) - double(window->globalY()));
       bool hit;
-      // The type asked for twice to test it (as the original does), then once for each bound.
       AppearanceType* type = appearance->getAppearanceType() != nullptr ? appearance->getAppearanceType() : nullptr;
       if (type != nullptr && (type->upperLeftX != 0 || type->upperLeftY != 0 || type->lowerRightX != 0 ||
                               type->lowerRightY != 0)) {
@@ -278,8 +262,6 @@ BaseObject* ObjectQueueNode::handleEvent(ObjectEvent* event) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068f2e0 ?findObject@ObjectQueueNode@@QAEPAVBaseObject@@Vvector_3d@@AAM@Z
-// The nearest object of a class above 0 not in a transport, nearer than its type's extent radius and than distance
-// (which it lowers to it).
 BaseObject* ObjectQueueNode::findObject(vector_3d position, float& distance) {
   BaseObject* nearest = nullptr;
   BaseObject* at = nullptr;
@@ -337,7 +319,6 @@ int32_t ObjectQueueNode::makeObjDataBlock(ObjData* data) {
   return count;
 }
 
-// ---- ObjectQueue
 
 // MCX.EXE 2.99.7.2601 @ 0x0068e260 ?addList@ObjectQueue@@QAEXPAUObjectQueueNode@@@Z (ObjectQueue::addList)
 void ObjectQueue::addList(ObjectQueueNode* list) {
@@ -360,8 +341,6 @@ ObjectQueueNode* ObjectQueue::findList(const char* name) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00737b90 ?traverse@ObjectQueue@@QAEPAVBaseObject@@AAPAV2@@Z (ObjectQueue::traverse)
-// The object after at across every list (the first of the next list with any, after at's list's last); from the
-// start with none.
 BaseObject* ObjectQueue::traverse(BaseObject*& at) {
   BaseObject* current = at;
   BaseObject* found = nullptr;
@@ -406,7 +385,6 @@ void ObjectQueue::update() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068e580 ?findObjectFromEvent@ObjectQueue@@QAEPAVBaseObject@@PAVObjectEvent@@@Z
-// The player's side's mechs first, then the first list (both passing over the dead), then every list.
 BaseObject* ObjectQueue::findObjectFromEvent(ObjectEvent* event) {
   ObjectQueueNode* node = head;
   BaseObject* found = homeTeam->alignment == -1 ? innerSphereMechList->findObjectFromEvent(event, 1)
@@ -453,7 +431,6 @@ BaseObject* ObjectQueue::findObject(vector_3d position) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068e6c0 ?findObjectId@ObjectQueue@@QAEPAVBaseObject@@J@Z (ObjectQueue::findObjectId)
-// The first object whose type's number is typeId.
 BaseObject* ObjectQueue::findObjectId(int32_t typeId) {
   for (ObjectQueueNode* node = head; node != nullptr; node = node->next) {
     if (node->head == nullptr) continue;
@@ -468,7 +445,6 @@ BaseObject* ObjectQueue::findObjectId(int32_t typeId) {
 
 // MCX.EXE 2.99.7.2601 @ 0x0068e720 ?findObjectFromPart@ObjectQueue@@QAEPAVBaseObject@@J@Z
 // An object by its part id: none below 0x200, a mover by MoverRoster below 0x1000, else in its block's "TBlk"
-// list, then its "RBlk" list, then (whatever block) the first list.
 BaseObject* ObjectQueue::findObjectFromPart(int32_t partId) {
   if (partId == 0 || partId < 0x200) return nullptr;
   if (partId < 0x1000) return MoverRoster[partId - 0x200];
@@ -495,9 +471,6 @@ BaseObject* ObjectQueue::findObjectFromPart(int32_t partId) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068e890 ?findObjectInGroup@ObjectQueue@@QAEPAVBaseObject@@PAV2@J@Z
-// The next mech after "after" (none: from the start) in a group: 500 the Inner Sphere's under the player's
-// control, 501 every Clan mech, 502 the Inner Sphere's not under it, 1-32 the Inner Sphere's group 0-31, 0x149-0x168
-// the Inner Sphere's group 0-31 again, 0xa5-0xc4 the Clan's group 0-31.
 BaseObject* ObjectQueue::findObjectInGroup(BaseObject* after, int32_t group) {
   if (group == 0) return nullptr;
   auto walk = [&](ObjectQueueNode* list, auto matches) -> BaseObject* {
@@ -543,5 +516,4 @@ int32_t moverInList(int32_t block) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068ea80 ?findObjectFromPos@@YAPAVBaseObject@@MM@Z (findObjectFromPos)
-// Never anything: an empty stub. Never called; preserved.
 BaseObject* findObjectFromPos(float, float) { return nullptr; }

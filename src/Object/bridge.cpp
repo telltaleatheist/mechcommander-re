@@ -36,9 +36,7 @@ namespace {
 int32_t multiplayer() { return weaponChunkHooks.isMultiplayer != nullptr && weaponChunkHooks.isMultiplayer() != 0; }
 int32_t multiplayerServer() { return weaponChunkHooks.isServer != nullptr && weaponChunkHooks.isServer() != 0; }
 
-// The map tile under a position (worldToMapPos's tile row and column), as each function works it out.
 // FIX (A): no map, or a tile off it (a block or vertex outside the map): none; the original read and wrote past
-// the map's cells.
 MapTile* tileUnder(const vector_3d& at, int32_t& tileRow, int32_t& tileCol) {
   tileRow = tileCol = 0;
   if (GameMap == nullptr || GameMap->map == nullptr) return nullptr;
@@ -52,7 +50,6 @@ MapTile* tileUnder(const vector_3d& at) {
   return tileUnder(at, row, col);
 }
 
-// word0's movement cells, k from 0 to 8: bit 14 + 2k can be crossed, bit 15 + 2k can be seen across.
 int32_t passableCells(uint32_t word0) {
   int32_t count = 0;
   for (int32_t k = 0; k < 9; ++k) count += int32_t((word0 & (0x4000u << (2 * k))) >> (2 * k + 0xe));
@@ -65,8 +62,6 @@ void setCells(MapTile* tile, uint32_t passable) {
     tile->word0 = (~(0x8000u << shift) & tile->word0) | (1u << (shift + 0xf));
   }
 }
-// A forest's: every cell seen across, and crossed unless the tile's terrain is 0x29 or 0x2a (word0's low bits,
-// read again for each cell).
 void openForestCells(MapTile* tile) {
   for (int32_t k = 0; k < 9; ++k) {
     const uint32_t shift = uint32_t(2 * k);
@@ -82,7 +77,6 @@ void setOverlay(int32_t block, int32_t vertex, int32_t tile) {
 int32_t overlayOf(int32_t block, int32_t vertex) {
   return land != nullptr ? land->getOverlayTile(block, vertex) : 0;  // FIX (A): no terrain
 }
-// The kind's DmgLevel (5 to 9, the type's BridgeData); false for another kind.
 bool kindLevel(const MiscTerrainObjectType* type, int32_t kind, int32_t& level) {
   switch (kind) {
     case 5: level = int32_t(type->bridgeDmgLevel); return true;
@@ -94,11 +88,10 @@ bool kindLevel(const MiscTerrainObjectType* type, int32_t kind, int32_t& level) 
   }
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00653740 ?createInstance@MiscTerrainObjectType@@UAEPAVBaseObject@@XZ (MiscTerrainObjectType::createInstance)
-// A new wall, bridge or forest (its constructor inline), init(type) run; its id given. When init fails: none, its
-// block left in objectCache (as the original). +0x44 and +0x48 aren't set until init and the first update.
+// +0x44, +0x48
 GameObject* MiscTerrainObjectType::createInstance() {
   auto* object = new (0x58) MiscTerrainObject;
   if (object == nullptr) return nullptr;
@@ -116,7 +109,6 @@ GameObject* MiscTerrainObjectType::createInstance() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00653b60 ?handleCollision@MiscTerrainObjectType@@UAEHPAVGameObject@@0@Z (MiscTerrainObjectType::handleCollision)
-// A mech or vehicle (class 2 or 3) running into a light wall (kind 9) hits it for 250. Not on a multiplayer client.
 int32_t MiscTerrainObjectType::handleCollision(GameObject* collidee, GameObject* collider) {
   auto* wall = dynamic_cast<MiscTerrainObject*>(collidee);
   if (wall == nullptr || wall->kind != 9) return 1;  // (FIX (A): another class's +0x4c isn't its kind)
@@ -133,8 +125,6 @@ int32_t MiscTerrainObjectType::handleCollision(GameObject* collidee, GameObject*
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006538b0 ?init@MiscTerrainObjectType@@UAEJPAVFile@@K@Z (MiscTerrainObjectType::init)
-// The BridgeData block, then ForestEdges' shape file (with "x" added when the terrain's tiles aren't the default
-// ones) read whole into objectTypeCache.
 int32_t MiscTerrainObjectType::init(File* objFile, uint32_t fileSize) {
   FitIniFile fit;
   int32_t result = fit.open(objFile, fileSize, 50);
@@ -165,14 +155,12 @@ int32_t MiscTerrainObjectType::init(File* objFile, uint32_t fileSize) {
     file.read(data, int32_t(size));
     file.close();
     // FIX (A): the VFX reads only registered tables (its block stays in the heap, as the original's; the heap's
-    // tables are forgotten with it)
     if (data != nullptr) sprites::registerTable(data, size);
     result = ObjectType::init(&fit);
   }
   return result;
 }
 
-// ---- MiscTerrainObject
 
 // MCX.EXE 2.99.7.2601 @ 0x00654cf0 ?init@MiscTerrainObject@@UAEJPAVObjectType@@@Z (MiscTerrainObject::init)
 int32_t MiscTerrainObject::init(ObjectType* type) {
@@ -187,9 +175,6 @@ int32_t MiscTerrainObject::init(ObjectType* type) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00653bf0 ?update@MiscTerrainObject@@UAEJXZ (MiscTerrainObject::update)
-// The first update places it, as the camera places a point on the ground (60 meters along the view from its vertex's
-// corner), and reads its map tile: a bridge with a cell that can't be crossed starts destroyed, as does a forest or
-// wall with all nine crossable (each wall kind at the full wall's WallDmgLevel). Later updates do nothing.
 int32_t MiscTerrainObject::update() {
   if (justCreated == 0) return 1;
   const int32_t vbs = Terrain::verticesBlockSide, bms = Terrain::blocksMapSide;
@@ -199,7 +184,7 @@ int32_t MiscTerrainObject::update() {
   if (vbs == 0 || bms == 0) return 1;  // FIX (A): no terrain: the original divided by 0
   const int32_t row = vertexNumber / vbs;
   const double mbs = Terrain::metersBlockSide;
-  double x = double(blockNumber % bms - bms / 2) * mbs;  // (kept on the FPU stack in the original)
+  double x = double(blockNumber % bms - bms / 2) * mbs;
   float y = float(double(bms / 2 - blockNumber / bms) * mbs);
   if ((bms & 1) != 0) {
     const double half = double(float(mbs * 0.5));
@@ -209,7 +194,7 @@ int32_t MiscTerrainObject::update() {
   x = x + double(vertexNumber % vbs) * double(Terrain::metersPerVertex);
   y = float(double(y) - double(row) * double(Terrain::metersPerVertex));
   position.y = y;
-  const double dist = 60.0;  // std::sqrt(3600.0), from the angle 0 (atan2(0, 1))
+  const double dist = 60.0;
   const double r = (60.0 - std::atan2(0.0, 1.0) * 57.2957795132) * 0.0174532925199;
   const float along = float(std::sin(r) * double(float(dist)) / std::sin(1.047197551194));
   position.x = float(x);
@@ -260,7 +245,6 @@ int32_t MiscTerrainObject::handleEvent(ObjectEvent* event) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00653ec0 ?getScreenPos@MiscTerrainObject@@QAE?AVvector_2d@@XZ (MiscTerrainObject::getScreenPos)
-// Its vertex on the screen (the floating help's place, aFloatHelp::display).
 vector_2d MiscTerrainObject::getScreenPos() {
   vector_2d screen{};
   if (eye != nullptr) eye->vertexProject(blockNumber, vertexNumber, screen);  // FIX (A): no camera
@@ -268,9 +252,6 @@ vector_2d MiscTerrainObject::getScreenPos() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00653f00 ?render@MiscTerrainObject@@UAEXXZ (MiscTerrainObject::render)
-// Destroyed with no fire: its tile's cells set (a bridge's closed, a forest's or wall's opened, all seen across).
-// When its vertex is on screen and revealed: its damage bar while selected (or -1) and standing, and a forest its
-// edge, the type's ForestEdges frame for its overlay tile, hazed by its seen corners.
 void MiscTerrainObject::render() {
   if (fire == nullptr && destroyed != 0) {
     if (MapTile* tile = tileUnder(position)) {
@@ -322,8 +303,6 @@ void MiscTerrainObject::render() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00654340 ?drawBars@MiscTerrainObject@@QAEXVvector_2d@@@Z (MiscTerrainObject::drawBars)
-// The damage bar over its vertex: green, yellow or red by the share of its kind's DmgLevel left (a kind outside 5
-// to 9 has none: a DmgLevel of 0, red), its length that share.
 void MiscTerrainObject::drawBars(vector_2d screen) {
   if (eye == nullptr || ElementList == nullptr) return;  // FIX (A): no camera or draw list
   const float s = eye->cameraScale == 1 ? 0.5f : 1.0f;
@@ -356,13 +335,12 @@ void MiscTerrainObject::drawBars(vector_2d screen) {
 // MCX.EXE 2.99.7.2601 @ 0x00654660 ?setDamage@MiscTerrainObject@@UAEXM@Z (MiscTerrainObject::setDamage)
 // The damage; reaching its kind's DmgLevel the first time destroys it: its overlay changed (a bridge to 0xf, a
 // forest to 4 or 8, a wall to 0x13), the terrain redrawn, its tile's overlay byte changed and its cells set: a
-// bridge's closed (its long-range area too), a forest's opened, a wall's opened unless it is burning.
 void MiscTerrainObject::setDamage(float newDamage) {
-  if (newDamage < damage || newDamage > damage) damage = newDamage;  // (not when equal or either is NaN)
+  if (newDamage < damage || newDamage > damage) damage = newDamage;
   auto* type = static_cast<MiscTerrainObjectType*>(objectType);
   int32_t level = 0;
   if (!kindLevel(type, kind, level)) return;
-  if (double(level) > double(damage)) return;  // (a NaN damage destroys it)
+  if (double(level) > double(damage)) return;
   if (overlaySet != 0) return;
   int32_t tile = 0x13;
   if (kind == 5) {
@@ -371,7 +349,7 @@ void MiscTerrainObject::setDamage(float newDamage) {
     const int32_t was = overlayOf(blockNumber, vertexNumber);
     tile = was < 0xd0a || was > 0xd0d ? 8 : 4;
   } else {
-    overlayOf(blockNumber, vertexNumber);  // (read and not used)
+    overlayOf(blockNumber, vertexNumber);
   }
   setOverlay(blockNumber, vertexNumber, tile);
   overlaySet = 1;
@@ -382,7 +360,6 @@ void MiscTerrainObject::setDamage(float newDamage) {
   if (cell == nullptr) return;
   switch (kind) {
     case 5: {
-      // The bridge's overlay byte to its fallen one: 0x25 to 0x26, 0x27 to 0x28, 0x37 to 0x38, 0x39 to 0x3a.
       const uint32_t was = cell->word1 & 0x7f;
       if (was == 0x25 || was == 0x27 || was == 0x37 || was == 0x39) cell->word1 = (cell->word1 & ~0x7fu) | (was + 1);
       // FIX (A): no long-range map (only in tests): no area to close; the original read through 0.
@@ -407,7 +384,6 @@ void MiscTerrainObject::setDamage(float newDamage) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00654d30 ?lightOnFire@MiscTerrainObject@@QAEXM@Z (MiscTerrainObject::lightOnFire)
-// A hit of 1 (sent on by a network game's server; nothing on a client), then its fire given the time more to burn.
 void MiscTerrainObject::lightOnFire(float time) {
   _WeaponShotInfo shot;
   shot.init(nullptr, -1, 1.0f, 0, 0.0f);
@@ -422,7 +398,6 @@ void MiscTerrainObject::lightOnFire(float time) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00654da0 ?clearLineOfFire@MiscTerrainObject@@UAEXXZ (MiscTerrainObject::clearLineOfFire)
-// The 9 cells' see-across bits of its tile saved in cellArray, then each set (as GameObject's, into its own array).
 void MiscTerrainObject::clearLineOfFire() {
   MapTile* tile = tileUnder(position);
   if (tile == nullptr) return;
@@ -444,8 +419,6 @@ void MiscTerrainObject::restoreLineOfFire() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00654ed0 ?handleWeaponHit@MiscTerrainObject@@UAEJPAU_WeaponShotInfo@@H@Z (MiscTerrainObject::handleWeaponHit)
-// A shot's damage added while it stands. Reaching its kind's DmgLevel: its explosion and destroyed (a light wall
-// with a sound). A forest hit (whatever the damage) with no fire gets its ForestFireFX, then 1 second more to burn.
 int32_t MiscTerrainObject::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
   if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
@@ -453,7 +426,6 @@ int32_t MiscTerrainObject::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMul
   auto* type = static_cast<MiscTerrainObjectType*>(objectType);
   const float total = float(double(getDamage()) + shot->damage);
   int32_t level = 0;
-  // Reaching the level: not under it (a NaN total reaches it).
   const bool reached = kindLevel(type, kind, level) && !(double(level) > double(total));
   if (reached) {
     type->createExplosion(position, 0.0f, 0.0f);
@@ -461,7 +433,6 @@ int32_t MiscTerrainObject::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMul
     if (kind == 9 && soundSystem != nullptr) soundSystem->playDigitalSample(0x48, 1, this, 0, 0);  // FIX (A): no sound system
   }
   if (kind == 6) {
-    // (The original's test, not reached or reached just now, always passes.)
     if (fire == nullptr) {
       if (GameObject* made = createObject(int32_t(type->forestFireFX))) {
         made->setPosition(position);
@@ -482,7 +453,6 @@ int32_t MiscTerrainObject::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMul
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00655090 ?isRevealed@MiscTerrainObject@@UAEHXZ (MiscTerrainObject::isRevealed)
-// Any of its vertex's four corners seen by the home side.
 int32_t MiscTerrainObject::isRevealed() {
   return seenCorners(vertexRow(blockNumber, vertexNumber), vertexCol(blockNumber, vertexNumber)) != 0 ? 1 : 0;
 }

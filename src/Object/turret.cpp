@@ -12,8 +12,6 @@ int32_t TurretType::handleCollision(GameObject* collidee, GameObject* collider) 
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069db80 ?init@TurretType@@UAEJPAVFile@@K@Z (TurretType::init)
-// The three effect ids are set to -1 when DmgLevelClosed is missing, not when they are (the original tests the wrong
-// result; docs/discoveries.md). Kept: none of the disc's 16 turrets gives DmgLevelClosed, and all give -1 anyway.
 int32_t TurretType::init(File* objFile, uint32_t fileSize) {
   FitIniFile fit;
   int32_t result = fit.open(objFile, fileSize, 50);

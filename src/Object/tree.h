@@ -8,7 +8,6 @@ class Camera;
 class VFXAppearance;
 
 // ---- Tree: 0x100 bytes, class 0x15, vtable 0x0077fe18. TerrainObject's first 0xd0 bytes (its own class, not a
-// subclass), then how it falls.
 class Tree : public BigGameObject {
  public:
   int32_t justCreated = 1;              // +0x84 its first update (where it stands) still to run
@@ -87,8 +86,5 @@ class TreeType : public ObjectType {
   int32_t handleDestruction(GameObject*, GameObject*) override { return 0; }
 };
 
-// A shape file read whole into objectTypeCache (trees' and tree buildings' shadows, registered for the VFX): 0, or
-// the open's error.
 int32_t readTypeShape(const char* shapeName, uint8_t*& data);
-// Its registration dropped and its block freed (the original's typeHeapFree), data set to nullptr.
 void freeTypeShape(uint8_t*& data);

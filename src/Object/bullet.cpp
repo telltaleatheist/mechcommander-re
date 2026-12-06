@@ -18,7 +18,6 @@
 #include "gui/events.h"
 #include "sprite/armactor.h"
 
-// ---- BulletType
 
 // MCX.EXE 2.99.7.2601 @ 0x006551a0 ?createInstance@BulletType@@UAEPAVBaseObject@@XZ (BulletType::createInstance)
 // A new bullet (its constructor inline: the bases' init(), then its fields; its shots and flight left as the block
@@ -47,7 +46,6 @@ GameObject* BulletType::createInstance() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006552f0 ?init@BulletType@@UAEJPAVFile@@K@Z (BulletType::init)
-// Its hit, miss and smoke types are read and kept with it (even when it has no BulletData block).
 int32_t BulletType::init(File* objFile, uint32_t fileSize) {
   FitIniFile fit;
   int32_t result = fit.open(objFile, fileSize, 50);
@@ -68,7 +66,6 @@ int32_t BulletType::init(File* objFile, uint32_t fileSize) {
   return result;
 }
 
-// ---- The shots' shared steps
 
 namespace shots {
 
@@ -78,7 +75,7 @@ int32_t depthFor(GameObject* owner) {
   const frame_of_ref frame = owner->getFrame();
   const double dot = (double(UnitX.z) * frame.i.z + double(UnitX.x) * frame.i.x) + double(UnitX.y) * frame.i.y;
   float c = float(dot);
-  if (!(dot >= -1.0)) c = -1.0f;  // (NaN too)
+  if (!(dot >= -1.0)) c = -1.0f;
   if (c > 1.0f) c = 1.0f;
   double degrees = crt_acos(c) * 57.2957795132;
   if (frame.i.y < 0.0f) degrees = -degrees;
@@ -110,13 +107,10 @@ void groundHit(vector_3d& position, int32_t craterType, bool inList) {
   }
 }
 
-}  // namespace shots
+}
 
-// ---- Bullet
 
 // MCX.EXE 2.99.7.2601 @ 0x00655ba0 ?init@Bullet@@UAEJPAVObjectType@@@Z (Bullet::init)
-// Its appearance when its type has one (an ArmAppearance of an arm's appearance type, its owner the bullet), and its
-// type's smoke trail and light made.
 int32_t Bullet::init(ObjectType* type) {
   int32_t result = GameObject::init(type);
   if (result != 0) return result;
@@ -157,7 +151,6 @@ void Bullet::setTargetPosition(vector_3d newPosition) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00655460 ?isVisible@Bullet@@QAEHXZ (Bullet::isVisible)
-// On camera 1 (its screen position set) and, with an appearance, inside its bounds: seen this turn.
 int32_t Bullet::isVisible() {
   Camera* camera = projectOnScreen(this);
   if (camera == nullptr) return 0;
@@ -167,10 +160,6 @@ int32_t Bullet::isVisible() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00655510 ?update@Bullet@@UAEJXZ (Bullet::update)
-// It flies from its owner's hot spot at its type's Velocity towards its target's hot spot (or its target position),
-// trailing its smoke and light. Once it is no nearer across the ground than the update before, it has arrived: it
-// hits its target with each of its shots (or makes a crater and sets off a mine on the ground), its hit or miss
-// effect is made there, and it answers 0 (taken off its list). A smoking bullet arrives with its smoke stopped.
 int32_t Bullet::update() {
   auto* type = static_cast<BulletType*>(objectType);
   if (justCreated != 0) {
@@ -267,7 +256,6 @@ int32_t Bullet::update() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00655ae0 ?render@Bullet@@UAEXXZ (Bullet::render)
-// From its second update on: its appearance (at its depth) and its smoke; its light always.
 void Bullet::render() {
   if (field2c != 0) return;
   if (justCreated == 0 && appearance != nullptr) appearance->render(depth);

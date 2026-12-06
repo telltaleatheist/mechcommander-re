@@ -12,8 +12,6 @@ class Camera;
 class GVAppearance;
 class SensorSystem;
 
-// The parts the artillery and the drone reach that are later stories' (the interface, the multiplayer chunks, the
-// object map): hooks until then. Unset, each does nothing (a world without them).
 struct ArtilleryHooks {
   // theInterface's four artillery buttons (its +0x9c, then +0x74c on): each one's vtable +0x40.
   void (*refreshStrikeButtons)() = nullptr;
@@ -32,14 +30,12 @@ struct ArtilleryHooks {
 };
 extern ArtilleryHooks artilleryHooks;
 
-// The world's globals the artillery reads that later stories own (here until then).
 extern GameObject* BadGuy;          // 0x007de668 the last to hit a camera drone
 extern int32_t MineExplosion;       // 0x00808c98 a mine's explosion type
 extern float MineSplashDamage;      // 0x00808c8c
 extern float MineSplashRange;       // 0x00808bc0 meters
 extern float MineDamage;            // 0x00808fd8 a mine's hit on what sets it off
 extern float MineWaitTime;          // 0x008093e0 seconds a vehicle on a tile waits before it lays a mine there
-// artlry's own.
 extern int32_t NumCameraDrones;     // 0x007dd018 the drones launched (their ids from 0x802c8)
 extern uint8_t launchedColor;       // 0x0078e518 0x1f (nothing reads it)
 // The artillery types CallArtillery makes, by strike type (0x0078e4f8).
@@ -48,7 +44,7 @@ extern const int32_t ArtilleryTypes[8];
 // MCX.EXE 2.99.7.2601 @ 0x0064dda0 ?CallArtillery@@YAXJJVvector_3d@@JH@Z (CallArtillery)
 void CallArtillery(int32_t commanderId, int32_t strikeType, vector_3d position, int32_t time, int32_t commanderLast);
 
-// A strike sent between multiplayer machines (0x14 bytes, systemHeap).
+// 0x14 bytes, systemHeap.
 struct ArtilleryChunk {
   int8_t commanderId = 0;  // +0x00
   int8_t strikeType = 0;   // +0x01
@@ -111,7 +107,6 @@ class Artillery : public BigGameObject {
   void drawSelectBox(uint8_t color);
 
  private:
-  // update's explosions due (each the type's ExplosionsPerExplosion of them, scattered): 1 when the last one went.
   int32_t fireExplosions();
 };
 
@@ -173,7 +168,6 @@ class ArtilleryType : public ObjectType {
   int32_t explosionRandomOffsetX = 0;  // +0x88
   int32_t explosionRandomOffsetY = 0;  // +0x8c
   int32_t minArtilleryHeadRange = 0;   // +0x90 5 when not given
-  // The port's: the shape file registered as a shape table while it is loaded (the VFX reads only registered tables:
   // docs/sprites.md, "Damaged shapes"), FIX (A).
   sprites::TableHold shapeHold;
 

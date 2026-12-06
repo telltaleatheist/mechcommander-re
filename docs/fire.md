@@ -74,7 +74,7 @@ A tree's `isRevealed` is the same four corners; a terrain object's is `BigGameOb
 - **A tree hit** counts 1 damage whatever the shot, is marked hit and destroyed (status 2), and turns to its burning
   look (standing: state 3; fallen: state 5). Not yet burning, its fire is made from its type's explosion object (40
   tons, where it stands) and updated at once; burning, its fire gets 2 seconds more. `lightOnFire(time)` is a shot of
-  25 (taken only on a single-player game or the server), then the fire gets `time` more.
+  25 (taken only on a single-player game or the server), then the fire gets `time` more. Each flame's time left grows by it, unless that takes it to `maxFireBurnTime` or past.
 - **A tree knocked over** (`TreeType::handleCollision`, by a class below 6: a mech, vehicle, elemental or explosion)
   turns its frame to fall away from what hit it and plays its fall (state 1; once hit, the burnt fall, state 4), with
   sound 0xe when the fall has more than one frame. When the fall ends (`render`), it lies down: fallen, state 2 (5
@@ -86,9 +86,8 @@ A tree's `isRevealed` is the same four corners; a terrain object's is `BigGameOb
 `Fire::init` makes each of its type's TotalFireShapes flames: a `VFXAppearance` set to state 0, an offset of its
 FireOffset moved a random amount (FireRandomOffset; a random number, then a roll of 50 for its side), a delay of
 FireDelay plus a random FireRandomDelay, in tenths of a second, its state the type's numLoops and `maxFireBurnTime`
-(5 seconds) to burn. A fire takes a slot in `Fire::maxFiresList` (the mission's MaxFiresBurning of them, made by the
-first fire): the index steps first, so the first fire takes slot 1, and a fire already in the slot is put out at once
-(`finishFireNow`). Then the type's light object, when it has one.
+(5 seconds) to burn. A fire takes a slot in `Fire::maxFiresList` (the mission's MaxFiresBurning of them, made by the first fire; the port's MaxFiresBurning may change after that): the index steps first, so the first fire takes slot 1, and a fire already in the slot is put out at once
+(`finishFireNow`). A fire made past the block takes no slot. Then the type's light object, when it has one.
 
 `update`, each frame:
 

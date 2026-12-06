@@ -4,13 +4,9 @@
 #include "Object/gameobj.h"
 #include "Object/objtype.h"
 
-// clearLineOfFire's saved bits (bridge.cpp's own, beside GameObject's objCellArray).
 extern int32_t cellArray[9];  // 0x007dd024
 
 // ---- MiscTerrainObject: 0x58 bytes, class 0x18, vtable 0x0077cdc8. A wall, bridge or forest that is part of the
-// terrain: no picture of its own (the terrain's overlay tile is it), made by the object block manager from the
-// map's .bdg records. Shots and fires damage it to its kind's DmgLevel, where its overlay changes and the movement
-// cells of its map tile open (a wall or forest) or close (a bridge).
 class MiscTerrainObject : public GameObject {
  public:
   int32_t justCreated = 1;       // +0x38 its first update (where it stands) still to run
@@ -64,7 +60,6 @@ class MiscTerrainObject : public GameObject {
 class MiscTerrainObjectType : public ObjectType {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x00690630 ?init@MiscTerrainObjectType@@QAEXXZ (MiscTerrainObjectType::init)
-  // The constructor's values: the members' initial values below.
   uint32_t wallDmgLevel = 0;         // +0x30
   uint32_t mediumWallDmgLevel = 0;   // +0x34 half the wall's when not given
   uint32_t lightWallDmgLevel = 0;    // +0x38 half itself (0) when not given (docs/discoveries.md)

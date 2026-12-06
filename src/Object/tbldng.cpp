@@ -39,19 +39,16 @@ void stopSound(int32_t& sound) {
   sound = -1;
 }
 
-// The shadow's element: drawn at depth, hazed as the building.
 void addShadow(uint8_t* shadow, const vector_2d& screenPos, int32_t depth, uint8_t* haze) {
   if (ElementList == nullptr) return;  // FIX (A): no element list
   ElementList->openGroup(depth, 1);
   ElementList->add(new VFXElement(shadow, screenPos.x, screenPos.y, 0, 0, haze, 0, 0));
 }
 
-}  // namespace
+}
 
-// ---- TreeBuilding
 
 // MCX.EXE 2.99.7.2601 @ 0x006950d0 ?setTerrainPosition@TreeBuilding@@UAEXAAVvector_2d@@0@Z (TreeBuilding::setTerrainPosition)
-// Its block list's place: the pixel offset as given (no base offsets), its vertex and block.
 void TreeBuilding::setTerrainPosition(const vector_2d& offset, const vector_2d& place) {
   pixelOffsetX = crt_ftol(offset.x);
   pixelOffsetY = crt_ftol(offset.y);
@@ -60,14 +57,12 @@ void TreeBuilding::setTerrainPosition(const vector_2d& offset, const vector_2d& 
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00695240 ?getRefitPoints@TreeBuilding@@UAEMXZ (TreeBuilding::getRefitPoints)
-// A repair bay's points left: its type's DmgLevel less its damage. None for another.
 float TreeBuilding::getRefitPoints() {
   if (canRefit == 0) return 0.0f;
   return float(double(int32_t(static_cast<TreeBuildingType*>(objectType)->dmgLevel)) - damage);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00695260 ?burnRefitPoints@TreeBuilding@@UAEHM@Z (TreeBuilding::burnRefitPoints)
-// A repair bay spends points as damage to itself, no more than it has left.
 int32_t TreeBuilding::burnRefitPoints(float points) {
   if (canRefit == 0) return 0;
   if (getRefitPoints() > points)
@@ -78,8 +73,6 @@ int32_t TreeBuilding::burnRefitPoints(float points) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00695720 ?isVisible@TreeBuilding@@QAEHPAVCamera@@@Z (TreeBuilding::isVisible)
-// As a building's, and also when its NormalShadow's box (at the camera's scale) reaches the screen; seen again after
-// more than two frames unseen, its sound is taken as stopped.
 int32_t TreeBuilding::isVisible(Camera* camera) {
   if (camera == nullptr || camera->active == 0) return 0;
   int32_t visible = camera->vertexProject(blockNumber, vertexNumber, screenPos);
@@ -106,7 +99,6 @@ int32_t TreeBuilding::isVisible(Camera* camera) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00695900 ?isCaptureable@TreeBuilding@@UAEHXZ (TreeBuilding::isCaptureable)
-// As a building's.
 int32_t TreeBuilding::isCaptureable() {
   if (captureable == 0) return 0;
   if (!multiplayer() && isCaptured() != 0) return 0;
@@ -114,8 +106,6 @@ int32_t TreeBuilding::isCaptureable() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00695960 ?update@TreeBuilding@@UAEJXZ (TreeBuilding::update)
-// Its first update places it on its vertex moved by its pixel offset, its map vertex and elevation; its appearance
-// played and its bounds taken. A repair bay's appearance starts in state 0.
 int32_t TreeBuilding::update() {
   if (justCreated == 0) return 1;
   justCreated = 0;
@@ -130,7 +120,6 @@ int32_t TreeBuilding::update() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00695c40 ?setAlignment@TreeBuilding@@UAEXJ@Z (TreeBuilding::setAlignment)
-// As a building's, but its sensor's side changes only while it stands.
 void TreeBuilding::setAlignment(int32_t newAlignment) {
   BigGameObject::setAlignment(newAlignment);
   if (isDestroyed() != 0 || sensor == nullptr) return;
@@ -143,7 +132,6 @@ void TreeBuilding::setAlignment(int32_t newAlignment) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00695cc0 ?handleEvent@TreeBuilding@@UAEJPAVObjectEvent@@@Z (TreeBuilding::handleEvent)
-// As a building's.
 int32_t TreeBuilding::handleEvent(ObjectEvent* event) {
   if (event->type != 0) return 0;
   switch (event->value) {
@@ -157,7 +145,6 @@ int32_t TreeBuilding::handleEvent(ObjectEvent* event) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00695d20 ?lightOnFire@TreeBuilding@@QAEXM@Z (TreeBuilding::lightOnFire)
-// As a building's; without a BlownEffectId, a hit of 1 instead (sent on by a network game's server).
 void TreeBuilding::lightOnFire(float time) {
   const int32_t effect = int32_t(static_cast<TreeBuildingType*>(objectType)->blownEffectId);
   if (effect == -1) {
@@ -182,9 +169,6 @@ int32_t TreeBuilding::isRevealed() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00695ef0 ?render@TreeBuilding@@UAEXXZ (TreeBuilding::render)
-// Its fire's damage; its appearance played on (a fall played out: fallen, its state the fallen one); a sensor
-// contact's blip; on screen, hazed by its seen corners, drawn with its shadow (the destroyed one once it has fallen
-// or is falling) and its sound played while any is seen; the extent's circle (drawExtents).
 void TreeBuilding::render() {
   if (justCreated != 0) return;
   auto* type = static_cast<TreeBuildingType*>(objectType);
@@ -206,7 +190,6 @@ void TreeBuilding::render() {
     stopSound(sound);
     return;
   }
-  // The original also reads the side's Seen bit flags here and lets the answers go.
   const int32_t corners = seenCorners(vertexRow(blockNumber, vertexNumber), vertexCol(blockNumber, vertexNumber));
   uint8_t* haze = cornerHaze(corners);
   if (appearance == nullptr) return;  // FIX (A): no appearance: the original wrote through 0
@@ -230,7 +213,6 @@ void TreeBuilding::render() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00696650 ?destroy@TreeBuilding@@UAEXXZ (TreeBuilding::destroy)
-// Its appearance deleted, its sensor given back, its name freed.
 void TreeBuilding::destroy() {
   delete appearance;
   appearance = nullptr;
@@ -248,8 +230,6 @@ void TreeBuilding::setSensorData(Team* newTeam, float range, int32_t setTeam) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00696730 ?init@TreeBuilding@@UAEJPAVObjectType@@@Z (TreeBuilding::init)
-// Its appearance (a VFXAppearance); as a building's from its type, plus a repair bay's flags; its own team its
-// TeamID's (the BigGameObject's left as it was). A type with no DmgLevel makes it destroyed from the start.
 int32_t TreeBuilding::init(ObjectType* type) {
   int32_t result = GameObject::init(type);
   if (result != 0) return result;
@@ -302,8 +282,6 @@ int32_t TreeBuilding::init(ObjectType* type) {
 
 // MCX.EXE 2.99.7.2601 @ 0x006969c0 ?createBuildingMarines@TreeBuilding@@QAEXXZ (TreeBuilding::createBuildingMarines)
 // Building's (bldng.cpp), but each stands at a random direction from it (a whole number each way, up to its type's
-// extent across, and z 0, made a unit length) times one and a half extents, with z left unscaled; that point is also
-// its last valid one, and it is not bounced to a free cell.
 void TreeBuilding::createBuildingMarines() {
   const int32_t wanted = static_cast<TreeBuildingType*>(objectType)->numMarines;
   if (wanted == 0) return;
@@ -339,10 +317,6 @@ void TreeBuilding::createBuildingMarines() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00696e00 ?handleWeaponHit@TreeBuilding@@UAEJPAU_WeaponShotInfo@@H@Z (TreeBuilding::handleWeaponHit)
-// The shot's damage added while it stands (with no cap: past its DmgLevel too), and it is marked hit. Reaching its
-// DmgLevel the first time makes it fall: out of the captured, its attacker's pilot alarmed, its marines out, its fall's
-// sound (after the mission's fifth frame), its sensor off, its fall state (4: hit is always set by then), its
-// BlownEffectId made or 2 more seconds for its fire, and its explosion.
 int32_t TreeBuilding::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
   if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
@@ -377,8 +351,6 @@ int32_t TreeBuilding::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultipla
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00694f50 ?createInstance@TreeBuildingType@@UAEPAVBaseObject@@XZ (TreeBuildingType::createInstance)
-// A new tree building (its constructor inline), init(type) run; its id given. When init fails: none, its block left
-// in objectCache (as the original).
 GameObject* TreeBuildingType::createInstance() {
   auto* object = new (0x138) TreeBuilding;
   if (object == nullptr) return nullptr;
@@ -416,7 +388,6 @@ void TreeBuildingType::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00695360 ?init@TreeBuildingType@@UAEJPAVFile@@K@Z (TreeBuildingType::init)
-// The TreeData block; its effect ids are read without checking.
 int32_t TreeBuildingType::init(File* objFile, uint32_t fileSize) {
   FitIniFile fit;
   int32_t result = fit.open(objFile, fileSize, 50);

@@ -24,7 +24,7 @@ The kind (+0x4c) is 5 a bridge, 6 a forest, 7 a wall, 8 a medium wall, 9 a light
 
 Its first `update` places it as the camera places a point on the ground: from its vertex's corner, 60 meters along
 the view (the original's x87 arithmetic kept, step by step), at the terrain's height there. Then it reads its map
-tile's nine movement cells:
+tile's nine movement cells (word1's bit 14 + 2k crossed, bit 15 + 2k seen across, k from 0 to 8):
 
 - A bridge with a cell that can't be crossed starts destroyed (status 2, its damage BridgeDmgLevel).
 - A forest or wall of any strength with all nine crossable starts destroyed, its damage the forest's ForestDmgLevel
@@ -82,7 +82,7 @@ When its vertex is on screen and revealed:
   -50000 (`drawBars`).
 - A forest's edge: its overlay tile picks an edge (0xd0a to 0xd0d edges 0 to 3, 0xd66 to 0xd6d edges 4 to 11; any
   other tile none), drawn as ForestEdges' frame twice the edge (one more zoomed out, and then 79 and 29 pixels on
-  with the default tiles), hazed by its seen corners, named "terobj".
+  with the default tiles), hazed by its seen corners, named "terobj". `ForestEdges`' shape file is read with `x` added to its name when the terrain's tiles aren't the default ones.
 
 `getScreenPos` is its vertex on the screen, where the floating help (`aFloatHelp::display`) puts a wall's tip.
 

@@ -63,7 +63,7 @@ A target is on a sensor when the sensor is working (the unit awake, there and no
 fitted and not broken) and the target is within the skill range times the sensor's multiplier. A destroyed target is
 seen only when the unit carries a working ECM whose range figure is at least 1. Then the status check is skipped.
 
-The multiplier is the jamming the enemy sides put on it. Each side's figure is the smaller of its jamming (its first
+The multiplier is the jamming the enemy sides put on it. A jammer or ECM is put in its list before the first one no stronger than it, else at the end. Each side's figure is the smaller of its jamming (its first
 jammer's figure, else 1) and its ECM (the first working ECM of type 0x26 or 0x2a within its range of the sensor's
 unit, else 1). An Inner Sphere or allied sensor takes the Clans' figure. A Clan sensor takes the smaller of the Inner
 Sphere's and the allies'.
@@ -81,7 +81,7 @@ Sphere's and the allies'.
 
 ## Commanders
 
-A commander makes its 32 groups at init. `setGroup` disbands a group, takes each mover from its old group and adds it,
+A commander makes its 32 groups at init. Only the first four groups have the interface's group buttons. `setGroup` disbands a group, takes each mover from its old group and adds it,
 then sets the point. When the home commander's strikes change, the tactical map is told to redraw.
 
 ## Quirks kept
@@ -100,6 +100,7 @@ then sets the point. When the home commander's strikes change, the tactical map 
 - `removeSensor` with a sensor not in the table (its place -1, as after `setTeam(0)` twice) still moves the team's last
   sensor into that place, so the last sensor's place becomes -1 and it drops out of the team's updates.
 - `PotentialContactManager::destroy` leaves the lists' heads as they were.
+- Each tracker is let go with its objects not cleared, as the original's.
 
 ## Bounds (FIX (A))
 

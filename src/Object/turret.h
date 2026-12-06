@@ -5,7 +5,6 @@
 class TurretType : public ObjectType {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x00690a80 ?init@TurretType@@QAEXXZ (TurretType::init)
-  // The constructor's values: the members' initial values below.
   uint32_t dmgLevel = 0;          // +0x30
   uint32_t dmgLevelClosed = 0;    // +0x34 its DmgLevel when not given
   uint32_t blownEffectId = -1;    // +0x38

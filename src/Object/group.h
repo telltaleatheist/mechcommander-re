@@ -8,8 +8,6 @@
 class GameObject;
 class MoverGroup;
 
-// group.cpp's functions a later story ports (and the movers' group fields): hooks until then. Unset, each does
-// nothing (a group that holds no one) and answers 0.
 struct MoverGroupHooks {
   // MoverGroup's add (vtable +0x10), remove (+0x14), disband (+0x1c) and setPoint (+0x20).
   int32_t (*add)(MoverGroup* group, GameObject* mover) = nullptr;
@@ -26,7 +24,7 @@ extern MoverGroupHooks groupHooks;
 
 constexpr int32_t MAX_MOVERGROUP_COUNT = 12;
 
-// A group (0x44 bytes in systemHeap; the port's object beside its block).
+// 0x44 bytes in systemHeap.
 class MoverGroup {
  public:
   int32_t id = -1;                                   // +0x04
@@ -66,7 +64,6 @@ class MoverGroup {
     return numMovers;
   }
 
-  // group.cpp's (hooks).
   int32_t add(GameObject* mover) { return groupHooks.add ? groupHooks.add(this, mover) : 0; }
   int32_t remove(GameObject* mover) { return groupHooks.remove ? groupHooks.remove(this, mover) : 0; }
   void disband() {

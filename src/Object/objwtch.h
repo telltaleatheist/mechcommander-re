@@ -6,7 +6,6 @@
 
 class BaseObject;
 
-// Every watcher in the world: up to 200, each the address of a BaseObjectWatcher's pointer.
 class ObjectWatcherList {
  public:
   int32_t numWatchers = 0;      // +0x00
@@ -22,7 +21,6 @@ class ObjectWatcherList {
 };
 extern ObjectWatcherList* objectWatchers;  // 0x007e3740
 
-// A pointer to an object, cleared when the object goes (the list keeps its address).
 class BaseObjectWatcher {
  public:
   BaseObject* object = nullptr;  // +0x00

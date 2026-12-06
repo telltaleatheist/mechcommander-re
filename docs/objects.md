@@ -119,7 +119,7 @@ virtual functions are the defaults the classes above them override: constants (`
 What the objects reach of the world that later stories port goes through `gameObjectHooks` (the contacts,
 the object map and list, the scenario map's lines of sight and fire); unset, each does nothing. The units the
 appearances draw (Mover, BattleMech, GroundVehicle, Turret) aren't ported yet: `src/Object/objstandin.h` is one
-`BigGameObject` with their fields at the original's offsets (docs/appearance.md, "The objects drawn").
+`BigGameObject` with their fields at the original's offsets, in ordinary memory and not `objectCache` (docs/appearance.md, "The objects drawn").
 
 `kill` makes the type's explosion, then the wreck the object becomes (`createObject`), where it is and as it moved,
 and puts each on the end of `objectList`'s first list (written out inline, as `ObjectType::createExplosion` does); `destroy` lets go of the watches on the object (BaseObject), its type's user (GameObject), its
@@ -148,7 +148,7 @@ Watchers"); removing a watcher not on the list does nothing.
 ## Events
 
 `src/Object/objevnt.*`: `ObjectEvent` (0x58 bytes from systemHeap) is an event handed to an object: the interface's
-event it carries (`init`), or a combat event naming the attacker's and target's part ids (`initCombat`, type 2).
+event it carries (`init`), or a combat event naming the attacker's and target's part ids (`initCombat`, type 2). `init` sets only what it is given; the rest of the event stays as it was.
 
 # The object queue
 
@@ -170,11 +170,11 @@ first lists (DEFAULT, CLANMECH, ISMECH, ICON, WEAPON); the block manager adds tw
   `field08` set, seen within the last 3 turns) is hit by its type's bounds round its screen position (halved when
   zoomed out, `eye`'s scale 1), or without them by its appearance's bounds; a class 0x14 object by its four floats
   at +0x94; a class 0x18 object (a bridge's) by a box round its vertex's screen position, 70 pixels down, 50 wide
-  each way for kind 5 and 30 otherwise (halved zoomed out). `handleEvent` hands the event to the object found.
+  each way for kind 5 and 30 otherwise (halved zoomed out). `handleEvent` hands the event to the object found. The type is asked for twice to test it, as the original does.
 - `findObject` is the nearest object within its type's extent radius (not one in a transport); `findObjectId` the
   first of a type; `findObjectFromPart` a mover by `MoverRoster` (part ids 0x200 to 0xfff), any other in its
   block's TBlk list, then its RBlk list, then the first list; `findObjectInGroup` the next mech of a group (500 the
-  player's, 501 the Clan's, 502 the Inner Sphere's not the player's, then the groups by number).
+  player's, 501 the Clan's, 502 the Inner Sphere's not the player's, then the groups by number). The group numbers are 1 to 32 (the Inner Sphere's), 0xa5 to 0xc4 (the Clan's) and 0x149 to 0x168 (the Inner Sphere's again).
 - `makeObjDataBlock` writes a list's terrain objects (11 bytes each: type, four shorts from +0x8c, damage), for
   the saved game.
 - `findObjectFromPos` is an empty stub, never called; preserved.
@@ -201,9 +201,9 @@ of type 0x1c0 (class 0x18) with its vertex, block and kind at +0x3c/+0x40/+0x4c,
 A damaged one of kind 5 to 9 gets its type's bridge, forest, wall, medium wall or light wall damage level plus one.
 
 A part id is `0x1000 + (block * 400 + vertex) * 8` plus how many objects stood at that vertex before it, counted in
-`vertexList` (`0x007e3708`) up to 7. `vertexList` is freed after the bridges, and only when the map has a .bdg.
+`vertexList` (`0x007e3708`) up to 7. `vertexList` is freed after the bridges, and only when the map has a .bdg. The bridges' no-memory answer is -0x4555ffe8 (`vertexList` kept); a block whose lists are made already answers -0x4555ffe3.
 `updateAllObjects` updates every block object (finding each again by counting from its list's start);
-`destroyAllObjects` takes the block lists off `objectList` and deletes them with their objects.
+`destroyAllObjects` takes the block lists off `objectList` and deletes them with their objects. `readAll` (every packet of the object file) makes the packet buffer again if it is gone and clears it to 0xff.
 
 A wall's fields (`docs/bridges.md`) and a building's are set directly; a test's stand-ins are set through
 `objectBlockHooks` (`setClassField`, and `classSetup` for a class's own setup of a damaged object), and so is the
@@ -412,19 +412,19 @@ the part's bytes and the line after `strtok`'s cuts compared. About 6 seconds.
 `objectCache`) made from one of eight types: `CallArtillery(commander, strikeType, position, time, last)`
 (0x0064dda0) takes its type from `ArtilleryTypes` (big 0xf9, small 0xf8, sensor 0xfa, and 0x204, 0x1fc, 0x1fb, 0x1fd,
 0x204; in a network game 4 to 6 are turned into 0 to 2), uses up one of the commander's strikes of that kind (none
-left: nothing), gives the strike its commander's side, puts it on `objectList`'s first list and places it. A time
+left: nothing), gives the strike its commander's side, puts it on `objectList`'s first list and places it. Its home commander's strike buttons are refreshed. A time
 under 3 seconds (or -1) is the type's own. In a network game the server sends it on as an `ArtilleryChunk` (one
 word: commander 3 bits, type 3, column 10, row 10, seconds + 1 the rest).
 
 `Artillery::update` (0x0064ff90), each frame:
 
 - The first update (or render) runs `setJustCreated` (0x0064fec0): the type's times, frame and range, and for a
-  type with a sensor range a sensor (`SensorSystemManager::newSensor`) given the strike's side.
+  type with a sensor range a sensor (`SensorSystemManager::newSensor`) given the strike's side. A sensor strike's sensor is for the Clans (alignment -1) or the Inner Sphere (1) by its side; a range of -1 keeps the one it has, and the range is passed on as given. `init` sets its start time to the mission's clock.
 - The shape's frames run on; `timeToImpact` and `timeToLaunch` count down. In the last seconds the incoming sound
   plays once (bite 0x3f under 4 seconds for 0x1fb to 0x1fd, else 0x3e under 2).
 - At impact a damaging strike fires its explosions (each after its delay, scattered by the type's random offsets,
   `ExplosionsPerExplosion` times) and sets `field24`, so the collision system checks it against what is near
-  (`handleStaticCollision`, below; `ArtilleryType::handleCollision` for each object touched). It is done (0) when
+  (`handleStaticCollision`, below; `ArtilleryType::handleCollision` for each object touched). Its destroy lets its sensor go and frees its explosion flags, leaving the pointer as it was; destroy runs once more from the destructor, freeing them again, which systemHeap's free shrugs off. It is done (0) when
   the last explosion has gone off.
 - A sensor strike (no damage) at impact either watches for its type's sensor time, its sensor's range shrinking with
   the time left, or, with no sensor time, launches a camera drone (type 0x205, part id 0x802c8 + the count, at most
@@ -445,15 +445,15 @@ vehicle or elemental (classes 2, 3, 4, 8) gets a hit location (from the head ran
 its edge (its type's little extent) and is out of reach when its edge is past the major range.
 
 `render` (0x00650830) draws the marker and its "m:ss" countdown, yellow before impact and blue after; the other
-side's strikes only in their last 4 seconds.
+side's strikes only in their last 4 seconds. A sensor strike's marker is drawn after its landing too. `onScreen` is the box its shape's frame covers on screen, 1 when any of it is in the camera's view.
 
 **The camera drone** (`CameraDrone`, class 0x1c, 0xc4 bytes): a `GVAppearance` of a ground-vehicle appearance, its
-type's speed, health and combat value, its frame turned 45 degrees. `update` (0x006513a0) flies it toward its target
+type's speed, health and combat value, its frame turned 45 degrees. Its extent radius is always -1, whatever the FIT says. `createInstance` sets its fields itself; its constructor is not the one used. `update` (0x006513a0) flies it toward its target
 tile and reveals the land round it for its side (360 degrees, half the mission's sight range, `markRadiusSeen`);
 within a tile of the target, `findNextTargetTile` (0x00651790) turns it a right angle onto the next leg of a square
 spiral out from where it was launched (north, east, south, west, each second leg a tile longer). At the map's edge it
 stops for good (update answers 0). A hit (`handleWeaponHit`, 0x006516f0) makes its attacker `BadGuy` and takes the damage off
-its health; at 0 it is destroyed, explodes and shows its wreck.
+its health (rounded as `_ftol`); at 0 it is destroyed, explodes and shows its wreck.
 
 ## Tests
 

@@ -17,8 +17,7 @@ extern CommanderHooks commanderHooks;
 constexpr int32_t MAX_GROUPS = 32;
 constexpr int32_t MAX_COMMANDERS = 6;
 
-// A commander (0x9c bytes in systemHeap; the port's object beside its block). Its virtual functions are the
-// original's, in its vtable's order.
+// 0x9c bytes in systemHeap.
 class Commander {
  public:
   int32_t id = -1;                       // +0x04
@@ -66,7 +65,6 @@ extern Commander* HomeCommander;                    // 0x007dd0a8
 // CommanderTable[id]. FIX (A): an id outside the table names none (the original reads past it).
 inline Commander* commanderAt(int32_t id) { return id >= 0 && id < MAX_COMMANDERS ? CommanderTable[id] : nullptr; }
 // A commander's strikes left of a kind (0 to 3: small, large, sensor, camera drones; its +0x8c on), as CallArtillery
-// and the ABL read them.
 inline int32_t* strikesLeft(Commander* c, int32_t kind) {
   switch (kind & 3) {
     case 0: return &c->numSmallStrikes;

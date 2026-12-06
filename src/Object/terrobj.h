@@ -8,7 +8,6 @@ class Camera;
 class VFXAppearance;
 
 // ---- TerrainObject: 0xd0 bytes, class 0x16, vtable 0x0077fa70. Placed on a terrain vertex by its block's object
-// list (setTerrainPosition); shots and fires damage it up to its type's DmgLevel and set it burning.
 class TerrainObject : public BigGameObject {
  public:
   int32_t justCreated = 1;              // +0x84 its first update (where it stands) still to run
@@ -66,7 +65,6 @@ class TerrainObject : public BigGameObject {
 class TerrainObjectType : public ObjectType {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x006908e0 ?init@TerrainObjectType@@QAEXXZ (TerrainObjectType::init)
-  // The constructor's values: the members' initial values below.
   uint32_t dmgLevel = 0;         // +0x30
   int32_t basePixelOffsetX = 0;  // +0x34
   int32_t basePixelOffsetY = 0;  // +0x38
@@ -89,18 +87,10 @@ class TerrainObjectType : public ObjectType {
   int32_t handleDestruction(GameObject*, GameObject*) override { return 0; }
 };
 
-// ---- What TerrainObject's and Tree's functions do inline, written once (terrobj.cpp).
 
-// update's placing: the vertex's world position, moved by the pixel offset (px, py) turned onto the map's 60-degree
-// screen axes, set on the ground there (getTerrainElevation of where the vertex is).
 void placeOnVertex(vector_3d& position, int32_t block, int32_t vertex, float px, double py);
-// update's map vertex: the column and row on the whole map, their world position and the map cell's elevation
-// (two Asserts, the first's text the caller's, when the vertex is off the map).
 void mapVertex(int32_t block, int32_t vertex, int32_t& col, int32_t& row, float& x, float& y, float& elevation,
                const char* assertText);
-// render's: how many of the four vertices from (row, col) to the next row and column the home side sees.
 int32_t seenCorners(int32_t row, int32_t col);
-// render's haze for that many seen corners: none for 0 or 4 or with the eye's haze off.
 uint8_t* cornerHaze(int32_t corners);
-// render's extent circle (drawExtents): an ellipse of axes round where the eye sees position.
 void drawExtentEllipse(const vector_3d& position, const vector_2d& axes);

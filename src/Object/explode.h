@@ -6,8 +6,6 @@
 class VFXAppearance;
 
 // MCX.EXE 2.99.7.2601 @ 0x00660430 ?CreateExplosion@@YAXJAAVvector_3d@@MM@Z (CreateExplosion)
-// An explosion of type explosionType (none for -1) made at position, on the tail of objectList's first list; its
-// radius and damage set only when the radius isn't 0.
 void CreateExplosion(int32_t explosionType, vector_3d& position, float damage, float radius);
 
 // ---- Explosion: 0x9c bytes, vtable 0x0077dbec. Class 5.

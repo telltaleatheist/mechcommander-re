@@ -11,32 +11,23 @@ class VFXBuildingAppearance;
 class FitIniFile;
 class FullPathFileName;
 class Mover;
-// Both createBuildingMarines' shared steps (bldng.cpp): the next pilot a marine takes, from mission pilot i on; the
-// marine made for it, up to where it is placed; and the rest once placed.
 MechWarrior* nextMarinePilot(int32_t& i, int32_t count, MechWarrior** list);
 Mover* makeMarine(MechWarrior* pilot, FullPathFileName& name, FitIniFile& file);
 void finishMarine(Mover* marine, GameObject* building, MechWarrior* pilot);
-// The marines out of a building, by its class: Building's or TreeBuilding's createBuildingMarines.
 void createMarines(GameObject* building);
 // The pilot's MechWarrior::triggerAlarm. FIX (A): none with no pilot (docs/fixes.md).
 void triggerPilotAlarm(MechWarrior* pilot, int32_t alarm, uint32_t partId);
 
-// What a building's destruction reaches: the ported calls, which a test may stand in for, and hooks for what is
-// still to come (unset, nothing happens: no salvage taken off the map).
 struct BuildingHooks {
   // Building::createBuildingMarines (0x00653210) and TreeBuilding::createBuildingMarines (0x006969c0).
   void (*createBuildingMarines)(GameObject* building) = createMarines;
   // MechWarrior::triggerAlarm (0x006a72c0): the attacker's pilot told what it did (alarm 0xc, the building's part
-  // id). TreeBuilding::handleWeaponHit's, for a mech, vehicle, elemental or class 8 attacker.
   void (*triggerAlarm)(MechWarrior* pilot, int32_t alarm, uint32_t partId) = triggerPilotAlarm;
-  // TacticalMap::RemoveSalvage on Terrain::terrainTacticalMap: a captured building off the map's salvage.
   int32_t (*removeSalvage)(GameObject* object, int32_t arg) = nullptr;
 };
 extern BuildingHooks buildingHooks;
 
 // ---- Building: 0x100 bytes, class 0x10, vtable 0x0077cb58. Placed on a terrain vertex by its block's object list;
-// shots and fires damage it up to its type's DmgLevel, where it explodes, is destroyed and may burn. It may have a
-// sensor for its side (its type's SensorRange), hold prisoners, and be captured.
 class Building : public BigGameObject {
  public:
   int32_t justCreated = 1;                      // +0x84 its first update (where it stands) still to run
@@ -120,7 +111,6 @@ class Building : public BigGameObject {
 class BuildingType : public ObjectType {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x006904c0 ?init@BuildingType@@QAEXXZ (BuildingType::init)
-  // The constructor's values: the members' initial values below.
   uint32_t dmgLevel = 0;              // +0x30
   uint32_t blownEffectId = -1;        // +0x34 the object made when it burns or is destroyed (a fire, or any)
   uint32_t normalEffectId = -1;       // +0x38 the sound it makes while seen
@@ -152,30 +142,14 @@ class BuildingType : public ObjectType {
   int32_t handleDestruction(GameObject*, GameObject*) override { return 0; }
 };
 
-// ---- What Building's and TreeBuilding's functions do inline, written once (bldng.cpp).
 
-// A building's fire, as lightOnFire and handleWeaponHit make it: the type typeNum made where the building stands;
-// a fire (class 6) becomes its own (watched, owned, 40 tons; handleWeaponHit's updated at once and onFire set),
-// anything else is destroyed (lightOnFire) or left in objectList's first list (handleWeaponHit: destroyed set).
 void makeBuildingFire(BigGameObject* building, int32_t typeNum, GameObject*& fire, int32_t& onFire, int32_t destroyed);
-// A building's sensor for its range (setSensorData): made when it has none (Fatal when none is left), its owner the
-// building, its team set when asked, then its range. Nothing for a range of -1 or less.
 void buildingSensorData(BigGameObject* building, SensorSystem*& sensor, Team* team, float range, int32_t setTeam);
-// init's name: the type's BuildingName text copied into systemHeap.
 char* buildingNameCopy(int32_t textId);
-// init's team: TeamTable[teamId], read before the table as the original (-1, the files' default: homeTeam; -2 to
-// -4 the other team globals); none past them.
 Team* buildingTeam(int32_t teamId);
-// isRevealed's and TreeBuilding::render's map vertex, worked out from the block and its vertex.
 int32_t vertexRow(int32_t block, int32_t vertex);
 int32_t vertexCol(int32_t block, int32_t vertex);
-// Both renders' burning: time on the fire's clock; past its type's TimeToBurnDamage, a shot of BurnDamagePerTime
-// (sent on to a network game's clients by its server; nothing on a client). No fire: not burning.
 void burnBuilding(BigGameObject* building, GameObject* fire, int32_t& onFire, float& burnTime, float timeToBurn,
                   float damagePerTime);
-// Both renders' sensor blip for an unseen contact: the scenario's shape by tonnage, played on at 15 frames a second
-// (a sound when past its last frame). named: Building's copies "blipN" into the element.
 void drawBuildingBlip(BigGameObject* building, int32_t named);
-// A building's field by its offset in the original's object (Building's, TreeBuilding's, a gate's and a bridge's), as the scripts and the
-// object lists read them; nullptr for another class or an offset not mapped.
 void* buildingField(BaseObject* object, int32_t offset);

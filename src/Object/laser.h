@@ -8,7 +8,6 @@
 class LaserType : public ObjectType {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x006903e0 ?init@LaserType@@QAEXXZ (LaserType::init)
-  // The constructor's values: the members' initial values below.
   uint8_t pixelWidth = 0;         // +0x30
   uint8_t numStages = 0;          // +0x31 the beam's stages: FLaser0.. then ELaser0..
   float* stageDuration = nullptr; // +0x34 objectTypeCache, 2 x numStages (the FLasers' then the ELasers')
@@ -40,8 +39,6 @@ class LaserType : public ObjectType {
 };
 
 // ---- Laser: 0xd4 bytes, vtable 0x0077e8fc. Class 0xe. In weaponList (an element's or turret's fireWeapon). A beam
-// (its type's stages of colors, numStages > 0) or, when its type has a LaserEffectShape, a PPC's bolt (that shape's
-// frames drawn as a picture stretched from owner to target).
 class Laser : public BigGameObject {
  public:
   uint8_t stage = 0xff;                 // +0x84 the beam's stage, 0xff before its first update
@@ -85,9 +82,6 @@ class Laser : public BigGameObject {
   void dealHit();
 };
 
-// The PPC bolts' picture: one buffer for every PPC, with its pane and window, made in systemHeap at the first PPC
-// drawn and sized by its type's LPPC..BPPC. The pane and window are the original's 20-byte blocks (their pointers as
-// the heap's addresses).
 // MCX.EXE 2.99.7.2601 @ 0x007de52c ?laserEffectBuffer@@3PAEA
 extern uint8_t* laserEffectBuffer;
 // MCX.EXE 2.99.7.2601 @ 0x007de530 ?laserPane@@3PAU_pane@@A

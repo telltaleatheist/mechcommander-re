@@ -59,9 +59,8 @@ void startSound(int32_t& sound, uint32_t effect, GameObject* object) {
   sound = soundSystem->playDigitalSample(effect, 0, object, 1, 0);
 }
 
-}  // namespace
+}
 
-// ---- What Building's and TreeBuilding's functions share (bldng.h).
 
 void makeBuildingFire(BigGameObject* building, int32_t typeNum, GameObject*& fire, int32_t& onFire,
                       int32_t destroyed) {
@@ -110,8 +109,6 @@ char* buildingNameCopy(int32_t textId) {
 
 Team* buildingTeam(int32_t teamId) {
   if (teamId >= 0 && teamId < 3) return TeamTable[teamId];
-  // The original read TeamTable[teamId] whatever it was. The words before the table are the team globals, kept: -1
-  // (the files' default) homeTeam, -2 innerSphereTeam, -3 alliedTeam, -4 clanTeam.
   switch (teamId) {
     case -1: return homeTeam;
     case -2: return innerSphereTeam;
@@ -181,11 +178,8 @@ void drawBuildingBlip(BigGameObject* building, int32_t named) {
   }
 }
 
-// ---- Building
 
 // MCX.EXE 2.99.7.2601 @ 0x00651b90 ?setTerrainPosition@Building@@UAEXAAVvector_2d@@0@Z (Building::setTerrainPosition)
-// Its block list's place: the pixel offset (the type's BasePixelOffset instead where given, unless its tile byte is
-// 10, the record's own offset kept), then its vertex and block.
 void Building::setTerrainPosition(const vector_2d& offset, const vector_2d& place) {
   pixelOffsetX = crt_ftol(offset.x);
   pixelOffsetY = crt_ftol(offset.y);
@@ -199,7 +193,6 @@ void Building::setTerrainPosition(const vector_2d& offset, const vector_2d& plac
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00652020 ?isVisible@Building@@QAEHPAVCamera@@@Z (Building::isVisible)
-// As a terrain object's; seen again after more than two frames unseen, its sound is taken as stopped.
 int32_t Building::isVisible(Camera* camera) {
   if (camera == nullptr || camera->active == 0) return 0;
   int32_t visible = camera->vertexProject(blockNumber, vertexNumber, screenPos);
@@ -211,8 +204,6 @@ int32_t Building::isVisible(Camera* camera) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006520a0 ?update@Building@@UAEJXZ (Building::update)
-// Its first update places it as a terrain object's does (the type's CollisionOffset where given). A type with no
-// extent radius (negative) gets one from the appearance's collision bounds: 1.25 times their diagonal.
 int32_t Building::update() {
   if (justCreated == 0) return 1;
   justCreated = 0;
@@ -232,13 +223,11 @@ int32_t Building::update() {
       Fatal(uint32_t(crt_ftol(std::floor(double(extent)))), " Object extent radius TOO large ");
     type->extentRadius = extent;
   }
-  // (fcomp's "not equal": a NaN radius isn't.)
   if (type->extentRadius < 0.0f || type->extentRadius > 0.0f) field24 = 1;
   return 1;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00652440 ?setAlignment@Building@@UAEXJ@Z (Building::setAlignment)
-// Its sensor goes to the side: the Clans' (-1), the Inner Sphere's (1) or the allies' (0).
 void Building::setAlignment(int32_t newAlignment) {
   BigGameObject::setAlignment(newAlignment);
   if (sensor == nullptr) return;
@@ -265,7 +254,6 @@ int32_t Building::handleEvent(ObjectEvent* event) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00652500 ?lightOnFire@Building@@QAEXM@Z (Building::lightOnFire)
-// With a BlownEffectId: its fire made when it has none, then given time more to burn. Without, nothing.
 void Building::lightOnFire(float time) {
   const int32_t effect = int32_t(static_cast<BuildingType*>(objectType)->blownEffectId);
   if (effect == -1) return;
@@ -277,7 +265,6 @@ void Building::lightOnFire(float time) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006525a0 ?isCaptureable@Building@@UAEHXZ (Building::isCaptureable)
-// Set captureable by a script and not destroyed; and not captured already, but in a network game.
 int32_t Building::isCaptureable() {
   if (captureable == 0) return 0;
   if (!multiplayer() && isCaptured() != 0) return 0;
@@ -285,15 +272,11 @@ int32_t Building::isCaptureable() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00652610 ?isRevealed@Building@@UAEHXZ (Building::isRevealed)
-// Any of its vertex's four corners seen by the home side.
 int32_t Building::isRevealed() {
   return seenCorners(vertexRow(blockNumber, vertexNumber), vertexCol(blockNumber, vertexNumber)) != 0 ? 1 : 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006526f0 ?render@Building@@UAEXXZ (Building::render)
-// Its appearance played on (its tile set from its tile byte, the block record's); its fire's damage; a sensor
-// contact's blip; on screen, hazed by its seen corners (even none), drawn and its sound played while any is seen; the
-// extent's circle twice its radius (drawExtents).
 void Building::render() {
   if (justCreated != 0) return;
   const int32_t visible = isVisible(eye);
@@ -332,7 +315,6 @@ void Building::render() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00652d70 ?destroy@Building@@UAEXXZ (Building::destroy)
-// Its appearance deleted, its sensor given back, its name freed.
 void Building::destroy() {
   delete appearance;
   appearance = nullptr;
@@ -345,8 +327,6 @@ void Building::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00652dd0 ?setDamage@Building@@UAEXM@Z (Building::setDamage)
-// The damage, and its appearance's damage frame: the damage in sixteenths of its DmgLevel, 15 at most (a DmgLevel
-// of 0: frame 0, as _ftol gives for the infinity or NaN).
 void Building::setDamage(float newDamage) {
   damage = newDamage;
   const double sixteenth = double(int32_t(static_cast<BuildingType*>(objectType)->dmgLevel)) * 0.0625;
@@ -361,8 +341,6 @@ void Building::setSensorData(Team* newTeam, float range, int32_t setTeam) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00652e90 ?init@Building@@UAEJPAVObjectType@@@Z (Building::init)
-// Its appearance (a VFXBuildingAppearance); it collides when its type has an extent radius. Its tonnage, explosion,
-// combat value and name from its type; its team its TeamID's; with a SensorRange, a sensor for that side.
 int32_t Building::init(ObjectType* type) {
   int32_t result = GameObject::init(type);
   if (result != 0) return result;
@@ -404,9 +382,6 @@ int32_t Building::init(ObjectType* type) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006535b0 ?handleWeaponHit@Building@@UAEJPAU_WeaponShotInfo@@H@Z (Building::handleWeaponHit)
-// The shot's damage added while it stands. Reaching its DmgLevel destroys it: its sensor off, its BlownEffectId made
-// (a fire, burning at once) or 2 more seconds for its fire, its explosion, out of the captured, its marines out;
-// the damage kept at the DmgLevel.
 int32_t Building::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
   if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
@@ -431,8 +406,6 @@ int32_t Building::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChu
   return 0;
 }
 
-// The pilots a building's marines take, one at a time: the mission's pilots 1 to count - 1 (the loop stops one short
-// of the last; docs/discoveries.md) that aren't on the home side, with no vehicle or a disabled or destroyed one.
 // FIX (A): with no scenario none, where the original reads its count through null.
 MechWarrior* nextMarinePilot(int32_t& i, int32_t count, MechWarrior** list) {
   for (; i < count; i++) {
@@ -448,16 +421,11 @@ MechWarrior* nextMarinePilot(int32_t& i, int32_t count, MechWarrior** list) {
   return nullptr;
 }
 
-// A marine for the pilot (both createBuildingMarines, up to where they place it): made from DefaultPilotId, awake,
-// its profile marineProfileName read, the pilot's (and lobotomized), the AI's with elemental orders, on the Clans'
-// team. nullptr when none can be made. The profile's name and file are the caller's: the original lets them go at
-// the end of the marine's pass, so the name's block in systemHeap is held while the marine is placed.
 Mover* makeMarine(MechWarrior* pilot, FullPathFileName& name, FitIniFile& file) {
   auto* marine = static_cast<Mover*>(createObject(DefaultPilotId));
   if (marine == nullptr) {
     Fatal(uint32_t(-1), " Couldnt create Marine for Building ", nullptr);
     // FIX (A): the original goes on through null. createObject answers null when objectCache has no room or the
-    // type's init fails (no room for its dynamics or actor). docs/fixes.md.
     return nullptr;
   }
   marine->setAwake(1);
@@ -476,8 +444,6 @@ Mover* makeMarine(MechWarrior* pilot, FullPathFileName& name, FitIniFile& file) 
 }
 
 // The rest (both createBuildingMarines, once placed): standing, its colors by the building's side, its part id (0xfff
-// less the marines so far), the building's side, on its side's mech list (when there is one), no contact, there; the pilot's orders
-// cleared and told to move to (0, 0, 0) now.
 void finishMarine(Mover* marine, GameObject* building, MechWarrior* pilot) {
   if (auto* actor = static_cast<ElementalActor*>(static_cast<Appearance*>(marine->getAppearance()))) {
     actor->setGesture(0);
@@ -487,7 +453,7 @@ void finishMarine(Mover* marine, GameObject* building, MechWarrior* pilot) {
   marine->setPartId(0xfff - NumMarines++);
   marine->setAlignment(building->getAlignment());
   if (ObjectQueueNode* list = building->getAlignment() == -1 ? clanMechList : innerSphereMechList)
-    list->addNode(marine);  // (none: the marine is on no list, as the original)
+    list->addNode(marine);
   marine->setPotentialContact(0);
   marine->setExists(1);
   pilot->clearAttackOrders();
@@ -495,11 +461,9 @@ void finishMarine(Mover* marine, GameObject* building, MechWarrior* pilot) {
   pilot->orderMoveToPoint(0, 1, 0, vector_3d{0.0f, 0.0f, 0.0f}, -1, 1);
 }
 
-// The building's NumMarines out, each taking a pilot (nextMarinePilot) and standing at a random point in a square
-// twice its type's extent across, then bounced twice to a free cell beside it.
 void Building::createBuildingMarines() {
   const int32_t wanted = static_cast<BuildingType*>(objectType)->numMarines;
-  if (wanted == 0) return;  // below 0 is not 0: every pilot that can be taken is (docs/discoveries.md)
+  if (wanted == 0) return;
   int32_t count = 0;
   MechWarrior** list = scenarioHooks.warriors ? scenarioHooks.warriors(&count) : nullptr;
   if (list == nullptr) return;
@@ -533,8 +497,6 @@ void triggerPilotAlarm(MechWarrior* pilot, int32_t alarm, uint32_t partId) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00651a20 ?createInstance@BuildingType@@UAEPAVBaseObject@@XZ (BuildingType::createInstance)
-// A new building (its constructor inline), init(type) run; its id given. When init fails: none, its block left in
-// objectCache (as the original).
 GameObject* BuildingType::createInstance() {
   auto* object = new (0x100) Building;
   if (object == nullptr) return nullptr;
@@ -567,8 +529,6 @@ GameObject* BuildingType::createInstance() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00651f90 ?handleCollision@BuildingType@@UAEHPAVGameObject@@0@Z (BuildingType::handleCollision)
-// What reaches it below class 8 but artillery (7) hits it for 10, but only while the collider's time free of
-// collisions has not passed (the test the wrong way round: kept). Not on a multiplayer client.
 int32_t BuildingType::handleCollision(GameObject* collidee, GameObject* collider) {
   if (!multiplayer() || multiplayerServer()) {
     const int32_t cls = collider->objectClass;
@@ -582,7 +542,6 @@ int32_t BuildingType::handleCollision(GameObject* collidee, GameObject* collider
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00651cd0 ?init@BuildingType@@UAEJPAVFile@@K@Z (BuildingType::init)
-// The BuildingData block. Its ExtentRadius (-1 when not given) replaces the ObjectType block's.
 int32_t BuildingType::init(File* objFile, uint32_t fileSize) {
   FitIniFile fit;
   int32_t result = fit.open(objFile, fileSize, 50);
@@ -617,7 +576,6 @@ int32_t BuildingType::init(File* objFile, uint32_t fileSize) {
   return result;
 }
 
-// ---- The fields the scripts and object lists read, by the original's offsets.
 
 void* buildingField(BaseObject* object, int32_t offset) {
   if (auto* b = dynamic_cast<Building*>(object)) {

@@ -30,7 +30,7 @@ a second, and `handleStaticCollision` then checks everything on the nine terrain
 it (`docs/collision.md`). `ExplosionType::handleCollision` hits what the blast touches with the type's damage, in
 chunks of `DamageChunkSize`: a mover a chunk at a time at a hit location of its own, a turret or gate a chunk at a
 time at location 0 (measured from its edge, nothing past the radius), anything else all at once; not on a
-multiplayer client. `update` answers its appearance's update, 0 when the animation ends.
+multiplayer client. A turret's damage is asked again (the original kept the distance in its slot); a gate's is the first answer. `update` answers its appearance's update, 0 when the animation ends.
 
 `CreateExplosion` (`0x00660430`) makes one of a type (none for -1) at a place, adds it to the tail of `objectList`'s
 first list, and sets its radius and damage only when the radius isn't 0. An explosion type may name a light, made
@@ -39,7 +39,7 @@ with it (+0x98) and kept on it at each update.
 ### Lights
 
 A light is raised by its type's `AltitudeOffset` and animated at each update; a one-shot light is done (+0x8c) when
-its animation ends, and then neither updates nor draws. Drawn at depth -500, under the explosion's -150.
+its animation ends, and then neither updates nor draws. Its update answers 1, always. Drawn at depth -500, under the explosion's -150.
 
 ### Debris
 
@@ -47,7 +47,7 @@ A falling piece (a mech's arm blown off). The first update scales the speed it w
 `ArmFallVelRange`-1. It then flies across the ground at that speed (its height never changes) until its animation
 ends, and from then slows by `ArmFallDecelRate` along its course each update until it stops. `randomAngle` turns an
 angle by `ArmFallYaw`, then by 0 to `ArmFallYawRange`-1 either way; `setPaintScheme` gives its appearance the mech's
-colors.
+colors. Its update answers 1, always, and it is drawn at depth 0 from its second update on.
 
 ### Smoke
 
@@ -55,9 +55,9 @@ A smoke trail owns `MaxSmokeSpheres` puffs (0x38 bytes each) from the smoke mana
 starts a new puff every 1/`SmokePerSecond` seconds, round the ring, at its owner's hot spot (or the position last set)
 give or take `RandomPos`, at its owner's speed slowed by `SlowDownPercent` give or take `RandomVel`, rising at
 `ZVelocity`. A puff that comes down to the ground (on a type without rotation) lands: it drifts sideways at random
-up to half its rising speed and rises slowly. A puff off the screen is gone. `render` ages each puff by the frame's
+up to half its rising speed and rises slowly. The sideways speeds are drawn from the rising speed, not `RandomVel`, as the original. A puff off the screen is gone. `render` ages each puff by the frame's
 length and steps its shape's frames at `FrameRate`; one past its last frame (its rotation's last, for a rotating
-type) is gone. `update` answers 0 once its time is up and no puff is left.
+type) is gone. `update` answers 0 once its time is up and no puff is left. A rotating puff's frame faces along its velocity: the angle from the screen's up (`UnitY` turned 45 degrees about Z, reversed) to the velocity, in 32 steps. A shape that isn't VFX `1.10` stops the game (Fatal) and is used anyway.
 
 ## The smoke manager
 

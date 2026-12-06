@@ -30,9 +30,8 @@ namespace {
 int32_t multiplayer() { return weaponChunkHooks.isMultiplayer != nullptr && weaponChunkHooks.isMultiplayer() != 0; }
 int32_t multiplayerServer() { return weaponChunkHooks.isServer != nullptr && weaponChunkHooks.isServer() != 0; }
 
-}  // namespace
+}
 
-// ---- The helpers TerrainObject and Tree share (terrobj.h).
 
 void placeOnVertex(vector_3d& position, int32_t block, int32_t vertex, float px, double py) {
   const int32_t vbs = Terrain::verticesBlockSide, bms = Terrain::blocksMapSide;
@@ -48,7 +47,6 @@ void placeOnVertex(vector_3d& position, int32_t block, int32_t vertex, float px,
   }
   x += double(vertex % vbs) * mpv;
   y = float(double(y) - double(vertex / vbs) * mpv);
-  // The offset's angle from the screen's down, measured on the map's 60-degree axes.
   const double angle = py == 0.0 ? 90.0 : std::atan(double(px) / py) * 57.2957795132;
   const float dist = float(std::sqrt(double(px) * px + py * py));
   const double rad = (60.0 - angle) * 0.0174532925199;
@@ -74,7 +72,6 @@ void mapVertex(int32_t block, int32_t vertex, int32_t& col, int32_t& row, float&
   const bool on = GameMap != nullptr && row > -1 && row < GameMap->height && col > -1 && col < GameMap->width;
   Assert(on, 0, assertText);
   Assert(on, 0, " Map Tile out of bounds ");
-  // The cell's elevation and the map's base, read as unsigned (a negative sum comes out over 4 billion levels).
   // FIX (A): off the map (the Asserts return) the original read past the map's cells; its cell read as 0 here.
   const uint32_t word0 = on ? GameMap->map[GameMap->width * row + col].word0 : 0;
   const int32_t base = GameMap != nullptr ? GameMap->baseElevation : 0;
@@ -119,11 +116,8 @@ void drawExtentEllipse(const vector_3d& position, const vector_2d& axes) {
   ElementList->add(new EllipseElement(center, axes, 0xfe, -50000));
 }
 
-// ---- TerrainObject
 
 // MCX.EXE 2.99.7.2601 @ 0x006984c0 ?setTerrainPosition@TerrainObject@@UAEXAAVvector_2d@@0@Z (TerrainObject::setTerrainPosition)
-// Its block list's place: the pixel offset (the type's BasePixelOffset instead where given), then its vertex and
-// block.
 void TerrainObject::setTerrainPosition(const vector_2d& offset, const vector_2d& place) {
   pixelOffsetX = crt_ftol(offset.x);
   pixelOffsetY = crt_ftol(offset.y);
@@ -135,7 +129,6 @@ void TerrainObject::setTerrainPosition(const vector_2d& offset, const vector_2d&
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006987f0 ?isVisible@TerrainObject@@QAEHPAVCamera@@@Z (TerrainObject::isVisible)
-// Its vertex projected into screenPos; on screen when its appearance's bounds are (the vertex's when it has none).
 int32_t TerrainObject::isVisible(Camera* camera) {
   if (camera == nullptr || camera->active == 0) return 0;
   int32_t visible = camera->vertexProject(blockNumber, vertexNumber, screenPos);
@@ -146,9 +139,6 @@ int32_t TerrainObject::isVisible(Camera* camera) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00698860 ?update@TerrainObject@@UAEJXZ (TerrainObject::update)
-// Its first update places it: on its vertex moved by its offset (the type's CollisionOffset where given), its map
-// vertex and elevation. A type with no extent radius (negative) gets one from the appearance's bounds, twice their
-// half-diagonal, shared by every object of the type.
 int32_t TerrainObject::update() {
   if (justCreated == 0) return 1;
   justCreated = 0;
@@ -187,8 +177,6 @@ int32_t TerrainObject::handleEvent(ObjectEvent* event) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00698c40 ?render@TerrainObject@@UAEXXZ (TerrainObject::render)
-// On screen: hazed by how many of its corners are seen, drawn when any is, its fire after it; then the extent's
-// circle (drawExtents), its axes the camera's turn of the radius.
 void TerrainObject::render() {
   if (justCreated != 0) return;
   const int32_t visible = isVisible(eye);
@@ -219,8 +207,6 @@ void TerrainObject::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00698f60 ?init@TerrainObject@@UAEJPAVObjectType@@@Z (TerrainObject::init)
-// Its appearance (a VFXAppearance); it collides when its type has an extent radius and a DmgLevel (with none it is
-// born destroyed).
 int32_t TerrainObject::init(ObjectType* type) {
   int32_t result = GameObject::init(type);
   if (result != 0) return result;
@@ -244,8 +230,6 @@ int32_t TerrainObject::init(ObjectType* type) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00699080 ?lightOnFire@TerrainObject@@QAEXM@Z (TerrainObject::lightOnFire)
-// Its fire made from its type's explosion object when it has none (40 tons, where it stands), then given time more
-// to burn.
 void TerrainObject::lightOnFire(float time) {
   if (fire == nullptr && objectType->explosionObject != -1) {
     GameObject* made = createObject(objectType->explosionObject);
@@ -264,8 +248,6 @@ void TerrainObject::lightOnFire(float time) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00699110 ?handleWeaponHit@TerrainObject@@UAEJPAU_WeaponShotInfo@@H@Z (TerrainObject::handleWeaponHit)
-// The shot's damage added, up to its type's DmgLevel (kept whole); set burning for 10 seconds (when its type has
-// a fire), or 2 more when already burning.
 int32_t TerrainObject::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
   if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
@@ -282,8 +264,6 @@ int32_t TerrainObject::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultipl
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00698400 ?createInstance@TerrainObjectType@@UAEPAVBaseObject@@XZ (TerrainObjectType::createInstance)
-// A new terrain object (its constructor inline), init(type) run; its id given. When init fails: none, its block left
-// in objectCache (as the original).
 GameObject* TerrainObjectType::createInstance() {
   auto* object = new (0xd0) TerrainObject;
   if (object == nullptr) return nullptr;
@@ -306,8 +286,6 @@ GameObject* TerrainObjectType::createInstance() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00698770 ?handleCollision@TerrainObjectType@@UAEHPAVGameObject@@0@Z (TerrainObjectType::handleCollision)
-// What reaches it below class 8 but artillery (7): a mech, vehicle or elemental, an explosion or a fire, hits it for
-// 10. Not on a multiplayer client.
 int32_t TerrainObjectType::handleCollision(GameObject* collidee, GameObject* collider) {
   if (!multiplayer() || multiplayerServer()) {
     const int32_t cls = collider->objectClass;
@@ -321,7 +299,6 @@ int32_t TerrainObjectType::handleCollision(GameObject* collidee, GameObject* col
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006985d0 ?init@TerrainObjectType@@UAEJPAVFile@@K@Z (TerrainObjectType::init)
-// Its ExtentRadius (-1 when not given) replaces the ObjectType block's.
 int32_t TerrainObjectType::init(File* objFile, uint32_t fileSize) {
   FitIniFile fit;
   int32_t result = fit.open(objFile, fileSize, 50);

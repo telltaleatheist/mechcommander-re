@@ -26,8 +26,8 @@ as the original does.
 
 `init` sets the appearance, the object's collision (when its type has an extent radius), tonnage, explosion, combat
 value and name from its type, and its team from TeamID (below). With a SensorRange above -1 and a TeamID of 0, 1 or
-2, it gets a sensor for that side (the Inner Sphere's, the Clans', the allies') and that side's alignment. A tree
-building whose type has no DmgLevel starts destroyed.
+2, it gets a sensor for that side (the Inner Sphere's 1, the Clans' -1, the allies' 0) and that side's alignment; a sensor is made as `setSensorData` (Fatal when none is left). A tree
+building whose type has no DmgLevel starts destroyed. Its sensor's side changes only while it stands, and its `TreeData` effect ids are read without checking. The original also reads the side's Seen bit flags when it is seen and lets the answers go.
 
 ### The team
 
@@ -47,24 +47,24 @@ globals as a team; the port gives none (FIX (A)).
   none), burns it when on fire (below), draws a sensor contact's blip when the home side doesn't see it, and when on
   screen hazes it by its four corners the home side sees (even none), draws it (a tree building with its shadow, the
   destroyed one once it falls) and plays its NormalEffectId while seen. Seen again after more than two frames unseen,
-  its sound is taken as stopped.
-- **Damage** from a shot is added while it stands. A building's appearance shows it in 16 steps of its DmgLevel
+  its sound is taken as stopped. A tree building is also seen when its `NormalShadow`'s box, at the camera's scale, reaches the screen.
+- **Damage** from a shot is added while it stands. A building's appearance shows it in sixteenths of its DmgLevel, 15 at most (a DmgLevel of 0 gives frame 0, as `_ftol` gives for an infinity or NaN)
   (`setDamage`). Reaching DmgLevel destroys it: its sensor off, its BlownEffectId made (a fire becomes its own,
   burning at once; anything else is left on objectList's first list), or 2 more seconds for the fire it has; its
   explosion; out of the captured; its marines (below). A building's damage is then cut to its DmgLevel; a tree
   building keeps the last hit's whole damage, falls (its fall state always the "hit" one: `hit` is set on every
   shot), plays its DamageEffectId (after the mission's fifth frame) and alarms its attacker's pilot (alarm 12, the
-  building's part id as the cause; none when the attacker has no pilot, FIX (A)).
+  building's part id as the cause; none when the attacker has no pilot, FIX (A)). Its states are 0 standing, 1 or 4 falling, and 2 or 5 fallen.
 - **Burning** (`lightOnFire`): with a BlownEffectId, its fire made when it has none and given time more; without, a
-  tree building takes a hit of 1 instead. Each render on fire adds time; past the type's TimeToBurnDamage it takes a
+  tree building takes a hit of 1 instead. A building's fire (class 6) becomes its own, watched and owned, 40 tons, updated at once and set burning; anything else is destroyed (`lightOnFire`) or left on `objectList`'s first list (`handleWeaponHit`). Each render on fire adds time; past the type's TimeToBurnDamage it takes a
   shot of BurnDamagePerTime (sent on to a network game's clients by its server).
 - **Collisions** (`BuildingType::handleCollision`): a collider below class 8 but artillery hits it for 10, only while
   the collider's time free of collisions has not passed (the test is the wrong way round; kept). A tree building is
   hit only by shots.
 - **Capture**: captureable when a script set it, it stands, and it isn't captured already (in a network game, even
-  then). A captured building destroyed is taken off the map's salvage (a hook).
+  then). A captured building destroyed is taken off the map's salvage (a hook). A building's destroy deletes its appearance, gives back its sensor and frees its name.
 - **A repair bay** (a tree building with CanRefit): its points are its DmgLevel less its damage; repairing spends
-  them as damage to itself, never more than it has.
+  them as damage to itself, no more than it has. A repair bay's appearance starts in state 0.
 
 ## Marines
 
@@ -90,7 +90,7 @@ MC1-91, called through `buildingHooks.createBuildingMarines` (`createMarines`, b
   2500000, its part id 0xfff less the marines so far (`NumMarines`, `0x007de524`, counted up), the building's side,
   on that side's mech list, no contact, there; its pilot's attack and move orders cleared and told to move to (0, 0,
   0) at once (`orderMoveToPoint(0, 1, 0, ..., -1, 1)`).
-- It stops once it has made NumMarines.
+- It stops once it has made NumMarines. With no mech list for its side, the marine is on no list, as the original.
 - **Guards (FIX (A), `docs/fixes.md`):** when `createObject` makes none (no room in `objectCache`, or the type's
   init fails), the Fatal is reported and no more are made; the original went on through null. With no scenario, no
   marines; the original read its count through null.

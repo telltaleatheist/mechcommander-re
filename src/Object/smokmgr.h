@@ -7,7 +7,7 @@ class FitIniFile;
 class UserHeap;
 struct SmokeSphere;
 
-// ---- SmokeManager: 0x24 bytes.
+// 0x24 bytes.
 class SmokeManager {
  public:
   int32_t numSmokeTypes = 0;     // +0x00 the mission's NumSmokeTypes
@@ -27,6 +27,5 @@ class SmokeManager {
 };
 
 extern SmokeManager* smokeManager;   // 0x007e3fcc
-// The scenario's (Scenario.obj): the puffs all smoke may have at once, and the room the smoke shapes take.
 extern int32_t totalSmokeSpheres;    // 0x00809428
 extern int32_t totalSmokeShapeSize;  // 0x0080942c

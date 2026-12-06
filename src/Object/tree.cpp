@@ -29,7 +29,6 @@
 #include "network/multplyr.h"
 #include "sprite/actor.h"
 
-// Written out in each reader in the original.
 int32_t readTypeShape(const char* shapeName, uint8_t*& data) {
   FullPathFileName name;
   name.init(spritePath, shapeName, ".shp");
@@ -44,7 +43,6 @@ int32_t readTypeShape(const char* shapeName, uint8_t*& data) {
   return 0;
 }
 
-// Not in the original: a shape readTypeShape read, its registration dropped and its block freed.
 void freeTypeShape(uint8_t*& data) {
   if (data != nullptr) sprites::forgetTable(data);
   typeHeapFree(data);
@@ -57,17 +55,14 @@ int32_t multiplayer() { return weaponChunkHooks.isMultiplayer != nullptr && weap
 int32_t multiplayerServer() { return weaponChunkHooks.isServer != nullptr && weaponChunkHooks.isServer() != 0; }
 
 // An appearance state's frame count (the fall's sound plays for more than one frame). FIX (A): 0 past the type's
-// states, where the original read past its state table.
 int32_t stateFrames(VFXAppearance* appearance, int32_t state) {
   VFXAppearanceType* type = appearance->type;
   return type->numStates > state ? int32_t(type->states[state].numFrames) : 0;
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0069c500 ?createInstance@TreeType@@UAEPAVBaseObject@@XZ (TreeType::createInstance)
-// A new tree (its constructor inline; the pixel offsets left as objectCache held them), init(type) run; its id
-// given. When init fails: none, its block left in objectCache (as the original).
 GameObject* TreeType::createInstance() {
   auto* tree = new (0x100) Tree;
   if (tree == nullptr) return nullptr;
@@ -92,8 +87,6 @@ GameObject* TreeType::createInstance() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069ca10 ?handleCollision@TreeType@@UAEHPAVGameObject@@0@Z (TreeType::handleCollision)
-// A mech, vehicle, elemental or explosion (classes below 6) reaching a standing tree knocks it over: turned to fall
-// away from it, its fall played (the burnt fall once shot) with its sound when the fall has more than one frame.
 int32_t TreeType::handleCollision(GameObject* collidee, GameObject* collider) {
   const int32_t cls = collider->objectClass;
   if (cls >= 8 || cls == 7 || cls == 6) return 1;
@@ -106,7 +99,6 @@ int32_t TreeType::handleCollision(GameObject* collidee, GameObject* collider) {
   const double rad = double(facing) * 0.0174532925199;
   const float s = float(std::sin(rad));
   const float c = float(std::cos(rad));
-  // The frame turned by the angle about its k axis: i = i cos + j sin, j = j cos - i sin (each product a float).
   const vector_3d js{frame.j.x * s, frame.j.y * s, frame.j.z * s};
   frame.i = {i.x * c + js.x, i.y * c + js.y, i.z * c + js.z};
   frame.j = {frame.j.x * c - i.x * s, frame.j.y * c - i.y * s, frame.j.z * c - i.z * s};
@@ -127,7 +119,6 @@ int32_t TreeType::handleCollision(GameObject* collidee, GameObject* collider) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069c610 ?setTerrainPosition@Tree@@UAEXAAVvector_2d@@0@Z (Tree::setTerrainPosition)
-// Its block list's place: the pixel offset, then its vertex and block.
 void Tree::setTerrainPosition(const vector_2d& offset, const vector_2d& place) {
   pixelOffsetX = crt_ftol(offset.x);
   pixelOffsetY = crt_ftol(offset.y);
@@ -136,8 +127,6 @@ void Tree::setTerrainPosition(const vector_2d& offset, const vector_2d& place) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069cc30 ?isVisible@Tree@@QAEHPAVCamera@@@Z (Tree::isVisible)
-// As TerrainObject's, and also on screen when its normal shadow's box (halved when zoomed out) from screenPos
-// overlaps the view.
 int32_t Tree::isVisible(Camera* camera) {
   if (camera == nullptr || camera->active == 0) return 0;
   int32_t visible = camera->vertexProject(blockNumber, vertexNumber, screenPos);
@@ -152,7 +141,6 @@ int32_t Tree::isVisible(Camera* camera) {
     const uint32_t size = VFX_shape_resolution(shadow, 0);
     const float right = float(double(int32_t(size) >> 16) * scale + left);
     const double bottom = double(int16_t(size)) * scale + top;
-    // Each test as the x87's (a NaN fails it).
     if (right >= 0.0f && bottom >= 0.0 && double(int16_t(crt_ftol(std::floor(double(camera->width))))) >= left &&
         double(int16_t(crt_ftol(std::floor(double(camera->height))))) >= top) {
       windowsVisible = events.turn;
@@ -165,8 +153,6 @@ int32_t Tree::isVisible(Camera* camera) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069ce00 ?update@Tree@@UAEJXZ (Tree::update)
-// Its first update places it as a terrain object's (its own pixel offset), then sets its type's extent radius from
-// its appearance's bounds (each tree's first update overwrites the type's) and lets it collide.
 int32_t Tree::update() {
   if (justCreated == 0) return 1;
   justCreated = 0;
@@ -188,7 +174,6 @@ int32_t Tree::update() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069d140 ?handleEvent@Tree@@UAEJPAVObjectEvent@@@Z (Tree::handleEvent)
-// As TerrainObject's.
 int32_t Tree::handleEvent(ObjectEvent* event) {
   if (event->type != 0) return 0;
   switch (event->value) {
@@ -202,8 +187,6 @@ int32_t Tree::handleEvent(ObjectEvent* event) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069d1a0 ?lightOnFire@Tree@@QAEXM@Z (Tree::lightOnFire)
-// A shot of 25 (handleWeaponHit: it is hit and burns), then its fire given time more to burn. On a multiplayer
-// client the shot isn't taken.
 void Tree::lightOnFire(float time) {
   _WeaponShotInfo shot;
   shot.init(nullptr, -1, 25.0f, 0, 0.0f);
@@ -219,8 +202,6 @@ void Tree::lightOnFire(float time) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069d220 ?render@Tree@@UAEXXZ (Tree::render)
-// Its fall played out (then down, the fallen state), hazed as a terrain object, drawn when a corner is seen with
-// its shadow (normal while standing, destroyed after), then the extent's circle (drawExtents).
 void Tree::render() {
   if (justCreated != 0) return;
   if (fire == nullptr) onFire = 0;
@@ -251,7 +232,6 @@ void Tree::render() {
   if (corners != 0) {
     appearance->render(appearance->state != 0 ? crt_ftol(screenPos.y) : 0);
     if (ElementList != nullptr) {  // FIX (A): no element list
-      // Standing, its shadow under everything at its row; down, the destroyed one in front.
       uint8_t* shadow = appearance->state != 0 ? type->destroyedShadow : type->normalShadow;
       if (shadow != nullptr) {
         ElementList->openGroup(appearance->state != 0 ? crt_ftol(screenPos.y) : crt_ftol(-screenPos.y), 1);
@@ -272,7 +252,6 @@ void Tree::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069d670 ?init@Tree@@UAEJPAVObjectType@@@Z (Tree::init)
-// Its appearance (a VFXAppearance). It doesn't collide until its first update.
 int32_t Tree::init(ObjectType* type) {
   int32_t result = GameObject::init(type);
   if (result != 0) return result;
@@ -291,8 +270,6 @@ int32_t Tree::init(ObjectType* type) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069d770 ?handleWeaponHit@Tree@@UAEJPAU_WeaponShotInfo@@H@Z (Tree::handleWeaponHit)
-// Any shot counts as 1 damage whatever its own; the tree burns down (standing: its burning state; down: its burnt
-// fallen one), destroyed, set burning by a fire from its type's explosion object (or 2 seconds more of it).
 int32_t Tree::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
   if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
@@ -325,7 +302,6 @@ int32_t Tree::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) 
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069d880 ?isRevealed@Tree@@UAEHXZ (Tree::isRevealed)
-// Whether the home side sees any of the four vertices from its own to the next row and column.
 int32_t Tree::isRevealed() {
   const int32_t vbs = Terrain::verticesBlockSide, bms = Terrain::blocksMapSide;
   if (vbs == 0 || bms == 0) return 0;  // FIX (A): no terrain: the original divided by 0

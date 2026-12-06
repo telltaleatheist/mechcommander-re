@@ -15,8 +15,6 @@ class ObjectType;
 class PacketFile;
 class UserHeap;
 
-// The objects' parts a type reaches that are later stories' (the objects themselves, MC1-56 and on): hooks until
-// then. Unset, each answers as an object-less game would (nothing made, the collision taken).
 struct ObjectTypeHooks {
   // A type's createInstance (vtable +0xc): the object made from it (its class's new and init). nullptr: none.
   GameObject* (*createInstance)(ObjectType* type) = nullptr;
@@ -41,18 +39,13 @@ class ObjectType {
   int32_t alignment = 0;          // +0x2c the FIT's Alignment (set by init(FitIniFile*) only)
 
   // MCX.EXE 2.99.7.2601 @ 0x0068f470 ??2ObjectType@@SAPAXI@Z (ObjectType::operator new)
-  // From objectTypeCache: a block of the original's size (heapObjectNew; nullptr when the heap is full).
   static void* operator new(size_t size, uint32_t originalSize) noexcept;
   // MCX.EXE 2.99.7.2601 @ 0x0068f490 ??3ObjectType@@SAXPAX@Z (ObjectType::operator delete)
-  // The block goes back only while numUsers is below 1; otherwise it stays in the heap (docs/objects.md).
   static void operator delete(ObjectType* p, std::destroying_delete_t);
-  static void operator delete(void* p, uint32_t originalSize) noexcept;  // a constructor's throw: never
-  // The type's block in objectTypeCache (its 32-bit address).
+  static void operator delete(void* p, uint32_t originalSize) noexcept;
   static uint32_t blockOf(const void* p);
 
   ObjectType() = default;
-  // The vtable in the original's order: init(File*, size), the deleting destructor, destroy, createInstance,
-  // handleCollision, handleDestruction.
   virtual int32_t init(File* objFile, uint32_t fileSize);
   // MCX.EXE 2.99.7.2601 @ 0x00690370 ??_EObjectType@@UAEPAXI@Z (ObjectType::`vector deleting destructor')
   virtual ~ObjectType() { ObjectType::destroy(); }
@@ -100,19 +93,14 @@ extern char objectPath[80];                   // 0x007942ec system.cfg's objectP
 extern char shapesPath[80];                   // 0x007944cc system.cfg's shapesPath ("data\sprites\")
 extern uint32_t NextIdNumber;                 // 0x007928dc the next object's id
 
-// A type's createInstance, handleCollision and handleDestruction through the hooks (the objects' stories port them).
 GameObject* hookCreateInstance(ObjectType* type);
 int32_t hookCollision(ObjectType* type, GameObject* collidee, GameObject* collider);
 int32_t hookDestruction(ObjectType* type, GameObject* collidee, GameObject* collider);
 
-// A unit type's FIT Type/Alignment byte as the mech, vehicle and elemental readers keep it: 0 (Inner Sphere) gives 1,
-// 1 (Clan) gives 0xff. The original indexes two bytes on its stack by the value; 2 and up read the caller's stack:
 // FIX (A), 0 (docs/fixes.md). The disc's units use 0 and 1 only.
 uint8_t unitAlignmentByte(uint8_t value);
-// A unit type's Name copied into systemHeap (strlen + 1 bytes), as the three readers write it out inline.
 char* copyUnitName(const char* name);
 
-// The types' own memory in objectTypeCache (the original's UserHeap::malloc and free on it, written out inline).
 uint8_t* typeHeapMalloc(uint32_t size);
 void typeHeapFree(void* p);
 // objectTypeCache made and running (its heapSize, +0x28, not 0), as DynamicsType::operator new and others test it.

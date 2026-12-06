@@ -54,7 +54,6 @@ float contactValues[200];
 float escapeDistances[100];
 vector_3d escapeVectors[100];
 
-// addJammer's and addECM's list: the tracker goes before the first one no stronger, else at the end.
 void insertTracker(_SystemTracker*& list, _SystemTracker* tracker) {
   _SystemTracker* before = nullptr;
   for (_SystemTracker* t = list; t != nullptr; before = t, t = t->next) {
@@ -88,9 +87,8 @@ float componentFigure(int32_t masterId, bool effect) {
   if (MasterComponentList == nullptr || masterId < 0 || masterId >= NumMasterComponents) return 0.0f;
   return effect ? MasterComponentList[masterId].sensor.effect : MasterComponentList[masterId].sensor.range;
 }
-}  // namespace
+}
 
-// ---- _SystemTracker
 
 void* _SystemTracker::operator new(size_t size) noexcept {
   return systemHeap != nullptr ? heapObjectNew(systemHeap, size, 0x14) : nullptr;  // FIX (A): no heap, none
@@ -100,7 +98,6 @@ void _SystemTracker::operator delete(void* p) noexcept {
   if (p != nullptr) heapObjectDelete(systemHeap, p);
 }
 
-// ---- Team
 
 Team::~Team() {
   delete[] sensors;
@@ -196,7 +193,6 @@ void Team::removeSensor(SensorSystem* sensor) {
   const int32_t i = sensor->teamIndex;
   sensor->teamIndex = -1;
   // FIX (A): the table written only within it. A sensor not in it (-1) or past it: the original writes before or
-  // past the table, and still moves the last sensor (its teamIndex then -1 or past the count, as kept here).
   auto inTable = [&](int32_t k) { return sensors != nullptr && k >= 0 && k < maxSensors; };
   if (inTable(i)) sensors[i] = nullptr, sensorBlocks[i] = 0;
   if (i < count - 1) {
@@ -347,7 +343,6 @@ void Team::setListEntry(int16_t* list, int32_t index, int16_t value) {
 
 // MCX.EXE 2.99.7.2601 @ 0x006977b0 ?addLOSContact@Team@@QAEXPAU_PotentialContact@@@Z (Team::addLOSContact)
 void Team::addLOSContact(_PotentialContact* contact) {
-  // Quirk kept: it checks the sensor list's count, not its own. Past 500 its entries go on into its count and the
   // sensor list (the lists' bytes; FIX (A) past them).
   if (lists.numSensorContacts >= MAX_TEAM_CONTACTS) return;
   setListEntry(lists.losContacts, lists.numLOSContacts, contact->index);
@@ -512,7 +507,6 @@ void Team::removeECM(_SystemTracker* tracker) {
 
 // MCX.EXE 2.99.7.2601 @ 0x00697eb0 ?getECMEffect@Team@@QAEMVvector_3d@@@Z (Team::getECMEffect)
 float Team::getECMEffect(vector_3d position) {
-  // The first working ECM (components 0x26 and 0x2a) of a unit within its range of the point.
   for (_SystemTracker* t = ecmList; t != nullptr; t = t->next) {
     const int32_t comp = t->component;
     if (comp != 0x26 && comp != 0x2a) continue;
@@ -547,7 +541,6 @@ vector_3d Team::calcEscapeVector(GameObject* mover, float range) {
     const vector_3d me = mover->getPosition();
     escapeDistances[i] = d;
     escapeVectors[i] = {me.x - them.x, me.y - them.y, me.z - them.z};
-    // Quirk kept: the farthest and nearest are found by comparing the distance with the index so far.
     if (float(farthest) < d) farthest = i;
     if (d < float(nearest)) nearest = i;
   }
@@ -605,7 +598,6 @@ void Team::destroy() {
     delete[] sensors;
     sensors = nullptr;
   }
-  // Each tracker let go (their objects not cleared, as the original's).
   for (_SystemTracker* list : {ecmList, jammerList}) {
     for (_SystemTracker* t = list; t != nullptr;) {
       _SystemTracker* next = t->next;
@@ -628,7 +620,6 @@ int32_t Team::lineOfSight(vector_3d position) {
   GameMap->worldToMapPos(position, row, col, cellRow, cellCol);
   ByteFlag* seen = alignment == 1 ? Terrain::terrainVisibleBits : alignment == -1 ? Terrain::ClanVisibleBits : nullptr;
   if (seen == nullptr) return 0;
-  // Its tile or any of the three below and to the right in sight.
   if (seen->getFlag(uint32_t(row), uint32_t(col)) != 0) return 1;
   if (seen->getFlag(uint32_t(row), uint32_t(col + 1)) != 0) return 1;
   if (seen->getFlag(uint32_t(row + 1), uint32_t(col + 1)) != 0) return 1;

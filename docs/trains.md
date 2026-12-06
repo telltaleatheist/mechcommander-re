@@ -33,11 +33,11 @@ the map's cells, `docs/pathfinding.md`): down the rows for a track at -45 or 135
 
 `AddCar` puts a car at the tail, 84 world units (`carOffset`) beyond the last along the larger of x and y of the head
 car's turned facing, and recounts the train: the head car's position, the cars' best acceleration and deceleration
-and least top speed, the target held within it.
+and least top speed, the target held within it. The tail's position answers the count, or `0xdefc0005` for an object that isn't a train car.
 
 `RemoveCar(car, 1)` takes the car's place off; the last car gone, the train is taken out of the manager and let go.
 `RemoveCar(car, 0)` splits the train at the car: the car alone on a new train, the cars after it on another with this
-train's speed and target. This train keeps the cars before it, and is let go when the car was its head.
+train's speed and target. This train keeps the cars before it, and is let go when the car was its head. Freeing a train lets go its cars' places, not the cars nor the count.
 
 ## Hits, mines and derailing
 
@@ -64,10 +64,10 @@ train's speed and target. This train keeps the cars before it, and is let go whe
 A car shown and not destroyed draws its appearance; a car seen as destroyed (its contact type 2 for the home team)
 draws a fire from the mission's sensor shapes by its tonnage (over 50 tons the first, over 35 the third, else the
 fifth), its frame stepping each render and starting over with a fire sample. With `drawExtents` on, the car's extent
-is drawn as a circle (half size at the far zoom). Before its first update only the circle is drawn.
+is drawn as a circle (half size at the far zoom). Before its first update only the circle is drawn. A car is revealed when the home side sees any of its vertex's four corners.
 
 `relativePosition` (where a unit stands by the car) and `relFacingTo` measure from the car's own facing turned 45
-degrees, not the map's.
+degrees, not the map's. `relativePosition` answers -999999 on each axis off the map.
 
 ## Quirks kept
 
@@ -75,7 +75,7 @@ degrees, not the map's.
 - A seen car's sound is started on one render and stopped on the next, for as long as it is seen. No type has a
   sample, so nothing plays.
 - `RemoveTrain` takes the count down whether or not it found the train. With 64 trains the slot it clears is the
-  count itself, which goes to 0 and then to -1; the next train made goes in no slot.
+  count itself, which goes to 0 and then to -1; the next train made goes in no slot. A new train with 64 already in the slots is null. Destroying the manager lets go each slot's train's places, then its block, with no destructor.
 - A car that sinks lets go of its train's places, but the train stays: its other cars still name it and can't find
   themselves on it (an Assert if they derail). The train's block is never let go.
 - `RemoveCar(car, 0)` answers the count of a train it may just have let go.
@@ -83,6 +83,7 @@ degrees, not the map's.
 - A deleted car lets go of its name but not its appearance.
 - A train made by a split leaves its direction (+0x1c) as the heap block held it. Here it is 0 (the port's objects
   aren't in the block): only the cells it locks differ. A candidate fix is in `docs/fixes.md`.
+- A step past a tile's last cell does not carry the row or column put over into the next tile, so cell 3 marks a bit of the next row's cells (from row 3, bit 24 and on).
 
 ## Bounds (FIX (A))
 

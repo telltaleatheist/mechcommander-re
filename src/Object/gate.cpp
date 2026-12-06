@@ -25,7 +25,6 @@ namespace {
 int32_t multiplayer() { return weaponChunkHooks.isMultiplayer != nullptr && weaponChunkHooks.isMultiplayer() != 0; }
 int32_t multiplayerServer() { return weaponChunkHooks.isServer != nullptr && weaponChunkHooks.isServer() != 0; }
 
-// The two kinds of gate tile, by the gate's type number; 0 for any other type (its tile left alone).
 int32_t gateKind(int32_t typeNum) {
   switch (typeNum) {
     case 0x284: case 0x287: case 0x2b2: case 0x2b3: case 0x403: case 0x405: return 1;
@@ -34,7 +33,6 @@ int32_t gateKind(int32_t typeNum) {
   }
 }
 
-// The map tile at the gate's vertex (row and column on the whole map, as the original works them out).
 // FIX (A): no map, or a vertex off it: none; the original read and wrote past the map's cells.
 MapTile* gateTile(int32_t block, int32_t vertex) {
   if (GameMap == nullptr || GameMap->map == nullptr) return nullptr;
@@ -43,7 +41,6 @@ MapTile* gateTile(int32_t block, int32_t vertex) {
   return &GameMap->map[GameMap->width * row + col];
 }
 
-// A tile's overlay (word1's low 7 bits) and its nine cells: bit 15 + 2k seen across, bit 14 + 2k crossed.
 void setGateTile(MapTile* tile, uint32_t overlay, uint32_t seeAcross, uint32_t passable) {
   if (tile == nullptr) return;
   tile->word1 = (tile->word1 & ~0x7fu) | overlay;
@@ -53,13 +50,10 @@ void setGateTile(MapTile* tile, uint32_t overlay, uint32_t seeAcross, uint32_t p
   }
 }
 
-}  // namespace
+}
 
-// ---- Gate
 
 // MCX.EXE 2.99.7.2601 @ 0x00667020 ?init@Gate@@UAEJPAVObjectType@@@Z (Gate::init)
-// Its appearance (a pop-up's, which its appearance type must be); no side; its type's OpenRadius made the type's extent
-// where given; its explosion and name from its type.
 int32_t Gate::init(ObjectType* type) {
   int32_t result = GameObject::init(type);
   if (result != 0) return result;
@@ -93,8 +87,6 @@ void Gate::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006658f0 ?setTerrainPosition@Gate@@UAEXAAVvector_2d@@0@Z (Gate::setTerrainPosition)
-// Its block list's place: the pixel offset (the type's BasePixelOffset, both, where either is given), its vertex and
-// block.
 void Gate::setTerrainPosition(const vector_2d& offset, const vector_2d& place) {
   pixelOffsetX = crt_ftol(offset.x);
   pixelOffsetY = crt_ftol(offset.y);
@@ -118,8 +110,6 @@ int32_t Gate::isVisible(Camera* camera) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00665d70 ?update@Gate@@UAEJXZ (Gate::update)
-// Its first update places it as a tree building's (with that file's Assert text); then, while it stands, it opens or
-// shuts, and the unit seen in it this frame is forgotten.
 int32_t Gate::update() {
   if (justCreated != 0) {
     justCreated = 0;
@@ -139,8 +129,6 @@ int32_t Gate::update() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00666060 ?blowAnyOffendingObject@Gate@@QAEXXZ (Gate::blowAnyOffendingObject)
-// Not on a network game's client: the unit seen in it this frame, nearer than the type's LittleExtent and its own
-// extent, takes ten shots of 250 (each at a hit location of its own), and the gate a shot of its DmgLevel and 5.
 void Gate::blowAnyOffendingObject() {
   if (multiplayer() && !multiplayerServer()) return;
   if (offender == nullptr) return;
@@ -163,11 +151,6 @@ void Gate::blowAnyOffendingObject() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00666180 ?openGate@Gate@@QAEXXZ (Gate::openGate)
-// Opens while one of its side's units is near (always when locked open or with no side), shuts otherwise or when
-// locked shut or all gates are forced shut; starting to open or shut plays its sound. Shut, a unit standing in it is
-// blown up (not when it shut with no side or locked open, where it never does). Then its tile, for the two kinds of
-// gate type: open, every cell crossed and seen across; not open, crossed unless locked shut and seen across unless
-// its type blocks the line of fire. The overlay tells the side's look. Its near unit is forgotten (wantOpen 0).
 void Gate::openGate() {
   if (destroyed != 0) return;
   const int32_t was = closed != 0 ? 1 : 0, wasOpen = open;
@@ -226,8 +209,6 @@ int32_t Gate::handleEvent(ObjectEvent* event) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00666b20 ?lightOnFire@Gate@@QAEXM@Z (Gate::lightOnFire)
-// With no BlownEffectId: a hit of 1 (sent on by a network game's server; nothing on a client). With one: its fire made
-// when it has none, then given time more to burn.
 void Gate::lightOnFire(float time) {
   const int32_t effect = int32_t(static_cast<GateType*>(objectType)->blownEffectId);
   if (effect == -1) {
@@ -241,20 +222,18 @@ void Gate::lightOnFire(float time) {
   }
   if (fire == nullptr) makeBuildingFire(this, effect, fire, onFire, 0);
   if (fire != nullptr) {
-    if (Fire* f = asFire(fire)) f->addTimeLeftToBurn(time);  // (makeBuildingFire keeps only a fire)
+    if (Fire* f = asFire(fire)) f->addTimeLeftToBurn(time);
     onFire = 1;
   }
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00666c10 ?isRevealed@Gate@@UAEHXZ (Gate::isRevealed)
-// Any of its vertex's four corners seen by the home side (the Clans' bits when the home side is the Clans).
 int32_t Gate::isRevealed() {
   return seenCorners(vertexRow(blockNumber, vertexNumber), vertexCol(blockNumber, vertexNumber)) != 0 ? 1 : 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00666cf0 ?render@Gate@@UAEXXZ (Gate::render)
 // Its appearance played on; on screen, hazed by its seen corners (the haze put in the appearance's +0x64, which its
-// draw never reads) and drawn while any is seen; the extent's circle (drawExtents).
 void Gate::render() {
   if (justCreated != 0) return;
   if (appearance != nullptr) {
@@ -262,7 +241,6 @@ void Gate::render() {
     appearance->update();
   }
   if (windowsVisible != events.turn) return;
-  // The original also reads the side's Seen bit flags here and lets the answers go.
   const int32_t corners = seenCorners(vertexRow(blockNumber, vertexNumber), vertexCol(blockNumber, vertexNumber));
   uint8_t* haze = cornerHaze(corners);
   if (appearance == nullptr) return;  // FIX (A): no appearance: the original wrote through 0
@@ -275,7 +253,6 @@ void Gate::render() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00667240 ?handleWeaponHit@Gate@@UAEJPAU_WeaponShotInfo@@H@Z (Gate::handleWeaponHit)
-// The shot's damage added, destroyed or not; reaching its DmgLevel, destroyed (again each time: another explosion).
 int32_t Gate::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
   if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
@@ -286,9 +263,6 @@ int32_t Gate::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) 
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006672b0 ?destroyGate@Gate@@QAEXH@Z (Gate::destroyGate)
-// Destroyed: its appearance's destroyed state; open and locked open, no extent, status 2. Unless quiet (a saved
-// game's destroyed gate, objblck): its tile open (the overlay its side's), and when not burning its BlownEffectId made
-// (or 2 seconds more for its fire) and its explosion.
 void Gate::destroyGate(int32_t quiet) {
   destroyed = 1;
   dying = 1;
@@ -320,11 +294,8 @@ void Gate::destroyGate(int32_t quiet) {
   objectType->createExplosion(position, explDmg, explRad);
 }
 
-// ---- GateType
 
 // MCX.EXE 2.99.7.2601 @ 0x006657f0 ?createInstance@GateType@@UAEPAVBaseObject@@XZ (GateType::createInstance)
-// A new gate (its constructor inline), init(type) run; its id given. When init fails: none, its block left in
-// objectCache (as the original).
 GameObject* GateType::createInstance() {
   auto* object = new (0x100) Gate;
   if (object == nullptr) return nullptr;
@@ -357,9 +328,6 @@ GameObject* GateType::createInstance() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00665be0 ?handleCollision@GateType@@UAEHPAVGameObject@@0@Z (GateType::handleCollision)
-// A mech, vehicle or elemental (class 2 to 4) running into a gate: nearer than OpenRadius (a NaN distance counts),
-// standing and on the gate's side (or the gate on none), it opens the gate this frame; within 10,954 units (squared
-// 1.2e8) standing and not jumping, it is the unit the gate blows up if it shuts on it.
 int32_t GateType::handleCollision(GameObject* collidee, GameObject* collider) {
   const int32_t cls = collider->objectClass;
   if (cls < 2 || cls > 4) return 1;

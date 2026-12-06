@@ -7,9 +7,6 @@ class Camera;
 class PUAppearance;
 
 // ---- Gate: 0x100 bytes, class 0x1f, vtable 0x0077dfcc. A gate on a terrain vertex, drawn by a pop-up appearance
-// (shut 0, opening 1, open 2, closing 3, destroyed 4 or 5). It opens for its side's units near it (anyone's when it
-// has no side), shuts on the rest, sets its map tile's overlay and cells as it goes, and blows up a unit standing in
-// it as it shuts, and itself with it.
 class Gate : public BigGameObject {
  public:
   int32_t justCreated = 1;             // +0x84 its first update (where it stands) still to run
@@ -84,7 +81,6 @@ class Gate : public BigGameObject {
 class GateType : public ObjectType {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x00690b10 ?init@GateType@@QAEXXZ (GateType::init)
-  // The constructor's values: the members' initial values below.
   uint32_t dmgLevel = 0;          // +0x30
   uint32_t blownEffectId = -1;    // +0x34 made when it is destroyed or set burning (a fire, or any object)
   uint32_t normalEffectId = -1;   // +0x38 (not read)

@@ -7,7 +7,6 @@
 GameObject* JetType::createInstance() { return hookCreateInstance(this); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00672990 ?init@JetType@@UAEJPAVFile@@K@Z (JetType::init)
-// Without a JetData block the type still reads (its sound and smoke left -1).
 int32_t JetType::init(File* objFile, uint32_t fileSize) {
   FitIniFile fit;
   int32_t result = fit.open(objFile, fileSize, 50);

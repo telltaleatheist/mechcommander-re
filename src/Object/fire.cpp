@@ -41,10 +41,9 @@ namespace {
 int32_t multiplayer() { return weaponChunkHooks.isMultiplayer != nullptr && weaponChunkHooks.isMultiplayer() != 0; }
 int32_t multiplayerServer() { return weaponChunkHooks.isServer != nullptr && weaponChunkHooks.isServer() != 0; }
 
-// The slots maxFiresList was made with (the port's: maxFiresBurning may change after).
 int32_t maxFiresListSize = 0;
 
-}  // namespace
+}
 
 void freeMaxFiresList() {
   heapObjectDelete(systemHeap, Fire::maxFiresList);
@@ -57,8 +56,6 @@ Fire* asFire(GameObject* object) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006604b0 ?createInstance@FireType@@UAEPAVBaseObject@@XZ (FireType::createInstance)
-// A new fire (its constructor inline: the bases' init(), then its fields), init(type) run; its id given. When init
-// fails: none, its block left in objectCache (as the original).
 GameObject* FireType::createInstance() {
   auto* fire = new (0xb4) Fire;
   if (fire == nullptr) return nullptr;
@@ -73,7 +70,6 @@ GameObject* FireType::createInstance() {
 
 // MCX.EXE 2.99.7.2601 @ 0x00660ad0 ?handleCollision@FireType@@UAEHPAVGameObject@@0@Z (FireType::handleCollision)
 // A fire reaching a building, tree, class 0x18 object (wall, bridge, forest) or tree building sets it burning one
-// time in ten: 15 seconds (a building: 10 over its type's TimeToBurnDamage). Not on a multiplayer client.
 int32_t FireType::handleCollision(GameObject* collidee, GameObject* collider) {
   (void)collidee;
   if (multiplayer() && !multiplayerServer()) return 0;
@@ -109,8 +105,6 @@ int32_t FireType::handleCollision(GameObject* collidee, GameObject* collider) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00660c50 ?handleStaticCollision@Fire@@UAEXXZ (Fire::handleStaticCollision)
-// While it collides (field24): the objects round its block, as Explosion's, but the row above is walked twice and
-// the row below never (docs/discoveries.md). Its block is BaseObject's (none set): 0.
 void Fire::handleStaticCollision() {
   if (field24 == 0) return;
   int32_t block = 0, vertex = 0;
@@ -121,8 +115,6 @@ void Fire::handleStaticCollision() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00660e90 ?isVisible@Fire@@QAEHJ@Z (Fire::isVisible)
-// Camera 1's view of a flame (screenPos where the terrain projects it); on screen when its appearance's bounds are.
-// In a network game always seen.
 int32_t Fire::isVisible(int32_t flame) {
   int32_t visible = 0;
   Camera* camera = cameraList != nullptr ? cameraList->findCameraFromIDNumber(1) : nullptr;
@@ -151,7 +143,6 @@ int32_t Fire::isVisible(int32_t flame) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00660fb0 ?finishFireNow@Fire@@QAEXXZ (Fire::finishFireNow)
-// Every flame put out at once (another fire took its slot).
 void Fire::finishFireNow() {
   const int32_t count = static_cast<FireType*>(objectType)->totalFireShapes;
   for (int32_t i = 0; i < count; i++) {
@@ -164,17 +155,15 @@ void Fire::finishFireNow() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00661010 ?addTimeLeftToBurn@Fire@@QAEXM@Z (Fire::addTimeLeftToBurn)
-// Each flame's time left grown by time, unless that takes it to maxFireBurnTime or past.
 void Fire::addTimeLeftToBurn(float time) {
   const int32_t count = static_cast<FireType*>(objectType)->totalFireShapes;
   for (int32_t i = 0; i < count; i++) {
     const double sum = double(time) + timeLeft[i];
-    if (!(sum >= maxFireBurnTime)) timeLeft[i] = float(sum);  // as the x87's: a NaN adds
+    if (!(sum >= maxFireBurnTime)) timeLeft[i] = float(sum);
   }
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00661050 ?isRevealed@Fire@@UAEHXZ (Fire::isRevealed)
-// Whether the home side sees any of the four vertices from its map cell's to the next row and column.
 int32_t Fire::isRevealed() {
   if (GameMap == nullptr) return 0;  // FIX (A): no map: the original read through 0
   int32_t tileRow = 0, tileCol = 0, cellRow = 0, cellCol = 0;
@@ -183,10 +172,6 @@ int32_t Fire::isRevealed() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00661120 ?update@Fire@@UAEJXZ (Fire::update)
-// Its first update puts it on the first object list when it's on none. Each flame waits out its delay, then burns
-// its time left; one burnt out ends the fire (it spreads: its extent grows to the type's MaxExtentRadius and it
-// collides). Done once every flame is out (at once when nobody sees it): a forest it burned takes its type's
-// forest damage, its owner lets it go, its slot is freed and it goes (0).
 int32_t Fire::update() {
   if (justCreated != 0) {
     justCreated = 0;
@@ -233,7 +218,6 @@ int32_t Fire::update() {
   }
   if (finished == 0) return 1;
   if (owner != nullptr) {
-    // A forest burnt out takes its type's ForestDmgLevel.
     if (owner->objectClass == 0x18 && static_cast<MiscTerrainObject*>(owner)->kind == 6) {
       auto* ownerType = static_cast<MiscTerrainObjectType*>(owner->getObjectType());
       _WeaponShotInfo shot;
@@ -249,9 +233,6 @@ int32_t Fire::update() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006613a0 ?render@Fire@@UAEXXZ (Fire::render)
-// Seen (its owner's corners, or its own, or a network game): each burning flame's appearance played on (to its
-// burning loop, counted down by its state, then its dying one; out when that ends) and drawn while on screen, then
-// its light. Unseen but a sensor contact: the sensor's blip by its tonnage, playing on at 15 frames a second.
 void Fire::render() {
   int32_t tagged = 0;
   const int32_t contact = homeTeam != nullptr ? getContactType(homeTeam->id, tagged) : 0;  // FIX (A): no team
@@ -311,7 +292,6 @@ void Fire::render() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006617a0 ?destroy@Fire@@UAEXXZ (Fire::destroy)
-// Off the contact lists, its flames' appearances and arrays freed, its light deleted.
 void Fire::destroy() {
   setPotentialContact(0);
   // FIX (A): arrays never made (init failed before them, or destroy run twice): the original read through 0.
@@ -337,9 +317,6 @@ void Fire::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00661880 ?init@Fire@@UAEJPAVObjectType@@@Z (Fire::init)
-// Its type's flames: each an appearance (a VFXAppearance) at its offset moved a random amount either way, after its
-// delay plus a random one (in tenths of a second), with maxFireBurnTime to burn. It takes the next of maxFiresList's
-// slots (the first fire slot 1), finishing the fire there. Its type's light.
 int32_t Fire::init(ObjectType* objType) {
   int32_t result = GameObject::init(objType);
   if (result != 0) return result;
@@ -371,7 +348,6 @@ int32_t Fire::init(ObjectType* objType) {
     vector_3d& offset = offsets[i];
     offset.x = type->fireOffsetX[i] + offset.x;
     offset.y = type->fireOffsetY[i] + offset.y;
-    // The random number is drawn before the roll for its side.
     float r = float(RandomNumber(type->fireRandomOffsetX[i]));
     offset.x = RollDice(50) != 0 ? r + offset.x : offset.x - r;
     r = float(RandomNumber(type->fireRandomOffsetY[i]));
@@ -393,7 +369,6 @@ int32_t Fire::init(ObjectType* objType) {
   }
   if (++currentFireIndex == maxFiresBurning) currentFireIndex = 0;
   // FIX (A): a slot past the list (MaxFiresBurning 0 or grown since the list was made): the original wrote on
-  // past its block. Here the fire takes no slot.
   if (currentFireIndex >= 0 && currentFireIndex < maxFiresListSize) {
     if (maxFiresList[currentFireIndex] != nullptr) maxFiresList[currentFireIndex]->finishFireNow();
     maxFiresList[currentFireIndex] = this;
@@ -420,7 +395,6 @@ void FireType::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006606c0 ?init@FireType@@UAEJPAVFile@@K@Z (FireType::init)
-// The FireData block and each of its TotalFireShapes flames' offset and delay (0 when not given).
 int32_t FireType::init(File* objFile, uint32_t fileSize) {
   FitIniFile fit;
   int32_t result = fit.open(objFile, fileSize, 50);

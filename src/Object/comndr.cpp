@@ -12,12 +12,11 @@ Commander* CommanderTable[MAX_COMMANDERS] = {};  // 0x007dd090
 Commander* HomeCommander = nullptr;              // 0x007dd0a8
 
 namespace {
-// The tactical map shows the home commander's strikes: told when they change.
 void strikesChanged(Commander* commander) {
   if (Terrain::terrainTacticalMap != nullptr && commander == HomeCommander && commanderHooks.refreshTacticalMap)
     commanderHooks.refreshTacticalMap();
 }
-}  // namespace
+}
 
 void* Commander::operator new(size_t size) noexcept {
   return systemHeap != nullptr ? heapObjectNew(systemHeap, size, 0x9c) : nullptr;  // FIX (A): no heap, none
@@ -84,7 +83,6 @@ void Commander::setLocalMoverId(int32_t localId) {
 
 // MCX.EXE 2.99.7.2601 @ 0x00658560 ?addToGUI@Commander@@QAEXH@Z (Commander::addToGUI)
 void Commander::addToGUI(int32_t arg) {
-  // Only the first four groups (the interface's group buttons).
   for (int32_t i = 0; i < 4; i++)
     if (groups[i] != nullptr) groups[i]->addToGUI(arg);  // FIX (A) as setLocalMoverId
 }

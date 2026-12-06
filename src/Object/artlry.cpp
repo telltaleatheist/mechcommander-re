@@ -70,15 +70,10 @@ void selectionEvent(GameObject* object, ObjectEvent* event) {
   }
 }
 
-}  // namespace
+}
 
-// ---- CallArtillery and ArtilleryChunk
 
 // MCX.EXE 2.99.7.2601 @ 0x0064dda0 ?CallArtillery@@YAXJJVvector_3d@@JH@Z (CallArtillery)
-// A strike of strikeType (0 to 7: big, small, sensor, sensor again, and the four again; 4 to 6 the first three in
-// multiplayer) by a commander, if it has one left: the artillery made, given the commander's side, put on objectList
-// and placed. The home commander's strike buttons refreshed. Its time to impact the time given (-1 for its type's,
-// and anything under 3 is its type's too); in multiplayer the server sends it on.
 void CallArtillery(int32_t commanderId, int32_t strikeType, vector_3d position, int32_t time, int32_t commanderLast) {
   if (uint32_t(strikeType) > 7) {
     Fatal(0, " ArtilleryStrike: Bad StrikeType ");
@@ -136,7 +131,6 @@ void ArtilleryChunk::build(int32_t commander, int32_t type, vector_3d position, 
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064e050 ?pack@ArtilleryChunk@@QAEXXZ (ArtilleryChunk::pack)
-// commander 3 bits, type 3, column 10, row 10, seconds + 1 the rest (the bytes sign-extended, as the original).
 void ArtilleryChunk::pack() {
   uint32_t w = (uint32_t(row) << 10) | uint32_t(col);
   w = (w << 3) | uint32_t(int32_t(strikeType));
@@ -165,11 +159,8 @@ int32_t ArtilleryChunk::equalTo(ArtilleryChunk* chunk) {
          col == chunk->col && seconds == chunk->seconds;
 }
 
-// ---- ArtilleryType's objects
 
 // MCX.EXE 2.99.7.2601 @ 0x0064e120 ?createInstance@ArtilleryType@@UAEPAVBaseObject@@XZ (ArtilleryType::createInstance)
-// A new strike (its constructor inline: the bases' init() and its own, then its fields), init(type) run; its id
-// given. When init fails: none, the strike's block left in objectCache (as the original).
 GameObject* ArtilleryType::createInstance() {
   auto* strike = new (0xd8) Artillery;
   if (strike == nullptr) return nullptr;
@@ -184,7 +175,7 @@ GameObject* ArtilleryType::createInstance() {
   strike->currentFrame = 0;
   strike->frameTime = 0;
   strike->lastFrame = 0;
-  strike->startTime = 0;  // (init() set it to the mission's clock)
+  strike->startTime = 0;
   strike->sensor = nullptr;
   strike->sensorRange = 0;
   strike->sensorTime = 0;
@@ -196,10 +187,6 @@ GameObject* ArtilleryType::createInstance() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064f5b0 ?handleCollision@ArtilleryType@@UAEHPAVGameObject@@0@Z (ArtilleryType::handleCollision)
-// A strike that has landed hits what it touches: within its major range the major hits, beyond it the minor ones,
-// each the type's damage (a mover's hit location by how far, its entry angle from the strike). A building (classes
-// 0x1e and 0x1f, a turret or gate) is measured from its edge and is out of reach past the major range. Not on a
-// multiplayer client.
 int32_t ArtilleryType::handleCollision(GameObject* collidee, GameObject* collider) {
   if (multiplayer() && !multiplayerServer()) return 0;
   auto* strike = static_cast<Artillery*>(collidee);
@@ -239,7 +226,6 @@ int32_t ArtilleryType::handleCollision(GameObject* collidee, GameObject* collide
   return 0;
 }
 
-// ---- Artillery
 
 // MCX.EXE 2.99.7.2601 @ 0x0064eed0 ??_EArtillery@@UAEPAXI@Z (Artillery's vector deleting destructor)
 Artillery::~Artillery() { Artillery::destroy(); }
@@ -248,7 +234,6 @@ Artillery::~Artillery() { Artillery::destroy(); }
 int32_t Artillery::kill() { return 0; }
 
 // MCX.EXE 2.99.7.2601 @ 0x00650b20 ?init@Artillery@@UAEJPAVObjectType@@@Z (Artillery::init)
-// A flag for each of its type's explosions, when it does damage.
 int32_t Artillery::init(ObjectType* type) {
   const int32_t result = GameObject::init(type);
   if (result != 0) return result;
@@ -273,8 +258,6 @@ int32_t Artillery::init(ObjectType* type) {
 void Artillery::init() { startTime = events.scenarioTime; }
 
 // MCX.EXE 2.99.7.2601 @ 0x00650ad0 ?destroy@Artillery@@UAEXXZ (Artillery::destroy)
-// Its sensor let go; its explosion flags freed (the pointer left as it was, as the original: destroy runs once more
-// from the destructor, freeing it again, which systemHeap's free shrugs off).
 void Artillery::destroy() {
   if (sensor != nullptr) {
     sensor->setTeam(nullptr);
@@ -295,8 +278,6 @@ int32_t Artillery::handleEvent(ObjectEvent* event) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064fec0 ?setJustCreated@Artillery@@QAEXXZ (Artillery::setJustCreated)
-// Its first update or render (nothing after): the type's times and range taken up, and a sensor made for a sensor
-// strike, seeing for the Clans (alignment -1) or the Inner Sphere (1).
 void Artillery::setJustCreated() {
   auto* type = static_cast<ArtilleryType*>(objectType);
   if (justCreated == 0) return;
@@ -319,7 +300,6 @@ void Artillery::setJustCreated() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00650750 ?setSensorData@Artillery@@QAEXPAVTeam@@MM@Z (Artillery::setSensorData)
-// -1 keeps the time or range it has; the range is passed on as given, -1 included.
 void Artillery::setSensorData(Team* team, float time, float range) {
   if (time != -1.0f) sensorTime = time;
   if (range != -1.0f) sensorRange = range;
@@ -332,7 +312,6 @@ void Artillery::setSensorData(Team* team, float time, float range) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00650610 ?recalcBounds@Artillery@@QAEHPAVCamera@@@Z (Artillery::recalcBounds)
-// The box its shape's frame covers on screen; 1 when any of it is in the camera's view.
 int32_t Artillery::recalcBounds(Camera* camera) {
   boundsLeft = boundsRight = screenPos.x;
   boundsTop = boundsBottom = screenPos.y;
@@ -360,8 +339,6 @@ int32_t Artillery::onScreen() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00650830 ?render@Artillery@@UAEXXZ (Artillery::render)
-// The strike's marker and its countdown ("m:ss"), yellow before impact, blue after; the other side's only in its last
-// 4 seconds. A sensor strike's once it has landed too.
 void Artillery::render() {
   if (onScreen() == 0) return;
   if (objectType == nullptr) return;
@@ -390,7 +367,6 @@ void Artillery::render() {
 }
 
 // Part of update (0x0064ff90), inline there twice: each explosion whose delay has passed since impact, scattered by
-// the type's random offsets, its ExplosionsPerExplosion times. 1 once the last of them has gone off.
 int32_t Artillery::fireExplosions() {
   auto* type = static_cast<ArtilleryType*>(objectType);
   for (int32_t i = 0; i < type->numExplosions; i++) {
@@ -414,9 +390,6 @@ int32_t Artillery::fireExplosions() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064ff90 ?update@Artillery@@UAEJXZ (Artillery::update)
-// Its animation and clocks run on; its sound in the last seconds; at impact its explosions, and then the damage
-// (handleCollision, through field24). A sensor strike, once landed, watches for its type's sensor time (its range
-// shrinking with it), or launches a camera drone when it has none. 0 when it is done with.
 int32_t Artillery::update() {
   if (justCreated != 0) setJustCreated();
   auto* type = static_cast<ArtilleryType*>(objectType);
@@ -495,8 +468,6 @@ int32_t Artillery::update() {
 
 namespace {
 
-// handleStaticCollision's blast on a mined vertex: the mine's explosion at the vertex's middle cell, the cell marked,
-// and in multiplayer the change sent.
 void explodeMine(int32_t r, int32_t c, uint32_t mark, int32_t state) {
   vector_3d at{};
   if (artilleryHooks.mapTileCellToWorldPos != nullptr) artilleryHooks.mapTileCellToWorldPos(r, c, 1, 1, at);
@@ -505,11 +476,9 @@ void explodeMine(int32_t r, int32_t c, uint32_t mark, int32_t state) {
   CreateExplosion(MineExplosion, at, MineSplashDamage, float(double(worldUnitsPerMeter) * MineSplashRange));
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0064f900 ?handleStaticCollision@Artillery@@UAEXXZ (Artillery::handleStaticCollision)
-// At impact (field24): the mines on the 3x3 vertices round it set off, then everything on the 3x3 terrain blocks
-// round its own is checked against it (the collision system calls handleCollision for what it touches).
 void Artillery::handleStaticCollision() {
   if (field24 == 0) return;
   int32_t block = 0, vertex = 0;
@@ -530,13 +499,11 @@ void Artillery::handleStaticCollision() {
   checkBlockObjects(this, block, CollisionSystem::detectStaticCollision);
 }
 
-// ---- CameraDrone
 
 // MCX.EXE 2.99.7.2601 @ 0x00650d80 ??_ECameraDrone@@UAEPAXI@Z (CameraDrone's vector deleting destructor)
 CameraDrone::~CameraDrone() { CameraDrone::destroy(); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00650cc0 ?init@CameraDrone@@UAEXXZ (CameraDrone::init)
-// The constructor's fields, the frame aside (never called: createInstance sets them itself).
 void CameraDrone::init() {
   direction = -1;
   targetCol = -1;
@@ -556,8 +523,6 @@ int32_t CameraDrone::kill() { return 0; }
 frame_of_ref CameraDrone::getFrame() { return frame; }
 
 // MCX.EXE 2.99.7.2601 @ 0x00650eb0 ?init@CameraDrone@@UAEJPAVObjectType@@@Z (CameraDrone::init)
-// Its appearance (a GVAppearance of a ground-vehicle appearance type), speed, health and combat value; its frame
-// turned 45 degrees.
 int32_t CameraDrone::init(ObjectType* type) {
   int32_t result = GameObject::init(type);
   if (result != 0) return result;
@@ -628,8 +593,6 @@ void CameraDrone::render() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006516f0 ?handleWeaponHit@CameraDrone@@UAEJPAU_WeaponShotInfo@@H@Z (CameraDrone::handleWeaponHit)
-// A hit takes its damage off the drone's health (rounded as the original's _ftol); at 0 it is destroyed, explodes and
-// shows its wreck.
 int32_t CameraDrone::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
   if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
@@ -646,8 +609,6 @@ int32_t CameraDrone::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplay
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00651790 ?findNextTargetTile@CameraDrone@@QAEXXZ (CameraDrone::findNextTargetTile)
-// The next leg of its square spiral out from where it was launched: its frame turned a right angle, the next
-// direction (north, east, south, west), each second leg a tile longer.
 void CameraDrone::findNextTargetTile() {
   const double s = std::sin(1.5707963267910001);
   const float c = float(std::cos(1.5707963267910001));
@@ -673,9 +634,6 @@ void CameraDrone::findNextTargetTile() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006513a0 ?update@CameraDrone@@UAEJXZ (CameraDrone::update)
-// It flies at its speed toward its target tile, held inside the map, and reveals the land round it (360 degrees, half
-// the mission's sight range) for its side; within a tile of the target it turns to the next leg. 0 when it reaches
-// the map's edge (and stops there).
 int32_t CameraDrone::update() {
   const float speed = velocity;
   if (isDestroyed() != 0) return 1;
@@ -752,8 +710,6 @@ void ArtilleryType::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064ef80 ?init@ArtilleryType@@UAEJPAVFile@@K@Z (ArtilleryType::init)
-// The Artillery block; with damage, its explosions (each one's delay and offset). The shape file goes in the sprite
-// manager's shape RAM, its least recently used shapes let go first when there isn't room.
 int32_t ArtilleryType::init(File* objFile, uint32_t fileSize) {
   FitIniFile fit;
   int32_t result = fit.open(objFile, fileSize, 50);
@@ -822,8 +778,6 @@ int32_t ArtilleryType::init(File* objFile, uint32_t fileSize) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00650bc0 ?createInstance@CameraDroneType@@UAEPAVBaseObject@@XZ (CameraDroneType::createInstance)
-// A new drone (its constructor inline: the bases' init(), then its frame and fields), init(type) run; its id given.
-// When init fails: none, the drone's block left in objectCache (as the original).
 GameObject* CameraDroneType::createInstance() {
   auto* drone = new (0xc4) CameraDrone;
   if (drone == nullptr) return nullptr;
@@ -851,7 +805,6 @@ int32_t CameraDroneType::handleDestruction(GameObject* collidee, GameObject*) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00650dd0 ?init@CameraDroneType@@UAEJPAVFile@@K@Z (CameraDroneType::init)
-// Its extent radius is always -1, whatever the FIT says.
 int32_t CameraDroneType::init(File* objFile, uint32_t fileSize) {
   FitIniFile fit;
   int32_t result = fit.open(objFile, fileSize, 50);

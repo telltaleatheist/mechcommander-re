@@ -34,12 +34,10 @@ char* vertexList = nullptr;
 
 namespace {
 constexpr int32_t PACKET_BUFFER_SIZE = 22000;
-// The vertex's place in vertexList (as the original counts it: the block's column and the vertex's row first).
 int32_t vertexIndex(int32_t block, int32_t vertex) {
   const int32_t bms = Terrain::blocksMapSide, vbs = Terrain::verticesBlockSide;
   return (((block % bms) * vbs + vertex % vbs) * bms + block / bms) * vbs + vertex / vbs;
 }
-// The object's part id from its block, vertex and how many stand there before it (counted, at most 7).
 // FIX (A): a block or vertex outside the map (none on the disc) would read and write past vertexList: counted as 0.
 int32_t takePartId(int32_t block, int32_t vertex) {
   const int32_t index = vertexIndex(block, vertex);
@@ -53,7 +51,6 @@ int32_t takePartId(int32_t block, int32_t vertex) {
   }
   return before + 0x1000 + (block * 400 + vertex) * 8;
 }
-// A bridge's field (bridge.h) set; another class's (a test's stand-in) through the hook.
 void setField(BaseObject* object, int32_t offset, int32_t bits) {
   if (auto* bridge = dynamic_cast<MiscTerrainObject*>(object)) {
     switch (offset) {
@@ -69,7 +66,6 @@ void setField(BaseObject* object, int32_t offset, int32_t bits) {
   if (objectBlockHooks.setClassField) objectBlockHooks.setClassField(object, offset, bits);
 }
 // The original reads every damageable type's DmgLevel at its +0x30, whatever the class: each one's first own field
-// (the port's layouts differ, so it is read as that first field).
 struct DamageableType : ObjectType {
   uint32_t dmgLevel;
 };
@@ -94,7 +90,6 @@ void appendTo(ObjectQueueNode* list, GameObject* object) {
     list->tail = object;
   }
 }
-// The list by name, as the original's inlined findList (8 letters compared, a shared 0 ending it).
 ObjectQueueNode* findBlockList(const char* format, int32_t block) {
   char name[12];
   std::snprintf(name, sizeof name, format, block);
@@ -102,7 +97,7 @@ ObjectQueueNode* findBlockList(const char* format, int32_t block) {
   while (node != nullptr && !(*node == name)) node = node->next;
   return node;
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0068d120 ?destroy@ObjectBlockManager@@QAEXXZ (ObjectBlockManager::destroy)
 void ObjectBlockManager::destroy() {
@@ -122,9 +117,6 @@ void ObjectBlockManager::destroy() {
 // MCX.EXE 2.99.7.2601 @ 0x0068d180 ?init@ObjectBlockManager@@QAEJPAD@Z (ObjectBlockManager::init)
 // The map's "<name>.obj" opened, its heap made (0x18 a packet and 0x5600), every block's objects read (update 1),
 // then the bridges of "<name>.bdg" (each 16 bytes: block, vertex, kind, starts damaged) made, type 0x1c0, into
-// their block's TBlk list (kind 9) or RBlk list. vertexList (zeroed) counts the objects at each vertex for their
-// part ids; it is freed after the bridges, and only when there is a .bdg (else it is kept, as the original does).
-// No memory for the bridges: -0x4555ffe8, vertexList kept.
 int32_t ObjectBlockManager::init(const char* name) {
   objectFile = new PacketFile;
   if (objectFile == nullptr) return -0x4555ffec;
@@ -140,7 +132,6 @@ int32_t ObjectBlockManager::init(const char* name) {
   if (heap == nullptr) return -0x4555ffeb;
   if ((result = heap->init(heapSize, nullptr)) != 0) return result;
   // FIX (A): two list pointers a packet, 4 bytes each in the original: the heap gives that block, the pointers
-  // (8 bytes here) live beside it (heapObjectNew, docs/heaps.md).
   lists = static_cast<ObjectQueueNode**>(heapObjectNew(heap, numPackets * 2 * sizeof(ObjectQueueNode*), numPackets << 3));
   if (lists == nullptr) return -0x4555ffe9;
   std::memset(lists, 0, numPackets * 2 * sizeof(ObjectQueueNode*));
@@ -171,8 +162,7 @@ int32_t ObjectBlockManager::init(const char* name) {
         setField(bridge, 0x4c, kind);
         bridge->setPartId(takePartId(block, vertex));
         if (damaged != 0 && kind >= 5 && kind <= 9) {
-          // The kind's DmgLevel and one: 5 a bridge, 6 a forest, 7 a wall, 8 a medium wall, 9 a light wall.
-          // Its type read from its +0x14 (not through getObjectType).
+          // +0x14
           const auto* type = static_cast<const MiscTerrainObjectType*>(bridge->objectType);
           const uint32_t levels[5] = {type->bridgeDmgLevel, type->forestDmgLevel, type->wallDmgLevel,
                                       type->mediumWallDmgLevel, type->lightWallDmgLevel};
@@ -197,10 +187,6 @@ int32_t ObjectBlockManager::init(const char* name) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068d720 ?setupObjectQueue@ObjectBlockManager@@IAEJKK@Z
-// A block's two lists made (TBlk and RBlk, named by listIndex / 2, added to objectList) and its packet's records
-// (packetSize / 11) made into objects, each with its part id, its terrain position and its state; all but the
-// excluded types (0x3c, 0xfb, 0x209, 0x20a, 0x262-0x264). Class 0x15 objects go in TBlk, turrets and gates (0x1e,
-// 0x1f) in objectList's first list, the rest in RBlk. -0x4555ffe3 when the block's lists are made already.
 int32_t ObjectBlockManager::setupObjectQueue(uint32_t listIndex, uint32_t packetSize) {
   if (lists[listIndex] != nullptr || lists[listIndex + 1] != nullptr) return -0x4555ffe3;
   const int32_t block = int32_t(listIndex >> 1);
@@ -235,7 +221,6 @@ int32_t ObjectBlockManager::setupObjectQueue(uint32_t listIndex, uint32_t packet
     switch (objectClass) {
       case 0x10:
         if (damaged) setDamaged();
-        // Its tile frame from the record's high four bits (10: its own pixel offset kept, not its type's base one).
         if (auto* building = dynamic_cast<Building*>(object))
           building->tile = uint8_t(r.flags >> 4);
         else if (objectBlockHooks.classSetup)
@@ -253,8 +238,7 @@ int32_t ObjectBlockManager::setupObjectQueue(uint32_t listIndex, uint32_t packet
         if (damaged) {
           setDamaged();
           object->field24 = 0;
-          object->status = 2;  // destroyed
-          // Fallen already: its sensor off, its appearance in the fallen state.
+          object->status = 2;
           if (auto* tree = dynamic_cast<TreeBuilding*>(object)) {
             tree->hit = 1;
             tree->fallen = 1;
@@ -289,8 +273,6 @@ int32_t ObjectBlockManager::setupObjectQueue(uint32_t listIndex, uint32_t packet
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068dbc0 ?update@ObjectBlockManager@@QAEJH@Z (ObjectBlockManager::update)
-// With readAll, every packet of the object file read and its block's objects made (setupObjectQueue); the first
-// error ends it. The packet buffer is made again if it is gone, and cleared to 0xff.
 int32_t ObjectBlockManager::update(int32_t readAll) {
   if (readAll == 0) return 0;
   if (packetBuffer == nullptr) {
@@ -303,7 +285,6 @@ int32_t ObjectBlockManager::update(int32_t readAll) {
   for (int32_t i = 0; i < numPackets * 2; i += 2) {
     if (objectFile->seekPacket(i / 2) != 0) continue;
     // FIX (A): a packet bigger than the 22000-byte buffer (none on the disc: the biggest .obj is 36177 bytes in all)
-    // would be read past it, into the heap's other blocks.
     if (objectFile->getPacketSize() > PACKET_BUFFER_SIZE) Fatal(0xffffffff, " object packet bigger than its buffer ");
     objectFile->readPacket(i / 2, packetBuffer);
     const int32_t result = setupObjectQueue(uint32_t(i), uint32_t(objectFile->getPacketSize()));
@@ -313,7 +294,6 @@ int32_t ObjectBlockManager::update(int32_t readAll) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068dc90 ?updateAllObjects@ObjectBlockManager@@QAEXXZ
-// Every block's objects updated (TBlk then RBlk), each found again by counting from its list's start.
 void ObjectBlockManager::updateAllObjects() {
   for (int32_t i = 0; i < objectFile->getNumPackets() * 2; i += 2) {
     for (int32_t side = 0; side < 2; ++side) {
@@ -331,7 +311,6 @@ void ObjectBlockManager::updateAllObjects() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068dd90 ?destroyAllObjects@ObjectBlockManager@@QAEXXZ
-// Each block's two lists taken off objectList, their objects deleted, and the lists deleted.
 void ObjectBlockManager::destroyAllObjects() {
   for (int32_t i = 0; i < objectFile->getNumPackets() * 2; i += 2) {
     for (int32_t side = 0; side < 2; ++side) {

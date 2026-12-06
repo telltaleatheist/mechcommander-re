@@ -35,7 +35,6 @@ class ProjectileLaserType : public ObjectType {
 };
 
 // ---- ProjectileLaser: 0x130 bytes, vtable 0x0077f4f0. Class 0x1a. In weaponList (an element's or turret's
-// fireWeapon). A bolt flying at its type's Velocity, drawn as two quads (a diamond with a bulge) from its head back.
 class ProjectileLaser : public BigGameObject {
  public:
   int32_t justCreated = 1;              // +0x84 its first update still to run

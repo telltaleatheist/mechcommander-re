@@ -28,11 +28,10 @@ uint32_t totalSmokes = 0;  // 0x007e3fc4
 
 namespace {
 UserHeap* sphereHeap() { return smokeManager != nullptr ? smokeManager->sphereHeap : nullptr; }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00693630 ?createInstance@SmokeType@@UAEPAVBaseObject@@XZ (SmokeType::createInstance)
 // A new trail from smokeManager's heap (its constructor inline: the bases' init(), its fields from +0x88 to +0xac
-// cleared), init(type) run; its id given. When init fails: none, its block left in the heap (as the original).
 GameObject* SmokeType::createInstance() {
   auto* smoke = new (0xb4) Smoke;
   if (smoke == nullptr) return nullptr;
@@ -63,7 +62,6 @@ void SmokeType::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00693780 ?init@SmokeType@@UAEJPAVFile@@K@Z (SmokeType::init)
-// Without a smoke manager the shape isn't kept (left as it was).
 int32_t SmokeType::init(File* objFile, uint32_t fileSize) {
   FitIniFile fit;
   int32_t result = fit.open(objFile, fileSize, 50);
@@ -104,7 +102,6 @@ int32_t SmokeType::init(File* objFile, uint32_t fileSize) {
   return ObjectType::init(&fit);
 }
 
-// ---- Smoke
 
 void* Smoke::operator new(size_t size, uint32_t originalSize) noexcept {
   totalSmokes++;
@@ -112,7 +109,6 @@ void* Smoke::operator new(size_t size, uint32_t originalSize) noexcept {
   return heapObjectNew(smokeManager->objectHeap, size, originalSize);
 }
 
-// Without the manager's heap the original left the block where it was; the port's side is let go.
 void Smoke::operator delete(void* p) noexcept {
   totalSmokes--;
   if (smokeManager != nullptr && smokeManager->objectHeap != nullptr) {
@@ -130,7 +126,6 @@ uint8_t* Smoke::shapeOf(const SmokeSphere& sphere) {
 
 // MCX.EXE 2.99.7.2601 @ 0x00694940 ?init@Smoke@@UAEJPAVObjectType@@@Z (Smoke::init)
 // Its type's MaxSmokeSpheres puffs from smokeManager (0xdcdc000d when it has none to give), each cleared but for
-// its screen place and landed flag, and given the type's shape.
 int32_t Smoke::init(ObjectType* objType) {
   int32_t result = GameObject::init(objType);
   if (result != 0) return result;
@@ -172,15 +167,12 @@ void Smoke::destroy() {
 void Smoke::stopSmoking() { endTime = ::display.tickCount(); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00693bd0 ?startSmoking@Smoke@@QAEXXZ (Smoke::startSmoking)
-// Its timing starts again at the next update, and its puffs are all gone.
 void Smoke::startSmoking() {
   starting = 1;
   for (int32_t i = 0; i < numSpheres; i++) spheres[i].active = 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00693c00 ?isVisible@Smoke@@QAEHJ@Z (Smoke::isVisible)
-// Puff index's place on camera 1's screen (kept in the puff and in screenPos), and whether its shape's frame
-// falls on the screen. A shape that isn't VFX "1.10" stops the game (Fatal), and is used anyway.
 int32_t Smoke::isVisible(int32_t index) {
   if (spheres == nullptr || index >= numSpheres) return 0;
   Camera* camera = cameraList != nullptr ? cameraList->findCameraFromIDNumber(1) : nullptr;
@@ -224,10 +216,6 @@ int32_t Smoke::isVisible(int32_t index) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00693e80 ?update@Smoke@@UAEJXZ (Smoke::update)
-// Until its Duration is up, a new puff each 1/SmokePerSecond seconds; then each live puff moves. One that comes down
-// to the ground (on a type without rotation) lands: it drifts sideways at random speeds up to half its upward speed
-// and rises slowly. A puff off the screen is gone (isVisible). 0 with no puffs, or once its time is up and no puff
-// is left; otherwise 1.
 int32_t Smoke::update() {
   auto* type = static_cast<SmokeType*>(objectType);
   if (starting != 0) {
@@ -256,7 +244,6 @@ int32_t Smoke::update() {
     if (sphere.landed == 0 && type->hasRotation == 0 && land != nullptr) {
       const float ground = land->getTerrainElevation(sphere.position);
       if (ground > sphere.position.z) {
-        // The sideways speeds are drawn from the upward speed (not RandomVel), as the original.
         int32_t speed = RollDice(50) ? RandomNumber(crt_ftol(double(sphere.velocity.z) * 0.5))
                                      : -RandomNumber(crt_ftol(double(sphere.velocity.z) * 0.5));
         sphere.velocity.x = float(speed);
@@ -280,8 +267,6 @@ int32_t Smoke::update() {
 
 namespace {
 
-// The frame of a rotating puff's shape that faces along its velocity (Smoke::render's rotation, inline there): the
-// angle from the screen's up (UnitY turned 45 degrees about Z, reversed) to the velocity, in 32 steps.
 int32_t rotationFrame(const vector_3d& velocity) {
   vector_3d v = velocity;
   const double speed = std::sqrt(double(v.x) * v.x + double(v.y) * v.y + double(v.z) * v.z);
@@ -321,11 +306,9 @@ int32_t rotationFrame(const vector_3d& velocity) {
   return int16_t(crt_ftol(std::floor(angle * 32.0 * 0.002777777777777778)));
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00694110 ?render@Smoke@@UAEXXZ (Smoke::render)
-// Each live puff ages by the frame's length and steps its shape's frames at the type's FrameRate; one past its last
-// frame (of its rotation's, for a rotating type) is gone. Each left is drawn where isVisible put it, in one group.
 void Smoke::render() {
   if (events.gamePaused != 0) onScreen();
   if (starting != 0 || spheres == nullptr) return;
@@ -371,8 +354,6 @@ void Smoke::render() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00694680 ?newSmokeSphere@Smoke@@QAEXXZ (Smoke::newSmokeSphere)
-// The next puff of the ring, at the owner's hot spot (or the position last set) give or take RandomPos, moving at
-// the owner's speed slowed by SlowDownPercent give or take RandomVel, but its upward speed always zVelocity.
 void Smoke::newSmokeSphere() {
   if (spheres == nullptr) return;
   if (owner != nullptr) setOwnerPosition(owner->getPositionFromHS(ownerHotSpot));

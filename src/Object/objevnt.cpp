@@ -28,7 +28,6 @@ void ObjectEvent::init(int32_t newValue, aEvent* from) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068e480 ?initCombat@ObjectEvent@@QAEXJPAVGameObject@@0@Z (ObjectEvent::initCombat)
-// Only what it's given is set; the rest of the event stays as it was.
 void ObjectEvent::initCombat(int32_t newValue, GameObject* attacker, GameObject* target) {
   type = 2;
   if (attacker != nullptr) attackerId = attacker->partId;

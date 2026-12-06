@@ -5,8 +5,7 @@
 
 class UserHeap;
 
-// A puff of smoke: 0x38 bytes, as the original's, in the smoke manager's puffs' heap (the port's are the original's
-// bytes: its shape is held as the shape's address in that heap).
+// 0x38 bytes.
 struct SmokeSphere {
   uint32_t shape;        // +0x00 its type's shape (an address in smokeManager's sphereHeap), 0 for none
   vector_3d position;    // +0x04
@@ -70,7 +69,6 @@ class Smoke : public BigGameObject {
   ~Smoke() override { Smoke::destroy(); }
 
   // MCX.EXE 2.99.7.2601 @ 0x00693b50 ??2Smoke@@SAPAXI@Z (Smoke::operator new)
-  // From smokeManager's objects' heap (heapObjectNew): none without a manager or when it's full. Counted either way.
   static void* operator new(size_t size, uint32_t originalSize) noexcept;
   // MCX.EXE 2.99.7.2601 @ 0x00693b80 ??3Smoke@@SAXPAX@Z (Smoke::operator delete)
   static void operator delete(void* p) noexcept;
@@ -96,7 +94,6 @@ class Smoke : public BigGameObject {
   void setOwnerPosition(vector_3d position);
   void setOwnerVelocity(vector_3d velocity);
 
-  // The puff's shape, or none.
   static uint8_t* shapeOf(const SmokeSphere& sphere);
 };
 

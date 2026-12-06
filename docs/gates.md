@@ -40,7 +40,7 @@ while it stands, then forgets the unit seen in it:
   its own type's extent; it takes ten shots of 250, each at a hit location of its own, and the gate takes a shot of
   its DmgLevel + 5, which destroys it.
 - **Its tile**, for the two kinds of gate type (A: 0x284, 0x287, 0x2b2, 0x2b3, 0x403, 0x405; B: 0x285, 0x286,
-  0x2b4, 0x2b5, 0x404, 0x406; any other type's tile is left alone): open, all nine cells crossable and seen across;
+  0x2b4, 0x2b5, 0x404, 0x406; any other type's tile is left alone): open, all nine cells crossable and seen across (bit 14 + 2k crossed, bit 15 + 2k seen across, k from 0 to 8);
   not open, crossable unless locked shut, seen across unless its type BlocksLineOfFire. The overlay (word1's low 7
   bits) by state and side:
 
@@ -75,7 +75,7 @@ its appearance stay in their heaps, on no list (as the original).
 `render` (after its first update): its appearance played on, on screen when its vertex projects (`isVisible`). Seen
 this turn, its haze from its vertex's seen corners is put in the appearance's +0x64, which the pop-up's draw never
 reads (`docs/appearance.md`, "A pop-up's tint"), and it is drawn while any corner is seen; then the extent's circle
-when `drawExtents` is on. `isRevealed` is any of its four corners seen by the home side. The appearance draws it at
+when `drawExtents` is on. The original also reads the side's Seen bit flags in `render` and lets the answers go. `isRevealed` is any of its four corners seen by the home side (the Clans' bits when the home side is the Clans). The appearance draws it at
 its pixel offset (the type's BasePixelOffset when either is given, else its block list's) and its damage bar from the
 type's DmgLevel (`popUpDrawOffsetOf`, `damageLevelOf` in `appear.cpp`).
 

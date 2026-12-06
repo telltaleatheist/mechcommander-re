@@ -1,4 +1,3 @@
-// object\sortlist: a list sorted by value (docs/heaps.md, Sorting).
 #include "Object/Sortlist.h"
 
 #include <cstring>
@@ -24,7 +23,6 @@ void SortList::clear(int32_t setToMin) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b4e20 ?descendingCompare@@YAHPBX0@Z (descendingCompare)
-// The second test is the x87's "less" flag, which a NaN also sets: a NaN against anything is 1 (docs/heaps.md).
 int descendingCompare(const void* a, const void* b) {
   float x = *static_cast<const float*>(a), y = *static_cast<const float*>(b);
   if (x > y) return -1;
@@ -33,7 +31,6 @@ int descendingCompare(const void* a, const void* b) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b4e60 ?ascendingCompare@@YAHPBX0@Z (ascendingCompare)
-// A NaN against anything is -1, as descendingCompare's 1.
 int ascendingCompare(const void* a, const void* b) {
   float x = *static_cast<const float*>(a), y = *static_cast<const float*>(b);
   if (x > y) return 1;
@@ -42,14 +39,11 @@ int ascendingCompare(const void* a, const void* b) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b4ea0 ?sort@SortList@@QAEXH@Z (SortList::sort)
-// By the C library's qsort, so equal values keep the order it leaves them in, as the original's.
 void SortList::sort(int32_t descendingOrder) {
   crt_qsort(list, size_t(maxSize), sizeof(SortListNode), descendingOrder != 0 ? descendingCompare : ascendingCompare);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b4ee0 ?destroy@SortList@@QAEXXZ (SortList::destroy)
-// Freed to systemHeap though init took it from objectCache: systemHeap's free turns away a pointer outside it, so
-// the list is never given back (docs/heaps.md).
 void SortList::destroy() {
   systemHeap->free(list);
   list = nullptr;

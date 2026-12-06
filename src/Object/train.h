@@ -20,7 +20,7 @@ extern TrainHooks trainHooks;
 
 extern float carOffset;  // 0x00792d9c 84: how far beyond the last car AddCar puts a new one (world units)
 
-// A car's place in its train (0xc bytes, systemHeap).
+// 0xc bytes.
 struct TrainListEntry {
   TrainCar* car = nullptr;          // +0x00
   TrainListEntry* next = nullptr;   // +0x04 toward the tail
@@ -35,7 +35,7 @@ struct TrainListEntry {
   void init();
 };
 
-// A train (0x2c bytes, systemHeap): its cars, head first, and how it moves.
+// 0x2c bytes, systemHeap.
 class Train {
  public:
   TrainListEntry* head = nullptr;  // +0x00

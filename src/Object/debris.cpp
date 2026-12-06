@@ -49,10 +49,8 @@ int32_t DebrisType::init(File* objFile, uint32_t fileSize) {
   return ObjectType::init(&fit);
 }
 
-// ---- Debris
 
 // MCX.EXE 2.99.7.2601 @ 0x0065a280 ?init@Debris@@UAEJPAVObjectType@@@Z (Debris::init)
-// Its appearance (an ArmAppearance of an arm's appearance type; made before the type's class is checked, and kept).
 int32_t Debris::init(ObjectType* type) {
   int32_t result = GameObject::init(type);
   if (result != 0) return result;
@@ -85,9 +83,6 @@ int32_t Debris::onScreen() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00659fa0 ?update@Debris@@UAEJXZ (Debris::update)
-// The first update scales the velocity it was given by ArmFallVelMag plus 0 to ArmFallVelRange-1. Then it flies
-// across the ground at that speed (its height never changes) until its appearance's animation ends; from then each
-// update slows it by ArmFallDecelRate along its course, flattened, until its speed is 0. Always 1.
 int32_t Debris::update() {
   if (justCreated != 0) {
     auto* type = static_cast<DebrisType*>(objectType);
@@ -138,7 +133,6 @@ int32_t Debris::update() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0065a1b0 ?randomAngle@Debris@@QAEXAAM@Z (Debris::randomAngle)
-// The angle turned by the type's ArmFallYaw, then by 0 to ArmFallYawRange-1 either way (an even chance).
 void Debris::randomAngle(float& angle) {
   auto* type = static_cast<DebrisType*>(objectType);
   const float turned = float(double(type->armFallYaw) + angle);
@@ -150,14 +144,12 @@ void Debris::randomAngle(float& angle) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0065a220 ?render@Debris@@UAEXXZ (Debris::render)
-// Drawn (depth 0) from its second update on, when onScreen saw it this turn.
 void Debris::render() {
   if (events.gamePaused != 0) onScreen();
   if (windowsVisible == events.turn && justCreated == 0 && appearance != nullptr) appearance->render(0);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0065a370 ?setPaintScheme@Debris@@QAEXJ@Z (Debris::setPaintScheme)
-// Its appearance's recolor table (the mech's colors).
 void Debris::setPaintScheme(int32_t index) {
   // FIX (A): no appearance (a piece whose init failed): the original wrote through the null one.
   if (appearance != nullptr) appearance->paletteIndex = index;

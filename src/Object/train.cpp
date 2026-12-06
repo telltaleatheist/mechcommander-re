@@ -43,17 +43,12 @@ namespace {
 int32_t multiplayer() { return weaponChunkHooks.isMultiplayer != nullptr && weaponChunkHooks.isMultiplayer() != 0; }
 int32_t multiplayerServer() { return weaponChunkHooks.isServer != nullptr && weaponChunkHooks.isServer() != 0; }
 
-// The trains alive in the port, to tell one a split freed (trainIsLive).
 Train* liveTrains[512];
 int32_t liveCount = 0;
 
 // The map's cell at a tile, or null where the original read outside the map's cells (FIX (A)).
 MapTile* tileAt(int32_t tileRow, int32_t tileCol) { return GameMap != nullptr ? GameMap->tileAt(tileRow, tileCol) : nullptr; }
 
-// A car's three movement cells across its track, their lock bits (word1 bit 15 + k) set to `value`: down the rows
-// for a track at -45 or 135 degrees (one column over), else along the columns (one row down). A step past a tile's
-// last cell goes on into the next tile; the row or column put over isn't carried, so a cell 3 marks a bit of the
-// next row's cells (from row 3, bit 24 and on).
 void markTrack(int32_t direction, int32_t tileRow, int32_t tileCol, int32_t cellRow, int32_t cellCol,
                uint32_t value) {
   auto mark = [&] {
@@ -89,7 +84,7 @@ void markTrack(int32_t direction, int32_t tileRow, int32_t tileCol, int32_t cell
   }
 }
 
-}  // namespace
+}
 
 bool trainIsLive(const Train* train) {
   for (int32_t i = 0; i < liveCount; i++)
@@ -97,7 +92,6 @@ bool trainIsLive(const Train* train) {
   return false;
 }
 
-// ---- TrainListEntry
 
 // MCX.EXE 2.99.7.2601 @ 0x0069c340 ??2TrainListEntry@@SAPAXI@Z (TrainListEntry::operator new)
 void* TrainListEntry::operator new(size_t size) noexcept { return heapObjectNew(systemHeap, size, 0xc); }
@@ -111,7 +105,6 @@ void TrainListEntry::init() {
   next = nullptr;
 }
 
-// ---- Train
 
 // MCX.EXE 2.99.7.2601 @ 0x006991b0 ??2Train@@SAPAXI@Z (Train::operator new)
 void* Train::operator new(size_t size) noexcept {
@@ -153,7 +146,6 @@ void Train::init() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00699230 ?destroy@Train@@QAEXXZ (Train::destroy)
-// Its cars' places let go (not the cars, nor the count).
 void Train::destroy() {
   while (head != nullptr) {
     TrainListEntry* entry = head;
@@ -163,9 +155,6 @@ void Train::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00699250 ?Update@Train@@QAEXXZ (Train::Update)
-// The speed toward the target by the cars' acceleration (braking by their deceleration when the target is the
-// other way); a train with a derailed car brakes to a stop. Then each car on the rails moves along the head car's
-// facing turned 45 degrees (its j), unlocking its track's cells before and locking them after. docs/trains.md.
 void Train::Update() {
   if (head == nullptr) return;
   int32_t derailed = 0;
@@ -244,8 +233,6 @@ void Train::Update() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00699c20 ?AddCar@Train@@QAEJPAVTrainCar@@@Z (Train::AddCar)
-// At the tail: carOffset beyond the last car along the larger of x and y of the head car's facing turned 45
-// degrees (its j). The count; 0xdefc0005 for an object that isn't a train car.
 int32_t Train::AddCar(TrainCar* car) {
   if (car->objectClass != 0x1d) return int32_t(0xdefc0005);
   auto* entry = new TrainListEntry;
@@ -276,9 +263,6 @@ int32_t Train::AddCar(TrainCar* car) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00699ea0 ?RemoveCar@Train@@QAEJPAVTrainCar@@H@Z (Train::RemoveCar)
-// keepTrain: the car's place let go; the last car gone, the train is removed and freed (0). Else the train splits:
-// the car alone in a new train, the cars after it in another with this one's speed and target. The count, -1 when
-// the car isn't on this train.
 int32_t Train::RemoveCar(TrainCar* car, int32_t keepTrain) {
   TrainListEntry* entry = head;
   while (entry != nullptr && entry->car != car) entry = entry->next;
@@ -289,9 +273,7 @@ int32_t Train::RemoveCar(TrainCar* car, int32_t keepTrain) {
     if (alone == nullptr) return numCars;
     TrainListEntry* after = entry->next;
     alone->AddCar(car);
-    // The original reads this train's speed, target and count after the last RemoveCar, which frees it when that
     // car was its last: the heap's free leaves +8 and +0x18 as they were, so they're kept from before it. FIX (A):
-    // the freed train's count (a free-list link) is answered as 0.
     float keptSpeed = speed, keptTarget = targetSpeed;
     int32_t left = RemoveCar(car, 1);
     if (after != nullptr) {
@@ -330,8 +312,6 @@ int32_t Train::RemoveCar(TrainCar* car, int32_t keepTrain) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00699fc0 ?RecalcInfo@Train@@QAEXXZ (Train::RecalcInfo)
-// The head car's position; the cars' greatest acceleration and deceleration and least top speed; the target held
-// within the top speed.
 void Train::RecalcInfo() {
   decel = -9999999.0f;
   accel = -9999999.0f;
@@ -354,7 +334,6 @@ float Train::GetTotalTonnage() {
   return total;
 }
 
-// ---- TrainManager
 
 // MCX.EXE 2.99.7.2601 @ 0x0069c3a0 ??2TrainManager@@SAPAXI@Z (TrainManager::operator new)
 void* TrainManager::operator new(size_t size) noexcept { return heapObjectNew(systemHeap, size, 0x104); }
@@ -368,7 +347,6 @@ void TrainManager::init() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069c400 ?destroy@TrainManager@@QAEXXZ (TrainManager::destroy)
-// Every slot's train let go: its cars' places, then its block (no destructor).
 void TrainManager::destroy() {
   for (Train*& train : trains) {
     if (train != nullptr) {
@@ -380,20 +358,16 @@ void TrainManager::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069c440 ?CreateTrain@TrainManager@@QAEPAVTrain@@XZ (TrainManager::CreateTrain)
-// A new train in the next slot; null with 64 already.
 Train* TrainManager::CreateTrain() {
   if (count >= 64) return nullptr;
   auto* train = new Train;
   // FIX (A): at a count of -1 (RemoveTrain's quirk) the original put the train in the word before the manager
-  // (a heap block's header). It is lost from the slots here too.
   if (count >= 0) trains[count] = train;
   if (train != nullptr) count++;
   return train;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069c480 ?RemoveTrain@TrainManager@@QAEXPAVTrain@@@Z (TrainManager::RemoveTrain)
-// The slots after it moved down one; then the slot at the count cleared and the count taken down, whether or not
-// the train was found. With 64 trains the clear is of slot 64, which is the count: it goes to 0, then -1.
 void TrainManager::RemoveTrain(Train* train) {
   int32_t i = 0;
   while (i < count && trains[i] != train) i++;
@@ -405,7 +379,7 @@ void TrainManager::RemoveTrain(Train* train) {
     } while (i < count);
   }
   if (count == 64) {
-    count = 0;  // slot 64
+    count = 0;
   } else if (count >= 0 && count < 64) {
     trains[count] = nullptr;
   }
@@ -418,7 +392,6 @@ void TrainManager::UpdateTrains() {
   for (int32_t i = 0; i < count; i++) trains[i]->Update();
 }
 
-// ---- TrainCar
 
 // MCX.EXE 2.99.7.2601 @ 0x0069a1e0 ?init@TrainCar@@UAEXXZ (TrainCar::init)
 void TrainCar::init() {
@@ -434,7 +407,6 @@ void TrainCar::init() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069a980 ?init@TrainCar@@UAEJPAVObjectType@@@Z (TrainCar::init)
-// The type's name (a copy), health and tonnage; a GVAppearance of a ground-vehicle appearance type.
 int32_t TrainCar::init(ObjectType* type) {
   // FIX (A): a null type, which the original's GameObject::init read through.
   if (type == nullptr) return int32_t(0xdefc0003);
@@ -490,7 +462,6 @@ float TrainCar::GetMaxDecel() { return static_cast<TrainCarType*>(objectType)->d
 float TrainCar::GetMaxSpeed() { return static_cast<TrainCarType*>(objectType)->topSpeed; }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069ab70 ?isRevealed@TrainCar@@UAEHXZ (TrainCar::isRevealed)
-// Whether the home side sees any of the four vertices from the car's to the next row and column.
 int32_t TrainCar::isRevealed() {
   ByteFlag* bits =
       homeTeam != nullptr && homeTeam->alignment != -1 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;
@@ -518,8 +489,6 @@ int32_t TrainCar::onScreen() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069ad10 ?update@TrainCar@@UAEJXZ (TrainCar::update)
-// A car with half its health taken in hits, or at random as hits pass 10 points, is destroyed and derails. One on
-// a mined overlay (0x38 or 0x3a) blows up and is gone. Then the mines under it; its appearance shown while seen.
 int32_t TrainCar::update() {
   firstUpdate = 0;
   int32_t visible = 0;
@@ -572,12 +541,9 @@ int32_t TrainCar::update() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069af10 ?render@TrainCar@@UAEXXZ (TrainCar::render)
-// Seen and not destroyed: its appearance, and its type's sound started (stopped once out of sight, and, quirk,
-// also the frame after it starts). Destroyed: a fire from the sensor shapes by its tonnage. docs/trains.md.
 void TrainCar::render() {
   if (removed != 0) return;
   auto* type = static_cast<TrainCarType*>(objectType);
-  // Before its first update only the extent's circle.
   if (firstUpdate == 0) {
     if (appearance != nullptr) {  // FIX (A): no appearance (its init failed): the original called through 0
       appearance->field08 = onScreen() != 0 && onMap != 0;
@@ -642,7 +608,6 @@ void TrainCar::render() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069b300 ?handleWeaponHit@TrainCar@@UAEJPAU_WeaponShotInfo@@H@Z (TrainCar::handleWeaponHit)
-// The hit's damage taken from its health; at 0 it's destroyed, derails at a random angle and leaves its train.
 int32_t TrainCar::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
   if (shot == nullptr) return 0;
   if (addMultiplayChunk != 0) sendWeaponHitChunk(this, shot, 0);
@@ -664,9 +629,6 @@ int32_t TrainCar::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChu
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069b3e0 ?derail@TrainCar@@QAEXM@Z (TrainCar::derail)
-// Off the rails: its track cells unlocked, a neighbor derailed too (the one ahead or behind as it moves, or either
-// when the train is fast), the train split at it, the car turned off the track. Into the water (overlay 0x2b) it
-// sinks with its train; onto a bridge (0x3e) it hits the bridge with a tenth of its train's tonnage.
 void TrainCar::derail(float angle) {
   if (derailed == 1) return;
   // FIX (A): no train (the original read its direction through 0 before its Assert) or no map.
@@ -689,7 +651,6 @@ void TrainCar::derail(float angle) {
     entry->prev->car->derail(-angle);
   }
   // FIX (A): the car behind derailing first can split the train before this car and free it, when this car was
-  // second; the original then called RemoveCar on the freed train (its head a free-list link, or 0).
   if (trainIsLive(was)) was->RemoveCar(this, 0);
   frame_of_ref f = getFrame();
   double turn;
@@ -738,8 +699,6 @@ void TrainCar::derail(float angle) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069baa0 ?mineCheck@TrainCar@@QAEXXZ (TrainCar::mineCheck)
-// A mine of the other side's in the car's movement cell goes off: its explosion, a hit on the car, the tile's mine
-// field marked gone off (the car's side's bits).
 void TrainCar::mineCheck() {
   if (multiplayer() && !multiplayerServer()) return;
   if (GameMap == nullptr) return;  // FIX (A): with no map the original read through address 0
@@ -800,7 +759,6 @@ void TrainCar::handleStaticCollision() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069bc50 ?relFacingTo@TrainCar@@UAEMVvector_3d@@J@Z (TrainCar::relFacingTo)
-// GameObject::relFacingTo from the car's own facing (its frame turned 45 degrees), not the map's.
 float TrainCar::relFacingTo(vector_3d goal, int32_t) {
   const float x0 = position.x, y0 = position.y;
   frame_of_ref f = frame;
@@ -820,9 +778,6 @@ float TrainCar::relFacingTo(vector_3d goal, int32_t) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069be10 ?relativePosition@TrainCar@@UAE?AVvector_3d@@MMK@Z (TrainCar::relativePosition)
-// GameObject::relativePosition, with flags bit 0 clear measured from the car's facing (its frame turned by the angle
-// in degrees and 45 more); off the map, -999999 on each axis. Its arithmetic is its own (the reach a float, the
-// direction's x left unrounded).
 vector_3d TrainCar::relativePosition(float angle, float distance, uint32_t flags) {
   if (onMap == 0) return {-999999.0f, -999999.0f, -999999.0f};
   const float x0 = position.x, y0 = position.y;
@@ -843,7 +798,7 @@ vector_3d TrainCar::relativePosition(float angle, float distance, uint32_t flags
     endY = float(double(offY) + y0);
   }
   const uint32_t toward = flags & 2;
-  vector_2d start, goal;  // walked from goal toward start
+  vector_2d start, goal;
   if (toward) {
     start = {endX, endY}, goal = {x0, y0};
   } else {
@@ -886,7 +841,6 @@ vector_3d TrainCar::relativePosition(float angle, float distance, uint32_t flags
   return {prev.x, prev.y, GameMap->getTerrainElevation(at)};
 }
 
-// ---- TrainCarType
 
 // MCX.EXE 2.99.7.2601 @ 0x0069a0e0 ?createInstance@TrainCarType@@UAEPAVBaseObject@@XZ (TrainCarType::createInstance)
 GameObject* TrainCarType::createInstance() {
@@ -911,9 +865,6 @@ GameObject* TrainCarType::createInstance() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069a580 ?handleCollision@TrainCarType@@UAEHPAVGameObject@@0@Z (TrainCarType::handleCollision)
-// A car on the rails hitting a mech, vehicle or elemental (classes 2 to 4): its train stops (for 20 tons and up),
-// the unit takes a fifth of the train's tonnage and the car the unit's half; a building or turret (0x10, 0x1b): the
-// train stops, the same hits from no angle. A derailed car only takes the unit's half.
 int32_t TrainCarType::handleCollision(GameObject* collidee, GameObject* collider) {
   if (multiplayer() && !multiplayerServer()) return 0;
   auto* car = static_cast<TrainCar*>(collidee);
@@ -957,7 +908,6 @@ int32_t TrainCarType::handleCollision(GameObject* collidee, GameObject* collider
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069a7f0 ?handleDestruction@TrainCarType@@UAEHPAVGameObject@@0@Z (TrainCarType::handleDestruction)
-// The wreck's explosion: Explosion Damage for both its damage and its radius.
 int32_t TrainCarType::handleDestruction(GameObject* collidee, GameObject*) {
   const float size = float(explosionDamage);
   createExplosion(collidee->getPosition(), size, size);

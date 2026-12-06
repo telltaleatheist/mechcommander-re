@@ -7,7 +7,6 @@
 class VFXAppearance;
 struct _WeaponShotInfo;
 
-// What a fire and the burning objects reach that isn't ported yet: hooks until then. Unset, nothing.
 struct FireHooks {
   // MultiPlayer::addLightOnFireChunk (0x00605d90): the network game's message.
   void (*addLightOnFireChunk)(GameObject* object, int32_t time) = nullptr;
@@ -19,14 +18,12 @@ extern int32_t maxFiresBurning;   // 0x007dd0d0 the mission's MaxFiresBurning: t
 extern int32_t currentFireIndex;  // 0x007dd0d4 the slot in Fire::maxFiresList the last fire took
 
 // ---- Fire: 0xb4 bytes, class 6, vtable 0x0077ddc0. Its type's flames, each an appearance at an offset that starts
-// after a delay and burns for its time left; the fire done once every flame is out.
 class Fire : public BigGameObject {
  public:
   VFXAppearance** appearances = nullptr;  // +0x84 one a flame, systemHeap
   uint32_t appearanceClass = 0;           // +0x88 the appearance type's class (2) (unset by createInstance)
   int32_t justCreated = 0;                // +0x8c its first update still to run
   int32_t* states = nullptr;              // +0x90 a flame's: its type's NumLoops to start, 999 while it burns,
-                                          //       2 put out, 0 out (render counts it down)
   float* timeLeft = nullptr;              // +0x94 a flame's seconds left to burn, maxFireBurnTime to start
   float extentRadius = 0;                 // +0x98 0 until a flame burns out, then the type's MaxExtentRadius
   int32_t done = 0;                       // +0x9c 1 once a flame burned out or finishFireNow
@@ -36,7 +33,6 @@ class Fire : public BigGameObject {
   GameObject* light = nullptr;            // +0xac its type's light, or none
   int32_t lastSeen = 0;                   // +0xb0 the turn a flame was last on screen
 
-  // Each Fire made takes a slot of these (maxFiresBurning of them, systemHeap); the fire it replaces is finished.
   static Fire** maxFiresList;  // 0x007dd0d8
 
   Fire() { objectClass = 6; }
@@ -80,14 +76,12 @@ class Fire : public BigGameObject {
 // The port's: Fire::maxFiresList let go (the mission's end, inline at 0x00737059, frees its block; Scenario::destroy).
 void freeMaxFiresList();
 
-// The object a burning terrain object or tree made from its type's explosion object, as a Fire, or none when it
 // isn't one (FIX (A): the original treats whatever it made as a fire, docs/fire.md).
 Fire* asFire(GameObject* object);
 
 class FireType : public ObjectType {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x00690780 ?init@FireType@@QAEXXZ (FireType::init)
-  // The constructor's values: the members' initial values below.
   uint32_t dmgLevel = 0;               // +0x30
   uint32_t soundEffectId = -1;         // +0x34
   uint32_t lightObjectId = 0;          // +0x38 -1 when not given (unset by the constructor)

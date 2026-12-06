@@ -14,7 +14,6 @@ int32_t totalSmokeShapeSize = 0;       // 0x0080942c
 // MCX.EXE 2.99.7.2601 @ 0x00694a80 ?init@SmokeManager@@QAEJPAVFitIniFile@@@Z (SmokeManager::init)
 // The "Smoke Manager" block's counts (SmokeSphereHeapSize read and never used), the puffs' heap (0x40 bytes a puff
 // and the shapes' room), the objects' heap (0x24 bytes a type, 0x50, and 0xbc an object), then the smoke types
-// loaded and kept. The first error is the answer; the heaps made so far stay.
 int32_t SmokeManager::init(FitIniFile* file) {
   int32_t result = file->seekBlock("Smoke Manager");
   if (result != 0) return result;
@@ -46,7 +45,6 @@ int32_t SmokeManager::init(FitIniFile* file) {
 void SmokeManager::destroy() {
   delete objectHeap;
   objectHeap = nullptr;
-  // The smoke shapes' registrations go with their heap (Vfx/canvas.h).
   if (sphereHeap != nullptr && sphereHeap->heap != nullptr) {
     sprites::forgetTablesIn(sphereHeap->heap, sphereHeap->totalSize);
   }
@@ -55,8 +53,6 @@ void SmokeManager::destroy() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00694c80 ?getSpheres@SmokeManager@@QAEPAUSmokeSphere@@AAJ@Z (SmokeManager::getSpheres)
-// count puffs from the puffs' heap while fewer than are left (the count taken off even when the heap is full);
-// otherwise none, and count 0.
 SmokeSphere* SmokeManager::getSpheres(int32_t& count) {
   if (count < spheresLeft) {
     // FIX (A): no puffs' heap (init failed before it): none, as a full heap answers.

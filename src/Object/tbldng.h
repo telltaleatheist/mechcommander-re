@@ -10,7 +10,6 @@ class Team;
 class VFXAppearance;
 
 // ---- TreeBuilding: 0x138 bytes, class 0x1b, vtable 0x0077f89c. A building drawn as a tree is (its appearance's
-// states 0 standing, 1 or 4 falling, 2 or 5 fallen, and its type's shadows); one that can refit is a repair bay.
 class TreeBuilding : public BigGameObject {
  public:
   int32_t justCreated = 1;              // +0x84 its first update (where it stands) still to run
@@ -72,7 +71,6 @@ class TreeBuilding : public BigGameObject {
   }
   int32_t handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) override;
   // MCX.EXE 2.99.7.2601 @ 0x006969c0 ?createBuildingMarines@TreeBuilding@@QAEXXZ
-  // (TreeBuilding::createBuildingMarines)
   void createBuildingMarines();
   // MCX.EXE 2.99.7.2601 @ 0x006950b0 ?killFireObject@TreeBuilding@@UAEXXZ (TreeBuilding::killFireObject)
   void killFireObject() override { fire = nullptr; }
@@ -105,7 +103,6 @@ class TreeBuilding : public BigGameObject {
 class TreeBuildingType : public ObjectType {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x00690550 ?init@TreeBuildingType@@QAEXXZ (TreeBuildingType::init)
-  // The constructor's values: the members' initial values below.
   uint32_t dmgLevel = 0;               // +0x30
   uint32_t blownEffectId = -1;         // +0x34 the object made when it burns or is destroyed (-1: a hit instead)
   uint32_t normalEffectId = -1;        // +0x38 the sound it makes while seen
@@ -132,7 +129,6 @@ class TreeBuildingType : public ObjectType {
   void destroy() override;
   GameObject* createInstance() override;
   // MCX.EXE 2.99.7.2601 @ 0x00695700 ?handleCollision@TreeBuildingType@@UAEHPAVGameObject@@0@Z (TreeBuildingType::handleCollision)
-  // Nothing: a tree building is hit only by shots.
   int32_t handleCollision(GameObject*, GameObject*) override { return 1; }
   // MCX.EXE 2.99.7.2601 @ 0x00695710 ?handleDestruction@TreeBuildingType@@UAEHPAVGameObject@@0@Z (TreeBuildingType::handleDestruction)
   int32_t handleDestruction(GameObject*, GameObject*) override { return 0; }
