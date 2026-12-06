@@ -67,9 +67,13 @@ class Elemental : public Mover {
   void destroy() override {}
   // +0x18 MCX.EXE 2.99.7.2601 @ 0x0065dbb0 ?update@Elemental@@UAEJXZ (Elemental::update)
   int32_t update() override;
+  // +0x1c MCX.EXE 2.99.7.2601 @ 0x0065e070 ?render@Elemental@@UAEXXZ (Elemental::render)
+  void render() override;
   // +0x28 MCX.EXE 2.99.7.2601 @ 0x0065da20 ?getPositionFromHS@Elemental@@UAE?AVvector_3d@@K@Z
   vector_3d getPositionFromHS(uint32_t) override { return position; }
   int32_t init(FitIniFile* file) override;                                // +0x48
+  // +0x4c MCX.EXE 2.99.7.2601 @ 0x0065da40 ?onScreen@Elemental@@UAEHXZ (Elemental::onScreen)
+  int32_t onScreen() override;
   // +0x50 MCX.EXE 2.99.7.2601 @ 0x0065e5e0 ?calcHitLocation@Elemental@@UAEJPAVGameObject@@JJJ@Z
   int32_t calcHitLocation(GameObject*, int32_t, int32_t, int32_t) override { return 0; }
   int32_t handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) override;  // +0x5c

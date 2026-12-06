@@ -19,6 +19,7 @@
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/Sortlist.h"
+#include "Engine/bitflag.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
@@ -820,6 +821,18 @@ void Mover::startUp() {
   if (isDisabled() || status == 3 || status == 0) return;
   status = 3;
   startUpThisFrame = 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687d40 ?isRevealed@Mover@@UAEHXZ (Mover::isRevealed)
+int32_t Mover::isRevealed() {
+  // FIX (A): no map place, home team or visibility flags: not revealed (the original reads through address 0).
+  if (objPosition == nullptr || homeTeam == nullptr) return 0;
+  ByteFlag* const bits = homeTeam->alignment != -1 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;
+  if (bits == nullptr) return 0;
+  const uint32_t row = uint32_t(objPosition->row), col = uint32_t(objPosition->col);
+  if (bits->getFlag(row, col) != 0 || bits->getFlag(row + 1, col) != 0 || bits->getFlag(row + 1, col + 1) != 0)
+    return 1;
+  return bits->getFlag(row, col + 1) != 0 ? 1 : 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068cde0 ?isWithdrawing@Mover@@UAEHXZ (Mover::isWithdrawing)

@@ -16,6 +16,16 @@
 #include "Object/mover.h"
 #include "Object/objtype.h"
 #include "Object/wchunk.h"
+#include "Engine/ceglist.h"
+#include "Engine/elements.h"
+#include "mission/scenario.h"
+#include "Object/contact.h"
+#include "ai/move.h"
+#include "Object/team.h"
+#include "Sound/soundsys.h"
+#include "Terrain/terrain.h"
+#include "Vfx/canvas.h"
+#include "gui/events.h"
 #include "sprite/lactor.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
@@ -231,9 +241,130 @@ PROBE int32_t probe_el_call(Elemental* e, int32_t fn, const uint64_t* a, uint64_
     case 32: return e->Elemental::updateMovement(), 0;
     case 33: return e->Elemental::update();
     case 34: out[0] = bits(e->getProbeEffect()); return 0;
+    case 36: return e->Elemental::render(), 0;
+    case 35: {
+      // Elemental's onScreen, then BigGameObject's on the same camera (its answer and screen position in out[2..4],
+      // the elemental's state put back after).
+      const int32_t r = e->Elemental::onScreen();
+      out[0] = bits(e->screenPos.x), out[1] = bits(e->screenPos.y), out[5] = uint32_t(e->windowsVisible);
+      const vector_2d screen = e->screenPos;
+      const int32_t visible = e->windowsVisible;
+      out[2] = uint32_t(e->BigGameObject::onScreen());
+      out[3] = bits(e->screenPos.x), out[4] = bits(e->screenPos.y);
+      e->screenPos = screen, e->windowsVisible = visible;
+      return r;
+    }
   }
   return -0x7777;
 }
+
+extern "C" int32_t probe_dl_element(int32_t kind, const void* e, uint32_t* out);
+// render's stand-ins: the appearance logs its calls (30 render(depth), 32 recalcBounds, answering emSeen); the scenario's
+// sensor shapes are four-word tables of `counts[k]` frames.
+namespace {
+int32_t emSeen = 0;
+Scenario emScenario;
+uint8_t emShapes[6][16];
+struct LoggingActor : ElementalActor {
+  int32_t render(int32_t depth) override {
+    log({30, uint32_t(depth)});
+    return 0;
+  }
+  int32_t recalcBounds(Camera*) override {
+    log({32});
+    return emSeen;
+  }
+};
+_PotentialContact emContacts[64];
+int32_t emContactsUsed = 0;
+}  // namespace
+PROBE void probe_em_swap_actor(Elemental* e) {
+  static_assert(sizeof(LoggingActor) == sizeof(ElementalActor));
+  alignas(LoggingActor) unsigned char scratch[sizeof(LoggingActor)];
+  ::new (static_cast<void*>(scratch)) LoggingActor;
+  std::memcpy(static_cast<void*>(e->appearance), scratch, sizeof(void*));
+}
+// The home team's alignment and id, drawTerrainGrid, the sensor shapes' frame counts (6), what recalcBounds answers,
+// the sound system (none, or one with no bites) and useSound; the scenario set.
+PROBE void probe_em_render_world(int32_t alignment, int32_t id, int32_t grid, const int32_t* counts, int32_t seen,
+                                 int32_t haveSound, int32_t use) {
+  static SoundSystem* system = new SoundSystem();
+  static bool registered = false;
+  if (!registered) {
+    sprites::registerTable(emShapes, sizeof emShapes);
+    registered = true;
+  }
+  homeTeam->alignment = alignment, homeTeam->id = id;
+  events.drawTerrainGrid = grid;
+  for (int k = 0; k < 6; k++) {
+    std::memset(emShapes[k], 0, 16);
+    std::memcpy(emShapes[k], "1.10", 4);
+    std::memcpy(emShapes[k] + 4, &counts[k], 4);
+    emScenario.sensorShapes[k] = emShapes[k];
+  }
+  events.scenario = &emScenario;
+  emSeen = seen;
+  soundSystem = haveSound != 0 ? system : nullptr;
+  useSound = use;
+}
+// The elemental's contact record: each team's type and tag (3 each).
+PROBE void probe_em_contact(Elemental* e, const uint8_t* types, const uint8_t* tags) {
+  if (types == nullptr) {
+    e->potentialContact = nullptr;
+    return;
+  }
+  _PotentialContact& c = emContacts[emContactsUsed++ % 64];
+  c = _PotentialContact{};
+  std::memcpy(c.contactType, types, 3);
+  std::memcpy(c.tagged, tags, 3);
+  e->potentialContact = &c;
+}
+// The elemental's place on the map (row, col), none at a negative row.
+PROBE void probe_em_place(Elemental* e, int32_t row, int32_t col) {
+  static _ObjectPosition place;
+  if (row < 0) {
+    e->objPosition = nullptr;
+    return;
+  }
+  place = _ObjectPosition{};
+  place.row = row, place.col = col;
+  e->objPosition = &place;
+}
+// The draw list: groups (depth bits, sortable, count), then elements: 4 a shape element (the sensor shape's number or
+// 0xff, then probe_dl_element's words), 8 a line (depth, from, to, color, drawn), 9 another.
+PROBE int32_t probe_em_list(uint32_t* out, int32_t room) {
+  ElementBuffer& b = *ElementList;
+  int32_t n = 0;
+  out[n++] = uint32_t(b.numGroups);
+  for (int32_t g = 0; g < b.numGroups && n + 3 < room; g++) {
+    const ElementGroup& grp = b.groups[g];
+    out[n++] = bits(grp.depth), out[n++] = uint32_t(grp.sortable), out[n++] = uint32_t(grp.count);
+  }
+  out[n++] = uint32_t(b.count);
+  for (int32_t i = 0; i < b.count && n + 64 < room; i++) {
+    if (const auto* e = dynamic_cast<const LineElement*>(b.elements[i])) {
+      out[n++] = 8;
+      out[n++] = bits(e->depth), out[n++] = bits(e->from.x), out[n++] = bits(e->from.y);
+      out[n++] = bits(e->to.x), out[n++] = bits(e->to.y), out[n++] = uint32_t(e->color), out[n++] = uint32_t(e->drawn);
+      continue;
+    }
+    const auto* v = dynamic_cast<const VFXElement*>(b.elements[i]);
+    if (v == nullptr) {
+      out[n++] = 9;
+      continue;
+    }
+    out[n++] = 4;
+    out[n] = 0xff;
+    for (int k = 0; k < 6; k++)
+      if (v->shapes == emShapes[k]) out[n] = uint32_t(k);
+    n++;
+    n += probe_dl_element(4, v, out + n);
+  }
+  return n;
+}
+
+// The terrain projection and the turn onScreen reads (useOldProject, events.turn).
+PROBE void probe_em_project(int32_t old, int32_t turn) { useOldProject = old, events.turn = turn; }
 
 // An elemental's control orders (ElementalControlData): field04, field08, field0c (bits), throttle, field11 as words.
 PROBE int32_t probe_em_orders(Elemental* e, int32_t set, int32_t* w) {

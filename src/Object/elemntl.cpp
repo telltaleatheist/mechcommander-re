@@ -6,6 +6,10 @@
 #include <cstring>
 
 #include "Appear/apprtype.h"
+#include "Camera/camera.h"
+#include "Camera/camlist.h"
+#include "Engine/ceglist.h"
+#include "Engine/elements.h"
 #include "Engine/crater.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
@@ -18,8 +22,11 @@
 #include "Object/elemctrl.h"
 #include "Object/elemdyn.h"
 #include "Object/plyrctrl.h"
+#include "Object/team.h"
 #include "Object/warrior.h"
 #include "Object/wchunk.h"
+#include "Sound/soundsys.h"
+#include "Vfx/vfx.h"
 #include "Terrain/terrain.h"
 #include "ai/move.h"
 #include "crt/ftol.h"
@@ -795,6 +802,38 @@ void Elemental::updateMovement() {
   setControlSettings(steer, throttle, turn, jump, low, high);
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x0065da40 ?onScreen@Elemental@@UAEHXZ (Elemental::onScreen)
+int32_t Elemental::onScreen() {
+  Camera* const camera = cameraList != nullptr ? cameraList->findCameraFromIDNumber(1) : nullptr;  // FIX (A): no list
+  screenPos = {0.0f, 0.0f};
+  if (camera == nullptr || camera->active == 0) return 0;
+  if (useOldProject == 0) {
+    vector_2d at100{}, at50{};  // FIX (A): no terrain: the original used two uninitialized stack vectors
+    if (land != nullptr) land->projectTerrain(position, at100, at50);
+    if (camera->cameraScale == 1) {
+      screenPos.x = float(double(at50.x) - camera->screen50.x + camera->halfWidth);
+      screenPos.y = float(double(at50.y) - camera->screen50.y + camera->halfHeight);
+    } else {
+      screenPos.x = float(double(at100.x) - camera->screen100.x + camera->halfWidth);
+      screenPos.y = float(double(at100.y) - camera->screen100.y + camera->halfHeight);
+    }
+  } else {
+    const float scale = camera->cameraScale == 1 ? 0.5f : 1.0f;
+    vector_3d v{float(double(position.x) - camera->position.x), float(double(position.y) - camera->position.y),
+                float(double(position.z) - camera->position.z)};
+    v.x = v.x * scale;
+    v.y = v.y * scale;
+    v.z = v.z * scale;
+    screenPos.x = float(double(v.y) * camera->projCos + double(v.x) * camera->projCos + camera->halfWidth);
+    screenPos.y = float(((double(v.x) * camera->projSin + camera->halfHeight) - double(v.y) * camera->projSin) - v.z);
+  }
+  if (appearance != nullptr && appearance->recalcBounds(camera) != 0) {
+    windowsVisible = events.turn;
+    return 1;
+  }
+  return 0;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x0065dbb0 ?update@Elemental@@UAEJXZ (Elemental::update)
 // Each frame: a mover riding a carrier does nothing. A live one lets its selection lapse, shows the ground it sees,
 // updates its control and dynamics (answering their answer when it isn't 1), jumps when the orders ask, and moves
@@ -959,6 +998,74 @@ int32_t Elemental::getVitalInfo(void* info) {
     std::memcpy(tail + 0xc, &curHealth, 4);
   }
   return size + 0x10;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0065e070 ?render@Elemental@@UAEXXZ (Elemental::render)
+void Elemental::render() {
+  int32_t tagged = 0;
+  if (isDestroyed() == 0 && homeTeam != nullptr) {  // FIX (A): no home team
+    if (alignment == homeTeam->alignment) {
+      if (windowsVisible == events.turn && appearance != nullptr) appearance->render(0);  // FIX (A): no appearance
+    } else {
+      const int32_t contact = getContactType(homeTeam->id, tagged);
+      if (contact == 1) {
+        if (windowsVisible == events.turn && appearance != nullptr) appearance->render(0);
+      } else if (contact != 2) {
+        if (typeCanJump == 0) {
+          if (windowsVisible == 0) onScreen();
+          if (windowsVisible == events.turn) {
+            if (isRevealed() != 0 && appearance != nullptr) appearance->render(0);
+          } else {
+            field794 = 0.8f;
+            if (MechWarrior* told = getPilot()) told->triggerAlarm(7, 0);  // FIX (A): no pilot, none told
+            status = 2;
+            field8b8 = 0;
+            std::memset(field798, 0, sizeof field798);
+            if (elementalHooks.removeMech) elementalHooks.removeMech(partId);
+            field8d0 = 1;
+          }
+        }
+      } else if (ElementList != nullptr && events.scenario != nullptr) {  // FIX (A): no element list or scenario
+        const int32_t index = !x87BelowOrEqual(double(getTonnage()), 50.0) ? 0
+                              : (x87BelowOrEqual(double(getTonnage()), 35.0) ? 4 : 2);
+        uint8_t* const shape = events.scenario->sensorShapes[index];
+        if (shape != nullptr) {
+          if (field78 >= VFX_shape_count(shape)) {
+            if (soundSystem != nullptr && useSound != 0) soundSystem->playDigitalSample(0x14, 1, this, 0, 1);
+            field78 = 0;
+          }
+          ElementList->openGroup(-100000, 1);
+          ElementList->add(new VFXElement(shape, screenPos.x, screenPos.y, field78, 0, nullptr, 0, 0));
+          field78++;
+        }
+      }
+    }
+  }
+  if (events.drawTerrainGrid != 0 && pilot != nullptr && eye != nullptr && ElementList != nullptr) {  // FIX (A)
+    MovePath* const path = pilot->getMovePath();
+    const int32_t steps = path->numSteps;
+    auto project = [&](const vector_3d& at) -> vector_2d {
+      const float scale = eye->cameraScale == 1 ? 0.5f : 1.0f;
+      const float dy = float(double(at.y) - double(eye->position.y));
+      const float dz = float(double(at.z) - double(eye->position.z));
+      const float sx = float((double(at.x) - double(eye->position.x)) * double(scale));
+      const float sy = float(double(dy) * double(scale));
+      const double high = double(scale) * double(dz);
+      return {float(double(sy) * eye->projCos + double(sx) * eye->projCos + eye->halfWidth),
+              float(((double(sx) * eye->projSin + eye->halfHeight) - double(sy) * eye->projSin) - high)};
+    };
+    for (int32_t i = 0; i < steps; ++i) {
+      if (i == steps - 1) continue;
+      vector_3d from = path->stepList[i].destination, to = path->stepList[i + 1].destination;
+      if (land != nullptr) {  // FIX (A): no terrain
+        from.z = land->getTerrainElevation(from);
+        to.z = land->getTerrainElevation(to);
+      }
+      const vector_2d a = project(from), b = project(to);
+      ElementList->openGroup(-100000, 1);
+      ElementList->add(new LineElement(a, b, 0xfe, nullptr, -100000, -1));
+    }
+  }
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0065e590 ?calcAttackChance@Elemental@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z

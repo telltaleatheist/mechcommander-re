@@ -257,6 +257,8 @@ class Mover : public BigGameObject {
   float relViewFacingTo(vector_3d goal) override;
   void setSelected(int32_t set) override;
   int32_t isWithdrawing() override;
+  // +0x190 MCX.EXE 2.99.7.2601 @ 0x00687d40 ?isRevealed@Mover@@UAEHXZ (Mover::isRevealed)
+  int32_t isRevealed() override;
   // MCX.EXE 2.99.7.2601 @ 0x0065b890 ?getPilot@Mover@@UAEPAVMechWarrior@@XZ (Mover::getPilot)
   MechWarrior* getPilot() override { return pilot; }
   int32_t setTeam(Team* newTeam) override;

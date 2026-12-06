@@ -16,7 +16,7 @@ they left it.
 
 Stood in for on both sides (the marines' world): ElementalType::handleDestruction, InterfaceObject::RemoveMech.
 Not driven: update's branch for an elemental that is on screen (appearance->field08 = visible, appearance->update():
-Elemental::onScreen is MC1-111's; with no camera the original's answers 0 as GameObject's does).
+there is no camera 1 here, so Elemental::onScreen answers 0 on both sides; test_elemscreen.py drives onScreen with one).
 """
 import ctypes
 import math
@@ -114,8 +114,7 @@ class ElemMove(Marines):
         self.check('CraterManager::init(crater)', hex(x & 0xffffffff),
                    hex(p.probe_fx_crater_init(10, 0x10000, b'crater') & 0xffffffff))
         self.compare_craters('CraterManager::init(crater)')
-        # No camera 1 on either side: the original's onScreen (Elemental's, MC1-111's) and the port's (BigGameObject's)
-        # both answer 0 with none.
+        # No camera 1 on either side: onScreen answers 0 with none.
         self.camera_there = False
         if getattr(self, 'orig_eye', 0):
             w = bytearray(o.read(self.orig_eye, 0x100))
@@ -148,10 +147,6 @@ class ElemMove(Marines):
         # (the idle controls are the test's own memory, in no heap)
         idle = set(self.idle.values())
         return [b for b in super().part_blocks() if b not in idle]
-
-    def compare_object(self, addr, what, unset=()):
-        # (screenPos and windowsVisible are what the original's Elemental::onScreen leaves: MC1-111's)
-        return super().compare_object(addr, what, tuple(unset) + ((0x54, 8), (0x60, 4)))
 
     def position(self, a):
         return struct.unpack('<3f', self.o.read(a + 0x18, 12))

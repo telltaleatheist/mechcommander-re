@@ -155,8 +155,23 @@ original's order, from the asm:
   and moves along its heading turned 45 degrees at its speed (its actor's, jumping). Off screen, one past the map's
   edge is destroyed, and a marine dies (alarm 7, removed from the interface). A dead one burns out: under 0.4 left,
   an explosion and crater 7, once. Every frame ends with it on its map block's mover list.
-- `update` calls `onScreen` (+0x4c). Elemental's own (`0x0065da40`) is MC1-111's: until then the port has
-  BigGameObject's, so an elemental the camera sees isn't yet drawn.
+- `update` calls `onScreen` (+0x4c), Elemental's own (`0x0065da40`).
+
+## Drawn (MC1-111)
+
+- `onScreen` (`0x0065da40`) zeroes `screenPos`, asks camera 1 (answer 0 if there is none or it is not active), and
+  projects the position: the terrain projection (`Terrain::projectTerrain`; `screen50` when the camera's scale is 1,
+  else `screen100`; plus the half width and height), or with `useOldProject` the offset from the camera scaled by 0.5
+  or 1 and turned. BigGameObject's answers differently in most rounds of `diff_elemscreen`. The appearance's
+  `recalcBounds` decides the answer; a visible one sets `windowsVisible` to the turn.
+- `render` (`0x0065e070`), unless destroyed: the home side's own is drawn when it was on screen this turn. Another
+  side's is drawn when its contact is 1 (seen); a marine (CanJump 0 at +0x8cc) not on screen this turn is
+  removed as `update` removes it. Contact 2 (on sensors) makes a blip, a shape element from the scenario's sensor
+  shapes (+0x260 over 50 tons, +0x268 over 35, else +0x270), the frame counting up and the sound played at its end.
+  `drawTerrainGrid` draws a line, color 0xfe, between each pair of the pilot's path points, heights from the terrain;
+  its projection rounds the second and third coordinates to floats before the scale and keeps the height unrounded.
+- `Mover::isRevealed` (`0x00687d40`), which `render` asks: any of the four cells at the map place seen by the home side
+  (the Clans' bits when its alignment is -1, else the terrain's).
 
 ## Hooks
 
@@ -209,6 +224,13 @@ sanitizer:
   tactical order, target and paths) and call one of the nine functions on both sides; it compares the answer, the
   out words, the whole elemental, its orders, its actor, its pilot, its paths, the craters, the logs and the seed.
   - Its control is one that does nothing, on both sides: the AI's runs the pilot's `mainDecisionTree` (MC1-148).
-  - No camera on either side; `screenPos` and `windowsVisible` (+0x54, +0x60) masked: the original's onScreen
-    writes them (MC1-111).
+  - No camera on either side: onScreen answers 0 (`diff_elemscreen` drives it).
   - The actor's velocity and the orders' +0x0c (`distanceFrom`'s float) within a tolerance.
+- `tests/differential/test_elemscreen.py` (`diff_elemscreen`) calls `onScreen` on both sides on a drawn camera 1
+  (its scale, size, spot, active or not, none), both projections and a drawn turn, and compares the answer, the screen
+  position's bits and `windowsVisible`; BigGameObject's `onScreen` runs on the port's side too and the rounds where it
+  differs are counted. Break: the scale test inverted.
+- `tests/differential/test_elemrender.py` (`diff_elemrender`) calls `render` with a home side, the contact it holds, a
+  map place, the scenario's sensor shapes, the sound system, the grid on or off and a path. The actor's `render` and
+  `recalcBounds` are logged stand-ins on both sides. It compares the draw list (shape elements' words, lines' bits),
+  the logs, the elemental and its pilot. Break: the line's color 0xfd.
