@@ -1498,3 +1498,7 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
 sets the two to 2 and 5 itself, right after each read, and nothing else writes them: changing the numbers in the file
 changes nothing (`docs/movers.md`, "gamesys.fit's mover settings"). The same loader also reads `GroupMoveTrailLength`
 twice, which changes nothing.
+
+A mission part's object is not forgotten when the part is destroyed: the mission keeps the pointer to an object that has
+been deleted. The game never looks at it again, since the part is marked destroyed. Making an elemental with a control
+of the third kind and no commander (-1) crashes the original.

@@ -327,6 +327,8 @@ class Mover : public BigGameObject {
   virtual int32_t calcOptimalRange(GameObject* target);
   // +0x2b4 MCX.EXE 2.99.7.2601 @ 0x0068ba50 ?calcAmmoTotals@Mover@@UAEXXZ (Mover::calcAmmoTotals)
   virtual void calcAmmoTotals();
+  // +0x2b0 MCX.EXE 2.99.7.2601 @ 0x0068b950 ?calcWeaponRangeRatings@Mover@@UAEXXZ (Mover::calcWeaponRangeRatings)
+  virtual void calcWeaponRangeRatings();
   // +0x2bc MCX.EXE 2.99.7.2601 @ 0x0068bf70 ?calcLongestRangeWeapon@Mover@@UAEJXZ (Mover::calcLongestRangeWeapon)
   virtual int32_t calcLongestRangeWeapon();
   virtual float getFireRange(int32_t which);  // +0x2c0

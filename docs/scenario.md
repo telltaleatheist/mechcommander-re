@@ -67,6 +67,36 @@ parameter in `CurMultiplayCode` and `CurMultiplayParam`. `checkAnyoneInCombat` s
 `objectInArea` is never called; preserved. Its test reads `[ebp-0x10]` as the area's size (`0x737cd9`, `0x737d0c`),
 a stack slot nothing sets.
 
+## Parts (MC1-136)
+
+A mission's parts are a table (`+0x224`, 0x58 bytes each in the original; the port's is larger, so it is a
+`heapObjectNew` block of the original's size, as the pilots' table at `+0x218`). A part is an object number, a
+side, a place and a pilot. Its fields: the object (+0), its number (+4), the paint scheme (+8; -1 takes the pilot's),
+awake (+0xc), on the map (+0x10), destroyed (+0x14), the position (+0x18), rotation (+0x28), gesture (+0x2c),
+alignment (+0x30), team (+0x31), the commander (+0x34), the control (+0x3c, +0x40), the profile (+0x44, 12 characters),
+the pilot's index (+0x50) and the unit number (+0x54).
+
+- **`createPartObject`** (`0x007371b0`): does nothing for a destroyed part or one that has its object. It makes the
+  object, loads its profile when the part names one (`NONE` is none; a profile the install can't open is tried in
+  `data\save\temp\`), sets the pilot, side and weapon ratings of a mech, ground vehicle or elemental, the control,
+  position and frame (the rotation in degrees, turned about Z), a mech's or elemental's gesture, and the part number
+  at the object's +0x8. In a network game it adds a mover to the rosters (`addToMoverRoster`,
+  `addToPlayerMoverRoster` for the part's commander, `addToLocalMovers` when that commander is the local player).
+  A part held back (`onMap` 0) goes to `scenarioObjectList`; any other goes to `objectList`, or for a mover to the Clan
+  or Inner Sphere mech list by its alignment, and onto the object map.
+- **`createScenarioObject`** (`0x007379d0`): finds the object held back under an id (0x200 to 0xfff), takes it off its
+  list and puts it on the map, with `createdPartRoster` marked created.
+- **`destroyPartObject`** (`0x00737bf0`): asks the object's type to handle its destruction, deletes it from
+  `objectList`'s lists, and marks the part destroyed, asleep and off the map. The part keeps its object pointer, now
+  dangling. A held-back object is not on those lists, so it is not deleted.
+- **`destroyWarriors`** (`0x007370f0`): destroys each pilot and its tactical orders, frees them, then the table.
+- **`destroy`** (`0x00736a50`): everything the mission made, in the original's order; see `docs/fixes.md`. It reports
+  ` X already NULL ` (an Assert) for each sub-system that isn't there and goes on.
+
+Ground vehicles, elementals and buildings are driven by the test; a mech is not (its appearance isn't in the test world).
+The network game's rosters (`MultiPlayer`, `0x006059c0`, `0x00605a20`, `0x00605960`) and the local player
+(`MPlayer+0x2f4`) are `scenarioHooks`.
+
 ## What isn't ported
 
 `MultiPlayer` (`MPlayer`, `0x007a9e2c`): the network game's flags and calls are `scenarioHooks` (`mpHeld`, `mpResult`,
@@ -76,6 +106,9 @@ a stack slot nothing sets.
 
 ## Tests
 
-`tests/differential/test_scenario.py` runs the original's and the port's objective, timer, bonus, area and update
+`tests/differential/test_scenario_parts.py` creates and removes each kind of object from a mission's parts on both
+sides (ground vehicles, elementals, buildings, tree buildings, held back or on the map, with and without a profile, in
+and out of a network game), runs destroyWarriors on tables of pilots, and runs destroy on a world with the sides and
+the commanders. `tests/differential/test_scenario.py` runs the original's and the port's objective, timer, bonus, area and update
 functions on the same random worlds (`tests/probe_scenario.cpp`). `tests/test_scenario_bounds.cpp` runs what the
 original does through null.

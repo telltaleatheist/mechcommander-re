@@ -78,7 +78,7 @@ class Fire : public BigGameObject {
   void addTimeLeftToBurn(float time);
 };
 
-// The port's: Fire::maxFiresList let go (the mission's end, inline at 0x00737059, frees its block; a later story's).
+// The port's: Fire::maxFiresList let go (the mission's end, inline at 0x00737059, frees its block; Scenario::destroy).
 void freeMaxFiresList();
 
 // The object a burning terrain object or tree made from its type's explosion object, as a Fire, or none when it

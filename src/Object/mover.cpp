@@ -911,6 +911,29 @@ void Mover::calcWeaponEffectiveness(int32_t setMax) {
     playMessage(0x22, 0);
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x0068b950 ?calcWeaponRangeRatings@Mover@@UAEXXZ (Mover::calcWeaponRangeRatings)
+void Mover::calcWeaponRangeRatings() {
+  const int32_t first = numOther, end = first + numWeapons;
+  for (int32_t i = first; i < end; ++i) {
+    const MoverInventoryItem& item = inventory[i];
+    const MasterComponent& part = MasterComponentList[item.masterId];
+    float* rating = static_cast<float*>(item.data);
+    // FIX (A): docs/fixes.md (calcWeaponRangeRatings): no ratings block, none written; no pilot, a gunnery of 0.
+    if (rating == nullptr) continue;
+    for (int32_t k = 0; k < NumRangeRatings; ++k, rating += 2) {
+      const double skill = double(pilot != nullptr ? int32_t(pilot->skills[3]) : 0);  // 0x68b99c
+      const float range = float(double(float(k)) * double(RangeRatingIncrement));  // 0x68b9c5
+      double value = skill;
+      if (!x87Below(part.weapon.range[0], range) ||
+          (x87Below(part.weapon.range[1], range) && x87Below(part.weapon.range[2], range) &&
+           x87Below(part.weapon.range[3], range)))
+        value = skill - 1000.0;  // 0x68ba07
+      rating[0] = float(value);
+      rating[1] = float(double(part.weapon.damage) * value * 10.0 / double(part.weapon.recycleTime));
+    }
+  }
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x0068ba50 ?calcAmmoTotals@Mover@@UAEXXZ (Mover::calcAmmoTotals)
 // The ammo types its weapons use, in the order they first appear (each its master id, then its total and starting
 // amount: the ammo items' amounts, or 9999 for a weapon that takes none), into a new block from objectCache. Only

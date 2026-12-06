@@ -5,6 +5,9 @@
 
 class MechWarrior;
 class GameObject;
+class Mover;
+class ObjectQueue;
+class Palette;
 class aObject;
 
 // An objective (0x70 bytes); its status holds 0xffffd8f1 while the slot is free (0x738046).
@@ -27,6 +30,31 @@ struct ScenarioArea {
 };
 static_assert(sizeof(ScenarioArea) == 0x10, "ScenarioArea");
 
+// A part the mission places (0x58 bytes in the original, its first field a 32-bit pointer; the port's is larger). Its
+// object is made by createPartObject, or held back on scenarioObjectList (onMap 0) until a script makes it.
+struct ScenarioPart {
+  GameObject* object;   // +0x00
+  int32_t objectNumber; // +0x04 the object type createObject makes it from
+  int32_t paintScheme;  // +0x08 its appearance's paint scheme (-1: its pilot's, +0x1c)
+  int32_t awake;        // +0x0c
+  int32_t onMap;        // +0x10 0: held back on scenarioObjectList
+  int32_t destroyed;    // +0x14 not 0: createPartObject does nothing
+  float x, y, z;        // +0x18
+  int32_t field24;      // +0x24
+  float rotation;       // +0x28 degrees about the vertical
+  int32_t gesture;      // +0x2c
+  int8_t alignment;     // +0x30 -1 the Clans
+  int8_t team;          // +0x31 0 Inner Sphere, 1 Clan, 2 allied
+  int8_t pad32[2];
+  int32_t commanderId;  // +0x34
+  int32_t field38;      // +0x38
+  int32_t controlType;  // +0x3c
+  int32_t controlData;  // +0x40
+  char profile[12];     // +0x44 its profile's name in profilePath, or NONE
+  int32_t warriorIndex; // +0x50 its pilot's place in Scenario::warriors
+  int32_t unitNumber;   // +0x54 a mech's captureable (+0x940)
+};
+
 constexpr uint32_t SCENARIO_FREE_OBJECTIVE = 0xffffd8f1;
 constexpr int32_t SCENARIO_BAD_INDEX = int32_t(0xfaaf000c);
 constexpr int32_t SCENARIO_MAX_OBJECTIVES = 9;
@@ -41,6 +69,10 @@ struct ScenarioHooks {
   void (*processReceiveList)() = nullptr;         // MultiPlayer::processReceiveList (0x006065e0)
   void (*updateClients)() = nullptr;              // MultiPlayer::updateClients (0x00608510)
   void (*sendEndScenario)(uint32_t code, int32_t result) = nullptr;  // MultiPlayer::sendEndScenario (0x00607150)
+  void (*addToMoverRoster)(Mover* mover) = nullptr;                  // MultiPlayer::addToMoverRoster (0x006059c0)
+  void (*addToPlayerMoverRoster)(int32_t player, Mover* mover) = nullptr;  // 0x00605a20
+  void (*addToLocalMovers)(Mover* mover) = nullptr;                  // 0x00605960
+  int32_t (*localPlayer)() = nullptr;                                // MPlayer's +0x2f4
 };
 extern ScenarioHooks scenarioHooks;
 
@@ -53,6 +85,8 @@ extern int32_t curDeployTonnage;      // 0x008080a8
 extern int32_t tonnageDivisor;        // 0x007a1c48
 extern int32_t resourcesPerTonDivided;  // 0x007a1c4c
 extern void* thisInstance;            // 0x007aaedc
+extern int32_t endingScenario;        // 0x0080944c
+extern uint8_t* waypointMarkers;      // 0x00809440
 
 // The fields the functions below and the interface read, each with the original's offset.
 class Scenario {
@@ -60,14 +94,17 @@ class Scenario {
   uint32_t module = 0;                 // +0x1b4 the mission's ABL module
   uint32_t moduleParams = 0;           // +0x1b8 its parameters
   uint32_t multiplayHandler = 0;       // +0x1bc the function that answers a network message
+  Palette* savedPalette = nullptr;     // +0x210 the palette held while the mission's is up
   int32_t numWarriors = 0;             // +0x214
   MechWarrior** warriors = nullptr;    // +0x218 (read from index 1)
+  ScenarioPart* parts = nullptr;       // +0x224
   int32_t numAreas = 0;                // +0x230
   ScenarioArea* areas = nullptr;       // +0x234
+  ObjectQueue* scenarioObjectList = nullptr;  // +0x23c the parts a script makes
   int32_t numObjectives = 0;           // +0x240
   ScenarioObjective* objectives = nullptr;  // +0x248
   uint8_t musicTune = 0;               // +0x25c
-  uint8_t* sensorShapes[5] = {};       // +0x260
+  uint8_t* sensorShapes[6] = {};       // +0x260
   uint8_t alwaysRevealed = 0;          // +0x288
   uint8_t godMode = 0;                 // +0x289
   int32_t timeLimit = 0;               // +0x290 seconds
@@ -84,6 +121,16 @@ class Scenario {
   int32_t render(aObject* window);
   // MCX.EXE 2.99.7.2601 @ 0x007368b0 ?run@Scenario@@QAEJXZ (Scenario::run)
   int32_t run();
+  // MCX.EXE 2.99.7.2601 @ 0x00736a50 ?destroy@Scenario@@QAEXXZ (Scenario::destroy)
+  void destroy();
+  // MCX.EXE 2.99.7.2601 @ 0x007370f0 ?destroyWarriors@Scenario@@QAEXXZ (Scenario::destroyWarriors)
+  void destroyWarriors();
+  // MCX.EXE 2.99.7.2601 @ 0x007371b0 ?createPartObject@Scenario@@QAEXJ@Z (Scenario::createPartObject)
+  void createPartObject(int32_t part);
+  // MCX.EXE 2.99.7.2601 @ 0x007379d0 ?createScenarioObject@Scenario@@QAEXJ@Z (Scenario::createScenarioObject)
+  void createScenarioObject(int32_t partId);
+  // MCX.EXE 2.99.7.2601 @ 0x00737bf0 ?destroyPartObject@Scenario@@QAEXJ@Z (Scenario::destroyPartObject)
+  void destroyPartObject(int32_t part);
   // MCX.EXE 2.99.7.2601 @ 0x00737c60 ?objectInArea@Scenario@@QAEHPAVGameObject@@J@Z (Scenario::objectInArea)
   int32_t objectInArea(GameObject* object, int32_t area);
   // MCX.EXE 2.99.7.2601 @ 0x00737d60 ?startObjectiveTimers@Scenario@@QAEXXZ (Scenario::startObjectiveTimers)

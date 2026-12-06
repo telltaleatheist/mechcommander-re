@@ -219,6 +219,9 @@ original's size (`heapObjectNew`). Ported with the elementals (MC1-109):
   - With setMax, every weapon counts, and the sum goes to +0x144.
   - Otherwise only the working weapons with shots count, and the sum goes to +0x148. The pilot radios 0x23 at none and 0x22 under half the most.
   - Either way, the scenario time is stamped at +0x1b4.
+- **`calcWeaponRangeRatings`** (`0x0068b950`, vtable +0x2b0, MC1-136) fills each weapon's 31 range ratings. For each
+  range k × `RangeRatingIncrement`: the pilot's gunnery, less 1000 when the weapon can't hit at that range (its short
+  range isn't below it, or all of the others are), then damage × that × 10 ÷ the recycle time.
 
 ## Quirks
 

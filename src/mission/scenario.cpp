@@ -4,7 +4,28 @@
 #include <cmath>
 #include <cstdio>
 
+#include "Camera/camera.h"
 #include "Camera/camlist.h"
+#include "Appear/apprtype.h"
+#include "Color/Color.h"
+#include "Engine/ceglist.h"
+#include "Engine/celement.h"
+#include "Engine/elements.h"
+#include "Lib/Cident.h"
+#include "Lib/Heap.h"
+#include "Lib/Inifile.h"
+#include "Lib/Pqueue.h"
+#include "Object/comndr.h"
+#include "Object/elemntl.h"
+#include "Object/fire.h"
+#include "Object/gvehicl.h"
+#include "Object/mech.h"
+#include "Object/object.h"
+#include "Object/objtype.h"
+#include "Object/smokmgr.h"
+#include "abl/ablgame.h"
+#include "sprite/gvactor.h"
+#include "sprite/lactor.h"
 #include "Engine/crater.h"
 #include "Lib/aError.h"
 #include "Object/collsn.h"
@@ -39,6 +60,8 @@ int32_t curDeployTonnage = 0;
 int32_t tonnageDivisor = 5;
 int32_t resourcesPerTonDivided = 200;
 void* thisInstance = nullptr;
+int32_t endingScenario = 0;          // 0x0080944c
+uint8_t* waypointMarkers = nullptr;  // 0x00809440
 
 namespace {
 constexpr int32_t TIMER_BASE = 0x49f1;
@@ -304,4 +327,374 @@ void Scenario::checkAnyoneInCombat() {
     }
   }
   inCombat = 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007370f0 ?destroyWarriors@Scenario@@QAEXXZ (Scenario::destroyWarriors)
+void Scenario::destroyWarriors() {
+  if (warriors == nullptr) return;
+  for (int32_t i = 0; i <= numWarriors; ++i) {
+    MechWarrior* pilot = warriors[i];
+    if (pilot == nullptr) continue;
+    pilot->destroy();
+    pilot->curTacOrder.destroy();
+    pilot->lastTacOrder.destroy();
+    for (int32_t k = 2; k >= 0; --k) pilot->tacOrder[k].destroy();
+    MechWarrior::operator delete(pilot);
+    warriors[i] = nullptr;
+  }
+  heapObjectDelete(systemHeap, warriors);  // a block of the original's size, the pointers beside it (docs/heaps.md)
+  warriors = nullptr;
+  numWarriors = 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00737bf0 ?destroyPartObject@Scenario@@QAEXJ@Z (Scenario::destroyPartObject)
+void Scenario::destroyPartObject(int32_t part) {
+  ScenarioPart& entry = parts[part];
+  GameObject* object = entry.object;
+  if (object == nullptr) return;
+  object->getObjectType()->handleDestruction(object, nullptr);  // 0x737c0e
+  for (ObjectQueueNode* list = objectList->head; list != nullptr; list = list->next)
+    if (list->remove(object) != 0) break;
+  entry.destroyed = 1;
+  entry.awake = 0;
+  entry.onMap = 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007379d0 ?createScenarioObject@Scenario@@QAEXJ@Z (Scenario::createScenarioObject)
+void Scenario::createScenarioObject(int32_t partId) {
+  ObjectQueue* queue = scenarioObjectList;
+  BaseObject* found = nullptr;
+  found = queue->traverse(found);
+  if (found == nullptr) return;
+  while (found->partId != partId) {
+    BaseObject* following = found->queueNext;
+    if (following == nullptr) following = queue->traverse(found);
+    found = following;
+    if (following == nullptr) return;
+  }
+  auto* object = static_cast<GameObject*>(found);
+  if (partId < 0x200 || partId > 0xfff) {
+    Fatal(0, " Unknown Object in createScenarioObject ", nullptr);
+    return;
+  }
+  for (ObjectQueueNode* list = queue->head; list != nullptr; list = list->next) {
+    bool taken = false;
+    BaseObject* previous = nullptr;
+    for (BaseObject* at = list->head; at != nullptr; previous = at, at = at->queueNext) {
+      if (at == object) {
+        list->removeNode(previous, at);  // 0x737a73
+        taken = true;
+        break;
+      }
+    }
+    if (taken) break;
+  }
+  ObjectQueueNode* mechList = object->getAlignment() != -1 ? innerSphereMechList : clanMechList;  // 0x737a86
+  if (mechList != nullptr) mechList->addNode(object);
+  object->setPotentialContact(object->objectClass == 4 ? 2 : 1);  // 0x737abc
+  GameObjectMap->addObject(object);
+  object->setExists(1);
+  for (int32_t i = 0; i < currentCreatorPart; ++i) {
+    if (createdPartRoster[i].part == object->partId) {
+      createdPartRoster[i].created = 1;
+      return;
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007371b0 ?createPartObject@Scenario@@QAEXJ@Z (Scenario::createPartObject)
+void Scenario::createPartObject(int32_t partNumber) {
+  ScenarioPart& part = parts[partNumber];
+  if (part.destroyed != 0) return;
+  if (part.object != nullptr) return;
+  part.object = createObject(part.objectNumber);
+  if (part.object == nullptr) {
+    char text[1024];
+    std::snprintf(text, sizeof text, " Couldnt create object number %d  which is part Number %d", part.objectNumber,
+                  partNumber);
+    Fatal(uint32_t(part.objectNumber), text, nullptr);
+    return;  // FIX (A): docs/fixes.md (Scenario::createPartObject).
+  }
+  GameObject* object = part.object;
+  object->setAwake(part.awake);
+  if (std::strcmp(part.profile, "NONE") != 0) {  // 0x737290
+    FullPathFileName name;
+    name.init(profilePath, part.profile, ".fit");
+    auto* file = new FitIniFile;
+    if (file->open(name, READ, 50) == 0) {
+      if (object->init(file) != 0) Fatal(0xfaaf0007, " Bad Profile File ", nullptr);
+    } else {
+      FitIniFile saved;
+      FullPathFileName savedName;
+      savedName.init(saveTempPath, part.profile, ".fit");
+      if (const int32_t error = saved.open(savedName, READ, 50); error != 0) Fatal(uint32_t(error), nullptr, nullptr);
+      if (object->init(&saved) != 0) Fatal(0xfaaf0007, " Bad Profile File ", nullptr);
+    }
+    file->close();
+    delete file;
+  }
+  Team* team = nullptr;
+  switch (part.team) {
+    case 0: team = innerSphereTeam; break;
+    case 1: team = clanTeam; break;
+    case 2: team = alliedTeam; break;
+    default: break;
+  }
+  const int32_t objectClass = object->objectClass;
+  MechWarrior* pilot = warriors != nullptr ? warriors[part.warriorIndex] : nullptr;
+  // FIX (A): docs/fixes.md (Scenario::createPartObject): no pilot or no appearance leaves its paint scheme alone.
+  const int32_t color = part.paintScheme == -1 && pilot != nullptr ? pilot->paintScheme : part.paintScheme;
+  if (objectClass == 2) {
+    auto* mech = static_cast<BattleMech*>(object);
+    mech->setPilot(pilot);
+    mech->setTeam(team);
+    mech->calcWeaponEffectiveness(1);
+    mech->calcWeaponEffectiveness(0);
+    mech->calcWeaponRangeRatings();
+    mech->captureable = part.unitNumber;  // 0x737525
+    if (mech->appearance != nullptr) static_cast<MechActor*>(mech->appearance)->paletteIndex = color;  // 0x737552
+  } else if (objectClass > 2 && objectClass < 5) {
+    auto* mover = static_cast<Mover*>(object);
+    mover->setPilot(pilot);
+    mover->setTeam(team);
+    mover->calcWeaponRangeRatings();
+    const int32_t flag = objectClass == 3 ? static_cast<GroundVehicle*>(object)->field8b8
+                                          : static_cast<Elemental*>(object)->field8b8;  // 0x737476
+    if (flag != 0 && mover->appearance != nullptr) {
+      if (objectClass == 3)
+        static_cast<GVAppearance*>(mover->appearance)->paletteIndex = color;  // 0x7374a1
+      else
+        static_cast<ElementalActor*>(mover->appearance)->field80 = color;
+    }
+  }
+  object->setControl(uint32_t(part.controlType), uint32_t(part.controlData), -1);
+  object->setPosition(vector_3d{part.x, part.y, part.z});
+  if (objectClass == 2 || objectClass == 3 || objectClass == 4 || objectClass == 8)
+    static_cast<Mover*>(object)->setLastValidPosition(vector_3d{part.x, part.y, part.z});
+  const double angle = double(part.rotation) * 0.0174532925199;  // 0x737629
+  const float s = float(std::sin(angle));
+  const float c = float(std::cos(angle));
+  const vector_3d x = UnitX, y = UnitY;
+  frame_of_ref frame;
+  frame.i = vector_3d{float(y.x * s) + float(c * x.x), float(y.y * s) + float(x.y * c), float(y.z * s) + float(x.z * c)};
+  frame.j = vector_3d{float(y.x * c) - float(x.x * s), float(y.y * c) - float(x.y * s), float(y.z * c) - float(x.z * s)};
+  frame.k = UnitZ;
+  object->setFrame(frame);
+  if (objectClass == 2) {
+    auto* actor = static_cast<MechActor*>(object->getAppearance());
+    if (actor != nullptr) {
+      actor->setGesture(uint32_t(part.gesture));
+      // FIX (A): no home team (the original read address 8), no preload.
+      if (homeTeam != nullptr && int32_t(part.alignment) == homeTeam->alignment)  // 0x737750
+        actor->preloadGestures(part.gesture, part.rotation);
+    }
+  } else if (objectClass == 4) {
+    auto* actor = static_cast<ElementalActor*>(object->getAppearance());
+    if (actor != nullptr) {
+      actor->setGesture(uint32_t(part.gesture));
+      actor->preloadGestures(part.gesture, part.rotation);  // 0x7377a8
+    }
+  }
+  object->field08 = partNumber;  // 0x7377b9
+  if (events.MPlayer != nullptr) {
+    auto* mover = static_cast<Mover*>(object);
+    if (scenarioHooks.addToMoverRoster) scenarioHooks.addToMoverRoster(mover);
+    if (scenarioHooks.addToPlayerMoverRoster) scenarioHooks.addToPlayerMoverRoster(part.commanderId, mover);
+    if (scenarioHooks.localPlayer && part.commanderId == scenarioHooks.localPlayer() && scenarioHooks.addToLocalMovers)
+      scenarioHooks.addToLocalMovers(mover);
+  }
+  if (part.onMap == 0) {
+    object->setCommanderId(part.commanderId);
+    object->setAlignment(int32_t(part.alignment));
+    if (scenarioObjectList->head != nullptr) scenarioObjectList->head->addNode(object);  // 0x737981
+    return;
+  }
+  if (objectClass < 2 || objectClass > 4) {
+    object->setExists(1);
+    if (objectList->head != nullptr) objectList->head->addNode(object);  // 0x7378ff
+  } else {
+    object->setCommanderId(part.commanderId);
+    object->setAlignment(int32_t(part.alignment));
+    ObjectQueueNode* list = part.alignment == -1 ? clanMechList : innerSphereMechList;  // 0x737872
+    if (list != nullptr) list->addNode(object);
+    object->setPotentialContact(objectClass == 4 ? 2 : 1);  // 0x7378ce
+    object->setExists(1);
+  }
+  GameObjectMap->addObject(object);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00736a50 ?destroy@Scenario@@QAEXXZ (Scenario::destroy)
+// Everything the mission made, in the original's order. A world global that is already null is let be (the Asserts
+// say so); the ones with no Assert in the original are tested as it tests them.
+void Scenario::destroy() {
+  for (uint32_t id = 0x249f1; id < uint32_t(numObjectives) + 0x249f1; ++id) application->RemoveTimer(application, int16_t(id));
+  endingScenario = 1;
+  Assert(collisionSystem != nullptr, 0, " collisionSystem already NULL ", nullptr);
+  if (collisionSystem != nullptr) {
+    collisionSystem->destroy();
+    CollisionSystem::operator delete(collisionSystem);
+  }
+  collisionSystem = nullptr;
+  Assert(ElementList != nullptr, 0, " ElementList already NULL ", nullptr);
+  if (ElementList != nullptr) {
+    ElementList->free();
+    ElementBuffer::operator delete(ElementList);
+  }
+  ElementList = nullptr;
+  ElementPool::free();
+  if (craterManager != nullptr) {
+    craterManager->destroy();
+    delete craterManager;
+    craterManager = nullptr;
+  }
+  Assert(land != nullptr, 0, " land already NULL ", nullptr);
+  if (land != nullptr) {
+    land->destroy();  // 0x7367e0: Terrain's deleting destructor
+    delete land;
+  }
+  land = nullptr;
+  Assert(scenarioObjectList != nullptr, 0, " scenarioObjectList already NULL ", nullptr);
+  if (ObjectQueue* queue = scenarioObjectList; queue != nullptr) {
+    while (queue->head != nullptr) {
+      ObjectQueueNode* node = queue->head;
+      ObjectQueueNode* following = node->next;
+      node->destroy();
+      delete node;
+      queue->head = following;
+    }
+    queue->tail = nullptr;
+    queue->head = nullptr;
+    delete queue;
+  }
+  scenarioObjectList = nullptr;
+  endObjects();
+  if (sensorSystemManager != nullptr) {
+    sensorSystemManager->destroy();
+    delete sensorSystemManager;
+    sensorSystemManager = nullptr;
+    SensorSystem::sortList = nullptr;
+    ContactSortList = nullptr;
+  }
+  if (potentialContactManager != nullptr) {
+    potentialContactManager->destroy();
+    delete potentialContactManager;
+    potentialContactManager = nullptr;
+  }
+  if (objectTypeManager != nullptr) {
+    objectTypeManager->destroy();
+    delete objectTypeManager;  // 0x68e180: its deleting destructor, destroy again and the list let go
+    objectTypeManager = nullptr;
+  }
+  if (trainManager != nullptr) {
+    trainManager->destroy();
+    TrainManager* manager = trainManager;
+    manager->destroy();
+    delete manager;
+    trainManager = nullptr;
+  }
+  MechActor::destroyShadows();
+  systemHeap->free(tempBuffer);
+  tempBuffer = nullptr;
+  Assert(parts != nullptr, 0, " parts already NULL ", nullptr);
+  heapObjectDelete(systemHeap, parts);  // as warriors
+  parts = nullptr;
+  Assert(objectives != nullptr, 0, " parts already NULL ", nullptr);
+  systemHeap->free(objectives);
+  objectives = nullptr;
+  for (int32_t i = 0; i < NumCommanders; ++i) {
+    Commander* commander = CommanderTable[i];
+    if (commander != nullptr) {
+      commander->Commander::destroy();
+      Commander::operator delete(commander);
+    }
+    CommanderTable[i] = nullptr;
+  }
+  for (Team** teamSlot : {&clanTeam, &alliedTeam, &innerSphereTeam}) {
+    if (*teamSlot != nullptr) {
+      (*teamSlot)->Team::destroy();
+      ::operator delete(*teamSlot);
+      *teamSlot = nullptr;
+    }
+  }
+  TeamTable[0] = TeamTable[1] = TeamTable[2] = nullptr;
+  for (const int32_t index : {0, 2, 4, 1, 3, 5}) {
+    if (sensorShapes[index] != nullptr) {
+      systemHeap->free(sensorShapes[index]);
+      sensorShapes[index] = nullptr;
+    }
+  }
+  if (smokeManager != nullptr) {
+    smokeManager->destroy();
+    delete smokeManager;
+    smokeManager = nullptr;
+  }
+  Assert(appearanceTypeList != nullptr, 0, " appearanceTypeList already NULL ", nullptr);
+  if (appearanceTypeList != nullptr) {
+    appearanceTypeList->destroy();
+    delete appearanceTypeList;
+  }
+  appearanceTypeList = nullptr;
+  Assert(spriteManager != nullptr, 0, " spriteManager already NULL ", nullptr);
+  if (spriteManager != nullptr) {
+    spriteManager->destroy();
+    delete spriteManager;
+  }
+  spriteManager = nullptr;
+  Assert(cameraList != nullptr, 0, " cameraList already NULL ", nullptr);
+  delete cameraList;  // 0x736820: CameraList's deleting destructor
+  cameraList = nullptr;
+  eye = nullptr;
+  Assert(moduleParams != 0, 0, " scenarioParams already NULL ", nullptr);
+  // FIX (A): docs/fixes.md (Scenario::destroy): the parameters are an ABL address, freed from the ABL stack heap.
+  if (moduleParams != 0) ablFree(AblStackHeap, moduleParams);  // 0x736f75
+  moduleParams = 0;
+  if (savedPalette != nullptr) {
+    if (gamePalette != nullptr) {
+      gamePalette->destroy();
+      delete gamePalette;
+    }
+    gamePalette = savedPalette;
+    savedPalette = nullptr;
+  }
+  if (GameMap != nullptr) {
+    GameMap->destroy();
+    delete GameMap;
+    GameMap = nullptr;
+  }
+  if (GameObjectMap != nullptr) {
+    GameObjectMap->destroy();
+    delete GameObjectMap;
+    GameObjectMap = nullptr;
+  }
+  if (GlobalMoveMap != nullptr) {
+    GlobalMoveMap->destroy();
+    delete GlobalMoveMap;
+    GlobalMoveMap = nullptr;
+  }
+  if (PathFindMap != nullptr) {
+    PathFindMap->destroy();
+    delete PathFindMap;
+    PathFindMap = nullptr;
+  }
+  if (PathManager != nullptr) {
+    PathManager->destroy();
+    delete PathManager;
+    PathManager = nullptr;
+  }
+  freeMaxFiresList();  // 0x737059
+  destroyWarriors();
+  if (module != 0) {
+    ABLModule::at(module)->destroy();
+    ABLModule::operator_delete(module);
+    module = 0;
+  }
+  if (openList != nullptr) openList->destroy();
+  if (openList != nullptr) {
+    openList->destroy();
+    delete openList;
+  }
+  openList = nullptr;
+  ABLi_close();
+  ::operator delete(waypointMarkers);
+  waypointMarkers = nullptr;
 }
