@@ -162,3 +162,56 @@ files through stand-ins for the Win32 calls and the heaps (`tests/differential/w
 | `diff_fastfile_all` | Every file in every archive, 4,748 files and 94 MB, read whole on both sides and compared byte for byte (about 3 minutes). |
 | `diff_mcgpak_all` | Every archive in the install (and every `.pak`, `docs/packetfile.md`) unpacked and packed again by mcgpak, the same bytes; then packed with every entry's storage flipped, and each entry read through the original's `FastFile` in the emulator and the port's, both giving the unpacked file. |
 | `mcgpak_*`, `lzdecomp_bounded_output` (`tests/test_mcgpak.cpp`, also under ASan) | Round trips, the index's order and storage, and damaged archives (cut short at every few bytes, random bytes, counts, offsets and sizes out of the file, unterminated or unsafe names, streams unpacking to another size), each refused with its reason and nothing read or written past a buffer; `LZDecomp` writing no further than its room. |
+
+## The file layer's functions and structs (`src/Lib/` file code, MC1-141)
+
+Struct fields (the offset and what the header says the field holds):
+
+### File (`File.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `fileName` | +0x04 | a child shares its parent's |
+| `handle` | +0x0c | a child shares its parent's |
+| `fastFile` | +0x10 | set only while open reads the entry into fileImage |
+| `fastFileHandle` | +0x14 | the entry's index in fastFile |
+| `unknown20` | +0x20 | cleared by the constructor |
+| `childTable` | +0x24 | the children, in systemHeap: each one's block there, 0 for none (heaps.md) |
+| `parent` | +0x30 | a child file reads a part of its parent |
+| `parentOffset` | +0x34 | where that part starts in the parent |
+| `physicalLength` | +0x38 | the part's length |
+| `inRAM` | +0x44 | the whole file is in fileImage |
+
+### FastFileEntry (`ffile.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `offset` | +0x00 | where its bytes start in the archive |
+| `size` | +0x04 | its size in the archive (packed, when it differs from realSize) |
+| `realSize` | +0x08 | its size once unpacked |
+| `name` | +0x0c | its path, as File::open is asked for it ("data\missions\...") |
+
+### FastFile (`ffile.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `numFiles` | +0x00 | the archive's count, read into place |
+| `handle` | +0x0c | (INVALID_HANDLE_VALUE in the original's constructor) |
+| `length` | +0x10 | the archive's size |
+| `logicalPosition` | +0x14 | where the archive's file pointer was left |
+
+Functions not named above:
+
+- `File::deleteFile` (0x00645ae0): Despite the name it only closes the file (the virtual close), and not a child; nothing is deleted from disk.
+- `File::readString` (0x00645fc0): Bytes up to and with a zero; the count without it.
+- `File::readLine` (0x006460e0): Up to the next '\r' (at most maxLength bytes), which becomes the string's end; the position moves past it, and past a '\n' after it. Returns the bytes taken with the '\r'. With no '\r' within maxLength, it still steps one byte more.
+- `File::readLineEx` (0x00646290): Up to and with the next '\n' (at most maxLength bytes), kept in the string. Returns its length plus 1.
+- `File::write` (0x00646410): Its position isn't moved on by what it writes.
+- `File::writeString` (0x006466b0): Byte by byte, without its zero; the count, or -1.
+- `File::writeLine` (0x00646720): As writeString, then "\r\n", which the count leaves out.
+- `File::getLength` (0x00646860): A writable mode asks the disk each time, even for a file in RAM, whose handle is closed: 0xffffffff then.
+- `fileOpenAlready` (0x00645360): Whether the file can't be opened: missing, or (on Windows) open elsewhere without sharing. FIX (A): the C library's files don't refuse a second open, so here it is whether it is missing.
+- `FastFile::openFast` (0x00644f40): The first entry whose name matches, case ignored; it is marked in use at position 0. -1 when none does.
+- `FastFile::seekFast` (0x00644fe0): The bounds are the entry's size in the archive, not its unpacked size. Any `from` other than 0, 1 or 2 seeks to 0.
+- `FullPathFileName::init` (0x00644940): The three joined. A null extension is left off; the original measures it first, and faults (FIX (bug)).
+- `8IDString` (0x00660050): Equal up to the first 0 both share, or on all 8 bytes (the 8th compared with no 0 after it).

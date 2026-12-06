@@ -97,3 +97,27 @@ same on every platform (FIX (A)).
 - `test_fit_write.py`: a file written by every writer (edges, negatives, tiny and huge floats) the same bytes on
   both sides and read back; the text conversions over 34 texts; the `...ToText` functions at five buffer sizes;
   `getNextWord` and `copyString`.
+
+## The FIT reader's functions and fields (`src/Lib/Inifile.*`, MC1-141)
+
+Struct fields (the offset and what the header says the field holds):
+
+### Block (`Inifile.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `currentBlockSize` | +0x5c | (to the next block's lines, so with its "[name]" line) |
+
+Functions not named above:
+
+- `FitIniFile::findNextBlockStart` (0x006490f0): Lines up to the next one starting '['; FIT_NO_MORE_BLOCKS when that leaves the file at its end, even when the last line was a block's.
+- `FitIniFile::getNextWord` (0x006491a0): The next word of a value list (words part at ' ', '\t' and ','); FIT_END_OF_LINE at the line's end or a '/'.
+- `FitIniFile::afterOpen` (0x00649250): A new file gets its "FITini" line. An existing one must have it in its first 11 bytes; then each "[name]" line is a block, its lines starting after it.
+- `FitIniFile::booleanToLong` (0x00649af0): 1 for anything starting 'T' or 't' (after spaces), else the text as a number: "FALSE" is 0, and so is "yes".
+- `FitIniFile::floatToText` (0x00649bc0): "%f4": the number with a '4' after it.
+- `FitIniFile::open` (0x00649f10): Always read whole into memory (numChild -1), whatever the caller asks.
+- `FitIniFile::create` (0x00649f40): File::create calls the virtual open, this class's, which writes the header.
+- `FitIniFile::seekBlock` (0x00649f70): The block by its exact name (case counts), and the file at its first line.
+- `FitIniFile::copyString` (0x0064a9d0): The text between the first two '"'; FIT_TOO_LONG when it fills bufLen.
+- `FitIniFile::getIdStringLength` (0x0064ab50): The string's length plus 1 (room for its end).
+- `FitIniFile::writeIdULong` (0x0064c1f0): As a signed number: past 0x7fffffff it is written negative.

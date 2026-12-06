@@ -60,6 +60,18 @@ The constructor makes 0:00 on day 0 of January 3000.
   strings, into the exe's other data; the port gives an empty string. Only a date set by hand can have such a month
   (`LongToHBDate` never makes one).
 
+## The calendar's functions and fields (`src/Lib/hbTime.*`, MC1-141)
+
+Struct fields (the offset and what the header says the field holds):
+
+### HBDate (`hbTime.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `hour` | +0x01 | 0 to 23 |
+| `day` | +0x02 | LongToHBDate counts it from 0, HBDateToLong from 1 (docs/calendar.md) |
+| `month` | +0x03 | 0 to 11 |
+
 ## Tests
 
 - **`diff_hbdate`** (`tests/differential/test_hbdate.py`, about 15 seconds; seed 82, 20000 calls by default): every

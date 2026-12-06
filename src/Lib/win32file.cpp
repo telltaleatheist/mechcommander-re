@@ -1,4 +1,4 @@
-// FIX (A): the Win32 file calls over the C library's files (win32file.h).
+// FIX (A): docs/fixes.md (CreateFileA).
 #include "Lib/win32file.h"
 
 #include <cerrno>
@@ -10,10 +10,9 @@ namespace fs = std::filesystem;
 
 namespace win32 {
 
-// A Windows handle reads and writes in any order; a C file needs a seek between the two.
 struct FileHandle {
   std::FILE* f;
-  int last;  // 0 none, 1 read, 2 write
+  int last;
 };
 
 namespace {
@@ -42,8 +41,6 @@ void switchTo(HANDLE h, int op) {
 }
 }  // namespace
 
-// As MechWarrior 3's any_case: part by part, the name as written when it is there, else the first entry of the
-// folder with the same letters in another case.
 std::string diskPath(const char* name) {
   std::string path(name);
   for (char& c : path)
@@ -75,7 +72,7 @@ std::string diskPath(const char* name) {
           break;
         }
       }
-      if (found.empty()) return path;  // not there in any case: the name as given, for the error
+      if (found.empty()) return path;
       next = at.empty() ? found : (at.back() == '/' ? at + found : at + "/" + found);
     }
     at = next;
@@ -86,11 +83,11 @@ std::string diskPath(const char* name) {
 HANDLE CreateFileA(const char* name, uint32_t access, uint32_t disposition) {
   std::string path = diskPath(name);
   std::error_code ec;
-  if (fs::is_directory(path, ec)) {  // Windows opens no folder as a file
+  if (fs::is_directory(path, ec)) {
     lastError = ERROR_ACCESS_DENIED;
     return nullptr;
   }
-  const char* how = "rb";  // GENERIC_READ, or no access at all (a query)
+  const char* how = "rb";
   if (access & GENERIC_WRITE) how = disposition == CREATE_ALWAYS ? "w+b" : "r+b";
   else if (disposition == CREATE_ALWAYS) how = "wb";
   std::FILE* f = std::fopen(path.c_str(), how);
@@ -109,7 +106,7 @@ bool ReadFile(HANDLE h, void* buf, uint32_t size, uint32_t* read) {
   }
   switchTo(h, 1);
   *read = uint32_t(std::fread(buf, 1, size, h->f));
-  return true;  // a short read is not an error
+  return true;
 }
 
 bool WriteFile(HANDLE h, const void* buf, uint32_t size, uint32_t* written) {
@@ -121,7 +118,7 @@ bool WriteFile(HANDLE h, const void* buf, uint32_t size, uint32_t* written) {
   switchTo(h, 2);
   *written = uint32_t(std::fwrite(buf, 1, size, h->f));
   if (*written != size) {
-    lastError = ERROR_ACCESS_DENIED;  // a file opened for reading only
+    lastError = ERROR_ACCESS_DENIED;
     std::clearerr(h->f);
     return false;
   }

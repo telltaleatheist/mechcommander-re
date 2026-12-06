@@ -1,4 +1,3 @@
-// lib\inifile: FIT files (docs/fit.md).
 #include "Lib/Inifile.h"
 
 #include "crt/fixed.h"
@@ -14,8 +13,7 @@ const char* fitIniFooter = "FITend";
 
 namespace {
 
-// The C library as the game's (Visual C++ 6, "C" locale) answers it, so a value reads the same everywhere.
-// FIX (A): the platform's atol clamps where the game's wraps, and its atof also reads hex, "inf" and "nan".
+// FIX (A): docs/fixes.md (crtAtol).
 bool crtIsSpace(int c) { return c == ' ' || (c >= 9 && c <= 13); }
 bool crtIsDigit(int c) { return c >= '0' && c <= '9'; }
 bool crtIsAlpha(int c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
@@ -31,7 +29,6 @@ int32_t crtAtol(const char* s) {
   return int32_t(sign == '-' ? 0u - total : total);
 }
 
-// Digits, a point, digits, then an exponent ('e' or 'd', as the game's reads it); the rest is ignored.
 double crtAtof(const char* s) {
   while (crtIsSpace(static_cast<unsigned char>(*s))) s++;
   std::string num;
@@ -69,8 +66,6 @@ int crtStrnicmp(const char* a, const char* b, size_t n) {
   return 0;
 }
 
-// The digits after "0x": cut at the first character that isn't one (written into the text), then summed from the
-// last, 4 bits a digit, the shift wrapping at 32 as x86's does.
 uint32_t hexValue(char* s) {
   int32_t len = int32_t(std::strlen(s));
   for (int32_t i = 0; i <= len - 1; i++) {
@@ -91,7 +86,6 @@ uint32_t hexValue(char* s) {
   return value;
 }
 
-// A number: hex after a "0x" anywhere in it, else decimal.
 uint32_t numberValue(char* num) {
   char* hex = std::strstr(num, "0x");
   return hex ? hexValue(hex + 2) : uint32_t(crtAtol(num));
@@ -103,8 +97,6 @@ uint32_t numberValue(char* num) {
 FitIniFile::~FitIniFile() { FitIniFile::close(); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006490f0 ?findNextBlockStart@FitIniFile@@IAEJPADK@Z (FitIniFile::findNextBlockStart)
-// Lines up to the next one starting '['; FIT_NO_MORE_BLOCKS when that leaves the file at its end, even when the
-// last line was a block's.
 int32_t FitIniFile::findNextBlockStart(char* line, uint32_t lineLen) {
   uint8_t own[256];
   uint8_t* text;
@@ -130,7 +122,6 @@ int32_t FitIniFile::countBlocks() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006491a0 ?getNextWord@FitIniFile@@IAEJAAPADPADK@Z (FitIniFile::getNextWord)
-// The next word of a value list (words part at ' ', '\t' and ','); FIT_END_OF_LINE at the line's end or a '/'.
 int32_t FitIniFile::getNextWord(char*& line, char* buffer, uint32_t bufLen) {
   if (*line == 0 || *line == '/') return FIT_END_OF_LINE;
   do {
@@ -154,8 +145,6 @@ int32_t FitIniFile::getNextWord(char*& line, char* buffer, uint32_t bufLen) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00649250 ?afterOpen@FitIniFile@@IAEJXZ (FitIniFile::afterOpen)
-// A new file gets its "FITini" line. An existing one must have it in its first 11 bytes; then each "[name]" line
-// is a block, its lines starting after it.
 int32_t FitIniFile::afterOpen() {
   char line[256] = {};
   if (fileMode == CREATE && !parent) {
@@ -169,7 +158,6 @@ int32_t FitIniFile::afterOpen() {
   if (!std::strstr(header, fitIniHeader)) return FIT_NOT_FIT;
   totalBlocks = countBlocks();
   tableBytes = size_t(uint32_t(totalBlocks)) * sizeof(Block);
-  // From systemHeap (docs/heaps.md, "The files' memory"), cleared a word at a time (the size's last 0-3 bytes not).
   fileBlocks = static_cast<Block*>(systemHeapMalloc(uint32_t(tableBytes)));
   if (!fileBlocks) return FIT_NO_RAM;
   std::memset(fileBlocks, 0, tableBytes & ~size_t(3));
@@ -178,12 +166,11 @@ int32_t FitIniFile::afterOpen() {
   size_t entry = 0;
   while (findNextBlockStart(line, 0xfe) != FIT_NO_MORE_BLOCKS) {
     if (found == totalBlocks) return FIT_TOO_MANY_BLOCKS;
-    // The name runs to ']' (a '\n' first is an error); it isn't stopped by the line's end or the entry's size.
     int32_t i = 1;
     uint8_t c = uint8_t(line[1]);
     while (c != ']' && c != '\n') {
-      if (i + 1 >= int32_t(sizeof line)) return FIT_SYNTAX;  // FIX (bug): not past the line buffer
-      if (entry + size_t(i) - 1 < tableBytes) table[entry + size_t(i) - 1] = c;  // FIX (bug): nor the table
+      if (i + 1 >= int32_t(sizeof line)) return FIT_SYNTAX;  // FIX (bug): docs/fixes.md (FitIniFile::afterOpen).
+      if (entry + size_t(i) - 1 < tableBytes) table[entry + size_t(i) - 1] = c;  // FIX (bug): docs/fixes.md (FitIniFile::afterOpen).
       c = uint8_t(line[i + 1]);
       i++;
     }
@@ -227,7 +214,6 @@ uint16_t FitIniFile::textToUShort(char* num) { return uint16_t(numberValue(num))
 uint8_t FitIniFile::textToUChar(char* num) { return uint8_t(numberValue(num)); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00649af0 ?booleanToLong@FitIniFile@@IAEJPAD@Z (FitIniFile::booleanToLong)
-// 1 for anything starting 'T' or 't' (after spaces), else the text as a number: "FALSE" is 0, and so is "yes".
 int32_t FitIniFile::booleanToLong(char* num) {
   int8_t i = 0;
   while (num[i] != 0 && crtIsSpace(static_cast<unsigned char>(num[i]))) i++;
@@ -246,7 +232,6 @@ int32_t toText(char* result, uint32_t bufLen, const char* text) {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x00649bc0 ?floatToText@FitIniFile@@IAEJPADMK@Z (FitIniFile::floatToText)
-// "%f4": the number with a '4' after it.
 int32_t FitIniFile::floatToText(char* result, float num, uint32_t bufLen) {
   char text[252];
   std::snprintf(text, sizeof text, "%s4", crtFixed(num, 6).c_str());
@@ -298,14 +283,12 @@ int32_t FitIniFile::open(const char* fname, FileMode mode, int32_t numChild) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00649f10 ?open@FitIniFile@@UAEJPAVFile@@KJ@Z (FitIniFile::open, a child)
-// Always read whole into memory (numChild -1), whatever the caller asks.
 int32_t FitIniFile::open(File* parentFile, uint32_t size, int32_t) {
   int32_t result = File::open(parentFile, size, -1);
   return result == 0 ? afterOpen() : result;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00649f40 ?create@FitIniFile@@UAEJPAD@Z (FitIniFile::create)
-// File::create calls the virtual open, this class's, which writes the header.
 int32_t FitIniFile::create(const char* fname) { return File::create(fname); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00649f50 ?close@FitIniFile@@UAEXXZ (FitIniFile::close)
@@ -315,7 +298,6 @@ void FitIniFile::close() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00649f70 ?seekBlock@FitIniFile@@QAEJPAD@Z (FitIniFile::seekBlock)
-// The block by its exact name (case counts), and the file at its first line.
 int32_t FitIniFile::seekBlock(const char* blockId) {
   uint32_t i = 0;
   if (totalBlocks != 0) {
@@ -331,8 +313,6 @@ int32_t FitIniFile::seekBlock(const char* blockId) {
   return 0;
 }
 
-// The lines of the block from its start, for "<prefix> <name>", any case, then spaces and '='. Found only when the
-// line ended before the block's end: a key on the last line of the file isn't found.
 bool FitIniFile::findKey(const char* prefix, const char* varName, char* line) {
   seek(int32_t(currentBlockOffset), 0);
   uint32_t end = currentBlockSize + currentBlockOffset;
@@ -350,8 +330,6 @@ bool FitIniFile::findKey(const char* prefix, const char* varName, char* line) {
   return logicalPosition < end;
 }
 
-// The readId functions: the value after '='; 0 and FIT_NOT_FOUND when the key isn't there. A value that reads as
-// 0 is read again by the unfinished mathTo, which gives 0 (so -0.0 comes back as 0.0).
 template <typename T, typename Text>
 int32_t FitIniFile::readId(const char* prefix, const char* varName, T& value, Text convert) {
   char line[256] = {};
@@ -400,7 +378,6 @@ int32_t FitIniFile::readIdUChar(const char* varName, uint8_t& value) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064a9d0 ?copyString@FitIniFile@@IAEJPAD0K@Z (FitIniFile::copyString)
-// The text between the first two '"'; FIT_TOO_LONG when it fills bufLen.
 int32_t FitIniFile::copyString(char* dest, char* src, uint32_t bufLen) {
   while (*src != '"') {
     if (*src == 0) return FIT_SYNTAX;  // FIX (bug): the original looks on past the line for a '"'
@@ -427,7 +404,6 @@ int32_t FitIniFile::readIdString(const char* varName, char* result, uint32_t buf
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064ab50 ?getIdStringLength@FitIniFile@@QAEJPAD@Z (FitIniFile::getIdStringLength)
-// The string's length plus 1 (room for its end).
 int32_t FitIniFile::getIdStringLength(const char* varName) {
   char line[256] = {};
   if (!findKey("st", varName, line)) return FIT_NOT_FOUND;
@@ -440,9 +416,6 @@ int32_t FitIniFile::getIdStringLength(const char* varName) {
   return FIT_SYNTAX;
 }
 
-// The array lines: "<prefix>[<count>] <name>=v,v,..." found by "<prefix>[" and "] <name>" anywhere in a line
-// (so "c[" also finds a "uc[" line, and a name finds a longer one it starts). The values may go on over the
-// following lines.
 template <typename T, typename Text>
 int32_t FitIniFile::readArray(const char* prefix, const char* varName, T* result, uint32_t numElements,
                               Text convert) {
@@ -461,7 +434,7 @@ int32_t FitIniFile::readArray(const char* prefix, const char* varName, T* result
   if (end <= logicalPosition) return FIT_NOT_FOUND;
   size_t at = std::strlen(open);
   ptrdiff_t n = b - (a + at);
-  if (n > 9 || n < 0) return FIT_COUNT_TOO_LONG;  // FIX (bug): n < 0, the name before the type
+  if (n > 9 || n < 0) return FIT_COUNT_TOO_LONG;  // FIX (bug): docs/fixes.md (FitIniFile::readArray).
   std::strncpy(word, a + at, size_t(n));
   word[n] = 0;
   uint32_t count = textToULong(word);
@@ -517,7 +490,6 @@ int32_t FitIniFile::readIdUCharArray(const char* varName, uint8_t* result, uint3
   return readArray("uc", varName, result, numElements, [&](char* t) { return textToUChar(t); });
 }
 
-// The count in an array's line, or 0xfada0009 (not there) or 0xfada000e (a count of more than 9 characters).
 uint32_t FitIniFile::arrayElements(const char* prefix, const char* varName) {
   seek(int32_t(currentBlockOffset), 0);
   uint32_t end = currentBlockSize + currentBlockOffset;
@@ -534,7 +506,7 @@ uint32_t FitIniFile::arrayElements(const char* prefix, const char* varName) {
   if (end <= logicalPosition) return uint32_t(FIT_NOT_FOUND);
   size_t at = std::strlen(open);
   ptrdiff_t n = b - (a + at);
-  if (n > 9 || n < 0) return uint32_t(FIT_COUNT_TOO_LONG);  // FIX (bug): n < 0
+  if (n > 9 || n < 0) return uint32_t(FIT_COUNT_TOO_LONG);  // FIX (bug): docs/fixes.md (FitIniFile::arrayElements).
   std::strncpy(word, a + at, size_t(n));
   word[n] = 0;
   return textToULong(word);
@@ -555,8 +527,6 @@ uint32_t FitIniFile::getIdCharArrayElements(const char* varName) { return arrayE
 // MCX.EXE 2.99.7.2601 @ 0x0064bed0 ?getIdUCharArrayElements@FitIniFile@@QAEKPAD@Z
 uint32_t FitIniFile::getIdUCharArrayElements(const char* varName) { return arrayElements("uc", varName); }
 
-// The writers: a line each, the bytes written returned. (The original formats into 256 bytes on the stack, with
-// no check; here a longer line is cut at 255.)
 int32_t FitIniFile::writeText(const char* text) {
   return write(reinterpret_cast<const uint8_t*>(text), int32_t(std::strlen(text)));
 }
@@ -598,7 +568,6 @@ int32_t FitIniFile::writeIdChar(const char* varName, char value) {
   return writeText(line);
 }
 // MCX.EXE 2.99.7.2601 @ 0x0064c1f0 ?writeIdULong@FitIniFile@@QAEJPADK@Z (FitIniFile::writeIdULong)
-// As a signed number: past 0x7fffffff it is written negative.
 int32_t FitIniFile::writeIdULong(const char* varName, uint32_t value) {
   char line[256];
   std::snprintf(line, sizeof line, "ul %s=%d\r\n", varName, int32_t(value));
@@ -624,8 +593,6 @@ int32_t FitIniFile::writeIdString(const char* varName, const char* value) {
 }
 
 namespace {
-// The array writers' shape: the first value with the count and name, the rest one by one (the first is written
-// even for a count of 0), then the line's end.
 template <typename T, typename Format>
 int32_t writeArray(FitIniFile& f, const char* first, const char* rest, const char* varName, const T* values,
                    uint32_t count, Format format) {
@@ -658,7 +625,6 @@ int32_t FitIniFile::writeIdLongArray(const char* varName, const int32_t* values,
 }
 // MCX.EXE 2.99.7.2601 @ 0x0064c540 ?writeIdFloatArray@FitIniFile@@QAEJPADPAMK@Z (FitIniFile::writeIdFloatArray)
 int32_t FitIniFile::writeIdFloatArray(const char* varName, const float* values, uint32_t count) {
-  // The original's "f[%d] %s=%.2f," and " %.2f,".
   return writeArray(*this, "f[%d] %s=%s,", " %s,", varName, values, count,
                     [](char* out, const char* fmt, int32_t n, const char* name, float v) {
                       if (name) std::snprintf(out, 256, fmt, n, name, crtFixed(v, 2).c_str());

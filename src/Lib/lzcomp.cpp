@@ -1,4 +1,3 @@
-// lib\lzcomp: LZW compression (docs/fastfile.md).
 #include "Lib/lzcomp.h"
 
 #include <cstdlib>
@@ -15,8 +14,6 @@ inline uint32_t node32(uint32_t code, int field) {
 }
 inline void setNode32(uint32_t code, int field, uint32_t v) { std::memcpy(lzcState.hashBuf + 9 * code + 4 * field, &v, 4); }
 
-// A code into the output: shifted up by the bit offset over three bytes, the first OR'd into the partial byte
-// there (only when there is one); then on by the width.
 void emit(uint8_t* out, uint32_t code) {
   LZCState& s = lzcState;
   uint8_t* p = out + s.outBufferPos;
@@ -30,16 +27,13 @@ void emit(uint8_t* out, uint32_t code) {
 }
 
 void resetTable() {
-  std::memset(lzcState.hashBuf, 0xff, 0xc00);  // the 256 bytes' first-child links (and a little more)
+  std::memset(lzcState.hashBuf, 0xff, 0xc00);
   lzcState.freeCode = 0x102;
 }
 
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x0064c920 ?LZCompress@@YAJPAE0K@Z (LZCompress)
-// Each code's children are a list (first child, then siblings), searched for the next byte. A clear code first, a
-// clear when the table fills at 12 bits, an end code last, and the last partial byte counted. It writes up to 2
-// bytes past what it returns.
 int32_t LZCompress(uint8_t* dest, const uint8_t* src, uint32_t len) {
   LZCState& s = lzcState;
   if (!s.hashBuf) {
@@ -54,7 +48,6 @@ int32_t LZCompress(uint8_t* dest, const uint8_t* src, uint32_t len) {
   s.maxCode = 0x200;
   resetTable();
   emit(dest, 0x100);
-  // The first byte; with none, what the register held: the step just taken, (0 + 9) >> 3.
   uint32_t c = 1;
   if (s.inBufferPos < s.inBufferUpperLimit) c = src[s.inBufferPos++];
   for (;;) {
@@ -67,7 +60,6 @@ int32_t LZCompress(uint8_t* dest, const uint8_t* src, uint32_t len) {
         return int32_t(s.outBufferPos);
       }
       s.k = src[s.inBufferPos++];
-      // Find prefixCode's child with byte k.
       uint32_t at = s.prefixCode;
       bool hasChildren = node32(at, 0) != 0xffffffff;
       bool found = false;
@@ -85,8 +77,8 @@ int32_t LZCompress(uint8_t* dest, const uint8_t* src, uint32_t len) {
       }
       if (!found) {
         uint32_t code = s.freeCode;
-        setNode32(at, hasChildren ? 1 : 0, code);  // as the last sibling, or as the first child
-        if (code != 0x1000) {  // at 0x1000 linked but not made: the table clears just below
+        setNode32(at, hasChildren ? 1 : 0, code);
+        if (code != 0x1000) {
           setNode32(code, 0, 0xffffffff);
           setNode32(code, 1, 0xffffffff);
           s.hashBuf[9 * code + 8] = s.k;

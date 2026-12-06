@@ -1,5 +1,4 @@
 #pragma once
-// lib\aerror: Fatal and Assert, the game's "stop here" (the original's L:\mcx\Lib\aError.cpp). docs/errors.md.
 #include <cstdint>
 
 // MCX.EXE 2.99.7.2601 @ 0x00644180 ?Fatal@@YAXIPAD0@Z (Fatal)

@@ -1,15 +1,12 @@
 #pragma once
-// FIX (A): the Win32 file calls the game's file code makes (CreateFileA, ReadFile, WriteFile, SetFilePointer,
-// GetFileSize, CloseHandle, GetLastError, GetFileAttributesA, DeleteFileA, CopyFileA), as their Windows results,
-// over the C library's files, so the ported code keeps its lines. Names take '\' or '/', and are found in any case
-// on a disk that tells case apart (decision 29), as on Windows. docs/fixes.md, docs/fastfile.md.
+// FIX (A): docs/fixes.md (CreateFileA).
 #include <cstdint>
 #include <string>
 
 namespace win32 {
 
 struct FileHandle;
-using HANDLE = FileHandle*;  // INVALID_HANDLE_VALUE is nullptr
+using HANDLE = FileHandle*;
 constexpr uint32_t GENERIC_READ = 0x80000000;
 constexpr uint32_t GENERIC_WRITE = 0x40000000;
 constexpr uint32_t CREATE_ALWAYS = 2;
@@ -33,8 +30,6 @@ uint32_t GetFileAttributesA(const char* name);
 bool DeleteFileA(const char* name);
 bool CopyFileA(const char* from, const char* to, bool failIfExists);
 
-// A game path as it is on this disk: '\' as '/', and each part that isn't there as written found among its folder's
-// entries with case ignored. The path as given (with '/') when a part is in no case there.
 std::string diskPath(const char* name);
 
 }  // namespace win32

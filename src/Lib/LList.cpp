@@ -1,4 +1,3 @@
-// lib\llist: a singly linked list (docs/heaps.md, Lists).
 #include "Lib/LList.h"
 
 // MCX.EXE 2.99.7.2601 @ 0x0064c730 ?AddToHead@LinkedList@@QAEXPAULink@@@Z (LinkedList::AddToHead)
@@ -11,7 +10,6 @@ void LinkedList::AddToHead(Link* l) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064c760 ?AddToTail@LinkedList@@QAEXPAULink@@@Z (LinkedList::AddToTail)
-// The new link's next is left as it was.
 void LinkedList::AddToTail(Link* l) {
   if (l == nullptr) return;
   if (tail != nullptr) {
@@ -44,8 +42,6 @@ void LinkedList::InsertAfter(Link* after, Link* l) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064c800 ?Remove@LinkedList@@QAEXPAULink@@0@Z (LinkedList::Remove)
-// With no prev given, the link is looked for from the head; a link not in the list is left alone. The removed
-// link's next is left as it was.
 void LinkedList::Remove(Link* l, Link* prev) {
   if (prev == nullptr) {
     Link* cur = head;

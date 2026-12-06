@@ -217,3 +217,64 @@ Each against the original running in the emulator (`docs/testing.md`), its heaps
   between and past the functions; maps with no code lines), then `dumpLog` on random lists of `UserHeap`s (part
   used) and plain `HeapManager`s, the two `heap.dump.log` files compared. The original's dump is given the lookup's
   answer for a map never opened (nothing), as it would otherwise never return.
+
+## The heap and list functions' comments (`src/Lib/Heap*`, `LList`, `Pqueue`, `Routines`, MC1-141)
+
+Struct fields (the offset and what the header says the field holds):
+
+### HeapManager (`Heap.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `heap` | +0x04 | the reservation |
+| `whoMadeMe` | +0x14 | the caller's address in the original; 0 here |
+
+### HeapBlock (`Heap.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `blockSize` | +0x0 | bit 0 set: in use |
+| `upperBlock` | +0x4 | the block just below it in memory, 0 for the first |
+| `previous` | +0x8 | the free list, a ring in order of size |
+
+### UserHeap (`Heap.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `heapStart` | +0x1c | the first block |
+| `heapEnd` | +0x20 | the end marker |
+| `firstNearBlock` | +0x24 | the free list's smallest block (as the code leaves it) |
+| `heapState` | +0x30 | 0, or HEAP_CORRUPT once walkHeap finds damage |
+
+### Link (`LList.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `next` | +0x4 | (a vtable at +0x0) |
+
+### PriorityQueue (`Pqueue.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `pqList` | +0x0 | from systemHeap; [0] is a sentinel, the items from [1] |
+| `keyMinimum` | +0xc | the sentinel's key |
+
+Functions not named above:
+
+- `HeapManager::decommitHeap` (0x00647290): Only the count: the original's VirtualFree is given the count as its address, and fails (docs/heaps.md).
+- `UserHeap::init` (0x00647d40): One free block from the start to 16 bytes short of the end (rounded down to 4), filled with 0xff; an end marker there, "in use" with size 0 and 0x1572 at +8.
+- `UserHeap::totalCoreLeft` (0x00647f70): The free blocks' room, less 8 each, round the list from the block after the first; 0 after 10,000 of them.
+- `UserHeap::coreLeft` (0x00647fd0): The largest free block's room: the one before the first, in a list kept by size.
+- `UserHeap::malloc` (0x00648020): The first block round the list from the head that is big enough. With 16 bytes or more over, the block keeps the lower part and the top is handed out; otherwise the whole block. Its quirks (docs/heaps.md): after a split the head is put back as it was before the call, and the error report for a failed allocation is jumped over, so it only returns null.
+- `UserHeap::free` (0x00648230): 0 for null or a pointer outside the heap. The block takes in the free block above it (mergeWithLower), then is added to the free block below it, or put on the list. The result is what the original's last step left in eax: the merged size, or the list's head.
+- `UserHeap::calloc` (0x006483b0): Never written: it returns null.
+- `UserHeap::walkHeap` (0x006483c0): Checks each block's links from the start to the end marker; on damage, marks the heap and reports through ErrorHandler. With printIt, lists the blocks (the free ones only, with skipAllocated). errorText isn't used.
+- `UserHeap::relink` (0x00648690): Into the ring before the first block at least as big (so before its equals); the new head if smallest.
+- `UserHeap::mergeWithLower` (0x00648830): A block being freed takes in the free block just above it in memory. 0 (and a heap check) when the block isn't in use or its neighbours' links don't point at it: a double free, or a pointer that isn't the heap's.
+- `LinkedList::AddToTail` (0x0064c760): The new link's next is left as it was.
+- `LinkedList::Remove` (0x0064c800): With no prev given, the link is looked for from the head; a link not in the list is left alone. The removed link's next is left as it was.
+- `PriorityQueue::init` (0x006c51b0): Room for maxItems + 2 nodes, and maxItems + 2 is the most insert takes, one past the room (docs/heaps.md).
+- `PriorityQueue::upHeap` (0x006c5200): Up past every parent whose key is the same or larger, so a new item goes above its equals.
+- `PriorityQueue::downHeap` (0x006c52f0): Down while a child's key is smaller; of two equal children, the left.
+- `PriorityQueue::remove` (0x006c53b0): The top, with no check for an empty queue.
+- `PriorityQueue::find` (0x006c5450): The index of the first node with the id, from the sentinel up; 0 when there's none.

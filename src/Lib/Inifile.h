@@ -1,33 +1,29 @@
 #pragma once
-// lib\inifile: a FIT file (.fit), the game's text settings: "[block]" lines and typed "<type> <name>=<value>"
-// lines between "FITini" and "FITend" (the original's L:\mcx\Lib\Inifile.cpp). The format and the quirks: docs/fit.md.
 #include <cstdint>
 
 #include "Lib/File.h"
 #include "Lib/Heap.h"
 
-constexpr int32_t FIT_NO_BLOCK = -0x5260000;         // 0xfada0000 seekBlock: no such block
+constexpr int32_t FIT_NO_BLOCK = -0x5260000;         // 0xfada0000
 constexpr int32_t FIT_NO_MORE_BLOCKS = -0x525fffa;   // 0xfada0006
-constexpr int32_t FIT_NOT_FOUND = -0x525fff7;        // 0xfada0009 no such key in the block
+constexpr int32_t FIT_NOT_FOUND = -0x525fff7;        // 0xfada0009
 constexpr int32_t FIT_SYNTAX = -0x525fff6;           // 0xfada000a no '=' (or '"'); a block name without ']'
-constexpr int32_t FIT_TOO_FEW = -0x525fff5;          // 0xfada000b fewer values than the count
-constexpr int32_t FIT_END_OF_LINE = -0x525fff4;      // 0xfada000c getNextWord: nothing more on the line
-constexpr int32_t FIT_TOO_LONG = -0x525fffd;         // 0xfada0003 a word or string longer than the room for it
-constexpr int32_t FIT_NOT_FIT = -0x525fffc;          // 0xfada0004 no "FITini" header
+constexpr int32_t FIT_TOO_FEW = -0x525fff5;          // 0xfada000b
+constexpr int32_t FIT_END_OF_LINE = -0x525fff4;      // 0xfada000c
+constexpr int32_t FIT_TOO_LONG = -0x525fffd;         // 0xfada0003
+constexpr int32_t FIT_NOT_FIT = -0x525fffc;          // 0xfada0004
 constexpr int32_t FIT_NO_RAM = -0x525fffb;
 constexpr int32_t FIT_TOO_MANY_BLOCKS = -0x525fff9;
 constexpr int32_t FIT_BLOCK_COUNT = -0x525fff8;
-constexpr int32_t FIT_COUNT_TOO_LONG = -0x525fff2;   // 0xfada000e an array count of more than 9 characters
-constexpr int32_t FIT_TOO_MANY = -0x525fff3;         // 0xfada000d an array longer than the caller's
+constexpr int32_t FIT_COUNT_TOO_LONG = -0x525fff2;   // 0xfada000e
+constexpr int32_t FIT_TOO_MANY = -0x525fff3;         // 0xfada000d
 
-extern const char* fitIniHeader;  // 0x0078e328 "FITini"
-extern const char* fitIniFooter;  // 0x0078e330 "FITend"
+extern const char* fitIniHeader;  // 0x0078e328
+extern const char* fitIniFooter;  // 0x0078e330
 
 class FitIniFile : public File {
  public:
-  // File::operator new (0x006453a0) with this class's size: its block in systemHeap the original's 0x60 bytes.
   static void* operator new(size_t size) noexcept { return fileObjectNew(size, 0x60); }
-  // A block: its name (0x34 bytes) and where its lines start.
   struct Block {
     char name[0x34];
     uint32_t offset;  // +0x34
@@ -38,7 +34,7 @@ class FitIniFile : public File {
   Block* fileBlocks = nullptr;  // +0x50
   Block* currentBlockId = nullptr;  // +0x54
   uint32_t currentBlockOffset = 0;  // +0x58
-  uint32_t currentBlockSize = 0;    // +0x5c (to the next block's lines, so with its "[name]" line)
+  uint32_t currentBlockSize = 0;    // +0x5c
 
   // MCX.EXE 2.99.7.2601 @ 0x00649090 ??0FitIniFile@@QAE@XZ (FitIniFile::FitIniFile)
   FitIniFile() = default;
@@ -95,7 +91,6 @@ class FitIniFile : public File {
   int32_t writeIdFloatArray(const char* varName, const float* values, uint32_t count);
   int32_t writeIdUCharArray(const char* varName, const uint8_t* values, uint32_t count);
 
-  // The text conversions (protected in the original; public here for the tests).
   int32_t findNextBlockStart(char* line = nullptr, uint32_t lineLen = 0);
   int32_t countBlocks();
   int32_t getNextWord(char*& line, char* buffer, uint32_t bufLen);
@@ -109,7 +104,6 @@ class FitIniFile : public File {
   uint16_t textToUShort(char* num);
   uint8_t textToUChar(char* num);
   int32_t booleanToLong(char* num);
-  // The "math" forms, tried when a number reads as 0: unfinished in the original, they give 0.
   // MCX.EXE 2.99.7.2601 @ 0x00649b50 ?mathToFloat@FitIniFile@@IAEMPAD@Z (FitIniFile::mathToFloat)
   float mathToFloat(char*) { return 0.0f; }
   // MCX.EXE 2.99.7.2601 @ 0x00649b60 ?mathToLong@FitIniFile@@IAEJPAD@Z (FitIniFile::mathToLong)
@@ -134,7 +128,7 @@ class FitIniFile : public File {
   int32_t copyString(char* dest, char* src, uint32_t bufLen);
 
  private:
-  size_t tableBytes = 0;  // FIX (bug): the table's size, so a long block name stops at its end
+  size_t tableBytes = 0;  // FIX (bug): docs/fixes.md (FitIniFile::afterOpen).
   template <typename T, typename Text>
   int32_t readId(const char* prefix, const char* varName, T& value, Text convert);
   bool findKey(const char* prefix, const char* varName, char* line);

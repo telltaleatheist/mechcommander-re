@@ -1,4 +1,3 @@
-// lib\packet: packet files (docs/packetfile.md).
 #include "Lib/Packet.h"
 
 #include <algorithm>
@@ -10,8 +9,6 @@
 #include "Lib/lzcomp.h"
 #include "Lib/lzdecomp.h"
 
-// The table and the packing buffer come from systemHeap (docs/heaps.md, "The files' memory"); the unpacking buffer,
-// insertPacket's and the checksum's from the C library, as in the original.
 
 // MCX.EXE 2.99.7.2601 @ 0x0064ce50 ?clear@PacketFile@@IAEXXZ (PacketFile::clear)
 void PacketFile::clear() {
@@ -24,8 +21,6 @@ void PacketFile::clear() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064ce80 ?atClose@PacketFile@@IAEXXZ (PacketFile::atClose)
-// A file open for writing: each entry still marked unwritten (top bits 111) gets the offset of the next written
-// packet after it (or the end), so its size reads as 0; then the table goes back to the file, and the checksum.
 void PacketFile::atClose() {
   if (isOpen() && fileMode != READ) {
     uint32_t next = getLength();
@@ -50,7 +45,7 @@ void PacketFile::atClose() {
     }
     if (seekTable) {
       seek(8, 0);
-      write(reinterpret_cast<const uint8_t*>(seekTable), numPackets << 2);  // little-endian, as on x86
+      write(reinterpret_cast<const uint8_t*>(seekTable), numPackets << 2);
     }
     if (usesCheckSum) {
       int32_t sum = checkSumFile();
@@ -62,7 +57,6 @@ void PacketFile::atClose() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064cfb0 ?checkSumFile@PacketFile@@QAEJXZ (PacketFile::checkSumFile)
-// The sum of the bytes after the first 4 (it reads the whole length from 4, so the last 4 read past the end).
 int32_t PacketFile::checkSumFile() {
   uint32_t at = logicalPosition;
   seek(4, 0);
@@ -78,7 +72,6 @@ int32_t PacketFile::checkSumFile() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064d050 ?afterOpen@PacketFile@@IAEJXZ (PacketFile::afterOpen)
-// The magic (or a checksum in its place), the table's size, and the table into memory when the file is read.
 int32_t PacketFile::afterOpen() {
   if (numPackets == 0 && getLength() > 11) {
     int32_t first = readLong();
@@ -114,7 +107,6 @@ int32_t PacketFile::open(File* parentFile, uint32_t size, int32_t numChild) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064d1d0 ?create@PacketFile@@UAEJPAD@Z (PacketFile::create)
-// File::create calls the virtual open, this class's, which runs afterOpen; then afterOpen runs again.
 int32_t PacketFile::create(const char* fname) {
   int32_t result = File::create(fname);
   return result == 0 ? afterOpen() : result;
@@ -127,11 +119,9 @@ void PacketFile::close() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064d210 ?readPacketOffset@PacketFile@@QAEJJPAJ@Z (PacketFile::readPacketOffset)
-// With no table in memory every entry reads as 0xffffffff: type 7 at 0x1fffffff. Past the end, 0xffffffff and
-// no type.
 uint32_t PacketFile::readPacketOffset(int32_t packet, int32_t* type) {
   uint32_t entry = 0xffffffff;
-  if (packet < numPackets && packet >= 0) {  // FIX (bug): a negative packet read before the table
+  if (packet < numPackets && packet >= 0) {  // FIX (bug): docs/fixes.md (PacketFile::readPacketOffset).
     if (seekTable) entry = seekTable[packet];
     if (type) *type = int32_t(entry >> 29);
     entry &= 0x1fffffff;
@@ -140,8 +130,6 @@ uint32_t PacketFile::readPacketOffset(int32_t packet, int32_t* type) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064d250 ?readPacket@PacketFile@@QAEJJPAE@Z (PacketFile::readPacket)
-// The packet's bytes, unpacked; the count, or 0 (also for type 7, and for a packed packet that unpacks to another
-// size). -1 reads the current one.
 int32_t PacketFile::readPacket(int32_t packet, uint8_t* buffer) {
   if (packet != -1 && packet != currentPacket && seekPacket(packet) != 0) return 0;
   if (getStorageType() == STORAGE_RAW || getStorageType() == STORAGE_FWF) {
@@ -163,7 +151,7 @@ int32_t PacketFile::readPacket(int32_t packet, uint8_t* buffer) {
     }
     if (lzPacket.buffer) {
       read(lzPacket.buffer, int32_t(size - 4));
-      // FIX (A): no further than the packet's unpacked size, its buffer's (the original's stream runs on past it).
+      // FIX (A): docs/fixes.md (PacketFile::readPacket).
       uint32_t n = uint32_t(
           LZDecomp(buffer, lzPacket.buffer, uint32_t(packetSize - 4), uint32_t(std::max(packetUnpackedSize, 0))));
       return n == uint32_t(packetUnpackedSize) ? int32_t(n) : 0;
@@ -173,8 +161,6 @@ int32_t PacketFile::readPacket(int32_t packet, uint8_t* buffer) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064d3a0 ?readPackedPacket@PacketFile@@QAEJJPAE@Z (PacketFile::readPackedPacket)
-// A packed packet's bytes as stored (it reads packetSize bytes from after the 4-byte size, 4 past its end);
-// returns 0 for those, the count for the others.
 int32_t PacketFile::readPackedPacket(int32_t packet, uint8_t* buffer) {
   if (packet != -1 && packet != currentPacket && seekPacket(packet) != 0) return 0;
   if (getStorageType() != STORAGE_RAW && getStorageType() != STORAGE_FWF) {
@@ -189,8 +175,6 @@ int32_t PacketFile::readPackedPacket(int32_t packet, uint8_t* buffer) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064d430 ?seekPacket@PacketFile@@QAEJJ@Z (PacketFile::seekPacket)
-// Makes the packet current: its offset, its size (to the next entry's offset, or the end of the file), its type,
-// and its unpacked size. Type 1 is refused here, though readPacket would read it. 0, or an error.
 int32_t PacketFile::seekPacket(int32_t packet) {
   if (packet < 0) return PACKET_OUT_OF_RANGE;
   int32_t offset = int32_t(readPacketOffset(packet, &packetType));
@@ -231,7 +215,6 @@ int32_t PacketFile::getPackedPacketSize() { return packetSize; }
 int32_t PacketFile::getStorageType() { return packetType; }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064d570 ?reserve@PacketFile@@QAEXJH@Z (PacketFile::reserve)
-// A new file's header: the magic, the table's end, and every entry marked unwritten at that end.
 void PacketFile::reserve(int32_t count, int32_t useCheckSum) {
   if (numPackets != 0) return;
   usesCheckSum = useCheckSum;
@@ -241,8 +224,7 @@ void PacketFile::reserve(int32_t count, int32_t useCheckSum) {
   writeLong(tableEnd + 8);
   for (int32_t i = count; i > 0; i--) writeLong(tableEnd + 8 + int32_t(0xe0000000));
   if (!seekTable) {
-    // While systemHeap runs; made but not running, none (the file's own table is used). FIX (A): with no
-    // systemHeap at all, the C library (systemHeapMalloc).
+    // FIX (A): docs/fixes.md (PacketFile::reserve).
     if (systemHeapRunning() || systemHeap == nullptr)
       seekTable = static_cast<uint32_t*>(systemHeapMalloc(uint32_t(numPackets) << 2));
     if (seekTable) {
@@ -253,17 +235,13 @@ void PacketFile::reserve(int32_t count, int32_t useCheckSum) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064d620 ?writePacket@PacketFile@@QAEJJPAEJE@Z (PacketFile::writePacket)
-// Appends the packet at the end of the file. Type 2 is packed; type 7 is packed when that is smaller, else stored
-// as type 0; the packing is checked by unpacking it again, into the caller's buffer. The entries after it are
-// marked unwritten at the new end, all but the last when the table is in memory (atClose mends them).
 int32_t PacketFile::writePacket(int32_t packet, const uint8_t* buffer, int32_t size, uint8_t type) {
   uint8_t* packed = nullptr;
   if (type == STORAGE_NULL || type == STORAGE_LZD) {
-    // +3: LZCompress's spill (FIX (A), docs/packetfile.md): the block up to 4 bytes bigger than the original's.
+    // FIX (A): docs/fixes.md (PacketFile::writePacket).
     packed = static_cast<uint8_t*>(systemHeapMalloc(uint32_t(size) * 2 + 3));
     if (!packed) return 0;
   }
-  // Quirk (kept): a packet out of range returns with the buffer still taken (systemHeap's block stays used).
   if (packet < 0 || packet >= numPackets) return 0;
   uint32_t at = getLength();
   packetBase = int32_t(at);
@@ -275,7 +253,6 @@ int32_t PacketFile::writePacket(int32_t packet, const uint8_t* buffer, int32_t s
   {
     uint32_t n = uint32_t(LZCompress(packed, buffer, uint32_t(size)));
     if (n == 0xffffffff) return 0;
-    // (Bounded by the packet's size, the buffer's: our own packing never gives more.)
     if (LZDecomp(const_cast<uint8_t*>(buffer), packed, n, uint32_t(size)) != size)
       Fatal(-1, " Holy Dogshit, Private Pyle ");
     if (type == STORAGE_LZD || int32_t(n) < size) {
@@ -314,8 +291,6 @@ store:
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064d980 ?writePacket@PacketFile@@QAEJJPAE@Z (PacketFile::writePacket, in place)
-// Over an existing packet, at its size; 0, or an error. It writes at the file's position, which seekPacket left
-// after the packet's start (and after the size of a packed one, which it refuses).
 int32_t PacketFile::writePacket(int32_t packet, const uint8_t* buffer) {
   if (packet < 0 || numPackets <= packet) return 0;
   seekPacket(packet);
@@ -325,8 +300,6 @@ int32_t PacketFile::writePacket(int32_t packet, const uint8_t* buffer) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0064d7f0 ?insertPacket@PacketFile@@QAEJJPAEJE@Z (PacketFile::insertPacket)
-// The whole file rewritten through "AF3456AF.788" in the current folder with the packet in place (or added at
-// the end), then copied over it and reopened. Nothing in the game calls it.
 int32_t PacketFile::insertPacket(int32_t packet, const uint8_t* buffer, int32_t size, uint8_t type) {
   if (packet < 0) return 0;
   uint8_t* work = static_cast<uint8_t*>(std::malloc(0xffff));
@@ -334,8 +307,7 @@ int32_t PacketFile::insertPacket(int32_t packet, const uint8_t* buffer, int32_t 
   int32_t result = temp.create("AF3456AF.788");
   if (numPackets <= packet) {
     numPackets++;
-    // FIX (bug): the table grows with the count, the new entry at the file's end, so the packet before it reads
-    // to there (the original reads one entry past its table for that packet's size).
+    // FIX (bug): docs/fixes.md (PacketFile::insertPacket).
     if (seekTable) {
       auto* grown = static_cast<uint32_t*>(std::realloc(seekTable, size_t(uint32_t(numPackets)) << 2));
       if (grown) {
@@ -353,7 +325,7 @@ int32_t PacketFile::insertPacket(int32_t packet, const uint8_t* buffer, int32_t 
       bytes = buffer;
       n = size;
       t = type;
-      if (size > 0xfffe) {  // grown to the current packet's size, and not used
+      if (size > 0xfffe) {
         std::free(work);
         work = static_cast<uint8_t*>(std::malloc(size_t(uint32_t(packetSize))));
       }
@@ -371,7 +343,7 @@ int32_t PacketFile::insertPacket(int32_t packet, const uint8_t* buffer, int32_t 
     temp.writePacket(i, bytes, n, t);
   }
   char name[256];
-  std::strncpy(name, fileName, sizeof name - 1);  // FIX (bug): the original copies without a bound into 252 bytes
+  std::strncpy(name, fileName, sizeof name - 1);  // FIX (bug): docs/fixes.md (PacketFile::insertPacket).
   name[sizeof name - 1] = 0;
   FileMode mode = fileMode;
   temp.close();
@@ -380,6 +352,6 @@ int32_t PacketFile::insertPacket(int32_t packet, const uint8_t* buffer, int32_t 
   win32::DeleteFileA("AF3456AF.788");
   open(name, mode, 50);
   seekPacket(packet);
-  std::free(work);  // FIX (bug): the original never frees it
+  std::free(work);  // FIX (bug): docs/fixes.md (PacketFile::insertPacket).
   return result;
 }

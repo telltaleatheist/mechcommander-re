@@ -1,6 +1,4 @@
 #pragma once
-// lib\pqueue: a priority queue, a binary heap with the smallest key on top (the original's L:\mcx\Lib\Pqueue.cpp).
-// docs/heaps.md, Sorting.
 #include <cstdint>
 
 struct PQNode {
@@ -11,10 +9,10 @@ struct PQNode {
 
 class PriorityQueue {
  public:
-  PQNode* pqList = nullptr;  // +0x0 from systemHeap; [0] is a sentinel, the items from [1]
+  PQNode* pqList = nullptr;  // +0x0
   int32_t maxItems = 0;      // +0x4
   int32_t numItems = 0;      // +0x8
-  int32_t keyMinimum = 0;    // +0xc the sentinel's key
+  int32_t keyMinimum = 0;    // +0xc
 
   int32_t init(int32_t maxItems, int32_t keyMinimum);
   int32_t insert(PQNode& item);

@@ -172,3 +172,11 @@ is played by `playDigitalMusic` from the WAV files (`DATA/SOUND/MUSICnn.WAV`), f
   whether it matters. It shouldn't for the port.
 - Which screens run at which resolution when `Resolution` is set, and whether the logistics screens stay at 640×480.
 - What `CurPlanet` values mean for the mission-start CD check (0 skips it).
+
+## The vector math's comments (`src/Lib/cvmath.h`, MC1-141)
+
+Functions not named above:
+
+- `YAMAAVvector_3d::U` (0x00658270): The dot product, operator| (emitted in Collsn.obj). On the x87 at 53 bits (docs/testing.md, The FPU): each product is exact, each sum rounds to double, adding z first, then y, then x. The original returns the sum in ST(0) unrounded, though declared float, so the port returns the double: a caller that stores it to a float gets what fstp would store, and one that computes on with it gets the same 53-bit value.
+- `vector_3d::normalize` (0x0066ea20): Each part over the length (x*x + y*y + z*z, its root kept at 53 bits), unless the length is 0.
+- `vector_3d::magnitude` (0x00664a30): sqrt((x*x + y*y) + z*z), returned unrounded in ST(0) though declared float: the double here.

@@ -1,4 +1,3 @@
-// lib\ffile: one FastFile, a packed .fst archive. The format and its quirks: docs/fastfile.md.
 #include "Lib/ffile.h"
 
 #include <cstdlib>
@@ -13,7 +12,6 @@ LZPacketState lzPacket;
 
 namespace {
 
-// The CRT's _strcmpi in the C locale, as the game runs it: A-Z fold to a-z, nothing else does. Only equality is used.
 bool sameName(const char* a, const char* b) {
   for (;; ++a, ++b) {
     unsigned char x = static_cast<unsigned char>(*a), y = static_cast<unsigned char>(*b);
@@ -24,7 +22,6 @@ bool sameName(const char* a, const char* b) {
   }
 }
 
-// 32-bit arithmetic as the original's, wrapping instead of overflowing.
 inline int32_t add32(int32_t a, int32_t b) { return int32_t(uint32_t(a) + uint32_t(b)); }
 
 }  // namespace
@@ -35,8 +32,6 @@ FastFileRecord* FastFile::record(int32_t index) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00644d80 ?open@FastFile@@QAEJPAD@Z (FastFile::open)
-// A missing archive is not caught when it is opened: the seek and the read on the bad handle fail, and the read's
-// error is returned (6, an invalid handle).
 int32_t FastFile::open(const char* fname) {
   size_t n = std::strlen(fname) + 1;
   fileName = new (std::nothrow) char[n];
@@ -49,7 +44,7 @@ int32_t FastFile::open(const char* fname) {
   }
   logicalPosition = int32_t(SetFilePointer(handle, 0, FILE_BEGIN));
   uint32_t got = 0;
-  bool ok = ReadFile(handle, &numFiles, 4, &got);  // into the count itself: a short read leaves the rest of it
+  bool ok = ReadFile(handle, &numFiles, 4, &got);
   logicalPosition += 4;
   if (!ok) return int32_t(GetLastError());
   files = static_cast<FastFileRecord*>(std::malloc(size_t(uint32_t(numFiles)) * sizeof(FastFileRecord)));
@@ -57,7 +52,7 @@ int32_t FastFile::open(const char* fname) {
     files[i].entry = static_cast<FastFileEntry*>(std::malloc(sizeof(FastFileEntry)));
     std::memset(files[i].entry, 0, sizeof(FastFileEntry));
     got = 0;
-    ReadFile(handle, files[i].entry, sizeof(FastFileEntry), &got);  // unchecked: a short table reads as zeros
+    ReadFile(handle, files[i].entry, sizeof(FastFileEntry), &got);
     files[i].inUse = 0;
     files[i].position = 0;
   }
@@ -80,7 +75,6 @@ void FastFile::close() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00644f40 ?openFast@FastFile@@QAEJPAD@Z (FastFile::openFast)
-// The first entry whose name matches, case ignored; it is marked in use at position 0. -1 when none does.
 int32_t FastFile::openFast(const char* fname) {
   for (int32_t i = 0; i < numFiles; i++) {
     if (sameName(files[i].entry->name, fname)) {
@@ -101,7 +95,6 @@ void FastFile::closeFast(int32_t index) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00644fe0 ?seekFast@FastFile@@QAEJJJJ@Z (FastFile::seekFast)
-// The bounds are the entry's size in the archive, not its unpacked size. Any `from` other than 0, 1 or 2 seeks to 0.
 int32_t FastFile::seekFast(int32_t index, int32_t offset, int32_t from) {
   FastFileRecord* r = record(index);
   if (!r) return FASTFILE_BAD_INDEX;
@@ -125,9 +118,6 @@ int32_t FastFile::seekFast(int32_t index, int32_t offset, int32_t from) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006450f0 ?readFast@FastFile@@QAEJJPAXJ@Z (FastFile::readFast)
-// A stored entry: `size` bytes from its position, which this does not move. A packed one: the whole entry unpacked,
-// whatever `size` asks, read from its position too (so only from 0 does it make sense); its unpacked size, or 0 when
-// the stream gives any other.
 int32_t FastFile::readFast(int32_t index, void* buf, int32_t size) {
   FastFileRecord* r = record(index);
   if (!r) return FASTFILE_BAD_INDEX;
@@ -153,7 +143,7 @@ int32_t FastFile::readFast(int32_t index, void* buf, int32_t size) {
   }
   logicalPosition = int32_t(at + packed);
   if (!ReadFile(handle, lzPacket.buffer, packed, &got)) return int32_t(GetLastError());
-  // FIX (A): no further than the entry's unpacked size, its buffer's (the original's stream runs on past it).
+  // FIX (A): docs/fixes.md (FastFile::readFast).
   uint32_t n = uint32_t(LZDecomp(static_cast<uint8_t*>(buf), lzPacket.buffer, packed, real));
   return n == real ? int32_t(n) : 0;
 }

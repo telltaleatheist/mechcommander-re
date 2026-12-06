@@ -1,5 +1,4 @@
 #pragma once
-// lib\cident: a path, a name and an extension joined in memory of their own (the original's L:\mcx\Lib\Cident.cpp).
 #include <cstdint>
 
 class FullPathFileName {
@@ -18,7 +17,6 @@ class FullPathFileName {
   operator char*() { return fullName; }
 };
 
-// An 8-byte name (7 letters and a 0), compared letter by letter up to the first 0 or the 8th.
 class IDString {
  public:
   char id[8] = {};

@@ -1,4 +1,3 @@
-// lib\file: a data file, from disk or from the FastFiles, or a child file (docs/fastfile.md, docs/packetfile.md).
 #include "Lib/File.h"
 
 #include <cstdlib>
@@ -15,14 +14,11 @@ uint32_t File::lastError = 0;
 int File::logFileTraffic = 0;
 int32_t newPosition = 0;
 
-// The original takes the name and the child list from systemHeap while it runs and from the C library before; the
-// images always from systemHeap (docs/heaps.md, "The files' memory").
 
 void* File::operator new(size_t size) noexcept { return fileObjectNew(size, 0x4c); }
 
 void File::operator delete(void* p) { fileObjectDelete(p); }
 
-// The child table (the original's, in systemHeap) and the port's list beside it, every slot empty.
 int32_t File::makeChildTable(int32_t numChild) {
   childTable = static_cast<uint32_t*>(runningHeapMalloc(uint32_t(numChild) * 4));
   if (!childTable) return FILE_NO_CHILD_RAM;
@@ -44,9 +40,6 @@ void File::imageCopy(uint8_t* to, size_t at, size_t n) const {
 File::~File() { File::close(); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00645480 ?open@File@@UAEJPADW4FileMode@@J@Z (File::open)
-// A file on disk comes first; only when none opens is the name looked up in the FastFiles, in the order they were
-// registered, and the whole entry read into memory. The file is then in RAM and its FastFile let go. CREATE makes
-// the file on disk and returns at once, without the rest of the setup.
 int32_t File::open(const char* fname, FileMode mode, int32_t numChild) {
   size_t n = std::strlen(fname) + 1;
   fileName = static_cast<char*>(runningHeapMalloc(uint32_t(n)));
@@ -73,7 +66,7 @@ int32_t File::open(const char* fname, FileMode mode, int32_t numChild) {
     if (!fastFile) {
       runningHeapFree(fileName);
       fileName = nullptr;
-      return 2;  // ERROR_FILE_NOT_FOUND
+      return 2;
     }
     fastFileHandle = fastFile->openFast(fileName);
     inRAM = 1;
@@ -88,7 +81,7 @@ int32_t File::open(const char* fname, FileMode mode, int32_t numChild) {
       fastFile = nullptr;
       logicalPosition = 0;
     }
-    return 0;  // also when there was no memory for it: then inRAM is set, fileImage is not, and fastFile is kept
+    return 0;
   }
   logicalPosition = 0;
   length = isOpen() ? fileSize() : 0;
@@ -102,8 +95,6 @@ int32_t File::open(const char* fname, FileMode mode, int32_t numChild) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00645780 ?open@File@@UAEJPAV1@KJ@Z (File::open, a child)
-// The `fileSize` bytes at the parent's current position, which must be open for reading only. With numChild -1 they
-// are read into memory at once: a packet file's current packet, unpacked, or the bytes from the shared handle.
 int32_t File::open(File* parentFile, uint32_t fileSize_, int32_t numChild) {
   if (!parentFile || parentFile->fastFile) return FILE_BAD_PARENT;
   FileMode parentMode = parentFile->fileMode;
@@ -145,7 +136,7 @@ int32_t File::addChild(File* child) {
     for (int32_t i = 0; i < maxChildren; i++) {
       if (!childList[i]) {
         childList[i] = child;
-        childTable[i] = fileObjectBlock(child);  // FIX (A): 0 for one not in systemHeap (the original's address)
+        childTable[i] = fileObjectBlock(child);  // FIX (A): docs/fixes.md (File::childTable).
         return 0;
       }
     }
@@ -197,14 +188,11 @@ void File::close() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00645ae0 ?deleteFile@File@@QAEXXZ (File::deleteFile)
-// Despite the name it only closes the file (the virtual close), and not a child; nothing is deleted from disk.
 void File::deleteFile() {
   if (isOpen() && !parent) close();
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00645b00 ?seek@File@@QAEJJJ@Z (File::seek)
-// The new position also goes to the global newPosition. A file in RAM seeking from the current place (1) adds to
-// that global, the last position any file was given, not to its own.
 int32_t File::seek(int32_t position, int32_t from) {
   if (from == 0) {
     if (int32_t(getLength()) < position) return FILE_READ_PAST_EOF;
@@ -216,7 +204,7 @@ int32_t File::seek(int32_t position, int32_t from) {
   }
   if (!inRAM || !fileImage) {
     if (fastFile) {
-      newPosition = fastFile->seekFast(fastFileHandle, position, from);  // its error codes become the position
+      newPosition = fastFile->seekFast(fastFileHandle, position, from);
     } else {
       if (!parent) {
         newPosition = int32_t(SetFilePointer(handle, position, uint32_t(from)));
@@ -252,11 +240,10 @@ void File::skip(int32_t bytes) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00645cb0 ?read@File@@QAEJKPAEJ@Z (File::read, at a position)
-// A file in RAM: from `position`, and its own position stays where it was. Otherwise it seeks there first.
 int32_t File::read(uint32_t position, uint8_t* buffer, int32_t len) {
   uint32_t got = 0;
   if (inRAM && fileImage) {
-    imageCopy(buffer, position, uint32_t(len));  // FIX (bug) past the end
+    imageCopy(buffer, position, uint32_t(len));  // FIX (bug): docs/fixes.md (File::read).
     return len;
   }
   if (fastFile) {
@@ -276,7 +263,7 @@ int32_t File::read(uint32_t position, uint8_t* buffer, int32_t len) {
 int32_t File::read(uint8_t* buffer, int32_t len) {
   uint32_t got = 0;
   if (inRAM && fileImage) {
-    imageCopy(buffer, logicalPosition, uint32_t(len));  // FIX (bug) past the end
+    imageCopy(buffer, logicalPosition, uint32_t(len));  // FIX (bug): docs/fixes.md (File::read).
     logicalPosition += uint32_t(len);
     return len;
   }
@@ -297,8 +284,7 @@ int32_t File::read(uint8_t* buffer, int32_t len) {
   return int32_t(got);
 }
 
-// FIX (bug): the original's readByte, readWord and readLong return an uninitialized local for the bytes they
-// couldn't read (the file not open, or at its end); here, 0.
+// FIX (bug): docs/fixes.md (File::read).
 
 // MCX.EXE 2.99.7.2601 @ 0x00645da0 ?readByte@File@@QAEEXZ (File::readByte)
 uint8_t File::readByte() {
@@ -365,7 +351,6 @@ int32_t File::readLong() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00645fc0 ?readString@File@@QAEJPAE@Z (File::readString)
-// Bytes up to and with a zero; the count without it.
 int32_t File::readString(uint8_t* buffer) {
   int32_t n = 0;
   if (!isOpen()) {
@@ -384,8 +369,6 @@ int32_t File::readString(uint8_t* buffer) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006460e0 ?readLine@File@@QAEJPAEJ@Z (File::readLine)
-// Up to the next '\r' (at most maxLength bytes), which becomes the string's end; the position moves past it, and past
-// a '\n' after it. Returns the bytes taken with the '\r'. With no '\r' within maxLength, it still steps one byte more.
 int32_t File::readLine(uint8_t* buffer, int32_t maxLength) {
   uint32_t i = 0;
   if (!inRAM || !fileImage) {
@@ -411,7 +394,7 @@ int32_t File::readLine(uint8_t* buffer, int32_t maxLength) {
       if (int32_t(got) < maxLength) maxLength = int32_t(got);
       while (int32_t(i) < maxLength && buffer[i] != '\r') i++;
       buffer[i] = 0;
-      uint8_t after = buffer[i + 1];  // past what was read when the line had no '\r': the buffer's old byte
+      uint8_t after = buffer[i + 1];
       logicalPosition += i + 1;
       if (after == '\n') logicalPosition++;
       seek(int32_t(logicalPosition), 0);
@@ -419,7 +402,7 @@ int32_t File::readLine(uint8_t* buffer, int32_t maxLength) {
     }
   } else if (isOpen()) {
     size_t at = logicalPosition;
-    while (int32_t(i) < maxLength && imageAt(at + i) != '\r') i++;  // FIX (bug): zeros past the end
+    while (int32_t(i) < maxLength && imageAt(at + i) != '\r') i++;  // FIX (bug): docs/fixes.md (File::readLine).
     imageCopy(buffer, at, i);
     buffer[i] = 0;
     uint8_t after = imageAt(at + i + 1);
@@ -432,7 +415,6 @@ int32_t File::readLine(uint8_t* buffer, int32_t maxLength) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00646290 ?readLineEx@File@@QAEJPAEJ@Z (File::readLineEx)
-// Up to and with the next '\n' (at most maxLength bytes), kept in the string. Returns its length plus 1.
 int32_t File::readLineEx(uint8_t* buffer, int32_t maxLength) {
   int32_t i = 0;
   if (!inRAM || !fileImage) {
@@ -462,7 +444,7 @@ int32_t File::readLineEx(uint8_t* buffer, int32_t maxLength) {
     }
   } else if (isOpen()) {
     size_t at = logicalPosition;
-    while (i < maxLength && imageAt(at + size_t(i)) != '\n') i++;  // FIX (bug): zeros past the end
+    while (i < maxLength && imageAt(at + size_t(i)) != '\n') i++;  // FIX (bug): docs/fixes.md (File::readLineEx).
     imageCopy(buffer, at, size_t(i) + 1);
     buffer[i + 1] = 0;
     logicalPosition += uint32_t(i + 1);
@@ -473,7 +455,6 @@ int32_t File::readLineEx(uint8_t* buffer, int32_t maxLength) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00646410 ?write@File@@QAEJKPAEJ@Z (File::write, at a position)
-// Its position isn't moved on by what it writes.
 int32_t File::write(uint32_t position, const uint8_t* buffer, int32_t len) {
   uint32_t done = 0;
   if (parent) {
@@ -509,7 +490,6 @@ int32_t File::write(const uint8_t* buffer, int32_t len) {
 }
 
 namespace {
-// writeByte, writeWord, writeLong and writeFloat: the same shape, 0 or a write error.
 int32_t writeValue(File& f, const void* bytes, uint32_t n) {
   uint32_t done = 0;
   if (f.parent) {
@@ -555,7 +535,6 @@ int32_t File::writeFloat(float value) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006466b0 ?writeString@File@@QAEJPAD@Z (File::writeString)
-// Byte by byte, without its zero; the count, or -1.
 int32_t File::writeString(const char* text) {
   if (parent) {
     lastError = FILE_IS_CHILD;
@@ -571,7 +550,6 @@ int32_t File::writeString(const char* text) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00646720 ?writeLine@File@@QAEJPAD@Z (File::writeLine)
-// As writeString, then "\r\n", which the count leaves out.
 int32_t File::writeLine(const char* text) {
   if (parent) {
     lastError = FILE_IS_CHILD;
@@ -598,7 +576,6 @@ int File::eof() { return getLength() <= logicalPosition; }
 char* File::getFilename() { return fileName; }
 
 // MCX.EXE 2.99.7.2601 @ 0x00646860 ?getLength@File@@QAEKXZ (File::getLength)
-// A writable mode asks the disk each time, even for a file in RAM, whose handle is closed: 0xffffffff then.
 uint32_t File::getLength() {
   if (fastFile && length == 0) return length = uint32_t(fastFile->sizeFast(fastFileHandle));
   if (parent) return length = physicalLength;
@@ -624,8 +601,7 @@ uint32_t File::getNumLines() {
 int fileExists(const char* fname) { return GetFileAttributesA(fname) != INVALID_FILE_ATTRIBUTES; }
 
 // MCX.EXE 2.99.7.2601 @ 0x00645360 ?fileOpenAlready@@YAHPAD@Z (fileOpenAlready)
-// Whether the file can't be opened: missing, or (on Windows) open elsewhere without sharing. FIX (A): the C
-// library's files don't refuse a second open, so here it is whether it is missing.
+// FIX (A): docs/fixes.md (fileOpenAlready).
 int fileOpenAlready(const char* fname) {
   HANDLE h = CreateFileA(fname, GENERIC_READ, OPEN_EXISTING);
   if (!h) return 1;

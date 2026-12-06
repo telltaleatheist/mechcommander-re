@@ -1,9 +1,8 @@
 #pragma once
-// lib\llist: a singly linked list of Links (the original's L:\mcx\Lib\LList.cpp). docs/heaps.md, Lists.
 #include <cstdint>
 
 struct Link {
-  Link* next = nullptr;  // +0x4 (a vtable at +0x0)
+  Link* next = nullptr;  // +0x4
   virtual ~Link() {}
 };
 

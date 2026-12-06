@@ -1,7 +1,4 @@
 #pragma once
-// lib\file: a data file, opened from disk or, when it is not there, from the FastFiles; or a child file, a part of
-// its parent (the original's L:\mcx\Lib\File.cpp). How File::open finds a file: docs/fastfile.md. The file traffic
-// log (File::logFileTraffic, a debugging aid) is not ported.
 #include <cstddef>
 #include <cstdint>
 
@@ -12,7 +9,6 @@ class FastFile;
 enum FileMode { NOMODE = 0, READ = 1, CREATE = 2, MC_APPEND = 3, WRITE = 4, RDWRITE = 5 };
 enum FileClass { BASEFILE = 0, FITINIFILE = 1, PACKETFILE = 2 };
 
-// Error codes (the original's, as negative longs and their unsigned forms).
 constexpr int32_t FILE_NO_RAM = -0x4520fff3;
 constexpr int32_t FILE_READ_PAST_EOF = -0x4520fff8;
 constexpr int32_t FILE_SEEK_ERROR = -0x4520fff7;
@@ -26,35 +22,31 @@ constexpr uint32_t FILE_IS_CHILD = 0xbadf0011;
 
 class File {
  public:
-  static uint32_t lastError;     // 0x007d8f9c File::lastError
-  static int logFileTraffic;     // 0x007d8fa0 File::logFileTraffic (the log itself is not ported)
+  static uint32_t lastError;     // 0x007d8f9c
+  static int logFileTraffic;     // 0x007d8fa0
 
-  // +0x00 the vtable: open(File*, ...), open(char*, ...), create, close, getFileClass
-  char* fileName = nullptr;          // +0x04 a child shares its parent's
+  char* fileName = nullptr;          // +0x04
   FileMode fileMode = NOMODE;        // +0x08
-  win32::HANDLE handle = nullptr;    // +0x0c a child shares its parent's
-  FastFile* fastFile = nullptr;      // +0x10 set only while open reads the entry into fileImage
-  int32_t fastFileHandle = 0;        // +0x14 the entry's index in fastFile
+  win32::HANDLE handle = nullptr;    // +0x0c
+  FastFile* fastFile = nullptr;      // +0x10
+  int32_t fastFileHandle = 0;        // +0x14
   uint32_t length = 0;               // +0x18
   uint32_t logicalPosition = 0;      // +0x1c
-  int32_t unknown20 = 0;             // +0x20 cleared by the constructor
-  uint32_t* childTable = nullptr;    // +0x24 the children, in systemHeap: each one's block there, 0 for none (heaps.md)
-  File** childList = nullptr;        // the port's: the children themselves (FIX (A): 8-byte pointers, beside it)
+  int32_t unknown20 = 0;             // +0x20
+  uint32_t* childTable = nullptr;    // +0x24
+  File** childList = nullptr;  // FIX (A): docs/fixes.md (File).
   int32_t numChildren = 0;           // +0x28
   int32_t maxChildren = 0;           // +0x2c
-  File* parent = nullptr;            // +0x30 a child file reads a part of its parent
-  uint32_t parentOffset = 0;         // +0x34 where that part starts in the parent
-  uint32_t physicalLength = 0;       // +0x38 the part's length
-  int32_t inRAM = 0;                 // +0x44 the whole file is in fileImage
+  File* parent = nullptr;            // +0x30
+  uint32_t parentOffset = 0;         // +0x34
+  uint32_t physicalLength = 0;       // +0x38
+  int32_t inRAM = 0;                 // +0x44
   uint8_t* fileImage = nullptr;      // +0x48
 
   // MCX.EXE 2.99.7.2601 @ 0x006453a0 ??2File@@SAPAXI@Z (File::operator_new)
-  // From systemHeap while it runs (a block of the original's size: File 0x4c, FitIniFile 0x60, PacketFile 0x6c),
-  // else the C library. nullptr when there is no room.
   static void* operator new(size_t size) noexcept;
   // MCX.EXE 2.99.7.2601 @ 0x006453d0 ??3File@@SAXPAX@Z (File::operator_delete)
   static void operator delete(void* p);
-  // The port's: the child table and list made (open's end).
   int32_t makeChildTable(int32_t numChild);
 
   // MCX.EXE 2.99.7.2601 @ 0x00645400 ??0File@@QAE@XZ (File::File)
@@ -104,13 +96,13 @@ class File {
   uint32_t getNumLines();
 
  private:
-  // FIX (bug): fileImage's size, so a read past its end reads zeros, not the heap that follows it.
+  // FIX (bug): docs/fixes.md (File).
   size_t imageSize = 0;
   uint8_t imageAt(size_t at) const { return at < imageSize ? fileImage[at] : 0; }
   void imageCopy(uint8_t* to, size_t at, size_t n) const;
 };
 
-extern int32_t newPosition;  // 0x007d8fa8: the last position any File::seek gave (docs/fastfile.md)
+extern int32_t newPosition;  // 0x007d8fa8
 
 // MCX.EXE 2.99.7.2601 @ 0x00645340 ?fileExists@@YAHPAD@Z (fileExists)
 int fileExists(const char* fname);

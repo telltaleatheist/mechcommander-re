@@ -50,3 +50,5 @@ frontend sets them, the defaults write the report on stderr and quit.
 without, answering continue and ignore (1,040 reports), a text longer than the report, and `Fatal` over five
 messages. `default.1st`, `default.err`, the result, the flags, the saved address, the title, the report shown and
 the hooks' calls must be the same. A quit isn't run (it ends the process).
+
+## The error functions' comments (`src/Lib/aError.*`, MC1-141)

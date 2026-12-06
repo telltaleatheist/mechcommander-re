@@ -117,3 +117,31 @@ when its caller does, `logistics\misslog.cpp`).
 Before reading, the tool checks the file: the magic or a correct checksum, a table end that is a multiple of 4
 within the file, each packet's type 0, 2 or 7, its start after the table and its end (the next one's start) neither
 before it nor past the file, a packed packet's 4-byte size there and at most 256 MB.
+
+## The packet file's functions and the LZ codec (`src/Lib/Packet*`, `lz*`, MC1-141)
+
+Struct fields (the offset and what the header says the field holds):
+
+### PacketFile (`Packet.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `packetSize` | +0x54 | its bytes in the file (packed, with the 4-byte size, for type 2) |
+| `packetBase` | +0x58 | its offset |
+| `seekTable` | +0x64 | the table, in memory |
+
+Functions not named above:
+
+- `PacketFile::atClose` (0x0064ce80): A file open for writing: each entry still marked unwritten (top bits 111) gets the offset of the next written packet after it (or the end), so its size reads as 0; then the table goes back to the file, and the checksum.
+- `PacketFile::checkSumFile` (0x0064cfb0): The sum of the bytes after the first 4 (it reads the whole length from 4, so the last 4 read past the end).
+- `PacketFile::afterOpen` (0x0064d050): The magic (or a checksum in its place), the table's size, and the table into memory when the file is read.
+- `PacketFile::create` (0x0064d1d0): File::create calls the virtual open, this class's, which runs afterOpen; then afterOpen runs again.
+- `PacketFile::readPacketOffset` (0x0064d210): With no table in memory every entry reads as 0xffffffff: type 7 at 0x1fffffff. Past the end, 0xffffffff and no type.
+- `PacketFile::readPacket` (0x0064d250): The packet's bytes, unpacked; the count, or 0 (also for type 7, and for a packed packet that unpacks to another size). -1 reads the current one.
+- `PacketFile::readPackedPacket` (0x0064d3a0): A packed packet's bytes as stored (it reads packetSize bytes from after the 4-byte size, 4 past its end); returns 0 for those, the count for the others.
+- `PacketFile::seekPacket` (0x0064d430): Makes the packet current: its offset, its size (to the next entry's offset, or the end of the file), its type, and its unpacked size. Type 1 is refused here, though readPacket would read it. 0, or an error.
+- `PacketFile::reserve` (0x0064d570): A new file's header: the magic, the table's end, and every entry marked unwritten at that end.
+- `PacketFile::writePacket` (0x0064d620): Appends the packet at the end of the file. Type 2 is packed; type 7 is packed when that is smaller, else stored as type 0; the packing is checked by unpacking it again, into the caller's buffer. The entries after it are marked unwritten at the new end, all but the last when the table is in memory (atClose mends them).
+- `PacketFile::writePacket` (0x0064d980): Over an existing packet, at its size; 0, or an error. It writes at the file's position, which seekPacket left after the packet's start (and after the size of a packed one, which it refuses).
+- `PacketFile::insertPacket` (0x0064d7f0): The whole file rewritten through "AF3456AF.788" in the current folder with the packet in place (or added at the end), then copied over it and reopened. Nothing in the game calls it.
+- `LZDecomp` (0x0064cc80): Codes start at 9 bits and widen to 12; 0x100 clears the table and is followed by a literal, 0x101 ends the stream. The original builds each string backwards on the machine stack; here, in a buffer.
