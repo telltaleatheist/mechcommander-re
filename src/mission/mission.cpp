@@ -1,4 +1,4 @@
-// mission\mission.cpp (L:\mcx\mission\mission.cpp): the opening movie's window.
+// mission\mission.cpp (L:\mcx\mission\mission.cpp).
 #include "mission/mission.h"
 
 #include "Smacker/smacker.h"
@@ -11,8 +11,6 @@ int32_t aOpeningSmackerWindow::init(const GuiRect* r, const GuiPoint* at) {
   return aSmackerWindow::init(r, at);
 }
 
-// Playing, the movie's frame; over, its last frame copied 20 pixels further down each time, and once below its
-// window's bottom the window destroyed and deleted.
 void aOpeningSmackerWindow::display() {
   if (showing == 0) return;
   if (IsHidden() != 0 && slide == 0) return;
@@ -35,7 +33,6 @@ void aOpeningSmackerWindow::endSmackerMovie() {
   application->openingMovie = nullptr;
 }
 
-// Escape: slid off at once, ended, and the shell's movie (+0xaec) destroyed and deleted.
 void aOpeningSmackerWindow::escapeSmackerMovie() {
   slid += height();
   endSmackerMovie();

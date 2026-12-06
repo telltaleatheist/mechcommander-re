@@ -134,6 +134,15 @@ build/mcg --game game/install --show-gif 'data\palette\palettex.gif' --play-movi
 The first plays it as the game plays its opening, the screen showing it alone (Escape ends it); the second in a
 window over the picture, in the picture's colors, as the briefing does.
 
+## The opening movie's window (`mission/mission.cpp`)
+
+Source `mission\mission.cpp` (L:\mcx\mission\mission.cpp): so far its opening movie's window.
+
+- The class (`mission/mission.h`): A movie window that slides down off the screen once over, 20 pixels a frame (0x4c4 bytes). Nothing in the exe makes one (no constructor, no caller): every function never called; preserved.
+- `display`: Playing, the movie's frame; over, its last frame copied 20 pixels further down each time, and once below its window's bottom the window destroyed and deleted.
+- `slid` (+0x4c0): 0 playing; then how far it has slid down (1 more when the movie ended).
+- `escapeSmackerMovie`: Escape: slid off at once, ended, and the shell's movie (+0xaec) destroyed and deleted.
+
 ## Tests
 
 - **`diff_smacker`** and **`diff_smacker_all`** (`tests/differential/test_smacker.py`, `test_smacker_all.py`, in
