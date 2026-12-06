@@ -3,6 +3,9 @@
 #include "Object/mover.h"
 #include "Object/objtype.h"
 
+class aObject;
+class File;
+
 class DynamicsType;
 
 // How mechs avoid crashing into each other, when their type's MovementSystem block doesn't say.
@@ -62,19 +65,101 @@ class BattleMechType : public ObjectType {
   int32_t loadHotSpots(FitIniFile* mechFile);
 };
 
-// ---- BattleMech: class 2, vtable 0x0077ecb0. Its leg and torso state and whether it can be captured here
-// (MC1-108); the rest of it is the mechs' story. docs/mechs.md.
+// A critical space (8 bytes; NumLocationCriticalSpaces of them a body location, the block at its +0x08).
+struct MechCriticalSpace {
+  uint8_t item;          // +0x00 its inventory index, 0xff empty
+  uint8_t pad[3];        // +0x01 the heap block's
+  int32_t field04;       // +0x04 the profile's second number
+};
+
+class BattleMech;
+struct BattleMechHooks {
+  // BattleMech::hitInventoryItem (0x0067e800, slot +0x308; MC1-133). Unset: Mover's, 0.
+  int32_t (*hitInventoryItem)(BattleMech* mech, int32_t item, int amount) = nullptr;
+};
+extern BattleMechHooks battleMechHooks;
+
+// ---- BattleMech: class 2, 0x958 bytes, vtable 0x0077ecb0. docs/mechs.md.
 class BattleMech : public Mover {
  public:
-  int8_t legStatus = 0;     // +0x8a8 0 sound, 2 one leg gone, 3 both
-  int8_t torsoStatus = 0;   // +0x8a9 1 once the center torso's internal structure is damaged
-  int32_t captureable = 0;  // +0x940 set when a mech was left whole for salvage
+  uint8_t mechClass = 0;       // +0x8a0 getMechClass's
+  int32_t chassisBR = 0;       // +0x8a4 the profile's ChassisBR (100 without one)
+  int8_t legStatus = 0;        // +0x8a8 0 sound, 2 one leg gone, 3 both
+  int8_t torsoStatus = 0;      // +0x8a9 1 once the center torso's internal structure is damaged
+  uint8_t armActuator[2] = {};  // +0x8aa the left and right arms' actuators' critical spaces' items
+  uint8_t legActuator[2] = {};  // +0x8ac the left and right legs'
+  uint8_t gyro = 0;            // +0x8ae
+  uint8_t numJumpJets = 0;     // +0x8af
+  float field8b0 = 0;          // +0x8b0
+  int32_t field8b4 = 0;        // +0x8b4
+  int32_t field8b8 = 0;        // +0x8b8
+  int32_t field8bc = 0;        // +0x8bc
+  int32_t field8c0 = 0;        // +0x8c0
+  float field8c4 = 0;          // +0x8c4
+  int32_t field8c8 = 0;        // +0x8c8
+  int32_t field8cc = 0;        // +0x8cc
+  int32_t field8d0 = 0;        // +0x8d0
+  int32_t field8d4 = 0;        // +0x8d4
+  int32_t field8d8 = 0;        // +0x8d8
+  int32_t field8dc = 0;        // +0x8dc
+  float torsoRotation = 0;     // +0x8e0
+  float rightArmRotation = 0;  // +0x8e4
+  float leftArmRotation = 0;   // +0x8e8
+  int32_t field8ec = 0;        // +0x8ec
+  int32_t field8f0 = 0;        // +0x8f0
+  aObject* statusWindow = nullptr;  // +0x8f4
+  int32_t field8f8 = 0;        // +0x8f8
+  int32_t field8fc[12] = {};   // +0x8fc
+  int32_t field92c = 0;        // +0x92c
+  int32_t field930 = 0;        // +0x930
+  float maxTargetDamage = 0;   // +0x934
+  char* ifaceString = nullptr;  // +0x938 in systemHeap
+  int32_t pilotId = 0;         // +0x93c
+  int32_t captureable = 0;     // +0x940 set when a mech was left whole for salvage
+  int32_t notMineYet = 0;      // +0x944
+  int32_t field948 = 0;        // +0x948
+  int32_t descIndex = 0;       // +0x94c
+  int32_t nameIndex = 0;       // +0x950
+  int32_t nameVariant = 0;     // +0x954
 
   BattleMech() { objectClass = 2; }
+  // MCX.EXE 2.99.7.2601 @ 0x00676970 ??_EBattleMech@@UAEPAXI@Z (BattleMech's vector deleting destructor)
+  ~BattleMech() override { BattleMech::destroy(); }
+
+  using Mover::init;
+  int32_t init(ObjectType* type) override;  // +0x00
+  void init() override;                     // +0x04
+  void destroy() override;                  // +0x08
+  vector_3d getPositionFromHS(uint32_t hotSpot) override;  // +0x28
+  int32_t init(FitIniFile* file) override;  // +0x48
+  int32_t setControl(uint32_t controlType, uint32_t dataType, int32_t id) override;  // +0x60
+  // +0xb4 MCX.EXE 2.99.7.2601 @ 0x006768c0 ?isCrippled@BattleMech@@UAEHXZ (BattleMech::isCrippled)
+  int32_t isCrippled() override { return legStatus == 2 || legStatus == 3 ? 1 : 0; }
+  int32_t write(File* file) override;       // +0xd4
   // +0x120 MCX.EXE 2.99.7.2601 @ 0x00682a80 ?isCaptureable@BattleMech@@UAEHXZ (BattleMech::isCaptureable)
   int32_t isCaptureable() override;
+  int32_t calcCV(int maximum) override;     // +0x268
+  // +0x308: BattleMech's own is MC1-133's (0x0067e800); until then battleMechHooks'.
+  int32_t hitInventoryItem(int32_t item, int amount) override {
+    return battleMechHooks.hitInventoryItem != nullptr ? battleMechHooks.hitInventoryItem(this, item, amount) : 0;
+  }
+  // +0x334 MCX.EXE 2.99.7.2601 @ 0x00678820 ?canPowerUp@BattleMech@@UAEHXZ (BattleMech::canPowerUp)
+  int32_t canPowerUp() override { return 1; }
+  // +0x338 MCX.EXE 2.99.7.2601 @ 0x00676940 ?canMove@BattleMech@@UAEHXZ (BattleMech::canMove)
+  int32_t canMove() override { return legStatus != 3 ? 1 : 0; }
+  // +0x33c MCX.EXE 2.99.7.2601 @ 0x00676950 ?canJump@BattleMech@@UAEHXZ (BattleMech::canJump)
+  int32_t canJump() override { return numJumpJets != 0 ? 1 : 0; }
+  // +0x368 MCX.EXE 2.99.7.2601 @ 0x00676960 ?getIfaceName@BattleMech@@UAEPADXZ (BattleMech::getIfaceName)
+  const char* getIfaceName() override { return ifaceString; }
+  // +0x36c MCX.EXE 2.99.7.2601 @ 0x00678220 ?init@BattleMech@@UAEJPAVFile@@@Z (BattleMech::init)
+  virtual int32_t init(File*) { return 0; }
+  virtual float getWeaponHeat(int32_t item);  // +0x370
+  virtual float calcMaxTargetDamage();        // +0x380
+
   // MCX.EXE 2.99.7.2601 @ 0x006785b0 ?calcLegStatus@BattleMech@@QAEJXZ (BattleMech::calcLegStatus)
   int32_t calcLegStatus();
   // MCX.EXE 2.99.7.2601 @ 0x00678630 ?calcTorsoStatus@BattleMech@@QAEJXZ (BattleMech::calcTorsoStatus)
   int32_t calcTorsoStatus();
+  // MCX.EXE 2.99.7.2601 @ 0x00683000 ?damageLoadedComponents@BattleMech@@QAEXXZ (BattleMech::damageLoadedComponents)
+  void damageLoadedComponents();
 };

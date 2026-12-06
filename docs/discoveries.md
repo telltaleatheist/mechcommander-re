@@ -1527,6 +1527,20 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
   quarter and about 40 percent wider than meant (70 meters out).
 - An elemental riding a carrier can't be attacked itself: an attack on it goes to its carrier.
 
+## BattleMechs built from their files (MC1-126)
+
+- A mech's profile makes the same slip as its type's file ("A mech's yield time in a traffic jam is a whole number"
+  above): a `MovementSystem` block's `CrashYieldTime` is thrown away and the mech's yield time becomes the last
+  whole number read before it (`CrashBlockPath`, or an earlier one when that key is missing). No profile on the disc
+  has the block, so every mech keeps its type's numbers; only a modded profile would see it. Kept as the original
+  has it (a fix is listed as a candidate in `docs/fixes.md`).
+- When a mech is saved, its items are written in three groups (its other equipment, its weapons, its ammo), but
+  each group starts again from the first item: where the weapons' and the ammo's records belong, the save holds the
+  first items' records again, as many as the mech has weapons and ammo.
+- A mech's combat value is its chassis rating (100 when the profile gives none) plus every item's own value, broken
+  items left out of the current value.
+- A mech can jump when it has at least one jump jet among its items.
+
 ## Cluster sizes that can't be changed
 
 `gamesys.fit` has `ClusterSizeSRM` and `ClusterSizeLRM` (the shipped file says 1 and 5). The game reads them and then

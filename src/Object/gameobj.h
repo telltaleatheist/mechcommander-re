@@ -11,6 +11,7 @@
 #include <new>
 
 #include "Lib/cvmath.h"
+#include "crt/acos.h"
 #include "Object/contact.h"
 #include "Object/objque.h"
 #include "ai/move.h"
@@ -36,6 +37,12 @@ struct frame_of_ref {
     j = UnitY;
     k = UnitZ;
     return *this;
+  }
+  // MCX.EXE 2.99.7.2601 @ 0x0067af50 ?my_acos@frame_of_ref@@QAEMM@Z (frame_of_ref::my_acos)
+  double myAcos(float x) const {
+    if (!(double(x) >= -1.0)) x = -1.0f;  // 0x67af56 (NaN too)
+    if (double(x) > 1.0) x = 1.0f;         // 0x67af6d
+    return crt_acos(x);
   }
 };
 
