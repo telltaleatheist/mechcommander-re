@@ -298,11 +298,14 @@ the compiler checked them:
 
 The game's state the ported built-ins read goes through `ablGameState` (the mission's clock and time limit, the
 pilots and their statuses, the timers, the tick count, whether this is a network server): the game fills it from
-its objects as their classes are ported. `gettimeleft` is -1 with no limit; `checktimer` the seconds left on a timer as an unsigned
-difference (a timer run out reads as about 4.29 million); `getwarriorstatus` -1 for no such pilot;
-`getrelativepositiontopoint` reads its angle and distance as reals whatever their type; `getglobalvalue` /
-`setglobalvalue` share 50 words among a mission's scripts (another index gives 0 or changes nothing);
-`sendmessage` keeps its code and parameter for `getmessage`, and on a network server sends and logs it (the
+its objects as their classes are ported. `gettimeleft` is the seconds left (not below 0), or -1 with no limit; `checktimer` the seconds left on a timer as an unsigned
+difference (a timer run out reads as about 4.29 million; 0 for none); `getwarriorstatus` a pilot's status by the mission's pilot number (1 up), -1 for no such pilot;
+`getrelativepositiontopoint` gives the point (x, y) at an angle and distance from another, both read as reals whatever
+their type; `getglobalvalue` /
+`setglobalvalue` share 50 words among a mission's scripts, typed as integers, reals kept as their bits (another index
+gives 0 or changes nothing);
+`sendmessage` keeps its code and parameter for `getmessage` (which puts the last code and parameter into the
+variables), and on a network server sends and logs it (the
 1,000th stops the game with the log written to `scriptmsg.dbg`).
 
 ## Runtime errors
@@ -451,30 +454,16 @@ pilot while it runs, or `selectwarrior`'s), or in a unit's orders (`IsUnitOrder`
 `orderpowerup`, `orderpowerdown`, `orderattackobject`, `orderattackcontact`, `orderwithdraw`, `orderrefit`,
 `orderloadelementals`, `orderdeployelementals`; and the radio `setradio`, `playspeech`.
 
+### What each built-in answers
+
 What each of these answers (a unit's form is the ids above; "none" is no such object):
 
-- `print(value)`: an integer, char, real (to four places) or string, to the debugger (with the module, file and line),
-  else to the tactical map's chat window. The compiler takes it only with the debugger or "print_on".
-- `concat(string, value)`: the value (an integer, char, real to four places, or string) appended to the string's
-  memory, unchecked: a longer result runs on over what follows it in the heap, as in the original. Returns 0.
 - `fatal(code, message)`: the game stops with the message. (The original also formats "ABL FATAL: [code] message" into
   a 512-byte buffer it never uses; left out.) With the debugger, the code, message, module, file and line are printed
   to it and the script stops in its debug mode instead.
-- `assert(condition, code, message)`: the game stops when the condition is 0 (with the debugger: as fatal's).
 - `gettime`: the mission's clock, in seconds.
-- `gettimeleft`: the seconds left of the mission's time limit (not below 0), or -1 with none.
-- `getwarriorstatus`: a pilot's status by the mission's pilot number (1 up), or -1 for none.
 - `setordermode`: the argument is not used: whether the orders were the unit's (then cleared).
-- `checktimer`: the seconds left on a timer (SetTimer's), unsigned: one run out reads as about 4.29 million; 0 for
-  none.
-- `terrainobjectid`: a terrain object's id from its map row and column.
-- `getglobalvalue`: one of the 50 values the mission's scripts share (0 outside them). A real, but typed as an
-  integer: its bits.
-- `relpospoint(point, angle, distance, flags, result)`: the point (x, y) at an angle and distance from another. The
-  angle and distance are read as reals whatever their type.
-- `sendmessage(code, param)`: kept for getmessage, and on a network game's server sent to the players and logged (the
-  1000th stops the game, after writing the log to scriptmsg.dbg).
-- `getmessage(param)`: the last message's code, its parameter into the variable.
+- `getterrainobjectpartid`: a terrain object's id from its map row and column.
 - `getid`: the selected object's part id; 0 with none.
 - `selectobject`: selects an object by part id: the one selected before's id (0 for none), or -1 when there is no such
   object (the selection then stays).
@@ -510,12 +499,11 @@ What each of these answers (a unit's form is the ids above; "none" is no such ob
 - `endtimer(id)`: a procedure (0). Stops one of the mission's timers (7 to 14).
 - `setobjectivetimer(objective, seconds)`: the scenario's answer.
 - `playdigitalmusic`: each of these four plays only with a sound system, and gives 0.
-- `stopmusic`: the 0 goes over whatever is on top of the stack: nothing is pushed for it.
 - `playbetty`: betty's sample: what the sound system answers.
 - `objecttypeid`: an object's type's number in the object file; -1 with none.
-- `setobjactive(unit, active)`: wakes an object (active 1) or puts it to sleep (anything else); how many changed. A
+- `setobjectactive(unit, active)`: wakes an object (active 1) or puts it to sleep (anything else); how many changed. A
   unit's movers stop at the first already so: those after it are left.
-- `relposobject(object, angle, distance, flags, result)`: a procedure (0). The point at an angle and distance from an
+- `getrelativepositiontoobject(object, angle, distance, flags, result)`: a procedure (0). The point at an angle and distance from an
   object, as the object works it out. The angle and distance are read as reals whatever their type.
 - `getfireranges(ranges)`: the short, medium and long weapon ranges and the scenario's fourth into the array. Gives
   back no type (0) and pushes nothing.
@@ -537,7 +525,6 @@ What each of these answers (a unit's form is the ids above; "none" is no such ob
 - `getpilotwounds(part)`: a mover's pilot's wounds; 0.
 - `getobjectdamage(part)`: a building's or terrain object's damage, a percentage of what destroys it (rounded down);
   with no level for its class, the damage times 100. 0 for the rest.
-- `getobjectmaxdmg(part)`: a building's or terrain object's damage points.
 - `setobjectdamage(part, percent)`: a building or terrain object hit until its damage is that much of what destroys it
   (at most 100); never repaired. On a network game's client, nothing (the server's hit comes to it).
 - `damageobject(target, attacker, weapon, damage, location, unused, angle)`: a shot at an object, or at each of a unit's
@@ -556,7 +543,7 @@ What each of these answers (a unit's form is the ids above; "none" is no such ob
   building's appearance's state and sub-state (setTypeId).
 - `getsalvage(part, count, firsts, seconds)`: count entries of both arrays made -1, then an object's salvage items'
   two numbers put in (as many as it has, up to count).
-- `captureobject(part, how)`: the selected mover's pilot ordered to capture it.
+- `ordercapture(part, how)`: the selected mover's pilot ordered to capture it.
 - `setcaptureable(part, on)`: whether it can be captured (on 1). In a network game it is first let go.
 - `iscaptured(id)`: how many of a unit's movers are captured, or 1 for a captured object (0).
 - `iscapturable(part)`: whether it can be captured now (isCaptureable).
@@ -607,7 +594,6 @@ What each of these answers (a unit's form is the ids above; "none" is no such ob
   the challenger, -2 when the first isn't a mover.
 - `setintegermemory(cell, value)`: the selected pilot's memory cell.
 - `setrealmemory(cell, value)`: the same cells as reals.
-- `hasmovepath`: whether the selected pilot has a move path and no move goal set.
 - `sortweapons(list, a, b)`: the selected mover's weapons in the list sorted (Mover::sortWeapons, with 50 words of its
   own to work in).
 - `getvisualrange(mover)`: how far it sees; -1 for a unit's id. Anything not a mover leaves the argument there, as the
@@ -615,8 +601,6 @@ What each of these answers (a unit's form is the ids above; "none" is no such ob
 - `getintegermemory(cell)`: the selected pilot's memory cell.
 - `getrealmemory(cell)`: the selected pilot's memory cell as a real.
 - `getalarmtriggers(list)`: what set off the alarm the selected pilot's brain runs for, into the list; how many.
-- `orderwait(seconds, flag)`: the selected pilot ordered to wait, the seconds rounded to nearest (the original's own:
-  add 1.5 * 2^52, keep the double's low word). A unit's orders stop the game (not supported).
 - `ordermoveto(position, flag)`: the selected pilot (or, in a unit's orders, the group) ordered there: what the order
   gives.
 - `ordermovetoobject(object, flag)`: ordered to the object (the unit's order takes 1 for the flag): what the order
@@ -625,8 +609,6 @@ What each of these answers (a unit's form is the ids above; "none" is no such ob
 - `orderattackcontact(a, b, c, flag)`: the selected pilot ordered to attack the selected contact (in a unit's orders
   too): what the order gives; -2 with no contact.
 - `playspeech(pilot, message)`: the pilot's radio message played (as setradio names pilots). 0.
-- `getweaponammo(mover, weapon)`: its shots left for the weapon (the number through a real first: past 2^24 it
-  rounds); -1 when not a mover.
 - `getsensorsworking(mover)`: whether its sensors work (SensorSystem::enabled); -1 when not a mover or with none.
 - `orderrefit(bay, how)`: the selected mover's pilot ordered to refit from a part of class 2 (a refit vehicle's bay).
 - `getweaponranges(object, ranges)`: a mover's ranges into three reals: its current weapon's short range (-1 with
