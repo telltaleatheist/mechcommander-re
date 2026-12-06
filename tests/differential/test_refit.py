@@ -260,8 +260,9 @@ class Refit(MoverPaths):
             pass
 
     def vcall(self, addr, slot, args, what):
-        if slot == 8 and self.kinds.get(addr) == ELEMENTAL:
-            # (an elemental's own destroy does nothing: its parts are given back by Mover's, as the mover's)
+        if slot == 8 and self.kinds.get(addr) in (ELEMENTAL, VEHICLE):
+            # (the vtables here are the plain mover's: Mover's destroy runs on both sides; the vehicle's own is
+            # compared by diff_gvehicles)
             self.call(self.o.r32(VT_MOVER + 8), ecx=addr)
             self.probe.probe_rf_destroy(self.ports[addr])
             return None
