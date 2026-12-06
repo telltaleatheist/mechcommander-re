@@ -14,6 +14,7 @@
 #include "Lib/Routines.h"
 #include "Lib/aError.h"
 #include "Object/gameobj.h"
+#include "Object/mech.h"
 #include "Object/objblck.h"
 #include "Object/object.h"
 #include "Object/objque.h"
@@ -1200,7 +1201,12 @@ void MoveChunk::build(GameObject* mover, MovePath* path1, MovePath* path2) {
   MechWarrior* pilot = mover->getPilot();
   // FIX (A): docs/fixes.md (MoveChunk::build).
   run = pilot != nullptr ? pilot->moveOrders.running : 0;
-  if (run != 0 && mover->objectClass == 2) run = !(moveHooks.mechCantRun && moveHooks.mechCantRun(mover));
+  if (run != 0 && mover->objectClass == 2) {
+    if (const auto* mech = dynamic_cast<const BattleMech*>(mover))
+      run = mech->legStatus == 0 ? 1 : 0;  // 0x6bc5cf: +0x8a8
+    else
+      run = !(moveHooks.mechCantRun && moveHooks.mechCantRun(mover));
+  }
   data = 0;
 }
 

@@ -88,6 +88,10 @@ struct BattleMechHooks {
   int32_t (*handleWeaponHit)(BattleMech* mech, _WeaponShotInfo* shot, int32_t addChunk) = nullptr;
   // Jet::setOwner (0x00672f60). Unset: none.
   void (*setJetOwner)(GameObject* jet, BaseObject* owner) = nullptr;
+  // BattleMech::handleCriticalHit (0x0067f080, slot +0x378; MC1-133). Unset: none.
+  void (*handleCriticalHit)(BattleMech* mech, int32_t location, int32_t critical) = nullptr;
+  // BattleMech::handleEjection (0x0067e6a0, slot +0x360; MC1-133). Unset: Mover's, 0.
+  int32_t (*handleEjection)(BattleMech* mech) = nullptr;
 };
 extern const int8_t MechStateByGesture[28];  // 0x00790bc0
 extern BattleMechHooks battleMechHooks;
@@ -164,6 +168,12 @@ class BattleMech : public Mover {
   // +0x36c MCX.EXE 2.99.7.2601 @ 0x00678220 ?init@BattleMech@@UAEJPAVFile@@@Z (BattleMech::init)
   virtual int32_t init(File*) { return 0; }
   virtual float getWeaponHeat(int32_t item);  // +0x370
+  // MCX.EXE 2.99.7.2601 @ 0x0067a990 ?netUpdateMovement@BattleMech@@UAEXXZ (BattleMech::netUpdateMovement)
+  virtual void netUpdateMovement();  // +0x374
+  // +0x378 0x0067f080 ?handleCriticalHit@BattleMech@@UAEXJJ@Z: battleMechHooks'.
+  virtual void handleCriticalHit(int32_t location, int32_t critical) {
+    if (battleMechHooks.handleCriticalHit != nullptr) battleMechHooks.handleCriticalHit(this, location, critical);
+  }
   virtual float calcMaxTargetDamage();        // +0x380
   // +0x50 0x0067e450 ?calcHitLocation@BattleMech@@UAEJPAVGameObject@@JJJ@Z: battleMechHooks'.
   int32_t calcHitLocation(GameObject* attacker, int32_t weapon, int32_t source, int32_t type) override {
@@ -175,6 +185,15 @@ class BattleMech : public Mover {
     return battleMechHooks.handleWeaponHit != nullptr ? battleMechHooks.handleWeaponHit(this, shot, addChunk)
                                                       : GameObject::handleWeaponHit(shot, addChunk);
   }
+  // +0x360 0x0067e6a0 ?handleEjection@BattleMech@@UAEJXZ: battleMechHooks'.
+  int32_t handleEjection() override {
+    return battleMechHooks.handleEjection != nullptr ? battleMechHooks.handleEjection(this) : Mover::handleEjection();
+  }
+  int32_t updateCriticalHitChunks(int32_t which) override;  // +0x248
+  int32_t buildStatusChunk() override;                      // +0x254
+  int32_t handleStatusChunk(int32_t, uint32_t word) override;  // +0x258
+  int32_t buildMoveChunk() override;                        // +0x260
+  int32_t handleMoveChunk(uint32_t word) override;          // +0x264
   void handleStaticCollision() override;      // +0x40
   int32_t getSpeedState() override;           // +0x1d4
   int32_t crashAvoidanceSystem() override;    // +0x228
@@ -197,6 +216,9 @@ class BattleMech : public Mover {
   // MCX.EXE 2.99.7.2601 @ 0x006796f0 ?updateMovePath@BattleMech@@QAEHAAD0AAMAAJ222@Z (BattleMech::updateMovePath)
   int32_t updateMovePath(int8_t& steer, int8_t& throttle, float& turn, int32_t& gesture, int32_t& newMode,
                          int32_t& low, int32_t& high);
+  // MCX.EXE 2.99.7.2601 @ 0x0067a440 ?netUpdateMovePath@BattleMech@@QAEHAAD0AAMAAJ222@Z (BattleMech::netUpdateMovePath)
+  int32_t netUpdateMovePath(int8_t& steer, int8_t& throttle, float& turn, int32_t& gesture, int32_t& newMode,
+                            int32_t& low, int32_t& high);
   // MCX.EXE 2.99.7.2601 @ 0x00679e10 ?setNextMovePath@BattleMech@@QAEXAADAAJ@Z (BattleMech::setNextMovePath)
   void setNextMovePath(int8_t& throttle, int32_t& gesture);
   // MCX.EXE 2.99.7.2601 @ 0x00679e60 ?updateTorso@BattleMech@@QAEXM@Z (BattleMech::updateTorso)

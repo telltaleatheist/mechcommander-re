@@ -5,6 +5,7 @@
 #include "Object/dyn.h"
 #include "Object/gameobj.h"
 #include "Object/gvehicl.h"
+#include "Object/mech.h"
 #include "Object/mover.h"
 #include "Object/warrior.h"
 
@@ -72,6 +73,8 @@ void act(GameObject* mover, int32_t slot) {
     static_cast<Mover*>(mover)->updateMovement();
   else if (slot == 0x370)
     static_cast<GroundVehicle*>(mover)->netUpdateMovement();
+  else if (auto* mech = slot == 0x374 ? dynamic_cast<BattleMech*>(mover) : nullptr)
+    mech->netUpdateMovement();
   else
     moverHooks.call(mover, slot, 0);
 }

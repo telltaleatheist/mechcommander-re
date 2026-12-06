@@ -1493,6 +1493,420 @@ void BattleMech::updateMovement() {
   updateTorso(turn);
 }
 
+// ---- Network games. docs/mechs.md, "Network games".
+
+// MCX.EXE 2.99.7.2601 @ 0x0067a440 ?netUpdateMovePath@BattleMech@@QAEHAAD0AAMAAJ222@Z (BattleMech::netUpdateMovePath)
+int32_t BattleMech::netUpdateMovePath(int8_t& steer, int8_t& throttle, float& turn, int32_t& gesture,
+                                      int32_t& newMode, int32_t&, int32_t&) {
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return 0;  // FIX (A): no pilot, no path
+  MechControlData* const orders = ordersOf(this);
+  MovePath* const path = p->getMovePath();
+  const int8_t leg = legStatus;
+  const int32_t running = leg == 0 && moveChunk.run != 0 ? 1 : 0;
+  // FIX (A): no orders, a throttle of 0.
+  const int8_t ordered = orders != nullptr ? orders->throttle : int8_t(0);
+  throttle = ordered;
+  turn = 0.0f;
+  if ((leg != 0 && leg != 1 && leg != 2) || path == nullptr || path->numSteps < 1) {  // FIX (A): no path
+    gesture = 1;
+    return 0;
+  }
+  if (path->curStep == path->numSteps) return 1;
+  const vector_3d* step = stepPoint(path, path->curStep);
+  if (step == nullptr) {  // FIX (A): a step past the list, none left
+    gesture = 1;
+    return 0;
+  }
+  vector_3d point = *step;
+  lastValidPosition = point;
+  const float distance = distanceFrom(point);
+  distanceFrom(path->goal);  // 0x67a525: its answer is dropped
+  const float margin = MoveMarginOfError[path->curStep == path->numSteps - 1 ? 1 : 0];
+  if (x87Below(double(distance), double(margin))) {
+    p->moveOrders.rerouteTime = events.scenarioTime;
+    path->curStep++;
+    if (path->curStep >= path->numSteps) return 1;
+    step = stepPoint(path, path->curStep);
+    if (step == nullptr) {  // FIX (A)
+      gesture = 1;
+      return 0;
+    }
+    if (path->stepList[path->curStep].direction > 7) {
+      gesture = 6;
+      return 0;
+    }
+    point = *step;
+  } else if (path->stepList[path->curStep].direction > 7) {
+    gesture = 6;
+    return 0;
+  }
+  const float facing = relFacingTo(point, 6);
+  const int32_t mode = p->moveOrders.moveMode;
+  const int32_t goal = p->moveOrders.moveModeGoal;
+  auto pause = [&](int32_t next) {
+    p->pausePath();
+    newMode = next;
+    return 0;
+  };
+  const float limit = float(dynamicsRate(this, &MechDynamicsType::maxMechYawRate));
+  auto steerTo = [&]() { steer = low8(crt_ftol(double(turn) / double(limit) * 64.0)); };
+  if (mode == 1) {
+    if (goal == 1) {
+      if (leg == 2) {
+        gesture = 5;
+        throttle = 100;
+      } else if (running != 0) {
+        throttle = 100;
+        gesture = 3;
+      } else {
+        gesture = 2;
+      }
+      if (!(x87Below(double(facing), -5.0) || double(facing) > 5.0)) return 0;
+      const double wanted = -(double(facing) / double(shell.frameLength));
+      turn = float(wanted);
+      if (wanted > double(limit)) {
+        turn = limit;
+      } else if (x87Below(double(float(wanted)), -double(limit))) {
+        turn = -limit;
+      } else if (gesture == 2) {
+        throttle = low8(walkThrottle(this, ordered));
+      }
+      steerTo();
+      return 0;
+    }
+    if (goal == 2) return pause(4);
+    if (goal == 3) return pause(3);
+    if (goal == 4) return pause(4);
+    return pause(1);
+  }
+  if (mode == 2) {
+    if (goal == 1) return pause(3);
+    if (goal == 2) {
+      gesture = 4;
+      const double back = x87Below(double(facing), 0.0) ? double(facing) + 180.0 : double(facing) - 180.0;
+      turn = float(-(back / double(shell.frameLength)));
+      if (double(turn) > double(limit)) {
+        turn = limit;
+        throttle = low8(int32_t(ordered) - 10);
+      } else if (-double(limit) > double(turn)) {
+        turn = -limit;
+        throttle = low8(int32_t(ordered) - 10);
+      } else {
+        throttle = low8(walkThrottle(this, ordered));
+      }
+      steerTo();
+      return 0;
+    }
+    if (goal == 3) return pause(3);
+    if (goal == 4) return pause(4);
+    return pause(1);
+  }
+  if (goal == 1 || goal == 3) return pause(3);
+  if (goal == 2 || goal == 4) return pause(4);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067a990 ?netUpdateMovement@BattleMech@@UAEXXZ (BattleMech::netUpdateMovement)
+void BattleMech::netUpdateMovement() {
+  MechControlData* const orders = ordersOf(this);  // FIX (A): no orders, none written
+  MechActor* const actor = actorOf(this);
+  MechWarrior* const p = pilot;
+  int32_t low = 0x23;
+  int32_t high = 100;
+  auto fullThrottle = [&] {
+    if (orders != nullptr) orders->throttle = low8(high);
+  };
+  // FIX (A): no actor, as if it answered 0.
+  auto ask = [&](int32_t g) { return actor != nullptr ? actor->setGestureGoal(g) : 0; };
+  auto sound = [&](uint32_t bite) {
+    if (soundSystem != nullptr) soundSystem->playDigitalSample(bite, 1, this, 0, 0);  // FIX (A): no sound system
+  };
+  auto clear = [&] {
+    if (p != nullptr) p->clearMoveOrders();  // FIX (A): no pilot
+  };
+  const int32_t body = getBodyState();
+  MovePath* const path = p != nullptr ? p->getMovePath() : nullptr;  // FIX (A): no pilot, no path
+  const vector_3d* const step = stepPoint(path, path != nullptr ? path->curStep : -1);
+  if (step != nullptr) {  // FIX (A): no path or step, no stop at its end
+    const float distance = distanceFrom(*step);
+    if (path->numStepsWhenNotPaused > 0 && body == 0) startUpThisFrame = 1;
+    if (path->curStep >= path->numSteps - 1 && x87Below(double(distance), double(MoveMarginOfError[1]))) {
+      startUpThisFrame = 0;
+      int32_t wanted = -1;
+      switch (statusChunk.field04) {
+        case 1:
+          if (body != 1) {
+            if (body == 0) sound(0x3d);
+            wanted = 1;
+          }
+          break;
+        case 2:
+          if (body != 0) {
+            sound(0x3c);
+            wanted = 0;
+          }
+          break;
+        case 3:
+          if (body != 8) wanted = 8;
+          break;
+        case 4:
+          if (body != 7) wanted = 7;
+          break;
+        default: break;
+      }
+      if (wanted != -1) {
+        clear();
+        ask(wanted);
+        fullThrottle();
+        return;
+      }
+    }
+  }
+  if (disableThisFrame != 0) {
+    if (ask(powerDownGesture(this)) == 0) {
+      disableThisFrame = 0;
+      shutDownThisFrame = 0;
+      startUpThisFrame = 0;
+      field8cc = 0;
+      field8c8 = 0;
+    }
+    fullThrottle();
+    return;
+  }
+  if (shutDownThisFrame != 0) {
+    const uint32_t r = uint32_t(ask(0));
+    if (r == 0 || r == 0xeade0001u) {
+      shutDownThisFrame = 0;
+      startUpThisFrame = 0;
+      if (r == 0xeade0001u) status = 5;
+    }
+    fullThrottle();
+    return;
+  }
+  if (startUpThisFrame != 0) {
+    const uint32_t r = uint32_t(ask(1));
+    if (r == 0 || r == 0xeade0001u) {
+      startUpThisFrame = 0;
+      shutDownThisFrame = 0;
+      if (r == 0xeade0001u) status = 0;
+    }
+    fullThrottle();
+    return;
+  }
+  if (status == 4 || status == 5 || status == 1) return;
+  if (isCaptured() != 0) return;
+  if (double(field170) > -1.0) return;
+  if (updateJump() != 0) return;
+  if (pivotTo() != 0) return;
+  int8_t steer = 0;
+  int8_t throttle = -1;
+  float turn = 0.0f;
+  int32_t gesture = -1;
+  int32_t newMode = -1;
+  updateMoveStateGoal();
+  netUpdateMovePath(steer, throttle, turn, gesture, newMode, low, high);
+  if (newMode != -1 && p != nullptr) p->moveOrders.moveMode = newMode;  // FIX (A): no pilot
+  setControlSettings(steer, throttle, turn, gesture, low, high);
+  updateTorso(turn);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067f0d0 ?updateCriticalHitChunks@BattleMech@@UAEJJ@Z (BattleMech::updateCriticalHitChunks)
+int32_t BattleMech::updateCriticalHitChunks(int32_t which) {
+  for (int32_t i = 0; i < numCriticalHitChunks[which]; i++) {
+    // FIX (A): a count past the chunks' bytes reads no further.
+    const int32_t at = which * 0x80 + i;
+    if (at < 0 || at >= int32_t(sizeof criticalHitChunks)) break;
+    const uint8_t chunk = (&criticalHitChunks[0][0])[at];
+    handleCriticalHit(chunk >> 4, chunk & 0xf);
+  }
+  numCriticalHitChunks[which] = 0;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067f150 ?buildStatusChunk@BattleMech@@UAEJXZ (BattleMech::buildStatusChunk)
+int32_t BattleMech::buildStatusChunk() {
+  StatusChunk* const chunk = &statusChunk;
+  chunk->field1a = -1;
+  chunk->field1c = -1;
+  chunk->field04 = 0;
+  chunk->field08 = 0;
+  chunk->field0c = 0;
+  chunk->field10 = 0;
+  chunk->field14 = 0;
+  chunk->field18 = 0;
+  chunk->field20 = 0;
+  chunk->field24 = 0;
+  chunk->field28 = 0;
+  const uint32_t body = uint32_t(getBodyState());
+  const MechActor* const actor = actorOf(this);
+  // 0x67f3d0: body states 0..8 as the chunk sends them; a gesture of 1 counts as state 0.
+  static constexpr int32_t kSent[9] = {2, 1, 0, 0, 0, 0, 0, 4, 3};
+  const uint32_t state = actor != nullptr && actor->gesture == 1 ? 0 : body;  // FIX (A): no actor, the body state
+  chunk->field04 = state <= 8 ? kSent[state] : 0;
+  if (MechWarrior* const p = pilot) {
+    if (jumping != 0) {
+      chunk->field24 = 1;
+      int32_t row = 0, col = 0;
+      worldCoordToMapCell(jumpGoal, row, col);
+      chunk->field1a = int16_t(row);
+      chunk->field1c = int16_t(col);
+    } else if (GameObject* target = p->getLastTarget()) {
+      const int32_t objectClass = target->objectClass;
+      switch (objectClass) {
+        case 1:
+        case 0x10:
+        case 0x13:
+        case 0x15:
+        case 0x16:
+        case 0x17:
+        case 0x18:
+        case 0x19:
+        case 0x1b:
+        case 0x1e:
+        case 0x1f:
+        case 0x20: {
+          const int32_t part = target->partId;
+          chunk->field08 = 2;
+          chunk->field0c = part;
+          const int32_t offset = part - 0x1000;
+          chunk->field10 = offset / 0xc80;
+          const int32_t rest = offset % 0xc80;
+          chunk->field14 = rest / 8;
+          chunk->field18 = uint8_t(uint8_t(rest) - uint8_t(chunk->field14 * 8));
+          break;
+        }
+        case 2:
+        case 3:
+        case 4:
+          chunk->field08 = 1;
+          chunk->field0c = static_cast<Mover*>(target)->netRosterIndex;
+          break;
+        case 0x1c: {
+          const int32_t part = target->partId;
+          chunk->field08 = 3;
+          chunk->field0c = part;
+          chunk->field10 = 0x80;
+          chunk->field14 = int32_t(uint32_t(part) - 0x802c8u);
+          break;
+        }
+        case 0x1d: {
+          const int32_t part = target->partId;
+          chunk->field08 = 3;
+          chunk->field0c = part;
+          const int32_t offset = part - 0x7d000;
+          chunk->field10 = offset / 100;
+          chunk->field14 = offset % 100;
+          break;
+        }
+        default: Fatal(uint32_t(objectClass), " BattleMech.buildStatusChunk: bad target type ", nullptr);
+      }
+    }
+  }
+  statusChunk.field20 = field790;
+  statusChunk.pack(this);
+  StatusChunk copy;
+  copy.field28 = statusChunk.field28;
+  copy.unpack(this);
+  if (statusChunk.equalTo(&copy) == 0) Fatal(0, " BAD status chunk in mech: save stchunk.dbg file! ", nullptr);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067f430 ?handleStatusChunk@BattleMech@@UAEJJK@Z (BattleMech::handleStatusChunk)
+int32_t BattleMech::handleStatusChunk(int32_t, uint32_t word) {
+  StatusChunk* const chunk = &statusChunk;
+  chunk->field1a = -1;
+  chunk->field1c = -1;
+  chunk->field28 = 0;
+  chunk->field04 = 0;
+  chunk->field08 = 0;
+  chunk->field0c = 0;
+  chunk->field10 = 0;
+  chunk->field14 = 0;
+  chunk->field18 = 0;
+  chunk->field20 = 0;
+  chunk->field24 = 0;
+  chunk->field28 = int32_t(word);
+  chunk->unpack(this);
+  if (StatusChunkUnpackErr != 0) return 0;
+  int32_t part = 0;
+  if (chunk->field24 == 0 && int8_t(chunk->field08) > 0) {
+    if (chunk->field08 == 1) {
+      part = warriorHooks.rosterMover(chunk->field0c)->partId;  // 0x67f4ba: MPlayer's roster
+    } else if (int8_t(chunk->field08) > 1 && int8_t(chunk->field08) < 4) {
+      part = chunk->field0c;
+    }
+  }
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return 0;
+  bool set = true;
+  GameObject* target = nullptr;
+  if (part != 0) {
+    GameObject* last = p->getLastTarget();
+    if (last != nullptr && last->partId == part) {
+      set = false;
+    } else {
+      // FIX (A): no list of objects, none found.
+      target = objectList != nullptr ? static_cast<GameObject*>(objectList->findObjectFromPart(part)) : nullptr;
+    }
+  }
+  if (set) p->setLastTarget(target, 0, 0);
+  if (field790 == 0 && chunk->field20 != 0) {
+    field790 = 1;
+    handleEjection();
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067f540 ?buildMoveChunk@BattleMech@@UAEJXZ (BattleMech::buildMoveChunk)
+int32_t BattleMech::buildMoveChunk() {
+  MechWarrior* const p = pilot;
+  moveChunk.init();
+  if (p != nullptr) {
+    p->getMovePath();
+    moveChunk.build(this, p->moveOrders.movePath[0], p->moveOrders.movePath[1]);
+  }
+  moveChunk.pack(this);
+  MoveChunk copy;
+  copy.init();
+  copy.data = moveChunk.data;
+  copy.unpack(this);
+  if (MoveChunkUnpackErr != 0) {
+    moveChunk.init();
+    moveChunk.build(this, nullptr, nullptr);
+    moveChunk.pack(this);
+    return 0;
+  }
+  if (moveChunk.equalTo(this, &copy) == 0) Fatal(0, " Bad mech movechunk: save mvchunk.dbg file! ", nullptr);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067f6f0 ?handleMoveChunk@BattleMech@@UAEJK@Z (BattleMech::handleMoveChunk)
+int32_t BattleMech::handleMoveChunk(uint32_t word) {
+  moveChunk.init();
+  moveChunk.data = word;
+  moveChunk.unpack(this);
+  if (MoveChunkUnpackErr != 0) return 0;
+  // FIX (A): no pilot, no path to set.
+  if (MechWarrior* const p = getPilot()) {
+    MovePath* const path = p->getMovePath();
+    if (path != nullptr) {
+      path->setMoveChunk(&moveChunk);
+      if (path->numStepsWhenNotPaused > 1) {
+        int32_t step = path->numStepsWhenNotPaused - 1;
+        while (step > 0) {
+          const float left = distanceFrom(path->stepList[step].destination);
+          if (!(left > MapCellDiagonal)) break;
+          step--;
+        }
+        path->curStep = step;
+      }
+    }
+  }
+  statusChunk.data = 1;
+  return 0;
+}
+
 // ---- Jumps, crash avoidance, mines and static collisions. docs/mechs.md, "Jumps, mines and collisions".
 
 namespace {

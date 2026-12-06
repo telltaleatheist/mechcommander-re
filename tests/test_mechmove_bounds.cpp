@@ -559,3 +559,80 @@ TEST(mechmove_mine_check_off_the_map_and_at_its_edge) {
   map.map = nullptr;
   deleteMech(m);
 }
+
+namespace {
+int32_t criticalCalls = 0;
+}  // namespace
+
+// netUpdateMovePath with no pilot (the original reads its path through address 0), no orders (their throttle through
+// 0), a current step past the path's 200 (read past the list) and no dynamics (the yaw rate through 0): 0, a throttle
+// of 0, gesture 1 for the step, the walk asked for with no dynamics.
+TEST(mechnet_move_path_with_no_pilot_orders_or_dynamics_and_a_step_past_the_list) {
+  World world;
+  Type t;
+  BattleMech* m = newMech(&t.type);
+  int8_t steer = 7, throttle = 7;
+  float turn = 3.0f;
+  int32_t gesture = -1, newMode = -1, low = 0x23, high = 100;
+  EXPECT(m->netUpdateMovePath(steer, throttle, turn, gesture, newMode, low, high) == 0);
+  EXPECT(steer == 7 && throttle == 7 && gesture == -1);
+  MechWarrior* pilot = newPilot(m);
+  setPath(pilot, 250, 220, 0.0f, 0.0f);
+  EXPECT(m->netUpdateMovePath(steer, throttle, turn, gesture, newMode, low, high) == 0);
+  EXPECT(throttle == 0 && turn == 0.0f && gesture == 1);
+  setPath(pilot, 2, 0, 500.0f, 300.0f);
+  pilot->moveOrders.moveMode = pilot->moveOrders.moveModeGoal = 1;
+  t.type.dynamics = nullptr;
+  gesture = -1;
+  EXPECT(m->netUpdateMovePath(steer, throttle, turn, gesture, newMode, low, high) == 0);
+  EXPECT(gesture == 2);
+  m->pilot = nullptr;
+  deletePilot(pilot);
+  deleteMech(m);
+}
+
+// netUpdateMovement with no pilot, orders, actor or sound system (the original reads and writes through address 0),
+// then at its path's last point with the chunk asking to stand up, and with a current step past the list: nothing
+// asked of what isn't there, the start-up cleared, the step not read.
+TEST(mechnet_movement_with_no_pilot_orders_actor_or_sound_and_a_step_past_the_list) {
+  World world;
+  Type t;
+  BattleMech* m = newMech(&t.type);
+  m->netUpdateMovement();
+  MechWarrior* pilot = newPilot(m);
+  setPath(pilot, 1, 0, 0.0f, 0.0f);
+  m->statusChunk.field04 = 1;
+  m->netUpdateMovement();
+  EXPECT(m->startUpThisFrame == 0);
+  setPath(pilot, 250, 220, 0.0f, 0.0f);
+  m->statusChunk.field04 = 0;
+  m->netUpdateMovement();
+  m->pilot = nullptr;
+  deletePilot(pilot);
+  deleteMech(m);
+}
+
+// buildStatusChunk with no actor (the original reads its gesture through address 0): the body state's, 0, sent as 2.
+// updateCriticalHitChunks with a count past the chunks' 0x100 bytes (the original reads past them): the second
+// list's 0x80 handled, the first's 0x100 (both lists, inside the mech). handleMoveChunk with no pilot (its path
+// through 0): nothing set, the status chunk's word marked.
+TEST(mechnet_chunks_with_no_actor_or_pilot_and_critical_hits_past_their_list) {
+  World world;
+  Type t;
+  BattleMech* m = newMech(&t.type);
+  EXPECT(m->buildStatusChunk() == 0);
+  EXPECT(m->statusChunk.field04 == 2);
+  battleMechHooks.handleCriticalHit = [](BattleMech*, int32_t, int32_t) { criticalCalls++; };
+  criticalCalls = 0;
+  m->numCriticalHitChunks[1] = 0x200;
+  EXPECT(m->updateCriticalHitChunks(1) == 0);
+  EXPECT(criticalCalls == 0x80 && m->numCriticalHitChunks[1] == 0);
+  criticalCalls = 0;
+  m->numCriticalHitChunks[0] = 0x100;
+  EXPECT(m->updateCriticalHitChunks(0) == 0);
+  EXPECT(criticalCalls == 0x100 && m->numCriticalHitChunks[0] == 0);
+  m->statusChunk.data = 0;
+  EXPECT(m->handleMoveChunk(0) == 0);
+  EXPECT(m->statusChunk.data == 1);
+  deleteMech(m);
+}

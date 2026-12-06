@@ -239,6 +239,38 @@ PROBE uint32_t probe_bm_heights_twin(const float* table) {
   auto it = heightTwins.find(table);
   return it != heightTwins.end() ? it->second : 0;
 }
+// The network's hooks, each logged: handleCriticalHit (81, the mech, the location, the critical), handleEjection
+// (82, the mech), DebugStatusChunk (83 and 84 the first chunk's words, 85 and 86 the second's: field04, field08,
+// field0c; field1a and field1c, field20, field24); the roster's size MPlayer answers.
+namespace {
+int32_t bmRoster = 0;
+void statusWords(uint64_t first, const StatusChunk* c) {
+  bmLog.insert(bmLog.end(), {first, uint32_t(c->field04), c->field08, uint32_t(c->field0c), first + 1,
+                             uint32_t(uint16_t(c->field1a)) << 16 | uint16_t(c->field1c), uint32_t(c->field20),
+                             uint32_t(c->field24)});
+}
+}  // namespace
+PROBE void probe_bm_net_hooks() {
+  battleMechHooks.handleCriticalHit = [](BattleMech* m, int32_t location, int32_t critical) {
+    bmLog.insert(bmLog.end(), {81, reinterpret_cast<uint64_t>(m), uint32_t(location), uint32_t(critical)});
+  };
+  battleMechHooks.handleEjection = [](BattleMech* m) -> int32_t {
+    bmLog.insert(bmLog.end(), {82, reinterpret_cast<uint64_t>(m), 0, 0});
+    return 0;
+  };
+  statusChunkHooks.debugStatusChunk = [](StatusChunk* a, StatusChunk* b) {
+    statusWords(83, a);
+    statusWords(85, b);
+  };
+  weaponChunkHooks.numMovers = []() -> int32_t { return bmRoster; };
+}
+PROBE void probe_bm_net_unhook() {
+  battleMechHooks.handleCriticalHit = nullptr;
+  battleMechHooks.handleEjection = nullptr;
+  statusChunkHooks.debugStatusChunk = nullptr;
+  weaponChunkHooks.numMovers = nullptr;
+}
+PROBE void probe_bm_roster(int32_t n) { bmRoster = n; }
 PROBE void probe_bm_jump_unhook() {
   objectTypeHooks.handleCollision = collisionBefore;
   artilleryHooks.addMineChunk = nullptr;
@@ -437,6 +469,21 @@ PROBE int32_t probe_bm_call(BattleMech* m, int32_t fn, const uint64_t* a, uint64
     case 40: return m->BattleMech::crashAvoidanceSystem();
     case 41: return m->BattleMech::mineCheck(), 0;
     case 42: return m->BattleMech::handleStaticCollision(), 0;
+    case 43: {  // steer, throttle, turn, gesture, newMode, low, high
+      int8_t steer = int8_t(a[0]), throttle = int8_t(a[1]);
+      float turn = F(2);
+      int32_t gesture = I(3), newMode = I(4), low = I(5), high = I(6);
+      const int32_t r = m->netUpdateMovePath(steer, throttle, turn, gesture, newMode, low, high);
+      out[0] = uint8_t(steer), out[1] = uint8_t(throttle), out[2] = bits(turn), out[3] = uint32_t(gesture);
+      out[4] = uint32_t(newMode), out[5] = uint32_t(low), out[6] = uint32_t(high);
+      return r;
+    }
+    case 44: return m->BattleMech::netUpdateMovement(), 0;
+    case 45: return m->BattleMech::buildStatusChunk();
+    case 46: return m->BattleMech::handleStatusChunk(I(0), uint32_t(a[1]));
+    case 47: return m->BattleMech::buildMoveChunk();
+    case 48: return m->BattleMech::handleMoveChunk(uint32_t(a[0]));
+    case 49: return m->BattleMech::updateCriticalHitChunks(I(0));
     case 32: {
       int32_t state = -7, percent = -7;
       const int32_t r = m->BattleMech::calcSpriteSpeed(F(0), uint32_t(a[1]), state, percent);

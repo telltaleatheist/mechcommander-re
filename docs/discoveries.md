@@ -1574,6 +1574,17 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
 - Crash avoidance never stops for a closed gate on the first step of a path. A ground vehicle's also lets one on
   the second step go by; a mech's stops for it.
 
+## How BattleMechs stay in step in network games (MC1-129)
+
+- A mech another player commands walks the path that player's machine sends, a few steps at a time. When a new
+  piece of path arrives it picks up from the furthest step it is already close to (within one map cell's diagonal).
+- At the end of that path it takes the stance the other machine reports: standing, shut down, or one of two ways of
+  being knocked down.
+- A mech that is still in the middle of starting up is reported to the other machines as shut down.
+- While a mech is in the air, it sends where it will land instead of what it is shooting at.
+- Critical hits a mech takes on one machine are passed on to the others and applied there; a pilot that ejects on
+  one machine ejects on the others too.
+
 ## Cluster sizes that can't be changed
 
 `gamesys.fit` has `ClusterSizeSRM` and `ClusterSizeLRM` (the shipped file says 1 and 5). The game reads them and then

@@ -167,3 +167,53 @@ answer, the out words, the mech, its actor, its pilot, its orders, its paths, th
 the seed are compared. It fails unless each of 252 branches of the original is reached; the eight it can't reach
 (a mine count at the map's edge and its Assert's failing side, a class 0x18 object on the list) are listed in the
 test, and the guards for them are in `tests/test_mechmove_bounds.cpp`.
+
+## Network games (MC1-129)
+
+A mech another machine moves runs `MechNetControl::update`, which calls slot +0x374, **`netUpdateMovement`**
+(`0x0067a990`), in place of `updateMovement`; the port's `act` (`src/Object/control.cpp`) sends that slot to it for a
+BattleMech. Its chunks are the vehicles' (`docs/vehicles.md`, "Network movement and chunks") with the mech's own
+parts:
+
+- **`netUpdateMovement`** first looks at the path's current step: with steps left (`numStepsWhenNotPaused`) and the
+  body state 0 it sets the start-up ask (+0x180). On the path's last step and within `MoveMarginOfError[1]` of its
+  point it clears that ask and takes the body state the status chunk sent (+0x1e4): 1, standing (gesture 1, sample
+  0x3d when it was shut down, state 0); 2, shut down (gesture 0, sample 0x3c); 3 and 4, gestures 8 and 7. A change
+  clears the pilot's orders, asks the actor for the gesture and sets the throttle to 100. Then the disable, shut-down
+  and start-up asks as `updateMovement`'s (the shut down and start up without their samples here), the status,
+  capture, +0x170, `updateJump` and `pivotTo` checks, and `netUpdateMovePath` with the controls and torso set from
+  it. There is no +0x1a8 ask and no next path.
+- **`netUpdateMovePath`** (`0x0067a440`, no slot) is `updateMovePath` without the escort's wait and without clearing
+  a finished path (it answers 1 there and nothing follows). Running is the move chunk's run bit (+0x260) on sound
+  legs. The turn is the facing over the frame's length (degrees a second), at most the type's `maxMechYawRate`
+  either way; the steering is the turn as a share of that rate times 64, cut toward 0 (`updateMovePath`'s turn is the
+  facing itself, against the rate times the frame). Walking forward the throttle
+  is paced to the pilot's sprite percent within the rate; backing up past the rate takes 10 off the throttle.
+- **`buildStatusChunk`** (`0x0067f150`, slot +0x254) sends the body state by a table (`0x0067f3d0`): states 0 to 8
+  as 2, 1, 0, 0, 0, 0, 0, 4, 3, anything else 0, and a mech whose actor's gesture is 1 (the start-up's) as state 0. A
+  jumping mech sends its landing cell (`worldCoordToMapCell` of +0x8b8) with the jump flag in place of a target;
+  otherwise the pilot's last target, by the vehicles' classes. Fatal " BattleMech.buildStatusChunk: bad target type "
+  for any other class, " BAD status chunk in mech: save stchunk.dbg file! " when the word doesn't unpack to the same.
+- **`handleStatusChunk`** (`0x0067f430`, slot +0x258) is the vehicles' (the roster's mover from MPlayer's table at
+  `0x0067f4ba`, `warriorHooks.rosterMover` in the port until MC1-161); its ejection is the mech's slot +0x360.
+  `StatusChunk::unpack` has already turned down a roster place outside the roster or an empty one (its check sets
+  `StatusChunkUnpackErr`), so the table is read only for a mover that is there.
+- **`buildMoveChunk`** (`0x0067f540`, slot +0x260) and **`handleMoveChunk`** (`0x0067f6f0`, slot +0x264) are the
+  vehicles', with Fatal " Bad mech movechunk: save mvchunk.dbg file! ". `MoveChunk::build`'s run bit for a mech is the
+  pilot's running on sound legs (+0x8a8 0, `0x006bc5cf`); the port read it through a hook before, now from the mech.
+- **`updateCriticalHitChunks`** (`0x0067f0d0`, slot +0x248) hands each critical-hit byte of list 0 or 1 (+0x678,
+  0x80 bytes each; the count at +0x670) to `handleCriticalHit` (`0x0067f080`, slot +0x378: the location in the high
+  four bits, the critical space in the low four) and empties the list.
+
+`handleCriticalHit` and `handleEjection` (`0x0067e6a0`, slot +0x360) are MC1-133's: hooks until then.
+
+Checked against the original in `tests/differential/test_mechnet.py` (`diff_mechnet`, about 100 s) on
+`test_mechmove.py`'s world. 3000 rounds each draw one walker's state as that test does, then the network's: the
+status chunk's body state and the ejected flag, every move mode and goal pair and the legs for `netUpdateMovePath`,
+the asks for `netUpdateMovement`, the pilot's last target standing as each class of the switch (now and then on its
+block's TBlk list, so a part a word names is found), path steps on the map's cells for the move chunks, a critical
+list, and a network game with a drawn roster. The answer, the out words, the whole mech (its chunks byte for byte),
+its actor, pilot, orders and paths, the logs and the Fatal reports are compared. Each word built is then handled by
+another walker on both sides and compared again. It fails unless 196 of its 198 blocks are reached; the two it can't
+reach (`MoveChunk::unpack` reporting an error: it has none to report for any word) are listed in the test. The
+guards are in `tests/test_mechmove_bounds.cpp`'s `mechnet_` tests.
