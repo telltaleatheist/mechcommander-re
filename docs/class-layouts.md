@@ -346,3 +346,23 @@ Candidates, by position between two matches:
 |---|---|---|---|
 | 0x0020 | 1 | 0x00c0 | `long photoIndex` |
 
+## The bit flags' layouts and functions (`src/Engine/bitflag.*`, MC1-141)
+
+Struct fields (the offset and what the header says the field holds):
+
+### BitFlag (`bitflag.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `field04` | +0x04 | (nothing reads it) |
+| `maskValue` | +0x10 | the bit getFlag tests, 1 once reset |
+| `divValue` | +0x14 | bits a byte (8) |
+| `colWidth` | +0x18 | bytes a row (columns >> 3, rounded down) |
+| `totalRAM` | +0x20 | bytes (rows * columns >> 3) |
+
+### ByteFlag (`bitflag.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `flagPane` | +0x14 | the whole window, its far corner one past (columns, rows) |
+| `flagWindow` | +0x18 | the bytes, columns by rows |

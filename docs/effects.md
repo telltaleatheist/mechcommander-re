@@ -97,6 +97,38 @@ A crater type from `halfShapes` on, zoomed out, draws an entry past the file's: 
 the null (or stray) shape and faults. The port draws nothing (FIX (A), `shapeAt`); the differential test keeps to
 the types below `halfShapes`.
 
+## The crater's fields and the functions' comments (`src/Engine/crater.*`, MC1-141)
+
+Struct fields (the offset and what the header says the field holds):
+
+### CraterData (`crater.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `type` | +0x00 | its shape in the crater file (and that +halfShapes zoomed out) |
+| `frame` | +0x10 | its frame (a footprint's facing) |
+
+### CraterManager (`crater.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `craterHeap` | +0x00 | the craters (0x1c bytes each kept, 0x14 used) |
+| `shapeHeap` | +0x04 | the crater file's shapes, and their table |
+| `shapeHeapSize` | +0x0c | each packet's size and 100 |
+| `numCraters` | +0x14 | the ring's size (the mission's NumCraters) |
+| `nextCrater` | +0x18 | the record the next crater takes |
+| `craters` | +0x1c | the ring, in craterHeap |
+| `numShapes` | +0x20 | the crater file's packets |
+| `halfShapes` | +0x24 | where the zoomed-out shapes start |
+
+Functions not named above:
+
+- `CraterManager::init` (0x006b4000): count craters' room (0x1c bytes each, filled with 0xff: every type -1), and the crater file (data\sprites\, then the CD's) read whole into a heap of its own: each packet's size and 100. shapeSize (the mission's CraterShapeSize) is never used. The shapes' table, the heap's first block (at its top), has room for 11 but takes every packet: the game's feet.pak has 22, so the last 11 go on past it, over the heap's end marker and past the heap's end into the rest of its page (docs/effects.md, "Craters").
+- `CraterManager::destroy` (0x006b4280): The file, both heaps; the shapes' table and counts are left as they were.
+- `CraterManager::getCrater` (0x006b42f0): Shape index, read from the crater file when it isn't in the heap yet (never called: init reads them all, and closes the file).
+- `CraterManager::addCrater` (0x006b4360): A crater of type at position (frame its frame), taking the ring's next record, when its tile is on the map, its terrain type below 0x2b, its overlay not 0x3e, a corner of its tile seen by the home side, and its tile's picture neither 0xd64 nor 0xd65 (water's). Always 0.
+- `CraterManager::render` (0x006b4580): Each crater whose spot falls inside globalPane (on the view's camera, eye), drawn at full size in a group under everything else.
+
 ## Tests
 
 - `diff_effects` (`tests/differential/test_effects.py`): the original's smoke manager and objects in Unicorn beside

@@ -135,6 +135,106 @@ past 32767 wraps to a negative one.
 - **`eye` (`0x007f0918`):** the Camera, not ported yet. Until it is, the port keeps it as a pointer to a block, and
   reads the field at the same offset.
 
+## The fields and the functions' comments (`src/Engine/` elements, MC1-141)
+
+Struct fields (the offset and what the header says the field holds):
+
+### Element (`celement.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `active` | +0x08 | set to 1, not read by the list |
+
+### ElementGroup (`ceglist.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `count` | +0x00 | its elements |
+| `unused04` | +0x04 | not touched by the list |
+| `first` | +0x14 | add keeps the least depth here, sort the first element's (the greatest) |
+| `last` | +0x18 | add keeps the greatest here, sort the last element's (the least) |
+| `depth` | +0x1c | where the group goes among the groups |
+| `start` | +0x20 | its first element in the buffer's list |
+| `sortable` | +0x24 | sort its elements (1 unless openGroup was told otherwise) |
+
+### ElementBuffer (`ceglist.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `count` | +0x0c | elements in the list |
+| `current` | +0x1c | the group elements are added to |
+| `lastGroup` | +0x20 | the last entry of the groups' order (it follows the groups) |
+
+### LineElement (`elements.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `drawn` | +0x20 | the line is drawn only when this is -1 |
+| `table` | +0x24 | a translation table: the line is translated, not drawn in `color` |
+
+### PaneElement (`elements.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `pane` | +0x0c | the pane whose window is drawn |
+| `left` | +0x18 | taken from x |
+| `top` | +0x1c | taken from y |
+
+### DeltaElement (`elements.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `shapes` | +0x0c | a shape table |
+| `frame` | +0x10 | shape frame + 1 is drawn over shape 0 |
+| `flip` | +0x1c | not read by the draw |
+| `table` | +0x20 | the recolor table, or none |
+| `field24` | +0x24 | not read by the draw |
+| `field28` | +0x28 | not read by the draw |
+
+### VFXElement (`elements.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `shapes` | +0x0c | a shape table |
+| `flip` | +0x1c | mirrored (drawn through the transform) |
+| `table` | +0x20 | the recolor table, or none |
+| `direct` | +0x24 | 0: through scaleDraw (the view's zoom); else drawn at full size |
+| `scale` | +0x28 | passed to scaleDraw, which doesn't use it |
+| `name` | +0x2c | the object's name, for the crash report (the caller copies it in) |
+| `type` | +0x34 | its type's |
+
+### PolyElementData (`cepoly.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `noTexture` | +0x94 | a texture given but not to be mapped: nothing is drawn |
+| `field98` | +0x98 | not read by the draw |
+| `translateTexture` | +0x9c | with a texture and a table: translate instead of map |
+| `statusBar` | +0xa0 | draw AG_StatusBar between the first two vertices instead |
+| `statusBarFill` | +0xa4 | AG_StatusBar's last argument |
+| `statusBarColor` | +0xa8 | AG_StatusBar's sixth |
+| `table` | +0xb8 | the translation or lookaside table, or none |
+
+Functions not named above:
+
+- `Element::Element` (0x006b18f0): The depth rounded down and cut to 16 bits.
+- `ElementPool::addElement` (0x006b1960): The edge moves down and the count up even when the pool is full (then null).
+- `ElementPool::init` (0x006b19c0): Returns 0, the heap's error, or 0xeeeb0002 with no memory.
+- `ElementBuffer::add` (0x006b15b0): Into the open group; nothing for a null element or a full list. The group's last takes a depth past it, else its first one below it (so a group's first element sets only last).
+- `ElementBuffer::init` (0x006b1640): The second argument isn't used. A count of no groups is meant to be one (the original sets it, then sets it again to the 0 given), kept as 0. Returns 0, the heap's error, or 0xeeeb0003 with no memory.
+- `ElementBuffer::openGroup` (0x006b17f0): The open group sorted and the next opened, at depth 0. With the groups all used, MaxObjectsDrawn is set and the open group stays open. A list of one group never sorts or opens.
+- `ElementBuffer::openGroup` (0x006b1850): As openGroup(), the new group at `depth` (first and last too), sorted or not.
+- `LineElement::draw` (0x006b1ab0): Only with `drawn` at -1: translated through the table if there is one, else in its color.
+- `PaneElement::PaneElement` (0x006b1bc0): Never called; preserved. Its depth is -y.
+- `PaneElement::draw` (0x006b1c10): Never called; preserved. The pane's window blended in at (x - left, y - top).
+- `DeltaElement::DeltaElement` (0x006b1c40): Its depth is -y.
+- `DeltaElement::draw` (0x006b1c90): Shape 0, then shape frame + 1 over it, both at (x, y), recolored through the table if there is one. A frame past the table's last but one becomes the table's count less 2 (kept in the element).
+- `VFXElement::VFXElement` (0x006b1ee0): Its depth is -y. A frame at the table's count or past it becomes the last. The names are left as they were (the caller copies them in).
+- `VFXElement::VFXElement` (0x006b1f40): As above, from floats: the depth -y, x and y each rounded down and cut to 16 bits.
+- `VFXElement::draw` (0x006b1fd0): The names copied out for the crash report; then through scaleDraw, or (direct) drawn at full size, mirrored through the transform when flip is set.
+- `PolyElementData::init` (0x00654610): Clears the count and the flags; the vertices, the status bar's color and fill are left as they were.
+- `PolygonElement::draw` (0x006b1db0): A status bar; with no texture, a Gouraud polygon (or a translated one, given a table); with a texture, a translated polygon (when asked, with a table) or the texture mapped (mode 3 through the table as lookaside, else 2), unless noTexture is set.
+
 ## Tests
 
 - **`diff_drawlist`** (`tests/differential/test_drawlist.py`, about 15 seconds):

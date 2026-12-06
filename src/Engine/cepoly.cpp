@@ -1,4 +1,3 @@
-// The draw list's polygons (the original's L:\mcx\Engine\cepoly.cpp). docs/vfx.md, docs/drawlist.md.
 #include "Engine/cepoly.h"
 
 #include <cmath>
@@ -10,7 +9,6 @@ WINDOW textureWindow{};
 static_assert(sizeof(PolygonElement) + 7 <= 2 * PolygonElement::ORIGINAL_SIZE, "PolygonElement fits in the pool");
 
 // MCX.EXE 2.99.7.2601 @ 0x00654610 ?init@PolyElementData@@QAEXXZ (PolyElementData::init)
-// Clears the count and the flags; the vertices, the status bar's color and fill are left as they were.
 void PolyElementData::init() {
   numVertices = 0;
   noTexture = 0;
@@ -27,9 +25,6 @@ void PolyElementData::init() {
 PolygonElement::PolygonElement(const PolyElementData* d, int32_t depth) : Element(depth), data(*d) {}
 
 // MCX.EXE 2.99.7.2601 @ 0x006b1db0 ?draw@PolygonElement@@UAEXXZ (PolygonElement::draw)
-// A status bar; with no texture, a Gouraud polygon (or a translated one, given a table); with a texture, a translated
-// polygon (when asked, with a table) or the texture mapped (mode 3 through the table as lookaside, else 2), unless
-// noTexture is set.
 void PolygonElement::draw() {
   if (data.statusBar) {
     AG_StatusBar(globalPane, int32_t(data.vertices[0].vx), int32_t(data.vertices[0].vy),

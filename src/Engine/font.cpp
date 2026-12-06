@@ -1,4 +1,3 @@
-// The line font. docs/fonts.md.
 #include "Engine/font.h"
 
 #include <cmath>
@@ -17,10 +16,8 @@ const uint8_t* const Font::NOT_LOOKED_UP = reinterpret_cast<const uint8_t*>(~uin
 namespace {
 int32_t add32(int32_t a, int32_t b) { return int32_t(uint32_t(a) + uint32_t(b)); }
 
-// A letter's size scaled: floor(v * scale), as a 16-bit number.
 int32_t scaledSize(uint8_t v, float scale) { return int16_t(crt_ftol(std::floor(double(v) * double(scale)))); }
 
-// The letter after this one: past its 3-byte head and its 5-byte strokes, to the stroke type of 0 and past it.
 const uint8_t* nextLetter(const uint8_t* p) {
   p += 3;
   while (*p) p += 5;
@@ -29,8 +26,6 @@ const uint8_t* nextLetter(const uint8_t* p) {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x00646960 ?init@Font@@QAEJPAD@Z (Font::init)
-// <fontPath><fontName>.bin read whole. The scale starts at 2 and on. Quirk (kept): the old file's pointer is
-// cleared before it is freed, so a second init keeps the first file's memory taken.
 int32_t Font::init(const char* fontName) {
   y = 0;
   x = 0;
@@ -56,13 +51,11 @@ int32_t Font::init(const char* fontName) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00646a70 ?find@Font@@QAEPAEE@Z (Font::find)
-// The letter's place in the file (its code, width, height, then its strokes), kept once found; null when the file
-// hasn't it, or none is loaded.
 const uint8_t* Font::find(uint8_t letter) {
   const uint8_t* p = letters[letter];
   if (p == NOT_LOOKED_UP && (p = data) != nullptr) {
     for (;; p = nextLetter(p)) {
-      if (*p == 0) return nullptr;  // the end, before the compare: letter 0 is never found
+      if (*p == 0) return nullptr;
       if (*p == letter) break;
     }
     letters[letter] = p;
@@ -71,7 +64,6 @@ const uint8_t* Font::find(uint8_t letter) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00646ad0 ?findLetter@Font@@QAEPAEE@Z (Font::findLetter)
-// A small letter the file hasn't is drawn as its capital.
 const uint8_t* Font::findLetter(uint8_t letter) {
   const uint8_t* p = find(letter);
   if (p == nullptr && letter > 0x60 && letter < 0x7b) p = find(letter ^ 0x20);
@@ -86,7 +78,6 @@ int32_t Font::printWidth(uint8_t letter) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00646b60 ?printWidth@Font@@QAEJPADH@Z (Font::printWidth)
-// The text's width; with `multiline`, its widest line's.
 int32_t Font::printWidth(const char* text, int32_t multiline) {
   if (text == nullptr) return 0;
   const auto* s = reinterpret_cast<const uint8_t*>(text);
@@ -108,7 +99,6 @@ int32_t Font::printWidth(const char* text, int32_t multiline) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00646bf0 ?getHeight@Font@@IAEEXZ (Font::getHeight)
-// The tallest letter's height, letters with the code 255 left out.
 uint8_t Font::getHeight() {
   uint8_t tallest = 0;
   for (const uint8_t* p = data; *p; p = nextLetter(p))
@@ -117,9 +107,7 @@ uint8_t Font::getHeight() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00646c30 ?print@Font@@QAEJEPAU_pane@@@Z (Font::print)
-// The letter at (x, y) in the color, stroke by stroke: type 1, a line between two points in the letter's own
-// units (scaled); type 2, between two points in 256ths of its width and height; others, nothing. Returns its width
-// (0 when the font hasn't it); x isn't moved.
+// (0 when the font hasn't it)
 int32_t Font::print(uint8_t letter, PANE* pane) {
   const uint8_t* p = findLetter(letter);
   if (p == nullptr) return 0;
@@ -139,8 +127,6 @@ int32_t Font::print(uint8_t letter, PANE* pane) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00646e30 ?print@Font@@QAEXPADJPAU_pane@@@Z (Font::print)
-// The text from x on, x moved past each letter; the color changed unless newColor is -1. A newline is a letter
-// like any other (none in the font: nothing drawn).
 void Font::print(const char* text, int32_t newColor, PANE* pane) {
   if (newColor != -1) color = uint32_t(newColor);
   if (text == nullptr) return;
@@ -155,7 +141,6 @@ void Font::print(int32_t atX, int32_t atY, const char* text, int32_t newColor, P
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00646ea0 ?printToNewline@Font@@QAEJPADJPAU_pane@@@Z (Font::printToNewline)
-// As print, up to the end or a newline; returns how many letters.
 int32_t Font::printToNewline(const char* text, int32_t newColor, PANE* pane) {
   int32_t count = 0;
   if (newColor != -1) color = uint32_t(newColor);

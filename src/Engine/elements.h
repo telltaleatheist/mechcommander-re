@@ -1,16 +1,11 @@
 #pragma once
-// The draw list's simple elements: lines (the original's L:\mcx\Engine\celine.cpp), ellipses (cellip.cpp), panes and
-// two-shape "delta" sprites (cepane.cpp), and VFX shapes (cevfx.cpp), with scaleDraw (scale.cpp). docs/drawlist.md.
 #include <cstdint>
 
 #include "Engine/celement.h"
 #include "Lib/cvmath.h"
 
-// The buffer a scaled or mirrored shape is drawn into first (0x1fa40 bytes, from systemHeap when first needed).
 // MCX.EXE 2.99.7.2601 @ 0x007f09bc ?tempBuffer@@3PAEA
 extern uint8_t* tempBuffer;
-// The names of the VFX element being drawn, for the crash report: CurrentVFX (8 bytes) then CurrentVFX2, one block
-// as in the exe (0x24 bytes to gamePalette).
 // MCX.EXE 2.99.7.2601 @ 0x007f0984 ?CurrentVFX@@3PADA, @ 0x007f098c ?CurrentVFX2@@3PADA
 constexpr int32_t CURRENT_VFX_BYTES = 0x24;
 extern char CurrentVFXNames[CURRENT_VFX_BYTES];
@@ -22,8 +17,8 @@ class LineElement : public Element {
   vector_2d from;    // +0x0c
   vector_2d to;      // +0x14
   int32_t color;     // +0x1c
-  int32_t drawn;     // +0x20 the line is drawn only when this is -1
-  uint8_t* table;    // +0x24 a translation table: the line is translated, not drawn in `color`
+  int32_t drawn;     // +0x20
+  uint8_t* table;    // +0x24
   ELEMENT_SIZE(0x28)
 
   // MCX.EXE 2.99.7.2601 @ 0x006b1a60 ??0LineElement@@QAE@AAVvector_2d@@0JPAEJJ@Z (LineElement::LineElement)
@@ -45,36 +40,33 @@ class EllipseElement : public Element {
   void draw() override;
 };
 
-// Never made by the game; preserved.
 class PaneElement : public Element {
  public:
-  PANE* pane;        // +0x0c the pane whose window is drawn
+  PANE* pane;        // +0x0c
   int32_t x;         // +0x10
   int32_t y;         // +0x14
-  int32_t left;      // +0x18 taken from x
-  int32_t top;       // +0x1c taken from y
+  int32_t left;      // +0x18
+  int32_t top;       // +0x1c
   int32_t width;     // +0x20
   int32_t height;    // +0x24
   ELEMENT_SIZE(0x28)
 
   // MCX.EXE 2.99.7.2601 @ 0x006b1bc0 ??0PaneElement@@QAE@PAU_pane@@JJJJJJ@Z (PaneElement::PaneElement)
-  // Never called; preserved.
   PaneElement(PANE* pane, int32_t x, int32_t y, int32_t left, int32_t top, int32_t width, int32_t height);
   // MCX.EXE 2.99.7.2601 @ 0x006b1c10 ?draw@PaneElement@@UAEXXZ (PaneElement::draw)
-  // Never called; preserved.
   void draw() override;
 };
 
 class DeltaElement : public Element {
  public:
-  uint8_t* shapes;   // +0x0c a shape table
-  int32_t frame;     // +0x10 shape frame + 1 is drawn over shape 0
+  uint8_t* shapes;   // +0x0c
+  int32_t frame;     // +0x10
   int32_t x;         // +0x14
   int32_t y;         // +0x18
-  int32_t flip;      // +0x1c not read by the draw
-  uint8_t* table;    // +0x20 the recolor table, or none
-  int32_t field24;   // +0x24 not read by the draw
-  int32_t field28;   // +0x28 not read by the draw
+  int32_t flip;      // +0x1c
+  uint8_t* table;    // +0x20
+  int32_t field24;   // +0x24
+  int32_t field28;   // +0x28
   ELEMENT_SIZE(0x2c)
 
   // MCX.EXE 2.99.7.2601 @ 0x006b1c40 ??0DeltaElement@@QAE@PAEJJJH0HH@Z (DeltaElement::DeltaElement)
@@ -86,16 +78,16 @@ class DeltaElement : public Element {
 
 class VFXElement : public Element {
  public:
-  uint8_t* shapes;   // +0x0c a shape table
+  uint8_t* shapes;   // +0x0c
   int32_t frame;     // +0x10
   int32_t x;         // +0x14
   int32_t y;         // +0x18
-  int32_t flip;      // +0x1c mirrored (drawn through the transform)
-  uint8_t* table;    // +0x20 the recolor table, or none
-  int32_t direct;    // +0x24 0: through scaleDraw (the view's zoom); else drawn at full size
-  int32_t scale;     // +0x28 passed to scaleDraw, which doesn't use it
-  char name[8];      // +0x2c the object's name, for the crash report (the caller copies it in)
-  char type[8];      // +0x34 its type's
+  int32_t flip;      // +0x1c
+  uint8_t* table;    // +0x20
+  int32_t direct;    // +0x24
+  int32_t scale;     // +0x28
+  char name[8];      // +0x2c
+  char type[8];      // +0x34
   ELEMENT_SIZE(0x3c)
 
   // MCX.EXE 2.99.7.2601 @ 0x006b1ee0 ??0VFXElement@@QAE@PAEJJJH0HH@Z (VFXElement::VFXElement)

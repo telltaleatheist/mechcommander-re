@@ -1,6 +1,4 @@
 #pragma once
-// The draw list's polygons (the original's L:\mcx\Engine\cepoly.cpp, with cepoly.h's PolyElementData): a polygon
-// handed to the VFX polygon routines when the list is drawn. docs/vfx.md, "Polygons"; docs/drawlist.md.
 #include <cstdint>
 
 #include "Engine/celement.h"
@@ -8,24 +6,22 @@
 #include "Vfx/vfx.h"
 #include "Vfx/vfx3d.h"
 
-// The texture window a mapped polygon draws from, set before each map.
 // MCX.EXE 2.99.7.2601 @ 0x007f0970 ?textureWindow@@3U_window@@A
 extern WINDOW textureWindow;
 
-// A polygon as the game describes it (0xbc bytes).
 struct PolyElementData {
   int32_t numVertices;        // +0x00
   SCRNVERTEX vertices[6];     // +0x04
-  int32_t noTexture;          // +0x94 a texture given but not to be mapped: nothing is drawn
-  int32_t field98;            // +0x98 not read by the draw
-  int32_t translateTexture;   // +0x9c with a texture and a table: translate instead of map
-  int32_t statusBar;          // +0xa0 draw AG_StatusBar between the first two vertices instead
-  int32_t statusBarFill;      // +0xa4 AG_StatusBar's last argument
-  int32_t statusBarColor;     // +0xa8 AG_StatusBar's sixth
+  int32_t noTexture;          // +0x94
+  int32_t field98;            // +0x98
+  int32_t translateTexture;   // +0x9c
+  int32_t statusBar;          // +0xa0
+  int32_t statusBarFill;      // +0xa4
+  int32_t statusBarColor;     // +0xa8
   uint8_t* texture;           // +0xac
   int32_t textureWidth;       // +0xb0
   int32_t textureHeight;      // +0xb4
-  uint8_t* table;             // +0xb8 the translation or lookaside table, or none
+  uint8_t* table;             // +0xb8
 
   // MCX.EXE 2.99.7.2601 @ 0x00654610 ?init@PolyElementData@@QAEXXZ (PolyElementData::init)
   void init();

@@ -91,6 +91,8 @@ the pixels. `writeTGA` (`0x006b50d0`, never called): a 24-bit head and each pixe
 - **FIX (A), screenshots go in the player's write folder** (`Lib/writefolder.h`), not the game's; a palette of fewer
   than 256 colors reads 0 past them (the original reads what follows).
 
+## The screenshot writer's functions (`src/Engine/Writegif.*`, MC1-141)
+
 ## Tests
 
 - `test_pictures.py`: every GIF the game ships through random panes, with its palette and size; then made-up GIF,

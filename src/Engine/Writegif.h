@@ -1,5 +1,4 @@
 #pragma once
-// Engine/Writegif.cpp: the screenshot writers (docs/pictures.md). Despite the file's name, both write TGA.
 #include <cstdint>
 
 // MCX.EXE 2.99.7.2601 @ 0x006b4fe0 ?writeTGA8Bit@@YAXPADPAEKK@Z (writeTGA8Bit)

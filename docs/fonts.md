@@ -99,3 +99,37 @@ letter's height (a byte), `+0x10` the scale (a float), `+0x14` 0, `+0x18` whethe
   1.7, 3.3, 0.25, 0, -1.5, 300, 10^10, NaN) and without scaling; 6,000 random prints, prints to a newline and
   widths across random panes; the fields (each letter's place included) and the window after each call; a missing
   file. 14 s.
+
+## The font elements and their functions (`src/Engine/font*`, `cfont*`, MC1-141)
+
+Struct fields (the offset and what the header says the field holds):
+
+### Font (`font.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `x` | +0x00 | where the next letter goes |
+| `height` | +0x0c | the tallest letter's |
+| `field14` | +0x14 | set to 0, never read |
+| `scaled` | +0x18 | the sizes are multiplied by scale |
+| `data` | +0x1c | the file, from systemHeap |
+| `letters` | +0x20 | each letter's place in it once found; NOT_LOOKED_UP until then |
+
+### FontElement (`cfont.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `at` | +0x10 | the text's top left, in screen pixels |
+| `text` | +0x18 | not copied: the caller's string must live until the list is drawn |
+
+Functions not named above:
+
+- `Font::init` (0x00646960): <fontPath><fontName>.bin read whole. The scale starts at 2 and on. Quirk (kept): the old file's pointer is cleared before it is freed, so a second init keeps the first file's memory taken.
+- `Font::find` (0x00646a70): The letter's place in the file (its code, width, height, then its strokes), kept once found; null when the file hasn't it, or none is loaded.
+- `Font::findLetter` (0x00646ad0): A small letter the file hasn't is drawn as its capital.
+- `Font::printWidth` (0x00646b60): The text's width; with `multiline`, its widest line's.
+- `Font::getHeight` (0x00646bf0): The tallest letter's height, letters with the code 255 left out.
+- `Font::print` (0x00646c30): The letter at (x, y) in the color, stroke by stroke: type 1, a line between two points in the letter's own units (scaled); type 2, between two points in 256ths of its width and height; others, nothing. Returns its width (0 when the font hasn't it); x isn't moved.
+- `Font::print` (0x00646e30): The text from x on, x moved past each letter; the color changed unless newColor is -1. A newline is a letter like any other (none in the font: nothing drawn).
+- `Font::printToNewline` (0x00646ea0): As print, up to the end or a newline; returns how many letters.
+- `FontElement::draw` (0x006448b0): With a font and a text: writeString into globalPane at the place (truncated toward zero), no width limit.

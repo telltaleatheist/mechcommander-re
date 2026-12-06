@@ -1,4 +1,3 @@
-// The draw list (the original's L:\mcx\Engine\Ceglist.cpp). docs/drawlist.md.
 #include "Engine/ceglist.h"
 
 #include "Lib/Heap.h"
@@ -7,7 +6,7 @@ ElementBuffer* ElementList = nullptr;
 Element** ElementBuffer::sortQueue = nullptr;
 
 namespace {
-// The groups' slots in the block: room for one even when the list is given none (FIX (A), docs/drawlist.md).
+// FIX (A): docs/fixes.md (ElementBuffer::init).
 int32_t groupSlots(int32_t maxGroups) { return maxGroups > 0 ? maxGroups : 1; }
 }  // namespace
 
@@ -21,8 +20,6 @@ void ElementGroup::draw() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b14b0 ?sort@ElementGroup@@QAEXXZ (ElementGroup::sort)
-// Greatest depth first: each place takes the deepest of those from it on, swapping as it goes (not stable: equal
-// depths can change order, docs/drawlist.md). Then first and last are the first and last elements' depths.
 void ElementGroup::sort() {
   if (count == 0 || sortable == 0) return;
   Element** list = buffer->elements + start;
@@ -42,7 +39,6 @@ void ElementGroup::sort() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b1540 ?reset@ElementGroup@@QAEXPAVElementBuffer@@@Z (ElementGroup::reset)
-// first and last are left as they were.
 void ElementGroup::reset(ElementBuffer* b) {
   count = 0;
   buffer = b;
@@ -60,8 +56,6 @@ void ElementBuffer::operator delete(void* p) { systemHeap->free(p); }
 ElementGroup** ElementBuffer::order() const { return reinterpret_cast<ElementGroup**>(groups + groupSlots(maxGroups)); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b15b0 ?add@ElementBuffer@@QAEXPAVElement@@@Z (ElementBuffer::add)
-// Into the open group; nothing for a null element or a full list. The group's last takes a depth past it, else its
-// first one below it (so a group's first element sets only last).
 void ElementBuffer::add(Element* element) {
   if (!element || count >= maxElements) return;
   elements[count] = element;
@@ -83,13 +77,11 @@ void ElementBuffer::draw() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b1640 ?init@ElementBuffer@@QAEJJJJ@Z (ElementBuffer::init)
-// The second argument isn't used. A count of no groups is meant to be one (the original sets it, then sets it again
-// to the 0 given), kept as 0. Returns 0, the heap's error, or 0xeeeb0003 with no memory.
 int32_t ElementBuffer::init(int32_t elementsMax, int32_t, int32_t groupsMax) {
   if (groupsMax == 0) maxGroups = 1;
   maxGroups = groupsMax;
   maxElements = elementsMax;
-  // FIX (A): the port's pointers and groups by their own sizes, and room for one group (docs/drawlist.md).
+  // FIX (A): docs/fixes.md (ElementBuffer::init).
   const int32_t slots = groupSlots(groupsMax);
   const uint32_t bytes = uint32_t(size_t(elementsMax) * sizeof(Element*) +
                                   size_t(slots) * (sizeof(ElementGroup) + sizeof(ElementGroup*)));
@@ -108,7 +100,6 @@ int32_t ElementBuffer::init(int32_t elementsMax, int32_t, int32_t groupsMax) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b16e0 ?sort@ElementBuffer@@QAEXXZ (ElementBuffer::sort)
-// The open group sorted, then the groups' order bubble-sorted by depth, greatest first, at most one pass a group.
 void ElementBuffer::sort() {
   int32_t passes = numGroups;
   if (passes == 0) return;
@@ -152,8 +143,6 @@ void ElementBuffer::reset() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b17f0 ?openGroup@ElementBuffer@@QAEXXZ (ElementBuffer::openGroup)
-// The open group sorted and the next opened, at depth 0. With the groups all used, MaxObjectsDrawn is set and the
-// open group stays open. A list of one group never sorts or opens.
 void ElementBuffer::openGroup() {
   if (maxGroups == 1) return;
   current->sort();
@@ -169,7 +158,6 @@ void ElementBuffer::openGroup() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b1850 ?openGroup@ElementBuffer@@QAEXJH@Z (ElementBuffer::openGroup)
-// As openGroup(), the new group at `depth` (first and last too), sorted or not.
 void ElementBuffer::openGroup(int32_t d, int32_t sortable) {
   if (maxGroups == 1) return;
   current->sort();
