@@ -1,5 +1,4 @@
-// FIX (A): the Smacker library's calls (smackw32.dll), a decoder of our own written from the format's public
-// description; docs/movies.md has the format as read here and how each call answers.
+// FIX (A): docs/fixes.md (SMACKW32.DLL).
 #include "Smacker/smacker.h"
 
 #include <algorithm>
@@ -23,7 +22,6 @@ uint32_t now() {
   return uint32_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 }
 
-// Bits read from the lowest of each byte up; past the end, zeros.
 struct Bits {
   const uint8_t* p;
   size_t bytes;
@@ -41,14 +39,12 @@ struct Bits {
   }
 };
 
-// A Huffman tree of bytes: a 1 bit, then the tree (1: a node, its 0 side then its 1 side; 0: a leaf, 8 bits), then a
-// 0 bit. A tree that isn't there (a 0 bit) decodes 0 from no bits.
 struct ByteTree {
   struct Node {
-    int32_t child[2];  // >= 0 a node, < 0 a leaf: -1 - value
+    int32_t child[2];
   };
   std::vector<Node> nodes;
-  int32_t root = -1;  // value 0
+  int32_t root = -1;
   bool present = false;
 
   int32_t build(Bits& b, int depth) {
@@ -77,16 +73,13 @@ struct ByteTree {
   }
 };
 
-// One of the four big trees: 16-bit values from two byte trees, three escape values, then the tree. A leaf whose
-// value is an escape gives one of the three values decoded last instead, and every value decoded unlike the last
-// one is put first among them (all 0 at each frame's start).
 struct BigTree {
   struct Node {
-    int32_t child[2];  // >= 0 a node, < 0 a leaf: -1 - its index in leaves
+    int32_t child[2];
   };
   struct Leaf {
     uint16_t value;
-    int8_t escape;  // 0..2, or -1
+    int8_t escape;
   };
   std::vector<Node> nodes;
   std::vector<Leaf> leaves;
@@ -143,10 +136,8 @@ struct BigTree {
   }
 };
 
-// The format's six-bit colors as eight (the library's table: each sixteen apart by 65).
 uint8_t eightBit(uint32_t six) { return uint8_t((six & 15) * 4 + (six >> 4) * 65); }
 
-// A run of blocks of one kind: the type value's bits 2..7.
 const uint16_t RUNS[64] = {1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13,  14,  15,  16,
                            17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,  30,  31,  32,
                            33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,  46,  47,  48,
@@ -157,25 +148,22 @@ const uint16_t RUNS[64] = {1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13,  
 struct Decoder {
   win32::HANDLE file = nullptr;
   uint32_t storedHeight = 0;
-  uint32_t frameCount = 0;  // frames in the file (one more with a ring frame)
+  uint32_t frameCount = 0;
   std::vector<uint32_t> sizes;
   std::vector<uint8_t> types;
   std::vector<uint32_t> offsets;
   BigTree mmap, mclr, full, type;
-  std::vector<uint8_t> frame;  // the frame read last
-  size_t videoAt = 0;          // where its video starts in it
+  std::vector<uint8_t> frame;
+  size_t videoAt = 0;
   std::vector<uint8_t> track[7];
   uint32_t wantTracks = 0;
   uint8_t remap[256];
   bool remapped = false;
-  // SmackToBuffer's.
   uint8_t* buffer = nullptr;
   uint32_t pitch = 0, left = 0, top = 0;
-  // SmackWait's, in hundredths of a millisecond.
   uint32_t period = 0;
-  uint32_t due = 0xffffffff;  // the next frame's time; none before the first wait
-  bool go = false;            // a frame is due: 0 until SmackNextFrame
-  // The sound: one looping buffer for each track played, two seconds long, written ahead of its play cursor.
+  uint32_t due = 0xffffffff;
+  bool go = false;
   dsound::Buffer* sound[7] = {};
   uint32_t soundBytes[7] = {};
   uint32_t soundAt[7] = {};
@@ -185,8 +173,6 @@ struct Decoder {
 namespace {
 Decoder* of(Smack* s) { return s->decoder; }
 
-// One frame's palette chunk over the colors before it: its length in fours first, then until 256 colors: 0x80 |
-// n - 1, n kept; 0x40 | n - 1 and a color, n copied from there; else red, green, blue (six bits each).
 void readPalette(Smack* s, const uint8_t* p, size_t size) {
   uint8_t old[768];
   std::memcpy(old, s->Palette, 768);
@@ -214,9 +200,6 @@ void readPalette(Smack* s, const uint8_t* p, size_t size) {
   }
 }
 
-// A sound chunk: compressed, the size it unpacks to, then a bit for data, one for stereo, one for 16 bits, one byte
-// tree per channel (two with 16 bits), the first sample of each channel (right first; 16 bits high byte first), then
-// each sample the difference from the one before. Uncompressed: the samples.
 void readSound(Decoder* d, int k, uint32_t rate, const uint8_t* p, size_t size) {
   std::vector<uint8_t>& out = d->track[k];
   out.clear();
@@ -262,8 +245,6 @@ void readSound(Decoder* d, int k, uint32_t rate, const uint8_t* p, size_t size) 
   }
 }
 
-// Track k's samples from the frame read last into its buffer at its write position, then silence ahead of them
-// (so a movie that stops being advanced goes quiet, not round its last two seconds); played from the first.
 void play(Decoder* d, int k) {
   dsound::Buffer* b = d->sound[k];
   const std::vector<uint8_t>& t = d->track[k];
@@ -291,7 +272,6 @@ void play(Decoder* d, int k) {
   if (!(status & dsound::DSBSTATUS_PLAYING)) b->Play(0, 0, dsound::DSBPLAY_LOOPING);
 }
 
-// The frame `n` read: its colors and its sound; its video kept for SmackDoFrame.
 bool readFrame(Smack* s, uint32_t n) {
   Decoder* d = of(s);
   const uint32_t size = d->sizes[n] & ~3u;
@@ -307,7 +287,6 @@ bool readFrame(Smack* s, uint32_t n) {
     uint8_t before[768];
     std::memcpy(before, s->Palette, 768);
     readPalette(s, d->frame.data() + at, std::min<size_t>(len, size - at));
-    // Only colors that changed are new (the first frame again, after the last, brings none in a one-palette movie).
     s->NewPalette = std::memcmp(before, s->Palette, 768) != 0;
     at += len;
   }
@@ -350,7 +329,7 @@ void decodeVideo(Smack* s) {
     for (; run && at < blocks; --run, ++at) {
       bool draw = true;
       switch (kind) {
-        case 0: {  // two colors, a bit for each pixel
+        case 0: {
           const uint16_t colors = d->mclr.decode(b);
           uint32_t bits = d->mmap.decode(b);
           const uint8_t one = px(colors >> 8), zero = px(colors);
@@ -360,7 +339,7 @@ void decodeVideo(Smack* s) {
           }
           break;
         }
-        case 1:  // every pixel: each row its right pair, then its left
+        case 1:
           for (int r = 0; r < 4; ++r) {
             uint16_t v = d->full.decode(b);
             block[4 * r + 2] = px(v);
@@ -370,10 +349,10 @@ void decodeVideo(Smack* s) {
             block[4 * r + 1] = px(v >> 8);
           }
           break;
-        case 2:  // unchanged
+        case 2:
           draw = false;
           break;
-        default:  // one color
+        default:
           std::memset(block, px(t >> 8), 16);
           break;
       }
@@ -460,9 +439,8 @@ Smack* SmackOpen(const char* name, uint32_t flags, uint32_t extrabuf) {
     SmackClose(s);
     return nullptr;
   }
-  // The library's frame time: the header's rate in ms (> 0) or hundredths of a ms (< 0); 0 none.
   d->period = s->MSPerFrame > 0 ? uint32_t(s->MSPerFrame) * 100 : uint32_t(-int64_t(s->MSPerFrame));
-  // FIX (A): the library's DirectSound buffers for the movie's sound, as the port's DirectSound's.
+  // FIX (A): docs/fixes.md (SmackOpen).
   for (int k = 0; k < 7 && smk::soundDevice; ++k) {
     if (!(d->wantTracks & (1u << k))) continue;
     const uint32_t t = s->TrackType[k];
@@ -513,7 +491,7 @@ void SmackToBuffer(Smack* s, uint32_t left, uint32_t top, uint32_t pitch, uint32
   d->left = left;
   d->top = top;
   d->pitch = pitch;
-  (void)height;  // the library's ignores it too (the caller's buffer must hold the movie at left, top)
+  (void)height;
   s->LeftOfs = left;
   s->TopOfs = top;
 }
@@ -535,9 +513,7 @@ uint32_t SmackToBufferRect(Smack* s, uint32_t surfaceType) {
   return 0;
 }
 
-// The first wait starts the clock (1). Then 1 until the frame is due; at it, 0 until SmackNextFrame, and the next
-// due a frame on, or a frame from now when that is past or more than a frame ahead. FIX (A): with sound playing,
-// the library waited on its sound's play position; here on the clock, which the sound keeps pace with.
+// FIX (A): docs/fixes.md (SmackWait).
 uint32_t SmackWait(Smack* s) {
   if (!s) return 0;
   smk::Decoder* d = s->decoder;
@@ -558,8 +534,6 @@ void SmackColorRemap(Smack* s, const void* pal, uint32_t count, uint32_t paltype
   if (!s) return;
   smk::Decoder* d = s->decoder;
   if (count > 256) count = 256;
-  // The offsets of red, green and blue in each color, and its size: paltype 4 four bytes (8 also skips the first),
-  // 2 blue first, 1 each value two bytes.
   uint32_t r = 0, g = 1, b = 2, step = 3;
   if (paltype & 4) {
     step = 4;
@@ -568,7 +542,7 @@ void SmackColorRemap(Smack* s, const void* pal, uint32_t count, uint32_t paltype
   if (paltype & 2) std::swap(r, b);
   if (paltype & 1) r *= 2, g *= 2, b *= 2, step *= 2;
   const uint8_t* p = static_cast<const uint8_t*>(pal);
-  uint8_t pick = 0;  // the library's is whatever its stack held when count is 0
+  uint8_t pick = 0;
   for (uint32_t i = 0; i < 256; ++i) {
     const int32_t mr = s->Palette[3 * i], mg = s->Palette[3 * i + 1], mb = s->Palette[3 * i + 2];
     uint32_t best = 0xffffffff;
