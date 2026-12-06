@@ -494,19 +494,19 @@ skipped the call (MC1-88, before the pilots were ported); MC1-96 restored it.
 block address (`_PathQueueRec.pilotBlock`) for the original's layout: a free record can outlive its pilot, and
 storing the manager in the original's layout read the freed pilot through the old pointer.
 
+## The weapon hit queue (`multplyr`, MC1-108)
+
+A network game's `MultiPlayer` (`src/network/multplyr.h`) queues the hit messages a unit's refit sends. The rest of
+`MultiPlayer` is the network story's.
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `weaponHitChunks` | +0x43c | each one's packed word |
+
 ## Fixes
 
 Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` (under ASan too), except `heapCopy`
 (a name or file copied with no room), which is reached only from `init(file)` and checked by reading the code.
-
-## The weapon hit queue (`network/multplyr.cpp`)
-
-The original's `L:\mcx\network\multplyr.cpp` (the weapon hit queue): a network game's MultiPlayer, the part that queues
-the hit messages a unit's refit sends (MC1-108). The rest of it is the network story's.
-
-- `weaponHitChunks` (`MultiPlayer`, +0x43c): each one's packed word.
-- `MultiPlayer::addWeaponHitChunk` (`0x00605f50`): Packs the chunk and queues its word, after checking it unpacks to the same chunk; answers how many are queued.
-- `MultiPlayer::addWeaponHitChunk` (`0x00606040`): The hit on the target from the shot, built into a chunk and queued.
 
 ## Tests
 

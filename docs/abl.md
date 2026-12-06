@@ -638,14 +638,6 @@ object's vtable there, so it runs in `abl_teams_*` (`tests/test_abl_pilots.cpp`,
 with the other cases the original crashes on: no team made, a selected mover with no team, a roster of more than
 256 movers, and a team's counts and contacts written at an address that isn't ABL's memory.
 
-## The scenario (`mission/scenario.h`)
-
-`mission\Scenario`: the mission's scenario (the original's L:\mcx\mission\Scenario.cpp, the global scenario at
-0x00809404). Not ported yet: what its readers need of it are hooks until then.
-
-- `ScenarioHooks::warriors` (`scenario.h`, +0x218, +0x214): The mission's pilots: its +0x218 table, counted from 1, and +0x214 their count (ABL's warrior functions and the buildings' marines read them). nullptr with no scenario.
-- `scenario.cpp`: the hooks standing in for the mission's scenario until it is ported (scenario.h).
-
 ## Tests
 
 - `tests/differential/test_abl.py` (`diff_abl`): six missions and six other scripts. `test_abl_all.py`

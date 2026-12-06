@@ -30,6 +30,62 @@ The two `init`s:
 
 `TerrainCamera`'s two inits are never called; they are preserved.
 
+The layout of `Camera` (`src/Camera/camera.h`), field by field:
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `projectionAngle` | +0x08 | the FIT's ProjectionAngle (30) |
+| `projSin` | +0x0c | sin and cos of it (render's grid) |
+| `width` | +0x14 | the view's pixels |
+| `halfWidth` | +0x1c | the view's middle (render) |
+| `screen100` | +0x24 | the position projected at full size (render) |
+| `screen50` | +0x2c | and at half (zoomed out) |
+| `lastScreen100` | +0x34 | the same before this frame's move (render) |
+| `mode` | +0x44 | -1 made, 0 looking where it is put, 1 following its target |
+| `backgroundColor` | +0x48 | the FIT's BackgroundColor |
+| `hazeLevel` | +0x4c | the FIT's HazeLevel (the ground's haze, TerrainBlock::draw) |
+| `hazeInc` | +0x50 | the FIT's HazeInc (the haze each corner seen adds) |
+| `mainWindow` | +0x58 | the FIT's MainWindow |
+| `target` | +0x5c | the object it follows (a BaseObject, step 5's) |
+| `partNumber` | +0x60 | the FIT's partNumber |
+| `objectClassId` | +0x64 | the FIT's ObjectClassId |
+| `fallbackTarget` | +0x68 | followed when changeTarget is given none |
+| `lastFacing` | +0x78 | the target's facing it last followed |
+| `scrollFrom` | +0x90 | where a scrolly-cam move started |
+| `jumpThreshold` | +0xa0 | the FIT's JumpThreshold (250) |
+| `camSpeed` | +0xa4 | the FIT's CamSpeed (50) |
+| `camDistance` | +0xa8 | the FIT's CamDistance (50) |
+| `changed` | +0xac | the target changed: the terrain window updated on the next update |
+| `fieldB0` | +0xb0 | the same, set elsewhere |
+| `distanceFactor` | +0xb4 | the FIT's DistanceFactor (25) |
+| `terrainWindow` | +0xb8 | the window of the terrain it shows |
+| `position` | +0xbc | where it looks (render) |
+| `id` | +0xd0 | set by init |
+| `ready` | +0xd4 | the FIT's Ready |
+| `window` | +0xdc | its view window (the interface's, a viewWindow) |
+| `cameraScale` | +0xe0 | the FIT's CameraScale: 100 full size, 1 zoomed out (half) (render) |
+| `scrollyCam` | +0xec | the FIT's ScrollyCam |
+| `speedFactor` | +0xf4 | the FIT's SpeedFactor |
+| `distanceThreshold` | +0xf8 | the FIT's DistanceThreshold |
+| `minScrollSpeed` | +0xfc | the FIT's MinScrollSpeed |
+
+`CamData` (0x40 bytes) is what `init(CamData*)` takes in place of a FIT block; the mission's saved window layout keeps one.
+Its `height` (+0x0c) is the view's pixels and its `left` (+0x14) the view window's place.
+
+Globals (`camera.h`, `viewwin.h`):
+
+| Global | Address | Meaning |
+|---|---|---|
+| `eye` | 0x007f0918 | the view's camera |
+| `scaleTable` | 0x007f091c | 7 tables of 256: j / (scaleEntry[i] + 1) |
+| `leaveSwoopyOff` | 0x007f0928 | the FIT's SwoopyCamOff |
+| `drawCameraCircle` | 0x007f092c | a dot where the view window's object points (a debug view) |
+| `pauseShape` | 0x007f0930 | pause.shp, loaded the first time the game is drawn paused |
+| `askedShape` | 0x007f0934 | asked.shp, the same for a network game's asked pause |
+| `currentScaleFactor` | 0x007f093c | render's: 0.5 zoomed out, else 1 |
+| `lastZoom` | 0x007f0940 | render's: the last frame's zoom (1 full size, 0 zoomed out) |
+| `scaleEntry[7]` | 0x00793edc | the scale entries buildScaleTable reads |
+
 ## The projection
 
 `Terrain::projectTerrain` (`0x0073c0c0`) gives a map position's place on the whole map's picture, at full size and
@@ -90,6 +146,12 @@ clamped to the map. It gives 0 and (10000, 10000) when the vertex wasn't drawn.
 - `buildScaleTable` (`0x006adef0`) makes seven tables of 256 bytes, `j / (scaleEntry[i] + 1)`. Its loop runs to the
   end of `scaleEntry` by address, as written. Nothing ported reads them yet (a sprite's scaled draw, MC1-44).
 
+- `Camera::changeTarget(BaseObject*, jump)` (0x006afb30): Follows `object` (or the fallback, or nothing); `jump` puts the camera on it at once, else update moves it there.
+- `Camera::changeTarget(part, id, jump)` (0x006afbc0): The same for the object with that part number (on a mission) or id (-1: the target kept).
+- `Camera::activate` (0x006afa70): Ready cameras become active (an active one stops here); its window shown (a hook: the interface's); a terrain window made for it the first time and updated; a following camera finds its target again.
+- `Camera::update` (0x006aeb80): returns -1 for a camera not yet set (mode -1). Following its target (`update`'s mode 1, 0x006aebc0 to 0x006af339), `pos` is moved toward it; it returns 1 when update ends there (the target is gone: changeTarget(nullptr, 0) is called), else 0.
+- The game world's parts the camera reaches (step 5 and MC1-44: BaseObject, the object list, the interface's view windows) are hooks in `cameraHooks`: the object's position (BaseObject's vtable +0x6c), the object list's lookups (`findObjectFromPart` for part != 0, `findObjectId`), update's following, the view window's init, activate's showing, the render pane, the craters and objects, the camera circle's point, the window hooks (`makeWindow`, `showWindow`, `windowPane`, `circlePoint`, `destroyWindow`, `destroyMainHolder`, and ScrollScreen's `mainCamera` and `viewPoint`; the game installs them once its interface is ported, and the tests keep their own stand-ins), the statistics line (`SessionManager::GetStats`, which receives that session, never null, and a 256-byte buffer, and answers 0 when it wrote the text, else none to show), and `InterfaceObject::HideTags`, the name tags taken down when the cursor leaves a view. Unset, each does nothing: no target is ever found, and a camera has no window.
+
 ## Drawing a frame
 
 `Camera::render` (`0x006af420`) draws one frame of the view, called as the eye by the camera list's `renderView`:
@@ -144,6 +206,43 @@ made by `Scenario::init` from its FIT's `CameraFileName` (`data\cameras\cameras.
 - `findTopCameraWindow` is never called. As written, it reads the window to compare with from address 0xdc (the top
   camera so far is always none), so it faults on the first ready, active camera; the port answers none there
   (FIX (A)).
+
+`CameraList` (`src/Camera/camlist.h`, 0x28 bytes, vtable 0x007841dc, from systemHeap; made by `Scenario::init` with its inline constructor). A camera's class is its mode (+0x44).
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `currentClass` | +0x0c | the class of the camera shown (changeCamera's) |
+| `lastCamera` | +0x10 | the camera shown before it (update goes back to it) |
+| `current` | +0x14 | the camera shown |
+| `field18` | +0x18 | let go by destroy; nothing sets it |
+| `heap` | +0x1c | the cameras' heap (init's): cameraHeap |
+| `numCameras` | +0x20 | the FIT's NumCameras, at most 4 |
+| `destroying` | +0x24 | set by destroy: remove does nothing then |
+
+Globals: `cameraList` (0x007f0948) and `cameraPath` (0x0079438c, system.cfg's cameraPath, "data\cameras\").
+
+- `CameraNode` (0xc bytes, vtable from the C library's new): a link holding its camera at +0x08. Its deleting destructor (0x006b09a0) lets go only the link: the camera stays.
+- `CAMERA_NOT_FOUND` (0xcabb0001): remove, when the camera isn't in the list.
+- `CAMERA_GONE` (0xcabb0002): a camera's update, when it ended (update goes back).
+- `CAMERA_NO_BLOCK` (0xcabb0003): init, when neither Camera<n> nor ObjectCamera<n> is in the FIT.
+- `CAMERA_NO_HEAP` (0xcabb0004): init, when there is no memory for the heap.
+- `CAMERA_TOO_MANY` (0xcabb0005): init, when NumCameras is over 4.
+- `sameName` (camlist.cpp): A name against a camera's (+0xc8, 8 bytes): equal up to the first NUL, or in all 8 bytes.
+- `CameraList::find(name)` (0x006b0a30): By name: the first 7 letters given, uppercased, against each camera's name, which is uppercased in place first. The last camera looked at when none matches is not returned: none is.
+- `CameraList::find(class, name)` (0x006b0b20): By class, and by name (as written, no case changed) when one is given.
+- `CameraList::findNext` (0x006b0c10): The next camera of the class after `camera`, wrapping around to the ones before it. A camera not in the list: every camera of the class from the head (twice over), the first found.
+- `CameraList::destroy` (0x006b0330): The cameras let go, then their heap; the scale table (in that heap) and the pause and asked shapes forgotten, and the interface's main window let go (a hook: the interface's, step 5).
+- `CameraList::removeAll` (0x006b0cc0): Every camera let go (the inline destructor: its view window let go, a hook, the interface's) with its link.
+- `CameraList::activateAllReady` (0x006b0d60): Every ready camera activated; the first that activates is shown.
+- `CameraList::activate(name)` (0x006b0dd0): The camera of that name activated when it isn't active, and shown when none is; returned even when its activate failed.
+- `CameraList::activate(class, name)` (0x006b0ee0): The same by class (and name when given); none when its activate fails.
+- `CameraList::deactivate(name)` (0x006b1050): Every active camera of that name deactivated; none is shown when it was.
+- `CameraList::changeCamera(class)` (0x006b1150): The first camera of the class (and name) shown, unless that class is shown already.
+- `CameraList::changeCamera(camera)` (0x006b1190): The camera shown deactivated and `camera` activated; shown when that succeeds (the old one kept to go back to).
+- `CameraList::renderView` (0x006b11e0): The frame's view: the terrain's block lists cleared, then each active camera of that view window drawn as the eye.
+- `CameraList::update` (0x006b1260): Each active camera's update. One that ended (CAMERA_GONE) is deactivated; when it was shown, the one before it is shown again if it activates. The last active camera's answer.
+- `CameraList::findCameraFromObject` (0x006b1340): The camera following that object.
+- `CameraList::findNextAvailable` (0x006b1390): The first camera not active.
 
 ## The windows
 
@@ -202,236 +301,40 @@ without one, the main window's display with no mission, `Camera::init` with no t
 destroyed with no camera list. None happens in the game: every view the game makes has a camera, and `mainHolder`
 is made with the mission.
 
-## The source comments (`src/Camera`)
+`viewWindow` (`src/Camera/viewwin.h`, 0x500 bytes): its own fields.
 
-### `camera.cpp`
+| Field | Offset | Meaning |
+|---|---|---|
+| `boxFrom` | +0x4c0 | the interface's drag box (step 5 sets it): drawn by display while either far corner is not 0. ScrollScreen keeps boxFrom on the same place of the map while the view scrolls. |
+| `inMainHolder` | +0x4d4 | a pane of mainHolder: its events go to the interface first |
+| `lastEvent` | +0x4d8 | a copy of the last event handled (init clears only its object, +0x4dc) |
 
-- FIX (A): the shape drawing reads a table only inside a registered range (Vfx/canvas.h, docs/sprites.md).
-- FIX (A): the original calls init on a window it failed to make; here the error init(FIT) gives then.
-- FIX (A): no terrain (the original's newWindow reads through null): no terrain window.
-- FIX (A): no home team or mech list (the original reads through null): nothing taken.
-- FIX (A): no camera list (the original's remove reads through null).
-- FIX (A): no mainHolder (the original reads through null; a view's click always has one in the game).
-- FIX (A): a view with no camera (the original reads its id through null).
-- FIX (A): no mainHolder (the original reads through null).
-- FIX (A): no scenario (the original reads its time limit through null).
-- the original's 8 bytes on the stack, overrun from 10,000 minutes on
-- FIX (A): a pane with no camera (the original calls through null), here and below.
-- FIX (A): a pane number past the two, or an empty pane (the original reads past the panes or through null).
-- FIX (A): no window (the original draws through null).
-- L:\mcx\Camera\Camera.cpp: the camera's core (where it looks, the ground's projection and its inverse, scrolling). docs/camera.md.
-- as the exe's data has it until a FIT sets it
-- the exe's (Camera.cpp's) constant
-- The x87's fcom equal test (C3): also true when either is a NaN.
-- render's paused screen: the whole screen darkened (its haze table -7, one polygon over the screen port), then the shape (art's pause.shp or asked.shp, read into the object cache the first time) drawn.
-- namespace
-- Seven tables of 256 bytes, each j / (entry + 1), from the camera list's heap. Its loop runs to the end of
-- scaleEntry by address, as written. Read by nothing ported yet (a sprite's scaled draw, MC1-44).
-- The camera's FIT block: its look, its view window (a window of its own, or the screen's pane when the FIT has
-- none) and, for a camera that follows (`hasTarget`), the following's settings, each with a default. A missing
-- MinScrollSpeed sets DistanceThreshold to 90, not itself (docs/camera.md).
-- as written
-- Empty.
-- The map position under a screen point: the window's vertex nearest it, a square with that vertex as a corner
-- that holds the point (its corners' directions from the point all within 180 degrees of the next), then the
-- point's distance and angle from the square's top left vertex turned back through the 60-degree diamond the ground
-- is drawn as. Its height is that vertex's. With no such square, the nearest vertex at angle 0 and 10,000,000
-- pixels: far off the map. Always 0. docs/camera.md, "Screen to map".
-- the bits of 2.0f, compared as an integer
-- imul: wraps
-- x87 C0: less, or unordered
-- kept unrounded
-- Each <= 180, unordered passing as x87's compare does.
-- A frame's move: following its target (a hook until BaseObject, MC1-44), then setPosition, the terrain window
-- updated when the target changed or the game is paused, and the position projected for the terrain's drawing.
-- -1 for a camera not yet set (mode -1).
-- A frame of the view, as the eye (the camera list's renderView): drawn in its view window's pane (a hook, the
-- interface's), its sizes and the projection's sin and cos redone when the pane's size changed, every sprite frame
-- let go when the zoom changed, then the terrain, the grid, the craters and the objects (hooks: step 5) added to the
-- draw list, again if the sprites were let go meanwhile, sorted and drawn. Over them: the camera circle (a debug
-- view), and the paused game's darkened screen and shape. docs/camera.md, "Drawing a frame".
-- The window's point turned to a map position and drawn back as a dot (color 0xfe): the ground's projection from the camera's position, without its height's (only the difference's).
-- Ready cameras become active (an active one stops here); its window shown (a hook: the interface's); a terrain
-- window made for it the first time and updated; a following camera finds its target again.
-- Follows `object` (or the fallback, or nothing); `jump` puts the camera on it at once, else update moves it there.
-- The same for the object with that part number (on a mission) or id (-1: the target kept).
-- Where a map vertex was last drawn (its block and place clamped to the map): 0 and (10000, 10000) when it wasn't.
-- Moves the view `dx` right and `dy` down the screen: on the map, turned 45 degrees. A following camera lets go of
-- its target first (changeTarget(nullptr, 0), which updates it).
-- Puts the camera at `pos`, kept inside the map's diamond: the map's half side less a margin that shrinks as the
-- view nears an edge's middle (where it shows past the map), more zoomed out. Inside, its height is the ground's.
-- docs/camera.md, "Keeping to the map".
-- x87 C0: less, or unordered
-- x87 C0: less, or unordered
-- The constructor's defaults.
-- Camera's defaults, written out again. Never called; preserved.
-- ---- Camera::init from a CamData, and the camera's windows (MC1-97): the view window, the interface's main window (mainHolder) and ToggleZoom, and the hooks they fill. docs/camera.md, "The windows".
-- init(FIT)'s work from a saved layout: the look copied, a view window of its own (never a pane of mainHolder), and
-- a terrain window. One that follows takes the last of the home side's mechs this machine runs as its part.
-- 150 pixels here, 250 in viewWindow::resize (docs/camera.md).
-- aObject's init (not aTitleWindow's: no bars), then its own fields cleared.
-- Its camera taken off the camera list (the camera itself kept), then aObject's destroy.
-- Closing it deactivates its camera; the zoom key toggles full size and zoomed out (zoomed out only, when paused,
-- in a network game or on a 45-degree-only machine); a pane of mainHolder hands its events to the interface. A
-- click in a view that isn't the active pane swaps the two cameras' targets (or places).
-- On the 40-pixel grid when it snaps; its camera takes the new size (swoopy only from 250 pixels each way).
-- The mission drawn into it (until scenarioEndTurn), the network statistics on the first camera's view, its
-- children, the drag box (wiped once when it goes), and its frame.
-- Camera 1's view gets back color 0xef, camera 2's 0xf8 (others keep theirs).
-- Four lines on its pane; -1 for a side: its edge.
-- The whole screen; the clock drawn on the first display.
-- The holder, and its clock: 40 pixels wide, lineFont's height at 1.5 plus 4 high (24 without whiteFont), back
-- color 0x10, put at the active pane's top right; the holder behind everything (depth -50).
-- whiteFont tested, lineFont measured, as written.
-- The screen's size changed (0x12): resized to it.
-- The panes, then, in a mission with a time limit, the clock redrawn whenever actualTime moved: the minutes and
-- seconds left in white, "00:00" in red once the time is up.
-- The panes laid out, then the clock put 2 pixels in from the active pane's right edge, 2 down.
-- Tiling shows the other pane, so its camera is activated first; untiling deactivates it after.
-- The active pane's camera toggled as the view window's zoom key does.
-- The holder's, then the active pane asked for and not used.
-- The hooks the windows fill (useViewWindows).
-- Camera::init(FIT)'s view window (0x006adf50, from its window part): a viewWindow, in a window of its own (an aEmptyTitleWindow with its zoom and close buttons and the resize corner) or, for the FIT's MainWindow, a pane of mainHolder (made the first time), added only for a ready camera.
-- namespace
-- activate's (0x006afa70): the window's holder put back on the screen, then the window drawn.
-- render's (0x006af420): the last event's point in the object it went to.
-- The camera list's (0x006b0cc0, 0x006b0a80).
-- ScrollScreen's (0x00611cd0).
+`aMainWindow` (`mainHolder`, vtable 0x007803e4, 0x4c8 bytes): its own fields.
 
-### `camlist.cpp`
+| Field | Offset | Meaning |
+|---|---|---|
+| `clock` | +0x4c0 | the mission clock's window |
+| `clockTime` | +0x4c4 | actualTime when the clock was last drawn (init: -1) |
 
-- _strupr in place. FIX (A): at most the name's 8 bytes (the original runs to a NUL; nothing ever writes the name, so it is always the constructor's 8 zero bytes).
-- FIX (A): their registrations for the shape drawing dropped with them (loadShape's, camera.cpp).
-- Meant to find the ready, active camera whose window is on top (the window's vtable +0x88). As written, the window compared with is read from address 0xdc (the top camera so far, always none, its +0xdc): the original faults on the first ready, active camera. FIX (A): none is returned there instead. Otherwise the answer is reset for each camera, so it could only have been the last one's.
-- L:\mcx\Camera\Camlist.cpp: the camera list. docs/camera.md, "The camera list".
-- remove: not in the list
-- a camera's update: it ended (update goes back)
-- init: neither Camera<n> nor ObjectCamera<n>
-- init: no memory for the heap
-- init: NumCameras over 4
-- A name against a camera's (+0xc8, 8 bytes): equal up to the first NUL, or in all 8 bytes.
-- namespace
-- The cameras let go, then their heap; the scale table (in that heap) and the pause and asked shapes forgotten, and the interface's main window let go (a hook: the interface's, step 5).
-- the port's copy of +0x1c (Camera::operator new reads it)
-- The fields the list's inline constructor doesn't write hold its block's bytes (a fresh heap's 0xff fill, or what an earlier block left) until something writes them: render, update, or Camera::init's window or object-camera keys. The port's camera lives outside its block, so they're copied from it (docs/camera.md, "The camera list").
-- namespace
-- The cameras' heap made, then each of the FIT's NumCameras (at most 4): Camera<n>, or ObjectCamera<n> (one that follows an object) when there is no Camera<n> (or no memory for one). Each is made with the constructor's defaults, read from its block (Camera::init, id n + 1) and added. A camera whose init fails is left made, not added.
-- The inline constructor: Camera::init's defaults (the same values), and the fields it leaves as the block's.
-- Always 0 (a link that couldn't be made is added as none: AddToTail ignores it).
-- The camera's link let go (not the camera); nothing while destroying.
-- By name: the first 7 letters given, uppercased, against each camera's name, which is uppercased in place first. The last camera looked at when none matches is not returned: none is.
-- By class, and by name (as written, no case changed) when one is given.
-- The next camera of the class after `camera`, wrapping around to the ones before it. A camera not in the list: every camera of the class from the head (twice over), the first found.
-- Every camera let go (the inline destructor: its view window let go, a hook, the interface's) with its link.
-- Every ready camera activated; the first that activates is shown.
-- The camera of that name activated when it isn't active, and shown when none is; returned even when its activate failed.
-- The same by class (and name when given); none when its activate fails.
-- Every active camera of that name deactivated; none is shown when it was.
-- The first camera of the class (and name) shown, unless that class is shown already.
-- The camera shown deactivated and `camera` activated; shown when that succeeds (the old one kept to go back to).
-- The frame's view: the terrain's block lists cleared, then each active camera of that view window drawn as the eye.
-- Each active camera's update. One that ended (CAMERA_GONE) is deactivated; when it was shown, the one before it is shown again if it activates. The last active camera's answer.
-- The camera following that object.
-- The first camera not active.
+Globals: `mainHolder` (0x007f0924). viewWindow::display's last drag box drawn (statics of Camera.cpp's), wiped once when the box goes: `x0` 0x007f090c, `y0` 0x007f0910, `x1` 0x007f0508, `y1` 0x007f0504, `drawn` 0x007f0938.
 
-### `camera.h`
-
-- The view's camera (the original's L:\mcx\Camera\Camera.cpp and camera\camera.h): where the view looks from, how the map's ground turns into screen positions and back, and its scrolling. Its core only: following a unit, its render (the objects and the interface over the terrain, MC1-48) and the camera list (Camera/camlist.h) are in docs/camera.md.
-- What init(CamData*) takes in place of a FIT block (0x40 bytes; the mission's saved window layout keeps one).
-- the view's pixels
-- the view window's place
-- A camera (0x100 bytes in the original, from the camera list's heap). The map's ground is drawn turned 45 degrees and seen from projectionAngle up; the fields TerrainWindow::render reads directly are marked.
-- the FIT's PixelScalar
-- the FIT's ProjectionAngle (30)
-- sin and cos of it (render's grid)
-- the view's pixels
-- the view's middle (render)
-- the position projected at full size (render)
-- and at half (zoomed out)
-- the same before this frame's move (render)
-- -1 made, 0 looking where it is put, 1 following its target
-- the FIT's BackgroundColor
-- the FIT's HazeLevel (the ground's haze, TerrainBlock::draw)
-- the FIT's HazeInc (the haze each corner seen adds)
-- the FIT's MainWindow
-- the object it follows (a BaseObject, step 5's)
-- the FIT's partNumber
-- the FIT's ObjectClassId
-- followed when changeTarget is given none
-- the target's facing it last followed
-- where a scrolly-cam move started
-- the FIT's JumpThreshold (250)
-- the FIT's CamSpeed (50)
-- the FIT's CamDistance (50)
-- the target changed: the terrain window updated on the next update
-- the same, set elsewhere
-- the FIT's DistanceFactor (25)
-- the window of the terrain it shows
-- where it looks (render)
-- init's
-- the FIT's Ready
-- its view window (the interface's, a viewWindow)
-- the FIT's CameraScale: 100 full size, 1 zoomed out (half) (render)
-- the FIT's ScrollyCam
-- the FIT's SpeedFactor
-- the FIT's DistanceThreshold
-- the FIT's MinScrollSpeed
-- In the original's vtable order (0x0078069c, after the deleting destructor, which is inline in the camera list's removeAll).
-- The terrain's own camera (never made: both its inits are preserved).
-- The game world's parts the camera reaches (step 5 and MC1-44: BaseObject, the object list, the interface's view windows). Unset, each does nothing: no target is ever found, and a camera has no window.
-- An object's position (BaseObject's vtable +0x6c).
-- The object list's lookups: findObjectFromPart (part != 0) or findObjectId. nullptr for none.
-- update following its target (mode 1 with one, 0x006aebc0 to 0x006af339): `pos` moved toward it. 1 when update ends there (the target is gone: changeTarget(nullptr, 0) is called), else 0.
-- init's view window, from the FIT's WindowLeft/Top/Right/Bottom (a viewWindow, and its holder), the camera's id set before the window takes it. 0 or an error.
-- activate's showing of the camera's window.
-- MC1-48. render's pane: the camera's view window's (its vtable +0x24); unset, the pane drawn on is kept.
-- render's drawing of the craters and the objects (CraterManager::render, ObjectQueue::render: step 5).
-- render's camera circle: the screen point of the view window's +0x4dc object (its +0x4ec and +0x4f0 less the object's vtable +0x38 and +0x3c). 0 when the window has none (the point is then 0, 0).
-- The camera list's: a camera's view window let go (its vtable +0x8, then deleted); the interface's main window (mainHolder) let go.
-- The view window's (MC1-97): Scenario::render(scenario, window), the mission drawn into a view; MPlayer's session manager (its +4), null when the network game has none (unset: none); the statistics line, SessionManager::GetStats(session, text): it receives that session (never null) and a 256-byte buffer, and answers 0 when it wrote the text, else none to show; InterfaceObject::HideTags(theInterface), the units' name tags taken down when the cursor leaves a view.
-- The camera list's heap (cameraList +0x1c, 0x007f0948): a copy kept by CameraList::init and destroy.
-
-### `camlist.h`
-
-- The camera list (the original's L:\mcx\Camera\Camlist.cpp and camera\camlist.h): the mission's cameras, read from its camera FIT, the one shown, and their activating, updating and drawing. MC1-48. docs/camera.md, "The camera list".
-- A camera's link in the list (0xc bytes, vtable CameraNode's, from the C library's new).
-- Only the link: the camera stays.
-- The list (0x28 bytes, vtable 0x007841dc, from systemHeap), made by Scenario::init with its inline constructor. A camera's class is its mode (+0x44).
-- the class of the camera shown (changeCamera's)
-- the camera shown before it (update goes back to it)
-- the camera shown
-- let go by destroy; nothing sets it
-- the cameras' heap (init's): cameraHeap
-- the FIT's NumCameras, at most 4
-- set by destroy: remove does nothing then
-
-### `viewwin.h`
-
-- The camera's windows (the original's L:\mcx\Camera\Camera.cpp, its window half): the view window each camera draws into, and the interface's main window (mainHolder), the holder of the one or two view panes with the mission clock in the corner. docs/camera.md.
-- A camera's view window (vtable 0x0078054c, 0x500 bytes). Made as an aTitleWindow (its constructor and its deleting destructor's destroy), but its init, destroy, resize and handleEvent go to aObject's: no title bar or edges are ever made.
-- aTitleWindow's: its destroy, then aObject's destructor.
-- Not virtual.
-- The interface's drag box (step 5 sets it): drawn by display while either far corner is not 0. ScrollScreen keeps boxFrom on the same place of the map while the view scrolls.
-- a pane of mainHolder: its events go to the interface first
-- a copy of the last event handled (init clears only its object, +0x4dc)
-- The interface's main window (vtable 0x007803e4, 0x4c8 bytes), mainHolder: the screen-sized holder of the view panes, with a small clock window at the top right of the active pane counting down the mission's time limit.
-- Not virtual.
-- the mission clock's window
-- actualTime when the clock was last drawn (init: -1)
-- viewWindow::display's last drag box drawn (statics of Camera.cpp's), wiped once when the box goes.
-- The camera hooks the windows fill (cameraHooks' makeWindow, showWindow, windowPane, circlePoint, destroyWindow, destroyMainHolder, and ScrollScreen's mainCamera and viewPoint), for the game to install once its interface is ported (step 5: nothing calls it yet); the tests keep their own stand-ins.
-
-### Global descriptions (`camera.h`, `camlist.h`)
-
-- the view's camera
-- 7 tables of 256: j / (scaleEntry[i] + 1)
-- the FIT's SwoopyCamOff
-- a dot where the view window's object points (a debug view)
-- pause.shp, loaded the first time the game is drawn paused
-- asked.shp, the same for a network game's asked pause
-- render's: 0.5 zoomed out, else 1
-- render's: the last frame's zoom (1 full size, 0 zoomed out)
-- system.cfg's cameraPath ("data\cameras\")
+- `viewWindow::init` (0x006ad150): aObject's init (not aTitleWindow's: no bars), then its own fields cleared.
+- `viewWindow::destroy` (0x006ad1b0): Its camera taken off the camera list (the camera itself kept), then aObject's destroy.
+- `viewWindow::handleEvent` (0x006ad1e0): Closing it deactivates its camera; the zoom key toggles full size and zoomed out (zoomed out only, when paused, in a network game or on a 45-degree-only machine); a pane of mainHolder hands its events to the interface. A click in a view that isn't the active pane swaps the two cameras' targets (or places).
+- `viewWindow::resize` (0x006ad4e0): On the 40-pixel grid when it snaps; its camera takes the new size (swoopy only from 250 pixels each way).
+- `viewWindow::display` (0x006ad5f0): The mission drawn into it (until scenarioEndTurn), the network statistics on the first camera's view, its children, the drag box (wiped once when it goes), and its frame.
+- `viewWindow::setWindowCamera` (0x006ad820): Camera 1's view gets back color 0xef, camera 2's 0xf8 (others keep theirs).
+- `viewWindow::drawBox` (0x006ad860): Four lines on its pane; -1 for a side: its edge.
+- `aMainWindow::init()` (0x006ad940): The whole screen; the clock drawn on the first display.
+- `aMainWindow::init(x, y, w, h)` (0x006ad980): The holder, and its clock: 40 pixels wide, lineFont's height at 1.5 plus 4 high (24 without whiteFont), back color 0x10, put at the active pane's top right; the holder behind everything (depth -50).
+- `aMainWindow::handleEvent` (0x006adab0): The screen's size changed (0x12): resized to it.
+- `aMainWindow::display` (0x006adaf0): The panes, then, in a mission with a time limit, the clock redrawn whenever actualTime moved: the minutes and seconds left in white, "00:00" in red once the time is up.
+- `aMainWindow::Retile` (0x006add10): The panes laid out, then the clock put 2 pixels in from the active pane's right edge, 2 down.
+- `aMainWindow::SetTiled` (0x006add90): Tiling shows the other pane, so its camera is activated first; untiling deactivates it after.
+- `aMainWindow::ZoomActivePane` (0x006ade00): The active pane's camera toggled as the view window's zoom key does.
+- `aMainWindow::SetActivePane` (0x006ade90): The holder's, then the active pane asked for and not used.
+- `Camera::init(CamData*)` (0x006ae550): init(FIT)'s work from a saved layout: the look copied, a view window of its own (never a pane of mainHolder), and a terrain window. One that follows takes the last of the home side's mechs this machine runs as its part.
+- `useViewWindows` (the hooks the windows fill): `Camera::init(FIT)`'s view window (0x006adf50, from its window part) is a viewWindow, in a window of its own (an aEmptyTitleWindow with its zoom and close buttons and the resize corner) or, for the FIT's MainWindow, a pane of mainHolder (made the first time), added only for a ready camera. The bodies of activate (0x006afa70: the window's holder put back on the screen, then the window drawn), render (0x006af420: the last event's point in the object it went to), the camera list (0x006b0cc0, 0x006b0a80) and ScrollScreen (0x00611cd0) are filled here.
 
 ## Tests
 

@@ -355,82 +355,32 @@ mcg --game game/install --write-dir <scratch> --show-map m0101 --map-grid
 mcg --game game/install --write-dir <scratch> --show-map m0101 --map-units
 ```
 
-## The SDL front end's source comments (`src/frontend/sdl`)
+## The SDL front end (`src/frontend/sdl/`)
 
-### `display_sdl.cpp`
+`AppOptions` (`src/frontend/sdl/app.h`) holds the program's own options. The debug start's fields are in its section above.
 
-- the shell's window, messages and screen on SDL 3 (gui/display.h, docs/shell.md).
-- The game's screen pixel under a place in the window (the screen is scaled to the window, FIX (A)).
-- The game's screen scaled to the window, its shape kept (a window sized other than the screen).
-- the layout's characters (WM_CHAR)
-- The 8-bit screen through its colors (blue, green, red, unused) into the texture, then shown.
-- An SDL event as the window message Windows would have sent (or fed to winput, which queues it); false for one the game never saw.
-- SDL's events first through translate (the input ones into winput's queue), then the queue's next.
-- DefWindowProc: closing the window destroys it, and the window gets WM_DESTROY.
-- MessageBeep: no system beep here
-- SetCursorPos on a pixel of the game's screen: the window's place for it (the screen is scaled to the window).
-- MouseTimer's change on the primary surface, shown on the main thread (SDL draws only there).
-- namespace
+| Field | Meaning |
+|---|---|
+| `writeDir` | the player's write folder (screenshots, the single-copy lock); empty: SDL's pref path |
+| `commandLine` | the game's own command line (-mission N, + N, -network X, -load F) |
+| `frames` | quit by itself after this many frames (0: run until the window is closed) |
+
+`src/frontend/sdl/app.cpp` takes the player's write folder as given, or SDL's folder for this program's own files. It reads
+the rebuild's settings (see `docs/fixes.md`), then the command line over them.
+
+`display_sdl.cpp` is the display layer on SDL:
+
+- `SetCursorPos` (on a pixel of the game's screen): the window's place for it; the screen is scaled to the window.
+- The game's screen is scaled to the window, its shape kept (a window sized other than the screen).
+- The 8-bit screen goes through its colors (blue, green, red, unused) into the texture, then is shown.
+- SDL's events go first through translate (the input ones into winput's queue), then the queue's next.
+- An SDL event becomes the window message Windows would have sent (or is fed to winput, which queues it); false for one the
+  game never saw.
+- `DefWindowProc`: closing the window destroys it, and the window gets WM_DESTROY.
+- `beep` (`MessageBeep`): no system beep here.
+- `SDL_StartTextInput`: the layout's characters (WM_CHAR).
 - Windows' virtual-key codes and set-1 scan codes for SDL's scan codes.
-- namespace sdlfe
-
-### `app.h`
-
-- the FIX (bug)s off, whatever the settings file says (fixes/fixes.h)
-- The SDL3 front end's program: where the game's files and the player's files are, then the original's WinMain on the SDL display layer (docs/shell.md).
-- the game's install folder (MCX.EXE, the .fst files, data\); empty: the current folder
-- the player's write folder (screenshots, the single-copy lock); empty: SDL's pref path
-- the game's own command line (-mission N, + N, -network X, -load F)
-- quit by itself after this many frames (0: run until the window is closed)
-- the debug start: show this GIF (the game's name for it) with its colors
-- the debug start: a screenshot at this frame
-- the debug start: the game's events into events.log (the write folder)
-- the debug start: a window with text in each of the game's fonts
-- the debug start: the game's sound (sound.snd)
-- the debug start, with sound: this sound effect at the first frame
-- the debug start, with sound: this music tune, looped
-- the debug start: this movie at the first frame (the game's name for it)
-- the debug start: the movie in a window over the screen, not alone
-- the debug start: this map with no units, scrolled with the cursor at the edges
-- the debug start, with a map: the debug grid (drawTerrainGrid) over it
-- the debug start, with a map: units of each appearance kind on it
-- the debug start, with a map: at half size (CameraScale 1)
-- Runs the game; returns the exit code (WinMain's: 0, or -4 when it couldn't start), 1 when the folders are wrong.
-- namespace sdlfe
-
-### `app.cpp`
-
-- The game runs in its own folder (its paths are relative, as when Windows started it there).
-- The player's write folder: given, or SDL's folder for this program's own files.
-- The rebuild's settings (mcg.cfg in the write folder), then the command line over them.
-- namespace sdlfe
-
-### `audio_sdl.cpp`
-
-- DirectSound's primary buffer and the sound card are SDL's audio stream (docs/sound.md).
-- SDL's audio thread asks for `additional` bytes: the stand-in mixes that many frames.
-- namespace
-- namespace sdlfe
-
-### `audio_sdl.h`
-
-- The sound's output on SDL 3: the DirectSound stand-in's mix (src/GameOS/dsound.h) pulled by SDL's audio device. docs/sound.md, "What reaches the speakers".
-- Points dsound::audioOut at SDL: DirectSoundCreate opens the default playback device (or the dummy driver's, under SDL_AUDIO_DRIVER=dummy) at the mix's format, and the device's callback mixes as it needs.
-- The tests': every frame the device took (16-bit stereo, 22050 Hz) appended to `out`, nullptr none.
-- namespace sdlfe
-
-### `display_sdl.h`
-
-- The shell's display layer (gui/display.h) on SDL 3: the window, its messages and the screen, and the keyboard and mouse fed into Windows' input (gui/winput.h). docs/shell.md, docs/input.md.
-- Points `display` at SDL.
-- A key as Windows names it: its virtual-key code, its scan code (set 1) and whether it is one of the extended keys, from SDL's scan code (the key's place on a US board). False for a key Windows' game never sees.
-- namespace sdlfe
-
-### `main.cpp`
-
-- The mcg program: the SDL3 front end's entry point.
-- A number above `min` after an option, or -1.
-- namespace
+- `MouseTimer`'s change on the primary surface is shown on the main thread (SDL draws only there).
 
 ## Tests
 

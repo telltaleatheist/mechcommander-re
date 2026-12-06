@@ -134,84 +134,61 @@ build/mcg --game game/install --show-gif 'data\palette\palettex.gif' --play-movi
 The first plays it as the game plays its opening, the screen showing it alone (Escape ends it); the second in a
 window over the picture, in the picture's colors, as the briefing does.
 
-## The opening movie's window (`mission/mission.cpp`)
+## The opening movie's window (`src/mission/mission.h`)
 
-Source `mission\mission.cpp` (L:\mcx\mission\mission.cpp): so far its opening movie's window.
+`aOpeningSmackerWindow` is a movie window that slides down off the screen once it's over, 20 pixels a frame (0x4c4
+bytes). Nothing in the exe makes one (no constructor, no caller), so its functions are never called and are preserved.
 
-- The class (`mission/mission.h`): A movie window that slides down off the screen once over, 20 pixels a frame (0x4c4 bytes). Nothing in the exe makes one (no constructor, no caller): every function never called; preserved.
-- `display`: Playing, the movie's frame; over, its last frame copied 20 pixels further down each time, and once below its window's bottom the window destroyed and deleted.
-- `slid` (+0x4c0): 0 playing; then how far it has slid down (1 more when the movie ended).
-- `escapeSmackerMovie`: Escape: slid off at once, ended, and the shell's movie (+0xaec) destroyed and deleted.
+| Field | Offset | Meaning |
+|---|---|---|
+| `slid` | +0x4c0 | 0 while playing; then how far it has slid down (1 more when the movie ended) |
 
-## The decoder's source comments (`src/Smacker`)
+- While playing, it shows the movie's frame. Over, its last frame is copied 20 pixels further down each time, and once
+  below its window's bottom the window is destroyed and deleted.
+- Escape: it slides off at once, ends, and the shell's movie (+0xaec) is destroyed and deleted.
 
-### `smacker.h`
+- `aOpeningSmackerWindow::init` (0x0072c360): Never called; preserved.
+- `aOpeningSmackerWindow::display` (0x0072c390): Never called; preserved.
+- `aOpeningSmackerWindow::endSmackerMovie` (0x0072c420): Never called; preserved.
+- `aOpeningSmackerWindow::escapeSmackerMovie` (0x0072c460): Never called; preserved.
 
-- smackw32.dll, RAD Game Tools' Smacker library (1997), which the game played its movies through: a decoder of our own with the calls the game makes, each answering as the library does (docs/movies.md). Written from the format's public description (the MultimediaWiki's "Smacker" page) and checked frame by frame against the library itself running in the emulator (tests/differential/smackw32.py). Not RAD's code.
-- The movie, as smack.h lays out its public part: the game reads Width, Height, Frames, NewPalette, Palette and FrameNum at these offsets (+0x04, +0x08, +0x0c, +0x68, +0x6c, +0x374).
-- 'SMK2' or 'SMK4'
-- twice the stored height when the movie is interlaced or doubled
-- the header's rate: > 0 ms, < 0 hundredths of a ms, 0 ten a second
-- the header's flags (1 ring frame, 2 Y interlaced, 4 Y doubled)
-- the Huffman trees' bytes in the file
-- the four trees' table sizes (MMAP, MCLR, FULL, TYPE)
-- each sound track's rate and flags, as the header has them
-- 1 when the frame read last brought colors
-- 256 colors, 8 bits each (and 4 bytes spare)
-- the frame read last (0 first)
-- (not RAD's values: see SmackToBufferRect)
-- the port's own (where the library kept its state)
-- SmackOpen's flags (smack.h).
-- The library's calls the game makes, as stand-ins (each named for its smackw32.dll export). _SmackOpen@12: the movie read from its file (any case, '\' or '/'), its first frame read (its colors in Palette, NewPalette 1); nullptr when it isn't there or isn't a Smacker movie. `flags`' track bits ask for those sound tracks.
-- where SmackDoFrame draws: `buf` with rows `pitch` bytes apart, the movie at left, top. With flags 0 (the game's), `height` isn't used: the buffer must hold the movie there.
-- the frame read last decoded into the buffer: unchanged blocks, and the odd rows of an interlaced movie, keep what the buffer holds. Its sound to the sound card.
-- the next frame read (its colors, its sound); past the last, the first again
-- 1 while a changed rectangle is left to copy. The game ignores it (docs/movies.md)
-- 1 when it isn't yet time for the next frame
-- every color the frames draw from now on is the nearest of `pal`'s first `count` colors (paltype 0: 3 bytes each, red, green, blue) to the movie's current colors, searched from the color's own number.
-- what the library made of a DirectDraw surface. Here no surface is one it knows: -1
-- the movies' sound through this device (nullptr: none)
-- The decoder's clock (ms); a stand-in for the tests (nullptr: the steady clock).
-- Each sound track's samples from the frame read last, as decoded (8 bits unsigned or 16 bits signed, interleaved when stereo): for the tests.
-- namespace smk
+## The Smacker decoder (`src/Smacker/`)
 
-### `smacker.cpp`
+`smk::Movie` (`src/Smacker/smacker.h`) keeps the public part of a Smacker movie as the game reads it:
 
-- the Smacker library's calls (smackw32.dll), a decoder of our own written from the format's public description; docs/movies.md has the format as read here and how each call answers.
-- The first wait starts the clock (1). Then 1 until the frame is due; at it, 0 until SmackNextFrame, and the next due a frame on, or a frame from now when that is past or more than a frame ahead.
-- Bits read from the lowest of each byte up; past the end, zeros.
-- A Huffman tree of bytes: a 1 bit, then the tree (1: a node, its 0 side then its 1 side; 0: a leaf, 8 bits), then a 0 bit. A tree that isn't there (a 0 bit) decodes 0 from no bits.
-- >= 0 a node, < 0 a leaf: -1 - value
-- value 0
-- One of the four big trees: 16-bit values from two byte trees, three escape values, then the tree. A leaf whose value is an escape gives one of the three values decoded last instead, and every value decoded unlike the last one is put first among them (all 0 at each frame's start).
-- >= 0 a node, < 0 a leaf: -1 - its index in leaves
-- 0..2, or -1
-- The format's six-bit colors as eight (the library's table: each sixteen apart by 65).
-- A run of blocks of one kind: the type value's bits 2..7.
-- namespace
-- frames in the file (one more with a ring frame)
-- the frame read last
-- where its video starts in it
-- SmackToBuffer's.
-- SmackWait's, in hundredths of a millisecond.
-- the next frame's time; none before the first wait
-- a frame is due: 0 until SmackNextFrame
-- The sound: one looping buffer for each track played, two seconds long, written ahead of its play cursor.
-- One frame's palette chunk over the colors before it: its length in fours first, then until 256 colors: 0x80 | n - 1, n kept; 0x40 | n - 1 and a color, n copied from there; else red, green, blue (six bits each).
-- A sound chunk: compressed, the size it unpacks to, then a bit for data, one for stereo, one for 16 bits, one byte tree per channel (two with 16 bits), the first sample of each channel (right first; 16 bits high byte first), then each sample the difference from the one before. Uncompressed: the samples.
-- Track k's samples from the frame read last into its buffer at its write position, then silence ahead of them (so a movie that stops being advanced goes quiet, not round its last two seconds); played from the first.
-- The frame `n` read: its colors and its sound; its video kept for SmackDoFrame.
-- Only colors that changed are new (the first frame again, after the last, brings none in a one-palette movie).
-- two colors, a bit for each pixel
-- every pixel: each row its right pair, then its left
-- unchanged
-- one color
-- namespace
-- namespace smk
-- The library's frame time: the header's rate in ms (> 0) or hundredths of a ms (< 0); 0 none.
-- the library's ignores it too (the caller's buffer must hold the movie at left, top)
-- The offsets of red, green and blue in each color, and its size: paltype 4 four bytes (8 also skips the first), 2 blue first, 1 each value two bytes.
-- the library's is whatever its stack held when count is 0
+| Field | Offset | Meaning |
+|---|---|---|
+| `Version` | +0x00 | 'SMK2' or 'SMK4' |
+| `Height` | +0x08 | twice the stored height when the movie is interlaced or doubled |
+| `MSPerFrame` | +0x10 | the header's rate: > 0 ms, < 0 hundredths of a ms, 0 ten a second |
+| `SmackerType` | +0x14 | the header's flags (1 ring frame, 2 Y interlaced, 4 Y doubled) |
+| `tablesize` | +0x34 | the Huffman trees' bytes in the file |
+| `codesize` | +0x38 | the four trees' table sizes (MMAP, MCLR, FULL, TYPE) |
+| `TrackType` | +0x48 | each sound track's rate and flags, as the header has them |
+| `NewPalette` | +0x68 | 1 when the frame read last brought colors |
+| `Palette` | +0x6c | 256 colors, 8 bits each (and 4 bytes spare) |
+| `FrameNum` | +0x374 | the frame read last (0 first) |
+| `LastRectx`, `LastRecty`, `LastRectw`, `LastRecth` | +0x378 | not RAD's values: see SmackToBufferRect |
+
+The decoder (`src/Smacker/smacker.cpp`) reads the format from its public description:
+
+- Bits are read from the lowest bit of each byte up. Past the end, zeros.
+- A Huffman tree of bytes: a 1 bit, then the tree (1: a node, its 0 side then its 1 side; 0: a leaf, 8 bits), then a 0
+  bit. A tree that isn't there (a 0 bit) decodes 0 from no bits.
+- One of the four big trees: 16-bit values from two byte trees, three escape values, then the tree. A leaf whose value is
+  an escape gives one of the three values decoded last instead, and every value decoded unlike the last one is put first
+  among them (all 0 at each frame's start).
+- The format's six-bit colors become eight: the library's table, each sixteen apart by 65.
+- A run of blocks of one kind takes the type value's bits 2 to 7.
+- One frame's palette chunk is applied over the colors before it. Its length in fours comes first, then until 256 colors:
+  0x80 | n - 1 keeps n colors, 0x40 | n - 1 and a color copies n from there, otherwise red, green and blue (six bits each).
+- A sound chunk is compressed: the size it unpacks to, then a bit for data, one for stereo, one for 16 bits, one byte tree
+  per channel (two with 16 bits), the first sample of each channel (right first; 16 bits high byte first), then each sample
+  as the difference from the one before. Uncompressed, it is the samples.
+- Each track's samples from the frame read last go into its looping buffer at its write position, then silence ahead of
+  them. A movie that stops being advanced goes quiet, not round its last two seconds. Each buffer is two seconds long and
+  is played from its first sample.
+- Only colors that changed are new. The first frame again, after the last, brings none in a one-palette movie.
 
 ## Tests
 
