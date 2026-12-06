@@ -306,8 +306,9 @@ goes through `moverHooks` (`src/Object/control.h`), listed under "Control".
 
 - **The orders.** `MechControlData` (0x28 bytes), `GroundVehicleControlData` (0x18) and `ElementalControlData`
   (0x14), each with `init`, `destroy`, `reset` (all orders cleared), `brake` and its class number (1, 2, 3). Their
-  orders are signed bytes: a turn of 64 is the full rate. The base class's own `init`, `destroy` and `reset`
-  (0x00659a40, 0x00659a30, 0x00659a50) are in no vtable: never called; preserved.
+  orders (throttle, turns, fire) are set by the mover's control and read by its dynamics; they are signed bytes: a turn of 64 is the full rate. The base class's own `init`, `destroy` and `reset`
+  (0x00659a40, 0x00659a30, 0x00659a50) are in no vtable: never called; preserved. An elemental's orders are set by the constructor inlined in `Elemental::setControl`; its `brake` is the base's (nothing).
+- **A control's** vtable is `init`, `destroy`, `update`, `getControlClass`; the AI's and the network's add `init(GameObject*)`, and share a base the original repeats in each (the orders from `setControl`, the pilot and the type's `DynamicsType`), which the port has once.
 - **The AI's controls** (`MechAIControl`, `GroundVehicleAIControl`, `ElementalAIControl`): the orders cleared; for
   a mech that's awake, a pending flag at +0x8d0 or +0x8d4 becomes order +0x14 or +0x18. Then the mover's update
   (+0x1f8), and when it isn't disabled and its pilot's +0x2c is not 6 or more (a NaN counts as fit, from the
@@ -317,7 +318,7 @@ goes through `moverHooks` (`src/Object/control.h`), listed under "Control".
   given 1) in place of +0x1f8, `checkAlarms` in place of `mainDecisionTree` and +0x370 in place of +0x234.
 - **The player's** (`PlayerControl`, 0x00690dd0): a debugging control that reads the last key down
   (`events.keySetting`) as an order, nothing in the first two turns, the key used up either way. The keys are in
-  docs/discoveries.md. Each unit's `setControl` (0x0065bf00, 0x0066a970, 0x00676eb0) can make one for its kind of
+  docs/discoveries.md. Its jump goal is 150 ahead (the frame's second row) of where the unit stands, and a throttle of -100 wraps to 56 in the signed byte. Each unit's `setControl` (0x0065bf00, 0x0066a970, 0x00676eb0) can make one for its kind of
   control; which units are given it is for the units' stories to read.
 
 - **Still hooks** (`moverHooks`, set only by the tests; a call with none set crashes, as a call through a missing
@@ -343,6 +344,8 @@ its dynamics (`createInstance`, from `objectCache`). `update` runs each frame:
 - **An elemental** (0x0065a610): the body turns; the throttle is only 0 or 100 (anything else is put back to 0);
   the actor runs or stands; the speed steps as a vehicle's.
 
+The mech's and ground vehicle's updates write the body turn out inline (the same x87 code in both): the mover's frame turned by `yawDegrees` about its k axis, then set; the elemental's rounds every product to a float (it goes through `vector_3d`'s operators). The vehicle's and elemental's speed step is inline too: wanted (at the FPU's precision) less the velocity is the gap, the acceleration's sign is flipped to point at it, and the velocity moves by a frame of it, or by the whole gap when that is smaller (or a NaN). A type's vtable is `init(FitIniFile*)`, `destroy`, `createInstance`, `getDynamicsTypeClass`; the original has no virtual destructor, so its owners set the base's vtable, call `DynamicsType::destroy` and delete (every destroy is empty). A dynamics' vtable is `init`, `destroy`, `update`, `brake`, `getDynamicsClass`, `getVelocity`.
+
 The x87 code keeps its intermediates at the FPU's precision (53 bits in play), so the port computes in double and
 stores a float only where the original does. Its compare flags are followed: a turn rate counts only when it is
 ordered and not 0 (a NaN skips the turn); a turn is clamped down only when ordered and over, up when under or
@@ -362,7 +365,7 @@ and `objectCache` compared. About 4 seconds.
 
 `src/Object/cmponent.*` (`Cmponent.cpp`). Every part a mech or vehicle can carry (engines, armor slots, sensors,
 weapons, ammo, jump jets) is one `MasterComponent` (0x84 bytes) in `MasterComponentList`, an array in systemHeap
-read by index (the part's id). `initMasterComponentListEXCEL` builds it from `data\objects\compbas.csv` (in
+read by index (the part's id; the field names follow the file's columns, and MC2's where they match). `initMasterComponentListEXCEL` builds it from `data\objects\compbas.csv` (in
 MISC.FST): 255 parts, the game's count. The list's parts start with no id (-1) and empty names; the four special
 ids (`MasterArmActuatorID` 4, `MasterLegActuatorID` 5, `MasterClanAntiMissileSystemID` 115,
 `MasterInnerSphereAntiMissileSystemID` 106 on the disc) are read from the file's second to fifth lines with
@@ -386,7 +389,7 @@ Yes adds 0x30 to `uses`, else 0x10 for a Clan part, 0x20 for the rest; art (+0x8
 | Sensors | range times the sensor factor (+0x54) |
 | Engine, HeatSink | a 16-bit number (+0x54) |
 | Weapon | none: returns -2 |
-| EnergyWeapon, BallisticWeapon, MissileWeapon | damage (+0x58), recycle (+0x5c), heat rounded toward 0 (+0x54), missiles (+0x60), missile type (+0x64: SRM 1, LRM 2, ST 3, a ballistic weapon's "1" 4, else 0), min, short, medium and long range times the range factor (+0x68), weapon type (+0x7a), field (+0x7c), ammo's master id (+0x65), flags (+0x78: 1 streak, 2 inferno) |
+| EnergyWeapon, BallisticWeapon, MissileWeapon | damage (+0x58), recycle (+0x5c), heat rounded toward 0 and read back unsigned (the original's `fild` of a zero-extended quadword) (+0x54), missiles (+0x60), missile type (+0x64: SRM 1, LRM 2, ST 3, a ballistic weapon's "1" 4, else 0), min, short, medium and long range times the range factor (+0x68), weapon type (+0x7a), field (+0x7c), ammo's master id (+0x65), flags (+0x78: 1 streak, 2 inferno) |
 | Ammo | count (+0x54), value (+0x58) |
 | JumpJet | count (+0x54) |
 | ECM | effect (+0x58), range (+0x54) |

@@ -56,7 +56,7 @@ GameObject* ElementalType::createInstance() {
   auto* object = new (0x8d8) Elemental;
   if (object == nullptr) return nullptr;
   object->BaseObject::init();
-  object->GameObject::init();  // (GameObject's constructor: the same fields)
+  object->GameObject::init();
   object->BigGameObject::init();
   object->frame.resetToWorldFrame();
   object->statusChunk.init();
@@ -174,7 +174,6 @@ int32_t Elemental::init(ObjectType* objType) {
 // Its control: 1 the player's, 2 the AI's (the old one let go), 3 the one it has; its orders an ElementalControlData
 // (dataType 3, else -0x5fff9). The control's or orders' init answers.
 int32_t Elemental::setControl(uint32_t controlType, uint32_t dataType, int32_t) {
-  // The old control let go as a plain Control (its own destroy, then its block).
   auto dropControl = [this]() {
     if (control != nullptr) {
       control->Control::destroy();
@@ -207,8 +206,6 @@ int32_t Elemental::setControl(uint32_t controlType, uint32_t dataType, int32_t) 
 
 namespace {
 
-// An inventory item's fields that init(FitIniFile) sets the same for every kind (the rest left as the block has
-// them): health from its part, working, an amount of 1, no ammo type.
 void startItem(MoverInventoryItem& item) {
   item.health = uint8_t(MasterComponentList[item.masterId].health);
   item.broken = 0;
@@ -252,15 +249,13 @@ int32_t Elemental::init(FitIniFile* file) {
   const int32_t count = numOther + numWeapons + numAmmos;
   void* block = heapObjectNew(objectCache, sizeof(MoverInventoryItem) * size_t(count), uint32_t(count * 0x1c));
   if (block == nullptr) {
-    inventory = nullptr;  // as the original: an inventory it had is let go of, not freed
+    inventory = nullptr;
     return -2;
   }
   inventory = new (block) MoverInventoryItem[size_t(count)];
   uint8_t& numAntiMissiles = field150[0];  // +0x150, then their inventory indices from +0x151
   auto addAntiMissile = [&](int32_t i) {
     if (numAntiMissiles == 0x10) Fatal(0, "Too many Anti-Missile Systems");
-    // Past the 31st the list runs on through the fields after it, and from the 128th (the count read as a signed
-    // byte) through those before it: kept, as the original (docs/elementals.md). Its padding holds nothing here.
     if (uint8_t* at = originalByte(0x151 + int32_t(int8_t(numAntiMissiles)))) *at = uint8_t(i);
     ++numAntiMissiles;
   };
@@ -316,7 +311,6 @@ int32_t Elemental::init(FitIniFile* file) {
     if ((result = file->readIdUChar("FacesForward", item.facesForward)) != 0) return result;
     startItem(item);
     const MasterComponent& part = MasterComponentList[item.masterId];
-    // Its damage over its recycle time, then that times its long range over 24 (docs/elementals.md).
     item.effectiveness = int16_t(crt_ftol(double(part.weapon.damage) * 10.0 / double(part.weapon.recycleTime)));
     item.effectiveness = int16_t(crt_ftol(double(part.weapon.range[3]) * double(item.effectiveness) *
                                           double(float(1.0 / 24.0))));
@@ -352,7 +346,6 @@ int32_t Elemental::init(FitIniFile* file) {
     item.data = nullptr;
   }
   calcAmmoTotals();
-  // Each weapon's ammo type, and each anti-missile system's.
   auto findAmmoType = [this](MoverInventoryItem& item) {
     const uint8_t ammo = MasterComponentList[item.masterId].weapon.ammoMasterId;
     // FIX (A): no table (calcAmmoTotals had no room), no match; the original reads near address 0. docs/fixes.md.

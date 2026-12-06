@@ -97,13 +97,13 @@ Every frame `updateMovement` (`0x0066cf10`, slot 0x234) turns what the pilot wan
 - `pivotTo` (`0x0066bd90`) turns the vehicle in place by the pilot's move mode (+0x1db8) and the goal (+0x1dbc): mode 3
   toward the next path point, 4 away from it, 5 toward the target (or the attack point, order `0x11`), each while the
   point is more than 45 degrees (3), within 135 (4) or outside the fire arc (5). It sets the steering (+0xa) and the
-  turret's turn, and answers 1 while it does. Aimed at a target, the way round is the way the target lay when the turn
+  turret's turn (at most the type's pivot rate for a frame, as a steering byte and the turret's share), and answers 1 while it does. Aimed at a target, the way round is the way the target lay when the turn
   began, kept in the byte at +0x7bc (-1 when not chosen). With nothing to turn for, the mode follows the goal.
 - Otherwise `calcThrottleLimits` (`0x0066c3f0`) scales the limits (-100, 100) by the tile and the overlay the vehicle
-  stands on (`TileThrottleMultiplier` and `OverlayThrottleMultiplier` by chassis; every entry the executable holds is
+  stands on (`TileThrottleMultiplier` ([3][59]) and `OverlayThrottleMultiplier` ([3][75]) by chassis; every entry the executable holds is
   1.0, and their loader isn't ported), each result cut to 16 bits. `updateMoveStateGoal` (`0x0066c500`) asks, once, for
   the other way round (goal 2 or 1) when the next point lies more than the turret's yaw limit (the type's, +0x18)
-  off the bearing and nearer the opposite one. `updateMovePath` (`0x0066c6f0`) holds or releases the pilot's path
+  off the bearing and nearer the opposite one. `updateMovePath` (`0x0066c6f0`; the original repeats its throttle, steering, move mode and finished-path answer in `netUpdateMovePath`) holds or releases the pilot's path
   when this vehicle yields to the vehicle it escorts (the group's point, in a group move order, when this one is nearer
   its goal and not hustling), takes the step reached (within `MoveMarginOfError`: 5, or 10 on the last), sets
   `MaxVelocityMag` (100 meters, or what is left on the last step), and asks for the throttle and steering the move

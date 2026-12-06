@@ -39,7 +39,6 @@ bool collisionHeapRunning() {
   return CollisionSystem::collisionHeap != nullptr && CollisionSystem::collisionHeap->heapSize != 0;
 }
 
-// Words into a table's block, as the original wrote them (docs/heaps.md, "Objects in a heap").
 void storeWords(UserHeap* heap, const void* table, uint32_t offset, const uint32_t* words, int32_t count) {
   if (heap == nullptr || table == nullptr) return;
   std::memcpy(heap->at(heapObjectAddress(heap, table) + offset), words, size_t(count) * 4);
@@ -56,7 +55,6 @@ uint32_t bits(float f) {
   return u;
 }
 
-// A vector's three floats, each what the x87 stores from a product or sum at 53 bits.
 vector_3d scaled(const vector_3d& v, float s) {
   return {float(double(v.x) * s), float(double(v.y) * s), float(double(v.z) * s)};
 }
@@ -85,7 +83,6 @@ struct Pass {
   }
 };
 
-// objectList's lists in turn until one lets the object go (ObjectQueueNode::remove, which deletes it).
 void removeFromObjectList(GameObject* object) {
   if (objectList == nullptr) return;  // FIX (A): the original reads its head through address 0
   for (ObjectQueueNode* list = objectList->head; list != nullptr; list = list->next) {
@@ -93,7 +90,6 @@ void removeFromObjectList(GameObject* object) {
       if (list->remove(object) != 0) return;
       continue;
     }
-    // As remove, but the delete kept for the pass's end.
     BaseObject* previous = nullptr;
     BaseObject* at = list->head;
     while (at != nullptr && at != object) {
@@ -154,7 +150,7 @@ CollisionAlertRecord* GlobalCollisionAlert::findAlert(GameObject* object, Collis
     int32_t k = 0;
     for (; k < int32_t(numAlerts); k++)
       if (&alerts[k] == startRecord) break;
-    i = uint32_t(k + 1);  // a record not in the list: past the end
+    i = uint32_t(k + 1);
   }
   const uint32_t n = numAlerts;
   if (i < n && int32_t(i) < int32_t(n)) {
@@ -184,7 +180,7 @@ void CollisionGrid::operator delete(void* p) noexcept {
   if (collisionHeapRunning())
     heapObjectDelete(CollisionSystem::collisionHeap, p);
   else
-    heapObjectAbandon(p);  // the original's block stays where it was; the port's side goes
+    heapObjectAbandon(p);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00656c80 ?init@CollisionGrid@@QAEJAAVvector_3d@@@Z (CollisionGrid::init)
@@ -193,7 +189,7 @@ int32_t CollisionGrid::init(vector_3d& newOrigin) {
   UserHeap* heap = CollisionSystem::collisionHeap;
   if (gridIsGo == 0) {
     xSize = CollisionSystem::xGridSize;
-    ySize = CollisionSystem::xGridSize;  // as written: square, xGridSize both ways
+    ySize = CollisionSystem::xGridSize;
     gridRadius = CollisionSystem::gridRadius;
     maxObjects = CollisionSystem::maxObjects;
     gridSize = xSize * ySize * 4;
@@ -233,7 +229,7 @@ void CollisionGrid::destroy() {
     heapObjectDelete(CollisionSystem::collisionHeap, grid);
     grid = nullptr;
   } else {
-    heapObjectAbandon(nodes);  // the original's blocks stay; the port's sides go
+    heapObjectAbandon(nodes);
     heapObjectAbandon(grid);
   }
   ySize = 0;
@@ -289,10 +285,8 @@ int32_t CollisionGrid::add(GameObject* object) {
   if (grid == nullptr || nodes == nullptr) return 0;  // FIX (A): no tables, as add(gridIndex)
   const uint32_t n = nextAvailableNode;
   if (n >= maxObjects) return COLLISION_OUT_OF_NODES;
-  const float radius = float(gridRadius);  // fild of the unsigned, stored to a float
+  const float radius = float(gridRadius);
   if (!(object->getExtentRadius() > radius)) {
-    // x and y counted from the grid's corner, held to the grid, in squares. x is stored to a float on the way,
-    // y goes to floor as the x87 holds it.
     double x = double(object->getPosition().x) + gridXOffset;
     if (!(x >= 0.0)) x = 0.0;
     if (!(x < gridXCheck)) x = double(gridXCheck) - 1.0;
@@ -349,7 +343,7 @@ void CollisionGrid::checkGrid(GameObject* object, CollisionGridNode* area) {
     GameObject* other = area->object;
     area = area->next;
     if (object == nullptr || other == nullptr) continue;
-    object->getObjectType();  // as written: both asked, neither read
+    object->getObjectType();
     other->getObjectType();
     const int32_t a = object->objectClass;
     if (a == 0x1e && other->objectClass == 0x1e) continue;
@@ -398,7 +392,7 @@ int32_t CollisionSystem::init(FitIniFile* scenarioFile) {
   if ((result = scenarioFile->readIdULong("CollisionHeapSize", heapSize)) != 0) return result;
   heapSize = 0xffff;
 
-  collisionHeap = new (std::nothrow) UserHeap;  // the C library's
+  collisionHeap = new (std::nothrow) UserHeap;
   if (collisionHeap == nullptr) return COLLISION_NO_HEAP;
   if ((result = collisionHeap->init(heapSize, nullptr)) != 0) return result;
 
@@ -413,7 +407,7 @@ int32_t CollisionSystem::init(FitIniFile* scenarioFile) {
   mainList = nullptr;
   field14 = 0;
 
-  globalCollisionAlert = new GlobalCollisionAlert;  // the C library's
+  globalCollisionAlert = new GlobalCollisionAlert;
   return globalCollisionAlert->init(numAlerts);
 }
 
@@ -438,7 +432,7 @@ void CollisionSystem::checkObjects() {
   for (uint32_t i = 0; i < records; i++) collisionList[i] = CollisionRecord{};
   clearBlock(collisionHeap, collisionList, records << 4);
 
-  int32_t counts[3] = {};  // how many each list put in (never read)
+  int32_t counts[3] = {};
   int32_t listNum = 0;
   GameObject* object = nullptr;
   // FIX (A): no objectList, nothing to add (the original reads its head through address 0).
@@ -538,7 +532,7 @@ void CollisionSystem::detectStaticCollision(GameObject* obj1, GameObject* obj2) 
       const int32_t row = obj1->getObjPosition()->row;
       const uint32_t shift = uint32_t(cellCol + cellRow * 3) * 2;
       const uint32_t word = GameMap->map[GameMap->width * row + col].word0;
-      if (((word & (0x4000u << (shift & 31))) >> ((shift + 14) & 31)) != 0) return;  // it can be crossed
+      if (((word & (0x4000u << (shift & 31))) >> ((shift + 14) & 31)) != 0) return;
     }
   }
   checkExtents(obj1, obj2, 0.0f);
@@ -554,7 +548,7 @@ float CollisionSystem::checkCollisionAlerts(GameObject* obj1, GameObject* obj2, 
   const vector_3d p2 = obj2->getPosition();
   const vector_3d apart = less(p2, p1);
   const float groundDistance = float(double(apart.y) * apart.y + double(apart.x) * apart.x);
-  obj1->getExtentRadius();  // as written: both asked here, neither read
+  obj1->getExtentRadius();
   obj2->getExtentRadius();
   if (obj1->objectClass != 2 && obj1->objectClass != 3) return -1.0f;
   if (obj2->objectClass != 2 && obj2->objectClass != 3) return -1.0f;
@@ -571,7 +565,6 @@ float CollisionSystem::checkCollisionAlerts(GameObject* obj1, GameObject* obj2, 
     time = float(-(along / speed));
     if (!(time >= 0.0f)) return time;
   }
-  // Mover::getStopInfo, empty in the original: its two floats are whatever its stack held (docs/collision.md).
   float stop1 = 0, stop2 = 0, unused1 = 0, unused2 = 0;
   if (collisionHooks.getStopInfo != nullptr) {
     collisionHooks.getStopInfo(obj1, stop1, unused1);
@@ -695,7 +688,7 @@ void CollisionSystem::destroy() {
   }
   collisionGrid = nullptr;
   if (collisionHeap != nullptr) {
-    heapObjectAbandon(collisionList);  // the port's side of the records; their block goes with the heap
+    heapObjectAbandon(collisionList);
     collisionList = nullptr;
     delete collisionHeap;
   }

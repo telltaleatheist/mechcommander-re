@@ -82,7 +82,6 @@ int32_t MasterComponent::initEXCEL(char* line, uint8_t, float rangeFactor, float
   if (is(token, "Yes")) uses = 2;
   if (is(column(nullptr), "Yes")) uses |= 1;
   token = column(nullptr);
-  // Anything but these leaves techBase as it was (the list's init doesn't clear it).
   if (is(token, "Both"))
     techBase = 3;
   else if (is(token, "Clan"))
@@ -136,7 +135,6 @@ int32_t MasterComponent::initEXCEL(char* line, uint8_t, float rangeFactor, float
     case COMPONENT_FORM_WEAPON_MISSILE: {
       weapon.damage = float(std::atof(token));
       weapon.recycleTime = float(std::atof(column(nullptr)));
-      // The heat rounded toward 0 and read back unsigned (the original's fild of a zero-extended qword).
       weapon.heat = float(uint32_t(crt_ftol(std::atof(column(nullptr)))));
       weapon.numMissiles = std::atoi(column(nullptr));
       token = column(nullptr);

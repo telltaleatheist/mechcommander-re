@@ -57,7 +57,7 @@ what was read before it stays.
 3. **Engine:** MaxMoveSpeed (a byte), JumpRange (a float).
 4. **InventoryInfo:** NumOther, NumWeapons, NumAmmo (bytes). The items come from `objectCache`: -2 when there is no room, which includes a profile with no items at all. The inventory pointer is then null: an inventory from an earlier profile is let go of, not freed.
 
-Then the items, each from its own block "Item:<n>":
+Then the items, each from its own block "Item:<n>" (every kind has the same fields set by `init`: health from its part, working, an amount of 1 and no ammo type; the rest stay as the block has them):
 
 - **The other items** (MasterID). A cockpit, engine, life support, ECM or probe has its index kept. A sensor gets a sensor from the manager, set to its part's range. An anti-missile system (by its master id, either side's) is added to the list at +0x150 (a count, then the indices). The 16th is a Fatal, "Too many Anti-Missile Systems", and the list goes on: past the 31st its indices are written over the fields after it (+0x170 on: the float at +0x170, the speed at +0x178, the frame flags, the group pointer, up to +0x1d0), and from the 128th, its count read as a signed byte, over the fields before it (+0xd1 to +0x150: the name's end, the inventory and ammo pointers and counts, the pilot and sensor pointers, the weapon ranges), the 255th over the count itself. Kept, as the original: it stays inside the object.
 - **The weapons** (MasterID, FacesForward):

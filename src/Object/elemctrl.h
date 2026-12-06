@@ -2,7 +2,7 @@
 // object\elemctrl: an elemental's orders (the original's L:\mcx\Object\Elemctrl.cpp). docs/objects.md, "Control".
 #include "Object/control.h"
 
-// 0x14 bytes, set by the constructor inlined in Elemental::setControl. brake is the base's (nothing).
+// 0x14 bytes.
 class ElementalControlData : public ControlData {
  public:
   int32_t field04 = -1;     // +0x04

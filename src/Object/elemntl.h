@@ -30,7 +30,6 @@ class ElementalType : public ObjectType {
   int32_t handleDestruction(GameObject* collidee, GameObject* collider) override;
 };
 
-// What an elemental reaches that later stories port: hooks until then. Unset, nothing is done.
 struct ElementalHooks {
   // InterfaceObject::RemoveMech (0x006d05f0): the interface lets a dead marine go (its part id).
   void (*removeMech)(int32_t partId) = nullptr;
@@ -57,7 +56,6 @@ class Elemental : public Mover {
   // MCX.EXE 2.99.7.2601 @ 0x0065bc40 ??_GElemental@@UAEPAXI@Z (Elemental's scalar deleting destructor)
   ~Elemental() override { Elemental::destroy(); }
 
-  // In the vtable's order.
   int32_t init(ObjectType* type) override;                                // +0x00
   void init() override;                                                   // +0x04
   // +0x08 MCX.EXE 2.99.7.2601 @ 0x0065c9b0 ?destroy@Elemental@@UAEXXZ (Elemental::destroy)

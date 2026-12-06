@@ -69,7 +69,6 @@ int32_t MineSweepThrottle = 0;
 int32_t MineLayThrottle = 0;
 
 namespace {
-// The tables the executable starts with (every entry 1.0).
 [[maybe_unused]] const bool throttleTablesFilled = [] {
   std::fill(std::begin(TileThrottleMultiplier), std::end(TileThrottleMultiplier), 1.0f);
   std::fill(std::begin(OverlayThrottleMultiplier), std::end(OverlayThrottleMultiplier), 1.0f);
@@ -225,7 +224,7 @@ float GroundVehicle::getRefitPoints() {
 int32_t GroundVehicle::burnRefitPoints(float points) {
   if (canRefit == 0 || armor == nullptr) return 0;
   float& left = static_cast<MoverArmorLocation*>(armor)[4].cur;
-  if (points > left) return 0;  // (a NaN passes: the x87's flags)
+  if (points > left) return 0;
   left = left - points;
   return 1;
 }
@@ -719,8 +718,6 @@ int32_t dynamicsRate(GroundVehicle* v, int32_t GroundVehicleDynamicsType::*rate)
 bool networkGame() { return warriorHooks.isMultiplayer && warriorHooks.isMultiplayer(); }
 bool networkClient() { return networkGame() && !(warriorHooks.isServer && warriorHooks.isServer()); }
 
-// The running flag pivotTo, updateMoveStateGoal and setControlSettings read: the unit's own move chunk's on a client
-// of a network game, the pilot's otherwise.
 int32_t runningFlag(GroundVehicle* v, MechWarrior* pilot) {
   if (networkClient()) return v->moveChunk.run;
   return pilot != nullptr ? pilot->moveOrders.running : 0;
@@ -732,7 +729,6 @@ const vector_3d* stepPoint(const MovePath* path, int32_t index) {
   return &path->stepList[index].destination;
 }
 
-// The point the path is at, while it has steps left.
 const vector_3d* currentPoint(const MovePath* path) {
   if (path == nullptr || path->numStepsWhenNotPaused <= 0 || path->curStep >= path->numStepsWhenNotPaused)
     return nullptr;
@@ -901,7 +897,6 @@ int32_t GroundVehicle::pivotTo() {
   }
   GroundVehicleControlData* const orders = controlOf(this);
 
-  // The turn of a pivot: at most the type's pivot rate for a frame, as a steering byte and the turret's share.
   auto pivot = [&](float turn) {
     const double limit = pivotRate * double(shell.frameLength);
     if (x87Below(limit, std::fabs(double(turn)))) turn = turn > 0.0f ? float(limit) : float(-limit);
@@ -912,7 +907,6 @@ int32_t GroundVehicle::pivotTo() {
     updateTurret(turn);
     return 1;
   };
-  // Which way a pivot toward a target goes round: the way the target lay when it began.
   auto side = [&]() {
     if (turnSide(this) == -1) turnSide(this) = x87Below(targetFacing, 0.0) ? 0 : 1;
     return turnSide(this);
@@ -1000,8 +994,6 @@ int32_t GroundVehicle::pivotTo() {
 }
 
 namespace {
-// What updateMovePath and netUpdateMovePath share (the original repeats it in both): the throttle and steering the
-// path's next point asks for, the move mode to take, and 1 when the path is done.
 int32_t followMovePath(GroundVehicle* v, MechWarrior* p, MovePath* path, int8_t& steer, int8_t& throttle, float& turn,
                        int32_t& newMode) {
   int32_t done = 0;

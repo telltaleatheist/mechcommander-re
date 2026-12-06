@@ -7,7 +7,7 @@ and ECM weaken those sensors. Also the commanders, who hold a side's groups and 
 
 The movers, their pilots and the scenario aren't ported yet. Where the original reads their fields or calls their own
 functions, the port calls a hook (`teamHooks`, `contactHooks`, `groupHooks`, `commanderHooks`). Unset, each hook
-answers as a world with no movers would (a group holds no one and answers 0). Since MC1-85 the rest of the game uses the real ones: artillery's sensors
+answers as a world with no movers would (a group holds no one and answers 0; a mover's sensor fields, 0xff, are none). Since MC1-85 the rest of the game uses the real ones: artillery's sensors
 and strikes, ABL's strike built-ins and `setsensorrange`, the shell's Ctrl+Alt+D and K, and every read of a team's id
 or alignment. ABL's team and sensor built-ins call the real ones (MC1-89: `docs/abl.md`, "The teams and sensors"),
 tested against the original with real teams and stand-in movers (`tests/differential/test_abl_game.py`).
@@ -17,10 +17,10 @@ tested against the original with real teams and stand-in movers (`tests/differen
 | Class | Size | Heap | What |
 |---|--:|---|---|
 | `Team` | 0x818 | `Scenario::init` (plain `new`) | a side: its id (0 the Inner Sphere's, 1 the Clans', 2 the allies'), alignment (1 or -1), roster (its movers' part ids, `systemHeap`), the sight list and the sensor list (500 contacts each, by index), the enemy count, its sensors' table (`systemHeap`), and the ECM and jammer lists |
-| `_PotentialContact` | 0x60 | `objectCache` (the manager's array) | an object any side might see: its index, its owner (the object's block, at the unaligned +2), the side's list it is on, its level, then per team its contact type (0 none, 1 seen, 2 on sensors), how many of the team's sensors see it, a tag and its place in the team's list; its place in each of the 65 sensors' lists; previous and next |
-| `PotentialContactManager` | 0x1c | `objectCache` | the array (`MaxPotentialContacts` in the mission's FIT file), its free list and count, and three lists of live contacts by side, newest first; `potentialContactManager` (0x007dd0b0) |
+| `_PotentialContact` | 0x60 | `objectCache` (the manager's array) | an object any side might see: its index, its owner (the object's block, at the unaligned +2), the side's list it is on, its level, then per team its contact type (0 none, 1 seen, 2 on sensors), how many of the team's sensors see it, a tag and its place in the team's list; its place in each of the 65 sensors' lists; previous and next (the record is packed, and its owner, previous and next are 32-bit addresses, the owner's block in `objectCache` and the records' own, so the heap matches the original's byte for byte) |
+| `PotentialContactManager` | 0x1c | `objectCache` | the array (`MaxPotentialContacts` in the mission's FIT file), its free list (each record linked by its index, owner, previous and next, the rest left as the heap had it) and count, and three lists of live contacts by side, newest first, the port's object beside its block; `potentialContactManager` (0x007dd0b0); `recordAt` answers null outside the array |
 | `SensorSystem` | 0x1ec | `objectCache` | a sensor: its id (its slot in the manager), owner, team and team slot, place in the team's table, range, three ranges by the pilot's skill, the range it eases from and the turn it gets there, each team's jamming of it and its multiplier, scan times, and up to 200 contacts it sees |
-| `SensorSystemManager` | 0xc | `objectCache` | 65 sensors, made at the start, handed out and taken back; `sensorSystemManager` (0x007dd0b4) |
+| `SensorSystemManager` | 0xc | `objectCache` | 65 sensors (`MAX_SENSORS`, a contact's `sensorIndex`), made at the start, linked into the free list with each one's id its slot (the ids don't count on across missions, as `numSensors` does), handed out and taken back, the port's object beside its block; `sensorSystemManager` (0x007dd0b4) |
 | `_SystemTracker` | 0x14 | `systemHeap` | one jammer or ECM a team has: the unit carrying it, its component, its figure, previous and next |
 | `Commander` | 0x9c | `systemHeap` | a commander: id, team, 32 groups, and the artillery strikes left (small, large, sensor) and camera drones; `CommanderTable` (6, 0x007dd090), `HomeCommander` (0x007dd0a8) |
 | `MoverGroup` | 0x44 | `systemHeap` | a group: id, up to 12 movers, its point (the one the others follow), whether it disbands with no point |
@@ -60,8 +60,8 @@ that. Between scans, each frame the team updates up
 to three sensors' lists in turn (its roster's size if smaller), dropping contacts that are disabled or out of range.
 
 A target is on a sensor when the sensor is working (the unit awake, there and not destroyed, its sensor component
-fitted and not broken) and the target is within the skill range times the sensor's multiplier. A destroyed target is
-seen only when the unit carries a working ECM whose range figure is at least 1. Then the status check is skipped.
+fitted and not broken) and the target is within the skill range (`getSkilledRange`'s answer as the x87 left it, not rounded to a float, which `onSensors` compares) times the sensor's multiplier. A destroyed target is
+seen only when the unit carries a working ECM whose range figure is at least 1. Then the status check is skipped. Within that ECM's range (times the sensor range) the target is seen even shut down.
 
 The multiplier is the jamming the enemy sides put on it. A jammer or ECM is put in its list before the first one no stronger than it, else at the end. Each side's figure is the smaller of its jamming (its first
 jammer's figure, else 1) and its ECM (the first working ECM of type 0x26 or 0x2a within its range of the sensor's

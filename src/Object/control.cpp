@@ -86,7 +86,6 @@ int32_t pilotThink(GameObject* mover, MechWarrior* pilot, bool checkState, bool 
   } else {
     unit->updateDamageTakenRate();
   }
-  // Not under 6 is not fit: a NaN counts as fit (the x87 compare's unordered flag, as the original).
   bool fit = mover->isDisabled() == 0 && !(pilot->wounds >= 6.0f);
   if (fit && checkState) {
     int32_t state = pilot->field34;

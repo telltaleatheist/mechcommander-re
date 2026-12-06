@@ -5,8 +5,7 @@
 
 class DynamicsType;
 
-// The port's own base for the AI and network controls (the original repeats these in each): 0x14 bytes
-// (setControl's), the pilot and the type's DynamicsType, set by init(GameObject*).
+// 0x14 bytes.
 class PilotControl : public Control {
  public:
   MechWarrior* pilot = nullptr;        // +0x0c

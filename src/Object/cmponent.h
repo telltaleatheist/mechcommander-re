@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 
-// The kinds of part (MasterComponent::form), by their names in the table (ComponentFormString).
 enum ComponentForm : int32_t {
   COMPONENT_FORM_SIMPLE = 0,
   COMPONENT_FORM_COCKPIT = 1,
@@ -55,8 +54,7 @@ struct MasterCountStats {
   float value;                         // +0x58 ammo's
 };
 
-// One part, 0x84 bytes, as the original lays it out: the table is an array of them in systemHeap, read by index.
-// The names follow the table's columns (and MC2's, where they match).
+// 0x84 bytes.
 class MasterComponent {
  public:
   int32_t masterID;                    // +0x00 -1: none ("undefined" in the table)
@@ -79,7 +77,7 @@ class MasterComponent {
   union {
     MasterWeaponStats weapon;
     MasterSensorStats sensor;
-    int16_t shortValue;                // an engine's or heat sink's
+    int16_t shortValue;
     MasterCountStats count;
     uint8_t stats[0x2c];
   };

@@ -41,14 +41,12 @@ BigGameObject* ownerOf(const _PotentialContact* contact) {
   return potentialContactManager != nullptr ? potentialContactManager->ownerOf(contact) : nullptr;
 }
 
-// The mover's sensor fields (hooks; see ContactHooks). 0xff: none.
 uint8_t sensorSlot(GameObject* mover) { return contactHooks.sensorSlot ? contactHooks.sensorSlot(mover) : 0xff; }
 uint8_t ecmSlot(GameObject* mover) { return contactHooks.ecmSlot ? contactHooks.ecmSlot(mover) : 0xff; }
 int32_t slotBroken(GameObject* mover, uint8_t slot) {
   return contactHooks.slotBroken ? contactHooks.slotBroken(mover, slot) : 0;
 }
 
-// getSkilledRange's answer as the x87 left it (not rounded to a float; onSensors compares it so).
 double skilledRange(SensorSystem* s) {
   if (!isMover(s->owner)) return double(s->multiplier) * double(s->skillRanges[0]);
   int32_t i = contactHooks.sensorRangeIndex ? contactHooks.sensorRangeIndex(s->owner) : 0;
@@ -149,7 +147,6 @@ int32_t PotentialContactManager::init(FitIniFile* file) {
   contactsAddress = objectCache->addressOf(contacts);
   delete[] owners;
   owners = new BigGameObject*[size_t(count)]();
-  // The free list, each record's index, owner, previous and next (the rest left as the heap had it).
   for (int32_t i = 0; i < count; i++) {
     _PotentialContact* c = contacts + i;
     c->index = int16_t(i);
@@ -290,7 +287,6 @@ void PotentialContactManager::updateStatus() {
 
 // MCX.EXE 2.99.7.2601 @ 0x00658c30 ?destroy@PotentialContactManager@@QAEXXZ (PotentialContactManager::destroy)
 void PotentialContactManager::destroy() {
-  // The lists' heads are left as they were (the original's too: nothing reads them after).
   if (contacts != nullptr && objectCache != nullptr) objectCache->free(contacts);
   contacts = nullptr;
   contactsAddress = 0;
@@ -456,7 +452,6 @@ void SensorSystem::calcTeamMultipliers() {
   Team* const allied = alliedTeam;
   const int32_t alignment = owner->getAlignment();
   if (alignment == -1) {
-    // The Clans' sensor: the Inner Sphere's and the allies' jamming, the stronger, as both of its first and last.
     const float a = innerSphere != nullptr ? calcTeamEffect(innerSphere) : 1.0f;
     const float b = allied != nullptr ? calcTeamEffect(allied) : 1.0f;
     teamMultipliers[0] = teamMultipliers[2] = a < b ? a : b;
@@ -545,7 +540,7 @@ void SensorSystem::updateScan(int32_t forceScan) {
   if (forceScan == 0 && (teamIndex == -1 || range == -1.0f || events.turn <= 1)) return;
   if (owner != nullptr && owner->getAwake() != 0 && owner->getExists() != 0 && enabled() != 0) {
     if (events.scenarioTime <= nextScanTime && forceScan == 0) return;
-    owner->getAlignment();  // (its answer unused)
+    owner->getAlignment();
     calcTeamMultipliers();
     if (scanBattlefield() > 0 && isMover(owner)) {
       MechWarrior* pilot = owner->getPilot();
@@ -596,7 +591,7 @@ int32_t SensorSystem::scanBattlefield() {
     return a + b + scanBattlefield(2);
   }
   if (alignment != 1) return 0;
-  scanBattlefield(0);  // (its count dropped)
+  scanBattlefield(0);
   const int32_t a = scanBattlefield(1);
   return a + scanBattlefield(2);
 }
@@ -618,7 +613,6 @@ int32_t SensorSystem::onSensors(GameObject* target) {
     if (slotBroken(owner, sensor) != 0) return 0;
     distance = owner->distanceFrom(target->getPosition());
     skilled = skilledRange(this);
-    // Within its ECM's range (times the sensor range) the target is seen even shut down.
     double ecm = -1.0;
     const uint8_t slot = ecmSlot(owner);
     if (slot != 0xff && slotBroken(owner, slot) == 0) {
@@ -660,7 +654,6 @@ int32_t SensorSystemManager::init(FitIniFile*) {
     table[i] = s;
     blocks[i] = heapObjectAddress(objectCache, s);
   }
-  // Linked into the free list, each one's id its slot (numSensors counts on across missions; the ids don't).
   for (int32_t i = 0; i < MAX_SENSORS; i++) {
     SensorSystem* s = table[i];
     if (s == nullptr) continue;  // FIX (A): a full heap (the original writes through address 0)
@@ -700,9 +693,6 @@ void SensorSystemManager::freeSensor(SensorSystem* sensor) {
 
 // MCX.EXE 2.99.7.2601 @ 0x00659960 ?destroy@SensorSystemManager@@QAEXXZ (SensorSystemManager::destroy)
 void SensorSystemManager::destroy() {
-  // Quirk kept: each slot is cleared before it is tested (its loop meant to clear the later slots holding the same
-  // sensor starts at the slot itself), so no sensor is destroyed or let go: their blocks stay in objectCache,
-  // numSensors keeps counting and the sort list stays. The port's objects stay too, as the original's do.
   for (int32_t i = 0; i < MAX_SENSORS; i++) {
     table[i] = nullptr;
     if (blocks != nullptr) blocks[i] = 0;

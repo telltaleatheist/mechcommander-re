@@ -63,7 +63,6 @@ int32_t PlayerControl::update() {
       case 'Z': mover->getObjectType()->handleDestruction(mover, nullptr); break;
       case 'X': orders->field18 = 1; break;
       case 'J': {
-        // A jump 150 ahead (the frame's second row) of where it stands.
         frame_of_ref frame = mover->getFrame();
         vector_3d goal{frame.j.x * 150.0f, frame.j.y * 150.0f, frame.j.z * 150.0f};
         vector_3d position = mover->getPosition();
@@ -111,7 +110,7 @@ int32_t PlayerControl::update() {
       case '\'': if (!early) orders->field11 = -16; break;
       case '"':
         if (early) break;
-        orders->throttle = int8_t(orders->throttle - 100);  // wraps: -100 becomes 56
+        orders->throttle = int8_t(orders->throttle - 100);
         if (orders->throttle <= -101) orders->throttle = -100;
         break;
       case '!':

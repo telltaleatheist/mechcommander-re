@@ -16,7 +16,6 @@ class FitIniFile;
 class GameObject;
 class UserHeap;
 
-// The parts of the world collision reaches that later stories port: hooks until then.
 struct CollisionHooks {
   // Mover::getStopInfo (0x0065b810, a mover's vtable +0x208): its two numbers. The original's is empty, so the
   // alert check compares against two stack floats nothing set; unset, the port's stay 0 (docs/collision.md).
@@ -24,7 +23,7 @@ struct CollisionHooks {
 };
 extern CollisionHooks collisionHooks;
 
-// An alert: two units on their way into each other (0x10 bytes).
+// 0x10 bytes.
 struct CollisionAlertRecord {
   GameObject* object1 = nullptr;  // +0x00
   GameObject* object2 = nullptr;  // +0x04
@@ -32,7 +31,7 @@ struct CollisionAlertRecord {
   float time = 0;                 // +0x0c the seconds until then
 };
 
-// The alerts (0x0c bytes, the C library's): nothing reads them (findAlert is never called).
+// 0x0c bytes.
 class GlobalCollisionAlert {
  public:
   CollisionAlertRecord* alerts = nullptr;  // +0x00 maxAlerts of them (systemHeap)
@@ -51,14 +50,13 @@ class GlobalCollisionAlert {
   void purgeRecords();
 };
 
-// An object in a square of the grid, or in the list of those too big for one (8 bytes).
+// 8 bytes.
 struct CollisionGridNode {
   GameObject* object = nullptr;     // +0x00
   CollisionGridNode* next = nullptr;  // +0x04
 };
 
-// The grid (0x48 bytes, collisionHeap): xSize by ySize squares, gridRadius world units on a side, centered on the
-// world's 0,0 (half a square more each way: gridXOffset). gridOrigin is kept, never read.
+// 0x48 bytes.
 class CollisionGrid {
  public:
   uint32_t xSize = 0;                     // +0x00 squares across
@@ -96,12 +94,11 @@ class CollisionGrid {
   // MCX.EXE 2.99.7.2601 @ 0x006570f0 ?checkGrid@CollisionGrid@@QAEXPAVGameObject@@PAUCollisionGridNode@@@Z (CollisionGrid::checkGrid)
   void checkGrid(GameObject* object, CollisionGridNode* area);
 
-  // The port's: the node's and square's words in collisionHeap, as the original's.
   void storeNode(uint32_t index);
   void storeSquare(uint32_t index);
 };
 
-// A collision waiting to be handled (0x10 bytes). Nothing ever adds one: the pending list stays empty.
+// 0x10 bytes.
 struct CollisionRecord {
   GameObject* object1 = nullptr;    // +0x00
   GameObject* object2 = nullptr;    // +0x04
@@ -166,14 +163,12 @@ class CollisionSystem {
   // MCX.EXE 2.99.7.2601 @ 0x00658290 ?destroy@CollisionSystem@@QAEXXZ (CollisionSystem::destroy)
   void destroy();
 
-  // The port's: a record's words in collisionHeap, as the original's (one of collisionList's).
   void storeRecord(const CollisionRecord* record);
 };
 
 extern CollisionSystem* collisionSystem;            // 0x007dd05c
 extern GlobalCollisionAlert* globalCollisionAlert;  // 0x007dd084
 
-// The error codes.
 constexpr int32_t COLLISION_NO_GRID_RAM = -0x33110000;       // 0xccef0000 the squares
 constexpr int32_t COLLISION_NO_NODE_RAM = -0x3310ffff;       // 0xccef0001 the nodes
 constexpr int32_t COLLISION_OUT_OF_NODES = -0x3310fffe;      // 0xccef0002

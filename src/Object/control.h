@@ -7,7 +7,6 @@
 
 class GameObject;
 
-// The orders a mover is given (throttle, turns, fire), set by its Control and read by its Dynamics.
 class ControlData {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x006599e0 ??2ControlData@@SAPAXI@Z (ControlData::operator new)
@@ -15,10 +14,9 @@ class ControlData {
   static void* operator new(size_t size, uint32_t originalSize) noexcept;
   // MCX.EXE 2.99.7.2601 @ 0x00659a10 ??3ControlData@@SAXPAX@Z (ControlData::operator delete)
   static void operator delete(void* p) noexcept;
-  static void operator delete(void* p, uint32_t originalSize) noexcept;  // a constructor's throw: never
+  static void operator delete(void* p, uint32_t originalSize) noexcept;
   static uint32_t blockOf(const void* p);
 
-  // The original's vtable: init, destroy, reset, brake, getControlDataClass (each kind's own: no base one).
   virtual ~ControlData() = default;
   virtual int32_t init(int32_t);
   virtual void destroy();
@@ -27,7 +25,6 @@ class ControlData {
   virtual uint32_t getControlDataClass() = 0;
 };
 
-// What drives a mover: the player, the AI or the network.
 class Control {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x00659a60 ??2Control@@SAPAXI@Z (Control::operator new)
@@ -35,13 +32,12 @@ class Control {
   static void* operator new(size_t size, uint32_t originalSize) noexcept;
   // MCX.EXE 2.99.7.2601 @ 0x00659a90 ??3Control@@SAXPAX@Z (Control::operator delete)
   static void operator delete(void* p) noexcept;
-  static void operator delete(void* p, uint32_t originalSize) noexcept;  // a constructor's throw: never
+  static void operator delete(void* p, uint32_t originalSize) noexcept;
   static uint32_t blockOf(const void* p);
 
   GameObject* object = nullptr;     // +0x04 the mover
   ControlData* data = nullptr;      // +0x08 its orders (setControl sets it)
 
-  // The original's vtable: init, destroy, update, getControlClass (the AI's and network's add init(GameObject*)).
   virtual ~Control() = default;
   virtual int32_t init(GameObject* owner, int32_t);
   virtual void destroy();

@@ -29,9 +29,7 @@ struct ContactHooks {
 extern ContactHooks contactHooks;
 
 #pragma pack(push, 1)
-// A potential contact (0x60 bytes, packed): an object the sides may see. The manager's array holds them, in
-// objectCache, laid out as the original's: its owner, previous and next are 32-bit addresses (the owner's block in
-// objectCache and the records' own), so the heap matches the original's byte for byte. docs/teams.md.
+// 0x60 bytes.
 struct _PotentialContact {
   int16_t index = 0;               // +0x00 its place in the manager's array
   uint32_t owner = 0;              // +0x02 the object's block (BaseObject::blockOf); the manager holds the pointer
@@ -56,11 +54,10 @@ static_assert(offsetof(_PotentialContact, sensorIndex) == 0x11, "sensorIndex at 
 static_assert(offsetof(_PotentialContact, teamIndex) == 0x52, "teamIndex at +0x52");
 static_assert(offsetof(_PotentialContact, next) == 0x5c, "next at +0x5c");
 
-constexpr int32_t MAX_SENSORS = 0x41;          // the sensor manager's 65 sensors (a contact's sensorIndex)
-constexpr int32_t MAX_SENSOR_CONTACTS = 200;   // a sensor's list
+constexpr int32_t MAX_SENSORS = 0x41;
+constexpr int32_t MAX_SENSOR_CONTACTS = 200;
 
-// The potential contacts (0x1c bytes in objectCache; the port's object beside its block): three lists by side, and
-// the free ones.
+// 0x1c bytes.
 class PotentialContactManager {
  public:
   int32_t maxContacts = 0;                     // +0x00 MaxPotentialContacts
@@ -90,7 +87,6 @@ class PotentialContactManager {
   BigGameObject* ownerOf(const _PotentialContact* contact) const;
   _PotentialContact* at(uint32_t address) const;
   uint32_t addressOf(const _PotentialContact* contact) const;
-  // The record at an index of the array (a team's or a sensor's list holds them), nullptr outside it.
   _PotentialContact* byIndex(int32_t index) const;
   int32_t indexOf(const _PotentialContact* contact) const;
 };
@@ -147,15 +143,14 @@ class SensorSystem {
   int32_t onSensors(GameObject* target);
 };
 
-// The sensors (0xc bytes in objectCache; the port's object beside its block): 65 made at the start, handed out and
-// taken back.
+// 0xc bytes.
 class SensorSystemManager {
  public:
   int32_t numFree = 0;                         // +0x00
   uint32_t tableBlock = 0;                     // +0x04 the table (0x104 bytes, objectCache): each sensor's block
   SensorSystem* freeList = nullptr;            // +0x08
-  SensorSystem* table[MAX_SENSORS] = {};       // the port's: the sensors themselves
-  uint32_t* blocks = nullptr;                  // the table's memory
+  SensorSystem* table[MAX_SENSORS] = {};
+  uint32_t* blocks = nullptr;
 
   // MCX.EXE 2.99.7.2601 @ 0x006597b0 ??2SensorSystemManager@@SAPAXI@Z (SensorSystemManager::operator new)
   static void* operator new(size_t size) noexcept;

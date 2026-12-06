@@ -57,7 +57,7 @@ them through address 0 and they ran all the same. The port has both as static fu
 
 The grid is `xGridSize` squares on a side, each `gridRadius` world units, centered on the world's 0,0 (half a square
 more each way). An object wider than a square goes on the giants' list. Any other goes into the square under it,
-held to the grid's edge. The pairs checked are:
+held to the grid's edge: x and y are counted from the grid's corner, in squares, x stored to a float on the way and y going to floor as the x87 holds it; the radius is `gridRadius` as an unsigned integer stored to a float. A grid node (an object in a square, or in the giants' list) is 8 bytes. `gridOrigin` is kept and not read, and `ySize` is `xGridSize`, as written. The pairs checked are:
 
 - the giants among themselves;
 - each object in a square against the giants, the rest of its square, the square to its right, the one below right
@@ -76,7 +76,7 @@ never stops unless `MaxCollisions` is 0. Then nothing is checked.
 0x18: they don't meet when the mover's movement cell can be crossed.
 
 A pair that meets goes to `checkExtents`. Each object's type is told (`handleCollision`). An object whose type says
-yes, and then says it is destroyed (`handleDestruction`), is taken off its list and deleted. No type in the game
+yes, and then says it is destroyed (`handleDestruction`), is taken off its list and deleted (`removeFromObjectList` tries `objectList`'s lists in turn until one lets the object go, `ObjectQueueNode::remove`, which deletes it; the deferred form keeps the delete for the pass's end). Both objects' `getObjectType` and `getExtentRadius` are asked where the original asks them, the answers not read, and the count kept per list while walking them is not read. No type in the game
 says yes to both: the ones that take a collision (buildings, terrain objects, turrets, gates, trees) aren't
 destroyed by it. So a collision never deletes anything in play.
 
@@ -88,7 +88,7 @@ destroyed by it. So a collision never deletes anything in play.
 - their squared distance across the ground must be under `warningDist` (250: about 16 units).
 
 It asks each mover's `getStopInfo` (`Mover`, `0x0065b810`) for its stopping time. If they will overlap by then, it
-adds an alert. Nothing in the game reaches it:
+adds an alert (0x10 bytes). Nothing in the game reaches it:
 
 - `detectCollision`'s own check can't pass, since its movers never get there;
 - `checkAlarums`, which checks every pair on a side, is never called;

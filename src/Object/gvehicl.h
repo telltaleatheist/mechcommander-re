@@ -10,17 +10,12 @@ class aObject;
 class GroundVehicle;
 class MechWarrior;
 
-// How vehicles avoid crashing into each other, when their type's MovementSystem block doesn't say.
 extern int32_t DefaultGroundVehicleCrashAvoidSelf;  // 0x007903ec 1
 extern int32_t DefaultGroundVehicleCrashAvoidPath;  // 0x007903f0 1
 extern int32_t DefaultGroundVehicleCrashBlockSelf;  // 0x007903f4 1
 extern int32_t DefaultGroundVehicleCrashBlockPath;  // 0x007903f8 1
 extern float DefaultGroundVehicleCrashYieldTime;    // 0x007903fc 2.0
-// A ground vehicle's speed when its orders say walk (WalkSpeed in the game system file, not ported yet: 0 until).
 extern float gvWalkSpeed;                           // 0x007de51c
-// What a ground vehicle's movement reads that later stories load (gamesys.fit): the throttle each tile and overlay
-// allows a chassis ([3][59] and [3][75], all 1.0), how long a mine sweeper sweeps, and the throttle limits while
-// sweeping and laying mines (0 until they are loaded).
 extern float TileThrottleMultiplier[177];           // 0x0078fd8c
 extern float OverlayThrottleMultiplier[225];        // 0x00790050
 extern float gvSweepTime;                           // 0x007de518
@@ -34,7 +29,6 @@ extern int32_t MineLayThrottle;                     // 0x00808ca4
 extern int32_t DefaultPilotId;                      // 0x0078fcfc 653
 extern char marineProfileName[80];                  // 0x0078fd00 "PEM00001"
 extern int32_t NumMarines;                          // 0x007de524
-// The chance (in a hundred) of each critical hit calcCriticalHitV rolls, 0 to 10.
 extern int32_t GroundVehicleCriticalHitTable[11];   // 0x0078fd60
 
 
