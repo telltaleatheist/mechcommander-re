@@ -45,6 +45,9 @@ SIGNATURES = {
     'probe_ag_pilots': ([ctypes.POINTER(I32)], None),
     'probe_ag_object': ([ctypes.POINTER(I32), ctypes.POINTER(I32)], P), 'probe_ag_sees': ([P, I32], None),
     'probe_ag_movers': ([I32, ctypes.POINTER(P), I32], None),
+    'probe_ag_team': ([I32, I32, ctypes.POINTER(I32), I32, ctypes.POINTER(I32), I32, ctypes.POINTER(I32), I32,
+                       ctypes.POINTER(P), I32], None),
+    'probe_ag_contacts': ([ctypes.POINTER(P), I32], None), 'probe_ag_sort_list': ([], None),
     'probe_ag_lists': ([ctypes.POINTER(P), I32, ctypes.POINTER(P), I32, ctypes.POINTER(P), I32], None),
     'probe_ag_current': ([P], None), 'probe_ag_state': ([ctypes.POINTER(I32)], None),
     'probe_ag_sensor_ranges': ([I32, ctypes.POINTER(ctypes.c_uint32)], I32),
@@ -90,7 +93,7 @@ CLAN_TEAM, ALLIED_TEAM, IS_TEAM, HOME_TEAM = 0x007e4938, 0x007e493c, 0x007e4940,
 THE_INTERFACE, LAND, SOUND_SYSTEM, SCENARIO = 0x007ab1dc, 0x00809f64, 0x00809454, 0x00809404
 CREATED_ROSTER, CREATOR_PART = 0x00808ca8, 0x00809438
 # The functions the built-ins call, stood in for.
-GROUP_STATUS, TEAM_STATUS, TEAM_TARGETING = 0x00667980, 0x00698180, 0x00697b60
+GROUP_STATUS = 0x00667980
 CREATE_SCENARIO_OBJECT, SET_OBJ_TIMER, CHECK_OBJ_TIMER = 0x007379d0, 0x00737dc0, 0x00737e20
 SET_OBJ_STATUS, CHECK_OBJ_STATUS, SET_OBJ_TYPE, CHECK_OBJ_TYPE, SET_OBJ_POS = 0x00737eb0, 0x00737ef0, 0x00737f30, \
     0x00737f70, 0x00737fb0
@@ -112,14 +115,14 @@ ORDER_WAIT, ORDER_MOVE_POINT, ORDER_MOVE_OBJECT, ORDER_POWER_UP, ORDER_POWER_DOW
 ORDER_REFIT, ORDER_LOAD, ORDER_DEPLOY = 0x006aa4a0, 0x006aa800, 0x006aa9a0
 POINT_PILOT, GROUP_MOVE_POINT, GROUP_MOVE_OBJECT, GROUP_POWER_DOWN, GROUP_POWER_UP, GROUP_ATTACK, GROUP_WITHDRAW = \
     0x00667960, 0x006686f0, 0x00668770, 0x006688f0, 0x00668960, 0x006689d0, 0x00668a70
-VISUAL_RANGE, SET_CHALLENGER, CHALLENGER, TEAM_IS_CONTACT, SENSOR_ENABLED = 0x00688040, 0x00688050, 0x00688060, \
-    0x00697670, 0x00658fa0
+VISUAL_RANGE, SET_CHALLENGER, CHALLENGER = 0x00688040, 0x00688050, 0x00688060
+# The real teams (MC1-89): Team's vtable (0x007841fc), the contact manager (0x007dd0b0), getContacts' sort list.
+VT_TEAM, CONTACT_MANAGER, CONTACT_SORT_LIST, TEAM_SIZE = 0x007841fc, 0x007dd0b0, 0x007e4954, 0x818
 PILOT_SIZE = 0x1e60  # a MechWarrior's 0x1e5c bytes, rounded up
 # The built-ins no key reaches (preserved): SetBRValue, GetMaxArmor, GetMaxDmg.
 PRESERVED = (0x006333d0, 0x006334e0, 0x006339e0)
 # The log's codes for the world's calls (tests/probe_ablgame.cpp's); an object's are its vtable slots.
-(L_GROUP_MOVERS, L_GROUP_STATUS, L_SET_STRIKES, L_TEAM_ROSTER, L_TEAM_SCAN, L_TEAM_STATUS,
- L_TEAM_TARGETING) = range(0x1000, 0x1007)
+(L_GROUP_MOVERS, L_GROUP_STATUS, L_SET_STRIKES) = range(0x1000, 0x1003)
 (L_CREATE, L_SET_OBJ_TIMER, L_CHECK_OBJ_TIMER, L_SET_OBJ_STATUS, L_CHECK_OBJ_STATUS, L_SET_OBJ_TYPE,
  L_CHECK_OBJ_TYPE, L_SET_OBJ_POS, L_ACTIVATE, L_CALL_STRIKE, L_MUSIC, L_STOP_MUSIC, L_SFX, L_VIDEO, L_BETTY,
  L_ADD_TIMER, L_REMOVE_TIMER, L_ELEVATION, L_MARK_SEEN) = range(0x1008, 0x101b)
@@ -129,8 +132,7 @@ PRESERVED = (0x006333d0, 0x006334e0, 0x006339e0)
  L_RADIO_MSG, L_TAC_PARAMS, L_ORDER_WAIT, L_ORDER_MOVE_POINT, L_ORDER_MOVE_OBJECT, L_ORDER_POWER_UP,
  L_ORDER_POWER_DOWN, L_ORDER_ATTACK, L_ORDER_WITHDRAW, L_ORDER_REFIT, L_ORDER_LOAD, L_ORDER_DEPLOY,
  L_GROUP_MOVE_POINT, L_GROUP_MOVE_OBJECT, L_GROUP_POWER_DOWN, L_GROUP_POWER_UP, L_GROUP_ATTACK, L_GROUP_WITHDRAW,
- L_VISUAL_RANGE, L_SET_CHALLENGER, L_CHALLENGER, L_TEAM_CONTACTS, L_TEAM_CONTACT_TYPE, L_TEAM_IS_CONTACT,
- L_SENSOR_ENABLED) = range(0x1022, 0x1043)
+ L_VISUAL_RANGE, L_SET_CHALLENGER, L_CHALLENGER) = range(0x1022, 0x103f)
 # The fields' kinds (tests/probe_ablgame.cpp's probe_ag_field).
 WORD, PILOTS, ARMOR, BODY, TRAIN, BUILDING_APP, TREE_APP, SENSOR, OBJECT, SOMETHING, SALVAGE, NAME, INVENTORY = \
     0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13
@@ -159,7 +161,7 @@ def s16(v):
 OBJECT_INTS = ('cls', 'part', 'status', 'awake', 'exists', 'disabled', 'destroyed', 'withdrawing', 'commander', 'side',
                'control', 'group', 'team', 'pilot', 'mgroup', 'typenum', 'cv', 'building', 'captured',
                'captureable', 'damage', 'refit', 'need_refit', 'artillery', 't30', 't34', 't38', 't3c', 't40', 't44',
-               'fire1', 'fire2', 'optimal', 'facing', 'visual', 'ctype', 'tagged', 'challenger')
+               'fire1', 'fire2', 'optimal', 'facing', 'visual', 'ctype', 'tagged', 'challenger', 'sslot', 'sbroken')
 
 
 def thing(cls, part, x=0.0, y=0.0, z=0.0, distance=0.0, sees=(), **kw):
@@ -167,6 +169,7 @@ def thing(cls, part, x=0.0, y=0.0, z=0.0, distance=0.0, sees=(), **kw):
              side=0, control=0, group=0, team=-1, pilot=-1, mgroup=-1, typenum=part & 0xff, cv=0, building=0,
              captured=0, captureable=0, damage=0, refit=0, need_refit=0, artillery=0, t30=0, t34=0, t38=0, t3c=0,
              t40=0, t44=0, fire1=0, fire2=0, optimal=0, facing=0, visual=0, ctype=0, tagged=0, challenger=0,
+             sslot=0xff, sbroken=0,
              fields=[], xyz=[bits(x), bits(y), bits(z)], distance=bits(distance), sees=set(sees))
     for k, v in kw.items():
         if k not in o:
@@ -201,7 +204,8 @@ def default_world():
         objects=objects, misc=[4096, 4097, 4098, 4099, 4100], inner=[512, 513, 514, 515], clan=[528, 529, 530],
         groups={0: [512, 513], 1: [514, 515], 3: [516], 32: [528, 529], 34: [530], 35: [529], 65: [513]},
         rosters={0: [528, 529, 530], 1: [516], 2: [512, 513, 514, 515]},
-        numbers=[1, 2, 0], enemies=[3, 5, 7], allies=0, home=2, commanders=2, fire_word=bits(1500.0), network=0,
+        numbers=[1, 2, 0], enemies=[3, 5, 7], sensed=[2, 0, 4], aligns=[-1, 1, 1],
+        team_sensors={0: [530, 515], 1: [513], 2: [515, 513, 530]}, allies=0, home=2, commanders=2, fire_word=bits(1500.0), network=0,
         sound=1, strikes=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], created=[(4352, 0), (4353, 1), (4354, 0), (4352, 0)],
         creator=3, pilots=[0, 2, 0, 1, 2] + [0] * 11, elevation=bits(17.75), current=0, server=0, scenario=1,
         warriors=[], tacmap=1, pilot_words={},
@@ -357,6 +361,38 @@ def pilot_world(words=None, **changes):
     return w
 
 
+def sides_world(**changes):
+    """pilot_world with MC1-89's: the real teams' lists. The sensors' slots (each mover's own sensor, its slot in its
+    inventory: 0xff none; whether broken), what the teams' sight and sensor lists hold (how many: each names the
+    objects by their place in the order made), and each team's sensors' owners."""
+    w = pilot_world(current=512)
+    by = {o['part']: o for o in w['objects']}
+
+    def sensor(part, ident, **kw):
+        o = by[part]
+        o['fields'] = [f for f in o['fields'] if f[0] != 0x128] + [(0x128, SENSOR, [ident])]
+        o.update(kw)
+    sensor(512, 1, sslot=0)
+    sensor(513, 2, sslot=1, sbroken=1)
+    sensor(514, 3, sslot=2)
+    sensor(515, 4, sslot=0)
+    sensor(528, 5, sslot=1, status=5)
+    sensor(529, 6)
+    sensor(530, 7, sslot=0)
+    by[528]['ctype'] = 2
+    by[529]['ctype'] = 1
+    by[530]['ctype'] = 2
+    by[4096]['ctype'] = 1
+    by[4097]['ctype'] = 2
+    for k, v in changes.items():
+        if k in w:
+            w[k] = v
+        else:
+            part, field = k.split('_', 1)  # (p512_awake: that object's field)
+            by[int(part[1:])][field] = v
+    return w
+
+
 # ---- The scripts.
 HEAD = 'module Game : integer;\n'
 VARS = ('var\n    integer x;\n    integer[24] res;\n    real[24] rr;\n    boolean[24] bb;\n'
@@ -375,6 +411,13 @@ def assign(target, exprs):
 
 def calls(statements):
     return ''.join(f'    {s};\n' for s in statements)
+
+
+
+
+def smodule(body):
+    """module with MC1-89's own array of counts: a team's status counts have nine slots (the original's `c` has 4)."""
+    return HEAD + VARS + '    integer[12] sc;\n' + 'code\n' + body + 'endmodule.\n'
 
 
 POSITION = '    p[0] = 12.3;\n    p[1] = -7.7;\n    p[2] = 99.0;\n'
@@ -633,8 +676,8 @@ CASES = [
     ('contacts', module(assign('res', [
         'getcontacts(a, 2, 3)', 'selectcontact(0, 513)', 'getcontactid', 'selectcontact(7, 512)', 'getcontactid',
         'selectcontact(0, 9999)', 'selectcontact(0, -1)', 'iscontact(528, 1, false)', 'getcontactid',
-        'iscontact(528, 0, true)', 'iscontact(-1, 0, true)', 'getcontactid', 'iscontact(-1, 1, true)', 'getcontactid',
-        'iscontact(9999, 1, true)', 'getcontactid'])), pilot_world(current=512), None),
+        'iscontact(528, 0, true)', 'iscontact(-1, 0, true)', 'getcontactid', 'iscontact(-1, 1, true)', 'getcontactid'])),
+     pilot_world(current=512), None),
     ('contacts_not_mover', module(assign('res', ['getcontacts(a, 1, 1)', 'selectcontact(0, 512)',
                                                  'iscontact(512, 1, true)', 'getcontactid'])),
      pilot_world(current=4097, contact=513), None),
@@ -741,6 +784,59 @@ CASES = [
 # The built-ins no key reaches, each run in place of a reachable one of its shape: (name, script, world, the
 # original's built-in jumped from, the one it runs, the key, the port's preserved address or 0 with the key it
 # takes the routine from).
+# MC1-89's: the nine team and sensor calls on the real teams (each built-in's own cases above ran them with the
+# world's defaults): rosters with parts the roster table lacks, each side's status counts and targets, the contact
+# lists by every filter and sort, who is a contact, the sensors working or not, and the teams' scans.
+SIDES_ROSTERS = {0: [528, 529, 530], 1: [516], 2: [512, 513, 9999, 514, 4096, 515]}
+CASES += [
+    ('sides_roster', module(assign('res', ['getunitmates(500, a)', 'getunitmates(501, g)', 'getunitmates(502, h)',
+                                           'getunitmates(500, m)'])),
+     sides_world(allies=1, rosters=SIDES_ROSTERS), None),
+    ('sides_roster_no_allies', module(assign('res', ['getunitmates(502, a)', 'getunitmates(500, g)'])),
+     sides_world(rosters=SIDES_ROSTERS), None),
+    ('sides_status', smodule(calls([f'objectstatuscount({i}, sc)' for i in (500, 501, 502, 500)])),
+     sides_world(allies=1), None),
+    ('sides_status_short', module(calls(['objectstatuscount(500, c)'])), sides_world(), None),
+    ('sides_targeting', module(assign('bb', [
+        'isteamtargeting(500, 528, 0)', 'isteamtargeting(500, 528, 512)', 'isteamtargeting(500, 4097, 0)',
+        'isteamtargeting(500, 4097, 514)', 'isteamtargeting(501, 512, 0)', 'isteamtargeting(501, 512, 528)',
+        'isteamtargeting(502, 512, 0)', 'isteamtargeting(502, 7, 7)', 'isteamtargeting(503, 512, 0)'])),
+     sides_world(allies=1), None),
+    ('sides_targeting_gone', module(assign('bb', ['isteamtargeting(500, 528, 0)', 'isteamtargeting(501, 512, 0)'])),
+     sides_world(targets={0: 528, 1: 528, 2: 528, 3: 512, 4: 512}), None),
+    ('sides_enemies', module(assign('res', [f'getenemycount({i})' for i in (500, 501, 502, 512, 528, 516, 4096, 4097)])),
+     sides_world(allies=1, enemies=[4, 0, 9]), None),
+]
+for _f, _s, _cur in ((0, 0, 512), (1, 0, 512), (0x10, 1, 512), (8, 2, 512), (0x19, 1, 529), (2, 2, 528),
+                     (3, 0, 513), (0x11, 2, 514), (0x1f, 1, 528), (0, 3, 530), (9, 2, 529), (0, -1, 516)):
+    CASES.append((f'sides_contacts_{_f}_{_s}_{_cur}', module(assign('res', [f'getcontacts(a, {_f}, {_s})'])),
+                  sides_world(current=_cur, enemies=[6, 3, 7], sensed=[5, 2, 6]), None))
+CASES += [
+    ('sides_contacts_aligns', module(assign('res', ['getcontacts(a, 1, 1)'])),
+     sides_world(current=512, aligns=[1, -1, -1], enemies=[5, 5, 5]), None),
+    ('sides_contact_kinds', module(assign('res', [
+        'selectcontact(0, 513)', 'getcontactid', 'selectcontact(0, 529)', 'getcontactid', 'selectcontact(0, 528)',
+        'getcontactid', 'selectcontact(0, 4096)', 'getcontactid', 'selectcontact(0, -1)', 'getcontactid',
+        'selectcontact(0, 9999)', 'getcontactid'])), sides_world(current=512), None),
+    ('sides_is_contact', module(assign('res', [
+        f'iscontact({part}, {how}, false)' for part in (513, 528, 4096, 4097) for how in (0, 1, 2, 3, 8, 10)])),
+     sides_world(current=512), None),
+    ('sides_is_contact_dead', module(assign('res', [
+        f'iscontact(529, {how}, false)' for how in (0, 1, 2, 3, 8, 10)] +
+        [f'iscontact(530, {how}, true)' for how in (0, 1, 2, 3, 8, 10)])), sides_world(current=514), None),
+    ('sides_is_contact_clans', module(assign('res', [
+        f'iscontact({part}, {how}, true)' for part in (512, 513, 529, 4096) for how in (0, 1, 9)] +
+        ['getcontactid'])), sides_world(current=529), None),
+    ('sides_sensors', module(assign('res', [f'getsensorsworking({i})' for i in (
+        512, 513, 514, 515, 516, 528, 529, 530, 4096, 4097, -1, 9999)])), sides_world(), None),
+    ('sides_sensors_asleep', module(assign('res', [f'getsensorsworking({i})' for i in (512, 514, 530)])),
+     sides_world(p512_awake=0, p514_exists=0, p530_awake=1), None),
+    ('sides_scan', module(assign('res', ['objectcreate(4352)', 'objectcreate(4354)'])),
+     sides_world(allies=1, team_sensors={0: [530, 528], 1: [513, 512], 2: [515, 513, 512, 514]}), None),
+    ('sides_scan_no_allies', module(assign('res', ['objectcreate(4352)'])),
+     sides_world(team_sensors={1: [512], 2: [512, 514]}, time=bits(7.5)), None),
+]
+
 REDIRECTS = [
     ('max_armor', module(assign('res', [f'getarmorpts({i})' for i in (512, 514, 516, 4097, 9999)])), unit_world(),
      0x00633440, 0x006334e0, 0x91, 0x006334e0, 0),
@@ -986,27 +1082,22 @@ class Game(AblRun):
             entry(L_GROUP_MOVERS, key // 32, key % 32)
             return self.put_movers(self.world['groups'].get(key, []), o.arg(0))
         o.stub_import(gvt + 0x30, get_movers, 4)
-        self.team_addrs = [o.alloc(0x420) for _ in range(3)]
-        for t in self.team_addrs:
-            o.write(t, bytes(0x420))
-            o.u32(t, tvt)
-
-        def roster(o):
-            t = self.team_addrs.index(o.ecx)
-            entry(L_TEAM_ROSTER, t)
-            return self.put_movers(self.world['rosters'].get(t, []), o.arg(0))
-        o.stub_import(tvt + 0xc, roster, 4)
-        o.stub_import(tvt + 0x2c, lambda o: entry(L_TEAM_SCAN, self.team_addrs.index(o.ecx)), 0)
+        # The teams (the real ones: Team's vtable and functions run in the original, on each team's 0x818 bytes), each
+        # with room for 64 roster part ids and three sensors' table; the contact manager's records and getContacts'
+        # sort list (made before its first sort, as it makes one from a heap the test has none of).
+        self.team_addrs = [o.alloc(TEAM_SIZE) for _ in range(3)]
+        self.roster_addrs = [o.alloc(4 * 64) for _ in range(3)]
+        self.sensor_tables = [o.alloc(4 * 3) for _ in range(3)]
+        self.sort_node, self.sort_array = o.alloc(8), o.alloc(8 * 200)
+        o.write(self.sort_array, bytes(8 * 200))
+        o.u32(self.sort_node, self.sort_array)
+        o.u32(self.sort_node + 4, 200)
+        self.manager, self.contact_records = o.alloc(0x1c), o.alloc(0x60 * 64)
+        o.write(self.manager, bytes(0x1c))
         self.pilot_addrs = [o.alloc(PILOT_SIZE) for _ in range(16)]
         self.radio_addrs = [o.alloc(0x10) for _ in range(16)]
         o.stub_function(GROUP_STATUS, lambda o: entry(L_GROUP_STATUS, self.group_of[o.ecx] // 32,
                                                       self.group_of[o.ecx] % 32, o.arg(0)), 4)
-        o.stub_function(TEAM_STATUS, lambda o: entry(L_TEAM_STATUS, self.team_addrs.index(o.ecx), o.arg(0)), 4)
-
-        def targeting(o):
-            entry(L_TEAM_TARGETING, self.team_addrs.index(o.ecx), o.arg(0), o.arg(1))
-            return (o.arg(0) + o.arg(1)) & 1
-        o.stub_function(TEAM_TARGETING, targeting, 8)
 
         # The scenario's, the interface's, the terrain's, the sound system's and the timers' calls.
         def created(o):
@@ -1077,8 +1168,6 @@ class Game(AblRun):
         self.sound_system = o.alloc(0x10)
         self.pilot_stubs()
 
-    def team_index(self, addr):
-        return self.team_addrs.index(addr) if addr in self.team_addrs else (-1 if addr == 0 else -2)
 
     def group_key(self, addr):
         return self.group_of.get(addr, -1 if addr == 0 else -2)
@@ -1258,29 +1347,12 @@ class Game(AblRun):
             return 0
         o.stub_import(vt + 0x2fc, sort_weapons, 20)
 
-        # The teams' and the sensors'.
-        tvt = self.o.r32(self.team_addrs[0])
-
-        def team_contacts(o):
-            entry(L_TEAM_CONTACTS, self.team_index(o.ecx), part(o.arg(0)), o.arg(1), o.arg(2), o.arg(3))
-            return (o.arg(2) + o.arg(3)) & M32
-        o.stub_import(tvt + 0x24, team_contacts, 16)
-
-        def team_contact_type(o):
-            entry(L_TEAM_CONTACT_TYPE, self.team_index(o.ecx), part(o.arg(0)))
-            return part(o.arg(0)) & 1
-        o.stub_import(tvt + 0x28, team_contact_type, 4)
-
-        def team_is_contact(o):
-            entry(L_TEAM_IS_CONTACT, self.team_index(o.ecx), part(o.arg(0)), o.arg(1))
-            return (part(o.arg(0)) + o.arg(1)) & 1
-        o.stub_function(TEAM_IS_CONTACT, team_is_contact, 8)
-
-        def sensor_enabled(o):
-            k = self.sensor_ids.get(o.ecx, 0)
-            entry(L_SENSOR_ENABLED, k)
-            return k & 1
-        o.stub_function(SENSOR_ENABLED, sensor_enabled, 0)
+        # The real Team's getContactType (the object's vtable +0x98: the team's id, the type the world gave it).
+        def contact_type_for_team(o):
+            x = a(o)
+            entry(0x98, x['part'], o.arg(0))
+            return x['ctype']
+        o.stub_import(vt + 0x98, contact_type_for_team, 4)
 
     # Stand-ins.
     def float_code(self, fn, pops):
@@ -1338,6 +1410,52 @@ class Game(AblRun):
             self.o.u32(at + 4 * k, self.addr_of[part])
         return len(parts)
 
+    def set_sides(self, w):
+        """The real teams on both sides: each one's roster (part ids), its sight list and sensor list (records of the
+        contact manager, one for each object: where the lists name them), and its sensors (each owned by an object
+        of the world); the manager and getContacts' sort list."""
+        o, p = self.o, self.probe
+        objects = w['objects']
+        n = len(objects)
+        addrs = [self.addr_of[x['part']] for x in objects]
+        o.u32(CONTACT_MANAGER, self.manager)
+        o.u32(self.manager + 0x14, self.contact_records)
+        for i, addr in enumerate(addrs):
+            o.write(self.contact_records + 0x60 * i, bytes(0x60))
+            o.u32(self.contact_records + 0x60 * i + 2, addr)
+        p.probe_ag_contacts((P * n)(*[self.port_of[x['part']] for x in objects]), n)
+        o.u32(CONTACT_SORT_LIST, self.sort_node)
+        p.probe_ag_sort_list()
+        for t in range(3):
+            team = self.team_addrs[t]
+            roster = w['rosters'].get(t, [])
+            for k, part in enumerate(roster):
+                o.u32(self.roster_addrs[t] + 4 * k, part)
+            o.u32(team + 0xc, len(roster))
+            o.u32(team + 0x10, self.roster_addrs[t])
+            sight = [(3 * k + t) % n for k in range(w['enemies'][t])]
+            sensed = [(5 * k + t + 1) % n for k in range(w['sensed'][t])]
+            o.write(team + 0x28, b''.join(struct.pack('<h', v) for v in sight))
+            o.u32(team + 0x410, len(sight))
+            o.write(team + 0x414, b''.join(struct.pack('<h', v) for v in sensed))
+            o.u32(team + 0x7fc, len(sensed))
+            owners = w['team_sensors'].get(t, [])
+            for k, part in enumerate(owners):
+                sensor = o.alloc(SENSOR_SIZE)
+                o.write(sensor, bytes(SENSOR_SIZE))
+                o.u32(sensor + 4, self.addr_of[part])
+                o.u32(sensor + 8, team)
+                o.u32(sensor + 0xc, (1, 2, 0)[t])  # (the team slot: the Inner Sphere 0, the Clans 1, the allies 2)
+                o.write(sensor + 0x14, struct.pack('<f', 1.0))
+                o.u32(self.sensor_tables[t] + 4 * k, sensor)
+            o.u32(team + 0x804, self.sensor_tables[t])
+            o.u32(team + 0x808, len(owners))
+            o.u32(team + 0x80c, len(owners))
+            p.probe_ag_team(t, w['aligns'][t], (I32 * max(1, len(roster)))(*roster), len(roster),
+                            (I32 * max(1, len(sight)))(*sight), len(sight), (I32 * max(1, len(sensed)))(*sensed),
+                            len(sensed), (P * max(1, len(owners)))(*[self.port_of[part] for part in owners]),
+                            len(owners))
+
     def set_world(self, w):
         """The world on both sides."""
         o, p = self.o, self.probe
@@ -1352,8 +1470,10 @@ class Game(AblRun):
         p.probe_abl_run_server(w['server'])
         o.u32(SOUND_SYSTEM, self.sound_system if w['sound'] else 0)
         for t in range(3):
+            o.write(self.team_addrs[t], bytes(TEAM_SIZE))
+            o.u32(self.team_addrs[t], VT_TEAM)
             o.u32(self.team_addrs[t] + 4, w['numbers'][t])
-            o.u32(self.team_addrs[t] + 0x410, w['enemies'][t])
+            o.u32(self.team_addrs[t] + 8, w['aligns'][t] & M32)
         o.u32(CLAN_TEAM, self.team_addrs[0])
         o.u32(ALLIED_TEAM, self.team_addrs[1] if w['allies'] else 0)
         o.u32(IS_TEAM, self.team_addrs[2])
@@ -1397,6 +1517,15 @@ class Game(AblRun):
             o.u32(addr + 0xc, x['part'])
             o.u32(addr + 0x30, x['status'])
             o.u32(addr + 0x34, x['side'])
+            if x['cls'] in (2, 3, 4, 8):
+                # (a mover's sensor slot, +0x137, and its inventory's slots, whose +4 is broken: SensorSystem::enabled's;
+                # the other classes keep their own fields there)
+                o.write(addr + 0x137, bytes([x['sslot'] & 0xff]))
+                slots = o.alloc(0x1c * 4)
+                o.write(slots, bytes(0x1c * 4))
+                for k in range(4):
+                    o.u32(slots + 0x1c * k + 4, x['sbroken'] & M32)
+                o.u32(addr + 0x114, slots)
             if x['mgroup'] >= 0:
                 o.u32(addr + 0x188, self.group_addrs[x['mgroup']])
             x['type_addr'] = 0
@@ -1420,8 +1549,7 @@ class Game(AblRun):
             self.port_of[x['part']] = port
         for key, parts in w['groups'].items():
             p.probe_ag_movers(key, (P * max(1, len(parts)))(*[self.port_of[k] for k in parts]), len(parts))
-        for t, parts in w['rosters'].items():
-            p.probe_ag_movers(-1 - t, (P * max(1, len(parts)))(*[self.port_of[k] for k in parts]), len(parts))
+        self.set_sides(w)
         # objectList: the other objects' list, the Inner Sphere's mechs, the Clans'.
         nodes = []
         for name, parts in (('Misc', w['misc']), ('ISMechs', w['inner']), ('ClMechs', w['clan'])):
@@ -1539,6 +1667,9 @@ class Game(AblRun):
                 put = o.alloc(SENSOR_SIZE)
                 o.write(put, bytes(SENSOR_SIZE))
                 o.write(put + 0x14, struct.pack('<5fi', -1.0, 0, 0, 0, 0, -1))  # (as the port's starts)
+                if offset == 0x128:  # (a mover's: its owner is the mover, its team index 1: enabled() reads both)
+                    o.u32(put + 4, addr)
+                    o.u32(put + 0x10, 1)
                 self.sensor_ids[put] = values[0]
             else:
                 o.u32(addr + offset, 0)

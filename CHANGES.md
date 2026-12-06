@@ -87,3 +87,6 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
   none of these, `docs/elementals.md`).
 - A building destroyed when the game's memory for units was full would have crashed it while sending out its
   marines; the rebuild reports the error and sends out no more (`docs/buildings.md`).
+- A mission script that asked about a side that was never made (its unit list, enemy count, status counts, who is
+  targeting a unit, or a scan of what it can see), about a unit with no side, or about an object that isn't there
+  would have crashed the game; no mission does, and the rebuild answers none (`docs/abl.md`).

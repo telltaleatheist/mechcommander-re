@@ -452,7 +452,6 @@ unset; the tests set them to record.
 |---|---|---|
 | `networkGame` | `MPlayer` (0x007a9e2c) not null | multiplayer (MC1-19, not cut yet) |
 | `groupMovers`, `groupStatusCount` | `CommanderTable` (0x007dd090) and `Commander::getGroup`, `MoverGroup::getMovers`, `MoverGroup::statusCount` (0x00667980) | the commanders' groups (not cut yet); `NumCommanders` and the strikes are the real commanders' (MC1-85) |
-| `teamRoster`, `teamEnemyCount`, `teamScanBattlefield`, `teamStatusCount`, `teamIsTargeting` | `Team::getRoster`, its +0x410, `scanBattlefield`, `statusCount` (0x00698180), `isTargeting` (0x00697b60) | MC1-89 (after the movers, MC1-87) |
 | `moverGroupMovers`, `pilotStatus` | a mover's group (+0x188) and its `getMovers`; `MechWarrior`'s status (+0x34) | the movers (not cut yet); the pilots (not cut yet) |
 | `fireRangeWord`, `createScenarioObject`, the seven objective hooks | `Scenario`'s +0x280, `createScenarioObject` (0x007379d0), `setObjectiveTimer` to `setObjectivePos` (0x00737dc0 to 0x00737fb0) | the scenario (not cut yet) |
 | `activateMech`, `callStrike` | `InterfaceObject::ActivateMech` (0x006d05a0), `CallStrike` (0x006d2990) | the in-mission interface (MC1-16, not cut yet) |
@@ -466,10 +465,35 @@ unset; the tests set them to record.
 | `tacOrderParams` | `TacticalOrder::getParamData` (0x006c5830) on the pilot's current order (+0x94c) or last (+0x814) | the pilots' orders (not cut yet) |
 | `pointPilot`, `groupMoveToPoint`, `groupMoveToObject`, `groupPowerDown`, `groupPowerUp`, `groupAttackObject`, `groupWithdraw` | `MoverGroup::getPointPilot` (0x00667960) and its orders (0x006686f0 to 0x00668a70) | the commanders and their groups (not cut yet) |
 | `visualRange`, `challenger`, `setChallenger`, `weaponsReady`, `weaponsLocked`, `weaponsInRange`, `weaponShots`, `calcOptimalRange`, `fireRange`, `sortWeapons` | `Mover::getVisualRange` (0x00688040), `getChallenger` (0x00688060), `setChallenger` (0x00688050); the movers' vtable +0x298, +0x29c, +0x2a0, +0x2a4, +0x2b8, +0x2c0, +0x2fc | the movers (not cut yet) |
-| `teamContacts`, `teamContactType`, `teamIsContact` | `Team`'s vtable +0x24 and +0x28, `Team::isContact` (0x00697670) | MC1-89 (after the movers, MC1-87) |
-| `sensorEnabled` | `SensorSystem::enabled` (0x00658fa0), on a mover's sensor (+0x128) | MC1-89 (after the movers, MC1-87) |
 | `needsRefit`, `orderCapture`, `orderGetFixed` | `Mover::needsRefit` (slot 0x2f8), `MechWarrior::orderCapture` (0x006aab20), `orderGetFixed` (0x006aa630) | the movers, the pilots (not cut yet) |
 | `addSalvage`, `removeSalvage` | `TacticalMap::AddSalvage` (0x00745b00), `RemoveSalvage` (0x00745be0) | the tactical map (not cut yet) |
+
+### The teams and sensors (MC1-89)
+
+Nine of the hooks were the teams' and the sensors' calls; they are the real ones now (`Team`, `SensorSystem`,
+`docs/teams.md`), each called as the original calls it:
+
+| Built-in | The call |
+|---|---|
+| `getunitmates` (0x00630e40), ids 500, 501, 502 | `Team::getRoster` (vtable +0xc) into `moverList`: 500 the Inner Sphere's team, 501 the Clans', 502 the allies' |
+| `getenemycount` (0x0062fe10) | the team's +0x410, which is its sight list's count (`numLOSContacts`); not its enemy counter at +0x800 |
+| `objectcreate` (0x00631f20), `setrevealed` (0x00634700) | `Team::scanBattlefield` (vtable +0x2c, 0x00697710): `objectcreate` scans the Inner Sphere's team, `setrevealed` that of the side it revealed for (the Inner Sphere's for side 1, else the Clans'); each then the allies' team if there is one |
+| `objectstatuscount` (0x00632250) | `Team::statusCount` (0x00698180) |
+| `isteamtargeting` (0x006360c0) | `Team::isTargeting` (0x00697b60) |
+| `getcontacts` (0x0062fd60) | `Team::getContacts` (vtable +0x24, 0x00697400) with the selected mover, the list, the flags and the sort |
+| `selectcontact` (0x0062ff40) | `Team::getContactType` (vtable +0x28) |
+| `iscontact` (0x0062fff0) | `Team::isContact` (0x00697670) |
+| `getsensorsworking` (0x006332e0) | `SensorSystem::enabled` (0x00658fa0) on the mover's sensor (+0x128) |
+
+The two calls that write into ABL's memory take the original's pointer as an ABL address: `ablTeamStatusCount` adds to
+nine counts (the original's `long*`) and `ablTeamContacts` puts the ids in the list, each only where it is ABL's
+memory (FIX (A)): a script's array shorter than the counts or the contacts is written over into whatever follows it,
+as in the original.
+
+What the teams and sensors reach in the movers and pilots, which aren't all ported, is still the teams' and sensors'
+own hooks (`teamHooks`, `contactHooks`): the mover for a part id, the challenger, a pilot's last target and state, the
+sensor's and ECM's slots in a mover's inventory. `test_abl_game` sets them from its stand-in movers and pilots; nothing
+in the game sets them yet.
 
 The mission's pilots (`Scenario`'s +0x218, their count +0x214) come from `scenarioHooks.warriors`
 (`mission/scenario.h`), which the buildings' marines share (MC1-91).
@@ -597,6 +621,22 @@ the x87's `fld` makes a signaling one quiet, as the port's `x87Copy` does, but t
 (`tests/test_abl_pilots.cpp`), under the address sanitizer too: nothing selected for the contacts, the weapons, the
 memory cells and the attack radius; no scenario for the radio; a unit's `gettarget` with no point pilot's target;
 memory cells past the pilot's block; a pilot with no vehicle; a weapon past `MasterComponentList`.
+
+MC1-89 made the nine team and sensor calls real, and the test's teams with them: `Team`'s own
+vtable (0x007841fc) and functions run in the original on three 0x818-byte blocks (id, alignment, roster of part ids, the sight
+and sensor lists, and each team's sensors, which are real `SensorSystem` blocks owned by the world's objects), the port's on
+three `Team`s the probe fills the same way. What the lists name are records of a stand-in contact manager (one for
+each object of the world; the original's global is 0x007dd0b0), of which `getContacts` reads only the owner (a record's +2); and `getContacts`' sort list is made before its first sort (the original makes it from a heap the test
+has none of). The roster's movers are found through the real `getMoverFromPartId` (0x00684880) on both sides. 28
+scripts were added (`sides_world`): rosters with part ids no mover has, every team's status counts, targeting through
+the pilots' last targets, `getcontacts` by each filter and sort, `selectcontact` and `iscontact` by each flag and
+contact type, `getsensorsworking` for each slot, state and owner, and the teams' scans with sensors that are asleep,
+gone or working. What the scripts write into ABL's memory and every call the real code makes into the movers and
+pilots (their virtual functions, `getLastTarget`, `getChallenger`) are compared in order. Not compared: the
+teams' and sensors' own bytes after a run (their scan times, multipliers and contacts). `iscontact` on an id no object has was in `contacts`; the original reads the missing
+object's vtable there, so it runs in `abl_teams_*` (`tests/test_abl_pilots.cpp`, under the address sanitizer too)
+with the other cases the original crashes on: no team made, a selected mover with no team, a roster of more than
+256 movers, and a team's counts and contacts written at an address that isn't ABL's memory.
 
 ## Tests
 

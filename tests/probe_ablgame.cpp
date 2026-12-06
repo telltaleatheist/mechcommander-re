@@ -16,6 +16,7 @@
 #include "Object/comndr.h"
 #include "Object/contact.h"
 #include "Object/gate.h"
+#include "Object/mover.h"
 #include "Object/tbldng.h"
 #include "Object/team.h"
 #include "Object/terrobj.h"
@@ -23,6 +24,7 @@
 #include "Object/turret.h"
 #include "Object/gameobj.h"
 #include "Object/objque.h"
+#include "Object/sortlist.h"
 #include "Object/wchunk.h"
 #include "Sound/radio.h"
 #include "Sound/soundsys.h"
@@ -65,7 +67,7 @@ float fromBits(int32_t b) {
   return f;
 }
 enum : int64_t {
-  GROUP_MOVERS = 0x1000, GROUP_STATUS, SET_STRIKES, TEAM_ROSTER, TEAM_SCAN, TEAM_STATUS, TEAM_TARGETING,
+  GROUP_MOVERS = 0x1000, GROUP_STATUS, SET_STRIKES,
   CREATE_OBJECT = 0x1008, SET_OBJ_TIMER, CHECK_OBJ_TIMER, SET_OBJ_STATUS, CHECK_OBJ_STATUS, SET_OBJ_TYPE,
   CHECK_OBJ_TYPE, SET_OBJ_POS, ACTIVATE_MECH, CALL_STRIKE, MUSIC, STOP_MUSIC, SFX, VIDEO, BETTY, ADD_TIMER,
   REMOVE_TIMER, ELEVATION, MARK_SEEN,
@@ -76,19 +78,16 @@ enum : int64_t {
   RADIO_MSG, TAC_PARAMS, ORDER_WAIT, ORDER_MOVE_POINT, ORDER_MOVE_OBJECT, ORDER_POWER_UP, ORDER_POWER_DOWN,
   ORDER_ATTACK, ORDER_WITHDRAW, ORDER_REFIT, ORDER_LOAD, ORDER_DEPLOY, GROUP_MOVE_POINT, GROUP_MOVE_OBJECT,
   GROUP_POWER_DOWN, GROUP_POWER_UP, GROUP_ATTACK, GROUP_WITHDRAW, VISUAL_RANGE, SET_CHALLENGER, CHALLENGER,
-  TEAM_CONTACTS, TEAM_CONTACT_TYPE, TEAM_IS_CONTACT, SENSOR_ENABLED,
 };
 
-// The teams: 0 the Clans', 1 the allies', 2 the Inner Sphere's (a test's own, kept apart from the game's; their
-// calls are hooks until MC1-89).
+// The teams (the real ones, a test's own, kept apart from the game's): 0 the Clans', 1 the allies', 2 the Inner
+// Sphere's. Each one's roster of part ids is kept here (the game's is in systemHeap).
 Team teams[3];
-int32_t teamEnemies[3];
-std::vector<GameObject*> teamRosters[3];
-int64_t teamIndex(Team* t) {
-  for (int i = 0; i < 3; i++)
-    if (&teams[i] == t) return i;
-  return -1;
-}
+int32_t rosterStore[3][64];
+// The potential contacts the teams' lists name: one record for each object (its owner), made with the world.
+PotentialContactManager* contactManager = nullptr;
+std::vector<_PotentialContact> contactRecords;
+std::vector<BigGameObject*> contactOwners;
 // The commanders' groups (commander * 32 + group) and their movers.
 std::map<int32_t, std::vector<GameObject*>> groups;
 // The pilots (a MechWarrior's 0x1e5c bytes each, as the original's: +0x18 the id, +0x2c the wounds, +0x34 the
@@ -145,6 +144,8 @@ struct Data {
   // tag, relFacingTo's and getVisualRange's answers, the challenger (its part id, 0 none).
   float fire1 = 0, fire2 = 0, optimal = 0, facing = 0, visual = 0;
   int32_t contactType = 0, tagged = 0, challenger = 0;
+  // The mover's sensor slot (its +0x137; 0xff none) and whether its slot is broken (the slot's +4 in its inventory).
+  int32_t sensorSlot = 0xff, slotBroken = 0;
   // The fields of the classes still to come (classField), each by its offset, room for four pointers.
   std::map<int32_t, std::array<uint64_t, 4>> fields;
 };
@@ -210,6 +211,10 @@ class GObjT : public B {
   int32_t getCommanderId() override {
     L({0xd0, partId});
     return d.commander;
+  }
+  int32_t getContactType(int32_t teamId) override {
+    L({0x98, partId, teamId});
+    return d.contactType;
   }
   int32_t getContactType(int32_t teamId, int32_t& tagged) override {
     L({0x9c, partId, teamId});
@@ -356,17 +361,6 @@ void setHooks() {
     return putMovers(groups[c * 32 + g], list);
   };
   h.groupStatusCount = [](int32_t c, int32_t g, AblAddr counts) { L({GROUP_STATUS, c, g, counts}); };
-  h.teamRoster = [](Team* t, GameObject** list) {
-    L({TEAM_ROSTER, teamIndex(t)});
-    return putMovers(teamRosters[teamIndex(t)], list);
-  };
-  h.teamEnemyCount = [](Team* t) { return teamEnemies[teamIndex(t)]; };
-  h.teamScanBattlefield = [](Team* t) { L({TEAM_SCAN, teamIndex(t)}); };
-  h.teamStatusCount = [](Team* t, AblAddr counts) { L({TEAM_STATUS, teamIndex(t), counts}); };
-  h.teamIsTargeting = [](Team* t, uint32_t target, uint32_t attacker) {
-    L({TEAM_TARGETING, teamIndex(t), target, attacker});
-    return int32_t((target + attacker) & 1);
-  };
   h.moverGroupMovers = [](GameObject* mover, GameObject** list) {
     int32_t g = D(mover).moverGroup;
     if (g < 0) return -1;
@@ -616,23 +610,17 @@ void setHooks() {
     L({0x2fc, o->partId, list, a, b, c});
     return 0;
   };
-  h.teamContacts = [](Team* t, GameObject* looker, AblAddr list, int32_t a, int32_t b) {
-    L({TEAM_CONTACTS, teamIndex(t), partOf(looker), list, a, b});
-    return a + b;
-  };
-  h.teamContactType = [](Team* t, GameObject* o) {
-    L({TEAM_CONTACT_TYPE, teamIndex(t), partOf(o)});
-    return int32_t(partOf(o) & 1);
-  };
-  h.teamIsContact = [](Team* t, GameObject* o, int32_t how) {
-    L({TEAM_IS_CONTACT, teamIndex(t), partOf(o), how});
-    return int32_t((partOf(o) + how) & 1);
-  };
-  h.sensorEnabled = [](SensorSystem* sensor) {
-    int32_t id = sensor ? sensorIds.at(sensor) : 0;
-    L({SENSOR_ENABLED, id});
-    return id & 1;
-  };
+  // The real teams' and sensors' own reaches into the movers and pilots, which are still stand-ins: the roster's
+  // movers (getMoverFromPartId, real), a pilot's last target and status, a mover's challenger, and the sensor and
+  // ECM slots of a mover's inventory.
+  teamHooks = TeamHooks{};
+  teamHooks.moverFromPartId = [](int32_t partId) -> GameObject* { return getMoverFromPartId(partId); };
+  teamHooks.challenger = [](GameObject* m) { return ablGameHooks.challenger(m); };
+  teamHooks.lastTarget = [](MechWarrior* p) { return ablGameHooks.lastTarget(p); };
+  teamHooks.pilotState = [](MechWarrior* p) { return ablGameHooks.pilotStatus(p); };
+  contactHooks = ContactHooks{};
+  contactHooks.sensorSlot = [](GameObject* m) { return uint8_t(D(m).sensorSlot); };
+  contactHooks.slotBroken = [](GameObject* m, uint8_t) { return D(m).slotBroken; };
 }
 
 std::vector<GameObject*> objects;
@@ -665,7 +653,6 @@ PROBE void probe_ag_world(const int32_t* ints, int32_t elevation, const int32_t*
   partOfPointer.clear();
   deleted.clear();
   groups.clear();
-  for (auto& r : teamRosters) r.clear();
   std::memset(MoverRoster, 0, sizeof MoverRoster);
   std::memset(moverList, 0, sizeof moverList);
   objectList = nullptr, clanMechList = innerSphereMechList = nullptr;
@@ -677,7 +664,14 @@ PROBE void probe_ag_world(const int32_t* ints, int32_t elevation, const int32_t*
   innerSphereTeam = &teams[2];
   homeTeam = &teams[ints[5]];
   currentCreatorPart = ints[6];
-  for (int i = 0; i < 3; i++) teams[i].id = ints[7 + i], teamEnemies[i] = ints[10 + i];
+  for (int i = 0; i < 3; i++) {
+    teams[i].init();  // (lets go of its sensors' array)
+    std::memset(&teams[i].lists, 0, sizeof teams[i].lists);
+    teams[i].id = ints[7 + i];
+  }
+  contactRecords.clear(), contactOwners.clear();
+  potentialContactManager = nullptr;
+  ContactSortList = nullptr;
   for (int c = 0; c < MAX_COMMANDERS; c++) CommanderTable[c] = c < 3 ? &commanders[c] : nullptr;
   HomeCommander = nullptr;
   for (int c = 0; c < 3; c++) {
@@ -768,6 +762,7 @@ PROBE GameObject* probe_ag_object(const int32_t* ints, const int32_t* floats) {
   d.awake = ints[3], d.exists = ints[4], d.disabled = ints[5], d.destroyed = ints[6];
   d.withdrawing = ints[7], d.commander = ints[8], d.side = ints[9], d.control = ints[10];
   d.groupId = ints[11], d.team = ints[12], d.pilot = ints[13], d.moverGroup = ints[14];
+  d.sensorSlot = ints[38], d.slotBroken = ints[39];
   if (ints[15] >= 0) {
     // Its class's type, its words from the original's +0x30 to +0x44 (ints[24] to ints[29]) where it has them.
     const uint32_t w30 = uint32_t(ints[24]);
@@ -883,6 +878,7 @@ PROBE void probe_ag_field(GameObject* o, int32_t offset, int32_t kind, const int
     if (vals[0]) {
       sensor = ::new SensorSystem;  // (its own new takes objectCache, none here)
       sensorIds[sensor] = vals[0];
+      if (!dynamic_cast<GArt*>(o)) sensor->owner = o, sensor->teamIndex = 1;  // (a mover's: enabled() reads both)
     }
     if (GArt* art = dynamic_cast<GArt*>(o))
       static_cast<Artillery*>(art)->sensor = sensor;
@@ -988,10 +984,57 @@ PROBE int32_t probe_ag_redirect(int32_t key, uint32_t address, int32_t from) {
 // A list of movers for a commander's group (commander * 32 + group) or a team (-1 - team).
 PROBE void probe_ag_movers(int32_t which, GameObject** movers, int32_t n) {
   std::vector<GameObject*> v(movers, movers + n);
-  if (which >= 0)
-    groups[which] = v;
-  else
-    teamRosters[-1 - which] = v;
+  groups[which] = v;
+}
+// A team (0 the Clans', 1 the allies', 2 the Inner Sphere's): its side, its roster's part ids (to 64), and the
+// records its sight list and sensor list name (the world's objects by their place in the order made: up to 7 and 4
+// each in the lists, wherever the original's lists are), its sensors' owners (to 3: each one a sensor with that
+// owner, its team index 0).
+PROBE void probe_ag_team(int32_t t, int32_t alignment, const int32_t* roster, int32_t rosterCount,
+                         const int32_t* sight, int32_t sightCount, const int32_t* sensed, int32_t sensedCount,
+                         GameObject** sensorOwners, int32_t sensorCount) {
+  Team& team = teams[t];
+  team.alignment = alignment;
+  team.rosterSize = rosterCount;
+  for (int32_t i = 0; i < rosterCount && i < 64; i++) rosterStore[t][i] = roster[i];
+  team.roster = rosterStore[t];
+  team.lists.numLOSContacts = sightCount;
+  for (int32_t i = 0; i < sightCount; i++) team.setListEntry(team.lists.losContacts, i, int16_t(sight[i]));
+  team.lists.numSensorContacts = sensedCount;
+  for (int32_t i = 0; i < sensedCount; i++) team.setListEntry(team.lists.sensorContacts, i, int16_t(sensed[i]));
+  if (sensorCount > 0) {
+    team.sensors = new SensorSystem*[size_t(sensorCount)];
+    for (int32_t i = 0; i < sensorCount; i++) {
+      auto* sensor = ::new SensorSystem;
+      sensor->owner = sensorOwners[i], sensor->team = &team, sensor->teamIndex = 0, sensor->range = 1.0f;
+      sensor->teamSlot = t == 0 ? 1 : t == 1 ? 2 : 0;  // (the side's: the Inner Sphere 0, the Clans 1, the allies 2)
+      team.sensors[i] = sensor;
+    }
+    team.maxSensors = team.numSensors = sensorCount;
+  }
+}
+// The potential contacts: a record for each object (its place in the order made), its owner the object. The
+// original's sight lists read the owner by the record's index.
+PROBE void probe_ag_contacts(GameObject** owners, int32_t n) {
+  contactRecords.assign(size_t(n), _PotentialContact{});
+  contactOwners.assign(size_t(n), nullptr);
+  for (int32_t i = 0; i < n; i++) {
+    contactRecords[size_t(i)].index = int16_t(i);
+    contactRecords[size_t(i)].owner = 1;  // (the record's block: any, not 0)
+    contactOwners[size_t(i)] = reinterpret_cast<BigGameObject*>(owners[i]);
+  }
+  contactManager = ::new PotentialContactManager;
+  contactManager->maxContacts = n;
+  contactManager->contacts = contactRecords.data();
+  contactManager->owners = contactOwners.data();
+  potentialContactManager = contactManager;
+}
+// getContacts' sort list, made before the first sort (the original's own is made on the first, from a heap a test
+// has none of).
+PROBE void probe_ag_sort_list() {
+  ContactSortList = ::new SortList;
+  ContactSortList->list = ::new SortListNode[200]();
+  ContactSortList->maxSize = 200;
 }
 // objectList: the other objects' list first, then the Inner Sphere's mechs and the Clans'; MoverRoster.
 PROBE void probe_ag_lists(GameObject** misc, int32_t nMisc, GameObject** is, int32_t nIs, GameObject** clan,

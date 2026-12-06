@@ -9,8 +9,8 @@ The movers, their pilots and the scenario aren't ported yet. Where the original 
 functions, the port calls a hook (`teamHooks`, `contactHooks`, `groupHooks`, `commanderHooks`). Unset, each hook
 answers as a world with no movers would. Since MC1-85 the rest of the game uses the real ones: artillery's sensors
 and strikes, ABL's strike built-ins and `setsensorrange`, the shell's Ctrl+Alt+D and K, and every read of a team's id
-or alignment. ABL's team and sensor built-ins (`teamRoster` to `sensorEnabled`) stay hooks until MC1-89, which tests
-them on the real movers (MC1-87).
+or alignment. ABL's team and sensor built-ins call the real ones (MC1-89: `docs/abl.md`, "The teams and sensors"),
+tested against the original with real teams and stand-in movers (`tests/differential/test_abl_game.py`).
 
 ## The objects
 

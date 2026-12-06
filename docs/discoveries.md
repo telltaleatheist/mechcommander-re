@@ -1433,3 +1433,11 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
   beside where they landed. A tree-drawn building's (towers, repair bays) appear on a ring one and a half times its
   size out, and stay where they land.
 - Marines take the building's side, and their colors and the unit list they join follow it, not the pilot's side.
+
+## How a mission script counts enemies (MC1-89)
+
+- A script's enemy count (`getenemycount`) for a side is the number of units that side can see right now. It reads
+  the length of the side's sight list, the list `getcontacts` hands out without its sensor flag: a unit that is only
+  on sensors isn't in it, and a unit the side saw and lost from sight leaves it. It is not how many enemies are left
+  in the mission. The game keeps another enemy counter on each side too (the player's side's "in contact" state
+  follows it), which no script reads.

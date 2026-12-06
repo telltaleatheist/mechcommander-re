@@ -1,9 +1,11 @@
 // The pilots' built-ins (docs/abl.md, "The pilots' built-ins") where the original reads or writes through null or
 // past a pilot's block (FIX (A), docs/fixes.md): no object, pilot, contact or scenario selected; memory cells past
 // the pilot's 0x1e5c bytes; a pilot with no vehicle; a weapon past MasterComponentList. Also the strikes' built-ins
-// on commanders not made and setsensorrange on artillery with no sensor. The differential test can't run these (the
-// original faults); here each script runs through, and under the address sanitizer nothing outside our own memory
-// is touched.
+// on commanders not made and setsensorrange on artillery with no sensor. Also (MC1-89) the team and sensor built-ins
+// with no team made, a selected mover with no team, no object with a part id, a roster longer than moverList and a
+// team's counts and contacts written at an address that isn't ABL's memory. The differential test can't run these
+// (the original faults); here each script runs through, and under the address sanitizer nothing outside our own
+// memory is touched.
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -16,7 +18,11 @@
 #include "Object/artlry.h"
 #include "Object/cmponent.h"
 #include "Object/comndr.h"
+#include "Object/contact.h"
 #include "Object/gameobj.h"
+#include "Object/mover.h"
+#include "Object/objque.h"
+#include "Object/team.h"
 #include "abl/ablgame.h"
 #include "abl/ablgen.h"
 #include "check.h"
@@ -57,7 +63,7 @@ std::string run(const std::string& body, const std::function<void()>& select) {
   if (FILE* f = std::fopen("game.abl", "w")) {
     std::fprintf(f,
                  "module Game : integer;\nvar\n    integer x;\n    integer t1;\n    real r;\n    integer[8] a;\n"
-                 "    real[4] p;\ncode\n%s    x = getalarmtriggers(a);\nendmodule.\n",
+                 "    integer[12] sc;\n    integer[300] big;\n    boolean flag;\n    real[4] p;\ncode\n%s    x = getalarmtriggers(a);\nendmodule.\n",
                  body.c_str());
     std::fclose(f);
   }
@@ -225,4 +231,143 @@ TEST(abl_strikes_and_sensor_range_with_none) {
   EXPECT(stop.empty());
   EXPECT(reachedEnd);
   EXPECT(art.sensorRange == 250.0f);  // (the range kept, as the original keeps it)
+}
+
+// MC1-89: the team and sensor built-ins where the original reads or writes through a team, object or sensor that
+// isn't there (FIX (A), docs/fixes.md).
+namespace {
+// A mover the teams can count: there, awake, on a status.
+class TeamMover : public TestMover {
+ public:
+  Team* team = nullptr;
+  int32_t getExists() override { return 1; }
+  int32_t getAwake() override { return 1; }
+  Team* getTeam() override { return team; }
+};
+
+// The globals the built-ins reach the sides through, kept and put back.
+struct SavedSides {
+  Team *is = innerSphereTeam, *clan = clanTeam, *allied = alliedTeam, *home = homeTeam;
+  ObjectQueue* list = objectList;
+  PotentialContactManager* contacts = potentialContactManager;
+  TeamHooks hooks = teamHooks;
+  ~SavedSides() {
+    innerSphereTeam = is, clanTeam = clan, alliedTeam = allied, homeTeam = home;
+    objectList = list;
+    potentialContactManager = contacts;
+    teamHooks = hooks;
+    createdPartRoster[0] = CreatedPartRoster{};
+    currentCreatorPart = 0;
+  }
+};
+}  // namespace
+
+// No team made (a mission without the allies' or any side): the roster, the enemy count, the status counts, the
+// targeting question and the scans of a part made late answer nothing; the original reads through address 0.
+TEST(abl_teams_none_made) {
+  assertStops();
+  SavedSides saved;
+  std::string stop = run(
+      "    x = getunitmates(500, a);\n    x = getunitmates(501, a);\n    x = getunitmates(502, a);\n"
+      "    x = getenemycount(500);\n    x = getenemycount(501);\n    x = getenemycount(502);\n"
+      "    flag = isteamtargeting(500, 1, 2);\n    objectstatuscount(501, sc);\n    x = objectcreate(7);\n",
+      [] {
+        innerSphereTeam = clanTeam = alliedTeam = nullptr;
+        static ObjectQueue queue;
+        objectList = &queue;
+        createdPartRoster[0].part = 7, createdPartRoster[0].created = 0;
+        currentCreatorPart = 1;
+      });
+  EXPECT(stop.empty());
+  EXPECT(reachedEnd);
+}
+
+// A selected mover with no team, and an id no object has: the contact built-ins find no contact (the original calls
+// through the team, and through the object, without a test). First with no team, then with one.
+TEST(abl_teams_no_team_and_no_object) {
+  assertStops();
+  SavedSides saved;
+  static TeamMover mover;
+  static Team team;
+  team.init();
+  mover.team = nullptr;
+  const char* script =
+      "    x = getcontacts(a, 1, 1);\n    x = selectcontact(0, -1);\n    x = iscontact(-1, 1, true);\n"
+      "    x = iscontact(9999, 1, true);\n    x = selectcontact(0, 9999);\n";
+  auto select = [] {
+    static ObjectQueue queue;
+    objectList = &queue;
+    CurObject = static_cast<BaseObject*>(&mover);
+  };
+  std::string stop = run(script, select);
+  EXPECT(stop.empty());
+  EXPECT(reachedEnd);
+  mover.team = &team;
+  stop = run(script, select);
+  mover.team = nullptr;
+  EXPECT(stop.empty());
+  EXPECT(reachedEnd);
+}
+
+// A roster of 300 movers: the 256 moverList holds are put there and no more.
+TEST(abl_teams_roster_past_the_mover_list) {
+  assertStops();
+  SavedSides saved;
+  constexpr int32_t kMovers = 300;
+  static std::vector<TeamMover> movers(kMovers);
+  static Team team;
+  std::vector<int32_t> ids(kMovers);
+  for (int32_t i = 0; i < kMovers; i++) {
+    movers[size_t(i)].partId = 0x200 + i;
+    MoverRoster[i] = &movers[size_t(i)];
+    ids[size_t(i)] = 0x200 + i;
+  }
+  team.init();
+  team.roster = ids.data();
+  team.rosterSize = kMovers;
+  std::memset(moverList, 0, sizeof moverList);
+  std::string stop = run("    x = getunitmates(500, big);\n", [&] {
+    innerSphereTeam = &team;
+    teamHooks.moverFromPartId = [](int32_t id) -> GameObject* { return getMoverFromPartId(id); };
+  });
+  team.roster = nullptr;
+  std::memset(MoverRoster, 0, 4 * kMovers);
+  EXPECT(stop.empty());
+  EXPECT(reachedEnd);
+  EXPECT(moverList[kMoverListSize - 1] == &movers[kMoverListSize - 1]);  // (the 256th is the last put)
+}
+
+// A team's counts and contacts written at an address that isn't ABL's memory: nothing written, and the count of
+// the contacts still answered.
+TEST(abl_teams_bridges_outside_abl_memory) {
+  assertStops();
+  SavedSides saved;
+  static TeamMover movers[3];
+  static Team team;
+  int32_t ids[3] = {0x200, 0x201, 0x202};
+  for (int32_t i = 0; i < 3; i++) movers[i].partId = ids[i], MoverRoster[i] = &movers[i];
+  team.init();
+  team.roster = ids;
+  team.rosterSize = 3;
+  static std::vector<_PotentialContact> records(3);
+  static std::vector<BigGameObject*> owners(3);
+  static PotentialContactManager* manager = ::new PotentialContactManager;  // (never deleted: it frees its owners)
+  for (int32_t i = 0; i < 3; i++) {
+    records[size_t(i)].index = int16_t(i), records[size_t(i)].owner = 1;
+    owners[size_t(i)] = reinterpret_cast<BigGameObject*>(&movers[i]);
+    team.setListEntry(team.lists.losContacts, i, int16_t(i));
+  }
+  team.lists.numLOSContacts = 3;
+  manager->maxContacts = 3, manager->contacts = records.data(), manager->owners = owners.data();
+  int32_t answer = -1;
+  std::string stop = run("    x = getalarmtriggers(a);\n", [&] {
+    potentialContactManager = manager;
+    teamHooks.moverFromPartId = [](int32_t id) -> GameObject* { return getMoverFromPartId(id); };
+    ablTeamStatusCount(&team, 0xfffffff0u);
+    answer = ablTeamContacts(&team, &movers[0], 0xfffffff0u, 0, 0);
+  });
+  std::memset(MoverRoster, 0, 4 * 3);
+  team.roster = nullptr;
+  EXPECT(stop.empty());
+  EXPECT(answer == 3);
 }

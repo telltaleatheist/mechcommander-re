@@ -30,18 +30,6 @@ struct AblGameHooks {
   // mover's status.
   void (*groupStatusCount)(int32_t commander, int32_t group, AblAddr counts) = nullptr;
 
-  // ---- The teams (Team, team.cpp): hooks until MC1-89 (their test then runs the real teams on real movers).
-  // getRoster (its vtable +0xc): its movers put in list, how many.
-  int32_t (*teamRoster)(Team* team, GameObject** list) = nullptr;
-  // Its +0x410: the enemies it has in contact.
-  int32_t (*teamEnemyCount)(Team* team) = nullptr;
-  // scanBattlefield (its vtable +0x2c).
-  void (*teamScanBattlefield)(Team* team) = nullptr;
-  // statusCount (0x00698180): as the group's.
-  void (*teamStatusCount)(Team* team, AblAddr counts) = nullptr;
-  // isTargeting (0x00697b60).
-  int32_t (*teamIsTargeting)(Team* team, uint32_t targetId, uint32_t attackerId) = nullptr;
-
   // ---- The movers and their pilots (Mover, MechWarrior).
   // A mover's group (its +0x188), its movers put in list (getMovers): how many, or -1 for a mover with no group.
   int32_t (*moverGroupMovers)(GameObject* mover, GameObject** list) = nullptr;
@@ -122,12 +110,6 @@ struct AblGameHooks {
   float (*fireRange)(GameObject* mover, int32_t which) = nullptr;
   int32_t (*sortWeapons)(GameObject* mover, AblAddr list, int32_t* scratch, int32_t a, int32_t b,
                          int32_t c) = nullptr;
-  // Team: getContacts (its vtable +0x24), getContactType (+0x28), isContact (0x00697670). Hooks until MC1-89.
-  int32_t (*teamContacts)(Team* team, GameObject* looker, AblAddr list, int32_t a, int32_t b) = nullptr;
-  int32_t (*teamContactType)(Team* team, GameObject* object) = nullptr;
-  int32_t (*teamIsContact)(Team* team, GameObject* object, int32_t arg) = nullptr;
-  // SensorSystem::enabled (0x00658fa0), on a mover's sensor (its +0x128). A hook until MC1-89.
-  int32_t (*sensorEnabled)(SensorSystem* sensor) = nullptr;
 
   // ---- The scenario (Scenario, scenario.cpp).
   // Its +0x280: the fourth word getfireranges hands out (its bits).
@@ -175,6 +157,10 @@ extern AblGameHooks ablGameHooks;
 // The movers a group or team hands out (Mover.obj's moverList, 0x007d82b8: 256 of them).
 constexpr int32_t kMoverListSize = 256;
 extern GameObject* moverList[kMoverListSize];
+// The team built-ins' bridges to ABL's memory (ablxgame.cpp): Team::statusCount's counts and Team::getContacts' ids
+// written at an ABL address, only where it is ABL's memory. Public for their test.
+void ablTeamStatusCount(Team* team, AblAddr counts);
+int32_t ablTeamContacts(Team* team, GameObject* looker, AblAddr list, int32_t flags, int32_t sortType);
 // WeaponRange (0x00791888, Mover.obj's): the short, medium and long ranges, here until the movers.
 extern float WeaponRange[3];
 // The parts the mission holds back until a script makes them (Scenario.obj's createdPartRoster, 0x00808ca8, and

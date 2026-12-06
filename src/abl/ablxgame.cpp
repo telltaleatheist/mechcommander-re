@@ -7,6 +7,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
@@ -98,10 +99,22 @@ GameObject* objectOrCurrent(int32_t partId) { return partId == -1 ? currentObjec
 int32_t groupMovers(int32_t commander, int32_t group) {
   return hooks.groupMovers ? hooks.groupMovers(commander, group, moverList) : 0;
 }
-int32_t teamRoster(Team* team) { return hooks.teamRoster ? hooks.teamRoster(team, moverList) : 0; }
-int32_t teamEnemyCount(Team* team) { return hooks.teamEnemyCount ? hooks.teamEnemyCount(team) : 0; }
+// A team's movers (Team::getRoster, its vtable +0xc: the call the original makes with &moverList) put in moverList:
+// how many. FIX (A): no team made: none; no more than moverList holds (the original writes the whole roster).
+int32_t teamRoster(Team* team) {
+  if (team == nullptr) return 0;
+  std::vector<GameObject*> all(team->rosterSize > 0 ? static_cast<size_t>(team->rosterSize) : 0);
+  int32_t n = team->getRoster(all.data());
+  if (n > kMoverListSize) n = kMoverListSize;
+  for (int32_t i = 0; i < n; i++) moverList[i] = all[static_cast<size_t>(i)];
+  return n;
+}
+// The enemies a team has in contact: its +0x410 (execHbGetEnemyCount, 0x0062fe10), the count of its sight list.
+// FIX (A): no team: 0 (the original reads the field through address 0).
+int32_t teamEnemyCount(Team* team) { return team != nullptr ? team->lists.numLOSContacts : 0; }
+// Team::scanBattlefield (its vtable +0x2c). FIX (A): no team: nothing.
 void teamScanBattlefield(Team* team) {
-  if (hooks.teamScanBattlefield) hooks.teamScanBattlefield(team);
+  if (team != nullptr) team->scanBattlefield();
 }
 void activateMech(int32_t partId) {
   if (hooks.activateMech) hooks.activateMech(partId);
@@ -452,7 +465,7 @@ AblAddr execHbObjectStatusCount(AblAddr /*routineIdPtr*/) {
       if (hooks.groupStatusCount) hooks.groupStatusCount(commander, group, counts);
     } else {
       Team* team = id == 0x1f4 ? innerSphereTeam : id == 0x1f6 ? alliedTeam : id == 0x1f5 ? clanTeam : nullptr;
-      if (team && hooks.teamStatusCount) hooks.teamStatusCount(team, counts);
+      if (team) ablTeamStatusCount(team, counts);
     }
   } else if (GameObject* object = objectOrCurrent(id)) {
     // FIX (A): only a count in ABL's memory; the original adds one wherever the status points. docs/fixes.md.
@@ -1017,7 +1030,7 @@ AblAddr execHbIsTeamTargeting(AblAddr /*routineIdPtr*/) {
   pop();
   Team* team = id == 0x1f4 ? innerSphereTeam : id == 0x1f6 ? alliedTeam : id == 0x1f5 ? clanTeam : nullptr;
   int32_t targeting = 0;
-  if (team && hooks.teamIsTargeting) targeting = hooks.teamIsTargeting(team, target, attacker);
+  if (team) targeting = team->isTargeting(target, attacker);
   pushInteger(targeting != 0 ? 1 : 0);
   getCodeToken();
   return BooleanTypePtr;
@@ -2166,7 +2179,7 @@ AblAddr execHbGetContacts(AblAddr /*routineIdPtr*/) {
   ablPut32(tos, -1);
   if (currentIsMover()) {
     if (Team* team = currentTeam())
-      ablPut32(tos, hooks.teamContacts ? hooks.teamContacts(team, currentObject(), list, a, b) : 0);
+      ablPut32(tos, ablTeamContacts(team, currentObject(), list, a, b));
   }
   getCodeToken();
   return IntegerTypePtr;
@@ -2184,7 +2197,7 @@ AblAddr execHbSelectContact(AblAddr /*routineIdPtr*/) {
   if (currentIsMover()) {
     GameObject* object = objectOrCurrent(id);
     Team* team = object ? currentTeam() : nullptr;
-    if (team && hooks.teamContactType && hooks.teamContactType(team, object) != 0) {
+    if (team && team->getContactType(object) != 0) {
       CurContact = object;
       ablPut32(tos, 0);
     } else {
@@ -2211,7 +2224,8 @@ AblAddr execHbIsContact(AblAddr /*routineIdPtr*/) {
   if (currentIsMover()) {
     GameObject* object = objectOrCurrent(id);
     Team* team = currentObject()->getTeam();
-    if (hooks.teamIsContact && hooks.teamIsContact(team, object, how)) {
+    // FIX (A): no team, or no object with that id: not a contact (the original reads both through address 0).
+    if (team && object && team->isContact(object, how)) {
       ablPut32(tos, id);
       if (select) CurContact = object;
     } else {
@@ -2887,7 +2901,7 @@ AblAddr execHbGetSensors(AblAddr /*routineIdPtr*/) {
   GameObject* mover = findPart(ablGet32(tos));
   SensorSystem* sensor = mover && isMover(mover) ? classField<SensorSystem*>(mover, 0x128) : nullptr;
   if (sensor)
-    ablPut32(tos, hooks.sensorEnabled ? hooks.sensorEnabled(sensor) : 0);
+    ablPut32(tos, sensor->enabled());
   else
     ablPut32(tos, -1);
   getCodeToken();
@@ -2947,6 +2961,33 @@ AblAddr execHbDeployElementals(AblAddr /*routineIdPtr*/) {
   return 0;
 }
 }  // namespace
+
+// Team::statusCount (0x00698180) on an array of counts at an ABL address (it adds one to a slot of the nine for each
+// mover). FIX (A): only the slots that are ABL's memory are read and written back (the original writes into them
+// wherever they are).
+void ablTeamStatusCount(Team* team, AblAddr counts) {
+  int32_t values[9] = {};
+  bool inMemory[9];
+  for (int32_t i = 0; i < 9; i++) {
+    inMemory[i] = ablIsMemory(counts + 4u * static_cast<uint32_t>(i), 4);
+    if (inMemory[i]) values[i] = ablGet32(counts + 4u * static_cast<uint32_t>(i));
+  }
+  team->statusCount(values);
+  for (int32_t i = 0; i < 9; i++)
+    if (inMemory[i]) ablPut32(counts + 4u * static_cast<uint32_t>(i), values[i]);
+}
+// Team::getContacts (its vtable +0x24) into an array at an ABL address: how many. The team's lists hold no more than
+// 1006 entries (team.h), so the buffer holds what it can write. FIX (A): each id is written only where it is ABL's
+// memory (the original writes them all, past a short array).
+int32_t ablTeamContacts(Team* team, GameObject* looker, AblAddr list, int32_t flags, int32_t sortType) {
+  int32_t ids[1024] = {};
+  const int32_t n = team->getContacts(looker, ids, flags, sortType);
+  for (int32_t i = 0; i < n && i < 1024; i++) {
+    AblAddr slot = list + 4u * static_cast<uint32_t>(i);
+    if (ablIsMemory(slot, 4)) ablPut32(slot, ids[i]);
+  }
+  return n;
+}
 
 // The built-ins by their keys (the dispatcher's, execStandardRoutineCall); null for those not ported yet.
 AblGameRoutine ablGameRoutines[0xc9] = {
