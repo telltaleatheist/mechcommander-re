@@ -185,3 +185,11 @@ PROBE void probe_gh_words(Mover* m, uint32_t* out) {
   out[1] = uint32_t(vehicle(m)->field8a8);
   out[2] = uint32_t(vehicle(m)->mineSweeper);
 }
+// The inventory's items (ready time, broken, health) as words, count of them.
+PROBE void probe_gh_items(Mover* m, int32_t count, uint32_t* out) {
+  for (int32_t i = 0; i < count; ++i) {
+    out[3 * i] = uint32_t(bits(m->inventory[i].readyTime));
+    out[3 * i + 1] = uint32_t(m->inventory[i].broken);
+    out[3 * i + 2] = uint32_t(m->inventory[i].health);
+  }
+}

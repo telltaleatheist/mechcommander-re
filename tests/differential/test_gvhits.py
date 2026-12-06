@@ -34,6 +34,7 @@ from fastfiles import s32  # noqa: E402
 F = ctypes.c_float
 SIGNATURES = {
     'probe_gh_hooks': ([], None), 'probe_gh_network': ([I32, I32], None), 'probe_gh_disables': ([I32], None), 'probe_gh_table': ([I32], None),
+    'probe_gh_items': ([P, I32, ctypes.POINTER(ctypes.c_uint32)], None),
     'probe_gh_words': ([P, ctypes.POINTER(ctypes.c_uint32)], None), 'probe_gh_unhook': ([], None), 'probe_gh_seed': ([], ctypes.c_uint32),
     'probe_gh_log': ([ctypes.POINTER(U64), I32], I32),
     'probe_gh_env': ([F, ctypes.c_uint32, I32, F], None),
@@ -387,6 +388,11 @@ class GVHits(GVNet):
         self.compare_hlog(what)
         words = (ctypes.c_uint32 * 3)()
         p.probe_gh_words(c, words)
+        if inv and items:
+            seen = (ctypes.c_uint32 * (3 * items))()
+            p.probe_gh_items(c, items, seen)
+            theirs = tuple(v for i in range(items) for v in (o.r32(inv + 0x1c * i + 0x10), o.r32(inv + 0x1c * i + 4), o.read(inv + 0x1c * i + 1, 1)[0]))
+            self.check(f'{what}: the items\' ready time, breakage and health', theirs, tuple(seen))
         self.check(f'{what}: the vehicle\'s words', tuple(o.r32(m + off) for off in (0x8a4, 0x8a8, 0x8d0)), tuple(words))
         self.compare_everything(what)
 
