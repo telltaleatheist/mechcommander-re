@@ -19,7 +19,7 @@
 namespace sdlfe {
 
 int run_app(const AppOptions& options) {
-  // The game runs in its own folder (its paths are relative, as when Windows started it there). FIX (A).
+  // FIX (A): docs/fixes.md (the game's folder, --game).
   std::error_code ec;
   const std::filesystem::path before = std::filesystem::current_path(ec);
   if (!options.gameDir.empty()) {
@@ -29,7 +29,6 @@ int run_app(const AppOptions& options) {
       return 1;
     }
   }
-  // The player's write folder: given, or SDL's folder for this program's own files.
   std::string writeDir = options.writeDir;
   if (writeDir.empty()) {
     if (char* pref = SDL_GetPrefPath(nullptr, mcg::program_name())) {
@@ -39,7 +38,6 @@ int run_app(const AppOptions& options) {
   }
   if (!writeDir.empty()) std::filesystem::create_directories(writeDir, ec);
   setWriteFolder(writeDir);
-  // The rebuild's settings (mcg.cfg in the write folder), then the command line over them.
   if (!writeDir.empty() && !mcfix::readSettings((std::filesystem::path(writeDir) / "mcg.cfg").string()))
     SDL_Log("mcg: mcg.cfg in the write folder couldn't be read");
   if (options.original) mcfix::options().bugFixes = false;

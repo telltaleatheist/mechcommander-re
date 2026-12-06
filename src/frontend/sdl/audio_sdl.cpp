@@ -1,4 +1,4 @@
-// FIX (A): DirectSound's primary buffer and the sound card are SDL's audio stream (docs/sound.md).
+// FIX (A): docs/fixes.md (DirectSound).
 #include "frontend/sdl/audio_sdl.h"
 
 #include <SDL3/SDL.h>
@@ -16,7 +16,6 @@ std::vector<int16_t>* capture = nullptr;
 std::mutex captureLock;
 std::vector<int16_t> block;
 
-// SDL's audio thread asks for `additional` bytes: the stand-in mixes that many frames.
 void SDLCALL feed(void*, SDL_AudioStream* s, int additional, int) {
   if (additional <= 0) return;
   const int32_t frames = additional / 4;

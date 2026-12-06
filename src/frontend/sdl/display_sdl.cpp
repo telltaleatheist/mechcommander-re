@@ -1,4 +1,4 @@
-// FIX (A): the shell's window, messages and screen on SDL 3 (gui/display.h, docs/shell.md).
+// FIX (A): docs/fixes.md (startupDirectDraw).
 #include "frontend/sdl/display_sdl.h"
 
 #include <SDL3/SDL.h>
@@ -32,7 +32,6 @@ bool open(const char* title, int32_t width, int32_t height, bool fullScreen) {
     return false;
   }
   SDL_SetRenderVSync(renderer, 1);
-  // The game's screen scaled to the window, its shape kept (a window sized other than the screen).
   SDL_SetRenderLogicalPresentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX);
   texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, width, height);
   if (!texture) {
@@ -45,7 +44,7 @@ bool open(const char* title, int32_t width, int32_t height, bool fullScreen) {
   argb.assign(size_t(width) * size_t(height), 0);
   if (fullScreen) SDL_SetWindowFullscreen(window, true);
   winput::reset();
-  SDL_StartTextInput(window);  // the layout's characters (WM_CHAR)
+  SDL_StartTextInput(window);
   return true;
 }
 
@@ -64,7 +63,6 @@ void close() {
   videoStarted = false;
 }
 
-// The 8-bit screen through its colors (blue, green, red, unused) into the texture, then shown.
 void present(const uint8_t* pixels, int32_t width, int32_t height, const uint8_t* colors) {
   if (!renderer || !texture || !pixels || width != texWidth || height != texHeight) return;
   uint32_t lut[256];
@@ -81,7 +79,7 @@ void present(const uint8_t* pixels, int32_t width, int32_t height, const uint8_t
   SDL_RenderPresent(renderer);
 }
 
-// The game's screen pixel under a place in the window (the screen is scaled to the window, FIX (A)).
+// FIX (A): docs/fixes.md (on SDL, a texture scaled to the window).
 void toScreen(float wx, float wy, int32_t* x, int32_t* y) {
   float lx = wx, ly = wy;
   if (renderer) SDL_RenderCoordinatesFromWindow(renderer, wx, wy, &lx, &ly);
@@ -89,8 +87,6 @@ void toScreen(float wx, float wy, int32_t* x, int32_t* y) {
   *y = int32_t(SDL_floorf(ly));
 }
 
-// An SDL event as the window message Windows would have sent (or fed to winput, which queues it); false for one the
-// game never saw.
 bool translate(const SDL_Event& e, DisplayMessage* m) {
   switch (e.type) {
     case SDL_EVENT_QUIT:
@@ -144,7 +140,6 @@ bool translate(const SDL_Event& e, DisplayMessage* m) {
   }
 }
 
-// SDL's events first through translate (the input ones into winput's queue), then the queue's next.
 bool peekMessage(DisplayMessage* m) {
   SDL_Event e;
   while (SDL_PollEvent(&e)) {
@@ -160,7 +155,6 @@ void waitMessage() {
 
 void postQuit() { winput::post(WM_QUIT, 0, 0); }
 
-// DefWindowProc: closing the window destroys it, and the window gets WM_DESTROY.
 intptr_t defWindowProc(uint32_t message, uintptr_t, intptr_t) {
   if (message == WM_CLOSE) WndProc(WM_DESTROY, 0, 0);
   return 0;
@@ -170,7 +164,7 @@ uint64_t counter() { return SDL_GetPerformanceCounter(); }
 uint64_t frequency() { return SDL_GetPerformanceFrequency(); }
 uint32_t tickCount() { return uint32_t(SDL_GetTicks()); }
 void sleep(uint32_t ms) { SDL_Delay(ms); }
-void beep() {}  // MessageBeep: no system beep here
+void beep() {}
 
 void setCursorVisible(bool visible) {
   if (visible)
@@ -181,7 +175,6 @@ void setCursorVisible(bool visible) {
 
 void captureMouse(bool on) { SDL_CaptureMouse(on); }
 
-// SetCursorPos on a pixel of the game's screen: the window's place for it (the screen is scaled to the window).
 void warpCursor(int32_t x, int32_t y) {
   if (!window) return;
   float wx = float(x), wy = float(y);
@@ -189,7 +182,6 @@ void warpCursor(int32_t x, int32_t y) {
   SDL_WarpMouseInWindow(window, wx, wy);
 }
 
-// MouseTimer's change on the primary surface, shown on the main thread (SDL draws only there).
 void showPrimaryNow(void*) {
   std::lock_guard<std::recursive_mutex> g(mouseCritSec());
   if (shell.primaryPointer) present(shell.primaryPointer, shell.gWidth, shell.gHeight, shell.dibColors);
@@ -197,7 +189,6 @@ void showPrimaryNow(void*) {
 void showPrimaryLater() { SDL_RunOnMainThread(showPrimaryNow, nullptr, false); }
 }  // namespace
 
-// Windows' virtual-key codes and set-1 scan codes for SDL's scan codes.
 bool windowsKey(int32_t sdlScancode, uint8_t* vk, uint8_t* scan, bool* extended) {
   struct Key {
     uint8_t vk, scan;

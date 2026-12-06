@@ -1,4 +1,3 @@
-// The mcg program: the SDL3 front end's entry point.
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
@@ -43,7 +42,6 @@ void usage() {
       mcg::program_name(), mcg::version());
 }
 
-// A number above `min` after an option, or -1.
 int number(int argc, char** argv, int& i, int min) {
   if (i + 1 >= argc) return -1;
   char* end = nullptr;
