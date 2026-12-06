@@ -797,6 +797,11 @@ CASES = [
         f'selectwarrior({n})', 'orderattackobject(528, 3, 2, 7, true)', 'orderattackobject(530, 1, 2, 3, false)',
         'orderattackcontact(1, 2, 3, true)')])),
      pilot_world(warrior=0, contact=529, p530_disabled=1, p512_nweap=3, p513_nweap=0, p514_nweap=0), None),
+    ('order_attack_facing', module(assign('res', [e for n in (1, 2, 4, 5) for e in (
+        f'selectwarrior({n})', 'orderattackobject(528, 1, 2, 3, true)')])),
+     pilot_world(warrior=0, p512_nweap=3, p513_nweap=3, p514_nweap=3, p515_nweap=3, p512_arc=bits(30.0),
+                 p513_arc=bits(30.0), p514_arc=bits(30.0), p515_arc=bits(30.0), p512_view=bits(10.0),
+                 p513_view=bits(50.0), p514_view=bits(-50.0), p515_view=bits(30.0)), None),
     ('order_waits', module(assign('res', [
         'selectwarrior(1)', 'orderwait(2.5, true)', 'selectwarrior(4)', 'orderwait(1.0, false)',
         'selectwarrior(5)', 'orderwait(0.0, true)', 'selectwarrior(6)', 'orderwait(3.0, false)'])),

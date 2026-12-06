@@ -695,9 +695,11 @@ the original's stack residue and are left out of the comparison. New scripts: ea
 through `orderpowerup` and `orderpowerdown` (the player's origin and an alarm's), moves with the unit's distance
 near, at the goal's margin, past it and NaN, attacks on live, destroyed and disabled targets by units with and
 without weapons (and ramming), the contact orders with their flag set and not, waits that clear the target and
-waits that keep it, and `orderwithdraw` where no unit is near. Not driven: the facing check of a move to an object
-(`fielde8` is set only by flag 4, which the built-ins never give), a delayed move or a queued move after it (the
-margin of 8; a queued order record), `orderMoveToObject`'s no-object answer (the built-in answers 1 before it),
+waits that keep it, and `orderwithdraw` where no unit is near. The facing check of a move to an object (`fielde8`, which
+`init` sets to 1 for every order; an attack's pursuit gets it from bit 4 of the flags `orderAttackObject` hands its
+`orderMoveToObject` at 0x006a9b13) is driven by a pursuing attack with the unit's `getFireArc` and
+`relViewFacingTo` stubs in and out of the arc (`order_attack_facing`). Not driven: a delayed move or a queued move after it (the
+margin of 8; a queued order record), `orderMoveToObject`'s no-object answer (the built-ins answer 1 before it, and an attack's pursuit has returned on a missing target before it),
 and `calcWithdrawGoal`'s walk over the map (this world has none; `test_mover_paths`). No pilot, and a pilot with no
 unit, are `abl_pilots_orders_with_no_pilot` and `abl_pilots_orders_with_no_vehicle` (the original faults on both).
 
