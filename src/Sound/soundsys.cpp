@@ -47,9 +47,8 @@ namespace {
 constexpr uint32_t NO_RAM = 0xabba000c;
 constexpr int32_t MUSIC_REFUSED = int32_t(0xabba000e);  // -0x5445fff2
 constexpr int32_t QUEUE_FULL = int32_t(0xabba0010);     // -0x5445fff0
-constexpr float VOLUME_STEP = 0.0078125f;               // 1/128: a volume byte to the renderer's 0..1
+constexpr float VOLUME_STEP = 0.0078125f;               // 1/128
 
-// ~File (or ~PacketFile), then File's operator delete, as the original.
 void freeFile(File* f) {
   f->File::~File();
   File::operator delete(f);
@@ -59,7 +58,6 @@ void freePacketFile(PacketFile* f) {
   File::operator delete(f);
 }
 
-// The message's face movie ended and deleted (vtable +0x134, then its deleting destructor).
 void stopMovie(void* movie) {
   if (soundGame.stopMessageMovie) soundGame.stopMessageMovie(movie);
 }
@@ -75,8 +73,6 @@ int32_t WaveDataOK(const uint8_t* data) {
   return riff == 0x46464952 && wave == 0x45564157 ? 1 : 0;
 }
 
-// The renderer installed with 18 channels and its DirectSound given to the movies; every field cleared; the
-// channels' volume and pan controls on.
 void SoundSystem::init() {
   sounds = nullptr;
   soundHeap = nullptr;
@@ -131,7 +127,6 @@ void SoundSystem::init() {
   bettyDataFile = nullptr;
 }
 
-// Everything let go: the samples, the music, the radio, the two .PAKs, the heap.
 void SoundSystem::destroy() {
   if (useSound == 0) return;
   purgeSoundSystem();
@@ -160,9 +155,6 @@ void SoundSystem::destroy() {
   soundHeap = nullptr;
 }
 
-// `name`.snd (soundPath): [SoundSetup] (the volume bytes come from the options instead), the sound heap,
-// `name`.PAK and BETTY.PAK, each [SoundBiteN] (preloading those that ask), [DigitalMusic]'s tunes. Any fault is an
-// Assert. Without sound, only the music's state is cleared.
 int32_t SoundSystem::init(const char* name) {
   init();
   if (useSound != 0) {
@@ -189,7 +181,7 @@ int32_t SoundSystem::init(const char* name) {
     sfxVolume = uint8_t(SFXVolume);
     result = snd.readIdFloat("MaxSoundDistance", maxSoundDistance);
     Assert(result == 0, uint32_t(result), " Couldn't find maxSoundDistance in .snd file. ");
-    uint32_t wcSampleRate = 11025, wcBitDepth = 8, wcChannels = 1;  // read, never used
+    uint32_t wcSampleRate = 11025, wcBitDepth = 8, wcChannels = 1;
     result = snd.readIdULong("wcSampleRate", wcSampleRate);
     Assert(result == 0, uint32_t(result), " Couldn't find a variable in .snd file. ");
     result = snd.readIdULong("wcBitDepth", wcBitDepth);
@@ -200,8 +192,7 @@ int32_t SoundSystem::init(const char* name) {
     Assert(soundHeap != nullptr, uint32_t(result), " Couldn't allocate soundHeap. ");
     result = soundHeap->init(soundHeapSize, nullptr);
     Assert(result == 0, uint32_t(result), " Couldn't init soundHeap. ");
-    // FIX (A): waveOutGetNumDevs; the stand-in always has its mixer (with no device, SDL's dummy driver), so the
-    // "No Digital Sound Hardware Installed" box and useSound = 0 never happen.
+    // FIX (A): docs/fixes.md (SoundSystem::init).
     for (int32_t i = 0; i < MAX_DIGITAL_SAMPLES; ++i) {
       channelSampleId[i] = -1;
       channelPosition[i] = {0.0f, 0.0f, 0.0f};
@@ -284,7 +275,6 @@ int32_t SoundSystem::init(const char* name) {
   return 0;
 }
 
-// The bite's WAV from the .PAK into the sound heap (a buffer of its own the first time), or nullptr.
 SoundBite* SoundSystem::preloadSoundBite(int32_t bite) {
   PacketFile* pak = soundDataFile;
   if (pak->seekPacket(bite) != 0) return nullptr;
@@ -300,7 +290,6 @@ SoundBite* SoundSystem::preloadSoundBite(int32_t bite) {
   return b;
 }
 
-// Betty's sample from BETTY.PAK into her buffer (made anew for each), or nullptr.
 uint8_t* SoundSystem::loadBettySample(int32_t sample) {
   PacketFile* pak = bettyDataFile;
   if (pak->seekPacket(sample) != 0) return nullptr;
@@ -315,7 +304,6 @@ uint8_t* SoundSystem::loadBettySample(int32_t sample) {
   return bettySoundBite;
 }
 
-// The queued message freed (its fragments, its movie) and the ones after it moved up.
 void SoundSystem::removeQueuedMessage(int32_t index) {
   if (index < 0 || index >= 8) return;
   RadioData* m = queue[index];
@@ -339,8 +327,6 @@ void SoundSystem::removeQueuedMessage(int32_t index) {
   queue[7] = nullptr;
 }
 
-// 1 when the pilot may say it: no queued message of the pilot's at the same or a higher priority (a lower number),
-// and none (at priority 2 or more) of the same type.
 int32_t SoundSystem::checkMessage(void* pilot, uint8_t priority, uint32_t type) {
   for (RadioData* m : queue) {
     if (!m) continue;
@@ -350,10 +336,7 @@ int32_t SoundSystem::checkMessage(void* pilot, uint8_t priority, uint32_t type) 
   return 1;
 }
 
-// The message in the queue by priority, after any of the same turn and packet (removed); priority 1 first stops the
-// one playing and drops the pilot's others. Quirk (kept): a message put in ahead of others moves them down and then
-// drops the last (one freed, and when the queue was full, one left in radioHeap and still counted, so the count is
-// one more than the queue holds: see update's FIX (A)). QUEUE_FULL when it comes last of eight.
+// Quirk (kept): docs/sound.md, "The radio".
 int32_t SoundSystem::queueRadioMessage(RadioData* message) {
   for (int32_t i = 7; i >= 0; --i) {
     RadioData* m = queue[i];
@@ -380,7 +363,6 @@ int32_t SoundSystem::queueRadioMessage(RadioData* message) {
   return 0;
 }
 
-// Every sound stopped and let go: the music, the radio (and every pilot's radio), the samples, Betty.
 void SoundSystem::purgeSoundSystem() {
   if (ready == 0) return;
   if (stream1Active != 0 && handle[STREAM1CHANNEL]) {
@@ -444,8 +426,7 @@ void SoundSystem::purgeSoundSystem() {
   bettySoundBite = nullptr;
 }
 
-// NOISE.PAK's packet 2, looped on channel 15 at the radio's volume. Quirk (kept): it is marked to fade as it starts
-// (fadeDown), so update brings it down to nothing over 64 frames.
+// Quirk (kept): docs/sound.md, "The channels".
 void SoundSystem::playStaticNoise() {
   if (useSound == 0) return;
   if (!Radio::noiseFile) {
@@ -475,9 +456,6 @@ void SoundSystem::stopStaticNoise() {
 }
 
 namespace {
-// A music stream's fade by one frame: its time (seconds, < 0 fading out, > 0 in) toward 0 by the frame's length, its
-// channel's volume with it (of the music's volume byte), clamped to 0..128 and cut to a byte. Fading out to the end
-// stops the stream and lets its sound go. On the x87 at 53 bits: the time compared before it is stored as a float.
 void fadeStream(SoundSystem* s, int32_t channel, float& time, void*& handle, int32_t& active) {
   double v;
   if (time < 0.0f) {
@@ -511,10 +489,6 @@ void fadeStream(SoundSystem* s, int32_t channel, float& time, void*& handle, int
 }
 }  // namespace
 
-// Each frame (without music, nothing): the pilot's logistics speech let go once it ends; the radio's next fragment
-// (static, then words) or the next message; the music's fades and ends; which tune comes next (combat, contact, a
-// kill, the ambient one); the fire's crackle; ambient sounds too far from the eye faded; every fading channel down a
-// sixty-fourth.
 void SoundSystem::update() {
   if (useSound == 0 || useMusic == 0) return;
   for (int32_t& u : channelInUse) u = 0;
@@ -534,7 +508,6 @@ void SoundSystem::update() {
       if (messageDone != 0) {
         removeCurrentMessage();
       } else {
-        // The fragment's static first (when it has one), then its words; past the last words, done.
         auto playWords = [&](uint8_t* words) {
           if (handle[RADIO_CHANNEL]) gos_DestroySoundResource(handle[RADIO_CHANNEL]);
           gos_CreateSoundResource(&handle[RADIO_CHANNEL], reinterpret_cast<const char*>(words),
@@ -564,9 +537,7 @@ void SoundSystem::update() {
     if (useSound != 0 && messagesInQueue != 0 && messageDone != 0) {
       currentFragment = 0;
       moveFromQueueToPlaying();
-      // FIX (A): the queue's count can be more than it holds (queueRadioMessage's quirk), and then the message moved
-      // to playing is none, which the original reads its static through (address 0x50: a crash). Here nothing plays
-      // and the next frames take the count down until it is right (docs/sound.md, "The radio").
+      // FIX (A): docs/fixes.md (SoundSystem::update).
       if (currentMessage) {
         if (soundGame.tacticalMap && soundGame.tacticalMap() && soundGame.tacticalMapShowing &&
             soundGame.tacticalMapShowing() && currentMessage->movie && soundGame.setStar)
@@ -574,8 +545,7 @@ void SoundSystem::update() {
         if (handle[RADIO_CHANNEL]) gos_DestroySoundResource(handle[RADIO_CHANNEL]);
         handle[RADIO_CHANNEL] = nullptr;
         uint8_t* first = currentMessage->noise[currentFragment];
-        // FIX (A): a message with no static (its packet wasn't there) makes a sound of nothing in the original, which
-        // reads through a null pointer; here the channel is left without a sound.
+        // FIX (A): docs/fixes.md (SoundSystem::update).
         if (first) {
           gos_CreateSoundResource(&handle[RADIO_CHANNEL], reinterpret_cast<const char*>(first), SOUNDRESOURCE_MEMORY,
                                   0);
@@ -689,7 +659,7 @@ void SoundSystem::update() {
 ambientDistance:
   if (events.scenario) {
     float eyeX = 0.0f, eyeY = 0.0f;
-    // FIX (A): the original reads the eye without asking whether there is one (a mission always has it).
+    // FIX (A): docs/fixes.md (SoundSystem::update).
     const bool eye = soundGame.eyePosition && soundGame.eyePosition(&eyeX, &eyeY);
     for (int32_t i = 11; i < 14; ++i) {
       if (gos_GetChannelStatus(i) != CHANNEL_PLAYING || !eye) continue;
@@ -723,7 +693,7 @@ int32_t openWaveFile(File* f, uint32_t& bits, uint32_t& channels, uint32_t& rate
   if (uint32_t(f->readLong()) != 0x46464952) return 0;
   f->readLong();
   if (uint32_t(f->readLong()) != 0x45564157) return 0;
-  // Quirk (kept): a file without the chunk it looks for reads on to its end and past (never called).
+  // Quirk (kept): docs/sound.md, "The files" (never called).
   while (uint32_t(f->readLong()) != 0x20746d66) {
     const uint32_t n = uint32_t(f->readLong());
     f->seek(int32_t((n + 1) & ~1u), 1);
@@ -747,23 +717,18 @@ int32_t openWaveFile(File* f, uint32_t& bits, uint32_t& channels, uint32_t& rate
   return 1;
 }
 
-// The tune (DMSn) streamed from soundPath, fading in over StreamFadeDownTime on whichever music channel is free while
-// the other fades out. Refused (MUSIC_REFUSED) when it is the tune playing or both channels are fading; nothing when
-// "NONE" or its file isn't there. In Desperate Measures's campaign the tune is the one 25 on (its own).
 int32_t SoundSystem::playDigitalMusic(int32_t tune, bool loop) {
   if (useMusic == 0 || tune < 0 || tune >= numDMS) return 0;
   char** ids = digitalMusicIds;
   if (std::strncmp(ids[tune], "NONE", 4) == 0) return 0;
   if (tune < 5) missionTune = 1;
-  // FIX (bug): the original compares before the 25 is added, so in Desperate Measures's campaign the tune playing
-  // always starts again, with a fresh fade in; with the fix, the tune it will be.
+  // FIX (bug): docs/fixes.md (SoundSystem::playDigitalMusic).
   const int32_t playing = mcfix::bugFixes() && events.CurPlanet == 1 ? tune + 25 : tune;
   if (playing == currentMusicId) return MUSIC_REFUSED;
   if (stream1Time != 0.0f && stream2Time != 0.0f) return MUSIC_REFUSED;
   if (useSound == 0) return 0;
   if (events.CurPlanet == 1) tune += 25;
-  // FIX (A): tunes 24 and on would read the name past the list in Desperate Measures's campaign (the game asks only
-  // for 5-21; a mission script could ask for more).
+  // FIX (A): docs/fixes.md (SoundSystem::playDigitalMusic).
   if (tune >= numDMS) return 0;
   int32_t channel;
   if (stream1Active == 0) {
@@ -796,7 +761,6 @@ int32_t SoundSystem::playDigitalMusic(int32_t tune, bool loop) {
   return 0;
 }
 
-// Betty's line (0-37) on channel 14 at the radio's volume: the channel, or -1.
 int32_t SoundSystem::playBettySample(uint32_t sample) {
   if (useSound == 0 || sample >= 0x26) return -1;
   uint8_t* wave = loadBettySample(int32_t(sample));
@@ -824,10 +788,6 @@ int32_t SoundSystem::isChannelPlaying(int32_t channel) {
   return gos_GetChannelStatus(channel) == CHANNEL_PLAYING ? 1 : 0;
 }
 
-// The bite at the object (or, ambient or without one, at the eye), if no channel plays it already and it is within
-// MaxSoundDistance of the eye (15 times that, `farther`): on a free channel 1-9 (ambient: 11-13, refused when one of
-// them plays it), its pan from where it is round the eye, its volume the effects' times its own. The channel, or -1.
-// The pan is never more than a half each way, which the original's renderer cuts to none (FIX (bug) there).
 int32_t SoundSystem::playDigitalSample(uint32_t bite, uint32_t, void* object, int32_t ambient, int32_t farther) {
   if (useSound == 0 || isPlayingSample(int32_t(bite)) != 0 || bite >= numSoundBites) return -1;
   float eyeX = 0.0f, eyeY = 0.0f;
@@ -870,7 +830,6 @@ int32_t SoundSystem::playDigitalSample(uint32_t bite, uint32_t, void* object, in
   channelPosition[channel] = {x, y, 0.0f};
   fadeDown[channel] = 0;
   if (eyeX != x || eyeY != y) {
-    // The listener faces up the screen, turned 45 degrees: the eye's axes turned, its forward the negated Y.
     const float s = float(std::sin(0.7853981633955001));
     const float c = float(std::cos(0.7853981633955001));
     const vector_3d axisX = UnitX * c + UnitY * s;
@@ -903,7 +862,6 @@ int32_t SoundSystem::playDigitalSample(uint32_t bite, uint32_t, void* object, in
   return channel;
 }
 
-// Faded out by update (fadeDown), if it plays.
 void SoundSystem::stopDigitalSample(uint32_t channel) {
   if (useSound == 0) return;
   if (gos_GetChannelStatus(int32_t(channel)) == CHANNEL_PLAYING) {
@@ -927,19 +885,15 @@ void SoundSystem::stopDigitalMusic() {
   currentMusicId = -1;
 }
 
-// FIX (A): MCI's "cdaudio" has no stand-in; its open fails as on a machine without a CD drive
-// (MCIERR_CANNOT_LOAD_DRIVER), which the original returns. The game's music is the disc's WAVs.
+// FIX (A): docs/fixes.md (SoundSystem::playCDMusic).
 int32_t SoundSystem::playCDMusic(uint32_t) {
   if (useSound == 0) return 0;
   return 266;
 }
 
-// FIX (A): MCI_CLOSE of a device never opened: nothing.
+// FIX (A): docs/fixes.md (SoundSystem::stopCDMusic).
 void SoundSystem::stopCDMusic() {}
 
-// A pilot's line on the logistics screens (the packet of `pakName`.PAK in CDsoundPath, into the logistics heap) on
-// channel 0, unless one is still there. 0 when it plays (or there are no logistics screens), 1 without memory, else
-// the PacketFile's error.
 int32_t SoundSystem::playPilotSpeech(const char* pakName, int32_t packet) {
   UserHeap* logHeap = soundGame.logisticsHeap ? soundGame.logisticsHeap() : nullptr;
   if (!logHeap || pilotLogisticsSpeechPtr) return 0;
@@ -966,7 +920,6 @@ int32_t SoundSystem::playPilotSpeech(const char* pakName, int32_t packet) {
   return 0;
 }
 
-// A mission script's tune, once (until stopABLMusic), not looped.
 void SoundSystem::playABLDigitalMusic(int32_t tune) {
   if (ablTune != 0 || tune < 0 || tune >= numDMS) return;
   if (playDigitalMusic(tune, false) == 0) {
@@ -975,10 +928,8 @@ void SoundSystem::playABLDigitalMusic(int32_t tune) {
   }
 }
 
-// Both music channels stopped (the same as stopDigitalMusic, a copy of its own in the original).
 void SoundSystem::stopABLMusic() { stopDigitalMusic(); }
 
-// The first queued message becomes the one playing.
 void SoundSystem::moveFromQueueToPlaying() {
   removeCurrentMessage();
   currentMessage = queue[0];
@@ -987,7 +938,6 @@ void SoundSystem::moveFromQueueToPlaying() {
   if (messagesInQueue != 0) --messagesInQueue;
 }
 
-// The playing message freed (its fragments; its movie ended, the pilot's star cleared), the radio channel stopped.
 void SoundSystem::removeCurrentMessage() {
   RadioData* m = currentMessage;
   if (m) {

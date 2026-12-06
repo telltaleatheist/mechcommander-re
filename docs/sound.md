@@ -26,6 +26,23 @@ Every function carries its address line; the ones nothing calls are ported and m
   "NOT USED -- DO NOT REMOVE!!!"), and 32, `music32`, Desperate Measures's third contact tune, which isn't on the disc.
   Both play nothing (`playDigitalMusic` checks the file is there).
 
+- **Startup (`SoundSystem::init`):** the renderer is installed with 18 channels and its DirectSound is given to the
+  movies; every field is cleared, and the channels' volume and pan controls are turned on. The sound heap is made
+  and `soundPath` loads `[SoundSetup]` (the volume bytes come from the options, not the file), the sound heap,
+  `name`.PAK and BETTY.PAK, each `[SoundBiteN]` (preloading those that ask for it), and `[DigitalMusic]`'s tunes. Any
+  fault there is an Assert. Without sound, only the music's state is cleared. `wcSampleRate`, `wcBitDepth` and
+  `wcChannels` are read from the file and never used.
+- **Shutdown (`SoundSystem::destroy`):** lets go of the samples, the music, the radio, the two .PAKs and the heap.
+  `purgeSoundSystem` stops and lets go of every sound first: the music, the radio (and every pilot's radio), the
+  samples and Betty.
+- **The logistics speech (`playPilotSpeech`):** the packet of `pakName`.PAK in `CDsoundPath`, read into the logistics
+  heap, plays on channel 0 unless a line is still there. It returns 0 when it plays (or there are no logistics
+  screens), 1 without memory, and otherwise the PacketFile's error.
+- **Freeing a `File`:** the original runs `~File` (or `~PacketFile`), then `File`'s operator delete.
+- **Betty's sample** is read from BETTY.PAK into her buffer, made anew for each play. Her line `0-37` plays on
+  channel 14 at the radio's volume, or -1 comes back.
+- **Quirk (kept), `openWaveFile`:** a file without the chunk it looks for reads on to its end and past. Never called.
+
 ## DirectSound
 
 The renderer calls DirectSound through COM: `DirectSoundCreate`, `SetCooperativeLevel`, a primary buffer set to
@@ -142,6 +159,14 @@ Which tune, each frame in a mission (`events.scenario`) once its opening tune ha
 Not while a mission script's tune plays (`ablTune`). The music changes only when `playDigitalMusic` takes the tune;
 then the flags are cleared and the one for the new tune set.
 
+- **Fades:** `fadeStream` runs on the x87 at 53 bits: the time is compared before it is stored as a float.
+- **CD audio (`playCDMusic`, `stopCDMusic`):** not called anywhere in the game; `stopCDMusic` does nothing, and the
+  game's music is the disc's WAVs (fixes.md).
+- **Mission script tunes (`playABLDigitalMusic`):** one play, not looped, until `stopABLMusic`. `stopABLMusic` stops
+  both music channels, the same as `stopDigitalMusic` (its own copy in the original).
+- **MC2 has none of the tune state** (`contactTune`, `combatTune`, `missionTune`, and the rest of the fields listed
+  under Layouts).
+
 ## The radio
 
 Each MechWarrior has a `Radio`: its `.PAK` of lines and its face movies' name. `Radio::playMessage(type)` asks
@@ -167,12 +192,173 @@ no static (its packet not in `NOISE.PAK`) would be played from address 0; the ch
 "y" when the pilot names itself, the first packet). `loadMessageInfo` reads a twelfth column for `kludgeStyle`, which
 the file hasn't: always 0.
 
+- **`Radio::init`:** the first radio made sets up the list and `radioHeap` (200 KB, heap size `0x31fff`). Each radio
+  opens its pilot's .PAK, keeps its movies' name, and opens NOISE.PAK once and reads RADIO.CSV once (a Fatal if it
+  can't), then joins the list.
+- **Quirk (kept), `playMessage`:** when memory runs out part way, the message is freed and then read (its movie), and a
+  fragment can be left behind, all inside `radioHeap`.
+- **The message's face movie ends and is deleted:** its vtable `+0x134`, then its deleting destructor.
+- **`RADIO.CSV`:** a missing column takes its default; a Fatal if a row is missing. The numbers are read with `atoi`,
+  as the original does. The twelfth column for `kludgeStyle` is read (`loadMessageInfo`): the file has ten, so
+  this is always 0. **Quirk (kept):** the kludge column is the one after the next.
+- **The queue:** `QUEUE_FULL` comes back when a message would land last of eight.
+- **`playMessage`** returns the message's packet, or `NO_MESSAGE` (`0xfead0003`, -0x152fffd) when it doesn't play.
+- **`removeCurrentMessage`** frees the playing message (its fragments; its movie ends and the pilot's star is
+  cleared) and stops the radio channel.
+- **`Radio` default state:** nothing open, enabled (`MechWarrior::init`'s inline set-up, 0x10 bytes).
+- **Video window (`RadioGame`):** the tactical map shows its video window when `terrainTacticalMap`'s vtable `+0x104`
+  is true, `+0x10c` is false, and `+0x7c4` and `+0x744` are set. The pilot's face is an `aSmackerWindow` (0x4c0
+  bytes), made over `TacticalMap::GetVideoRect` and the movie (`moviePath` + name + `.smk`) opened with
+  `SmackOpen(name, 0xfe000, -1)`; the window is returned, or nullptr when it can't be made, and `*smack` is the movie.
+  The face starts with `startSmackerMovie(window, smack, 0)` (true when it starts), then the window goes in at depth
+  `0x5a` (vtable `+0x78`), is added to `screenWindow` (`+0x28`) and shown (`+0x40`).
+- **`lastMessage`** is the MechWarrior's last message (`+0x54`). **`playersPilot`**: its vehicle's (`+0x64`) `+4` is 2.
+
 ## What is still a hook
 
 The game pieces the sound reaches that aren't ported yet are hooks (`SoundGame`, `RadioGame`), each nullptr until
 its story: `Scenario::checkAnyoneInCombat`, the eye's and objects' positions, the logistics heap, the tactical map
 and its video window (`TacticalMap::GetVideoRect`, `VideoWindow::SetStar`), the face movies (MC1-42's
 `aSmackerWindow`), a pilot's last message.
+
+## Layouts
+
+The original's structs and globals, with the offsets the port keeps in its comments. Each note is the one the
+source comment gave.
+
+### RadioData (`radio.h`, 0xac bytes in the original)
+
+| Offset | Field | Note |
+|---|---|---|
+| `+0x00` | `msgId` | the packet in the pilot's .PAK |
+| `+0x04` | `msgType` | the RadioMessageType |
+| `+0x08` | `noiseId` | the static's packet in NOISE.PAK (always 0) |
+| `+0x0c` | `unknown0c` |  |
+| `+0x10` | `data` | each fragment's words (a WAV), nullptr after the last |
+| `+0x50` | `noise` | each fragment's static after it |
+| `+0x90` | `heap` | radioHeap |
+| `+0x94` | `turn` | the frame it was made |
+| `+0x98` | `movie` | the pilot's face (an aSmackerWindow), on the tactical map |
+| `+0x9c` | `smack` | its Smacker movie (SmackOpen) |
+| `+0xa0` | `priority` | 1 cuts in; lower plays first |
+| `+0xa4` | `expirationDate` | scenarioTime + the message's shelf life (nothing reads it) |
+| `+0xa8` | `pilot` | the MechWarrior speaking |
+
+### RadioMessageInfo (`radio.h`, 0x1c bytes, one RADIO.CSV row)
+
+| Offset | Field | Note |
+|---|---|---|
+| `+0x00` | `priority` | (default 4) |
+| `+0x04` | `shelfLife` | seconds |
+| `+0x08` | `movieCode` | the face movie's letter; 'x' none |
+| `+0x09` | `styles` | how many ways the pilot says it (default 1) |
+| `+0x0a` | `styleChance` | each way's percent |
+| `+0x10` | `messageMapping` | the first way's packet in the pilot's .PAK |
+| `+0x14` | `pilotIdentifiesSelf` | 'y': the pilot's call sign first (packet 9 or 10), sometimes |
+| `+0x18` | `kludgeStyle` | the twelfth column's 'x' (the file has ten: always 0) |
+
+### Radio (`radio.h`, the instance fields)
+
+| Offset | Field | Note |
+|---|---|---|
+| `+0x00` | `radioMessages` | the pilot's .PAK |
+| `+0x04` | `owner` | the MechWarrior (it sets this) |
+| `+0x08` | `movieName` | its face movies' name, in radioHeap |
+| `+0x0c` | `enabled` |  |
+
+### SoundBite (`soundsys.h`, 0x18 bytes)
+
+| Offset | Field | Note |
+|---|---|---|
+| `+0x00` | `priority` |  |
+| `+0x04` | `cache` |  |
+| `+0x08` | `soundId` |  |
+| `+0x0c` | `biteSize` |  |
+| `+0x10` | `biteData` | the WAV, from SOUND.PAK's packet of the bite's number |
+| `+0x14` | `volume` |  |
+
+### SoundSystem (`soundsys.h`, the fields)
+
+| Offset | Field | Note |
+|---|---|---|
+| `+0x000` | `unknown00` | never touched |
+| `+0x010` | `ready` | init(name) done |
+| `+0x014` | `sampleRate` |  |
+| `+0x018` | `bitDepth` |  |
+| `+0x01c` | `numChannels` |  |
+| `+0x020` | `soundHeap` |  |
+| `+0x024` | `handle` | each channel's sound resource (16, 17: the two music streams) |
+| `+0x06c` | `channelSampleId` | the bite playing (-1 none) |
+| `+0x0ac` | `channelInUse` | taken this frame |
+| `+0x0ec` | `channelPosition` | where the sound is |
+| `+0x1ac` | `fadeDown` | fading out (update) |
+| `+0x1ec` | `numSoundBites` |  |
+| `+0x1f0` | `sounds` |  |
+| `+0x1f4` | `bettySoundBite` |  |
+| `+0x1f8` | `maxSoundDistance` |  |
+| `+0x1fc` | `soundDataFile` | SOUND.PAK |
+| `+0x200` | `bettyDataFile` | BETTY.PAK |
+| `+0x204` | `cdDevice` | MCI's |
+| `+0x208` | `unknown208` |  |
+| `+0x20c` | `unknown20c` |  |
+| `+0x210` | `stream1Active` |  |
+| `+0x214` | `stream2Active` |  |
+| `+0x218` | `unknown218` |  |
+| `+0x220` | `stream1File` | never opened; closed when there |
+| `+0x224` | `stream2File` |  |
+| `+0x228` | `digitalMusicIds` | [DigitalMusic] DMSn: each tune's file name |
+| `+0x22c` | `digitalMusicLoopFlags` | DMSLoopn, read, never used |
+| `+0x230` | `numDMS` |  |
+| `+0x234` | `digitalStreamBufferSize` |  |
+| `+0x238` | `unknown238` |  |
+| `+0x248` | `digitalStreamBitDepth` |  |
+| `+0x24c` | `digitalStreamChannels` |  |
+| `+0x250` | `streamSampleRate` |  |
+| `+0x254` | `streamFadeDownTime` | seconds |
+| `+0x258` | `stream1Time` | its fade: > 0 in, < 0 out (seconds left) |
+| `+0x25c` | `stream2Time` |  |
+| `+0x260` | `currentMusicId` |  |
+| `+0x264` | `currentMessage` |  |
+| `+0x268` | `messagesInQueue` |  |
+| `+0x26c` | `queue` | in order of priority |
+| `+0x28c` | `currentFragment` |  |
+| `+0x290` | `playingNoise` | the fragment's static, not its words |
+| `+0x294` | `messageDone` | the radio channel is free for the next message |
+| `+0x298` | `sfxVolume` | (of 128) |
+| `+0x299` | `radioVolume` |  |
+| `+0x29a` | `musicVolume` |  |
+| `+0x29c` | `contactTune` | a contact tune (5-7) started |
+| `+0x2a0` | `combatTune` | a combat tune (14-19) |
+| `+0x2a4` | `unknown2a4` |  |
+| `+0x2a8` | `missionTune` | one of 0-4 |
+| `+0x2ac` | `enemyDoneTune` | 12 |
+| `+0x2b0` | `friendlyDoneTune` | 13 |
+| `+0x2b4` | `ablTune` | a mission script's |
+| `+0x2b8` | `ambientTune` | 21 |
+
+### Hooks (`soundsys.h`, `RadioGame`)
+
+- `checkAnyoneInCombat`: `Scenario::checkAnyoneInCombat` (`0x00738150`), which sets `inCombat` and `inContact`.
+- `eyePosition`: the eye (`0x007f0918`) is there; its position is `+0xbc`, `+0xc0`.
+- `objectPosition`: a GameObject's position, vtable `+0x6c`.
+- `logisticsHeap`: `globalLogPtr` (`0x00808634`)'s heap (`+0x23c`), nullptr without it.
+- `tacticalMap`, `tacticalMapShowing`: `Terrain::terrainTacticalMap` is there, and is neither hidden (vtable `+0x10c`)
+  nor minimized (`+0x7c4`).
+- `setStar`: `VideoWindow::SetStar` on the map's video window (`+0x744`) and the pilot.
+- `stopMessageMovie`: the face movie's end (vtable `+0x134`). `deleteMessageMovie`: its deleting destructor.
+
+### Globals
+
+- `useSound` (`0x007a5460`): 1; `system.cfg`'s `[UseSound]`. `useMusic` (`0x007a2f10`): 1; `[UseMusic]`.
+- `SFXVolume` (`0x007a5494`), `RadioVolume` (`0x007a5490`), `MusicVolume` (`0x007a548c`): 64 each. `SFXVolume` is
+  the options screen's.
+- `CDsoundPath` (`0x007a9e80`): `systemInit`'s, from `system.cfg`'s `CDsoundPath` (80 bytes).
+- `noiseData` (`0x00809480`): the radio's static.
+- `startMusic` (`0x00809410`): the mission's opening tune still to come (the game's).
+- `InDemo` (`0x00808798`): the demo's; a contact tune never follows combat in it.
+- The game's others it reads: `events.scenario` (`0x00809404`), `events.CurPlanet` (`0x00807fe8`: 1 is Desperate
+  Measures's campaign, its own tunes 25 on), `events.turn`, `events.scenarioTime`, and `shell.frameLength`
+  (`0x00794730`, a frame's seconds).
 
 ## The debug start
 

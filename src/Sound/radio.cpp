@@ -30,15 +30,13 @@ RadioGame radioGame;
 namespace {
 constexpr int32_t NO_MESSAGE = int32_t(0xfead0003);  // -0x152fffd
 
-// The message's face movie ended and deleted (its vtable +0x134, then its deleting destructor).
+// vtable +0x134, then the deleting destructor.
 void endMovie(void* movie) {
   if (movie && soundGame.stopMessageMovie) soundGame.stopMessageMovie(movie);
   if (movie && soundGame.deleteMessageMovie) soundGame.deleteMessageMovie(movie);
 }
 }  // namespace
 
-// The first radio made sets up the list and radioHeap (200 KB); each opens its pilot's .PAK, keeps its movies' name,
-// opens NOISE.PAK once and reads RADIO.CSV once (a Fatal if it can't), then joins the list.
 int32_t Radio::init(const char* pakName, uint32_t, const char* movie) {
   if (radioListGo == 0) {
     for (Radio*& r : radioList) r = nullptr;
@@ -73,22 +71,18 @@ int32_t Radio::init(const char* pakName, uint32_t, const char* movie) {
     else
       Fatal(0, "Unable to load message info.");
   }
-  // FIX (A): the original's 257th radio would write past the list; none of its missions has 256 pilots.
+  // FIX (A): docs/fixes.md (Radio::init).
   if (currentRadio < 256) radioList[currentRadio] = this;
   ++currentRadio;
   return 0;
 }
 
-// A message of the type, if SoundSystem will take it (checkMessage): one of the pilot's ways of saying it (by
-// RADIO.CSV's chances, not the one it said last), the pilot's call sign first sometimes, the static after, its face
-// on the tactical map when it is the player's; then queued. The message's packet, or NO_MESSAGE.
-// Quirks (kept, inside radioHeap): when memory runs out part way, the message is freed and then read (its movie), and
-// a fragment can be left behind.
+// Quirk (kept), inside radioHeap: docs/sound.md, "The radio".
 int32_t Radio::playMessage(int32_t type) {
   if (useSound == 0 || enabled == 0 || !owner) return NO_MESSAGE;
   const RadioMessageInfo& info = messageInfo[type];
   if (soundSystem->checkMessage(owner, info.priority, uint32_t(type)) == 0) return NO_MESSAGE;
-  const uint8_t* chances = &info.styles + 1;  // styleChance, read on as the original does
+  const uint8_t* chances = &info.styles + 1;  // +0x0a styleChance
   uint32_t style = 0;
   if (info.styles >= 2) {
     const int32_t roll = RandomNumber(100);
@@ -179,12 +173,9 @@ int32_t Radio::playMessage(int32_t type) {
 }
 
 namespace {
-// RADIO.CSV's number columns: atoi, as the original.
 int32_t number(const char* token) { return std::atoi(token); }
 }  // namespace
 
-// RADIO.CSV (soundPath): a heading line, then forty rows of title, priority, shelf life, movie letter, styles, the
-// three chances, pilot id? (y), map to. Each missing column takes its default. A Fatal if a row is missing.
 int32_t Radio::loadMessageInfo() {
   FullPathFileName name;
   name.init(soundPath, "radio", ".csv");
@@ -219,7 +210,7 @@ int32_t Radio::loadMessageInfo() {
     m.pilotIdentifiesSelf = t ? int32_t(*t == 'y') : 0;
     t = std::strtok(nullptr, ",");
     m.messageMapping = t ? number(t) : 0;
-    // Quirk (kept): the kludge column is the one after the next.
+    // Quirk (kept): docs/sound.md, "The radio".
     t = std::strtok(nullptr, ",");
     if (t) t = std::strtok(nullptr, ",");
     m.kludgeStyle = t ? int32_t(*t == 'x') : 0;
