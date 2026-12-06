@@ -385,14 +385,7 @@ PROBE void probe_gu_windows_get(Mover* m, int32_t* out) {
                ? 0
                : int32_t(static_cast<LoggingWindow*>(v->pilot->statusWindow)->id) + 1;
 }
-// The hooks the vehicle's dynamics reach (the mover's control and its turret's rotation, +0x8ac), through the real vehicle.
-PROBE void probe_gu_mover_hooks() {
-  moverHooks.control = [](GameObject* m) -> Control* { return static_cast<Mover*>(m)->control; };
-  moverHooks.fieldFloat = [](GameObject* m, int32_t) -> float { return static_cast<GroundVehicle*>(m)->turretRotation; };
-  moverHooks.setFieldFloat = [](GameObject* m, int32_t, float v) { static_cast<GroundVehicle*>(m)->turretRotation = v; };
-}
 PROBE void probe_gu_unhook() {
-  moverHooks = MoverHooks{};
   events.screenWindow = nullptr;
   artilleryHooks.scenarioSightRange = nullptr;
   events.scenario = nullptr;

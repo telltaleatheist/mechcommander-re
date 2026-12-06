@@ -291,10 +291,9 @@ x87, the port's is a float.
 # How units are driven
 
 A mover (a mech, ground vehicle or elemental) has a `Control` (+0x1c8) that writes its orders each frame
-(`ControlData`, the control's +8), and a `Dynamics` that turns the orders into turning and speed. The movers and
-their pilots come with later stories, so what these reach of them (the mover's own fields and virtual functions,
-the pilot's fields, `mainDecisionTree` and `checkAlarms`) goes through `moverHooks` (`src/Object/control.h`), at
-the original's offsets.
+(`ControlData`, the control's +8), and a `Dynamics` that turns the orders into turning and speed. They reach the
+mover's `control`, `appearance` and fields, its virtual functions and its pilot directly; what is not ported yet
+goes through `moverHooks` (`src/Object/control.h`), listed under "Control".
 
 ## Control
 
@@ -315,6 +314,18 @@ the original's offsets.
   (`events.keySetting`) as an order, nothing in the first two turns, the key used up either way. The keys are in
   docs/discoveries.md. Each unit's `setControl` (0x0065bf00, 0x0066a970, 0x00676eb0) can make one for its kind of
   control; which units are given it is for the units' stories to read.
+
+- **Still hooks** (`moverHooks`, set only by the tests; a call with none set crashes, as a call through a missing
+  function would). Each waits for the function or class it stands for:
+  - a mech's +0x8d0 and +0x8d4 (the AI's pending flags) and +0x8e0, +0x8e4 and +0x8e8 (floats `MechDynamics::update`
+    reads and writes): `BattleMech`'s fields, the mechs' story.
+  - the mover's +0x1f8 `updateDamageTakenRate` (0x006873d0), +0x244 `updateWeaponFireChunks` (0x00687760), +0x248
+    `updateCriticalHitChunks` (0x0067f0d0 a mech's, 0x00687b70 the others') and +0x24c `updateRadioChunks`
+    (0x00687c90): not ported.
+  - the mover's +0x234 `updateMovement` of a mech (0x0067a190) and an elemental (0x0065d7f0), and a mech's +0x374
+    `netUpdateMovement` (0x0067a990): the control calls `Mover::updateMovement` and `GroundVehicle::netUpdateMovement`
+    directly, a mech's and an elemental's wait for their classes.
+  - the pilot's `mainDecisionTree` (0x006a7690): not ported (the AI's thinking, part 3).
 
 ## Dynamics
 

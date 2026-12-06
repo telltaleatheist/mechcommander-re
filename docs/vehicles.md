@@ -187,7 +187,6 @@ A vehicle the host moves is told its place by chunks, not by `updateMovement`:
   strings. `display` first wipes the port to the back color. `resize`
   (`0x00672720`) is the title window's, `getVehicle` (`0x00672470`, a new slot at +0x134) and the deleting destructor
   (`0x00672480`) as written.
-- `moverHooks` (`GroundVehicleDynamics::update`'s `control` call) is set only by the tests (MC1-146).
 - The original's `render` keeps the queued orders in a stack buffer of 16 entries and unpacks the player's order into
   the 17th, which lies on the same stack as the order object; with 17 orders waiting, the unpack overwrites that entry.
   The port lays its buffer out the same way, so the draw list matches.

@@ -63,7 +63,7 @@ SIGNATURES = {
     'probe_gu_app_get': ([P, PI32], None), 'probe_gu_pu_set': ([PI32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32], None), 'probe_gu_use_pu': ([P, ctypes.c_int32, P], None),
     'probe_gu_pu_get': ([PI32], None), 'probe_gu_app_sync': ([P, ctypes.c_int32, ctypes.c_int32], None), 'probe_gu_pu_ptr': ([], P),
     'probe_gu_world': ([ctypes.POINTER(F), PI32, PI32], None), 'probe_gu_markers': ([ctypes.c_char_p, ctypes.c_int32], None), 'probe_gu_setup': ([ctypes.c_int32] * 3, None),
-    'probe_gu_mover_hooks': ([], None), 'probe_gu_unhook': ([], None),
+    'probe_gu_unhook': ([], None),
     'probe_gu_windows': ([P, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32], None),
     'probe_gu_title': ([P, ctypes.c_int32, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_char_p, PI32], None),
     'probe_gu_turn': ([ctypes.c_int32], None), 'probe_gu_window_address': ([ctypes.c_int32], P), 'probe_gu_windows_get': ([P, PI32], None),
@@ -262,7 +262,6 @@ class GVUpdate(GVNet):
         p.probe_gu_setup(fx.POOL_SIZE, fx.MAX_ELEMENTS, fx.MAX_GROUPS)
         p.probe_heap_next_address(self.next_reserve)  # (the port's list and pool took heap addresses the original's did not)
         p.probe_gu_objects()
-        p.probe_gu_mover_hooks()
         self.vital_buf = o.alloc(0x1000)
         self.queue_block = o.alloc(0x18 * 16)
         self.queue_port = p.probe_gu_queue_block(bytes(0x18 * 16))

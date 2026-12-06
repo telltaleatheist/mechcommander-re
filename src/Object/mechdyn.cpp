@@ -4,6 +4,7 @@
 #include "Lib/Inifile.h"
 #include "Object/control.h"
 #include "Object/gameobj.h"
+#include "Object/mover.h"
 #include "Object/mechctrl.h"
 #include "gui/asystem.h"
 #include "sprite/mactor.h"
@@ -54,7 +55,7 @@ bool notAtLeast(double value, float limit) { return !(value >= double(limit)); }
 int32_t MechDynamics::update() {
   GameObject* mech = object;
   auto* mechType = static_cast<MechDynamicsType*>(type);
-  auto* orders = static_cast<MechControlData*>(moverHooks.control(mech)->data);
+  auto* orders = static_cast<MechControlData*>(static_cast<Mover*>(mech)->control->data);
   const double frame = double(shell.frameLength);
   const int32_t yawRate = orders->field24 != 0 ? mechType->maxMechPivotRate : mechType->maxMechYawRate;
   const float yaw = float(frame * (double(orders->field0a) * 0.015625 * double(yawRate)));

@@ -22,8 +22,10 @@
 #include "Object/mech.h"
 #include "Object/mechctrl.h"
 #include "Object/mechdyn.h"
+#include "Object/mover.h"
 #include "Object/netctrl.h"
 #include "Object/plyrctrl.h"
+#include "Object/warrior.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "sprite/gvactor.h"
@@ -42,23 +44,18 @@ int64_t bitsOf(float f) {
   return u;
 }
 
-// The pilot's fields the controls read (+0x2c a float, +0x34 an int), at their original offsets.
-struct CPilot {
-  int32_t id = 0;
-  uint8_t image[0x40] = {};
-};
+// The pilots: the real MechWarrior, its ids kept for the log (its mainDecisionTree is the hook's).
+std::map<const MechWarrior*, int32_t> pilotIds;
 
-// The mover: Mover's own fields at their original offsets in image (the hooks read them), GameObject's virtual
-// functions logged.
-class CObj : public GameObject {
+// The mover: a real GroundVehicle (its fields, whatever the unit's kind), GameObject's and Mover's virtual functions
+// the controls call logged. image holds the fields a mech's hooks reach (+0x8d0 to +0x8e8), at their original offsets.
+class CObj : public GroundVehicle {
  public:
   int32_t id = 0;
   uint8_t image[0x900] = {};
   int32_t disabled = 0, awake = 0;
   ObjectType* type = nullptr;
-  Appearance* appearance = nullptr;  // +0x1c4
-  Control* control = nullptr;        // +0x1c8
-  CPilot* pilot = nullptr;
+  MechWarrior* pilot = nullptr;
   frame_of_ref frame{};
   vector_3d position{};
 
@@ -89,12 +86,14 @@ class CObj : public GameObject {
   }
   MechWarrior* getPilot() override {
     L(id, 0x110);
-    return reinterpret_cast<MechWarrior*>(pilot);
+    return pilot;
   }
   int32_t getAwake() override {
     L(id, 0x128);
     return awake;
   }
+  void updateMovement() override { L(id, 0x234); }
+  void netUpdateMovement() override { L(id, 0x370); }
 };
 
 // The types: handleDestruction (+0x14) logged.
@@ -175,20 +174,7 @@ void hookCall(GameObject* m, int32_t slot, int32_t arg) {
   const bool takesOne = slot == 0x244 || slot == 0x248 || slot == 0x24c;
   L(asMover(m)->id, slot, takesOne ? arg : 0);
 }
-Control* hookControl(GameObject* m) { return asMover(m)->control; }
-Appearance* hookAppearance(GameObject* m) { return asMover(m)->appearance; }
-float hookPilotFloat(MechWarrior* p, int32_t off) {
-  float v;
-  std::memcpy(&v, reinterpret_cast<CPilot*>(p)->image + off, 4);
-  return v;
-}
-int32_t hookPilotField(MechWarrior* p, int32_t off) {
-  int32_t v;
-  std::memcpy(&v, reinterpret_cast<CPilot*>(p)->image + off, 4);
-  return v;
-}
-// The log's codes for the pilot's functions (not virtual): mainDecisionTree, checkAlarms.
-void hookPilotCall(MechWarrior* p, int32_t which) { L(reinterpret_cast<CPilot*>(p)->id, which == 0 ? 0x1001 : 0x1002); }
+void hookMainDecisionTree(MechWarrior* p) { L(pilotIds.at(p), 0x1001); }
 
 // The classes by kind (the test's numbers): what each is and its fields' bytes after the vtable (the original's
 // +4 on, at the port's +8: none of these hold a pointer past the base's; the port's size rounded to 8).
@@ -236,11 +222,7 @@ PROBE void probe_ct_reset() {
   moverHooks.fieldFloat = hookFieldFloat;
   moverHooks.setFieldFloat = hookSetFieldFloat;
   moverHooks.call = hookCall;
-  moverHooks.control = hookControl;
-  moverHooks.appearance = hookAppearance;
-  moverHooks.pilotFloat = hookPilotFloat;
-  moverHooks.pilotField = hookPilotField;
-  moverHooks.pilotCall = hookPilotCall;
+  moverHooks.mainDecisionTree = hookMainDecisionTree;
 }
 PROBE void probe_ct_unhook() { moverHooks = MoverHooks{}; }
 PROBE void probe_ct_set_object_cache(UserHeap* heap) { objectCache = heap; }
@@ -273,13 +255,18 @@ PROBE CObj* probe_ct_mover_new(int32_t id) {
 PROBE void probe_ct_mover_set(CObj* m, const uint8_t* image, int32_t objectClass, const float* frame9,
                               const float* pos3, int32_t disabled, int32_t awake) {
   std::memcpy(m->image, image, sizeof m->image);
+  std::memcpy(&m->shutDownThisFrame, image + 0x17c, 4);
+  std::memcpy(&m->disableThisFrame, image + 0x184, 4);
+  std::memcpy(&m->turretRotation, image + 0x8ac, 4);
+  std::memcpy(&m->field8b0, image + 0x8b0, 4);
   m->objectClass = objectClass;
   std::memcpy(&m->frame, frame9, 36);
   m->position = {pos3[0], pos3[1], pos3[2]};
   m->disabled = disabled;
   m->awake = awake;
 }
-PROBE void probe_ct_mover_links(CObj* m, ObjectType* type, Appearance* appearance, Control* control, CPilot* pilot) {
+PROBE void probe_ct_mover_links(CObj* m, ObjectType* type, Appearance* appearance, Control* control,
+                                MechWarrior* pilot) {
   m->type = type;
   m->appearance = appearance;
   m->control = control;
@@ -287,15 +274,23 @@ PROBE void probe_ct_mover_links(CObj* m, ObjectType* type, Appearance* appearanc
 }
 PROBE void probe_ct_mover_get(CObj* m, uint8_t* image, float* frame9) {
   std::memcpy(image, m->image, sizeof m->image);
+  std::memcpy(image + 0x17c, &m->shutDownThisFrame, 4);
+  std::memcpy(image + 0x184, &m->disableThisFrame, 4);
+  std::memcpy(image + 0x8ac, &m->turretRotation, 4);
+  std::memcpy(image + 0x8b0, &m->field8b0, 4);
   std::memcpy(frame9, &m->frame, 36);
 }
 
-PROBE CPilot* probe_ct_pilot_new(int32_t id, const uint8_t* image) {
-  auto* p = ::new CPilot;
-  p->id = id;
-  std::memcpy(p->image, image, sizeof p->image);
+// The pilot's wounds (+0x2c), state (+0x34) and one alarm's trigger count set; its brain is 0.
+PROBE MechWarrior* probe_ct_pilot_new(int32_t id, float wounds, int32_t state, int32_t alarm, int32_t count) {
+  auto* p = ::new MechWarrior;
+  pilotIds[p] = id;
+  p->wounds = wounds;
+  p->field34 = state;
+  p->alarms[alarm].triggerCount = uint8_t(count);
   return p;
 }
+PROBE int32_t probe_ct_pilot_alarm(MechWarrior* p, int32_t alarm) { return p->alarms[alarm].triggerCount; }
 
 // kind 0 mech, 1 ground vehicle, 2 elemental: the object type, its dynamics type set.
 PROBE ObjectType* probe_ct_type_new(int32_t kind, int32_t id, DynamicsType* dynamics) {

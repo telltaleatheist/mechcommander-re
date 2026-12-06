@@ -45,6 +45,6 @@ int32_t GroundVehicleNetControl::update() {
   data->reset();
   GameObject* mover = object;
   if (mover->getAwake() == 0) return 1;
-  if (moverHooks.field(mover, 0x8b0) != 0) moverHooks.setField(mover, 0x8b0, 0);
+  if (static_cast<GroundVehicle*>(mover)->field8b0 != 0) static_cast<GroundVehicle*>(mover)->field8b0 = 0;
   return pilotThink(mover, pilot, false, true, 0x370);
 }

@@ -53,25 +53,22 @@ class Control {
 class Appearance;
 class MechWarrior;
 
-// The parts of the movers and their pilots that the controls and dynamics reach, which later stories port: hooks
-// until then. FIX (A): the original reads and writes the mover's fields and calls its own virtual functions (past
-// GameObject's) and the pilot's directly. docs/objects.md, "Control".
+// The parts of the movers and their pilots that the controls and dynamics reach whose functions and classes are not
+// ported yet: hooks until they are. FIX (A): the original reads and writes the mech's fields and calls the mover's
+// own virtual functions and the pilot's directly. docs/objects.md, "Control".
 struct MoverHooks {
-  // A mover's field at its original offset (an int, or a float), and setting one.
+  // A mech's field at its original offset (+0x8d0, +0x8d4, an int), and setting one.
   int32_t (*field)(GameObject* mover, int32_t offset) = nullptr;
   void (*setField)(GameObject* mover, int32_t offset, int32_t value) = nullptr;
+  // A mech's float at its original offset (+0x8e0, +0x8e4, +0x8e8), and setting one.
   float (*fieldFloat)(GameObject* mover, int32_t offset) = nullptr;
   void (*setFieldFloat)(GameObject* mover, int32_t offset, float value) = nullptr;
-  // One of Mover's own virtual functions, by its vtable offset (+0x1c4 on), with one argument where it takes one.
+  // One of Mover's virtual functions, by its vtable offset, with one argument where it takes one: +0x1f8
+  // updateDamageTakenRate, +0x244, +0x248 and +0x24c (updateWeaponFireChunks, updateCriticalHitChunks,
+  // updateRadioChunks, each with 1) and a mech's +0x374 netUpdateMovement.
   void (*call)(GameObject* mover, int32_t slot, int32_t arg) = nullptr;
-  // A mover's Control (+0x1c8).
-  Control* (*control)(GameObject* mover) = nullptr;
-  // A mover's appearance (+0x1c4, a mech's MechActor).
-  Appearance* (*appearance)(GameObject* mover) = nullptr;
-  // The pilot's fields (its float +0x2c, its int +0x34), and its mainDecisionTree (0) and checkAlarms (1).
-  float (*pilotFloat)(MechWarrior* pilot, int32_t offset) = nullptr;
-  int32_t (*pilotField)(MechWarrior* pilot, int32_t offset) = nullptr;
-  void (*pilotCall)(MechWarrior* pilot, int32_t which) = nullptr;
+  // The pilot's mainDecisionTree (0x006a7690).
+  void (*mainDecisionTree)(MechWarrior* pilot) = nullptr;
 };
 extern MoverHooks moverHooks;
 

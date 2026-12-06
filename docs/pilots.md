@@ -98,9 +98,8 @@ Mover's +0x7cc is now named: `refitPartner`, the unit or building a refit pairs 
 `checkAlarms` wasn't in the story's list: it is the only caller of all but three of the handlers (`handleAlarm` calls
 the unit's-fate three), so it came along (480 bytes).
 Its callers are the network controls' updates (`MechNetControl` and `GroundVehicleNetControl`, the port's
-`pilotThink` in `control.cpp`) and `mainDecisionTree` (part 3, the AI's thinking, which runs it first). The controls
-still reach it through `moverHooks.pilotCall(pilot, 1)` (`mainDecisionTree` is 0): `test_control.py`'s pilots are
-stand-ins, so the call goes direct when that test gets real pilots.
+`pilotThink` in `control.cpp`) and `mainDecisionTree` (part 3, the AI's thinking, which runs it first). The network
+controls call it directly, and `test_control.py`'s pilots are real ones.
 
 ## What part 2f ported
 

@@ -4,6 +4,9 @@
 #include "Lib/Heap.h"
 #include "Object/dyn.h"
 #include "Object/gameobj.h"
+#include "Object/gvehicl.h"
+#include "Object/mover.h"
+#include "Object/warrior.h"
 
 void* ControlData::operator new(size_t size, uint32_t originalSize) noexcept {
   return objectHeapRunning() ? heapObjectNew(objectCache, size, originalSize) : nullptr;
@@ -63,6 +66,17 @@ int32_t Control::update() { return 0; }
 
 MoverHooks moverHooks;
 
+namespace {
+void act(GameObject* mover, int32_t slot) {
+  if (slot == 0x234)
+    static_cast<Mover*>(mover)->updateMovement();
+  else if (slot == 0x370)
+    static_cast<GroundVehicle*>(mover)->netUpdateMovement();
+  else
+    moverHooks.call(mover, slot, 0);
+}
+}  // namespace
+
 int32_t pilotThink(GameObject* mover, MechWarrior* pilot, bool checkState, bool network, int32_t actSlot) {
   if (network) {
     moverHooks.call(mover, 0x244, 1);
@@ -72,16 +86,20 @@ int32_t pilotThink(GameObject* mover, MechWarrior* pilot, bool checkState, bool 
     moverHooks.call(mover, 0x1f8, 0);
   }
   // Not under 6 is not fit: a NaN counts as fit (the x87 compare's unordered flag, as the original).
-  bool fit = mover->isDisabled() == 0 && !(moverHooks.pilotFloat(pilot, 0x2c) >= 6.0f);
+  bool fit = mover->isDisabled() == 0 && !(pilot->wounds >= 6.0f);
   if (fit && checkState) {
-    int32_t state = moverHooks.pilotField(pilot, 0x34);
+    int32_t state = pilot->field34;
     fit = state != 3 && state != 5 && state != 6;
   }
   if (fit) {
-    moverHooks.pilotCall(pilot, network ? 1 : 0);
-    moverHooks.call(mover, actSlot, 0);
+    if (network)
+      pilot->checkAlarms();
+    else
+      moverHooks.mainDecisionTree(pilot);
+    act(mover, actSlot);
     return 1;
   }
-  if (moverHooks.field(mover, 0x17c) != 0 || moverHooks.field(mover, 0x184) != 0) moverHooks.call(mover, actSlot, 0);
+  auto* unit = static_cast<Mover*>(mover);
+  if (unit->shutDownThisFrame != 0 || unit->disableThisFrame != 0) act(mover, actSlot);
   return 1;
 }

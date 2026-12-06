@@ -51,7 +51,7 @@ int32_t GroundVehicleDynamics::brake() {
 int32_t GroundVehicleDynamics::update() {
   GameObject* vehicle = object;
   auto* vehicleType = static_cast<GroundVehicleDynamicsType*>(type);
-  auto* orders = static_cast<GroundVehicleControlData*>(moverHooks.control(vehicle)->data);
+  auto* orders = static_cast<GroundVehicleControlData*>(static_cast<Mover*>(vehicle)->control->data);
   const int32_t yawRate = orders->field10 != 0 ? vehicleType->maxVehiclePivotRate : vehicleType->maxVehicleYawRate;
   const float yaw = float(double(shell.frameLength) * (double(orders->field0a) * 0.015625 * double(yawRate)));
   double turret = double(orders->field08) * 0.015625 * double(vehicleType->maxTurretYawRate) *
@@ -59,7 +59,7 @@ int32_t GroundVehicleDynamics::update() {
   if (turret < 0.0 || turret > 0.0) {
     const float maxYaw = float(vehicleType->maxTurretYaw);
     const float minYaw = float(-vehicleType->maxTurretYaw);
-    float now = moverHooks.fieldFloat(vehicle, 0x8ac);
+    float now = static_cast<GroundVehicle*>(vehicle)->turretRotation;
     if (double(now) > double(maxYaw)) {
       now = maxYaw;
       turret = 0.0;
@@ -70,7 +70,7 @@ int32_t GroundVehicleDynamics::update() {
     }
     if (double(now) + turret > double(maxYaw)) turret = double(maxYaw) - double(now);
     if (!(double(now) + turret >= double(minYaw))) turret = double(minYaw) - double(now);
-    moverHooks.setFieldFloat(vehicle, 0x8ac, float(double(now) + turret));
+    static_cast<GroundVehicle*>(vehicle)->turretRotation = float(double(now) + turret);
   }
 
   turnMoverFrame(vehicle, yaw);

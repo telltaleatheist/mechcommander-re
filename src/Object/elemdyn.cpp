@@ -5,6 +5,7 @@
 #include "Object/control.h"
 #include "Object/elemctrl.h"
 #include "Object/gameobj.h"
+#include "Object/mover.h"
 #include "gui/asystem.h"
 #include "sprite/lactor.h"
 
@@ -33,7 +34,7 @@ int32_t ElementalDynamics::init(DynamicsType* dynamicsType, GameObject* owner) {
 int32_t ElementalDynamics::update() {
   GameObject* elemental = object;
   auto* elementalType = static_cast<ElementalDynamicsType*>(type);
-  auto* orders = static_cast<ElementalControlData*>(moverHooks.control(elemental)->data);
+  auto* orders = static_cast<ElementalControlData*>(static_cast<Mover*>(elemental)->control->data);
   const float yaw = float(double(orders->field11) * 0.015625 * double(elementalType->maxElementalYawRate) *
                           double(shell.frameLength));
   turnMoverFrameFloat(elemental, yaw);

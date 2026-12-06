@@ -3,6 +3,7 @@
 
 #include "Object/elemctrl.h"
 #include "Object/gameobj.h"
+#include "Object/mover.h"
 #include "Object/gvehctrl.h"
 #include "Object/mechctrl.h"
 #include "Object/objtype.h"
@@ -32,7 +33,7 @@ int32_t PlayerControl::update() {
       key = 0;
       return 1;
     }
-    auto* actor = static_cast<MechActor*>(moverHooks.appearance(mover));
+    auto* actor = static_cast<MechActor*>(static_cast<Mover*>(mover)->appearance);
     switch (key) {
       case '%': orders->field0a = 16; break;
       case '\'': orders->field0a = -16; break;

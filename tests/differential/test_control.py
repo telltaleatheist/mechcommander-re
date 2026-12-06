@@ -50,8 +50,11 @@ UNITS = {'mech': (0, (10, 11, 14, 16), 21, 31, 0x58, 2),
 FLOATS = {2: (0xc,), 22: (0x14, 0x18), 23: (0x10, 0x14), 21: ()}
 MOVER_FLOATS = (0x8ac, 0x8e0, 0x8e4, 0x8e8)
 MOVER_INTS = (0x17c, 0x184, 0x8b0, 0x8d0, 0x8d4)
-# The log's codes beyond the vtable slots: mainDecisionTree, checkAlarms.
-DECIDE, ALARMS = 0x1001, 0x1002
+# The log's code beyond the vtable slots: mainDecisionTree.
+DECIDE = 0x1001
+# checkAlarms runs as ported on the port's pilot (brain 0): it clears the count of alarm 11 (the collision alert, no
+# handler of its own); the original's is stubbed to do that.
+ALARM, ALARM_COUNT = 11, 0xa84 + 11 * 0x2c + 1
 MECH_KEYS = '%\'-."!UIOP1234R5678ZXJYTGFC'
 VEHICLE_KEYS = 'uv-.yz{Z'
 ELEMENTAL_KEYS = '%\'"!JZ'
@@ -63,7 +66,8 @@ SIGNATURES = {
     'probe_ct_log': ([PI64, I32], I32), 'probe_ct_world': ([F, I32, I32, F], None), 'probe_ct_key': ([], I32),
     'probe_ct_mover_new': ([I32], P), 'probe_ct_mover_set': ([P, ctypes.c_char_p, I32, PF, PF, I32, I32], None),
     'probe_ct_mover_links': ([P, P, P, P, P], None), 'probe_ct_mover_get': ([P, ctypes.c_char_p, PF], None),
-    'probe_ct_pilot_new': ([I32, ctypes.c_char_p], P), 'probe_ct_type_new': ([I32, I32, P], P),
+    'probe_ct_pilot_new': ([I32, F, I32, I32, I32], P),
+    'probe_ct_pilot_alarm': ([P, I32], I32), 'probe_ct_type_new': ([I32, I32, P], P),
     'probe_ct_dyntype_new': ([I32, ctypes.c_char_p], P), 'probe_ct_create_instance': ([P], P),
     'probe_ct_data_new': ([I32], P), 'probe_ct_control_new': ([I32], P), 'probe_ct_block': ([P], ctypes.c_uint32),
     'probe_ct_delete': ([I32, P], None), 'probe_ct_fields_set': ([I32, P, ctypes.c_char_p, ctypes.POINTER(P)], None),
@@ -164,7 +168,7 @@ class Controls(Heaps):
 
         # The pilot's functions.
         o.stub_function(MAIN_DECISION_TREE, lambda o: entry(me(o), DECIDE))
-        o.stub_function(CHECK_ALARMS, lambda o: entry(me(o), ALARMS))
+        o.stub_function(CHECK_ALARMS, lambda o: o.write(o.ecx + ALARM_COUNT, b'\0'))
         # The object types' handleDestruction.
         tv = self.type_vt = o.alloc(0x40)
         for slot in range(0, 0x40, 4):
@@ -258,13 +262,15 @@ class Controls(Heaps):
         ident = self.new_id(ot)
         self.o2p[ot] = p.probe_ct_type_new(actor_kind, ident, dt_port)
         # The pilot.
-        pilot = o.alloc(0x40)
-        img = bytearray(0x40)
-        struct.pack_into('<f', img, 0x2c, f32(rng.choice((0.0, 3.0, 5.99, 6.0, 7.0, float('nan'),
-                                                          rng.uniform(0, 8)))))
-        struct.pack_into('<i', img, 0x34, rng.randrange(0, 8))
+        pilot = o.alloc(0xd00)
+        img = bytearray(0xd00)
+        wounds = f32(rng.choice((0.0, 3.0, 5.99, 6.0, 7.0, float('nan'), rng.uniform(0, 8))))
+        state, count = rng.randrange(0, 8), rng.choice((0, 1, 1, 3))
+        struct.pack_into('<f', img, 0x2c, wounds)
+        struct.pack_into('<i', img, 0x34, state)
+        img[ALARM_COUNT] = count
         o.write(pilot, bytes(img))
-        self.o2p[pilot] = p.probe_ct_pilot_new(self.new_id(pilot), bytes(img))
+        self.o2p[pilot] = p.probe_ct_pilot_new(self.new_id(pilot), wounds, state, ALARM, count)
         # The appearance.
         actor = o.alloc(0x200)
         o.write(actor, bytes(0x200))
@@ -400,6 +406,9 @@ class Controls(Heaps):
         for k, (a, c) in enumerate(zip(self.frames[m][0], frame)):
             if not close(a, c, 1e-4):
                 raise Fail(f'{what}: the mover\'s frame [{k}] original {a!r}, port {c!r}')
+        a, c = o.read(u['pilot'] + ALARM_COUNT, 1)[0], p.probe_ct_pilot_alarm(self.o2p[u['pilot']], ALARM)
+        if a != c:
+            raise Fail(f'{what}: the pilot\'s alarm count original {a}, port {c}')
         a = struct.unpack('<b', o.read(KEY_SETTING, 1))[0]
         if a != p.probe_ct_key():
             raise Fail(f'{what}: keySetting original {a}, port {p.probe_ct_key()}')
