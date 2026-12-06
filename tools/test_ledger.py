@@ -21,11 +21,10 @@ tree are taken relative to it, so every worktree and checkout of the same code
 shares a fingerprint. The data the tests read while running is part of it too:
 every file under the source tree's assets/ (when there is one) and under each
 --data path. The player's install (game/) is not: it does not change. So are the
-scripts the tests start (the kit's files_manifest.py, a package check, the
-differential tests): every .py, .ps1 and .sh under the source tree's tools/ and
-tests/differential/ and the kit's (extern/re-setup-kit/tools/, or tools/ in the
-kit's own tree), all of them, as
-which test starts which isn't written down anywhere; the ledger itself is left out.
+scripts the tests start (the kit's files_manifest.py, a package check): every .py, .ps1 and .sh under the
+source tree's tools/ and the kit's (extern/re-setup-kit/tools/, or tools/ in the kit's own tree), all of them, as
+which test starts which isn't written down anywhere; the ledger itself is left out. A binary with 'diff' in its
+name (the differential tests) also takes every script under tests/differential/; no other binary does.
 
 `run` skips each requested test (all of the binary's, without --tests) whose
 last result on this fingerprint is a pass, runs the rest in one process through
@@ -212,13 +211,21 @@ def data_files(source, paths):
 
 TOOL_SCRIPTS = ('.py', '.ps1', '.sh')
 TOOL_DIRS = ('tools', 'tests/differential', 'extern/re-setup-kit/tools')
+DIFFERENTIAL_DIR = 'tests/differential'
 
 
-def tool_files(source):
-    """Every script under the tools folders the tests may start (TOOL_DIRS), this ledger and dot folders left out."""
+def tool_dirs(binary_name):
+    """The tools folders a test binary's fingerprint covers: tests/differential/ only for a differential binary (its
+    name has 'diff' in it), the rest for all."""
+    return tuple(t for t in TOOL_DIRS if t != DIFFERENTIAL_DIR or 'diff' in binary_name)
+
+
+def tool_files(source, binary_name='difftests'):
+    """Every script under the tools folders the binary's tests may start (tool_dirs), this ledger and dot folders left
+    out."""
     files = set()
     me = Path(__file__).resolve()
-    for t in TOOL_DIRS:
+    for t in tool_dirs(binary_name):
         root = source / t
         if not root.is_dir():
             continue
@@ -248,7 +255,7 @@ def fingerprint(build, source, targets, data=()):
         return os.path.relpath(f, source) if f.startswith(str(source) + os.sep) else f
     for rel, f in by_name(data_files(source, data), in_source):
         h.update(f'data {rel}\t{hashlib.sha256(Path(f).read_bytes()).hexdigest()}\n'.encode())
-    for rel, f in by_name(tool_files(source), in_source):
+    for rel, f in by_name(tool_files(source, targets[0]), in_source):
         h.update(f'tool {rel}\t{hashlib.sha256(Path(f).read_bytes()).hexdigest()}\n'.encode())
     for t in targets:
         h.update(b'target ' + t.encode() + b'\n')
@@ -666,12 +673,16 @@ def selftest():
         check('so does one in the kit\'s tools/ script', code == 0 and len(lines()) == n + 2, out)
         (src / 'tests' / 'differential' / 'test_dot.py').write_text('# b\n')
         code, out = run('--data', 'data', '--tests', 'beta')
-        check('so does one in a tests/differential/ script', code == 0 and len(lines()) == n + 3, out)
+        check('but one in a tests/differential/ script does not, for a binary that is no differential one',
+              code == 0 and len(lines()) == n + 2, out)
+        check('the differential folder is in a differential binary\'s scripts, and not in another\'s',
+              any('test_dot.py' in f for f in tool_files(src, 'mcgdifftests')) and
+              not any('test_dot.py' in f for f in tool_files(src, 'mcgtests')), 'tool_files')
         (src / 'tools' / 'notes.txt').write_text('b\n')
         (src / 'tools' / 'test_ledger.py').write_text('# b\n')
         code, out = run('--data', 'data', '--tests', 'beta')
         check('a tools/ file that is no script, and the ledger itself, run nothing', code == 0 and
-              len(lines()) == n + 3, out)
+              len(lines()) == n + 2, out)
         r = subprocess.run(me + ['run', str(bin_), '--tests', 'gamma'], env=env, **quiet)
         check('an unknown test is refused', r.returncode == 2 and 'not a test' in r.stderr, r.stderr)
         # The run hook: the run as JSON on its stdin; a failing or missing hook leaves the result alone.

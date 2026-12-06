@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <string>
 
+#include "Lib/writefolder.h"
 #include "check.h"
 
 namespace check {
@@ -131,6 +132,10 @@ int main(int argc, char** argv) {
     ++ran;
     if (std::getenv("MCG_TEST_TRACE")) std::fprintf(stderr, "start %s\n", t.name);
     const int before = check::failures;
+    // A Fatal's report (default.1st, default.err) goes to the build's scratch folder, not the working folder.
+    const std::string reports = std::string(mcg_test_tmp()) + "/reports";
+    std::filesystem::create_directories(reports);
+    setWriteFolder(reports);
     t.fn();
     std::printf("%s %s\n", check::failures == before ? "ok  " : "FAIL", t.name);
   }

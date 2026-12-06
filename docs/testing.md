@@ -43,7 +43,12 @@ from: every source, header and library Ninja lists for it, the files CMake write
 commands without the version and build-number defines (the build number is the commit count, so every commit would
 change it), and the compiler's version. The data the tests read is in it too (every file
 under `assets/` once there is one, and each `--data` path), and so is every script under `tools/` and the setup kit's
-`tools/` (the ledger itself left out). The player's copy (`game/`) is not.
+`tools/` (the ledger itself left out). A binary with `diff` in its name (`mcgdifftests`) also fingerprints the scripts
+under `tests/differential/`, which it runs; any other (`mcgtests`) leaves them out, so editing a differential script
+marks only the differential tests not run (MC1-167).
+
+The test program sets its write folder to `<build>/.../reports` before each test, so a Fatal's report (`default.1st`,
+`default.err`) goes there, not to the working folder; after a run `git status` shows nothing new (MC1-167). The player's copy (`game/`) is not.
 
 The same code fingerprints the same in every checkout and worktree, wherever it sits: paths are hashed relative to
 the source or build folder, in the order of those names (a library's headers outside the checkout, under `/opt/`,
