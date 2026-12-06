@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""A list for the dev to answer in the check-in note, from the lines a branch adds (docs/testing.md, "Before a check-in").
+
+    python3 -I tools/precheck.py [base] [--head REV]
+
+base defaults to origin/main, head to HEAD; the diff is from their merge base. It warns and never blocks (exit 0).
+
+1. Comments: an added `//` comment in src/ that holds no address (0x and hex), no +0x offset and no FIX ( marker.
+   A comment block is judged whole: a wrapped line after an address line is part of it.
+2. Absence claims: an added line in src/, docs/ or tests/ with never, can't, cannot, unreachable, nothing
+   reads/sets/checks/calls, elsewhere, no mission or not in play. Cite the asm address behind each, or drop it.
+3. Hooks: each xxxHooks.name the added src lines use, with the address in its declaring comment, whether a function
+   at that address is ported on the head (then the hook should go) and whether anything in src/ assigns it.
+"""
+import re
+import subprocess
+import sys
+
+ADDRESS = re.compile(r'0x[0-9a-fA-F]{3,}|\+0x[0-9a-fA-F]+|FIX \(')
+CLAIM = re.compile(r"\b(never|can't|can’t|cannot|unreachable|elsewhere|no mission|not in play|"
+                   r"nothing (reads|sets|checks|calls))\b", re.I)
+HOOK_USE = re.compile(r'\b(\w+Hooks)\.(\w+)\b')
+
+
+def git(*args, cwd=None):
+    r = subprocess.run(['git', *args], capture_output=True, text=True, cwd=cwd)
+    return r.stdout
+
+
+def added_lines(base, head, cwd):
+    """(path, line number, text) of each line the head adds to the merge base's files."""
+    merge_base = git('merge-base', base, head, cwd=cwd).strip() or base
+    out, path, line = [], None, 0
+    for text in git('diff', '-U0', '--no-color', merge_base, head, '--', 'src', 'docs', 'tests', cwd=cwd).splitlines():
+        if text.startswith('+++ '):
+            path = text[6:] if text.startswith('+++ b/') else None
+        elif text.startswith('@@'):
+            m = re.search(r'\+(\d+)', text)
+            line = int(m.group(1)) - 1 if m else 0
+        elif text.startswith('+') and path:
+            line += 1
+            out.append((path, line, text[1:]))
+    return out
+
+
+def comment_of(text):
+    """The text after a // that is a comment (not inside a string, not a URL), or None."""
+    in_string = False
+    i = 0
+    while i < len(text) - 1:
+        c = text[i]
+        if c == '\\' and in_string:
+            i += 2
+            continue
+        if c == '"':
+            in_string = not in_string
+        elif not in_string and text[i:i + 2] == '//' and text[i - 1:i] != ':':
+            return text[i + 2:]
+        i += 1
+    return None
+
+
+def comments(added):
+    """Added comments of src/ that no address, offset or FIX marker covers: whole blocks of comment-only lines."""
+    found, block, block_ok = [], [], False
+    previous = None
+
+    def flush():
+        nonlocal block, block_ok
+        if block and not block_ok:
+            found.extend(block)
+        block, block_ok = [], False
+    for path, line, text in added:
+        if not path.startswith('src/'):
+            flush()
+            previous = None
+            continue
+        comment = comment_of(text)
+        only = comment is not None and text.strip().startswith('//')
+        if only and previous == (path, line - 1):
+            pass
+        else:
+            flush()
+        if comment is None:
+            previous = None
+            continue
+        if only:
+            block.append((path, line, text.strip()))
+            block_ok = block_ok or bool(ADDRESS.search(comment))
+            previous = (path, line)
+        else:  # a trailing comment stands alone
+            previous = None
+            if not ADDRESS.search(comment):
+                found.append((path, line, text.strip()))
+    flush()
+    return found
+
+
+def claims(added):
+    return [(p, n, t.strip()) for p, n, t in added if CLAIM.search(t)]
+
+
+def hooks(added, head, cwd):
+    uses = {}
+    for path, line, text in added:
+        if not path.startswith('src/'):
+            continue
+        for m in HOOK_USE.finditer(text):
+            uses.setdefault((m.group(1), m.group(2)), (path, line))
+    rows = []
+    for (owner, name), (path, line) in sorted(uses.items()):
+        addresses = []
+        where, number = '', 0
+        extern = git('grep', '-h', 'extern', head, '--', 'src', cwd=cwd)
+        m = re.search(r'extern\s+(\w+)\s+' + owner + r'\b', extern)
+        for hit in git('grep', '-n', '-E', r'\(\*' + name + r'\)', head, '--', 'src', cwd=cwd).splitlines():
+            parts = hit.split(':')  # (rev:path:line:text)
+            source = git('show', f'{head}:{parts[1]}', cwd=cwd).splitlines()
+            start = int(parts[2]) - 1
+            while start > 0 and not (m and re.match(r'\s*struct\s+' + m.group(1) + r'\b', source[start])):
+                start -= 1
+                if int(parts[2]) - start > 400:
+                    break
+            if m is None or re.match(r'\s*struct\s+' + m.group(1) + r'\b', source[max(start, 0)]):
+                where, number = parts[1], int(parts[2])
+                break
+        if number:
+            for k in range(number - 1, max(number - 5, 0) - 1, -1):
+                text = source[k]
+                if k != number - 1 and not text.strip().startswith('//'):
+                    break
+                addresses += [int(a, 16) for a in re.findall(r'0x([0-9a-fA-F]{6,8})\b', text)]
+        ported = []
+        for a in addresses:
+            if git('grep', '-n', f'@ 0x{a:08x}', head, '--', 'src', cwd=cwd).strip():
+                ported.append(a)
+        assigned = git('grep', '-n', '-E', r'\b\w*Hooks\.' + name + r'\s*=[^=]', head, '--', 'src', cwd=cwd).strip()
+        rows.append((owner, name, path, line, where, addresses, ported, assigned.splitlines()[:2]))
+    return rows
+
+
+def main(argv):
+    args = [a for a in argv[1:] if not a.startswith('--')]
+    head = 'HEAD'
+    if '--head' in argv:
+        head = argv[argv.index('--head') + 1]
+        args = [a for a in args if a != head]
+    base = args[0] if args else 'origin/main'
+    root = git('rev-parse', '--show-toplevel').strip() or None
+    added = added_lines(base, head, root)
+    print(f'precheck: {base}...{head}: {len(added)} added lines')
+    print('\n1. Comments with no address, offset or FIX marker (traces only; explanations go in docs/):')
+    rows = comments(added)
+    print('\n'.join(f'  {p}:{n}: {t[:200]}' for p, n, t in rows) or '  none')
+    print("\n2. Absence claims (cite the asm address behind each in the check-in, or drop it):")
+    rows = claims(added)
+    print('\n'.join(f'  {p}:{n}: {t[:200]}' for p, n, t in rows) or '  none')
+    print('\n3. Hooks the added src lines use:')
+    rows = hooks(added, head, root)
+    for owner, name, path, line, where, addresses, ported, assigned in rows:
+        shown = ', '.join(f'0x{a:08x}' for a in addresses) or 'no address in its comment'
+        print(f'  {owner}.{name} (used at {path}:{line}; declared {where or "?"}): {shown}')
+        print('    ported on the head: ' + (', '.join(f'0x{a:08x}' for a in ported) + ' (the hook should go)' if ported
+                                           else 'no'))
+        print('    set in src/: ' + (assigned[0].split(':', 1)[0] + (' ...' if len(assigned) > 1 else '') if assigned
+                                      else 'nothing sets it'))
+    if not rows:
+        print('  none')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

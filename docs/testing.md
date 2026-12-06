@@ -75,6 +75,21 @@ self-test checks the JSON and those failures, with the machine's own hook left o
 
 The ledger is the MechWarrior 3 rebuild's, with this project's names.
 
+## Before a check-in: `tools/precheck.py`
+
+`python3 -I tools/precheck.py [base] [--head REV]` (base defaults to `origin/main`) lists, from the lines the branch
+adds, the things reviews keep sending back. Run it on the branch before the check-in and answer each item in the
+check-in note. It warns and never blocks.
+
+1. Comments in `src/` with no address (`0x` and hex), no `+0x` offset and no `FIX (` marker: a comment block is judged
+   whole, so a wrapped line after an address line is fine. Explanations go in `docs/`.
+2. Absence claims (never, can't, cannot, unreachable, nothing reads/sets/checks/calls, elsewhere, no mission, not in
+   play) in `src/`, `docs/` and `tests/`, `NOT_REACHED` reasons included: cite the asm address behind each, or drop it.
+3. Hooks (`xxxHooks.name`) the added `src/` lines use: the address in the declaring comment, whether a function at that
+   address is ported on the head (then the hook should go) and whether anything in `src/` sets it.
+
+`tests/differential/test_precheck.py` (`diff_precheck`) runs it on a small repository holding one of each.
+
 ## Differential tests
 
 A ported function is checked against the original: the same function of the player's `MCX.EXE` runs in the Unicorn

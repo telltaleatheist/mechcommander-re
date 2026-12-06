@@ -214,9 +214,10 @@ A vehicle the host moves is told its place by chunks, not by `updateMovement`:
 - `calcHitLocation` (`0x0066f7e0`, slot 0x50): an attack from source 2 hits 0; otherwise two rolls of 100 whose mean is
   70 or more hit the turret (4); otherwise the attacker's side by its angle to the vehicle (`relFacingTo`): within 45
   degrees of the front 0, left 1, right 2, behind 3. No attacker is the front. `relFacingTo`'s second word is not an argument the original pushes: it reads the stack slot
-  above the vector, which holds the -1 left from the `getPosition` call (`0x0066f83c`), so the turret's rotation is never
-  added here (not the caller's EDI: `calcHitLocation` overwrites EDI before the call; the test draws EDI and the original
-  ignores it). The port passes -1.
+  above the vector (`0x0066f74d`). The `-1` pushed at `0x0066f83c` for `getPosition` (slot +0x6c, `GameObject::getPosition`
+  `0x0064e480`) stays there, because that function ends `ret 0x4` and pops only the buffer, so the word is -1 and the
+  turret's rotation is never added here. Not the caller's EDI: the test draws EDI and the original ignores it. The
+  port passes -1.
 - `relFacingTo` (`0x0066f730`, slot 0xe8): `Mover::relFacingTo` against the vehicle, plus the turret's rotation when its
   second word is 4, wrapped to -180 to 180. `relViewFacingTo` (`0x0066a2e0`) and `weaponLocked` (`0x006700a0`) are
   `relFacingTo` with 4: the way the turret has to turn.
