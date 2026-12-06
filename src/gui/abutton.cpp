@@ -1,4 +1,3 @@
-// The interface's buttons (the original's L:\mcx\gui\aButton.cpp): docs/gui.md.
 #include "gui/abutton.h"
 
 #include "Lib/aError.h"
@@ -8,8 +7,6 @@
 #include "gui/events.h"
 
 namespace {
-// The old picture thrown away (destroy, then delete) and a new port made from the art packet or the file. Null
-// when it can't be read.
 template <typename Source>
 aPort* newPicture(aPort*& slot, Source source) {
   if (aPort* old = slot) {
@@ -41,7 +38,6 @@ void freeCallbackSlot(aCallback*& slot) {
   }
 }
 
-// PtInRect: the left and top edges in, the right and bottom out.
 bool ptInRect(const GuiRect& r, int32_t x, int32_t y) {
   return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
 }
@@ -103,11 +99,9 @@ void aButton::setGrayPicture(int32_t artPacket) {
 
 void aButton::setDownPicture(int32_t artPacket) { newPicture(downPort, artPacket); }
 
-// Its rectangle in its parent's, the cursor taken into the parent's; the button drawn up again first when asked.
 bool aButton::releasedOver(aEvent* e, bool redraw) {
   application->release();
-  // FIX (A): with no parent the original reads its place through null (a crash); here the release isn't over it
-  // (let go and drawn, no callback).
+  // FIX (A): docs/fixes.md (aButton::releasedOver).
   if (!parent) {
     if (redraw) draw();
     return false;
@@ -123,8 +117,6 @@ bool aButton::releasedOver(aEvent* e, bool redraw) {
   return ptInRect(r, px, py);
 }
 
-// Disabled: nothing at all. Left down: it takes the mouse and is drawn down; right down: it takes it. Up over it,
-// having it: the callback (the left's, the right's). Then its event routine (not aObject's handling).
 void aButton::handleEvent(aEvent* e) {
   if (disabled != 0) return;
   switch (e->type) {
@@ -147,7 +139,6 @@ void aButton::handleEvent(aEvent* e) {
   if (eventRoutine) eventRoutine(this, e);
 }
 
-// Its frame (sunken while it has the mouse) and the picture for its state, or its back color where there is none.
 void aButton::draw() {
   aPort* picture;
   if (disabled == 0) {
@@ -169,7 +160,6 @@ void aButton::draw() {
   aObject::draw();
 }
 
-// The left button's up first: over it, the callback and nothing more (no event routine).
 void aCloseButton::handleEvent(aEvent* e) {
   if (disabled != 0) return;
   if (e->type == EVENT_LEFT_UP && application->grabbedObject() == this && releasedOver(e, true)) {
@@ -198,7 +188,6 @@ int32_t aToolButton::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const 
   return aButton::init(atX, atY, w, h, name);
 }
 
-// Left down: pushed in or out, drawn, the callback, then aObject's handling. Anything else is a button's.
 void aToolButton::handleEvent(aEvent* e) {
   if (e->type == EVENT_LEFT_DOWN && disabled == 0) {
     pushed = pushed == 0;
@@ -210,8 +199,6 @@ void aToolButton::handleEvent(aEvent* e) {
   aButton::handleEvent(e);
 }
 
-// Its picture with color 0 left out, then its frame over it (raised or sunken). With no picture: the frame alone
-// (filled), and none when up and unframed. Disabled: as a button's, but the gray picture transparent.
 void aToolButton::draw() {
   if (disabled == 0) {
     if (pushed == 0) {
@@ -240,8 +227,6 @@ void aToolButton::draw() {
   aObject::draw();
 }
 
-// Left down: pushed, drawn, the mouse taken, timer 1 (a second) started, the callback. Left up: all undone. Timer
-// 1 gives way to timer 2 (a quarter second), which runs the callback each time. aObject's handling after each.
 void aSpinnerButton::handleEvent(aEvent* e) {
   switch (e->type) {
     case EVENT_LEFT_DOWN:
@@ -271,16 +256,12 @@ void aSpinnerButton::handleEvent(aEvent* e) {
   aObject::handleEvent(e);
 }
 
-// The down picture while pushed, else the up one, color 0 left out.
 void aSpinnerButton::draw() {
   aPort* picture = pushed != 0 ? downPort : upPort;
   if (picture) picture->copyTo(portValue->frame(), 0, 0, -1);
   aObject::draw();
 }
 
-// It must have a parent before init (aObject::init clears it; put back after). The two arrows made, their
-// pictures set (art 0xc/0xd up, 0x25/0x26 down), stacked, and their callbacks posting 0x15 and 0x16 to the parent.
-// Quirk (kept): -1 when made, the init's error otherwise (3 for no memory).
 int32_t aSpinner::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char*) {
   aObject* const owner = parent;
   if (!owner) Fatal(0, "Hey Scott! You have to set the parent before the init! Remember?", nullptr);

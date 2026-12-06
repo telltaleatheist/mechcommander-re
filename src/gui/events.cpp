@@ -1,4 +1,3 @@
-// The game's events (the original's G:\mcx\gui\Asystem.cpp): docs/input.md.
 #include "gui/events.h"
 
 #include "gui/aobject.h"
@@ -17,7 +16,7 @@
 EventHooks eventHooks;
 EventState events;
 
-// The cheat codes (0x00789f0c on): a length, then each character plus 0x32.
+// Cheat_framegraph 0x00789f0c
 const char Cheat_framegraph[] = "\x0a\x98\xa4\x93\x9f\x97\x99\xa4\x93\xa2\x9a";
 const char Cheat_BunnyStrike[] = "\x09\x9e\xa1\xa4\x96\x94\xa7\xa0\xa0\xab";
 const char Cheat_HealAll[] = "\x06\x9e\xa1\xa4\xa4\x9b\x97";
@@ -39,17 +38,15 @@ void aEvent::clear() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00616140 ?GetMessageCursorLoc@@YA?AUtagPOINT@@XZ (GetMessageCursorLoc)
-// GetMessagePos, into the window's coordinates (FIX (A): winput keeps them in the game's).
+// FIX (A): docs/fixes.md (events).
 void GetMessageCursorLoc(int32_t* x, int32_t* y) {
   int32_t mx, my;
   winput::messagePos(&mx, &my);
-  // GetMessagePos packs each in 16 bits, signed.
   *x = int16_t(mx);
   *y = int16_t(my);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006117c0 ?Cheat@@YAHPAD@Z (Cheat)
-// Whether the last characters typed spell the code (any case): -1 and a beep if so, else 0. An empty code matches.
 int32_t Cheat(const char* code) {
   const int32_t length = int32_t(int8_t(code[0]));
   uint32_t at = events.CheatPointer - uint32_t(length);
@@ -74,14 +71,13 @@ namespace {
 
 bool keyDown(int32_t vk) { return (winput::asyncKeyState(vk) & 0x8000) != 0; }
 
-// Ctrl and Alt both held now (GetAsyncKeyState, Ctrl's first: the second isn't asked when Ctrl is up).
 bool ctrlAlt() { return keyDown(VK_CONTROL) && keyDown(VK_MENU); }
 
 void betty(int32_t sample) {
   if (eventHooks.playBettySample) eventHooks.playBettySample(sample);
 }
 
-// The mission's end flag. FIX (A): the original writes it with a scenario but no mission too (through null).
+// FIX (A): docs/fixes.md (events).
 void endMission() {
   if (events.mission) events.mission->over = -1;
 }
@@ -89,9 +85,6 @@ void endMission() {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x00611860 ?translateMessage@@YAJPAUHWND__@@IIJ@Z (translateMessage)
-// A window message as the game's event, handed to handleEvent. The mouse's buttons and moves aren't here (CheckMouse
-// polls them each frame); a key held, its repeats are (each with a count of 1). WM_CHAR also feeds the cheats.
-// Always 0: WndProc goes on with the message.
 int32_t translateMessage(uint32_t message, uint32_t wParam, int32_t lParam) {
   if (shell.applicationActive == 0) return 0;
   int32_t cx, cy;
@@ -100,7 +93,6 @@ int32_t translateMessage(uint32_t message, uint32_t wParam, int32_t lParam) {
   e.clear();
   const uint8_t low = uint8_t(wParam);
   const uint16_t high = uint16_t(uint32_t(lParam) >> 16);
-  // The key's own fields, for a key down or up (Ctrl and Shift as they were then).
   const auto keyFields = [&] {
     e.scanCode = int16_t(high & 0x1ff);
     e.key = low;
@@ -160,7 +152,6 @@ int32_t translateMessage(uint32_t message, uint32_t wParam, int32_t lParam) {
           }
         }
       }
-      // The character's own bits taken for Ctrl and Shift (MK_CONTROL 8, MK_SHIFT 4), as a mouse message's are.
       e.scanCode = int16_t(high & 0x1ff);
       e.ctrl = low & 8;
       e.shift = low & 4;
@@ -189,7 +180,6 @@ int32_t translateMessage(uint32_t message, uint32_t wParam, int32_t lParam) {
   e.lParam = lParam;
   e.x = cx;
   e.wParam = wParam;
-  // wParam's mouse bits (MK_LBUTTON 1, MK_MBUTTON 0x10, MK_RBUTTON 2), for every message, keys too.
   e.left = low & 1;
   e.middle = low & 0x10;
   e.right = low & 2;
@@ -201,9 +191,6 @@ int32_t translateMessage(uint32_t message, uint32_t wParam, int32_t lParam) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00610fb0 ?handleEvent@@YAXPAVaEvent@@@Z (handleEvent)
-// Where an event goes: the interface's own (timers, a window message's), the text box (keys), the object that grabbed
-// the mouse, the mission results screen; else the shell's keys, then the object under the cursor. A modal object
-// takes only what lands in it; the cursor's entering and leaving go to the objects.
 void handleEvent(aEvent* e) {
   if (!events.screenWindow) return;
   const int32_t type = e->type;
@@ -218,7 +205,7 @@ void handleEvent(aEvent* e) {
   } else if (application->grabbedObject()) {
     target = application->grabbedObject();
   } else if (events.EventsToMissionResultsScreen != 0 && events.mission && events.mission->resultsScreen) {
-    // FIX (A): the original reads the results screen through the mission without checking it (null: a crash).
+    // FIX (A): docs/fixes.md (handleEvent).
     aObject* results = events.mission->resultsScreen;
     if (type == EVENT_CHAR && e->key == 0x1b)
       target = results;
@@ -229,7 +216,7 @@ void handleEvent(aEvent* e) {
       if (events.featureScreen) events.featureScreenDone = -1;
       const uint8_t key = e->key;
       switch (key) {
-        case 0x0d:  // Enter: out of the pause, or the network game's question
+        case 0x0d:
           if (events.scenario && (events.gamePaused != 0 || events.gameAsked != 0) && e->ctrl == 0 && e->alt == 0) {
             endMission();
             if (events.gameAsked != 0) events.scenarioResult = 3;
@@ -237,11 +224,11 @@ void handleEvent(aEvent* e) {
             events.gameAsked = 0;
           }
           break;
-        case 0x13:  // Pause; with Alt, the user break
+        case 0x13:
           if (events.scenario && !events.MPlayer && events.turn > 0) events.gamePaused = ~events.gamePaused;
           if (e->alt != 0 && AssertTest(0x80, "User Break") != 0 && assertHooks.debugBreak) assertHooks.debugBreak();
           break;
-        case 0x1b:  // Escape: pause (a network game asks the others) once the scenario has run its first turns
+        case 0x1b:
           if (events.scenario && events.EventsToMissionResultsScreen == 0 && events.scenario->noise == 0 &&
               events.turn > events.scenario->turnsB + events.scenario->turnsA) {
             if (!events.MPlayer)
@@ -250,20 +237,20 @@ void handleEvent(aEvent* e) {
               events.gameAsked = ~events.gameAsked;
           }
           break;
-        case 0x44:  // Ctrl+Alt+D (cheats)
+        case 0x44:
           if (events.scenario && events.cheatsOn != 0 && !events.MPlayer && ctrlAlt()) disableHomeTeamTargets();
           break;
-        case 0x47:  // Ctrl+Alt+G (cheats): the gates closed, then on as K
+        case 0x47:
           if (!events.scenario) break;
           if (events.cheatsOn != 0 && !events.MPlayer && ctrlAlt()) events.forceGatesClosed = -1;
           [[fallthrough]];
-        case 0x4b:  // Ctrl+Alt+K (cheats)
+        case 0x4b:
           if (events.scenario && events.cheatsOn != 0 && !events.MPlayer && ctrlAlt()) killHomeTeamTargets();
           break;
-        case 0x4c:  // Ctrl+L (cheats): the terrain grid
+        case 0x4c:
           if (events.scenario && events.cheatsOn != 0 && keyDown(VK_CONTROL)) events.drawTerrainGrid = ~events.drawTerrainGrid;
           break;
-        case 0x50:  // Ctrl+Alt+P: the profile display, 0 1 2
+        case 0x50:
           if (ctrlAlt()) {
             if (events.displayProfileData == 0)
               events.displayProfileData = 1;
@@ -273,13 +260,13 @@ void handleEvent(aEvent* e) {
               events.displayProfileData = 0;
           }
           break;
-        case 0x51:  // Ctrl+Alt+Q (cheats): the mission ends
+        case 0x51:
           if (events.scenario && events.cheatsOn != 0 && e->ctrl != 0 && e->alt != 0 && !events.MPlayer) endMission();
           break;
-        case 0x53:  // Ctrl+Alt+S: the frame rate locked at 15
+        case 0x53:
           if (ctrlAlt()) shell.lockFrameRate = ~shell.lockFrameRate;
           break;
-        case 0x56:  // Ctrl+Alt+V (cheats): the version
+        case 0x56:
           if (events.cheatsOn != 0 && ctrlAlt()) {
             char a[256], b[256], version[256], text[256];
             cLoadString(nullptr, 0x280, b, 0xfe);
@@ -289,7 +276,7 @@ void handleEvent(aEvent* e) {
             DestroyVersion();
             auto* box = new aMessageBox;
             events.versionDialog = box;
-            // FIX (A): the original went on with no box (a crash); here nothing is shown.
+            // FIX (A): docs/fixes.md (handleEvent).
             if (box) {
               box->init(text);
               events.screenWindow->addChild(events.versionDialog);
@@ -297,7 +284,7 @@ void handleEvent(aEvent* e) {
             }
           }
           break;
-        case 0x57:  // Ctrl+Alt+W (cheats): the mission won
+        case 0x57:
           if (events.cheatsOn != 0 && events.scenario && e->ctrl != 0 && e->alt != 0 && !events.MPlayer) {
             events.scenario->noise = 0;
             endMission();
@@ -305,13 +292,13 @@ void handleEvent(aEvent* e) {
             events.scenario->noiseOdds = 0;
           }
           break;
-        case 0x5a:  // Ctrl+Z: the next gamma level, not during a movie
+        case 0x5a:
           if (keyDown(VK_CONTROL) && !application->smackerWindow && !application->smackerMovie)
             application->gammaCorrectCurrentPalette();
           break;
         default:
           events.keySetting = char(key);
-          if (key == 0x7b) events.QueuePlayerOrders = (events.QueuePlayerOrders != 0) - 1;  // F12
+          if (key == 0x7b) events.QueuePlayerOrders = (events.QueuePlayerOrders != 0) - 1;
           break;
       }
     }
@@ -339,8 +326,6 @@ void handleEvent(aEvent* e) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006127e0 ?CheckMouse@@YAXXZ (CheckMouse)
-// The mouse tracker's callback, each frame: the buttons polled (GetAsyncKeyState) and the cursor's place, as the
-// game's events: left down and up, right down and up, then a move when the cursor moved.
 void CheckMouse() {
   const uint16_t alt = uint16_t(winput::asyncKeyState(VK_MENU));
   const uint16_t ctrl = uint16_t(winput::asyncKeyState(VK_CONTROL));
@@ -350,7 +335,6 @@ void CheckMouse() {
   const uint8_t altBit = uint8_t(alt >> 15), ctrlBit = uint8_t(ctrl >> 15), shiftBit = uint8_t(shift >> 15);
   const uint8_t leftBit = uint8_t(left >> 15), rightBit = uint8_t(right >> 15);
   aEvent e;
-  // Left: down when it was pressed (even pressed and let go since the last frame: the low bit), up when not held.
   bool send = false;
   if (events.leftMouseButtonDown == 0) {
     if (left != 0) {
@@ -417,7 +401,6 @@ void CheckMouse() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00610590 ?aPostMessage@@YAXPAVaObject@@J@Z (aPostMessage)
-// An event of that type to the object, when it can be read (IsBadReadPtr).
 void aPostMessage(aObject* object, int32_t type) {
   aEvent e;
   e.clear();
@@ -426,13 +409,11 @@ void aPostMessage(aObject* object, int32_t type) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00610410 ?aRedrawScreen@@YAXXZ (aRedrawScreen)
-// Each of screenWindow's children drawn again (into their ports; the next frame shows them).
 void aRedrawScreen() {
   for (int32_t i = 0; i < events.screenWindow->numberOfChildren(); ++i) events.screenWindow->child(i)->draw();
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00610f80 ?DestroyVersion@@YAXXZ (DestroyVersion)
-// The version box (Ctrl+Alt+V) taken down.
 void DestroyVersion() {
   if (events.versionDialog) {
     events.versionDialog->destroy();
@@ -442,7 +423,7 @@ void DestroyVersion() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00615770 ??2aCallback@@SAPAXI@Z (aCallback::operator new)
-// FIX (A): a block of the original's size (0x10) in guiHeap, the port's beside it (heapObjectNew, docs/heaps.md).
+// FIX (A): docs/fixes.md (new).
 void* aCallback::operator new(size_t size) { return heapObjectNew(guiHeap, size, 0x10); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006157a0 ??3aCallback@@SAXPAX@Z (aCallback::operator delete)

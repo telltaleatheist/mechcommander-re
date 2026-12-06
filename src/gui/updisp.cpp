@@ -1,4 +1,3 @@
-// The frame on screen (the original's G:\mcx\gui\updisp.cpp): docs/shell.md.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -23,15 +22,15 @@
 #include "gui/mouse.h"
 #include "gui/winput.h"
 
-uint8_t* connectShape = nullptr;  // 0x0080943c the network game's "connecting" picture (MC1 multiplayer)
+uint8_t* connectShape = nullptr;  // 0x0080943c
 MouseState mouse;
 uint8_t MouseBuffer[MOUSE_BUFFER_SIZE];
 void (*serviceSoundChannels)() = serviceStreams;
 
 namespace {
-WINDOW screenWindowBits{};  // the screen's WINDOW and PANE before screenPort is made (screenFrame) over OffScreenPointer
+WINDOW screenWindowBits{};
 PANE screenPane{};
-WINDOW tempWINDOW{};        // LockScreen's view of the surface
+WINDOW tempWINDOW{};
 PANE tempPANE{};
 }  // namespace
 
@@ -46,9 +45,7 @@ std::recursive_mutex& soundCritSec() {
 }
 
 namespace {
-// The cursor drawn into the frame, as UpdateDisplay and blankScreen each do: GetCursorPos (in a window through
-// MapWindowPoints: FIX (A), one coordinate space, gui/winput.h) kept below the screen's right and bottom edges, what
-// it covers saved, then its shape drawn (frame 0).
+// FIX (A): docs/fixes.md (frame).
 void cursorIntoFrame(PANE* frame) {
   int32_t x, y;
   winput::cursorPos(&x, &y);
@@ -62,8 +59,7 @@ void cursorIntoFrame(PANE* frame) {
   }
 }
 
-// On screen: in a window BitBlt of the DIB section; full screen the frame copied into the back surface and flipped
-// (FIX (A): copied onto the primary surface, which the display shows).
+// FIX (A): docs/fixes.md (shell).
 void showFrame() {
   if (shell.gFullScreen != 0 && shell.primaryPointer) {
     std::memcpy(shell.primaryPointer, shell.offScreenPointer, size_t(shell.gWidth) * size_t(shell.gHeight));
@@ -75,7 +71,6 @@ void showFrame() {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x00644b80 ?RollDice@@YAHJ@Z (RollDice)
-// True `percent` times in a hundred: rand() scaled to 0..99 (rand's 15 bits times 100, shifted).
 int32_t RollDice(int32_t percent) { return (crt_rand() * 100 >> 15) < percent; }
 
 PANE* screenFrame() {
@@ -88,12 +83,8 @@ PANE* screenFrame() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061e2e0 ?UpdateDisplay@@YAJHHJHJ@Z (UpdateDisplay)
-// One frame: the game's screens drawn into the screen buffer, then the extras (a screenshot, static, the network
-// "connecting" bar, the frame-rate graph), the cursor, and the buffer on screen. A palette held by activatePalette
-// goes up after it, the old one faded down first.
 int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int32_t connecting, int32_t connectTime) {
   int32_t row = 0;
-  // +0xaf0's movie (never set in this exe) draws its frame and, once over, ends; nothing more.
   if (application->smackerMovie) {
     application->smackerMovie->display();
     if (shell.movieOver == 0) return 0;
@@ -105,14 +96,12 @@ int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int3
   mouseCritSec().lock();
   shell.inMouseCritSec = 1;
   if (!application->smackerWindow) {
-    // With the logistics screen up (globalLogPtr 0x00808634, step 5) screenWindow's pane is wiped first, when it
-    // has pixels.
+    // globalLogPtr 0x00808634
     if (gameHooks.logisticsUp && gameHooks.logisticsUp() && events.screenWindow->frame()->window->buffer)
       VFX_pane_wipe(events.screenWindow->frame(), 0);
     for (int32_t i = 0; i < events.screenWindow->numberOfChildren(); ++i) events.screenWindow->child(i)->display();
   } else {
-    // The movie the screen shows alone, alone (full screen with back buffers, the back surface first blitted from
-    // the primary: FIX (A), one buffer).
+    // FIX (A): docs/fixes.md (UpdateDisplay).
     aLockScreen();
     application->smackerWindow->display();
     aUnlockScreen();
@@ -148,7 +137,6 @@ int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int3
     const int32_t cy = application->height() >> 1;
     const int32_t cx = application->width() >> 1;
     AG_shape_draw(frame, connectShape, 0, cx, cy);
-    // The bar's length: connectTime hundredths of 188 pixels.
     const int32_t left = cx - 0x5f;
     const int32_t right = crt_ftol(double(connectTime) * 0.01 * 188.0 + double(left));
     SCRNVERTEX v[4] = {};
@@ -161,8 +149,6 @@ int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int3
   shell.frameRateArray[shell.frPointer] = shell.frameRate > 60.0f ? 60.0f : shell.frameRate;
   shell.frPointer = (shell.frPointer + 1) & 0x1ff;
   if (shell.andyFramerate != 0) {
-    // "60+ f/s" and "0   f/s" in whiteFont on screenWindow's pane, then two white lines 512 long, the ticks every 15
-    // rows and the last 512 frame rates, oldest first.
     static uint8_t top[] = "60+ f/s", bottom[] = "0   f/s";
     aFont::writeString(guiFonts.whiteFont, events.screenWindow->frame(), 0x20, 7, top, -1);
     aFont::writeString(guiFonts.whiteFont, events.screenWindow->frame(), 0x20, 0xbb, bottom, -1);
@@ -184,8 +170,7 @@ int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int3
     return 0;
   }
   if (application->smackerWindow) {
-    // The movie: its colors when it brings new ones, and the frame shown without the cursor (BitBlt in a window,
-    // the flip full screen, the surfaces restored when lost: FIX (A), the display layer's); over, it ends.
+    // FIX (A): docs/fixes.md (UpdateDisplay).
     if (shell.movieOver == 0) {
       application->smackerWindow->checkSmackerPalette();
       showFrame();
@@ -197,8 +182,7 @@ int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int3
     return 0;
   }
   cursorIntoFrame(screenFrame());
-  // On screen: BitBlt of the DIB section in a window; full screen, a copy into the locked back surface (8 bytes at a
-  // time with MMX) and a flip, the surfaces restored and the mode set again when lost. FIX (A): the display layer.
+  // FIX (A): docs/fixes.md (UpdateDisplay).
   showFrame();
   application->flipToGDI();
   if (shell.paletteRgb) {
@@ -216,7 +200,6 @@ int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int3
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061e080 ?blankScreen@@YAXXZ (blankScreen)
-// The screen wiped to color 0 and shown at once (with the cursor), as a movie ends.
 void blankScreen() {
   aLockScreen();
   VFX_pane_wipe(screenFrame(), 0);
@@ -226,13 +209,12 @@ void blankScreen() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f2f0 ?LockScreen@@YAHXZ (LockScreen)
-// For the mouse thread (MouseTimer, DrawMouse, EraseMouse): the primary surface locked, tempWINDOW and tempPANE over
-// it. 1 when locked (or already). FIX (A): the primary surface is a buffer (none in a window: 0, as a failed lock).
+// FIX (A): docs/fixes.md (LockScreen).
 int32_t LockScreen() {
   if (shell.agLocked != 0) return 1;
   tempWINDOW.buffer = shell.primaryPointer;
   tempPANE.window = &tempWINDOW;
-  tempWINDOW.x_max = shell.gWidth - 1;  // the surface's pitch less 1
+  tempWINDOW.x_max = shell.gWidth - 1;
   tempWINDOW.y_max = shell.gHeight - 1;
   tempPANE.x0 = 0;
   tempPANE.y0 = 0;
@@ -246,7 +228,7 @@ int32_t LockScreen() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f3f0 ?UnLockScreen@@YAXXZ (UnLockScreen)
-// The surface unlocked: what was drawn on it shows (FIX (A): the display shows it from the main thread).
+// FIX (A): docs/fixes.md (UnLockScreen).
 void UnLockScreen() {
   if (application && application->primarySurface && shell.gFullScreen != 0 && shell.gBackbuffers != 0 &&
       shell.agLocked != 0 && display.showPrimaryLater)
@@ -256,7 +238,6 @@ void UnLockScreen() {
 
 namespace {
 
-// The box under the cursor's shape, placed at the cursor and cut to the screen's left and top edges.
 void cursorBox() {
   const uint32_t size = VFX_shape_resolution(mouse.cursorShapes[application->cursor], 0);
   mouse.AG_oldMouseW = int32_t(size) >> 16;
@@ -277,9 +258,7 @@ void cursorBox() {
   }
 }
 
-// MouseBuffer's rows copied from or to a surface, as the original's loops (4 bytes then the rest). FIX (A): a box of
-// no width or height, or more than MouseBuffer holds, copies nothing (the original's loops would run on with a
-// negative size; a cursor's box never comes near 64 KB).
+// FIX (A): docs/fixes.md (updisp).
 bool boxFits() {
   return mouse.AG_oldMouseW > 0 && mouse.AG_oldMouseH > 0 &&
          int64_t(mouse.AG_oldMouseW) * mouse.AG_oldMouseH <= MOUSE_BUFFER_SIZE;
@@ -307,15 +286,14 @@ void bufferToBox(uint8_t* surface, int32_t pitch) {
   }
 }
 
-// timeSetEvent's periodic timer (FIX (A)): a thread of our own, ticking every 1000 / MOUSE_REFRESH_RATE ms.
+// FIX (A): docs/fixes.md (thread).
 std::thread timerThread;
 std::atomic<bool> timerRunning{false};
-bool timerMade = false;  // HTimer (0x007abaa8)
+bool timerMade = false;  // // HTimer 0x007abaa8
 
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x0061df00 ?SaveMouseBackBuffer@@YAXXZ (SaveMouseBackBuffer)
-// What the cursor is about to cover in the frame, saved (and its box cut to the screen).
 void SaveMouseBackBuffer() {
   mouse.AG_MouseBuffer = 1;
   cursorBox();
@@ -329,7 +307,6 @@ void SaveMouseBackBuffer() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061eff0 ?EraseMouse@@YAXXZ (EraseMouse)
-// The primary surface under the cursor put back.
 void EraseMouse() {
   if (LockScreen() == 0) return;
   if (mouse.AG_oldMouseH != 0) bufferToBox(tempWINDOW.buffer, tempWINDOW.x_max + 1);
@@ -337,7 +314,6 @@ void EraseMouse() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f080 ?EraseMouseInBuffer@@YAXXZ (EraseMouseInBuffer)
-// The frame under the cursor put back. Never called by the game (preserved); the debug start uses it.
 void EraseMouseInBuffer() {
   if (mouse.AG_MouseBuffer == 0) return;
   if (mouse.AG_oldMouseH != 0) bufferToBox(shell.offScreenPointer, shell.gWidth);
@@ -345,12 +321,10 @@ void EraseMouseInBuffer() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061f100 ?DrawMouse@@YAXXZ (DrawMouse)
-// The cursor on the primary surface: what it covers saved, then its shape (shape 0x12 animates, a frame a tick).
 void DrawMouse() {
   if (LockScreen() == 0) return;
   if (application->cursor < 0 || application->cursor > 0x7f) return;
   cursorBox();
-  // Cut to the pane's right and bottom (no floor at 0 here, unlike SaveMouseBackBuffer).
   if (tempPANE.x1 + 1 < mouse.AG_oldMouseX + mouse.AG_oldMouseW)
     mouse.AG_oldMouseW = tempPANE.x1 - mouse.AG_oldMouseX + 1;
   if (tempPANE.y1 + 1 < mouse.AG_oldMouseY + mouse.AG_oldMouseH)
@@ -368,8 +342,7 @@ void DrawMouse() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061ee80 ?MouseTimer@@YGXIIKKK@Z (MouseTimer)
-// One tick (on the timer's thread): full screen, the cursor redrawn on the primary surface when it moved or changed
-// (or erased when hidden); unless a movie plays on the whole screen. Every 11th tick the sound's streams refilled.
+// (or erased when hidden)
 void MouseTimer() {
   mouse.inTimerThread = 1;
   mouseCritSec().lock();
@@ -381,7 +354,7 @@ void MouseTimer() {
       if (mouse.AG_MouseBuffer != 0) EraseMouse();
     } else {
       int32_t x, y;
-      winput::cursorPos(&x, &y);  // GetCursorPos: full screen, the screen's pixels
+      winput::cursorPos(&x, &y);
       mouse.AG_mouseX = x;
       mouse.AG_mouseY = y;
       bool draw = true;
@@ -407,8 +380,7 @@ void MouseTimer() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061ed30 ?MouseTimerInit@@YAXXZ (MouseTimerInit)
-// The sound's channel table cleared, the timer started (FIX (A): timeGetDevCaps and timeBeginPeriod go; a thread
-// of our own), the frame-rate record cleared.
+// FIX (A): docs/fixes.md (MouseTimerInit).
 void MouseTimerInit() {
   g_SRData = SRData{};
   shell.inMouseCritSec = 0;
@@ -428,7 +400,6 @@ void MouseTimerInit() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061edd0 ?MouseTimerKill@@YAXXZ (MouseTimerKill)
-// The timer stopped once its tick is over (timeKillEvent: the thread joined).
 void MouseTimerKill() {
   mouse.mouseThreadStarted = 0;
   if (!timerMade) return;

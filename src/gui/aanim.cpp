@@ -1,4 +1,3 @@
-// The interface's animations (the original's L:\mcx\gui\Aanim.cpp): docs/gui.md.
 #include "gui/aanim.h"
 
 #include <cstdio>
@@ -45,8 +44,6 @@ void aAnimation::destroy() {
   }
 }
 
-// <artPath><name> read whole into guiHeap: its shape count, the first shape's size, the clock. -1: not there (and a
-// message box); -2: empty; 3: no memory.
 int32_t aAnimation::loadShape(const char* shapeName) {
   if (shapes) {
     guiHeap->free(shapes);
@@ -81,7 +78,6 @@ int32_t aAnimation::loadShape(const char* shapeName) {
 
 void aAnimation::drawFrame(int32_t which, PANE* pane, int32_t x, int32_t y) { AG_shape_draw(pane, shapes, which, x, y); }
 
-// The shape shown, then the next one once a frame's time (1 / the rate) has gone since the last change.
 void aAnimation::draw(PANE* pane, int32_t x, int32_t y) {
   AG_shape_draw(pane, shapes, frame, x, y);
   now = crt_clock();
@@ -91,7 +87,6 @@ void aAnimation::draw(PANE* pane, int32_t x, int32_t y) {
   }
 }
 
-// The next shape, back to the first after the last.
 int32_t aAnimation::nextFrame() {
   const int32_t next = frame + 1;
   return next >= frames ? 0 : next;

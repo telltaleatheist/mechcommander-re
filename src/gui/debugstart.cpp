@@ -47,14 +47,13 @@ DebugStart options;
 int32_t frameCount = 0;
 aCallback* frameCallback = nullptr;
 std::FILE* eventLog = nullptr;
-Camera* mapCamera = nullptr;  // the map view's (options.map), below
+Camera* mapCamera = nullptr;
 void mapFrame();
 int32_t loadSprites();
 int32_t loadUnits();
 
 void frameTick() {
   ++frameCount;
-  // start leaves the cursor hidden (showCursor(0)); the game's first screen shows it, as this does.
   if (frameCount == 1) application->showCursor(-1);
   if (options.screenshotFrame != 0 && frameCount == options.screenshotFrame) shell.takeScreenShot = 1;
   if (options.frames != 0 && frameCount >= options.frames) display.postQuit();
@@ -69,7 +68,6 @@ void frameTick() {
   }
 }
 
-// The debug start's screen: one object over the whole screen, its port the picture, every event under it logged.
 class DebugScreen : public aObject {
  public:
   void handleEvent(aEvent* e) override {
@@ -85,17 +83,13 @@ class DebugScreen : public aObject {
 DebugScreen* debugScreen = nullptr;
 aObject* debugWindow = nullptr;
 
-// ---- The map view (options.map)
-// What the terrain's drawing reads of the game world, stood in for: a scenario showing everything, the Inner Sphere
-// side as the player's.
 ScenarioStandIn mapScenario;
 Team mapTeams[2];
 GlobalMap mapDoors;
 ElementBuffer* mapList = nullptr;
-constexpr int32_t SCROLL_EDGE = 8;    // the cursor this near an edge scrolls
-constexpr int32_t SCROLL_STEP = 24;   // pixels a frame
+constexpr int32_t SCROLL_EDGE = 8;
+constexpr int32_t SCROLL_STEP = 24;
 
-// The game's palette (system.cfg's paletteName, "palette": its tables and colors), shown.
 int32_t loadGamePalette() {
   std::snprintf(palettePath, sizeof palettePath, "%s", "data\\palette\\");
   auto* p = new Palette;
@@ -116,7 +110,6 @@ int32_t loadGamePalette() {
 }
 
 int32_t loadMap() {
-  // system.cfg's [systemPaths] (systemInit's, step 6).
   std::snprintf(terrainPath, sizeof terrainPath, "%s", "data\\terrain\\");
   std::snprintf(tilePath, sizeof tilePath, "%s", "data\\tiles\\");
   std::snprintf(tile90Path, sizeof tile90Path, "%s", "data\\tiles\\");
@@ -129,7 +122,7 @@ int32_t loadMap() {
   mapTeams[1].alignment = -1;
   homeTeam = &mapTeams[0];
   innerSphereTeam = &mapTeams[0];
-  GlobalMoveMap = &mapDoors;  // no doors
+  GlobalMoveMap = &mapDoors;
   events.drawTerrainGrid = options.mapGrid ? 1 : 0;
   land = new Terrain;
   land->init();
@@ -142,12 +135,10 @@ int32_t loadMap() {
   r = GameMap->init(&dat);
   dat.close();
   if (r != 0) return r;
-  // The draw list: the pool and the list (sizes of our own: the terrain's part needs few).
   if ((r = ElementPool::init(0x200000)) != 0) return r;
   mapList = new ElementBuffer;
   if ((r = mapList->init(40000, 0, 8)) != 0) return r;
   ElementList = mapList;
-  // The camera (CameraNN.fit's numbers for the game's own: 30 degrees), at the map's middle.
   static Camera camera;
   camera = Camera{};
   camera.init();
@@ -176,15 +167,11 @@ int32_t loadMap() {
   return 0;
 }
 
-// A frame of the map: scrolled when the cursor is at an edge, updated, and the terrain drawn into the screen.
-// ---- The units on the map (options.units): one or more of each appearance kind, in rows around the map's middle,
-// each standing in for the game object it would draw (step 5), turning and stepping through its states.
 class DebugUnit : public ObjectStandIn {
  public:
-  float facing = 0;  // degrees
-  ObjectTypeStandIn ownType;  // an arm names its owner's type number (render)
+  float facing = 0;
+  ObjectTypeStandIn ownType;
   DebugUnit() { typeStandIn = &ownType; }
-  // GameObject::getScreenPos's answer: where the eye projects the position (Camera::render's circle's projection).
   vector_2d getScreenPos(int32_t) override {
     const Camera* c = mapCamera;
     const double scale = c->cameraScale == 1 ? 0.5 : 1.0;
@@ -198,40 +185,33 @@ class DebugUnit : public ObjectStandIn {
     const double r = double(facing) * 0.0174532925199;
     return {{float(std::cos(r)), float(std::sin(r)), 0.0f}, {float(-std::sin(r)), float(std::cos(r)), 0.0f}, UnitZ};
   }
-  // A mech's half turn (getting up from a fall) sets the frame: kept as the facing.
   void setFrame(const frame_of_ref& f) override {
     facing = float(std::atan2(double(f.i.y), double(f.i.x)) * 57.2957795132);
   }
 };
 struct MapUnit {
   DebugUnit object;
-  MovePath path;  // a mech's: steps left while it walks or runs (checkStop stands a mech with none)
+  MovePath path;
   AppearanceType* type = nullptr;
   Appearance* appearance = nullptr;
   int32_t step = 0;
 };
 std::vector<MapUnit*> mapUnits;
-// Two of each kind the objects name (OBJECT2.PAK's first ones): effects and trees (VFX), vehicles (GV), bullets and
-// missiles (Arm), buildings, elementals, gates and pop-up turrets (PU), mechs.
 const uint32_t kUnitIds[] = {0x2000004, 0x20000b4, 0x5000031, 0x5000174, 0x6000018, 0x6000032, 0x7000019,
                              0x700001c, 0x8000170, 0x8000261, 0x90001d6, 0x90001d4, 0x1000001, 0x1000014};
-// A mech's goals in turn (the states setGestureGoal takes): stand, walk, run, stand, fall back and get up, fall
-// forward and get up, park.
 const int32_t kMechGoals[] = {1, 2, 4, 1, 7, 1, 8, 1, 0};
 
-// The sprite manager and the appearance types (userInit's, step 6), made with every map: Camera::render lets go of
-// every frame through the manager when the zoom changes.
 int32_t loadSprites() {
   std::snprintf(spritePath, sizeof spritePath, "%s", "data\\sprites\\");
   spriteManager = new SpriteManager;
-  int32_t r = spriteManager->init(0xe00000, 0x200000, "shapes");  // the game's 14 MB shape heap
+  int32_t r = spriteManager->init(0xe00000, 0x200000, "shapes");
   if (r != 0) return r;
   appearanceTypeList = new AppearanceTypeList;
   return appearanceTypeList->init("sprites", 0x100000);
 }
 
 int32_t loadUnits() {
-  // Scenario::init's (0x007318a5): gamesys.fit's SingleStep, which it hasn't, so 0: the mechs step by time.
+  // Scenario::init 0x007318a5
   singleStepMode = 0;
   const int32_t count = int32_t(sizeof kUnitIds / sizeof kUnitIds[0]);
   for (int32_t i = 0; i < count; ++i) {
@@ -247,7 +227,7 @@ int32_t loadUnits() {
         case 8: u->appearance = new ElementalActor; break;
         case 9: u->appearance = new PUAppearance; break;
         case 1: {
-          auto* m = new MechActor;  // as BattleMech::init: the mech set, then init with the type
+          auto* m = new MechActor;
           m->mech = &u->object;
           u->appearance = m;
           break;
@@ -265,7 +245,6 @@ int32_t loadUnits() {
   return 0;
 }
 
-// In rows of four around where the camera looks, once its first update has kept it on the map.
 void placeUnits() {
   for (size_t i = 0; i < mapUnits.size(); ++i) {
     vector_3d& p = mapUnits[i]->object.position;
@@ -275,9 +254,6 @@ void placeUnits() {
   }
 }
 
-// Every 3 seconds (90 frames) a unit turns a step and takes its next state: the states its type has (VFX, GV, PU:
-// stateExists; State3 left out, the trees' crash, docs/appearance.md), a building a step of damage, an elemental
-// its next gesture, a mech its next goal (the gun raised on every other walk).
 void stepUnit(MapUnit* u) {
   u->step += 1;
   u->object.facing += 45.0f;
@@ -303,14 +279,13 @@ void stepUnit(MapUnit* u) {
   } else if (auto* m = dynamic_cast<MechActor*>(a)) {
     const int32_t n = int32_t(sizeof kMechGoals / sizeof kMechGoals[0]);
     const int32_t goal = kMechGoals[u->step % n];
-    u->path.numSteps = goal >= 2 && goal <= 5 ? 10 : 0;  // as the mech's mover would: moving, or not
+    u->path.numSteps = goal >= 2 && goal <= 5 ? 10 : 0;
     m->setMovePath(&u->path);
     m->setGestureGoal(goal);
     m->setCombatMode((u->step / n) % 2);
   }
 }
 
-// Camera::render's objects (ObjectQueue::render, step 5's): each unit updated and drawn as its object would.
 void renderUnits() {
   for (MapUnit* u : mapUnits) {
     if (u->appearance == nullptr) continue;
@@ -389,7 +364,6 @@ void unloadMap() {
   events.drawTerrainGrid = 0;
 }
 
-// The window's text: each of the ten colors in its small font, then a line in each size.
 void paintWindow(aObject* w) {
   w->drawFramed(0, -1);
   PANE* pane = w->port()->frame();
@@ -413,8 +387,6 @@ void paintWindow(aObject* w) {
   }
 }
 
-// systemInit's parts the shell needs: the FastFiles, then the two heaps' sizes from system.cfg (start makes the heaps
-// after it; the game's guiHeap is 4 MB, not the exe's default 1 MB).
 void systemInit() {
   openFastFiles();
   readHeapSizes();
@@ -427,7 +399,7 @@ int32_t userInit() {
   debugScreen->init(0, 0, application->width(), application->height(), nullptr);
   VFX_pane_wipe(debugScreen->port()->frame(), 0);
   if (!options.gif.empty()) {
-    File file;  // through the game's File: loose, or in a FastFile
+    File file;
     if (file.open(options.gif.c_str(), READ, 50) != 0) return -1;
     const int32_t size = int32_t(file.fileSize());
     if (size <= 0) return -1;
@@ -450,9 +422,9 @@ int32_t userInit() {
     debugScreen->addChild(debugWindow);
     debugWindow->draw();
   }
-  // userInit's SoundSystem (0x0075a5c4..): made once, from sound.snd.
+  // userInit's SoundSystem 0x0075a5c4
   if (options.sound && !soundSystem) {
-    globalSoundUninstalled = 0;  // the port's: a second start in one process (the tests) installs it again
+    globalSoundUninstalled = 0;
     soundSystem = new SoundSystem;
     soundSystem->init("sound");
   }
@@ -469,7 +441,6 @@ void userDestroy() {
   frameCallback = nullptr;
   if (eventLog) std::fclose(eventLog);
   eventLog = nullptr;
-  // The movies it started: one in a window (no one ends it), or the screen's still playing at the quit.
   if (options.movieInWindow && smackWindowPointer) {
     auto* movie = static_cast<aSmackerWindow*>(smackWindowPointer);
     movie->destroy();
@@ -488,11 +459,11 @@ void userDestroy() {
     debugScreen = nullptr;
   }
   unloadMap();
-  // userDestroy's (0x0075a8d9..).
+  // userDestroy 0x0075a8d9
   delete soundSystem;
   soundSystem = nullptr;
   FastFileFini();
-  numFastFiles = maxFastFiles = 0;  // the port's: a second start in one process (the tests) counts them again
+  numFastFiles = maxFastFiles = 0;
 }
 }  // namespace
 

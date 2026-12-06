@@ -1,6 +1,4 @@
 #pragma once
-// The original's G:\mcx\gui\Awindow.cpp: the title bar and the window it tops (with its edges and resize corner),
-// the drop-down menu, the button bars, and a movie on the screen (aSmackerWindow). docs/gui.md, docs/movies.md.
 #include <cstdint>
 
 #include "gui/abutton.h"
@@ -12,12 +10,9 @@ struct PANE;
 class aFont;
 
 // MCX.EXE 2.99.7.2601 @ 0x006188c0 ?handleResizeButtonEvent@@YAXPAVaObject@@PAVaEvent@@@Z (handleResizeButtonEvent)
-// A window's resize corner (its right edge's child): dragged, the window sized to the cursor.
 void handleResizeButtonEvent(aObject* button, aEvent* event);
 // MCX.EXE 2.99.7.2601 @ 0x00618980 ?handleSwoopyButtonEvent@@YAXPAVaObject@@PAVaEvent@@@Z (handleSwoopyButtonEvent)
-// The title bar's camera button: clicked, the window's camera's swoopy flag flipped.
 void handleSwoopyButtonEvent(aObject* button, aEvent* event);
-// The edges' paint routines (each object's own port).
 // MCX.EXE 2.99.7.2601 @ 0x00618a10 ?titleBarPaint@@YAXPAVaObject@@@Z (titleBarPaint)
 void titleBarPaint(aObject* object);
 // MCX.EXE 2.99.7.2601 @ 0x00618a90 ?cameraBottomBarPaint@@YAXPAVaObject@@@Z (cameraBottomBarPaint)
@@ -33,8 +28,7 @@ void leftBarPaint(aObject* object);
 // MCX.EXE 2.99.7.2601 @ 0x00618cc0 ?rightBarPaint@@YAXPAVaObject@@@Z (rightBarPaint)
 void rightBarPaint(aObject* object);
 
-// The title bar's camera button (vtable 0x0077b6a8, 0x4c8 bytes): a button that leaves everything to its event
-// routine.
+// vtable 0x0077b6a8
 class aTitleButton : public aButton {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x006196d0 ??_GaTitleButton@@UAEPAXI@Z (aTitleButton::`vector deleting destructor')
@@ -43,8 +37,7 @@ class aTitleButton : public aButton {
   void handleEvent(aEvent* event) override { aObject::handleEvent(event); }
 };
 
-// A window's title bar (vtable 0x0077b574, 0x540 bytes): its title in black, a close button at the right, two zoom
-// buttons and a camera button (hidden). Dragged, it moves its window, kept partly on the screen.
+// vtable 0x0077b574
 class aTitleBar : public aObject {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x540); }
@@ -63,7 +56,6 @@ class aTitleBar : public aObject {
   // MCX.EXE 2.99.7.2601 @ 0x00619830 ?handleEvent@aTitleBar@@UAEXPAVaEvent@@@Z (aTitleBar::handleEvent)
   void handleEvent(aEvent* event) override;
 
-  // Not virtual.
   // MCX.EXE 2.99.7.2601 @ 0x006197a0 ?SetZoomCallbacks@aTitleBar@@QAEXXZ (aTitleBar::SetZoomCallbacks)
   void SetZoomCallbacks();
   // MCX.EXE 2.99.7.2601 @ 0x006197f0 ?setTitle@aTitleBar@@QAEXPAD@Z (aTitleBar::setTitle)
@@ -79,16 +71,15 @@ class aTitleBar : public aObject {
   // MCX.EXE 2.99.7.2601 @ 0x00619f20 ?ResizeOK@aTitleBar@@QAEHJ@Z (aTitleBar::ResizeOK)
   int32_t ResizeOK(int32_t w);
 
-  aFont* font = nullptr;               // +0x4ac blackFont
+  aFont* font = nullptr;               // +0x4ac
   char title[0x80] = {};               // +0x4b0
-  aCloseButton* closeButton = nullptr;   // +0x530 posts 0xd (close) to the window
-  aButton* zoomButton1 = nullptr;        // +0x534 posts 0x1a
-  aButton* zoomButton2 = nullptr;        // +0x538 posts 0x1b
+  aCloseButton* closeButton = nullptr;   // +0x530
+  aButton* zoomButton1 = nullptr;        // +0x534
+  aButton* zoomButton2 = nullptr;        // +0x538
   aTitleButton* swoopyButton = nullptr;  // +0x53c
 };
 
-// A window with a title bar over it, edges at its left, bottom and right, and a resize corner (vtable 0x0077b440,
-// 0x4c0 bytes). Its own rectangle is the inside; the bar and edges are its children outside it.
+// vtable 0x0077b440
 class aTitleWindow : public aObject {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x4c0); }
@@ -110,12 +101,11 @@ class aTitleWindow : public aObject {
   aObject* leftBar = nullptr;       // +0x4ac
   aObject* bottomBar = nullptr;     // +0x4b0
   aObject* rightBar = nullptr;      // +0x4b4
-  aObject* resizeButton = nullptr;  // +0x4b8 the right edge's child
+  aObject* resizeButton = nullptr;  // +0x4b8
   aTitleBar* titleBar = nullptr;    // +0x4bc
 };
 
-// A drop-down menu (vtable 0x0077b938, 0x5b0 bytes): up to 25 items of 39 characters in whiteFont, each with a
-// callback, a number and a key letter; "::::" is a separator. Let go over an item: its callback, and hidden.
+// vtable 0x0077b938
 class aMenu : public aObject {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x5b0); }
@@ -137,7 +127,6 @@ class aMenu : public aObject {
     if (show != 0) shownOnce = 1;
   }
 
-  // Not virtual.
   // MCX.EXE 2.99.7.2601 @ 0x0061a580 ?ResizeMenu@aMenu@@QAEXXZ (aMenu::ResizeMenu)
   void ResizeMenu();
   // MCX.EXE 2.99.7.2601 @ 0x0061a660 ?AddItem@aMenu@@QAEJPAD@Z (aMenu::AddItem)
@@ -165,35 +154,32 @@ class aMenu : public aObject {
   // MCX.EXE 2.99.7.2601 @ 0x0061ab00 ?GetItemLetter@aMenu@@QAEDF@Z (aMenu::GetItemLetter)
   char GetItemLetter(int16_t index);
 
-  int32_t rightAlign = 0;            // +0x4ac items written against the right edge
+  int32_t rightAlign = 0;            // +0x4ac
   int32_t count = 0;                 // +0x4b0
-  int32_t selected = -1;             // +0x4b4 the item under the cursor
-  char* items = nullptr;             // +0x4b8 25 by 40 (guiHeap)
+  int32_t selected = -1;             // +0x4b4
+  char* items = nullptr;             // +0x4b8
   char letters[25] = {};             // +0x4bc
-  int32_t hasLetters = 0;            // +0x4d8 a letter column drawn at the right
+  int32_t hasLetters = 0;            // +0x4d8
   int32_t itemData[25] = {};         // +0x4dc
-  aFont* font = nullptr;             // +0x540 whiteFont
-  int32_t itemHeight = 0;            // +0x544 the font's height and 8
-  aCallback* callbacks[25] = {};     // +0x548 (guiHeap)
-  int32_t shownOnce = 0;             // +0x5ac set by ShowGUIWindow, never cleared or read
+  aFont* font = nullptr;             // +0x540
+  int32_t itemHeight = 0;            // +0x544
+  aCallback* callbacks[25] = {};     // +0x548
+  int32_t shownOnce = 0;             // +0x5ac
 };
 
-// A titled window of tool buttons in rows (vtable 0x0077ba78, 0x538 bytes), 8 to a row, each 32 by 32. It owns the
-// buttons added to it. Never made by the game (preserved).
+// vtable 0x0077ba78
 class aToolBar : public aTitleWindow {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x538); }
   // MCX.EXE 2.99.7.2601 @ 0x0061ab20 ??0aToolBar@@QAE@XZ (aToolBar::aToolBar)
   aToolBar() = default;
   // MCX.EXE 2.99.7.2601 @ 0x0061ab70 ??_GaToolBar@@UAEPAXI@Z (aToolBar::`vector deleting destructor'): the title
-  // window's.
   ~aToolBar() override = default;
   // MCX.EXE 2.99.7.2601 @ 0x0061aba0 ?init@aToolBar@@UAEJJJJJPAD@Z (aToolBar::init)
   int32_t init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name = nullptr) override;
   // MCX.EXE 2.99.7.2601 @ 0x0061ac00 ?destroy@aToolBar@@UAEXXZ (aToolBar::destroy)
   void destroy() override;
 
-  // Not virtual.
   // MCX.EXE 2.99.7.2601 @ 0x0061ac70 ?AddButton@aToolBar@@QAEJPAVaToolButton@@@Z (aToolBar::AddButton)
   int32_t AddButton(aToolButton* button);
   // MCX.EXE 2.99.7.2601 @ 0x0061acc0 ?RemoveButton@aToolBar@@QAEJJ@Z (aToolBar::RemoveButton)
@@ -215,15 +201,14 @@ class aToolBar : public aTitleWindow {
   }
 
   int32_t count = 0;                  // +0x4c0
-  int16_t maxLength = 0;              // +0x4c4 buttons to a row (init: 8)
+  int16_t maxLength = 0;              // +0x4c4
   aToolButton* buttons[25] = {};      // +0x4c8
-  int32_t horizontal = 1;             // +0x52c rows, not columns
+  int32_t horizontal = 1;             // +0x52c
   int32_t buttonW = 0x20;             // +0x530
   int32_t buttonH = 0x20;             // +0x534
 };
 
-// The same, untitled and of plain buttons (vtable 0x0077bbac, 0x524 bytes), with an insert. Never made by the game
-// (preserved).
+// vtable 0x0077bbac
 class aWindowBar : public aObject {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x524); }
@@ -236,7 +221,6 @@ class aWindowBar : public aObject {
   // MCX.EXE 2.99.7.2601 @ 0x0061afd0 ?destroy@aWindowBar@@UAEXXZ (aWindowBar::destroy)
   void destroy() override;
 
-  // Not virtual.
   // MCX.EXE 2.99.7.2601 @ 0x0061b040 ?InsertButton@aWindowBar@@QAEJPAVaButton@@J@Z (aWindowBar::InsertButton)
   int32_t InsertButton(aButton* button, int32_t index);
   // MCX.EXE 2.99.7.2601 @ 0x0061b0b0 ?AddButton@aWindowBar@@QAEJPAVaButton@@@Z (aWindowBar::AddButton)
@@ -244,7 +228,7 @@ class aWindowBar : public aObject {
   // MCX.EXE 2.99.7.2601 @ 0x0061b100 ?RemoveButton@aWindowBar@@QAEJJ@Z (aWindowBar::RemoveButton)
   int32_t RemoveButton(int32_t index);
   // MCX.EXE 2.99.7.2601 @ 0x0061b190 ?GetButton@aWindowBar@@QAEPAVaButton@@J@Z (aWindowBar::GetButton)
-  aButton* GetButton(int32_t index) { return index > 0x18 || index < 0 ? nullptr : buttons[index]; }  // FIX (A): < 0
+  aButton* GetButton(int32_t index) { return index > 0x18 || index < 0 ? nullptr : buttons[index]; }  // FIX (A): docs/fixes.md (awindow).
   // MCX.EXE 2.99.7.2601 @ 0x0061b1b0 ?SetHorizontal@aWindowBar@@QAEXH@Z (aWindowBar::SetHorizontal)
   void SetHorizontal(int32_t on);
   // MCX.EXE 2.99.7.2601 @ 0x0061b1d0 ?SetMaxLength@aWindowBar@@QAEXF@Z (aWindowBar::SetMaxLength)
@@ -258,15 +242,13 @@ class aWindowBar : public aObject {
   }
 
   int32_t count = 0;              // +0x4ac
-  int16_t maxLength = 0;          // +0x4b0 (init: 8)
+  int16_t maxLength = 0;          // +0x4b0
   aButton* buttons[25] = {};      // +0x4b4
   int32_t horizontal = 1;         // +0x518
   int32_t buttonW = 0x20;         // +0x51c
   int32_t buttonH = 0x20;         // +0x520
 };
 
-// A movie on the screen (the original's aSmackerWindow, 0x4c0 bytes): an aObject that draws a Smacker movie a frame
-// at a time, as fast as the movie's rate lets it, and ends itself after the last. docs/movies.md.
 class aSmackerWindow : public aObject {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x4c0); }
@@ -275,7 +257,7 @@ class aSmackerWindow : public aObject {
   // MCX.EXE 2.99.7.2601 @ 0x0061b350 ??_GaSmackerWindow@@UAEPAXI@Z (aSmackerWindow::`vector deleting destructor')
   ~aSmackerWindow() override = default;
 
-  // The vtable (0x0077bce0): aObject's, with these over it and one slot more.
+  // vtable 0x0077bce0
   // MCX.EXE 2.99.7.2601 @ 0x0061b550 ?destroy@aSmackerWindow@@UAEXXZ (aSmackerWindow::destroy)
   void destroy() override;
   // MCX.EXE 2.99.7.2601 @ 0x0061b340 ?resize@aSmackerWindow@@UAEXJJ@Z (aSmackerWindow::resize): nothing.
@@ -283,7 +265,6 @@ class aSmackerWindow : public aObject {
   // MCX.EXE 2.99.7.2601 @ 0x0061b8c0 ?draw@aSmackerWindow@@UAEXXZ (aSmackerWindow::draw)
   void draw() override;
   // MCX.EXE 2.99.7.2601 @ 0x0061b910 ?findObject@aSmackerWindow@@UAEPAVaObject@@JJ@Z (aSmackerWindow::findObject):
-  // never under the cursor.
   aObject* findObject(int32_t, int32_t) override { return nullptr; }
   // MCX.EXE 2.99.7.2601 @ 0x0061b690 ?display@aSmackerWindow@@UAEXXZ (aSmackerWindow::display)
   void display() override;
@@ -293,7 +274,6 @@ class aSmackerWindow : public aObject {
   // (vtable +0x134, its own slot)
   virtual void endSmackerMovie();
 
-  // Not virtual.
   // MCX.EXE 2.99.7.2601 @ 0x0061b380 ?init@aSmackerWindow@@QAEJPAUtagRECT@@PAUtagPOINT@@@Z (aSmackerWindow::init)
   int32_t init(const GuiRect* r, const GuiPoint* at);
   using aObject::init;
@@ -303,41 +283,32 @@ class aSmackerWindow : public aObject {
   // MCX.EXE 2.99.7.2601 @ 0x0061b8d0 ?doAdvance@aSmackerWindow@@QAEHXZ (aSmackerWindow::doAdvance)
   int32_t doAdvance();
 
-  // The fields, after aObject's.
-  Smack* smack = nullptr;        // +0x4ac the movie (SmackOpen's)
-  int32_t firstFrame = 1;        // +0x4b0 the next display wipes first
-  PANE* moviePane = nullptr;     // +0x4b4 in a window: where it is drawn, a pane over a window of its own
-  int32_t fullScreen = 0;        // +0x4b8 the movie the screen shows alone (aSystem::startSmackerMovie's last)
-  int32_t surfaceType = 0;       // +0x4bc full screen: SmackDDSurfaceType's
+  Smack* smack = nullptr;        // +0x4ac
+  int32_t firstFrame = 1;        // +0x4b0
+  PANE* moviePane = nullptr;     // +0x4b4
+  int32_t fullScreen = 0;        // +0x4b8
+  int32_t surfaceType = 0;       // +0x4bc
 };
 
-// What the shell does to end a movie it holds (inline in WndProc, aSystem::run, UpdateDisplay): its end (vtable
-// +0x134), its destroy (+8) and its delete; the holder cleared.
 void endMovie(aSmackerWindow*& movie);
 
 // MCX.EXE 2.99.7.2601 @ 0x007ab144 ?smackWindowPointer@@3PAVaObject@@A: the window aSystem::startSmackerMovie used
-// last (written, never read).
 extern aObject* smackWindowPointer;
 
-// The start-up animation (vtable 0x0077be18, 0x4c8 bytes; never made: preserved): a full-screen script, a step each
-// display, of art.pak's shapes 0x2d to 0x2f, lines, the line font's text and sounds, then static. docs/gui.md, "The
-// start-up animation".
+// vtable 0x0077be18
 class aStartupWindow : public aObject {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x4c8); }
   // MCX.EXE 2.99.7.2601 @ 0x0061b940 ??0aStartupWindow@@QAE@XZ (aStartupWindow::aStartupWindow)
   aStartupWindow();
   // MCX.EXE 2.99.7.2601 @ 0x0061ba70 ??_EaStartupWindow@@UAEPAXI@Z (aStartupWindow::`vector deleting destructor'):
-  // aObject's destructor only.
   ~aStartupWindow() override = default;
 
-  // The vtable: aObject's, with these over it.
   // MCX.EXE 2.99.7.2601 @ 0x0061baa0 ?destroy@aStartupWindow@@UAEXXZ (aStartupWindow::destroy)
   void destroy() override;
   // MCX.EXE 2.99.7.2601 @ 0x0061ba40 ?resize@aStartupWindow@@UAEXJJ@Z (aStartupWindow::resize): nothing.
   void resize(int32_t, int32_t) override {}
   // MCX.EXE 2.99.7.2601 @ 0x0061ba50 ?setState@aStartupWindow@@UAEXJ@Z (aStartupWindow::setState): the script's
-  // step.
   void setState(int32_t newState) override {
     field4bc = 0;
     step = newState;
@@ -347,7 +318,6 @@ class aStartupWindow : public aObject {
   // MCX.EXE 2.99.7.2601 @ 0x0061bc10 ?display@aStartupWindow@@UAEXXZ (aStartupWindow::display)
   void display() override;
 
-  // Not virtual.
   // MCX.EXE 2.99.7.2601 @ 0x0061d4a0 ?setup@aStartupWindow@@QAEJXZ (aStartupWindow::setup)
   int32_t setup();
   // MCX.EXE 2.99.7.2601 @ 0x0061bb00 ?doStatic@aStartupWindow@@QAEXXZ (aStartupWindow::doStatic)
@@ -355,26 +325,21 @@ class aStartupWindow : public aObject {
   // MCX.EXE 2.99.7.2601 @ 0x0061bbf0 ?endStatic@aStartupWindow@@QAEXXZ (aStartupWindow::endStatic)
   void endStatic();
 
-  // The fields, after aObject's. The original's constructor left +0x4b0 and +0x4b4 as its block held them (destroy
-  // frees them, setup or none); the port's objects start at 0 (heapObjectNew).
-  uint8_t* bunkerShapes = nullptr;  // +0x4ac art.pak's packet 0x2d (malloc's), drawn in the middle
-  uint8_t* uplinkShapes = nullptr;  // +0x4b0 packet 0x2e
-  uint8_t* staticShapes = nullptr;  // +0x4b4 packet 0x2f: shapes 0 and 1 over the static
-  int32_t step = 0;                 // +0x4b8 the display about to be shown, from 0
-  int32_t field4bc = 0;             // +0x4bc set to 0 (setState, setup), never read
-  int32_t pen = 0;                  // +0x4c0 the text's width so far, where the next letters go
-  int32_t satellite = 0;            // +0x4c4 setup's 0 to 11: the point in satPos the link goes to
+  uint8_t* bunkerShapes = nullptr;  // +0x4ac
+  uint8_t* uplinkShapes = nullptr;  // +0x4b0
+  uint8_t* staticShapes = nullptr;  // +0x4b4
+  int32_t step = 0;                 // +0x4b8
+  int32_t field4bc = 0;             // +0x4bc
+  int32_t pen = 0;                  // +0x4c0
+  int32_t satellite = 0;            // +0x4c4
 };
 
 // MCX.EXE 2.99.7.2601 @ 0x007ab230 ?satPos@@3PAVlong_vector_2d@@A: the twelve satellites' points (x, y), set by
-// aStartupWindow's constructor.
 extern int32_t satPos[12][2];
 // MCX.EXE 2.99.7.2601 @ 0x007ab29c ?noiseSample@@3JA: what the start-up's static sound (0x21) gave.
 extern int32_t noiseSample;
 
-// The camera's window: a holder whose panes are the views, with a title bar above it (no close button), a two-pixel
-// bar down each side and along the bottom, and the resize corner (art 0x29) at the bottom right. Vtable 0x0077bf4c,
-// 0x4d4 bytes.
+// vtable 0x0077bf4c
 class aEmptyTitleWindow : public aHolderObject {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x4d4); }
@@ -391,7 +356,6 @@ class aEmptyTitleWindow : public aHolderObject {
   // MCX.EXE 2.99.7.2601 @ 0x0061dd70 ?handleEvent@aEmptyTitleWindow@@UAEXPAVaEvent@@@Z (aEmptyTitleWindow::handleEvent)
   void handleEvent(aEvent* event) override;
   // MCX.EXE 2.99.7.2601 @ 0x0061deb0 ?setBackColor@aEmptyTitleWindow@@UAEXJ@Z (aEmptyTitleWindow::setBackColor)
-  // The title bar's.
   void setBackColor(int32_t color) override;
   // MCX.EXE 2.99.7.2601 @ 0x0061de90 ?setTitle@aEmptyTitleWindow@@QAEXPAD@Z (aEmptyTitleWindow::setTitle)
   void setTitle(const char* text);

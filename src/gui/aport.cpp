@@ -1,4 +1,3 @@
-// The interface's drawing surfaces (the original's L:\mcx\gui\Aport.cpp): docs/gui.md.
 #include "gui/aport.h"
 
 #include <cstdio>
@@ -24,8 +23,6 @@ void guiHeapDelete(void* p) { heapObjectDelete(guiHeap, p); }
 
 aPort::~aPort() { aPort::destroy(); }
 
-// A w by h window (its pixels from guiHeap; the screen's port has none until aLockScreen gives it the screen's) and a
-// pane on all of it, unless the size is already that. 3: no memory.
 int32_t aPort::init(int32_t w, int32_t h) {
   if (w == widthValue && h == heightValue) return 0;
   if (bitmapValue) {
@@ -55,7 +52,6 @@ int32_t aPort::init(int32_t w, int32_t h) {
   return 0;
 }
 
-// The GIF in art.pak's packet, at its size.
 int32_t aPort::init(int32_t artPacket) {
   if (artFile->seekPacket(artPacket) != 0) {
     Fatal(0, "Art packet not found", nullptr);
@@ -72,7 +68,6 @@ int32_t aPort::init(int32_t artPacket) {
   const uint32_t resolution = VFX_GIF_resolution(gif, size);
   uint8_t* work = static_cast<uint8_t*>(std::malloc(0x502e));
   if (!work) Fatal(3, "Not enough memory to decode gif file", nullptr);
-  // Quirk (kept): a size that can't be made leaves the GIF and the work buffer unfreed.
   if (const int32_t error = init(int32_t(resolution >> 16), int32_t(resolution & 0xffff))) return error;
   VFX_GIF_draw(frameValue, gif, work, size);
   guiHeap->free(gif);
@@ -80,8 +75,6 @@ int32_t aPort::init(int32_t artPacket) {
   return 0;
 }
 
-// An 8-bit picture file (a TGA: 18 bytes of header with the width and height at +0xc and +0xe, 768 of colors, then
-// the pixels, copied as they are) from <artPath>, at its size. On planet 1 the "x_" file first. -2: not read.
 int32_t aPort::init(const char* fileName) {
   File file;
   char path[252];
@@ -95,7 +88,7 @@ int32_t aPort::init(const char* fileName) {
     if (file.open(path, READ, 50) != 0) {
       std::snprintf(path, sizeof path, "%s", fileName);
       if (file.open(path, READ, 50) != 0) {
-        // FIX (A): the original's message buffer is 52 bytes; a longer message ran on into its other locals.
+        // FIX (A): docs/fixes.md (aPort::init).
         char message[256 + 20];
         std::snprintf(message, sizeof message, "Error reading '%s'", path);
         GeneralMsg(message);
@@ -110,7 +103,7 @@ int32_t aPort::init(const char* fileName) {
     GeneralMsg(message);
     return -2;
   }
-  // FIX (A): the original falls back on VirtualAlloc when malloc fails; here a failed malloc is the end.
+  // FIX (A): docs/fixes.md (aPort::init).
   uint8_t* data = static_cast<uint8_t*>(std::malloc(size));
   if (!data) {
     char message[204];
@@ -148,7 +141,6 @@ void aPort::destroy() {
   }
 }
 
-// A new size: new pixels (not kept; the screen's port keeps its own), the window and pane made to fit.
 int32_t aPort::resize(int32_t w, int32_t h) {
   if (this != screenPort) {
     if (bitmapValue->buffer) guiHeap->free(bitmapValue->buffer);
@@ -164,7 +156,6 @@ int32_t aPort::resize(int32_t w, int32_t h) {
   return 0;
 }
 
-// The port's pixels onto the target pane at x, y: all of them, or with color 0 left out (transparent).
 void aPort::copyTo(PANE* target, int32_t x, int32_t y, int32_t transparent) {
   if (transparent != 0) {
     WINDOW* window = frameValue->window;
@@ -179,7 +170,6 @@ void* aPort::bits() {
   return bitmapValue->buffer;
 }
 
-// aPort::init's work with the pixels from the C library, and made again whatever the size. 3: no memory.
 int32_t aScrollPort::init(int32_t w, int32_t h) {
   if (WINDOW* old = bitmapValue) {
     if (old->buffer) std::free(old->buffer);
@@ -193,7 +183,7 @@ int32_t aScrollPort::init(int32_t w, int32_t h) {
   window->stencil = nullptr;
   window->shadow = nullptr;
   if (this != screenPort) {
-    // FIX (A): zeroed; the original's pixels are whatever malloc held until the box is drawn (shown if it isn't).
+    // FIX (A): docs/fixes.md (aScrollPort::init).
     window->buffer = static_cast<uint8_t*>(std::calloc(size_t(w) * size_t(h), 1));
     if (!window->buffer) return 3;
   }
@@ -210,7 +200,6 @@ int32_t aScrollPort::init(int32_t w, int32_t h) {
   return 0;
 }
 
-// The pixels, window and pane freed; the size left as it was (aPort's destructor then sets it to -1).
 void aScrollPort::destroy() {
   if (bitmapValue) {
     if (bitmapValue->buffer) std::free(bitmapValue->buffer);
@@ -223,11 +212,10 @@ void aScrollPort::destroy() {
   }
 }
 
-// aPort::resize with the pixels from the C library.
 int32_t aScrollPort::resize(int32_t w, int32_t h) {
   if (this != screenPort) {
     if (bitmapValue->buffer) std::free(bitmapValue->buffer);
-    bitmapValue->buffer = static_cast<uint8_t*>(std::calloc(size_t(w) * size_t(h), 1));  // FIX (A), as init's
+    bitmapValue->buffer = static_cast<uint8_t*>(std::calloc(size_t(w) * size_t(h), 1));  // FIX (A): docs/fixes.md (aScrollPort::resize).
   }
   heightValue = h;
   bitmapValue->x_max = w - 1;

@@ -1,4 +1,4 @@
-// FIX (A): Windows' side of the game's input (gui/winput.h, docs/input.md).
+// FIX (A): docs/fixes.md (winput).
 #include "gui/winput.h"
 
 #include <deque>
@@ -10,10 +10,9 @@ namespace {
 
 struct Queued {
   DisplayMessage message;
-  int32_t x, y;  // the cursor when it was posted
+  int32_t x, y;
 };
 
-// The mouse thread (MouseTimer) reads the cursor while the main thread feeds it.
 std::mutex lock;
 std::deque<Queued> queue;
 bool down[256] = {};
@@ -24,7 +23,6 @@ int32_t lastX = 0, lastY = 0;
 bool capture = false;
 int32_t cursorCount = 0;
 
-// A key's lParam: the repeat count 1, the scan code, extended, Alt held (context), the key's state before, up.
 intptr_t keyParam(uint8_t scan, bool extended, bool wasDown, bool up) {
   uint32_t l = 1u | uint32_t(scan) << 16;
   if (extended) l |= 1u << 24;
@@ -38,7 +36,6 @@ void postLocked(uint32_t message, uintptr_t wParam, intptr_t lParam) {
   queue.push_back(Queued{DisplayMessage{message, wParam, lParam}, cursorX, cursorY});
 }
 
-// Windows' code page 1252 for a Unicode character, 0 for one it doesn't have.
 uint8_t cp1252(uint32_t c) {
   if (c < 0x80 || (c >= 0xa0 && c <= 0xff)) return uint8_t(c);
   static const uint16_t high[32] = {0x20ac, 0,      0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
@@ -91,7 +88,6 @@ void key(uint8_t vk, uint8_t scan, bool extended, bool isDown) {
     }
     down[vk] = true;
   }
-  // Alt itself, keys with Alt held (not with Ctrl too) and F10 are the system's keys.
   const bool system = vk == VK_F10 || vk == VK_MENU || (down[VK_MENU] && !down[VK_CONTROL]);
   const intptr_t l = keyParam(scan, extended, wasDown, !isDown);
   if (isDown)
@@ -148,7 +144,6 @@ void translate(const DisplayMessage& m) {
     else if (vk >= '0' && vk <= '9')
       ch = vk;
   }
-  // Posted ahead of what waits, as TranslateMessage's comes next.
   if (ch != 0) queue.push_front(Queued{DisplayMessage{message, ch, m.lParam}, lastX, lastY});
 }
 
@@ -164,7 +159,6 @@ void mouseButton(MouseButton button, bool isDown, int32_t clicks) {
   } else {
     down[vk] = false;
   }
-  // wParam: MK_LBUTTON 1, MK_RBUTTON 2, MK_SHIFT 4, MK_CONTROL 8, MK_MBUTTON 0x10.
   uintptr_t keys = (down[VK_LBUTTON] ? 1 : 0) | (down[VK_RBUTTON] ? 2 : 0) | (down[VK_SHIFT] ? 4 : 0) |
                    (down[VK_CONTROL] ? 8 : 0) | (down[VK_MBUTTON] ? 0x10 : 0);
   const uint32_t message = !isDown ? base + 1 : clicks >= 2 ? base + 2 : base;
@@ -179,7 +173,6 @@ void mouseMove(int32_t x, int32_t y) {
   cursorY = y;
   const uintptr_t keys = (down[VK_LBUTTON] ? 1 : 0) | (down[VK_RBUTTON] ? 2 : 0) | (down[VK_SHIFT] ? 4 : 0) |
                          (down[VK_CONTROL] ? 8 : 0) | (down[VK_MBUTTON] ? 0x10 : 0);
-  // Windows keeps one WM_MOUSEMOVE waiting, at the latest place.
   for (auto& q : queue)
     if (q.message.message == WM_MOUSEMOVE) {
       q.message.wParam = keys;

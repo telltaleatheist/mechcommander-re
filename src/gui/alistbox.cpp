@@ -1,4 +1,3 @@
-// The interface's list box and combo box (the original's L:\mcx\gui\Alistbox.cpp): docs/gui.md.
 #include "gui/alistbox.h"
 
 #include <cstdlib>
@@ -15,7 +14,6 @@
 #include "gui/events.h"
 
 namespace {
-// The scroll bar told the first line shown, without telling the list back (0x6b).
 void setBarPosition(aScrollBar* bar, int32_t position) {
   aEvent e;
   e.clear();
@@ -24,7 +22,6 @@ void setBarPosition(aScrollBar* bar, int32_t position) {
   bar->handleEvent(&e);
 }
 
-// The 40-byte line, cut to 39 characters in the caller's string first.
 void copyItem(char* to, char* item) {
   if (std::strlen(item) > 0x27) item[0x27] = 0;
   std::strcpy(to, item);
@@ -35,8 +32,6 @@ void CloseListOnMousedown(aObject* list, aEvent* e) {
   if (e->type == EVENT_LEFT_DOWN) aPostMessage(list->parent, 0x15);
 }
 
-// aObject's init, greyFont, the scroll bar made (not set up), the height rounded up to whole lines, the lines'
-// buffer, back color 0. -0x4522ffff without the buffer.
 int32_t aListBox::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   const int32_t error = aObject::init(atX, atY, w, h, name);
   if (error != 0) return error;
@@ -52,7 +47,6 @@ int32_t aListBox::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const cha
   return 0;
 }
 
-// Quirk (kept): a scroll bar never activated is deleted without its destroy (it was never set up).
 void aListBox::destroy() {
   if (items) {
     guiHeap->free(items);
@@ -68,9 +62,6 @@ void aListBox::destroy() {
   aObject::destroy();
 }
 
-// Left down: the keys and the mouse taken, the line under the cursor selected. Dragged: the line under it, or a
-// line scrolled when above or below the box. Page Up, Page Down, End, Home, Up and Down. 0x6c: the scroll bar
-// moved. Drawn when something changed, then aObject's handling.
 void aListBox::handleEvent(aEvent* e) {
   const int32_t visible = height() / itemHeight;
   bool redraw = false;
@@ -118,7 +109,7 @@ void aListBox::handleEvent(aEvent* e) {
     }
     case EVENT_KEY_DOWN:
       switch (e->key) {
-        case 0x21:  // Page Up
+        case 0x21:
           top -= height() / itemHeight;
           if (top < 0) top = 0;
           if (scrollActive != 0) setBarPosition(scrollBar, top);
@@ -129,7 +120,7 @@ void aListBox::handleEvent(aEvent* e) {
           }
           redraw = true;
           break;
-        case 0x22: {  // Page Down
+        case 0x22: {
           const int32_t old = top;
           top = old + visible;
           if (count < old + visible + visible) top = count - visible;
@@ -142,21 +133,21 @@ void aListBox::handleEvent(aEvent* e) {
           redraw = true;
           break;
         }
-        case 0x23:  // End
+        case 0x23:
           top = count - visible;
           if (scrollActive != 0) setBarPosition(scrollBar, top);
           selected = count - 1;
           highlighted = count - 1;
           redraw = true;
           break;
-        case 0x24:  // Home
+        case 0x24:
           top = 0;
           if (scrollActive != 0) setBarPosition(scrollBar, 0);
           selected = 0;
           highlighted = 0;
           redraw = true;
           break;
-        case 0x26:  // Up
+        case 0x26:
           if (highlighted < 1) break;
           selected--;
           if (selected < top) {
@@ -166,7 +157,7 @@ void aListBox::handleEvent(aEvent* e) {
           highlighted = selected;
           redraw = true;
           break;
-        case 0x28:  // Down
+        case 0x28:
           if (highlighted >= count - 1 || highlighted == -1) break;
           selected++;
           if (top + visible <= selected) {
@@ -194,8 +185,6 @@ void aListBox::handleEvent(aEvent* e) {
   aObject::handleEvent(e);
 }
 
-// Its back color, aObject's draw, a box in color 0xf, then the lines from top while whole ones fit: the selected
-// one filled with 0xb, each at 2 and 4 below a line across its top.
 void aListBox::draw() {
   char* line = items + top * 0x28;
   VFX_pane_wipe(portValue->frame(), backColorValue);
@@ -216,8 +205,7 @@ void aListBox::draw() {
         std::memset(bits + width() * row + 1, 0xb, size_t(uint32_t(fill)));
       }
     }
-    // FIX (A): a row above the first line (the top below 0: End or Page Down with fewer lines than it shows) wrote
-    // the 40 bytes before the lines as text in the original; here it has none.
+    // FIX (A): docs/fixes.md (aListBox::draw).
     if (index >= 0) aFont::writeString(font, portValue->frame(), 2, atY + 4, reinterpret_cast<uint8_t*>(line), -1);
     VFX_line_draw(portValue->frame(), 1, atY, width() - 2, atY, 0, 0xf);
     line += 0x28;
@@ -226,7 +214,6 @@ void aListBox::draw() {
   } while (atY + itemHeight <= height());
 }
 
-// Without a scroll bar the box grows to show every line; with one, its maximum set.
 int32_t aListBox::AddItem(char* item) {
   const int32_t n = count;
   if (n > 99) return -0x1111ffff;
@@ -244,7 +231,7 @@ int32_t aListBox::AddItem(char* item) {
   return 0;
 }
 
-// -0x1111fffd past the last. FIX (A): a negative index wrote before the buffer in the original; here it is refused.
+// FIX (A): docs/fixes.md (aListBox::ChangeItemString).
 int32_t aListBox::ChangeItemString(int16_t index, char* item) {
   if (index >= count || index < 0) return -0x1111fffd;
   copyItem(items + index * 0x28, item);
@@ -258,7 +245,6 @@ int32_t aListBox::SelectItem(int16_t index) {
   return 0;
 }
 
-// The scroll bar set up beside the box (one past its right), the box's height, shown only when lines are hidden.
 int32_t aListBox::ActivateScrollbar() {
   const int32_t h = height();
   const int32_t lineHeight = itemHeight;
@@ -277,16 +263,12 @@ int32_t aListBox::ActivateScrollbar() {
   return 0;
 }
 
-// Nothing past the last. FIX (A): a negative index (nothing selected: -1) gave the 40 bytes before the buffer in
-// the original; here nothing.
+// FIX (A): docs/fixes.md (aListBox::GetItemString).
 char* aListBox::GetItemString(int16_t index) {
   if (index >= count || index < 0) return nullptr;
   return items + index * 0x28;
 }
 
-// aObject's init; the list (hidden) below it; the button (art 0xe, 0xf; its callback posts 0x15 here) at the right;
-// the text box (not typed into) filling the rest; back color 3. Quirk (kept): the button is made h wide and w high
-// before its picture sizes it.
 int32_t aComboBox::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   const int32_t error = aObject::init(atX, atY, w, h, name);
   if (error != 0) return error;
@@ -335,8 +317,6 @@ void aComboBox::destroy() {
   aObject::destroy();
 }
 
-// 0x15 (the button, or a click in the list): the list shown, or hidden with its selected line put in the text box.
-// Nothing else is handled.
 void aComboBox::handleEvent(aEvent* e) {
   if (e->type != 0x15) return;
   aListBox* l = list;
@@ -369,7 +349,6 @@ void aComboBox::resize(int32_t w, int32_t h) {
   draw();
 }
 
-// The list's line changed, and the text box's when it is the selected one.
 int32_t aComboBox::ChangeItemString(int16_t index, char* item) {
   aListBox* l = list;
   const int32_t error = l->ChangeItemString(index, item);

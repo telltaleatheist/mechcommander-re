@@ -1,5 +1,3 @@
-// The original's G:\mcx\gui\Awindow.cpp: title bars and windows, menus, button bars (docs/gui.md), and a Smacker
-// movie on the screen (docs/movies.md).
 #include "gui/awindow.h"
 
 #include <algorithm>
@@ -30,20 +28,13 @@
 aObject* smackWindowPointer = nullptr;
 
 namespace {
-// The screen's buffer wiped: the original's loops, 640 by 480 at a byte a pixel (0x12c00 dwords), or at two
-// (0x25800, the 16-bit mode of a full-screen movie). FIX (A): the port's screen is always a byte a pixel, so the
-// 16-bit wipe wipes the one.
+// FIX (A): docs/fixes.md (window).
 void wipeScreen() {
   uint8_t* p = screenPort->frame()->window->buffer;
   std::memset(p, 0, 640 * 480);
 }
 
-// The movie the screen shows alone, full screen: the original's DirectDraw way (fullScreen && gFullScreen), the
-// screen in 16 bits and the movie drawn straight onto it in true colors. Otherwise the window's way: drawn into a
-// buffer of its own with its colors remapped to the screen's, then copied. FIX (A): the port's screen is the same
-// 8-bit screen in a window and full screen, so that movie takes the full-screen way in both, drawn in its own
-// colors (the original's window mode remapped it to the colors before it, then put its own up a frame early:
-// docs/movies.md).
+// FIX (A): docs/fixes.md (aSmackerWindow).
 bool directDraw(const aSmackerWindow* w) { return w->fullScreen != 0; }
 }  // namespace
 
@@ -56,9 +47,6 @@ int32_t aSmackerWindow::init(const GuiRect* r, const GuiPoint* at) {
   return aObject::init(left, top, r->right, r->bottom, nullptr);
 }
 
-// The movie taken on. In a window: a pane like the window's frame, over a window of its own as big as the screen up
-// to the frame's far corner (the movie is drawn there, then copied), and the movie's colors remapped to the
-// screen's. -0x2b2c0000 when there was no memory for it.
 int32_t aSmackerWindow::startSmackerMovie(Smack* movie, int32_t full) {
   fullScreen = full;
   smack = movie;
@@ -87,18 +75,13 @@ int32_t aSmackerWindow::startSmackerMovie(Smack* movie, int32_t full) {
     std::memcpy(colors, application->palette, 768);
     SmackColorRemap(smack, colors, 0x100, 0);
   } else {
-    // FIX (A): the original's field4c8 = 0, resetDirectDraw(width, height, 16) and SmackDDSurfaceType of the
-    // primary surface (-1, a surface it can't draw on: the movie ends). The port's screen stays 8 bits: the movie
-    // draws its own color numbers onto it (surface type 0) and its colors go on the screen (checkSmackerPalette).
+    // FIX (A): docs/fixes.md (aSmackerWindow::startSmackerMovie).
     application->field4c8 = 0;
     surfaceType = 0;
   }
   return 0;
 }
 
-// The movie closed and the window let go: its pane, its window and its pixels (in a window), then aObject's and off
-// the screen. Quirk (kept): Escape ends a movie (endSmackerMovie destroys it) and UpdateDisplay then ends and
-// destroys it again; everything let go is cleared, so the second time does nothing more.
 void aSmackerWindow::destroy() {
   SmackClose(smack);
   smack = nullptr;
@@ -115,7 +98,6 @@ void aSmackerWindow::destroy() {
   events.screenWindow->removeChild(this);
 }
 
-// Over: the movie closed, movieOver set (UpdateDisplay lets the window go), the window destroyed.
 void aSmackerWindow::endSmackerMovie() {
   SmackClose(smack);
   smack = nullptr;
@@ -123,10 +105,7 @@ void aSmackerWindow::endSmackerMovie() {
   destroy();
 }
 
-// At a frame with new colors: in a window, the movie's remapped to the screen's; the movie the screen shows alone,
-// when the game isn't full screen, puts its own on the screen (activateSmackerPalette). FIX (A): that movie always
-// takes the original's full-screen way (directDraw), where the colors were the library's business: display puts
-// them up.
+// FIX (A): docs/fixes.md (aSmackerWindow::checkSmackerPalette).
 void aSmackerWindow::checkSmackerPalette() {
   if (smack->NewPalette == 0) return;
   if (fullScreen == 0) {
@@ -138,16 +117,13 @@ void aSmackerWindow::checkSmackerPalette() {
   }
 }
 
-// Each frame: the movie drawn into its window's buffer (the first time over a wipe), the frame advanced when its time
-// has come (movieOver after the last), and the buffer copied to the screen. Hidden, nothing; with no movie, the
-// buffer (or the screen, for the movie the screen shows alone) wiped.
 void aSmackerWindow::display() {
   if (showing == 0) return;
   if (IsHidden() != 0 && slide == 0) return;
   Smack* s = smack;
   if (!s) {
     if (fullScreen != 0) {
-      wipeScreen();  // full screen 16 bits (0x25800 dwords), in a window 8 (0x12c00): FIX (A), the one
+      wipeScreen();  // FIX (A): docs/fixes.md (aSmackerWindow::display).
       return;
     }
     VFX_pane_wipe(moviePane, 0);
@@ -164,7 +140,6 @@ void aSmackerWindow::display() {
     top = uint32_t(pane->y0);
     left = uint32_t(pane->x0);
   } else {
-    // Straight onto the screen (the original's locked primary surface, in the surface's format).
     flags = uint32_t(surfaceType);
     buffer = frame()->window->buffer;
     pitch = uint32_t(frame()->window->x_max + 1);
@@ -176,12 +151,11 @@ void aSmackerWindow::display() {
     if (fullScreen == 0)
       VFX_pane_wipe(moviePane, 0);
     else
-      wipeScreen();  // 16 bits full screen, 8 in a window: FIX (A), as above
+      wipeScreen();  // FIX (A): docs/fixes.md (aSmackerWindow::display).
     firstFrame = 0;
   }
   if (SmackWait(smack) == 0) {
-    // FIX (A): in its 16-bit mode the library drew each frame in its own colors; on the 8-bit screen they go up as
-    // the frame is drawn (checkSmackerPalette, after it, would put up the next frame's: SmackNextFrame reads them).
+    // FIX (A): docs/fixes.md (aSmackerWindow::display).
     if (directDraw(this) && smack->NewPalette) application->activateSmackerPalette(smack->Palette);
     if (doAdvance() == 0) shell.movieOver = 1;
   }
@@ -192,7 +166,6 @@ void aSmackerWindow::draw() {
   if (smack) aObject::draw();
 }
 
-// The frame read last decoded, then the next read; 0 at the last (it isn't read past).
 int32_t aSmackerWindow::doAdvance() {
   Smack* s = smack;
   SmackDoFrame(s);
@@ -209,10 +182,8 @@ void endMovie(aSmackerWindow*& movie) {
   movie = nullptr;
 }
 
-// ---- The title bar and the window it tops ----
 
 namespace {
-// The original's `if (p) { p->destroy(); delete p; } p = 0` on each child it made.
 template <typename T>
 void dropChild(T*& slot) {
   if (T* o = slot) {
@@ -222,8 +193,6 @@ void dropChild(T*& slot) {
   }
 }
 
-// After a drag (and while one goes on): a title bar wholly off the scroll rect brings its window back to the edge it
-// left by (as far as the bar's left, right, top or bottom).
 void keepTitleOnScreen(aTitleBar* bar, const GuiRect& r) {
   aObject* w = bar->parent;
   if (bar->frame()->x0 > r.right) w->moveTo(r.right, w->frame()->y0, 0);
@@ -238,8 +207,7 @@ GuiRect scrollRect() {
 }
 }  // namespace
 
-// The button's parent's parent is the window. Held: the window sized so its bottom right is under the cursor, and
-// drawn. FIX (A): the original's SetCapture and ReleaseCapture are the grab's and the release's.
+// FIX (A): docs/fixes.md (handleResizeButtonEvent).
 void handleResizeButtonEvent(aObject* button, aEvent* e) {
   if (!button->parent) return;
   aObject* window = button->parent->parent;
@@ -264,8 +232,6 @@ void handleResizeButtonEvent(aObject* button, aEvent* e) {
   }
 }
 
-// Left down: the button takes the mouse. Up, holding it, in a window with a camera: the camera's swoopy flag
-// flipped, the mouse let go. Quirk (kept): with no window or camera the button keeps the mouse.
 void handleSwoopyButtonEvent(aObject* button, aEvent* e) {
   if (e->type == EVENT_LEFT_DOWN) {
     application->grab(button);
@@ -320,9 +286,6 @@ void rightBarPaint(aObject* o) {
   VFX_line_draw(o->port()->frame(), 1, 0, 1, o->height() - 1, 0, 0xe);
 }
 
-// Gray (8), its title in blackFont (" " for none). The buttons, each 4 by 4 until its picture sizes it: close at
-// the right (art 0x12/0x13), the zooms at the left (0x14/0x15, 0x16/0x17) and the camera button left of close
-// (0x18/0x19), those three hidden. 0, or the first error (the buttons aren't checked for memory).
 int32_t aTitleBar::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   int32_t error = aObject::init(atX, atY, w, h, name);
   if (error != 0) return error;
@@ -375,7 +338,6 @@ void aTitleBar::destroy() {
   aObject::destroy();
 }
 
-// The zoom buttons post 0x1a and 0x1b to the window.
 void aTitleBar::SetZoomCallbacks() {
   if (aObject* window = parent) {
     zoomButton1->callback()->setMessage(window, 0x1a);
@@ -383,14 +345,12 @@ void aTitleBar::SetZoomCallbacks() {
   }
 }
 
-// FIX (A): the original's strcpy has no bound; a title past 127 characters is cut there instead of running over
-// the buttons' pointers.
+// FIX (A): docs/fixes.md (aTitleBar::setTitle).
 void aTitleBar::setTitle(const char* text) {
   std::strncpy(title, text, sizeof(title) - 1);
   title[sizeof(title) - 1] = '\0';
 }
 
-// Shown, its callback posts 0xd (close) to the window.
 void aTitleBar::showCloseButton(int32_t show) {
   if (!closeButton) return;
   closeButton->ShowGUIWindow(show);
@@ -410,14 +370,12 @@ void aTitleBar::showSwoopyButton(int32_t show) {
   if (swoopyButton) swoopyButton->ShowGUIWindow(show);
 }
 
-// The close and camera buttons kept at the right.
 void aTitleBar::resize(int32_t w, int32_t h) {
   aObject::resize(w, h);
   closeButton->moveTo(widthValue - closeButton->width(), 0, 0);
   swoopyButton->moveTo(widthValue - closeButton->width() - swoopyButton->width(), 0, 0);
 }
 
-// Wide enough for the buttons shown: 4, or close's width and 5, and each zoom's width and 1.
 int32_t aTitleBar::ResizeOK(int32_t w) {
   int32_t need = 4;
   if (closeButton && closeButton->IsShowing()) need = closeButton->width() + 5;
@@ -426,8 +384,6 @@ int32_t aTitleBar::ResizeOK(int32_t w) {
   return w >= need;
 }
 
-// Its back color, a light line along the top and down the left (0xe), a dark one (3) along the bottom as wide as
-// the window and 2; the title 3 in (past the zoom buttons when they show), 3 down.
 void aTitleBar::draw() {
   VFX_pane_wipe(portValue->frame(), backColor());
   VFX_line_draw(portValue->frame(), 0, 0, width(), 0, 0, 0xe);
@@ -444,12 +400,9 @@ void aTitleBar::draw() {
   aObject::draw();
 }
 
-// Left down: the window brought to the front (the screen redrawn) if it isn't, the mouse taken, the window's drag
-// started. Moved, holding it: the window follows the cursor (unless over an object at depth 100), kept partly on
-// the screen. Up: the same, the window's children from the tenth shown, the object under the cursor entered.
 void aTitleBar::handleEvent(aEvent* e) {
   aObject* window = parent;
-  // FIX (A): a bar with no window reads its window through null in the original (a crash); here only its paint.
+  // FIX (A): docs/fixes.md (aTitleBar::handleEvent).
   if (!window && e->type != EVENT_PAINT) return;
   switch (e->type) {
     case EVENT_LEFT_DOWN: {
@@ -499,9 +452,6 @@ void aTitleBar::handleEvent(aEvent* e) {
   }
 }
 
-// Clear (not transparent). The bar 13 high over it, 12 wider (from 2 left of it), its edges: the left 2 wide, the
-// bottom 2 high and 4 wider, the right 10 wide and 2 taller with the resize corner (art 0x29, 8 by 8) at its foot.
-// Then the window moved 13 down, under its bar. Fatal when a piece can't be made.
 int32_t aTitleWindow::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   int32_t error = aObject::init(atX, atY, w, h, name);
   if (error != 0) return error;
@@ -564,7 +514,6 @@ void aTitleWindow::destroy() {
   aObject::destroy();
 }
 
-// Its back color; while it is dragged (and not iconized) only its bar and edges, else everything.
 void aTitleWindow::draw() {
   VFX_pane_wipe(portValue->frame(), backColor());
   if (dragging() == 0 || stateValue == 2) {
@@ -579,8 +528,6 @@ void aTitleWindow::draw() {
   if (resizeButton) resizeButton->draw();
 }
 
-// Not below 0 or narrower than the bar's buttons; on the grid, to the nearer 40 (at least 40 wide). The bar and
-// edges sized and placed to fit.
 void aTitleWindow::resize(int32_t w, int32_t h) {
   if (w < 0 || h < 0 || titleBar->ResizeOK(w) == 0) return;
   if (gridSnap != 0) {
@@ -605,18 +552,15 @@ void aTitleWindow::setTitle(const char* text) {
   if (titleBar) titleBar->setTitle(text);
 }
 
-// ---- The menu ----
 
 namespace {
 const char kSeparator[] = "::::";
 
-// The original cuts the caller's own string at 39 when it is longer (kept: the caller's buffer is written).
 void copyItem(char* slot, char* text) {
   if (std::strlen(text) >= 0x28) text[0x27] = '\0';
   std::strcpy(slot, text);
 }
 
-// _strcmpi: the two strings compared as lowercase.
 int32_t compareNoCase(const char* a, const char* b) {
   for (;; ++a, ++b) {
     int32_t ca = static_cast<unsigned char>(*a), cb = static_cast<unsigned char>(*b);
@@ -627,8 +571,6 @@ int32_t compareNoCase(const char* a, const char* b) {
 }
 }  // namespace
 
-// Black (0), at x, y; whiteFont, an item the font's height and 8 high. 1,000 bytes of item text from guiHeap
-// (0xbadd0001 when there isn't room); every item's number -1.
 int32_t aMenu::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   font = nullptr;
   count = 0;
@@ -670,8 +612,6 @@ void aMenu::destroy() {
   aObject::destroy();
 }
 
-// Up: the item under the cursor chosen; over the menu, its callback; the menu hidden and the mouse let go either
-// way. Moved: the item under the cursor lit. aObject's handling after.
 void aMenu::handleEvent(aEvent* e) {
   if (e->type == EVENT_LEFT_UP) {
     const int32_t atY = e->y;
@@ -690,9 +630,6 @@ void aMenu::handleEvent(aEvent* e) {
   aObject::handleEvent(e);
 }
 
-// Its back color and aObject's drawing, then (unless dragged) a box in 0xf; each item's text 2 in (or against the
-// right, 6 in), 4 down, its letter 3 from the right, the lit one on 0xb, a line (0xf) over each, a separator a line
-// (9) across its middle.
 void aMenu::draw() {
   const int32_t half = itemHeight / 2;
   int32_t top = 0;
@@ -736,8 +673,6 @@ void aMenu::draw() {
   }
 }
 
-// As wide as the widest item's text and 4, times 1.25 (and a "W" and 6 more with letters), as high as the items;
-// resized only when that changes.
 void aMenu::ResizeMenu() {
   const int32_t h = (font->height() + 8) * count;
   int32_t w = 0;
@@ -751,9 +686,8 @@ void aMenu::ResizeMenu() {
   resize(w, h);
 }
 
-// Its index, -0x1111ffff when full (25), -0x1111fffe with no room for its callback.
 int32_t aMenu::AddItem(char* text) {
-  width();  // read and dropped, as the original
+  width();
   const int32_t n = count;
   if (n >= 25) return -0x1111ffff;
   auto* c = new aCallback;
@@ -766,18 +700,16 @@ int32_t aMenu::AddItem(char* text) {
   return count - 1;
 }
 
-// The first item with that text, in any case (none: 0).
 int32_t aMenu::RemoveItem(const char* text) {
   int16_t i = 0;
   while (i < count && compareNoCase(items + i * 0x28, text) != 0) i = int16_t(i + 1);
   return RemoveItem(i);
 }
 
-// The items after it moved up: their callbacks, numbers and text. Quirk (kept): their letters stay where they were.
 int32_t aMenu::RemoveItem(int16_t index) {
   const int32_t at = index;
   if (at >= count) return 0;
-  if (at < 0) return 0;  // FIX (A): the original reads and writes before its lists
+  if (at < 0) return 0;  // FIX (A): docs/fixes.md (aMenu).
   if (callbacks[at]) freeCallback(callbacks[at]);
   int16_t j = index;
   while (j < count - 1) {
@@ -794,7 +726,6 @@ int32_t aMenu::RemoveItem(int16_t index) {
   return 1;
 }
 
-// Quirk (kept): returns the new count (AddItem the index), and the menu isn't resized.
 int32_t aMenu::AddSeparator() {
   const int32_t n = count;
   if (n >= 25) return -0x1111ffff;
@@ -803,8 +734,7 @@ int32_t aMenu::AddSeparator() {
   return n + 1;
 }
 
-// FIX (A): a separator has no callback, which the original writes through (a crash), and a negative index reads
-// before the list; here both do nothing.
+// FIX (A): docs/fixes.md (aMenu::SetCallback).
 void aMenu::SetCallback(int16_t index, void (*routine)()) {
   if (index < count && index >= 0 && callbacks[index]) callbacks[index]->setExec(routine);
 }
@@ -814,13 +744,12 @@ void aMenu::SetMessage(int16_t index, aObject* target, int32_t type) {
 }
 
 int32_t aMenu::ChangeItemString(int16_t index, char* text) {
-  if (index >= count || index < 0) return -0x1111fffd;  // FIX (A): negative, as SetCallback's
+  if (index >= count || index < 0) return -0x1111fffd;  // FIX (A): docs/fixes.md (index).
   copyItem(items + index * 0x28, text);
   ResizeMenu();
   return 0;
 }
 
-// Moved onto the scroll rect: its left and top edges to the rect's, its right and bottom 10 inside.
 void aMenu::KeepOnScreen() {
   const int32_t l = application->scrollLeft, t = application->scrollTop;
   const int32_t r = application->scrollRight, b = application->scrollBottom;
@@ -836,7 +765,7 @@ void aMenu::KeepOnScreen() {
   }
 }
 
-// FIX (A): a negative index as past the count (the original reads and writes before the lists).
+// FIX (A): docs/fixes.md (aMenu).
 void aMenu::SetItemData(int16_t index, int32_t data) {
   if (index < count && index >= 0) itemData[index] = data;
 }
@@ -853,15 +782,13 @@ void aMenu::SetItemLetter(int16_t index, char letter) {
 
 char aMenu::GetItemLetter(int16_t index) { return index >= count || index < 0 ? '\x03' : letters[index]; }
 
-// ---- The button bars ----
 
 namespace {
-// Both bars' PlaceButtons: sized to the rows (or columns) of maxLength, the buttons placed in order along them.
 template <typename Button>
 void placeButtons(aObject* bar, int16_t maxLength, int32_t count, Button* const* buttons, int32_t horizontal,
                   int32_t buttonW, int32_t buttonH) {
   const int32_t perLine = maxLength;
-  if (perLine == 0) return;  // FIX (A): the original divides by zero (a crash); here nothing is laid out
+  if (perLine == 0) return;  // FIX (A): docs/fixes.md (placeButtons).
   const int32_t along = perLine < count ? perLine : count;
   int16_t lines = int16_t(count / perLine);
   if (count % perLine != 0) lines = int16_t(lines + 1);
@@ -889,7 +816,6 @@ void placeButtons(aObject* bar, int16_t maxLength, int32_t count, Button* const*
 }
 }  // namespace
 
-// A title window, black, with no close button; 8 buttons to a row.
 int32_t aToolBar::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   const int32_t error = aTitleWindow::init(atX, atY, w, h, name);
   setBackColor(0);
@@ -912,10 +838,8 @@ int32_t aToolBar::AddButton(aToolButton* button) {
   return 0;
 }
 
-// Taken out (not freed) and the rest moved up. Quirk (kept): the slot past the last is cleared, not the last, so
-// the last stays in it twice; with 25 that slot is `horizontal`.
 int32_t aToolBar::RemoveButton(int32_t index) {
-  if (index >= count || index < 0) return -0x1111fffd;  // FIX (A): negative, read before the list there
+  if (index >= count || index < 0) return -0x1111fffd;  // FIX (A): docs/fixes.md (aToolBar::RemoveButton).
   removeChild(GetButton(index));
   for (int32_t i = index; i < count - 1; ++i) buttons[i] = buttons[i + 1];
   if (count < 25)
@@ -955,9 +879,8 @@ void aWindowBar::destroy() {
   aObject::destroy();
 }
 
-// Put in at the index (up to the count), the ones from there moved down.
 int32_t aWindowBar::InsertButton(aButton* button, int32_t index) {
-  if (count >= 25 || index > count || index < 0) return -0x1111ffff;  // FIX (A): negative, written before the list
+  if (count >= 25 || index > count || index < 0) return -0x1111ffff;  // FIX (A): docs/fixes.md (aWindowBar::InsertButton).
   for (int32_t i = count; i > index; --i) buttons[i] = buttons[i - 1];
   buttons[index] = button;
   ++count;
@@ -975,9 +898,8 @@ int32_t aWindowBar::AddButton(aButton* button) {
   return 0;
 }
 
-// As aToolBar's, the quirk too.
 int32_t aWindowBar::RemoveButton(int32_t index) {
-  if (index >= count || index < 0) return -0x1111fffd;  // FIX (A): as aToolBar's
+  if (index >= count || index < 0) return -0x1111fffd;  // FIX (A): docs/fixes.md (aWindowBar::RemoveButton).
   removeChild(GetButton(index));
   for (int32_t i = index; i < count - 1; ++i) buttons[i] = buttons[i + 1];
   if (count < 25)
@@ -1003,9 +925,7 @@ void aWindowBar::PlaceButtons() { placeButtons(this, maxLength, count, buttons, 
 
 // MCX.EXE 2.99.7.2601 @ 0x0061b920 (the file's static initializer, Awindow.cpp line 1552), which jumps to
 // MCX.EXE 2.99.7.2601 @ 0x0061b930 (FUN_0061b930): a bare ret, a file-scope object with nothing to construct.
-// Nothing to port.
 
-// The start-up animation (never made; preserved). docs/gui.md, "The start-up animation".
 
 int32_t satPos[12][2];
 int32_t noiseSample = 0;
@@ -1019,7 +939,6 @@ aStartupWindow::aStartupWindow() {
   std::memcpy(satPos, points, sizeof satPos);
 }
 
-// Its three shape tables freed (malloc's), aObject's destroy, then taken off the screen.
 void aStartupWindow::destroy() {
   for (uint8_t* table : {bunkerShapes, uplinkShapes, staticShapes})
     if (table) sprites::forgetTable(table);
@@ -1030,12 +949,10 @@ void aStartupWindow::destroy() {
   std::free(staticShapes);
   staticShapes = nullptr;
   aObject::destroy();
-  if (events.screenWindow) events.screenWindow->removeChild(this);  // FIX (A): no screen, nothing to leave
+  if (events.screenWindow) events.screenWindow->removeChild(this);  // FIX (A): docs/fixes.md (aStartupWindow::destroy).
 }
 
 namespace {
-// An art.pak packet read whole into a malloc block: 0 and the block; -1 with no memory (the block nullptr); else
-// seekPacket's or open's error.
 int32_t readArtPacket(File& file, int32_t packet, uint8_t*& into) {
   int32_t result = artFile->seekPacket(packet);
   if (result != 0) return result;
@@ -1044,14 +961,12 @@ int32_t readArtPacket(File& file, int32_t packet, uint8_t*& into) {
   into = static_cast<uint8_t*>(std::malloc(file.fileSize()));
   if (!into) return -1;
   file.read(into, file.fileSize());
-  sprites::registerTable(into, file.fileSize());  // the shape draws' bounds (Vfx/canvas.h)
+  sprites::registerTable(into, file.fileSize());
   file.close();
   return 0;
 }
 }  // namespace
 
-// The three shape tables, art.pak's packets 0x2d, 0x2e and 0x2f, and the satellite (0 to 11). 0; -1 with no memory
-// for one, else the packet file's error (the tables read before it kept).
 int32_t aStartupWindow::setup() {
   File file;
   int32_t result = readArtPacket(file, 0x2d, bunkerShapes);
@@ -1063,9 +978,6 @@ int32_t aStartupWindow::setup() {
   return 0;
 }
 
-// Each row of its frame's window, from the top: 30 in 100 random dark pixels (0 to 31) across its width; else half
-// of those left a copy of a random row. Quirk (kept): the rows are the window's (the screen's, from its top left),
-// a row the object's width long, so it lands right only on a window of the screen's width at 0, 0.
 void aStartupWindow::doStatic() {
   for (int32_t row = 0; row < height(); ++row) {
     if (RollDice(0x1e) != 0) {
@@ -1078,21 +990,15 @@ void aStartupWindow::doStatic() {
       uint8_t* to = window->buffer + width() * row;
       const int32_t from = RandomNumber(height());
       const int32_t w = width();
-      // FIX (A): only within the window's pixels (an object bigger than its window copied past them).
+      // FIX (A): docs/fixes.md (aStartupWindow::doStatic).
       const int64_t size = int64_t(window->x_max + 1) * (window->y_max + 1);
       if (int64_t(w) * (std::max(row, from) + 1) <= size) std::memmove(to, window->buffer + from * w, size_t(w));
     }
   }
 }
 
-// The static wiped (the frame to color 0).
 void aStartupWindow::endStatic() { VFX_pane_wipe(frame(), 0); }
 
-// One step of the script (step, then counted on), only while it shows and, hidden, still sliding, and with a sound
-// system. The steps' sounds: 0x10 a click (each piece of text and line), 0x0f a dot, 0x11 the first and "GO", 0x20
-// the static's start, 0x21 the static's hiss. From step 0xaa: static (1 in 10), or 3 in 10 of the rest the static
-// under the second static picture. A table setup never read (null) draws nothing: the shape draws read only
-// registered tables (Vfx/canvas.h; the original read through null).
 void aStartupWindow::display() {
   if (showing == 0) return;
   if (IsHidden() != 0 && slide == 0) return;
@@ -1101,7 +1007,6 @@ void aStartupWindow::display() {
   Font* font = lineFont;
   if (!sounds) return;
   int32_t sample = 0x10;
-  // lineFont plain (scale 1) or big (1.6, its sizes scaled).
   auto plain = [&] {
     font->scale = 1.0f;
     font->scaled = 0;
@@ -1111,7 +1016,6 @@ void aStartupWindow::display() {
     font->scaled = 1;
   };
   const int32_t satX = satPos[satellite][0], satY = satPos[satellite][1];
-  // A piece of text at the pen's place past x (the pen then past it); first: at x, the pen its width.
   auto first = [&](int32_t x, int32_t y, const char* text) {
     plain();
     font->print(x, y, text, 0xfd, frame());
@@ -1123,12 +1027,10 @@ void aStartupWindow::display() {
     font->print(at + x, y, text, 0xfd, frame());
     pen = font->printWidth(measured, 0) + at;
   };
-  auto last = [&](int32_t x, int32_t y, const char* text) {  // the pen left where it was
+  auto last = [&](int32_t x, int32_t y, const char* text) {
     plain();
     font->print(pen + x, y, text, 0xfd, frame());
   };
-  // The bunker, its antenna's dot and the line to its name, the name and "Uplinking...", the link to the satellite
-  // and on along its height to the left.
   auto bunker = [&] {
     AG_shape_draw(frame(), bunkerShapes, 0, 0x140, 0xf0);
     AG_ellipse_fill(frame(), 0x10a, 0xe5, 3, 3, 0xfd);
@@ -1141,7 +1043,6 @@ void aStartupWindow::display() {
     VFX_line_draw(frame(), satX, satY, 10, satY, 0, 0xfd);
   };
   if (now + 1 >= 0xab) {
-    // Case 0xae of the step's switch is this one's tail (doStatic, the second picture), reached only from here.
     if (RollDice(10) != 0) {
       doStatic();
       AG_shape_draw(frame(), staticShapes, 0, 0x140, 0xf0);
@@ -1162,7 +1063,6 @@ void aStartupWindow::display() {
       sample = 0x0f;
       break;
     case 0x13: VFX_line_draw(frame(), 0x10a, 0xe5, 0x1c1, 400, 0, 0xfd); break;
-    // "Forward Command Bunker", two letters a step.
     case 0x1d:
       pen = 0;
       first(0x1c7, 0x18b, "Fo");
@@ -1208,7 +1108,6 @@ void aStartupWindow::display() {
       sounds->update();
       AG_ellipse_fill(frame(), satX, satY, 2, 2, 0xfc);
       return;
-    // "CommSat CSM-43a" under the satellite's line. Quirk (kept): "mS" measured as "Ms".
     case 0x4f: first(10, satY + 10, "Co"); break;
     case 0x50: next(10, satY + 10, "mS", "Ms"); break;
     case 0x51: next(10, satY + 10, "at", "at"); break;
@@ -1216,7 +1115,6 @@ void aStartupWindow::display() {
     case 0x53: next(10, satY + 10, "SM", "SM"); break;
     case 0x54: next(10, satY + 10, "-4", "-4"); break;
     case 0x55: next(10, satY + 10, "3a", "3a"); break;
-    // "Establishing Protocols" below it.
     case 0x59: first(10, satY + 0x19, "Es"); break;
     case 0x5a: next(10, satY + 0x19, "ta", "ta"); break;
     case 0x5b: next(10, satY + 0x19, "bl", "bl"); break;
@@ -1231,7 +1129,6 @@ void aStartupWindow::display() {
       sounds->playDigitalSample(0x10, 1, nullptr, 0, 0);
       sounds->update();
       return;
-    // "Establishing Downlink" below that.
     case 0x6d: first(10, satY + 0x2d, "Es"); break;
     case 0x6e: next(10, satY + 0x2d, "ta", "ta"); break;
     case 0x6f: next(10, satY + 0x2d, "bl", "bl"); break;
@@ -1242,14 +1139,12 @@ void aStartupWindow::display() {
     case 0x74: next(10, satY + 0x2d, "ow", "ow"); break;
     case 0x75: next(10, satY + 0x2d, "nl", "nl"); break;
     case 0x76: last(10, satY + 0x2d, "ink"); break;
-    // The downlink: from the satellite down to the field site's dot, and a line on to its name.
     case 0x77: VFX_line_draw(frame(), satX, satY, 0xf3, 0x101, 0, 0xfd); break;
     case 0x81:
       AG_ellipse_fill(frame(), 0xf3, 0x101, 5, 5, 0xfb);
       sample = 0x0f;
       break;
     case 0x8b: VFX_line_draw(frame(), 0xf3, 0x101, 0x1b, 0x101, 0, 0xfd); break;
-    // "Field Site Linking..." over that line, then "GO" below it.
     case 0x95: first(0x1b, 0x104, "Fi"); break;
     case 0x96: next(0x1b, 0x104, "el", "el"); break;
     case 0x97: next(0x1b, 0x104, "d ", "d "); break;
@@ -1277,8 +1172,6 @@ void aStartupWindow::display() {
   soundSystem->update();
 }
 
-// The holder 8 below where it's asked for, under its title bar (w+4 by 8, 2 to the left), between its side bars and
-// above its bottom bar, the resize corner 2 past its bottom right. Quirk (kept): the left bar's init isn't checked.
 int32_t aEmptyTitleWindow::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   int32_t error = aHolderObject::init(atX, atY, w, h, name);
   if (error != 0) return error;
@@ -1327,7 +1220,6 @@ int32_t aEmptyTitleWindow::init(int32_t atX, int32_t atY, int32_t w, int32_t h, 
   return 0;
 }
 
-// Its title bar, side bars, bottom bar and resize corner destroyed and deleted, then the holder's destroy.
 void aEmptyTitleWindow::destroy() {
   aObject** parts[] = {reinterpret_cast<aObject**>(&titleBar), &leftBar, &rightBar, &bottomBar, &resizeArea};
   for (aObject** part : parts) {
@@ -1340,7 +1232,6 @@ void aEmptyTitleWindow::destroy() {
   aHolderObject::destroy();
 }
 
-// Only a size the title bar takes (ResizeOK), on the grid when it snaps; the bars and the corner follow.
 void aEmptyTitleWindow::resize(int32_t w, int32_t h) {
   if (w < 0 || h < 0) return;
   if (titleBar->ResizeOK(w) == 0) return;
@@ -1362,9 +1253,6 @@ void aEmptyTitleWindow::resize(int32_t w, int32_t h) {
   r->moveTo(2 - r->width() + width(), 2 - r->height() + height(), 0);
 }
 
-// With a camera in its first pane: 0xd (closed) turns the camera off and takes the window off the screen; 0x1a
-// (zoom) toggles the camera between full size and zoomed out (only zoomed out while paused, in a network game, or
-// with only45Pixel), the view drawn again; 0x1c drops the camera's target. Then aObject's handling, except on 0xd.
 void aEmptyTitleWindow::handleEvent(aEvent* e) {
   if (aObject* pane = panes[0]) {
     if (e->type == 0xd) {
@@ -1396,7 +1284,6 @@ void aEmptyTitleWindow::setBackColor(int32_t color) {
   if (titleBar != nullptr) titleBar->setBackColor(color);
 }
 
-// Only what lands inside it, and only to its button.
 void aMessageBox::handleEvent(aEvent* e) {
   if (pointInside(e->x, e->y) != 0) button->handleEvent(e);
 }

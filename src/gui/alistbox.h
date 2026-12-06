@@ -1,7 +1,4 @@
 #pragma once
-// The interface's list box and the combo box built on it (the original's L:\mcx\gui\Alistbox.cpp): up to 100 lines
-// of 39 characters, one selected, picked with the mouse or the keys, with a scroll bar beside it once activated.
-// docs/gui.md.
 #include <cstdint>
 
 #include "gui/aobject.h"
@@ -12,10 +9,9 @@ class aTextObject;
 class aToolButton;
 
 // MCX.EXE 2.99.7.2601 @ 0x0060beb0 ?CloseListOnMousedown@@YAXPAVaObject@@PAVaEvent@@@Z (CloseListOnMousedown)
-// A combo box's list: left down posts 0x15 (close) to its parent.
 void CloseListOnMousedown(aObject* list, aEvent* event);
 
-// Vtable 0x0077a53c, 0x4d0 bytes.
+// vtable 0x0077a53c
 class aListBox : public aObject {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x4d0); }
@@ -33,7 +29,6 @@ class aListBox : public aObject {
   void handleEvent(aEvent* event) override;
 
   // MCX.EXE 2.99.7.2601 @ 0x0060bc40 ?AddItem@aListBox@@QAEJPAD@Z (aListBox::AddItem)
-  // A line cut to 39 characters in the caller's string. -0x1111ffff with 100 already.
   int32_t AddItem(char* item);
   // MCX.EXE 2.99.7.2601 @ 0x0060bd20 ?ChangeItemString@aListBox@@QAEJFPAD@Z (aListBox::ChangeItemString)
   int32_t ChangeItemString(int16_t index, char* item);
@@ -46,17 +41,16 @@ class aListBox : public aObject {
 
   int32_t count = 0;                 // +0x4ac
   int32_t selected = -1;             // +0x4b0
-  int32_t highlighted = -1;          // +0x4b4 the last selected that was drawn
-  int32_t top = 0;                   // +0x4b8 the first line shown
-  char* items = nullptr;             // +0x4bc 100 lines of 40 bytes, from guiHeap
-  aFont* font = nullptr;             // +0x4c0 greyFont
-  aScrollBar* scrollBar = nullptr;   // +0x4c4 made by init, set up by ActivateScrollbar
-  int32_t itemHeight = 0;            // +0x4c8 the font's height and 8
+  int32_t highlighted = -1;          // +0x4b4
+  int32_t top = 0;                   // +0x4b8
+  char* items = nullptr;             // +0x4bc
+  aFont* font = nullptr;             // +0x4c0
+  aScrollBar* scrollBar = nullptr;   // +0x4c4
+  int32_t itemHeight = 0;            // +0x4c8
   int32_t scrollActive = 0;          // +0x4cc
 };
 
-// A text box showing the selected line, a button, and the list dropped below it while the button is pushed (vtable
-// 0x0077a670, 0x4b8 bytes). Never made by the game (preserved).
+// vtable 0x0077a670
 class aComboBox : public aObject {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x4b8); }

@@ -1,4 +1,3 @@
-// The interface's window base (the original's aObject, G:\mcx\gui\Asystem.cpp): docs/gui.md.
 #include "gui/aobject.h"
 
 #include <cstring>
@@ -20,11 +19,8 @@ void* aObject::newBlock(size_t size, uint32_t originalSize) noexcept {
 }
 void aObject::operator delete(void* p) { heapObjectDelete(guiHeap, p); }
 
-// The original's destructor calls aObject's own destroy (the vtable is aObject's again by then); C++ does the same.
 aObject::~aObject() { aObject::destroy(); }
 
-// At x, y in its parent, w by h, shown, normal, its own port that size (a new one), no children, no parent. The name
-// isn't used. Non-zero: the port couldn't be made (3: no memory for the frame).
 int32_t aObject::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char*) {
   heightValue = h;
   maxH = h;
@@ -67,7 +63,6 @@ int32_t aObject::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char
   frameValue->window = screenPort->bitmap();
   frameValue->x0 = atX;
   frameValue->y0 = atY;
-  // Quirk (kept): one past the right and bottom edges, until the first moveTo (addChild's) puts them on the edge.
   frameValue->x1 = atX + w;
   frameValue->y1 = atY + h;
   hidden = 0;
@@ -77,15 +72,13 @@ int32_t aObject::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char
   numChildren = 0;
   parent = nullptr;
   depthValue = 0;
-  animationValue = nullptr;  // not freed (an init over another leaks them, as the original)
+  animationValue = nullptr;
   animating = 0;
   iconValue = nullptr;
   field58 = -1;
   return 0;
 }
 
-// Its timers, port, frame, background, icon, animation and drop targets freed, out of its parent, and let go of by
-// the application (grabbed, text, modal, under the cursor: the object under the cursor is looked up again).
 void aObject::destroy() {
   application->RemoveTimers(this);
   if (aPort* p = portValue) {
@@ -124,14 +117,13 @@ void aObject::destroy() {
   if (application->textObject() == this) application->releaseText();
   if (application->modalObject() == this) application->clearModal();
   if (application->currentObject() == this) {
-    // GetCursorPos and MapWindowPoints to the window: the screen's pixels (FIX (A), docs/input.md).
+    // FIX (A): docs/fixes.md (aObject).
     int32_t cx, cy;
     winput::cursorPos(&cx, &cy);
     application->setCurrentObject(events.screenWindow->findObject(cx, cy));
   }
 }
 
-// Its frame onto the port's window, and its children's.
 void aObject::setDisplayPort(aPort* displayPort) {
   frameValue->window = displayPort->bitmap();
   for (int32_t i = 0, n = numChildren; i < n; ++i) childList[i]->setDisplayPort(displayPort);
@@ -155,8 +147,6 @@ int32_t aObject::rectIntersect(GuiRect r) {
   return 0;
 }
 
-// The foremost shown object under the point: a child's (the last first), or this one. Iconized, its children
-// aren't looked in; not shown, nothing.
 aObject* aObject::findObject(int32_t atX, int32_t atY) {
   if (stateValue != 2) {
     if (showing == 0) return nullptr;
@@ -167,7 +157,6 @@ aObject* aObject::findObject(int32_t atX, int32_t atY) {
   return nullptr;
 }
 
-// Taken out of its parent and put back at its new depth.
 void aObject::setDepth(int32_t d) {
   aObject* p = parent;
   if (p) p->removeChild(this);
@@ -178,7 +167,6 @@ void aObject::setDepth(int32_t d) {
 void aObject::startModal() { application->setModalObject(this); }
 void aObject::stopModal() { application->clearModal(); }
 
-// A box's four sides in the color; -1 for a side: the object's edge.
 void aObject::drawBox(uint8_t color, int32_t l, int32_t t, int32_t r, int32_t b) {
   if (l == -1) l = 0;
   if (t == -1) t = 0;
@@ -191,8 +179,6 @@ void aObject::drawBox(uint8_t color, int32_t l, int32_t t, int32_t r, int32_t b)
   VFX_line_draw(p->frame(), r, t, r, b, 0, color);
 }
 
-// A bevelled frame: a dark outline (color 0x10), then two lines in on each side, light on the top and left and dark
-// on the bottom and right (sunken: the other way). With fill, the inside wiped to the back color first (none: 0xff).
 void aObject::drawFramed(int32_t sunken, int32_t fill) {
   int32_t outer = 0xc, inner = 0xa, outerShade = 4, innerShade = 6;
   if (sunken != 0) {
@@ -202,7 +188,6 @@ void aObject::drawFramed(int32_t sunken, int32_t fill) {
     outerShade = 0xc;
   }
   if (fill != 0 && backColorValue != 0xff) VFX_pane_wipe(portValue->frame(), backColor());
-  // Quirk (kept): the bottom and top lines reach one past the right edge (clipped).
   VFX_line_draw(portValue->frame(), 0, height() - 1, width(), height() - 1, 0, 0x10);
   VFX_line_draw(portValue->frame(), 0, 0, width(), 0, 0, 0x10);
   VFX_line_draw(portValue->frame(), 0, 0, 0, height() - 1, 0, 0x10);
@@ -217,7 +202,6 @@ void aObject::drawFramed(int32_t sunken, int32_t fill) {
   VFX_line_draw(portValue->frame(), 2, height() - 3, width() - 3, height() - 3, 0, innerShade);
 }
 
-// A rectangle of its port wiped to the color (a pane copied from the port's, its sides the arguments).
 void aObject::FillBox(int16_t l, int16_t t, int16_t r, int16_t b, uint8_t color) {
   PANE pane = *portValue->frame();
   pane.x0 = l;
@@ -227,9 +211,6 @@ void aObject::FillBox(int16_t l, int16_t t, int16_t r, int16_t b, uint8_t color)
   VFX_pane_wipe(&pane, color);
 }
 
-// Its parent brought to the front of its own, then this one put after the children of lesser depth and those of its
-// own: in front of its depth. Unless told not to, any shown grid object on its 40-pixel square (in the parent) is
-// moved 5 pixels into its square, off this one.
 void aObject::bringToFront(int32_t noGridSnap) {
   aObject* p = parent;
   if (!p) return;
@@ -252,8 +233,6 @@ void aObject::bringToFront(int32_t noGridSnap) {
     if (c != this) parent->childList[placed++] = c;
     ++from;
   }
-  // Quirk (kept): with children out of depth order, the rest is copied from `from` on until the list is full, so a
-  // child can be listed twice and another lost.
   parent->childList[placed++] = this;
   while (placed < parent->numberOfChildren()) parent->childList[placed++] = old[from++];
   if (gridSnap == 0 || noGridSnap != 0) return;
@@ -270,17 +249,14 @@ void aObject::bringToFront(int32_t noGridSnap) {
   }
 }
 
-// After the others (taken out of it first, if there), its parent this, brought to the front of its depth and moved
-// to where it is (its frame on its parent's place). 255 children at most (an Assert).
 void aObject::addChild(aObject* c) {
   Assert(numChildren < 0xff, uint32_t(numChildren + 1), "Too many children!", nullptr);
-  // FIX (A): the original reads the child's parent before testing for no child.
+  // FIX (A): docs/fixes.md (aObject::addChild).
   Assert(!c || c->parent == nullptr || c->parent == this, 0, " Adding child that's someone else's ", nullptr);
   if (!c) return;
   removeChild(c);
   c->setParent(this);
-  // FIX (A): past the Assert, the 256th child is written over the count (the slot after the list) and the count
-  // goes up by one from that pointer: here it isn't added.
+  // FIX (A): docs/fixes.md (aObject::addChild).
   if (numChildren >= 0xff) return;
   childList[numChildren] = c;
   ++numChildren;
@@ -288,8 +264,6 @@ void aObject::addChild(aObject* c) {
   c->moveTo(c->x(), c->y(), 0);
 }
 
-// Out of the list (the rest moved down), its parent none. The slot after the old last is cleared: quirk (kept),
-// with 255 children that slot is the count itself, which becomes 0 then -1.
 void aObject::removeChild(aObject* c) {
   if (!c) return;
   int32_t i = 0;
@@ -313,7 +287,6 @@ void aObject::startDrag(int32_t atX, int32_t atY) {
   dragY = atY;
 }
 
-// The last child at that depth (the field, not depth()).
 aObject* aObject::foremostChild(int32_t atDepth) {
   for (int32_t i = numChildren; i > 0; --i)
     if (childList[i - 1]->depthValue == atDepth) return childList[i - 1];
@@ -322,7 +295,7 @@ aObject* aObject::foremostChild(int32_t atDepth) {
 
 aObject* aObject::child(int32_t which) {
   if (numChildren - 1 < which) return nullptr;
-  // FIX (A): a negative index reads the fields before the list (and past the object): none.
+  // FIX (A): docs/fixes.md (aObject::child).
   if (which < 0) return nullptr;
   return childList[which];
 }
@@ -332,7 +305,6 @@ void* aObject::ptr() {
   return nullptr;
 }
 
-// Its place on the screen: its own plus each parent's place in its own.
 int32_t aObject::globalX() {
   int32_t g = xValue;
   for (aObject* p = parent; p; p = p->parent) g += p->x();
@@ -345,8 +317,6 @@ int32_t aObject::globalY() {
   return g;
 }
 
-// At x, y in its parent: its frame there on the screen, and its children moved with it. Without keepPlace, also the
-// place it slides back to (in its parent's terms, unlike HideMe's).
 void aObject::moveTo(int32_t newX, int32_t newY, int32_t keepPlace) {
   int32_t px = 0, py = 0;
   yValue = newY;
@@ -370,8 +340,6 @@ void aObject::moveTo(int32_t newX, int32_t newY, int32_t keepPlace) {
   }
 }
 
-// A new size (positive, and different): a grid object's rounded to the nearest 40 (the width at least 40); its port
-// and frame made that size.
 void aObject::resize(int32_t w, int32_t h) {
   if (w <= 0 || h <= 0 || (w == widthValue && h == heightValue)) return;
   if (gridSnap != 0) {
@@ -388,8 +356,6 @@ void aObject::resize(int32_t w, int32_t h) {
   frameValue->y1 = frameValue->y0 - 1 + h;
 }
 
-// Into its own port: iconized, the icon; else its background (color 0 left out) and its animation (when started),
-// then its paint routine and its children's draw.
 void aObject::draw() {
   const int32_t st = stateValue;
   aAnimation* a;
@@ -403,7 +369,7 @@ void aObject::draw() {
     pane = (a && animating != 0) ? portValue->frame() : nullptr;
     if (!pane) a = nullptr;
   }
-  // FIX (A): iconized with no icon, the original draws through a null animation; nothing here.
+  // FIX (A): docs/fixes.md (aObject::draw).
   if (a) a->draw(pane, 0, 0);
   if (st != 2) {
     paint();
@@ -411,9 +377,6 @@ void aObject::draw() {
   }
 }
 
-// On the screen: when shown (and not slid all the way off), its icon or animation drawn first; a slide moved on a
-// step (slid off: stopped once off the screen; coming back: stopped on its place); then its port copied onto its
-// frame and, unless iconized, its children shown.
 void aObject::display() {
   if (showing == 0) return;
   if (IsHidden() != 0 && slide == 0) return;
@@ -459,9 +422,6 @@ void aObject::display() {
     for (int32_t i = 0, n = numChildren; i < n; ++i) childList[i]->display();
 }
 
-// An iconized object's own handling: dragged with the left button (not onto a depth-100 object), opened (normal)
-// with a double click. Left down on any child of something: brought to the front, the screen redrawn. Event 0x12 to
-// every child; 0xd destroys it. Then its event routine.
 void aObject::handleEvent(aEvent* e) {
   if (e->type == EVENT_LEFT_DOWN) {
     if (parent) {
@@ -508,7 +468,6 @@ void aObject::handleEvent(aEvent* e) {
   if (eventRoutine) eventRoutine(this, e);
 }
 
-// A new background port, from an art.pak packet or a picture file.
 int32_t aObject::setBackground(int32_t artPacket) {
   if (aPort* p = backgroundPort) {
     p->destroy();
@@ -531,8 +490,6 @@ int32_t aObject::setBackground(const char* fileName) {
   return backgroundPort->init(fileName);
 }
 
-// Saves the place and size of the state it leaves and takes those of the new one (0, 1, 2), then resizes, moves and
-// redraws the screen. Quirk (kept): from state 2 any number is taken as the new state.
 void aObject::setState(int32_t newState) {
   const int32_t st = stateValue;
   bool restore = true;
@@ -611,7 +568,6 @@ int32_t aObject::setAnimation(const char* shapeName) {
   return animationValue->init(shapeName);
 }
 
-// The icon, and the iconized size its first shape's.
 int32_t aObject::setIcon(const char* shapeName) {
   if (aAnimation* a = iconValue) {
     a->destroy();
@@ -628,9 +584,7 @@ int32_t aObject::setIcon(const char* shapeName) {
   return result;
 }
 
-// One pixel of its port, when on the object. Quirk (kept): the row is the object's width, not the port's.
-// FIX (A): an object grown past its port (setState takes the state's size and leaves the port) puts the pixel past
-// the port's buffer, in the original into the next block of guiHeap; here it goes nowhere.
+// FIX (A): docs/fixes.md (aObject::SetBit).
 void aObject::SetBit(int32_t atX, int32_t atY, uint8_t color) {
   if (atX < 0 || atX >= width() || atY < 0 || atY >= height()) return;
   const int32_t w = width();
@@ -641,8 +595,6 @@ void aObject::SetBit(int32_t atX, int32_t atY, uint8_t color) {
   static_cast<uint8_t*>(p->bits())[at] = color;
 }
 
-// Slid off the screen (hide), in its hide direction, from where it is (saved, on the screen); or back. Only when
-// it isn't already so and isn't sliding. Unknown directions: nothing to slide.
 void aObject::HideMe(int32_t hide) {
   if (hidden == hide || slide != 0) return;
   if (hide != 0) {

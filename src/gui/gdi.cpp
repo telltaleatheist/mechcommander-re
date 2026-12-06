@@ -1,4 +1,4 @@
-// FIX (A): GDI's palettes and DIB sections, stood in for (gui/gdi.h).
+// FIX (A): docs/fixes.md (GDI).
 #include "gui/gdi.h"
 
 #include <cstring>

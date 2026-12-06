@@ -1,14 +1,11 @@
 #pragma once
-// A drawing surface the interface's objects own (the original's L:\mcx\gui\Aport.cpp): a VFX window (its pixels)
-// and a pane on all of it. docs/gui.md.
 #include <cstddef>
 #include <cstdint>
 
 struct PANE;
 struct WINDOW;
 
-// FIX (A): a VFX WINDOW or PANE (0x14 bytes in the original) from guiHeap: a block of the original's size there and
-// the port's struct beside it, cleared (heapObjectNew, docs/heaps.md), so guiHeap fills as the original's did.
+// FIX (A): docs/fixes.md (WINDOW).
 void* guiHeapNewBlock(size_t size);
 void guiHeapDelete(void* p);
 template <typename T>
@@ -26,11 +23,9 @@ class aPort {
   // MCX.EXE 2.99.7.2601 @ 0x0060c440 ??0aPort@@QAE@XZ (aPort::aPort)
   aPort() = default;
   // MCX.EXE 2.99.7.2601 @ 0x0060c460 ??1aPort@@QAE@XZ (aPort::~aPort)
-  // Not virtual in the original (nothing derives from aPort); virtual here only so `delete` is clean C++. Calls
-  // destroy directly.
   virtual ~aPort();
 
-  // The vtable (0x0077aa20): init(w, h), destroy, resize.
+  // vtable 0x0077aa20
   // MCX.EXE 2.99.7.2601 @ 0x0060c470 ?init@aPort@@UAEJJJ@Z (aPort::init)
   virtual int32_t init(int32_t w, int32_t h);
   // MCX.EXE 2.99.7.2601 @ 0x0060ca70 ?destroy@aPort@@UAEXXZ (aPort::destroy)
@@ -57,16 +52,13 @@ class aPort {
 
   int32_t widthValue = -1;          // +0x04
   int32_t heightValue = -1;         // +0x08
-  WINDOW* bitmapValue = nullptr;    // +0x0c from guiHeap; its pixels from guiHeap too (the screen's: the screen's)
-  PANE* frameValue = nullptr;       // +0x10 from guiHeap, on all of the window
+  WINDOW* bitmapValue = nullptr;    // +0x0c
+  PANE* frameValue = nullptr;       // +0x10
 };
 
-// A text box's port (vtable 0x0077b300): an aPort whose pixels come from the C library (malloc), not guiHeap, made
-// for a scrolling text box taller than the box. Its window and pane come from guiHeap as aPort's do.
+// vtable 0x0077b300
 class aScrollPort : public aPort {
  public:
-  // Not in the original (aPort's destructor runs, after destroy); here so a port deleted without destroy frees its
-  // pixels with free, not guiHeap's.
   ~aScrollPort() override { aScrollPort::destroy(); }
   // MCX.EXE 2.99.7.2601 @ 0x0060cbf0 ?init@aScrollPort@@UAEJJJ@Z (aScrollPort::init)
   int32_t init(int32_t w, int32_t h) override;
@@ -76,4 +68,4 @@ class aScrollPort : public aPort {
   int32_t resize(int32_t w, int32_t h) override;
 };
 
-extern aPort* screenPort;  // 0x007aa7d0 the screen's port, its pixels the screen buffer (aLockScreen)
+extern aPort* screenPort;  // 0x007aa7d0

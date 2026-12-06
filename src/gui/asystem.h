@@ -1,7 +1,5 @@
 #pragma once
-// The application shell (the original's G:\mcx\gui\Asystem.cpp and updisp.cpp): the program's start and end, the
-// window and its messages, the main loop, the screen and its palette. Windows and DirectDraw are replaced by the
-// display layer (gui/display.h, FIX (A)), which the SDL front end fills. docs/shell.md.
+// FIX (A): docs/fixes.md (aSystem).
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -24,45 +22,41 @@ struct Bitmap;
 struct Palette;
 }  // namespace gdi
 
-// The game's screen size, in one place (MC1-22 widens it): what RealWinMain hands aSystem::start.
 constexpr int16_t GAME_SCREEN_WIDTH = 640;
 constexpr int16_t GAME_SCREEN_HEIGHT = 480;
 
-// The application (0xb0c bytes in the original): an aObject (its vtable aObject's with width and height its own),
-// though it is never initialized as one. Only the fields the shell uses, with the original's offsets.
 class aSystem : public aObject {
  public:
-  bool directDraw = false;           // +0x4ac/+0x4b0 DirectDraw made (FIX (A): the display layer's window)
-  bool primarySurface = false;       // +0x4b4 the full-screen surface (FIX (A): no surfaces)
-  bool flipToGDIFlag = false;        // +0x4cc setFlipToGDI's -1
+  bool directDraw = false;  // FIX (A): docs/fixes.md (aSystem).
+  bool primarySurface = false;  // FIX (A): docs/fixes.md (aSystem).
+  bool flipToGDIFlag = false;        // +0x4cc
   int32_t field4c8 = -1;             // +0x4c8
-  uint8_t palette[256 * 3] = {};     // +0x4d0 the colors as last set, before gamma
-  int32_t gamma = 0;                 // +0x7d0 0 to 3: GammaColorTranslation applied that many times
+  uint8_t palette[256 * 3] = {};     // +0x4d0
+  int32_t gamma = 0;                 // +0x7d0
   int32_t screenWidth = 0;           // +0x8fc
   int32_t screenHeight = 0;          // +0x900
-  int32_t screenOffsetXValue = 0;    // +0x904 the window's place (WM_MOVE)
+  int32_t screenOffsetXValue = 0;    // +0x904
   int32_t screenOffsetYValue = 0;    // +0x908
-  bool windowMade = false;           // +0x90c the window (FIX (A): the display layer's)
+  bool windowMade = false;  // FIX (A): docs/fixes.md (aSystem).
   int32_t numCallbacks = 0;          // +0x910
-  aCallback* callbacks[99] = {};     // +0x914 run each frame
-  aObject* grabbedObjectValue = nullptr;  // +0xaa0 the object that has the mouse (grab)
-  aObject* textObjectValue = nullptr;     // +0xaa4 the text box that has the keys (setText)
-  aObject* currentObjectValue = nullptr;  // +0xaa8 the object under the cursor
+  aCallback* callbacks[99] = {};     // +0x914
+  aObject* grabbedObjectValue = nullptr;  // +0xaa0
+  aObject* textObjectValue = nullptr;     // +0xaa4
+  aObject* currentObjectValue = nullptr;  // +0xaa8
   aObject* modalObjectValue = nullptr;    // +0xaac
-  int32_t cursorType = 0;            // +0xadc the cursor asked for (SetCurrentCursor)
-  int32_t fieldae0 = 0;              // +0xae0 -1: the cursor hidden (showCursor), SetCurrentCursor does nothing
+  int32_t cursorType = 0;            // +0xadc
+  int32_t fieldae0 = 0;              // +0xae0
   aTimerManager* timerManager = nullptr;  // +0xae4
   uint32_t fieldae8 = 0;             // +0xae8
-  aSmackerWindow* smackerWindow = nullptr;  // +0xaec the movie the screen shows alone (startSmackerMovie's last)
-  aSmackerWindow* smackerMovie = nullptr;   // +0xaf0 never set in this exe; ended and cleared as +0xaec is
-  aSmackerWindow* openingMovie = nullptr;   // +0xaf4 aOpeningSmackerWindow::init's (never called)
-  int32_t scrollLeft = 0;            // +0xaf8 the screen's edges where the map scrolls (setScrollRect)
+  aSmackerWindow* smackerWindow = nullptr;  // +0xaec
+  aSmackerWindow* smackerMovie = nullptr;   // +0xaf0
+  aSmackerWindow* openingMovie = nullptr;   // +0xaf4
+  int32_t scrollLeft = 0;            // +0xaf8
   int32_t scrollTop = 0;             // +0xafc
   int32_t scrollRight = 0;           // +0xb00
   int32_t scrollBottom = 0;          // +0xb04
-  int32_t cursor = -1;               // +0xb08 the cursor shape shown (cursorShapes), -1 none
+  int32_t cursor = -1;               // +0xb08
 
-  // The program's heap, not aObject's guiHeap (WinMain makes it before the heaps, and frees it after).
   static void* operator new(size_t size) { return ::operator new(size); }
   static void operator delete(void* p) { ::operator delete(p); }
   // MCX.EXE 2.99.7.2601 @ 0x00610f50 ??_GaSystem@@UAEPAXI@Z (aSystem::`vector deleting destructor')
@@ -138,7 +132,6 @@ class aSystem : public aObject {
   // MCX.EXE 2.99.7.2601 @ 0x00614840 ?removeCallback@aSystem@@QAEJPAVaCallback@@@Z (aSystem::removeCallback)
   int32_t removeCallback(aCallback* callback);
 
-  // The timer manager's, under the mouse's lock while its thread runs (gui/atimer.h).
   // MCX.EXE 2.99.7.2601 @ 0x00615530 ?AddTimer@aSystem@@QAEJPAVaObject@@FJJJH@Z (aSystem::AddTimer)
   int32_t AddTimer(aObject* object, int16_t id, int32_t interval, int32_t eventType, int32_t param,
                    int32_t scenarioTimed);
@@ -173,7 +166,6 @@ class aSystem : public aObject {
 // MCX.EXE 2.99.7.2601 @ 0x007aae80 ?application@@3PAVaSystem@@A
 extern aSystem* application;
 
-// The screen and the window (Asystem.cpp, updisp.cpp), at their original addresses.
 struct ShellState {
   int32_t displayWidth = 0;          // 0x007a9e70
   int32_t displayHeight = 0;         // 0x007aa920
@@ -183,17 +175,16 @@ struct ShellState {
   int32_t gHeight = 0x1e0;           // 0x00789f74
   int32_t gBitDepth = 8;             // 0x00789f78
   int32_t gBackbuffers = 0;          // 0x007ab0d4
-  int32_t gWinWidth = 0;             // 0x007aaee8 the window's client size (WM_SIZE)
+  int32_t gWinWidth = 0;             // 0x007aaee8
   int32_t gWinHeight = 0;            // 0x007a9f04
   int32_t applicationActive = -1;    // 0x00789f7c
-  int32_t allowMagicWindowSwitching = -1;  // 0x0078a08c Alt+Enter switches window and full screen
+  int32_t allowMagicWindowSwitching = -1;  // 0x0078a08c
   int32_t savedPosition = 0;         // 0x007ab110
-  uint8_t* offScreenPointer = nullptr;  // 0x007ab104 the screen: gWidth by gHeight bytes, top row first
-  // FIX (A): the primary surface full screen (what the display shows; each frame copied onto it as the flip did, and
-  // the cursor redrawn on it between frames by MouseTimer). None in a window.
+  uint8_t* offScreenPointer = nullptr;  // 0x007ab104
+  // FIX (A): docs/fixes.md (ShellState).
   uint8_t* primaryPointer = nullptr;
-  // The palette as the screen shows it: LogicalPalette's entries (0x007aa3c4, R G B flags) and the DIB section's
-  // color table (0x007a9fb8, B G R 0). Full screen shows the first, a window the second.
+  // LogicalPalette 0x007aa3c4
+  // DIB colors 0x007a9fb8
   uint8_t paletteEntries[256 * 4] = {};
   uint8_t dibColors[256 * 4] = {};
   int32_t lockActive = 0;            // 0x007ab11c
@@ -215,21 +206,21 @@ struct ShellState {
   uint64_t prevStart = 0;            // 0x007ab0d8
   int32_t movieOver = 0;             // 0x007ab294
   int32_t escapedSmackerMovie = 0;   // 0x007ab204
-  int32_t globalGameSegment = 0;     // 0x007ab15c -mission's number
-  char* startupPakFile = nullptr;    // 0x007ab210 -load's file
-  int32_t processor = 0;             // 0x007ab10c 1 a Pentium, 2 with MMX (FIX (A): always 1)
-  // The palette activatePalette holds until the next frame (0x007ab1ec, 0x007ab1f0, 0x007ab1f4).
+  int32_t globalGameSegment = 0;     // 0x007ab15c
+  char* startupPakFile = nullptr;    // 0x007ab210
+  // processor 0x007ab10c
+  int32_t processor = 0;  // FIX (A): docs/fixes.md (ShellState).
+  // the palette activatePalette holds 0x007ab1ec, 0x007ab1f0, 0x007ab1f4
   uint8_t* paletteRgb = nullptr;
   int32_t globalEntries = 0;
   int32_t globalFirst = 0;
-  uint32_t scrollWait = 0;           // 0x007ab12c GetTickCount when the cursor reached the screen's edge (ScrollScreen)
+  uint32_t scrollWait = 0;           // 0x007ab12c
 };
 extern ShellState shell;
 
 // MCX.EXE 2.99.7.2601 @ 0x00789f8c ?GammaColorTranslation@@3PAEA
 extern const uint8_t GammaColorTranslation[256];
 
-// The paths RealWinMain sets (the rest of the game's paths come from systemInit).
 extern char savePath[80];       // 0x007aa828
 extern char directXPath[80];    // 0x007aaf90
 extern char terrainPath[80];    // 0x007aa8d0
@@ -237,9 +228,9 @@ extern char artPath[80];        // 0x007ab080
 extern char fontPath[80];
 extern char soundPath[80];
 extern char spritePath[80];     // 0x007aada0
-// 0x007aae88 the pilots' profiles (system.cfg's profilePath): systemInit's default here until it reads it.
+// profilePath 0x007aae88
 extern char profilePath[80];
-extern char CDspritePath[80];   // 0x007aa878 the CD's sprites, the cursors' second place
+extern char CDspritePath[80];   // 0x007aa878
 extern char interfacePath[80];
 extern char paletteName[80];
 extern char appName[80];        // 0x007aa9a0
@@ -249,22 +240,19 @@ extern uint32_t systemHeapSize; // 0x00789f84
 extern uint32_t guiHeapSize;    // 0x00789f88
 extern PacketFile* artFile;     // 0x007ab20c
 
-// The game's three entry points, which the shell hands over to (HonorB.cpp: step 6 of the porting order). Hooks
-// until then; a debug start fills them (docs/shell.md). systemInit reads the game's settings and opens its
-// FastFiles; userInit builds its first screen (non-zero: start fails); userDestroy undoes it.
 struct GameHooks {
   void (*systemInit)() = nullptr;
   int32_t (*userInit)() = nullptr;
   void (*userDestroy)() = nullptr;
-  // StartMultiplayerGame 0x006106a0 (-network): MC1 multiplayer, later.
+  // StartMultiplayerGame 0x006106a0
   int32_t (*startMultiplayerGame)(char* address) = nullptr;
-  // Whether the logistics screen is up (globalLogPtr 0x00808634): UpdateDisplay wipes the screen first.
+  // globalLogPtr 0x00808634
   bool (*logisticsUp)() = nullptr;
 };
 extern GameHooks gameHooks;
 
 // MCX.EXE 2.99.7.2601 @ 0x0075f760 _WinMain@16 (WinMain)
-// FIX (A): the command line as Windows gives it (the program's name left out); the registry and imagehlp setup go.
+// FIX (A): docs/fixes.md (GameHooks).
 int WinMain(char* commandLine);
 // MCX.EXE 2.99.7.2601 @ 0x00610be0 ?RealWinMain@@YAHPAUHINSTANCE__@@0PADH@Z (RealWinMain)
 int RealWinMain(void* instance, void* previous, char* commandLine, int show);
@@ -289,9 +277,8 @@ int32_t LockScreen();
 // MCX.EXE 2.99.7.2601 @ 0x0061f3f0 ?UnLockScreen@@YAXXZ (UnLockScreen)
 void UnLockScreen();
 
-// The shell's palette helpers (never called; preserved): docs/gui.md, "The shell's palette helpers". GDI's handles
-// are the port's stand-ins (gui/gdi.h, FIX (A)).
 // MCX.EXE 2.99.7.2601 @ 0x00610070 ?createDIBSection@@YAJJJAAPAUtagBITMAPINFO@@AAPAUHBITMAP__@@AAPAE@Z (createDIBSection)
+// FIX (A): docs/fixes.md (GameHooks).
 int32_t createDIBSection(int32_t width, int32_t height, gdi::BitmapInfo*& info, gdi::Bitmap*& bitmap, uint8_t*& bits);
 // MCX.EXE 2.99.7.2601 @ 0x00610140 ?CreatePaletteFromGIF@@YAPAUHPALETTE__@@PAD@Z (CreatePaletteFromGIF)
 gdi::Palette* CreatePaletteFromGIF(const char* name);
@@ -304,29 +291,24 @@ VFX_RGB* GetPaletteFromArt(const char* name);
 // MCX.EXE 2.99.7.2601 @ 0x00610b30 ?parseCommandLine@@YAJPADJ0J@Z (parseCommandLine)
 int32_t parseCommandLine(const char* line, int32_t index, char* word, int32_t size);
 
-// What ScrollScreen reads of the interface (theInterface, InterfaceObject: step 5).
 struct InterfaceScroll {
-  int32_t viewDirection = -1;  // +0x10 the view scrolled by the keys: 0 up, on clockwise to 7 up-left; else the mouse
-  int32_t mapDirection = -1;   // +0x14 the tactical map's, the same; -1 none
-  int16_t viewSpeed = 0;       // +0xaa the view's step at 15 frames a second
-  int16_t mapStep = 0;         // +0xac the tactical map's step
-  int16_t edgeWait = 0;        // +0xae milliseconds the cursor stays at an edge before the view moves on
+  int32_t viewDirection = -1;  // +0x10
+  int32_t mapDirection = -1;   // +0x14
+  int16_t viewSpeed = 0;       // +0xaa
+  int16_t mapStep = 0;         // +0xac
+  int16_t edgeWait = 0;        // +0xae
 };
-// ScrollScreen's reach into what step 5 ports: hooks until then.
 struct ScrollHooks {
   InterfaceScroll (*interfaceScroll)() = nullptr;
-  // mainHolder's camera (its vtable +0x154, the camera's window, then that window's +0x100); nullptr for none.
   Camera* (*mainCamera)() = nullptr;
-  // The camera's view window's (+0xdc) point at +0x4c0, which the scroll keeps on the same place of the map.
   vector_2d* (*viewPoint)(Camera* camera) = nullptr;
-  // TacticalMap::scrollMap(Terrain::terrainTacticalMap, dx, dy).
   void (*scrollTacticalMap)(int32_t dx, int32_t dy) = nullptr;
 };
 extern ScrollHooks scrollHooks;
 // MCX.EXE 2.99.7.2601 @ 0x00611cd0 ?ScrollScreen@@YAXXZ (ScrollScreen)
 void ScrollScreen();
 
-// MouseCritSec (0x007bbb88): the mouse thread's lock (MouseTimer), with UpdateDisplay and the mode switches.
+// MouseCritSec 0x007bbb88
 std::recursive_mutex& mouseCritSec();
 
 // MCX.EXE 2.99.7.2601 @ 0x00644b80 ?RollDice@@YAHJ@Z (RollDice)
@@ -339,15 +321,11 @@ extern uint8_t* connectShape;  // 0x0080943c
 class Font;
 extern Font* lineFont;         // 0x007aa824
 
-// The screen's pane: screenPort's frame (aPort::frame(screenPort) in the original), its pixels the screen buffer
-// once aLockScreen has run. Before start makes screenPort, a pane of the port's own on the buffer (FIX (A)).
+// FIX (A): docs/fixes.md (screenFrame).
 PANE* screenFrame();
 
 class aButton;
 
-// One or two panes held side by side (or one above the other) when tiled, else the active one alone, each sized to
-// share the holder (the original's aSystem.h, Asystem.cpp). No vtable or constructor of its own: aEmptyTitleWindow
-// (the camera's window) is the one made. 0x4c0 bytes.
 class aHolderObject : public aObject {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x00616180 ?init@aHolderObject@@UAEJJJJJPAD@Z (aHolderObject::init)
@@ -366,7 +344,6 @@ class aHolderObject : public aObject {
   // MCX.EXE 2.99.7.2601 @ 0x0061d6c0 ?drawBox@aHolderObject@@UAEXEJJJJ@Z (aHolderObject::drawBox)
   void drawBox(uint8_t, int32_t, int32_t, int32_t, int32_t) override {}
 
-  // Its own slots, after aObject's 77 (+0x134 on).
   // MCX.EXE 2.99.7.2601 @ 0x006165f0 ?SetTiled@aHolderObject@@UAEXH@Z (aHolderObject::SetTiled)
   virtual void SetTiled(int32_t on);
   // MCX.EXE 2.99.7.2601 @ 0x0061d710 ?GetTiled@aHolderObject@@UAEHXZ (aHolderObject::GetTiled)
@@ -400,13 +377,12 @@ class aHolderObject : public aObject {
   virtual void SetActivePaneNumber(int8_t which);
 
   aObject* panes[2] = {};   // +0x4ac
-  int32_t tiled = 0;        // +0x4b4 both panes shown
-  int8_t activePane = 0;    // +0x4b8 -1: none (init)
-  int32_t vertical = 0;     // +0x4bc tiled side by side, else one above the other
+  int32_t tiled = 0;        // +0x4b4
+  int8_t activePane = 0;    // +0x4b8
+  int32_t vertical = 0;     // +0x4bc
 };
 
-// The version box (Ctrl+Alt+V with cheats on): a line of text in whiteFont above a button that closes it
-// (DestroyVersion), in the middle of the screen. Vtable 0x0077b03c, 0x4b0 bytes.
+// vtable 0x0077b03c
 class aMessageBox : public aObject {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x4b0); }

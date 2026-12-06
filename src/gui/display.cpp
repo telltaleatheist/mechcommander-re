@@ -6,8 +6,6 @@
 #include "gui/winput.h"
 
 namespace {
-// The headless display's messages are winput's: what the tests feed it, and WM_QUIT from postQuit.
-// A new window starts with no input waiting and nothing held.
 bool hOpen(const char*, int32_t, int32_t, bool) {
   winput::reset();
   return true;

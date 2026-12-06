@@ -1,4 +1,3 @@
-// The logistics screens' scrolling pane (the original's L:\mcx\gui\scrlpane.cpp): docs/gui.md, "The scroll pane".
 #include "gui/scrlpane.h"
 
 #include <algorithm>
@@ -16,26 +15,22 @@
 ScrollPaneDrag scrollPaneDrag;
 
 namespace {
-// The bar is 13 pixels wide; each arrow 16 high (its picture 15).
 constexpr int32_t BAR = 13;
 
-// A bar picture from <artPath>logart\, in a new lPort (deleted by the caller).
 lPort* barPicture(const char* name) {
   lPort* p = new lPort;
-  if (!p) return nullptr;  // FIX (A): the original initializes no port (a crash)
+  if (!p) return nullptr;  // FIX (A): docs/fixes.md (init).
   char path[256];
   std::snprintf(path, sizeof path, "%slogart\\%s", artPath, name);
   p->init(path);
   return p;
 }
 
-// The bar's pixels: 13 by the pane's height at init, as its clean copy (barPixels); 0 with no bar.
 uint32_t barSize(lPort* bar) {
   return bar && bar->bitmap() && bar->bitmap()->buffer ? uint32_t(bar->width() * bar->height()) : 0;
 }
 
-// n bytes into a bar's pixels (size bytes) from byte at on. FIX (A): what falls outside them is left out; the
-// original writes it on into the heap's other blocks (a thumb in a pane under 35 high, or one resized taller).
+// FIX (A): docs/fixes.md (copyInto).
 void copyInto(uint8_t* to, uint32_t size, int64_t at, const uint8_t* from, uint32_t n) {
   if (!to || !from) return;
   int64_t first = 0, last = int64_t(n);
@@ -44,14 +39,13 @@ void copyInto(uint8_t* to, uint32_t size, int64_t at, const uint8_t* from, uint3
   if (first < last) std::memcpy(to + at + first, from + first, size_t(last - first));
 }
 
-// A picture's pixels, rows of its width, into the bar's clean copy from byte at on. FIX (A): one that didn't load
-// (no pane) is left out, the original copies through the null pane; and what falls outside, as copyInto.
+// FIX (A): docs/fixes.md (copyPicture).
 void copyPicture(lPort* p, uint8_t* bar, uint32_t size, int64_t at) {
   if (!p || !p->frame()) return;
   copyInto(bar, size, at, p->frame()->window->buffer, uint32_t(p->height() * p->width()));
 }
 
-// A port copied onto a pane. FIX (A): one that didn't load (no pane) is left out; the original copies through it.
+// FIX (A): docs/fixes.md (scrlpane).
 void copyLoaded(lPort* p, PANE* to, int32_t atX, int32_t atY) {
   if (p && p->frame()) p->copyTo(to, atX, atY, -1);
 }
@@ -59,7 +53,6 @@ void copyLoaded(lPort* p, PANE* to, int32_t atX, int32_t atY) {
 
 void ScrollPane::operator delete(void* p) { heapObjectDelete(logisticsHeap, p); }
 
-// No ports, no thumb pixels, at the top; the thumb -1 (setUpSlider decides).
 void ScrollPane::init() {
   barPixels = nullptr;
   backPort = nullptr;
@@ -77,38 +70,33 @@ void ScrollPane::init() {
   field4e8 = -1;
 }
 
-// The pane with the named picture (if any) under its content: read into an lPort, made, then deleted. 0.
 int32_t ScrollPane::init(int32_t w, int32_t h, int32_t atX, int32_t atY, const char* backgroundName) {
   lPort* background = nullptr;
   if (backgroundName) {
     background = new lPort;
-    if (background) background->init(backgroundName);  // FIX (A): no port (the heap full), no picture
+    if (background) background->init(backgroundName);  // FIX (A): docs/fixes.md (ScrollPane::init).
   }
   init(w, h, atX, atY, background);
   delete background;
   return 0;
 }
 
-// A w by h pane at x, y: its content an lPort the pane's height and 13 less wide, wiped to color 0x10; a copy of the
-// background given (if any); its lObject made on the content port; the bar drawn from logart's pictures (scroll.tga
-// down it, the arrows at the top and bottom) and kept clean in barPixels. Then the thumb set up, at the top, hidden,
-// at depth 100.
 void ScrollPane::init(int32_t w, int32_t h, int32_t atX, int32_t atY, lPort* background) {
-  lportValue = nullptr;  // not freed: an init over another leaks the old ones
+  lportValue = nullptr;
   frameValue = nullptr;
   lPort* content = new lPort;
   fullPort = content;
   Assert(content != nullptr, 0, " not enough memory for fullPane buffer ", nullptr);
-  if (!content) return;  // FIX (A): the original goes on with no port (a crash)
+  if (!content) return;  // FIX (A): docs/fixes.md (ScrollPane::init).
   content->init(w - BAR, h, -1);
   VFX_pane_wipe(content->frame(), 0x10);
   lPort* picture = new lPort;
   if (background) {
-    delete backPort;  // lPort::destroy and the delete, not destroy through the vtable
+    delete backPort;
     backPort = new lPort;
-    if (backPort) {  // FIX (A): no port (the heap full), as above
+    if (backPort) {  // FIX (A): docs/fixes.md (ScrollPane::init).
       backPort->init(background->width(), background->height(), -1);
-      copyLoaded(background, backPort->frame(), 0, 0);  // FIX (A): a background that didn't load isn't copied
+      copyLoaded(background, backPort->frame(), 0, 0);  // FIX (A): docs/fixes.md (ScrollPane::init).
     }
   }
   const int32_t error = lObject::init(atX, atY, w, h, nullptr, content);
@@ -116,7 +104,7 @@ void ScrollPane::init(int32_t w, int32_t h, int32_t atX, int32_t atY, lPort* bac
   lportValue = fullPort;
   barPort = new lPort;
   Assert(barPort != nullptr, 0, " not enought memory to allocate slider control ", nullptr);
-  if (!barPort || !picture) {  // FIX (A), as above
+  if (!barPort || !picture) {  // FIX (A): docs/fixes.md (ScrollPane::init).
     delete picture;
     return;
   }
@@ -127,7 +115,7 @@ void ScrollPane::init(int32_t w, int32_t h, int32_t atX, int32_t atY, lPort* bac
   const uint32_t bytes = uint32_t(h * BAR);
   barPixels = static_cast<uint8_t*>(logisticsHeap->malloc(bytes));
   picture->init(path);
-  // FIX (A): a tile that didn't load is 0 high, and the original divides by it (a crash); then no tiles.
+  // FIX (A): docs/fixes.md (ScrollPane::init).
   if (picture->height() != 0) {
     const int32_t tiles = h / picture->height() - 1;
     for (int32_t i = 0; i < tiles; ++i) copyLoaded(picture, barPort->frame(), 0, picture->height() * i + 1);
@@ -140,15 +128,13 @@ void ScrollPane::init(int32_t w, int32_t h, int32_t atX, int32_t atY, lPort* bac
   picture->init(path);
   copyLoaded(picture, barPort->frame(), 0, h - 15);
   delete picture;
-  if (barPixels) std::memcpy(barPixels, barPort->frame()->window->buffer, bytes);  // FIX (A): the heap full
+  if (barPixels) std::memcpy(barPixels, barPort->frame()->window->buffer, bytes);  // FIX (A): docs/fixes.md (ScrollPane::init).
   setUpSlider();
   setScrollPos(0.0f);
   ShowGUIWindow(0);
   setDepth(100);
 }
 
-// Its own port (+0x4ac) let go of (it is the content), lObject's destroy, then its bar and content ports, the bar's
-// clean copy and the thumb freed, and the background copy deleted.
 void ScrollPane::destroy() {
   lportValue = nullptr;
   lObject::destroy();
@@ -176,12 +162,10 @@ void ScrollPane::destroy() {
   }
 }
 
-// The scroll, from 0 to the largest; with a thumb, the thumb moved to match (its top 16 plus that share of the bar
-// between the arrows) and the children placed for it.
 void ScrollPane::setScrollPos(float percent) {
   scrollPos = percent;
   if (percent > maxScroll) scrollPos = maxScroll;
-  if (!(scrollPos >= 0.0f)) scrollPos = 0.0f;  // below 0 or not a number
+  if (!(scrollPos >= 0.0f)) scrollPos = 0.0f;
   if (sliderHeight == 0) return;
   eraseSlider();
   const int32_t top =
@@ -189,10 +173,9 @@ void ScrollPane::setScrollPos(float percent) {
   setChildren();
   sliderTop = top;
   copyInto(barSize(barPort) ? barPort->bitmap()->buffer : nullptr, barSize(barPort), int64_t(top) * BAR, sliderPixels,
-           sliderBytes);  // FIX (A), as copyInto
+           sliderBytes);  // FIX (A): docs/fixes.md (ScrollPane::setScrollPos).
 }
 
-// The thumb's top (from 16 to its lowest), the scroll made to match (at most the largest), the children placed.
 void ScrollPane::setSliderPos(int32_t top) {
   if (sliderHeight == 0) return;
   if (top > sliderMaxTop) top = sliderMaxTop;
@@ -201,13 +184,12 @@ void ScrollPane::setSliderPos(int32_t top) {
   sliderTop = top;
   const double percent = double(top - 16) / double(heightValue - 32) * 100.0;
   scrollPos = float(percent);
-  if (percent > double(maxScroll)) scrollPos = maxScroll;  // compared before it is rounded to a float
+  if (percent > double(maxScroll)) scrollPos = maxScroll;
   setChildren();
   copyInto(barSize(barPort) ? barPort->bitmap()->buffer : nullptr, barSize(barPort), int64_t(sliderTop) * BAR,
-           sliderPixels, sliderBytes);  // FIX (A), as copyInto
+           sliderPixels, sliderBytes);  // FIX (A): docs/fixes.md (ScrollPane::setSliderPos).
 }
 
-// Each child moved up by how far the scroll went since they were last placed.
 void ScrollPane::setChildren() {
   field4e8 = -1;
   for (int32_t i = 0; i < numberOfChildren(); ++i) {
@@ -218,18 +200,14 @@ void ScrollPane::setChildren() {
   childOffset = getScrollOffset();
 }
 
-// When shown: the background copy, the content at the scroll and the bar at the right, onto its frame. Its
-// children aren't shown (the content is drawn by its owner).
 void ScrollPane::display() {
   if (IsShowing() == 0) return;
   if (backPort) backPort->copyTo(frameValue, 0, 0, -1);
   if (fullPort) fullPort->copyTo(frameValue, 0, crt_ftol(-(double(scrollPos) * double(scale))), -1);
-  // FIX (A): a pane never made (no bar) draws none; the original copies through the null port.
+  // FIX (A): docs/fixes.md (ScrollPane::display).
   if (barPort) barPort->copyTo(frameValue, widthValue - BAR, 0, -1);
 }
 
-// A thumb when the content is taller than the pane: its height that share of the bar between the arrows (3 at
-// least), drawn in 13-pixel rows (dark edges, a light top row and a shaded bottom one); at the top.
 void ScrollPane::setUpSlider() {
   const int32_t h = heightValue;
   if (fullPort->height() <= h) {
@@ -247,22 +225,18 @@ void ScrollPane::setUpSlider() {
   sliderBytes = bytes;
   uint8_t* p = static_cast<uint8_t*>(logisticsHeap->malloc(bytes));
   sliderPixels = p;
-  if (!p) return;  // FIX (A): the heap full (the original draws through null)
+  if (!p) return;  // FIX (A): docs/fixes.md (ScrollPane::setUpSlider).
   if (rows > 0) {
     static const uint8_t row[BAR] = {0x35, 0x10, 0x1c, 0x1a, 0x1a, 0x1a, 0x1a, 0x1a, 0x1a, 0x1a, 0x17, 0x10, 0x35};
     std::memcpy(p, row, BAR);
-    // The original copies the first row on over the rest in one overlapping forward copy: each row the same.
     for (int32_t i = 1; i < rows; ++i) std::memcpy(p + i * BAR, p, BAR);
   }
   std::memset(p + 3, 0x1c, 8);
   std::memset(p + bytes - 11, 0x17, 9);
 }
 
-// A new content port (the old one deleted when asked; none: no content), the scale and the largest scroll worked out
-// from its height, the thumb made again at the top; unless told to keep the place, the share the children were
-// scrolled by is kept (a content as tall as the pane or taller).
 void ScrollPane::setDisplayPort(lPort* port, int32_t deleteOld, int32_t keepPlace) {
-  if (deleteOld != 0 && fullPort) delete fullPort;  // lPort::destroy and the delete; not nulled until below
+  if (deleteOld != 0 && fullPort) delete fullPort;
   if (!port) {
     fullPort = nullptr;
     lportValue = nullptr;
@@ -284,22 +258,19 @@ void ScrollPane::setDisplayPort(lPort* port, int32_t deleteOld, int32_t keepPlac
   if (keep != 0.0f) setScrollPos(keep);
 }
 
-// The bar's clean copy back over the bar (the thumb erased), when there is a thumb.
 void ScrollPane::eraseSlider() {
   if (sliderHeight == 0) return;
-  // FIX (A): at most the bar's own pixels (a pane resized taller: the original copies past both), as copyInto.
+  // FIX (A): docs/fixes.md (ScrollPane::eraseSlider).
   const uint32_t size = barSize(barPort);
   copyInto(size ? barPort->bitmap()->buffer : nullptr, size, 0, barPixels, uint32_t(std::max(height(), 0) * BAR));
 }
 
 namespace {
-// A content height share as the scroll's percent, in the original's floats.
 float percentOf(int32_t pixels, int32_t contentHeight) {
   const float f = float(pixels);
   return float(double(f) / double(contentHeight) * double(100.0f));
 }
 
-// The child under the point (inside its box, edges included) handed the event. Yes: one was.
 bool passToChild(aObject* pane, aEvent* e) {
   for (int32_t i = 0; i < pane->numberOfChildren(); ++i) {
     aObject* c = pane->child(i);
@@ -313,11 +284,6 @@ bool passToChild(aObject* pane, aEvent* e) {
 }
 }  // namespace
 
-// Nothing without a content port. The bar: the left button on an arrow presses it (its pressed picture into the
-// bar's clean copy), starts a 200 ms repeat (timer 6) and steps a row (the first child's height; with no children a
-// line of the black font), in the middle it pages by the thumb's height or, on the thumb, starts a drag. Letting go
-// puts the arrow back; moving drags the thumb. Off the bar the event goes to the child under it (the left button:
-// whichever child's rows hold it). Keys go to the parent.
 void ScrollPane::handleEvent(aEvent* e) {
   if (!fullPort) return;
   switch (e->type) {
@@ -349,9 +315,8 @@ void ScrollPane::handleEvent(aEvent* e) {
             setSliderPos(top - sliderHeight);
           return;
         }
-        // The down arrow.
         lPort* pressed = barPicture("lscsb04.tga");
-        if (pressed && pressed->frame())  // FIX (A), as copyPicture
+        if (pressed && pressed->frame())  // FIX (A): docs/fixes.md (ScrollPane::handleEvent).
           copyPicture(pressed, barPixels, barSize(barPort),
                       int64_t(height()) * BAR - int64_t(pressed->height()) * pressed->width());
         delete pressed;
@@ -363,7 +328,7 @@ void ScrollPane::handleEvent(aEvent* e) {
         }
         const int32_t rowH = child(0)->height();
         const int32_t offset = getScrollOffset();
-        // FIX (A): a first child 0 high: no step (the original divides by it, a crash).
+        // FIX (A): docs/fixes.md (ScrollPane::handleEvent).
         if (rowH != 0) {
           const int32_t rows = offset / rowH + (offset % rowH == 0 ? 1 : 2);
           setScrollPos(percentOf(rowH * rows, fullPort->height()));
@@ -371,7 +336,6 @@ void ScrollPane::handleEvent(aEvent* e) {
         scrollPaneDrag.arrowHeld = 2;
         return;
       }
-      // The up arrow.
       lPort* pressed = barPicture("lscsb03.tga");
       copyPicture(pressed, barPixels, barSize(barPort), 0);
       delete pressed;
@@ -383,7 +347,7 @@ void ScrollPane::handleEvent(aEvent* e) {
       }
       const int32_t offset = getScrollOffset();
       const int32_t rowH = child(0)->height();
-      if (rowH == 0) return;  // FIX (A), as above
+      if (rowH == 0) return;  // FIX (A): docs/fixes.md (ScrollPane::handleEvent).
       int32_t rows = offset / rowH;
       if (offset % rowH == 0) rows--;
       setScrollPos(percentOf(rowH * rows, fullPort->height()));
@@ -397,8 +361,6 @@ void ScrollPane::handleEvent(aEvent* e) {
         scrollPaneDrag.lastY = -1;
       }
       if (globalX() - 14 + widthValue <= e->x) {
-        // Quirk (kept): let go off the bar, the arrow stays held (and pressed), and the thumb can't be dragged
-        // until an arrow is let go of on the bar. docs/discoveries.md.
         if (scrollPaneDrag.arrowHeld == 1) {
           application->release();
           scrollPaneDrag.arrowHeld = 0;
@@ -409,7 +371,7 @@ void ScrollPane::handleEvent(aEvent* e) {
           application->release();
           scrollPaneDrag.arrowHeld = 0;
           lPort* down = barPicture("sdnbup.tga");
-          if (down && down->frame())  // FIX (A), as copyPicture
+          if (down && down->frame())  // FIX (A): docs/fixes.md (ScrollPane::handleEvent).
             copyPicture(down, barPixels, barSize(barPort),
                         int64_t(height()) * BAR - int64_t(down->height()) * down->width());
           delete down;
@@ -417,7 +379,7 @@ void ScrollPane::handleEvent(aEvent* e) {
           return;
         }
         setScrollPos(scrollPos);
-        if (parent) parent->draw();  // FIX (A): the original draws through a null parent
+        if (parent) parent->draw();  // FIX (A): docs/fixes.md (ScrollPane::handleEvent).
         return;
       }
       passToChild(this, e);
@@ -429,7 +391,7 @@ void ScrollPane::handleEvent(aEvent* e) {
         const int32_t ey = e->y;
         setSliderPos(sliderTop - scrollPaneDrag.lastY + ey);
         scrollPaneDrag.lastY = ey;
-        if (parent) parent->draw();  // FIX (A), as above
+        if (parent) parent->draw();  // FIX (A): docs/fixes.md (ScrollPane::handleEvent).
         return;
       }
       if (globalX() - 14 + widthValue <= e->x) return;
@@ -437,11 +399,9 @@ void ScrollPane::handleEvent(aEvent* e) {
       return;
     case EVENT_KEY_UP:
     case EVENT_KEY_DOWN:
-      if (parent) parent->handleEvent(e);  // FIX (A), as above
+      if (parent) parent->handleEvent(e);  // FIX (A): docs/fixes.md (ScrollPane::handleEvent).
       return;
     case EVENT_TIMER: {
-      // The arrow's repeat, by where the cursor is: above the bar's top 16, up; else down. Quirk (kept): a step up
-      // here goes one row further than a click's.
       const bool up = e->y < globalY() + 16;
       if (child(0) == nullptr) {
         if (up)
@@ -452,7 +412,7 @@ void ScrollPane::handleEvent(aEvent* e) {
       }
       const int32_t rowH = child(0)->height();
       const int32_t offset = getScrollOffset();
-      if (rowH == 0) return;  // FIX (A), as above
+      if (rowH == 0) return;  // FIX (A): docs/fixes.md (ScrollPane::handleEvent).
       int32_t rows;
       if (up) {
         rows = offset / rowH + (offset % rowH == 0 ? -1 : -2);
@@ -470,8 +430,6 @@ void ScrollPane::handleEvent(aEvent* e) {
   }
 }
 
-// The content's pixels scrolled off the top.
 int32_t ScrollPane::getScrollOffset() { return crt_ftol(double(scrollPos) * double(scale)); }
 
-// The content's row at the pane's bottom.
 int32_t ScrollPane::getScrollBottom() { return crt_ftol(double(height()) + double(scrollPos) * double(scale)); }

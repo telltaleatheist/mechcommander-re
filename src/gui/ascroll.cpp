@@ -1,4 +1,3 @@
-// The interface's scroll bar (the original's L:\mcx\gui\aScroll.cpp): docs/gui.md.
 #include "gui/ascroll.h"
 
 #include <new>
@@ -11,8 +10,7 @@
 #include "gui/winput.h"
 
 namespace {
-// The byte at +0x4ac of the object the handler is given: an arrow's or an area's message (0 for anything else,
-// which the original would read past an aObject: FIX (A)).
+// FIX (A): docs/fixes.md (message).
 int32_t scrollMessage(aObject* o) {
   if (auto* b = dynamic_cast<aScrollButton*>(o)) return b->message;
   if (auto* a = dynamic_cast<aScrollArea*>(o)) return a->message;
@@ -44,17 +42,13 @@ void ScrollEventHandler(aObject* o, aEvent* e) {
   }
 }
 
-// Left down: the cursor put on the tab's middle and the tab takes the mouse. Dragged: the position under the
-// cursor (max times the cursor's height in the bar over its height less 18, plus a half) sent to the bar as 0x6a
-// when it differs. Quirk (kept): the tab is placed on a track 34 shorter than the bar (ResizeAreas), so it drifts
-// from under the cursor as it is dragged; a bar 18 high divides by zero.
 void ScrollTabHandler(aObject* tab, aEvent* e) {
   auto* bar = static_cast<aScrollBar*>(tab->parent);
   switch (e->type) {
     case EVENT_LEFT_DOWN: {
       const int32_t cx = tab->width() / 2 + tab->globalX();
       const int32_t cy = tab->height() / 2 + tab->globalY();
-      winput::setCursorPos(cx, cy);  // FIX (A): ClientToScreen and SetCursorPos, through the platform layer
+      winput::setCursorPos(cx, cy);  // FIX (A): docs/fixes.md (ScrollTabHandler).
       application->grab(tab);
       break;
     }
@@ -63,7 +57,7 @@ void ScrollTabHandler(aObject* tab, aEvent* e) {
       break;
     case EVENT_MOUSE_MOVE:
       if (application->grabbedObject() == tab) {
-        // FIX (A): a bar 18 high divides by zero in the original (a crash); here the tab doesn't move it.
+        // FIX (A): docs/fixes.md (ScrollTabHandler).
         if (bar->height() == 0x12) break;
         const int32_t inBar = e->y - bar->globalY();
         const int32_t t = int32_t(bar->scrollMax) * inBar / (bar->height() - 0x12);
@@ -71,7 +65,7 @@ void ScrollTabHandler(aObject* tab, aEvent* e) {
         const float stored = float(exact);
         if (int16_t(crt_ftol(exact)) != bar->scrollPos) {
           aEvent move;
-          move.clear();  // wParam 0 here, the stack's leftover there (FIX (A), docs/fixes.md)
+          move.clear();  // FIX (A): docs/fixes.md (ScrollTabHandler).
           move.type = 0x6a;
           move.lParam = crt_ftol(stored);
           bar->handleEvent(&move);
@@ -83,7 +77,6 @@ void ScrollTabHandler(aObject* tab, aEvent* e) {
   }
 }
 
-// A raised 3D box in grays over color 0x39.
 void ScrollTabPaint(aObject* tab) {
   const int32_t w = tab->width();
   const int32_t h = tab->height();
@@ -103,8 +96,6 @@ void ScrollTabPaint(aObject* tab) {
   VFX_line_draw(p, 2, h - 3, w - 3, h - 3, 0, 0x37);
 }
 
-// Always 18 wide. The arrows (art 0x27, 0x28) at the ends, the areas between, the tab (16 by 16) over them; the bar
-// at depth 10, its pieces at 11, the tab at -12. -0x1111fffe when an object can't be made.
 int32_t aScrollBar::init(int32_t atX, int32_t atY, int32_t, int32_t h, const char* name) {
   int32_t error = aObject::init(atX, atY, 0x12, h, name);
   if (error != 0) return error;
@@ -142,7 +133,7 @@ int32_t aScrollBar::init(int32_t atX, int32_t atY, int32_t, int32_t h, const cha
   areaBelow = below;
   if (!below) return -0x1111fffe;
   if ((error = below->init(0, 0, 0x10, 1, nullptr)) != 0) return error;
-  below->moveTo(1, height() - 1, 0);  // placed before it is added, unlike the others
+  below->moveTo(1, height() - 1, 0);
   addChild(below);
   below->message = 0x68;
   below->setEventRoutine(ScrollEventHandler);
@@ -186,7 +177,6 @@ void aScrollBar::destroy() {
   aObject::destroy();
 }
 
-// Its back color with a box in color 0xf, then aObject's.
 void aScrollBar::draw() {
   VFX_pane_wipe(portValue->frame(), backColorValue);
   VFX_line_draw(portValue->frame(), 0, 0, width() - 1, 0, 0, 0xf);
@@ -196,7 +186,6 @@ void aScrollBar::draw() {
   aObject::draw();
 }
 
-// A line, ten, or the place sent: the position moved and the parent told (0x6c). 0x6b: moved, not told.
 void aScrollBar::handleEvent(aEvent* e) {
   int16_t pos;
   switch (e->type) {
@@ -212,7 +201,6 @@ void aScrollBar::handleEvent(aEvent* e) {
   if (parent) aPostMessage(parent, 0x6c);
 }
 
-// No tab while the maximum is 0.
 void aScrollBar::SetScrollMax(int16_t max) {
   scrollMax = max;
   tab->ShowGUIWindow(max != 0);
@@ -226,8 +214,6 @@ void aScrollBar::SetScrollPos(int16_t pos) {
   ResizeAreas();
 }
 
-// The tab placed for the position (the track is the height less 34), the areas sized to the space each side of
-// it, then drawn.
 void aScrollBar::ResizeAreas() {
   if (scrollMax == 0) return;
   const int32_t p = int32_t(scrollPos) * (height() - 0x22) / int32_t(scrollMax);
@@ -238,8 +224,6 @@ void aScrollBar::ResizeAreas() {
   draw();
 }
 
-// Set up without aObject's init: no port, its frame a pane on the screen. Quirk (kept): the frame runs to x + w
-// here, to x + w - 1 after resize.
 int32_t aScrollArea::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char*) {
   widthValue = w;
   yValue = atY;
@@ -272,7 +256,6 @@ int32_t aScrollArea::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const 
   return 0;
 }
 
-// Its frame freed and itself out of its parent; not aObject's destroy.
 void aScrollArea::destroy() {
   if (frameValue) {
     ::operator delete(frameValue);

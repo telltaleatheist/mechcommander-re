@@ -1,4 +1,3 @@
-// The interface's text boxes (the original's L:\mcx\gui\Atextbox.cpp): docs/gui.md.
 #include "gui/atextbox.h"
 
 #include <cstdio>
@@ -23,10 +22,8 @@ const int32_t playerColor[6] = {1, 3, 4, 2, 6, 5};
 const int16_t rOffset = 3;
 
 namespace {
-// fonts[0][0] onward, read as one array: a size alone is the black font's; color * 3 + size any.
 aFont* fontAt(int32_t i) { return (&guiFonts.fonts[0][0])[i]; }
 
-// A scroll text box's color byte to its font's color: green, blue, black, grey, white, red, yellow; else dim.
 int32_t lineColor(uint8_t c) {
   switch (c) {
     case 0x0b: return 3;
@@ -40,12 +37,10 @@ int32_t lineColor(uint8_t c) {
   }
 }
 
-bool printable(uint8_t c) { return c >= 0x20 && c < 0x7f; }  // isprint in the C locale
+bool printable(uint8_t c) { return c >= 0x20 && c < 0x7f; }
 }  // namespace
 
-// ---- aTextObject ----
 
-// aObject's init without the name, the text copied in (up to 0xfe), greyFont, the port wiped to color 0.
 int32_t aTextObject::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* s) {
   const int32_t error = aObject::init(atX, atY, w, h, nullptr);
   if (error != 0) return error;
@@ -65,10 +60,6 @@ int32_t aTextObject::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const 
   return 0;
 }
 
-// Left down: the box takes the keys and comes to the front. A key while it has them: Backspace, Enter (0x17 to the
-// parent), or a character added. Quirk (kept): Backspace clears the byte after the text, not the last character,
-// so the character stays on screen until the next key replaces it. Then its event routine, with the event as it
-// came.
 void aTextObject::handleEvent(aEvent* e) {
   aEvent copy = *e;
   if (disabled == 0) {
@@ -100,8 +91,6 @@ void aTextObject::handleEvent(aEvent* e) {
   if (eventRoutine) eventRoutine(this, &copy);
 }
 
-// Framed, the text at 3, 3 with a 0x7f cursor after it while it has the keys; characters dropped from the front until
-// it fits in the width less 6.
 void aTextObject::draw() {
   char shown[256];
   std::strcpy(shown, text);
@@ -116,7 +105,6 @@ void aTextObject::draw() {
   if (*p) aFont::writeString(font, portValue->frame(), 3, 3, reinterpret_cast<uint8_t*>(p), -1);
 }
 
-// Not drawn.
 void aTextObject::setText(const char* s) {
   if (!s) {
     text[0] = 0;
@@ -127,7 +115,6 @@ void aTextObject::setText(const char* s) {
   length = int16_t(std::strlen(text));
 }
 
-// ---- the scroll text box ----
 
 void PaintScrollTab(aObject* tab) {
   int32_t w = tab->width();
@@ -142,10 +129,6 @@ void PaintScrollTab(aObject* tab) {
   VFX_line_draw(p, 0, h, w, h, 0, 0x16);
 }
 
-// Down: the tab takes the mouse, the drag measured from its top. Moved while anything has the mouse: the tab put
-// under the cursor, kept 16 from the box's ends, and the text scrolled to match. Quirk (kept): the cursor is taken
-// in the box's parent (the box's y, not its place on the screen), so a box inside a window drags off from the
-// cursor.
 void ScrollTabEventHandler(aObject* tab, aEvent* e) {
   switch (e->type) {
     case EVENT_LEFT_DOWN:
@@ -158,8 +141,7 @@ void ScrollTabEventHandler(aObject* tab, aEvent* e) {
       break;
     case EVENT_MOUSE_MOVE: {
       if (!application->grabbedObject()) break;
-      // FIX (A): the original reads a scroll text box's tab (+0x4c8) from whatever the parent is (a crash with
-      // none); here a tab outside one doesn't move.
+      // FIX (A): docs/fixes.md (ScrollTabEventHandler).
       auto* box = dynamic_cast<aScrollTextObject*>(tab->parent);
       if (!box) break;
       const int32_t y = e->y - box->y() - tab->dragStartY();
@@ -176,9 +158,6 @@ void ScrollTabEventHandler(aObject* tab, aEvent* e) {
   }
 }
 
-// Set up without aObject's init: a scroll port the box's size, a frame on the screen (one past the right and
-// bottom, as aObject's), shown (1, not -1), the tab (9 wide, 32 shorter than the box) just right of the box, and the
-// text buffer. The name, if any, is its first line in white. 3, or the port's error, when it can't be made.
 int32_t aScrollTextObject::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* s) {
   heightValue = h;
   maxH = h;
@@ -258,7 +237,7 @@ int32_t aScrollTextObject::init(int32_t atX, int32_t atY, int32_t w, int32_t h, 
 
       textBuffer = static_cast<char*>(guiHeap->malloc(0x1001));
       if (!textBuffer) Fatal(0, "Not enough memory for text.", nullptr);
-      std::memset(textBuffer, 0, 0x1000);  // not the last byte
+      std::memset(textBuffer, 0, 0x1000);
       lines = 0;
       textLength = 0;
       firstPixel = 0;
@@ -288,11 +267,6 @@ void aScrollTextObject::destroy() {
   aObject::destroy();
 }
 
-// The port wiped to 0x10, the highlighted lines filled, then each entry in its color's font a line apart (the
-// font's height and 2), from 2, 2. A tab in the text starts a second column at tabColumn. Quirks (kept): the tab
-// looked for is the first one anywhere after the entry, so a later line's tab makes this line run on into the next
-// at that column; and a tab found is changed in the buffer (to a space below 0; else to a newline, put back as a
-// tab where this line's newline was). Then its children drawn, without aObject's draw.
 void aScrollTextObject::draw() {
   int32_t y = 2;
   auto* s = reinterpret_cast<uint8_t*>(textBuffer);
@@ -334,7 +308,6 @@ void aScrollTextObject::draw() {
   for (int32_t i = 0; i < numChildren; i++) childList[i]->draw();
 }
 
-// The port onto the screen from row firstPixel, then the children; not aObject's display (no slide).
 void aScrollTextObject::display() {
   if (showing == 0) return;
   if (IsHidden() != 0 && slide == 0) return;
@@ -342,8 +315,6 @@ void aScrollTextObject::display() {
   for (int32_t i = 0; i < numChildren; i++) childList[i]->display();
 }
 
-// A new size (both above 0, and not the same): the frame from its corner, the port at least as tall as the lines,
-// the tab kept beside it.
 void aScrollTextObject::resize(int32_t w, int32_t h) {
   const int32_t fontHeight = fontAt(fontSize)->height();
   if (w <= 0 || h <= 0 || (w == widthValue && h == heightValue)) return;
@@ -358,16 +329,12 @@ void aScrollTextObject::resize(int32_t w, int32_t h) {
   PositionScrollTab();
 }
 
-// The port as tall as the lines, never shorter than it is.
 void aScrollTextObject::ResetPortSize() {
   int32_t portHeight = (fontAt(fontSize)->height() + 2) * int32_t(lines);
   if (portHeight <= port()->height()) portHeight = port()->height();
   port()->resize(port()->width(), portHeight);
 }
 
-// An entry added: the color byte, the line and a newline (no line: an empty one), the port grown to fit. Quirk
-// (kept): a line that doesn't fit is cut at the buffer's end and the length not moved past it, so the next line
-// writes over it.
 void aScrollTextObject::Print(const char* line, uint8_t color) {
   const int32_t at = textLength;
   char* buffer = textBuffer;
@@ -383,10 +350,9 @@ void aScrollTextObject::Print(const char* line, uint8_t color) {
     textBuffer[at + 1] = '\n';
     return;
   }
-  // FIX (A): no line and two bytes left takes strlen of nothing in the original (a crash); here the color stays.
+  // FIX (A): docs/fixes.md (aScrollTextObject::Print).
   if (!line) return;
   if (int32_t(std::strlen(line)) + next < 0x1001) {
-    // At the limit the end goes one past the 0x1001 bytes, as the original's: the block is rounded to 0x1004.
     std::snprintf(dest, size_t(0x1002 - next), "%s\n", line);
     textLength = int32_t(std::strlen(line)) + 1 + next;
   } else {
@@ -401,8 +367,6 @@ void aScrollTextObject::Print(const char* line, uint8_t color) {
   PositionScrollTab();
 }
 
-// The text cut at spaces into lines that fit the width less 6 (-1: the box's), each Printed. A word too long for
-// the width is a line of its own. The spaces are cut in place and put back.
 void aScrollTextObject::PrintWrapped(char* s, uint8_t color, int32_t maxWidth) {
   if (maxWidth == -1) maxWidth = width();
   while (s) {
@@ -427,7 +391,6 @@ void aScrollTextObject::PrintWrapped(char* s, uint8_t color, int32_t maxWidth) {
   }
 }
 
-// Empty, scrolled to the top, no line highlighted (their colors kept), drawn.
 void aScrollTextObject::Clear() {
   firstPixel = 0;
   textLength = 0;
@@ -437,7 +400,6 @@ void aScrollTextObject::Clear() {
   draw();
 }
 
-// The tab's place on its track (the box less 32 and the tab) to the port's row at the top.
 void aScrollTextObject::CalcFirstPixel(int32_t tabY) {
   const int32_t track = -0x20 - tab->height() + height();
   const int32_t extra = port()->height() - height();
@@ -448,8 +410,6 @@ void aScrollTextObject::CalcFirstPixel(int32_t tabY) {
   firstPixel = 0;
 }
 
-// While the tab isn't being dragged: hidden when the text fits; else its height the box's share of the port (at
-// least 3) of the box less 32, placed for firstPixel.
 void aScrollTextObject::PositionScrollTab() {
   if (application->grabbedObject() == tab) return;
   const int32_t track = height() - 0x20;
@@ -492,7 +452,6 @@ void aScrollTextObject::ReceiveClick(int32_t which, int32_t atY) {
   draw();
 }
 
-// ---- the transparent label ----
 
 int32_t aTransparentTextObject::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* s) {
   const int32_t error = aObject::init(atX, atY, w, h, nullptr);
@@ -504,7 +463,6 @@ int32_t aTransparentTextObject::init(int32_t atX, int32_t atY, int32_t w, int32_
   return 0;
 }
 
-// Its lines in lgGreyFont on color 0xff (left out when shown), then every pixel written put in its color.
 void aTransparentTextObject::draw() {
   int32_t y = 0;
   char* p = text;
@@ -522,14 +480,12 @@ void aTransparentTextObject::draw() {
   }
 }
 
-// Onto globalPane at its place with 0xff left out, then its children.
 void aTransparentTextObject::display() {
   if (IsShowing() == 0 || !globalPane) return;
   CopySprite(globalPane, portValue->bitmap()->buffer, xValue, yValue, widthValue, heightValue, 0, 1);
   for (int32_t i = 0; i < numChildren; i++) childList[i]->display();
 }
 
-// The text (up to 0xfe), the label sized to its widest line and its lines, drawn.
 void aTransparentTextObject::setText(const char* s) {
   int32_t h = 0;
   int32_t w = 0;
@@ -556,14 +512,11 @@ void aTransparentTextObject::setText(const char* s) {
   draw();
 }
 
-// ---- the chat ----
 
 void ScenarioChatCallback(FIDPMessage* message, void*) {
   if (chatHooks.scenarioChat) chatHooks.scenarioChat(message);
 }
 
-// aObject's init without the name, the team button at 1, 1 (unframed, its pictures from three TGAs), the cursor
-// at 21, the text, whiteFont, back color 0x10, drawn. Quirk (kept): text given isn't counted (length stays 0).
 int32_t aChatInput::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* s) {
   const int32_t error = aObject::init(atX, atY, w, h, nullptr);
   Assert(error == 0, uint32_t(error), " Couldn't init chatsend window", nullptr);
@@ -604,8 +557,6 @@ void aChatInput::draw() {
   aObject::draw();
 }
 
-// The text wrapped from x 20, the first line to the width less 24 (cut anywhere), the rest to the width less 20 at
-// words, 3 apart. maxLines 0: drawn (and the cursor hidden). Else only counted: 1 if it takes fewer lines than that.
 int32_t aChatInput::drawAndCheck(int32_t maxLines) {
   if (maxLines == 0) {
     VFX_pane_wipe(portValue->frame(), backColorValue);
@@ -634,7 +585,6 @@ int32_t aChatInput::drawAndCheck(int32_t maxLines) {
   return count < maxLines ? 1 : 0;
 }
 
-// The cursor, a line the font's height and 3, in the back color while off, else 0x1f; then aObject's display.
 void aChatInput::display() {
   const int32_t lineHeight = font->height();
   const int32_t atY = cursorY;
@@ -644,11 +594,6 @@ void aChatInput::display() {
   aObject::display();
 }
 
-// Left down in a mission (not on its results, nor paused for the others): the keys. Alt keys to the interface. A
-// character while it has the keys: Backspace, Enter (sent to everyone or, with the team button pushed, the team, and
-// shown in the chat window; the Enter that opened the box skipped), or a character added while it fits in two
-// lines ('%' never: it would start a color code). The cursor blinks while it has the keys. aObject's handling after
-// all of them.
 void aChatInput::handleEvent(aEvent* e) {
   switch (e->type) {
     case EVENT_LEFT_DOWN:
@@ -678,7 +623,7 @@ void aChatInput::handleEvent(aEvent* e) {
           break;
         }
         if (events.MPlayer && length > 0) {
-          // FIX (A): the original takes the parent as the chat window whatever it is (a crash with none).
+          // FIX (A): docs/fixes.md (aChatInput::handleEvent).
           auto* window = dynamic_cast<aChatWindow*>(parent);
           uint32_t from = 0;
           int32_t kind;
@@ -715,7 +660,7 @@ void aChatInput::handleEvent(aEvent* e) {
       break;
     case EVENT_TEXT_FOCUS:
       if (e->wParam == 7) {
-        // GetCaretBlinkTime through the platform layer (FIX (A)).
+        // FIX (A): docs/fixes.md (aChatInput::handleEvent).
         application->AddTimer(this, 0, int32_t(winput::caretBlinkTime()), 0, 0, 0);
       } else if (e->wParam == 8) {
         application->RemoveTimer(this, 0);
@@ -728,9 +673,6 @@ void aChatInput::handleEvent(aEvent* e) {
   aObject::handleEvent(e);
 }
 
-// The cursor put after the first position characters, on the line they end on. Quirk (kept): every line is
-// measured to the width less 20 and cut anywhere, not at words as drawn, so past the first line the cursor can sit
-// away from the text's end.
 void aChatInput::setCursorPos(int32_t position) {
   char saved = 0;
   if (position < length) {
@@ -752,7 +694,6 @@ void aChatInput::setCursorPos(int32_t position) {
   if (saved != 0) text[position] = saved;
 }
 
-// aObject's init, wiped to 0x10, its input line (28 high) 4 below it.
 int32_t aChatWindow::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   int32_t error = aObject::init(atX, atY, w, h, name);
   if (error != 0) return error;
@@ -782,7 +723,6 @@ void aChatWindow::handleNetworkMessage(uint32_t from, const void* message) {
   processChatString(from, reinterpret_cast<const char*>(m + 9), m[8] != 0 ? 6 : 4);
 }
 
-// The port's rows scrolled up by the line's height, the space left filled with 0x10, the line written there.
 void aChatWindow::processChatString(uint32_t from, const char* s, int32_t kind) {
   const char* name = "?";
   if (from != 0 && chatHooks.playerName) name = chatHooks.playerName(from);
@@ -790,13 +730,13 @@ void aChatWindow::processChatString(uint32_t from, const char* s, int32_t kind) 
   int32_t colorIndex = 0;
   if (from != 0 && chatHooks.playerColorIndex) colorIndex = chatHooks.playerColorIndex(from);
   char line[2048];
-  // FIX (A): snprintf; the original's sprintf ran past its 2 KB for a longer message.
+  // FIX (A): docs/fixes.md (aChatWindow::processChatString).
   std::snprintf(line, sizeof line, "%%fc%d%s: %%fc%d%s", playerColor[colorIndex], name, kind, s);
   auto* text = reinterpret_cast<uint8_t*>(line);
   if (!chatHooks.smutiProcess) return;
   const int32_t h = chatHooks.smutiProcess(text, nullptr, port()->width(), 0);
   uint8_t* pixels = port()->bitmap()->buffer;
-  // FIX (A): a line taller than the window made the original's move size negative (a crash); here nothing moves.
+  // FIX (A): docs/fixes.md (aChatWindow::processChatString).
   if (h < port()->height()) std::memmove(pixels, pixels + width() * h, size_t((port()->height() - h) * width()));
   FillBox(0, int16_t(port()->height() - h - 1), int16_t(width() - 1), int16_t(port()->height() - 1), 0x10);
   chatHooks.smutiProcess(text, port(), 0, port()->height() - h - 1);

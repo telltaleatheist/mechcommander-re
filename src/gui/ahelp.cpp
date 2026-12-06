@@ -1,4 +1,3 @@
-// The help tip that floats below an object (the original's L:\mcx\gui\ahelp.cpp): docs/gui.md.
 #include "gui/ahelp.h"
 
 #include <cmath>
@@ -18,7 +17,6 @@
 FloatHelpHooks floatHelpHooks;
 
 namespace {
-// The line font's height, scaled when it is.
 uint8_t lineHeight(Font* font) {
   uint8_t h = font->height;
   if (font->scaled != 0) h = uint8_t(int16_t(crt_ftol(std::floor(double(h) * double(font->scale)))));
@@ -26,7 +24,6 @@ uint8_t lineHeight(Font* font) {
 }
 }  // namespace
 
-// Back color 0, white text (0x1f), no text and no object, then aObject's init; field58 7.
 int32_t aFloatHelp::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   setBackColor(0);
   color = 0x1f;
@@ -42,7 +39,6 @@ void aFloatHelp::tossBitmaps() {
   port()->frame()->window->buffer = nullptr;
 }
 
-// Its back color, a box when that isn't 0, then each line at 2 in the line font at its own size, the next 2 below.
 void aFloatHelp::draw() {
   VFX_pane_wipe(portValue->frame(), backColor());
   if (backColor() != 0) drawBox(0, -1, -1, -1, -1);
@@ -63,9 +59,6 @@ void aFloatHelp::draw() {
   } while (next != nullptr);
 }
 
-// While the game runs and it is showing: centered on the object, below it, then drawn as any object. A terrain
-// object's tip goes 90 below its place; another's only on the turn it's seen (getWindowsVisible), below its picture
-// (or its place without one), 7 more for a mech (2), 10 for classes 3, 0x10 and 0x1b.
 void aFloatHelp::display() {
   if (events.gamePaused != 0 || showing == 0 || object == nullptr) return;
   GameObject* o = object;
@@ -106,16 +99,12 @@ void aFloatHelp::display() {
   aObject::display();
 }
 
-// The text (63 characters at most), then sized to it in the line font at its own size: the widest line and 4, and
-// its lines' height and 2 each. Quirk (kept): it's left as it is only when the height is 6 a line, so it is sized
-// again every time. The lines are counted in the text given, not the copy.
 void aFloatHelp::SetHelpText(const char* newText) {
   if (std::strlen(newText) < 0x40) {
     std::strcpy(text, newText);
   } else {
     std::strncpy(text, newText, 0x3f);
-    // FIX (A): the original put the end at +0x4ec, the low byte of the object pointer, and then followed that
-    // broken pointer (a different object, or a crash); here the end is the text's last byte.
+    // FIX (A): docs/fixes.md (aFloatHelp::SetHelpText).
     text[0x3f] = 0;
   }
   if (lineFont != nullptr) {

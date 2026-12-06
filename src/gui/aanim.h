@@ -1,6 +1,4 @@
 #pragma once
-// An interface object's animation or icon (the original's L:\mcx\gui\Aanim.cpp): a VFX shape table from
-// <artPath><name>, its shapes shown one after another at a frame rate. docs/gui.md.
 #include <cstdint>
 
 struct PANE;
@@ -10,7 +8,6 @@ class aAnimation {
   // MCX.EXE 2.99.7.2601 @ 0x00609450 ??0aAnimation@@QAE@XZ (aAnimation::aAnimation)
   aAnimation() = default;
   // MCX.EXE 2.99.7.2601 @ 0x00609470 ??1aAnimation@@QAE@XZ (aAnimation::~aAnimation)
-  // Clears the fields; the shapes stay (destroy frees them).
   ~aAnimation();
 
   // MCX.EXE 2.99.7.2601 @ 0x00609490 ?init@aAnimation@@QAEJPAD@Z (aAnimation::init)
@@ -42,12 +39,12 @@ class aAnimation {
   // MCX.EXE 2.99.7.2601 @ 0x006097b0 ?frameRate@aAnimation@@QAEMXZ (aAnimation::frameRate)
   float frameRate() { return frameRateValue; }
 
-  int32_t frame = 0;              // +0x00 the shape shown
-  int32_t frames = 0;             // +0x04 the table's shapes
-  uint8_t* shapes = nullptr;      // +0x08 the shape table, from guiHeap
-  float frameRateValue = 15.0f;   // +0x0c frames a second
-  int32_t widthValue = 0;         // +0x10 the first shape's bounds
+  int32_t frame = 0;              // +0x00
+  int32_t frames = 0;             // +0x04
+  uint8_t* shapes = nullptr;      // +0x08
+  float frameRateValue = 15.0f;   // +0x0c
+  int32_t widthValue = 0;         // +0x10
   int32_t heightValue = 0;        // +0x14
-  int32_t lastTime = 0;           // +0x18 clock() at the last frame change (loadShape: at loading)
-  int32_t now = 0;                // +0x1c clock() at the last draw
+  int32_t lastTime = 0;           // +0x18
+  int32_t now = 0;                // +0x1c
 };

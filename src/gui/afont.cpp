@@ -1,4 +1,3 @@
-// The interface's fonts (the original's L:\mcx\gui\Afont.cpp): docs/gui.md.
 #include "gui/afont.h"
 
 #include <cstdio>
@@ -12,7 +11,6 @@
 
 GuiFonts guiFonts;
 
-// <fontPath><name> read whole into guiHeap. -1: not found (and a message box); -2: empty; 3: no memory.
 int32_t aFont::init(const char* fontName) {
   File file;
   if (data) destroy();
@@ -70,7 +68,6 @@ int32_t aFont::writeChar(aFont* font, PANE* pane, int32_t x, int32_t y, uint8_t 
   return 0;
 }
 
-// With maxWidth (not -1), the text is cut from the end one character at a time until it fits, drawn, and put back.
 int32_t aFont::writeString(aFont* font, PANE* pane, int32_t x, int32_t y, uint8_t* text, int32_t maxWidth) {
   if (!font || !font->data) return -3;
   if (text && *text != 0) {
@@ -91,7 +88,6 @@ int32_t aFont::writeString(aFont* font, PANE* pane, int32_t x, int32_t y, uint8_
   return 0;
 }
 
-// The text up to its first newline (none: all of it); nothing when it starts with one.
 int32_t aFont::writeStringToNewline(aFont* font, PANE* pane, int32_t x, int32_t y, uint8_t* text) {
   if (!font || !font->data) return -3;
   if (text && *text != 0) {
@@ -105,9 +101,6 @@ int32_t aFont::writeStringToNewline(aFont* font, PANE* pane, int32_t x, int32_t 
   return 0;
 }
 
-// How many characters of the text fit in maxWidth pixels. With wordWrap, whole words only: the length up to the
-// last space that leaves the rest fitting, all of it when it fits, -1 when even the first word doesn't. The text is
-// put back as it was.
 int32_t aFont::charactersToWidth(uint8_t* text, int32_t maxWidth, int32_t wordWrap) {
   char* s = reinterpret_cast<char*>(text);
   if (wordWrap == 0) {
@@ -139,8 +132,6 @@ int32_t aFont::charactersToWidth(uint8_t* text, int32_t maxWidth, int32_t wordWr
 }
 
 namespace {
-// The 26 fonts in the order aSystem::start loads them: by size, then black, red, yellow, green, blue, grey, white,
-// dim (and the two drop fonts, small only), each with its place in fonts[color][size].
 struct FontSlot {
   aFont* GuiFonts::*font;
   const char* file;
@@ -161,7 +152,6 @@ constexpr FontSlot kLoadOrder[] = {
     {&GuiFonts::lgBlueFont, "blue12.fnt", 4, 2},      {&GuiFonts::lgGreyFont, "gryfnt12.fnt", 5, 2},
     {&GuiFonts::lgWhiteFont, "white12.fnt", 6, 2},    {&GuiFonts::lgDimFont, "dim12.fnt", 7, 2},
 };
-// stop's order: black, grey, white, red, green, blue, yellow, dim, the drops; each size in turn.
 constexpr aFont* GuiFonts::*kFreeOrder[] = {
     &GuiFonts::blackFont,     &GuiFonts::greyFont,       &GuiFonts::whiteFont,     &GuiFonts::redFont,
     &GuiFonts::greenFont,     &GuiFonts::blueFont,       &GuiFonts::yellowFont,    &GuiFonts::dimFont,
@@ -173,8 +163,7 @@ constexpr aFont* GuiFonts::*kFreeOrder[] = {
 };
 }  // namespace
 
-// aSystem::start's fonts (0x006130c9 to 0x006136a8): each made and read (a missing file: a message, and the font
-// stays empty), put in the table; the drops' medium slots after medDim; systemFont greyFont.
+// aSystem::start fonts 0x006130c9 to 0x006136a8
 void loadGuiFonts() {
   for (const FontSlot& s : kLoadOrder) {
     aFont* f = new aFont;
@@ -189,8 +178,7 @@ void loadGuiFonts() {
   guiFonts.systemFont = guiFonts.greyFont;
 }
 
-// aSystem::stop's (0x00613daa to 0x0061426d): each destroyed, deleted, its global cleared (systemFont with grey).
-// The table keeps the freed pointers (quirk, kept).
+// aSystem::stop fonts 0x00613daa to 0x0061426d
 void freeGuiFonts() {
   for (aFont* GuiFonts::*m : kFreeOrder) {
     if (aFont* f = guiFonts.*m) {

@@ -1,7 +1,4 @@
 #pragma once
-// The interface's window base (the original's aObject, G:\mcx\gui\Asystem.cpp, 0x4ac bytes): every screen, button
-// and label in the game is one. A rectangle on the screen with its own port (its pixels), up to 255 children drawn
-// over it in order, a state (normal, maximized, iconized) and a slide off and back onto the screen. docs/gui.md.
 #include <cstddef>
 #include <cstdint>
 
@@ -11,18 +8,17 @@ class aPort;
 class aAnimation;
 class Camera;
 
-struct GuiRect {  // tagRECT
+struct GuiRect {
   int32_t left, top, right, bottom;
 };
 
-struct GuiPoint {  // tagPOINT
+struct GuiPoint {
   int32_t x, y;
 };
 
 class aObject {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x0060e4e0 ??2aObject@@SAPAXI@Z (aObject::operator new): from guiHeap. FIX (A): a block
-  // of the original's size there, the object beside it (heapObjectNew, docs/heaps.md); each class names its size.
   static void* newBlock(size_t size, uint32_t originalSize) noexcept;
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x4ac); }
   // MCX.EXE 2.99.7.2601 @ 0x0060e500 ??3aObject@@SAXPAX@Z (aObject::operator delete)
@@ -30,7 +26,7 @@ class aObject {
 
   // MCX.EXE 2.99.7.2601 @ 0x0060e440 ??0aObject@@QAE@XZ (aObject::aObject)
   aObject() = default;
-  // The vtable (0x0077add4, 77 slots), in its order.
+  // vtable 0x0077add4
   // MCX.EXE 2.99.7.2601 @ 0x0060e4a0 ??_GaObject@@UAEPAXI@Z (aObject::`vector deleting destructor')
   // MCX.EXE 2.99.7.2601 @ 0x0060e4d0 ??1aObject@@UAE@XZ (aObject::~aObject): aObject's own destroy.
   virtual ~aObject();
@@ -189,57 +185,53 @@ class aObject {
   // MCX.EXE 2.99.7.2601 @ 0x0060a860 ?getDropTarget@aObject@@UAEPAUtagRECT@@J@Z (aObject::getDropTarget)
   virtual GuiRect* getDropTarget(int32_t which);
 
-  // Not virtual.
   // MCX.EXE 2.99.7.2601 @ 0x0060eec0 ?FillBox@aObject@@QAEXFFFFE@Z (aObject::FillBox)
   void FillBox(int16_t left, int16_t top, int16_t right, int16_t bottom, uint8_t color);
   // MCX.EXE 2.99.7.2601 @ 0x0060fed0 ?SetBit@aObject@@QAEXJJE@Z (aObject::SetBit)
   void SetBit(int32_t atX, int32_t atY, uint8_t color);
 
-  // The fields, at the original's offsets.
-  int32_t gridSnap = 0;           // +0x04 kept on a 40-pixel grid (resize; bringToFront moves those it covers)
-  PANE* frameValue = nullptr;     // +0x08 its place on the screen: a pane on screenPort's window (::operator new)
+  int32_t gridSnap = 0;           // +0x04
+  PANE* frameValue = nullptr;     // +0x08
   int32_t widthValue = 0;         // +0x0c
   int32_t heightValue = 0;        // +0x10
-  int32_t xValue = 0;             // +0x14 in its parent
+  int32_t xValue = 0;             // +0x14
   int32_t yValue = 0;             // +0x18
-  int32_t depthValue = 0;         // +0x1c its children are kept in order of it
-  int32_t maxW = 0, maxH = 0, maxX = 0, maxY = 0;          // +0x20 state 1's size and place
-  int32_t normalW = 0, normalH = 0, normalX = 0, normalY = 0;  // +0x30 state 0's
-  int32_t iconW = 0, iconH = 0, iconX = 0, iconY = 0;      // +0x40 state 2's (setIcon: the icon's size)
-  int32_t stateValue = 0;         // +0x50 0 normal, 1 maximized, 2 iconized
-  int32_t showing = 0;            // +0x54 non-zero: drawn and found (init: -1)
-  int16_t field58 = 0;            // +0x58 init: -1; aSystem::start sets screenWindow's to 1; read by the game
-  int32_t hidden = 0;             // +0x5c slid off (HideMe)
-  int32_t slide = 0;              // +0x60 the pixels still to slide by, each display
-  uint8_t hideDirection = 0;      // +0x64 0 left, 1 up, 2 right, 3 down (init: 3)
-  int32_t savedX = 0;             // +0x68 where it slides back to (HideMe: on the screen; moveTo: in its parent)
+  int32_t depthValue = 0;         // +0x1c
+  int32_t maxW = 0, maxH = 0, maxX = 0, maxY = 0;          // +0x20
+  int32_t normalW = 0, normalH = 0, normalX = 0, normalY = 0;  // +0x30
+  int32_t iconW = 0, iconH = 0, iconX = 0, iconY = 0;      // +0x40
+  int32_t stateValue = 0;         // +0x50
+  int32_t showing = 0;            // +0x54
+  int16_t field58 = 0;            // +0x58
+  int32_t hidden = 0;             // +0x5c
+  int32_t slide = 0;              // +0x60
+  uint8_t hideDirection = 0;      // +0x64
+  int32_t savedX = 0;             // +0x68
   int32_t savedY = 0;             // +0x6c
-  int32_t transparent = 0;        // +0x70 its port drawn with color 0 left out
-  aObject* childList[255] = {};   // +0x74 in drawing order, the last on top
+  int32_t transparent = 0;        // +0x70
+  aObject* childList[255] = {};   // +0x74
   int32_t numChildren = 0;        // +0x470
   aObject* parent = nullptr;      // +0x474
-  aPort* backgroundPort = nullptr;     // +0x478 drawn into its port first (draw)
-  aAnimation* iconValue = nullptr;     // +0x47c shown when iconized
+  aPort* backgroundPort = nullptr;     // +0x478
+  aAnimation* iconValue = nullptr;     // +0x47c
   aAnimation* animationValue = nullptr;  // +0x480
   int32_t dragX = 0;              // +0x484
   int32_t dragY = 0;              // +0x488
   int32_t draggingValue = 0;      // +0x48c
   int32_t animating = 0;          // +0x490
-  int32_t backColorValue = 0;     // +0x494 0xff: none (init)
-  aPort* portValue = nullptr;     // +0x498 its pixels
+  int32_t backColorValue = 0;     // +0x494
+  aPort* portValue = nullptr;     // +0x498
   void (*paintRoutine)(aObject*) = nullptr;            // +0x49c
   void (*eventRoutine)(aObject*, aEvent*) = nullptr;   // +0x4a0
   int32_t dropTargetCount = 0;    // +0x4a4
   GuiRect* dropTargets = nullptr; // +0x4a8
 };
 
-// aObject::handleEvent's drag of an iconized object: where the cursor was.
 struct ObjectDrag {
   int32_t lastX = 0;  // 0x007aa988
   int32_t lastY = 0;  // 0x007aa98c
 };
 extern ObjectDrag objectDrag;
 
-// IsBadReadPtr(object, 4) == 0 (aPostMessage, removeChild). FIX (A): no such test on our side; any object the
-// game holds is one, so only no object fails it.
+// FIX (A): docs/fixes.md (readable).
 inline bool readable(const void* object) { return object != nullptr; }

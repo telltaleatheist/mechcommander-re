@@ -1,4 +1,3 @@
-// The application shell (the original's G:\mcx\gui\Asystem.cpp, and WinMain from main.cpp): docs/shell.md.
 #include "Smacker/smacker.h"
 #include "gui/asystem.h"
 #include "gui/awindow.h"
@@ -65,7 +64,7 @@ char savePath[80];
 char directXPath[80];
 char terrainPath[80];
 char artPath[80];
-char soundPath[80];       // 0x007aafe0: RealWinMain's defaults; systemInit reads the real ones
+char soundPath[80];       // 0x007aafe0
 char spritePath[80];
 char profilePath[80] = "data\\missions\\profiles\\";
 char CDspritePath[80];
@@ -82,8 +81,7 @@ namespace {
 void enterMouseCritSec() { mouseCritSec().lock(); }
 void leaveMouseCritSec() { mouseCritSec().unlock(); }
 
-// The 20 colors Windows keeps for itself in 256-color modes (0..9, 246..255), which the game leaves alone
-// (tweakDDPalette): what GetSystemPaletteEntries gave startupDirectDraw's palette. FIX (A): Windows' own values.
+// FIX (A): docs/fixes.md (asystem).
 const uint8_t kStaticColors[20][3] = {
     {0, 0, 0},       {128, 0, 0},     {0, 128, 0},     {128, 128, 0},   {0, 0, 128},
     {128, 0, 128},   {0, 128, 128},   {192, 192, 192}, {192, 220, 192}, {166, 202, 240},
@@ -91,7 +89,8 @@ const uint8_t kStaticColors[20][3] = {
     {255, 255, 0},   {0, 0, 255},     {255, 0, 255},   {0, 255, 255},   {255, 255, 255},
 };
 
-// One color into the two tables the screen shows (LogicalPalette 0x007aa3c4 R G B, the DIB colors 0x007a9fb8 B G R).
+// LogicalPalette 0x007aa3c4
+// DIB colors 0x007a9fb8
 void setScreenColor(int32_t i, uint8_t r, uint8_t g, uint8_t b) {
   uint8_t* e = shell.paletteEntries + i * 4;
   e[0] = r, e[1] = g, e[2] = b;
@@ -99,16 +98,13 @@ void setScreenColor(int32_t i, uint8_t r, uint8_t g, uint8_t b) {
   d[0] = b, d[1] = g, d[2] = r;
 }
 
-// The new colors to the screen: AnimatePalette and SetDIBColorTable in a window, the primary palette's SetEntries
-// full screen. FIX (A): both are the display layer's present, which reads dibColors.
+// FIX (A): docs/fixes.md (from).
 void showScreenColors() {}
 
-// strcpy of a constant into one of the path buffers.
 void setPath(char* to, const char* from) { std::strcpy(to, from); }
 
 
-// A TGA's color map (its 256 colors B G R from +0x12) as 6-bit VFX_RGBs. FIX (A): a file shorter than its color map
-// (0x312 bytes) reads what's missing as 0; the original reads on past it, into the heap's other blocks.
+// FIX (A): docs/fixes.md (tgaColorMap).
 void tgaColorMap(const uint8_t* tga, uint32_t size, VFX_RGB* rgb) {
   const auto at = [&](uint32_t i) -> uint8_t { return i < size ? tga[i] : 0; };
   for (uint32_t i = 0; i < 0x100; ++i) {
@@ -121,26 +117,21 @@ void tgaColorMap(const uint8_t* tga, uint32_t size, VFX_RGB* rgb) {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006440d0 ?FatalMsg@@YAXPAD@Z (FatalMsg)
-// The crash report's header (McMsg1: the message, missionAppName, the scenario's time and turn) comes with the
-// mission (step 5); then Fatal.
 void FatalMsg(const char* message) { Fatal(0xffffffff, message, nullptr); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006440b0 ?GeneralMsg@@YAXPAD@Z (GeneralMsg)
 void GeneralMsg(const char* message) { FatalMsg(message); }
 
 // MCX.EXE 2.99.7.2601 @ 0x0075f760 _WinMain@16 (WinMain)
-// The original first sets the registry's NoDriveTypeAutoRun (so the CD's autorun doesn't start while the game runs),
-// and loads imagehlp for its crash reports; FatalShutDown (0x0075e750) puts the screen saver, power settings and
-// autorun value back. FIX (A): none of these exist here (docs/shell.md); the crash reports use AssertHooks.
+// FIX (A): docs/fixes.md (WinMain).
+// FatalShutDown 0x0075e750
 int WinMain(char* commandLine) { return RealWinMain(nullptr, nullptr, commandLine, 1); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00610be0 ?RealWinMain@@YAHPAUHINSTANCE__@@0PADH@Z (RealWinMain)
 int RealWinMain(void* instance, void* previous, char* commandLine, int show) {
-  // topOfStack and GlobalMemoryStatus's "less than 48 MB of paging file" warning (string 0x355): FIX (A), a
-  // modern machine's memory can't be measured that way, and the warning (through GeneralMsg) stopped the game.
+  // FIX (A): docs/fixes.md (RealWinMain).
   crt_srand(uint32_t(std::time(nullptr)));
   if (previous) GeneralMsg("An instance of this application is already running.");
-  // globalHeapList (0x400 bytes, zeroed): the heap list's debug view, which HeapManager keeps for itself here.
   setPath(savePath, "c:\\Program Files\\Honor Bound\\");
   setPath(directXPath, "\\honorb\\directx\\");
   setPath(terrainPath, "data\\terrain\\");
@@ -166,11 +157,7 @@ int RealWinMain(void* instance, void* previous, char* commandLine, int show) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00610940 ?ParseCommandLine@@YAXPAD@Z (ParseCommandLine)
-// docs/shell.md, "The command line". The words go in a 30-entry array on the stack with no bound: the 31st, 32nd and
-// 33rd land on the three locals after it (the network address, the network flag and the count), so 32 words or more
-// start a network game at the 31st. That stays (the frame is `slot`). FIX (A): a 34th word or more would overwrite the
-// return address, and a slot holding a number (the count, or the flag set by -network) would be read as a word; the
-// port stops at either, where the original crashed.
+// FIX (A): docs/fixes.md (ParseCommandLine).
 void ParseCommandLine(char* commandLine) {
   constexpr int kAddress = 30, kNetwork = 31, kCount = 32, kSlots = 33;
   intptr_t slot[kSlots] = {};
@@ -183,7 +170,7 @@ void ParseCommandLine(char* commandLine) {
   int32_t at = 0;
   if (commandLine[0] != '\0') {
     do {
-      // FIX (A): the 34th word on would go over the saved frame and return address: split, not kept.
+      // FIX (A): docs/fixes.md (ParseCommandLine).
       if (count < kSlots) slot[count] = reinterpret_cast<intptr_t>(commandLine + at);
       ++count;
       while (commandLine[at] != ' ' && commandLine[at] != '\0') ++at;
@@ -192,13 +179,13 @@ void ParseCommandLine(char* commandLine) {
   }
   slot[kCount] = count;
   for (int32_t i = 0; i < slot[kCount]; ++i) {
-    if (!isWord(slot[i])) break;  // FIX (A): a number read as a word (the original crashed)
+    if (!isWord(slot[i])) break;  // FIX (A): docs/fixes.md (ParseCommandLine).
     const char* word = reinterpret_cast<const char*>(slot[i]);
     const bool hasNext = i + 1 < slot[kCount];
     const char* next = hasNext && isWord(slot[i + 1]) ? reinterpret_cast<const char*>(slot[i + 1]) : nullptr;
     if (hasNext && !next && (crt_strcmpi(word, "-mission") == 0 || std::strcmp(word, "+") == 0 ||
                              crt_strcmpi(word, "-load") == 0)) {
-      break;  // FIX (A): the option's word is a number
+      break;  // FIX (A): docs/fixes.md (ParseCommandLine).
     }
     if (crt_strcmpi(word, "-mission") == 0) {
       if (hasNext) {
@@ -213,7 +200,7 @@ void ParseCommandLine(char* commandLine) {
       }
       ++i;
     } else if (crt_strcmpi(word, "-network") == 0) {
-      if (hasNext) {  // the argument read before the flag is stored: with -network the 31st word, they're one slot
+      if (hasNext) {
         const intptr_t address = slot[i + 1];
         slot[kNetwork] = -1;
         slot[kAddress] = address;
@@ -242,19 +229,16 @@ int32_t aSystem::start(void* instance, void*, char* commandLine, int32_t, int16_
   field4c8 = -1;
   char title[0xfe], unused[0xfe];
   cLoadString(instance, 0x284, title, sizeof title);
-  cLoadString(instance, 0x283, title, sizeof title);  // over the first: the title is string 0x283
+  cLoadString(instance, 0x283, title, sizeof title);
   cLoadString(instance, 0x280, unused, sizeof unused);
   cLoadString(instance, 0x281, unused, sizeof unused);
   cLoadString(instance, 0x282, unused, sizeof unused);
   std::snprintf(appName, sizeof appName, "%s", title);
   std::strcpy(WindowTitle, appName);
   screenOffsetXValue = screenOffsetYValue = 0;
-  // FindWindow("MCX") and a "MCX" file mapping: a second copy brings the first to the front and leaves. FIX (A): a
-  // lock file in the player's write folder (gui/instance.h).
+  // FIX (A): docs/fixes.md (aSystem::start).
   if (!claimSingleInstance()) return -1;
-  // RegisterClass (the window procedure WndProc) and the window come from the display layer below.
-  // The processor check (cpuid): 0 "Pentium or better CPU required", 1 a Pentium, 2 with MMX (UpdateDisplay's copy
-  // to the screen then uses 8-byte moves). FIX (A): no cpuid here; the plain path, as docs/platform.md.
+  // FIX (A): docs/fixes.md (aSystem::start).
   shell.processor = 1;
   shell.displayWidth = width;
   shell.displayHeight = height;
@@ -269,7 +253,6 @@ int32_t aSystem::start(void* instance, void*, char* commandLine, int32_t, int16_
   if (guiHeap->init(guiHeapSize, "GuiHeap") != 0) GeneralMsg("Unable to initialize GUI heap");
   guiHeap->mallocFatals = -1;
   ParseCommandLine(commandLine);
-  // CreateWindowEx: a window of style 0xcb0000 sized to hold the screen, or a bare one (0x80000000) full screen.
   if (!::display.open(appName, screenWidth, screenHeight, shell.gFullScreen != 0)) return -2;
   windowMade = true;
   loadGuiFonts();
@@ -293,8 +276,7 @@ int32_t aSystem::start(void* instance, void*, char* commandLine, int32_t, int16_
     if (artFile->open(path, READ, 50) != 0) Fatal(0, "Error opening art file", nullptr);
   }
   startupDirectDraw(screenWidth, screenHeight, 8);
-  // The cursors: up to 127 shapes, one a packet, from the sprites' cursors.pak (or the CD's). FIX (A): the table holds
-  // 128 pointers of the port's size; each shape is registered as a table for the shape readers (Vfx/canvas.h).
+  // FIX (A): docs/fixes.md (aSystem::start).
   mouse.cursorShapes = static_cast<uint8_t**>(systemHeap->malloc(uint32_t(0x80 * sizeof(uint8_t*))));
   for (int32_t i = 0; i < 0x80; ++i) mouse.cursorShapes[i] = nullptr;
   {
@@ -317,15 +299,13 @@ int32_t aSystem::start(void* instance, void*, char* commandLine, int32_t, int16_
       sprites::registerTable(mouse.cursorShapes[i], size);
     }
     cursors->close();
-    cursors->PacketFile::~PacketFile();  // ~PacketFile, then File's operator delete, as the original
+    cursors->PacketFile::~PacketFile();
     File::operator delete(cursors);
   }
   winput::showCursor(false);
   if (::display.setCursorVisible) ::display.setCursorVisible(false);
   cursor = -1;
   MouseTimerInit();
-  // The screen's port (its pixels the screen buffer, from aLockScreen on) and screenWindow, the whole screen: its
-  // children are the game's screens, kept behind everything (depth -100).
   screenPort = new aPort;
   if (const int32_t error = screenPort->init(width, height)) Fatal(uint32_t(error), "Unable to create screenPort", nullptr);
   screenPort->bitmap()->buffer = nullptr;
@@ -342,7 +322,6 @@ int32_t aSystem::start(void* instance, void*, char* commandLine, int32_t, int16_
   aUnlockScreen();
   timerManager = new aTimerManager;
   timerManager->Init();
-  // theInterface (InterfaceObject 0x28c, then its init) is the game's: step 5. userInit builds its first screen.
   if (gameHooks.userInit && gameHooks.userInit() != 0) return -10;
   setScrollRect();
   fieldae0 = 0;
@@ -368,7 +347,7 @@ void aSystem::run() {
         done = -1;
         break;
       }
-      winput::translate(msg);  // TranslateMessage (FIX (A), gui/winput.h)
+      winput::translate(msg);  // FIX (A): docs/fixes.md (aSystem::run).
       WndProc(msg.message, msg.wParam, msg.lParam);
     }
     if (shell.applicationActive == 0) {
@@ -399,8 +378,6 @@ void aSystem::run() {
       shell.takeScreenShot = 0;
     }
     shell.stopTime = ::display.counter();
-    // The frame's time: the counts' high halves' difference times 2^32 plus the low halves' (signed), over the
-    // counts a second (frameLength uses only the low half of that; frameRate all of it).
     const int32_t hiDiff = int32_t(uint32_t(shell.stopTime >> 32) - uint32_t(shell.startTime >> 32));
     const int32_t loDiff = int32_t(uint32_t(shell.stopTime) - uint32_t(shell.startTime));
     shell.prevStart = shell.startTime;
@@ -426,23 +403,19 @@ void aSystem::run() {
 
 // MCX.EXE 2.99.7.2601 @ 0x00613b70 ?stop@aSystem@@QAEXXZ (aSystem::stop)
 void aSystem::stop() {
-  // destroyAllFITFiles(saveTempPath): step 5.
   removeCallback(events.mouseTrackerCallback);
   freeCallback(events.mouseTrackerCallback);
   events.mouseTrackerCallback = nullptr;
-  // The mission's results screen closed (mission + 8): step 5.
   if (gameHooks.userDestroy) gameHooks.userDestroy();
-  // MPlayer: MC1 multiplayer.
   MouseTimerKill();
   SoundRendererUninstall();
   winput::showCursor(true);
   if (::display.setCursorVisible) ::display.setCursorVisible(true);
   shutdownDirectDraw();
-  // ClipCursor(0): the cursor isn't held to the window (FIX (A): nothing to undo).
+  // FIX (A): docs/fixes.md (aSystem::stop).
   setCurrentObject(nullptr);
   delete[] shell.startupPakFile;
   shell.startupPakFile = nullptr;
-  // theInterface, mainHolder and the floating texts: step 5.
   if (events.screenWindow) {
     events.screenWindow->destroy();
     if (events.screenWindow) delete events.screenWindow;
@@ -456,7 +429,7 @@ void aSystem::stop() {
   }
   if (artFile) {
     artFile->close();
-    artFile->PacketFile::~PacketFile();  // ~PacketFile, then File's operator delete, as the original
+    artFile->PacketFile::~PacketFile();
     File::operator delete(artFile);
     artFile = nullptr;
   }
@@ -468,13 +441,12 @@ void aSystem::stop() {
     delete lineFont;
     lineFont = nullptr;
   }
-  // The timer manager destroyed and its block freed (its destructor isn't called).
   if (aTimerManager* m = timerManager) {
     m->destroy();
     aTimerManager::operator delete(m);
   }
   timerManager = nullptr;
-  if (shell.paletteRgb) {  // FIX (A): the palette held for the next frame, freed with its heap in the original
+  if (shell.paletteRgb) {  // FIX (A): docs/fixes.md (aSystem::stop).
     guiHeap->free(shell.paletteRgb);
     shell.paletteRgb = nullptr;
   }
@@ -483,7 +455,7 @@ void aSystem::stop() {
     delete guiHeap;
     guiHeap = nullptr;
   }
-  if (mouse.cursorShapes) {  // FIX (A): the cursor tables' registrations (Vfx/canvas.h), before their heap goes
+  if (mouse.cursorShapes) {  // FIX (A): docs/fixes.md (aSystem::stop).
     for (int32_t i = 0; i < 0x80; ++i)
       if (mouse.cursorShapes[i]) sprites::forgetTable(mouse.cursorShapes[i]);
     mouse.cursorShapes = nullptr;
@@ -493,15 +465,12 @@ void aSystem::stop() {
     delete systemHeap;
     systemHeap = nullptr;
   }
-  // LZPacketBuffer (the packet files' unpacking buffer) and InvalidateRect(0): the first stays with lib, the second
-  // is Windows'.
   ::display.close();
   windowMade = false;
-  releaseSingleInstance();  // FIX (A): the lock the start took (Windows freed the mapping as the process ended)
+  releaseSingleInstance();  // FIX (A): docs/fixes.md (aSystem::stop).
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0060e400 ?setScrollRect@aSystem@@QAEXXZ (aSystem::setScrollRect)
-// The map scrolls when the cursor leaves 1..width-4, 1..height-4 (ScrollScreen, step 5).
 void aSystem::setScrollRect() {
   scrollLeft = 1;
   scrollRight = width() - 4;
@@ -510,8 +479,6 @@ void aSystem::setScrollRect() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00615690 ?SetCurrentCursor@aSystem@@QAEXW4CursorType@@@Z (aSystem::SetCurrentCursor)
-// The cursor shown. 0xf, 0x10 and 0x11 are the interface's own (their shapes from its cursor base: +0xf, +0x2f,
-// +0x4f), 0x12 shows shape 1. Nothing while the cursor is hidden (showCursor).
 void aSystem::SetCurrentCursor(int32_t type) {
   if (fieldae0 != 0) return;
   mouse.AG_mouseFrame = 0;
@@ -530,7 +497,6 @@ void aSystem::SetCurrentCursor(int32_t type) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00615730 ?showCursor@aSystem@@QAEXH@Z (aSystem::showCursor)
-// Hidden (no shape, SetCurrentCursor held off) or shown again as the arrow (0).
 void aSystem::showCursor(int32_t show) {
   if (show != 0) {
     fieldae0 = 0;
@@ -548,7 +514,6 @@ void aSystem::setModalObject(aObject* object) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00614910 ?grab@aSystem@@QAEXPAVaObject@@@Z (aSystem::grab)
-// The object gets every mouse event until release; the window keeps the mouse (SetCapture).
 void aSystem::grab(aObject* object) {
   const bool ok = events.recordClicks == 0 || !eventHooks.isTacticalMapObject || !eventHooks.isTacticalMapObject(object);
   Assert(ok, 0, " Get Jon! Or save this for him!", nullptr);
@@ -558,7 +523,6 @@ void aSystem::grab(aObject* object) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00614970 ?setText@aSystem@@QAEXPAVaObject@@@Z (aSystem::setText)
-// The text box that gets the keys: the last one told it lost them, the new one that it has them (EVENT_TEXT_FOCUS).
 void aSystem::setText(aObject* object) {
   if (textObjectValue) releaseText();
   textObjectValue = object;
@@ -593,7 +557,6 @@ void aSystem::releaseText() {
 }
 
 namespace {
-// MouseCritSec around a timer call, when the mouse thread runs.
 struct TimerLock {
   TimerLock() {
     if (mouse.mouseThreadStarted != 0) mouseCritSec().lock();
@@ -619,7 +582,6 @@ int32_t aSystem::AddUniqueTimer(aObject* object, int16_t id, int32_t interval, i
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006155f0 ?RemoveTimer@aSystem@@QAEXPAVaObject@@F@Z (aSystem::RemoveTimer)
-// Nothing without the manager (before start's, after stop's), as RemoveTimers.
 void aSystem::RemoveTimer(aObject* object, int16_t id) {
   if (!timerManager) return;
   TimerLock lock;
@@ -634,7 +596,6 @@ void aSystem::RemoveTimers(aObject* object) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006147f0 ?addCallback@aSystem@@QAEJPAVaCallback@@@Z (aSystem::addCallback)
-// 3 when 98 are held (the last of the 99 slots is never used), 2 for none, else 0.
 int32_t aSystem::addCallback(aCallback* callback) {
   if (numCallbacks + 1 == 99) return 3;
   if (!callback) return 2;
@@ -644,7 +605,6 @@ int32_t aSystem::addCallback(aCallback* callback) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00614840 ?removeCallback@aSystem@@QAEJPAVaCallback@@@Z (aSystem::removeCallback)
-// The first slot holding it taken out, the rest moved down: 0; 1 when it isn't there, 2 for none.
 int32_t aSystem::removeCallback(aCallback* callback) {
   if (!callback) return 2;
   int32_t i = 0;
@@ -657,10 +617,6 @@ int32_t aSystem::removeCallback(aCallback* callback) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00614390 ?startSmackerMovie@aSystem@@QAEJPADKPAVaObject@@H@Z (aSystem::startSmackerMovie)
-// A movie opened and started in `window`, or without one in a window of its own ("Movie Time", the movie's size,
-// in the screen's middle). `fullScreen`: the screen shows it alone (it is held at +0xaec until over). The window is
-// put on the screen at depth 100 and drawn. -0x22222ffe when the movie can't be opened, 3 when there was no memory
-// for its window, else the window's init or start's result (0: playing).
 int32_t aSystem::startSmackerMovie(const char* name, uint32_t flags, aObject* window, int32_t fullScreen) {
   Smack* movie = SmackOpen(name, flags, SMACKAUTOEXTRA);
   if (!movie) return -0x22222ffe;
@@ -687,8 +643,6 @@ int32_t aSystem::startSmackerMovie(const char* name, uint32_t flags, aObject* wi
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00614a70 ?tweakDDPalette@aSystem@@QAEHHHPAUVFX_RGB@@H@Z (aSystem::tweakDDPalette)
-// `count` colors from `first` (6-bit values when `sixBit`, taken to 8 by a shift) into the colors as set (+0x4d0),
-// then on screen through the gamma level. Outside a movie in a window, colors 0..9 and 246..255 stay Windows'.
 int32_t aSystem::tweakDDPalette(int32_t first, int32_t count, const uint8_t* rgb, int32_t sixBit) {
   if (shell.gOutputReady == 0) return 0;
   if (smackerWindow == nullptr) {
@@ -710,7 +664,7 @@ int32_t aSystem::tweakDDPalette(int32_t first, int32_t count, const uint8_t* rgb
       const uint8_t* c = palette + i * 3;
       setScreenColor(i, GammaColorTranslation[c[0]], GammaColorTranslation[c[1]], GammaColorTranslation[c[2]]);
     }
-    if (gamma == 2) {  // twice (levels 1 and 3 once: the original's quirk)
+    if (gamma == 2) {
       for (int32_t i = first; i < end; ++i) {
         const uint8_t* e = shell.paletteEntries + i * 4;
         setScreenColor(i, GammaColorTranslation[e[0]], GammaColorTranslation[e[1]], GammaColorTranslation[e[2]]);
@@ -722,7 +676,6 @@ int32_t aSystem::tweakDDPalette(int32_t first, int32_t count, const uint8_t* rgb
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00614d60 ?gammaCorrectCurrentPalette@aSystem@@QAEXXZ (aSystem::gammaCorrectCurrentPalette)
-// The next gamma level, 0 after 3.
 void aSystem::gammaCorrectCurrentPalette() {
   if (shell.gOutputReady == 0) return;
   if (++gamma > 3) gamma = 0;
@@ -730,7 +683,6 @@ void aSystem::gammaCorrectCurrentPalette() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00614da0 ?gammaCorrectCurrentPalette@aSystem@@QAEXJ@Z (aSystem::gammaCorrectCurrentPalette)
-// Colors 10..245 again through GammaColorTranslation `level` times (here level 3 does go three times).
 void aSystem::gammaCorrectCurrentPalette(int32_t level) {
   if (shell.gOutputReady == 0) return;
   gamma = level;
@@ -752,10 +704,7 @@ void aSystem::gammaCorrectCurrentPalette(int32_t level) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00614f90 ?fadeDownCurrentPalette@aSystem@@QAEXXZ (aSystem::fadeDownCurrentPalette)
-// Colors 10..245 down to black before a new palette goes up (UpdateDisplay): each step takes `step` off every value
-// and waits a 256th of a second; the next step is the time that took, in 256ths, so a slow machine fades in fewer
-// steps. Only when color 10's red isn't 0 (the byte checked is +0x4ee). FIX (A): each step is shown (present), as
-// the original's palette change showed at once.
+// FIX (A): docs/fixes.md (aSystem::fadeDownCurrentPalette).
 void aSystem::fadeDownCurrentPalette() {
   if (shell.gOutputReady == 0 || palette[30] == 0) return;
   int32_t step = 1;
@@ -785,8 +734,7 @@ void aSystem::fadeDownCurrentPalette() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006151c0 ?activatePalette@aSystem@@QAEXPAEHH@Z (aSystem::activatePalette)
-// From a first color past 0: on screen now. From 0: held (paletteRgb, from guiHeap) until UpdateDisplay, which fades
-// the old colors down and puts these up after the frame. FIX (A): at most 256 colors held, the block's size.
+// FIX (A): docs/fixes.md (aSystem::activatePalette).
 void aSystem::activatePalette(const uint8_t* rgb, int32_t first, int32_t count) {
   if (first != 0) {
     tweakDDPalette(first, count, rgb + first * 3, -1);
@@ -801,8 +749,6 @@ void aSystem::activatePalette(const uint8_t* rgb, int32_t first, int32_t count) 
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00615400 ?activatePaletteFromGIF@aSystem@@QAEXPAD@Z (aSystem::activatePaletteFromGIF)
-// Reads a GIF (palettePath + name, else the name as given) and takes its colors out, into a local that is then
-// dropped: nothing changes on screen (docs/discoveries.md). Never called; preserved.
 void aSystem::activatePaletteFromGIF(const char* name) {
   File file;
   char path[128];
@@ -824,13 +770,11 @@ void aSystem::activatePaletteFromGIF(const char* name) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00615240 ?activatePaletteFromTGA@aSystem@@QAEXPAD@Z (aSystem::activatePaletteFromTGA)
-// A TGA's color map (artPath + name, else the name as given) put on the screen from color 0 and the see-through
-// tables built from it. Called by the logistics screens' palette changes.
 void aSystem::activatePaletteFromTGA(const char* name) {
   File file;
   char path[252];
   char message[256];
-  // FIX (A): snprintf; the original's sprintf and strcpy ran a long name on past the 252 bytes.
+  // FIX (A): docs/fixes.md (aSystem::activatePaletteFromTGA).
   std::snprintf(path, sizeof path, "%s%s", artPath, name);
   if (file.open(path, READ, 50) != 0) {
     std::snprintf(path, sizeof path, "%s", name);
@@ -851,7 +795,7 @@ void aSystem::activatePaletteFromTGA(const char* name) {
   file.read(tga, size);
   file.close();
   auto* rgb = static_cast<VFX_RGB*>(guiHeap->malloc(0x300));
-  // FIX (A): no memory for the colors: nothing more (the original writes them through null).
+  // FIX (A): docs/fixes.md (aSystem::activatePaletteFromTGA).
   if (!rgb) {
     guiHeap->free(tga);
     return;
@@ -865,20 +809,17 @@ void aSystem::activatePaletteFromTGA(const char* name) {
 
 // MCX.EXE 2.99.7.2601 @ 0x0060da40 (the thunk of Asystem.cpp's static initializers, each one a jmp to the next, then:)
 // MCX.EXE 2.99.7.2601 @ 0x0060da50 (FUN_0060da50, Asystem.cpp line 239): prevDisplayMode (0x007aadf4) =
-// displayMode (0x007ab1d8), 0 before systemInit; nothing reads prevDisplayMode.
+// displayMode 0x007ab1d8
 // MCX.EXE 2.99.7.2601 @ 0x0060da70 (FUN_0060da70, line 547): prevStart = 0 (shell.prevStart's default).
 // MCX.EXE 2.99.7.2601 @ 0x0060da90 (FUN_0060da90, line 548): startTime = 0 (shell.startTime's).
 // MCX.EXE 2.99.7.2601 @ 0x0060dab0 (FUN_0060dab0, line 549): stopTime = 0 (shell.stopTime's).
 // MCX.EXE 2.99.7.2601 @ 0x0060dad0 (FUN_0060dad0, line 550): routineStart (0x007aa3b8) = 0; nothing else uses it.
 // MCX.EXE 2.99.7.2601 @ 0x0060daf0 (FUN_0060daf0, line 551): routineStop (0x007a9e78) = 0; nothing else uses it.
 // MCX.EXE 2.99.7.2601 @ 0x0060db10 (FUN_0060db10, line 567): countsPerSecond = 0 (shell.countsPerSecond's).
-// The thunks at 0x0060da60, 0x0060da80, 0x0060daa0, 0x0060dac0, 0x0060dae0 and 0x0060db00 jump to the next. The
-// port's zeroed globals are these; nothing to port.
+// thunks 0x0060da60, 0x0060da80, 0x0060daa0, 0x0060dac0, 0x0060dae0, 0x0060db00
 
-// The shell's palette helpers (Asystem.cpp, never called; preserved). docs/gui.md, "The shell's palette helpers".
 
 namespace {
-// A LOGPALETTE of 256 colors from RGB triples, each shifted up (6 bits to 8) or not, flagged PC_NOCOLLAPSE.
 void fillLogPalette(gdi::LogPalette* p, const uint8_t* rgb, int32_t shift) {
   p->palNumEntries = 0x100;
   p->palVersion = 0x300;
@@ -890,27 +831,23 @@ void fillLogPalette(gdi::LogPalette* p, const uint8_t* rgb, int32_t shift) {
   }
 }
 
-// A palette for GDI from 0x300 bytes of colors (in a guiHeap block of LOGPALETTE's 0x408, freed after).
 gdi::Palette* paletteFromColors(const void* colors, int32_t shift) {
   uint8_t rgb[0x300];
   std::memcpy(rgb, colors, sizeof rgb);
   auto* logical = static_cast<gdi::LogPalette*>(guiHeap->malloc(0x408));
-  if (!logical) return nullptr;  // FIX (A): no memory; the original writes through null
+  if (!logical) return nullptr;  // FIX (A): docs/fixes.md (Palette).
   fillLogPalette(logical, rgb, shift);
-  gdi::Palette* palette = gdi::CreatePalette(logical);  // FIX (A): GDI's CreatePalette, the stand-in
+  gdi::Palette* palette = gdi::CreatePalette(logical);  // FIX (A): docs/fixes.md (Palette).
   guiHeap->free(logical);
   return palette;
 }
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x00610070 ?createDIBSection@@YAJJJAAPAUtagBITMAPINFO@@AAPAUHBITMAP__@@AAPAE@Z (createDIBSection)
-// A w by h 8-bit DIB section, top row first, its header in info (from guiHeap when none is given). 0; 3: no memory
-// for the header; 2: no bitmap.
 int32_t createDIBSection(int32_t width, int32_t height, gdi::BitmapInfo*& info, gdi::Bitmap*& bitmap, uint8_t*& bits) {
   if (!info) info = static_cast<gdi::BitmapInfo*>(guiHeap->malloc(0x428));
   gdi::BitmapInfo* bmi = info;
   if (!bmi) return 3;
-  // DIB_PAL_COLORS: the colors are 256 two-byte indexes into the palette, each its own (the rest left as it was).
   for (int32_t i = 0; i < 0x100; ++i) {
     bmi->bmiColors[i * 2] = uint8_t(i);
     bmi->bmiColors[i * 2 + 1] = uint8_t(uint32_t(i) >> 8);
@@ -926,20 +863,18 @@ int32_t createDIBSection(int32_t width, int32_t height, gdi::BitmapInfo*& info, 
   bmi->bmiHeader.biYPelsPerMeter = 0;
   bmi->bmiHeader.biClrUsed = 0;
   bmi->bmiHeader.biClrImportant = 0;
-  // FIX (A): GetDC, CreateDIBSection (DIB_PAL_COLORS) and ReleaseDC on the window: the stand-in.
+  // FIX (A): docs/fixes.md (createDIBSection).
   gdi::Bitmap* made = gdi::CreateDIBSection(bmi, &bits);
   bitmap = made;
   return made ? 0 : 2;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00610140 ?CreatePaletteFromGIF@@YAPAUHPALETTE__@@PAD@Z (CreatePaletteFromGIF)
-// A palette for GDI from a GIF's colors (palettePath + name, 6 bits shifted to 8); nullptr after GeneralMsg when it
-// can't be read.
 gdi::Palette* CreatePaletteFromGIF(const char* name) {
   File file;
   char path[128];
   char message[256];
-  // FIX (A): snprintf; the original's sprintf ran a long name on past the 128 bytes.
+  // FIX (A): docs/fixes.md (CreatePaletteFromGIF).
   std::snprintf(path, sizeof path, "%s%s", palettePath, name);
   if (fileExists(path) == 0) {
     std::snprintf(message, sizeof message, "Unable to find '%s'", path);
@@ -955,15 +890,14 @@ gdi::Palette* CreatePaletteFromGIF(const char* name) {
     if (gif) {
       file.read(gif, size);
       file.close();
-      // FIX (A): the colors start at 0; a GIF of fewer than 256 colors left the rest of the original's local as
-      // the stack held it.
+      // FIX (A): docs/fixes.md (CreatePaletteFromGIF).
       uint8_t colors[0x300] = {};
       VFX_GIF_palette(gif, colors, size);
       guiHeap->free(gif);
       auto* logical = static_cast<gdi::LogPalette*>(guiHeap->malloc(0x408));
-      if (!logical) return nullptr;  // FIX (A): no memory; the original writes through null
+      if (!logical) return nullptr;  // FIX (A): docs/fixes.md (CreatePaletteFromGIF).
       fillLogPalette(logical, colors, 2);
-      gdi::Palette* palette = gdi::CreatePalette(logical);  // FIX (A), the stand-in
+      gdi::Palette* palette = gdi::CreatePalette(logical);  // FIX (A): docs/fixes.md (CreatePaletteFromGIF).
       guiHeap->free(logical);
       return palette;
     }
@@ -974,21 +908,17 @@ gdi::Palette* CreatePaletteFromGIF(const char* name) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006102f0 ?CreatePaletteFromRAM@@YAPAUHPALETTE__@@PAX@Z (CreatePaletteFromRAM)
-// A palette for GDI from 256 colors of 6 bits.
 gdi::Palette* CreatePaletteFromRAM(const void* colors) { return paletteFromColors(colors, 2); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00610380 ?CreateSmackPaletteFromRAM@@YAPAUHPALETTE__@@PAX@Z (CreateSmackPaletteFromRAM)
-// The same from 8-bit colors (a movie's).
 gdi::Palette* CreateSmackPaletteFromRAM(const void* colors) { return paletteFromColors(colors, 0); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00612a60 ?GetPaletteFromArt@@YAPAUVFX_RGB@@PAD@Z (GetPaletteFromArt)
-// A TGA's color map (artPath + name, else the name as given), in 6 bits, in a new systemHeap block; nullptr when
-// the file can't be read (after GeneralMsg) or there is no memory.
 VFX_RGB* GetPaletteFromArt(const char* name) {
   File file;
   char path[252];
   char message[256];
-  std::snprintf(path, sizeof path, "%s%s", artPath, name);  // FIX (A), as activatePaletteFromTGA
+  std::snprintf(path, sizeof path, "%s%s", artPath, name);  // FIX (A): docs/fixes.md (GetPaletteFromArt).
   if (file.open(path, READ, 50) != 0) {
     std::snprintf(path, sizeof path, "%s", name);
     if (file.open(path, READ, 50) != 0) {
@@ -1008,18 +938,14 @@ VFX_RGB* GetPaletteFromArt(const char* name) {
   file.read(tga, size);
   file.close();
   auto* rgb = static_cast<VFX_RGB*>(systemHeap->malloc(0x300));
-  if (rgb) tgaColorMap(tga, size, rgb);  // FIX (A): no memory, nothing written (the original writes through null)
+  if (rgb) tgaColorMap(tga, size, rgb);  // FIX (A): docs/fixes.md (GetPaletteFromArt).
   systemHeap->free(tga);
   return rgb;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00610b30 ?parseCommandLine@@YAJPADJ0J@Z (parseCommandLine)
-// The command line's word numbered index into word (size bytes with its end): its length; 0 with none; -1 (and
-// word empty) when it doesn't fit. Never called; preserved (ParseCommandLine splits the line itself).
 int32_t parseCommandLine(const char* line, int32_t index, char* word, int32_t size) {
   while (*line == ' ' || *line == '\t') ++line;
-  // Quirk (kept): the spaces after a skipped word aren't skipped, so every index past 0 gives the second word
-  // (docs/discoveries.md). A negative index counts round through 2^32 first.
   if (index != 0) {
     uint32_t n = 0;
     do {
@@ -1048,10 +974,6 @@ int32_t parseCommandLine(const char* line, int32_t index, char* word, int32_t si
 ScrollHooks scrollHooks;
 
 // MCX.EXE 2.99.7.2601 @ 0x00611cd0 ?ScrollScreen@@YAXXZ (ScrollScreen)
-// Each frame of a mission (scrollCallback, set by InterfaceObject::StartScenario), from its fifth turn: the view
-// scrolled by the keys' direction, or by the cursor outside the screen's scroll box (at once, then after the
-// interface's wait), at the interface's speed (halved at full size) for the frame's length; the view window's point
-// kept on the same place of the map. Then the tactical map scrolled by its direction. docs/gui.md, "ScrollScreen".
 void ScrollScreen() {
   Camera* camera = nullptr;
   const int32_t left = application->scrollLeft, top = application->scrollTop;
@@ -1069,14 +991,13 @@ void ScrollScreen() {
     bool move = true;
     if (in.viewDirection == -1) {
       int32_t x = 0, y = 0;
-      winput::cursorPos(&x, &y);  // GetCursorPos and MapWindowPoints (FIX (A), docs/input.md)
-      // PtInRect: the right and bottom edges outside.
+      winput::cursorPos(&x, &y);  // FIX (A): docs/fixes.md (ScrollScreen).
       if (left <= x && x < right && top <= y && y < bottom) {
         shell.scrollWait = 0;
         move = false;
       } else {
         if (shell.scrollWait == 0) {
-          shell.scrollWait = ::display.tickCount();  // FIX (A): GetTickCount through the display layer
+          shell.scrollWait = ::display.tickCount();  // FIX (A): docs/fixes.md (ScrollScreen).
         } else if (uint32_t(int32_t(in.edgeWait)) + shell.scrollWait > ::display.tickCount()) {
           move = false;
         }
@@ -1105,7 +1026,7 @@ void ScrollScreen() {
       }
     }
     if (move && (dx != 0 || dy != 0)) {
-      // FIX (A): a camera with no view window (the original reads through null; mainHolder's always has one).
+      // FIX (A): docs/fixes.md (ScrollScreen).
       vector_2d* point = scrollHooks.viewPoint ? scrollHooks.viewPoint(camera) : nullptr;
       vector_3d world{};
       if (point) camera->inverseProject(*point, world);
@@ -1143,10 +1064,9 @@ void ScrollScreen() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00612080 ?WndProc@@YGJPAUHWND__@@IIJ@Z (WndProc)
-// The window's messages. FIX (A): Windows' window handle goes (there is one window); SelectPalette and
-// RealizePalette (the desktop's palette in 256-color modes) have nothing to do here.
+// FIX (A): docs/fixes.md (WndProc).
 intptr_t WndProc(uint32_t message, uintptr_t wParam, intptr_t lParam) {
-  // uMessage (0x0080a878, a registered message, MC1 multiplayer's): 1.
+  // uMessage 0x0080a878
   const bool movie = application->smackerMovie || application->smackerWindow;
   switch (message) {
     case WM_DESTROY:
@@ -1159,8 +1079,7 @@ intptr_t WndProc(uint32_t message, uintptr_t wParam, intptr_t lParam) {
     case WM_SIZE:
       shell.gWinHeight = int32_t(uint32_t(lParam) >> 16);
       shell.gWinWidth = int32_t(lParam & 0xffff);
-      // A window sized other than the screen is put back (SetWindowPos). FIX (A): the display layer scales the
-      // screen to its window instead, so a player can make it larger.
+      // FIX (A): docs/fixes.md (WndProc).
       return 0;
     case WM_PAINT:
       if (shell.gOutputReady != 0 && shell.gFullScreen == 0) UpdateDisplay(0, 0, 0, 0, 0);
@@ -1176,19 +1095,17 @@ intptr_t WndProc(uint32_t message, uintptr_t wParam, intptr_t lParam) {
     case WM_ACTIVATEAPP:
       if (application->smackerMovie) endMovie(application->smackerMovie);
       if (application->smackerWindow) endMovie(application->smackerWindow);
-      // In a network game (MPlayer, not ported) the game leaves full screen and stays active.
       shell.applicationActive = int32_t(wParam);
       if (shell.applicationActive != 0 && shell.gOutputReady != 0) UpdateDisplay(0, 0, 0, 0, 0);
       break;
     case WM_KEYDOWN:
-      if (wParam == 0x1b) {  // Escape ends a movie
+      if (wParam == 0x1b) {
         if (application->smackerMovie) {
           blankScreen();
           blankScreen();
           endMovie(application->smackerMovie);
           shell.escapedSmackerMovie = -1;
         } else if (application->smackerWindow) {
-          // Ended, not let go: UpdateDisplay finds it over and does that (ending and destroying it again).
           application->smackerWindow->endSmackerMovie();
           shell.escapedSmackerMovie = -1;
         }
@@ -1197,10 +1114,9 @@ intptr_t WndProc(uint32_t message, uintptr_t wParam, intptr_t lParam) {
     default:
       break;
   }
-  // The game's own input, for each message the cases above don't end: non-zero, handled.
   if (translateMessage(uint32_t(message), uint32_t(wParam), int32_t(lParam)) != 0) return 0;
   switch (message) {
-    case WM_SYSKEYDOWN:  // Alt+Enter: a window or the whole display
+    case WM_SYSKEYDOWN:
       if (wParam == 0xd && shell.allowMagicWindowSwitching != 0) {
         if (application->smackerMovie || shell.gOutputReady == 0 || application->smackerWindow) {
           ::display.beep();
@@ -1231,7 +1147,6 @@ intptr_t WndProc(uint32_t message, uintptr_t wParam, intptr_t lParam) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006125d0 ?InitWindowMode@@YAXXZ (InitWindowMode)
-// From full screen to a window: DirectDraw set up again, the window put back where it was (or centered).
 void InitWindowMode() {
   if (shell.gFullScreen == 0) return;
   enterMouseCritSec();
@@ -1239,7 +1154,7 @@ void InitWindowMode() {
   shell.gFullScreen = 0;
   application->resetDirectDraw(shell.gWidth, shell.gHeight, 8);
   shell.gOutputReady = 0;
-  ::display.setFullScreen(false);  // SetWindowPlacement and ShowWindow (FIX (A))
+  ::display.setFullScreen(false);  // FIX (A): docs/fixes.md (display).
   shell.gOutputReady = 1;
   leaveMouseCritSec();
   shell.inMouseCritSec = 0;
@@ -1251,7 +1166,7 @@ void InitFullScreen() {
   enterMouseCritSec();
   shell.inMouseCritSec = 1;
   shell.gOutputReady = 0;
-  shell.savedPosition = 1;  // GetWindowPlacement and the bare window style (FIX (A): the display layer's)
+  shell.savedPosition = 1;  // FIX (A): docs/fixes.md (shell).
   shell.gFullScreen = 1;
   application->resetDirectDraw(shell.gWidth, shell.gHeight, 8);
   leaveMouseCritSec();
@@ -1259,8 +1174,7 @@ void InitFullScreen() {
 }
 
 namespace {
-// FIX (A): DirectDraw's primary surface with two back buffers (the first it asks for, which any machine now gives):
-// a buffer the size of the screen, wiped.
+// FIX (A): docs/fixes.md (shell).
 void makePrimary() {
   delete[] shell.primaryPointer;
   shell.primaryPointer = new uint8_t[size_t(shell.gWidth) * size_t(shell.gHeight)]();
@@ -1269,8 +1183,7 @@ void makePrimary() {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x0060db20 ?startupDirectDraw@aSystem@@QAEJJJJ@Z (aSystem::startupDirectDraw)
-// The screen: an 8-bit, top-down DIB section (OffScreenPointer) of w by h, whose colors start as the system
-// palette's. FIX (A): the buffer is ours, the window and the colors on screen the display layer's.
+// FIX (A): docs/fixes.md (aSystem::startupDirectDraw).
 int32_t aSystem::startupDirectDraw(int32_t width, int32_t height, int32_t depth) {
   directDraw = true;
   for (int32_t i = 0; i < 256; ++i) {
@@ -1283,7 +1196,7 @@ int32_t aSystem::startupDirectDraw(int32_t width, int32_t height, int32_t depth)
   shell.gHeight = height;
   shell.gBitDepth = depth;
   shell.gBackbuffers = 0;
-  if (shell.gFullScreen != 0) {  // exclusive mode, the display mode, the surfaces: FIX (A)
+  if (shell.gFullScreen != 0) {  // FIX (A): docs/fixes.md (aSystem::startupDirectDraw).
     primarySurface = true;
     makePrimary();
   }
@@ -1292,7 +1205,6 @@ int32_t aSystem::startupDirectDraw(int32_t width, int32_t height, int32_t depth)
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0060df40 ?resetDirectDraw@aSystem@@QAEJJJJ@Z (aSystem::resetDirectDraw)
-// After a switch between a window and the whole display: the old surface wiped and released, the new one made.
 int32_t aSystem::resetDirectDraw(int32_t width, int32_t height, int32_t depth) {
   enterMouseCritSec();
   shell.inMouseCritSec = 1;
@@ -1335,8 +1247,6 @@ int32_t aSystem::shutdownDirectDraw() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00610450 ?aLockScreen@@YAJXZ (aLockScreen)
-// The screen's port onto the screen buffer, at the screen's size (16-bit full screen: the back surface, never used
-// by this game).
 int32_t aLockScreen() {
   if (shell.lockActive == 0) {
     shell.lockActive = -1;
@@ -1344,7 +1254,7 @@ int32_t aLockScreen() {
       screenPort->resize(shell.gWidth, shell.gHeight);
       screenPort->bitmap()->buffer = shell.offScreenPointer;
     } else {
-      screenFrame();  // FIX (A): the port's startupDirectDraw wipes the screen before screenPort is made
+      screenFrame();  // FIX (A): docs/fixes.md (asystem).
     }
   }
   return 0;
@@ -1356,8 +1266,6 @@ int32_t aUnlockScreen() {
   return 0;
 }
 
-// Not aObject's: the sizes and places set by hand, no port of its own (one it had is dropped, not freed, as the
-// original), the pane on the screen one past its edges as aObject's, and no panes, none active. The name is unused.
 int32_t aHolderObject::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char*) {
   widthValue = maxW = normalW = iconW = w;
   heightValue = maxH = normalH = iconH = h;
@@ -1404,14 +1312,12 @@ void aHolderObject::destroy() {
   panes[1] = nullptr;
 }
 
-// Only its children: it has no pixels of its own.
 void aHolderObject::display() {
   if (showing == 0) return;
   if ((IsHidden() != 0 && slide == 0) || stateValue == 2) return;
   for (int32_t i = 0; i < numChildren; i++) childList[i]->display();
 }
 
-// On the 40-pixel grid when it snaps (to the nearer line; never 0 wide), its pane on the edge, the panes retiled.
 void aHolderObject::resize(int32_t w, int32_t h) {
   if (w <= 0 || h <= 0) return;
   if (gridSnap != 0) {
@@ -1434,7 +1340,6 @@ void aHolderObject::removeChild(aObject* child) {
   aObject::removeChild(child);
 }
 
-// Tiled, both are shown; untiled, the inactive one is hidden.
 void aHolderObject::SetTiled(int32_t on) {
   tiled = on;
   if (on == 0) {
@@ -1446,8 +1351,6 @@ void aHolderObject::SetTiled(int32_t on) {
   Retile();
 }
 
-// Untiled, the active pane fills it. Tiled with two, each gets half (the second a pixel more when the size is odd),
-// one above the other, or side by side when vertical. It stops at the first empty pane.
 void aHolderObject::Retile() {
   int16_t i = 0;
   int32_t atX = 0;
@@ -1465,8 +1368,7 @@ void aHolderObject::Retile() {
     i = activePane;
     end = int16_t(i + 1);
     if (end <= i) return;
-    // FIX (A): with no active pane (-1) the original read the word before the panes, aObject's drop targets (null
-    // in every holder, so it stopped; any other value was a crash); here it stops.
+    // FIX (A): docs/fixes.md (aHolderObject::Retile).
     if (i < 0) return;
   } else {
     end = 2;
@@ -1489,7 +1391,6 @@ void aHolderObject::Retile() {
   } while (i < end);
 }
 
-// The first pane added is made active.
 void aHolderObject::AddPane(aObject* pane) {
   if (panes[0] == nullptr) {
     addChild(pane);
@@ -1505,7 +1406,6 @@ void aHolderObject::AddPane(aObject* pane) {
   Retile();
 }
 
-// Quirk (kept): the first pane removed with a second there leaves the second in both places.
 void aHolderObject::RemovePane(aObject* pane) {
   aObject* second = panes[1];
   if (second == pane) {
@@ -1534,15 +1434,11 @@ aObject* aHolderObject::GetInactivePane() {
   return panes[0];
 }
 
-// 0, or 1 when there is a second pane.
 void aHolderObject::SetActivePaneNumber(int8_t which) {
   if (which == 0 || (which == 1 && panes[1] != nullptr)) activePane = which;
   Retile();
 }
 
-// In the middle of the screen: the text's width and 12 wide (72 at least), the font's height and 40 high; the OK
-// button (art 0x10, 0x11; it runs DestroyVersion) below the text, back color 0x11, a box in 0x1f. -3 without the
-// font.
 int32_t aMessageBox::init(const char* text) {
   aFont* font = guiFonts.whiteFont;
   if (font == nullptr) return -3;
@@ -1554,7 +1450,7 @@ int32_t aMessageBox::init(const char* text) {
   if (error != 0) return error;
   auto* b = new aButton;
   button = b;
-  // FIX (A): the original went on with no button (a crash); here it stops.
+  // FIX (A): docs/fixes.md (aMessageBox::init).
   if (b == nullptr) return 3;
   if (const int32_t e = b->init((w - 0x30) / 2, fontHeight + 0xe, 0x3c, 0x14, nullptr)) return e;
   b->setUpPicture(0x10);

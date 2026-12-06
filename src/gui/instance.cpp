@@ -13,7 +13,6 @@ HANDLE lock = INVALID_HANDLE_VALUE;
 bool claimSingleInstance() {
   if (lock != INVALID_HANDLE_VALUE) return true;
   const std::string name = inWriteFolder("mcx.lock");
-  // No sharing: a second open fails while the first copy holds it; Windows lets go when the process ends.
   lock = CreateFileA(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
                      nullptr);
   return lock != INVALID_HANDLE_VALUE;
@@ -35,7 +34,7 @@ bool claimSingleInstance() {
   const std::string name = inWriteFolder("mcx.lock");
   const int fd = open(name.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
   if (fd < 0) return false;
-  if (flock(fd, LOCK_EX | LOCK_NB) != 0) {  // the system lets go when the process ends, however it ends
+  if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
     close(fd);
     return false;
   }

@@ -575,6 +575,359 @@ receives one reads `wParam`.
 
 A line of text drawn in its depth's turn in each frame's draw list: `drawlist.md`.
 
+## Struct fields and functions (src/gui)
+
+Struct fields (the offset and what the header says the field holds):
+
+### aAnimation (`aanim.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `frame` | +0x00 | the shape shown |
+| `frames` | +0x04 | the table's shapes |
+| `shapes` | +0x08 | the shape table, from guiHeap |
+| `frameRateValue` | +0x0c | frames a second |
+| `widthValue` | +0x10 | the first shape's bounds |
+| `lastTime` | +0x18 | clock() at the last frame change (loadShape: at loading) |
+| `now` | +0x1c | clock() at the last draw |
+
+### aButton (`abutton.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `downPort` | +0x4b0 | shown while it has the mouse |
+| `grayPort` | +0x4b4 | shown while disabled |
+| `leftCallback` | +0x4b8 | the left button's (guiHeap) |
+| `rightCallbackValue` | +0x4bc | the right's |
+| `disabled` | +0x4c0 | non-zero: grayed, no events |
+| `framed` | +0x4c4 | a raised (sunken while down) frame drawn (init: -1) |
+
+### aToolButton (`abutton.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `unused4cc` | +0x4cc | to the 0x4d8 made (nothing reads them) |
+
+### aFont (`afont.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `data` | +0x00 | the file, from guiHeap |
+| `colors` | +0x04 | the translation table VFX draws through: each color to itself |
+
+### aFloatHelp (`ahelp.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `text` | +0x4ac | lines split by '\n' |
+| `object` | +0x4ec | the object it floats below (set by the interface) |
+| `color` | +0x4f0 | the text's (init: 0x1f) |
+
+### aListBox (`alistbox.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `highlighted` | +0x4b4 | the last selected that was drawn |
+| `top` | +0x4b8 | the first line shown |
+| `items` | +0x4bc | 100 lines of 40 bytes, from guiHeap |
+| `font` | +0x4c0 | greyFont |
+| `scrollBar` | +0x4c4 | made by init, set up by ActivateScrollbar |
+| `itemHeight` | +0x4c8 | the font's height and 8 |
+
+### aObject (`aobject.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `gridSnap` | +0x04 | kept on a 40-pixel grid (resize; bringToFront moves those it covers) |
+| `frameValue` | +0x08 | its place on the screen: a pane on screenPort's window (::operator new) |
+| `xValue` | +0x14 | in its parent |
+| `depthValue` | +0x1c | its children are kept in order of it |
+| `maxW` | +0x20 | state 1's size and place |
+| `normalW` | +0x30 | state 0's |
+| `iconW` | +0x40 | state 2's (setIcon: the icon's size) |
+| `stateValue` | +0x50 | 0 normal, 1 maximized, 2 iconized |
+| `showing` | +0x54 | non-zero: drawn and found (init: -1) |
+| `field58` | +0x58 | init: -1; aSystem::start sets screenWindow's to 1; read by the game |
+| `hidden` | +0x5c | slid off (HideMe) |
+| `slide` | +0x60 | the pixels still to slide by, each display |
+| `hideDirection` | +0x64 | 0 left, 1 up, 2 right, 3 down (init: 3) |
+| `savedX` | +0x68 | where it slides back to (HideMe: on the screen; moveTo: in its parent) |
+| `transparent` | +0x70 | its port drawn with color 0 left out |
+| `childList` | +0x74 | in drawing order, the last on top |
+| `backgroundPort` | +0x478 | drawn into its port first (draw) |
+| `iconValue` | +0x47c | shown when iconized |
+| `backColorValue` | +0x494 | 0xff: none (init) |
+| `portValue` | +0x498 | its pixels |
+
+### aPort (`aport.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `bitmapValue` | +0x0c | from guiHeap; its pixels from guiHeap too (the screen's: the screen's) |
+| `frameValue` | +0x10 | from guiHeap, on all of the window |
+
+### aScrollButton (`ascroll.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `message` | +0x4ac | 0x65 up, 0x66 down |
+
+### aScrollArea (`ascroll.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `message` | +0x4ac | 0x67 page up, 0x68 page down |
+
+### aScrollBar (`ascroll.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `scrollMax` | +0x4ac | 0: no tab |
+
+### aSystem (`asystem.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `directDraw` | +0x4ac | /+0x4b0 DirectDraw made |
+| `primarySurface` | +0x4b4 | the full-screen surface |
+| `flipToGDIFlag` | +0x4cc | setFlipToGDI's -1 |
+| `palette` | +0x4d0 | the colors as last set, before gamma |
+| `gamma` | +0x7d0 | 0 to 3: GammaColorTranslation applied that many times |
+| `screenOffsetXValue` | +0x904 | the window's place (WM_MOVE) |
+| `windowMade` | +0x90c | the window |
+| `callbacks` | +0x914 | run each frame |
+| `grabbedObjectValue` | +0xaa0 | the object that has the mouse (grab) |
+| `textObjectValue` | +0xaa4 | the text box that has the keys (setText) |
+| `currentObjectValue` | +0xaa8 | the object under the cursor |
+| `cursorType` | +0xadc | the cursor asked for (SetCurrentCursor) |
+| `fieldae0` | +0xae0 | -1: the cursor hidden (showCursor), SetCurrentCursor does nothing |
+| `smackerWindow` | +0xaec | the movie the screen shows alone (startSmackerMovie's last) |
+| `smackerMovie` | +0xaf0 | never set in this exe; ended and cleared as +0xaec is |
+| `openingMovie` | +0xaf4 | aOpeningSmackerWindow::init's (never called) |
+| `scrollLeft` | +0xaf8 | the screen's edges where the map scrolls (setScrollRect) |
+| `cursor` | +0xb08 | the cursor shape shown (cursorShapes), -1 none |
+
+### InterfaceScroll (`asystem.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `viewDirection` | +0x10 | the view scrolled by the keys: 0 up, on clockwise to 7 up-left; else the mouse |
+| `mapDirection` | +0x14 | the tactical map's, the same; -1 none |
+| `viewSpeed` | +0xaa | the view's step at 15 frames a second |
+| `mapStep` | +0xac | the tactical map's step |
+| `edgeWait` | +0xae | milliseconds the cursor stays at an edge before the view moves on |
+
+### aHolderObject (`asystem.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `tiled` | +0x4b4 | both panes shown |
+| `activePane` | +0x4b8 | -1: none (init) |
+| `vertical` | +0x4bc | tiled side by side, else one above the other |
+
+### aTextObject (`atextbox.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `font` | +0x4ac | greyFont |
+| `text` | +0x4b0 | up to 0xfe characters; +0x5ae, the last, stays 0 |
+| `disabled` | +0x5b4 | non-zero: its events go only to its event routine |
+
+### aScrollTextObject (`atextbox.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `firstPixel` | +0x4ac | the port's row at the box's top |
+| `highlightColor` | +0x4b0 | init: 0xff |
+| `highlightLine` | +0x4b4 | a line filled with its color behind the text; -1 none |
+| `textBuffer` | +0x4c4 | 0x1001 bytes from guiHeap |
+| `unused4d4` | +0x4d4 | nothing here reads them |
+| `failed` | +0x4dc | set when init or a port's growth fails |
+| `tabColumn` | +0x4e0 | a tab's second column; below 0, tabs are spaces. Never set: the |
+| `fontSize` | +0x4e4 | 0 small, 1 medium, 2 large |
+
+### aTransparentTextObject (`atextbox.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `color` | +0x5ae | init: 0xfd |
+
+### aChatInput (`atextbox.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `cursorOff` | +0x5bc | non-zero: the cursor drawn in the back color (blinks with timer 0) |
+| `font` | +0x5c0 | whiteFont |
+
+### aTimer (`atimer.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `interval` | +0x00 | milliseconds |
+| `last` | +0x04 | GetTickCount when it last fired (made: then, or ftol(scenarioTime)) |
+| `eventType` | +0x10 | 0: a timer event (0x13) each interval; else that event once, then removed |
+| `param` | +0x14 | the one-off event's wParam (a timer event's: the id) |
+| `scenarioTimed` | +0x18 | due by the mission's clock (scenarioTime) rather than GetTickCount |
+
+### aTimerManager (`atimer.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `whackCount` | +0x004 | removals waiting for the unlock |
+
+### Whack (`atimer.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `callback` | +0x4ac | TimerCallback's, in the application's while there are timers |
+| `locked` | +0x4b0 | while an event is out (removals then wait, but for `except`'s) |
+| `except` | +0x4b4 | the timer whose event is out |
+
+### aTitleBar (`awindow.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `font` | +0x4ac | blackFont |
+| `closeButton` | +0x530 | posts 0xd (close) to the window |
+| `zoomButton1` | +0x534 | posts 0x1a |
+| `zoomButton2` | +0x538 | posts 0x1b |
+
+### aTitleWindow (`awindow.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `resizeButton` | +0x4b8 | the right edge's child |
+
+### aMenu (`awindow.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `rightAlign` | +0x4ac | items written against the right edge |
+| `selected` | +0x4b4 | the item under the cursor |
+| `items` | +0x4b8 | 25 by 40 (guiHeap) |
+| `hasLetters` | +0x4d8 | a letter column drawn at the right |
+| `font` | +0x540 | whiteFont |
+| `itemHeight` | +0x544 | the font's height and 8 |
+| `callbacks` | +0x548 | (guiHeap) |
+| `shownOnce` | +0x5ac | set by ShowGUIWindow, never cleared or read |
+
+### aToolBar (`awindow.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `maxLength` | +0x4c4 | buttons to a row (init: 8) |
+| `horizontal` | +0x52c | rows, not columns |
+
+### aWindowBar (`awindow.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `maxLength` | +0x4b0 | (init: 8) |
+
+### aSmackerWindow (`awindow.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `smack` | +0x4ac | the movie (SmackOpen's) |
+| `firstFrame` | +0x4b0 | the next display wipes first |
+| `moviePane` | +0x4b4 | in a window: where it is drawn, a pane over a window of its own |
+| `fullScreen` | +0x4b8 | the movie the screen shows alone (aSystem::startSmackerMovie's last) |
+| `surfaceType` | +0x4bc | full screen: SmackDDSurfaceType's |
+
+### aStartupWindow (`awindow.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `bunkerShapes` | +0x4ac | art.pak's packet 0x2d (malloc's), drawn in the middle |
+| `uplinkShapes` | +0x4b0 | packet 0x2e |
+| `staticShapes` | +0x4b4 | packet 0x2f: shapes 0 and 1 over the static |
+| `step` | +0x4b8 | the display about to be shown, from 0 |
+| `field4bc` | +0x4bc | set to 0 (setState, setup), never read |
+| `pen` | +0x4c0 | the text's width so far, where the next letters go |
+| `satellite` | +0x4c4 | setup's 0 to 11: the point in satPos the link goes to |
+
+### aEvent (`events.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `type` | +0x00 | aEventType |
+| `object` | +0x04 | who gets it (handleEvent sets it) |
+| `left` | +0x08 | the left button (non-zero down) |
+| `key` | +0x0e | the virtual-key code, or the character |
+| `scanCode` | +0x10 | the scan code and the extended bit |
+| `x` | +0x14 | the cursor |
+| `wParam` | +0x1c | the message's; a text box's 7 gained, 8 lost |
+
+### ScenarioStandIn (`events.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `alwaysRevealed` | +0x288 | the mission FIT's AlwaysRevealed: what each side sees isn't cleared a frame |
+| `godMode` | +0x289 | its GodMode: the whole map seen |
+| `timeLimit` | +0x290 | the mission's time limit, seconds (0: none; the main window's clock) |
+| `noise` | +0x29c | the screen's static on |
+| `noiseOdds` | +0x2a0 | its odds, a percentage |
+| `turnsA` | +0x2a4 | with turnsB, the turns before Escape pauses |
+
+### MissionStandIn (`events.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `resultsScreen` | +0x08 | the mission results screen, when up |
+| `over` | +0x44 | -1: the mission ends |
+
+### ScrollPane (`scrlpane.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `sliderHeight` | +0x4bc | the thumb's height; 0: no thumb (the content fits) |
+| `sliderTop` | +0x4c0 | the thumb's top in the bar |
+| `sliderMaxTop` | +0x4c4 | its lowest top (setDisplayPort) |
+| `sliderPixels` | +0x4c8 | the thumb's pixels, 13 a row (the logistics heap) |
+| `field4d0` | +0x4d0 | the logistics screens' (FileScrollPane) |
+| `childOffset` | +0x4e4 | the scroll offset the children were last placed for |
+| `field4e8` | +0x4e8 | init and setChildren: -1 |
+| `barPixels` | +0x4ec | the bar without its thumb, 13 a row (the logistics heap) |
+| `backPort` | +0x4f0 | a copy of the background given to init, drawn under the content |
+| `fullPort` | +0x4f4 | the content, all of it (its window is the pane's height) |
+| `barPort` | +0x4f8 | the bar, 13 wide |
+| `scale` | +0x4fc | the content's height / 100: pixels a percent |
+| `maxScroll` | +0x500 | the largest scroll, in percent |
+| `scrollPos` | +0x504 | the scroll, in percent of the content's height |
+
+Functions not named above:
+
+- `CloseListOnMousedown` (0x0060beb0): A combo box's list: left down posts 0x15 (close) to its parent.
+- `FatalMsg` (0x006440d0): The crash report's header (McMsg1: the message, missionAppName, the scenario's time and turn) comes with the mission (step 5); then Fatal.
+- `aSystem::setScrollRect` (0x0060e400): The map scrolls when the cursor leaves 1..width-4, 1..height-4 (ScrollScreen, step 5).
+- `aSystem::SetCurrentCursor` (0x00615690): The cursor shown. 0xf, 0x10 and 0x11 are the interface's own (their shapes from its cursor base: +0xf, +0x2f, +0x4f), 0x12 shows shape 1. Nothing while the cursor is hidden (showCursor).
+- `aSystem::showCursor` (0x00615730): Hidden (no shape, SetCurrentCursor held off) or shown again as the arrow (0).
+- `aSystem::grab` (0x00614910): The object gets every mouse event until release; the window keeps the mouse (SetCapture).
+- `aSystem::setText` (0x00614970): The text box that gets the keys: the last one told it lost them, the new one that it has them (EVENT_TEXT_FOCUS).
+- `aSystem::RemoveTimer` (0x006155f0): Nothing without the manager (before start's, after stop's), as RemoveTimers.
+- `aSystem::addCallback` (0x006147f0): 3 when 98 are held (the last of the 99 slots is never used), 2 for none, else 0.
+- `aSystem::removeCallback` (0x00614840): The first slot holding it taken out, the rest moved down: 0; 1 when it isn't there, 2 for none.
+- `aSystem::startSmackerMovie` (0x00614390): A movie opened and started in `window`, or without one in a window of its own ("Movie Time", the movie's size, in the screen's middle). `fullScreen`: the screen shows it alone (it is held at +0xaec until over). The window is put on the screen at depth 100 and drawn. -0x22222ffe when the movie can't be opened, 3 when there was no memory for its window, else the window's init or start's result (0: playing).
+- `aSystem::tweakDDPalette` (0x00614a70): `count` colors from `first` (6-bit values when `sixBit`, taken to 8 by a shift) into the colors as set (+0x4d0), then on screen through the gamma level. Outside a movie in a window, colors 0..9 and 246..255 stay Windows'.
+- `aSystem::gammaCorrectCurrentPalette` (0x00614d60): The next gamma level, 0 after 3.
+- `aSystem::gammaCorrectCurrentPalette` (0x00614da0): Colors 10..245 again through GammaColorTranslation `level` times (here level 3 does go three times).
+- `aSystem::activatePaletteFromGIF` (0x00615400): Reads a GIF (palettePath + name, else the name as given) and takes its colors out, into a local that is then dropped: nothing changes on screen (docs/discoveries.md). Never called; preserved.
+- `ScrollScreen` (0x00611cd0): Each frame of a mission (scrollCallback, set by InterfaceObject::StartScenario), from its fifth turn: the view scrolled by the keys' direction, or by the cursor outside the screen's scroll box (at once, then after the interface's wait), at the interface's speed (halved at full size) for the frame's length; the view window's point kept on the same place of the map. Then the tactical map scrolled by its direction. docs/gui.md, "ScrollScreen".
+- `InitWindowMode` (0x006125d0): From full screen to a window: DirectDraw set up again, the window put back where it was (or centered).
+- `aSystem::resetDirectDraw` (0x0060df40): After a switch between a window and the whole display: the old surface wiped and released, the new one made.
+- `smackWindowPointer` (0x007ab144): last (written, never read).
+- `Cheat` (0x006117c0): Whether the last characters typed spell the code (any case): -1 and a beep if so, else 0. An empty code matches.
+- `translateMessage` (0x00611860): A window message as the game's event, handed to handleEvent. The mouse's buttons and moves aren't here (CheckMouse polls them each frame); a key held, its repeats are (each with a count of 1). WM_CHAR also feeds the cheats. Always 0: WndProc goes on with the message.
+- `CheckMouse` (0x006127e0): The mouse tracker's callback, each frame: the buttons polled (GetAsyncKeyState) and the cursor's place, as the game's events: left down and up, right down and up, then a move when the cursor moved.
+- `EraseMouseInBuffer` (0x0061f080): (preserved); the debug start takes its cursor away with it.
+- `RollDice` (0x00644b80): True `percent` times in a hundred: rand() scaled to 0..99 (rand's 15 bits times 100, shifted).
+- `blankScreen` (0x0061e080): The screen wiped to color 0 and shown at once (with the cursor), as a movie ends.
+- `SaveMouseBackBuffer` (0x0061df00): What the cursor is about to cover in the frame, saved (and its box cut to the screen).
+- `EraseMouse` (0x0061eff0): The primary surface under the cursor put back.
+- `DrawMouse` (0x0061f100): The cursor on the primary surface: what it covers saved, then its shape (shape 0x12 animates, a frame a tick).
+- `MouseTimer` (0x0061ee80): One tick (on the timer's thread): full screen, the cursor redrawn on the primary surface when it moved or changed (or erased when hidden); unless a movie plays on the whole screen. Every 11th tick the sound's streams refilled.
+- `MouseTimerKill` (0x0061edd0): The timer stopped once its tick is over (timeKillEvent: the thread joined).
+
 ## Tests
 
 - **`diff_gui`** (`tests/differential/test_gui.py`, about 15 seconds), against the original in the emulator:
