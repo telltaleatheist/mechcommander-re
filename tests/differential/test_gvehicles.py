@@ -15,7 +15,7 @@ every 100 rounds and at the end.
 
 Never asked (the original's crashes; tests/test_gvehicles_bounds.cpp): destroy with a status window (it calls
 GroundVehicle::closeStatusWindow, 0x006724b0, which closes the pilot's and the vehicle's own window objects), getTotalEffectiveness with a pilot whose wounds
-are past the table, createVehiclePilot with no pilot.
+are past the table. A vehicle with no pilot is asked createVehiclePilot on the port alone, at the end.
 """
 import ctypes
 import random
@@ -609,6 +609,15 @@ def main():
             if r % 100 == 99:
                 t.compare_heaps(f'after {what}')
         t.compare_heaps('the end')
+        # createVehiclePilot with no pilot (FIX (A)): the port alone, the original crashes at 0x66dd04.
+        ident = rng.choice(t.idents[GV])
+        a = t.create(ident, 'a vehicle with no pilot')
+        team = rng.choice(t.teams)
+        for fn in (11,):
+            x, y, _ = t.gv_call(a, fn, team, words=[t.o2p[team]])
+        t.probe.probe_gv_call(t.o2p[a], 8, (U64 * 12)(), (U64 * 8)())
+        if not t.tail(t.o2p[a])[1][15]:
+            raise Fail('a vehicle with no pilot: createVehiclePilot made no marine')
         p.probe_mr_unhook()
         p.probe_el_unhook()
         p.probe_bd_unhook()

@@ -99,7 +99,7 @@ sanitizer:
   none; no ammo totals matches no ammo type.
 - **`calcCV`:** a speed past the table's last row.
 - **`getTotalEffectiveness`:** no pilot is no wounds; wounds outside 0 to 6 (or NaN) take the table's ends.
-- **`createVehiclePilot`:** no marine made leaves it at the Fatal.
+- **`createVehiclePilot`:** no marine made leaves it at the Fatal; no pilot leaves the pilot's calls out.
 
 ## Tests
 
@@ -112,8 +112,9 @@ sanitizer:
 - What it masks: the fresh block, zeroed on the original as it hands it out; the C++ parts' blocks (compared field by
   field); the slack past what was asked in the crew's name and the armor block; the marines' map records and the
   string cache's blocks.
-- Never asked, because the original crashes (the bounds tests'): a type with no dynamics, a status window on a
-  vehicle (the original calls a function we haven't ported), a pilot-less vehicle's effectiveness.
+- Never asked of the original, which crashes (the bounds tests' for the first three): a type with no dynamics, a status
+  window on a vehicle (the original calls a function we haven't ported), a pilot-less vehicle's effectiveness. A
+  pilot-less vehicle's `createVehiclePilot` is asked of the port alone, at the end.
 - The refit calls (MC1-108): `tests/differential/test_refit.py` and `test_refit_direct.py`.
 
 ## Refit and capture

@@ -631,8 +631,10 @@ void GroundVehicle::createVehiclePilot() {
   file.close();
   MechWarrior* crewPilot = pilot;
   unit->setPilot(crewPilot);
-  crewPilot->setVehicle(unit);  // 0x66dd04
-  crewPilot->lobotomy();
+  if (crewPilot != nullptr) {  // FIX (A): no test of the pilot at 0x66dd04 or at the tail (0x66de75)
+    crewPilot->setVehicle(unit);
+    crewPilot->lobotomy();
+  }
   unit->setControl(2, 3, -1);
   unit->setTeam(getTeam());
   unit->setPosition(position);
@@ -650,7 +652,9 @@ void GroundVehicle::createVehiclePilot() {
   unit->setExists(1);
   unit->setPotentialContact(0);
   GameObjectMap->addObject(unit);
-  crewPilot->clearAttackOrders();
-  crewPilot->clearMoveOrders();
-  crewPilot->orderMoveToPoint(0, 1, 0, vector_3d{0.0f, 0.0f, 0.0f}, -1, 1);
+  if (crewPilot != nullptr) {
+    crewPilot->clearAttackOrders();
+    crewPilot->clearMoveOrders();
+    crewPilot->orderMoveToPoint(0, 1, 0, vector_3d{0.0f, 0.0f, 0.0f}, -1, 1);
+  }
 }
