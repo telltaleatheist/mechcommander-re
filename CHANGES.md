@@ -95,3 +95,6 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
 - A mission script that asked for the alarm that woke a unit's pilot, the target of a unit with no pilot, or an alarm
   that isn't one of the pilot's would have crashed the game or read stray memory; no mission does, and the rebuild
   answers none (`docs/abl.md`).
+- A ground vehicle hit at a place it has no plate for would have gone on through the memory past its armor, and a
+  critical hit on one with no engine part would have written far past its parts (no mission makes either); the
+  rebuild reports the first and leaves the vehicle as it was, and does nothing for the second (`docs/vehicles.md`).

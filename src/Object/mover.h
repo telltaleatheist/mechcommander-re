@@ -83,7 +83,7 @@ struct MoverInventoryItem {
   int16_t startAmount = 0;    // +0x0a ammo: the amount it came with
   int16_t amount = 0;         // +0x0c ammo: the amount left (the others' 1)
   int16_t ammoType = 0;       // +0x0e a weapon's ammo type, its index in the ammo totals (-1 none)
-  int32_t field10 = 0;        // +0x10
+  float readyTime = 0;        // +0x10 a weapon's: when it is ready again
   uint8_t field14 = 0;        // +0x14 (init(FitIniFile)'s 0xff)
   uint8_t field15 = 0;        // +0x15 (init(FitIniFile) leaves it)
   int16_t effectiveness = 0;  // +0x16 a weapon's: its damage over its recycle time, times its long range
@@ -315,6 +315,8 @@ class Mover : public BigGameObject {
   virtual int32_t updateCriticalHitChunks(int32_t which);
   // +0x24c MCX.EXE 2.99.7.2601 @ 0x00687c90 ?updateRadioChunks@Mover@@UAEJJ@Z (Mover::updateRadioChunks)
   virtual int32_t updateRadioChunks(int32_t which);
+  // MCX.EXE 2.99.7.2601 @ 0x00687a50 ?addCriticalHitChunk@Mover@@QAEJJJJ@Z (Mover::addCriticalHitChunk)
+  int32_t addCriticalHitChunk(int32_t which, int32_t part, int32_t critical);
   // +0x250 MCX.EXE 2.99.7.2601 @ 0x0065b8a0 ?getStatusChunk@Mover@@UAEPAVStatusChunk@@XZ (Mover::getStatusChunk)
   virtual StatusChunk* getStatusChunk() { return &statusChunk; }
   // +0x254 MCX.EXE 2.99.7.2601 @ 0x0065b8b0 ?buildStatusChunk@Mover@@UAEJXZ (Mover::buildStatusChunk)
@@ -366,6 +368,8 @@ class Mover : public BigGameObject {
   }
   // +0x2d4 MCX.EXE 2.99.7.2601 @ 0x0068c1a0 ?isWeaponMissile@Mover@@UAEHJ@Z (Mover::isWeaponMissile)
   virtual int32_t isWeaponMissile(int32_t itemIndex);
+  // +0x2d8 MCX.EXE 2.99.7.2601 @ 0x0068c270 ?startWeaponRecycle@Mover@@UAEXJ@Z (Mover::startWeaponRecycle)
+  virtual void startWeaponRecycle(int32_t itemIndex);
   // +0x2e4 MCX.EXE 2.99.7.2601 @ 0x0065b930 ?getNumAmmoTypes@Mover@@UAEJXZ (Mover::getNumAmmoTypes)
   virtual int32_t getNumAmmoTypes() { return numAmmoTypes; }
   virtual int32_t getAmmoType(int32_t ammoIndex);       // +0x2e8

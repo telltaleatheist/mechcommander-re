@@ -1,0 +1,168 @@
+// The ground vehicles' hits probe (tests/differential/test_gvhits.py): each function of the hits and damage group
+// called by number, the stand-ins for what it reaches (the network's hit chunk, a crew member's injury, Mover's attack
+// chance, its type's handleDestruction; each call logged), and the setters of the parts it reads.
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#include "Lib/cvmath.h"
+#include "Object/artlry.h"
+#include "Object/gvehicl.h"
+#include "Object/mover.h"
+#include "Object/warrior.h"
+#include "Object/wchunk.h"
+#include "crt/rand.h"
+#include "gui/events.h"
+
+#define PROBE extern "C" __attribute__((visibility("default")))
+
+namespace {
+std::vector<uint64_t> ghLog;
+float attackValue = 0.0f;
+int32_t ghNetwork = 0, ghServer = 0, ghDisables = 0;
+uint64_t ptr(const void* p) { return uint64_t(reinterpret_cast<uintptr_t>(p)); }
+uint64_t bits(float f) {
+  uint32_t u;
+  std::memcpy(&u, &f, 4);
+  return u;
+}
+GroundVehicle* vehicle(Mover* m) { return static_cast<GroundVehicle*>(m); }
+
+// A type whose handleDestruction logs the call (the vehicle's own type, its fields copied).
+struct LogType : GroundVehicleType {
+  int32_t handleDestruction(GameObject* collidee, GameObject* collider) override {
+    ghLog.insert(ghLog.end(), {13, ptr(collidee), ptr(collider)});
+    if (ghDisables && collidee != nullptr) collidee->status = ghDisables;
+    return 0;
+  }
+};
+}  // namespace
+
+// The stand-ins, each call logged as (kind, words...): 9 addWeaponHitChunk (target, damage, unused), 30 a crew
+// member's injure (pilot, damage, flag), 13 the type's handleDestruction (collidee, collider).
+PROBE void probe_gh_hooks() {
+  ghLog.clear();
+  artilleryHooks.addWeaponHitChunk = [](GameObject* t, _WeaponShotInfo* s, int32_t u) {
+    ghLog.insert(ghLog.end(), {9, ptr(t), bits(s->damage), uint32_t(u)});
+  };
+  warriorHooks.injure = [](MechWarrior* pilot, float damage, int32_t flag) -> int32_t {
+    ghLog.insert(ghLog.end(), {30, ptr(pilot), bits(damage), uint32_t(flag)});
+    return 0;
+  };
+  gvehicleHooks.moverAttackChance = [](Mover*, GameObject*, int32_t, float, int32_t, float, int32_t*,
+                                       vector_3d*) -> float { return attackValue; };
+  weaponChunkHooks.isMultiplayer = []() -> int32_t { return ghNetwork; };
+  weaponChunkHooks.isServer = []() -> int32_t { return ghServer; };
+  weaponChunkHooks.applyDifficultyWeapon = [](float damage, int32_t) { return damage; };  // (the original's stood in alike)
+}
+PROBE void probe_gh_network(int32_t on, int32_t server) { ghNetwork = on, ghServer = server; }
+// What the stand-in handleDestruction does to the vehicle's status (0 nothing, 1 disables it, 2 destroys it).
+PROBE void probe_gh_disables(int32_t status) { ghDisables = status; }
+PROBE void probe_gh_unhook() {
+  artilleryHooks.addWeaponHitChunk = nullptr;
+  warriorHooks.injure = nullptr;
+  gvehicleHooks.moverAttackChance = nullptr;
+  weaponChunkHooks.isMultiplayer = nullptr;
+  weaponChunkHooks.isServer = nullptr;
+  weaponChunkHooks.applyDifficultyWeapon = nullptr;
+}
+PROBE int32_t probe_gh_log(uint64_t* out, int32_t cap) {
+  const int32_t n = int32_t(ghLog.size());
+  for (int32_t i = 0; i < n && i < cap; ++i) out[i] = ghLog[size_t(i)];
+  ghLog.clear();
+  return n;
+}
+PROBE uint32_t probe_gh_seed() { return crt::randSeed(); }
+
+// The world a call reads: the time, the random seed, the invulnerability flag, what the attack chance answers.
+PROBE void probe_gh_env(float time, uint32_t seed, int32_t cantTouch, float attack) {
+  events.scenarioTime = time;
+  crt_srand(seed);
+  events.CantTouchThis = cantTouch;
+  attackValue = attack;
+}
+
+// The vehicle's parts, set: 0 an armor location's points, 1 a body location (structure a, state b, most c), 2 the
+// vehicle's own words (+0x8a4 c, +0x8a8 idx, +0x8d0 b, +0x178 a), 3 an inventory item (ready time a, broken b, health c),
+// 4 an inventory item's part (c).
+PROBE void probe_gh_set(Mover* m, int32_t kind, int32_t idx, float a, float b, int32_t c) {
+  switch (kind) {
+    case 0: static_cast<MoverArmorLocation*>(m->armor)[idx].cur = a; break;
+    case 1:
+      m->body[idx].curStructure = a;
+      m->body[idx].state = uint8_t(b);
+      m->body[idx].maxStructure = uint8_t(c);
+      break;
+    case 2:
+      vehicle(m)->field8a4 = c;
+      vehicle(m)->field8a8 = idx;
+      vehicle(m)->mineSweeper = int32_t(b);
+      m->maxMoveSpeed = a;
+      break;
+    case 3:
+      m->inventory[idx].readyTime = a;
+      m->inventory[idx].broken = int32_t(b);
+      m->inventory[idx].health = uint8_t(c);
+      break;
+    case 4: m->inventory[idx].masterId = uint8_t(c); break;
+    case 5: vehicle(m)->battleRating = c; break;
+    default: break;
+  }
+}
+
+// The vehicle's type swapped for one that logs handleDestruction, the one it had answered; and put back.
+PROBE ObjectType* probe_gh_log_type(GameObject* o) {
+  alignas(LogType) static unsigned char storage[sizeof(LogType)];  // (never destroyed: a type's new is a heap's)
+  static LogType* type = ::new (static_cast<void*>(storage)) LogType;
+  ObjectType* old = o->objectType;
+  if (old != nullptr) static_cast<GroundVehicleType&>(*type) = *static_cast<GroundVehicleType*>(old);
+  o->objectType = type;
+  return old;
+}
+PROBE void probe_gh_restore_type(GameObject* o, ObjectType* old) { o->objectType = old; }
+
+// The functions by number: f holds the point (x, y, z), then range and modifiers; i the integers (a, b, c, d); the
+// answer an int in i[8] and the float answered. 0 relFacingTo(goal, a), 1 relViewFacingTo(goal), 2 weaponLocked(a, goal),
+// 3 calcAttackChance(target, b, range, a, modifiers), 4 calcHitLocation(attacker, a, b, c), 6 hitInventoryItem(a, b),
+// 7 destroyBodyLocation(a), 8 injureBodyLocation(a, f[3]), 9 calcCriticalHitV(&a), 10 pilotingCheck.
+PROBE float probe_gh_call(Mover* m, int32_t fn, GameObject* object, const float* f, int32_t* i) {
+  GroundVehicle* v = vehicle(m);
+  const vector_3d goal{f[0], f[1], f[2]};
+  i[8] = 0;
+  switch (fn) {
+    case 0: return v->relFacingTo(goal, i[0]);
+    case 1: return v->relViewFacingTo(goal);
+    case 2: return v->weaponLocked(i[0], goal);
+    case 3: {
+      int32_t rangeClass = 0;
+      vector_3d point{};
+      return v->calcAttackChance(object, i[1], f[3], i[0], f[4], &rangeClass, &point);
+    }
+    case 4: i[8] = v->calcHitLocation(object, i[0], i[1], i[2]); return 0.0f;
+    case 6: i[8] = v->hitInventoryItem(i[0], i[1]); return 0.0f;
+    case 7: v->destroyBodyLocation(i[0]); return 0.0f;
+    case 8: i[8] = v->injureBodyLocation(i[0], f[3]); return 0.0f;
+    case 9: i[8] = v->calcCriticalHitV(i[0]); return 0.0f;
+    case 10: v->pilotingCheck(); return 0.0f;
+    default: return 0.0f;
+  }
+}
+
+// handleWeaponHit on a shot (attacker, part, damage, location, angle); the shot's fields after in out (part, damage,
+// location, angle).
+PROBE int32_t probe_gh_hit(Mover* m, GameObject* attacker, int32_t part, float damage, int32_t location, float angle,
+                           int32_t addChunk, uint32_t* out) {
+  _WeaponShotInfo shot;
+  shot.attacker = attacker;
+  shot.masterId = part;
+  shot.damage = damage;
+  shot.hitLocation = location;
+  shot.entryAngle = angle;
+  const int32_t answer = vehicle(m)->handleWeaponHit(&shot, addChunk);
+  out[0] = uint32_t(shot.masterId);
+  out[1] = uint32_t(bits(shot.damage));
+  out[2] = uint32_t(shot.hitLocation);
+  out[3] = uint32_t(bits(shot.entryAngle));
+  return answer;
+}

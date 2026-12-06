@@ -1162,6 +1162,27 @@ int32_t Mover::isWeaponMissile(int32_t itemIndex) {
   return MasterComponentList[id].form == 9 ? 1 : 0;
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x0068c270 ?startWeaponRecycle@Mover@@UAEXJ@Z (Mover::startWeaponRecycle)
+// FIX (A): no inventory or master list, or a part past the list: nothing (the original read through 0 or past the list).
+void Mover::startWeaponRecycle(int32_t itemIndex) {
+  if (inventory == nullptr || MasterComponentList == nullptr) return;
+  MoverInventoryItem& item = inventory[itemIndex];
+  if (item.masterId >= NumMasterComponents) return;
+  item.readyTime = float(double(MasterComponentList[item.masterId].weapon.recycleTime) + double(events.scenarioTime));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687a50 ?addCriticalHitChunk@Mover@@QAEJJJJ@Z (Mover::addCriticalHitChunk)
+// FIX (A): a full list answers after the Fatal (the original writes into the next list).
+int32_t Mover::addCriticalHitChunk(int32_t which, int32_t part, int32_t critical) {
+  const int32_t count = numCriticalHitChunks[which];
+  if (count == 0x80) {
+    Fatal(0, " Mover::addCriticalHitChunk--Too many criticalhit chunks ", nullptr);
+    return count;
+  }
+  criticalHitChunks[which][count] = uint8_t(uint8_t(part << 4) + uint8_t(critical));
+  return ++numCriticalHitChunks[which];
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x0068ba50 ?calcAmmoTotals@Mover@@UAEXXZ (Mover::calcAmmoTotals)
 // The ammo types its weapons use, in the order they first appear (each its master id, then its total and starting
 // amount: the ammo items' amounts, or 9999 for a weapon that takes none), into a new block from objectCache. Only

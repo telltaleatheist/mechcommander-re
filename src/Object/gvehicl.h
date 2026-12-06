@@ -34,6 +34,15 @@ extern int32_t MineLayThrottle;                     // 0x00808ca4
 extern int32_t DefaultPilotId;                      // 0x0078fcfc 653
 extern char marineProfileName[80];                  // 0x0078fd00 "PEM00001"
 extern int32_t NumMarines;                          // 0x007de524
+// The chance (in a hundred) of each critical hit calcCriticalHitV rolls, 0 to 10.
+extern int32_t GroundVehicleCriticalHitTable[11];   // 0x0078fd60
+
+struct GroundVehicleHooks {
+  // Mover::calcAttackChance (0x0068c770). Unset: 0.
+  float (*moverAttackChance)(Mover* mover, GameObject* target, int32_t aimLocation, float range, int32_t weapon,
+                             float modifiers, int32_t* rangeClass, vector_3d* targetPoint) = nullptr;
+};
+extern GroundVehicleHooks gvehicleHooks;
 
 class GroundVehicleType : public ObjectType {
  public:
@@ -193,6 +202,31 @@ class GroundVehicle : public Mover {
   int32_t closeStatusWindow() override;
   // +0x1cc MCX.EXE 2.99.7.2601 @ 0x006724e0 ?getVitalInfo@GroundVehicle@@UAEJPAX@Z (GroundVehicle::getVitalInfo)
   int32_t getVitalInfo(void* info) override;
+
+  // ---- Hits and damage (docs/vehicles.md).
+  // +0xe8 MCX.EXE 2.99.7.2601 @ 0x0066f730 ?relFacingTo@GroundVehicle@@UAEMVvector_3d@@J@Z (GroundVehicle::relFacingTo)
+  float relFacingTo(vector_3d goal, int32_t isMover) override;
+  // +0xec MCX.EXE 2.99.7.2601 @ 0x0066a2e0 ?relViewFacingTo@GroundVehicle@@UAEMVvector_3d@@@Z (GroundVehicle::relViewFacingTo)
+  float relViewFacingTo(vector_3d goal) override;
+  // +0x290 MCX.EXE 2.99.7.2601 @ 0x006700a0 ?weaponLocked@GroundVehicle@@UAEMJVvector_3d@@@Z (GroundVehicle::weaponLocked)
+  virtual float weaponLocked(int32_t weapon, vector_3d goal);
+  // +0x300 MCX.EXE 2.99.7.2601 @ 0x0066f790 ?calcAttackChance@GroundVehicle@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z
+  virtual float calcAttackChance(GameObject* target, int32_t aimLocation, float range, int32_t weapon, float modifiers,
+                                 int32_t* rangeClass, vector_3d* targetPoint);
+  // +0x50 MCX.EXE 2.99.7.2601 @ 0x0066f7e0 ?calcHitLocation@GroundVehicle@@UAEJPAVGameObject@@JJJ@Z (GroundVehicle::calcHitLocation)
+  int32_t calcHitLocation(GameObject* attacker, int32_t weapon, int32_t attackSource, int32_t attackType) override;
+  // +0x5c MCX.EXE 2.99.7.2601 @ 0x006700d0 ?handleWeaponHit@GroundVehicle@@UAEJPAU_WeaponShotInfo@@H@Z (GroundVehicle::handleWeaponHit)
+  int32_t handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) override;
+  // +0x308 MCX.EXE 2.99.7.2601 @ 0x0066f8e0 ?hitInventoryItem@GroundVehicle@@UAEHJH@Z (GroundVehicle::hitInventoryItem)
+  int32_t hitInventoryItem(int32_t item, int amount) override;
+  // +0x318 MCX.EXE 2.99.7.2601 @ 0x0066f900 ?destroyBodyLocation@GroundVehicle@@UAEXJ@Z (GroundVehicle::destroyBodyLocation)
+  void destroyBodyLocation(int32_t) override {}
+  // +0x320 MCX.EXE 2.99.7.2601 @ 0x0066fad0 ?injureBodyLocation@GroundVehicle@@UAEHJM@Z (GroundVehicle::injureBodyLocation)
+  int32_t injureBodyLocation(int32_t location, float damage) override;
+  // +0x374 MCX.EXE 2.99.7.2601 @ 0x0066f910 ?calcCriticalHitV@GroundVehicle@@UAEHAAJ@Z (GroundVehicle::calcCriticalHitV)
+  virtual int32_t calcCriticalHitV(int32_t& critical);
+  // +0x36c MCX.EXE 2.99.7.2601 @ 0x0066b8a0 ?pilotingCheck@GroundVehicle@@UAEXXZ (GroundVehicle::pilotingCheck)
+  virtual void pilotingCheck() {}
 
   // ---- Movement (docs/vehicles.md).
   // +0x1d4 MCX.EXE 2.99.7.2601 @ 0x0066c4e0 ?getSpeedState@GroundVehicle@@UAEJXZ (GroundVehicle::getSpeedState)

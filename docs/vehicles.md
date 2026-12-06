@@ -191,6 +191,49 @@ A vehicle the host moves is told its place by chunks, not by `updateMovement`:
   the 17th, which lies on the same stack as the order object; with 17 orders waiting, the unpack overwrites that entry.
   The port lays its buffer out the same way, so the draw list matches.
 
+## Hits and damage
+
+- `handleWeaponHit` (`0x006700d0`, slot 0x5c) takes a shot (`_WeaponShotInfo`: attacker, part, damage, location, entry
+  angle) in the order below, and answers 0.
+  - Out of a network game, with `CantTouchThis` set and a pilot on the home team, the shot is ignored. A network
+    game's `addMultiplayChunk` sends the shot first (`addWeaponHitChunk`, `0x00606040`, a hook shared with the
+    artillery). No damage, or a destroyed vehicle, ends it.
+  - The hit location is 0 to 4 (front, left, right, back, the turret). Anywhere else is the Fatal
+    "GVehicle.handleWeaponHit: [attacker]part for damage at location": the attacker is its interface name when it is a
+    mover (classes 2, 3, 4, 8), "ID:" and its part id when it is another thing, or "attacker?".
+  - The location's armor takes the damage first, the shot's damage left is what the armor did not hold (`setDamage`);
+    a hit on location 0 with armor left clears `mineSweeper`.
+  - Damage left goes to the body location of the same number (`injureBodyLocation`): when it is destroyed the pilot
+    is told its vehicle is out (`handleOwnVehicleIncapacitation`) and the type's `handleDestruction` runs. `curCV`
+    is worked out again.
+  - A vehicle that was whole and is now disabled raises alarm 0xc (with the vehicle's part id) for the attacker's
+    pilot, when the attacker is a mover; otherwise the pilot's alarm is 1 (10 for a shot with a negative part other
+    than -4), and its cause the attacker's part id, or the part when there is no attacker.
+  - The shot is given back as it came (its `init` run again on the saved words, so a network server's quarter
+    points and snapped angle apply to it).
+- `calcHitLocation` (`0x0066f7e0`, slot 0x50): an attack from source 2 hits 0; otherwise two rolls of 100 whose mean is
+  70 or more hit the turret (4); otherwise the attacker's side by its angle to the vehicle (`relFacingTo`): within 45
+  degrees of the front 0, left 1, right 2, behind 3. No attacker is the front.
+- `relFacingTo` (`0x0066f730`, slot 0xe8): `Mover::relFacingTo` against the vehicle, plus the turret's rotation when its
+  second word is 4, wrapped to -180 to 180. `relViewFacingTo` (`0x0066a2e0`) and `weaponLocked` (`0x006700a0`) are
+  `relFacingTo` with 4: the way the turret has to turn.
+- `calcAttackChance` (`0x0066f790`): `Mover::calcAttackChance` (a hook, `gvehicleHooks.moverAttackChance`) for a weapon
+  of the inventory, -1000 for anything else.
+- `calcCriticalHitV` (`0x0066f910`, slot 0x374): a network client rolls nothing. Otherwise a roll of 100 against
+  `GroundVehicleCriticalHitTable` (`0x0078fd60`: 63, 1, 1, 1, 1, 1, 1, 6, 8, 11, 6) picks the critical, and a network
+  game adds a critical hit chunk. 0 is none; 1 and 2 answer 1 and do nothing else; 3 injures the crew by 6 (`injure`,
+  a hook); 4 breaks the engine item in `field134[1]` (health 0, broken); 5 sets the weapon at `numOther` recycling
+  and adds 10 to its ready time; 7 clears `field8a4` (it can move); 8 and 9 slow the vehicle by 10 (for 9, only a vehicle whose name
+  byte is 2: another has no critical), and at 0 it cannot move; 10 clears `field8a8`.
+- `injureBodyLocation` (`0x0066fad0`): the damage against the location's structure: all of it gone is the answer 1
+  (destroyed); otherwise the structure left over its most is 0 sound (over a half), 1 damaged, 2 destroyed (none left).
+- `hitInventoryItem` (`0x0066f8e0`) is the Fatal " Vehicles should never suffer inventory item hit "; `destroyBodyLocation`
+  (`0x0066f900`) and `pilotingCheck` (`0x0066b8a0`) do nothing.
+- Also ported for them: `Mover::startWeaponRecycle` (`0x0068c270`, slot 0x2d8: the weapon's ready time is its recycle time
+  after now) and `Mover::addCriticalHitChunk` (`0x00687a50`: part and critical in one byte, up to 0x80 a list).
+- Hooks, unset doing nothing: `gvehicleHooks.moverAttackChance` (`Mover::calcAttackChance` `0x0068c770`, not ported
+  yet; unset it answers 0), `warriorHooks.injure` (`MechWarrior::injure` `0x006a2c10`), `artilleryHooks.addWeaponHitChunk`.
+
 ## Guards (FIX (A))
 
 Each is listed in `docs/fixes.md` and tested in `tests/test_gvehicles_bounds.cpp`, plain and under the address
@@ -212,6 +255,12 @@ sanitizer:
   each of the nine functions with nothing to do; no list for the block is no object; a mine check on a tile off the
   map or at its edge reads no tile; a roster index outside the 24 places, or a network game with no roster, names
   no mover.
+- **Hits and damage** (`tests/test_gvhits_bounds.cpp`): no armor, body, inventory, pilot or type leaves each out of a
+  hit; a hit location outside 0 to 4 is the Fatal and nothing more (the original goes on through the armor table past
+  its end); a critical hit with no pilot, no inventory or no engine item (0xff: the original writes 7 KB past the
+  inventory) does nothing to them; the critical hit chunk list full is the Fatal and no write; `startWeaponRecycle`
+  with no inventory, no master list or a part past it starts nothing; a mover with no crew that disables the vehicle
+  raises no alarm; a vehicle with no pilot raises none.
 - **Turn and drawing** (`tests/test_gvupdate_bounds.cpp`): no camera list, terrain, pilot, team, home team, appearance,
   control, dynamics, position record, map, element list, camera or sensor shapes leaves out what reads it; a contact
   with no team is skipped; a mine laid on a tile past the map, or with no map, marks none; a status chunk's cell off the map is the Fatal "newMoveChunk
@@ -284,3 +333,14 @@ sanitizer:
   enough: the x87's flags): 1, else 0 and nothing spent. FIX (A): no armor block, none spent.
 
 The orders that use them are in `docs/pilots.md` ("Capture, refit and carrying").
+- `tests/differential/test_gvhits.py` (`diff_gvhits`) is `test_gvnet.py`'s world with the eleven functions of the hits
+  called by number on a vehicle whose armor, body, inventory, words and crew are drawn: `handleWeaponHit` from every
+  side and angle at each location with every kind of part and damage (an attacker standing as a mover or as another
+  class, or none), in a network game or out of one as a server or client, with the difficulty's change and the
+  invulnerability flag drawn; the random seed, the answers, the shot after, the vehicle and the pilots, and the stand-ins'
+  logs (the hit chunk, the crew's injury, the type's `handleDestruction`, which may disable or destroy the vehicle) are
+  compared. `MechWarrior::injure` and `Mover::calcAttackChance` are stood in for on both sides, the difficulty's change
+  is the identity. It counts each basic block of the functions in the original and fails when one not listed in
+  `NOT_REACHED` is not run. Not drawn, each in the bounds test: a hit location outside the five, an engine item of 0xff,
+  an attacker mover with no crew, a damage past 255 (the shot's `init` Assert).
+- `tests/test_gvhits_bounds.cpp` (6 tests): the guards above.

@@ -194,7 +194,7 @@ void startItem(MoverInventoryItem& item) {
   item.broken = 0;
   item.amount = 1;
   item.ammoType = -1;
-  item.field10 = 0;
+  item.readyTime = 0.0f;
   item.field14 = 0xff;
 }
 
@@ -327,7 +327,7 @@ int32_t Elemental::init(FitIniFile* file) {
     item.ammoType = -1;
     item.health = uint8_t(MasterComponentList[item.masterId].health);
     item.broken = 0;
-    item.field10 = 0;
+    item.readyTime = 0.0f;
     item.field14 = 0xff;
     item.data = nullptr;
   }

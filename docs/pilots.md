@@ -153,6 +153,7 @@ The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
   orders work out the unit's fire range for the target;
 - the network game (`MPlayer` `0x007a9e2c`): `isMultiplayer`, `isServer`, `rosterMover` (its +0x64 table, for
   `unpack`), `commanderMover` (its +0xc4 table, for `getGroup`);
+- `injure`, `MechWarrior::injure` `0x006a2c10`: a ground vehicle's critical hit wounds its crew (`calcCriticalHitV`, 6 points);
 - `addRadioChunk`, `Mover::addRadioChunk` `0x00687bb0`: the server sends a radio message on to the others.
 - `objectAttacked`, `InterfaceObject::ObjectAttacked` `0x006d0ea0` on `theInterface`: the player's unit is under fire
   (`handleTargetOfWeaponFire`, the unit's part id);

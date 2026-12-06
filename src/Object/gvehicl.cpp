@@ -9,6 +9,7 @@
 #include "Appear/apprtype.h"
 #include "Lib/Cident.h"
 #include "Lib/Heap.h"
+#include "Lib/cvmath.h"
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
 #include "Camera/camera.h"
@@ -77,6 +78,8 @@ namespace {
 int32_t DefaultPilotId = 653;
 char marineProfileName[80] = "PEM00001";
 int32_t NumMarines = 0;
+int32_t GroundVehicleCriticalHitTable[11] = {63, 1, 1, 1, 1, 1, 1, 6, 8, 11, 6};  // 0x0078fd60
+GroundVehicleHooks gvehicleHooks;
 
 // MCX.EXE 2.99.7.2601 @ 0x006692e0 ?init@GroundVehicleType@@QAEXXZ (GroundVehicleType::init)
 void GroundVehicleType::init() {
@@ -240,7 +243,7 @@ void startItem(MoverInventoryItem& item) {
   item.broken = 0;
   item.amount = 1;
   item.ammoType = -1;
-  item.field10 = 0;
+  item.readyTime = 0.0f;
   item.field14 = 0xff;
 }
 
@@ -517,7 +520,7 @@ int32_t GroundVehicle::init(FitIniFile* file) {
     item.ammoType = -1;
     item.health = uint8_t(MasterComponentList[item.masterId].health);
     item.broken = 0;
-    item.field10 = 0;
+    item.readyTime = 0.0f;
     item.field14 = 0xff;
     item.data = nullptr;
   }
@@ -2092,4 +2095,194 @@ int32_t GroundVehicle::getVitalInfo(void* info) {
     static_cast<char*>(info)[size] = char(field8a4);
   }
   return size + 1;
+}
+
+// ---- Hits and damage (docs/vehicles.md, "Hits and damage").
+
+// MCX.EXE 2.99.7.2601 @ 0x0066f730 ?relFacingTo@GroundVehicle@@UAEMVvector_3d@@J@Z (GroundVehicle::relFacingTo)
+float GroundVehicle::relFacingTo(vector_3d goal, int32_t isMover) {
+  double facing = double(Mover::relFacingTo(goal, -1));
+  if (isMover == 4) facing += double(turretRotation);
+  if (facing < -180.0 || std::isnan(facing)) return float(facing + 360.0);
+  if (facing > 180.0) facing -= 360.0;
+  return float(facing);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066a2e0 ?relViewFacingTo@GroundVehicle@@UAEMVvector_3d@@@Z (GroundVehicle::relViewFacingTo)
+float GroundVehicle::relViewFacingTo(vector_3d goal) { return relFacingTo(goal, 4); }
+
+// MCX.EXE 2.99.7.2601 @ 0x006700a0 ?weaponLocked@GroundVehicle@@UAEMJVvector_3d@@@Z (GroundVehicle::weaponLocked)
+float GroundVehicle::weaponLocked(int32_t, vector_3d goal) { return relFacingTo(goal, 4); }
+
+// MCX.EXE 2.99.7.2601 @ 0x0066f790 ?calcAttackChance@GroundVehicle@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z (GroundVehicle::calcAttackChance)
+float GroundVehicle::calcAttackChance(GameObject* target, int32_t aimLocation, float range, int32_t weapon,
+                                      float modifiers, int32_t* rangeClass, vector_3d* targetPoint) {
+  if (weapon >= numOther && weapon < numOther + numWeapons) {
+    if (gvehicleHooks.moverAttackChance == nullptr) return 0.0f;
+    return gvehicleHooks.moverAttackChance(this, target, aimLocation, range, weapon, modifiers, rangeClass, targetPoint);
+  }
+  return -1000.0f;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066f7e0 ?calcHitLocation@GroundVehicle@@UAEJPAVGameObject@@JJJ@Z (GroundVehicle::calcHitLocation)
+// FIX (A): relFacingTo's second word is the caller's EDI in the original (never 4 in play); here 0.
+int32_t GroundVehicle::calcHitLocation(GameObject* attacker, int32_t, int32_t attackSource, int32_t) {
+  if (attackSource == 2) return 0;
+  const int32_t first = RandomNumber(100);
+  const int32_t second = RandomNumber(100);
+  if ((first + second) / 2 >= 0x46) return 4;
+  double facing = 0.0;
+  if (attacker != nullptr) facing = double(relFacingTo(attacker->getPosition(), 0));
+  const bool unordered = std::isnan(facing);
+  if (!(unordered || facing < -45.0) && !(facing > 45.0)) return 0;
+  if (!unordered && facing > -135.0 && facing < -45.0) return 1;
+  if (!unordered && facing > 45.0 && facing < 135.0) return 2;
+  return 3;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066f8e0 ?hitInventoryItem@GroundVehicle@@UAEHJH@Z (GroundVehicle::hitInventoryItem)
+int32_t GroundVehicle::hitInventoryItem(int32_t, int) {
+  Fatal(0, " Vehicles should never suffer inventory item hit ", nullptr);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066fad0 ?injureBodyLocation@GroundVehicle@@UAEHJM@Z (GroundVehicle::injureBodyLocation)
+// FIX (A): no body locations, nothing is hurt (the original reads through 0).
+int32_t GroundVehicle::injureBodyLocation(int32_t location, float damage) {
+  if (body == nullptr) return 0;
+  MoverBodyLocation& part = body[location];
+  if (!(damage < part.curStructure) && !std::isnan(damage) && !std::isnan(part.curStructure)) {  // 0x66faee: C0
+    part.curStructure = 0.0f;
+    return 1;
+  }
+  part.curStructure = float(double(part.curStructure) - double(damage));
+  const double ratio = double(part.curStructure) / double(part.maxStructure);
+  if (ratio == 0.0 || std::isnan(ratio)) {
+    part.state = 2;
+    return 0;
+  }
+  part.state = ratio > 0.5 ? 0 : 1;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066f910 ?calcCriticalHitV@GroundVehicle@@UAEHAAJ@Z (GroundVehicle::calcCriticalHitV)
+// FIX (A): no pilot, no inventory (or its part not in it), nothing is done to them (the original reads through 0).
+int32_t GroundVehicle::calcCriticalHitV(int32_t& critical) {
+  if (networkClient()) return 0;
+  int32_t roll = RandomNumber(100);
+  critical = 0;
+  do {
+    if (roll < GroundVehicleCriticalHitTable[critical]) break;
+    roll -= GroundVehicleCriticalHitTable[critical];
+    ++critical;
+  } while (critical < 11);
+  if (networkGame()) addCriticalHitChunk(0, 0, critical);
+  switch (critical) {
+    case 1:
+    case 2: return 1;
+    case 3:
+      if (pilot != nullptr && warriorHooks.injure != nullptr) warriorHooks.injure(pilot, 6.0f, 1);
+      return 0;
+    case 4:
+      if (inventory != nullptr && field134[1] != 0xff) {
+        inventory[field134[1]].health = 0;
+        inventory[field134[1]].broken = 1;
+      }
+      field8a4 = 0;
+      return 0;
+    case 5:
+      if (inventory == nullptr) return 0;
+      if (!(inventory[numOther].readyTime >= events.scenarioTime)) startWeaponRecycle(numOther);
+      inventory[numOther].readyTime = float(double(inventory[numOther].readyTime) + 10.0);
+      return 0;
+    case 7: field8a4 = 0; return 0;
+    case 9:
+      if (*nameAt(this, 0xdc) != 2) {
+        critical = 0;
+        return 0;
+      }
+      [[fallthrough]];
+    case 8:
+      maxMoveSpeed = float(double(maxMoveSpeed) - 10.0);
+      if (!(maxMoveSpeed > 0.0f)) {
+        maxMoveSpeed = 0.0f;
+        field8a4 = 0;
+      }
+      return 0;
+    case 10: field8a8 = 0; return 0;
+    default: return 0;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006700d0 ?handleWeaponHit@GroundVehicle@@UAEJPAU_WeaponShotInfo@@H@Z (GroundVehicle::handleWeaponHit)
+// FIX (A): no pilot, no armor block, no type, none of them is touched; no network chunk without a network game; a hit
+// location outside the five answers after the Fatal (the original goes on through the armor table past its end).
+int32_t GroundVehicle::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultiplayChunk) {
+  if (!networkGame() && events.CantTouchThis != 0 && pilot != nullptr && pilot->onHomeTeam() != 0) return 0;
+  if (shot == nullptr) return 0;
+  if (addMultiplayChunk != 0 && artilleryHooks.addWeaponHitChunk != nullptr) artilleryHooks.addWeaponHitChunk(this, shot, 0);
+  if (!(shot->damage > 0.0f)) return 0;
+  if (isDestroyed() != 0) return 0;
+  const _WeaponShotInfo saved = *shot;
+  const int32_t location = shot->hitLocation;
+  if (location < 0 || location > 4) {
+    char who[32];
+    if (shot->attacker == nullptr) {
+      std::strcpy(who, "attacker?");
+    } else {
+      const int32_t cls = shot->attacker->objectClass;
+      if (cls == 2 || cls == 3 || cls == 4 || cls == 8) {
+        const char* name = static_cast<Mover*>(shot->attacker)->ifaceName;
+        std::snprintf(who, sizeof who, "%s", name != nullptr ? name : "(null)");
+      } else {
+        std::snprintf(who, sizeof who, "ID:%d", shot->attacker->partId);
+      }
+    }
+    char text[128];
+    std::snprintf(text, sizeof text, "GVehicle.handleWeaponHit: [%s]%d for %.2f at %d", who, shot->masterId,
+                  double(shot->damage), location);
+    Fatal(0, text, nullptr);
+    return 0;
+  }
+  auto* plates = static_cast<MoverArmorLocation*>(armor);
+  if (plates != nullptr && plates[location].cur > 0.0f) {
+    if (shot->damage <= plates[location].cur) {
+      plates[location].cur = float(double(plates[location].cur) - double(shot->damage));
+      shot->setDamage(0.0f);
+    } else {
+      shot->setDamage(float(double(shot->damage) - double(plates[location].cur)));
+      plates[location].cur = 0.0f;
+    }
+    if (shot->hitLocation == 0) mineSweeper = 0;
+  }
+  const int32_t wasDisabled = isDisabled();
+  const float damage = shot->damage;
+  if (damage > 0.0f && injureBodyLocation(shot->hitLocation, damage) != 0) {
+    if (pilot != nullptr) pilot->handleOwnVehicleIncapacitation(0);
+    if (objectType != nullptr) objectType->handleDestruction(this, nullptr);
+  }
+  curCV = calcCV(0);
+  if (wasDisabled == 0 && isDisabled() != 0) {
+    GameObject* attacker = shot->attacker;
+    if (attacker != nullptr) {
+      const int32_t cls = attacker->objectClass;
+      if (cls == 2 || cls == 3 || cls == 4 || cls == 8) {
+        MechWarrior* theirs = attacker->getPilot();
+        if (theirs != nullptr) theirs->triggerAlarm(0xc, uint32_t(partId));
+      }
+    }
+  } else {
+    GameObject* attacker = shot->attacker;
+    int32_t alarm = 1;
+    uint32_t cause = 0;
+    if (attacker == nullptr) {
+      if (shot->masterId != -4 && shot->masterId < 0) cause = uint32_t(shot->masterId);
+    } else {
+      cause = uint32_t(attacker->partId);
+      if (shot->masterId < 0 && shot->masterId != -4) alarm = 10;
+    }
+    if (pilot != nullptr) pilot->triggerAlarm(alarm, cause);
+  }
+  shot->init(saved.attacker, saved.masterId, saved.damage, saved.hitLocation, saved.entryAngle);
+  return 0;
 }
