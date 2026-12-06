@@ -223,6 +223,27 @@ original's size (`heapObjectNew`). Ported with the elementals (MC1-109):
   range k × `RangeRatingIncrement`: the pilot's gunnery, less 1000 when the weapon can't hit at that range (its short
   range isn't below it, or all of the others are), then damage × that × 10 ÷ the recycle time.
 
+## Each frame
+
+The AI's controls call `updateDamageTakenRate` (vtable +0x1f8); the network's call the three chunk functions
+(+0x244, +0x248, +0x24c, each with list 1) before the pilot thinks (`docs/objects.md`, "Control").
+
+- **`updateDamageTakenRate`** (`0x006873d0`): once the check time (+0xf0) is past (a NaN time counts as past), the
+  damage tally (+0xec) per `DamageRateFrequency`, cut to a whole number, above 10 raises the pilot's alarm 2 with
+  that number as its cause; the check time moves on one frequency and the tally starts again.
+- **`updateWeaponFireChunks`** (`0x00687760`): each shot in list 0 or 1 (+0x270, 0x80 words a list, the count at
+  +0x268) is unpacked into `CurMoverWeaponFireChunk` (its hit location -1 until `unpack` sets one). A weapon the
+  unit has not got (`isWeaponIndex`, slot +0x2c8) is skipped. `TargetRolo` takes the target type. Type 0 finds its
+  target in MPlayer's roster, types 1 and 2 by their part id in the object list; none found is an Assert (a dump is
+  written first, the texts say Mover, Terrain or Special target) and the shot is still fired at none. Type 3 fires
+  at the middle of its map cell, with the ground's height there. The shot goes through `handleWeaponFire` (slot
+  +0x32c) with the entry angle from a table (0, 180, -90, 90 degrees; none for a cell). The list is emptied.
+- **`updateCriticalHitChunks`** (`0x00687b70`): empties the list (+0x670). A mech's own (`0x0067f0d0`) is for the
+  mechs.
+- **`updateRadioChunks`** (`0x00687c90`): a unit this machine runs (+0x1d8 not negative) says each message in the
+  list (+0x778 the count, +0x780 the messages); the list is emptied. **Quirk, kept:** the second list's messages start
+  7 bytes after the first's, not 8.
+
 ## Quirks
 
 - `setVelocity` copies the other way: the mover's velocity into the caller's vector. The mover's own is unchanged.
@@ -342,6 +363,9 @@ Each is listed in `docs/fixes.md` and tested in `tests/test_mover_bounds.cpp` un
 - `setPathRangeLock`: no more than the ten records are written or read; the original wrote on over
   `overlayWeightClass` and the fields after (past the mover with a long enough range).
 - No pilot: `updatePathLock`, `bounceToAdjCell`'s pause, `pathJump` and `calcMoveGoal` read its fields as 0.
+- `updateDamageTakenRate`: no pilot, no alarm (the original raises it through 0). `updateWeaponFireChunks`: no
+  network game, an index outside MPlayer's table or no object list names no target: the Assert, then a shot at none
+  (the original read through 0, or past the table: its +0xc4 table).
 - `getFireRange(-2)`: no inventory, an index past it, or a component id past the list answers -1.
 - `MoverGroup::getMovers` copies no more than the 12 it holds.
 - `ScenarioMap::setCellPathLocked` and `getCellPathLocked` on a tile outside the map's memory write nothing and answer
@@ -365,4 +389,10 @@ Each is listed in `docs/fixes.md` and tested in `tests/test_mover_bounds.cpp` un
   no speed, a goal it can't reach); about one path in eight and one escape in six do.
 - `tests/differential/test_mover_gs.py` (`diff_mover_gs`, about 2 minutes): `loadMoverGameSystem` on the disc's `gamesys.fit` (read through the fast file as the game reads it), on a copy of it with each key line taken out, each block renamed and each key's numbers drawn anew (three times over) in turn, and on 300 copies with a few keys taken out and numbers drawn anew. Before the first load, and after each: every global it sets (all 69 listed in `probe_mover_gs.cpp`), the answer, and the Assert and Fatal reports.
 - `tests/test_mover_gs_bounds.cpp`: a `gamesys.fit` of the test's (every value different), then keys and blocks missing, the defaults and where the read stops, and the flags, plain and under the address sanitizer.
+- `tests/differential/test_mover_frame.py` (`diff_mover_frame`): the four per-frame functions on a stand-in mover
+  (`probe_mframe.cpp`) with random lists, a real pilot with a radio that says nothing (its alarm record and the radio's
+  timestamps are compared), a network roster and an object list holding some of the shots' parts. It compares the answer,
+  every question and shot in order (a cell's point and the angle within a tolerance), the asserts, the dumps,
+  `CurMoverWeaponFireChunk`, `TargetRolo`, the mover's tally, check time and counts, and the pilot. Not run: a bad
+  target type (the two bits name only four), the guards above, a pilot's radio speaking.
 - `tests/test_mover_bounds.cpp`: the guards above.

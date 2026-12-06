@@ -93,6 +93,19 @@ class CObj : public GroundVehicle {
     return awake;
   }
   void updateMovement() override { L(id, 0x234); }
+  void updateDamageTakenRate() override { L(id, 0x1f8); }
+  int32_t updateWeaponFireChunks(int32_t which) override {
+    L(id, 0x244, which);
+    return 0;
+  }
+  int32_t updateCriticalHitChunks(int32_t which) override {
+    L(id, 0x248, which);
+    return 0;
+  }
+  int32_t updateRadioChunks(int32_t which) override {
+    L(id, 0x24c, which);
+    return 0;
+  }
   void netUpdateMovement() override { L(id, 0x370); }
 };
 
@@ -171,8 +184,8 @@ float hookFieldFloat(GameObject* m, int32_t off) {
 }
 void hookSetFieldFloat(GameObject* m, int32_t off, float v) { std::memcpy(asMover(m)->image + off, &v, 4); }
 void hookCall(GameObject* m, int32_t slot, int32_t arg) {
-  const bool takesOne = slot == 0x244 || slot == 0x248 || slot == 0x24c;
-  L(asMover(m)->id, slot, takesOne ? arg : 0);
+  (void)arg;
+  L(asMover(m)->id, slot, 0);
 }
 void hookMainDecisionTree(MechWarrior* p) { L(pilotIds.at(p), 0x1001); }
 

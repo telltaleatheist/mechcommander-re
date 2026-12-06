@@ -319,12 +319,10 @@ goes through `moverHooks` (`src/Object/control.h`), listed under "Control".
   function would). Each waits for the function or class it stands for:
   - a mech's +0x8d0 and +0x8d4 (the AI's pending flags) and +0x8e0, +0x8e4 and +0x8e8 (floats `MechDynamics::update`
     reads and writes): `BattleMech`'s fields, the mechs' story.
-  - the mover's +0x1f8 `updateDamageTakenRate` (0x006873d0), +0x244 `updateWeaponFireChunks` (0x00687760), +0x248
-    `updateCriticalHitChunks` (0x0067f0d0 a mech's, 0x00687b70 the others') and +0x24c `updateRadioChunks`
-    (0x00687c90): not ported.
-  - the mover's +0x234 `updateMovement` of a mech (0x0067a190) and an elemental (0x0065d7f0), and a mech's +0x374
-    `netUpdateMovement` (0x0067a990): the control calls `Mover::updateMovement` and `GroundVehicle::netUpdateMovement`
-    directly, a mech's and an elemental's wait for their classes.
+  - a mech's +0x374 `netUpdateMovement` (0x0067a990): `BattleMech`'s. The control calls `Mover::updateMovement`
+    (+0x234) and `GroundVehicle::netUpdateMovement` (+0x370) directly; a mech's and an elemental's `updateMovement`
+    (0x0067a190, 0x0065d7f0) and a mech's own `updateCriticalHitChunks` (0x0067f0d0) override them when their
+    classes are ported.
   - the pilot's `mainDecisionTree` (0x006a7690): not ported (the AI's thinking, part 3).
 
 ## Dynamics

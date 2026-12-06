@@ -508,6 +508,103 @@ void Mover::playMessage(int32_t message, int32_t send) {
   if (pilot != nullptr) pilot->radioMessage(message, send);
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x006873d0 ?updateDamageTakenRate@Mover@@UAEXXZ (Mover::updateDamageTakenRate)
+// Each DamageRateFrequency seconds: the damage taken since, per DamageRateFrequency, above 10 raises the pilot's alarm
+// 2 (damage taken rate) with it as the cause; the tally starts again. docs/movers.md, "Each frame".
+void Mover::updateDamageTakenRate() {
+  if (!(damageRateCheckTime >= events.scenarioTime)) {  // (a NaN time is taken as past)
+    const int32_t rate = crt_ftol(double(damageRateTally) / double(DamageRateFrequency));
+    if (rate > 10 && pilot != nullptr) pilot->triggerAlarm(2, uint32_t(rate));  // FIX (A): no pilot, no alarm
+    damageRateCheckTime = float(double(DamageRateFrequency) + double(damageRateCheckTime));
+    damageRateTally = 0.0f;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687760 ?updateWeaponFireChunks@Mover@@UAEJJ@Z (Mover::updateWeaponFireChunks)
+// Each shot another machine sent for this unit's weapons (list which), unpacked into CurMoverWeaponFireChunk and
+// fired through handleWeaponFire at its target: a roster mover, a terrain object or special target found by its part
+// id, or a map cell's ground. A weapon the unit has not got is skipped. The list is emptied. Answers 0.
+// FIX (A): no objectList, no network game, or an index outside MPlayer's table names no target (the original read
+// through 0 or past the table).
+int32_t Mover::updateWeaponFireChunks(int32_t which) {
+  static const float entryAngles[4] = {0.0f, 180.0f, -90.0f, 90.0f};  // 0x00791958
+  if (numWeaponFireChunks[which] < 1) {
+    numWeaponFireChunks[which] = 0;
+    return 0;
+  }
+  const uint32_t* packed = weaponFireChunks[which];
+  for (int32_t i = 0; i < numWeaponFireChunks[which]; ++i, ++packed) {
+    WeaponFireChunk chunk;
+    chunk.hitLocation = -1;
+    chunk.data = *packed;
+    chunk.unpack(this);
+    CurMoverWeaponFireChunk = chunk;
+    const int32_t weapon = int32_t(numOther) + int32_t(chunk.weaponIndex);
+    if (isWeaponIndex(weapon) == 0) continue;
+    TargetRolo = int32_t(chunk.targetType);
+    GameObject* target = nullptr;
+    switch (chunk.targetType) {
+      case 0:
+        target = rosterMoverAt(chunk.targetId);
+        if (target == nullptr) {
+          DebugWeaponFireChunk(&chunk, nullptr, this);
+          Assert(0, 0, " Mover.updateWeaponFireChunks: NULL Mover Target (save wfchunk.dbg file) ", nullptr);
+        }
+        break;
+      case 1:
+        target = objectList != nullptr ? static_cast<GameObject*>(objectList->findObjectFromPart(chunk.targetId)) : nullptr;
+        if (target == nullptr) {
+          DebugWeaponFireChunk(&chunk, nullptr, this);
+          Assert(0, 0, " Mover.updateWeaponFireChunks: NULL Terrain Target (save wfchunk.dbg file) ", nullptr);
+        }
+        break;
+      case 2:
+        target = objectList != nullptr ? static_cast<GameObject*>(objectList->findObjectFromPart(chunk.targetId)) : nullptr;
+        if (target == nullptr) {
+          DebugWeaponFireChunk(&chunk, nullptr, this);
+          Assert(0, 0, " Mover.updateWeaponFireChunks: NULL Special Target (save wfchunk.dbg file) ", nullptr);
+        }
+        break;
+      case 3: {
+        // The cell's middle on the map (its row and column, 53-bit intermediates), the ground there.
+        const double half = double(Terrain::metersMapSide) * 0.5;
+        vector_3d at;
+        at.x = float((double(chunk.targetCellRC[1]) + 0.5) * double(MetersPerCell) - half);
+        at.y = float((half - double(chunk.targetCellRC[0]) * double(MetersPerCell)) - double(MetersPerCell) * 0.5);
+        at.z = gameObjectHooks.terrainElevation != nullptr ? gameObjectHooks.terrainElevation(at) : 0.0f;
+        handleWeaponFire(weapon, nullptr, &at, chunk.hit, 0.0f, chunk.numMissiles, chunk.numMissilesHit, 0, 0);
+        continue;
+      }
+      default:
+        Fatal(0, " Mover.updateWeaponFireChunks: bad targetType ", nullptr);
+        continue;
+    }
+    handleWeaponFire(weapon, target, nullptr, chunk.hit, entryAngles[chunk.entryAngle], chunk.numMissiles,
+                     chunk.numMissilesHit, chunk.numAntiMissiles, chunk.hitLocation);
+  }
+  numWeaponFireChunks[which] = 0;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687b70 ?updateCriticalHitChunks@Mover@@UAEJJ@Z (Mover::updateCriticalHitChunks)
+// The list is emptied (a mech's own, 0x0067f0d0, uses it first). Answers 0.
+int32_t Mover::updateCriticalHitChunks(int32_t which) {
+  numCriticalHitChunks[which] = 0;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687c90 ?updateRadioChunks@Mover@@UAEJJ@Z (Mover::updateRadioChunks)
+// A unit this machine runs plays each message waiting in the list (which); the list is emptied. The second list's
+// messages start 7 bytes after the first's, as the original indexes them. Answers 0.
+int32_t Mover::updateRadioChunks(int32_t which) {
+  if (localMoverId >= 0) {
+    const uint8_t* messages = &radioChunks[0][0] + which * 7;
+    for (int32_t i = 0; i < numRadioChunks[which]; ++i) playMessage(messages[i], 0);
+  }
+  numRadioChunks[which] = 0;
+  return 0;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x006861b0 ?getFireArc@Mover@@UAEMXZ (Mover::getFireArc)
 // By its class: a mech's, a vehicle's, an elemental's (FireArc), else 45 degrees.
 float Mover::getFireArc() {
@@ -843,6 +940,7 @@ char AmmoConservationModifiers[2][2] = {{50, -5}, {20, -10}};  // 0x00793244
 float PilotCheckHalfRate = 5.0f;  // 0x007918dc
 int32_t PilotCheckModifierTable[2] = {25, 25};  // 0x007932d4
 float DamageRateFrequency = 10.0f;  // 0x007918e0
+int32_t TargetRolo = 0;  // 0x00791798
 uint8_t AttitudeEffect[6][6] = {{50, 75, 5, 254, 0, 3}, {40, 60, 10, 255, 1, 5}, {30, 50, 15, 0, 2, 10}, {20, 40, 20, 1, 3, 15}, {10, 25, 25, 1, 4, 20}, {0, 0, 32, 2, 5, 128}};  // 0x007918e4
 float CombatUpdateFrequency = 0.25f;  // 0x007932c0
 float CommandUpdateFrequency = 6.0f;  // 0x007932c4

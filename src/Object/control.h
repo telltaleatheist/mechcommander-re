@@ -62,9 +62,7 @@ struct MoverHooks {
   // A mech's float at its original offset (+0x8e0, +0x8e4, +0x8e8), and setting one.
   float (*fieldFloat)(GameObject* mover, int32_t offset) = nullptr;
   void (*setFieldFloat)(GameObject* mover, int32_t offset, float value) = nullptr;
-  // One of Mover's virtual functions, by its vtable offset, with one argument where it takes one: +0x1f8
-  // updateDamageTakenRate, +0x244, +0x248 and +0x24c (updateWeaponFireChunks, updateCriticalHitChunks,
-  // updateRadioChunks, each with 1) and a mech's +0x374 netUpdateMovement.
+  // A virtual function by its vtable offset: a mech's +0x374 netUpdateMovement.
   void (*call)(GameObject* mover, int32_t slot, int32_t arg) = nullptr;
   // The pilot's mainDecisionTree (0x006a7690).
   void (*mainDecisionTree)(MechWarrior* pilot) = nullptr;

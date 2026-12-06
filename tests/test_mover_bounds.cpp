@@ -3,6 +3,8 @@
 // take out of bounds; under the address sanitizer, a read or write past our memory fails the run.
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <string>
 #include <new>
 #include <utility>
 #include <vector>
@@ -17,7 +19,10 @@
 #include "Object/warrior.h"
 #include "ai/move.h"
 #include "check.h"
+#include "Lib/aError.h"
+#include "Lib/writefolder.h"
 #include "gui/events.h"
+#include "main.h"
 
 namespace {
 
@@ -66,6 +71,42 @@ void deleteMover(Mover* m) {
   m->~Mover();
   ::operator delete(static_cast<void*>(m));
 }
+
+// A mover whose weapon questions say yes and whose shots are kept (target, point).
+class FireMover : public Mover {
+ public:
+  std::vector<std::pair<GameObject*, bool>> shots;
+  std::vector<int32_t> weapons;
+  int32_t isWeaponIndex(int32_t) override { return 1; }
+  int32_t handleWeaponFire(int32_t weapon, GameObject* target, vector_3d* where, int, float, int32_t, int32_t, int32_t,
+                           int32_t) override {
+    weapons.push_back(weapon);
+    shots.push_back({target, where != nullptr});
+    return 0;
+  }
+};
+
+// The asserts the test lets through, so they continue as "ignore" (assertState.errorReturn).
+struct QuietAsserts {
+  AssertHooks saved = assertHooks;
+  QuietAsserts() {
+    const std::string dir = std::string(MCG_TEST_TMP) + "/mover_bounds";
+    std::filesystem::create_directories(dir);
+    setWriteFolder(dir);
+    assertHooks.stopMovies = [] {};
+    assertHooks.symbolFromAddress = [](uint32_t) { return ""; };
+    assertHooks.locationFromAddress = [](uint32_t) { return ""; };
+    assertHooks.captureAddress = []() -> uint32_t { return 0; };
+    assertHooks.initStackWalk = [] {};
+    assertHooks.walkStack = []() -> uint32_t { return 0; };
+    assertHooks.processorDetails = [](FixedLengthString&) {};
+    assertHooks.machineDetails = [](FixedLengthString&) {};
+    assertHooks.gameDetails = [](FixedLengthString&) {};
+    assertHooks.hideCursor = [] {};
+    assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
+  }
+  ~QuietAsserts() { assertHooks = saved; }
+};
 
 }  // namespace
 
@@ -382,4 +423,62 @@ TEST(map_path_lock_off_the_map) {
   // (Quirk, kept: a column past the edge inside the map's memory runs on into the next row.)
   world.map->setCellPathLocked(0, N, 0, 0, 1);
   EXPECT(world.lockedCells() == 2 && world.map->getCellPathLocked(1, 0, 0, 0) == 1);
+}
+
+// updateDamageTakenRate with a rate above 10 and no pilot: the original raises the alarm through address 0. The
+// port's raises none, and the tally and the check time move on as ever.
+TEST(mover_damage_rate_without_a_pilot) {
+  World world;
+  Mover* m = newMover();
+  const float savedTime = events.scenarioTime, savedFrequency = DamageRateFrequency;
+  events.scenarioTime = 100.0f;
+  DamageRateFrequency = 10.0f;
+  m->pilot = nullptr;
+  m->damageRateTally = 1000.0f;
+  m->damageRateCheckTime = 50.0f;
+  m->updateDamageTakenRate();
+  EXPECT(m->damageRateTally == 0.0f && m->damageRateCheckTime == 60.0f);
+  events.scenarioTime = savedTime, DamageRateFrequency = savedFrequency;
+  deleteMover(m);
+}
+
+// updateWeaponFireChunks naming a mover with no network game or a roster index past MPlayer's table, and a terrain
+// object or special target with no object list: the original reads through address 0 or past the table. The port
+// asserts (as the original does for a missing target) and fires at none.
+TEST(mover_weapon_fire_chunks_without_a_roster_or_object_list) {
+  World world;
+  QuietAsserts quiet;
+  const WarriorHooks savedWarrior = warriorHooks;
+  ObjectQueue* const savedList = objectList;
+  warriorHooks = WarriorHooks{};
+  objectList = nullptr;
+  auto* m = ::new FireMover;
+  m->numWeaponFireChunks[1] = 4;
+  m->weaponFireChunks[1][0] = 0u | (3u << 8);            // a mover, roster index 3, no network
+  m->weaponFireChunks[1][1] = 1u | (5u << 8);            // a terrain object, no list
+  m->weaponFireChunks[1][2] = 2u | (7u << 8);            // a special target, no list
+  m->weaponFireChunks[1][3] = 0u | (0x1fu << 8);         // a mover, index 31, past the table
+  m->numRadioChunks[1] = 0;
+  EXPECT(m->updateWeaponFireChunks(1) == 0);
+  EXPECT(m->shots.size() == 4);
+  for (const auto& shot : m->shots) EXPECT(shot.first == nullptr && !shot.second);
+  EXPECT(m->numWeaponFireChunks[1] == 0);
+  warriorHooks = savedWarrior;
+  objectList = savedList;
+  deleteMover(m);
+}
+
+// The second radio list's messages start seven bytes after the first's, the original's offset: a count of seven in
+// each stays inside the 16 bytes, and the lists are emptied.
+TEST(mover_radio_chunks_second_list) {
+  World world;
+  Mover* m = newMover();
+  m->localMoverId = 0;
+  m->pilot = nullptr;
+  for (int k = 0; k < 16; ++k) m->radioChunks[0][k] = uint8_t(k);
+  m->numRadioChunks[0] = 7;
+  m->numRadioChunks[1] = 7;
+  EXPECT(m->updateRadioChunks(0) == 0 && m->numRadioChunks[0] == 0);
+  EXPECT(m->updateRadioChunks(1) == 0 && m->numRadioChunks[1] == 0);
+  deleteMover(m);
 }

@@ -131,6 +131,7 @@ TEST(diff_mover) { EXPECT(run_script("test_mover.py")); }
 TEST(diff_mover_paths) { EXPECT(run_script("test_mover_paths.py")); }
 TEST(diff_objque) { EXPECT(run_script("test_objque.py")); }
 TEST(diff_control) { EXPECT(run_script("test_control.py")); }
+TEST(diff_mover_frame) { EXPECT(run_script("test_mover_frame.py")); }
 TEST(diff_cmponent) { EXPECT(run_script("test_cmponent.py")); }
 TEST(diff_refit) { EXPECT(run_script("test_refit.py")); }
 TEST(diff_refit_direct) { EXPECT(run_script("test_refit_direct.py")); }

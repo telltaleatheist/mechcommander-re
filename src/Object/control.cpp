@@ -78,12 +78,13 @@ void act(GameObject* mover, int32_t slot) {
 }  // namespace
 
 int32_t pilotThink(GameObject* mover, MechWarrior* pilot, bool checkState, bool network, int32_t actSlot) {
+  auto* unit = static_cast<Mover*>(mover);
   if (network) {
-    moverHooks.call(mover, 0x244, 1);
-    moverHooks.call(mover, 0x248, 1);
-    moverHooks.call(mover, 0x24c, 1);
+    unit->updateWeaponFireChunks(1);
+    unit->updateCriticalHitChunks(1);
+    unit->updateRadioChunks(1);
   } else {
-    moverHooks.call(mover, 0x1f8, 0);
+    unit->updateDamageTakenRate();
   }
   // Not under 6 is not fit: a NaN counts as fit (the x87 compare's unordered flag, as the original).
   bool fit = mover->isDisabled() == 0 && !(pilot->wounds >= 6.0f);
@@ -99,7 +100,6 @@ int32_t pilotThink(GameObject* mover, MechWarrior* pilot, bool checkState, bool 
     act(mover, actSlot);
     return 1;
   }
-  auto* unit = static_cast<Mover*>(mover);
   if (unit->shutDownThisFrame != 0 || unit->disableThisFrame != 0) act(mover, actSlot);
   return 1;
 }

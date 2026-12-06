@@ -280,6 +280,8 @@ class Mover : public BigGameObject {
   }
   // +0x1f4 MCX.EXE 2.99.7.2601 @ 0x0065b7d0 ?canFireWeapons@Mover@@UAEHXZ (Mover::canFireWeapons)
   virtual int32_t canFireWeapons() { return 1; }
+  // +0x1f8 MCX.EXE 2.99.7.2601 @ 0x006873d0 ?updateDamageTakenRate@Mover@@UAEXXZ (Mover::updateDamageTakenRate)
+  virtual void updateDamageTakenRate();
   // +0x1fc MCX.EXE 2.99.7.2601 @ 0x0065b7e0 ?checkShortRangeCollision@Mover@@UAEJXZ (Mover::checkShortRangeCollision)
   virtual int32_t checkShortRangeCollision() { return 4; }
   // +0x200 MCX.EXE 2.99.7.2601 @ 0x0065b7f0 ?setOverlayWeightClass@Mover@@UAEXJ@Z (Mover::setOverlayWeightClass)
@@ -307,6 +309,12 @@ class Mover : public BigGameObject {
   virtual int32_t bounceToAdjCell();  // +0x238
   virtual int32_t setGroup(MoverGroup* newGroup);  // +0x23c
   virtual void setPilot(MechWarrior* newPilot);   // +0x240
+  // +0x244 MCX.EXE 2.99.7.2601 @ 0x00687760 ?updateWeaponFireChunks@Mover@@UAEJJ@Z (Mover::updateWeaponFireChunks)
+  virtual int32_t updateWeaponFireChunks(int32_t which);
+  // +0x248 MCX.EXE 2.99.7.2601 @ 0x00687b70 ?updateCriticalHitChunks@Mover@@UAEJJ@Z (Mover::updateCriticalHitChunks)
+  virtual int32_t updateCriticalHitChunks(int32_t which);
+  // +0x24c MCX.EXE 2.99.7.2601 @ 0x00687c90 ?updateRadioChunks@Mover@@UAEJJ@Z (Mover::updateRadioChunks)
+  virtual int32_t updateRadioChunks(int32_t which);
   // +0x250 MCX.EXE 2.99.7.2601 @ 0x0065b8a0 ?getStatusChunk@Mover@@UAEPAVStatusChunk@@XZ (Mover::getStatusChunk)
   virtual StatusChunk* getStatusChunk() { return &statusChunk; }
   // +0x254 MCX.EXE 2.99.7.2601 @ 0x0065b8b0 ?buildStatusChunk@Mover@@UAEJXZ (Mover::buildStatusChunk)
@@ -465,6 +473,7 @@ extern char AmmoConservationModifiers[2][2];  // 0x00793244
 extern float PilotCheckHalfRate;  // 0x007918dc
 extern int32_t PilotCheckModifierTable[2];  // 0x007932d4
 extern float DamageRateFrequency;  // 0x007918e0
+extern int32_t TargetRolo;  // 0x00791798
 extern uint8_t AttitudeEffect[6][6];  // 0x007918e4
 extern float CombatUpdateFrequency;  // 0x007932c0
 extern float CommandUpdateFrequency;  // 0x007932c4
