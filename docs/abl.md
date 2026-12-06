@@ -467,54 +467,23 @@ What each of these answers (a unit's form is the ids above; "none" is no such ob
 - `getid`: the selected object's part id; 0 with none.
 - `selectobject`: selects an object by part id: the one selected before's id (0 for none), or -1 when there is no such
   object (the selection then stays).
-- `getenemycount`: the enemies a team has in contact (500 to 502), or a unit's team: a mover's own; a building's or
-  turret's (classes 7, 16 and 27) by its side. -1 for anything else, a commander's group included.
 - `setpotentialcontact(unit, level)`: each of a unit's movers, or one object, made a potential contact. Gives back the
   level.
 - `getobjectposition(object, position)`: an object's position into the variable; a unit's is (0, 0, 0). Gives 0.
-- `getunitmates(unit, ids)`: the part ids of a unit's movers, or of a mover's group, into the array; how many (0 for
-  anything else). The unit's id stays on the stack under the result.
-- `objectchangesides(object, side)`: a procedure (0). Movers can't change sides: a unit's id stops the game.
-- `distancetoobject(unit, object)`: meters, flat, from an object or the nearest of a unit's movers that exist and are
-  awake; -1 with no such object. A unit with none of them gives about 1.0e38.
-- `distancetoposition(unit, position)`: as distancetoobject, from a position's x and y.
 - `objectsuicide(object)`: a procedure (0). An object, or each of a unit's movers, taken out of the mission and
   deleted.
-- `objectcreate(part)`: a part the mission held back put into the world, once (the teams then look again). The part's
-  id, or 0 when it isn't one or is made already.
-- `objectstatus`: an object's status (0 fine, 1 disabled, 2 destroyed), -1 with no object. A unit: 1 when it is out of
-  the fight (each mover disabled, destroyed, without a pilot or with its pilot gone), else 0; one with no movers is
-  out too.
-- `objectstatuscount(unit, counts)`: one more in the array at each mover's status (an object's, for an object). Gives
-  back no type (0).
 - `objectvisible(unit, target)`: whether an object, or any mover of a unit's, can see the target. 0 with no target.
 - `objectside`: an object's side; 0 with none or one without a type.
 - `objectcommander`: an object's commander; -1 with none, or for a unit.
 - `objectclass`: an object's class; -1 with none.
-- `inarea(unit, position, radius, count)`: whether objects are within the radius of a position. An object: 1 when it
-  exists, is awake, and is neither disabled nor destroyed (a count of 0 always gives 1). A unit, count -1: 1 when
-  every mover not disabled that exists and is awake is inside, and there is a mover not disabled. Another count: 1
-  once that many movers that are in the fight are inside (so 0 never). A distance that is NaN counts as inside.
-- `settimer(id, seconds)`: starts one of the mission's timers (7 to 14). Its id, or 0 for another.
 - `endtimer(id)`: a procedure (0). Stops one of the mission's timers (7 to 14).
 - `setobjectivetimer(objective, seconds)`: the scenario's answer.
 - `playdigitalmusic`: each of these four plays only with a sound system, and gives 0.
 - `playbetty`: betty's sample: what the sound system answers.
 - `objecttypeid`: an object's type's number in the object file; -1 with none.
-- `setobjectactive(unit, active)`: wakes an object (active 1) or puts it to sleep (anything else); how many changed. A
-  unit's movers stop at the first already so: those after it are left.
 - `getrelativepositiontoobject(object, angle, distance, flags, result)`: a procedure (0). The point at an angle and distance from an
   object, as the object works it out. The angle and distance are read as reals whatever their type.
-- `getfireranges(ranges)`: the short, medium and long weapon ranges and the scenario's fourth into the array. Gives
-  back no type (0) and pushes nothing.
 - `setobjectivepos(objective, x, y, z)`: a procedure (0). The coordinates are read as reals whatever their type.
-- `setrevealed(side, radius, position)`: a procedure (0). The map seen by a side around a point (x, y); then the Inner
-  Sphere's team (side 1) or the Clans' (any other), and the allies', look again.
-- `callstrike(type, target, x, y, z, flag)`: a procedure (0). An artillery strike on an object, or on the ground at
-  (x, y) (z taken from the terrain). Stops a network game.
-- `callstrikeex(type, target, x, y, z, flag, time)`: a procedure (0). As callstrike, with a time (below 0 or NaN: 0)
-  and the flag passed for an object too.
-- `isteamtargeting(team, target, attacker)`: whether a team (500 to 502) is targeting; false for another id.
 - `getstrikes(commander, kind)`: the strikes a commander has left; 0 for one that doesn't exist.
 - `setstrikes(commander, kind, count)`: a procedure (0).
 - `addstrikes(commander, kind, count)`: a procedure (0).
@@ -522,14 +491,6 @@ What each of these answers (a unit's form is the ids above; "none" is no such ob
 - `getcurrentbrvalue(object)`: its battle rating (getCurCV); -1 with no object.
 - `getarmorpts(part)`: a mover's armor left, every location's added (truncated at each step); 0 for the rest.
 - `getpilotid(part)`: a mover's pilot's id; -1 for the rest.
-- `getpilotwounds(part)`: a mover's pilot's wounds; 0.
-- `getobjectdamage(part)`: a building's or terrain object's damage, a percentage of what destroys it (rounded down);
-  with no level for its class, the damage times 100. 0 for the rest.
-- `setobjectdamage(part, percent)`: a building or terrain object hit until its damage is that much of what destroys it
-  (at most 100); never repaired. On a network game's client, nothing (the server's hit comes to it).
-- `damageobject(target, attacker, weapon, damage, location, unused, angle)`: a shot at an object, or at each of a unit's
-  movers: how many were hit (1 for an object), -1 with no attacker, -2 with no target. On a network game's client,
-  nothing is hit but the count is the same.
 - `settonnage(object, tons)`: not for a unit.
 - `setsensorrange(object, range)`: a mech's, vehicle's or elemental's sensors (not a plain mover's), artillery's, or a
   building's (its stack slot -1 when it has none).
@@ -543,79 +504,39 @@ What each of these answers (a unit's form is the ids above; "none" is no such ob
   building's appearance's state and sub-state (setTypeId).
 - `getsalvage(part, count, firsts, seconds)`: count entries of both arrays made -1, then an object's salvage items'
   two numbers put in (as many as it has, up to count).
-- `ordercapture(part, how)`: the selected mover's pilot ordered to capture it.
 - `setcaptureable(part, on)`: whether it can be captured (on 1). In a network game it is first let go.
 - `iscaptured(id)`: how many of a unit's movers are captured, or 1 for a captured object (0).
 - `iscapturable(part)`: whether it can be captured now (isCaptureable).
 - `wasevercapturable(part)`: its flag (setcaptureable's), whatever it is now.
 - `setbuildingname(part, text id)`: a building's, tree building's or turret's name, from the string table, a copy of
   its own in systemHeap (the old one let go).
-- `addprisoner(building, pilot id)`: the mission's pilot of that id put in every empty cell of a building or tree
-  building: 0, or -1 (no such building or pilot, or a class with no cells). With no pilots at all the "pilot" put in
-  is -1.
 - `settrainspeed(car, speed)`: its train's speed, held to its top speed either way (past it backward, or NaN, the top
   speed backward).
-- `getunitstatus(part)`: how whole an object is, a percentage: a mech's or vehicle's from its armor, speed and pilot
-  (0 once disabled or destroyed); a building's, a terrain piece's, a turret's or a gate's from its damage; a train
-  car's is its damage instead. 0 with no object.
 - `repair(part, points)`: a mech's body, then its armor, mended in order with the points until they run out (a
   destroyed location's left as it is).
-- `getrepairstate(part)`: how whole a mover's body and armor are, a percentage (destroyed locations left out). With no
-  mover (or nothing to count) 0 over 0: -2147483648.
 - `getfixed(mover, repair bay, how)`: the mover's pilot ordered to the bay: 0 given (-1 refused), or why not: 1 the
   bay has no refit points, 2 the wrong bay (a mech's or a vehicle's), 3 already there, 4 the bay is busy, 5 the mover
   is already being refit, 6 it needs none, 7 not a mech or vehicle, 8 not a repair bay, 9 not its side's.
-- `gettarget(object)`: its pilot's target's part id, 0 for none (and for a unit's id). In a unit's orders the group's
-  point pilot's, whatever the argument.
-- `settarget(who, target)`: the pilot of an object (any class), or of each of a unit's movers, given the target (-1
-  the selected object; none when no such part).
 - `selectwarrior(n)`: the mission's pilot n selected (none past their count); the one selected before's id, 0 for
   none.
-- `getcontacts(list, a, b)`: the selected mover's team's contacts into the list (Team::getContacts), how many; -1 when
-  the selection isn't a mover.
-- `selectcontact(unused, object)`: the object selected as the contact when the selected mover's team has it as one
-  (getContactType): 0; 1 when not (the contact stays); -1 when the selection isn't a mover.
-- `iscontact(object, how, select)`: the object's id when the selected mover's team has it as a contact
-  (Team::isContact), selected as the contact when select isn't 0; 0 when not; -1 when the selection isn't a mover.
 - `getcontactid`: the selected contact's part id, 0 for none.
 - `getcontactstatus(tagged)`: the selected contact's contact type for the selected object's team, and whether it's
   tagged into the variable; 0 with no contact.
 - `getcontactrelativeposition(distance, facing)`: from the selected object to the selected contact: 0, or 1 with
   either missing (distance -1, facing 0).
-- `getweaponsready`, `getweaponslocked`, `getweaponsinrange` (list, count): the selected mover's weapons into the
-  list, how many; -1 when not a mover (or, in range, with no target). The pilot's target is asked for every time.
 - `getweaponshots(weapon)`: the selected mover's shots left for it; -1 when not a mover.
 - `getchallenger(mover)`: its challenger's part id, 0 for none (and for a unit's id).
 - `getattackers(list, seconds)`: who attacked the selected pilot in that time into the list, how many; 0 with no
   pilot.
-- `getattackerinfo(attacker)`: the seconds since it last attacked the selected pilot; a million when it never did (or
-  for a unit's id, or with no pilot).
 - `setchallenger(mover, challenger)`: the mover's challenger set (none when no such part): 0; -1 for a unit's id as
   the challenger, -2 when the first isn't a mover.
 - `setintegermemory(cell, value)`: the selected pilot's memory cell.
 - `setrealmemory(cell, value)`: the same cells as reals.
 - `sortweapons(list, a, b)`: the selected mover's weapons in the list sorted (Mover::sortWeapons, with 50 words of its
   own to work in).
-- `getvisualrange(mover)`: how far it sees; -1 for a unit's id. Anything not a mover leaves the argument there, as the
-  real's bits.
 - `getintegermemory(cell)`: the selected pilot's memory cell.
 - `getrealmemory(cell)`: the selected pilot's memory cell as a real.
-- `getalarmtriggers(list)`: what set off the alarm the selected pilot's brain runs for, into the list; how many.
-- `ordermoveto(position, flag)`: the selected pilot (or, in a unit's orders, the group) ordered there: what the order
-  gives.
-- `ordermovetoobject(object, flag)`: ordered to the object (the unit's order takes 1 for the flag): what the order
-  gives; 1 for a unit's id or no such object.
-- `ordermovetocontact(flag)`: ordered to the selected contact: what the order gives; -1 with no contact.
-- `orderattackcontact(a, b, c, flag)`: the selected pilot ordered to attack the selected contact (in a unit's orders
-  too): what the order gives; -2 with no contact.
-- `playspeech(pilot, message)`: the pilot's radio message played (as setradio names pilots). 0.
-- `getsensorsworking(mover)`: whether its sensors work (SensorSystem::enabled); -1 when not a mover or with none.
 - `orderrefit(bay, how)`: the selected mover's pilot ordered to refit from a part of class 2 (a refit vehicle's bay).
-- `getweaponranges(object, ranges)`: a mover's ranges into three reals: its current weapon's short range (-1 with
-  none), its fire range (worked out first when -1) and its other (`getFireRange` -1 and -2); 0, 0, 0 for anything
-  else.
-- `setmovegoal(how, position)`: the selected pilot's move goal (`setMoveGoal`, which may move the position: the array
-  gets it back), marked set. 0.
 - `orderloadelementals(carrier)`: the selected elemental (class 4) ordered into a carrier (a vehicle, class 3, that
   carries them).
 
@@ -658,14 +579,14 @@ Nine of the hooks were the teams' and the sensors' calls; they are the real ones
 | Built-in | The call |
 |---|---|
 | `getunitmates` (0x00630e40), ids 500, 501, 502 | `Team::getRoster` (vtable +0xc) into `moverList`: 500 the Inner Sphere's team, 501 the Clans', 502 the allies' |
-| `getenemycount` (0x0062fe10) | the team's +0x410, which is its sight list's count (`numLOSContacts`); not its enemy counter at +0x800 |
-| `objectcreate` (0x00631f20), `setrevealed` (0x00634700) | `Team::scanBattlefield` (vtable +0x2c, 0x00697710): `objectcreate` scans the Inner Sphere's team, `setrevealed` that of the side it revealed for (the Inner Sphere's for side 1, else the Clans'); each then the allies' team if there is one |
-| `objectstatuscount` (0x00632250) | `Team::statusCount` (0x00698180) |
-| `isteamtargeting` (0x006360c0) | `Team::isTargeting` (0x00697b60) |
-| `getcontacts` (0x0062fd60) | `Team::getContacts` (vtable +0x24, 0x00697400) with the selected mover, the list, the flags and the sort |
-| `selectcontact` (0x0062ff40) | `Team::getContactType` (vtable +0x28) |
-| `iscontact` (0x0062fff0) | `Team::isContact` (0x00697670) |
-| `getsensorsworking` (0x006332e0) | `SensorSystem::enabled` (0x00658fa0) on the mover's sensor (+0x128) |
+| `getenemycount` (0x0062fe10) | the team's +0x410, which is its sight list's count (`numLOSContacts`); not its enemy counter at +0x800; -1 for anything else (a commander's group included) |
+| `objectcreate` (0x00631f20; the part's id, or 0 when it isn't one or is made already), `setrevealed` (0x00634700; a procedure, 0) | `Team::scanBattlefield` (vtable +0x2c, 0x00697710): `objectcreate` scans the Inner Sphere's team, `setrevealed` that of the side it revealed for (the Inner Sphere's for side 1, else the Clans'); each then the allies' team if there is one |
+| `objectstatuscount` (0x00632250; gives 0, and one more in the array at each mover's status) | `Team::statusCount` (0x00698180) |
+| `isteamtargeting` (0x006360c0) | `Team::isTargeting` (0x00697b60): for a team (500 to 502), false for another id |
+| `getcontacts` (0x0062fd60) | `Team::getContacts` (vtable +0x24, 0x00697400) with the selected mover, the list, the flags and the sort (the answer is how many; -1 when the selection isn't a mover) |
+| `selectcontact` (0x0062ff40) | `Team::getContactType` (vtable +0x28): 0, or 1 when not (the contact stays); -1 when the selection isn't a mover |
+| `iscontact` (0x0062fff0) | `Team::isContact` (0x00697670): the object's id when a contact (selected as the contact when select isn't 0), else 0; -1 when the selection isn't a mover |
+| `getsensorsworking` (0x006332e0) | `SensorSystem::enabled` (0x00658fa0) on the mover's sensor (+0x128); -1 when not a mover or with no sensor |
 
 The two calls that write into ABL's memory take the original's pointer as an ABL address: `ablTeamStatusCount` adds to
 nine counts (the original's `long*`) and `ablTeamContacts` puts the ids in the list, each only where it is ABL's
@@ -685,17 +606,17 @@ as the original's built-in calls it:
 | Built-in | The call |
 |---|---|
 | `gettarget` (0x0062f950), and the weapon lists that take the target (0x006303f0) | `MechWarrior::getLastTarget` (0x006a3180) |
-| `settarget` (0x0062fa30) | `MechWarrior::setCurrentTarget` (0x006a32e0): `setLastTarget(target, 0, 0)` |
-| `setmovegoal` (0x00630680) | `MechWarrior::setMoveGoal` (0x006a3410) with the position in a copy of the script's three words, written back |
+| `settarget` (0x0062fa30) | `MechWarrior::setCurrentTarget` (0x006a32e0): `setLastTarget(target, 0, 0)`, for the pilot of an object (any class) or of each of a unit's movers (the target -1 the selected object; none when no such part) |
+| `setmovegoal` (0x00630680) | `MechWarrior::setMoveGoal` (0x006a3410) with the position in a copy of the script's three words, written back; answers 0 |
 | `hasmovepath` (0x00630b20) | `MechWarrior::getMovePath` (0x006a3700) |
-| `getalarmtriggers` (0x00630df0) | `MechWarrior::getAlarmTriggers` (0x006a7410) on the pilot's alarm `CurAlarm` |
-| `playspeech` (0x00632e00) | `MechWarrior::radioMessage` (0x006a2280) with send 1 |
+| `getalarmtriggers` (0x00630df0) | `MechWarrior::getAlarmTriggers` (0x006a7410) on the pilot's alarm `CurAlarm`, the answer how many |
+| `playspeech` (0x00632e00) | `MechWarrior::radioMessage` (0x006a2280) with send 1, answering 0 |
 | `gettacorder` (0x00630ff0), `getlasttacorder` (0x006310d0) | `TacticalOrder::getParamData` (0x006c5830) on the pilot's order at +0x94c, or +0x814 |
 | `orderwait` (0x006311f0) | `MechWarrior::orderWait` (0x006a8630): unit order 0, origin 1, the seconds rounded, the flag |
-| `ordermoveto` (0x006312d0) | `orderMoveToPoint` (0x006a8830): 0, now 1, origin 1, the goal, selection index -1, the flag |
+| `ordermoveto` (0x006312d0) | `orderMoveToPoint` (0x006a8830): 0, now 1, origin 1, the goal, selection index -1, the flag (in a unit's orders, the group) |
 | `ordermovetoobject` (0x006313a0), `ordermovetocontact` (0x00631480) | `orderMoveToObject` (0x006a8ab0): the same arguments |
 | `orderpowerdown` (0x00631510), `orderpowerup` (0x00631570) | `orderPowerDown` (0x006a97f0), `orderPowerUp` (0x006a9610): 0 and `TacOrderOrigin` |
-| `orderattackobject` (0x006315d0), `orderattackcontact` (0x00631700) | `orderAttackObject` (0x006a9a10): 0, origin 1, the target, the three numbers, -1, the flag (0x10 when set) |
+| `orderattackobject` (0x006315d0), `orderattackcontact` (0x00631700) | `orderAttackObject` (0x006a9a10): 0, origin 1, the target, the three numbers, -1, the flag (0x10 when set); with no contact, -2 |
 | `orderwithdraw` (0x00632fd0) | `orderWithdraw` (0x006aa100): 0, origin 1, the point 0, 0, 0 |
 
 With no pilot selected an order answers 0 (the contact orders and `orderwithdraw` keep their own answers; FIX (A): the
@@ -722,23 +643,30 @@ the real commanders' (`CommanderTable`, MC1-85). The weapons' ranges come from `
 The quirks are kept (players' missions rely on what the original did); those that would leave ABL's memory are
 guarded, FIX (A) in `docs/fixes.md`. In plain words in `docs/discoveries.md`.
 
-- `setobjectactive` on a unit stops at the first mover already in the wanted state: those after it are left.
-- `inarea`: a NaN distance counts as inside. For a unit a count of 0 never matches; for one object a count of 0
-  always gives 1, whatever the object (another count asks whether it is in the fight and inside).
-- `distancetoobject` and `distancetoposition` on a unit with no mover that exists and is awake give about
-  1.018e38 (the starting "nearest").
-- `getunitmates` leaves the unit's id on the stack under its result, and writes as many ids as the unit has, past
-  the array if it is short (guarded at ABL's memory's end).
-- `objectstatus` on a unit with no movers gives 1.
+- `setobjectactive` on a unit stops at the first mover already in the wanted state: those after it are left. The answer
+  is how many changed (active 1 wakes, anything else sleeps).
+- `inarea`: an object is in when it exists, is awake, and is neither disabled nor destroyed (a count of 0 always gives 1).
+  A unit with count -1 is in when every mover not disabled that exists and is awake is inside, and one is not disabled.
+  A NaN distance counts as inside. For a unit a count of 0 never matches; another count asks for that many movers in
+  the fight inside (so 0 never).
+- `distancetoobject` and `distancetoposition` give meters, flat, from an object (or, for a unit, its nearest mover that
+  exists and is awake); -1 with no such object. A unit with none of those gives about 1.018e38 (the starting "nearest").
+- `getunitmates` leaves the unit's id on the stack under its result, and writes as many ids as the unit has (a unit's
+  movers', or a mover's group's, part ids), past the array if it is short (guarded at ABL's memory's end); the answer is
+  how many, 0 for anything else.
+- `objectstatus`: an object's status (0 fine, 1 disabled, 2 destroyed), -1 with no object. A unit's is 1 when it is out
+  of the fight (each mover disabled, destroyed, without a pilot or with its pilot gone), else 0; one with no movers is out too.
 - `stopmusic` can't be compiled: the compiler's check wants the current token to be `(`, then wants it to be
   `)` without reading on, so `stopmusic` is "wrong number of parameters" and `stopmusic()` "missing right
   parenthesis". Its interpreter, ported and never reachable, writes its 0 over
   the stack's top without pushing it.
 - `getfireranges` returns no type (0) and pushes nothing; it writes four words into its array (the fourth the
   scenario's, as bits), past a three-element array.
-- `objectchangesides` on a unit or team stops the game ("Cannot ABL:ObjectChangeSides for Mover Units").
-- `settimer`'s id is 16 bits (65543 is timer 7).
-- `callstrike` and `callstrikeex` stop the game in a network game.
+- `objectchangesides` (a procedure, 0) on a unit or team stops the game ("Cannot ABL:ObjectChangeSides for Mover Units");
+  movers can't change sides.
+- `settimer`'s id is 16 bits (65543 is timer 7); it starts one of the timers 7 to 14 and answers its id, or 0 for another.
+- `callstrike` and `callstrikeex` (procedures, 0) stop the game in a network game. `callstrike` strikes an object or the
+  ground at (x, y) (z from the terrain); `callstrikeex` adds a time (below 0 or NaN: 0) and passes its flag for an object too.
 
 MC1-66's:
 
@@ -753,42 +681,50 @@ MC1-66's:
   the script with ABL's runtime error "Invalid function argument" (type 6), `FIX (A)` (MC1-68). It writes `count`
   words into each array, past them if short (guarded at ABL's memory).
 - `addprisoner` puts the pilot in every empty cell of the building (four), not the first; with no pilot of that id
-  in the scenario, it puts -1 in each.
-- `getunitstatus`: a train's status is its damage percentage (the others' is what's left). A mech's centre torso
+  in the scenario, it puts -1 in each. It answers 0, or -1 (no such building or pilot, or a class with no cells).
+- `getunitstatus`: how whole an object is, a percentage (0 with no object, and 0 once a mech or vehicle is disabled or
+  destroyed): a mech's or vehicle's from its armor, speed and pilot; a building's, terrain piece's, turret's or gate's from
+  its damage; a train car's is its damage. A train's is its damage percentage (the others' is what's left). A mech's centre torso
   is whichever of its front and rear armor has less left; for a pilot wounded 7 to 10 times the original reads past
   its 7-entry wounds table into the words its frame holds next: a mech's head share, its armor's share, its speed
   share and its body armor's most (an integer read as a float); a vehicle's last location's most (likewise), the
   same two shares, and a word it never set (FIX (A): 0). A wall with no damage level gives NaN (0 divided by 0).
 - An armor location past the body (the rear armor) is read against body location j - n + 1, so a destroyed arm or
   leg can mark the rear armor as gone.
-- `setobjectdamage` only adds damage: lower than the object has does nothing. `getobjectdamage` asks the object's
-  type twice.
-- `getrepairstate` with no object gives -2147483648; `ordercapture` with no mover selected goes on with whatever
-  the stack held (FIX (A): nothing).
-- `damageobject` on an attacker that isn't there gives -1; on a network game's client it does nothing but answer.
+- `setobjectdamage` only adds damage: lower than the object has does nothing; it is hit until its damage is that percent
+  of what destroys it (at most 100), and on a network game's client nothing (the server's hit comes to it).
+  `getobjectdamage` asks the object's type twice; it is that percentage (rounded down), the damage times 100 with no
+  level for its class, and 0 for the rest.
+- `getrepairstate` (destroyed locations left out) with no object gives -2147483648; `ordercapture` (the selected mover's pilot ordered to capture
+  it) with no mover selected goes on with whatever the stack held (FIX (A): nothing).
+- `damageobject` on an attacker that isn't there gives -1; on a network game's client it does nothing but answer. It answers
+  how many were hit (1 for an object), -2 with no target.
 
 MC1-67's:
 
 - `orderwithdraw` pushes two words and uses one: each call leaves a word on ABL's stack. `gettacorder` and
   `getlasttacorder` never pop the object's id: a word each call, under their answer.
-- In a unit's orders `gettarget` answers the group's point pilot's target, whatever the argument; `orderwait` stops
+- `gettarget` answers its pilot's target's part id, 0 for none (and for a unit's id); in a unit's orders it answers the group's point pilot's target, whatever the argument; `orderwait` stops
   the game (" Team orderwait needs support "); `ordermovetoobject` and `ordermovetocontact` give the group 1 for
-  the flag, whatever the script passed.
+  the flag, whatever the script passed; `ordermovetoobject` answers 1 for a unit's id or no such object, and
+  `ordermovetocontact` -1 with no contact.
 - `gettarget` on a mover with no pilot stops the game with an assert the release build keeps
   (" execHbGetTarget:No pilot in mover! ").
 - `orderwait` rounds the seconds to nearest with ties to even (2.5 is 2, 3.5 is 4): the original adds 1.5 * 2^52
   and keeps the double's low word, so past 2^31 it wraps.
 - `getweaponsready`, `getweaponslocked` and `getweaponsinrange` all ask the pilot for its last target first; only
-  `getweaponsinrange` uses it (its distance; -1 with none).
-- `getweaponranges` works the fire range out again (`calcOptimalRange`) when it is -1, and when it is NaN: the
+  `getweaponsinrange` uses it (its distance; -1 with none). They answer how many are in the list, -1 when the selected
+  object isn't a mover (or, in range, with no target).
+- `getweaponranges` (three reals: the current weapon's short range, -1 with none; its fire range; its other; 0 for anything else) works the fire range out again (`calcOptimalRange`) when it is -1, and when it is NaN: the
   x87's compare sets the "equal" flag for an unordered pair.
 - `getweaponammo` passes the count through a real: past 16,777,216 it rounds.
 - The memory cells take any index, from the pilot's +0x2c0: integer and real cells are the same words, and cell -1
   is the attack radius (`setattackradius`'s); others land on the rest of the pilot (its vehicle at -151, its radio
   at 1763). Past the pilot's 0x1e5c bytes the port reads 0 and writes nothing, `FIX (A)`.
 - `selectcontact` never reads its first argument (it runs it).
-- `getvisualrange` on anything not a mover answers the argument's own bits as a real (4097 is about 5.7e-42).
-- `getattackerinfo` gives a million seconds for an attacker that never attacked; `gettimewithoutorders` gives 0
+- `getvisualrange` on anything not a mover answers the argument's own bits as a real (4097 is about 5.7e-42); a unit's id
+  gives -1.
+- `getattackerinfo` gives a million seconds for an attacker that never attacked (and for a unit's id, or with no pilot); `gettimewithoutorders` gives 0
   when the pilot's orders time is below 0 or NaN.
 - `hasmovepath` is true only with a path and no goal set.
 
