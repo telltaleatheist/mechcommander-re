@@ -2125,14 +2125,15 @@ float GroundVehicle::calcAttackChance(GameObject* target, int32_t aimLocation, f
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0066f7e0 ?calcHitLocation@GroundVehicle@@UAEJPAVGameObject@@JJJ@Z (GroundVehicle::calcHitLocation)
-// FIX (A): relFacingTo's second word is the caller's EDI in the original (never 4 in play); here 0.
+// relFacingTo's second word is a stack slot the caller never pushes: the -1 left from the getPosition call (0x66f83c),
+// so never 4 (the turret's rotation is not added); here -1.
 int32_t GroundVehicle::calcHitLocation(GameObject* attacker, int32_t, int32_t attackSource, int32_t) {
   if (attackSource == 2) return 0;
   const int32_t first = RandomNumber(100);
   const int32_t second = RandomNumber(100);
   if ((first + second) / 2 >= 0x46) return 4;
   double facing = 0.0;
-  if (attacker != nullptr) facing = double(relFacingTo(attacker->getPosition(), 0));
+  if (attacker != nullptr) facing = double(relFacingTo(attacker->getPosition(), -1));
   const bool unordered = std::isnan(facing);
   if (!(unordered || facing < -45.0) && !(facing > 45.0)) return 0;
   if (!unordered && facing > -135.0 && facing < -45.0) return 1;

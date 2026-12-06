@@ -10,7 +10,7 @@ attacker standing as a mover or as another class, or none), at each location, wi
 and out of a network game. The random seed, the answers, the shot after, the vehicle and the pilots, the network's hit
 chunk, a crew injury and the type's handleDestruction (each logged) are compared. MechWarrior::injure and
 Mover::calcAttackChance are stood in for on both sides (the original's by a stub and a few bytes of code, the port's
-hooks). A hit location outside the five is not drawn (the original goes on through the armor table after its Fatal; the
+hooks). calcHitLocation is also called with EDI drawn (the original ignores it: relFacingTo's second word is a stack slot). A hit location outside the five is not drawn (the original goes on through the armor table after its Fatal; the
 port's FIX (A) answers after it: the bounds test).
 """
 import ctypes
@@ -278,6 +278,9 @@ class GVHits(GVNet):
         if fn == 4:
             ints[0], ints[1], ints[2] = rng.randrange(0, 4), rng.randrange(0, 4), rng.randrange(0, 4)
             ints[1] = rng.choice((0, 1, 2, 3))
+            ints[3] = rng.choice((0, 1, 4, 4, 100, rng.randrange(1 << 31)))  # (EDI drawn: the original ignores it, relFacingTo reads a stack slot)
+            from unicorn.x86_const import UC_X86_REG_EDI
+            o.uc.reg_write(UC_X86_REG_EDI, ints[3])
             args = (att, ints[0], ints[1], ints[2])
         if fn == 6:
             ints[0], ints[1] = rng.randrange(0, 4), rng.randrange(0, 3)
