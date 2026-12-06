@@ -72,6 +72,123 @@ void StatusChunk::init() {
   field28 = 0;
 }
 
+int32_t StatusChunkUnpackErr = 0;  // 0x007e36fc
+StatusChunkHooks statusChunkHooks;
+
+// MCX.EXE 2.99.7.2601 @ 0x006854c0 ?build@StatusChunk@@UAEXPAVMover@@@Z (StatusChunk::build)
+void StatusChunk::build(Mover*) {
+  field04 = 0;
+  field28 = 0;
+}
+
+namespace {
+// The roster's mover at an index (MPlayer's +0x64 table) and its size (+0x2c). FIX (A): docs/fixes.md
+// (StatusChunk::pack): no MPlayer, no roster; an index outside the table's 24 names none.
+bool onNetwork() { return warriorHooks.isMultiplayer != nullptr && warriorHooks.isMultiplayer() != 0; }
+Mover* rosterMoverAt(int32_t index) {
+  if (!onNetwork() || index < 0 || index >= 24 || warriorHooks.rosterMover == nullptr) return nullptr;
+  return warriorHooks.rosterMover(index);
+}
+int32_t rosterCount() { return onNetwork() && weaponChunkHooks.numMovers != nullptr ? weaponChunkHooks.numMovers() : 0; }
+
+// What pack and unpack check of the target once it is read: a roster mover or part that exists.
+void checkChunkTarget(StatusChunk* c) {
+  switch (int32_t(int8_t(c->field08))) {
+    case 0:
+    case 4: break;
+    case 1: {
+      const int32_t index = c->field0c;
+      if (index < 0 || rosterCount() <= index) StatusChunkUnpackErr = 1;
+      if (rosterMoverAt(index) == nullptr) StatusChunkUnpackErr = 2;
+      break;
+    }
+    case 2:
+      if (objectList == nullptr || objectList->findObjectFromPart(c->field0c) == nullptr) StatusChunkUnpackErr = 3;
+      break;
+    case 3:
+      if (objectList == nullptr || objectList->findObjectFromPart(c->field0c) == nullptr) StatusChunkUnpackErr = 4;
+      break;
+    default: StatusChunkUnpackErr = 5;
+  }
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006854d0 ?pack@StatusChunk@@UAEXPAVMover@@@Z (StatusChunk::pack)
+void StatusChunk::pack(Mover*) {
+  field28 = 0;
+  if (field24 == 0) {
+    switch (int32_t(int8_t(field08))) {
+      case 1: field28 = int32_t(uint32_t(field0c) << 3); break;
+      case 2:
+        field28 = int32_t(((uint32_t(field10) << 9 | uint32_t(field14)) << 3 | uint32_t(int32_t(int8_t(field18)))) << 3);
+        break;
+      case 3: field28 = int32_t((uint32_t(field10) << 8 | uint32_t(field14)) << 3); break;
+      case 4: field28 = int32_t((uint32_t(int32_t(field1a)) << 10 | uint32_t(int32_t(field1c))) << 3); break;
+      default: break;
+    }
+  } else {
+    field28 = int32_t((uint32_t(int32_t(field1a)) << 10 | uint32_t(int32_t(field1c))) << 3);
+  }
+  uint32_t word = (uint32_t(int32_t(int8_t(field08))) | uint32_t(field28)) * 2;
+  field28 = int32_t(word);
+  if (field20 != 0) field28 = int32_t(word | 1);
+  const int32_t shifted = field28;
+  field28 = int32_t(uint32_t(shifted) << 1);
+  if (field24 != 0) field28 = int32_t(uint32_t(shifted) << 1 | 1);
+  field28 = int32_t(uint32_t(field04) | uint32_t(field28) << 3);
+  checkChunkTarget(this);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00685630 ?unpack@StatusChunk@@UAEXPAVMover@@@Z (StatusChunk::unpack)
+void StatusChunk::unpack(Mover*) {
+  const uint32_t word = uint32_t(field28);
+  StatusChunkUnpackErr = 0;
+  field04 = int32_t(word & 7);
+  field24 = int32_t(word >> 3 & 1);
+  field20 = int32_t(word >> 4 & 1);
+  field08 = uint8_t(word >> 5 & 7);
+  bool point = field24 != 0;
+  if (!point) {
+    switch (int32_t(int8_t(field08))) {
+      case 1: field0c = int32_t(word >> 8 & 0x1f); break;
+      case 2: {
+        field18 = uint8_t(word >> 8 & 7);
+        const uint32_t high = word >> 0x14 & 0xff;
+        const uint32_t low = word >> 0xb & 0x1ff;
+        field10 = int32_t(high);
+        field14 = int32_t(low);
+        field0c = int32_t(uint32_t(int32_t(int8_t(field18))) + 0x1000 + (high * 400 + low) * 8);
+        break;
+      }
+      case 3: {
+        const uint32_t high = word >> 0x10 & 0xff;
+        const uint32_t low = word >> 8 & 0xff;
+        field14 = int32_t(low);
+        field10 = int32_t(high);
+        field0c = high == 0x80 ? int32_t(low + 0x802c8) : int32_t(low + (high * 5 + 0x6400) * 0x14);
+        break;
+      }
+      case 4: point = true; break;
+      default: break;
+    }
+  }
+  if (point) {
+    field1c = int16_t(word >> 8 & 0x3ff);
+    field1a = int16_t(word >> 0x12 & 0x3ff);
+  }
+  checkChunkTarget(this);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006857e0 ?equalTo@StatusChunk@@QAEHPAV1@@Z (StatusChunk::equalTo)
+int32_t StatusChunk::equalTo(StatusChunk* other) {
+  const bool same = field04 == other->field04 && field20 == other->field20 && field24 == other->field24 &&
+                    field08 == other->field08 && field0c == other->field0c && field1a == other->field1a &&
+                    field1c == other->field1c;
+  if (same) return 1;
+  if (statusChunkHooks.debugStatusChunk != nullptr) statusChunkHooks.debugStatusChunk(this, other);
+  return 0;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x006858c0 ?init@Mover@@UAEXXZ (Mover::init)
 // The base objects' fields written out (not their inits called), a network game's player name, then every field;
 // the first mover makes the sort list. The order is the original's.

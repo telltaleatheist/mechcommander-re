@@ -21,6 +21,15 @@
 #include "fixes/fixes.h"
 #include "gui/events.h"
 
+void turnFrame(frame_of_ref& f, float s, float c) {
+  const vector_3d oldI = f.i;
+  f.i = f.i * c + f.j * s;
+  f.j = f.j * c - oldI * s;
+}
+void turn45(frame_of_ref& f) {
+  turnFrame(f, float(std::sin(0.7853981633955001)), float(std::cos(0.7853981633955001)));
+}
+
 GameObjectHooks gameObjectHooks;
 float BlockCaptureRange = 0;
 int32_t objCellArray[9] = {};

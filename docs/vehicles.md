@@ -2,7 +2,8 @@
 
 `GroundVehicle` (`src/Object/gvehicl.h`, the original's `gvehicl.cpp`) is the vehicles' own class, class 3, a `Mover`
 (`docs/movers.md`) with the tail below. Ported so far: making one, its profile, its control, its combat value, its
-crew and the refit calls (MC1-108, MC1-118); the vehicle's movement, firing and drawing are later stories. The type
+crew and the refit calls (MC1-108, MC1-118), its movement (MC1-119), its collisions, mines, crash avoidance and
+network paths (MC1-120); firing and drawing are later stories. The type
 (`GroundVehicleType`) is in `docs/objects.md`.
 
 ## The object
@@ -121,6 +122,46 @@ Every frame `updateMovement` (`0x0066cf10`, slot 0x234) turns what the pilot wan
 The original's own `relFacingTo` for a vehicle (`0x0066f730`, slot 0xe8) isn't ported: the vehicle takes Mover's, and
 the differential test's original vtable does the same.
 
+## Collisions, mines and crash avoidance
+
+- `handleStaticCollision` (`0x0066a460`, slot 0x40) runs for a moving vehicle (`field24` set, speed above 0): it walks
+  the objects of its terrain block's list (`TBlk<n>`) and hands each one it touches to
+  `CollisionSystem::detectStaticCollision`. Classes 0x10, 0x15, 0x16 and 0x1b count when they stand in the vehicle's
+  block and vertex and have `field24` set; class 0x18 counts when the vehicle is in its block and vertex and the
+  object's kind is 7 or more. FIX (bug): an object with no type stops the original's loop for good (it never steps on),
+  so the game hangs; the port steps on while `zfix::options().bugs` is on.
+- `crashAvoidanceSystem` (`0x0066d890`, slot 0x228, 0 on a network client) looks one frame behind the vehicle
+  (turned 45 degrees, at its speed) and, when the path's next cells in `crashAvoidPath` (+0x7d4) are locked or blocked
+  or a closed gate lies on them or a diagonal step has both side cells locked, pauses the path and asks the control
+  to brake. It answers 1 while it holds the vehicle. When nothing is in the way it resumes a path it paused
+  (`yieldUntil`), and a pilot waiting out the mission (`waitUntil` above 999990) is left alone. A block that reaches
+  the path's end is rethought rather than waited out.
+- `mineCheck` (`0x0066b8f0`, slot 0x230, nothing on a client) first sets the mine on the tile the vehicle stands on
+  when `field934` is set and the tile has none of its side's (telling a network game), then, standing in an enemy
+  mine's cell, raises the mine level of the 3 by 3 tiles about it. A mine sweeper (+0x8d0) then spends one armor point
+  and the cell is marked gone off; a vehicle that is not laying mines takes the mine's damage, the pilot is told
+  (radio 0x16) and the path pauses. The marking and the network's mine chunk follow.
+
+## In a network game
+
+A vehicle the host moves is told its place by chunks, not by `updateMovement`:
+
+- `netUpdateMovement` (`0x0066d470`, slot 0x370, a slot of its own) is `updateMovement` for it: the same
+  disable, shutdown and start-up handling, `pivotTo`, `calcThrottleLimits`, `updateMoveStateGoal` and
+  `setControlSettings`, with `netUpdateMovePath` (`0x0066d080`) for the path (it takes the step reached and gives the
+  throttle and steering as `updateMovePath` does, with no pause for an escort and no new path) and a stop on the last
+  step: close enough to it with `getBodyState` 0, the move orders are cleared and the throttle is 0.
+- `getBodyState` (`0x0066a310`, slot 0x270) is the appearance's +0x74.
+- `buildStatusChunk` (`0x0066fb60`, slot 0x254) fills the vehicle's `StatusChunk` (`docs/movers.md`): the body state
+  (0 to 3), the last target as a roster index (movers), a part id split into a block and an offset (parts) or a
+  point, the flag +0x790, and checks that the packed word unpacks to the same chunk (`DebugStatusChunk`, `0x006848a0`,
+  logs it when it does not; only a hook is ported). `handleStatusChunk` (`0x0066fd90`, slot 0x258) is the other way:
+  it unpacks a word, finds the target (the roster slot, or the part in `objectList`) and gives the pilot it.
+- `buildMoveChunk` (`0x0066fea0`, slot 0x260) builds the unit's `MoveChunk` from the pilot's paths and checks it the
+  same way (a mismatch is the Fatal "Bad gvehicl movechunk"); `handleMoveChunk` (`0x0066ff80`, slot 0x264) unpacks
+  one, sets the pilot's path from it and walks the current step back from the last to the first point farther than
+  `MapCellDiagonal` from the vehicle.
+
 ## Guards (FIX (A))
 
 Each is listed in `docs/fixes.md` and tested in `tests/test_gvehicles_bounds.cpp`, plain and under the address
@@ -138,6 +179,10 @@ sanitizer:
   orders written; no pilot is no pivot, goal or path, and a throttle of 0; no type or dynamics has the rates at 0; no
   position, no map or a cell off it leaves the limits; a table entry past the tables is 1.0; a step past the path's
   list is no step; a group's point with no pilot is nobody to yield to.
+- **Collisions, mines, network** (`tests/test_gvnet_bounds.cpp`): no dynamics, pilot, control, position or map leaves
+  each of the nine functions with nothing to do; no list for the block is no object; a mine check on a tile off the
+  map or at its edge reads no tile; a roster index outside the 24 places, or a network game with no roster, names
+  no mover.
 
 ## Tests
 
@@ -162,6 +207,15 @@ sanitizer:
   `MaxVelocityMag`, and the world (movers, pilots with their paths, heaps, logs). It also checks that the throttle
   tables the port starts with are the executable's, and that each branch it lists was run in the original.
 - `tests/test_gvmove_bounds.cpp` (6 tests): the movement's guards.
+- `tests/differential/test_gvnet.py` (`diff_gvnet`, about 2 minutes for 300 worlds of 50 rounds) is the same world with the
+  nine functions and `getBodyState` called by number: a list of movers in the vehicle's block standing as the classes
+  `handleStaticCollision` looks at (each struck pair is logged on both sides as `checkExtents`' call), tiles about it
+  with random mines, a roster in a network game, a pilot's last target of each class `buildStatusChunk` knows, words
+  from earlier chunks and random ones for the handlers. Chunks are built on both sides and compared, with the logs of
+  the stand-ins (`addMineChunk`, `addWeaponHitChunk`, `DebugStatusChunk`), the mover images and the heaps. It counts
+  each basic block of the ten functions in the original and fails when one not listed in `NOT_REACHED` is not run.
+  Its path steps and chunk words are kept on the map: past it the original reads memory the port guards.
+- `tests/test_gvnet_bounds.cpp` (5 tests): the guards above, and the bug-fix switch's step past an object with no type.
 
 ## Refit and capture
 

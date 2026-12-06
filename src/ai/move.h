@@ -93,6 +93,8 @@ class ScenarioMap {
 
   // FIX (A): docs/fixes.md (ScenarioMap).
   MapTile cellAt(int32_t row, int32_t col) const;
+  // The tile in the map's cells, none for a tile outside them (cellAt's FIX (A)).
+  MapTile* tileAt(int32_t row, int32_t col);
   // MCX.EXE 2.99.7.2601 @ 0x0068a130 ?getCellPathLocked@ScenarioMap@@QAEKJJJJ@Z (ScenarioMap::getCellPathLocked)
   // FIX (A): docs/fixes.md (ScenarioMap).
   uint32_t getCellPathLocked(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol) const {
@@ -509,6 +511,7 @@ extern const int32_t cellShift[NUM_CELL_OFFSETS][2]; // 0x00794848
 extern const int8_t reverseShift[NUM_CELL_OFFSETS];  // 0x00794b88
 extern const int32_t IsDiagonalStep[NUM_CELL_OFFSETS];  // 0x00794bf0
 extern const int32_t StepAdjDir[9];                  // 0x00794d90
+extern const int32_t adjClippedCell[8][2];           // 0x00790c10
 extern const int32_t adjTile[4][2];                  // 0x00794db4
 extern float cellShiftDistance[NUM_CELL_OFFSETS];    // 0x00803418
 extern char doorCellState[0x400];                    // 0x0080bf00

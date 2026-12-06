@@ -1446,6 +1446,28 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
   not nearer it releases the wait.
 - A mine sweeper limits its throttle for a time after it sweeps, and a mine layer while it lays.
 
+## Ground vehicles' collisions, mines and network play (MC1-120)
+
+- A moving vehicle only bumps into the things standing in its own block of the map (trees, walls, buildings and
+  other fixed objects, by their class) and only those in its own square of the block. A vehicle that isn't moving
+  bumps into nothing.
+- A vehicle brakes when the next cells of its path are locked, blocked or hold a closed gate, or when a diagonal step
+  has both cells beside it locked: it pauses its path (for a set time, or it works the path out again when the block
+  reaches the path's end) and holds there until the way is clear. A pilot that is waiting out the mission is left
+  alone.
+- A vehicle sets its own side's mine on the tile it stands on the first time it is on one without it, and tells the
+  other players. A vehicle standing in an enemy mine's cell raises the mine level of the nine tiles about it, and
+  the mine goes off: a mine sweeper spends one armor point and is done when it has none; any other vehicle that isn't
+  laying mines takes the mine's damage, its pilot says so over the radio and its path pauses.
+- In a network game the host moves a vehicle, and the other players' copies are told by two small messages: one for
+  what the vehicle does (its body state, its target) and one for where it is going (up to four path cells). A copy
+  that gets a message it can't use ignores it. The vehicle's own copy also checks, as it builds each message, that
+  unpacking it gives the same thing, and writes a report file if it doesn't.
+- The original asks twice how far a vehicle is from its path's step in the network movement, and throws the second
+  answer away. It also asks for the body state at the end of a path and throws that away, which changes nothing.
+- A block-list object that has no type stops a moving vehicle's collision loop for good: the game hangs. This is
+  fixed (with the bug fixes on).
+
 ## Marines (MC1-91)
 
 - A destroyed building's marines need pilots: each takes one of the mission's pilots who isn't on your side and has no

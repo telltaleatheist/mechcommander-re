@@ -39,6 +39,11 @@ struct frame_of_ref {
   }
 };
 
+// A frame turned about z by the angle whose sine is s and cosine c, and by 45 degrees: the original does both inline
+// where a car or a vehicle needs them.
+void turnFrame(frame_of_ref& f, float s, float c);
+void turn45(frame_of_ref& f);
+
 // The salvage an object leaves: a list (each item's next at +4), its items let go with the object.
 // (MC1-66's setsalvage makes them: its two numbers in the first two bytes; nothing reads the other two.)
 struct SalvageItem {

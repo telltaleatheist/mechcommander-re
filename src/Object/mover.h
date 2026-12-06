@@ -34,7 +34,9 @@ extern int32_t LongRangeMovementEnabled[3];     // 0x007dfe98 by team: whether i
 extern float KillSkill[6];                      // 0x007e36d0
 extern MoveMap* PathFindMap;                    // 0x007e36f0 the map the movers' short paths are found on
 
-// A mover's network status message (0x30 bytes, vtable 0x0077db18; build, pack and unpack a later story's).
+class Mover;
+
+// A mover's network status message (0x30 bytes, vtable 0x0077db18). docs/vehicles.md.
 struct StatusChunk {
   // +0x00 the vtable
   int32_t field04 = 0;   // +0x04
@@ -48,10 +50,26 @@ struct StatusChunk {
   int32_t field20 = 0;   // +0x20
   int32_t field24 = 0;   // +0x24
   int32_t field28 = 0;   // +0x28
-  uint32_t data = 0;     // +0x2c the packed word (Mover::init clears it, StatusChunk::init doesn't)
+  uint32_t data = 0;     // +0x2c Mover +0x20c (Mover::init clears it, StatusChunk::init doesn't)
 
   void init();
+  // MCX.EXE 2.99.7.2601 @ 0x006854c0 ?build@StatusChunk@@UAEXPAVMover@@@Z (StatusChunk::build)
+  void build(Mover* mover);
+  // MCX.EXE 2.99.7.2601 @ 0x006854d0 ?pack@StatusChunk@@UAEXPAVMover@@@Z (StatusChunk::pack)
+  void pack(Mover* mover);
+  // MCX.EXE 2.99.7.2601 @ 0x00685630 ?unpack@StatusChunk@@UAEXPAVMover@@@Z (StatusChunk::unpack)
+  void unpack(Mover* mover);
+  // MCX.EXE 2.99.7.2601 @ 0x006857e0 ?equalTo@StatusChunk@@QAEHPAV1@@Z (StatusChunk::equalTo)
+  int32_t equalTo(StatusChunk* other);
 };
+extern int32_t StatusChunkUnpackErr;  // 0x007e36fc
+
+// MCX.EXE 2.99.7.2601 @ 0x006848a0 ?DebugStatusChunk@@YAXPAVMover@@PAVStatusChunk@@1@Z (DebugStatusChunk), which
+// StatusChunk::equalTo calls when two chunks differ. Unset, it does nothing.
+struct StatusChunkHooks {
+  void (*debugStatusChunk)(StatusChunk* first, StatusChunk* second) = nullptr;
+};
+extern StatusChunkHooks statusChunkHooks;
 
 // An inventory item (0x1c bytes): its part in the master list, and a block at +0x18 from objectCache.
 // docs/movers.md, "The inventory".

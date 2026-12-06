@@ -12,9 +12,13 @@
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
 #include "Object/aictrl.h"
+#include "Object/artlry.h"
+#include "Object/bridge.h"
+#include "Object/collsn.h"
 #include "Object/cmponent.h"
 #include "Object/contact.h"
 #include "Object/elemntl.h"
+#include "Object/explode.h"
 #include "Object/gvehctrl.h"
 #include "Object/gvehdyn.h"
 #include "Object/mech.h"
@@ -24,9 +28,12 @@
 #include "Object/plyrctrl.h"
 #include "Object/smoke.h"
 #include "Object/warrior.h"
+#include "Terrain/terrain.h"
+#include "Object/wchunk.h"
 #include "ai/move.h"
 #include "crt/ftol.h"
 #include "crt/x87cmp.h"
+#include "fixes/fixes.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "main.h"
@@ -693,12 +700,14 @@ int32_t dynamicsRate(GroundVehicle* v, int32_t GroundVehicleDynamicsType::*rate)
   return static_cast<GroundVehicleDynamicsType*>(type->dynamics)->*rate;
 }
 
+// A network game (MPlayer set), and this machine not its server (its +0x2e8 clear).
+bool networkGame() { return warriorHooks.isMultiplayer && warriorHooks.isMultiplayer(); }
+bool networkClient() { return networkGame() && !(warriorHooks.isServer && warriorHooks.isServer()); }
+
 // The running flag pivotTo, updateMoveStateGoal and setControlSettings read: the unit's own move chunk's on a client
 // of a network game, the pilot's otherwise.
 int32_t runningFlag(GroundVehicle* v, MechWarrior* pilot) {
-  const bool client = warriorHooks.isMultiplayer && warriorHooks.isMultiplayer() &&
-                      !(warriorHooks.isServer && warriorHooks.isServer());
-  if (client) return v->moveChunk.run;
+  if (networkClient()) return v->moveChunk.run;
   return pilot != nullptr ? pilot->moveOrders.running : 0;
 }
 
@@ -722,18 +731,32 @@ int8_t low8(int32_t value) { return int8_t(value & 0xff); }
 
 }  // namespace
 
+namespace {
+// The word at the appearance's +0x74: a GVAppearance's state, or a PUAppearance's shapeHeight bits.
+int32_t appearanceWord(GroundVehicle* v) {
+  int32_t state;
+  if (v->field8b8 != 0) {
+    state = static_cast<GVAppearance*>(v->appearance)->state;
+  } else {
+    const float height = static_cast<PUAppearance*>(v->appearance)->shapeHeight;
+    std::memcpy(&state, &height, sizeof state);
+  }
+  return state;
+}
+}  // namespace
+
 // MCX.EXE 2.99.7.2601 @ 0x0066c4e0 ?getSpeedState@GroundVehicle@@UAEJXZ (GroundVehicle::getSpeedState)
 // 2 while its appearance's +0x74 is 1 (a GVAppearance's state), else 0. FIX (A): no appearance, 0.
 int32_t GroundVehicle::getSpeedState() {
   if (appearance == nullptr) return 0;
-  int32_t state;
-  if (field8b8 != 0) {
-    state = static_cast<GVAppearance*>(appearance)->state;
-  } else {
-    const float height = static_cast<PUAppearance*>(appearance)->shapeHeight;
-    std::memcpy(&state, &height, sizeof state);
-  }
-  return state == 1 ? 2 : 0;
+  return appearanceWord(this) == 1 ? 2 : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066a310 ?getBodyState@GroundVehicle@@UAEJXZ (GroundVehicle::getBodyState)
+// FIX (A): no appearance, -1 (Mover's).
+int32_t GroundVehicle::getBodyState() {
+  if (appearance == nullptr) return -1;
+  return appearanceWord(this);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0066a330 ?getThrottle@GroundVehicle@@UAEJXZ (GroundVehicle::getThrottle)
@@ -961,6 +984,97 @@ int32_t GroundVehicle::pivotTo() {
   return 0;
 }
 
+namespace {
+// What updateMovePath and netUpdateMovePath share (the original repeats it in both): the throttle and steering the
+// path's next point asks for, the move mode to take, and 1 when the path is done.
+int32_t followMovePath(GroundVehicle* v, MechWarrior* p, MovePath* path, int8_t& steer, int8_t& throttle, float& turn,
+                       int32_t& newMode) {
+  int32_t done = 0;
+  auto pause = [&](int32_t mode) {
+    p->pausePath();
+    newMode = mode;
+  };
+  if (path == nullptr || path->numSteps <= 0) {
+    throttle = 0;
+    return done;
+  }
+  if (path->curStep == path->numSteps) {
+    done = 1;
+    return done;
+  }
+  const vector_3d* step = stepPoint(path, path->curStep);
+  if (step == nullptr) {  // FIX (A): a step past the list, no steps left
+    throttle = 0;
+    return done;
+  }
+  vector_3d point = *step;
+  v->lastValidPosition = point;
+  const float distance = v->distanceFrom(point);
+  const float margin = MoveMarginOfError[path->curStep == path->numSteps - 1 ? 1 : 0];
+  MaxVelocityMag = float(double(worldUnitsPerMeter) * 100.0);
+  if (x87Below(double(distance), double(margin))) {
+    p->moveOrders.rerouteTime = events.scenarioTime;
+    path->curStep++;
+    if (path->curStep >= path->numSteps) {
+      done = 1;
+      MaxVelocityMag = float(double(worldUnitsPerMeter) * double(distance));
+      return done;
+    }
+    step = stepPoint(path, path->curStep);
+    if (step == nullptr) {  // FIX (A)
+      throttle = 0;
+      return done;
+    }
+    point = *step;
+  }
+  const float facing = v->relFacingTo(point, -1);
+  const int32_t mode = p->moveOrders.moveMode;
+  const int32_t goal = p->moveOrders.moveModeGoal;
+  if (mode == 1) {
+    if (goal == 1) {
+      throttle = 100;
+      if (x87Below(facing, -5.0) || facing > 5.0) {
+        turn = -facing;
+        const double limit = double(dynamicsRate(v, &GroundVehicleDynamicsType::maxVehicleYawRate)) *
+                             double(shell.frameLength);
+        const float limitF = float(limit);
+        if (x87Below(limit, std::fabs(double(turn)))) turn = turn > 0.0f ? limitF : -limitF;
+        steer = low8(crt_ftol(double(turn) / double(limitF) * 64.0));
+      }
+    } else if (goal == 3) {
+      pause(3);
+    } else if (goal == 2 || goal == 4) {
+      pause(4);
+    } else {
+      pause(1);
+    }
+  } else if (mode == 2) {
+    if (goal == 1 || goal == 3) {
+      pause(3);
+    } else if (goal == 2) {
+      throttle = -100;
+      turn = x87Below(facing, 0.0) ? float(-(double(facing) + 180.0)) : float(-(double(facing) - 180.0));
+      const double limit = double(dynamicsRate(v, &GroundVehicleDynamicsType::maxVehicleYawRate)) *
+                           double(shell.frameLength);
+      if (x87Below(limit, std::fabs(double(turn)))) {
+        turn = turn > 0.0f ? float(limit) : float(-limit);
+        throttle = -50;
+      }
+      steer = low8(crt_ftol(double(turn) / limit * 64.0));
+    } else if (goal == 4) {
+      pause(4);
+    } else {
+      pause(1);
+    }
+  } else if (goal == 1 || goal == 3) {
+    pause(3);
+  } else if (goal == 2 || goal == 4) {
+    pause(4);
+  }
+  return done;
+}
+}  // namespace
+
 // MCX.EXE 2.99.7.2601 @ 0x0066c6f0 ?updateMovePath@GroundVehicle@@QAEHAAD0AAMAAJ22@Z (GroundVehicle::updateMovePath)
 // Follows the path one step: the throttle and steering the next point asks for (mode and goal of the move), the
 // hold or release of the path when this vehicle yields to the one it escorts, and the mine throttles. 1 when the
@@ -1003,91 +1117,7 @@ int32_t GroundVehicle::updateMovePath(int8_t& steer, int8_t& throttle, float& tu
     p->moveOrders.waitUntil = -1.0f;
   }
 
-  int32_t done = 0;
-  auto pause = [&](int32_t mode) {
-    p->pausePath();
-    newMode = mode;
-  };
-  auto follow = [&]() {
-    if (path == nullptr || path->numSteps <= 0) {
-      throttle = 0;
-      return;
-    }
-    if (path->curStep == path->numSteps) {
-      done = 1;
-      return;
-    }
-    const vector_3d* step = stepPoint(path, path->curStep);
-    if (step == nullptr) {  // FIX (A): a step past the list, no steps left
-      throttle = 0;
-      return;
-    }
-    vector_3d point = *step;
-    lastValidPosition = point;
-    const float distance = distanceFrom(point);
-    const float margin = MoveMarginOfError[path->curStep == path->numSteps - 1 ? 1 : 0];
-    MaxVelocityMag = float(double(worldUnitsPerMeter) * 100.0);
-    if (x87Below(double(distance), double(margin))) {
-      p->moveOrders.rerouteTime = events.scenarioTime;
-      path->curStep++;
-      if (path->curStep >= path->numSteps) {
-        done = 1;
-        MaxVelocityMag = float(double(worldUnitsPerMeter) * double(distance));
-        return;
-      }
-      step = stepPoint(path, path->curStep);
-      if (step == nullptr) {  // FIX (A)
-        throttle = 0;
-        return;
-      }
-      point = *step;
-    }
-    const float facing = relFacingTo(point, -1);
-    const int32_t mode = p->moveOrders.moveMode;
-    const int32_t goal = p->moveOrders.moveModeGoal;
-    if (mode == 1) {
-      if (goal == 1) {
-        throttle = 100;
-        if (x87Below(facing, -5.0) || facing > 5.0) {
-          turn = -facing;
-          const double limit = double(dynamicsRate(this, &GroundVehicleDynamicsType::maxVehicleYawRate)) *
-                               double(shell.frameLength);
-          const float limitF = float(limit);
-          if (x87Below(limit, std::fabs(double(turn)))) turn = turn > 0.0f ? limitF : -limitF;
-          steer = low8(crt_ftol(double(turn) / double(limitF) * 64.0));
-        }
-      } else if (goal == 3) {
-        pause(3);
-      } else if (goal == 2 || goal == 4) {
-        pause(4);
-      } else {
-        pause(1);
-      }
-    } else if (mode == 2) {
-      if (goal == 1 || goal == 3) {
-        pause(3);
-      } else if (goal == 2) {
-        throttle = -100;
-        turn = x87Below(facing, 0.0) ? float(-(double(facing) + 180.0)) : float(-(double(facing) - 180.0));
-        const double limit = double(dynamicsRate(this, &GroundVehicleDynamicsType::maxVehicleYawRate)) *
-                             double(shell.frameLength);
-        if (x87Below(limit, std::fabs(double(turn)))) {
-          turn = turn > 0.0f ? float(limit) : float(-limit);
-          throttle = -50;
-        }
-        steer = low8(crt_ftol(double(turn) / limit * 64.0));
-      } else if (goal == 4) {
-        pause(4);
-      } else {
-        pause(1);
-      }
-    } else if (goal == 1 || goal == 3) {
-      pause(3);
-    } else if (goal == 2 || goal == 4) {
-      pause(4);
-    }
-  };
-  follow();
+  int32_t done = followMovePath(this, p, path, steer, throttle, turn, newMode);
 
   if (mineSweeper != 0 && 0.0 < double(field8d4) && x87Below(double(field8d4), double(gvSweepTime)))
     high = MineSweepThrottle;
@@ -1172,6 +1202,437 @@ void GroundVehicle::updateMovement() {
   calcThrottleLimits(low, high);
   updateMoveStateGoal();
   if (updateMovePath(steer, throttle, turn, newMode, low, high) != 0) setNextMovePath(throttle);
+  if (newMode != -1) pilot->moveOrders.moveMode = newMode;
+  setControlSettings(steer, throttle, turn, low, high);
+  updateTurret(turn);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066fb60 ?buildStatusChunk@GroundVehicle@@UAEJXZ (GroundVehicle::buildStatusChunk)
+int32_t GroundVehicle::buildStatusChunk() {
+  StatusChunk* const chunk = &statusChunk;
+  chunk->field1a = -1;
+  chunk->field1c = -1;
+  chunk->field04 = 0;
+  chunk->field08 = 0;
+  chunk->field0c = 0;
+  chunk->field10 = 0;
+  chunk->field14 = 0;
+  chunk->field18 = 0;
+  chunk->field20 = 0;
+  chunk->field24 = 0;
+  chunk->field28 = 0;
+  const int32_t body = getBodyState();
+  statusChunk.field04 = body < 0 || body > 3 ? 0 : body;
+  if (pilot != nullptr) {
+    if (GameObject* target = pilot->getLastTarget()) {
+      const int32_t objectClass = target->objectClass;
+      switch (objectClass) {
+        case 1:
+        case 0x10:
+        case 0x13:
+        case 0x15:
+        case 0x16:
+        case 0x17:
+        case 0x18:
+        case 0x19:
+        case 0x1b:
+        case 0x1e:
+        case 0x1f:
+        case 0x20: {
+          const int32_t part = target->partId;
+          chunk->field08 = 2;
+          chunk->field0c = part;
+          const int32_t offset = part - 0x1000;
+          chunk->field10 = offset / 0xc80;
+          const int32_t rest = offset % 0xc80;
+          chunk->field14 = rest / 8;
+          chunk->field18 = uint8_t(uint8_t(rest) - uint8_t(chunk->field14 * 8));
+          break;
+        }
+        case 2:
+        case 3:
+        case 4:
+          chunk->field08 = 1;
+          chunk->field0c = static_cast<Mover*>(target)->netRosterIndex;
+          break;
+        case 0x1c: {
+          const int32_t part = target->partId;
+          chunk->field08 = 3;
+          chunk->field0c = part;
+          chunk->field10 = 0x80;
+          chunk->field14 = int32_t(uint32_t(part) - 0x802c8u);
+          break;
+        }
+        case 0x1d: {
+          const int32_t part = target->partId;
+          chunk->field08 = 3;
+          chunk->field0c = part;
+          const int32_t offset = part - 0x7d000;
+          chunk->field10 = offset / 100;
+          chunk->field14 = offset % 100;
+          break;
+        }
+        default: Fatal(uint32_t(objectClass), " GroundVehicle.buildStatusChunk: bad target object class ", nullptr);
+      }
+    }
+  }
+  statusChunk.field20 = field790;
+  statusChunk.pack(this);
+  StatusChunk copy;
+  copy.field28 = statusChunk.field28;
+  copy.unpack(this);
+  if (statusChunk.equalTo(&copy) == 0) Fatal(0, " BAD Statuschunk: save stchunk.dbg file! ", nullptr);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066fd90 ?handleStatusChunk@GroundVehicle@@UAEJJK@Z (GroundVehicle::handleStatusChunk)
+int32_t GroundVehicle::handleStatusChunk(int32_t, uint32_t word) {
+  StatusChunk* const chunk = &statusChunk;
+  chunk->field1a = -1;
+  chunk->field1c = -1;
+  chunk->field28 = 0;
+  chunk->field04 = 0;
+  chunk->field08 = 0;
+  chunk->field0c = 0;
+  chunk->field10 = 0;
+  chunk->field14 = 0;
+  chunk->field18 = 0;
+  chunk->field20 = 0;
+  chunk->field24 = 0;
+  chunk->field28 = int32_t(word);
+  chunk->unpack(this);
+  if (StatusChunkUnpackErr != 0) return 0;
+  int32_t part = 0;
+  if (chunk->field24 == 0 && int8_t(chunk->field08) > 0) {
+    if (chunk->field08 == 1) {
+      // FIX (A): a roster index outside the table, or an empty slot, names no part.
+      const Mover* roster = warriorHooks.rosterMover != nullptr && chunk->field0c >= 0 && chunk->field0c < 24
+                                ? warriorHooks.rosterMover(chunk->field0c)
+                                : nullptr;
+      part = roster != nullptr ? roster->partId : 0;
+    } else if (int8_t(chunk->field08) > 1 && int8_t(chunk->field08) < 4) {
+      part = chunk->field0c;
+    }
+  }
+  if (pilot == nullptr) return 0;
+  bool set = true;
+  GameObject* target = nullptr;
+  if (part != 0) {
+    GameObject* last = pilot->getLastTarget();
+    if (last != nullptr && last->partId == part) {
+      set = false;
+    } else {
+      // FIX (A): no list of objects, none found.
+      target = objectList != nullptr ? static_cast<GameObject*>(objectList->findObjectFromPart(part)) : nullptr;
+    }
+  }
+  if (set) pilot->setLastTarget(target, 0, 0);
+  if (field790 == 0 && chunk->field20 != 0) {
+    field790 = 1;
+    handleEjection();
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066fea0 ?buildMoveChunk@GroundVehicle@@UAEJXZ (GroundVehicle::buildMoveChunk)
+int32_t GroundVehicle::buildMoveChunk() {
+  MechWarrior* const p = pilot;
+  moveChunk.init();
+  if (p != nullptr) {
+    p->getMovePath();
+    moveChunk.build(this, p->moveOrders.movePath[0], p->moveOrders.movePath[1]);
+  }
+  moveChunk.pack(this);
+  MoveChunk copy;
+  copy.init();
+  copy.data = moveChunk.data;
+  copy.unpack(this);
+  if (MoveChunkUnpackErr != 0) {
+    moveChunk.init();
+    moveChunk.build(this, nullptr, nullptr);
+    moveChunk.pack(this);
+    return 0;
+  }
+  if (moveChunk.equalTo(this, &copy) == 0) Fatal(0, " Bad gvehicl movechunk: save mvchunk.dbg file! ", nullptr);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066ff80 ?handleMoveChunk@GroundVehicle@@UAEJK@Z (GroundVehicle::handleMoveChunk)
+int32_t GroundVehicle::handleMoveChunk(uint32_t word) {
+  moveChunk.init();
+  moveChunk.data = word;
+  moveChunk.unpack(this);
+  if (MoveChunkUnpackErr != 0) return 0;
+  // FIX (A): no pilot, no path to set.
+  if (MechWarrior* const p = getPilot()) {
+    MovePath* const path = p->getMovePath();
+    if (path != nullptr) {
+      path->setMoveChunk(&moveChunk);
+      if (path->numStepsWhenNotPaused > 1) {
+        int32_t step = path->numStepsWhenNotPaused - 1;
+        while (step > 0) {
+          const float left = distanceFrom(path->stepList[step].destination);
+          if (!(left > MapCellDiagonal)) break;
+          step--;
+        }
+        path->curStep = step;
+      }
+    }
+  }
+  statusChunk.data = 1;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066a460 ?handleStaticCollision@GroundVehicle@@UAEXXZ (GroundVehicle::handleStaticCollision)
+void GroundVehicle::handleStaticCollision() {
+  if (field24 == 0) return;
+  if (dynamics == nullptr || !(dynamics->getVelocity() > 0.0f)) return;  // FIX (A): no dynamics
+  int32_t block = 0, vertex = 0;
+  getBlockAndVertexNumber(block, vertex);
+  char name[12];
+  std::snprintf(name, sizeof name, "TBlk%d", block);
+  ObjectQueueNode* list = objectList != nullptr ? objectList->findList(name) : nullptr;
+  Assert(list != nullptr, uint32_t(block), " Could not find objlist for blockNumber ");
+  if (list == nullptr) return;  // FIX (A): no list of that name, the original reads through address 0
+  for (BaseObject* other = list->head; other != nullptr;) {
+    auto* object = static_cast<GameObject*>(other);
+    if (object->getObjectType() == nullptr) {
+      // An object with no type: the original's loop never moved on and the game hung. FIX (bug): on to the next.
+      if (!mcfix::bugFixes()) continue;
+      other = other->queueNext;
+      continue;
+    }
+    int32_t otherBlock = -1, otherVertex = -1;
+    int32_t hit = 0;
+    switch (object->objectClass) {
+      case 0x10:
+      case 0x15:
+      case 0x16:
+      case 0x1b:
+        object->getBlockAndVertexNumber(otherBlock, otherVertex);
+        hit = object->field24;
+        break;
+      case 0x18:
+        getBlockAndVertexNumber(otherBlock, otherVertex);
+        if (uint32_t(static_cast<MiscTerrainObject*>(object)->kind) >= 7) hit = 1;
+        break;
+      default: break;
+    }
+    if (vertex == otherVertex && hit != 0) CollisionSystem::detectStaticCollision(this, object);
+    other = other->queueNext;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066d890 ?crashAvoidanceSystem@GroundVehicle@@UAEHXZ (GroundVehicle::crashAvoidanceSystem)
+int32_t GroundVehicle::crashAvoidanceSystem() {
+  if (networkClient()) return 0;
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return 0;  // FIX (A): no pilot
+  MovePath* const path = p->getMovePath();
+  if (path == nullptr || path->numStepsWhenNotPaused == 0) return 0;
+  if (double(p->moveOrders.waitUntil) > 999990.0) return 0;
+  const float speed = dynamics != nullptr ? dynamics->getVelocity() : 0.0f;  // FIX (A): no dynamics
+  const float behind = -speed;
+  frame_of_ref turned = frame;
+  turn45(turned);
+  const vector_3d ahead = turned.j;
+  const double frameTime = double(shell.frameLength), toWorld = double(worldUnitsPerMeter);
+  const double x = (double(ahead.x) * double(behind) * frameTime) * toWorld;
+  const float y = float(double(float(double(float(double(ahead.y) * double(behind))) * frameTime)) * toWorld);
+  const float z = float(double(float(double(float(double(ahead.z) * double(behind))) * frameTime)) * toWorld);
+  const vector_3d point{float(x + double(position.x)), float(double(y) + double(position.y)),
+                        float(double(z) + double(position.z))};
+  int32_t tileRow, tileCol, cellRow, cellCol;
+  if (GameMap != nullptr) GameMap->worldToMapPos(point, tileRow, tileCol, cellRow, cellCol);
+  int32_t diagonalLocked = 0;
+  const int32_t step = path->curStep;
+  const int32_t direction = step >= 0 && step < MAX_STEPS_PER_MOVEPATH ? path->stepList[step].direction : 0;
+  if (direction == 1 || direction == 3 || direction == 5 || direction == 7) {
+    if (objPosition != nullptr) {  // FIX (A): no position record
+      const int32_t first = getAdjacentCellPathLocked(objPosition->row, objPosition->col, objPosition->cellRow,
+                                                      objPosition->cellCol, adjClippedCell[direction][0]);
+      const int32_t second = getAdjacentCellPathLocked(objPosition->row, objPosition->col, objPosition->cellRow,
+                                                       objPosition->cellCol, adjClippedCell[direction][1]);
+      diagonalLocked = first != 0 && second != 0;
+    }
+  }
+  int32_t lockedToEnd = 0, blockedToEnd = 0;
+  const int32_t locked = getPathRangeLock(crashAvoidPath, &lockedToEnd);
+  const int32_t blocked = getPathRangeBlocked(crashAvoidPath, &blockedToEnd);
+  const int32_t gates = path->crossesClosedGate(-1, 2);
+  MechWarrior* const again = pilot;
+  const bool clear = locked == 0 && blocked == 0 && diagonalLocked == 0 && !(gates > 1);
+  if (again->moveOrders.yieldUntil > -1.0f) {
+    if (clear) {
+      again->resumePath();
+      again->moveOrders.yieldUntil = -1.0f;
+      return 0;
+    }
+    again->pausePath();
+    return 1;
+  }
+  if (clear) return 0;
+  if (lockedToEnd == 0 && blockedToEnd == 0) {
+    again->pausePath();
+    again->moveOrders.yieldUntil = float(double(events.scenarioTime) + double(crashYieldTime));
+  } else {
+    again->rethinkPath(0);
+  }
+  if (control != nullptr && control->data != nullptr) control->data->brake();  // FIX (A): no control
+  return 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066b8f0 ?mineCheck@GroundVehicle@@UAEXXZ (GroundVehicle::mineCheck)
+void GroundVehicle::mineCheck() {
+  if (networkClient()) return;
+  // FIX (A): no map, or no position record, nothing to check (the original reads them through address 0).
+  if (GameMap == nullptr || GameMap->map == nullptr || objPosition == nullptr) return;
+  ScenarioMap* const map = GameMap;
+  const int32_t row = objPosition->row, col = objPosition->col;
+  const int32_t cellRow = objPosition->cellRow, cellCol = objPosition->cellCol;
+  const int32_t side = alignment != -1;
+  auto tileWord = [&](int32_t r, int32_t c) -> uint32_t* {  // FIX (A): a tile outside the map's cells
+    MapTile* tile = map->tileAt(r, c);
+    return tile != nullptr ? &tile->word1 : nullptr;
+  };
+  auto sendMine = [&](int32_t r, int32_t c, int32_t size, int32_t kind) {
+    if (networkGame() && artilleryHooks.addMineChunk != nullptr) artilleryHooks.addMineChunk(r, c, side, size, kind);
+  };
+  if (field934 != 0) {
+    uint32_t* word = tileWord(row, col);
+    const uint32_t bits = ((word != nullptr ? *word : 0) >> (alignment == -1 ? 0xb : 0xd)) & 3;
+    if (bits == 0) {
+      field934 = 0;
+      if (word != nullptr) *word = getAlignment() == -1 ? (*word & 0xffffefff) | 0x800 : (*word & 0xffffbfff) | 0x2000;
+      sendMine(row * 3, col * 3, 1, 0);
+    }
+  }
+  const uint32_t mine = alignment == -1 ? map->getInnerSphereMine(row, col, cellRow, cellCol)
+                                        : map->getClanMine(row, col, cellRow, cellCol);
+  if (mine == 0) return;
+  int32_t rowStart = std::max(row - 1, 0), colStart = std::max(col - 1, 0);
+  const int32_t limit = Terrain::verticesBlockSide * Terrain::blocksMapSide;
+  if (colStart + 3 >= limit) colStart = limit - 1;
+  if (rowStart + 3 >= limit) rowStart = limit - 1;
+  for (int32_t r = rowStart; r < rowStart + 3; r++) {
+    for (int32_t c = colStart; c < colStart + 3; c++) {
+      Assert(r > -1 && r < map->height && c > -1 && c < map->width, 0, " Map Tile out of bounds ");
+      uint32_t* word = tileWord(r, c);
+      if (word == nullptr) continue;
+      const int32_t shift = getAlignment() == -1 ? 0x19 : 0x1b;
+      uint32_t level = ((*word >> shift) & 3) + 1;
+      if (level > 3) level = 3;
+      if (getAlignment() == -1)
+        *word = (*word & 0xf9ffffff) | level << 0x19;
+      else
+        *word = (*word & 0xe7ffffff) | level << 0x1b;
+    }
+  }
+  auto markGoneOff = [&] {
+    if (uint32_t* word = tileWord(row, col)) *word |= getAlignment() == -1 ? 0x1800u : 0x6000u;
+  };
+  auto* const armorLocations = static_cast<MoverArmorLocation*>(armor);
+  if (mineSweeper != 0) {
+    field8d4 = 0.0f;
+    vector_3d at = getPosition();
+    CreateExplosion(MineExplosion, at, 0.0f, 0.0f);
+    if (armorLocations != nullptr) armorLocations[0].cur = float(double(armorLocations[0].cur) - 1.0);  // FIX (A)
+    if (networkGame() && artilleryHooks.addWeaponHitChunk != nullptr) {
+      _WeaponShotInfo shot;
+      shot.init(nullptr, -2, 1.0f, 0, 0.0f);
+      artilleryHooks.addWeaponHitChunk(this, &shot, 0);
+    }
+    if (armorLocations != nullptr && x87Equal(double(armorLocations[0].cur), 0.0)) {
+      mineSweeper = 0;
+      field8d4 = -1.0f;
+      if (pilot != nullptr) pilot->clearCurTacOrder(1, 0);  // FIX (A): no pilot
+    }
+    markGoneOff();
+    sendMine(row * 3 + cellRow, col * 3 + cellCol, 3, 1);
+  } else if (layingMines == 0) {
+    vector_3d at = getPosition();
+    CreateExplosion(MineExplosion, at, MineSplashDamage, float(double(worldUnitsPerMeter) * double(MineSplashRange)));
+    _WeaponShotInfo shot;
+    shot.init(nullptr, -2, MineDamage, calcHitLocation(nullptr, -1, 3, 0), 0.0f);
+    handleWeaponHit(&shot, networkGame());
+    if (getPilot() != nullptr) getPilot()->radioMessage(0x16, 1);
+    if (pilot != nullptr) pilot->pausePath();  // FIX (A): no pilot
+    markGoneOff();
+    sendMine(row * 3 + cellRow, col * 3 + cellCol, 3, 2);
+  }
+  field934 = 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066d080 ?netUpdateMovePath@GroundVehicle@@QAEHAAD0AAMAAJ22@Z (GroundVehicle::netUpdateMovePath)
+// updateMovePath without the escort's wait and without clearing a finished path: a vehicle a network game moves.
+// (The original also asks distanceFrom of the path's own first bytes and drops the answer.)
+int32_t GroundVehicle::netUpdateMovePath(int8_t& steer, int8_t& throttle, float& turn, int32_t& newMode, int32_t&,
+                                         int32_t& high) {
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return 0;  // FIX (A): no pilot, no path
+  GroundVehicleControlData* const orders = controlOf(this);
+  MovePath* const path = p->getMovePath();
+  throttle = orders != nullptr ? orders->throttle : int8_t(0);
+  turn = 0.0f;
+  const int32_t done = followMovePath(this, p, path, steer, throttle, turn, newMode);
+  if (mineSweeper != 0 && 0.0 < double(field8d4) && x87Below(double(field8d4), double(gvSweepTime)))
+    high = MineSweepThrottle;
+  if (layingMines != 0 && p->curTacOrder.fieldf0 == 1) high = MineLayThrottle;
+  return done;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066d470 ?netUpdateMovement@GroundVehicle@@UAEXXZ (GroundVehicle::netUpdateMovement)
+// updateMovement for a vehicle a network game moves: the same controls, a stop at the path's last point, and no new path.
+void GroundVehicle::netUpdateMovement() {
+  GroundVehicleControlData* const orders = controlOf(this);
+  MechWarrior* const p = pilot;
+  if (orders == nullptr || p == nullptr) return;  // FIX (A): no control or orders, no pilot
+  MovePath* const path = p->getMovePath();
+  const vector_3d* const last = path != nullptr ? stepPoint(path, path->curStep) : nullptr;
+  if (last != nullptr) {  // FIX (A): no path or step, no stop at its end
+    vector_3d point = *last;
+    const double distance = distanceFrom(point);
+    if (path->curStep == path->numSteps - 1 && x87Below(distance, double(MoveMarginOfError[1]))) {
+      getBodyState();
+      if (statusChunk.field04 == 0) {
+        p->clearMoveOrders();
+        orders->throttle = 0;
+      }
+    }
+  }
+  if (disableThisFrame != 0) {
+    disableThisFrame = 0;
+    shutDownThisFrame = 0;
+    startUpThisFrame = 0;
+    status = 1;
+    orders->throttle = 0;
+    return;
+  }
+  if (shutDownThisFrame != 0) {
+    orders->throttle = 0;
+    shutDownThisFrame = 0;
+    startUpThisFrame = 0;
+    status = 5;
+    return;
+  }
+  if (startUpThisFrame != 0) {
+    orders->throttle = 100;
+    startUpThisFrame = 0;
+    status = 0;
+    return;
+  }
+  if (isCaptured() != 0 || isDisabled() != 0) {
+    orders->throttle = 0;
+    return;
+  }
+  if (double(field170) > -1.0) return;
+  if (pivotTo() != 0) return;
+  int32_t low = -100, high = 100, newMode = -1;
+  int8_t steer = 0, throttle = 0;
+  float turn = 0.0f;
+  calcThrottleLimits(low, high);
+  updateMoveStateGoal();
+  netUpdateMovePath(steer, throttle, turn, newMode, low, high);
   if (newMode != -1) pilot->moveOrders.moveMode = newMode;
   setControlSettings(steer, throttle, turn, low, high);
   updateTurret(turn);

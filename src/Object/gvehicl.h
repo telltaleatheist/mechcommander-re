@@ -131,6 +131,30 @@ class GroundVehicle : public Mover {
   // MCX.EXE 2.99.7.2601 @ 0x0066dc40 ?createVehiclePilot@GroundVehicle@@QAEXXZ (GroundVehicle::createVehiclePilot)
   void createVehiclePilot();
 
+  // +0x40 MCX.EXE 2.99.7.2601 @ 0x0066a460 ?handleStaticCollision@GroundVehicle@@UAEXXZ (GroundVehicle::handleStaticCollision)
+  void handleStaticCollision() override;
+  // +0x228 MCX.EXE 2.99.7.2601 @ 0x0066d890 ?crashAvoidanceSystem@GroundVehicle@@UAEHXZ (GroundVehicle::crashAvoidanceSystem)
+  int32_t crashAvoidanceSystem() override;
+
+  // MCX.EXE 2.99.7.2601 @ 0x0066d080 ?netUpdateMovePath@GroundVehicle@@QAEHAAD0AAMAAJ22@Z (GroundVehicle::netUpdateMovePath)
+  int32_t netUpdateMovePath(int8_t& steer, int8_t& throttle, float& turn, int32_t& newMode, int32_t& low, int32_t& high);
+  // +0x370 MCX.EXE 2.99.7.2601 @ 0x0066d470 ?netUpdateMovement@GroundVehicle@@UAEXXZ (GroundVehicle::netUpdateMovement)
+  virtual void netUpdateMovement();
+  // +0x230 MCX.EXE 2.99.7.2601 @ 0x0066b8f0 ?mineCheck@GroundVehicle@@UAEXXZ (GroundVehicle::mineCheck)
+  void mineCheck() override;
+
+  // ---- The network's chunks (docs/vehicles.md).
+  // +0x270 MCX.EXE 2.99.7.2601 @ 0x0066a310 ?getBodyState@GroundVehicle@@UAEJXZ (GroundVehicle::getBodyState)
+  int32_t getBodyState() override;
+  // +0x254 MCX.EXE 2.99.7.2601 @ 0x0066fb60 ?buildStatusChunk@GroundVehicle@@UAEJXZ (GroundVehicle::buildStatusChunk)
+  int32_t buildStatusChunk() override;
+  // +0x258 MCX.EXE 2.99.7.2601 @ 0x0066fd90 ?handleStatusChunk@GroundVehicle@@UAEJJK@Z (GroundVehicle::handleStatusChunk)
+  int32_t handleStatusChunk(int32_t, uint32_t word) override;
+  // +0x260 MCX.EXE 2.99.7.2601 @ 0x0066fea0 ?buildMoveChunk@GroundVehicle@@UAEJXZ (GroundVehicle::buildMoveChunk)
+  int32_t buildMoveChunk() override;
+  // +0x264 MCX.EXE 2.99.7.2601 @ 0x0066ff80 ?handleMoveChunk@GroundVehicle@@UAEJK@Z (GroundVehicle::handleMoveChunk)
+  int32_t handleMoveChunk(uint32_t word) override;
+
   // ---- Movement (docs/vehicles.md).
   // +0x1d4 MCX.EXE 2.99.7.2601 @ 0x0066c4e0 ?getSpeedState@GroundVehicle@@UAEJXZ (GroundVehicle::getSpeedState)
   int32_t getSpeedState() override;

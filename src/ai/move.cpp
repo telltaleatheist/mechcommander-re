@@ -368,6 +368,8 @@ PathStep stepOf(const MovePath* path, int32_t i) {
 
 }  // namespace
 
+MapTile* ScenarioMap::tileAt(int32_t row, int32_t col) { return cellPtr(this, row, col); }
+
 PathStep MovePath::step(int32_t i) const { return stepOf(this, i); }
 
 void ScenarioMap::setCellPathLocked(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol, uint32_t value) {
@@ -1706,6 +1708,7 @@ const int8_t reverseShift[NUM_CELL_OFFSETS] = {
     85, 86, 87, 80, 81, 82, 83, 92, 93, 94, 95, 88, 89, 90, 91, 100, 101, 102, 103, 96, 97, 98, 99};
 const int32_t IsDiagonalStep[NUM_CELL_OFFSETS] = {0, 1, 0, 1, 0, 1, 0, 1};
 const int32_t StepAdjDir[9] = {-1, 0, 2, 2, 4, 4, 6, 6, 0};
+const int32_t adjClippedCell[8][2] = {{0, 0}, {0, 2}, {2, 2}, {2, 4}, {4, 4}, {4, 6}, {6, 6}, {6, 0}};  // 0x00790c10
 const int32_t adjTile[4][2] = {{-1, 0}, {0, 1}, {1, 0}, {0, -1}};
 float cellShiftDistance[NUM_CELL_OFFSETS];
 char doorCellState[0x400];

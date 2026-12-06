@@ -47,12 +47,7 @@ Train* liveTrains[512];
 int32_t liveCount = 0;
 
 // The map's cell at a tile, or null where the original read outside the map's cells (FIX (A)).
-MapTile* tileAt(int32_t tileRow, int32_t tileCol) {
-  if (GameMap == nullptr || GameMap->map == nullptr) return nullptr;
-  const int64_t i = int64_t(GameMap->width) * tileRow + tileCol;
-  if (i < 0 || i >= int64_t(GameMap->width) * GameMap->height) return nullptr;
-  return &GameMap->map[i];
-}
+MapTile* tileAt(int32_t tileRow, int32_t tileCol) { return GameMap != nullptr ? GameMap->tileAt(tileRow, tileCol) : nullptr; }
 
 // A car's three movement cells across its track, their lock bits (word1 bit 15 + k) set to `value`: down the rows
 // for a track at -45 or 135 degrees (one column over), else along the columns (one row down). A step past a tile's
@@ -91,17 +86,6 @@ void markTrack(int32_t direction, int32_t tileRow, int32_t tileCol, int32_t cell
       mark();
     }
   }
-}
-
-// A frame turned by an angle about z: i' = i c + j s, j' = j c - i s, each product and sum a float, as the
-// original's vector operators.
-void turnFrame(frame_of_ref& f, float s, float c) {
-  const vector_3d oldI = f.i;
-  f.i = f.i * c + f.j * s;
-  f.j = f.j * c - oldI * s;
-}
-void turn45(frame_of_ref& f) {
-  turnFrame(f, float(std::sin(0.7853981633955001)), float(std::cos(0.7853981633955001)));
 }
 
 }  // namespace
