@@ -18,7 +18,7 @@ sensor manager, the type manager, the object map, the path manager, the lists) a
 reports compared), then the heaps.
 
 Not driven here: mechs (BattleMechType::createInstance is a hook, no mech is made: class 2's branch is compiled and
-read against the asm only), a failed profile (Fatal), destroy's timers (numObjectives 0), a module or palette.
+read against the asm only), a failed profile (Fatal), a module or palette.
 """
 import ctypes
 import random
@@ -46,6 +46,7 @@ from test_gvehicles import GV, PACKET_KIND, PROFILES as GV_PROFILES, GVehicles  
 from test_terrobjs import terrobj_world  # noqa: E402
 
 SCENARIO, MPLAYER = 0x00809404, 0x007a9e2c
+TIMER_BASE, REMOVE_TIMER, APPLICATION = 0x249f1, 0x006155f0, 0x007aae80
 TEMP_BUFFER, ENDING, EYE, COMMANDERS = 0x007f09bc, 0x0080944c, 0x007f0918, 0x007dd090
 # destroy's globals, probe_sp_left's first 27: the sub-systems, the files' blocks, the sides.
 LEFT_GLOBALS = [0x007dd05c, 0x007f094c, 0x007f09b4, 0x00809f64, 0x007dd0b4, 0x007dd0b0, 0x007e373c, 0x007e4958, 0x007e3fcc,
@@ -64,7 +65,9 @@ SCENARIO_FIELDS = {'warriorCount': 0x214, 'warriors': 0x218, 'parts': 0x224, 'ob
 PROFILE_NAMES = {ELEMENTAL: [p.split('\\')[-1][:-4] for p in EL_PROFILES],
                  GV: [p.split('\\')[-1][:-4] for p in GV_PROFILES[:6]]}
 SIGNATURES = {
-    'probe_sp_warriors_only': ([ctypes.POINTER(P), I32], None), 'probe_sp_blocks': ([I32, I32, ctypes.POINTER(I32)], None),
+    'probe_sp_warriors_only': ([ctypes.POINTER(P), I32], None), 'probe_sp_blocks': ([I32, I32, ctypes.POINTER(I32), I32], None),
+    'probe_sp_guard': ([I32, I32, ctypes.POINTER(I32)], I32), 'probe_sp_timers': ([ctypes.POINTER(I32), I32], None),
+    'probe_sp_timers_left': ([ctypes.POINTER(I32)], I32), 'probe_sp_timers_end': ([], None),
     'probe_sp_zero': ([ctypes.c_uint32, ctypes.c_uint32], None), 'probe_sp_null_world': ([], None), 'probe_sp_put_back_world': ([], None), 'probe_sp_left': ([ctypes.POINTER(I32)], I32), 'probe_sp_asserts': ([I32], None),
     'probe_sp_assert_text': ([I32, ctypes.c_char_p, I32], I32),
     'probe_sp_new': ([I32, ctypes.POINTER(P), I32], None), 'probe_sp_restore': ([], None),
@@ -223,7 +226,23 @@ class Parts(GVehicles):
         for k, off in enumerate((0x260, 0x264, 0x268, 0x26c, 0x270, 0x274)):
             if sizes[k]:
                 o.u32(self.scenario + off, self.orig_malloc(sizes[k]))
-        p.probe_sp_blocks(objectives, temp, (I32 * 6)(*sizes))
+        # The objectives' timers: one for each of the objectives, one past them and one before (those stay).
+        count = rng.choice((0, 2, 3))
+        o.u32(self.scenario + 0x240, count)
+        base = TIMER_BASE & 0xffff
+        ids = [base - 1] + [base + k for k in range(count + 2)]
+        self.timers = list(ids)
+        app = o.alloc(0x20)
+        saved_app = o.r32(APPLICATION)
+        o.u32(APPLICATION, app)
+
+        def remove_timer(x):
+            if x.arg(0) == app and (x.arg(1) & 0xffff) in self.timers:
+                self.timers.remove(x.arg(1) & 0xffff)
+            return 0
+        o.stub_function(REMOVE_TIMER, remove_timer, 8)
+        p.probe_sp_timers((I32 * len(ids))(*ids), len(ids))
+        p.probe_sp_blocks(objectives, temp, (I32 * 6)(*sizes), count)
         node = o.r32(self.queue)
         while node:  # (the held-back objects stay as the test's: deleting them needs the sprite manager destroy leaves)
             o.u32(node + 0xc, 0)
@@ -258,6 +277,13 @@ class Parts(GVehicles):
         if reports != len(port):
             raise Fail(f'{what}: the original reported {reports} Asserts, the port {len(port)}')
         self.counts['destroy: Asserts'] = len(port)
+        port_timers = (I32 * 16)()
+        left_ids = sorted(port_timers[k] for k in range(p.probe_sp_timers_left(port_timers)))
+        p.probe_sp_timers_end()
+        o.u32(APPLICATION, saved_app)
+        self.check(f'{what}: the timers left (objective timers removed)', sorted(self.timers), left_ids)
+        self.check(f'{what}: which they are', sorted([base - 1, base + count, base + count + 1]), left_ids)
+        self.counts['destroy: objective timers removed'] = self.counts.get('destroy: objective timers removed', 0) + count
         # What is left, in probe_sp_left's order.
         left = (I32 * 64)()
         n = p.probe_sp_left(left)
@@ -660,6 +686,15 @@ def main():
             if r % 20 == 19:
                 t.compare_heaps(f'after {what}')
         t.compare_heaps('the end')
+        # createPartObject's guards, asked of the port alone: the original reads and writes through 0 where the part
+        # has no pilot, its object no appearance, or the mission no home team.
+        slot = free[0] if free else 0  # (the case uses the slot and puts its bytes back)
+        for mode, name in ((0, 'no pilot'), (1, 'no appearance'), (2, 'no home team')):
+            out = (I32 * 4)()
+            p.probe_sp_guard(slot, mode, out)
+            t.check(f'createPartObject, {name}: made, its part number', [1, slot], list(out)[:2])
+            counts[f'createPartObject guard: {name}'] = 1
+            t.compare_heaps(f'createPartObject, {name}')
         t.destroy_world(rng)
         p.probe_sp_restore()
         p.probe_sp_mp(0, 0)

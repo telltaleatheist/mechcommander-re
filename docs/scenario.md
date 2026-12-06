@@ -90,8 +90,20 @@ the pilot's index (+0x50) and the unit number (+0x54).
   `objectList`'s lists, and marks the part destroyed, asleep and off the map. The part keeps its object pointer, now
   dangling. A held-back object is not on those lists, so it is not deleted.
 - **`destroyWarriors`** (`0x007370f0`): destroys each pilot and its tactical orders, frees them, then the table.
-- **`destroy`** (`0x00736a50`): everything the mission made, in the original's order; see `docs/fixes.md`. It reports
-  ` X already NULL ` (an Assert) for each sub-system that isn't there and goes on.
+- **`destroy`** (`0x00736a50`): everything the mission made, in the order of the asm: the objectives' timers
+  (`aSystem::RemoveTimer`, `0x6155f0`, called at `0x736a71` for the ids `0x249f1` up to `0x249f1` plus the count at
+  `+0x240`, the loop `0x736a69` to `0x736a85`); then the collision system (`0x736a87`), the element list
+  (`0x736aca`), the crater manager (`0x736b12`), `land` (`0x736b39`), the held-back objects' queue, the sensor
+  system (`0x736bd9`), the contact manager (`0x736c05`), the object type table (`0x736c2b`), the trains (`0x736c50`),
+  `tempBuffer` (`0x736c84`), the commanders (`0x736d05`), the three sides (`0x736d4c` to `0x736dc8`), the objectives
+  and the six sensor shapes, the smoke manager (`0x736e7c`), the appearance types (`0x736ea2`), the sprite manager
+  (`0x736ed9`), the camera list (`0x736f15`) and `eye` (`0x736f4e`), the parameters (`0x736f75`), the palette
+  (`0x736f8d`), the maps (`0x736fb9` to `0x737039`), the move manager (`0x737039`), the fires' block (`0x737059`),
+  the pilots (`destroyWarriors`, called at `0x737072`), the module (`0x737083`), the open list and the waypoint
+  markers. The open list's destroy (`0x6c5480`) is called twice, at `0x7370a2` and `0x7370b3`: once under the test
+  of the global at `0x73709e` and again, after the global is read again (`0x7370a7`), before its block is freed
+  (`0x7370b9`); the port does both. It reports ` X already NULL ` (an Assert, `0x644250`) for each sub-system that
+  isn't there and goes on.
 
 Ground vehicles, elementals and buildings are driven by the test; a mech is not (its appearance isn't in the test world).
 The network game's rosters (`MultiPlayer`, `0x006059c0`, `0x00605a20`, `0x00605960`) and the local player
@@ -109,6 +121,9 @@ The network game's rosters (`MultiPlayer`, `0x006059c0`, `0x00605a20`, `0x006059
 `tests/differential/test_scenario_parts.py` creates and removes each kind of object from a mission's parts on both
 sides (ground vehicles, elementals, buildings, tree buildings, held back or on the map, with and without a profile, in
 and out of a network game), runs destroyWarriors on tables of pilots, and runs destroy on a world with the sides and
-the commanders. `tests/differential/test_scenario.py` runs the original's and the port's objective, timer, bonus, area and update
+the commanders, with objective timers started (the ones for the objectives are gone after, the ones before and past
+them stay). It also asks createPartObject of the port alone for a part with no pilot, an object with no appearance
+and a mech with no home team (stand-in types, `StandType` in `tests/probe_scenario_parts.cpp`): the original reads
+and writes through 0 there. `tests/differential/test_scenario.py` runs the original's and the port's objective, timer, bonus, area and update
 functions on the same random worlds (`tests/probe_scenario.cpp`). `tests/test_scenario_bounds.cpp` runs what the
 original does through null.

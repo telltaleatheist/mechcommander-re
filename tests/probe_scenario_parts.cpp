@@ -213,7 +213,8 @@ PROBE void probe_sp_hooks(int32_t on) {
 
 // The blocks destroy frees, from systemHeap in the order the test's original makes them: the objectives (count of
 // 0x70), tempBuffer, the six sensor shapes (sizes), one each; none when the size is 0.
-PROBE void probe_sp_blocks(int32_t objectives, int32_t tempSize, const int32_t* shapeSizes) {
+PROBE void probe_sp_blocks(int32_t objectives, int32_t tempSize, const int32_t* shapeSizes, int32_t numObjectives) {
+  sp.numObjectives = numObjectives;
   sp.objectives = objectives > 0 ? static_cast<ScenarioObjective*>(systemHeap->malloc(uint32_t(objectives) * 0x70)) : nullptr;
   tempBuffer = tempSize > 0 ? static_cast<uint8_t*>(systemHeap->malloc(uint32_t(tempSize))) : nullptr;
   for (int32_t i = 0; i < 6; ++i)
@@ -321,3 +322,157 @@ PROBE void probe_sp_warriors_only(MechWarrior** list, int32_t pilots) {
 // The heap's bytes at an address (as the original's), zeroed: the port's object stood beside its block, which holds
 // what its last owner left there (the original's own bytes).
 PROBE void probe_sp_zero(uint32_t address, uint32_t size) { std::memset(systemHeap->at(address), 0, size); }
+
+// ---- createPartObject's guards, asked of the port alone (the original reads and writes through 0 there).
+
+#include "Object/mech.h"
+#include "sprite/mactor.h"
+#include "Object/team.h"
+
+namespace {
+struct StandActor : MechActor {
+  int32_t setGesture(uint32_t) override { return 0; }
+};
+struct StandVehicle : GroundVehicle {
+  int32_t setControl(uint32_t, uint32_t, int32_t) override { return 0; }
+  void setPosition(const vector_3d&) override {}
+};
+struct StandMech : BattleMech {
+  int32_t setControl(uint32_t, uint32_t, int32_t) override { return 0; }
+  void setPosition(const vector_3d&) override {}
+};
+// The type a part's object number names: its instance a bare vehicle (no appearance) or mech (a stand-in actor).
+struct StandType : ObjectType {
+  int32_t mode = 0;
+  GameObject* createInstance() override {
+    if (mode == 2) {
+      auto* mech = ::new StandMech;
+      static StandActor* actor = ::new StandActor;  // (never deleted: its destroy reads the sprite type)
+      mech->appearance = actor;
+      return mech;
+    }
+    auto* vehicle = ::new StandVehicle;
+    vehicle->field8b8 = 1;  // (a vehicle whose appearance is wanted painted)
+    vehicle->objectClass = 3;
+    return vehicle;
+  }
+};
+}  // namespace
+
+// Part i (a slot with no object) made from a stand-in type, mode 0: no pilot at the part's index; 1: a pilot and no
+// appearance; 2: a pilot, a mech with an appearance and no home team. out: the part's object (0/1), its part
+// number, and what it left on scenarioObjectList. The object, the type and the slot's bytes are put back.
+PROBE int32_t probe_sp_guard(int32_t i, int32_t mode, int32_t* out) {
+  static UserHeap scratchSystem, scratchObjects;  // (the case's own memory: the world's heaps stay as they are)
+  if (scratchSystem.getHeapPtr() == nullptr) {
+    scratchSystem.init(0x100000, "guard system");
+    scratchObjects.init(0x100000, "guard objects");
+  }
+  UserHeap* const savedSystemHeap = systemHeap;
+  UserHeap* const savedObjectHeap = objectCache;
+  const ScenarioPart slot = sp.parts[i];
+  const int32_t typeNum = 0x7ff0 + mode;
+  auto* type = new (0x38) StandType;
+  type->objTypeNum = typeNum, type->mode = mode;
+  objectTypeManager->add(type);
+  ScenarioPart& part = sp.parts[i];
+  std::memset(&part, 0, sizeof part);
+  part.objectNumber = typeNum, part.paintScheme = -1, part.team = 3, part.alignment = 1;
+  std::strcpy(part.profile, "NONE");
+  systemHeap = &scratchSystem, objectCache = &scratchObjects;
+  MechWarrior* pilot = nullptr;
+  MechWarrior* const savedSlot = sp.warriors != nullptr ? sp.warriors[0] : nullptr;
+  if (mode != 0) {
+    pilot = ::new MechWarrior;
+    pilot->init();
+    sp.warriors[0] = pilot;
+  } else if (sp.warriors != nullptr) {
+    sp.warriors[0] = nullptr;
+  }
+  part.warriorIndex = 0;
+  Team* const savedHome = homeTeam;
+  if (mode == 2) homeTeam = nullptr;
+  sp.createPartObject(i);
+  homeTeam = savedHome;
+  GameObject* object = part.object;
+  out[0] = object != nullptr;
+  out[1] = object != nullptr ? object->field08 : -1;
+  if (object != nullptr) {
+    for (ObjectQueueNode* list = sp.scenarioObjectList->head; list != nullptr; list = list->next) {
+      BaseObject* previous = nullptr;
+      for (BaseObject* at = list->head; at != nullptr; previous = at, at = at->queueNext)
+        if (at == object) {
+          list->removeNode(previous, at);
+          break;
+        }
+    }
+    if (mode == 2) {
+      static_cast<StandMech*>(object)->appearance = nullptr;
+      static_cast<StandMech*>(object)->~StandMech();
+      ::operator delete(static_cast<void*>(static_cast<StandMech*>(object)));
+    } else {
+      static_cast<StandVehicle*>(object)->~StandVehicle();
+      ::operator delete(static_cast<void*>(static_cast<StandVehicle*>(object)));
+    }
+  }
+  if (pilot != nullptr) {
+    pilot->~MechWarrior();
+    ::operator delete(static_cast<void*>(pilot));
+  }
+  if (sp.warriors != nullptr) sp.warriors[0] = savedSlot;
+  systemHeap = savedSystemHeap, objectCache = savedObjectHeap;
+  objectTypeManager->remove(type);
+  sp.parts[i] = slot;
+  return 0;
+}
+
+// ---- destroy's objective timers: the application's manager with one timer per id, and the ids left after.
+
+#include "gui/atimer.h"
+#include "gui/display.h"
+
+namespace {
+aSystem* savedApplication = nullptr;
+bool madeApplication = false;
+}  // namespace
+
+namespace {
+UserHeap timerHeap;  // the timers' own memory: the world's systemHeap stays as the original's
+struct TimerHeap {
+  UserHeap* saved = systemHeap;
+  TimerHeap() {
+    if (timerHeap.getHeapPtr() == nullptr) timerHeap.init(0x100000, "timers");
+    systemHeap = &timerHeap;
+  }
+  ~TimerHeap() { systemHeap = saved; }
+};
+}  // namespace
+
+PROBE void probe_sp_timers(const int32_t* ids, int32_t n) {
+  TimerHeap heap;
+  if (!guiHeap) {
+    guiHeap = new UserHeap;
+    guiHeap->init(0x4000000, "GuiHeap");
+  }
+  savedApplication = application;
+  madeApplication = application == nullptr;
+  if (!application) application = new aSystem;
+  application->timerManager = new aTimerManager;
+  application->timerManager->Init();
+  display.tickCount = [] { return 0u; };
+  for (int32_t k = 0; k < n; ++k) application->AddTimer(application, int16_t(ids[k]), 1000, 0x1405, 0, 1);
+}
+
+PROBE int32_t probe_sp_timers_left(int32_t* out) {
+  aTimerManager* m = application->timerManager;
+  for (int32_t i = 0; i < m->count; ++i) out[i] = int32_t(uint16_t(m->slot(i)->id));
+  return m->count;
+}
+
+PROBE void probe_sp_timers_end() {
+  TimerHeap heap;
+  application->timerManager->destroy();
+  aTimerManager::operator delete(application->timerManager);
+  application->timerManager = nullptr;
+  if (madeApplication) application = savedApplication;
+}
