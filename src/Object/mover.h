@@ -17,6 +17,7 @@ class MechWarrior;
 class SortList;
 class MoverGroup;
 class SensorSystem;
+class FitIniFile;
 class Team;
 struct _SystemTracker;
 
@@ -29,7 +30,7 @@ extern float ElementalTargetNoJumpDistance;     // 0x0078f100 an elemental this 
 extern int32_t goalMap[39][39];                 // 0x007de670 calcMoveGoal's scores
 extern int32_t LongRangeMovementEnabled[3];     // 0x007dfe98 by team: whether its pilots take the long-range map's routes
 // The gunnery skill points a kill earns (handleKilledTarget): by the mech class of a mech killed (0 to 4), then a
-// vehicle's (4 too) and an elemental's (5). loadMoverGameSystem's KillSkillValues (MC1-114); 0 until it is ported.
+// vehicle's (4 too) and an elemental's (5). loadMoverGameSystem's KillSkillValues.
 extern float KillSkill[6];                      // 0x007e36d0
 extern MoveMap* PathFindMap;                    // 0x007e36f0 the map the movers' short paths are found on
 
@@ -409,11 +410,61 @@ class Mover : public BigGameObject {
 extern int32_t NumRangeRatings;  // 0x00791898
 extern float RangeRatingIncrement;  // 0x0079189c 30.0 (the mover file's)
 
-// The refit's numbers (MOVER.OBJ's; the game system file's, read by a later story: 0 until). docs/pilots.md.
+// The refit's numbers (docs/pilots.md).
 extern float RefitRange;         // 0x007dfe60 how near the refitter has to come
 extern float RefitCostArray[3][2];  // 0x007dfe74 the points an armor point, a structure point and an ammo round cost (the first of each pair is read)
 extern float RefitTime;          // 0x007dfe8c seconds a round of refit waits
 extern float RefitAmount;        // 0x007dfe94 the points a round gives out
+
+extern float DelayedOrderTime;  // 0x00791790
+extern float MoveTimeOut;  // 0x00793304
+extern float MoveYieldTime;  // 0x00793308
+extern float GroupOrderGoalOffset;  // 0x00791794
+extern float MinRangeIncrement;  // 0x007918a0
+extern float MinRangeModIncrement;  // 0x007918a4
+extern float MaxWeaponRangeMod;  // 0x007918a8
+extern float WeaponFireModifiers[30];  // 0x00790cb8
+extern float RankVersusChassisCombatModifier[4][5];  // 0x00790c64
+extern float SkillSuccess[4];  // 0x007dfeb0
+extern int32_t AimedFireAbort;  // 0x007e36cc
+extern int32_t AimedFireHitTable[3];  // 0x007e36c0
+extern float DisableAttackModifier;  // 0x007918ac
+extern float DisableGunneryModifier;  // 0x007918b0
+extern float SalvageAttackModifier;  // 0x007918b4
+extern float MaxStationaryTime;  // 0x007e3704
+extern int32_t hitLevel[2];  // 0x007918bc
+extern float PilotingCheckFactor;  // 0x007918b8
+extern int32_t ClusterSizeSRM;  // 0x007918c4
+extern int32_t ClusterSizeLRM;  // 0x007918c8
+extern int32_t AntiMissileSystemStats[2][2];  // 0x007918cc
+extern char ProfessionalismOffsetTable[5][2];  // 0x0079322c
+extern char DecorumOffsetTable[5][2];  // 0x00793238
+extern char AmmoConservationModifiers[2][2];  // 0x00793244
+extern float PilotCheckHalfRate;  // 0x007918dc
+extern int32_t PilotCheckModifierTable[2];  // 0x007932d4
+extern float DamageRateFrequency;  // 0x007918e0
+extern uint8_t AttitudeEffect[6][6];  // 0x007918e4
+extern float CombatUpdateFrequency;  // 0x007932c0
+extern float CommandUpdateFrequency;  // 0x007932c4
+extern float PilotCheckUpdateFrequency;  // 0x007932cc
+extern int32_t IncreaseCap;  // 0x00808778
+extern float MaxPilotSkill;  // 0x0080877c
+extern float MinPilotSkill;  // 0x00808750
+extern int32_t PilotJumpMod;  // 0x007e3700
+extern float SensorModifier[8];  // 0x0078eefc
+extern float SensorBaseChance;  // 0x00791908
+extern float SensorSkillFactor;  // 0x0079190c
+extern float SensorBlockingObjectModifier;  // 0x00791910
+extern float SensorShutDownMechModifier;  // 0x00791914
+extern float SensorRangeModifier[4][2];  // 0x00791918
+extern float SensorSizeModifier[3][2];  // 0x00791938
+extern float SensorBlockingTerrain[2];  // 0x00791950
+extern float SkillTry[4];  // 0x007dfe64
+extern float SensorSkill;  // 0x007dfe34
+extern float WeaponHit;  // 0x007e36e8
+
+// MCX.EXE 2.99.7.2601 @ 0x00683e00 ?loadMoverGameSystem@@YAJPAVFitIniFile@@M@Z (loadMoverGameSystem)
+int32_t loadMoverGameSystem(FitIniFile* gameSystemFile, float unused);
 
 // The mover with this part id (0x200 to 0xfff), nullptr for any other.
 Mover* getMoverFromPartId(int32_t partId);

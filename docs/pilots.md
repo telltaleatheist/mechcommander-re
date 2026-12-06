@@ -193,8 +193,8 @@ Its settings are the exe's defaults until `loadMoverGameSystem` (`0x00683e00`) r
 | `MoveMarginOfError[2]` | `0x00790e34` | 5.0, 10.0 | 3.0, 4.0 | [0] a path step's (the movers'), [1] the goal's: within it, the unit is there |
 | `GroupMoveTrailLen[2]` (`GroupMoveTrailLength`) | `0x007932fc` | 0, 1 | 1, 3 | a group's trail: [0] steps taken off per [1] places in the selection |
 
-**Quirk (kept, when ported):** the loader reads `GroupMoveTrailLength` twice. The differential tests use the exe's
-defaults, as the original's memory holds them.
+**Quirk (kept):** the loader reads `GroupMoveTrailLength` twice (`docs/movers.md`, "gamesys.fit's mover settings"). The
+differential tests use the exe's defaults, as the original's memory holds them.
 
 Failing, it puts its answer in `LastMoveCalcErr` and raises alarm 0xf with it:
 
@@ -434,8 +434,8 @@ last entry) counts at +0xd8 and earns `KillSkill[4]`, radio 0x12; an elemental (
 `KillSkill[5]`, radio 0x11; anything else counts nowhere and earns 10, radio 0x11. A target whose side
 (`getAlignment`) is within 1 of the pilot's (+0x68) earns a tenth. The points go to the gunnery skill's points
 (+0x110), added in the x87's double precision and stored as a float. A network game's server counts a kill of a
-kind (`addPilotKillStat`). `KillSkill` (six floats, Mover.obj's) is `loadMoverGameSystem`'s `KillSkillValues`, not
-ported yet (MC1-114): until it lands the table stays 0 as the program leaves it, so a kill of a mech, vehicle or
+kind (`addPilotKillStat`). `KillSkill` (six floats, Mover.obj's) is `loadMoverGameSystem`'s `KillSkillValues`, ported
+(MC1-114) but called by nothing yet (`Scenario::init` is not ported): the table stays 0 as the program leaves it, so a kill of a mech, vehicle or
 elemental adds 0 skill (anything else still adds 10, or 1). FIX (A): with no `objectList`, nothing is found
 (`handleCollision` and `handleKilledTarget`; the original called through 0), and with no unit `handleUnitMateDeath`
 has none to match (it read the part id through 0).

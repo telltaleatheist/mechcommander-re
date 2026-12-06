@@ -9,6 +9,7 @@
 
 #include "Appear/appear.h"
 #include "Lib/Heap.h"
+#include "Lib/Inifile.h"
 #include "Lib/aError.h"
 #include "Object/contact.h"
 #include "Object/cmponent.h"
@@ -683,10 +684,199 @@ int32_t Mover::getAmmoTypeStart(int32_t ammoIndex) {
 
 int32_t NumRangeRatings = 31;
 float RangeRatingIncrement = 30.0f;  // 0x0079189c
-float RefitRange = 0;                // 0x007dfe60 (bss; the game system file sets it)
+float RefitRange = 0;                // 0x007dfe60
 float RefitCostArray[3][2] = {};     // 0x007dfe74
 float RefitTime = 0;                 // 0x007dfe8c
 float RefitAmount = 0;               // 0x007dfe94
+float DelayedOrderTime = 1.0f;  // 0x00791790
+float MoveTimeOut = 30.0f;  // 0x00793304
+float MoveYieldTime = 1.5f;  // 0x00793308
+float GroupOrderGoalOffset = 127.0f;  // 0x00791794
+float MinRangeIncrement = 30.0f;  // 0x007918a0
+float MinRangeModIncrement = 10.0f;  // 0x007918a4
+float MaxWeaponRangeMod = 45.0f;  // 0x007918a8
+float WeaponFireModifiers[30] = {0.0f, -10.0f, -20.0f, -98.0f, -85.0f, -88.0f, 50.0f, 0.0f, -5.0f, -15.0f, -25.0f, 5.0f, 0.0f, -5.0f, -15.0f, 10.0f, 5.0f, 0.0f, -5.0f, 15.0f, 10.0f, 5.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};  // 0x00790cb8
+float RankVersusChassisCombatModifier[4][5] = {{0.0f, 0.0f, -5.0f, -15.0f, -25.0f}, {0.0f, 5.0f, 0.0f, -5.0f, -15.0f}, {0.0f, 10.0f, 5.0f, 0.0f, -5.0f}, {0.0f, 15.0f, 10.0f, 5.0f, 0.0f}};  // 0x00790c64
+float SkillSuccess[4] = {};  // 0x007dfeb0
+int32_t AimedFireAbort = 0;  // 0x007e36cc
+int32_t AimedFireHitTable[3] = {};  // 0x007e36c0
+float DisableAttackModifier = 10.0f;  // 0x007918ac
+float DisableGunneryModifier = 5.0f;  // 0x007918b0
+float SalvageAttackModifier = 30.0f;  // 0x007918b4
+float MaxStationaryTime = 0.0f;  // 0x007e3704
+int32_t hitLevel[2] = {10, 20};  // 0x007918bc
+float PilotingCheckFactor = 1.0f;  // 0x007918b8
+int32_t ClusterSizeSRM = 2;  // 0x007918c4
+int32_t ClusterSizeLRM = 5;  // 0x007918c8
+int32_t AntiMissileSystemStats[2][2] = {{1, 2}, {2, 2}};  // 0x007918cc
+char ProfessionalismOffsetTable[5][2] = {{10, 10}, {20, 5}, {30, 0}, {40, 5}, {100, -10}};  // 0x0079322c
+char DecorumOffsetTable[5][2] = {{10, 10}, {20, 5}, {30, 0}, {40, 5}, {100, -10}};  // 0x00793238
+char AmmoConservationModifiers[2][2] = {{50, -5}, {20, -10}};  // 0x00793244
+float PilotCheckHalfRate = 5.0f;  // 0x007918dc
+int32_t PilotCheckModifierTable[2] = {25, 25};  // 0x007932d4
+float DamageRateFrequency = 10.0f;  // 0x007918e0
+uint8_t AttitudeEffect[6][6] = {{50, 75, 5, 254, 0, 3}, {40, 60, 10, 255, 1, 5}, {30, 50, 15, 0, 2, 10}, {20, 40, 20, 1, 3, 15}, {10, 25, 25, 1, 4, 20}, {0, 0, 32, 2, 5, 128}};  // 0x007918e4
+float CombatUpdateFrequency = 0.25f;  // 0x007932c0
+float CommandUpdateFrequency = 6.0f;  // 0x007932c4
+float PilotCheckUpdateFrequency = 1.0f;  // 0x007932cc
+int32_t IncreaseCap = 0;  // 0x00808778
+float MaxPilotSkill = 0.0f;  // 0x0080877c
+float MinPilotSkill = 0.0f;  // 0x00808750
+int32_t PilotJumpMod = 0;  // 0x007e3700
+float SensorModifier[8] = {40.0f, 0.5f, 1.0f, 100.0f, -50.0f, 0.0f, -30.0f, -40.0f};  // 0x0078eefc
+float SensorBaseChance = 50.0f;  // 0x00791908
+float SensorSkillFactor = 10.0f;  // 0x0079190c
+float SensorBlockingObjectModifier = -5.0f;  // 0x00791910
+float SensorShutDownMechModifier = -50.0f;  // 0x00791914
+float SensorRangeModifier[4][2] = {{0.25f, 50.0f}, {0.15f, 20.0f}, {0.35f, 0.0f}, {0.25f, -25.0f}};  // 0x00791918
+float SensorSizeModifier[3][2] = {{25.0f, -10.0f}, {60.0f, 0.0f}, {999.0f, 15.0f}};  // 0x00791938
+float SensorBlockingTerrain[2] = {-25.0f, -5.0f};  // 0x00791950
+float SkillTry[4] = {};  // 0x007dfe64
+float SensorSkill = 0.0f;  // 0x007dfe34
+float WeaponHit = 0.0f;  // 0x007e36e8
+
+// MCX.EXE 2.99.7.2601 @ 0x00683e00 ?loadMoverGameSystem@@YAJPAVFitIniFile@@M@Z (loadMoverGameSystem)
+int32_t loadMoverGameSystem(FitIniFile* gameSystemFile, float) {
+  FitIniFile* file = gameSystemFile;
+  int32_t result = file->seekBlock("Pathfinding");
+  if (result != 0) return result;
+  int32_t longRange[3];
+  if ((result = file->readIdLongArray("LongRangeMovementEnabled", longRange, 3)) != 0) return result;
+  for (int32_t i = 0; i < 3; i++) LongRangeMovementEnabled[i] = (longRange[i] == 1);  // 0x683e51
+  if ((result = file->readIdLong("SimplePathTileRange", SimpleMovePathRange)) != 0) return result;
+  if ((result = file->readIdFloat("DelayedOrderTime", DelayedOrderTime)) != 0) return result;
+  if (file->readIdFloat("MoveTimeOut", MoveTimeOut) != 0) MoveTimeOut = 30.0f;  // 0x683ea6
+  if (file->readIdFloat("MoveYieldTime", MoveYieldTime) != 0) MoveYieldTime = 1.5f;  // 0x683ec5
+  if (file->readIdLongArray("GroupMoveTrailLength", GroupMoveTrailLen, 2) != 0) {  // 0x683ed6
+    GroupMoveTrailLen[0] = 0;
+    GroupMoveTrailLen[1] = 1;
+  }
+  if (file->readIdLongArray("GroupMoveTrailLength", GroupMoveTrailLen, 2) != 0) {  // 0x683ef9: the same key again
+    GroupMoveTrailLen[0] = 0;
+    GroupMoveTrailLen[1] = 1;
+  }
+  if ((result = file->readIdFloat("GroupOrderGoalOffset", GroupOrderGoalOffset)) != 0) return result;
+  if ((result = file->readIdFloatArray("MoveMarginOfError", MoveMarginOfError, 2)) != 0) return result;
+  for (int32_t i = 0; i < 75; i++) OverlayWeightIndex[i] = i * 9;  // 0x683f50
+  if ((result = file->readIdLongArray("OverlayCellCosts", OverlayWeightTable, 0xd2f)) != 0) return result;
+
+  if ((result = file->seekBlock("OptimumRange")) != 0) return result;
+  if ((result = file->readIdLong("NumRangeRatings", NumRangeRatings)) != 0) return result;
+  if ((result = file->readIdFloat("RangeRatingIncrement", RangeRatingIncrement)) != 0) return result;
+  if ((result = file->readIdFloat("MinRangeIncrement", MinRangeIncrement)) != 0) return result;
+  if ((result = file->readIdFloat("MinRangeModIncrement", MinRangeModIncrement)) != 0) return result;
+  if ((result = file->readIdFloat("MaxWeaponRangeMod", MaxWeaponRangeMod)) != 0) return result;
+
+  result = file->seekBlock("Mover:General");
+  Assert(result == 0, 0, "Couldn't find Mover:General block in gamesys.fit");  // 0x684029
+  result = file->readIdFloat("BlockCaptureRange", BlockCaptureRange);
+  Assert(result == 0, 0, "Couldn't find BlockCaptureRange in Mover:General block in gamesys.fit");
+  result = file->readIdFloat("RefitTime", RefitTime);
+  Assert(result == 0, 0, "Couldn't find RefitTime in Mover:General block in gamesys.fit");
+  result = file->readIdFloat("RefitRange", RefitRange);
+  Assert(result == 0, 0, "Couldn't find RefitRange in Mover:General block in gamesys.fit");
+  result = file->readIdFloat("RefitAmount", RefitAmount);
+  Assert(result == 0, 0, "Couldn't find RefitAmount in Mover:General block in gamesys.fit");
+  result = file->readIdFloat("RefitVehicleArmorCost", RefitCostArray[0][0]);
+  Assert(result == 0, 0, "Couldn't find RefitVehicleArmorCost in Mover:General block in gamesys.fit");
+  result = file->readIdFloat("RefitVehicleInternalCost", RefitCostArray[1][0]);  // 0x7dfe7c
+  Assert(result == 0, 0, "Couldn't find RefitVehicleInternalCost in Mover:General block in gamesys.fit");
+  result = file->readIdFloat("RefitVehiclePointsToAmmo", RefitCostArray[2][0]);  // 0x7dfe84
+  Assert(result == 0, 0, "Couldn't find RefitVehiclePointsToAmmo in Mover:General block in gamesys.fit");
+  result = file->readIdFloat("RefitBayArmorCost", RefitCostArray[0][1]);  // 0x7dfe78
+  Assert(result == 0, 0, "Couldn't find RefitBayArmorCost in Mover:General block in gamesys.fit");
+  result = file->readIdFloat("RefitBayInternalCost", RefitCostArray[1][1]);  // 0x7dfe80
+  Assert(result == 0, 0, "Couldn't find RefitBayInternalCost in Mover:General block in gamesys.fit");
+  result = file->readIdFloat("RefitBayAmmoCost", RefitCostArray[2][1]);  // 0x7dfe88
+  Assert(result == 0, 0, "Couldn't find RefitBayAmmoCost in Mover:General block in gamesys.fit");
+
+  if ((result = file->seekBlock("Mover:FireWeapon")) != 0) return result;
+  if (file->readIdFloatArray("WeaponFireModifiers", WeaponFireModifiers, 0x1e) == 0) {  // 0x6841ea
+    for (int32_t row = 0; row < 4; row++)
+      for (int32_t k = 0; k < 4; k++) RankVersusChassisCombatModifier[row][1 + k] = WeaponFireModifiers[7 + row * 4 + k];  // 0x6841f1
+  }
+  if ((result = file->readIdFloatArray("FireArc", FireArc, 3)) != 0) return result;
+  for (int32_t i = 0; i < 3; i++) FireArc[i] = float(double(FireArc[i]) * 0.5);  // 0x68423f
+  if ((result = file->readIdLong("AimedFireAbort", AimedFireAbort)) != 0) return result;
+  if ((result = file->readIdLongArray("AimedFireHitTable", AimedFireHitTable, 3)) != 0) return result;
+  if ((result = file->readIdFloat("DisableAttackModifier", DisableAttackModifier)) != 0) return result;
+  if ((result = file->readIdFloat("DisableGunneryModifier", DisableGunneryModifier)) != 0) return result;
+  if ((result = file->readIdFloat("SalvageAttackModifier", SalvageAttackModifier)) != 0) return result;
+  if ((result = file->readIdFloat("MaxStationaryTime", MaxStationaryTime)) != 0) return result;
+
+  if ((result = file->seekBlock("Mover:Damage")) != 0) return result;
+  if ((result = file->readIdLongArray("HitLevel", hitLevel, 2)) != 0) return result;
+  if ((result = file->readIdFloat("PilotingCheckFactor", PilotingCheckFactor)) != 0) return result;
+
+  if ((result = file->seekBlock("Components")) != 0) return result;
+  if ((result = file->readIdLong("ClusterSizeSRM", ClusterSizeSRM)) != 0) return result;
+  ClusterSizeSRM = 2;  // 0x68436b
+  if ((result = file->readIdLong("ClusterSizeLRM", ClusterSizeLRM)) != 0) return result;
+  ClusterSizeLRM = 5;  // 0x684390
+  if ((result = file->readIdLongArray("InnerSphereAntiMissile", &AntiMissileSystemStats[0][0], 2)) != 0) return result;
+  if ((result = file->readIdLongArray("ClanAntiMissile", &AntiMissileSystemStats[1][0], 2)) != 0) return result;
+
+  if ((result = file->seekBlock("Warrior")) != 0) return result;
+  if (file->readIdFloat("DefaultAttackRadius", DefaultAttackRadius) != 0) DefaultAttackRadius = 275.0f;  // 0x6843eb
+  if ((result = file->readIdFloatArray("WarriorRankScale", WarriorRankScale, 4)) != 0) return result;
+  char table[12] = {};
+  if ((result = file->readIdCharArray("ProfessionalismTable", table, 10)) != 0) return result;
+  std::memcpy(ProfessionalismOffsetTable, table, 10);  // 0x684434
+  if ((result = file->readIdCharArray("DecorumTable", table, 10)) != 0) return result;
+  std::memcpy(DecorumOffsetTable, table, 10);  // 0x68446a
+  if ((result = file->readIdCharArray("AmmoTable", table, 4)) != 0) return result;
+  std::memcpy(AmmoConservationModifiers, table, 4);  // 0x6844a5
+  if ((result = file->readIdFloat("PilotCheckHalfRate", PilotCheckHalfRate)) != 0) return result;
+  if ((result = file->readIdLongArray("PilotCheckModifiers", PilotCheckModifierTable, 2)) != 0) return result;
+  if ((result = file->readIdFloat("DamageRateFrequency", DamageRateFrequency)) != 0) return result;
+  char attitude[36];
+  if ((result = file->readIdCharArray("AttitudeEffect", attitude, 0x24)) != 0) return result;
+  std::memcpy(AttitudeEffect, attitude, 36);  // 0x684517
+  if ((result = file->readIdFloat("MovementUpdateFrequency", MovementUpdateFrequency)) != 0) return result;
+  if ((result = file->readIdFloat("CombatUpdateFrequency", CombatUpdateFrequency)) != 0) return result;
+  if ((result = file->readIdFloat("CommandUpdateFrequency", CommandUpdateFrequency)) != 0) return result;
+  if ((result = file->readIdFloat("ContactUpdateFrequency", ContactUpdateFrequency)) != 0) return result;
+  if ((result = file->readIdFloat("PilotCheckUpdateFrequency", PilotCheckUpdateFrequency)) != 0) return result;
+  if ((result = file->readIdFloatArray("FireOddsTable", FireOddsTable, 5)) != 0) return result;
+  result = file->readIdLong("SkillIncreaseCap", IncreaseCap);
+  Assert(result == 0, uint32_t(result), " Couldn't find SkillCap variable in Warrior block of gamesys.fit ");  // 0x6845cd
+  result = file->readIdFloat("SkillMax", MaxPilotSkill);
+  Assert(result == 0, uint32_t(result), " Couldn't find SkillMax variable in Warrior block of gamesys.fit ");
+  result = file->readIdFloat("SkillMin", MinPilotSkill);
+  Assert(result == 0, uint32_t(result), " Couldn't find SkillMin variable in Warrior block of gamesys.fit ");
+  result = file->readIdLong("JumpSkillMod", PilotJumpMod);
+  Assert(result == 0, uint32_t(result), " Couldn't find JumpSkillMod variable in Warrior block of gamesys.fit ");
+
+  if ((result = file->seekBlock("Sensors")) != 0) return result;
+  char automaticSuccess = 0;
+  if ((result = file->readIdChar("AutomaticSuccess", automaticSuccess)) != 0) return result;
+  SensorAutomaticSuccess = (automaticSuccess == 1);  // 0x684693
+  if ((result = file->readIdCharArray("SensorSkillMoveRange", reinterpret_cast<char*>(SensorSkillMoveRange), 4)) != 0)
+    return result;
+  if ((result = file->readIdFloatArray("SensorSkillMoveFactor", &SensorSkillMoveFactor[0][0], 8)) != 0) return result;
+  if ((result = file->readIdFloatArray("SensorModifiers", SensorModifier, 8)) != 0) return result;
+  if ((result = file->readIdFloat("BaseSensorRollTarget", SensorBaseChance)) != 0) return result;
+  if ((result = file->readIdFloat("SensorSkillFactor", SensorSkillFactor)) != 0) return result;
+  if ((result = file->readIdFloat("BlockingObjectModifier", SensorBlockingObjectModifier)) != 0) return result;
+  if ((result = file->readIdFloat("ShutdownMech", SensorShutDownMechModifier)) != 0) return result;
+  float rangeModifier[8];
+  if ((result = file->readIdFloatArray("SensorRangeModifier", rangeModifier, 8)) != 0) return result;
+  std::memcpy(SensorRangeModifier, rangeModifier, sizeof rangeModifier);  // 0x684761
+  float sizeModifier[6];
+  if ((result = file->readIdFloatArray("SizeModifier", sizeModifier, 6)) != 0) return result;
+  std::memcpy(SensorSizeModifier, sizeModifier, sizeof sizeModifier);  // 0x684797
+  int32_t masterIds[9];
+  if ((result = file->readIdLongArray("SensorMasterIDs", masterIds, 9)) != 0) return result;
+  if ((result = file->readIdFloatArray("BlockingTerrainModifiers", SensorBlockingTerrain, 2)) != 0) return result;
+
+  result = file->seekBlock("Skills");
+  if (result != 0) Fatal(uint32_t(result), "Couldn't find skill block in gamesys.fit");  // 0x6847fb
+  if ((result = file->readIdFloatArray("Skill Attempt", SkillTry, 4)) != 0) return result;
+  if ((result = file->readIdFloatArray("Skill Success", SkillSuccess, 4)) != 0) return result;
+  if ((result = file->readIdFloat("WeaponHit", WeaponHit)) != 0) return result;
+  if ((result = file->readIdFloatArray("KillSkillValues", KillSkill, 6)) != 0) return result;
+  return file->readIdFloat("Sensor Contact Skill", SensorSkill);
+}
 
 // ---- The weapons (MC1-109: what Elemental::init(FitIniFile) reaches). docs/movers.md, "The weapons".
 

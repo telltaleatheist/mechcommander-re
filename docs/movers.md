@@ -264,6 +264,51 @@ original's size (`heapObjectNew`). Ported with the elementals (MC1-109):
   destroyed); the armor locations (`MoverArmorLocation`) the armor now and most. A refit vehicle's points are its
   fifth armor location's (`docs/vehicles.md`).
 
+## gamesys.fit's mover settings (MC1-114)
+
+`loadMoverGameSystem(file, float)` (`0x00683e00`, `Mover.cpp:409`; the float is never read) reads nine blocks of
+`gamesys.fit` into globals of `Mover.obj`, `Warrior.obj`, `Mech.obj`, `Contact.obj`, `Move.obj` and `mission.obj`. Its
+one caller is `Scenario::init` (`0x007307d9`), which isn't ported, so nothing in the port calls it yet. Each global
+sits in `mover.h` (or the header it was already in) with its address; the table has the key each takes.
+
+| Block | Keys, in the order read (a global that was already in the port has its header) |
+|---|---|
+| `Pathfinding` | `LongRangeMovementEnabled` (3 flags), `SimplePathTileRange` (`SimpleMovePathRange`), `DelayedOrderTime`, `MoveTimeOut`, `MoveYieldTime`, `GroupMoveTrailLength` (twice), `GroupOrderGoalOffset`, `MoveMarginOfError`, `OverlayCellCosts` (3375 words, `OverlayWeightTable`) |
+| `OptimumRange` | `NumRangeRatings`, `RangeRatingIncrement`, `MinRangeIncrement`, `MinRangeModIncrement`, `MaxWeaponRangeMod` |
+| `Mover:General` | `BlockCaptureRange`, `RefitTime`, `RefitRange`, `RefitAmount`, `RefitVehicleArmorCost` (`RefitCostArray[0][0]`), `RefitVehicleInternalCost` (`[1][0]`), `RefitVehiclePointsToAmmo` (`[2][0]`), `RefitBayArmorCost` (`[0][1]`), `RefitBayInternalCost` (`[1][1]`), `RefitBayAmmoCost` (`[2][1]`) |
+| `Mover:FireWeapon` | `WeaponFireModifiers` (30), `FireArc`, `AimedFireAbort`, `AimedFireHitTable`, `DisableAttackModifier`, `DisableGunneryModifier`, `SalvageAttackModifier`, `MaxStationaryTime` |
+| `Mover:Damage` | `HitLevel` (`hitLevel`), `PilotingCheckFactor` |
+| `Components` | `ClusterSizeSRM`, `ClusterSizeLRM`, `InnerSphereAntiMissile` (`AntiMissileSystemStats[0]`), `ClanAntiMissile` (`[1]`) |
+| `Warrior` | `DefaultAttackRadius`, `WarriorRankScale`, `ProfessionalismTable`, `DecorumTable`, `AmmoTable`, `PilotCheckHalfRate`, `PilotCheckModifiers`, `DamageRateFrequency`, `AttitudeEffect`, `MovementUpdateFrequency`, `CombatUpdateFrequency`, `CommandUpdateFrequency`, `ContactUpdateFrequency`, `PilotCheckUpdateFrequency`, `FireOddsTable`, `SkillIncreaseCap` (`IncreaseCap`), `SkillMax` (`MaxPilotSkill`), `SkillMin` (`MinPilotSkill`), `JumpSkillMod` (`PilotJumpMod`) |
+| `Sensors` | `AutomaticSuccess` (`SensorAutomaticSuccess`), `SensorSkillMoveRange`, `SensorSkillMoveFactor`, `SensorModifiers` (`SensorModifier`), `BaseSensorRollTarget` (`SensorBaseChance`), `SensorSkillFactor`, `BlockingObjectModifier` (`SensorBlockingObjectModifier`), `ShutdownMech` (`SensorShutDownMechModifier`), `SensorRangeModifier`, `SizeModifier` (`SensorSizeModifier`), `SensorMasterIDs` (read, kept nowhere), `BlockingTerrainModifiers` (`SensorBlockingTerrain`) |
+| `Skills` | `Skill Attempt` (`SkillTry`), `Skill Success` (`SkillSuccess`), `WeaponHit`, `KillSkillValues` (`KillSkill`), `Sensor Contact Skill` (`SensorSkill`) |
+
+How it answers:
+
+- A failed read or block answers its code at once (`0x68486e`), and what it had read stays written. All 0 is a full read; the
+  answer is the last read's.
+- Four reads fall back instead: `MoveTimeOut` to 30.0, `MoveYieldTime` to 1.5, `DefaultAttackRadius` to 275.0 and
+  `GroupMoveTrailLength` to 0 and 1.
+- Missing, `Mover:General` and each of its keys, and `SkillIncreaseCap`, `SkillMax`, `SkillMin` and `JumpSkillMod`, are
+  Asserts that go on (the last four report the read's code); the `Skills` block's is a Fatal that goes on.
+  `WeaponFireModifiers` missing isn't an error: it goes on without its copy below.
+- The game's globals hold the exe's values until it runs (`mover.cpp`'s initial values), as the original's memory does.
+
+What it does with what it reads:
+
+- `LongRangeMovementEnabled`: each flag is 1 only for a 1 in the file.
+- `OverlayWeightIndex[i]` is set to `9 * i` (75 entries) before `OverlayCellCosts` is read.
+- `WeaponFireModifiers` words 7 to 22 are copied, four a row, into columns 1 to 4 of
+  `RankVersusChassisCombatModifier` (4 rows of 5, `0x00790c64`).
+- `FireArc`'s three are halved (`float(double * 0.5)`).
+- `ClusterSizeSRM` and `ClusterSizeLRM` are set to 2 and 5 right after each is read, over what the file said (the shipped
+  file says 1 and 5). **Quirk, kept.**
+- `GroupMoveTrailLength` is read twice. **Quirk, kept.**
+- The three `Warrior` tables are read through a 12-byte local and copied: 10 bytes each to `ProfessionalismOffsetTable` and
+  `DecorumOffsetTable`, 4 to `AmmoConservationModifiers`; `AttitudeEffect` is 36 bytes. `SensorRangeModifier` (8 floats) and
+  `SizeModifier` (6) are read to a local and copied.
+- `AutomaticSuccess` is 1 only for a 1.
+
 ## What isn't ported yet
 
 The pilot is ported (MC1-96, `docs/pilots.md`): a mover calls its pilot's `setTeam`, `setVehicle`, `pausePath`,
@@ -315,4 +360,6 @@ Each is listed in `docs/fixes.md` and tested in `tests/test_mover_bounds.cpp` un
   start in the area's sector. It compares the answers, the goal cells and escape goals, the map's cells, `goalMap`, the
   pathfinder's globals and tables, `getPathCost`'s calls, and the heaps. Not every search finds a way (a mover with
   no speed, a goal it can't reach); about one path in eight and one escape in six do.
+- `tests/differential/test_mover_gs.py` (`diff_mover_gs`, about 2 minutes): `loadMoverGameSystem` on the disc's `gamesys.fit` (read through the fast file as the game reads it), on a copy of it with each key line taken out, each block renamed and each key's numbers drawn anew (three times over) in turn, and on 300 copies with a few keys taken out and numbers drawn anew. Before the first load, and after each: every global it sets (all 69 listed in `probe_mover_gs.cpp`), the answer, and the Assert and Fatal reports.
+- `tests/test_mover_gs_bounds.cpp`: a `gamesys.fit` of the test's (every value different), then keys and blocks missing, the defaults and where the read stops, and the flags, plain and under the address sanitizer.
 - `tests/test_mover_bounds.cpp`: the guards above.

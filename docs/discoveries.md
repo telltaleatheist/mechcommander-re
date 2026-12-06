@@ -1491,3 +1491,10 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
   positions are 50 times (cos plus sin) and (cos minus sin) of a step of 72 degrees, so the ring comes out turned a
   quarter and about 40 percent wider than meant (70 meters out).
 - An elemental riding a carrier can't be attacked itself: an attack on it goes to its carrier.
+
+## Cluster sizes that can't be changed
+
+`gamesys.fit` has `ClusterSizeSRM` and `ClusterSizeLRM` (the shipped file says 1 and 5). The game reads them and then
+sets the two to 2 and 5 itself, right after each read, and nothing else writes them: changing the numbers in the file
+changes nothing (`docs/movers.md`, "gamesys.fit's mover settings"). The same loader also reads `GroupMoveTrailLength`
+twice, which changes nothing.

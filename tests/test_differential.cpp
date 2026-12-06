@@ -149,3 +149,4 @@ TEST(diff_elementals) { EXPECT(run_script("test_elementals.py")); }
 TEST(diff_marines) { EXPECT(run_script("test_marines.py")); }
 TEST(diff_gvehicles) { EXPECT(run_script("test_gvehicles.py")); }
 TEST(diff_gvmove) { EXPECT(run_script("test_gvmove.py")); }
+TEST(diff_mover_gs) { EXPECT(run_script("test_mover_gs.py")); }
