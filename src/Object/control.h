@@ -53,9 +53,8 @@ class Control {
 class Appearance;
 class MechWarrior;
 
-// The parts of the movers and their pilots that the controls and dynamics reach whose functions and classes are not
-// ported yet: hooks until they are. FIX (A): the original reads and writes the mech's fields and calls the mover's
-// own virtual functions and the pilot's directly. docs/objects.md, "Control".
+// FIX (A): the original reads and writes the mech's fields and calls the mover's own virtual functions and the
+// pilot's directly. docs/objects.md, "Control".
 struct MoverHooks {
   // A mech's field at its original offset (+0x8d0, +0x8d4, an int), and setting one.
   int32_t (*field)(GameObject* mover, int32_t offset) = nullptr;
