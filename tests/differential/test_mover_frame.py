@@ -4,7 +4,7 @@ its target), updateCriticalHitChunks and updateRadioChunks (the pilot's radio, t
 
     .venv/bin/python tests/differential/test_mover_frame.py [rounds]
 
-Each round: a world (the time, the turn, the damage frequency, the map's size, the ground's height, a weapon seed), a
+On a mission's map (Achilles, loaded on both sides as test_terrain.py loads it). Each round: a world (the time, the turn, the damage frequency, a weapon seed), a
 Mover (a stand-in whose isWeaponIndex, handleWeaponFire and the unpack's isWeaponMissile are logged on both sides) with
 random lists and counts, a pilot (a real MechWarrior with a radio that says nothing: its alarm record and the
 timestamps the radio keeps are compared), a network roster of movers, and an object list holding some of the parts
@@ -24,20 +24,20 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from fastfiles import scratch  # noqa: E402
-from original import Original, finish, load_probe  # noqa: E402
+from original import finish  # noqa: E402
+from terrain import Fail, Terrains  # noqa: E402
 
 EVENTS_TURN, SCENARIO_TIME, DAMAGE_FREQ, TARGET_ROLO = 0x007f09c0, 0x007f09c4, 0x007918e0, 0x00791798
-METERS_MAP_SIDE, METERS_PER_CELL, CUR_CHUNK = 0x00809f40, 0x00808014, 0x007dfe38
+CUR_CHUNK = 0x007dfe38
 MPLAYER, OBJECT_LIST = 0x007a9e2c, 0x007e3718
-ASSERT, FATAL, DEBUG_CHUNK, ELEVATION = 0x00644250, 0x00644180, 0x00661ee0, 0x006ba540
+ASSERT, FATAL, DEBUG_CHUNK = 0x00644250, 0x00644180, 0x00661ee0
 FNS = (0x006873d0, 0x00687760, 0x00687b70, 0x00687c90)
 WIDTH = 16
 I32, F, P = ctypes.c_int32, ctypes.c_float, ctypes.c_void_p
 PI64, PU8 = ctypes.POINTER(ctypes.c_int64), ctypes.c_char_p
 SIGNATURES = {
     'probe_mf_reset': ([ctypes.c_char_p], None), 'probe_mf_unhook': ([], None),
-    'probe_mf_world': ([F, I32, F, F, F, F, I32], None),
+    'probe_mf_world': ([F, I32, F, I32], None),
     'probe_mf_mover_new': ([I32, I32], P), 'probe_mf_roster': ([I32, P], None),
     'probe_mf_list': ([ctypes.POINTER(P), I32], None),
     'probe_mf_mover_set': ([P, PU8, P], None), 'probe_mf_mover_get': ([P, PU8], None),
@@ -46,10 +46,6 @@ SIGNATURES = {
     'probe_mf_current_clear': ([], None), 'probe_mf_call': ([P, I32, I32], I32), 'probe_mf_log': ([PI64, I32], I32),
 }
 M64 = (1 << 64) - 1
-
-
-class Fail(Exception):
-    pass
 
 
 def f32(x):
@@ -66,19 +62,18 @@ def close(a, c, rel=2e-5):
     return a == c or abs(a - c) <= rel * max(1.0, abs(a), abs(c))
 
 
-class Frame:
+class Frame(Terrains):
     def __init__(self):
-        self.probe = load_probe()
-        self.folder = str(scratch('mover-frame')).encode()
+        super().__init__()
         for name, (args, res) in SIGNATURES.items():
             fn = getattr(self.probe, name)
             fn.argtypes, fn.restype = args, res
-        o = self.o = Original()
+        o = self.o
         self.log = []
         self.ids = {}
-        self.calls = 0
+        self.steps = 0
         self.tried = {}
-        self.seen = set()
+        self.hit = set()
         self.pool, self.used = {}, {}
         self.seed = 0
         vt = self.vt = o.alloc(0x400)
@@ -103,18 +98,17 @@ class Frame:
             e = o.read(a, 120)
             return e[:e.index(b'\0')] if b'\0' in e else e
         def assert_(o):
+            if o.arg(0) != 0:
+                return 0
             text = cstr(o.arg(2))
             code = 9
             for k, name in ((1, b'NULL Mover Target'), (2, b'NULL Terrain Target'), (3, b'NULL Special Target')):
                 if name in text:
                     code = k
             self.entry(0, 0xa55, code)
-        o.stub_function(ASSERT, assert_)
-        o.stub_function(FATAL, lambda o: self.entry(0, 0xa55, 4))
+        o.stubs[ASSERT] = (assert_, 0)
+        o.stubs[FATAL] = (lambda o: self.entry(0, 0xa55, 4), 0)
         o.stub_function(DEBUG_CHUNK, lambda o: self.entry(0, 0xdb6))
-        # The ground: ScenarioMap::getTerrainElevation answers one number a round, from this slot.
-        self.ground = o.alloc(4)
-        o.write(ELEVATION, b'\xd9\x05' + struct.pack('<I', self.ground) + b'\xc2\x0c\x00')
 
     def block(self, size):
         """A block for this round's objects: each round's reuse the last's."""
@@ -139,12 +133,14 @@ class Frame:
         orig, self.log = self.log, []
         for e in orig:
             if e[1] == 0xa55:
-                self.seen.add(('assert', e[2]))
+                self.hit.add(('assert', e[2]))
             if e[1] == 0x32c:
-                self.seen.add(('fire', 'point' if e[4] else 'object' if e[3] else 'nothing'))
+                self.hit.add(('fire', 'point' if e[4] else 'object' if e[3] else 'nothing'))
         if len(orig) != len(port):
-            raise Fail(f'{what}: calls original {[tuple(hex(x) for x in e[:3]) for e in orig]}, '
-                       f'port {[tuple(hex(x) for x in e[:3]) for e in port]}')
+            k = next((i for i, (a, c) in enumerate(zip(orig, port)) if tuple(x & 0xffffffff for x in a) != c), min(len(orig), len(port)))
+            raise Fail(f'{what}: {len(orig)} calls in the original, {len(port)} in the port; first difference at {k}: '
+                       f'original {[tuple(hex(x) for x in e[:3]) for e in orig[k:k + 3]]}, '
+                       f'port {[tuple(hex(x) for x in e[:3]) for e in port[k:k + 3]]}')
         for a, c in zip(orig, port):
             a = tuple(x & 0xffffffff for x in a)
             if a[1] == 0x32c and c[1] == 0x32c:
@@ -165,17 +161,11 @@ class Frame:
         t = f32(rng.uniform(0, 300))
         turn = rng.choice((0, 1, 5))
         freq = f32(rng.choice((2.0, 5.0, 10.0, 12.5)))
-        side = f32(rng.choice((7680.0, 3840.0, 4096.0)))
-        cell = f32(rng.choice((128.0, 64.0, 100.0)))
-        ground = f32(rng.uniform(-100, 900))
         self.t, self.freq = t, freq
-        p.probe_mf_world(t, turn, freq, side, cell, ground, self.seed)
+        p.probe_mf_world(t, turn, freq, self.seed)
         o.u32(EVENTS_TURN, turn)
         o.write(SCENARIO_TIME, struct.pack('<f', t))
         o.write(DAMAGE_FREQ, struct.pack('<f', freq))
-        o.write(METERS_MAP_SIDE, struct.pack('<f', side))
-        o.write(METERS_PER_CELL, struct.pack('<f', cell))
-        o.write(self.ground, struct.pack('<f', ground))
 
     def decode(self, word, numOther):
         """The part a shot names (types 1 and 2) or the roster index (0), as WeaponFireChunk::unpack says."""
@@ -197,7 +187,7 @@ class Frame:
 
     def round(self, rng, n):
         o, p = self.o, self.probe
-        p.probe_mf_reset(self.folder)
+        p.probe_mf_reset(str(self.folder).encode())
         self.ids = {}
         self.used = {}
         self.world(rng)
@@ -287,7 +277,7 @@ class Frame:
         arr = (P * max(1, len(objs_p)))(*objs_p)
         p.probe_mf_list(arr, len(objs_p))
         for step in range(n):
-            self.call(rng, step)
+            self.step_call(rng, step)
 
     def pilot_state(self, rng, pilot, pp):
         o = self.o
@@ -308,7 +298,7 @@ class Frame:
         o.write(pilot + 0xa84 + 2 * 0x2c, bytes(buf[0x1c:]))
         self.probe.probe_mf_pilot_set(pp, bytes(buf), state)
 
-    def call(self, rng, step):
+    def step_call(self, rng, step):
         o, p = self.o, self.probe
         fn = rng.randrange(4)
         if fn == 0 and not self.pp:
@@ -326,7 +316,7 @@ class Frame:
         except Exception as e:
             raise Fail(f'{what}: the original stopped: {e} (eip {o.uc.reg_read(__import__("unicorn").x86_const.UC_X86_REG_EIP):#x})') from e
         got = p.probe_mf_call(self.pm, fn, which)
-        self.calls += 1
+        self.steps += 1
         if fn and ctypes.c_int32(eax).value != got:
             raise Fail(f'{what}: answer original {ctypes.c_int32(eax).value}, port {got}')
         self.compare_log(what)
@@ -334,7 +324,7 @@ class Frame:
         if self.pilot:
             now = o.read(self.pilot + 0x40, 0x1c) + o.read(self.pilot + 0xa84 + 2 * 0x2c, 0x2c)
             if now != self.before:
-                self.seen.add(('pilot', fn, 'radio' if now[:0x1c] != self.before[:0x1c] else 'alarm'))
+                self.hit.add(('pilot', fn, 'radio' if now[:0x1c] != self.before[:0x1c] else 'alarm'))
             self.before = now
 
     def compare_state(self, what):
@@ -376,8 +366,10 @@ def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 600
     rng = random.Random(14701)
     t = Frame()
-    t.probe.probe_mf_reset(t.folder)
     try:
+        if t.load('Achilles') != 0:
+            raise Fail('Achilles: the map did not load')
+        t.probe.probe_mf_reset(str(t.folder).encode())
         for _ in range(rounds):
             t.round(rng, rng.randrange(3, 9))
     except Fail as e:
@@ -387,11 +379,11 @@ def main():
     missed = [str(k) for k in (0, 1, 2, 3, (1, 0), (1, 1), (2, 0), (2, 1), (3, 0), (3, 1)) if k not in t.tried]
     for want in (('assert', 1), ('assert', 2), ('assert', 3), ('fire', 'point'), ('fire', 'object'), ('pilot', 0, 'alarm'),
                  ('pilot', 3, 'radio')):
-        if want not in t.seen:
+        if want not in t.hit:
             missed.append(str(want))
     if missed:
         finish(False, f'FAIL: never reached: {", ".join(missed)} (test bug)')
-    finish(True, f'ok: {rounds} movers, {t.calls} calls of the four per-frame functions: as the original')
+    finish(True, f'ok: {rounds} movers, {t.steps} calls of the four per-frame functions: as the original')
 
 
 if __name__ == '__main__':

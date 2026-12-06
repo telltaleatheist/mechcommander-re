@@ -236,7 +236,9 @@ The AI's controls call `updateDamageTakenRate` (vtable +0x1f8); the network's ca
   unit has not got (`isWeaponIndex`, slot +0x2c8) is skipped. `TargetRolo` takes the target type. Type 0 finds its
   target in MPlayer's roster, types 1 and 2 by their part id in the object list; none found is an Assert (a dump is
   written first, the texts say Mover, Terrain or Special target) and the shot is still fired at none. Type 3 fires
-  at the middle of its map cell, with the ground's height there. The shot goes through `handleWeaponFire` (slot
+  at the middle of its map cell, with the ground's height there (`GameMap`'s `getTerrainElevation`, `0x006ba540`).
+  The original passes the point's z from its stack slot `[ebp-0x10]`, never written before the call; the function
+  writes that slot before it reads it, so it has no effect. The shot goes through `handleWeaponFire` (slot
   +0x32c) with the entry angle from a table (0, 180, -90, 90 degrees; none for a cell). The list is emptied.
 - **`updateCriticalHitChunks`** (`0x00687b70`): empties the list (+0x670). A mech's own (`0x0067f0d0`) is for the
   mechs.
@@ -365,7 +367,7 @@ Each is listed in `docs/fixes.md` and tested in `tests/test_mover_bounds.cpp` un
 - No pilot: `updatePathLock`, `bounceToAdjCell`'s pause, `pathJump` and `calcMoveGoal` read its fields as 0.
 - `updateDamageTakenRate`: no pilot, no alarm (the original raises it through 0). `updateWeaponFireChunks`: no
   network game, an index outside MPlayer's table or no object list names no target: the Assert, then a shot at none
-  (the original read through 0, or past the table: its +0xc4 table).
+  (the original read through 0, or past the table: its +0xc4 table); no `GameMap`, a cell's ground is at 0.
 - `getFireRange(-2)`: no inventory, an index past it, or a component id past the list answers -1.
 - `MoverGroup::getMovers` copies no more than the 12 it holds.
 - `ScenarioMap::setCellPathLocked` and `getCellPathLocked` on a tile outside the map's memory write nothing and answer

@@ -35,7 +35,6 @@ int64_t bitsOf(float f) {
 }
 
 int32_t seedValue = 0;
-float elevation = 0;
 std::vector<Mover*> roster24;
 
 class MFObj : public Mover {
@@ -79,7 +78,6 @@ PROBE void probe_mf_reset(const char* writeFolder) {
     return (w * 7 + seedValue) & 1;
   };
   weaponChunkHooks.writeDebugFile = [](const char*, const char*) { L(0, 0xdb6); };
-  gameObjectHooks.terrainElevation = [](vector_3d) { return elevation; };
   assertHooks.stopMovies = [] {};
   assertHooks.symbolFromAddress = [](uint32_t) { return ""; };
   assertHooks.locationFromAddress = [](uint32_t) { return ""; };
@@ -104,19 +102,14 @@ PROBE void probe_mf_reset(const char* writeFolder) {
 PROBE void probe_mf_unhook() {
   warriorHooks = WarriorHooks{};
   weaponChunkHooks = WeaponChunkHooks{};
-  gameObjectHooks.terrainElevation = nullptr;
   objectList = nullptr;
 }
 
-// The world: the time, the turn, the damage frequency, the map's side and cell, the ground's height, the weapon seed.
-PROBE void probe_mf_world(float scenarioTime, int32_t turn, float frequency, float side, float cell, float ground,
-                          int32_t seed) {
+// The world: the time, the turn, the damage frequency, the weapon seed.
+PROBE void probe_mf_world(float scenarioTime, int32_t turn, float frequency, int32_t seed) {
   events.scenarioTime = scenarioTime;
   events.turn = turn;
   DamageRateFrequency = frequency;
-  Terrain::metersMapSide = side;
-  MetersPerCell = cell;
-  elevation = ground;
   seedValue = seed;
 }
 

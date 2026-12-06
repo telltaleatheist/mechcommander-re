@@ -443,8 +443,8 @@ TEST(mover_damage_rate_without_a_pilot) {
 }
 
 // updateWeaponFireChunks naming a mover with no network game or a roster index past MPlayer's table, and a terrain
-// object or special target with no object list: the original reads through address 0 or past the table. The port
-// asserts (as the original does for a missing target) and fires at none.
+// object or special target with no object list, a cell with no map: the original reads through address 0 or past the
+// table. The port asserts (as the original does for a missing target) and fires at none, the cell's ground at 0.
 TEST(mover_weapon_fire_chunks_without_a_roster_or_object_list) {
   World world;
   QuietAsserts quiet;
@@ -453,15 +453,20 @@ TEST(mover_weapon_fire_chunks_without_a_roster_or_object_list) {
   warriorHooks = WarriorHooks{};
   objectList = nullptr;
   auto* m = ::new FireMover;
-  m->numWeaponFireChunks[1] = 4;
+  ScenarioMap* const savedMap = GameMap;
+  GameMap = nullptr;
+  m->numWeaponFireChunks[1] = 5;
   m->weaponFireChunks[1][0] = 0u | (3u << 8);            // a mover, roster index 3, no network
   m->weaponFireChunks[1][1] = 1u | (5u << 8);            // a terrain object, no list
   m->weaponFireChunks[1][2] = 2u | (7u << 8);            // a special target, no list
   m->weaponFireChunks[1][3] = 0u | (0x1fu << 8);         // a mover, index 31, past the table
+  m->weaponFireChunks[1][4] = 3u | (0x405u << 8);        // a map cell, no map
   m->numRadioChunks[1] = 0;
   EXPECT(m->updateWeaponFireChunks(1) == 0);
-  EXPECT(m->shots.size() == 4);
-  for (const auto& shot : m->shots) EXPECT(shot.first == nullptr && !shot.second);
+  EXPECT(m->shots.size() == 5);
+  for (size_t i = 0; i < 4; ++i) EXPECT(m->shots[i].first == nullptr && !m->shots[i].second);
+  EXPECT(m->shots[4].first == nullptr && m->shots[4].second);
+  GameMap = savedMap;
   EXPECT(m->numWeaponFireChunks[1] == 0);
   warriorHooks = savedWarrior;
   objectList = savedList;

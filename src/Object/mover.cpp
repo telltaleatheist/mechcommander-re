@@ -509,10 +509,9 @@ void Mover::playMessage(int32_t message, int32_t send) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006873d0 ?updateDamageTakenRate@Mover@@UAEXXZ (Mover::updateDamageTakenRate)
-// Each DamageRateFrequency seconds: the damage taken since, per DamageRateFrequency, above 10 raises the pilot's alarm
-// 2 (damage taken rate) with it as the cause; the tally starts again. docs/movers.md, "Each frame".
+// docs/movers.md, "Each frame".
 void Mover::updateDamageTakenRate() {
-  if (!(damageRateCheckTime >= events.scenarioTime)) {  // (a NaN time is taken as past)
+  if (!(damageRateCheckTime >= events.scenarioTime)) {
     const int32_t rate = crt_ftol(double(damageRateTally) / double(DamageRateFrequency));
     if (rate > 10 && pilot != nullptr) pilot->triggerAlarm(2, uint32_t(rate));  // FIX (A): no pilot, no alarm
     damageRateCheckTime = float(double(DamageRateFrequency) + double(damageRateCheckTime));
@@ -521,11 +520,7 @@ void Mover::updateDamageTakenRate() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00687760 ?updateWeaponFireChunks@Mover@@UAEJJ@Z (Mover::updateWeaponFireChunks)
-// Each shot another machine sent for this unit's weapons (list which), unpacked into CurMoverWeaponFireChunk and
-// fired through handleWeaponFire at its target: a roster mover, a terrain object or special target found by its part
-// id, or a map cell's ground. A weapon the unit has not got is skipped. The list is emptied. Answers 0.
-// FIX (A): no objectList, no network game, or an index outside MPlayer's table names no target (the original read
-// through 0 or past the table).
+// docs/movers.md, "Each frame". FIX (A): no objectList, no network game, an index outside MPlayer's table or no GameMap.
 int32_t Mover::updateWeaponFireChunks(int32_t which) {
   static const float entryAngles[4] = {0.0f, 180.0f, -90.0f, 90.0f};  // 0x00791958
   if (numWeaponFireChunks[which] < 1) {
@@ -566,12 +561,11 @@ int32_t Mover::updateWeaponFireChunks(int32_t which) {
         }
         break;
       case 3: {
-        // The cell's middle on the map (its row and column, 53-bit intermediates), the ground there.
         const double half = double(Terrain::metersMapSide) * 0.5;
-        vector_3d at;
+        vector_3d at{};
         at.x = float((double(chunk.targetCellRC[1]) + 0.5) * double(MetersPerCell) - half);
         at.y = float((half - double(chunk.targetCellRC[0]) * double(MetersPerCell)) - double(MetersPerCell) * 0.5);
-        at.z = gameObjectHooks.terrainElevation != nullptr ? gameObjectHooks.terrainElevation(at) : 0.0f;
+        if (GameMap != nullptr) at.z = GameMap->getTerrainElevation(at);  // FIX (A): no map, the ground at 0
         handleWeaponFire(weapon, nullptr, &at, chunk.hit, 0.0f, chunk.numMissiles, chunk.numMissilesHit, 0, 0);
         continue;
       }
@@ -587,15 +581,14 @@ int32_t Mover::updateWeaponFireChunks(int32_t which) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00687b70 ?updateCriticalHitChunks@Mover@@UAEJJ@Z (Mover::updateCriticalHitChunks)
-// The list is emptied (a mech's own, 0x0067f0d0, uses it first). Answers 0.
+// A mech's own is 0x0067f0d0.
 int32_t Mover::updateCriticalHitChunks(int32_t which) {
   numCriticalHitChunks[which] = 0;
   return 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00687c90 ?updateRadioChunks@Mover@@UAEJJ@Z (Mover::updateRadioChunks)
-// A unit this machine runs plays each message waiting in the list (which); the list is emptied. The second list's
-// messages start 7 bytes after the first's, as the original indexes them. Answers 0.
+// +0x780 is indexed 7 * which.
 int32_t Mover::updateRadioChunks(int32_t which) {
   if (localMoverId >= 0) {
     const uint8_t* messages = &radioChunks[0][0] + which * 7;
