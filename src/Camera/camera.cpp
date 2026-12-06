@@ -988,6 +988,7 @@ void useViewWindows() {
     x = view->lastEvent.x - object->globalX();
     return int32_t(1);
   };
+  // camera list's destroyWindow 0x006b0a80
   cameraHooks.destroyWindow = [](Camera* camera) {
     viewWindow* view = viewOf(camera);
     view->destroy();

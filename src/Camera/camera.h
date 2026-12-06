@@ -82,6 +82,7 @@ class Camera {
   static void* operator new(size_t size) noexcept;
   static void operator delete(void* p);
 
+  // vtable 0x0078069c
   virtual ~Camera() = default;
   // MCX.EXE 2.99.7.2601 @ 0x006ae550 ?init@Camera@@UAEJPAUCamData@@H@Z (Camera::init)
   virtual int32_t init(CamData* data, int32_t hasTarget);
@@ -115,6 +116,7 @@ class TerrainCamera : public Camera {
 struct CameraHooks {
   vector_3d (*objectPosition)(void* object) = nullptr;
   void* (*findObject)(int32_t part, int32_t objectId) = nullptr;
+  // update following its target, 0x006aebc0 to 0x006af339
   int32_t (*followTarget)(Camera* camera, vector_3d& pos) = nullptr;
   int32_t (*makeWindow)(Camera* camera, uint32_t left, uint32_t top, uint32_t right, uint32_t bottom,
                         int32_t cameraId) = nullptr;

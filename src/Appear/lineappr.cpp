@@ -15,6 +15,7 @@
 #include "crt/ftol.h"
 
 // MCX.EXE 2.99.7.2601 @ 0x006acb50 ?init@LineAppearanceType@@UAEJPAVFile@@KJ@Z (LineAppearanceType::init)
+// vtable 0x00780308
 int32_t LineAppearanceType::initLine(PacketFile* file, uint32_t size, int32_t) { return loadIniFile(file, size); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006acb70 ?loadIniFile@LineAppearanceType@@QAEJPAVFile@@K@Z (LineAppearanceType::loadIniFile)

@@ -37,6 +37,7 @@ class Appearance {
   // MCX.EXE 2.99.7.2601 @ 0x006512a0 ??_EAppearance@@UAEPAXI@Z (Appearance's deleting destructor): init(0, 0).
   virtual ~Appearance() { Appearance::init(nullptr, nullptr); }
 
+  // vtable 0x0077cb18
   // MCX.EXE 2.99.7.2601 @ 0x00651220 ?init@Appearance@@UAEJPAVAppearanceType@@PAVGameObject@@@Z (Appearance::init)
   virtual int32_t init(AppearanceType* type, GameObject* obj);
   // MCX.EXE 2.99.7.2601 @ 0x00651240 ?destroy@Appearance@@UAEXXZ (Appearance::destroy): init(0, 0), through the vtable

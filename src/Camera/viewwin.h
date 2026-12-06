@@ -8,6 +8,7 @@
 
 class Camera;
 
+// vtable 0x0078054c
 class viewWindow : public aTitleWindow {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x500); }
@@ -42,6 +43,7 @@ class viewWindow : public aTitleWindow {
   aEvent lastEvent{};              // +0x4d8
 };
 
+// vtable 0x007803e4
 class aMainWindow : public aHolderObject {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x4c8); }

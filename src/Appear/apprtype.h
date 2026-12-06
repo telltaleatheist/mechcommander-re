@@ -42,6 +42,7 @@ class AppearanceType {
 // FIX (A): docs/fixes.md (SpriteManager::forgetOwner).
   virtual ~AppearanceType();
 
+  // vtable 0x007803c8
   virtual int32_t init(PacketFile* file, uint32_t size, int32_t keepIt);
   virtual void destroy();
   virtual void removeShape(Shape* shape);

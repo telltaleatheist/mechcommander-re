@@ -13,6 +13,7 @@ struct CameraNode : Link {
   ~CameraNode() override = default;
 };
 
+// vtable 0x007841dc
 class CameraList : public LinkedList {
  public:
   int32_t currentClass = -1;      // +0x0c

@@ -208,4 +208,5 @@ void gos_PauseChannel(int32_t channel);
 // MCX.EXE 2.99.7.2601 @ 0x00757850 ?gos_GetChannelStatus@@YA?AW4gosEnum_ChannelStatus@@H@Z
 gosEnum_ChannelStatus gos_GetChannelStatus(int32_t channel);
 
+// MouseTimer's refill 0x0061ef6f
 void serviceStreams();
