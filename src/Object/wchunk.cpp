@@ -681,9 +681,10 @@ void WeaponHitChunk::unpack() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00664490 ?equalTo@WeaponHitChunk@@QAEHPAV1@@Z (WeaponHitChunk::equalTo)
+// The damages compare as the x87 does (fcomp, test C3): a NaN on either side counts as equal.
 int32_t WeaponHitChunk::equalTo(WeaponHitChunk* chunk) {
   if (targetType != chunk->targetType || targetId != chunk->targetId || cause != chunk->cause ||
-      damage != chunk->damage || entryAngle != chunk->entryAngle || refit != chunk->refit ||
+      damage < chunk->damage || damage > chunk->damage || entryAngle != chunk->entryAngle || refit != chunk->refit ||
       hitLocation != chunk->hitLocation) {
     DebugWeaponHitChunk(this, chunk);
     return 0;

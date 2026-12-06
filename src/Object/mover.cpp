@@ -25,6 +25,7 @@
 #include "abl/ablgame.h"
 #include "crt/acos.h"
 #include "crt/ftol.h"
+#include "crt/x87cmp.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "main.h"
@@ -681,6 +682,11 @@ int32_t Mover::getAmmoTypeStart(int32_t ammoIndex) {
 }
 
 int32_t NumRangeRatings = 31;
+float RangeRatingIncrement = 30.0f;  // 0x0079189c
+float RefitRange = 0;                // 0x007dfe60 (bss; the game system file sets it)
+float RefitCostArray[3][2] = {};     // 0x007dfe74
+float RefitTime = 0;                 // 0x007dfe8c
+float RefitAmount = 0;               // 0x007dfe94
 
 // ---- The weapons (MC1-109: what Elemental::init(FitIniFile) reaches). docs/movers.md, "The weapons".
 
@@ -1397,4 +1403,96 @@ int32_t Mover::calcEscapePath(MovePath* path, vector_3d start, vector_3d goal, i
   JumpOnBlocked = 0;
   FindingEscapePath = 0;
   return result;
+}
+
+// ---- Refit and the range it likes to fight at (MC1-108). docs/movers.md, "Refit"; docs/pilots.md.
+
+// MCX.EXE 2.99.7.2601 @ 0x0068c310 ?needsRefit@Mover@@UAEHH@Z (Mover::needsRefit)
+// A mech (class 2) with no refit under way: armor or structure short unless ammoOnly, or an ammo type short. A
+// destroyed arm (locations 4 and 5) is skipped whole: no use mending it, nor its armor. A location past the body
+// list (0x68c34d) has its armor checked only.
+int32_t Mover::needsRefit(int32_t ammoOnly) {
+  if (refitPartner != nullptr || objectClass != 2) return 0;
+  if (ammoOnly == 0) {
+    const int32_t locations = int8_t(numArmorLocations), bodies = numBodyLocations;
+    const MoverArmorLocation* armors = static_cast<const MoverArmorLocation*>(armor);
+    for (int32_t i = 0; i < locations; ++i) {
+      if (i < bodies) {
+        if ((i == 4 || i == 5) && body[i].state == 2) continue;
+        if (float(body[i].maxStructure) > body[i].curStructure) return 1;
+      }
+      if (float(armors[i].max) > armors[i].cur) return 1;
+    }
+  }
+  for (int32_t i = 0; i < numAmmoTypes; ++i)
+    if (ammoTypeTotals[i * 3 + 1] < ammoTypeTotals[i * 3 + 2]) return 1;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068bc40 ?calcOptimalRange@Mover@@UAEHPAVGameObject@@@Z (Mover::calcOptimalRange)
+// The range it fights at: 10 inside a target (a mover that can fire) whose own range is shorter than this one's;
+// else the range rating (every working weapon's ratings added up, the best, ties broken by the second figure, then
+// by the highest) times RangeRatingIncrement; none when no weapon works. 1 when the range changed (the x87 compares the
+// product before it is rounded to a float, so does this). FIX (A): the tie loop stops at the list's end.
+int32_t Mover::calcOptimalRange(GameObject* target) {
+  const float old = optimalRange;
+  const float now = events.scenarioTime;
+  std::memcpy(&field1b8, &now, 4);
+  // FIX (A): no pilot, no last target (the original asks the pilot through address 0).
+  if (target == nullptr && getPilot() != nullptr) target = getPilot()->getLastTarget();
+  const float mine = getFireRange(-2);
+  const int32_t c = target != nullptr ? target->objectClass : 0;
+  if (target != nullptr && (c == 2 || c == 3 || c == 4 || c == 8) &&
+      static_cast<Mover*>(target)->longRangeWeapon != 0xff &&
+      x87Below(static_cast<Mover*>(target)->getFireRange(-2), mine)) {  // (0x68bcbf: C0, a NaN counts as below)
+    const double range = double(mine) - 10.0;  // (the unit's own range less 10, not the target's)
+    optimalRange = float(range);
+    return x87Equal(range, double(old)) ? 0 : 1;  // (0x68bcd8: C3, a NaN counts as equal)
+  }
+  auto setId = [](SortList* l, int32_t at) {
+    if (at > -1 && at < l->maxSize) l->list[at].id = at;
+  };
+  auto setValue = [](SortList* l, int32_t at, float v) {
+    if (at > -1 && at < l->maxSize) l->list[at].value = v;
+  };
+  // Each rating's total over the working weapons, for the word `which` (0 the first figure, 1 the second).
+  auto totals = [&](int32_t which) {
+    int32_t working = 0;
+    sortList->clear(1);
+    for (int32_t r = 0; r < NumRangeRatings; ++r) {
+      setId(sortList, r);
+      float sum = 0.0f;
+      for (int32_t w = numOther; w < numOther + numWeapons; ++w) {
+        if (inventory[w].broken == 0 && getWeaponShots(w) > 0) {
+          if (r == 0) ++working;
+          sum = sum + static_cast<const float*>(inventory[w].data)[r * 2 + which];
+        }
+      }
+      setValue(sortList, r, sum);
+    }
+    return working;
+  };
+  if (totals(0) != 0 && NumRangeRatings > 0) {
+    sortList->sort(1);
+    int32_t best = sortList->list[0].id;
+    if (x87Equal(sortList->list[1].value, sortList->list[0].value)) {  // (0x68be1c, 0x68bf17: C3)
+      totals(1);
+      sortList->sort(1);
+      best = sortList->list[0].id;
+      if (x87Equal(sortList->list[1].value, sortList->list[0].value)) {
+        const SortListNode* n = sortList->list;
+        const float top = n[0].value;
+        int32_t p = 0;
+        do {
+          if (best < n[p].id) best = n[p].id;
+          ++p;
+        } while (p < sortList->maxSize && x87Equal(n[p].value, top));  // (0x68bf34)
+      }
+    }
+    const double range = double(best) * double(RangeRatingIncrement);
+    optimalRange = float(range);
+    return x87Equal(range, double(old)) ? 0 : 1;  // (0x68bf52)
+  }
+  optimalRange = 0.0f;
+  return x87Equal(0.0, double(old)) ? 0 : 1;  // (0x68bde5)
 }

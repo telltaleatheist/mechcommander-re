@@ -17,20 +17,30 @@
 #include "Lib/aError.h"
 #include "Lib/cvmath.h"
 #include "Object/cmponent.h"
+#include "Object/bldng.h"
+#include "Object/elemntl.h"
 #include "Object/gameobj.h"
+#include "Object/gvehicl.h"
+#include "Object/mech.h"
+#include "Object/tbldng.h"
+#include "Object/wchunk.h"
 #include "Object/group.h"
 #include "Object/mover.h"
 #include "Object/objque.h"
 #include "Object/Sortlist.h"
 #include "Object/team.h"
 #include "Sound/radio.h"
+#include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
+#include "Terrain/terrmap.h"
+#include "network/multplyr.h"
 #include "abl/abldbug.h"
 #include "abl/ablgame.h"
 #include "abl/ablgen.h"
 #include "ai/move.h"
 #include "crt/assert.h"
 #include "crt/ftol.h"
+#include "crt/x87cmp.h"
 #include "gui/aobject.h"
 #include "gui/events.h"
 
@@ -2222,6 +2232,160 @@ uint32_t attackFlags(const TacticalOrder& order, int32_t disabled) {
 
 }  // namespace
 
+namespace {
+
+// A captured object is not taken on a bridge: the overlay under it (the tile it stands on). FIX (A): off the map's
+// list or the map, it counts as on a bridge (the original reads through the missing position).
+bool standsOnBridge(GameObject* object) {
+  const _ObjectPosition* at = object->getObjPosition();
+  if (at == nullptr || GameMap == nullptr || GameMap->map == nullptr || at->row < 0 || at->row >= GameMap->height ||
+      at->col < 0 || at->col >= GameMap->width)
+    return true;
+  return isBridge(GameMap->map[GameMap->width * at->row + at->col].word1 & 0x7f) != 0;
+}
+
+// TacticalMap::AddSalvage on the tactical map. FIX (A): no tactical map, no list (the original calls through 0).
+void addSalvage(GameObject* object) {
+  if (Terrain::terrainTacticalMap != nullptr) Terrain::terrainTacticalMap->AddSalvage(object);
+}
+
+// The pair of hit chunks a refit sends the other machines (the vehicle's cause, then the refitted unit's): the
+// vehicle's with `location`, the unit's with 0. Only in a network game.
+void sendRefitChunks(GameObject* giver, GameObject* receiver, int32_t cause, float used, int32_t location) {
+  if (events.MPlayer == nullptr) return;
+  auto* network = static_cast<MultiPlayer*>(events.MPlayer);
+  _WeaponShotInfo shot;
+  shot.init(nullptr, cause, used, location, 0.0f);
+  network->addWeaponHitChunk(giver, &shot, 0);
+  shot.init(nullptr, cause, used, 0, 0.0f);
+  network->addWeaponHitChunk(receiver, &shot, 1);
+}
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006c7a40 ?DoRefit@@YAJPAVMover@@MAAMH@Z (DoRefit)
+// One round of a refit on the mover with `points` to give: mends armor and then structure (ammoOnly: neither), a
+// third of RefitAmount shared out among the locations that need it, then loads ammo. `used` is what it took, rounded
+// to the nearest quarter (0x6c7f60: (x + 0.125) * 4 truncated, times 0.25; a little taken counts as a quarter). 1
+// when the mover needs no more (it says so, and Betty); 0 while it does. The leg and torso states are worked out
+// from the states as they were before the location's own changes. FIX (A): the destroyed-arm check of locations 4
+// and 5 (0x6c7a97 and the loops like it) reads the body list with no length test, past it on a mover with
+// fewer locations: such a location counts as not destroyed.
+int32_t DoRefit(Mover* mover, float points, float& used, int32_t ammoOnly) {
+  int32_t result = 0;
+  float remaining = points;
+  const bool localMover = mover->localMoverId != -1;
+  if (!(points > 0.0f)) {
+    if (localMover && soundSystem != nullptr) soundSystem->playBettySample(0x15);
+    result = 1;
+  } else {
+    const float amountThird = float(double(RefitAmount) * (1.0 / 3.0));
+    const int32_t locations = int8_t(mover->numArmorLocations);
+    auto* armor = static_cast<MoverArmorLocation*>(mover->armor);
+    MoverBodyLocation* body = mover->body;
+    const int32_t bodies = mover->numBodyLocations;
+    int32_t* ammo = mover->ammoTypeTotals;
+    const int32_t ammoTypes = mover->numAmmoTypes;
+    auto destroyed = [&](int32_t i) { return (i == 4 || i == 5) && i < bodies && body[i].state == 2; };
+    int8_t damaged = 0, ammoShort = 0;
+    if (ammoOnly == 0) {
+      for (int32_t i = 0; i < locations; ++i) {
+        if (destroyed(i)) continue;
+        if (i < bodies && float(body[i].maxStructure) > body[i].curStructure) ++damaged;
+        if (float(armor[i].max) > armor[i].cur) ++damaged;
+      }
+    }
+    for (int32_t a = 0; a < ammoTypes; ++a)
+      if (ammo[a * 3 + 1] < ammo[a * 3 + 2]) ++ammoShort;
+    for (int32_t i = 0; i < locations; ++i) {
+      if (!(damaged != 0 && remaining > 0.0f)) continue;
+      if (destroyed(i)) continue;
+      const float maxArmor = float(armor[i].max);
+      if (x87Below(armor[i].cur, maxArmor)) {  // (0x6c7ba5: C0, a NaN counts as below)
+        double share = double(amountThird) / double(damaged);
+        if (share > double(remaining)) share = double(remaining);
+        float cost = float(double(RefitCostArray[0][0]) * share);
+        if (double(RefitCostArray[0][0]) * share + double(armor[i].cur) > double(maxArmor)) {
+          cost = float(double(maxArmor) - double(armor[i].cur));
+          share = (double(maxArmor) - double(armor[i].cur)) / double(RefitCostArray[0][0]);
+        }
+        armor[i].cur = float(double(cost) + double(armor[i].cur));
+        remaining = float(double(remaining) - share);
+      }
+      if (i >= bodies) continue;
+      const float maxStructure = float(body[i].maxStructure);
+      if (!x87Below(body[i].curStructure, maxStructure)) continue;  // (0x6c7c2e)
+      const double wanted = double(amountThird) / double(damaged);
+      float alloc = wanted > double(remaining) ? remaining : float(wanted);
+      double cost = double(RefitCostArray[1][0]) * double(alloc);
+      if (cost + double(body[i].curStructure) > double(maxStructure)) {
+        cost = double(maxStructure) - double(body[i].curStructure);
+        alloc = float(cost / double(RefitCostArray[1][0]));
+      }
+      const double mended = cost + double(body[i].curStructure);
+      body[i].curStructure = float(mended);
+      uint8_t state;
+      if (x87Equal(mended, 0.0)) {  // (0x6c7c90: C3, a NaN counts as equal)
+        state = 2;
+      } else {
+        state = 1;
+        if (mended / double(body[i].maxStructure) > 0.5) state = 0;
+      }
+      if (mover->objectClass == 2 && state != body[i].state) {
+        auto* mech = static_cast<BattleMech*>(mover);
+        if (i == 6 || i == 7) mech->calcLegStatus();
+        if (i == 1) mech->calcTorsoStatus();
+      }
+      remaining = float(double(remaining) - double(alloc));
+      body[i].state = state;
+    }
+    for (int32_t a = 0; a < ammoTypes; ++a) {
+      if (!(ammoShort > 0 && remaining > 0.0f)) continue;
+      const int32_t cur = ammo[a * 3 + 1], most = ammo[a * 3 + 2];
+      if (!(cur < most)) continue;
+      double share = double(amountThird) / double(ammoShort);
+      if (share > double(remaining)) share = double(remaining);
+      const double perRoundExact = double(MasterComponentList[ammo[a * 3]].count.amount) * double(RefitCostArray[2][0]);
+      const float perRound = float(perRoundExact);
+      float cost = float(perRoundExact * share);
+      const float curF = float(cur);
+      if (double(most) < double(cur) + double(cost)) {
+        cost = float(double(most - cur));
+        share = double(most - cur) / double(perRound);
+      }
+      ammo[a * 3 + 1] = crt_ftol(double(curF) + double(cost));
+      remaining = float(double(remaining) - share);
+      if (cur == 0) {
+        mover->calcLongestRangeWeapon();
+        mover->calcWeaponEffectiveness(0);
+        mover->calcOptimalRange(nullptr);
+      }
+    }
+    bool done = true;
+    if (ammoOnly == 0) {
+      for (int32_t i = 0; i < locations && done; ++i) {
+        if (destroyed(i)) continue;
+        if (i < bodies && float(body[i].maxStructure) > body[i].curStructure) done = false;
+        else if (float(armor[i].max) > armor[i].cur) done = false;
+      }
+    }
+    for (int32_t a = 0; a < ammoTypes && done; ++a)
+      if (ammo[a * 3 + 1] < ammo[a * 3 + 2]) done = false;
+    if (done) {
+      if (localMover) {
+        if (MechWarrior* pilot = mover->getPilot()) pilot->radioMessage(0xf, 1);  // FIX (A): no pilot, no message
+        if (soundSystem != nullptr) soundSystem->playBettySample(0x14);
+      }
+      result = 1;
+    }
+  }
+  const double took = double(points) - double(remaining);
+  used = float(took);
+  if (took > 0.0 && took < 0.25) used = 0.25f;
+  used = float(double(crt_ftol((double(used) + 0.125) * 4.0)) * 0.25);
+  return result;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x006c6030 ?execute@TacticalOrder@@QAEJPAVMechWarrior@@AAJ@Z (TacticalOrder::execute)
 // The order given to the pilot as the order it is: the matching order function, with the radio message it calls for
 // in *message (-1 none). 0 when it was carried out. FIX (A): a pilot with no unit has no refit to end and no off-map
@@ -2233,13 +2397,13 @@ int32_t TacticalOrder::execute(MechWarrior* pilot, int32_t* message) {
   if (vehicle != nullptr && vehicle->refitPartner != nullptr) {
     // Any refit under way ends: both sides let go of each other.
     GameObject* partner = vehicle->refitPartner;
-    if (vehicle->objectClass == 3 && warriorHooks.endRefit) warriorHooks.endRefit(vehicle);
-    if (partner->objectClass == 3 && warriorHooks.endRefit) warriorHooks.endRefit(partner);
+    if (vehicle->objectClass == 3) static_cast<GroundVehicle*>(vehicle)->refitting = 0;
+    if (partner->objectClass == 3) static_cast<GroundVehicle*>(partner)->refitting = 0;
     const int32_t c = partner->objectClass;
     if (c == 2 || c == 3 || c == 4 || c == 8)
       static_cast<Mover*>(partner)->refitPartner = nullptr;
-    else if (c == 0x1b && warriorHooks.endRefit)
-      warriorHooks.endRefit(partner);
+    else if (c == 0x1b)
+      static_cast<TreeBuilding*>(partner)->refitting = nullptr;
     vehicle->refitPartner = nullptr;
   }
   switch (code) {
@@ -2308,8 +2472,7 @@ int32_t TacticalOrder::execute(MechWarrior* pilot, int32_t* message) {
       if (aim != nullptr) {
         if (aim->inTransport() != 0) {
           // An elemental riding a carrier: the carrier is aimed at (+0x8d4, never none once inTransport says so).
-          // Until MC1-108 sets the hook the carrier is unknown: nothing is done and the order left as it is.
-          GameObject* carrier = warriorHooks.carrierOf ? warriorHooks.carrierOf(aim) : nullptr;
+          GameObject* carrier = static_cast<Elemental*>(aim)->carrier;
           if (carrier == nullptr) break;
           aim = carrier;
           target = aim;
@@ -2366,13 +2529,109 @@ int32_t TacticalOrder::execute(MechWarrior* pilot, int32_t* message) {
     case 0x13:
       pilot->orderWithdraw(unitOrder, origin, wayPoints[0]);
       break;
-    case 0x15:
-    case 0x16:
-    case 0x17:
-    case 0x18:
-    case 0x19:
-      result = warriorHooks.executeUnitOrder ? warriorHooks.executeUnitOrder(this, pilot, message) : 1;
+    case 0x15: {
+      // Capture. The order's refusals (message 0xb) end it (state 0xff); a prison needs a vehicle with seats.
+      // FIX (A): no unit, a prison cannot be taken (the original reads the unit through 0).
+      result = 1;
+      const uint32_t flags = (fieldd8 == 1 ? 1u : 0u) | (fielde8 != 0 ? 4u : 0u);
+      const int32_t side = pilot->alignment;
+      bool refused = target == nullptr || target->isCaptureable() == 0 || target->getAlignment() == side ||
+                     target->getCaptureBlocker(side) != nullptr;
+      if (!refused && target->isBuilding() != 0) {
+        const bool prison = target->isPrison() != 0;
+        if (prison && (target->objectClass == 0x10 || target->objectClass == 0x1b) &&
+            (vehicle == nullptr || vehicle->objectClass != 3 || static_cast<GroundVehicle*>(vehicle)->seats == 0))
+          refused = true;
+      }
+      if (refused) {
+        *message = 0xb;
+        field128 = 0xff;
+        break;
+      }
+      result = pilot->orderMoveToObject(0, 0, origin, target, 0, flags);
+      if (result == 0) *message = 10;
+      if (result == 1) field128 = 0xff;
       break;
+    }
+    case 0x16: {
+      // A refit by a refit vehicle (class 3 with points left) of a mech that needs one: the two named as each
+      // other's partner once the walk to it is under way. FIX (A): no unit, none to refit it (the original reads it
+      // through 0), and the target's pilot, asked and not used, only when there is a target.
+      result = 1;
+      if (target != nullptr) target->getPilot();
+      if (target == nullptr || target->objectClass != 2 || static_cast<Mover*>(target)->needsRefit(0) == 0) break;
+      if (vehicle == nullptr || vehicle->objectClass != 3 || !(vehicle->getRefitPoints() > 0.0f) ||
+          vehicle->refitPartner != nullptr) {
+        field128 = 0xff;
+        break;
+      }
+      result = pilot->orderMoveToObject(unitOrder, 0, origin, target, field124, fieldd8 == 1 ? 5u : 4u);
+      time = 0;
+      if (result != 0) {
+        field128 = 0xff;
+        break;
+      }
+      static_cast<Mover*>(target)->refitPartner = vehicle;
+      vehicle->refitPartner = target;
+      *message = 0xe;
+      break;
+    }
+    case 0x17: {
+      // A refit in a repair bay (a mech goes to a mech bay, a vehicle to the other): the walk to the bay's tile
+      // (the cell below its middle), the unit and the bay named as partners.
+      result = 1;
+      if (target == nullptr || target->objectClass != 0x1b) break;
+      auto* bay = static_cast<TreeBuilding*>(target);
+      if (!(bay->getRefitPoints() > 0.0f) || bay->refitting != nullptr || vehicle == nullptr ||
+          !((vehicle->objectClass == 2 && bay->mechBay == 1) || (vehicle->objectClass == 3 && bay->mechBay == 0))) {
+        field128 = 0xff;
+        break;
+      }
+      int32_t row = 0, col = 0;
+      worldCoordToMapTile(bay->getPosition(), row, col);
+      vector_3d point{};
+      mapTileCellToWorldPos(row, col, 2, 1, point);
+      result = pilot->orderMoveToPoint(unitOrder, 0, origin, point, field124, fieldd8 == 1 ? 5u : 4u);
+      time = 0;
+      if (result != 0) {
+        field128 = 0xff;
+        break;
+      }
+      *message = 0xe;
+      bay->refitting = vehicle;
+      vehicle->refitPartner = bay;
+      break;
+    }
+    case 0x18: {
+      // Loading into a carrier: an elemental's order, to a vehicle that can carry; the carrier's pilot is told to
+      // come to it (flags 4). FIX (A): a carrier with no pilot is not told.
+      result = 1;
+      if (vehicle != nullptr && vehicle->objectClass == 4 && target != nullptr && target->objectClass == 3 &&
+          static_cast<GroundVehicle*>(target)->canCarry != 0) {
+        if (MechWarrior* carrierPilot = target->getPilot()) {
+          result = carrierPilot->orderMoveToObject(0, 0, origin, vehicle, -1, 4);
+          if (result == 0) {
+            *message = 0x27;
+            break;
+          }
+        }
+      }
+      field128 = 0xff;
+      break;
+    }
+    case 0x19: {
+      // Unloading a carrier: its first elemental says so (message 0x26, not sent on), and the unloading waits five
+      // seconds. FIX (A): no unit, nothing to unload.
+      result = 1;
+      if (vehicle != nullptr && vehicle->objectClass == 3 && static_cast<GroundVehicle*>(vehicle)->carried[0] != nullptr) {
+        result = 0;
+        static_cast<Mover*>(static_cast<GroundVehicle*>(vehicle)->carried[0])->playMessage(0x26, 0);
+        time = float(double(events.scenarioTime) + 5.0);
+        break;
+      }
+      field128 = 0xff;
+      break;
+    }
     default:  // 8, 9, 0xe, 0x14 and any other: nothing to do
       break;
   }
@@ -2459,8 +2718,8 @@ int32_t TacticalOrder::status(MechWarrior* pilot) {
     case 0x10: {
       GameObject* aim = target;
       if (aim == nullptr) break;
-      if (aim->objectClass == 4 && warriorHooks.carrierOf) {
-        if (GameObject* carrier = warriorHooks.carrierOf(aim)) {
+      if (aim->objectClass == 4) {
+        if (GameObject* carrier = static_cast<Elemental*>(aim)->carrier) {
           target = carrier;
           aim = carrier;
         }
@@ -2485,13 +2744,270 @@ int32_t TacticalOrder::status(MechWarrior* pilot) {
     case 0x13:
       done = 0;
       break;
-    case 0x15:
-    case 0x16:
-    case 0x17:
-    case 0x18:
-    case 0x19:
-      done = warriorHooks.unitOrderStatus ? warriorHooks.unitOrderStatus(this, pilot) : 1;
+    case 0x15: {
+      // Capture: near enough (30 meters) it is taken, by class. FIX (A): no unit or no target, done.
+      if (field128 == 0xff || vehicle == nullptr || target == nullptr) break;
+      const float dist = vehicle->distanceFrom(target->getPosition());
+      done = 0;
+      const int32_t side = pilot->alignment;
+      if (target->getCaptureBlocker(side) != nullptr) {
+        done = 1;
+        pilot->radioMessage(0xb, 1);
+      } else if (x87Below(dist, 30.0) && target->isCaptureable() != 0) {  // (0x6c76e8)
+        auto* ground = static_cast<GroundVehicle*>(vehicle);
+        switch (target->objectClass) {
+          case 2:
+            if (!standsOnBridge(target) && vehicle->objectClass == 3) {
+              // FIX (A): the seats are capped at the 4 the array holds (the original loops to the seats byte)
+              for (int32_t i = 0; i < int32_t(ground->seats) && i < 4; ++i) {
+                if (ground->seatPilots[i] == nullptr) continue;
+                static_cast<Mover*>(target)->pilot = ground->seatPilots[i];
+                ground->seatPilots[i] = nullptr;
+                target->setAwake(1);
+                if (ablGameHooks.activateMech) ablGameHooks.activateMech(target->partId);  // hooked: theInterface
+                done = 1;
+                break;
+              }
+            }
+            break;
+          case 3:
+            if (!standsOnBridge(target)) {
+              target->setCaptured();
+              if (target->getSalvage() != nullptr) addSalvage(target);
+              done = 1;
+              pilot->radioMessage(0xd, 1);
+            }
+            break;
+          case 0x10:
+          case 0x1b: {
+            target->setCaptured();
+            target->setAlignment(side);
+            target->setCommanderId(vehicle->getCommanderId());
+            if (target->getSalvage() != nullptr) addSalvage(target);
+            if (target->isPrison() != 0 && vehicle->objectClass == 3) {
+              // Each seat takes the last prisoner left in the cells: a seat already holding one is overwritten.
+              MechWarrior** cells = target->objectClass == 0x10 ? static_cast<Building*>(target)->prisoners
+                                                                : static_cast<TreeBuilding*>(target)->prisoners;
+              // FIX (A): the seats are capped at 4, as above
+              for (int32_t i = 0; i < int32_t(ground->seats) && i < 4; ++i) {
+                for (int32_t j = 0; j < 4; ++j) {
+                  if (cells[j] == nullptr) continue;
+                  ground->seatPilots[i] = cells[j];
+                  cells[j] = nullptr;
+                }
+              }
+            }
+            done = 1;
+            pilot->radioMessage(0xc, 1);
+            break;
+          }
+          default:
+            break;
+        }
+      }
       break;
+    }
+    case 0x16: {
+      // A refit by a vehicle: it walks to the mech, the mech powers down, the vehicle mends it by rounds, the mech
+      // powers up. FIX (A): a mech with no pilot is not told to power down or up (the original calls the pilot's
+      // function through 0); a vehicle that is not a ground vehicle has no refit flag to set. The tests of the
+      // times are the x87's: sums unrounded, a NaN counts as C0 and C3.
+      Mover* mech = static_cast<Mover*>(target);
+      if (vehicle == nullptr || vehicle->refitPartner == nullptr || mech == nullptr || mech->refitPartner == nullptr) {
+        done = 1;
+        break;
+      }
+      Assert(vehicle->refitPartner == mech && mech->refitPartner == vehicle, 0,
+             "Refitee and refitter aren't pointing at each other.");
+      done = 0;
+      const uint8_t state = uint8_t(field128);
+      switch (state) {
+        case 1:
+          if (x87Below(vehicle->distanceFrom(mech->getPosition()), RefitRange)) field128 = state + 1;
+          break;
+        case 2:
+          if (x87Equal(time, 0.0)) {  // (0x6c6fd6)
+            if (MechWarrior* p = mech->getPilot()) p->orderPowerDown(unitOrder, 2);
+            time = events.scenarioTime;
+          } else if (x87Below(double(time) + 3.0, double(events.scenarioTime))) {  // (0x6c700d)
+            field128 = state + 1;
+            time = events.scenarioTime;
+          }
+          break;
+        case 3: {
+          const double due = double(RefitTime) + double(time);  // (0x6c702c: not rounded to a float)
+          if (vehicle->objectClass == 3) static_cast<GroundVehicle*>(vehicle)->refitting = 1;
+          if (x87Below(due, events.scenarioTime)) {  // (0x6c7047)
+            float used = 0.0f;
+            int32_t ammoOnly;
+            std::memcpy(&ammoOnly, vehicle->field7c4, 4);
+            const int32_t r = DoRefit(mech, vehicle->getRefitPoints(), used, ammoOnly);
+            vehicle->burnRefitPoints(used);
+            sendRefitChunks(vehicle, mech, ammoOnly != 0 ? -6 : -5, used, 4);
+            field128 = uint8_t(state + r);
+            if (r == 0) time = events.scenarioTime;
+          }
+          break;
+        }
+        case 4:
+          if (vehicle->objectClass == 3) static_cast<GroundVehicle*>(vehicle)->refitting = 0;
+          if (MechWarrior* p = mech->getPilot()) p->orderPowerUp(unitOrder, 2);
+          done = 1;
+          mech->refitPartner = nullptr;
+          vehicle->refitPartner = nullptr;
+          break;
+        case 0xff:
+          done = 1;
+          break;
+        default:
+          break;
+      }
+      break;
+    }
+    case 0x17: {
+      // A refit in a bay: the unit walks in, powers down, the bay mends it by rounds, the unit powers up and steps
+      // out below the bay. FIX (A): no unit, done.
+      auto* bay = static_cast<TreeBuilding*>(target);
+      if (vehicle == nullptr || bay == nullptr || vehicle->refitPartner == nullptr || bay->refitting == nullptr) {
+        done = 1;
+        break;
+      }
+      Assert(vehicle->refitPartner == bay && bay->refitting == vehicle, 0,
+             "Refitee and refitter aren't pointing at each other.");
+      done = 0;
+      const uint8_t state = uint8_t(field128);
+      switch (state) {
+        case 1:
+        case 4: {
+          MovePath* path = pilot->getMovePath();
+          if (path->numStepsWhenNotPaused == 0 && pilot->queuedRequest == nullptr)
+            field128 = state + 1;
+          break;
+        }
+        case 2:
+          if (x87Equal(time, 0.0)) {  // (0x6c71fa)
+            pilot->orderPowerDown(unitOrder, 2);
+            time = events.scenarioTime;
+          } else if (x87Below(double(time) + 3.0, double(events.scenarioTime))) {  // (0x6c700d)
+            field128 = state + 1;
+            time = events.scenarioTime;
+          }
+          break;
+        case 3:
+          if (x87Below(double(RefitTime) + double(time), events.scenarioTime)) {  // (0x6c724a)
+            float used = 0.0f;
+            const int32_t r = DoRefit(vehicle, bay->getRefitPoints(), used, 0);
+            bay->burnRefitPoints(used);
+            sendRefitChunks(bay, vehicle, -5, used, -1);
+            field128 = uint8_t(state + r);
+            if (r == 0) {
+              time = events.scenarioTime;
+            } else {
+              pilot->orderPowerUp(unitOrder, 2);
+              int32_t row = 0, col = 0;
+              worldCoordToMapTile(bay->getPosition(), row, col);
+              vector_3d out{};
+              mapTileCellToWorldPos(row + 1, col, 1, 1, out);
+              pilot->orderMoveToPoint(unitOrder, 0, 2, out, field124, 0);
+            }
+          }
+          break;
+        case 5:
+          done = 1;
+          bay->refitting = nullptr;
+          vehicle->refitPartner = nullptr;
+          break;
+        case 0xff:
+          done = 1;
+          break;
+        default:
+          break;
+      }
+      break;
+    }
+    case 0x18: {
+      // Loading: the carrier and the elementals' group come together (state 1 to 3), then each rides in it.
+      // FIX (A): a group past its table is cut to it, and a rider that is not an elemental has no carrier field.
+      done = 0;
+      MoverGroup* group = pilot->getGroup();
+      if (group == nullptr || target == nullptr) break;
+      const int32_t members = group->numMovers < MAX_MOVERGROUP_COUNT ? group->numMovers : MAX_MOVERGROUP_COUNT;
+      const uint8_t state = uint8_t(field128);
+      switch (state) {
+        case 1: {
+          const vector_3d a = target->getPosition();
+          const vector_3d b = vehicle->getPosition();
+          const float dz = b.z - a.z;
+          if (x87Below(std::sqrt((b.x - a.x) * (b.x - a.x) + dz * dz + (b.y - a.y) * (b.y - a.y)), 200.0)) {  // (0x6c743a)
+            pilot->clearMoveOrders();
+            for (int32_t i = 0; i < members; ++i)
+              if (MechWarrior* p = group->movers[i]->getPilot()) p->clearMoveOrders();
+            if (MechWarrior* p = target->getPilot()) p->clearMoveOrders();
+            time = events.scenarioTime;
+            field128 = state + 1;
+          }
+          break;
+        }
+        case 2:
+          if (x87Below(double(time) + 3.0, double(events.scenarioTime))) {  // (0x6c74b0)
+            for (int32_t i = 0; i < members; ++i)
+              if (MechWarrior* p = group->movers[i]->getPilot()) p->orderMoveToObject(0, 0, 2, target, -1, 4);
+            field128 = state + 1;
+          }
+          break;
+        case 3:
+          if (!x87Below(double(time) + 5.0, events.scenarioTime)) break;  // (0x6c74fe: not rounded)
+          for (int32_t i = 0; i < members; ++i) {
+            GameObject* rider = group->movers[i];
+            if (rider->objectClass == 4) static_cast<Elemental*>(rider)->carrier = target;
+            if (target->objectClass != 3) continue;
+            auto* slots = static_cast<GroundVehicle*>(target)->carried;
+            for (int32_t k = 0; k < 10; ++k) {
+              if (slots[k] != nullptr) continue;
+              slots[k] = rider;
+              break;
+            }
+          }
+          done = 1;
+          break;
+        case 0xff:
+          done = 1;
+          break;
+        default:
+          break;
+      }
+      break;
+    }
+    case 0x19: {
+      // Unloading, five seconds after the order: the carried set down around the carrier, one every step of 72
+      // degrees. The original's offsets are cos + sin and cos - sin, kept.
+      if (field128 == 0xff || vehicle == nullptr || vehicle->objectClass != 3) break;
+      done = 0;
+      if (!x87Below(double(time) + 5.0, events.scenarioTime)) break;  // (0x6c7567)
+      auto* carrier = static_cast<GroundVehicle*>(vehicle);
+      int16_t left = 5;
+      int32_t i = 0;
+      for (; i < 10; ++i) {
+        GameObject* rider = carrier->carried[i];
+        if (rider == nullptr) continue;
+        --left;
+        const double angle = double(int16_t(left * 72)) * 0.0174532925199;
+        const float sinPart = float(std::sin(angle) * 50.0);
+        const double cosPart = std::cos(angle) * 50.0;
+        const float dx = float(cosPart + double(sinPart));
+        const float dy = float(cosPart - double(sinPart));
+        const vector_3d at = vehicle->getPosition();
+        rider->setPosition({at.x + dx, at.y + dy, at.z});
+        if (rider->objectClass == 4) static_cast<Elemental*>(rider)->carrier = nullptr;
+        carrier->carried[i] = nullptr;
+        if (left == 0) {
+          time = events.scenarioTime;
+          break;
+        }
+      }
+      if (i == 10) done = 1;
+      break;
+    }
     default:  // 8, 9, 11, 15 and any other: done
       break;
   }

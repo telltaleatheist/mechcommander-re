@@ -397,7 +397,6 @@ PROBE void probe_mw_hooks() {
   h = WarriorHooks{};
   h.calcOptimalRange = [](Mover* v, GameObject* t) { log({60, w(v), w(t)}); };
   h.jumpLanded = [](Mover*) { return jumpAnswer; };
-  h.carrierOf = [](GameObject*) { return carrierAnswer; };
   h.isMultiplayer = [] { return multiplayer; };
   h.isServer = [] { return server; };
   h.rosterMover = [](int32_t i) { return slotAt(int64_t(i)); };

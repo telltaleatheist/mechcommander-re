@@ -1,5 +1,6 @@
 #pragma once
 // object\gvehicl: a ground vehicle's type (the original's L:\mcx\Object\Gvehicl.cpp, the type). docs/objects.md.
+#include "Object/mover.h"
 #include "Object/objtype.h"
 
 class DynamicsType;
@@ -60,4 +61,25 @@ class GroundVehicleType : public ObjectType {
   // MCX.EXE 2.99.7.2601 @ 0x0066a210 ?loadHotSpots@GroundVehicleType@@QAEJPAVFitIniFile@@@Z (GroundVehicleType::loadHotSpots)
   // Never called; preserved.
   int32_t loadHotSpots(FitIniFile*) { return 0; }
+};
+
+// ---- GroundVehicle: class 3, vtable 0x0077e208. What a refit vehicle, a carrier and a prison truck keep
+// (MC1-108); the rest of it is the vehicles' story. docs/vehicles.md.
+class GroundVehicle : public Mover {
+ public:
+  int32_t field8c4 = 0;                      // +0x8c4 (a captured vehicle's, isCaptureable)
+  int32_t canRefit = 0;                      // +0x8c8 its type's refit points are kept in its armor (a refit vehicle)
+  int32_t refitting = 0;                     // +0x8cc 1 while it refits a unit (TacticalOrder 0x16's status)
+  int32_t canCarry = 0;                      // +0x8e8 its type's ElementalCarrier
+  GameObject* carried[10] = {};              // +0x8ec the elementals it carries (loaded: 0x18, unloaded: 0x19)
+  MechWarrior* seatPilots[4] = {};           // +0x914 the pilots it carries to a prison, one a seat
+  uint8_t seats = 0;                         // +0x924 its type's Seats
+
+  GroundVehicle() { objectClass = 3; }
+  // +0x120 MCX.EXE 2.99.7.2601 @ 0x0066a340 ?isCaptureable@GroundVehicle@@UAEHXZ (GroundVehicle::isCaptureable)
+  int32_t isCaptureable() override;
+  // +0x1b0 MCX.EXE 2.99.7.2601 @ 0x0066a390 ?getRefitPoints@GroundVehicle@@UAEMXZ (GroundVehicle::getRefitPoints)
+  float getRefitPoints() override;
+  // +0x1b4 MCX.EXE 2.99.7.2601 @ 0x0066a3b0 ?burnRefitPoints@GroundVehicle@@UAEHM@Z (GroundVehicle::burnRefitPoints)
+  int32_t burnRefitPoints(float points) override;
 };

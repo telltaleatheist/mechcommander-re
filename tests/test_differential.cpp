@@ -132,6 +132,9 @@ TEST(diff_mover_paths) { EXPECT(run_script("test_mover_paths.py")); }
 TEST(diff_objque) { EXPECT(run_script("test_objque.py")); }
 TEST(diff_control) { EXPECT(run_script("test_control.py")); }
 TEST(diff_cmponent) { EXPECT(run_script("test_cmponent.py")); }
+TEST(diff_refit) { EXPECT(run_script("test_refit.py")); }
+TEST(diff_refit_direct) { EXPECT(run_script("test_refit_direct.py")); }
+TEST(diff_multiplayer_hits) { EXPECT(run_script("test_multiplayer_hits.py")); }
 TEST(diff_wchunk) { EXPECT(run_script("test_wchunk.py")); }
 TEST(diff_artlry) { EXPECT(run_script("test_artlry.py")); }
 TEST(diff_effects) { EXPECT(run_script("test_effects.py")); }

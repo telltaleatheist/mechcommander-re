@@ -32,8 +32,8 @@ field but the pad at +0x12a), `initWayPath` `0x006c55e0`, `addWayPoint` `0x006c5
 `unpack` `0x006c5c50`, `setGroupFlag` `0x006c5f60`, `getGroup` `0x006c5fa0`.
 
 Part 2c (MC1-100) ported `execute` `0x006c6030` and `status` `0x006c6b80` for codes 1 to 0x14 (below, "Carrying an
-order out"). Their codes 0x15 to 0x19 (capture, the refits, a carrier's load and unload) and `DoRefit` `0x006c7a70` are
-part 2e (MC1-108): they read GroundVehicle's, Elemental's and the buildings' fields, not ported yet.
+order out"). Their codes 0x15 to 0x19 (capture, the refits, a carrier's load and unload) and `DoRefit` `0x006c7a40` are
+part 2e (MC1-108, below, "What part 2e ported").
 
 ## What part 2a ported
 
@@ -92,16 +92,35 @@ Its callers are the network controls' updates (`MechNetControl` and `GroundVehic
 still reach it through `moverHooks.pilotCall(pilot, 1)` (`mainDecisionTree` is 0): `test_control.py`'s pilots are
 stand-ins, so the call goes direct when that test gets real pilots.
 
+## What part 2e ported
+
+Part 2e (MC1-108) ported the five orders the rest of the pilots left, with what they reach:
+
+- `TacticalOrder::execute` and `status`, codes 0x15 to 0x19 (below, "Capture, refit and carrying");
+- `DoRefit` `0x006c7a40`, which mends a unit a round at a time (armor, then structure, then ammo);
+- `Mover::needsRefit` `0x0068c310` and `Mover::calcOptimalRange` `0x0068bc40` (`docs/movers.md`, "Refit");
+- `BattleMech::calcLegStatus` `0x006785b0`, `calcTorsoStatus` `0x00678630` and `isCaptureable` `0x00682a80`
+  (`docs/mechs.md`); the three `GroundVehicle` slots (`isCaptureable` `0x0066a340`, `getRefitPoints` `0x0066a390`,
+  `burnRefitPoints` `0x0066a3b0`, `docs/vehicles.md`);
+- `TacticalMap::AddSalvage` `0x00745b00` (`src/Terrain/terrmap.cpp`) and both `MultiPlayer::addWeaponHitChunk`
+  `0x00605f50` and `0x00606040` (`src/network/multplyr.cpp`, the refit's network messages);
+- the Refit globals: `RefitRange` `0x007dfe60`, `RefitCostArray` `0x007dfe74` (3 by 2 floats), `RefitTime`
+  `0x007dfe8c`, `RefitAmount` `0x007dfe94`.
+
+The fields past a plain unit's 0x8a0 bytes these read are real now: a vehicle's refit flag (+0x8cc), carried list
+(+0x8ec) and seats (+0x914, +0x924), an elemental's carrier (+0x8d4), a repair bay's refitting unit (+0x134), a
+building's prisoners. The hooks `executeUnitOrder`, `unitOrderStatus`, `endRefit` and `carrierOf` are gone.
+
 ## Calls still to come (`warriorHooks`, `warrior.h`)
 
 The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
 
-- `executeUnitOrder` and `unitOrderStatus`: `execute`'s and `status`'s codes 0x15 to 0x19 (part 2e, MC1-108);
-  unset, `execute` answers 1 and gives no message, `status` answers 1 (done);
-- the fields past a plain unit's 0x8a0 bytes, read by `execute` and `status` (MC1-108 reads them for real):
-  `endRefit` (a vehicle's refit flag at +0x8cc for class 3, a repair bay's partner at +0x134 for class 0x1b, both let
-  go when a refit ends), `carrierOf` (an elemental's carrier, +0x8d4), `jumpLanded` (a unit's jump flag at +0x8b4 set
-  and its appearance's jump at +0xec over);
+- `jumpLanded`: a unit's jump flag at +0x8b4 set and its appearance's jump at +0xec over (the mechs');
+- `activateMech` (`ablGameHooks`, `InterfaceObject::ActivateMech` `0x006d05a0`): a captured mech's part id told to the
+  interface (status 0x15, class 2; hooked until the interface is ported);
+- `addSalvageString` and `refreshWindow` (`tacticalMapHooks`, `TacticalMap::AddSalvageString` `0x00745830` and the
+  tactical map window's redraw, vtable +0x40): the salvage list's text and window (hooked until the interface is
+  ported);
 - `calcOptimalRange`, `Mover::calcOptimalRange` `0x0068bc40` (slot 0x2b8, the units' weapons, not ported): the attack
   orders work out the unit's fire range for the target;
 - the network game (`MPlayer` `0x007a9e2c`): `isMultiplayer`, `isServer`, `rosterMover` (its +0x64 table, for
@@ -260,7 +279,7 @@ through it) and hands back the radio message the pilot says (-1 none); `status(p
 done, 0 while it is under way. Both read the order's own fields, as the order functions (part 2b) filled them.
 
 `execute` first ends any refit under way: the unit's partner lets go of it (+0x7cc for a unit of class 2, 3, 4 or 8,
-`endRefit` for a repair bay, class 0x1b) and it of its partner. Then, by code:
+a repair bay's +0x134 for class 0x1b) and it of its partner. Then, by code:
 
 | Code | `execute` | `status` |
 |---|---|---|
@@ -273,7 +292,7 @@ done, 0 while it is under way. Both read the order's own fields, as the order fu
 | 0xb stop | `orderStop`; message 3 | done |
 | 0xc, 0xd power | message 0x10; when the time has come, `orderPowerUp`, `orderPowerDown` | as `execute`'s delay, then 0xc done when the unit's status is 0, 0xd never |
 | 0xf eject | `orderEject` | done |
-| 0x10 attack a unit | message 0x1b; an elemental riding a carrier is aimed at through its carrier (`carrierOf`); `calcOptimalRange`; +0x120 the target's class, +0x10c whether it is disabled; a target not destroyed is attacked (`orderAttackObject`, flags 0x20 disabled, 0x10 +0x108) and the message says how (below). No target: as 0x11 | no target, or the target destroyed: done; an elemental riding a carrier is looked at through its carrier (the order's target becomes the carrier); not disabled: under way; disabled: done unless +0x10c |
+| 0x10 attack a unit | message 0x1b; an elemental riding a carrier is aimed at through its carrier (an elemental's +0x8d4); `calcOptimalRange`; +0x120 the target's class, +0x10c whether it is disabled; a target not destroyed is attacked (`orderAttackObject`, flags 0x20 disabled, 0x10 +0x108) and the message says how (below). No target: as 0x11 | no target, or the target destroyed: done; an elemental riding a carrier is looked at through its carrier (the order's target becomes the carrier); not disabled: under way; disabled: done unless +0x10c |
 | 0x11 attack a point | message 0x1b; the last target let go, `calcOptimalRange` with none, `orderAttackPoint` at +0x110; given: message 5 with a fire range (not -1 or -4), else -1 with +0x108, else 6 | never done |
 | 0x12 | `orderWait` with no time; message 3 | never done |
 | 0x13 withdraw | `orderWithdraw` to way point 1 | never done |
@@ -293,8 +312,36 @@ that is NaN as none.
 FIX (A): a pilot with no unit has nothing to measure from: `execute` skips the refit and the off-map flag, `status`
 answers done for the moves (codes 2 and 3) and under way for the jump (5) and code 0x14 (the original reads the unit through address 0, which play never
 does), and codes 0x10 and 0x11 work out no fire range (the original calls the unit's `calcOptimalRange` through 0).
-Until MC1-108 sets `carrierOf`, an attack on an elemental riding a carrier does nothing and leaves the order as it
-is (the original aims at the carrier, which `inTransport` guarantees is there).
+An attack on an elemental riding a carrier aims at the carrier (the elemental's +0x8d4): `inTransport` is true only
+with a carrier, so the original's carrier is never none for it; the port's guard for none can't be reached by a real
+elemental.
+
+### Capture, refit and carrying (codes 0x15 to 0x19, MC1-108)
+
+| Code | `execute` | `status` |
+|---|---|---|
+| 0x15 capture | a move to the target with the order's flags; refused (message 0xb, the order dropped) for a target something blocks the capture of, or a prison with no vehicle with seats | blocked: done, message 0xb. Within 30 meters of a target that is capturable: a mech takes the unit's first seated pilot (it wakes, and the interface activates it: hooked; not on a bridge); a vehicle is captured (salvage listed, message 0xd; not on a bridge); a building or repair bay is captured, takes the unit's side and commander, lists its salvage, and a prison hands its prisoners to the seats (message 0xc) |
+| 0x16 refit by a vehicle | the target is a mech that needs a refit and the unit a refit vehicle with points and no partner: a move to the mech, the two named as each other's partner (message 0xe); else the order is dropped | state 1: within `RefitRange` of the mech; 2: the mech powers down and waits three seconds; 3: `DoRefit` each round with the vehicle's points (`burnRefitPoints`), the mech powers up when done; 4: the partners let go. Asserts if the partners don't point at each other |
+| 0x17 refit in a bay | the target is a repair bay with points and no unit in it, a mech bay for a mech or the other for a vehicle: a move to the tile below the bay's middle (message 0xe), the unit and bay named as partners | the same states, the bay's points burned; the unit walks out below the bay at the end |
+| 0x18 load | an elemental's order to a vehicle that can carry: the carrier's pilot is told to come (flags 4, message 0x27) | states 1 to 3: the carrier and the group come within 200 meters, wait three seconds, then each elemental rides: its carrier is set and the first free slot of the carrier's ten holds it |
+| 0x19 unload | the carrier's first elemental says message 0x26 (not sent on); five seconds are set | five seconds on, the carried are set down around the carrier, `cos ± sin` of a step of 72 degrees each (below), their carrier let go |
+
+The original's unload positions are `cos + sin` and `cos - sin`, not `cos` and `sin`: the riders land on two
+diagonals, not a circle. Kept (`docs/discoveries.md`).
+
+`DoRefit(unit, points, used, ammoOnly)` takes a third of `RefitAmount` as the round's share, spreads it over the
+locations that are short (armor at `RefitCostArray` row 0's cost, structure at row 1's, a mech's destroyed arms,
+locations 4 and 5, skipped), then loads ammo at row 2's cost; `used` is what it took, to the nearest quarter (a little taken counts as a quarter). A
+location whose state changes works out the mech's leg (6, 7) or torso (1) status again. For the local player's unit
+(`localMoverId` not -1): given no points, Betty says sample 0x15 (and the answer is 1); when the unit needs no more,
+the pilot radios 0xf and Betty says sample 0x14. The answer is 1 once the unit needs nothing more, else 0.
+
+FIX (A), in this part: a pilot with no unit or a target that isn't there is done (the original reads them through
+address 0); a vehicle that isn't a ground vehicle has no refit flag to set; a group past its table is cut to it; the capture's seats are
+capped at the four the array holds; a mech with no pilot is not told to power down or up; a
+carrier with no pilot is not told; `DoRefit`'s pilot message is skipped with no pilot, and its destroyed-location test
+stays inside the body list; a captured object's bridge test with no map or no object record says it's on a bridge
+(not captured); no tactical map, no salvage list. All in `docs/fixes.md`.
 
 ## Packing an order
 
@@ -491,11 +538,10 @@ Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` 
 - Part 2c in `test_mover_paths` (`carry_call`): `execute` or `status` on one of the pilot's five orders, its code 1
   to 0x14 and every field the two read at random (delays past, now and to come, the way path's points and flags, the
   attack's kind, range and flags, a target or none), compared with `execute`'s message, the pilot, the log and
-  systemHeap. `execute` sometimes runs with a refit partner. The original's reads past a plain unit's 0x8a0 bytes
-  (the jump flag at +0x8b4, a class 4 target's carrier at +0x8d4) are handed to the port's hooks as the test read
-  them; the carrier there was always none, so an elemental riding a carrier isn't covered until MC1-108. The
-  test's units are classes 4, 8 and 9 on Mover's vtable, so neither the refit's end for classes 3 and 0x1b
-  (`endRefit`) nor `execute` 0x10's carrier branch (`inTransport`) is driven; MC1-108 drives them.
+  systemHeap. `execute` sometimes runs with a refit partner. The original's read past a plain unit's 0x8a0 bytes
+  (the jump flag at +0x8b4) is handed to the port's hook as the test reads it. The test's units are classes 4, 8 and
+  9 on Mover's vtable, so the refit's end for classes 3 and 0x1b and `execute` 0x10's carrier branch aren't driven
+  there: `test_refit.py` drives them (below).
   `calcOptimalRange` is stubbed on both sides (log entry 60). `Mover::playMessage` is called on a unit with a pilot
   or none. The test prints each code's answers. `execute` and `status` also run for real inside every other step
   (`clearCurTacOrder`, the orders), so each test pilot drives a unit as in play, and the original's stack bytes in
@@ -522,4 +568,20 @@ Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` 
 - Until MC1-104, `test_mover.py` and `test_mover_paths.py` compared the pilots only through `Teams.compare_pilots`
   (what each last said): it hid `warrior.py`'s compare of every pilot whole in the class order. `Movers` now runs
   both after every step.
+- Part 2e (MC1-108), three tests against the original x86 (`tests/differential/`):
+  - `test_refit.py` (`diff_refit`): the pilots' world with kinded movers (mechs, ground vehicles, elementals, each with
+    the tail fields the orders read), buildings and repair bays on the object map, the Refit globals and the tactical
+    map's salvage list at random. Each step runs `execute` or `status` for one of codes 0x15 to 0x19 and 0x10
+    (an elemental in a carrier) on a unit and targets of the right classes, with the partners pointing at each other,
+    at none or half; a capture is often stood beside its target. The real `calcOptimalRange`, `AddSalvage` and the
+    leaf functions run on the original side; `ActivateMech` and `AddSalvageString` are stood in the same on both
+    sides and counted. Compared after each step: the answer and message, every mover and building image and tail,
+    bodies, armor and ammo, the salvage list and its hooks' calls, the logs and the heaps. It prints which of the
+    functions it reached. States the original does not survive (a null target, a unit with no pilot, a target with no
+    object record, a wrong class) are the bounds tests'.
+  - `test_refit_direct.py` (`diff_refit_direct`): `DoRefit` called directly on a mover with its parts and the points,
+    `used` and `ammoOnly` at random (so a mech's legs and torso mend: `calcLegStatus`, `calcTorsoStatus`), and
+    `AddSalvage` with the list empty, short, holding the object, and full.
+  - `test_multiplayer_hits.py` (`diff_multiplayer_hits`): both `MultiPlayer::addWeaponHitChunk` forms on queues of
+    0 to 0x3ff words (a full queue is the bounds test's: the original goes on writing past it).
 - `tests/test_warrior_bounds.cpp` and `tests/test_teams_bounds.cpp`: the FIX (A) cases.

@@ -206,7 +206,9 @@ add_library(mcgcore STATIC
   src/GameOS/soundrenderer.cpp
   src/Sound/soundsys.cpp
   src/Sound/radio.cpp
+  src/network/multplyr.cpp
   src/Terrain/terrain.cpp
+  src/Terrain/terrmap.cpp
   src/Terrain/terrtxm.cpp
   src/Terrain/vertex.cpp
   src/ai/move.cpp
@@ -283,7 +285,7 @@ add_test(NAME mcgtests COMMAND mcgtests)
 
 # The differential tests (tests/differential, docs/testing.md): the original exe's functions run in the Unicorn
 # emulator beside the port, reached through this C interface.
-add_library(mcgprobe SHARED tests/probe.cpp tests/probe_abl.cpp tests/probe_objtype.cpp tests/probe_gameobj.cpp tests/probe_wchunk.cpp tests/probe_objque.cpp tests/probe_control.cpp tests/probe_cmponent.cpp tests/probe_artlry.cpp tests/probe_ablgame.cpp tests/probe_move.cpp tests/probe_collsn.cpp tests/probe_effects.cpp tests/probe_shots.cpp tests/probe_trains.cpp tests/probe_teams.cpp tests/probe_terrobj.cpp tests/probe_buildings.cpp tests/probe_bridges.cpp tests/probe_mover.cpp tests/probe_gates.cpp tests/probe_warrior.cpp tests/probe_elementals.cpp tests/probe_marines.cpp)
+add_library(mcgprobe SHARED tests/probe.cpp tests/probe_abl.cpp tests/probe_objtype.cpp tests/probe_gameobj.cpp tests/probe_wchunk.cpp tests/probe_objque.cpp tests/probe_control.cpp tests/probe_cmponent.cpp tests/probe_artlry.cpp tests/probe_ablgame.cpp tests/probe_move.cpp tests/probe_collsn.cpp tests/probe_effects.cpp tests/probe_shots.cpp tests/probe_trains.cpp tests/probe_teams.cpp tests/probe_terrobj.cpp tests/probe_buildings.cpp tests/probe_bridges.cpp tests/probe_mover.cpp tests/probe_gates.cpp tests/probe_warrior.cpp tests/probe_elementals.cpp tests/probe_marines.cpp tests/probe_refit.cpp)
 target_link_libraries(mcgprobe PRIVATE mcgcore)
 
 # One TEST per differential script, so they run through the test ledger like the rest. They need the player's

@@ -82,7 +82,7 @@ MM_GOAL = 0x48  # (a MoveMap's goal)
 # order's first way point, calcMovePath's -13)
 PILOT_GOAL_HEIGHTS = (0x978, 0xdc0, 0xe8c, 0xe98, 0xea4, 0x708)
 PILOT_VEHICLE, ORDER_ORIGIN, ORDER_CODE, ORDER_ATTACK_METHOD, ORDER_TARGET = 0x64, 0x960, 0x964, 0xa48, 0xa68
-CLASSES = (4, 8, 9)  # (2's and 3's slots reach the mechs' and vehicles' own, not ported here)
+CLASSES = (4, 8, 9)  # (2's and 3's slots reach the mechs' and vehicles' own: test_refit.py; a class 4 target of code 0x10 only in a real elemental)
 MAX_LOCKS = 10
 # MechWarrior's functions (its core and movement) and TacticalOrder's ported subset.
 MW_LOBOTOMY, MW_GET_GROUP, MW_GET_POINT, MW_ON_HOME, MW_UNDER_HOME = 0x006a1810, 0x006a2b10, 0x006a2b30, 0x006a2b50, 0x006a2b70
@@ -156,6 +156,16 @@ def u(v):
 
 
 class MoverPaths(Movers):
+    # What a test built on this one steers carry_call by: the codes drawn from, the function (execute or status), the
+    # pool a target comes from (none: the movers inside the map), and whether the playMessage side step is left out.
+    carry_codes = tuple(range(1, 0x15))
+    carry_fn = None
+    carry_pool = None
+    carry_forced = False
+    carry_states = (0, 1, 2, 3, 0xff)  # an order's state byte (+0x128)
+    carry_nonnull = False  # (a target the original reads through: none would be a read through 0)
+    extra_targets = ()
+
     def __init__(self):
         super().__init__()
         o, p = self.o, self.probe
@@ -1440,6 +1450,8 @@ class MoverPaths(Movers):
         flags = rng.choice((0, 1, 0x10, 0x31, 0x4d, rng.getrandbits(8), rng.getrandbits(32)))
         sel = rng.randrange(-1, 4)
         placed = [x for x in self.mine if self.inside(*self.mover_cell(x), 2)]
+        if self.carry_pool is not None:
+            placed = list(self.carry_pool)
 
         def point():
             return self.point_near(rng, R, C, rng.choice((0, 3, 12)))
@@ -1571,7 +1583,7 @@ class MoverPaths(Movers):
         comparison. As the orders' step, what each reaches is kept inside the original's memory: the points and
         objects 2 tiles inside the map, a withdrawal only with its goal there."""
         o, p = self.o, self.probe
-        if rng.random() < 0.1:
+        if rng.random() < 0.1 and not self.carry_forced:
             # Mover::playMessage (code 0x19's, MC1-108): a unit's pilot told, or none
             # (mostly a pilot with a radio that may speak, its unit under another's command in a network game
             # now and then: the server sends the message on only when told to)
@@ -1598,12 +1610,14 @@ class MoverPaths(Movers):
         R, C = self.mover_cell(m)
         if not self.inside(R, C, 3):
             return
-        k, code = rng.randrange(5), rng.randrange(1, 0x15)
-        fn = rng.choice(('execute', 'status'))
+        k, code = rng.randrange(5), rng.choice(self.carry_codes)
+        fn = self.carry_fn or rng.choice(('execute', 'status'))
         refit = fn == 'execute' and rng.random() < 0.3
         base = ORDERS[k]
         w = f'{what}: order {k}\'s {fn}, code {code:#x}'
         placed = [x for x in self.mine if self.inside(*self.mover_cell(x), 2)]
+        if self.carry_pool is not None:
+            placed = [x for x in self.carry_pool if self.inside(*self.mover_cell(x), 2)]
         here = struct.unpack('<3f', o.read(m + 0x18, 12))
 
         def point():
@@ -1615,6 +1629,9 @@ class MoverPaths(Movers):
             self.mover_set(m, [(0x30, struct.pack('<i', rng.choice((0, 1, 4, 5, 5))))])
         t = self.clock
         delay = f32(rng.choice((-1.0, -1.0, -1.0, -3.0, t - 5.0, t, t + 5.0)))
+        edge = self.carry_delay(rng, code, t)
+        if edge is not None:
+            delay = edge
         first = here if code == 4 and rng.random() < 0.5 else point()  # (a plain unit jumps only where it stands)
         n = rng.randrange(1, 16)
         points = [first] + [point() for _ in range(14)]
@@ -1637,10 +1654,13 @@ class MoverPaths(Movers):
         data += struct.pack('<3f', *point())  # +0x110
         assert len(data) == 0x11c - 8
         self.pilot_write(pilot, base + 8, data)
-        target = rng.choice(placed + [0]) if placed else 0
+        if edge is not None:
+            self.pilot_write(pilot, base + 4, struct.pack('<f', edge))  # (the time it was given: the status's)
+        target = rng.choice(placed + ([] if self.carry_nonnull else [0])) if placed else 0
         self.pilot_write_pointer(pilot, base + 0x11c, target, self.ports[target] if target else None)
+        self.carry_last = (k, base, target)
         self.pilot_write(pilot, base + 0x120, struct.pack('<2i', rng.randrange(-1, 30), rng.randrange(-1, 4)) +
-                         bytes([rng.choice((0, 1, 2, 3, 0xff))]))
+                         bytes([rng.choice(self.carry_states)]))
         # What the original reads past a plain unit's 0x8a0 bytes (the subclasses' fields, MC1-108's to port): the
         # unit's jump word (+0x8b4) and its appearance's +0xec (status, code 5), a class 4 target's carrier (+0x8d4,
         # code 0x10). The port's hooks answer what they say.
@@ -1651,6 +1671,8 @@ class MoverPaths(Movers):
             jump = 1 if o.r32(m + 0x8b4) and not o.r32(o.r32(m + 0x1c4) + 0xec) else 0
         # (execute's attack order reaches status too, through orderAttackObject's)
         if code == 0x10 and target and s32(o.r32(target + 4)) == 4:
+            if not self.real_class_4(target):
+                return  # (a plain 0x8a0-byte mover: its carrier, past the port's object, is an elemental's)
             c = o.r32(target + 0x8d4)
             if c and c not in self.ports:
                 return  # (not an object of the test's)
@@ -1678,6 +1700,14 @@ class MoverPaths(Movers):
         self.carry_unset_order_bytes(pilot)
         key = (fn, code)
         self.carry_answers.setdefault(key, set()).add(a)
+
+    def carry_delay(self, rng, code, now):
+        """An order's time (+0x4) chosen for the test built on this one, or None."""
+        return None
+
+    def real_class_4(self, a):
+        """Whether the class 4 object is a whole elemental (the plain movers here are not)."""
+        return False
 
     def order_fn(self, pilot, k, fn, a=()):
         """The port's order k's function fn (probe_mw_order) with a's words: its out words."""

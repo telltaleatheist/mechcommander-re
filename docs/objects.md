@@ -264,7 +264,9 @@ A hit chunk (`WeaponHitChunk`, 0x24 bytes) is a hit landed: its target as a fire
 quarter points (10 bits, so at most 255.75), and for a mover the cause (`build` turns the shot's weapon into -4 for a
 missile, form 10 in the component list, else 0), hit location, entry quarter and whether it is a refit.
 
-`equalTo` compares two (the network's copy and the one made here) on what the word carries, and on a mismatch
+`equalTo` compares two (the network's copy and the one made here) on what the word carries (a hit chunk's damages
+compare as the x87 does: a NaN on either side counts as equal; found by MC1-108's queue test, which sends a NaN
+damage), and on a mismatch
 writes both to a debug file (`wfchunk.dbg`, `whchunk.dbg`, through a hook into the write folder: docs/fixes.md)
 and hands the text to the crash handler (`ExceptionGameMsg`). The dumps print each field and the target by name; a
 terrain target not found lists the objects in its tile. Their quirks: the second fire chunk's cell is printed with

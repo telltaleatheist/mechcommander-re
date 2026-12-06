@@ -126,3 +126,29 @@ int32_t GroundVehicleType::init(File* objFile, uint32_t fileSize) {
   }
   return ObjectType::init(&fit);
 }
+
+// MCX.EXE 2.99.7.2601 @ 0x0066a340 ?isCaptureable@GroundVehicle@@UAEHXZ (GroundVehicle::isCaptureable)
+// One that was captured or leaves salvage, not yet captured and not destroyed.
+int32_t GroundVehicle::isCaptureable() {
+  if (field8c4 != 0 || salvage != nullptr) {
+    if (isCaptured() == 0 && isDestroyed() == 0) return 1;
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066a390 ?getRefitPoints@GroundVehicle@@UAEMXZ (GroundVehicle::getRefitPoints)
+// A refit vehicle's points left (its fifth armor location's), none for another. FIX (A): no armor block, none.
+float GroundVehicle::getRefitPoints() {
+  if (canRefit == 0 || armor == nullptr) return 0.0f;
+  return static_cast<const MoverArmorLocation*>(armor)[4].cur;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066a3b0 ?burnRefitPoints@GroundVehicle@@UAEHM@Z (GroundVehicle::burnRefitPoints)
+// Spends the points when it has that many: 1, else 0 and nothing spent. FIX (A): no armor block, none spent.
+int32_t GroundVehicle::burnRefitPoints(float points) {
+  if (canRefit == 0 || armor == nullptr) return 0;
+  float& left = static_cast<MoverArmorLocation*>(armor)[4].cur;
+  if (points > left) return 0;  // (a NaN passes: the x87's flags)
+  left = left - points;
+  return 1;
+}

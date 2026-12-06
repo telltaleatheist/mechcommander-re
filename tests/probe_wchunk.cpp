@@ -12,6 +12,7 @@
 #include "Object/gameobj.h"
 #include "Object/team.h"
 #include "Object/wchunk.h"
+#include "network/multplyr.h"
 #include "Terrain/terrain.h"
 #include "abl/ablgen.h"
 #include "main.h"
@@ -239,6 +240,31 @@ PROBE int32_t probe_wc_hit(int32_t op, uint8_t* img, BigGameObject* o, const uin
     }
   }
   hitOut(c, img);
+  return r;
+}
+
+// The network game's hit queue (MultiPlayer::addWeaponHitChunk, MC1-108): 9 the chunk form (the chunk's 0x24-byte image
+// in and out), 10 the target-and-shot form (the shot's image as op 5 takes it, its attacker none). `count` and `words`
+// are the queue going in and coming out (0x400 words); the answer is how many are queued.
+PROBE int32_t probe_wc_queue(int32_t op, int32_t* count, uint32_t* words, uint8_t* img, BigGameObject* target,
+                             const uint8_t* shot, int32_t refit) {
+  static MultiPlayer mp;
+  mp.numWeaponHitChunks = *count;
+  std::memcpy(mp.weaponHitChunks, words, sizeof mp.weaponHitChunks);
+  int32_t r;
+  if (op == 9) {
+    WeaponHitChunk c;
+    hitIn(c, img);
+    r = mp.addWeaponHitChunk(&c);
+    hitOut(c, img);
+  } else {
+    _WeaponShotInfo s;
+    s.masterId = at<int32_t>(shot, 4), s.damage = at<float>(shot, 8), s.hitLocation = at<int32_t>(shot, 0xc);
+    s.entryAngle = at<float>(shot, 0x10);
+    r = mp.addWeaponHitChunk(target, &s, refit);
+  }
+  *count = mp.numWeaponHitChunks;
+  std::memcpy(words, mp.weaponHitChunks, sizeof mp.weaponHitChunks);
   return r;
 }
 

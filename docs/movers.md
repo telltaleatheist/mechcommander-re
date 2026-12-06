@@ -246,6 +246,24 @@ original's size (`heapObjectNew`). Ported with the elementals (MC1-109):
   compares and ours order a NaN differently): `calcOffsetMoveGoal`'s loop, `pathJump`'s elemental distance and the
   jump check at `0x00688f60`/`0x00689360`. Only a NaN reaches them; left as they are.
 
+## Refit (MC1-108)
+
+- **`needsRefit(ammoOnly)`** (`0x0068c310`, slot 0x2f8) answers 1 for a mech (class 2) with no refit under way
+  (+0x7cc none) that is short of something: armor or structure in any location (not with `ammoOnly`), or any ammo
+  type under its most. A destroyed arm (locations 4 and 5, state 2) doesn't count. Others answer 0. A location past the body list has
+  its armor checked only (`0x68c34d`).
+- **`calcOptimalRange(target)`** (`0x0068bc40`, slot 0x2b8) works out the range the unit likes to fight at, from the
+  target (none: its pilot's last): 10 meters inside the unit's own range when the target is a mover (classes 2, 3, 4, 8) that
+  can fire and whose own range is shorter; else each rating's total over the working weapons with shots (the first
+  figure of the pair), the best rating, ties broken by the second figure, then by the highest; times
+  `RangeRatingIncrement` (30). None (0) when no weapon works. It answers 1 when the range changed. The scenario time
+  is stamped at +0x1b8. The compare is made on the x87's wider product, before it is rounded to a float.
+- The Refit globals (`RefitRange`, `RefitCostArray`, `RefitTime`, `RefitAmount`) are set from the game system file by
+  the game's setup, not yet ported; they are 0 until then (as the original's, which the system file sets). `DoRefit` is in `docs/pilots.md`.
+- The body location (`MoverBodyLocation`) holds its structure and its maximum, and its state (0 sound, 1 hurt, 2
+  destroyed); the armor locations (`MoverArmorLocation`) the armor now and most. A refit vehicle's points are its
+  fifth armor location's (`docs/vehicles.md`).
+
 ## What isn't ported yet
 
 The pilot is ported (MC1-96, `docs/pilots.md`): a mover calls its pilot's `setTeam`, `setVehicle`, `pausePath`,

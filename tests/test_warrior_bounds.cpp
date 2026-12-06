@@ -19,11 +19,18 @@
 #include "Lib/writefolder.h"
 #include "Object/cmponent.h"
 #include "Object/contact.h"
+#include "Object/elemntl.h"
+#include "Object/gvehicl.h"
+#include "Object/mech.h"
+#include "Object/wchunk.h"
 #include "Object/mover.h"
 #include "Object/objque.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
+#include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
+#include "Terrain/terrmap.h"
+#include "network/multplyr.h"
 #include "abl/abldbug.h"
 #include "abl/ablgen.h"
 #include "ai/move.h"
@@ -817,39 +824,196 @@ TEST(warrior_execute_and_status_without_a_unit) {
   t.destroy();
 }
 
-namespace {
-
-// A unit riding in a carrier (an elemental: inTransport).
-struct Riding : Mover {
-  int32_t inTransport() override { return 1; }
-};
-
-}  // namespace
-
-// An elemental riding a carrier, its carrier unknown (the hook unset until MC1-108, or answering none): the original
-// aims at the carrier (+0x8d4). The port's does nothing: nothing attacked, the order left as it is.
-TEST(warrior_attack_a_rider_without_its_carrier) {
+// An elemental riding a carrier (code 0x10): the order aims at the carrier (+0x8d4) and keeps it as its target; the
+// carrier's class is what the order records. (MC1-108 ported the carrier field: the hook is gone.)
+TEST(warrior_attack_a_rider_aims_at_its_carrier) {
   World world;
   Pilot p;
   Unit u(p.w, 5, 5);
-  Riding* r = ::new Riding;
+  Elemental* r = ::new Elemental;
   r->objectClass = 4;
-  for (int hooked = 0; hooked < 2; ++hooked) {
-    if (hooked) warriorHooks.carrierOf = [](GameObject*) -> GameObject* { return nullptr; };
+  r->carrier = u.m;
+  TacticalOrder t;
+  t.init();
+  t.init(1, 0x10, 0);
+  t.target = r;
+  int32_t message = 5;
+  t.execute(p.w, &message);
+  EXPECT(t.target == u.m && t.field120 == u.m->objectClass);
+  t.destroy();
+  // No carrier: inTransport is 0, so the order stays on the elemental itself (the old test's state, inTransport 1
+  // with no carrier, came from a stand-in; a real Elemental says 1 only with a carrier, so that guard is dead).
+  r->carrier = nullptr;
+  t.init();
+  t.init(1, 0x10, 0);
+  t.target = r;
+  message = 5;
+  t.execute(p.w, &message);
+  EXPECT(t.target == r && t.field120 == 4);
+  t.destroy();
+  Mover::numMovers = 1;
+  r->~Elemental();
+  ::operator delete(static_cast<void*>(r));
+}
+
+// MC1-108. The capture, refit, load and unload orders (0x15 to 0x19) with no unit, and with a unit and no target: the
+// original read the unit's fields and the target's through address 0. The port's: the order is done (status) or left
+// (execute), and nothing is written through a null.
+TEST(warrior_capture_refit_and_carrier_orders_without_a_unit_or_target) {
+  World world;
+  Pilot p, q;
+  Unit there(q.w, 5, 5);
+  for (const int32_t code : {0x15, 0x16, 0x17, 0x18, 0x19}) {
     TacticalOrder t;
     t.init();
-    t.init(1, 0x10, 0);
-    t.target = r;
-    GameObject* const aimed = p.w->attackOrders.target;
+    t.init(1, code, 0);
+    t.target = there.m;
+    t.field128 = 1;  // (under way: state 1)
+    t.wayPoints[0] = World::at(6, 6);
     int32_t message = 5;
-    EXPECT(t.execute(p.w, &message) == -1 && message == -1);
-    EXPECT(t.target == r && t.field120 == 0 && t.field10c == 0);
-    EXPECT(p.w->attackOrders.target == aimed);  // (nothing attacked)
+    t.execute(p.w, &message);  // (p has no unit)
+    const int32_t answer = t.status(p.w);
+    EXPECT(answer == 0 || answer == 1);
     t.destroy();
   }
+  Unit mine(p.w, 4, 4);
+  for (const int32_t code : {0x15, 0x16, 0x17, 0x18, 0x19}) {
+    TacticalOrder t;
+    t.init();
+    t.init(1, code, 0);
+    t.target = nullptr;
+    t.field128 = 1;
+    t.wayPoints[0] = World::at(6, 6);
+    int32_t message = 5;
+    t.execute(p.w, &message);
+    t.field128 = 1;
+    const int32_t answer = t.status(p.w);
+    EXPECT(answer == 0 || answer == 1);
+    t.destroy();
+  }
+}
+
+// MC1-108. DoRefit on a unit with no pilot, no armor and no body: the original asked the pilot for its messages through
+// address 0 and walked the lists' pointers; the port's says nothing and mends nothing.
+TEST(warrior_do_refit_without_a_pilot_or_parts) {
+  World world;
+  Mover* m = ::new Mover;
+  m->objectClass = 2;
+  m->pilot = nullptr;
+  m->localMoverId = 0;  // (the local player's: the done message and Betty are asked for)
+  SoundSystem* const savedSound = soundSystem;
+  soundSystem = nullptr;
+  float used = 0.0f;
+  const int32_t answer = DoRefit(m, 25.0f, used, 0);
+  EXPECT(answer == 0 || answer == 1);
+  const int32_t ammoOnly = DoRefit(m, 25.0f, used, 1);
+  EXPECT(ammoOnly == 0 || ammoOnly == 1);
+  EXPECT(m->needsRefit(0) == 0);
+  soundSystem = savedSound;
   Mover::numMovers = 1;
-  r->~Riding();
-  ::operator delete(static_cast<void*>(r));
+  m->~Mover();
+  ::operator delete(static_cast<void*>(m));
+}
+
+// MC1-108. The vehicles' refit slots with no armor block: the original read the fifth location through address 0.
+TEST(warrior_vehicle_refit_points_without_armor) {
+  World world;
+  GroundVehicle* g = ::new GroundVehicle;
+  g->canRefit = 1;
+  EXPECT(g->getRefitPoints() == 0.0f);
+  EXPECT(g->burnRefitPoints(5.0f) == 0);
+  BattleMech* mech = ::new BattleMech;
+  mech->captureable = 1;
+  Team* const savedHome = homeTeam;
+  homeTeam = nullptr;
+  EXPECT(mech->isCaptureable() == 0);  // (no home team: no capture)
+  homeTeam = savedHome;
+  Mover::numMovers = 1;
+  g->~GroundVehicle();
+  ::operator delete(static_cast<void*>(g));
+  mech->~BattleMech();
+  ::operator delete(static_cast<void*>(mech));
+}
+
+// MC1-108. A capture by a ground vehicle whose file gives more seats than its array holds (the load asserts below 5):
+// the original looped to the seats byte, past the array and the object; the port stops at 4.
+TEST(warrior_capture_with_more_seats_than_the_array) {
+  World world;
+  Pilot p, q, r;
+  GroundVehicle* g = ::new GroundVehicle;
+  g->objectClass = 3;
+  g->seats = 200;
+  _ObjectPosition place{};
+  place.row = 4, place.col = 4, place.cellRow = 1, place.cellCol = 1;
+  g->objPosition = &place;
+  g->position = g->lastValidPosition = World::at(4, 4);
+  g->pilot = p.w;
+  p.w->vehicle = g;
+  BattleMech* mech = ::new BattleMech;
+  _ObjectPosition there{};
+  there.row = 4, there.col = 4, there.cellRow = 1, there.cellCol = 1;
+  mech->objPosition = &there;
+  mech->position = mech->lastValidPosition = World::at(4, 4);
+  mech->captureable = 1;
+  mech->pilot = q.w;
+  Team home;
+  Team* const savedHome = homeTeam;
+  homeTeam = &home;
+  ObjectQueueNode noMechs("none");  // (no mech to block the capture)
+  ObjectQueueNode* const savedClan = clanMechList;
+  ObjectQueueNode* const savedInner = innerSphereMechList;
+  clanMechList = innerSphereMechList = &noMechs;
+  TacticalOrder t;
+  t.init();
+  t.init(1, 0x15, 0);
+  t.target = mech;
+  t.field128 = 1;
+  t.wayPoints[0] = World::at(4, 4);
+  // (the seats past the array are the object's other fields and what follows it: nothing there is a pilot to give)
+  (void)r;
+  const int32_t answer = t.status(p.w);
+  EXPECT(answer == 0 || answer == 1);
+  EXPECT(mech->pilot == q.w);  // (no seat gave its pilot: the four are empty and none past them is read)
+  t.destroy();
+  clanMechList = savedClan, innerSphereMechList = savedInner;
+  homeTeam = savedHome;
+  g->pilot = nullptr, g->objPosition = nullptr;
+  mech->pilot = nullptr, mech->objPosition = nullptr;
+  Mover::numMovers = 1;
+  g->~GroundVehicle();
+  ::operator delete(static_cast<void*>(g));
+  mech->~BattleMech();
+  ::operator delete(static_cast<void*>(mech));
+}
+
+// MC1-108. The tactical map's salvage list when full: the original cut it back to 99 and took nothing.
+TEST(warrior_salvage_list_full) {
+  World world;
+  TacticalMap* map = ::new TacticalMap;
+  Mover* m = ::new Mover;
+  m->objectClass = 3;
+  map->numSalvage = 100;
+  EXPECT(map->AddSalvage(m) == 0 && map->numSalvage == 99);
+  map->numSalvage = MAX_SALVAGE + 7;
+  EXPECT(map->AddSalvage(m) == 0 && map->numSalvage == 99);
+  Mover::numMovers = 1;
+  m->~Mover();
+  ::operator delete(static_cast<void*>(m));
+  ::operator delete(static_cast<void*>(map));
+}
+
+// MC1-108. The network game's hit queue when full (0x400): the original reported it and wrote past the queue, into the
+// object's next fields; the port queues nothing and answers the count.
+TEST(warrior_hit_queue_full) {
+  World world;
+  MultiPlayer* mp = ::new MultiPlayer;
+  mp->numWeaponHitChunks = MAX_WEAPON_HIT_CHUNKS;
+  for (uint32_t& w : mp->weaponHitChunks) w = 0xabcd1234u;
+  WeaponHitChunk c;
+  EXPECT(mp->addWeaponHitChunk(&c) == MAX_WEAPON_HIT_CHUNKS);
+  EXPECT(mp->numWeaponHitChunks == MAX_WEAPON_HIT_CHUNKS);
+  for (uint32_t w : mp->weaponHitChunks) EXPECT(w == 0xabcd1234u);
+  ::operator delete(static_cast<void*>(mp));
 }
 
 // Part 2d (MC1-104). checkAlarms with a brain but no unit, and the handlers that look up a part id with no objectList:

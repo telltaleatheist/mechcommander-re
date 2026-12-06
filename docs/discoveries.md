@@ -1441,3 +1441,25 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
   on sensors isn't in it, and a unit the side saw and lost from sight leaves it. It is not how many enemies are left
   in the mission. The game keeps another enemy counter on each side too (the player's side's "in contact" state
   follows it), which no script reads.
+
+## Capture, refit and carrying (MC1-108)
+
+- A refit vehicle's repair points are its fifth armor location's number: it spends them as it mends, and when they run
+  out it can't refit. A repair bay has its own.
+- A refit mends a third of its amount each round, shared among the locations that are short: armor first, then
+  structure, then ammo, each at its own cost. A mech's destroyed arms (locations 4 and 5) are left alone, and they
+  don't make a mech ask for a refit. What a round uses is rounded to the nearest quarter point, and a round that used
+  anything uses at least a quarter.
+- A mech with only its left leg destroyed has its pilot radio "leg gone" on every check; with the right leg gone it
+  says so once.
+- A refit in a repair bay: a mech goes to a mech bay and a vehicle to the other kind; a bay mends one at a time.
+- A mech is captured by a ground vehicle's seated pilot: the first seat with a pilot gives it, and the mech wakes under
+  that pilot. A mech or vehicle standing on a bridge can't be captured.
+- A captured prison hands its prisoners to the seats, and each seat takes the last prisoner left in the cells; a seat
+  that already held one loses it.
+- Capturing something with salvage lists it in the tactical map. The list holds 99: a full list takes nothing more. A
+  destroyed mech leaves none. In a game with no network, every building newly listed has Betty say so.
+- Unloading sets the riders down five seconds after the order, on two diagonals around the carrier: the original's
+  positions are 50 times (cos plus sin) and (cos minus sin) of a step of 72 degrees, so the ring comes out turned a
+  quarter and about 40 percent wider than meant (70 meters out).
+- An elemental riding a carrier can't be attacked itself: an attack on it goes to its carrier.

@@ -1,5 +1,6 @@
 #pragma once
 // object\mech: a BattleMech's type (the original's L:\mcx\Object\Mech.cpp, the type). docs/objects.md.
+#include "Object/mover.h"
 #include "Object/objtype.h"
 
 class DynamicsType;
@@ -57,4 +58,21 @@ class BattleMechType : public ObjectType {
   int32_t handleCollision(GameObject* collidee, GameObject* collider) override;
   int32_t handleDestruction(GameObject* collidee, GameObject* collider) override;
   int32_t loadHotSpots(FitIniFile* mechFile);
+};
+
+// ---- BattleMech: class 2, vtable 0x0077ecb0. Its leg and torso state and whether it can be captured here
+// (MC1-108); the rest of it is the mechs' story. docs/mechs.md.
+class BattleMech : public Mover {
+ public:
+  int8_t legStatus = 0;     // +0x8a8 0 sound, 2 one leg gone, 3 both
+  int8_t torsoStatus = 0;   // +0x8a9 1 once the center torso's internal structure is damaged
+  int32_t captureable = 0;  // +0x940 set when a mech was left whole for salvage
+
+  BattleMech() { objectClass = 2; }
+  // +0x120 MCX.EXE 2.99.7.2601 @ 0x00682a80 ?isCaptureable@BattleMech@@UAEHXZ (BattleMech::isCaptureable)
+  int32_t isCaptureable() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006785b0 ?calcLegStatus@BattleMech@@QAEJXZ (BattleMech::calcLegStatus)
+  int32_t calcLegStatus();
+  // MCX.EXE 2.99.7.2601 @ 0x00678630 ?calcTorsoStatus@BattleMech@@QAEJXZ (BattleMech::calcTorsoStatus)
+  int32_t calcTorsoStatus();
 };

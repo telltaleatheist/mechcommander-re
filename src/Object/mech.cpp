@@ -10,6 +10,8 @@
 #include "Lib/Inifile.h"
 #include "Lib/Packet.h"
 #include "Object/mechdyn.h"
+#include "Object/team.h"
+#include "Object/warrior.h"
 
 int32_t DefaultMechCrashAvoidSelf = 1;
 int32_t DefaultMechCrashAvoidPath = 1;
@@ -215,5 +217,45 @@ int32_t BattleMechType::loadHotSpots(FitIniFile* mechFile) {
   if (jumpData == nullptr) return -0x5fff4;
   std::memset(jumpData, 0, jmp.fileSize());
   jmp.read(jumpData, int32_t(jmp.fileSize()));
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006785b0 ?calcLegStatus@BattleMech@@QAEJXZ (BattleMech::calcLegStatus)
+// The legs' state from the two leg locations (6 and 7): both destroyed 3 (and the pilot's alarm 6, only with a pilot:
+// 0x6785dd), one 2 and the radio message 0x1e. With location 7 the one destroyed the message is said once (the
+// original tests the state 2 first, 0x6785f4); with only location 6 destroyed it is said on every call (0x678617
+// skips that test). FIX (A): no pilot, no radio message (the original calls it through 0, 0x6785fc).
+int32_t BattleMech::calcLegStatus() {
+  const uint8_t left = body[6].state, right = body[7].state;
+  if (right == 2) {
+    if (left == 2) {
+      legStatus = 3;
+      if (pilot != nullptr) pilot->triggerAlarm(6, 0x42);
+      return legStatus;
+    }
+    if (legStatus == 2) return legStatus;
+  } else {
+    if (left != 2) {
+      legStatus = 0;
+      return legStatus;
+    }
+  }
+  if (pilot != nullptr) pilot->radioMessage(0x1e, 0);
+  legStatus = 2;
+  return 2;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00678630 ?calcTorsoStatus@BattleMech@@QAEJXZ (BattleMech::calcTorsoStatus)
+// 1 when the center torso's structure is damaged (location 1's state 1), else 0.
+int32_t BattleMech::calcTorsoStatus() {
+  torsoStatus = body[1].state == 1 ? 1 : 0;
+  return torsoStatus;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00682a80 ?isCaptureable@BattleMech@@UAEHXZ (BattleMech::isCaptureable)
+// Left whole for salvage, on the home team's side, and not destroyed. FIX (A): no home team, no capture (the
+// original reads it through 0).
+int32_t BattleMech::isCaptureable() {
+  if (captureable != 0 && homeTeam != nullptr && alignment == homeTeam->alignment && isDestroyed() == 0) return 1;
   return 0;
 }

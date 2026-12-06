@@ -77,8 +77,20 @@ static_assert(offsetof(MoverInventoryItem, broken) == 4 && offsetof(MoverInvento
 // A body location (0x14 bytes): a block at +0x08 from objectCache.
 struct MoverBodyLocation {
   uint8_t field00[8] = {};
-  void* data = nullptr;     // +0x08
-  uint8_t field0c[8] = {};
+  void* data = nullptr;      // +0x08
+  float curStructure = 0;    // +0x0c the internal structure left (a refit mends it)
+  uint8_t field10 = 0;       // +0x10
+  uint8_t maxStructure = 0;  // +0x11
+  uint8_t state = 0;         // +0x12 0 sound, 1 damaged, 2 destroyed
+  uint8_t field13 = 0;       // +0x13
+};
+
+// An armor location (8 bytes, the block at +0x10c): what is left, and the most it holds. A refit vehicle's fifth
+// holds its refit points (GroundVehicle::getRefitPoints).
+struct MoverArmorLocation {
+  float cur;  // +0x00
+  uint8_t max;  // +0x04
+  uint8_t field05[3];
 };
 
 // ---- Mover: 0x8a0 bytes, class 8, vtable 0x0077d7ac.
@@ -309,6 +321,9 @@ class Mover : public BigGameObject {
   virtual int32_t getWeaponShots(int32_t weaponIndex);
   // +0x2ac MCX.EXE 2.99.7.2601 @ 0x0068b820 ?calcWeaponEffectiveness@Mover@@UAEXH@Z (Mover::calcWeaponEffectiveness)
   virtual void calcWeaponEffectiveness(int32_t setMax);
+  // +0x2b8 MCX.EXE 2.99.7.2601 @ 0x0068bc40 ?calcOptimalRange@Mover@@UAEHPAVGameObject@@@Z (Mover::calcOptimalRange)
+  // The range it likes to fight at, for the target (none: its pilot's last one): 1 when that changed.
+  virtual int32_t calcOptimalRange(GameObject* target);
   // +0x2b4 MCX.EXE 2.99.7.2601 @ 0x0068ba50 ?calcAmmoTotals@Mover@@UAEXXZ (Mover::calcAmmoTotals)
   virtual void calcAmmoTotals();
   // +0x2bc MCX.EXE 2.99.7.2601 @ 0x0068bf70 ?calcLongestRangeWeapon@Mover@@UAEJXZ (Mover::calcLongestRangeWeapon)
@@ -323,6 +338,9 @@ class Mover : public BigGameObject {
   virtual int32_t getAmmoType(int32_t ammoIndex);       // +0x2e8
   virtual int32_t getAmmoTypeTotal(int32_t ammoIndex);  // +0x2ec
   virtual int32_t getAmmoTypeStart(int32_t ammoIndex);  // +0x2f0
+  // +0x2f8 MCX.EXE 2.99.7.2601 @ 0x0068c310 ?needsRefit@Mover@@UAEHH@Z (Mover::needsRefit)
+  // A mech with no refit under way and something short: armor or structure (not when ammoOnly), or ammo.
+  virtual int32_t needsRefit(int32_t ammoOnly);
   // +0x304 MCX.EXE 2.99.7.2601 @ 0x0065b9a0 ?calcAttackModifier@Mover@@UAEMPAVGameObject@@JH@Z (Mover::calcAttackModifier)
   virtual float calcAttackModifier(GameObject*, int32_t, int) { return 0.0f; }
   // +0x308 MCX.EXE 2.99.7.2601 @ 0x0065b9b0 ?hitInventoryItem@Mover@@UAEJJH@Z (Mover::hitInventoryItem)
@@ -389,6 +407,13 @@ class Mover : public BigGameObject {
 
 // The range ratings each weapon keeps (init(FitIniFile)'s block of this many pairs of words; MOVER.OBJ's, 31).
 extern int32_t NumRangeRatings;  // 0x00791898
+extern float RangeRatingIncrement;  // 0x0079189c 30.0 (the mover file's)
+
+// The refit's numbers (MOVER.OBJ's; the game system file's, read by a later story: 0 until). docs/pilots.md.
+extern float RefitRange;         // 0x007dfe60 how near the refitter has to come
+extern float RefitCostArray[3][2];  // 0x007dfe74 the points an armor point, a structure point and an ammo round cost (the first of each pair is read)
+extern float RefitTime;          // 0x007dfe8c seconds a round of refit waits
+extern float RefitAmount;        // 0x007dfe94 the points a round gives out
 
 // The mover with this part id (0x200 to 0xfff), nullptr for any other.
 Mover* getMoverFromPartId(int32_t partId);

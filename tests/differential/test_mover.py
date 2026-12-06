@@ -101,6 +101,8 @@ CACHED = (0x10c, 0x11c)  # armor, ammoTypeTotals (objectCache's own memory)
 
 
 class Movers(Teams, Pilots):
+    mover_count = (1, 9)  # a world's movers: from, up to (a test built on this one asks for more)
+
     def __init__(self):
         super().__init__()
         for name, (args, res) in {**HEAP_SIGNATURES, **SIGNATURES}.items():
@@ -373,6 +375,9 @@ class Movers(Teams, Pilots):
         self.compare_pilot(a, what)
         return a
 
+    def body_count(self, rng):
+        return rng.randrange(1, 9)
+
     def give_parts(self, rng, m, what):
         """Its parts at random, as the subclasses' inits give them."""
         o, p = self.o, self.probe
@@ -380,7 +385,7 @@ class Movers(Teams, Pilots):
         blocks = self.blocks[m]
         # The body's locations, their data.
         if rng.random() < 0.8:
-            n = rng.randrange(1, 9)
+            n = self.body_count(rng)
             a = self.call(HEAP_MALLOC, ecx=self.cache_orig, args=(0x14 * n,)) & 0xffffffff
             c = p.probe_mo_body_new(n)
             self.check(f'{what}: the body\'s block', a, p.probe_mo_block(c))
@@ -548,7 +553,7 @@ class Movers(Teams, Pilots):
         o.u32(ENEMY, 0)
         p.probe_mo_set_counts(0, 0, 0)
         self.mine, self.ids = [], set()
-        count = rng.randrange(1, 9)
+        count = rng.randrange(*self.mover_count)
         for i in range(count):
             m = self.new_mover(rng, f'{w}: mover {i}')
             self.give_parts(rng, m, f'{w}: mover {i}')
