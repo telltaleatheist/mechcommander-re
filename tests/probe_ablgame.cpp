@@ -9,6 +9,7 @@
 #include <set>
 #include <vector>
 
+#include "netplayer.h"
 #include "Object/artlry.h"
 #include "Object/bldng.h"
 #include "Object/bridge.h"
@@ -390,8 +391,6 @@ void setHooks() {
   h = AblGameHooks{};
   h.networkGame = [] { return world.network; };
   // damageobject's shots (_WeaponShotInfo::init): the network as the world's; the difficulty as test_wchunk.py's.
-  weaponChunkHooks.isMultiplayer = [] { return world.network; };
-  weaponChunkHooks.isServer = [] { return ablGameState.isServer ? ablGameState.isServer() : 0; };
   weaponChunkHooks.applyDifficultyWeapon = [](float damage, int32_t isPlayer) {
     return damage * (isPlayer ? 0.75f : 1.5f);
   };
@@ -612,6 +611,7 @@ PROBE void probe_ag_world(const int32_t* ints, int32_t elevation, const int32_t*
   std::memset(moverList, 0, sizeof moverList);
   objectList = nullptr, clanMechList = innerSphereMechList = nullptr;
   NumCommanders = ints[0], world.fireRangeWord = ints[1], world.network = ints[2];
+  setTestNetwork(world.network, ablGameState.isServer ? ablGameState.isServer() : 0);
   world.elevation = fromBits(elevation);
   events.turn = 3, useSound = 0;  // (the frame count radioMessage wants; no sound: a radio's playMessage answers at once)
   soundSystem = ints[3] ? reinterpret_cast<SoundSystem*>(&world) : nullptr;  // (never reached: the hooks stand in)

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "netplayer.h"
 #include "gui/events.h"
 #include "network/multplyr.h"
 #include "Lib/Heap.h"
@@ -371,7 +372,10 @@ PROBE int probe_abl_execute_child(uint32_t module, uint32_t params, uint32_t fun
 }
 
 // Whether this is a network game's server (MPlayer and its +0x2e8).
-PROBE void probe_abl_run_server(int server) { runState.server = server; }
+PROBE void probe_abl_run_server(int server) {
+  runState.server = server;
+  testMultiPlayer().isServer = server;
+}
 
 // ABLi_createParamList(n), then each parameter set (kinds[i] 1 ABLi_setIntegerParam, 2 ABLi_setRealParam, else
 // left): out[0] the list.

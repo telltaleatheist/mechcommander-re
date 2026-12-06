@@ -51,8 +51,8 @@ void freeTypeShape(uint8_t*& data) {
 
 namespace {
 
-int32_t multiplayer() { return weaponChunkHooks.isMultiplayer != nullptr && weaponChunkHooks.isMultiplayer() != 0; }
-int32_t multiplayerServer() { return weaponChunkHooks.isServer != nullptr && weaponChunkHooks.isServer() != 0; }
+int32_t multiplayer() { return inNetworkGame() ? 1 : 0; }
+int32_t multiplayerServer() { return isNetworkServer() ? 1 : 0; }
 
 // An appearance state's frame count (the fall's sound plays for more than one frame). FIX (A): 0 past the type's
 int32_t stateFrames(VFXAppearance* appearance, int32_t state) {

@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "netplayer.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
@@ -523,7 +524,7 @@ TEST(elementals_fire_without_lists_scenario_land_or_objects) {
   Team* savedHome = homeTeam;
   homeTeam = nullptr;
   WeaponChunkHooks savedChunkHooks = weaponChunkHooks;  // (a shot's init reads the home team unless a network game)
-  weaponChunkHooks.isMultiplayer = [] { return 1; };
+  setTestNetwork(1, 0);
   EXPECT(w.e->pilot == nullptr);
   EXPECT(w.e->fireWeapon(w.t, 0.0f, 0, 0, -1, nullptr) == 0);  // (no pilot: a chance of 0, a miss; no object)
   EXPECT(w.e->alignment == 1);
@@ -542,6 +543,7 @@ TEST(elementals_fire_without_lists_scenario_land_or_objects) {
   pilot->~MechWarrior();
   ::operator delete(static_cast<void*>(pilot));
   weaponChunkHooks = savedChunkHooks;
+  setTestNetwork(0, 0);
   homeTeam = savedHome;
 }
 
@@ -553,7 +555,7 @@ TEST(elementals_fire_at_a_class_two_target) {
   Team* savedHome = homeTeam;
   homeTeam = nullptr;
   WeaponChunkHooks savedChunkHooks = weaponChunkHooks;
-  weaponChunkHooks.isMultiplayer = [] { return 1; };
+  setTestNetwork(1, 0);
   static GameObject* made = nullptr;
   made = nullptr;
   auto* types = ::new ObjectTypeManager;  // (left undeleted: its destructor takes its types' heap)
@@ -591,5 +593,6 @@ TEST(elementals_fire_at_a_class_two_target) {
   pilot->~MechWarrior();
   ::operator delete(static_cast<void*>(pilot));
   weaponChunkHooks = savedChunkHooks;
+  setTestNetwork(0, 0);
   homeTeam = savedHome;
 }

@@ -15,9 +15,8 @@ createObject is stood in for on both sides (the original's by the test, the port
 original's connects, Bullet::setTargetPosition and BaseObjectWatcher::setWatcher run real. The shot's damage is left as
 it is (the port's difficulty hook unset). A null target with a point or an aimed shot at a null target is not asked
 (the original dereferences the null target at 0x65e992); a weapon whose FX number is 6 or past the table's 32 is not
-drawn (createObject(-1); the original reads past the table). A round is also drawn with MPlayer set and its +0x2e8 clear
-(a network client: the range check, 0x65e879) or none. The server isn't drawn: _WeaponShotInfo::init and the other weapon
-hits still read weaponChunkHooks' network answers, so a server's shots are in quarter points on one side only.
+drawn (createObject(-1); the original reads past the table). A round is also drawn with MPlayer set and its +0x2e8 set (the
+server: the range check, 0x65e879, and the shot's damage in quarter points, 0x661be6) or clear (a client), or none.
 """
 import ctypes
 import math
@@ -308,7 +307,7 @@ class ElemShoot(ElemFire):
         kind = rng.choice((0x12, 0x12, 0xe, 0x1a))
         attack_type = rng.choice((0, 1, 2, 5))
         rng_arg = f32(rng.uniform(0, 400))
-        net = rng.choice((0, 0, 2))  # no network game or a client (MPlayer set, its +0x2e8 clear: 0x65e879)
+        net = rng.choice((0, 0, 1, 2))  # no network game, the server or a client (MPlayer, its +0x2e8: 0x65e879)
         was = o.r32(netchunks.MPLAYER)
         o.u32(netchunks.MPLAYER, self.mplayer if net else 0)
         o.u32(self.mplayer + 0x2e8, int(net == 1))

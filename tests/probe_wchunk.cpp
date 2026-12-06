@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "netplayer.h"
 #include "Lib/Heap.h"
 #include "Lib/writefolder.h"
 #include "Object/cmponent.h"
@@ -71,8 +72,7 @@ PROBE void probe_wc_hooks(const char* writeFolder) {
   homeTeam = &wcHome;
   weaponChunkHooks = WeaponChunkHooks{};
   auto& h = weaponChunkHooks;
-  h.isMultiplayer = [] { return wcMulti; };
-  h.isServer = [] { return wcServer; };
+  setTestNetwork(0, 0);
   h.numMovers = [] { return wcMovers; };
   h.rosterMover = [](int32_t i) -> GameObject* {
     return i >= 0 && size_t(i) < roster.size() ? roster[size_t(i)] : nullptr;
@@ -113,6 +113,7 @@ PROBE void probe_wc_hooks(const char* writeFolder) {
 
 PROBE void probe_wc_world(int32_t multi, int32_t server, int32_t movers, int32_t homeId) {
   wcMulti = multi, wcServer = server, wcMovers = movers, wcHome.alignment = homeId;
+  setTestNetwork(multi, server);
 }
 
 // An object of a class with its part id, alignment and what the hooks say of it; in the world's list.

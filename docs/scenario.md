@@ -113,7 +113,7 @@ The network game's rosters (`MultiPlayer`, `0x006059c0`, `0x00605a20`, `0x006059
 ## What isn't ported
 
 `MultiPlayer` (`MPlayer`, `0x007a9e2c`): the network game's flags and calls are `scenarioHooks` (`mpHeld`, `mpResult`,
-`processReceiveList`, `updateClients`, `sendEndScenario`), with `weaponChunkHooks.isServer` for the server test.
+`processReceiveList`, `updateClients`, `sendEndScenario`), and the real `MultiPlayer` (`isNetworkServer`) for the server test.
 `timeGetTime` is `scenarioHooks.timeGetTime`. The ABL objective built-ins still call their own hooks
 (`ablGameHooks`).
 

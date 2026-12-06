@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "netplayer.h"
 #include "Appear/apprtype.h"
 #include "Camera/camera.h"
 #include "Camera/camlist.h"
@@ -283,17 +284,14 @@ PROBE void probe_fx_world(const float* f, const int32_t* i) {
   fxTick = uint32_t(i[2]);
   fxMultiplayer = i[3];
   fxServer = i[4];
+  setTestNetwork(i[3], i[4]);
   events.gamePaused = i[5];
   display.tickCount = [] { return fxTick; };
-  weaponChunkHooks.isMultiplayer = []() -> int32_t { return fxMultiplayer; };
-  weaponChunkHooks.isServer = []() -> int32_t { return fxServer; };
   collisionSystem = &fxCollisions;
   soundSystem = nullptr;
 }
 PROBE uint32_t probe_fx_seed() { return crt::randSeed(); }
 PROBE void probe_fx_unhook() {
-  weaponChunkHooks.isMultiplayer = nullptr;
-  weaponChunkHooks.isServer = nullptr;
   collisionSystem = nullptr;
   display = headlessDisplay();
 }

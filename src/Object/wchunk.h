@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "Lib/cvmath.h"
+#include "network/multplyr.h"
 
 class GameObject;
 class BigGameObject;
@@ -12,8 +13,6 @@ class BigGameObject;
 // What the chunks read of the world: MultiPlayer, Turret, the scenario's difficulty, the dumps' file. Unset, each
 // answers 0 or none.
 struct WeaponChunkHooks {
-  int32_t (*isMultiplayer)() = nullptr;               // MPlayer (0x007a9e2c) is set
-  int32_t (*isServer)() = nullptr;                    // MPlayer's +0x2e8: damage sent in quarter points
   int32_t (*numMovers)() = nullptr;                   // MPlayer's +0x2c: the movers on its roster
   GameObject* (*rosterMover)(int32_t index) = nullptr;  // MPlayer's +0x64 table, by roster index
   // applyDifficultyWeapon (0x0072fd00, mission\Scenario): a shot's damage for the difficulty, the player's or not.

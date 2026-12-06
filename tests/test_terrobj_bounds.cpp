@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "netplayer.h"
 #include "Appear/apprtype.h"
 #include "Camera/camera.h"
 #include "Camera/camlist.h"
@@ -281,11 +282,9 @@ TEST(terrobj_fire_without_flames) {
   f->justCreated = 0;
   EXPECT(f->update() == 1);  // (burnt out, but with no appearance it isn't looked at)
   f->render();               // (no owner, map or team: not revealed, not a contact)
-  weaponChunkHooks.isMultiplayer = [] { return int32_t(1); };
-  weaponChunkHooks.isServer = [] { return int32_t(1); };
+  setTestNetwork(1, 1);
   f->render();  // (a network game: each flame looked at, none there; no camera: none seen)
-  weaponChunkHooks.isMultiplayer = nullptr;
-  weaponChunkHooks.isServer = nullptr;
+  setTestNetwork(0, 0);
   EXPECT(f->isRevealed() == 0);
   GameMap = nullptr;
   EXPECT(f->isRevealed() == 0);  // (no map: the original read through 0)

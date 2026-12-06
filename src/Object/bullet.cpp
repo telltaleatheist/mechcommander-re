@@ -1,6 +1,7 @@
 // The original's L:\mcx\Object\bullet.cpp: a bullet (an autocannon's or machine gun's round, a missile) and its
 // type. docs/shots.md.
 #include "Object/bullet.h"
+#include "network/multplyr.h"
 
 #include <cmath>
 
@@ -84,8 +85,8 @@ int32_t depthFor(GameObject* owner) {
 
 void hit(GameObject* target, _WeaponShotInfo* shotList, int32_t count) {
   int32_t flag = 0;
-  if (weaponChunkHooks.isMultiplayer != nullptr && weaponChunkHooks.isMultiplayer() != 0) {
-    if (weaponChunkHooks.isServer == nullptr || weaponChunkHooks.isServer() == 0) return;
+  if (inNetworkGame()) {
+    if (!isNetworkServer()) return;
     flag = 1;
   }
   for (int32_t i = 0; i < count; i++) target->handleWeaponHit(&shotList[i], flag);

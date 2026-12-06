@@ -1,5 +1,6 @@
 // The original's L:\mcx\Object\fire.cpp: fires and their type. docs/fire.md.
 #include "Object/fire.h"
+#include "network/multplyr.h"
 
 #include <cstdio>
 
@@ -38,8 +39,8 @@ Fire** Fire::maxFiresList = nullptr;
 
 namespace {
 
-int32_t multiplayer() { return weaponChunkHooks.isMultiplayer != nullptr && weaponChunkHooks.isMultiplayer() != 0; }
-int32_t multiplayerServer() { return weaponChunkHooks.isServer != nullptr && weaponChunkHooks.isServer() != 0; }
+int32_t multiplayer() { return inNetworkGame() ? 1 : 0; }
+int32_t multiplayerServer() { return isNetworkServer() ? 1 : 0; }
 
 int32_t maxFiresListSize = 0;
 

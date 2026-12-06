@@ -4,16 +4,12 @@
 #include <cstdint>
 
 #include "gui/events.h"
+#include "netplayer.h"
 #include "network/multplyr.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
-namespace {
-MultiPlayer ncPlayer;
-}
-
-// The one MultiPlayer the tests' port side uses (its roster and server flag too).
-MultiPlayer& testMultiPlayer() { return ncPlayer; }
+#define ncPlayer testMultiPlayer()
 
 // MPlayer set (on) or none; the chunk list emptied.
 PROBE void probe_nc_player(int32_t on) {

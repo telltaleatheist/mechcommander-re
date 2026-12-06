@@ -55,8 +55,8 @@ const int32_t ArtilleryTypes[8] = {0xf9, 0xf8, 0xfa, 0x204, 0x1fc, 0x1fb, 0x1fd,
 
 namespace {
 
-int32_t multiplayer() { return weaponChunkHooks.isMultiplayer != nullptr && weaponChunkHooks.isMultiplayer() != 0; }
-int32_t multiplayerServer() { return weaponChunkHooks.isServer != nullptr && weaponChunkHooks.isServer() != 0; }
+int32_t multiplayer() { return inNetworkGame() ? 1 : 0; }
+int32_t multiplayerServer() { return isNetworkServer() ? 1 : 0; }
 
 // Artillery's and the drone's handleEvent: selected and the +0x2c flag set or cleared by events 0x1c to 0x1f.
 void selectionEvent(GameObject* object, ObjectEvent* event) {

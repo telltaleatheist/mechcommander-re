@@ -1,6 +1,7 @@
 // object\gameobj: a shot's details and the weapon fire and hit chunks (L:\mcx\Object\Gameobj.cpp, lines 123-1601).
 // docs/objects.md, "Weapon chunks".
 #include "Object/wchunk.h"
+#include "network/multplyr.h"
 
 #include <cmath>
 #include <cstdio>
@@ -49,8 +50,7 @@ float quarterPoints(float damage) {
 }
 
 int32_t isServer() {
-  return weaponChunkHooks.isMultiplayer && weaponChunkHooks.isMultiplayer() && weaponChunkHooks.isServer &&
-         weaponChunkHooks.isServer();
+  return inNetworkGame() && isNetworkServer();
 }
 int32_t numMovers() { return weaponChunkHooks.numMovers ? weaponChunkHooks.numMovers() : 0; }
 GameObject* findObjectFromPart(int32_t part) {
@@ -172,7 +172,7 @@ void chunkDelete(void* p) {
 void _WeaponShotInfo::init(GameObject* newAttacker, int32_t newMasterId, float newDamage, int32_t newHitLocation,
                            float newEntryAngle) {
   attacker = newAttacker;
-  const int32_t multiplayer = weaponChunkHooks.isMultiplayer && weaponChunkHooks.isMultiplayer();
+  const int32_t multiplayer = inNetworkGame();
   if (!multiplayer && newAttacker != nullptr) {
     const int32_t objClass = newAttacker->objectClass;
     const int32_t isPlayer = newAttacker->getAlignment() == homeTeam->alignment;

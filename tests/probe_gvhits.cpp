@@ -7,9 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "netplayer.h"
 #include "network/multplyr.h"
-
-MultiPlayer& testMultiPlayer();  // probe_netchunks.cpp
 #include "Lib/cvmath.h"
 #include "Object/artlry.h"
 #include "Object/gvehicl.h"
@@ -56,22 +55,16 @@ PROBE void probe_gh_hooks() {
     ghLog.insert(ghLog.end(), {30, ptr(pilot), bits(damage), uint32_t(flag)});
     return 0;
   };
-  weaponChunkHooks.isMultiplayer = []() -> int32_t { return ghNetwork; };
-  weaponChunkHooks.isServer = []() -> int32_t { return ghServer; };
   weaponChunkHooks.applyDifficultyWeapon = [](float damage, int32_t) { return damage; };  // (the original's stood in alike)
 }
 PROBE void probe_gh_network(int32_t on, int32_t server) {
-  MultiPlayer& player = testMultiPlayer();
   ghNetwork = on, ghServer = server;
-  player.isServer = server;
-  events.MPlayer = on != 0 ? static_cast<void*>(&player) : nullptr;
+  setTestNetwork(on, server);
 }
 // What the stand-in handleDestruction does to the vehicle's status (0 nothing, 1 disables it, 2 destroys it).
 PROBE void probe_gh_disables(int32_t status) { ghDisables = status; }
 PROBE void probe_gh_unhook() {
   warriorHooks.injure = nullptr;
-  weaponChunkHooks.isMultiplayer = nullptr;
-  weaponChunkHooks.isServer = nullptr;
   weaponChunkHooks.applyDifficultyWeapon = nullptr;
 }
 PROBE int32_t probe_gh_log(uint64_t* out, int32_t cap) {

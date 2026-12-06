@@ -5,6 +5,7 @@
 #include <cstring>
 #include <vector>
 
+#include "netplayer.h"
 #include "Appear/apprtype.h"
 #include "Color/Color.h"
 #include "Engine/bitflag.h"
@@ -297,8 +298,7 @@ PROBE void probe_tr_world(int32_t extents, float mineDamage, int32_t multiplayer
   drawExtents = extents;
   MineDamage = mineDamage;
   trMultiplayer = multiplayer, trServer = server;
-  weaponChunkHooks.isMultiplayer = []() -> int32_t { return trMultiplayer; };
-  weaponChunkHooks.isServer = []() -> int32_t { return trServer; };
+  setTestNetwork(multiplayer, server);
   for (int k = 0; k < 5; k++) {
     std::memcpy(trShapes[k], "1.10", 4);
     put(trShapes[k], 4, counts[k]);
@@ -328,8 +328,6 @@ PROBE void probe_tr_hooks() {
 PROBE void probe_tr_unhook() {
   trainHooks = TrainHooks{};
   gameObjectHooks = GameObjectHooks{};
-  weaponChunkHooks.isMultiplayer = nullptr;
-  weaponChunkHooks.isServer = nullptr;
   events.scenario = nullptr;
   drawExtents = 0;
 }

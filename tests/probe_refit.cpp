@@ -6,6 +6,7 @@
 #include <cstring>
 #include <new>
 
+#include "netplayer.h"
 #include "Lib/Heap.h"
 #include "Object/bldng.h"
 #include "Object/elemntl.h"
@@ -240,11 +241,10 @@ PROBE void probe_rf_network(int32_t on) {
   // (the hooks are the network game's while it is on, and none after: a building asks whether it is a network game)
   weaponChunkHooks = WeaponChunkHooks{};
   if (on) {
-    weaponChunkHooks.isMultiplayer = [] { return 1; };
-    weaponChunkHooks.isServer = [] { return 1; };
     weaponChunkHooks.numMovers = [] { return 32; };
   }
-  events.MPlayer = on ? &network() : nullptr;
+  network().isServer = 1;
+  events.MPlayer = on ? static_cast<void*>(&network()) : nullptr;
 }
 // The queue: how many, and the words.
 PROBE int32_t probe_rf_queue(uint32_t* words) {

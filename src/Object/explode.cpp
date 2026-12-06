@@ -1,5 +1,6 @@
 // The original's L:\mcx\Object\explode.cpp: an explosion, its type and CreateExplosion. docs/effects.md.
 #include "Object/explode.h"
+#include "network/multplyr.h"
 
 #include <cmath>
 
@@ -17,8 +18,8 @@
 
 namespace {
 
-int32_t multiplayer() { return weaponChunkHooks.isMultiplayer != nullptr && weaponChunkHooks.isMultiplayer() != 0; }
-int32_t multiplayerServer() { return weaponChunkHooks.isServer != nullptr && weaponChunkHooks.isServer() != 0; }
+int32_t multiplayer() { return inNetworkGame() ? 1 : 0; }
+int32_t multiplayerServer() { return isNetworkServer() ? 1 : 0; }
 
 // A turret's or gate's little extent (their types' +0x58).
 float littleExtent(GameObject* object) {

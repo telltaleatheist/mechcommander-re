@@ -40,8 +40,8 @@ TrainManager* trainManager = nullptr;
 
 namespace {
 
-int32_t multiplayer() { return weaponChunkHooks.isMultiplayer != nullptr && weaponChunkHooks.isMultiplayer() != 0; }
-int32_t multiplayerServer() { return weaponChunkHooks.isServer != nullptr && weaponChunkHooks.isServer() != 0; }
+int32_t multiplayer() { return inNetworkGame() ? 1 : 0; }
+int32_t multiplayerServer() { return isNetworkServer() ? 1 : 0; }
 
 Train* liveTrains[512];
 int32_t liveCount = 0;

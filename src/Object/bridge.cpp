@@ -33,8 +33,8 @@ int32_t cellArray[9];
 
 namespace {
 
-int32_t multiplayer() { return weaponChunkHooks.isMultiplayer != nullptr && weaponChunkHooks.isMultiplayer() != 0; }
-int32_t multiplayerServer() { return weaponChunkHooks.isServer != nullptr && weaponChunkHooks.isServer() != 0; }
+int32_t multiplayer() { return inNetworkGame() ? 1 : 0; }
+int32_t multiplayerServer() { return isNetworkServer() ? 1 : 0; }
 
 // FIX (A): no map, or a tile off it (a block or vertex outside the map): none; the original read and wrote past
 MapTile* tileUnder(const vector_3d& at, int32_t& tileRow, int32_t& tileCol) {

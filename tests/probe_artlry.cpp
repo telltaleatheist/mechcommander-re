@@ -8,6 +8,7 @@
 #include <new>
 #include <vector>
 
+#include "netplayer.h"
 #include "Appear/apprtype.h"
 #include "Camera/camera.h"
 #include "Lib/Heap.h"
@@ -258,16 +259,12 @@ PROBE void probe_art_hooks() {
   artilleryHooks.markRadiusSeen = [](vector_3d& p, vector_3d& f, float arc, float range, uint8_t who) {
     log({18, vec(p.x), vec(p.y), vec(p.z), vec(f.x), vec(f.y), vec(f.z), bits(arc), bits(range), who});
   };
-  weaponChunkHooks.isMultiplayer = []() -> int32_t { return arMultiplayer; };
-  weaponChunkHooks.isServer = []() -> int32_t { return arServer; };
   gameObjectHooks = GameObjectHooks{};
   gameObjectHooks.removeFromObjectMap = [](GameObject* o) { log({19, ptr(o)}); };
   collisionSystem = &arCollisions;
 }
 PROBE void probe_art_unhook() {
   artilleryHooks = ArtilleryHooks{};
-  weaponChunkHooks.isMultiplayer = nullptr;
-  weaponChunkHooks.isServer = nullptr;
   gameObjectHooks = GameObjectHooks{};
   collisionSystem = nullptr;
 }
@@ -297,6 +294,7 @@ PROBE void probe_art_world(const float* f, const int32_t* i) {
   NumCameraDrones = i[3];
   arMultiplayer = i[4];
   arServer = i[5];
+  setTestNetwork(i[4], i[5]);
   crt_srand(uint32_t(i[9]));
   Terrain::verticesBlockSide = i[10];
   Terrain::verticesMapSide = i[11];

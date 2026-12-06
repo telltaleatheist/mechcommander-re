@@ -6,10 +6,9 @@
 #include <cstring>
 #include <vector>
 
+#include "netplayer.h"
 #include "gui/events.h"
 #include "network/multplyr.h"
-
-MultiPlayer& testMultiPlayer();  // probe_netchunks.cpp
 #include "Lib/Heap.h"
 #include "Sound/radio.h"
 #include "Sound/soundsys.h"

@@ -1,5 +1,6 @@
 // mission\Scenario.
 #include "mission/scenario.h"
+#include "network/multplyr.h"
 
 #include <cmath>
 #include <cstdio>
@@ -158,7 +159,7 @@ int32_t Scenario::run() {
     mission->execute(moduleParams);  // 0x6224d0
     CurMultiplayCode = 0;
     CurMultiplayParam = 0;
-    const bool server = weaponChunkHooks.isServer && weaponChunkHooks.isServer() != 0;  // 0x7369ba
+    const bool server = isNetworkServer();  // 0x7369ba
     if (server) {
       const int32_t result = mission->returnVal;
       events.scenarioResult = uint32_t(result);
