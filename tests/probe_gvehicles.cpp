@@ -45,14 +45,14 @@ PROBE void probe_gv_tail(GroundVehicle* v, uint8_t* out, uint64_t* ptrs) {
   std::memset(ptrs, 0, 16 * sizeof(uint64_t));
   put(out, 0x00, v->field8a0), put(out, 0x04, v->field8a4), put(out, 0x08, v->field8a8);
   put(out, 0x0c, v->turretRotation), put(out, 0x10, v->field8b0), put(out, 0x14, v->field8b4);
-  put(out, 0x18, v->field8b8), put(out, 0x1c, v->statusWindow), put(out, 0x24, v->field8c4);
+  put(out, 0x18, v->field8b8), put(out, 0x1c, int32_t(v->statusWindow != nullptr)), put(out, 0x24, v->field8c4);
   put(out, 0x28, v->canRefit), put(out, 0x2c, v->refitting), put(out, 0x30, v->mineSweeper);
   put(out, 0x34, v->field8d4), put(out, 0x38, v->layingMines), put(out, 0x3c, v->minesToLay);
   put(out, 0x40, v->field8e0), put(out, 0x44, v->field8e4), put(out, 0x48, v->canCarry);
   put(out, 0x84, v->seats);
   put(out, 0x88, v->crew != nullptr ? systemHeap->addressOf(v->crew) : 0u);
   put(out, 0x8c, v->notMineYet), put(out, 0x94, v->field934), put(out, 0x98, v->battleRating);
-  put(out, 0x9c, v->descIndex), put(out, 0xa0, v->nameIndex), put(out, 0xa4, v->field944);
+  put(out, 0x9c, v->descIndex), put(out, 0xa0, v->nameIndex), put(out, 0xa4, v->mineWaitTime);
   ptrs[0] = reinterpret_cast<uint64_t>(v->smoke);
   for (int i = 0; i < 10; ++i) ptrs[1 + i] = reinterpret_cast<uint64_t>(v->carried[i]);
   for (int i = 0; i < 4; ++i) ptrs[11 + i] = reinterpret_cast<uint64_t>(v->seatPilots[i]);
@@ -62,13 +62,15 @@ PROBE void probe_gv_tail(GroundVehicle* v, uint8_t* out, uint64_t* ptrs) {
 PROBE void probe_gv_set_tail(GroundVehicle* v, const uint8_t* in, const uint64_t* ptrs) {
   v->field8a0 = at<int32_t>(in, 0x00), v->field8a4 = at<int32_t>(in, 0x04), v->field8a8 = at<int32_t>(in, 0x08);
   v->turretRotation = at<float>(in, 0x0c), v->field8b0 = at<int32_t>(in, 0x10), v->field8b4 = at<int32_t>(in, 0x14);
-  v->field8b8 = at<int32_t>(in, 0x18), v->statusWindow = at<int32_t>(in, 0x1c), v->field8c4 = at<int32_t>(in, 0x24);
+  v->field8b8 = at<int32_t>(in, 0x18);
+  if (at<int32_t>(in, 0x1c) == 0) v->statusWindow = nullptr;
+  v->field8c4 = at<int32_t>(in, 0x24);
   v->canRefit = at<int32_t>(in, 0x28), v->refitting = at<int32_t>(in, 0x2c), v->mineSweeper = at<int32_t>(in, 0x30);
   v->field8d4 = at<float>(in, 0x34), v->layingMines = at<int32_t>(in, 0x38), v->minesToLay = at<int32_t>(in, 0x3c);
   v->field8e0 = at<int32_t>(in, 0x40), v->field8e4 = at<int32_t>(in, 0x44), v->canCarry = at<int32_t>(in, 0x48);
   v->seats = at<uint8_t>(in, 0x84), v->notMineYet = at<int32_t>(in, 0x8c), v->field934 = at<int32_t>(in, 0x94);
   v->battleRating = at<int32_t>(in, 0x98), v->descIndex = at<int32_t>(in, 0x9c), v->nameIndex = at<int32_t>(in, 0xa0);
-  v->field944 = at<int32_t>(in, 0xa4);
+  v->mineWaitTime = at<float>(in, 0xa4);
   v->smoke = reinterpret_cast<GameObject*>(ptrs[0]);
   for (int i = 0; i < 10; ++i) v->carried[i] = reinterpret_cast<GameObject*>(ptrs[1 + i]);
   for (int i = 0; i < 4; ++i) v->seatPilots[i] = reinterpret_cast<MechWarrior*>(ptrs[11 + i]);

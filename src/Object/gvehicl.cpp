@@ -11,6 +11,10 @@
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
+#include "Camera/camera.h"
+#include "Camera/camlist.h"
+#include "Engine/ceglist.h"
+#include "Engine/elements.h"
 #include "Object/aictrl.h"
 #include "Object/artlry.h"
 #include "Object/bridge.h"
@@ -27,8 +31,13 @@
 #include "Object/objque.h"
 #include "Object/plyrctrl.h"
 #include "Object/smoke.h"
+#include "Object/team.h"
 #include "Object/warrior.h"
+#include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
+#include "Vfx/vfx.h"
+#include "crt/acos.h"
+#include "gui/aobject.h"
 #include "Object/wchunk.h"
 #include "ai/move.h"
 #include "crt/ftol.h"
@@ -51,6 +60,9 @@ float gvWalkSpeed = 0.0f;  // 0x007de51c
 float TileThrottleMultiplier[177];
 float OverlayThrottleMultiplier[225];
 float gvSweepTime = 0.0f;
+float gvHillSpeedFactor = 0.0f;  // 0x007de520
+float WarpFactor = 0.0f;         // 0x007a9e30
+GroundVehicleHooks groundVehicleHooks;
 int32_t MineSweepThrottle = 0;
 int32_t MineLayThrottle = 0;
 
@@ -264,7 +276,7 @@ void GroundVehicle::init() {
   field8e4 = -1;
   field8e0 = -1;
   field934 = 0;
-  field944 = 0;
+  mineWaitTime = 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0066a6b0 ?init@GroundVehicle@@UAEJPAVObjectType@@@Z (GroundVehicle::init)
@@ -1636,4 +1648,413 @@ void GroundVehicle::netUpdateMovement() {
   if (newMode != -1) pilot->moveOrders.moveMode = newMode;
   setControlSettings(steer, throttle, turn, low, high);
   updateTurret(turn);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066d670 ?onScreen@GroundVehicle@@UAEHXZ (GroundVehicle::onScreen)
+// Camera 1's view of it: where it falls in screenPos, and (the old projection) whether that is inside the camera's
+// window; then its appearance's bounds against the camera, and the turn it was seen.
+int32_t GroundVehicle::onScreen() {
+  Camera* const camera = cameraList != nullptr ? cameraList->findCameraFromIDNumber(1) : nullptr;  // FIX (A): no list
+  screenPos = {0.0f, 0.0f};
+  if (camera == nullptr || camera->active == 0) return 0;
+  if (useOldProject == 0) {
+    vector_2d at100{}, at50{};  // FIX (A): no terrain: the original used two uninitialized stack vectors
+    if (land != nullptr) land->projectTerrain(position, at100, at50);
+    if (camera->cameraScale == 1) {
+      screenPos.x = float(double(at50.x) - camera->screen50.x + camera->halfWidth);
+      screenPos.y = float(double(at50.y) - camera->screen50.y + camera->halfHeight);
+    } else {
+      screenPos.x = float(double(at100.x) - camera->screen100.x + camera->halfWidth);
+      screenPos.y = float(double(at100.y) - camera->screen100.y + camera->halfHeight);
+    }
+  } else {
+    const float scale = camera->cameraScale == 1 ? 0.5f : 1.0f;
+    vector_3d v{float(double(position.x) - camera->position.x), float(double(position.y) - camera->position.y),
+                float(double(position.z) - camera->position.z)};
+    v.x = v.x * scale;
+    v.y = v.y * scale;
+    v.z = v.z * scale;
+    const double sx = double(v.y) * camera->projCos + double(v.x) * camera->projCos + camera->halfWidth;
+    screenPos.x = float(sx);
+    const float sy = float(((double(v.x) * camera->projSin + camera->halfHeight) - double(v.y) * camera->projSin) - v.z);
+    screenPos.y = sy;
+    windowsVisible = (x87Below(sx, 0.0) || x87Below(double(sy), 0.0) || sx > double(camera->width) ||
+                      double(sy) > double(camera->height))
+                         ? 0
+                         : 1;
+  }
+  if (appearance != nullptr && appearance->recalcBounds(camera) != 0) {
+    windowsVisible = events.turn;
+    return 1;
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066df10 ?update@GroundVehicle@@UAEJXZ (GroundVehicle::update)
+int32_t GroundVehicle::update() {
+  MechWarrior* const crew = pilot;
+  const bool ejected = crew != nullptr && crew->field34 == 2;  // FIX (A): no pilot
+  if (checkMapEdge != 0 && ejected) {
+    field24 = 0;
+    return 1;
+  }
+  vector_3d normal{0.0f, 0.0f, 0.0f};  // FIX (A): no terrain: the original called through it
+  if (land != nullptr) normal = land->getTerrainNormal(position);
+  positionNormal = normal;
+  updatePathLock(0);
+  if (potentialContact != nullptr && team != nullptr) {  // FIX (A): no team
+    Team* other;
+    if (team->id == 1) {
+      potentialContact->updateStatus(innerSphereTeam);
+      other = alliedTeam;
+    } else if (team->id == 0) {
+      potentialContact->updateStatus(clanTeam);
+      other = alliedTeam;
+    } else {
+      potentialContact->updateStatus(innerSphereTeam);
+      other = clanTeam;
+    }
+    potentialContact->updateStatus(other);
+  }
+  if (timeToClearSelection != 0.0f && timeToClearSelection < events.scenarioTime) {
+    timeToClearSelection = 0.0f;
+    selected = 0;
+  }
+  auto showSmoke = [&]() {
+    auto* puff = static_cast<Smoke*>(smoke);
+    puff->setOwner(this);
+    puff->setOwnerPosition(position);
+    puff->setOwnerVelocity(velocity);
+    puff->update();
+  };
+  auto letSmokeGo = [&]() {
+    delete static_cast<Smoke*>(smoke);
+    smoke = nullptr;
+  };
+  if (isDestroyed() != 0 && field794 < 0.0f) {
+    if (appearance != nullptr) {
+      appearance->field08 = onScreen();
+      appearance->update();
+    }
+    if (smoke == nullptr) return 1;
+    showSmoke();
+    field794 = float(double(field794) - double(shell.frameLength));
+    if (-30.0 < double(field794)) return 1;
+    letSmokeGo();
+    return 1;
+  }
+  if (isDestroyed() == 0 || field794 < 0.0f) {
+    if (getAwake() == 0 || isDisabled() != 0 || field7c8 < Terrain::metersPerVertex) {
+      if (isDisabled() != 0 && field794 != 0.0f && smoke != nullptr) {
+        showSmoke();
+        field794 = float(double(field794) - double(shell.frameLength));
+        if (double(field794) <= -30.0) letSmokeGo();
+      }
+    } else {
+      const float sight = artilleryHooks.scenarioSightRange != nullptr ? artilleryHooks.scenarioSightRange() : 0.0f;
+      if (land != nullptr && (alignment == 1 || alignment == -1)) {  // FIX (A): no terrain
+        const float range = float(double(getProbeEffect()) + double(sight));
+        land->markSeen(position, frame.j, 360.0f, range, alignment == 1 ? uint8_t(1) : uint8_t(2));
+      }
+      field7c8 = 0.0f;
+    }
+  } else {
+    field794 = float(double(field794) - double(shell.frameLength));
+    if (field794 < 0.0f) {
+      if (field8b8 == 0) {
+        if (appearance != nullptr) static_cast<PUAppearance*>(appearance)->setDestroyed();  // FIX (A): no appearance
+      } else if (appearance != nullptr) {
+        static_cast<GVAppearance*>(appearance)->setTypeId(2);
+      }
+      if (appearance != nullptr) {
+        appearance->field08 = onScreen();
+        appearance->update();
+      }
+      auto* vehicleType = static_cast<GroundVehicleType*>(objectType);
+      vehicleType->createExplosion(position, vehicleType->explosionDamage, vehicleType->explosionRadius);
+      field798[0] = 1;
+      field798[1] = field798[2] = field798[3] = 0;
+      smoke = createObject(0x1c2);
+      field24 = 0;
+      if (networkGame()) return 1;
+      if (getAwake() == 0) return 1;
+      createVehiclePilot();
+      return 1;
+    }
+  }
+  // FIX (A): no control or dynamics: the original called through them
+  if (control != nullptr) {
+    const int32_t result = control->update();
+    if (result != 1) return result;
+  }
+  if (dynamics != nullptr) {
+    const int32_t result = dynamics->update();
+    if (result != 1) return result;
+  }
+  int32_t avoiding = 0;
+  if (isDisabled() == 0) avoiding = crashAvoidanceSystem();
+  float speed = 0.0f;
+  if (avoiding == 0 && dynamics != nullptr) speed = dynamics->getVelocity();
+  if (field8b8 != 0 && appearance != nullptr) {  // FIX (A): no appearance
+    auto* gvAppearance = static_cast<GVAppearance*>(appearance);
+    if (x87Equal(double(speed), 0.0)) {
+      gvAppearance->setTypeId(refitting == 0 ? 0 : 3);
+    } else {
+      gvAppearance->setTypeId(1);
+    }
+  }
+  int32_t seen = 0;
+  if (appearance != nullptr) {
+    appearance->update();
+    seen = onScreen();
+    appearance->field08 = seen;
+    if (field8b8 == 0) {
+      GameObject* const target = crew != nullptr ? crew->getLastTarget() : nullptr;  // FIX (A): no pilot
+      const int32_t combat = (target == nullptr && (crew == nullptr || crew->curTacOrder.code != 0x11)) ? 0 : 1;
+      field8b4 = static_cast<PUAppearance*>(appearance)->setCombatMode(combat) == 2 ? 1 : 0;
+    }
+  }
+  if (checkMapEdge != 0 && seen == 0 && !ejected) objectType->handleDestruction(this, nullptr);
+
+  // The hill: the vehicle's speed less the slope's share, its frame turned a quarter-turn's half, its velocity along it.
+  float v = -speed;
+  const vector_3d iOld = frame.i, jOld = frame.j;
+  vector_3d groundNormal{0.0f, 0.0f, 0.0f};  // FIX (A): no terrain
+  if (land != nullptr) groundNormal = land->getTerrainNormal(position);
+  vector_3d along = jOld;
+  const double length = magnitude(along);
+  if (!x87Equal(length, 0.0)) {
+    along.x = float(double(along.x) / length);
+    along.y = float(double(along.y) / length);
+    along.z = float(double(along.z) / length);
+  }
+  normalize(groundNormal);
+  const double degrees = crt_acos(along | groundNormal) * 57.2957795132;
+  if (!x87Equal(degrees, 90.0))
+    v = float(double(v) - std::cos(degrees * kDegreesToRadians) * double(gvHillSpeedFactor) * double(v));
+  const float sine = float(std::sin(0.7853981633955001));
+  const float cosine = float(std::cos(0.7853981633955001));
+  const vector_3d turnedJ = (jOld * cosine) - (iOld * sine);
+  velocity.x = float(double(turnedJ.x) * double(v));
+  velocity.y = float(double(turnedJ.y) * double(v));
+  velocity.z = float(double(turnedJ.z) * double(v));
+  const double frameTime = shell.frameLength;
+  float stepX = float(double(velocity.x) * frameTime * double(worldUnitsPerMeter));
+  float stepY = float(double(float(double(velocity.y) * frameTime)) * double(worldUnitsPerMeter));
+  float stepZ = float(double(float(double(velocity.z) * frameTime)) * double(worldUnitsPerMeter));
+  if (statusChunk.data != 0) {
+    if (statusChunk.field24 == 0) {
+      const int32_t row = moveChunk.stepCoords[0][0], col = moveChunk.stepCoords[0][1];
+      vector_3d target;
+      mapTileCellToWorldPos(row, col, moveChunk.stepCoords[0][2], moveChunk.stepCoords[0][3], target);
+      const double dx = double(position.x) - double(target.x);
+      const double dy = double(position.y) - double(target.y);
+      const float negZ = -target.z;
+      const double distance = std::sqrt((dx * dx + dy * dy) + double(negZ) * double(negZ));
+      if (distance > double(WarpFactor)) {
+        stepX = float(double(target.x) - double(position.x));
+        stepY = float(double(target.y) - double(position.y));
+        stepZ = target.z;
+      }
+      if (GameMap == nullptr || row <= -1 || row >= GameMap->height || col <= -1 || col >= GameMap->width)
+        Fatal(0, " gvehicl.update: newMoveChunk stepPos not on map! ", nullptr);
+    }
+    statusChunk.data = 0;
+  }
+  field7c8 = float(std::sqrt((double(stepX) * stepX + double(stepY) * stepY) + double(stepZ) * stepZ) +
+                   double(field7c8));
+  setPosition(vector_3d{float(double(stepX) + double(position.x)), float(double(stepY) + double(position.y)),
+                        float(double(stepZ) + double(position.z))});
+  if (isDisabled() == 0) updatePathLock(1);
+  field8d4 = float(double(shell.frameLength) + double(field8d4));
+  mineCheck();
+  if (!networkClient() && layingMines != 0 && crew != nullptr && crew->curTacOrder.fieldf0 == 1) {  // FIX (A): no pilot
+    _ObjectPosition* where = getObjPosition();
+    if (where != nullptr && (where->col != field8e0 || where->row != field8e4)) {  // FIX (A): no place
+      mineWaitTime = float(double(shell.frameLength) + double(mineWaitTime));
+      if ((where->cellCol == 1 && where->cellRow == 1) || double(mineWaitTime) > double(MineWaitTime)) {
+        field8e0 = where->col;
+        const int32_t mineRow = where->row;
+        field8e4 = mineRow;
+        mineWaitTime = 0.0f;
+        if (GameMap != nullptr) {  // FIX (A): no map, or a tile past it
+          if (MapTile* tile = GameMap->tileAt(mineRow, field8e0))
+            tile->word1 = alignment == -1 ? ((tile->word1 & 0xffffdfffu) | 0x4000u) : ((tile->word1 & 0xfffff7ffu) | 0x1000u);
+        }
+        if (networkGame() && artilleryHooks.addMineChunk != nullptr)
+          artilleryHooks.addMineChunk(mineRow * 3, field8e0 * 3, alignment == -1 ? 1 : 0, 2, 0);
+      }
+    }
+  }
+  if (land != nullptr) position.z = land->getTerrainElevation(position);  // FIX (A): no terrain
+  const double blockSize = double(Terrain::verticesBlockSide) * double(Terrain::metersPerVertex);
+  const float blockCol = float((double(position.x) - double(Terrain::mapTopLeft3d100.x)) / blockSize);
+  const double blockRow = (double(Terrain::mapTopLeft3d100.y) + double(position.y)) / blockSize;
+  const int32_t rowIndex = crt_ftol(std::floor(blockRow));
+  const int32_t colIndex = crt_ftol(std::floor(double(blockCol)));
+  addMoverToList(colIndex + rowIndex * Terrain::blocksMapSide);
+  return 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0066ea70 ?render@GroundVehicle@@UAEXXZ (GroundVehicle::render)
+// Its own side's: the appearance and smoke while seen. Another side's: by what the home team knows of it, the
+// appearance (shown shot up when destroyed or disabled), or its blip on the sensor. Then the debug extents, the path's
+// lines and the way point markers of a selected vehicle. docs/vehicles.md.
+void GroundVehicle::render() {
+  if (events.gamePaused != 0) onScreen();
+  MechWarrior* const crew = pilot;
+  if (checkMapEdge != 0 && crew != nullptr && crew->field34 == 2) return;  // FIX (A): no pilot
+  int32_t tagged = 0;
+  if (homeTeam != nullptr) {  // FIX (A): no home team
+    if (alignment == homeTeam->alignment) {
+      if (windowsVisible == events.turn) {
+        if (getAwake() == 0) {
+          if (isRevealed() != 0 && appearance != nullptr) appearance->render(0);  // FIX (A): no appearance
+        } else if (appearance != nullptr) {
+          appearance->render(0);
+        }
+        if (smoke != nullptr) smoke->render();
+      }
+    } else {
+      const int32_t contact = getContactType(homeTeam->id, tagged);
+      if (contact == 1) {
+        if (windowsVisible == events.turn) {
+          if (appearance != nullptr) appearance->render(isDestroyed() == 0 && isDisabled() == 0 ? 0 : 0x96);
+          if (smoke != nullptr) smoke->render();
+        }
+      } else if (contact == 2 && eye != nullptr && events.scenario != nullptr && ElementList != nullptr) {  // FIX (A)
+        const int32_t big = getTonnage() > 50.0f ? 0 : (getTonnage() > 35.0f ? 2 : 4);
+        const int32_t index = big + (eye->cameraScale == 1 ? 1 : 0);
+        static const char* const blips[6] = {"vblip2", "vblip1", "vblip4", "vblip3", "vblip6", "vblip5"};
+        uint8_t* const shape = events.scenario->sensorShapes[index];
+        if (shape != nullptr) {
+          if (VFX_shape_count(shape) <= field78) {
+            if (soundSystem != nullptr && useSound != 0) soundSystem->playDigitalSample(0x14, 1, this, 0, 1);
+            field78 = 0;
+          }
+          ElementList->openGroup(-100000, 1);
+          auto* blip = new VFXElement(shape, screenPos.x, screenPos.y, field78, 0, nullptr, 0, 1);
+          std::strcpy(blip->name, blips[index]);
+          ElementList->add(blip);
+          const double time = double(shell.frameLength) + double(field7c);
+          field7c = float(time);
+          if (time > 0.067) {
+            field78 = crt_ftol(time * 14.925373134328357 + double(field78) + 0.5);
+            field7c = 0.0f;
+          }
+        }
+      }
+    }
+  }
+  // The scale and the point a camera shows (the viewer's x, y and height taken off, scaled, then turned).
+  auto project = [&](float x, float y, float z) -> vector_2d {
+    const float scale = eye->cameraScale == 1 ? 0.5f : 1.0f;
+    const float vx = float(double(x) - double(eye->position.x)) * scale;
+    const float vy = float(double(y) - double(eye->position.y)) * scale;
+    const float vz = float(double(z) - double(eye->position.z)) * scale;
+    return {float(double(vx) * eye->projCos + double(vy) * eye->projCos + eye->halfWidth),
+            float(((double(vx) * eye->projSin + eye->halfHeight) - double(vy) * eye->projSin) - double(vz))};
+  };
+  if (drawExtents != 0 && eye != nullptr && ElementList != nullptr) {  // FIX (A): no camera or element list
+    float radius = getExtentRadius();
+    if (eye->cameraScale == 1) radius = float(double(radius) * 0.5);
+    const vector_2d center = project(position.x, position.y, position.z);
+    ElementList->openGroup(-50000, 1);
+    ElementList->add(new EllipseElement(center, vector_2d{radius, radius}, 0xfe, -50000));
+  }
+  if (events.drawTerrainGrid != 0 && crew != nullptr && eye != nullptr && ElementList != nullptr) {  // FIX (A)
+    MovePath* const path = crew->getMovePath();
+    const int32_t steps = path->numSteps;
+    for (int32_t i = 0; i < steps; ++i) {
+      if (i == steps - 1) continue;
+      vector_3d from = path->stepList[i].destination, to = path->stepList[i + 1].destination;
+      if (land != nullptr) {  // FIX (A): no terrain
+        from.z = land->getTerrainElevation(from);
+        to.z = land->getTerrainElevation(to);
+      }
+      const vector_2d a = project(from.x, from.y, from.z), b = project(to.x, to.y, to.z);
+      ElementList->openGroup(-100000, 1);
+      ElementList->add(new LineElement(a, b, 0xfd, nullptr, -100000, -1));
+    }
+  }
+  if (waypointMarkers != nullptr && selected != 0 && crew != nullptr && eye != nullptr && ElementList != nullptr) {
+    const int32_t waiting = crew->getTacOrderQueue(nullptr);
+    if (waiting > 0) {
+      // The sixteen queued orders and the player's one beyond them, with the order unpacked into where the original's
+      // stack put it: on the seventeenth entry's first 0x18 bytes (0x0066f44a, 0x0066f458, 0x0066f5d2).
+      static_assert(sizeof(QueuedTacOrder) == 0x18, "a queued order is the original's 0x18 bytes");
+      alignas(TacticalOrder) unsigned char frame[sizeof(QueuedTacOrder) * PILOT_QUEUE_LEN + sizeof(TacticalOrder)];
+      TacticalOrder& order = *::new (static_cast<void*>(frame + sizeof(QueuedTacOrder) * PILOT_QUEUE_LEN)) TacticalOrder;
+      order.init();
+      QueuedTacOrder* const queue = reinterpret_cast<QueuedTacOrder*>(frame);
+      const int32_t count = crew->getTacOrderQueue(queue);
+      const float scale = eye->cameraScale == 1 ? 0.5f : 1.0f;
+      auto marker = [&](float x, float y, float z) -> vector_2d {
+        const float vx = float(double(x) - double(eye->position.x)) * scale;
+        const float vy = float(double(y) - double(eye->position.y)) * scale;
+        const float vz = float(double(z) - double(eye->position.z));
+        return {float(double(vx) * eye->projCos + double(vy) * eye->projCos + eye->halfWidth),
+                float(((double(vx) * eye->projSin + eye->halfHeight) - double(vy) * eye->projSin) - double(scale) * double(vz))};
+      };
+      vector_2d previous = marker(position.x, position.y, position.z);
+      const int32_t joined = field89c;
+      for (int32_t i = 0; i < count; ++i) {
+        const vector_2d at = marker(queue[i].firstWayPoint.x, queue[i].firstWayPoint.y, queue[i].firstWayPoint.z);
+        order.field130 = queue[i].packed[0];
+        order.field134 = queue[i].packed[1];
+        order.unpack();
+        int32_t frameNumber = (order.code == 4 || order.code == 5) ? 4 : int32_t(order.fieldd8) << 1;
+        if (joined != 0) {
+          ElementList->openGroup(-99999, 1);
+          ElementList->add(new LineElement(previous, at, 0xeb, nullptr, -100000, -1));
+          previous = at;
+          frameNumber += 1;
+        }
+        const int32_t bounds = int32_t(VFX_shape_bounds(waypointMarkers, frameNumber));
+        ElementList->openGroup(-100000, 1);
+        auto* mark = new VFXElement(waypointMarkers, float((bounds >> 16) / 2) + at.x,
+                                    at.y - float((bounds >> 1) & 0x7fff), frameNumber, 1, nullptr, 1, 0);
+        std::strcpy(mark->name, "gwp");
+        ElementList->add(mark);
+      }
+      order.destroy();
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006723d0 ?openStatusWindow@GroundVehicle@@UAEJJJJJ@Z (GroundVehicle::openStatusWindow)
+// Its status window made (a hidden title window of its own kind with a black back), drawn once and added to the
+// screen; the pilot's opened 30 pixels in. The window's classes are hooks (docs/vehicles.md).
+int32_t GroundVehicle::openStatusWindow(int32_t x, int32_t y, int32_t w, int32_t h) {
+  statusWindow = groundVehicleHooks.newStatusWindow != nullptr ? groundVehicleHooks.newStatusWindow(this, x, y, w, h)
+                                                               : nullptr;
+  if (statusWindow != nullptr) {  // FIX (A): no window class: nothing to set up, as the original's would crash
+    statusWindow->setBackColor(0);
+    statusWindow->draw();
+    if (events.screenWindow != nullptr) events.screenWindow->addChild(statusWindow);  // FIX (A): no screen window
+  }
+  if (pilot != nullptr && groundVehicleHooks.openPilotStatusWindow != nullptr)
+    groundVehicleHooks.openPilotStatusWindow(pilot, x + 0x1e, y + 0x1e, w, h);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006724b0 ?closeStatusWindow@GroundVehicle@@UAEJXZ (GroundVehicle::closeStatusWindow)
+// The pilot's window closed, then its own destroyed (its vtable +8) and forgotten. FIX (A): none open, none destroyed
+// (the original called through 0).
+int32_t GroundVehicle::closeStatusWindow() {
+  if (pilot != nullptr) pilot->closeStatusWindow();
+  if (statusWindow != nullptr) statusWindow->destroy();
+  statusWindow = nullptr;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006724e0 ?getVitalInfo@GroundVehicle@@UAEJPAX@Z (GroundVehicle::getVitalInfo)
+// Mover's record, and one more byte after it: whether it can move.
+int32_t GroundVehicle::getVitalInfo(void* info) {
+  const int32_t size = Mover::getVitalInfo(nullptr);
+  if (info != nullptr) {
+    Mover::getVitalInfo(info);
+    static_cast<char*>(info)[size] = char(field8a4);
+  }
+  return size + 1;
 }

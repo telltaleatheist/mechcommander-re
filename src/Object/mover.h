@@ -261,6 +261,8 @@ class Mover : public BigGameObject {
   MechWarrior* getPilot() override { return pilot; }
   int32_t setTeam(Team* newTeam) override;
   int32_t getVitalInfo(void* info) override;
+  // MCX.EXE 2.99.7.2601 @ 0x00687ff0 ?getProbeEffect@Mover@@QAEMXZ (Mover::getProbeEffect)
+  float getProbeEffect();
 
   // ---- Mover's own, in its vtable's order (the slots this story ports; the rest are later stories').
   using BaseObject::setPartId;

@@ -39,6 +39,7 @@ extern int32_t MineExplosion;       // 0x00808c98 a mine's explosion type
 extern float MineSplashDamage;      // 0x00808c8c
 extern float MineSplashRange;       // 0x00808bc0 meters
 extern float MineDamage;            // 0x00808fd8 a mine's hit on what sets it off
+extern float MineWaitTime;          // 0x008093e0 seconds a vehicle on a tile waits before it lays a mine there
 // artlry's own.
 extern int32_t NumCameraDrones;     // 0x007dd018 the drones launched (their ids from 0x802c8)
 extern uint8_t launchedColor;       // 0x0078e518 0x1f (nothing reads it)

@@ -3082,6 +3082,29 @@ int32_t MechWarrior::closeStatusWindow() {
   return 0;
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x006a2940 ?getTacOrderQueue@MechWarrior@@QAEJPAU_QueuedTacOrder@@@Z (MechWarrior::getTacOrderQueue)
+// The orders waiting, copied to out when given (the player's current order first, its first way point and packed
+// words, then the queued ones), and how many there are.
+int32_t MechWarrior::getTacOrderQueue(QueuedTacOrder* out) {
+  int32_t count = 0;
+  if (fieldd74 != 0) {
+    if (out != nullptr) {
+      out[0].orderId = tacOrder[1].id;
+      out[0].firstWayPoint = tacOrder[1].getWayPoint(0);
+      out[0].packed[0] = tacOrder[1].field130;
+      out[0].packed[1] = tacOrder[1].field134;
+    }
+    count = 1;
+  }
+  const int8_t queued = int8_t(fieldd80[0]);
+  if (queued > 0) {
+    if (out != nullptr && queuedOrders != nullptr)  // FIX (A): no queue block: the original read through 0
+      for (int32_t i = 0; i < queued; ++i) out[count + i] = queuedOrders[i];
+    count += queued;
+  }
+  return count;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x006a8630 ?orderWait@MechWarrior@@QAEJHJJH@Z (MechWarrior::orderWait)
 // Code 1, until seconds from now (+0x08). Quirk (kept): its moves and attack are cleared and a player's order kept
 // before status is asked, whatever it answers.

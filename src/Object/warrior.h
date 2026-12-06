@@ -435,6 +435,8 @@ class MechWarrior {
   // (MechWarrior::setAttackTargetPoint)
   void setAttackTargetPoint(vector_3d point) { attackOrders.targetPoint = point; }
   int32_t closeStatusWindow();
+  // MCX.EXE 2.99.7.2601 @ 0x006a2940 ?getTacOrderQueue@MechWarrior@@QAEJPAU_QueuedTacOrder@@@Z (MechWarrior::getTacOrderQueue)
+  int32_t getTacOrderQueue(QueuedTacOrder* out);
   int32_t orderWait(int32_t unitOrder, int32_t origin, int32_t seconds, int32_t clearTarget);
   int32_t orderStop(int32_t unitOrder, int32_t unused);
   int32_t orderMoveToPoint(int32_t unitOrder, int32_t now, int32_t origin, vector_3d goal, int32_t selectionIndex,

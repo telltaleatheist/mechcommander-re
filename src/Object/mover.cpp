@@ -746,6 +746,18 @@ int32_t Mover::getGroupId() {
   return group->getId();
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x00687ff0 ?getProbeEffect@Mover@@QAEMXZ (Mover::getProbeEffect)
+// Its probe's range from the master list; 0 with none or a broken one. FIX (A): no inventory or master list, or a part
+// past the list: 0 (the original read through 0 or past the list).
+float Mover::getProbeEffect() {
+  if (field139 == 0xff) return 0.0f;
+  if (inventory == nullptr) return 0.0f;
+  const MoverInventoryItem& item = inventory[field139];
+  if (item.broken != 0) return 0.0f;
+  if (MasterComponentList == nullptr || item.masterId >= NumMasterComponents) return 0.0f;
+  return MasterComponentList[item.masterId].sensor.range;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x0068ce20 ?getVitalInfo@Mover@@UAEJPAX@Z (Mover::getVitalInfo)
 // The size of its vital-information record: BigGameObject's, its names, 28 bytes for each inventory item and
 // nine more, and 8 for each critical space of a mech's eight locations. Nothing is written (BigGameObject's).

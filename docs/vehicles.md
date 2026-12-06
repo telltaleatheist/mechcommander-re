@@ -3,7 +3,7 @@
 `GroundVehicle` (`src/Object/gvehicl.h`, the original's `gvehicl.cpp`) is the vehicles' own class, class 3, a `Mover`
 (`docs/movers.md`) with the tail below. Ported so far: making one, its profile, its control, its combat value, its
 crew and the refit calls (MC1-108, MC1-118), its movement (MC1-119), its collisions, mines, crash avoidance and
-network paths (MC1-120); firing and drawing are later stories. The type
+network paths (MC1-120), its turn, drawing and status window (MC1-121); firing is a later story. The type
 (`GroundVehicleType`) is in `docs/objects.md`.
 
 ## The object
@@ -162,6 +162,31 @@ A vehicle the host moves is told its place by chunks, not by `updateMovement`:
   one, sets the pilot's path from it and walks the current step back from the last to the first point farther than
   `MapCellDiagonal` from the vehicle.
 
+## Each turn, drawing and the status window
+
+- `onScreen` (`0x0066d670`, slot 0x4c) puts the vehicle's place through camera 1 into `screenPos` (the terrain's
+  projection, or the old one when `useOldProject` is set), and answers whether its appearance's bounds touch the
+  camera's window; `windowsVisible` is set to the turn when they do.
+- `update` (`0x0066df10`, slot 0x18) is one turn: the appearance's place and facing, the terrain's normal under it
+  (a slope past 90 degrees is a roll-over), the hill's pull on the speed (`gvHillSpeedFactor`), the pilot's contact
+  bookkeeping with the team, the smoke while it burns, a destroyed vehicle's timer, the warp past `WarpFactor`, the
+  mines it lays (waiting `MineWaitTime`, `0x008093e0`), and the status and move chunks in a network game.
+- `render` (`0x0066ea70`, slot 0x1c) draws it by who sees it: its own side's appearance and smoke while seen; another
+  side's by what the home team knows of it (the appearance, shot up when destroyed or disabled, or its blip on the
+  sensor); then, when set, the debug extents, the path's lines and a selected vehicle's way point markers.
+- `openStatusWindow` (`0x006723d0`, slot 0xf0), `closeStatusWindow` (`0x006724b0`, slot 0xf4) and `getVitalInfo`
+  (`0x006724e0`, slot 0x1cc: `Mover`'s record and one byte, whether it can move).
+- Also ported for them: `MechWarrior::getTacOrderQueue` (`0x006a2940`) and `Mover::getProbeEffect` (`0x00687ff0`).
+- The window's two calls are hooks, as the other GUI calls are (`groundVehicleHooks`): `newStatusWindow` stands for
+  `new GroundVehicleStatusWindow` and its init (`0x006726a0`), `openPilotStatusWindow` for
+  `MechWarrior::openStatusWindow` (`0x006a8550`). Not ported: the window's handleEvent (`0x006726f0`), resize
+  (`0x00672720`), display (`0x00672740`), draw (`0x006727e0`), getVehicle (`0x00672470`) and deleting destructor
+  (`0x00672480`).
+- `moverHooks` (`GroundVehicleDynamics::update`'s `control` call) is set only by tests; nothing sets it in the game yet.
+- The original's `render` keeps the queued orders in a stack buffer of 16 entries and unpacks the player's order into
+  the 17th, which lies on the same stack as the order object; with 17 orders waiting, the unpack overwrites that entry.
+  The port lays its buffer out the same way, so the draw list matches.
+
 ## Guards (FIX (A))
 
 Each is listed in `docs/fixes.md` and tested in `tests/test_gvehicles_bounds.cpp`, plain and under the address
@@ -183,6 +208,11 @@ sanitizer:
   each of the nine functions with nothing to do; no list for the block is no object; a mine check on a tile off the
   map or at its edge reads no tile; a roster index outside the 24 places, or a network game with no roster, names
   no mover.
+- **Turn and drawing** (`tests/test_gvupdate_bounds.cpp`): no camera list, terrain, pilot, team, home team, appearance,
+  control, dynamics, position record, map, element list, camera or sensor shapes leaves out what reads it; a contact
+  with no team is skipped; a mine laid on a tile past the map, or with no map, marks none; a status chunk's cell off the map is the Fatal "newMoveChunk
+  stepPos not on map" and the turn goes on; no hook or no screen window opens no window; none open closes none; no
+  queue block queues nothing; a part past the master list, or none, has no probe range.
 
 ## Tests
 
@@ -216,6 +246,15 @@ sanitizer:
   each basic block of the ten functions in the original and fails when one not listed in `NOT_REACHED` is not run.
   Its path steps and chunk words are kept on the map: past it the original reads memory the port guards.
 - `tests/test_gvnet_bounds.cpp` (5 tests): the guards above, and the bug-fix switch's step past an object with no type.
+
+- `tests/differential/test_gvupdate.py` (`diff_gvupdate`, about 2 minutes for 200 worlds of 30 rounds) calls `update`,
+  `onScreen`, `render`, `getVitalInfo` and `getTacOrderQueue` by number on both sides, with the vehicle's fields, team,
+  contacts, pilot's queue, smoke and mines drawn at random, and compares the movers, the pilot's, the logs of the
+  stand-ins (appearance, control, smoke, windows) and the draw list. It counts each basic block of the functions in the
+  original and fails when one not listed in `NOT_REACHED` (with its reason) is not run: the destroyed vehicle's
+  explosion, the PUAppearance branch, a slope of exactly 90 degrees, the sound calls (no sound system), the pool-full
+  null returns of `new Element` and an off-map cell. Its chunk cells are kept off the last row and column.
+- `tests/test_gvupdate_bounds.cpp` (8 tests): the guards above.
 
 ## Refit and capture
 

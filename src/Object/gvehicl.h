@@ -5,6 +5,9 @@
 
 class DynamicsType;
 class FitIniFile;
+class aObject;
+class GroundVehicle;
+class MechWarrior;
 
 // How vehicles avoid crashing into each other, when their type's MovementSystem block doesn't say.
 extern int32_t DefaultGroundVehicleCrashAvoidSelf;  // 0x007903ec 1
@@ -20,6 +23,8 @@ extern float gvWalkSpeed;                           // 0x007de51c
 extern float TileThrottleMultiplier[177];           // 0x0078fd8c
 extern float OverlayThrottleMultiplier[225];        // 0x00790050
 extern float gvSweepTime;                           // 0x007de518
+extern float gvHillSpeedFactor;                     // 0x007de520 how much a slope slows a vehicle
+extern float WarpFactor;                            // 0x007a9e30 the far a vehicle's move chunk may put it, in meters
 extern int32_t MineSweepThrottle;                   // 0x00808fdc
 extern int32_t MineLayThrottle;                     // 0x00808ca4
 // The buildings' marines (Building and TreeBuilding::createBuildingMarines): the type each is made from (the
@@ -72,6 +77,17 @@ class GroundVehicleType : public ObjectType {
   int32_t loadHotSpots(FitIniFile*) { return 0; }
 };
 
+// The parts of a ground vehicle's windows that later stories port: hooks until then (docs/vehicles.md). Unset, no
+// window is made.
+struct GroundVehicleHooks {
+  // openStatusWindow's `new GroundVehicleStatusWindow` (0x006723d0: an aTitleWindow's block, its vtable set) and its
+  // init(x, y, width, height, vehicle) (0x006726a0): the window.
+  aObject* (*newStatusWindow)(GroundVehicle* vehicle, int32_t x, int32_t y, int32_t width, int32_t height) = nullptr;
+  // MechWarrior::openStatusWindow (0x006a8550) on the vehicle's pilot.
+  void (*openPilotStatusWindow)(MechWarrior* pilot, int32_t x, int32_t y, int32_t width, int32_t height) = nullptr;
+};
+extern GroundVehicleHooks groundVehicleHooks;
+
 // ---- GroundVehicle: class 3, 0x948 bytes, vtable 0x0077e208. docs/vehicles.md.
 class GroundVehicle : public Mover {
  public:
@@ -82,7 +98,7 @@ class GroundVehicle : public Mover {
   int32_t field8b0 = 0;                      // +0x8b0
   int32_t field8b4 = 1;                      // +0x8b4 init(type) writes it with field8b8
   int32_t field8b8 = 0;                      // +0x8b8 1 a GVAppearance, 0 a PUAppearance
-  int32_t statusWindow = 0;                  // +0x8bc
+  aObject* statusWindow = nullptr;           // +0x8bc its GroundVehicleStatusWindow
   GameObject* smoke = nullptr;               // +0x8c0
   int32_t field8c4 = 0;                      // +0x8c4
   int32_t canRefit = 0;                      // +0x8c8
@@ -104,7 +120,7 @@ class GroundVehicle : public Mover {
   int32_t battleRating = 0;                  // +0x938 the profile's BattleRating (-1 none)
   int32_t descIndex = 0;                     // +0x93c
   int32_t nameIndex = 0;                     // +0x940
-  int32_t field944 = 0;                      // +0x944
+  float mineWaitTime = 0;                    // +0x944 the time on its tile while it lays mines
 
   GroundVehicle() { objectClass = 3; }
   // MCX.EXE 2.99.7.2601 @ 0x0066a3f0 ??_EGroundVehicle@@UAEPAXI@Z (GroundVehicle's vector deleting destructor)
@@ -154,6 +170,20 @@ class GroundVehicle : public Mover {
   int32_t buildMoveChunk() override;
   // +0x264 MCX.EXE 2.99.7.2601 @ 0x0066ff80 ?handleMoveChunk@GroundVehicle@@UAEJK@Z (GroundVehicle::handleMoveChunk)
   int32_t handleMoveChunk(uint32_t word) override;
+
+  // ---- Each turn and on screen (docs/vehicles.md).
+  // +0x18 MCX.EXE 2.99.7.2601 @ 0x0066df10 ?update@GroundVehicle@@UAEJXZ (GroundVehicle::update)
+  int32_t update() override;
+  // +0x1c MCX.EXE 2.99.7.2601 @ 0x0066ea70 ?render@GroundVehicle@@UAEXXZ (GroundVehicle::render)
+  void render() override;
+  // +0x4c MCX.EXE 2.99.7.2601 @ 0x0066d670 ?onScreen@GroundVehicle@@UAEHXZ (GroundVehicle::onScreen)
+  int32_t onScreen() override;
+  // +0xf0 MCX.EXE 2.99.7.2601 @ 0x006723d0 ?openStatusWindow@GroundVehicle@@UAEJJJJJ@Z (GroundVehicle::openStatusWindow)
+  int32_t openStatusWindow(int32_t x, int32_t y, int32_t w, int32_t h) override;
+  // +0xf4 MCX.EXE 2.99.7.2601 @ 0x006724b0 ?closeStatusWindow@GroundVehicle@@UAEJXZ (GroundVehicle::closeStatusWindow)
+  int32_t closeStatusWindow() override;
+  // +0x1cc MCX.EXE 2.99.7.2601 @ 0x006724e0 ?getVitalInfo@GroundVehicle@@UAEJPAX@Z (GroundVehicle::getVitalInfo)
+  int32_t getVitalInfo(void* info) override;
 
   // ---- Movement (docs/vehicles.md).
   // +0x1d4 MCX.EXE 2.99.7.2601 @ 0x0066c4e0 ?getSpeedState@GroundVehicle@@UAEJXZ (GroundVehicle::getSpeedState)

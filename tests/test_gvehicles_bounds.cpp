@@ -19,6 +19,8 @@
 #include "Object/contact.h"
 #include "Object/gvehdyn.h"
 #include "Object/gvehicl.h"
+#include "gui/aobject.h"
+#include "gui/asystem.h"
 #include "Object/mover.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
@@ -205,9 +207,11 @@ TEST(gvehicles_destroy_closes_its_status_window) {
   std::strcpy(v->crew, "Marine");
   v->GroundVehicle::destroy();
   EXPECT(v->closed == 0 && v->crew == nullptr);
-  v->statusWindow = 5;
+  if (application == nullptr) application = new aSystem;  // (the window's destructor takes its timers off it)
+  aObject window;
+  v->statusWindow = &window;
   v->GroundVehicle::destroy();
-  EXPECT(v->closed == 1 && v->statusWindow == 0);
+  EXPECT(v->closed == 1 && v->statusWindow == nullptr);
   v->~Closing();
   ::operator delete(static_cast<void*>(v));
 }
