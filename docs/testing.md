@@ -81,8 +81,14 @@ The ledger is the MechWarrior 3 rebuild's, with this project's names.
 adds, the things reviews keep sending back. Run it on the branch before the check-in and answer each item in the
 check-in note. It warns and never blocks.
 
-1. Comments in `src/` with no address (`0x` and hex), no `+0x` offset and no `FIX (` marker: a comment block is judged
-   whole, so a wrapped line after an address line is fine. Explanations go in `docs/`.
+1. Comments in `src/` that are no trace. A trace is an address (`0x` and 3 or more hex digits), a `+0xN` or `+N`
+   offset (no space after the `+`: `strlen + 1` is prose), a range of hex numbers (`0x04-0x0f`, `0x04..0x0f`,
+   `0x04 to 0x0f`), a comment that is only a hex number (a table's index), a `FIX (` marker, or a size (`0xN bytes`
+   or `N bytes`) with at most four other words in the comment: `// SoundBite (0x18 bytes).` and `// ---- BaseObject:
+   0x14 bytes.` are traces, `// A watched variable (0x14 bytes, in its WatchManager's list).` is not. A comment
+   block is judged whole, so a wrapped line after a trace line is fine. Explanations go in `docs/`. (Not counted
+   yet, and still listed: `}  // namespace`, `// ---- Name` banners and the pointer lines to the original's
+   source file and to `docs/`.)
 2. Absence claims (never, can't, cannot, unreachable, nothing reads/sets/checks/calls, elsewhere, no mission, not in
    play) in `src/`, `docs/` and `tests/`, `NOT_REACHED` reasons included: cite the asm address behind each, or drop it.
 3. Hooks (`xxxHooks.name`) the added `src/` lines use: the address in the declaring comment, whether a function at that

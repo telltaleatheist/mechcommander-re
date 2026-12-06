@@ -5,8 +5,12 @@
 
 base defaults to origin/main, head to HEAD; the diff is from their merge base. It warns and never blocks (exit 0).
 
-1. Comments: an added `//` comment in src/ that holds no address (0x and hex), no +0x offset and no FIX ( marker.
-   A comment block is judged whole: a wrapped line after an address line is part of it.
+1. Comments: an added `//` comment in src/ that is no trace. A trace is an address (0x and 3 or more hex digits), a
+   +0xN or +N offset (no space after the +), a range of hex numbers (0x04-0x0f, 0x04..0x0f, 0x04 to 0x0f), a comment
+   that is only a hex number (a table's index), a FIX ( marker, or a size: `0xN bytes` or `N bytes` with at most
+   four other words in the comment (`// SoundBite (0x18 bytes).`, `// ---- BaseObject: 0x14 bytes.`; the words
+   around a size in a longer comment are prose and flagged). A comment block is judged whole: a wrapped line after
+   a trace line is part of it.
 2. Absence claims: an added line in src/, docs/ or tests/ with never, can't, cannot, unreachable, nothing
    reads/sets/checks/calls, elsewhere, no mission or not in play. Cite the asm address behind each, or drop it.
 3. Hooks: each xxxHooks.name the added src lines use, with the address in its declaring comment, whether a function
@@ -17,9 +21,26 @@ import subprocess
 import sys
 
 ADDRESS = re.compile(r'0x[0-9a-fA-F]{3,}|\+0x[0-9a-fA-F]+|FIX \(')
+OFFSET = re.compile(r'(?<![\w+])\+\d+(?![\w.])')
+HEX = r'0x[0-9a-fA-F]+'
+RANGE = re.compile(HEX + r'\s*(?:-|\.\.|to)\s*' + HEX)
+INDEX = re.compile(r'\s*' + HEX + r'\s*')
+SIZE = re.compile(r'\b(?:' + HEX + r'|\d+) bytes\b')
+SIZE_WORDS = 4
 CLAIM = re.compile(r"\b(never|can't|can’t|cannot|unreachable|elsewhere|no mission|not in play|"
                    r"nothing (reads|sets|checks|calls))\b", re.I)
 HOOK_USE = re.compile(r'\b(\w+Hooks)\.(\w+)\b')
+
+
+def is_trace(comment):
+    """Whether a comment's text traces the original: an address, an offset, a range, an index, FIX or a size."""
+    if ADDRESS.search(comment) or OFFSET.search(comment) or RANGE.search(comment) or INDEX.fullmatch(comment):
+        return True
+    size = SIZE.search(comment)
+    if size:
+        rest = comment[:size.start()] + ' ' + comment[size.end():]
+        return len(re.findall(r'[A-Za-z_][\w:]*', rest)) <= SIZE_WORDS
+    return False
 
 
 def git(*args, cwd=None):
@@ -86,11 +107,11 @@ def comments(added):
             continue
         if only:
             block.append((path, line, text.strip()))
-            block_ok = block_ok or bool(ADDRESS.search(comment))
+            block_ok = block_ok or is_trace(comment)
             previous = (path, line)
         else:  # a trailing comment stands alone
             previous = None
-            if not ADDRESS.search(comment):
+            if not is_trace(comment):
                 found.append((path, line, text.strip()))
     flush()
     return found
