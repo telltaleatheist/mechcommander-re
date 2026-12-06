@@ -219,8 +219,8 @@ gate's setup until gates are ported. The turret roster is `addToTurretRoster`.
 file and the two heap sizes; its error is returned), `objectList` with its first five lists in this order, DEFAULT
 (its head and tail), CLANMEC (`clanMechList`), ISMECH (`innerSphereMechList`), ICONS (`iconList`, 0x007e3724) and
 WEAPON (`weaponList`, 0x007e3728), and `objectWatchers` (`init`, which always takes 200). A type heap under 0x180000
-is raised, but to 0x17ffff, one byte short of the floor it tests. The original answers 0xbeef0007 (0x68dfb6) when
-objectList's block can't be had; the port's `new` doesn't fail there.
+is raised, but to 0x17ffff, one byte short of the floor it tests. The original answers 0xbeef0007 (0x68dfb6) when objectList's
+queue is not made; the port's `new` does not fail.
 
 `endObjects` (0x0068e320) destroys (deleting their objects) and deletes every list on `objectList`, twice over (the
 second pass finds none), deletes the queue, frees and deletes the watchers, and clears `clanMechList`,
