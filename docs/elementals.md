@@ -109,6 +109,45 @@ The sum goes through `_ftol`.
   - The pilot's alarm is triggered: 1, or 10 for a shot with no weapon (master id below 0) from an attacker, the cause being the attacker's part id.
   - The combat value is worked out again.
 
+## Fired (MC1-163)
+
+`fireWeapon` (`0x0065e730`, slot 0x328; arguments: the target, the range, the weapon's item index, an attack type
+(passed on to the target's `calcHitLocation`), the aimed location (-1: none) and a point) answers:
+
+- **1** when its status is 1, 2, 4 or 5; **3** when the weapon isn't ready; **4** when no shot is made:
+  - a camera drone (class 0x1c) less than 2 seconds old (+0xbc, the start time), a destroyed target, or no line of
+    sight to the target (or to the point, with no target);
+  - the weapon out of range (this machine not a client of a network game);
+  - a weapon whose master's +0x64 isn't 1, 2 or 3 and which has no line of fire;
+  - no shots left (`getWeaponShots` 0), or an aimed shot with a missile weapon (form 9).
+- **0** when it shot. Hit or miss, its steps are:
+  1. Its attack chance (`0x0065e590`: Mover's, for a weapon index, else -1000) is truncated by `_ftol` from the value
+     the x87 holds (not the float it is returned as), a roll 0 to 99 is drawn, and its pilot's shots tally (+0x88) goes
+     up, its hits tally (+0xa8) too when the roll is under the chance.
+  2. A target of class 2, 3, 4 or 8 has its pilot hear of the attacker (`updateAttackerStatus`, with this part id and
+     the time).
+  3. An aimed shot while moving (speed over 0) has a chance of 0. The weapon starts recycling.
+  4. **A hit** (roll under the chance) takes a shot unless the weapon has no ammo (9999), then makes the effect. A
+     missile weapon (form 9) sends its master's missile count (+0x60), halved and rounded up unless the weapon is a
+     streak (+0x78 bit 0), less what the target's anti-missile systems shoot down (their ammo reduced by that), in
+     clusters (an SRM's or LRM's: `ClusterSizeSRM` and `ClusterSizeLRM` to a shot, one object for all; other types, one
+     missile to a shot, one shot); each shot's damage is the master's +0x58 times its cluster. A shot at a class 2
+     target takes its location's byte at +0x10 of its body as the effect's hot spot. The effect is the master's +0x7c
+     number's type (`weaponFXTable`), made by `createObject` and put at the end of `weaponList`: a bullet takes the
+     shots (up to 5) and joins its owner and target; a laser and a projectile laser join them and take the shot.
+  5. **A miss** does nothing for a streak weapon, else takes a shot too and makes the same effect with a hit location of
+     -1, aimed at a point about the target: a missile weapon at (random 0 to 49, 0 to 49, 0) less 25 in x and y; any
+     other weapon at (random 0 to 49, 0 to 49, 0), not less 25 (as the original has it), both added to the target's
+     position, three random numbers (the last of range 0) drawn in x, y, z order.
+  6. The target's pilot's alarm 0 is triggered (cause: this part id). An elemental on side 1 (side -1) that isn't
+     revealed reveals the map about it (`Terrain::markRadiusSeen`, 360 degrees, the scenario's +0x27c, as who 2 (1))
+     when any mech of the Clan (Inner Sphere) list is within the scenario's sight range (+0x278). Its group is told
+     (`handleMateFiredWeapon`).
+- The shot's entry angle is `relFacingTo` the target from its own position.
+
+Only the answer, the effect's fields and the random numbers are the elemental's own; the effect's own update and the hit
+it deals are the shots' (`docs/shots.md`).
+
 ## The rest
 
 - `isJumping` answers +0x8a8 and copies the jump's goal.
@@ -195,6 +234,7 @@ sanitizer:
   - A sensor when the manager has none left is not set.
   - No room for the ratings: nothing cleared.
   - An effect number past the table loads nothing.
+- **Fired:** a null target answers 4 (the original dereferences it at `0x0065e992`); a missing pilot, target pilot, weapon list, mech list, scenario, land or object to make is skipped, and a cluster size of 0 sends no missile; a class 2 target with no body or a hit location past its locations has hot spot 0 (`tests/test_elementals_bounds.cpp`).
 - **Weapons and ammo:** `getWeaponShots`, `calcAmmoTotals` (`docs/movers.md`, "The weapons").
 - **Movement** (`tests/test_elemmove_bounds.cpp`): no pilot, no path, no control or orders, no actor, no type's
   dynamics (a yaw rate of 0), no land, no scenario, no crater manager: each skips what it would read through 0.
@@ -233,3 +273,19 @@ sanitizer:
   map place, the scenario's sensor shapes, the sound system, the grid on or off and a path. The actor's `render` and
   `recalcBounds` are logged stand-ins on both sides. It compares the draw list (shape elements' words, lines' bits),
   the logs, the elemental and its pilot. Break: the line's color 0xfd.
+- `tests/differential/test_elemfire.py` (`diff_elemfire`) calls the shared fire rules (`docs/movers.md`, "The shared
+  fire rules") on `test_elemmove.py`'s world, each round on one elemental's drawn items, ammo totals, pilot, clock and
+  anti-missile figures, and compares the answer, the whole elemental, its pilot, the Fatals and the seed.
+- `tests/differential/test_elemshoot.py` (`diff_elemshoot`) calls `fireWeapon` on the same world, after each of 1000
+  rounds draws an elemental, its weapon (one of any weapon part, its ammo type, readiness and shots left), a target
+  (another elemental, set near it, of class 8, 3, 4 or 2 with body locations of the test's, or none; its
+  anti-missile systems), an aimed location or none, the difficulty, skills, ranges, fire modifiers, the clock, the
+  scenario's two ranges, the Clan and Inner Sphere mech lists, a group, the shooter's map place, its velocity and
+  status, the seed and the class of the effect `createObject` makes. `createObject` is the test's on both sides (the
+  port's through the object type hook); the connects, `setTargetPosition` and the watchers are real. It compares the
+  answer, the types asked for, the effect (class, owner, target, hot spots, target position, shots), the weapon list,
+  both elementals, the pilots, the Fatals and the seed, and the map every 100 rounds.
+  - Counted from the original's side: each way to answer 4, and hits and misses of missile and other weapons.
+  - Not asked: a null target with a point, or an aimed shot at none (the original dereferences it), a target of
+    class 0x1c (a camera drone: `test_artlry.py` makes them; the check is in the bounds test's reach only), a network
+    game (the shot's init reads `MPlayer` in the original, its hook here), a weapon whose FX number is 6 or past 31.

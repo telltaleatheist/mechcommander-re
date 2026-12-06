@@ -92,6 +92,9 @@ class Elemental : public Mover {
   // +0x300 MCX.EXE 2.99.7.2601 @ 0x0065e590 ?calcAttackChance@Elemental@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z
   float calcAttackChance(GameObject* target, int32_t aimLocation, float range, int32_t weapon, float modifiers,
                          int32_t* rangeClass, vector_3d* targetPoint) override;
+  // +0x328 MCX.EXE 2.99.7.2601 @ 0x0065e730 ?fireWeapon@Elemental@@UAEJPAVGameObject@@MJJJPAVvector_3d@@@Z
+  int32_t fireWeapon(GameObject* target, float range, int32_t weapon, int32_t attackType, int32_t aimLocation,
+                     vector_3d* targetPoint) override;
   // +0x308 MCX.EXE 2.99.7.2601 @ 0x0065e5f0 ?hitInventoryItem@Elemental@@UAEJJH@Z (Elemental::hitInventoryItem)
   int32_t hitInventoryItem(int32_t, int) override { return 0; }
   // +0x33c MCX.EXE 2.99.7.2601 @ 0x0065bc10 ?canJump@Elemental@@UAEHXZ (Elemental::canJump)

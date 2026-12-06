@@ -154,6 +154,7 @@ TEST(diff_elemmove) { EXPECT(run_script("test_elemmove.py")); }
 TEST(diff_elemscreen) { EXPECT(run_script("test_elemscreen.py")); }
 TEST(diff_elemrender) { EXPECT(run_script("test_elemrender.py")); }
 TEST(diff_elemfire) { EXPECT(run_script("test_elemfire.py")); }
+TEST(diff_elemshoot) { EXPECT(run_script("test_elemshoot.py")); }
 TEST(diff_gvehicles) { EXPECT(run_script("test_gvehicles.py")); }
 TEST(diff_mechs) { EXPECT(run_script("test_mechs.py")); }
 TEST(diff_mechmove) { EXPECT(run_script("test_mechmove.py")); }

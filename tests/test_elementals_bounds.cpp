@@ -13,6 +13,7 @@
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
 #include "Lib/writefolder.h"
+#include "Object/bullet.h"
 #include "Object/cmponent.h"
 #include "Object/contact.h"
 #include "Object/control.h"
@@ -440,4 +441,155 @@ TEST(elementals_group_alarm_past_its_movers_or_without_a_pilot) {
   group.handleMateFiredWeapon(5);
   group.triggerAlarm(0xd, 0);
   deleteElemental(e);
+}
+
+namespace {
+// An elemental whose sight, line of fire, range, shots and recycle are given, so fireWeapon reaches what its world
+// lacks: the target, the lists, the scenario, the land, the objects it makes.
+struct FiringElemental : Elemental {
+  int32_t shotsLeft = 5;
+  int32_t lineOfSight(GameObject*) override { return 1; }
+  int32_t lineOfSight(vector_3d) override { return 1; }
+  int32_t lineOfFire(GameObject*) override { return 1; }
+  int32_t lineOfFire(vector_3d) override { return 1; }
+  int32_t weaponInRange(int32_t, float) override { return 1; }
+  int32_t getWeaponShots(int32_t) override { return shotsLeft; }
+  void startWeaponRecycle(int32_t) override {}
+  void deductWeaponShot(int32_t, int32_t) override {}
+};
+
+// One weapon (part 6, FX number 0) in an elemental, ready, its ranges open.
+struct FiringWorld {
+  MoverInventoryItem item{};
+  FiringElemental* e = ::new FiringElemental;
+  FiringElemental* t = ::new FiringElemental;
+  float savedTime = events.scenarioTime;
+  ObjectQueueNode* savedWeapons = weaponList;
+  ObjectQueueNode* savedClan = clanMechList;
+  ObjectQueueNode* savedInner = innerSphereMechList;
+  Scenario* savedScenario = events.scenario;
+  int32_t savedClusterSRM = ClusterSizeSRM, savedClusterLRM = ClusterSizeLRM;
+  float savedModifiers[30];
+  FiringWorld() {
+    std::memcpy(savedModifiers, WeaponFireModifiers, sizeof savedModifiers);
+    std::memset(WeaponFireModifiers, 0, sizeof savedModifiers);
+    MasterComponent& w = MasterComponentList[6];
+    w.form = COMPONENT_FORM_WEAPON_ENERGY;
+    w.weapon.range[0] = -1.0f, w.weapon.range[1] = w.weapon.range[2] = w.weapon.range[3] = 1e30f;
+    w.weapon.damage = 3.0f, w.weapon.numMissiles = 4, w.weapon.missileType = 0, w.weapon.flags = 0, w.weapon.field = 0;
+    item.masterId = 6;
+    e->inventory = &item;
+    e->numOther = 0, e->numWeapons = 1;
+    e->alignment = 1, t->alignment = -1;
+    e->position = vector_3d{0, 0, 0}, t->position = vector_3d{10, 0, 0};
+    events.scenarioTime = 5.0f;
+    weaponList = nullptr, clanMechList = nullptr, innerSphereMechList = nullptr, events.scenario = nullptr;
+  }
+  ~FiringWorld() {
+    e->inventory = nullptr;
+    deleteElemental(e);
+    deleteElemental(t);
+    events.scenarioTime = savedTime;
+    weaponList = savedWeapons, clanMechList = savedClan, innerSphereMechList = savedInner;
+    events.scenario = savedScenario;
+    ClusterSizeSRM = savedClusterSRM, ClusterSizeLRM = savedClusterLRM;
+    std::memcpy(WeaponFireModifiers, savedModifiers, sizeof savedModifiers);
+  }
+};
+}  // namespace
+
+// fireWeapon's early answers, and a shot at a point with no target (the original dereferences the null target at
+// 0x65e992: the port answers 4).
+TEST(elementals_fire_without_a_target) {
+  World world;
+  FiringWorld w;
+  w.e->status = 5;
+  EXPECT(w.e->fireWeapon(w.t, 0.0f, 0, 0, -1, nullptr) == 1);
+  w.e->status = 0;
+  w.item.broken = 1;
+  EXPECT(w.e->fireWeapon(w.t, 0.0f, 0, 0, -1, nullptr) == 3);
+  w.item.broken = 0;
+  EXPECT(w.e->fireWeapon(nullptr, 0.0f, 0, 0, -1, nullptr) == 4);
+  vector_3d point{3.0f, 0.0f, 0.0f};
+  EXPECT(w.e->fireWeapon(nullptr, 0.0f, 0, 0, -1, &point) == 4);
+  EXPECT(w.e->fireWeapon(nullptr, 0.0f, 0, 0, 2, &point) == 4);
+}
+
+// A shot that misses, and one that hits (a pilot of gunnery 100), with none of the world's lists, scenario or land,
+// no objects to make and no weapon list: the original reads through address 0 at each; the port goes on.
+TEST(elementals_fire_without_lists_scenario_land_or_objects) {
+  World world;
+  FiringWorld w;
+  Team* savedHome = homeTeam;
+  homeTeam = nullptr;
+  WeaponChunkHooks savedChunkHooks = weaponChunkHooks;  // (a shot's init reads the home team unless a network game)
+  weaponChunkHooks.isMultiplayer = [] { return 1; };
+  EXPECT(w.e->pilot == nullptr);
+  EXPECT(w.e->fireWeapon(w.t, 0.0f, 0, 0, -1, nullptr) == 0);  // (no pilot: a chance of 0, a miss; no object)
+  EXPECT(w.e->alignment == 1);
+  w.e->alignment = -1;
+  EXPECT(w.e->fireWeapon(w.t, 0.0f, 0, 0, -1, nullptr) == 0);
+  MechWarrior* pilot = ::new MechWarrior;
+  pilot->init();
+  pilot->skills[3] = 100;
+  w.e->pilot = pilot;
+  EXPECT(w.e->fireWeapon(w.t, 0.0f, 0, 0, -1, nullptr) == 0);  // (a hit; no object made)
+  MasterComponentList[6].form = COMPONENT_FORM_WEAPON_MISSILE;
+  MasterComponentList[6].weapon.missileType = 1;
+  ClusterSizeSRM = 0;  // (the original divides by it)
+  EXPECT(w.e->fireWeapon(w.t, 0.0f, 0, 0, -1, nullptr) == 0);
+  w.e->pilot = nullptr;
+  pilot->~MechWarrior();
+  ::operator delete(static_cast<void*>(pilot));
+  weaponChunkHooks = savedChunkHooks;
+  homeTeam = savedHome;
+}
+
+// A hit that makes a bullet, at a class 2 target with no body and then with locations: the body part is 0, then the
+// byte of the location hit (the original reads the location's block, past a short one).
+TEST(elementals_fire_at_a_class_two_target) {
+  World world;
+  FiringWorld w;
+  Team* savedHome = homeTeam;
+  homeTeam = nullptr;
+  WeaponChunkHooks savedChunkHooks = weaponChunkHooks;
+  weaponChunkHooks.isMultiplayer = [] { return 1; };
+  static GameObject* made = nullptr;
+  made = nullptr;
+  auto* types = ::new ObjectTypeManager;  // (left undeleted: its destructor takes its types' heap)
+  auto* type = ::new ObjectType;
+  type->objTypeNum = 455;
+  types->add(type);
+  ObjectTypeManager* savedTypes = objectTypeManager;
+  objectTypeManager = types;
+  objectTypeHooks.createInstance = [](ObjectType*) -> GameObject* { return made = ::new Bullet; };
+  MechWarrior* pilot = ::new MechWarrior;
+  pilot->init();
+  pilot->skills[3] = 100;
+  w.e->pilot = pilot;
+  w.t->objectClass = 2;
+  EXPECT(w.e->fireWeapon(w.t, 0.0f, 0, 0, 5, nullptr) == 0);  // (aimed past its (no) locations)
+  auto* bullet = static_cast<Bullet*>(made);
+  EXPECT(bullet != nullptr && bullet->owner == w.e && bullet->target == w.t && bullet->targetHotSpot == 0);
+  EXPECT(bullet->numShots == 1 && bullet->shots[0].hitLocation == 5);
+  MoverBodyLocation body[2];
+  body[1].field10 = 7;
+  w.t->body = body, w.t->numBodyLocations = 2;
+  EXPECT(w.e->fireWeapon(w.t, 0.0f, 0, 0, 5, nullptr) == 0);
+  EXPECT(static_cast<Bullet*>(made)->targetHotSpot == 0);  // (location 5 is past its 2)
+  EXPECT(w.e->fireWeapon(w.t, 0.0f, 0, 0, 1, nullptr) == 0);
+  EXPECT(static_cast<Bullet*>(made)->targetHotSpot == 7);
+  w.t->body = nullptr, w.t->numBodyLocations = 0;
+  made = nullptr;  // (a salvo of SRMs with a cluster size of 0: the original divides by it; none is sent)
+  MasterComponentList[6].form = COMPONENT_FORM_WEAPON_MISSILE;
+  MasterComponentList[6].weapon.missileType = 1;
+  ClusterSizeSRM = 0;
+  EXPECT(w.e->fireWeapon(w.t, 0.0f, 0, 0, -1, nullptr) == 0);
+  EXPECT(made == nullptr);
+  objectTypeManager = savedTypes;
+  w.e->pilot = nullptr;
+  pilot->~MechWarrior();
+  ::operator delete(static_cast<void*>(pilot));
+  weaponChunkHooks = savedChunkHooks;
+  homeTeam = savedHome;
 }

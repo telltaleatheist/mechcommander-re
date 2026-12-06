@@ -9,7 +9,11 @@
 #include "Appear/apprtype.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
+#include "Object/bullet.h"
 #include "Object/control.h"
+#include "Object/laser.h"
+#include "Object/objque.h"
+#include "Object/prjlase.h"
 #include "Object/dyn.h"
 #include "Object/elemctrl.h"
 #include "Object/elemntl.h"
@@ -398,6 +402,107 @@ PROBE void probe_em_group(int32_t count, Elemental** list) {
   for (int32_t k = 0; k < count && k < MAX_MOVERGROUP_COUNT; k++) emGroup.movers[k] = list[k];
 }
 PROBE void probe_em_mate_fired(uint32_t cause) { emGroup.handleMateFiredWeapon(cause); }
+
+// Elemental::fireWeapon's world (MC1-163): its weapon list and the two mech lists (nodes of its own), the scenario's
+// sight range and reveal range, what createObject makes (an object of the class asked, from the manager of the test's
+// own types), the group it tells, and the body locations a class 2 target has.
+namespace {
+ObjectQueueNode* efWeapons = nullptr;
+ObjectQueueNode* efClan = nullptr;
+ObjectQueueNode* efInner = nullptr;
+Scenario efScenario;
+GameObject* efMade = nullptr;
+int32_t efKind = 0;
+MoverBodyLocation efBody[8];
+}  // namespace
+PROBE void probe_ef_world(float sight, float reveal) {
+  if (efWeapons == nullptr) {
+    efWeapons = ::new ObjectQueueNode("weapons");
+    efClan = ::new ObjectQueueNode("clan");
+    efInner = ::new ObjectQueueNode("inner");
+  }
+  weaponList = efWeapons, clanMechList = efClan, innerSphereMechList = efInner;
+  efScenario.sightRange = sight, efScenario.field27c = reveal;
+  events.scenario = &efScenario;
+}
+// The members of the clan and Inner Sphere lists (their queueNext chained), or none.
+PROBE void probe_ef_lists(int32_t clanCount, Elemental** clan, int32_t innerCount, Elemental** inner) {
+  auto link = [](ObjectQueueNode* node, int32_t count, Elemental** list) {
+    node->head = node->tail = nullptr;
+    for (int32_t k = 0; k < count; k++) {
+      list[k]->queueNext = nullptr;
+      if (node->tail != nullptr) node->tail->queueNext = list[k];
+      else node->head = list[k];
+      node->tail = list[k];
+    }
+  };
+  link(efClan, clanCount, clan);
+  link(efInner, innerCount, inner);
+}
+PROBE void probe_ef_unlink(Elemental* e) { e->queueNext = nullptr; }
+PROBE void probe_ef_team(Elemental* e, Team* team) { e->team = team; }
+PROBE void probe_ef_group(Elemental* e, int32_t on) { e->group = on != 0 ? &emGroup : nullptr; }
+// A target's body locations: count of them, the byte at +0x10 of each (none: as it was).
+PROBE void probe_ef_body(Elemental* e, int32_t count, const uint8_t* bytes) {
+  static MoverBodyLocation* saved = nullptr;
+  static int8_t savedCount = 0;
+  if (count < 0) {
+    e->body = saved, e->numBodyLocations = savedCount;
+    return;
+  }
+  saved = e->body, savedCount = e->numBodyLocations;
+  for (int32_t k = 0; k < count && k < 8; k++) efBody[k].field10 = bytes[k];
+  e->body = efBody, e->numBodyLocations = int8_t(count);
+}
+// The weapon fire, createObject making an object of class `kind` (0x12, 0xe, 0x1a) for each type but none (kind 0).
+PROBE int32_t probe_ef_fire(Elemental* e, GameObject* target, int32_t kind, const uint64_t* a) {
+  static ObjectTypeManager* types = nullptr;
+  if (types == nullptr) {
+    types = ::new ObjectTypeManager;
+    for (uint32_t number : weaponFXTable) {
+      if (number == 0xffffffffu || types->find(int32_t(number)) != nullptr) continue;
+      auto* type = ::new ObjectType;
+      type->objTypeNum = int32_t(number);
+      types->add(type);
+    }
+  }
+  efKind = kind, efMade = nullptr;
+  ObjectTypeManager* savedTypes = objectTypeManager;
+  auto* savedHook = objectTypeHooks.createInstance;
+  objectTypeManager = types;
+  objectTypeHooks.createInstance = [](ObjectType* type) -> GameObject* {
+    GameObject* made = nullptr;
+    if (efKind == 0x12) made = ::new Bullet;
+    else if (efKind == 0xe) made = ::new Laser;
+    else if (efKind == 0x1a) made = ::new ProjectileLaser;
+    efMade = made;
+    log({9, uint64_t(int64_t(type->objTypeNum)), w(made)});
+    return made;
+  };
+  vector_3d point{fl(a[3]), fl(a[4]), fl(a[5])};
+  const int32_t answer = e->fireWeapon(target, fl(a[0]), int32_t(a[1]), int32_t(a[2]), int32_t(a[6]), a[7] != 0 ? &point : nullptr);
+  objectTypeManager = savedTypes;
+  objectTypeHooks.createInstance = savedHook;
+  return answer;
+}
+PROBE GameObject* probe_ef_made() { return efMade; }
+// The weapon list emptied and what was made let go (a laser's watchers).
+PROBE void probe_ef_clear() {
+  if (auto* laser = dynamic_cast<Laser*>(efMade)) {
+    laser->owner.setWatcher(nullptr);
+    laser->target.setWatcher(nullptr);
+  }
+  efMade = nullptr;
+  if (efWeapons != nullptr) efWeapons->head = efWeapons->tail = nullptr;
+}
+// The weapon list's objects: how many, the first.
+PROBE int32_t probe_ef_listed(GameObject** first) {
+  int32_t n = 0;
+  *first = nullptr;
+  for (BaseObject* o = efWeapons->head; o != nullptr; o = o->queueNext, ++n)
+    if (n == 0) *first = static_cast<GameObject*>(o);
+  return n;
+}
 // The terrain projection and the turn onScreen reads (useOldProject, events.turn).
 PROBE void probe_em_project(int32_t old, int32_t turn) { useOldProject = old, events.turn = turn; }
 

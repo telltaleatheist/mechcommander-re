@@ -16,10 +16,16 @@
 #include "Lib/aError.h"
 #include "Lib/cvmath.h"
 #include "Object/aictrl.h"
+#include "Object/bullet.h"
+#include "Object/laser.h"
+#include "Object/objque.h"
+#include "Object/object.h"
+#include "Object/prjlase.h"
 #include "Object/artlry.h"
 #include "Object/cmponent.h"
 #include "Object/contact.h"
 #include "Object/elemctrl.h"
+#include "Object/group.h"
 #include "Object/elemdyn.h"
 #include "Object/plyrctrl.h"
 #include "Object/team.h"
@@ -1075,6 +1081,251 @@ float Elemental::calcAttackChance(GameObject* target, int32_t aimLocation, float
     return Mover::calcAttackChance(target, aimLocation, range, weapon, modifiers, rangeClass, targetPoint);
   }
   return -1000.0f;
+}
+
+namespace {
+// The missiles a shot sends and how many each carries (0x65eb64 on, 0x65f068 on): an SRM's or LRM's in clusters of its
+// size, anything else in one. FIX (A): a cluster size of 0 (the original divides by it) sends none.
+int32_t missileClusters(uint8_t type, int32_t missiles, int32_t& cluster) {
+  cluster = 1;
+  if (type != 1 && type != 2) return 1;
+  const int32_t size = type == 1 ? ClusterSizeSRM : ClusterSizeLRM;
+  if (size == 0) return 0;
+  int32_t count = missiles / size;
+  if (missiles % size != 0) count++;
+  cluster = size;
+  return count;
+}
+
+// 0x65efd4: the effect put at the end of weaponList. FIX (A): no weaponList.
+void listWeaponFx(GameObject* fx) {
+  if (fx != nullptr && weaponList != nullptr) weaponList->addNode(fx);
+}
+
+// The effect made for a master part's weapon FX number (0x65ebdc). FIX (A): a number past the table makes none.
+GameObject* makeWeaponFx(const MasterComponent& master) {
+  const uint32_t number = master.weapon.field;
+  return number < 32 ? createObject(int32_t(weaponFXTable[number])) : nullptr;
+}
+
+// One shot added to a bullet's (up to 5) shots (0x65ecd1, 0x65ef0d, 0x65f174, 0x65f3fd).
+void addBulletShot(GameObject* fx, const _WeaponShotInfo& shot) {
+  if (fx->objectClass != 0x12) return;
+  auto* bullet = static_cast<Bullet*>(fx);
+  if (bullet->numShots == 5) return;
+  _WeaponShotInfo copy = shot;
+  _WeaponShotInfo& slot = bullet->shots[bullet->numShots++];
+  slot.init(copy.attacker, copy.masterId, copy.damage, copy.hitLocation, copy.entryAngle);
+}
+
+// The effect joined to its owner and target (0x65ed30 to 0x65edf3, 0x65eec5 to 0x65efcf).
+void connectWeaponFx(GameObject* fx, GameObject* owner, GameObject* target, int32_t bodyPart, const _WeaponShotInfo& shot) {
+  if (fx->objectClass == 0x12) {
+    auto* bullet = static_cast<Bullet*>(fx);
+    bullet->owner = owner;
+    bullet->target = target;
+    bullet->ownerHotSpot = 0;
+    bullet->targetHotSpot = uint32_t(bodyPart);
+  } else if (fx->objectClass == 0xe) {
+    auto* laser = static_cast<Laser*>(fx);
+    laser->owner.setWatcher(owner);
+    laser->target.setWatcher(target);
+    laser->ownerHotSpot = 0;
+    laser->fieldA0 = bodyPart;
+    laser->shot.init(shot.attacker, shot.masterId, shot.damage, shot.hitLocation, shot.entryAngle);
+  } else {
+    auto* beam = static_cast<ProjectileLaser*>(fx);
+    beam->owner = owner;
+    beam->target = target;
+    beam->ownerHotSpot = 0;
+    beam->targetHotSpot = uint32_t(bodyPart);
+    beam->shot.init(shot.attacker, shot.masterId, shot.damage, shot.hitLocation, shot.entryAngle);
+  }
+}
+
+// The effect joined to a point it misses at (0x65f26e, 0x65f3fd).
+void connectMissedFx(GameObject* fx, GameObject* owner, vector_3d point, _WeaponShotInfo* shot) {
+  if (fx->objectClass == 0x12)
+    static_cast<Bullet*>(fx)->connect(owner, point, 0);
+  else if (fx->objectClass == 0xe)
+    static_cast<Laser*>(fx)->connect(owner, point, shot, 0);
+  else
+    static_cast<ProjectileLaser*>(fx)->connect(owner, point, shot, 0);
+}
+
+// The hit location's body part (0x65ec80): its location's byte at +0x10. FIX (A): none past the unit's locations.
+int32_t bodyPartOf(GameObject* target, int32_t hitLocation) {
+  auto* unit = static_cast<Mover*>(target);
+  if (unit->body == nullptr || hitLocation < 0 || hitLocation >= unit->numBodyLocations) return 0;
+  return unit->body[hitLocation].field10;
+}
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0065e730 ?fireWeapon@Elemental@@UAEJPAVGameObject@@MJJJPAVvector_3d@@@Z
+// 1 status 1, 2, 4 or 5, 3 the weapon not ready, 4 no shot (sight, range, line of fire, no shots left, an aimed
+// missile), 0 fired. FIX (A) (the original dereferences a null target at 0x65e992): none, 4.
+int32_t Elemental::fireWeapon(GameObject* target, float, int32_t weapon, int32_t attackType, int32_t aimLocation,
+                              vector_3d* targetPoint) {
+  if (status == 5 || status == 4 || status == 1 || status == 2) return 1;
+  if (isWeaponReady(weapon) == 0) return 3;
+  float distance;
+  if (target != nullptr) {
+    if (target->objectClass == 0x1c &&
+        double(static_cast<CameraDrone*>(target)->startTime) + 2.0 > double(events.scenarioTime))
+      return 4;
+    if (target->isDestroyed() != 0) return 4;
+    if (lineOfSight(target) == 0) return 4;
+    distance = distanceFrom(target->getPosition());
+  } else {
+    if (targetPoint == nullptr) return 4;
+    if (lineOfSight(*targetPoint) == 0) return 4;
+    distance = distanceFrom(*targetPoint);
+  }
+  const int32_t inRange = weaponInRange(weapon, distance);
+  if (!(events.MPlayer != nullptr && !(warriorHooks.isServer && warriorHooks.isServer())) && inRange == 0) return 4;
+  const uint8_t masterId = inventory[weapon].masterId;
+  const MasterComponent& master = MasterComponentList[masterId];
+  if (master.weapon.missileType != 1 && master.weapon.missileType != 2 && master.weapon.missileType != 3) {
+    if (target != nullptr) {
+      if (lineOfFire(target) == 0) return 4;
+    } else {
+      if (targetPoint == nullptr) return 4;
+      if (lineOfFire(*targetPoint) == 0) return 4;
+    }
+  }
+  const int32_t shots = getWeaponShots(weapon);
+  if (shots == 0) return 4;
+  if (aimLocation != -1 && master.form == 9) return 4;
+  if (target == nullptr) return 4;
+  const float facing = target->relFacingTo(position, -1);
+  const int32_t streak = master.weapon.flags & 1;
+  int32_t rangeClass = 0;
+  double exact = -1000.0;
+  if (weapon >= numOther && weapon < numOther + numWeapons)
+    exact = attackChanceExact(target, aimLocation, weapon, 0.0f, &rangeClass, nullptr);
+  int32_t chance = crt_ftol(exact);
+  const int32_t roll = RandomNumber(100);
+  int32_t hitLocation = -2;
+  if (pilot != nullptr) {
+    int32_t tally;
+    std::memcpy(&tally, pilot->field6c + 0x1c, 4);  // +0x88
+    tally++;
+    std::memcpy(pilot->field6c + 0x1c, &tally, 4);
+  }
+  if (roll < chance) {
+    if (pilot != nullptr) {
+      int32_t tally;
+      std::memcpy(&tally, pilot->field6c + 0x3c, 4);  // +0xa8
+      tally++;
+      std::memcpy(pilot->field6c + 0x3c, &tally, 4);
+    }
+    if (aimLocation != -1) hitLocation = aimLocation;
+  }
+  MechWarrior* targetPilot = nullptr;
+  const int32_t targetClass = target->objectClass;
+  if (targetClass == 2 || targetClass == 3 || targetClass == 4 || targetClass == 8) {
+    targetPilot = target->getPilot();
+    if (targetPilot != nullptr) targetPilot->updateAttackerStatus(uint32_t(partId), events.scenarioTime);  // FIX (A): no pilot
+  }
+  if (aimLocation != -1) {
+    const vector_3d v = getVelocity();
+    const double speed = std::sqrt((double(v.x) * double(v.x) + double(v.y) * double(v.y)) + double(v.z) * double(v.z));
+    if (speed > 0.0) chance = 0;
+  }
+  startWeaponRecycle(weapon);
+  if (roll < chance) {
+    if (shots != 9999) deductWeaponShot(weapon, 1);
+    GameObject* fx = nullptr;
+    _WeaponShotInfo shot;
+    int32_t bodyPart = 0;
+    if (master.form == 9) {
+      int32_t missiles = master.weapon.numMissiles;
+      if (streak == 0) missiles = crt_ftol(double(missiles) * 0.5 + 0.5);
+      int32_t shotDown = 0;
+      if (target != nullptr) {
+        missiles = target->fireAntiMissileSystem(missiles, shotDown);
+        if (shotDown > 0) target->reduceAntiMissileAmmo(shotDown);
+      }
+      int32_t cluster;
+      const int32_t count = missileClusters(master.weapon.missileType, missiles, cluster);
+      if (count != 0 && (fx = makeWeaponFx(master)) != nullptr) {
+        for (int32_t i = 0; i < count; i++) {
+          if (cluster > missiles) cluster = missiles;
+          missiles -= cluster;
+          if (aimLocation == -1) hitLocation = target->calcHitLocation(this, weapon, 0, attackType);
+          Assert(hitLocation != -2, 0, " Elemental.FireWeapon: Bad Hit Location ");
+          if (i == 0 && target->objectClass == 2) bodyPart = bodyPartOf(target, hitLocation);
+          shot.init(this, masterId, float(double(master.weapon.damage) * double(cluster)), hitLocation, facing);
+          addBulletShot(fx, shot);
+        }
+        connectWeaponFx(fx, this, target, bodyPart, shot);
+        listWeaponFx(fx);
+      }
+    } else {
+      if (aimLocation == -1) hitLocation = target->calcHitLocation(this, weapon, 0, attackType);
+      Assert(hitLocation != -2, 0, " Elemental.FireWeapon: Bad Hit Location ");
+      shot.init(this, masterId, master.weapon.damage, hitLocation, facing);
+      fx = makeWeaponFx(master);
+      if (fx != nullptr) {
+        if (target->objectClass == 2) bodyPart = bodyPartOf(target, hitLocation);
+        addBulletShot(fx, shot);
+        connectWeaponFx(fx, this, target, bodyPart, shot);
+        listWeaponFx(fx);
+      }
+    }
+  } else if (streak == 0) {
+    if (shots != 9999) deductWeaponShot(weapon, 1);
+    _WeaponShotInfo shot;
+    if (master.form == 9) {
+      int32_t missiles = crt_ftol(double(master.weapon.numMissiles) * 0.5 + 0.5);
+      int32_t cluster;
+      const int32_t count = missileClusters(master.weapon.missileType, missiles, cluster);
+      GameObject* fx;
+      if (count != 0 && (fx = makeWeaponFx(master)) != nullptr) {
+        for (int32_t i = 0; i < count; i++) {
+          if (cluster > missiles) cluster = missiles;
+          missiles -= cluster;
+          shot.init(this, masterId, float(double(master.weapon.damage) * double(cluster)), -1, facing);
+          addBulletShot(fx, shot);
+        }
+        const float x = float(double(RandomNumber(50)) - 25.0);
+        const float y = float(double(RandomNumber(crt_ftol(25.0 * 2.0))) - 25.0);
+        const float z = float(double(RandomNumber(crt_ftol(0.0 * 2.0))) - 0.0);
+        const vector_3d at = target->getPosition();
+        connectMissedFx(fx, this, {float(double(x) + double(at.x)), float(double(y) + double(at.y)),
+                                   float(double(z) + double(at.z))}, &shot);
+        listWeaponFx(fx);
+      }
+    } else {
+      shot.init(this, masterId, master.weapon.damage, -1, facing);
+      GameObject* fx = makeWeaponFx(master);
+      const float x = float(double(RandomNumber(50)) - 25.0);
+      const float y = float(double(RandomNumber(crt_ftol(25.0 * 2.0))) - 25.0);
+      const float z = float(double(RandomNumber(crt_ftol(0.0 * 2.0))) - 0.0);
+      const vector_3d at = target->getPosition();
+      if (fx != nullptr) {
+        addBulletShot(fx, shot);
+        connectMissedFx(fx, this, {float(double(at.x) + double(float(25.0 + double(x)))),
+                                   float(double(at.y) + double(float(double(y) + 25.0))),
+                                   float(double(at.z) + double(float(0.0 + double(z))))}, &shot);
+        listWeaponFx(fx);
+      }
+    }
+  }
+  if (targetPilot != nullptr) targetPilot->triggerAlarm(0, uint32_t(partId));
+  if ((alignment == 1 || alignment == -1) && isRevealed() == 0) {
+    ObjectQueueNode* list = alignment == 1 ? clanMechList : innerSphereMechList;
+    if (list != nullptr && events.scenario != nullptr && land != nullptr) {  // FIX (A): no list, scenario or land
+      for (BaseObject* mech = list->head; mech != nullptr; mech = mech->queueNext) {
+        if (double(events.scenario->sightRange) > double(distanceFrom(static_cast<GameObject*>(mech)->getPosition()))) {
+          land->markRadiusSeen(position, frame.j, 360.0f, events.scenario->field27c, alignment == 1 ? 2 : 1);
+          break;
+        }
+      }
+    }
+  }
+  if (group != nullptr) group->handleMateFiredWeapon(uint32_t(partId));
+  return 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0065a8b0 ?loadElementalGameSystem@@YAJPAVFitIniFile@@@Z (loadElementalGameSystem)

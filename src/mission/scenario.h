@@ -109,6 +109,7 @@ class Scenario {
   uint8_t musicTune = 0;               // +0x25c
   uint8_t* sensorShapes[6] = {};       // +0x260
   float sightRange = 0;                // +0x278
+  float field27c = 0;                  // +0x27c (the weapons' fire reveals this far about the shooter)
   uint8_t alwaysRevealed = 0;          // +0x288
   uint8_t godMode = 0;                 // +0x289
   int32_t timeLimit = 0;               // +0x290 seconds

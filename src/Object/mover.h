@@ -395,6 +395,9 @@ class Mover : public BigGameObject {
   // A mech with no refit under way and something short: armor or structure (not when ammoOnly), or ammo.
   virtual int32_t needsRefit(int32_t ammoOnly);
   // +0x300 MCX.EXE 2.99.7.2601 @ 0x0068c770 ?calcAttackChance@Mover@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z
+  // MCX.EXE 2.99.7.2601 @ 0x0068c770 ?calcAttackChance@Mover@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z (its ST0, before a float)
+  double attackChanceExact(GameObject* target, int32_t aimLocation, int32_t weapon, float modifiers, int32_t* rangeClass,
+                           vector_3d* targetPoint);
   virtual float calcAttackChance(GameObject* target, int32_t aimLocation, float range, int32_t weapon, float modifiers,
                                  int32_t* rangeClass, vector_3d* targetPoint);
   // +0x304 MCX.EXE 2.99.7.2601 @ 0x0065b9a0 ?calcAttackModifier@Mover@@UAEMPAVGameObject@@JH@Z (Mover::calcAttackModifier)

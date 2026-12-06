@@ -906,15 +906,15 @@ int32_t Mover::fireAntiMissileSystem(int32_t missiles, int32_t& shot) {
   return missiles < 0 ? 0 : missiles;
 }
 
-// MCX.EXE 2.99.7.2601 @ 0x0068c770 ?calcAttackChance@Mover@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z
-float Mover::calcAttackChance(GameObject* target, int32_t aimLocation, float, int32_t weapon, float modifiers,
-                              int32_t* rangeClass, vector_3d* targetPoint) {
-  if (weapon < numOther || weapon >= numOther + numWeapons) return -9999.0f;
+// MCX.EXE 2.99.7.2601 @ 0x0068c770 ?calcAttackChance@Mover@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z (its ST0, before a float)
+double Mover::attackChanceExact(GameObject* target, int32_t aimLocation, int32_t weapon, float modifiers,
+                                int32_t* rangeClass, vector_3d* targetPoint) {
+  if (weapon < numOther || weapon >= numOther + numWeapons) return -9999.0;
   vector_3d at;
   if (target != nullptr) {
     at = target->getPosition();
   } else {
-    if (targetPoint == nullptr) return -9999.0f;
+    if (targetPoint == nullptr) return -9999.0;
     at = *targetPoint;
   }
   float skill = pilot != nullptr ? float(int32_t(pilot->skills[3])) : 0.0f;  // FIX (A): no pilot, skill 0
@@ -930,7 +930,7 @@ float Mover::calcAttackChance(GameObject* target, int32_t aimLocation, float, in
   }
   const float* const range = MasterComponentList[inventory[weapon].masterId].weapon.range;
   float rangeModifier;
-  if (!x87Below(double(range[0]), double(distance))) return -1.0f;
+  if (!x87Below(double(range[0]), double(distance))) return -1.0;
   if (!x87Below(double(range[1]), double(distance))) {
     rangeModifier = WeaponFireModifiers[0];
   } else if (!x87Below(double(range[2]), double(distance))) {
@@ -938,7 +938,7 @@ float Mover::calcAttackChance(GameObject* target, int32_t aimLocation, float, in
   } else if (!x87Below(double(range[3]), double(distance))) {
     rangeModifier = WeaponFireModifiers[2];
   } else {
-    return -1.0f;
+    return -1.0;
   }
   modifiers = float(double(rangeModifier) + double(modifiers));
   const int32_t kind = target != nullptr ? target->objectClass : 0;  // FIX (A): no target to read a class from
@@ -972,7 +972,13 @@ float Mover::calcAttackChance(GameObject* target, int32_t aimLocation, float, in
       modifiers = float(double(WeaponFireModifiers[6]) + double(modifiers));
     }
   }
-  return float((double(modifiers) + 100.0) * 0.01 * double(skill));
+  return (double(modifiers) + 100.0) * 0.01 * double(skill);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068c770 ?calcAttackChance@Mover@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z
+float Mover::calcAttackChance(GameObject* target, int32_t aimLocation, float, int32_t weapon, float modifiers,
+                              int32_t* rangeClass, vector_3d* targetPoint) {
+  return float(attackChanceExact(target, aimLocation, weapon, modifiers, rangeClass, targetPoint));
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068cde0 ?isWithdrawing@Mover@@UAEHXZ (Mover::isWithdrawing)
