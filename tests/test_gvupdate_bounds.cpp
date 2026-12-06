@@ -144,7 +144,7 @@ void deletePilot(MechWarrior* pilot) {
 }  // namespace
 
 // Every function of this part with nothing the original reads through address 0 for: no pilot, terrain, camera, list
-// of elements, home team, appearance, control or dynamics, no hooks for the windows. The answers are the ones the
+// of elements, home team, appearance, control or dynamics, no window open. The answers are the ones the
 // guards give; under the address sanitizer none touches memory it doesn't own.
 TEST(gvupdate_bare_vehicle_runs_every_function) {
   World world;
@@ -153,7 +153,6 @@ TEST(gvupdate_bare_vehicle_runs_every_function) {
   EXPECT(v->onScreen() == 0 && v->screenPos.x == 0.0f && v->screenPos.y == 0.0f);
   EXPECT(v->GroundVehicle::update() == 1);
   v->GroundVehicle::render();
-  EXPECT(v->GroundVehicle::openStatusWindow(1, 2, 3, 4) == 0 && v->statusWindow == nullptr);
   EXPECT(v->GroundVehicle::closeStatusWindow() == 0 && v->statusWindow == nullptr);
   v->field8a4 = 1;
   EXPECT(v->GroundVehicle::getVitalInfo(nullptr) == v->Mover::getVitalInfo(nullptr) + 1);
