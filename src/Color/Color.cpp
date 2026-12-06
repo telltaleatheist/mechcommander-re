@@ -1,4 +1,4 @@
-// The palettes and color tables (Color.cpp). docs/vfx.md, Palettes.
+// docs/vfx.md, Palettes.
 #include "Color/Color.h"
 
 #include <algorithm>
@@ -30,15 +30,12 @@ void showPalette(const uint8_t* rgb, int32_t start, int32_t count) {
   if (activatePaletteHook) activatePaletteHook(rgb, start, count);
 }
 
-// One step of a fade (fadeToPalette and fadeToColor): what is left of a color's distance from the target, `delta`,
-// once `step` is taken off it, toward 0. Signed bytes, as the original compares them.
 uint8_t remaining(int8_t delta, int8_t step) {
   if (delta > 0) return delta > step ? uint8_t(delta - step) : 0;
   if (delta < 0) return -int32_t(delta) > int32_t(step) ? uint8_t(delta + step) : 0;
   return 0;
 }
 
-// The step for a fade of `amount` (0 to 1) of the largest distance: at least 1 once the fade has started.
 int8_t fadeStep(int32_t maxDelta, float amount) {
   const double v = double(maxDelta) * double(amount);
   if (!(v > 0.0)) return 0;
@@ -59,7 +56,6 @@ void PaletteBlock::operator delete(void* p) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2180 ?initRgbData@PaletteBlock@@QAEXPAE@Z (PaletteBlock::initRgbData)
-// The .pal file's head and its colors, into memory taken the first time.
 void PaletteBlock::initRgbData(const uint8_t* data) {
   std::memcpy(&firstWord, data, 2);
   std::memcpy(&numColors, data + 2, 2);
@@ -117,7 +113,6 @@ void Palette::init() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2bc0 ?init@Palette@@QAEJPAD@Z (Palette::init)
-// <palettePath><fileName>.fit's [Palette] block.
 int32_t Palette::init(const char* fileName) {
   FullPathFileName path;
   path.init(palettePath, fileName, ".fit");
@@ -176,18 +171,16 @@ int32_t Palette::loadPaletteInfo(FitIniFile& fit) {
   numDepthHazeEntries = int32_t(1u << (numDepthHazeEntriesShift & 31));
   maxAltitude = int32_t(uint32_t(numDepthAtHazeLevelTables) << (altitudeShift & 31));
   if ((result = loadPalette(fit)) != 0) return result;
-  loadBWPalette(fit);  // their results are dropped: both are optional
+  loadBWPalette(fit);
   loadExtractPalette(fit);
   if ((result = fit.seekBlock("Ranges")) != 0) return result;
   return loadColorRanges(fit);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2ee0 ?loadColorRanges@Palette@@IAEJAAVFitIniFile@@@Z (Palette::loadColorRanges)
-// [Range0] to [RangeN-1]; the list is kept even when a block fails part way.
 int32_t Palette::loadColorRanges(FitIniFile& fit) {
   int32_t result = fit.readIdLong("NumColorRanges", numColorRanges);
   if (result != 0) return result;
-  // The C++ heap, as the original's operator new; a negative count takes nothing (the original's new fails).
   colorRanges = numColorRanges > 0 ? new ColorRange[size_t(numColorRanges)] : nullptr;
   for (int32_t i = 0; i < numColorRanges; ++i) {
     char block[12];
@@ -230,7 +223,6 @@ int32_t Palette::loadPalette(FitIniFile& fit) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b3370 ?loadPalette@Palette@@QAEJXZ (Palette::loadPalette)
-// The palette read again into the memory it has.
 int32_t Palette::loadPalette() {
   FullPathFileName path;
   path.init(palettePath, paletteFileName, ".pal");
@@ -314,7 +306,6 @@ int32_t Palette::loadExtractPalette() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b30b0 ?loadTables@Palette@@QAEJXZ (Palette::loadTables)
-// The depth table, then the fade tables, then the "all fade" tables (<name>.tbl each).
 int32_t Palette::loadTables() {
   FullPathFileName depthPath, fadePath, allFadePath;
   depthPath.init(palettePath, depthTableFile, ".tbl");
@@ -323,7 +314,7 @@ int32_t Palette::loadTables() {
   File depth, fade, allFade;
   int32_t result;
   if ((result = depth.open(depthPath, READ, 50)) != 0) return result;
-  loadDepthHazeTables(depth);  // its result is dropped
+  loadDepthHazeTables(depth);
   depth.close();
   if ((result = fade.open(fadePath, READ, 50)) != 0) return result;
   loadFadePalettes(fade);
@@ -371,32 +362,25 @@ void Palette::copyNormalToExtractPalette(int32_t which) {
   if (which < numExtractPalettes && which > -1) std::memcpy(extractPalettes + which * 0x304, paletteData, 0x304);
 }
 
-// ---- The palette editor's saves, adds and removes: never called; preserved (docs/vfx.md, "The palette editor") ----
 
 namespace {
 
-// The editor's saves: the old file kept as <name>.bak, then the new one written. A file that won't open returns its
-// error.
 int32_t saveFile(const char* name, const char* ext, bool backUp, const uint8_t* head, int32_t headLength,
                  const uint8_t* data, int32_t length) {
   FullPathFileName bak, path;
   if (backUp) bak.init(palettePath, name, ".bak");
   path.init(palettePath, name, ext);
-  if (backUp) win32::CopyFileA(path, bak, false);  // its result dropped, as the original drops it
+  if (backUp) win32::CopyFileA(path, bak, false);
   File file;
   const int32_t result = file.create(path);
   if (result != 0) return result;
   if (headLength) file.write(head, headLength);
-  // FIX (A): no buffer (a palette that never loaded it) writes nothing; the original hands WriteFile a null pointer,
-  // which Windows refuses.
+  // FIX (A): docs/fixes.md (the editor's saves).
   if (data && length > 0) file.write(data, length);
   file.close();
   return 0;
 }
 
-// The editor's removes: the copy into the smaller block restarts at both blocks' starts for the second part, so the
-// block keeps its first max(which, count - 1 - which) entries and the one asked for isn't the one that goes; the rest
-// of the block is left as the heap gave it (kept, docs/discoveries.md).
 uint8_t* removeEntry(uint8_t* block, uint32_t count, int32_t which, uint32_t size) {
   auto* smaller = static_cast<uint8_t*>(heapMalloc((count - 1) * size));
   if (smaller) {
@@ -407,7 +391,6 @@ uint8_t* removeEntry(uint8_t* block, uint32_t count, int32_t which, uint32_t siz
   return smaller;
 }
 
-// The editor's adds: one more entry, the old ones copied, the new one left as the heap gave it.
 uint8_t* addEntry(uint8_t* block, uint32_t count, uint32_t size) {
   auto* larger = static_cast<uint8_t*>(heapMalloc((count + 1) * size));
   if (larger && block) std::memcpy(larger, block, count * size);
@@ -418,65 +401,54 @@ uint8_t* addEntry(uint8_t* block, uint32_t count, uint32_t size) {
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006b34a0 ?savePalette@Palette@@QAEJXZ (Palette::savePalette)
-// Never called; preserved. The palette's colors as <paletteFileName>.pal: the head always 0 and 256 colors, then 256
-// colors whatever the count.
 int32_t Palette::savePalette() {
   const uint8_t head[4] = {0, 0, 0, 1};
   uint8_t colors[0x300] = {};
-  // FIX (A): a palette of fewer than 256 colors writes 0 past them; the original reads on past its block.
+  // FIX (A): docs/fixes.md (Palette::savePalette).
   if (rgb) std::memcpy(colors, rgb, numColors > 0 ? std::min<uint32_t>(uint32_t(numColors) * 3, 0x300) : 0);
   return saveFile(paletteFileName, ".pal", true, head, 4, rgb ? colors : nullptr, 0x300);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b3730 ?saveBWPalette@Palette@@QAEJXZ (Palette::saveBWPalette)
-// Never called; preserved. The black and white palette as <bwPaletteFileName>.pal, its file's 0x304 bytes.
 int32_t Palette::saveBWPalette() {
   return saveFile(bwPaletteFileName, ".pal", true, nullptr, 0, bwPalette, 0x304);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b39d0 ?saveExtractPalette@Palette@@QAEJXZ (Palette::saveExtractPalette)
-// Never called; preserved. The extra palettes as <exPaletteFileName>.pal.
 int32_t Palette::saveExtractPalette() {
   return saveFile(exPaletteFileName, ".pal", true, nullptr, 0, extractPalettes, numExtractPalettes * 0x304);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b3cf0 ?saveFadePalettes@Palette@@QAEJXZ (Palette::saveFadePalettes)
-// Never called; preserved. The fade tables as <fadeTableFile>.tbl, with no backup.
 int32_t Palette::saveFadePalettes() {
   return saveFile(fadeTableFile, ".tbl", false, nullptr, 0, fadeTables, int32_t(numFadeTables << 8));
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b3be0 ?addFadePalette@Palette@@QAEXXZ (Palette::addFadePalette)
-// Never called; preserved. One more fade table, not set.
 void Palette::addFadePalette() {
   fadeTables = addEntry(fadeTables, numFadeTables++, 0x100);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b3c50 ?removeFadePalette@Palette@@QAEXJ@Z (Palette::removeFadePalette)
-// Never called; preserved. Meant to take out fade table `which`: it keeps the first ones instead (removeEntry).
 void Palette::removeFadePalette(int32_t which) {
-  // FIX (A): a table that isn't there changes nothing; the original copies past both blocks.
+  // FIX (A): docs/fixes.md (removeFadePalette).
   if (which < 0 || uint32_t(which) >= numFadeTables) return;
   fadeTables = removeEntry(fadeTables, numFadeTables--, which, 0x100);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b3d90 ?addExtractPalette@Palette@@QAEXXZ (Palette::addExtractPalette)
-// Never called; preserved. One more extra palette, not set.
 void Palette::addExtractPalette() {
   extractPalettes = addEntry(extractPalettes, uint32_t(numExtractPalettes++), 0x304);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b3e00 ?removeExtractPalette@Palette@@QAEXJ@Z (Palette::removeExtractPalette)
-// Never called; preserved. Meant to take out extra palette `which`: it keeps the first ones instead (removeEntry).
 void Palette::removeExtractPalette(int32_t which) {
-  // FIX (A): a palette that isn't there changes nothing; the original copies past both blocks.
+  // FIX (A): docs/fixes.md (removeExtractPalette).
   if (which < 0 || which >= numExtractPalettes) return;
   extractPalettes = removeEntry(extractPalettes, uint32_t(numExtractPalettes--), which, 0x304);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2a40 ?recalculateDepthVsHazeInfo@Palette@@IAEXJ@Z (Palette::recalculateDepthVsHazeInfo)
-// The depth table for an altitude (the last for any at or past the top), its first and last depths; the haze cache
-// is emptied.
 void Palette::recalculateDepthVsHazeInfo(int32_t altitude) {
   const int32_t table = altitude < maxAltitude ? altitude >> (altitudeShift & 31) : numDepthAtHazeLevelTables - 1;
   depthTable = depthTables + (int64_t(int32_t(uint32_t(table) << (numDepthHazeEntriesShift & 31))));
@@ -486,7 +458,6 @@ void Palette::recalculateDepthVsHazeInfo(int32_t altitude) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2400 ?getHazePalette@Palette@@QAEPAEJ@Z (Palette::getHazePalette)
-// Fade table `level` (1 up, capped at the count); a negative level, the same in the second half; 0, none.
 uint8_t* Palette::getHazePalette(int32_t level) {
   if (level == 0) return nullptr;
   if (level > 0) {
@@ -499,8 +470,6 @@ uint8_t* Palette::getHazePalette(int32_t level) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2550 ?hazePercentAtDepth@Palette@@QAEJM@Z (Palette::hazePercentAtDepth)
-// How hazed a depth is, out of hazeOne: 0 nearer than the table's first depth, all of it past its last, else a
-// step found by halving through the table. The last answer is kept with the depths it holds for.
 int32_t Palette::hazePercentAtDepth(float depth) {
   const int32_t d = crt_ftol(std::floor(double(depth)));
   if (lastMinDepth != -1 && d >= lastMinDepth && (lastMinDepth >= maxHazeDepth || d < lastMaxDepth))
@@ -539,7 +508,6 @@ int32_t Palette::hazePercentAtDepth(float depth) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2310 ?depthHazedShadePalette@Palette@@QAEPAEJM@Z (Palette::depthHazedShadePalette)
-// The fade table for a shade (0 to 255) at a depth.
 uint8_t* Palette::depthHazedShadePalette(int32_t shade, float depth) {
   int32_t level = (((numBitmapHazeLevels + 1) * shade + 0x80) >> 8) - 1;
   const int32_t haze = hazePercentAtDepth(depth);
@@ -550,7 +518,6 @@ uint8_t* Palette::depthHazedShadePalette(int32_t shade, float depth) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2380 ?depthHazedShade@Palette@@QAEJJJMJ@Z (Palette::depthHazedShade)
-// A color range's entry for a shade (0 to 255) of up to `maxColor` steps (0: the range's own), hazed for a depth.
 int32_t Palette::depthHazedShade(int32_t range, int32_t shade, float depth, int32_t maxColor) {
   if (range < 0 || range >= numColorRanges) return 0;
   const ColorRange& r = colorRanges[range];
@@ -562,7 +529,6 @@ int32_t Palette::depthHazedShade(int32_t range, int32_t shade, float depth, int3
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2460 ?findColorRange@Palette@@QAEJJ@Z (Palette::findColorRange)
-// The first range from its base to base + maxHazedColor holding the color, or -1.
 int32_t Palette::findColorRange(int32_t color) {
   for (int32_t i = 0; i < numColorRanges; ++i) {
     const ColorRange& r = colorRanges[i];
@@ -572,7 +538,6 @@ int32_t Palette::findColorRange(int32_t color) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b24d0 ?findLightToDarkColorRange@Palette@@QAEJJ@Z (Palette::findLightToDarkColorRange)
-// As findColorRange, among the ranges lit and depth cued.
 int32_t Palette::findLightToDarkColorRange(int32_t color) {
   for (int32_t i = 0; i < numColorRanges; ++i) {
     const ColorRange& r = colorRanges[i];
@@ -590,9 +555,6 @@ void Palette::fullCycleOff() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b26a0 ?fadeToPalette@Palette@@QAEXAAMPAE@Z (Palette::fadeToPalette)
-// The colors moved `amount` (up to 1, which it is cut to) of the way from the palette to another .pal file's.
-// Quirks (kept, docs/vfx.md): each entry's three colors all move by its first-entries' distance (the distances
-// are per byte, read per entry), and the last entry is left.
 void Palette::fadeToPalette(float& amount, const uint8_t* target) {
   if (amount > 1.0f) amount = 1.0f;
   const uint8_t* to = target + 4;
@@ -618,9 +580,6 @@ void Palette::fadeToPalette(float& amount, const uint8_t* target) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2830 ?fadeToColor@Palette@@QAEXAAMDDD@Z (Palette::fadeToColor)
-// The colors moved `amount` (up to 1) of the way from where they are when the fade starts to one color.
-// Quirk (kept): a new color only starts a new fade when all three of its parts differ from the last one's (and a
-// part of 128 or more never matches).
 void Palette::fadeToColor(float& amount, int8_t red, int8_t green, int8_t blue) {
   if (amount > 1.0f) amount = 1.0f;
   if (fadeTarget != 2 || (red != int32_t(fadeColor[0]) && green != int32_t(fadeColor[1]) &&
@@ -669,8 +628,6 @@ void Palette::fadeToBlackAndWhite(float& amount) {
 void Palette::animate(int32_t start, int32_t count) { showPalette(rgb, start, count); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2ac0 ?activate@Palette@@QAEXJJ@Z (Palette::activate)
-// On screen: 1, extra palette `extract` (none past the last); 2, the black and white one (its file from the start,
-// head included: kept); anything else, the colors.
 void Palette::activate(int32_t which, int32_t extract) {
   if (which == 1) {
     const uint8_t* p = nullptr;
@@ -684,8 +641,6 @@ void Palette::activate(int32_t which, int32_t extract) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2b40 ?tweakPalette@Palette@@QAEXHHPAUVFX_RGB@@@Z (Palette::tweakPalette)
-// `count` colors set from `start` (each entry's index taken as a byte) in gamePalette's colors, whichever palette
-// it is called on.
 void Palette::tweakPalette(int32_t start, int32_t count, const VFX_RGB* colors) {
   for (int32_t i = start; i < start + count; ++i, ++colors) std::memcpy(gamePalette->rgb + (i & 0xff) * 3, colors, 3);
 }

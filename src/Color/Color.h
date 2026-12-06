@@ -1,6 +1,5 @@
 #pragma once
-// The game's palettes and color tables (the original's L:\mcx\Color\Color.cpp): the palette and its black and white
-// and extra versions, the color ranges, the depth haze tables and the fade tables. docs/vfx.md, Palettes.
+// The original's L:\mcx\Color\Color.cpp. docs/vfx.md, Palettes.
 #include <cstddef>
 #include <cstdint>
 
@@ -12,12 +11,11 @@ struct VFX_RGB {
   uint8_t r, g, b;
 };
 
-// The palette's colors: a .pal file's head (two 16-bit numbers, the second the count of colors) and its RGB bytes.
 class PaletteBlock {
  public:
-  int16_t numColors = 0;   // +0x00 the file's second number
-  int16_t firstWord = 0;   // +0x02 the file's first
-  uint8_t* rgb = nullptr;  // +0x04 numColors * 3 bytes, from systemHeap
+  int16_t numColors = 0;   // +0x00
+  int16_t firstWord = 0;   // +0x02
+  uint8_t* rgb = nullptr;  // +0x04
 
   // MCX.EXE 2.99.7.2601 @ 0x006b2130 ??2PaletteBlock@@SAPAXI@Z (PaletteBlock::operator new)
   static void* operator new(size_t size);
@@ -29,13 +27,11 @@ class PaletteBlock {
   void destroy();
 };
 
-// A FIT's [RangeN] block, as read (10 bytes).
 struct ColorRangeData {
   uint8_t baseColorIndex, maxLitColor, maxHazedColor, baseRed, baseGreen, baseBlue;
   uint8_t lightSourceFlag, depthCueFlag, calcLightSource, calcDepthCue;
 };
 
-// A run of palette entries shaded from one color (36 bytes).
 class ColorRange {
  public:
   Palette* palette;          // +0x00
@@ -60,46 +56,45 @@ class ColorRange {
 
 class Palette : public PaletteBlock {
  public:
-  uint32_t paletteSize = 0;          // +0x08 the .pal file's size
-  uint8_t* bwPalette = nullptr;      // +0x0c the black and white .pal file
-  int8_t* fadeDeltas = nullptr;      // +0x10 a fade's start: each byte, the target less the colors
-  uint8_t* extractPalettes = nullptr;  // +0x14 the extra palettes (0x304 bytes each)
+  uint32_t paletteSize = 0;          // +0x08
+  uint8_t* bwPalette = nullptr;      // +0x0c
+  int8_t* fadeDeltas = nullptr;      // +0x10
+  uint8_t* extractPalettes = nullptr;  // +0x14
   int32_t maxFadeDelta = 0;          // +0x18
-  int32_t fadeReady = 0;             // +0x1c fadeDeltas is current
-  int32_t fadeTarget = 0;            // +0x20 -1 none, 0 the palette, 1 black and white, 2 a color
+  int32_t fadeReady = 0;             // +0x1c
+  int32_t fadeTarget = 0;            // +0x20
   uint8_t fadeColor[3] = {};         // +0x24
-  int32_t* depthTables = nullptr;    // +0x28 the depth table file
+  int32_t* depthTables = nullptr;    // +0x28
   int32_t numDepthAtHazeLevelTables = 0;  // +0x2c
-  int32_t* depthTable = nullptr;     // +0x30 the table for the camera's altitude
-  int32_t numDepthHazeEntries = 0;   // +0x34 1 << the shift
+  int32_t* depthTable = nullptr;     // +0x30
+  int32_t numDepthHazeEntries = 0;   // +0x34
   int32_t numDepthHazeEntriesShift = 0;  // +0x38
-  int32_t hazePaletteOffset = 0;     // +0x3c numBitmapHazeLevels * 256: the second half of the fade tables
+  int32_t hazePaletteOffset = 0;     // +0x3c
   char paletteFileName[8] = {};      // +0x40
   char exPaletteFileName[8] = {};    // +0x48
   char bwPaletteFileName[8] = {};    // +0x50
   char depthTableFile[8] = {};       // +0x58
   char fadeTableFile[8] = {};        // +0x60
   char allFadeTableFile[8] = {};     // +0x68
-  uint8_t* paletteData = nullptr;    // +0x70 the .pal file as read
-  int32_t field74 = 0;               // +0x74 set to 0, never read
+  uint8_t* paletteData = nullptr;    // +0x70
+  int32_t field74 = 0;               // +0x74
   int32_t numBitmapHazeLevelsCopy = 0;  // +0x78
   int32_t numBitmapHazeLevels = 0;   // +0x7c
   int32_t numColorRanges = 0;        // +0x80
   int32_t numExtractPalettes = 0;    // +0x84
-  ColorRange* colorRanges = nullptr;  // +0x88 from the C++ heap
+  ColorRange* colorRanges = nullptr;  // +0x88
   uint32_t numAllFadeTables = 0;     // +0x8c
   uint32_t numFadeTables = 0;        // +0x90
-  uint8_t* fadeTables = nullptr;     // +0x94 256 bytes each
+  uint8_t* fadeTables = nullptr;     // +0x94
   uint8_t* allFadeTables = nullptr;  // +0x98
   int32_t hazeShift = 0;             // +0x9c
-  int32_t hazeOne = 0;               // +0xa0 1 << hazeShift
+  int32_t hazeOne = 0;               // +0xa0
   int32_t hazeHalf = 0;              // +0xa4
-  int32_t minHazeDepth = 0;          // +0xa8 the current table's first depth
-  int32_t maxHazeDepth = 0;          // +0xac and its last
+  int32_t minHazeDepth = 0;          // +0xa8
+  int32_t maxHazeDepth = 0;          // +0xac
   int32_t altitudeShift = 0;         // +0xb0
-  int32_t maxAltitude = 0;           // +0xb4 numDepthAtHazeLevelTables << altitudeShift
+  int32_t maxAltitude = 0;           // +0xb4
 
-  // hazePercentAtDepth's last answer: the depths it holds for, and the percent.
   static int32_t lastMinDepth;     // 0x00794134
   static int32_t lastMaxDepth;     // 0x00794138
   static int32_t lastHazePercent;  // 0x007f09ac
@@ -124,7 +119,6 @@ class Palette : public PaletteBlock {
   // MCX.EXE 2.99.7.2601 @ 0x006b3ea0 ?copyNormalToExtractPalette@Palette@@QAEXJ@Z (Palette::copyNormalToExtractPalette)
   void copyNormalToExtractPalette(int32_t which);
 
-  // The palette editor's (never called; preserved).
   // MCX.EXE 2.99.7.2601 @ 0x006b34a0 ?savePalette@Palette@@QAEJXZ (Palette::savePalette)
   int32_t savePalette();
   // MCX.EXE 2.99.7.2601 @ 0x006b3730 ?saveBWPalette@Palette@@QAEJXZ (Palette::saveBWPalette)
@@ -195,7 +189,6 @@ class Palette : public PaletteBlock {
   int32_t loadAllFadePalettes(File& file);
 };
 
-// Palette's errors.
 constexpr int32_t NO_RAM_FOR_PALETTE = -0x5425ffff;
 constexpr int32_t NO_RAM_FOR_FADE_DELTAS = -0x5425fffe;
 constexpr int32_t NO_RAM_FOR_BW_PALETTE = -0x5425fffd;
@@ -207,6 +200,5 @@ constexpr int32_t NO_RAM_FOR_EXTRACT_PALETTE = -0x5425fff9;
 extern char palettePath[80];  // 0x007aaf3c
 extern Palette* gamePalette;  // 0x007f09a8
 
-// aSystem::activatePalette (0x006151c0): puts `count` colors from `start` on screen. aSystem::start sets it, stop
-// clears it (docs/shell.md); nothing without the shell (the library's own tests).
+// aSystem::activatePalette (0x006151c0).
 extern void (*activatePaletteHook)(const uint8_t* rgb, int32_t start, int32_t count);

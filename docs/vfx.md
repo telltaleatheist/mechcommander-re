@@ -422,3 +422,90 @@ MW3's rule: every function in the exe is ported, with "never called; preserved" 
   assembly sprite encoder the game's C++ one was copied from. It is the same but for the copy's bug: it keeps its
   place in the row, and works (`docs/sprites.md`). The port runs both through one encoder, as
   `VFX_shape_scan_lib`.
+
+## The source comments (`src/Color`)
+
+### `Color.cpp`
+
+- The palettes and color tables (Color.cpp). docs/vfx.md, Palettes.
+- FIX (A): no buffer (a palette that never loaded it) writes nothing; the original hands WriteFile a null pointer, which Windows refuses.
+- FIX (A): a palette of fewer than 256 colors writes 0 past them; the original reads on past its block.
+- FIX (A): a table that isn't there changes nothing; the original copies past both blocks.
+- FIX (A): a palette that isn't there changes nothing; the original copies past both blocks.
+- One step of a fade (fadeToPalette and fadeToColor): what is left of a color's distance from the target, `delta`, once `step` is taken off it, toward 0. Signed bytes, as the original compares them.
+- The step for a fade of `amount` (0 to 1) of the largest distance: at least 1 once the fade has started.
+- namespace
+- The .pal file's head and its colors, into memory taken the first time.
+- <palettePath><fileName>.fit's [Palette] block.
+- their results are dropped: both are optional
+- [Range0] to [RangeN-1]; the list is kept even when a block fails part way.
+- The C++ heap, as the original's operator new; a negative count takes nothing (the original's new fails).
+- The palette read again into the memory it has.
+- The depth table, then the fade tables, then the "all fade" tables (<name>.tbl each).
+- its result is dropped
+- ---- The palette editor's saves, adds and removes: never called; preserved (docs/vfx.md, "The palette editor") ----
+- The editor's saves: the old file kept as <name>.bak, then the new one written. A file that won't open returns its error.
+- its result dropped, as the original drops it
+- The editor's removes: the copy into the smaller block restarts at both blocks' starts for the second part, so the block keeps its first max(which, count - 1 - which) entries and the one asked for isn't the one that goes; the rest of the block is left as the heap gave it (kept, docs/discoveries.md).
+- The editor's adds: one more entry, the old ones copied, the new one left as the heap gave it.
+- namespace
+- Never called; preserved. The palette's colors as <paletteFileName>.pal: the head always 0 and 256 colors, then 256
+- colors whatever the count.
+- Never called; preserved. The black and white palette as <bwPaletteFileName>.pal, its file's 0x304 bytes.
+- Never called; preserved. The extra palettes as <exPaletteFileName>.pal.
+- Never called; preserved. The fade tables as <fadeTableFile>.tbl, with no backup.
+- Never called; preserved. One more fade table, not set.
+- Never called; preserved. Meant to take out fade table `which`: it keeps the first ones instead (removeEntry).
+- Never called; preserved. One more extra palette, not set.
+- Never called; preserved. Meant to take out extra palette `which`: it keeps the first ones instead (removeEntry).
+- The depth table for an altitude (the last for any at or past the top), its first and last depths; the haze cache
+- is emptied.
+- Fade table `level` (1 up, capped at the count); a negative level, the same in the second half; 0, none.
+- How hazed a depth is, out of hazeOne: 0 nearer than the table's first depth, all of it past its last, else a
+- step found by halving through the table. The last answer is kept with the depths it holds for.
+- The fade table for a shade (0 to 255) at a depth.
+- A color range's entry for a shade (0 to 255) of up to `maxColor` steps (0: the range's own), hazed for a depth.
+- The first range from its base to base + maxHazedColor holding the color, or -1.
+- As findColorRange, among the ranges lit and depth cued.
+- The colors moved `amount` (up to 1, which it is cut to) of the way from the palette to another .pal file's.
+- Quirks (kept, docs/vfx.md): each entry's three colors all move by its first-entries' distance (the distances
+- are per byte, read per entry), and the last entry is left.
+- The colors moved `amount` (up to 1) of the way from where they are when the fade starts to one color.
+- Quirk (kept): a new color only starts a new fade when all three of its parts differ from the last one's (and a
+- part of 128 or more never matches).
+- On screen: 1, extra palette `extract` (none past the last); 2, the black and white one (its file from the start,
+- head included: kept); anything else, the colors.
+- `count` colors set from `start` (each entry's index taken as a byte) in gamePalette's colors, whichever palette
+- it is called on.
+
+### `Color.h`
+
+- The game's palettes and color tables (the original's L:\mcx\Color\Color.cpp): the palette and its black and white and extra versions, the color ranges, the depth haze tables and the fade tables. docs/vfx.md, Palettes.
+- aSystem::activatePalette (0x006151c0): puts `count` colors from `start` on screen. aSystem::start sets it, stop clears it (docs/shell.md); nothing without the shell (the library's own tests).
+- The palette's colors: a .pal file's head (two 16-bit numbers, the second the count of colors) and its RGB bytes.
+- the file's second number
+- the file's first
+- numColors * 3 bytes, from systemHeap
+- A FIT's [RangeN] block, as read (10 bytes).
+- A run of palette entries shaded from one color (36 bytes).
+- the .pal file's size
+- the black and white .pal file
+- a fade's start: each byte, the target less the colors
+- the extra palettes (0x304 bytes each)
+- fadeDeltas is current
+- -1 none, 0 the palette, 1 black and white, 2 a color
+- the depth table file
+- the table for the camera's altitude
+- 1 << the shift
+- numBitmapHazeLevels * 256: the second half of the fade tables
+- the .pal file as read
+- set to 0, never read
+- from the C++ heap
+- 256 bytes each
+- 1 << hazeShift
+- the current table's first depth
+- and its last
+- numDepthAtHazeLevelTables << altitudeShift
+- hazePercentAtDepth's last answer: the depths it holds for, and the percent.
+- The palette editor's (never called; preserved).
+- Palette's errors.
