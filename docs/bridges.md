@@ -45,7 +45,7 @@ total.
 counts), the first time (+0x44 not set):
 
 - Its overlay tile changes: a bridge's to 0xf, a forest's to 4 (an edge tile, 0xd0a to 0xd0d) or 8, a wall's to
-  0x13; the terrain is redrawn (`Terrain::forceRedraw`). It is destroyed (+0x44, +0x54, status 2).
+  0x13 (its old overlay is read and not used); the terrain is redrawn (`Terrain::forceRedraw`). It is destroyed (+0x44, +0x54, status 2).
 - Its map tile's overlay byte (word1's low 7 bits) changes: a bridge's fallen one (0x25 to 0x26, 0x27 to 0x28, 0x37
   to 0x38, 0x39 to 0x3a, others kept), a forest's 0x3f, a wall's 0x3d.
 - Its tile's cells: a bridge's closed (none crossable, all seen across) and its long-range area closed; a forest's

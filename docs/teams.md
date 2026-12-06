@@ -7,7 +7,7 @@ and ECM weaken those sensors. Also the commanders, who hold a side's groups and 
 
 The movers, their pilots and the scenario aren't ported yet. Where the original reads their fields or calls their own
 functions, the port calls a hook (`teamHooks`, `contactHooks`, `groupHooks`, `commanderHooks`). Unset, each hook
-answers as a world with no movers would. Since MC1-85 the rest of the game uses the real ones: artillery's sensors
+answers as a world with no movers would (a group holds no one and answers 0). Since MC1-85 the rest of the game uses the real ones: artillery's sensors
 and strikes, ABL's strike built-ins and `setsensorrange`, the shell's Ctrl+Alt+D and K, and every read of a team's id
 or alignment. ABL's team and sensor built-ins call the real ones (MC1-89: `docs/abl.md`, "The teams and sensors"),
 tested against the original with real teams and stand-in movers (`tests/differential/test_abl_game.py`).

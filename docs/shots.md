@@ -65,7 +65,8 @@ bullet does, or, with a smoke trail, once its tail is within a step and `CloseDi
 stopped). It hits with its one shot; its miss makes a crater of type 7 and sets off a mine. Without an appearance it is not seen.
 
 The head takes the type's `f0Color` when its owner is on a side (alignment not -1), else `e0Color`; the other corners
-always take the `e` colors. The original tests for no owner where it meant an owner, and its projection rounds each step as the original does.
+always take the `e` colors. The original tests for no owner where it meant an owner, and its projection rounds each step as the original does. The head steps on toward the target by a step each update and
+keeps its least distance across the ground.
 
 ## Quirks kept
 

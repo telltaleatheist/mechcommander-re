@@ -57,7 +57,8 @@ give or take `RandomPos`, at its owner's speed slowed by `SlowDownPercent` give 
 `ZVelocity`. A puff that comes down to the ground (on a type without rotation) lands: it drifts sideways at random
 up to half its rising speed and rises slowly. The sideways speeds are drawn from the rising speed, not `RandomVel`, as the original. A puff off the screen is gone. `render` ages each puff by the frame's
 length and steps its shape's frames at `FrameRate`; one past its last frame (its rotation's last, for a rotating
-type) is gone. `update` answers 0 once its time is up and no puff is left. A rotating puff's frame faces along its velocity: the angle from the screen's up (`UnitY` turned 45 degrees about Z, reversed) to the velocity, in 32 steps. A shape that isn't VFX `1.10` stops the game (Fatal) and is used anyway.
+type) is gone. `update` answers 0 once its time is up and no puff is left. A rotating puff's frame faces along its velocity: the angle from the screen's up (`UnitY` turned 45 degrees about Z, reversed) to the velocity, in 32 steps. A shape that isn't VFX `1.10` stops the game (Fatal) and is used anyway. Without a smoke manager no shape is kept. `startSmoking` (0x00693bd0) makes the timing start
+again at the next update and deactivates every puff; no file in src calls it yet.
 
 ## The smoke manager
 
@@ -69,7 +70,7 @@ type) is gone. `update` answers 0 once its time is up and no puff is left. A rot
 - the objects' heap: 0x24 bytes a type, 0x50, and 0xbc for each of (`NumSmokeTypes` + 1) x `MaxSmokesPerType`
   objects.
 
-Then it loads seven smoke types and keeps them. `getSpheres` gives puffs while fewer are asked for than are left, and
+Then it loads seven smoke types and keeps them. Its first error is returned, and the heaps made so far stay. `getSpheres` gives puffs while fewer are asked for than are left, and
 takes the count off even when the heap is full (so a full heap loses puffs for good).
 
 ## Craters

@@ -46,7 +46,7 @@ type, recursively.
 The disc's OBJECT2.PAK has 1,190 packets: 67 empty, 3 of kind 10 (map icons), 7 of kind 13, the rest of the cases
 above. Three packets of a real kind fail their reader: the Puma (packet 55; its hot spot files `pu.*` are on no
 disc file), "dsmoke" (66; no `SmokeShape`) and a kind 14 packet with only its `[ObjectClass]` (399). The game never
-loads them.
+loads them. A jet packet with no `JetData` block still reads its type; its sound and smoke ids stay -1.
 
 ### Kind 13
 
@@ -66,7 +66,7 @@ Whatever a type keeps in memory of its own is where the original puts it, at the
 
 - in `objectTypeCache`: a laser's stage tables (2 × stages floats, then 2 × stages bytes twice), a tree's and a
   tree building's shadow shapes, a mech's hot spot tables (below);
-- in `systemHeap`: a unit's name, a fire's and an artillery strike's offset tables;
+- in `systemHeap`: a unit's name (strlen + 1 bytes, written inline by the three readers), a fire's and an artillery strike's offset tables;
 - in the sprite manager's shape memory: an artillery type's shape (`mallocShapeRAM`, dropping the least recently
   used shapes once if it is full);
 - in the smoke manager's heap (its +0x1c, `objectTypeHooks.smokeHeap`): a smoke type's shape.
@@ -183,6 +183,9 @@ The fields of classes not ported yet (a terrain object's shorts) are read throug
 (a building's and a wall's directly, `buildingField`), and the event window's camera through
 `objectQueueHooks.eventCamera`.
 
+`ObjectQueue::traverse(at)` (0x00737b90) answers the object after `at` across every list: the first of the next list
+with any, after `at`'s list's last; from the start when `at` is none.
+
 ## The object blocks
 
 `src/Object/objblck.*` (`G:\mcx\Object\ObjBlck.cpp`): `ObjectBlockManager` (Terrain's `terrainObjectManager`,
@@ -216,7 +219,8 @@ gate's setup until gates are ported. The turret roster is `addToTurretRoster`.
 file and the two heap sizes; its error is returned), `objectList` with its first five lists in this order, DEFAULT
 (its head and tail), CLANMEC (`clanMechList`), ISMECH (`innerSphereMechList`), ICONS (`iconList`, 0x007e3724) and
 WEAPON (`weaponList`, 0x007e3728), and `objectWatchers` (`init`, which always takes 200). A type heap under 0x180000
-is raised, but to 0x17ffff, one byte short of the floor it tests.
+is raised, but to 0x17ffff, one byte short of the floor it tests. The original answers 0xbeef0007 (0x68dfb6) when
+objectList's block can't be had; the port's `new` doesn't fail there.
 
 `endObjects` (0x0068e320) destroys (deleting their objects) and deletes every list on `objectList`, twice over (the
 second pass finds none), deletes the queue, frees and deletes the watchers, and clears `clanMechList`,
