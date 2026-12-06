@@ -38,6 +38,7 @@ int32_t SimpleMovePathRange = 7;                                      // 0x00794
 float ElementalTargetNoJumpDistance = 75.0f;                          // 0x0078f100
 int32_t goalMap[39][39];                                              // 0x007de670 calcMoveGoal's scores
 int32_t LongRangeMovementEnabled[3] = {};                             // 0x007dfe98 by team: the long-range map's routes
+float KillSkill[6] = {};                                               // 0x007e36d0 (.bss: 0 until loaded)
 MoveMap* PathFindMap = nullptr;                                       // 0x007e36f0 the short paths' map
 
 int32_t Mover::numMovers = 0;         // 0x007e36f4

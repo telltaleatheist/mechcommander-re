@@ -285,6 +285,12 @@ class Movers(Teams, Pilots):
             self.check(f'{what}: the roster\'s {i:#x}', o.r32(ROSTER + 4 * i),
                        self.name(p.probe_mo_roster(i - 0x200) or 0))
 
+    def compare_pilots(self, what):
+        # Both: Teams' (what the teams' pilots last said) and Pilots' (every pilot whole, the globals), which Teams'
+        # would otherwise hide.
+        Teams.compare_pilots(self, what)
+        Pilots.compare_pilots(self, what)
+
     def compare_everything(self, what):
         for m in self.mine:
             self.compare_mover(m, f'{what}: mover {m:#x}')

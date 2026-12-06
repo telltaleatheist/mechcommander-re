@@ -9,6 +9,7 @@
 
 #include "ai/move.h"
 
+class File;
 class FitIniFile;
 class aObject;
 class GameObject;
@@ -243,6 +244,12 @@ struct WarriorHooks {
   // Mover::addRadioChunk(0, message) (0x00687bb0) on the pilot's unit: the message sent to the other machines.
   // When Mover::addRadioChunk is ported, the call passes the original's (0, uint8_t(message)).
   void (*addRadioChunk)(Mover* vehicle, int32_t message) = nullptr;
+  // InterfaceObject::ObjectAttacked(partId) (0x006d0ea0) on theInterface: the player told a unit of theirs is under
+  // fire (handleTargetOfWeaponFire).
+  void (*objectAttacked)(int32_t partId) = nullptr;
+  // MultiPlayer::addPilotKillStat(vehicle, killClass) (0x00605e70): a network game's server counts a kill
+  // (handleKilledTarget; killClass its mech class 0 to 4, 5 a vehicle, 6 an elemental).
+  void (*addPilotKillStat)(Mover* vehicle, int32_t killClass) = nullptr;
 };
 extern WarriorHooks warriorHooks;
 
@@ -410,6 +417,28 @@ class MechWarrior {
   int32_t handleOwnVehicleIncapacitation(uint32_t cause);
   int32_t handleOwnVehicleDestruction(uint32_t cause);
   int32_t handleOwnVehicleWithdrawn();
+
+  // Part 2d (MC1-104): the alarms each round, their handlers, the mission log, the brain's parameters.
+  int32_t checkAlarms();
+  int32_t handleTargetOfWeaponFire();
+  int32_t handleHitByWeaponFire();
+  int32_t handleCollision();
+  int32_t handleDamageTakenRate();
+  int32_t handleUnitMateDeath();
+  int32_t handleFriendlyVehicleCrippled();
+  int32_t handleFriendlyVehicleDestruction();
+  int32_t handleMoraleBreak();
+  int32_t handleCollisionAlert();
+  int32_t handleKilledTarget();
+  int32_t handleUnitMateFiredWeapon();
+  int32_t handlePlayerOrder();
+  int32_t handleNoMovePath();
+  int32_t handleGateClosing();
+  int32_t missionLog(File* file, int32_t indent);
+  int32_t loadBrainParameters(FitIniFile* file, int32_t index);
+  // The kill tallies at +0xb0 (two words each: the kills, a word nothing here reads), by handleKilledTarget's class.
+  int32_t killCount(int32_t killClass) const;
+  void setKillCount(int32_t killClass, int32_t count);
 
   // Part 2b (MC1-99): the orders. The first words are the order's group flag (its unitOrder) and, for most, whether
   // to act on it now, then its origin (who gave it: 1 a player's, which is kept as the general order).

@@ -27,6 +27,7 @@ SIGNATURES = {
     'probe_mw_manager': ([P, I32, I32, P], U64), 'probe_mw_unit': ([I32, P], None),
     'probe_mw_status_window': ([P, I32], None),
     'probe_mw_system_address': ([P], U32), 'probe_mw_long_range': ([PI32], None),
+    'probe_mw_cur': ([PU64, PU64], None), 'probe_mw_object_list': ([I32], None), 'probe_mw_kill_skill': ([ctypes.POINTER(F)], None),
 }
 
 SIZE = 0x1e5c
@@ -42,10 +43,12 @@ NUM_GLOBALS = 22  # probe_mw_globals' ints
 # not ported), the CRT's __assert (said nothing: the port's goes to stderr). TacticalOrder's execute and status run
 # for real on both sides (MC1-100).
 ADD_RADIO_CHUNK, CALC_OPTIMAL_RANGE, ASSERT = 0x00687bb0, 0x0068bc40, 0x00761671
+# InterfaceObject::ObjectAttacked (theInterface, a part id), MultiPlayer::addPilotKillStat (the unit, its kill class).
+OBJECT_ATTACKED, ADD_KILL_STAT = 0x006d0ea0, 0x00605e70
 EXECUTE, STATUS, PLAY_MESSAGE = 0x006c6030, 0x006c6b80, 0x00687d20
 ORDER_CODE, ORDER_SIZE = 0x18, 0x138  # a TacticalOrder's code; its size
 # The log entries whose second word is a pilot or a unit (the rest are numbers).
-PILOT_ENTRIES = (57,)
+PILOT_ENTRIES = (57, 62)
 # The bytes of an order the orders leave unset (init(origin, code, unitOrder) doesn't write them: the original's stack's
 # old bytes): way points 1 to 14 and the run flags after the first (a way path's order, codes 6 and 7, has them),
 # the pad at +0x12a, pack's two words.
@@ -78,6 +81,8 @@ class Pilots:
 
         stub(CALC_OPTIMAL_RANGE, lambda o: (60, o.ecx, o.arg(0)), 4)
         stub(ADD_RADIO_CHUNK, lambda o: (57, o.ecx, o.arg(1)), 8)
+        stub(OBJECT_ATTACKED, lambda o: (61, o.arg(0)), 4)
+        stub(ADD_KILL_STAT, lambda o: (62, o.arg(0), o.arg(1)), 8)
         o.stub_function(ASSERT, lambda o: 0, 0)
         o.u32(MPLAYER, 0)
         o.u32(USE_SOUND, 0)
@@ -145,6 +150,8 @@ class Pilots:
             return (60, self.name(c[1]), self.name(c[2]))
         if k == 59:
             return (59,)
+        if k == 61:
+            return (61, c[1] & m)
         return None
 
     def pilot_pointer(self, v):

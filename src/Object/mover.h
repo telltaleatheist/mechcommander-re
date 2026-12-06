@@ -28,6 +28,9 @@ extern int32_t SimpleMovePathRange;             // 0x0079482c the short path's w
 extern float ElementalTargetNoJumpDistance;     // 0x0078f100 an elemental this near its target doesn't jump
 extern int32_t goalMap[39][39];                 // 0x007de670 calcMoveGoal's scores
 extern int32_t LongRangeMovementEnabled[3];     // 0x007dfe98 by team: whether its pilots take the long-range map's routes
+// The gunnery skill points a kill earns (handleKilledTarget): by the mech class of a mech killed (0 to 4), then a
+// vehicle's (4 too) and an elemental's (5). loadMoverGameSystem's KillSkillValues (MC1-114); 0 until it is ported.
+extern float KillSkill[6];                      // 0x007e36d0
 extern MoveMap* PathFindMap;                    // 0x007e36f0 the map the movers' short paths are found on
 
 // A mover's network status message (0x30 bytes, vtable 0x0077db18; build, pack and unpack a later story's).

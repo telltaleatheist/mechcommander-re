@@ -1354,6 +1354,30 @@ the squares mechs stand on there.
 - A power-down, an attack on a point, a patrol and a withdrawal never count as done on their own; something else
   ends them.
 
+## What pilots do when an alarm goes off (MC1-104)
+
+- Each moment, a pilot goes through the alarms raised since the last one, in order, and reacts: under fire, it
+  tells the interface; hit, it radios; its morale broken, it gives itself an order to withdraw; shut down when the
+  player gives an order, it powers up; with no way to the repair bay it was sent to, it drops that order and says
+  so. Its mission
+  script's own handler for the alarm then runs too, except on a network game's other players' machines.
+- Several alarms do nothing on the pilot's side at all (damage taken, a friendly unit crippled or destroyed, a unit
+  mate firing, a gate closing): only the mission script can react to them. A collision looks up what it hit and
+  then ignores it, and the collision warning alarm is never handled.
+- A kill counts by what was killed: a mech by its weight class, a vehicle, an elemental. An odd quirk: the game also
+  counts objects of one unrelated kind (class 30) as vehicle kills.
+- A kill earns gunnery skill: a set amount for each kind of kill (10 for anything that isn't a mech, vehicle or
+  elemental). Killing a unit on your own side, or on a side next to yours in the game's numbering of sides, earns only
+  a tenth.
+- In a network game the server keeps each pilot's kill tally by kind.
+- A pilot's mission script can be given settings from a file before the mission starts: numbers in its memory cells
+  and values for its script's fixed variables. No mission on the disc uses this. The memory cells run on past the
+  script's 50 into the pilot's own records (cell 50 is the script itself), so such a file could have rewired a
+  pilot's script or alarms.
+- The game has a mission log for pilots that was never finished: it writes the pilot's name and then loops forever,
+  making a line it never writes. Its line has a typo (`%04d/04%d`, missing a `%`), so it would have printed the
+  second number after a literal "04". Nothing calls it.
+
 ## How units plan a route across the whole map
 
 For a long move the game doesn't search square by square. Each mission ships a long-range map (its `.gmm` file)

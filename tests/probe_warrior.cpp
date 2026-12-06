@@ -12,6 +12,7 @@
 #include "abl/ablgame.h"
 #include "abl/ablgen.h"
 #include "Object/mover.h"
+#include "Object/objque.h"
 #include "gui/aobject.h"
 #include "Object/warrior.h"
 #include "ai/move.h"
@@ -263,6 +264,22 @@ PROBE void probe_mw_call(MechWarrior* p, int32_t fn, const uint64_t* a, uint64_t
     case 67: out[0] = uint32_t(p->orderUseFireRange(int32_t(a[0]))); break;
     case 68: out[0] = uint32_t(p->orderUseFireOdds(int32_t(a[0]))); break;
     case 70: reinterpret_cast<Mover*>(a[0])->playMessage(int32_t(a[1]), int32_t(a[2])); break;
+    // Part 2d's (MC1-104): checkAlarms; an alarm's own handler by the alarm's number (6 and 7 with the cause a[1]).
+    case 71: out[0] = uint32_t(p->checkAlarms()); break;
+    case 72: {
+      static int32_t (MechWarrior::*const plain[NUM_ALARMS])() = {
+          &MechWarrior::handleTargetOfWeaponFire, &MechWarrior::handleHitByWeaponFire,
+          &MechWarrior::handleDamageTakenRate, &MechWarrior::handleUnitMateDeath,
+          &MechWarrior::handleFriendlyVehicleCrippled, &MechWarrior::handleFriendlyVehicleDestruction, nullptr, nullptr,
+          &MechWarrior::handleOwnVehicleWithdrawn, &MechWarrior::handleMoraleBreak, &MechWarrior::handleCollision,
+          &MechWarrior::handleCollisionAlert, &MechWarrior::handleKilledTarget, &MechWarrior::handleUnitMateFiredWeapon,
+          &MechWarrior::handlePlayerOrder, &MechWarrior::handleNoMovePath, &MechWarrior::handleGateClosing};
+      const auto alarm = int32_t(a[0]);
+      if (alarm == 6) out[0] = uint32_t(p->handleOwnVehicleIncapacitation(uint32_t(a[1])));
+      else if (alarm == 7) out[0] = uint32_t(p->handleOwnVehicleDestruction(uint32_t(a[1])));
+      else out[0] = uint32_t((p->*plain[alarm])());
+      break;
+    }
     case 69:
       out[0] = uint32_t(p->orderOrbitPoint(vec(0)));
       out[1] = uint32_t(orderOrbitObject(nullptr));
@@ -386,7 +403,29 @@ PROBE void probe_mw_hooks() {
   h.rosterMover = [](int32_t i) { return slotAt(int64_t(i)); };
   h.commanderMover = [](int32_t c, int32_t i) { return slotAt((0xc4 - 0x64) / 4 + int64_t(c) * 12 + i); };
   h.addRadioChunk = [](Mover* v, int32_t message) { log({57, w(v), uint32_t(message)}); };
+  h.objectAttacked = [](int32_t partId) { log({61, uint32_t(partId)}); };
+  h.addPilotKillStat = [](Mover* v, int32_t killClass) { log({62, w(v), uint32_t(killClass)}); };
 }
+// The brain's selection (ablgen.h): CurGroup, CurObject, CurWarrior, CurContact into out, then set from in (when
+// given).
+PROBE void probe_mw_cur(const uint64_t* in, uint64_t* out) {
+  out[0] = w(CurGroup), out[1] = w(CurObject), out[2] = w(CurWarrior), out[3] = w(CurContact);
+  if (in == nullptr) return;
+  CurGroup = reinterpret_cast<void*>(in[0]), CurObject = reinterpret_cast<void*>(in[1]);
+  CurWarrior = reinterpret_cast<void*>(in[2]), CurContact = reinterpret_cast<void*>(in[3]);
+}
+// objectList for the alarms (the original's world has one, a list with no objects: its part ids below 0x1000
+// MoverRoster's) on 1, none again on 0.
+PROBE void probe_mw_object_list(int32_t on) {
+  static ObjectQueue* queue = nullptr;
+  if (queue == nullptr) {  // (never deleted)
+    queue = ::new ObjectQueue;
+    queue->addList(::new ObjectQueueNode(DEFAULT_LIST_ID));
+  }
+  objectList = on ? queue : nullptr;
+}
+// KillSkill's six values (loadMoverGameSystem's, not ported: the test sets them).
+PROBE void probe_mw_kill_skill(const float* six) { std::memcpy(KillSkill, six, sizeof KillSkill); }
 PROBE void probe_mw_unhook() {
   warriorHooks = WarriorHooks{};
   multiplayer = server = 0;

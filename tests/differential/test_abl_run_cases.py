@@ -21,10 +21,13 @@ sys.path.insert(0, str(Path(__file__).parent))
 from original import finish  # noqa: E402
 from test_abl import I32, STOPS, U32, Fail, s32  # noqa: E402
 from test_abl_run import AblRun  # noqa: E402
+from packfiles import FIT_CLOSE, FIT_CTOR, FIT_OPEN  # noqa: E402
 
 ABLI_CREATE_PARAM_LIST, ABLI_SET_INTEGER_PARAM, ABLI_SET_REAL_PARAM = 0x00624c80, 0x00624ce0, 0x00624d00
 ABLMODULE_FIND_SYMBOL = 0x00622910
 ABLMODULE_SET_STATIC = [0x00622a50, 0x00622ac0, 0x00622b30, 0x00622b80]  # integer, real, integer array, real array
+MW_LOAD_BRAIN = 0x006ab200  # MechWarrior::loadBrainParameters (MC1-104)
+BRAIN_RUN = 0x404  # the pilot's plain data from +0x068 to +0x46c: its brain at +0x388, the cells from +0x2c0
 NAN_BITS = 0x7fc00000  # a quiet NaN's bits, as an integer the scripts pass where a real is read raw
 
 HEAD = 'module Cases : integer;\n'
@@ -43,6 +46,37 @@ FUNCTIONS = ('function init;\n    code\n        e = 40;\nendfunction;\n'
              '        t[1] = 2;\n        t[2] = 3;\n        return(t);\nendfunction;\n'
              'function onalarm (integer v, real w) : integer;\n    code\n        runs = runs + v;\n'
              '        sr = sr + w;\n        return(v + 1);\nendfunction;\n')
+
+
+def brain_fit(index, cells=(), statics=(), counts=None):
+    """A brain parameters file (Scenario::init's): block Warrior<index> with its counts (counts: (NumCells,
+    NumStaticVars) in their place, None for a missing line), then each cell (Cell, MemType, Value: None leaves the
+    Value out) and each static (type, Name, Value or an array's values; an array's NumValues given as a third item
+    when it differs) in blocks of their own."""
+    def num(v):
+        return repr(v) if isinstance(v, float) else str(v)
+    n_cells, n_statics = counts if counts else (len(cells), len(statics))
+    lines = ['FITini', '', f'[Warrior{index}]']
+    lines += [f'l NumCells={n_cells}'] if n_cells is not None else []
+    lines += [f'l NumStaticVars={n_statics}'] if n_statics is not None else []
+    for i, (cell, mem_type, value) in enumerate(cells):
+        lines += ['', f'[Warrior{index}Cell{i}]', f'l Cell={cell}', f'l MemType={mem_type}']
+        if value is not None:
+            lines.append(f'{"f" if isinstance(value, float) else "l"} Value={num(value)}')
+    for i, static in enumerate(statics):
+        kind, name, value = static[:3]
+        lines += ['', f'[Warrior{index}Static{i}]', f'l type={kind}', f'st Name="{name}"']
+        if isinstance(value, list):
+            n = static[3] if len(static) > 3 else len(value)
+            lines += [f'l NumValues={n}', f'{"f" if kind == 3 else "l"}[{len(value)}] Values=' +
+                      ','.join(num(v) for v in value)]
+        elif value is not None:
+            lines.append(f'{"f" if isinstance(value, float) else "l"} Value={num(value)}')
+    return '\r\n'.join(lines + ['FITend', ''])
+
+
+BRAIN_STATICS = [(0, 'runs', 12), (1, 'sr', 0.75), (2, 'sa', [1, -2, 3, 40000]), (3, 'SRA', [0.5, 1.5]),
+                 (0, 'nothere', 1), (1, 'runs', 3.0), (2, 'x', [5]), (0, 'sr', 9)]
 
 
 def module(body, decls=VARS + FUNCTIONS, head=HEAD):
@@ -265,6 +299,33 @@ CASES = [
       ('static', 3, 'sra', [0.25, 8.5]), ('static', 2, 'x', [5]), ('static', 3, 'nothere', [1.0]),
       ('symbol', 'TWICE', '', 0), ('symbol', 'V', 'twice', 0), ('symbol', 'v', '', 1), ('symbol', 'nothere', '', 1),
       ('run', None), ('run', None)], None),
+    # MechWarrior::loadBrainParameters (MC1-104), the module the pilot's brain: its cells (+0x2c0 on, past the 50
+    # onto the pilot's other fields while inside its plain data) and the statics (a name it lacks, the wrong type,
+    # not static: each set answers no and goes on), then the module run on them. Then each way it stops: no block,
+    # a count missing, a cell's or a static's kind it doesn't know (0x29a, 0x29b), a Value missing, an array longer
+    # than its NumValues; what came before kept. Cells and arrays past the original's memory, and NumValues past the
+    # line's count (the rest the original's stack's old bytes): test_warrior_bounds.
+    ('brain_parameters', module('    runs = runs + sa[1] + trunc(sr + sra[1]);\n    return(runs);\n'),
+     [('brain', brain_fit(0, [(0, 0, 7), (5, 1, 2.5), (49, 0, -3), (60, 1, 1.25), (-100, 0, 9), (106, 0, 11),
+                              (1, 1, -0.0), (2, 0, 1000000)], BRAIN_STATICS), 0, True),
+      ('run', None),
+      ('brain', brain_fit(12, [(3, 1, 3.75)], [(0, 'runs', -5)]), 12, True), ('run', None),
+      ('brain', brain_fit(-1, [], [(1, 'sr', 6.5)]), -1, True), ('run', None),
+      ('brain', brain_fit(0, [(0, 0, 1)]), 2, True),
+      ('brain', brain_fit(0, [(0, 0, 1)], counts=(1, None)), 0, True),
+      ('brain', brain_fit(0, [(0, 0, 1)], counts=(None, 0)), 0, True),
+      ('brain', brain_fit(0, [(4, 0, 8), (5, 2, 9), (6, 0, 10)]), 0, True),
+      ('brain', brain_fit(0, [(7, 0, None)]), 0, True),
+      ('brain', brain_fit(0, [(7, 0, 3)], counts=(2, 0)), 0, True),
+      ('brain', brain_fit(0, [], [(0, 'runs', 4), (4, 'sr', 1.0), (0, 'runs', 6)]), 0, True),
+      ('brain', brain_fit(0, [], [(0, 'runs', 8), (1, 'sr', None)]), 0, True),
+      ('brain', brain_fit(0, [], [(2, 'sa', [9, 8, 7, 6], 3)]), 0, True),
+      ('brain', brain_fit(0, [], [(3, 'sra', [2.0, 4.0, 8.0], 2)]), 0, True),
+      ('brain', brain_fit(0, [], [(2, 'sa', [5, 6], 0)]), 0, True),
+      ('run', None)], None),
+    # No brain: it says so (Fatal) before anything else.
+    ('brain_parameters_no_brain', module('    x = 1;\n'),
+     [('brain', brain_fit(0, [(0, 0, 7)], [(0, 'runs', 12)]), 0, False)], 'NULL brain'),
     ('module_params', module('    return(k + trunc(m) + j + trunc(l));\n',
                              head='module Cases (integer k, real m, @integer j, @real l) : integer;\n'),
      [('run', [5, 2.5, 7, 1.5]), ('run', [5, 3, 7, 1.0]), ('run', [5, 2.5, 7, 1.5]), ('run', [2.5, 1, 1, 1.0])], None),
@@ -301,6 +362,11 @@ CASES = [
 
 
 class Cases(AblRun):
+    def __init__(self):
+        super().__init__()
+        fn = self.probe.probe_abl_load_brain
+        fn.argtypes, fn.restype = [ctypes.c_void_p, I32, ctypes.c_char_p, ctypes.POINTER(I32)], I32
+
     def param_list(self, what, values):
         """ABLi_createParamList and its setters on both sides; returns the list (the same address on both)."""
         if values is None:
@@ -346,6 +412,37 @@ class Cases(AblRun):
         self.check(f'{what}: findSymbol({name}): the name after', o.read(oname, len(raw)), pname.raw[:len(raw)])
         self.compare(f'{what}: findSymbol({name})')
 
+    def load_brain(self, what, module, text, index, brain):
+        """loadBrainParameters on both sides: a pilot whose plain data is a pattern with the module its brain (or
+        none), the file brain.fit (text) open; the answer and the pilot's plain data compared, then everything."""
+        o, p = self.o, self.probe
+        (self.folder / 'brain.fit').write_bytes(text.encode('latin-1'))
+        run = bytearray((i * 7 + 3) & 0xff for i in range(BRAIN_RUN))
+        struct.pack_into('<I', run, 0x388 - 0x68, module if brain else 0)
+        pilot = o.alloc(0x1e5c)
+        o.write(pilot, bytes(0x1e5c))
+        o.write(pilot + 0x68, bytes(run))
+        f = o.alloc(0x60)
+        self.call(FIT_CTOR, ecx=f)
+        pf = p.probe_fit_new()
+        self.check(f'{what}: open', s32(self.call(FIT_OPEN, ecx=f, args=(self.cstr('brain.fit'), 1, 50))),
+                   p.probe_fit_open(pf, b'brain.fit', 1))
+        result, out = [], (I32 * 1)()
+        prun = ctypes.create_string_buffer(bytes(run), BRAIN_RUN)
+        kind, _ = self.both(what, lambda: result.append(s32(self.call(MW_LOAD_BRAIN, ecx=pilot,
+                                                                      args=(f, index & 0xffffffff)))),
+                            lambda: p.probe_abl_load_brain(pf, index, prun, out))
+        if not kind:
+            self.check(f'{what}: the answer', hex(result[0] & 0xffffffff), hex(out[0] & 0xffffffff))
+            self.brain_answers.add(result[0])
+        self.check(f'{what}: the pilot\'s +0x68 to +0x46c', o.read(pilot + 0x68, BRAIN_RUN).hex(),
+                   prun.raw[:BRAIN_RUN].hex())
+        self.call(FIT_CLOSE, ecx=f)
+        p.probe_fit_close(pf)
+        p.probe_fit_delete(pf)
+        self.compare(what)
+        return kind
+
     def set_static(self, what, module, which, name, values):
         o, p = self.o, self.probe
         words = [struct.unpack('<I', struct.pack('<f', v))[0] if which in (1, 3) else v & 0xffffffff
@@ -376,7 +473,8 @@ class Cases(AblRun):
 
 def main():
     t = Cases()
-    steps_run = static_results = 0
+    steps_run = static_results = brains_loaded = 0
+    t.brain_answers = set()
     try:
         for number, (name, text, steps, want) in enumerate(CASES):
             if os.environ.get('ABL_VERBOSE'):
@@ -399,6 +497,9 @@ def main():
                     t.state(time, limit, statuses[:warriors + 1], tick)
                 elif step[0] == 'server':
                     t.server(step[1])
+                elif step[0] == 'brain':
+                    kind = t.load_brain(what[:60], module, step[1], step[2], step[3])
+                    brains_loaded += 1
                 elif step[0] == 'static':
                     t.set_static(what, module, step[1], step[2], step[3])
                     static_results += 1
@@ -433,7 +534,8 @@ def main():
         finish(False, f'FAIL: {e}')
     os.chdir(t.folder.parent)
     shutil.rmtree(t.folder, ignore_errors=True)
-    finish(True, f'ok: {len(CASES)} hand-written scripts, {steps_run} runs and {static_results} static sets, each '
+    finish(True, f'ok: {len(CASES)} hand-written scripts, {steps_run} runs, {static_results} static sets and '
+                 f'{brains_loaded} brain parameter loads (answers {sorted(hex(a & 0xffffffff) for a in t.brain_answers)}), each '
                  f'ending as the original does, everything compared after each step ({t.calls} calls)')
 
 

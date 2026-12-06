@@ -61,7 +61,8 @@ part 2e (MC1-108): they read GroundVehicle's, Elemental's and the buildings' fie
 | Empty, never called (preserved) | `orderOrbitPoint` `0x006a99e0`, the free functions `orderOrbitObject` `0x006a99f0` and `orderUseOrbitRange` `0x006a9a00`: each answers 1 |
 
 `Mover::setAwake` now calls `orderPowerUp` directly (its hook is gone). The five big orders (`orderRefit`,
-`orderGetFixed`, `orderLoadIntoCarrier`, `orderDeployElementals`, `orderCapture`) are part 2d (MC1-104).
+`orderGetFixed`, `orderLoadIntoCarrier`, `orderDeployElementals`, `orderCapture`) are part 2e (MC1-108): their
+checks read the buildings' and vehicles' fields that story ports.
 
 ## What part 2c ported
 
@@ -72,6 +73,24 @@ part 2e (MC1-108): they read GroundVehicle's, Elemental's and the buildings' fie
 | The radio, from the unit | `Mover::playMessage` `0x00687d20` (its pilot's `radioMessage`; only code 0x19 calls it, so never yet) |
 
 Mover's +0x7cc is now named: `refitPartner`, the unit or building a refit pairs it with.
+
+## What part 2d ported
+
+| What | Functions |
+|---|---|
+| Each round's alarms | `checkAlarms` `0x006a7460` |
+| The alarms' own handlers | `handleTargetOfWeaponFire` `0x006aace0`, `handleHitByWeaponFire` `0x006aad00`, `handleCollision` `0x006aad20`, `handleUnitMateDeath` `0x006aad50`, `handleMoraleBreak` `0x006aaec0`, `handleKilledTarget` `0x006aaf30`, `handlePlayerOrder` `0x006ab090`, `handleNoMovePath` `0x006ab0c0` |
+| Empty, answering 0 | `handleDamageTakenRate` `0x006aad40`, `handleFriendlyVehicleCrippled` `0x006aad80`, `handleFriendlyVehicleDestruction` `0x006aad90`, `handleUnitMateFiredWeapon` `0x006ab080`, `handleGateClosing` `0x006ab0f0`; `handleCollisionAlert` `0x006aaf20` (never called: `checkAlarms` has no case for its alarm; preserved) |
+| The brain's settings | `loadBrainParameters` `0x006ab200` |
+| Never called (preserved) | `missionLog` `0x006ab100` (it never returns: "The mission log") |
+| Mover.obj's table | `KillSkill` `0x007e36d0` (`mover.h`) |
+
+`checkAlarms` wasn't in the story's list: it is the only caller of all but three of the handlers (`handleAlarm` calls
+the unit's-fate three), so it came along (480 bytes).
+Its callers are the network controls' updates (`MechNetControl` and `GroundVehicleNetControl`, the port's
+`pilotThink` in `control.cpp`) and `mainDecisionTree` (part 3, the AI's thinking, which runs it first). The controls
+still reach it through `moverHooks.pilotCall(pilot, 1)` (`mainDecisionTree` is 0): `test_control.py`'s pilots are
+stand-ins, so the call goes direct when that test gets real pilots.
 
 ## Calls still to come (`warriorHooks`, `warrior.h`)
 
@@ -88,6 +107,10 @@ The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
 - the network game (`MPlayer` `0x007a9e2c`): `isMultiplayer`, `isServer`, `rosterMover` (its +0x64 table, for
   `unpack`), `commanderMover` (its +0xc4 table, for `getGroup`);
 - `addRadioChunk`, `Mover::addRadioChunk` `0x00687bb0`: the server sends a radio message on to the others.
+- `objectAttacked`, `InterfaceObject::ObjectAttacked` `0x006d0ea0` on `theInterface`: the player's unit is under fire
+  (`handleTargetOfWeaponFire`, the unit's part id);
+- `addPilotKillStat`, `MultiPlayer::addPilotKillStat` `0x00605e70`: a network game's server counts a kill
+  (`handleKilledTarget`: the unit and the kill's kind, 0 to 4 a mech by its class, 5 a vehicle, 6 an elemental).
 
 The mission scripts' order built-ins (`ablxgame.cpp`) still reach the orders through `ablgame.h`'s hooks, as they do
 `getLastTarget`, `setMoveGoal`, `setCurrentTarget` and `radioMessage`: the ABL test's pilots are stand-ins, so every
@@ -313,6 +336,69 @@ only partly set by its two `init`s: way points 2 to 15, their run flags (+0xd9..
 bytes too, but the order's `operator=` (`0x006a6b50`) skips it, so they never reached the pilot. FIX (A): the port's are zeros (nothing reads them before the
 order is set again; the test carries the original's over).
 
+Each round (a unit's update, through its pilot's thinking) `checkAlarms` goes through the 17 alarms in order.
+For each raised since the last round (its count over 0) it runs the pilot's own handler, then the brain's function
+for it (not on a network game's client, and only with a brain and a function), then empties the count. While it
+runs, with a brain, the ABL's globals are the pilot's (`IsUnitOrder` 0, `CurGroup`, `CurObject` its unit,
+`CurObjectClass` the unit's class, `CurWarrior`, `CurContact` none, `CurAlarm` the alarm); after, they are cleared,
+all but `CurAlarm`. FIX (A): with no unit, `CurObjectClass` is 0 (the original read the class through 0).
+
+The handlers, by alarm (the first cause is the alarm's first trigger):
+
+| Alarm | Handler | What it does |
+|---|---|---|
+| 0 | `handleTargetOfWeaponFire` | tells the interface its unit is under fire (`objectAttacked`) |
+| 1 | `handleHitByWeaponFire` | radio message 0x17, sent on in a network game, when the first cause is set |
+| 2, 4, 5, 13, 16 | (empty) | nothing |
+| 3 | `handleUnitMateDeath` | nothing; answers 0 when the dead mate is its own unit or a unit of that part id exists, else -1 |
+| 6, 7, 8 | the unit's fate | as `handleAlarm` (6 and 7 with cause 0) |
+| 9 | `handleMoraleBreak` | the alarm order 0x13, withdraw (origin 2), at priority 10 |
+| 10 | `handleCollision` | looks up what it hit, and does nothing with it |
+| 11 | (none) | the collision alert: `checkAlarms` has no case for it, so `handleCollisionAlert` is never called |
+| 12 | `handleKilledTarget` | the kill counted (below) |
+| 14 | `handlePlayerOrder` | a shut-down unit (status 5) powers up (`orderPowerUp(0, 2)`), unless its order is already that (0xd) |
+| 15 | `handleNoMovePath` | with no path for its order 0x17, the order is dropped (`clearCurTacOrder(1)`) and it radios 0x1a |
+
+`handleKilledTarget` finds the target by its part id (alarm 12's first cause); none, nothing happens. By the
+target's class (a jump table over classes 2 to 0x1e): a mech (2) counts in the pilot's kills by its weight class
+(+0xb0 + 8 × `getMechClass`, 0 to 4) and earns `KillSkill[class]`, radio 0x13; a vehicle (3, and 0x1e: the table's
+last entry) counts at +0xd8 and earns `KillSkill[4]`, radio 0x12; an elemental (4) counts at +0xe0 and earns
+`KillSkill[5]`, radio 0x11; anything else counts nowhere and earns 10, radio 0x11. A target whose side
+(`getAlignment`) is within 1 of the pilot's (+0x68) earns a tenth. The points go to the gunnery skill's points
+(+0x110), added in the x87's double precision and stored as a float. A network game's server counts a kill of a
+kind (`addPilotKillStat`). `KillSkill` (six floats, Mover.obj's) is `loadMoverGameSystem`'s `KillSkillValues`, not
+ported yet (MC1-114): until it lands the table stays 0 as the program leaves it, so a kill of a mech, vehicle or
+elemental adds 0 skill (anything else still adds 10, or 1). FIX (A): with no `objectList`, nothing is found
+(`handleCollision` and `handleKilledTarget`; the original called through 0), and with no unit `handleUnitMateDeath`
+has none to match (it read the part id through 0).
+
+## The brain's settings
+
+`loadBrainParameters(file, index)` (`Scenario::init`, for each of the mission's pilots, from a brain parameter file)
+reads block `Warrior<index>`: `NumCells` memory cells, each its own block `Warrior<index>Cell<i>` (`Cell`, `MemType`
+0 a long or 1 a float, else it stops with 0x29a, and `Value`), stored at +0x2c0 + Cell × 4; then `NumStaticVars`
+statics, each block `Warrior<index>Static<i>` (`type` 0 an integer, 1 a real, 2 an integer array, 3 a real array,
+else 0x29b; `Name`; `Value`, or `NumValues` and `Values`), each set in the brain's module (a name it lacks or of
+another type is skipped). A FIT error stops it with that error; what came before stays. With no brain it reports
+`Fatal` (" Warrior.loadBrainParameters: NULL brain ").
+
+The cells are the ABL's memory cells (`getintegermemory`/`setintegermemory` read the same words): the 50 at +0x2c0
+are the brain's own, and a Cell past them lands on the pilot's other fields (50 is the brain itself, 51 to 67 the
+alarms' functions). Kept while the word stays in the pilot's run of plain data, +0x068 to +0x46c, which the port
+lays out byte for byte as the original (Cells -150 to 106). FIX (A): a Cell outside that run isn't stored (the
+original wrote over the pilot's pointers, and past the pilot); with no brain (the `Fatal` returned) no static is set
+(the original called through 0); an array's `NumValues` is cut to 0..1024, the original's stack arrays (it read the
+`Values` line on past them, and a negative count is huge unsigned); values the `Values` line doesn't give are 0 (the
+original's are its stack's old bytes, often an earlier array's). No file on the disc has brain parameters (none of
+`MISSION.FST`'s 2,144 files has `NumCells` or `NumStaticVars`), so none of this comes up in the campaigns.
+
+## The mission log
+
+`missionLog(file, indent)` writes the pilot's name line (`"MechWarrior: %s"`, indented two spaces a level), then
+loops forever: each time it writes the next line's indent and makes the line `"%s: %04d/04%d"` (the first skill's
+name, +0x90 and +0x70: a typo for `%04d/%04d`) without writing it. Nothing calls it. FIX (A): the line is cut to its
+80 bytes (a long name ran past the original's stack buffer).
+
 ## The target
 
 `setLastTarget` counts the pilot's unit as one of its target's attackers (and one fewer of the old one's) when the
@@ -406,4 +492,23 @@ Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` 
   or none. The test prints each code's answers. `execute` and `status` also run for real inside every other step
   (`clearCurTacOrder`, the orders), so each test pilot drives a unit as in play, and the original's stack bytes in
   its kept orders are copied to the port's after every step.
+- Part 2d in `test_mover_paths` (`alarms_round`): alarms raised at random (their counts, and first causes that are
+  the units' part ids, the pilot's own unit, none or unknown ids), then `checkAlarms` or one alarm's handler on both
+  sides, in a network game (server or client) now and then. The pilot's side and gunnery points, `KillSkill`, the
+  unit's status and its order's code (0x17, 0xd...) at random; the killed target a unit made a mech (its tonnage
+  across the weight classes), vehicle, elemental, class 0x1e or another class for the call. The brain is set or
+  not, its functions none: the ABL's selection (`IsUnitOrder`, `CurGroup`, `CurObject`, `CurObjectClass`,
+  `CurWarrior`, `CurContact`, `CurAlarm`) is set at random before and compared after. The original's world has an
+  `objectList` (a list with no objects), so the port's gets one for the call too. The test prints each handler's
+  count and the kinds of kill. The brain's functions running is ABL's own test (`test_abl_run.py` runs each
+  brain's alarm functions as `checkAlarms` does).
+- `loadBrainParameters` in `tests/differential/test_abl_run_cases.py` (cases `brain_parameters` and
+  `brain_parameters_no_brain`): a pilot whose brain is the case's compiled module reads hand-written files on both
+  sides (cells inside and past the 50, statics of each kind, names the module lacks or of the wrong type, each way
+  it stops: no block, a count missing, an unknown `MemType` or `type`, a value missing, an array longer than its
+  `NumValues`, no brain), then the module runs on what was set; the answer, the pilot's plain data and the ABL's
+  heaps are compared.
+- Until MC1-104, `test_mover.py` and `test_mover_paths.py` compared the pilots only through `Teams.compare_pilots`
+  (what each last said): it hid `warrior.py`'s compare of every pilot whole in the class order. `Movers` now runs
+  both after every step.
 - `tests/test_warrior_bounds.cpp` and `tests/test_teams_bounds.cpp`: the FIX (A) cases.

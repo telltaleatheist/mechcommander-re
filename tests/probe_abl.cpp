@@ -10,6 +10,7 @@
 #include "Lib/Heap.h"
 #include "abl/abldbug.h"
 #include "abl/ablgen.h"
+#include "Object/warrior.h"
 #include "crt/rand.h"
 #include "main.h"
 
@@ -404,6 +405,18 @@ PROBE int probe_abl_set_static(uint32_t module, int which, char* name, int32_t s
     default: out[0] = m->setStaticRealArray(name, size, reinterpret_cast<const float*>(values)); break;
     }
   });
+}
+
+// MechWarrior::loadBrainParameters (MC1-104) on a pilot whose plain data from +0x068 to +0x46c (its brain at
+// +0x388, the cells from +0x2c0) is run's 0x404 bytes, the FIT file f open: run then holds them after, out[0] the
+// result.
+PROBE int probe_abl_load_brain(FitIniFile* f, int32_t index, uint8_t* run, int32_t* out) {
+  static MechWarrior* pilot = ::new MechWarrior;  // (never deleted)
+  std::memcpy(&pilot->alignment, run, 0x404);
+  out[0] = -0x55555556;
+  const int kind = stopping([&] { out[0] = pilot->loadBrainParameters(f, index); });
+  std::memcpy(run, &pilot->alignment, 0x404);
+  return kind;
 }
 
 // ABLModule::findFunction(name, searchLibraries): out[0] the node.

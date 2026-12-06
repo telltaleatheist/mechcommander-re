@@ -9,6 +9,7 @@
 #include <cstring>
 #include <new>
 
+#include "Lib/File.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Lib/Packet.h"
@@ -1753,6 +1754,319 @@ int32_t MechWarrior::handleOwnVehicleDestruction(uint32_t /*cause*/) {
 int32_t MechWarrior::handleOwnVehicleWithdrawn() {
   Assert(vehicle != nullptr, 0, "handleOwnVehicleWithdrawn:pilot has no vehicle ", nullptr);
   field34 = 2;
+  return 0;
+}
+
+// --- MechWarrior: the alarms each round (part 2d) ---------------------------------------------------------------
+
+namespace {
+TacticalOrder newOrder(int32_t origin, int32_t code, int32_t unitOrder);  // (part 2b's, below)
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006a7460 ?checkAlarms@MechWarrior@@QAEJXZ (MechWarrior::checkAlarms)
+// Each alarm raised since the last round (its trigger count above 0), in order: the pilot's own handler (alarm 11,
+// the collision alert, has none), then the brain's function for it (not on a network game's client), then its
+// count cleared. The ABL's globals are the pilot's while it runs, when it has a brain. Always 0.
+int32_t MechWarrior::checkAlarms() {
+  if (brain != 0) {
+    IsUnitOrder = 0;
+    CurGroup = getGroup();
+    CurObject = vehicle;
+    CurWarrior = this;
+    CurContact = nullptr;
+    CurObjectClass = vehicle != nullptr ? vehicle->objectClass : 0;  // FIX (A): the original read through 0
+  }
+  for (int32_t alarm = 0; alarm < NUM_ALARMS; ++alarm) {
+    AlarmRecord& record = alarms[alarm];
+    if (record.triggerCount == 0) continue;
+    switch (alarm) {
+      case 0: handleTargetOfWeaponFire(); break;
+      case 1: handleHitByWeaponFire(); break;
+      case 2: handleDamageTakenRate(); break;
+      case 3: handleUnitMateDeath(); break;
+      case 4: handleFriendlyVehicleCrippled(); break;
+      case 5: handleFriendlyVehicleDestruction(); break;
+      case 6: handleOwnVehicleIncapacitation(0); break;  // (cause 0: always the ejection's)
+      case 7: handleOwnVehicleDestruction(0); break;
+      case 8: handleOwnVehicleWithdrawn(); break;
+      case 9: handleMoraleBreak(); break;
+      case 10: handleCollision(); break;
+      case 12: handleKilledTarget(); break;
+      case 13: handleUnitMateFiredWeapon(); break;
+      case 14: handlePlayerOrder(); break;
+      case 15: handleNoMovePath(); break;
+      case 16: handleGateClosing(); break;
+      default: break;
+    }
+    const bool client = warriorHooks.isMultiplayer && warriorHooks.isMultiplayer() &&
+                        !(warriorHooks.isServer && warriorHooks.isServer());
+    if (!client && brain != 0 && alarmFns[alarm] != 0) {
+      CurAlarm = alarm;
+      ABLModule::at(brain)->execute(0, AblAddr(alarmFns[alarm]), 0);
+    }
+    record.triggerCount = 0;
+  }
+  if (brain != 0) {
+    IsUnitOrder = 0;
+    CurGroup = nullptr;
+    CurObject = nullptr;
+    CurObjectClass = 0;
+    CurWarrior = nullptr;
+    CurContact = nullptr;
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aace0 ?handleTargetOfWeaponFire@MechWarrior@@QAEJXZ
+// (MechWarrior::handleTargetOfWeaponFire)
+// The interface told its unit is under fire.
+int32_t MechWarrior::handleTargetOfWeaponFire() {
+  if (vehicle != nullptr && warriorHooks.objectAttacked != nullptr) warriorHooks.objectAttacked(vehicle->partId);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aad00 ?handleHitByWeaponFire@MechWarrior@@QAEJXZ (MechWarrior::handleHitByWeaponFire)
+// Radio message 0x17 (sent on), when the hit's first cause is set.
+int32_t MechWarrior::handleHitByWeaponFire() {
+  if (alarms[1].triggers[0] != 0) radioMessage(0x17, 1);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aad20 ?handleCollision@MechWarrior@@QAEJXZ (MechWarrior::handleCollision)
+// What it hit looked up, and nothing done with it.
+int32_t MechWarrior::handleCollision() {
+  if (objectList != nullptr) objectList->findObjectFromPart(int32_t(alarms[10].triggers[0]));  // FIX (A): no list
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aad40 ?handleDamageTakenRate@MechWarrior@@QAEJXZ (MechWarrior::handleDamageTakenRate)
+int32_t MechWarrior::handleDamageTakenRate() { return 0; }
+
+// MCX.EXE 2.99.7.2601 @ 0x006aad50 ?handleUnitMateDeath@MechWarrior@@QAEJXZ (MechWarrior::handleUnitMateDeath)
+// 0 when the mate is its own unit or a mover of that part id is found, else -1 (nothing done either way).
+int32_t MechWarrior::handleUnitMateDeath() {
+  const uint32_t mate = alarms[3].triggers[0];
+  // FIX (A): no unit, none to match; the original read its part id through 0.
+  if (vehicle != nullptr && uint32_t(vehicle->partId) == mate) return 0;
+  return getMoverFromPartId(int32_t(mate)) != nullptr ? 0 : -1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aad80 ?handleFriendlyVehicleCrippled@MechWarrior@@QAEJXZ
+// (MechWarrior::handleFriendlyVehicleCrippled)
+int32_t MechWarrior::handleFriendlyVehicleCrippled() { return 0; }
+
+// MCX.EXE 2.99.7.2601 @ 0x006aad90 ?handleFriendlyVehicleDestruction@MechWarrior@@QAEJXZ
+// (MechWarrior::handleFriendlyVehicleDestruction)
+int32_t MechWarrior::handleFriendlyVehicleDestruction() { return 0; }
+
+// MCX.EXE 2.99.7.2601 @ 0x006aaec0 ?handleMoraleBreak@MechWarrior@@QAEJXZ (MechWarrior::handleMoraleBreak)
+// The alarm order 0x13 (origin 2), priority 10.
+int32_t MechWarrior::handleMoraleBreak() {
+  TacticalOrder order = newOrder(2, 0x13, 0);
+  setAlarmTacOrder(order, 10);
+  order.destroy();
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aaf20 ?handleCollisionAlert@MechWarrior@@QAEJXZ (MechWarrior::handleCollisionAlert)
+// Never called (checkAlarms has no case for alarm 11); preserved.
+int32_t MechWarrior::handleCollisionAlert() { return 0; }
+
+int32_t MechWarrior::killCount(int32_t killClass) const {
+  int32_t n;
+  std::memcpy(&n, field6c + 0x44 + 8 * killClass, 4);
+  return n;
+}
+void MechWarrior::setKillCount(int32_t killClass, int32_t count) {
+  std::memcpy(field6c + 0x44 + 8 * killClass, &count, 4);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006aaf30 ?handleKilledTarget@MechWarrior@@QAEJXZ (MechWarrior::handleKilledTarget)
+// The target it killed (the alarm's first cause), when still in the world: counted by its kind (a mech by its mech
+// class 0 to 4, a vehicle 5 (class 3, and 0x1e), an elemental 6), radioed (0x13 a mech, 0x12 a vehicle, else 0x11)
+// and its KillSkill (10 for anything else) added to the gunnery skill points, a tenth of it when the target's side
+// is within 1 of the pilot's (its own). A network game's server counts the kill of a kind. docs/pilots.md.
+int32_t MechWarrior::handleKilledTarget() {
+  // FIX (A): no list, no target; the original read through 0.
+  auto* target = objectList ? static_cast<GameObject*>(objectList->findObjectFromPart(int32_t(alarms[12].triggers[0])))
+                            : nullptr;
+  if (target == nullptr) return 0;
+  int32_t killClass = -1, message = 0x11;
+  float skill = 10.0f;
+  switch (target->objectClass) {
+    case 2:
+      killClass = int32_t(target->getMechClass());
+      setKillCount(killClass, killCount(killClass) + 1);
+      skill = KillSkill[killClass];
+      message = 0x13;
+      break;
+    case 3:
+    case 0x1e:  // (the jump table's last entry: a class 0x1e counts as a vehicle)
+      skill = KillSkill[4];
+      killClass = 5;
+      setKillCount(5, killCount(5) + 1);
+      message = 0x12;
+      break;
+    case 4:
+      setKillCount(6, killCount(6) + 1);
+      skill = KillSkill[5];
+      killClass = 6;
+      break;
+    default:
+      break;
+  }
+  radioMessage(message, 0);
+  double points = skill;
+  // |target's side - its own| as the original's cdq/xor/sub (wrapping, so 0x80000000 stays below 2).
+  const uint32_t d = uint32_t(target->getAlignment()) - uint32_t(int32_t(alignment)), sign = uint32_t(int32_t(d) >> 31);
+  if (int32_t((d ^ sign) - sign) < 2) points *= double(0.1f);
+  skillPoints[3] = float(points + double(skillPoints[3]));
+  const bool server = warriorHooks.isMultiplayer && warriorHooks.isMultiplayer() && warriorHooks.isServer &&
+                      warriorHooks.isServer();
+  if (server && killClass != -1 && warriorHooks.addPilotKillStat != nullptr)
+    warriorHooks.addPilotKillStat(vehicle, killClass);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab080 ?handleUnitMateFiredWeapon@MechWarrior@@QAEJXZ
+// (MechWarrior::handleUnitMateFiredWeapon)
+int32_t MechWarrior::handleUnitMateFiredWeapon() { return 0; }
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab090 ?handlePlayerOrder@MechWarrior@@QAEJXZ (MechWarrior::handlePlayerOrder)
+// A shut-down unit (status 5) powers up for the player's order, unless its order is already that (0xd).
+int32_t MechWarrior::handlePlayerOrder() {
+  if (getVehicleStatus() == 5 && curTacOrder.code != 0xd) orderPowerUp(0, 2);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab0c0 ?handleNoMovePath@MechWarrior@@QAEJXZ (MechWarrior::handleNoMovePath)
+// With no path for its order 0x17, the order dropped and radio message 0x1a.
+int32_t MechWarrior::handleNoMovePath() {
+  if (curTacOrder.code == 0x17) {
+    clearCurTacOrder(1, 0);
+    radioMessage(0x1a, 0);
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab0f0 ?handleGateClosing@MechWarrior@@QAEJXZ (MechWarrior::handleGateClosing)
+int32_t MechWarrior::handleGateClosing() { return 0; }
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab100 ?missionLog@MechWarrior@@QAEJPAVFile@@J@Z (MechWarrior::missionLog)
+// Never called; preserved. The pilot's name line, indented, then forever: the next line's indent written and the
+// line made but never written ("%s: %04d/04%d", a typo, with the first skill's name). It never returns
+// (docs/discoveries.md).
+int32_t MechWarrior::missionLog(File* file, int32_t indent) {
+  char line[80];
+  for (int32_t i = indent * 2; i > 0; --i) file->writeString(" ");
+  // FIX (A): snprintf, cut to the buffer (a name past it overran the original's stack); no name, "(null)" as the
+  // original's runtime printed it.
+  std::snprintf(line, sizeof line, "MechWarrior: %s\n", name ? name : "(null)");
+  file->writeString(line);
+  const int32_t pad = indent * 2 + 2;
+  int32_t a, b;
+  std::memcpy(&a, field6c + 0x24, 4);  // +0x90
+  std::memcpy(&b, field6c + 0x04, 4);  // +0x70
+  for (;;) {
+    for (int32_t i = pad; i > 0; --i) file->writeString(" ");
+    std::snprintf(line, sizeof line, "%s: %04d/04%d\n", SkillsTable[0], a, b);
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006ab200 ?loadBrainParameters@MechWarrior@@QAEJPAVFitIniFile@@J@Z
+// (MechWarrior::loadBrainParameters)
+// Block "Warrior<index>": NumCells memory cells (each its own block "Warrior<index>Cell<i>": the Cell, its MemType 0
+// a long, 1 a float, else 0x29a, and its Value into the brain's cells at +0x2c0), then NumStaticVars statics
+// ("...Static<i>": its type 0 an integer, 1 a real, 2 an integer array, 3 a real array (NumValues, Values), else
+// 0x29b; Name and Value set in the brain). A FIT error is the answer, with what came before it kept. docs/pilots.md.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+static_assert(offsetof(MechWarrior, field468) - offsetof(MechWarrior, alignment) == 0x468 - 0x068,
+              "the pilot's plain data from +0x068 to +0x46c is the original's, byte for byte");
+#pragma clang diagnostic pop
+int32_t MechWarrior::loadBrainParameters(FitIniFile* file, int32_t index) {
+  constexpr int32_t ARRAY_MAX = 1024;  // the original's stack arrays
+  if (brain == 0) Fatal(0, " Warrior.loadBrainParameters: NULL brain ", nullptr);
+  char block[32], sub[64], varName[256];
+  std::snprintf(block, sizeof block, "Warrior%d", index);
+  int32_t result = file->seekBlock(block);
+  if (result != 0) return result;
+  int32_t numCells = 0;
+  if ((result = file->readIdLong("NumCells", numCells)) != 0) return result;
+  int32_t numStatics = 0;
+  if ((result = file->readIdLong("NumStaticVars", numStatics)) != 0) return result;
+  for (int32_t i = 0; i < numCells; ++i) {
+    std::snprintf(sub, sizeof sub, "%sCell%d", block, i);
+    if ((result = file->seekBlock(sub)) != 0) return result;
+    int32_t cell = 0, memType = 0;
+    if ((result = file->readIdLong("Cell", cell)) != 0) return result;
+    if ((result = file->readIdLong("MemType", memType)) != 0) return result;
+    uint32_t bits;
+    if (memType == 0) {
+      int32_t value = 0;
+      if ((result = file->readIdLong("Value", value)) != 0) return result;
+      bits = uint32_t(value);
+    } else if (memType == 1) {
+      float value = 0.0f;
+      if ((result = file->readIdFloat("Value", value)) != 0) return result;
+      std::memcpy(&bits, &value, 4);
+    } else {
+      return 0x29a;
+    }
+    // The cell's word at +0x2c0 + Cell * 4, any Cell: past the 50 cells it lands on the pilot's other fields (its
+    // brain, the alarms' functions...), kept while it stays in the pilot's run of plain data, +0x068 to +0x46c (the
+    // port's bytes from alignment, the original's layout). FIX (A): a Cell outside that run is not stored; the
+    // original wrote there all the same (the pilot's pointers, the next block). docs/fixes.md.
+    const int64_t at = 0x2c0 + int64_t(cell) * 4;
+    if (at >= 0x68 && at <= 0x46c - 4)
+      std::memcpy(reinterpret_cast<uint8_t*>(&alignment) + (at - 0x68), &bits, 4);
+  }
+  for (int32_t i = 0; i < numStatics; ++i) {
+    // (the brain read again for each static, as the original reads +0x388: a cell may have changed it)
+    ABLModule* module = brain != 0 ? ABLModule::at(brain) : nullptr;
+    std::snprintf(sub, sizeof sub, "%sStatic%d", block, i);
+    if ((result = file->seekBlock(sub)) != 0) return result;
+    int32_t type = 0;
+    if ((result = file->readIdLong("type", type)) != 0) return result;
+    if ((result = file->readIdString("Name", varName, 0xff)) != 0) return result;
+    // FIX (A): with no brain (the Fatal returned) the statics are read but set nowhere; the original called through
+    // 0. An array's NumValues past the original's 1024-value stack array, or below 0, is cut to 0..1024. Values
+    // past the line's own count are 0 here; the original's are its stack's old bytes. docs/fixes.md.
+    switch (type) {
+      case 0: {
+        int32_t value = 0;
+        if ((result = file->readIdLong("Value", value)) != 0) return result;
+        if (module) module->setStaticInteger(varName, value);
+        break;
+      }
+      case 1: {
+        float value = 0.0f;
+        if ((result = file->readIdFloat("Value", value)) != 0) return result;
+        if (module) module->setStaticReal(varName, value);
+        break;
+      }
+      case 2: {
+        int32_t n = 0;
+        if ((result = file->readIdLong("NumValues", n)) != 0) return result;
+        n = n < 0 ? 0 : n > ARRAY_MAX ? ARRAY_MAX : n;
+        int32_t values[ARRAY_MAX] = {};
+        if ((result = file->readIdLongArray("Values", values, uint32_t(n))) != 0) return result;
+        if (module) module->setStaticIntegerArray(varName, n, values);
+        break;
+      }
+      case 3: {
+        int32_t n = 0;
+        if ((result = file->readIdLong("NumValues", n)) != 0) return result;
+        n = n < 0 ? 0 : n > ARRAY_MAX ? ARRAY_MAX : n;
+        float values[ARRAY_MAX] = {};
+        if ((result = file->readIdFloatArray("Values", values, uint32_t(n))) != 0) return result;
+        if (module) module->setStaticRealArray(varName, n, values);
+        break;
+      }
+      default:
+        return 0x29b;
+    }
+  }
   return 0;
 }
 

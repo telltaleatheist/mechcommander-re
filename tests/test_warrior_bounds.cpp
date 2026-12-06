@@ -12,15 +12,19 @@
 #include <string>
 #include <vector>
 
+#include "Lib/File.h"
 #include "Lib/Heap.h"
+#include "Lib/Inifile.h"
 #include "Lib/writefolder.h"
 #include "Object/cmponent.h"
 #include "Object/contact.h"
 #include "Object/mover.h"
+#include "Object/objque.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
 #include "Terrain/terrain.h"
 #include "abl/abldbug.h"
+#include "abl/ablgen.h"
 #include "ai/move.h"
 #include "check.h"
 #include "gui/afont.h"
@@ -845,4 +849,103 @@ TEST(warrior_attack_a_rider_without_its_carrier) {
   Mover::numMovers = 1;
   r->~Riding();
   ::operator delete(static_cast<void*>(r));
+}
+
+// Part 2d (MC1-104). checkAlarms with a brain but no unit, and the handlers that look up a part id with no objectList:
+// the original read the unit's class (checkAlarms), its part id (handleUnitMateDeath) and the list's lists
+// (handleCollision, handleKilledTarget) through address 0. The port's: no class, no unit to match, nothing found.
+TEST(warrior_alarms_without_a_unit_or_list) {
+  World world;
+  Pilot p;
+  ObjectQueue* const savedList = objectList;
+  objectList = nullptr;
+  p.w->vehicle = nullptr;
+  p.w->brain = 0x1234;  // (its functions none: never run)
+  std::memset(p.w->alarmFns, 0, sizeof p.w->alarmFns);
+  for (int32_t alarm : {3, 10, 12}) {
+    p.w->alarms[alarm].triggerCount = 1;
+    p.w->alarms[alarm].triggers[0] = alarm == 3 ? 0x300 : 0x1234;  // (from 0x1000 the list's lists are read)
+  }
+  CurObjectClass = 7;
+  EXPECT(p.w->checkAlarms() == 0);
+  EXPECT(CurObjectClass == 0 && CurObject == nullptr && CurWarrior == nullptr);
+  for (int32_t alarm : {3, 10, 12}) EXPECT(p.w->alarms[alarm].triggerCount == 0);
+  EXPECT(p.w->handleUnitMateDeath() == -1);  // (no mover 0x300)
+  EXPECT(p.w->handleCollision() == 0);
+  const float points = p.w->skillPoints[3];
+  EXPECT(p.w->handleKilledTarget() == 0);
+  EXPECT(p.w->skillPoints[3] == points);
+  objectList = savedList;
+}
+
+namespace {
+// A brain parameters file in the test's folder; its path.
+std::string brainFile(const std::string& text) {
+  const std::string dir = std::string(MCG_TEST_TMP) + "/warrior_bounds";
+  std::filesystem::create_directories(dir);
+  const std::string name = dir + "/brain.fit";
+  File f;
+  EXPECT(f.create(name.c_str()) == 0);
+  f.writeString(text.c_str());
+  f.close();
+  return name;
+}
+// "l[n] Values=1,1,..." over lines of 100 values.
+std::string longArray(int32_t n) {
+  std::string s = "l[" + std::to_string(n) + "] Values=";
+  for (int32_t i = 0; i < n; i++) s += (i % 100 == 99 || i == n - 1) ? "1\r\n" : "1,";
+  return s;
+}
+}  // namespace
+
+// loadBrainParameters with no brain, its cells past the pilot's plain data: the original's Fatal returned, it wrote
+// each cell at +0x2c0 + Cell * 4 wherever that was (Cell 107 is +0x46c, the first pointer after the data; -151 is
+// +0x64, the unit; and the far ones) and set the statics through address 0. The port's reports the Fatal, stores
+// only the cells inside +0x068..+0x46c (here 106, the last word, and -150, the first) and sets no static.
+TEST(warrior_brain_parameters_outside_the_pilot) {
+  World world;
+  Pilot p;
+  p.w->brain = 0;
+  std::string text = "FITini\r\n[Warrior3]\r\nl NumCells=6\r\nl NumStaticVars=1\r\n";
+  const int32_t cells[6] = {106, -150, 107, -151, 2000000000, -2000000000};
+  for (int32_t i = 0; i < 6; i++)
+    text += "[Warrior3Cell" + std::to_string(i) + "]\r\nl Cell=" + std::to_string(cells[i]) +
+            "\r\nl MemType=0\r\nl Value=" + std::to_string(0x51525354 + i) + "\r\n";
+  text += "[Warrior3Static0]\r\nl type=0\r\nst Name=\"runs\"\r\nl Value=5\r\nFITend\r\n";
+  FitIniFile fit;
+  EXPECT(fit.open(brainFile(text).c_str()) == 0);
+  const auto before = p.image();
+  EXPECT(p.w->loadBrainParameters(&fit, 3) == 0);
+  fit.close();
+  EXPECT(reports.find("NULL brain") != std::string::npos);
+  const auto after = p.image();
+  const size_t last = reinterpret_cast<const uint8_t*>(&p.w->field468) - reinterpret_cast<const uint8_t*>(p.w);
+  const size_t first = reinterpret_cast<const uint8_t*>(&p.w->alignment) - reinterpret_cast<const uint8_t*>(p.w);
+  for (size_t at : changed(before, after)) EXPECT((at >= last && at < last + 4) || (at >= first && at < first + 4));
+  uint32_t a, b;
+  std::memcpy(&a, &p.w->field468, 4);
+  std::memcpy(&b, &p.w->alignment, 4);
+  EXPECT(a == 0x51525354 && b == 0x51525355);
+}
+
+// An array static whose NumValues is past the original's 1024-value stack array, or below 0 (taken unsigned), with a
+// Values line as long: the original read the line's values on past its array. The port's cuts NumValues to
+// 0..1024, so the line is too many for it (and the static isn't set).
+TEST(warrior_brain_parameters_array_past_the_stack) {
+  World world;
+  Pilot p;
+  p.w->brain = 0;
+  for (const char* count : {"1100", "-3"}) {
+    for (const char* kind : {"2", "3"}) {
+      std::string array = longArray(1100);
+      if (kind[0] == '3') array[0] = 'f';
+      const std::string text = std::string("FITini\r\n[Warrior0]\r\nl NumCells=0\r\nl NumStaticVars=1\r\n") +
+                               "[Warrior0Static0]\r\nl type=" + kind + "\r\nst Name=\"sa\"\r\nl NumValues=" + count +
+                               "\r\n" + array + "FITend\r\n";
+      FitIniFile fit;
+      EXPECT(fit.open(brainFile(text).c_str()) == 0);
+      EXPECT(p.w->loadBrainParameters(&fit, 0) == FIT_TOO_MANY);
+      fit.close();
+    }
+  }
 }
