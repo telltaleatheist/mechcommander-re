@@ -10,7 +10,7 @@ constexpr int32_t MAX_WEAPON_HIT_CHUNKS = 0x400;
 
 class MultiPlayer {
  public:
-  GameObject* roster[32] = {};                    // +0x64 the movers by roster index
+  GameObject* roster[24] = {};                    // +0x64 the movers by roster index (0x609101, 0x6059cc)
   int32_t isServer = 0;                           // +0x2e8 this machine is the server
   int32_t numWeaponHitChunks = 0;                 // +0x438
   uint32_t weaponHitChunks[MAX_WEAPON_HIT_CHUNKS] = {};  // +0x43c
@@ -22,7 +22,7 @@ class MultiPlayer {
 };
 
 // MPlayer (0x007a9e2c) and what the units read of it: a network game when it is set, the server when its +0x2e8 is.
-// FIX (A): the roster index past the 32 entries read answers none (the original reads past the table).
+// FIX (A): a roster index past the 24 entries answers none (the original reads the commanders' table from +0xc4).
 bool inNetworkGame();
 bool isNetworkServer();
 GameObject* networkRosterMover(int32_t index);

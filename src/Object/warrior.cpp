@@ -440,7 +440,11 @@ int32_t TacticalOrder::unpack() {
     const int32_t type = t & 3;
     t >>= 2;
     if (type == 0) {
-      if (inNetworkGame()) target = static_cast<Mover*>(networkRosterMover(t & 0x1f));
+      if (inNetworkGame()) {
+        const int32_t index = t & 0x1f;  // 24 to 31 read commander 0's movers (+0xc4)
+        if (index < 24) target = static_cast<Mover*>(networkRosterMover(index));
+        else target = warriorHooks.commanderMover ? warriorHooks.commanderMover(0, index - 24) : nullptr;
+      }
     } else if (type == 2) {
       const int32_t part = (t & 0xff) + 100 * (((t >> 8) & 0xff) + 0x1400);
       target = static_cast<GameObject*>(objectList->findObjectFromPart(part));

@@ -37,7 +37,7 @@ bool inNetworkGame() { return events.MPlayer != nullptr; }
 bool isNetworkServer() { return events.MPlayer != nullptr && static_cast<MultiPlayer*>(events.MPlayer)->isServer != 0; }
 
 GameObject* networkRosterMover(int32_t index) {
-  if (events.MPlayer == nullptr || index < 0 || index >= 32) return nullptr;
+  if (events.MPlayer == nullptr || index < 0 || index >= 24) return nullptr;
   return static_cast<MultiPlayer*>(events.MPlayer)->roster[index];
 }
 

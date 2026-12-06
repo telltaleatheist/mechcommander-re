@@ -475,7 +475,7 @@ PROBE void probe_mw_answers(int32_t isMultiplayer, int32_t isServer, Mover* cons
   multiplayer = isMultiplayer, server = isServer;
   mplayerSlots.assign(slots, slots + n);
   player.isServer = isServer;
-  for (int32_t i = 0; i < 32; i++) player.roster[i] = slotAt(i);
+  for (int32_t i = 0; i < 24; i++) player.roster[i] = slotAt(i);
   events.MPlayer = isMultiplayer ? &player : nullptr;
 }
 // A plain block of systemHeap's (a path, a name), or a request in PathManager's pool (the manager's block plus its

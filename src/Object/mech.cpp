@@ -1833,7 +1833,8 @@ int32_t BattleMech::handleStatusChunk(int32_t, uint32_t word) {
   int32_t part = 0;
   if (chunk->field24 == 0 && int8_t(chunk->field08) > 0) {
     if (chunk->field08 == 1) {
-      part = static_cast<Mover*>(networkRosterMover(chunk->field0c))->partId;  // 0x67f4ba: MPlayer's roster
+      const Mover* roster = static_cast<Mover*>(networkRosterMover(chunk->field0c));  // 0x67f4ba: MPlayer's roster
+      part = roster != nullptr ? roster->partId : 0;  // FIX (A): an index outside the table, or an empty slot, names no part
     } else if (int8_t(chunk->field08) > 1 && int8_t(chunk->field08) < 4) {
       part = chunk->field0c;
     }
