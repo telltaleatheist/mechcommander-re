@@ -340,8 +340,6 @@ Struct fields (the offset and what the header says the field holds):
 Functions not named above:
 
 - `addBlockToList` (0x0073b240): A block added to the drawing's list unless there already; a full list (324) takes no more.
-- `Terrain::markSeen` (0x0073c3d0): What a unit at pos sees, marked on its side's map (who 1 the Inner Sphere, else the Clans): a circle as far as visualRangeTable gives for the highest corner of the vertex it stands in. Only an all-round look (arc 360) marks anything; facing and range aren't used. Off the map: asserted, then (FIX (A)) empty cells.
-- `Terrain::markRadiusSeen` (0x0073c600): A circle of `range` meters round pos marked seen by side `who` (1 the Inner Sphere, else the Clans), when arc is 360.
 - `Terrain::flipBuffers` (0x0073c6e0): Empty in the original.
 - `Terrain::copyBuffers` (0x0073c6f0): Empty in the original.
 - `TerrainWindow::operator_new` (0x0073c700): A single window from the terrain's heap (Terrain::init makes its array with the plain new[]). Never called; preserved.
@@ -352,10 +350,8 @@ Functions not named above:
 - `TerrainWindow::getVertexScreenPos` (0x0073c820): Where the window's vertex `vertex` of block `block` is on the screen: 0 and (-10000, -10000) when it has none.
 - `TerrainWindow::cameraShowsPosition` (0x0073c8c0): Whether an active camera's window holds `pos`: the square of its vertices from its top left.
 - `TerrainWindow::renderHaze` (0x0073eb00): Each square's haze (TerrainBlock::drawHaze, empty).
-- `TerrainWindow::drawLines` (0x0073eb30): Each square outlined in 0xff (a debug view).
 - `TerrainWindow::drawVertices` (0x0073ec00): A pixel of 0x10 for each vertex, at positions its code never computes (as drawTopView). FIX (A): at (0, 0). A debug view, reached only from Terrain::drawVertices; never called; preserved.
 - `TerrainTiles::preload` (0x00747a30): The tiles the map's .pre lists (a long each, counted from numTiles / 2), read now, stamped turn -1 so dumpLRU keeps them. The .pre's error when there isn't one (some maps have none), else 0.
-- `TerrainTiles::dumpLRU` (0x00747b60): Room made: every tile read before this frame let go (those stamped -1, the preloaded, kept). bytesNeeded isn't used.
 - `TerrainTiles::readTile` (0x00747bc0): A tile read into the cache (whether or not it was there already: the callers look first), from name90.pak below numTiles / 2 and name.pak from there on, stamped with the frame. nullptr past numTiles, for a tile with no picture, or when the heap stays full after dumpLRU.
 - `MapBlockManager::operator_new` (0x00747cf0): From terrainHeap, a block of the original's 0x3c bytes (docs/heaps.md, "Objects in a heap").
 - `MapBlockManager::blockPtr` (0x00747f70): A block off the map gives the spare one past the last (read from the packet the .elv doesn't have: zeros).
