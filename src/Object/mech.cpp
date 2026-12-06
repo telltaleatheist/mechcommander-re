@@ -7,6 +7,16 @@
 #include <cstring>
 
 #include "Appear/apprtype.h"
+#include "Engine/crater.h"
+#include "Object/artlry.h"
+#include "Object/collsn.h"
+#include "Object/explode.h"
+#include "Object/object.h"
+#include "Object/objque.h"
+#include "Object/bridge.h"
+#include "Object/wchunk.h"
+#include "Terrain/terrain.h"
+#include "fixes/fixes.h"
 #include "Lib/Cident.h"
 #include "Lib/File.h"
 #include "Lib/Heap.h"
@@ -39,6 +49,9 @@ int32_t DefaultMechCrashBlockSelf = 1;
 int32_t DefaultMechCrashBlockPath = 1;
 float DefaultMechCrashYieldTime = 2.0f;
 float MaxVelocityMag = 0.0f;
+float mechPivotAngle = 0.0f;
+int32_t DefaultMechJumpCost = 5000;
+int32_t MechJumpOffsets[7] = {8, 16, 40, 56, 72, 88, 104};  // 0x00790e58
 BattleMechHooks battleMechHooks;
 const int8_t MechStateByGesture[28] = {0, 1, 1, 2, 2, 2, 2, 3, 3, 4, 4, 5, 2, 2,
                                        8, 7, 8, 7, 8, 7, 6, 7, 7, 7, 8, 0, 0, 0};
@@ -387,8 +400,8 @@ int32_t BattleMech::init(ObjectType* objType) {
   if ((result = actor->init(appType, this)) != 0) return result;
   objectClass = 2;
   for (int32_t& word : field8fc) word = 0;
-  field930 = 0;
-  field92c = 0;
+  jets[1] = nullptr;
+  jets[0] = nullptr;
   field7c8 = 1000.0f;
   return 0;
 }
@@ -1478,4 +1491,310 @@ void BattleMech::updateMovement() {
   if (newMode != -1) pilot->moveOrders.moveMode = newMode;
   setControlSettings(steer, throttle, turn, gesture, low, high);
   updateTorso(turn);
+}
+
+// ---- Jumps, crash avoidance, mines and static collisions. docs/mechs.md, "Jumps, mines and collisions".
+
+namespace {
+
+bool networkGame() { return warriorHooks.isMultiplayer && warriorHooks.isMultiplayer(); }
+
+void sendMine(int32_t row, int32_t col, int32_t side, int32_t size, int32_t kind) {
+  if (networkGame() && artilleryHooks.addMineChunk != nullptr) artilleryHooks.addMineChunk(row, col, side, size, kind);
+}
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x0067e5f0 ?isJumping@BattleMech@@UAEHPAVvector_3d@@@Z (BattleMech::isJumping)
+int32_t BattleMech::isJumping(vector_3d* goal) {
+  if (goal != nullptr) *goal = jumpGoal;
+  return jumping;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067e5c0 ?startJump@BattleMech@@QAEJVvector_3d@@@Z (BattleMech::startJump)
+int32_t BattleMech::startJump(vector_3d goal) {
+  jumpGoal = goal;
+  jumping = 1;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067e620 ?getJumpRange@BattleMech@@UAEMPAJ0@Z (BattleMech::getJumpRange)
+float BattleMech::getJumpRange(int32_t* numOffsets, int32_t* jumpCost) {
+  if (numOffsets != nullptr) *numOffsets = MechJumpOffsets[numJumpJets > 6 ? 6 : numJumpJets];
+  if (jumpCost != nullptr) *jumpCost = numJumpJets != 0 ? DefaultMechJumpCost : 0;
+  return float(double(numJumpJets) * double(Terrain::metersPerVertex) * 0.6666666666666666);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067b140 ?createJumpFX@BattleMech@@QAEXXZ (BattleMech::createJumpFX)
+void BattleMech::createJumpFX() {
+  if (jets[0] != nullptr || jets[1] != nullptr) return;
+  for (GameObject*& jet : jets) {
+    jet = createObject(0x1c6);
+    // FIX (A): no jet made, or no Jet::setOwner; the original calls it on address 0.
+    if (jet != nullptr && battleMechHooks.setJetOwner != nullptr) battleMechHooks.setJetOwner(jet, this);
+  }
+  if (craterManager != nullptr) craterManager->addCrater(7, position, 0);  // FIX (A): no crater manager
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067b1b0 ?endJumpFX@BattleMech@@QAEXXZ (BattleMech::endJumpFX)
+void BattleMech::endJumpFX() {
+  if (jets[0] == nullptr && jets[1] == nullptr) return;
+  delete jets[0];
+  jets[0] = nullptr;
+  delete jets[1];
+  jets[1] = nullptr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067b200 ?getJumpPosition@BattleMech@@QAE?AVvector_3d@@J@Z (BattleMech::getJumpPosition)
+vector_3d BattleMech::getJumpPosition(int32_t jet) {
+  if (jet < 0 || jet > 1) jet = 0;
+  MechActor* const actor = actorOf(this);
+  auto* type = static_cast<BattleMechType*>(objectType);
+  // FIX (A): no actor or type, or no jump points: where it stands (0x67b219, 0x67b24f read through 0).
+  if (actor == nullptr || type == nullptr || type->jumpData == nullptr) return position;
+  const int32_t step = actor->frames[0];
+  const int32_t index = crt_ftol(double(actor->getNumFramesInGesture(0x14))) * jet + step;
+  // FIX (A): a point outside the type heap, (0, 0, 0) (the original reads past it).
+  vector_3d point{};
+  UserHeap* const heap = ObjectTypeManager::objectTypeCache;
+  const int64_t at = heap != nullptr ? int64_t(type->jumpData - heap->getHeapPtr()) + int64_t(index) * 12 : -1;
+  if (at >= 0 && at + 12 <= int64_t(heap->totalSize)) std::memcpy(&point, type->jumpData + int64_t(index) * 12, 12);
+  const float facing =
+      float((double(UnitX.z) * double(frame.i.z) + double(UnitX.y) * double(frame.i.y)) +
+            double(UnitX.x) * double(frame.i.x));
+  double angle = frame.myAcos(facing) * 57.2957795132;
+  if (x87Below(frame.i.y, 0.0)) angle = -angle;  // 0x67b29a
+  const float rotation = float(-(double(crt_ftol(angle * 0.08888888888888889)) * 11.25));
+  double sine;
+  float cosine;
+  if (x87Equal(rotation, 45.0)) {  // 0x67b2c3
+    sine = double(0.70710677f), cosine = 0.70710677f;
+  } else if (x87Equal(rotation, -45.0)) {  // 0x67b2e2
+    sine = double(-0.70710677f), cosine = 0.70710677f;
+  } else {
+    const double radians = double(rotation) * 0.0174532925199;
+    sine = std::sin(radians);
+    cosine = float(std::cos(double(float(radians))));
+  }
+  const float x = float(double(cosine) * double(point.x) + double(point.y) * sine);
+  const float y20 = float((double(point.y) * double(cosine) - sine * double(point.x)) * 20.0);
+  const float x20 = float(double(x) * 20.0);
+  const double z20 = double(point.z) * 20.0;
+  double baseX = double(position.x);
+  float baseY = position.y, baseZ = position.z;
+  if (actor->jumpHeights != nullptr) {
+    const double height = double(actor->jumpHeights[step]) * 30.0;
+    baseX += double(float(double(frame.k.x) * height));
+    baseY = float(double(position.y) + double(float(double(frame.k.y) * height)));
+    baseZ = float(double(position.z) + height * double(frame.k.z));
+  }
+  return {float(baseX + double(x20)), float(double(y20) + double(baseY)), float(z20 + double(baseZ))};
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00678c60 ?updateJump@BattleMech@@QAEHXZ (BattleMech::updateJump)
+int32_t BattleMech::updateJump() {
+  if (isJumping(nullptr) == 0) return 0;
+  MechActor* const actor = actorOf(this);
+  MechControlData* const orders = ordersOf(this);
+  if (actor == nullptr) return 0;  // FIX (A): no actor
+  if (actor->jumping == 0 && actor->jumpReady == 0) {
+    jumping = 0;
+    field8b0 = events.scenarioTime;
+    MechWarrior* const p = pilot;
+    MovePath* const path = p != nullptr ? p->getMovePath() : nullptr;  // FIX (A): no pilot
+    if (p != nullptr) p->resumePath();
+    lastValidPosition = position;
+    if (path != nullptr) path->curStep++;  // FIX (A): no path
+    pilotingCheck(1, 0.0f);
+  }
+  if (actor->airborne != 0) {
+    auto* type = static_cast<BattleMechType*>(objectType);
+    const float facing = relFacingTo(jumpGoal, -1);
+    double turn = facing;
+    if (!(x87Below(facing, -2.0) || facing > 2.0)) turn = facing < 0.0f ? -mechPivotAngle : mechPivotAngle;
+    field8f8 = float(turn);
+    double w = -(turn / double(shell.frameLength));
+    // FIX (A): no type or dynamics, a yaw rate of 0.
+    const float yaw = float(type != nullptr && type->dynamics != nullptr
+                                ? static_cast<MechDynamicsType*>(type->dynamics)->maxMechYawRate
+                                : 0);
+    if (w > double(yaw)) {
+      w = yaw;
+    } else {
+      const float lowest = -yaw;
+      if (x87Below(w, lowest)) w = lowest;
+    }
+    if (orders != nullptr) orders->field0a = low8(crt_ftol(w / double(yaw) * 64.0));  // FIX (A): no orders
+    return 1;
+  }
+  if (networkClient() && !(distanceFrom(jumpGoal) > 8.0)) return 1;
+  actor->setJumpParameters(jumpGoal, 0);
+  if (actor->inTransition == 0) {
+    actor->setGestureGoal(6);
+    if (orders != nullptr) orders->throttle = 100;  // FIX (A): no orders
+  }
+  return 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006769e0 ?handleStaticCollision@BattleMech@@UAEXXZ (BattleMech::handleStaticCollision)
+void BattleMech::handleStaticCollision() {
+  MechActor* const actor = actorOf(this);
+  // FIX (A): no actor, no jets' check (0x6769ea reads through 0).
+  const bool jetsOn = actor != nullptr && actor->gesture != 0x14 && (jets[0] != nullptr || jets[1] != nullptr);
+  bool moving = false;
+  if (field24 != 0) {
+    const double vx = velocity.x, vy = velocity.y, vz = velocity.z;
+    moving = std::sqrt(vx * vx + vy * vy + vz * vz) > 0.0;
+  }
+  if (!moving && !jetsOn) return;
+  int32_t block = 0, vertex = 0;
+  getBlockAndVertexNumber(block, vertex);
+  char name[12];
+  std::snprintf(name, sizeof name, "TBlk%d", block);
+  ObjectQueueNode* list = objectList != nullptr ? objectList->findList(name) : nullptr;
+  if (list == nullptr) return;  // FIX (A): no list of that name, the original reads through address 0
+  for (BaseObject* other = list->head; other != nullptr;) {
+    auto* object = static_cast<GameObject*>(other);
+    if (object->getObjectType() == nullptr) {
+      // FIX (bug): docs/fixes.md (BattleMech::handleStaticCollision).
+      if (!mcfix::bugFixes()) continue;
+      other = other->queueNext;
+      continue;
+    }
+    int32_t otherBlock = -1, otherVertex = -1;
+    int32_t hit = 0;
+    switch (object->objectClass) {
+      case 0x10:
+      case 0x15:
+      case 0x16:
+      case 0x1b:
+        object->getBlockAndVertexNumber(otherBlock, otherVertex);
+        hit = object->field24;
+        break;
+      case 0x18:
+        getBlockAndVertexNumber(otherBlock, otherVertex);
+        if (uint32_t(static_cast<MiscTerrainObject*>(object)->kind) >= 7) hit = 1;
+        break;
+      default: break;
+    }
+    if (vertex == otherVertex && hit != 0) CollisionSystem::detectStaticCollision(this, object);
+    other = other->queueNext;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067b3e0 ?crashAvoidanceSystem@BattleMech@@UAEHXZ (BattleMech::crashAvoidanceSystem)
+int32_t BattleMech::crashAvoidanceSystem() {
+  if (networkClient()) return 0;
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return 0;  // FIX (A): no pilot
+  MovePath* const path = p->getMovePath();
+  if (path == nullptr || path->numStepsWhenNotPaused == 0) return 0;  // FIX (A): no path
+  if (double(p->moveOrders.waitUntil) > 999990.0) return 0;
+  MechActor* const actor = actorOf(this);
+  const float speed = actor != nullptr ? actor->getVelocityMagnitude() : 0.0f;  // FIX (A): no actor
+  const float behind = -speed;
+  frame_of_ref turned = frame;
+  turn45(turned);
+  const vector_3d ahead = turned.j;
+  const double frameTime = double(shell.frameLength), toWorld = double(worldUnitsPerMeter);
+  const double x = (double(ahead.x) * double(behind) * frameTime) * toWorld;
+  const float y = float(double(float(double(float(double(ahead.y) * double(behind))) * frameTime)) * toWorld);
+  const float z = float(0.0 * toWorld);
+  const vector_3d point{float(x + double(position.x)), float(double(y) + double(position.y)),
+                        float(double(z) + double(position.z))};
+  int32_t tileRow, tileCol, cellRow, cellCol;
+  if (GameMap != nullptr) GameMap->worldToMapPos(point, tileRow, tileCol, cellRow, cellCol);
+  int32_t diagonalLocked = 0;
+  const int32_t step = path->curStep;
+  // FIX (A): docs/fixes.md (BattleMech::crashAvoidanceSystem).
+  const int32_t direction = step >= 0 && step < MAX_STEPS_PER_MOVEPATH ? path->stepList[step].direction : 0;
+  if (direction == 1 || direction == 3 || direction == 5 || direction == 7) {
+    if (objPosition != nullptr) {  // FIX (A): no position record
+      const int32_t first = getAdjacentCellPathLocked(objPosition->row, objPosition->col, objPosition->cellRow,
+                                                      objPosition->cellCol, adjClippedCell[direction][0]);
+      const int32_t second = getAdjacentCellPathLocked(objPosition->row, objPosition->col, objPosition->cellRow,
+                                                       objPosition->cellCol, adjClippedCell[direction][1]);
+      diagonalLocked = first != 0 && second != 0;
+    }
+  }
+  int32_t lockedToEnd = 0, blockedToEnd = 0;
+  const int32_t locked = getPathRangeLock(crashAvoidPath, &lockedToEnd);
+  const int32_t blocked = getPathRangeBlocked(crashAvoidPath, &blockedToEnd);
+  const int32_t gates = path->crossesClosedGate(-1, 2);
+  MechWarrior* const again = pilot;
+  const bool clear = locked == 0 && blocked == 0 && diagonalLocked == 0 && !(gates > 0);
+  if (again->moveOrders.yieldUntil > -1.0f) {
+    if (clear) {
+      again->resumePath();
+      again->moveOrders.yieldUntil = -1.0f;
+      return 0;
+    }
+    again->pausePath();
+    return 1;
+  }
+  if (clear) return 0;
+  if (lockedToEnd == 0 && blockedToEnd == 0) {
+    again->pausePath();
+    again->moveOrders.yieldUntil = float(double(events.scenarioTime) + double(crashYieldTime));
+  } else {
+    again->rethinkPath(0);
+  }
+  if (control != nullptr && control->data != nullptr) control->data->brake();  // FIX (A): no control
+  return 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00678870 ?mineCheck@BattleMech@@UAEXXZ (BattleMech::mineCheck)
+void BattleMech::mineCheck() {
+  if (networkClient()) return;
+  if (isJumping(nullptr) != 0) return;
+  // FIX (A): no map, or no position record, nothing to check (the original reads them through address 0).
+  if (GameMap == nullptr || GameMap->map == nullptr || objPosition == nullptr) return;
+  ScenarioMap* const map = GameMap;
+  const int32_t row = objPosition->row, col = objPosition->col;
+  const int32_t cellRow = objPosition->cellRow, cellCol = objPosition->cellCol;
+  const int32_t side = alignment != -1;
+  auto tileWord = [&](int32_t r, int32_t c) -> uint32_t* {  // FIX (A): a tile outside the map's cells
+    MapTile* tile = map->tileAt(r, c);
+    return tile != nullptr ? &tile->word1 : nullptr;
+  };
+  if (field948 != 0) {
+    uint32_t* word = tileWord(row, col);
+    const uint32_t bits = ((word != nullptr ? *word : 0) >> (alignment == -1 ? 0xb : 0xd)) & 3;
+    if (bits == 0) {
+      field948 = 0;
+      if (word != nullptr) *word = getAlignment() == -1 ? (*word & 0xffffefff) | 0x800 : (*word & 0xffffbfff) | 0x2000;
+      sendMine(row * 3, col * 3, side, 1, 0);
+    }
+  }
+  const uint32_t mine = alignment == -1 ? map->getInnerSphereMine(row, col, cellRow, cellCol)
+                                        : map->getClanMine(row, col, cellRow, cellCol);
+  if (mine == 0) return;
+  int32_t rowStart = std::max(row - 1, 0), colStart = std::max(col - 1, 0);
+  const int32_t limit = Terrain::verticesBlockSide * Terrain::blocksMapSide;
+  if (colStart + 3 >= limit) colStart = limit - 1;
+  if (rowStart + 3 >= limit) rowStart = limit - 1;
+  for (int32_t r = rowStart; r < rowStart + 3; r++) {
+    for (int32_t c = colStart; c < colStart + 3; c++) {
+      Assert(r > -1 && r < map->height && c > -1 && c < map->width, 0, " Map Tile out of bounds ");
+      uint32_t* word = tileWord(r, c);
+      if (word == nullptr) continue;
+      const int32_t shift = getAlignment() == -1 ? 0x19 : 0x1b;
+      uint32_t level = ((*word >> shift) & 3) + 1;
+      if (level > 3) level = 3;
+      if (getAlignment() == -1)
+        *word = (*word & 0xf9ffffff) | level << 0x19;
+      else
+        *word = (*word & 0xe7ffffff) | level << 0x1b;
+    }
+  }
+  if (uint32_t* word = tileWord(row, col)) *word |= getAlignment() == -1 ? 0x1800u : 0x6000u;
+  sendMine(row * 3 + cellRow, col * 3 + cellCol, side, 3, 2);
+  if (pilot != nullptr) pilot->pausePath();  // FIX (A): no pilot
+  vector_3d at = getPosition();
+  CreateExplosion(MineExplosion, at, MineSplashDamage, float(double(worldUnitsPerMeter) * double(MineSplashRange)));
+  _WeaponShotInfo shot;
+  shot.init(nullptr, -2, MineDamage, calcHitLocation(nullptr, -1, 3, 0), 0.0f);
+  handleWeaponHit(&shot, networkGame());
+  if (getPilot() != nullptr) getPilot()->radioMessage(0x16, 1);
+  field948 = 1;
 }

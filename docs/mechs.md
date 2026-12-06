@@ -76,7 +76,7 @@ legs' steering) and its MechActor's gesture. In order:
   gesture 1 and sample 0x3d. Each is cleared once the actor takes the gesture or is already in it
   (`0xeade0001`, which also sets status 5 for a shutdown and 0 for a startup). The throttle goes to 100.
 - Status 1, 4 or 5, captured, or +0x170 above -1: nothing more.
-- **`updateJump`** (`0x00678c60`, MC1-128; until then `battleMechHooks.updateJump`, else 0), then **`pivotTo`**
+- **`updateJump`** (`0x00678c60`, below), then **`pivotTo`**
   (`0x00678e70`): the move modes that turn on the spot. Mode 3 turns toward the path's point until it is within 15
   degrees; aimed at a target (and not running), it keeps turning the way it chose first (+0x7bc: 0 left, 1 right),
   the long way round if need be. Mode 4 turns its back to the point (within 165 degrees of facing it), then walks
@@ -115,12 +115,55 @@ throttle) read the actor's gesture through `mechSpeedStateArray` (`0x0078d760`) 
 MechActor::setGestureGoal reads the facing's torso turn from the real BattleMech (+0x8e0) now that there is one; the
 other classes still go through `ObjectStandIn`.
 
-Checked against the original in `tests/differential/test_mechmove.py` (`diff_mechmove`, about 75 s) on
+## Jumps, mines and collisions (MC1-128)
+
+- **`updateJump`** (`0x00678c60`) runs while the mech is jumping (+0x8b4). When the actor has landed (its `jumping`
+  and `jumpReady` both 0) the jump ends: `jumping` 0, +0x8b0 the clock, the pilot's path resumed and moved on a step,
+  `lastValidPosition` the mech's place, and a piloting check (`pilotingCheck(1, 0)`, `0x00678660`, not ported: a hook).
+  In the air (the actor's `airborne`, +0x120) it turns toward the jump goal (+0x8b8): the facing from
+  `relFacingTo`, and within 2 degrees of it the turn is `mechPivotAngle` (`0x007de65c`, set by
+  `loadMechGameSystem`, which isn't ported: 0 here) with the facing's sign. The turn is kept in +0x8f8; the legs'
+  steering is the turn over the frame's length, at most the type's `maxMechYawRate`, as a share of it times 64. Not
+  yet off the ground, the actor's jump is set to the goal and, unless it is between gestures, it is asked for gesture
+  6 and the throttle goes to 100; a network client within 8 of the goal waits instead. It answers 1 while jumping.
+- **`getJumpPosition`** (`0x0067b200`) is where a jump jet's flame is drawn: the type's `.jmp` data (+0x78) holds a
+  point per frame of the jump gesture (0x14) for each jet, one jet's frames after the other's. The point is turned
+  by the mech's facing in steps of 11.25 degrees (45 and -45 use 0.70710677 for both sine and cosine), scaled by 20,
+  and raised by the actor's jump height for the frame (+0xe8) times 30 along the mech's up axis.
+- **`startJump`** (`0x0067e5c0`) sets the goal and `jumping`; **`isJumping`** (`0x0067e5f0`, slot +0x344) answers
+  `jumping` and the goal. **`getJumpRange`** (`0x0067e620`, slot +0x340) is the jets (+0x8af) times
+  `metersPerVertex` times two thirds; its offsets come from `MechJumpOffsets` (`0x00790e58`: 8, 16, 40, 56, 72, 88,
+  104, by jets up to 6) and its cost is `DefaultMechJumpCost` (`0x00790e54`, 5000), 0 with no jets.
+- **`createJumpFX`** (`0x0067b140`), which the MechActor calls as the jump starts (`0x0063f249`), makes two Jet
+  objects (type 0x1c6) at +0x92c and +0x930, gives them the mech as their owner (`Jet::setOwner`, `0x00672f60`: Jet
+  isn't ported, a hook) and leaves a crater of kind 7 where it stands; nothing when it has jets already.
+  **`endJumpFX`** (`0x0067b1b0`) deletes both.
+- **`crashAvoidanceSystem`** (`0x0067b3e0`, slot +0x228) is the ground vehicles' (`docs/vehicles.md`, "Collisions,
+  mines and crash avoidance") with four differences: the speed is the actor's (`getVelocityMagnitude`); the point it
+  looks at has no height offset; a closed gate on the next two steps counts from the path's second step on
+  (`crossesClosedGate` answers the gate's step index: the mech's test is above 0, the vehicles' above 1, so theirs also
+  passes a gate on the second step); the yield time is the mover's `crashYieldTime` (+0x7e0).
+- **`mineCheck`** (`0x00678870`, slot +0x230; nothing on a network client or while jumping) is the vehicles' without
+  the sweeper and the mine layer: a mech that stepped off its own mark (+0x948) marks its tile again, and one that
+  stands in a mine's cell (`getInnerSphereMine` for alignment -1, `getClanMine` otherwise) raises the mine level of the 3 by 3 tiles about it, marks the cell gone off (0x1800
+  for the Inner Sphere's mines, 0x6000 for the Clan's), pauses its path, sets off `MineExplosion` with
+  `MineSplashDamage` over `MineSplashRange`, takes `MineDamage` (a shot from nobody, cause -2, the location from
+  `calcHitLocation(nullptr, -1, 3, 0)`) and radios 0x16. A network game is told of each mark by a mine chunk.
+- **`handleStaticCollision`** (`0x006769e0`, slot +0x40) is the vehicles' too, with its own reason to look: the mech
+  is moving (`field24` set and some speed), or it has jets (one of +0x92c, +0x930) and its actor's gesture isn't the
+  jump (0x14).
+
+`calcHitLocation` (`0x0067e450`, slot +0x50), `handleWeaponHit` (`0x0067f940`, slot +0x5c) and
+`BattleMechType::handleCollision` (`0x00675380`) aren't ported yet: hooks, GameObject's answers when unset.
+
+Checked against the original in `tests/differential/test_mechmove.py` (`diff_mechmove`, about 100 s) on
 `test_mechs.py`'s world: real mechs from OBJECT2.PAK with the disc's profiles and their MechActors, an AI control,
 a place on the map's object map, a group and two paths each. 10000 rounds each draw one mech's state (heading,
-status, the asks, legs, jumping, the jump goal, torso, turn side, hustle time, the network chunks, its orders, its
-actor's gesture fields, its pilot's move mode, goal, waits, target, tactical order and paths, the group's point, the
-frame's length, the clock, the margins, `FireArc`, a network game now and then, the seed) and call one of the
-thirteen functions on both sides; the answer, the out words, the mech, its actor, its pilot, its orders, its paths,
-the logs and the seed are compared. It fails unless each of 92 branches of the original is reached. The guards are
-in `tests/test_mechmove_bounds.cpp`.
+status, the asks, legs, jumping, the jets, the jump goal, torso, turn side, hustle time, the network chunks, its
+orders, its actor's gesture and jump fields, its pilot's move mode, goal, waits, target, tactical order and paths,
+the group's point, the frame's length, the clock, the margins, `FireArc`, a network game now and then, the seed; the
+mines and cells about it, closed gates on its path's next steps, and other mechs on its block's list) and call one of the 23 functions on both sides; the
+answer, the out words, the mech, its actor, its pilot, its orders, its paths, the cells, the craters, the logs and
+the seed are compared. It fails unless each of 252 branches of the original is reached; the eight it can't reach
+(a mine count at the map's edge and its Assert's failing side, a class 0x18 object on the list) are listed in the
+test, and the guards for them are in `tests/test_mechmove_bounds.cpp`.

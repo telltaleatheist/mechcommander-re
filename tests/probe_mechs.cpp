@@ -2,18 +2,24 @@
 // its body locations and critical spaces, its functions by number and write's file.
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <array>
 #include <cstring>
+#include <map>
 #include <vector>
 
 #include "Lib/File.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
+#include "Object/artlry.h"
 #include "Object/mech.h"
 #include "Object/mechctrl.h"
 #include "Object/mover.h"
+#include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
+#include "Object/wchunk.h"
 #include "Sound/soundsys.h"
 #include "gui/events.h"
 #include "main.h"
@@ -41,8 +47,46 @@ T at(const uint8_t* img, int off) {
 }
 // hitInventoryItem's calls (battleMechHooks'): the mech, the item, the amount.
 std::vector<uint64_t> bmLog;
-// updateJump's answer (battleMechHooks').
-int32_t jumpAnswer = 0;
+// The jets: stand-ins for the original's Jets, each named by its twin (the test's address for it in the original).
+struct ProbeJet : BigGameObject {
+  static void* operator new(size_t n) { return std::calloc(1, n); }
+  static void operator delete(void* p) { std::free(p); }
+  uint32_t twin = 0;
+  ~ProbeJet() override;
+};
+std::map<uint32_t, ProbeJet*> jetByTwin;
+std::vector<uint32_t> jetPool;
+size_t jetNext = 0;
+GameObject* (*createBefore)(ObjectType*) = nullptr;
+int32_t hitAnswer = -1;
+ProbeJet* makeJet(uint32_t twin) {
+  auto* jet = new ProbeJet;
+  jet->twin = twin;
+  jetByTwin[twin] = jet;
+  return jet;
+}
+ProbeJet::~ProbeJet() {
+  bmLog.insert(bmLog.end(), {73, twin, 0, 0});
+  jetByTwin.erase(twin);
+}
+uint32_t twinOf(GameObject* o) {
+  if (o == nullptr) return 0;
+  auto* jet = dynamic_cast<ProbeJet*>(o);
+  return jet != nullptr ? jet->twin : 0xbad0bad0u;
+}
+GameObject* jetOf(uint32_t twin) {
+  if (twin == 0) return nullptr;
+  auto it = jetByTwin.find(twin);
+  return it != jetByTwin.end() ? it->second : makeJet(twin);
+}
+std::map<BattleMech*, std::array<float, 256>> heightTables;
+int32_t (*collisionBefore)(ObjectType*, GameObject*, GameObject*) = nullptr;
+std::map<const float*, uint32_t> heightTwins;
+GameObject* createJet(ObjectType* type) {
+  if (type->objTypeNum != 0x1c6) return createBefore != nullptr ? createBefore(type) : nullptr;
+  const uint32_t twin = jetNext < jetPool.size() ? jetPool[jetNext++] : 0xbad1bad1u;
+  return makeJet(twin);
+}
 }  // namespace
 
 // 15 for a BattleMech, else the vehicles' probe's kinds.
@@ -69,7 +113,7 @@ PROBE void probe_bm_tail(BattleMech* m, uint8_t* out) {
   put(out, 0x54, uint32_t(m->statusWindow != nullptr));
   put(out, 0x58, m->field8f8);
   std::memcpy(out + 0x5c, m->field8fc, sizeof m->field8fc);
-  put(out, 0x8c, m->field92c), put(out, 0x90, m->field930), put(out, 0x94, m->maxTargetDamage);
+  put(out, 0x8c, twinOf(m->jets[0])), put(out, 0x90, twinOf(m->jets[1])), put(out, 0x94, m->maxTargetDamage);
   put(out, 0x98, m->ifaceString != nullptr ? systemHeap->addressOf(m->ifaceString) : 0u);
   put(out, 0x9c, m->pilotId), put(out, 0xa0, m->captureable), put(out, 0xa4, m->notMineYet);
   put(out, 0xa8, m->field948), put(out, 0xac, m->descIndex), put(out, 0xb0, m->nameIndex);
@@ -90,9 +134,9 @@ PROBE void probe_bm_set_tail(BattleMech* m, const uint8_t* in) {
   m->torsoRotation = at<float>(in, 0x40), m->rightArmRotation = at<float>(in, 0x44);
   m->leftArmRotation = at<float>(in, 0x48);
   m->field8ec = at<int32_t>(in, 0x4c), m->field8f0 = at<int32_t>(in, 0x50);
-  m->field8f8 = at<int32_t>(in, 0x58);
+  m->field8f8 = at<float>(in, 0x58);
   std::memcpy(m->field8fc, in + 0x5c, sizeof m->field8fc);
-  m->field92c = at<int32_t>(in, 0x8c), m->field930 = at<int32_t>(in, 0x90), m->maxTargetDamage = at<float>(in, 0x94);
+  m->jets[0] = jetOf(at<uint32_t>(in, 0x8c)), m->jets[1] = jetOf(at<uint32_t>(in, 0x90)), m->maxTargetDamage = at<float>(in, 0x94);
   m->pilotId = at<int32_t>(in, 0x9c), m->captureable = at<int32_t>(in, 0xa0), m->notMineYet = at<int32_t>(in, 0xa4);
   m->field948 = at<int32_t>(in, 0xa8), m->descIndex = at<int32_t>(in, 0xac), m->nameIndex = at<int32_t>(in, 0xb0);
   m->nameVariant = at<int32_t>(in, 0xb4);
@@ -154,13 +198,80 @@ PROBE void probe_bm_hooks() {
   };
 }
 PROBE void probe_bm_unhook() { battleMechHooks = BattleMechHooks{}; }
-// updateJump through battleMechHooks, logged (71, the mech, 0, 0); answer back.
-PROBE void probe_bm_move_hooks(int32_t answer) {
-  jumpAnswer = answer;
-  battleMechHooks.updateJump = [](BattleMech* m) {
-    bmLog.insert(bmLog.end(), {71, reinterpret_cast<uint64_t>(m), 0, 0});
-    return jumpAnswer;
+// The jump's and the mines' hooks, each logged: pilotingCheck (72, the mech, the roll, the modifier), Jet::setOwner
+// (74, the owner, the jet's twin), calcHitLocation (75, the mech, the weapon, the source; hit back), handleWeaponHit
+// (76, the mech, the damage, the location; 77, the mech, the cause, the chunk flag), a mine chunk (78, the row, the
+// column, the side, size and kind), a mech type's handleCollision (79, the collidee; 80, the collider), answering 0; a
+// Jet's delete (73, its twin).
+// The JetType's instances: ProbeJets, their twins the pool's in turn; other types as before.
+PROBE void probe_bm_jump_hooks(const uint32_t* pool, int32_t n, int32_t hit) {
+  jetPool.assign(pool, pool + n);
+  jetNext = 0;
+  hitAnswer = hit;
+  battleMechHooks.pilotingCheck = [](BattleMech* m, uint32_t roll, float modifier) {
+    bmLog.insert(bmLog.end(), {72, reinterpret_cast<uint64_t>(m), roll, bits(modifier)});
   };
+  battleMechHooks.setJetOwner = [](GameObject* jet, BaseObject* owner) {
+    bmLog.insert(bmLog.end(), {74, reinterpret_cast<uint64_t>(owner), twinOf(jet), 0});
+  };
+  battleMechHooks.calcHitLocation = [](BattleMech* m, GameObject*, int32_t weapon, int32_t source, int32_t) {
+    bmLog.insert(bmLog.end(), {75, reinterpret_cast<uint64_t>(m), uint32_t(weapon), uint32_t(source)});
+    return hitAnswer;
+  };
+  battleMechHooks.handleWeaponHit = [](BattleMech* m, _WeaponShotInfo* shot, int32_t addChunk) {
+    bmLog.insert(bmLog.end(), {76, reinterpret_cast<uint64_t>(m), bits(shot->damage), uint32_t(shot->hitLocation)});
+    bmLog.insert(bmLog.end(), {77, reinterpret_cast<uint64_t>(m), uint32_t(shot->masterId), uint32_t(addChunk)});
+    return 0;
+  };
+  artilleryHooks.addMineChunk = [](int32_t row, int32_t col, int32_t side, int32_t size, int32_t kind) {
+    bmLog.insert(bmLog.end(), {78, uint32_t(row), uint32_t(col), uint32_t(side * 256 + size * 16 + kind)});
+  };
+  collisionBefore = objectTypeHooks.handleCollision;
+  objectTypeHooks.handleCollision = [](ObjectType*, GameObject* collidee, GameObject* collider) -> int32_t {
+    bmLog.insert(bmLog.end(), {79, reinterpret_cast<uint64_t>(collidee), 0, 0, 80, reinterpret_cast<uint64_t>(collider), 0, 0});
+    return 0;
+  };
+  if (objectTypeHooks.createInstance != createJet) createBefore = objectTypeHooks.createInstance;
+  objectTypeHooks.createInstance = createJet;
+}
+// The original's address for the probe's height table, 0 for another.
+PROBE uint32_t probe_bm_heights_twin(const float* table) {
+  auto it = heightTwins.find(table);
+  return it != heightTwins.end() ? it->second : 0;
+}
+PROBE void probe_bm_jump_unhook() {
+  objectTypeHooks.handleCollision = collisionBefore;
+  artilleryHooks.addMineChunk = nullptr;
+  objectTypeHooks.createInstance = createBefore;
+  createBefore = nullptr;
+}
+// The mech's block and vertex.
+PROBE void probe_bm_block(BattleMech* m, int32_t* out) { m->getBlockAndVertexNumber(out[0], out[1]); }
+// objectList's list of that name (the first, as findList answers).
+PROBE ObjectQueueNode* probe_bm_find_list(const char* name) { return objectList->findList(name); }
+// A list's objects taken off it (their next links cleared), the list left empty.
+PROBE void probe_bm_list_clear(ObjectQueueNode* list) {
+  for (BaseObject* o = list->head; o != nullptr;) {
+    BaseObject* next = o->queueNext;
+    o->queueNext = nullptr;
+    o = next;
+  }
+  list->head = list->tail = nullptr;
+}
+// calcHitLocation's answer.
+PROBE void probe_bm_hit_answer(int32_t hit) { hitAnswer = hit; }
+// The actor's jump heights: n of them (the probe's own table for the mech, the original's at twin), or none.
+PROBE void probe_bm_heights(BattleMech* m, const float* values, int32_t n, uint32_t twin) {
+  auto* a = static_cast<MechActor*>(m->appearance);
+  if (a == nullptr) return;
+  if (n <= 0) {
+    a->jumpHeights = nullptr;
+    return;
+  }
+  std::array<float, 256>& table = heightTables[m];
+  std::memcpy(table.data(), values, sizeof(float) * size_t(n < 256 ? n : 256));
+  heightTwins[table.data()] = twin;
+  a->jumpHeights = table.data();
 }
 
 // The globals the movement reads: the frame's length, the clock, MoveMarginOfError, a mech's FireArc; quiet 1: a
@@ -203,12 +314,14 @@ PROBE int32_t probe_bm_orders(BattleMech* m, int32_t set, uint8_t* img) {
   return 1;
 }
 
-// The actor's gesture, goal, state, jumping, jumpReady, inTransition and goalSet; 0 back with none.
+// The actor's gesture, goal, state, jumping, jumpReady, inTransition, goalSet, airborne and frames[0]; 0 back with
+// none.
 PROBE int32_t probe_bm_actor(BattleMech* m, int32_t set, int32_t* w) {
   auto* a = static_cast<MechActor*>(m->appearance);
   if (a == nullptr) return 0;
-  int32_t* f[] = {&a->gesture, &a->goal, &a->state, &a->jumping, &a->jumpReady, &a->inTransition, &a->goalSet};
-  for (int k = 0; k < 7; ++k) {
+  int32_t* f[] = {&a->gesture,      &a->goal,    &a->state,    &a->jumping,  &a->jumpReady,
+                  &a->inTransition, &a->goalSet, &a->airborne, &a->frames[0]};
+  for (int k = 0; k < 9; ++k) {
     if (set != 0)
       *f[k] = w[k];
     else
@@ -300,6 +413,30 @@ PROBE int32_t probe_bm_call(BattleMech* m, int32_t fn, const uint64_t* a, uint64
     case 29: out[0] = bits(m->BattleMech::calcMaxSpeed()); return 0;
     case 30: out[0] = bits(m->BattleMech::calcSlowSpeed()); return 0;
     case 31: out[0] = bits(m->BattleMech::calcModerateSpeed()); return 0;
+    case 33: return m->updateJump();
+    case 34: {
+      const vector_3d p = m->getJumpPosition(I(0));
+      out[0] = bits(p.x), out[1] = bits(p.y), out[2] = bits(p.z);
+      return 0;
+    }
+    case 35: return m->startJump({F(0), F(1), F(2)});
+    case 36: {
+      vector_3d goal{-7.0f, -7.0f, -7.0f};
+      const int32_t r = m->BattleMech::isJumping(a[0] != 0 ? &goal : nullptr);
+      out[0] = bits(goal.x), out[1] = bits(goal.y), out[2] = bits(goal.z);
+      return r;
+    }
+    case 37: {
+      int32_t offsets = -7, cost = -7;
+      out[0] = bits(m->BattleMech::getJumpRange(a[0] != 0 ? &offsets : nullptr, a[1] != 0 ? &cost : nullptr));
+      out[1] = uint32_t(offsets), out[2] = uint32_t(cost);
+      return 0;
+    }
+    case 38: return m->createJumpFX(), 0;
+    case 39: return m->endJumpFX(), 0;
+    case 40: return m->BattleMech::crashAvoidanceSystem();
+    case 41: return m->BattleMech::mineCheck(), 0;
+    case 42: return m->BattleMech::handleStaticCollision(), 0;
     case 32: {
       int32_t state = -7, percent = -7;
       const int32_t r = m->BattleMech::calcSpriteSpeed(F(0), uint32_t(a[1]), state, percent);

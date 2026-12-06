@@ -1560,6 +1560,20 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
 - The torso turns toward the target by itself, a little each frame, and stops once it is within 2 degrees; with no
   target it turns back to face forward.
 
+## How BattleMechs jump, run into things and set off mines (MC1-128)
+
+- A jumping mech steers in the air toward where it means to land. When it is already pointed within 2 degrees of
+  the spot it still turns by a set amount (the game's mech pivot angle) rather than stopping the turn.
+- When a jump starts the mech leaves a scorch mark where it took off, and two jet flames follow its legs through
+  the jump; landing ends the jump with a piloting check.
+- A mech's jump range is two thirds of a map vertex's width for each jump jet.
+- A mech that steps on a mine sets it off: it takes the mine's damage, stops on its path, calls out on the radio,
+  and the mine count of the tiles about that spot goes up by one (to at most 3). A mech can't set off a mine while it
+  is in the air.
+- A mech checks what it runs into while it walks, and also while its jump jets are out and it isn't mid-jump.
+- Crash avoidance never stops for a closed gate on the first step of a path. A ground vehicle's also lets one on
+  the second step go by; a mech's stops for it.
+
 ## Cluster sizes that can't be changed
 
 `gamesys.fit` has `ClusterSizeSRM` and `ClusterSizeLRM` (the shipped file says 1 and 5). The game reads them and then

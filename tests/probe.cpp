@@ -3904,6 +3904,8 @@ PROBE void probe_ar_screen_pos(Appearance* a, int32_t x, float* out) {
 }
 // The appearance's bytes as the original lays them out (`size` of them), the vtable and the object 0, its type as
 // its block, its frames as their Shapes' blocks. Returns its class (2 VFX).
+extern "C" uint32_t probe_bm_heights_twin(const float* table);
+
 PROBE int32_t probe_ar_image(Appearance* a, uint8_t* out) {
   std::memset(out, 0, 0x200);
   put32(out, 4, a->appearanceClass);
@@ -3997,9 +3999,12 @@ PROBE int32_t probe_ar_image(Appearance* a, uint8_t* out) {
     uint32_t table = 0;
     if (m->jumpHeights != nullptr) {
       table = 0xffffffffu;
-      auto* o = static_cast<ArObject*>(m->object);
-      for (size_t i = 0; i < o->heightTables.size(); ++i)
-        if (o->heightTables[i] == m->jumpHeights) table = uint32_t(i) + 1;
+      if (auto* o = dynamic_cast<ArObject*>(static_cast<GameObject*>(m->object))) {
+        for (size_t i = 0; i < o->heightTables.size(); ++i)
+          if (o->heightTables[i] == m->jumpHeights) table = uint32_t(i) + 1;
+      } else if (const uint32_t twin = probe_bm_heights_twin(m->jumpHeights)) {
+        table = twin;  // (the mechs' probe's table: the original's address for it)
+      }
     }
     put32(out, 0xe8, table);
     for (uint32_t off : {0x124u, 0x128u, 0x16cu, 0x170u}) put32(out, int(off), uint32_t(m->held(off)));

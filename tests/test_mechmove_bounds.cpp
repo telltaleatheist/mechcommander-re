@@ -1,14 +1,19 @@
-// The BattleMechs' movement (docs/mechs.md, "Movement"): where the original reads or writes through address 0 or past
+// The BattleMechs' movement, jumps, mines and collisions (docs/mechs.md, "Movement" and "Jumps, mines and
+// collisions"): where the original reads or writes through address 0 or past
 // its memory, the port's guards (FIX (A), docs/fixes.md), which the differential test keeps clear of. Each runs a case
 // the original would take out of bounds; under the address sanitizer, a read or write past our memory fails the run.
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <new>
 #include <string>
 
+#include "Engine/crater.h"
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
 #include "Lib/writefolder.h"
+#include "Object/artlry.h"
 #include "Object/cmponent.h"
 #include "Object/contact.h"
 #include "Object/control.h"
@@ -17,13 +22,18 @@
 #include "Object/mechctrl.h"
 #include "Object/mechdyn.h"
 #include "Object/mover.h"
+#include "Object/objque.h"
+#include "Object/objtype.h"
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
+#include "Terrain/terrain.h"
 #include "ai/move.h"
+#include "fixes/fixes.h"
 #include "check.h"
 #include "gui/events.h"
 #include "main.h"
 #include "sprite/mactor.h"
+#include "sprite/spritree.h"
 
 namespace {
 
@@ -43,6 +53,14 @@ struct World {
   float savedFrame = shell.frameLength;
   AssertHooks savedAsserts = assertHooks;
   BattleMechHooks savedHooks = battleMechHooks;
+  ObjectTypeManager* savedTypes = objectTypeManager;
+  CraterManager* savedCraters = craterManager;
+  ObjectQueue* savedList = objectList;
+  ScenarioMap* savedMap = GameMap;
+  UserHeap* savedTypeCache = ObjectTypeManager::objectTypeCache;
+  int32_t savedMineExplosion = MineExplosion;
+  int32_t savedVertices = Terrain::verticesBlockSide, savedBlocks = Terrain::blocksMapSide;
+  bool savedFixes = mcfix::options().bugFixes;
   std::string dir;
 
   World() {
@@ -70,9 +88,16 @@ struct World {
     Mover::numMovers = 1, Mover::sortList = nullptr;
     soundSystem = nullptr;
     shell.frameLength = 0.1f;
-    battleMechHooks.updateJump = nullptr;
+    battleMechHooks = BattleMechHooks{};
+    objectTypeManager = nullptr, craterManager = nullptr, objectList = nullptr, GameMap = nullptr;
+    MineExplosion = -1;
   }
   ~World() {
+    objectTypeManager = savedTypes, craterManager = savedCraters, objectList = savedList, GameMap = savedMap;
+    ObjectTypeManager::objectTypeCache = savedTypeCache;
+    MineExplosion = savedMineExplosion;
+    Terrain::verticesBlockSide = savedVertices, Terrain::blocksMapSide = savedBlocks;
+    mcfix::options().bugFixes = savedFixes;
     objectCache = savedCache, systemHeap = savedSystem;
     sensorSystemManager = savedSensors, potentialContactManager = savedContacts;
     delete[] MasterComponentList;
@@ -147,6 +172,19 @@ struct Orders {
 MechActor* bareActor() {
   alignas(MechActor) static uint8_t room[sizeof(MechActor)];
   return ::new (room) MechActor;
+}
+
+// A sprite tree whose jump gesture (0x14) has frames, in our own memory (its destroy frees through the sprite
+// manager: never run).
+SpriteTree* jumpTree(uint32_t frames) {
+  alignas(SpriteTree) static uint8_t room[sizeof(SpriteTree)];
+  static SpriteTreeInfo info{0x1c, 0, 4};
+  static SpriteTreeGesture gestures[0x1c] = {};
+  gestures[0x14].numFrames = frames;
+  auto* tree = ::new (room) SpriteTree;
+  tree->info = &info;
+  tree->gestures = gestures;
+  return tree;
 }
 
 }  // namespace
@@ -317,5 +355,207 @@ TEST(mechmove_wait_for_a_point_with_no_pilot) {
   m->group = nullptr;
   deletePilot(pilot);
   deleteMech(point);
+  deleteMech(m);
+}
+
+// The jumps with no actor, type, jump points, pilot, path, dynamics or orders (the original reads the actor's frame,
+// the points, the pilot's path, the yaw rate and the orders through address 0): where it stands, nothing turned or
+// asked, the jump still ended or flown.
+TEST(mechmove_jumps_with_no_actor_type_points_pilot_or_orders) {
+  World world;
+  Type t;
+  BattleMech* m = newMech(&t.type);
+  m->position = vector_3d{100.0f, 200.0f, 5.0f};
+  vector_3d at = m->getJumpPosition(1);
+  EXPECT(at.x == 100.0f && at.y == 200.0f && at.z == 5.0f);
+  m->jumping = 1;
+  EXPECT(m->updateJump() == 0 && m->jumping == 1);
+  MechActor* actor = bareActor();
+  actor->type = jumpTree(10);
+  actor->goalSet = 1;  // (the actor's ask for the jump gesture refused: it has no object or transitions)
+  m->appearance = actor;
+  at = m->getJumpPosition(0);  // (no jump points)
+  EXPECT(at.x == 100.0f && at.y == 200.0f && at.z == 5.0f);
+  m->objectType = nullptr;
+  at = m->getJumpPosition(0);
+  EXPECT(at.x == 100.0f && at.y == 200.0f && at.z == 5.0f);
+  actor->jumping = actor->jumpReady = 0;  // (landed: the jump ends with no pilot or path)
+  EXPECT(m->updateJump() == 1 && m->jumping == 0);
+  m->jumping = 1;
+  actor->jumping = 1;
+  actor->airborne = 1;  // (flying, no type or orders: no turn asked)
+  m->jumpGoal = vector_3d{100.0f, 300.0f, 0.0f};
+  EXPECT(m->updateJump() == 1);
+  actor->airborne = 0;
+  actor->inTransition = 0;  // (ready to go, no orders: no throttle)
+  EXPECT(m->updateJump() == 1 && actor->jumpReady == 1);
+  MechWarrior* pilot = newPilot(m);  // (a pilot with no path)
+  pilot->moveOrders.movePath[0]->numStepsWhenNotPaused = 0;
+  actor->jumping = actor->jumpReady = 0;
+  EXPECT(m->updateJump() == 1 && m->jumping == 0);
+  m->objectType = &t.type;
+  m->appearance = nullptr;
+  m->pilot = nullptr;
+  deletePilot(pilot);
+  deleteMech(m);
+}
+
+// A jump point outside the types' heap (the jump frame past the jump's points, or before them: the original reads
+// past the heap): (0, 0, 0), so the point is where it stands; one inside it is read.
+TEST(mechmove_jump_point_outside_the_type_heap) {
+  World world;
+  Type t;
+  UserHeap types;
+  EXPECT(types.init(0x1000, "mechmove types") == 0);
+  ObjectTypeManager::objectTypeCache = &types;
+  BattleMech* m = newMech(&t.type);
+  m->position = vector_3d{100.0f, 200.0f, 5.0f};
+  MechActor* actor = bareActor();
+  actor->type = jumpTree(10);
+  actor->jumpHeights = nullptr;
+  m->appearance = actor;
+  uint8_t* last = types.getHeapPtr() + types.totalSize - 12;  // (its memory: tSize, a page more, is committed)
+  const float point[3] = {1.0f, 2.0f, 3.0f};
+  std::memcpy(last, point, 12);
+  t.type.jumpData = last;
+  actor->frames[0] = 0;
+  vector_3d at = m->getJumpPosition(0);
+  EXPECT(at.z == 5.0f + 60.0f);
+  for (int32_t frame : {1, 9, 1000, -1, -0x7fffffff}) {
+    actor->frames[0] = frame;
+    at = m->getJumpPosition(frame & 1);
+    EXPECT(at.x == 100.0f && at.y == 200.0f && at.z == 5.0f);
+  }
+  t.type.jumpData = types.getHeapPtr();
+  actor->frames[0] = -1;
+  at = m->getJumpPosition(0);
+  EXPECT(at.x == 100.0f && at.y == 200.0f && at.z == 5.0f);
+  t.type.jumpData = nullptr;
+  m->appearance = nullptr;
+  ObjectTypeManager::objectTypeCache = nullptr;
+  types.destroy();
+  deleteMech(m);
+}
+
+// The jump jets' effects with no type manager (no jet made: the original sets the owner of address 0) and no crater
+// manager (the original adds the crater through address 0): no jets, nothing ended.
+TEST(mechmove_jump_effects_with_no_jets_or_craters) {
+  World world;
+  Type t;
+  BattleMech* m = newMech(&t.type);
+  m->createJumpFX();
+  EXPECT(m->jets[0] == nullptr && m->jets[1] == nullptr);
+  m->endJumpFX();
+  EXPECT(m->jets[0] == nullptr && m->jets[1] == nullptr);
+  deleteMech(m);
+}
+
+// A static collision with no actor (the original reads its gesture through address 0), no object list or no list
+// for its block (it reads the list through address 0), and an object with no type on it, the bug-fix switch on (the
+// original's loop never moves on): nothing hit, the walk goes on past it.
+TEST(mechmove_static_collision_with_no_actor_or_list) {
+  World world;
+  Type t;
+  mcfix::options().bugFixes = true;
+  BattleMech* m = newMech(&t.type);
+  m->field24 = 1;
+  m->velocity = vector_3d{3.0f, 0.0f, 0.0f};
+  m->handleStaticCollision();
+  int32_t block = 0, vertex = 0;
+  m->getBlockAndVertexNumber(block, vertex);
+  char name[16];
+  std::snprintf(name, sizeof name, "TBlk%d", block);
+  ObjectQueue queue;
+  objectList = &queue;
+  m->handleStaticCollision();
+  auto* node = new ObjectQueueNode(name);
+  queue.addList(node);
+  BattleMech* other = newMech(&t.type);
+  other->objectType = nullptr;
+  node->addNode(other);
+  m->handleStaticCollision();
+  m->field24 = 0;
+  m->handleStaticCollision();
+  node->head = node->tail = nullptr;
+  other->queueNext = nullptr;
+  queue.head = queue.tail = nullptr;
+  delete node;
+  objectList = nullptr;
+  other->objectType = &t.type;
+  deleteMech(other);
+  deleteMech(m);
+}
+
+// Crash avoidance with no pilot, path, actor, map or place on the object map, a path step past the list, and no
+// control (the original reads them through address 0 or past the list): nothing in the way, or the brake not asked.
+TEST(mechmove_crash_avoidance_with_no_pilot_path_actor_or_map) {
+  World world;
+  Type t;
+  BattleMech* m = newMech(&t.type);
+  EXPECT(m->crashAvoidanceSystem() == 0);
+  MechWarrior* pilot = newPilot(m);
+  pilot->moveOrders.movePath[0]->numStepsWhenNotPaused = 0;
+  EXPECT(m->crashAvoidanceSystem() == 0);
+  MovePath* path = pilot->moveOrders.movePath[0];
+  for (int32_t step : {0, 1, 250, 1000, -1}) {
+    path->numSteps = path->numStepsWhenNotPaused = 300;
+    path->curStep = step;
+    path->stepList[0].direction = 1;
+    pilot->moveOrders.yieldUntil = step & 1 ? 0.0f : -1.0f;
+    m->crashAvoidanceSystem();
+  }
+  MapTile tiles[4] = {};
+  for (auto& tile : tiles) tile.word0 = tile.word1 = 0xffffffffu;
+  ScenarioMap map;
+  map.map = tiles, map.width = 2, map.height = 2;
+  GameMap = &map;
+  path->curStep = 0;
+  path->stepList[0].direction = 0;
+  pilot->moveOrders.yieldUntil = -1.0f;
+  EXPECT(m->crashAvoidanceSystem() == 1);  // (the step locked, no control: the brake not asked)
+  _ObjectPosition position;
+  m->objPosition = &position;
+  for (int32_t direction : {1, 3, 5, 7}) {
+    path->stepList[0].direction = direction;
+    m->crashAvoidanceSystem();
+  }
+  map.map = nullptr;
+  m->objPosition = nullptr;
+  m->pilot = nullptr;
+  deletePilot(pilot);
+  deleteMech(m);
+}
+
+// A mine check with no map or place on the object map (the original reads them through address 0), on a tile off
+// the map, and at the map's far edge (its 3 by 3 count runs past the map's tiles; the original asserts and reads
+// past them): nothing read or written outside the tiles.
+TEST(mechmove_mine_check_off_the_map_and_at_its_edge) {
+  World world;
+  Type t;
+  BattleMech* m = newMech(&t.type);
+  m->mineCheck();
+  MapTile tiles[4] = {};
+  ScenarioMap map;
+  map.map = tiles, map.width = 2, map.height = 2;
+  GameMap = &map;
+  m->mineCheck();
+  _ObjectPosition position;
+  m->objPosition = &position;
+  Terrain::verticesBlockSide = 1, Terrain::blocksMapSide = 2;
+  for (int32_t alignment : {-1, 1}) {
+    m->alignment = alignment;
+    for (int32_t row = -1; row <= 2; ++row)
+      for (int32_t col = -1; col <= 2; ++col) {
+        position.row = row, position.col = col;
+        position.cellRow = position.cellCol = (row + col) & 1 ? 2 : 0;
+        for (uint32_t bits : {0u, 0x1800u, 0x6000u, 0x1e7f800u}) {
+          for (auto& tile : tiles) tile.word1 = bits;
+          m->field948 = (row + col) & 1;
+          m->mineCheck();
+        }
+      }
+  }
+  m->objPosition = nullptr;
+  map.map = nullptr;
   deleteMech(m);
 }

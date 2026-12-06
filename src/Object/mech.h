@@ -16,6 +16,9 @@ extern int32_t DefaultMechCrashBlockPath;  // 0x00790e4c 1
 extern float DefaultMechCrashYieldTime;    // 0x00790e50 2.0
 // The speed the last move step allows the vehicle (updateMovePath's: 100 meters, or what is left of the last step).
 extern float MaxVelocityMag;               // 0x007de664
+extern float mechPivotAngle;               // 0x007de65c
+extern int32_t DefaultMechJumpCost;         // 0x00790e54 5000
+extern int32_t MechJumpOffsets[7];          // 0x00790e58
 
 class BattleMechType : public ObjectType {
  public:
@@ -76,8 +79,15 @@ class BattleMech;
 struct BattleMechHooks {
   // BattleMech::hitInventoryItem (0x0067e800, slot +0x308; MC1-133). Unset: Mover's, 0.
   int32_t (*hitInventoryItem)(BattleMech* mech, int32_t item, int amount) = nullptr;
-  // BattleMech::updateJump (0x00678c60; MC1-128). Unset: 0.
-  int32_t (*updateJump)(BattleMech* mech) = nullptr;
+  // BattleMech::pilotingCheck (0x00678660, slot +0x1ec). Unset: none.
+  void (*pilotingCheck)(BattleMech* mech, uint32_t roll, float modifier) = nullptr;
+  // BattleMech::calcHitLocation (0x0067e450, slot +0x50). Unset: GameObject's, -1.
+  int32_t (*calcHitLocation)(BattleMech* mech, GameObject* attacker, int32_t weapon, int32_t source, int32_t type) =
+      nullptr;
+  // BattleMech::handleWeaponHit (0x0067f940, slot +0x5c). Unset: GameObject's, 0.
+  int32_t (*handleWeaponHit)(BattleMech* mech, _WeaponShotInfo* shot, int32_t addChunk) = nullptr;
+  // Jet::setOwner (0x00672f60). Unset: none.
+  void (*setJetOwner)(GameObject* jet, BaseObject* owner) = nullptr;
 };
 extern const int8_t MechStateByGesture[28];  // 0x00790bc0
 extern BattleMechHooks battleMechHooks;
@@ -109,10 +119,9 @@ class BattleMech : public Mover {
   int32_t field8ec = 0;        // +0x8ec
   int32_t field8f0 = 0;        // +0x8f0
   aObject* statusWindow = nullptr;  // +0x8f4
-  int32_t field8f8 = 0;        // +0x8f8
+  float field8f8 = 0;          // +0x8f8
   int32_t field8fc[12] = {};   // +0x8fc
-  int32_t field92c = 0;        // +0x92c
-  int32_t field930 = 0;        // +0x930
+  GameObject* jets[2] = {};    // +0x92c, +0x930
   float maxTargetDamage = 0;   // +0x934
   char* ifaceString = nullptr;  // +0x938 in systemHeap
   int32_t pilotId = 0;         // +0x93c
@@ -156,7 +165,22 @@ class BattleMech : public Mover {
   virtual int32_t init(File*) { return 0; }
   virtual float getWeaponHeat(int32_t item);  // +0x370
   virtual float calcMaxTargetDamage();        // +0x380
+  // +0x50 0x0067e450 ?calcHitLocation@BattleMech@@UAEJPAVGameObject@@JJJ@Z: battleMechHooks'.
+  int32_t calcHitLocation(GameObject* attacker, int32_t weapon, int32_t source, int32_t type) override {
+    return battleMechHooks.calcHitLocation != nullptr ? battleMechHooks.calcHitLocation(this, attacker, weapon, source, type)
+                                                      : GameObject::calcHitLocation(attacker, weapon, source, type);
+  }
+  // +0x5c 0x0067f940 ?handleWeaponHit@BattleMech@@UAEJPAU_WeaponShotInfo@@H@Z: battleMechHooks'.
+  int32_t handleWeaponHit(_WeaponShotInfo* shot, int32_t addChunk) override {
+    return battleMechHooks.handleWeaponHit != nullptr ? battleMechHooks.handleWeaponHit(this, shot, addChunk)
+                                                      : GameObject::handleWeaponHit(shot, addChunk);
+  }
+  void handleStaticCollision() override;      // +0x40
   int32_t getSpeedState() override;           // +0x1d4
+  int32_t crashAvoidanceSystem() override;    // +0x228
+  void mineCheck() override;                  // +0x230
+  float getJumpRange(int32_t* numOffsets, int32_t* jumpCost) override;  // +0x340
+  int32_t isJumping(vector_3d* goal) override;  // +0x344
   void updateMovement() override;             // +0x234
   int32_t getBodyState() override;            // +0x270
   float calcMaxSpeed() override;              // +0x34c
@@ -164,8 +188,8 @@ class BattleMech : public Mover {
   float calcModerateSpeed() override;         // +0x354
   int32_t calcSpriteSpeed(float speed, uint32_t flags, int32_t& state, int32_t& percent) override;  // +0x358
 
-  // 0x00678c60 ?updateJump@BattleMech@@QAEHXZ (BattleMech::updateJump, MC1-128): battleMechHooks'.
-  int32_t updateJump() { return battleMechHooks.updateJump != nullptr ? battleMechHooks.updateJump(this) : 0; }
+  // MCX.EXE 2.99.7.2601 @ 0x00678c60 ?updateJump@BattleMech@@QAEHXZ (BattleMech::updateJump)
+  int32_t updateJump();
   // MCX.EXE 2.99.7.2601 @ 0x00678e70 ?pivotTo@BattleMech@@QAEHXZ (BattleMech::pivotTo)
   int32_t pivotTo();
   // MCX.EXE 2.99.7.2601 @ 0x006794f0 ?updateMoveStateGoal@BattleMech@@QAEXXZ (BattleMech::updateMoveStateGoal)
@@ -180,6 +204,19 @@ class BattleMech : public Mover {
   // MCX.EXE 2.99.7.2601 @ 0x00679f90 ?setControlSettings@BattleMech@@QAEXAAD0AAMAAJ22@Z (BattleMech::setControlSettings)
   void setControlSettings(int8_t& steer, int8_t& throttle, float& turn, int32_t& gesture, int32_t& low,
                           int32_t& high);
+
+  // MCX.EXE 2.99.7.2601 @ 0x0067b200 ?getJumpPosition@BattleMech@@QAE?AVvector_3d@@J@Z (BattleMech::getJumpPosition)
+  vector_3d getJumpPosition(int32_t jet);
+  // MCX.EXE 2.99.7.2601 @ 0x0067e5c0 ?startJump@BattleMech@@QAEJVvector_3d@@@Z (BattleMech::startJump)
+  int32_t startJump(vector_3d goal);
+  // MCX.EXE 2.99.7.2601 @ 0x0067b140 ?createJumpFX@BattleMech@@QAEXXZ (BattleMech::createJumpFX)
+  void createJumpFX();
+  // MCX.EXE 2.99.7.2601 @ 0x0067b1b0 ?endJumpFX@BattleMech@@QAEXXZ (BattleMech::endJumpFX)
+  void endJumpFX();
+  // +0x1ec 0x00678660 ?pilotingCheck@BattleMech@@UAEXKM@Z: battleMechHooks'.
+  void pilotingCheck(uint32_t roll, float modifier) {
+    if (battleMechHooks.pilotingCheck != nullptr) battleMechHooks.pilotingCheck(this, roll, modifier);
+  }
 
   // MCX.EXE 2.99.7.2601 @ 0x006785b0 ?calcLegStatus@BattleMech@@QAEJXZ (BattleMech::calcLegStatus)
   int32_t calcLegStatus();

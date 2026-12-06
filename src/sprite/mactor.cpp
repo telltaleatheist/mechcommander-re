@@ -856,7 +856,11 @@ int32_t MechActor::update() {
         const double speed = double(distance) / (double(inAir) / jump.frameRate) * metersPerWorldUnit;
         jumpSpeed = float(speed);
         jumpTime = float(double(distance) / speed);
-        obj->createJumpFX();
+        // 0x0063f249
+        if (auto* mech = dynamic_cast<BattleMech*>(static_cast<GameObject*>(obj)))
+          mech->createJumpFX();
+        else
+          obj->createJumpFX();
         field174 = field178 = 0;
         break;
       }
