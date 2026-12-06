@@ -35,7 +35,7 @@ void upperName(uint8_t* name) {
 }
 
 Camera* cameraOf(Link* l) { return static_cast<CameraNode*>(l)->camera; }
-}  // namespace
+}
 
 void* CameraList::operator new(size_t size) noexcept { return heapObjectNew(systemHeap, size, 0x28); }
 void CameraList::operator delete(void* p) { heapObjectDelete(systemHeap, p); }
@@ -87,7 +87,7 @@ void leftFromBlock(Camera* c) {
   c->scrollFrom = {f(0x90), f(0x94), f(0x98)};
   c->id = i(0xd0);
 }
-}  // namespace
+}
 
 int32_t CameraList::init(const char* fitName, uint32_t heapSize) {
   heap = new UserHeap;

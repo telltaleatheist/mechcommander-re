@@ -26,4 +26,4 @@ struct AppOptions {
 
 int run_app(const AppOptions& options);
 
-}  // namespace sdlfe
+}

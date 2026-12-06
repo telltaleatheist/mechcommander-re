@@ -1,5 +1,5 @@
 #pragma once
-// qsort (docs/heaps.md, Sorting).
+// qsort.
 #include <cstddef>
 
 using CrtCompare = int (*)(const void*, const void*);

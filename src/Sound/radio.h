@@ -1,11 +1,11 @@
 #pragma once
-// A pilot's radio (the original's L:\mcx\Sound\radio.cpp). docs/sound.md, "The radio".
+// The original's L:\mcx\Sound\radio.cpp.
 #include <cstdint>
 
 class PacketFile;
 class UserHeap;
 
-// RadioData (0xac bytes in the original). Fields: docs/sound.md, "Layouts".
+// RadioData (0xac bytes in the original).
 struct RadioData {
   uint32_t msgId = 0;               // +0x00
   uint32_t msgType = 0;             // +0x04
@@ -22,7 +22,7 @@ struct RadioData {
   void* pilot = nullptr;            // +0xa8
 };
 
-// RadioMessageInfo (0x1c bytes): one RADIO.CSV row. Fields: docs/sound.md, "Layouts".
+// RadioMessageInfo (0x1c bytes).
 struct RadioMessageInfo {
   uint8_t priority = 0;             // +0x00
   float shelfLife = 0;              // +0x04
@@ -37,7 +37,7 @@ extern RadioMessageInfo messageInfo[40];  // 0x007e3748
 
 class Radio {
  public:
-  // MechWarrior::init's inline set-up (0x10 bytes). Fields: docs/sound.md, "Layouts".
+  // MechWarrior::init's inline set-up (0x10 bytes).
   Radio() = default;
   // MCX.EXE 2.99.7.2601 @ 0x00692cc0 ?init@Radio@@QAEJPADK0@Z (Radio::init)
   int32_t init(const char* pakName, uint32_t heapSize, const char* movieName);
@@ -59,7 +59,6 @@ class Radio {
   static UserHeap* radioHeap;    // 0x007e3fbc
 };
 
-// Hooks to the game's pieces. docs/sound.md, "What is still a hook".
 struct RadioGame {
   int32_t (*lastMessage)(void* pilot) = nullptr;  // +0x54
   bool (*playersPilot)(void* pilot) = nullptr;    // +0x64

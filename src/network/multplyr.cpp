@@ -1,4 +1,4 @@
-// The original's L:\mcx\network\multplyr.cpp. docs/pilots.md.
+// The original's L:\mcx\network\multplyr.cpp.
 #include "network/multplyr.h"
 
 #include "Lib/aError.h"

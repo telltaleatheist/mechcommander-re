@@ -71,4 +71,4 @@ bool captured();
 int32_t showCursor(bool show);
 inline uint32_t caretBlinkTime() { return 530; }
 
-}  // namespace winput
+}

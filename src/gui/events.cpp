@@ -83,7 +83,7 @@ void endMission() {
   if (events.mission) events.mission->over = -1;
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00611860 ?translateMessage@@YAJPAUHWND__@@IIJ@Z (translateMessage)
 int32_t translateMessage(uint32_t message, uint32_t wParam, int32_t lParam) {

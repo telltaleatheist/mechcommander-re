@@ -187,7 +187,7 @@ void showPrimaryNow(void*) {
   if (shell.primaryPointer) present(shell.primaryPointer, shell.gWidth, shell.gHeight, shell.dibColors);
 }
 void showPrimaryLater() { SDL_RunOnMainThread(showPrimaryNow, nullptr, false); }
-}  // namespace
+}
 
 bool windowsKey(int32_t sdlScancode, uint8_t* vk, uint8_t* scan, bool* extended) {
   struct Key {
@@ -276,4 +276,4 @@ void useSdlDisplay() {
                     tickCount, warpCursor};
 }
 
-}  // namespace sdlfe
+}

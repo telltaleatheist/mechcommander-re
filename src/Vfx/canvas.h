@@ -111,4 +111,4 @@ class TableHold {
   const void* base_ = nullptr;
 };
 
-}  // namespace sprites
+}

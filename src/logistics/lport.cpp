@@ -22,7 +22,7 @@ template <typename T>
 T* logisticsHeapNew() {
   return static_cast<T*>(logisticsHeapNewBlock(sizeof(T)));
 }
-}  // namespace
+}
 
 void* lPort::operator new(size_t size) noexcept { return heapObjectNew(logisticsHeap, size, 0x14); }
 void lPort::operator delete(void* p) { heapObjectDelete(logisticsHeap, p); }

@@ -24,7 +24,7 @@ bool sameName(const char* a, const char* b) {
 
 inline int32_t add32(int32_t a, int32_t b) { return int32_t(uint32_t(a) + uint32_t(b)); }
 
-}  // namespace
+}
 
 FastFileRecord* FastFile::record(int32_t index) {
   if (index < 0 || index >= numFiles || !files[index].inUse) return nullptr;

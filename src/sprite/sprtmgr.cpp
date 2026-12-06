@@ -26,7 +26,7 @@ uint32_t heapBlockOf(const Shape* shape) { return heapObjectAddress(spriteManage
 
 namespace {
 void deleteFile(PacketFile* f) { delete f; }
-}  // namespace
+}
 
 Shape* SpriteManager::newShape() {
   void* p = heapObjectNew(dataHeap, sizeof(Shape), 0x14);
@@ -390,7 +390,7 @@ Shape* readShape(SpriteManager* sm, PacketFile* f, uint32_t frame, int32_t turn,
   shape->lastTurnUsed = uint32_t(turn);
   return shape;
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006437d0 ?getShapeData@SpriteManager@@QAEPAVShape@@KKJPAVAppearanceType@@J@Z (SpriteManager::getShapeData)
 Shape* SpriteManager::getShapeData(uint32_t packet, uint32_t frame, int32_t turn, AppearanceType* owner, int32_t) {

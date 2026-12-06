@@ -20,7 +20,7 @@ namespace gdi {
 struct BitmapInfo;
 struct Bitmap;
 struct Palette;
-}  // namespace gdi
+}
 
 constexpr int16_t GAME_SCREEN_WIDTH = 640;
 constexpr int16_t GAME_SCREEN_HEIGHT = 480;
@@ -367,14 +367,12 @@ class aHolderObject : public aObject {
   // MCX.EXE 2.99.7.2601 @ 0x0061d780 ?GetActivePane@aHolderObject@@UAEPAVaObject@@XZ (aHolderObject::GetActivePane)
   virtual aObject* GetActivePane();
   // MCX.EXE 2.99.7.2601 @ 0x0061d7a0 ?GetInactivePane@aHolderObject@@UAEPAVaObject@@XZ
-  // (aHolderObject::GetInactivePane)
   virtual aObject* GetInactivePane();
   // MCX.EXE 2.99.7.2601 @ 0x0061d7c0 ?GetActivePaneNumber@aHolderObject@@UAEDXZ (aHolderObject::GetActivePaneNumber)
   virtual int8_t GetActivePaneNumber() { return activePane; }
   // MCX.EXE 2.99.7.2601 @ 0x006165c0 ?SetActivePane@aHolderObject@@UAEXPAVaObject@@@Z (aHolderObject::SetActivePane)
   virtual void SetActivePane(aObject* pane) { activePane = pane == panes[1] ? 1 : 0; }
   // MCX.EXE 2.99.7.2601 @ 0x0061d7d0 ?SetActivePaneNumber@aHolderObject@@UAEXD@Z
-  // (aHolderObject::SetActivePaneNumber)
   virtual void SetActivePaneNumber(int8_t which);
 
   aObject* panes[2] = {};   // +0x4ac

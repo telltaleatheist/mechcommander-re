@@ -36,7 +36,7 @@ void wipeScreen() {
 
 // FIX (A): docs/fixes.md (aSmackerWindow).
 bool directDraw(const aSmackerWindow* w) { return w->fullScreen != 0; }
-}  // namespace
+}
 
 int32_t aSmackerWindow::init(const GuiRect* r, const GuiPoint* at) {
   int32_t left = r->left, top = r->top;
@@ -205,7 +205,7 @@ GuiRect scrollRect() {
   return GuiRect{application->scrollLeft, application->scrollTop, application->scrollRight,
                  application->scrollBottom};
 }
-}  // namespace
+}
 
 // FIX (A): docs/fixes.md (handleResizeButtonEvent).
 void handleResizeButtonEvent(aObject* button, aEvent* e) {
@@ -569,7 +569,7 @@ int32_t compareNoCase(const char* a, const char* b) {
     if (ca != cb || ca == 0) return ca - cb;
   }
 }
-}  // namespace
+}
 
 int32_t aMenu::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   font = nullptr;
@@ -814,7 +814,7 @@ void placeButtons(aObject* bar, int16_t maxLength, int32_t count, Button* const*
     }
   }
 }
-}  // namespace
+}
 
 int32_t aToolBar::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   const int32_t error = aTitleWindow::init(atX, atY, w, h, name);
@@ -965,7 +965,7 @@ int32_t readArtPacket(File& file, int32_t packet, uint8_t*& into) {
   file.close();
   return 0;
 }
-}  // namespace
+}
 
 int32_t aStartupWindow::setup() {
   File file;

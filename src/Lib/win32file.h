@@ -32,4 +32,4 @@ bool CopyFileA(const char* from, const char* to, bool failIfExists);
 
 std::string diskPath(const char* name);
 
-}  // namespace win32
+}

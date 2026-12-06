@@ -46,4 +46,4 @@ struct Bitmap {
 Bitmap* CreateDIBSection(const BitmapInfo* info, uint8_t** bits);
 void DeleteObject(Bitmap* bitmap);
 
-}  // namespace gdi
+}

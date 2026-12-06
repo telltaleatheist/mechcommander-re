@@ -47,7 +47,7 @@ uint8_t cp1252(uint32_t c) {
   return 0;
 }
 
-}  // namespace
+}
 
 void reset() {
   std::lock_guard<std::mutex> g(lock);
@@ -235,4 +235,4 @@ int32_t showCursor(bool show) {
   return cursorCount;
 }
 
-}  // namespace winput
+}

@@ -49,7 +49,7 @@ void copyPicture(lPort* p, uint8_t* bar, uint32_t size, int64_t at) {
 void copyLoaded(lPort* p, PANE* to, int32_t atX, int32_t atY) {
   if (p && p->frame()) p->copyTo(to, atX, atY, -1);
 }
-}  // namespace
+}
 
 void ScrollPane::operator delete(void* p) { heapObjectDelete(logisticsHeap, p); }
 
@@ -282,7 +282,7 @@ bool passToChild(aObject* pane, aEvent* e) {
   }
   return false;
 }
-}  // namespace
+}
 
 void ScrollPane::handleEvent(aEvent* e) {
   if (!fullPort) return;

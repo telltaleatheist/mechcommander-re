@@ -50,7 +50,7 @@ int number(int argc, char** argv, int& i, int min) {
   return int(v);
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   sdlfe::AppOptions options;

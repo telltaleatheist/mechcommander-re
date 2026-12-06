@@ -32,7 +32,7 @@ uint32_t u32(const uint8_t* p) {
   std::memcpy(&v, p, 4);
   return v;
 }
-}  // namespace
+}
 
 void SRLinkedList::add(SoundResource* item) {
   SRLink* link = new SRLink;

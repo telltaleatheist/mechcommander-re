@@ -53,7 +53,7 @@ void close() {
   if (audioStarted) SDL_QuitSubSystem(SDL_INIT_AUDIO);
   audioStarted = false;
 }
-}  // namespace
+}
 
 void useSdlAudio() {
   dsound::audioOut.open = open;
@@ -65,4 +65,4 @@ void captureAudio(std::vector<int16_t>* out) {
   capture = out;
 }
 
-}  // namespace sdlfe
+}

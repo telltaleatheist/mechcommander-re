@@ -161,7 +161,7 @@ constexpr aFont* GuiFonts::*kFreeOrder[] = {
     &GuiFonts::lgWhiteFont,   &GuiFonts::lgRedFont,      &GuiFonts::lgGreenFont,   &GuiFonts::lgBlueFont,
     &GuiFonts::lgYellowFont,  &GuiFonts::lgDimFont,
 };
-}  // namespace
+}
 
 // aSystem::start fonts 0x006130c9 to 0x006136a8
 void loadGuiFonts() {

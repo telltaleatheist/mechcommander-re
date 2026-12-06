@@ -50,7 +50,7 @@ uint8_t* at(uint8_t* buffer, int32_t width, int32_t x, int32_t y) {
   return buffer + int32_t(uint32_t(y) * uint32_t(width) + uint32_t(x));
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0076cc4c _VFX_pixel_write (VFX_pixel_write)
 int32_t VFX_pixel_write(PANE* pane, int32_t x, int32_t y, uint8_t color) {
@@ -108,7 +108,7 @@ inline void plot(uint8_t* p, int32_t mode, intptr_t parm) {
     *p = uint8_t(parm);
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0076cdfd _VFX_line_draw (VFX_line_draw)
 int32_t VFX_line_draw(PANE* pane, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t mode, intptr_t parm) {
@@ -525,7 +525,7 @@ int32_t shapeDraw(PANE* pane, const uint8_t* table, int32_t shapeNumber, int32_t
   return 0;
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0076d938 _VFX_shape_draw (VFX_shape_draw)
 int32_t VFX_shape_draw(PANE* pane, const uint8_t* shapeTable, int32_t shapeNumber, int32_t x, int32_t y) {
@@ -674,7 +674,7 @@ bool shrinksAway(int32_t& n, int32_t d) {
   n = int32_t(sum);
   return sum <= 0;
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00771488 _VFX_font_height (VFX_font_height)
 int32_t VFX_font_height(const uint8_t* font) { return int32_t(u32at(font + 8)); }
@@ -776,7 +776,7 @@ uint8_t* inWindow(const WINDOW* w, int64_t offset) {
   return offset >= 0 && offset < size ? w->buffer + offset : nullptr;
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0076cc2d _VFX_register_driver (VFX_register_driver)
 void VFX_register_driver(const VFX_DRIVER* driver) { VFX_driver = *driver; }

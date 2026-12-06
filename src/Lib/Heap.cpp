@@ -419,7 +419,7 @@ std::string vc6Fixed(double v) {
   return text;
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00648b00 ?getStringFromMap@@YAJAAVFile@@KPAD@Z (getStringFromMap)
 int32_t getStringFromMap(File& map, uint32_t address, char* name) {
@@ -501,7 +501,7 @@ void HeapList::dumpLog() {
 
 namespace {
 constexpr size_t OBJECT_HEADER = 16;
-}  // namespace
+}
 
 void* heapObjectNew(UserHeap* heap, size_t size, uint32_t originalSize) noexcept {
   void* block = heap->malloc(originalSize);
@@ -548,7 +548,7 @@ bool inSystemHeap(const void* p) {
 void crtFree(void* p) {
   if (!inSystemHeap(p)) std::free(p);
 }
-}  // namespace
+}
 
 bool systemHeapRunning() noexcept { return systemHeap != nullptr && systemHeap->heapSize != 0; }
 
@@ -579,7 +579,7 @@ std::unordered_set<const void*>& heapFiles() {
   static std::unordered_set<const void*> made;
   return made;
 }
-}  // namespace
+}
 
 void* fileObjectNew(size_t size, uint32_t originalSize) noexcept {
   if (systemHeapRunning()) {

@@ -116,7 +116,7 @@ void tgaColorMap(const uint8_t* tga, uint32_t size, VFX_RGB* rgb) {
   }
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006440d0 ?FatalMsg@@YAXPAD@Z (FatalMsg)
 void FatalMsg(const char* message) { Fatal(0xffffffff, message, nullptr); }
@@ -567,7 +567,7 @@ struct TimerLock {
     if (mouse.mouseThreadStarted != 0) mouseCritSec().unlock();
   }
 };
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00615530 ?AddTimer@aSystem@@QAEJPAVaObject@@FJJJH@Z (aSystem::AddTimer)
 int32_t aSystem::AddTimer(aObject* object, int16_t id, int32_t interval, int32_t eventType, int32_t param,
@@ -843,7 +843,7 @@ gdi::Palette* paletteFromColors(const void* colors, int32_t shift) {
   guiHeap->free(logical);
   return palette;
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00610070 ?createDIBSection@@YAJJJAAPAUtagBITMAPINFO@@AAPAUHBITMAP__@@AAPAE@Z (createDIBSection)
 int32_t createDIBSection(int32_t width, int32_t height, gdi::BitmapInfo*& info, gdi::Bitmap*& bitmap, uint8_t*& bits) {
@@ -1182,7 +1182,7 @@ void makePrimary() {
   shell.primaryPointer = new uint8_t[size_t(shell.gWidth) * size_t(shell.gHeight)]();
   shell.gBackbuffers = 2;
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0060db20 ?startupDirectDraw@aSystem@@QAEJJJJ@Z (aSystem::startupDirectDraw)
 // FIX (A): docs/fixes.md (aSystem::startupDirectDraw).

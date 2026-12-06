@@ -80,9 +80,7 @@ struct Encoder {
   }
 
   // MCX.EXE 2.99.7.2601 @ 0x006b5973 (VFX_shape_scan's row encoder): `length` pixels from `p`. Three equal pixels
-  // (two at a literal's start)
-  // (kept, docs/sprites.md)
-  // @ 0x0076f466 _ScanLine), which it was copied from, keeps its place.
+  // @ 0x0076f466 (_ScanLine)
   void row(const uint8_t* p, uint32_t length, uint8_t background) {
     const uint8_t* s = p;
     auto write = [&](int32_t kind, int32_t adjust) {
@@ -156,7 +154,7 @@ struct Encoder {
   }
 };
 
-}  // namespace
+}
 
 namespace {
 
@@ -212,7 +210,7 @@ int32_t scan(PANE* pane, uint8_t background, int32_t x, int32_t y, void* out, bo
   return int32_t(e.size);
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006b5670 ?VFX_shape_scan@@YAHPAU_pane@@EHHPAX@Z (VFX_shape_scan)
 int32_t VFX_shape_scan(PANE* pane, uint8_t background, int32_t x, int32_t y, void* out) {

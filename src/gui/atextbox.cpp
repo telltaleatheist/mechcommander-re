@@ -38,7 +38,7 @@ int32_t lineColor(uint8_t c) {
 }
 
 bool printable(uint8_t c) { return c >= 0x20 && c < 0x7f; }
-}  // namespace
+}
 
 
 int32_t aTextObject::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* s) {

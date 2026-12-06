@@ -23,7 +23,7 @@ const uint8_t* nextLetter(const uint8_t* p) {
   while (*p) p += 5;
   return p + 1;
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00646960 ?init@Font@@QAEJPAD@Z (Font::init)
 int32_t Font::init(const char* fontName) {
@@ -107,7 +107,6 @@ uint8_t Font::getHeight() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00646c30 ?print@Font@@QAEJEPAU_pane@@@Z (Font::print)
-// (0 when the font hasn't it)
 int32_t Font::print(uint8_t letter, PANE* pane) {
   const uint8_t* p = findLetter(letter);
   if (p == nullptr) return 0;

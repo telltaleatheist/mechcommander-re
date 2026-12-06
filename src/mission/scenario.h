@@ -30,8 +30,7 @@ struct ScenarioArea {
 };
 static_assert(sizeof(ScenarioArea) == 0x10, "ScenarioArea");
 
-// A part the mission places (0x58 bytes in the original, its first field a 32-bit pointer; the port's is larger). Its
-// object is made by createPartObject, or held back on scenarioObjectList (onMap 0) until a script makes it.
+// 0x58 bytes in the original.
 struct ScenarioPart {
   GameObject* object;   // +0x00
   int32_t objectNumber; // +0x04 the object type createObject makes it from
@@ -88,7 +87,6 @@ extern void* thisInstance;            // 0x007aaedc
 extern int32_t endingScenario;        // 0x0080944c
 extern uint8_t* waypointMarkers;      // 0x00809440
 
-// The fields the functions below and the interface read, each with the original's offset.
 class Scenario {
  public:
   uint32_t module = 0;                 // +0x1b4 the mission's ABL module

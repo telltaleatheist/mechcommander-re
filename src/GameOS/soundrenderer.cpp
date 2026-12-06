@@ -14,7 +14,7 @@ uint32_t steadyMilliseconds() {
   using namespace std::chrono;
   return uint32_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 }
-}  // namespace
+}
 
 uint32_t (*soundTime)() = steadyMilliseconds;
 
@@ -64,7 +64,7 @@ struct TimerThread {
   std::atomic<bool> running{true};
   std::thread thread;
 };
-}  // namespace
+}
 
 SoundTimer::~SoundTimer() {
   if (event) {

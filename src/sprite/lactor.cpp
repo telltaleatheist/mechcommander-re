@@ -21,7 +21,7 @@
 
 namespace {
 bool x87Equal(double a, double b) { return a == b || std::isnan(a) || std::isnan(b); }
-}  // namespace
+}
 
 Shape* ElementalActor::currentShape() const { return spriteManager->shapeAt(currentShapeBlock); }
 void ElementalActor::setCurrentShape(Shape* shape) {

@@ -41,7 +41,7 @@ void freeCallbackSlot(aCallback*& slot) {
 bool ptInRect(const GuiRect& r, int32_t x, int32_t y) {
   return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
 }
-}  // namespace
+}
 
 int32_t aButton::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   const int32_t error = aObject::init(atX, atY, w, h, name);

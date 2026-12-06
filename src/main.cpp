@@ -1,4 +1,4 @@
-// main: cLoadString and AssertTest, leaves of the original's L:\mcx\main.cpp (docs/strings.md, docs/errors.md).
+// The original's L:\mcx\main.cpp.
 #include "main.h"
 
 #include <cstdio>
@@ -15,7 +15,6 @@
 
 int32_t languageOffset = 0;
 
-// --- cLoadString ---
 
 namespace {
 
@@ -31,7 +30,6 @@ uint16_t le16(const std::vector<uint8_t>& b, size_t at) {
   return at + 2 <= b.size() ? uint16_t(b[at] | b[at + 1] << 8) : 0;
 }
 
-// A UTF-16 unit as Windows-1252 (the code page the game ran under), '?' when it has none.
 char toAnsi(uint16_t u) {
   static const uint16_t high[32] = {0x20ac, 0,      0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
                                     0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0,      0x017d, 0,
@@ -43,10 +41,8 @@ char toAnsi(uint16_t u) {
   return '?';
 }
 
-}  // namespace
+}
 
-// The resource tree: type 6 (RT_STRING), then each block (id/16 + 1), then its first language; a block holds 16
-// strings, each a 16-bit length and that many UTF-16 units.
 bool loadStringResources(const char* exePath) {
   std::ifstream in(exePath, std::ios::binary);
   if (!in) return false;
@@ -58,7 +54,7 @@ bool loadStringResources(const char* exePath) {
   uint16_t numSections = le16(b, fileHeader + 2);
   uint16_t optSize = le16(b, fileHeader + 16);
   size_t opt = fileHeader + 20;
-  if (le16(b, opt) != 0x10b) return false;  // PE32
+  if (le16(b, opt) != 0x10b) return false;
   uint32_t rsrcRva = le32(b, opt + 96 + 2 * 8);
   size_t sections = opt + optSize;
   auto fileAt = [&](uint32_t rva) -> size_t {
@@ -98,7 +94,7 @@ bool loadStringResources(const char* exePath) {
             stringTable[(block - 1) * 16 + i] = s;
           }
         }
-        return false;  // the first language
+        return false;
       });
       return true;
     });
@@ -108,7 +104,6 @@ bool loadStringResources(const char* exePath) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0075aa30 ?cLoadString@@YAJPAUHINSTANCE__@@IPADH@Z (cLoadString)
-// The buffer cleared, then the string id + languageOffset; the bytes copied (at most bufferSize - 1), 0 for none.
 int cLoadString(void* /*instance*/, uint32_t id, char* buffer, int bufferSize) {
   uint32_t uID = id + uint32_t(languageOffset);
   if (bufferSize > 0) std::memset(buffer, 0, size_t(bufferSize));
@@ -122,7 +117,6 @@ int cLoadString(void* /*instance*/, uint32_t id, char* buffer, int bufferSize) {
   return int(n);
 }
 
-// --- AssertTest ---
 
 AssertState assertState;
 
@@ -134,12 +128,12 @@ void noDetails(FixedLengthString&) {}
 void reportOnStderr(const char* report, uint32_t) {
   std::fputs(report, stderr);
   std::fputc('\n', stderr);
-  assertState.errorReturn = 0;  // quit
+  assertState.errorReturn = 0;
 }
 void nothing() {}
 int quitAgain() { return 1; }
 void exitNow(int code) { std::_Exit(code); }
-}  // namespace
+}
 
 AssertHooks assertHooks = {noMovies,  noSymbol,  noSymbol,  noAddress,      nothing, noAddress, noDetails,
                            noDetails, noDetails, reportOnStderr, nothing, quitAgain, nothing,   exitNow, nothing};
@@ -162,16 +156,13 @@ const char* hex8Number(uint32_t value) {
   return text;
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0075e800 ?AssertTest@@YAHHPAD@Z (AssertTest)
-// The report every error, assert and crash makes: default.1st (the symbol, the location and the text, written
-// first in case the rest fails), then the report's text, into default.err and the error dialog. The dialog's
-// answer: continue (1), ignore (0), or quit, which shuts the game down. An error during a report quits.
 int AssertTest(uint32_t flags, const char* text) {
   AssertState& s = assertState;
   if (s.inAssert) {
-    if (assertHooks.reentered() == 1) assertHooks.exitGame(1);  // "Unable to continue execution!"
+    if (assertHooks.reentered() == 1) assertHooks.exitGame(1);
     assertHooks.debugBreak();
     return 0;
   }
@@ -179,7 +170,6 @@ int AssertTest(uint32_t flags, const char* text) {
   s.inAssert = true;
   s.exceptionText = text;
   assertHooks.stopMovies();
-  // The symbol and location of the address saved last (an exception's), before this report takes its own.
   const char* symbol = assertHooks.symbolFromAddress(s.savedEip);
   const char* location = assertHooks.locationFromAddress(s.savedEip);
   {
@@ -192,7 +182,7 @@ int AssertTest(uint32_t flags, const char* text) {
   }
   if (flags & ERR_CAPTURE) s.savedEip = assertHooks.captureAddress();
   assertHooks.initStackWalk();
-  assertHooks.walkStack();  // AssertTest's own frame
+  assertHooks.walkStack();
   if (flags & ERR_WALK_ONCE) s.savedEip = assertHooks.walkStack();
   if (flags & ERR_WALK_TWICE) s.savedEip = assertHooks.walkStack();
 
@@ -216,7 +206,6 @@ int AssertTest(uint32_t flags, const char* text) {
     s.errorTitle = "USER BREAK";
     report << "USER BREAK" << "\n";
   } else {
-    // A one-line summary, built and then thrown away (a log line, once?).
     FixedLengthString summary{0x100, 0, new char[0x100]};
     summary.text[0] = 0;
     if (flags & ERR_EXCEPTION)
@@ -257,7 +246,7 @@ int AssertTest(uint32_t flags, const char* text) {
   }
   assertHooks.shutdown();
   assertHooks.exitGame(1);
-  delete[] report.text;  // only when exitGame returns (a test's hook)
+  delete[] report.text;
   s.errorMessage = nullptr;
   s.inAssert = false;
   return 0;

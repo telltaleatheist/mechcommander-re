@@ -29,7 +29,7 @@ struct PaneClip {
 };
 int32_t add(int32_t a, int32_t b) { return int32_t(uint32_t(a) + uint32_t(b)); }
 int32_t sub(int32_t a, int32_t b) { return int32_t(uint32_t(a) - uint32_t(b)); }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006b6d00 ?AG_StatusBar@@YAXPAU_pane@@HHHHHH@Z (AG_StatusBar)
 void AG_StatusBar(PANE* pane, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color, int32_t fill) {

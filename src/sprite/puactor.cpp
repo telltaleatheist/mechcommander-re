@@ -219,7 +219,7 @@ double facingDegrees(GameObject* obj) {
   if (!(i.y >= 0.0)) degrees = -degrees;
   return degrees;
 }
-}  // namespace
+}
 
 int32_t PUAppearance::render(int32_t depth) {
   ObjectStandIn* obj = object;

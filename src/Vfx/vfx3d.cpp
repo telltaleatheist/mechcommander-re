@@ -237,7 +237,7 @@ bool clipColumns(const Row& rw, int32_t clipW, Columns& c) {
 
 void noRow() {}
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00772648 _VFX_flat_polygon (VFX_flat_polygon)
 void VFX_flat_polygon(PANE* pane, int32_t count, const SCRNVERTEX* list) {
@@ -289,7 +289,7 @@ namespace {
 
 uint8_t shade(uint32_t color) { return uint8_t(color >> 16); }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00772b0e _VFX_Gouraud_polygon (VFX_Gouraud_polygon)
 void VFX_Gouraud_polygon(PANE* pane, int32_t count, const SCRNVERTEX* list) {
@@ -381,7 +381,7 @@ void ditheredPolygon(PANE* pane, int32_t dither, int32_t count, const SCRNVERTEX
       [&] { std::swap(d.even, d.odd); }, &cut);
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00773372 _VFX_dithered_Gouraud_polygon (VFX_dithered_Gouraud_polygon)
 void VFX_dithered_Gouraud_polygon(PANE* pane, int32_t dither, int32_t count, const SCRNVERTEX* list) {

@@ -466,7 +466,7 @@ void userDestroy() {
   FastFileFini();
   numFastFiles = maxFastFiles = 0;
 }
-}  // namespace
+}
 
 void readHeapSizes() {
   FitIniFile cfg;

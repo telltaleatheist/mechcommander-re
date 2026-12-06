@@ -17,7 +17,7 @@ bool heapRunning() {
   return AppearanceTypeList::appearanceHeap != nullptr && AppearanceTypeList::appearanceHeap->heapSize != 0;
 }
 float zoom() { return eye->cameraScale == 1 ? 0.5f : 1.0f; }
-}  // namespace
+}
 
 void* Appearance::newBlock(size_t size, uint32_t originalSize) noexcept {
   return heapRunning() ? heapObjectNew(AppearanceTypeList::appearanceHeap, size, originalSize) : nullptr;
@@ -134,7 +134,7 @@ void addLine(float x1, float y1, float x2, float y2, uint8_t color) {
   const vector_2d from{x1, y1}, to{x2, y2};
   ElementList->add(new LineElement(from, to, color, nullptr, -50000, -1));
 }
-}  // namespace
+}
 
 void Appearance::drawSelectBox(uint8_t color) {
   float left, top, right, bottom;

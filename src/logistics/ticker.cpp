@@ -17,7 +17,7 @@ void copyPort(lPort* from, lPort* to, int32_t x, int32_t y) {
   PANE* target = paneOf(to);
   if (paneOf(from) && target) from->copyTo(target, x, y, -1);
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x007006c0 ??1Ticker@@UAE@XZ (Ticker::~Ticker)
 Ticker::~Ticker() {

@@ -12,7 +12,7 @@ uint8_t lowBits(int32_t n) {
   for (int32_t i = n - 1; i > 0; i--) mask = uint8_t((mask << 1) + 1);
   return mask;
 }
-}  // namespace
+}
 
 uint8_t* BitFlag::bits() { return flagHeap->getHeapPtr(); }
 

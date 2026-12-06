@@ -42,7 +42,7 @@ void allocTemp() {
   if (!tempBuffer) tempBuffer = static_cast<uint8_t*>(systemHeap->malloc(0x1fa40));
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006b1a60 ??0LineElement@@QAE@AAVvector_2d@@0JPAEJJ@Z (LineElement::LineElement)
 LineElement::LineElement(const vector_2d& f, const vector_2d& t, int32_t c, uint8_t* tbl, int32_t d, int32_t dr)

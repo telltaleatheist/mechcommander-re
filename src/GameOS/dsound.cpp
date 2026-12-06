@@ -32,7 +32,7 @@ void note(int32_t method, const Buffer* b, uint32_t x = 0, uint32_t y = 0, uint3
 uint32_t frameBytes(const WaveFormat& f) { return f.blockAlign ? f.blockAlign : 1; }
 
 double gain(int32_t hundredths) { return hundredths >= 0 ? 1.0 : std::pow(10.0, double(hundredths) / 2000.0); }
-}  // namespace
+}
 
 std::recursive_mutex& mixLock() {
   static std::recursive_mutex m;
@@ -263,4 +263,4 @@ void mix(int16_t* out, int32_t frames) {
   }
 }
 
-}  // namespace dsound
+}

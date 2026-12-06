@@ -79,7 +79,7 @@ uint8_t* loadShape(uint8_t*& shape, const char* name, const char* error) {
   }
   return shape;
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0063df30 ?getScaleFactor@Camera@@QAEMXZ (Camera::getScaleFactor, emitted in Mactor.obj)
 float Camera::getScaleFactor() { return cameraScale != 1 ? 1.0f : 0.5f; }
@@ -969,7 +969,7 @@ int32_t makeViewWindow(Camera* camera, uint32_t left, uint32_t top, uint32_t rig
 }
 
 viewWindow* viewOf(Camera* camera) { return static_cast<viewWindow*>(static_cast<aObject*>(camera->window)); }
-}  // namespace
+}
 
 void useViewWindows() {
   cameraHooks.makeWindow = makeViewWindow;

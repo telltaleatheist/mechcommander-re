@@ -26,7 +26,7 @@ namespace {
 bool heapRunning() {
   return AppearanceTypeList::appearanceHeap != nullptr && AppearanceTypeList::appearanceHeap->heapSize != 0;
 }
-}  // namespace
+}
 
 void* AppearanceType::newBlock(size_t size, uint32_t originalSize) noexcept {
   return heapRunning() ? heapObjectNew(AppearanceTypeList::appearanceHeap, size, originalSize) : nullptr;
@@ -78,7 +78,7 @@ void mirrorUser(AppearanceUser* node) {
                              AppearanceType::blockOf(node->appearance)};
   std::memcpy(block, words, 8);
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006ac1e0 ?addUsers@AppearanceType@@UAEXPAVAppearance@@@Z (AppearanceType::addUsers)
 void AppearanceType::addUsers(Appearance* appearance) {
@@ -168,7 +168,7 @@ AppearanceType* makeType(uint32_t kind) {
     default: return nullptr;
   }
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006ac400 ?getAppearance@AppearanceTypeList@@QAEPAVAppearanceType@@KJ@Z (AppearanceTypeList::getAppearance)
 AppearanceType* AppearanceTypeList::getAppearance(uint32_t appearanceNum, int32_t keep) {

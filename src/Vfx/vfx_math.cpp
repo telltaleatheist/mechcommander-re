@@ -16,7 +16,7 @@ const int32_t cosTable[901] = {
 
 int32_t high(int32_t a, int32_t b) { return int32_t((int64_t(a) * b + 0x8000) >> 32); }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x007712e3 _VFX_Cos_Sin (VFX_Cos_Sin)
 int32_t VFX_Cos_Sin(int32_t angle, int32_t* cos, int32_t* sin) {
@@ -286,10 +286,9 @@ class Quad {
   uint32_t steps_[4] = {};       // 0x007a9aac
 };
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0076e42d _VFX_shape_transform (VFX_shape_transform)
-// (tenths of a degree)
 // FIX (A): docs/fixes.md (VFX_shape_transform).
 int32_t VFX_shape_transform(PANE* pane, const uint8_t* shapeTable, int32_t shapeNumber, int32_t x, int32_t y,
                             uint8_t* buffer, int32_t angle, int32_t xScale, int32_t yScale, int32_t flags) {

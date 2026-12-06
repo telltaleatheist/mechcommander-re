@@ -1,5 +1,5 @@
 #pragma once
-// The game's sound (the original's G:\mcx\Sound\Soundsys.cpp). docs/sound.md.
+// The original's G:\mcx\Sound\Soundsys.cpp.
 #include <cstdint>
 
 #include "Lib/cvmath.h"
@@ -9,7 +9,7 @@ class UserHeap;
 class File;
 struct RadioData;
 
-// SoundBite (0x18 bytes): sound.snd's [SoundBiteN]. Fields: docs/sound.md, "Layouts".
+// SoundBite (0x18 bytes).
 struct SoundBite {
   uint32_t priority = 0;    // +0x00
   uint32_t cache = 0;       // +0x04
@@ -19,7 +19,6 @@ struct SoundBite {
   float volume = 0;         // +0x14
 };
 
-// Channels (MC2's names). docs/sound.md, "The channels".
 constexpr int32_t RADIO_CHANNEL = 0, BETTY_CHANNEL = 14, FIRE_CHANNEL = 15, STREAM1CHANNEL = 16,
                   STREAM2CHANNEL = 17, MAX_DIGITAL_SAMPLES = 16;
 
@@ -30,7 +29,6 @@ class SoundSystem {
   // MCX.EXE 2.99.7.2601 @ 0x00738240 ??1SoundSystem@@QAE@XZ (SoundSystem::~SoundSystem): destroy's body, a copy.
   ~SoundSystem() { destroy(); }
   // MCX.EXE 2.99.7.2601 @ 0x00738250 ?init@SoundSystem@@QAEXXZ (SoundSystem::init): the renderer installed with 18
-  // channels, the fields cleared.
   void init();
   // MCX.EXE 2.99.7.2601 @ 0x00738420 ?destroy@SoundSystem@@QAEXXZ (SoundSystem::destroy)
   void destroy();
@@ -104,7 +102,6 @@ class SoundSystem {
   // MCX.EXE 2.99.7.2601 @ 0x0073b060 ?removeCurrentMessage@SoundSystem@@QAEXXZ
   void removeCurrentMessage();
 
-  // Tune state (MC2 has none of these). docs/sound.md, "The music".
   int32_t unknown00[4] = {};          // +0x000
   int32_t ready = 0;                  // +0x010
   uint32_t sampleRate = 0;            // +0x014
@@ -161,18 +158,17 @@ class SoundSystem {
   int32_t ambientTune = 0;            // +0x2b8
 };
 
-// Hooks to the game's pieces. docs/sound.md, "What is still a hook".
 struct SoundGame {
   void (*checkAnyoneInCombat)() = nullptr;      // Scenario::checkAnyoneInCombat (0x00738150)
   bool (*eyePosition)(float* x, float* y) = nullptr;  // eye (0x007f0918): +0xbc, +0xc0
   void (*objectPosition)(void* object, float* x, float* y) = nullptr;  // vtable +0x6c
   UserHeap* (*logisticsHeap)() = nullptr;       // globalLogPtr (0x00808634), heap +0x23c
-  bool (*tacticalMap)() = nullptr;              // Terrain::terrainTacticalMap
+  bool (*tacticalMap)() = nullptr;
   bool (*tacticalMapShowing)() = nullptr;       // vtable +0x10c, +0x7c4
   void (*setStar)(void* pilot) = nullptr;       // VideoWindow::SetStar; the map's video window +0x744
   bool (*startMessageMovie)(void* window, void* smack) = nullptr;
   void (*stopMessageMovie)(void* window) = nullptr;    // vtable +0x134
-  void (*deleteMessageMovie)(void* window) = nullptr;  // deleting destructor
+  void (*deleteMessageMovie)(void* window) = nullptr;
 };
 extern SoundGame soundGame;
 

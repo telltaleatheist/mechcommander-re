@@ -1,4 +1,3 @@
-// docs/fixes.md, "The bug-fix switch" (fixes.h).
 #include <cctype>
 #include <cstdio>
 #include <fstream>
@@ -14,7 +13,7 @@ std::string trim(const std::string& s) {
   while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
   return s.substr(a, b - a);
 }
-}  // namespace
+}
 
 bool readSettings(const std::string& path) {
   std::ifstream in(path);
@@ -39,4 +38,4 @@ bool readSettings(const std::string& path) {
   return !in.bad();
 }
 
-}  // namespace mcfix
+}

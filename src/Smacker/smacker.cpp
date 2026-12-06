@@ -143,7 +143,7 @@ const uint16_t RUNS[64] = {1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13,  
                            33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,  46,  47,  48,
                            49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 128, 256, 512, 1024, 2048};
 
-}  // namespace
+}
 
 struct Decoder {
   win32::HANDLE file = nullptr;
@@ -370,7 +370,7 @@ void decodeVideo(Smack* s) {
   }
 }
 
-}  // namespace
+}
 
 const uint8_t* trackData(Smack* s, int k, uint32_t* bytes) {
   const std::vector<uint8_t>& t = of(s)->track[k];
@@ -378,7 +378,7 @@ const uint8_t* trackData(Smack* s, int k, uint32_t* bytes) {
   return t.data();
 }
 
-}  // namespace smk
+}
 
 Smack* SmackOpen(const char* name, uint32_t flags, uint32_t extrabuf) {
   (void)extrabuf;

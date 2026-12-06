@@ -17,4 +17,4 @@ inline bool bugFixes() { return options().bugFixes; }
 
 bool readSettings(const std::string& path);
 
-}  // namespace mcfix
+}

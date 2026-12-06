@@ -1,4 +1,4 @@
-// qsort (docs/heaps.md, Sorting).
+// qsort.
 #include "crt/qsort.h"
 
 #include <cstdint>
@@ -26,7 +26,7 @@ void shortsort(uint8_t* lo, uint8_t* hi, size_t width, CrtCompare comp) {
   }
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00761a7b _qsort (qsort)
 void crt_qsort(void* base, size_t num, size_t width, CrtCompare comp) {

@@ -42,26 +42,17 @@ constexpr uint32_t SMACKTRACK1 = 0x2000, SMACKTRACKS = 0xfe000;
 constexpr uint32_t SMACKAUTOEXTRA = 0xffffffff;
 
 Smack* SmackOpen(const char* name, uint32_t flags, uint32_t extrabuf);
-// _SmackClose@4
 void SmackClose(Smack* s);
-// _SmackToBuffer@28
 void SmackToBuffer(Smack* s, uint32_t left, uint32_t top, uint32_t pitch, uint32_t height, void* buf, uint32_t flags);
-// _SmackDoFrame@4
 uint32_t SmackDoFrame(Smack* s);
-// _SmackNextFrame@4
 void SmackNextFrame(Smack* s);
-// _SmackToBufferRect@8
 uint32_t SmackToBufferRect(Smack* s, uint32_t surfaceType);
-// _SmackWait@4
 uint32_t SmackWait(Smack* s);
-// _SmackColorRemap@16
 void SmackColorRemap(Smack* s, const void* pal, uint32_t count, uint32_t paltype);
-// _SmackDDSurfaceType@4
 int32_t SmackDDSurfaceType(void* surface);
-// _SmackSoundUseDirectSound@4
 uint8_t SmackSoundUseDirectSound(dsound::Device* device);
 
 namespace smk {
 extern uint32_t (*clock)();
 const uint8_t* trackData(Smack* s, int track, uint32_t* bytes);
-}  // namespace smk
+}

@@ -19,7 +19,7 @@ const uint32_t packetFinderArray[28] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  4,  
 
 namespace {
 constexpr int32_t kLegBase = 0, kTorsoBase = 0xcf, kRightArmBase = 0x3af, kLeftArmBase = 0x68f;
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00641660 ?init@SpriteTree@@UAEJPAVFile@@KJ@Z (SpriteTree::init)
 int32_t SpriteTree::init(PacketFile* file, uint32_t size, int32_t) {

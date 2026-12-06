@@ -13,7 +13,7 @@ const char SHORT_MONTHS[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
 // LONG_MONTHS 0x00780708
 const char LONG_MONTHS[] = "January  February March    April    May      June     July     August   SeptemberOctober  "
                            "November December ";
-}  // namespace
+}
 
 HBDate::HBDate() {
   minute = 0;

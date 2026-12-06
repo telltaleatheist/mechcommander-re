@@ -90,7 +90,7 @@ vector_2d lineScreenPoint(const vector_3d& p) {
   const float y = float(((double(d.x) * e->projSin + e->halfHeight) - double(d.y) * e->projSin) - d.z);
   return {x, y};
 }
-}  // namespace
+}
 
 int32_t LineAppearance::recalcBounds(Camera* camera) {
   if (camera == nullptr) return 0;

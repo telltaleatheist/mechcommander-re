@@ -36,7 +36,7 @@ void applyControls(SoundChannel* c, dsound::Buffer* b) {
   }
   if (c->properties & SOUND_PANNING) b->SetPan(panOf(c->panning));
 }
-}  // namespace
+}
 
 float gos_GetChannelVolume(int32_t ch) { return channel(ch)->volume; }
 

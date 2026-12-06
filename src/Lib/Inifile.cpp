@@ -91,7 +91,7 @@ uint32_t numberValue(char* num) {
   return hex ? hexValue(hex + 2) : uint32_t(crtAtol(num));
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006490d0 ??1FitIniFile@@QAE@XZ (FitIniFile::~FitIniFile)
 FitIniFile::~FitIniFile() { FitIniFile::close(); }
@@ -229,7 +229,7 @@ int32_t toText(char* result, uint32_t bufLen, const char* text) {
   result[len] = 0;
   return 0;
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00649bc0 ?floatToText@FitIniFile@@IAEJPADMK@Z (FitIniFile::floatToText)
 int32_t FitIniFile::floatToText(char* result, float num, uint32_t bufLen) {
@@ -605,7 +605,7 @@ int32_t writeArray(FitIniFile& f, const char* first, const char* rest, const cha
   }
   return f.write(reinterpret_cast<const uint8_t*>("\r\n"), 2) + total;
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0064c350 ?writeIdUShortArray@FitIniFile@@QAEJPADPAGK@Z (FitIniFile::writeIdUShortArray)
 int32_t FitIniFile::writeIdUShortArray(const char* varName, const uint16_t* values, uint32_t count) {

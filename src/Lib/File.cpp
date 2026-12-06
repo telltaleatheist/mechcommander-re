@@ -505,7 +505,7 @@ int32_t writeValue(File& f, const void* bytes, uint32_t n) {
   f.logicalPosition += n;
   return 0;
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006464a0 ?writeByte@File@@QAEJE@Z (File::writeByte)
 int32_t File::writeByte(uint8_t value) { return writeValue(*this, &value, 1); }

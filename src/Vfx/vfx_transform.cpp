@@ -155,7 +155,7 @@ void transform(bool recolor, PANE* pane, void* shapeTable, int32_t shapeNumber, 
   }
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006b7220 ?AG_shape_transform@@YAXPAU_pane@@PAXJJJ1JJ@Z (AG_shape_transform)
 void AG_shape_transform(PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t x, int32_t y, void* tempBuffer,
@@ -164,7 +164,6 @@ void AG_shape_transform(PANE* pane, void* shapeTable, int32_t shapeNumber, int32
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b73f0 ?AG_shape_translate_transform@@YAXPAU_pane@@PAXJJJ1JJ@Z
-// (AG_shape_translate_transform)
 void AG_shape_translate_transform(PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t x, int32_t y,
                                   void* tempBuffer, int32_t flip, int32_t fullSize) {
   transform(true, pane, shapeTable, shapeNumber, x, y, static_cast<uint8_t*>(tempBuffer), flip, fullSize);

@@ -1,4 +1,4 @@
-// The game's sound (the original's G:\mcx\Sound\Soundsys.cpp): docs/sound.md.
+// The original's G:\mcx\Sound\Soundsys.cpp.
 #include "Sound/soundsys.h"
 
 #include <cmath>
@@ -47,7 +47,7 @@ namespace {
 constexpr uint32_t NO_RAM = 0xabba000c;
 constexpr int32_t MUSIC_REFUSED = int32_t(0xabba000e);  // -0x5445fff2
 constexpr int32_t QUEUE_FULL = int32_t(0xabba0010);     // -0x5445fff0
-constexpr float VOLUME_STEP = 0.0078125f;               // 1/128
+constexpr float VOLUME_STEP = 0.0078125f;
 
 void freeFile(File* f) {
   f->File::~File();
@@ -64,7 +64,7 @@ void stopMovie(void* movie) {
 void deleteMovie(void* movie) {
   if (soundGame.deleteMessageMovie) soundGame.deleteMessageMovie(movie);
 }
-}  // namespace
+}
 
 int32_t WaveDataOK(const uint8_t* data) {
   uint32_t riff, wave;
@@ -336,7 +336,6 @@ int32_t SoundSystem::checkMessage(void* pilot, uint8_t priority, uint32_t type) 
   return 1;
 }
 
-// Quirk (kept): docs/sound.md, "The radio".
 int32_t SoundSystem::queueRadioMessage(RadioData* message) {
   for (int32_t i = 7; i >= 0; --i) {
     RadioData* m = queue[i];
@@ -426,7 +425,6 @@ void SoundSystem::purgeSoundSystem() {
   bettySoundBite = nullptr;
 }
 
-// Quirk (kept): docs/sound.md, "The channels".
 void SoundSystem::playStaticNoise() {
   if (useSound == 0) return;
   if (!Radio::noiseFile) {
@@ -487,7 +485,7 @@ void fadeStream(SoundSystem* s, int32_t channel, float& time, void*& handle, int
   const int32_t byte = crt_ftol(v) & 0xff;
   gos_SetChannelVolume(channel, float(double(byte) * double(VOLUME_STEP)));
 }
-}  // namespace
+}
 
 void SoundSystem::update() {
   if (useSound == 0 || useMusic == 0) return;
@@ -693,7 +691,6 @@ int32_t openWaveFile(File* f, uint32_t& bits, uint32_t& channels, uint32_t& rate
   if (uint32_t(f->readLong()) != 0x46464952) return 0;
   f->readLong();
   if (uint32_t(f->readLong()) != 0x45564157) return 0;
-  // Quirk (kept): docs/sound.md, "The files" (never called).
   while (uint32_t(f->readLong()) != 0x20746d66) {
     const uint32_t n = uint32_t(f->readLong());
     f->seek(int32_t((n + 1) & ~1u), 1);

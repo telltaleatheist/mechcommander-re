@@ -30,7 +30,7 @@ void header(uint8_t* h, uint8_t colorMapped, uint32_t width, uint32_t height) {
   h[17] = 0x20;
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006b4fe0 ?writeTGA8Bit@@YAXPADPAEKK@Z (writeTGA8Bit)
 // FIX (A): docs/fixes.md (writeTGA8Bit).

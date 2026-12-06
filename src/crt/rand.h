@@ -7,7 +7,7 @@ inline uint32_t& randSeed() {
   static uint32_t seed = 1;
   return seed;
 }
-}  // namespace crt
+}
 
 inline void crt_srand(uint32_t seed) { crt::randSeed() = seed; }
 inline int crt_rand() {

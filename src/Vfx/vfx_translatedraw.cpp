@@ -141,7 +141,7 @@ void draw(Mode mode, PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t 
   }
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006b7f00 ?AG_shape_draw@@YAXPAU_pane@@PAXJJJ@Z (AG_shape_draw)
 void AG_shape_draw(PANE* pane, void* shapeTable, int32_t shapeNumber, int32_t x, int32_t y) {

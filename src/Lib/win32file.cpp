@@ -39,7 +39,7 @@ void switchTo(HANDLE h, int op) {
   if (h->last && h->last != op) std::fseek(h->f, 0, SEEK_CUR);
   h->last = op;
 }
-}  // namespace
+}
 
 std::string diskPath(const char* name) {
   std::string path(name);
@@ -205,4 +205,4 @@ bool CopyFileA(const char* from, const char* to, bool failIfExists) {
   return true;
 }
 
-}  // namespace win32
+}

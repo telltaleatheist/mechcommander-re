@@ -34,7 +34,7 @@ uint32_t hTickCount() {
                       std::chrono::steady_clock::now().time_since_epoch())
                       .count());
 }
-}  // namespace
+}
 
 Display headlessDisplay() {
   return Display{hOpen, hSetFullScreen, hClose, hPresent, hPeek, hWait, hPostQuit, hDefWindowProc,

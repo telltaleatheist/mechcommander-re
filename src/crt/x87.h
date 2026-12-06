@@ -1,5 +1,4 @@
 #pragma once
-// docs/abl.md, "The interpreter".
 #include <cmath>
 #include <cstdint>
 #include <cstring>

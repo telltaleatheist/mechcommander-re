@@ -175,7 +175,7 @@ struct Gif {
 
 uint32_t tableBytes(uint8_t flags) { return (flags & 0x80) ? 3u << ((flags & 7) + 1) : 0; }
 
-}  // namespace
+}
 
 void VFX_picture_statics(uint8_t* out) { std::memcpy(out, statics, ROOM); }
 void VFX_picture_statics_set(const uint8_t* in) { std::memcpy(statics, in, ROOM); }

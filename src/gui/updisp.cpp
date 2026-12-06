@@ -32,7 +32,7 @@ WINDOW screenWindowBits{};
 PANE screenPane{};
 WINDOW tempWINDOW{};
 PANE tempPANE{};
-}  // namespace
+}
 
 std::recursive_mutex& mouseCritSec() {
   static std::recursive_mutex m;
@@ -68,7 +68,7 @@ void showFrame() {
     display.present(shell.offScreenPointer, shell.gWidth, shell.gHeight, shell.dibColors);
   }
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x00644b80 ?RollDice@@YAHJ@Z (RollDice)
 int32_t RollDice(int32_t percent) { return (crt_rand() * 100 >> 15) < percent; }
@@ -291,7 +291,7 @@ std::thread timerThread;
 std::atomic<bool> timerRunning{false};
 bool timerMade = false;  // // HTimer 0x007abaa8
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0061df00 ?SaveMouseBackBuffer@@YAXXZ (SaveMouseBackBuffer)
 void SaveMouseBackBuffer() {
@@ -342,7 +342,6 @@ void DrawMouse() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061ee80 ?MouseTimer@@YGXIIKKK@Z (MouseTimer)
-// (or erased when hidden)
 void MouseTimer() {
   mouse.inTimerThread = 1;
   mouseCritSec().lock();

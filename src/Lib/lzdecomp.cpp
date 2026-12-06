@@ -28,7 +28,7 @@ inline void define(uint32_t code, uint32_t prev, uint8_t suffix) {
   e[2] = suffix;
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0064cc80 ?LZDecomp@@YAJPAE0K@Z (LZDecomp)
 long LZDecomp(uint8_t* dest, const uint8_t* src, unsigned long srcLen, unsigned long destLen) {

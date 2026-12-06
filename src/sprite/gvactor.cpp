@@ -145,7 +145,7 @@ double facingDegrees(GameObject* obj, DotOrder order) {
   return degrees;
 }
 
-}  // namespace
+}
 
 int32_t GVAppearance::init(AppearanceType* t, GameObject* obj) {
   appearanceClass = 0x70000000;

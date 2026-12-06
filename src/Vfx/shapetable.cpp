@@ -29,7 +29,7 @@ bool assertStale = false;
 bool assertStale = false;
 #endif
 
-}  // namespace
+}
 
 void registerTable(const void* base, size_t size) {
   const uintptr_t start = reinterpret_cast<uintptr_t>(base), end = start + size;
@@ -91,4 +91,4 @@ TPtr tableAt(const void* p) {
   return TPtr{reinterpret_cast<const uint8_t*>(lastStart), int64_t(lastEnd - lastStart), int64_t(a - lastStart)};
 }
 
-}  // namespace sprites
+}

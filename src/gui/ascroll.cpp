@@ -16,7 +16,7 @@ int32_t scrollMessage(aObject* o) {
   if (auto* a = dynamic_cast<aScrollArea*>(o)) return a->message;
   return 0;
 }
-}  // namespace
+}
 
 void ScrollEventHandler(aObject* o, aEvent* e) {
   switch (e->type) {

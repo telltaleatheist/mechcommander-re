@@ -276,6 +276,8 @@ above don't end, and a non-zero result ends there (it always returns 0). Then:
 | `-network ADDRESS` | after the loop, `StartMultiplayerGame(ADDRESS)` (`0x006106a0`, MC1 multiplayer) |
 | `-load FILE` | `startupPakFile` = a copy of FILE |
 
+`--version` (the port's own, not the original's; `src/frontend/sdl/main.cpp`) prints `src/build_info.h`'s build: the version (git's describe at configure time, a `v` tag or the commit, `unknown` outside git), the build number (the commit count, which only grows) and the game's name as the program shows it.
+
 **Splitting the words:**
 
 - The line is split at spaces in place: each run of spaces becomes NULs, and a leading space gives an empty first

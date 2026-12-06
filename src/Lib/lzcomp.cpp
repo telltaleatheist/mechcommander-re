@@ -31,7 +31,7 @@ void resetTable() {
   lzcState.freeCode = 0x102;
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0064c920 ?LZCompress@@YAJPAE0K@Z (LZCompress)
 int32_t LZCompress(uint8_t* dest, const uint8_t* src, uint32_t len) {

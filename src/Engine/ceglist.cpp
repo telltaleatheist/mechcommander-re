@@ -8,7 +8,7 @@ Element** ElementBuffer::sortQueue = nullptr;
 namespace {
 // FIX (A): docs/fixes.md (ElementBuffer::init).
 int32_t groupSlots(int32_t maxGroups) { return maxGroups > 0 ? maxGroups : 1; }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006b1470 ?draw@ElementGroup@@QAEXXZ (ElementGroup::draw)
 void ElementGroup::draw() {

@@ -1,5 +1,5 @@
 #pragma once
-// The original's L:\mcx\Color\Color.cpp. docs/vfx.md, Palettes.
+// The original's L:\mcx\Color\Color.cpp.
 #include <cstddef>
 #include <cstdint>
 

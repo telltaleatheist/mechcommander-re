@@ -112,7 +112,7 @@ bool special(int32_t color) {
 }
 uint8_t alpha(int32_t color, uint8_t pixel) { return AlphaTable[uint32_t(uint8_t(color)) << 8 | pixel]; }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0076fe90 _VFX_ellipse_draw (VFX_ellipse_draw)
 int32_t VFX_ellipse_draw(PANE* pane, int32_t cx, int32_t cy, int32_t a, int32_t b, int32_t color) {

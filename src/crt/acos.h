@@ -1,5 +1,5 @@
 #pragma once
-// _acos (docs/discoveries.md, "Sounds straight behind you").
+// _acos.
 #include <cmath>
 #include <cstdint>
 #include <cstring>

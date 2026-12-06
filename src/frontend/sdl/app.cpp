@@ -72,4 +72,4 @@ int run_app(const AppOptions& options) {
   return code;
 }
 
-}  // namespace sdlfe
+}

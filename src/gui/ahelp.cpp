@@ -22,7 +22,7 @@ uint8_t lineHeight(Font* font) {
   if (font->scaled != 0) h = uint8_t(int16_t(crt_ftol(std::floor(double(h) * double(font->scale)))));
   return h;
 }
-}  // namespace
+}
 
 int32_t aFloatHelp::init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char* name) {
   setBackColor(0);

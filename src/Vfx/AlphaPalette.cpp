@@ -15,7 +15,7 @@ namespace {
 struct AlphaEntry {
   float r, g, b, source, destination;
 };
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006b51b0 ?InitAlphaLookup@@YAXPAUVFX_RGB@@@Z (InitAlphaLookup)
 void InitAlphaLookup(VFX_RGB* palette) {

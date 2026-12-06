@@ -23,7 +23,7 @@ struct MouseLock {
     if (mouse.mouseThreadStarted != 0) mouseCritSec().unlock();
   }
 };
-}  // namespace
+}
 
 // FIX (A): docs/fixes.md (new).
 void* aTimerManager::operator new(size_t size) { return heapObjectNew(guiHeap, size, 0x4b8); }

@@ -26,7 +26,7 @@ void copyItem(char* to, char* item) {
   if (std::strlen(item) > 0x27) item[0x27] = 0;
   std::strcpy(to, item);
 }
-}  // namespace
+}
 
 void CloseListOnMousedown(aObject* list, aEvent* e) {
   if (e->type == EVENT_LEFT_DOWN) aPostMessage(list->parent, 0x15);

@@ -1,4 +1,3 @@
-// docs/vfx.md, Palettes.
 #include "Color/Color.h"
 
 #include <algorithm>
@@ -43,7 +42,7 @@ int8_t fadeStep(int32_t maxDelta, float amount) {
   return step ? step : 1;
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2130 ??2PaletteBlock@@SAPAXI@Z (PaletteBlock::operator new)
 void* PaletteBlock::operator new(size_t size) {
@@ -398,7 +397,7 @@ uint8_t* addEntry(uint8_t* block, uint32_t count, uint32_t size) {
   return larger;
 }
 
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006b34a0 ?savePalette@Palette@@QAEJXZ (Palette::savePalette)
 int32_t Palette::savePalette() {

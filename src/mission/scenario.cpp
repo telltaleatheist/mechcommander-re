@@ -1,4 +1,4 @@
-// mission\Scenario (scenario.h).
+// mission\Scenario.
 #include "mission/scenario.h"
 
 #include <cmath>
@@ -68,7 +68,7 @@ constexpr int32_t TIMER_BASE = 0x49f1;
 
 bool inRange(const Scenario* s, int32_t objective) { return objective >= 0 && objective < s->numObjectives; }
 uint32_t gameClock() { return scenarioHooks.timeGetTime ? scenarioHooks.timeGetTime() : 0; }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0072fa10 ?update@Scenario@@QAEJXZ (Scenario::update)
 int32_t Scenario::update() {
@@ -342,7 +342,7 @@ void Scenario::destroyWarriors() {
     MechWarrior::operator delete(pilot);
     warriors[i] = nullptr;
   }
-  heapObjectDelete(systemHeap, warriors);  // a block of the original's size, the pointers beside it (docs/heaps.md)
+  heapObjectDelete(systemHeap, warriors);
   warriors = nullptr;
   numWarriors = 0;
 }
@@ -524,8 +524,6 @@ void Scenario::createPartObject(int32_t partNumber) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00736a50 ?destroy@Scenario@@QAEXXZ (Scenario::destroy)
-// Everything the mission made, in the original's order. A world global that is already null is let be (the Asserts
-// say so); the ones with no Assert in the original are tested as it tests them.
 void Scenario::destroy() {
   for (uint32_t id = 0x249f1; id < uint32_t(numObjectives) + 0x249f1; ++id) application->RemoveTimer(application, int16_t(id));
   endingScenario = 1;
@@ -596,7 +594,7 @@ void Scenario::destroy() {
   systemHeap->free(tempBuffer);
   tempBuffer = nullptr;
   Assert(parts != nullptr, 0, " parts already NULL ", nullptr);
-  heapObjectDelete(systemHeap, parts);  // as warriors
+  heapObjectDelete(systemHeap, parts);
   parts = nullptr;
   Assert(objectives != nullptr, 0, " parts already NULL ", nullptr);
   systemHeap->free(objectives);

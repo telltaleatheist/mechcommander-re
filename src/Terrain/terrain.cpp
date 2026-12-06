@@ -98,7 +98,7 @@ void clearOne(int32_t* list) {
   // FIX (A): docs/fixes.md (clearList).
   std::memset(list, 0xff, blockMemSize < sizeof(usedBlockList) ? blockMemSize : sizeof(usedBlockList));
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0073b1f0 ?RevealAll@@YAXXZ (RevealAll)
 void RevealAll() {
@@ -580,7 +580,7 @@ void gridBox(TerrainWindow* w, vector_3d corner, double width, double height, in
   ElementList->add(new LineElement(p[3], p[0], color, nullptr, GRID_DEPTH, -1));
   ElementList->add(new LineElement(p[1], p[0], color, nullptr, GRID_DEPTH, -1));
 }
-}  // namespace
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0073ca10 ?render@TerrainWindow@@UAEXJE@Z (TerrainWindow::render)
 void TerrainWindow::render(int32_t hazeLevel, uint8_t pass) {

@@ -1,5 +1,5 @@
 #pragma once
-// network\multplyr: the original's L:\mcx\network\multplyr.cpp. docs/pilots.md.
+// network\multplyr: the original's L:\mcx\network\multplyr.cpp.
 #include <cstdint>
 
 class GameObject;
@@ -14,10 +14,8 @@ class MultiPlayer {
   uint32_t weaponHitChunks[MAX_WEAPON_HIT_CHUNKS] = {};  // +0x43c
 
   // MCX.EXE 2.99.7.2601 @ 0x00605f50 ?addWeaponHitChunk@MultiPlayer@@QAEJPAVWeaponHitChunk@@@Z
-  // (MultiPlayer::addWeaponHitChunk)
   int32_t addWeaponHitChunk(WeaponHitChunk* chunk);
   // MCX.EXE 2.99.7.2601 @ 0x00606040 ?addWeaponHitChunk@MultiPlayer@@QAEJPAVGameObject@@PAU_WeaponShotInfo@@H@Z
-  // (MultiPlayer::addWeaponHitChunk)
   int32_t addWeaponHitChunk(GameObject* target, _WeaponShotInfo* shot, int32_t refit);
 };
 

@@ -1,4 +1,4 @@
-// A pilot's radio (the original's L:\mcx\Sound\radio.cpp): docs/sound.md, "The radio".
+// The original's L:\mcx\Sound\radio.cpp.
 #include "Sound/radio.h"
 
 #include <cstdio>
@@ -35,7 +35,7 @@ void endMovie(void* movie) {
   if (movie && soundGame.stopMessageMovie) soundGame.stopMessageMovie(movie);
   if (movie && soundGame.deleteMessageMovie) soundGame.deleteMessageMovie(movie);
 }
-}  // namespace
+}
 
 int32_t Radio::init(const char* pakName, uint32_t, const char* movie) {
   if (radioListGo == 0) {
@@ -77,7 +77,6 @@ int32_t Radio::init(const char* pakName, uint32_t, const char* movie) {
   return 0;
 }
 
-// Quirk (kept), inside radioHeap: docs/sound.md, "The radio".
 int32_t Radio::playMessage(int32_t type) {
   if (useSound == 0 || enabled == 0 || !owner) return NO_MESSAGE;
   const RadioMessageInfo& info = messageInfo[type];
@@ -174,7 +173,7 @@ int32_t Radio::playMessage(int32_t type) {
 
 namespace {
 int32_t number(const char* token) { return std::atoi(token); }
-}  // namespace
+}
 
 int32_t Radio::loadMessageInfo() {
   FullPathFileName name;
@@ -210,7 +209,6 @@ int32_t Radio::loadMessageInfo() {
     m.pilotIdentifiesSelf = t ? int32_t(*t == 'y') : 0;
     t = std::strtok(nullptr, ",");
     m.messageMapping = t ? number(t) : 0;
-    // Quirk (kept): docs/sound.md, "The radio".
     t = std::strtok(nullptr, ",");
     if (t) t = std::strtok(nullptr, ",");
     m.kludgeStyle = t ? int32_t(*t == 'x') : 0;

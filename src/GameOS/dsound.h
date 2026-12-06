@@ -105,4 +105,4 @@ extern void (*trace)(int32_t method, int32_t buffer, uint32_t a, uint32_t b, uin
 
 std::recursive_mutex& mixLock();
 
-}  // namespace dsound
+}

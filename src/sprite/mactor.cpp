@@ -86,7 +86,7 @@ namespace {
 // pi/4 0x0077c2e0
 constexpr double kPi = 0x1.921fb5443e88cp+1;
 constexpr double kQuarterPi = 0x1.921fb5443e88cp-1;
-}  // namespace
+}
 
 int32_t only45Pixel = 0;
 int32_t mechElements = 0;
@@ -104,7 +104,7 @@ uint8_t* shadowPtrs[0x80] = {};
 constexpr double kOneOver360 = 0.0027777777777777779;
 bool below(double a, double b) { return !(a >= b); }
 float scaleFactor(const Camera* c) { return c->cameraScale == 1 ? 0.5f : 1.0f; }
-}  // namespace
+}
 
 uint8_t* MechActor::shadowShape(int32_t i) { return (i >= 0 && i < 0x80) ? shadowPtrs[i] : nullptr; }
 
