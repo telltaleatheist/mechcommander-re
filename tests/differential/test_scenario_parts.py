@@ -576,6 +576,7 @@ def main():
                 o.u32(MPLAYER, t.mp_block if mp_on else 0)
                 if mp_on:
                     o.u32(t.mp_block + 0x2f4, local)
+                p.probe_sp_mp(1 if mp_on else 0, local)  # (piece_world's world() set the port's MPlayer by its own draw)
                 cache = o.r32(fx.OBJECT_CACHE)
                 blocks_before = set(t.in_use(cache))
                 sys_before = set(t.in_use(t.sys_orig))
