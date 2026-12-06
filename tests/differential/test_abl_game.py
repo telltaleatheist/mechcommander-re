@@ -183,7 +183,7 @@ def residue(offset):
 OBJECT_INTS = ('cls', 'part', 'status', 'awake', 'exists', 'disabled', 'destroyed', 'withdrawing', 'commander', 'side',
                'control', 'group', 'team', 'pilot', 'mgroup', 'typenum', 'cv', 'building', 'captured',
                'captureable', 'damage', 'refit', 'need_refit', 'artillery', 't30', 't34', 't38', 't3c', 't40', 't44',
-               'fire1', 'fire2', 'optimal', 'facing', 'visual', 'ctype', 'tagged', 'challenger', 'sslot', 'sbroken', 'local', 'arc', 'view', 'canpower', 'nweap', 'edge')
+               'fire1', 'fire2', 'optimal', 'facing', 'visual', 'ctype', 'tagged', 'challenger', 'sslot', 'sbroken', 'local', 'arc', 'view', 'canpower', 'nweap', 'edge', 'blocker')
 
 
 def thing(cls, part, x=0.0, y=0.0, z=0.0, distance=0.0, sees=(), **kw):
@@ -191,7 +191,7 @@ def thing(cls, part, x=0.0, y=0.0, z=0.0, distance=0.0, sees=(), **kw):
              side=0, control=0, group=0, team=-1, pilot=-1, mgroup=-1, typenum=part & 0xff, cv=0, building=0,
              captured=0, captureable=0, damage=0, refit=0, need_refit=0, artillery=0, t30=0, t34=0, t38=0, t3c=0,
              t40=0, t44=0, fire1=0, fire2=0, optimal=0, facing=0, visual=0, ctype=0, tagged=0, challenger=0,
-             sslot=0xff, sbroken=0, local=-1, arc=0, view=0, canpower=1, nweap=0, edge=0,
+             sslot=0xff, sbroken=0, local=-1, arc=0, view=0, canpower=1, nweap=0, edge=0, blocker=0,
              fields=[], xyz=[bits(x), bits(y), bits(z)], distance=bits(distance), sees=set(sees))
     for k, v in kw.items():
         if k not in o:
@@ -326,8 +326,9 @@ def unit_world(**changes):
         thing(0x1b, 4115, side=1, refit=bits(5.0), building=1, fields=[(0x12c, WORD, [1]), (0x130, WORD, [0]),
                                                                       (0x134, OBJECT, [512])]),
         thing(0x1e, 4116, building=1, damage=bits(1.0), t30=40),
+        thing(0x1b, 4117, side=1, refit=bits(5.0), building=1, fields=[(0x12c, WORD, [1]), (0x130, WORD, [1])]),
     ]
-    w['misc'] = w['misc'] + list(range(4101, 4117))
+    w['misc'] = w['misc'] + list(range(4101, 4118))
     w['warriors'] = [0, 1, -1, 2, 3, 4, 5]
     w['pilot_words'] = {(k, 0x18): 1000 + k for k in range(16)}
     w['pilot_words'].update({(0, 0x2c): bits(0.0), (1, 0x2c): bits(2.7), (2, 0x2c): bits(7.0), (3, 0x2c): bits(8.0),
@@ -686,8 +687,22 @@ CASES = [
     ('get_fixed', module(assign('res', [f'getfixed({u}, {b}, {x})' for u, b, x in (
         (512, 4108, 2), (512, 4108, 7), (513, 4108, 1), (514, 4108, 1), (514, 4109, 1), (512, 4109, 1),
         (512, 4110, 1), (512, 4111, 1), (512, 4097, 1), (512, 9999, 1), (516, 4108, 1), (9999, 4108, 1),
-        (528, 4108, 1), (512, 4115, 1), (529, 4115, 1), (530, 4109, 1))])),
-     unit_world(p529_side=1, p529_need_refit=1, p530_side=1), None),
+        (528, 4108, 1), (512, 4115, 1), (529, 4115, 1), (530, 4109, 1), (512, 4117, 1), (513, 4117, 1))])),
+     pilot_world(p529_side=1, p529_need_refit=1, p530_side=1), None),
+    ('get_fixed_given', module(assign('res', [f'getfixed({u}, {b}, {x})' for u, b, x in (
+        (514, 4108, 3), (514, 4108, 2))])),
+     pilot_world(p514_need_refit=1, p514_side=1), None),
+    ('get_fixed_mech_given', module(assign('res', [f'getfixed({u}, {b}, {x})' for u, b, x in (
+        (512, 4117, 1), (512, 4117, 0))])), pilot_world(), None),
+    ('get_fixed_refused', module(assign('res', [f'getfixed({u}, {b}, {x})' for u, b, x in (
+        (512, 4117, 1), (514, 4108, 1), (512, 4117, 7), (514, 4108, 0))])),
+     pilot_world(p514_need_refit=1, p514_side=1, vehicles={0: 514, 1: 513, 2: 512, 3: 528, 4: 529, 5: 530}), None),
+    ('order_capture', module(calls(['ordercapture(528, 0)', 'ordercapture(513, 1)', 'ordercapture(529, 2)',
+                                    'ordercapture(514, 3)', 'ordercapture(516, 4)', 'ordercapture(530, 5)',
+                                    'ordercapture(9999, 1)'])),
+     pilot_world({(0, 0x68): 1}, current=512, p529_blocker=1), None),
+    ('order_capture_same_side', module(calls(['ordercapture(528, 0)', 'ordercapture(529, 1)'])),
+     pilot_world({(0, 0x68): 0xff}, current=512, p528_captureable=0), None),
     # MC1-67's.
     ('warriors', module(assign('res', [f'selectwarrior({n})' for n in (1, 4, 3, 0, 2, 7, 8, -1, 1, 5)])),
      pilot_world(), None),
@@ -903,8 +918,18 @@ CASES = [
     ('load_elementals', module(calls(['orderloadelementals(514)', 'orderloadelementals(530)',
                                       'orderloadelementals(512)',
                                       'orderloadelementals(9999)', 'orderdeployelementals(1)', 'orderrefit(512, 1)'])),
-     pilot_world(current=515, p515_pilot=6), None),
-    ('load_elementals_no_pilot', module(calls(['orderloadelementals(514)', 'orderrefit(512, 1)'])),
+     pilot_world(current=515, p515_pilot=6, vehicles={0: 512, 1: 513, 2: 514, 3: 528, 4: 529, 5: 530, 6: 515}), None),
+    ('refit_other_class', module(calls(['orderrefit(513, 1)', 'orderrefit(4117, 1)', 'orderrefit(528, 2)'])),
+     pilot_world(current=512), None),
+    ('load_given', module(calls(['orderloadelementals(514)'])),
+     pilot_world(current=515, p515_pilot=6, vehicles={0: 512, 1: 513, 2: 514, 3: 528, 4: 529, 5: 530, 6: 515}), None),
+    ('load_wrong_vehicle', module(calls(['orderloadelementals(514)', 'orderrefit(512, 3)'])),
+     pilot_world(current=515, p515_pilot=6, vehicles={0: 512, 1: 513, 2: 514, 3: 528, 4: 529, 5: 530, 6: 514}), None),
+    ('deploy_wrong_vehicle', module(calls(['orderdeployelementals(1)', 'orderdeployelementals(2)'])),
+     pilot_world(current=514, vehicles={0: 512, 1: 513, 2: 512, 3: 528, 4: 529, 5: 530}), None),
+    ('deploy_vehicle_no_carrier', module(calls(['orderdeployelementals(1)'])),
+     pilot_world(current=514, vehicles={0: 512, 1: 513, 2: 530, 3: 528, 4: 529, 5: 530}), None),
+    ('load_elementals_no_pilot', module(calls(['orderloadelementals(512)', 'orderloadelementals(9999)', 'orderrefit(512, 1)'])),
      pilot_world(current=515), None),
     ('deploy_no_carrier', module(calls(['orderdeployelementals(2)', 'orderrefit(512, 3)'])), pilot_world(current=530),
      None),
@@ -1103,6 +1128,11 @@ class Game(AblRun):
         simple(0x130, lambda x: 1 if x['exists'] and x['awake'] else 0)
         simple(0x174, lambda x: x['side'])
 
+        def capture_blocker(o):
+            entry(0x194, a(o)['part'], o.arg(0))
+            return o.ecx if a(o)['blocker'] else 0
+        o.stub_import(vt + 0x194, capture_blocker, 4)
+
         # MC1-66's.
         def weapon_hit(o):
             shot = o.arg(0)
@@ -1154,13 +1184,6 @@ class Game(AblRun):
             return a(o)['need_refit']
         o.stub_import(vt + 0x2f8, needs_refit, 4)
 
-        def order(code, answer):
-            def stub(o):
-                entry(code, self.pilot_index(o.ecx), o.arg(0), self.part_of.get(o.arg(1), -1), o.arg(2))
-                return answer(o.arg(2))
-            return stub
-        o.stub_function(ORDER_CAPTURE, order(L_ORDER_CAPTURE, lambda x: 0), 12)
-        o.stub_function(ORDER_FIXED, order(L_ORDER_FIXED, lambda x: 1 if x == 7 else 0), 12)
 
         def add_salvage(o):
             part = self.part_of.get(o.arg(0), -1)
@@ -1391,9 +1414,6 @@ class Game(AblRun):
                 entry(code, pilot(o.ecx) if code < L_GROUP_MOVE_POINT else self.group_key(o.ecx), *values)
                 return answer(values) & M32
             return stub
-        o.stub_function(ORDER_REFIT, order(L_ORDER_REFIT, 12, lambda v: 15, objects=(1,)), 12)
-        o.stub_function(ORDER_LOAD, order(L_ORDER_LOAD, 12, lambda v: 16, objects=(1,)), 12)
-        o.stub_function(ORDER_DEPLOY, order(L_ORDER_DEPLOY, 8, lambda v: 17), 8)
 
         # The groups'.
         def point_pilot(o):

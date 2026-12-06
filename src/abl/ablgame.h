@@ -48,17 +48,10 @@ struct AblGameHooks {
   void* (*pilotField)(MechWarrior* pilot, int32_t offset) = nullptr;
   // Mover::needsRefit (0x0068c310, the movers' vtable +0x2f8).
   int32_t (*needsRefit)(GameObject* mover, int32_t arg) = nullptr;
-  // MechWarrior::orderCapture (0x006aab20) and orderGetFixed (0x006aa630): an order given (origin 1).
-  int32_t (*orderCapture)(MechWarrior* pilot, int32_t origin, GameObject* target, int32_t arg) = nullptr;
-  int32_t (*orderGetFixed)(MechWarrior* pilot, int32_t origin, GameObject* repairBay, int32_t arg) = nullptr;
 
   // MechWarrior::getAttackerInfo 0x006a30c0, getAttackers 0x006a3100
   AttackerRecStandIn* (*attackerInfo)(MechWarrior* pilot, uint32_t attackerId) = nullptr;
   int32_t (*attackers)(MechWarrior* pilot, AblAddr list, float seconds) = nullptr;
-  // MechWarrior::orderRefit 0x006aa4a0, orderLoadIntoCarrier 0x006aa800, orderDeployElementals 0x006aa9a0
-  int32_t (*orderRefit)(MechWarrior* pilot, int32_t origin, GameObject* bay, uint32_t how) = nullptr;
-  int32_t (*orderLoadIntoCarrier)(MechWarrior* pilot, int32_t origin, GameObject* carrier, uint32_t arg) = nullptr;
-  int32_t (*orderDeployElementals)(MechWarrior* pilot, int32_t origin, uint32_t arg) = nullptr;
   // MoverGroup (group.cpp, CurGroup's): getPointPilot (0x00667960), orderMoveToPoint (0x006686f0),
   // orderMoveToObject (0x00668770), orderPowerDown (0x006688f0), orderPowerUp (0x00668960), orderAttackObject
   // (0x006689d0), orderWithdraw (0x00668a70).

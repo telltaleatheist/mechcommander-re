@@ -18,9 +18,11 @@
 #include "Object/comndr.h"
 #include "Object/contact.h"
 #include "Object/gameobj.h"
+#include "Object/gvehicl.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/gate.h"
+#include "Object/mover.h"
 #include "Object/tbldng.h"
 #include "Object/team.h"
 #include "Object/terrobj.h"
@@ -1607,8 +1609,8 @@ AblAddr execHbCaptureObject(AblAddr /*routineIdPtr*/) {
   // pilot, none or not a mover's); nothing here. docs/fixes.md.
   if (current && isMover(current)) {
     if (GameObject* target = findPart(part)) {
-      MechWarrior* pilot = currentObject()->getPilot();
-      if (hooks.orderCapture) hooks.orderCapture(pilot, 1, target, how);
+      // FIX (A): no pilot, nothing (the original calls through 0).
+      if (MechWarrior* pilot = currentObject()->getPilot()) pilot->orderCapture(1, target, how);  // 0x006aab20
     }
   }
   getCodeToken();
@@ -2030,7 +2032,7 @@ AblAddr execHbGetFixed(AblAddr /*routineIdPtr*/) {
   pop();
   int32_t result = -1;
   GameObject* bay = findPart(bayPart);
-  if (bay == nullptr || bay->objectClass != 0x1b || classField<int32_t>(bay, 0x12c) == 0) {
+  if (bay == nullptr || bay->objectClass != 0x1b || static_cast<TreeBuilding*>(bay)->canRefit == 0) {  // +0x12c
     result = 8;
   } else if (!(double(bay->getRefitPoints()) > 0.0)) {
     result = 1;
@@ -2041,17 +2043,18 @@ AblAddr execHbGetFixed(AblAddr /*routineIdPtr*/) {
       result = 7;
     } else if (mover->getAlignment() != bay->getAlignment()) {
       result = 9;
-    } else if (GameObject* busy = classField<GameObject*>(bay, 0x134)) {
+    } else if (GameObject* busy = static_cast<TreeBuilding*>(bay)->refitting) {  // +0x134
       result = busy != mover ? 4 : 3;
-    } else if ((classField<int32_t>(bay, 0x130) == 0) == (cls == 2)) {
+    } else if ((static_cast<TreeBuilding*>(bay)->mechBay == 0) == (cls == 2)) {  // +0x130
       result = 2;
-    } else if (classField<void*>(mover, 0x7cc) != nullptr) {
+    } else if (static_cast<Mover*>(mover)->refitPartner != nullptr) {  // +0x7cc
       result = 5;
     } else if (!(hooks.needsRefit ? hooks.needsRefit(mover, 0) : 0)) {
       result = 6;
     } else {
       MechWarrior* pilot = mover->getPilot();
-      int32_t refused = hooks.orderGetFixed ? hooks.orderGetFixed(pilot, 1, bay, how) : 0;
+      // FIX (A): no pilot, accepted (the original calls through 0).
+      const int32_t refused = pilot ? pilot->orderGetFixed(1, bay, uint32_t(how)) : 0;  // 0x006aa630
       result = refused != 0 ? -1 : 0;
     }
   }
@@ -2922,7 +2925,7 @@ AblAddr execHbRefit(AblAddr /*routineIdPtr*/) {
   if (CurObject && isMover(currentObject())) {
     if (MechWarrior* pilot = currentObject()->getPilot()) {
       GameObject* bay = findPart(id);
-      if (bay && bay->objectClass == 2 && hooks.orderRefit) hooks.orderRefit(pilot, 1, bay, how);
+      if (bay && bay->objectClass == 2) pilot->orderRefit(1, bay, how);  // 0x006aa4a0
     }
   }
   getCodeToken();
@@ -2938,9 +2941,9 @@ AblAddr execHbLoadElementals(AblAddr /*routineIdPtr*/) {
   pop();
   if (CurObject && currentObject()->objectClass == 4) {
     GameObject* carrier = findPart(id);
-    if (carrier && carrier->objectClass == 3 && classField<void*>(carrier, 0x8e8) != nullptr) {
-      MechWarrior* pilot = currentObject()->getPilot();
-      if (hooks.orderLoadIntoCarrier) hooks.orderLoadIntoCarrier(pilot, 1, carrier, 0);
+    if (carrier && carrier->objectClass == 3 && static_cast<GroundVehicle*>(carrier)->canCarry != 0) {  // +0x8e8
+      // FIX (A): no pilot, nothing (the original calls through 0).
+      if (MechWarrior* pilot = currentObject()->getPilot()) pilot->orderLoadIntoCarrier(1, carrier, 0);  // 0x006aa800
     }
   }
   getCodeToken();
@@ -2954,9 +2957,9 @@ AblAddr execHbDeployElementals(AblAddr /*routineIdPtr*/) {
   oneArgument();
   uint32_t arg = static_cast<uint32_t>(ablGet32(tos));
   pop();
-  if (CurObject && currentObject()->objectClass == 3 && classField<void*>(currentObject(), 0x8e8) != nullptr) {
-    MechWarrior* pilot = currentObject()->getPilot();
-    if (hooks.orderDeployElementals) hooks.orderDeployElementals(pilot, 1, arg);
+  if (CurObject && currentObject()->objectClass == 3 && static_cast<GroundVehicle*>(currentObject())->canCarry != 0) {
+    // FIX (A): no pilot, nothing (the original calls through 0).
+    if (MechWarrior* pilot = currentObject()->getPilot()) pilot->orderDeployElementals(1, arg);  // 0x006aa9a0
   }
   getCodeToken();
   return 0;

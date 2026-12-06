@@ -16,6 +16,7 @@
 #include "Object/comndr.h"
 #include "Object/contact.h"
 #include "Object/gate.h"
+#include "Object/gvehicl.h"
 #include "Object/mover.h"
 #include "Object/tbldng.h"
 #include "Object/team.h"
@@ -146,6 +147,7 @@ struct Data {
   float fire1 = 0, fire2 = 0, optimal = 0, facing = 0, visual = 0;
   float fireArc = 0, viewFacing = 0;
   int32_t canPower = 1;
+  int32_t blocker = 0;
   int32_t contactType = 0, tagged = 0, challenger = 0;
   // The mover's sensor slot (its +0x137; 0xff none) and whether its slot is broken (the slot's +4 in its inventory).
   int32_t sensorSlot = 0xff, slotBroken = 0;
@@ -275,6 +277,10 @@ class GObjT : public B {
     L({0x120, partId});
     return d.captureable;
   }
+  GameObject* getCaptureBlocker(int32_t alignment) override {
+    L({0x194, partId, alignment});
+    return d.blocker ? this : nullptr;
+  }
   void incrementAttackers() override { L({0x1b8, partId}); }
   void decrementAttackers() override { L({0x1bc, partId}); }
   void setCaptured() override { L({0x13c, partId}); }
@@ -334,27 +340,31 @@ using GArt = GObjT<Artillery>;
 // A unit a pilot can drive: its Mover fields are the port's own, the calls the orders make on it logged and answered
 // from its data (slots as the original's: shutDown 0x310, startUp 0x314, canPowerUp 0x334, getFireArc 0x348,
 // relViewFacingTo 0xec).
-class GMover : public GObjT<Mover> {
+template <class B>
+class GMoverT : public GObjT<B> {
  public:
-  void shutDown() override { L({0x310, partId}); }
-  void startUp() override { L({0x314, partId}); }
+  void shutDown() override { L({0x310, this->partId}); }
+  void startUp() override { L({0x314, this->partId}); }
   int32_t canPowerUp() override {
-    L({0x334, partId});
-    return d.canPower;
+    L({0x334, this->partId});
+    return this->d.canPower;
   }
   float getFireRange(int32_t which) override {
-    L({0x2c0, partId, which});
-    return which == -1 ? d.fire1 : which == -2 ? d.fire2 : 0.0f;
+    L({0x2c0, this->partId, which});
+    return which == -1 ? this->d.fire1 : which == -2 ? this->d.fire2 : 0.0f;
   }
   float getFireArc() override {
-    L({0x348, partId});
-    return d.fireArc;
+    L({0x348, this->partId});
+    return this->d.fireArc;
   }
   float relViewFacingTo(vector_3d goal) override {
-    L({0xec, partId, bits(goal.x), bits(goal.y), bits(goal.z)});
-    return d.viewFacing;
+    L({0xec, this->partId, bits(goal.x), bits(goal.y), bits(goal.z)});
+    return this->d.viewFacing;
   }
 };
+using GMover = GMoverT<Mover>;
+using GVehicle = GMoverT<GroundVehicle>;
+using GBay = GObjT<TreeBuilding>;
 
 // The sensors (the real ones: setsensorrange's), by the test's number.
 std::map<const SensorSystem*, int32_t> sensorIds;
@@ -401,14 +411,6 @@ void setHooks() {
   h.needsRefit = [](GameObject* o, int32_t arg) {
     L({NEEDS_REFIT, o->partId, arg});
     return D(o).needRefit;
-  };
-  h.orderCapture = [](MechWarrior* p, int32_t origin, GameObject* target, int32_t arg) {
-    L({ORDER_CAPTURE, pilotIndex(p), origin, partOf(target), arg});
-    return 0;
-  };
-  h.orderGetFixed = [](MechWarrior* p, int32_t origin, GameObject* bay, int32_t arg) {
-    L({ORDER_FIXED, pilotIndex(p), origin, partOf(bay), arg});
-    return arg == 7 ? 1 : 0;
   };
   scenarioHooks.warriors = [](int32_t* count) -> MechWarrior** {
     if (!world.scenario) return nullptr;
@@ -490,18 +492,6 @@ void setHooks() {
     L({ATTACKERS, pilotIndex(p), list, bits(secs)});
     ablPut32(list, int32_t(pilotIndex(p) + 50));
     return 1;
-  };
-  h.orderRefit = [](MechWarrior* p, int32_t origin, GameObject* bay, uint32_t how) {
-    L({ORDER_REFIT, pilotIndex(p), origin, partOf(bay), how});
-    return 15;
-  };
-  h.orderLoadIntoCarrier = [](MechWarrior* p, int32_t origin, GameObject* carrier, uint32_t arg) {
-    L({ORDER_LOAD, pilotIndex(p), origin, partOf(carrier), arg});
-    return 16;
-  };
-  h.orderDeployElementals = [](MechWarrior* p, int32_t origin, uint32_t arg) {
-    L({ORDER_DEPLOY, pilotIndex(p), origin, arg});
-    return 17;
   };
   h.pointPilot = [](MoverGroup* g) -> MechWarrior* {
     int64_t key = groupKey(g);
@@ -751,9 +741,11 @@ PROBE void probe_ag_scenario(int32_t has, const int32_t* list, int32_t n, int32_
 // bits, getContactType's answer and tag, the challenger's part id); the bits of x, y, z and distance.
 PROBE GameObject* probe_ag_object(const int32_t* ints, const int32_t* floats) {
   const bool moverClass = ints[0] == 2 || ints[0] == 3 || ints[0] == 4 || ints[0] == 8;
-  GameObject* o = ints[23] ? static_cast<GameObject*>(::new GArt)
-                  : moverClass ? static_cast<GameObject*>(::new GMover)
-                               : static_cast<GameObject*>(::new GObj);
+  GameObject* o = ints[23]          ? static_cast<GameObject*>(::new GArt)
+                  : ints[0] == 3    ? static_cast<GameObject*>(::new GVehicle)
+                  : moverClass      ? static_cast<GameObject*>(::new GMover)
+                  : ints[0] == 0x1b ? static_cast<GameObject*>(::new GBay)
+                                    : static_cast<GameObject*>(::new GObj);
   Data& d = D(o);
   o->objectClass = ints[0], o->partId = ints[1], o->status = ints[2];
   d.awake = ints[3], d.exists = ints[4], d.disabled = ints[5], d.destroyed = ints[6];
@@ -766,6 +758,7 @@ PROBE GameObject* probe_ag_object(const int32_t* ints, const int32_t* floats) {
     D(o).fireArc = fromBits(ints[41]), D(o).viewFacing = fromBits(ints[42]), D(o).canPower = ints[43];
     m->numWeapons = uint8_t(ints[44]);
     m->checkMapEdge = ints[45];
+    D(o).blocker = ints[46];
   }
   if (ints[15] >= 0) {
     // Its class's type, its words from the original's +0x30 to +0x44 (ints[24] to ints[29]) where it has them.
@@ -843,7 +836,15 @@ PROBE void probe_ag_field(GameObject* o, int32_t offset, int32_t kind, const int
   auto& slot = d.fields[offset];
   slot.fill(0);
   void* at = slot.data();
+  if (dynamic_cast<TreeBuilding*>(o))
+    if (void* real = buildingField(o, offset)) at = real;
   auto putPointer = [&](void* p) { std::memcpy(at, &p, sizeof p); };
+  if (auto* vehicle = dynamic_cast<GroundVehicle*>(o)) {
+    if (offset == 0x8e8 && kind == 10) vehicle->canCarry = 1;
+  }
+  if (auto* mover = dynamic_cast<Mover*>(o)) {
+    if (offset == 0x7cc && kind == 10) mover->refitPartner = reinterpret_cast<GameObject*>(&world);
+  }
   switch (kind) {
   case 0:
     std::memcpy(at, vals, 4);
@@ -936,6 +937,8 @@ PROBE void probe_ag_field(GameObject* o, int32_t offset, int32_t kind, const int
 PROBE int32_t probe_ag_watch(GameObject* o, int32_t offset, int32_t kind, int32_t n, int32_t* out) {
   Data& d = D(o);
   void* at = d.fields[offset].data();
+  if (dynamic_cast<TreeBuilding*>(o))
+    if (void* real = buildingField(o, offset)) at = real;
   void* p = nullptr;
   std::memcpy(&p, at, sizeof p);
   int32_t k = 0;

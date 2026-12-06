@@ -458,19 +458,19 @@ unset; the tests set them to record.
 | `playABLDigitalMusic`, `stopABLMusic`, `playABLSFX`, `playABLVideo`, `playBettySample` | `soundSystem`'s (0x0073af60 to 0x0073b000, 0x0073a5d0) | real already |
 | `addTimer`, `removeTimer` | `aSystem::AddTimer` (0x00615530), `RemoveTimer` (0x006155f0) | real already |
 | `terrainElevation`, `markRadiusSeen` | `Terrain::getTerrainElevation` (0x0073c340), `markRadiusSeen` (0x0073c600) | real already |
-| `classField` | the fields of the object classes not ported yet that MC1-66's built-ins read and write, by their offset in the original's object: a mech's and a vehicle's armor (+0x10c, its count +0x110) and body (+0xf8, +0xfc), speeds (+0x144, +0x148) and sensor (+0x128), a vehicle's capture flag (+0x8c4), a building's appearance (+0x88), sensor, flags, prisoners and name, a gate's locks (+0xd8, +0xdc), a train's car (+0xd0), a terrain piece's kind (+0x4c), a repair bay's (+0x12c to +0x134); MC1-67's: a mover's inventory (+0x114, 0x1c bytes an item, its master component first) and current weapon (+0x141), a vehicle's elementals (+0x8e8) | each class's story (not cut yet) |
+| `classField` | the fields of the object classes not ported yet that MC1-66's built-ins read and write, by their offset in the original's object: a mech's and a vehicle's armor (+0x10c, its count +0x110) and body (+0xf8, +0xfc), speeds (+0x144, +0x148) and sensor (+0x128), a vehicle's capture flag (+0x8c4), a building's appearance (+0x88), sensor, flags, prisoners and name, a gate's locks (+0xd8, +0xdc), a train's car (+0xd0), a terrain piece's kind (+0x4c); MC1-67's: a mover's inventory (+0x114, 0x1c bytes an item, its master component first) and current weapon (+0x141) | each class's story (not cut yet) |
 | `pilotField` | where `MechWarrior`'s field at the original's offset is: its id (+0x18), wounds (+0x2c); MC1-67's: its vehicle (+0x64), last orders' time (+0x124), attack radius (+0x2bc), memory cells (+0x2c0 on), move goal (+0xda4, +0xdc8), radio (+0x1e4c). The pilot is real since MC1-106, but the port's layout is not the original's (its pointers are wider), so the memory cells' offsets need this map; the test's is `probe_mw_field` (`tests/probe_warrior.cpp`, from its layout runs) | the game's own map of the pilot, when a mission loader makes pilots (MC1-137) |
 | `attackerInfo`, `attackers` | `MechWarrior::getAttackerInfo` (0x006a30c0) and `getAttackers` (0x006a3100) | the pilots (not ported yet) |
-| `orderRefit`, `orderLoadIntoCarrier`, `orderDeployElementals` | `MechWarrior`'s orders, 0x006aa4a0, 0x006aa800 and 0x006aa9a0, with the original's arguments | the three orders not ported yet |
 | `pointPilot`, `groupMoveToPoint`, `groupMoveToObject`, `groupPowerDown`, `groupPowerUp`, `groupAttackObject`, `groupWithdraw` | `MoverGroup::getPointPilot` (0x00667960) and its orders (0x006686f0 to 0x00668a70) | the commanders and their groups (not cut yet) |
 | `visualRange`, `challenger`, `setChallenger`, `weaponsReady`, `weaponsLocked`, `weaponsInRange`, `weaponShots`, `calcOptimalRange`, `fireRange`, `sortWeapons` | `Mover::getVisualRange` (0x00688040), `getChallenger` (0x00688060), `setChallenger` (0x00688050); the movers' vtable +0x298, +0x29c, +0x2a0, +0x2a4, +0x2b8, +0x2c0, +0x2fc | the movers (not cut yet) |
-| `needsRefit`, `orderCapture`, `orderGetFixed` | `Mover::needsRefit` (slot 0x2f8), `MechWarrior::orderCapture` (0x006aab20), `orderGetFixed` (0x006aa630) | the movers, the pilots (not cut yet) |
+| `needsRefit` | `Mover::needsRefit` (slot 0x2f8) | the movers (not cut yet) |
 | `addSalvage`, `removeSalvage` | `TacticalMap::AddSalvage` (0x00745b00), `RemoveSalvage` (0x00745be0) | the tactical map (not cut yet) |
 
-The five orders `orderRefit`, `orderGetFixed`, `orderLoadIntoCarrier`, `orderDeployElementals` and `orderCapture` are ported
-(`MechWarrior`, MC1-116, `docs/pilots.md`). Their hooks are swapped in MC1-143, which needs the ABL test's real
-pilots (MC1-106) and movers; the built-ins' `classField` reads of a vehicle's +0x8e8 and a repair bay's
-+0x130 by the original's offsets must become the ported fields then (the port's objects are laid out differently).
+The five orders `orderRefit`, `orderGetFixed`, `orderLoadIntoCarrier`, `orderDeployElementals` and `orderCapture` are
+real (`MechWarrior`, MC1-116, `docs/pilots.md`); `execHbRefit`, `execHbGetFixed`, `execHbLoadElementals`,
+`execHbDeployElementals` and `execHbCaptureObject` call them as the original does (MC1-143), and read a vehicle's
++0x8e8 as `GroundVehicle::canCarry` and a tree building's +0x12c, +0x130 and +0x134 as `canRefit`, `mechBay` and
+`refitting`, a mover's +0x7cc as `refitPartner`. With no pilot they do nothing (FIX (A), `docs/fixes.md`).
 
 ### The teams and sensors (MC1-89)
 
@@ -527,7 +527,7 @@ through `ablAlarmTriggers` and `ablTacOrderParams`, each number only where it is
 writes past a short array); a pilot or an alarm that isn't there answers 0 (FIX (A)). What the pilot's functions reach
 in the world (its target's `isDestroyed`, `isDisabled`, `getAlignment`, `incrementAttackers`, `decrementAttackers`, its
 vehicle's `localMoverId`) is the stand-in objects' own. Still hooks: `getAttackerInfo` and `getAttackers` (not ported),
-`orderCapture` and `orderGetFixed` and the three orders of the table above (not ported), and the group's orders and its
+and the group's orders and its
 point pilot (`MoverGroup` is not ported).
 
 The mission's pilots (`Scenario`'s +0x218, their count +0x214) come from `scenarioHooks.warriors`

@@ -20,6 +20,8 @@
 #include "Object/comndr.h"
 #include "Object/contact.h"
 #include "Object/gameobj.h"
+#include "Object/gvehicl.h"
+#include "Object/tbldng.h"
 #include "Object/mover.h"
 #include "Object/objque.h"
 #include "Object/warrior.h"
@@ -254,6 +256,61 @@ TEST(abl_pilots_orders_with_no_vehicle) {
   stop = run("    x = orderwithdraw;\n", [w] { CurWarrior = w; });
   EXPECT(stop.find("orderWithdraw:Warrior has no Vehicle") != std::string::npos);
   ::delete w;
+}
+
+namespace {
+class NoPilotVehicle : public GroundVehicle {
+ public:
+  MechWarrior* getPilot() override { return nullptr; }
+};
+class NoPilotElemental : public GameObject {
+ public:
+  NoPilotElemental() { objectClass = 4, partId = 0x201; }
+  MechWarrior* getPilot() override { return nullptr; }
+};
+class RepairBay : public TreeBuilding {
+ public:
+  float getRefitPoints() override { return 5.0f; }
+};
+}  // namespace
+
+// MC1-143: the refit, repair, load, unload and capture built-ins with a selected unit and no pilot (FIX (A),
+// docs/fixes.md: the original calls the pilot's order through 0).
+TEST(abl_pilots_the_five_orders_with_no_pilot) {
+  assertStops();
+  static NoPilotVehicle vehicle;
+  vehicle.objectClass = 3, vehicle.partId = 0x200, vehicle.canCarry = 1;
+  static NoPilotElemental elemental;
+  static RepairBay bay;
+  bay.partId = 0x1000, bay.canRefit = 1, bay.mechBay = 0;
+  static GameObject mech;
+  mech.objectClass = 2, mech.partId = 0x202;
+  static ObjectQueueNode node("DEFAULT");
+  static ObjectQueue queue;
+  static bool built = false;
+  if (!built) {
+    built = true;
+    node.addNode(&vehicle), node.addNode(&elemental), node.addNode(&bay), node.addNode(&mech);
+    queue.addList(&node);
+  }
+  MoverRoster[0] = &vehicle, MoverRoster[1] = &elemental, MoverRoster[2] = &mech;
+  auto select = [](GameObject* current) {
+    return [current] {
+      objectList = &queue;
+      CurObject = static_cast<BaseObject*>(current);
+      ablGameHooks.needsRefit = [](GameObject*, int32_t) { return 1; };
+    };
+  };
+  std::string stop = run(
+      "    ordercapture(514, 1);\n    orderrefit(514, 1);\n    orderdeployelementals(1);\n"
+      "    x = getfixed(512, 4096, 1);\n    orderloadelementals(512);\n",
+      select(&vehicle));
+  EXPECT(stop.empty());
+  EXPECT(reachedEnd);
+  stop = run("    orderloadelementals(512);\n", select(&elemental));
+  EXPECT(stop.empty());
+  EXPECT(reachedEnd);
+  MoverRoster[0] = MoverRoster[1] = MoverRoster[2] = nullptr;
 }
 
 // MC1-85: the strikes' built-ins on commanders not made, and setsensorrange on an artillery piece with no sensor
