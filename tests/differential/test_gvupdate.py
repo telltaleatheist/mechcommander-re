@@ -723,7 +723,7 @@ class GVUpdate(GVNet):
                     ow = [self.win_id(o.r32(m + 0x8bc)) + 1 if o.r32(m + 0x8bc) else 0,
                           self.win_id(o.r32(pilot + PILOT_WINDOW)) + 1 if o.r32(pilot + PILOT_WINDOW) else 0]
                     self.check(f'{tag}: the windows left', ow, list(got))
-                if m in self.smoked and fn in (0, 2) and o.r32(m + 0x8c0):  # (what the vehicle gave its smoke: its owner, place and speed)
+                if m in self.smoked and fn in (0, 2) and o.r32(m + 0x8c0) == self.smoke_o:  # (what the vehicle gave its smoke: its owner, place and speed)
                     sm = (ctypes.c_float * 6)()
                     owner = ctypes.cast(p.probe_gu_smoke_get(sm), ctypes.c_void_p).value or 0
                     self.check(f'{tag}: the smoke\'s owner', o.r32(self.smoke_o + 0x94) == m, owner == self.o2p[m])
