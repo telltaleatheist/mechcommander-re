@@ -121,6 +121,43 @@ The sum goes through `_ftol`.
 - `getBodyState`, `calcHitLocation`, `hitInventoryItem`: 0.
 - `inTransport`: it has a carrier. `isMarine`: it can't jump (no jump range; not the type's flag, which the hit reads). `canFireWeapons`: it isn't jumping.
 
+## Movement (MC1-110)
+
+`src/Object/elemntl.cpp`, vtable +0x36c to +0x380, plus `updateMovement` (+0x234) and `update` (+0x18). The
+original's order, from the asm:
+
+- **`updateMovement`** (`0x0065d7f0`), each frame. A disable, shut down or start up asked for stands it still (the
+  actor's gesture goal 0; the asks cleared when the actor takes it) and stops the throttle. Captured, or status 1,
+  4 or 5: nothing. Then a jump under way (`updateJump`) or a pivot (`pivotTo`) takes the frame. Else a marine
+  (its type can't jump) whose path has no steps orders itself a move to a point up to 200 away on each axis
+  (`RollDice` picks the side, `RandomNumber` the distance), the goal is reset (`updateMoveStateGoal`), the path is
+  followed a step (`updateMovePath`), a finished path asks for the next way point (`setNextMovePath`), a new move
+  mode is the pilot's, and the throttle and steering go to the orders (`setControlSettings`).
+- **`updateJump`** (`0x0065cb70`): not jumping, 0. The actor not yet jumping: with the jump readied, the orders
+  ask for it (+0x08 1, the distance to the jump goal in +0x0c, throttle 0); not readied, the jump is over (the path's
+  steps put back, the next step, the last valid position here). In the air: steering toward the goal, the turn
+  this frame cut to the type's yaw rate (at most 180), as a share of 64; within 5 degrees, none.
+- **`pivotTo`** (`0x0065ccf0`): by the pilot's move mode and its goal. Mode 3 turns to face the path's next point
+  (done within 15 degrees), mode 4 turns its back to it (done within 15 of behind, then mode 2, walking backward,
+  when that's the goal), mode 5 turns to its target or its attack point (done inside its fire arc). Each stands still
+  first. **Quirk, kept:** mode 4 clears the orders' byte +0x9 (`0x65cec3`), the second byte of +0x08, where modes 3
+  and 5 clear the throttle (+0x10).
+- **`updateMovePath`** (`0x0065d1d0`): the step reached (within `MoveMarginOfError`, the last step's own margin) is
+  passed; a step whose direction is over 7 is a jump (jump 2). Mode 1 with goal 1 runs at the point (throttle 100,
+  steering when more than 5 degrees off); mode 2 with goal 2 backs toward it (throttle -100). Any other goal pauses
+  the path and answers the mode to change to. Answers 1 when the path is done (a long route with steps left isn't).
+- **`setControlSettings`** (`0x0065d6a0`): a jump the actor has finished ends (the path's steps put back). A jump
+  step, or a jump order (`TacticalOrder` codes 4 and 5) not yet under way, readies the actor's jump to the goal.
+  Then jump 0 or 2 stops, 1 runs; the throttle is cut to low and high and goes to the orders, the steering too when
+  not 0.
+- **`update`** (`0x0065dbb0`): a passenger does nothing. A live one lets its selection lapse, marks what it sees
+  every `metersPerVertex` walked (its sight the scenario's +0x278 plus its probe), updates its control and dynamics,
+  and moves along its heading turned 45 degrees at its speed (its actor's, jumping). Off screen, one past the map's
+  edge is destroyed, and a marine dies (alarm 7, removed from the interface). A dead one burns out: under 0.4 left,
+  an explosion and crater 7, once. Every frame ends with it on its map block's mover list.
+- `update` calls `onScreen` (+0x4c). Elemental's own (`0x0065da40`) is MC1-111's: until then the port has
+  BigGameObject's, so an elemental the camera sees isn't yet drawn.
+
 ## Hooks
 
 Each is unset until its code is ported:
@@ -145,6 +182,8 @@ sanitizer:
   - No room for the ratings: nothing cleared.
   - An effect number past the table loads nothing.
 - **Weapons and ammo:** `getWeaponShots`, `calcAmmoTotals` (`docs/movers.md`, "The weapons").
+- **Movement** (`tests/test_elemmove_bounds.cpp`): no pilot, no path, no control or orders, no actor, no type's
+  dynamics (a yaw rate of 0), no land, no scenario, no crater manager: each skips what it would read through 0.
 
 ## Tests
 
@@ -163,3 +202,13 @@ sanitizer:
   - The slack past what was asked in the name, totals and ratings blocks.
   - After a profile that fails, the items init never reached (and the unread bytes of the one it stopped in).
 - Never asked, because the original crashes: a hit with no pilot, `getThrottle` with no control, `getVitalInfo` with no interface name, a profile with no Name. Those are the bounds tests'.
+- `tests/differential/test_elemmove.py` (`diff_elemmove`, about a minute) runs on `test_marines.py`'s world (the
+  real map and Terrain, the object map, the path manager), with the type-653 elementals given two paths each and the
+  crater manager made from the game's file. 1500 rounds each draw one elemental's state (heading, status, asks,
+  jumping, the jump goal, the map-edge flag, its side, its actor, its orders, its pilot's move mode, goal, route,
+  tactical order, target and paths) and call one of the nine functions on both sides; it compares the answer, the
+  out words, the whole elemental, its orders, its actor, its pilot, its paths, the craters, the logs and the seed.
+  - Its control is one that does nothing, on both sides: the AI's runs the pilot's `mainDecisionTree` (MC1-148).
+  - No camera on either side; `screenPos` and `windowsVisible` (+0x54, +0x60) masked: the original's onScreen
+    writes them (MC1-111).
+  - The actor's velocity and the orders' +0x0c (`distanceFrom`'s float) within a tolerance.

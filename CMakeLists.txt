@@ -266,6 +266,7 @@ add_executable(mcgtests
   tests/test_scenario_parts_bounds.cpp
   tests/test_warrior_bounds.cpp
   tests/test_elementals_bounds.cpp
+  tests/test_elemmove_bounds.cpp
   tests/test_gvehicles_bounds.cpp
   tests/test_gvmove_bounds.cpp
   tests/test_gvnet_bounds.cpp

@@ -1482,6 +1482,19 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
   size out, and stay where they land.
 - Marines take the building's side, and their colors and the unit list they join follow it, not the pilot's side.
 
+## How Elementals move (MC1-110)
+
+- A marine (an elemental that can't jump) with nowhere to go wanders: each frame its path is empty it picks a point up
+  to 200 units away on each axis and walks there.
+- A marine that leaves the screen dies on the spot. The game only keeps marines alive where you can see them; one
+  that walks out of view is gone, and its pilot hears it as a death (alarm 7).
+- Elementals always run flat out or stand still. Their orders only ever hold a throttle of 0 or 100; a walk
+  backward is -100, cut back to 0 by the dynamics.
+- An elemental moves along its frame's heading turned 45 degrees.
+- Turning to face the way they came (move mode 4), an elemental clears the wrong byte of its orders: the jump flag's
+  second byte, not the throttle. Its throttle stays as it was while it turns, where its other turns set it to 0.
+- A dead elemental smolders for a moment, then leaves one explosion and a small crater (crater 7) where it fell.
+
 ## How a mission script counts enemies (MC1-89)
 
 - A script's enemy count (`getenemycount`) for a side is the number of units that side can see right now. It reads

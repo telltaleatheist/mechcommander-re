@@ -1,13 +1,16 @@
 // The original's L:\mcx\Object\Elemntl.cpp (the type). docs/objects.md.
 #include "Object/elemntl.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
 #include "Appear/apprtype.h"
+#include "Engine/crater.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
+#include "Lib/cvmath.h"
 #include "Object/aictrl.h"
 #include "Object/artlry.h"
 #include "Object/cmponent.h"
@@ -20,6 +23,10 @@
 #include "Terrain/terrain.h"
 #include "ai/move.h"
 #include "crt/ftol.h"
+#include "crt/x87cmp.h"
+#include "gui/asystem.h"
+#include "gui/events.h"
+#include "mission/scenario.h"
 #include "sprite/lactor.h"
 
 ElementalHooks elementalHooks;
@@ -404,6 +411,498 @@ int32_t Elemental::getThrottle() {
   // FIX (A): no control or orders, 0 (the original reads through 0).
   if (control == nullptr || control->data == nullptr) return 0;
   return static_cast<ElementalControlData*>(control->data)->throttle;
+}
+
+namespace {
+
+ElementalControlData* ordersOf(Elemental* e) {
+  return e->control != nullptr && e->control->data != nullptr ? static_cast<ElementalControlData*>(e->control->data)
+                                                              : nullptr;
+}
+
+ElementalActor* actorOf(Elemental* e) { return static_cast<ElementalActor*>(e->appearance); }
+
+// FIX (A): no type or dynamics, 0 (the original reads through 0).
+int32_t yawRateOf(Elemental* e) {
+  auto* type = static_cast<ElementalType*>(e->objectType);
+  if (type == nullptr || type->dynamics == nullptr) return 0;
+  return static_cast<ElementalDynamicsType*>(type->dynamics)->maxElementalYawRate;
+}
+
+int8_t low8(int32_t value) { return int8_t(value & 0xff); }
+
+// pivotTo's 0x65cdfa, 0x65cf4a, 0x65d0c7 (_ftol, cdq: the abs) and 0x65ce29 (* 64.0)
+int8_t pivotSteer(Elemental* e, double w) {
+  const double exact = double(yawRateOf(e)) * double(shell.frameLength);
+  const float limit = x87BelowOrEqual(exact, 180.0) ? float(exact) : 180.0f;
+  const int32_t whole = crt_ftol(w);
+  const int32_t magnitude = whole < 0 ? int32_t(0u - uint32_t(whole)) : whole;
+  if (double(magnitude) > double(limit)) w = w > 0.0 ? double(limit) : -double(limit);
+  return low8(crt_ftol(w / double(limit) * 64.0));
+}
+
+// updateMovePath's 0x65d550 (* 64.0)
+int8_t pathSteer(Elemental* e, float& turn) {
+  const double exact = double(yawRateOf(e)) * double(shell.frameLength);
+  const double limit = x87BelowOrEqual(exact, 180.0) ? exact : 180.0;
+  if (x87Below(limit, std::fabs(double(turn)))) turn = turn > 0.0f ? float(limit) : float(-limit);
+  return low8(crt_ftol(double(turn) / limit * 64.0));
+}
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x0065cb70 ?updateJump@Elemental@@UAEHXZ (Elemental::updateJump)
+// While jumping: turns toward the landing point by the yaw rate (the steering byte), asks for the jump once the
+// actor has it ready and, when the actor is done, takes the path's next step. Answers 1 while jumping, else 0.
+int32_t Elemental::updateJump() {
+  if (isJumping(nullptr) == 0) return 0;
+  ElementalControlData* const orders = ordersOf(this);
+  ElementalActor* const actor = actorOf(this);
+  if (orders == nullptr || actor == nullptr) return 0;  // FIX (A): no control orders or actor (read through 0)
+  if (actor->jumping == 0) {
+    if (actor->jumpReady == 0) {
+      jumping = 0;
+      // FIX (A): no pilot or path, none stepped.
+      if (MovePath* path = movePathOf(pilot)) {
+        path->numSteps = path->numStepsWhenNotPaused;
+        path->curStep++;
+      }
+      lastValidPosition = position;
+      return 1;
+    }
+    orders->field08 = 1;
+    orders->field0c = distanceFrom(jumpGoal);
+    orders->throttle = 0;
+    return 1;
+  }
+  const float facing = relFacingTo(jumpGoal, -1);
+  const double yaw = double(yawRateOf(this));
+  const double top = x87BelowOrEqual(yaw, 180.0) ? yaw : 180.0;
+  if (!(x87Below(facing, -5.0) || facing > 5.0)) return 1;
+  double w = -(double(facing) / double(shell.frameLength));
+  if (x87BelowOrEqual(w, top)) {
+    const float lowest = float(-top);
+    if (x87Below(w, double(lowest))) w = double(lowest);
+  } else {
+    w = top;
+  }
+  orders->field11 = low8(crt_ftol(w / top * 64.0));
+  return 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0065ccf0 ?pivotTo@Elemental@@UAEHXZ (Elemental::pivotTo)
+// Turns on the spot (throttle 0, steering) while its move mode is a pivot: 3 toward the next path point, 4 away from
+// it, 5 toward the target. 1 while it does, 0 when the move goes on.
+int32_t Elemental::pivotTo() {
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return 0;  // FIX (A): no pilot, nothing to pivot for
+  MovePath* const path = p->getMovePath();
+  const int32_t mode = p->moveOrders.moveMode;
+  const int32_t goal = p->moveOrders.moveModeGoal;
+  ElementalControlData* const orders = ordersOf(this);
+  ElementalActor* const actor = actorOf(this);
+
+  auto done = [&]() {  // 0x65d157
+    if (!(p->moveOrders.yieldUntil > -1.0)) {
+      MovePath* first = p->getMovePath();
+      MovePath* second = p->getMovePath();
+      if (first != nullptr && second != nullptr) second->numSteps = first->numStepsWhenNotPaused;  // FIX (A)
+    }
+    return 0;
+  };
+  auto turnBy = [&](double w) {
+    if (orders != nullptr) orders->field11 = pivotSteer(this, w);
+    return 1;
+  };
+  auto standStill = [&] {
+    if (actor != nullptr) actor->setGestureGoal(0);
+  };
+  auto noPoint = [&] {
+    return path == nullptr || path->numStepsWhenNotPaused <= 0 || path->curStep >= path->numStepsWhenNotPaused;
+  };
+
+  if (mode == 3) {
+    if (goal != 3 && goal != 1) {
+      p->moveOrders.moveMode = 1;
+      return done();
+    }
+    if (noPoint()) {
+      p->moveOrders.moveModeGoal = 1;
+      return done();
+    }
+    const vector_3d point = path->step(path->curStep).destination;
+    standStill();
+    if (orders != nullptr) orders->throttle = 0;
+    const float facing = relFacingTo(point, -1);
+    if (!(x87Below(facing, -15.0) || facing > 15.0)) {
+      p->moveOrders.moveMode = 1;
+      return done();
+    }
+    return turnBy(-double(facing));
+  }
+  if (mode == 4) {
+    if (goal != 4 && goal != 2) {
+      p->moveOrders.moveMode = 1;
+      return done();
+    }
+    if (noPoint()) {
+      p->moveOrders.moveModeGoal = 1;
+      return done();
+    }
+    const vector_3d point = path->step(path->curStep).destination;
+    standStill();
+    // 0x65cec3: +0x9, not the throttle (docs/elementals.md, "Movement")
+    if (orders != nullptr) reinterpret_cast<uint8_t*>(&orders->field08)[1] = 0;
+    const float facing = relFacingTo(point, -1);
+    if (facing > -165.0 && facing < 165.0) {
+      const double turned = x87Below(facing, 0.0) ? double(facing) + 180.0 : double(facing) - 180.0;
+      return turnBy(-turned);
+    }
+    if (goal == 2)
+      p->moveOrders.moveMode = 2;
+    else
+      p->moveOrders.moveModeGoal = 1;
+    return done();
+  }
+  if (mode == 5) {
+    if (goal != 5) {
+      p->moveOrders.moveMode = 1;
+      return done();
+    }
+    vector_3d point;
+    if (GameObject* target = p->getLastTarget()) {
+      point = target->getPosition();
+    } else if (p->curTacOrder.code == 0x11) {
+      point = p->attackOrders.targetPoint;
+    } else {
+      p->moveOrders.moveModeGoal = 1;
+      MovePath* first = p->getMovePath();
+      MovePath* second = p->getMovePath();
+      if (first != nullptr && second != nullptr) second->numSteps = first->numStepsWhenNotPaused;  // FIX (A)
+      return 0;
+    }
+    standStill();
+    if (orders != nullptr) orders->throttle = 0;
+    const float facing = relFacingTo(point, -1);
+    const double arc = double(getFireArc());
+    if (-arc > double(facing) || double(facing) > arc) return turnBy(-double(facing));
+    p->moveOrders.moveModeGoal = 1;
+    return done();
+  }
+  if (goal == 5 || goal == 3 || goal == 4) p->moveOrders.moveMode = goal;
+  return done();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0065d190 ?updateMoveStateGoal@Elemental@@UAEXXZ (Elemental::updateMoveStateGoal)
+// With steps left, or the goal anything but a pivot to the target (5) or toward the point (3): back to walking (1).
+void Elemental::updateMoveStateGoal() {
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return;  // FIX (A): no pilot
+  MovePath* const path = p->getMovePath();
+  const int32_t goal = p->moveOrders.moveModeGoal;
+  const int32_t steps = path != nullptr ? path->numSteps : 0;  // FIX (A): no path, no steps
+  if (steps > 0 || (goal != 5 && goal != 3)) p->moveOrders.moveModeGoal = 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0065d1d0 ?updateMovePath@Elemental@@UAEHAAD0AAMAAJ222@Z (Elemental::updateMovePath)
+// Follows the path a step: the throttle and steering the next point asks for (by the move mode and its goal), the
+// move mode to take (newMode, -1 none), and jump: 1 following, 2 the next step is a jump, 0 no path. 1 when the path
+// is done.
+int32_t Elemental::updateMovePath(int8_t& steer, int8_t& throttle, float& turn, int32_t& jump, int32_t& newMode,
+                                  int32_t&, int32_t&) {
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return 0;  // FIX (A): no pilot, no path
+  ElementalControlData* const orders = ordersOf(this);
+  MovePath* const path = p->getMovePath();
+  int32_t done = 0;
+  throttle = orders != nullptr ? orders->throttle : int8_t(0);  // FIX (A): no orders
+  turn = 0.0f;
+  if (path == nullptr || path->numSteps <= 0) {
+    jump = 0;
+    return done;
+  }
+  auto finish = [&]() {  // 0x65d22c
+    done = 1;
+    MovePath* const first = p->moveOrders.movePath[0];
+    if (p->moveOrders.routeKind == 2 && first != nullptr && first->globalStep < int32_t(p->moveOrders.numRouteSteps) - 1)
+      done = 0;
+    if (first != nullptr) first->clear();
+    return done;
+  };
+  if (path->curStep == path->numSteps) return finish();
+  jump = 1;
+  const PathStep step = path->step(path->curStep);
+  vector_3d point = step.destination;
+  lastValidPosition = point;
+  const float distance = distanceFrom(point);
+  distanceFrom(path->goal);  // 0x65d2cc: its answer is dropped
+  const double margin = double(MoveMarginOfError[path->curStep == path->numSteps - 1 ? 1 : 0]);
+  if (x87Below(double(distance), margin)) {
+    p->moveOrders.rerouteTime = events.scenarioTime;
+    path->curStep++;
+    if (path->curStep >= path->numSteps) return finish();
+    const PathStep next = path->step(path->curStep);
+    if (next.direction > 7) {
+      jump = 2;
+      return 0;
+    }
+    point = next.destination;
+  } else if (step.direction > 7) {
+    jump = 2;
+    return 0;
+  }
+  const float facing = relFacingTo(point, -1);
+  const int32_t mode = p->moveOrders.moveMode;
+  const int32_t goal = p->moveOrders.moveModeGoal;
+  auto pause = [&](int32_t next) {
+    if (MovePath* current = p->getMovePath()) current->numSteps = 0;  // FIX (A): no path
+    newMode = next;
+    return done;
+  };
+  if (mode == 1) {
+    if (goal == 1) {
+      jump = 1;
+      throttle = 100;
+      if (!(x87Below(facing, -5.0) || facing > 5.0)) return done;
+      turn = -facing;
+      steer = pathSteer(this, turn);
+      return done;
+    }
+    if (goal == 2 || goal == 4) return pause(4);
+    if (goal == 3) return pause(3);
+    return pause(1);
+  }
+  if (mode == 2) {
+    if (goal == 1 || goal == 3) return pause(3);
+    if (goal == 2) {
+      jump = 1;
+      throttle = -100;
+      turn = x87Below(facing, 0.0) ? float(-(double(facing) + 180.0)) : float(-(double(facing) - 180.0));
+      steer = pathSteer(this, turn);
+      return done;
+    }
+    if (goal == 4) return pause(4);
+    return pause(1);
+  }
+  if (goal == 1 || goal == 3) return pause(3);
+  if (goal == 2 || goal == 4) return pause(4);
+  return done;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0065d640 ?setNextMovePath@Elemental@@UAEXAADAAJ@Z (Elemental::setNextMovePath)
+// The path is done: the next way point is the goal, its path asked for; with none left the move orders are cleared
+// and jump is 0. The throttle isn't touched.
+void Elemental::setNextMovePath(int8_t&, int32_t& jump) {
+  MechWarrior* const p = pilot;
+  if (p == nullptr) return;  // FIX (A): no pilot
+  vector_3d wayPoint;
+  if (p->getNextWayPoint(wayPoint, 1) != 0) {
+    p->setMoveGoal(0, &wayPoint, nullptr);
+    p->requestMovePath(p->curTacOrder.field124, 1, 0);
+    return;
+  }
+  p->clearMoveOrders();
+  jump = 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0065d6a0 ?setControlSettings@Elemental@@UAEXAAD0AAMAAJ22@Z (Elemental::setControlSettings)
+// Hands the orders the throttle (jump 0 stop, 1 run, 2 a jump begins: stop; -1 leave it) cut to the limits, and the
+// steering; a jump (asked for by the path or by the order) is set going.
+void Elemental::setControlSettings(int8_t& steer, int8_t& throttle, float&, int32_t& jump, int32_t& low,
+                                   int32_t& high) {
+  ElementalActor* const actor = actorOf(this);
+  if (jumping != 0 && actor != nullptr && actor->jumping == 0) {  // FIX (A): no actor
+    jumping = 0;
+    if (MovePath* path = movePathOf(pilot)) path->numSteps = path->numStepsWhenNotPaused;  // FIX (A): no pilot
+  }
+  if (jump == 2) {
+    if (MovePath* path = movePathOf(pilot)) {  // FIX (A): no pilot or path, the goal as it was
+      const int32_t at = path->curStep;
+      path->numSteps = 0;
+      jumpGoal = path->step(at).destination;
+    }
+    if (actor != nullptr) actor->setJumpParameters(distanceFrom(jumpGoal));  // FIX (A): no actor
+  }
+  MechWarrior* const p = pilot;
+  if (p != nullptr && p->curTacOrder.isJumpOrder() != 0 && jumping == 0) {  // FIX (A): no pilot
+    jump = 2;
+    jumpGoal = p->curTacOrder.wayPoints[0];
+    if (actor != nullptr) actor->setJumpParameters(distanceFrom(jumpGoal));  // FIX (A): no actor
+  }
+  ElementalControlData* const orders = ordersOf(this);  // FIX (A): no orders, none written
+  if (jump != -1) {
+    if (jump == 2) jumping = 1;
+    if (jump == 2 || jump == 0)
+      throttle = 0;
+    else if (jump == 1)
+      throttle = 100;
+    if (int32_t(throttle) < low)
+      throttle = low8(low);
+    else if (int32_t(throttle) > high)
+      throttle = low8(high);
+    if (orders != nullptr) orders->throttle = throttle;
+  }
+  if (steer != 0 && orders != nullptr) orders->field11 = steer;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0065d7f0 ?updateMovement@Elemental@@UAEXXZ (Elemental::updateMovement)
+// Each frame: a disable, shut down or start up asked for stands it still and clears the asks; otherwise, unless it is
+// captured, disabled or dead, a jump or a pivot takes the frame, else the path gives the throttle and steering (a
+// marine with no path wanders to a point within 200 of where it stands).
+void Elemental::updateMovement() {
+  ElementalControlData* const orders = ordersOf(this);  // FIX (A): no orders, none written
+  if (disableThisFrame != 0 || shutDownThisFrame != 0 || startUpThisFrame != 0) {
+    ElementalActor* const actor = actorOf(this);
+    if (actor == nullptr || actor->setGestureGoal(0) == 0) {  // FIX (A): no actor, as if it answered 0
+      disableThisFrame = 0;
+      shutDownThisFrame = 0;
+      startUpThisFrame = 0;
+    }
+    if (orders != nullptr) orders->throttle = 0;
+    return;
+  }
+  if (isCaptured() != 0) return;
+  if (status == 4 || status == 5 || status == 1) return;
+  if (updateJump() != 0) return;
+  if (pivotTo() != 0) return;
+  int8_t steer = 0;
+  int8_t throttle = orders != nullptr ? orders->throttle : int8_t(0);
+  float turn = 0.0f;
+  int32_t jump = -1;
+  int32_t newMode = -1;
+  int32_t low = -100;
+  int32_t high = 100;
+  if (typeCanJump == 0 && pilot != nullptr) {  // FIX (A): no pilot
+    MovePath* const path = pilot->getMovePath();
+    if (path != nullptr && path->numSteps == 0) {  // FIX (A): no path
+      float x = position.x;
+      float y = position.y;
+      const float z = position.z;
+      if (RollDice(100) > 0x32)
+        x = float(double(RandomNumber(200)) + double(x));
+      else
+        x = float(double(x) - double(RandomNumber(200)));
+      if (RollDice(100) > 0x32)
+        y = float(double(RandomNumber(200)) + double(y));
+      else
+        y = float(double(y) - double(RandomNumber(200)));
+      pilot->orderMoveToPoint(0, 1, 0, vector_3d{x, y, z}, -1, 1);
+    }
+  }
+  updateMoveStateGoal();
+  if (updateMovePath(steer, throttle, turn, jump, newMode, low, high) != 0) setNextMovePath(throttle, jump);
+  if (newMode != -1 && pilot != nullptr) pilot->moveOrders.moveMode = newMode;  // FIX (A): no pilot
+  setControlSettings(steer, throttle, turn, jump, low, high);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0065dbb0 ?update@Elemental@@UAEJXZ (Elemental::update)
+// Each frame: a mover riding a carrier does nothing. A live one lets its selection lapse, shows the ground it sees,
+// updates its control and dynamics (answering their answer when it isn't 1), jumps when the orders ask, and moves
+// along its heading turned 45 degrees at its speed. Off the map it is destroyed, and a marine that isn't on screen
+// dies. A dead one burns out (an explosion and a crater) and is let go. Answers 1.
+int32_t Elemental::update() {
+  if (inTransport() != 0) return 1;
+  if (isDestroyed() == 0) {
+    if (!x87Equal(double(timeToClearSelection), 0.0) && double(events.scenarioTime) > double(timeToClearSelection)) {
+      timeToClearSelection = 0.0f;
+      selected = 0;
+    }
+    if (getAwake() != 0 && isDisabled() == 0 && !x87Below(double(field7c8), double(Terrain::metersPerVertex))) {
+      int32_t who = 0;
+      if (alignment == 1)
+        who = 1;
+      else if (alignment == -1)
+        who = 2;
+      if (who != 0 && land != nullptr) {  // FIX (A): no land
+        const double sight = events.scenario != nullptr ? double(events.scenario->sightRange) : 0.0;  // FIX (A)
+        land->markSeen(position, frame.j, 360.0f, float(double(getProbeEffect()) + sight), uint8_t(who));
+      }
+      field7c8 = 0.0f;
+    }
+    // FIX (A): no control, orders or dynamics (read through 0).
+    if (control == nullptr || control->data == nullptr || dynamics == nullptr) return 1;
+    int32_t answer = control->update();
+    if (answer != 1) return answer;
+    answer = dynamics->update();
+    if (answer != 1) return answer;
+    ElementalControlData* const orders = static_cast<ElementalControlData*>(control->data);
+    ElementalActor* const actor = actorOf(this);  // FIX (A): no actor, no jump set and no velocity of its own
+    if (orders->field08 != 0) {
+      if (actor != nullptr) actor->setJumpParameters(orders->field0c);
+      orders->throttle = 0;
+    }
+    float speed = actor != nullptr ? actor->getVelocityMagnitude() : 0.0f;
+    if ((actor != nullptr ? actor->gesture : 0) != 2) {
+      speed = dynamics->getVelocity();
+      field24 = 1;
+    } else {
+      field24 = 0;
+    }
+    // 0x65dd46, 0x65dd6f: 0x77c2e0 (45 degrees in radians)
+    const vector_3d axisI = frame.i;
+    const vector_3d axisJ = frame.j;
+    speed = float(-double(speed));
+    const double angle = 45.0 * kDegreesToRadians;
+    const float sine = float(std::sin(angle));
+    const float cosine = float(std::cos(angle));
+    const vector_3d heading = axisJ * cosine - axisI * sine;
+    velocity.x = float(double(heading.x) * double(speed));
+    velocity.y = float(double(heading.y) * double(speed));
+    velocity.z = float(double(heading.z) * double(speed));
+    const double frameLength = double(shell.frameLength);
+    const float stepX = float(double(velocity.x) * frameLength * double(worldUnitsPerMeter));
+    const float stepY = float(double(float(double(velocity.y) * frameLength)) * double(worldUnitsPerMeter));
+    const float stepZ = float(double(float(double(velocity.z) * frameLength)) * double(worldUnitsPerMeter));
+    const vector_3d moved{float(double(stepX) + double(position.x)), float(double(stepY) + double(position.y)),
+                          float(double(stepZ) + double(position.z))};
+    setPosition(moved);
+    field7c8 = float(std::sqrt(double(stepX) * double(stepX) + double(stepY) * double(stepY) +
+                               double(stepZ) * double(stepZ)) +
+                     double(field7c8));
+    position.z = land != nullptr ? land->getTerrainElevation(position) : 0.0f;  // FIX (A): no land, 0
+    const int32_t visible = onScreen();
+    if (visible == 0) {
+      if (checkMapEdge != 0) {
+        objectType->handleDestruction(this, nullptr);
+        field8d0 = 1;
+      }
+      if (typeCanJump == 0) {
+        field794 = 0.8f;
+        // FIX (A): no pilot, none told (the original calls its function on address 0).
+        if (MechWarrior* told = getPilot()) told->triggerAlarm(7, 0);
+        status = 2;
+        field8b8 = 0;
+        std::memset(field798, 0, sizeof field798);
+        if (elementalHooks.removeMech) elementalHooks.removeMech(partId);
+        field8d0 = 1;
+      }
+    }
+    if (appearance != nullptr) {
+      appearance->field08 = visible;
+      appearance->update();
+    }
+  } else {
+    if (field8d0 != 0) return 1;
+    const double left = double(field794) - double(shell.frameLength);
+    field794 = float(left);
+    int32_t burning;
+    std::memcpy(&burning, field798, sizeof burning);
+    if (x87Below(left, 0.4) && burning == 0 && checkMapEdge == 0) {
+      objectType->createExplosion(position, 0.0f, 0.0f);
+      if (craterManager != nullptr) craterManager->addCrater(7, position, 0);  // FIX (A): no crater manager
+      const int32_t lit = 1;
+      std::memcpy(field798, &lit, sizeof lit);
+      return 1;
+    }
+    if (x87Below(left, 0.0)) return 1;
+  }
+  const double blockWidth = double(Terrain::verticesBlockSide) * double(Terrain::metersPerVertex);
+  const float column = float((double(position.x) - double(Terrain::mapTopLeft3d100.x)) / blockWidth);
+  const double rowValue = (double(Terrain::mapTopLeft3d100.y) + double(position.y)) / blockWidth;
+  const int32_t row = crt_ftol(std::floor(rowValue));
+  const int32_t block = crt_ftol(std::floor(double(column))) + row * Terrain::blocksMapSide;
+  addMoverToList(block);
+  return 1;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0065e600 ?handleWeaponHit@Elemental@@UAEJPAU_WeaponShotInfo@@H@Z (Elemental::handleWeaponHit)

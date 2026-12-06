@@ -11,10 +11,12 @@
 #include "Lib/Inifile.h"
 #include "Object/control.h"
 #include "Object/dyn.h"
+#include "Object/elemctrl.h"
 #include "Object/elemntl.h"
 #include "Object/mover.h"
 #include "Object/objtype.h"
 #include "Object/wchunk.h"
+#include "sprite/lactor.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -198,6 +200,83 @@ PROBE int32_t probe_el_call(Elemental* e, int32_t fn, const uint64_t* a, uint64_
     case 23: return e->getWeaponShots(I(0));
     case 24: return e->isWeaponIndex(I(0));
     case 25: return e->Elemental::destroy(), 0;
+    case 26: return e->Elemental::updateJump();
+    case 27: return e->Elemental::pivotTo();
+    case 28: return e->Elemental::updateMoveStateGoal(), 0;
+    case 29: {
+      int8_t steer = int8_t(I(0)), throttle = int8_t(I(1));
+      float turn = fl(a[2]);
+      int32_t jump = I(3), newMode = I(4), low = I(5), high = I(6);
+      const int32_t r = e->Elemental::updateMovePath(steer, throttle, turn, jump, newMode, low, high);
+      out[0] = uint32_t(int32_t(steer)), out[1] = uint32_t(int32_t(throttle)), out[2] = bits(turn);
+      out[3] = uint32_t(jump), out[4] = uint32_t(newMode), out[5] = uint32_t(low), out[6] = uint32_t(high);
+      return r;
+    }
+    case 30: {
+      int8_t throttle = int8_t(I(0));
+      int32_t jump = I(1);
+      e->Elemental::setNextMovePath(throttle, jump);
+      out[0] = uint32_t(int32_t(throttle)), out[1] = uint32_t(jump);
+      return 0;
+    }
+    case 31: {
+      int8_t steer = int8_t(I(0)), throttle = int8_t(I(1));
+      float turn = fl(a[2]);
+      int32_t jump = I(3), low = I(4), high = I(5);
+      e->Elemental::setControlSettings(steer, throttle, turn, jump, low, high);
+      out[0] = uint32_t(int32_t(steer)), out[1] = uint32_t(int32_t(throttle)), out[2] = bits(turn);
+      out[3] = uint32_t(jump), out[4] = uint32_t(low), out[5] = uint32_t(high);
+      return 0;
+    }
+    case 32: return e->Elemental::updateMovement(), 0;
+    case 33: return e->Elemental::update();
+    case 34: out[0] = bits(e->getProbeEffect()); return 0;
   }
   return -0x7777;
+}
+
+// An elemental's control orders (ElementalControlData): field04, field08, field0c (bits), throttle, field11 as words.
+PROBE int32_t probe_em_orders(Elemental* e, int32_t set, int32_t* w) {
+  if (e->control == nullptr || e->control->data == nullptr) return -1;
+  ElementalControlData* d = static_cast<ElementalControlData*>(e->control->data);
+  if (set) {
+    d->field04 = w[0], d->field08 = w[1];
+    std::memcpy(&d->field0c, &w[2], 4);
+    d->throttle = int8_t(w[3]), d->field11 = int8_t(w[4]);
+    return 0;
+  }
+  w[0] = d->field04, w[1] = d->field08;
+  std::memcpy(&w[2], &d->field0c, 4);
+  w[3] = d->throttle, w[4] = d->field11;
+  return 0;
+}
+
+// An elemental's actor: gesture, jumpReady, velocity (bits) and jumping as words, read or set.
+PROBE int32_t probe_em_actor(Elemental* e, int32_t set, int32_t* w) {
+  ElementalActor* a = static_cast<ElementalActor*>(e->appearance);
+  if (a == nullptr) return -1;
+  if (set) {
+    a->gesture = w[0], a->jumpReady = w[1];
+    std::memcpy(&a->velocity, &w[2], 4);
+    a->jumping = w[3];
+    return 0;
+  }
+  w[0] = a->gesture, w[1] = a->jumpReady;
+  std::memcpy(&w[2], &a->velocity, 4);
+  w[3] = a->jumping;
+  return 0;
+}
+
+// A control that does nothing (the original's own would run the pilot's brain): its orders the elemental's.
+namespace {
+class IdleControl : public Control {
+ public:
+  int32_t update() override { return 1; }
+};
+}  // namespace
+PROBE void probe_em_standin(Elemental* e) {
+  auto* c = ::new IdleControl;
+  c->object = e;
+  c->data = e->control != nullptr ? e->control->data : nullptr;
+  e->control = c;
 }

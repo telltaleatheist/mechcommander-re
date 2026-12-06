@@ -65,6 +65,8 @@ class Elemental : public Mover {
   void init() override;                                                   // +0x04
   // +0x08 MCX.EXE 2.99.7.2601 @ 0x0065c9b0 ?destroy@Elemental@@UAEXXZ (Elemental::destroy)
   void destroy() override {}
+  // +0x18 MCX.EXE 2.99.7.2601 @ 0x0065dbb0 ?update@Elemental@@UAEJXZ (Elemental::update)
+  int32_t update() override;
   // +0x28 MCX.EXE 2.99.7.2601 @ 0x0065da20 ?getPositionFromHS@Elemental@@UAE?AVvector_3d@@K@Z
   vector_3d getPositionFromHS(uint32_t) override { return position; }
   int32_t init(FitIniFile* file) override;                                // +0x48
@@ -81,6 +83,8 @@ class Elemental : public Mover {
   int32_t canFireWeapons() override { return isJumping(nullptr) == 0 ? 1 : 0; }
   // +0x218 MCX.EXE 2.99.7.2601 @ 0x0065bbd0 ?updatePathLock@Elemental@@UAEXH@Z (Elemental::updatePathLock)
   void updatePathLock(int32_t) override {}
+  // +0x234 MCX.EXE 2.99.7.2601 @ 0x0065d7f0 ?updateMovement@Elemental@@UAEXXZ (Elemental::updateMovement)
+  void updateMovement() override;
   int32_t calcCV(int maximum) override;                                   // +0x268
   // +0x270 MCX.EXE 2.99.7.2601 @ 0x0065e580 ?getBodyState@Elemental@@UAEJXZ (Elemental::getBodyState)
   int32_t getBodyState() override { return 0; }
@@ -93,7 +97,20 @@ class Elemental : public Mover {
   int32_t canJump() override { return jumpRange > 0.0f ? 1 : 0; }
   float getJumpRange(int32_t* numOffsets, int32_t* jumpCost) override;  // +0x340
   int32_t isJumping(vector_3d* goal) override;                            // +0x344
-  // +0x348 to +0x380: Elemental's movement (MC1-110), not declared until it is ported.
+  // +0x36c MCX.EXE 2.99.7.2601 @ 0x0065cb70 ?updateJump@Elemental@@UAEHXZ (Elemental::updateJump)
+  virtual int32_t updateJump();
+  // +0x370 MCX.EXE 2.99.7.2601 @ 0x0065ccf0 ?pivotTo@Elemental@@UAEHXZ (Elemental::pivotTo)
+  virtual int32_t pivotTo();
+  // +0x374 MCX.EXE 2.99.7.2601 @ 0x0065d190 ?updateMoveStateGoal@Elemental@@UAEXXZ (Elemental::updateMoveStateGoal)
+  virtual void updateMoveStateGoal();
+  // +0x378 MCX.EXE 2.99.7.2601 @ 0x0065d1d0 ?updateMovePath@Elemental@@UAEHAAD0AAMAAJ222@Z (Elemental::updateMovePath)
+  virtual int32_t updateMovePath(int8_t& steer, int8_t& throttle, float& turn, int32_t& jump, int32_t& newMode,
+                                 int32_t& low, int32_t& high);
+  // +0x37c MCX.EXE 2.99.7.2601 @ 0x0065d640 ?setNextMovePath@Elemental@@UAEXAADAAJ@Z (Elemental::setNextMovePath)
+  virtual void setNextMovePath(int8_t& throttle, int32_t& jump);
+  // +0x380 MCX.EXE 2.99.7.2601 @ 0x0065d6a0 ?setControlSettings@Elemental@@UAEXAAD0AAMAAJ22@Z (Elemental::setControlSettings)
+  virtual void setControlSettings(int8_t& steer, int8_t& throttle, float& turn, int32_t& jump, int32_t& low,
+                                  int32_t& high);
   // +0x384, the vtable's last: MCX.EXE 2.99.7.2601 @ 0x0065bbe0 ?getThrottle@Elemental@@UAEJXZ (Elemental::getThrottle)
   virtual int32_t getThrottle();
 };

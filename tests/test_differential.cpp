@@ -150,6 +150,7 @@ TEST(diff_scenario) { EXPECT(run_script("test_scenario.py")); }
 TEST(diff_scenario_parts) { EXPECT(run_script("test_scenario_parts.py")); }
 TEST(diff_elementals) { EXPECT(run_script("test_elementals.py")); }
 TEST(diff_marines) { EXPECT(run_script("test_marines.py")); }
+TEST(diff_elemmove) { EXPECT(run_script("test_elemmove.py")); }
 TEST(diff_gvehicles) { EXPECT(run_script("test_gvehicles.py")); }
 TEST(diff_gvmove) { EXPECT(run_script("test_gvmove.py")); }
 TEST(diff_gvnet) { EXPECT(run_script("test_gvnet.py")); }
