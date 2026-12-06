@@ -1,4 +1,3 @@
-// The original's L:\mcx\sprite\Mactor.cpp: MechActor (MC1-52). docs/appearance.md, "Mech appearances".
 #include "sprite/mactor.h"
 
 #include <cmath>
@@ -33,8 +32,6 @@ const int8_t hotSpotFinderArray[28] = {0, 0, 0, 1, 2,  3,  4,  5,  6,  2,  3,  7
                                        10, 11, 12, 13, 14, 15, 16, 17, 18, 11, 10, 0, 19, 19};
 const int8_t mechSpeedStateArray[28] = {0, 0, 0, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1,
                                         1, 1, 2, 2, 1, 1, 2, 0, 0, 0, 0, 0, 0, 0};
-// Row (goal + 9 * state) * 10: the gestures played on the way, -1 ending them (docs/appearance.md has them as a
-// table). Two bytes past the 81 rows, as the exe's.
 const int8_t transitionArray[0x32c] = {
     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 1, 2, -1, -1, -1, -1, -1, -1, -1, -1,
     1, 2, 3, 4, -1, -1, -1, -1, -1, -1, 1, 2, 3, 4, 6, 7, -1, -1, -1, -1,
@@ -85,8 +82,8 @@ const float forceSixteenOtherArray[17] = {5.0f,   27.0f,  49.0f,  71.0f,  93.0f,
 int32_t singleStepMode = 1;
 
 namespace {
-// The exe's pi (its constant at 0x0077c2f0, 3.14159265358200...), a hair short of the true one, so a half turn
-// leaves a sine of 7.8e-12 (docs/appearance.md "Mech appearances"); its quarter at 0x0077c2e0 for 45 degrees.
+// pi 0x0077c2f0
+// pi/4 0x0077c2e0
 constexpr double kPi = 0x1.921fb5443e88cp+1;
 constexpr double kQuarterPi = 0x1.921fb5443e88cp-1;
 }  // namespace
@@ -102,21 +99,17 @@ uint32_t* MechActor::shadowShapes = nullptr;
 int32_t MechActor::numShadows = 0;
 
 namespace {
-// The port's pointers for shadowShapes' entries (the heap's table holds their addresses).
 uint8_t* shadowPtrs[0x80] = {};
-// 1/360 as the exe holds it (0x0077c270).
+// 1/360 0x0077c270
 constexpr double kOneOver360 = 0.0027777777777777779;
-// x87 compares: "below" is C0, which an unordered compare sets too.
 bool below(double a, double b) { return !(a >= b); }
-// 1.0f, or 0.5f at the zoomed-out scale (Camera::getScaleFactor, 0x0063df30, folded in).
 float scaleFactor(const Camera* c) { return c->cameraScale == 1 ? 0.5f : 1.0f; }
 }  // namespace
 
 uint8_t* MechActor::shadowShape(int32_t i) { return (i >= 0 && i < 0x80) ? shadowPtrs[i] : nullptr; }
 
 int32_t MechActor::held(uint32_t offset) const {
-  // FIX (A): the original's +0x124, +0x128, +0x16c and +0x170 are its block's words until something writes them;
-  // the port's object lives beside its block (docs/heaps.md, "Objects in a heap"), so they are kept there.
+  // FIX (A): docs/fixes.md (MechActor::held).
   const uint32_t block = AppearanceType::blockOf(this);
   const int32_t slot = offset == 0x124 ? 0 : offset == 0x128 ? 1 : offset == 0x16c ? 2 : 3;
   if (block == 0) return heldWords[slot];
@@ -136,14 +129,12 @@ void MechActor::setHeld(uint32_t offset, int32_t value) {
 }
 
 const SpriteTreeGesture* MechActor::gestureRecord(int32_t g) const {
-  // The original indexes the table unchecked; every gesture it reaches (0 to 0x1b) is in a mech's table.
   return &type->gestures[g];
 }
 
 float MechActor::facingAngle() const {
   const frame_of_ref f = object->getFrame();
   const vector_3d& i = f.i;
-  // The dot product summed z, y, x; the sum unrounded below -1 (or NaN) gives -1, the stored float above 1 gives 1.
   const double sum = (double(UnitX.z) * i.z + double(UnitX.y) * i.y) + double(UnitX.x) * i.x;
   float dot = float(sum);
   if (below(sum, -1.0)) dot = -1.0f;
@@ -153,7 +144,6 @@ float MechActor::facingAngle() const {
   return degrees;
 }
 
-// init's: each shadow frame read into a block of systemHeap's (0x7f at most; " Too Many shadow Shapes " past that).
 void MechActor::readShadows() {
   if (shadows->getNumPackets() >= 0x80) Fatal(0xffffffff, " Too Many shadow Shapes ", nullptr);
   numShadows = shadows->getNumPackets();
@@ -165,14 +155,14 @@ void MechActor::readShadows() {
     shadowShapes[i] = shape != nullptr && systemHeapRunning() ? systemHeap->addressOf(shape) : 0;
     if (shape == nullptr) Fatal(0xffffffff, " no RAM for shadows ", nullptr);
     shadows->readPacket(i, shape);
-    sprites::registerTable(shape, size_t(size));  // FIX (A): read inside its data (docs/sprites.md)
+    sprites::registerTable(shape, size_t(size));  // FIX (A): docs/fixes.md (MechActor::readShadows).
   }
 }
 
 int32_t MechActor::init(AppearanceType* t, GameObject* obj) {
   appearanceClass = 0x70000000;
   field08 = 0;
-  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
+  object = static_cast<ObjectStandIn*>(obj);
   type = static_cast<SpriteTree*>(t);
   if (t != nullptr) t->addUsers(this);
   leftArmGone = rightArmGone = field134 = 0;
@@ -180,12 +170,10 @@ int32_t MechActor::init(AppearanceType* t, GameObject* obj) {
   paletteIndex = -1;
   destroyed = 0;
   if (shadowShapes == nullptr) {
-    // The shadows, once for all mechs.
     shadowShapes = static_cast<uint32_t*>(systemHeapMalloc(0x200));
     std::memset(shadowShapes, 0, 0x200);
     shadows = new PacketFile;
     if (shadows != nullptr) {
-      // Read from the sprites folder, else the CD's; the names let go in the original's order (the CD's first).
       FullPathFileName name;
       name.init(spritePath, "shadow", ".pak");
       if (shadows->open(name.fullName, READ, 50) == 0) {
@@ -257,7 +245,6 @@ void MechActor::destroy() {
   appearanceTypeList->removeAppearance(type);
 }
 
-// Quirk (kept): with no shadows read the table itself is never freed.
 void MechActor::destroyShadows() {
   if (shadowShapes == nullptr || numShadows == 0) return;
   for (int32_t i = 0; i < numShadows; ++i) {
@@ -287,9 +274,6 @@ float MechActor::getVelocityOfGesture(uint32_t g) {
 
 uint32_t MechActor::getHotSpotIndex(uint32_t g) { return uint32_t(int32_t(hotSpotFinderArray[g])); }
 
-// Refused while a goal waits for the next update, the state already reached, during a transition, the jump
-// before setJumpParameters, and a state outside 0 to 8. A fall back (8) asked for facing away is a fall forward
-// (7) for a mech whose gesture is symmetrical.
 int32_t MechActor::setGestureGoal(int32_t g) {
   if (goalSet != 0) return int32_t(0xeada0005);
   if (g == state) return int32_t(0xeade0001);
@@ -301,7 +285,6 @@ int32_t MechActor::setGestureGoal(int32_t g) {
   }
   const frame_of_ref f = object->getFrame();
   const vector_3d& i = f.i;
-  // This one sums z, x, y and keeps the angle unrounded.
   const double sum = (double(UnitX.z) * i.z + double(UnitX.x) * i.x) + double(UnitX.y) * i.y;
   float dot = float(sum);
   if (below(sum, -1.0)) dot = -1.0f;
@@ -312,14 +295,12 @@ int32_t MechActor::setGestureGoal(int32_t g) {
   const SpriteTreeGesture& rec = type->gestures[g];
   if ((below(facing, 0.0) || facing >= 180.0) && (rec.symmetrical != 0 || rec.armSymmetrical != 0) && g == 8) g = 7;
   transitionStep = 0;
-  // Quirk (kept): the row's index is compared with -1, never the table's entry, so no goal is refused here.
   if ((g + state * 9) * 10 == -1) return int32_t(0xeade0003);
   goal = g;
   goalSet = 1;
   return 0;
 }
 
-// The gun raised for a stand, walk or run gesture whose pose the type has; lowered when let go.
 void MechActor::setCombatMode(int32_t on) {
   const SpriteTreeSpecial* sp = type->special;
   int32_t g = gesture;
@@ -356,8 +337,6 @@ int32_t MechActor::setJumpParameters(const vector_3d& dest, int32_t) {
   return 0;
 }
 
-// The jump's and getting up's speed; a standing or walking gesture's from its start to its end speed by the frame
-// reached; a fall's 0.
 float MechActor::getVelocityMagnitude() {
   const uint32_t g = uint32_t(gesture);
   if (g == 0x14 || g == 0xc || g == 0xd) return jumpVelocity;
@@ -389,7 +368,6 @@ int32_t MechActor::setMovePath(const MovePath* path) {
 
 int32_t MechActor::checkStop() {
   if (field1A8 != 0) return 0;
-  // "Equal" as the x87 has it: NaN too.
   if (!(moveSpeed == 0.0f || std::isnan(moveSpeed))) return 0;
   if (gesture <= 2 || gesture >= 0xc) return 0;
   if (goal >= 7) return 0;
@@ -403,13 +381,12 @@ int32_t calcRotation(float angle, int32_t rotations) {
   } else if (below(a, -180.0)) {
     a += 360.0;
   }
-  if (below(a, 0.0)) a += 360.0;  // NaN counts as below both (x87 C0), as the original's compares
+  if (below(a, 0.0)) a += 360.0;
   int32_t r = int16_t(crt_ftol(std::floor(a * double(rotations + 1) * kOneOver360)));
   if (r >= 32) r = 31;
   return r;
 }
 
-// The bounds grow to take in each part's frame, the first time only; the frame past the last measured as the last.
 int32_t MechActor::recalcBounds(Camera* camera) {
   if (camera == nullptr) return 0;
   const vector_2d pos = object->getScreenPos(camera->id - 1);
@@ -452,8 +429,6 @@ int32_t MechActor::recalcBounds(Camera* camera) {
   return 1;
 }
 
-// In the air, the mech drawn raised by the jump's height table at its frame, and its box moved with it. Quirk
-// (kept): a 45 degree turn of the frame is worked out and never used.
 void MechActor::renderJump() {
   if (jumpHeights == nullptr) return;
   const frame_of_ref f = object->getFrame();
@@ -501,7 +476,6 @@ void MechActor::renderJump() {
   lowerRightY = float(s2 * shapeHeight + Y);
 }
 
-// The frame (i, j) turned half round, with float math (the stand gestures').
 void MechActor::turnFrameAround() {
   frame_of_ref f = object->getFrame();
   const float s = float(std::sin(kPi));
@@ -517,7 +491,6 @@ void MechActor::turnFrameAround() {
   object->setFrame(f);
 }
 
-// The same with the sine unrounded in some of the sums (getting up's).
 void MechActor::turnFrameAroundExtended() {
   frame_of_ref f = object->getFrame();
   const double s = std::sin(kPi);
@@ -548,7 +521,6 @@ int32_t MechActor::render(int32_t depth) {
   shapes[0] = type->getGesture(gesture, 0, facing, facing, flips[0], rates[0], field08, use90);
   shapes[1] = type->getGesture(pose, 1, float(double(facing) + t), facing, flips[1], rates[1], field08, use90);
   const bool armSym = type->gestures[gesture].armSymmetrical != 0;
-  // The part-2 arm: wrapped unrounded for the mirror test, drawn at the float.
   const double aRaw = (double(facing) + L) + t;
   const float aF = float(aRaw);
   double aWrapped = aRaw;
@@ -564,7 +536,6 @@ int32_t MechActor::render(int32_t depth) {
     shapes[2] = leftArmGone != 0 ? nullptr
                                  : type->getGesture(pose, 2, aF, facing, flips[2], rates[2], field08, use90);
   }
-  // The part-3 arm: wrapped through a float.
   const float bF = float((double(facing) + R) + t);
   float bWrapped = bF;
   if (bF > 180.0) {
@@ -578,18 +549,16 @@ int32_t MechActor::render(int32_t depth) {
   } else if (rightArmGone != 0) {
     shapes[3] = nullptr;
   } else {
-    // Quirk (kept): asked twice, for the gesture and then for the pose (the same when no pose is held).
     shapes[3] = type->getGesture(gesture, 3, bF, facing, flips[3], rates[3], field08, use90);
     shapes[3] = type->getGesture(pose, 3, bF, facing, flips[3], rates[3], field08, use90);
   }
   if (destroyed != 0) shapes[1] = nullptr;
 
-  // The shadow, under everything.
   ElementList->openGroup(int16_t(crt_ftol(std::floor(-double(origY)))), 1);
   {
     uint8_t* shadow = shadowShape(0);
     const int32_t rot = calcRotation(facing, 0x20);
-    // FIX (A): no shadow file read leaves no frame; the original draws from address 0. Nothing is drawn.
+    // FIX (A): docs/fixes.md (MechActor::render).
     if (shadow != nullptr) {
       auto* e = new VFXElement(shadow, origX, origY, rot, 0, nullptr, 0, use90PixelSprite != 0 ? 1 : 0);
       std::strcpy(e->name, use90PixelSprite != 0 ? "mshad2" : "mshad1");
@@ -609,7 +578,6 @@ int32_t MechActor::render(int32_t depth) {
     firing = fires ? 1 : 0;
     const bool noPose = gunUp == 0 && raisingGun == 0 && loweringGun == 0;
     const SpriteTreeGesture& rec = type->gestures[g];
-    // A mirrored part on the same step as its partner is put half a gesture on, so the two don't move together.
     if (fires && flips[p] != 0) {
       bool same = false;
       if (rec.armSymmetrical == 0) {
@@ -648,7 +616,7 @@ int32_t MechActor::render(int32_t depth) {
     if (mech == nullptr) {
       std::strcpy(e->type, "unknown");
     } else {
-      // FIX (A): only the element's 8 bytes (as ArmAppearance's); no type number is that long.
+      // FIX (A): docs/fixes.md (MechActor::render).
       char number[16];
       std::snprintf(number, sizeof(number), "%i", static_cast<ObjectStandIn*>(mech)->standInType()->objectTypeNum);
       std::memcpy(e->type, number, sizeof(e->type));
@@ -713,8 +681,6 @@ int32_t MechActor::update() {
   }
   const char* table = type->transitions != nullptr ? type->transitions : reinterpret_cast<const char*>(transitionArray);
   if (goal != -1 && inTransition == 0 && nextGesture == -1) {
-    // A goal's transition starts: its first gesture at once when going to a fall (goal 7 or 8), else at the end of
-    // the one playing.
     inTransition = 1;
     transitionStep = 0;
     nextGesture = int8_t(table[(goal + 9 * state) * 10]);
@@ -731,7 +697,6 @@ int32_t MechActor::update() {
     const int32_t g0 = goal;
     nextGesture = int8_t(table[(g0 + 9 * state) * 10 + transitionStep]);
     if (nextGesture == -1) {
-      // The goal reached (the jump's ends standing).
       state = g0 == 6 ? 1 : g0;
       goal = -1;
       inTransition = 0;
@@ -843,11 +808,9 @@ int32_t MechActor::update() {
         gunReset();
         break;
       case 0x14: {
-        // The jump: its direction and distance to the goal, its height table, the frames it is in the air, and
-        // its speed over them.
         jumping = 1;
         jumpReady = 0;
-        // FIX (A): a mech with no pilot (the stand-in's) skips it; every mech in the game has one.
+        // FIX (A): docs/fixes.md (MechActor::update).
         if (MechWarriorStandIn* pilot = obj->standInPilot(); pilot != nullptr && pilot->field964 == 4)
           pilot->fieldA74 = 2;
         const vector_3d pos = obj->getPosition();
@@ -871,8 +834,7 @@ int32_t MechActor::update() {
         const SpriteTreeGesture& jump = type->gestures[0x14];
         bool fell = false, rose = false;
         for (int32_t i = 0; i < int32_t(jump.numFrames); ++i) {
-          // FIX (A): a mech without a height table (none in the game jumps) reads as flat; the original reads
-          // address 4 on.
+          // FIX (A): docs/fixes.md (MechActor::update).
           const double diff = (i == 0 || jumpHeights == nullptr) ? 0.0 : double(jumpHeights[i]) - jumpHeights[i - 1];
           if (below(diff, 0.0) && !fell) fell = true;
           if (!below(diff, 0.0) && !rose && fell) {
@@ -966,7 +928,6 @@ int32_t MechActor::update() {
     frames[0] = 0;
     if (noPose) frames[1] = frames[2] = frames[3] = 0;
   } else if (inTransition == 0 && (g == 0x17 || g == 0x18)) {
-    // Lying destroyed: the last frame.
     const int32_t last = int32_t(type->gestures[g].numFrames - 1);
     frames[0] = frames[1] = frames[2] = frames[3] = last;
     lastFrameHeld = 1;
@@ -980,7 +941,6 @@ int32_t MechActor::update() {
       stepTime = float(time);
       if (!below(time, period)) {
         steps = crt_ftol(time * rates[0]);
-        // Quirk (kept): the time left is the time over the steps, less one step's period.
         stepTime = float(time / steps - period);
       }
       if (frames[0] == 10 && (g == 0xe || g == 0xf)) {
@@ -994,7 +954,7 @@ int32_t MechActor::update() {
     for (int32_t n = 0; n < 4; ++n) {
       const uint32_t p = order[n];
       if (p != 0) {
-        if (gunUp != 0 && raisingGun == 0 && loweringGun == 0) continue;  // held up: the arms don't move
+        if (gunUp != 0 && raisingGun == 0 && loweringGun == 0) continue;
         if (raisingGun != 0) {
           frames[p] += steps;
           if (frames[p] >= int32_t(type->gestures[0x1b].numFrames)) {
@@ -1026,7 +986,6 @@ int32_t MechActor::update() {
           stepNow = 1;
           frames[p] = int32_t(count - 1);
           if (gesture == 0x14) {
-            // Landed.
             jumping = 0;
             state = 1;
             if (MechWarriorStandIn* pilot = obj->standInPilot(); pilot != nullptr && pilot->field964 == 4)
@@ -1035,7 +994,6 @@ int32_t MechActor::update() {
         }
       }
       if (inTransition != 0) {
-        // Some transitions go on from a set frame, not the gesture's end.
         const SpriteTreeSpecial* sp = type->special;
         if (gesture == 4 && nextGesture == 6) stepNow = frames[p] >= int32_t(sp->walkToWRFrame) ? 1 : 0;
         if (gesture == 4 && nextGesture == 5 && int32_t(sp->walkToWSFrame) != -1)
@@ -1055,7 +1013,6 @@ int32_t MechActor::update() {
     }
   }
 
-  // The arms drawn behind the torso on the side facing away.
   order[0] = 0;
   order[1] = 2;
   order[2] = 1;
@@ -1075,7 +1032,6 @@ int32_t MechActor::update() {
   return 1;
 }
 
-// The health bar over the mech: green, yellow or red by its effectiveness, its length the share left.
 void MechActor::drawBars() {
   const float s = eye->cameraScale == 1 ? 0.5f : 1.0f;
   const float width = float(double(s) * 38.0);
@@ -1094,7 +1050,7 @@ void MechActor::drawBars() {
     color = share <= 0.2 ? 0x103 : 0x102;
   }
   ElementList->openGroup(-50000, 1);
-  PolyElementData data{};  // FIX (A): the fields the original leaves as stack bytes cleared (the draw reads none)
+  PolyElementData data{};  // FIX (A): docs/fixes.md (MechActor::drawBars).
   data.statusBar = 1;
   data.statusBarColor = uint32_t(color);
   data.vertices[0].vx = uint32_t(int32_t(int16_t(crt_ftol(std::floor(double(barX) - 1.0)))));
@@ -1115,8 +1071,6 @@ void DrawBox(float left, float top, float right, float bottom) {
   ElementList->add(new LineElement({left, top}, {left, bottom}, 0x10, nullptr, -50000, -1));
 }
 
-// For each enemy mech it could hit: a circle round this mech and a line toward that one, as long as the damage
-// expected. Never called; preserved (debug).
 void MechActor::drawTargetDamage() {
   ObjectStandIn* self = object;
   if (self == nullptr || self->objectClass != 2) return;
@@ -1126,7 +1080,7 @@ void MechActor::drawTargetDamage() {
   const double dx0 = double(upperLeftX) - lowerRightX;
   const double dy0 = double(upperLeftY) - lowerRightY;
   const float radius = float(std::sqrt(dx0 * dx0 + dy0 * dy0) * 0.375f);
-  // FIX (A): no list (none before step 5) is none to walk.
+  // FIX (A): docs/fixes.md (MechActor::drawTargetDamage).
   if (list == nullptr) return;
   for (auto* target = static_cast<ObjectStandIn*>(list->head); target != nullptr;
        target = static_cast<ObjectStandIn*>(target->queueNext)) {

@@ -1,5 +1,3 @@
-// The original's L:\mcx\sprite\Bactor.cpp: VFXBuildingAppearanceType and VFXBuildingAppearance (docs/appearance.md).
-// docs/appearance.md.
 #include "sprite/bactor.h"
 
 #include <cmath>
@@ -46,8 +44,6 @@ void VFXBuildingAppearanceType::removeShape(Shape* shape) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00639e20 ?loadIniFile@VFXBuildingAppearanceType@@QAEJPAVFile@@K@Z (VFXBuildingAppearanceType::loadIniFile)
-// Main Info's NumFrames; AnimationInfo's NumAnimStates and each AnimState<n>'s numFrames and frameRate (none
-// when the block is missing).
 int32_t VFXBuildingAppearanceType::loadIniFile(PacketFile* file, uint32_t size) {
   FitIniFile fit;
   int32_t result = fit.open(file, size, 50);
@@ -77,7 +73,6 @@ int32_t VFXBuildingAppearanceType::loadIniFile(PacketFile* file, uint32_t size) 
   return 0;
 }
 
-// A packet's frame, read when first asked for (getShape and getTileShape's common end).
 Shape* VFXBuildingAppearanceType::frameAt(uint32_t packet) {
   Shape* shape = shapes[int32_t(packet)];
   if (shape != nullptr) {
@@ -91,7 +86,6 @@ Shape* VFXBuildingAppearanceType::frameAt(uint32_t packet) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00639fc0 ?getShape@VFXBuildingAppearanceType@@QAEPAVShape@@K@Z (VFXBuildingAppearanceType::getShape)
-// Frame `frame` of the building itself: packet 12 on (the first 12 are its tile frames).
 Shape* VFXBuildingAppearanceType::getShape(uint32_t frame) {
   const uint32_t packet = frame + 0xc;
   if (numShapes <= packet) return nullptr;
@@ -99,7 +93,6 @@ Shape* VFXBuildingAppearanceType::getShape(uint32_t frame) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0063a030 ?getTileShape@VFXBuildingAppearanceType@@QAEPAVShape@@K@Z (VFXBuildingAppearanceType::getTileShape)
-// Tile frame `tile` (0 to 9).
 Shape* VFXBuildingAppearanceType::getTileShape(uint32_t tile) {
   if (tile > 9) return nullptr;
   if (numShapes <= tile) return nullptr;
@@ -107,7 +100,6 @@ Shape* VFXBuildingAppearanceType::getTileShape(uint32_t tile) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0063a0b0 ?destroy@VFXBuildingAppearanceType@@UAEXXZ (VFXBuildingAppearanceType::destroy)
-// Quirk (kept): the animation states' block stays taken.
 void VFXBuildingAppearanceType::destroy() {
   for (int32_t i = 0; i < int32_t(numShapes); ++i) {
     spriteManager->clearOwnerAt(shapes.words[i]);
@@ -117,8 +109,6 @@ void VFXBuildingAppearanceType::destroy() {
   shapes.forget();
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// VFXBuildingAppearance
 
 int32_t VFXBuildingAppearance::init(AppearanceType* t, GameObject* obj) {
   table = nullptr;
@@ -132,8 +122,7 @@ int32_t VFXBuildingAppearance::init(AppearanceType* t, GameObject* obj) {
 }
 
 uint32_t VFXBuildingAppearance::tile() const {
-  // FIX (A): the original's +0x88 is its block's word; the port's object lives beside its block (docs/heaps.md,
-  // "Objects in a heap"), so the word is kept there.
+  // FIX (A): docs/fixes.md (VFXBuildingAppearance::tile).
   const uint32_t block = AppearanceType::blockOf(this);
   if (block == 0) return tileWord;
   uint32_t word;
@@ -150,7 +139,6 @@ void VFXBuildingAppearance::setTile(uint32_t t) {
   std::memcpy(AppearanceTypeList::appearanceHeap->at(block + 0x88), &t, 4);
 }
 
-// A captured building's select box starts flashing (once). Always 1.
 int32_t VFXBuildingAppearance::update() {
   if (field08 != 0 && object->isCaptured() && flashed == 0 && flashing == 0) {
     flashing = 1;
@@ -159,7 +147,6 @@ int32_t VFXBuildingAppearance::update() {
   return 1;
 }
 
-// The damage's low 4 bits pick the frame (the last when past it); the tile, when 10 or more, becomes 0.
 void VFXBuildingAppearance::setDamageLvl(uint32_t damage) {
   damageSet = 1;
   damageFrame = damage & 0xf;
@@ -167,9 +154,6 @@ void VFXBuildingAppearance::setDamageLvl(uint32_t damage) {
   if (tile() >= 10) setTile(0);
 }
 
-// The damage frame's size (and, when it has one, the tile's), then the bounds on the eye's screen: the stored
-// bounds are the damage frame's, the test for being on screen uses both frames'. 1 when on it (else 0, or the last
-// frame's packed size, as VFXAppearance's). The camera passed isn't read.
 int32_t VFXBuildingAppearance::recalcBounds(Camera* /*camera*/) {
   int32_t result = 0;
   float tileLeft = shapeLeft, tileTop = shapeTop, tileWidth = shapeWidth, tileHeight = shapeHeight;
@@ -204,14 +188,12 @@ int32_t VFXBuildingAppearance::recalcBounds(Camera* /*camera*/) {
     x = double(offsetX) * scale + x;
     y = float(double(offsetY) * scale + y);
   }
-  // The left edge stays unrounded for the right's sum, the top rounded (as the original's FPU stack has them).
   const double left = double(scale) * shapeLeft + x;
   upperLeftX = float(left);
   const float top = float(double(scale) * shapeTop + y);
   upperLeftY = top;
   lowerRightX = float(double(scale) * shapeWidth + left);
   lowerRightY = float(double(scale) * shapeHeight + top);
-  // Both frames together: the least corner, the greatest size.
   const float minLeft = tileLeft < shapeLeft ? tileLeft : shapeLeft;
   const float minTop = tileTop < shapeTop ? tileTop : shapeTop;
   const float maxWidth = tileWidth > shapeWidth ? tileWidth : shapeWidth;
@@ -226,8 +208,6 @@ int32_t VFXBuildingAppearance::recalcBounds(Camera* /*camera*/) {
   return 1;
 }
 
-// Building::update's, for a type with no extent radius. The collision box: the frame's (as last drawn, its numbered
-// frame clamped) from the building's draw offset, unscaled.
 void VFXBuildingAppearance::calcCollideBounds() {
   float offsetX = 0, offsetY = 0;
   int32_t dx = 0, dy = 0;
@@ -252,8 +232,6 @@ void VFXBuildingAppearance::calcCollideBounds() {
   lowerRightY = float(double(int16_t(res)) + upperLeftY);
 }
 
-// The tile frame under all else (group 20000000), then the damage frame at the building's depth. Zoomed out, each
-// draws its frame 1 (the half-size picture). Then the bars, the selection and a captured building's flashing box.
 int32_t VFXBuildingAppearance::render(int32_t /*depth*/) {
   const int32_t camera = eye->id - 1;
   int32_t offsetX = 0, offsetY = 0;
@@ -278,7 +256,6 @@ int32_t VFXBuildingAppearance::render(int32_t /*depth*/) {
   if (shape != nullptr && shape->frameList != nullptr) {
     const float y = screenPos.y;
     if (field94 != -1) {
-      // A script's setanimation has set it (MC1-66).
       const int32_t count = VFX_shape_count(shape->frameList);
       if (count <= currentFrame) currentFrame = count - 1;
       ElementList->openGroup(crt_ftol(-double(y)), 1);
@@ -317,11 +294,8 @@ int32_t VFXBuildingAppearance::render(int32_t /*depth*/) {
   return 0;
 }
 
-// Only the type's user is let go: the type isn't removed from the list (VFXAppearance's destroy, run next by the
-// destructor, does that).
 void VFXBuildingAppearance::destroy() { type->removeUsers(this); }
 
-// VFXAppearance's health bar, for any object (no class test), the box from the building type's Bounds.
 void VFXBuildingAppearance::drawBars() {
   double left, top;
   float right;
@@ -345,7 +319,7 @@ void VFXBuildingAppearance::drawBars() {
   ObjectStandIn* obj = object;
   if (obj == nullptr) return;
   ElementList->openGroup(-50000, 1);
-  PolyElementData data{};  // FIX (A): the fields the original leaves as stack bytes cleared (the draw reads none)
+  PolyElementData data{};  // FIX (A): docs/fixes.md (VFXBuildingAppearance::drawBars).
   data.statusBar = 1;
   data.statusBarColor = 0x101;
   data.vertices[0].vx = uint32_t(crt_ftol(double(barX) - 1.0));

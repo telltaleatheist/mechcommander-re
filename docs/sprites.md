@@ -314,3 +314,18 @@ sets up `sscanf`'s `%f`; without it, the runtime reports R6002.
 line stops after that many tables and tiles.
 
 ## The sprite and shape code's comments (`src/Vfx/` shapes and canvas, MC1-141)
+
+## The shape reader's comments (`src/sprite/vfxshape.*`, MC1-141)
+
+Struct fields (the offset and what the header says the field holds):
+
+### Shape (`vfxshape.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `frameList` | +0x00 | the shape table |
+| `stupidHeader` | +0x04 | the file's own start when a 6-byte head comes before the table |
+
+Functions not named above:
+
+- `Shape::destroy` (0x006b4f00): Its owner forgets it, then its block goes back to the shape heap: the whole block when a 6-byte head came first. Quirk (kept): a table init dropped (-3, -4) frees nothing, its block staying taken.

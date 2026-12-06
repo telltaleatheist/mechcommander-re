@@ -1,4 +1,3 @@
-// The original's L:\mcx\sprite\armactor.cpp: ArmAppearanceType and ArmAppearance (MC1-48). docs/appearance.md.
 #include "sprite/armactor.h"
 
 #include <cmath>
@@ -22,7 +21,6 @@
 #include "sprite/vfxshape.h"
 
 // MCX.EXE 2.99.7.2601 @ 0x006392e0 ?init@ArmAppearanceType@@UAEJPAVFile@@KJ@Z (ArmAppearanceType::init)
-// The FIT file, a cleared table for each frame of its shape packet; a type to keep has every frame read now.
 int32_t ArmAppearanceType::init(PacketFile* file, uint32_t size, int32_t keepIt) {
   const int32_t result = loadIniFile(file, size);
   if (result != 0) return result;
@@ -46,15 +44,12 @@ void ArmAppearanceType::removeShape(Shape* shape) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006393c0 ?preloadGestures@ArmAppearanceType@@QAEXXZ (ArmAppearanceType::preloadGestures)
-// Every frame read, stamped turn 0.
 void ArmAppearanceType::preloadGestures() {
   for (int32_t i = 0; i < int32_t(numShapes); ++i)
     shapes.set(i, spriteManager->getShapeData(appearanceNum & 0xffffff, uint32_t(i), 0, this, 0));
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00639400 ?loadIniFile@ArmAppearanceType@@QAEJPAVFile@@K@Z (ArmAppearanceType::loadIniFile)
-// The State block's NumFrames, FrameRate, BasePacketNumber, NumRotations, Symmetrical, and CheckForHeader (1 when
-// missing).
 int32_t ArmAppearanceType::loadIniFile(PacketFile* file, uint32_t size) {
   FitIniFile fit;
   int32_t result = fit.open(file, size, 50);
@@ -74,9 +69,6 @@ int32_t ArmAppearanceType::loadIniFile(PacketFile* file, uint32_t size) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006395a0 ?getShape@ArmAppearanceType@@QAEPAVShape@@JJAAMAAH@Z (ArmAppearanceType::getShape)
-// The frame facing `rotation` degrees (brought into -180..180): NumRotations + 1 steps of the circle. A
-// symmetrical arm draws a negative rotation as the positive one mirrored (`flip` set to 1, never cleared here);
-// another adds 360, and stops at frame 31 past 180.
 Shape* ArmAppearanceType::getShape(int32_t rotation, int32_t, float& frameRate, int32_t& flip) {
   ArmActorData& d = *data;
   if (d.numFrames == 0) return nullptr;
@@ -100,7 +92,7 @@ Shape* ArmAppearanceType::getShape(int32_t rotation, int32_t, float& frameRate, 
   if (eye != nullptr) scale = eye->cameraScale == 1 ? 0.5f : 1.0f;
   const int32_t packet = int32_t(d.basePacket) + frame;
   if (packet >= int32_t(numShapes)) return nullptr;
-  // FIX (A): a packet before the table is none; the original reads the heap block's header as a frame.
+  // FIX (A): docs/fixes.md (ArmAppearanceType::getShape).
   if (packet < 0) return nullptr;
   Shape* shape = shapes[packet];
   if (shape != nullptr) {
@@ -126,12 +118,11 @@ void ArmAppearanceType::destroy() {
   data = nullptr;
 }
 
-// ---- ArmAppearance (MC1-48): docs/appearance.md, "Arm appearances" ----
 
 int32_t ArmAppearance::init(AppearanceType* t, GameObject* obj) {
   appearanceClass = 0x70000000;
   field08 = 0;
-  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
+  object = static_cast<ObjectStandIn*>(obj);
   type = static_cast<ArmAppearanceType*>(t);
   if (t != nullptr) t->addUsers(this);
   currentShape = nullptr;
@@ -150,8 +141,6 @@ int32_t ArmAppearance::init(AppearanceType* t, GameObject* obj) {
   return 0;
 }
 
-// The frame's bounds grow to take it in, every call (unlike PU's, not only the first); the frame past the last is
-// measured as the last.
 int32_t ArmAppearance::recalcBounds(Camera* camera) {
   if (camera == nullptr) return 0;
   const vector_2d pos = object->getScreenPos(camera->id - 1);
@@ -176,7 +165,6 @@ int32_t ArmAppearance::recalcBounds(Camera* camera) {
     boundsSet = 1;
   }
   const double scale = eye->cameraScale == 1 ? 0.5 : 1.0;
-  // Each edge stored, the bottom compared as the FPU holds it, unrounded.
   const float left = float(scale * shapeLeft + x);
   upperLeftX = left;
   const float top = float(scale * shapeTop + y);
@@ -198,11 +186,9 @@ int32_t ArmAppearance::render(int32_t depth) {
   }
   ObjectStandIn* obj = object;
   screenPos = obj->getScreenPos(eye->id - 1);
-  // The facing's angle from UnitX, the dot product summed z, x, y (as the code has it).
   const frame_of_ref f = obj->getFrame();
   const vector_3d& i = f.i;
   const double sum = (double(UnitX.z) * i.z + double(UnitX.x) * i.x) + double(UnitX.y) * i.y;
-  // The x87's compares: the sum unrounded below -1 (or NaN) gives -1; the stored float above 1 gives 1.
   float dot = float(sum);
   if (!(sum >= -1.0)) dot = -1.0f;
   if (dot > 1.0) dot = 1.0f;
@@ -212,7 +198,6 @@ int32_t ArmAppearance::render(int32_t depth) {
   currentShape = type->getShape(crt_ftol(degrees), 0, frameRate, flip);
   if (events.drawTerrainGrid != 0) drawSelectBox(0xfd);
 
-  // The recolor table: none, as init's -1 is never changed.
   uint8_t* table = nullptr;
   if (paletteIndex != -1 && paletteIndex >= 0)
     table = gamePalette->fadeTables + ((uint32_t(paletteIndex) + uint32_t(gamePalette->numBitmapHazeLevels) * 2) << 8);
@@ -220,16 +205,13 @@ int32_t ArmAppearance::render(int32_t depth) {
   if (currentShape != nullptr && currentShape->frameList != nullptr) {
     auto* e = new VFXElement(currentShape->frameList, screenPos.x, screenPos.y, currentFrame, flip, table, 0, 0);
     std::strcpy(e->name, "armweap");
-    // (getObjectType's number: a bullet's or projectile laser's own type; a mover's stand-in's, until the movers)
     auto* standIn = dynamic_cast<ObjectStandIn*>(owner);
     ObjectType* ownerType = owner != nullptr && standIn == nullptr ? owner->getObjectType() : nullptr;
-    // FIX (A): an owner with no type (a bare init() leaves one; never in play) as no owner: the original reads its
-    // number through the null type.
+    // FIX (A): docs/fixes.md (ArmAppearance::render).
     if (owner == nullptr || (standIn == nullptr && ownerType == nullptr)) {
       std::strcpy(e->type, "unknown");
     } else {
-      // The owner's type number. FIX (A): only the element's 8 bytes; a number of 8 or more characters (no object
-      // type has one) runs past the element in the original.
+      // FIX (A): docs/fixes.md (ArmAppearance::render).
       const int32_t typeNum = standIn != nullptr ? standIn->standInType()->objectTypeNum : ownerType->objTypeNum;
       char number[16];
       std::snprintf(number, sizeof(number), "%i", typeNum);
@@ -240,7 +222,6 @@ int32_t ArmAppearance::render(int32_t depth) {
   return 0;
 }
 
-// The animation stepped by the time passed; at its last frame it stays there (0 returned).
 int32_t ArmAppearance::update() {
   if (currentFrame == -1) currentFrame = 0;
   const ArmActorData* d = type->data;

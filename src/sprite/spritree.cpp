@@ -1,5 +1,3 @@
-// The original's L:\mcx\sprite\Spritree.cpp: SpriteTree, the mechs' appearance type.
-// docs/appearance.md.
 #include "sprite/spritree.h"
 
 #include "sprite/mactor.h"
@@ -20,13 +18,10 @@ const uint32_t packetFinderArray[28] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  4,  
                                         12, 13, 14, 15, 16, 17, 18, 19, 20, 13, 12, 0,  21, 22};
 
 namespace {
-// Where each part's frames start in the table, and the part's number in the sprite manager's mech files.
 constexpr int32_t kLegBase = 0, kTorsoBase = 0xcf, kRightArmBase = 0x3af, kLeftArmBase = 0x68f;
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x00641660 ?init@SpriteTree@@UAEJPAVFile@@KJ@Z (SpriteTree::init)
-// The FIT file, then the cleared table of 0x96f frames. Quirk (kept): the table is made even when the FIT file
-// failed, and the FIT's error returned after; `keepIt` isn't looked at.
 int32_t SpriteTree::init(PacketFile* file, uint32_t size, int32_t) {
   preloaded = 0;
   const int32_t result = loadIniFile(file, size);
@@ -50,16 +45,11 @@ void SpriteTree::removeShape(Shape* shape) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00641720 ?preloadGestures@SpriteTree@@QAEXJM@Z (SpriteTree::preloadGestures)
-// Gestures 2, 4 and 7, once: each part's frames read while the shape heap is more than half free, else only
-// touched (the 90 pixel packet looked up and read, docs/sprites.md). Quirks (kept): the legs' 9 frames are
-// counted from packet * (the count the previous gesture's left arm used, 9 for the first), and the torso's
-// count (17 symmetrical, else 32) keeps the previous gesture's arms' symmetry once any was set.
 void SpriteTree::preloadGestures(int32_t, float) {
   if (preloaded != 0) return;
   static const int32_t kGestures[3] = {2, 4, 7};
   int32_t stride = 9;
   uint32_t symmetric = 0;
-  // A part's frames, `count` of them, from the gesture's packet times `stride`.
   auto part = [&](uint32_t fileNum, int32_t partNum, int32_t base, int32_t gesture, int32_t count) {
     for (int32_t i = 0; i < count; ++i) {
       if (fileNum == 0xffffffff || spriteManager == nullptr) continue;
@@ -91,8 +81,6 @@ void SpriteTree::preloadGestures(int32_t, float) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00641a90 ?loadIniFile@SpriteTree@@QAEJPAVFile@@K@Z (SpriteTree::loadIniFile)
-// Main Info's Name and the four parts' file numbers, Parts' NumParts, SpecialInfo, the TransitionTable (when
-// there), and each Gestures<n>.
 int32_t SpriteTree::loadIniFile(PacketFile* file, uint32_t size) {
   FitIniFile fit;
   int32_t result = fit.open(file, size, 50);
@@ -131,7 +119,6 @@ int32_t SpriteTree::loadIniFile(PacketFile* file, uint32_t size) {
   if (result != 0) return result;
   if (fit.readIdULong("walk_to_w_s_frame", s.walkToWSFrame) != 0) s.walkToWSFrame = 0xffffffff;
   if (fit.readIdULong("s_w_to_walk_frame", s.sWToWalkFrame) != 0) s.sWToWalkFrame = 0xffffffff;
-  // The optional flags: each read into a cleared local, then stored.
   auto flag = [&](const char* id) {
     uint32_t v = 0;
     fit.readIdULong(id, v);
@@ -168,7 +155,6 @@ int32_t SpriteTree::loadIniFile(PacketFile* file, uint32_t size) {
     if (result == 0) result = fit.readIdULong("NumFrames", g.numFrames);
     if (result == 0) result = fit.readIdFloat("FrameRate", g.frameRate);
     if (result == 0) result = fit.readIdULong("BasePacketNumber", g.basePacket);
-    // NumParts of them: the data's types all have 4 (docs/appearance.md).
     if (result == 0) result = fit.readIdUCharArray("NumRotations", g.numRotations, info->numParts);
     if (result == 0) result = fit.readIdUChar("Symmetrical", g.symmetrical);
     if (result != 0) return result;
@@ -184,14 +170,12 @@ int32_t SpriteTree::loadIniFile(PacketFile* file, uint32_t size) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00642230 ?setGesture@SpriteTree@@QAEXJJMMAAHAAM@Z (SpriteTree::setGesture)
-// getGesture's start without the frame: `flip` and `frameRate` (its size: a backward gesture's rate is
-// negative) for `part` facing `rotation`. The original goes on to work out the frame and throws it away.
 void SpriteTree::setGesture(int32_t gesture, int32_t part, float rotation, float, int32_t& flip, float& frameRate) {
   flip = 0;
   frameRate = 0.0f;
   const SpriteTreeGesture& g = gestures[gesture];
   if (g.numFrames == 0) return;
-  double r = rotation;  // kept on the FPU stack here, never stored as a float
+  double r = rotation;
   if (r > 180.0) {
     r = r - 180.0 - 180.0;
   } else if (r < -180.0) {
@@ -208,11 +192,6 @@ void SpriteTree::setGesture(int32_t gesture, int32_t part, float rotation, float
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00642340 ?getGesture@SpriteTree@@QAEPAVShape@@JJMMAAHAAMHH@Z (SpriteTree::getGesture)
-// Part `part`'s frame (0 legs, 1 torso, 2 left arm, 3 right arm) of `gesture` facing `rotation` degrees, from
-// the mech's packet file for that part (the 90 pixel one when `use90`). The legs and a symmetrical torso or arm
-// draw a negative rotation as the positive one mirrored (`flip`; not for the first frame or the one facing
-// straight back); the rest add 360, and stop at frame 31. Gestures 14-19 and 21-24 have a frame for every 4
-// steps only. Read when first asked for; nullptr when the part has no file.
 Shape* SpriteTree::getGesture(int32_t gesture, int32_t part, float rotation, float, int32_t& flip, float& frameRate,
                               int32_t, int32_t use90) {
   flip = 0;
@@ -255,7 +234,7 @@ Shape* SpriteTree::getGesture(int32_t gesture, int32_t part, float rotation, flo
     else if (frame < 22) step = 20;
     else step = frame > 25 ? 28 : 24;
   }
-  // FIX (A): a gesture past the packet table (28 of them) has no frame; the original reads the strings after it.
+  // FIX (A): docs/fixes.md (SpriteTree::getGesture).
   if (gesture < 0 || gesture >= 28) return nullptr;
   const uint32_t finder = packetFinderArray[gesture];
   uint32_t fileNum = 0;
@@ -280,8 +259,7 @@ Shape* SpriteTree::getGesture(int32_t gesture, int32_t part, float rotation, flo
   }
   if (fileNum == 0xffffffff || spriteManager == nullptr) return nullptr;
   const int32_t index = base + int32_t(packet);
-  // FIX (A): a frame past the table is none (a part of more than 32 rotations, or a gesture's step past 31); the
-  // original reads and writes the heap past it. Gesture 27's 32nd frame of the left arm is the table's last.
+  // FIX (A): docs/fixes.md (SpriteTree::getGesture).
   if (index < 0 || index >= numShapes) return nullptr;
   Shape* shape = shapes[index];
   if (shape != nullptr) {
@@ -294,7 +272,6 @@ Shape* SpriteTree::getGesture(int32_t gesture, int32_t part, float rotation, flo
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00642740 ?destroy@SpriteTree@@UAEXXZ (SpriteTree::destroy)
-// Its frames are left to the sprite manager, ownerless; its blocks freed.
 void SpriteTree::destroy() {
   for (int32_t i = 0; i < numShapes; ++i) {
     spriteManager->clearOwnerAt(shapes.words[i]);

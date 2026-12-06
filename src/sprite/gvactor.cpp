@@ -1,4 +1,3 @@
-// The original's L:\mcx\sprite\Gvactor.cpp: GVAppearanceType. GVAppearance (MC1-48). docs/appearance.md.
 #include "sprite/gvactor.h"
 
 #include <cmath>
@@ -25,7 +24,6 @@
 #include "sprite/vfxshape.h"
 
 // MCX.EXE 2.99.7.2601 @ 0x0063b200 ?init@GVAppearanceType@@UAEJPAVFile@@KJ@Z (GVAppearanceType::init)
-// The FIT file, then a cleared table for each frame of its shape packet. Nothing is read ahead.
 int32_t GVAppearanceType::init(PacketFile* file, uint32_t size, int32_t keepIt) {
   const int32_t result = loadIniFile(file, size);
   if (result != 0) return result;
@@ -49,8 +47,6 @@ void GVAppearanceType::removeShape(Shape* shape) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0063b2d0 ?loadIniFile@GVAppearanceType@@QAEJPAVFile@@K@Z (GVAppearanceType::loadIniFile)
-// Main Info's NumParts and TurretOffset, then States: NumStates must be 3 or 4 (else -0x1525fff2), and each
-// State<n>'s State, NumFrames, FrameRate, BasePacketNumber, NumRotations. The table (4 states) isn't cleared.
 int32_t GVAppearanceType::loadIniFile(PacketFile* file, uint32_t size) {
   FitIniFile fit;
   int32_t result = fit.open(file, size, 50);
@@ -92,9 +88,6 @@ int32_t GVAppearanceType::loadIniFile(PacketFile* file, uint32_t size) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0063b540 ?getShape@GVAppearanceType@@QAEPAVShape@@W4GVActorState@@JJAAM@Z (GVAppearanceType::getShape)
-// Part `part`'s frame (0 the body; part n's frames follow the body's, NumRotations of them each) for `state`
-// facing `rotation` degrees, brought into 0-359 first. nullptr for a part past NumParts, a state of no frames or
-// a packet past the shape packet's.
 Shape* GVAppearanceType::getShape(int32_t state, int32_t rotation, int32_t part, float& frameRate) {
   if (part >= int32_t(numParts)) return nullptr;
   GVActorData& d = states[state];
@@ -122,7 +115,6 @@ Shape* GVAppearanceType::getShape(int32_t state, int32_t rotation, int32_t part,
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0063b690 ?destroy@GVAppearanceType@@UAEXXZ (GVAppearanceType::destroy)
-// Its frames are left to the sprite manager, ownerless; its tables freed.
 void GVAppearanceType::destroy() {
   for (int32_t i = 0; i < int32_t(numShapes); ++i) {
     spriteManager->clearOwnerAt(shapes.words[i]);
@@ -134,12 +126,9 @@ void GVAppearanceType::destroy() {
   states = nullptr;
 }
 
-// ---- GVAppearance (MC1-48): docs/appearance.md, "GV appearances" ----
 
 namespace {
 
-// An object's facing in degrees from UnitX (its frame's i axis), the dot product's three terms summed in the order
-// each caller's code has them (the sums round differently).
 enum class DotOrder { zxy, zyx };
 
 double facingDegrees(GameObject* obj, DotOrder order) {
@@ -148,7 +137,6 @@ double facingDegrees(GameObject* obj, DotOrder order) {
   const double sum = order == DotOrder::zxy
                          ? (double(UnitX.z) * i.z + double(UnitX.x) * i.x) + double(UnitX.y) * i.y
                          : (double(UnitX.z) * i.z + double(UnitX.y) * i.y) + double(UnitX.x) * i.x;
-  // The x87's compares: NaN counts as below -1 (so -1), and a y of NaN as below 0.
   float dot = float(sum);
   if (!(sum >= -1.0)) dot = -1.0f;
   if (dot > 1.0) dot = 1.0f;
@@ -162,7 +150,7 @@ double facingDegrees(GameObject* obj, DotOrder order) {
 int32_t GVAppearance::init(AppearanceType* t, GameObject* obj) {
   appearanceClass = 0x70000000;
   field08 = 0;
-  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
+  object = static_cast<ObjectStandIn*>(obj);
   type = static_cast<GVAppearanceType*>(t);
   if (t != nullptr) {
     numParts = type->numParts;
@@ -188,8 +176,6 @@ int32_t GVAppearance::init(AppearanceType* t, GameObject* obj) {
   return 0;
 }
 
-// The bounds from the body's frame, which only ever grow (each frame's corner and size kept if larger); placed by
-// the camera given, scaled by the main camera's zoom. 1 when on that camera's screen.
 int32_t GVAppearance::recalcBounds(Camera* camera) {
   if (camera == nullptr) return 0;
   ObjectStandIn* obj = object;
@@ -221,7 +207,6 @@ int32_t GVAppearance::recalcBounds(Camera* camera) {
     boundsSet = 1;
   }
   const double scale = eye->cameraScale == 1 ? 0.5 : 1.0;
-  // The left edge and the bottom compared as the FPU holds them, unrounded; the right and the top as stored.
   const double left = scale * shapeLeft + x;
   upperLeftX = float(left);
   const float top = float(scale * shapeTop + y);
@@ -245,9 +230,6 @@ int32_t GVAppearance::render(int32_t depth) {
     screenPos.x = float(double(obj->drawOffsetX) * scale + screenPos.x);
     screenPos.y = float(double(obj->drawOffsetY) * scale + screenPos.y);
   }
-  // The facings by the object's class: a vehicle's body 5 degrees on and its turret from it; a turret's both its
-  // own; a train car's body 10 degrees on; the camera drone's body as it faces, with two angles swapped (a quirk,
-  // docs/appearance.md). Any other class keeps the last ones.
   if (objectClass == 3) {
     const double body = facingDegrees(obj, DotOrder::zxy) + 5.0;
     bodyFacing = float(body);
@@ -269,11 +251,10 @@ int32_t GVAppearance::render(int32_t depth) {
     bodyFacing = float(degrees);
   }
   while (turretFacing > 180.0f) turretFacing = turretFacing - 360.0f;
-  // FIX (bug): the original's loop never ends on a NaN facing (its compare counts NaN as below -180).
+  // FIX (bug): docs/fixes.md (GVAppearance::render).
   while (turretFacing < -180.0f) turretFacing = turretFacing + 360.0f;
   if (turretFacing < 0.0f) turretFacing = turretFacing + 360.0f;
 
-  // The body turned in the state's steps (the facing rounded down to one), its frame, then the turret's.
   const int32_t st = state;
   const double rotations = double(int32_t(type->states[st].numRotations) + 1);
   const int32_t step = int16_t(crt_ftol(std::floor(rotations * bodyFacing * (1.0 / 360.0))));
@@ -288,7 +269,6 @@ int32_t GVAppearance::render(int32_t depth) {
   ElementList->openGroup(crt_ftol(double(depth) - screenPos.y), 0);
   partOrder[0] = 0;
   partOrder[1] = 1;
-  // numParts is 1 or 2 in every type the game has (diff_gv_render checks): the loop reads partOrder only.
   for (uint32_t k = 0; k < numParts; ++k) {
     const int32_t part = partOrder[k];
     float dx = 0;
@@ -296,8 +276,6 @@ int32_t GVAppearance::render(int32_t depth) {
     Shape* shape = partShapes[part];
     if (shape == nullptr || shape->frameList == nullptr) continue;
     if (part == 1) {
-      // The turret placed turretOffset meters from the body's hot spot along the body's facing (half as far up
-      // the screen).
       const double reach = scale * turretOffset * worldUnitsPerMeter;
       const double angle = double(bodyFacing) * 0.0174532925199;
       dx = float(std::sin(angle) * reach);
@@ -350,13 +328,10 @@ int32_t GVAppearance::render(int32_t depth) {
   return 0;
 }
 
-// Steps the body's animation by the time passed; the turret's step follows the body's, except on the step that
-// wraps (a quirk). 0 when it wrapped.
 int32_t GVAppearance::update() {
   for (int32_t i = 0; i < int32_t(numParts); ++i) {
     if (partFrames[i] == -1) partFrames[i] = 0;
   }
-  // Never true in the game: nothing sets field08 (the captured object's flashing box is VFX's).
   if (field08 != 0 && object->isCaptured() && flashed == 0 && flashing == 0) {
     flashing = 1;
     flashTime = 3.0f;
@@ -395,8 +370,6 @@ void GVAppearance::setTypeId(int32_t s) {
   if (stateExists(s) != 0) state = s;
 }
 
-// The bar over the vehicle: its share left by the object's class (a mover's effectiveness, a refit vehicle's
-// refit points, a turret's health, a train car's damage, the camera drone full or empty), green, yellow or red.
 void GVAppearance::drawBars() {
   const double zoom = eye->cameraScale == 1 ? 0.5 : 1.0;
   const double gap = zoom * 6.0;
@@ -406,7 +379,7 @@ void GVAppearance::drawBars() {
   const float barX = float(std::floor(double(screenPos.x) - double(width) * 0.5));
   ObjectStandIn* obj = object;
   const int32_t objectClass = obj->objectClass;
-  // FIX (A): a class none of these is (no GV object's) leaves the share the stack's bytes; here 0.
+  // FIX (A): docs/fixes.md (GVAppearance::drawBars).
   float share = 0;
   if (objectClass == 2 || objectClass == 3 || objectClass == 4 || objectClass == 8) {
     share = obj->getTotalEffectiveness();
@@ -420,13 +393,11 @@ void GVAppearance::drawBars() {
     if (damage > full) damage = full;
     share = float(1.0 - double(damage) / full);
   } else if (objectClass == 0x1d) {
-    // The damage taken, not the health left (a quirk: the bar fills as the car is hit).
     int32_t damage = crt_ftol(obj->getDamage());
     const int32_t full = obj->standInType()->field44;
     if (damage > full) damage = full;
     share = float(double(damage) / full);
   } else if (objectClass == 0x1c) {
-    // A camera drone's health (+0x94); a stand-in's field94 until every caller makes real drones.
     auto* drone = dynamic_cast<CameraDrone*>(static_cast<GameObject*>(obj));
     share = (drone != nullptr ? drone->health : obj->field94) > 0 ? 1.0f : 0.0f;
   }
@@ -438,7 +409,7 @@ void GVAppearance::drawBars() {
   else
     color = 0x103;
   ElementList->openGroup(-50000, 1);
-  PolyElementData data{};  // FIX (A): the fields the original leaves as stack bytes cleared (the draw reads none)
+  PolyElementData data{};  // FIX (A): docs/fixes.md (GVAppearance::drawBars).
   data.statusBar = 1;
   data.statusBarColor = color;
   data.vertices[0].vx = uint32_t(crt_ftol(double(barX) - 1.0));

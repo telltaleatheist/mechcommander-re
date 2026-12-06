@@ -1,4 +1,3 @@
-// The original's L:\mcx\sprite\puactor.cpp: PUAppearanceType and PUAppearance (MC1-48). docs/appearance.md.
 #include "sprite/puactor.h"
 
 #include <cmath>
@@ -47,8 +46,6 @@ void PUAppearanceType::removeShape(Shape* shape) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00640690 ?loadIniFile@PUAppearanceType@@QAEJPAVFile@@K@Z (PUAppearanceType::loadIniFile)
-// Main Info, then States: NumStates must be 6 (else -0x1525fff2), Scaled (0 when missing), and each State<n>'s
-// State, NumFrames, FrameRate, BasePacketNumber, NumRotations. The table isn't cleared.
 int32_t PUAppearanceType::loadIniFile(PacketFile* file, uint32_t size) {
   FitIniFile fit;
   int32_t result = fit.open(file, size, 50);
@@ -84,8 +81,6 @@ int32_t PUAppearanceType::loadIniFile(PacketFile* file, uint32_t size) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006408b0 ?getShape@PUAppearanceType@@QAEPAVShape@@W4PUActorState@@JJAAM@Z (PUAppearanceType::getShape)
-// Part `part`'s frame for `state` facing `rotation` degrees (a negative one taken as 360 more); zoomed out, a
-// scaled type takes the frame NumRotations further on. Read when first asked for.
 Shape* PUAppearanceType::getShape(int32_t state, int32_t rotation, int32_t part, float& frameRate) {
   PUActorData& d = states[state];
   if (d.numFrames == 0) return nullptr;
@@ -101,8 +96,7 @@ Shape* PUAppearanceType::getShape(int32_t state, int32_t rotation, int32_t part,
   if (eye != nullptr) scale = eye->cameraScale == 1 ? 0.5f : 1.0f;
   if (scale != 1.0f && scaled != 0) packet += int32_t(rotations);
   if (packet >= int32_t(numShapes)) return nullptr;
-  // FIX (A): a packet before the table (a rotation of -360 or less) is none; the original reads the heap block's
-  // header as a frame.
+  // FIX (A): docs/fixes.md (PUAppearanceType::getShape).
   if (packet < 0) return nullptr;
   Shape* shape = shapes[packet];
   if (shape != nullptr) {
@@ -128,12 +122,11 @@ void PUAppearanceType::destroy() {
   states = nullptr;
 }
 
-// ---- PUAppearance (MC1-48): docs/appearance.md, "PU appearances" ----
 
 int32_t PUAppearance::init(AppearanceType* t, GameObject* obj) {
   appearanceClass = 0x70000000;
   field08 = 0;
-  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
+  object = static_cast<ObjectStandIn*>(obj);
   type = static_cast<PUAppearanceType*>(t);
   if (t != nullptr) t->addUsers(this);
   currentShape = nullptr;
@@ -153,8 +146,7 @@ int32_t PUAppearance::init(AppearanceType* t, GameObject* obj) {
 }
 
 int32_t PUAppearance::staleIndex() const {
-  // FIX (A): the original's +0x60 is its block's word; the port's object lives beside its block (docs/heaps.md,
-  // "Objects in a heap"), so the word is read from there.
+  // FIX (A): docs/fixes.md (PUAppearance::staleIndex).
   const uint32_t block = AppearanceType::blockOf(this);
   if (block == 0) return -1;
   int32_t index;
@@ -164,9 +156,8 @@ int32_t PUAppearance::staleIndex() const {
 
 uint8_t* PUAppearance::recolorTable(int32_t index) {
   if (index == -1 || index < 0) return nullptr;
-  // The table's offset as the original's 32-bit sum makes it (a large index wraps).
   const uint32_t offset = (uint32_t(index) + uint32_t(gamePalette->numBitmapHazeLevels) * 2) << 8;
-  // FIX (A): an offset past the fade tables draws with none; the original reads past them there.
+  // FIX (A): docs/fixes.md (PUAppearance::recolorTable).
   if (offset >= gamePalette->numFadeTables * 0x100u) return nullptr;
   return gamePalette->fadeTables + offset;
 }
@@ -191,7 +182,6 @@ int32_t PUAppearance::recalcBounds(Camera* camera) {
     const uint8_t* frames = currentShape->frameList;
     int32_t frame = currentFrame;
     if (frame < 0) frame = 0;
-    // The step past the frames is pulled back, but this one is measured as it was (a quirk, as VFX's).
     const int32_t count = VFX_shape_count(frames);
     if (count <= frame) currentFrame = count - 1;
     const int32_t minxy = int32_t(VFX_shape_minxy(frames, frame));
@@ -203,7 +193,6 @@ int32_t PUAppearance::recalcBounds(Camera* camera) {
     boundsSet = 1;
   }
   const double scale = eye->cameraScale == 1 ? 0.5 : 1.0;
-  // Each edge stored, the bottom compared as the FPU holds it, unrounded.
   const float left = float(scale * shapeLeft + x);
   upperLeftX = left;
   const float top = float(scale * shapeTop + y);
@@ -219,12 +208,10 @@ int32_t PUAppearance::recalcBounds(Camera* camera) {
 }
 
 namespace {
-// The object's facing in degrees from UnitX, the dot product summed z, y, x (as GVAppearance's camera drone's).
 double facingDegrees(GameObject* obj) {
   const frame_of_ref f = obj->getFrame();
   const vector_3d& i = f.i;
   const double sum = (double(UnitX.z) * i.z + double(UnitX.y) * i.y) + double(UnitX.x) * i.x;
-  // The x87's compares: NaN counts as below -1 (so -1), and a y of NaN as below 0.
   float dot = float(sum);
   if (!(sum >= -1.0)) dot = -1.0f;
   if (dot > 1.0) dot = 1.0f;
@@ -244,14 +231,12 @@ int32_t PUAppearance::render(int32_t depth) {
     screenPos.x = float(double(offsetX) * scale + screenPos.x);
     screenPos.y = float(double(offsetY) * scale + screenPos.y);
   }
-  // A vehicle's facing with its turret's angle; a turret's own; a gate keeps the last (0).
   if (objectClass == 3)
     facing = float(facingDegrees(obj) + obj->turretRotation);
   else if (objectClass == 0x1e)
     facing = obj->turretFacing;
   if (!(facing >= 0.0f)) facing = float(double(facing) + 360.0);
 
-  // Turned in the state's steps (the facing rounded down to one).
   const int32_t st = state;
   const double rotations = double(int32_t(type->states[st].numRotations) + 1);
   const int32_t step = int16_t(crt_ftol(std::floor(rotations * facing * (1.0 / 360.0))));
@@ -262,8 +247,6 @@ int32_t PUAppearance::render(int32_t depth) {
   if (events.drawTerrainGrid != 0) drawSelectBox(0xfd);
 
   if (currentShape != nullptr && currentShape->frameList != nullptr) {
-    // The recolor table's index is a word nothing writes: what the heap block held (docs/appearance.md, "A
-    // pop-up's tint").
     uint8_t* table = recolorTable(staleIndex());
     ElementList->add(
         new VFXElement(currentShape->frameList, screenPos.x, screenPos.y, currentFrame, 0, table, 1, 0));
@@ -303,10 +286,8 @@ int32_t PUAppearance::render(int32_t depth) {
   return 0;
 }
 
-// The animation stepped by the time passed; at its last frame it stays there (0 returned), unlike GV's, which wraps.
 int32_t PUAppearance::update() {
   if (currentFrame == -1) currentFrame = 0;
-  // Never true in the game: nothing sets field08.
   if (field08 != 0 && object->isCaptured() && flashed == 0 && flashing == 0) {
     flashing = 1;
     flashTime = 3.0f;
@@ -344,11 +325,8 @@ void PUAppearance::setTypeId(int32_t s) {
   if (stateExists(s) != 0) state = s;
 }
 
-// Destroyed: 5 when shut, else 4.
 void PUAppearance::setDestroyed() { state = 5 - (state != 0); }
 
-// Open (combat not 0) or close: shut 0, opening 1, open 2, closing 3, each moving on at its animation's last frame.
-// Opened mid-close, it opens from the frame matching how far it had closed. Returns the state.
 int32_t PUAppearance::setCombatMode(int32_t combat) {
   const int32_t openingLast = int32_t(type->states[1].numFrames) - 1;
   const int32_t closingLast = int32_t(type->states[3].numFrames) - 1;
@@ -360,7 +338,6 @@ int32_t PUAppearance::setCombatMode(int32_t combat) {
     if (state == 0) state = 1;
     if (state == 1 && currentFrame == openingLast) state = 2, currentFrame = -1;
     if (state == 3) {
-      // The frame taken as unsigned (-1 as 4294967295) and the opening's frame count too, as 64-bit integers.
       const double done = double(uint32_t(currentFrame)) / double(closingLast);
       currentFrame = crt_ftol((1.0 - done) * double(type->states[1].numFrames));
       state = 1;
@@ -373,8 +350,6 @@ int32_t PUAppearance::setCombatMode(int32_t combat) {
   return state;
 }
 
-// The bar over a gate or a turret: its share of health left (a turret's only while +0xe4 is set; a mover's
-// effectiveness, while its +0x148 is 0 or more and no more than +0x144), green, yellow or red.
 void PUAppearance::drawBars() {
   const double zoom = eye->cameraScale == 1 ? 0.5 : 1.0;
   const double gap = zoom * 6.0;
@@ -385,7 +360,7 @@ void PUAppearance::drawBars() {
   ObjectStandIn* obj = object;
   if (obj->objectClass == 0x1e && obj->fieldE4 == 0) return;
   const int32_t objectClass = obj->objectClass;
-  // FIX (A): a class none of these is (no PU object's) leaves the share the stack's bytes; here 0.
+  // FIX (A): docs/fixes.md (PUAppearance::drawBars).
   double share = 0;
   if (objectClass == 2 || objectClass == 3 || objectClass == 4 || objectClass == 8) {
     if (obj == nullptr) return;
@@ -409,7 +384,7 @@ void PUAppearance::drawBars() {
   float fill = float(product);
   if (!(product >= 1.0) && share > 0.001) fill = 1.0f;
   ElementList->openGroup(-50000, 1);
-  PolyElementData data{};  // FIX (A): the fields the original leaves as stack bytes cleared (the draw reads none)
+  PolyElementData data{};  // FIX (A): docs/fixes.md (PUAppearance::drawBars).
   data.statusBar = 1;
   data.statusBarColor = color;
   data.vertices[0].vx = uint32_t(crt_ftol(double(barX) - 1.0));

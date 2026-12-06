@@ -1,5 +1,3 @@
-// The original's L:\mcx\sprite\elmtree.cpp: ElementalTree. Its appearance, ElementalActor, is in lactor.cpp.
-// docs/appearance.md.
 #include "sprite/elmtree.h"
 
 #include <cmath>
@@ -26,8 +24,6 @@ int32_t ElementalTree::init(PacketFile* file, uint32_t size, int32_t keepIt) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0063ac80 ?removeShape@ElementalTree@@UAEXPAVShape@@@Z (ElementalTree::removeShape)
-// Quirk (kept): a frame found in the table is cleared there and nowhere else (the appearances showing it keep
-// it); only one not in the table is looked for on the appearances.
 void ElementalTree::removeShape(Shape* shape) {
   for (int32_t i = 0; i < int32_t(numShapes); ++i) {
     if (shapes[i] == shape) {
@@ -42,12 +38,9 @@ void ElementalTree::removeShape(Shape* shape) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0063ace0 ?preloadGestures@ElementalTree@@QAEXJM@Z (ElementalTree::preloadGestures)
-// Empty in the original.
 void ElementalTree::preloadGestures(int32_t, float) {}
 
 // MCX.EXE 2.99.7.2601 @ 0x0063acf0 ?loadIniFile@ElementalTree@@QAEJPAVFile@@K@Z (ElementalTree::loadIniFile)
-// SpecialInfo's jumpMaxDistance, then Gestures' NumGestures and each Gestures<n>'s State, NumFrames, FrameRate,
-// BasePacketNumber, NumRotations, Velocity.
 int32_t ElementalTree::loadIniFile(PacketFile* file, uint32_t size) {
   FitIniFile fit;
   int32_t result = fit.open(file, size, 50);
@@ -81,8 +74,6 @@ int32_t ElementalTree::loadIniFile(PacketFile* file, uint32_t size) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0063af50 ?setGesture@ElementalTree@@QAEXJMAAM@Z (ElementalTree::setGesture)
-// getGesture's start without the frame: the gesture's rate (its size). The original goes on to work out the
-// frame and throws it away.
 void ElementalTree::setGesture(int32_t gesture, float, float& frameRate) {
   frameRate = 0.0f;
   if (gesture < 0 || gesture >= int32_t(numGestures)) return;
@@ -93,14 +84,12 @@ void ElementalTree::setGesture(int32_t gesture, float, float& frameRate) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0063b010 ?getGesture@ElementalTree@@QAEPAVShape@@JMAAMH@Z (ElementalTree::getGesture)
-// The frame of `gesture` facing `rotation` degrees: NumRotations + 1 steps of the circle, the last taken as the
-// one before it; each frame twice, full size then half (zoomed out). Read when first asked for.
 Shape* ElementalTree::getGesture(int32_t gesture, float rotation, float& frameRate, int32_t) {
   frameRate = 0.0f;
   if (gesture < 0 || gesture >= int32_t(numGestures)) return nullptr;
   const ElementalGesture& g = gestures[gesture];
   if (g.numFrames == 0) return nullptr;
-  double r = rotation;  // kept on the FPU stack, never stored as a float
+  double r = rotation;
   if (r > 180.0) {
     r = r - 180.0 - 180.0;
   } else if (r < -180.0) {

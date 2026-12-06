@@ -298,7 +298,7 @@ gesture (`setGesture`, slot 0x20) as soon as the elemental is made.
 ### Mech appearances
 
 A mech's appearance (0x1ac bytes; the exe's `MechActor`, from `sprite\Mactor.cpp`) is made only by
-`BattleMech::init` (`0x00676d6e`): the constructor's `init(0, 0)`, the mech (`+0x38`), then `init` with its
+`BattleMech::init` (`0x00676d6e`): the constructor's `init(0, 0)`, the mech (the `mech` field below), then `init` with its
 `SpriteTree`, and `setGesture` with the gesture the mech starts in. It draws the mech in four parts (legs, torso
 and the two arms, each its own frame from the type's packets) and its shadow, and walks the mech's look from one
 **state** to another through the type's gestures. `src/sprite/mactor.*`.
@@ -642,6 +642,324 @@ in the exe makes one, so each function is never called and is preserved:
 - `LineAppearanceType::init` (0x006acb50): Never called; preserved: the class's vtable holds AppearanceType::init in its place (0x00780308). Only the FIT file (the third argument isn't looked at).
 - `LineAppearanceType::loadIniFile` (0x006acb70): Main Info's Name (8 characters) and HeapSize, a heap of that size for the states, then States: NumStates must be 3 (else -0x4152fff5), and each State<n>'s State, StartColor, EndColor, FadeTable, SingleColor.
 - `LineAppearanceType::destroy` (0x006ace10): Its heap, states and all.
+
+## The actors' and sprite manager's comments (`src/sprite/` actors, tree, table and manager, MC1-141)
+
+Struct fields (the offset and what the header says the field holds):
+
+### ActorData (`actor.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `state` | +0x00 | the FIT's State |
+| `symmetrical` | +0x04 | the left's rotations drawn as the right's mirrored |
+| `subState` | +0x06 | a sub-state's Sub |
+| `loop` | +0x07 | a sub-state's Loop |
+| `basePacket` | +0x0c | its first frame's packet in the shape packet |
+
+### VFXAppearanceType (`actor.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `states` | +0x2c | 6 of them (0x78 bytes), in the data heap |
+| `subStates` | +0x30 | the first state with sub-states has them made, in the data heap |
+| `shapes` | +0x34 | a frame for each packet of the shape packet, read when first drawn |
+| `scaled` | +0x39 | each frame twice, full size then half (the even packet, the odd) |
+| `delta` | +0x3c | the FIT's delta |
+
+### VFXAppearance (`actor.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `currentShape` | +0x3c | the frame render last drew |
+| `currentFrame` | +0x40 | the animation's step (-1 until the first update) |
+| `field44` | +0x44 | init's 0, not read |
+| `field48` | +0x48 | init's 0, not read |
+| `time` | +0x4c | seconds in the state (setTypeId's 0) |
+| `framesAdvanced` | +0x50 | the steps update last moved |
+| `frameCount` | +0x54 | the steps so far (time times the state's rate, floored) |
+| `loopStart` | +0x58 | a loop's: where currentFrame goes back to at loopEnd |
+| `loopEnd` | +0x5c | compared unsigned: -1 none |
+| `state` | +0x60 | an ActorState: 0 normal, 1 damaged, 3 dying, 4 dead (setDamageLvl) |
+| `subState` | +0x64 | 0xff none |
+| `table` | +0x68 | the recolor table, or none |
+| `damageSet` | +0x6c | 1 once setDamageLvl ran |
+| `changed` | +0x70 | 1 after init and setTypeId, not read |
+| `shapeLeft` | +0x74 | the frame's corner from its hot spot, and its size (recalcBounds) |
+
+### ArmAppearanceType (`armactor.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `shapes` | +0x30 | a frame for each packet of the shape packet |
+| `checkForHeader` | +0x34 | the FIT's CheckForHeader (1 when missing) |
+
+### ArmAppearance (`armactor.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `owner` | +0x38 | the bullet or laser that fired it (its crash-report name), or none |
+| `currentShape` | +0x40 | the frame render last drew (the type clears it when let go) |
+| `currentFrame` | +0x44 | the animation's step (-1 until the first update) |
+| `field48` | +0x48 | init's 0, not read |
+| `flip` | +0x4c | drawn mirrored (getShape sets it, nothing clears it) |
+| `field50` | +0x50 | init's 0, not read |
+| `time` | +0x54 | seconds since made |
+| `frameCount` | +0x5c | the steps so far (time times the rate, floored) |
+| `rotation` | +0x60 | degrees from UnitX, as last drawn |
+| `paletteIndex` | +0x64 | the recolor table's index: init's -1 (none), nothing sets it |
+| `shapeLeft` | +0x68 | the frames' corner from the hot spot, and size (recalcBounds) |
+
+### VFXBuildingAppearanceType (`bactor.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `shapes` | +0x2c | a frame for each packet of the shape packet |
+| `numFrames` | +0x30 | Main Info's NumFrames |
+| `animStates` | +0x34 | the AnimationInfo block's, in the data heap |
+
+### VFXBuildingAppearance (`bactor.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `damageFrame` | +0x84 | setDamageLvl's: the frame drawn (getShape's) |
+| `tileShape` | +0x90 | the tile frame render last drew |
+| `field94` | +0x94 | init's -1; a script's setanimation sets it (MC1-66) |
+
+### ElementalGesture (`elmtree.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `frameRate` | +0x08 | negative: played backward |
+
+### ElementalTree (`elmtree.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `shapes` | +0x34 | a frame for each packet of the shape packet |
+| `jumpMaxDistance` | +0x38 | SpecialInfo's, in the data heap |
+
+### GVActorData (`gvactor.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `state` | +0x00 | the FIT's State |
+
+### GVAppearanceType (`gvactor.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `states` | +0x2c | 4 of them (0x50 bytes), in the data heap |
+| `shapes` | +0x30 | a frame for each packet of the shape packet |
+| `numParts` | +0x34 | the FIT's NumParts (the body, the turret) |
+| `turretOffset` | +0x38 | the FIT's TurretOffset |
+| `fourStates` | +0x40 | NumStates is 4 (else 3) |
+
+### GVAppearance (`gvactor.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `partShapes` | +0x3c | the body's frame and the turret's, as render last chose them |
+| `partFrames` | +0x44 | each part's animation step (-1 until the first update) |
+| `field4c` | +0x4c | init's 0, not read |
+| `partOrder` | +0x54 | render's: the parts in the order drawn (0, then 1) |
+| `numParts` | +0x5c | the type's |
+| `turretOffset` | +0x60 | the type's: how far the turret sits from the body's hot spot |
+| `field64` | +0x64 | init's 0, not read |
+| `time` | +0x68 | seconds animated |
+| `frameRate` | +0x6c | the state's, as getShape last gave it |
+| `frameCount` | +0x70 | the steps so far (time times the rate, floored) |
+| `state` | +0x74 | a GVActorState |
+| `bodyFacing` | +0x78 | degrees, then rounded down to the state's rotations |
+| `turretFacing` | +0x7c | degrees, 0 to 360 |
+| `paletteIndex` | +0x80 | a fade table's (-1 none): nothing in the game sets it |
+| `field84` | +0x84 | never written: the heap's bytes |
+| `shapeLeft` | +0x88 | the body's frames' corner from the hot spot and size: only ever grow |
+
+### ElementalActor (`lactor.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `currentFrame` | +0x40 | the gesture's step (-1 until the first update) |
+| `field44` | +0x44 | init's 0, not read here |
+| `frameRate` | +0x48 | the gesture's, unsigned, times velocityScale once stepped |
+| `time` | +0x4c | seconds in the gesture (rescaled when the rate changes) |
+| `frameCount` | +0x50 | the steps so far (time times the rate, floored) |
+| `field54` | +0x54 | init's 0, not read here |
+| `gesture` | +0x58 | the gesture played |
+| `oldGesture` | +0x60 | set with the gesture, not read here |
+| `velocity` | +0x64 | the jump's speed, or the gesture's (getVelocityMagnitude) |
+| `velocityScale` | +0x6c | setVelocityPercentage's: the gestures play this much faster |
+| `jumping` | +0x70 | playing the jump |
+| `field74` | +0x74 | to +0x80 init's 0, not read here |
+| `jumpReady` | +0x84 | setJumpParameters' 1: the jump (gesture 2) may be asked for |
+| `jumpPlays` | +0x8c | init's 1: the jump's frames advance only while set |
+| `field90` | +0x90 | to +0x9c init's 0, not read here |
+| `goalSet` | +0xa0 | a goal set since the last update (another is refused) |
+| `paletteIndex` | +0xa4 | the recolor table's index: init's -1 (none), nothing sets it |
+| `shapeLeft` | +0xa8 | the frame's corner from its hot spot, and its size (recalcBounds) |
+
+### MechActor (`mactor.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `mech` | +0x38 | BattleMech::init's: the mech (its object type names the crash text) |
+| `frames` | +0x50 | each part's step in its gesture (-1 until the first update) |
+| `order` | +0x60 | the parts in the order drawn (update's: arms behind or before) |
+| `field64` | +0x64 | init's 0, not read here |
+| `rates` | +0x74 | each part's frame rate (unsigned) |
+| `stepTime` | +0x84 | the time not yet stepped (+0x88 to +0x90 init's 0, not read) |
+| `field94` | +0x94 | init's 0, not read here |
+| `fieldB4` | +0xb4 | init's 0, not read here |
+| `firing` | +0xc4 | the gesture is a firing one (written, not read here) |
+| `fieldC8` | +0xc8 | init's 0, not read here |
+| `gesture` | +0xcc | the gesture played |
+| `goal` | +0xd0 | the state asked for (-1 none) |
+| `state` | +0xd4 | the state reached (equivalentGestureArray's) |
+| `transitionStep` | +0xd8 | the step in the transition (init leaves it) |
+| `nextGesture` | +0xdc | the transition's next gesture (-1 none; a goal starts only then) |
+| `jumpVelocity` | +0xe0 | the jump's speed while airborne, else 0 (getVelocityMagnitude) |
+| `fieldE4` | +0xe4 | set with it (init leaves it) |
+| `jumpHeights` | +0xe8 | the jump's (or getting up's) height table, a frame each |
+| `jumping` | +0xec | 1 from the jump's start to its landing |
+| `jumpTime` | +0xf0 | setJumpParameters' 4.0, then the jump's distance over its speed |
+| `jumpReady` | +0x10c | setJumpParameters' 1: the jump goal may be asked for |
+| `jumpDistance` | +0x110 | the distance, plus three tenths |
+| `jumpPlays` | +0x114 | the jump's frames advance only while set |
+| `jumpSpeed` | +0x118 | the jump's speed (written to +0xe0 at lift-off) |
+| `airborne` | +0x120 | between lift-off and landing |
+| `leftArmGone` | +0x12c | the part-2 arm isn't drawn |
+| `rightArmGone` | +0x130 | the part-3 arm isn't drawn |
+| `field134` | +0x134 | init's 0, not read here |
+| `inTransition` | +0x138 | a goal's transition playing |
+| `stepNow` | +0x13c | the transition's next gesture starts at this update |
+| `reverse` | +0x140 | the gesture plays backward |
+| `gestureSet` | +0x144 | setGesture's: once only |
+| `goalSet` | +0x148 | a goal set since the last update (another is refused) |
+| `field14C` | +0x14c | init's 0: while set (with +0x150) a gesture holds its last frame |
+| `field154` | +0x154 | init's -1, not read here |
+| `paletteIndex` | +0x158 | the recolor table's index: init's -1 (none), nothing sets it |
+| `field15C` | +0x15c | init's 3.0, not read here |
+| `lastFrameHeld` | +0x160 | lying destroyed on the last frame |
+| `turnAfterRise` | +0x164 | the frame turned around once up from a fall |
+| `turnAfterFall` | +0x168 | the frame turned around at the next stand |
+| `field174` | +0x174 | 1 while falling, down or jumping-start (not read here) |
+| `shapeLeft` | +0x17c | the frames' corner from the hot spot, and their size |
+| `destroyed` | +0x18c | lying destroyed: the torso not drawn, a step goes to 0x17/0x18 |
+| `moveSpeed` | +0x190 | setMovePath's 5.0 while the path has a step left |
+| `gunUp` | +0x198 | the gun held up (gesture 0x1a) |
+| `raisingGun` | +0x19c | (gesture 0x1b forward) |
+| `loweringGun` | +0x1a0 | (gesture 0x1b backward) |
+| `gunPoseReset` | +0x1a4 | the arms' frames set for the pose at the next update |
+| `field1A8` | +0x1a8 | init's 0: while set, a mech never stops (checkStop) |
+
+### PUAppearanceType (`puactor.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `states` | +0x2c | 6 of them (0x78 bytes), in the data heap |
+| `shapes` | +0x30 | a frame for each packet of the shape packet |
+| `scaled` | +0x34 | the half size frames follow each state's full size ones |
+
+### PUAppearance (`puactor.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `currentShape` | +0x3c | the frame render last drew |
+| `currentFrame` | +0x40 | the animation's step (-1 until the first update) |
+| `field44` | +0x44 | init's 0, not read |
+| `field48` | +0x48 | init's 0, not read |
+| `time` | +0x4c | seconds in the state |
+| `frameRate` | +0x50 | the state's (getShape sets it) |
+| `frameCount` | +0x54 | the steps so far (time times the rate, floored) |
+| `state` | +0x58 | a PUActorState: 0 shut, 1 opening, 2 open, 3 closing, 4 and 5 destroyed |
+| `facing` | +0x5c | degrees, as last drawn (rounded to the state's steps) |
+| `hazeTable` | +0x64 | a gate's render puts its haze here; nothing reads it |
+| `shapeLeft` | +0x68 | the frame's corner from its hot spot, and its size (recalcBounds) |
+
+### SpriteTreeGesture (`spritree.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `symmetrical` | +0x03 | the torso's left drawn as its right mirrored |
+| `armSymmetrical` | +0x04 | the arms' (1 when missing) |
+| `numRotations` | +0x05 | each part's (NumParts of them) |
+| `frameRate` | +0x11 | negative: played backward |
+
+### SpriteTreeSpecial (`spritree.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `fbXlat` | +0x00 | fb_d_xlat |
+| `rfbWfbFrame` | +0x1c | r_fb_w_fb_frame |
+| `rffWffFrame` | +0x20 | r_ff_w_ff_frame |
+| `sfbWfbFrame` | +0x24 | s_fb_w_fb_frame |
+| `sffWffFrame` | +0x28 | s_ff_w_ff_frame |
+| `walkToWRFrame` | +0x2c | walk_to_w_r_frame |
+| `runToRWFrame` | +0x30 | run_to_r_w_frame |
+| `walkToWSFrame` | +0x34 | walk_to_w_s_frame (0xffffffff when missing) |
+| `sWToWalkFrame` | +0x38 | s_w_to_walk_frame (0xffffffff when missing) |
+| `stupidJamieReverseFlag` | +0x3c | (the optional ones 0 when missing) |
+
+### SpriteTree (`spritree.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `legFile` | +0x3c | the mech's number in the LEGS packet files |
+| `transitions` | +0x4c | the TransitionTable's 0x32a bytes (none when missing) |
+
+### SpriteManager (`sprtmgr.h`)
+
+| Field | Offset | Meaning |
+|---|---|---|
+| `shapeHeap` | +0x00 | the frames (ShapeHeapSize) |
+| `dataHeap` | +0x04 | the appearances' data, the Shapes, the shape files' tables |
+| `numShapeFiles` | +0x08 | the shape file's packets + 1 |
+| `shapeFiles` | +0x14 | the same for "<name>.pak", for a packet the 90-pixel file holds empty |
+| `mechFiles90` | +0x28 | their 90-pixel files, when use90PixelSprite |
+| `lruHead` | +0x38 | every Shape read, oldest first |
+
+Functions not named above:
+
+- `VFXAppearanceType::init` (0x00637fa0): The FIT file, then a table for each frame of its shape packet; a type to keep has its first frame (the full size one when scaled) read now.
+- `VFXAppearanceType::removeShape` (0x00638040): A frame let go: out of the table, and off every appearance showing it.
+- `VFXAppearanceType::loadIniFile` (0x00638090): Main Info's delta (0 when missing), States' NumStates and Scaled (0 when missing), then each State<n>: State, SubStates (0 when missing), NumFrames, FrameRate, BasePacketNumber, NumRotations, Symmetrical. The first state with sub-states has its Sub<k>State<n> blocks read (those and Sub, Loop): later states' sub-states aren't. The states' table holds 6: see docs/appearance.md for more.
+- `VFXAppearanceType::getShape` (0x006384e0): The frame for `state` (or its sub-state, when not 0xff) facing `rotation` degrees: one of NumRotations steps of the circle, rounded down. A symmetrical state draws a negative rotation as the positive one mirrored (`flip` 1); another adds 360. A scaled type takes the odd packet, the half size frame, when the camera is zoomed out. Read when first asked for; nullptr for a state of no frames or a packet past the shape packet's.
+- `ArmAppearanceType::init` (0x006392e0): The FIT file, a cleared table for each frame of its shape packet; a type to keep has every frame read now.
+- `ArmAppearanceType::preloadGestures` (0x006393c0): Every frame read, stamped turn 0.
+- `ArmAppearanceType::loadIniFile` (0x00639400): The State block's NumFrames, FrameRate, BasePacketNumber, NumRotations, Symmetrical, and CheckForHeader (1 when missing).
+- `ArmAppearanceType::getShape` (0x006395a0): The frame facing `rotation` degrees (brought into -180..180): NumRotations + 1 steps of the circle. A symmetrical arm draws a negative rotation as the positive one mirrored (`flip` set to 1, never cleared here); another adds 360, and stops at frame 31 past 180.
+- `VFXBuildingAppearanceType::loadIniFile` (0x00639e20): Main Info's NumFrames; AnimationInfo's NumAnimStates and each AnimState<n>'s numFrames and frameRate (none when the block is missing).
+- `VFXBuildingAppearanceType::getShape` (0x00639fc0): Frame `frame` of the building itself: packet 12 on (the first 12 are its tile frames).
+- `VFXBuildingAppearanceType::getTileShape` (0x0063a030): Tile frame `tile` (0 to 9).
+- `ElementalTree::preloadGestures` (0x0063ace0): Empty in the original.
+- `ElementalTree::loadIniFile` (0x0063acf0): SpecialInfo's jumpMaxDistance, then Gestures' NumGestures and each Gestures<n>'s State, NumFrames, FrameRate, BasePacketNumber, NumRotations, Velocity.
+- `ElementalTree::setGesture` (0x0063af50): getGesture's start without the frame: the gesture's rate (its size). The original goes on to work out the frame and throws it away.
+- `ElementalTree::getGesture` (0x0063b010): The frame of `gesture` facing `rotation` degrees: NumRotations + 1 steps of the circle, the last taken as the one before it; each frame twice, full size then half (zoomed out). Read when first asked for.
+- `GVAppearanceType::init` (0x0063b200): The FIT file, then a cleared table for each frame of its shape packet. Nothing is read ahead.
+- `GVAppearanceType::loadIniFile` (0x0063b2d0): Main Info's NumParts and TurretOffset, then States: NumStates must be 3 or 4 (else -0x1525fff2), and each State<n>'s State, NumFrames, FrameRate, BasePacketNumber, NumRotations. The table (4 states) isn't cleared.
+- `GVAppearanceType::getShape` (0x0063b540): Part `part`'s frame (0 the body; part n's frames follow the body's, NumRotations of them each) for `state` facing `rotation` degrees, brought into 0-359 first. nullptr for a part past NumParts, a state of no frames or a packet past the shape packet's.
+- `GVAppearanceType::destroy` (0x0063b690): Its frames are left to the sprite manager, ownerless; its tables freed.
+- `PUAppearanceType::loadIniFile` (0x00640690): Main Info, then States: NumStates must be 6 (else -0x1525fff2), Scaled (0 when missing), and each State<n>'s State, NumFrames, FrameRate, BasePacketNumber, NumRotations. The table isn't cleared.
+- `PUAppearanceType::getShape` (0x006408b0): Part `part`'s frame for `state` facing `rotation` degrees (a negative one taken as 360 more); zoomed out, a scaled type takes the frame NumRotations further on. Read when first asked for.
+- `SpriteGesture::init` (0x00641620): Never called; preserved. The block's frame count must match its shape table's (else -0x4110fffb); its first two bytes then take the gesture's number.
+- `SpriteGesture::destroy` (0x00641610): Never called; preserved.
+- `SpriteTree::preloadGestures` (0x00641720): Gestures 2, 4 and 7, once: each part's frames read while the shape heap is more than half free, else only touched (the 90 pixel packet looked up and read, docs/sprites.md). Quirks (kept): the legs' 9 frames are counted from packet * (the count the previous gesture's left arm used, 9 for the first), and the torso's count (17 symmetrical, else 32) keeps the previous gesture's arms' symmetry once any was set.
+- `SpriteTree::loadIniFile` (0x00641a90): Main Info's Name and the four parts' file numbers, Parts' NumParts, SpecialInfo, the TransitionTable (when there), and each Gestures<n>.
+- `SpriteTree::setGesture` (0x00642230): getGesture's start without the frame: `flip` and `frameRate` (its size: a backward gesture's rate is negative) for `part` facing `rotation`. The original goes on to work out the frame and throws it away.
+- `SpriteTree::getGesture` (0x00642340): Part `part`'s frame (0 legs, 1 torso, 2 left arm, 3 right arm) of `gesture` facing `rotation` degrees, from the mech's packet file for that part (the 90 pixel one when `use90`). The legs and a symmetrical torso or arm draw a negative rotation as the positive one mirrored (`flip`; not for the first frame or the one facing straight back); the rest add 360, and stop at frame 31. Gestures 14-19 and 21-24 have a frame for every 4 steps only. Read when first asked for; nullptr when the part has no file.
+- `SpriteTree::destroy` (0x00642740): Its frames are left to the sprite manager, ownerless; its blocks freed.
+- `SpriteManager::init` (0x006427e0): The two heaps (the data heap 0x7d000 bytes more than asked), then the shape file "<name>90.pak" opened once to count its packets, and both shape files (90 and plain) opened with that many children; the data files' places tried first, then the CD's. Then the mechs' files.
+- `SpriteManager::initMechPacketFiles` (0x00642b00): The four parts' tables (100 bytes each, in systemHeap) and files, legs, torsos, rArms, lArms; then the 90-pixel ones' tables, and with use90PixelSprite their files. The names are let go in the reverse of their making.
+- `SpriteManager::destroy` (0x00643190): The shape files' packet files closed and deleted (the plain table's block is left in the data heap), the mechs' in the order torsos, legs, lArms, rArms, then the 90s alike, their tables freed; then both heaps.
+- `SpriteManager::walkShapeHeap` (0x00643670): Never called; preserved.
+- `SpriteManager::walkDataHeap` (0x00643690): Never called; preserved.
+- `SpriteManager::dumpLRU` (0x006436f0): Every Shape with no owner or not used this turn or the last is let go (the size asked for is not looked at). Quirk (kept): when the last one goes as the head (the list empties), lruTail keeps naming it; the next Shape read replaces both.
+- `SpriteManager::dumpALL` (0x00643790): Quirk (kept): lruTail keeps naming the last one let go.
+- `SpriteManager::getShapeData` (0x006437d0): Frame `frame` of shape packet `packet`, read into a new Shape (owned by `owner`, used at `turn`); the frames least recently used are let go when the shape heap is full, all of them if that isn't enough (nullptr then, and gRestartRender). The last argument isn't looked at.
+- `SpriteManager::getMechShapeData` (0x00643a00): Frame `packet` of a mech's part (0 legs, 1 torso, 2 right arm, 3 left arm) from its file `fileNum`, the 90-pixel one when both use90 and use90PixelSprite; the file's packet opened when first asked for.
+- `SpriteManager::touchMechShapeData` (0x00643cf0): A mech's frame read and let go at once (the plain files only): the preloader, filling the disk cache.
+- `SpriteManager::getShapePackets` (0x00643f80): How many frames shape packet `packet` holds.
 
 ## Tests
 

@@ -1,4 +1,3 @@
-// The original's L:\mcx\sprite\lactor.cpp: ElementalActor (MC1-48). docs/appearance.md, "Elemental appearances".
 #include "sprite/lactor.h"
 
 #include <cmath>
@@ -21,7 +20,6 @@
 #include "sprite/vfxshape.h"
 
 namespace {
-// An x87 compare's "equal" (C3), which an unordered compare sets too.
 bool x87Equal(double a, double b) { return a == b || std::isnan(a) || std::isnan(b); }
 }  // namespace
 
@@ -31,8 +29,7 @@ void ElementalActor::setCurrentShape(Shape* shape) {
 }
 
 int32_t ElementalActor::goal() const {
-  // FIX (A): the original's +0x5c is its block's word until something sets it; the port's object lives beside its
-  // block (docs/heaps.md, "Objects in a heap"), so the word is kept there.
+  // FIX (A): docs/fixes.md (ElementalActor::goal).
   const uint32_t block = AppearanceType::blockOf(this);
   if (block == 0) return goalWord;
   int32_t word;
@@ -50,8 +47,7 @@ void ElementalActor::setGoal(int32_t g) {
 }
 
 const ElementalGesture* ElementalActor::gestureRecord(int32_t g) const {
-  // FIX (A): a gesture past the table (setGestureGoal lets one past the last through, a goal never set is the
-  // block's word) is none; the original reads the data heap past the table (docs/appearance.md).
+  // FIX (A): docs/fixes.md (ElementalActor::gestureRecord).
   if (g < 0 || g >= int32_t(type->numGestures)) return nullptr;
   return &type->gestures[g];
 }
@@ -59,8 +55,6 @@ const ElementalGesture* ElementalActor::gestureRecord(int32_t g) const {
 float ElementalActor::facingAngle() const {
   const frame_of_ref f = object->getFrame();
   const vector_3d& i = f.i;
-  // The dot product summed z, y, x; the x87's compares: the sum unrounded below -1 (or NaN) gives -1, the stored
-  // float above 1 gives 1.
   const double sum = (double(UnitX.z) * i.z + double(UnitX.y) * i.y) + double(UnitX.x) * i.x;
   float dot = float(sum);
   if (!(sum >= -1.0)) dot = -1.0f;
@@ -73,7 +67,7 @@ float ElementalActor::facingAngle() const {
 int32_t ElementalActor::init(AppearanceType* t, GameObject* obj) {
   appearanceClass = 0x70000000;
   field08 = 0;
-  object = static_cast<ObjectStandIn*>(obj);  // the objects drawn are stand-ins until their classes come
+  object = static_cast<ObjectStandIn*>(obj);
   type = static_cast<ElementalTree*>(t);
   if (t != nullptr) t->addUsers(this);
   field08 = 0;
@@ -107,8 +101,6 @@ void ElementalActor::destroy() {
   appearanceTypeList->removeAppearance(type);
 }
 
-// The frame's bounds grow to take it in, the first time only (boundsSet); the frame past the last is measured as
-// the last. Scaled by the camera passed (not the eye, unlike Arm's).
 int32_t ElementalActor::recalcBounds(Camera* camera) {
   if (camera == nullptr) return 0;
   const vector_2d pos = object->getScreenPos(camera->id - 1);
@@ -134,7 +126,6 @@ int32_t ElementalActor::recalcBounds(Camera* camera) {
     boundsSet = 1;
   }
   const double scale = camera->cameraScale == 1 ? 0.5 : 1.0;
-  // Each edge stored, the bottom compared as the FPU holds it, unrounded.
   const float left = float(scale * shapeLeft + x);
   upperLeftX = left;
   const float top = float(scale * shapeTop + y);
@@ -149,7 +140,6 @@ int32_t ElementalActor::recalcBounds(Camera* camera) {
   return 1;
 }
 
-// The gesture's frame for the facing; the select brackets (by side) only when a frame was drawn.
 int32_t ElementalActor::render(int32_t depth) {
   ObjectStandIn* obj = object;
   screenPos = obj->getScreenPos(eye->id - 1);
@@ -184,8 +174,6 @@ int32_t ElementalActor::render(int32_t depth) {
   return 0;
 }
 
-// A new goal starts its gesture from frame 0 (the time rescaled to the new rate); the frames step by the time
-// passed, and wrap; a finished jump goes back to standing. Always 1.
 int32_t ElementalActor::update() {
   const int32_t g = goal();
   int32_t playing = gesture;
@@ -196,7 +184,6 @@ int32_t ElementalActor::update() {
     jumpReady = 0;
     playing = g;
     jumping = g == 2 ? 1 : 0;
-    // Quirk (kept): a change of gesture clears the object's status when it isn't disabled.
     if (object->isDisabled() == 0) object->status = 0;
     currentFrame = 0;
     const ElementalGesture* rec = gestureRecord(g);
@@ -225,13 +212,12 @@ int32_t ElementalActor::update() {
   const int32_t frame = int32_t(uint32_t(currentFrame) + uint32_t(advanced));
   currentFrame = frame;
   const ElementalGesture* cur = gestureRecord(now);
-  // FIX (A): past the table there are no frames to wrap through (the original divides by the word it reads there).
+  // FIX (A): docs/fixes.md (ElementalActor::update).
   if (cur == nullptr || cur->numFrames == 0) return 1;
   const uint32_t numFrames = cur->numFrames;
   if (frame < int32_t(numFrames)) return 1;
   currentFrame = int32_t(uint32_t(frame) % numFrames);
   if (now != 2) return 1;
-  // The jump is over: standing asked for, and played from its first frame.
   setGestureGoal(0);
   const int32_t back = goal();
   gesture = back;
@@ -245,8 +231,6 @@ int32_t ElementalActor::update() {
   return 1;
 }
 
-// Refused while a goal waits for the next update, the jump before setJumpParameters, and a gesture outside the
-// table. Quirk (kept): one past the last gesture is let through.
 int32_t ElementalActor::setGestureGoal(int32_t g) {
   if (goalSet != 0) return int32_t(0xeadd0005);
   if (g == 2) {
@@ -260,14 +244,13 @@ int32_t ElementalActor::setGestureGoal(int32_t g) {
   return 0;
 }
 
-// The time rescaled so the frame reached stays where it is at the new speed (not when it is the same).
 void ElementalActor::setVelocityPercentage(float percentage) {
   if (!x87Equal(percentage, velocityScale))
     time = float((double(velocityScale) * time * frameRate) / (double(percentage) * frameRate));
   velocityScale = percentage;
 }
 
-// Quirk (kept): one past the last gesture is let through (FIX (A): read as none, 0).
+// FIX (A): docs/fixes.md (ElementalActor::getNumFramesInGesture).
 float ElementalActor::getNumFramesInGesture(uint32_t g) {
   if (g > type->numGestures) return 0.0f;
   const ElementalGesture* rec = gestureRecord(int32_t(g));
@@ -280,18 +263,16 @@ float ElementalActor::getVelocityOfGesture(uint32_t g) {
   return rec != nullptr ? rec->velocity : 0.0f;
 }
 
-// The jump asked for, at the speed that covers `distance` in its frames. Refused while jumping.
 int32_t ElementalActor::setJumpParameters(float distance) {
   if (jumping != 0) return int32_t(0xeadd0007);
   setGoal(2);
   jumpReady = 1;
   const ElementalGesture* jump = gestureRecord(2);
-  // FIX (A): a type with fewer than three gestures has no jump; the original reads past the table.
+  // FIX (A): docs/fixes.md (ElementalActor::setJumpParameters).
   if (jump != nullptr) velocity = float(double(distance) / (double(jump->numFrames) / jump->frameRate));
   return 0;
 }
 
-// The gesture's velocity while walking or standing; the jump's while jumping or about to.
 float ElementalActor::getVelocityMagnitude() {
   if (jumping == 0 && jumpReady == 0) {
     const ElementalGesture* rec = gestureRecord(gesture);

@@ -1,4 +1,3 @@
-// The original's L:\mcx\sprite\sprtmgr.cpp. docs/appearance.md, "The sprite manager".
 #include "sprite/sprtmgr.h"
 
 #include <cstdlib>
@@ -20,28 +19,26 @@ SpriteManager* spriteManager = nullptr;
 int32_t use90PixelSprite = 0;
 int32_t gRestartRender = 0;
 int32_t dumpedRecent = 0;
-int32_t dynamicFrameTiming = 1;  // 1 in the exe's data
+int32_t dynamicFrameTiming = 1;
 
 uint32_t heapBlockOf(const PacketFile* file) { return fileObjectBlock(file); }
 uint32_t heapBlockOf(const Shape* shape) { return heapObjectAddress(spriteManager->dataHeap, shape); }
 
 namespace {
-void deleteFile(PacketFile* f) { delete f; }  // ~PacketFile, then File::operator delete
+void deleteFile(PacketFile* f) { delete f; }
 }  // namespace
 
 Shape* SpriteManager::newShape() {
   void* p = heapObjectNew(dataHeap, sizeof(Shape), 0x14);
   if (p == nullptr) return nullptr;
   auto* shape = new (p) Shape;
-  // FIX (A): the owner field's stale word, until init sets one (docs/appearance.md, "Orphaned frames").
+  // FIX (A): docs/fixes.md (SpriteManager::newShape).
   std::memcpy(&shape->orphanOwner, dataHeap->at(heapObjectAddress(dataHeap, shape)) + 0x10, 4);
   shapeBlocks[heapObjectAddress(dataHeap, shape)] = shape;
   return shape;
 }
 
-// FIX (A): the block is left holding the Shape's 0x14 bytes as the original's were when it was let go (its fields
-// then, as 32-bit heap addresses), so the heap's later blocks that keep what was there match the original's
-// (docs/heaps.md, "Objects in a heap").
+// FIX (A): docs/fixes.md (SpriteManager::deleteShape).
 void SpriteManager::deleteShape(Shape* shape) {
   const uint32_t image[5] = {shape->frameList ? shapeHeap->addressOf(shape->frameList) : 0,
                              shape->stupidHeader ? shapeHeap->addressOf(shape->stupidHeader) : 0,
@@ -70,8 +67,6 @@ void SpriteManager::clearOwnerAt(uint32_t block) {
     s->setOwner(nullptr);
     return;
   }
-  // Quirk (kept, inside the data heap): the original writes its 0 through the freed Shape, into whatever holds
-  // that block now; a heap block's header there makes the heap's next check fail (0xbadd0005), as the original's.
   if (block + 0x14 <= dataHeap->heapEnd) std::memset(dataHeap->at(block) + 0x10, 0, 4);
 }
 
@@ -98,9 +93,6 @@ void SpriteManager::forgetOwner(AppearanceType* owner) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006427e0 ?init@SpriteManager@@QAEJKKPAD@Z (SpriteManager::init)
-// The two heaps (the data heap 0x7d000 bytes more than asked), then the shape file "<name>90.pak" opened once to
-// count its packets, and both shape files (90 and plain) opened with that many children; the data files' places
-// tried first, then the CD's. Then the mechs' files.
 int32_t SpriteManager::init(uint32_t shapeSize, uint32_t dataSize, const char* shapeFileName) {
   dataSize += 0x7d000;
   shapeHeapSize = shapeSize;
@@ -123,7 +115,7 @@ int32_t SpriteManager::init(uint32_t shapeSize, uint32_t dataSize, const char* s
     FullPathFileName cd;
     cd.init(CDspritePath, shapeFileName, "90.pak");
     result = counter->open(cd.fullName, READ, 50);
-    if (result != 0) return result;  // the counter left open (as the original)
+    if (result != 0) return result;
   }
   const int32_t count = counter->getNumPackets() + 1;
   numShapeFiles = count;
@@ -161,8 +153,6 @@ int32_t SpriteManager::init(uint32_t shapeSize, uint32_t dataSize, const char* s
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00642b00 ?initMechPacketFiles@SpriteManager@@QAEJXZ (SpriteManager::initMechPacketFiles)
-// The four parts' tables (100 bytes each, in systemHeap) and files, legs, torsos, rArms, lArms; then the 90-pixel
-// ones' tables, and with use90PixelSprite their files. The names are let go in the reverse of their making.
 int32_t SpriteManager::initMechPacketFiles() {
   for (PacketFileTable& t : mechFiles) {
     if (!t.make(systemHeap, 100)) return -0x531fffc;
@@ -172,7 +162,6 @@ int32_t SpriteManager::initMechPacketFiles() {
   static const char* const parts90[4] = {"legs90", "torsos90", "rArms90", "lArms90"};
   FullPathFileName names[4];
   FullPathFileName names90[4];
-  // One part's file into its table's [0], from the data files' place or the CD's. 0 or the error.
   auto open = [](PacketFileTable& t, FullPathFileName& name, const char* part) -> int32_t {
     name.init(spritePath, part, ".pak");
     auto* f = new PacketFile;
@@ -186,7 +175,6 @@ int32_t SpriteManager::initMechPacketFiles() {
     }
     return r;
   };
-  // Each name is let go in the reverse of the making (the arrays' own order would free names[0] first).
   auto release = [&](int made, int made90) {
     for (int i = made90 - 1; i >= 0; --i) names90[i].destroy();
     for (int i = made - 1; i >= 0; --i) names[i].destroy();
@@ -198,8 +186,7 @@ int32_t SpriteManager::initMechPacketFiles() {
       return r;
     }
   }
-  // Only the second table's block is checked, as the original. FIX (A): a missing table isn't cleared (the
-  // original clears address 0 and crashes).
+  // FIX (A): docs/fixes.md (SpriteManager::initMechPacketFiles).
   mechFiles90[0].make(systemHeap, 100);
   if (!mechFiles90[1].make(systemHeap, 100)) {
     release(4, 0);
@@ -226,8 +213,6 @@ int32_t SpriteManager::initMechPacketFiles() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00643190 ?destroy@SpriteManager@@QAEXXZ (SpriteManager::destroy)
-// The shape files' packet files closed and deleted (the plain table's block is left in the data heap), the mechs'
-// in the order torsos, legs, lArms, rArms, then the 90s alike, their tables freed; then both heaps.
 void SpriteManager::destroy() {
   for (PacketFileTable* t : {&shapeFiles90, &shapeFiles}) {
     (*t)[0]->close();
@@ -245,7 +230,7 @@ void SpriteManager::destroy() {
     const bool is90 = tables == mechFiles90;
     for (int k : order) {
       PacketFileTable& t = tables[k];
-      // FIX (A): a table never made (see initMechPacketFiles) is skipped; the original reads address 0.
+      // FIX (A): docs/fixes.md (SpriteManager::destroy).
       if (t.words == nullptr) continue;
       if (!is90 || t[0] != nullptr) t[0]->close();
       for (int i = 1; i <= 24; ++i) {
@@ -264,7 +249,7 @@ void SpriteManager::destroy() {
   dataHeap->free(shapeFiles90.words);
   shapeFiles90.words = nullptr;
   shapeFiles90.forget();
-  shapeFiles.forget();  // its block stays in the data heap, which goes now
+  shapeFiles.forget();
   delete dataHeap;
   dataHeap = nullptr;
   shapeBlocks.clear();
@@ -283,11 +268,9 @@ uint8_t* SpriteManager::mallocShapeRAM(uint32_t size) {
 void SpriteManager::freeShapeRAM(void* p) { shapeHeap->free(p); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00643670 ?walkShapeHeap@SpriteManager@@SAXXZ (SpriteManager::walkShapeHeap)
-// Never called; preserved.
 void SpriteManager::walkShapeHeap() { spriteManager->shapeHeap->walkHeap(0, 0, nullptr); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00643690 ?walkDataHeap@SpriteManager@@SAXXZ (SpriteManager::walkDataHeap)
-// Never called; preserved.
 void SpriteManager::walkDataHeap() { spriteManager->dataHeap->walkHeap(0, 0, nullptr); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006436b0 ?mallocDataRAM@SpriteManager@@QAEPAXK@Z (SpriteManager::mallocDataRAM)
@@ -297,9 +280,6 @@ void* SpriteManager::mallocDataRAM(uint32_t size) { return dataHeap->malloc(size
 void SpriteManager::freeDataRAM(void* p) { dataHeap->free(p); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006436f0 ?dumpLRU@SpriteManager@@QAEXK@Z (SpriteManager::dumpLRU)
-// Every Shape with no owner or not used this turn or the last is let go (the size asked for is not looked at).
-// Quirk (kept): when the last one goes as the head (the list empties), lruTail keeps naming it; the next Shape
-// read replaces both.
 void SpriteManager::dumpLRU(uint32_t) {
   Shape* prev = nullptr;
   Shape* s = lruHead;
@@ -310,7 +290,7 @@ void SpriteManager::dumpLRU(uint32_t) {
           dumpedRecent = 1;
           return;
         }
-        // The original's owner field 0: neither an owner nor a stale word (FIX (A), Shape::orphanOwner).
+        // FIX (A): docs/fixes.md (SpriteManager::dumpLRU).
         if ((s->owner == nullptr && s->orphanOwner == 0) || int32_t(s->lastTurnUsed) + 1 < events.turn) break;
         prev = s;
         s = s->next;
@@ -336,7 +316,6 @@ void SpriteManager::dumpLRU(uint32_t) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00643790 ?dumpALL@SpriteManager@@QAEXXZ (SpriteManager::dumpALL)
-// Quirk (kept): lruTail keeps naming the last one let go.
 void SpriteManager::dumpALL() {
   Shape* s = lruHead;
   while (s != nullptr) {
@@ -348,11 +327,8 @@ void SpriteManager::dumpALL() {
   dumpedRecent = 1;
 }
 
-// The packet file of one appearance's frames, opened when first asked for: from the 90-pixel shape file unless
-// its packet is empty there, then the plain one. nullptr for none (no such packet, empty in both, no memory, or
-// it didn't open).
 PacketFile* SpriteManager::shapeFile(uint32_t packet) {
-  // FIX (A): a packet past the tables (an id past the shape file) is none; the original reads the heap past them.
+  // FIX (A): docs/fixes.md (SpriteManager::shapeFile).
   if (packet >= uint32_t(shapeFiles90.count)) return nullptr;
   PacketFile* f = shapeFiles90[int32_t(packet)];
   if (f != nullptr) return f;
@@ -377,13 +353,11 @@ PacketFile* SpriteManager::shapeFile(uint32_t packet) {
   f = new PacketFile;
   table->set(int32_t(packet), f);
   if (f == nullptr) return nullptr;
-  // Quirk (kept): a file that doesn't open stays in the table, and is used as it is the next time.
   if (f->open((*table)[0], uint32_t(openSize), 50) != 0) return nullptr;
   return f;
 }
 
 namespace {
-// A frame's bytes into a new Shape at the LRU list's end (getShapeData and getMechShapeData's common end).
 Shape* readShape(SpriteManager* sm, PacketFile* f, uint32_t frame, int32_t turn, AppearanceType* owner,
                  bool check) {
   if (f->seekPacket(int32_t(frame)) != 0) return nullptr;
@@ -398,7 +372,7 @@ Shape* readShape(SpriteManager* sm, PacketFile* f, uint32_t frame, int32_t turn,
     if (block == nullptr) {
       sm->dumpALL();
       gRestartRender = 1;
-      return nullptr;  // Quirk (kept): the new Shape's block stays taken
+      return nullptr;
     }
   }
   const uint32_t read = uint32_t(f->readPacket(int32_t(frame), block));
@@ -419,9 +393,6 @@ Shape* readShape(SpriteManager* sm, PacketFile* f, uint32_t frame, int32_t turn,
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006437d0 ?getShapeData@SpriteManager@@QAEPAVShape@@KKJPAVAppearanceType@@J@Z (SpriteManager::getShapeData)
-// Frame `frame` of shape packet `packet`, read into a new Shape (owned by `owner`, used at `turn`); the frames
-// least recently used are let go when the shape heap is full, all of them if that isn't enough (nullptr then,
-// and gRestartRender). The last argument isn't looked at.
 Shape* SpriteManager::getShapeData(uint32_t packet, uint32_t frame, int32_t turn, AppearanceType* owner, int32_t) {
   PacketFile* f = shapeFile(packet);
   if (f == nullptr) return nullptr;
@@ -429,11 +400,9 @@ Shape* SpriteManager::getShapeData(uint32_t packet, uint32_t frame, int32_t turn
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00643a00 ?getMechShapeData@SpriteManager@@QAEPAVShape@@KKJJPAVAppearanceType@@J@Z (SpriteManager::getMechShapeData)
-// Frame `packet` of a mech's part (0 legs, 1 torso, 2 right arm, 3 left arm) from its file `fileNum`, the 90-pixel
-// one when both use90 and use90PixelSprite; the file's packet opened when first asked for.
 Shape* SpriteManager::getMechShapeData(uint32_t fileNum, uint32_t packet, int32_t part, int32_t turn,
                                        AppearanceType* owner, int32_t use90) {
-  // FIX (A): another part reads no file (the original seeks with no file and crashes).
+  // FIX (A): docs/fixes.md (SpriteManager::getMechShapeData).
   if (part < 0 || part > 3 || fileNum > 23) return nullptr;
   PacketFileTable& t = (use90PixelSprite != 0 && use90 != 0) ? mechFiles90[part] : mechFiles[part];
   const int32_t slot = int32_t(fileNum) + 1;
@@ -448,9 +417,8 @@ Shape* SpriteManager::getMechShapeData(uint32_t fileNum, uint32_t packet, int32_
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00643cf0 ?touchMechShapeData@SpriteManager@@QAEXKKJ@Z (SpriteManager::touchMechShapeData)
-// A mech's frame read and let go at once (the plain files only): the preloader, filling the disk cache.
 void SpriteManager::touchMechShapeData(uint32_t fileNum, uint32_t packet, int32_t part) {
-  if (part < 0 || part > 3 || fileNum > 23) return;  // FIX (A), as getMechShapeData
+  if (part < 0 || part > 3 || fileNum > 23) return;  // FIX (A): docs/fixes.md (SpriteManager::touchMechShapeData).
   PacketFileTable& t = mechFiles[part];
   const int32_t slot = int32_t(fileNum) + 1;
   if (t[slot] == nullptr) {
@@ -478,7 +446,6 @@ int32_t SpriteManager::getShapeSize(uint32_t packet, uint32_t frame) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00643f80 ?getShapePackets@SpriteManager@@QAEJK@Z (SpriteManager::getShapePackets)
-// How many frames shape packet `packet` holds.
 int32_t SpriteManager::getShapePackets(uint32_t packet) {
   PacketFile* f = shapeFile(packet);
   return f != nullptr ? f->getNumPackets() : 0;
