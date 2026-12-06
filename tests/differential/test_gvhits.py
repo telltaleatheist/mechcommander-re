@@ -94,6 +94,7 @@ class GVHits(GVNet):
         vt = self.vtables[VEHICLE]
         for slot, fn in SLOT_FUNCTIONS.items():
             o.u32(vt + slot, fn)
+        self.hits_off = False
         self.hlog = []
         self.hit_rounds = {}
         self.attack_cell = o.alloc(4)

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include "Lib/cvmath.h"
@@ -37,6 +38,12 @@ struct LogType : GroundVehicleType {
     return 0;
   }
 };
+// A vehicle whose hits do nothing: the older differential worlds' vehicles have no armor or body for the original's
+// hit (their vtable's slot is a bare return); the port's swapped vptr is this class's.
+struct NoHitVehicle : GroundVehicle {
+  int32_t handleWeaponHit(_WeaponShotInfo*, int32_t) override { return 0; }
+};
+std::vector<std::pair<Mover*, void*>> swappedVptrs;
 }  // namespace
 
 // The stand-ins, each call logged as (kind, words...): 9 addWeaponHitChunk (target, damage, unused), 30 a crew
@@ -192,4 +199,22 @@ PROBE void probe_gh_items(Mover* m, int32_t count, uint32_t* out) {
     out[3 * i + 1] = uint32_t(m->inventory[i].broken);
     out[3 * i + 2] = uint32_t(m->inventory[i].health);
   }
+}
+
+// A vehicle's hits made no-ops (its vptr the do-nothing class's, which adds no member), or put back.
+PROBE void probe_gh_nohit(Mover* m, int32_t on) {
+  alignas(NoHitVehicle) static unsigned char storage[sizeof(NoHitVehicle)];  // (never destroyed: its destroy is the game's)
+  static NoHitVehicle* sample = ::new (static_cast<void*>(storage)) NoHitVehicle;
+  void** vptr = reinterpret_cast<void**>(m);
+  if (on) {
+    swappedVptrs.emplace_back(m, *vptr);
+    *vptr = *reinterpret_cast<void**>(sample);
+    return;
+  }
+  for (size_t i = 0; i < swappedVptrs.size(); ++i)
+    if (swappedVptrs[i].first == m) {
+      *vptr = swappedVptrs[i].second;
+      swappedVptrs.erase(swappedVptrs.begin() + long(i));
+      return;
+    }
 }

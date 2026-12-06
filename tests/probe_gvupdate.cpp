@@ -161,6 +161,8 @@ struct RevealingVehicle : GroundVehicle {
     log({55, uint64_t(uint32_t(guRevealed))});
     return guRevealed;
   }
+  // (the original's hit slot is a bare return in this world: a mine's hit does nothing on either side)
+  int32_t handleWeaponHit(_WeaponShotInfo*, int32_t) override { return 0; }
 };
 PROBE void probe_gu_swap_vehicle(GroundVehicle* v) { takeVtable<RevealingVehicle>(v); }
 PROBE void probe_gu_revealed(int32_t r) { guRevealed = r; }

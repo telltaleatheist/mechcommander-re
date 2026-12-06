@@ -47,6 +47,7 @@ SIGNATURES = {
     'probe_gn_cell_diagonal': ([ctypes.c_float], None),
     'probe_gn_armor': ([P, ctypes.c_int32, ctypes.c_float], ctypes.c_float),
     'probe_gn_block': ([P, ctypes.POINTER(ctypes.c_int32)], None), 'probe_gn_list_drop': ([P], None),
+    'probe_gh_nohit': ([P, I32], None),
     'probe_gn_mines': ([ctypes.c_int32, ctypes.c_float, ctypes.c_float, ctypes.c_float], None),
     'probe_gn_call': ([P, ctypes.c_int32, ctypes.c_int32, ctypes.c_uint32, I8P, ctypes.POINTER(ctypes.c_int32), F32P],
                       ctypes.c_int32),
@@ -55,7 +56,8 @@ SIGNATURES = {
 }
 # The original's addresses: the vehicle's slots this test sets, then each function by the probe's number.
 SLOT_FUNCTIONS = {0x40: 0x0066a460, 0x228: 0x0066d890, 0x230: 0x0066b8f0, 0x254: 0x0066fb60, 0x258: 0x0066fd90,
-                  0x260: 0x0066fea0, 0x264: 0x0066ff80, 0x270: 0x0066a310}
+                  0x260: 0x0066fea0, 0x264: 0x0066ff80, 0x270: 0x0066a310,
+                  0x50: 0x0066f7e0, 0xe8: 0x0066f730}  # (calcHitLocation and relFacingTo: the mines roll where they hit)
 FUNCTIONS = {0: 0x0066a460, 1: 0x0066d890, 2: 0x0066b8f0, 3: 0x0066d080, 4: 0x0066d470, 5: 0x0066fb60, 6: 0x0066fd90,
              7: 0x0066fea0, 8: 0x0066ff80, 9: 0x0066a310}
 NAMES = ('handleStaticCollision', 'crashAvoidanceSystem', 'mineCheck', 'netUpdateMovePath', 'netUpdateMovement',
@@ -140,6 +142,7 @@ class GVNet(GVMove):
         o.write(TILE_MUL, struct.pack('<240i', *[3 * i for i in range(240)]))
         self.words = {5: [0], 7: [0]}
         self.net_rounds = 0
+        self.hits_off = True
         self.fatal_stub = None
 
         def hit(uc, address, size, name):
@@ -170,6 +173,8 @@ class GVNet(GVMove):
     # The vehicle's dynamics and control data, real on both sides.
     def equip(self, rng, a, w):
         super().equip(rng, a, w)
+        if self.hits_off:  # (the original's hit slot is a bare return here; the port's made one: test_gvhits.py runs the real)
+            self.probe.probe_gh_nohit(self.ports[a], 1)
         o, p = self.o, self.probe
         data = self.eq[a][4]
         o.u32(data, GV_CONTROL_VT)
@@ -205,6 +210,8 @@ class GVNet(GVMove):
         self.compare_everything(f'{w}: the object list made')
 
     def world_ending(self, rng, w):
+        for a in self.eq:
+            self.probe.probe_gh_nohit(self.ports[a], 0)
         self.o.u32(OBJECT_LIST, 0)
         self.probe.probe_mw_object_list(0)
         # (the plain Mover's destroy, the original's here, leaves the dynamics: let go by the test, both sides)
