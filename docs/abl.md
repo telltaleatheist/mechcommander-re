@@ -459,10 +459,9 @@ unset; the tests set them to record.
 | `addTimer`, `removeTimer` | `aSystem::AddTimer` (0x00615530), `RemoveTimer` (0x006155f0) | real already |
 | `terrainElevation`, `markRadiusSeen` | `Terrain::getTerrainElevation` (0x0073c340), `markRadiusSeen` (0x0073c600) | real already |
 | `classField` | the fields of the object classes not ported yet that MC1-66's built-ins read and write, by their offset in the original's object: a mech's and a vehicle's armor (+0x10c, its count +0x110) and body (+0xf8, +0xfc), speeds (+0x144, +0x148) and sensor (+0x128), a vehicle's capture flag (+0x8c4), a building's appearance (+0x88), sensor, flags, prisoners and name, a gate's locks (+0xd8, +0xdc), a train's car (+0xd0), a terrain piece's kind (+0x4c), a repair bay's (+0x12c to +0x134); MC1-67's: a mover's inventory (+0x114, 0x1c bytes an item, its master component first) and current weapon (+0x141), a vehicle's elementals (+0x8e8) | each class's story (not cut yet) |
-| `pilotField` | `MechWarrior`'s fields: its id (+0x18), wounds (+0x2c); MC1-67's: its vehicle (+0x64), last orders' time (+0x124), attack radius (+0x2bc), memory cells (+0x2c0 on), move goal (+0xda4, +0xdc8), radio (+0x1e4c) | the pilots (not cut yet) |
-| `lastTarget`, `setCurrentTarget`, `setMoveGoal`, `movePath`, `attackerInfo`, `attackers`, `alarmTriggers`, `radioMessage` | `MechWarrior::getLastTarget` (0x006a3180), `setCurrentTarget` (0x006a32e0), `setMoveGoal` (0x006a3410), `getMovePath` (0x006a3700), `getAttackerInfo` (0x006a30c0), `getAttackers` (0x006a3100), `getAlarmTriggers` (0x006a7410), `radioMessage` (0x006a2280) | the pilots (not cut yet) |
+| `pilotField` | where `MechWarrior`'s field at the original's offset is: its id (+0x18), wounds (+0x2c); MC1-67's: its vehicle (+0x64), last orders' time (+0x124), attack radius (+0x2bc), memory cells (+0x2c0 on), move goal (+0xda4, +0xdc8), radio (+0x1e4c). The pilot is real since MC1-106, but the port's layout is not the original's (its pointers are wider), so the memory cells' offsets need this map; the test's is `probe_mw_field` (`tests/probe_warrior.cpp`, from its layout runs) | the game's own map of the pilot, when a mission loader makes pilots (MC1-137) |
+| `attackerInfo`, `attackers` | `MechWarrior::getAttackerInfo` (0x006a30c0) and `getAttackers` (0x006a3100) | the pilots (not ported yet) |
 | `orderWait`, `orderMoveToPoint`, `orderMoveToObject`, `orderPowerUp`, `orderPowerDown`, `orderAttackObject`, `orderWithdraw`, `orderRefit`, `orderLoadIntoCarrier`, `orderDeployElementals` | `MechWarrior`'s orders, 0x006a8630 to 0x006aa9a0, with the original's arguments | the pilots (not cut yet) |
-| `tacOrderParams` | `TacticalOrder::getParamData` (0x006c5830) on the pilot's current order (+0x94c) or last (+0x814) | the pilots' orders (not cut yet) |
 | `pointPilot`, `groupMoveToPoint`, `groupMoveToObject`, `groupPowerDown`, `groupPowerUp`, `groupAttackObject`, `groupWithdraw` | `MoverGroup::getPointPilot` (0x00667960) and its orders (0x006686f0 to 0x00668a70) | the commanders and their groups (not cut yet) |
 | `visualRange`, `challenger`, `setChallenger`, `weaponsReady`, `weaponsLocked`, `weaponsInRange`, `weaponShots`, `calcOptimalRange`, `fireRange`, `sortWeapons` | `Mover::getVisualRange` (0x00688040), `getChallenger` (0x00688060), `setChallenger` (0x00688050); the movers' vtable +0x298, +0x29c, +0x2a0, +0x2a4, +0x2b8, +0x2c0, +0x2fc | the movers (not cut yet) |
 | `needsRefit`, `orderCapture`, `orderGetFixed` | `Mover::needsRefit` (slot 0x2f8), `MechWarrior::orderCapture` (0x006aab20), `orderGetFixed` (0x006aa630) | the movers, the pilots (not cut yet) |
@@ -494,6 +493,28 @@ What the teams and sensors reach in the movers and pilots, which aren't all port
 own hooks (`teamHooks`, `contactHooks`): the mover for a part id, the challenger, a pilot's last target and state, the
 sensor's and ECM's slots in a mover's inventory. `test_abl_game` sets them from its stand-in movers and pilots; nothing
 in the game sets them yet.
+
+### The pilots' state (MC1-106)
+
+Seven of the hooks were the pilot's own functions; they are the real `MechWarrior` and `TacticalOrder` now, each called
+as the original's built-in calls it:
+
+| Built-in | The call |
+|---|---|
+| `gettarget` (0x0062f950), and the weapon lists that take the target (0x006303f0) | `MechWarrior::getLastTarget` (0x006a3180) |
+| `settarget` (0x0062fa30) | `MechWarrior::setCurrentTarget` (0x006a32e0): `setLastTarget(target, 0, 0)` |
+| `setmovegoal` (0x00630680) | `MechWarrior::setMoveGoal` (0x006a3410) with the position in a copy of the script's three words, written back |
+| `hasmovepath` (0x00630b20) | `MechWarrior::getMovePath` (0x006a3700) |
+| `getalarmtriggers` (0x00630df0) | `MechWarrior::getAlarmTriggers` (0x006a7410) on the pilot's alarm `CurAlarm` |
+| `playspeech` (0x00632e00) | `MechWarrior::radioMessage` (0x006a2280) with send 1 |
+| `gettacorder` (0x00630ff0), `getlasttacorder` (0x006310d0) | `TacticalOrder::getParamData` (0x006c5830) on the pilot's order at +0x94c, or +0x814 |
+
+Two of them write numbers into the script's arrays (`getalarmtriggers`' causes, the order's time and up to 14 numbers)
+through `ablAlarmTriggers` and `ablTacOrderParams`, each number only where it is ABL's memory (FIX (A): the original
+writes past a short array); a pilot or an alarm that isn't there answers 0 (FIX (A)). What the pilot's functions reach
+in the world (its target's `isDestroyed`, `isDisabled`, `getAlignment`, `incrementAttackers`, `decrementAttackers`, its
+vehicle's `localMoverId`) is the stand-in objects' own. `getAttackerInfo` and `getAttackers` (not ported) and the
+orders are still hooks (MC1-138 makes the orders real).
 
 The mission's pilots (`Scenario`'s +0x218, their count +0x214) come from `scenarioHooks.warriors`
 (`mission/scenario.h`), which the buildings' marines share (MC1-91).
@@ -637,6 +658,20 @@ teams' and sensors' own bytes after a run (their scan times, multipliers and con
 object's vtable there, so it runs in `abl_teams_*` (`tests/test_abl_pilots.cpp`, under the address sanitizer too)
 with the other cases the original crashes on: no team made, a selected mover with no team, a roster of more than
 256 movers, and a team's counts and contacts written at an address that isn't ABL's memory.
+
+MC1-106 made the pilots real: sixteen `MechWarrior`s made in systemHeap on both sides, one at a time as the
+original makes them (`new`, `init`; the last world's let go with `destroy` and `delete`), the test's movers of classes
+2, 3, 4 and 8 on the port's side `Mover`s (`GObjT<Mover>`) so that what a pilot reads of its vehicle (`localMoverId`)
+is a real field, and in the original's the block's +0x1d8. The port's pilot is read and written in the original's
+layout through `probe_warrior.cpp`'s runs; after each run every pilot's plain data is compared whole and each pointer
+by what it names. The calls the pilot makes into the stand-in world (the target's `isDestroyed` and the others above) are
+compared in order, as every virtual call is. New scripts: the target let go (destroyed, disabled with it kept or not,
+on the pilot's side with it kept or not), kept and flagged (+0x1e38), `settarget` with a unit this machine runs and one
+it doesn't, the move goal's kinds, the alarms' causes (a record, the last alarm, one past the end and one before the
+start), each kind of order through `gettacorder` and `getlasttacorder`, and the radio's throttled messages. Not
+compared: `radioMessage`'s send flag (a network game's server: the hook that sends is unset), the move goal's height
+under -10 (the land's elevation: `test_move`), and what the original reads through a missing pilot
+(`weapons_no_warrior` and `alarm_none` moved to `abl_pilots_nothing_selected`, and an alarm off the pilot's ends, with the order's numbers, to `abl_pilots_alarms_and_orders_off_the_ends`, both in `tests/test_abl_pilots.cpp`, under the address sanitizer too).
 
 ## Tests
 

@@ -22,6 +22,7 @@
 #include "Object/gameobj.h"
 #include "Object/mover.h"
 #include "Object/objque.h"
+#include "Object/warrior.h"
 #include "Object/team.h"
 #include "abl/ablgame.h"
 #include "abl/ablgen.h"
@@ -52,8 +53,8 @@ void assertStops() {
 }
 
 // The script compiled and run as the game runs a mission's module, the selection set after ABL's init (which
-// clears it); how it stopped ("" when it ran through). The script's last line is getalarmtriggers, whose hook
-// marks the end reached.
+// clears it); how it stopped ("" when it ran through). The script's last line is endtimer, whose hook marks the end
+// reached.
 std::string run(const std::string& body, const std::function<void()>& select) {
   namespace fs = std::filesystem;
   const fs::path folder = fs::path(MCG_TEST_TMP) / "abl-pilots";
@@ -63,7 +64,7 @@ std::string run(const std::string& body, const std::function<void()>& select) {
   if (FILE* f = std::fopen("game.abl", "w")) {
     std::fprintf(f,
                  "module Game : integer;\nvar\n    integer x;\n    integer t1;\n    real r;\n    integer[8] a;\n"
-                 "    integer[12] sc;\n    integer[300] big;\n    boolean flag;\n    real[4] p;\ncode\n%s    x = getalarmtriggers(a);\nendmodule.\n",
+                 "    integer[12] sc;\n    integer[300] big;\n    boolean flag;\n    real[4] p;\ncode\n%s    endtimer(7);\nendmodule.\n",
                  body.c_str());
     std::fclose(f);
   }
@@ -73,10 +74,7 @@ std::string run(const std::string& body, const std::function<void()>& select) {
   systemHeap = &system;
   stopText.clear();
   reachedEnd = false;
-  ablGameHooks.alarmTriggers = [](MechWarrior*, int32_t, AblAddr) -> int32_t {
-    reachedEnd = true;
-    return 0;
-  };
+  ablGameHooks.removeTimer = [](int16_t) { reachedEnd = true; };
   try {
     ABLi_init(1023999, 511999, 307199, 20479, 51199, 200, 1000, nullptr, 0, 0, 0);
     char name[] = "game.abl";
@@ -170,10 +168,9 @@ TEST(abl_pilots_memory_inside_the_pilot) {
 
 TEST(abl_pilots_a_pilot_with_no_vehicle_and_a_weapon_past_the_list) {
   assertStops();
-  std::vector<uint8_t> block(kMechWarriorSize, 0);  // its vehicle (+0x64) null
-  pilotBlock = &block;
+  MechWarrior* w = ::new MechWarrior;  // its vehicle null
   static TestMover mover;
-  mover.pilot = reinterpret_cast<MechWarrior*>(&block);
+  mover.pilot = w;
   // The mover's current weapon (+0x141) is its first; that one's master id, 200, past the list's 2.
   static InventoryStandIn inventory[1];
   static uint8_t weapon;
@@ -190,11 +187,9 @@ TEST(abl_pilots_a_pilot_with_no_vehicle_and_a_weapon_past_the_list) {
     CurObject = static_cast<BaseObject*>(&mover);
     MasterComponentList = masters.data();
     NumMasterComponents = 2;
-    ablGameHooks.pilotField = pilotAt;
     ablGameHooks.classField = [](GameObject*, int32_t offset) -> void* {
       return offset == 0x141 ? static_cast<void*>(&weapon) : offset == 0x114 ? &inventoryAt : nullptr;
     };
-    ablGameHooks.setCurrentTarget = [](MechWarrior*, GameObject*) { calls++; };
     ablGameHooks.calcOptimalRange = [](GameObject*, GameObject*) -> int32_t {
       calls += 100;
       return 0;
@@ -204,8 +199,31 @@ TEST(abl_pilots_a_pilot_with_no_vehicle_and_a_weapon_past_the_list) {
   NumMasterComponents = savedCount;
   EXPECT(stop.empty());
   EXPECT(reachedEnd);
-  EXPECT(calls == 1);  // the target set; no vehicle to work its range out again
-  pilotBlock = nullptr;
+  EXPECT(w->targetObject == &mover && calls == 0);  // the target set; no vehicle to work its range out again
+  ::delete w;
+}
+
+// MC1-106: getalarmtriggers, gettacorder and getlasttacorder on a real pilot, where the original reads an alarm
+// that isn't one of its 0x11 and writes the order's numbers wherever the script's variables lead (FIX (A)).
+TEST(abl_pilots_alarms_and_orders_off_the_ends) {
+  assertStops();
+  MechWarrior* w = ::new MechWarrior;
+  w->alarms[3].triggerCount = 2;
+  w->alarms[3].triggers[0] = 77, w->alarms[3].triggers[1] = 88;
+  static int32_t alarm;
+  for (int32_t a : {-1, 17, 0x7fffffff, 3}) {
+    alarm = a;
+    // (the numbers land in the 300-word array: no script can point a variable past ABL's memory)
+    std::string stop = run(
+        "    x = getalarmtriggers(a);\n    x = gettacorder(-1, r, big);\n    x = getlasttacorder(-1, r, big);\n",
+        [w] {
+          CurWarrior = w;
+          CurAlarm = alarm;
+        });
+    EXPECT(stop.empty());
+    EXPECT(reachedEnd);
+  }
+  ::delete w;
 }
 
 // MC1-85: the strikes' built-ins on commanders not made, and setsensorrange on an artillery piece with no sensor

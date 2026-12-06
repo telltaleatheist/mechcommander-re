@@ -22,6 +22,8 @@
 #include "Object/terrobj.h"
 #include "Object/train.h"
 #include "Object/turret.h"
+#include "Object/warrior.h"
+#include "Lib/Heap.h"
 #include "Object/gameobj.h"
 #include "Object/objque.h"
 #include "Object/sortlist.h"
@@ -38,6 +40,10 @@
 #include "sprite/bactor.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
+
+// probe_warrior.cpp's, in the same library: a pilot's plain data and pointers in the original's layout.
+extern "C" void probe_mw_get(MechWarrior* p, uint8_t* img, uint64_t* ptrs);
+extern "C" void* probe_mw_field(MechWarrior* p, int32_t off);
 
 namespace {
 // The real built-ins, as linked, before any setup puts stand-ins over them.
@@ -90,19 +96,14 @@ std::vector<_PotentialContact> contactRecords;
 std::vector<BigGameObject*> contactOwners;
 // The commanders' groups (commander * 32 + group) and their movers.
 std::map<int32_t, std::vector<GameObject*>> groups;
-// The pilots (a MechWarrior's 0x1e5c bytes each, as the original's: +0x18 the id, +0x2c the wounds, +0x34 the
-// status, +0x2c0 the memory cells...), by index; a pilot's pointer is its block here. Its two pointers the
-// built-ins read, the vehicle (+0x64) and the radio (+0x1e4c), are kept apart (a word there, a pointer here).
-constexpr int32_t kPilotWords = 0x1e60 / 4;
-int32_t pilots[16][kPilotWords];
-GameObject* pilotVehicle[16];
+// The pilots: real MechWarriors (MC1-106), made and init'd with the world, by index. The pilot's pointers the
+// built-ins read, the vehicle (+0x64) and the radio (+0x1e4c), are the real members; the radios are the world's own.
+MechWarrior* pilotObj[16];
 Radio radios[16];
-Radio* pilotRadio[16];
-GameObject* pilotTarget[16];
 int64_t pilotIndex(const void* p) {
   if (p == reinterpret_cast<void*>(intptr_t(-1))) return -1;
   for (int i = 0; i < 16; i++)
-    if (p == pilots[i]) return 100 + i;
+    if (p == pilotObj[i]) return 100 + i;
   return p ? -2 : 0;
 }
 int32_t pilotSlot(const void* p) { return int32_t(pilotIndex(p) - 100); }
@@ -240,7 +241,7 @@ class GObjT : public B {
   }
   MechWarrior* getPilot() override {
     L({0x110, partId});
-    return d.pilot < 0 ? nullptr : reinterpret_cast<MechWarrior*>(pilots[d.pilot]);
+    return d.pilot < 0 ? nullptr : pilotObj[d.pilot];
   }
   int32_t getAwake() override {
     L({0x128, partId});
@@ -272,6 +273,8 @@ class GObjT : public B {
     L({0x120, partId});
     return d.captureable;
   }
+  void incrementAttackers() override { L({0x1b8, partId}); }
+  void decrementAttackers() override { L({0x1bc, partId}); }
   void setCaptured() override { L({0x13c, partId}); }
   void clearCaptured() override { L({0x140, partId}); }
   int32_t isCaptured() override {
@@ -326,6 +329,7 @@ GameObject* objectOfPart(int32_t part) {
 }
 int64_t vecBits(const vector_3d& v, int k) { return bits(k == 0 ? v.x : k == 1 ? v.y : v.z); }
 using GArt = GObjT<Artillery>;
+using GMover = GObjT<Mover>;  // a unit a pilot can drive: its Mover fields are the port's own
 
 // The sensors (the real ones: setsensorrange's), by the test's number.
 std::map<const SensorSystem*, int32_t> sensorIds;
@@ -367,7 +371,7 @@ void setHooks() {
     L({GROUP_MOVERS, g / 32, g % 32});
     return putMovers(groups[g], list);
   };
-  h.pilotStatus = [](MechWarrior* p) { return reinterpret_cast<int32_t*>(p)[0x34 / 4]; };
+  h.pilotStatus = [](MechWarrior* p) { return p->field34; };
   h.classField = [](GameObject* o, int32_t offset) -> void* { return D(o).fields[offset].data(); };
   h.needsRefit = [](GameObject* o, int32_t arg) {
     L({NEEDS_REFIT, o->partId, arg});
@@ -450,29 +454,7 @@ void setHooks() {
     L({MARK_SEEN, bits(p.x), bits(p.y), bits(p.z), bits(f.x), bits(f.y), bits(f.z), bits(arc), bits(range), who});
   };
   // MC1-67's: the pilots', the groups', the movers', the teams' and the sensors' calls.
-  h.pilotField = [](MechWarrior* p, int32_t offset) -> void* {
-    int32_t i = pilotSlot(p);
-    if (offset == 0x64) return &pilotVehicle[i];
-    if (offset == 0x1e4c) return &pilotRadio[i];
-    return reinterpret_cast<int32_t*>(p) + offset / 4;
-  };
-  h.lastTarget = [](MechWarrior* p) -> GameObject* {
-    L({LAST_TARGET, pilotIndex(p)});
-    return p ? pilotTarget[pilotSlot(p)] : nullptr;
-  };
-  h.setCurrentTarget = [](MechWarrior* p, GameObject* t) {
-    L({SET_TARGET, pilotIndex(p), partOf(t)});
-    pilotTarget[pilotSlot(p)] = t;
-  };
-  h.setMoveGoal = [](MechWarrior* p, uint32_t how, vector_3d* v, GameObject* o) {
-    L({SET_MOVE_GOAL, pilotIndex(p), how, vecBits(*v, 0), vecBits(*v, 1), vecBits(*v, 2), partOf(o)});
-    v->z = float(how & 0xff);
-    return 0;
-  };
-  h.movePath = [](MechWarrior* p) -> void* {
-    L({MOVE_PATH, pilotIndex(p)});
-    return reinterpret_cast<int32_t*>(p)[0x1e50 / 4] ? p : nullptr;
-  };
+  h.pilotField = [](MechWarrior* p, int32_t offset) -> void* { return probe_mw_field(p, offset); };
   h.attackerInfo = [](MechWarrior* p, uint32_t id) -> AttackerRecStandIn* {
     L({ATTACKER_INFO, pilotIndex(p), id});
     for (size_t k = 0; k < attackerRecs.size(); k++)
@@ -483,18 +465,6 @@ void setHooks() {
     L({ATTACKERS, pilotIndex(p), list, bits(secs)});
     ablPut32(list, int32_t(pilotIndex(p) + 50));
     return 1;
-  };
-  h.alarmTriggers = [](MechWarrior* p, int32_t alarm, AblAddr list) {
-    L({ALARM, pilotIndex(p), alarm, list});
-    ablPut32(list, alarm + 1);
-    return 2;
-  };
-  h.radioMessage = [](MechWarrior* p, int32_t msg, int32_t arg) { L({RADIO_MSG, pilotIndex(p), msg, arg}); };
-  h.tacOrderParams = [](MechWarrior* p, int32_t offset, AblAddr reals, AblAddr ints) {
-    L({TAC_PARAMS, pilotIndex(p), offset, reals, ints});
-    ablPut32(ints, offset);
-    ablPut32(reals, int32_t(bits(1.5f)));
-    return offset & 0xff;
   };
   h.orderWait = [](MechWarrior* p, int32_t a, int32_t b, int32_t secs, int32_t flag) {
     L({ORDER_WAIT, pilotIndex(p), a, b, secs, flag});
@@ -542,7 +512,7 @@ void setHooks() {
     int64_t key = groupKey(g);
     L({POINT_PILOT, key});
     int32_t k = key >= 0 ? pointPilots[key] : -1;
-    return k < 0 ? nullptr : reinterpret_cast<MechWarrior*>(pilots[k]);
+    return k < 0 ? nullptr : pilotObj[k];
   };
   h.groupMoveToPoint = [](MoverGroup* g, int32_t a, int32_t b, vector_3d v, uint32_t flag) {
     L({GROUP_MOVE_POINT, groupKey(g), a, b, vecBits(v, 0), vecBits(v, 1), vecBits(v, 2), flag});
@@ -616,7 +586,7 @@ void setHooks() {
   teamHooks = TeamHooks{};
   teamHooks.moverFromPartId = [](int32_t partId) -> GameObject* { return getMoverFromPartId(partId); };
   teamHooks.challenger = [](GameObject* m) { return ablGameHooks.challenger(m); };
-  teamHooks.lastTarget = [](MechWarrior* p) { return ablGameHooks.lastTarget(p); };
+  teamHooks.lastTarget = [](MechWarrior* p) { return p->getLastTarget(); };
   teamHooks.pilotState = [](MechWarrior* p) { return ablGameHooks.pilotStatus(p); };
   contactHooks = ContactHooks{};
   contactHooks.sensorSlot = [](GameObject* m) { return uint8_t(D(m).sensorSlot); };
@@ -658,6 +628,7 @@ PROBE void probe_ag_world(const int32_t* ints, int32_t elevation, const int32_t*
   objectList = nullptr, clanMechList = innerSphereMechList = nullptr;
   NumCommanders = ints[0], world.fireRangeWord = ints[1], world.network = ints[2];
   world.elevation = fromBits(elevation);
+  events.turn = 3, useSound = 0;  // (the frame count radioMessage wants; no sound: a radio's playMessage answers at once)
   soundSystem = ints[3] ? reinterpret_cast<SoundSystem*>(&world) : nullptr;  // (never reached: the hooks stand in)
   clanTeam = &teams[0];
   alliedTeam = ints[4] ? &teams[1] : nullptr;
@@ -683,13 +654,26 @@ PROBE void probe_ag_world(const int32_t* ints, int32_t elevation, const int32_t*
     createdPartRoster[i].part = created[2 * i], createdPartRoster[i].created = created[2 * i + 1];
   CurObject = nullptr;
 }
-PROBE void probe_ag_pilots(const int32_t* statuses) {
-  std::memset(pilots, 0, sizeof pilots);
-  for (int i = 0; i < 16; i++) {
-    pilots[i][0x34 / 4] = statuses[i];
-    pilotVehicle[i] = nullptr, pilotRadio[i] = nullptr, pilotTarget[i] = nullptr;
-    radios[i] = Radio{};
-  }
+// A pilot let go (destroy, then its block), and made (in systemHeap, init'd, its status set): on the original's side
+// MechWarrior's operator new and delete, init and destroy, one pilot at a time as here (the heap's blocks are
+// compared).
+PROBE uint32_t probe_ag_pilot_free(int32_t i) {
+  if (pilotObj[i] == nullptr) return 0;
+  const uint32_t block = heapObjectAddress(systemHeap, pilotObj[i]);
+  pilotObj[i]->destroy();
+  delete pilotObj[i];
+  pilotObj[i] = nullptr;
+  return block;
+}
+PROBE uint32_t probe_ag_pilot_make(int32_t i, int32_t status) {
+  if (MechWarrior::sortList == nullptr) MechWarrior::sortList = new SortList;  // (a pilot's init makes it; an empty one: nothing here uses it)
+  pilotObj[i] = new MechWarrior;
+  pilotObj[i]->init();
+  pilotObj[i]->field34 = status;
+  radios[i] = Radio{};
+  return heapObjectAddress(systemHeap, pilotObj[i]);
+}
+PROBE void probe_ag_pilots() {
   attackerRecs.clear(), attackerPilots.clear();
   for (int32_t& k : pointPilots) k = -1;
   masters.clear();
@@ -698,10 +682,12 @@ PROBE void probe_ag_pilots(const int32_t* statuses) {
 // MC1-67's: a pilot's vehicle (+0x64, nullptr for none), radio (+0x1e4c: -1 none, else its enabled) and target
 // (getLastTarget's).
 PROBE void probe_ag_pilot_links(int32_t pilot, GameObject* vehicle, int32_t radio, GameObject* target) {
-  pilotVehicle[pilot] = vehicle;
-  pilotRadio[pilot] = radio < 0 ? nullptr : &radios[pilot];
+  MechWarrior* p = pilotObj[pilot];
+  p->vehicle = static_cast<Mover*>(vehicle);
+  p->radio = radio < 0 ? nullptr : &radios[pilot];
   radios[pilot].enabled = radio < 0 ? 1 : radio;
-  pilotTarget[pilot] = target;
+  radios[pilot].owner = p;
+  p->targetObject = target;
 }
 // What getAttackerInfo finds: a pilot's attacker and the time it last attacked (its bits).
 PROBE void probe_ag_attacker(int32_t pilot, uint32_t id, int32_t time) {
@@ -720,17 +706,24 @@ PROBE void probe_ag_masters(const int32_t* ranges, int32_t n) {
 // none), CurContact, IsUnitOrder, CurAlarm, TacOrderOrigin, the scenario's time (its bits).
 PROBE void probe_ag_selected(int32_t warrior, int32_t group, GameObject* contact, int32_t unitOrder, int32_t alarm,
                              int32_t origin, int32_t time) {
-  CurWarrior = warrior < 0 ? nullptr : pilots[warrior];
+  CurWarrior = warrior < 0 ? nullptr : pilotObj[warrior];
   CurGroup = group < 0 ? nullptr : &groupTokens[group];
   CurContact = contact;
   IsUnitOrder = unitOrder, CurAlarm = alarm, TacOrderOrigin = origin;
   events.scenarioTime = fromBits(time);
 }
-// After a run: a pilot's block (its words; the vehicle's and the radio's are 0 here), and its radio's enabled (-1
-// none).
-PROBE int32_t probe_ag_pilot_block(int32_t pilot, int32_t* out) {
-  std::memcpy(out, pilots[pilot], sizeof pilots[pilot]);
-  return pilotRadio[pilot] ? pilotRadio[pilot]->enabled : -1;
+// After a run: a pilot's block in the original's layout (its plain data; the pointers are 0 there), the names of its
+// pointers in the layout's order (a part id of a test object, -1 a radio, 0 none, -2 another), and its radio's
+// enabled (-1 none).
+PROBE int32_t probe_ag_pilot_block(int32_t pilot, int32_t* out, int32_t* names) {
+  uint64_t ptrs[32] = {};
+  std::memset(out, 0, 0x1e60);
+  probe_mw_get(pilotObj[pilot], reinterpret_cast<uint8_t*>(out), ptrs);
+  for (int k = 0; k < 32; k++) {
+    const void* q = reinterpret_cast<const void*>(ptrs[k]);
+    names[k] = q == nullptr ? 0 : q == &radios[pilot] ? -1 : partOf(q) >= 0 ? int32_t(partOf(q)) : -2;
+  }
+  return pilotObj[pilot]->radio ? pilotObj[pilot]->radio->enabled : -1;
 }
 // After a run: CurWarrior (a pilot's index as pilotIndex gives it), CurContact's part id.
 PROBE void probe_ag_selection(int32_t* out) {
@@ -738,15 +731,21 @@ PROBE void probe_ag_selection(int32_t* out) {
   out[1] = int32_t(partOf(CurContact));
 }
 // A pilot's word at an offset (+0x18 its id, +0x2c its wounds' bits).
-PROBE void probe_ag_pilot_field(int32_t pilot, int32_t offset, int32_t value) { pilots[pilot][offset / 4] = value; }
-PROBE int32_t probe_ag_pilot_word(int32_t pilot, int32_t offset) { return pilots[pilot][offset / 4]; }
+PROBE void probe_ag_pilot_field(int32_t pilot, int32_t offset, int32_t value) {
+  if (void* at = probe_mw_field(pilotObj[pilot], offset)) std::memcpy(at, &value, 4);
+}
+PROBE int32_t probe_ag_pilot_word(int32_t pilot, int32_t offset) {
+  int32_t value = 0;
+  if (void* at = probe_mw_field(pilotObj[pilot], offset)) std::memcpy(&value, at, 4);
+  return value;
+}
 // The scenario (none, or its pilots: indexes into the pilots, -1 for an empty slot), and the tactical map (set or
 // not).
 PROBE void probe_ag_scenario(int32_t has, const int32_t* list, int32_t n, int32_t tacticalMap) {
   world.scenario = has, world.warriorCount = n;
   std::memset(warriors, 0, sizeof warriors);
   for (int32_t i = 0; i < n && i < 16; i++)
-    warriors[i + 1] = list[i] < 0 ? nullptr : reinterpret_cast<MechWarrior*>(pilots[list[i]]);
+    warriors[i + 1] = list[i] < 0 ? nullptr : pilotObj[list[i]];
   Terrain::terrainTacticalMap = tacticalMap ? reinterpret_cast<TacticalMap*>(&world) : nullptr;
 }
 
@@ -756,13 +755,17 @@ PROBE void probe_ag_scenario(int32_t has, const int32_t* list, int32_t n, int32_
 // from +0x30 to +0x44; MC1-67's: the fire ranges' bits (-1, -2, optimal), relFacingTo's and getVisualRange's
 // bits, getContactType's answer and tag, the challenger's part id); the bits of x, y, z and distance.
 PROBE GameObject* probe_ag_object(const int32_t* ints, const int32_t* floats) {
-  GameObject* o = ints[23] ? static_cast<GameObject*>(::new GArt) : static_cast<GameObject*>(::new GObj);
+  const bool moverClass = ints[0] == 2 || ints[0] == 3 || ints[0] == 4 || ints[0] == 8;
+  GameObject* o = ints[23] ? static_cast<GameObject*>(::new GArt)
+                  : moverClass ? static_cast<GameObject*>(::new GMover)
+                               : static_cast<GameObject*>(::new GObj);
   Data& d = D(o);
   o->objectClass = ints[0], o->partId = ints[1], o->status = ints[2];
   d.awake = ints[3], d.exists = ints[4], d.disabled = ints[5], d.destroyed = ints[6];
   d.withdrawing = ints[7], d.commander = ints[8], d.side = ints[9], d.control = ints[10];
   d.groupId = ints[11], d.team = ints[12], d.pilot = ints[13], d.moverGroup = ints[14];
   d.sensorSlot = ints[38], d.slotBroken = ints[39];
+  if (moverClass) static_cast<Mover*>(o)->localMoverId = ints[40];
   if (ints[15] >= 0) {
     // Its class's type, its words from the original's +0x30 to +0x44 (ints[24] to ints[29]) where it has them.
     const uint32_t w30 = uint32_t(ints[24]);
@@ -833,7 +836,7 @@ PROBE void probe_ag_field(GameObject* o, int32_t offset, int32_t kind, const int
     break;
   case 1:
     for (int32_t i = 0; i < n; i++) {
-      void* p = vals[i] == -1 ? reinterpret_cast<void*>(intptr_t(-1)) : vals[i] < 0 ? nullptr : pilots[vals[i]];
+      void* p = vals[i] == -1 ? reinterpret_cast<void*>(intptr_t(-1)) : vals[i] < 0 ? nullptr : pilotObj[vals[i]];
       std::memcpy(static_cast<char*>(at) + i * sizeof p, &p, sizeof p);
     }
     break;

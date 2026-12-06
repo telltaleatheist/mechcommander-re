@@ -398,6 +398,7 @@ class MechWarrior {
   int32_t getAlarmTriggers(int32_t alarm, uint32_t* triggers);
   GameObject* getLastTarget();
   void setLastTarget(GameObject* target, int32_t keepDisabled, int32_t flag1e38);
+  void setCurrentTarget(GameObject* target);
   void clearAttackOrders();
   void calcRank();
   void radioMessage(int32_t message, int32_t send);

@@ -131,9 +131,10 @@ The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
 - `addPilotKillStat`, `MultiPlayer::addPilotKillStat` `0x00605e70`: a network game's server counts a kill
   (`handleKilledTarget`: the unit and the kill's kind, 0 to 4 a mech by its class, 5 a vehicle, 6 an elemental).
 
-The mission scripts' order built-ins (`ablxgame.cpp`) still reach the orders through `ablgame.h`'s hooks, as they do
-`getLastTarget`, `setMoveGoal`, `setCurrentTarget` and `radioMessage`: the ABL test's pilots are stand-ins, so every
-pilot hook there goes at once when that test gets real pilots (MC1-106).
+The mission scripts' state built-ins (`ablxgame.cpp`) call `getLastTarget`, `setCurrentTarget`, `setMoveGoal`,
+`getMovePath`, `getAlarmTriggers`, `radioMessage` and `TacticalOrder::getParamData` directly since MC1-106 (`docs/abl.md`,
+"The pilots' state"). Their order built-ins still reach the orders through `ablgame.h`'s hooks until the ABL test has real
+units to give them (MC1-138).
 
 Mover's and the contact code's calls into the pilot (`clearCurTacOrder`, `handleAlarm`, `getLastTarget`, the sensor
 skill, `radioMessage`) now go straight to the port.

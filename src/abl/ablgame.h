@@ -52,22 +52,12 @@ struct AblGameHooks {
   int32_t (*orderCapture)(MechWarrior* pilot, int32_t origin, GameObject* target, int32_t arg) = nullptr;
   int32_t (*orderGetFixed)(MechWarrior* pilot, int32_t origin, GameObject* repairBay, int32_t arg) = nullptr;
 
-  // ---- MC1-67: the pilots' built-ins. The arrays they fill are the scripts' (ABL addresses).
-  // MechWarrior (Warrior.cpp): getLastTarget (0x006a3180), setCurrentTarget (0x006a32e0), setMoveGoal
-  // (0x006a3410, the goal's position may be changed), getMovePath (0x006a3700, nullptr for none), getAttackerInfo
-  // (0x006a30c0, nullptr for none), getAttackers (0x006a3100), getAlarmTriggers (0x006a7410), radioMessage
-  // (0x006a2280).
-  GameObject* (*lastTarget)(MechWarrior* pilot) = nullptr;
-  void (*setCurrentTarget)(MechWarrior* pilot, GameObject* target) = nullptr;
-  int32_t (*setMoveGoal)(MechWarrior* pilot, uint32_t how, vector_3d* goal, GameObject* object) = nullptr;
-  void* (*movePath)(MechWarrior* pilot) = nullptr;
+  // ---- MC1-67: the pilots' built-ins. The arrays they fill are the scripts' (ABL addresses). MechWarrior's
+  // (Warrior.cpp) getAttackerInfo (0x006a30c0, nullptr for none) and getAttackers (0x006a3100) are not ported; the
+  // other state calls (getLastTarget, setCurrentTarget, setMoveGoal, getMovePath, getAlarmTriggers, radioMessage,
+  // TacticalOrder::getParamData) are called directly (MC1-106).
   AttackerRecStandIn* (*attackerInfo)(MechWarrior* pilot, uint32_t attackerId) = nullptr;
   int32_t (*attackers)(MechWarrior* pilot, AblAddr list, float seconds) = nullptr;
-  int32_t (*alarmTriggers)(MechWarrior* pilot, int32_t alarm, AblAddr list) = nullptr;
-  void (*radioMessage)(MechWarrior* pilot, int32_t message, int32_t arg) = nullptr;
-  // TacticalOrder::getParamData (0x006c5830) on the pilot's order at that offset: +0x94c its current one, +0x814
-  // its last.
-  int32_t (*tacOrderParams)(MechWarrior* pilot, int32_t offset, AblAddr reals, AblAddr ints) = nullptr;
   // The pilots' orders, their arguments as the original's (the first two: the origin, and 1): orderWait
   // (0x006a8630), orderMoveToPoint (0x006a8830), orderMoveToObject (0x006a8ab0), orderPowerUp (0x006a9610),
   // orderPowerDown (0x006a97f0), orderAttackObject (0x006a9a10), orderWithdraw (0x006aa100), orderRefit
@@ -160,6 +150,8 @@ extern GameObject* moverList[kMoverListSize];
 // The team built-ins' bridges to ABL's memory (ablxgame.cpp): Team::statusCount's counts and Team::getContacts' ids
 // written at an ABL address, only where it is ABL's memory. Public for their test.
 void ablTeamStatusCount(Team* team, AblAddr counts);
+int32_t ablAlarmTriggers(MechWarrior* pilot, int32_t alarm, AblAddr list);
+int32_t ablTacOrderParams(MechWarrior* pilot, int32_t offset, AblAddr reals, AblAddr ints);
 int32_t ablTeamContacts(Team* team, GameObject* looker, AblAddr list, int32_t flags, int32_t sortType);
 // WeaponRange (0x00791888, Mover.obj's): the short, medium and long ranges, here until the movers.
 extern float WeaponRange[3];

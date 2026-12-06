@@ -26,6 +26,7 @@
 #include "Object/terrobj.h"
 #include "Object/train.h"
 #include "Object/turret.h"
+#include "Object/warrior.h"
 #include "Object/wchunk.h"
 #include "Sound/radio.h"
 #include "Sound/soundsys.h"
@@ -2066,7 +2067,8 @@ GameObject* currentContact() { return static_cast<GameObject*>(CurContact); }
 // The selected object, a mover. FIX (A): the original reads its class without a test; with none selected, as an
 // object that isn't one. docs/fixes.md.
 bool currentIsMover() { return CurObject != nullptr && isMover(currentObject()); }
-GameObject* lastTarget(MechWarrior* pilot) { return hooks.lastTarget ? hooks.lastTarget(pilot) : nullptr; }
+// MechWarrior::getLastTarget (0x006a3180). FIX (A): no pilot, no target (the original reads its target through 0).
+GameObject* lastTarget(MechWarrior* pilot) { return pilot ? pilot->getLastTarget() : nullptr; }
 int32_t partIdOf(GameObject* object) { return object->partId; }
 // A real from the x87 (a hook's answer, or a field loaded and stored): a signaling NaN comes out quiet.
 float fromX87(float v) { return x87Copy(v); }
@@ -2120,7 +2122,7 @@ AblAddr execHbGetTarget(AblAddr /*routineIdPtr*/) {
 void setPilotTarget(GameObject* mover, GameObject* target) {
   MechWarrior* pilot = mover->getPilot();
   if (pilot == nullptr) return;
-  if (hooks.setCurrentTarget) hooks.setCurrentTarget(pilot, target);
+  pilot->setCurrentTarget(target);  // MechWarrior::setCurrentTarget (0x006a32e0)
   // FIX (A): the original calls through the pilot's vehicle (its +0x64) without a test. docs/fixes.md.
   GameObject* vehicle = pilotField<GameObject*>(pilot, 0x64);
   if (vehicle && hooks.calcOptimalRange) hooks.calcOptimalRange(vehicle, nullptr);
@@ -2387,7 +2389,7 @@ AblAddr execHbSetMoveGoal(AblAddr /*routineIdPtr*/) {
     goal.x = bitsToFloat(ablGet32(position));
     goal.y = bitsToFloat(ablGet32(position + 4));
     goal.z = bitsToFloat(ablGet32(position + 8));
-    if (hooks.setMoveGoal) hooks.setMoveGoal(pilot, how, &goal, nullptr);
+    pilot->setMoveGoal(static_cast<int32_t>(how), &goal, nullptr);  // MechWarrior::setMoveGoal (0x006a3410)
     int32_t words[3];
     std::memcpy(words, &goal, sizeof words);
     ablPut32(position, words[0]);
@@ -2533,7 +2535,7 @@ AblAddr execHbHasMoveGoal(AblAddr /*routineIdPtr*/) {
 AblAddr execHbHasMovePath(AblAddr /*routineIdPtr*/) {
   bool has = false;
   if (MechWarrior* pilot = currentWarrior()) {
-    void* path = hooks.movePath ? hooks.movePath(pilot) : nullptr;
+    void* path = pilot->getMovePath();  // MechWarrior::getMovePath (0x006a3700)
     has = path != nullptr && pilotField<int32_t>(currentWarrior(), 0xdc8) == 0;
   }
   pushInteger(has ? 1 : 0);
@@ -2603,7 +2605,7 @@ AblAddr execHbGetMemoryReal(AblAddr /*routineIdPtr*/) {
 AblAddr execHbGetAlarmTriggers(AblAddr /*routineIdPtr*/) {
   getCodeToken();
   AblAddr list = refArgument();
-  ablPut32(tos, hooks.alarmTriggers ? hooks.alarmTriggers(currentWarrior(), CurAlarm, list) : 0);
+  ablPut32(tos, ablAlarmTriggers(currentWarrior(), CurAlarm, list));
   getCodeToken();
   return IntegerTypePtr;
 }
@@ -2622,7 +2624,7 @@ AblAddr tacOrder(int32_t offset) {
     GameObject* mover = objectOrCurrent(id);
     if (mover && isMover(mover)) {
       if (MechWarrior* pilot = mover->getPilot())
-        ablPut32(tos, hooks.tacOrderParams ? hooks.tacOrderParams(pilot, offset, reals, ints) : 0);
+        ablPut32(tos, ablTacOrderParams(pilot, offset, reals, ints));
     }
   }
   getCodeToken();
@@ -2846,7 +2848,7 @@ AblAddr execHbPlaySpeech(AblAddr /*routineIdPtr*/) {
   nextArgument();
   int32_t message = ablGet32(tos);
   if (MechWarrior* pilot = namedWarrior(n)) {
-    if (hooks.radioMessage) hooks.radioMessage(pilot, message, 1);
+    pilot->radioMessage(message, 1);  // MechWarrior::radioMessage (0x006a2280)
   }
   ablPut32(tos, 0);
   getCodeToken();
@@ -2987,6 +2989,48 @@ int32_t ablTeamContacts(Team* team, GameObject* looker, AblAddr list, int32_t fl
     if (ablIsMemory(slot, 4)) ablPut32(slot, ids[i]);
   }
   return n;
+}
+
+// MechWarrior::getAlarmTriggers (0x006a7410): the causes of an alarm this round into a list at an ABL address, how
+// many. FIX (A): no pilot or an alarm that isn't one of the pilot's 0x11 is none (the original reads the pilot's
+// block through address 0 or past its alarms); each cause is written only where it is ABL's memory (the original
+// writes them all).
+int32_t ablAlarmTriggers(MechWarrior* pilot, int32_t alarm, AblAddr list) {
+  if (pilot == nullptr || alarm < 0 || alarm >= NUM_ALARMS) return 0;
+  uint32_t causes[0x100] = {};
+  const int32_t n = pilot->getAlarmTriggers(alarm, causes);
+  for (int32_t i = 0; i < n; i++) {
+    AblAddr slot = list + 4u * static_cast<uint32_t>(i);
+    if (ablIsMemory(slot, 4)) ablPut32(slot, static_cast<int32_t>(causes[i]));
+  }
+  return n;
+}
+// TacticalOrder::getParamData (0x006c5830) on the pilot's order at that offset (+0x94c its current one, +0x814 its
+// last), its parameters into the two variables at ABL addresses (a time, and up to 14 words). FIX (A): each word is
+// written only where it is ABL's memory (the original writes all of those it has, past a short array).
+int32_t ablTacOrderParams(MechWarrior* pilot, int32_t offset, AblAddr reals, AblAddr ints) {
+  TacticalOrder& order = offset == 0x814 ? pilot->lastTacOrder : pilot->curTacOrder;
+  float time = 0;
+  int32_t words[14] = {};
+  const bool timeThere = ablIsMemory(reals, 4);
+  bool wordThere[14];
+  if (timeThere) {
+    const int32_t bits = ablGet32(reals);
+    std::memcpy(&time, &bits, 4);
+  }
+  for (int32_t i = 0; i < 14; i++) {
+    wordThere[i] = ablIsMemory(ints + 4u * static_cast<uint32_t>(i), 4);
+    if (wordThere[i]) words[i] = ablGet32(ints + 4u * static_cast<uint32_t>(i));
+  }
+  const int32_t code = order.getParamData(&time, words);
+  if (timeThere) {
+    int32_t bits;
+    std::memcpy(&bits, &time, 4);
+    ablPut32(reals, bits);
+  }
+  for (int32_t i = 0; i < 14; i++)
+    if (wordThere[i]) ablPut32(ints + 4u * static_cast<uint32_t>(i), words[i]);
+  return code;
 }
 
 // The built-ins by their keys (the dispatcher's, execStandardRoutineCall); null for those not ported yet.

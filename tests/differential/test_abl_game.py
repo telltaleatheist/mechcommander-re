@@ -42,7 +42,8 @@ I32, I64, P = ctypes.c_int32, ctypes.c_int64, ctypes.c_void_p
 SIGNATURES = {
     'probe_ag_real': ([], None), 'probe_ag_is_real': ([I32], I32),
     'probe_ag_world': ([ctypes.POINTER(I32), I32, ctypes.POINTER(I32), ctypes.POINTER(I32)], None),
-    'probe_ag_pilots': ([ctypes.POINTER(I32)], None),
+    'probe_ag_pilots': ([], None), 'probe_ag_pilot_free': ([I32], ctypes.c_uint32),
+    'probe_ag_pilot_make': ([I32, I32], ctypes.c_uint32),
     'probe_ag_object': ([ctypes.POINTER(I32), ctypes.POINTER(I32)], P), 'probe_ag_sees': ([P, I32], None),
     'probe_ag_movers': ([I32, ctypes.POINTER(P), I32], None),
     'probe_ag_team': ([I32, I32, ctypes.POINTER(I32), I32, ctypes.POINTER(I32), I32, ctypes.POINTER(I32), I32,
@@ -61,7 +62,9 @@ SIGNATURES = {
     'probe_ag_pilot_links': ([I32, P, I32, P], None), 'probe_ag_attacker': ([I32, ctypes.c_uint32, I32], None),
     'probe_ag_point': ([I32, I32], None), 'probe_ag_masters': ([ctypes.POINTER(I32), I32], None),
     'probe_ag_selected': ([I32, I32, P, I32, I32, I32, I32], None),
-    'probe_ag_pilot_block': ([I32, ctypes.POINTER(I32)], I32), 'probe_ag_selection': ([ctypes.POINTER(I32)], None),
+    'probe_ag_pilot_block': ([I32, ctypes.POINTER(I32), ctypes.POINTER(I32)], I32),
+    'probe_ag_selection': ([ctypes.POINTER(I32)], None),
+    'probe_mw_layout': ([ctypes.POINTER(I32), ctypes.POINTER(I32), ctypes.POINTER(I32)], I32),
 }
 # MC1-54's built-ins (by the original's function): run for real on both sides.
 # stopmusic, the one no script can call: the compiler rejects it every way (docs/discoveries.md).
@@ -119,6 +122,10 @@ VISUAL_RANGE, SET_CHALLENGER, CHALLENGER = 0x00688040, 0x00688050, 0x00688060
 # The real teams (MC1-89): Team's vtable (0x007841fc), the contact manager (0x007dd0b0), getContacts' sort list.
 VT_TEAM, CONTACT_MANAGER, CONTACT_SORT_LIST, TEAM_SIZE = 0x007841fc, 0x007dd0b0, 0x007e4954, 0x818
 PILOT_SIZE = 0x1e60  # a MechWarrior's 0x1e5c bytes, rounded up
+# MechWarrior::init and destroy (MC1-106: the pilots are real, made on both sides as warrior.py makes them).
+PILOT_NEW, PILOT_DELETE, PILOT_INIT, PILOT_DESTROY = 0x006a17d0, 0x006a17f0, 0x006a1850, 0x006a2450
+PILOT_TARGET, PILOT_RADIO, PILOT_SORT_LIST = 0x1e28, 0x1e4c, 0x007f04ec
+TURN, USE_SOUND = 0x007f09c0, 0x007a5460
 # The built-ins no key reaches (preserved): SetBRValue, GetMaxArmor, GetMaxDmg.
 PRESERVED = (0x006333d0, 0x006334e0, 0x006339e0)
 # The log's codes for the world's calls (tests/probe_ablgame.cpp's); an object's are its vtable slots.
@@ -161,7 +168,7 @@ def s16(v):
 OBJECT_INTS = ('cls', 'part', 'status', 'awake', 'exists', 'disabled', 'destroyed', 'withdrawing', 'commander', 'side',
                'control', 'group', 'team', 'pilot', 'mgroup', 'typenum', 'cv', 'building', 'captured',
                'captureable', 'damage', 'refit', 'need_refit', 'artillery', 't30', 't34', 't38', 't3c', 't40', 't44',
-               'fire1', 'fire2', 'optimal', 'facing', 'visual', 'ctype', 'tagged', 'challenger', 'sslot', 'sbroken')
+               'fire1', 'fire2', 'optimal', 'facing', 'visual', 'ctype', 'tagged', 'challenger', 'sslot', 'sbroken', 'local')
 
 
 def thing(cls, part, x=0.0, y=0.0, z=0.0, distance=0.0, sees=(), **kw):
@@ -169,7 +176,7 @@ def thing(cls, part, x=0.0, y=0.0, z=0.0, distance=0.0, sees=(), **kw):
              side=0, control=0, group=0, team=-1, pilot=-1, mgroup=-1, typenum=part & 0xff, cv=0, building=0,
              captured=0, captureable=0, damage=0, refit=0, need_refit=0, artillery=0, t30=0, t34=0, t38=0, t3c=0,
              t40=0, t44=0, fire1=0, fire2=0, optimal=0, facing=0, visual=0, ctype=0, tagged=0, challenger=0,
-             sslot=0xff, sbroken=0,
+             sslot=0xff, sbroken=0, local=-1,
              fields=[], xyz=[bits(x), bits(y), bits(z)], distance=bits(distance), sees=set(sees))
     for k, v in kw.items():
         if k not in o:
@@ -413,6 +420,12 @@ def calls(statements):
     return ''.join(f'    {s};\n' for s in statements)
 
 
+
+
+def tmodule(body):
+    """pmodule with MC1-106's own arrays for an order's numbers: the original's getParamData writes up to 14 words."""
+    return HEAD + VARS + PVARS + ''.join(f'    integer[16] oc{k};\n    integer[16] ol{k};\n' for k in range(5)) + \
+        'code\n' + body + 'endmodule.\n'
 
 
 def smodule(body):
@@ -702,8 +715,6 @@ CASES = [
      pilot_world(current=513, warrior=1), None),
     ('weapons_target_away', module(assign('res', ['getweaponsinrange(m, 5)'])), pilot_world(current=514, warrior=2),
      None),
-    ('weapons_no_warrior', module(assign('res', ['getweaponsready(a, 2)', 'getweaponsinrange(a, 2)'])),
-     pilot_world(current=512), None),
     ('weapon_ranges', module(calls(['getweaponranges(512, p)', 'getweaponranges(513, q)', 'getweaponranges(514, u)',
                                     'getweaponranges(528, v)'])), pilot_world(), None),
     ('weapon_ranges_other', module(calls(['getweaponranges(4097, p)', 'getweaponranges(9999, q)',
@@ -741,7 +752,6 @@ CASES = [
      pilot_world(warrior=3), None),
     ('alarm', module(assign('res', ['getalarmtriggers(a)', 'getalarmtriggers(g)'])), pilot_world(warrior=0, alarm=7),
      None),
-    ('alarm_none', module(assign('res', ['getalarmtriggers(a)'])), pilot_world(alarm=-2), None),
     ('tac_orders', pmodule(assign('res', [
         'gettacorder(512, d1, a)', 'getlasttacorder(-1, d2, g)', 'gettacorder(1, d1, h)', 'gettacorder(4097, d1, h)',
         'gettacorder(515, d1, h)', 'gettacorder(9999, d1, h)', 'getlasttacorder(529, d1, m)']) +
@@ -762,6 +772,71 @@ CASES = [
      pilot_world(warrior=1), None),
     ('radio_no_warrior', module(calls(['setradio(-1, false)']) + assign('res', ['playspeech(-1, 1)'])),
      pilot_world(), None),
+    # ---- MC1-106: the pilot's own calls (getLastTarget, setCurrentTarget, setMoveGoal, getMovePath, getAlarmTriggers,
+    # radioMessage, TacticalOrder::getParamData) run for real on both sides, on real pilots.
+    ('target_released_destroyed', module(assign('res', ['gettarget(512)', 'gettarget(512)'])),
+     pilot_world(warrior=0, current=512, targets={0: 529}), None),
+    ('target_released_disabled', module(assign('res', ['gettarget(512)', 'gettarget(512)'])),
+     pilot_world(warrior=0, current=512, targets={0: 514}), None),
+    ('target_kept_disabled', module(assign('res', ['gettarget(512)', 'gettarget(512)'])),
+     pilot_world({(0, 0x1e30): 1}, warrior=0, current=512, targets={0: 514}), None),
+    ('target_own_side', module(assign('res', ['gettarget(512)', 'gettarget(512)'])),
+     pilot_world({(0, 0x68): 0xff}, warrior=0, current=512), None),
+    ('target_own_side_kept', module(assign('res', ['gettarget(512)', 'gettarget(512)'])),
+     pilot_world({(0, 0x68): 0xff, (0, 0x1e34): 1}, warrior=0, current=512), None),
+    ('target_follow_flag', module(assign('res', ['gettarget(512)', 'gettarget(513)', 'gettarget(528)'])),
+     pilot_world({(0, 0x1e38): 1, (3, 0x1e38): 1}, warrior=0, current=512), None),
+    ('target_set_local', module(calls(['settarget(512, 528)', 'settarget(512, 4097)', 'settarget(512, 513)',
+                                        'settarget(528, 512)', 'settarget(512, -1)', 'settarget(514, 528)']) +
+                                assign('res', ['gettarget(512)', 'gettarget(528)'])),
+     pilot_world(p512_local=0, p528_local=3, p514_local=-1, warrior=0, current=512), None),
+    ('move_goal_place', module(POSITION + calls(['setmovegoal(0, p)']) + assign('bb', ['hasmovegoal', 'hasmovepath'])),
+     pilot_world(warrior=0), None),
+    ('move_goal_object', module(POSITION + calls(['setmovegoal(512, p)']) + assign('bb', ['hasmovegoal'])),
+     pilot_world(warrior=0), None),
+    ('move_goal_object_missing', module(POSITION + calls(['setmovegoal(9999, p)']) + assign('bb', ['hasmovegoal'])),
+     pilot_world(warrior=0), None),
+    ('move_path_fresh', module(assign('bb', ['hasmovegoal', 'hasmovepath'])), pilot_world(warrior=0), None),
+    ('move_goal_cleared', module(POSITION + calls(['setmovegoal(5, p)', 'setmovegoal(-1, p)']) +
+                                 assign('bb', ['hasmovegoal'])), pilot_world(warrior=1), None),
+    ('alarm_records', module(assign('res', ['getalarmtriggers(a)']) + assign('rr', [])),
+     pilot_world({(0, 0xa84 + 0x2c * 3): 8 << 8, **{(0, 0xa84 + 0x2c * 3 + 4 + 4 * k): 100 + k for k in range(10)}},
+                 warrior=0, alarm=3), None),
+    ('alarm_records_last', module(assign('res', ['getalarmtriggers(a)'])),
+     pilot_world({(0, 0xa84 + 0x2c * 16): 1 << 8, (0, 0xa84 + 0x2c * 16 + 4): 77}, warrior=0, alarm=16), None),
+    ('alarm_out_of_range', module(assign('res', ['getalarmtriggers(a)'])), pilot_world(warrior=0, alarm=17), None),
+    ('alarm_below', module(assign('res', ['getalarmtriggers(a)'])), pilot_world(warrior=0, alarm=-1), None),
+    ('tac_kinds', tmodule(
+        'x = gettacorder(528, d1, oc0);\n    rr[0] = d1;\n    x = gettacorder(529, d1, oc1);\n    rr[1] = d1;\n'
+        '    x = gettacorder(512, d1, oc2);\n    rr[2] = d1;\n    x = gettacorder(513, d1, oc3);\n    rr[3] = d1;\n'
+        '    x = gettacorder(514, d1, oc4);\n    rr[4] = d1;\n'
+        '    x = getlasttacorder(528, d2, ol0);\n    rr[5] = d2;\n    x = getlasttacorder(529, d2, ol1);\n'
+        '    rr[6] = d2;\n    x = getlasttacorder(512, d2, ol2);\n    rr[7] = d2;\n'
+        '    x = getlasttacorder(513, d2, ol3);\n    x = getlasttacorder(514, d2, ol4);\n'),
+     pilot_world({
+         # pilot 3 (528): a move to a point: code 2, origin 1, unit order, the point; last: an attack (0x10)
+         (3, 0x950): bits(12.5), (3, 0x960): 1, (3, 0x95c): 1, (3, 0x964): 2, (3, 0xa24): 1, (3, 0xa38): 2,
+         (3, 0x970): bits(3.7), (3, 0x974): bits(-8.2), (3, 0x978): bits(5.5), (3, 0xa6c): 9, (3, 0xa70): -3,
+         (3, 0x82c): 0x10, (3, 0x814 + 0x0f8): 1, (3, 0x814 + 0xfc): 2, (3, 0x814 + 0x100): 7, (3, 0x814 + 0x104): -1,
+         (3, 0x814 + 0x108): 1, (3, 0x814 + 0x10c): 1, (3, 0x814 + 0xd8): 1,
+         # pilot 4 (529): a move to an object: code 3
+         (4, 0x964): 3, (4, 0x960): 2, (4, 0xa24): 1, (4, 0xa38): 1, (4, 0xa34): 1, (4, 0x82c): 3, (4, 0x814 + 0xe8): 1,
+         # pilot 0 (512): an attack: every field
+         (0, 0x964): 0x10, (0, 0x960): 1, (0, 0xa24): 1, (0, 0xa44): 3, (0, 0xa48): 2, (0, 0xa4c): -4, (0, 0xa50): 6,
+         (0, 0xa54): 5, (0, 0xa58): 7, (0, 0xa6c): 4, (0, 0xa70): 2,
+         # pilot 1 (513): code 10 (a hold: the point's numbers)
+         (1, 0x964): 10, (1, 0xa24): 1, (1, 0xa38): 5, (1, 0x970): bits(100.0), (1, 0x974): bits(-0.5), (1, 0x978): bits(1e9),
+         # pilot 2 (514): code 1 (a wait: the common numbers only)
+         (2, 0x964): 1, (2, 0x960): 3}, current=528), None),
+    ('radio_home', module(assign('res', ['playspeech(-1, 20)', 'playspeech(-1, 20)', 'playspeech(-1, 23)',
+                                        'playspeech(-1, 23)', 'playspeech(-1, 34)', 'playspeech(-1, 34)',
+                                        'playspeech(-1, 35)', 'playspeech(-1, 35)', 'playspeech(-1, 11)',
+                                        'playspeech(-1, 11)', 'playspeech(-1, 12)', 'playspeech(-1, 5)',
+                                        'playspeech(-1, 5)', 'playspeech(-1, 40)', 'playspeech(-1, -1)',
+                                        'playspeech(-1, 39)', 'playspeech(-1, 15)', 'playspeech(-1, 15)'])),
+     pilot_world(p512_local=0, warrior=0), None),
+    ('radio_status', module(assign('res', ['playspeech(2, 20)', 'playspeech(2, 20)'])),
+     pilot_world(p513_local=0, warrior=0, radios={0: 1, 1: 1}, warriors=[0, 1]), None),
     ('refit_elementals', module(calls(['orderrefit(512, 1)', 'orderrefit(4097, 2)', 'orderrefit(9999, 1)',
                                        'orderrefit(-1, 4)', 'orderdeployelementals(5)', 'orderloadelementals(514)'])),
      pilot_world(current=514), None),
@@ -986,6 +1061,8 @@ class Game(AblRun):
         simple(0x114, lambda x: x['building'])
         simple(0x120, lambda x: x['captureable'])
         simple(0x13c, lambda x: 0)
+        simple(0x1b8, lambda x: 0)  # incrementAttackers, decrementAttackers (MechWarrior::setLastTarget's)
+        simple(0x1bc, lambda x: 0)
         simple(0x140, lambda x: 0)
         simple(0x144, lambda x: x['captured'])
         for slot in (0x148, 0x178, 0x17c, 0x1a8):
@@ -1095,6 +1172,10 @@ class Game(AblRun):
         self.manager, self.contact_records = o.alloc(0x1c), o.alloc(0x60 * 64)
         o.write(self.manager, bytes(0x1c))
         self.pilot_addrs = [o.alloc(PILOT_SIZE) for _ in range(16)]
+        self.pilots_live = False
+        # The pilots' sort list (a pilot's init makes it on its first; the sensor code that uses it isn't run here: an
+        # empty one, made on both sides, spares objectCache).
+        o.u32(PILOT_SORT_LIST, o.alloc(8))
         self.radio_addrs = [o.alloc(0x10) for _ in range(16)]
         o.stub_function(GROUP_STATUS, lambda o: entry(L_GROUP_STATUS, self.group_of[o.ecx] // 32,
                                                       self.group_of[o.ecx] % 32, o.arg(0)), 4)
@@ -1209,30 +1290,8 @@ class Game(AblRun):
             raise Stop(1, line)
         o.stub_function(ASSERT, assert_)
 
-        # The pilots'.
-        def last_target(o):
-            entry(L_LAST_TARGET, pilot(o.ecx))
-            k = pilot(o.ecx) - 100
-            return self.targets.get(k, 0) if o.ecx else 0
-        o.stub_function(LAST_TARGET, last_target, 0)
-
-        def set_target(o):
-            entry(L_SET_TARGET, pilot(o.ecx), part(o.arg(0)))
-            self.targets[pilot(o.ecx) - 100] = o.arg(0)
-        o.stub_function(SET_TARGET, set_target, 4)
-
-        def set_move_goal(o):
-            how, v, obj = o.arg(0), o.arg(1), o.arg(2)
-            entry(L_SET_MOVE_GOAL, pilot(o.ecx), how, *struct.unpack('<3I', o.read(v, 12)), part(obj))
-            o.u32(v + 8, bits(float(how & 0xff)))
-            return 0
-        o.stub_function(SET_MOVE_GOAL, set_move_goal, 12)
-
-        def move_path(o):
-            entry(L_MOVE_PATH, pilot(o.ecx))
-            return o.ecx if o.r32(o.ecx + 0x1e50) else 0
-        o.stub_function(MOVE_PATH, move_path, 0)
-
+        # The pilots' (MC1-106: getLastTarget, setCurrentTarget, setMoveGoal, getMovePath, getAlarmTriggers,
+        # radioMessage and TacticalOrder::getParamData run for real; what is left stood in for is not ported).
         def attacker_info(o):
             entry(L_ATTACKER_INFO, pilot(o.ecx), o.arg(0))
             return self.attacker_recs.get((pilot(o.ecx) - 100, o.arg(0)), 0)
@@ -1243,22 +1302,6 @@ class Game(AblRun):
             o.u32(o.arg(0), pilot(o.ecx) + 50)
             return 1
         o.stub_function(ATTACKERS, attackers, 8)
-
-        def alarm(o):
-            entry(L_ALARM, pilot(o.ecx), o.arg(0), o.arg(1))
-            o.u32(o.arg(1), (o.arg(0) + 1) & M32)
-            return 2
-        o.stub_function(ALARM, alarm, 8)
-        o.stub_function(RADIO_MSG, lambda o: entry(L_RADIO_MSG, pilot(o.ecx), o.arg(0), o.arg(1)), 8)
-
-        def tac_params(o):
-            k, offset = next(((k, o.ecx - b) for k, b in enumerate(self.pilot_addrs) if o.ecx - b in (0x94c, 0x814)),
-                             (-1, 0))
-            entry(L_TAC_PARAMS, 100 + k if k >= 0 else -2, offset, o.arg(0), o.arg(1))
-            o.u32(o.arg(1), offset)
-            o.u32(o.arg(0), bits(1.5))
-            return offset & 0xff
-        o.stub_function(TAC_PARAMS, tac_params, 8)
 
         def order(code, pops, answer, objects=(), vector=None):
             def stub(o):
@@ -1483,14 +1526,32 @@ class Game(AblRun):
         roster = (w['created'] + [(0, 0)] * 100)[:100]
         o.write(CREATED_ROSTER, b''.join(struct.pack('<ii', *r) for r in roster))
         o.u32(CREATOR_PART, w['creator'])
+        # The frame count (radioMessage speaks only after the first) and no sound (a radio's playMessage answers at once).
+        o.u32(TURN, 3)
+        o.u32(USE_SOUND, 0)
+        # The pilots, real on both sides, in systemHeap one at a time: the last world's let go (destroy, then the
+        # block), each made again (new, init), its status set.
         for k, status in enumerate(w['pilots']):
-            o.write(self.pilot_addrs[k], bytes(PILOT_SIZE))
-            o.u32(self.pilot_addrs[k] + 0x34, status)
+            if self.pilots_live:
+                self.call(PILOT_DESTROY, ecx=self.pilot_addrs[k])
+                self.call(PILOT_DELETE, args=(self.pilot_addrs[k],))
+                p.probe_ag_pilot_free(k)
+            a = self.call(PILOT_NEW, args=(0x1e5c,)) & M32
+            if a == 0:
+                raise Fail('systemHeap is full')
+            o.write(a, bytes(0x1e5c))
+            self.call(PILOT_INIT, ecx=a)
+            o.u32(a + 0x34, status)
+            self.pilot_addrs[k] = a
+            c = p.probe_ag_pilot_make(k, status)
+            if c != a:
+                raise Fail(f'pilot {k}\'s block: original {a:#x}, port {c:#x}')
+        self.pilots_live = True
         ints = [w['commanders'], w['fire_word'], w['network'], w['sound'], w['allies'], w['home'], w['creator']]
         ints += w['numbers'] + w['enemies']
         p.probe_ag_world((I32 * 13)(*[s32(v) for v in ints]), s32(w['elevation']), (I32 * 12)(*w['strikes']),
                          (I32 * 200)(*[v for r in roster for v in r]))
-        p.probe_ag_pilots((I32 * 16)(*w['pilots']))
+        p.probe_ag_pilots()
         for (k, offset), value in w['pilot_words'].items():
             o.u32(self.pilot_addrs[k] + offset, value)
             p.probe_ag_pilot_field(k, offset, s32(value))
@@ -1521,6 +1582,7 @@ class Game(AblRun):
                 # (a mover's sensor slot, +0x137, and its inventory's slots, whose +4 is broken: SensorSystem::enabled's;
                 # the other classes keep their own fields there)
                 o.write(addr + 0x137, bytes([x['sslot'] & 0xff]))
+                o.u32(addr + 0x1d8, x['local'] & M32)  # localMoverId: -1 a mover another machine runs, else this one's
                 slots = o.alloc(0x1c * 4)
                 o.write(slots, bytes(0x1c * 4))
                 for k in range(4):
@@ -1586,14 +1648,13 @@ class Game(AblRun):
         """MC1-67's: the pilots' vehicles, radios and targets, getAttackerInfo's records, the groups' point pilots,
         the master components, the selections and the orders' globals."""
         o, p = self.o, self.probe
-        self.targets = {}
         for k in range(16):
             vehicle, radio, target = w['vehicles'].get(k, 0), w['radios'].get(k, -1), w['targets'].get(k, 0)
             o.u32(self.pilot_addrs[k] + 0x64, self.addr_of[vehicle] if vehicle else 0)
-            o.write(self.radio_addrs[k], bytes(0x10))
-            o.u32(self.radio_addrs[k] + 0xc, 1 if radio < 0 else radio)
-            o.u32(self.pilot_addrs[k] + 0x1e4c, self.radio_addrs[k] if radio >= 0 else 0)
-            self.targets[k] = self.addr_of[target] if target else 0
+            # A Radio (0x10 bytes): its pilot (+4) and whether it is on (+0xc).
+            o.write(self.radio_addrs[k], struct.pack('<4I', 0, self.pilot_addrs[k], 0, 1 if radio < 0 else radio))
+            o.u32(self.pilot_addrs[k] + PILOT_RADIO, self.radio_addrs[k] if radio >= 0 else 0)
+            o.u32(self.pilot_addrs[k] + PILOT_TARGET, self.addr_of[target] if target else 0)
             p.probe_ag_pilot_links(k, self.port_of[vehicle] if vehicle else None, radio,
                                    self.port_of[target] if target else None)
         self.attacker_recs = {}
@@ -1793,17 +1854,30 @@ class Game(AblRun):
                 if want != list(buf[:k]):
                     raise Fail(f'{what}: object {x["part"]}\'s field +{offset:#x} (kind {kind}): original {want}, '
                                f'port {list(buf[:k])}')
-        # The pilots' blocks (but their vehicles' and radios' pointers), their radios, the selections.
-        block = (I32 * (PILOT_SIZE // 4))()
+        # The pilots' blocks (the plain data whole, each pointer by what it names), their radios, the selections.
+        block, names = (I32 * (PILOT_SIZE // 4))(), (I32 * 32)()
+        offs, lens, ptrs = (I32 * 64)(), (I32 * 64)(), (I32 * 64)()
+        count = p.probe_mw_layout(offs, lens, ptrs)
+        runs = [(offs[i], lens[i], ptrs[i]) for i in range(count)]
         for k in range(16):
-            radio = p.probe_ag_pilot_block(k, block)
-            want = list(struct.unpack(f'<{PILOT_SIZE // 4}i', o.read(self.pilot_addrs[k], PILOT_SIZE)))
-            for offset in (0x64, 0x1e4c):
-                want[offset // 4] = 0
-            if want != list(block):
-                at = next(i for i in range(PILOT_SIZE // 4) if want[i] != block[i])
-                raise Fail(f'{what}: pilot {k}\'s +{4 * at:#x}: original {want[at]:#x}, port {block[at]:#x}')
-            addr = o.r32(self.pilot_addrs[k] + 0x1e4c)
+            radio = p.probe_ag_pilot_block(k, block, names)
+            image = o.read(self.pilot_addrs[k], PILOT_SIZE)
+            n = 0
+            for off, size, is_pointer in runs:
+                if is_pointer:
+                    addr = struct.unpack_from('<I', image, off)[0]
+                    want = 0 if not addr else -1 if addr == self.radio_addrs[k] else self.part_of.get(addr, -2)
+                    if want != names[n]:
+                        raise Fail(f'{what}: pilot {k}\'s pointer at +{off:#x}: original names {want}, port {names[n]}')
+                    n += 1
+                    continue
+                mine = bytes(image[off:off + size])
+                theirs = struct.pack(f'<{size // 4}i', *block[off // 4:off // 4 + size // 4]) if size % 4 == 0 and off % 4 == 0 \
+                    else bytes((block[(off + i) // 4] >> (8 * ((off + i) % 4))) & 0xff for i in range(size))
+                if mine != theirs:
+                    at = next(i for i in range(size) if mine[i] != theirs[i])
+                    raise Fail(f'{what}: pilot {k}\'s +{off + at:#x}: original {mine[at]:#x}, port {theirs[at]:#x}')
+            addr = o.r32(self.pilot_addrs[k] + PILOT_RADIO)
             mine = s32(o.r32(addr + 0xc)) if addr else -1
             if mine != radio:
                 raise Fail(f'{what}: pilot {k}\'s radio: original {mine}, port {radio}')

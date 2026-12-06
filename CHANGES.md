@@ -90,3 +90,6 @@ How this rebuild plays differently from the original MechCommander Gold, in plai
 - A mission script that asked about a side that was never made (its unit list, enemy count, status counts, who is
   targeting a unit, or a scan of what it can see), about a unit with no side, or about an object that isn't there
   would have crashed the game; no mission does, and the rebuild answers none (`docs/abl.md`).
+- A mission script that asked for the alarm that woke a unit's pilot, the target of a unit with no pilot, or an alarm
+  that isn't one of the pilot's would have crashed the game or read stray memory; no mission does, and the rebuild
+  answers none (`docs/abl.md`).

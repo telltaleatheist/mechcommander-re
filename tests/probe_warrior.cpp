@@ -147,6 +147,18 @@ PROBE void probe_mw_get(MechWarrior* p, uint8_t* img, uint64_t* ptrs) {
   }
 }
 
+// Where the original's byte at an offset of the pilot's block lives in the port's pilot: a run's member (plus the
+// offset into a plain run), or a pointer member at the start of its run; nullptr for anything else (MC1-106: the
+// ABL built-ins reach a pilot's memory cells by the original's offsets).
+PROBE void* probe_mw_field(MechWarrior* p, int32_t off) {
+  for (const Run& r : RUNS) {
+    if (off < r.off || off >= r.off + r.len) continue;
+    if (r.pointer) return off == r.off ? r.at(p) : nullptr;
+    return static_cast<char*>(r.at(p)) + (off - r.off);
+  }
+  return nullptr;
+}
+
 // ---- The functions, by number. a: the arguments (floats as their bits, pointers as the port's); out[0] the
 // answer (a float's bits), out[1..3] a vector answered or written.
 PROBE void probe_mw_call(MechWarrior* p, int32_t fn, const uint64_t* a, uint64_t* out) {
