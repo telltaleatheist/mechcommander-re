@@ -402,8 +402,9 @@ TEST(mover_is_weapon_missile_outside_its_tables) {
   NumMasterComponents = 0x30;
   MasterComponentList[7].form = 9;
   MasterComponentList[8].form = 5;
-  auto* items = new MoverInventoryItem[4]();
+  auto* items = new MoverInventoryItem[5]();
   items[0].masterId = 7, items[1].masterId = 8, items[2].masterId = 0x40, items[3].masterId = -1;
+  items[4].masterId = 0x30;  // one past the list's end
   m->inventory = nullptr;
   EXPECT(m->isWeaponMissile(0) == 0);
   m->inventory = items;
@@ -411,6 +412,7 @@ TEST(mover_is_weapon_missile_outside_its_tables) {
   EXPECT(m->isWeaponMissile(1) == 0);
   EXPECT(m->isWeaponMissile(2) == 0);
   EXPECT(m->isWeaponMissile(3) == 0);
+  EXPECT(m->isWeaponMissile(4) == 0);
   m->inventory = nullptr;
   delete[] items;
   delete[] MasterComponentList;
