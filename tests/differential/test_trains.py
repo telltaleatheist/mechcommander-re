@@ -935,6 +935,8 @@ def main():
             elif fn == 33:
                 x, y, z = struct.unpack('<3f', o.read(addr + 0x18, 12))
                 v = [f32(x + rng.uniform(-300, 300)), f32(y + rng.uniform(-300, 300)), f32(rng.uniform(0, 30))]
+                if rng.random() < 0.15:  # (a NaN goal: x87 unordered compares, MC1-180)
+                    v[rng.randrange(2)] = float('nan')
                 words[:4] = [bits(x) for x in v] + [rng.randrange(-1, 3) & 0xffffffff]
                 args = tuple(bits(x) for x in v) + (words[3],)
             elif fn == 35:

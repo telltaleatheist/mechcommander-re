@@ -766,7 +766,7 @@ float TrainCar::relFacingTo(vector_3d goal, int32_t) {
   const vector_3d up{-f.j.x, -f.j.y, -f.j.z};
   vector_3d d{goal.x - x0, goal.y - y0, 0.0f};
   const double length = std::sqrt(double(d.z) * d.z + double(d.y) * d.y + double(d.x) * d.x);
-  if (length != 0.0) {
+  if (length != 0.0 && !std::isnan(length)) {  // 0x69bd7e: unordered skips it
     d.x = float(d.x / length);
     d.y = float(d.y / length);
     d.z = float(d.z / length);
@@ -774,7 +774,7 @@ float TrainCar::relFacingTo(vector_3d goal, int32_t) {
   const double dot = double(d.z) * up.z + double(d.y) * up.y + double(d.x) * up.x;
   const float angle = float(crt_acos(dot) * 57.29578018188477);
   const float crossZ = float(double(d.y) * up.x - double(d.x) * up.y);
-  return crossZ < 0.0f ? angle : -angle;
+  return crossZ < 0.0f || std::isnan(crossZ) ? angle : -angle;  // 0x69bdde: unordered is below
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0069be10 ?relativePosition@TrainCar@@UAE?AVvector_3d@@MMK@Z (TrainCar::relativePosition)

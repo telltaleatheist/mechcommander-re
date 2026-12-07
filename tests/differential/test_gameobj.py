@@ -444,6 +444,10 @@ class Objects(Terrains):
             x, y = struct.unpack('<2f', self.o.read(addr + 0x18, 8))
             dx, dy = rng.choice(((0, 0), (0, 100), (100, 0), (0, -100), (-100, 0), (50, 50)))
             args[0] = (f32(x + dx), f32(y + dy), f32(0))
+        if slot in (0xe8, 0xec) and rng.random() < 0.15:  # (a NaN goal: x87 unordered compares, MC1-180)
+            g = list(args[0])
+            g[rng.randrange(2)] = float('nan')
+            args[0] = tuple(g)
         return args
 
     def random_calls(self, rng, rounds):
