@@ -47,14 +47,14 @@ from unicorn.x86_const import UC_X86_REG_EIP, UC_X86_REG_ESP  # noqa: E402
 
 import netchunks  # noqa: E402
 from fastfiles import s32  # noqa: E402
-from original import finish  # noqa: E402
+from original import difficulty, finish  # noqa: E402
 from terrain import TER_MARK_RADIUS, Fail, bits, f32  # noqa: E402
 from test_effects import F, I32, P, U64  # noqa: E402
 from test_effects import FRAME_LENGTH  # noqa: E402
 from test_elementals import (DIFFICULTY, ENEMY_SKILLS, FIRE_MODIFIERS, MAX_STATIONARY, PLAYER_SKILLS,  # noqa: E402
                              WEAPON_RANGE, u32)
 from test_elemfire import ANTI_STATS, CLAN_ANTI, SCENARIO_TIME  # noqa: E402
-from test_elemshoot import (APPLY_DIFFICULTY_WEAPON, CLAN_LIST, CREATE_OBJECT, INNER_LIST, LAYOUT, MASTER_LIST,  # noqa: E402
+from test_elemshoot import (CLAN_LIST, CREATE_OBJECT, INNER_LIST, LAYOUT, MASTER_LIST,  # noqa: E402
                             NAMES, SCENARIO, SIZES, WATCHER_SET, WEAPON_LIST)
 from test_marines import RAND_SEED  # noqa: E402
 from test_mechmove import ACTOR_FIELDS, HIT_LOCATION, MechMove  # noqa: E402
@@ -188,7 +188,7 @@ class MechFire(MechMove):
         self.scenario_block = o.alloc(0x300)
         o.write(self.scenario_block, bytes(0x300))
         o.u32(SCENARIO, self.scenario_block)
-        o.write(APPLY_DIFFICULTY_WEAPON, b'\xd9\x44\x24\x04\xc3')  # (fld [esp+4]; ret: the port's hook is unset)
+        difficulty(o, p, 1, (100, 100), (100, 100))  # applyDifficultyWeapon on both sides
         p.probe_ef_world(0.0, 0.0)
         for a in self.walkers:
             x, y, z = self.position(a)

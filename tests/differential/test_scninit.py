@@ -1,0 +1,367 @@
+"""Scenario::init's sections A and B (docs/scenario.md, "Loading a mission", MC1-186) against the original x86: the
+original's whole init (0x0072ff50) run on the first campaign mission and stopped at 0x00730bae; the port's
+Scenario::initPrelude and initGameSystem.
+
+    .venv/bin/python tests/differential/test_scninit.py
+
+Stand-ins on both sides: UpdateDisplay and the static noise (the original's logged; the port's return at once, an
+aSystem with no movie and the mouse section taken, useSound 0). The files read from the scratch folder on both
+sides (connect.shp, waypoints.shp and gamesys.fit taken from the disc's archives), compbas.csv through MISC.FST.
+
+The runs: the disc's files at each GameDifficulty; each key that has a fallback taken out, then all of them, then
+those the disc's file leaves out written in; each shape file missing; each block name changed; each key line of the
+blocks B reads taken out in turn (the mover's blocks are diff_mover_gs's); gamesys.fit missing (every read fails,
+the parts list made with 0/0's NaN) and the disc's files again, each with the parts list made again.
+After each run: the Assert and Fatal reports, UpdateDisplay's calls, every global A and B write (and the mover's
+from loadMoverGameSystem), the Scenario's fields and its object queue, the two shapes' bytes, the parts list,
+systemHeap, and ABL's globals and heaps. Between runs the open GameSys.fit is closed and ABLi_close runs, on both
+sides.
+"""
+import ctypes
+import re
+import sys
+from pathlib import Path
+
+from unicorn.x86_const import UC_X86_REG_EBP, UC_X86_REG_ECX, UC_X86_REG_EIP, UC_X86_REG_ESP
+
+sys.path.insert(0, str(Path(__file__).parent))
+import test_abl  # noqa: E402
+from fastfiles import archives, s32  # noqa: E402
+from original import RETURN, STACK_TOP, finish  # noqa: E402
+from packfiles import FATAL  # noqa: E402
+from terrain import ASSERT, Fail  # noqa: E402
+from test_cmponent import SIZE, Parts  # noqa: E402
+from winfiles import fst_entries  # noqa: E402
+
+# A ends at 0x0073031d, where the static noise's stand-in returns to, which emu_start's until misses: A's stop is the
+# next instruction (B's FullPathFileName's constructor, 0x0073031d, run with it).
+INIT, STOP_A, STOP = 0x0072ff50, 0x00730324, 0x00730bae
+UPDATE_DISPLAY, STATIC_NOISE, ABLI_CLOSE = 0x0061e2e0, 0x00739390, 0x00624ab0
+FIT_DTOR, FILE_DELETE, PATH_DTOR = 0x006490d0, 0x006453d0, 0x006448f0
+EXIT, PRINTF = 0x00760c4e, 0x00760d41
+SHAPES_PATH, OBJECT_PATH, MISSION_PATH = 0x007944cc, 0x007942ec, 0x0079433c
+CONNECT, WAYPOINTS, COMPONENTS = 0x0080943c, 0x00809440, 0x007dd054
+GAME_DIFFICULTY = 0x007a5510
+GAME_SYS_LOCAL = 0x9e0  # ebp-0x9e0: the open GameSys.fit (ebp-0x74: its name)
+MISSION = 'mis0101'
+FILES = {'SHAPES.FST': (('data\\sprites\\connect.shp', 'data/sprites/connect.shp'),
+                        ('data\\sprites\\waypoints.shp', 'data/sprites/waypoints.shp')),
+         'MISSION.FST': (('data\\missions\\gamesys.fit', 'data/missions/gamesys.fit'),)}
+# The blocks section B reads (the mover's are diff_mover_gs's).
+BLOCKS = ('General', 'DifficultySettings', 'Multiplayer', 'Mech:Class', 'Mech:Movement', 'Mech:FireWeapon',
+          'Mech:Damage', 'Mech:Collision', 'GroundVehicle:FireWeapon', 'GroundVehicle:Damage',
+          'GroundVehicle:Collision', 'GroundVehicle:Movement', 'Mine', 'Smoke', 'Fire')
+FALLBACKS = ('DefaultAttackRange', 'GodMode', 'AlwaysDraw', 'RevealTacMap', 'FootPrints', 'MineLayThrottle',
+             'MineSweepThrottle', 'JumpCost', 'CrashAvoidSelf', 'CrashAvoidPath', 'CrashBlockSelf', 'CrashBlockPath',
+             'CrashYieldTime')
+ADDED = {'General': b'uc GodMode = 1\r\nuc AlwaysDraw = 1\r\nuc RevealTacMap = 3\r\nuc FootPrints = 0\r\n',
+         'Mech:Movement': b'l JumpCost = 1234\r\nl CrashAvoidSelf = 7\r\nl CrashAvoidPath = 8\r\nl CrashBlockSelf = 9\r\n'
+                          b'l CrashBlockPath = 10\r\nf CrashYieldTime = 2.5\r\n',
+         'GroundVehicle:Movement': b'l CrashAvoidSelf = 11\r\nl CrashAvoidPath = 12\r\nl CrashBlockSelf = 13\r\n'
+                                   b'l CrashBlockPath = 14\r\nf CrashYieldTime = 3.5\r\n'}
+KEY = re.compile(rb'^\s*(ul|us|uc|st|f|l|b|s|c|ch)(\[[^\]]*\])?\s+([^=\s]+)\s*=')
+
+I32, U32, U8, P, S = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint8, ctypes.c_void_p, ctypes.c_char_p
+SIGNATURES = {
+    'probe_si_count': ([], I32), 'probe_si_table': ([ctypes.POINTER(U32), ctypes.POINTER(U32)], None),
+    'probe_si_globals': ([S, I32], U32), 'probe_si_setup': ([S, S, S], None),
+    'probe_si_pointers': ([I32, ctypes.POINTER(P)], None), 'probe_si_run': ([U32, I32], None),
+    'probe_si_end': ([], None), 'probe_si_fields': ([ctypes.POINTER(U32), S], None),
+    'probe_mgs_count': ([], I32), 'probe_mgs_table': ([ctypes.POINTER(U32), ctypes.POINTER(U32)], None),
+    'probe_mgs_dump': ([S], U32), 'probe_ar_fatal_hooks': ([], None), 'probe_ar_fatals': ([S], I32),
+    'probe_ar_fatal_report': ([I32, S, I32], I32),
+}
+
+
+class Init(Parts):
+    def __init__(self):
+        self.reservations = []
+        super().__init__()
+        for name, (args, res) in {**test_abl.SIGNATURES, **SIGNATURES}.items():
+            fn = getattr(self.probe, name)
+            fn.argtypes, fn.restype = args, res
+        o, p = self.o, self.probe
+        p.probe_abl_hooks()
+        self.globals_abl = []
+        for i in range(p.probe_abl_global_count()):
+            name, address = S(), U32()
+            p.probe_abl_global(i, ctypes.byref(name), ctypes.byref(address))
+            self.globals_abl.append((i, name.value.decode(), address.value))
+        self.areas = []
+        for i in range(p.probe_abl_area_count()):
+            name, address, size = S(), U32(), U32()
+            p.probe_abl_area(i, ctypes.byref(name), ctypes.byref(address), ctypes.byref(size))
+            self.areas.append((i, name.value.decode(), address.value, size.value))
+        self.table = self.read_table(p.probe_si_count, p.probe_si_table)
+        self.mover_table = self.read_table(p.probe_mgs_count, p.probe_mgs_table)
+        # The stand-ins and the reports.
+        self.displays, self.noises, self.reports = [], 0, []
+        o.stub_function(UPDATE_DISPLAY, lambda o: self.displays.append(tuple(s32(o.arg(k)) for k in range(5))) or 0)
+
+        def noise(o):
+            self.noises += 1
+            return 0
+        o.stub_function(STATIC_NOISE, noise)
+        o.stub_function(FATAL, lambda o: self.record('F', o.arg(0), o.arg(1), o.arg(2)))
+        o.stub_function(ASSERT, lambda o: 0 if o.arg(0) else self.record('A', o.arg(1), o.arg(2), o.arg(3)))
+
+        def stop(o):
+            raise Fail(f'the original called _exit or printf at {o.uc.reg_read(UC_X86_REG_EIP):#x}')
+        o.stub_function(EXIT, stop)
+        o.stub_function(PRINTF, stop)
+        p.probe_ar_fatal_hooks()
+        # The paths and the files.
+        for addr, text in ((SHAPES_PATH, b'data\\sprites\\'), (OBJECT_PATH, b'data\\objects\\'),
+                           (MISSION_PATH, b'data\\missions\\')):
+            o.write(addr, text + b'\0')
+        self.originals = {}
+        for fst, names in FILES.items():
+            entries = {e[3].lower(): e for e in fst_entries(archives()[fst])}
+            data = Path(archives()[fst]).read_bytes()
+            for inside, outside in names:
+                off, packed, size, _ = entries[inside]
+                if packed != size:
+                    buf = ctypes.create_string_buffer(size + 16)
+                    n = p.probe_lzdecomp(buf, data[off:off + packed], packed)
+                    self.originals[outside] = buf.raw[:n]
+                else:
+                    self.originals[outside] = data[off:off + size]
+        self.mission = o.alloc(0x20)
+        o.write(self.mission, MISSION.encode() + b'\0')
+        self.scenario = None
+        self.runs = 0
+
+    def virtual_alloc(self, o):
+        a = super().virtual_alloc(o)
+        if o.arg(2) == 0x2000:
+            self.reservations.append((a, o.arg(1)))
+        return a
+
+    def read_table(self, count, table):
+        n = count()
+        addresses, sizes = (U32 * n)(), (U32 * n)()
+        table(addresses, sizes)
+        return list(zip(addresses, sizes))
+
+    def record(self, kind, code, m1, m2):
+        text = lambda a: self.text(a) if a else None  # noqa: E731
+        self.reports.append((kind, code & 0xffffffff, text(m1), text(m2)))
+        return 0
+
+    # ABL's comparison: test_abl.py's, on this world (its self.globals is ABL's table, not Parts.globals).
+    bytes = test_abl.Abl.bytes
+
+    def compare_abl(self, what):
+        self.globals = self.globals_abl
+        try:
+            test_abl.Abl.compare(self, what)
+        finally:
+            del self.globals
+
+    def write_files(self, files):
+        for outside in self.originals:
+            path = self.folder / outside
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if outside in files:
+                path.write_bytes(files[outside])
+            elif path.exists():
+                path.unlink()
+
+    def port_bytes(self, table, dump):
+        buf = ctypes.create_string_buffer(sum(s for _, s in table) + 1)
+        dump(buf)
+        out, k = [], 0
+        for _, s in table:
+            out.append(buf.raw[k:k + s])
+            k += s
+        return out
+
+    def compare_table(self, what, table, port):
+        for (a, s), y in zip(table, port):
+            x = self.o.read(a, s)
+            if x != y:
+                at = next(i for i in range(s) if x[i] != y[i])
+                raise Fail(f'{what}: the global at {a:#x}, byte {at}: original {x[at:at + 8].hex()}, port '
+                           f'{y[at:at + 8].hex()}')
+
+    def set_difficulty(self, d):
+        self.o.u32(GAME_DIFFICULTY, d)
+        port = self.port_bytes(self.table, lambda b: self.probe.probe_si_globals(b, 0))
+        k = next(i for i, (a, _) in enumerate(self.table) if a == GAME_DIFFICULTY)
+        port[k] = d.to_bytes(4, 'little')
+        self.probe.probe_si_globals(b''.join(port), 1)
+
+    # One run.
+    def run(self, what, files, difficulty=1, reload=False):
+        o, p = self.o, self.probe
+        self.write_files(files)
+        if reload:  # the parts list made again (the old one left in systemHeap on both sides)
+            o.u32(COMPONENTS, 0)
+            ptrs = (P * 3)()
+            p.probe_si_pointers(0, ptrs)
+            ptrs[2] = None
+            p.probe_si_pointers(1, ptrs)
+        self.set_difficulty(difficulty)
+        if self.scenario is None:
+            self.scenario = o.alloc(0x1000)
+        o.write(self.scenario, bytes(0x1000))
+        p.probe_si_setup(b'data\\sprites\\', b'data\\objects\\', b'data\\missions\\')
+        self.displays, self.noises, self.reports = [], 0, []
+        p.probe_ar_fatals(ctypes.create_string_buffer(512))
+        self.reservations.clear()
+        abl_address = self.next_reserve
+        esp = STACK_TOP - 0x1000
+        for arg in reversed((self.mission, 0)):
+            esp -= 4
+            o.u32(esp, arg)
+        esp -= 4
+        o.u32(esp, RETURN)
+        o.uc.reg_write(UC_X86_REG_ESP, esp)
+        o.uc.reg_write(UC_X86_REG_ECX, self.scenario)
+        self.game_sys = 0
+        o.uc.emu_start(INIT, STOP_A, count=200_000_000)
+        if o.uc.reg_read(UC_X86_REG_EIP) != STOP_A:
+            raise Fail(f'{what}: the original stopped at {o.uc.reg_read(UC_X86_REG_EIP):#x}')
+        p.probe_si_run(abl_address, 0)
+        self.compare(f'{what}: section A', 0)
+        o.uc.emu_start(STOP_A, STOP, count=200_000_000)
+        if o.uc.reg_read(UC_X86_REG_EIP) != STOP:
+            raise Fail(f'{what}: the original stopped at {o.uc.reg_read(UC_X86_REG_EIP):#x}')
+        self.frame = o.uc.reg_read(UC_X86_REG_EBP)
+        self.game_sys = o.r32(self.frame - GAME_SYS_LOCAL)
+        p.probe_si_run(0, 1)
+        self.compare(f'{what}: section B', 1)
+        if self.game_sys:  # as the original's init ends with them, 0x0073646f
+            self.call(o.r32(o.r32(self.game_sys) + 0xc), ecx=self.game_sys)
+            self.call(FIT_DTOR, ecx=self.game_sys)
+            self.call(FILE_DELETE, args=(self.game_sys,))
+        self.call(PATH_DTOR, ecx=self.frame - 0x74)
+        self.call(ABLI_CLOSE)
+        p.probe_si_end()
+        self.compare_user_heap(f'{what}: after the end: systemHeap', self.sys_orig, self.sys_port)
+        self.runs += 1
+
+    def compare(self, what, section):
+        o, p = self.o, self.probe
+        port, k, buf = [], 0, ctypes.create_string_buffer(512)
+        while p.probe_ar_fatal_report(k, buf, 512) >= 0:
+            port.append(buf.value.decode('latin-1'))
+            k += 1
+        if len(port) != len(self.reports):
+            raise Fail(f'{what}: reports: original {self.reports}, port {port}')
+        for (kind, code, m1, m2), report in zip(self.reports, port):
+            line = f'{code:08X} - {m1}' + (m2 or '')
+            if line not in report:
+                raise Fail(f'{what}: report: original {kind} {line!r}, port {report!r}')
+        self.check(f'{what}: UpdateDisplay', self.displays, [(0, 1, 100, 1, 0), (0, 1, 30, 1, 2)][:section + 1])
+        self.check(f'{what}: playStaticNoise', self.noises, 1)
+        self.compare_table(what, self.table, self.port_bytes(self.table, lambda b: p.probe_si_globals(b, 0)))
+        self.compare_table(f'{what}: the mover\'s', self.mover_table, self.port_bytes(self.mover_table,
+                                                                                      p.probe_mgs_dump))
+        # The Scenario.
+        s = self.scenario
+        orig = [o.r32(s + off) for off in (0x238, 0x278, 0x27c, 0x280, 0x284)] + [o.read(s + 0x288, 1)[0],
+                                                                                 o.read(s + 0x289, 1)[0]]
+        q = o.r32(s + 0x23c)
+        orig.append(int(q != 0))
+        oid = b''
+        if q:
+            head, tail = o.r32(q), o.r32(q + 4)
+            orig.append(int(head == tail))
+            orig.append(int(head != 0))
+            if head:
+                oid = o.read(head, 8)
+                orig += [int(o.r32(head + off) != 0) for off in (8, 0xc, 0x10)] + [o.r32(head + 0x14)]
+        out, pid = (U32 * 14)(), ctypes.create_string_buffer(8)
+        p.probe_si_fields(out, pid)
+        self.check(f'{what}: the Scenario\'s +0x238, +0x278..+0x289, its queue', orig, list(out)[:len(orig)])
+        self.check(f'{what}: the queue\'s list id', oid, pid.raw if oid else b'')
+        # The shapes.
+        ptrs = (P * 3)()
+        p.probe_si_pointers(0, ptrs)
+        for k, (addr, name) in enumerate(((CONNECT, 'data/sprites/connect.shp'),
+                                          (WAYPOINTS, 'data/sprites/waypoints.shp'))):
+            a, c = o.r32(addr), ptrs[k]
+            self.check(f'{what}: {name} read', int(a != 0), int(bool(c)))
+            if a and name in self.last_files:
+                n = len(self.last_files[name])
+                self.check(f'{what}: {name}\'s bytes', o.read(a, n), ctypes.string_at(c, n))
+        # The parts list and systemHeap, less the open GameSys.fit (the original's FitIniFile; the port's object
+        # lives beside its block).
+        a, c = self.globals()
+        self.check(f'{what}: count, list, arm, leg, Clan AMS, IS AMS', a, c)
+        count, at = a[0], a[1]
+        masks = [(self.game_sys, 0x60)] if self.game_sys else []
+        if at and count > 0:
+            port = ctypes.string_at(p.probe_mc_list(), count * SIZE)
+            orig = o.read(at, count * SIZE)
+            for i in range(count):
+                self.compare_part(f'{what}: part {i}', orig[i * SIZE:(i + 1) * SIZE], port[i * SIZE:(i + 1) * SIZE])
+            masks.append((at, count * SIZE))
+        self.compare_user_heap(f'{what}: systemHeap', self.sys_orig, self.sys_port)
+        self.heap_memory(f'{what}: systemHeap', self.sys_orig, self.sys_port, masks + self.free_blocks(self.sys_orig))
+        self.compare_abl(what)
+
+    def file_runs(self):
+        files = dict(self.originals)
+        game_sys = files['data/missions/gamesys.fit']
+        lines = game_sys.split(b'\n')
+        runs = [(f'the disc\'s files, GameDifficulty {d}', files, d) for d in (1, 0, 2)]
+        for name in ('data/sprites/connect.shp', 'data/sprites/waypoints.shp'):
+            runs.append((f'{name} missing', {k: v for k, v in files.items() if k != name}, 1))
+
+        def without(keys):
+            out = [ln for ln in lines if not ((m := KEY.match(ln)) and m.group(3).decode('latin-1') in keys)]
+            return {**files, 'data/missions/gamesys.fit': b'\n'.join(out)}
+        for key in FALLBACKS:
+            runs.append((f'gamesys.fit without {key}', without({key}), 1))
+        runs.append(('gamesys.fit without every key that has a fallback', without(set(FALLBACKS)), 0))
+        # The keys with a fallback the disc's file leaves out, written in.
+        text = game_sys
+        for block, added in ADDED.items():
+            if f'[{block}]\r\n'.encode() not in text:
+                raise Fail(f'gamesys.fit has no [{block}] line')
+            text = text.replace(f'[{block}]\r\n'.encode(), f'[{block}]\r\n'.encode() + added, 1)
+        runs.append(('gamesys.fit with every key that has a fallback', {**files, 'data/missions/gamesys.fit': text}, 2))
+        for block in BLOCKS:
+            text = game_sys.replace(f'[{block}]'.encode(), f'[{block}X]'.encode(), 1)
+            if text == game_sys:
+                raise Fail(f'gamesys.fit has no [{block}]')
+            runs.append((f'gamesys.fit with [{block}] renamed', {**files, 'data/missions/gamesys.fit': text}, 2))
+        block = None
+        for i, ln in enumerate(lines):
+            head = ln.strip()
+            if head.startswith(b'['):
+                block = head.strip(b'[]').decode('latin-1')
+            elif block in BLOCKS and KEY.match(ln):
+                text = b'\n'.join(lines[:i] + lines[i + 1:])
+                runs.append((f'gamesys.fit without line {i + 1} ([{block}] {KEY.match(ln).group(3).decode()})',
+                             {**files, 'data/missions/gamesys.fit': text}, i % 3))
+        runs.append(('gamesys.fit missing, the parts list made again', {k: v for k, v in files.items()
+                                                                     if not k.endswith('gamesys.fit')}, 1, True))
+        runs.append(('the disc\'s files, the parts list made again', files, 1, True))
+        return runs
+
+
+def main():
+    t = Init()
+    runs = t.file_runs()
+    try:
+        # Before any run every global holds the exe's value (GameDifficulty, set by each run, aside: docs/scenario.md).
+        start = [(a, n) for a, n in t.table if a != GAME_DIFFICULTY]
+        port = [y for (a, _), y in zip(t.table, t.port_bytes(t.table, lambda b: t.probe.probe_si_globals(b, 0)))
+                if a != GAME_DIFFICULTY]
+        t.compare_table('before the first run', start, port)
+        for what, files, difficulty, *reload in runs:
+            t.last_files = files
+            t.run(what, files, difficulty, *reload)
+    except (Fail, test_abl.Fail) as e:
+        finish(False, f'FAIL: {e}')
+    finish(True, f'Scenario::init sections A and B: {t.runs} runs from 0x0072ff50 to 0x00730bae (the disc\'s files at '
+           f'each difficulty, the keys with a fallback taken out and written in, each block renamed, each key line '
+           f'of B taken out, the shapes missing): reports, globals, the Scenario, the shapes, the parts '
+           f'list, systemHeap and ABL alike ({t.calls} calls)')
+
+
+if __name__ == '__main__':
+    main()

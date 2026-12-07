@@ -2,6 +2,8 @@
 // mission\Scenario: the original's L:\mcx\mission\Scenario.cpp, the global scenario at 0x00809404. docs/scenario.md.
 #include <cstdint>
 
+#include "Lib/Cident.h"
+
 
 class MechWarrior;
 class GameObject;
@@ -80,6 +82,16 @@ extern int32_t globalPlayerSkills[2];  // 0x00808fd0 the player's skill percent 
 extern int32_t globalEnemySkills[2];   // 0x00808c9c the enemy's
 // MCX.EXE 2.99.7.2601 @ 0x0072fc60 ?applyDifficultySkill@@YAMMH@Z (applyDifficultySkill)
 float applyDifficultySkill(float skill, int32_t isPlayer);
+extern int32_t globalPlayerWeapons[2];    // 0x00808c90
+extern int32_t globalEnemyWeapons[2];     // 0x00808fc8
+extern int32_t globalSalvageModifier[2];  // 0x008093e4
+extern float MaxVisualRadius;             // 0x008093fc
+extern int32_t drawRevealedTacMap;        // 0x00809424
+// MCX.EXE 2.99.7.2601 @ 0x0072fd00 ?applyDifficultyWeapon@@YAMMH@Z (applyDifficultyWeapon)
+float applyDifficultyWeapon(float damage, int32_t isPlayer);
+class FitIniFile;
+// MCX.EXE 2.99.7.2601 @ 0x0072fe10 ?InitDifficultySettings@@YAXPAVFitIniFile@@@Z (InitDifficultySettings)
+void InitDifficultySettings(FitIniFile* gameSystemFile);
 extern float minFrameLength;          // 0x007a1c28
 extern uint32_t MissionStartTime;     // 0x008093f0
 extern float runningTime;             // 0x008093f4
@@ -92,6 +104,14 @@ extern int32_t resourcesPerTonDivided;  // 0x007a1c4c
 extern void* thisInstance;            // 0x007aaedc
 extern int32_t endingScenario;        // 0x0080944c
 extern uint8_t* waypointMarkers;      // 0x00809440
+extern char missionPath[80];          // 0x0079433c system.cfg's missionPath ("data\missions\")
+
+class FitIniFile;
+// Scenario::init's locals the sections share: the GameSys.fit name (-0x74) and the open file (-0x9e0).
+struct ScenarioInitState {
+  FullPathFileName gameSysName;
+  FitIniFile* gameSys = nullptr;
+};
 
 class Scenario {
  public:
@@ -105,6 +125,7 @@ class Scenario {
   ScenarioPart* parts = nullptr;       // +0x224
   int32_t numAreas = 0;                // +0x230
   ScenarioArea* areas = nullptr;       // +0x234
+  int32_t field238 = 0;                // +0x238
   ObjectQueue* scenarioObjectList = nullptr;  // +0x23c the parts a script makes
   int32_t numObjectives = 0;           // +0x240
   ScenarioObjective* objectives = nullptr;  // +0x248
@@ -112,6 +133,8 @@ class Scenario {
   uint8_t* sensorShapes[6] = {};       // +0x260
   float sightRange = 0;                // +0x278
   float field27c = 0;                  // +0x27c (the weapons' fire reveals this far about the shooter)
+  float maxWeaponRange = 0;            // +0x280
+  float baseSensorRange = 0;           // +0x284
   uint8_t alwaysRevealed = 0;          // +0x288
   uint8_t godMode = 0;                 // +0x289
   int32_t timeLimit = 0;               // +0x290 seconds
@@ -122,6 +145,12 @@ class Scenario {
   int32_t turnsA = 0;                  // +0x2a4
   int32_t turnsB = 0;                  // +0x2a8
 
+  // MCX.EXE 2.99.7.2601 @ 0x0072ff50 ?init@Scenario@@QAEJPAD0@Z (Scenario::init)
+  int32_t init(char* missionName, char* arg2);
+  // Scenario::init 0x0072ff50..0x0073031d
+  void initPrelude();
+  // Scenario::init 0x0073031d..0x00730bb3
+  void initGameSystem(ScenarioInitState& state);
   // MCX.EXE 2.99.7.2601 @ 0x0072fa10 ?update@Scenario@@QAEJXZ (Scenario::update)
   int32_t update();
   // MCX.EXE 2.99.7.2601 @ 0x0072fc30 ?render@Scenario@@QAEJPAVaObject@@@Z (Scenario::render)

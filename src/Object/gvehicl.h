@@ -19,6 +19,14 @@ extern float gvWalkSpeed;                           // 0x007de51c
 extern float TileThrottleMultiplier[177];           // 0x0078fd8c
 extern float OverlayThrottleMultiplier[225];        // 0x00790050
 extern float gvSweepTime;                           // 0x007de518
+extern int32_t GroundVehicleAttackerMoveModifier[4];  // 0x0078fd50 {0, 10, 100, 0}
+extern float gvCollisionThreshold;                  // 0x007de508
+extern float gvObjectCollisionThreshold;            // 0x007de50c
+extern float gvTonnageCollisionThreshold;           // 0x007de510
+extern float gvTreeDeflection;                      // 0x007de514
+class FitIniFile;
+// MCX.EXE 2.99.7.2601 @ 0x00669110 ?loadGroundVehicleGameSystem@@YAJPAVFitIniFile@@@Z (loadGroundVehicleGameSystem)
+int32_t loadGroundVehicleGameSystem(FitIniFile* gameSystemFile);
 extern float gvHillSpeedFactor;                     // 0x007de520 how much a slope slows a vehicle
 extern float WarpFactor;                            // 0x007a9e30 how far a vehicle's move chunk may put it, in meters
 extern int32_t MineSweepThrottle;                   // 0x00808fdc

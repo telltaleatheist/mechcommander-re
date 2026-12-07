@@ -582,3 +582,18 @@ Checked against the original in `tests/differential/test_mechhits.py` (`diff_mec
 - **Blocks not reached, each named in the test:** the debug window's lines, the asserts and the Fatal the bounds test
   covers, and `injure`'s failed ejection.
 - **The guards:** `tests/test_mechhits_bounds.cpp`.
+
+## The rules file (MC1-186)
+
+`loadMechGameSystem` (`0x00674ac0`), called by `Scenario::init` (docs/scenario.md, "Loading a mission"), reads
+GameSys.fit's mech blocks, returning at the first failed read (the Movement block's crash and jump keys excepted: each
+is kept only when read):
+- `[Mech:Class]`: MaxLightMech into `MechClassWeights[1]`, then MaxHeavyMech into both `[2]` and `[3]` (`0x00674afc`
+  and `0x00674b15` push the same string, `0x00790f60`; the exe never names MaxMediumMech). With the disc's file the
+  weights become 35, 75, 75: `getMechClass` gives light under 35 tons, medium under 75, assault from 75, never heavy.
+- `[Mech:Movement]`: JumpCost, CrashAvoidSelf, CrashAvoidPath, CrashBlockSelf, CrashBlockPath, CrashYieldTime (none in
+  the disc's file), PilotCheckConditions[2], PilotCheckTerrainEffect[64].
+- `[Mech:FireWeapon]`: AttackerMoveModifier[9], HitLocationTable (132 bytes into `MechHitLocationTable`),
+  TargetMoveModifierTable[10].
+- `[Mech:Damage]`: CriticalHitTable[4], MechTransferHitTable[8], MechSalvageChance.
+- `[Mech:Collision]`: collisionThreshold, objectThreshold, tonnageThreshold, treeDeflection, pivotAngle, pivotThrottle.

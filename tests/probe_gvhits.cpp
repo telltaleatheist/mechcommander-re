@@ -48,19 +48,14 @@ std::vector<std::pair<Mover*, void*>> swappedVptrs;
 }  // namespace
 
 // The stand-ins, each call logged as (kind, words...): 13 the type's handleDestruction (collidee, collider).
-PROBE void probe_gh_hooks() {
-  ghLog.clear();
-  weaponChunkHooks.applyDifficultyWeapon = [](float damage, int32_t) { return damage; };  // (the original's stood in alike)
-}
+PROBE void probe_gh_hooks() { ghLog.clear(); }
 PROBE void probe_gh_network(int32_t on, int32_t server) {
   ghNetwork = on, ghServer = server;
   setTestNetwork(on, server);
 }
 // What the stand-in handleDestruction does to the vehicle's status (0 nothing, 1 disables it, 2 destroys it).
 PROBE void probe_gh_disables(int32_t status) { ghDisables = status; }
-PROBE void probe_gh_unhook() {
-  weaponChunkHooks.applyDifficultyWeapon = nullptr;
-}
+PROBE void probe_gh_unhook() {}
 PROBE int32_t probe_gh_log(uint64_t* out, int32_t cap) {
   const int32_t n = int32_t(ghLog.size());
   for (int32_t i = 0; i < n && i < cap; ++i) out[i] = ghLog[size_t(i)];

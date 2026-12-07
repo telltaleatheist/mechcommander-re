@@ -2,7 +2,8 @@
 
 `mission\Scenario` (the original's `L:\mcx\mission\Scenario.cpp`, the global `scenario` at `0x00809404`), the
 mission's own object: its ABL module, its objectives and their timers, its areas, its pilots, the turn and the clock.
-`src/mission/scenario.cpp` has the sixteen functions MC1-135 ported; `Scenario::init`, `destroy` and the rest of the
+`src/mission/scenario.cpp` has the sixteen functions MC1-135 ported; `src/mission/scninit.cpp` has the first two
+sections of `Scenario::init` (MC1-186, "Loading a mission" below). The rest of `init`, `destroy` and the rest of the
 file are not ported yet, so a `Scenario` is filled in by whoever makes one (the tests; `gui/debugstart.cpp`'s map
 viewer). `events.scenario` is a `Scenario*`.
 
@@ -110,6 +111,55 @@ Ground vehicles, elementals and buildings are driven by the test; a mech is not 
 The network game's rosters (`MultiPlayer`, `0x006059c0`, `0x00605a20`, `0x00605960`) and the local player
 (`MPlayer+0x2f4`) are `scenarioHooks`.
 
+## Loading a mission (MC1-186)
+
+`Scenario::init` (`0x0072ff50`, 26,714 bytes, the exe's largest function) is ported in sections, each a member with
+its address range, `Scenario::init` calling them in turn: A `initPrelude` (`0x0072ff50..0x0073031d`), B
+`initGameSystem` (`0x0073031d..0x00730bb3`); C to G are MC1-195 to MC1-199. What the sections share of `init`'s frame
+is `ScenarioInitState`: GameSys.fit's name (`ebp-0x74`) and the open file (`ebp-0x9e0`), which `init` closes and
+deletes at `0x0073646f` and whose name it frees on leaving.
+
+A, the prelude:
+- `TacOrderQueuePos` and `NumCameraDrones` to 0.
+- `connect.shp` and `waypoints.shp` (shapesPath) read whole into `connectShape` (malloc) and `waypointMarkers` (the
+  old one deleted first; FIX (A): new and delete for the original's malloc and delete, docs/fixes.md). A file that
+  isn't there leaves its pointer as it was.
+- `ABLi_init` with the exe's sizes (`AblSymbolTableHeapSize` and on, `0x007a5464..0x007a547c`: 0x19000, 0xa000,
+  0x19000, 0x5000, 0x2800, 200, 100) and `ABLDebuggerPrintCallback` (`0x00759b30`, an empty function).
+- The turn to 0, +0x238 to 0, a new `ObjectQueue` at +0x23c with the `DEFAULT_LIST_ID` list (block -1).
+- `createdPartRoster` and `currentCreatorPart` cleared, then `UpdateDisplay(0, 1, 100, 1, 0)` and the static noise.
+
+B, GameSys.fit (missionPath `gamesys.fit`), each read Asserted unless it has a fallback:
+- `[General]`: MaxVisualRange (+0x278; `MaxVisualRadius` is it times 1.4142), FireVisualRange (+0x27c),
+  MaxWeaponRange (+0x280), WeaponRange[3], DefaultAttackRange (75 when missing), BaseSensorRange (+0x284),
+  VisualRangeTable[256]. Then `UpdateDisplay(0, 1, 30, 1, 2)`.
+- The parts list (`compbas.csv`, objectPath) when there is none yet, with the range factor MaxVisualRange over
+  MaxWeaponRange (0/0 gives the x87's negative NaN, `x87Result`) and BaseSensorRange.
+- AlwaysRevealed (+0x288), GodMode (+0x289, 0 when missing), AlwaysDraw (`forceAlways`, 0), RevealTacMap
+  (`drawRevealedTacMap`, 0), FootPrints (1), BonusTonnageDivisor, BonusPointsPerTon.
+- `InitDifficultySettings` (`0x0072fe10`): `[DifficultySettings]` PlayerSkills, EnemySkills, PlayerWeapons,
+  EnemyWeapons, SalvageChance (two each: easy, hard).
+- The loaders, each failure Asserted: `loadMoverGameSystem` (docs/mover-settings.md), `loadMultiplayerGameSystem`
+  (`0x00601230`, WarpFactor), `loadMechGameSystem` (`0x00674ac0`, docs/mechs.md "The rules file"), then
+  `MechSalvageChance` from SalvageChance at easy (0) or hard (2), `loadGroundVehicleGameSystem` (`0x00669110`: its
+  attacker move modifiers, critical hit table, collision thresholds, crash settings, sweeper time, walk speed and hill
+  factor), `loadElementalGameSystem`.
+- `[Mine]` (MineLayThrottle and MineSweepThrottle 50 when missing), `[Smoke]`, `[Fire]`.
+
+A file or key that isn't there is Asserted and the load goes on: with no GameSys.fit at all the original makes 34
+reports and reaches the end with every global as it was (the parts list made with NaN ranges).
+
+`applyDifficultyWeapon` (`0x0072fd00`) is a shot's damage for the difficulty (`_WeaponShotInfo::init` calls it out
+of a network game for the player's side's shots and for any mech, vehicle, elemental or turret, classes 2, 3, 4 and
+0x1e): times PlayerWeapons or EnemyWeapons over 100
+at easy or hard, then cut to quarter points (`ftol` of damage/0.25, so toward zero), then 0 below 0 (and for NaN) and
+255 above 255. `GameDifficulty` (`0x007a5510`) starts at 1, normal, as in the exe's data.
+
+The differential test runs the original's whole `init` from its start in Unicorn and stops it at each section's end
+(`emu_start`'s until): A's at `0x00730324`, one instruction past its end, as until misses an address a stand-in
+returns to (`0x0073031d`, after the static noise's), and B's at `0x00730bae`. The later sections' stories add their
+stops to `tests/differential/test_scninit.py` and their sections to `probe_si_run`.
+
 ## What isn't ported
 
 `MultiPlayer` (`MPlayer`, `0x007a9e2c`): the network game's flags and calls are `scenarioHooks` (`mpHeld`, `mpResult`,
@@ -118,6 +168,13 @@ The network game's rosters (`MultiPlayer`, `0x006059c0`, `0x00605a20`, `0x006059
 (`ablGameHooks`).
 
 ## Tests
+
+`tests/differential/test_scninit.py` runs sections A and B on both sides (above) on the disc's files at each
+difficulty, with each key with a fallback taken out and written in, each block renamed, each key line of B's blocks
+taken out, the shapes missing and GameSys.fit missing, and compares the Assert reports, every global the sections
+write, the Scenario's fields and queue, the shapes' bytes, the parts list, systemHeap and ABL's state at each stop.
+`tests/test_scninit_bounds.cpp` runs them on the port alone (a file of the test's, the files missing, each block and
+key missing) and applyDifficultyWeapon's edges, plain and under ASan.
 
 `tests/differential/test_scenario_parts.py` creates and removes each kind of object from a mission's parts on both
 sides (ground vehicles, elementals, buildings, tree buildings, held back or on the map, with and without a profile, in

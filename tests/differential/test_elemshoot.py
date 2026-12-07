@@ -33,7 +33,7 @@ from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 import test_buildings as tb  # noqa: E402
 import netchunks  # noqa: E402
 import test_effects as fx  # noqa: E402
-from original import finish  # noqa: E402
+from original import difficulty, finish  # noqa: E402
 from terrain import TER_MARK_RADIUS, Fail, bits, f32  # noqa: E402
 from test_effects import F, I32, U64  # noqa: E402
 from test_elemfire import ANTI_STATS, CLAN_ANTI, ElemFire, SCENARIO_TIME  # noqa: E402
@@ -42,7 +42,7 @@ from test_elementals import (DIFFICULTY, ENEMY_SKILLS, FIRE_MODIFIERS, MAX_STATI
 from test_terrobjs import terrobj_world  # noqa: E402
 from fastfiles import s32  # noqa: E402
 
-FIRE, CREATE_OBJECT, WATCHER_SET, APPLY_DIFFICULTY_WEAPON = 0x0065e730, 0x0068dea0, 0x00690d70, 0x0072fd00
+FIRE, CREATE_OBJECT, WATCHER_SET = 0x0065e730, 0x0068dea0, 0x00690d70
 WEAPON_LIST, CLAN_LIST, INNER_LIST, SCENARIO = 0x007e3728, 0x007e371c, 0x007e3720, 0x00809404
 MASTER_LIST, FRAME_LENGTH = 0x007dd054, 0x00794730
 # fireWeapon's returns of 4 and what the original's count says about them.
@@ -106,7 +106,7 @@ class ElemShoot(ElemFire):
         self.scenario_block = o.alloc(0x300)
         o.write(self.scenario_block, bytes(0x300))
         o.u32(SCENARIO, self.scenario_block)
-        o.write(APPLY_DIFFICULTY_WEAPON, b'\xd9\x44\x24\x04\xc3')  # (the port's difficulty hook is unset)
+        difficulty(o, p, 1, (100, 100), (100, 100))  # applyDifficultyWeapon on both sides; each round's level after
         p.probe_ef_world(0.0, 0.0)
         # The whole map seen by both sides (the teams' line of sight), about each elemental.
         for a in self.walkers:

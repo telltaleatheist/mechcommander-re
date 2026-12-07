@@ -704,9 +704,42 @@ void Scenario::destroy() {
   waypointMarkers = nullptr;
 }
 
-int32_t GameDifficulty = 0;
+int32_t GameDifficulty = 1;
 int32_t globalPlayerSkills[2] = {};
 int32_t globalEnemySkills[2] = {};
+int32_t globalPlayerWeapons[2] = {};
+int32_t globalEnemyWeapons[2] = {};
+int32_t globalSalvageModifier[2] = {};
+float MaxVisualRadius = 0.0f;
+int32_t drawRevealedTacMap = 0;
+
+// MCX.EXE 2.99.7.2601 @ 0x0072fd00 ?applyDifficultyWeapon@@YAMMH@Z (applyDifficultyWeapon)
+float applyDifficultyWeapon(float damage, int32_t isPlayer) {
+  const int32_t* const percent = isPlayer != 0 ? globalPlayerWeapons : globalEnemyWeapons;
+  if (GameDifficulty == 0) damage = float(double(damage) * (double(percent[0]) / 100.0));
+  else if (GameDifficulty == 2) damage = float(double(damage) * (double(percent[1]) / 100.0));
+  const int32_t quarters = crt_ftol(double(damage) / 0.25);
+  if (!x87Equal(double(damage), double(quarters) * 0.25)) damage = float(double(crt_ftol(double(damage) / 0.25)) * 0.25);
+  if (x87Below(double(damage), 0.0)) damage = 0.0f;
+  if (!x87BelowOrEqual(double(damage), 255.0)) damage = 255.0f;
+  return damage;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0072fe10 ?InitDifficultySettings@@YAXPAVFitIniFile@@@Z (InitDifficultySettings)
+void InitDifficultySettings(FitIniFile* gameSystemFile) {
+  int32_t result = gameSystemFile->seekBlock("DifficultySettings");
+  Assert(result == 0, uint32_t(result), "No Difficulty Settings in gameSys");
+  result = gameSystemFile->readIdLongArray("PlayerSkills", globalPlayerSkills, 2);
+  Assert(result == 0, uint32_t(result), "No Difficulty Settings for Player Skills in gameSys");
+  result = gameSystemFile->readIdLongArray("EnemySkills", globalEnemySkills, 2);
+  Assert(result == 0, uint32_t(result), "No Difficulty Settings for Enemy Skills in gameSys");
+  result = gameSystemFile->readIdLongArray("PlayerWeapons", globalPlayerWeapons, 2);
+  Assert(result == 0, uint32_t(result), "No Difficulty Settings for Player Weapons in gameSys");
+  result = gameSystemFile->readIdLongArray("EnemyWeapons", globalEnemyWeapons, 2);
+  Assert(result == 0, uint32_t(result), "No Difficulty Settings for Enemy Weapons in gameSys");
+  result = gameSystemFile->readIdLongArray("SalvageChance", globalSalvageModifier, 2);
+  Assert(result == 0, uint32_t(result), "Do Difficulty Settings for Salvage Chance in GameSys");
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x0072fc60 ?applyDifficultySkill@@YAMMH@Z (applyDifficultySkill)
 float applyDifficultySkill(float skill, int32_t isPlayer) {

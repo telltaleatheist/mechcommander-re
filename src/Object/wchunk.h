@@ -10,11 +10,8 @@
 class GameObject;
 class BigGameObject;
 
-// What the chunks read of the world: MultiPlayer, Turret, the scenario's difficulty, the dumps' file. Unset, each
-// answers 0 or none.
+// What the chunks read of the world: MultiPlayer, Turret, the dumps' file. Unset, each answers 0 or none.
 struct WeaponChunkHooks {
-  // applyDifficultyWeapon (0x0072fd00, mission\Scenario): a shot's damage for the difficulty, the player's or not.
-  float (*applyDifficultyWeapon)(float damage, int32_t isPlayer) = nullptr;
   // Turret::isWeaponMissile (0x0069e6b0).
   int32_t (*turretIsWeaponMissile)(BigGameObject* turret) = nullptr;
   // The debug dump's file (wfchunk.dbg, whchunk.dbg) written with this text, in the write folder.

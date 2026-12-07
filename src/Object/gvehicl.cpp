@@ -67,6 +67,11 @@ float gvWalkSpeed = 0.0f;  // 0x007de51c
 float TileThrottleMultiplier[177];
 float OverlayThrottleMultiplier[225];
 float gvSweepTime = 0.0f;
+int32_t GroundVehicleAttackerMoveModifier[4] = {0, 10, 100, 0};  // 0x0078fd50
+float gvCollisionThreshold = 0.0f;                               // 0x007de508
+float gvObjectCollisionThreshold = 0.0f;                         // 0x007de50c
+float gvTonnageCollisionThreshold = 0.0f;                        // 0x007de510
+float gvTreeDeflection = 0.0f;                                   // 0x007de514
 float gvHillSpeedFactor = 0.0f;  // 0x007de520
 float WarpFactor = 0.0f;         // 0x007a9e30
 int32_t MineSweepThrottle = 0;
@@ -2630,4 +2635,30 @@ int32_t GroundVehicle::handleWeaponFire(int32_t weapon, GameObject* target, vect
   }
   finishFire(this, nullptr);  // 0x6722e5
   return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00669110 ?loadGroundVehicleGameSystem@@YAJPAVFitIniFile@@@Z (loadGroundVehicleGameSystem)
+int32_t loadGroundVehicleGameSystem(FitIniFile* gameSystemFile) {
+  FitIniFile* const f = gameSystemFile;
+  int32_t result = f->seekBlock("GroundVehicle:FireWeapon");
+  if (result != 0) return result;
+  if ((result = f->readIdLongArray("AttackerMoveModifier", GroundVehicleAttackerMoveModifier, 4)) != 0) return result;
+  if ((result = f->seekBlock("GroundVehicle:Damage")) != 0) return result;
+  if ((result = f->readIdLongArray("CriticalHitTable", GroundVehicleCriticalHitTable, 0xb)) != 0) return result;
+  if ((result = f->seekBlock("GroundVehicle:Collision")) != 0) return result;
+  if ((result = f->readIdFloat("collisionThreshold", gvCollisionThreshold)) != 0) return result;
+  if ((result = f->readIdFloat("objectThreshold", gvObjectCollisionThreshold)) != 0) return result;
+  if ((result = f->readIdFloat("tonnageThreshold", gvTonnageCollisionThreshold)) != 0) return result;
+  if ((result = f->readIdFloat("treeDeflection", gvTreeDeflection)) != 0) return result;
+  if ((result = f->seekBlock("GroundVehicle:Movement")) != 0) return result;
+  int32_t value = 0;
+  if (f->readIdLong("CrashAvoidSelf", value) == 0) DefaultGroundVehicleCrashAvoidSelf = value;
+  if (f->readIdLong("CrashAvoidPath", value) == 0) DefaultGroundVehicleCrashAvoidPath = value;
+  if (f->readIdLong("CrashBlockSelf", value) == 0) DefaultGroundVehicleCrashBlockSelf = value;
+  if (f->readIdLong("CrashBlockPath", value) == 0) DefaultGroundVehicleCrashBlockPath = value;
+  float yield = 0.0f;
+  if (f->readIdFloat("CrashYieldTime", yield) == 0) DefaultGroundVehicleCrashYieldTime = yield;
+  if ((result = f->readIdFloat("SweeperSlowTime", gvSweepTime)) != 0) return result;
+  if ((result = f->readIdFloat("WalkSpeed", gvWalkSpeed)) != 0) return result;
+  return f->readIdFloat("HillSpeedFactor", gvHillSpeedFactor);
 }

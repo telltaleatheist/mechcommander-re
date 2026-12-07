@@ -238,6 +238,19 @@ class Original:
         uc.reg_write(UC_X86_REG_EIP, ret)
 
 
+GAME_DIFFICULTY, PLAYER_WEAPONS, ENEMY_WEAPONS = 0x007a5510, 0x00808c90, 0x00808fc8
+
+
+def difficulty(o, probe, level, player, enemy):
+    """GameDifficulty and the weapons' percentages for it (applyDifficultyWeapon's, 0x0072fd00, docs/scenario.md) on
+    both sides: level, the player's side's pair, the enemy's."""
+    o.u32(GAME_DIFFICULTY, level & 0xffffffff)
+    o.write(PLAYER_WEAPONS, struct.pack('<2i', *player))
+    o.write(ENEMY_WEAPONS, struct.pack('<2i', *enemy))
+    probe.probe_difficulty.argtypes = [ctypes.c_int32, ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_int32)]
+    probe.probe_difficulty(level, (ctypes.c_int32 * 2)(*player), (ctypes.c_int32 * 2)(*enemy))
+
+
 def finish(ok, line):
     """Print the result line and leave: exit 0 when it matched, 1 when it didn't. os._exit, past ctypes' and
     Unicorn's teardown."""

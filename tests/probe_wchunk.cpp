@@ -74,7 +74,6 @@ PROBE void probe_wc_hooks(const char* writeFolder) {
   weaponChunkHooks = WeaponChunkHooks{};
   auto& h = weaponChunkHooks;
   setTestNetwork(0, 0);
-  h.applyDifficultyWeapon = [](float damage, int32_t isPlayer) { return damage * (isPlayer ? 0.75f : 1.5f); };
   h.turretIsWeaponMissile = [](BigGameObject* t) {
     calls.push_back(-1);
     return infos[t].missileSeed & 1;

@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from original import finish  # noqa: E402
+from original import difficulty, finish  # noqa: E402
 from test_abl import STOPS, Fail, Stop, s32  # noqa: E402
 from test_abl_run import ABLMODULE_EXECUTE, APPLICATION, GAME_ROUTINES, MPLAYER, AblRun  # noqa: E402
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ_UNMAPPED, UC_HOOK_MEM_WRITE_UNMAPPED, UcError  # noqa: E402
@@ -108,7 +108,7 @@ MUSIC, STOP_MUSIC, SFX, VIDEO, BETTY = 0x0073af60, 0x0073afd0, 0x0073afe0, 0x007
 ADD_TIMER, REMOVE_TIMER = 0x00615530, 0x006155f0
 ORDER_CAPTURE, ORDER_FIXED, ADD_SALVAGE, REMOVE_SALVAGE = 0x006aab20, 0x006aa630, 0x00745b00, 0x00745be0
 SENSOR_SIZE = 0x1ec
-TACTICAL_MAP, DIFFICULTY = 0x00809ef4, 0x0072fd00
+TACTICAL_MAP = 0x00809ef4
 # MC1-67's: the scripts' selections and the orders' globals; the pilots', the groups', the movers', the teams' and
 # the sensors' functions.
 CUR_WARRIOR, CUR_GROUP, CUR_CONTACT, IS_UNIT_ORDER, CUR_ALARM, TAC_ORDER_ORIGIN = 0x007d86d0, 0x007d86c4, \
@@ -1204,13 +1204,8 @@ class Game(AblRun):
         o.stub_import(self.app_vtable + 0x34,
                       lambda o: entry(L_SET_TYPE_ID, self.app_ids[o.ecx], o.arg(0), o.arg(1) & 0xff), 8)
         self.tactical_map = o.alloc(0x10)
-        # damageobject's shots: applyDifficultyWeapon(damage, isPlayer), the damage times 0.75 for the player's side,
-        # else 1.5 (test_wchunk.py's).
-        factors = o.alloc(8)
-        o.write(factors, struct.pack('<ff', 0.75, 1.5))
-        o.write(DIFFICULTY, b'\x8b\x44\x24\x08' b'\xd9\x44\x24\x04' b'\x85\xc0' b'\x74\x07'
-                b'\xd8\x0d' + struct.pack('<I', factors) + b'\xc3' +
-                b'\xd8\x0d' + struct.pack('<I', factors + 4) + b'\xc3')
+        # damageobject's shots: applyDifficultyWeapon(damage, isPlayer) on both sides, at test_wchunk.py's settings.
+        difficulty(o, self.probe, 0, (75, 75), (150, 150))
         # cLoadString's text: LoadStringA's stand-in (test_cloadstring.py's) on the original's side, the exe's
         # table on the port's.
         strings = string_table(self.folder)

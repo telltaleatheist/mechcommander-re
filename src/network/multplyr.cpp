@@ -1,6 +1,9 @@
 // The original's L:\mcx\network\multplyr.cpp.
 #include "network/multplyr.h"
 
+#include "Lib/Inifile.h"
+#include "Object/gvehicl.h"
+
 #include "Lib/aError.h"
 #include "Object/turret.h"
 #include "Object/wchunk.h"
@@ -69,4 +72,11 @@ GameObject* networkCommanderMover(int32_t commander, int32_t index) {
 
 void sendWeaponHitChunk(GameObject* target, _WeaponShotInfo* shot, int32_t refit) {
   if (events.MPlayer != nullptr) static_cast<MultiPlayer*>(events.MPlayer)->addWeaponHitChunk(target, shot, refit);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00601230 ?loadMultiplayerGameSystem@@YAJPAVFitIniFile@@@Z (loadMultiplayerGameSystem)
+int32_t loadMultiplayerGameSystem(FitIniFile* gameSystemFile) {
+  const int32_t result = gameSystemFile->seekBlock("Multiplayer");
+  if (result != 0) return result;
+  return gameSystemFile->readIdFloat("WarpFactor", WarpFactor);
 }

@@ -18,9 +18,23 @@ extern int32_t DefaultMechCrashAvoidPath;  // 0x00790e44 1
 extern int32_t DefaultMechCrashBlockSelf;  // 0x00790e48 1
 extern int32_t DefaultMechCrashBlockPath;  // 0x00790e4c 1
 extern float DefaultMechCrashYieldTime;    // 0x00790e50 2.0
+extern int32_t MechPilotCheckConditions[2];      // 0x00790e2c {25, 25}
+extern int32_t MechPilotCheckTerrainEffect[64];  // 0x007de54c
+extern int32_t AttackerMoveModifier[9];          // 0x00790d30
+extern int8_t CriticalHitTable[4];          // 0x00790d54
+extern int8_t MechTransferHitTable[8];      // 0x00790e18
+extern int8_t MechHitLocationTable[12][11];  // 0x00790d94
+extern float mechCollisionThreshold;             // 0x007de64c
+extern float objectCollisionThreshold;           // 0x007de650
+extern float tonnageCollisionThreshold;          // 0x007de654
+extern float treeDeflection;                     // 0x007de658
+extern float mechPivotAngle;                     // 0x007de65c
+extern float mechPivotThrottle;                  // 0x007de660
+class FitIniFile;
+// MCX.EXE 2.99.7.2601 @ 0x00674ac0 ?loadMechGameSystem@@YAJPAVFitIniFile@@@Z (loadMechGameSystem)
+int32_t loadMechGameSystem(FitIniFile* gameSystemFile);
 // The speed the last move step allows the vehicle (updateMovePath's: 100 meters, or what is left of the last step).
 extern float MaxVelocityMag;               // 0x007de664
-extern float mechPivotAngle;               // 0x007de65c
 extern int32_t DefaultMechJumpCost;         // 0x00790e54 5000
 extern int32_t MechJumpOffsets[7];          // 0x00790e58
 

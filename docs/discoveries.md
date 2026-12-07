@@ -1679,3 +1679,15 @@ of the third kind and no commander (-1) crashes the original.
   re-plans its path three times in four every 1.5 seconds, and always when it stands on a bridge that has been blown.
 - Elementals that can't jump stop and forget their path when it would take them through a closed gate within the
   next two steps.
+
+## The game's rules file (MC1-186)
+
+- No mech is ever a heavy mech. The rules file gives light up to 35 tons, medium up to 55 and heavy up to 75, but the
+  game reads the heavy limit in place of the medium one, so every mech from 35 up to 75 tons counts as medium and
+  every mech of 75 tons or more as assault. The weight class sets how a pilot's rank changes the odds of hitting
+  in the mech they drive, and the class a kill counts as (and the skill it earns).
+- In a single-player game the difficulty changes the damage of every shot from the player's side and from the
+  computer's mechs, vehicles, elementals and turrets: on easy the player's shots do 125% and the enemy's 50%; on hard
+  the player's 100% and the enemy's 110%. Normal leaves them be.
+- Each of those shots' damage is then cut down to a quarter point (10.3 becomes 10.25) and kept between 0 and 255.
+- The mech salvage chance comes from the difficulty too: 50% on easy, 40% on hard, and the rules file's 40% on normal.

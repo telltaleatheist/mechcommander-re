@@ -20,6 +20,7 @@
 #include "ai/move.h"
 #include "crt/fixed.h"
 #include "crt/ftol.h"
+#include "mission/scenario.h"
 
 WeaponChunkHooks weaponChunkHooks;
 extern const char* ExceptionGameMsg;  // 0x0080bb04 (abl\ablxstd)
@@ -176,8 +177,7 @@ void _WeaponShotInfo::init(GameObject* newAttacker, int32_t newMasterId, float n
     const int32_t objClass = newAttacker->objectClass;
     const int32_t isPlayer = newAttacker->getAlignment() == homeTeam->alignment;
     if (isPlayer || objClass == 2 || objClass == 3 || objClass == 4 || objClass == 0x1e) {
-      if (weaponChunkHooks.applyDifficultyWeapon)
-        newDamage = weaponChunkHooks.applyDifficultyWeapon(newDamage, isPlayer ? 1 : 0);
+      newDamage = applyDifficultyWeapon(newDamage, isPlayer ? 1 : 0);
     }
   }
   damage = newDamage;

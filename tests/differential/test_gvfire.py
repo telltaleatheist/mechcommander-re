@@ -28,7 +28,7 @@ from original import finish  # noqa: E402
 import netchunks  # noqa: E402
 from terrain import GAME_MAP, TER_MARK_RADIUS, Fail, bits, f32  # noqa: E402
 from test_effects import F, I32, P, U64  # noqa: E402
-from test_elemshoot import (APPLY_DIFFICULTY_WEAPON, CLAN_LIST, CREATE_OBJECT, INNER_LIST, LAYOUT, SCENARIO, SIZES,  # noqa: E402
+from test_elemshoot import (CLAN_LIST, CREATE_OBJECT, INNER_LIST, LAYOUT, SCENARIO, SIZES,  # noqa: E402
                             WEAPON_LIST, WATCHER_SET, ElemShoot)
 from test_elementals import u32  # noqa: E402
 from test_elemfire import ANTI_STATS, CLAN_ANTI  # noqa: E402

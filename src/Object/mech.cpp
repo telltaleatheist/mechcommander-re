@@ -72,8 +72,16 @@ int32_t DefaultMechCrashAvoidPath = 1;
 int32_t DefaultMechCrashBlockSelf = 1;
 int32_t DefaultMechCrashBlockPath = 1;
 float DefaultMechCrashYieldTime = 2.0f;
+int32_t MechPilotCheckConditions[2] = {25, 25};                // 0x00790e2c
+int32_t MechPilotCheckTerrainEffect[64] = {};                  // 0x007de54c
+int32_t AttackerMoveModifier[9] = {0, 0, 10, 20, 10, 5, 30, 0, 0};  // 0x00790d30
+float mechCollisionThreshold = 0.0f;                           // 0x007de64c
+float objectCollisionThreshold = 0.0f;                         // 0x007de650
+float tonnageCollisionThreshold = 0.0f;                        // 0x007de654
+float treeDeflection = 0.0f;                                   // 0x007de658
+float mechPivotAngle = 0.0f;                                   // 0x007de65c
+float mechPivotThrottle = 0.0f;                                // 0x007de660
 float MaxVelocityMag = 0.0f;
-float mechPivotAngle = 0.0f;
 int32_t DefaultMechJumpCost = 5000;
 int32_t MechJumpOffsets[7] = {8, 16, 40, 56, 72, 88, 104};  // 0x00790e58
 BattleMechHooks battleMechHooks;
@@ -83,7 +91,7 @@ const int32_t MechHitSectionTable[5] = {1, 1, 0, 2, 1};  // 0x00790bfc
 int8_t CriticalHitTable[4] = {58, 83, 97, 100};                     // 0x00790d54
 int8_t MechTransferHitTable[8] = {1, -1, 1, 1, 2, 3, 2, 3};             // 0x00790e18
 int8_t MechArmorToBodyLocation[11] = {0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3};  // 0x00790e20
-const int8_t MechHitLocationTable[12][11] = {  // 0x00790d94
+int8_t MechHitLocationTable[12][11] = {  // 0x00790d94
     {30, 20, 25, 25, 0, 0, 0, 0, 0, 0, 0},  {30, 0, 0, 0, 0, 0, 0, 0, 20, 25, 25},
     {20, 15, 25, 0, 0, 0, 0, 0, 15, 25, 0},  {20, 15, 0, 25, 0, 0, 0, 0, 15, 0, 25},
     {0, 20, 20, 20, 20, 20, 0, 0, 0, 0, 0},  {0, 0, 0, 0, 20, 20, 0, 0, 20, 20, 20},
@@ -3922,4 +3930,44 @@ int32_t BattleMech::handleWeaponHit(_WeaponShotInfo* shot, int32_t addChunk) {
   }
   shot->init(saved.attacker, saved.masterId, saved.damage, saved.hitLocation, saved.entryAngle);
   return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00674ac0 ?loadMechGameSystem@@YAJPAVFitIniFile@@@Z (loadMechGameSystem)
+// 0x00674afc, 0x00674b15: docs/mechs.md (the rules file).
+int32_t loadMechGameSystem(FitIniFile* gameSystemFile) {
+  FitIniFile* const f = gameSystemFile;
+  int32_t result = f->seekBlock("Mech:Class");
+  if (result != 0) return result;
+  if ((result = f->readIdFloat("MaxLightMech", MechClassWeights[1])) != 0) return result;
+  if ((result = f->readIdFloat("MaxHeavyMech", MechClassWeights[2])) != 0) return result;
+  if ((result = f->readIdFloat("MaxHeavyMech", MechClassWeights[3])) != 0) return result;
+  if ((result = f->seekBlock("Mech:Movement")) != 0) return result;
+  int32_t value = 0;
+  if (f->readIdLong("JumpCost", value) == 0) DefaultMechJumpCost = value;
+  value = 0;
+  if (f->readIdLong("CrashAvoidSelf", value) == 0) DefaultMechCrashAvoidSelf = value;
+  if (f->readIdLong("CrashAvoidPath", value) == 0) DefaultMechCrashAvoidPath = value;
+  if (f->readIdLong("CrashBlockSelf", value) == 0) DefaultMechCrashBlockSelf = value;
+  if (f->readIdLong("CrashBlockPath", value) == 0) DefaultMechCrashBlockPath = value;
+  float yield = 0.0f;
+  if (f->readIdFloat("CrashYieldTime", yield) == 0) DefaultMechCrashYieldTime = yield;
+  if ((result = f->readIdLongArray("PilotCheckConditions", MechPilotCheckConditions, 2)) != 0) return result;
+  if ((result = f->readIdLongArray("PilotCheckTerrainEffect", MechPilotCheckTerrainEffect, 0x40)) != 0) return result;
+  if ((result = f->seekBlock("Mech:FireWeapon")) != 0) return result;
+  if ((result = f->readIdLongArray("AttackerMoveModifier", AttackerMoveModifier, 9)) != 0) return result;
+  if ((result = f->readIdCharArray("HitLocationTable", reinterpret_cast<char*>(MechHitLocationTable), 0x84)) != 0)
+    return result;
+  if ((result = f->readIdLongArray("TargetMoveModifierTable", &TargetMoveModifierTable[0][0], 10)) != 0) return result;
+  if ((result = f->seekBlock("Mech:Damage")) != 0) return result;
+  if ((result = f->readIdCharArray("CriticalHitTable", reinterpret_cast<char*>(CriticalHitTable), 4)) != 0) return result;
+  if ((result = f->readIdCharArray("MechTransferHitTable", reinterpret_cast<char*>(MechTransferHitTable), 8)) != 0)
+    return result;
+  if ((result = f->readIdLong("MechSalvageChance", MechSalvageChance)) != 0) return result;
+  if ((result = f->seekBlock("Mech:Collision")) != 0) return result;
+  if ((result = f->readIdFloat("collisionThreshold", mechCollisionThreshold)) != 0) return result;
+  if ((result = f->readIdFloat("objectThreshold", objectCollisionThreshold)) != 0) return result;
+  if ((result = f->readIdFloat("tonnageThreshold", tonnageCollisionThreshold)) != 0) return result;
+  if ((result = f->readIdFloat("treeDeflection", treeDeflection)) != 0) return result;
+  if ((result = f->readIdFloat("pivotAngle", mechPivotAngle)) != 0) return result;
+  return f->readIdFloat("pivotThrottle", mechPivotThrottle);
 }

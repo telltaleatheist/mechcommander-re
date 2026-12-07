@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from unicorn import UC_HOOK_CODE, UcError  # noqa: E402
-from original import finish  # noqa: E402
+from original import difficulty, finish  # noqa: E402
 from terrain import GAME_MAP, Fail, f32  # noqa: E402
 from test_effects import I32, P, U64  # noqa: E402
 from test_gvnet import GVNet  # noqa: E402
@@ -120,7 +120,7 @@ class GVHits(GVNet):
         made = o.stubs[0x0068dea0][0]  # (createObject: none for the smoke a disabled vehicle makes)
         o.stub_function(0x0068dea0, lambda o: 0 if o.arg(0) == 0x1c2 else made(o))
         self.probe.probe_gh_hooks()
-        o.write(0x0072fd00, b'\xd9\x44\x24\x04\xc3')  # applyDifficultyWeapon: the damage as it is
+        difficulty(o, self.probe, 1, (100, 100), (100, 100))  # applyDifficultyWeapon on both sides
 
     # What the vehicle's parts hold, drawn on both sides.
     def part_counts(self, m):

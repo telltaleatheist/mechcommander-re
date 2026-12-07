@@ -38,7 +38,7 @@ from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 import test_effects as fx  # noqa: E402
 from fastfiles import s32  # noqa: E402
 from objtypes import FATAL_PACKETS  # noqa: E402
-from original import finish  # noqa: E402
+from original import difficulty, finish  # noqa: E402
 from terrain import Fail, bits, f32  # noqa: E402
 from test_effects import (CRATER_INIT, CRATER_MANAGER, CREATE_OBJECT, EXPL, DEBRIS, LIGHT, NEXT_ID, OBJECT_LIST,  # noqa: E402
                           RAND_SEED, SMOKE, WATCHERS, Effects, I32, F, P, U32, U64, PU32, close, fl)
@@ -58,7 +58,7 @@ FUNCTIONS = {
     BOLT: {0: 0x00691a40, 1: 0x006923d0, 4: 0x00691680, 5: 0x006915b0, 14: 0x006915c0, 15: 0x00691620,
            23: 0x00691690, 25: 0x00691990, 26: 0x0065f660, 27: 0x00692c60, 28: 0x00692c70, 29: 0x00692c80},
 }
-WATCHER_SET, DIFFICULTY = 0x00690d70, 0x0072fd00
+WATCHER_SET = 0x00690d70
 MINE_EXPLOSION, MINE_DAMAGE, MINE_RANGE, GAME_MAP = 0x00808c98, 0x00808c8c, 0x00808bc0, 0x00807fd8
 LASER_BLOCKS = 0x007de52c  # laserEffectBuffer, laserPane, laserWindow
 # The pointers in the image (probe_sh_get's order past BigGameObject's 7).
@@ -106,8 +106,8 @@ class Shots(Effects):
         self.frame_owners = []  # projectile lasers standing as mechs (class 2)
         self.mined = set()      # cells mined (by index)
         self.list_end = (0, 0)  # objectList's first list's tail on both sides, as last seen
-        # The scenario's difficulty (a shot's damage, the port's hook unset): the damage as it is.
-        self.o.write(DIFFICULTY, b'\xd9\x44\x24\x04\xc3')  # fld dword [esp+4]; ret
+        # The scenario's difficulty (a shot's damage): applyDifficultyWeapon on both sides.
+        difficulty(self.o, self.probe, 1, (100, 100), (100, 100))
 
     def heap_memory(self, what, oh, ph, masks=()):
         if oh == self.sys_orig and self.o.r32(WATCHERS):

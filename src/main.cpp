@@ -14,6 +14,16 @@
 #include "Lib/writefolder.h"
 
 int32_t languageOffset = 0;
+uint32_t AblSymbolTableHeapSize = 0x19000;
+uint32_t AblStackHeapSize = 0xa000;
+uint32_t AblCodeHeapSize = 0x19000;
+uint32_t AblRunTimeStackSize = 0x5000;
+uint32_t AblMaxCodeBlockSize = 0x2800;
+uint32_t AblMaxRegisteredModules = 200;
+uint32_t AblMaxStaticVariables = 100;
+
+// MCX.EXE 2.99.7.2601 @ 0x00759b30 ?ABLDebuggerPrintCallback@@YAXPAD@Z (ABLDebuggerPrintCallback)
+void ABLDebuggerPrintCallback(char*) {}
 
 
 namespace {

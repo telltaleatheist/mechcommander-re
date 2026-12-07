@@ -4,6 +4,15 @@
 
 
 extern int32_t languageOffset;  // 0x0080a86c: added to every string id (0 for the English game)
+extern uint32_t AblSymbolTableHeapSize;   // 0x007a5464 0x19000
+extern uint32_t AblStackHeapSize;         // 0x007a5468 0xa000
+extern uint32_t AblCodeHeapSize;          // 0x007a546c 0x19000
+extern uint32_t AblRunTimeStackSize;      // 0x007a5470 0x5000
+extern uint32_t AblMaxCodeBlockSize;      // 0x007a5474 0x2800
+extern uint32_t AblMaxRegisteredModules;  // 0x007a5478 200
+extern uint32_t AblMaxStaticVariables;    // 0x007a547c 100
+// MCX.EXE 2.99.7.2601 @ 0x00759b30 ?ABLDebuggerPrintCallback@@YAXPAD@Z (ABLDebuggerPrintCallback)
+void ABLDebuggerPrintCallback(char* s);
 
 // FIX (A): the strings come from the player's MCX.EXE, its RT_STRING resources, read once (Windows reads them
 bool loadStringResources(const char* exePath);

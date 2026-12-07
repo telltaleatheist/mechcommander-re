@@ -9,9 +9,10 @@ chunks know (movers on a network game's roster, terrain objects, train cars, cam
 both sides. Each round runs a function on random images and arguments (in and out of range, angles on the
 quarters' edges, NaN) on both sides and compares the image after, the answer, the asserts and Fatals (code and
 text), the missile questions asked of the attacker, and each dump's file name and text. What the chunks reach of the
-world is stood in for the same on both sides: the network game (MPlayer: its roster, size and server flag),
-applyDifficultyWeapon (the damage times 0.75 for the player's side, 1.5 for the enemy's), the component list, the
-object list, Mover's and Turret's isWeaponMissile, the dump's File.
+world is stood in for the same on both sides: the network game (MPlayer: its roster, size and server flag), the
+difficulty (applyDifficultyWeapon itself on both sides at GameDifficulty 0: the damage times 0.75 for the player's
+side, 1.5 for the enemy's), the component list, the object list, Mover's and Turret's isWeaponMissile, the dump's
+File.
 
 Not run: DebugWeaponFireChunk with a second chunk and no first (the original reads the first's through null:
 docs/fixes.md), and the functions that read MPlayer with none (the same).
@@ -25,12 +26,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from fastfiles import s32  # noqa: E402
-from original import finish  # noqa: E402
+from original import difficulty, finish  # noqa: E402
 from terrain import Fail, Terrains  # noqa: E402
 
 MPLAYER, HOME_TEAM, COMPONENTS, OBJECT_LIST = 0x007a9e2c, 0x007e4944, 0x007dd054, 0x007e3718
 CHUNK_MSG, EXCEPTION_MSG = 0x007dd100, 0x0080bb04
-DIFFICULTY, FATAL, ASSERT = 0x0072fd00, 0x00644180, 0x00644250
+FATAL, ASSERT = 0x00644180, 0x00644250
 TURRET_MISSILE, FIND_PART, MOVER_MISSILE = 0x0069e6b0, 0x0068e720, 0x0068c1a0
 CFLTCVT_INIT = 0x0075f92b  # the runtime's float conversions (sprintf's %f), which its startup (_fpmath) sets up
 FILE_NEW, FILE_CTOR, FILE_WRITE_STRING, FILE_DTOR, FILE_DELETE = 0x006453a0, 0x00645400, 0x006466b0, 0x00645450, \
@@ -132,12 +133,9 @@ class Chunks(Terrains):
         o.u32(self.objq, self.node)
         o.u32(self.objq + 4, self.node)
         o.u32(OBJECT_LIST, self.objq)
-        # applyDifficultyWeapon(damage, isPlayer): the damage times 0.75 for the player's side, else 1.5.
-        factors = o.alloc(8)
-        o.write(factors, struct.pack('<ff', 0.75, 1.5))
-        o.write(DIFFICULTY, b'\x8b\x44\x24\x08' b'\xd9\x44\x24\x04' b'\x85\xc0' b'\x74\x07'
-                b'\xd8\x0d' + struct.pack('<I', factors) + b'\xc3' +
-                b'\xd8\x0d' + struct.pack('<I', factors + 4) + b'\xc3')
+        # applyDifficultyWeapon(damage, isPlayer) on both sides: GameDifficulty 0, the damage times 0.75 for the
+        # player's side, else 1.5 (then cut to quarters, 0 to 255).
+        difficulty(o, self.probe, 0, (75, 75), (150, 150))
         o.stubs[ASSERT] = (self.orig_assert, 0)  # Terrains' stub replaced, not hooked twice
         o.stubs[FATAL] = (lambda o: self.orig_asserts.append(f'F {o.arg(0):08X} - {self.text(o.arg(1))}'), 0)
         o.stub_function(TURRET_MISSILE, self.turret_missile)

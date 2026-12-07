@@ -390,10 +390,6 @@ void setHooks() {
   AblGameHooks& h = ablGameHooks;
   h = AblGameHooks{};
   h.networkGame = [] { return world.network; };
-  // damageobject's shots (_WeaponShotInfo::init): the network as the world's; the difficulty as test_wchunk.py's.
-  weaponChunkHooks.applyDifficultyWeapon = [](float damage, int32_t isPlayer) {
-    return damage * (isPlayer ? 0.75f : 1.5f);
-  };
   h.groupMovers = [](int32_t c, int32_t g, GameObject** list) {
     L({GROUP_MOVERS, c, g});
     return putMovers(groups[c * 32 + g], list);

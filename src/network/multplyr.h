@@ -11,6 +11,10 @@ constexpr int32_t MAX_WEAPON_HIT_CHUNKS = 0x400;
 constexpr int32_t NUM_NET_COMMANDERS = 11;  // 11 is an upper bound: the rows of 12 that fit from +0xc4 to +0x2e8 (0x6c5fd9); the asm has no count
 
 class Turret;
+class FitIniFile;
+// MCX.EXE 2.99.7.2601 @ 0x00601230 ?loadMultiplayerGameSystem@@YAJPAVFitIniFile@@@Z (loadMultiplayerGameSystem)
+int32_t loadMultiplayerGameSystem(FitIniFile* gameSystemFile);
+
 class MultiPlayer {
  public:
   int32_t teamTarget = 0;                         // +0x18 where a team chat goes (0x618358)
