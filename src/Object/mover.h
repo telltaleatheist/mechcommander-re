@@ -367,6 +367,10 @@ class Mover : public BigGameObject {
   virtual float weaponLocked(int32_t, vector_3d goal) { return relFacingTo(goal, -1); }
   // +0x2a4 MCX.EXE 2.99.7.2601 @ 0x0068b760 ?getWeaponShots@Mover@@UAEJJ@Z (Mover::getWeaponShots)
   virtual int32_t getWeaponShots(int32_t weaponIndex);
+  // +0x2a8 MCX.EXE 2.99.7.2601 @ 0x0068b7d0 ?getWeaponAmmoLevel@Mover@@UAEMJ@Z (Mover::getWeaponAmmoLevel) (its ST0)
+  double getWeaponAmmoLevel(int32_t weaponIndex);
+  // +0x2c4 MCX.EXE 2.99.7.2601 @ 0x0068c150 (no name in the exe)
+  float getLongestFireRange() { return getFireRange(-2); }
   // +0x2ac MCX.EXE 2.99.7.2601 @ 0x0068b820 ?calcWeaponEffectiveness@Mover@@UAEXH@Z (Mover::calcWeaponEffectiveness)
   virtual void calcWeaponEffectiveness(int32_t setMax);
   // +0x2b8 MCX.EXE 2.99.7.2601 @ 0x0068bc40 ?calcOptimalRange@Mover@@UAEHPAVGameObject@@@Z (Mover::calcOptimalRange)

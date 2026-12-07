@@ -68,8 +68,6 @@ struct MoverHooks {
   void (*setFieldFloat)(GameObject* mover, int32_t offset, float value) = ::setMechFieldFloat;  // reads BattleMech +0x8e0, +0x8e4, +0x8e8 (set)
   // +0x374 (0x0067a990).
   void (*call)(GameObject* mover, int32_t slot, int32_t arg) = ::mechCall;
-  // The pilot's mainDecisionTree (0x006a7690).
-  void (*mainDecisionTree)(MechWarrior* pilot) = nullptr;
 };
 extern MoverHooks moverHooks;
 // +0x8d0, +0x8d4, +0x8e0, +0x8e4, +0x8e8: docs/objects.md, "Control".

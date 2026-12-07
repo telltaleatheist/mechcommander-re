@@ -321,6 +321,19 @@ PROBE void probe_mw_call(MechWarrior* p, int32_t fn, const uint64_t* a, uint64_t
     case 82: out[0] = uint32_t(p->runBrain()); break;
     case 83: p->updateActions(); break;
     case 84: order(p, a[0])->copyAttackParams(*order(p, a[1])); break;
+    case 85:  // Duh a[0] for the call, 0 after; the clock a[1]
+      events.Duh = int32_t(a[0]);
+      events.scenarioTime = fl(a[1]);
+      out[0] = uint32_t(p->mainDecisionTree());
+      events.Duh = 0;
+      break;
+    case 87: out[0] = uint32_t(p->getAggressiveness(int32_t(a[0]))); break;
+    case 86: {  // the target a[0], the point a[2..4] given when a[1]: the status into +0x3dc
+      vector_3d v = vec(2);
+      out[0] = uint32_t(p->calcWeaponsStatus(reinterpret_cast<GameObject*>(a[0]), reinterpret_cast<int32_t*>(p->field3dc),
+                                             a[1] != 0 ? &v : nullptr));
+      break;
+    }
     default: break;
   }
 }

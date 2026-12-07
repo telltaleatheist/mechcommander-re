@@ -44,7 +44,7 @@ int64_t bitsOf(float f) {
   return u;
 }
 
-// The pilots: the real MechWarrior, its ids kept for the log (its mainDecisionTree is the hook's).
+// The pilots: the real MechWarrior, its ids kept for the log.
 std::map<const MechWarrior*, int32_t> pilotIds;
 
 // The mover: a real GroundVehicle (its fields, whatever the unit's kind), GameObject's and Mover's virtual functions
@@ -187,8 +187,6 @@ void hookCall(GameObject* m, int32_t slot, int32_t arg) {
   (void)arg;
   L(asMover(m)->id, slot, 0);
 }
-void hookMainDecisionTree(MechWarrior* p) { L(pilotIds.at(p), 0x1001); }
-
 // The classes by kind (the test's numbers): what each is and its fields' bytes after the vtable (the original's
 // +4 on, at the port's +8: none of these hold a pointer past the base's; the port's size rounded to 8).
 enum Kind : int32_t {
@@ -235,7 +233,6 @@ PROBE void probe_ct_reset() {
   moverHooks.fieldFloat = hookFieldFloat;
   moverHooks.setFieldFloat = hookSetFieldFloat;
   moverHooks.call = hookCall;
-  moverHooks.mainDecisionTree = hookMainDecisionTree;
 }
 PROBE void probe_ct_unhook() { moverHooks = MoverHooks{}; }
 PROBE void probe_ct_set_object_cache(UserHeap* heap) { objectCache = heap; }
@@ -304,6 +301,8 @@ PROBE MechWarrior* probe_ct_pilot_new(int32_t id, float wounds, int32_t state, i
   return p;
 }
 PROBE int32_t probe_ct_pilot_alarm(MechWarrior* p, int32_t alarm) { return p->alarms[alarm].triggerCount; }
+// The time its brain runs next (+0x3d0, mainDecisionTree's).
+PROBE float probe_ct_pilot_brain_time(MechWarrior* p) { return p->field3d0; }
 
 // kind 0 mech, 1 ground vehicle, 2 elemental: the object type, its dynamics type set.
 PROBE ObjectType* probe_ct_type_new(int32_t kind, int32_t id, DynamicsType* dynamics) {

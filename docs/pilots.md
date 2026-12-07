@@ -98,7 +98,7 @@ Mover's +0x7cc is now named: `refitPartner`, the unit or building a refit pairs 
 `checkAlarms` wasn't in the story's list: it is the only caller of all but three of the handlers (`handleAlarm` calls
 the unit's-fate three), so it came along (480 bytes).
 Its callers are the network controls' updates (`MechNetControl` and `GroundVehicleNetControl`, the port's
-`pilotThink` in `control.cpp`) and `mainDecisionTree` (part 3, the AI's thinking, which runs it first). The network
+`pilotThink` in `control.cpp`) and `mainDecisionTree` (MC1-153, after the weapons' status and the brain). The network
 controls call it directly, and `test_control.py`'s pilots are real ones.
 
 ## What part 2f ported
@@ -152,6 +152,71 @@ Part 3a (MC1-152) ported the order functions the decision tree (`mainDecisionTre
 `removeQueuedTacOrder` and `setPlayerTacOrder` were added to the story (the queue's run needs both).
 `copyAttackParams` copies the attack's 0x24 bytes at +0xf8 (+0xf8 to +0x11b, not the target at +0x11c); the
 decision tree and the interface's `handleEvent` (`0x006cc4c0`) call it.
+
+## What part 3b ported: the decision tree
+
+Part 3b (MC1-153) ported `mainDecisionTree` (`0x006a7690`), which an AI unit's control (`pilotThink` in
+`control.cpp`) runs each frame the unit is fit, and the functions only it needs: `calcWeaponsStatus` (`0x006a4d60`),
+`getAggressiveness` (`0x006a2560`), the unit's `getWeaponAmmoLevel` (`0x0068b7d0`, slot 0x2a8) and the unnamed
+12-byte slot 0x2c4 (`0x0068c150`, `getFireRange(-2)`: the longest-range weapon's reach; the port's
+`getLongestFireRange`). `BrainUpdateFrequency` (`0x007932b8`, 2.0) is new with it: the tree is its only reader.
+
+The tree, in order:
+
+1. On the machine that runs the game (no network game, or its server) with no current order: a queue under way
+   (+0xd7c) with an order in it (+0xd80) and no player's order waiting takes the queue's next order.
+2. A current order its status calls done: on a client the game asserts (" MechWarrior.mainDecisionTree: client! ",
+   said and gone on from); a player's order with the queue under way takes the next queued order; then the order
+   is dropped (`clearCurTacOrder(1, 0)`), the pilot falling back to the order below it.
+3. A pilot on the home team (`onHomeTeam`) with no order, whose idle time (+0x124) is unset (below 0), starts it
+   now.
+4. When any of the brain's, combat's or movement's next times (+0x3d0, +0x3d4, +0x3d8) has come (a NaN counts as
+   come): the weapons' status against the last target, or with none and an attack on a point (code 0x11), against
+   that point.
+5. The brain's time come: the brain runs unless the pilot's side is -1 and `Duh` is set; its next time is the last
+   one plus `BrainUpdateFrequency`, not now plus it, so a brain that fell behind runs every frame until it catches up.
+6. A target set this very moment (+0x1e2c equal to the clock, a NaN counting as equal) has its weapons' status
+   worked out again. Then `checkAlarms`.
+7. Which order to take, by whose order the pilot follows (+0x1e3c) and the three new-order flags (+0x460 general,
+   +0x464 player, +0x468 alarm):
+   - following the general order: a new alarm order drops the current one and takes the alarm's; else a player's
+     order clears the general one and is taken; else a new general order is taken;
+   - following the player's: a new alarm order is taken; else a new player's order (the general one cleared);
+   - following an alarm: a new player's order clears the alarm order and its priority and is taken, but the pilot
+     still counts as following the alarm (+0x1e3c stays 2: kept as the original has it); else a new alarm order.
+8. An order taken: the move paths are emptied (only the second for a move, codes 2 and 3), the move orders reset
+   with the running flag, move mode and paths kept, the waiting path request dropped, the attack orders reset, the
+   order carried out (on a copy), its radio message sent when it is the player's, and it becomes the current order
+   with the idle time unset (-1).
+9. The flags cleared, then `updateActions` (the combat and movement trees, MC1-193).
+
+`calcWeaponsStatus(target, status, point)`: -1 when the unit can't fire (only an elemental mid-jump), -2 with no
+target and no point, -3 when the longest-range weapon can't reach (a NaN distance counts as out of reach). Else
+one cell a weapon: -1 not ready, -2 no shots, -3 out of its range bands, -4 outside the fire arc (a NaN facing passes),
+and otherwise the chance to hit, as a whole number (`_ftol`). The weapon counts as worth firing, and the call's answer
+goes up by one, when the chance plus the pilot's lean ((aggressiveness - 50) / 5, a fight's order raising the
+aggressiveness halfway to 100) plus the ammo modifier is above 0: -10 below 20% ammo, -5 below 50%
+(`AmmoConservationModifiers`), and its cell holds the plain chance, without the lean or the modifier; otherwise the
+cell is -5. Two quirks kept: the attack chance is asked with the clock as its range argument (the original's
+`Mover::calcAttackChance` never reads that argument), and the
+cells run on past the 32 at +0x3dc into +0x45c (the status count the tree stores there) and the three order flags
+(docs/fixes.md for past +0x46c).
+
+Tests: `test_mover_paths.py`'s `decide` rounds run the tree on both sides for one to four turns with the clock moving
+on, the three orders made ready by `carry_call`, the queue, the target, the times, the side, `Duh` and the alarms
+(`alarms_round` with the tree in place of `checkAlarms`) drawn; its `weaponsStatus` rounds call `calcWeaponsStatus`
+directly. The units' weapons (their master parts' missile type and ranges, readiness, the ammo left) are drawn by
+`arm`. Orders the original makes on its stack (the queue's, an alarm's, a general one) keep its stack bytes in the
+current and last orders when the tree takes them on in the same call: those ranges are carried to the port. An aimed
+shot (any aim but -1) at a point with no target reads the target's class through address 0 in the original
+(`0x0068c95f`; `attackChanceExact`'s FIX (A)): the test's point attacks are unaimed. Three things the new rounds
+brought out in the test itself: a step's orders now have their stack bytes carried before the step's comparison
+(`rethinkPath` → `clearCurTacOrder` → an eject order's general order); an alarm count past 10, which only the test
+makes (`triggerAlarm` stops at exactly 10, `0x006a72db`), is set back to 10 after `alarms_round`, since later causes
+walk on past the records; and after `mover_world` the port's `MPlayer` is the test's `MultiPlayer` again
+(`probe_mo_world` points it at a 4-byte marker, which a queued order's roster lookup read past). `test_control.py` runs the real
+tree on the port's pilot; the original's pilot there is a block of the test's, so its tree is a stand-in doing what the
+port's does to that pilot (checkAlarms, the brain's next time).
 
 ## Calls still to come (`warriorHooks`, `warrior.h`)
 

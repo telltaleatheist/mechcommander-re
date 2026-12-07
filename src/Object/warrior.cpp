@@ -59,6 +59,7 @@ SortList* MechWarrior::sortList = nullptr;   // 0x007f04ec
 int32_t LastMoveCalcErr = 0;                 // 0x007f04f0
 // The exe's defaults; loadMoverGameSystem (0x00683e00) sets both from gamesys.fit (docs/pilots.md, "calcMovePath").
 float MoveMarginOfError[2] = {5.0f, 10.0f};  // 0x00790e34 a path step's, the goal's
+float BrainUpdateFrequency = 2.0f;           // 0x007932b8
 float MovementUpdateFrequency = 5.0f;        // 0x007932bc
 int32_t GroupMoveTrailLen[2] = {0, 1};       // 0x007932fc the cells taken off, per this many in the group
 float DefaultAttackRadius = 275.0f;          // 0x0079330c
@@ -1701,6 +1702,99 @@ void MechWarrior::clearCurTacOrder(int32_t set, int32_t /*mode*/) {
   order.destroy();
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x006a7690 ?mainDecisionTree@MechWarrior@@QAEJXZ (MechWarrior::mainDecisionTree)
+int32_t MechWarrior::mainDecisionTree() {
+  Assert(1, 0, " bad warrior path ", nullptr);  // 0x6a769f: this + 0x1dac
+  const bool host = !inNetworkGame() || isNetworkServer();  // +0x2e8
+  if (host && curTacOrder.code == 0 && fieldd7c != 0 && int8_t(fieldd80[0]) > 0 && field464 == 0) executeTacOrderQueue();
+  if (curTacOrder.code != 0 && curTacOrder.status(this) == 1) {
+    Assert(!inNetworkGame() || isNetworkServer() ? 1 : 0, 0, " MechWarrior.mainDecisionTree: client! ", nullptr);
+    if (field1e3c[0] == 1 && fieldd7c != 0) executeTacOrderQueue();
+    clearCurTacOrder(1, 0);
+  }
+  if (onHomeTeam() != 0 && curTacOrder.code == 0 && x87Below(field124, 0.0)) field124 = events.scenarioTime;
+
+  int32_t* const status = reinterpret_cast<int32_t*>(field3dc);
+  const float now = events.scenarioTime;
+  if (!(field3d0 > now) || !(field3d4 > now) || !(field3d8 > now)) {
+    GameObject* const target = getLastTarget();
+    if (target != nullptr) {
+      field45c = calcWeaponsStatus(target, status, nullptr);
+    } else if (curTacOrder.code == 0x11) {
+      vector_3d point = attackOrders.targetPoint;  // +0x1de4
+      field45c = calcWeaponsStatus(nullptr, status, &point);
+    }
+  }
+  if (!(field3d0 > events.scenarioTime)) {
+    if (alignment != -1 || events.Duh == 0) runBrain();
+    field3d0 = float(double(BrainUpdateFrequency) + double(field3d0));
+  }
+  if (GameObject* const target = getLastTarget(); target != nullptr && x87Equal(targetSetTime, events.scenarioTime))
+    field45c = calcWeaponsStatus(target, status, nullptr);
+  checkAlarms();
+
+  TacticalOrder order;
+  order.init();
+  switch (int8_t(field1e3c[0])) {
+    case 0:
+      if (field468 != 0) {
+        clearCurTacOrder(0, 0);
+        order = tacOrder[2];
+        field1e3c[0] = 2;
+      } else if (field464 != 0) {
+        tacOrder[0].init();
+        order = tacOrder[1];
+        field1e3c[0] = 1;
+      } else if (field460 != 0) {
+        order = tacOrder[0];
+      }
+      break;
+    case 1:
+      if (field468 != 0) {
+        order = tacOrder[2];
+        field1e3c[0] = 2;
+      } else if (field464 != 0) {
+        tacOrder[0].init();
+        order = tacOrder[1];
+      }
+      break;
+    case 2:
+      if (field464 != 0) {  // 0x6a78d2
+        fieldd70 = 0;
+        tacOrder[2].init();
+        order = tacOrder[1];
+      } else if (field468 != 0) {
+        order = tacOrder[2];
+      }
+      break;
+    default:
+      break;
+  }
+  if (order.code != 0) {
+    MovePath* paths[2] = {moveOrders.movePath[0], moveOrders.movePath[1]};
+    for (int32_t i = order.code == 2 || order.code == 3 ? 1 : 0; i < 2; ++i)  // 0x6a7f58
+      if (paths[i] != nullptr) paths[i]->numSteps = 0;  // FIX (A): no path (0x6a7f7b, 0x6a7f95 write through 0)
+    const int32_t running = moveOrders.running, mode = moveOrders.moveMode, modeGoal = moveOrders.moveModeGoal;
+    moveOrders.init();
+    moveOrders.running = running;
+    if (PathManager != nullptr) PathManager->remove(this);  // FIX (A): no manager (0x6a7fd4, 0x6bd203)
+    moveOrders.moveMode = mode;
+    moveOrders.moveModeGoal = modeGoal;
+    moveOrders.movePath[0] = paths[0];
+    moveOrders.movePath[1] = paths[1];
+    attackOrders.init();
+    int32_t message = -1;
+    order.execute(this, &message);
+    if (field1e3c[0] == 1) radioMessage(message, 1);
+    setCurTacOrder(order);
+    field124 = -1.0f;
+  }
+  field460 = field464 = field468 = 0;
+  updateActions();
+  order.destroy();
+  return 0;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x006a6c70 ?setCurTacOrder@MechWarrior@@QAEXVTacticalOrder@@@Z (MechWarrior::setCurTacOrder)
 void MechWarrior::setCurTacOrder(TacticalOrder order) {
   curTacOrder = order;
@@ -1896,6 +1990,76 @@ void MechWarrior::updateActions() {
   if (!(field3d4 > events.scenarioTime) && warriorHooks.combatDecisionTree != nullptr)  // 0x6a767a: C0 or C3
     warriorHooks.combatDecisionTree(this);
   if (warriorHooks.movementDecisionTree != nullptr) warriorHooks.movementDecisionTree(this);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a2560 ?getAggressiveness@MechWarrior@@QAEJH@Z (MechWarrior::getAggressiveness)
+int32_t MechWarrior::getAggressiveness(int32_t inCombat) {
+  if (inCombat != 0 && curTacOrder.isCombatOrder()) return aggressiveness + (100 - aggressiveness) / 2;
+  return aggressiveness;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a4d60 ?calcWeaponsStatus@MechWarrior@@QAEJPAVGameObject@@PAJPAVvector_3d@@@Z
+// (MechWarrior::calcWeaponsStatus)
+int32_t MechWarrior::calcWeaponsStatus(GameObject* target, int32_t* status, vector_3d* point) {
+  Mover* const unit = vehicle;
+  if (unit == nullptr) return -1;  // FIX (A): no unit (0x6a4d73 reads through 0)
+  if (unit->canFireWeapons() == 0) return -1;  // +0x1f4
+  vector_3d at;
+  if (target != nullptr) {
+    at = target->getPosition();  // +0x6c
+  } else {
+    if (point == nullptr) return -2;
+    at = *point;
+  }
+  const float distance = unit->distanceFrom(at);  // +0xd8
+  if (x87Below(unit->getLongestFireRange(), distance)) return -3;  // +0x2c4
+  const int32_t lean = (getAggressiveness(1) - 50) / 5;
+  // 0x6a4e23: one cell a weapon; the pilot's own cells reach +0x46c (field3dc, then field45c to field468)
+  uint8_t* cell = reinterpret_cast<uint8_t*>(status);
+  uint8_t* const plainEnd = reinterpret_cast<uint8_t*>(&alignment) + (0x46c - 0x068);
+  const bool own = cell >= reinterpret_cast<uint8_t*>(field3dc) && cell < plainEnd;
+  auto put = [&](int32_t value) {
+    if (!own || cell + 4 <= plainEnd) std::memcpy(cell, &value, 4);  // FIX (A): past +0x46c (the pilot's orders)
+  };
+  int32_t ready = 0;
+  for (int32_t i = 0; i < int32_t(unit->numWeapons); ++i, cell += 4) {
+    const int32_t weapon = unit->numOther + i;
+    if (unit->isWeaponReady(weapon) == 0) {  // +0x2cc
+      put(-1);
+      continue;
+    }
+    if (unit->getWeaponShots(weapon) < 1) {  // +0x2a4
+      put(-2);
+      continue;
+    }
+    if (unit->weaponInRange(weapon, distance) == 0) {  // +0x294
+      put(-3);
+      continue;
+    }
+    const float facing = unit->weaponLocked(weapon, at);  // +0x290
+    const float arc = unit->getFireArc();                 // +0x348
+    if (facing < -arc || facing > arc) {
+      put(-4);
+      continue;
+    }
+    const int32_t aim = curTacOrder.isCombatOrder() ? curTacOrder.field104 : -1;  // +0xa50
+    // 0x6a4efe: the clock as the range
+    const float chance = unit->calcAttackChance(target, aim, events.scenarioTime, weapon, 0.0f, nullptr, point);
+    const double ammo = unit->getWeaponAmmoLevel(weapon);  // +0x2a8
+    const int32_t hit = crt_ftol(chance);
+    int32_t odds = hit + lean;
+    if (double(AmmoConservationModifiers[1][0]) * 0.01 > ammo)
+      odds += AmmoConservationModifiers[1][1];
+    else if (double(AmmoConservationModifiers[0][0]) * 0.01 > ammo)
+      odds += AmmoConservationModifiers[0][1];
+    if (odds > 0) {
+      ++ready;
+      put(hit);  // 0x6a4fae
+    } else {
+      put(-5);
+    }
+  }
+  return ready;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006a7460 ?checkAlarms@MechWarrior@@QAEJXZ (MechWarrior::checkAlarms)

@@ -1349,3 +1349,83 @@ TEST(warrior_commander_mover_past_a_row) {
   events.MPlayer = saved;
   ::operator delete(static_cast<void*>(mp));
 }
+
+// MC1-153. calcWeaponsStatus with no unit: the original asked the unit through address 0 (0x6a4d73). The port
+// answers -1 and writes nothing.
+TEST(warrior_weapons_status_without_a_unit) {
+  World world;
+  Pilot p;
+  p.w->vehicle = nullptr;
+  vector_3d at = World::at(5, 5);
+  const auto before = p.image();
+  EXPECT(p.w->calcWeaponsStatus(nullptr, reinterpret_cast<int32_t*>(p.w->field3dc), &at) == -1);
+  EXPECT(changed(before, p.image()).empty());
+}
+
+// MC1-153. A unit of 40 weapons: one status cell each from +0x3dc, the 32 of field3dc, then field45c and the three
+// order flags (the pilot's own, kept as the original writes them), then past +0x46c into tacOrder[0], which the
+// port leaves (the original wrote on through the pilot's orders).
+TEST(warrior_weapons_status_past_the_cells) {
+  World world;
+  Pilot p;
+  Unit u(p.w, 5, 5);
+  MasterComponent* const savedList = MasterComponentList;
+  const int32_t savedCount = NumMasterComponents;
+  MasterComponentList = new MasterComponent[1]();
+  NumMasterComponents = 1;
+  MasterComponentList[0].weapon.range[3] = 500.0f;
+  constexpr int32_t n = 40;
+  static MoverInventoryItem items[n];
+  for (MoverInventoryItem& item : items) item = MoverInventoryItem{}, item.broken = 1;
+  u.m->inventory = items;
+  u.m->numOther = 0, u.m->numWeapons = n, u.m->numAmmos = 0;
+  u.m->longRangeWeapon = 0;
+  const auto before = p.image();
+  EXPECT(p.w->calcWeaponsStatus(nullptr, reinterpret_cast<int32_t*>(p.w->field3dc), &u.m->position) == 0);
+  const size_t cells = size_t(reinterpret_cast<uint8_t*>(p.w->field3dc) - reinterpret_cast<uint8_t*>(p.w));
+  const auto diff = changed(before, p.image());
+  EXPECT(!diff.empty() && within(diff, cells, cells + 36 * 4));
+  int32_t cell[32];
+  std::memcpy(cell, p.w->field3dc, sizeof cell);
+  EXPECT(std::all_of(cell, cell + 32, [](int32_t c) { return c == -1; }));
+  EXPECT(p.w->field45c == -1 && p.w->field460 == -1 && p.w->field464 == -1 && p.w->field468 == -1);
+  u.m->inventory = nullptr;
+  delete[] MasterComponentList;
+  MasterComponentList = savedList, NumMasterComponents = savedCount;
+}
+
+// MC1-153. A weapon's ammo level with no ammo totals: the original read the totals near address 0 (0x68b812).
+// The port reads none: 0 over 0.
+TEST(warrior_ammo_level_without_totals) {
+  World world;
+  Pilot p;
+  Unit u(p.w, 5, 5);
+  MoverInventoryItem item{};
+  u.m->inventory = &item;
+  u.m->numOther = 0, u.m->numWeapons = 1, u.m->numAmmos = 0;
+  u.m->ammoTypeTotals = nullptr;
+  EXPECT(std::isnan(u.m->getWeaponAmmoLevel(0)));
+  u.m->inventory = nullptr;
+}
+
+// MC1-153. mainDecisionTree taking an order on with no move paths, and a path request waiting with no path manager:
+// the original emptied the paths through address 0 (0x6a7f7b, 0x6a7f95) and took the request off the manager's
+// queue there (0x6bd203). The port skips each (the request stays) and takes the order on.
+TEST(warrior_decide_without_paths) {
+  World world;
+  Pilot p;
+  Unit u(p.w, 5, 5);
+  static _PathQueueRec request;
+  p.w->queuedRequest = &request;
+  p.w->moveOrders.movePath[0] = p.w->moveOrders.movePath[1] = nullptr;
+  p.w->tacOrder[0].init();
+  p.w->tacOrder[0].init(1, 0xa, 0);
+  p.w->field460 = 1;
+  p.w->field1e3c[0] = 0;
+  EXPECT(PathManager == nullptr);
+  EXPECT(p.w->mainDecisionTree() == 0);
+  EXPECT(p.w->curTacOrder.code == 0xa && p.w->field460 == 0 && p.w->field124 == -1.0f);
+  EXPECT(p.w->moveOrders.movePath[0] == nullptr && p.w->moveOrders.movePath[1] == nullptr);
+  EXPECT(p.w->queuedRequest == &request);
+  p.w->queuedRequest = nullptr;
+}

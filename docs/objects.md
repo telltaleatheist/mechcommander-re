@@ -330,7 +330,6 @@ goes through `moverHooks` (`src/Object/control.h`), listed under "Control".
     (+0x234) and `GroundVehicle::netUpdateMovement` (+0x370) directly; a mech's and an elemental's `updateMovement`
     (0x0067a190, 0x0065d7f0) and a mech's own `updateCriticalHitChunks` (0x0067f0d0) override them when their
     classes are ported.
-  - the pilot's `mainDecisionTree` (0x006a7690): not ported (the AI's thinking, part 3).
 
 ## Dynamics
 

@@ -50,10 +50,12 @@ UNITS = {'mech': (0, (10, 11, 14, 16), 21, 31, 0x58, 2),
 FLOATS = {2: (0xc,), 22: (0x14, 0x18), 23: (0x10, 0x14), 21: ()}
 MOVER_FLOATS = (0x8ac, 0x8e0, 0x8e4, 0x8e8)
 MOVER_INTS = (0x17c, 0x184, 0x8b0, 0x8d0, 0x8d4)
-# The log's code beyond the vtable slots: mainDecisionTree.
-DECIDE = 0x1001
 # checkAlarms runs as ported on the port's pilot (brain 0): it clears the count of alarm 11 (the collision alert, no
-# handler of its own); the original's is stubbed to do that.
+# handler of its own); the original's is stubbed to do that. mainDecisionTree runs as ported too (MC1-153); the
+# original's pilot here is a block of the test's, not a real one (test_mover_paths.py runs the real tree), so its
+# stub does what the port's does to this pilot (no unit, no brain, no orders, no target): checkAlarms, and the brain's
+# next time (+0x3d0) moved on by BrainUpdateFrequency once it has come.
+BRAIN_TIME, SCENARIO_TIME, BRAIN_UPDATE_FREQUENCY = 0x3d0, 0x007f09c4, 2.0
 ALARM, ALARM_COUNT = 11, 0xa84 + 11 * 0x2c + 1
 MECH_KEYS = '%\'-."!UIOP1234R5678ZXJYTGFC'
 VEHICLE_KEYS = 'uv-.yz{Z'
@@ -67,7 +69,8 @@ SIGNATURES = {
     'probe_ct_mover_new': ([I32], P), 'probe_ct_mover_set': ([P, ctypes.c_char_p, I32, PF, PF, I32, I32], None),
     'probe_ct_mover_links': ([P, P, P, P, P], None), 'probe_ct_mover_get': ([P, ctypes.c_char_p, PF], None),
     'probe_ct_pilot_new': ([I32, F, I32, I32, I32], P),
-    'probe_ct_pilot_alarm': ([P, I32], I32), 'probe_ct_type_new': ([I32, I32, P], P),
+    'probe_ct_pilot_alarm': ([P, I32], I32), 'probe_ct_pilot_brain_time': ([P], F),
+    'probe_ct_type_new': ([I32, I32, P], P),
     'probe_ct_dyntype_new': ([I32, ctypes.c_char_p], P), 'probe_ct_create_instance': ([P], P),
     'probe_ct_data_new': ([I32], P), 'probe_ct_control_new': ([I32], P), 'probe_ct_block': ([P], ctypes.c_uint32),
     'probe_ct_delete': ([I32, P], None), 'probe_ct_fields_set': ([I32, P, ctypes.c_char_p, ctypes.POINTER(P)], None),
@@ -167,7 +170,12 @@ class Controls(Heaps):
         o.stub_import(vt + 0xb0, set_frame, 4)
 
         # The pilot's functions.
-        o.stub_function(MAIN_DECISION_TREE, lambda o: entry(me(o), DECIDE))
+        def decide(o):
+            o.write(o.ecx + ALARM_COUNT, b'\0')
+            t = struct.unpack('<f', o.read(o.ecx + BRAIN_TIME, 4))[0]
+            if not t > struct.unpack('<f', o.read(SCENARIO_TIME, 4))[0]:
+                o.write(o.ecx + BRAIN_TIME, struct.pack('<f', f32(BRAIN_UPDATE_FREQUENCY + t)))
+        o.stub_function(MAIN_DECISION_TREE, decide)
         o.stub_function(CHECK_ALARMS, lambda o: o.write(o.ecx + ALARM_COUNT, b'\0'))
         # The object types' handleDestruction.
         tv = self.type_vt = o.alloc(0x40)
@@ -409,6 +417,10 @@ class Controls(Heaps):
         a, c = o.read(u['pilot'] + ALARM_COUNT, 1)[0], p.probe_ct_pilot_alarm(self.o2p[u['pilot']], ALARM)
         if a != c:
             raise Fail(f'{what}: the pilot\'s alarm count original {a}, port {c}')
+        a = struct.unpack('<f', o.read(u['pilot'] + BRAIN_TIME, 4))[0]
+        c = p.probe_ct_pilot_brain_time(self.o2p[u['pilot']])
+        if struct.pack('<f', a) != struct.pack('<f', c):
+            raise Fail(f'{what}: the pilot\'s brain time original {a!r}, port {c!r}')
         a = struct.unpack('<b', o.read(KEY_SETTING, 1))[0]
         if a != p.probe_ct_key():
             raise Fail(f'{what}: keySetting original {a}, port {p.probe_ct_key()}')

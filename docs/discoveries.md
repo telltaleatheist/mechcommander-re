@@ -1648,3 +1648,15 @@ twice, which changes nothing.
 A mission part's object is not forgotten when the part is destroyed: the mission keeps the pointer to an object that has
 been deleted. The game never looks at it again, since the part is marked destroyed. Making an elemental with a control
 of the third kind and no commander (-1) crashes the original.
+
+## How a computer-run unit decides (MC1-153)
+
+- The AI's "brain" script runs every 2 seconds of game time. Its next run is counted from when it was due, not from
+  when it ran, so a unit whose brain fell behind runs it every frame until it has caught up.
+- Whenever its brain, combat or movement thinking is due, the unit works out, weapon by weapon, which are worth firing at its target: ready, with shots
+  left, in range, inside the fire arc, and with a chance to hit that stays above 0 after the pilot's aggressiveness
+  and the ammo left are counted (-10 below 20% ammo, -5 below 50%). An aggressive pilot (above 50) fires at worse
+  odds; a cautious one holds fire sooner, and more so as ammo runs low. Being on an attack order makes any pilot more
+  aggressive (halfway to 100).
+- When the player gives an order to a unit busy with an alarm (under fire, a target killed), the unit takes the
+  player's order but still counts itself as following the alarm.

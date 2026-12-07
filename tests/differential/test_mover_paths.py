@@ -41,7 +41,7 @@ from test_teams import BUILD_ROSTER, COMPONENT_COUNT, COMPONENTS  # noqa: E402
 from sides import ALLIED_TEAM, CLAN_TEAM, IS_TEAM  # noqa: E402
 from warrior import (EXECUTE, IN_COMBAT, PILOT_PATHS, PILOT_RADIO, PILOT_TEAM, PLAY_MESSAGE,  # noqa: E402
                      SIZE as PILOT_SIZE, STATUS, TAC_ORDER_QUEUE_POS, PILOT_QUEUE, PILOT_QUEUED, TAC_ORDER_QUEUE,
-                     UNSET_ORDER_BYTES)
+                     UNSET_ORDER_BYTES, unset_order_bytes)
 from unicorn import UC_HOOK_CODE  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
 
@@ -49,6 +49,7 @@ I32, U32, U64, F, P, S = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint64, ctype
     ctypes.c_char_p
 PI32 = ctypes.POINTER(I32)
 SIGNATURES = {
+    'probe_el_set_item': ([P, I32, ctypes.c_char_p], None), 'probe_el_set_ammo_word': ([P, I32, I32], None),
     'probe_mo_path_hooks': ([], None), 'probe_mm_goal': ([P, ctypes.POINTER(F), I32], None),
     'probe_mo_path_find_map': ([P], None), 'probe_mo_sector_dim': ([I32], None),
     'probe_mo_goal_map': ([PI32], None), 'probe_mo_set_goal_map': ([PI32], None),
@@ -139,6 +140,8 @@ INIT_WAY_PATH = 0x00793310
 # the attack params' copy; the two decision trees updateActions calls (stood in for on both sides, logged 63 and 64).
 MW_SET_CUR, MW_SET_PLAYER, MW_REMOVE_QUEUED, MW_EXECUTE_QUEUE = 0x006a6c70, 0x006a7010, 0x006a26f0, 0x006a28a0
 MW_RUN_BRAIN, MW_UPDATE_ACTIONS, ATTACK_PARAMS_COPY = 0x006a2fd0, 0x006a7640, 0x006a8130
+MW_DECIDE, MW_WEAPONS_STATUS, MW_AGGRESSIVENESS, DUH = 0x006a7690, 0x006a4d60, 0x006a2560, 0x007ab0fc
+CLIENT_ASSERT = ' MechWarrior.mainDecisionTree: client! '
 COMBAT_TREE, MOVEMENT_TREE, SCENARIO_TIME = 0x006a5000, 0x006a5c70, 0x007f09c4
 # Their basic blocks (a jump's target and the instruction after a conditional one), each to be reached but these.
 ORDER_BLOCKS = {
@@ -147,8 +150,23 @@ ORDER_BLOCKS = {
                              0x6a27a9, 0x6a27b2),
     'executeTacOrderQueue': (0x6a28a0, 0x6a28b6, 0x6a28dd, 0x6a28fa, 0x6a290a), 'runBrain': (0x6a2fd0, 0x6a2fde, 0x6a2fe3),
     'updateActions': (0x6a7640, 0x6a7652, 0x6a766c, 0x6a767f, 0x6a7686), 'attack params\' copy': (0x6a8130,),
+    'mainDecisionTree': (0x6a7690, 0x6a76c6, 0x6a76d0, 0x6a76da, 0x6a76e4, 0x6a76ee, 0x6a76f8, 0x6a76ff, 0x6a7709,
+                         0x6a771a, 0x6a7723, 0x6a772d, 0x6a7731, 0x6a7736, 0x6a7752, 0x6a775c, 0x6a7763, 0x6a776e,
+                         0x6a7779, 0x6a7783, 0x6a7796, 0x6a77a2, 0x6a77b5, 0x6a77c8, 0x6a77db, 0x6a77e6, 0x6a77f2,
+                         0x6a77fb, 0x6a7823, 0x6a7830, 0x6a7843, 0x6a7849, 0x6a7852, 0x6a7859, 0x6a786b, 0x6a7878,
+                         0x6a788b, 0x6a78a2, 0x6a78c4, 0x6a78cb, 0x6a78d2, 0x6a78dc, 0x6a78f1, 0x6a78ff, 0x6a7a20,
+                         0x6a7a2e, 0x6a7b67, 0x6a7b75, 0x6a7b7b, 0x6a7ca1, 0x6a7cab, 0x6a7cbb, 0x6a7cc9, 0x6a7e0d,
+                         0x6a7e1b, 0x6a7f37, 0x6a7f48, 0x6a7f58, 0x6a7f5d, 0x6a7f62, 0x6a7f70, 0x6a7f80, 0x6a7f82,
+                         0x6a7f8d, 0x6a7f95, 0x6a7f98, 0x6a7fa4, 0x6a8022, 0x6a802f, 0x6a80f3),
+    'calcWeaponsStatus': (0x6a4d60, 0x6a4d7f, 0x6a4d8b, 0x6a4d94, 0x6a4d9f, 0x6a4daa, 0x6a4de0, 0x6a4dee, 0x6a4e23,
+                          0x6a4e29, 0x6a4e47, 0x6a4e52, 0x6a4e62, 0x6a4e6d, 0x6a4e80, 0x6a4e8b, 0x6a4ecb, 0x6a4edd,
+                          0x6a4ef2, 0x6a4efb, 0x6a4f59, 0x6a4f64, 0x6a4f82, 0x6a4f85, 0x6a4f88, 0x6a4f98, 0x6a4fa5,
+                          0x6a4fb5, 0x6a4fb7, 0x6a4fbd, 0x6a4fda, 0x6a4fe6),
+    'getAggressiveness': (0x6a2560, 0x6a256d, 0x6a257c, 0x6a2593), 'getWeaponAmmoLevel': (0x68b7d0, 0x68b7e7, 0x68b7f3),
 }
-ORDER_NOT_REACHED = {0x6a2fe3: 'runBrain with a brain: test_abl_run.py runs the brains through it'}
+ORDER_NOT_REACHED = {0x6a2fe3: 'runBrain with a brain: test_abl_run.py runs the brains through it',
+                     0x6a4d7f: 'a unit that can\'t fire: only an elemental in a jump (these units are plain movers)',
+                     0x68b7e7: 'not a weapon: its one caller, calcWeaponsStatus, asks only the weapons'}
 MOVER_SPRITE_SPEED = 0x0065bae0  # (Mover::calcSpriteSpeed, these movers' slot 0x358)
 PILOT_CALLS = ('lobotomy', 'getters', 'setTeam', 'setVehicle', 'isJumping', 'clearMoveOrders', 'setMoveGoal',
                'setMoveGoal', 'setMoveGoal', 'pause', 'resume', 'rethinkPath', 'rethinkPath', 'distanceLeft', 'getMovePath',
@@ -157,8 +175,8 @@ PILOT_CALLS = ('lobotomy', 'getters', 'setTeam', 'setVehicle', 'isJumping', 'cle
                'setMoveSpeedVelocity', 'order', 'order', 'order', 'order', 'order', 'order', 'queue', 'queue',
                'clearCurTacOrder', 'clearCurTacOrder', 'setOrder', 'alarm', 'alarm', 'alarm', 'target', 'target',
                'target', 'rank', 'radio', 'radio', 'radio', 'fate', 'fate', 'orderNew', 'brain', 'actions', 'actions',
-               'actions') + ('setOrder', 'queue') * 8 + ('orders',) * 24 + \
-    ('carry',) * 60 + ('alarms',) * 40
+               'actions') + ('setOrder',) * 12 + ('queue',) * 24 + ('orders',) * 24 + \
+    ('carry',) * 60 + ('alarms',) * 40 + ('decide',) * 60 + ('weaponsStatus',) * 60 + ('order',) * 8
 
 
 class LocationNode(ctypes.Structure):
@@ -225,6 +243,13 @@ class MoverPaths(Movers):
         self.move_answers = {}
         self.pilot_calls, self.bridge_answers, self.manager_runs = {}, {}, 0
         self.alarm_kinds = {}
+        self.weapons_answers = {}  # (calcWeaponsStatus's answers on its own: how often each)
+        self.decide_kinds = {}
+        # (the orders the original makes on its stack: the queue's, an alarm's, a general one such as orderEject's)
+        self.stack_orders = {MW_EXECUTE_QUEUE: 0, MW_SET_ALARM_ORDER: 0, MW_SET_GENERAL: 0}
+        for at in self.stack_orders:
+            o.uc.hook_add(UC_HOOK_CODE, lambda uc, a, n, k: self.stack_orders.__setitem__(k, self.stack_orders[k] + 1),
+                          at, begin=at, end=at)
         self.rosters_world = None
 
         # The components' long ranges (weapon.range[3], +0x74), on both sides' lists (test_teams made them).
@@ -1303,6 +1328,10 @@ class MoverPaths(Movers):
             self.carry_call(rng, m, pilot, w)
         elif fn == 'alarms':
             self.alarms_round(rng, m, pilot, w)
+        elif fn == 'decide':
+            self.decide_call(rng, m, pilot, w)
+        elif fn == 'weaponsStatus':
+            self.weapons_status_call(rng, m, pilot, w)
         elif fn == 'orderNew':
             a = self.call(TO_NEW, args=(0x138,)) & 0xffffffff
             c = p.probe_mw_order_new()
@@ -1367,13 +1396,14 @@ class MoverPaths(Movers):
             a, out = 0, [0]
         self.check(f'{w} {k}', s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
 
-    def alarms_round(self, rng, m, pilot, w):
+    def alarms_round(self, rng, m, pilot, w, decide=None):
         """Part 2d (MC1-104): alarms raised (their counts and first causes: the movers' part ids, the kinds a killed
         target can be, the orders the handlers look for), then checkAlarms or one alarm's own handler on both sides,
         in a network game now and then. KillSkill, the pilot's side and gunnery points and the target's side and
         tonnage at random. The brain's functions none (the ABL side is test_warrior_bounds'), its selection set
         and compared after. What each reaches is kept inside the original's memory: m 3 tiles inside the map (a
-        power-up's order), part ids none or MoverRoster's."""
+        power-up's order), part ids none or MoverRoster's. decide: mainDecisionTree's call (decide_call's) in
+        place of checkAlarms or a handler, a brain only when its time hasn't come."""
         o, p = self.o, self.probe
         if not self.inside(*self.mover_cell(m), 3):
             return
@@ -1404,7 +1434,8 @@ class MoverPaths(Movers):
         self.pilot_write(pilot, 0x110, struct.pack('<f', f32(rng.choice((0.0, 12.5, rng.uniform(-50, 500))))))
         if rng.random() < 0.3:
             self.pilot_write(pilot, 0xb0, struct.pack('<14i', *(rng.randrange(-2, 9) for _ in range(14))))
-        self.pilot_write(pilot, 0x964, struct.pack('<i', rng.choice((0x17, 0x17, 0xd, 0, 3, 0x13))))
+        if decide is None:  # (decide's current order made ready for its status: the tree asks it)
+            self.pilot_write(pilot, 0x964, struct.pack('<i', rng.choice((0x17, 0x17, 0xd, 0, 3, 0x13))))
         self.mover_set(m, [(0x30, struct.pack('<i', rng.choice((0, 1, 4, 5, 5))))])
         # Each alarm's count (none mostly) and first cause.
         recs = bytearray(o.read(pilot + ALARMS, 17 * ALARM_SIZE))
@@ -1425,7 +1456,10 @@ class MoverPaths(Movers):
         self.pilot_write(pilot, ALARMS, bytes(recs))
         self.pilot_write(pilot, ALARM_FNS, bytes(4 * 17))
         brain_was = o.read(pilot + 0x388, 4)  # (a brain only read here; put back after for destroy)
-        self.pilot_write(pilot, 0x388, struct.pack('<I', rng.choice((0, 0, 0x1234, 0x1234))))
+        brains = (0, 0, 0x1234, 0x1234)
+        if decide is not None and not struct.unpack('<f', o.read(pilot + 0x3d0, 4))[0] > self.clock:
+            brains = (0,)  # (its run: test_abl_run.py's)
+        self.pilot_write(pilot, 0x388, struct.pack('<I', rng.choice(brains)))
         # The selection before: whatever it was (the pilot, its unit, nothing) and the numbers at random.
         sel = [rng.choice((0, pilot, m)) for _ in range(4)]
         for addr, v in zip((CUR_GROUP, CUR_OBJECT, CUR_WARRIOR, CUR_CONTACT), sel):
@@ -1436,7 +1470,9 @@ class MoverPaths(Movers):
             o.u32(addr, u(v))
         self.set_pilot_globals({19: nums[0], 20: nums[1], 21: nums[2]})
         p.probe_mw_object_list(1)  # (as the original's: objectList with no objects, the movers MoverRoster's)
-        if rng.random() < 0.7:
+        if decide is not None:
+            k, call = 'mainDecisionTree', decide
+        elif rng.random() < 0.7:
             k = 'checkAlarms'
             call = (lambda: (self.call(MW_CHECK_ALARMS, ecx=pilot), self.mw(pilot, 71)))
         else:
@@ -1468,6 +1504,13 @@ class MoverPaths(Movers):
                    (g[19] & 0xffffffff, g[20] & 0xffffffff, g[21] & 0xffffffff))
         self.carry_unset_order_bytes(pilot)  # (morale's alarm order, a power-up's)
         self.pilot_write(pilot, 0x388, brain_was)
+        # (a count past 10 is the test's alone: triggerAlarm stops at exactly 10 (0x6a72db), so the later alarms'
+        # causes would walk on past the records, into the queue's pointer at +0xd84)
+        recs = bytearray(o.read(pilot + ALARMS, 17 * ALARM_SIZE))
+        if any(recs[a * ALARM_SIZE + 1] > 10 for a in range(17)):
+            for a in range(17):
+                recs[a * ALARM_SIZE + 1] = min(recs[a * ALARM_SIZE + 1], 10)
+            self.pilot_write(pilot, ALARMS, bytes(recs))
         self.alarm_kinds[k] = self.alarm_kinds.get(k, 0) + 1
         if k in ('checkAlarms', 'handler 12') and recs[12 * ALARM_SIZE + 1] | (k != 'checkAlarms'):
             killed = struct.unpack_from('<I', recs, 12 * ALARM_SIZE + 4)[0]
@@ -1654,14 +1697,15 @@ class MoverPaths(Movers):
         return (gx == gx and gy == gy and abs(gx) < 1e7 and abs(gy) < 1e7) and not (gz < -10 or gz != gz) and \
             self.inside(*self.cell_of(gx, gy), 2)
 
-    def carry_call(self, rng, m, pilot, what):
+    def carry_call(self, rng, m, pilot, what, k=None, setup=None):
         """TacticalOrder::execute or status (part 2c, MC1-100) on one of the pilot's five orders, on both sides, m
         the pilot's unit: the order's code 1 to 0x14 (0x15 to 0x19 are part 2e's, MC1-108) and every field the two
         read at random. The answers (and execute's radio message) compared here, the pilot and the log by the step's
         comparison. As the orders' step, what each reaches is kept inside the original's memory: the points and
-        objects 2 tiles inside the map, a withdrawal only with its goal there."""
+        objects 2 tiles inside the map, a withdrawal only with its goal there. setup ('execute' or 'status'): order k
+        made ready for that and left (the unit's answers for the port's hooks returned, None if it can't be)."""
         o, p = self.o, self.probe
-        if rng.random() < 0.1 and not self.carry_forced:
+        if setup is None and rng.random() < 0.1 and not self.carry_forced:
             # Mover::playMessage (code 0x19's, MC1-108): a unit's pilot told, or none
             # (mostly a pilot with a radio that may speak, its unit under another's command in a network game
             # now and then: the server sends the message on only when told to)
@@ -1687,9 +1731,10 @@ class MoverPaths(Movers):
             return
         R, C = self.mover_cell(m)
         if not self.inside(R, C, 3):
-            return
-        k, code = rng.randrange(5), rng.choice(self.carry_codes)
-        fn = self.carry_fn or rng.choice(('execute', 'status'))
+            return None
+        kk, code = rng.randrange(5), rng.choice(self.carry_codes)
+        k = kk if k is None else k
+        fn = setup or self.carry_fn or rng.choice(('execute', 'status'))
         refit = fn == 'execute' and rng.random() < 0.3
         base = ORDERS[k]
         w = f'{what}: order {k}\'s {fn}, code {code:#x}'
@@ -1702,7 +1747,7 @@ class MoverPaths(Movers):
             return self.point_near(rng, R, C, rng.choice((0, 3, 12)))
 
         if code == 0x13 and not self.withdraw_goal_inside(rng, m, pilot, w):
-            return
+            return None
         if code in (12, 13):
             self.mover_set(m, [(0x30, struct.pack('<i', rng.choice((0, 1, 4, 5, 5))))])
         t = self.clock
@@ -1743,19 +1788,21 @@ class MoverPaths(Movers):
         # unit's jump word (+0x8b4) and its appearance's +0xec (status, code 5), a class 4 target's carrier (+0x8d4,
         # code 0x10). The port's hooks answer what they say.
         jump, carrier = 0, None
-        if fn == 'status' and code == 5:
+        if (fn == 'status' and code == 5) or setup:
             if o.r32(m + 0x8b4) and not o.r32(m + 0x1c4):
-                return  # (a read through 0)
+                return None  # (a read through 0)
             jump = 1 if o.r32(m + 0x8b4) and not o.r32(o.r32(m + 0x1c4) + 0xec) else 0
         # (execute's attack order reaches status too, through orderAttackObject's)
         if code == 0x10 and target and s32(o.r32(target + 4)) == 4:
             if not self.real_class_4(target):
-                return  # (a plain 0x8a0-byte mover: its carrier, past the port's object, is an elemental's)
+                return None  # (a plain 0x8a0-byte mover: its carrier, past the port's object, is an elemental's)
             c = o.r32(target + 0x8d4)
             if c and c not in self.ports:
-                return  # (not an object of the test's)
+                return None  # (not an object of the test's)
             carrier = self.ports[c] if c else None
             self.carriers += 1
+        if setup:
+            return jump, carrier
         p.probe_mw_unit(jump, carrier)
         if refit:
             # A refit partner, paired both ways as a refit pairs them (execute ends the refit first: each lets go)
@@ -1778,6 +1825,176 @@ class MoverPaths(Movers):
         self.carry_unset_order_bytes(pilot)
         key = (fn, code)
         self.carry_answers.setdefault(key, set()).add(a)
+
+    def mover_world(self, rng):
+        super().mover_world(rng)
+        # (probe_mo_world points the port's MPlayer at a marker, no MultiPlayer: the test's again, as set_world left
+        # it, so a queued order's roster unit is looked up in the same table on both sides)
+        self.send_answers()
+
+    def decide_call(self, rng, m, pilot, what):
+        """mainDecisionTree (part 3b, MC1-153) for one to four turns, the clock on by a turn's length or less each:
+        before each, the three orders (each made ready by carry_call or none) and the flags that pick one, whose
+        order it follows, the current order (made ready for its status, an attack on a point, or none), the queue
+        now and then, the last target (one of the units inside the map, or none) and when it was set, the brain's,
+        combat's and movement's times, the side, Duh and aggressiveness; the alarms raised by alarms_round now and
+        then (with its checks), else none. The brain none (its run: test_abl_run.py's), the two trees MC1-193's
+        stand-ins. The answer here, the pilot and the log by the step's comparison."""
+        o, p = self.o, self.probe
+        if not self.inside(*self.mover_cell(m), 3) or not self.ammo_inside(m):
+            return
+        placed = [x for x in self.mine if self.inside(*self.mover_cell(x), 2)]
+        for turn in range(rng.randrange(1, 5)):
+            w = f'{what}: turn {turn}'
+            unit = (0, None)
+            for k, fn in ((0, 'execute'), (1, 'execute'), (2, 'execute'), (4, 'status')):
+                r = self.carry_call(rng, m, pilot, w, k, fn) if rng.random() < 0.6 else None
+                if r is None:
+                    self.pilot_write(pilot, ORDERS[k] + 0x18, struct.pack('<i', 0x11 if k == 4 and
+                                                                                rng.random() < 0.3 else 0))
+                else:
+                    unit = r
+            self.pilot_write_pointer(pilot, PILOT_VEHICLE, m, self.ports[m])
+            self.arm(rng, m)
+            if rng.random() < 0.4:
+                self.fill_queue(rng, pilot)
+            self.pilot_write(pilot, 0xd7c, struct.pack('<i', rng.choice((0, 0, 1, 1, 2))))  # (the queue under way)
+            self.pilot_write(pilot, 0x1e3c, bytes([rng.choice((0, 0, 1, 1, 2, 2, 3))]))
+            self.pilot_write(pilot, 0x460, struct.pack('<3i', *(rng.choice((0, 0, 1)) for _ in range(3))))
+            self.pilot_write(pilot, ALARM_PRIORITY, struct.pack('<i', rng.randrange(-2, 5)))
+            if rng.random() < 0.3 and not o.r32(pilot + PILOT_RADIO):
+                self.give_radio(pilot)
+            now = self.clock = f32(self.clock + rng.choice((0.0, 0.1, 0.5, 1.0, 2.0)))
+            o.write(SCENARIO_TIME, struct.pack('<f', now))
+            times = [f32(rng.choice((now, now - 1.0, now + 1.0, now - 3.0, float('nan')))) for _ in range(3)]
+            if rng.random() < 0.3:  # (none come: only a target set this moment has its weapons' status worked out)
+                times = [f32(now + rng.choice((0.5, 1.0, 2.0))) for _ in range(3)]
+            self.pilot_write(pilot, 0x3d0, struct.pack('<3f', *times))
+            if rng.random() < 0.7:
+                self.set_last_target(pilot, rng.choice(placed + [0]) if placed else 0)
+            if not o.r32(pilot + 0x1e28):  # (an aimed shot at a point: as weapons_status_call)
+                self.pilot_write(pilot, ORDERS[4] + 0x104, struct.pack('<i', -1))
+            self.pilot_write(pilot, 0x1e2c, struct.pack('<f', f32(rng.choice((now, now, now - 0.5, float('nan'))))))
+            self.pilot_write(pilot, 0x1e30, struct.pack('<3i', *(rng.choice((0, 1)) for _ in range(3))))
+            self.pilot_write(pilot, 0x124, struct.pack('<f', f32(rng.choice((-1.0, -1.0, 0.0, 4.5, float('nan'))))))
+            self.pilot_write(pilot, 0x68, struct.pack('<b', rng.choice((-1, -1, 0, 1, 2))))
+            self.pilot_write(pilot, 0x29, struct.pack('<b', rng.choice((0, 50, 75, 100, rng.randrange(-128, 128)))))
+            duh = rng.choice((0, 0, 1))
+            p.probe_mw_unit(*unit)
+            runs = dict(self.stack_orders)
+
+            def decide():
+                o.u32(DUH, duh)
+                try:
+                    return self.call(MW_DECIDE, ecx=pilot), self.mw(pilot, 85, (duh, bits(now)))
+                finally:
+                    o.u32(DUH, 0)
+
+            if rng.random() < 0.25:
+                self.alarms_round(rng, m, pilot, w, decide)
+            else:
+                recs = bytearray(o.read(pilot + ALARMS, 17 * ALARM_SIZE))
+                for alarm in range(17):
+                    recs[alarm * ALARM_SIZE + 1] = 0
+                self.pilot_write(pilot, ALARMS, bytes(recs))
+                brain_was = o.read(pilot + 0x388, 4)
+                self.pilot_write(pilot, 0x388, bytes(4))
+                a, out = self.with_network(rng, decide)
+                self.pilot_write(pilot, 0x388, brain_was)
+                self.check(f'{w}: mainDecisionTree', s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+            p.probe_mw_unit(0, None)
+            client = [x for x in self.asserts if x == CLIENT_ASSERT]  # (a client's finished order: said, gone on)
+            if client:
+                self.asserts[:] = [x for x in self.asserts if x != CLIENT_ASSERT]
+                text = ctypes.create_string_buffer(512)
+                n = p.probe_ar_fatals(text)
+                if n != len(client) or CLIENT_ASSERT.encode() not in text.value:
+                    raise Fail(f'{w}: the original asserted client! {len(client)} times, the port {n} ({text.value!r})')
+                self.decide_kinds['a client\'s finished order'] = self.decide_kinds.get('a client\'s finished order', 0) + 1
+            self.carry_unset_order_bytes(pilot)
+            # (an order the original made on its stack, the queue's player order, an alarm's or a general one, taken
+            # on as the current order and then the last in the same call)
+            if self.stack_orders[MW_EXECUTE_QUEUE] != runs[MW_EXECUTE_QUEUE]:
+                for k in (1, 3, 4):
+                    self.carry_order_bytes(pilot, ORDERS[k], UNSET_ORDER_BYTES[:3])
+            if any(self.stack_orders[k] != runs[k] for k in (MW_SET_ALARM_ORDER, MW_SET_GENERAL)):
+                for k in (3, 4):
+                    code = struct.unpack('<i', o.read(pilot + ORDERS[k] + 0x18, 4))[0]
+                    self.carry_order_bytes(pilot, ORDERS[k], unset_order_bytes(code))
+            self.sync_goals(pilot, w)  # (an order's move goal on the ground, within a tolerance)
+            self.compare_pilot(pilot, w)
+
+    def arm(self, rng, m):
+        """The unit's weapons for calcWeaponsStatus, on both sides: its longest-range weapon one of them (none now
+        and then), each weapon broken or not and ready by now or later, and its master part's missile type (shots
+        from the ammo totals, or none needed) and ranges drawn."""
+        o, p = self.o, self.probe
+        table, port = o.r32(COMPONENTS), p.probe_mc_list()
+        inv = o.r32(m + 0x114)
+        other, weapons = o.read(m + 0x118, 2) if inv else (0, 0)
+        if not weapons:
+            return
+        longest = other + rng.randrange(weapons) if rng.random() < 0.85 else 0xff
+        self.mover_set(m, [(0x140, bytes([longest]))])
+        now = self.clock
+        ammo = o.r32(m + 0x11c)
+        if ammo and rng.random() < 0.8:  # (type 0's shots left and most: its ammo level about the two limits)
+            most = rng.choice((10, 20, 50, 100, 0))
+            left = int(most * rng.choice((0.0, 0.1, 0.2, 0.3, 0.45, 0.5, 0.8, 1.0))) if most else rng.choice((0, 3))
+            for k, v in ((1, rng.choice((left, left, left, -1))), (2, most)):
+                o.u32(ammo + 4 * k, u(v))
+                p.probe_el_set_ammo_word(self.ports[m], k, v)
+        for i in range(other, other + weapons):
+            if rng.random() < 0.5:
+                continue
+            item = bytearray(o.read(inv + 0x1c * i, 0x18))
+            if item[0] < COMPONENT_COUNT:
+                ranges = sorted(f32(x) for x in (rng.choice((0.0, 0.0, 20.0)), rng.uniform(30, 200),
+                                                 rng.uniform(150, 400), rng.uniform(300, 900)))
+                v = bytes([rng.choice((0, 0, 1, 2))]) + o.read(table + 0x84 * item[0] + 0x65, 3) + \
+                    struct.pack('<4f', *ranges)
+                o.write(table + 0x84 * item[0] + 0x64, v)
+                ctypes.memmove(port + 0x84 * item[0] + 0x64, v, len(v))
+            struct.pack_into('<i', item, 4, rng.choice((0, 0, 0, 1)))
+            struct.pack_into('<f', item, 0x10, f32(rng.choice((0.0, now, now - 1.0, now + 1.0, now + 0.25))))
+            o.write(inv + 0x1c * i, bytes(item))
+            p.probe_el_set_item(self.ports[m], i, bytes(item))
+
+    def ammo_inside(self, m):
+        """Whether a weapon's ammo level reads inside the original's memory: no weapons, or ammo totals (none: the
+        original reads near address 0, test_warrior_bounds.cpp's)."""
+        return not (self.o.r32(m + 0x114) and self.o.read(m + 0x119, 1)[0]) or self.o.r32(m + 0x11c) != 0
+
+    def weapons_status_call(self, rng, m, pilot, w):
+        """calcWeaponsStatus on its own: a target (one of the units inside the map), a point or neither, the
+        current order a fight's or not, the aggressiveness at random; the status into +0x3dc as the tree has it."""
+        o = self.o
+        R, C = self.mover_cell(m)
+        if not self.inside(R, C, 3) or not self.ammo_inside(m):
+            return
+        self.pilot_write_pointer(pilot, PILOT_VEHICLE, m, self.ports[m])
+        self.arm(rng, m)
+        placed = [x for x in self.mine if self.inside(*self.mover_cell(x), 2)]
+        for _ in range(3):  # (a few targets and points a round)
+            target = rng.choice(placed) if placed and rng.random() < 0.6 else 0
+            point = self.point_near(rng, R, C, rng.choice((1, 2, 3, 3, 12)))
+            given = 1 if rng.random() < 0.7 else 0
+            self.pilot_write(pilot, ORDERS[4] + 0x18, struct.pack('<i', rng.choice((0, 0x10, 0x11, 2))))
+            # (an aimed shot at a point, any aim but -1: the original reads the class of no target (0x68c95f),
+            # attackChanceExact's FIX (A))
+            aim = rng.randrange(-2, 9) if target else -1
+            self.pilot_write(pilot, ORDERS[4] + 0x104, struct.pack('<i', aim))
+            self.pilot_write(pilot, 0x29, struct.pack('<b', rng.choice((0, 50, 75, 100, 100, 127, rng.randrange(-128, 128)))))
+            for combat in (0, 1, 2):  # getAggressiveness on its own (a fight's order or not)
+                a = self.call(MW_AGGRESSIVENESS, ecx=pilot, args=(combat,))
+                self.check(f'{w}: getAggressiveness({combat})', s32(a & 0xffffffff),
+                           s32(self.mw(pilot, 87, (combat,))[0] & 0xffffffff))
+            pt = o.alloc(12)
+            o.write(pt, struct.pack('<3f', *point))
+            a = self.call(MW_WEAPONS_STATUS, ecx=pilot, args=(target, pilot + 0x3dc, pt if given else 0))
+            out = self.mw(pilot, 86, (self.o2p[target] if target else 0, given, *(bits(v) for v in point)))
+            self.check(w, s32(a & 0xffffffff), s32(out[0] & 0xffffffff))
+            self.weapons_answers[s32(a & 0xffffffff)] = self.weapons_answers.get(s32(a & 0xffffffff), 0) + 1
 
     def carry_delay(self, rng, code, now):
         """An order's time (+0x4) chosen for the test built on this one, or None."""
@@ -2208,9 +2425,7 @@ class MoverPaths(Movers):
 
     def step(self, rng, what):
         self.step_once(rng, what)
-        # (TacticalOrder::execute runs inside many: clearCurTacOrder from setGroup, getLastTarget, a pilot's
-        # destroy; the orders it gives keep the original's stack bytes)
-        for a in self.pilots_made:
+        for a in self.pilots_made:  # (a step that returned early: its orders' stack bytes, as below)
             self.carry_unset_order_bytes(a)
 
     def step_once(self, rng, what):
@@ -2314,6 +2529,10 @@ class MoverPaths(Movers):
         elif kind == 'path':
             if self.paths:
                 self.write_path(rng, *rng.choice(self.paths))
+        # (TacticalOrder::execute runs inside many: clearCurTacOrder from setGroup, getLastTarget, rethinkPath, a
+        # pilot's destroy; the orders it gives keep the original's stack bytes)
+        for a in self.pilots_made:
+            self.carry_unset_order_bytes(a)
         self.compare_everything(w)
 
 
@@ -2358,7 +2577,8 @@ def main():
     finish(True, f'ok: {worlds} worlds, {t.calls} steps ({calls} by hand; the paths\' answers {answers}; '
                  f'calcMovePath\'s {moves}; the long-range map\'s {long_calls}; the pilot\'s {pilot}; '
                  f'movingOverBlownBridge {bridge}; the orders {orders}; execute and status {carried} ({t.carriers} of a class 4 target, {t.refits} with a refit partner); '
-                 f'{t.manager_runs} managers; the alarms\' {alarms}), '
+                 f'{t.manager_runs} managers; the alarms\' {alarms}; the decision tree\'s {sorted(t.decide_kinds.items())}, '
+                 f'calcWeaponsStatus\'s answers {sorted(t.weapons_answers.items())}), '
                  f'{t.fatals} Fatal reports, {t.compared_heaps} heap comparisons: as the original')
 
 

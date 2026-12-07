@@ -134,7 +134,7 @@ int32_t pilotThink(GameObject* mover, MechWarrior* pilot, bool checkState, bool 
     if (network)
       pilot->checkAlarms();
     else
-      moverHooks.mainDecisionTree(pilot);
+      pilot->mainDecisionTree();
     act(mover, actSlot);
     return 1;
   }

@@ -1319,6 +1319,13 @@ int32_t Mover::getWeaponShots(int32_t weaponIndex) {
   return ammoWord(int64_t(item.ammoType) * 3 + 1);  // an unmatched type (-1) reads the block's header
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x0068b7d0 ?getWeaponAmmoLevel@Mover@@UAEMJ@Z (Mover::getWeaponAmmoLevel)
+double Mover::getWeaponAmmoLevel(int32_t weaponIndex) {
+  if (isWeaponIndex(weaponIndex) == 0) return -1.0;
+  const int64_t type = inventory[weaponIndex].ammoType;  // +0x0e
+  return double(ammoWord(type * 3 + 1)) / double(ammoWord(type * 3 + 2));  // 0x68b812: fild, fidiv
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x0068b820 ?calcWeaponEffectiveness@Mover@@UAEXH@Z (Mover::calcWeaponEffectiveness)
 // The weapons' effectiveness, each scaled by the pilot's gunnery: with setMax, every weapon's, kept as the most it
 // can be; else the working ones' with shots, and the pilot says so when it's none (0x23) or under half (0x22).

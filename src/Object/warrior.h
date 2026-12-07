@@ -315,7 +315,7 @@ class MechWarrior {
   int32_t fieldd70 = 0;                    // +0xd70 the alarm order's priority
   int32_t fieldd74 = 0;                    // +0xd74
   int32_t fieldd78 = 0;                    // +0xd78
-  int32_t fieldd7c = 0;                    // +0xd7c (the queue's count: cleared, never read here)
+  int32_t fieldd7c = 0;                    // +0xd7c the queue under way (executeTacOrderQueue's)
   uint8_t fieldd80[4]{};                   // +0xd80 [0]: an order is queued
   QueuedTacOrder* queuedOrders = nullptr;  // +0xd84 its 16 places in TacOrderQueue
   int32_t fieldd88 = 0;                    // +0xd88 the next order's id (1 to 255)
@@ -409,6 +409,14 @@ class MechWarrior {
   int32_t runBrain();
   // MCX.EXE 2.99.7.2601 @ 0x006a7640 ?updateActions@MechWarrior@@QAEXXZ
   void updateActions();
+
+  // Part 3b (MC1-153): the decision tree.
+  // MCX.EXE 2.99.7.2601 @ 0x006a2560 ?getAggressiveness@MechWarrior@@QAEJH@Z
+  int32_t getAggressiveness(int32_t inCombat);
+  // MCX.EXE 2.99.7.2601 @ 0x006a4d60 ?calcWeaponsStatus@MechWarrior@@QAEJPAVGameObject@@PAJPAVvector_3d@@@Z
+  int32_t calcWeaponsStatus(GameObject* target, int32_t* status, vector_3d* point);
+  // MCX.EXE 2.99.7.2601 @ 0x006a7690 ?mainDecisionTree@MechWarrior@@QAEJXZ
+  int32_t mainDecisionTree();
   int32_t triggerAlarm(int32_t alarm, uint32_t cause);
   // MCX.EXE 2.99.7.2601 @ 0x006a3060 ?updateAttackerStatus@MechWarrior@@QAEXKM@Z (MechWarrior::updateAttackerStatus)
   void updateAttackerStatus(uint32_t attackerPartId, float time);
@@ -548,6 +556,7 @@ vector_3d vectorOffset(vector_3d from, vector_3d to, int32_t reverse);
 
 extern int32_t LastMoveCalcErr;                // 0x007f04f0
 extern float MoveMarginOfError[2];             // 0x00790e34 ({5.0, 10.0}; gamesys.fit sets them)
+extern float BrainUpdateFrequency;            // 0x007932b8 (2.0)
 extern float MovementUpdateFrequency;          // 0x007932bc (5.0)
 extern int32_t GroupMoveTrailLen[2];           // 0x007932fc ({0, 1}; gamesys.fit sets them)
 extern float DefaultAttackRadius;              // 0x0079330c (275.0)
