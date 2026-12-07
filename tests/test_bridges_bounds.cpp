@@ -36,6 +36,7 @@
 #include "Terrain/terrain.h"
 #include "ai/move.h"
 #include "check.h"
+#include "celltables.h"
 #include "main.h"
 
 namespace {
@@ -47,6 +48,7 @@ std::string asserts;  // the Asserts' and Fatals' texts (each answered "ignore")
 // A world with the heaps and a map whose cells are our own: no terrain, sound system, long-range map, camera or
 // draw list until a test sets one.
 struct World {
+  CellTablesGuard cellTables{false};
   UserHeap cache, sys;
   UserHeap* savedCache = objectCache;
   UserHeap* savedSystem = systemHeap;

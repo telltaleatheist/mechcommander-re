@@ -33,6 +33,7 @@
 #include "ai/move.h"
 #include "fixes/fixes.h"
 #include "check.h"
+#include "celltables.h"
 #include "gui/events.h"
 #include "main.h"
 #include "mission/scenario.h"
@@ -707,6 +708,7 @@ TEST(mechupdate_with_no_pilot_actor_control_dynamics_terrain_scenario_orders_or_
   World world;
   Type t;
   updateWorld();
+  CellTablesGuard noMap{true};
   BattleMech* m = newMech(&t.type);
   m->alignment = 1;
   m->field7c8 = 1000.0f;

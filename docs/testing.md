@@ -185,3 +185,12 @@ its log to tell a block the port freed and made again at an address from one it 
 The original's `spritePath` is 80 bytes, so a test hands it a path relative to the working folder. The ledger runs from the
 source folder, and a build folder away from it (a worktree's scratchpad) makes that path long. `InTestTmp` (in the tests that
 need it) makes the scratch root the working folder for its lifetime, so the path is short wherever the build is.
+
+## Test state
+
+A test sets up every global it reads and puts it back. The cell-to-world tables and constants (`tileRowToWorldCoord`,
+`tileColToWorldCoord`, `cellToWorldCoord`, `HalfMapCell`, `src/ai/move.cpp`) are zero at process start and `ScenarioMap::init` fills
+them, so `mapTileCellToWorldPos` answers (0, 0) in a world with no map and (21.3, -21.3) after a test that made one. The mech update's
+move chunk step (`WarpFactor` 0) then warped the mech 30 m and `mechupdate_with_no_pilot_...` (MC1-179) failed after any other test.
+`CellTablesGuard` (`tests/celltables.h`) saves the four, zeroes them for a test that claims no map, and puts them back; the bridges
+tests, which fill them, restore them the same way.
