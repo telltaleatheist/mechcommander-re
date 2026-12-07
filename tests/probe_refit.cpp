@@ -162,7 +162,7 @@ PROBE void probe_rf_globals(const float* in) {
 // The tactical map the salvage list is on: one, with the two hooks counting their calls. out: 0 the count, 1
 // realSalvageCount, 2 the string hook's calls, 3 the window's.
 namespace {
-int32_t salvageStrings = 0, windowRefreshes = 0;
+int32_t salvageStrings = 0, windowRefreshes = 0, salvageRefreshes = 0;
 TacticalMap* ownMap() {
   static TacticalMap* map = ::new TacticalMap;
   Terrain::terrainTacticalMap = map;  // (every call: another probe may have put its own there)
@@ -174,6 +174,7 @@ PROBE void* probe_rf_tmap_new() {
   soundSystem = nullptr;  // (a building's first salvage plays Betty's sample 2: no sound system, none; the original's useSound is 0)
   tacticalMapHooks.addSalvageString = [](TacticalMap*, GameObject*) { ++salvageStrings; };
   tacticalMapHooks.refreshWindow = [](TacticalMap*) { ++windowRefreshes; };
+  tacticalMapHooks.refreshSalvage = [](TacticalMap*) { ++salvageRefreshes; };
   return map;
 }
 PROBE void probe_rf_tmap_set(int32_t count, GameObject** list) {
@@ -181,7 +182,7 @@ PROBE void probe_rf_tmap_set(int32_t count, GameObject** list) {
   map->numSalvage = count;
   for (int i = 0; i < MAX_SALVAGE; ++i) map->salvage[i] = list[i];
   realSalvageCount = 0;
-  salvageStrings = windowRefreshes = 0;
+  salvageStrings = windowRefreshes = salvageRefreshes = 0;
 }
 PROBE void probe_rf_tmap_get(int32_t* out, GameObject** list) {
   TacticalMap* map = ownMap();
@@ -205,6 +206,9 @@ PROBE void probe_rf_activated(int32_t* out) { out[0] = activations, out[1] = act
 
 // TacticalMap::AddSalvage(object) on the probe's map (the list as probe_rf_tmap_set left it).
 PROBE int32_t probe_rf_tmap_add(GameObject* object) { return ownMap()->AddSalvage(object); }
+// TacticalMap::RemoveSalvage(object, refresh) on the same map, and how many times RefreshSalvage was asked for.
+PROBE int32_t probe_rf_tmap_remove(GameObject* object, int32_t refresh) { return ownMap()->RemoveSalvage(object, refresh); }
+PROBE int32_t probe_rf_tmap_refreshes() { return salvageRefreshes; }
 
 // BattleMech::calcLegStatus and calcTorsoStatus (which: 0 legs, 1 torso) on a mech made by probe_rf_new.
 PROBE int32_t probe_rf_status(BattleMech* m, int32_t which) { return which == 0 ? m->calcLegStatus() : m->calcTorsoStatus(); }

@@ -19,13 +19,13 @@ from original import finish  # noqa: E402
 from terrain import GAME_MAP, Fail, f32  # noqa: E402
 from fastfiles import s32  # noqa: E402
 from test_refit import BUILDING, COVER, MECH, Refit, TREE  # noqa: E402
-from test_mover import ADD_SALVAGE as ADD_SALVAGE_STUB  # noqa: E402
+from test_mover import ADD_SALVAGE as ADD_SALVAGE_STUB, REMOVE_SALVAGE as REMOVE_SALVAGE_STUB  # noqa: E402
 from warrior import CALC_OPTIMAL_RANGE  # noqa: E402
 from test_mover_paths import PILOT_VEHICLE  # noqa: E402
 
 DO_REFIT = 0x006c7a40
-NEEDED = ('DoRefit', 'calcLegStatus', 'calcTorsoStatus', 'playMessage', 'calcOptimalRange', 'AddSalvage', 'AddSalvageString')
-ADD_SALVAGE = 0x00745b00
+NEEDED = ('DoRefit', 'calcLegStatus', 'calcTorsoStatus', 'playMessage', 'calcOptimalRange', 'AddSalvage', 'RemoveSalvage', 'AddSalvageString')
+ADD_SALVAGE, REMOVE_SALVAGE = 0x00745b00, 0x00745be0
 CALC_LEG, CALC_TORSO = 0x006785b0, 0x00678630
 
 
@@ -54,6 +54,36 @@ class RefitDirect(Refit):
         if answer != port:
             raise Fail(f'{w}: answer: original {answer}, port {port}')
         self.count(f'AddSalvage answer {answer}')
+        self.compare_salvage(w)
+        self.compare_everything(w)
+
+    def remove_round(self, rng, what):
+        """TacticalMap::RemoveSalvage on an object: listed or not, in a list of 0 to 100 (AddSalvage keeps it there; entries past the count stay,
+        as the original's shifting leaves them), with the refresh asked for or not."""
+        o, p = self.o, self.probe
+        objects = [a for a in list(self.mine) + list(self.buildings) if a in self.kinds]
+        a = rng.choice(objects)
+        count = rng.choice((0, 1, 2, 5, 40, 98, 99, 100))
+        entries = [rng.choice(objects) for _ in range(100)]
+        if count and rng.random() < 0.6:
+            entries[rng.randrange(min(count, 100))] = a
+        if rng.random() < 0.15:
+            entries[min(count, 99)] = a  # (the stale entry just past the end the original's search then finds)
+        refresh = rng.choice((0, 1, 2))
+        self.salvage_set(count, entries)
+        w = f'{what}: RemoveSalvage of {a:#x}, list of {count}, refresh {refresh}'
+        self.count(f'RemoveSalvage list {"full" if count >= 99 else "open"}')
+        stub = o.stubs.pop(REMOVE_SALVAGE_STUB)  # (the real one runs: the pilots' tests log a stand-in)
+        try:
+            answer = self.call(REMOVE_SALVAGE, ecx=self.tmap, args=(a, refresh))
+        finally:
+            o.stubs[REMOVE_SALVAGE_STUB] = stub
+        port = p.probe_rf_tmap_remove(self.ports[a], refresh)
+        if answer != port:
+            raise Fail(f'{w}: answer: original {answer}, port {port}')
+        if self.refreshes != p.probe_rf_tmap_refreshes():
+            raise Fail(f'{w}: RefreshSalvage calls: original {self.refreshes}, port {p.probe_rf_tmap_refreshes()}')
+        self.count(f'RemoveSalvage answer {answer}')
         self.compare_salvage(w)
         self.compare_everything(w)
 
@@ -152,8 +182,10 @@ class RefitDirect(Refit):
 
     def step(self, rng, what):
         r = rng.random()
-        if r < 0.2:
+        if r < 0.1:
             return self.salvage_round(rng, what)
+        if r < 0.2:
+            return self.remove_round(rng, what)
         if r < 0.35:
             return self.status_round(rng, what)
         if r < 0.55:

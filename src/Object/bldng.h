@@ -17,13 +17,14 @@ void finishMarine(Mover* marine, GameObject* building, MechWarrior* pilot);
 void createMarines(GameObject* building);
 // The pilot's MechWarrior::triggerAlarm. FIX (A): none with no pilot (docs/fixes.md).
 void triggerPilotAlarm(MechWarrior* pilot, int32_t alarm, uint32_t partId);
+int32_t terrainRemoveSalvage(GameObject* object, int32_t refresh);  // 0x00745be0
 
 struct BuildingHooks {
   // Building::createBuildingMarines (0x00653210) and TreeBuilding::createBuildingMarines (0x006969c0).
   void (*createBuildingMarines)(GameObject* building) = createMarines;
   // MechWarrior::triggerAlarm (0x006a72c0): the attacker's pilot told what it did (alarm 0xc, the building's part
   void (*triggerAlarm)(MechWarrior* pilot, int32_t alarm, uint32_t partId) = triggerPilotAlarm;
-  int32_t (*removeSalvage)(GameObject* object, int32_t arg) = nullptr;  // stands for TacticalMap::RemoveSalvage 0x00745be0
+  int32_t (*removeSalvage)(GameObject* object, int32_t arg) = terrainRemoveSalvage;  // stands for TacticalMap::RemoveSalvage 0x00745be0
 };
 extern BuildingHooks buildingHooks;
 

@@ -59,14 +59,14 @@ TMAP_GLOBAL, REAL_SALVAGE_COUNT, ADD_SALVAGE_STRING = 0x00809ef4, 0x0080a3f0, 0x
 ACTIVATE_MECH = 0x006d05a0  # InterfaceObject::ActivateMech(partId): hooked, a stand-in counts on both sides
 GLOBALS = (0x007dfe60, 0x007dfe74, 0x007dfe8c, 0x007dfe94)  # RefitRange, RefitCostArray, RefitTime, RefitAmount
 # Functions the round must reach (counted as they run in the original), by address.
-COVER = {0x006c7a40: 'DoRefit', 0x006785b0: 'calcLegStatus', 0x00678630: 'calcTorsoStatus', 0x00745b00: 'AddSalvage',
+COVER = {0x006c7a40: 'DoRefit', 0x006785b0: 'calcLegStatus', 0x00678630: 'calcTorsoStatus', 0x00745b00: 'AddSalvage', 0x00745be0: 'RemoveSalvage',
          0x0068c310: 'needsRefit', 0x0068bc40: 'calcOptimalRange', 0x0066a340: 'GroundVehicle::isCaptureable',
          0x0066a390: 'getRefitPoints', 0x0066a3b0: 'burnRefitPoints', 0x00682a80: 'BattleMech::isCaptureable',
          0x00695240: 'TreeBuilding::getRefitPoints', 0x00695260: 'TreeBuilding::burnRefitPoints',
          0x0065bc00: 'Elemental::inTransport', 0x00687d20: 'playMessage', 0x00745830: 'AddSalvageString', 0x006d05a0: 'ActivateMech'}
 # (reached by the direct DoRefit test, test_refit_direct.py: a mech's leg location mending takes a long refit the world's
 # few rounds rarely give)
-DIRECT = ('calcLegStatus', 'calcTorsoStatus')
+DIRECT = ('calcLegStatus', 'calcTorsoStatus', 'RemoveSalvage')
 KINDS = (VEHICLE, MECH, ELEMENTAL, VEHICLE, MECH, VEHICLE, ELEMENTAL, MECH)
 PILOT_ALIGNMENT = 0x68
 SIGNATURES = {
@@ -80,6 +80,7 @@ SIGNATURES = {
     'probe_rf_tmap_get': ([ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(P)], None),
     'probe_ar_fatal_report': ([ctypes.c_int32, ctypes.c_char_p, ctypes.c_int32], ctypes.c_int32),
     'probe_rf_tmap_add': ([P], ctypes.c_int32),
+    'probe_rf_tmap_remove': ([P, ctypes.c_int32], ctypes.c_int32), 'probe_rf_tmap_refreshes': ([], ctypes.c_int32),
     'probe_rf_status': ([P, ctypes.c_int32], ctypes.c_int32),
     'probe_rf_slot': ([P, ctypes.c_int32, ctypes.c_float], ctypes.c_int32),
     'probe_rf_range': ([P, P], ctypes.c_int32),
@@ -128,12 +129,14 @@ class Refit(MoverPaths):
         self.tmap_links = (window, vt, refresh)
         self.tmap_link()
         self.hook_calls = [0, 0]
+        self.refreshes = 0  # the original's RefreshSalvage (0x00745cd0), stood in
 
         def tick(k):
             self.hook_calls[k] += 1
             return 0
         o.stub_function(ADD_SALVAGE_STRING, lambda o: tick(0), 4)
         o.stub_function(refresh, lambda o: tick(1), 0)
+        o.stub_function(0x00745cd0, lambda o: setattr(self, 'refreshes', self.refreshes + 1) or 0, 0)
         self.probe.probe_rf_tmap_new()
         self.activated = [0, 0, 0]  # the original's ActivateMech: calls, last part id, the ids' sum
 
@@ -201,6 +204,7 @@ class Refit(MoverPaths):
         ports = (P * 100)(*[self.ports[x] if x else None for x in entries])
         self.probe.probe_rf_tmap_set(count, ports)
         self.hook_calls[:] = [0, 0]
+        self.refreshes = 0
         o.u32(REAL_SALVAGE_COUNT, 0)
 
     def compare_activated(self, what):

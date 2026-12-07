@@ -8,7 +8,7 @@ building, 0x12 for a tree building), and put on its map block's object list by t
 (`objblck.cpp`), which places it (`setTerrainPosition`) and gives a building its tile.
 
 The captured building taken off the map's salvage (`TacticalMap::RemoveSalvage`) is a hook in `buildingHooks`
-(`bldng.h`), unset until the tactical map is ported.
+(`bldng.h`), defaulting to `terrainRemoveSalvage` (MC1-177).
 
 ## The objects
 

@@ -46,6 +46,10 @@
 
 AblGameHooks ablGameHooks;
 
+int32_t terrainRemoveSalvage(GameObject* object, int32_t refresh) {
+  return Terrain::terrainTacticalMap != nullptr ? Terrain::terrainTacticalMap->RemoveSalvage(object, refresh) : 0;  // 0x00745be0
+}
+
 int32_t terrainAddSalvage(GameObject* object) {
   return Terrain::terrainTacticalMap != nullptr ? Terrain::terrainTacticalMap->AddSalvage(object) : 0;  // 0x00745b00
 }

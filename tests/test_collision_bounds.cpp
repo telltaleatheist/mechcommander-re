@@ -13,6 +13,7 @@
 #include "Lib/writefolder.h"
 #include "Object/artlry.h"
 #include "abl/ablgame.h"
+#include "Object/bldng.h"
 #include "Object/collsn.h"
 #include "Object/gameobj.h"
 #include "Object/objque.h"
@@ -381,7 +382,8 @@ TEST(hook_defaults_reach_the_real_code_and_none_without_a_world) {
   EXPECT(artillery.markRadiusSeen == terrainMarkRadiusSeen);
   EXPECT(collision.getStopInfo == moverStopInfo);
   EXPECT(terrain.objectBlocksInit == terrainObjectBlocksInit && terrain.objectBlocksDestroy == terrainObjectBlocksDestroy);
-  EXPECT(abl.addSalvage == terrainAddSalvage);
+  EXPECT(abl.addSalvage == terrainAddSalvage && abl.removeSalvage == terrainRemoveSalvage);
+  EXPECT(BuildingHooks{}.removeSalvage == terrainRemoveSalvage);
 
   ScenarioMap* const savedMap = GameMap;
   ObjectMap* const savedObjects = GameObjectMap;
@@ -395,7 +397,7 @@ TEST(hook_defaults_reach_the_real_code_and_none_without_a_world) {
   addToGameObjectMap(nullptr);
   updateGameObjectMap(nullptr, 0);
   terrainMarkRadiusSeen(at, facing, 360.0f, 10.0f, 1);
-  EXPECT(terrainAddSalvage(nullptr) == 0);
+  EXPECT(terrainAddSalvage(nullptr) == 0 && terrainRemoveSalvage(nullptr, 1) == 0);
 
   World w;
   w.kind->extentRadius = 5;
@@ -405,5 +407,14 @@ TEST(hook_defaults_reach_the_real_code_and_none_without_a_world) {
   Terrain::terrainTacticalMap = &tactical;
   EXPECT(terrainAddSalvage(object) == -1 && tactical.numSalvage == 1 && tactical.salvage[0] == object);
   EXPECT(terrainAddSalvage(object) == -1 && tactical.numSalvage == 1);
+  Thing* other = w.thing("other");
+  other->objectClass = 3;
+  EXPECT(terrainAddSalvage(other) == -1 && tactical.numSalvage == 2);
+  EXPECT(terrainRemoveSalvage(object, 0) == -1 && tactical.numSalvage == 1 && tactical.salvage[0] == other);
+  EXPECT(terrainRemoveSalvage(object, 1) == 0 && tactical.numSalvage == 1);
+  EXPECT(terrainRemoveSalvage(other, 1) == -1 && tactical.numSalvage == 0);
+  tactical.numSalvage = MAX_SALVAGE;
+  EXPECT(terrainRemoveSalvage(object, 0) == 0 && tactical.numSalvage == MAX_SALVAGE);
+  tactical.numSalvage = 0;
   GameMap = savedMap, GameObjectMap = savedObjects, land = savedLand, Terrain::terrainTacticalMap = savedTactical;
 }
