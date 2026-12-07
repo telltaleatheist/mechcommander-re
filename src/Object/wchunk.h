@@ -13,8 +13,6 @@ class BigGameObject;
 // What the chunks read of the world: MultiPlayer, Turret, the scenario's difficulty, the dumps' file. Unset, each
 // answers 0 or none.
 struct WeaponChunkHooks {
-  int32_t (*numMovers)() = nullptr;  // reads MPlayer 0x007a9e2c +0x2c
-  GameObject* (*rosterMover)(int32_t index) = nullptr;  // reads MPlayer 0x007a9e2c +0x64
   // applyDifficultyWeapon (0x0072fd00, mission\Scenario): a shot's damage for the difficulty, the player's or not.
   float (*applyDifficultyWeapon)(float damage, int32_t isPlayer) = nullptr;
   // Turret::isWeaponMissile (0x0069e6b0).

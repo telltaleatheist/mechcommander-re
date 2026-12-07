@@ -131,7 +131,7 @@ int32_t Scenario::render(aObject* window) {
 // MCX.EXE 2.99.7.2601 @ 0x007368b0 ?run@Scenario@@QAEJXZ (Scenario::run)
 int32_t Scenario::run() {
   const bool network = events.MPlayer != nullptr;
-  if (network && (scenarioHooks.mpHeld ? scenarioHooks.mpHeld() : 0) == 0) {  // 0x7368c0
+  if (network && networkMissionHeld() == 0) {  // 0x7368c0
     if (scenarioHooks.processReceiveList) scenarioHooks.processReceiveList();
     return 0;
   }
@@ -166,7 +166,7 @@ int32_t Scenario::run() {
       events.scenarioResult = uint32_t(result);
       if (result != 0 && scenarioHooks.sendEndScenario) scenarioHooks.sendEndScenario(0, result);
     } else {
-      events.scenarioResult = scenarioHooks.mpResult ? scenarioHooks.mpResult() : 0;
+      events.scenarioResult = networkResult();
     }
     if (server && scenarioHooks.updateClients) scenarioHooks.updateClients();
     if (scenarioHooks.processReceiveList) scenarioHooks.processReceiveList();
@@ -502,7 +502,7 @@ void Scenario::createPartObject(int32_t partNumber) {
     auto* mover = static_cast<Mover*>(object);
     if (scenarioHooks.addToMoverRoster) scenarioHooks.addToMoverRoster(mover);
     if (scenarioHooks.addToPlayerMoverRoster) scenarioHooks.addToPlayerMoverRoster(part.commanderId, mover);
-    if (scenarioHooks.localPlayer && part.commanderId == scenarioHooks.localPlayer() && scenarioHooks.addToLocalMovers)
+    if (part.commanderId == networkLocalPlayer() && scenarioHooks.addToLocalMovers)
       scenarioHooks.addToLocalMovers(mover);
   }
   if (part.onMap == 0) {

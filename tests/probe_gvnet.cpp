@@ -1,6 +1,7 @@
 // The ground vehicles' collision, mine, crash-avoidance and network probe (tests/differential/test_gvnet.py): each
 // function called by number, the dynamics a vehicle's crash avoidance asks, the stand-ins for the network's chunks
 // (each call logged), and the lists a vehicle's static collisions walk.
+#include "netplayer.h"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -51,14 +52,15 @@ PROBE void probe_gn_hooks() {
     chunkWords(a);
     chunkWords(b);
   };
-  weaponChunkHooks.numMovers = []() -> int32_t { return gnRoster; };
 }
 PROBE void probe_gn_unhook() {
   artilleryHooks.addMineChunk = nullptr;
   statusChunkHooks.debugStatusChunk = nullptr;
-  weaponChunkHooks.numMovers = nullptr;
 }
-PROBE void probe_gn_roster(int32_t n) { gnRoster = n; }
+PROBE void probe_gn_roster(int32_t n) {
+  gnRoster = n;
+  testMultiPlayer().numMovers = n;
+}
 // The log since the last call, cleared: how many words it has, and the first `cap` of them.
 PROBE int32_t probe_gn_log(uint64_t* out, int32_t cap) {
   const int32_t n = int32_t(gnLog.size());

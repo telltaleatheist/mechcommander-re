@@ -235,7 +235,7 @@ TEST(gvnet_status_and_move_words_past_the_tables) {
   for (int32_t i = 0; i < 24; i++) player.roster[i] = roster[i];
   void* const savedPlayer = events.MPlayer;
   events.MPlayer = &player;
-  weaponChunkHooks.numMovers = [] { return 24; };
+  player.numMovers = 24;
   for (uint32_t index : {0u, 23u, 24u, 31u, 1023u}) {
     for (uint32_t kind : {1u, 2u, 3u, 4u, 5u, 7u}) {
       v->handleStatusChunk(0, kind << 5 | index << 8);

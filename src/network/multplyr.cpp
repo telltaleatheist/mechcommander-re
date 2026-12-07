@@ -41,6 +41,20 @@ GameObject* networkRosterMover(int32_t index) {
   return static_cast<MultiPlayer*>(events.MPlayer)->roster[index];
 }
 
+namespace {
+MultiPlayer* player() { return static_cast<MultiPlayer*>(events.MPlayer); }
+}  // namespace
+int32_t networkRosterCount() { return player() != nullptr ? player()->numMovers : 0; }
+int32_t networkTeamTarget() { return player() != nullptr ? player()->teamTarget : 0; }
+int32_t networkLocalPlayer() { return player() != nullptr ? player()->localPlayer : 0; }
+int32_t networkMissionHeld() { return player() != nullptr ? player()->held : 0; }
+uint32_t networkResult() { return player() != nullptr ? player()->result : 0; }
+GameObject* networkCommanderMover(int32_t commander, int32_t index) {
+  if (player() == nullptr || commander < 0 || commander >= NUM_NET_COMMANDERS || index < 0 || index >= 12)
+    return nullptr;
+  return player()->commanders[commander][index];
+}
+
 void sendWeaponHitChunk(GameObject* target, _WeaponShotInfo* shot, int32_t refit) {
   if (events.MPlayer != nullptr) static_cast<MultiPlayer*>(events.MPlayer)->addWeaponHitChunk(target, shot, refit);
 }

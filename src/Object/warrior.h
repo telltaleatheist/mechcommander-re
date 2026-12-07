@@ -224,7 +224,6 @@ struct WarriorHooks {
   // not cut yet).
   void (*calcOptimalRange)(Mover* vehicle, GameObject* target) = nullptr;
   // MPlayer's +0xc4 table (12 movers for each commander).
-  Mover* (*commanderMover)(int32_t commander, int32_t index) = nullptr;  // reads MPlayer 0x007a9e2c +0xc4
   // Mover::addRadioChunk(0, message) (0x00687bb0) on the pilot's unit: the message sent to the other machines.
   // When Mover::addRadioChunk is ported, the call passes the original's (0, uint8_t(message)).
   void (*addRadioChunk)(Mover* vehicle, int32_t message) = nullptr;

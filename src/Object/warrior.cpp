@@ -443,7 +443,7 @@ int32_t TacticalOrder::unpack() {
       if (inNetworkGame()) {
         const int32_t index = t & 0x1f;  // 24 to 31 read commander 0's movers (+0xc4)
         if (index < 24) target = static_cast<Mover*>(networkRosterMover(index));
-        else target = warriorHooks.commanderMover ? warriorHooks.commanderMover(0, index - 24) : nullptr;
+        else target = static_cast<Mover*>(networkCommanderMover(0, index - 24));
       }
     } else if (type == 2) {
       const int32_t part = (t & 0xff) + 100 * (((t >> 8) & 0xff) + 0x1400);
@@ -495,7 +495,7 @@ void TacticalOrder::setGroupFlag(int32_t index, int32_t set) {
 int32_t TacticalOrder::getGroup(int32_t commander, Mover** movers, Mover** point, int32_t /*unused*/) {
   if (!inNetworkGame()) return 0;
   auto at = [&](int32_t i) {
-    return warriorHooks.commanderMover ? warriorHooks.commanderMover(commander, i) : nullptr;
+    return static_cast<Mover*>(networkCommanderMover(commander, i));
   };
   int32_t bits = field12c, count = 0;
   for (int32_t i = 0; i < 12; ++i) {

@@ -1,6 +1,7 @@
 // Scenario (docs/scenario.md) where the original calls through a global nothing tests or reads before the areas
 // (FIX (A), docs/fixes.md). Each runs a case the original takes out of
 // bounds; under the address sanitizer, a read or write past our memory fails the run.
+#include "network/multplyr.h"
 #include <cstdint>
 #include <cstring>
 
@@ -77,8 +78,8 @@ TEST(scenario_run_with_no_world) {
   events.gamePaused = 0;
   static int received;
   received = 0;
-  events.MPlayer = &s;
-  scenarioHooks.mpHeld = [] { return 0; };
+  MultiPlayer player;
+  events.MPlayer = &player;
   scenarioHooks.processReceiveList = [] { ++received; };
   EXPECT(s.run() == 0);
   EXPECT(received == 1);

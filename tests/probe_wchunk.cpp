@@ -68,15 +68,12 @@ PROBE void probe_wc_hooks(const char* writeFolder) {
   setWriteFolder(writeFolder);
   infos.clear();
   roster.clear();
+  for (auto& r : testMultiPlayer().roster) r = nullptr;
   wcMulti = wcServer = wcMovers = 0;
   homeTeam = &wcHome;
   weaponChunkHooks = WeaponChunkHooks{};
   auto& h = weaponChunkHooks;
   setTestNetwork(0, 0);
-  h.numMovers = [] { return wcMovers; };
-  h.rosterMover = [](int32_t i) -> GameObject* {
-    return i >= 0 && size_t(i) < roster.size() ? roster[size_t(i)] : nullptr;
-  };
   h.applyDifficultyWeapon = [](float damage, int32_t isPlayer) { return damage * (isPlayer ? 0.75f : 1.5f); };
   h.turretIsWeaponMissile = [](BigGameObject* t) {
     calls.push_back(-1);
@@ -113,6 +110,7 @@ PROBE void probe_wc_hooks(const char* writeFolder) {
 
 PROBE void probe_wc_world(int32_t multi, int32_t server, int32_t movers, int32_t homeId) {
   wcMulti = multi, wcServer = server, wcMovers = movers, wcHome.alignment = homeId;
+  testMultiPlayer().numMovers = movers;
   setTestNetwork(multi, server);
 }
 
@@ -154,12 +152,16 @@ PROBE void probe_wc_list(GameObject** list, int32_t n) {
   listNode->tail = last;
 }
 PROBE void probe_wc_mover_roster(int32_t slot, GameObject* m) { MoverRoster[slot] = m; }
-PROBE void probe_wc_roster(GameObject** movers, int32_t n) { roster.assign(movers, movers + n); }
+PROBE void probe_wc_roster(GameObject** movers, int32_t n) {
+  roster.assign(movers, movers + n);
+  for (int32_t i = 0; i < 24; ++i) testMultiPlayer().roster[i] = i < n ? movers[i] : nullptr;
+}
 PROBE void probe_wc_clear() {
   for (GameObject* o : objects) ::operator delete(static_cast<void*>(o));
   objects.clear();
   infos.clear();
   roster.clear();
+  for (auto& r : testMultiPlayer().roster) r = nullptr;
 }
 
 // A shot's details on its 0x14-byte image (the attacker apart): op 0 init(attacker, masterId, damage, hitLocation,

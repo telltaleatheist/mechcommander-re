@@ -1,5 +1,6 @@
 // The mechs' probe (tests/differential/test_mechs.py): a BattleMech's fields past Mover's in the original's layout,
 // its body locations and critical spaces, its functions by number and write's file.
+#include "netplayer.h"
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -320,15 +321,16 @@ PROBE void probe_bm_net_hooks() {
     statusWords(83, a);
     statusWords(85, b);
   };
-  weaponChunkHooks.numMovers = []() -> int32_t { return bmRoster; };
 }
 PROBE void probe_bm_net_unhook() {
   battleMechHooks.handleCriticalHit = nullptr;
   battleMechHooks.handleEjection = nullptr;
   statusChunkHooks.debugStatusChunk = nullptr;
-  weaponChunkHooks.numMovers = nullptr;
 }
-PROBE void probe_bm_roster(int32_t n) { bmRoster = n; }
+PROBE void probe_bm_roster(int32_t n) {
+  bmRoster = n;
+  testMultiPlayer().numMovers = n;
+}
 PROBE void probe_bm_jump_unhook() {
   objectTypeHooks.handleCollision = collisionBefore;
   artilleryHooks.addMineChunk = nullptr;

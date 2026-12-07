@@ -31,6 +31,7 @@
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "Terrain/terrmap.h"
+#include "gui/events.h"
 #include "network/multplyr.h"
 #include "abl/abldbug.h"
 #include "abl/ablgen.h"
@@ -1231,4 +1232,31 @@ TEST(warrior_brain_parameters_array_count_below_zero) {
   NumOpenFiles = 0;
   ABLi_close();
   std::filesystem::current_path(saved);
+}
+
+// MC1-173. getGroup reads the commander's row of MultiPlayer's table (+0xc4, 12 each): the movers its bits name and
+// its point; a commander past the 11 rows, or none, names none (the original reads past the table).
+TEST(warrior_get_group_reads_the_commanders_row) {
+  MultiPlayer* mp = ::new MultiPlayer;
+  Mover* a = reinterpret_cast<Mover*>(0x1000);
+  Mover* b = reinterpret_cast<Mover*>(0x2000);
+  Mover* c = reinterpret_cast<Mover*>(0x3000);
+  mp->commanders[2][1] = a, mp->commanders[2][5] = b, mp->commanders[2][7] = c;
+  mp->commanders[0][1] = reinterpret_cast<Mover*>(0x9000);
+  for (auto& r : mp->roster) r = reinterpret_cast<GameObject*>(0x7000);  // what a row -1 would read
+  void* const saved = events.MPlayer;
+  events.MPlayer = mp;
+  TacticalOrder t;
+  t.field12c = 1 << 1 | 1 << 5;
+  t.field129 = 7;
+  Mover* movers[12] = {};
+  Mover* point = nullptr;
+  EXPECT(t.getGroup(2, movers, &point, 0) == 2);
+  EXPECT(movers[0] == a && movers[1] == b && point == c);
+  EXPECT(t.getGroup(11, movers, &point, 0) == 2);
+  EXPECT(movers[0] == nullptr && point == nullptr);
+  EXPECT(t.getGroup(-1, movers, &point, 0) == 2);
+  EXPECT(movers[1] == nullptr);
+  events.MPlayer = saved;
+  ::operator delete(static_cast<void*>(mp));
 }

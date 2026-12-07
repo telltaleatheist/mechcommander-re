@@ -240,9 +240,7 @@ PROBE void probe_rf_network(int32_t on) {
   std::memset(network().weaponHitChunks, 0, sizeof network().weaponHitChunks);
   // (the hooks are the network game's while it is on, and none after: a building asks whether it is a network game)
   weaponChunkHooks = WeaponChunkHooks{};
-  if (on) {
-    weaponChunkHooks.numMovers = [] { return 32; };
-  }
+  network().numMovers = on ? 32 : 0;
   network().isServer = 1;
   events.MPlayer = on ? static_cast<void*>(&network()) : nullptr;
 }

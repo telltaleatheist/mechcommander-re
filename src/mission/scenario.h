@@ -63,15 +63,12 @@ struct ScenarioHooks {
   // +0x218, +0x214
   MechWarrior** (*warriors)(int32_t* count) = nullptr;  // reads Scenario +0x218, +0x214
   uint32_t (*timeGetTime)() = nullptr;            // __imp__timeGetTime (0x0077a304)
-  int32_t (*mpHeld)() = nullptr;  // reads MPlayer 0x007a9e2c +0x3d0
-  uint32_t (*mpResult)() = nullptr;  // reads MPlayer 0x007a9e2c +0x3d4
   void (*processReceiveList)() = nullptr;         // MultiPlayer::processReceiveList (0x006065e0)
   void (*updateClients)() = nullptr;              // MultiPlayer::updateClients (0x00608510)
   void (*sendEndScenario)(uint32_t code, int32_t result) = nullptr;  // MultiPlayer::sendEndScenario (0x00607150)
   void (*addToMoverRoster)(Mover* mover) = nullptr;                  // MultiPlayer::addToMoverRoster (0x006059c0)
   void (*addToPlayerMoverRoster)(int32_t player, Mover* mover) = nullptr;  // 0x00605a20
   void (*addToLocalMovers)(Mover* mover) = nullptr;                  // 0x00605960
-  int32_t (*localPlayer)() = nullptr;  // reads MPlayer 0x007a9e2c +0x2f4
 };
 extern ScenarioHooks scenarioHooks;
 

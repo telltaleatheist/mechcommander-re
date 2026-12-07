@@ -8,10 +8,18 @@ struct _WeaponShotInfo;
 
 constexpr int32_t MAX_WEAPON_HIT_CHUNKS = 0x400;
 
+constexpr int32_t NUM_NET_COMMANDERS = 11;  // 11 is an upper bound: the rows of 12 that fit from +0xc4 to +0x2e8 (0x6c5fd9); the asm has no count
+
 class MultiPlayer {
  public:
+  int32_t teamTarget = 0;                         // +0x18 where a team chat goes (0x618358)
+  int32_t numMovers = 0;                          // +0x2c the movers on the roster (0x662d55, 0x6643ec, 0x685584)
   GameObject* roster[24] = {};                    // +0x64 the movers by roster index (0x609101, 0x6059cc)
+  GameObject* commanders[NUM_NET_COMMANDERS][12] = {};  // +0xc4 each commander's movers (0x6c5fd9, 0x6c6014)
   int32_t isServer = 0;                           // +0x2e8 this machine is the server
+  int32_t localPlayer = 0;                        // +0x2f4 this machine's commander (0x7377e3)
+  int32_t held = 0;                               // +0x3d0 the mission is held (0x7368b6)
+  uint32_t result = 0;                            // +0x3d4 the server's result (0x7369d8)
   int32_t numWeaponHitChunks = 0;                 // +0x438
   uint32_t weaponHitChunks[MAX_WEAPON_HIT_CHUNKS] = {};  // +0x43c
 
@@ -26,6 +34,14 @@ class MultiPlayer {
 bool inNetworkGame();
 bool isNetworkServer();
 GameObject* networkRosterMover(int32_t index);
+// What the units read of MPlayer's other fields. FIX (A): none outside a network game (the original reads them through
+// address 0); a commander or index outside the 11 rows of 12 names none.
+int32_t networkRosterCount();
+int32_t networkTeamTarget();
+int32_t networkLocalPlayer();
+int32_t networkMissionHeld();
+uint32_t networkResult();
+GameObject* networkCommanderMover(int32_t commander, int32_t index);
 
 // The call each handleWeaponHit (and the mine's hit) makes through MPlayer (0x007a9e2c) to 0x00606040.
 // FIX (A): no MPlayer, nothing is sent (the original calls through address 0).

@@ -52,13 +52,13 @@ float quarterPoints(float damage) {
 int32_t isServer() {
   return inNetworkGame() && isNetworkServer();
 }
-int32_t numMovers() { return weaponChunkHooks.numMovers ? weaponChunkHooks.numMovers() : 0; }
+int32_t numMovers() { return networkRosterCount(); }
 GameObject* findObjectFromPart(int32_t part) {
   return objectList != nullptr ? static_cast<GameObject*>(objectList->findObjectFromPart(part)) : nullptr;  // FIX (A)
 }
 // FIX (A): the original reads MPlayer's roster through null out of a network game; none found here.
 GameObject* rosterMover(int32_t index) {
-  return weaponChunkHooks.rosterMover ? weaponChunkHooks.rosterMover(index) : nullptr;
+  return networkRosterMover(index);
 }
 
 // FIX (A): bounded by ChunkDebugMsg's size, where the original's strcat runs on.

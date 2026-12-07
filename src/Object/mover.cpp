@@ -93,7 +93,7 @@ Mover* rosterMoverAt(int32_t index) {
   if (!onNetwork() || index < 0 || index >= 24) return nullptr;
   return static_cast<Mover*>(networkRosterMover(index));
 }
-int32_t rosterCount() { return onNetwork() && weaponChunkHooks.numMovers != nullptr ? weaponChunkHooks.numMovers() : 0; }
+int32_t rosterCount() { return onNetwork() ? networkRosterCount() : 0; }
 
 // What pack and unpack check of the target once it is read: a roster mover or part that exists.
 void checkChunkTarget(StatusChunk* c) {

@@ -1,6 +1,7 @@
 // The mission's parts' probe (tests/differential/test_scenario_parts.py, MC1-136): a Scenario with a parts table, the
 // pilots' table, the held-back objects' list, and its createPartObject, createScenarioObject, destroyPartObject,
 // destroyWarriors and destroy; the lists the objects are put on.
+#include "netplayer.h"
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -134,17 +135,15 @@ PROBE void probe_sp_mp(int32_t on, int32_t localId) {
     scenarioHooks.addToMoverRoster = nullptr;
     scenarioHooks.addToPlayerMoverRoster = nullptr;
     scenarioHooks.addToLocalMovers = nullptr;
-    scenarioHooks.localPlayer = nullptr;
     return;
   }
-  static int dummy;
-  events.MPlayer = &dummy;
+  testMultiPlayer().localPlayer = localId;
+  events.MPlayer = &testMultiPlayer();
   scenarioHooks.addToMoverRoster = [](Mover* m) { hookLog.insert(hookLog.end(), {1, reinterpret_cast<uint64_t>(m), 0}); };
   scenarioHooks.addToPlayerMoverRoster = [](int32_t player, Mover* m) {
     hookLog.insert(hookLog.end(), {2, reinterpret_cast<uint64_t>(m), uint64_t(uint32_t(player))});
   };
   scenarioHooks.addToLocalMovers = [](Mover* m) { hookLog.insert(hookLog.end(), {3, reinterpret_cast<uint64_t>(m), 0}); };
-  scenarioHooks.localPlayer = [] { return localPlayerId; };
 }
 PROBE int32_t probe_sp_mp_log(uint64_t* out, int32_t max) {
   const int32_t n = int32_t(hookLog.size());

@@ -425,7 +425,6 @@ PROBE void probe_mw_hooks() {
   h = WarriorHooks{};
   h.calcOptimalRange = [](Mover* v, GameObject* t) { log({60, w(v), w(t)}); };
   h.jumpLanded = [](Mover*) { return jumpAnswer; };
-  h.commanderMover = [](int32_t c, int32_t i) { return slotAt((0xc4 - 0x64) / 4 + int64_t(c) * 12 + i); };
   h.addRadioChunk = [](Mover* v, int32_t message) { log({57, w(v), uint32_t(message)}); };
   h.objectAttacked = [](int32_t partId) { log({61, uint32_t(partId)}); };
   h.addPilotKillStat = [](Mover* v, int32_t killClass) { log({62, w(v), uint32_t(killClass)}); };
@@ -475,6 +474,8 @@ PROBE void probe_mw_answers(int32_t isMultiplayer, int32_t isServer, Mover* cons
   mplayerSlots.assign(slots, slots + n);
   player.isServer = isServer;
   for (int32_t i = 0; i < 24; i++) player.roster[i] = slotAt(i);
+  for (int32_t c = 0; c < NUM_NET_COMMANDERS; c++)  // +0xc4 follows the roster in the original's memory
+    for (int32_t i = 0; i < 12; i++) player.commanders[c][i] = slotAt(24 + int64_t(c) * 12 + i);
   events.MPlayer = isMultiplayer ? &player : nullptr;
 }
 // A plain block of systemHeap's (a path, a name), or a request in PathManager's pool (the manager's block plus its

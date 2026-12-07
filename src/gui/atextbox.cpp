@@ -1,4 +1,5 @@
 #include "gui/atextbox.h"
+#include "network/multplyr.h"
 
 #include <cstdio>
 #include <cstring>
@@ -631,7 +632,7 @@ void aChatInput::handleEvent(aEvent* e) {
             if (chatHooks.sendChat) chatHooks.sendChat(0, text);
             kind = 6;
           } else {
-            if (chatHooks.sendChat) chatHooks.sendChat(chatHooks.teamId ? chatHooks.teamId() : 0, text);
+            if (chatHooks.sendChat) chatHooks.sendChat(uint32_t(networkTeamTarget()), text);
             kind = 4;
           }
           if (chatHooks.localPlayerId) from = chatHooks.localPlayerId();

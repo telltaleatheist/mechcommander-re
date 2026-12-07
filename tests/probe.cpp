@@ -1,6 +1,7 @@
 // C entry points over ported functions, loaded by tests/differential/*.py to compare them with the original x86
 // code running in the emulator (docs/testing.md, Differential tests). Each takes plain C types.
 #include <csetjmp>
+#include "netplayer.h"
 #include <cstdint>
 #include <cstdlib>
 
@@ -1651,7 +1652,7 @@ void stateIO(int32_t* s, bool set) {
   ptr(2, events.scenario, &probeScenario);
   io(3, events.turn);
   if (set)
-    events.MPlayer = s[4] ? &probeMission : nullptr;  // any address
+    events.MPlayer = s[4] ? static_cast<void*>(&testMultiPlayer()) : nullptr;
   else
     s[4] = events.MPlayer ? 1 : 0;
   io(5, events.CheatPointer);
@@ -4464,7 +4465,7 @@ PROBE void probe_wg_more_setup(const uint8_t* const* datas, const int32_t* sizes
     for (const char* c = t; *c; ++c) wgLog.push_back(uint8_t(*c));
     wgLog.push_back(-1);
   };
-  chatHooks.teamId = [] { return uint32_t(0x77); };
+  testMultiPlayer().teamTarget = 0x77;
   chatHooks.localPlayerId = [] { return uint32_t(0x1234); };
   chatHooks.playerName = [](uint32_t id) {
     std::string& s = wgNames[id];
@@ -4902,7 +4903,7 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
         case 0: events.scenario = b ? reinterpret_cast<Scenario*>(&wgDummy) : nullptr; break;
         case 1: events.EventsToMissionResultsScreen = b; break;
         case 2: events.gameAsked = b; break;
-        case 3: events.MPlayer = b ? &wgDummy : nullptr; break;
+        case 3: events.MPlayer = b ? static_cast<void*>(&testMultiPlayer()) : nullptr; break;
         case 4: events.FirstReturn = b; break;
         case 5: events.gamePaused = b; break;
         case 6: only45Pixel = b; break;
