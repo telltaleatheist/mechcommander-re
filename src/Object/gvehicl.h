@@ -197,7 +197,7 @@ class GroundVehicle : public Mover {
   // +0xec MCX.EXE 2.99.7.2601 @ 0x0066a2e0 ?relViewFacingTo@GroundVehicle@@UAEMVvector_3d@@@Z (GroundVehicle::relViewFacingTo)
   float relViewFacingTo(vector_3d goal) override;
   // +0x290 MCX.EXE 2.99.7.2601 @ 0x006700a0 ?weaponLocked@GroundVehicle@@UAEMJVvector_3d@@@Z (GroundVehicle::weaponLocked)
-  virtual float weaponLocked(int32_t weapon, vector_3d goal);
+  float weaponLocked(int32_t weapon, vector_3d goal) override;
   // +0x300 MCX.EXE 2.99.7.2601 @ 0x0066f790 ?calcAttackChance@GroundVehicle@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z
   float calcAttackChance(GameObject* target, int32_t aimLocation, float range, int32_t weapon, float modifiers,
                          int32_t* rangeClass, vector_3d* targetPoint) override;
@@ -224,6 +224,7 @@ class GroundVehicle : public Mover {
   // +0x374 MCX.EXE 2.99.7.2601 @ 0x0066f910 ?calcCriticalHitV@GroundVehicle@@UAEHAAJ@Z (GroundVehicle::calcCriticalHitV)
   virtual int32_t calcCriticalHitV(int32_t& critical);
   // +0x36c MCX.EXE 2.99.7.2601 @ 0x0066b8a0 ?pilotingCheck@GroundVehicle@@UAEXXZ (GroundVehicle::pilotingCheck)
+  using Mover::pilotingCheck;
   virtual void pilotingCheck() {}
 
   // ---- Movement (docs/vehicles.md).

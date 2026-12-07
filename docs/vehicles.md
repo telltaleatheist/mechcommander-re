@@ -235,7 +235,7 @@ A vehicle the host moves is told its place by chunks, not by `updateMovement`:
   (`0x0066f900`) and `pilotingCheck` (`0x0066b8a0`) do nothing.
 - Also ported for them: `Mover::startWeaponRecycle` (`0x0068c270`, slot 0x2d8: the weapon's ready time is its recycle time
   after now) and `Mover::addCriticalHitChunk` (`0x00687a50`: part and critical in one byte, up to 0x80 a list).
-- Hook, unset doing nothing: `warriorHooks.injure` (`MechWarrior::injure` `0x006a2c10`).
+- `MechWarrior::injure` (`0x006a2c10`) is real since MC1-133 (docs/mechs.md, "Damage, criticals and ejection").
 
 ## Firing
 
@@ -355,8 +355,8 @@ The orders that use them are in `docs/pilots.md` ("Capture, refit and carrying")
   side and angle at each location with every kind of part and damage (an attacker standing as a mover or as another
   class, or none), in a network game or out of one as a server or client, with the difficulty's change and the
   invulnerability flag drawn; the random seed, the answers, the shot after, the vehicle and the pilots, and the stand-ins'
-  logs (the hit chunk, the crew's injury, the type's `handleDestruction`, which may disable or destroy the vehicle) are
-  compared. `MechWarrior::injure` is stood in for on both sides, the difficulty's change is the identity; `Mover::calcAttackChance`
+  logs (the hit chunk, the type's `handleDestruction`, which may disable or destroy the vehicle) are
+  compared. `MechWarrior::injure` runs real on both sides (MC1-133), the difficulty's change is the identity; `Mover::calcAttackChance`
   runs for real on both, with the difficulty, skills, range classes, fire modifiers and frame length drawn. It counts each basic block of the functions in the original and fails when one not listed in
   `NOT_REACHED` is not run. Not drawn, each in the bounds test: a hit location outside the five, an engine item of 0xff,
   an attacker mover with no crew, a damage past 255 (the shot's `init` Assert).

@@ -81,7 +81,6 @@ struct World {
     assertHooks = savedAsserts;
     homeTeam = savedHome;
     delete home;
-    warriorHooks.injure = nullptr;
     cache.destroy();
     sys.destroy();
   }

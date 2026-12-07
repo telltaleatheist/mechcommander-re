@@ -1618,6 +1618,26 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
 - A shot whose effect can't be made (no effect object, or, for a shot another machine sent, 200 effects already in
   flight) still sets off a mine on the tile where it lands.
 
+## How a BattleMech takes damage (MC1-133)
+
+- A hit from straight in front or behind marks the mech hit from that side; a hit from within a degree of square on
+  the side (between 90 and 91 degrees off the torso) marks neither.
+- Two or more points of damage on the head wound the pilot.
+- CASE keeps exploding ammunition from spreading: what's left of an internal blast goes out the location's rear
+  armor instead of on into the next location.
+- A head, arm or leg that rolls the worst critical (97 or more of 100) is blown off at once; a torso takes three
+  critical hits instead.
+- A center torso destroyed by its very first hit destroys the mech outright. Otherwise a lost center torso only
+  disables the mech (it can be salvaged), unless the engine was knocked out less than 5 seconds before: then the
+  mech is destroyed.
+- A cockpit hit wounds the pilot by 6 (out of the fight) with no chance to eject; an exploding ammunition bin wounds
+  the pilot by 2 and the pilot may eject.
+- An ammunition explosion does at most 254 points.
+- The disc's gyroscopes are whole at 1 point, so a gyroscope is either fine or destroyed: the "damaged gyroscope"
+  penalty to piloting (30) never applies.
+- The game's parts list has no jammer, so the jammer code never runs.
+- An ejecting pilot's parachute flies off 1000 meters one way, 1000 the other and 300 up from the mech.
+
 ## Cluster sizes that can't be changed
 
 `gamesys.fit` has `ClusterSizeSRM` and `ClusterSizeLRM` (the shipped file says 1 and 5). The game reads them and then

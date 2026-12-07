@@ -89,7 +89,7 @@ SIGNATURES = {
     'probe_bm_set_body': ([P, I32, ctypes.c_char_p], None), 'probe_bm_spaces': ([P, I32], U32),
     'probe_bm_crit': ([P, I32, ctypes.c_char_p], I32), 'probe_bm_set_crit': ([P, I32, ctypes.c_char_p], None),
     'probe_bm_armor_bytes': ([P, ctypes.c_char_p], I32), 'probe_bm_set_armor_bytes': ([P, ctypes.c_char_p], None),
-    'probe_bm_armor': ([P, I32, ctypes.c_float, I32], None), 'probe_bm_hooks': ([], None),
+    'probe_bm_armor': ([P, I32, ctypes.c_float, I32], None), 'probe_bm_hooks': ([], None), 'probe_bm_hit_stand_in': ([P], None),
     'probe_bm_unhook': ([], None), 'probe_bm_log': ([PU64, I32], I32),
     'probe_bm_write': ([P, ctypes.c_char_p], I32), 'probe_bm_call': ([P, I32, PU64, PU64], I32),
 }
@@ -469,6 +469,8 @@ class Mechs(GVehicles):
         a = self.create(ident, what)
         if not a:
             return 0
+        # (the port's mech takes the probe's stand-ins' vtable: each the real function until turned on)
+        self.probe.probe_bm_hit_stand_in(self.o2p[a])
         self.compare_log(what)
         self.compare_elog(what)
         self.elementals.append(a)

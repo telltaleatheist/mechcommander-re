@@ -47,14 +47,9 @@ struct NoHitVehicle : GroundVehicle {
 std::vector<std::pair<Mover*, void*>> swappedVptrs;
 }  // namespace
 
-// The stand-ins, each call logged as (kind, words...): 30 a crew
-// member's injure (pilot, damage, flag), 13 the type's handleDestruction (collidee, collider).
+// The stand-ins, each call logged as (kind, words...): 13 the type's handleDestruction (collidee, collider).
 PROBE void probe_gh_hooks() {
   ghLog.clear();
-  warriorHooks.injure = [](MechWarrior* pilot, float damage, int32_t flag) -> int32_t {
-    ghLog.insert(ghLog.end(), {30, ptr(pilot), bits(damage), uint32_t(flag)});
-    return 0;
-  };
   weaponChunkHooks.applyDifficultyWeapon = [](float damage, int32_t) { return damage; };  // (the original's stood in alike)
 }
 PROBE void probe_gh_network(int32_t on, int32_t server) {
@@ -64,7 +59,6 @@ PROBE void probe_gh_network(int32_t on, int32_t server) {
 // What the stand-in handleDestruction does to the vehicle's status (0 nothing, 1 disables it, 2 destroys it).
 PROBE void probe_gh_disables(int32_t status) { ghDisables = status; }
 PROBE void probe_gh_unhook() {
-  warriorHooks.injure = nullptr;
   weaponChunkHooks.applyDifficultyWeapon = nullptr;
 }
 PROBE int32_t probe_gh_log(uint64_t* out, int32_t cap) {

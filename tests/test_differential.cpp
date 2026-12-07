@@ -164,6 +164,7 @@ TEST(diff_mechnet) { EXPECT(run_script("test_mechnet.py")); }
 TEST(diff_mechupdate) { EXPECT(run_script("test_mechupdate.py")); }
 TEST(diff_mechrender) { EXPECT(run_script("test_mechrender.py")); }
 TEST(diff_mechfire) { EXPECT(run_script("test_mechfire.py")); }
+TEST(diff_mechhits) { EXPECT(run_script("test_mechhits.py")); }
 TEST(diff_gvmove) { EXPECT(run_script("test_gvmove.py")); }
 TEST(diff_gvnet) { EXPECT(run_script("test_gvnet.py")); }
 TEST(diff_gvhits) { EXPECT(run_script("test_gvhits.py")); }

@@ -81,18 +81,8 @@ struct MechCriticalSpace {
 
 class BattleMech;
 struct BattleMechHooks {
-  // BattleMech::hitInventoryItem (0x0067e800, slot +0x308; MC1-133). Unset: Mover's, 0.
-  int32_t (*hitInventoryItem)(BattleMech* mech, int32_t item, int amount) = nullptr;
-  // BattleMech::pilotingCheck (0x00678660, slot +0x1ec). Unset: none.
-  void (*pilotingCheck)(BattleMech* mech, uint32_t roll, float modifier) = nullptr;
-  // BattleMech::handleWeaponHit (0x0067f940, slot +0x5c). Unset: GameObject's, 0.
-  int32_t (*handleWeaponHit)(BattleMech* mech, _WeaponShotInfo* shot, int32_t addChunk) = nullptr;
   // Jet::setOwner (0x00672f60). Unset: none.
   void (*setJetOwner)(GameObject* jet, BaseObject* owner) = nullptr;
-  // BattleMech::handleCriticalHit (0x0067f080, slot +0x378; MC1-133). Unset: none.
-  void (*handleCriticalHit)(BattleMech* mech, int32_t location, int32_t critical) = nullptr;
-  // BattleMech::handleEjection (0x0067e6a0, slot +0x360; MC1-133). Unset: Mover's, 0.
-  int32_t (*handleEjection)(BattleMech* mech) = nullptr;
   // Jet::update (0x00672b20, slot +0x18). Unset: the object's own.
   int32_t (*updateJet)(GameObject* jet) = nullptr;
 };
@@ -194,10 +184,10 @@ class BattleMech : public Mover {
   // +0x120 MCX.EXE 2.99.7.2601 @ 0x00682a80 ?isCaptureable@BattleMech@@UAEHXZ (BattleMech::isCaptureable)
   int32_t isCaptureable() override;
   int32_t calcCV(int maximum) override;     // +0x268
-  // +0x308: BattleMech's own is MC1-133's (0x0067e800); until then battleMechHooks'.
-  int32_t hitInventoryItem(int32_t item, int amount) override {
-    return battleMechHooks.hitInventoryItem != nullptr ? battleMechHooks.hitInventoryItem(this, item, amount) : 0;
-  }
+  int32_t hitInventoryItem(int32_t item, int noEffects) override;     // +0x308
+  void destroyBodyLocation(int32_t location) override;                 // +0x318
+  void calcCriticalHit(int32_t location) override;                     // +0x31c
+  int32_t injureBodyLocation(int32_t location, float damage) override;  // +0x320
   // +0x334 MCX.EXE 2.99.7.2601 @ 0x00678820 ?canPowerUp@BattleMech@@UAEHXZ (BattleMech::canPowerUp)
   int32_t canPowerUp() override { return 1; }
   // +0x338 MCX.EXE 2.99.7.2601 @ 0x00676940 ?canMove@BattleMech@@UAEHXZ (BattleMech::canMove)
@@ -211,10 +201,7 @@ class BattleMech : public Mover {
   virtual float getWeaponHeat(int32_t item);  // +0x370
   // MCX.EXE 2.99.7.2601 @ 0x0067a990 ?netUpdateMovement@BattleMech@@UAEXXZ (BattleMech::netUpdateMovement)
   virtual void netUpdateMovement();  // +0x374
-  // +0x378 0x0067f080 ?handleCriticalHit@BattleMech@@UAEXJJ@Z: battleMechHooks'.
-  virtual void handleCriticalHit(int32_t location, int32_t critical) {
-    if (battleMechHooks.handleCriticalHit != nullptr) battleMechHooks.handleCriticalHit(this, location, critical);
-  }
+  virtual void handleCriticalHit(int32_t location, int32_t critical);  // +0x378
   virtual float calcMaxTargetDamage();        // +0x380
   int32_t calcHitLocation(GameObject* attacker, int32_t weapon, int32_t source, int32_t type) override;  // +0x50
   float relFacingTo(vector_3d goal, int32_t hitLocation) override;  // +0xe8
@@ -229,15 +216,15 @@ class BattleMech : public Mover {
   // 0x0067e3d0's ST0.
   double attackChanceExact(GameObject* target, int32_t aimLocation, int32_t weapon, float modifiers,
                            int32_t* rangeClass, vector_3d* targetPoint);
-  // +0x5c 0x0067f940 ?handleWeaponHit@BattleMech@@UAEJPAU_WeaponShotInfo@@H@Z: battleMechHooks'.
-  int32_t handleWeaponHit(_WeaponShotInfo* shot, int32_t addChunk) override {
-    return battleMechHooks.handleWeaponHit != nullptr ? battleMechHooks.handleWeaponHit(this, shot, addChunk)
-                                                      : GameObject::handleWeaponHit(shot, addChunk);
-  }
-  // +0x360 0x0067e6a0 ?handleEjection@BattleMech@@UAEJXZ: battleMechHooks'.
-  int32_t handleEjection() override {
-    return battleMechHooks.handleEjection != nullptr ? battleMechHooks.handleEjection(this) : Mover::handleEjection();
-  }
+  int32_t handleWeaponHit(_WeaponShotInfo* shot, int32_t addChunk) override;  // +0x5c
+  int32_t handleEjection() override;                                         // +0x360
+  float relViewFacingTo(vector_3d goal) override;                            // +0xec
+  float weaponLocked(int32_t weapon, vector_3d goal) override;               // +0x290
+  int32_t isWeaponWorking(int32_t itemIndex) override;                       // +0x2d0
+  float getTotalEffectiveness() override;                                    // +0x274
+  void pilotingCheck(uint32_t flags, float) override;                        // +0x1ec
+  // MCX.EXE 2.99.7.2601 @ 0x0067e580 ?transferHitLocation@BattleMech@@QAEJJ@Z (BattleMech::transferHitLocation)
+  int32_t transferHitLocation(int32_t location);
   int32_t updateCriticalHitChunks(int32_t which) override;  // +0x248
   int32_t buildStatusChunk() override;                      // +0x254
   int32_t handleStatusChunk(int32_t, uint32_t word) override;  // +0x258
@@ -284,10 +271,6 @@ class BattleMech : public Mover {
   void createJumpFX();
   // MCX.EXE 2.99.7.2601 @ 0x0067b1b0 ?endJumpFX@BattleMech@@QAEXXZ (BattleMech::endJumpFX)
   void endJumpFX();
-  // +0x1ec 0x00678660 ?pilotingCheck@BattleMech@@UAEXKM@Z: battleMechHooks'.
-  void pilotingCheck(uint32_t roll, float modifier) {
-    if (battleMechHooks.pilotingCheck != nullptr) battleMechHooks.pilotingCheck(this, roll, modifier);
-  }
 
   // MCX.EXE 2.99.7.2601 @ 0x006785b0 ?calcLegStatus@BattleMech@@QAEJXZ (BattleMech::calcLegStatus)
   int32_t calcLegStatus();

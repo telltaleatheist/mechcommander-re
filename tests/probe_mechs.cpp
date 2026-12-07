@@ -73,14 +73,47 @@ std::vector<uint32_t> jetPool;
 size_t jetNext = 0;
 GameObject* (*createBefore)(ObjectType*) = nullptr;
 int32_t hitAnswer = -1;
-bool hitStandIn = false;
-// calcHitLocation's stand-in while the jump hooks are on: logged (75, the mech, the weapon, the source), the answer
-// the test's.
+bool hitStandIn = false, jumpStandIn = false, inventoryStandIn = false, netStandIn = false;
+uint64_t floatBits(float f) {
+  uint32_t u;
+  std::memcpy(&u, &f, 4);
+  return u;
+}
+// Every test mech's vtable (make_mech's): each stand-in the real function until its probe turns it on.
+// hitInventoryItem's (probe_bm_hooks): logged (70, the mech, the item, the amount), 0 back. The jump hooks'
+// (probe_bm_jump_hooks): calcHitLocation (75, the mech, the weapon, the source; the test's answer; off again at
+// probe_bm_jump_unhook), pilotingCheck (72, the mech, the roll, the modifier), handleWeaponHit (76, the mech, the
+// damage, the location; 77, the mech, the cause, the chunk flag; 0 back; both on until probe_bm_unhook). The network's (probe_bm_net_hooks): handleCriticalHit (81, the mech, the location,
+// the critical), handleEjection (82, the mech; 0 back).
 struct HitStandInMech : BattleMech {
   int32_t calcHitLocation(GameObject* attacker, int32_t weapon, int32_t source, int32_t type) override {
     if (!hitStandIn) return BattleMech::calcHitLocation(attacker, weapon, source, type);
     bmLog.insert(bmLog.end(), {75, reinterpret_cast<uint64_t>(this), uint32_t(weapon), uint32_t(source)});
     return hitAnswer;
+  }
+  int32_t hitInventoryItem(int32_t item, int amount) override {
+    if (!inventoryStandIn) return BattleMech::hitInventoryItem(item, amount);
+    bmLog.insert(bmLog.end(), {70, reinterpret_cast<uint64_t>(this), uint64_t(uint32_t(item)), uint64_t(uint32_t(amount))});
+    return 0;
+  }
+  void pilotingCheck(uint32_t roll, float modifier) override {
+    if (!jumpStandIn) return BattleMech::pilotingCheck(roll, modifier);
+    bmLog.insert(bmLog.end(), {72, reinterpret_cast<uint64_t>(this), roll, floatBits(modifier)});
+  }
+  int32_t handleWeaponHit(_WeaponShotInfo* shot, int32_t addChunk) override {
+    if (!jumpStandIn) return BattleMech::handleWeaponHit(shot, addChunk);
+    bmLog.insert(bmLog.end(), {76, reinterpret_cast<uint64_t>(this), floatBits(shot->damage), uint32_t(shot->hitLocation)});
+    bmLog.insert(bmLog.end(), {77, reinterpret_cast<uint64_t>(this), uint32_t(shot->masterId), uint32_t(addChunk)});
+    return 0;
+  }
+  void handleCriticalHit(int32_t location, int32_t critical) override {
+    if (!netStandIn) return BattleMech::handleCriticalHit(location, critical);
+    bmLog.insert(bmLog.end(), {81, reinterpret_cast<uint64_t>(this), uint32_t(location), uint32_t(critical)});
+  }
+  int32_t handleEjection() override {
+    if (!netStandIn) return BattleMech::handleEjection();
+    bmLog.insert(bmLog.end(), {82, reinterpret_cast<uint64_t>(this), 0, 0});
+    return 0;
   }
 };
 ProbeJet* makeJet(uint32_t twin) {
@@ -259,39 +292,24 @@ PROBE void probe_bm_armor(BattleMech* m, int32_t k, float cur, int32_t maximum) 
   plate->max = uint8_t(maximum);
 }
 
-// hitInventoryItem through battleMechHooks, logged (70, the mech, the item, the amount); 0 back.
-PROBE void probe_bm_hooks() {
-  battleMechHooks.hitInventoryItem = [](BattleMech* m, int32_t item, int amount) {
-    bmLog.insert(bmLog.end(), {70, reinterpret_cast<uint64_t>(m), uint64_t(uint32_t(item)), uint64_t(uint32_t(amount))});
-    return 0;
-  };
-}
+// hitInventoryItem's stand-in on (HitStandInMech).
+PROBE void probe_bm_hooks() { inventoryStandIn = true; }
 PROBE void probe_bm_unhook() {
   battleMechHooks = BattleMechHooks{};
-  hitStandIn = false;
+  hitStandIn = jumpStandIn = inventoryStandIn = netStandIn = false;
 }
-// The jump's and the mines' hooks, each logged: pilotingCheck (72, the mech, the roll, the modifier), Jet::setOwner
-// (74, the owner, the jet's twin), calcHitLocation (75, the mech, the weapon, the source; hit back), handleWeaponHit
-// (76, the mech, the damage, the location; 77, the mech, the cause, the chunk flag), a mine chunk (78, the row, the
-// column, the side, size and kind), a mech type's handleCollision (79, the collidee; 80, the collider), answering 0; a
-// Jet's delete (73, its twin).
+// The jump's and the mines' stand-ins, each logged: HitStandInMech's (72, 75, 76, 77), Jet::setOwner (74, the owner,
+// the jet's twin), a mine chunk (78, the row, the column, the side, size and kind), a mech type's handleCollision
+// (79, the collidee; 80, the collider), answering 0; a Jet's delete (73, its twin).
 // The JetType's instances: ProbeJets, their twins the pool's in turn; other types as before.
 PROBE void probe_bm_jump_hooks(const uint32_t* pool, int32_t n, int32_t hit) {
   jetPool.assign(pool, pool + n);
   jetNext = 0;
   hitAnswer = hit;
-  battleMechHooks.pilotingCheck = [](BattleMech* m, uint32_t roll, float modifier) {
-    bmLog.insert(bmLog.end(), {72, reinterpret_cast<uint64_t>(m), roll, bits(modifier)});
-  };
   battleMechHooks.setJetOwner = [](GameObject* jet, BaseObject* owner) {
     bmLog.insert(bmLog.end(), {74, reinterpret_cast<uint64_t>(owner), twinOf(jet), 0});
   };
-  hitStandIn = true;
-  battleMechHooks.handleWeaponHit = [](BattleMech* m, _WeaponShotInfo* shot, int32_t addChunk) {
-    bmLog.insert(bmLog.end(), {76, reinterpret_cast<uint64_t>(m), bits(shot->damage), uint32_t(shot->hitLocation)});
-    bmLog.insert(bmLog.end(), {77, reinterpret_cast<uint64_t>(m), uint32_t(shot->masterId), uint32_t(addChunk)});
-    return 0;
-  };
+  hitStandIn = jumpStandIn = true;
   artilleryHooks.addMineChunk = [](int32_t row, int32_t col, int32_t side, int32_t size, int32_t kind) {
     bmLog.insert(bmLog.end(), {78, uint32_t(row), uint32_t(col), uint32_t(side * 256 + size * 16 + kind)});
   };
@@ -308,8 +326,7 @@ PROBE uint32_t probe_bm_heights_twin(const float* table) {
   auto it = heightTwins.find(table);
   return it != heightTwins.end() ? it->second : 0;
 }
-// The network's hooks, each logged: handleCriticalHit (81, the mech, the location, the critical), handleEjection
-// (82, the mech), DebugStatusChunk (83 and 84 the first chunk's words, 85 and 86 the second's: field04, field08,
+// The network's stand-ins, each logged: HitStandInMech's (81, 82), DebugStatusChunk (83 and 84 the first chunk's words, 85 and 86 the second's: field04, field08,
 // field0c; field1a and field1c, field20, field24); the roster's size MPlayer answers.
 namespace {
 int32_t bmRoster = 0;
@@ -320,21 +337,14 @@ void statusWords(uint64_t first, const StatusChunk* c) {
 }
 }  // namespace
 PROBE void probe_bm_net_hooks() {
-  battleMechHooks.handleCriticalHit = [](BattleMech* m, int32_t location, int32_t critical) {
-    bmLog.insert(bmLog.end(), {81, reinterpret_cast<uint64_t>(m), uint32_t(location), uint32_t(critical)});
-  };
-  battleMechHooks.handleEjection = [](BattleMech* m) -> int32_t {
-    bmLog.insert(bmLog.end(), {82, reinterpret_cast<uint64_t>(m), 0, 0});
-    return 0;
-  };
+  netStandIn = true;
   statusChunkHooks.debugStatusChunk = [](StatusChunk* a, StatusChunk* b) {
     statusWords(83, a);
     statusWords(85, b);
   };
 }
 PROBE void probe_bm_net_unhook() {
-  battleMechHooks.handleCriticalHit = nullptr;
-  battleMechHooks.handleEjection = nullptr;
+  netStandIn = false;
   statusChunkHooks.debugStatusChunk = statusChunkDebug;
 }
 PROBE void probe_bm_roster(int32_t n) {

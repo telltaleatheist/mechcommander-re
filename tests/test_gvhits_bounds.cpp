@@ -79,7 +79,6 @@ struct World {
     assertHooks = savedAsserts;
     homeTeam = savedHome;
     delete home;
-    warriorHooks.injure = nullptr;
     cache.destroy();
     sys.destroy();
   }
@@ -190,7 +189,6 @@ TEST(gvhits_critical_hits_with_no_pilot_or_item) {
   World world;
   GroundVehicleType type;
   GroundVehicle* v = newVehicle(&type);
-  warriorHooks.injure = [](MechWarrior*, float, int32_t) -> int32_t { return 0; };
   for (int32_t entry = 0; entry < 11; ++entry) {
     CriticalTable table(entry);
     int32_t critical = -1;

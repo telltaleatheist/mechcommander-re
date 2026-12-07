@@ -18,6 +18,7 @@
 #include "Object/comndr.h"
 #include "Object/team.h"
 #include "Vfx/vfx.h"
+#include "crt/assert.h"
 #include "crt/fixed.h"
 #include "gui/afont.h"
 #include "gui/aobject.h"
@@ -29,6 +30,7 @@
 #include "Object/explode.h"
 #include "Object/object.h"
 #include "Object/objque.h"
+#include "Object/prjlase.h"
 #include "Object/bridge.h"
 #include "Object/wchunk.h"
 #include "Terrain/terrain.h"
@@ -54,6 +56,7 @@
 #include "Object/team.h"
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
+#include "abl/abldbug.h"
 #include "ai/move.h"
 #include "crt/ftol.h"
 #include "crt/x87cmp.h"
@@ -77,6 +80,9 @@ BattleMechHooks battleMechHooks;
 const int8_t MechStateByGesture[28] = {0, 1, 1, 2, 2, 2, 2, 3, 3, 4, 4, 5, 2, 2,
                                        8, 7, 8, 7, 8, 7, 6, 7, 7, 7, 8, 0, 0, 0};
 const int32_t MechHitSectionTable[5] = {1, 1, 0, 2, 1};  // 0x00790bfc
+int8_t CriticalHitTable[4] = {58, 83, 97, 100};                     // 0x00790d54
+int8_t MechTransferHitTable[8] = {1, -1, 1, 1, 2, 3, 2, 3};             // 0x00790e18
+int8_t MechArmorToBodyLocation[11] = {0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3};  // 0x00790e20
 const int8_t MechHitLocationTable[12][11] = {  // 0x00790d94
     {30, 20, 25, 25, 0, 0, 0, 0, 0, 0, 0},  {30, 0, 0, 0, 0, 0, 0, 0, 20, 25, 25},
     {20, 15, 25, 0, 0, 0, 0, 0, 15, 25, 0},  {20, 15, 0, 25, 0, 0, 0, 0, 15, 0, 25},
@@ -3408,3 +3414,470 @@ int32_t BattleMech::handleWeaponFire(int32_t weapon, GameObject* target, vector_
   return 0;
 }
 
+
+// ---- Damage. docs/mechs.md, "Damage, criticals and ejection".
+
+namespace {
+
+constexpr int32_t kArmorLocations = 11;
+
+bool isMoverClass(const GameObject* object) {
+  const int32_t cls = object->objectClass;
+  return cls == 2 || cls == 3 || cls == 4 || cls == 8;
+}
+
+// 0x67fb94, 0x67fd1c, 0x67fdd9: the rest of a hit passed on, sent on by a network game's server, dropped by a client.
+void passHitOn(BattleMech* mech, _WeaponShotInfo* rest) {
+  if (networkGame()) {
+    if (isNetworkServer()) mech->handleWeaponHit(rest, 1);
+  } else {
+    mech->handleWeaponHit(rest, 0);
+  }
+}
+
+// 0x67fc83, 0x67fd71: the rear plate behind a body location (the center torso's for the head and center torso).
+int32_t rearPlate(int32_t bodyLocation) {
+  if (bodyLocation < 2 || bodyLocation > 7) return 8;
+  return (bodyLocation & 1) == 0 ? 9 : 10;
+}
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x00676910 ?relViewFacingTo@BattleMech@@UAEMVvector_3d@@@Z (BattleMech::relViewFacingTo)
+float BattleMech::relViewFacingTo(vector_3d goal) { return relFacingTo(goal, 1); }
+
+// MCX.EXE 2.99.7.2601 @ 0x0067f900 ?weaponLocked@BattleMech@@UAEMJVvector_3d@@@Z (BattleMech::weaponLocked)
+float BattleMech::weaponLocked(int32_t weapon, vector_3d goal) { return relFacingTo(goal, inventory[weapon].field14); }
+
+// MCX.EXE 2.99.7.2601 @ 0x00682e10 ?isWeaponWorking@BattleMech@@UAEHJ@Z (BattleMech::isWeaponWorking)
+int32_t BattleMech::isWeaponWorking(int32_t itemIndex) {
+  if (inventory[itemIndex].broken != 0) return 0;
+  return getWeaponShots(itemIndex) != 0 ? 1 : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00682e50 ?getTotalEffectiveness@BattleMech@@UAEMXZ (BattleMech::getTotalEffectiveness)
+// FIX (A): no pilot reads as unwounded (0x682fb9 reads through null). docs/fixes.md.
+float BattleMech::getTotalEffectiveness() {
+  static const float kWounds[7] = {1.0f, 0.95f, 0.85f, 0.75f, 0.5f, 0.3f, 0.0f};
+  const float weapons = float(double(weaponEffectiveness) / double(maxWeaponEffectiveness));
+  float effectiveness = 0.0f;
+  if (isDestroyed() == 0 && isDisabled() == 0) {
+    const auto* a = static_cast<const MoverArmorLocation*>(armor);
+    const float head = float(double(a[0].cur) / double(a[0].max) * 0.6 + 0.4);
+    double centerCur = a[1].cur, centerMax = a[1].max;
+    if (a[1].cur > a[8].cur) centerCur = a[8].cur, centerMax = a[8].max;  // 0x682ebc
+    const float arms = float((double(a[5].cur) + double(a[4].cur)) / double(int32_t(a[5].max) + int32_t(a[4].max)));
+    const double sides = (double(a[10].cur) + double(a[9].cur) + double(a[3].cur) + double(a[2].cur)) /
+                         double(int32_t(a[9].max) + a[10].max + a[3].max + a[2].max);
+    const double torso = sides * 0.25 + 0.75;
+    const double center = (centerCur / centerMax + 1.0) * 0.5;
+    effectiveness = float(torso * center * (double(arms) * 0.4 + 0.6) * (double(arms) * 0.25 + 0.75) * double(head));
+  }
+  int32_t wounded = 0;
+  if (MechWarrior* crew = getPilot()) wounded = int16_t(crt_ftol(std::floor(double(crew->wounds))));
+  if (uint32_t(wounded) > 6) wounded = 6;
+  return float(double(kWounds[wounded]) * double(effectiveness) * double(weapons));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00678660 ?pilotingCheck@BattleMech@@UAEXKM@Z (BattleMech::pilotingCheck)
+// FIX (A): no pilot, no check (0x67876c reads through null). docs/fixes.md.
+void BattleMech::pilotingCheck(uint32_t flags, float) {
+  if (networkClient()) return;
+  if (field1a8 != 0) return;
+  double roll = double(RandomNumber(100));
+  if ((flags & 2) != 0) roll += 20.0;
+  const auto gone = [](float structure) { return structure == 0.0f || std::isnan(structure); };  // 0x6786be: C3
+  if (gone(body[7].curStructure) || gone(body[6].curStructure)) roll += 100.0;
+  const MoverInventoryItem& gyroItem = inventory[gyro];
+  if (gyroItem.health == 0)
+    roll += 100.0;
+  else if (int32_t(gyroItem.health) < MasterComponentList[gyroItem.masterId].health)
+    roll += 30.0;
+  if (inventory[legActuator[0]].health == 0) roll += 10.0;
+  if (inventory[legActuator[1]].health == 0) roll += 10.0;
+  MechWarrior* crew = pilot;
+  if (crew == nullptr) return;
+  const int32_t skill = (flags & 1) != 0 ? 1 : 0;
+  const int32_t target = skill == 1 ? int32_t(crew->skills[1]) + PilotJumpMod : int32_t(crew->skills[0]);
+  const int32_t failed = roll < double(target) ? 0 : 1;
+  field1a8 = failed;
+  const double tried = double(SkillTry[skill]) + double(crew->skillPoints[skill]);
+  crew->skillPoints[skill] = float(tried);
+  if (failed == 0) crew->skillPoints[skill] = float(tried + double(SkillSuccess[skill]));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067e580 ?transferHitLocation@BattleMech@@QAEJJ@Z (BattleMech::transferHitLocation)
+// FIX (A): a location outside the table answers -1, no hit (the original reads the bytes after it). docs/fixes.md.
+int32_t BattleMech::transferHitLocation(int32_t location) {
+  if (location < 0 || location >= 8) {
+    crt_assert("(hitLocation >= 0) && (hitLocation < NUM_MECH_BODY_LOCATIONS)", "L:\\mcx\\Object\\Mech.cpp", 0x1879);
+    return -1;
+  }
+  return MechTransferHitTable[location];
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067e6a0 ?handleEjection@BattleMech@@UAEHXZ (BattleMech::handleEjection)
+// FIX (A): no home team counts as an enemy (0x67e7c4 reads through null). docs/fixes.md.
+int32_t BattleMech::handleEjection() {
+  if (pilot == nullptr) return 1;
+  if (pilot->field34 != 0 && pilot->field34 != 1) return 1;
+  getPilot()->eject();
+  field790 = 1;
+  destroyBodyLocation(0);
+  if (GameObject* chute = createObject(0x1e4)) {
+    const uint32_t hotSpot = static_cast<BattleMechType*>(objectType)->numWeapons + 1;
+    vector_3d at = getPositionFromHS(hotSpot);
+    chute->setPosition(at);
+    at.x = float(double(at.x) - 1000.0);
+    at.y = float(double(at.y) + 1000.0);
+    at.z = float(double(at.z) + 300.0);
+    static_cast<ProjectileLaser*>(chute)->connect(this, at, nullptr, int32_t(hotSpot));
+    addToFirstList(chute);
+  }
+  disable(3);
+  if (elementalHooks.removeMech) elementalHooks.removeMech(partId);
+  if (homeTeam != nullptr && alignment == homeTeam->alignment)
+    friendlyDestroyed = 1;
+  else
+    enemyDestroyed = 1;
+  return 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067e800 ?hitInventoryItem@BattleMech@@UAEHJH@Z (BattleMech::hitInventoryItem)
+// FIX (A): an item outside the inventory is not hit; a CASE item placed nowhere marks no location; a missing pilot
+// or a non-mover attacker prints "(null)" and "???" (the original reads through them). docs/fixes.md.
+int32_t BattleMech::hitInventoryItem(int32_t itemIndex, int noEffects) {
+  if (itemIndex < 0 || itemIndex >= numOther + numWeapons + numAmmos) return 0;
+  MoverInventoryItem& item = inventory[itemIndex];
+  --item.health;
+  const uint8_t masterId = item.masterId;
+  const uint32_t where = item.field14;
+  if (GameSystemWindow != nullptr && noEffects == 0 && where <= 7) {
+    static const char* const kNames[8] = {"HEAD", "CTORSO", "LTORSO", "RTORSO", "LARM", "RARM", "LLEG", "RLEG"};
+    const auto* a = static_cast<const MoverArmorLocation*>(armor);
+    bool intact;
+    switch (where) {  // 0x67e89a
+      case 1: intact = a[1].cur > 0.0f && a[8].cur > 0.0f; break;
+      case 2: intact = a[2].cur > 0.0f && a[9].cur > 0.0f; break;
+      case 3: intact = a[3].cur > 0.0f && a[10].cur > 0.0f; break;
+      default: intact = a[where].cur > 0.0f; break;
+    }
+    if (intact) {
+      char line[212];
+      GameSystemWindow->print(const_cast<char*>(""));
+      GameSystemWindow->print(const_cast<char*>("***********************************"));
+      const char* crewName = pilot != nullptr ? pilot->name : nullptr;
+      std::snprintf(line, sizeof line, "INTERNAL COMPONENT HIT: %s (%s)", ifaceName ? ifaceName : "(null)",
+                    crewName ? crewName : "(null)");
+      GameSystemWindow->print(line);
+      const char* by = "???";
+      if (BadGuy != nullptr) {
+        const char* name = isMoverClass(BadGuy) ? static_cast<Mover*>(BadGuy)->ifaceName : "???";
+        by = name != nullptr ? name : "(null)";
+      }
+      std::snprintf(line, sizeof line, "%s in %s by %s", MasterComponentList[masterId].name, kNames[where], by);
+      GameSystemWindow->print(line);
+    }
+  }
+  const int32_t form = MasterComponentList[masterId].form;
+  if (form == COMPONENT_FORM_ACTUATOR || form == COMPONENT_FORM_GYROSCOPE) pilotingCheck(0, 0.0f);
+  if (getInventoryDamage(itemIndex) == MasterComponentList[masterId].disableLevel) {
+    item.broken = 1;
+    uint32_t hotSpot = 1;
+    switch (form) {  // 0x67ea71
+      case COMPONENT_FORM_SIMPLE:
+      case COMPONENT_FORM_COCKPIT: hotSpot = 2; break;
+      case COMPONENT_FORM_SENSOR:
+        if (sensor != nullptr) sensor->disable();
+        break;
+      case COMPONENT_FORM_ACTUATOR: hotSpot = 0; break;
+      case COMPONENT_FORM_ENGINE:
+        field170 = float(double(events.scenarioTime) + 5.0);
+        disable(1);
+        break;
+      case COMPONENT_FORM_WEAPON:
+      case COMPONENT_FORM_WEAPON_ENERGY:
+      case COMPONENT_FORM_WEAPON_BALLISTIC:
+      case COMPONENT_FORM_WEAPON_MISSILE:
+        calcWeaponEffectiveness(0);
+        if (uint32_t(itemIndex) == longRangeWeapon || uint32_t(itemIndex) == shortRangeWeapon) calcLongestRangeWeapon();
+        calcOptimalRange(nullptr);
+        hotSpot = 0;
+        break;
+      case COMPONENT_FORM_CASE:
+        if (where < 8) caseOf(body[where]) = 0;
+        break;
+      case COMPONENT_FORM_ECM:
+        team->removeECM(ecm);
+        ecm = nullptr;
+        break;
+      case COMPONENT_FORM_JAMMER:
+        team->removeJammer(jammer);
+        jammer = nullptr;
+        break;
+      default: break;
+    }
+    if (noEffects == 0) {
+      if (useSound != 0 && soundSystem != nullptr) soundSystem->playDigitalSample(0x13, 1, this, 0, 0);
+      const uint32_t weaponSpots = static_cast<BattleMechType*>(objectType)->numWeapons;
+      if (GameObject* sparks = createObject(0x3f)) {
+        sparks->setPosition(getPositionFromHS(weaponSpots + hotSpot));
+        addToFirstList(sparks);
+      }
+      for (int32_t i = 0; i < 4; ++i) {
+        if (smoke[i] != nullptr) continue;
+        smoke[i] = createObject(0x1c2);
+        smokeHotSpot[i] = uint32_t(RandomNumber(int32_t(weaponSpots)));
+        smokeTime[i] = 15.0f;
+        break;
+      }
+    }
+  }
+  if (inventory[itemIndex].health == 0) {
+    switch (form) {  // 0x67ec42
+      case COMPONENT_FORM_COCKPIT:
+        if (pilot != nullptr) pilot->injure(6.0f, 0);
+        break;
+      case COMPONENT_FORM_ACTUATOR:
+        if (where == 6 || where == 7) pilotingCheck(0, 100.0f);
+        break;
+      case COMPONENT_FORM_AMMO: ammoExplosion(itemIndex); break;
+      default: break;
+    }
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067ed10 ?destroyBodyLocation@BattleMech@@UAEXJ@Z (BattleMech::destroyBodyLocation)
+// FIX (A): no pilot, no alarm (0x67ee0f calls through null). docs/fixes.md.
+void BattleMech::destroyBodyLocation(int32_t location) {
+  MoverBodyLocation& part = body[location];
+  if (part.state == 2) return;
+  part.curStructure = 0.0f;
+  part.state = 2;
+  if (location == 6 || location == 7) {
+    calcLegStatus();
+    pilotingCheck(0, 100.0f);
+  } else if (location == 1) {
+    calcTorsoStatus();
+  }
+  for (int32_t i = 0; i < NumLocationCriticalSpaces[location]; ++i) {
+    MechCriticalSpace& space = static_cast<MechCriticalSpace*>(body[location].data)[i];
+    if (space.field04 != 0 || space.item == 0xff) continue;
+    space.field04 = 1;
+    hitInventoryItem(space.item, 0);
+  }
+  switch (location) {
+    case 1: {
+      const float now = events.scenarioTime;
+      bool disableIt;
+      if (!(now > field8c4))  // 0x67edca
+        disableIt = false;
+      else if (!(field170 > -1.0f))  // 0x67eddd
+        disableIt = true;
+      else
+        disableIt = now > field170;  // 0x67edf0
+      if (disableIt) {
+        disable(0);
+      } else {
+        if (pilot != nullptr) pilot->handleAlarm(6, 0);
+        objectType->handleDestruction(this, nullptr);
+      }
+      break;
+    }
+    case 3: destroyBodyLocation(5); break;
+    case 2: destroyBodyLocation(4); break;
+    case 4: field8d0 = 1; break;
+    case 5: field8d4 = 1; break;
+    default: break;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067ee80 ?calcCriticalHit@BattleMech@@UAEXJ@Z (BattleMech::calcCriticalHit)
+// FIX (A): a roll that runs past the location's spaces hits nothing (0x67effd writes past them). docs/fixes.md.
+void BattleMech::calcCriticalHit(int32_t location) {
+  if (networkClient()) return;
+  if (spacesUsed(body[location]) == 0) return;
+  const int32_t where = MechArmorToBodyLocation[location];
+  const int32_t spaces = NumLocationCriticalSpaces[where];
+  const int32_t roll = RandomNumber(100);
+  int32_t hits;
+  if (roll < CriticalHitTable[0]) return;
+  if (roll < CriticalHitTable[1]) {
+    hits = 1;
+  } else if (roll < CriticalHitTable[2]) {
+    hits = 2;
+  } else if (where >= 1 && where <= 3) {
+    hits = 3;
+  } else {
+    destroyBodyLocation(where);
+    if (networkGame()) addCriticalHitChunk(0, where, 0xf);
+    return;
+  }
+  for (; hits != 0; --hits) {
+    MoverBodyLocation& part = body[where];
+    auto* slots = static_cast<MechCriticalSpace*>(part.data);
+    int32_t pick = RandomNumber(spacesUsed(part));
+    int32_t i = 0;
+    for (; i < spaces; ++i) {
+      const uint8_t held = slots[i].item;
+      const int32_t size = held == 0xff ? 0 : MasterComponentList[inventory[held].masterId].size;
+      if (pick < size) break;
+      pick -= size;
+    }
+    Assert(where >= 0 && where <= 7, uint32_t(where), " Bad bodyLocation in CriticalHit ");
+    Assert(i >= 0 && i < spaces, uint32_t(i), " Bad Critical Hit Space ");
+    if (i >= spaces) continue;
+    slots[i].field04 = 1;
+    hitInventoryItem(slots[i].item, 0);
+    if (networkGame()) addCriticalHitChunk(0, where, i);
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067f080 ?handleCriticalHit@BattleMech@@UAEXJJ@Z (BattleMech::handleCriticalHit)
+// FIX (A): a location or space outside the mech's (a network chunk's) does nothing. docs/fixes.md.
+void BattleMech::handleCriticalHit(int32_t location, int32_t critical) {
+  if (location < 0 || location > 7) return;
+  if (critical == 0xf) {
+    destroyBodyLocation(location);
+    return;
+  }
+  if (critical < 0 || critical >= NumLocationCriticalSpaces[location]) return;
+  hitInventoryItem(static_cast<MechCriticalSpace*>(body[location].data)[critical].item, 0);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067f810 ?injureBodyLocation@BattleMech@@UAEHJM@Z (BattleMech::injureBodyLocation)
+int32_t BattleMech::injureBodyLocation(int32_t location, float damage) {
+  MoverBodyLocation& part = body[location];
+  if (location == 1 && (field8c4 < 0.0f || std::isnan(field8c4))) field8c4 = events.scenarioTime;  // 0x67f839: C0
+  if (damage > part.curStructure)
+    part.curStructure = 0.0f;
+  else
+    part.curStructure = float(double(part.curStructure) - double(damage));
+  if (!(part.curStructure > 0.0f)) {
+    destroyBodyLocation(location);
+    return 1;
+  }
+  part.state = double(part.curStructure) / double(part.maxStructure) > 0.5 ? 0 : 1;
+  if (location == 6 || location == 7)
+    calcLegStatus();
+  else if (location == 1)
+    calcTorsoStatus();
+  calcCriticalHit(location);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067f940 ?handleWeaponHit@BattleMech@@UAEJPAU_WeaponShotInfo@@H@Z (BattleMech::handleWeaponHit)
+// FIX (A): no pilot, none is asked or told; a hit location outside the armor, or a part outside the master list,
+// does nothing past the damage tallies (the original reads past the tables). docs/fixes.md.
+int32_t BattleMech::handleWeaponHit(_WeaponShotInfo* shot, int32_t addChunk) {
+  if (!networkGame() && events.CantTouchThis != 0 && pilot != nullptr && pilot->onHomeTeam() != 0) return 0;
+  if (shot == nullptr) return 0;
+  if (addChunk != 0) sendWeaponHitChunk(this, shot, 0);
+  BadGuy = shot->attacker;
+  if (!(shot->damage > 0.0f)) return 0;
+  const int32_t location = shot->hitLocation;
+  if (location == -1) return 0;
+  if (isDestroyed() != 0) return 0;
+  const _WeaponShotInfo saved = *shot;
+  const int32_t wasDisabled = isDisabled();
+  int32_t internal = shot->masterId == -4 ? 1 : 0;
+  if (shot->masterId > 0) {
+    if (shot->masterId >= NumMasterComponents) return 0;
+    internal = MasterComponentList[shot->masterId].form == COMPONENT_FORM_AMMO ? 1 : 0;
+  }
+  damageRateTally = float(double(shot->damage) + double(damageRateTally));
+  field_f4 = float(double(shot->damage) + double(field_f4));
+  const double angle = double(torsoRotation) + double(shot->entryAngle);
+  if (angle >= -90.0 && angle <= 90.0)  // 0x67fa3a
+    field8cc = 1;
+  else if (!(angle > -91.0 && angle < 91.0))
+    field8c8 = 1;
+  if (location < 0 || location >= kArmorLocations) return 0;
+  const int32_t bodyLocation = MechArmorToBodyLocation[location];
+  if (bodyLocation == 0 && shot->damage >= 2.0f && pilot != nullptr) pilot->injure(1.0f, 1);
+  auto* plates = static_cast<MoverArmorLocation*>(armor);
+  MoverArmorLocation& plate = plates[location];
+  int32_t shook = 0;
+  _WeaponShotInfo rest;
+  if (plate.cur > 0.0f && internal == 0) {
+    if (!(shot->damage > plate.cur)) {
+      plate.cur = float(double(plate.cur) - double(shot->damage));
+    } else {
+      shot->setDamage(float(double(shot->damage) - double(plate.cur)));
+      plate.cur = 0.0f;
+      MoverBodyLocation& part = body[bodyLocation];
+      const float through = shot->damage;
+      if (through >= part.curStructure) {  // 0x67fb31
+        const float structure = part.curStructure;
+        shot->setDamage(float(double(shot->damage) - double(structure)));
+        injureBodyLocation(bodyLocation, structure);
+        if (shot->damage > 0.0f && bodyLocation != 1 && bodyLocation != 0) {
+          rest = *shot;
+          rest.hitLocation = transferHitLocation(bodyLocation);
+          passHitOn(this, &rest);
+        }
+      } else {
+        injureBodyLocation(bodyLocation, through);
+      }
+      playMessage(0x20, 0);
+    }
+  } else {
+    MoverBodyLocation& part = body[bodyLocation];
+    if (part.curStructure > 0.0f) {
+      const float through = shot->damage;
+      if (through >= part.curStructure) {  // 0x67fc25
+        const float structure = part.curStructure;
+        shot->setDamage(float(double(shot->damage) - double(structure)));
+        injureBodyLocation(bodyLocation, structure);
+        if (shot->damage > 0.0f) {
+          if (internal != 0 && caseOf(body[bodyLocation]) != 0) {
+            MoverArmorLocation& rear = plates[rearPlate(bodyLocation)];
+            if (shot->damage > rear.cur) {
+              rear.cur = 0.0f;
+              shook = 1;
+            } else {
+              rear.cur = float(double(rear.cur) - double(shot->damage));
+            }
+            shot->setDamage(0.0f);
+            if (shook != 0) playMessage(0x20, 0);
+          } else if (bodyLocation != 1 && bodyLocation != 0) {
+            rest = *shot;
+            rest.hitLocation = transferHitLocation(bodyLocation);
+            passHitOn(this, &rest);
+          }
+        }
+      } else {
+        injureBodyLocation(bodyLocation, through);
+      }
+    } else if (internal != 0 && caseOf(part) != 0) {
+      MoverArmorLocation& rear = plates[rearPlate(bodyLocation)];
+      if (shot->damage > rear.cur) {
+        rear.cur = 0.0f;
+        shook = 1;
+      } else {
+        rear.cur = float(double(rear.cur) - double(shot->damage));
+      }
+      shot->setDamage(0.0f);
+      if (shook != 0) playMessage(0x20, 0);
+    } else if (bodyLocation != 1 && bodyLocation != 0) {
+      rest = *shot;
+      rest.hitLocation = transferHitLocation(bodyLocation);
+      passHitOn(this, &rest);
+    }
+  }
+  GameObject* attacker = shot->attacker;
+  const int32_t masterId = shot->masterId;
+  if (pilot != nullptr) {  // 0x67fdfc
+    if (attacker != nullptr)
+      pilot->triggerAlarm(masterId > -1 || masterId == -4 ? 1 : 10, uint32_t(attacker->partId));
+    else
+      pilot->triggerAlarm(1, masterId == -4 || masterId >= 0 ? 0u : uint32_t(masterId));
+  }
+  curCV = calcCV(0);
+  if (wasDisabled == 0 && isDisabled() != 0 && attacker != nullptr && isMoverClass(attacker)) {
+    if (MechWarrior* theirs = attacker->getPilot()) theirs->triggerAlarm(0xc, uint32_t(partId));
+  }
+  shot->init(saved.attacker, saved.masterId, saved.damage, saved.hitLocation, saved.entryAngle);
+  return 0;
+}

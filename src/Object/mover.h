@@ -284,6 +284,8 @@ class Mover : public BigGameObject {
   virtual float getVelocityTilt();  // +0x1dc
   virtual int32_t lineOfFire(vector_3d target);  // +0x1e0
   virtual void lineOfSensor(GameObject* target, int32_t& terrainBlocks, int32_t& objectBlocks);  // +0x1e4
+  // +0x1ec MCX.EXE 2.99.7.2601 @ 0x006873c0 ?pilotingCheck@Mover@@UAEXKM@Z (Mover::pilotingCheck)
+  virtual void pilotingCheck(uint32_t, float) { field1a8 = 0; }
   // +0x1f0 MCX.EXE 2.99.7.2601 @ 0x0065b7b0 ?forcePilotingCheck@Mover@@UAEXXZ (Mover::forcePilotingCheck)
   virtual void forcePilotingCheck() {
     if (pilotCheckModifier < 0) pilotCheckModifier = 0;
@@ -361,6 +363,8 @@ class Mover : public BigGameObject {
                                uint32_t params);
   virtual int32_t calcEscapePath(MovePath* path, vector_3d start, vector_3d goal, int32_t* cellReached,
                                  uint32_t params, vector_3d& escapeGoal);  // +0x288
+  // +0x290 MCX.EXE 2.99.7.2601 @ 0x0068b360 ?weaponLocked@Mover@@UAEMJVvector_3d@@@Z (Mover::weaponLocked)
+  virtual float weaponLocked(int32_t, vector_3d goal) { return relFacingTo(goal, -1); }
   // +0x2a4 MCX.EXE 2.99.7.2601 @ 0x0068b760 ?getWeaponShots@Mover@@UAEJJ@Z (Mover::getWeaponShots)
   virtual int32_t getWeaponShots(int32_t weaponIndex);
   // +0x2ac MCX.EXE 2.99.7.2601 @ 0x0068b820 ?calcWeaponEffectiveness@Mover@@UAEXH@Z (Mover::calcWeaponEffectiveness)
@@ -384,6 +388,8 @@ class Mover : public BigGameObject {
   // +0x294 MCX.EXE 2.99.7.2601 @ 0x0068b390 ?weaponInRange@Mover@@UAEJJM@Z (Mover::weaponInRange)
   // 0 out of range or under the minimum, 2 short, 3 medium, 4 long (a weapon's range classes against the distance).
   virtual int32_t weaponInRange(int32_t itemIndex, float distance);
+  // +0x2d0 MCX.EXE 2.99.7.2601 @ 0x0068c230 ?isWeaponWorking@Mover@@UAEHJ@Z (Mover::isWeaponWorking)
+  virtual int32_t isWeaponWorking(int32_t itemIndex);
   // +0x2cc MCX.EXE 2.99.7.2601 @ 0x0068c1e0 ?isWeaponReady@Mover@@UAEHJ@Z (Mover::isWeaponReady)
   virtual int32_t isWeaponReady(int32_t itemIndex);
   // +0x2d8 MCX.EXE 2.99.7.2601 @ 0x0068c270 ?startWeaponRecycle@Mover@@UAEXJ@Z (Mover::startWeaponRecycle)
@@ -419,6 +425,8 @@ class Mover : public BigGameObject {
   virtual void calcCriticalHit(int32_t) {}
   // +0x320 MCX.EXE 2.99.7.2601 @ 0x0065b9e0 ?injureBodyLocation@Mover@@UAEJJM@Z (Mover::injureBodyLocation)
   virtual int32_t injureBodyLocation(int32_t, float) { return 0; }
+  // +0x324 MCX.EXE 2.99.7.2601 @ 0x0068cab0 ?ammoExplosion@Mover@@UAEXJ@Z (Mover::ammoExplosion)
+  virtual void ammoExplosion(int32_t itemIndex);
   // +0x328 MCX.EXE 2.99.7.2601 @ 0x0065b9f0 ?fireWeapon@Mover@@UAEJPAVGameObject@@MJJJPAVvector_3d@@@Z
   virtual int32_t fireWeapon(GameObject*, float, int32_t, int32_t, int32_t, vector_3d*) { return 0; }
   // +0x32c MCX.EXE 2.99.7.2601 @ 0x0065ba00 ?handleWeaponFire@Mover@@UAEJJPAVGameObject@@PAVvector_3d@@HMJJJJ@Z
@@ -461,6 +469,8 @@ class Mover : public BigGameObject {
   virtual const char* getIfaceName() { return "No Name"; }
 
   // Not virtual.
+  // MCX.EXE 2.99.7.2601 @ 0x00687f40 ?getInventoryDamage@Mover@@QAEJJ@Z (Mover::getInventoryDamage)
+  int32_t getInventoryDamage(int32_t itemIndex);
   GameObject* getPoint();
   void setLastValidPosition(vector_3d position);
   // The byte at the original's offset +0xc8 to +0x1d3 in our fields (a pointer's first four bytes are the

@@ -25,6 +25,7 @@
 #include "Engine/bitflag.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
+#include "Object/wchunk.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "abl/ablgame.h"
@@ -857,6 +858,44 @@ int32_t Mover::weaponInRange(int32_t itemIndex, float distance) {
   if (!x87Below(double(range[1]), double(distance))) return 2;
   if (!x87Below(double(range[2]), double(distance))) return 3;
   return x87Below(double(range[3]), double(distance)) ? 0 : 4;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068c230 ?isWeaponWorking@Mover@@UAEHJ@Z (Mover::isWeaponWorking)
+int32_t Mover::isWeaponWorking(int32_t itemIndex) {
+  if (inventory[itemIndex].broken != 0) return 0;
+  return getWeaponShots(itemIndex) != 0 ? 1 : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687f40 ?getInventoryDamage@Mover@@QAEJJ@Z (Mover::getInventoryDamage)
+int32_t Mover::getInventoryDamage(int32_t itemIndex) {
+  if (itemIndex >= numOther + numWeapons + numAmmos) return 0;
+  const MoverInventoryItem& item = inventory[itemIndex];
+  return int32_t(MasterComponentList[item.masterId].health) - int32_t(item.health);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068cab0 ?ammoExplosion@Mover@@UAEXJ@Z (Mover::ammoExplosion)
+// FIX (A): no pilot, no injury; an item outside the inventory explodes nothing; an ammo type outside the totals
+// takes nothing from them (the original reads and writes past them). docs/fixes.md.
+void Mover::ammoExplosion(int32_t itemIndex) {
+  if (pilot != nullptr) pilot->injure(2.0f, 1);
+  const int32_t firstAmmo = int32_t(numOther) + int32_t(numWeapons);
+  Assert(itemIndex < firstAmmo + numAmmos, uint32_t(itemIndex), " Ammo Index out of range ");
+  Assert(itemIndex >= firstAmmo, uint32_t(itemIndex), " Ammo Index too low ");
+  if (itemIndex < 0 || itemIndex >= firstAmmo + numAmmos) return;
+  MoverInventoryItem& item = inventory[itemIndex];
+  const int32_t location = item.field14;
+  const int32_t amount = item.amount;
+  const double blast = double(crt_ftol(double(MasterComponentList[item.masterId].count.value))) * double(amount);
+  const float damage = blast > 254.0 ? 254.0f : float(blast);  // 0x68cb6b
+  item.amount = 0;
+  const int16_t type = item.ammoType;
+  if (type == -1) Fatal(uint32_t(-1), " Bad Ammo Index in Ammo Explosion ", nullptr);
+  Assert(type < numAmmoTypes, uint32_t(int32_t(type)), " Too Many Ammo Types ");
+  Assert(type >= 0, uint32_t(int32_t(type)), " not enough Ammo Types ");
+  if (ammoTypeTotals != nullptr && type >= 0 && type < numAmmoTypes) ammoTypeTotals[type * 3 + 1] -= amount;
+  _WeaponShotInfo shot;
+  shot.init(nullptr, item.masterId, damage, location, 0.0f);
+  handleWeaponHit(&shot, 0);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0068c1e0 ?isWeaponReady@Mover@@UAEHJ@Z (Mover::isWeaponReady)

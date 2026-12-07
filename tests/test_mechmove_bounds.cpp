@@ -139,8 +139,13 @@ struct Type {
   ~Type() { type.dynamics = nullptr; }
 };
 
-BattleMech* newMech(BattleMechType* type) {
-  auto* m = ::new BattleMech;
+// A mech whose pilotingCheck (+0x1ec) does nothing: one with no profile has no inventory for the real one to read.
+struct NoCheckMech : BattleMech {
+  void pilotingCheck(uint32_t, float) override {}
+};
+template <class M = BattleMech>
+M* newMech(BattleMechType* type) {
+  auto* m = ::new M;
   m->objectType = type;
   m->BattleMech::init();
   m->field170 = -1.0f;
@@ -379,7 +384,7 @@ TEST(mechmove_wait_for_a_point_with_no_pilot) {
 TEST(mechmove_jumps_with_no_actor_type_points_pilot_or_orders) {
   World world;
   Type t;
-  BattleMech* m = newMech(&t.type);
+  BattleMech* m = newMech<NoCheckMech>(&t.type);
   m->position = vector_3d{100.0f, 200.0f, 5.0f};
   vector_3d at = m->getJumpPosition(1);
   EXPECT(at.x == 100.0f && at.y == 200.0f && at.z == 5.0f);
@@ -634,10 +639,12 @@ TEST(mechnet_movement_with_no_pilot_orders_actor_or_sound_and_a_step_past_the_li
 TEST(mechnet_chunks_with_no_actor_or_pilot_and_critical_hits_past_their_list) {
   World world;
   Type t;
-  BattleMech* m = newMech(&t.type);
+  struct CriticalCountingMech : BattleMech {
+    void handleCriticalHit(int32_t, int32_t) override { criticalCalls++; }
+  };
+  BattleMech* m = newMech<CriticalCountingMech>(&t.type);
   EXPECT(m->buildStatusChunk() == 0);
   EXPECT(m->statusChunk.field04 == 2);
-  battleMechHooks.handleCriticalHit = [](BattleMech*, int32_t, int32_t) { criticalCalls++; };
   criticalCalls = 0;
   m->numCriticalHitChunks[1] = 0x200;
   EXPECT(m->updateCriticalHitChunks(1) == 0);

@@ -8,8 +8,8 @@ test_gvnet.py's world (the real map, real pilots, vehicles with a type, an appea
 function on a vehicle whose armor, structure, inventory and words are drawn: shots from every side and angle (the
 attacker standing as a mover or as another class, or none), at each location, with parts and damage of every kind, in
 and out of a network game. The random seed, the answers, the shot after, the vehicle and the pilots, the network's hit
-chunk, a crew injury and the type's handleDestruction (each logged) are compared. MechWarrior::injure and
-is stood in for on both sides (the original's by a stub and a few bytes of code, the port's hooks). Mover::calcAttackChance is real on both sides. calcHitLocation is also called with EDI drawn (the original ignores it: relFacingTo's second word is a stack slot). A hit location outside the five is not drawn (the original goes on through the armor table after its Fatal; the
+chunk and the type's handleDestruction (logged) are compared. A crew injury is real on both sides (MechWarrior::injure,
+MC1-133), and so the vehicle's disable it calls (createObject makes no smoke on either side). Mover::calcAttackChance is real on both sides. calcHitLocation is also called with EDI drawn (the original ignores it: relFacingTo's second word is a stack slot). A hit location outside the five is not drawn (the original goes on through the armor table after its Fatal; the
 port's FIX (A) answers after it: the bounds test).
 """
 import ctypes
@@ -45,7 +45,6 @@ SIGNATURES = {
     'probe_gh_hit': ([P, P, I32, F, I32, F, I32, ctypes.POINTER(ctypes.c_uint32)], I32),
 }
 RAND_SEED, SCENARIO_TIME, CANT_TOUCH, NUM_COMPONENTS = 0x007a7074, 0x007f09c4, 0x007ab0f0, 0x007dd050
-INJURE = 0x006a2c10
 DIFFICULTY, PLAYER_SKILLS, ENEMY_SKILLS = 0x007a5510, 0x00808fd0, 0x00808c9c
 WEAPON_RANGE, MAX_STATIONARY, FIRE_MODIFIERS = 0x00791888, 0x007e3704, 0x00790cb8
 FUNCTIONS = {0: 0x0066f730, 1: 0x0066a2e0, 2: 0x006700a0, 3: 0x0066f790, 4: 0x0066f7e0, 5: 0x006700d0, 6: 0x0066f8e0,
@@ -78,7 +77,8 @@ COVER = {a: f'{name} {a:#x}' for name, addresses in BLOCKS.items() for a in addr
 # The vehicle's slots these functions call through (the world's vtable has the ones the earlier parts set).
 SLOT_FUNCTIONS = {0xe8: 0x0066f730, 0xec: 0x0066a2e0, 0x268: 0x0066b710, 0x2d8: 0x0068c270, 0x320: 0x0066fad0,
                   0x290: 0x006700a0, 0x300: 0x0066f790, 0x50: 0x0066f7e0, 0x5c: 0x006700d0, 0x308: 0x0066f8e0,
-                  0x318: 0x0066f900, 0x374: 0x0066f910, 0x36c: 0x0066b8a0}
+                  0x318: 0x0066f900, 0x374: 0x0066f910, 0x36c: 0x0066b8a0,
+                  0x30c: 0x0066d830}  # (disable: the real injure disables the vehicle)
 VEHICLE_CLASSES = (2, 3, 4, 8)
 OTHER_CLASSES = (1, 5, 0x10, 0x15, 0x1e)
 
@@ -109,7 +109,6 @@ class GVHits(GVNet):
             self.path.append(hex(address))
         for address, name in COVER.items():
             o.uc.hook_add(UC_HOOK_CODE, hit, name, begin=address, end=address)
-        o.stub_function(INJURE, lambda o: self.hlog.append((30, o.ecx, o.arg(0), o.arg(1))) or 0, 8)
         self.disables = 0
 
         def destruction(o):
@@ -118,6 +117,8 @@ class GVHits(GVNet):
                 o.u32(o.arg(0) + 0x30, self.disables)
             return 1
         o.stub_function(o.r32(self.type_vt + 0x14), destruction, 8)
+        made = o.stubs[0x0068dea0][0]  # (createObject: none for the smoke a disabled vehicle makes)
+        o.stub_function(0x0068dea0, lambda o: 0 if o.arg(0) == 0x1c2 else made(o))
         self.probe.probe_gh_hooks()
         o.write(0x0072fd00, b'\xd9\x44\x24\x04\xc3')  # applyDifficultyWeapon: the damage as it is
 

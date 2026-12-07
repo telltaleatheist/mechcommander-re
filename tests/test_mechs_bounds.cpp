@@ -32,7 +32,7 @@
 namespace {
 
 std::string asserts;  // the Asserts' and Fatals' texts (each answered "ignore")
-int32_t hits = 0;     // hitInventoryItem's calls (battleMechHooks')
+int32_t hits = 0;     // hitInventoryItem's calls (HitCountingMech's)
 
 // The heaps, the parts table (0x40 parts, none set) and nothing else the mechs reach until a test sets it.
 struct World {
@@ -72,7 +72,6 @@ struct World {
       asserts += std::string(assertState.exceptionText ? assertState.exceptionText : "") + "\n";
       assertState.errorReturn = ERROR_RETURN_IGNORE;
     };
-    battleMechHooks.hitInventoryItem = [](BattleMech*, int32_t, int) { return ++hits, 0; };
     EXPECT(cache.init(0x40000, "mechs objects") == 0);
     EXPECT(sys.init(0x40000, "mechs system") == 0);
     objectCache = &cache;
@@ -171,8 +170,13 @@ std::string locations(const std::map<std::pair<int32_t, int32_t>, std::pair<int3
   return s;
 }
 
+// A mech whose hitInventoryItem (+0x308) counts its calls.
+struct HitCountingMech : BattleMech {
+  int32_t hitInventoryItem(int32_t, int) override { return ++hits, 0; }
+};
+
 // A mech in our own memory (the sanitizer sees past it), constructed and init'd; let go by its destructor.
-template <class M = BattleMech>
+template <class M = HitCountingMech>
 M* newMech(BattleMechType* type) {
   auto* m = ::new M;
   m->objectType = type;

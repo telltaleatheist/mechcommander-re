@@ -406,3 +406,173 @@ the answer, the effect made and connected, both walkers, their pilots, the chunk
 reports. It fails unless every block of the six is reached but `handleWeaponFire`'s streak miss (an Assert). The
 guards, and the shooter, target or point off the map the test keeps clear of, are in
 `tests/test_mechfire_bounds.cpp`.
+
+## Damage, criticals and ejection (MC1-133)
+
+`BattleMech::handleWeaponHit` (`0x0067f940`, slot +0x5c), `injureBodyLocation` (`0x0067f810`, +0x320),
+`destroyBodyLocation` (`0x0067ed10`, +0x318), `calcCriticalHit` (`0x0067ee80`, +0x31c), `hitInventoryItem`
+(`0x0067e800`, +0x308), `handleCriticalHit` (`0x0067f080`, +0x378), `transferHitLocation` (`0x0067e580`),
+`pilotingCheck` (`0x00678660`, +0x1ec), `handleEjection` (`0x0067e6a0`, +0x360), and the small ones:
+`relViewFacingTo` (`0x00676910`, +0xec: `relFacingTo(goal, 1)`), `weaponLocked` (`0x0067f900`, +0x290:
+`relFacingTo(goal, item +0x14)`), `isWeaponWorking` (`0x00682e10`, +0x2d0: not broken and `getWeaponShots` not 0)
+and `getTotalEffectiveness` (`0x00682e50`, +0x274). With them, the pilot's `MechWarrior::injure` (`0x006a2c10`) and
+`eject` (`0x006a2d50`), and the mover's `ammoExplosion` (`0x0068cab0`, +0x324), `getInventoryDamage` (`0x00687f40`),
+`isWeaponWorking` (`0x0068c230`), `pilotingCheck` (`0x006873c0`: clears +0x1a8) and `weaponLocked` (`0x0068b360`:
+`relFacingTo(goal, -1)`). Slot +0x324 has no override: the vtables of Mover (`0x0077d7ac`), BattleMech
+(`0x0077ecb0`), GroundVehicle (`0x0077e208`) and Elemental (`0x0077d424`) all hold `0x0068cab0` there.
+
+The tables are the exe's data (`loadMechGameSystem` `0x00674ac0` would read them from a file; unported):
+`CriticalHitTable` (`0x00790d54`: 58, 83, 97, 100), `MechTransferHitTable` (`0x00790e18`: 1, -1, 1, 1, 2, 3, 2, 3),
+`MechArmorToBodyLocation` (`0x00790e20`: 0 to 7, then 1, 2, 3 for the rear plates), `NumLocationCriticalSpaces`
+(`0x00790bdc`: 6, 12, 12, 12, 12, 12, 6, 6).
+
+**`handleWeaponHit(shot, addChunk)`** always answers 0.
+
+- In single play, with `CantTouchThis` set, nothing happens to the player's mechs.
+- The chunk is sent first when asked (`sendWeaponHitChunk`). `BadGuy` becomes the attacker even if nothing
+  follows.
+- Nothing more for these: no damage (not above 0, NaN too), location -1, or a destroyed mech.
+- The shot's part decides whether the hit is internal: -4 is internal, a part above 0 is internal when it is
+  ammunition (form 10), anything else is outside.
+- The damage is added to the damage tallies (+0xec, +0xf4).
+- The side the hit came from: the torso's turn plus the entry angle. From -90 to 90 sets the front-hit flag (+0x8cc).
+  Outside -91 to 91 sets the rear-hit flag (+0x8c8). Between the two ranges, neither.
+- Two damage or more on the head wounds the pilot by 1, and it may eject.
+- **Plating left, outside hit:** the plate takes the damage.
+  - What gets past the plate goes to the body location (`MechArmorToBodyLocation`).
+  - When it is enough to destroy the location, the rest passes on to `transferHitLocation`'s location. The center
+    torso and head pass nothing on.
+  - An outside hit through the plate plays radio message 0x20.
+- **No plating, or an internal hit:** the body location takes it.
+  - Internal damage left over in a location with CASE (body word +0) goes to the rear plate (9 for the left side, 10
+    for the right, 8 for the others). Nothing passes on.
+- **Passing on:** a network server sends the rest on with a chunk, a client drops it, and single play passes it on
+  without one.
+- **The tail:**
+  - The pilot is told: alarm 1 with the attacker's part id, or 10 for a hit from no part.
+  - The combat value is worked out again (`calcCV`).
+  - A mech disabled by this hit tells the attacker's pilot (alarm 0xc).
+  - The shot is put back as it came.
+
+**`injureBodyLocation(location, damage)`**:
+
+- The first center torso hit starts the clock (+0x8c4 set to now while it is below 0).
+- The damage comes off the structure. Damage at or past the structure leaves 0.
+- With structure left, the location's state is 0 above half its most, else 1. Then the leg and torso statuses are
+  worked out and `calcCriticalHit` runs, and the answer is 0.
+- With none left (NaN too), `destroyBodyLocation`, and the answer is 1.
+
+**`destroyBodyLocation(location)`**:
+
+- Once only (state 2).
+- The structure goes to 0. A leg makes a piloting check at 100 (a sure fall for a pilot).
+- Every critical space that holds an item and isn't marked yet is marked and its item hit (with no sparks).
+- The center torso:
+  - Hit when the clock (+0x8c4) is not yet past: the pilot's alarm 6 and the type's `handleDestruction`.
+  - Otherwise, when the engine has not been hit (+0x170 not above -1): disabled.
+  - Otherwise, within 5 seconds of the engine hit: destroyed; after them, disabled.
+- A side torso takes its arm with it.
+- An arm sets its arm-gone flag (+0x8d0 left, +0x8d4 right).
+
+**`calcCriticalHit(location)`**:
+
+- A network client rolls none. Nor does a location with no parts in its spaces (+4).
+- `RandomNumber(100)` against `CriticalHitTable`:
+  - under 58, none;
+  - under 83, one;
+  - under 97, two;
+  - else three for the torsos, and the location destroyed outright for the head, arms and legs (a network game sends
+    critical 0xf).
+- Each critical rolls `RandomNumber(parts in the location)` and walks the spaces by their parts' sizes (master +0x40).
+  The space is marked, its item hit, and a network game sends a critical chunk.
+
+**`handleCriticalHit(location, space)`** (a chunk's): 0xf destroys the location, else the space's item is hit.
+
+**`hitInventoryItem(item, noEffects)`** answers 0.
+
+- The item loses a point.
+- With the Game System debug window open, and the plate over it (both plates for the torsos) holding points, it
+  prints four lines: blank, stars, "INTERNAL COMPONENT HIT: mech (pilot)", "part in LOCATION by attacker".
+- An actuator or gyroscope part makes a piloting check (at 0).
+- When the item's damage reaches its part's disable level (master +0x4a), it breaks. What breaks:
+  - a sensor stops;
+  - the engine is disabled, and its hit time is now + 5 seconds;
+  - a weapon's effectiveness, longest range and optimal range are worked out again;
+  - CASE clears its location's CASE;
+  - ECM and the jammer leave the team.
+- A break, unless `noEffects` is set:
+  - sound 0x13;
+  - sparks (`createObject(0x3f)`) at a hot spot: the type's weapons + 2 for cockpit and simple parts, + 0 for
+    actuators and weapons, + 1 for the rest;
+  - smoke (`createObject(0x1c2)`) in the first free of the four smoke slots, at a random weapon hot spot, for 15
+    seconds.
+- Health 0 then:
+  - a cockpit wounds the pilot by 6 (no ejection);
+  - a leg actuator makes a piloting check at 100;
+  - ammunition explodes.
+
+**`pilotingCheck(flags)`** (+0x1a8 is the fall it sets):
+
+- A network client makes none, nor a mech already falling.
+- The roll is `RandomNumber(100)`, plus:
+  - 20 for flag 2;
+  - 100 for a leg gone (NaN too);
+  - 100 for a broken gyroscope, 30 for a hit one;
+  - 10 for each leg actuator broken.
+- Flag 1 is a jump: the target is the pilot's jumping skill plus `PilotJumpMod`. Otherwise it is the piloting skill.
+- A roll under the target is no fall.
+- The skill's points gain `SkillTry`, and `SkillSuccess` on no fall.
+
+**`getTotalEffectiveness`**: the working weapons' share times the armor's (head, center torso front or rear, whichever
+is lower, arms and torsos weighted) times the pilot's wound factor (1, .95, .85, .75, .5, .3, 0 for 0 to 6 wounds).
+A disabled or destroyed mech is 0.
+
+**`handleEjection`** answers 1:
+
+- Only a pilot of status 0 or 1 ejects.
+- The pilot ejects. The mech marks it (+0x790), and its head is destroyed.
+- A parachute (`createObject(0x1e4)`, a projectile laser) is placed at the hot spot after the weapons'. It flies at
+  that point moved -1000, +1000, +300.
+- The mech is disabled (3) and taken off the interface (`RemoveMech`). The side's "destroyed" cue is set.
+
+**`MechWarrior::injure(damage, tryEject)`**:
+
+- Only a pilot of status 0. It says radio message 0x21 for any damage, and the wounds add up.
+- Under 6 it answers 0.
+- At 6:
+  - With `tryEject`, it counts a try (+0x70) and gains `SkillTry[0]`.
+  - A pilot that ejects (+0x38) also counts an ejection (+0x90), gains `SkillSuccess[0]`, has its wounds set to 5
+    and ejects its unit. A failed ejection puts the wounds back to 6, which never happens for a mech.
+- Still at 6: radio message 0x1d, and the pilot is out (status 4).
+- The unit is disabled (2) and its group told. The radio is switched off. The answer is 1.
+
+**`eject`**:
+
+- Only a pilot of status 0 or 1. It adds a wound when under 6.
+- At 6, radio message 0x1d and status 4. Otherwise 0x1c and status 3 (ejected).
+- The unit is disabled (3), the group told (`handleMateEjected`), and the radio switched off.
+
+**`Mover::ammoExplosion(item)`**:
+
+- The pilot is wounded by 2 and may eject.
+- The blast is `ftol` of the ammunition's value (master +0x58) times the rounds left, at most 254.
+- The rounds go to 0 and come off the type's total.
+- A hit of that much at the item's location follows (internal: the part is ammunition), with no chunk.
+- Asserts: the index in the ammunition range, the type in the totals. Fatal: type -1.
+
+Checked against the original in `tests/differential/test_mechhits.py` (`diff_mechhits`, about 4 minutes) on
+`test_mechfire.py`'s world.
+
+- **Each round draws:** a walker's plates, body locations, critical spaces, items, ammunition, clocks and flags, its
+  pilot, the cheats, a network game or none, and whether objects are made.
+- **Then one of the 17 functions runs on both sides.** Most often it is `handleWeaponHit`, with shots from every side
+  and angle at every plate.
+- **Compared:** the answers, the shot, both walkers with their parts and pilots, the objects made, the calls out, the
+  chunks, `BadGuy` and the "destroyed" cues.
+- **Parts patched:** for a round, now and then, a part the mech holds is changed in the master list on both sides.
+  - The disc's gyroscopes are whole at 1 point, so one is made whole at 3 to reach the "hit" case.
+  - The master list has no jammer (form 18), and none of the test's eight mechs holds CASE or a part of form 15 or
+    19, so another part is given one of those forms.
+- **Blocks not reached, each named in the test:** the debug window's lines, the asserts and the Fatal the bounds test
+  covers, and `injure`'s failed ejection.
+- **The guards:** `tests/test_mechhits_bounds.cpp`.

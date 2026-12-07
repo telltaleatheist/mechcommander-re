@@ -2176,6 +2176,59 @@ void MechWarrior::calcRank() {
   }
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x006a2c10 ?injure@MechWarrior@@QAEHMH@Z (MechWarrior::injure)
+// FIX (A): no vehicle, no ejection tried and nothing disabled (the original calls through null).
+int32_t MechWarrior::injure(float damage, int32_t tryEject) {
+  if (field34 != 0) return 0;
+  if (damage > 0.0f) radioMessage(0x21, 0);
+  const double sum = double(damage) + double(wounds);
+  wounds = float(sum);
+  if (sum < 6.0 || std::isnan(sum)) return 0;  // 0x6a2c4b: C0
+  Mover* unit = vehicle;
+  Assert(unit != nullptr, 0, " Pilot has no vehicle ");
+  if (tryEject != 0) {
+    const double tried = double(SkillTry[0]) + double(skillPoints[0]);
+    int32_t count;
+    std::memcpy(&count, field6c + 4, 4);  // +0x70
+    ++count;
+    std::memcpy(field6c + 4, &count, 4);
+    skillPoints[0] = float(tried);
+    if (ejects != 0) {
+      std::memcpy(&count, field6c + 0x24, 4);  // +0x90
+      ++count;
+      std::memcpy(field6c + 0x24, &count, 4);
+      wounds = 5.0f;
+      skillPoints[0] = float(tried + double(SkillSuccess[0]));
+      if (unit != nullptr && unit->handleEjection() == 0) wounds = 6.0f;
+    }
+  }
+  if (!(wounds < 6.0f) && !std::isnan(wounds)) {  // 0x6a2cdc: C0
+    radioMessage(0x1d, 0);
+    field34 = 4;
+  }
+  if (unit != nullptr) unit->disable(2);
+  if (MoverGroup* group = getGroup()) group->handleMateDestroyed(uint32_t(unit->partId));
+  if (radio != nullptr) radio->enabled = 0;
+  return 1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a2d50 ?eject@MechWarrior@@QAEXXZ (MechWarrior::eject)
+void MechWarrior::eject() {
+  if (field34 != 0 && field34 != 1) return;
+  if (wounds < 6.0f || std::isnan(wounds)) wounds = float(double(wounds) + 1.0);  // 0x6a2d6e: C0
+  if (!(wounds < 6.0f) && !std::isnan(wounds)) {
+    radioMessage(0x1d, 0);
+    field34 = 4;
+  } else {
+    radioMessage(0x1c, 0);
+    field34 = 3;
+  }
+  Mover* unit = vehicle;
+  if (unit != nullptr) unit->disable(3);
+  if (MoverGroup* group = getGroup()) group->handleMateEjected(uint32_t(unit->partId));
+  if (radio != nullptr) radio->enabled = 0;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x006a2280 ?radioMessage@MechWarrior@@QAEXJH@Z (MechWarrior::radioMessage)
 // The pilot speaks (Radio::playMessage) when the player commands its unit; in a network game the server sends it
 // to the others instead (send set). Some messages wait a while before repeating. docs/pilots.md, "The radio".

@@ -236,8 +236,6 @@ struct WarriorHooks {
   // MultiPlayer::addPilotKillStat(vehicle, killClass) (0x00605e70): a network game's server counts a kill
   // (handleKilledTarget; killClass its mech class 0 to 4, 5 a vehicle, 6 an elemental).
   void (*addPilotKillStat)(Mover* vehicle, int32_t killClass) = nullptr;
-  // MechWarrior::injure(damage, tryFlag) (0x006a2c10): a crew member hurt (calcCriticalHitV's crew hit).
-  int32_t (*injure)(MechWarrior* pilot, float damage, int32_t tryFlag) = nullptr;
 };
 extern WarriorHooks warriorHooks;
 
@@ -405,6 +403,10 @@ class MechWarrior {
   void clearAttackOrders();
   void calcRank();
   void radioMessage(int32_t message, int32_t send);
+  // MCX.EXE 2.99.7.2601 @ 0x006a2c10 ?injure@MechWarrior@@QAEHMH@Z (MechWarrior::injure)
+  int32_t injure(float damage, int32_t tryEject);
+  // MCX.EXE 2.99.7.2601 @ 0x006a2d50 ?eject@MechWarrior@@QAEXXZ (MechWarrior::eject)
+  void eject();
   int32_t handleOwnVehicleIncapacitation(uint32_t cause);
   int32_t handleOwnVehicleDestruction(uint32_t cause);
   int32_t handleOwnVehicleWithdrawn();

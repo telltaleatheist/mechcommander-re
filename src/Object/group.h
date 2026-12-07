@@ -72,6 +72,13 @@ class MoverGroup {
   void triggerAlarm(int32_t alarm, uint32_t cause);
   // MCX.EXE 2.99.7.2601 @ 0x00668c00 ?handleMateFiredWeapon@MoverGroup@@QAEXK@Z (MoverGroup::handleMateFiredWeapon)
   void handleMateFiredWeapon(uint32_t cause) { triggerAlarm(0xd, cause); }
+  // MCX.EXE 2.99.7.2601 @ 0x00668bd0 ?handleMateDestroyed@MoverGroup@@QAEJK@Z (MoverGroup::handleMateDestroyed)
+  int32_t handleMateDestroyed(uint32_t cause) {
+    triggerAlarm(3, cause);
+    return 0;
+  }
+  // MCX.EXE 2.99.7.2601 @ 0x00668bf0 ?handleMateEjected@MoverGroup@@QAEJK@Z (MoverGroup::handleMateEjected)
+  int32_t handleMateEjected(uint32_t) { return 0; }
 
   int32_t add(GameObject* mover) { return groupHooks.add ? groupHooks.add(this, mover) : 0; }
   int32_t remove(GameObject* mover) { return groupHooks.remove ? groupHooks.remove(this, mover) : 0; }

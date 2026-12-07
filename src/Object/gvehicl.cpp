@@ -2177,7 +2177,7 @@ int32_t GroundVehicle::calcCriticalHitV(int32_t& critical) {
     case 1:
     case 2: return 1;
     case 3:
-      if (pilot != nullptr && warriorHooks.injure != nullptr) warriorHooks.injure(pilot, 6.0f, 1);
+      if (pilot != nullptr) pilot->injure(6.0f, 1);
       return 0;
     case 4:
       if (inventory != nullptr && field134[1] != 0xff) {
