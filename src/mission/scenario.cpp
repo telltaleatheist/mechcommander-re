@@ -58,6 +58,7 @@ float runningTime = 0.0f;
 int32_t collisionSwitch = 1;
 int32_t maxDeployTonnage = 0;
 int32_t curDeployTonnage = 0;
+uint8_t footPrints = 1;
 int32_t tonnageDivisor = 5;
 int32_t resourcesPerTonDivided = 200;
 void* thisInstance = nullptr;

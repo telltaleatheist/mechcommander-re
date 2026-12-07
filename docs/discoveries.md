@@ -1585,6 +1585,15 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
 - Critical hits a mech takes on one machine are passed on to the others and applied there; a pilot that ejects on
   one machine ejects on the others too.
 
+## What a BattleMech does each turn (MC1-130)
+
+- A mech looks about only after it has walked about one map vertex since it last looked; standing still, it doesn't
+  refresh what it sees.
+- An arm blown off flies away to the side it was on, turned with the torso, and keeps the mech's paint.
+- Walking mechs leave footprints on screen only where the player can see them; the print is turned to the mech's
+  facing in 40-degree steps.
+- A destroyed mech slides on with its last step, explodes a little before it stops burning, then leaves a crater.
+
 ## Cluster sizes that can't be changed
 
 `gamesys.fit` has `ClusterSizeSRM` and `ClusterSizeLRM` (the shipped file says 1 and 5). The game reads them and then

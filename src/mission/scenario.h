@@ -86,6 +86,7 @@ extern float runningTime;             // 0x008093f4
 extern int32_t collisionSwitch;       // 0x007a1c34
 extern int32_t maxDeployTonnage;      // 0x008080ac
 extern int32_t curDeployTonnage;      // 0x008080a8
+extern uint8_t footPrints;            // 0x007a1c44
 extern int32_t tonnageDivisor;        // 0x007a1c48
 extern int32_t resourcesPerTonDivided;  // 0x007a1c4c
 extern void* thisInstance;            // 0x007aaedc

@@ -64,6 +64,11 @@ struct MoverHooks {
   void (*mainDecisionTree)(MechWarrior* pilot) = nullptr;
 };
 extern MoverHooks moverHooks;
+// +0x8d0, +0x8d4, +0x8e0, +0x8e4, +0x8e8: docs/objects.md, "Control".
+int32_t moverField(GameObject* mover, int32_t offset);
+void setMoverField(GameObject* mover, int32_t offset, int32_t value);
+float moverFieldFloat(GameObject* mover, int32_t offset);
+void setMoverFieldFloat(GameObject* mover, int32_t offset, float value);
 
 // The end of the AI's and network's updates (the original repeats it in each), port only. The mover readies
 // itself (the AI's +0x1f8, the network's +0x244, +0x248 and +0x24c with 1); while it isn't disabled and its pilot

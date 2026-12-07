@@ -17,6 +17,7 @@
 #include "Object/mech.h"
 #include "Object/objstandin.h"
 #include "Object/team.h"
+#include "Object/warrior.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "Vfx/canvas.h"
@@ -87,6 +88,47 @@ namespace {
 // pi/4 0x0077c2e0
 constexpr double kPi = 0x1.921fb5443e88cp+1;
 constexpr double kQuarterPi = 0x1.921fb5443e88cp-1;
+
+BattleMech* realMech(ObjectStandIn* o) { return dynamic_cast<BattleMech*>(static_cast<GameObject*>(o)); }
+float& torsoOf(ObjectStandIn* o) {
+  BattleMech* m = realMech(o);
+  return m != nullptr ? m->torsoRotation : o->torsoRotation;  // +0x8e0
+}
+float& rightArmOf(ObjectStandIn* o) {
+  BattleMech* m = realMech(o);
+  return m != nullptr ? m->rightArmRotation : o->rightArmRotation;  // +0x8e4
+}
+float& leftArmOf(ObjectStandIn* o) {
+  BattleMech* m = realMech(o);
+  return m != nullptr ? m->leftArmRotation : o->leftArmRotation;  // +0x8e8
+}
+// +0x37c
+int32_t fallOf(ObjectStandIn* o, int32_t forward) {
+  BattleMech* m = realMech(o);
+  return m != nullptr ? m->handleFall(forward) : o->handleFall(forward);
+}
+// +0x110 getPilot, +0x964, +0xa74 (0x0063f014)
+void markJump(ObjectStandIn* o, uint8_t stage) {
+  if (BattleMech* m = realMech(o)) {
+    MechWarrior* pilot = m->getPilot();
+    if (pilot != nullptr && pilot->curTacOrder.code == 4) pilot->curTacOrder.field128 = stage;
+    return;
+  }
+  // FIX (A): docs/fixes.md (MechActor::update).
+  if (MechWarriorStandIn* pilot = o->standInPilot(); pilot != nullptr && pilot->field964 == 4) pilot->fieldA74 = stage;
+}
+// +0x10 getObjectType, +0x7c (0x0063f13b)
+float* heightsOf(ObjectStandIn* o, int32_t index) {
+  if (BattleMech* m = realMech(o)) {
+    auto* type = static_cast<BattleMechType*>(m->objectType);
+    // FIX (A): a table shorter than the index (the original reads past it)
+    if (type->outlines == nullptr || uint32_t(index) > type->numHotSpotPackets) return nullptr;
+    const uint32_t table = type->outlines[index];
+    return table != 0 ? reinterpret_cast<float*>(ObjectTypeManager::objectTypeCache->at(table)) : nullptr;
+  }
+  float** heights = o->standInType()->hotSpotHeights;
+  return heights != nullptr ? heights[index] : nullptr;
+}
 }
 
 int32_t only45Pixel = 0;
@@ -292,9 +334,8 @@ int32_t MechActor::setGestureGoal(int32_t g) {
   if (dot > 1.0) dot = 1.0f;
   double degrees = crt_acos(dot) * 57.2957795132;
   if (below(i.y, 0.0)) degrees = -degrees;
-  // +0x8e0 (BattleMech::torsoRotation; ObjectStandIn for the other classes)
-  auto* mech = dynamic_cast<BattleMech*>(static_cast<GameObject*>(object));
-  const double facing = degrees + double(mech != nullptr ? mech->torsoRotation : object->torsoRotation);
+  // +0x8e0
+  const double facing = degrees + double(torsoOf(object));
   const SpriteTreeGesture& rec = type->gestures[g];
   if ((below(facing, 0.0) || facing >= 180.0) && (rec.symmetrical != 0 || rec.armSymmetrical != 0) && g == 8) g = 7;
   transitionStep = 0;
@@ -517,9 +558,9 @@ int32_t MechActor::render(int32_t depth) {
   const int32_t use90 = eye->cameraScale != 1 ? 1 : 0;
   renderJump();
   const float facing = facingAngle();
-  const float t = obj->torsoRotation;
-  const float R = obj->rightArmRotation;
-  const float L = obj->leftArmRotation;
+  const float t = torsoOf(obj);
+  const float R = rightArmOf(obj);
+  const float L = leftArmOf(obj);
   const int32_t pose = gunUp != 0 ? 0x1a : (raisingGun != 0 || loweringGun != 0) ? 0x1b : gesture;
   shapes[0] = type->getGesture(gesture, 0, facing, facing, flips[0], rates[0], field08, use90);
   shapes[1] = type->getGesture(pose, 1, float(double(facing) + t), facing, flips[1], rates[1], field08, use90);
@@ -703,7 +744,7 @@ int32_t MechActor::update() {
       state = g0 == 6 ? 1 : g0;
       goal = -1;
       inTransition = 0;
-      if (state == 7 || state == 8) obj->handleFall(state == 7 ? 1 : 0);
+      if (state == 7 || state == 8) fallOf(obj, state == 7 ? 1 : 0);
       if (obj->isDisabled() == 0) {
         if (state == 1) {
           if ((obj->status & 0xff) != 4) obj->status = 0;
@@ -731,7 +772,7 @@ int32_t MechActor::update() {
     }
     const SpriteTreeSpecial* sp = type->special;
     auto gunReset = [this] { gunPoseReset = gunUp = raisingGun = loweringGun = 0; };
-    auto armsStraight = [obj] { obj->torsoRotation = obj->rightArmRotation = obj->leftArmRotation = 0; };
+    auto armsStraight = [obj] { torsoOf(obj) = rightArmOf(obj) = leftArmOf(obj) = 0; };
     switch (gesture) {
       case 0:
       case 1:
@@ -813,9 +854,7 @@ int32_t MechActor::update() {
       case 0x14: {
         jumping = 1;
         jumpReady = 0;
-        // FIX (A): docs/fixes.md (MechActor::update).
-        if (MechWarriorStandIn* pilot = obj->standInPilot(); pilot != nullptr && pilot->field964 == 4)
-          pilot->fieldA74 = 2;
+        markJump(obj, 2);
         const vector_3d pos = obj->getPosition();
         jumpDirection.x = jumpGoal.x - pos.x;
         jumpDirection.y = jumpGoal.y - pos.y;
@@ -830,8 +869,7 @@ int32_t MechActor::update() {
         }
         const float distance = float(double(jumpDistance) * 0.3 + jumpDistance);
         jumpDistance = distance;
-        float** heights = obj->standInType()->hotSpotHeights;
-        jumpHeights = heights != nullptr ? heights[hotSpotFinderArray[0x14]] : nullptr;
+        jumpHeights = heightsOf(obj, hotSpotFinderArray[0x14]);
         setHeld(0x124, 0);
         setHeld(0x128, 0);
         const SpriteTreeGesture& jump = type->gestures[0x14];
@@ -866,8 +904,7 @@ int32_t MechActor::update() {
       }
       case 0x15: {
         turnAfterRise = 1;
-        float** heights = obj->standInType()->hotSpotHeights;
-        jumpHeights = heights != nullptr ? heights[hotSpotFinderArray[0x15]] : nullptr;
+        jumpHeights = heightsOf(obj, hotSpotFinderArray[0x15]);
         field174 = field178 = 1;
         if (sp->otherJamieReverseFlag != 0 || sp->reallyStupidJamieReverseFlag != 0) turnAfterRise = 0;
         if (turnAfterRise != 0 && sp->stupidJamieReverseFlag != 0) {
@@ -908,9 +945,9 @@ int32_t MechActor::update() {
   rates[0] = type->gestures[gesture].frameRate;
   if (below(rates[0], 0.0)) rates[0] = -rates[0];
   const float facing = facingAngle();
-  const float t = obj->torsoRotation;
-  const float L = obj->leftArmRotation;
-  const float armR = float((double(obj->rightArmRotation) + facing) + t);
+  const float t = torsoOf(obj);
+  const float L = leftArmOf(obj);
+  const float armR = float((double(rightArmOf(obj)) + facing) + t);
   type->setGesture(gesture, 0, facing, facing, flips[0], rates[0]);
   const int32_t pose = gunUp != 0 ? 0x1a : (raisingGun != 0 || loweringGun != 0) ? 0x1b : gesture;
   type->setGesture(pose, 1, float(double(facing) + t), facing, flips[1], rates[1]);
@@ -995,8 +1032,7 @@ int32_t MechActor::update() {
           if (gesture == 0x14) {
             jumping = 0;
             state = 1;
-            if (MechWarriorStandIn* pilot = obj->standInPilot(); pilot != nullptr && pilot->field964 == 4)
-              pilot->fieldA74 = 3;
+            markJump(obj, 3);
           }
         }
       }

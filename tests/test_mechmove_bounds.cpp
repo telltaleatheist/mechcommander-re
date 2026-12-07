@@ -17,6 +17,7 @@
 #include "Object/cmponent.h"
 #include "Object/contact.h"
 #include "Object/control.h"
+#include "Object/elemntl.h"
 #include "Object/group.h"
 #include "Object/mech.h"
 #include "Object/mechctrl.h"
@@ -32,6 +33,7 @@
 #include "check.h"
 #include "gui/events.h"
 #include "main.h"
+#include "mission/scenario.h"
 #include "sprite/mactor.h"
 #include "sprite/spritree.h"
 
@@ -60,6 +62,12 @@ struct World {
   UserHeap* savedTypeCache = ObjectTypeManager::objectTypeCache;
   int32_t savedMineExplosion = MineExplosion;
   int32_t savedVertices = Terrain::verticesBlockSide, savedBlocks = Terrain::blocksMapSide;
+  float savedMetersPerVertex = Terrain::metersPerVertex, savedMetersMapSide = Terrain::metersMapSide;
+  Terrain* savedLand = land;
+  Scenario* savedScenario = events.scenario;
+  ElementalHooks savedElementalHooks = elementalHooks;
+  ObjectTypeHooks savedTypeHooks = objectTypeHooks;
+  uint8_t savedPrints = footPrints;
   bool savedFixes = mcfix::options().bugFixes;
   std::string dir;
 
@@ -97,6 +105,10 @@ struct World {
     ObjectTypeManager::objectTypeCache = savedTypeCache;
     MineExplosion = savedMineExplosion;
     Terrain::verticesBlockSide = savedVertices, Terrain::blocksMapSide = savedBlocks;
+    Terrain::metersPerVertex = savedMetersPerVertex, Terrain::metersMapSide = savedMetersMapSide;
+    land = savedLand, events.scenario = savedScenario;
+    elementalHooks = savedElementalHooks, objectTypeHooks = savedTypeHooks;
+    footPrints = savedPrints;
     mcfix::options().bugFixes = savedFixes;
     objectCache = savedCache, systemHeap = savedSystem;
     sensorSystemManager = savedSensors, potentialContactManager = savedContacts;
@@ -634,5 +646,146 @@ TEST(mechnet_chunks_with_no_actor_or_pilot_and_critical_hits_past_their_list) {
   m->statusChunk.data = 0;
   EXPECT(m->handleMoveChunk(0) == 0);
   EXPECT(m->statusChunk.data == 1);
+  deleteMech(m);
+}
+
+namespace {
+int32_t fatals = 0;
+GameObject* pieces[2] = {};
+int32_t piecesMade = 0;
+
+// The update's world: blocks of 20 vertices 10 meters each, 8 blocks a side (1600 meters), no terrain, scenario or anything else;
+// a Fatal counted.
+void updateWorld() {
+  Terrain::verticesBlockSide = 20, Terrain::blocksMapSide = 8, Terrain::metersPerVertex = 10.0f;
+  Terrain::metersMapSide = 1600.0f;
+  land = nullptr, events.scenario = nullptr;
+  fatals = 0;
+  assertHooks.showDialog = [](const char*, uint32_t) {
+    fatals++;
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+  };
+}
+
+// An actor whose own update does nothing (its gestures a sprite tree with no frames), in our own memory.
+struct StillActor : MechActor {
+  int32_t update() override { return 1; }
+};
+StillActor* stillActor() {
+  alignas(StillActor) static uint8_t room[sizeof(StillActor)];
+  auto* actor = ::new (room) StillActor;
+  actor->type = jumpTree(0);
+  return actor;
+}
+
+// A piece of no class the arms know (no Debris), in our own memory.
+struct Piece : GameObject {};
+
+// A control that lets the mech on (its update 1), with orders.
+struct IdleOrders {
+  struct Idle : Control {
+    int32_t update() override { return 1; }
+  } control;
+  MechControlData data;
+  IdleOrders() { control.data = &data; }
+  ~IdleOrders() { control.data = nullptr; }
+};
+
+// A mech that is on screen and seen (onScreen's hook, isRevealed here).
+struct RevealedMech : BattleMech {
+  int32_t isRevealed() override { return 1; }
+};
+}  // namespace
+
+// update with no pilot, appearance, control, dynamics, terrain, scenario, orders or map (the original reads or calls
+// through address 0 for each), its network step waiting: live, the step's Fatal (no map to be on) and the step
+// cleared; destroyed, burned out with no actor, crater manager or interface: 1 each time, the burn-out marked done.
+TEST(mechupdate_with_no_pilot_actor_control_dynamics_terrain_scenario_orders_or_map) {
+  World world;
+  Type t;
+  updateWorld();
+  BattleMech* m = newMech(&t.type);
+  m->alignment = 1;
+  m->field7c8 = 1000.0f;
+  m->statusChunk.data = 1, m->statusChunk.field24 = 0;
+  EXPECT(m->update() == 1);
+  EXPECT(fatals == 1 && m->statusChunk.data == 0 && m->field7c8 == 0.0f);
+  m->status = 2;
+  m->field8ec = 1, m->field794 = -1.0f;
+  const int32_t exploded = 1;
+  std::memcpy(m->field798, &exploded, sizeof exploded);
+  EXPECT(m->update() == 1);
+  EXPECT(m->field8f0 == 1);
+  EXPECT(m->update() == 1);  // (burned out: the smoke and the block list only)
+  deleteMech(m);
+}
+
+// update throwing both arms (the orders' flags) as pieces that are no Debris, with no appearance and no object list
+// (the original sets a Debris' angle and paint in a piece of another class, reads the paint through address 0 and adds
+// the piece through it): both pieces made, put where the mech stands, kept off the list.
+TEST(mechupdate_arms_thrown_as_pieces_that_are_no_debris_with_no_actor_or_list) {
+  World world;
+  Type t;
+  updateWorld();
+  auto* types = ::new ObjectTypeManager;  // (left undeleted: its destructor takes its types' heap)
+  for (int32_t n : {455, 456}) {
+    auto* type = ::new ObjectType;
+    type->objTypeNum = n;
+    types->add(type);
+  }
+  objectTypeManager = types;
+  piecesMade = 0;
+  objectTypeHooks.createInstance = [](ObjectType*) -> GameObject* {
+    return pieces[piecesMade++ & 1] = ::new Piece;
+  };
+  t.type.rightArmPiece = 455, t.type.leftArmPiece = 456;
+  BattleMech* m = newMech(&t.type);
+  m->position = vector_3d{100.0f, -50.0f, 3.0f};
+  m->statusChunk.data = 0;
+  IdleOrders orders;
+  m->control = &orders.control;
+  orders.data.field14 = orders.data.field18 = 1;
+  EXPECT(m->update() == 1);
+  EXPECT(piecesMade == 2 && fatals == 0);
+  for (GameObject* piece : pieces) {
+    EXPECT(piece->position.x == 100.0f && piece->position.y == -50.0f && piece->position.z == 3.0f);
+    piece->~GameObject();
+    ::operator delete(static_cast<void*>(piece));
+  }
+  deleteMech(m);
+}
+
+// update's footprints on screen, seen, its actor walking, whose hot spot (0) equals the count of the type's footprint
+// frames (0: the original's check lets it through and reads past the table), and a smoke puff's hot spot read for a gesture past the
+// type's hot spots (getPositionFromHS reads the table's slack, then through it): no footprint, the puff where the
+// mech stands.
+TEST(mechupdate_footprint_and_hot_spot_past_the_type_tables) {
+  World world;
+  Type t;
+  updateWorld();
+  footPrints = 1;
+  battleMechHooks.onScreen = [](BattleMech*) -> int32_t { return 1; };
+  uint8_t table[0x20] = {};
+  uint32_t frames[0x20], spots[0x20] = {};
+  for (uint32_t& f : frames) f = 4;
+  t.type.hotSpotTable = table, t.type.numHotSpotPackets = 0;
+  t.type.numFramesPerHotSpot = frames, t.type.hotSpots = spots;
+  auto* m = ::new RevealedMech;
+  m->objectType = &t.type;
+  m->BattleMech::init();
+  m->field170 = -1.0f;
+  m->position = vector_3d{30.0f, 40.0f, 5.0f};
+  m->statusChunk.data = 0;
+  StillActor* actor = stillActor();
+  m->appearance = actor;
+  actor->gesture = 2, actor->frames[0] = 0;
+  EXPECT(m->update() == 1);
+  EXPECT(m->field8d8 == 0 && m->field8dc == 0 && fatals == 0);
+  const vector_3d at = m->getPositionFromHS(0);
+  EXPECT(at.x == 30.0f && at.y == 40.0f && at.z == 5.0f);
+  t.type.numHotSpotPackets = 0x20;  // (inside the count, its packet empty)
+  const vector_3d empty = m->getPositionFromHS(0);
+  EXPECT(empty.x == 30.0f && empty.y == 40.0f && empty.z == 5.0f);
+  t.type.hotSpotTable = nullptr, t.type.numFramesPerHotSpot = nullptr, t.type.hotSpots = nullptr;
   deleteMech(m);
 }

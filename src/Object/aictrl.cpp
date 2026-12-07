@@ -22,12 +22,12 @@ int32_t MechAIControl::update() {
   orders->reset();
   GameObject* mover = object;
   if (mover->getAwake() == 0) return 1;
-  if (moverHooks.field(mover, 0x8d0) != 0) {
-    moverHooks.setField(mover, 0x8d0, 0);
+  if (moverField(mover, 0x8d0) != 0) {
+    setMoverField(mover, 0x8d0, 0);
     orders->field14 = 1;
   }
-  if (moverHooks.field(mover, 0x8d4) != 0) {
-    moverHooks.setField(mover, 0x8d4, 0);
+  if (moverField(mover, 0x8d4) != 0) {
+    setMoverField(mover, 0x8d4, 0);
     orders->field18 = 1;
   }
   return pilotThink(mover, pilot, true, false, 0x234);

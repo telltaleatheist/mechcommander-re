@@ -75,7 +75,7 @@ int32_t MechDynamics::update() {
   if (moving(torso) && held == 0) {
     const float maxYaw = float(mechType->maxTorsoYaw);
     const float minYaw = float(-mechType->maxTorsoYaw);
-    double now = moverHooks.fieldFloat(mech, 0x8e0);
+    double now = moverFieldFloat(mech, 0x8e0);
     double rate = torso;
     if (over(now, maxYaw)) {
       now = maxYaw;
@@ -87,13 +87,13 @@ int32_t MechDynamics::update() {
     }
     if (over(now + rate, maxYaw)) rate = double(maxYaw) - now;
     if (notAtLeast(now + rate, minYaw)) rate = double(minYaw) - now;
-    moverHooks.setFieldFloat(mech, 0x8e0, float(now + rate));
+    setMoverFieldFloat(mech, 0x8e0, float(now + rate));
   }
 
   if (moving(rightArm) && held == 0) {
     const float maxYaw = float(mechType->maxArmYaw);
     const float minYaw = float(-mechType->maxArmYaw);
-    double now = moverHooks.fieldFloat(mech, 0x8e4);
+    double now = moverFieldFloat(mech, 0x8e4);
     if (over(now, maxYaw)) {
       now = maxYaw;
       rightArm = 0.0f;
@@ -110,13 +110,13 @@ int32_t MechDynamics::update() {
       now = minYaw;
       rightArm = 0.0f;
     }
-    moverHooks.setFieldFloat(mech, 0x8e4, float(now + double(rightArm)));
+    setMoverFieldFloat(mech, 0x8e4, float(now + double(rightArm)));
   }
 
   if (moving(leftArm) && held == 0) {
     const float maxYaw = float(mechType->maxArmYaw);
     const float minYaw = float(-mechType->maxArmYaw);
-    double now = moverHooks.fieldFloat(mech, 0x8e8);
+    double now = moverFieldFloat(mech, 0x8e8);
     if (notAtLeast(now, minYaw)) {
       now = minYaw;
       leftArm = 0.0f;
@@ -133,7 +133,7 @@ int32_t MechDynamics::update() {
       now = maxYaw;
       leftArm = 0.0f;
     }
-    moverHooks.setFieldFloat(mech, 0x8e8, float(now + double(leftArm)));
+    setMoverFieldFloat(mech, 0x8e8, float(now + double(leftArm)));
   }
 
   if (noTurn == 0) {

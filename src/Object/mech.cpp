@@ -28,11 +28,14 @@
 #include "Object/aictrl.h"
 #include "Object/cmponent.h"
 #include "Object/contact.h"
+#include "Object/debris.h"
 #include "Object/elemntl.h"
+#include "Object/gvehicl.h"
 #include "Object/mechctrl.h"
 #include "Object/mechdyn.h"
 #include "Object/netctrl.h"
 #include "Object/plyrctrl.h"
+#include "Object/smoke.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
@@ -42,6 +45,7 @@
 #include "gui/aobject.h"
 #include "gui/events.h"
 #include "main.h"
+#include "mission/scenario.h"
 #include "sprite/mactor.h"
 
 int32_t DefaultMechCrashAvoidSelf = 1;
@@ -400,7 +404,11 @@ int32_t BattleMech::init(ObjectType* objType) {
   if ((appType->appearanceNum & 0xff000000) != 0x1000000) return -0x5fff6;
   if ((result = actor->init(appType, this)) != 0) return result;
   objectClass = 2;
-  for (int32_t& word : field8fc) word = 0;
+  for (int32_t i = 0; i < 4; i++) {
+    smoke[i] = nullptr;
+    smokeHotSpot[i] = 0;
+    smokeTime[i] = 0.0f;
+  }
   jets[1] = nullptr;
   jets[0] = nullptr;
   field7c8 = 1000.0f;
@@ -851,6 +859,8 @@ vector_3d BattleMech::getPositionFromHS(uint32_t hotSpot) {
     return position;
   if (hotSpot >= type->numWeapons + type->numOthers) hotSpot = 0;
   const uint32_t gesture = actor->getHotSpotIndex(uint32_t(actor->gesture));
+  // FIX (A): a gesture past the type's hot spots (0x67ad91 reads the table's zero slack, then through it)
+  if (gesture >= type->numHotSpotPackets || type->hotSpots[gesture] == 0) return position;
   const uint32_t table = type->hotSpots[gesture];
   const int32_t frames = int32_t(type->numFramesPerHotSpot[gesture]);
   int32_t step = actor->frames[0];
@@ -2213,4 +2223,363 @@ void BattleMech::mineCheck() {
   handleWeaponHit(&shot, networkGame());
   if (getPilot() != nullptr) getPilot()->radioMessage(0x16, 1);
   field948 = 1;
+}
+
+// ---- Each turn. docs/mechs.md, "Each turn".
+
+namespace {
+
+constexpr double kPiTurn = 3.1415926535820002;  // 0x0077c2f0
+
+// 0x67bdba, 0x67c08b, 0x67c391, 0x67c668
+void throwArm(BattleMech* m, uint32_t pieceType, float angle) {
+  GameObject* const piece = createObject(int32_t(pieceType));
+  if (piece == nullptr) return;
+  frame_of_ref turned = m->frame;
+  const double radians = double(m->torsoRotation) * 0.0174532925199;
+  const float sine = float(std::sin(radians));
+  const float cosine = float(std::cos(radians));
+  const vector_3d oldI = turned.i;
+  turned.i = (turned.i * cosine) + (turned.j * sine);
+  turned.j = (turned.j * cosine) - (oldI * sine);
+  piece->setFrame(turned);
+  float x = m->frame.j.x, y = m->frame.j.y, z = m->frame.j.z;
+  const double length = std::sqrt((double(y) * double(y) + double(z) * double(z)) + double(x) * double(x));
+  if (!x87Equal(length, 0.0)) {
+    x = float(double(x) / length);
+    y = float(double(y) / length);
+    z = float(double(z) / length);
+  }
+  auto* debris = dynamic_cast<Debris*>(piece);  // FIX (A): a piece that is no Debris keeps its angle and paint
+  if (debris != nullptr) debris->randomAngle(angle);
+  double sine2;
+  float cosine2;
+  if (x87Equal(double(angle), 45.0)) {
+    sine2 = double(0.70710677f), cosine2 = 0.70710677f;
+  } else if (x87Equal(double(angle), -45.0)) {
+    sine2 = double(-0.70710677f), cosine2 = 0.70710677f;
+  } else {
+    const double r = double(angle) * 0.0174532925199;
+    sine2 = std::sin(r);
+    cosine2 = float(std::cos(double(float(r))));
+  }
+  const float x0 = x;
+  x = float(sine2 * double(y) + double(cosine2) * double(x0));
+  y = float(double(cosine2) * double(y) - sine2 * double(x0));
+  const float dot = float((double(turned.i.x) * double(UnitX.x) + double(turned.i.z) * double(UnitX.z)) +
+                          double(turned.i.y) * double(UnitX.y));
+  double degrees = turned.myAcos(dot) * 57.2957795132;
+  if (x87Below(double(turned.i.y), 0.0)) degrees = -degrees;
+  if (!x87Below(degrees, 0.0)) {
+    const double s = std::sin(kPiTurn), c = std::cos(kPiTurn);
+    const float x1 = x;
+    x = float(s * double(y) + c * double(x1));
+    y = float(c * double(y) - s * double(x1));
+  }
+  const vector_3d v{x, y, z};
+  piece->setVelocity(v);
+  piece->setPosition(m->position);
+  MechActor* const actor = actorOf(m);
+  if (debris != nullptr && actor != nullptr) debris->setPaintScheme(actor->paletteIndex);  // FIX (A): no actor
+  if (objectList != nullptr && objectList->head != nullptr) objectList->head->addNode(piece);  // FIX (A): no list
+}
+
+// 0x67caaa, 0x67cc44, 0x67ce41, 0x67d03a
+void footprint(BattleMech* m, float px, float py, bool second, bool unflipped) {
+  const vector_3d& i = m->frame.i;
+  const float dot = float((double(UnitX.z) * double(i.z) + double(UnitX.x) * double(i.x)) + double(UnitX.y) * double(i.y));
+  const double degrees = m->frame.myAcos(dot) * 57.2957795132;
+  int32_t index;
+  float angle;
+  if (!second) {
+    const double facing = x87Below(double(i.y), 0.0) ? -degrees : degrees;
+    const int32_t step = int16_t(crt_ftol(std::floor(facing * double(0.025f))));
+    const double stepped = double(step) * double(40.0f);
+    index = int16_t(crt_ftol(std::floor(stepped * double(0.044444446f))));
+    angle = float(-stepped);
+  } else {
+    float facing = float(degrees);
+    if (x87Below(double(i.y), 0.0)) facing = -facing;
+    index = int16_t(crt_ftol(std::floor(double(facing) * double(0.044444446f))));
+    const int32_t step = int16_t(crt_ftol(std::floor(double(facing) * double(0.025f))));
+    angle = float(-(double(step) * double(40.0f)));
+  }
+  if (index < 0) index += 0x10;
+  double sine;
+  float cosine;
+  if (x87Equal(double(angle), 45.0)) {
+    sine = double(0.70710677f), cosine = 0.70710677f;
+  } else if (x87Equal(double(angle), -45.0)) {
+    sine = double(-0.70710677f), cosine = 0.70710677f;
+  } else {
+    const double r = double(angle) * 0.0174532925199;
+    sine = std::sin(r);
+    cosine = float(std::cos(double(float(r))));
+  }
+  float x = float(double(cosine) * double(px) + double(py) * sine);
+  double y = double(py) * double(cosine) - sine * double(px);
+  vector_3d spot;
+  if (!unflipped) {
+    spot.x = float(double(float(double(x) * 20.0)) + double(m->position.x));
+    spot.y = float(y * 20.0 + double(m->position.y));
+  } else {
+    if (actorOf(m) != nullptr && actorOf(m)->flips[0] != 0) {  // 0x67cf65, 0x67d182
+      const double s = std::sin(kPiTurn), c = std::cos(kPiTurn);
+      const float x1 = x;
+      x = float(c * double(x1) + s * y);
+      y = y * c - s * double(x1);
+    }
+    spot.x = float(double(x) * 20.0 + double(m->position.x));
+    spot.y = float(double(float(y * 20.0)) + double(m->position.y));
+  }
+  spot.z = m->position.z;
+  auto* type = static_cast<BattleMechType*>(m->objectType);
+  if (craterManager != nullptr) craterManager->addCrater(type->footprintType, spot, index);  // FIX (A): none
+  if (soundSystem != nullptr) soundSystem->playDigitalSample(0xd, 1, m, 0, 0);  // FIX (A): none
+}
+
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x0067b780 ?update@BattleMech@@UAEJXZ (BattleMech::update)
+int32_t BattleMech::update() {
+  positionNormal = land != nullptr ? land->getTerrainNormal(position) : vector_3d{0.0f, 0.0f, 0.0f};  // FIX (A)
+  updatePathLock(0);
+  if (isDestroyed() != 0 || isDisabled() != 0) field24 = 0;
+  MechWarrior* const crew = pilot;
+  const bool ejected = crew != nullptr && crew->field34 == 2;  // FIX (A): no pilot
+  if (checkMapEdge != 0 && ejected) {
+    field24 = 0;
+    return 1;
+  }
+  MechActor* const actor = actorOf(this);
+  auto finish = [&]() {
+    for (int32_t i = 0; i < 4; i++) {  // 0x67d251
+      if (smoke[i] == nullptr) continue;
+      const double left = double(smokeTime[i]) - double(shell.frameLength);
+      smokeTime[i] = float(left);
+      if (x87Below(left, 0.0)) {
+        delete smoke[i];
+        smoke[i] = nullptr;
+        continue;
+      }
+      auto* puff = static_cast<Smoke*>(smoke[i]);
+      puff->setOwner(this);
+      puff->setOwnerPosition(getPositionFromHS(smokeHotSpot[i]));
+      puff->ownerHotSpot = smokeHotSpot[i];
+      puff->setOwnerVelocity(velocity);
+      puff->depth = -50;
+      puff->update();
+    }
+    const double blockSize = double(Terrain::verticesBlockSide) * double(Terrain::metersPerVertex);
+    const float blockCol = float((double(position.x) - double(Terrain::mapTopLeft3d100.x)) / blockSize);
+    const double blockRow = (double(Terrain::mapTopLeft3d100.y) + double(position.y)) / blockSize;
+    const int32_t rowIndex = crt_ftol(std::floor(blockRow));
+    const int32_t colIndex = crt_ftol(std::floor(double(blockCol)));
+    addMoverToList(colIndex + rowIndex * Terrain::blocksMapSide);
+    return 1;
+  };
+  const float sine45 = float(std::sin(0.7853981633955001));
+  const float cosine45 = float(std::cos(0.7853981633955001));
+
+  if (isDestroyed() != 0) {
+    if (jets[0] != nullptr || jets[1] != nullptr) endJumpFX();
+    if (dynamics != nullptr) {  // FIX (A): no dynamics
+      const int32_t result = dynamics->update();
+      if (result != 1) return result;
+    }
+    const float speed = -(actor != nullptr ? actor->getVelocityMagnitude() : 0.0f);  // FIX (A): no actor
+    const vector_3d turnedJ = (frame.j * cosine45) - (frame.i * sine45);
+    velocity.x = float(double(speed) * double(turnedJ.x));
+    velocity.y = float(double(speed) * double(turnedJ.y));
+    velocity.z = float(double(speed) * double(turnedJ.z));
+    const double frameTime = shell.frameLength;
+    const float stepY = float(double(float(double(velocity.y) * frameTime)) * double(worldUnitsPerMeter));
+    const float stepZ = float(double(float(double(velocity.z) * frameTime)) * double(worldUnitsPerMeter));
+    setPosition(vector_3d{float(double(velocity.x) * frameTime * double(worldUnitsPerMeter) + double(position.x)),
+                          float(double(stepY) + double(position.y)), float(double(stepZ) + double(position.z))});
+    const int32_t seen = onScreen();
+    if (actor != nullptr) {
+      actor->setGestureGoal(8);
+      actor->field08 = seen;
+      actor->setCombatMode(0);
+      const int32_t result = actor->update();
+      if (result != 1) return result;
+    }
+    if (field8ec == 0) field8ec = actor != nullptr ? actor->lastFrameHeld : 0;  // FIX (A): no actor
+    if (field8ec != 0) {
+      const double left = double(field794) - double(shell.frameLength);
+      field794 = float(left);
+      int32_t exploded;
+      std::memcpy(&exploded, field798, sizeof exploded);
+      if (x87Below(left, 0.4) && exploded == 0) {
+        auto* type = static_cast<BattleMechType*>(objectType);
+        type->createExplosion(position, type->explosionDamage, type->explosionRadius);
+        const int32_t one = 1;
+        std::memcpy(field798, &one, sizeof one);
+        return 1;
+      }
+      if (x87Below(left, 0.0) && field8f0 == 0) {
+        if (actor != nullptr) actor->destroyed = 1;  // FIX (A): no actor
+        if (craterManager != nullptr) craterManager->addCrater(6, position, 0);  // FIX (A): none
+        if (elementalHooks.removeMech) elementalHooks.removeMech(partId);
+        field8f0 = 1;
+        return 1;
+      }
+    }
+    return finish();
+  }
+
+  if (getAwake() != 0 && isDisabled() == 0 &&
+      !(events.scenario != nullptr && events.scenario->godMode != 0) &&  // FIX (A): no scenario
+      !x87Below(double(field7c8), double(Terrain::metersPerVertex))) {
+    uint8_t who = 0;
+    if (alignment == 1)
+      who = 1;
+    else if (alignment == -1)
+      who = 2;
+    if (who != 0 && land != nullptr) {  // FIX (A): no terrain
+      const double sight = events.scenario != nullptr ? double(events.scenario->sightRange) : 0.0;
+      land->markSeen(position, frame.j, 360.0f, float(double(getProbeEffect()) + sight), who);
+    }
+    field7c8 = 0.0f;
+  }
+  if (!x87Equal(double(timeToClearSelection), 0.0) && double(events.scenarioTime) > double(timeToClearSelection)) {
+    timeToClearSelection = 0.0f;
+    selected = 0;
+  }
+  if (control != nullptr) {  // FIX (A): no control
+    const int32_t result = control->update();
+    if (result != 1) return result;
+  }
+  if (getAwake() == 0 && actor != nullptr && actor->setGestureGoal(0) == 0) shutDownThisFrame = 0;  // FIX (A)
+  if (dynamics != nullptr) {  // FIX (A): no dynamics
+    const int32_t result = dynamics->update();
+    if (result != 1) return result;
+  }
+  int32_t avoiding = 0;
+  if (isDisabled() == 0) avoiding = crashAvoidanceSystem();
+  float speed = 0.0f;
+  if (avoiding == 0 && actor != nullptr) speed = actor->getVelocityMagnitude();  // FIX (A): no actor
+  const int32_t gesture = actor != nullptr ? actor->gesture : 0;
+  const vector_3d iOld = frame.i, jOld = frame.j;
+  speed = -speed;
+  if (gesture != 0x14) {
+    const vector_3d turnedJ = (jOld * cosine45) - (iOld * sine45);
+    velocity.x = float(double(turnedJ.x) * double(speed));
+    velocity.y = float(double(turnedJ.y) * double(speed));
+    velocity.z = float(double(turnedJ.z) * double(speed));
+    if (jets[0] != nullptr || jets[1] != nullptr) endJumpFX();
+  } else {
+    const double airSpeed = actor->airborne != 0 ? double(actor->getVelocityMagnitude()) : 0.0;
+    velocity.x = float(airSpeed * double(actor->jumpDirection.x));
+    velocity.y = float(airSpeed * double(actor->jumpDirection.y));
+    velocity.z = float(airSpeed * double(actor->jumpDirection.z));
+  }
+  const double frameTime = shell.frameLength;
+  float stepX = float(double(velocity.x) * frameTime * double(worldUnitsPerMeter));
+  float stepY = float(double(float(double(velocity.y) * frameTime)) * double(worldUnitsPerMeter));
+  float stepZ = float(double(float(double(velocity.z) * frameTime)) * double(worldUnitsPerMeter));
+  velocity.z = 0.0f;
+  if (statusChunk.data != 0) {
+    if (statusChunk.field24 == 0) {
+      const int32_t row = moveChunk.stepCoords[0][0], col = moveChunk.stepCoords[0][1];
+      vector_3d target;
+      mapTileCellToWorldPos(row, col, moveChunk.stepCoords[0][2], moveChunk.stepCoords[0][3], target);
+      const double dx = double(position.x) - double(target.x);
+      const double dy = double(position.y) - double(target.y);
+      const float negZ = -target.z;
+      const double distance = std::sqrt((dy * dy + double(negZ) * double(negZ)) + dx * dx);
+      if (distance > double(WarpFactor)) {
+        stepX = float(double(target.x) - double(position.x));
+        stepY = float(double(target.y) - double(position.y));
+        stepZ = target.z;
+      }
+      if (GameMap == nullptr ||  // FIX (A): no map
+          row <= -1 || row >= GameMap->height || col <= -1 || col >= GameMap->width)
+        Fatal(0, " mech.update: newMoveChunk stepPos not on map! ", nullptr);
+    }
+    statusChunk.data = 0;
+  }
+  setPosition(vector_3d{float(double(stepX) + double(position.x)), float(double(stepY) + double(position.y)),
+                        float(double(stepZ) + double(position.z))});
+  field7c8 = float(std::sqrt((double(stepY) * stepY + double(stepZ) * stepZ) + double(stepX) * stepX) +
+                   double(field7c8));
+  if (isDisabled() == 0) updatePathLock(1);
+  mineCheck();
+  if (land != nullptr) position.z = land->getTerrainElevation(position);  // FIX (A): no terrain
+  const float dot = float((double(UnitX.z) * double(frame.i.z) + double(UnitX.x) * double(frame.i.x)) +
+                          double(UnitX.y) * double(frame.i.y));
+  float facing = float(frame.myAcos(dot) * 57.2957795132);
+  if (x87Below(double(frame.i.y), 0.0)) facing = -facing;
+  auto* type = static_cast<BattleMechType*>(objectType);
+  if (MechControlData* const orders = ordersOf(this)) {  // FIX (A): no orders
+    if (orders->field18 != 0) {
+      if (x87Below(double(facing) + double(torsoRotation), 0.0))
+        throwArm(this, type->rightArmPiece, 0.0f);
+      else
+        throwArm(this, type->leftArmPiece, -180.0f);
+      if (actor != nullptr) actor->leftArmGone = 1;  // FIX (A): no actor
+    }
+    if (orders->field14 != 0) {
+      if (x87Below(double(facing) + double(torsoRotation), 0.0))
+        throwArm(this, type->leftArmPiece, -180.0f);
+      else
+        throwArm(this, type->rightArmPiece, 0.0f);
+      if (actor != nullptr) actor->rightArmGone = 1;  // FIX (A): no actor
+    }
+  }
+  const int32_t seen = onScreen();
+  if (checkMapEdge != 0 && seen == 0 && !ejected) objectType->handleDestruction(this, nullptr);
+  if (actor != nullptr) {
+    actor->field08 = seen;
+    actor->setMovePath(crew != nullptr ? crew->getMovePath() : nullptr);  // FIX (A): no pilot
+    GameObject* const target = crew != nullptr ? crew->getLastTarget() : nullptr;
+    const int32_t order = crew != nullptr ? crew->curTacOrder.code : 0;
+    actor->setCombatMode(target == nullptr && order != 0x10 && order != 0x11 ? 0 : 1);
+    actor->update();
+    if (isJumping(nullptr) != 0)
+      field24 = 0;
+    else if (isDestroyed() == 0 && isDisabled() == 0)
+      field24 = 1;
+  }
+  if (seen != 0 && footPrints != 0 && gesture != 0x14 && actor != nullptr && isRevealed() != 0) {  // FIX (A)
+    const int32_t now = actor->gesture;
+    const int32_t spot = int32_t(actor->getHotSpotIndex(uint32_t(now)));
+    const int32_t frameNow = actor->frames[0];
+    // 0x67ca55; FIX (A): a hot spot at the table's count or below 0 (the original reads past it)
+    if (spot <= int32_t(type->numHotSpotPackets) && type->hotSpotTable != nullptr && spot >= 0 &&
+        spot < int32_t(type->numHotSpotPackets)) {
+      const uint8_t* entry = type->hotSpotTable + spot * 0x20;
+      int32_t frameA, frameB;
+      float a[2], b[2];
+      std::memcpy(&frameA, entry, 4);
+      std::memcpy(a, entry + 4, 8);
+      std::memcpy(&frameB, entry + 0x10, 4);
+      std::memcpy(b, entry + 0x14, 8);
+      const bool unflipped = actor->flips[0] == 0;
+      const float* first = unflipped ? b : a;
+      const float* second = unflipped ? a : b;
+      const bool resets = now == 4 || now == 7 || now == 0xb;
+      if (frameNow > int32_t(uint32_t(frameB) + 2u) || frameNow < int32_t(uint32_t(frameB) - 2u)) {
+        if (resets) field8d8 = 0;
+      } else if (field8d8 == 0) {
+        field8d8 = 1;
+        footprint(this, first[0], first[1], false, unflipped);
+      }
+      if (frameNow > int32_t(uint32_t(frameA) + 2u) || frameNow < int32_t(uint32_t(frameA) - 2u)) {
+        if (resets) field8dc = 0;
+      } else if (field8dc == 0) {
+        field8dc = 1;
+        footprint(this, second[0], second[1], true, unflipped);
+      }
+    }
+  }
+  for (GameObject* jet : jets) {
+    if (jet == nullptr) continue;
+    if (battleMechHooks.updateJet != nullptr)
+      battleMechHooks.updateJet(jet);
+    else
+      jet->update();
+  }
+  return finish();
 }

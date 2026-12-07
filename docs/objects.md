@@ -324,7 +324,8 @@ goes through `moverHooks` (`src/Object/control.h`), listed under "Control".
 - **Still hooks** (`moverHooks`, set only by the tests; a call with none set crashes, as a call through a missing
   function would). Each waits for the function or class it stands for:
   - a mech's +0x8d0 and +0x8d4 (the AI's pending flags) and +0x8e0, +0x8e4 and +0x8e8 (floats `MechDynamics::update`
-    reads and writes): `BattleMech`'s fields, the mechs' story.
+    reads and writes): a `BattleMech`'s own fields since MC1-130 (`moverField` and `moverFieldFloat`); the hooks
+    serve only the tests' stand-ins.
   - a mech's +0x374 `netUpdateMovement` (0x0067a990): `BattleMech`'s. The control calls `Mover::updateMovement`
     (+0x234) and `GroundVehicle::netUpdateMovement` (+0x370) directly; a mech's and an elemental's `updateMovement`
     (0x0067a190, 0x0065d7f0) and a mech's own `updateCriticalHitChunks` (0x0067f0d0) override them when their

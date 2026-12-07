@@ -217,3 +217,51 @@ its actor, pilot, orders and paths, the logs and the Fatal reports are compared.
 another walker on both sides and compared again. It fails unless 196 of its 198 blocks are reached; the two it can't
 reach (`MoveChunk::unpack` reporting an error: it has none to report for any word) are listed in the test. The
 guards are in `tests/test_mechmove_bounds.cpp`'s `mechnet_` tests.
+
+## Each turn (MC1-130)
+
+**`BattleMech::update`** (`0x0067b780`, slot +0x1f8) is a mech's turn. It sets the terrain's normal under it, clears
+its path lock, and clears +0x24 (the "act" flag the network reads) when it is destroyed or disabled. A mech whose
+map-edge flag (+0x79c) is set and whose pilot has ejected (+0x34 of 2) stops there.
+
+- **Destroyed** (status 2): the jets' effects end, the dynamics run, and it slides at its actor's speed along its
+  frame turned 45 degrees (as every move, docs/vehicles.md). The actor is asked for gesture 8 and updated, told
+  whether it's on screen. Once the actor holds its last frame (+0x8ec, taken from the actor's +0x160) the burn-out
+  timer (+0x794) runs: under 0.4 seconds the type's explosion (once, +0x798), under 0 the actor marked destroyed,
+  crater 6 where it stands, `InterfaceObject::RemoveMech` (`0x006d05f0`) for its part, and +0x8f0 so it happens once.
+- **Live:** an awake, enabled mech that has walked a vertex since it last looked (+0x7c8) marks what it sees for its
+  side (360 degrees, the scenario's sight range plus its probe's), unless god mode is on. The selection clears once
+  its time (+0x88c) passes. The control runs, then a sleeping mech's actor is asked for gesture 0 (the shut-down
+  ask cleared when it takes it), the dynamics run, `crashAvoidanceSystem` (when enabled) may hold it, and it moves at
+  the actor's speed along its turned frame (in a jump, along the actor's jump direction at its air speed). A network
+  status chunk (+0x20c, with +0x204 clear) carries a step: further from it than `WarpFactor` and the mech is put
+  there; a step off the map is Fatal " mech.update: newMoveChunk stepPos not on map! ". Then the path lock, the mine
+  check and the ground's height.
+- **Arms:** the orders' arm-off flags (+0x18, +0x14) throw an arm as a Debris piece (the type's +0x84 or +0x88, by
+  which side faces the turned torso), turned with the torso, flung sideways (45 degrees use their sine and cosine
+  exactly), in the actor's paint; the actor is told the arm is gone (+0x12c, +0x130).
+- **The rest:** a mech whose map-edge flag is set and that is off screen is destroyed through its type (unless its
+  pilot ejected). The actor is told whether it's on screen, given the path and combat mode (a target, or the orders
+  0x10 or 0x11), and updated; +0x24 is set unless it's jumping, destroyed or disabled. On screen, seen and not
+  jumping, with `footPrints` on (`0x007a1c44`, 1), a walking or running gesture leaves a footprint crater (the
+  type's footprint type) within two frames of each foot's frame in the type's hot spot table, turned to the facing
+  in 40-degree steps (16 indexes), with the step sound 0xd; gestures 4, 7 and 0xb clear the marks between steps. The
+  jets are updated.
+- **Smoke:** each of the four smoke puffs (+0x8fc) loses the frame's time (+0x91c); one past 0 is deleted, the others
+  follow the mech's hot spot (+0x90c) and speed and are updated. The mech is listed on its terrain block.
+
+The pilot is read three times for nothing (its order's +0xa48, a ram, `0x0067b96d`..`0x0067b980`). The mech's
+`handleFall` (`0x0067e690`, slot +0x37c) answers 0.
+
+Gaps this turn reached and filled: `MechDynamics::update` and the AI's and network's controls read the mech's
++0x8d0..+0x8e8 through `moverHooks` (unset in the game); `MechActor::update` and `render` read the torso, arms, fall,
+pilot and jump heights through a stand-in's layout. Each now reads the BattleMech's own fields (docs/objects.md, "Control"; docs/appearance.md). Still hooks: `onScreen`
+(`0x0067afd0`, MC1-131), `Jet::update` (`0x00672b20`), `RemoveMech`.
+
+Checked against the original in `tests/differential/test_mechupdate.py` (`diff_mechupdate`, about 3 minutes) on
+`test_mechmove.py`'s world: 3000 rounds each draw a walker's state and what update reads (its docstring lists
+them), run update 1 to 4 times on both sides and compare the mech, its actor, pilot and orders, the logs, the Fatal
+reports, the craters, the block list, the pieces thrown, the smoke and what it saw. It fails unless 229 of 241 blocks
+are reached; the 12 it can't reach are listed in the test (a footprint's angle is a multiple of 40, never 45; an
+unflipped actor's facing is never below 0; a second look at the flip taken only when it is 0). The guards are in
+`tests/test_mechmove_bounds.cpp`'s `mechupdate_` tests.

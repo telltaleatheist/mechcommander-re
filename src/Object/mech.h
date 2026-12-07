@@ -92,6 +92,10 @@ struct BattleMechHooks {
   void (*handleCriticalHit)(BattleMech* mech, int32_t location, int32_t critical) = nullptr;
   // BattleMech::handleEjection (0x0067e6a0, slot +0x360; MC1-133). Unset: Mover's, 0.
   int32_t (*handleEjection)(BattleMech* mech) = nullptr;
+  // Jet::update (0x00672b20, slot +0x18). Unset: the object's own.
+  int32_t (*updateJet)(GameObject* jet) = nullptr;
+  // BattleMech::onScreen (0x0067afd0, slot +0x4c; MC1-131). Unset: BigGameObject's.
+  int32_t (*onScreen)(BattleMech* mech) = nullptr;
 };
 extern const int8_t MechStateByGesture[28];  // 0x00790bc0
 extern BattleMechHooks battleMechHooks;
@@ -124,7 +128,9 @@ class BattleMech : public Mover {
   int32_t field8f0 = 0;        // +0x8f0
   aObject* statusWindow = nullptr;  // +0x8f4
   float field8f8 = 0;          // +0x8f8
-  int32_t field8fc[12] = {};   // +0x8fc
+  GameObject* smoke[4] = {};    // +0x8fc
+  uint32_t smokeHotSpot[4] = {};  // +0x90c
+  float smokeTime[4] = {};      // +0x91c
   GameObject* jets[2] = {};    // +0x92c, +0x930
   float maxTargetDamage = 0;   // +0x934
   char* ifaceString = nullptr;  // +0x938 in systemHeap
@@ -144,8 +150,16 @@ class BattleMech : public Mover {
   int32_t init(ObjectType* type) override;  // +0x00
   void init() override;                     // +0x04
   void destroy() override;                  // +0x08
+  // MCX.EXE 2.99.7.2601 @ 0x0067b780 ?update@BattleMech@@UAEJXZ (BattleMech::update)
+  int32_t update() override;                // +0x18
   vector_3d getPositionFromHS(uint32_t hotSpot) override;  // +0x28
   int32_t init(FitIniFile* file) override;  // +0x48
+  // MCX.EXE 2.99.7.2601 @ 0x0067e690 ?handleFall@BattleMech@@UAEHH@Z (BattleMech::handleFall)
+  int32_t handleFall(int32_t) { return 0; }  // +0x37c
+  // +0x4c 0x0067afd0 ?onScreen@BattleMech@@UAEHXZ: battleMechHooks'.
+  int32_t onScreen() override {
+    return battleMechHooks.onScreen != nullptr ? battleMechHooks.onScreen(this) : Mover::onScreen();
+  }
   int32_t setControl(uint32_t controlType, uint32_t dataType, int32_t id) override;  // +0x60
   // +0xb4 MCX.EXE 2.99.7.2601 @ 0x006768c0 ?isCrippled@BattleMech@@UAEHXZ (BattleMech::isCrippled)
   int32_t isCrippled() override { return legStatus == 2 || legStatus == 3 ? 1 : 0; }

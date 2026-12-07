@@ -68,6 +68,34 @@ int32_t Control::update() { return 0; }
 MoverHooks moverHooks;
 
 namespace {
+int32_t* mechInt(BattleMech* m, int32_t offset) { return offset == 0x8d0 ? &m->field8d0 : &m->field8d4; }
+float* mechFloat(BattleMech* m, int32_t offset) {
+  return offset == 0x8e0 ? &m->torsoRotation : offset == 0x8e4 ? &m->rightArmRotation : &m->leftArmRotation;
+}
+}  // namespace
+
+int32_t moverField(GameObject* mover, int32_t offset) {
+  if (auto* m = dynamic_cast<BattleMech*>(mover)) return *mechInt(m, offset);
+  return moverHooks.field(mover, offset);
+}
+void setMoverField(GameObject* mover, int32_t offset, int32_t value) {
+  if (auto* m = dynamic_cast<BattleMech*>(mover))
+    *mechInt(m, offset) = value;
+  else
+    moverHooks.setField(mover, offset, value);
+}
+float moverFieldFloat(GameObject* mover, int32_t offset) {
+  if (auto* m = dynamic_cast<BattleMech*>(mover)) return *mechFloat(m, offset);
+  return moverHooks.fieldFloat(mover, offset);
+}
+void setMoverFieldFloat(GameObject* mover, int32_t offset, float value) {
+  if (auto* m = dynamic_cast<BattleMech*>(mover))
+    *mechFloat(m, offset) = value;
+  else
+    moverHooks.setFieldFloat(mover, offset, value);
+}
+
+namespace {
 void act(GameObject* mover, int32_t slot) {
   if (slot == 0x234)
     static_cast<Mover*>(mover)->updateMovement();

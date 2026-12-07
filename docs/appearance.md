@@ -385,7 +385,9 @@ The appearances read their object through its vtable and fields. The base classe
 `src/Object/objstandin.h` stands in for them: `ObjectStandIn`, a `BigGameObject` with the movers', mechs', vehicles'
 and turrets' fields the appearances read at the original's offsets, and the answers of their virtual functions
 (its type, `ObjectTypeStandIn`; its pilot, `MechWarriorStandIn`; its path, `MovePath`). Each later story replaces
-its part with the real class.
+its part with the real class. `MechActor` reads a real `BattleMech`'s torso and arm turns (+0x8e0..+0x8e8), its
+`handleFall` (+0x37c), its pilot's jump order (+0x964, +0xa74) and its type's jump heights (+0x7c) from the mech
+itself (MC1-130); the stand-in's answer them for the tests' stand-ins.
 
 ## The debug start
 
