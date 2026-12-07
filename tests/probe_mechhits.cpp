@@ -128,7 +128,8 @@ PROBE void probe_mh_read(int32_t set, uint64_t* out) {
 // a[1]); 2 destroyBodyLocation(a[0]); 3 calcCriticalHit(a[0]); 4 injureBodyLocation(a[0], a[1]); 5
 // handleCriticalHit(a[0], a[1]); 6 transferHitLocation(a[0]); 7 pilotingCheck(a[0], a[1]); 8 handleEjection; 9
 // relViewFacingTo(a[0..2]); 10 weaponLocked(a[0], a[1..3]); 11 isWeaponWorking(a[0]); 12 getTotalEffectiveness;
-// 13 the pilot's injure(a[0], a[1]); 14 the pilot's eject; 15 ammoExplosion(a[0]); 16 getInventoryDamage(a[0]).
+// 13 the pilot's injure(a[0], a[1]); 14 the pilot's eject; 15 ammoExplosion(a[0]); 16 getInventoryDamage(a[0]);
+// 17 calcExpectedTargetDamage(other).
 // kind 0x1a: createObject makes a projectile laser for 0x3f and 0x1e4 (none for the smoke's 0x1c2).
 PROBE int32_t probe_mh_call(BattleMech* m, int32_t fn, GameObject* other, int32_t kind, const uint64_t* a,
                             uint64_t* out) {
@@ -166,6 +167,7 @@ PROBE int32_t probe_mh_call(BattleMech* m, int32_t fn, GameObject* other, int32_
     case 14: m->pilot->eject(); break;
     case 15: m->Mover::ammoExplosion(int32_t(a[0])); break;
     case 16: answer = m->Mover::getInventoryDamage(int32_t(a[0])); break;
+    case 17: out[0] = bitsOf(m->BattleMech::calcExpectedTargetDamage(other)); break;
     default: answer = -1;
   }
   mhOn = false;

@@ -34,6 +34,7 @@
 #include "gui/events.h"
 #include "main.h"
 #include "mission/scenario.h"
+#include "sprite/mactor.h"
 
 namespace {
 
@@ -414,5 +415,33 @@ TEST(mechrender_display_lines_past_their_tables) {
   m->status = 2;
   m->body = nullptr, m->armor = nullptr;
   EXPECT(mechStatusLines(m)[1].text == "Destroyed");
+  deleteMech(m);
+}
+
+// drawTargetDamage for a mech with no team: the original reads the team's number through address 0 (0x640428). The
+// port's draws nothing and asks no target's expected damage.
+TEST(mechrender_target_damage_with_no_team) {
+  World world;
+  BattleMechType type;
+  BattleMech* m = newMech(&type);
+  BattleMech* other = newMech(&type);
+  m->maxTargetDamage = 7.0f;
+  alignas(ObjectQueueNode) static uint8_t nodeRoom[sizeof(ObjectQueueNode)];
+  static ObjectQueueNode* const node = ::new (nodeRoom) ObjectQueueNode("mechs");
+  node->head = node->tail = other;
+  other->queueNext = nullptr;
+  ObjectQueueNode* const savedClan = clanMechList;
+  ObjectQueueNode* const savedInner = innerSphereMechList;
+  clanMechList = innerSphereMechList = node;
+  alignas(MechActor) static uint8_t actorRoom[sizeof(MechActor)];  // (its destroy needs a type: never run)
+  auto* actor = ::new (actorRoom) MechActor;
+  actor->object = reinterpret_cast<ObjectStandIn*>(static_cast<BaseObject*>(m));
+  EXPECT(m->getTeam() == nullptr);
+  actor->MechActor::drawTargetDamage();
+  EXPECT(m->maxTargetDamage == 7.0f);
+  actor->object = nullptr;
+  clanMechList = savedClan, innerSphereMechList = savedInner;
+  node->head = node->tail = nullptr;
+  deleteMech(other);
   deleteMech(m);
 }

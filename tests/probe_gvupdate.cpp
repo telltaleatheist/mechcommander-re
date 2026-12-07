@@ -11,6 +11,7 @@
 #include "Camera/camera.h"
 #include "Camera/camlist.h"
 #include "Engine/ceglist.h"
+#include "Engine/cepoly.h"
 #include "Engine/elements.h"
 #include "Object/artlry.h"
 #include "Object/control.h"
@@ -443,6 +444,7 @@ PROBE int32_t probe_gu_queue(MechWarrior* w, int32_t* count, uint32_t* out) {
 
 // The draw list as probe_tr_list gives it (groups, then elements: 7 an ellipse, 8 a line, 4 a shape element with its
 // place), the way point markers' place 0x20, the sensor shapes' 0x10 + k.
+int32_t probe_fx_polygon(const PolygonElement* poly, uint32_t* out);  // (probe_effects.cpp)
 PROBE int32_t probe_gu_list(uint32_t* out, int32_t room) {
   ElementBuffer& b = *ElementList;
   int32_t n = 0;
@@ -465,6 +467,10 @@ PROBE int32_t probe_gu_list(uint32_t* out, int32_t room) {
       out[n++] = bits(e->to.x), out[n++] = bits(e->to.y), out[n++] = uint32_t(e->color), out[n++] = uint32_t(e->drawn);
       continue;
     }
+    if (const auto* poly = dynamic_cast<const PolygonElement*>(b.elements[i])) {
+      n += probe_fx_polygon(poly, out + n);  // (a health bar)
+      continue;
+    }
     const auto* v = dynamic_cast<const VFXElement*>(b.elements[i]);
     if (v == nullptr) {
       out[n++] = 9;
@@ -476,6 +482,32 @@ PROBE int32_t probe_gu_list(uint32_t* out, int32_t room) {
     n += probe_dl_element(4, v, out + n);
   }
   return n;
+}
+
+// The vehicle's five armor plates from the original's 0x28 bytes: each one's points (as bits) and most.
+PROBE void probe_gu_plates(GroundVehicle* v, const uint8_t* in) {
+  auto* plates = static_cast<MoverArmorLocation*>(v->armor);
+  for (int32_t k = 0; k < 5; ++k) {
+    std::memcpy(&plates[k].cur, in + 8 * k, 4);
+    plates[k].max = in[8 * k + 4];
+  }
+}
+
+// GVAppearance's (kind 0) or PUAppearance's (1) drawBars for the vehicle: an appearance of each whose object is the
+// vehicle, its screen place and box (+0x14 to +0x34) from f.
+PROBE void probe_gu_bars(GroundVehicle* v, int32_t kind, const float* f) {
+  alignas(GVAppearance) static unsigned char gvRoom[sizeof(GVAppearance)];
+  alignas(PUAppearance) static unsigned char puRoom[sizeof(PUAppearance)];
+  static GVAppearance* const gv = ::new (gvRoom) GVAppearance;  // (not the appearance heap's: none in this world)
+  static PUAppearance* const pu = ::new (puRoom) PUAppearance;
+  Appearance* const a = kind == 0 ? static_cast<Appearance*>(gv) : static_cast<Appearance*>(pu);
+  a->object = reinterpret_cast<ObjectStandIn*>(static_cast<BaseObject*>(v));
+  a->screenPos = {f[0], f[1]};
+  a->upperLeftX = f[2], a->upperLeftY = f[3], a->lowerRightX = f[4], a->lowerRightY = f[5];
+  if (kind == 0)
+    gv->GVAppearance::drawBars();
+  else
+    pu->PUAppearance::drawBars();
 }
 
 // The pilot's queue block: sixteen 0x18-byte entries, set from the bytes given; its address.

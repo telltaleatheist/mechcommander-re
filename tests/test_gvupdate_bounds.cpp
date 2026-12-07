@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "Appear/appear.h"
 #include "Camera/camera.h"
 #include "Camera/camlist.h"
 #include "Engine/ceglist.h"
@@ -23,6 +24,7 @@
 #include "Object/mover.h"
 #include "Object/objtype.h"
 #include "Object/team.h"
+#include "Object/train.h"
 #include "Object/warrior.h"
 #include "Terrain/terrain.h"
 #include "check.h"
@@ -529,4 +531,32 @@ TEST(gvupdate_probe_effect_past_the_master_list) {
   EXPECT(v->getProbeEffect() == 37.0f);
   v->inventory = saved;
   deleteVehicle(v);
+}
+
+// The vehicle appearances' reads of the object (GVAppearance::render 0x63baf3, drawBars 0x63c249 to 0x63c306,
+// PUAppearance::drawBars): a real GroundVehicle's turret rotation (+0x8ac), refit flag (+0x8c8), refit plate's most
+// (+0x10c's +0x24) and weapons' effectiveness (+0x148, +0x144), and a TrainCar's type's damage (+0x44), not the
+// stand-in's fields at those offsets.
+TEST(gvupdate_appearance_reads_the_vehicles_fields) {
+  World world;
+  GroundVehicleType type;
+  GroundVehicle* v = newVehicle(&type);
+  auto* const obj = reinterpret_cast<ObjectStandIn*>(static_cast<BaseObject*>(v));
+  v->turretRotation = 12.5f, v->canRefit = 1;
+  auto* plates = static_cast<MoverArmorLocation*>(v->armor);
+  for (int32_t k = 0; k < 5; ++k) plates[k].cur = 5.0f, plates[k].max = 10;
+  plates[4].max = 77;
+  v->weaponEffectiveness = 3.0f, v->maxWeaponEffectiveness = 9.0f;
+  EXPECT(turretRotationOf(obj) == 12.5f && canRefitOf(obj) == 1 && refitFullOf(obj) == 77);
+  EXPECT(weaponEffectivenessOf(obj) == 3.0f && maxWeaponEffectivenessOf(obj) == 9.0f);
+  EXPECT(totalEffectivenessOf(obj) == v->GroundVehicle::getTotalEffectiveness() && totalEffectivenessOf(obj) > 0.0f);
+  deleteVehicle(v);
+  TrainCarType carType;
+  carType.damage = 33;
+  auto* car = ::new TrainCar;
+  car->objectType = &carType;
+  EXPECT(trainCarFullOf(reinterpret_cast<ObjectStandIn*>(static_cast<BaseObject*>(car))) == 33);
+  car->objectType = nullptr;
+  car->~TrainCar();
+  ::operator delete(static_cast<void*>(car));
 }

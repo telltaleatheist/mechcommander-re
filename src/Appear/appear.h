@@ -82,3 +82,11 @@ int32_t damageLevelOf(ObjectStandIn* obj);
 void turretDrawOffset(ObjectStandIn* obj, int32_t& x, int32_t& y);
 float turretFacingOf(ObjectStandIn* obj);
 int32_t turretFieldE4(ObjectStandIn* obj);
+// +0x8ac, +0x274, +0x8c8, +0x10c, +0x44, +0x148, +0x144 of a real GroundVehicle, Mover or TrainCar, else the stand-in's.
+float turretRotationOf(ObjectStandIn* o);
+float totalEffectivenessOf(ObjectStandIn* o);
+int32_t canRefitOf(ObjectStandIn* o);
+uint8_t refitFullOf(ObjectStandIn* o);
+int32_t trainCarFullOf(ObjectStandIn* o);
+float weaponEffectivenessOf(ObjectStandIn* o);
+float maxWeaponEffectivenessOf(ObjectStandIn* o);

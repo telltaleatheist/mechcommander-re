@@ -13,7 +13,10 @@ laying mines, a status chunk to take). Both sides run it, update for 1 to 4 turn
 (its chunks too), what the appearance was asked (logged), the screen position onScreen leaves, the map's cells, the Fatal
 reports, the windows' calls (logged) and everything else the world compares. A round of the title sets a callsign, an
 interface name and a side, runs the window's draw or display and compares the title set (and, for display, the color the
-port is wiped to).
+port is wiped to). A round of the health bars (MC1-160) runs GVAppearance's or PUAppearance's drawBars on an appearance
+whose object is the vehicle, with its box, the weapons' effectiveness, the refit flag and the five armor plates drawn
+(each no more than its most), and compares the bar's polygon; the original's vehicle vtable gets getTotalEffectiveness
+(+0x274) for it. Vehicles with no armor block are skipped (both sides' getTotalEffectiveness reads through 0).
 
 Stood in for on the original's side: the appearance's update, render, recalcBounds and setTypeId (logged), the window's
 setBackColor, draw, addChild and destroy (logged), camera 1, the draw list, the sound; for the title, sprintf (read off
@@ -52,6 +55,8 @@ F = ctypes.c_float
 PI32 = ctypes.POINTER(ctypes.c_int32)
 PU8 = ctypes.POINTER(ctypes.c_uint8)
 SIGNATURES = {
+    'probe_gu_bars': ([P, ctypes.c_int32, ctypes.POINTER(ctypes.c_float)], None), 'probe_gu_plates': ([P, ctypes.c_char_p], None),
+    'probe_gv_armor': ([P, ctypes.c_int32, ctypes.c_float, ctypes.c_int32], None),
     'probe_gv_tail': ([P, ctypes.c_char_p, ctypes.POINTER(U64)], None),
     'probe_gv_set_tail': ([P, ctypes.c_char_p, ctypes.POINTER(U64)], None),
     'probe_gu_objects': ([], None), 'probe_gu_type_set': ([P, ctypes.c_int32, F, F], None), 'probe_gu_made_reset': ([], None), 'probe_gu_clear_smoke': ([P], None),
@@ -77,7 +82,7 @@ UPDATE, ONSCREEN, RENDER, CLOSE, VITAL = 0x0066df10, 0x0066d670, 0x0066ea70, 0x0
 PROBE_EFFECT, TAC_QUEUE = 0x00687ff0, 0x006a2940
 SOUND_SYSTEM = 0x00809454
 CREATE_OBJECT, CREATE_PILOT, VT_BIG, OBJECT_LIST = 0x0068dea0, 0x0066dc40, 0x0077c520, 0x007e3718
-GU_SLOTS = {0x18: UPDATE, 0x1c: RENDER, 0x4c: ONSCREEN, 0xf4: CLOSE, 0x1cc: VITAL}
+GU_SLOTS = {0x18: UPDATE, 0x1c: RENDER, 0x4c: ONSCREEN, 0xf4: CLOSE, 0x1cc: VITAL, 0x274: 0x00672520}  # (+0x274 getTotalEffectiveness)
 # The title's functions and what they call, and the globals.
 GVSW_DISPLAY, GVSW_DRAW = 0x00672740, 0x006727e0
 SPRINTF, SET_TITLE, TITLE_DRAW, OBJECT_DISPLAY, PORT_FRAME, PANE_WIPE = 0x0075f973, 0x00619360, 0x00619180, 0x0060f790, 0x0060cbe0, 0x0076f7cc
@@ -90,7 +95,7 @@ PILOT_WINDOW = 0x1e48
 # update's and render's basic blocks (a jump's target and the instruction after a conditional one) are counted as
 # they run: the reached ones listed at the end, the others with the reason.
 NAMES = ('update', 'onScreen', 'render', 'getProbeEffect', 'getVitalInfo', 'windowTitle', 'closeStatusWindow',
-         'getTacOrderQueue')
+         'getTacOrderQueue', 'GVAppearance::drawBars', 'PUAppearance::drawBars')
 
 
 def blocks_of(asm_lo, asm_hi):
@@ -129,7 +134,8 @@ def blocks_of(asm_lo, asm_hi):
     return sorted(starts)
 
 
-BLOCKS = {'update': (UPDATE, 0x0066ea20), 'onScreen': (ONSCREEN, 0x0066d826), 'render': (RENDER, 0x0066f730)}
+BLOCKS = {'update': (UPDATE, 0x0066ea20), 'onScreen': (ONSCREEN, 0x0066d826), 'render': (RENDER, 0x0066f730),
+          'GVAppearance::drawBars': (0x0063c170, 0x0063c480), 'PUAppearance::drawBars': (0x00641320, 0x00641600)}
 BLOCK_ADDRS = {name: blocks_of(lo, hi) for name, (lo, hi) in BLOCKS.items()}
 COVER = {a: f'{name} {a:#x}' for name, addrs in BLOCK_ADDRS.items() for a in addrs}
 # Blocks the rounds do not reach, each with why (the check-in lists them as not checked).
@@ -138,6 +144,13 @@ NOT_REACHED[0x66e597] = 'the ground slope exactly 90 degrees (fcom equal): no te
 NOT_REACHED[0x66e79d] = 'a status chunk\'s cell off the map (Fatal): test_gvupdate_bounds.cpp'
 for _a in (0x66ec06, 0x66ecbc, 0x66eda5, 0x66ee5b, 0x66ef2a, 0x66f039, 0x66f1d3, 0x66f3ea, 0x66f642, 0x66f6d7):
     NOT_REACHED[_a] = 'the draw list\'s pool full: Element::operator new stops the game first (Fatal)'
+for _a in (0x63c467, 0x6415ef):
+    NOT_REACHED[_a] = 'the draw list\'s pool full: Element::operator new stops the game first (Fatal)'
+for _a in (0x63c23b, 0x63c240, 0x63c2a5, 0x63c2ad, 0x63c2d2, 0x63c2d5, 0x63c2e6, 0x63c2eb, 0x63c310, 0x63c313,
+           0x63c31e, 0x63c323, 0x63c334, 0x6413e6, 0x6413ff, 0x641404, 0x64144b, 0x641450, 0x641475, 0x641478,
+           0x641486, 0x64148b, 0x6414b0, 0x6414b3, 0x6414c1):
+    NOT_REACHED[_a] = 'drawBars for a class other than a vehicle\'s (3): test_appearance_render.py\'s stand-ins'
+NOT_REACHED[0x63c286] = 'canRefit tested again after its test sent 0 away (0x63c266): never taken'
 WIDTH, HEIGHT = fx.WIDTH, fx.HEIGHT
 
 
@@ -708,9 +721,9 @@ class GVUpdate(GVNet):
             return
         m, pilot = prep
         o, p = self.o, self.probe
-        fn = rng.choice((0, 0, 0, 0, 0, 1, 1, 2, 2, 2, 3, 3, 4, 5, 6, 7))
+        fn = rng.choice((0, 0, 0, 0, 0, 1, 1, 2, 2, 2, 3, 3, 4, 5, 6, 7, 8, 8, 9, 9))
         self.last_vehicle, self.last_pilot = m, pilot
-        what = f'{w} {NAMES[fn if fn < 7 else 7]} (vehicle {m:#x})'
+        what = f'{w} {NAMES[fn]} (vehicle {m:#x})'
         self.rounds[fn] = self.rounds.get(fn, 0) + 1
         try:
             if fn == 7:  # getTacOrderQueue(pilot)
@@ -731,6 +744,11 @@ class GVUpdate(GVNet):
                 return
             if fn == 5:  # the window's title
                 self.window_title(rng, m, pilot, what)
+                return
+            if fn in (8, 9):
+                if not o.r32(m + 0x10c):  # (no armor block: getTotalEffectiveness reads through 0 on both sides)
+                    return
+                self.bars(rng, m, fn - 8, what)
                 return
             if fn == 4 and not o.r32(m + 0xc4):  # (test_mover.py's: a vehicle with no name block, the original reads through it)
                 return
@@ -807,8 +825,53 @@ class GVUpdate(GVNet):
                        f'{o.r32(SCENARIO):#x}, its shapes {[hex(o.r32(o.r32(SCENARIO) + 0x260 + 4 * k)) for k in range(6)] if o.r32(SCENARIO) else None}, '
                        f'the eye\'s scale {o.r32(o.r32(fx.EYE) + 0xe0)}')
 
+    def bars(self, rng, m, kind, what):
+        """GVAppearance's or PUAppearance's drawBars on an appearance whose object is the vehicle (the real one): its
+        screen box, its weapons' effectiveness, refit flag and refit plate (+0x10c's fifth) drawn, the draw list
+        compared."""
+        o, p = self.o, self.probe
+        x, y = f32(rng.uniform(-50, 700)), f32(rng.uniform(-50, 500))
+        box = [x, y, f32(x - rng.uniform(0, 40)), f32(y - rng.uniform(0, 60)), f32(x + rng.uniform(0, 40)),
+               f32(y + rng.uniform(0, 10))]
+        if not hasattr(self, 'bars_twin'):
+            self.bars_twin = o.alloc(0x200)
+        twin = self.bars_twin
+        o.write(twin, bytes(0x200))
+        o.u32(twin + 0x10, m)
+        o.write(twin + 0x14, struct.pack('<2f', *box[:2]))
+        o.write(twin + 0x28, struct.pack('<4f', *box[2:]))
+        most = f32(rng.choice((0.0, 10.0, rng.uniform(1, 60))))
+        working = f32(rng.choice((most, most * 0.5, rng.uniform(0, most), -1.0, most + 1.0, float('nan'),
+                                  most * rng.uniform(0.002, 0.02))))
+        kept = (bytes(o.read(m + 0x144, 8)), bytes(o.read(m + 0x8c8, 4)))
+        self.mover_set(m, [(0x144, struct.pack('<2f', most, working))])
+        armor = o.r32(m + 0x10c)
+        plates = bytes(o.read(armor, 0x28))
+        refit = rng.choice((0, 1, 1))
+        self.tail_set(m, [(0x8c8, struct.pack('<i', refit))])
+        # (the plates as a game has them, each no more than its most: getTotalEffectiveness is test_gvehicles.py's)
+        for k in range(5):
+            full = rng.choice((1, 50, 100, 255)) if k < 4 else rng.choice((0, 1, 50, 100, 255))
+            points = f32(rng.choice((0.0, float(full), rng.uniform(0, full))))
+            o.write(armor + 8 * k, struct.pack('<f', points) + bytes([full]))
+            p.probe_gv_armor(self.ports[m], k, points, full)
+        self.reset_list()
+        self.fatals_logged()
+        try:
+            self.call((0x0063c170, 0x00641320)[kind], ecx=twin)
+            p.probe_gu_bars(self.ports[m], kind, (ctypes.c_float * 6)(*box))
+        finally:
+            self.fatals_ended()
+        self.compare_list(what)
+        self.compare_everything(what)
+        # (the vehicle put back: the next rounds' set-up reads its refit flag and plates)
+        self.mover_set(m, [(0x144, kept[0])])
+        self.tail_set(m, [(0x8c8, kept[1])])
+        o.write(armor, plates)
+        p.probe_gu_plates(self.ports[m], plates)  # (as bytes: a plate's points may be a signaling NaN)
+
     def compare_list(self, what):
-        """The draw list: the groups and the elements, the ellipses and lines and shape elements."""
+        """The draw list: the groups and the elements, the ellipses, lines, health bars and shape elements."""
         o = self.o
         room = 8 + 3 * fx.MAX_GROUPS + 18 * 4096
         out = (U32 * room)()
@@ -842,6 +905,11 @@ class GVUpdate(GVNet):
                         or orig[4:] != got[4:]:
                     raise Fail(f'{what}: element {i} (a line): original {orig} depth {depth}, port {got} depth {fl(port[k + 1])}')
                 k += 8
+                self.render_made += 1
+                continue
+            if vt == fx.POLY_ELEMENT and port[k] == 6:  # (a health bar)
+                fx.Effects.compare_polygon(self, f'{what}: element {i}', e, port[k + 1:k + 3 + 0xbc // 4])
+                k += 3 + 0xbc // 4
                 self.render_made += 1
                 continue
             if vt != fx.VFX_ELEMENT or port[k] != 4:

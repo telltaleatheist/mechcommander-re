@@ -124,8 +124,9 @@ struct Mech {
   std::vector<MechCriticalSpace> spaces[8];  // (each its location's count: a space past them is past our memory)
   std::vector<MoverInventoryItem> items;
   int32_t totals[3 * 2] = {};
-  Mech(int32_t others, int32_t weapons, int32_t ammo) : items(size_t(others + weapons + ammo)) {
-    m = ::new BattleMech;
+  Mech(int32_t others, int32_t weapons, int32_t ammo, BattleMech* made = nullptr)
+      : items(size_t(others + weapons + ammo)) {
+    m = made != nullptr ? made : ::new BattleMech;
     m->objectType = &type;
     m->BattleMech::init();
     for (int32_t i = 0; i < 8; ++i) {
@@ -164,6 +165,13 @@ struct Mech {
     m->pilot = pilot;
     return pilot;
   }
+};
+
+// A mech whose weapons all work, reach 1000 and hit half the time (calcExpectedTargetDamage's sums alone).
+struct SureMech : BattleMech {
+  float getFireRange(int32_t) override { return 1000.0f; }
+  int32_t isWeaponWorking(int32_t) override { return 1; }
+  float calcAttackChance(GameObject*, int32_t, float, int32_t, float, int32_t*, vector_3d*) override { return 0.5f; }
 };
 
 // The screen ScrollingTextWindow::print draws on (64 by 48, a font of 128 three-pixel letters).
@@ -416,4 +424,31 @@ TEST(mechhits_ejection_with_no_home_team) {
   EXPECT(mech.m->BattleMech::handleEjection() == 1);
   EXPECT(pilot->field34 == 3 && mech.m->field790 == 1 && mech.m->body[0].state == 2);
   EXPECT(enemyDestroyed == 1 && friendlyDestroyed == 0 && mech.m->status != 0);
+}
+
+// calcExpectedTargetDamage with no pilot, or with a pilot and neither a target nor a last target: 0, and the most
+// damage (+0x934) as it was (0x682bee, 0x682c1a). An SRM with a cluster size of 0: the original divides by it
+// (0x682d36). The port's counts it no damage; the other weapon (2 points every 4) counts 10 * 2 / 4 * 0.5.
+TEST(mechhits_expected_damage_with_no_pilot_target_or_cluster) {
+  World world;
+  Mech mech(0, 2, 0, ::new SureMech);
+  Mech target(0, 0, 0);
+  mech.m->maxTargetDamage = 7.0f;
+  EXPECT(mech.m->BattleMech::calcExpectedTargetDamage(target.m) == 0.0f && mech.m->maxTargetDamage == 7.0f);
+  EXPECT(mech.m->BattleMech::calcExpectedTargetDamage(nullptr) == 0.0f && mech.m->maxTargetDamage == 7.0f);
+  mech.givePilot();
+  EXPECT(mech.m->pilot->getLastTarget() == nullptr);
+  EXPECT(mech.m->BattleMech::calcExpectedTargetDamage(nullptr) == 0.0f && mech.m->maxTargetDamage == 7.0f);
+  MasterComponent& srm = MasterComponentList[1];
+  srm.form = COMPONENT_FORM_WEAPON_MISSILE;
+  srm.weapon.missileType = 1, srm.weapon.numMissiles = 12, srm.weapon.damage = 2.0f, srm.weapon.recycleTime = 4.0f;
+  MasterComponent& laser = MasterComponentList[2];
+  laser.weapon.damage = 2.0f, laser.weapon.recycleTime = 4.0f;
+  mech.items[0].masterId = 1, mech.items[1].masterId = 2;
+  const int32_t savedSrm = ClusterSizeSRM;
+  ClusterSizeSRM = 0;
+  EXPECT(mech.m->BattleMech::calcExpectedTargetDamage(target.m) == 2.5f && mech.m->maxTargetDamage == 2.5f);
+  ClusterSizeSRM = 2;  // (half its 12 missiles, three clusters of two: 6 * 2 * 10 / 4 * 0.5 more)
+  EXPECT(mech.m->BattleMech::calcExpectedTargetDamage(target.m) == 17.5f && mech.m->maxTargetDamage == 17.5f);
+  ClusterSizeSRM = savedSrm;
 }

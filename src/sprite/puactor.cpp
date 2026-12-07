@@ -232,7 +232,7 @@ int32_t PUAppearance::render(int32_t depth) {
     screenPos.y = float(double(offsetY) * scale + screenPos.y);
   }
   if (objectClass == 3)
-    facing = float(facingDegrees(obj) + obj->turretRotation);
+    facing = float(facingDegrees(obj) + turretRotationOf(obj));
   else if (objectClass == 0x1e)
     facing = turretFacingOf(obj);
   if (!(facing >= 0.0f)) facing = float(double(facing) + 360.0);
@@ -364,9 +364,9 @@ void PUAppearance::drawBars() {
   double share = 0;
   if (objectClass == 2 || objectClass == 3 || objectClass == 4 || objectClass == 8) {
     if (obj == nullptr) return;
-    if (!(obj->field148 >= 0.0f)) return;
-    if (obj->field148 > obj->field144) return;
-    share = obj->getTotalEffectiveness();
+    if (!(weaponEffectivenessOf(obj) >= 0.0f)) return;
+    if (weaponEffectivenessOf(obj) > maxWeaponEffectivenessOf(obj)) return;
+    share = totalEffectivenessOf(obj);
   } else if (objectClass == 0x1e || objectClass == 0x1f) {
     int32_t damage = crt_ftol(obj->getDamage());
     const int32_t full = damageLevelOf(obj);

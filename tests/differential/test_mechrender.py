@@ -11,7 +11,12 @@ what each team sees of it), the world (the frame, the turn, paused, the old proj
 shapes' frame counts, the markers, the sound system, the camera) and runs one of: onScreen, render (the draw list
 compared, group by group and element by element), closeStatusWindow (the windows there or not), getVitalInfo of
 none (the size), MechStatusWindow's draw or display (the title, the pane wiped, aObject::display) or display's lines
-(the mech's status, its armor and structure, its parts' location, readiness and damage drawn).
+(the mech's status, its armor and structure, its parts' location, readiness and damage drawn). And (MC1-160) the
+health bars drawn from the real mech: MechActor::drawBars, and GVAppearance's and PUAppearance's on an appearance with
+the MechActor's object and box (the bar's polygon compared), with the actor's box and the weapons' effectiveness drawn
+(NaN, negative, above the most, a bar under a pixel); and MechActor::drawTargetDamage over the Clan's and Inner
+Sphere's mech lists (walkers linked in, on both sides), the most target damage drawn and calcExpectedTargetDamage
+stood in for (its answer drawn, the target logged as 92: the original's through a code block in slot +0x384).
 
 Stood in for on both sides, logged and compared in order: MechActor::render (95, the depth) and recalcBounds (96,
 the drawn answer), Smoke::render (93), Jet::render (94), the windows' destroy, addChild, draw and setBackColor (45,
@@ -35,7 +40,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from unicorn import UC_HOOK_CODE, UcError  # noqa: E402
-from unicorn.x86_const import UC_X86_REG_EIP  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_EIP, UC_X86_REG_ESP  # noqa: E402
 
 import test_effects as fx  # noqa: E402
 from fastfiles import s32  # noqa: E402
@@ -53,25 +58,40 @@ from test_terrobjs import terrobj_world  # noqa: E402
 from vfx import SIGNATURES as VFX_SIGNATURES  # noqa: E402
 
 SIGNATURES = {
-    'probe_br_actor': ([P], None), 'probe_br_seen': ([I32, I32], None), 'probe_gu_queue_block': ([ctypes.c_char_p], P), 'probe_br_window_address': ([I32], P),
+    'probe_br_actor': ([P], None), 'probe_br_actor_rect': ([P, ctypes.POINTER(ctypes.c_float)], None), 'probe_br_seen': ([I32, I32], None), 'probe_gu_queue_block': ([ctypes.c_char_p], P), 'probe_br_window_address': ([I32], P),
     'probe_br_windows': ([P, I32, I32, I32], None), 'probe_br_windows_get': ([P, ctypes.POINTER(I32)], None),
     'probe_br_call': ([P, I32], I32),
     'probe_br_title': ([P, I32, ctypes.c_char_p, ctypes.c_char_p, I32, I32, ctypes.c_char_p, ctypes.POINTER(I32)],
                        None),
     'probe_br_lines': ([P, ctypes.c_char_p, I32], I32), 'probe_br_item': ([P, I32, ctypes.c_char_p], None),
+    'probe_br_expected': ([ctypes.c_float], None), 'probe_br_unlink': ([P], None), 'probe_br_bars': ([P, I32], None),
+    'probe_br_lists': ([I32, ctypes.POINTER(P), I32, ctypes.POINTER(P)], None),
 }
 ON_SCREEN, RENDER, CLOSE, VITAL = 0x0067afd0, 0x0067d6b0, 0x00682a20, 0x00682a50
 MSW_DISPLAY, MSW_DRAW, WRITE_STRING = 0x00683110, 0x00683720, 0x0060abf0
 ACTOR_RENDER, ACTOR_BOUNDS = 0x0063df50, 0x0063d820
+BARS = (0x006400c0, 0x00640360, 0x0063c170, 0x00641320)  # MechActor's drawBars and drawTargetDamage, GV's, PU's
+EXPECTED_SLOT, CLAN_LIST, INNER_LIST = 0x384, 0x007e371c, 0x007e3720
 PILOT_WINDOW, STATUS_WINDOW = 0x1e48, 0x8f4
 ITEM = 0x1c  # an inventory item's bytes in the original
-NAMES = ('onScreen', 'render', 'closeStatusWindow', 'getVitalInfo', 'window title', 'display\'s lines')
+NAMES = ('onScreen', 'render', 'closeStatusWindow', 'getVitalInfo', 'window title', 'display\'s lines',
+         'MechActor::drawBars', 'MechActor::drawTargetDamage', 'GVAppearance::drawBars', 'PUAppearance::drawBars')
 # The %s of each of display's formats that take a number's word (FIX (A): nothing printed unless it is 0).
 NUMBER_WORDS = {'A(%d/%d), IS(%d/%d), %s%s': {0, 1}, '%s: [%s] ID(%d), H(%d/%d), AMMO(%d), RDY(%.2f)%s': {2}}
 BLOCKS = {'onScreen': (ON_SCREEN, 0x0067b140), 'render': (RENDER, 0x0067e2b0)}
 BLOCK_ADDRS = {name: blocks_of(lo, hi) for name, (lo, hi) in BLOCKS.items()}
+BLOCK_ADDRS['MechActor::drawBars'] = (
+    0x6400c0, 0x6400fd, 0x640108, 0x64010e, 0x640119, 0x640124, 0x64012a, 0x640136, 0x640141, 0x640147, 0x640185,
+    0x64019c, 0x6401b3, 0x6401ce, 0x6401d5, 0x6401ea, 0x6401ef, 0x6402d8, 0x6402e8, 0x6402ed, 0x6402fe, 0x64030c,
+    0x64031d, 0x640342, 0x640350)
+BLOCK_ADDRS['MechActor::drawTargetDamage'] = (
+    0x640360, 0x640378, 0x640382, 0x64038a, 0x640399, 0x6403a4, 0x6403ad, 0x6403fc, 0x640400, 0x640408, 0x64040b,
+    0x640413, 0x640421, 0x64043b, 0x640456, 0x640476, 0x64048e, 0x640490, 0x6404dd, 0x6404e4, 0x6404e7, 0x6404f7,
+    0x6404fe, 0x640501, 0x64056b, 0x640599, 0x6405ac)
 NOT_REACHED = {}
 for _a in (0x67d83f, 0x67d8f5, 0x67d9de, 0x67da94, 0x67db63, 0x67dc72, 0x67df4f, 0x67e1c0, 0x67e255):
+    NOT_REACHED[_a] = 'the draw list\'s pool full: Element::operator new stops the game first (Fatal)'
+for _a in (0x640342, 0x64048e, 0x640599):
     NOT_REACHED[_a] = 'the draw list\'s pool full: Element::operator new stops the game first (Fatal)'
 COVER = {a: f'{name} {a:#x}' for name, addrs in BLOCK_ADDRS.items() for a in addrs if a not in NOT_REACHED}
 
@@ -181,6 +201,19 @@ class MechRender(MechUpdate):
             self.br_reached[name] = self.br_reached.get(name, 0) + 1
         for address, name in COVER.items():
             o.uc.hook_add(UC_HOOK_CODE, hit, name, begin=address, end=address)
+        # calcExpectedTargetDamage (slot 0x384) stood in for drawTargetDamage: the target logged (92), the answer the
+        # round's (fld [cell]; ret 4); the Clan's and Inner Sphere's mech lists the test's.
+        self.expected_cell = o.alloc(4)
+        self.expected_at = o.code(b'\xd9\x05' + struct.pack('<I', self.expected_cell) + b'\xc2\x04\x00')
+        o.uc.hook_add(UC_HOOK_CODE, lambda uc, address, size, _: self.mlog.append(
+            (92, o.r32(uc.reg_read(UC_X86_REG_ESP) + 4), 0, 0)), None, begin=self.expected_at, end=self.expected_at)
+        self.list_nodes = {}
+        for at in (CLAN_LIST, INNER_LIST):
+            self.list_nodes[at] = o.alloc(0x18)
+            o.write(self.list_nodes[at], bytes(0x18))
+            o.u32(at, self.list_nodes[at])
+        p.probe_br_lists(0, None, 0, None)
+        self.twin = o.alloc(0x200)
         p.probe_gu_setup(fx.POOL_SIZE, fx.MAX_ELEMENTS, fx.MAX_GROUPS)
         p.probe_heap_next_address(self.next_reserve)  # (the port's list and pool took heap addresses the original's did not)
         self.shape_at, self.marker_at, self.render_made, self.rounds = [], 0, 0, {}
@@ -492,13 +525,15 @@ class MechRender(MechUpdate):
     def round(self, rng, r):
         o, p = self.o, self.probe
         a = rng.choice(self.walkers)
-        fn = rng.choice((0, 0, 1, 1, 1, 1, 1, 2, 3, 4, 5, 5))
+        fn = rng.choice((0, 0, 1, 1, 1, 1, 1, 2, 3, 4, 5, 5, 6, 6, 7, 7, 7, 8, 8, 9, 9))
         what = f'round {r}: mech {a:#x}: {NAMES[fn]}'
         self.rounds[fn] = self.rounds.get(fn, 0) + 1
         self.render_world(rng, a)
         self.draw_render(rng, a)
         self.compare_mech(a, f'{what}: drawn')
-        if fn == 4:
+        if fn >= 6:
+            self.bars(rng, a, fn - 6, what)
+        elif fn == 4:
             self.window_title(rng, a, what)
         elif fn == 5:
             self.draw_display(rng, a)
@@ -541,6 +576,68 @@ class MechRender(MechUpdate):
                 self.contacts.write(contact, 8, kept)
         self.compare_mech(a, what)
         self.compare_pilots(what)
+
+    def bars(self, rng, a, kind, what):
+        """A health bar (MechActor's, or GVAppearance's or PUAppearance's on the mech actor's Appearance fields) or
+        drawTargetDamage: the actor's box, the weapons' effectiveness and the mech lists drawn, the draw list compared."""
+        o, p = self.o, self.probe
+        actor = o.r32(a + 0x1c4)
+        r = rng.random
+        x, y = f32(rng.uniform(-50, 700)), f32(rng.uniform(-50, 500))
+        box = [x, y, f32(x - rng.uniform(0, 40)), f32(y - rng.uniform(0, 60)), f32(x + rng.uniform(0, 40)),
+               f32(y + rng.uniform(0, 10))]
+        o.write(actor + 0x14, struct.pack('<2f', *box[:2]))
+        o.write(actor + 0x28, struct.pack('<4f', *box[2:]))
+        p.probe_br_actor_rect(self.o2p[a], (ctypes.c_float * 6)(*box))
+        most = f32(rng.choice((0.0, 10.0, rng.uniform(1, 60))))
+        working = f32(rng.choice((most, most * 0.5, rng.uniform(0, most), -1.0, most + 1.0, float('nan'),
+                                  most * rng.uniform(0.002, 0.02))))  # (the last: a bar under a pixel)
+        changes = [(0x144, struct.pack('<2f', most, working))]
+        if kind == 1:
+            changes.append((0x934, struct.pack('<f', f32(rng.choice((1.0, 10.0, 0.0, rng.uniform(0, 300)))))))
+        self.write_fields(a, changes)
+        linked = []
+        if kind == 1:
+            answer = f32(rng.choice((0.0, -1.0, 5.0, 50.0, rng.uniform(0, 300), float('nan'))))
+            o.write(self.expected_cell, struct.pack('<f', answer))
+            p.probe_br_expected(answer)
+            members = [m for m in self.walkers if not o.r32(m + 0x10)]
+            lists = [rng.sample(members, rng.randrange(0, min(4, len(members)) + 1)) for _ in range(2)]
+            for lst, at in zip(lists, (CLAN_LIST, INNER_LIST)):
+                node = self.list_nodes[at]
+                o.u32(at, node)
+                for k, m in enumerate(lst):
+                    o.u32(m + 0x10, lst[k + 1] if k + 1 < len(lst) else 0)
+                o.u32(node + 0xc, lst[0] if lst else 0)
+                o.u32(node + 0x10, lst[-1] if lst else 0)
+            linked = set(lists[0] + lists[1])
+            p.probe_br_lists(len(lists[0]), (P * 4)(*[self.o2p[m] for m in lists[0]]), len(lists[1]),
+                             (P * 4)(*[self.o2p[m] for m in lists[1]]))
+            vt = o.r32(a)
+            kept_slot = o.r32(vt + EXPECTED_SLOT)
+            o.u32(vt + EXPECTED_SLOT, self.expected_at)
+        this = actor
+        if kind >= 2:
+            o.write(self.twin, bytes(0x200))
+            o.write(self.twin, o.read(actor, 0x38))
+            this = self.twin
+        self.render_reset_list()
+        self.fatals_logged()
+        try:
+            self.call(BARS[kind], ecx=this)
+            p.probe_br_bars(self.o2p[a], kind)
+        finally:
+            self.fatals_ended()
+            if kind == 1:
+                o.u32(vt + EXPECTED_SLOT, kept_slot)
+                for m in linked:
+                    o.u32(m + 0x10, 0)
+                    p.probe_br_unlink(self.o2p[m])
+                for node in self.list_nodes.values():
+                    o.u32(node + 0xc, 0)
+                    o.u32(node + 0x10, 0)
+                p.probe_br_lists(0, None, 0, None)
+        self.compare_list(what)
 
     def window_title_lines(self, rng, a, what):
         """display on the mech as it is (its own callsign, name and side)."""

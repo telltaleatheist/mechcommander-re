@@ -52,6 +52,12 @@ Checked against the original in `tests/differential/test_refit_direct.py` (the t
   does nothing.
 - **`calcCV`** (`0x00678530`), **`calcMaxTargetDamage`** (`0x00682ac0`: each weapon's damage a volley, missiles by
   whole clusters of `ClusterSizeSRM`/`ClusterSizeLRM`, times 10 over its recycle time, times 100),
+  **`calcExpectedTargetDamage`** (`0x00682bd0`, slot +0x384, MC1-160: with no pilot, 0; with no target given, the
+  pilot's last target and the time it was set (+0x1e2c), none 0; with one given, that time when it is the last target,
+  else 0. Out of `getFireRange(-2)` of it, 0. Else each working weapon's damage, as `calcMaxTargetDamage` counts it
+  but not times 100, times `calcAttackChance` (aimed at the order's location when the pilot's order is a combat one,
+  the time as its third argument), the positive ones summed into the most target damage (+0x934), which it answers;
+  the one call through the slot is `MechActor::drawTargetDamage`'s, `0x00640440`, and nothing calls that),
   **`damageLoadedComponents`** (`0x00683000`: every critical space with a nonzero second number hits its item once,
   through slot +0x308), **`destroy`** (`0x00678830`: the description let go; an open status window closed through
   slot +0xf4), **`getPositionFromHS`** (`0x0067ad50`: a hot spot's point for the appearance's gesture and frame,

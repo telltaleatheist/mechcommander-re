@@ -203,6 +203,8 @@ class BattleMech : public Mover {
   virtual void netUpdateMovement();  // +0x374
   virtual void handleCriticalHit(int32_t location, int32_t critical);  // +0x378
   virtual float calcMaxTargetDamage();        // +0x380
+  // MCX.EXE 2.99.7.2601 @ 0x00682bd0 ?calcExpectedTargetDamage@BattleMech@@UAEMPAVGameObject@@@Z
+  virtual float calcExpectedTargetDamage(GameObject* target);  // +0x384
   int32_t calcHitLocation(GameObject* attacker, int32_t weapon, int32_t source, int32_t type) override;  // +0x50
   float relFacingTo(vector_3d goal, int32_t hitLocation) override;  // +0xe8
   int32_t isWeaponReady(int32_t itemIndex) override;                // +0x2cc

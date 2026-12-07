@@ -2,7 +2,8 @@
 damage and ejects its pilot, against the original x86. BattleMech::handleWeaponHit, hitInventoryItem,
 destroyBodyLocation, calcCriticalHit, injureBodyLocation, handleCriticalHit, transferHitLocation, pilotingCheck,
 handleEjection, relViewFacingTo, weaponLocked, isWeaponWorking and getTotalEffectiveness, MechWarrior::injure and
-eject, Mover::ammoExplosion and getInventoryDamage, each real on both sides. On test_mechfire.py's world (the real
+eject, Mover::ammoExplosion and getInventoryDamage, and (MC1-160) calcExpectedTargetDamage, each real on both sides.
+On test_mechfire.py's world (the real
 map, real pilots, mechs made from OBJECT2.PAK's BattleMechType packets with the disc's profiles).
 
     .venv/bin/python tests/differential/test_mechhits.py [rounds]   (3000 by default, about 4 minutes)
@@ -18,7 +19,9 @@ points (the disc's are whole at 1, so never part hit), or another part given a f
 (CASE, a jammer, forms 15 and 19). Half the pilots have a radio. Then one function on both sides: most
 often handleWeaponHit, a shot from every side and angle (the attacker another walker standing as a mover or another
 class, or none; a weapon or ammunition part of the mech's, none, -1, -4 or another part; damage of every size, NaN
-and none; each of the 11 armor locations and -1). Compared after: the answer (the floats within a tolerance), the
+and none; each of the 11 armor locations and -1). calcExpectedTargetDamage is asked of another walker, near enough
+for the longest weapon most often, with the pilot's last target (that walker, another or none) and the time it was
+set drawn, and now and then a weapon made a missile one (SRM, LRM or another type, of 1 to 40 missiles). Compared after: the answer (the floats within a tolerance), the
 shot, both walkers with their parts and pilots, the types createObject was asked for and the objects made (owner,
 hot spot, position, target position), the calls out (InterfaceObject::RemoveMech, the type's handleDestruction,
 TacticalMap::AddSalvage and RemoveSalvage), BadGuy, friendlyDestroyed and enemyDestroyed, the chunks sent, the Fatal
@@ -28,7 +31,8 @@ Stood in for on both sides: createObject, RemoveMech, handleDestruction, AddSalv
 
 Never drawn (tests/test_mechhits_bounds.cpp): a hit location outside the 11, a part past the master list, a critical
 space past the location's, an item outside the inventory, an ammunition type outside the totals, no pilot, no vehicle
-or no home team (the original reads or writes past its tables or through null). The Game System window's lines are
+or no home team (the original reads or writes past its tables or through null), a missile cluster size of 0, and
+calcExpectedTargetDamage with no pilot (every walker has one). The Game System window's lines are
 printed only with that debug window open (none in this world: the bounds test prints them). The run fails unless
 every block of the functions is reached but those NOT_REACHED lists.
 """
@@ -65,9 +69,9 @@ FUNCTIONS = {0: (0x0067f940, 'handleWeaponHit'), 1: (0x0067e800, 'hitInventoryIt
              8: (0x0067e6a0, 'handleEjection'), 9: (0x00676910, 'relViewFacingTo'), 10: (0x0067f900, 'weaponLocked'),
              11: (0x00682e10, 'isWeaponWorking'), 12: (0x00682e50, 'getTotalEffectiveness'),
              13: (0x006a2c10, 'injure'), 14: (0x006a2d50, 'eject'), 15: (0x0068cab0, 'ammoExplosion'),
-             16: (0x00687f40, 'getInventoryDamage')}
+             16: (0x00687f40, 'getInventoryDamage'), 17: (0x00682bd0, 'calcExpectedTargetDamage')}
 WEIGHTS = [0] * 40 + [1] * 8 + [2] * 5 + [3] * 6 + [4] * 5 + [5] * 4 + [6] * 2 + [7] * 6 + [8] * 3 + [9, 10, 11] * 2 + \
-    [12] * 3 + [13] * 6 + [14] * 3 + [15] * 4 + [16] * 2
+    [12] * 3 + [13] * 6 + [14] * 3 + [15] * 4 + [16] * 2 + [17] * 8
 REMOVE_MECH, MECH_DESTRUCTION, ADD_SALVAGE, REMOVE_SALVAGE = 0x006d05f0, 0x00675f80, 0x00745b00, 0x00745be0
 PRJLASER_VT, PRJLASER_SIZE = 0x0077f4f0, 0x130
 BAD_GUY, FRIENDLY_DESTROYED, ENEMY_DESTROYED = 0x007de668, 0x00809464, 0x00809468
@@ -127,6 +131,10 @@ BLOCKS = {
         0x67fdfc, 0x67fe05, 0x67fe0a, 0x67fe10, 0x67fe16, 0x67fe1b, 0x67fe21, 0x67fe29, 0x67fe2e, 0x67fe32, 0x67fe35,
         0x67fe37, 0x67fe39, 0x67fe5a, 0x67fe68, 0x67fe6c, 0x67fe74, 0x67fe79, 0x67fe7e, 0x67fe83, 0x67fe9a, 0x67fec0),
     'getInventoryDamage': (0x687f40, 0x687f68, 0x687f9a),
+    'calcExpectedTargetDamage': (0x682bd0, 0x682bee, 0x682bfd, 0x682c08, 0x682c1e, 0x682c2d, 0x682c42, 0x682c53,
+                                 0x682c68, 0x682c6f, 0x682c72, 0x682ca1, 0x682cb0, 0x682ccd, 0x682cdc, 0x682cef,
+                                 0x682d19, 0x682d2c, 0x682d2f, 0x682d44, 0x682d46, 0x682d5b, 0x682d5c, 0x682d81,
+                                 0x682d90, 0x682d96, 0x682dc5, 0x682dcd, 0x682dcf, 0x682dd5, 0x682df9),
     'ammoExplosion': (0x68cab0, 0x68cb78, 0x68cb7f, 0x68cb92, 0x68cba3),
     'injure': (0x6a2c10, 0x6a2c21, 0x6a2c31, 0x6a2c3a, 0x6a2c54, 0x6a2c78, 0x6a2c98, 0x6a2cc6, 0x6a2ccf, 0x6a2cd1,
                0x6a2ce1, 0x6a2cf3, 0x6a2cf7, 0x6a2d03, 0x6a2d0e, 0x6a2d20, 0x6a2d2b, 0x6a2d32, 0x6a2d3c),
@@ -138,6 +146,7 @@ DEBUG_LINES = "hitInventoryItem's Game System window lines (no debug window in t
 NOT_REACHED = {a: DEBUG_LINES for a in BLOCKS['hitInventoryItem'] if 0x67e886 <= a < 0x67e9df}
 NOT_REACHED.update({
     0x67e590: "transferHitLocation's assert: a location outside the 8 (the bounds test)",
+    0x682bee: "calcExpectedTargetDamage with no pilot: every walker has one (the bounds test)",
     0x67efc3: "calcCriticalHit's Assert on the body location: MechArmorToBodyLocation holds only 0 to 7",
     0x67efed: "calcCriticalHit's Assert on the space: a roll past the location's spaces (the original writes past "
               "them; the bounds test)",
@@ -480,6 +489,22 @@ class MechHits(MechFire):
             words = list(args)
         elif fn == 14:
             ecx = pilot
+        elif fn == 17:
+            self.draw_pilot(rng, a)
+            parts = [it[0] for _, it in items]
+            weapons_held = [it[0] for i, it in items if other <= i < other + weapons]
+            if weapons_held and rng.random() < 0.4:  # (a missile weapon: none of the disc's mechs holds an LRM here)
+                m = rng.choice(weapons_held)
+                self.patch_master(m, 8, struct.pack('<i', 9))
+                self.patch_master(m, 0x60, struct.pack('<i', rng.choice((5, 10, 15, 20, rng.randrange(1, 40)))))
+                self.patch_master(m, 0x64, bytes([rng.choice((1, 2, 2, 0, 3))]))
+            if parts and rng.random() < 0.8:  # (near enough for the long-range weapon, mostly)
+                self.place_near(rng, a, b, master + 0x84 * rng.choice(parts))
+            target = self.attacker(rng, a, b)
+            last = rng.choice((target, target, b, 0))
+            self.pilot_write_pointer(pilot, 0x1e28, last, self.o2p[last] if last else None)
+            self.pilot_write(pilot, 0x1e2c, struct.pack('<f', f32(rng.choice((0.0, 5.0, rng.uniform(0, 300))))))
+            args = (target,)
         self.net_on(rng, [a] + ([target] if target else []), net)
         what = f'{what} (args {[hex(x) for x in args]}, network {net})'
         self.hit_kind = rng.choice((0, 0x1a, 0x1a))
@@ -496,7 +521,7 @@ class MechHits(MechFire):
         out = (U64 * 12)()
         try:
             ans = self.call(address, ecx=ecx, args=args) & 0xffffffff
-            st0 = o.st0() if fn in (9, 10, 12) else None
+            st0 = o.st0() if fn in (9, 10, 12, 17) else None
             self.hit_on = False
             c = p.probe_mh_call(self.o2p[a], fn, self.o2p[target] if target else None, self.hit_kind,
                                 (U64 * 12)(*words), out)
@@ -507,7 +532,7 @@ class MechHits(MechFire):
             self.fatals_ended()
         sent = self.net_off()
         # The answer.
-        if fn in (9, 10, 12):
+        if fn in (9, 10, 12, 17):
             x, y = f32(float(st0)), fl(out[0])
             if not close(x, y):
                 raise Fail(f'{what}: original {x!r}, port {y!r} (args {args})')

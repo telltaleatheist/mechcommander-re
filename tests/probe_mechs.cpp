@@ -36,7 +36,9 @@
 #include "gui/awindow.h"
 #include "gui/events.h"
 #include "main.h"
+#include "sprite/gvactor.h"
 #include "sprite/mactor.h"
+#include "sprite/puactor.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -767,8 +769,15 @@ PROBE void probe_bm_debris_clear() { debrisMade.clear(); }
 // setBackColor and the color), all in bmLog with their stand-in's number.
 namespace {
 int32_t brSeen = 0, brRevealed = 0;
+float brExpected = 0;
+ObjectQueueNode* brClan = nullptr;
+ObjectQueueNode* brInner = nullptr;
 struct RevealedMech : HitStandInMech {
   int32_t isRevealed() override { return brRevealed; }
+  float calcExpectedTargetDamage(GameObject* target) override {
+    bmLog.insert(bmLog.end(), {92, reinterpret_cast<uint64_t>(target), 0, 0});
+    return brExpected;
+  }
 };
 struct LoggingMechActor : MechActor {
   int32_t render(int32_t depth) override {
@@ -797,6 +806,54 @@ PROBE void probe_br_actor(BattleMech* m) {
   std::memcpy(static_cast<void*>(m->appearance), static_cast<void*>(model), sizeof(void*));
 }
 PROBE void probe_br_seen(int32_t seen, int32_t revealed) { brSeen = seen, brRevealed = revealed; }
+// calcExpectedTargetDamage's answer (logged, 92: the target), and the Clan's and Inner Sphere's mech lists.
+PROBE void probe_br_expected(float answer) { brExpected = answer; }
+PROBE void probe_br_lists(int32_t clanCount, BattleMech** clan, int32_t innerCount, BattleMech** inner) {
+  auto link = [](ObjectQueueNode* node, int32_t count, BattleMech** list) {
+    node->head = node->tail = nullptr;
+    for (int32_t k = 0; k < count; k++) {
+      list[k]->queueNext = nullptr;
+      if (node->tail != nullptr) node->tail->queueNext = list[k];
+      else node->head = list[k];
+      node->tail = list[k];
+    }
+  };
+  if (brClan == nullptr) brClan = ::new ObjectQueueNode("clan"), brInner = ::new ObjectQueueNode("inner sphere");
+  link(brClan, clanCount, clan);
+  link(brInner, innerCount, inner);
+  clanMechList = clanCount >= 0 ? brClan : nullptr;
+  innerSphereMechList = innerCount >= 0 ? brInner : nullptr;
+}
+PROBE void probe_br_unlink(BattleMech* m) { m->queueNext = nullptr; }
+// The actor's screen place (+0x14, +0x18) and box (+0x28 to +0x34).
+PROBE void probe_br_actor_rect(BattleMech* m, const float* f) {
+  Appearance* const actor = m->appearance;
+  actor->screenPos = {f[0], f[1]};
+  actor->upperLeftX = f[2], actor->upperLeftY = f[3], actor->lowerRightX = f[4], actor->lowerRightY = f[5];
+}
+// The mech's actor's drawBars (0), drawTargetDamage (1), or GVAppearance's (2) or PUAppearance's (3) drawBars on an
+// appearance holding the actor's Appearance fields.
+PROBE void probe_br_bars(BattleMech* m, int32_t kind) {
+  auto* actor = static_cast<MechActor*>(m->appearance);
+  static GVAppearance* const gv = new GVAppearance;
+  static PUAppearance* const pu = new PUAppearance;
+  Appearance* const twin = kind == 2 ? static_cast<Appearance*>(gv) : static_cast<Appearance*>(pu);
+  if (kind >= 2) {
+    const Appearance& from = *actor;
+    twin->appearanceClass = from.appearanceClass, twin->field08 = from.field08, twin->boundsSet = from.boundsSet;
+    twin->object = from.object, twin->screenPos = from.screenPos, twin->flashTime = from.flashTime;
+    twin->flashing = from.flashing, twin->flashed = from.flashed;
+    twin->upperLeftX = from.upperLeftX, twin->upperLeftY = from.upperLeftY;
+    twin->lowerRightX = from.lowerRightX, twin->lowerRightY = from.lowerRightY;
+  }
+  switch (kind) {
+    case 0: actor->MechActor::drawBars(); break;
+    case 1: actor->MechActor::drawTargetDamage(); break;
+    case 2: gv->GVAppearance::drawBars(); break;
+    case 3: pu->PUAppearance::drawBars(); break;
+    default: break;
+  }
+}
 PROBE void* probe_br_window_address(int32_t k) { return &brWindows[k]; }
 // The windows: the mech's own, its pilot's and the screen's, each there or not.
 PROBE void probe_br_windows(BattleMech* m, int32_t own, int32_t pilot, int32_t screen) {

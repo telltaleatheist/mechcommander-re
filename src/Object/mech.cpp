@@ -866,6 +866,48 @@ float BattleMech::calcMaxTargetDamage() {
   return float(total);
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x00682bd0 ?calcExpectedTargetDamage@BattleMech@@UAEMPAVGameObject@@@Z (BattleMech::calcExpectedTargetDamage)
+float BattleMech::calcExpectedTargetDamage(GameObject* target) {
+  float total = 0.0f;
+  if (getPilot() == nullptr) return 0.0f;
+  float time;
+  if (target == nullptr) {
+    target = getPilot()->getLastTarget();
+    if (target == nullptr) return 0.0f;
+    time = getPilot()->targetSetTime;  // +0x1e2c
+  } else {
+    time = getPilot()->getLastTarget() == target ? getPilot()->targetSetTime : 0.0f;
+  }
+  const float distance = distanceFrom(target->getPosition());
+  if (x87Below(getFireRange(-2), distance)) return 0.0f;  // 0x682c97
+  for (int32_t i = numOther; i < numOther + numWeapons; ++i) {
+    if (isWeaponWorking(i) == 0) continue;
+    const MasterComponent& part = MasterComponentList[inventory[i].masterId];
+    int32_t clusters = 1, size = 1;
+    if (part.form == COMPONENT_FORM_WEAPON_MISSILE) {
+      const int32_t missiles = part.weapon.numMissiles / 2;
+      if (part.weapon.missileType == 1 || part.weapon.missileType == 2) {
+        size = part.weapon.missileType == 1 ? ClusterSizeSRM : ClusterSizeLRM;
+        if (size == 0) {
+          clusters = 0;  // FIX (A): a cluster size of 0 counts no damage (0x682d36 divides by it)
+        } else {
+          clusters = missiles / size;
+          if (missiles % size != 0) ++clusters;
+        }
+      }
+    }
+    const float damage = float(double(int32_t(uint32_t(size) * uint32_t(clusters))) * double(part.weapon.damage) *
+                               double(10.0f) / double(part.weapon.recycleTime));
+    int32_t aim = -1;
+    if (pilot != nullptr && pilot->curTacOrder.isCombatOrder() != 0) aim = pilot->curTacOrder.field104;  // +0xa50
+    int32_t rangeClass;
+    const double expected = double(calcAttackChance(target, aim, time, i, 0.0f, &rangeClass, nullptr)) * double(damage);
+    if (expected > 0.0) total = float(double(total) + expected);  // 0x682dc3
+  }
+  maxTargetDamage = total;
+  return total;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x00683000 ?damageLoadedComponents@BattleMech@@QAEXXZ (BattleMech::damageLoadedComponents)
 void BattleMech::damageLoadedComponents() {
   for (int32_t location = 0; location < 8; ++location) {

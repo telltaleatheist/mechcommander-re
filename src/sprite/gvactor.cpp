@@ -145,6 +145,7 @@ double facingDegrees(GameObject* obj, DotOrder order) {
   return degrees;
 }
 
+
 }
 
 int32_t GVAppearance::init(AppearanceType* t, GameObject* obj) {
@@ -237,7 +238,7 @@ int32_t GVAppearance::render(int32_t depth) {
   if (objectClass == 3) {
     const double body = facingDegrees(obj, DotOrder::zxy) + 5.0;
     bodyFacing = float(body);
-    turretFacing = float(body + obj->turretRotation);
+    turretFacing = float(body + turretRotationOf(obj));
   } else if (objectClass == 0x1e) {
     turretFacing = turretFacingOf(obj);
     bodyFacing = turretFacing;
@@ -386,9 +387,9 @@ void GVAppearance::drawBars() {
   // FIX (A): docs/fixes.md (GVAppearance::drawBars).
   float share = 0;
   if (objectClass == 2 || objectClass == 3 || objectClass == 4 || objectClass == 8) {
-    share = obj->getTotalEffectiveness();
-    if (obj->objectClass == 3 && obj->refitVehicle != 0) {
-      const float full = float(obj->field10c[0x24]);
+    share = totalEffectivenessOf(obj);
+    if (obj->objectClass == 3 && canRefitOf(obj) != 0) {
+      const float full = float(refitFullOf(obj));
       share = float(double(obj->getRefitPoints()) / full * share);
     }
   } else if (objectClass == 0x1e) {
@@ -398,7 +399,7 @@ void GVAppearance::drawBars() {
     share = float(1.0 - double(damage) / full);
   } else if (objectClass == 0x1d) {
     int32_t damage = crt_ftol(obj->getDamage());
-    const int32_t full = obj->standInType()->field44;
+    const int32_t full = trainCarFullOf(obj);
     if (damage > full) damage = full;
     share = float(double(damage) / full);
   } else if (objectClass == 0x1c) {

@@ -668,7 +668,10 @@ int32_t MechActor::render(int32_t depth) {
     } else {
       // FIX (A): docs/fixes.md (MechActor::render).
       char number[16];
-      std::snprintf(number, sizeof(number), "%i", static_cast<ObjectStandIn*>(mech)->standInType()->objectTypeNum);
+      BattleMech* const real = dynamic_cast<BattleMech*>(mech);  // +0x10 getObjectType, +0x04
+      std::snprintf(number, sizeof(number), "%i",
+                    real != nullptr ? real->getObjectType()->objTypeNum
+                                    : static_cast<ObjectStandIn*>(mech)->standInType()->objectTypeNum);
       std::memcpy(e->type, number, sizeof(e->type));
     }
     ++mechElements;
@@ -1085,14 +1088,15 @@ void MechActor::drawBars() {
   const float barX = float(std::floor(double(screenPos.x) - double(width) * 0.5f));
   ObjectStandIn* obj = object;
   if (obj == nullptr) return;
-  if (below(obj->field148, 0.0f)) return;
-  if (!(obj->field148 <= obj->field144)) return;
-  const float share = obj->getTotalEffectiveness();
+  const float working = weaponEffectivenessOf(obj);
+  if (below(working, 0.0f)) return;
+  if (!(working <= maxWeaponEffectivenessOf(obj))) return;
+  const float share = totalEffectivenessOf(obj);
   int32_t color;
   if (!below(share, 0.5)) {
     color = 0x101;
   } else {
-    color = share <= 0.2 ? 0x103 : 0x102;
+    color = !(share > 0.2) ? 0x103 : 0x102;  // 0x6401e5: C0 or C3 (NaN too)
   }
   ElementList->openGroup(-50000, 1);
   PolyElementData data{};  // FIX (A): docs/fixes.md (MechActor::drawBars).
@@ -1127,11 +1131,20 @@ void MechActor::drawTargetDamage() {
   const float radius = float(std::sqrt(dx0 * dx0 + dy0 * dy0) * 0.375f);
   // FIX (A): docs/fixes.md (MechActor::drawTargetDamage).
   if (list == nullptr) return;
-  for (auto* target = static_cast<ObjectStandIn*>(list->head); target != nullptr;
-       target = static_cast<ObjectStandIn*>(target->queueNext)) {
+  BattleMech* const me = realMech(self);
+  for (auto* target = static_cast<GameObject*>(list->head); target != nullptr;
+       target = static_cast<GameObject*>(target->queueNext)) {
     if (target->isDisabled() != 0) continue;
-    if (target->getContactType(self->getTeamWord4()) != 1) continue;
-    float damage = self->calcExpectedTargetDamage(target);
+    int32_t team = 0;
+    if (me != nullptr) {
+      Team* const side = me->getTeam();  // +0x68
+      if (side == nullptr) return;  // FIX (A): no team (0x640428 reads through 0)
+      team = side->id;  // +0x04
+    } else {
+      team = self->getTeamWord4();
+    }
+    if (target->getContactType(team) != 1) continue;
+    float damage = me != nullptr ? me->calcExpectedTargetDamage(target) : self->calcExpectedTargetDamage(target);  // +0x384
     if (!(damage > 0.0f)) continue;
     ElementList->openGroup(-50000, 1);
     ElementList->add(new EllipseElement({cx, cy}, {radius, radius}, 0xb, -50000));
@@ -1144,7 +1157,7 @@ void MechActor::drawTargetDamage() {
     const int32_t sx = dx > 0.0 ? 1 : -1;
     const float sy = dy > 0.0f ? 1.0f : -1.0f;
     const vector_2d from{float(double(sx) * c * radius + cx), float(double(sy) * s * radius + cy)};
-    damage = float((double(damage) / self->field934) * 60.0);
+    damage = float((double(damage) / (me != nullptr ? me->maxTargetDamage : self->field934)) * 60.0);  // +0x934
     const vector_2d end{float(double(sx) * damage * c + from.x), float(double(sy) * damage * s + from.y)};
     ElementList->add(new LineElement(from, end, 0xef, nullptr, -50000, -1));
   }

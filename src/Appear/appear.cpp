@@ -7,9 +7,11 @@
 #include "Lib/Heap.h"
 #include "Object/bldng.h"
 #include "Object/gate.h"
+#include "Object/gvehicl.h"
 #include "Object/objstandin.h"
 #include "Object/tbldng.h"
 #include "Object/terrobj.h"
+#include "Object/train.h"
 #include "Object/turret.h"
 #include "Object/tree.h"
 
@@ -114,6 +116,43 @@ bool popUpDrawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y) {
     return false;
   }
   return true;
+}
+
+// +0x8ac
+float turretRotationOf(ObjectStandIn* o) {
+  if (auto* g = dynamic_cast<GroundVehicle*>(reinterpret_cast<BaseObject*>(o))) return g->turretRotation;
+  return o->turretRotation;
+}
+// +0x274
+float totalEffectivenessOf(ObjectStandIn* o) {
+  if (auto* m = dynamic_cast<Mover*>(reinterpret_cast<BaseObject*>(o))) return m->getTotalEffectiveness();
+  return o->getTotalEffectiveness();
+}
+// +0x8c8
+int32_t canRefitOf(ObjectStandIn* o) {
+  if (auto* g = dynamic_cast<GroundVehicle*>(reinterpret_cast<BaseObject*>(o))) return g->canRefit;
+  return o->refitVehicle;
+}
+// +0x10c, +0x24
+uint8_t refitFullOf(ObjectStandIn* o) {
+  if (auto* g = dynamic_cast<GroundVehicle*>(reinterpret_cast<BaseObject*>(o)))
+    return static_cast<const uint8_t*>(g->armor)[0x24];
+  return o->field10c[0x24];
+}
+// +0x10 getObjectType, +0x44
+int32_t trainCarFullOf(ObjectStandIn* o) {
+  if (auto* t = dynamic_cast<TrainCar*>(reinterpret_cast<BaseObject*>(o)))
+    return static_cast<TrainCarType*>(t->getObjectType())->damage;
+  return o->standInType()->field44;
+}
+// +0x148, +0x144
+float weaponEffectivenessOf(ObjectStandIn* o) {
+  if (auto* m = dynamic_cast<Mover*>(reinterpret_cast<BaseObject*>(o))) return m->weaponEffectiveness;
+  return o->field148;
+}
+float maxWeaponEffectivenessOf(ObjectStandIn* o) {
+  if (auto* m = dynamic_cast<Mover*>(reinterpret_cast<BaseObject*>(o))) return m->maxWeaponEffectiveness;
+  return o->field144;
 }
 
 int32_t damageLevelOf(ObjectStandIn* obj) {

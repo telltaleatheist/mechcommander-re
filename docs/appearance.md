@@ -387,7 +387,17 @@ and turrets' fields the appearances read at the original's offsets, and the answ
 (its type, `ObjectTypeStandIn`; its pilot, `MechWarriorStandIn`; its path, `MovePath`). Each later story replaces
 its part with the real class. `MechActor` reads a real `BattleMech`'s torso and arm turns (+0x8e0..+0x8e8), its
 `handleFall` (+0x37c), its pilot's jump order (+0x964, +0xa74) and its type's jump heights (+0x7c) from the mech
-itself (MC1-130); the stand-in's answer them for the tests' stand-ins.
+itself (MC1-130); the stand-in's answer them for the tests' stand-ins. The rest of the units' reads go to the real
+class too (MC1-160): `MechActor::render`'s type number (the type's +0x4, `0x63e923`), `MechActor::drawBars`
+(`0x6400c0`) and `PUAppearance::drawBars` (`0x641320`) the weapons' effectiveness (+0x148, +0x144) and
+`getTotalEffectiveness` (+0x274), `MechActor::drawTargetDamage` (`0x640360`) the team's number (+0x68, then +0x4),
+`calcExpectedTargetDamage` (+0x384) and the most target damage (+0x934), `GVAppearance::render` (`0x63baf3`) and
+`PUAppearance::render` (`0x640e9d`) the turret's turn (+0x8ac), and `GVAppearance::drawBars` (`0x63c170`) the refit flag (+0x8c8),
+the refit plate's most (+0x10c's +0x24, `0x63c278`) and a train car's type's damage (+0x44, `0x63c306`). The helpers
+in `src/Appear/appear.cpp` (`turretRotationOf`, `totalEffectivenessOf`, `canRefitOf`, `refitFullOf`,
+`trainCarFullOf`, `weaponEffectivenessOf`, `maxWeaponEffectivenessOf`) read the real GroundVehicle, Mover, BattleMech
+or TrainCar, else the stand-in. **Quirk (kept):** a mech's bar with a share of NaN is red (0x103), as the original's
+`test ah, 0x41` at `0x6401e5` takes it.
 
 ## The debug start
 
