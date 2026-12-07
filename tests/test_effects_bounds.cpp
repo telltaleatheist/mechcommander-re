@@ -26,6 +26,12 @@
 namespace {
 
 // A crater file in a folder of its own (spritePath set to it): packet i is `sizes[i]` bytes of i.
+struct InTestTmp {
+  std::filesystem::path saved = std::filesystem::current_path();
+  InTestTmp() { std::filesystem::current_path(MCG_TEST_TMP); }
+  ~InTestTmp() { std::filesystem::current_path(saved); }
+};
+
 struct CraterFile {
   UserHeap sys;
   UserHeap* savedSystem = systemHeap;
@@ -33,6 +39,7 @@ struct CraterFile {
   ScenarioMap* savedMap = GameMap;
   std::string dir;
 
+  InTestTmp cwd;
   CraterFile(const char* name, const std::vector<int32_t>& sizes) {
     std::memcpy(savedPath, spritePath, sizeof savedPath);
     std::memcpy(savedCD, CDspritePath, sizeof savedCD);

@@ -325,6 +325,12 @@ TEST(shots_laser_buffer_without_room) {
 
 namespace {
 
+struct InTestTmp {
+  std::filesystem::path saved = std::filesystem::current_path();
+  InTestTmp() { std::filesystem::current_path(MCG_TEST_TMP); }
+  ~InTestTmp() { std::filesystem::current_path(saved); }
+};
+
 // A PPC type read from its FIT file and shape file (in a folder of its own, spritePath set to it): its window
 // LPPC..RPPC by TPPC..BPPC is side + 2 square. The shape is read into the types' heap.
 int32_t readPPC(LaserType& type, int32_t side, const std::vector<uint8_t>& shape) {
@@ -358,6 +364,7 @@ int32_t readPPC(LaserType& type, int32_t side, const std::vector<uint8_t>& shape
 // A PPC whose window is larger than the buffer's 0x10000 bytes isn't drawn (its picture would be drawn past the
 // buffer, the heap's last block); one that fits is, its shape read inside its data as the file gave it.
 TEST(shots_laser_window_past_buffer) {
+  InTestTmp cwd;
   Bare world;
   Screen screen;
   char savedPath[80];

@@ -180,3 +180,8 @@ there (control word `0x027f`), and the port computes what the original computes 
 `heapObjectAbandon` gives back, before the block goes. It is passive. The differential harness (`Objects.port_image`, MC1-181) reads
 its log to tell a block the port freed and made again at an address from one it kept: only the first drops an old lazy pairing.
 
+## Paths made relative to the working folder
+
+The original's `spritePath` is 80 bytes, so a test hands it a path relative to the working folder. The ledger runs from the
+source folder, and a build folder away from it (a worktree's scratchpad) makes that path long. `InTestTmp` (in the tests that
+need it) makes the scratch root the working folder for its lifetime, so the path is short wherever the build is.
