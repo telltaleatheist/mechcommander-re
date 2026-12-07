@@ -3108,6 +3108,7 @@ PROBE int32_t probe_cl_setup(const char* fst) {
     if (clMainLive != 0) clMainGone++, clMainLive = 0;
   };
   cameraHooks.findObject = [](int32_t, int32_t) -> void* { return nullptr; };
+  cameraHooks.showWindow = [](Camera*) {};
   return FastFileInit(fst);
 }
 // The list made as Scenario::init makes it, and init(fit, heapSize).

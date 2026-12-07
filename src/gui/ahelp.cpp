@@ -16,6 +16,11 @@
 
 FloatHelpHooks floatHelpHooks;
 
+// MCX.EXE 2.99.7.2601 @ 0x00653ec0 (MiscTerrainObject::getScreenPos)
+// FIX (A): docs/fixes.md (FloatHelpHooks): aFloatHelp::display takes a MiscTerrainObject by dynamic_cast; any other
+// class-0x18 object has no screen position here.
+bool floatHelpNoTerrainPos(GameObject*, vector_2d&) { return false; }
+
 namespace {
 uint8_t lineHeight(Font* font) {
   uint8_t h = font->height;

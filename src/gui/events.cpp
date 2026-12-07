@@ -7,6 +7,7 @@
 #include "Lib/Cident.h"
 #include "Lib/Heap.h"
 #include "Object/team.h"
+#include "Sound/soundsys.h"
 #include "crt/strcmpi.h"
 #include "gui/asystem.h"
 #include "gui/mouse.h"
@@ -67,6 +68,15 @@ int32_t Cheat(const char* code) {
   display.beep();
   return result;
 }
+
+// MCX.EXE 2.99.7.2601 @ 0x00611943 (the cheat keys' Betty samples)
+// FIX (A): docs/fixes.md (EventHooks): no sound system, no sample.
+void eventPlayBetty(int32_t sample) {
+  if (soundSystem != nullptr) soundSystem->playBettySample(uint32_t(sample));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006156c8 (aSystem::SetCurrentCursor reads theInterface +0x28)
+int32_t interfaceCursorBase() { return *reinterpret_cast<int32_t*>(static_cast<char*>(events.theInterface) + 0x28); }
 
 namespace {
 

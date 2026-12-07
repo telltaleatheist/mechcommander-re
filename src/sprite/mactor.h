@@ -170,7 +170,9 @@ extern int32_t nextStep;                         // 0x00809430
 extern int32_t prevStep;                         // 0x00809434
 
 // FIX (A): docs/fixes.md (MechActorHooks).
+void mechPlaySample(uint32_t sample, GameObject* mech);  // SoundSystem::playDigitalSample 0x0073a6f0 (sample, 1, mech, 0, 0)
+
 struct MechActorHooks {
-  void (*playSample)(uint32_t sample, GameObject* mech) = nullptr;  // stands for SoundSystem::playDigitalSample 0x0073a6f0
+  void (*playSample)(uint32_t sample, GameObject* mech) = mechPlaySample;  // stands for SoundSystem::playDigitalSample 0x0073a6f0
 };
 extern MechActorHooks mechActorHooks;

@@ -21,6 +21,12 @@
 #include "Terrain/terrmap.h"
 #include "Terrain/terrain.h"
 #include "ai/move.h"
+#include "Camera/camera.h"
+#include "Engine/crater.h"
+#include "Sound/soundsys.h"
+#include "gui/ahelp.h"
+#include "gui/events.h"
+#include "sprite/mactor.h"
 #include "check.h"
 #include "fixes/fixes.h"
 #include "main.h"
@@ -417,4 +423,46 @@ TEST(hook_defaults_reach_the_real_code_and_none_without_a_world) {
   EXPECT(terrainRemoveSalvage(object, 0) == 0 && tactical.numSalvage == MAX_SALVAGE);
   tactical.numSalvage = 0;
   GameMap = savedMap, GameObjectMap = savedObjects, land = savedLand, Terrain::terrainTacticalMap = savedTactical;
+}
+
+// MC1-176. The camera's, events', mech actor's and float help's hooks default to the real calls: the object list's
+// finds, the crater and object renders, the Betty sample, the cursor base read from theInterface +0x28, the fall
+// sound; with no list, manager, sound system or window each answers none (FIX (A)).
+TEST(camera_event_and_sound_hooks_default_to_the_real_code) {
+  const CameraHooks camera;
+  EXPECT(camera.findObject == cameraFindObject && camera.showWindow == cameraShowWindow);
+  EXPECT(camera.renderCraters == cameraRenderCraters && camera.renderObjects == cameraRenderObjects);
+  EXPECT(camera.scenarioRender == cameraScenarioRender);
+  const EventHooks event;
+  EXPECT(event.playBettySample == eventPlayBetty && event.revealAll == RevealAll);
+  EXPECT(event.interfaceCursorBase == interfaceCursorBase);
+  EXPECT(MechActorHooks{}.playSample == mechPlaySample && FloatHelpHooks{}.miscTerrainScreenPos == floatHelpNoTerrainPos);
+
+  ObjectQueue* const savedList = objectList;
+  BaseObject* const savedRoster = MoverRoster[1];
+  SoundSystem* const savedSound = soundSystem;
+  void* const savedInterface = events.theInterface;
+  CraterManager* const savedCraters = craterManager;
+  objectList = nullptr, soundSystem = nullptr, craterManager = nullptr;
+  EXPECT(cameraFindObject(0x201, 0) == nullptr && cameraFindObject(0, 7) == nullptr);
+  cameraRenderCraters();
+  cameraRenderObjects();
+  eventPlayBetty(2);
+  mechPlaySample(0x1d, nullptr);
+  vector_2d at{};
+  EXPECT(!floatHelpNoTerrainPos(nullptr, at));
+
+  ObjectQueue list;
+  BaseObject mover;
+  objectList = &list;
+  MoverRoster[1] = &mover;
+  EXPECT(cameraFindObject(0x201, 0) == &mover && cameraFindObject(0x1ff, 0) == nullptr && cameraFindObject(0, 7) == nullptr);
+  struct Interface {
+    char head[0x28];
+    int32_t cursorBase;
+  } interface{{}, 0x123};
+  events.theInterface = &interface;
+  EXPECT(interfaceCursorBase() == 0x123);
+  objectList = savedList, MoverRoster[1] = savedRoster, soundSystem = savedSound, events.theInterface = savedInterface;
+  craterManager = savedCraters;
 }

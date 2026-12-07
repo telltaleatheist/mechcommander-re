@@ -137,6 +137,12 @@ int32_t nextStep = 0;
 int32_t prevStep = 0;
 MechActorHooks mechActorHooks;
 
+// MCX.EXE 2.99.7.2601 @ 0x0063faaf (MechActor::update's fall sound)
+// FIX (A): docs/fixes.md (MechActorHooks): no sound system, no sample.
+void mechPlaySample(uint32_t sample, GameObject* mech) {
+  if (soundSystem != nullptr) soundSystem->playDigitalSample(sample, 1, mech, 0, 0);
+}
+
 PacketFile* MechActor::shadows = nullptr;
 uint32_t* MechActor::shadowShapes = nullptr;
 int32_t MechActor::numShadows = 0;
@@ -988,11 +994,7 @@ int32_t MechActor::update() {
         stepTime = float(time / steps - period);
       }
       if (frames[0] == 10 && (g == 0xe || g == 0xf)) {
-        if (mechActorHooks.playSample != nullptr) {
-          mechActorHooks.playSample(0x1d, obj);
-        } else if (soundSystem != nullptr) {
-          soundSystem->playDigitalSample(0x1d, 1, obj, 0, 0);
-        }
+        if (mechActorHooks.playSample != nullptr) mechActorHooks.playSample(0x1d, obj);
       }
     }
     for (int32_t n = 0; n < 4; ++n) {

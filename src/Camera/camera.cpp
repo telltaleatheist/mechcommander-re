@@ -7,6 +7,7 @@
 #include "Camera/viewwin.h"
 #include "Color/Color.h"
 #include "Engine/ceglist.h"
+#include "Engine/crater.h"
 #include "Engine/celement.h"
 #include "Engine/font.h"
 #include "Lib/Cident.h"
@@ -971,15 +972,39 @@ int32_t makeViewWindow(Camera* camera, uint32_t left, uint32_t top, uint32_t rig
 viewWindow* viewOf(Camera* camera) { return static_cast<viewWindow*>(static_cast<aObject*>(camera->window)); }
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x006afa9a (Camera::activate: the window's parent added to the screen, then its draw)
+// FIX (A): docs/fixes.md (CameraHooks).
+void cameraShowWindow(Camera* camera) {
+  viewWindow* view = viewOf(camera);
+  if (view == nullptr) return;
+  if (view->parent != nullptr && events.screenWindow != nullptr) events.screenWindow->addChild(view->parent);
+  view->draw();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006afbe0 (Camera::changeTarget)
+// FIX (A): docs/fixes.md (CameraHooks).
+void* cameraFindObject(int32_t part, int32_t objectId) {
+  if (objectList == nullptr) return nullptr;
+  return part != 0 ? static_cast<void*>(objectList->findObjectFromPart(part)) : static_cast<void*>(objectList->findObjectId(objectId));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006af55a (Camera::render)
+// FIX (A): docs/fixes.md (CameraHooks).
+void cameraRenderCraters() {
+  if (craterManager != nullptr) craterManager->render();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006af565 (Camera::render)
+// FIX (A): docs/fixes.md (CameraHooks).
+void cameraRenderObjects() {
+  if (objectList != nullptr) objectList->render();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006ad646 (viewWindow::display)
+void cameraScenarioRender(aObject* window) { events.scenario->render(window); }
+
 void useViewWindows() {
   cameraHooks.makeWindow = makeViewWindow;
-  cameraHooks.showWindow = [](Camera* camera) {
-    viewWindow* view = viewOf(camera);
-    // FIX (A): docs/fixes.md (useViewWindows).
-    if (view == nullptr) return;
-    if (view->parent != nullptr) events.screenWindow->addChild(view->parent);
-    view->draw();
-  };
   cameraHooks.windowPane = [](Camera* camera) { return viewOf(camera)->frame(); };
   cameraHooks.circlePoint = [](Camera* camera, int32_t& x, int32_t& y) {
     viewWindow* view = viewOf(camera);

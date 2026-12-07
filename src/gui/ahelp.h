@@ -6,8 +6,10 @@
 
 class GameObject;
 
+bool floatHelpNoTerrainPos(GameObject* object, vector_2d& screen);  // FIX (A): docs/fixes.md (FloatHelpHooks)
+
 struct FloatHelpHooks {
-  bool (*miscTerrainScreenPos)(GameObject* object, vector_2d& screen) = nullptr;  // stands for MiscTerrainObject::getScreenPos 0x00653ec0
+  bool (*miscTerrainScreenPos)(GameObject* object, vector_2d& screen) = floatHelpNoTerrainPos;  // stands for MiscTerrainObject::getScreenPos 0x00653ec0
 };
 extern FloatHelpHooks floatHelpHooks;
 
