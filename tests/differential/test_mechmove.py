@@ -25,14 +25,13 @@ Then one function on both sides, compared: the answer, the out words, the whole 
 floats within a tolerance) with its actor and pilot, its orders, its paths, the logs, the cells, the craters, the
 seed and the Fatal reports. updateMovement advances the world a frame, so later rounds start from where it left it.
 
-Stood in for on both sides, logged and compared in order (unported): BattleMech::pilotingCheck (0x00678660, 72),
-calcHitLocation (0x0067e450, answer drawn) and handleWeaponHit (0x0067f940, 75 to 77), Jet::setOwner (0x00672f60,
-74), a Jet made by createObject(0x1c6) and deleted (73), BattleMechType::handleCollision (0x00675380, 79 and 80,
-answering 0) and MultiPlayer::addMineChunk (78). MineExplosion is -1 (no explosion made). The original's
+Stood in for on both sides, logged and compared in order (unported, but calcHitLocation): BattleMech::pilotingCheck
+(0x00678660, 72), calcHitLocation (0x0067e450, answer drawn; test_mechfire.py runs it real) and handleWeaponHit
+(0x0067f940, 75 to 77), Jet::setOwner (0x00672f60, 74), a Jet made by createObject(0x1c6) and deleted (73),
+BattleMechType::handleCollision (0x00675380, 79 and 80, answering 0) and MultiPlayer::addMineChunk (78). MineExplosion is -1 (no explosion made). The original's
 playDigitalSample is test_buildings.py's stand-in (it answers -1, as with sound off; its calls counted by sample);
 the port's sound system has useSound 0, so its playDigitalSample answers at once.
-BattleMech::relFacingTo (MC1-133) is the original's own in its slot +0xe8; for the arguments the movement gives it
-(-1 and 6) it answers as Mover's, the port's.
+BattleMech::relFacingTo (0x0067e2b0) is real on both sides.
 A fight's order drawn with no fighters counted (numWarriorsInCombat 0): when getLastTarget clears it, both sides
 assert "numWarriorsInCombat >= 0" and go on (the port's says so on stderr, the original's __assert is silent).
 crashAvoidanceSystem's frames are short (a long one looks ahead off the map, where the original reads past
@@ -73,6 +72,7 @@ from warrior import PILOT_PATHS  # noqa: E402
 
 SIGNATURES = {
     'probe_bm_jump_hooks': ([ctypes.POINTER(ctypes.c_uint32), I32, I32], None), 'probe_bm_jump_unhook': ([], None),
+    'probe_bm_hit_stand_in': ([P], None),
     'probe_bm_hit_answer': ([I32], None), 'probe_bm_heights': ([P, ctypes.POINTER(ctypes.c_float), I32, ctypes.c_uint32], None),
     'probe_gn_mines': ([I32, ctypes.c_float, ctypes.c_float, ctypes.c_float], None),
     'probe_fx_crater_init': ([I32, ctypes.c_uint32, ctypes.c_char_p], I32),
@@ -243,6 +243,7 @@ class MechMove(Mechs):
         cell = o.alloc(12)
         for a in [m for m in self.mechs if m in self.kind]:
             what = f'walker {a:#x}'
+            p.probe_bm_hit_stand_in(self.o2p[a])
             self.set_mcontrol(a, 2, 1, what)
             if not o.r32(a + 0x1c8) or not o.r32(o.r32(a + 0x1c8) + 8) or not o.r32(a + 0x1c4) \
                     or not self.pilot_of.get(a):

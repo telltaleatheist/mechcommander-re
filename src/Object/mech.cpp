@@ -76,6 +76,14 @@ int32_t MechJumpOffsets[7] = {8, 16, 40, 56, 72, 88, 104};  // 0x00790e58
 BattleMechHooks battleMechHooks;
 const int8_t MechStateByGesture[28] = {0, 1, 1, 2, 2, 2, 2, 3, 3, 4, 4, 5, 2, 2,
                                        8, 7, 8, 7, 8, 7, 6, 7, 7, 7, 8, 0, 0, 0};
+const int32_t MechHitSectionTable[5] = {1, 1, 0, 2, 1};  // 0x00790bfc
+const int8_t MechHitLocationTable[12][11] = {  // 0x00790d94
+    {30, 20, 25, 25, 0, 0, 0, 0, 0, 0, 0},  {30, 0, 0, 0, 0, 0, 0, 0, 20, 25, 25},
+    {20, 15, 25, 0, 0, 0, 0, 0, 15, 25, 0},  {20, 15, 0, 25, 0, 0, 0, 0, 15, 0, 25},
+    {0, 20, 20, 20, 20, 20, 0, 0, 0, 0, 0},  {0, 0, 0, 0, 20, 20, 0, 0, 20, 20, 20},
+    {0, 0, 25, 0, 50, 0, 0, 0, 0, 25, 0},    {0, 0, 0, 25, 0, 50, 0, 0, 0, 0, 25},
+    {0, 10, 0, 0, 0, 0, 45, 45, 0, 0, 0},    {0, 0, 0, 0, 0, 0, 45, 45, 10, 0, 0},
+    {0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0},     {0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0}};
 
 // MCX.EXE 2.99.7.2601 @ 0x00674db0 ?init@BattleMechType@@QAEXXZ (BattleMechType::init)
 void BattleMechType::init() {
@@ -2968,3 +2976,435 @@ void MechStatusWindow::draw() {
   if (mech != nullptr) setTitle(mechTitle(mech).c_str());
   aTitleWindow::draw();
 }
+
+// ---- Weapon fire. docs/mechs.md, "Weapon fire".
+
+// MCX.EXE 2.99.7.2601 @ 0x0067e2b0 ?relFacingTo@BattleMech@@UAEMVvector_3d@@J@Z (BattleMech::relFacingTo)
+float BattleMech::relFacingTo(vector_3d goal, int32_t hitLocation) {
+  double facing = double(Mover::relFacingTo(goal, -1));
+  switch (hitLocation) {  // 0x67e2dd: the table at 0x67e350
+    case 0: case 1: case 2: case 3: case 8: case 9: case 10:
+      facing += double(torsoRotation);
+      break;
+    case 4: facing += double(leftArmRotation) + double(torsoRotation); break;
+    case 5: facing += double(rightArmRotation) + double(torsoRotation); break;
+    default: break;
+  }
+  if (facing < -180.0 || std::isnan(facing)) return float(facing + 360.0);  // 0x67e30a
+  if (facing > 180.0) facing -= 360.0;
+  return float(facing);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067e380 ?isWeaponReady@BattleMech@@UAEHJ@Z (BattleMech::isWeaponReady)
+// FIX (A): no inventory, or an index past it, is not ready (the original reads there).
+int32_t BattleMech::isWeaponReady(int32_t itemIndex) {
+  if (inventory == nullptr || itemIndex < 0 || itemIndex >= int32_t(numOther) + numWeapons + numAmmos) return 0;
+  const MoverInventoryItem& item = inventory[itemIndex];
+  if (item.broken != 0) return 0;
+  return item.readyTime > events.scenarioTime ? 0 : 1;  // 0x67e3a9: unordered, ready
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067e3d0 ?calcAttackChance@BattleMech@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z (BattleMech::calcAttackChance)
+// FIX (A): a rank and class past RankVersusChassisCombatModifier add nothing (the original reads past it).
+double BattleMech::attackChanceExact(GameObject* target, int32_t aimLocation, int32_t weapon, float modifiers,
+                                     int32_t* rangeClass, vector_3d* targetPoint) {
+  if (weapon < numOther || weapon >= int32_t(numOther) + numWeapons) return -1000.0;  // 0x67e43b
+  if (pilot != nullptr) {
+    const int32_t index = int32_t(pilot->rank) * 5 + int32_t(int8_t(mechClass));  // 0x67e409
+    if (index >= 0 && index < 20)
+      modifiers = float(double(modifiers) + double(RankVersusChassisCombatModifier[index / 5][index % 5]));
+  }
+  return Mover::attackChanceExact(target, aimLocation, weapon, modifiers, rangeClass, targetPoint);
+}
+
+float BattleMech::calcAttackChance(GameObject* target, int32_t aimLocation, float, int32_t weapon, float modifiers,
+                                   int32_t* rangeClass, vector_3d* targetPoint) {
+  return float(attackChanceExact(target, aimLocation, weapon, modifiers, rangeClass, targetPoint));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067e450 ?calcHitLocation@BattleMech@@UAEJPAVGameObject@@JJJ@Z (BattleMech::calcHitLocation)
+// FIX (A): a source past MechHitSectionTable's 5 is section 0 (the original reads the table after it); no actor, no
+// state checked.
+int32_t BattleMech::calcHitLocation(GameObject* attacker, int32_t, int32_t attackSource, int32_t) {
+  int32_t section = attackSource >= 0 && attackSource < 5 ? MechHitSectionTable[attackSource] : 0;
+  double facing;
+  if (attacker != nullptr)
+    facing = double(relFacingTo(attacker->getPosition(), -1));  // 0x67e486
+  else
+    facing = double(RandomNumber(360) - 180);  // 0x67e493
+  int32_t side;
+  const bool unordered = std::isnan(facing);
+  if (!(unordered || facing < -45.0) && !(facing > 45.0))
+    side = 0;
+  else if (!(unordered || facing <= -135.0) && facing < -45.0)
+    side = 2;
+  else if (!(unordered || facing <= 45.0) && facing < 135.0)
+    side = 3;
+  else
+    side = 1;
+  if (attackSource == 3) {  // 0x67e511
+    auto* actor = static_cast<MechActor*>(getAppearance());
+    if (actor != nullptr && actor->state == 7) {
+      side = 0;
+      section = 1;
+    }
+    actor = static_cast<MechActor*>(getAppearance());
+    if (actor != nullptr && actor->state == 8) {
+      side = 1;
+      section = 1;
+    }
+  }
+  int32_t roll = RandomNumber(100);  // 0x67e547
+  const int8_t* const row = MechHitLocationTable[side + 4 * section];
+  int32_t location = 0;
+  for (; location < 11; location++) {
+    if (roll < row[location]) break;
+    roll -= row[location];
+  }
+  return location;
+}
+
+namespace {
+const char* const mechBadChunk = " Mech.fireWeapon: Bad WeaponFireChunk (save wfchunk.dbg file now) ";  // 0x7913e8
+
+// 0x6804d0 to 0x680509, 0x681073, 0x681bd6, 0x68233b.
+void damageRoundAssert(float damage) {
+  const double rounded = double(crt_ftol(double(damage) * 4.0)) * 0.25;
+  Assert(std::isnan(damage) || double(damage) == rounded, 0, " WeaponHitChunk.build: damage round error ");
+}
+
+// 0x6801e8 to 0x680224, 0x680287 to 0x6802c3. FIX (A): no pilot.
+void addSkillPoints(MechWarrior* pilot, bool insideSphere, int32_t counter, float points) {
+  if (pilot == nullptr) return;
+  if (insideSphere) {
+    int32_t count;
+    std::memcpy(&count, pilot->field6c + counter, 4);
+    count++;
+    std::memcpy(pilot->field6c + counter, &count, 4);
+    pilot->skillPoints[3] = float(double(points) + double(pilot->skillPoints[3]));
+  } else {
+    pilot->skillPoints[3] = float(double(points) * double(0.1f) + double(pilot->skillPoints[3]));
+  }
+}
+
+// 0x680729 to 0x6807eb, 0x680c93, 0x6812a7, 0x6816ba, 0x681aa2, 0x681e86, 0x682220, 0x6824a9. FIX (A): no map, or a
+// point off it.
+void setOffMine(vector_3d& at) {
+  if (GameMap == nullptr || GameMap->map == nullptr) return;
+  int32_t row = 0, col = 0, cellRow = 0, cellCol = 0;
+  GameMap->worldToMapPos(at, row, col, cellRow, cellCol);
+  MapTile* tile = GameMap->tileAt(row, col);
+  if (tile == nullptr) return;
+  if ((tile->word1 & 0x1800) != 0x1000 && (tile->word1 & 0x6000) != 0x4000) return;
+  CreateExplosion(MineExplosion, at, MineSplashDamage, float(double(worldUnitsPerMeter) * double(MineSplashRange)));
+  tile = GameMap->tileAt(row, col);
+  if (tile == nullptr) return;
+  tile->word1 |= 0x1800;
+  tile->word1 |= 0x6000;
+}
+
+// 0x681a5b to 0x681a7e. FIX (A): no weaponList, none counted.
+bool weaponListFull() {
+  if (weaponList == nullptr) return false;
+  int32_t count = 0;
+  for (BaseObject* o = weaponList->head; o != nullptr; o = o->queueNext) count++;
+  return count >= 200;
+}
+
+int32_t clampedMissiles(double half, int32_t numMissiles) {
+  int32_t n = crt_ftol(half);
+  if (n < 1) n = 1;
+  if (n > numMissiles) n = numMissiles;
+  return n;
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x0067ff00 ?fireWeapon@BattleMech@@UAEJPAVGameObject@@MJJJPAVvector_3d@@@Z (BattleMech::fireWeapon)
+// FIX (A): no pilot (0x6801fd, 0x68098a), no target pilot (0x680316) and the lists, scenario and land the end reads
+// are guarded (the original reads and writes through 0); a weapon outside the inventory is not ready.
+int32_t BattleMech::fireWeapon(GameObject* target, float, int32_t weapon, int32_t attackType, int32_t aimLocation,
+                               vector_3d* targetPoint) {
+  if (status == 5 || status == 4 || status == 1 || status == 2) return 1;  // 0x67ff11
+  if (getBodyState() == 0) return 1;  // 0x67ff37
+  if (getBodyState() == 7) return 1;
+  if (getBodyState() == 8) return 1;
+  if (isWeaponReady(weapon) == 0) return 3;  // 0x67ff73
+  float distance;
+  if (target != nullptr) {
+    if (target->objectClass == 0x1c &&
+        double(static_cast<CameraDrone*>(target)->startTime) + 2.0 > double(events.scenarioTime))
+      return 4;  // 0x67ff9c
+    if (target->isDestroyed() != 0) return 4;  // 0x67ffc9
+    if (lineOfSight(target) == 0) return 4;  // 0x67ffe6
+    distance = distanceFrom(target->getPosition());  // 0x680014
+  } else {
+    if (targetPoint == nullptr) return 4;
+    if (lineOfSight(*targetPoint) == 0) return 4;  // 0x680049
+    distance = distanceFrom(*targetPoint);  // 0x680069
+  }
+  const int32_t inRange = weaponInRange(weapon, distance);  // 0x68007b
+  if (!networkClient() && inRange == 0) return 4;  // 0x680081
+  const uint8_t masterId = inventory[weapon].masterId;
+  const MasterComponent& master = MasterComponentList[masterId];
+  if (master.weapon.missileType != 2 && master.weapon.missileType != 1 && master.weapon.missileType != 3) {  // 0x6800d0
+    if (target != nullptr) {
+      if (lineOfFire(target) == 0) return 4;  // 0x6800e9
+    } else {
+      if (targetPoint == nullptr) return 4;
+      if (lineOfFire(*targetPoint) == 0) return 4;  // 0x680124
+    }
+  }
+  const int32_t shots = getWeaponShots(weapon);  // 0x680141
+  if (shots == 0) return 4;
+  float facing = 0.0f;
+  if (target != nullptr) facing = target->relFacingTo(position, -1);  // 0x680180
+  const int32_t streak = master.weapon.flags & 1;  // 0x6801aa
+  int32_t rangeClass;
+  int32_t chance = crt_ftol(attackChanceExact(target, aimLocation, weapon, 0.0f, &rangeClass, targetPoint));  // 0x6801c9
+  const int32_t roll = RandomNumber(100);  // 0x6801d9
+  if (target != nullptr) addSkillPoints(pilot, target->getAlignment() == -1, 0x1c, SkillTry[3]);  // 0x6801ec, +0x88
+  if (aimLocation != -1) {  // 0x68022a
+    const vector_3d v = getVelocity();
+    const double speed = std::sqrt((double(v.x) * double(v.x) + double(v.y) * double(v.y)) + double(v.z) * double(v.z));
+    if (speed > 0.0) chance = 0;  // 0x68025e
+  }
+  int32_t hitLocation = -2;  // 0x680274
+  if (target != nullptr && roll < chance) {
+    addSkillPoints(pilot, target->getAlignment() == -1, 0x3c, SkillSuccess[3]);  // 0x68028b, +0xa8
+    if (aimLocation != -1) hitLocation = aimLocation;  // 0x6802c9
+  }
+  MechWarrior* targetPilot = nullptr;
+  if (target != nullptr) {
+    const int32_t cls = target->objectClass;
+    if (cls == 2 || cls == 3 || cls == 4 || cls == 8) {
+      targetPilot = target->getPilot();  // 0x6802fd
+      if (targetPilot != nullptr) targetPilot->updateAttackerStatus(uint32_t(partId), events.scenarioTime);
+    }
+  }
+  startWeaponRecycle(weapon);  // 0x680320
+  const bool server = inNetworkGame() && isNetworkServer();
+  const int32_t index = weapon - numOther;
+  if (roll < chance) {  // 0x68032c
+    if (shots != 9999) deductWeaponShot(weapon, 1);  // 0x680344
+    const MoverInventoryItem& item = inventory[weapon];
+    _WeaponShotInfo shot;
+    if (master.form == 9) {  // 0x68036b
+      const int32_t numMissiles = master.weapon.numMissiles;
+      const int32_t missiles =
+          streak != 0 ? numMissiles : clampedMissiles((double(numMissiles) + 1.0) * 0.5, numMissiles);  // 0x680394
+      int32_t shotDown = 0, count = missiles;
+      if (target != nullptr) {
+        count = target->fireAntiMissileSystem(missiles, shotDown);  // 0x6803de
+        if (shotDown > 0) target->reduceAntiMissileAmmo(shotDown);  // 0x6803f0
+      }
+      const uint32_t ownerSpot = uint32_t(bodyPartOf(this, item.field14));  // 0x680413
+      int32_t bodyPart = 0;
+      if (count > 0) {  // 0x680433
+        if (target != nullptr) {
+          if (aimLocation == -1) hitLocation = target->calcHitLocation(this, weapon, 0, attackType);  // 0x68044f
+          if (target->objectClass == 2) bodyPart = bodyPartOf(target, hitLocation);  // 0x680469
+        } else {
+          hitLocation = -1;
+        }
+        Assert(hitLocation != -2, 0, " Mech.FireWeapon: Bad Hit Location ");  // 0x68048e
+        shot.init(this, masterId, float(double(master.weapon.damage) * double(count)), hitLocation, facing);  // 0x6804cb
+        damageRoundAssert(shot.damage);
+        if (server) {
+          WeaponFireChunk chunk;
+          chunk.init();
+          buildFireTarget(chunk, target, targetPoint, index, facing, missiles, count, shotDown, hitLocation);
+          recordFireChunk(this, chunk, target, mechBadChunk);  // 0x680642 to 0x6806f8
+        }
+        GameObject* fx = makeWeaponFx(master);  // 0x680714
+        if (fx == nullptr) {
+          if (targetPoint != nullptr) setOffMine(*targetPoint);
+        } else {
+          addBulletShot(fx, shot);
+          if (target != nullptr) {
+            connectWeaponFx(fx, this, target, bodyPart, shot, ownerSpot);  // 0x6807f0 to 0x680914
+          } else {
+            connectMissedFx(fx, this, *targetPoint, &shot, ownerSpot);  // 0x68097b, 0x6809b2, 0x6809dc
+            if (pilot != nullptr) pilot->clearCurTacOrder(1, 0);
+          }
+          listWeaponFx(fx);  // 0x68143c
+        }
+      }
+    } else {
+      if (target != nullptr) {
+        if (aimLocation == -1) hitLocation = target->calcHitLocation(this, weapon, 0, attackType);  // 0x680a0b
+      } else {
+        hitLocation = -1;
+      }
+      Assert(hitLocation != -2, 1, " Mech.FireWeapon: Bad Hit Location ");  // 0x680a2f
+      shot.init(this, masterId, master.weapon.damage, hitLocation, facing);  // 0x680a69
+      if (server) {
+        WeaponFireChunk chunk;
+        chunk.init();
+        buildFireTarget(chunk, target, targetPoint, index, facing, 0, 0, 0, hitLocation);
+        recordFireChunk(this, chunk, target, mechBadChunk);  // 0x680b93 to 0x680c3e
+      }
+      GameObject* fx = makeWeaponFx(master);  // 0x680c7e
+      if (fx == nullptr) {
+        if (targetPoint != nullptr) setOffMine(*targetPoint);
+      } else {
+        const uint32_t ownerSpot = uint32_t(bodyPartOf(this, item.field14));  // 0x680d64
+        int32_t bodyPart = 0;
+        if (target != nullptr && target->objectClass == 2) bodyPart = bodyPartOf(target, hitLocation);  // 0x680d8b
+        addBulletShot(fx, shot);
+        if (target != nullptr)
+          connectWeaponFx(fx, this, target, bodyPart, shot, ownerSpot);  // 0x680da8 to 0x680ec1
+        else
+          connectMissedFx(fx, this, *targetPoint, &shot, ownerSpot);  // 0x680f2e, 0x680f53, 0x680f6b
+        listWeaponFx(fx);  // 0x680f70
+      }
+      if (target == nullptr && pilot != nullptr) pilot->clearCurTacOrder(1, 0);  // 0x680f91
+    }
+  } else if (streak == 0) {  // 0x680fac
+    if (shots != 9999) deductWeaponShot(weapon, 1);  // 0x680fc7
+    const MoverInventoryItem& item = inventory[weapon];
+    _WeaponShotInfo shot;
+    vector_3d at;
+    int32_t count = 0;
+    if (master.form == 9) {  // 0x680ff5
+      const int32_t numMissiles = master.weapon.numMissiles;
+      count = clampedMissiles(double(numMissiles) * 0.5 + 0.5, numMissiles);  // 0x681004
+      if (count <= 0) {
+        finishFire(this, targetPilot);
+        return 0;
+      }
+      shot.init(this, masterId, float(double(master.weapon.damage) * double(count)), -1, facing);  // 0x68106e
+      damageRoundAssert(shot.damage);
+      at = missPoint(target, targetPoint, true);  // 0x6810ba to 0x681164
+    } else {
+      shot.init(this, masterId, master.weapon.damage, -1, facing);  // 0x681485
+      at = missPoint(target, targetPoint, false);  // 0x68148a to 0x681541
+    }
+    if (server) {
+      WeaponFireChunk chunk;
+      chunk.init();
+      chunk.buildLocationTarget(at, index, 0, count);  // 0x6811d6, 0x6815dd
+      recordFireChunk(this, chunk, target, mechBadChunk);
+    }
+    GameObject* fx = makeWeaponFx(master);  // 0x681292, 0x6816a5
+    if (fx == nullptr) {
+      setOffMine(at);
+    } else {
+      const uint32_t ownerSpot = uint32_t(bodyPartOf(this, item.field14));  // 0x681374, 0x681776
+      addBulletShot(fx, shot);
+      connectMissedFx(fx, this, at, &shot, ownerSpot);  // 0x6813f3, 0x681418, 0x681437, 0x681801 to 0x68183f
+      listWeaponFx(fx);
+    }
+  }
+  finishFire(this, targetPilot);  // 0x681865
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00681970 ?handleWeaponFire@BattleMech@@UAEJJPAVGameObject@@PAVvector_3d@@HMJJJJ@Z (BattleMech::handleWeaponFire)
+// FIX (A): no target for the anti-missile ammo (0x681a1d), no point for a shot with no target (0x681d67, 0x6823bc),
+// no pilot (0x681dc5) and no target pilot (0x682680) are guarded (the original reads and writes through 0).
+int32_t BattleMech::handleWeaponFire(int32_t weapon, GameObject* target, vector_3d* targetPoint, int hit,
+                                     float entryAngle, int32_t numMissiles, int32_t numMissilesHit,
+                                     int32_t numAntiMissiles, int32_t hitLocation) {
+  const int32_t shots = getWeaponShots(weapon);  // 0x681981
+  startWeaponRecycle(weapon);  // 0x68198f
+  const MoverInventoryItem& item = inventory[weapon];
+  const uint8_t masterId = item.masterId;
+  const MasterComponent& master = MasterComponentList[masterId];
+  const int32_t streak = master.weapon.flags & 1;  // 0x6819bb
+  _WeaponShotInfo shot;
+  if (hit != 0) {  // 0x6819c8
+    if (shots != 9999) deductWeaponShot(weapon, 1);  // 0x6819e0
+    if (master.form == 9) {  // 0x681a05
+      if (numAntiMissiles > 0 && target != nullptr) target->reduceAntiMissileAmmo(numAntiMissiles);  // 0x681a1d
+      const uint32_t ownerSpot = uint32_t(bodyPartOf(this, item.field14));  // 0x681a2f
+      if (numMissilesHit > 0) {  // 0x681a55
+        GameObject* fx = weaponListFull() ? nullptr : makeWeaponFx(master);  // 0x681a90
+        if (fx == nullptr) {
+          if (targetPoint != nullptr) setOffMine(*targetPoint);
+        } else {
+          Assert(hitLocation != -2, uint32_t(TargetRolo), " Mech.handleWeaponFire: Bad Hit Location ");  // 0x681b7b
+          int32_t bodyPart = 0;
+          if (target != nullptr && target->objectClass == 2) bodyPart = bodyPartOf(target, hitLocation);  // 0x681b9e
+          shot.init(this, masterId, float(double(master.weapon.damage) * double(numMissilesHit)), hitLocation,
+                    entryAngle);  // 0x681bd1
+          damageRoundAssert(shot.damage);
+          addBulletShot(fx, shot);
+          if (target != nullptr) {
+            connectWeaponFx(fx, this, target, bodyPart, shot, ownerSpot);  // 0x681c22 to 0x681d25
+          } else if (targetPoint != nullptr) {
+            connectMissedFx(fx, this, *targetPoint, &shot, ownerSpot);  // 0x681d79, 0x681d9e, 0x681db6
+            if (pilot != nullptr) pilot->clearCurTacOrder(1, 0);  // 0x681dc5
+          }
+          listWeaponFx(fx);  // 0x681dca
+        }
+      }
+    } else {
+      shot.init(this, masterId, master.weapon.damage, hitLocation, entryAngle);  // 0x681e15
+      GameObject* fx = weaponListFull() ? nullptr : makeWeaponFx(master);  // 0x681e71
+      if (fx == nullptr) {
+        if (targetPoint != nullptr) setOffMine(*targetPoint);
+      } else {
+        const uint32_t ownerSpot = uint32_t(bodyPartOf(this, item.field14));  // 0x681f57
+        int32_t bodyPart = 0;
+        if (target != nullptr && target->objectClass == 2) bodyPart = bodyPartOf(target, hitLocation);  // 0x681f87
+        addBulletShot(fx, shot);
+        if (target != nullptr) {
+          connectWeaponFx(fx, this, target, bodyPart, shot, ownerSpot);  // 0x681f9b to 0x6820b4
+        } else if (targetPoint != nullptr) {
+          connectMissedFx(fx, this, *targetPoint, &shot, ownerSpot);  // 0x68210c, 0x68211b
+          if (pilot != nullptr) pilot->clearCurTacOrder(1, 0);  // 0x681dc5
+        }
+        listWeaponFx(fx);
+      }
+    }
+  } else {  // 0x682120
+    Assert(target == nullptr, 0, " Mech.handleWeaponFire: target should be NULL with network miss! ");  // 0x682134
+    Assert(targetPoint != nullptr, 0, " Mech.handleWeaponFire: MUST have targetpoint with network miss! ");
+    if (streak != 0) {  // 0x682158
+      CurMoverWeaponFireChunk.unpack(this);
+      DebugWeaponFireChunk(&CurMoverWeaponFireChunk, nullptr, this);  // 0x68216f
+      Assert(0, 0, " Mech.handleWeaponFire: streaks shouldn't miss! ");  // 0x68217f
+    }
+    if (shots != 9999) deductWeaponShot(weapon, 1);  // 0x682197
+    if (master.form == 9) {  // 0x6821be
+      if (numMissiles != 0) {  // 0x6821ca
+        GameObject* fx = weaponListFull() ? nullptr : makeWeaponFx(master);  // 0x68220e
+        if (fx == nullptr) {
+          if (targetPoint != nullptr) setOffMine(*targetPoint);
+        } else if (targetPoint != nullptr) {
+          const uint32_t ownerSpot = uint32_t(bodyPartOf(this, item.field14));  // 0x6822f8
+          shot.init(this, masterId, float(double(master.weapon.damage) * double(numMissiles)), -1,
+                    entryAngle);  // 0x682336
+          damageRoundAssert(shot.damage);
+          addBulletShot(fx, shot);
+          connectMissedFx(fx, this, *targetPoint, &shot, ownerSpot);  // 0x6823ce, 0x6823f6, 0x682411
+          listWeaponFx(fx);
+        }
+      }
+    } else {
+      shot.init(this, masterId, master.weapon.damage, -1, entryAngle);  // 0x682439
+      GameObject* fx = weaponListFull() ? nullptr : makeWeaponFx(master);  // 0x682494
+      if (fx == nullptr) {
+        if (targetPoint != nullptr) setOffMine(*targetPoint);
+      } else if (targetPoint != nullptr) {
+        const uint32_t ownerSpot = uint32_t(bodyPartOf(this, item.field14));  // 0x682569
+        addBulletShot(fx, shot);
+        connectMissedFx(fx, this, *targetPoint, &shot, ownerSpot);  // 0x6825e7, 0x682609, 0x682625
+        listWeaponFx(fx);
+      }
+    }
+  }
+  if (target != nullptr) {  // 0x68264b
+    const int32_t cls = target->objectClass;
+    if (cls == 2 || cls == 3 || cls == 4 || cls == 8) {
+      MechWarrior* const theirs = target->getPilot();  // 0x68266b
+      if (theirs != nullptr) {
+        theirs->updateAttackerStatus(uint32_t(partId), events.scenarioTime);  // 0x682680
+        theirs->triggerAlarm(0, uint32_t(partId));  // 0x68268a
+      }
+    }
+  }
+  finishFire(this, nullptr);  // 0x68268f
+  return 0;
+}
+

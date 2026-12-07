@@ -122,9 +122,18 @@ class Elemental : public Mover {
 void listWeaponFx(GameObject* fx);
 GameObject* makeWeaponFx(const MasterComponent& master);
 void addBulletShot(GameObject* fx, const _WeaponShotInfo& shot);
-void connectWeaponFx(GameObject* fx, GameObject* owner, GameObject* target, int32_t bodyPart, const _WeaponShotInfo& shot);
-void connectMissedFx(GameObject* fx, GameObject* owner, vector_3d point, _WeaponShotInfo* shot);
+void connectWeaponFx(GameObject* fx, GameObject* owner, GameObject* target, int32_t bodyPart, const _WeaponShotInfo& shot,
+                     uint32_t ownerHotSpot = 0);
+void connectMissedFx(GameObject* fx, GameObject* owner, vector_3d point, _WeaponShotInfo* shot, uint32_t ownerHotSpot = 0);
 int32_t bodyPartOf(GameObject* target, int32_t hitLocation);
+class Mover;
+class MechWarrior;
+class WeaponFireChunk;
+void recordFireChunk(Mover* self, WeaponFireChunk& chunk, GameObject* target, const char* message);
+void buildFireTarget(WeaponFireChunk& chunk, GameObject* target, vector_3d* point, int32_t weaponIndex, float facing,
+                     int32_t numMissiles, int32_t numMissilesHit, int32_t numAntiMissiles, int32_t hitLocation);
+vector_3d missPoint(GameObject* target, vector_3d* point, bool missiles);
+void finishFire(Mover* self, MechWarrior* targetPilot);
 
 // MCX.EXE 2.99.7.2601 @ 0x0065a8b0 ?loadElementalGameSystem@@YAJPAVFitIniFile@@@Z (loadElementalGameSystem)
 int32_t loadElementalGameSystem(FitIniFile* gameSystemFile);

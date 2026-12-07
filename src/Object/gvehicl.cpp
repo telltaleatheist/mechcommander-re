@@ -2283,10 +2283,9 @@ int32_t GroundVehicle::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultipl
   return 0;
 }
 
-namespace {
 // The server's record of a shot for the other machines (0x6708f8 to 0x670aba, 0x6713b7 to 0x671487 and the three
 // like it): its chunk packed, unpacked into a copy and compared, queued and logged.
-void recordFireChunk(GroundVehicle* self, WeaponFireChunk& chunk, GameObject* target, const char* message) {
+void recordFireChunk(Mover* self, WeaponFireChunk& chunk, GameObject* target, const char* message) {
   chunk.pack(self);
   WeaponFireChunk copy;
   copy.init();
@@ -2297,8 +2296,10 @@ void recordFireChunk(GroundVehicle* self, WeaponFireChunk& chunk, GameObject* ta
   LogWeaponFireChunk(&chunk, self, target);
 }
 
+namespace {
 const char* const badChunk = " GVehicle.fireWeapon: Bad WeaponFireChunk (save wfchunk.dbg file now) ";  // 0x7908f4
 const char* const badMissChunk = " GVehicl.fireWeapon: Bad WeaponFireChunk (save wfchunk.dbg file now) ";  // 0x7908ac
+}
 
 // The chunk's target by what the target is (0x67093e to 0x670a22, 0x670d9b to 0x670e8b): a unit, a train, a camera drone,
 // terrain, or with none the point.
@@ -2337,7 +2338,7 @@ vector_3d missPoint(GameObject* target, vector_3d* point, bool missiles) {
 }
 
 // What a shot leaves for its target's pilot, and the sides' view of it (0x67186d to 0x67195f, 0x6722a1 to 0x6723bf).
-void finishFire(GroundVehicle* self, MechWarrior* targetPilot) {
+void finishFire(Mover* self, MechWarrior* targetPilot) {
   if (targetPilot != nullptr) targetPilot->triggerAlarm(0, uint32_t(self->partId));
   if (self->alignment == 1 || self->alignment == -1) {
     ObjectQueueNode* list = self->alignment == 1 ? clanMechList : innerSphereMechList;
@@ -2353,6 +2354,8 @@ void finishFire(GroundVehicle* self, MechWarrior* targetPilot) {
   }
   if (self->group != nullptr) self->group->handleMateFiredWeapon(uint32_t(self->partId));
 }
+
+namespace {
 
 void bumpTally(MechWarrior* pilot, int32_t offset) {
   if (pilot == nullptr) return;  // FIX (A): no pilot

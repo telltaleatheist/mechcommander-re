@@ -486,11 +486,13 @@ GameObject* GameObject::getCaptureBlocker(int32_t forAlignment) {
 }
 
 namespace {
-// The map tile under a position (worldToMapPos's), and its word.
-uint32_t& tileWordUnder(const vector_3d& at) {
+// The map tile under a position (worldToMapPos's), and its word. FIX (A): none outside the map's memory.
+uint32_t* tileWordUnder(const vector_3d& at) {
   int32_t tileRow, tileCol, cellRow, cellCol;
   GameMap->worldToMapPos(at, tileRow, tileCol, cellRow, cellCol);
-  return GameMap->map[GameMap->width * tileRow + tileCol].word0;
+  const int64_t i = int64_t(GameMap->width) * tileRow + tileCol;
+  if (GameMap->map == nullptr || i < 0 || i >= int64_t(GameMap->width) * GameMap->height) return nullptr;
+  return &GameMap->map[i].word0;
 }
 }  // namespace
 
@@ -498,7 +500,9 @@ uint32_t& tileWordUnder(const vector_3d& at) {
 // The 9 movement cells' line-of-fire bits (15, 17, ... 31) of the tile under the object saved in objCellArray, then
 // each set (so its own cells don't block a shot). restoreLineOfFire puts them back.
 void GameObject::clearLineOfFire() {
-  uint32_t& word = tileWordUnder(position);
+  uint32_t* const at = tileWordUnder(position);
+  if (at == nullptr) return;  // FIX (A)
+  uint32_t& word = *at;
   for (int32_t k = 0; k < 9; ++k) {
     const uint32_t shift = uint32_t(2 * k);
     const uint32_t mask = 0x8000u << shift;
@@ -509,7 +513,9 @@ void GameObject::clearLineOfFire() {
 
 // MCX.EXE 2.99.7.2601 @ 0x00665760 ?restoreLineOfFire@GameObject@@UAEXXZ (GameObject::restoreLineOfFire)
 void GameObject::restoreLineOfFire() {
-  uint32_t& word = tileWordUnder(position);
+  uint32_t* const at = tileWordUnder(position);
+  if (at == nullptr) return;  // FIX (A)
+  uint32_t& word = *at;
   for (int32_t k = 0; k < 9; ++k) {
     const uint32_t shift = uint32_t(2 * k);
     word = (uint32_t(objCellArray[k]) << (shift + 0xf)) | (~(0x8000u << shift) & word);

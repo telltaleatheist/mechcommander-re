@@ -1115,38 +1115,39 @@ void addBulletShot(GameObject* fx, const _WeaponShotInfo& shot) {
 }
 
 // The effect joined to its owner and target (0x65ed30 to 0x65edf3, 0x65eec5 to 0x65efcf).
-void connectWeaponFx(GameObject* fx, GameObject* owner, GameObject* target, int32_t bodyPart, const _WeaponShotInfo& shot) {
+void connectWeaponFx(GameObject* fx, GameObject* owner, GameObject* target, int32_t bodyPart, const _WeaponShotInfo& shot,
+                     uint32_t ownerHotSpot) {
   if (fx->objectClass == 0x12) {
     auto* bullet = static_cast<Bullet*>(fx);
     bullet->owner = owner;
     bullet->target = target;
-    bullet->ownerHotSpot = 0;
+    bullet->ownerHotSpot = ownerHotSpot;
     bullet->targetHotSpot = uint32_t(bodyPart);
   } else if (fx->objectClass == 0xe) {
     auto* laser = static_cast<Laser*>(fx);
     laser->owner.setWatcher(owner);
     laser->target.setWatcher(target);
-    laser->ownerHotSpot = 0;
+    laser->ownerHotSpot = ownerHotSpot;
     laser->fieldA0 = bodyPart;
     laser->shot.init(shot.attacker, shot.masterId, shot.damage, shot.hitLocation, shot.entryAngle);
   } else {
     auto* beam = static_cast<ProjectileLaser*>(fx);
     beam->owner = owner;
     beam->target = target;
-    beam->ownerHotSpot = 0;
+    beam->ownerHotSpot = ownerHotSpot;
     beam->targetHotSpot = uint32_t(bodyPart);
     beam->shot.init(shot.attacker, shot.masterId, shot.damage, shot.hitLocation, shot.entryAngle);
   }
 }
 
 // The effect joined to a point it misses at (0x65f26e, 0x65f3fd).
-void connectMissedFx(GameObject* fx, GameObject* owner, vector_3d point, _WeaponShotInfo* shot) {
+void connectMissedFx(GameObject* fx, GameObject* owner, vector_3d point, _WeaponShotInfo* shot, uint32_t ownerHotSpot) {
   if (fx->objectClass == 0x12)
-    static_cast<Bullet*>(fx)->connect(owner, point, 0);
+    static_cast<Bullet*>(fx)->connect(owner, point, int32_t(ownerHotSpot));
   else if (fx->objectClass == 0xe)
-    static_cast<Laser*>(fx)->connect(owner, point, shot, 0);
+    static_cast<Laser*>(fx)->connect(owner, point, shot, int32_t(ownerHotSpot));
   else
-    static_cast<ProjectileLaser*>(fx)->connect(owner, point, shot, 0);
+    static_cast<ProjectileLaser*>(fx)->connect(owner, point, shot, int32_t(ownerHotSpot));
 }
 
 // The hit location's body part (0x65ec80): its location's byte at +0x10. FIX (A): none past the unit's locations.

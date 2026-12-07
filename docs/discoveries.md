@@ -1605,6 +1605,19 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
   slot shows the most armor, and the "AMMO" and "RDY" readings belong to the next ammo type. Several of its words
   are read as text addresses, which crashes the original unless they happen to be 0.
 
+## How a BattleMech fires (MC1-132)
+
+- A mech's shots make no heat: firing never reads the weapon's heat.
+- A pilot learns from shooting at clan units (alignment -1): each shot is worth the full "Skill Attempt" points
+  and each hit the full "Skill Success" points; a shot at anyone else earns a tenth.
+- An aimed shot from a moving mech never hits.
+- Where a hit lands on a mech depends on the side it comes from and the kind of attack: each of four sides has its
+  own odds for each of 11 locations.
+- Hit locations 8 to 10 are past a mech's 8 body locations, so the effect of such a hit is aimed at a "hot spot"
+  number read from whatever memory follows the mech's body list in the original.
+- A shot whose effect can't be made (no effect object, or, for a shot another machine sent, 200 effects already in
+  flight) still sets off a mine on the tile where it lands.
+
 ## Cluster sizes that can't be changed
 
 `gamesys.fit` has `ClusterSizeSRM` and `ClusterSizeLRM` (the shipped file says 1 and 5). The game reads them and then

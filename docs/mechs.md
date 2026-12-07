@@ -330,3 +330,79 @@ render reads, run one function on both sides and compare the answer, the mech, i
 and every line written, its place and text. It fails unless all 156 reachable blocks of `onScreen` and `render` are
 reached (9 more are the draw list's pool full, where the game stops first). `openStatusWindow` and the guards are
 in `tests/test_mechrender_bounds.cpp`.
+
+## Weapon fire (MC1-132)
+
+`BattleMech::fireWeapon` (`0x0067ff00`, slot +0x328) and `handleWeaponFire` (`0x00681970`, slot +0x32c), with the
+four the mech has its own of: `relFacingTo` (`0x0067e2b0`, slot +0xe8), `isWeaponReady` (`0x0067e380`, slot
++0x2cc), `calcAttackChance` (`0x0067e3d0`, slot +0x300) and `calcHitLocation` (`0x0067e450`, slot +0x50). The
+shared pieces are the vehicles' (docs/vehicles.md, "Firing"): the server's chunk, the miss point, the effect made and
+connected, the tail. Neither function reads the weapon's heat (master +0x54): a mech's shots make no heat here.
+
+**`relFacingTo`** is the mover's angle to the point, plus the torso's turn (+0x8e0) for hit locations 0 to 3 and 8 to
+10, plus the left arm's (+0x8e8) and the torso's for 4, the right arm's (+0x8e4) and the torso's for 5, nothing for 6,
+7 or any other (the byte table at `0x0067e350` into the jump table at `0x0067e33c`). Below -180 (or NaN) it adds 360,
+above 180 it takes 360 off, once.
+
+**`isWeaponReady`**: a broken item is not ready; else ready unless its ready time is after now (a NaN time is ready).
+There is no check that the index is a weapon's (the vehicle's has one).
+
+**`calcAttackChance`**: a weapon outside the weapons (`numOther` to `numOther + numWeapons`) is -1000. With a pilot,
+`RankVersusChassisCombatModifier[rank][mech class]` (rank +0x20 of the pilot, class +0x8a0 of the mech, signed) is
+added to the modifiers; then the mover's chance (docs/movers.md), its exact x87 value.
+
+**`calcHitLocation(attacker, weapon, source, type)`**: the section is `MechHitSectionTable[source]` (`0x00790bfc`: 1,
+1, 0, 2, 1); the side is from the mech's `relFacingTo` the attacker (or, with none, `RandomNumber(360) - 180`): 0
+for -45 to 45, 2 for over -135 and under -45, 3 for over 45 and under 135, else 1 (NaN too). Source 3 on a mech
+whose actor's state (+0xd4) is 7 is side 0, section 1; 8, side 1, section 1. Then `RandomNumber(100)` walks row
+`side + 4 * section` of `MechHitLocationTable` (`0x00790d94`, 12 rows of 11 percentages, each row 100): the
+location is where the roll falls, 0 to 10.
+
+**`fireWeapon`** answers 1 (status 5, 4, 1 or 2, or `getBodyState` 0, 7 or 8), 3 (not ready), 4 (no shot), else 0.
+
+- **No shot (4):** a camera drone target made less than 2 seconds ago; a destroyed target; no line of sight; out of
+  range (a network client skips the range check); no line of fire (asked only of a weapon whose missile type isn't
+  1, 2 or 3); no shots left.
+- **The roll:** the target's `relFacingTo` the mech is the shot's entry angle. The chance is `ftol` of the x87 value
+  of the virtual `calcAttackChance` (the range argument unused), the roll `RandomNumber(100)`.
+- **Skill points:** each shot at a target whose alignment is -1 adds `SkillTry[3]` to the pilot's skill points and
+  counts the shot (pilot +0x88); at any other target, a tenth of it, uncounted. A hit adds `SkillSuccess[3]` the
+  same way (counted at +0xa8).
+- An aimed shot (aim not -1) by a moving mech has chance 0. A hit with an aim keeps the aimed location; else the
+  target's `calcHitLocation(this, weapon, 0, attack type)`.
+- The target's pilot (classes 2, 3, 4, 8) gets `updateAttackerStatus`; the weapon's recycle starts.
+- **Hit, missiles (form 9):** all of a streak's missiles, else `clamp(ftol((n + 1) * 0.5), 1, n)`; the target's
+  anti-missile systems take some; the damage is the part's times what's left. None left: no effect, no chunk.
+- **Hit, one shot:** the part's damage. With no target the location is -1 and the pilot's tactical order is cleared.
+- **Miss** (a streak's miss skips all of this, `0x680fac`): a shot is used; missiles are `clamp(ftol(n * 0.5 + 0.5), 1, n)` (none: the tail only).
+  The miss point is the vehicles'. The server's chunk is a location target.
+- The effect is connected at the mech's hot spot: the body location the weapon is mounted in (item +0x14), its hot
+  spot number (+0x10).
+- **No effect made** (`createObject` answering none): the point the shot was at, if any, sets off the mine of its
+  tile. A tile whose mine bits (word 1) are 0x1000 of 0x1800 or 0x4000 of 0x6000 makes `MineExplosion` there
+  (`MineSplashDamage`, `MineSplashRange` meters) and is marked gone off (both bit pairs set). A hit on a mech target
+  with no point sets off nothing.
+- Asserts: " Mech.FireWeapon: Bad Hit Location " (a hit at -2), and " WeaponHitChunk.build: damage round error " when
+  a missile shot's damage isn't a whole number of quarter points (a chunk holds quarters).
+
+**`handleWeaponFire`** (a shot another machine sent): the recycle starts and a shot is used. A hit of missiles takes `numAntiMissiles` from the target's anti-missile ammunition and, with
+missiles that hit, makes the effect with the sent location and entry angle. A miss asserts no target and a point; a
+streak's miss is " Mech.handleWeaponFire: streaks shouldn't miss! " after `DebugWeaponFireChunk`. With 200 or more
+objects on the weapon list no effect is made (the mine instead). The tail: the target's pilot's
+`updateAttackerStatus` and `triggerAlarm`, then the vehicles' tail.
+
+**Hit locations past the body:** a mech has 8 body locations (`init`), but `calcHitLocation` answers up to 10. The
+effect's target hot spot is read from the body location the hit names (+0x10 of its 0x14 bytes), so a hit at 8 to
+10 reads it past the mech's body block (0xa0 bytes in `objectCache`): the next block's bytes. FIX (A): 0
+(`bodyPartOf`, docs/fixes.md).
+
+`Mover::relFacingTo` (`0x00685e80`) takes an unordered length as 0 (no normalizing) and an unordered cross product
+as below 0 (the angle as it is): a mech standing at a NaN position faces 180, not -180.
+
+Checked against the original in `tests/differential/test_mechfire.py` (`diff_mechfire`, about 3 minutes) on
+`test_mechmove.py`'s world: 10000 rounds each draw two walkers' state, the weapon, pilot, target, point, network
+game, mines and lists, then run `fireWeapon`, `handleWeaponFire` or one of the four alone on both sides and compare
+the answer, the effect made and connected, both walkers, their pilots, the chunks, the map's cells and the Fatal
+reports. It fails unless every block of the six is reached but `handleWeaponFire`'s streak miss (an Assert). The
+guards, and the shooter, target or point off the map the test keeps clear of, are in
+`tests/test_mechfire_bounds.cpp`.

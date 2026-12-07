@@ -85,9 +85,6 @@ struct BattleMechHooks {
   int32_t (*hitInventoryItem)(BattleMech* mech, int32_t item, int amount) = nullptr;
   // BattleMech::pilotingCheck (0x00678660, slot +0x1ec). Unset: none.
   void (*pilotingCheck)(BattleMech* mech, uint32_t roll, float modifier) = nullptr;
-  // BattleMech::calcHitLocation (0x0067e450, slot +0x50). Unset: GameObject's, -1.
-  int32_t (*calcHitLocation)(BattleMech* mech, GameObject* attacker, int32_t weapon, int32_t source, int32_t type) =
-      nullptr;
   // BattleMech::handleWeaponHit (0x0067f940, slot +0x5c). Unset: GameObject's, 0.
   int32_t (*handleWeaponHit)(BattleMech* mech, _WeaponShotInfo* shot, int32_t addChunk) = nullptr;
   // Jet::setOwner (0x00672f60). Unset: none.
@@ -219,11 +216,19 @@ class BattleMech : public Mover {
     if (battleMechHooks.handleCriticalHit != nullptr) battleMechHooks.handleCriticalHit(this, location, critical);
   }
   virtual float calcMaxTargetDamage();        // +0x380
-  // +0x50 0x0067e450 ?calcHitLocation@BattleMech@@UAEJPAVGameObject@@JJJ@Z: battleMechHooks'.
-  int32_t calcHitLocation(GameObject* attacker, int32_t weapon, int32_t source, int32_t type) override {
-    return battleMechHooks.calcHitLocation != nullptr ? battleMechHooks.calcHitLocation(this, attacker, weapon, source, type)
-                                                      : GameObject::calcHitLocation(attacker, weapon, source, type);
-  }
+  int32_t calcHitLocation(GameObject* attacker, int32_t weapon, int32_t source, int32_t type) override;  // +0x50
+  float relFacingTo(vector_3d goal, int32_t hitLocation) override;  // +0xe8
+  int32_t isWeaponReady(int32_t itemIndex) override;                // +0x2cc
+  float calcAttackChance(GameObject* target, int32_t aimLocation, float range, int32_t weapon, float modifiers,
+                         int32_t* rangeClass, vector_3d* targetPoint) override;  // +0x300
+  int32_t fireWeapon(GameObject* target, float range, int32_t weapon, int32_t attackType, int32_t aimLocation,
+                     vector_3d* targetPoint) override;  // +0x328
+  int32_t handleWeaponFire(int32_t weapon, GameObject* target, vector_3d* targetPoint, int hit, float entryAngle,
+                           int32_t numMissiles, int32_t numMissilesHit, int32_t numAntiMissiles,
+                           int32_t hitLocation) override;  // +0x32c
+  // 0x0067e3d0's ST0.
+  double attackChanceExact(GameObject* target, int32_t aimLocation, int32_t weapon, float modifiers,
+                           int32_t* rangeClass, vector_3d* targetPoint);
   // +0x5c 0x0067f940 ?handleWeaponHit@BattleMech@@UAEJPAU_WeaponShotInfo@@H@Z: battleMechHooks'.
   int32_t handleWeaponHit(_WeaponShotInfo* shot, int32_t addChunk) override {
     return battleMechHooks.handleWeaponHit != nullptr ? battleMechHooks.handleWeaponHit(this, shot, addChunk)

@@ -73,6 +73,16 @@ std::vector<uint32_t> jetPool;
 size_t jetNext = 0;
 GameObject* (*createBefore)(ObjectType*) = nullptr;
 int32_t hitAnswer = -1;
+bool hitStandIn = false;
+// calcHitLocation's stand-in while the jump hooks are on: logged (75, the mech, the weapon, the source), the answer
+// the test's.
+struct HitStandInMech : BattleMech {
+  int32_t calcHitLocation(GameObject* attacker, int32_t weapon, int32_t source, int32_t type) override {
+    if (!hitStandIn) return BattleMech::calcHitLocation(attacker, weapon, source, type);
+    bmLog.insert(bmLog.end(), {75, reinterpret_cast<uint64_t>(this), uint32_t(weapon), uint32_t(source)});
+    return hitAnswer;
+  }
+};
 ProbeJet* makeJet(uint32_t twin) {
   auto* jet = new ProbeJet;
   jet->twin = twin;
@@ -256,7 +266,10 @@ PROBE void probe_bm_hooks() {
     return 0;
   };
 }
-PROBE void probe_bm_unhook() { battleMechHooks = BattleMechHooks{}; }
+PROBE void probe_bm_unhook() {
+  battleMechHooks = BattleMechHooks{};
+  hitStandIn = false;
+}
 // The jump's and the mines' hooks, each logged: pilotingCheck (72, the mech, the roll, the modifier), Jet::setOwner
 // (74, the owner, the jet's twin), calcHitLocation (75, the mech, the weapon, the source; hit back), handleWeaponHit
 // (76, the mech, the damage, the location; 77, the mech, the cause, the chunk flag), a mine chunk (78, the row, the
@@ -273,10 +286,7 @@ PROBE void probe_bm_jump_hooks(const uint32_t* pool, int32_t n, int32_t hit) {
   battleMechHooks.setJetOwner = [](GameObject* jet, BaseObject* owner) {
     bmLog.insert(bmLog.end(), {74, reinterpret_cast<uint64_t>(owner), twinOf(jet), 0});
   };
-  battleMechHooks.calcHitLocation = [](BattleMech* m, GameObject*, int32_t weapon, int32_t source, int32_t) {
-    bmLog.insert(bmLog.end(), {75, reinterpret_cast<uint64_t>(m), uint32_t(weapon), uint32_t(source)});
-    return hitAnswer;
-  };
+  hitStandIn = true;
   battleMechHooks.handleWeaponHit = [](BattleMech* m, _WeaponShotInfo* shot, int32_t addChunk) {
     bmLog.insert(bmLog.end(), {76, reinterpret_cast<uint64_t>(m), bits(shot->damage), uint32_t(shot->hitLocation)});
     bmLog.insert(bmLog.end(), {77, reinterpret_cast<uint64_t>(m), uint32_t(shot->masterId), uint32_t(addChunk)});
@@ -332,6 +342,7 @@ PROBE void probe_bm_roster(int32_t n) {
   testMultiPlayer().numMovers = n;
 }
 PROBE void probe_bm_jump_unhook() {
+  hitStandIn = false;
   objectTypeHooks.handleCollision = collisionBefore;
   artilleryHooks.addMineChunk = nullptr;
   objectTypeHooks.createInstance = createBefore;
@@ -568,7 +579,7 @@ class BmIdleControl : public Control {
  public:
   int32_t update() override { return bmControlAnswer; }
 };
-struct RevealingMech : BattleMech {
+struct RevealingMech : HitStandInMech {
   int32_t isRevealed() override { return bmRevealed; }
   int32_t onScreen() override { return bmScreen; }
 };
@@ -648,6 +659,8 @@ PROBE void probe_bm_update_mech(BattleMech* m) {
   type->rightArmPiece = kArmA, type->leftArmPiece = kArmB;
   type->explosionObject = -1;
 }
+// The walker given calcHitLocation's stand-in (the jump hooks').
+PROBE void probe_bm_hit_stand_in(BattleMech* m) { takeMechVtable<HitStandInMech>(m); }
 // The world update reads: f the sight range, WarpFactor, the arms' yaw and its range; i the control's answer,
 // onScreen's, isRevealed's, god mode, footPrints.
 PROBE void probe_bm_update_world(const float* f, const int32_t* i) {
@@ -744,7 +757,7 @@ PROBE void probe_bm_debris_clear() { debrisMade.clear(); }
 // setBackColor and the color), all in bmLog with their stand-in's number.
 namespace {
 int32_t brSeen = 0, brRevealed = 0;
-struct RevealedMech : BattleMech {
+struct RevealedMech : HitStandInMech {
   int32_t isRevealed() override { return brRevealed; }
 };
 struct LoggingMechActor : MechActor {
