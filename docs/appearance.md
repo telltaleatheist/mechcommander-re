@@ -775,7 +775,7 @@ Struct fields (the offset and what the header says the field holds):
 | `bodyFacing` | +0x78 | degrees, then rounded down to the state's rotations |
 | `turretFacing` | +0x7c | degrees, 0 to 360 |
 | `paletteIndex` | +0x80 | a fade table's (-1 none): nothing in the game sets it |
-| `field84` | +0x84 | never written: the heap's bytes |
+| `hazeTable` | +0x84 | a turret's render puts its haze table here; artillery and train cars clear it |
 | `shapeLeft` | +0x88 | the body's frames' corner from the hot spot and size: only ever grow |
 
 ### ElementalActor (`lactor.h`)

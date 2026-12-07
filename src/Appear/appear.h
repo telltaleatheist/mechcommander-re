@@ -78,3 +78,7 @@ bool drawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y);
 bool buildingDrawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y);
 bool popUpDrawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y);
 int32_t damageLevelOf(ObjectStandIn* obj);
+// Class 0x1e reads: +0x8c/+0x90 (pixelOffsetX/Y), +0xd8 (facing), +0xe4 (fieldE4) of a real Turret, else the stand-in's.
+void turretDrawOffset(ObjectStandIn* obj, int32_t& x, int32_t& y);
+float turretFacingOf(ObjectStandIn* obj);
+int32_t turretFieldE4(ObjectStandIn* obj);

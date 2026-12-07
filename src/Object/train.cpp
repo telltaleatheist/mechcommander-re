@@ -568,7 +568,7 @@ void TrainCar::render() {
     } else if (contact == 1) {
       if (windowsVisible == events.turn) {
         if (appearance != nullptr) {  // FIX (A), as above
-          appearance->field84 = 0;
+          appearance->hazeTable = nullptr;
           appearance->render(0);
         }
         if (sound == -1) {

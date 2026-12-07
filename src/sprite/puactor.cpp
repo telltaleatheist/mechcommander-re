@@ -234,7 +234,7 @@ int32_t PUAppearance::render(int32_t depth) {
   if (objectClass == 3)
     facing = float(facingDegrees(obj) + obj->turretRotation);
   else if (objectClass == 0x1e)
-    facing = obj->turretFacing;
+    facing = turretFacingOf(obj);
   if (!(facing >= 0.0f)) facing = float(double(facing) + 360.0);
 
   const int32_t st = state;
@@ -358,7 +358,7 @@ void PUAppearance::drawBars() {
   const float barY = float((double(upperLeftY) - gap) - height);
   const float barX = float(std::floor(double(screenPos.x) - double(width) * 0.5));
   ObjectStandIn* obj = object;
-  if (obj->objectClass == 0x1e && obj->fieldE4 == 0) return;
+  if (obj->objectClass == 0x1e && turretFieldE4(obj) == 0) return;
   const int32_t objectClass = obj->objectClass;
   // FIX (A): docs/fixes.md (PUAppearance::drawBars).
   double share = 0;

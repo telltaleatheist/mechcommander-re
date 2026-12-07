@@ -184,8 +184,10 @@ int32_t GVAppearance::recalcBounds(Camera* camera) {
   float y = pos.y;
   const double cameraScale = camera->cameraScale == 1 ? 0.5 : 1.0;
   if (obj->objectClass == 0x1e) {
-    x = float(double(obj->drawOffsetX) * cameraScale + x);
-    y = float(double(obj->drawOffsetY) * cameraScale + y);
+    int32_t offsetX, offsetY;
+    turretDrawOffset(obj, offsetX, offsetY);
+    x = float(double(offsetX) * cameraScale + x);
+    y = float(double(offsetY) * cameraScale + y);
   }
   upperLeftX = x;
   upperLeftY = y;
@@ -227,16 +229,18 @@ int32_t GVAppearance::render(int32_t depth) {
   const int32_t objectClass = obj->objectClass;
   const double scale = eye->cameraScale == 1 ? 0.5 : 1.0;
   if (objectClass == 0x1e) {
-    screenPos.x = float(double(obj->drawOffsetX) * scale + screenPos.x);
-    screenPos.y = float(double(obj->drawOffsetY) * scale + screenPos.y);
+    int32_t offsetX, offsetY;
+    turretDrawOffset(obj, offsetX, offsetY);
+    screenPos.x = float(double(offsetX) * scale + screenPos.x);
+    screenPos.y = float(double(offsetY) * scale + screenPos.y);
   }
   if (objectClass == 3) {
     const double body = facingDegrees(obj, DotOrder::zxy) + 5.0;
     bodyFacing = float(body);
     turretFacing = float(body + obj->turretRotation);
   } else if (objectClass == 0x1e) {
-    turretFacing = obj->turretFacing;
-    bodyFacing = obj->turretFacing;
+    turretFacing = turretFacingOf(obj);
+    bodyFacing = turretFacing;
   } else if (objectClass == 0x1d) {
     bodyFacing = float(facingDegrees(obj, DotOrder::zxy) + 10.0);
     turretFacing = 0;
@@ -389,7 +393,7 @@ void GVAppearance::drawBars() {
     }
   } else if (objectClass == 0x1e) {
     int32_t damage = crt_ftol(obj->getDamage());
-    const int32_t full = obj->standInType()->damageLevel;
+    const int32_t full = damageLevelOf(obj);
     if (damage > full) damage = full;
     share = float(1.0 - double(damage) / full);
   } else if (objectClass == 0x1d) {

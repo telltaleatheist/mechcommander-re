@@ -9,6 +9,8 @@ class PacketFile;
 class UserHeap;
 struct ObjectQueueNode;
 
+void turretRosterAdd(GameObject* turret);  // MultiPlayer::addToTurretRoster 0x00605aa0 on the network game's roster, if there is one
+
 struct ObjectBlockHooks {
   // A bridge's field set on an object that isn't a MiscTerrainObject (a test's stand-in): +0x3c vertex, +0x40
   // block, +0x4c kind, and when it starts damaged +0x44 and +0x54 to 1 and +0x48 its damage as a float.
@@ -16,7 +18,7 @@ struct ObjectBlockHooks {
   // +0xd4, +0xdc, +0xe0
   // (+0x10c) disabled, its appearance (+0x88) given state 5, 0xff); 0x1f's gate destroyed (a Gate's destroyGate(1) is called directly; the hook is a stand-in's).
   void (*classSetup)(GameObject* object, int32_t objectClass, uint8_t flags) = nullptr;  // inline in 0x0068d720 (ObjectBlockManager::setupObjectQueue)
-  void (*addToTurretRoster)(GameObject* turret) = nullptr;  // stands for MultiPlayer::addToTurretRoster 0x00605aa0
+  void (*addToTurretRoster)(GameObject* turret) = turretRosterAdd;  // stands for MultiPlayer::addToTurretRoster 0x00605aa0
 };
 extern ObjectBlockHooks objectBlockHooks;
 

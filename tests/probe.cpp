@@ -3957,7 +3957,7 @@ PROBE int32_t probe_ar_image(Appearance* a, uint8_t* out) {
     put32(out, 0x64, uint32_t(g->field64));
     std::memcpy(out + 0x68, &g->time, 0x18);   // time, frameRate, frameCount, state, the facings
     put32(out, 0x80, uint32_t(g->paletteIndex));
-    put32(out, 0x84, uint32_t(g->field84));
+    put32(out, 0x84, g->hazeTable != nullptr ? 1u : 0u);
     std::memcpy(out + 0x88, &g->shapeLeft, 16);
     return 5;
   }

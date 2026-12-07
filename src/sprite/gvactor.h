@@ -53,7 +53,7 @@ class GVAppearance : public Appearance {
   float bodyFacing = 0;              // +0x78
   float turretFacing = 0;            // +0x7c
   int32_t paletteIndex = -1;         // +0x80
-  int32_t field84 = 0;               // +0x84
+  uint8_t* hazeTable = nullptr;      // +0x84 a turret's render puts its haze table here (artillery and train cars clear it)
   float shapeLeft = -25.0f;          // +0x88
   float shapeTop = -25.0f;           // +0x8c
   float shapeWidth = 50.0f;          // +0x90

@@ -10,6 +10,7 @@
 #include "Object/objstandin.h"
 #include "Object/tbldng.h"
 #include "Object/terrobj.h"
+#include "Object/turret.h"
 #include "Object/tree.h"
 
 namespace {
@@ -62,6 +63,26 @@ bool drawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y) {
   return true;
 }
 
+void turretDrawOffset(ObjectStandIn* obj, int32_t& x, int32_t& y) {
+  if (auto* t = dynamic_cast<Turret*>(reinterpret_cast<BaseObject*>(obj))) {
+    x = t->pixelOffsetX;
+    y = t->pixelOffsetY;
+  } else {
+    x = obj->drawOffsetX;
+    y = obj->drawOffsetY;
+  }
+}
+
+float turretFacingOf(ObjectStandIn* obj) {
+  if (auto* t = dynamic_cast<Turret*>(reinterpret_cast<BaseObject*>(obj))) return t->facing;
+  return obj->turretFacing;
+}
+
+int32_t turretFieldE4(ObjectStandIn* obj) {
+  if (auto* t = dynamic_cast<Turret*>(reinterpret_cast<BaseObject*>(obj))) return t->fieldE4;
+  return obj->fieldE4;
+}
+
 bool buildingDrawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y) {
   if (obj == nullptr || obj->objectClass != 0x10) return false;
   auto* object = reinterpret_cast<BaseObject*>(obj);
@@ -83,6 +104,9 @@ bool popUpDrawOffsetOf(ObjectStandIn* obj, int32_t& x, int32_t& y) {
   if (auto* g = dynamic_cast<Gate*>(object)) {
     x = g->pixelOffsetX;
     y = g->pixelOffsetY;
+  } else if (auto* t = dynamic_cast<Turret*>(object)) {
+    x = t->pixelOffsetX;
+    y = t->pixelOffsetY;
   } else if (auto* s = dynamic_cast<ObjectStandIn*>(object)) {
     x = s->drawOffsetX;
     y = s->drawOffsetY;
@@ -98,6 +122,7 @@ int32_t damageLevelOf(ObjectStandIn* obj) {
   if (auto* b = dynamic_cast<Building*>(object)) return int32_t(static_cast<BuildingType*>(b->objectType)->dmgLevel);
   if (auto* t = dynamic_cast<TreeBuilding*>(object))
     return int32_t(static_cast<TreeBuildingType*>(t->objectType)->dmgLevel);
+  if (auto* u = dynamic_cast<Turret*>(object)) return int32_t(static_cast<TurretType*>(u->objectType)->dmgLevel);
   return obj->standInType()->damageLevel;
 }
 

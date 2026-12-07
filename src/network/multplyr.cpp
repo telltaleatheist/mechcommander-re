@@ -2,6 +2,7 @@
 #include "network/multplyr.h"
 
 #include "Lib/aError.h"
+#include "Object/turret.h"
 #include "Object/wchunk.h"
 #include "gui/events.h"
 
@@ -22,6 +23,17 @@ int32_t MultiPlayer::addWeaponHitChunk(WeaponHitChunk* chunk) {
   weaponHitChunks[numWeaponHitChunks] = chunk->data;
   ++numWeaponHitChunks;
   return numWeaponHitChunks;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00605aa0 ?addToTurretRoster@MultiPlayer@@QAEXPAVTurret@@@Z (MultiPlayer::addToTurretRoster)
+void MultiPlayer::addToTurretRoster(Turret* turret) {
+  if (numTurrets == 0x40) {
+    Fatal(0, " Too many turrets for multiplay ");
+    return;  // FIX (A): Fatal returned (a test's): the original wrote the 65th past the roster (0x605acf)
+  }
+  turretRoster[numTurrets] = turret;
+  turret->rosterIndex = numTurrets;
+  numTurrets++;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00606040 ?addWeaponHitChunk@MultiPlayer@@QAEJPAVGameObject@@PAU_WeaponShotInfo@@H@Z (MultiPlayer::addWeaponHitChunk)

@@ -118,7 +118,7 @@ virtual functions are the defaults the classes above them override: constants (`
 
 What the objects reach of the world that later stories port goes through `gameObjectHooks` (the contacts,
 the object map and list, the scenario map's lines of sight and fire); unset, each does nothing. The units the
-appearances draw (Mover, BattleMech, GroundVehicle, Turret) aren't ported yet: `src/Object/objstandin.h` is one
+appearances draw (Mover, BattleMech, GroundVehicle) aren't ported yet (a turret is: `docs/turrets.md`): `src/Object/objstandin.h` is one
 `BigGameObject` with their fields at the original's offsets, in ordinary memory and not `objectCache` (docs/appearance.md, "The objects drawn").
 
 `kill` makes the type's explosion, then the wreck the object becomes (`createObject`), where it is and as it moved,
@@ -210,7 +210,7 @@ A part id is `0x1000 + (block * 400 + vertex) * 8` plus how many objects stood a
 
 A wall's fields (`docs/bridges.md`) and a building's are set directly; a test's stand-ins are set through
 `objectBlockHooks` (`setClassField`, and `classSetup` for a class's own setup of a damaged object), and so is the
-gate's setup until gates are ported. The turret roster is `addToTurretRoster`.
+gate's setup until gates are ported. The turret roster is `MultiPlayer::addToTurretRoster` (`docs/turrets.md`); `objectBlockHooks.addToTurretRoster` is a test's stand-in.
 
 ## Starting and ending the objects
 

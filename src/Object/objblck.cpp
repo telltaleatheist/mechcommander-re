@@ -28,8 +28,14 @@
 #include "Terrain/terrain.h"
 #include "sprite/actor.h"
 #include "gui/asystem.h"
+#include "gui/events.h"
+#include "network/multplyr.h"
 
 ObjectBlockHooks objectBlockHooks;
+
+void turretRosterAdd(GameObject* turret) {
+  if (events.MPlayer != nullptr) static_cast<MultiPlayer*>(events.MPlayer)->addToTurretRoster(static_cast<Turret*>(turret));
+}
 char* vertexList = nullptr;
 
 namespace {
@@ -263,7 +269,9 @@ int32_t ObjectBlockManager::setupObjectQueue(uint32_t listIndex, uint32_t packet
     }
     if (objectClass == 0x1e || objectClass == 0x1f) {
       if (objectList->head != nullptr) appendTo(objectList->head, object);
-      if (objectClass == 0x1e && objectBlockHooks.addToTurretRoster) objectBlockHooks.addToTurretRoster(object);
+      if (objectClass == 0x1e) {
+        if (objectBlockHooks.addToTurretRoster) objectBlockHooks.addToTurretRoster(object);
+      }
     } else {
       ObjectQueueNode* list = terrainObject ? lists[listIndex] : lists[listIndex + 1];
       if (list != nullptr) appendTo(list, object);

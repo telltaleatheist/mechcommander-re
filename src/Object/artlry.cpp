@@ -597,7 +597,7 @@ void CameraDrone::render() {
   appearance->update();
   if (visible != 0) {
     windowsVisible = events.turn;
-    appearance->field84 = 0;
+    appearance->hazeTable = nullptr;
     appearance->render(-150);
   }
 }

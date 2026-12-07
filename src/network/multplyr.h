@@ -10,12 +10,15 @@ constexpr int32_t MAX_WEAPON_HIT_CHUNKS = 0x400;
 
 constexpr int32_t NUM_NET_COMMANDERS = 11;  // 11 is an upper bound: the rows of 12 that fit from +0xc4 to +0x2e8 (0x6c5fd9); the asm has no count
 
+class Turret;
 class MultiPlayer {
  public:
   int32_t teamTarget = 0;                         // +0x18 where a team chat goes (0x618358)
   int32_t numMovers = 0;                          // +0x2c the movers on the roster (0x662d55, 0x6643ec, 0x685584)
   GameObject* roster[24] = {};                    // +0x64 the movers by roster index (0x609101, 0x6059cc)
   GameObject* commanders[NUM_NET_COMMANDERS][12] = {};  // +0xc4 each commander's movers (0x6c5fd9, 0x6c6014)
+  int32_t numTurrets = 0;                         // +0x30 the turrets on the roster (0x605aa0)
+  Turret* turretRoster[0x40] = {};                // +0x1e4 the turrets by roster index (0x605aa0)
   int32_t isServer = 0;                           // +0x2e8 this machine is the server
   int32_t localPlayer = 0;                        // +0x2f4 this machine's commander (0x7377e3)
   int32_t held = 0;                               // +0x3d0 the mission is held (0x7368b6)
@@ -23,6 +26,8 @@ class MultiPlayer {
   int32_t numWeaponHitChunks = 0;                 // +0x438
   uint32_t weaponHitChunks[MAX_WEAPON_HIT_CHUNKS] = {};  // +0x43c
 
+  // MCX.EXE 2.99.7.2601 @ 0x00605aa0 ?addToTurretRoster@MultiPlayer@@QAEXPAVTurret@@@Z
+  void addToTurretRoster(Turret* turret);
   // MCX.EXE 2.99.7.2601 @ 0x00605f50 ?addWeaponHitChunk@MultiPlayer@@QAEJPAVWeaponHitChunk@@@Z
   int32_t addWeaponHitChunk(WeaponHitChunk* chunk);
   // MCX.EXE 2.99.7.2601 @ 0x00606040 ?addWeaponHitChunk@MultiPlayer@@QAEJPAVGameObject@@PAU_WeaponShotInfo@@H@Z
