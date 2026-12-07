@@ -53,6 +53,16 @@ int32_t NumCameraDrones = 0;
 uint8_t launchedColor = 0x1f;
 const int32_t ArtilleryTypes[8] = {0xf9, 0xf8, 0xfa, 0x204, 0x1fc, 0x1fb, 0x1fd, 0x204};
 
+void addToGameObjectMap(GameObject* object) {
+  if (GameObjectMap != nullptr) GameObjectMap->addObject(object);  // 0x006bb4d0
+}
+void updateGameObjectMap(GameObject* object, int32_t arg) {
+  if (GameObjectMap != nullptr) GameObjectMap->updateObject(object, arg);  // 0x006bb5f0
+}
+void terrainMarkRadiusSeen(vector_3d& position, vector_3d& facing, float arc, float range, uint8_t who) {
+  if (land != nullptr) land->markRadiusSeen(position, facing, arc, range, who);  // 0x0073c600
+}
+
 namespace {
 
 int32_t multiplayer() { return inNetworkGame() ? 1 : 0; }

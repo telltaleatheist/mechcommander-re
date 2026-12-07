@@ -2603,6 +2603,7 @@ PROBE void probe_ter_setup(const char* terrain, const char* tiles, const char* t
     terObjectCalls++;
     return terObjectResult;
   };
+  terrainHooks.objectBlocksDestroy = [] {};
   terrainHooks.tacticalMapInit = [](TacticalMap** map) {
     terTacticalCalls++;
     *map = reinterpret_cast<TacticalMap*>(terTacticalMap);

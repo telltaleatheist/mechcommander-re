@@ -16,10 +16,12 @@ class FitIniFile;
 class GameObject;
 class UserHeap;
 
+// The mover's own getStopInfo (vtable +0x208), the hook's default.
+void moverStopInfo(GameObject* mover, float& stopTime, float& stopDistance);
+
 struct CollisionHooks {
-  // Mover::getStopInfo (0x0065b810, a mover's vtable +0x208): its two numbers. The original's is empty, so the
-  // alert check compares against two stack floats nothing set; unset, the port's stay 0 (docs/collision.md).
-  void (*getStopInfo)(GameObject* mover, float& stopTime, float& stopDistance) = nullptr;
+  // Mover::getStopInfo 0x0065b810 (vtable +0x208) is empty (docs/collision.md).
+  void (*getStopInfo)(GameObject* mover, float& stopTime, float& stopDistance) = moverStopInfo;
 };
 extern CollisionHooks collisionHooks;
 

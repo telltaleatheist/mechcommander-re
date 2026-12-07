@@ -11,6 +11,7 @@
 #include "Lib/aError.h"
 #include "Object/gameobj.h"
 #include "Object/objque.h"
+#include "Object/mover.h"
 #include "Object/objtype.h"
 #include "ai/move.h"
 #include "crt/ftol.h"
@@ -31,6 +32,10 @@ uint32_t CollisionSystem::maxCollisions = 0;
 uint32_t CollisionSystem::numCollisions = 0;
 float CollisionSystem::alertTime = 0;
 float CollisionSystem::warningDist = 0;
+
+void moverStopInfo(GameObject* mover, float& stopTime, float& stopDistance) {
+  static_cast<Mover*>(mover)->getStopInfo(stopTime, stopDistance);  // 0x0065b810, vtable +0x208
+}
 
 namespace {
 

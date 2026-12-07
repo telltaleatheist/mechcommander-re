@@ -72,6 +72,8 @@ def main():
                                '  void (*part)() = nullptr;  // inline in 0x00603000\n'
                                '  void (*win)() = nullptr;  // FIX (A): Windows\n'
                                '  void (*made)(int x,\n             int y) = nullptr;  // stands for Thing::make 0x00604000\n'
+                               '  void (*real)(int x) = realFn;  // stands for Thing::real 0x00605000\n'
+                               '  void (*scoped)(int x) = ::scopedFn;  // stands for Thing::scoped 0x00606000\n'
                                '};\nextern ThingHooks thingHooks;\n')
         git(repo, 'add', '-A')
         git(repo, 'commit', '-q', '-m', 'base')
@@ -82,7 +84,7 @@ def main():
         write(repo, 'src/m.cpp', '// MCX.EXE 2.99.7.2601 @ 0x00604000 (Thing::make)\nvoid make() {}\n'
                                  'void setup() { thingHooks.made = nullptr; }\n'
                                  'void use() { thingHooks.seen(); thingHooks.field(); thingHooks.lost(); '
-                                 'thingHooks.part(); thingHooks.win(); thingHooks.made(1, 2); }\n')
+                                 'thingHooks.part(); thingHooks.win(); thingHooks.made(1, 2); thingHooks.real(1); thingHooks.scoped(1); }\n')
         write(repo, 'src/b.cpp', '\n'.join(text for text, _ in B_LINES) + '\n')
         write(repo, 'docs/x.md', 'This never happens in a mission.\n')
         git(repo, 'add', '-A')
@@ -103,7 +105,9 @@ def main():
              'thingHooks.part': ['inline in 0x00603000', 'ported on the head: no'],
              'thingHooks.win': ['no original function (FIX (A))', 'ported on the head: no'],
              'thingHooks.made': ['stands for 0x00604000', 'ported on the head: 0x00604000 (the hook should go)',
-                                 'set in src/: src/m.cpp']}
+                                 'set in src/: src/m.cpp'],
+             'thingHooks.real': ['stands for 0x00605000', 'set in src/: src/h.h (default realFn)'],
+             'thingHooks.scoped': ['stands for 0x00606000', 'set in src/: src/h.h (default ::scopedFn)']}
     wrong = [f'{name}: {want}' for name, wants in forms.items() for want in wants if want not in rows.get(name, '')]
     if wrong or 'nothing sets it' in rows.get('thingHooks.made', ''):
         print(out)

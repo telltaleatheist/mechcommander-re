@@ -12,6 +12,12 @@ class Camera;
 class GVAppearance;
 class SensorSystem;
 
+// The map and terrain calls the hooks default to. FIX (A): none with no object map or terrain.
+void mapTileCellToWorldPos(int32_t tileRow, int32_t tileCol, int32_t cellRow, int32_t cellCol, vector_3d& pos);
+void addToGameObjectMap(GameObject* object);
+void updateGameObjectMap(GameObject* object, int32_t arg);
+void terrainMarkRadiusSeen(vector_3d& position, vector_3d& facing, float arc, float range, uint8_t who);
+
 struct ArtilleryHooks {
   // theInterface's four artillery buttons (its +0x9c, then +0x74c on): each one's vtable +0x40.
   void (*refreshStrikeButtons)() = nullptr;  // inline in 0x0064dda0: theInterface 0x007ab1dc +0x9c, each button's vtable +0x40
@@ -19,14 +25,14 @@ struct ArtilleryHooks {
   void (*addArtilleryChunk)(int32_t commanderId, int32_t strikeType, vector_3d position, int32_t time) = nullptr;
   void (*addMineChunk)(int32_t row, int32_t col, int32_t state, int32_t size, int32_t kind) = nullptr;  // stands for MultiPlayer::addMineChunk 0x00605d10
   // mapTileCellToWorldPos (0x006b93f0): a movement cell's world position.
-  void (*mapTileCellToWorldPos)(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol, vector_3d& pos) = nullptr;
+  void (*mapTileCellToWorldPos)(int32_t row, int32_t col, int32_t cellRow, int32_t cellCol, vector_3d& pos) = ::mapTileCellToWorldPos;  // stands for mapTileCellToWorldPos 0x006b93f0
   // GameObjectMap's (0x00807fe0) addObject and updateObject.
-  void (*addToObjectMap)(GameObject* object) = nullptr;
-  void (*updateObjectMap)(GameObject* object, int32_t arg) = nullptr;  // stands for ObjectMap::addObject 0x006bb4d0
+  void (*addToObjectMap)(GameObject* object) = addToGameObjectMap;  // stands for ObjectMap::addObject 0x006bb4d0
+  void (*updateObjectMap)(GameObject* object, int32_t arg) = updateGameObjectMap;  // stands for ObjectMap::updateObject 0x006bb5f0
   // scenario's (0x00809404) +0x278: the drone's sight range, before it is halved. Unset: 0.
   float (*scenarioSightRange)() = nullptr;
   // The drone's land revealed (Terrain::markRadiusSeen, 0x0073c600): unset, land's own.
-  void (*markRadiusSeen)(vector_3d& position, vector_3d& facing, float arc, float range, uint8_t who) = nullptr;
+  void (*markRadiusSeen)(vector_3d& position, vector_3d& facing, float arc, float range, uint8_t who) = terrainMarkRadiusSeen;  // stands for Terrain::markRadiusSeen 0x0073c600
 };
 extern ArtilleryHooks artilleryHooks;
 

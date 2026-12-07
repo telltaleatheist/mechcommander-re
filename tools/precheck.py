@@ -209,7 +209,14 @@ def hooks(added, head, cwd):
                 text = line_text + ' ' + text
         kind, addresses, ported = classify(text, head, cwd)
         assigned = git('grep', '-n', '-E', r'[[:alnum:]_]*Hooks\.' + name + r'[[:space:]]*=[^=]', head, '--', 'src', cwd=cwd).strip()
-        rows.append((owner, name, path, line, where, addresses, ported, assigned.splitlines()[:2], kind))
+        assigned = assigned.splitlines()[:2]
+        if number and not assigned:  # a default member initializer that names a function: set for every instance
+            m = re.search(r'\(\*[A-Za-z_0-9]+\)\([^;]*\)\s*=\s*((?:::)?[A-Za-z_][A-Za-z_0-9:]*)\s*;',
+                          ' '.join(source[number - 1:end + 1]))
+            target = m.group(1) if m else None
+            if target and target != 'nullptr':
+                assigned = [f'{head}:{where}:{number}:default {target}']
+        rows.append((owner, name, path, line, where, addresses, ported, assigned, kind))
     return rows
 
 
@@ -238,7 +245,8 @@ def main(argv):
         print(f'  {owner}.{name} (used at {path}:{line}; declared {where or "?"}): {kind} {shown}')
         print('    ported on the head: ' + (', '.join(ported) + ' (the hook should go)' if ported
                                            else 'no'))
-        print('    set in src/: ' + (assigned[0].split(':')[1] + (' ...' if len(assigned) > 1 else '') if assigned
+        print('    set in src/: ' + (assigned[0].split(':')[1] + (' (' + assigned[0].split(':', 3)[3] + ')' if 'default' in assigned[0] else '') +
+                                      (' ...' if len(assigned) > 1 else '') if assigned
                                       else 'nothing sets it'))
     if not rows:
         print('  none')

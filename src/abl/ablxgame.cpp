@@ -33,6 +33,7 @@
 #include "Sound/radio.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
+#include "Terrain/terrmap.h"
 #include "ai/move.h"
 #include "crt/ftol.h"
 #include "crt/x87.h"
@@ -44,6 +45,10 @@
 #include "sprite/bactor.h"
 
 AblGameHooks ablGameHooks;
+
+int32_t terrainAddSalvage(GameObject* object) {
+  return Terrain::terrainTacticalMap != nullptr ? Terrain::terrainTacticalMap->AddSalvage(object) : 0;  // 0x00745b00
+}
 GameObject* moverList[kMoverListSize] = {};                        // 0x007d82b8
 float WeaponRange[3] = {250.0f, 500.0f, 1000.0f};                   // 0x00791888
 CreatedPartRoster createdPartRoster[kCreatedPartRosterSize] = {};   // 0x00808ca8

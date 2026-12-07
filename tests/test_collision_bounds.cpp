@@ -12,10 +12,12 @@
 #include "Lib/aError.h"
 #include "Lib/writefolder.h"
 #include "Object/artlry.h"
+#include "abl/ablgame.h"
 #include "Object/collsn.h"
 #include "Object/gameobj.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
+#include "Terrain/terrmap.h"
 #include "Terrain/terrain.h"
 #include "ai/move.h"
 #include "check.h"
@@ -362,4 +364,46 @@ TEST(collision_strike_without_collision_system) {
   delete pair;
   Terrain::blocksMapSide = blocks, Terrain::verticesBlockSide = side, Terrain::verticesMapSide = half;
   Terrain::OneOververticesBlockSide = over;
+}
+
+// MC1-175. The hooks' defaults are the real functions, and answer a clear line, nothing added or taken and no salvage
+// with no map (FIX (A), docs/fixes.md).
+TEST(hook_defaults_reach_the_real_code_and_none_without_a_world) {
+  const GameObjectHooks game;
+  const ArtilleryHooks artillery;
+  const CollisionHooks collision;
+  const TerrainHooks terrain;
+  const AblGameHooks abl;
+  EXPECT(game.mapLineOfSight == scenarioMapLineOfSight && game.mapLineOfFire == scenarioMapLineOfFire);
+  EXPECT(game.removeFromObjectMap == removeFromGameObjectMap);
+  EXPECT(artillery.mapTileCellToWorldPos == mapTileCellToWorldPos);
+  EXPECT(artillery.addToObjectMap == addToGameObjectMap && artillery.updateObjectMap == updateGameObjectMap);
+  EXPECT(artillery.markRadiusSeen == terrainMarkRadiusSeen);
+  EXPECT(collision.getStopInfo == moverStopInfo);
+  EXPECT(terrain.objectBlocksInit == terrainObjectBlocksInit && terrain.objectBlocksDestroy == terrainObjectBlocksDestroy);
+  EXPECT(abl.addSalvage == terrainAddSalvage);
+
+  ScenarioMap* const savedMap = GameMap;
+  ObjectMap* const savedObjects = GameObjectMap;
+  Terrain* const savedLand = land;
+  TacticalMap* const savedTactical = Terrain::terrainTacticalMap;
+  GameMap = nullptr, GameObjectMap = nullptr, land = nullptr, Terrain::terrainTacticalMap = nullptr;
+  EXPECT(scenarioMapLineOfSight(vector_3d{0, 0, 0}, vector_3d{1, 1, 1}) == 1);
+  EXPECT(scenarioMapLineOfFire(vector_3d{0, 0, 0}, vector_3d{1, 1, 1}) == 1);
+  vector_3d at{}, facing{};
+  removeFromGameObjectMap(nullptr);
+  addToGameObjectMap(nullptr);
+  updateGameObjectMap(nullptr, 0);
+  terrainMarkRadiusSeen(at, facing, 360.0f, 10.0f, 1);
+  EXPECT(terrainAddSalvage(nullptr) == 0);
+
+  World w;
+  w.kind->extentRadius = 5;
+  Thing* object = w.thing("salvaged");
+  object->objectClass = 3;
+  TacticalMap tactical;
+  Terrain::terrainTacticalMap = &tactical;
+  EXPECT(terrainAddSalvage(object) == -1 && tactical.numSalvage == 1 && tactical.salvage[0] == object);
+  EXPECT(terrainAddSalvage(object) == -1 && tactical.numSalvage == 1);
+  GameMap = savedMap, GameObjectMap = savedObjects, land = savedLand, Terrain::terrainTacticalMap = savedTactical;
 }

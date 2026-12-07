@@ -300,6 +300,17 @@ float GameObject::distanceFrom(const vector_3d& goal) {
   return float(std::sqrt(double(dx) * dx + double(dy) * dy) * double(metersPerWorldUnit));
 }
 
+// The hooks' defaults. FIX (A): no map, no object map: 1 (clear) and nothing taken off (the original calls through 0).
+void removeFromGameObjectMap(GameObject* object) {
+  if (GameObjectMap != nullptr) GameObjectMap->removeObject(object);  // 0x006bb900
+}
+int32_t scenarioMapLineOfSight(vector_3d from, vector_3d to) {
+  return GameMap != nullptr ? GameMap->lineOfSight(from, to) : 1;  // 0x006bac10
+}
+int32_t scenarioMapLineOfFire(vector_3d from, vector_3d to) {
+  return GameMap != nullptr ? GameMap->lineOfFire(from, to) : 1;  // 0x006bae00
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x00664f10 ?lineOfSight@GameObject@@UAEHPAV1@@Z (GameObject::lineOfSight)
 // From 10 meters above this object to 10 meters above the target, both out of the way (setUseMe 0) meanwhile.
 int32_t GameObject::lineOfSight(GameObject* target) {

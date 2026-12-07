@@ -15,6 +15,7 @@
 #include "Lib/aError.h"
 #include "Terrain/terrtxm.h"
 #include "Terrain/vertex.h"
+#include "Object/objblck.h"
 #include "ai/move.h"
 #include "crt/ftol.h"
 #include "Vfx/sprites.h"
@@ -69,6 +70,13 @@ int32_t usedBlockList[0x144];
 int32_t moverBlockList[0x144];
 int32_t visualRangeTable[256];
 TerrainHooks terrainHooks;
+
+int32_t terrainObjectBlocksInit(const char* name) {
+  return static_cast<ObjectBlockManager*>(Terrain::terrainObjectManager)->init(name);  // 0x0068d180
+}
+void terrainObjectBlocksDestroy() {
+  static_cast<ObjectBlockManager*>(Terrain::terrainObjectManager)->destroy();  // 0x0068d120
+}
 
 namespace {
 constexpr int32_t NO_RAM_FOR_TERRAIN = -0x4555fff0;  // 0xbaaa0010

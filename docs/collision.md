@@ -100,8 +100,9 @@ called. The pending list stays empty.
 
 ## Hooks
 
-`collisionHooks.getStopInfo` stands in for `Mover::getStopInfo` until the movers are ported. Unset, both times are
-0. The differential test sets it to give each object's own numbers.
+`collisionHooks.getStopInfo` defaults to the mover's own `getStopInfo` (`0x0065b810`), which is empty: the original's
+alert check compares against two stack floats nothing set, and the port's stay 0. The differential test sets it to give
+each object's own numbers.
 
 
 ## The port

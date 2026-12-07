@@ -14,6 +14,10 @@ class Team;
 struct AttackerRecStandIn;
 class SensorSystem;
 
+// TacticalMap::AddSalvage (0x00745b00) on Terrain::terrainTacticalMap (0x00809ef4), the hook's default. FIX (A): none
+// with no tactical map.
+int32_t terrainAddSalvage(GameObject* object);
+
 struct AblGameHooks {
   // MPlayer (0x007a9e2c) is set: a network game, at either end.
   int (*networkGame)() = nullptr;
@@ -85,7 +89,7 @@ struct AblGameHooks {
 
   // ---- The tactical map (TacticalMap, Terrain::terrainTacticalMap): AddSalvage (0x00745b00) and RemoveSalvage
   // (0x00745be0), an object's salvage marked on the map or taken off.
-  int32_t (*addSalvage)(GameObject* object) = nullptr;
+  int32_t (*addSalvage)(GameObject* object) = terrainAddSalvage;  // stands for TacticalMap::AddSalvage 0x00745b00
   int32_t (*removeSalvage)(GameObject* object, int32_t arg) = nullptr;  // stands for TacticalMap::RemoveSalvage 0x00745be0
 
   // ---- The interface (InterfaceObject, theInterface 0x007ab1dc).

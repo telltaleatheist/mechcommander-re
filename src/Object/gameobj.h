@@ -63,14 +63,17 @@ struct SalvageItem {
 // A mover's weight class (getMechClass): 0 not a mech, then light, medium, heavy, assault.
 enum MechClass : int32_t { MECH_CLASS_NONE = 0, MECH_CLASS_LIGHT, MECH_CLASS_MEDIUM, MECH_CLASS_HEAVY, MECH_CLASS_ASSAULT };
 
-// The parts the objects reach that are later stories' (the object map, the scenario map's sight lines,
-// the movers): hooks until then. Unset, each answers as a world without them would.
+// GameMap (0x00807fd8) and GameObjectMap (0x00807fe0) calls.
+void removeFromGameObjectMap(class GameObject* object);
+int32_t scenarioMapLineOfSight(vector_3d from, vector_3d to);
+int32_t scenarioMapLineOfFire(vector_3d from, vector_3d to);
+
 struct GameObjectHooks {
   // ObjectMap::removeObject on GameObjectMap.
-  void (*removeFromObjectMap)(class GameObject* object) = nullptr;  // stands for ObjectMap::removeObject 0x006bb900
+  void (*removeFromObjectMap)(class GameObject* object) = removeFromGameObjectMap;  // stands for ObjectMap::removeObject 0x006bb900
   // ScenarioMap::lineOfSight and lineOfFire on GameMap, from one point to another: 1 when clear (unset: 1).
-  int32_t (*mapLineOfSight)(vector_3d from, vector_3d to) = nullptr;  // stands for ScenarioMap::lineOfSight 0x006bac10
-  int32_t (*mapLineOfFire)(vector_3d from, vector_3d to) = nullptr;  // stands for ScenarioMap::lineOfFire 0x006bae00
+  int32_t (*mapLineOfSight)(vector_3d from, vector_3d to) = scenarioMapLineOfSight;  // stands for ScenarioMap::lineOfSight 0x006bac10
+  int32_t (*mapLineOfFire)(vector_3d from, vector_3d to) = scenarioMapLineOfFire;  // stands for ScenarioMap::lineOfFire 0x006bae00
 };
 extern GameObjectHooks gameObjectHooks;
 
