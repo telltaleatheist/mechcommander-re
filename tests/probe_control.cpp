@@ -303,6 +303,8 @@ PROBE MechWarrior* probe_ct_pilot_new(int32_t id, float wounds, int32_t state, i
 PROBE int32_t probe_ct_pilot_alarm(MechWarrior* p, int32_t alarm) { return p->alarms[alarm].triggerCount; }
 // The time its brain runs next (+0x3d0, mainDecisionTree's).
 PROBE float probe_ct_pilot_brain_time(MechWarrior* p) { return p->field3d0; }
+// The time its combat tree runs next (+0x3d4, combatDecisionTree's).
+PROBE float probe_ct_pilot_combat_time(MechWarrior* p) { return p->field3d4; }
 
 // kind 0 mech, 1 ground vehicle, 2 elemental: the object type, its dynamics type set.
 PROBE ObjectType* probe_ct_type_new(int32_t kind, int32_t id, DynamicsType* dynamics) {

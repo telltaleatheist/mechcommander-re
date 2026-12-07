@@ -309,7 +309,8 @@ int32_t Debugger::init(void (*callback)(char* s), AblAddr newModule) {
 // MCX.EXE 2.99.7.2601 @ 0x0061f9e0 ?destroy@Debugger@@QAEXXZ (Debugger::destroy): never called; preserved. Nothing.
 void Debugger::destroy() {}
 
-// MCX.EXE 2.99.7.2601 @ 0x0061f9f0 ?print@Debugger@@QAEJPAD@Z (Debugger::print): never called; preserved. The text to
+// MCX.EXE 2.99.7.2601 @ 0x0061f9f0 ?print@Debugger@@QAEJPAD@Z (Debugger::print)
+// Caller: MechWarrior::debugPrint 0x006a81d0.
 int32_t Debugger::print(const char* s) {
   if (printCallback != 0 && printCallback <= kMaxCallbacks) printCallbacks[printCallback - 1](const_cast<char*>(s));
   return 0;
@@ -784,7 +785,8 @@ void Debugger::processCommand(int32_t commandId, char* strParam1, int32_t numPar
   print(message);
 }
 
-// MCX.EXE 2.99.7.2601 @ 0x00620c50 ?debugMode@Debugger@@QAEXXZ (Debugger::debugMode): never called; preserved. The
+// MCX.EXE 2.99.7.2601 @ 0x00620c50 ?debugMode@Debugger@@QAEXXZ (Debugger::debugMode)
+// Caller: MechWarrior::debugPrint 0x006a81d0.
 void Debugger::debugMode() {
   message[0] = 0;
   debugModule = module;

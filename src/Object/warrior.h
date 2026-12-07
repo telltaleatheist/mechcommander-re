@@ -219,7 +219,7 @@ struct _MoveOrders {
 // MPlayer 0x007a9e2c, and the unit's radio chunk): hooks.
 // Unset, each does nothing and answers 0 or none, but where it says otherwise (docs/pilots.md lists them).
 // The unit's own calcOptimalRange (vtable +0x2b8), the hook's default.
-void vehicleCalcOptimalRange(Mover* vehicle, GameObject* target);
+int32_t vehicleCalcOptimalRange(Mover* vehicle, GameObject* target);
 
 struct WarriorHooks {
   // Status of a jump to an object (code 5): the unit's own jump word (+0x8b4: BattleMech's, Elemental's,
@@ -227,7 +227,7 @@ struct WarriorHooks {
   int32_t (*jumpLanded)(Mover* vehicle) = nullptr;  // reads Mover +0x8b4
   // Mover::calcOptimalRange(target) (0x0068bc40, slot 0x2b8): the unit's fire range for the target (Mover's weapons,
   // not cut yet).
-  void (*calcOptimalRange)(Mover* vehicle, GameObject* target) = ::vehicleCalcOptimalRange;
+  int32_t (*calcOptimalRange)(Mover* vehicle, GameObject* target) = ::vehicleCalcOptimalRange;
   // MPlayer's +0xc4 table (12 movers for each commander).
   // Mover::addRadioChunk(0, message) (0x00687bb0) on the pilot's unit: the message sent to the other machines.
   // When Mover::addRadioChunk is ported, the call passes the original's (0, uint8_t(message)).
@@ -238,10 +238,6 @@ struct WarriorHooks {
   // MultiPlayer::addPilotKillStat(vehicle, killClass) (0x00605e70): a network game's server counts a kill
   // (handleKilledTarget; killClass its mech class 0 to 4, 5 a vehicle, 6 an elemental).
   void (*addPilotKillStat)(Mover* vehicle, int32_t killClass) = nullptr;
-  // stands for MechWarrior::combatDecisionTree 0x006a5000 (MC1-193)
-  int32_t (*combatDecisionTree)(MechWarrior* pilot) = nullptr;
-  // stands for MechWarrior::movementDecisionTree 0x006a5c70 (MC1-193)
-  int32_t (*movementDecisionTree)(MechWarrior* pilot) = nullptr;
 };
 extern WarriorHooks warriorHooks;
 
@@ -417,6 +413,17 @@ class MechWarrior {
   int32_t calcWeaponsStatus(GameObject* target, int32_t* status, vector_3d* point);
   // MCX.EXE 2.99.7.2601 @ 0x006a7690 ?mainDecisionTree@MechWarrior@@QAEJXZ
   int32_t mainDecisionTree();
+  // Part 3c (MC1-193).
+  // MCX.EXE 2.99.7.2601 @ 0x006a81d0 ?debugPrint@MechWarrior@@QAEXPADH@Z
+  void debugPrint(char* s, int32_t debugMode);
+  // MCX.EXE 2.99.7.2601 @ 0x006a5000 ?combatDecisionTree@MechWarrior@@QAEJXZ
+  int32_t combatDecisionTree();
+  // MCX.EXE 2.99.7.2601 @ 0x006a5c70 ?movementDecisionTree@MechWarrior@@QAEHXZ
+  int32_t movementDecisionTree();
+  int32_t statusCell(int32_t i) const;
+  bool outsideFireBand(Mover* unit, const vector_3d& goal);
+  int32_t weaponsMoveFlags(Mover* unit, int32_t vehicleFlags);
+  int32_t rangeRethought(Mover* unit, GameObject* target);
   int32_t triggerAlarm(int32_t alarm, uint32_t cause);
   // MCX.EXE 2.99.7.2601 @ 0x006a3060 ?updateAttackerStatus@MechWarrior@@QAEXKM@Z (MechWarrior::updateAttackerStatus)
   void updateAttackerStatus(uint32_t attackerPartId, float time);

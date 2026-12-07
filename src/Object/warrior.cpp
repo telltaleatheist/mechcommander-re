@@ -49,8 +49,8 @@
 
 WarriorHooks warriorHooks;
 
-void vehicleCalcOptimalRange(Mover* vehicle, GameObject* target) {
-  vehicle->calcOptimalRange(target);  // 0x0068bc40, vtable +0x2b8
+int32_t vehicleCalcOptimalRange(Mover* vehicle, GameObject* target) {
+  return vehicle->calcOptimalRange(target);  // 0x0068bc40, vtable +0x2b8
 }
 
 int32_t MechWarrior::numWarriors = 0;         // 0x007f04e4
@@ -1860,7 +1860,7 @@ void MechWarrior::updateAttackerStatus(uint32_t attackerPartId, float time) {
 // The cause kept, up to 10 a round: -1 when the record is full.
 int32_t MechWarrior::triggerAlarm(int32_t alarm, uint32_t cause) {
   AlarmRecord& record = alarms[alarm];
-  if (record.triggerCount == AlarmRecord::TRIGGER_SLOTS) return -1;
+  if (record.triggerCount >= AlarmRecord::TRIGGER_SLOTS) return -1;  // FIX (A): 0x6a72db tests 10 only
   record.triggers[record.triggerCount] = cause;
   ++record.triggerCount;
   return 0;
@@ -1987,9 +1987,349 @@ void MechWarrior::updateActions() {
     setLastTarget(nullptr, 0, 0);
     return;
   }
-  if (!(field3d4 > events.scenarioTime) && warriorHooks.combatDecisionTree != nullptr)  // 0x6a767a: C0 or C3
-    warriorHooks.combatDecisionTree(this);
-  if (warriorHooks.movementDecisionTree != nullptr) warriorHooks.movementDecisionTree(this);
+  if (!(field3d4 > events.scenarioTime)) combatDecisionTree();  // 0x6a767a: C0 or C3
+  movementDecisionTree();
+}
+
+// +0x3dc + 4i (combatDecisionTree's and movementDecisionTree's reads). FIX (A): a cell past +0x46c reads 0.
+int32_t MechWarrior::statusCell(int32_t i) const {
+  if (i < 0 || i >= (0x46c - 0x3dc) / 4) return 0;
+  int32_t value;
+  std::memcpy(&value, reinterpret_cast<const uint8_t*>(&alignment) + (0x3dc - 0x068) + 4 * i, 4);
+  return value;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a81d0 ?debugPrint@MechWarrior@@QAEXPADH@Z (MechWarrior::debugPrint)
+void MechWarrior::debugPrint(char* s, int32_t debugMode) {
+  if (debugger == nullptr) return;
+  debugger->print(s);
+  if (debugMode != 0) debugger->debugMode();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a5000 ?combatDecisionTree@MechWarrior@@QAEJXZ (MechWarrior::combatDecisionTree)
+int32_t MechWarrior::combatDecisionTree() {
+  field3d4 = float(double(CombatUpdateFrequency) + double(events.scenarioTime));
+  Mover* const unit = vehicle;
+  Assert(unit != nullptr ? 1 : 0, 0, " Pilot has no vehicle! ", nullptr);
+  if (unit == nullptr) return -1;  // FIX (A): no vehicle (0x6a5054 calls through 0)
+  int32_t result = -1;
+  int32_t outOfAmmo = 0;
+  if (field1e58 == 0) {
+    for (int32_t i = 0; i < unit->getNumAmmoTypes(); ++i) {  // +0x2e4
+      if (unit->getAmmoTypeTotal(i) == 0) {  // +0x2ec
+        outOfAmmo = 1;
+        break;
+      }
+    }
+  }
+  GameObject* target = getLastTarget();
+  vector_3d point;
+  vector_3d* aimPoint = nullptr;
+  int32_t attackType = 1;
+  int32_t aim = -1;
+  if (curTacOrder.isCombatOrder()) {
+    attackType = curTacOrder.fieldf8;  // +0xa44
+    aim = curTacOrder.field104;        // +0xa50
+    if (curTacOrder.code == 0x11) {
+      point = attackOrders.targetPoint;  // +0x1de4
+      aimPoint = &point;
+    }
+  } else if (field1e38 != 0) {
+    attackType = 3;
+  }
+  char line[0x200];
+  const char* const who = callsign != nullptr ? callsign : "(null)";  // FIX (A): MSVC's sprintf of no string
+  auto say = [&](const char* format) {
+    std::snprintf(line, sizeof line, format, who, double(field1e14));
+    debugPrint(line, 1);
+  };
+  if (target != nullptr && curTacOrder.isCombatOrder() == 0 &&
+      unit->distanceFrom(target->getPosition()) > attackRadius) {  // +0xd8, +0x6c, +0x2bc
+    setLastTarget(nullptr, 0, 0);
+    target = nullptr;
+  }
+  if (target == nullptr) {
+    if (curTacOrder.code != 0x11) {
+      if (debugFlag & 1) say("%s (%.2f) has no attack target.\n");
+      return -1;
+    }
+  } else {
+    if (target->isDestroyed()) {  // +0xbc
+      if (debugFlag & 1) say("%s (%.2f) has a destroyed target.\n");
+      return -1;
+    }
+    if (target->isDisabled() && targetKeepDisabled == 0) {  // +0xb8
+      if (debugFlag & 1) say("%s (%.2f) has a disabled target.\n");
+      return -1;
+    }
+  }
+  if (debugFlag & 1) {
+    if (unit->canFireWeapons() == 0) {  // +0x1f4
+      say("%s's (%.2f) vehicle cannot fire now.\n");
+    } else if (field45c < 1) {
+      switch (field45c) {  // 0x6a5590
+        case -1:
+          say("%s's (%.2f) vehicle cannot fire now.");
+          break;
+        case -2:
+          say("%s (%.2f) has no target.\n");
+          break;
+        case -3:
+          say("%s (%.2f) out of range.\n");
+          break;
+        case 0: {
+          int32_t counts[6] = {};  // 0x6a5351
+          for (int32_t i = 0; i < int32_t(unit->numWeapons); ++i) {
+            const int32_t cell = statusCell(i);
+            if (cell <= -1 && cell >= -6) ++counts[-cell - 1];
+          }
+          std::snprintf(line, sizeof line,
+                        "%s (%.2f) has no shot: %d !ready, %d !ammo, %d !inrange, %d !locked, %d !chance, %d hot\n",
+                        who, double(field1e14), counts[0], counts[1], counts[2], counts[3], counts[4], counts[5]);
+          debugPrint(line, 1);
+          break;
+        }
+        default:
+          say("%s (%.2f)  cannot fire for unknown reason.\n");
+          break;
+      }
+    }
+  }
+  if (attackType != 3 && outOfAmmo != 0 && field1e58 == 0) {
+    radioMessage(0x24, 1);
+    field1e58 = 1;
+  }
+  int32_t allFailed = attackType == 3 ? 1 : 0;
+  if (unit->canFireWeapons() != 0 && field45c > 0) {  // +0x1f4
+    if (target != nullptr) radioMessage(0x25, 1);
+    const float setAt = targetSetTime;  // +0x1e2c
+    for (int32_t i = 0; i < int32_t(unit->numWeapons); ++i) {
+      const int32_t weapon = unit->numOther + i;
+      if (statusCell(i) <= 0) continue;
+      if (attackType == 3 && unit->getWeaponShots(weapon) != 9999) continue;  // +0x2a4
+      if (unit->fireWeapon(target, setAt, weapon, attackType, aim, aimPoint) == 0) allFailed = 0;  // +0x328
+    }
+    result = 0;
+  }
+  if (allFailed != 0) {
+    for (int32_t weapon = unit->numOther; weapon < unit->numOther + unit->numWeapons; ++weapon)
+      if (unit->getWeaponShots(weapon) == 9999 && unit->isWeaponWorking(weapon) != 0) return result;  // +0x2a4, +0x2d0
+    radioMessage(0x1b, 0);
+    setLastTarget(nullptr, 0, 0);
+    clearCurTacOrder(1, 0);
+  }
+  return result;
+}
+
+// Inline in movementDecisionTree at 0x6a6101 and 0x6a64ce.
+bool MechWarrior::outsideFireBand(Mover* unit, const vector_3d& goal) {
+  const float distance = unit->distanceFrom(goal);                                 // +0xd8
+  const double off = double(distance) - double(unit->getFireRange(curTacOrder.attackRange));  // +0x2c0
+  double slack = double(metersPerWorldUnit) * double(Terrain::metersPerVertex);
+  slack = slack + slack;
+  return off > slack || x87Below(off, -slack);
+}
+
+// Inline in movementDecisionTree at 0x6a6154 and 0x6a6531.
+int32_t MechWarrior::weaponsMoveFlags(Mover* unit, int32_t vehicleFlags) {
+  if (field45c == -3) return 8;
+  if (field45c < 0) return -1;
+  int32_t notReady = 0, notLocked = 0, hot = 0;
+  for (int32_t i = 0; i < int32_t(unit->numWeapons); ++i) {
+    const int32_t cell = statusCell(i);
+    if (cell == -1) ++notReady;
+    if (cell == -4) ++notLocked;
+    if (cell == -6) ++hot;
+  }
+  bool hold = false;
+  switch (unit->objectClass) {
+    case 2:
+      if (field45c != 0) return -1;
+      if (notReady > 0 || notLocked > 0 || hot > 0) hold = true;
+      else return 8;
+      break;
+    case 3:
+      if (field45c != 0 || notReady != 0) return -1;
+      if (notLocked > 0 || hot > 0) hold = true;
+      else return vehicleFlags;
+      break;
+    case 4:
+      if (field45c != 0 || notReady != 0) return -1;
+      if (notLocked > 0 || hot > 0) hold = true;
+      else return 8;
+      break;
+    default:
+      return -1;
+  }
+  if (hold) {
+    const MovePath* const path = getMovePath();
+    // FIX (A): no path, no steps (0x6a61ed, 0x6a65e1 read through 0)
+    if ((path == nullptr || path->numSteps == 0) && moveOrders.field1dc0 == 0) moveOrders.moveModeGoal = 5;
+  }
+  return -1;
+}
+
+// Inline in movementDecisionTree at 0x6a60b4 and 0x6a646f.
+int32_t MechWarrior::rangeRethought(Mover* unit, GameObject* target) {
+  const int32_t c = target->objectClass;
+  if (c != 2 && c != 3 && c != 4 && c != 8) return 0;
+  float rangeTime;
+  std::memcpy(&rangeTime, &unit->field1b8, 4);
+  if (!x87Below(rangeTime, static_cast<Mover*>(target)->effectivenessTime)) return 0;  // +0x1b8, +0x1b4
+  return warriorHooks.calcOptimalRange(unit, nullptr) != 0 ? 1 : 0;  // +0x2b8
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a5c70 ?movementDecisionTree@MechWarrior@@QAEHXZ (MechWarrior::movementDecisionTree)
+int32_t MechWarrior::movementDecisionTree() {
+  _MoveOrders& m = moveOrders;
+  const double now = events.scenarioTime;
+  if (m.rerouteTime > -1.0 && now - double(MoveTimeOut) > double(m.rerouteTime)) {
+    clearMoveOrders();
+    if ((curTacOrder.isMoveOrder() || curTacOrder.isWayPathOrder()) &&
+        double(events.scenarioTime) - double(MoveTimeOut) > double(curTacOrder.time)) {  // +0x950
+      radioMessage(0x1a, 1);
+      clearCurTacOrder(1, 0);
+    }
+    triggerAlarm(0xf, uint32_t(-10));
+  }
+  Mover* const unit = vehicle;
+  if (unit == nullptr) return 1;  // FIX (A): no vehicle (0x6a5d08 reads through 0)
+  if (unit->objectClass == 4 && static_cast<Elemental*>(unit)->typeCanJump == 0 && getMovePath() != nullptr &&
+      getMovePath()->numSteps > 0 && getMovePath()->crossesClosedGate(-1, 2) > 0) {  // +0x8cc
+    setMoveWayPath(nullptr, 0);
+    for (MovePath* path : m.movePath)
+      if (path != nullptr) path->clear();
+    m.moveMode = 1;
+    m.moveModeGoal = 1;
+    m.yieldUntil = -1.0f;
+    m.waitUntil = -1.0f;
+    m.rerouteTime = -1.0f;
+    m.yielding = 0;
+    m.field1dc0 = 0;
+    setMoveGlobalPath(nullptr, 0);
+    if (PathManager != nullptr) PathManager->remove(this);  // FIX (A): no manager (0x6a5dc4)
+  }
+  if (m.yieldUntil > -1.0 && x87Below(m.yieldUntil, events.scenarioTime)) {
+    m.yieldUntil = float(double(MoveYieldTime) + double(events.scenarioTime));
+    const _ObjectPosition* const at = vehicle->getObjPosition();  // +0x16c
+    // 0x6a5e31 (calcArea inline at 0x6a5e3b)
+    bool reroute = isBridge(GameMap->cellAt(at->row, at->col).word1 & 0x7f) &&
+                   areaClosed(areaAt(at->row, at->col));
+    if (!reroute) reroute = RandomNumber(100) < 75;
+    MovePath* const path = getMovePath();
+    if (path != nullptr && getMovePath()->crossesBridge(-1, 3) > -1) {
+      if (reroute || movingOverBlownBridge()) requestMovePath(curTacOrder.field124, 0x201, 3);
+    } else if (reroute) {
+      requestMovePath(curTacOrder.field124, 0x201, 3);
+    }
+  }
+  // FIX (A): no next path (0x6a5f0b reads through 0)
+  if (m.routeKind == 2 && m.routeStep < m.numRouteSteps - 1 && m.movePath[1] != nullptr &&
+      m.movePath[1]->numStepsWhenNotPaused == 0 && queuedRequest == nullptr)
+    requestMovePath(curTacOrder.field124, 1, 4);
+
+  if (field3d8 > events.scenarioTime) return 1;
+  field3d8 = float(double(MovementUpdateFrequency) + double(events.scenarioTime));
+  const int32_t code = curTacOrder.code;
+  if (code == 0 || code == 0xb) {
+    if (getLastTarget() != nullptr) m.moveModeGoal = 5;
+    return 1;
+  }
+  GameObject* const follow = m.goalTarget;  // +0xda8
+  if (m.goalKind == -1) {
+    if (code == 0x13) {
+      vector_3d goal = calcWithdrawGoal(1000.0f);
+      setMoveGoal(0, &goal, nullptr);
+      requestMovePath(curTacOrder.field124, 0x101, 5);
+      return 1;
+    }
+    if (curTacOrder.isCombatOrder() == 0) {
+      if (getLastTarget() != nullptr) m.moveModeGoal = 5;
+      return 1;
+    }
+    GameObject* const target = getLastTarget();
+    vector_3d goal;
+    if (target != nullptr) {
+      goal = target->getPosition();
+    } else {
+      if (curTacOrder.code != 0x11) return 1;  // 0x6a6025
+      goal = attackOrders.targetPoint;        // +0x1de4
+    }
+    if (curTacOrder.attackKind == 2 && target != nullptr) {  // FIX (A): a ram at a point (0x6a6060 reads through 0)
+      vector_3d at = target->getPosition();
+      setMoveGoal(target->partId, &at, target);
+      requestMovePath(curTacOrder.field124, 0x101, 6);
+      return 1;
+    }
+    if (attackOrders.pursue == 0) {  // +0x1df4
+      m.moveModeGoal = 5;
+      return 1;
+    }
+    int32_t rethought = 0, flags = 0;
+    if (target != nullptr && rangeRethought(unit, target) != 0) rethought = 1, flags = 8;
+    if (outsideFireBand(unit, goal)) {
+      flags = 8;
+    } else {
+      const int32_t move = weaponsMoveFlags(unit, 8);
+      if (move >= 0) flags = move;
+      else if (rethought == 0) return 1;
+    }
+    m.moveModeGoal = 1;
+    if (target != nullptr) {
+      setMoveGoal(target->partId, &goal, target);
+      requestMovePath(curTacOrder.field124, uint32_t(flags) | 0x101, 7);
+    } else {
+      setMoveGoal(0, &goal, nullptr);
+      requestMovePath(curTacOrder.field124, 0x101, 8);
+    }
+    return 1;
+  }
+  if (m.goalKind == 0) {
+    if (m.yieldUntil > -1.0) return 1;
+    if (isJumping(nullptr) != 0) return 1;
+    if (m.field1dc0 != 0) return 1;
+    if (m.waitUntil > -1.0) return 1;
+    const MovePath* const path = getMovePath();
+    if (path != nullptr && path->numSteps != 0) return 1;  // FIX (A): no path, no steps (0x6a6341 reads through 0)
+    if (queuedRequest != nullptr) return 1;
+    requestMovePath(curTacOrder.field124, 0x101, 9);
+    return 1;
+  }
+  if (follow == nullptr) return 1;
+  const vector_3d pos = follow->getPosition();
+  const double dx = double(pos.x) - double(m.goalTargetPos.x);
+  const double dy = double(pos.y) - double(m.goalTargetPos.y);
+  const float dz = float(double(pos.z) - double(m.goalTargetPos.z));
+  const double moved = std::sqrt(dx * dx + dy * dy + double(dz) * double(dz));
+  if (moved > 50.0) {
+    vector_3d at = follow->getPosition();
+    setMoveGoal(follow->partId, &at, follow);
+    requestMovePath(curTacOrder.field124, 0x101, 10);
+    return 1;
+  }
+  GameObject* const target = getLastTarget();
+  unit->relViewFacingTo(pos);  // +0xec
+  if (target == nullptr || target != follow) return 1;
+  if (attackOrders.pursue == 0) return 1;
+  int32_t rethought = 0, flags = 0;
+  if (isMoverClass(target)) {
+    if (rangeRethought(unit, target) != 0) rethought = 1, flags = 8;
+  } else {
+    const MovePath* const path = getMovePath();
+    if (path != nullptr && path->numSteps > 0) return 1;  // FIX (A): no path, no steps (0x6a64c3 reads through 0)
+  }
+  if (outsideFireBand(unit, target->getPosition())) {
+    flags = 8;
+  } else {
+    const int32_t move = weaponsMoveFlags(unit, 0x400);
+    if (move >= 0) flags = move;
+    else if (rethought == 0) return 1;
+  }
+  m.moveModeGoal = 1;
+  vector_3d at = target->getPosition();
+  setMoveGoal(target->partId, &at, target);
+  requestMovePath(curTacOrder.field124, uint32_t(flags) | 0x101, 0xb);
+  return 1;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006a2560 ?getAggressiveness@MechWarrior@@QAEJH@Z (MechWarrior::getAggressiveness)

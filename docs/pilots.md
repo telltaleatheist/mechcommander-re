@@ -212,11 +212,80 @@ shot (any aim but -1) at a point with no target reads the target's class through
 (`0x0068c95f`; `attackChanceExact`'s FIX (A)): the test's point attacks are unaimed. Three things the new rounds
 brought out in the test itself: a step's orders now have their stack bytes carried before the step's comparison
 (`rethinkPath` → `clearCurTacOrder` → an eject order's general order); an alarm count past 10, which only the test
-makes (`triggerAlarm` stops at exactly 10, `0x006a72db`), is set back to 10 after `alarms_round`, since later causes
-walk on past the records; and after `mover_world` the port's `MPlayer` is the test's `MultiPlayer` again
+made (`triggerAlarm` stops at exactly 10, `0x006a72db`), let later causes walk on past the records (since MC1-193 the
+port stops at 10 or more, a FIX (A), and `alarms_round` draws counts up to 10); and after `mover_world` the port's `MPlayer` is the test's `MultiPlayer` again
 (`probe_mo_world` points it at a 4-byte marker, which a queued order's roster lookup read past). `test_control.py` runs the real
 tree on the port's pilot; the original's pilot there is a block of the test's, so its tree is a stand-in doing what the
-port's does to that pilot (checkAlarms, the brain's next time).
+port's does to that pilot (checkAlarms, the brain's next time, and since MC1-193 `updateActions`' combat tree: its
+next time, and its Assert on the pilot's missing unit, counted on the port's side).
+
+## What part 3c ported: the combat and movement trees (MC1-193)
+
+`updateActions` runs `combatDecisionTree` (`0x006a5000`) once the pilot's +0x3d4 time has come, then
+`movementDecisionTree` (`0x006a5c70`) every time.
+
+`combatDecisionTree`, answering 0 when the unit was told to fire, else -1:
+
+1. Its next time: `CombatUpdateFrequency` (0.25) past now. An Assert on a pilot with no unit.
+2. Unless the pilot has already said so (+0x1e58), whether one of the unit's ammo types is spent (`getNumAmmoTypes`,
+   `getAmmoTypeTotal`).
+3. The last target; the attack type (+0xf8 of a fight's order, else 1, or 3 when +0x1e38 is set), the aim (+0x104 of a
+   fight's order, else -1) and, for an attack on a point (0x11), the attack orders' point.
+4. Outside a fight's order, a target farther than the attack radius (+0x2bc) is dropped (`setLastTarget(0)`). With no
+   target and no point attack, it stops (-1); a destroyed target, or a disabled one not kept (+0x1e30), stops it too.
+5. With the debug flag (+0x1e44 bit 0): why it can't fire, printed through `debugPrint` (`0x006a81d0`: the ABL
+   debugger's print, none without the debugger). The jump table at `0x006a5590` picks the line for +0x45c's -3 to 0.
+6. The ammo radio message (0x24) once, outside attack type 3.
+7. A unit that can fire with weapons worth firing (+0x45c above 0): the "firing" radio message (0x25) with a target,
+   then each weapon whose cell (+0x3dc on) is above 0 is fired (`fireWeapon`, slot +0x328, with the target's set time,
+   the attack type, aim and point); under attack type 3 only weapons with endless shots (9999). The answer is 0.
+8. Under attack type 3, when no weapon fired with an answer of 0: if none of the weapons has endless shots and works,
+   the "can't fire" message (0x1b), the target dropped and the order cleared.
+
+`movementDecisionTree`, always answering 1:
+
+1. A reroute time (+0x1db4) more than `MoveTimeOut` (30) old: the move orders cleared; a move or way-path order given
+   more than `MoveTimeOut` ago is given up (radio 0x1a, the order cleared); alarm 15 raised with cause -10.
+2. An elemental that can't jump (+0x8cc) whose path crosses a closed gate in its next two steps: its way path and
+   paths emptied, the move reset (mode 1, timers -1), its global path dropped and its path request taken back.
+3. A yield (+0x1dc4) that has run out: the next one `MoveYieldTime` (1.5) on; a new path (flags 0x201, kind 3) on a
+   bridge tile whose area is closed, else three times in four (`RandomNumber(100) < 75`), and on a path that crosses a
+   bridge only then or when `movingOverBlownBridge` says so.
+4. On a long route with steps to go, the next path empty and no request waiting: the next leg asked for (1, kind 4).
+5. Then only when its +0x3d8 time has come (next time `MovementUpdateFrequency`, 5, on). No order or 0xb: +0x1dbc 5
+   with a target. With no goal (+0xda4 -1): a withdrawal (0x13) heads 1000 m away (`calcWithdrawGoal`); a fight's order
+   heads for the target or the point (a ram, attack kind 2, straight at the target), stands without the pursue flag
+   (+0x1df4), and else moves only when the goal is outside its fire range for the order (+0x100) by more than
+   2 × metersPerWorldUnit × metersPerVertex either way, when the weapons can't reach (+0x45c -3), or when every weapon
+   is ready and the unit can fire none (flags 8; or 0x400 for a vehicle following a unit); else, with weapons unlocked
+   or too hot, it stands (+0x1dbc 5) when it has no path. A range freshly worked out (`calcOptimalRange` changed it,
+   the unit's +0x1b8 older than the target's +0x1b4) moves it in any case. With a place as the goal (0): a path asked
+   for once nothing holds it (no yield, jump, wait, path or request). With a unit as the goal: it follows when the unit
+   has moved more than 50 from where it was, else, when that unit is its target, fights as above.
+
+The weapon counts read the status cells as `calcWeaponsStatus` wrote them; past +0x46c they read 0 (docs/fixes.md).
+`calcOptimalRange` goes through `warriorHooks.calcOptimalRange`, its answer now returned.
+
+Tests: `test_mover_paths.py`'s `trees` rounds run `updateActions` (both trees) for one to eight turns with the clock
+moving on, the current order (none, a move, a way path, 0xb, a withdrawal, an attack on a unit or a point, a ram)
+given now or long ago, its attack type, kind, aim and range, the last target, the attack radius, the status
+cells and count, the move goal (none, a place, a unit that moved or not), the timers, the long route's step, the debug
+and pursue flags and the range times drawn; now and then the unit is put inside its fire band (its optimal range set
+to the distance, give or take the band), a bridge is put under it or on its path's next steps (on tiles in an area:
+on one in none the original reads before the area table, the FIX (A) above), the target is destroyed or disabled or
+isn't a mover, and the range is freshly worked out (`calcOptimalRange`'s stand-in answering 1 on both sides). A third
+of the turns set up a fight in the band (a fight's order, pursuing, the movement time come, no goal or the target as
+it stood). The unit's class is drawn each turn from 2, 3 and 8 (3 only with no refit partner: an order carried out for a
+class 3 unit with one clears a ground vehicle's +0x8cc, `0x006c6061`, past a plain mover's bytes), and now and then
+it is captured. The `decide` and `actions` rounds now run the real
+trees too. A ram at a point with no target (the original reads the
+target through 0 at `0x006a6060`) is sent on at `0x006a6099` in the original, as the port's FIX (A) goes on, and
+counted. In all three rounds a plain test unit is never class 4 (the movement tree reads an elemental's +0x8cc,
+past a plain mover's 0x8a0 bytes; a hook on the original fails the run if a plain mover reaches that read), so the class-4 blocks (`0x006a5d12` on, `0x006a61c7`, `0x006a65bb`) are reached only
+with a real elemental: `test_warrior_bounds.cpp`'s gate test is the port's side of the first. A plain mover can always
+fire (`canFireWeapons`), so the combat tree's "can't fire" line (`0x006a5284`) is reached only by an elemental in a
+jump. The combat tree's lines for a destroyed target, or a disabled one not kept (`0x006a51c3` to
+`0x006a525f`), are never reached: `getLastTarget`, just before, has already dropped such a target.
 
 ## Calls still to come (`warriorHooks`, `warrior.h`)
 
@@ -228,8 +297,9 @@ The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
 - `addSalvageString` and `refreshWindow` (`tacticalMapHooks`, `TacticalMap::AddSalvageString` `0x00745830` and the
   tactical map window's redraw, vtable +0x40): the salvage list's text and window (hooked until the interface is
   ported);
-- `calcOptimalRange`, `Mover::calcOptimalRange` `0x0068bc40` (slot 0x2b8, the units' weapons, not ported): the attack
-  orders work out the unit's fire range for the target;
+- `calcOptimalRange`, `Mover::calcOptimalRange` `0x0068bc40` (slot 0x2b8): the attack orders and the movement tree
+  work out the unit's fire range for the target; the default is the unit's own (its answer, 1 when the range
+  changed), and the differential tests stand in for it on both sides (0);
 - MPlayer's commanders' table (+0xc4, `networkCommanderMover`, for `getGroup`), read flat as the original reads it:
   commander × 12 + index, so a point pilot's index of 12 to 14 names the next commander's movers (MC1-152). The network game itself is the real `MultiPlayer`
   (`events.MPlayer`, `0x007a9e2c`): a network game when it is set, the server when its +0x2e8 is, and the roster's movers
@@ -239,9 +309,6 @@ The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
   (`handleTargetOfWeaponFire`, the unit's part id);
 - `addPilotKillStat`, `MultiPlayer::addPilotKillStat` `0x00605e70`: a network game's server counts a kill
   (`handleKilledTarget`: the unit and the kill's kind, 0 to 4 a mech by its class, 5 a vehicle, 6 an elemental).
-- `combatDecisionTree` and `movementDecisionTree`, `MechWarrior::combatDecisionTree` `0x006a5000` and
-  `movementDecisionTree` `0x006a5c70` (MC1-193): `updateActions` runs the combat tree once the pilot's +0x3d4 time
-  has come (not after the clock, NaN included) and the movement tree every round.
 
 The mission scripts' state built-ins (`ablxgame.cpp`) call `getLastTarget`, `setCurrentTarget`, `setMoveGoal`,
 `getMovePath`, `getAlarmTriggers`, `radioMessage` and `TacticalOrder::getParamData` directly since MC1-106 (`docs/abl.md`,

@@ -328,6 +328,10 @@ PROBE void probe_mw_call(MechWarrior* p, int32_t fn, const uint64_t* a, uint64_t
       events.Duh = 0;
       break;
     case 87: out[0] = uint32_t(p->getAggressiveness(int32_t(a[0]))); break;
+    case 88:  // the clock a[0], then updateActions
+      events.scenarioTime = fl(a[0]);
+      p->updateActions();
+      break;
     case 86: {  // the target a[0], the point a[2..4] given when a[1]: the status into +0x3dc
       vector_3d v = vec(2);
       out[0] = uint32_t(p->calcWeaponsStatus(reinterpret_cast<GameObject*>(a[0]), reinterpret_cast<int32_t*>(p->field3dc),
@@ -437,20 +441,23 @@ PROBE Radio* probe_mw_radio(MechWarrior* p, int32_t make) {
 PROBE SortList* probe_mw_sort_list() { return MechWarrior::sortList; }
 PROBE void probe_mw_set_sort_list(SortList* s) { MechWarrior::sortList = s; }
 
+namespace {
+int32_t rangeAnswer = 0;
+}  // namespace
 // ---- The hooks, logged in probe_gameobj's log: 57 Mover::addRadioChunk (vehicle, message), 60
 // Mover::calcOptimalRange (vehicle, target). The unit's jump and an elemental's carrier (TacticalOrder::status,
 // codes 5 and 0x10) answer what the test read from the original's memory; the part 2e orders and the refit's end
 // stay unset (the test gives none).
+// calcOptimalRange's answer (1: the range changed), as the test's stand-in for the original's gives.
+PROBE void probe_mw_range_answer(int32_t answer) { rangeAnswer = answer; }
 PROBE void probe_mw_hooks() {
   WarriorHooks& h = warriorHooks;
   h = WarriorHooks{};
-  h.calcOptimalRange = [](Mover* v, GameObject* t) { log({60, w(v), w(t)}); };
+  h.calcOptimalRange = [](Mover* v, GameObject* t) { return log({60, w(v), w(t)}), rangeAnswer; };
   h.jumpLanded = [](Mover*) { return jumpAnswer; };
   h.addRadioChunk = [](Mover* v, int32_t message) { log({57, w(v), uint32_t(message)}); };
   h.objectAttacked = [](int32_t partId) { log({61, uint32_t(partId)}); };
   h.addPilotKillStat = [](Mover* v, int32_t killClass) { log({62, w(v), uint32_t(killClass)}); };
-  h.combatDecisionTree = [](MechWarrior* p) { return log({63, w(p)}), 0; };
-  h.movementDecisionTree = [](MechWarrior* p) { return log({64, w(p)}), 0; };
 }
 // The brain's selection (ablgen.h): CurGroup, CurObject, CurWarrior, CurContact into out, then set from in (when
 // given).

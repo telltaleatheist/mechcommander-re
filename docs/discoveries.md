@@ -1660,3 +1660,22 @@ of the third kind and no commander (-1) crashes the original.
   aggressive (halfway to 100).
 - When the player gives an order to a unit busy with an alarm (under fire, a target killed), the unit takes the
   player's order but still counts itself as following the alarm.
+
+## How a computer-run unit fights and moves (MC1-193)
+
+- A unit's "fight" thinking runs four times a second of game time (by default). It fires every weapon judged worth
+  firing that moment. It says once when one of its ammo types has run out.
+- Without an attack order, a unit lets go of a target that has moved out of its attack radius. It won't keep shooting
+  a destroyed target, nor a disabled one unless it was told to finish it off.
+- Under the "fire only what never runs dry" attack type, only weapons with endless shots fire; when the unit has no
+  working weapon of that kind, it reports it can't fire, drops the target and gives up the order.
+- Its "move" thinking runs every 5 seconds (by default). A unit chasing a target moves when the target is more than
+  about two tiles' slack outside the range it fights at, or closer than that much inside it. Inside that band it
+  stays put while it has a shot; with every weapon ready and still no shot it moves to find one, but it waits when
+  its weapons are only unlocked or too hot. A ram order heads straight at the target. A withdrawal heads about
+  1000 m away.
+- A unit told to follow another only sets off again after the other has moved more than 50 from where it was.
+- A unit stuck on a move order for 30 seconds gives the order up and says so. A unit waiting for another to pass
+  re-plans its path three times in four every 1.5 seconds, and always when it stands on a bridge that has been blown.
+- Elementals that can't jump stop and forget their path when it would take them through a closed gate within the
+  next two steps.

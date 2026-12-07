@@ -17,7 +17,9 @@ apart: the port's objects live beside them) compared after the round.
 """
 import ctypes
 import math
+import os
 import random
+import shutil
 import struct
 import sys
 from pathlib import Path
@@ -54,8 +56,11 @@ MOVER_INTS = (0x17c, 0x184, 0x8b0, 0x8d0, 0x8d4)
 # handler of its own); the original's is stubbed to do that. mainDecisionTree runs as ported too (MC1-153); the
 # original's pilot here is a block of the test's, not a real one (test_mover_paths.py runs the real tree), so its
 # stub does what the port's does to this pilot (no unit, no brain, no orders, no target): checkAlarms, and the brain's
-# next time (+0x3d0) moved on by BrainUpdateFrequency once it has come.
+# next time (+0x3d0) moved on by BrainUpdateFrequency once it has come; and updateActions' combat tree (MC1-193), its
+# next time (+0x3d4) CombatUpdateFrequency past now once it has come, and its Assert on the pilot's missing unit (the
+# port's Asserts counted, not fatal). The movement tree stops at the missing unit (its FIX (A)).
 BRAIN_TIME, SCENARIO_TIME, BRAIN_UPDATE_FREQUENCY = 0x3d0, 0x007f09c4, 2.0
+COMBAT_TIME, COMBAT_UPDATE_FREQUENCY, NO_VEHICLE = 0x3d4, 0x007932c0, b' Pilot has no vehicle! '
 ALARM, ALARM_COUNT = 11, 0xa84 + 11 * 0x2c + 1
 MECH_KEYS = '%\'-."!UIOP1234R5678ZXJYTGFC'
 VEHICLE_KEYS = 'uv-.yz{Z'
@@ -70,6 +75,9 @@ SIGNATURES = {
     'probe_ct_mover_links': ([P, P, P, P, P], None), 'probe_ct_mover_get': ([P, ctypes.c_char_p, PF], None),
     'probe_ct_pilot_new': ([I32, F, I32, I32, I32], P),
     'probe_ct_pilot_alarm': ([P, I32], I32), 'probe_ct_pilot_brain_time': ([P], F),
+    'probe_ct_pilot_combat_time': ([P], F), 'probe_ar_fatal_hooks': ([], None),
+    'probe_write_folder': ([ctypes.c_char_p], None),
+    'probe_ar_fatals': ([ctypes.c_char_p], I32),
     'probe_ct_type_new': ([I32, I32, P], P),
     'probe_ct_dyntype_new': ([I32, ctypes.c_char_p], P), 'probe_ct_create_instance': ([P], P),
     'probe_ct_data_new': ([I32], P), 'probe_ct_control_new': ([I32], P), 'probe_ct_block': ([P], ctypes.c_uint32),
@@ -119,6 +127,12 @@ class Controls(Heaps):
         o.u32(OBJECT_CACHE, self.cache[0])
         p.probe_ct_set_object_cache(self.cache[1])
         p.probe_ct_reset()
+        p.probe_ar_fatal_hooks()
+        # (the Asserts' default.1st and default.err go to a scratch folder, removed at the end)
+        self.write = Path(__file__).resolve().parents[2] / 'build' / 'test-tmp' / f'control-{os.getpid()}'
+        self.write.mkdir(parents=True, exist_ok=True)
+        p.probe_write_folder(str(self.write).encode())
+        self.no_vehicle = 0  # the combat trees run on the port's pilot with no unit (each an Assert)
         self.log = []
         self.ids = {}       # the original's stand-in: its id in the log
         self.o2p = {0: None}
@@ -173,8 +187,13 @@ class Controls(Heaps):
         def decide(o):
             o.write(o.ecx + ALARM_COUNT, b'\0')
             t = struct.unpack('<f', o.read(o.ecx + BRAIN_TIME, 4))[0]
-            if not t > struct.unpack('<f', o.read(SCENARIO_TIME, 4))[0]:
+            now = struct.unpack('<f', o.read(SCENARIO_TIME, 4))[0]
+            if not t > now:
                 o.write(o.ecx + BRAIN_TIME, struct.pack('<f', f32(BRAIN_UPDATE_FREQUENCY + t)))
+            if not struct.unpack('<f', o.read(o.ecx + COMBAT_TIME, 4))[0] > now:
+                step = struct.unpack('<f', o.read(COMBAT_UPDATE_FREQUENCY, 4))[0]
+                o.write(o.ecx + COMBAT_TIME, struct.pack('<f', f32(step + now)))
+                self.no_vehicle += 1
         o.stub_function(MAIN_DECISION_TREE, decide)
         o.stub_function(CHECK_ALARMS, lambda o: o.write(o.ecx + ALARM_COUNT, b'\0'))
         # The object types' handleDestruction.
@@ -421,6 +440,16 @@ class Controls(Heaps):
         c = p.probe_ct_pilot_brain_time(self.o2p[u['pilot']])
         if struct.pack('<f', a) != struct.pack('<f', c):
             raise Fail(f'{what}: the pilot\'s brain time original {a!r}, port {c!r}')
+        a = struct.unpack('<f', o.read(u['pilot'] + COMBAT_TIME, 4))[0]
+        c = p.probe_ct_pilot_combat_time(self.o2p[u['pilot']])
+        if struct.pack('<f', a) != struct.pack('<f', c):
+            raise Fail(f'{what}: the pilot\'s combat time original {a!r}, port {c!r}')
+        text = ctypes.create_string_buffer(512)
+        n = p.probe_ar_fatals(text)
+        if n != self.no_vehicle or n and NO_VEHICLE not in text.value:
+            raise Fail(f'{what}: the combat tree asserted {self.no_vehicle} times (the original\'s stand-in), the port '
+                       f'{n} ({text.value!r})')
+        self.no_vehicle = 0
         a = struct.unpack('<b', o.read(KEY_SETTING, 1))[0]
         if a != p.probe_ct_key():
             raise Fail(f'{what}: keySetting original {a}, port {p.probe_ct_key()}')
@@ -643,8 +672,12 @@ def main():
         t.run(rng, rounds)
     except Fail as e:
         t.probe.probe_ct_unhook()
+        t.probe.probe_write_folder(None)
+        shutil.rmtree(t.write, ignore_errors=True)
         finish(False, f'FAIL: {e}')
     t.probe.probe_ct_unhook()
+    t.probe.probe_write_folder(None)
+    shutil.rmtree(t.write, ignore_errors=True)
     missed = [f'{k}/{s:#x}' for k in (0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 20, 21, 22, 23)
               for s in range(0, 0x18, 4) if (k, s) not in t.tried and
               not (k < 10 and s > 0x10) and not (10 <= k < 20 and s > 0x10) and

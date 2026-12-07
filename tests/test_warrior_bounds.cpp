@@ -95,7 +95,7 @@ struct World {
     objectCache = &cache;
     systemHeap = &sys;
     warriorHooks = WarriorHooks{};
-    warriorHooks.calcOptimalRange = [](Mover*, GameObject*) {};
+    warriorHooks.calcOptimalRange = [](Mover*, GameObject*) { return 0; };
     moveHooks = MoveHooks{};
     sensorSystemManager = nullptr, potentialContactManager = nullptr;
     PathManager = nullptr, PathFindMap = nullptr, GlobalMoveMap = nullptr;
@@ -804,7 +804,7 @@ TEST(warrior_execute_and_status_without_a_unit) {
   // The attacks (0x10 at a unit, 0x11 at a point) work out no fire range with no unit: the original called the
   // unit's calcOptimalRange through address 0.
   static int32_t ranged = 0;
-  warriorHooks.calcOptimalRange = [](Mover*, GameObject*) { ++ranged; };
+  warriorHooks.calcOptimalRange = [](Mover*, GameObject*) { return ++ranged, 0; };
   for (const int32_t code : {0x10, 0x11}) {
     t.init();
     t.init(1, code, 0);
@@ -1314,20 +1314,22 @@ TEST(warrior_set_player_order_without_a_queue) {
 }
 
 // updateActions with no unit: the original read its isCaptured slot (0x6a7646) through address 0. The port's: not
-// captured, the decision trees run. (runBrain's: test_abl_pilots.cpp.)
+// captured, the decision trees run: the combat tree's time moves on and it answers -1 (0x6a5054 called through 0),
+// the movement tree stops before the unit (0x6a5d08 read through 0). (runBrain's: test_abl_pilots.cpp.)
 TEST(warrior_actions_without_a_unit) {
   World world;
   Pilot p;
   p.w->vehicle = nullptr;
-  static int32_t trees;
-  trees = 0;
-  const WarriorHooks hooks = warriorHooks;
-  warriorHooks.combatDecisionTree = [](MechWarrior*) { return trees += 1, 0; };
-  warriorHooks.movementDecisionTree = [](MechWarrior*) { return trees += 10, 0; };
+  const float now = events.scenarioTime;
   p.w->field3d4 = -1.0f;
+  p.w->field3d8 = -1.0f;
+  p.w->moveOrders.rerouteTime = -1.0f;
+  p.w->moveOrders.yieldUntil = -1.0f;
   p.w->updateActions();
-  EXPECT(trees == 11);
-  warriorHooks = hooks;
+  EXPECT(p.w->field3d4 == float(double(CombatUpdateFrequency) + double(now)));
+  EXPECT(p.w->field3d8 == -1.0f);
+  EXPECT(p.w->combatDecisionTree() == -1);
+  EXPECT(p.w->movementDecisionTree() == 1);
 }
 
 // MC1-152. A commander's mover by index read as the original reads the table, flat (0x6c6014): index 12 of commander
@@ -1428,4 +1430,162 @@ TEST(warrior_decide_without_paths) {
   EXPECT(p.w->moveOrders.movePath[0] == nullptr && p.w->moveOrders.movePath[1] == nullptr);
   EXPECT(p.w->queuedRequest == &request);
   p.w->queuedRequest = nullptr;
+}
+
+// MC1-193. triggerAlarm with a count past 10 (only a count of exactly 10 stops the original, 0x6a72db; a higher one
+// wrote its cause past the record, into the next alarm's or the pilot's queue). The port's stops at 10 or more.
+TEST(warrior_alarm_past_ten) {
+  World world;
+  Pilot p;
+  p.w->alarms[3].triggerCount = 11;
+  const auto before = p.image();
+  EXPECT(p.w->triggerAlarm(3, 0x1234) == -1);
+  EXPECT(changed(before, p.image()).empty());
+  p.w->alarms[3].triggerCount = 10;
+  EXPECT(p.w->triggerAlarm(3, 0x1234) == -1 && p.w->alarms[3].triggerCount == 10);
+  p.w->alarms[3].triggerCount = 9;
+  EXPECT(p.w->triggerAlarm(3, 0x1234) == 0 && p.w->alarms[3].triggerCount == 10);
+  EXPECT(p.w->alarms[3].triggers[9] == 0x1234);
+}
+
+namespace {
+// A unit whose fireWeapon (+0x328) says which weapons it was asked to fire.
+struct FiringUnit : Mover {
+  std::vector<int32_t> fired;
+  int32_t fireWeapon(GameObject*, float, int32_t weapon, int32_t, int32_t, vector_3d*) override {
+    fired.push_back(weapon);
+    return 1;
+  }
+};
+}  // namespace
+
+// MC1-193. A unit of 40 weapons on an attack at a point, every cell saying fire: the 36 cells from +0x3dc to +0x46b
+// are the pilot's own (field3dc, field45c and the three order flags); the original read the last 4 from
+// tacOrder[0] (+0x46c on), whose bytes here say fire too. The port's read 0 there: 36 fired.
+TEST(warrior_combat_cells_past_the_pilots) {
+  World world;
+  Pilot p;
+  Unit u(p.w, 5, 5);
+  FiringUnit* const f = ::new FiringUnit;
+  f->objPosition = &u.place;
+  f->position = f->lastValidPosition = u.m->position;
+  f->objectClass = 2;
+  f->pilot = p.w;
+  p.w->vehicle = f;
+  constexpr int32_t n = 40;
+  static MoverInventoryItem items[n];
+  for (MoverInventoryItem& item : items) item = MoverInventoryItem{};
+  f->inventory = items;
+  f->numOther = 0, f->numWeapons = n, f->numAmmos = 0;
+  uint8_t* const base = reinterpret_cast<uint8_t*>(&p.w->alignment) - 0x068;
+  const int32_t fire[n] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                           1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+  std::memcpy(base + 0x3dc, fire, sizeof fire);
+  p.w->curTacOrder.code = 0x11;
+  p.w->curTacOrder.fieldf8 = 1;
+  p.w->curTacOrder.field104 = -1;
+  p.w->field1e58 = 1;
+  EXPECT(p.w->combatDecisionTree() == 0);
+  EXPECT(f->fired.size() == 36 && f->fired.front() == 0 && f->fired.back() == 35);
+  p.w->tacOrder[0].init();
+  p.w->vehicle = u.m;
+  f->inventory = nullptr, f->pilot = nullptr, f->objPosition = nullptr;
+  Mover::numMovers = 1;
+  f->~FiringUnit();
+  ::operator delete(static_cast<void*>(f));
+}
+
+// MC1-193. movementDecisionTree's attack on a point with a ram (attack kind 2): the original read the target's part
+// id through 0 (0x6a6060). The port's goes on as a plain attack: the pursue flag off, it stands (+0x1dbc 5).
+TEST(warrior_move_ram_at_a_point) {
+  World world;
+  Pilot p;
+  Unit u(p.w, 5, 5);
+  events.scenarioTime = 10.0f;
+  p.w->moveOrders.rerouteTime = p.w->moveOrders.yieldUntil = -1.0f;
+  p.w->field3d8 = 0.0f;
+  p.w->moveOrders.goalKind = -1;
+  p.w->curTacOrder.code = 0x11;
+  p.w->curTacOrder.attackKind = 2;
+  p.w->attackOrders.pursue = 0;
+  p.w->moveOrders.moveModeGoal = 1;
+  EXPECT(p.w->movementDecisionTree() == 1);
+  EXPECT(p.w->moveOrders.moveModeGoal == 5);
+}
+
+// MC1-193. movementDecisionTree with no move paths: the original read their step counts through 0 (0x6a5f0b the
+// next path on a long route, 0x6a61ed when its weapons hold it, 0x6a6341 with a place to go). The port's: no next
+// path asks for none, no path has no steps.
+TEST(warrior_move_without_paths) {
+  World world;
+  Pilot p;
+  Unit u(p.w, 5, 5);
+  static _PathQueueRec request;
+  events.scenarioTime = 10.0f;
+  p.w->moveOrders.movePath[0] = p.w->moveOrders.movePath[1] = nullptr;
+  p.w->moveOrders.rerouteTime = p.w->moveOrders.yieldUntil = p.w->moveOrders.waitUntil = -1.0f;
+  p.w->moveOrders.routeKind = 2, p.w->moveOrders.numRouteSteps = 3, p.w->moveOrders.routeStep = 0;
+  p.w->queuedRequest = &request;
+  // An attack at its own spot, in range (fire range 0), one weapon unlocked: it holds, with no path.
+  p.w->field3d8 = 0.0f;
+  p.w->moveOrders.goalKind = -1;
+  p.w->curTacOrder.code = 0x11;
+  p.w->curTacOrder.attackRange = -3;
+  p.w->attackOrders.targetPoint = u.m->position;
+  p.w->attackOrders.pursue = 1;
+  static MoverInventoryItem item;
+  u.m->inventory = &item;
+  u.m->numOther = 0, u.m->numWeapons = 1, u.m->numAmmos = 0;
+  const int32_t unlocked = -4;
+  std::memcpy(p.w->field3dc, &unlocked, 4);
+  p.w->field45c = 0;
+  p.w->moveOrders.field1dc0 = 0;
+  EXPECT(p.w->movementDecisionTree() == 1);
+  EXPECT(p.w->moveOrders.moveModeGoal == 5);
+  // A place to go, a request waiting.
+  p.w->field3d8 = 0.0f;
+  p.w->curTacOrder.code = 2;
+  p.w->moveOrders.goalKind = 0;
+  p.w->moveOrders.moveModeGoal = 1;
+  EXPECT(p.w->movementDecisionTree() == 1);
+  EXPECT(p.w->queuedRequest == &request && p.w->moveOrders.moveModeGoal == 1);
+  p.w->queuedRequest = nullptr;
+  u.m->inventory = nullptr;
+}
+
+// MC1-193. An elemental that can't jump whose path crosses a closed gate, with no path manager: the original took its
+// request off the manager's queue through address 0 (0x6a5dc4). The port's skips that (the request stays) and stops
+// as the original: paths emptied, moving again.
+TEST(warrior_move_gate_without_a_manager) {
+  World world;
+  Pilot p;
+  Unit u(p.w, 5, 5);
+  Elemental* const e = ::new Elemental;
+  e->objPosition = &u.place;
+  e->position = e->lastValidPosition = u.m->position;
+  e->objectClass = 4;
+  e->typeCanJump = 0;
+  e->pilot = p.w;
+  p.w->vehicle = e;
+  static _PathQueueRec request;
+  p.w->queuedRequest = &request;
+  events.scenarioTime = 10.0f;
+  p.w->moveOrders.rerouteTime = p.w->moveOrders.yieldUntil = -1.0f;
+  p.w->field3d8 = 1e9f;
+  MovePath* const path = p.paths[0];
+  path->numSteps = path->numStepsWhenNotPaused = 2;
+  path->curStep = 0;
+  path->stepList[0] = PathStep{5, 2, 1, 1, 42.0f, World::at(5, 2), 2, {}};
+  path->stepList[1] = PathStep{5, 3, 1, 1, 0.0f, World::at(5, 3), 2, {}};
+  world.map->map[5 * World::N + 3].word1 = 68;  // OverlayIsClosedGate[68]
+  EXPECT(PathManager == nullptr);
+  EXPECT(p.w->movementDecisionTree() == 1);
+  EXPECT(path->numSteps == 0 && p.w->moveOrders.moveMode == 1 && p.w->moveOrders.rerouteTime == -1.0f);
+  EXPECT(p.w->queuedRequest == &request);
+  p.w->queuedRequest = nullptr;
+  p.w->vehicle = u.m;
+  e->pilot = nullptr, e->objPosition = nullptr;
+  Mover::numMovers = 1;
+  e->~Elemental();
+  ::operator delete(static_cast<void*>(e));
 }
