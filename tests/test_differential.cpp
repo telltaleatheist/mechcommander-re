@@ -165,6 +165,7 @@ TEST(diff_mechupdate) { EXPECT(run_script("test_mechupdate.py")); }
 TEST(diff_gvmove) { EXPECT(run_script("test_gvmove.py")); }
 TEST(diff_gvnet) { EXPECT(run_script("test_gvnet.py")); }
 TEST(diff_gvhits) { EXPECT(run_script("test_gvhits.py")); }
+TEST(diff_gvfire) { EXPECT(run_script("test_gvfire.py")); }
 TEST(diff_precheck) { EXPECT(run_script("test_precheck.py")); }
 TEST(diff_gvupdate) { EXPECT(run_script("test_gvupdate.py")); }
 TEST(diff_mover_gs) { EXPECT(run_script("test_mover_gs.py")); }

@@ -201,6 +201,16 @@ class GroundVehicle : public Mover {
   // +0x300 MCX.EXE 2.99.7.2601 @ 0x0066f790 ?calcAttackChance@GroundVehicle@@UAEMPAVGameObject@@JMJMPAJPAVvector_3d@@@Z
   float calcAttackChance(GameObject* target, int32_t aimLocation, float range, int32_t weapon, float modifiers,
                          int32_t* rangeClass, vector_3d* targetPoint) override;
+  // +0x328 MCX.EXE 2.99.7.2601 @ 0x006703a0 ?fireWeapon@GroundVehicle@@UAEJPAVGameObject@@MJJJPAVvector_3d@@@Z
+  // 1 not able (its status), 2 not a weapon, 3 not ready, 4 no shot (sight, range, line of fire, no shots left), 5 no
+  // crew (+0x8b4), 0 fired. docs/vehicles.md, "Firing".
+  int32_t fireWeapon(GameObject* target, float range, int32_t weapon, int32_t attackType, int32_t aimLocation,
+                     vector_3d* targetPoint) override;
+  // +0x32c MCX.EXE 2.99.7.2601 @ 0x006719a0 ?handleWeaponFire@GroundVehicle@@UAEJJPAVGameObject@@PAVvector_3d@@HMJJJJ@Z
+  // A shot another machine's chunk says was fired: the same effects, with the hit, the missiles and the location given.
+  int32_t handleWeaponFire(int32_t weapon, GameObject* target, vector_3d* targetPoint, int hit, float entryAngle,
+                           int32_t numMissiles, int32_t numMissilesHit, int32_t numAntiMissiles,
+                           int32_t hitLocation) override;
   // +0x50 MCX.EXE 2.99.7.2601 @ 0x0066f7e0 ?calcHitLocation@GroundVehicle@@UAEJPAVGameObject@@JJJ@Z (GroundVehicle::calcHitLocation)
   int32_t calcHitLocation(GameObject* attacker, int32_t weapon, int32_t attackSource, int32_t attackType) override;
   // +0x5c MCX.EXE 2.99.7.2601 @ 0x006700d0 ?handleWeaponHit@GroundVehicle@@UAEJPAU_WeaponShotInfo@@H@Z (GroundVehicle::handleWeaponHit)

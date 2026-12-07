@@ -5,6 +5,7 @@
 #include "Object/objtype.h"
 
 class DynamicsType;
+class MasterComponent;
 class FitIniFile;
 
 class ElementalType : public ObjectType {
@@ -116,6 +117,14 @@ class Elemental : public Mover {
   // +0x384, the vtable's last: MCX.EXE 2.99.7.2601 @ 0x0065bbe0 ?getThrottle@Elemental@@UAEJXZ (Elemental::getThrottle)
   virtual int32_t getThrottle();
 };
+
+// Shared with the ground vehicles (docs/vehicles.md, "Firing").
+void listWeaponFx(GameObject* fx);
+GameObject* makeWeaponFx(const MasterComponent& master);
+void addBulletShot(GameObject* fx, const _WeaponShotInfo& shot);
+void connectWeaponFx(GameObject* fx, GameObject* owner, GameObject* target, int32_t bodyPart, const _WeaponShotInfo& shot);
+void connectMissedFx(GameObject* fx, GameObject* owner, vector_3d point, _WeaponShotInfo* shot);
+int32_t bodyPartOf(GameObject* target, int32_t hitLocation);
 
 // MCX.EXE 2.99.7.2601 @ 0x0065a8b0 ?loadElementalGameSystem@@YAJPAVFitIniFile@@@Z (loadElementalGameSystem)
 int32_t loadElementalGameSystem(FitIniFile* gameSystemFile);

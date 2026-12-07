@@ -318,6 +318,9 @@ class Mover : public BigGameObject {
   virtual void setPilot(MechWarrior* newPilot);   // +0x240
   // +0x244 MCX.EXE 2.99.7.2601 @ 0x00687760 ?updateWeaponFireChunks@Mover@@UAEJJ@Z (Mover::updateWeaponFireChunks)
   virtual int32_t updateWeaponFireChunks(int32_t which);
+  // MCX.EXE 2.99.7.2601 @ 0x006875c0 ?addWeaponFireChunk@Mover@@QAEXJPAVWeaponFireChunk@@@Z (Mover::addWeaponFireChunk)
+  // Packs a shot's chunk and queues its word for the other machines (which 0 or 1). FIX (A): a full queue or a which past 1 queues nothing.
+  void addWeaponFireChunk(int32_t which, WeaponFireChunk* chunk);
   // +0x248 MCX.EXE 2.99.7.2601 @ 0x00687b70 ?updateCriticalHitChunks@Mover@@UAEJJ@Z (Mover::updateCriticalHitChunks)
   virtual int32_t updateCriticalHitChunks(int32_t which);
   // +0x24c MCX.EXE 2.99.7.2601 @ 0x00687c90 ?updateRadioChunks@Mover@@UAEJJ@Z (Mover::updateRadioChunks)

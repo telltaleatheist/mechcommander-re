@@ -19,6 +19,10 @@
 #include "Object/aictrl.h"
 #include "Object/artlry.h"
 #include "Object/bridge.h"
+#include "Object/bullet.h"
+#include "Object/group.h"
+#include "Object/laser.h"
+#include "Object/prjlase.h"
 #include "Object/collsn.h"
 #include "Object/cmponent.h"
 #include "Object/contact.h"
@@ -2276,5 +2280,351 @@ int32_t GroundVehicle::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultipl
     if (pilot != nullptr) pilot->triggerAlarm(alarm, cause);
   }
   shot->init(saved.attacker, saved.masterId, saved.damage, saved.hitLocation, saved.entryAngle);
+  return 0;
+}
+
+namespace {
+// The server's record of a shot for the other machines (0x6708f8 to 0x670aba, 0x6713b7 to 0x671487 and the three
+// like it): its chunk packed, unpacked into a copy and compared, queued and logged.
+void recordFireChunk(GroundVehicle* self, WeaponFireChunk& chunk, GameObject* target, const char* message) {
+  chunk.pack(self);
+  WeaponFireChunk copy;
+  copy.init();
+  copy.data = chunk.data;
+  copy.unpack(self);
+  if (chunk.equalTo(&copy) == 0) Fatal(0, message, nullptr);
+  self->addWeaponFireChunk(0, &chunk);
+  LogWeaponFireChunk(&chunk, self, target);
+}
+
+const char* const badChunk = " GVehicle.fireWeapon: Bad WeaponFireChunk (save wfchunk.dbg file now) ";  // 0x7908f4
+const char* const badMissChunk = " GVehicl.fireWeapon: Bad WeaponFireChunk (save wfchunk.dbg file now) ";  // 0x7908ac
+
+// The chunk's target by what the target is (0x67093e to 0x670a22, 0x670d9b to 0x670e8b): a unit, a train, a camera drone,
+// terrain, or with none the point.
+void buildFireTarget(WeaponFireChunk& chunk, GameObject* target, vector_3d* point, int32_t weaponIndex, float facing,
+                     int32_t numMissiles, int32_t numMissilesHit, int32_t numAntiMissiles, int32_t hitLocation) {
+  if (target == nullptr) {
+    chunk.buildLocationTarget(point != nullptr ? *point : vector_3d{}, weaponIndex, 1, numMissiles);
+    return;
+  }
+  const int32_t cls = target->objectClass;
+  if (cls == 2 || cls == 3 || cls == 4 || cls == 8)
+    chunk.buildMoverTarget(static_cast<BigGameObject*>(target), weaponIndex, 1, facing, numMissiles, numMissilesHit, numAntiMissiles, hitLocation);
+  else if (cls == 0x1d)
+    chunk.buildTrainTarget(static_cast<BigGameObject*>(target), weaponIndex, 1, facing, numMissiles);
+  else if (cls == 0x1c)
+    chunk.buildCameraDroneTarget(static_cast<BigGameObject*>(target), weaponIndex, 1, facing, numMissiles);
+  else
+    chunk.buildTerrainTarget(static_cast<BigGameObject*>(target), weaponIndex, 1, numMissiles);
+}
+
+// The point a shot lands at when it misses (0x6712c6 to 0x67135e, 0x6715c9 to 0x67166d): up to 25 from a target, 5 from a
+// point, in x and y, in the plane of the target's or the point's z. A missile's is that much either side of it; one
+// shot's adds the radius back (0x67162f to 0x671644), so it lands that far one way.
+vector_3d missPoint(GameObject* target, vector_3d* point, bool missiles) {
+  const double r = target != nullptr ? 25.0 : 5.0;
+  float x = float(double(RandomNumber(crt_ftol(r * 2.0))) - double(float(r)));
+  float y = float(double(RandomNumber(crt_ftol(r * 2.0))) - double(float(r)));
+  float z = float(double(RandomNumber(crt_ftol(0.0 * 2.0))) - 0.0);
+  if (!missiles) {
+    x = float(double(float(r)) + double(x));
+    y = float(double(float(r)) + double(y));
+    z = float(double(z) + 0.0);
+  }
+  const vector_3d base = target != nullptr ? target->getPosition() : (point != nullptr ? *point : vector_3d{});
+  return {float(double(x) + double(base.x)), float(double(y) + double(base.y)), float(double(z) + double(base.z))};
+}
+
+// What a shot leaves for its target's pilot, and the sides' view of it (0x67186d to 0x67195f, 0x6722a1 to 0x6723bf).
+void finishFire(GroundVehicle* self, MechWarrior* targetPilot) {
+  if (targetPilot != nullptr) targetPilot->triggerAlarm(0, uint32_t(self->partId));
+  if (self->alignment == 1 || self->alignment == -1) {
+    ObjectQueueNode* list = self->alignment == 1 ? clanMechList : innerSphereMechList;
+    if (list != nullptr && events.scenario != nullptr && land != nullptr) {  // FIX (A): no list, scenario or land
+      for (BaseObject* mech = list->head; mech != nullptr; mech = mech->queueNext) {
+        if (double(events.scenario->sightRange) > double(self->distanceFrom(static_cast<GameObject*>(mech)->getPosition()))) {
+          land->markRadiusSeen(self->position, self->frame.j, 360.0f, events.scenario->field27c,
+                               self->alignment == 1 ? 2 : 1);
+          break;
+        }
+      }
+    }
+  }
+  if (self->group != nullptr) self->group->handleMateFiredWeapon(uint32_t(self->partId));
+}
+
+void bumpTally(MechWarrior* pilot, int32_t offset) {
+  if (pilot == nullptr) return;  // FIX (A): no pilot
+  int32_t tally;
+  std::memcpy(&tally, pilot->field6c + offset, 4);
+  tally++;
+  std::memcpy(pilot->field6c + offset, &tally, 4);
+}
+
+GameObject* makeFireFx(const MasterComponent& master) {
+  GameObject* fx = makeWeaponFx(master);
+  if (fx == nullptr) Fatal(uint32_t(-1), " couldnt create weapon FX ", nullptr);  // 0x670833
+  return fx;
+}
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006703a0 ?fireWeapon@GroundVehicle@@UAEJPAVGameObject@@MJJJPAVvector_3d@@@Z
+// FIX (A): a target with no pilot (0x6705e1), a missing effect (0x670833), a miss point past the target's or the
+// point's, and the lists, scenario and land the end reads, are guarded (the original calls and writes through 0).
+int32_t GroundVehicle::fireWeapon(GameObject* target, float, int32_t weapon, int32_t attackType,
+                                  int32_t aimLocation, vector_3d* targetPoint) {
+  if (status != 0) return 1;  // 0x6703ae
+  if (isWeaponIndex(weapon) == 0) return 2;  // 0x6703cb
+  if (isWeaponReady(weapon) == 0) return 3;  // 0x6703e8
+  float distance;
+  if (target != nullptr) {
+    if (target->objectClass == 0x1c &&
+        double(static_cast<CameraDrone*>(target)->startTime) + 2.0 > double(events.scenarioTime))
+      return 4;  // 0x67040d
+    if (target->isDestroyed() != 0) return 4;  // 0x670430
+    if (lineOfSight(target) == 0) return 4;  // 0x670443
+    distance = distanceFrom(target->getPosition());  // 0x670461
+  } else {
+    if (targetPoint == nullptr) return 4;
+    if (lineOfSight(*targetPoint) == 0) return 4;  // 0x670492
+    distance = distanceFrom(*targetPoint);  // 0x6704a4
+  }
+  const int32_t inRange = weaponInRange(weapon, distance);  // 0x6704b6
+  if (!(inNetworkGame() && !isNetworkServer()) && inRange == 0) return 4;  // 0x6704bc
+  const uint8_t masterId = inventory[weapon].masterId;
+  const MasterComponent& master = MasterComponentList[masterId];
+  if (master.weapon.missileType != 1 && master.weapon.missileType != 2 && master.weapon.missileType != 3) {  // 0x670513
+    if (target != nullptr) {
+      if (lineOfFire(target) == 0) return 4;  // 0x670528
+    } else {
+      if (targetPoint == nullptr) return 4;
+      if (lineOfFire(*targetPoint) == 0) return 4;  // 0x670563
+    }
+  }
+  if (field8b4 == 0) return 5;  // 0x670571
+  int32_t shots = getWeaponShots(weapon);  // 0x67058e
+  if (shots == 0) return 4;
+  MechWarrior* targetPilot = nullptr;
+  if (target != nullptr) {
+    const int32_t cls = target->objectClass;
+    if (cls == 2 || cls == 3 || cls == 4 || cls == 8) {
+      targetPilot = target->getPilot();  // 0x6705c8
+      if (targetPilot != nullptr) targetPilot->updateAttackerStatus(uint32_t(partId), events.scenarioTime);  // 0x6705e1
+    }
+  }
+  float facing = 0.0f;
+  if (target != nullptr) facing = target->relFacingTo(position, -1);  // 0x670605
+  const int32_t streak = master.weapon.flags & 1;  // 0x67062c
+  int32_t rangeClass = 0;
+  double exact = -1000.0;
+  if (isWeaponIndex(weapon) != 0) exact = attackChanceExact(target, aimLocation, weapon, 0.0f, &rangeClass, targetPoint);  // 0x670651
+  int32_t chance = crt_ftol(exact);  // 0x670657
+  const int32_t roll = RandomNumber(100);  // 0x670661
+  if (target != nullptr && target->getAlignment() == -1) bumpTally(pilot, 0x1c);  // 0x670674, +0x88
+  if (aimLocation != -1) {  // 0x67068b
+    const vector_3d v = getVelocity();
+    const double speed = std::sqrt((double(v.x) * double(v.x) + double(v.y) * double(v.y)) + double(v.z) * double(v.z));
+    if (speed > 0.0) chance = 0;  // 0x6706cc
+  }
+  int32_t hitLocation = -1;  // 0x6706d5
+  if (target != nullptr && roll < chance) {  // 0x6706e4
+    if (target->getAlignment() == -1) bumpTally(pilot, 0x3c);  // 0x6706ec, +0xa8
+    if (aimLocation != -1) hitLocation = aimLocation;  // 0x67070b
+  }
+  startWeaponRecycle(weapon);  // 0x670713
+  const bool server = inNetworkGame() && isNetworkServer();
+  if (roll < chance) {  // 0x670721
+    if (shots != 9999) deductWeaponShot(weapon, 1);  // 0x670737
+    GameObject* fx = nullptr;
+    _WeaponShotInfo shot;
+    int32_t bodyPart = 0;
+    int32_t missiles = 0, shotDown = 0, count = 0;
+    if (master.form == 9) {  // 0x67075e
+      const int32_t numMissiles = master.weapon.numMissiles;
+      if (streak != 0) {
+        missiles = numMissiles;
+      } else {
+        missiles = crt_ftol(double(numMissiles) * 0.5 + 0.5);  // 0x670796
+        if (missiles < 1) missiles = 1;
+        if (missiles > numMissiles) missiles = numMissiles;
+      }
+      count = missiles;
+      if (target != nullptr) {
+        count = target->fireAntiMissileSystem(missiles, shotDown);  // 0x6707d1
+        if (shotDown > 0) target->reduceAntiMissileAmmo(shotDown);  // 0x6707e3
+      }
+      if (count == 0) {  // 0x6707eb
+        finishFire(this, targetPilot);
+        return 0;
+      }
+      fx = makeFireFx(master);  // 0x67081c
+      if (target != nullptr) {
+        if (aimLocation == -1) hitLocation = target->calcHitLocation(this, weapon, 0, attackType);  // 0x670858
+        if (target->objectClass == 2) bodyPart = bodyPartOf(target, hitLocation);  // 0x670876
+      }
+      Assert(hitLocation != -2, 0, " GroundVehicle.FireWeapon: Bad Hit Location ");  // 0x670897
+      shot.init(this, masterId, float(double(master.weapon.damage) * double(count)), hitLocation, facing);  // 0x6708d2
+      if (server) {
+        WeaponFireChunk chunk;
+        chunk.init();
+        buildFireTarget(chunk, target, targetPoint, weapon - numOther, facing, missiles, count, shotDown, hitLocation);
+        recordFireChunk(this, chunk, target, badChunk);  // 0x670a95
+      }
+    } else {
+      if (target != nullptr) {
+        if (aimLocation == -1) hitLocation = target->calcHitLocation(this, weapon, 0, attackType);  // 0x670cf4
+      } else {
+        hitLocation = -1;
+      }
+      Assert(hitLocation != -2, 0, " GroundVehicle.FireWeapon: Bad Hit Location ");  // 0x670d18
+      shot.init(this, masterId, master.weapon.damage, hitLocation, facing);  // 0x670d52
+      if (server) {
+        WeaponFireChunk chunk;
+        chunk.init();
+        buildFireTarget(chunk, target, targetPoint, weapon - numOther, facing, 0, 0, 0, hitLocation);
+        recordFireChunk(this, chunk, target, badChunk);  // 0x670ef6
+      }
+      fx = makeFireFx(master);  // 0x670f50
+      if (target != nullptr && target->objectClass == 2) bodyPart = bodyPartOf(target, hitLocation);  // 0x670f98
+    }
+    if (fx != nullptr) {
+      if (target != nullptr) {
+        addBulletShot(fx, shot);
+        connectWeaponFx(fx, this, target, bodyPart, shot);  // 0x670b37, 0x670b96, 0x670be7, 0x671007 to 0x6710af
+      } else if (targetPoint != nullptr) {  // FIX (A): no point
+        addBulletShot(fx, shot);
+        connectMissedFx(fx, this, *targetPoint, &shot);  // 0x670c55, 0x670c79, 0x670c96
+        if (pilot != nullptr) pilot->clearCurTacOrder(1, 0);  // 0x670ca5
+      }
+      listWeaponFx(fx);  // 0x670caa
+    }
+  } else if (streak == 0) {  // 0x6711a6
+    if (shots != 9999) deductWeaponShot(weapon, 1);  // 0x6711c1
+    _WeaponShotInfo shot;
+    if (master.form == 9) {  // 0x6711ef
+      const int32_t numMissiles = master.weapon.numMissiles;
+      int32_t count = crt_ftol(double(numMissiles) * 0.5 + 0.5);  // 0x67120d
+      if (count < 1) count = 1;
+      if (count > numMissiles) count = numMissiles;
+      if (count != 0) {  // 0x671233
+        GameObject* fx = makeFireFx(master);  // 0x67126f
+        shot.init(this, masterId, float(double(master.weapon.damage) * double(count)), -1, facing);  // 0x6712af
+        const vector_3d at = missPoint(target, targetPoint, true);
+        if (server) {
+          WeaponFireChunk chunk;
+          chunk.init();
+          chunk.buildLocationTarget(at, weapon - numOther, 0, count);  // 0x6713d0
+          recordFireChunk(this, chunk, target, badMissChunk);  // 0x671467
+        }
+        if (fx != nullptr) {
+          addBulletShot(fx, shot);
+          connectMissedFx(fx, this, at, &shot);  // 0x6714e5, 0x671511, 0x67152c
+          listWeaponFx(fx);  // 0x67184d
+        }
+      }
+    } else {
+      shot.init(this, masterId, master.weapon.damage, -1, facing);  // 0x67157e
+      GameObject* fx = makeFireFx(master);  // 0x67159e
+      const vector_3d at = missPoint(target, targetPoint, false);
+      if (server) {
+        WeaponFireChunk chunk;
+        chunk.init();
+        chunk.buildLocationTarget(at, weapon - numOther, 0, 0);  // 0x6716df
+        recordFireChunk(this, chunk, target, badMissChunk);  // 0x671776
+      }
+      if (fx != nullptr) {
+        addBulletShot(fx, shot);
+        connectMissedFx(fx, this, at, &shot);  // 0x6717f4, 0x671818, 0x671837
+        listWeaponFx(fx);  // 0x67184d
+      }
+    }
+  }
+  finishFire(this, targetPilot);  // 0x67186d
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006719a0 ?handleWeaponFire@GroundVehicle@@UAEJJPAVGameObject@@PAVvector_3d@@HMJJJJ@Z
+// FIX (A): the same guards as fireWeapon, and a hit with neither a target nor a point makes no effect.
+int32_t GroundVehicle::handleWeaponFire(int32_t weapon, GameObject* target, vector_3d* targetPoint, int hit,
+                                        float entryAngle, int32_t numMissiles, int32_t numMissilesHit,
+                                        int32_t numAntiMissiles, int32_t hitLocation) {
+  const int32_t shots = getWeaponShots(weapon);  // 0x6719b1
+  startWeaponRecycle(weapon);  // 0x6719bf
+  const uint8_t masterId = inventory[weapon].masterId;
+  const MasterComponent& master = MasterComponentList[masterId];
+  const int32_t streak = master.weapon.flags & 1;  // 0x6719eb
+  if (hit != 0) {  // 0x6719fa
+    if (shots != 9999) deductWeaponShot(weapon, 1);  // 0x671a10
+    GameObject* fx = nullptr;
+    _WeaponShotInfo shot;
+    int32_t bodyPart = 0;
+    if (master.form == 9) {  // 0x671a30
+      if (numAntiMissiles > 0 && target != nullptr) target->reduceAntiMissileAmmo(numAntiMissiles);  // 0x671a48
+      if (numMissilesHit != 0) {  // 0x671a75
+        fx = makeFireFx(master);  // 0x671a8c
+        Assert(hitLocation != -2, uint32_t(TargetRolo), " GroundVehicle.handleWeaponFire: Bad Hit Location ");  // 0x671ac6
+        if (target != nullptr && target->objectClass == 2) bodyPart = bodyPartOf(target, hitLocation);  // 0x671aeb
+        shot.init(this, masterId, float(double(master.weapon.damage) * double(numMissilesHit)), hitLocation, entryAngle);  // 0x671b13
+      }
+    } else {  // 0x671cce
+      shot.init(this, masterId, master.weapon.damage, hitLocation, entryAngle);  // 0x671cee
+      fx = makeFireFx(master);  // 0x671d24
+      if (target != nullptr && target->objectClass == 2) bodyPart = bodyPartOf(target, hitLocation);  // 0x671d6d
+    }
+    if (fx != nullptr) {
+      if (target != nullptr) {
+        addBulletShot(fx, shot);
+        connectWeaponFx(fx, this, target, bodyPart, shot);  // 0x671b95, 0x671bf7, 0x671c48, 0x671dc6 to 0x671e8c
+      } else if (targetPoint != nullptr) {  // FIX (A): no point
+        addBulletShot(fx, shot);
+        connectMissedFx(fx, this, *targetPoint, &shot);  // 0x671cad, 0x671f05, 0x671f21
+        if (pilot != nullptr) pilot->clearCurTacOrder(1, 0);  // 0x671f42
+      }
+      listWeaponFx(fx);  // 0x671f47
+    }
+  } else {  // 0x671f71
+    Assert(target == nullptr, 0, " GVehicl.handleWeaponFire: target should be NULL with network miss! ");  // 0x671f85
+    Assert(targetPoint != nullptr, 0, " GVehicl.handleWeaponFire: MUST have targetpoint with network miss! ");  // 0x671f9e
+    if (streak != 0) {  // 0x671fab
+      CurMoverWeaponFireChunk.unpack(this);
+      DebugWeaponFireChunk(&CurMoverWeaponFireChunk, nullptr, this);  // 0x671fc0
+      Assert(0, 0, " GVehicl.handleWeaponFire: streaks shouldn't miss! ");  // 0x671fd0
+    }
+    if (shots != 9999) deductWeaponShot(weapon, 1);  // 0x671fe8
+    if (master.form == 9) {  // 0x672007
+      if (numMissiles > 0) {  // 0x672017
+        GameObject* fx = makeFireFx(master);  // 0x672048
+        _WeaponShotInfo shot;
+        shot.init(this, masterId, float(double(master.weapon.damage) * double(numMissiles)), -1, entryAngle);  // 0x672088
+        if (fx != nullptr && targetPoint != nullptr) {
+          addBulletShot(fx, shot);
+          connectMissedFx(fx, this, *targetPoint, &shot);  // 0x6720f0, 0x672113, 0x67212f
+          listWeaponFx(fx);  // 0x672134
+        }
+      }
+    } else {  // 0x67215e
+      _WeaponShotInfo shot;
+      shot.init(this, masterId, master.weapon.damage, -1, entryAngle);  // 0x67217e
+      GameObject* fx = makeFireFx(master);  // 0x6721b4
+      if (fx != nullptr && targetPoint != nullptr) {
+        addBulletShot(fx, shot);
+        connectMissedFx(fx, this, *targetPoint, &shot);  // 0x672238, 0x67225b, 0x672277
+        listWeaponFx(fx);  // 0x67227c
+      }
+    }
+  }
+  MechWarrior* targetPilot = nullptr;
+  if (target != nullptr) {  // 0x6722a1
+    const int32_t cls = target->objectClass;
+    if (cls == 2 || cls == 3 || cls == 4 || cls == 8) {
+      targetPilot = target->getPilot();  // 0x6722c1
+      if (targetPilot != nullptr) {  // FIX (A): no pilot
+        targetPilot->updateAttackerStatus(uint32_t(partId), events.scenarioTime);  // 0x6722d6
+        targetPilot->triggerAlarm(0, uint32_t(partId));  // 0x6722e0
+      }
+    }
+  }
+  finishFire(this, nullptr);  // 0x6722e5
   return 0;
 }

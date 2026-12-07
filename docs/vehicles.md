@@ -237,6 +237,20 @@ A vehicle the host moves is told its place by chunks, not by `updateMovement`:
   after now) and `Mover::addCriticalHitChunk` (`0x00687a50`: part and critical in one byte, up to 0x80 a list).
 - Hook, unset doing nothing: `warriorHooks.injure` (`MechWarrior::injure` `0x006a2c10`).
 
+## Firing
+
+`GroundVehicle::fireWeapon` (`0x006703a0`, slot +0x328) and `handleWeaponFire` (`0x006719a0`, slot +0x32c); each line of the code carries its address.
+
+`fireWeapon` answers 1 (status +0x30 set), 2 (not a weapon index), 3 (not ready), 4 (no sight, range, line of fire or shots) or 5 (the crew word +0x8b4 is 0), else 0.
+- **Hit roll:** `calcAttackChance` (the exact x87 value, `ftol` of it) against `RandomNumber(100)`. An aimed shot at a moving target has chance 0. The tally at +0x88 (pilot) counts shots at an enemy (`getAlignment() == -1`, `0x670674`); +0xa8 counts rolls under the chance (`0x6706e4`); the roll itself is `0x670721`.
+- **Hit, missiles (form 9):** no clusters (unlike the elemental). Count = numMissiles for a streak, else `clamp(ftol(n*0.5+0.5), 1, n)` (`0x670796`); the target's anti-missile systems shoot some down (`fireAntiMissileSystem`, `reduceAntiMissileAmmo`); damage = master damage x count (`0x6708d2`).
+- **Hit, one shot:** `calcHitLocation` (`0x670cf4`), then `shot.init` with the master damage, the server chunk, `createObject`. A hit with no target connects at the point (`0x670caa`) and clears the pilot's tactical order (`0x670ca5`).
+- **Miss** (never for a streak): the shot is deducted; the miss point is up to 25 from a target, 5 from a point, in x and y (`0x6712c6` to `0x67135e` for missiles, `0x6715c9` to `0x67166d` for one shot, which adds the radius back).
+- **Server chunk:** pack, copy, unpack, `equalTo` (Fatal on a mismatch), `addWeaponFireChunk(0)` (`0x006875c0`), `LogWeaponFireChunk`.
+- **Tail:** the target's pilot gets `triggerAlarm(0, partId)`; the clan and inner sphere mech lists get `markRadiusSeen`; the group's `handleMateFiredWeapon`.
+
+`handleWeaponFire` (a client): a hit deducts a shot, a missile hit takes `numMissilesHit` and `numAntiMissiles` from the chunk, a miss asserts no target and a point, and a streak miss is an Assert. The tail is `updateAttackerStatus` and `triggerAlarm`.
+
 ## Guards (FIX (A))
 
 Each is listed in `docs/fixes.md` and tested in `tests/test_gvehicles_bounds.cpp`, plain and under the address

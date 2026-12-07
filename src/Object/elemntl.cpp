@@ -1091,6 +1091,8 @@ int32_t missileClusters(uint8_t type, int32_t missiles, int32_t& cluster) {
   return count;
 }
 
+}
+
 // 0x65efd4: the effect put at the end of weaponList. FIX (A): no weaponList.
 void listWeaponFx(GameObject* fx) {
   if (fx != nullptr && weaponList != nullptr) weaponList->addNode(fx);
@@ -1152,7 +1154,6 @@ int32_t bodyPartOf(GameObject* target, int32_t hitLocation) {
   auto* unit = static_cast<Mover*>(target);
   if (unit->body == nullptr || hitLocation < 0 || hitLocation >= unit->numBodyLocations) return 0;
   return unit->body[hitLocation].field10;
-}
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0065e730 ?fireWeapon@Elemental@@UAEJPAVGameObject@@MJJJPAVvector_3d@@@Z

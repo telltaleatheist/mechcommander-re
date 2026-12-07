@@ -523,6 +523,18 @@ void Mover::updateDamageTakenRate() {
   }
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x006875c0 ?addWeaponFireChunk@Mover@@QAEXJPAVWeaponFireChunk@@@Z (Mover::addWeaponFireChunk)
+void Mover::addWeaponFireChunk(int32_t which, WeaponFireChunk* chunk) {
+  if (which < 0 || which > 1) return;  // FIX (A): the original indexes past its two queues
+  if (numWeaponFireChunks[which] == 0x80) {  // 0x6875cb
+    Fatal(0, " Mover::addWeaponFireChunk--Too many weaponfire chunks ", nullptr);
+    return;  // FIX (A): the original writes past the queue
+  }
+  chunk->pack(this);  // 0x6875ef
+  weaponFireChunks[which][numWeaponFireChunks[which]] = chunk->data;  // 0x687605
+  numWeaponFireChunks[which]++;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x00687760 ?updateWeaponFireChunks@Mover@@UAEJJ@Z (Mover::updateWeaponFireChunks)
 // docs/movers.md, "Each frame". FIX (A): no objectList, no network game, an index outside MPlayer's table or no GameMap.
 int32_t Mover::updateWeaponFireChunks(int32_t which) {
@@ -2086,7 +2098,8 @@ int32_t Mover::calcOptimalRange(GameObject* target) {
       for (int32_t w = numOther; w < numOther + numWeapons; ++w) {
         if (inventory[w].broken == 0 && getWeaponShots(w) > 0) {
           if (r == 0) ++working;
-          sum = sum + static_cast<const float*>(inventory[w].data)[r * 2 + which];
+          // FIX (A): a weapon with no range ratings adds nothing (the original reads them through address 0).
+          if (inventory[w].data != nullptr) sum = sum + static_cast<const float*>(inventory[w].data)[r * 2 + which];
         }
       }
       setValue(sortList, r, sum);
