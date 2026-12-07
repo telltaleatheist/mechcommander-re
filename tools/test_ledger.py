@@ -24,7 +24,9 @@ every file under the source tree's assets/ (when there is one) and under each
 scripts the tests start (the kit's files_manifest.py, a package check): every .py, .ps1 and .sh under the
 source tree's tools/ and the kit's (extern/re-setup-kit/tools/, or tools/ in the kit's own tree), all of them, as
 which test starts which isn't written down anywhere; the ledger itself is left out. A binary with 'diff' in its
-name (the differential tests) also takes every script under tests/differential/; no other binary does.
+name (the differential tests) also takes every script under tests/differential/; no other binary does. The
+fingerprint is of the sources (a differential binary links the probe library, so its sources are in it), so `run`
+refuses a build older than its sources (`ninja -n` has steps to run): the tests would run what was last built.
 
 `run` skips each requested test (all of the binary's, without --tests) whose
 last result on this fingerprint is a pass, runs the rest in one process through
@@ -341,7 +343,16 @@ def last_results(rows, fp):
     return last
 
 
-def prepare(args):
+def stale_steps(build, targets):
+    """The build steps `ninja -n` would run for the targets: what a source change left unbuilt (the fingerprint hashes
+    sources, the tests run what was built). Empty when everything is up to date."""
+    r = subprocess.run(['ninja', '-C', str(build), '-n', *targets], capture_output=True, text=True)
+    if r.returncode != 0:
+        die(f'ninja -n {" ".join(targets)} failed: {r.stderr.strip() or r.stdout.strip()}')
+    return [l for l in r.stdout.splitlines() if l.startswith('[')]
+
+
+def prepare(args, strict=False):
     binary = Path(args.binary).resolve()
     if not binary.is_file():
         die(f'no test binary {binary}')
@@ -353,6 +364,14 @@ def prepare(args):
     if (source / 'assets').is_dir() and 'assets' not in data:
         data.insert(0, 'assets')  # always, once the repo has one: the tests read it
     fp, names = fingerprint(build, source, targets, data)
+    stale = stale_steps(build, targets)
+    if stale and strict:
+        die(f'{binary.name} (and what it links, the probe library included) is out of date: {len(stale)} build steps '
+            f'would run, e.g. {stale[0]}. Build {" ".join(targets)} first: a pass is recorded for the sources, so the '
+            'tests must have run what they make.')
+    if stale:
+        print(f'note: the build is out of date ({len(stale)} steps would run): the fingerprint is of the sources, '
+              'the tests would run the old build', file=sys.stderr)
     # Only the tests built in: a TEST() inside an #if the build leaves out has no name string in it.
     if names:
         built = set(re.findall(rb'[A-Za-z0-9_]{2,}(?=\x00)', binary.read_bytes()))
@@ -407,7 +426,7 @@ def cmd_run(args):
     if not args.tests and not reason:
         die('no --tests: a whole binary runs only with --reason "why all of it" (it goes in the ledger); '
             'pick --tests by what changed')
-    binary, build, source, targets, fp, names, requested = prepare(args)
+    binary, build, source, targets, fp, names, requested = prepare(args, strict=True)
     path = ledger_path(build)
     rows_before = read_ledger(path)
     last = last_results(rows_before, fp)
@@ -604,6 +623,10 @@ def selftest():
         check('a new build number (the commit count) alone runs nothing', code == 0 and len(lines()) == 3 and
               'nothing run' in out, out)
         (src / 'value.h').write_text('constexpr int kValue = 1;  // b\n')
+        n_before = len(lines())
+        code, out = run()
+        check('a run on a build older than its sources is refused and records nothing', code != 0 and
+              'out of date' in out and len(lines()) == n_before, out)
         build_it()
         code, out = run()
         check('a one-character header change reruns all three', code == 0 and len(lines()) == 6 and
