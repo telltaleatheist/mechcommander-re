@@ -1261,3 +1261,91 @@ TEST(warrior_get_group_reads_the_commanders_row) {
   events.MPlayer = saved;
   ::operator delete(static_cast<void*>(mp));
 }
+
+// MC1-152. removeQueuedTacOrder on the last pilot's places (TacOrderQueue's last 16) with all 16 queued: the
+// original's moves run once per queued order, the last reading the place after them, past TacOrderQueue's end
+// (0x6a276b). The port's stop at the end: 15 moved, the last place kept. executeTacOrderQueue then hands the next
+// one to setPlayerTacOrder, queued: the queue isn't cleared.
+TEST(warrior_remove_queued_order_at_the_queue_end) {
+  World world;
+  Pilot p;
+  QueuedTacOrder* const q = TacOrderQueue + TAC_ORDER_QUEUE_LEN - PILOT_QUEUE_LEN;
+  for (int32_t k = 0; k < PILOT_QUEUE_LEN; ++k) q[k] = QueuedTacOrder{uint32_t(100 + k), {float(k), 1.0f, 2.0f}, {0, 0}};
+  p.w->queuedOrders = q;
+  p.w->fieldd80[0] = PILOT_QUEUE_LEN;
+  TacticalOrder order;
+  order.init();
+  EXPECT(p.w->removeQueuedTacOrder(&order) == 0);
+  EXPECT(order.id == 100);
+  EXPECT(order.getWayPoint(0).x == 0.0f && order.getWayPoint(0).y == 1.0f);
+  EXPECT(p.w->fieldd80[0] == PILOT_QUEUE_LEN - 1);
+  for (int32_t k = 0; k < PILOT_QUEUE_LEN - 1; ++k) EXPECT(q[k].orderId == uint32_t(101 + k));
+  EXPECT(q[PILOT_QUEUE_LEN - 1].orderId == uint32_t(100 + PILOT_QUEUE_LEN - 1));
+  order.destroy();
+
+  for (int32_t k = 0; k < PILOT_QUEUE_LEN; ++k) q[k] = QueuedTacOrder{uint32_t(200 + k), {float(k), 3.0f, 4.0f}, {0, 0}};
+  p.w->fieldd80[0] = PILOT_QUEUE_LEN;
+  p.w->executeTacOrderQueue();
+  EXPECT(p.w->fieldd7c == 1);
+  EXPECT(p.w->tacOrder[1].id == 200 && p.w->field464 == 1 && p.w->fieldd74 == 1);
+  EXPECT(p.w->fieldd80[0] == PILOT_QUEUE_LEN - 1);
+  EXPECT(q[0].orderId == 201 && q[PILOT_QUEUE_LEN - 1].orderId == uint32_t(200 + PILOT_QUEUE_LEN - 1));
+  p.w->queuedOrders = nullptr;
+  for (int32_t k = 0; k < PILOT_QUEUE_LEN; ++k) q[k] = QueuedTacOrder{};
+}
+
+// setPlayerTacOrder not queued, with no queue: the queue's count and flag cleared, no place in TacOrderQueue written
+// (clearTacOrderQueue writes the pilot only).
+TEST(warrior_set_player_order_without_a_queue) {
+  World world;
+  Pilot p;
+  p.w->queuedOrders = nullptr;
+  p.w->fieldd80[0] = 5;
+  p.w->fieldd7c = 1;
+  const QueuedTacOrder first = TacOrderQueue[0];
+  TacticalOrder order;
+  order.init();
+  order.id = 77;
+  p.w->setPlayerTacOrder(order, 0);
+  EXPECT(p.w->tacOrder[1].id == 77 && p.w->field464 == 1 && p.w->fieldd74 == 0);
+  EXPECT(p.w->fieldd80[0] == 0 && p.w->fieldd7c == 0);
+  EXPECT(std::memcmp(&first, &TacOrderQueue[0], sizeof first) == 0);
+  order.destroy();
+}
+
+// updateActions with no unit: the original read its isCaptured slot (0x6a7646) through address 0. The port's: not
+// captured, the decision trees run. (runBrain's: test_abl_pilots.cpp.)
+TEST(warrior_actions_without_a_unit) {
+  World world;
+  Pilot p;
+  p.w->vehicle = nullptr;
+  static int32_t trees;
+  trees = 0;
+  const WarriorHooks hooks = warriorHooks;
+  warriorHooks.combatDecisionTree = [](MechWarrior*) { return trees += 1, 0; };
+  warriorHooks.movementDecisionTree = [](MechWarrior*) { return trees += 10, 0; };
+  p.w->field3d4 = -1.0f;
+  p.w->updateActions();
+  EXPECT(trees == 11);
+  warriorHooks = hooks;
+}
+
+// MC1-152. A commander's mover by index read as the original reads the table, flat (0x6c6014): index 12 of commander
+// 0 is commander 1's first. Past the last row, or before the first, none (the original reads MPlayer's next fields,
+// or the roster).
+TEST(warrior_commander_mover_past_a_row) {
+  MultiPlayer* mp = ::new MultiPlayer;
+  void* const saved = events.MPlayer;
+  events.MPlayer = mp;
+  auto* const a = reinterpret_cast<GameObject*>(uintptr_t(0x1000));
+  auto* const b = reinterpret_cast<GameObject*>(uintptr_t(0x2000));
+  mp->commanders[1][0] = a;
+  mp->commanders[NUM_NET_COMMANDERS - 1][11] = b;
+  mp->roster[23] = b;
+  EXPECT(networkCommanderMover(0, 12) == a && networkCommanderMover(1, 0) == a);
+  EXPECT(networkCommanderMover(NUM_NET_COMMANDERS - 1, 11) == b);
+  EXPECT(networkCommanderMover(NUM_NET_COMMANDERS - 1, 12) == nullptr);
+  EXPECT(networkCommanderMover(0, -1) == nullptr);
+  events.MPlayer = saved;
+  ::operator delete(static_cast<void*>(mp));
+}

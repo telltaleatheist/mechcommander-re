@@ -97,6 +97,8 @@ class TacticalOrder {
 
   void initWayPath(LocationNode* path);
   void addWayPoint(vector_3d point, int32_t run);
+  // MCX.EXE 2.99.7.2601 @ 0x006a8130 ??0_TacOrderAttackParams@@QAE@AAU0@@Z (_TacOrderAttackParams, the copy)
+  void copyAttackParams(const TacticalOrder& from);  // +0x0f8 to +0x11b
   // MCX.EXE 2.99.7.2601 @ 0x006c5720 ?getRamTarget@TacticalOrder@@QAEPAVGameObject@@XZ (TacticalOrder::getRamTarget)
   GameObject* getRamTarget() const { return code == 0x10 && attackKind == 2 ? target : nullptr; }
   // MCX.EXE 2.99.7.2601 @ 0x006c5740 ?getJumpTarget@TacticalOrder@@QAEPAVGameObject@@XZ
@@ -236,6 +238,10 @@ struct WarriorHooks {
   // MultiPlayer::addPilotKillStat(vehicle, killClass) (0x00605e70): a network game's server counts a kill
   // (handleKilledTarget; killClass its mech class 0 to 4, 5 a vehicle, 6 an elemental).
   void (*addPilotKillStat)(Mover* vehicle, int32_t killClass) = nullptr;
+  // stands for MechWarrior::combatDecisionTree 0x006a5000 (MC1-193)
+  int32_t (*combatDecisionTree)(MechWarrior* pilot) = nullptr;
+  // stands for MechWarrior::movementDecisionTree 0x006a5c70 (MC1-193)
+  int32_t (*movementDecisionTree)(MechWarrior* pilot) = nullptr;
 };
 extern WarriorHooks warriorHooks;
 
@@ -391,6 +397,18 @@ class MechWarrior {
   void clearCurTacOrder(int32_t set, int32_t mode);
   void setGeneralTacOrder(TacticalOrder order);
   void setAlarmTacOrder(TacticalOrder order, int32_t priority);
+  // MCX.EXE 2.99.7.2601 @ 0x006a26f0 ?removeQueuedTacOrder@MechWarrior@@QAEJPAVTacticalOrder@@@Z
+  int32_t removeQueuedTacOrder(TacticalOrder* order);
+  // MCX.EXE 2.99.7.2601 @ 0x006a28a0 ?executeTacOrderQueue@MechWarrior@@QAEXXZ
+  void executeTacOrderQueue();
+  // MCX.EXE 2.99.7.2601 @ 0x006a6c70 ?setCurTacOrder@MechWarrior@@QAEXVTacticalOrder@@@Z
+  void setCurTacOrder(TacticalOrder order);
+  // MCX.EXE 2.99.7.2601 @ 0x006a7010 ?setPlayerTacOrder@MechWarrior@@QAEXVTacticalOrder@@H@Z
+  void setPlayerTacOrder(TacticalOrder order, int32_t queued);
+  // MCX.EXE 2.99.7.2601 @ 0x006a2fd0 ?runBrain@MechWarrior@@QAEJXZ
+  int32_t runBrain();
+  // MCX.EXE 2.99.7.2601 @ 0x006a7640 ?updateActions@MechWarrior@@QAEXXZ
+  void updateActions();
   int32_t triggerAlarm(int32_t alarm, uint32_t cause);
   // MCX.EXE 2.99.7.2601 @ 0x006a3060 ?updateAttackerStatus@MechWarrior@@QAEXKM@Z (MechWarrior::updateAttackerStatus)
   void updateAttackerStatus(uint32_t attackerPartId, float time);

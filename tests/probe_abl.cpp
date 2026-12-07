@@ -242,9 +242,32 @@ namespace {
 int32_t standInKinds[0xc9];
 int32_t standInCalls = 0;
 std::vector<int32_t> records;
+// runBrain's pilot, its vehicle and its group (MC1-152): the brain's selection globals by what they name (0 none, 1
+// the pilot, 2 the vehicle, 3 the group, -1 anything else), recorded at each built-in while a brain runs.
+MechWarrior* runPilot = nullptr;
+Mover* runVehicle = nullptr;
+alignas(8) char runGroup[8];
+bool runningBrain = false;
+int32_t named(const void* p) {
+  if (p == nullptr) return 0;
+  if (p == runPilot) return 1;
+  if (p == runVehicle) return 2;
+  if (p == runGroup) return 3;
+  return -1;
+}
+void selection(int32_t* out) {
+  out[0] = IsUnitOrder, out[1] = named(CurGroup), out[2] = named(CurWarrior), out[3] = named(CurObject);
+  out[4] = CurObjectClass, out[5] = named(CurContact);
+}
 
 AblAddr standIn(AblAddr routineIdPtr) {
   int32_t key = sym(routineIdPtr)->defn.routine.key;
+  if (runningBrain) {
+    int32_t now[6];
+    selection(now);
+    records.push_back(-4);
+    records.insert(records.end(), now, now + 6);
+  }
   records.push_back(key);
   size_t countAt = records.size();
   records.push_back(0);
@@ -362,6 +385,22 @@ PROBE int32_t probe_abl_records(int32_t* out, int32_t max) {
 PROBE int probe_abl_execute(uint32_t module, uint32_t params, int32_t* out) {
   out[0] = -0x55555556;
   return stopping([&] { out[0] = ABLModule::at(module)->execute(params); });
+}
+
+// MechWarrior::runBrain (MC1-152) on the test's pilot, its brain module and its vehicle of class cls: out[0] its
+// answer, out[1..6] the selection after (selection's order).
+PROBE int probe_abl_run_brain(uint32_t module, int32_t cls, int32_t* out) {
+  if (runPilot == nullptr) runPilot = ::new MechWarrior, runVehicle = ::new Mover;  // (never deleted)
+  runPilot->brain = module;
+  runPilot->vehicle = runVehicle;
+  runVehicle->objectClass = cls;
+  runVehicle->group = reinterpret_cast<MoverGroup*>(runGroup);
+  out[0] = -0x55555556;
+  runningBrain = true;
+  const int kind = stopping([&] { out[0] = runPilot->runBrain(); });
+  runningBrain = false;
+  selection(out + 1);
+  return kind;
 }
 
 // ABLModule::execute(params, function, functionParams): out[0] its result.

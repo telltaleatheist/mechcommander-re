@@ -168,6 +168,17 @@ void TacticalOrder::init(int32_t newOrigin, int32_t newCode, int32_t newUnitOrde
   field12c = 0;
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x006a8130 ??0_TacOrderAttackParams@@QAE@AAU0@@Z (_TacOrderAttackParams, the copy)
+void TacticalOrder::copyAttackParams(const TacticalOrder& from) {
+  fieldf8 = from.fieldf8;
+  attackKind = from.attackKind;
+  attackRange = from.attackRange;
+  field104 = from.field104;
+  field108 = from.field108;
+  field10c = from.field10c;
+  field110 = from.field110;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x006c5650 ?getWayPoint@TacticalOrder@@QAE?AVvector_3d@@J@Z (TacticalOrder::getWayPoint)
 // FIX (A): an index outside the 15 way points answers the origin (the original read past the list).
 vector_3d TacticalOrder::getWayPoint(int32_t index) const {
@@ -1581,6 +1592,42 @@ int32_t MechWarrior::peekQueuedTacOrder(TacticalOrder* order) {
   return 0;
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x006a26f0 ?removeQueuedTacOrder@MechWarrior@@QAEJPAVTacticalOrder@@@Z
+// (MechWarrior::removeQueuedTacOrder)
+int32_t MechWarrior::removeQueuedTacOrder(TacticalOrder* order) {
+  QueuedTacOrder* const q = queuedOrders;
+  if (q == nullptr) return 1;
+  const int8_t count = int8_t(fieldd80[0]);
+  if (count == 0) return 2;
+  order->field130 = q[0].packed[0];
+  order->field134 = q[0].packed[1];
+  const vector_3d point = q[0].firstWayPoint;
+  const uint32_t id = q[0].orderId;
+  for (int32_t k = 0; k < count; ++k) {  // 0x6a276b
+    const auto next = reinterpret_cast<uintptr_t>(&q[k + 1]);
+    if (next >= reinterpret_cast<uintptr_t>(TacOrderQueue + TAC_ORDER_QUEUE_LEN)) break;  // FIX (A): past TacOrderQueue
+    q[k] = q[k + 1];
+  }
+  fieldd80[0] = uint8_t(count - 1);
+  order->unpack();
+  order->id = id;
+  order->setWayPoint(0, point);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a28a0 ?executeTacOrderQueue@MechWarrior@@QAEXXZ (MechWarrior::executeTacOrderQueue)
+void MechWarrior::executeTacOrderQueue() {
+  if (int8_t(fieldd80[0]) <= 0) {
+    fieldd7c = 0;
+    return;
+  }
+  fieldd7c = 1;
+  TacticalOrder order;  // FIX (A): the fields init and unpack leave are zeros (the original's, its stack's)
+  order.init();
+  if (removeQueuedTacOrder(&order) == 0) setPlayerTacOrder(order, 1);
+  order.destroy();
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x006a2890 ?clearTacOrderQueue@MechWarrior@@QAEXXZ (MechWarrior::clearTacOrderQueue)
 void MechWarrior::clearTacOrderQueue() {
   fieldd80[0] = 0;
@@ -1651,6 +1698,24 @@ void MechWarrior::clearCurTacOrder(int32_t set, int32_t /*mode*/) {
   int32_t message = -1;
   order.execute(this, &message);
   if (field1e3c[0] == 1) radioMessage(message, 1);
+  order.destroy();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a6c70 ?setCurTacOrder@MechWarrior@@QAEXVTacticalOrder@@@Z (MechWarrior::setCurTacOrder)
+void MechWarrior::setCurTacOrder(TacticalOrder order) {
+  curTacOrder = order;
+  lastTacOrder = order;
+  if (curTacOrder.isCombatOrder()) ++numWarriorsInCombat;
+  order.destroy();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a7010 ?setPlayerTacOrder@MechWarrior@@QAEXVTacticalOrder@@H@Z
+// (MechWarrior::setPlayerTacOrder)
+void MechWarrior::setPlayerTacOrder(TacticalOrder order, int32_t queued) {
+  tacOrder[1] = order;
+  field464 = 1;
+  fieldd74 = queued;
+  if (queued == 0) clearTacOrderQueue();
   order.destroy();
 }
 
@@ -1799,6 +1864,39 @@ int32_t MechWarrior::handleOwnVehicleWithdrawn() {
 namespace {
 TacticalOrder newOrder(int32_t origin, int32_t code, int32_t unitOrder);  // (part 2b's, below)
 }  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006a2fd0 ?runBrain@MechWarrior@@QAEJXZ (MechWarrior::runBrain)
+int32_t MechWarrior::runBrain() {
+  if (brain == 0) return 0;
+  IsUnitOrder = 0;
+  CurGroup = getGroup();
+  CurWarrior = this;
+  CurObject = vehicle;
+  CurObjectClass = vehicle != nullptr ? vehicle->objectClass : 0;  // FIX (A): no vehicle (0x6a3009 reads through 0)
+  CurContact = nullptr;
+  ABLModule* const module = ABLModule::at(brain);
+  module->execute(0);
+  const int32_t answer = module->returnVal;  // +0x28
+  IsUnitOrder = 0;
+  CurGroup = nullptr;
+  CurObject = nullptr;
+  CurObjectClass = 0;
+  CurWarrior = nullptr;
+  CurContact = nullptr;
+  return answer;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a7640 ?updateActions@MechWarrior@@QAEXXZ (MechWarrior::updateActions)
+void MechWarrior::updateActions() {
+  if (vehicle != nullptr && vehicle->isCaptured() != 0) {  // +0x144; FIX (A): no vehicle (0x6a7646 reads through 0)
+    clearCurTacOrder(1, 0);
+    setLastTarget(nullptr, 0, 0);
+    return;
+  }
+  if (!(field3d4 > events.scenarioTime) && warriorHooks.combatDecisionTree != nullptr)  // 0x6a767a: C0 or C3
+    warriorHooks.combatDecisionTree(this);
+  if (warriorHooks.movementDecisionTree != nullptr) warriorHooks.movementDecisionTree(this);
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006a7460 ?checkAlarms@MechWarrior@@QAEJXZ (MechWarrior::checkAlarms)
 // Each alarm raised since the last round (its trigger count above 0), in order: the pilot's own handler (alarm 11,

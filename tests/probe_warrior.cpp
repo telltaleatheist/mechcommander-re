@@ -313,6 +313,14 @@ PROBE void probe_mw_call(MechWarrior* p, int32_t fn, const uint64_t* a, uint64_t
       out[1] = uint32_t(orderOrbitObject(nullptr));
       out[2] = uint32_t(orderUseOrbitRange(0, 0.0f));
       break;
+    // MC1-152's: the orders taken, queued and run, the brain, the actions.
+    case 78: p->setCurTacOrder(*order(p, a[0])); break;
+    case 79: p->setPlayerTacOrder(*order(p, a[0]), int32_t(a[1])); break;
+    case 80: out[0] = uint32_t(p->removeQueuedTacOrder(order(p, a[0]))); break;
+    case 81: p->executeTacOrderQueue(); break;
+    case 82: out[0] = uint32_t(p->runBrain()); break;
+    case 83: p->updateActions(); break;
+    case 84: order(p, a[0])->copyAttackParams(*order(p, a[1])); break;
     default: break;
   }
 }
@@ -428,6 +436,8 @@ PROBE void probe_mw_hooks() {
   h.addRadioChunk = [](Mover* v, int32_t message) { log({57, w(v), uint32_t(message)}); };
   h.objectAttacked = [](int32_t partId) { log({61, uint32_t(partId)}); };
   h.addPilotKillStat = [](Mover* v, int32_t killClass) { log({62, w(v), uint32_t(killClass)}); };
+  h.combatDecisionTree = [](MechWarrior* p) { return log({63, w(p)}), 0; };
+  h.movementDecisionTree = [](MechWarrior* p) { return log({64, w(p)}), 0; };
 }
 // The brain's selection (ablgen.h): CurGroup, CurObject, CurWarrior, CurContact into out, then set from in (when
 // given).

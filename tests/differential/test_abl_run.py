@@ -7,7 +7,9 @@ the game runs them, and compared step by step. docs/abl.md, "Running a module".
 
 Each session is test_abl.py's (the libraries, the mission's script and its warriors' brains compiled and their
 modules made, on both sides, compared). Then for each tick: the mission's clock, the warriors' statuses and the
-tick count set; the mission's module run (Scenario::run's ABLModule::execute), each brain run (MechWarrior::runBrain),
+tick count set; the mission's module run (Scenario::run's ABLModule::execute), each brain run (its module's execute,
+and every other tick MechWarrior::runBrain itself on a pilot of the test's: the brain's selection globals compared at
+each built-in and after),
 and each brain's handler for one of the 17 alarms, in turn (findFunction, then the child execute, as checkAlarms
 does). After each: its result, the module's return value, the stand-ins' calls (below), every ABL global, the module
 instances and the three heaps (the stack, the static data, the symbol tables, the code) byte for byte.
@@ -38,6 +40,10 @@ TYPES = {1: 0x007d6ab0, 2: 0x007d6b1c, 3: 0x007d6b18}  # IntegerTypePtr, RealTyp
 ACTUAL_TIME, SCENARIO, MPLAYER, APPLICATION = 0x008093f8, 0x00809404, 0x007a9e2c, 0x007aae80
 GET_TIMER, GET_TICK_COUNT, REL_POS_TO_POINT, RAND_SEED = 0x00615fe0, 0x0077a09c, 0x006b8fb0, 0x007a7074
 ALARM_NAMES, NUM_ALARMS = 0x007931e8, 17
+# MechWarrior::runBrain (MC1-152) and the brain's selection: IsUnitOrder, CurGroup, CurWarrior, CurObject,
+# CurObjectClass, CurContact (the probe's order).
+MW_RUN_BRAIN = 0x006a2fd0
+SELECTION = (0x007d86c0, 0x007d86c4, 0x007d86d0, 0x007d86c8, 0x007d86cc, 0x007d86d4)
 ADD_CHUNK = 0x00605c10  # MultiPlayer::addMissionScriptMessageChunk (thiscall: code, param)
 # print's chat window (execStdPrint, MC1-55): Terrain::terrainTacticalMap's +0x7bc, its processChatString
 # (thiscall: 0, text, -1).
@@ -181,6 +187,7 @@ SIGNATURES = {
     'probe_abl_records': ([ctypes.POINTER(I32), I32], I32),
     'probe_abl_execute': ([U32, U32, ctypes.POINTER(I32)], ctypes.c_int),
     'probe_abl_execute_child': ([U32, U32, U32, U32, ctypes.POINTER(I32)], ctypes.c_int),
+    'probe_abl_run_brain': ([U32, I32, ctypes.POINTER(I32)], ctypes.c_int),
     'probe_abl_run_server': ([ctypes.c_int], None),
     'probe_abl_param_list': ([I32, ctypes.POINTER(I32), ctypes.POINTER(I32), ctypes.POINTER(ctypes.c_float),
                               ctypes.POINTER(U32)], ctypes.c_int),
@@ -264,6 +271,7 @@ class AblRun(Abl):
             if address not in real:
                 o.write(address, b'\xe9' + struct.pack('<i', stub - (address + 5)))
         self.records, self.count_at = [], []
+        self.brain_run, self.brain_pilot, self.brain_vehicle, self.brain_group = False, 0, 0, 0
         # The game's state, on the original's side.
         self.scenario = o.alloc(0x300)
         self.warrior_list = o.alloc(4 * 256)
@@ -295,8 +303,18 @@ class AblRun(Abl):
         self.records += [-3, s32(o.arg(0)), s32(o.arg(2)), len(raw)] + list(raw)
 
     # The stand-in's reports.
+    def selection(self):
+        """The original's selection globals, the pointers by what they name (the probe's named())."""
+        o = self.o
+        names = {0: 0, self.brain_pilot: 1, self.brain_vehicle: 2, self.brain_group: 3}
+        v = [o.r32(a) for a in SELECTION]
+        return [s32(v[0]), names.get(v[1], -1), names.get(v[2], -1), names.get(v[3], -1), s32(v[4]),
+                names.get(v[5], -1)]
+
     def host_begin(self, o):
         key = s32(o.r32(o.arg(0) + 0x1c))
+        if self.brain_run:
+            self.records += [-4] + self.selection()
         self.records += [key, 0]
         self.count_at.append(len(self.records) - 1)  # (an argument may call another built-in)
 
@@ -396,6 +414,31 @@ class AblRun(Abl):
         self.compare(f'{what}: after')
         return kind, calls
 
+    def run_brain(self, what, module, cls):
+        """MechWarrior::runBrain on both sides: a pilot of the test's with the brain module, its vehicle of class cls
+        in a group; the selection compared at each built-in and after. Returns the stop kind and the stand-ins'
+        calls."""
+        o, p = self.o, self.probe
+        if not self.brain_pilot:
+            self.brain_pilot, self.brain_vehicle, self.brain_group = o.alloc(0x2000), o.alloc(0x400), o.alloc(8)
+        o.write(self.brain_pilot, bytes(0x2000))
+        o.write(self.brain_vehicle, bytes(0x400))
+        o.u32(self.brain_pilot + 0x388, module)
+        o.u32(self.brain_pilot + 0x64, self.brain_vehicle)
+        o.u32(self.brain_vehicle + 0x4, cls)
+        o.u32(self.brain_vehicle + 0x188, self.brain_group)
+        result, port = [], (I32 * 7)()
+        self.brain_run = True
+        kind, _ = self.both(what, lambda: result.append(s32(self.call(MW_RUN_BRAIN, ecx=self.brain_pilot))),
+                            lambda: p.probe_abl_run_brain(module, cls, port))
+        self.brain_run = False
+        calls = self.check_records(what)
+        if kind == 0:
+            self.check(f'{what}: its result', result[0], port[0])
+            self.check(f'{what}: the selection after', self.selection(), list(port[1:]))
+        self.compare(f'{what}: after')
+        return kind, calls
+
     def find_function(self, what, module, name):
         o, p = self.o, self.probe
         raw = name.encode('latin-1') + b'\0'
@@ -463,7 +506,10 @@ def run(everything):
                     statuses[i] = (i + tick) % 4
                 t.state(tick * 0.25, 600 if number % 2 == 0 else -1, statuses, 100000 + 250 * tick)
                 for i, (name, module) in enumerate(modules):
-                    kind, n = t.execute(f'{what}: tick {tick}: {name}', module)
+                    if i > 0 and tick % 2:  # (a brain's run through runBrain every other tick)
+                        kind, n = t.run_brain(f'{what}: tick {tick}: {name}: runBrain', module, (2, 3, 8, 9)[tick % 4])
+                    else:
+                        kind, n = t.execute(f'{what}: tick {tick}: {name}', module)
                     runs += 1
                     calls += n
                     if not kind and i > 0:

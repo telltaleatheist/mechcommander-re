@@ -57,6 +57,7 @@ void assertStops() {
 // The script compiled and run as the game runs a mission's module, the selection set after ABL's init (which
 // clears it); how it stopped ("" when it ran through). The script's last line is endtimer, whose hook marks the end
 // reached.
+AblAddr runModule = 0;  // (the module run() made, for select)
 std::string run(const std::string& body, const std::function<void()>& select) {
   namespace fs = std::filesystem;
   const fs::path folder = fs::path(MCG_TEST_TMP) / "abl-pilots";
@@ -94,6 +95,7 @@ std::string run(const std::string& body, const std::function<void()>& select) {
     m->trace = m->step = m->traceEntry = m->traceExit = 0;
     EXPECT(m->init(handle) == 0);
     m->setName("Game");
+    runModule = address;
     select();
     m->execute(0);
   } catch (const ScriptStop&) {
@@ -475,4 +477,29 @@ TEST(abl_teams_bridges_outside_abl_memory) {
   team.roster = nullptr;
   EXPECT(stop.empty());
   EXPECT(answer == 3);
+}
+
+// MC1-152: runBrain on a pilot with a brain and no vehicle: the original read the vehicle's class through address 0
+// (0x6a3009). The port's: the brain runs with no object and class 0; the selection is cleared after.
+TEST(abl_pilots_run_brain_with_no_vehicle) {
+  assertStops();
+  static MechWarrior* w;
+  w = ::new MechWarrior;  // its vehicle null
+  static int32_t answer, classAt;
+  static bool ended;
+  answer = -1, classAt = -1, ended = false;
+  std::string stop = run("    x = 1;\n", [] {
+    ablGameHooks.removeTimer = [](int16_t) {  // (the brain's run, then run()'s own)
+      if (ended) return;
+      ended = true;
+      classAt = CurObjectClass + (CurObject == nullptr && CurWarrior == w ? 0 : 100);
+    };
+    w->brain = runModule;
+    answer = w->runBrain();
+  });
+  EXPECT(stop.empty());
+  EXPECT(ended && classAt == 0);
+  EXPECT(answer == 0);
+  EXPECT(CurWarrior == nullptr && CurObject == nullptr && CurObjectClass == 0);
+  ::delete w;
 }

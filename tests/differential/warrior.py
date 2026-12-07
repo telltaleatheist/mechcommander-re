@@ -48,7 +48,7 @@ OBJECT_ATTACKED, ADD_KILL_STAT = 0x006d0ea0, 0x00605e70
 EXECUTE, STATUS, PLAY_MESSAGE = 0x006c6030, 0x006c6b80, 0x00687d20
 ORDER_CODE, ORDER_SIZE = 0x18, 0x138  # a TacticalOrder's code; its size
 # The log entries whose second word is a pilot or a unit (the rest are numbers).
-PILOT_ENTRIES = (57, 62)
+PILOT_ENTRIES = (57, 62, 63, 64)
 # The bytes of an order the orders leave unset (init(origin, code, unitOrder) doesn't write them: the original's stack's
 # old bytes): way points 1 to 14 and the run flags after the first (a way path's order, codes 6 and 7, has them),
 # the pad at +0x12a, pack's two words.
@@ -205,6 +205,19 @@ class Pilots:
                 if img[base + at:base + at + n] != data:
                     img[base + at:base + at + n] = data
                     changed = True
+        if changed:
+            self.probe.probe_mw_set(self.o2p[a], bytes(img), ptrs)
+
+    def carry_order_bytes(self, a, base, ranges):
+        """The original's bytes at ranges of the order at base (its stack's, kept by the order) written to the
+        port's (FIX (A): the port's are zeros), when they differ."""
+        img, ptrs = self.pilot_image(a)
+        changed = False
+        for at, n in ranges:
+            data = self.o.read(a + base + at, n)
+            if img[base + at:base + at + n] != data:
+                img[base + at:base + at + n] = data
+                changed = True
         if changed:
             self.probe.probe_mw_set(self.o2p[a], bytes(img), ptrs)
 

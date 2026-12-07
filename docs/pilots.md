@@ -139,6 +139,20 @@ The fields past a plain unit's 0x8a0 bytes these read are real now: a vehicle's 
 (+0x8ec) and seats (+0x914, +0x924), an elemental's carrier (+0x8d4), a repair bay's refitting unit (+0x134), a
 building's prisoners. The hooks `executeUnitOrder`, `unitOrderStatus`, `endRefit` and `carrierOf` are gone.
 
+## What part 3a ported
+
+Part 3a (MC1-152) ported the order functions the decision tree (`mainDecisionTree` `0x006a7690`, MC1-153) calls:
+
+| What | Functions |
+|---|---|
+| Taking an order | `setCurTacOrder` `0x006a6c70`, `setPlayerTacOrder` `0x006a7010`, `TacticalOrder::copyAttackParams` (`_TacOrderAttackParams`' copy, `0x006a8130`) |
+| The queue | `removeQueuedTacOrder` `0x006a26f0`, `executeTacOrderQueue` `0x006a28a0` |
+| The brain and the round's actions | `runBrain` `0x006a2fd0`, `updateActions` `0x006a7640` |
+
+`removeQueuedTacOrder` and `setPlayerTacOrder` were added to the story (the queue's run needs both).
+`copyAttackParams` copies the attack's 0x24 bytes at +0xf8 (+0xf8 to +0x11b, not the target at +0x11c); the
+decision tree and the interface's `handleEvent` (`0x006cc4c0`) call it.
+
 ## Calls still to come (`warriorHooks`, `warrior.h`)
 
 The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
@@ -151,7 +165,8 @@ The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
   ported);
 - `calcOptimalRange`, `Mover::calcOptimalRange` `0x0068bc40` (slot 0x2b8, the units' weapons, not ported): the attack
   orders work out the unit's fire range for the target;
-- `commanderMover` (MPlayer's +0xc4 table, for `getGroup`). The network game itself is the real `MultiPlayer`
+- MPlayer's commanders' table (+0xc4, `networkCommanderMover`, for `getGroup`), read flat as the original reads it:
+  commander × 12 + index, so a point pilot's index of 12 to 14 names the next commander's movers (MC1-152). The network game itself is the real `MultiPlayer`
   (`events.MPlayer`, `0x007a9e2c`): a network game when it is set, the server when its +0x2e8 is, and the roster's movers
   from its +0x64 table (`inNetworkGame`, `isNetworkServer`, `networkRosterMover`: `src/network/multplyr.cpp`);
 - `addRadioChunk`, `Mover::addRadioChunk` `0x00687bb0`: the server sends a radio message on to the others.
@@ -159,6 +174,9 @@ The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
   (`handleTargetOfWeaponFire`, the unit's part id);
 - `addPilotKillStat`, `MultiPlayer::addPilotKillStat` `0x00605e70`: a network game's server counts a kill
   (`handleKilledTarget`: the unit and the kill's kind, 0 to 4 a mech by its class, 5 a vehicle, 6 an elemental).
+- `combatDecisionTree` and `movementDecisionTree`, `MechWarrior::combatDecisionTree` `0x006a5000` and
+  `movementDecisionTree` `0x006a5c70` (MC1-193): `updateActions` runs the combat tree once the pilot's +0x3d4 time
+  has come (not after the clock, NaN included) and the movement tree every round.
 
 The mission scripts' state built-ins (`ablxgame.cpp`) call `getLastTarget`, `setCurrentTarget`, `setMoveGoal`,
 `getMovePath`, `getAlarmTriggers`, `radioMessage` and `TacticalOrder::getParamData` directly since MC1-106 (`docs/abl.md`,
@@ -262,6 +280,18 @@ manager's request removed.
 The queue: `TacOrderQueue` (`0x007e4960`, 2000 places of 24 bytes: an id, a point, `pack`'s two words) is shared;
 each pilot that asks (`enableTacOrderQueue`) gets 16 places from `TacOrderQueuePos`, none once fewer than 16 are left.
 `peekQueuedTacOrder` unpacks the first into an order: 1 with no queue, 2 with nothing queued, else 0.
+`removeQueuedTacOrder` takes the first out the same way and moves the rest down a place; the count is a signed byte,
+so a count of 0x80 or more (negative) moves nothing and still counts one fewer. `executeTacOrderQueue` (its +0xd7c
+flag set while anything is queued) hands the order taken out to `setPlayerTacOrder` as queued. `setPlayerTacOrder`
+stores the player's order (+0x5a4, its flag +0x464), +0xd74 whether it came from the queue; one that didn't clears
+the queue. `setCurTacOrder` makes an order the current and the last one, a fight's order (0x10, 0x11) counting one
+more pilot in combat.
+
+`runBrain` runs the pilot's brain (+0x388; none answers 0) with the brain's selection set: `IsUnitOrder` 0,
+`CurGroup` its unit's group, `CurWarrior` the pilot, `CurObject` its unit and `CurObjectClass` the unit's class,
+`CurContact` none; all six are cleared after, and the module's return value (+0x28) is the answer.
+`updateActions` drops a captured unit's current order (`clearCurTacOrder(1, 0)`) and its target; otherwise it runs
+the two decision trees.
 
 `getParamData` gives the brain an order as numbers: its time, then its code, origin, whether it's a unit's order, its
 target's part id, the target's class, 0, +0x124; a move (2, 10) adds its run flag, +0xec and the first way point
@@ -575,6 +605,16 @@ Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` 
   `getTerrainElevation`); one world's door height came out 154.00008 in the port against 154.00015 in the original,
   until the height lookups' plane stored its normal as a float where the original does (`docs/terrain.md`, "Heights,
   slopes and facing"; MC1-99's review).
+- Part 3a in `test_mover_paths` (MC1-152): `setCurTacOrder` (a fight's code now and then, the combat count at
+  random), `setPlayerTacOrder` (queued or not), the attack params' copy between any two of the five orders,
+  `removeQueuedTacOrder` and `executeTacOrderQueue` on a queue filled on both sides (0 to 16 orders and the place
+  after them, a negative count now and then, the last pilot's places now and then), `runBrain` with no brain and
+  `updateActions` (the unit captured or not, the combat tree's time past, now, to come or NaN) with both decision trees
+  stood in on both sides (logged 63 and 64). Every basic block of the seven is reached (the test fails otherwise)
+  but `runBrain`'s with a brain, which `test_abl_run.py` runs: every other tick a brain runs through `runBrain` on a
+  pilot of the test's, the selection globals compared at each built-in and after. The bytes `executeTacOrderQueue`'s
+  order leaves are carried to the port's player order, and since then `clearCurTacOrder`'s too (the order it takes
+  up can be the player's).
 - Part 2c in `test_mover_paths` (`carry_call`): `execute` or `status` on one of the pilot's five orders, its code 1
   to 0x14 and every field the two read at random (delays past, now and to come, the way path's points and flags, the
   attack's kind, range and flags, a target or none), compared with `execute`'s message, the pilot, the log and

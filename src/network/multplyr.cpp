@@ -62,9 +62,9 @@ int32_t networkLocalPlayer() { return player() != nullptr ? player()->localPlaye
 int32_t networkMissionHeld() { return player() != nullptr ? player()->held : 0; }
 uint32_t networkResult() { return player() != nullptr ? player()->result : 0; }
 GameObject* networkCommanderMover(int32_t commander, int32_t index) {
-  if (player() == nullptr || commander < 0 || commander >= NUM_NET_COMMANDERS || index < 0 || index >= 12)
-    return nullptr;
-  return player()->commanders[commander][index];
+  const int64_t at = int64_t(commander) * 12 + index;  // 0x6c5fd9, 0x6c6014: +0xc4 + 4 * (commander * 12 + index)
+  if (player() == nullptr || at < 0 || at >= NUM_NET_COMMANDERS * 12) return nullptr;  // FIX (A): past the table
+  return (&player()->commanders[0][0])[at];
 }
 
 void sendWeaponHitChunk(GameObject* target, _WeaponShotInfo* shot, int32_t refit) {
