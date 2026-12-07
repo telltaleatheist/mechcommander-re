@@ -10,7 +10,7 @@ class Team;
 
 // The tactical map's refresh (Terrain::terrainTacticalMap's vtable +0x40), a later story's: a hook until then.
 struct CommanderHooks {
-  void (*refreshTacticalMap)() = nullptr;
+  void (*refreshTacticalMap)() = nullptr;  // stands for Terrain::terrainTacticalMap's vtable +0x40
 };
 extern CommanderHooks commanderHooks;
 

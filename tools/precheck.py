@@ -13,8 +13,13 @@ base defaults to origin/main, head to HEAD; the diff is from their merge base. I
    a trace line is part of it.
 2. Absence claims: an added line in src/, docs/ or tests/ with never, can't, cannot, unreachable, nothing
    reads/sets/checks/calls, elsewhere, no mission or not in play. Cite the asm address behind each, or drop it.
-3. Hooks: each xxxHooks.name the added src lines use, with the address in its declaring comment, whether a function
-   at that address is ported on the head (then the hook should go) and whether anything in src/ assigns it.
+3. Hooks: each xxxHooks.name the added src lines use, with what its declaring comment says it stands for, whether
+   that is ported on the head (then the hook should go) and whether anything in src/ assigns it. The comment names
+   its target in one of four ways (docs/testing.md): `stands for Name 0xADDR` (a function: ported when a function at
+   that address is), `reads Global 0xADDR +0xN` (data: ported when the global is declared with `// 0xADDR`) or
+   `reads Class +0xN` (a field: ported when the class declares it with `// +0xN`), `inline in 0xADDR` (part of a
+   function: never ported) and `FIX (A)` (outside the game: no target). A comment with none of the words has its
+   addresses taken as functions.
 """
 import re
 import subprocess
@@ -30,6 +35,9 @@ SIZE_WORDS = 4
 CLAIM = re.compile(r"\b(never|can't|can’t|cannot|unreachable|elsewhere|no mission|not in play|"
                    r"nothing (reads|sets|checks|calls))\b", re.I)
 HOOK_USE = re.compile(r'\b(\w+Hooks)\.(\w+)\b')
+TARGET_WORDS = re.compile(r'\b(stands for|reads|inline in)\b|FIX \(A\)')
+ADDR8 = re.compile(r'0x([0-9a-fA-F]{6,8})\b')
+FIELD = re.compile(r'\b([A-Z]\w+)\s+\+0x([0-9a-fA-F]+)\b')
 
 
 def is_trace(comment):
@@ -121,6 +129,49 @@ def claims(added):
     return [(p, n, t.strip()) for p, n, t in added if CLAIM.search(t)]
 
 
+def classify(text, head, cwd):
+    """(kind, addresses, ported addresses) of a hook's declaring comment: what it stands for, reads, is inline in, or
+    FIX (A) (see the module's item 3)."""
+    marks = list(TARGET_WORDS.finditer(text))
+    if not marks:  # an old comment: every address is a function
+        kinds = [('stands for', int(a, 16), None) for a in ADDR8.findall(text)]
+    else:
+        kinds = []
+        for i, m in enumerate(marks):
+            segment = text[m.end():marks[i + 1].start() if i + 1 < len(marks) else len(text)]
+            word = m.group(0)
+            if word.startswith('FIX'):
+                kinds.append(('FIX (A)', 0, None))
+            elif word == 'inline in':
+                kinds += [('inline in', int(a, 16), None) for a in ADDR8.findall(segment)]
+            elif word == 'reads':
+                found = [('reads', int(a, 16), None) for a in ADDR8.findall(segment)]
+                kinds += found or [('reads', 0, (f, o)) for f, o in FIELD.findall(segment)]
+            else:
+                kinds += [('stands for', int(a, 16), None) for a in ADDR8.findall(segment)] or [('stands for', 0, None)]
+    ported, targets = [], []
+    for kind, a, field in kinds:
+        targets.append(f'0x{a:08x}' if a else f'{field[0]} +0x{field[1]}' if field else '')
+        if kind == 'stands for' and a and git('grep', '-n', f'@ 0x{a:08x}', head, '--', 'src', cwd=cwd).strip():
+            ported.append(f'0x{a:08x}')
+        elif kind == 'reads' and a and git('grep', '-n', '-E', rf';[[:space:]]*//[[:space:]]*0x{a:08x}([^0-9a-fA-F]|$)', head, '--', 'src',
+                                          cwd=cwd).strip():
+            ported.append(f'0x{a:08x}')
+        elif kind == 'reads' and field:
+            cls, off = field
+            for name in git('grep', '-l', '-E', rf'^[[:space:]]*(class|struct)[[:space:]]+{cls}[^;]*$', head, '--', 'src',
+                            cwd=cwd).split():
+                body = git('show', name if ':' in name else f'{head}:{name}', cwd=cwd)
+                start = re.search(rf'^\s*(class|struct)\s+{cls}\b[^;\n]*(\n[^;\n]*)?\{{', body, re.M)
+                if start:
+                    end = body.find('\n};', start.end())
+                    if re.search(rf'//\s*\+0x{off}\b', body[start.end():end if end > 0 else len(body)]):
+                        ported.append(f'{cls} +0x{off}')
+                        break
+    names = sorted({k for k, _, _ in kinds})
+    return ('/'.join(names) or 'none', [t for t in targets if t], ported)
+
+
 def hooks(added, head, cwd):
     uses = {}
     for path, line, text in added:
@@ -145,18 +196,20 @@ def hooks(added, head, cwd):
             if m is None or re.match(r'\s*struct\s+' + m.group(1) + r'\b', source[max(start, 0)]):
                 where, number = parts[1], int(parts[2])
                 break
+        text = ''
         if number:
+            end = number - 1  # a declaration over several lines carries its comment on the last
+            while end + 1 < len(source) and not source[end].split('//')[0].rstrip().endswith(';') and end < number + 4:
+                end += 1
+            text = source[end] + ' ' if end != number - 1 else ''
             for k in range(number - 1, max(number - 5, 0) - 1, -1):
-                text = source[k]
-                if k != number - 1 and not text.strip().startswith('//'):
+                line_text = source[k]
+                if k != number - 1 and not line_text.strip().startswith('//'):
                     break
-                addresses += [int(a, 16) for a in re.findall(r'0x([0-9a-fA-F]{6,8})\b', text)]
-        ported = []
-        for a in addresses:
-            if git('grep', '-n', f'@ 0x{a:08x}', head, '--', 'src', cwd=cwd).strip():
-                ported.append(a)
-        assigned = git('grep', '-n', '-E', r'\b\w*Hooks\.' + name + r'\s*=[^=]', head, '--', 'src', cwd=cwd).strip()
-        rows.append((owner, name, path, line, where, addresses, ported, assigned.splitlines()[:2]))
+                text = line_text + ' ' + text
+        kind, addresses, ported = classify(text, head, cwd)
+        assigned = git('grep', '-n', '-E', r'[[:alnum:]_]*Hooks\.' + name + r'[[:space:]]*=[^=]', head, '--', 'src', cwd=cwd).strip()
+        rows.append((owner, name, path, line, where, addresses, ported, assigned.splitlines()[:2], kind))
     return rows
 
 
@@ -178,12 +231,14 @@ def main(argv):
     print('\n'.join(f'  {p}:{n}: {t[:200]}' for p, n, t in rows) or '  none')
     print('\n3. Hooks the added src lines use:')
     rows = hooks(added, head, root)
-    for owner, name, path, line, where, addresses, ported, assigned in rows:
-        shown = ', '.join(f'0x{a:08x}' for a in addresses) or 'no address in its comment'
-        print(f'  {owner}.{name} (used at {path}:{line}; declared {where or "?"}): {shown}')
-        print('    ported on the head: ' + (', '.join(f'0x{a:08x}' for a in ported) + ' (the hook should go)' if ported
+    for owner, name, path, line, where, addresses, ported, assigned, kind in rows:
+        shown = ', '.join(addresses) or ('no original function (FIX (A))' if 'FIX' in kind
+                                                              else 'a virtual call, no one address' if 'stands' in kind
+                                                              else 'no address in its comment')
+        print(f'  {owner}.{name} (used at {path}:{line}; declared {where or "?"}): {kind} {shown}')
+        print('    ported on the head: ' + (', '.join(ported) + ' (the hook should go)' if ported
                                            else 'no'))
-        print('    set in src/: ' + (assigned[0].split(':', 1)[0] + (' ...' if len(assigned) > 1 else '') if assigned
+        print('    set in src/: ' + (assigned[0].split(':')[1] + (' ...' if len(assigned) > 1 else '') if assigned
                                       else 'nothing sets it'))
     if not rows:
         print('  none')

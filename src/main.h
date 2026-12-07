@@ -47,21 +47,21 @@ constexpr int32_t ERROR_RETURN_IGNORE = 3;
 
 // FIX (A): what AssertTest does through Windows (the stack walk, the symbols, the machine's details, the dialog,
 struct AssertHooks {
-  void (*stopMovies)();
+  void (*stopMovies)();  // stands for BriefingScreen::StopSmackerMovies 0x006dd3b0
   const char* (*symbolFromAddress)(uint32_t);   // GetSymbolFromAddress 0x0075be70: "" without symbols
   const char* (*locationFromAddress)(uint32_t); // GetLocationFromAddress 0x0075bdf0
-  uint32_t (*captureAddress)();
+  uint32_t (*captureAddress)();  // FIX (A): Windows, no original function
   void (*initStackWalk)();                      // InitStackWalk 0x0075bd60
   uint32_t (*walkStack)();                      // WalkStack 0x0075bdb0: the next frame's address
   void (*processorDetails)(FixedLengthString&); // GetProcessorDetails 0x0075dc60
   void (*machineDetails)(FixedLengthString&);   // GetMachineDetails 0x0075d7b0
   void (*gameDetails)(FixedLengthString&);      // GetGameDetails 0x0075e180
-  void (*showDialog)(const char* report, uint32_t flags);
-  void (*hideCursor)();
-  int (*reentered)();
-  void (*shutdown)();
-  void (*exitGame)(int code);
-  void (*debugBreak)();
+  void (*showDialog)(const char* report, uint32_t flags);  // FIX (A): Windows, no original function
+  void (*hideCursor)();  // FIX (A): Windows, no original function
+  int (*reentered)();  // FIX (A): Windows, no original function
+  void (*shutdown)();  // FIX (A): Windows, no original function
+  void (*exitGame)(int code);  // FIX (A): Windows, no original function
+  void (*debugBreak)();  // FIX (A): Windows, no original function
 };
 extern AssertHooks assertHooks;
 

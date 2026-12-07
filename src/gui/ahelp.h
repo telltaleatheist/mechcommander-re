@@ -7,7 +7,7 @@
 class GameObject;
 
 struct FloatHelpHooks {
-  bool (*miscTerrainScreenPos)(GameObject* object, vector_2d& screen) = nullptr;
+  bool (*miscTerrainScreenPos)(GameObject* object, vector_2d& screen) = nullptr;  // stands for MiscTerrainObject::getScreenPos 0x00653ec0
 };
 extern FloatHelpHooks floatHelpHooks;
 

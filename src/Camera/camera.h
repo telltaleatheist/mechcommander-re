@@ -114,23 +114,23 @@ class TerrainCamera : public Camera {
 };
 
 struct CameraHooks {
-  vector_3d (*objectPosition)(void* object) = nullptr;
-  void* (*findObject)(int32_t part, int32_t objectId) = nullptr;
+  vector_3d (*objectPosition)(void* object) = nullptr;  // inline in 0x006afb30 (Camera::changeTarget)
+  void* (*findObject)(int32_t part, int32_t objectId) = nullptr;  // stands for ObjectQueue::findObjectFromPart 0x0068e720, findObjectId 0x0068e6c0
   // update following its target, 0x006aebc0 to 0x006af339
   int32_t (*followTarget)(Camera* camera, vector_3d& pos) = nullptr;
   int32_t (*makeWindow)(Camera* camera, uint32_t left, uint32_t top, uint32_t right, uint32_t bottom,
-                        int32_t cameraId) = nullptr;
-  void (*showWindow)(Camera* camera) = nullptr;
-  PANE* (*windowPane)(Camera* camera) = nullptr;
-  void (*renderCraters)() = nullptr;
-  void (*renderObjects)() = nullptr;
-  int32_t (*circlePoint)(Camera* camera, int32_t& x, int32_t& y) = nullptr;
-  void (*destroyWindow)(Camera* camera) = nullptr;
-  void (*destroyMainHolder)() = nullptr;
-  void (*scenarioRender)(aObject* window) = nullptr;
-  void* (*session)() = nullptr;
-  int32_t (*sessionStats)(void* session, char* text) = nullptr;
-  void (*hideTags)() = nullptr;
+                        int32_t cameraId) = nullptr;  // inline in 0x006ae154 to 0x006ae311 (Camera::init's window, last viewWindow::setWindowCamera 0x006ad820)
+  void (*showWindow)(Camera* camera) = nullptr;  // stands for Terrain::newWindow 0x0073bfa0, TerrainWindow::update 0x0073c940
+  PANE* (*windowPane)(Camera* camera) = nullptr;  // inline in 0x006af420 (Camera::render)
+  void (*renderCraters)() = nullptr;  // stands for CraterManager::render 0x006b4580
+  void (*renderObjects)() = nullptr;  // stands for ObjectQueue::render 0x0068e520
+  int32_t (*circlePoint)(Camera* camera, int32_t& x, int32_t& y) = nullptr;  // inline in 0x006af62f to 0x006af72c (the circle at the target)
+  void (*destroyWindow)(Camera* camera) = nullptr;  // inline in 0x006b0cc0 (CameraList::removeAll)
+  void (*destroyMainHolder)() = nullptr;  // inline in 0x006b0330 (CameraList::destroy)
+  void (*scenarioRender)(aObject* window) = nullptr;  // stands for Scenario::render 0x0072fc30
+  void* (*session)() = nullptr;  // inline in 0x006ad680 (viewWindow::display)
+  int32_t (*sessionStats)(void* session, char* text) = nullptr;  // stands for SessionManager::GetStats 0x00756cf0
+  void (*hideTags)() = nullptr;  // stands for InterfaceObject::HideTags 0x006d2ba0
 };
 extern CameraHooks cameraHooks;
 

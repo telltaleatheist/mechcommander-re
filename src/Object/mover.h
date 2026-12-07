@@ -67,7 +67,7 @@ extern int32_t StatusChunkUnpackErr;  // 0x007e36fc
 // MCX.EXE 2.99.7.2601 @ 0x006848a0 ?DebugStatusChunk@@YAXPAVMover@@PAVStatusChunk@@1@Z (DebugStatusChunk), which
 // StatusChunk::equalTo calls when two chunks differ. Unset, it does nothing.
 struct StatusChunkHooks {
-  void (*debugStatusChunk)(StatusChunk* first, StatusChunk* second) = nullptr;
+  void (*debugStatusChunk)(StatusChunk* first, StatusChunk* second) = nullptr;  // stands for DebugStatusChunk 0x006848a0
 };
 extern StatusChunkHooks statusChunkHooks;
 

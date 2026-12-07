@@ -65,12 +65,24 @@ def main():
         repo.mkdir()
         git(repo, 'init', '-q', '-b', 'main')
         write(repo, 'src/h.h', 'struct ThingHooks {\n  // Thing::go (0x00601000): the call.\n'
-                               '  void (*go)() = nullptr;\n};\nextern ThingHooks thingHooks;\n')
+                               '  void (*go)() = nullptr;\n'
+                               '  void (*seen)() = nullptr;  // reads Global 0x00602000\n'
+                               '  void (*field)() = nullptr;  // reads Widget +0x10\n'
+                               '  void (*lost)() = nullptr;  // reads Widget +0x20\n'
+                               '  void (*part)() = nullptr;  // inline in 0x00603000\n'
+                               '  void (*win)() = nullptr;  // FIX (A): Windows\n'
+                               '  void (*made)(int x,\n             int y) = nullptr;  // stands for Thing::make 0x00604000\n'
+                               '};\nextern ThingHooks thingHooks;\n')
         git(repo, 'add', '-A')
         git(repo, 'commit', '-q', '-m', 'base')
         git(repo, 'checkout', '-q', '-b', 'work')
         write(repo, 'src/a.cpp', '// this explains something with no trace\nint x;\n// MCX.EXE 2.99.7.2601 @ 0x00601000 (Thing::go)\n'
                                  '// a wrapped line of the traced comment\nvoid f() { thingHooks.go(); }\n')
+        write(repo, 'src/g.h', 'int g = 0;  // 0x00602000\nclass Widget {\n  int a;  // +0x10\n};\n')
+        write(repo, 'src/m.cpp', '// MCX.EXE 2.99.7.2601 @ 0x00604000 (Thing::make)\nvoid make() {}\n'
+                                 'void setup() { thingHooks.made = nullptr; }\n'
+                                 'void use() { thingHooks.seen(); thingHooks.field(); thingHooks.lost(); '
+                                 'thingHooks.part(); thingHooks.win(); thingHooks.made(1, 2); }\n')
         write(repo, 'src/b.cpp', '\n'.join(text for text, _ in B_LINES) + '\n')
         write(repo, 'docs/x.md', 'This never happens in a mission.\n')
         git(repo, 'add', '-A')
@@ -80,6 +92,22 @@ def main():
     expect = ['src/a.cpp:1: // this explains something with no trace', 'docs/x.md:1: This never happens in a mission.',
               'thingHooks.go', '0x00601000', 'ported on the head: 0x00601000 (the hook should go)',
               'nothing sets it']
+    rows = {}
+    lines = out.splitlines()
+    for number, text in enumerate(lines):
+        if text.startswith('  thingHooks.'):
+            rows[text.split()[0]] = text + '\n' + '\n'.join(lines[number + 1:number + 3])
+    forms = {'thingHooks.seen': ['reads 0x00602000', 'ported on the head: 0x00602000 (the hook should go)'],
+             'thingHooks.field': ['reads Widget +0x10', 'ported on the head: Widget +0x10 (the hook should go)'],
+             'thingHooks.lost': ['reads Widget +0x20', 'ported on the head: no'],
+             'thingHooks.part': ['inline in 0x00603000', 'ported on the head: no'],
+             'thingHooks.win': ['no original function (FIX (A))', 'ported on the head: no'],
+             'thingHooks.made': ['stands for 0x00604000', 'ported on the head: 0x00604000 (the hook should go)',
+                                 'set in src/: src/m.cpp']}
+    wrong = [f'{name}: {want}' for name, wants in forms.items() for want in wants if want not in rows.get(name, '')]
+    if wrong or 'nothing sets it' in rows.get('thingHooks.made', ''):
+        print(out)
+        raise SystemExit(f'FAIL: precheck did not give the hooks their targets: {wrong}')
     missing = [e for e in expect if e not in out]
     if missing:
         print(out)
@@ -96,7 +124,7 @@ def main():
             print(out)
             raise SystemExit(f'FAIL: precheck listed the trace {line}')
     print('ok: precheck lists the comment, the claim and the hook, and not the traced comments (MC1-158: +N, '
-          'index, range, size)')
+          'index, range, size); each hook form (stands for, reads a global or a field, inline in, FIX (A)) and what sets it')
 
 
 if __name__ == '__main__':

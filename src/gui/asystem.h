@@ -242,9 +242,9 @@ extern uint32_t guiHeapSize;    // 0x00789f88
 extern PacketFile* artFile;     // 0x007ab20c
 
 struct GameHooks {
-  void (*systemInit)() = nullptr;
-  int32_t (*userInit)() = nullptr;
-  void (*userDestroy)() = nullptr;
+  void (*systemInit)() = nullptr;  // stands for systemInit 0x007590d0
+  int32_t (*userInit)() = nullptr;  // stands for userInit 0x0075a470
+  void (*userDestroy)() = nullptr;  // stands for userDestroy 0x0075a880
   // StartMultiplayerGame 0x006106a0
   int32_t (*startMultiplayerGame)(char* address) = nullptr;
   // globalLogPtr 0x00808634
@@ -300,10 +300,10 @@ struct InterfaceScroll {
   int16_t edgeWait = 0;        // +0xae
 };
 struct ScrollHooks {
-  InterfaceScroll (*interfaceScroll)() = nullptr;
-  Camera* (*mainCamera)() = nullptr;
-  vector_2d* (*viewPoint)(Camera* camera) = nullptr;
-  void (*scrollTacticalMap)(int32_t dx, int32_t dy) = nullptr;
+  InterfaceScroll (*interfaceScroll)() = nullptr;  // inline in 0x00611cd0 (ScrollScreen)
+  Camera* (*mainCamera)() = nullptr;  // inline in 0x00611cd0 (ScrollScreen)
+  vector_2d* (*viewPoint)(Camera* camera) = nullptr;  // inline in 0x00611cd0 (ScrollScreen)
+  void (*scrollTacticalMap)(int32_t dx, int32_t dy) = nullptr;  // stands for TacticalMap::scrollMap 0x00745500
 };
 extern ScrollHooks scrollHooks;
 // MCX.EXE 2.99.7.2601 @ 0x00611cd0 ?ScrollScreen@@YAXXZ (ScrollScreen)

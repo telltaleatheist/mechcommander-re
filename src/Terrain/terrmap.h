@@ -8,7 +8,7 @@ constexpr int32_t MAX_SALVAGE = 100;
 struct TacticalMapHooks {
   // TacticalMap::AddSalvageString 0x00745830
   void (*addSalvageString)(class TacticalMap* map, GameObject* object) = nullptr;
-  void (*refreshWindow)(class TacticalMap* map) = nullptr;
+  void (*refreshWindow)(class TacticalMap* map) = nullptr;  // stands for TacticalMap::AddSalvageString 0x00745830
 };
 extern TacticalMapHooks tacticalMapHooks;
 

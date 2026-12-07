@@ -150,13 +150,13 @@ class aChatWindow : public aObject {
 void ScenarioChatCallback(FIDPMessage* message, void* data);
 
 struct ChatHooks {
-  void (*sendChat)(uint32_t to, const char* text) = nullptr;
-  uint32_t (*teamId)() = nullptr;
-  uint32_t (*localPlayerId)() = nullptr;
-  const char* (*playerName)(uint32_t id) = nullptr;
-  int32_t (*playerColorIndex)(uint32_t id) = nullptr;
-  int32_t (*smutiProcess)(uint8_t* text, aPort* port, int32_t x, int32_t y) = nullptr;
-  void (*scenarioChat)(FIDPMessage* message) = nullptr;
+  void (*sendChat)(uint32_t to, const char* text) = nullptr;  // stands for MultiPlayer::sendChat 0x00606690
+  uint32_t (*teamId)() = nullptr;  // reads MPlayer 0x007a9e2c
+  uint32_t (*localPlayerId)() = nullptr;  // reads MPlayer 0x007a9e2c
+  const char* (*playerName)(uint32_t id) = nullptr;  // reads MPlayer 0x007a9e2c
+  int32_t (*playerColorIndex)(uint32_t id) = nullptr;  // reads MPlayer 0x007a9e2c
+  int32_t (*smutiProcess)(uint8_t* text, aPort* port, int32_t x, int32_t y) = nullptr;  // stands for SMUTI::process 0x00728ed0
+  void (*scenarioChat)(FIDPMessage* message) = nullptr;  // stands for ScenarioChatCallback 0x00617d80
 };
 extern ChatHooks chatHooks;
 

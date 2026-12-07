@@ -23,7 +23,7 @@ struct BuildingHooks {
   void (*createBuildingMarines)(GameObject* building) = createMarines;
   // MechWarrior::triggerAlarm (0x006a72c0): the attacker's pilot told what it did (alarm 0xc, the building's part
   void (*triggerAlarm)(MechWarrior* pilot, int32_t alarm, uint32_t partId) = triggerPilotAlarm;
-  int32_t (*removeSalvage)(GameObject* object, int32_t arg) = nullptr;
+  int32_t (*removeSalvage)(GameObject* object, int32_t arg) = nullptr;  // stands for TacticalMap::RemoveSalvage 0x00745be0
 };
 extern BuildingHooks buildingHooks;
 

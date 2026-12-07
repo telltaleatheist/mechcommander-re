@@ -67,10 +67,10 @@ enum MechClass : int32_t { MECH_CLASS_NONE = 0, MECH_CLASS_LIGHT, MECH_CLASS_MED
 // the movers): hooks until then. Unset, each answers as a world without them would.
 struct GameObjectHooks {
   // ObjectMap::removeObject on GameObjectMap.
-  void (*removeFromObjectMap)(class GameObject* object) = nullptr;
+  void (*removeFromObjectMap)(class GameObject* object) = nullptr;  // stands for ObjectMap::removeObject 0x006bb900
   // ScenarioMap::lineOfSight and lineOfFire on GameMap, from one point to another: 1 when clear (unset: 1).
-  int32_t (*mapLineOfSight)(vector_3d from, vector_3d to) = nullptr;
-  int32_t (*mapLineOfFire)(vector_3d from, vector_3d to) = nullptr;
+  int32_t (*mapLineOfSight)(vector_3d from, vector_3d to) = nullptr;  // stands for ScenarioMap::lineOfSight 0x006bac10
+  int32_t (*mapLineOfFire)(vector_3d from, vector_3d to) = nullptr;  // stands for ScenarioMap::lineOfFire 0x006bae00
 };
 extern GameObjectHooks gameObjectHooks;
 

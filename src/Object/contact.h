@@ -17,14 +17,14 @@ class Team;
 // each answers as a mover with no sensor, no ECM and an untrained pilot would.
 struct ContactHooks {
   // Mover vtable +0x1d4: which of the sensor's three ranges it uses (0 to 2). Unset: 0.
-  int32_t (*sensorRangeIndex)(GameObject* mover) = nullptr;
+  int32_t (*sensorRangeIndex)(GameObject* mover) = nullptr;  // stands for Mover vtable +0x1d4
   // The mover's sensor (+0x137) and ECM (+0x139) components: their slot in its inventory (+0x114, 0x1c bytes
   // each; 0xff none), whether one is broken (the slot's +4) and its master component (the slot's first byte).
   // Unset: no sensor (0xff).
-  uint8_t (*sensorSlot)(GameObject* mover) = nullptr;
-  uint8_t (*ecmSlot)(GameObject* mover) = nullptr;
-  int32_t (*slotBroken)(GameObject* mover, uint8_t slot) = nullptr;
-  uint8_t (*slotMasterId)(GameObject* mover, uint8_t slot) = nullptr;
+  uint8_t (*sensorSlot)(GameObject* mover) = nullptr;  // reads Mover +0x137, its slot in +0x114
+  uint8_t (*ecmSlot)(GameObject* mover) = nullptr;  // reads Mover +0x139, its slot in +0x114
+  int32_t (*slotBroken)(GameObject* mover, uint8_t slot) = nullptr;  // reads Mover +0x114, the slot's +4
+  uint8_t (*slotMasterId)(GameObject* mover, uint8_t slot) = nullptr;  // reads Mover +0x114, the slot's +0
 };
 extern ContactHooks contactHooks;
 

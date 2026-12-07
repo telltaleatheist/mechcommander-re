@@ -17,17 +17,17 @@ struct _PotentialContact;
 struct TeamHooks {
   // getMoverFromPartId (0x00684880): the mover with a part id, nullptr for none.
   GameObject* (*moverFromPartId)(int32_t partId) = nullptr;
-  GameObject* (*challenger)(GameObject* mover) = nullptr;
+  GameObject* (*challenger)(GameObject* mover) = nullptr;  // stands for Mover::getChallenger 0x00688060
   // MechWarrior::getLastTarget, and the pilot's state (+0x34: 2 ejected).
-  GameObject* (*lastTarget)(MechWarrior* pilot) = nullptr;
-  int32_t (*pilotState)(MechWarrior* pilot) = nullptr;
+  GameObject* (*lastTarget)(MechWarrior* pilot) = nullptr;  // stands for MechWarrior::getLastTarget 0x006a3180
+  int32_t (*pilotState)(MechWarrior* pilot) = nullptr;  // reads MechWarrior +0x34
   // Mover vtable +0x30c: shut down for a reason (disableTargets' 0x42).
-  void (*disable)(GameObject* mover, int32_t reason) = nullptr;
+  void (*disable)(GameObject* mover, int32_t reason) = nullptr;  // stands for Mover vtable +0x30c
   // A Scenario's parts (its +0x220 count, its +0x224 table of 0x58-byte records from 1): each one's object (+0)
   // and team (+0x31).
-  uint32_t (*scenarioPartCount)(void* scenario) = nullptr;
-  GameObject* (*scenarioPartObject)(void* scenario, uint32_t part) = nullptr;
-  int8_t (*scenarioPartTeam)(void* scenario, uint32_t part) = nullptr;
+  uint32_t (*scenarioPartCount)(void* scenario) = nullptr;  // reads Scenario +0x220
+  GameObject* (*scenarioPartObject)(void* scenario, uint32_t part) = nullptr;  // reads Scenario +0x224, the record's +0
+  int8_t (*scenarioPartTeam)(void* scenario, uint32_t part) = nullptr;  // reads Scenario +0x224, the record's +0x31
 };
 extern TeamHooks teamHooks;
 

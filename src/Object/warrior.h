@@ -219,12 +219,12 @@ struct _MoveOrders {
 struct WarriorHooks {
   // Status of a jump to an object (code 5): the unit's own jump word (+0x8b4: BattleMech's, Elemental's,
   // GroundVehicle's) set, and its appearance's +0xec (MechActor::jumping) clear (MC1-108).
-  int32_t (*jumpLanded)(Mover* vehicle) = nullptr;
+  int32_t (*jumpLanded)(Mover* vehicle) = nullptr;  // reads Mover +0x8b4
   // Mover::calcOptimalRange(target) (0x0068bc40, slot 0x2b8): the unit's fire range for the target (Mover's weapons,
   // not cut yet).
   void (*calcOptimalRange)(Mover* vehicle, GameObject* target) = nullptr;
   // MPlayer's +0xc4 table (12 movers for each commander).
-  Mover* (*commanderMover)(int32_t commander, int32_t index) = nullptr;
+  Mover* (*commanderMover)(int32_t commander, int32_t index) = nullptr;  // reads MPlayer 0x007a9e2c +0xc4
   // Mover::addRadioChunk(0, message) (0x00687bb0) on the pilot's unit: the message sent to the other machines.
   // When Mover::addRadioChunk is ported, the call passes the original's (0, uint8_t(message)).
   void (*addRadioChunk)(Mover* vehicle, int32_t message) = nullptr;

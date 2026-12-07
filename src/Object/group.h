@@ -10,15 +10,15 @@ class MoverGroup;
 
 struct MoverGroupHooks {
   // MoverGroup's add (vtable +0x10), remove (+0x14), disband (+0x1c) and setPoint (+0x20).
-  int32_t (*add)(MoverGroup* group, GameObject* mover) = nullptr;
-  int32_t (*remove)(MoverGroup* group, GameObject* mover) = nullptr;
-  void (*disband)(MoverGroup* group) = nullptr;
-  void (*setPoint)(MoverGroup* group, GameObject* mover) = nullptr;
+  int32_t (*add)(MoverGroup* group, GameObject* mover) = nullptr;  // stands for MoverGroup::add 0x00667720
+  int32_t (*remove)(MoverGroup* group, GameObject* mover) = nullptr;  // stands for MoverGroup::remove 0x00667770
+  void (*disband)(MoverGroup* group) = nullptr;  // stands for MoverGroup::disband 0x00667820
+  void (*setPoint)(MoverGroup* group, GameObject* mover) = nullptr;  // stands for MoverGroup::setPoint 0x00667870
   // MoverGroup::addToGUI (0x00667a10).
   void (*addToGUI)(MoverGroup* group, int32_t arg) = nullptr;
   // A mover's group (its +0x188) and its local mover id (+0x1d8, setLocalMoverId writes it).
-  MoverGroup* (*moverGroup)(GameObject* mover) = nullptr;
-  void (*setLocalMoverId)(GameObject* mover, int32_t id) = nullptr;
+  MoverGroup* (*moverGroup)(GameObject* mover) = nullptr;  // reads Mover +0x188
+  void (*setLocalMoverId)(GameObject* mover, int32_t id) = nullptr;  // reads Mover +0x1d8 (set)
 };
 extern MoverGroupHooks groupHooks;
 

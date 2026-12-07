@@ -86,7 +86,7 @@ struct AblGameHooks {
   // ---- The tactical map (TacticalMap, Terrain::terrainTacticalMap): AddSalvage (0x00745b00) and RemoveSalvage
   // (0x00745be0), an object's salvage marked on the map or taken off.
   int32_t (*addSalvage)(GameObject* object) = nullptr;
-  int32_t (*removeSalvage)(GameObject* object, int32_t arg) = nullptr;
+  int32_t (*removeSalvage)(GameObject* object, int32_t arg) = nullptr;  // stands for TacticalMap::RemoveSalvage 0x00745be0
 
   // ---- The interface (InterfaceObject, theInterface 0x007ab1dc).
   // ActivateMech (0x006d05a0): a mover woken or put to sleep, by part id.

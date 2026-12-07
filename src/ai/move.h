@@ -377,12 +377,12 @@ class GlobalMap {
 int32_t areaAt(int32_t row, int32_t col);
 
 struct MoveHooks {
-  const char* (*moverName)(GameObject* mover) = nullptr;
-  int32_t (*overlayWeightClass)(GameObject* mover) = nullptr;
-  void (*writeDebugFile)(const char* name, const char* text) = nullptr;
-  int32_t (*globalPathCost)(int32_t fromArea, int32_t toArea) = nullptr;
-  int32_t (*vehicleSkipsMines)(GameObject* vehicle) = nullptr;
-  int32_t (*vehicleSeeksMiddles)(GameObject* vehicle) = nullptr;
+  const char* (*moverName)(GameObject* mover) = nullptr;  // FIX (A): the debug dump (docs/fixes.md)
+  int32_t (*overlayWeightClass)(GameObject* mover) = nullptr;  // inline in 0x006bb1d0 (ScenarioMap::getOverlayWeight)
+  void (*writeDebugFile)(const char* name, const char* text) = nullptr;  // FIX (A): the debug dump (docs/fixes.md)
+  int32_t (*globalPathCost)(int32_t fromArea, int32_t toArea) = nullptr;  // inline in 0x006c1c00 (MoveMap::markEscapeGoalCells)
+  int32_t (*vehicleSkipsMines)(GameObject* vehicle) = nullptr;  // inline in 0x006c15a0 (MoveMap::setUp)
+  int32_t (*vehicleSeeksMiddles)(GameObject* vehicle) = nullptr;  // inline in 0x006c15a0 (MoveMap::setUp)
 };
 extern MoveHooks moveHooks;
 

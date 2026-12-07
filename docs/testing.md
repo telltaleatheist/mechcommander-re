@@ -96,8 +96,17 @@ check-in note. It warns and never blocks.
    source file and to `docs/`.)
 2. Absence claims (never, can't, cannot, unreachable, nothing reads/sets/checks/calls, elsewhere, no mission, not in
    play) in `src/`, `docs/` and `tests/`, `NOT_REACHED` reasons included: cite the asm address behind each, or drop it.
-3. Hooks (`xxxHooks.name`) the added `src/` lines use: the address in the declaring comment, whether a function at that
-   address is ported on the head (then the hook should go) and whether anything in `src/` sets it.
+3. Hooks (`xxxHooks.name`) the added `src/` lines use: what the declaring comment says it stands for, whether that is
+   ported on the head (then the hook should go) and whether anything in `src/` sets it. A hook's declaration carries its
+   target as a trailing comment, in one of four forms:
+   - `// stands for Name 0xADDR`: a function; ported when a function at that address is (`@ 0xADDR` in `src/`). A
+     virtual call with no one target is `stands for Class vtable +0xN`.
+   - `// reads Global 0xADDR +0xN` or `// reads Class +0xN`: data; ported when the global is declared with a trailing
+     `// 0xADDR` or the class declares the field with `// +0xN`.
+   - `// inline in 0xADDR`: a piece of a function (an address or a range inside it); never counted as ported.
+   - `// FIX (A): ...`: something outside the game (Windows, the write folder); no target.
+   A comment with none of these words has every address in it read as a function. The list ends with each hook's
+   state: a hook the head sets only in `tests/` reads "nothing sets it" (the units act as in a game without it).
 
 `tests/differential/test_precheck.py` (`diff_precheck`) runs it on a small repository holding one of each.
 

@@ -51,13 +51,13 @@ struct MissionStandIn {
 };
 
 struct EventHooks {
-  void (*interfaceEvent)(aEvent* event) = nullptr;
-  void (*healAll)() = nullptr;
-  void (*deadEye)() = nullptr;
-  void (*revealAll)() = nullptr;
-  void (*playBettySample)(int32_t sample) = nullptr;
-  int32_t (*interfaceCursorBase)() = nullptr;
-  bool (*isTacticalMapObject)(aObject* object) = nullptr;
+  void (*interfaceEvent)(aEvent* event) = nullptr;  // stands for InterfaceObject::handleEvent 0x006cc4c0
+  void (*healAll)() = nullptr;  // stands for HealAll 0x006c88c0
+  void (*deadEye)() = nullptr;  // stands for DeadEye 0x006c8a20
+  void (*revealAll)() = nullptr;  // stands for RevealAll 0x0073b1f0
+  void (*playBettySample)(int32_t sample) = nullptr;  // stands for SoundSystem::playBettySample 0x0073a5d0
+  int32_t (*interfaceCursorBase)() = nullptr;  // reads theInterface 0x007ab1dc
+  bool (*isTacticalMapObject)(aObject* object) = nullptr;  // inline in 0x00614910 (aSystem::grab)
 };
 extern EventHooks eventHooks;
 

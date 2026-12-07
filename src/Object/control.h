@@ -53,11 +53,11 @@ class MechWarrior;
 // pilot's directly. docs/objects.md, "Control".
 struct MoverHooks {
   // A mech's field at its original offset (+0x8d0, +0x8d4, an int), and setting one.
-  int32_t (*field)(GameObject* mover, int32_t offset) = nullptr;
-  void (*setField)(GameObject* mover, int32_t offset, int32_t value) = nullptr;
+  int32_t (*field)(GameObject* mover, int32_t offset) = nullptr;  // reads BattleMech +0x8d0, +0x8d4
+  void (*setField)(GameObject* mover, int32_t offset, int32_t value) = nullptr;  // reads BattleMech +0x8d0, +0x8d4 (set)
   // A mech's float at its original offset (+0x8e0, +0x8e4, +0x8e8), and setting one.
-  float (*fieldFloat)(GameObject* mover, int32_t offset) = nullptr;
-  void (*setFieldFloat)(GameObject* mover, int32_t offset, float value) = nullptr;
+  float (*fieldFloat)(GameObject* mover, int32_t offset) = nullptr;  // reads BattleMech +0x8e0, +0x8e4, +0x8e8
+  void (*setFieldFloat)(GameObject* mover, int32_t offset, float value) = nullptr;  // reads BattleMech +0x8e0, +0x8e4, +0x8e8 (set)
   // +0x374 (0x0067a990).
   void (*call)(GameObject* mover, int32_t slot, int32_t arg) = nullptr;
   // The pilot's mainDecisionTree (0x006a7690).
