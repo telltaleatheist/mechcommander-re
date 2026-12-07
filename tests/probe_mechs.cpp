@@ -335,7 +335,7 @@ PROBE void probe_bm_net_hooks() {
 PROBE void probe_bm_net_unhook() {
   battleMechHooks.handleCriticalHit = nullptr;
   battleMechHooks.handleEjection = nullptr;
-  statusChunkHooks.debugStatusChunk = nullptr;
+  statusChunkHooks.debugStatusChunk = statusChunkDebug;
 }
 PROBE void probe_bm_roster(int32_t n) {
   bmRoster = n;

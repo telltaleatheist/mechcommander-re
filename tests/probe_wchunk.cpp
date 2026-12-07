@@ -306,6 +306,19 @@ PROBE void probe_wc_debug_fire(const uint8_t* img1, const uint8_t* img2, GameObj
   if (img2) fireIn(c2, img2);
   DebugWeaponFireChunk(img1 ? &c1 : nullptr, img2 ? &c2 : nullptr, attacker);
 }
+// The status chunks' dump (DebugStatusChunk): a chunk's image is its original layout (fields at +4 to +0x28).
+PROBE void probe_wc_debug_status(const uint8_t* img1, const uint8_t* img2, Mover* mover) {
+  auto in = [](StatusChunk& c, const uint8_t* img) {
+    c.field04 = at<int32_t>(img, 4), c.field08 = at<uint8_t>(img, 8), c.field0c = at<int32_t>(img, 0xc);
+    c.field10 = at<int32_t>(img, 0x10), c.field14 = at<int32_t>(img, 0x14), c.field18 = at<uint8_t>(img, 0x18);
+    c.field1a = at<int16_t>(img, 0x1a), c.field1c = at<int16_t>(img, 0x1c), c.field20 = at<int32_t>(img, 0x20);
+    c.field24 = at<int32_t>(img, 0x24), c.field28 = at<int32_t>(img, 0x28);
+  };
+  StatusChunk c1, c2;
+  if (img1) in(c1, img1);
+  if (img2) in(c2, img2);
+  DebugStatusChunk(mover, img1 ? &c1 : nullptr, img2 ? &c2 : nullptr);
+}
 PROBE void probe_wc_debug_hit(const uint8_t* img1, const uint8_t* img2) {
   WeaponHitChunk c1, c2;
   if (img1) hitIn(c1, img1);

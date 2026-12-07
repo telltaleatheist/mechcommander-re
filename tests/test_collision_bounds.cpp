@@ -16,6 +16,7 @@
 #include "Object/bldng.h"
 #include "Object/collsn.h"
 #include "Object/gameobj.h"
+#include "Object/mover.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Terrain/terrmap.h"
@@ -436,6 +437,7 @@ TEST(camera_event_and_sound_hooks_default_to_the_real_code) {
   const EventHooks event;
   EXPECT(event.playBettySample == eventPlayBetty && event.revealAll == RevealAll);
   EXPECT(event.interfaceCursorBase == interfaceCursorBase);
+  EXPECT(StatusChunkHooks{}.debugStatusChunk == statusChunkDebug);
   EXPECT(MechActorHooks{}.playSample == mechPlaySample && FloatHelpHooks{}.miscTerrainScreenPos == floatHelpNoTerrainPos);
 
   ObjectQueue* const savedList = objectList;

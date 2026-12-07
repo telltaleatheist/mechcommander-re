@@ -272,7 +272,7 @@ missile, form 10 in the component list, else 0), hit location, entry quarter and
 `equalTo` compares two (the network's copy and the one made here) on what the word carries (a hit chunk's damages
 compare as the x87 does: a NaN on either side counts as equal; found by MC1-108's queue test, which sends a NaN
 damage), and on a mismatch
-writes both to a debug file (`wfchunk.dbg`, `whchunk.dbg`, through a hook into the write folder: docs/fixes.md)
+writes both to a debug file (`wfchunk.dbg`, `whchunk.dbg`, `stchunk.dbg`, through a hook into the write folder: docs/fixes.md)
 and hands the text to the crash handler (`ExceptionGameMsg`). The dumps print each field and the target by name; a
 terrain target not found lists the objects in its tile. Their quirks: the second fire chunk's cell is printed with
 the first chunk's column, and its tile listing starts at its own target, not the tile's first item; the second hit
@@ -485,3 +485,7 @@ its block's list to the one after. About 17 seconds.
 
 The test keeps to what play can reach: a sensor strike's sensor made at its first update (the original's update,
 `setSensorData` and `handleWeaponHit` read through a missing sensor or appearance; guarded here, `docs/fixes.md`).
+
+A dump's tile listing (a target not found) starts, in the fire dump, at the first chunk's id less its own item number and, for
+the second chunk, at its own id less the *first* chunk's item number (0x66276d). The status dump's second listing starts at the
+first chunk's id less the second's item number (0x685070). With no first chunk the port uses the second's own (docs/fixes.md).

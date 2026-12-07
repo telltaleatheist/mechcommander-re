@@ -55,7 +55,7 @@ PROBE void probe_gn_hooks() {
 }
 PROBE void probe_gn_unhook() {
   artilleryHooks.addMineChunk = nullptr;
-  statusChunkHooks.debugStatusChunk = nullptr;
+  statusChunkHooks.debugStatusChunk = statusChunkDebug;
 }
 PROBE void probe_gn_roster(int32_t n) {
   gnRoster = n;

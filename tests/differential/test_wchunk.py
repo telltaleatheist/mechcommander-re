@@ -40,6 +40,7 @@ FIRE_NEW, FIRE_DELETE, FIRE_DEBUG, FIRE_INIT = 0x00661e80, 0x00661eb0, 0x00661ee
 FIRE_OPS = {1: (0x00662ca0, 7), 2: (0x00662e60, 3), 3: (0x00662f00, 4), 4: (0x00663000, 4), 5: (0x006630e0, 6),
             6: (0x00663140, 0), 7: (0x00663230, 0), 8: (0x00663400, 0)}
 HIT_NEW, HIT_DELETE, HIT_DEBUG = 0x00663d50, 0x00663d80, 0x00663550
+STATUS_DEBUG = 0x006848a0  # DebugStatusChunk(mover, chunk1, chunk2)
 HIT_OPS = {1: (0x00663db0, 5), 2: (0x00663e80, 1), 3: (0x00663ef0, 2), 4: (0x00663fd0, 2), 5: (0x00664090, 0),
            6: (0x006641e0, 0), 7: (0x006642a0, 0), 8: (0x00664490, 0)}
 
@@ -54,6 +55,7 @@ SIGNATURES = {
     'probe_wc_hit': ([I32, ctypes.c_char_p, P, PU32, ctypes.c_char_p], I32),
     'probe_wc_debug_fire': ([ctypes.c_char_p, ctypes.c_char_p, P], None),
     'probe_wc_debug_hit': ([ctypes.c_char_p, ctypes.c_char_p], None),
+    'probe_wc_debug_status': ([ctypes.c_char_p, ctypes.c_char_p, P], None),
     'probe_wc_take': ([ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, PI32, PI32], I32),
     'probe_wc_new_delete': ([I32], U32),
 }
@@ -262,7 +264,7 @@ class Chunks(Terrains):
             self.check(f'{what}: ExceptionGameMsg is the dump', CHUNK_MSG, self.o.r32(EXCEPTION_MSG))
             self.check(f'{what}: ExceptionGameMsg is the dump (port)', 1, exc)
             self.check(f'{what}: ChunkDebugMsg', orig_text, self.text(CHUNK_MSG))
-        for key in ('There are', 'target point = (', 'target point\n', 'target = ???', 'target = objClass',
+        for key in ('There are', 'bodyState', 'target = NONE', 'mover = ???', 'target point = (', 'target point\n', 'target = ???', 'target = objClass',
                     'attacker = objClass', 'CHUNK2'):
             self.seen[key] = self.seen.get(key, 0) + (orig_text or '').count(key)
         self.seen['asserts'] = self.seen.get('asserts', 0) + len(self.orig_asserts)
@@ -520,13 +522,45 @@ class Chunks(Terrains):
             dumps += self.take(f'hit {r} op {op}')
         return rounds, dumps
 
+    def status_image(self, rng, id_kind=None):
+        """A status chunk's 0x2c bytes as the original lays them out (+4 to +0x28), the target by its kind: 0 none, 1 a
+        roster mover, 2 and 3 an object by part id, 4 a cell, and a kind past them."""
+        b = bytearray(rng.randrange(256) for _ in range(0x2c))
+        kind = rng.choice((0, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, rng.randrange(0, 256)))
+        b[8] = kind
+        id_kind = kind if id_kind is None else id_kind  # (the second chunk's target is found by the first's kind)
+        struct.pack_into('<i', b, 4, rng.randrange(-3, 40))
+        b[0x18] = rng.randrange(0, 8) if rng.random() < 0.8 else rng.randrange(0, 256)
+        for off in (0x20, 0x24):
+            struct.pack_into('<i', b, off, rng.choice((0, 0, 1, rng.randrange(-5, 5))))
+        if id_kind == 1:
+            struct.pack_into('<i', b, 0xc, rng.randrange(0, 32))
+        elif id_kind in (2, 3):
+            x = self.obj(rng, TERRAIN + (TURRET, TRAIN, DRONE) if rng.random() < 0.8 else MOVERS)
+            part = x[3] if rng.random() < 0.75 else x[3] + rng.randrange(-9, 9)
+            struct.pack_into('<i', b, 0xc, part)
+            if rng.random() < 0.5:
+                b[0x18] = (part - 0x1000) % 8  # (the item the tile listing counts back from)
+        elif kind == 4:
+            struct.pack_into('<hh', b, 0x1a, rng.randrange(-5, 240), rng.randrange(-5, 240))
+        return bytes(b)
+
     # The dumps, called on their own (either chunk none, any attacker).
     def dumps(self, rng, rounds):
         o, p = self.o, self.probe
         f1, f2, h1, h2 = o.alloc(0x28), o.alloc(0x28), o.alloc(0x24), o.alloc(0x24)
+        s1, s2 = o.alloc(0x2c), o.alloc(0x2c)
         for r in range(rounds):
             self.world(1, 0, self.movers, 0)
-            if r % 2 == 0:
+            if r % 3 == 2:
+                one = self.status_image(rng) if rng.random() < 0.9 else None
+                two = self.status_image(rng, one[8]) if one is not None and rng.random() < 0.8 else None
+                mover = self.obj(rng, MOVERS) if rng.random() < 0.7 else (0, None)
+                o.write(s1, one or bytes(0x2c))
+                o.write(s2, two or bytes(0x2c))
+                self.ocall(STATUS_DEBUG, 0, [mover[0], s1 if one else 0, s2 if two else 0])
+                p.probe_wc_debug_status(one, two, mover[1])
+            elif r % 3 == 0:
                 one = self.fire_image(rng, rng.random() < 0.9) if rng.random() < 0.9 else None
                 two = self.fire_image(rng, rng.random() < 0.9) if one is not None and rng.random() < 0.6 else None
                 att = self.obj(rng) if rng.random() < 0.8 else (0, None)

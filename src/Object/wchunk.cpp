@@ -80,7 +80,7 @@ void appendTarget(GameObject* target) {
 }
 
 // A target point's cell as a world position: x from the column, y from the row, the ground's height.
-void appendTargetPoint(uint16_t row, uint16_t col) {
+void appendTargetPoint(int32_t row, int32_t col) {
   const float half = Terrain::metersMapSide * 0.5f;
   const float x = float((double(col) + 0.5) * double(MetersPerCell) - double(half));
   const float y = float((double(half) - double(row) * double(MetersPerCell)) - double(MetersPerCell) * 0.5);
@@ -110,8 +110,7 @@ void appendFireFields(const WeaponFireChunk* c, uint16_t cellColumn) {
   snprintf(line, sizeof(line), "data = %x\n", c->data), append(line);
 }
 
-// A fire chunk's target line(s). first: where a terrain target's tile listing starts (the target id less its item
-// number for the first chunk, the id itself for the second).
+// 0x661f7c to 0x66299a: a fire chunk's target line(s) and tile listing, for both chunks.
 void appendFireTarget(const WeaponFireChunk* c, int32_t first) {
   GameObject* target = nullptr;
   if (c->targetType == 0) {
@@ -214,8 +213,8 @@ void WeaponFireChunk::operator delete(void* p) noexcept { chunkDelete(p); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00661ee0 ?DebugWeaponFireChunk@@YAXPAVWeaponFireChunk@@0PAVGameObject@@@Z (DebugWeaponFireChunk)
 // Two fire chunks (either may be none) and the attacker written out as text to wfchunk.dbg and handed to the
-// exception handler. The second chunk's tile listing starts at its own id, and its cell's column is the first
-// chunk's: docs/objects.md, "Weapon chunks".
+// exception handler. The second chunk's tile listing starts at its own id less the first chunk's item number (0x66276d),
+// and its cell's column is the first chunk's: docs/objects.md, "Weapon chunks".
 void DebugWeaponFireChunk(WeaponFireChunk* chunk1, WeaponFireChunk* chunk2, GameObject* attacker) {
   ChunkDebugMsg[0] = 0;
   char line[512];
@@ -237,13 +236,104 @@ void DebugWeaponFireChunk(WeaponFireChunk* chunk1, WeaponFireChunk* chunk2, Game
   }
   if (chunk2 != nullptr) {
     append("\nCHUNK2\n");
-    appendFireTarget(chunk2, chunk2->targetId);
-    // FIX (A): the column is the first chunk's (and the original reads the first's item number for nothing); with
-    // no first chunk it reads through null. The second's own column here.
+    // FIX (A): with no first chunk the original reads its item number and cell column through null; the second's own
+    // here.
+    appendFireTarget(chunk2, chunk2->targetId - int32_t(int8_t((chunk1 != nullptr ? chunk1 : chunk2)->targetItemNumber)));
     appendFireFields(chunk2, chunk1 != nullptr ? chunk1->targetCellRC[1] : chunk2->targetCellRC[1]);
   }
   writeDump("wfchunk.dbg");
 }
+
+namespace {
+// A status chunk's target line(s) (DebugStatusChunk 0x006848a0): its kind 1 a roster mover, 2 and 3 an object by part,
+// 4 a cell, 0 none. The second chunk's are read with the first's kind and id (0x684e9b, 0x685070), as the original
+// does. kind and id name the target; (row, col) the cell; listKind and listFirst the tile listing of a target not found.
+void appendStatusTarget(int32_t kind, int32_t id, int32_t row, int32_t col, int32_t noneKind, int32_t listKind,
+                        int32_t listFirst) {
+  GameObject* target = nullptr;
+  if (kind == 1) {
+    target = rosterMover(id);
+  } else if (kind == 2 || kind == 3) {
+    target = findObjectFromPart(id);
+  } else if (kind == 4) {
+    appendTargetPoint(row, col);
+    return;
+  }
+  if (target != nullptr) {
+    appendTarget(target);
+    return;
+  }
+  if (noneKind == 0) {
+    append("target = NONE\n");
+    return;
+  }
+  append("target = ???\n");
+  if (listKind != 2) return;
+  char line[512];
+  int32_t found = 0;
+  for (int32_t i = 0; i < 8; ++i) {
+    GameObject* o = findObjectFromPart(listFirst + i);
+    if (o == nullptr) continue;
+    ++found;
+    snprintf(line, sizeof(line), "    %d: objClass %d (%d)\n", i, o->objectClass, o->partId);
+    append(line);
+  }
+  if (found > 0) {
+    snprintf(line, sizeof(line), "    There are %d terrain objects in this tile.\n", found);
+    append(line);
+  }
+}
+
+// 0x685137 to 0x6853af, both chunks.
+void appendStatusFields(const StatusChunk* c) {
+  char line[512];
+  snprintf(line, sizeof(line), "bodyState = %d\n", c->field04), append(line);
+  snprintf(line, sizeof(line), "targetType = %d\n", int32_t(int8_t(c->field08))), append(line);
+  snprintf(line, sizeof(line), "targetId = %d\n", c->field0c), append(line);
+  snprintf(line, sizeof(line), "targetBlockOrTrainNumber = %d\n", c->field10), append(line);
+  snprintf(line, sizeof(line), "targetVertexOrCarNumber = %d\n", c->field14), append(line);
+  snprintf(line, sizeof(line), "targetItemNumber = %d\n", int32_t(int8_t(c->field18))), append(line);
+  snprintf(line, sizeof(line), "targetCellRC = (%d, %d)\n", int32_t(c->field1a), int32_t(c->field1c)), append(line);
+  snprintf(line, sizeof(line), "ejectOrderGiven = %c\n", c->field20 != 0 ? 'T' : 'F'), append(line);
+  snprintf(line, sizeof(line), "jumpOrder = %c\n", c->field24 != 0 ? 'T' : 'F'), append(line);
+  snprintf(line, sizeof(line), "data = %x\n", c->field28), append(line);
+}
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006848a0 ?DebugStatusChunk@@YAXPAVMover@@PAVStatusChunk@@1@Z (DebugStatusChunk)
+// The mover and two status chunks (either chunk may be none) written out as text to stchunk.dbg and handed to the
+// exception handler. The second chunk's target is found by the first's kind and id, and an unfound one's tile
+// listing starts at the first's id less the second's item number: docs/objects.md, "Weapon chunks".
+void DebugStatusChunk(Mover* mover, StatusChunk* chunk1, StatusChunk* chunk2) {
+  ChunkDebugMsg[0] = 0;
+  char line[512];
+  if (mover == nullptr) {
+    append("\nmover = ???\n");
+  } else {
+    snprintf(line, sizeof(line), "\nmover = %s (%d)\n", mover->ifaceName ? mover->ifaceName : "(null)", mover->partId);
+    append(line);
+  }
+  if (chunk1 != nullptr) {
+    append("\nCHUNK1\n");
+    appendStatusTarget(int32_t(chunk1->field08), chunk1->field0c, chunk1->field1a, chunk1->field1c,
+                       int32_t(chunk1->field08), int32_t(chunk1->field08),
+                       chunk1->field0c - int32_t(int8_t(chunk1->field18)));
+    appendStatusFields(chunk1);
+  }
+  if (chunk2 != nullptr) {
+    append("\nCHUNK2\n");
+    // FIX (A): with no first chunk the original reads its kind and id through null; the second's own here.
+    const StatusChunk* first = chunk1 != nullptr ? chunk1 : chunk2;
+    appendStatusTarget(int32_t(first->field08), chunk2->field0c, chunk2->field1a, chunk2->field1c,
+                       int32_t(first->field08), int32_t(chunk2->field08),
+                       first->field0c - int32_t(int8_t(chunk2->field18)));
+    appendStatusFields(chunk2);
+  }
+  writeDump("stchunk.dbg");
+}
+
+// Called by StatusChunk::equalTo with no mover (0x68588b: its first argument is pushed 0).
+void statusChunkDebug(StatusChunk* first, StatusChunk* second) { DebugStatusChunk(nullptr, first, second); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00662c80 ?OpenWeaponFireLog@@YAXXZ (OpenWeaponFireLog)
 // Empty in the shipped game (its log compiled out). Never called; preserved.
