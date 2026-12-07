@@ -817,7 +817,6 @@ TEST(hook_defaults_read_the_mover_and_scenario) {
   EXPECT(MoverGroupHooks{}.moverGroup == moverOwnGroup && MoverGroupHooks{}.setLocalMoverId == setMoverLocalId);
   EXPECT(TeamHooks{}.lastTarget == pilotLastTarget && TeamHooks{}.moverFromPartId == partIdMover);
   EXPECT(MoverHooks{}.field == mechField && MoverHooks{}.call == mechCall);
-  EXPECT(WarriorHooks{}.calcOptimalRange == vehicleCalcOptimalRange);
   EXPECT(moverSensorSlot(m) == 2 && moverEcmSlot(m) == 1);
   EXPECT(moverSlotBroken(m, 1) == 1 && moverSlotBroken(m, 0) == 0 && moverSlotMasterId(m, 2) == 7);
   EXPECT(moverOwnGroup(m) == m->group);

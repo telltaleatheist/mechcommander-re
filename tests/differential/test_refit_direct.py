@@ -20,7 +20,6 @@ from terrain import GAME_MAP, Fail, f32  # noqa: E402
 from fastfiles import s32  # noqa: E402
 from test_refit import BUILDING, COVER, MECH, Refit, TREE  # noqa: E402
 from test_mover import ADD_SALVAGE as ADD_SALVAGE_STUB, REMOVE_SALVAGE as REMOVE_SALVAGE_STUB  # noqa: E402
-from warrior import CALC_OPTIMAL_RANGE  # noqa: E402
 from test_mover_paths import PILOT_VEHICLE  # noqa: E402
 
 DO_REFIT = 0x006c7a40
@@ -137,11 +136,7 @@ class RefitDirect(Refit):
             # (the range it had a NaN: unchanged to the x87's equal test; or 0, which the empty case compares)
             self.mover_set(a, fields=[(0x14c, struct.pack('<f', self.net_rng.choice((float('nan'), 0.0))))])
             self.count('range from NaN or 0')
-        real = o.stubs.pop(CALC_OPTIMAL_RANGE)
-        try:
-            answer = self.call(o.r32(o.r32(a) + 0x2b8), ecx=a, args=(target,))
-        finally:
-            o.stubs[CALC_OPTIMAL_RANGE] = real
+        answer = self.call(o.r32(o.r32(a) + 0x2b8), ecx=a, args=(target,))
         port = p.probe_rf_range(self.ports[a], self.ports[target] if target else None)
         if answer != port:
             raise Fail(f'{w}: answer: original {answer}, port {port}')
@@ -211,11 +206,7 @@ class RefitDirect(Refit):
         slot = o.alloc(4)
         o.write(slot, struct.pack('<f', used0))
         bits = struct.unpack('<I', struct.pack('<f', points))[0]
-        real = o.stubs.pop(CALC_OPTIMAL_RANGE)  # (DoRefit runs the real calcOptimalRange, as in the world test)
-        try:
-            answer = self.call(DO_REFIT, args=(m, bits, slot, ammo_only))
-        finally:
-            o.stubs[CALC_OPTIMAL_RANGE] = real
+        answer = self.call(DO_REFIT, args=(m, bits, slot, ammo_only))
         used = ctypes.c_float(used0)
         port = p.probe_rf_do_refit(self.ports[m], points, ctypes.byref(used), ammo_only)
         if answer != port:

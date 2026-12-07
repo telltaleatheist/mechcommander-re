@@ -264,7 +264,7 @@ next time, and its Assert on the pilot's missing unit, counted on the port's sid
    has moved more than 50 from where it was, else, when that unit is its target, fights as above.
 
 The weapon counts read the status cells as `calcWeaponsStatus` wrote them; past +0x46c they read 0 (docs/fixes.md).
-`calcOptimalRange` goes through `warriorHooks.calcOptimalRange`, its answer now returned.
+`calcOptimalRange` is the unit's own (slot 0x2b8), its answer returned (MC1-194 removed the hook that stood in).
 
 Tests: `test_mover_paths.py`'s `trees` rounds run `updateActions` (both trees) for one to eight turns with the clock
 moving on, the current order (none, a move, a way path, 0xb, a withdrawal, an attack on a unit or a point, a ram)
@@ -273,7 +273,8 @@ cells and count, the move goal (none, a place, a unit that moved or not), the ti
 and pursue flags and the range times drawn; now and then the unit is put inside its fire band (its optimal range set
 to the distance, give or take the band), a bridge is put under it or on its path's next steps (on tiles in an area:
 on one in none the original reads before the area table, the FIX (A) above), the target is destroyed or disabled or
-isn't a mover, and the range is freshly worked out (`calcOptimalRange`'s stand-in answering 1 on both sides). A third
+isn't a mover, and the unit's old range (+0x14c) is set to 0 or NaN now and then, so the real `calcOptimalRange`
+(run on both sides) answers both unchanged and changed. A third
 of the turns set up a fight in the band (a fight's order, pursuing, the movement time come, no goal or the target as
 it stood). The unit's class is drawn each turn from 2, 3 and 8 (3 only with no refit partner: an order carried out for a
 class 3 unit with one clears a ground vehicle's +0x8cc, `0x006c6061`, past a plain mover's bytes), and now and then
@@ -297,9 +298,6 @@ The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
 - `addSalvageString` and `refreshWindow` (`tacticalMapHooks`, `TacticalMap::AddSalvageString` `0x00745830` and the
   tactical map window's redraw, vtable +0x40): the salvage list's text and window (hooked until the interface is
   ported);
-- `calcOptimalRange`, `Mover::calcOptimalRange` `0x0068bc40` (slot 0x2b8): the attack orders and the movement tree
-  work out the unit's fire range for the target; the default is the unit's own (its answer, 1 when the range
-  changed), and the differential tests stand in for it on both sides (0);
 - MPlayer's commanders' table (+0xc4, `networkCommanderMover`, for `getGroup`), read flat as the original reads it:
   commander × 12 + index, so a point pilot's index of 12 to 14 names the next commander's movers (MC1-152). The network game itself is the real `MultiPlayer`
   (`events.MPlayer`, `0x007a9e2c`): a network game when it is set, the server when its +0x2e8 is, and the roster's movers
@@ -754,7 +752,7 @@ Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` 
   (the jump flag at +0x8b4) is handed to the port's hook as the test reads it. The test's units are classes 4, 8 and
   9 on Mover's vtable, so the refit's end for classes 3 and 0x1b and `execute` 0x10's carrier branch aren't driven
   there: `test_refit.py` drives them (below).
-  `calcOptimalRange` is stubbed on both sides (log entry 60). `Mover::playMessage` is called on a unit with a pilot
+  The real `calcOptimalRange` runs on both sides. `Mover::playMessage` is called on a unit with a pilot
   or none. The test prints each code's answers. `execute` and `status` also run for real inside every other step
   (`clearCurTacOrder`, the orders), so each test pilot drives a unit as in play, and the original's stack bytes in
   its kept orders are copied to the port's after every step.
@@ -786,7 +784,7 @@ Each is a row in `docs/fixes.md` and guarded in `tests/test_warrior_bounds.cpp` 
     map's salvage list at random. Each step runs `execute` or `status` for one of codes 0x15 to 0x19 and 0x10
     (an elemental in a carrier) on a unit and targets of the right classes, with the partners pointing at each other,
     at none or half; a capture is often stood beside its target. The real `calcOptimalRange`, `AddSalvage` and the
-    leaf functions run on the original side; `ActivateMech` and `AddSalvageString` are stood in the same on both
+    leaf functions run on both sides; `ActivateMech` and `AddSalvageString` are stood in the same on both
     sides and counted. Compared after each step: the answer and message, every mover and building image and tail,
     bodies, armor and ammo, the salvage list and its hooks' calls, the logs and the heaps. It prints which of the
     functions it reached. States the original does not survive (a null target, a unit with no pilot, a target with no

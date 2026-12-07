@@ -34,7 +34,6 @@ from test_move import OM_ADD, OM_REMOVE  # noqa: E402
 from test_mover import ADD_SALVAGE, HEAP_FREE, HEAP_MALLOC, VT_MOVER  # noqa: E402
 from test_gameobj import CLAN_LIST, IS_LIST, CAPTURE_RANGE  # noqa: E402
 from test_mover_paths import MoverPaths, ORDERS, PILOT_VEHICLE  # noqa: E402
-from warrior import CALC_OPTIMAL_RANGE  # noqa: E402
 from test_teams import FATAL  # noqa: E402
 from test_wchunk import FILE_CTOR, FILE_DELETE, FILE_DTOR, FILE_NEW, FILE_WRITE_STRING  # noqa: E402
 
@@ -753,9 +752,6 @@ class Refit(MoverPaths):
         self.count(f'{self.carry_fn} {code:#x}')
         if os.environ.get('REFIT_TRACE'):
             print(w, [(hex(t), self.kinds[t]) for t in self.carry_pool], flush=True)
-        # (DoRefit calls Mover::calcOptimalRange itself: the real one runs here, not the pilots' test's logging stand-in;
-        # code 0x10's TacticalOrder::optimalRange is the hook, which the stand-in answers)
-        real = o.stubs.pop(CALC_OPTIMAL_RANGE) if code != 0x10 else None
         # (the real AddSalvage runs too: the list starts empty, one entry, a listed object, or full)
         salv = o.stubs.pop(ADD_SALVAGE)
         placed = [t for t in list(self.mine) + list(self.buildings) if self.kinds.get(t) in (MECH, VEHICLE, TREE, BUILDING)]
@@ -817,8 +813,6 @@ class Refit(MoverPaths):
                 self.mplayer = 0
                 p.probe_rf_network(0)
             o.stubs[ADD_SALVAGE] = salv
-            if real is not None:
-                o.stubs[CALC_OPTIMAL_RANGE] = real
 
     ORDER_CALLS = {'orderRefit': (0x006aa4a0, 73), 'orderGetFixed': (0x006aa630, 74),
                    'orderLoadIntoCarrier': (0x006aa800, 75), 'orderDeployElementals': (0x006aa9a0, 76),

@@ -441,19 +441,13 @@ PROBE Radio* probe_mw_radio(MechWarrior* p, int32_t make) {
 PROBE SortList* probe_mw_sort_list() { return MechWarrior::sortList; }
 PROBE void probe_mw_set_sort_list(SortList* s) { MechWarrior::sortList = s; }
 
-namespace {
-int32_t rangeAnswer = 0;
-}  // namespace
 // ---- The hooks, logged in probe_gameobj's log: 57 Mover::addRadioChunk (vehicle, message), 60
 // Mover::calcOptimalRange (vehicle, target). The unit's jump and an elemental's carrier (TacticalOrder::status,
 // codes 5 and 0x10) answer what the test read from the original's memory; the part 2e orders and the refit's end
 // stay unset (the test gives none).
-// calcOptimalRange's answer (1: the range changed), as the test's stand-in for the original's gives.
-PROBE void probe_mw_range_answer(int32_t answer) { rangeAnswer = answer; }
 PROBE void probe_mw_hooks() {
   WarriorHooks& h = warriorHooks;
   h = WarriorHooks{};
-  h.calcOptimalRange = [](Mover* v, GameObject* t) { return log({60, w(v), w(t)}), rangeAnswer; };
   h.jumpLanded = [](Mover*) { return jumpAnswer; };
   h.addRadioChunk = [](Mover* v, int32_t message) { log({57, w(v), uint32_t(message)}); };
   h.objectAttacked = [](int32_t partId) { log({61, uint32_t(partId)}); };

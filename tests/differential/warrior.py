@@ -39,8 +39,7 @@ TAC_ORDER_QUEUE, TAC_ORDER_QUEUE_POS, IN_COMBAT = 0x007e4960, 0x007f04f4, 0x007f
 MPLAYER, USE_SOUND = 0x007a9e2c, 0x007a5460
 PILOT_QUEUE, PILOT_QUEUED, PILOT_LAST_TARGET, PILOT_RADIO = 0xd84, 0xd80, 0x1e28, 0x1e4c
 NUM_GLOBALS = 22  # probe_mw_globals' ints
-# Stood in for: Mover::addRadioChunk (57), Mover::calcOptimalRange (60: the unit and the target; Mover's weapons,
-# not ported), the CRT's __assert (said nothing: the port's goes to stderr). TacticalOrder's execute and status run
+# Stood in for: Mover::addRadioChunk (57), the CRT's __assert (said nothing: the port's goes to stderr). TacticalOrder's execute and status run
 # for real on both sides (MC1-100).
 ADD_RADIO_CHUNK, CALC_OPTIMAL_RANGE, ASSERT = 0x00687bb0, 0x0068bc40, 0x00761671
 # InterfaceObject::ObjectAttacked (theInterface, a part id), MultiPlayer::addPilotKillStat (the unit, its kill class).
@@ -79,7 +78,6 @@ class Pilots:
             # (self.log looked up at each call: the test swaps in a fresh list after each comparison)
             o.stub_function(addr, lambda o: self.log.append(entry(o)) or (answer(o) if answer else 0), pop)
 
-        stub(CALC_OPTIMAL_RANGE, lambda o: (60, o.ecx, o.arg(0)), 4)
         stub(ADD_RADIO_CHUNK, lambda o: (57, o.ecx, o.arg(1)), 8)
         stub(OBJECT_ATTACKED, lambda o: (61, o.arg(0)), 4)
         stub(ADD_KILL_STAT, lambda o: (62, o.arg(0), o.arg(1)), 8)
@@ -146,8 +144,6 @@ class Pilots:
         k, m = c[0], 0xffffffff
         if k in PILOT_ENTRIES:
             return (k, self.name(c[1])) + tuple(x & m for x in c[2:])
-        if k == 60:
-            return (60, self.name(c[1]), self.name(c[2]))
         if k == 59:
             return (59,)
         if k == 61:

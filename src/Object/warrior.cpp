@@ -49,10 +49,6 @@
 
 WarriorHooks warriorHooks;
 
-int32_t vehicleCalcOptimalRange(Mover* vehicle, GameObject* target) {
-  return vehicle->calcOptimalRange(target);  // 0x0068bc40, vtable +0x2b8
-}
-
 int32_t MechWarrior::numWarriors = 0;         // 0x007f04e4
 SortList* MechWarrior::sortList = nullptr;   // 0x007f04ec
 
@@ -2176,7 +2172,7 @@ int32_t MechWarrior::rangeRethought(Mover* unit, GameObject* target) {
   float rangeTime;
   std::memcpy(&rangeTime, &unit->field1b8, 4);
   if (!x87Below(rangeTime, static_cast<Mover*>(target)->effectivenessTime)) return 0;  // +0x1b8, +0x1b4
-  return warriorHooks.calcOptimalRange(unit, nullptr) != 0 ? 1 : 0;  // +0x2b8
+  return unit->calcOptimalRange(nullptr) != 0 ? 1 : 0;  // +0x2b8
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006a5c70 ?movementDecisionTree@MechWarrior@@QAEHXZ (MechWarrior::movementDecisionTree)
@@ -2903,7 +2899,7 @@ bool timeCome(TacticalOrder& order) {
 // The attack orders' fire range, worked out by the unit for the target (none for a point).
 // FIX (A): no unit, nothing worked out (the original calls the unit's calcOptimalRange through address 0).
 void optimalRange(Mover* vehicle, GameObject* target) {
-  if (vehicle != nullptr && warriorHooks.calcOptimalRange) warriorHooks.calcOptimalRange(vehicle, target);
+  if (vehicle != nullptr) vehicle->calcOptimalRange(target);  // +0x2b8
 }
 
 // The attack orders' last word: 0x20 the target disabled (+0x10c), 0x10 pursue it (+0x108).

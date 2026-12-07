@@ -26,6 +26,7 @@
 #include "Object/wchunk.h"
 #include "Object/mover.h"
 #include "Object/objque.h"
+#include "Object/Sortlist.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
@@ -51,6 +52,7 @@ std::string reports;
 // ignored, and none of the managers, teams or hooks until a test sets them.
 struct World {
   UserHeap cache, sys;
+  SortList* sorts = new SortList;  // Mover::sortList (Mover::destroy deletes it with the last mover)
   UserHeap* savedCache = objectCache;
   UserHeap* savedSystem = systemHeap;
   ScenarioMap* savedMap = GameMap;
@@ -95,11 +97,11 @@ struct World {
     objectCache = &cache;
     systemHeap = &sys;
     warriorHooks = WarriorHooks{};
-    warriorHooks.calcOptimalRange = [](Mover*, GameObject*) { return 0; };
     moveHooks = MoveHooks{};
     sensorSystemManager = nullptr, potentialContactManager = nullptr;
     PathManager = nullptr, PathFindMap = nullptr, GlobalMoveMap = nullptr;
-    Mover::numMovers = 1, Mover::sortList = nullptr;
+    Mover::numMovers = 1, Mover::sortList = sorts;
+    EXPECT(sorts->init(0x64) == 0);
     Terrain::verticesBlockSide = 20, Terrain::blocksMapSide = 6, Terrain::metersPerVertex = 128.0f;
     Terrain::OneOvermetersPerVertex = 1.0f / 128.0f, Terrain::metersPerVertexDivMAPCELL_DIM = 128.0f / 3.0f;
     Terrain::metersMapSide = 120.0f * 128.0f;
@@ -109,6 +111,7 @@ struct World {
     GameMap = map;
   }
   ~World() {
+    if (Mover::sortList == sorts) delete sorts;  // (its list in cache, gone with it)
     map->destroy();
     delete map;
     GameMap = savedMap;
@@ -803,8 +806,6 @@ TEST(warrior_execute_and_status_without_a_unit) {
   EXPECT(t.fieldf8 == 1 && t.attackRange == -1 && t.field108 == 1);
   // The attacks (0x10 at a unit, 0x11 at a point) work out no fire range with no unit: the original called the
   // unit's calcOptimalRange through address 0.
-  static int32_t ranged = 0;
-  warriorHooks.calcOptimalRange = [](Mover*, GameObject*) { return ++ranged, 0; };
   for (const int32_t code : {0x10, 0x11}) {
     t.init();
     t.init(1, code, 0);
@@ -814,7 +815,6 @@ TEST(warrior_execute_and_status_without_a_unit) {
     t.execute(p.w, &message);
     EXPECT(message == -1);
   }
-  EXPECT(ranged == 0);
   const int32_t codes[] = {2, 3, 5, 0x14};
   const int32_t answers[] = {1, 1, 0, 0};
   for (int i = 0; i < 4; ++i) {
