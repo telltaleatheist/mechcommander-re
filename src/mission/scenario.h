@@ -59,9 +59,12 @@ constexpr int32_t SCENARIO_BAD_INDEX = int32_t(0xfaaf000c);
 constexpr int32_t SCENARIO_MAX_OBJECTIVES = 9;
 
 // What Scenario reads of the world that isn't ported: the network game (MPlayer, 0x007a9e2c) and the clock.
+// The global scenario's (events.scenario, 0x00809404) pilots: +0x218 and +0x214, the hook's default.
+MechWarrior** scenarioWarriors(int32_t* count);
+
 struct ScenarioHooks {
   // +0x218, +0x214
-  MechWarrior** (*warriors)(int32_t* count) = nullptr;  // reads Scenario +0x218, +0x214
+  MechWarrior** (*warriors)(int32_t* count) = ::scenarioWarriors;  // reads Scenario +0x218, +0x214
   uint32_t (*timeGetTime)() = nullptr;            // __imp__timeGetTime (0x0077a304)
   void (*processReceiveList)() = nullptr;         // MultiPlayer::processReceiveList (0x006065e0)
   void (*updateClients)() = nullptr;              // MultiPlayer::updateClients (0x00608510)
@@ -98,6 +101,7 @@ class Scenario {
   Palette* savedPalette = nullptr;     // +0x210 the palette held while the mission's is up
   int32_t numWarriors = 0;             // +0x214
   MechWarrior** warriors = nullptr;    // +0x218 (read from index 1)
+  int32_t numParts = 0;                // +0x220
   ScenarioPart* parts = nullptr;       // +0x224
   int32_t numAreas = 0;                // +0x230
   ScenarioArea* areas = nullptr;       // +0x234

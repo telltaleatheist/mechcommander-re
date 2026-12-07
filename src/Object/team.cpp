@@ -11,6 +11,9 @@
 #include "Object/cmponent.h"
 #include "Object/contact.h"
 #include "Object/gameobj.h"
+#include "Object/mover.h"
+#include "Object/warrior.h"
+#include "mission/scenario.h"
 #include "Object/wchunk.h"
 #include "Sound/soundsys.h"
 #include "ai/move.h"
@@ -25,6 +28,16 @@ Team* innerSphereTeam = nullptr;     // 0x007e4940
 Team* homeTeam = nullptr;            // 0x007e4944
 Team* TeamTable[3] = {};             // 0x007e4948
 SortList* ContactSortList = nullptr;  // 0x007e4954
+
+GameObject* pilotLastTarget(MechWarrior* pilot) { return pilot->getLastTarget(); }  // 0x006a3180
+GameObject* partIdMover(int32_t partId) { return getMoverFromPartId(partId); }  // 0x00684880
+uint32_t scenarioParts(void* scenario) { return uint32_t(static_cast<Scenario*>(scenario)->numParts); }  // +0x220
+GameObject* scenarioPartObjectOf(void* scenario, uint32_t part) {
+  return static_cast<Scenario*>(scenario)->parts[part].object;  // +0x224, 0x58 each, the record's +0
+}
+int8_t scenarioPartTeamOf(void* scenario, uint32_t part) {
+  return static_cast<Scenario*>(scenario)->parts[part].team;  // the record's +0x31
+}
 
 namespace {
 bool isMover(const GameObject* object) {

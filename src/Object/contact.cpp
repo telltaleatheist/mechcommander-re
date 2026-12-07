@@ -10,11 +10,21 @@
 #include "Object/Sortlist.h"
 #include "Object/cmponent.h"
 #include "Object/gameobj.h"
+#include "Object/mover.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
 #include "gui/events.h"
 
 ContactHooks contactHooks;
+
+uint8_t moverSensorSlot(GameObject* mover) { return static_cast<Mover*>(mover)->field134[3]; }  // +0x137
+uint8_t moverEcmSlot(GameObject* mover) { return static_cast<Mover*>(mover)->field139; }  // +0x139
+int32_t moverSlotBroken(GameObject* mover, uint8_t slot) {
+  return static_cast<Mover*>(mover)->inventory[slot].broken;  // +0x114, the slot's +4
+}
+uint8_t moverSlotMasterId(GameObject* mover, uint8_t slot) {
+  return static_cast<Mover*>(mover)->inventory[slot].masterId;  // the slot's +0
+}
 
 PotentialContactManager* potentialContactManager = nullptr;  // 0x007dd0b0
 SensorSystemManager* sensorSystemManager = nullptr;          // 0x007dd0b4

@@ -19,12 +19,14 @@
 #include "Object/control.h"
 #include "Object/elemntl.h"
 #include "Object/group.h"
+#include "Object/gvehicl.h"
 #include "Object/mech.h"
 #include "Object/mechctrl.h"
 #include "Object/mechdyn.h"
 #include "Object/mover.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
+#include "Object/team.h"
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
@@ -788,4 +790,51 @@ TEST(mechupdate_footprint_and_hot_spot_past_the_type_tables) {
   EXPECT(empty.x == 30.0f && empty.y == 40.0f && empty.z == 5.0f);
   t.type.hotSpotTable = nullptr, t.type.numFramesPerHotSpot = nullptr, t.type.hotSpots = nullptr;
   deleteMech(m);
+}
+
+// MC1-174. The hooks that stand for the mover's, pilot's and scenario's own fields default to reading them: the
+// contact slots, the group and local id, the mech's +0x8d0..+0x8e8, the scenario's pilots and part records.
+TEST(hook_defaults_read_the_mover_and_scenario) {
+  World world;
+  Type t;
+  BattleMech* m = newMech(&t.type);
+  MoverInventoryItem items[3];
+  items[1].broken = 1, items[2].masterId = 7;
+  m->inventory = items;
+  m->field134[3] = 2, m->field139 = 1;
+  m->group = reinterpret_cast<MoverGroup*>(0x1000);
+  EXPECT(ContactHooks{}.sensorSlot == moverSensorSlot && ContactHooks{}.ecmSlot == moverEcmSlot);
+  EXPECT(ContactHooks{}.slotBroken == moverSlotBroken && ContactHooks{}.slotMasterId == moverSlotMasterId);
+  EXPECT(MoverGroupHooks{}.moverGroup == moverOwnGroup && MoverGroupHooks{}.setLocalMoverId == setMoverLocalId);
+  EXPECT(TeamHooks{}.lastTarget == pilotLastTarget && TeamHooks{}.moverFromPartId == partIdMover);
+  EXPECT(MoverHooks{}.field == mechField && MoverHooks{}.call == mechCall);
+  EXPECT(WarriorHooks{}.calcOptimalRange == vehicleCalcOptimalRange);
+  EXPECT(moverSensorSlot(m) == 2 && moverEcmSlot(m) == 1);
+  EXPECT(moverSlotBroken(m, 1) == 1 && moverSlotBroken(m, 0) == 0 && moverSlotMasterId(m, 2) == 7);
+  EXPECT(moverOwnGroup(m) == m->group);
+  setMoverLocalId(m, 5);
+  EXPECT(m->localMoverId == 5);
+  GroundVehicle* gv = ::new GroundVehicle;
+  setMechField(gv, 0x8d0, 3), setMechFieldFloat(gv, 0x8e0, 1.5f), mechCall(gv, 0x374, 0);
+  EXPECT(mechField(gv, 0x8d0) == 0 && mechField(gv, 0x8d4) == 0 && mechFieldFloat(gv, 0x8e0) == 0.0f);
+  EXPECT(gv->mineSweeper == 0 && gv->field8d4 == -1.0f);
+  ::delete gv;
+
+  Scenario* const saved = events.scenario;
+  events.scenario = nullptr;
+  int32_t count = -1;
+  EXPECT(scenarioWarriors(&count) == nullptr && count == 0);
+  Scenario scenario;
+  MechWarrior* pilots[2] = {};
+  scenario.numWarriors = 2, scenario.warriors = pilots;
+  scenario.numParts = 2;
+  ScenarioPart parts[3] = {};
+  parts[2].object = m, parts[2].team = 1;
+  scenario.parts = parts;
+  events.scenario = &scenario;
+  EXPECT(scenarioWarriors(&count) == pilots && count == 2);
+  EXPECT(scenarioParts(&scenario) == 2 && scenarioPartObjectOf(&scenario, 2) == m && scenarioPartTeamOf(&scenario, 2) == 1);
+  events.scenario = saved;
+  m->inventory = nullptr;
+  m->group = nullptr;
 }

@@ -90,6 +90,18 @@ struct World {
     TeamTable[0] = TeamTable[1] = TeamTable[2] = nullptr;
     clanTeam = innerSphereTeam = alliedTeam = homeTeam = nullptr;
     teamHooks = TeamHooks{}, contactHooks = ContactHooks{}, groupHooks = MoverGroupHooks{};
+    // (the units here are stand-ins: no inventory, group or pilot to read)
+    teamHooks.moverFromPartId = [](int32_t) -> GameObject* { return nullptr; };
+    teamHooks.lastTarget = [](MechWarrior*) -> GameObject* { return nullptr; };
+    teamHooks.scenarioPartCount = [](void*) -> uint32_t { return 0; };
+    teamHooks.scenarioPartObject = [](void*, uint32_t) -> GameObject* { return nullptr; };
+    teamHooks.scenarioPartTeam = [](void*, uint32_t) -> int8_t { return 0; };
+    contactHooks.sensorSlot = [](GameObject*) -> uint8_t { return 0xff; };
+    contactHooks.ecmSlot = [](GameObject*) -> uint8_t { return 0xff; };
+    contactHooks.slotBroken = [](GameObject*, uint8_t) -> int32_t { return 0; };
+    contactHooks.slotMasterId = [](GameObject*, uint8_t) -> uint8_t { return 0; };
+    groupHooks.moverGroup = [](GameObject*) -> MoverGroup* { return nullptr; };
+    groupHooks.setLocalMoverId = [](GameObject*, int32_t) {};
     MasterComponentList = nullptr, NumMasterComponents = 0;
     SensorSystem::numSensors = 0, SensorSystem::sortList = nullptr, ContactSortList = nullptr;
     GameMap = nullptr;

@@ -95,6 +95,7 @@ struct World {
     objectCache = &cache;
     systemHeap = &sys;
     warriorHooks = WarriorHooks{};
+    warriorHooks.calcOptimalRange = [](Mover*, GameObject*) {};
     moveHooks = MoveHooks{};
     sensorSystemManager = nullptr, potentialContactManager = nullptr;
     PathManager = nullptr, PathFindMap = nullptr, GlobalMoveMap = nullptr;

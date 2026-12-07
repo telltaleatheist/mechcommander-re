@@ -74,6 +74,14 @@ float* mechFloat(BattleMech* m, int32_t offset) {
 }
 }  // namespace
 
+// FIX (A): docs/fixes.md (the mover field hooks). Only a BattleMech reaches them (MechAIControl::update 0x0064db20,
+// MechNetControl::update 0x0068cf30, MechDynamics::update 0x00683980); the hook sees any other mover.
+int32_t mechField(GameObject*, int32_t) { return 0; }
+void setMechField(GameObject*, int32_t, int32_t) {}
+float mechFieldFloat(GameObject*, int32_t) { return 0.0f; }
+void setMechFieldFloat(GameObject*, int32_t, float) {}
+void mechCall(GameObject*, int32_t, int32_t) {}
+
 int32_t moverField(GameObject* mover, int32_t offset) {
   if (auto* m = dynamic_cast<BattleMech*>(mover)) return *mechInt(m, offset);
   return moverHooks.field(mover, offset);

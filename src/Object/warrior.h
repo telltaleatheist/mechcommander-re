@@ -216,13 +216,16 @@ struct _MoveOrders {
 // What the pilot reaches that later stories port (the unit classes' own fields and Mover's weapons; the network game,
 // MPlayer 0x007a9e2c, and the unit's radio chunk): hooks.
 // Unset, each does nothing and answers 0 or none, but where it says otherwise (docs/pilots.md lists them).
+// The unit's own calcOptimalRange (vtable +0x2b8), the hook's default.
+void vehicleCalcOptimalRange(Mover* vehicle, GameObject* target);
+
 struct WarriorHooks {
   // Status of a jump to an object (code 5): the unit's own jump word (+0x8b4: BattleMech's, Elemental's,
   // GroundVehicle's) set, and its appearance's +0xec (MechActor::jumping) clear (MC1-108).
   int32_t (*jumpLanded)(Mover* vehicle) = nullptr;  // reads Mover +0x8b4
   // Mover::calcOptimalRange(target) (0x0068bc40, slot 0x2b8): the unit's fire range for the target (Mover's weapons,
   // not cut yet).
-  void (*calcOptimalRange)(Mover* vehicle, GameObject* target) = nullptr;
+  void (*calcOptimalRange)(Mover* vehicle, GameObject* target) = ::vehicleCalcOptimalRange;
   // MPlayer's +0xc4 table (12 movers for each commander).
   // Mover::addRadioChunk(0, message) (0x00687bb0) on the pilot's unit: the message sent to the other machines.
   // When Mover::addRadioChunk is ported, the call passes the original's (0, uint8_t(message)).

@@ -51,15 +51,23 @@ class MechWarrior;
 
 // FIX (A): the original reads and writes the mech's fields and calls the mover's own virtual functions and the
 // pilot's directly. docs/objects.md, "Control".
+// A mech's own fields at their original offsets (+0x8d0, +0x8d4, +0x8e0, +0x8e4, +0x8e8) and its netUpdateMovement
+// (slot 0x374, 0x0067a990), the hooks' defaults.
+int32_t mechField(GameObject* mover, int32_t offset);
+void setMechField(GameObject* mover, int32_t offset, int32_t value);
+float mechFieldFloat(GameObject* mover, int32_t offset);
+void setMechFieldFloat(GameObject* mover, int32_t offset, float value);
+void mechCall(GameObject* mover, int32_t slot, int32_t arg);
+
 struct MoverHooks {
   // A mech's field at its original offset (+0x8d0, +0x8d4, an int), and setting one.
-  int32_t (*field)(GameObject* mover, int32_t offset) = nullptr;  // reads BattleMech +0x8d0, +0x8d4
-  void (*setField)(GameObject* mover, int32_t offset, int32_t value) = nullptr;  // reads BattleMech +0x8d0, +0x8d4 (set)
+  int32_t (*field)(GameObject* mover, int32_t offset) = ::mechField;  // reads BattleMech +0x8d0, +0x8d4
+  void (*setField)(GameObject* mover, int32_t offset, int32_t value) = ::setMechField;  // reads BattleMech +0x8d0, +0x8d4 (set)
   // A mech's float at its original offset (+0x8e0, +0x8e4, +0x8e8), and setting one.
-  float (*fieldFloat)(GameObject* mover, int32_t offset) = nullptr;  // reads BattleMech +0x8e0, +0x8e4, +0x8e8
-  void (*setFieldFloat)(GameObject* mover, int32_t offset, float value) = nullptr;  // reads BattleMech +0x8e0, +0x8e4, +0x8e8 (set)
+  float (*fieldFloat)(GameObject* mover, int32_t offset) = ::mechFieldFloat;  // reads BattleMech +0x8e0, +0x8e4, +0x8e8
+  void (*setFieldFloat)(GameObject* mover, int32_t offset, float value) = ::setMechFieldFloat;  // reads BattleMech +0x8e0, +0x8e4, +0x8e8 (set)
   // +0x374 (0x0067a990).
-  void (*call)(GameObject* mover, int32_t slot, int32_t arg) = nullptr;
+  void (*call)(GameObject* mover, int32_t slot, int32_t arg) = ::mechCall;
   // The pilot's mainDecisionTree (0x006a7690).
   void (*mainDecisionTree)(MechWarrior* pilot) = nullptr;
 };

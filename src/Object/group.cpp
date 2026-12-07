@@ -1,11 +1,15 @@
 // object\group: a group of movers (the original's L:\mcx\Object\group.cpp; only its memory so far). docs/teams.md.
 #include "Object/group.h"
 #include "Object/gameobj.h"
+#include "Object/mover.h"
 #include "Object/warrior.h"
 
 #include "Lib/Heap.h"
 
 MoverGroupHooks groupHooks;
+
+MoverGroup* moverOwnGroup(GameObject* mover) { return static_cast<Mover*>(mover)->group; }  // +0x188
+void setMoverLocalId(GameObject* mover, int32_t id) { static_cast<Mover*>(mover)->localMoverId = id; }  // +0x1d8
 
 void* MoverGroup::operator new(size_t size) noexcept {
   return systemHeap != nullptr ? heapObjectNew(systemHeap, size, 0x44) : nullptr;  // FIX (A): no heap, none

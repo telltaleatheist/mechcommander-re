@@ -128,6 +128,11 @@ int32_t Scenario::render(aObject* window) {
   return 0;
 }
 
+MechWarrior** scenarioWarriors(int32_t* count) {
+  *count = events.scenario != nullptr ? events.scenario->numWarriors : 0;  // +0x214, FIX (A): no mission
+  return events.scenario != nullptr ? events.scenario->warriors : nullptr;  // +0x218
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x007368b0 ?run@Scenario@@QAEJXZ (Scenario::run)
 int32_t Scenario::run() {
   const bool network = events.MPlayer != nullptr;

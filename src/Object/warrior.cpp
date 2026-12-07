@@ -49,6 +49,10 @@
 
 WarriorHooks warriorHooks;
 
+void vehicleCalcOptimalRange(Mover* vehicle, GameObject* target) {
+  vehicle->calcOptimalRange(target);  // 0x0068bc40, vtable +0x2b8
+}
+
 int32_t MechWarrior::numWarriors = 0;         // 0x007f04e4
 SortList* MechWarrior::sortList = nullptr;   // 0x007f04ec
 
