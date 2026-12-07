@@ -270,6 +270,7 @@ add_executable(mcgtests
   tests/test_gvehicles_bounds.cpp
   tests/test_mechs_bounds.cpp
   tests/test_mechmove_bounds.cpp
+  tests/test_mechrender_bounds.cpp
   tests/test_gvmove_bounds.cpp
   tests/test_gvnet_bounds.cpp
   tests/test_gvupdate_bounds.cpp

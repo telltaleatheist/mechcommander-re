@@ -59,7 +59,7 @@ Checked against the original in `tests/differential/test_refit_direct.py` (the t
   in steps of 11.25 degrees) and the small slots (`isCrippled`, `getWeaponHeat`, `canMove`, `canJump`,
   `canPowerUp`, `getIfaceName`).
 - Not here: `hitInventoryItem` (`0x0067e800`, MC1-133; until then `battleMechHooks.hitInventoryItem`, else 0) and
-  the status window (`closeStatusWindow` `0x00682a20` and `MechStatusWindow`, MC1-131).
+  the status window (below, "Drawn").
 
 Checked against the original in `tests/differential/test_mechs.py` (every BattleMechType packet, the disc's 89
 profiles and the test's, write's file byte for byte) and `tests/test_mechs_bounds.cpp` (the guards).
@@ -255,8 +255,8 @@ The pilot is read three times for nothing (its order's +0xa48, a ram, `0x0067b96
 
 Gaps this turn reached and filled: `MechDynamics::update` and the AI's and network's controls read the mech's
 +0x8d0..+0x8e8 through `moverHooks` (unset in the game); `MechActor::update` and `render` read the torso, arms, fall,
-pilot and jump heights through a stand-in's layout. Each now reads the BattleMech's own fields (docs/objects.md, "Control"; docs/appearance.md). Still hooks: `onScreen`
-(`0x0067afd0`, MC1-131), `Jet::update` (`0x00672b20`), `RemoveMech`.
+pilot and jump heights through a stand-in's layout. Each now reads the BattleMech's own fields (docs/objects.md, "Control"; docs/appearance.md). Still hooks:
+`Jet::update` (`0x00672b20`), `RemoveMech`. (`onScreen` was one until MC1-131 ported it.)
 
 Checked against the original in `tests/differential/test_mechupdate.py` (`diff_mechupdate`, about 3 minutes) on
 `test_mechmove.py`'s world: 3000 rounds each draw a walker's state and what update reads (its docstring lists
@@ -265,3 +265,68 @@ reports, the craters, the block list, the pieces thrown, the smoke and what it s
 are reached; the 12 it can't reach are listed in the test (a footprint's angle is a multiple of 40, never 45; an
 unflipped actor's facing is never below 0; a second look at the flip taken only when it is 0). The guards are in
 `tests/test_mechmove_bounds.cpp`'s `mechupdate_` tests.
+
+## Drawn (MC1-131)
+
+**`onScreen`** (`0x0067afd0`, slot +0x4c) is the elementals' (docs/elementals.md): camera 1, the screen position
+zeroed, then (camera there and on) the terrain's projection of the mech (or, with `useOldProject`, the camera's
+own projection of its offset, half scale when the camera's scale is 1), and the appearance's `recalcBounds`: seen,
+it keeps the turn (+0x60) and answers 1.
+
+**`render`** (`0x0067d6b0`, slot +0x1c), each frame:
+
+- Paused, it asks `onScreen` first. A mech on the map's edge whose pilot ejected draws nothing.
+- **Its own side** (the home team's alignment), seen this turn: awake, the actor draws (at depth -150 while jumping,
+  else 0); asleep, only when revealed, at depth 0. Asleep and not revealed, it skips its smoke and jets too.
+- **Another side:** what the home team holds of it (its contact): 1, seen, the same as its own side's awake case;
+  2, on sensors, a blip from the mission's sensor shapes by its tonnage (over 50, over 35, the rest: "mblip2",
+  "mblip4", "mblip6", or "mblip1", "mblip3", "mblip5" when the camera's scale is 1), its frame +0x78 run on by the frame's time (+0x7c:
+  past 0.067 seconds, frames at 14.93 a second, rounded); past the shape's last frame, back to 0 with sensor sound
+  0x14. A NaN tonnage takes the light blip.
+- Its smoke (the four puffs) and the two jets draw after the actor.
+- **The terrain grid** (debug, `drawTerrainGrid`): the pilot's move path asked for (an Assert " NULL move path--bad
+  thing " with none), a line (color 0xfc) between each step and the next at the ground's height.
+- **Way points:** for the home commander's selected mechs, the pilot's queued orders as markers ("mwp", frame by
+  the order's kind), joined by lines (0xeb) when the mech's +0x89c is set (as the vehicles', docs/vehicles.md).
+
+**`openStatusWindow`** (`0x00682940`, slot +0xf0) opens a `MechStatusWindow` (0x4c4 bytes, vtable `0x0077f124`) at
+the place and size asked, color 0, drawn, on the screen window, and the pilot's window 0x1e further in.
+**`closeStatusWindow`** (`0x00682a20`, slot +0xf4) closes both. **`getVitalInfo`** (`0x00682a50`, slot +0x1cc)
+answers the mover's size plus 6, but writes only the mover's record: the 6 bytes are never written.
+
+**`MechStatusWindow`**: `init` (`0x00683070`, a close button on its title bar), `handleEvent` (`0x006830c0`: message
+0xd closes it through the mech), `resize` (`0x006830f0`), `getMech` (`0x006829e0`), `draw` (`0x00683720`) and
+`display` (`0x00683110`). Both set the title "side name (callsign)" as the vehicles' window does.
+
+`display` is a debug window. It wipes the pane and writes, in the system font: "Status:" and the status's name,
+"Combat Value:" and current/most, each of the eight locations' armor and structure, the three rear plates' armor,
+"Inventory:", "Weapons:" and a line a weapon, "Misc:" and a line a part. Its `sprintf` calls don't match their
+formats, so what it prints is the words its stack holds, read in turn (`mechStatusLines` builds them the same way):
+
+- A location's line, "A(%d/%d), IS(%d/%d), %s%s", is given the armor left as a double (two words), the most armor,
+  the structure left as a double and the most structure, then the damage's name and " [CASE]" or " ". So "A(lo/hi)"
+  prints the armor double's two halves, "IS(most armor/structure's low half)", and the two %s take the structure's
+  high half and the most structure as addresses. Unless both are 0 ("(null)(null)", no structure left and none to
+  start with), the original reads memory at a number. FIX (A): nothing printed for such a word.
+- A rear plate's, "A(%d/%d)", the armor double's two halves.
+- A weapon's, "%s: [%s] ID(%d), H(%d/%d), AMMO(%d), RDY(%.2f)%s", is given the part's name, its location's short
+  name (the item's +0x14; the frame's strings indexed past their 8 names read the damage strings, then the frame's
+  other words: `init(FitIniFile)` leaves 0xff there, which reads the caller's stack), the part's number, health and
+  size, the ammo totals' three words for the ammo type's next entry (one past the last type reads past the
+  totals), readiness as a double, and " DISABLED" or " ". So "H(health/size)", "AMMO" is the next ammo type's first
+  word, "RDY" prints its next two words as a double, and the last %s takes readiness' low half as an address.
+- A part's, "%s: [%s] ID(%d), H(%d/%d)%s", takes its words as meant.
+- The status's name comes from the same frame table (Normal, Disabled, Destroyed, Starting Up, Shutting Down,
+  Shut Down, then the location labels): a status past 5 prints a label.
+
+FIX (A) for each read past our memory (docs/fixes.md): a frame index past its 28 strings reads a null word
+("(null)"); the totals' entry past the last type, a location past the mover's body or armor list and a part past
+the master list read none.
+
+Checked against the original in `tests/differential/test_mechrender.py` (`diff_mechrender`, about 2 minutes) on
+`test_mechupdate.py`'s world with `test_gvupdate.py`'s screen: 1500 rounds each draw a walker's state and the world
+render reads, run one function on both sides and compare the answer, the mech, its pilot, the logged calls and
+(render) the draw list group by group and element by element; draw and display compare the title, the pane wiped,
+and every line written, its place and text. It fails unless all 156 reachable blocks of `onScreen` and `render` are
+reached (9 more are the draw list's pool full, where the game stops first). `openStatusWindow` and the guards are
+in `tests/test_mechrender_bounds.cpp`.

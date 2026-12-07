@@ -1,7 +1,11 @@
 #pragma once
 // object\mech: a BattleMech's type (the original's L:\mcx\Object\Mech.cpp, the type). docs/objects.md.
+#include <string>
+#include <vector>
+
 #include "Object/mover.h"
 #include "Object/objtype.h"
+#include "gui/awindow.h"
 
 class aObject;
 class File;
@@ -94,11 +98,36 @@ struct BattleMechHooks {
   int32_t (*handleEjection)(BattleMech* mech) = nullptr;
   // Jet::update (0x00672b20, slot +0x18). Unset: the object's own.
   int32_t (*updateJet)(GameObject* jet) = nullptr;
-  // BattleMech::onScreen (0x0067afd0, slot +0x4c; MC1-131). Unset: BigGameObject's.
-  int32_t (*onScreen)(BattleMech* mech) = nullptr;
 };
 extern const int8_t MechStateByGesture[28];  // 0x00790bc0
 extern BattleMechHooks battleMechHooks;
+
+class BattleMech;
+
+// ---- MechStatusWindow: 0x4c4 bytes, vtable 0x0077f124. docs/mechs.md, "Drawn".
+class MechStatusWindow : public aTitleWindow {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4c4); }
+  // MCX.EXE 2.99.7.2601 @ 0x006829f0 ??_EMechStatusWindow@@UAEPAXI@Z (MechStatusWindow::`vector deleting destructor')
+  ~MechStatusWindow() override = default;
+  using aTitleWindow::init;
+  void init(int32_t x, int32_t y, int32_t w, int32_t h, BattleMech* forMech);
+  void resize(int32_t w, int32_t h) override;
+  void draw() override;
+  void handleEvent(aEvent* event) override;
+  void display() override;
+  // +0x134 MCX.EXE 2.99.7.2601 @ 0x006829e0 ?getMech@MechStatusWindow@@UAEPAVBattleMech@@XZ (MechStatusWindow::getMech)
+  virtual BattleMech* getMech() { return mech; }
+
+  BattleMech* mech = nullptr;  // +0x4c0
+};
+
+struct MechStatusLine {
+  int32_t x, y;
+  std::string text;
+};
+// 0x00683110 without the title: docs/mechs.md, "Drawn".
+std::vector<MechStatusLine> mechStatusLines(BattleMech* m);
 
 // ---- BattleMech: class 2, 0x958 bytes, vtable 0x0077ecb0. docs/mechs.md.
 class BattleMech : public Mover {
@@ -156,10 +185,11 @@ class BattleMech : public Mover {
   int32_t init(FitIniFile* file) override;  // +0x48
   // MCX.EXE 2.99.7.2601 @ 0x0067e690 ?handleFall@BattleMech@@UAEHH@Z (BattleMech::handleFall)
   int32_t handleFall(int32_t) { return 0; }  // +0x37c
-  // +0x4c 0x0067afd0 ?onScreen@BattleMech@@UAEHXZ: battleMechHooks'.
-  int32_t onScreen() override {
-    return battleMechHooks.onScreen != nullptr ? battleMechHooks.onScreen(this) : Mover::onScreen();
-  }
+  void render() override;                   // +0x1c
+  int32_t onScreen() override;              // +0x4c
+  int32_t openStatusWindow(int32_t x, int32_t y, int32_t w, int32_t h) override;  // +0xf0
+  int32_t closeStatusWindow() override;     // +0xf4
+  int32_t getVitalInfo(void* info) override;  // +0x1cc
   int32_t setControl(uint32_t controlType, uint32_t dataType, int32_t id) override;  // +0x60
   // +0xb4 MCX.EXE 2.99.7.2601 @ 0x006768c0 ?isCrippled@BattleMech@@UAEHXZ (BattleMech::isCrippled)
   int32_t isCrippled() override { return legStatus == 2 || legStatus == 3 ? 1 : 0; }

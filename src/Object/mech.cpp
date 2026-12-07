@@ -6,8 +6,23 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <new>
+#include <string>
+#include <vector>
 
 #include "Appear/apprtype.h"
+#include "Camera/camera.h"
+#include "Camera/camlist.h"
+#include "Engine/ceglist.h"
+#include "Engine/elements.h"
+#include "Object/comndr.h"
+#include "Object/team.h"
+#include "Vfx/vfx.h"
+#include "crt/fixed.h"
+#include "gui/afont.h"
+#include "gui/aobject.h"
+#include "gui/aport.h"
+#include "mission/scenario.h"
 #include "Engine/crater.h"
 #include "Object/artlry.h"
 #include "Object/collsn.h"
@@ -43,6 +58,7 @@
 #include "crt/ftol.h"
 #include "crt/x87cmp.h"
 #include "gui/aobject.h"
+#include "gui/aport.h"
 #include "gui/events.h"
 #include "main.h"
 #include "mission/scenario.h"
@@ -2582,4 +2598,373 @@ int32_t BattleMech::update() {
       jet->update();
   }
   return finish();
+}
+
+// ---- Drawn. docs/mechs.md, "Drawn".
+
+// MCX.EXE 2.99.7.2601 @ 0x0067afd0 ?onScreen@BattleMech@@UAEHXZ (BattleMech::onScreen)
+int32_t BattleMech::onScreen() {
+  Camera* const camera = cameraList != nullptr ? cameraList->findCameraFromIDNumber(1) : nullptr;  // FIX (A): no list
+  screenPos = {0.0f, 0.0f};
+  if (camera == nullptr || camera->active == 0) return 0;
+  if (useOldProject == 0) {
+    vector_2d at100{}, at50{};  // FIX (A): no terrain: the original used two uninitialized stack vectors
+    if (land != nullptr) land->projectTerrain(position, at100, at50);
+    if (camera->cameraScale == 1) {
+      screenPos.x = float(double(at50.x) - camera->screen50.x + camera->halfWidth);
+      screenPos.y = float(double(at50.y) - camera->screen50.y + camera->halfHeight);
+    } else {
+      screenPos.x = float(double(at100.x) - camera->screen100.x + camera->halfWidth);
+      screenPos.y = float(double(at100.y) - camera->screen100.y + camera->halfHeight);
+    }
+  } else {
+    const float scale = camera->cameraScale == 1 ? 0.5f : 1.0f;
+    vector_3d v{float(double(position.x) - camera->position.x), float(double(position.y) - camera->position.y),
+                float(double(position.z) - camera->position.z)};
+    v.x = v.x * scale;
+    v.y = v.y * scale;
+    v.z = v.z * scale;
+    screenPos.x = float(double(v.y) * camera->projCos + double(v.x) * camera->projCos + camera->halfWidth);
+    screenPos.y = float(((double(v.x) * camera->projSin + camera->halfHeight) - double(v.y) * camera->projSin) - v.z);
+  }
+  if (appearance != nullptr && appearance->recalcBounds(camera) != 0) {
+    windowsVisible = events.turn;
+    return 1;
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0067d6b0 ?render@BattleMech@@UAEXXZ (BattleMech::render)
+void BattleMech::render() {
+  if (events.gamePaused != 0) onScreen();
+  MechWarrior* const crew = pilot;
+  if (checkMapEdge != 0 && crew != nullptr && crew->field34 == 2) return;  // FIX (A): no pilot
+  int32_t tagged = 0;
+  auto drawn = [&](int32_t depth) {  // 0x67d736, 0x67dcd4
+    if (appearance != nullptr) appearance->render(depth);  // FIX (A): no appearance
+    for (GameObject* puff : smoke)
+      if (puff != nullptr) puff->render();
+    for (GameObject* jet : jets)
+      if (jet != nullptr) jet->render();
+  };
+  if (homeTeam != nullptr) {  // FIX (A): no home team
+    if (alignment == homeTeam->alignment) {
+      if (windowsVisible == events.turn) {
+        if (getAwake() != 0)
+          drawn(jumping != 0 ? -150 : 0);
+        else if (isRevealed() != 0)
+          drawn(0);
+      }
+    } else {
+      const int32_t contact = getContactType(homeTeam->id, tagged);
+      if (contact == 1) {
+        if (windowsVisible == events.turn) drawn(jumping != 0 ? -150 : 0);
+      } else if (contact == 2 && eye != nullptr && events.scenario != nullptr && ElementList != nullptr) {  // FIX (A)
+        const int32_t big = getTonnage() > 50.0f ? 0 : (getTonnage() > 35.0f ? 2 : 4);
+        const int32_t index = big + (eye->cameraScale == 1 ? 1 : 0);
+        static const char* const blips[6] = {"mblip2", "mblip1", "mblip4", "mblip3", "mblip6", "mblip5"};
+        uint8_t* const shape = events.scenario->sensorShapes[index];
+        if (shape != nullptr) {
+          if (VFX_shape_count(shape) <= field78) {
+            if (soundSystem != nullptr && useSound != 0) soundSystem->playDigitalSample(0x14, 1, this, 0, 1);
+            field78 = 0;
+          }
+          ElementList->openGroup(-100000, 1);
+          auto* blip = new VFXElement(shape, screenPos.x, screenPos.y, field78, 0, nullptr, 0, 1);
+          std::strcpy(blip->name, blips[index]);
+          ElementList->add(blip);
+          const double time = double(shell.frameLength) + double(field7c);
+          field7c = float(time);
+          if (time > 0.067) {
+            field78 = crt_ftol(time * 14.925373134328357 + double(field78) + 0.5);
+            field7c = 0.0f;
+          }
+        }
+      }
+    }
+  }
+  if (events.drawTerrainGrid != 0) {
+    MovePath* const path = crew != nullptr ? crew->getMovePath() : nullptr;  // FIX (A): no pilot
+    Assert(path != nullptr, 0, " NULL move path--bad thing ", nullptr);
+    // FIX (A): no path, no steps; no camera or list, nothing drawn
+    const int32_t steps = path != nullptr && eye != nullptr && ElementList != nullptr ? path->numSteps : 0;
+    const float scale = eye != nullptr && eye->cameraScale == 1 ? 0.5f : 1.0f;
+    auto project = [&](const vector_3d& at) -> vector_2d {
+      const float vx = float(double(at.x) - double(eye->position.x)) * scale;
+      const float vy = float(double(at.y) - double(eye->position.y)) * scale;
+      const float vz = float(double(at.z) - double(eye->position.z));
+      return {float(double(vy) * eye->projCos + double(vx) * eye->projCos + eye->halfWidth),
+              float(((double(vx) * eye->projSin + eye->halfHeight) - double(vy) * eye->projSin) -
+                    double(scale) * double(vz))};
+    };
+    for (int32_t i = 0; i < steps; ++i) {
+      if (i == steps - 1) continue;
+      vector_3d from = path->stepList[i].destination, to = path->stepList[i + 1].destination;
+      if (land != nullptr) {  // FIX (A): no terrain
+        from.z = land->getTerrainElevation(from);
+        to.z = land->getTerrainElevation(to);
+      }
+      const vector_2d a = project(from), b = project(to);
+      ElementList->openGroup(-100000, 1);
+      ElementList->add(new LineElement(a, b, 0xfc, nullptr, -100000, -1));
+    }
+  }
+  if (HomeCommander == nullptr || getCommanderId() != HomeCommander->getId()) return;  // FIX (A): no commander
+  if (waypointMarkers != nullptr && selected != 0 && crew != nullptr && eye != nullptr &&
+      ElementList != nullptr) {  // FIX (A): no camera or list
+    const int32_t waiting = crew->getTacOrderQueue(nullptr);
+    if (waiting > 0) {
+      // 0x67dfc6: the queue's 16 entries and the order unpacked on the 17th (as GroundVehicle::render)
+      static_assert(sizeof(QueuedTacOrder) == 0x18, "a queued order is the original's 0x18 bytes");
+      alignas(TacticalOrder) unsigned char queueFrame[sizeof(QueuedTacOrder) * PILOT_QUEUE_LEN + sizeof(TacticalOrder)];
+      TacticalOrder& order = *::new (static_cast<void*>(queueFrame + sizeof(QueuedTacOrder) * PILOT_QUEUE_LEN)) TacticalOrder;
+      order.init();
+      QueuedTacOrder* const queue = reinterpret_cast<QueuedTacOrder*>(queueFrame);
+      const int32_t count = crew->getTacOrderQueue(queue);
+      const float scale = eye->cameraScale == 1 ? 0.5f : 1.0f;
+      auto marker = [&](float x, float y, float z) -> vector_2d {
+        const float vx = float(double(x) - double(eye->position.x)) * scale;
+        const float vy = float(double(y) - double(eye->position.y)) * scale;
+        const float vz = float(double(z) - double(eye->position.z));
+        return {float(double(vx) * eye->projCos + double(vy) * eye->projCos + eye->halfWidth),
+                float(((double(vx) * eye->projSin + eye->halfHeight) - double(vy) * eye->projSin) -
+                      double(scale) * double(vz))};
+      };
+      vector_2d previous = marker(position.x, position.y, position.z);
+      const int32_t joined = field89c;
+      for (int32_t i = 0; i < count; ++i) {
+        const vector_2d at = marker(queue[i].firstWayPoint.x, queue[i].firstWayPoint.y, queue[i].firstWayPoint.z);
+        order.field130 = queue[i].packed[0];
+        order.field134 = queue[i].packed[1];
+        order.unpack();
+        int32_t frameNumber = (order.code == 4 || order.code == 5) ? 4 : int32_t(order.fieldd8) << 1;
+        if (joined != 0) {
+          ElementList->openGroup(-99999, 1);
+          ElementList->add(new LineElement(previous, at, 0xeb, nullptr, -100000, -1));
+          previous = at;
+          frameNumber += 1;
+        }
+        const int32_t bounds = int32_t(VFX_shape_bounds(waypointMarkers, frameNumber));
+        ElementList->openGroup(-100000, 1);
+        auto* mark = new VFXElement(waypointMarkers, float((bounds >> 16) / 2) + at.x,
+                                    at.y - float((bounds >> 1) & 0x7fff), frameNumber, 1, nullptr, 1, 0);
+        std::strcpy(mark->name, "mwp");
+        ElementList->add(mark);
+      }
+      order.destroy();
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00682940 ?openStatusWindow@BattleMech@@UAEJJJJJ@Z (BattleMech::openStatusWindow)
+int32_t BattleMech::openStatusWindow(int32_t x, int32_t y, int32_t w, int32_t h) {
+  auto* window = new MechStatusWindow;
+  statusWindow = window;
+  if (window != nullptr) {  // FIX (A): the interface heap full, where the original called init on 0
+    window->init(x, y, w, h, this);
+    window->setBackColor(0);
+    window->draw();
+    if (events.screenWindow != nullptr) events.screenWindow->addChild(window);  // FIX (A): no screen window
+  }
+  if (pilot != nullptr) pilot->openStatusWindow(x + 0x1e, y + 0x1e, w, h);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00682a20 ?closeStatusWindow@BattleMech@@UAEJXZ (BattleMech::closeStatusWindow)
+int32_t BattleMech::closeStatusWindow() {
+  if (pilot != nullptr) pilot->closeStatusWindow();
+  if (statusWindow != nullptr) statusWindow->destroy();  // FIX (A): none open, none destroyed
+  statusWindow = nullptr;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00682a50 ?getVitalInfo@BattleMech@@UAEJPAX@Z (BattleMech::getVitalInfo)
+int32_t BattleMech::getVitalInfo(void* info) {
+  const int32_t size = Mover::getVitalInfo(nullptr);
+  if (info != nullptr) Mover::getVitalInfo(info);
+  return size + 6;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00683070 ?init@MechStatusWindow@@QAEXJJJJPAVBattleMech@@@Z (MechStatusWindow::init)
+void MechStatusWindow::init(int32_t x, int32_t y, int32_t w, int32_t h, BattleMech* forMech) {
+  aTitleWindow::init(x, y, w, h, nullptr);
+  if (titleBar != nullptr) titleBar->showCloseButton(1);
+  mech = forMech;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006830c0 ?handleEvent@MechStatusWindow@@UAEXPAVaEvent@@@Z (MechStatusWindow::handleEvent)
+void MechStatusWindow::handleEvent(aEvent* event) {
+  if (event->type == 0xd) mech->closeStatusWindow();
+  aObject::handleEvent(event);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006830f0 ?resize@MechStatusWindow@@UAEXJJ@Z (MechStatusWindow::resize)
+void MechStatusWindow::resize(int32_t w, int32_t h) { aTitleWindow::resize(w, h); }
+
+namespace {
+
+// 0x0075f973's (sprintf's) stack words: docs/mechs.md, "Drawn".
+struct StackWord {
+  uint32_t word = 0;
+  const char* text = nullptr;
+};
+void pushDouble(std::vector<StackWord>& words, double value) {
+  uint64_t bits;
+  std::memcpy(&bits, &value, 8);
+  words.push_back({uint32_t(bits)});
+  words.push_back({uint32_t(bits >> 32)});
+}
+
+// 0x0075f973 for %s, %d and %.2f. FIX (A): a %s on a number other than 0 prints nothing.
+std::string stackFormat(const char* format, const std::vector<StackWord>& words) {
+  std::string out;
+  size_t next = 0;
+  auto take = [&]() -> StackWord { return next < words.size() ? words[next++] : StackWord{}; };
+  for (const char* c = format; *c != 0; ++c) {
+    if (*c != '%') {
+      out += *c;
+      continue;
+    }
+    if (std::strncmp(c, "%.2f", 4) == 0) {
+      const uint64_t lo = take().word, hi = take().word;
+      const uint64_t bits = lo | (hi << 32);
+      double value;
+      std::memcpy(&value, &bits, 8);
+      out += crtFixed(value, 2);
+      c += 3;
+    } else if (c[1] == 'd') {
+      out += std::to_string(int32_t(take().word));
+      ++c;
+    } else if (c[1] == 's') {
+      const StackWord w = take();
+      out += w.text != nullptr ? w.text : (w.word == 0 ? "(null)" : "");
+      ++c;
+    }
+  }
+  return out;
+}
+
+// 0x00683235..0x0068327b, 0x00683720: docs/mechs.md, "Drawn".
+std::string mechTitle(BattleMech* mech) {
+  static const char* const sides[3] = {"Clan", "Neutral", "Inner Sphere"};
+  MechWarrior* const pilot = mech->getPilot();
+  const int32_t side = mech->getAlignment();
+  // FIX (A): an alignment past -1..1 reads the stack past the original's table, a mech with no pilot reads address 4.
+  const char* sideName = side >= -1 && side <= 1 ? sides[side + 1] : sides[1];
+  const char* callsign = pilot != nullptr ? pilot->callsign : nullptr;
+  char text[0x100];
+  std::snprintf(text, sizeof text, "%s %s (%s)", sideName, mech->ifaceName != nullptr ? mech->ifaceName : "(null)",
+                callsign != nullptr ? callsign : "(null)");
+  return text;
+}
+
+// 0x00683151..0x00683212 (ebp-0x9c..-0x30).
+const char* const kFrameStrings[28] = {
+    "Normal", "Disabled", "Destroyed", "Starting Up", "Shutting Down", "Shut Down",
+    "Head:", "Center Torso:", "Left Torso:", "Right Torso:", "Left Arm:", "Right Arm:", "Left Leg:", "Right Leg:",
+    "Rear Center Torso:", "Rear Left Torso:", "Rear Right torso:",
+    "HEAD", "CTORSO", "LTORSO", "RTORSO", "LARM", "RARM", "LLEG", "RLEG",
+    "No Damage", "Partial Damage", "Destroyed"};
+constexpr uint32_t kStatusNames = 0, kLabels = 6, kRearLabels = 14, kLocations = 17, kDamage = 25;
+// FIX (A): an index past the frame's strings (0x683151: the original reads its other locals or its caller's stack) is
+// a null word.
+StackWord frameString(uint32_t base, uint32_t index) {
+  return base + index < 28 ? StackWord{1, kFrameStrings[base + index]} : StackWord{};
+}
+
+}  // namespace
+
+// 0x00683110 without the title: docs/mechs.md, "Drawn".
+std::vector<MechStatusLine> mechStatusLines(BattleMech* m) {
+  std::vector<MechStatusLine> lines;
+  auto write = [&](int32_t x, int32_t y, const std::string& text) { lines.push_back({x, y, text}); };
+  write(2, 10, "Status:");
+  write(100, 10, stackFormat("%s", {frameString(kStatusNames, uint8_t(m->status))}));
+  write(2, 0x14, "Combat Value:");
+  const int32_t most = m->getMaxCV();
+  const int32_t now = m->getCurCV();
+  write(100, 0x14, stackFormat("%d/%d", {{uint32_t(now)}, {uint32_t(most)}}));
+  auto* const armor = static_cast<MoverArmorLocation*>(m->armor);
+  // FIX (A): a location past the mover's armor or body list reads as nothing left of nothing.
+  auto armorAt = [&](int32_t i) -> MoverArmorLocation {
+    return armor != nullptr && i < int32_t(m->numArmorLocations) ? armor[i] : MoverArmorLocation{};
+  };
+  for (int32_t i = 0; i < 8; ++i) {
+    const int32_t y = 0x50 + i * 10;
+    write(2, y, kFrameStrings[kLabels + uint32_t(i)]);
+    const MoverBodyLocation body =
+        m->body != nullptr && i < int32_t(m->numBodyLocations) ? m->body[i] : MoverBodyLocation{};
+    int32_t cased;
+    std::memcpy(&cased, body.field00, sizeof cased);
+    std::vector<StackWord> words;
+    pushDouble(words, double(armorAt(i).cur));
+    words.push_back({armorAt(i).max});
+    pushDouble(words, double(body.curStructure));
+    words.push_back({body.maxStructure});
+    words.push_back(frameString(kDamage, body.state));
+    words.push_back({1, cased != 0 ? " [CASE]" : " "});
+    write(100, y, stackFormat("A(%d/%d), IS(%d/%d), %s%s", words));
+  }
+  for (int32_t i = 0; i < 3; ++i) {
+    const int32_t y = 0xa0 + i * 10;
+    write(2, y, kFrameStrings[kRearLabels + uint32_t(i)]);
+    std::vector<StackWord> words;
+    pushDouble(words, double(armorAt(8 + i).cur));
+    words.push_back({armorAt(8 + i).max});
+    write(100, y, stackFormat("A(%d/%d)", words));
+  }
+  write(2, 200, "Inventory:");
+  write(0xc, 0xd2, "Weapons:");
+  const int32_t others = m->numOther, weapons = m->numWeapons;
+  auto line = [&](const MoverInventoryItem& item, bool weapon) {
+    // FIX (A): a part past the master list is none
+    const MasterComponent* master =
+        item.masterId < NumMasterComponents && MasterComponentList != nullptr ? &MasterComponentList[item.masterId]
+                                                                               : nullptr;
+    std::vector<StackWord> words;
+    words.push_back({1, master != nullptr ? master->name : ""});
+    words.push_back(frameString(kLocations, item.field14));
+    words.push_back({item.masterId});
+    words.push_back({item.health});
+    words.push_back({uint32_t(int32_t(master != nullptr ? master->size : 0))});
+    if (weapon) {
+      // 0x6835a2: the ammo type's next entry; FIX (A): one past the totals is none
+      const int32_t entry = int32_t(item.ammoType) + 1;
+      for (int32_t k = 0; k < 3; ++k)
+        words.push_back({m->ammoTypeTotals != nullptr && entry >= 0 && entry < m->numAmmoTypes
+                             ? uint32_t(m->ammoTypeTotals[entry * 3 + k])
+                             : 0u});
+      const double ready = item.readyTime > events.scenarioTime  // 0x683554
+                               ? double(item.readyTime) - double(events.scenarioTime)
+                               : 0.0;
+      pushDouble(words, ready);
+    }
+    words.push_back({1, item.broken != 0 ? " DISABLED" : " "});
+    return stackFormat(weapon ? "%s: [%s] ID(%d), H(%d/%d), AMMO(%d), RDY(%.2f)%s" : "%s: [%s] ID(%d), H(%d/%d)%s",
+                       words);
+  };
+  for (int32_t i = others; i < others + weapons; ++i)
+    if (m->inventory != nullptr) write(0x16, 0xdc + (i - others) * 10, line(m->inventory[i], true));  // FIX (A)
+  write(0xc, (weapons * 5 + 0x6e) * 2, "Misc:");
+  for (int32_t i = 0; i < others; ++i)
+    if (m->inventory != nullptr) write(0x16, (weapons * 5 + 0x73) * 2 + i * 10, line(m->inventory[i], false));  // FIX (A)
+  return lines;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00683110 ?display@MechStatusWindow@@UAEXXZ (MechStatusWindow::display)
+void MechStatusWindow::display() {
+  VFX_pane_wipe(portValue->frame(), backColorValue);
+  if (mech != nullptr) {
+    setTitle(mechTitle(mech).c_str());
+    for (const MechStatusLine& line : mechStatusLines(mech))
+      aFont::writeString(guiFonts.systemFont, portValue->frame(), line.x, line.y,
+                         reinterpret_cast<uint8_t*>(const_cast<char*>(line.text.c_str())), -1);
+  }
+  aObject::display();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00683720 ?draw@MechStatusWindow@@UAEXXZ (MechStatusWindow::draw)
+void MechStatusWindow::draw() {
+  if (mech != nullptr) setTitle(mechTitle(mech).c_str());
+  aTitleWindow::draw();
 }

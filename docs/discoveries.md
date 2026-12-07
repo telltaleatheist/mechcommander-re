@@ -1594,6 +1594,17 @@ never plays: its list goes from mission 0503 to 0507, and 0507, "Mid 0506", play
   facing in 40-degree steps.
 - A destroyed mech slides on with its last step, explodes a little before it stops burning, then leaves a crater.
 
+## How a BattleMech is drawn, and its debug status window (MC1-131)
+
+- An enemy mech your side only holds on sensors shows as a blip sized by its weight: over 50 tons, over 35, or
+  lighter. The blip animates at about 15 frames a second and plays the sensor sound each time it starts over.
+- A sleeping mech of your own side is drawn only where the map is revealed, and then without its smoke or jets.
+- A jumping mech is drawn 150 units "deeper", so it sorts over what it passes.
+- The developers' mech status window prints garbage: its text formats don't
+  match the numbers it hands them. The armor shows as the two halves of a floating-point number, the structure
+  slot shows the most armor, and the "AMMO" and "RDY" readings belong to the next ammo type. Several of its words
+  are read as text addresses, which crashes the original unless they happen to be 0.
+
 ## Cluster sizes that can't be changed
 
 `gamesys.fit` has `ClusterSizeSRM` and `ClusterSizeLRM` (the shipped file says 1 and 5). The game reads them and then

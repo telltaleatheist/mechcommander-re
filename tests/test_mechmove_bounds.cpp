@@ -691,9 +691,10 @@ struct IdleOrders {
   ~IdleOrders() { control.data = nullptr; }
 };
 
-// A mech that is on screen and seen (onScreen's hook, isRevealed here).
+// A mech that is on screen and seen.
 struct RevealedMech : BattleMech {
   int32_t isRevealed() override { return 1; }
+  int32_t onScreen() override { return 1; }
 };
 }  // namespace
 
@@ -764,7 +765,6 @@ TEST(mechupdate_footprint_and_hot_spot_past_the_type_tables) {
   Type t;
   updateWorld();
   footPrints = 1;
-  battleMechHooks.onScreen = [](BattleMech*) -> int32_t { return 1; };
   uint8_t table[0x20] = {};
   uint32_t frames[0x20], spots[0x20] = {};
   for (uint32_t& f : frames) f = 4;

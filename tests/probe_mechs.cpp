@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <array>
 #include <cstring>
+#include <cstdio>
+#include <string>
 #include <map>
 #include <vector>
 
@@ -28,6 +30,9 @@
 #include "Object/warrior.h"
 #include "Object/wchunk.h"
 #include "Sound/soundsys.h"
+#include "gui/asystem.h"
+#include "gui/aport.h"
+#include "gui/awindow.h"
 #include "gui/events.h"
 #include "main.h"
 #include "sprite/mactor.h"
@@ -59,6 +64,7 @@ struct ProbeJet : BigGameObject {
   static void* operator new(size_t n) { return std::calloc(1, n); }
   static void operator delete(void* p) { std::free(p); }
   uint32_t twin = 0;
+  void render() override { bmLog.insert(bmLog.end(), {94, twin, 0, 0}); }
   ~ProbeJet() override;
 };
 std::map<uint32_t, ProbeJet*> jetByTwin;
@@ -107,6 +113,7 @@ struct ProbeSmoke : Smoke {
     bmLog.insert(bmLog.end(), {91, twin, 0, 0});
     return 1;
   }
+  void render() override { bmLog.insert(bmLog.end(), {93, twin, 0, 0}); }
   ~ProbeSmoke() override;
 };
 std::map<uint32_t, ProbeSmoke*> smokeByTwin;
@@ -561,6 +568,7 @@ class BmIdleControl : public Control {
 };
 struct RevealingMech : BattleMech {
   int32_t isRevealed() override { return bmRevealed; }
+  int32_t onScreen() override { return bmScreen; }
 };
 template <class Derived, class Base>
 void takeMechVtable(Base* object) {
@@ -602,7 +610,6 @@ PROBE void probe_bm_update_hooks(const uint32_t* pool, int32_t n) {
     bmLog.insert(bmLog.end(), {87, twinOf(jet), 0, 0});
     return 1;
   };
-  battleMechHooks.onScreen = [](BattleMech*) -> int32_t { return bmScreen; };
   elementalHooks.removeMech = [](int32_t partId) { bmLog.insert(bmLog.end(), {88, uint32_t(partId), 0, 0}); };
   destructionBefore = objectTypeHooks.handleDestruction;
   objectTypeHooks.handleDestruction = [](ObjectType*, GameObject* collidee, GameObject*) -> int32_t {
@@ -623,7 +630,6 @@ PROBE void probe_bm_update_hooks(const uint32_t* pool, int32_t n) {
 }
 PROBE void probe_bm_update_unhook() {
   battleMechHooks.updateJet = nullptr;
-  battleMechHooks.onScreen = nullptr;
   elementalHooks.removeMech = nullptr;
   objectTypeHooks.handleDestruction = destructionBefore;
   objectTypeHooks.createInstance = updateCreateBefore;
@@ -730,3 +736,108 @@ PROBE void probe_bm_debris_unlist() {
   node->tail = last;
 }
 PROBE void probe_bm_debris_clear() { debrisMade.clear(); }
+
+// ---- BattleMech drawn (MC1-131): isRevealed's answer the test's, the actor's render (95, the depth) and recalcBounds (96; it answers the test's
+// word), the smoke's render (93) and the jets' (94), the windows' calls (45 destroy, 44 addChild, 43 draw, 42
+// setBackColor and the color), all in bmLog with their stand-in's number.
+namespace {
+int32_t brSeen = 0, brRevealed = 0;
+struct RevealedMech : BattleMech {
+  int32_t isRevealed() override { return brRevealed; }
+};
+struct LoggingMechActor : MechActor {
+  int32_t render(int32_t depth) override {
+    bmLog.insert(bmLog.end(), {95, uint32_t(depth), 0, 0});
+    return 0;
+  }
+  int32_t recalcBounds(Camera*) override {
+    bmLog.insert(bmLog.end(), {96, 0, 0, 0});
+    return brSeen;
+  }
+};
+struct BrWindow : aObject {
+  int32_t id = 0;
+  void destroy() override { bmLog.insert(bmLog.end(), {45, uint32_t(id), 0, 0}); }
+  void addChild(aObject*) override { bmLog.insert(bmLog.end(), {44, uint32_t(id), 0, 0}); }
+  void draw() override { bmLog.insert(bmLog.end(), {43, uint32_t(id), 0, 0}); }
+  void setBackColor(int32_t color) override { bmLog.insert(bmLog.end(), {42, uint32_t(id), uint32_t(color), 0}); }
+};
+BrWindow* const brWindows = new BrWindow[3];
+}  // namespace
+// The mech's actor made a logging one (its own fields kept), and isRevealed the test's answer.
+PROBE void probe_br_actor(BattleMech* m) {
+  takeMechVtable<RevealedMech>(m);
+  static_assert(sizeof(LoggingMechActor) == sizeof(MechActor));
+  static LoggingMechActor* const model = new LoggingMechActor;
+  std::memcpy(static_cast<void*>(m->appearance), static_cast<void*>(model), sizeof(void*));
+}
+PROBE void probe_br_seen(int32_t seen, int32_t revealed) { brSeen = seen, brRevealed = revealed; }
+PROBE void* probe_br_window_address(int32_t k) { return &brWindows[k]; }
+// The windows: the mech's own, its pilot's and the screen's, each there or not.
+PROBE void probe_br_windows(BattleMech* m, int32_t own, int32_t pilot, int32_t screen) {
+  for (int32_t k = 0; k < 3; ++k) brWindows[k].id = k;
+  m->statusWindow = own != 0 ? &brWindows[0] : nullptr;
+  if (m->pilot != nullptr) m->pilot->statusWindow = pilot != 0 ? &brWindows[1] : nullptr;
+  events.screenWindow = screen != 0 ? &brWindows[2] : nullptr;
+}
+// The mech's window and its pilot's after a call: 0 none, else the window's number + 1.
+PROBE void probe_br_windows_get(BattleMech* m, int32_t* out) {
+  auto number = [](aObject* w) { return w == nullptr ? 0 : int32_t(static_cast<BrWindow*>(w)->id) + 1; };
+  out[0] = number(m->statusWindow);
+  out[1] = m->pilot != nullptr ? number(m->pilot->statusWindow) : 0;
+}
+// 0 onScreen, 1 render, 2 closeStatusWindow, 3 getVitalInfo of none (the size).
+PROBE int32_t probe_br_call(BattleMech* m, int32_t fn) {
+  switch (fn) {
+    case 0: return m->onScreen();
+    case 1: m->render(); return 0;
+    case 2: return m->closeStatusWindow();
+    case 3: return m->getVitalInfo(nullptr);
+    default: return -1;
+  }
+}
+// MechStatusWindow's draw (variant 0) or display (1) on a window over a 4 by 4 port of the back color, for the
+// pilot's callsign, the interface name and the side given (null: none): the title set, the color the port was wiped to.
+PROBE void probe_br_title(BattleMech* m, int32_t variant, const char* callsign, const char* name, int32_t side,
+                          int32_t color, char* title, int32_t* wiped) {
+  UserHeap heap;
+  heap.init(0x40000, "title window");
+  UserHeap* const savedGui = guiHeap;
+  guiHeap = &heap;
+  auto* window = new MechStatusWindow;
+  window->portValue = new aPort;
+  window->portValue->init(4, 4);
+  window->titleBar = new aTitleBar;
+  window->showing = 0;
+  window->mech = m;
+  window->backColorValue = color;
+  char* const savedCallsign = m->pilot->callsign;
+  char* const savedName = m->ifaceName;
+  const int32_t savedSide = m->alignment;
+  m->pilot->callsign = const_cast<char*>(callsign), m->ifaceName = const_cast<char*>(name), m->alignment = side;
+  std::memset(window->portValue->bits(), 0, 16);
+  if (variant == 0)
+    window->draw();
+  else
+    window->display();
+  std::strcpy(title, window->titleBar->title);
+  *wiped = static_cast<const uint8_t*>(window->portValue->bits())[0];
+  m->pilot->callsign = savedCallsign, m->ifaceName = savedName, m->alignment = savedSide;
+  guiHeap = savedGui;
+  heap.destroy();
+}
+// display's lines, "x y text" each ending in a newline, into out (cap bytes); the length back.
+PROBE int32_t probe_br_lines(BattleMech* m, char* out, int32_t cap) {
+  std::string all;
+  for (const MechStatusLine& line : mechStatusLines(m))
+    all += std::to_string(line.x) + " " + std::to_string(line.y) + " " + line.text + "\n";
+  std::snprintf(out, size_t(cap), "%s", all.c_str());
+  return int32_t(all.size());
+}
+// Inventory item i's first 0x18 bytes set (its data pointer kept).
+PROBE void probe_br_item(BattleMech* m, int32_t i, const uint8_t* in) {
+  MoverInventoryItem& item = m->inventory[i];
+  void* const data = item.data;
+  std::memcpy(static_cast<void*>(&item), in, 0x18);
+  item.data = data;
+}
