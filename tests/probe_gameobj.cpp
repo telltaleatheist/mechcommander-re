@@ -392,7 +392,17 @@ PROBE int32_t probe_go_made(GameObject** out, int32_t max) {
   goMade.clear();
   return n;
 }
+// The object blocks the port gave back since the last call (heapObjectFreed), in order; how many.
+static std::vector<const void*> goFreed;
+PROBE int32_t probe_go_freed(const void** out, int32_t max) {
+  heapObjectFreed = [](const void* p) { goFreed.push_back(p); };
+  const int32_t n = int32_t(goFreed.size());
+  for (int32_t i = 0; i < n && i < max; ++i) out[i] = goFreed[i];
+  goFreed.clear();
+  return n;
+}
 PROBE void probe_go_unhook() {
+  heapObjectFreed = nullptr;
   gameObjectHooks = GameObjectHooks{};
   objectTypeHooks.createInstance = nullptr;
 }

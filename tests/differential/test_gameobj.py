@@ -59,7 +59,7 @@ SIGNATURES = {
     'probe_go_type_new': ([I32, I32, F, I32], P), 'probe_go_type_extent': ([P], F),
     'probe_go_salvage_new': ([I32], P), 'probe_go_hooks': ([I32], None), 'probe_go_los_objects': ([P, P], None),
     'probe_go_log': ([PU64, I32], I32), 'probe_go_made': ([ctypes.POINTER(P), I32], I32),
-    'probe_go_unhook': ([], None), 'probe_go_world': ([F, F, F, I32], None),
+    'probe_go_unhook': ([], None), 'probe_go_freed': ([ctypes.POINTER(P), I32], I32), 'probe_go_world': ([F, F, F, I32], None),
     'probe_go_kill_world': ([I32, ctypes.POINTER(I32), I32], None), 'probe_go_listed': ([ctypes.POINTER(P), I32], I32),
     'probe_go_mech_lists': ([P, P], None), 'probe_go_can_block': ([P, I32], None),
     'probe_go_can_block_clear': ([], None), 'probe_go_range': ([ctypes.c_float], None), 'probe_go_camera': ([I32, S], None),
@@ -118,6 +118,8 @@ class Objects(Terrains):
         o, p = self.o, self.probe
         self.spec, self.slot_call = SPEC, p.probe_go_call  # a subclass's slots (test_mover.py's) replace them
         self.o2p, self.p2o, self.big, self.fakes = {0: 0}, {0: 0}, {}, 0
+        self.lazy_pairs = set()  # the originals port_image paired as the call made them
+        self.freed = set()  # the port's blocks given back since they were paired
         self.log, self.made_orig, self.deleted, self.written = [], [], [], bytearray()
         self.line_answer, self.los_objects, self.camera = 1, (None, None), 0
         self.found = self.shown = 0  # capture blockers found, objects on the screen
@@ -172,8 +174,20 @@ class Objects(Terrains):
         return made
 
     # Pointers: each original address beside the port's.
+    def drain_freed(self):
+        """The addresses the port gave back since the last look (the probe's heapObjectFreed log)."""
+        out = (P * 4096)()
+        n = self.probe.probe_go_freed(out, 4096)
+        self.freed.update(out[i] or 0 for i in range(min(n, 4096)))
+
     def pair(self, orig, port):
         self.o2p[orig], self.p2o[port] = port, orig
+
+    def unpair_lazy(self, orig):
+        port = self.o2p.pop(orig, None)
+        if port is not None:
+            self.p2o.pop(port, None)
+        self.lazy_pairs.discard(orig)
 
     def fake(self):
         self.fakes += 1
@@ -247,14 +261,21 @@ class Objects(Terrains):
         ptrs = (U64 * 7)()
         self.probe.probe_go_get(self.o2p[addr], buf, ptrs)
         img = bytearray(buf.raw)
+        self.drain_freed()
         for off, v in zip(POINTERS, ptrs):
             if off < 0x84:
                 orig = self.p2o.get(v)
+                if orig is not None and orig in self.lazy_pairs and v in self.freed and self.o.r32(addr + off) != orig:
+                    # (a block the port freed and made again at this address: its old pairing is not this one's)
+                    self.unpair_lazy(orig)
+                    orig = None
                 if orig is None:  # one the call just made (a contact): paired with the original's new one
                     orig = self.o.r32(addr + off)
                     if orig in self.o2p:
                         raise Fail(f'+{off:#x}: the port made {v:#x}, the original names {orig:#x}')
                     self.pair(orig, v)
+                    self.lazy_pairs.add(orig)
+                    self.freed.discard(v)
                 struct.pack_into('<I', img, off, orig)
         return bytes(img[:self.size(addr)])
 

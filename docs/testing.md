@@ -173,3 +173,10 @@ there (control word `0x027f`), and the port computes what the original computes 
 - A function the original declares `float` returns its value in ST(0) unrounded, at 53 bits. Its port returns
   `double`, so a caller that stores the result rounds it where the original's `fstp` did, and one that computes on
   with it keeps the same 53 bits (`operator|`, `src/Lib/cvmath.h`).
+
+## The free observer
+
+`heapObjectFreed` (`src/Lib/Heap.h`) is a test observer: null in play, called with each object block `heapObjectDelete` or
+`heapObjectAbandon` gives back, before the block goes. It is passive. The differential harness (`Objects.port_image`, MC1-181) reads
+its log to tell a block the port freed and made again at an address from one it kept: only the first drops an old lazy pairing.
+

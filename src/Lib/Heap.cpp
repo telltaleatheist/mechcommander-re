@@ -519,8 +519,11 @@ void* heapObjectNew(UserHeap* heap, size_t size, uint32_t originalSize) noexcept
   return raw + OBJECT_HEADER;
 }
 
+void (*heapObjectFreed)(const void* p) = nullptr;
+
 void heapObjectDelete(UserHeap* heap, void* p) noexcept {
   if (p == nullptr) return;
+  if (heapObjectFreed != nullptr) heapObjectFreed(p);
   uint8_t* raw = static_cast<uint8_t*>(p) - OBJECT_HEADER;
   uint32_t address;
   std::memcpy(&address, raw, 4);
@@ -529,6 +532,7 @@ void heapObjectDelete(UserHeap* heap, void* p) noexcept {
 }
 
 void heapObjectAbandon(void* p) noexcept {
+  if (p != nullptr && heapObjectFreed != nullptr) heapObjectFreed(p);
   if (p != nullptr) std::free(static_cast<uint8_t*>(p) - OBJECT_HEADER);
 }
 
