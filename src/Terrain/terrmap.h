@@ -16,13 +16,7 @@ constexpr int32_t MAX_SALVAGE = 100;
 struct TacticalMapHooks {
   void (*draw)(class TacticalMap* map) = nullptr;  // stands for TacticalMap::draw 0x007438d0 (vtable +0x40, MC1-210)
   void (*sound)(uint32_t sample) = nullptr;  // FIX (A): docs/fixes.md (TacticalMap): sees each sample played, for the tests
-  // InterfaceObject (not ported): the pilot's icon slot written through theInterface +0x30 (VideoWindow::draw 0x7401c4,
-  // 0x7401f2, SetStar 0x740438, 0x740469), IsSelected(long) 0x006d0790, AnySelected(int) 0x006d2f70 and JumperSelected
-  // 0x006d2c00. Unset, nothing is written and nothing is selected.
-  void (*setPilotIcon)(int32_t partId) = nullptr;
-  int32_t (*isSelected)(int32_t partId) = nullptr;
-  int32_t (*anySelected)(int32_t flag) = nullptr;
-  int32_t (*jumperSelected)() = nullptr;
+  void (*setDisplayType)(class TacticalMap* map, int32_t type) = nullptr;  // stands for TacticalMap::SetDisplayType 0x00744e10 (MC1-208)
 };
 extern TacticalMapHooks tacticalMapHooks;
 

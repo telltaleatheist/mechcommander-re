@@ -3,11 +3,14 @@
 // StartScenario and EndScenario, which it leaves out. Under the address sanitizer, a read or write past our memory
 // fails the run.
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 #include <string>
 
 #include "Lib/Heap.h"
+#include "Lib/Packet.h"
 #include "Lib/aError.h"
 #include "Object/comndr.h"
 #include "Object/gameobj.h"
@@ -23,10 +26,45 @@
 #include "gui/atimer.h"
 #include "gui/events.h"
 #include "iface/iface.h"
+#include "iface/parser.h"
+#include "Lib/ffile.h"
+#include "Object/mover.h"
+#include "Object/objevnt.h"
+#include "Object/objtype.h"
 
 namespace {
 
 std::string asserts;
+int32_t orders = 0;
+
+// A unit the interface can show: a mech picture (mi01.shp), no body locations, no pilot; its orders counted.
+struct Unit : Mover {
+  ObjectType kind;
+  int32_t jump = 0;
+  ObjectType* getObjectType() override { return &kind; }
+  int32_t canJump() override { return jump; }
+  const char* getIfaceName() override { return nullptr; }
+  int32_t handleEvent(ObjectEvent*) override { return 0; }
+  int32_t handleTacticalOrder(TacticalOrder order, int32_t, int32_t) override {
+    orders++;
+    order.destroy();
+    return 0;
+  }
+};
+alignas(Unit) unsigned char unitStore[8][sizeof(Unit)];
+
+// ART.FST among the fast files (once for the binary), artPath "data\\art\\": the buttons' pictures.
+void artFast() {
+  static bool added = false;
+  std::snprintf(artPath, sizeof artPath, "%s", "data\\art\\");
+  if (added) return;
+  added = true;
+  auto** grown = static_cast<FastFile**>(std::calloc(size_t(maxFastFiles + 1), sizeof(FastFile*)));
+  for (int32_t i = 0; i < maxFastFiles; i++) grown[i] = fastFiles[i];
+  fastFiles = grown;
+  maxFastFiles++;
+  EXPECT(FastFileInit((std::string(MCG_GAME_DIR) + "/install/ART.FST").c_str()) != 0);
+}
 
 // The GUI heap, the application, a screen window, HomeCommander's four groups, and every global put back.
 struct World {
@@ -41,6 +79,8 @@ struct World {
   TacticalMap* savedMap = Terrain::terrainTacticalMap;
   AssertHooks savedAsserts = assertHooks;
   InterfaceHooks savedHooks = interfaceHooks;
+  PacketFile* savedArt = artFile;
+  alignas(ObjectQueue) unsigned char queue[sizeof(ObjectQueue)] = {};
   aPort* savedScreenPort = screenPort;
   aPort madePort;
   aObject* screen = nullptr;
@@ -48,6 +88,8 @@ struct World {
   Commander commander;
   MoverGroup groups[4];
   InterfaceObject* made = nullptr;
+  char savedArtPath[80] = {};
+  Unit* units[8] = {};
 
   World() {
     guiHeap = new UserHeap;
@@ -67,7 +109,9 @@ struct World {
       commander.groups[g] = &groups[g];
     }
     HomeCommander = &commander;
-    objectList = nullptr;
+    objectList = reinterpret_cast<ObjectQueue*>(queue);
+    artFile = new PacketFile;
+    EXPECT(artFile->open((std::string(MCG_GAME_DIR) + "/install/data/art/ART.PAK").c_str()) == 0);
     asserts.clear();
     assertHooks.stopMovies = [] {};
     assertHooks.symbolFromAddress = [](uint32_t) { return ""; };
@@ -84,9 +128,25 @@ struct World {
       assertState.errorReturn = ERROR_RETURN_IGNORE;
     };
     interfaceHooks = InterfaceHooks{};
-    interfaceHooks.mechIconSetId = [](FriendlyMechIcon* icon, int32_t partId) { icon->partId = partId; };
-    interfaceHooks.isOurs = [](int16_t) { return int32_t(1); };
     moveCallback = scrollCallback = nullptr;
+    std::memcpy(savedArtPath, artPath, sizeof savedArtPath);
+    orders = 0;
+  }
+  // Unit k at part 0x200 + k in MoverRoster, its class cls.
+  Unit* unit(int32_t k, int32_t cls = 2) {
+    artFast();
+    if (units[k] == nullptr) {
+      units[k] = ::new (unitStore[k]) Unit;
+      units[k]->body = new MoverBodyLocation[8];
+      units[k]->armor = new MoverArmorLocation[16];
+    }
+    Unit* u = units[k];
+    u->objectClass = cls;
+    u->partId = 0x200 + k;
+    u->kind.iconNumber = cls == 2 ? 1 : 100;
+    u->numBodyLocations = 0;
+    MoverRoster[k] = u;
+    return u;
   }
   // The interface made and its init run (no iface.fit: init stops at the file, the bar made).
   InterfaceObject* iface() {
@@ -117,7 +177,13 @@ struct World {
     events.screenWindow = savedScreen;
     soundSystem = savedSound;
     HomeCommander = savedCommander;
+    artFile->close();
+    delete artFile;
+    artFile = savedArt;
     objectList = savedList;
+    for (int32_t k = 0; k < 8; k++)
+      if (units[k] != nullptr) MoverRoster[k] = nullptr;
+    std::memcpy(artPath, savedArtPath, sizeof savedArtPath);
     Terrain::terrainTacticalMap = savedMap;
     assertHooks = savedAsserts;
     interfaceHooks = savedHooks;
@@ -142,7 +208,9 @@ TEST(iface_calls_without_an_interface) {
   interfaceActivateMech(1);
   interfaceRemoveMech(1);
   EXPECT(interfaceMechIcon(1) == nullptr);
-  EXPECT(seen == 6);
+  interfaceSetPoint(1, 1);
+  interfaceObjectAttacked(1);
+  EXPECT(seen == 8);
 }
 
 // AddMech (0x6d0450) off the bar past the reserve's 24 slots: the original writes on into the interface's next
@@ -152,6 +220,7 @@ TEST(iface_reserve_past_24) {
   World w;
   InterfaceObject* in = w.iface();
   for (int32_t i = 0; i < 26; i++) EXPECT(in->AddMech(100 + i, 0, 1, 0) == 0);
+  for (int32_t i = 0; i < 24; i++) in->reserve[i]->partId = 100 + i;  // (no objects: SetID leaves the ids)
   EXPECT(in->numReserve == 26 && in->reserve[23]->partId == 123);
   EXPECT(in->GetMechIconFromID(123) == in->reserve[23]);
   EXPECT(in->GetMechIconFromID(125) == nullptr);
@@ -173,9 +242,10 @@ TEST(iface_place_negative_lance) {
 TEST(iface_remove_with_no_lance_icon) {
   World w;
   InterfaceObject* in = w.iface();
-  EXPECT(in->AddMech(9, 3, 1, 1) == 0);
+  w.unit(0);
+  EXPECT(in->AddMech(0x200, 3, 1, 1) == 0);
   in->mechBar->buttons[0]->field528 = 1;
-  in->RemoveMech(9);
+  in->RemoveMech(0x200);
   EXPECT(asserts.find("NULL lanceIcon") != std::string::npos);
 }
 
@@ -214,12 +284,10 @@ TEST(iface_lance_color_past_eight) {
 }
 
 // A mission's start and end on the interface (StartScenario 0x6d01c0, EndScenario 0x6d0320) with buttons on the bar
-// and in reserve, a tactical map made and not initialized, the parser's functions unset: what each makes is let go.
+// and in reserve, a tactical map made and not initialized: what each makes is let go.
 TEST(iface_start_and_end_scenario) {
   World w;
   InterfaceObject* in = w.iface();
-  static unsigned char parser[0x50];
-  interfaceHooks.newParser = [] { return reinterpret_cast<Parser*>(parser); };
   TacticalMap* map = ::new (mapStorage) TacticalMap;
   Terrain::terrainTacticalMap = map;
   EXPECT(in->AddMech(3, 0, 1, 1) == 0 && in->AddMech(4, 1, 0, 1) == 0 && in->AddMech(5, 1, 1, 0) == 0);
@@ -233,4 +301,165 @@ TEST(iface_start_and_end_scenario) {
   EXPECT(in->parser == nullptr && scrollCallback == nullptr && in->mechBar->numButtons == 0);
   EXPECT(in->numReserve == 0 && in->reserve[0] == nullptr && in->mechBar->lances[0] == nullptr);
   map->~TacticalMap();
+}
+
+// SelectMech (0x6d0810) of a part with no object: the original asks it isDisabled through address 0 (FIX (A),
+// docs/fixes.md: InterfaceObject::SelectMech); the part is chosen. JumperSelected (0x6d2c00) then answers no
+// (FIX (A), docs/fixes.md: InterfaceObject::JumperSelected).
+TEST(iface_select_part_with_no_object) {
+  World w;
+  InterfaceObject* in = w.iface();
+  in->SelectMech(0x2f0);
+  EXPECT(in->numSelected == 1 && in->selected[0] == 0x2f0);
+  EXPECT(in->JumperSelected() == 0 && in->AnySelected(0) == 1 && in->AnySelected(1) == 0);
+  w.unit(1)->jump = 1;
+  in->selected[0] = 0x201;
+  EXPECT(in->JumperSelected() == 1);
+}
+
+// SelectLance (0x6d0bb0) for a group with no lance icon: the original reads its +0x4cc through address 0 (FIX (A),
+// docs/fixes.md: InterfaceObject::SelectLance); taken as a lance not made whole, its units chosen one by one. With
+// no parser, ClearMechSelection (0x6d0d70) and RemoveMech (0x6d05f0) leave it be (FIX (A), docs/fixes.md:
+// InterfaceObject: no parser).
+TEST(iface_select_lance_without_its_icon) {
+  World w;
+  InterfaceObject* in = w.iface();
+  in->parser = new Parser;
+  for (int32_t k = 0; k < 3; k++) w.groups[1].movers[k] = w.unit(k);
+  w.groups[1].numMovers = 3;
+  in->SelectLance(&w.groups[1]);
+  EXPECT(in->numSelected == 3 && in->numSelectedLances == 0 && in->parser->numSubjects == 3);
+  delete in->parser;
+  in->parser = nullptr;
+  in->ClearMechSelection();
+  EXPECT(in->numSelected == 0);
+  EXPECT(in->AddMech(0x200, 1, 1, 1) == 0);
+  in->mechBar->buttons[0]->field528 = 1;
+  EXPECT(in->mechBar->InitLances() == 0);
+  in->RemoveMech(0x200);
+}
+
+// setUnit (0x6d3070) over HomeCommander's four groups, one with a unit that has no button (FIX (A), docs/fixes.md:
+// InterfaceObject::setUnit) and no lance icon for the lance asked: the groups set, the buttons' lances and points.
+TEST(iface_set_unit) {
+  World w;
+  InterfaceObject* in = w.iface();
+  in->parser = new Parser;
+  GameObject* lance[3] = {w.unit(0), w.unit(1), w.unit(2)};
+  EXPECT(in->AddMech(0x200, 5, 1, 1) == 0 && in->AddMech(0x201, 5, 1, 1) == 0);
+  in->setUnit(2, 3, lance, 1);
+  EXPECT(w.groups[2].numMovers == 3 && w.groups[2].point == lance[1]);
+  EXPECT(in->mechBar->GetButtonFromID(0x200)->lance == 2 && in->mechBar->GetButtonFromID(0x201)->field528 == 1);
+  in->setPoint(0x201, 0);
+  in->setPoint(0x2f0, 1);
+  EXPECT(in->mechBar->GetButtonFromID(0x201)->field528 == 0);
+}
+
+// The parser's order with no subjects, with twelve sorted (SortMoverList 0x6d3ab0: its entries are a pointer's size
+// here; FIX (A), docs/fixes.md: SortMoverList), and a jump at no one (code 5 with no target: the original asserts and
+// calls through address 0; FIX (A), docs/fixes.md: Parser::SendTacOrder).
+TEST(iface_parser_orders) {
+  World w;
+  InterfaceObject* in = w.iface();
+  Parser* q = in->parser = new Parser;
+  TacticalOrder order;
+  order.init();
+  order.init(0, 0xa, 0);
+  EXPECT(q->SendTacOrder(order, -1) == 0);
+  for (int32_t k = 0; k < 8; k++) EXPECT(q->AddSubject(w.unit(k)->partId, 1) == 0);
+  for (int32_t k = 0; k < 4; k++) EXPECT(q->AddSubject(0x2f0 + k, 1) == 0);
+  EXPECT(q->AddSubject(0x2f8, 1) == int32_t(0xbbbb0000u));
+  EXPECT(q->SendTacOrder(order, -1) == -1 && orders == 8);
+  order.init(0, 5, 0);
+  order.target = nullptr;
+  q->SendTacOrder(order, 0);
+  EXPECT(asserts.find("JumpToObject is NULL") != std::string::npos);
+  q->AddObjectLoc(vector_3d{1, 2, 3}, 1);
+  q->AddObjectLoc(vector_3d{4, 5, 6}, 0);
+  q->PatrolUp();
+  EXPECT(q->path == nullptr);
+  order.destroy();
+}
+
+// A button's drawing at its edges: no unit (SetID found none: the original draws through address 0), a lance past
+// the eight colors and below them (FIX (A), docs/fixes.md: FriendlyMechIcon::draw), a pilot whose picture never
+// loaded (FIX (A), docs/fixes.md: FriendlyMechIcon::DrawPilot), enter with no bar (FIX (A), docs/fixes.md:
+// aMechIcon::enter), the box, display.
+TEST(iface_button_edges) {
+  World w;
+  w.iface();
+  auto* icon = new FriendlyMechIcon;
+  EXPECT(icon->init(0, 0, 0x34, 0x2e, nullptr) == 0);
+  icon->SetID(0x2f0);
+  EXPECT(icon->object == nullptr);
+  icon->active = 1;
+  for (int32_t lance : {9, -1, 2}) {
+    icon->lance = lance;
+    icon->draw();
+  }
+  Unit* u = w.unit(3);
+  icon->SetID(0x203);
+  EXPECT(icon->object == u && icon->partId == 0x203);
+  MechWarrior pilot;
+  pilot.callsign = nullptr;
+  pilot.wounds = 2.0f;
+  u->pilot = &pilot;
+  icon->draw();
+  u->pilot = nullptr;  // (enter's tag for a pilot: the interface's init made none here)
+  icon->enter();
+  icon->drawBox(0x1f, -1, -1, -1, -1);
+  icon->showing = 1;
+  icon->display();
+  icon->SetFullUpdate(1);
+  icon->aMechIcon::SetID(0x203);
+  icon->destroy();
+  delete icon;
+}
+
+// The button's events: no unit (the original reads its part id through address 0; FIX (A), docs/fixes.md:
+// mechIconHandleEvent), the camera with no pane (FIX (A), docs/fixes.md: mechIconHandleEvent), a lance made of the
+// chosen units (order 0x2a: setUnit, the bar placed, the lance chosen).
+TEST(iface_button_events) {
+  World w;
+  InterfaceObject* in = w.iface();
+  in->parser = new Parser;
+  const int32_t savedUse = useSound;
+  useSound = 0;  // (the world's SoundSystem has no samples)
+  w.unit(0), w.unit(1);
+  EXPECT(in->AddMech(0x200, 5, 1, 1) == 0 && in->AddMech(0x201, 5, 1, 1) == 0);
+  EXPECT(in->mechBar->InitLances() == 0);
+  FriendlyMechIcon* button = in->mechBar->GetButtonFromID(0x200);
+  aEvent event{};
+  event.type = 6;
+  mechIconHandleEvent(button, &event);
+  in->SelectMech(0x201);
+  in->order = 0x2a;
+  event.type = 1;
+  mechIconHandleEvent(button, &event);
+  event.type = 4;
+  mechIconHandleEvent(button, &event);
+  EXPECT(w.groups[1].numMovers == 2 && in->order == 0 && in->numSelectedLances == 1);
+  GameObject* unit = button->object;
+  button->object = nullptr;
+  event.type = 1;
+  mechIconHandleEvent(button, &event);
+  event.type = 4;
+  mechIconHandleEvent(button, &event);
+  button->object = unit;
+  useSound = savedUse;
+}
+
+// What MCX.EXE never calls, run once: aSalvageIcon::display (0x6c9e10) with an empty list, PaintSelBox (0x6c87f0),
+// SelBoxEvent (0x6c8880) with no interface handler.
+TEST(iface_never_called) {
+  World w;
+  w.iface();
+  aSalvageIcon salvage;
+  EXPECT(salvage.init(0, 0, 8, 8, nullptr) == 0);
+  salvage.list = nullptr;
+  salvage.display();
+  PaintSelBox(&salvage);
+  aEvent event{};
+  SelBoxEvent(&salvage, &event);
+  salvage.destroy();
 }

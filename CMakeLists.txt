@@ -219,6 +219,7 @@ add_library(mcgcore STATIC
   src/logistics/ticker.cpp
   src/mission/mission.cpp
   src/iface/iface.cpp
+  src/iface/parser.cpp
   src/mission/scenario.cpp
   src/mission/scninit.cpp
   src/fixes/settings.cpp

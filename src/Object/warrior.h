@@ -227,9 +227,6 @@ struct WarriorHooks {
   // MPlayer's +0xc4 table (12 movers for each commander).
   // Mover::addRadioChunk(0, message) (0x00687bb0) on the pilot's unit: the message sent to the other machines.
   void (*addRadioChunk)(Mover* vehicle, int32_t message) = ::vehicleAddRadioChunk;  // Mover::addRadioChunk 0x00687bb0
-  // InterfaceObject::ObjectAttacked(partId) (0x006d0ea0) on theInterface: the player told a unit of theirs is under
-  // fire (handleTargetOfWeaponFire).
-  void (*objectAttacked)(int32_t partId) = nullptr;
   // MultiPlayer::addPilotKillStat(vehicle, killClass) (0x00605e70): a network game's server counts a kill
   // (handleKilledTarget; killClass its mech class 0 to 4, 5 a vehicle, 6 an elemental).
   void (*addPilotKillStat)(Mover* vehicle, int32_t killClass) = nullptr;

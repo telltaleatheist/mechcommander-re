@@ -17,30 +17,8 @@ class FriendlyMechIcon;
 class LanceIcon;
 struct aEvent;
 
-// What the interface calls of the functions MC1-214 and MC1-215 port. Unset: nothing happens and nothing is selected.
+// What the interface calls of the functions MC1-215 ports. Unset: nothing happens.
 struct InterfaceHooks {
-  void (*mechIconSetId)(FriendlyMechIcon* icon, int32_t partId) = nullptr;  // stands for FriendlyMechIcon::SetID 0x006c9bf0 (MC1-214)
-  // FriendlyMechIcon's overrides (vtable 0x00780ba4); unset, aObject's run in their place.
-  int32_t (*mechIconInit)(FriendlyMechIcon* icon, int32_t x, int32_t y, int32_t w, int32_t h, const char* name) = nullptr;  // stands for FriendlyMechIcon::init 0x006c9450 (MC1-214)
-  void (*mechIconDestroy)(FriendlyMechIcon* icon) = nullptr;  // stands for FriendlyMechIcon::destroy 0x006c94f0 (MC1-214)
-  void (*mechIconDraw)(FriendlyMechIcon* icon) = nullptr;  // stands for FriendlyMechIcon::draw 0x006c97b0 (MC1-214)
-  void (*mechIconDisplay)(FriendlyMechIcon* icon) = nullptr;  // stands for FriendlyMechIcon::display 0x006c9830 (MC1-214)
-  void (*mechIconDrawBox)(FriendlyMechIcon* icon, uint8_t color, int32_t l, int32_t t, int32_t r, int32_t b) = nullptr;  // stands for FriendlyMechIcon::drawBox 0x006c9840 (MC1-214)
-  void (*mechIconHandleEvent)(aObject* object, aEvent* event) = nullptr;  // stands for mechIconHandleEvent 0x006c7f90 (MC1-214)
-  int32_t (*isSelected)(int32_t partId) = nullptr;  // stands for InterfaceObject::IsSelected(long) 0x006d0790 (MC1-214)
-  int32_t (*isLanceSelected)(MoverGroup* group) = nullptr;  // stands for InterfaceObject::IsSelected(MoverGroup*) 0x006d07d0 (MC1-214)
-  int32_t (*isOurs)(int16_t partId) = nullptr;  // stands for InterfaceObject::IsOurs 0x006d0e30 (MC1-214)
-  void (*clearMechSelection)() = nullptr;  // stands for InterfaceObject::ClearMechSelection 0x006d0d70 (MC1-214)
-  void (*deselectEnemy)() = nullptr;  // stands for InterfaceObject::DeselectEnemy 0x006d0b70 (MC1-214)
-  void (*selectLance)(MoverGroup* group) = nullptr;  // stands for InterfaceObject::SelectLance 0x006d0bb0 (MC1-214)
-  void (*deselectLance)(MoverGroup* group) = nullptr;  // stands for InterfaceObject::DeselectLance 0x006d0cc0 (MC1-214)
-  Parser* (*newParser)() = nullptr;  // stands for operator new(0x50) and Parser::Parser 0x006d3530 (MC1-214)
-  void (*deleteParser)(Parser* parser) = nullptr;  // stands for operator delete on the Parser (MC1-214)
-  void (*parserInit)(Parser* parser) = nullptr;  // stands for Parser::init 0x006d3580 (MC1-214)
-  void (*parserClearSubjects)(Parser* parser) = nullptr;  // stands for Parser::ClearSubjects 0x006d39d0 (MC1-214)
-  void (*parserAddLance)(Parser* parser, MoverGroup* group, int32_t add) = nullptr;  // stands for Parser::AddSubject 0x006d3630 (MC1-214)
-  void (*parserRemoveLance)(Parser* parser, MoverGroup* group) = nullptr;  // stands for Parser::RemoveSubject 0x006d3960 (MC1-214)
-  void (*parserRemovePart)(Parser* parser, int32_t partId) = nullptr;  // stands for Parser::RemoveSubject 0x006d37b0 (MC1-214)
   void (*hideTags)() = nullptr;  // stands for InterfaceObject::HideTags 0x006d2ba0 (MC1-215)
   // FIX (A): docs/fixes.md (InterfaceHooks::called): watches each call the game makes of the interface (the method's
   // address and its arguments), before it runs; returns nothing and changes nothing. For the tests.
@@ -68,30 +46,96 @@ class aBaseBar {
   int32_t field1c = 0;         // +0x1c
 };
 
-// A unit's button on the control bar. Its code is MC1-214's; the class is declared here at its true size (0x538,
-// vtable 0x00780ba4 over aMechIcon's 0x00780cd8) with the fields the bar reads.
-class FriendlyMechIcon : public aObject {
+// aMechIcon (0x518 bytes, vtable 0x00780cd8); docs/iface.md, "The buttons".
+class aMechIcon : public aObject {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x518); }
+  aMechIcon() = default;
+  // MCX.EXE 2.99.7.2601 @ 0x006d0570 ??_EaMechIcon@@UAEPAXI@Z (aMechIcon::`vector deleting destructor')
+  ~aMechIcon() override { aMechIcon::destroy(); }
+  // MCX.EXE 2.99.7.2601 @ 0x006c8c60 ?init@aMechIcon@@UAEJJJJJPAD@Z (aMechIcon::init)
+  int32_t init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name = nullptr) override;
+  // MCX.EXE 2.99.7.2601 @ 0x006c8d50 ?destroy@aMechIcon@@UAEXXZ (aMechIcon::destroy)
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006c8db0 ?draw@aMechIcon@@UAEXXZ (aMechIcon::draw)
+  void draw() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006c8e10 ?enter@aMechIcon@@UAEXXZ (aMechIcon::enter)
+  void enter() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006c8e40 ?leave@aMechIcon@@UAEXXZ (aMechIcon::leave)
+  void leave() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006c9310 ?display@aMechIcon@@UAEXXZ (aMechIcon::display)
+  void display() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006c9360 ?SetID@aMechIcon@@QAEXJ@Z (aMechIcon::SetID)
+  void SetID(int32_t newId);
+  // MCX.EXE 2.99.7.2601 @ 0x006c9430 ?SetFullUpdate@aMechIcon@@QAEXH@Z (aMechIcon::SetFullUpdate)
+  void SetFullUpdate(int32_t on);
+  // MCX.EXE 2.99.7.2601 @ 0x006c8ea0 ?DrawParts@aMechIcon@@IAEXXZ (aMechIcon::DrawParts)
+  void DrawParts();
+  // MCX.EXE 2.99.7.2601 @ 0x006c9150 ?GetColors@aMechIcon@@IAEXXZ (aMechIcon::GetColors)
+  void GetColors();
+
+  int32_t partId = 0;              // +0x4ac
+  GameObject* object = nullptr;    // +0x4b0 the unit
+  int32_t flash = 0;               // +0x4b4 changed parts drawn in color 0x10
+  uint8_t colors[8] = {};          // +0x4b8 each part's color
+  int32_t changed[8] = {};         // +0x4c0
+  int32_t dirty[8] = {};           // +0x4e0
+  int32_t numParts = 0;            // +0x500
+  uint32_t lastDraw = 0;           // +0x504 the tick of the last draw
+  int32_t shapeX = 0;              // +0x508 where the parts are drawn
+  int32_t shapeY = 0;              // +0x50c
+  aPort* savePort = nullptr;       // +0x510 art packet 10
+  uint8_t* shapes = nullptr;       // +0x514 the damage display's shape table (guiHeap)
+};
+
+// FriendlyMechIcon (0x538 bytes, vtable 0x00780ba4).
+class FriendlyMechIcon : public aMechIcon {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x538); }
   FriendlyMechIcon() = default;
+  // MCX.EXE 2.99.7.2601 @ 0x006d0530 ??_EFriendlyMechIcon@@UAEPAXI@Z (FriendlyMechIcon::`vector deleting destructor')
+  ~FriendlyMechIcon() override { FriendlyMechIcon::destroy(); }
+  // MCX.EXE 2.99.7.2601 @ 0x006c9450 ?init@FriendlyMechIcon@@UAEJJJJJPAD@Z (FriendlyMechIcon::init)
   int32_t init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name = nullptr) override;
+  // MCX.EXE 2.99.7.2601 @ 0x006c94f0 ?destroy@FriendlyMechIcon@@UAEXXZ (FriendlyMechIcon::destroy)
   void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006c9530 ?enter@FriendlyMechIcon@@UAEXXZ (FriendlyMechIcon::enter)
+  void enter() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006c97b0 ?draw@FriendlyMechIcon@@UAEXXZ (FriendlyMechIcon::draw)
   void draw() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006c9830 ?display@FriendlyMechIcon@@UAEXXZ (FriendlyMechIcon::display)
   void display() override;
   using aObject::drawBox;
+  // MCX.EXE 2.99.7.2601 @ 0x006c9840 ?drawBox@FriendlyMechIcon@@UAEXEJJJJ@Z (FriendlyMechIcon::drawBox)
   void drawBox(uint8_t color, int32_t left, int32_t top, int32_t right, int32_t bottom) override;
+  // MCX.EXE 2.99.7.2601 @ 0x006c9bf0 ?SetID@FriendlyMechIcon@@QAEXJ@Z (FriendlyMechIcon::SetID)
+  void SetID(int32_t newId);
+  // MCX.EXE 2.99.7.2601 @ 0x006c9920 ?DrawPilot@FriendlyMechIcon@@IAEXXZ (FriendlyMechIcon::DrawPilot)
+  void DrawPilot();
+  // MCX.EXE 2.99.7.2601 @ 0x006c9a90 ?DrawWeapon@FriendlyMechIcon@@IAEXXZ (FriendlyMechIcon::DrawWeapon)
+  void DrawWeapon();
 
-  int32_t partId = 0;              // +0x4ac (aMechIcon's)
-  uint8_t unused4b0[0x60] = {};    // +0x4b0
-  int32_t field510 = 0;            // +0x510
-  int32_t field514 = 0;            // +0x514
   int32_t active = 0;              // +0x518 awake (ActivateMech), shown on the bar
   int32_t lance = 0;               // +0x51c the lance's id, 5 for none
   int32_t placeX = 0;              // +0x520 where PlaceButtons puts it
   int32_t step = 0;                // +0x524 how far it moves each dance frame
-  int32_t field528 = 0;            // +0x528
-  aPort* picture = nullptr;        // +0x52c
-  uint8_t unused530[8] = {};       // +0x530
+  int32_t field528 = 0;            // +0x528 the lance's point
+  aPort* picture = nullptr;        // +0x52c the pilot's picture
+  int32_t field530 = 0;            // +0x530 art packet 4 loaded (the pilot out)
+  int32_t field534 = 0;            // +0x534 art packet 3 loaded (the pilot badly hurt)
+};
+
+// aSalvageIcon; docs/iface.md, "Ported in part 2".
+class aSalvageIcon : public aObject {
+ public:
+  // MCX.EXE 2.99.7.2601 @ 0x006c9e10 ?display@aSalvageIcon@@UAEXXZ (aSalvageIcon::display)
+  void display() override;
+
+  struct Node {
+    GameObject* object;
+    Node* next;
+  };
+  Node* list = nullptr;  // +0x4ac
 };
 
 // A lance's icon on the control bar (0x4d0 bytes, vtable 0x0078093c).
@@ -207,6 +251,38 @@ class InterfaceObject {
   void UpdateInterface();
   // MCX.EXE 2.99.7.2601 @ 0x006d34d0 ?GetMechIconFromID@InterfaceObject@@QAEPAVFriendlyMechIcon@@J@Z (InterfaceObject::GetMechIconFromID)
   FriendlyMechIcon* GetMechIconFromID(int32_t partId);
+  // MCX.EXE 2.99.7.2601 @ 0x006d0790 ?IsSelected@InterfaceObject@@QAEHJ@Z (InterfaceObject::IsSelected)
+  int32_t IsSelected(int32_t partId);
+  // MCX.EXE 2.99.7.2601 @ 0x006d07d0 ?IsSelected@InterfaceObject@@QAEHPAVMoverGroup@@@Z (InterfaceObject::IsSelected)
+  int32_t IsSelected(MoverGroup* group);
+  // MCX.EXE 2.99.7.2601 @ 0x006d0810 ?SelectMech@InterfaceObject@@QAEXJ@Z (InterfaceObject::SelectMech)
+  void SelectMech(int32_t partId);
+  // MCX.EXE 2.99.7.2601 @ 0x006d08a0 ?SelectVisibleMechs@InterfaceObject@@QAEXXZ (InterfaceObject::SelectVisibleMechs)
+  void SelectVisibleMechs();
+  // MCX.EXE 2.99.7.2601 @ 0x006d09c0 ?DeselectMech@InterfaceObject@@QAEXJ@Z (InterfaceObject::DeselectMech)
+  void DeselectMech(int32_t partId);
+  // MCX.EXE 2.99.7.2601 @ 0x006d0b10 ?SelectEnemy@InterfaceObject@@QAEXJ@Z (InterfaceObject::SelectEnemy)
+  void SelectEnemy(int32_t partId);
+  // MCX.EXE 2.99.7.2601 @ 0x006d0b70 ?DeselectEnemy@InterfaceObject@@QAEXXZ (InterfaceObject::DeselectEnemy)
+  void DeselectEnemy();
+  // MCX.EXE 2.99.7.2601 @ 0x006d0bb0 ?SelectLance@InterfaceObject@@QAEXPAVMoverGroup@@@Z (InterfaceObject::SelectLance)
+  void SelectLance(MoverGroup* group);
+  // MCX.EXE 2.99.7.2601 @ 0x006d0cc0 ?DeselectLance@InterfaceObject@@QAEXPAVMoverGroup@@@Z (InterfaceObject::DeselectLance)
+  void DeselectLance(MoverGroup* group);
+  // MCX.EXE 2.99.7.2601 @ 0x006d0d70 ?ClearMechSelection@InterfaceObject@@QAEXXZ (InterfaceObject::ClearMechSelection)
+  void ClearMechSelection();
+  // MCX.EXE 2.99.7.2601 @ 0x006d0e30 ?IsOurs@InterfaceObject@@QAEHF@Z (InterfaceObject::IsOurs)
+  int32_t IsOurs(int16_t partId);
+  // MCX.EXE 2.99.7.2601 @ 0x006d0ea0 ?ObjectAttacked@InterfaceObject@@QAEXJ@Z (InterfaceObject::ObjectAttacked)
+  void ObjectAttacked(int32_t) {}
+  // MCX.EXE 2.99.7.2601 @ 0x006d2c00 ?JumperSelected@InterfaceObject@@QAEHXZ (InterfaceObject::JumperSelected)
+  int32_t JumperSelected();
+  // MCX.EXE 2.99.7.2601 @ 0x006d2f70 ?AnySelected@InterfaceObject@@QAEHH@Z (InterfaceObject::AnySelected)
+  int32_t AnySelected(int32_t withWeapons);
+  // MCX.EXE 2.99.7.2601 @ 0x006d3070 ?setUnit@InterfaceObject@@QAEXJJPAPAVGameObject@@J@Z (InterfaceObject::setUnit)
+  void setUnit(int32_t lance, int32_t count, GameObject** movers, int32_t point);
+  // MCX.EXE 2.99.7.2601 @ 0x006d3180 ?setPoint@InterfaceObject@@QAEXJH@Z (InterfaceObject::setPoint)
+  void setPoint(int32_t partId, int32_t on);
 
   int32_t field00 = 0;                  // +0x00
   int32_t field04 = 0;                  // +0x04
@@ -235,15 +311,15 @@ class InterfaceObject {
   int32_t fieldb0 = 0;                  // +0xb0
   int32_t fieldb4 = 0;                  // +0xb4
   int32_t selected[12] = {};            // +0xb8 the selected units' part ids
-  int32_t fielde8[4] = {};              // +0xe8
-  int16_t fieldf8 = 0;                  // +0xf8
+  MoverGroup* selectedLances[4] = {};   // +0xe8
+  int16_t numSelectedLances = 0;        // +0xf8
   float fieldfc = 0;                    // +0xfc
   float field100 = 0;                   // +0x100
   int32_t field104 = 0;                 // +0x104
   int32_t field108 = 0;                 // +0x108
   int32_t field10c = 0;                 // +0x10c
   int32_t field110 = 0;                 // +0x110
-  GameObject* field114 = nullptr;       // +0x114
+  GameObject* selectedEnemy = nullptr;  // +0x114
   uint32_t keys[77] = {};               // +0x118 the key commands (docs/iface.md)
   int32_t field24c = 0;                 // +0x24c
   aObject* salvageIcon = nullptr;       // +0x250
@@ -268,8 +344,16 @@ void interfaceAddMech(int32_t partId, int32_t lance, int32_t active, int32_t onB
 void interfaceActivateMech(int32_t partId);                                     // 0x6d05a0
 void interfaceRemoveMech(int32_t partId);                                       // 0x6d05f0
 FriendlyMechIcon* interfaceMechIcon(int32_t partId);                            // 0x6d34d0
+void interfaceSetPoint(int32_t partId, int32_t on);                            // 0x6d3180
+void interfaceObjectAttacked(int32_t partId);                                  // 0x6d0ea0
 
 // MCX.EXE 2.99.7.2601 @ 0x006ca610 ?DancingButtons@@YAXXZ (DancingButtons)
 void DancingButtons();
 // MCX.EXE 2.99.7.2601 @ 0x006cab60 ?CompareButtons@@YAHPBX0@Z (CompareButtons)
 int CompareButtons(const void* a, const void* b);
+// MCX.EXE 2.99.7.2601 @ 0x006c7f90 ?mechIconHandleEvent@@YAXPAVaObject@@PAVaEvent@@@Z (mechIconHandleEvent)
+void mechIconHandleEvent(aObject* object, aEvent* event);
+// MCX.EXE 2.99.7.2601 @ 0x006c87f0 ?PaintSelBox@@YAXPAVaObject@@@Z (PaintSelBox): never called; preserved.
+void PaintSelBox(aObject* object);
+// MCX.EXE 2.99.7.2601 @ 0x006c8880 ?SelBoxEvent@@YAXPAVaObject@@PAVaEvent@@@Z (SelBoxEvent): never called; preserved.
+void SelBoxEvent(aObject* object, aEvent* event);

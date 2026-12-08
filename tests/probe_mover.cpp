@@ -143,6 +143,17 @@ class TestType : public ObjectType {
 
 }  // namespace
 
+// The interface's calls, one hook for two probes: probe_mo_hooks' (setPoint 71, AddMech 72) and probe_mw_hooks'
+// (ObjectAttacked 61), each on until its unhook.
+bool probeIfaceMoverLog = false;
+bool probeIfaceWarriorLog = false;
+void probeIfaceCalled(uint32_t address, int32_t partId, int32_t groupId, int32_t awake, int32_t arg) {
+  if (probeIfaceMoverLog && address == 0x6d3180) log({71, uint32_t(partId), uint32_t(groupId)});
+  if (probeIfaceMoverLog && address == 0x6d0450)
+    log({72, uint32_t(partId), uint32_t(groupId), uint32_t(awake), uint32_t(arg)});
+  if (probeIfaceWarriorLog && address == 0x6d0ea0) log({61, uint32_t(partId)});
+}
+
 // ---- Movers
 
 // A Mover in ordinary memory, constructed (no init), and let go without destroy.
@@ -612,10 +623,8 @@ PROBE void probe_mo_hooks() {
     return broken;
   };
   contactHooks.slotMasterId = [](GameObject* o, uint8_t s) { return static_cast<Mover*>(o)->inventory[s].masterId; };
-  groupHooks.interfaceSetPoint = [](int32_t partId, int32_t on) { log({71, uint32_t(partId), uint32_t(on)}); };
-  interfaceHooks.called = [](uint32_t address, int32_t partId, int32_t groupId, int32_t awake, int32_t arg) {
-    if (address == 0x6d0450) log({72, uint32_t(partId), uint32_t(groupId), uint32_t(awake), uint32_t(arg)});
-  };
+  probeIfaceMoverLog = true;
+  interfaceHooks.called = probeIfaceCalled;
   ablGameHooks.addSalvage = [](GameObject* o) -> int32_t {
     log({37, w(o)});
     return 1;
@@ -628,8 +637,7 @@ PROBE void probe_mo_hooks() {
 // The pilots' radio message sent on through the unit's real Mover::addRadioChunk (after probe_mw's hooks).
 PROBE void probe_mo_real_radio() { warriorHooks.addRadioChunk = ::vehicleAddRadioChunk; }
 PROBE void probe_mo_unhook() {
-  groupHooks.interfaceSetPoint = nullptr;
-  interfaceHooks.called = nullptr;
+  probeIfaceMoverLog = false;
   ablGameHooks.addSalvage = nullptr;
   ablGameHooks.removeSalvage = nullptr;
 }

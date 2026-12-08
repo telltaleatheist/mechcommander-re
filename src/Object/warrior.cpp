@@ -2523,9 +2523,8 @@ int32_t MechWarrior::checkAlarms() {
 
 // MCX.EXE 2.99.7.2601 @ 0x006aace0 ?handleTargetOfWeaponFire@MechWarrior@@QAEJXZ
 // (MechWarrior::handleTargetOfWeaponFire)
-// The interface told its unit is under fire.
 int32_t MechWarrior::handleTargetOfWeaponFire() {
-  if (vehicle != nullptr && warriorHooks.objectAttacked != nullptr) warriorHooks.objectAttacked(vehicle->partId);
+  if (vehicle != nullptr) interfaceObjectAttacked(vehicle->partId);
   return 0;
 }
 

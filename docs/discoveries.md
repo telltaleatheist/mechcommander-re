@@ -1740,3 +1740,15 @@ of the third kind and no commander (-1) crashes the original.
   a whole day spent there counts as nothing.
 - The game saves whether the main view was zoomed, whether the tactical map was hidden and whether the palette was
   showing (windows.fit), but only the palette is put back at the next mission.
+
+## The unit buttons and orders (MC1-214)
+
+- A lance button can be clicked into the selection for all four lances, but an order only reaches three of them:
+  the list the order goes to holds 12 single units and 3 lances, and turns a fourth lance away.
+- A unit button's damage picture colors each part by the armor left on it, in four steps: 76% or more, 51%, 26%,
+  and below that; a destroyed part has a color of its own. For a mech's three torso parts the worse of the front and
+  the back armor counts.
+- The buttons redraw their damage at most twice a second.
+- A pilot's picture on the button changes once at 6 wounds, and once more for three of the pilot's states.
+- Orders given to several chosen units (attacks among them) number the units by how far each stands from the goal,
+  the nearest first, and the number goes with each unit's order.

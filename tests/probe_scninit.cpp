@@ -647,8 +647,8 @@ std::vector<std::array<uint32_t, 5>> sgLog;
 }
 PROBE void probe_sg_hooks() {
   sgLog.clear();
-  groupHooks.interfaceSetPoint = [](int32_t partId, int32_t on) { sgLog.push_back({71, uint32_t(partId), uint32_t(on), 0, 0}); };
   interfaceHooks.called = [](uint32_t address, int32_t partId, int32_t groupId, int32_t awake, int32_t arg) {
+    if (address == 0x6d3180) sgLog.push_back({71, uint32_t(partId), uint32_t(groupId), 0, 0});
     if (address == 0x6d0450) sgLog.push_back({72, uint32_t(partId), uint32_t(groupId), uint32_t(awake), uint32_t(arg)});
   };
   // F's network rosters (MultiPlayer 0x6059c0, 0x605a20, 0x605960), logged as 73, 74, 75.

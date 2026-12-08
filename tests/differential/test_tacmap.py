@@ -72,7 +72,7 @@ SIGNATURES = {
     'probe_tmap_video': ([I32], None), 'probe_tmap_video_out': ([PI32, ctypes.c_char_p, ctypes.c_char_p], None),
     'probe_tmap_setup': ([PI32, PI32, PI32, I32, I32, PI32, I32, I32], None),
     'probe_tmap_script': ([I32] * 5, None), 'probe_tmap_state': ([PI32], I32), 'probe_tmap_strings': ([I32], None),
-    'probe_tmap_log': ([PI32], I32), 'probe_tmap_timers': ([PI32], I32), 'probe_tmap_clear_timers': ([], None),
+    'probe_tmap_log': ([PI32], I32), 'probe_tmap_pilot_icon': ([], I32), 'probe_tmap_timers': ([PI32], I32), 'probe_tmap_clear_timers': ([], None),
     'probe_tmap_vector': ([I32, PI32, PI32], None), 'probe_tmap_call': ([I32, I32, I32, PI32], None),
     'probe_tmap_font': ([I32, I32, I32, PI32], None), 'probe_tmap_samples': ([PI32], I32),
     'probe_tmap_release': ([], None), 'probe_tmap_ctor': ([PI32], I32), 'probe_tmap_arm': ([I32, I32], None),
@@ -127,9 +127,9 @@ class Tac(Terrains):
         # The star's world: the pilot (+4 callsign, +0x64 vehicle), the vehicle (+0xc part id; setSelected +0xfc and
         # getPosition +0x6c stubs) and the interface the original writes the pilot's icon slot through (+0x30).
         self.answers = dict(selected=0, any=0, jumper=0)
-        o.stub_function(IS_SELECTED, lambda o_: self.log.append((IS_SELECTED, 0, s32(o_.arg(0)), 0)) or self.answers['selected'], 4)
-        o.stub_function(ANY_SELECTED, lambda o_: self.log.append((ANY_SELECTED, 0, s32(o_.arg(0)), 0)) or self.answers['any'], 4)
-        o.stub_function(JUMPER_SELECTED, lambda o_: self.log.append((JUMPER_SELECTED, 0, 0, 0)) or self.answers['jumper'], 0)
+        o.stub_function(IS_SELECTED, lambda o_: self.answers['selected'], 4)
+        o.stub_function(ANY_SELECTED, lambda o_: self.answers['any'], 4)
+        o.stub_function(JUMPER_SELECTED, lambda o_: self.answers['jumper'], 0)
         self.vehicle_vt = o.alloc(0x200)
         self.fill(self.vehicle_vt, 0x200)
         o.stub_import(self.vehicle_vt + 0xfc, lambda o_: self.log.append((0xfc, 60, s32(o_.arg(0)), 0)) or 0, 4)
@@ -317,7 +317,9 @@ class Tac(Terrains):
         self.answer(0, 0, 0, 0x1234, 0.0)
 
     def answer(self, selected, any_, jumper, part, time):
-        """What the unported InterfaceObject answers, the star's part id and scenarioTime, on both sides."""
+        """The interface's selection (the port's real, set by probe_tmap_answers; the original's stubbed), the star's part
+        id and scenarioTime, on both sides. A unit chosen, or a jumper, is something chosen."""
+        any_ = 1 if selected or jumper else any_
         self.answers = dict(selected=selected, any=any_, jumper=jumper)
         self.o.u32(self.vehicle + 0xc, part & 0xffffffff)
         self.o.write(SCENARIO_TIME, struct.pack('<f', time))
@@ -389,11 +391,10 @@ class Tac(Terrains):
         out = (I32 * 4096)()
         n = self.probe.probe_tmap_log(out)
         plog = [tuple(out[i:i + 4]) for i in range(0, n, 4)]
-        icons = [e[2] for e in plog if e[0] == 0x6d0001]  # (the pilot's icon slot: what the original wrote)
-        plog = [e for e in plog if e[0] != 0x6d0001 and not (getattr(self, 'drop_port_destroys', False) and e[0] == 4 and 46 <= e[1] <= 49)]
+        plog = [e for e in plog if not (getattr(self, 'drop_port_destroys', False) and e[0] == 4 and 46 <= e[1] <= 49)]
         slot = s32(self.o.r32(self.icon_obj + 0x4b8 + 0x40))
-        if slot != (icons[-1] if icons else s32(SENTINEL)):
-            raise Fail(f'{what}: the pilot icon slot: original {slot:#x}, port {icons}')
+        if slot != self.probe.probe_tmap_pilot_icon():
+            raise Fail(f'{what}: the pilot icon slot: original {slot:#x}, port {self.probe.probe_tmap_pilot_icon():#x}')
         if plog != self.log:
             raise Fail(f'{what}: the virtual calls: original {self.log}, port {plog}')
         out = (I32 * 64)()
@@ -576,8 +577,7 @@ def video_round(t, rng, fn):
     p_state = (I32 * 16)()
     pcanvas, pframe = ctypes.create_string_buffer(1024), ctypes.create_string_buffer(4096)
     p.probe_tmap_video_out(p_state, pcanvas, pframe)
-    plog = (I32 * 4096)()
-    icons = [plog[i + 2] for i in range(0, p.probe_tmap_log(plog), 4) if plog[i] == 0x6d0001]
+    p_icon = p.probe_tmap_pilot_icon()
     where = f'{fn} star {star} background {background} text {text!r} shown {shown} now {now} blink {blink} gx {gx} gy {gy} w {w}'
     # The port's state words by the original's order: star, pilotX, pilotY, anchorX, anchorY, shownAt, blink.
     port_state = (p_state[0], *(p_state[k] & 0xffffffff for k in range(1, 6)), p_state[6])
@@ -594,8 +594,8 @@ def video_round(t, rng, fn):
     if pframe.raw != o_frame:
         k = next(i for i in range(4096) if pframe.raw[i] != o_frame[i])
         raise Fail(f'{where}: the map frame differs at {k % 64},{k // 64}: original {o_frame[k]}, port {pframe.raw[k]}')
-    if o_icon != (icons[-1] if icons else s32(SENTINEL)):
-        raise Fail(f'{where}: the pilot icon slot: original {o_icon:#x}, port {icons}')
+    if o_icon != p_icon:
+        raise Fail(f'{where}: the pilot icon slot: original {o_icon:#x}, port {p_icon:#x}')
     t.seen[fn + (' star' if star else '')] = t.seen.get(fn + (' star' if star else ''), 0) + 1
     t.answer(0, 0, 0, 0x1234, 0.0)
 

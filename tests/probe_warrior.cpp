@@ -18,11 +18,16 @@
 #include "Object/objque.h"
 #include "gui/aobject.h"
 #include "Object/warrior.h"
+#include "iface/iface.h"
 #include "ai/move.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
 extern "C" void probe_go_log_entry(const uint64_t* words, int32_t n);
+
+// probe_mover.cpp's
+extern bool probeIfaceWarriorLog;
+void probeIfaceCalled(uint32_t address, int32_t partId, int32_t groupId, int32_t awake, int32_t arg);
 
 namespace {
 
@@ -450,7 +455,8 @@ PROBE void probe_mw_hooks() {
   h = WarriorHooks{};
   h.jumpLanded = [](Mover*) { return jumpAnswer; };
   h.addRadioChunk = [](Mover* v, int32_t message) { log({57, w(v), uint32_t(message)}); };
-  h.objectAttacked = [](int32_t partId) { log({61, uint32_t(partId)}); };
+  probeIfaceWarriorLog = true;
+  interfaceHooks.called = probeIfaceCalled;
   h.addPilotKillStat = [](Mover* v, int32_t killClass) { log({62, w(v), uint32_t(killClass)}); };
 }
 // The brain's selection (ablgen.h): CurGroup, CurObject, CurWarrior, CurContact into out, then set from in (when
@@ -474,6 +480,7 @@ PROBE void probe_mw_object_list(int32_t on) {
 // KillSkill's six values (loadMoverGameSystem's, not ported: the test sets them).
 PROBE void probe_mw_kill_skill(const float* six) { std::memcpy(KillSkill, six, sizeof KillSkill); }
 PROBE void probe_mw_unhook() {
+  probeIfaceWarriorLog = false;
   warriorHooks = WarriorHooks{};
   multiplayer = server = 0;
   events.MPlayer = nullptr;

@@ -119,7 +119,15 @@ alignas(MechWarrior) uint8_t tmStarPilotStorage[sizeof(MechWarrior)];
 StarMover* tmStarMover = nullptr;
 MechWarrior* tmStarPilot = nullptr;
 char tmCallsign[] = "";
-int32_t tmSelectedAnswer = 0, tmAnyAnswer = 0, tmJumperAnswer = 0;
+// The mech bar whose pressed id the video window writes (theInterface +0x30), and a unit that can jump (part 0x2fe)
+// for JumperSelected.
+aMechBar& tmBar = *::new aMechBar;
+constexpr int32_t kSentinel = 0x7a7a7a7a, kJumperId = 0x2fe;
+struct JumpMover : Mover {
+  int32_t canJump() override { return 1; }
+};
+alignas(JumpMover) uint8_t tmJumperStorage[sizeof(JumpMover)];
+alignas(ObjectQueue) uint8_t tmQueueStorage[sizeof(ObjectQueue)];
 
 constexpr int32_t kObjects = 35, kPorts = 10;
 Script* tmScripts[kObjects] = {};
@@ -350,6 +358,8 @@ PROBE void probe_tmap_setup(const int32_t* v, const int32_t* present, const int3
   tmIface.tacScrollSpeed = int16_t(step);
   tmIface.scrollStart = int16_t(edge);
   tmIface.tacMap = reinterpret_cast<TacticalMap*>(uintptr_t(0x5a5a5a5a));
+  tmIface.mechBar = &tmBar;
+  tmBar.pressedId = kSentinel;
   events.theInterface = &tmIface;
   if (eye) {
     std::memcpy(&tmEye.position.x, &eye[0], 4);
@@ -376,19 +386,29 @@ PROBE void probe_tmap_setup(const int32_t* v, const int32_t* present, const int3
   tacticalMapHooks.sound = [](uint32_t sample) { tmSamples.push_back(int32_t(sample)); };
   soundGame.stopMessageMovie = [](void*) { record(0x134, 98); };
   soundGame.deleteMessageMovie = [](void*) { record(0, 98); };
-  tacticalMapHooks.setPilotIcon = [](int32_t partId) { record(0x6d0001, 0, partId); };
-  tacticalMapHooks.isSelected = [](int32_t partId) { record(0x6d0790, 0, partId); return tmSelectedAnswer; };
-  tacticalMapHooks.anySelected = [](int32_t flag) { record(0x6d2f70, 0, flag); return tmAnyAnswer; };
-  tacticalMapHooks.jumperSelected = []() { record(0x6d2c00, 0); return tmJumperAnswer; };
   events.turn = v[18];
   events.MPlayer = v[19] ? tmInterface : nullptr;
 }
 
-// The interface's words (+0xa0, +0x18) and what the unported InterfaceObject answers (isSelected, anySelected, jumperSelected);
-// the star's part id and the time (tmStarMover must exist: after setup).
+// The interface's words (+0xa0, +0x18); its selection set so IsSelected(the star), AnySelected(0) and JumperSelected
+// answer as the test's stubs of the original do (a lance chosen for "any", the jumping unit for "jumper"); the star's
+// part id and the time (tmStarMover must exist: after setup).
 PROBE void probe_tmap_iface(int32_t at, int32_t value) { (at == 0xa0 ? tmIface.order : tmIface.field18) = value; }
 PROBE void probe_tmap_answers(int32_t selected, int32_t any, int32_t jumper, int32_t partId, float time) {
-  tmSelectedAnswer = selected, tmAnyAnswer = any, tmJumperAnswer = jumper;
+  tmIface.numSelected = 0;
+  tmIface.numSelectedLances = 0;
+  if (selected != 0) tmIface.selected[tmIface.numSelected++] = partId;
+  if (any != 0 && jumper == 0) tmIface.numSelectedLances = 1;
+  if (jumper != 0) {
+    auto* j = ::new (tmJumperStorage) JumpMover;
+    j->objectClass = 2;
+    j->partId = kJumperId;
+    MoverRoster[kJumperId - 0x200] = j;
+    if (objectList == nullptr) objectList = reinterpret_cast<ObjectQueue*>(tmQueueStorage);
+    tmIface.selected[tmIface.numSelected++] = kJumperId;
+  } else if (MoverRoster[kJumperId - 0x200] == reinterpret_cast<BaseObject*>(tmJumperStorage)) {
+    MoverRoster[kJumperId - 0x200] = nullptr;
+  }
   tmStarMover->partId = partId;
   events.scenarioTime = time;
 }
@@ -424,6 +444,7 @@ aPort* tmVideoBackgroundPort = nullptr;
 }  // namespace
 PROBE void probe_tmap_video_setup(const int32_t* v, const uint8_t* canvas, const uint8_t* background,
                                   const uint8_t* mapFrame, const uint8_t* font, int32_t fontLength, const char* callsign) {
+  tmBar.pressedId = kSentinel;
   if (!tmVideo) {
     tmVideo = ::new (tmVideoStorage) TmVideo;
     tmVideo->portValue = new aPort;
@@ -660,6 +681,7 @@ PROBE void probe_tmap_strings(int32_t on) {
   tmMap->heapBlock7cc = on ? guiHeap->malloc(8) : nullptr;
 }
 
+PROBE int32_t probe_tmap_pilot_icon() { return tmBar.pressedId; }
 PROBE int32_t probe_tmap_log(int32_t* out) {
   const int32_t n = int32_t(tmLog.size());
   std::memcpy(out, tmLog.data(), size_t(n) * 4);

@@ -577,8 +577,8 @@ int32_t& interfaceInt(int32_t offset) {  // theInterface +0xa0, +0x18
   return offset == 0xa0 ? events.theInterface->order : events.theInterface->field18;
 }
 
-void setPilotIcon(int32_t partId) {
-  if (tacticalMapHooks.setPilotIcon) tacticalMapHooks.setPilotIcon(partId);
+void setPilotIcon(int32_t partId) {  // theInterface +0x30, its aBaseBar +0xc (0x7401c4)
+  events.theInterface->mechBar->pressedId = partId;
 }
 }  // namespace
 
@@ -649,7 +649,7 @@ void VideoWindow::SetStar(MechWarrior* pilot) {
   if (star != nullptr) {  // 0x74044d
     setPilotIcon(-1);
     Mover* const vehicle = star->vehicle;
-    const int32_t selected = tacticalMapHooks.isSelected ? tacticalMapHooks.isSelected(vehicle->partId) : 0;  // 0x6d0790
+    const int32_t selected = events.theInterface->IsSelected(vehicle->partId);
     vehicle->setSelected(selected != 0 ? 1 : 0);  // vtable +0xfc
   }
   star = nullptr;  // 0x7404b0
@@ -768,7 +768,7 @@ void TacticalMap::updateOrderPalette() {
     }
     return;
   }
-  const int32_t any = tacticalMapHooks.anySelected ? tacticalMapHooks.anySelected(0) : 0;  // 0x6d2f70
+  const int32_t any = events.theInterface->AnySelected(0);
   if (any == 0) {
     for (int32_t i = 0; i < 7; ++i) {
       ToolPalButton* const b = button(i);
@@ -792,7 +792,7 @@ void TacticalMap::updateOrderPalette() {
       b->draw();
     }
     if (b->order == 0x11) {
-      const int32_t jumper = tacticalMapHooks.jumperSelected ? tacticalMapHooks.jumperSelected() : 0;  // 0x6d2c00
+      const int32_t jumper = events.theInterface->JumperSelected();
       const int32_t want = jumper == 0 ? 1 : 0;
       if (b->disabled != want) {
         b->disabled = want;

@@ -1,9 +1,24 @@
 #include "iface/iface.h"
 
 #include <cstdio>
+#include <cstring>
+#include <cmath>
 #include <cstdlib>
 
 #include "Camera/viewwin.h"
+#include "mission/mission.h"
+#include "Object/team.h"
+#include "Object/objtype.h"
+#include "Camera/camera.h"
+#include "iface/parser.h"
+#include "mission/scenario.h"
+#include "gui/display.h"
+#include "gui/afont.h"
+#include "crt/ftol.h"
+#include "Vfx/sprites.h"
+#include "Vfx/canvas.h"
+#include "Lib/Cident.h"
+#include "Color/Color.h"
 #include "Lib/File.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
@@ -33,6 +48,8 @@ GameObject* selectedBuilding = nullptr; // 0x00808048
 uint8_t danceStep = 0;                  // 0x0080802c
 int16_t danceFrames = 0;                // 0x0080802e
 const uint8_t lanceColorArray[8] = {0xee, 0xe5, 0x0e, 0xb5, 0x12, 0, 0, 0};  // 0x0079621c
+const int32_t salvageOffsetX = 20;   // 0x00796224 sx
+const int32_t salvageOffsetY = -10;  // 0x00796228 sy
 
 namespace {
 // SM_CXDRAG. FIX (A): docs/fixes.md (InterfaceObject::init).
@@ -49,6 +66,19 @@ void setShift(uint32_t& word) { word = (word & 0xfffeffffu) + 0x10000u; }
 void setCtrl(uint32_t& word) { word = (word & 0xffefffffu) + 0x100000u; }
 void setAlt(uint32_t& word) { word = (word & 0xfeffffffu) + 0x1000000u; }
 
+uint32_t ticks() { return ::display.tickCount != nullptr ? ::display.tickCount() : 0; }  // GetTickCount
+
+bool isMoverClass(const BaseObject* object) {
+  const int32_t cls = object->objectClass;
+  return cls == 2 || cls == 3 || cls == 4 || cls == 8;
+}
+
+void freeShapes(uint8_t*& shapes) {  // UserHeap::free(guiHeap, +0x514)
+  if (shapes != nullptr) sprites::forgetTable(shapes);
+  guiHeap->free(shapes);
+  shapes = nullptr;
+}
+
 void deletePort(aPort*& port) {
   if (port == nullptr) return;
   port->destroy();  // vtable +0x4
@@ -57,27 +87,373 @@ void deletePort(aPort*& port) {
 }
 }  // namespace
 
-// ---- FriendlyMechIcon (MC1-214's; its overrides through interfaceHooks)
+// ---- aMechIcon
 
-int32_t FriendlyMechIcon::init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name) {
-  if (interfaceHooks.mechIconInit) return interfaceHooks.mechIconInit(this, x, y, w, h, name);  // 0x6c9450
-  return aObject::init(x, y, w, h, name);
+// MCX.EXE 2.99.7.2601 @ 0x006c8c60 ?init@aMechIcon@@UAEJJJJJPAD@Z (aMechIcon::init)
+int32_t aMechIcon::init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name) {
+  int32_t result = aObject::init(x, y, w, h, name);
+  if (result != 0) return result;
+  field58 = 8;
+  savePort = new aPort;
+  if (savePort == nullptr) return 3;
+  result = savePort->init(int32_t(10));
+  if (result != 0) return result;
+  for (int32_t i = 0; i < 8; i++) {
+    colors[i] = 0xff;
+    changed[i] = 0;
+    dirty[i] = 1;
+  }
+  setBackColor(0x10);  // +0xb0
+  VFX_pane_wipe(portValue->frame(), 0x10);
+  shapeX = 0;
+  shapeY = 0;
+  flash = 0;
+  object = nullptr;
+  shapes = nullptr;
+  lastDraw = ticks();
+  return 0;
 }
-void FriendlyMechIcon::destroy() {
-  if (interfaceHooks.mechIconDestroy) return interfaceHooks.mechIconDestroy(this);  // 0x6c94f0
+
+// MCX.EXE 2.99.7.2601 @ 0x006c8d50 ?destroy@aMechIcon@@UAEXXZ (aMechIcon::destroy)
+void aMechIcon::destroy() {
+  deletePort(savePort);
+  freeShapes(shapes);
   aObject::destroy();
 }
-void FriendlyMechIcon::draw() {
-  if (interfaceHooks.mechIconDraw) return interfaceHooks.mechIconDraw(this);  // 0x6c97b0
-  aObject::draw();
+
+// MCX.EXE 2.99.7.2601 @ 0x006c8db0 ?draw@aMechIcon@@UAEXXZ (aMechIcon::draw)
+void aMechIcon::draw() {
+  if (object == nullptr) return;
+  GetColors();
+  DrawParts();
+  const uint8_t status = uint8_t(object->status);  // +0x30, a byte
+  if (status == 1 || status == 2) VFX_pane_copy(savePort->frame(), 0, 0, portValue->frame(), shapeX, shapeY, 0xfff);
 }
-void FriendlyMechIcon::display() {
-  if (interfaceHooks.mechIconDisplay) return interfaceHooks.mechIconDisplay(this);  // 0x6c9830
+
+// MCX.EXE 2.99.7.2601 @ 0x006c8e10 ?enter@aMechIcon@@UAEXXZ (aMechIcon::enter)
+void aMechIcon::enter() {
+  if (parent != nullptr) {  // FIX (A): docs/fixes.md (aMechIcon::enter)
+    static_cast<aMechBar*>(parent)->highlightId = partId;
+    parent->draw();  // +0x40
+  }
+  aObject::enter();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c8e40 ?leave@aMechIcon@@UAEXXZ (aMechIcon::leave)
+void aMechIcon::leave() {
+  iface()->tags[0]->ShowGUIWindow(0);  // +0xfc
+  if (parent != nullptr) {
+    static_cast<aMechBar*>(parent)->highlightId = -1;
+    parent->draw();  // +0x40
+  }
+  application->SetCurrentCursor(0);
+  aObject::leave();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c8ea0 ?DrawParts@aMechIcon@@IAEXXZ (aMechIcon::DrawParts)
+void aMechIcon::DrawParts() {
+  for (int16_t i = 0; int32_t(i) < numParts; i++) {
+    const uint8_t color = (flash != 0 && changed[i] != 0) ? 0x10 : colors[i];
+    if (color != 0xb) {
+      const int32_t haze = gamePalette->numBitmapHazeLevels;  // +0x7c
+      uint8_t* fades = gamePalette->fadeTables;               // +0x94
+      int32_t row;
+      switch (color) {
+        case 0xeb: row = (haze + 0x11) * 0x200; break;
+        case 0xef: row = haze * 0x200 + 0x2300; break;
+        case 0xf2: row = haze * 0x200 + 0x2100; break;
+        default: row = (haze + 0x12) * 0x200; break;
+      }
+      AG_shape_lookaside(fades + row);
+      AG_shape_translate_draw(port()->frame(), shapes, i, shapeX, shapeY);  // +0xe8
+    } else {
+      AG_shape_draw(port()->frame(), shapes, i, shapeX, shapeY);  // +0xe8
+    }
+    if (dirty[i] != 0) dirty[i] = 0;
+  }
+  if (object == nullptr) VFX_pane_copy(savePort->frame(), 0, 0, portValue->frame(), shapeX, shapeY, 0xfff);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c9150 ?GetColors@aMechIcon@@IAEXXZ (aMechIcon::GetColors)
+void aMechIcon::GetColors() {
+  if (object == nullptr) return;
+  auto* mover = static_cast<Mover*>(object);
+  const int8_t count = mover->numBodyLocations;  // +0xfc
+  auto percent = [](const MoverArmorLocation& a) {  // 0x6c923c
+    return int16_t(crt_ftol(std::floor(double(a.cur) * 100.0 / double(a.max))));
+  };
+  for (int32_t i = 0; i < count; i++) {
+    const MoverBodyLocation& body = mover->body[i];  // +0xf8
+    uint8_t color;
+    if (body.state == 2) {
+      color = 0x19;
+    } else {
+      if (float(body.maxStructure) != body.curStructure) changed[i] = 1;
+      const auto* armor = static_cast<const MoverArmorLocation*>(mover->armor);  // +0x10c
+      int16_t left;
+      if (mover->objectClass == 2 && i > 0 && i < 4) {
+        const int16_t front = percent(armor[i]);
+        left = percent(armor[i + 7]);
+        if (front < left) left = front;
+      } else {
+        left = percent(armor[i]);
+      }
+      color = left >= 0x4c ? 0xb : left >= 0x33 ? 0xf2 : left >= 0x1a ? 0xeb : 0xef;
+    }
+    if (colors[i] != color) {
+      colors[i] = color;
+      dirty[i] = 1;
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c9310 ?display@aMechIcon@@UAEXXZ (aMechIcon::display)
+void aMechIcon::display() {
+  if (showing == 0) return;
+  if (IsHidden() != 0 && slide == 0) return;  // +0x10c
+  if (lastDraw + 500u < ticks()) {
+    draw();  // +0x40
+    lastDraw = ticks();
+  }
   aObject::display();
 }
-void FriendlyMechIcon::drawBox(uint8_t color, int32_t left, int32_t top, int32_t right, int32_t bottom) {
-  if (interfaceHooks.mechIconDrawBox) return interfaceHooks.mechIconDrawBox(this, color, left, top, right, bottom);  // 0x6c9840
-  aObject::drawBox(color, left, top, right, bottom);
+
+// MCX.EXE 2.99.7.2601 @ 0x006c9360 ?SetID@aMechIcon@@QAEXJ@Z (aMechIcon::SetID): never called; preserved.
+void aMechIcon::SetID(int32_t newId) {
+  object = static_cast<GameObject*>(objectList->findObjectFromPart(newId));
+  if (object == nullptr) {
+    ObjectQueue* queue = events.scenario->scenarioObjectList;  // +0x23c
+    BaseObject* at = nullptr;
+    for (BaseObject* o = queue->traverse(at); o != nullptr; o = queue->traverse(at)) {
+      if (o->partId == newId) {
+        object = static_cast<GameObject*>(o);
+        break;
+      }
+    }
+  }
+  if (object != nullptr) {
+    partId = newId;
+    numParts = static_cast<Mover*>(object)->numBodyLocations;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c9430 ?SetFullUpdate@aMechIcon@@QAEXH@Z (aMechIcon::SetFullUpdate): never called; preserved.
+void aMechIcon::SetFullUpdate(int32_t on) {
+  for (int32_t& d : dirty) d = on;
+}
+
+// ---- FriendlyMechIcon
+
+// MCX.EXE 2.99.7.2601 @ 0x006c9450 ?init@FriendlyMechIcon@@UAEJJJJJPAD@Z (FriendlyMechIcon::init)
+int32_t FriendlyMechIcon::init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name) {
+  field534 = 0;
+  field530 = 0;
+  const int32_t result = aMechIcon::init(x, y, w, h, name);
+  if (result != 0) return result;
+  picture = new aPort;
+  shapeX = 6;
+  shapeY = 0x10;
+  for (int32_t i = 0; i < 8; i++) {
+    changed[i] = 0;
+    dirty[i] = 1;
+  }
+  lance = 5;
+  field528 = 0;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c94f0 ?destroy@FriendlyMechIcon@@UAEXXZ (FriendlyMechIcon::destroy)
+void FriendlyMechIcon::destroy() {
+  deletePort(picture);
+  aMechIcon::destroy();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c9530 ?enter@FriendlyMechIcon@@UAEXXZ (FriendlyMechIcon::enter)
+void FriendlyMechIcon::enter() {
+  aFloatHelp* tag = iface()->tags[0];
+  if (parent != nullptr) {  // FIX (A): docs/fixes.md (aMechIcon::enter)
+    static_cast<aMechBar*>(parent)->highlightId = partId;
+    parent->draw();  // +0x40
+  }
+  if (object != nullptr && active != 0 && object->getPilot() != nullptr) {  // +0x110
+    char text[100];
+    std::snprintf(text, sizeof(text), "%s\n%s", object->getPilot()->callsign,
+                  static_cast<Mover*>(object)->getIfaceName());  // +0x368
+    tag->object = object;
+    tag->setBackColor(0);  // +0xb0
+    tag->color = 0xb;
+    tag->SetHelpText(text);
+    if (object->getWindowsVisible() == events.turn) tag->ShowGUIWindow(1);  // +0x18c, +0xfc
+  }
+  InterfaceObject* in = iface();
+  int32_t cursor = 0;
+  if (in->AnySelected(0) != 0) {
+    switch (in->order) {
+      case 0xb:
+      case 0x10: cursor = 6; break;
+      case 0xc: cursor = 2; break;
+      case 0xd: cursor = 3; break;
+      case 0xe: cursor = 4; break;
+      case 0xf:
+      case 0x17: case 0x18: case 0x19: case 0x1a: case 0x1b: case 0x1c: case 0x1d: case 0x1e: cursor = 5; break;
+      case 0x33: cursor = 0xe; break;
+      default: {
+        // FIX (A): docs/fixes.md (FriendlyMechIcon::enter): no unit, no refit check.
+        if (in->numSelected == 1 && object != nullptr && static_cast<Mover*>(object)->needsRefit(0) != 0) {  // +0x2f8
+          const int32_t id = in->numSelected < 1 ? -1 : in->selected[0];
+          auto* chosen = static_cast<GameObject*>(objectList->findObjectFromPart(id));
+          if (chosen != nullptr && chosen->objectClass == 3 && chosen->getRefitPoints() > 0.0f) {  // +0x1b0
+            application->SetCurrentCursor(10);
+            in->order = 9;
+            in->field18 = 0;
+            aObject::enter();
+            return;
+          }
+        }
+        cursor = 0;
+        break;
+      }
+    }
+    if (cursor != 0 && cursor != 0xe && in->AnySelected(1) == 0) {
+      aObject::enter();
+      return;
+    }
+  }
+  application->SetCurrentCursor(cursor);
+  aObject::enter();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c97b0 ?draw@FriendlyMechIcon@@UAEXXZ (FriendlyMechIcon::draw)
+void FriendlyMechIcon::draw() {
+  GameObject* unit = object;
+  DrawWeapon();
+  aMechIcon::draw();
+  // FIX (A): docs/fixes.md (FriendlyMechIcon::draw): a lance past the eight colors.
+  FillBox(2, 2, 0x31, 9, lance >= 0 && lance < 8 ? lanceColorArray[lance] : 0);
+  if (unit == nullptr) return;  // FIX (A): docs/fixes.md (FriendlyMechIcon::draw)
+  if (unit->objectClass == 3) {
+    const char* name = static_cast<Mover*>(unit)->getIfaceName();  // +0x368
+    if (name != nullptr) {
+      aFont::writeString(guiFonts.whiteFont, portValue->frame(), 5, 3, reinterpret_cast<uint8_t*>(const_cast<char*>(name)), -1);
+      return;
+    }
+  }
+  DrawPilot();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c9830 ?display@FriendlyMechIcon@@UAEXXZ (FriendlyMechIcon::display)
+void FriendlyMechIcon::display() {
+  if (active != 0) aMechIcon::display();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c9840 ?drawBox@FriendlyMechIcon@@UAEXEJJJJ@Z (FriendlyMechIcon::drawBox)
+void FriendlyMechIcon::drawBox(uint8_t color, int32_t l, int32_t t, int32_t r, int32_t b) {
+  if (iface()->mechBar->dancing != 0) return;
+  if (l == -1) l = 0;
+  if (t == -1) t = 0;
+  if (r == -1) r = width() - 1;   // +0xc
+  if (b == -1) b = height() - 1;  // +0x10
+  VFX_line_draw(frame(), l, t, r, t, 0, color);  // +0x24
+  VFX_line_draw(frame(), l, t, l, b, 0, color);
+  VFX_line_draw(frame(), l, b, r, b, 0, color);
+  VFX_line_draw(frame(), r, t, r, b, 0, color);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c9920 ?DrawPilot@FriendlyMechIcon@@IAEXXZ (FriendlyMechIcon::DrawPilot)
+void FriendlyMechIcon::DrawPilot() {
+  if (object == nullptr || active == 0) return;
+  MechWarrior* pilot = object->getPilot();  // +0x110
+  if (pilot == nullptr) return;
+  if (pilot->wounds >= 6.0f && field534 == 0) {
+    picture->init(int32_t(3));
+    field534 = 1;
+  }
+  const int32_t state = pilot->field34;
+  if ((state == 3 || state == 5 || state == 6) && field530 == 0) {
+    picture->init(int32_t(4));
+    field530 = 1;
+  }
+  if (pilot->wounds > 0.0f) FillBox(int16_t(crt_ftol(47.0 - double(pilot->wounds) * 3.0)), 0xb, 0x30, 0xd, 0x10);  // 0x6c99ee
+  aPort* target = portValue;
+  // FIX (A): docs/fixes.md (FriendlyMechIcon::DrawPilot): a picture never loaded has no pane.
+  if (picture->frame() != nullptr) VFX_pane_copy(picture->frame(), 0, 0, target->frame(), 0x1c, 0xe, 0xfff);
+  if (object->objectClass == 2 && pilot->callsign != nullptr)
+    aFont::writeString(guiFonts.whiteFont, target->frame(), 5, 3, reinterpret_cast<uint8_t*>(pilot->callsign), -1);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c9a90 ?DrawWeapon@FriendlyMechIcon@@IAEXXZ (FriendlyMechIcon::DrawWeapon)
+void FriendlyMechIcon::DrawWeapon() {
+  int32_t x = 2;
+  if (object == nullptr || object->objectClass != 2) {
+    FillBox(2, 0xb, 0x2e, 0xc, 0x10);
+    x = 0xd;
+  } else {
+    FillBox(2, 0xb, 0x1b, 0xc, 0x10);
+  }
+  if (object == nullptr) return;
+  const float effect = static_cast<Mover*>(object)->getTotalEffectiveness();  // +0x274
+  int32_t bar = int16_t(crt_ftol(std::floor(double(effect) * 25.0)));
+  if (bar == 0 && double(effect) > 0.001) bar = 3;
+  uint32_t color = 0xe;
+  if (double(effect) < 0.5) color = double(effect) <= 0.2 ? 0xef : 0xf2;
+  if (bar == 0) return;
+  PANE* pane = portValue->frame();
+  VFX_line_draw(pane, x, 0xb, x, 0xc, 0, color);
+  const int32_t end = bar + x;
+  VFX_line_draw(pane, x, 0xb, end, 0xb, 0, color);
+  VFX_line_draw(pane, x + 1, 0xc, end, 0xc, 0, color - 1);
+  VFX_line_draw(pane, end, 0xb, end, 0xc, 0, color - 1);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c9bf0 ?SetID@FriendlyMechIcon@@QAEXJ@Z (FriendlyMechIcon::SetID)
+void FriendlyMechIcon::SetID(int32_t newId) {
+  auto* unit = static_cast<GameObject*>(objectList->findObjectFromPart(newId));
+  if (unit == nullptr || !isMoverClass(unit)) return;
+  char name[20];
+  if (unit->objectClass == 2) {
+    shapeX = 2;
+    shapeY = 0xe;
+    std::snprintf(name, sizeof(name), "mi%02i", unit->getObjectType()->iconNumber);  // +0x10, +0x28
+  } else {
+    shapeX = 0xe;
+    shapeY = 0xe;
+    std::snprintf(name, sizeof(name), "vi%i", unit->getObjectType()->iconNumber);
+  }
+  port()->init("guiub00.tga");  // +0xe8
+  FullPathFileName path;
+  path.init(artPath, name, ".shp");
+  File file;
+  if (file.open(path, READ, 0x32) != 0) Fatal(0, "Unable to open damage display shape file", nullptr);
+  freeShapes(shapes);
+  const uint32_t size = file.getLength();
+  shapes = static_cast<uint8_t*>(guiHeap->malloc(size));
+  if (shapes == nullptr) {
+    file.close();
+    Fatal(0, "Not enough memory for damage display shape file", nullptr);
+  }
+  file.read(shapes, int32_t(file.getLength()));
+  file.close();
+  sprites::registerTable(shapes, size);  // FIX (A): docs/fixes.md (FriendlyMechIcon::SetID)
+  auto* mover = static_cast<Mover*>(unit);
+  numParts = mover->numBodyLocations;  // +0xfc
+  object = unit;
+  partId = newId;
+  if (unit->getPilot() != nullptr && unit->getPilot()->picture != nullptr) picture->init(unit->getPilot()->picture);
+  field528 = unit == mover->getPoint() ? 1 : 0;
+  draw();  // +0x40
+}
+
+// ---- aSalvageIcon
+
+// MCX.EXE 2.99.7.2601 @ 0x006c9e10 ?display@aSalvageIcon@@UAEXXZ (aSalvageIcon::display): never called; preserved.
+void aSalvageIcon::display() {
+  for (Node* node = list; node != nullptr; node = node->next) {
+    GameObject* thing = node->object;
+    if (thing->onScreen() == 0) continue;  // +0x4c
+    const vector_2d at = thing->getScreenPos(0);  // +0xa4
+    if (portValue == nullptr) continue;
+    portValue->copyTo(frameValue, crt_ftol(double(at.x) + salvageOffsetX), crt_ftol(double(at.y) + salvageOffsetY), 0);
+  }
 }
 
 // ---- aMechBar
@@ -141,7 +517,7 @@ void aMechBar::display() {
     const int32_t r = icon->width() - 2, b = icon->height() - 2;
     if (pressedId == icon->partId) {
       icon->drawBox(0xef, 1, 1, r, b);
-    } else if (interfaceHooks.isSelected != nullptr && interfaceHooks.isSelected(icon->partId) != 0) {
+    } else if (iface()->IsSelected(icon->partId) != 0) {
       icon->drawBox(0x1f, 1, 1, r, b);
     } else if (highlightId == icon->partId) {
       icon->drawBox(0xb, 1, 1, r, b);
@@ -489,20 +865,20 @@ void LanceIcon::handleEvent(aEvent* event) {
   }
   Parser* parser = iface()->parser;
   if (event->shift == 0) {
-    if (interfaceHooks.deselectEnemy) interfaceHooks.deselectEnemy();
-    if (interfaceHooks.clearMechSelection) interfaceHooks.clearMechSelection();
-    if (interfaceHooks.parserClearSubjects) interfaceHooks.parserClearSubjects(parser);
+    iface()->DeselectEnemy();
+    iface()->ClearMechSelection();
+    parser->ClearSubjects();
     soundSystem->playDigitalSample(0x30, 1, nullptr, 0, 0);
-    if (interfaceHooks.selectLance) interfaceHooks.selectLance(group);
-    if (interfaceHooks.parserAddLance) interfaceHooks.parserAddLance(parser, group, 0);
-  } else if (interfaceHooks.isLanceSelected != nullptr && interfaceHooks.isLanceSelected(group) != 0) {
-    if (interfaceHooks.deselectLance) interfaceHooks.deselectLance(group);
-    if (interfaceHooks.parserRemoveLance) interfaceHooks.parserRemoveLance(parser, group);
+    iface()->SelectLance(group);
+    parser->AddSubject(group, 0);
+  } else if (iface()->IsSelected(group) != 0) {
+    iface()->DeselectLance(group);
+    parser->RemoveSubject(group);
   } else {
-    if (interfaceHooks.deselectEnemy) interfaceHooks.deselectEnemy();
+    iface()->DeselectEnemy();
     soundSystem->playDigitalSample(0x30, 1, nullptr, 0, 0);
-    if (interfaceHooks.selectLance) interfaceHooks.selectLance(group);
-    if (interfaceHooks.parserAddLance) interfaceHooks.parserAddLance(parser, group, 1);
+    iface()->SelectLance(group);
+    parser->AddSubject(group, 1);
   }
   iface()->UpdateInterface();
   order.destroy();
@@ -679,7 +1055,7 @@ int32_t InterfaceObject::init() {
   }
   field0e = 0x38;
   setKey(k(0x218 / 4), 0x30);
-  field114 = nullptr;
+  selectedEnemy = nullptr;
   numReserve = 0;
   setAlt(k(0x218 / 4));
   const uint32_t arrowKeys[4] = {0x148, 0x150, 0x14b, 0x14d};
@@ -706,7 +1082,7 @@ void InterfaceObject::destroy() {
     mechBar = nullptr;
   }
   if (parser != nullptr) {
-    if (interfaceHooks.deleteParser) interfaceHooks.deleteParser(parser);  // ::operator delete
+    delete parser;  // ::operator delete
     parser = nullptr;
   }
   for (aFloatHelp*& tag : tags) {
@@ -719,9 +1095,9 @@ void InterfaceObject::destroy() {
 
 // MCX.EXE 2.99.7.2601 @ 0x006d01c0 ?StartScenario@InterfaceObject@@QAEJXZ (InterfaceObject::StartScenario)
 int32_t InterfaceObject::StartScenario() {
-  parser = interfaceHooks.newParser ? interfaceHooks.newParser() : nullptr;
+  parser = new Parser;  // operator new(0x50)
   if (parser == nullptr) return 3;
-  if (interfaceHooks.parserInit) interfaceHooks.parserInit(parser);
+  parser->init();
   fielda4 = 0;
   field10c = -1;
   field110 = 0;
@@ -736,7 +1112,7 @@ int32_t InterfaceObject::StartScenario() {
   }
   TacticalMap* map = Terrain::terrainTacticalMap;
   salvageIcon = nullptr;
-  field114 = nullptr;
+  selectedEnemy = nullptr;
   map->setDepth(0x50);  // +0x78
   aMechBar* bar = mechBar;
   if (bar->GetButtonFromIndex(0) != nullptr) Terrain::terrainTacticalMap->SetID(bar->GetButtonFromIndex(0)->partId);
@@ -750,10 +1126,10 @@ int32_t InterfaceObject::StartScenario() {
 
 // MCX.EXE 2.99.7.2601 @ 0x006d0320 ?EndScenario@InterfaceObject@@QAEXXZ (InterfaceObject::EndScenario)
 void InterfaceObject::EndScenario() {
-  if (interfaceHooks.clearMechSelection) interfaceHooks.clearMechSelection();  // 0x6d0d70
+  ClearMechSelection();
   selectedBuilding = nullptr;
   if (parser != nullptr) {
-    if (interfaceHooks.deleteParser) interfaceHooks.deleteParser(parser);  // ::operator delete
+    delete parser;  // ::operator delete
     parser = nullptr;
   }
   aMechBar* bar = mechBar;
@@ -787,7 +1163,7 @@ void InterfaceObject::EndScenario() {
 int32_t InterfaceObject::AddMech(int32_t partId, int32_t lance, int32_t active, int32_t onBar) {
   FriendlyMechIcon* icon = new FriendlyMechIcon;
   icon->init(0, 0, 0x34, 0x2e, nullptr);  // vtable +0x4, 0x6c9450
-  if (interfaceHooks.mechIconSetId) interfaceHooks.mechIconSetId(icon, partId);  // 0x6c9bf0
+  icon->SetID(partId);
   icon->active = active;
   icon->ShowGUIWindow(active);
   if (onBar != 0) {
@@ -795,7 +1171,7 @@ int32_t InterfaceObject::AddMech(int32_t partId, int32_t lance, int32_t active, 
     icon->lance = lance;
     bar->AddButton(icon);
     bar->draw();  // +0x40
-    icon->setEventRoutine(interfaceHooks.mechIconHandleEvent);  // +0xd0, 0x6c7f90
+    icon->setEventRoutine(mechIconHandleEvent);  // +0xd0
     return 0;
   }
   icon->lance = 5;
@@ -812,13 +1188,13 @@ void InterfaceObject::ActivateMech(int32_t partId) {
   if (icon == nullptr) return;
   icon->active = 1;
   icon->ShowGUIWindow(1);
-  if (interfaceHooks.mechIconSetId) interfaceHooks.mechIconSetId(icon, icon->partId);  // 0x6c9bf0
+  icon->SetID(icon->partId);
   bar->PlaceButtons(1);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006d05f0 ?RemoveMech@InterfaceObject@@QAEXJ@Z (InterfaceObject::RemoveMech)
 void InterfaceObject::RemoveMech(int32_t partId) {
-  if (interfaceHooks.isOurs != nullptr && interfaceHooks.isOurs(int16_t(partId)) != 0) {  // 0x6d0e30
+  if (IsOurs(int16_t(partId)) != 0) {
     aMechBar* bar = mechBar;
     FriendlyMechIcon* icon = bar->GetButtonFromID(partId);
     if (icon != nullptr) {
@@ -832,7 +1208,8 @@ void InterfaceObject::RemoveMech(int32_t partId) {
             i++;
             j = i;
           }
-          (numSelected < 12 ? selected[numSelected] : fielde8[numSelected - 12]) = 0;  // +0xb8 + 4 * count
+          if (numSelected < 12) selected[numSelected] = 0;  // +0xb8 + 4 * count
+          else selectedLances[numSelected - 12] = nullptr;
           numSelected--;
         }
         if (objectList != nullptr) {
@@ -858,15 +1235,15 @@ void InterfaceObject::RemoveMech(int32_t partId) {
             }
           }
           if (!anyUp) {
-            if (interfaceHooks.deselectLance) interfaceHooks.deselectLance(group);
-            if (interfaceHooks.parserRemoveLance) interfaceHooks.parserRemoveLance(parser, group);
+            DeselectLance(group);
+            if (parser != nullptr) parser->RemoveSubject(group);  // FIX (A): docs/fixes.md (InterfaceObject: no parser)
           }
         }
       }
     }
-    if (parser != nullptr && interfaceHooks.parserRemovePart) interfaceHooks.parserRemovePart(parser, partId);  // 0x6d37b0
+    if (parser != nullptr) parser->RemoveSubject(partId);
   }
-  if (field114 != nullptr && field114->partId == partId) field114 = nullptr;
+  if (selectedEnemy != nullptr && selectedEnemy->partId == partId) selectedEnemy = nullptr;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006d0780 ?UpdateInterface@InterfaceObject@@QAEXXZ (InterfaceObject::UpdateInterface)
@@ -912,4 +1289,453 @@ void interfaceRemoveMech(int32_t partId) {
 FriendlyMechIcon* interfaceMechIcon(int32_t partId) {
   watch(0x6d34d0, partId);
   return events.theInterface ? events.theInterface->GetMechIconFromID(partId) : nullptr;
+}
+void interfaceSetPoint(int32_t partId, int32_t on) {
+  watch(0x6d3180, partId, on);
+  if (events.theInterface) events.theInterface->setPoint(partId, on);
+}
+void interfaceObjectAttacked(int32_t partId) {
+  watch(0x6d0ea0, partId);
+  if (events.theInterface) events.theInterface->ObjectAttacked(partId);
+}
+
+// ---- InterfaceObject: selection
+
+// MCX.EXE 2.99.7.2601 @ 0x006d0790 ?IsSelected@InterfaceObject@@QAEHJ@Z (InterfaceObject::IsSelected)
+int32_t InterfaceObject::IsSelected(int32_t partId) {
+  for (int16_t i = 0; i < numSelected; i++)
+    if (selected[i] == partId) return 1;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d07d0 ?IsSelected@InterfaceObject@@QAEHPAVMoverGroup@@@Z (InterfaceObject::IsSelected)
+int32_t InterfaceObject::IsSelected(MoverGroup* group) {
+  for (int16_t i = 0; i < numSelectedLances; i++)
+    if (selectedLances[i] == group) return 1;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d0810 ?SelectMech@InterfaceObject@@QAEXJ@Z (InterfaceObject::SelectMech)
+void InterfaceObject::SelectMech(int32_t partId) {
+  const int16_t count = numSelected;
+  if (count >= 0xc) return;
+  if (objectList != nullptr) {
+    auto* object = static_cast<GameObject*>(objectList->findObjectFromPart(partId));
+    // FIX (A): docs/fixes.md (InterfaceObject::SelectMech): no object, nothing told (the original calls through 0).
+    if (object != nullptr && object->isDisabled() != 0) return;  // +0xb8
+    ObjectEvent event;
+    event.type = -1;
+    event.attackerId = 0;
+    event.targetId = 0;
+    event.init(0x1c, nullptr);
+    event.field54 = count;
+    if (object != nullptr) object->handleEvent(&event);  // +0x24
+  }
+  selected[count] = partId;
+  numSelected++;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d08a0 ?SelectVisibleMechs@InterfaceObject@@QAEXXZ (InterfaceObject::SelectVisibleMechs)
+void InterfaceObject::SelectVisibleMechs() {
+  ClearMechSelection();
+  ObjectQueueNode* list = homeTeam->alignment == -1 ? clanMechList : innerSphereMechList;  // +0x8
+  if (list == nullptr) return;
+  for (BaseObject* o = list->head; o != nullptr; o = o->queueNext) {
+    if (!isMoverClass(o) || static_cast<Mover*>(o)->localMoverId == -1) continue;  // +0x1d8
+    auto* mover = static_cast<GameObject*>(o);
+    if (mover->getWindowsVisible() != events.turn || mover->isDisabled() != 0) continue;  // +0x18c, +0xb8
+    SelectMech(mover->partId);
+    parser->AddSubject(mover->partId, 1);
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d09c0 ?DeselectMech@InterfaceObject@@QAEXJ@Z (InterfaceObject::DeselectMech)
+void InterfaceObject::DeselectMech(int32_t partId) {
+  const int16_t n = numSelected;
+  int16_t i = 0;
+  while (i < n && selected[i] != partId) i++;
+  if (i < n) {
+    for (int32_t j = i; j < numSelected - 1; j++) selected[j] = selected[j + 1];
+    if (numSelected < 12) selected[numSelected] = 0;  // +0xb8 + 4 * count
+    else selectedLances[numSelected - 12] = nullptr;
+    numSelected--;
+  }
+  aMechBar* bar = mechBar;
+  FriendlyMechIcon* icon = bar->GetButtonFromID(partId);
+  if (icon != nullptr && bar != nullptr) {
+    LanceIcon* lance = bar->GetLanceIconFromID(icon->lance);
+    if (lance != nullptr) {
+      MoverGroup* group = lance->group;
+      if (IsSelected(group) != 0) {
+        DeselectLance(group);
+        parser->RemoveSubject(group);
+        for (int16_t m = 0; m < group->numMovers; m++) {
+          GameObject* mover = group->movers[m];
+          if (mover == icon->object) continue;
+          SelectMech(mover->partId);
+          parser->AddSubject(mover->partId, 1);
+        }
+      }
+    }
+  }
+  if (objectList != nullptr) {
+    BaseObject* object = objectList->findObjectFromPart(partId);
+    ObjectEvent event;
+    event.type = -1;
+    event.attackerId = 0;
+    event.targetId = 0;
+    event.init(0x1d, nullptr);
+    if (object != nullptr) object->handleEvent(&event);  // +0x24
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d0b10 ?SelectEnemy@InterfaceObject@@QAEXJ@Z (InterfaceObject::SelectEnemy)
+void InterfaceObject::SelectEnemy(int32_t partId) {
+  if (objectList == nullptr) return;
+  BaseObject* object = objectList->findObjectFromPart(partId);
+  ObjectEvent event;
+  event.type = -1;
+  event.attackerId = 0;
+  event.targetId = 0;
+  event.init(0x1c, nullptr);
+  event.field54 = 0;
+  if (object != nullptr) object->handleEvent(&event);  // +0x24
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d0b70 ?DeselectEnemy@InterfaceObject@@QAEXXZ (InterfaceObject::DeselectEnemy)
+void InterfaceObject::DeselectEnemy() {
+  if (selectedEnemy == nullptr) return;
+  ObjectEvent event;
+  event.type = -1;
+  event.attackerId = 0;
+  event.targetId = 0;
+  event.init(0x1d, nullptr);
+  selectedEnemy->handleEvent(&event);  // +0x24
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d0bb0 ?SelectLance@InterfaceObject@@QAEXPAVMoverGroup@@@Z (InterfaceObject::SelectLance)
+void InterfaceObject::SelectLance(MoverGroup* group) {
+  LanceIcon* lance = mechBar->GetLanceIconFromID(group->getId());  // +0x8
+  // FIX (A): docs/fixes.md (InterfaceObject::SelectLance): no lance icon reads as a lance not whole.
+  if (lance == nullptr || lance->field4cc == 0) {
+    for (int32_t m = 0; m < group->numMovers; m++) {
+      GameObject* mover = group->movers[m];
+      if (mover == nullptr || IsSelected(mover->partId) != 0) continue;
+      SelectMech(mover->partId);
+      parser->AddSubject(mover->partId, 1);
+    }
+    return;
+  }
+  if (numSelectedLances >= 4 || IsSelected(group) != 0) return;
+  const int32_t members = group->numMovers;
+  selectedLances[numSelectedLances] = group;
+  numSelectedLances++;
+  for (int32_t m = 0; m < members; m++) {
+    GameObject* mover = group->movers[m];
+    if (mover != nullptr && IsSelected(mover->partId) == 0) SelectMech(mover->partId);
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d0cc0 ?DeselectLance@InterfaceObject@@QAEXPAVMoverGroup@@@Z (InterfaceObject::DeselectLance)
+void InterfaceObject::DeselectLance(MoverGroup* group) {
+  if (group == nullptr) return;
+  if (IsSelected(group) != 0) {
+    const int16_t count = numSelectedLances;
+    int32_t i = 0;
+    while (i < count && selectedLances[i] != group) i++;
+    numSelectedLances = int16_t(count - 1);
+    for (; i < numSelectedLances; i++) selectedLances[i] = selectedLances[i + 1];
+    selectedLances[i] = nullptr;
+  }
+  const int32_t members = group->numMovers;
+  for (int32_t m = 0; m < members; m++) {
+    GameObject* mover = group->movers[m];
+    DeselectMech(mover != nullptr ? mover->partId : -1);
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d0d70 ?ClearMechSelection@InterfaceObject@@QAEXXZ (InterfaceObject::ClearMechSelection)
+void InterfaceObject::ClearMechSelection() {
+  ObjectEvent event;
+  event.type = -1;
+  event.attackerId = 0;
+  event.targetId = 0;
+  for (int32_t i = 0; i < 0xc; i++) {
+    if (scenarioCallback != nullptr) {
+      FriendlyMechIcon* icon = mechBar->GetButtonFromIndex(int16_t(i));
+      if (icon != nullptr && icon->object != nullptr) {
+        event.init(0x1d, nullptr);
+        icon->object->handleEvent(&event);  // +0x24
+      }
+    }
+    selected[i] = 0;
+  }
+  numSelected = 0;
+  numSelectedLances = 0;
+  for (MoverGroup*& g : selectedLances) g = nullptr;
+  if (parser != nullptr) parser->ClearSubjects();  // FIX (A): docs/fixes.md (InterfaceObject: no parser)
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d0e30 ?IsOurs@InterfaceObject@@QAEHF@Z (InterfaceObject::IsOurs)
+int32_t InterfaceObject::IsOurs(int16_t partId) {
+  aMechBar* bar = mechBar;
+  for (int16_t i = 0; i < bar->numButtons; i++) {
+    FriendlyMechIcon* icon = bar->GetButtonFromIndex(i);
+    if (icon != nullptr && bar->GetButtonFromIndex(i)->partId == int32_t(partId)) return 1;
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d2c00 ?JumperSelected@InterfaceObject@@QAEHXZ (InterfaceObject::JumperSelected)
+int32_t InterfaceObject::JumperSelected() {
+  const int32_t count = numSelected;
+  int32_t result = 0;
+  for (int32_t i = 0; i < count; i++) {
+    BaseObject* object = objectList->findObjectFromPart(selected[i]);
+    // FIX (A): docs/fixes.md (InterfaceObject::JumperSelected): no object is no jumper.
+    if (object == nullptr || !isMoverClass(object) || static_cast<Mover*>(object)->canJump() == 0) return 0;  // +0x33c
+    result = 1;
+  }
+  return result;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d2f70 ?AnySelected@InterfaceObject@@QAEHH@Z (InterfaceObject::AnySelected)
+int32_t InterfaceObject::AnySelected(int32_t withWeapons) {
+  const int16_t count = numSelected;
+  if (count == 0 && numSelectedLances == 0) return 0;
+  if (withWeapons == 0) return 1;
+  for (int32_t i = 0; i < count; i++) {
+    auto* object = static_cast<GameObject*>(objectList->findObjectFromPart(selected[i]));
+    if (object == nullptr || object->isDisabled() != 0 || !isMoverClass(object)) continue;  // +0xb8
+    if (static_cast<Mover*>(object)->numWeapons != 0) return 1;  // +0x119
+  }
+  int32_t any = 0;
+  for (int32_t l = 0; l < numSelectedLances; l++) {
+    MoverGroup* group = selectedLances[l];
+    if (group == nullptr) continue;
+    for (int32_t m = 0; m < group->numMovers; m++) {
+      GameObject* mover = group->movers[m];
+      if (mover != nullptr && static_cast<Mover*>(mover)->numWeapons != 0) {
+        any = 1;
+        break;
+      }
+    }
+  }
+  return any;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d3070 ?setUnit@InterfaceObject@@QAEXJJPAPAVGameObject@@J@Z (InterfaceObject::setUnit)
+void InterfaceObject::setUnit(int32_t lance, int32_t count, GameObject** movers, int32_t point) {
+  HomeCommander->setGroup(lance, count, movers, point);
+  if (events.MPlayer != nullptr && parserHooks.sendPlayerMoverGroup) parserHooks.sendPlayerMoverGroup(lance, count, movers, point);
+  for (int32_t i = 0; i < 0xc; i++) {
+    aMechBar* bar = mechBar;
+    if (bar->GetButtonFromIndex(int16_t(i)) != nullptr) bar->GetButtonFromIndex(int16_t(i))->lance = 5;
+  }
+  for (int32_t g = 0; g < 4; g++) {
+    MoverGroup* group = HomeCommander->getGroup(g);  // +0x18
+    for (int32_t m = 0; m < group->numMovers; m++) {
+      GameObject* mover = group->movers[m];
+      if (mover == nullptr) continue;
+      // FIX (A): docs/fixes.md (InterfaceObject::setUnit): a mover with no button on the bar.
+      if (FriendlyMechIcon* icon = mechBar->GetButtonFromID(mover->partId)) icon->lance = g;
+    }
+    if (GameObject* lead = group->getPoint()) {  // +0x24
+      if (FriendlyMechIcon* icon = mechBar->GetButtonFromID(lead->partId)) icon->field528 = 1;
+    }
+    if (LanceIcon* icon = mechBar->GetLanceIconFromID(lance)) icon->field4cc = 1;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d3180 ?setPoint@InterfaceObject@@QAEXJH@Z (InterfaceObject::setPoint)
+void InterfaceObject::setPoint(int32_t partId, int32_t on) {
+  aMechBar* bar = mechBar;
+  if (bar->GetButtonFromID(partId) != nullptr) bar->GetButtonFromID(partId)->field528 = on;
+}
+
+// ---- iCallbk.cpp
+
+namespace {
+// mechIconHandleEvent 0x6c81b6..0x6c8387
+void orderUnit(GameObject* unit, TacticalOrder& order, int32_t partId) {
+  if (inNetworkGame() && !isNetworkServer()) {
+    if (parserHooks.sendPlayerOrder) parserHooks.sendPlayerOrder(0, &order, 0, 1, &partId, 0, nullptr, 0);
+  } else {
+    static_cast<Mover*>(unit)->handleTacticalOrder(order, 1, 0);  // +0x1e8
+  }
+}
+
+// mechIconHandleEvent 0x6c7fdd, 0x6c85a4
+void followUnit(aObject* button, GameObject* unit) {
+  aObject* pane = mainHolder != nullptr ? mainHolder->GetActivePane() : nullptr;  // +0x154
+  Camera* camera = pane != nullptr ? pane->GetCamera() : nullptr;  // +0x100
+  // FIX (A): docs/fixes.md (mechIconHandleEvent): with no pane the original calls the button's resize with the unit.
+  (void)button;
+  if (camera == nullptr) return;
+  camera->changeTarget(unit, 0);  // +0x20
+  iface()->tags[0]->ShowGUIWindow(-1);  // +0xfc
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006c7f90 ?mechIconHandleEvent@@YAXPAVaObject@@PAVaEvent@@@Z (mechIconHandleEvent)
+void mechIconHandleEvent(aObject* object, aEvent* event) {
+  auto* button = static_cast<FriendlyMechIcon*>(object);
+  InterfaceObject* in = iface();
+  GameObject* unit = button->object;  // +0x4b0
+  TacticalOrder order;
+  order.init();
+  // FIX (A): docs/fixes.md (mechIconHandleEvent): a button with no unit (the original reads its id through 0).
+  int32_t partId = unit != nullptr ? unit->partId : 0;
+  if (event->type == 1) {
+    application->grab(object);
+    order.destroy();
+    return;
+  }
+  if (event->type == 6) {
+    followUnit(object, unit);
+    order.destroy();
+    return;
+  }
+  if (event->type != 4 || application->grabbedObject() != object || unit == nullptr) {
+    order.destroy();
+    return;
+  }
+  application->release();
+  int32_t picked = in->order;
+  if (((picked >= 0xb && picked <= 0x10) || (picked >= 0x17 && picked <= 0x1e)) && in->AnySelected(-1) != 0) {
+    if (unit->objectClass != 2 && picked >= 0x17 && picked <= 0x1e) picked = 0xb;
+    order.init(0, 0x10, 0);
+    order.target = unit;
+    order.fieldf8 = 1;
+    order.attackKind = 0;
+    order.attackRange = -4;
+    order.field108 = -1;
+    switch (picked) {
+      case 0xb: order.attackRange = -1; break;
+      case 0xc: order.attackRange = 2; break;
+      case 0xd: order.attackRange = 1; break;
+      case 0xe: order.attackRange = 0; break;
+      case 0xf: order.field108 = 0; break;
+      default: break;
+    }
+    in->parser->SendTacOrder(order, -1);  // GetCommandParser 0x6c87e0
+    in->UpdateInterface();
+    order.destroy();
+    return;
+  }
+  switch (in->order) {
+    case 0: {
+      const int32_t id = button->partId;
+      if (event->shift == 0) {
+        in->DeselectEnemy();
+        in->ClearMechSelection();
+        in->parser->ClearSubjects();
+        if (in->AnySelected(0) == 0) Terrain::terrainTacticalMap->SetID(id);
+        in->SelectMech(id);
+        in->parser->AddSubject(id, 0);
+      } else if (in->IsSelected(id) != 0) {
+        in->DeselectMech(id);
+        in->parser->RemoveSubject(id);
+        in->UpdateInterface();
+        order.destroy();
+        return;
+      } else {
+        in->SelectMech(id);
+        in->DeselectEnemy();
+        in->parser->AddSubject(id, -1);
+      }
+      soundSystem->playDigitalSample(0x10, 1, nullptr, 0, 0);
+      break;
+    }
+    case 1:
+    case 2:
+    case 0x15:
+    case 0x16:
+      order.init(0, in->order == 1 ? 0xf : in->order == 2 ? 0x12 : in->order == 0x15 ? 0xc : 0xd, 0);
+      orderUnit(unit, order, partId);
+      in->UpdateInterface();
+      order.destroy();
+      return;
+    case 9:
+      order.init(0, 0x16, 0);
+      order.target = unit;
+      in->parser->SendTacOrder(order, 0);
+      in->UpdateInterface();
+      order.destroy();
+      return;
+    case 0x13:
+      order.init(0, 10, 0);
+      order.target = unit;
+      order.fieldd8 = 0;
+      order.fieldec = -1;
+      in->parser->SendTacOrder(order, -1);
+      in->UpdateInterface();
+      order.destroy();
+      return;
+    case 0x29:
+    case 0x2a:
+    case 0x2b:
+    case 0x2c: {
+      soundSystem->playBettySample(5);
+      const int32_t lance = in->order - 0x29;
+      if (in->IsSelected(unit->partId) == 0) in->SelectMech(unit->partId);
+      const int32_t count = in->numSelected;
+      auto** movers = static_cast<GameObject**>(::operator new(size_t(count) * sizeof(GameObject*)));
+      int32_t point = 0;  // FIX (A): docs/fixes.md (mechIconHandleEvent): the original leaves it unset
+      for (int32_t i = 0; i < in->numSelected; i++) {
+        movers[i] = nullptr;  // FIX (A): docs/fixes.md (mechIconHandleEvent)
+        FriendlyMechIcon* icon = in->mechBar->GetButtonFromID(in->selected[i]);
+        if (icon == nullptr) continue;
+        movers[i] = icon->object;
+        if (icon->field528 != 0) icon->field528 = 0;
+        if (icon->object == unit) {
+          icon->field528 = -1;
+          point = i;
+        }
+      }
+      in->setUnit(lance, in->numSelected, movers, point);
+      ::operator delete(movers);
+      in->mechBar->PlaceButtons(-1);
+      in->order = 0;
+      in->field18 = 0;
+      application->fieldae0 = 0;
+      object->enter();  // +0xa4
+      in->SelectLance(HomeCommander->getGroup(lance));  // +0x18
+      in->parser->AddSubject(HomeCommander->getGroup(lance), -1);
+      in->UpdateInterface();
+      order.destroy();
+      return;
+    }
+    case 0x33:
+      Terrain::terrainTacticalMap->HideMe(0);  // +0x108
+      if (tacticalMapHooks.setDisplayType) tacticalMapHooks.setDisplayType(Terrain::terrainTacticalMap, 1);  // 0x6c83f9
+      Terrain::terrainTacticalMap->SetID(button->partId);
+      in->UpdateInterface();
+      order.destroy();
+      return;
+    case 0x4a:
+      followUnit(object, unit);
+      break;
+    default:
+      break;
+  }
+  in->UpdateInterface();
+  order.destroy();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c87f0 ?PaintSelBox@@YAXPAVaObject@@@Z (PaintSelBox): never called; preserved.
+void PaintSelBox(aObject* object) {
+  const int32_t w = object->width();   // +0xc
+  const int32_t h = object->height();  // +0x10
+  PANE* pane = object->port()->frame();  // +0xe8
+  VFX_pane_wipe(pane, 0xff);
+  VFX_line_draw(pane, 0, h - 1, w - 1, h - 1, 0, 0);
+  VFX_line_draw(pane, 0, 0, w - 1, 0, 0, 0);
+  VFX_line_draw(pane, 0, 0, 0, h - 1, 0, 0);
+  VFX_line_draw(pane, w - 1, 0, w - 1, h - 1, 0, 0);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c8880 ?SelBoxEvent@@YAXPAVaObject@@PAVaEvent@@@Z (SelBoxEvent): never called; preserved.
+void SelBoxEvent(aObject*, aEvent* event) {
+  if (eventHooks.interfaceEvent) eventHooks.interfaceEvent(event);  // InterfaceObject::handleEvent 0x6cc4c0
 }

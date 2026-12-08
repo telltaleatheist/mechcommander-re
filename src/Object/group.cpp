@@ -98,8 +98,7 @@ int32_t MoverGroup::isMember(GameObject* mover) {
 void moverGroupDisband(MoverGroup* group) {
   for (int32_t i = 0; i < group->numMovers && i < MAX_MOVERGROUP_COUNT; i++)
     if (group->movers[i] != nullptr) asMover(group->movers[i])->setGroup(nullptr);  // 0x667835
-  if (group->point != nullptr && groupHooks.interfaceSetPoint)
-    groupHooks.interfaceSetPoint(group->point->partId, 0);  // 0x667855
+  if (group->point != nullptr) interfaceSetPoint(group->point->partId, 0);  // 0x667855
   group->point = nullptr;
   group->numMovers = 0;
 }
@@ -107,10 +106,9 @@ void moverGroupDisband(MoverGroup* group) {
 // MCX.EXE 2.99.7.2601 @ 0x00667870 ?setPoint@MoverGroup@@UAEJPAVMover@@@Z (MoverGroup::setPoint)
 void moverGroupSetPoint(MoverGroup* group, GameObject* mover) {
   if (group->isMember(mover) == 0) return;  // 0x66787d
-  if (group->point != nullptr && groupHooks.interfaceSetPoint)
-    groupHooks.interfaceSetPoint(group->point->partId, 0);  // 0x667897
+  if (group->point != nullptr) interfaceSetPoint(group->point->partId, 0);  // 0x667897
   group->point = mover;
-  if (groupHooks.interfaceSetPoint) groupHooks.interfaceSetPoint(mover->partId, 1);  // 0x6678ab
+  if (mover != nullptr) interfaceSetPoint(mover->partId, 1);  // 0x6678ab; FIX (A): docs/fixes.md (MoverGroup::setPoint)
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006678c0 ?selectPoint@MoverGroup@@QAEPAVMover@@H@Z (MoverGroup::selectPoint)

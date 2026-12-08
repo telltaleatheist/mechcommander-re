@@ -1,4 +1,4 @@
-# The in-mission interface (MC1-190 part 1; MC1-214, 215, 216 after)
+# The in-mission interface (MC1-190 part 1, MC1-214 part 2; MC1-215, 216 after)
 
 `InterfaceObject` (`src/iface/iface.h`, Iface.cpp in the original) is the mission's interface: the control bar of
 unit buttons and lance icons, the floating tags, the key table, the order picked and the selection. It has no vtable
@@ -38,21 +38,93 @@ buttons "dance" to their new places: `DancingButtons` runs each frame from a cal
 icons by a third of their height and lift the buttons that move left. Then the buttons slide by `step` a frame for
 `Shuffle Frames` frames. Then everything goes back up, the callback ends, and sample 0x43 plays (0x42 at the start).
 
-## Stood in for (MC1-214, MC1-215)
+## Ported in part 2 (MC1-214)
 
-`interfaceHooks` (each named with its story): `FriendlyMechIcon`'s `SetID` and its overrides (`init`, `destroy`,
-`draw`, `display`, `drawBox`: unset, `aObject`'s run), its event routine, `IsSelected` (by part and by lance),
-`IsOurs`, `ClearMechSelection`, `DeselectEnemy`, `SelectLance`, `DeselectLance`, the `Parser` (`new` and
-constructor, `delete`, `init`, `ClearSubjects`, `AddSubject`, both `RemoveSubject`s) and `HideTags`. Unset, nothing
-happens and nothing is selected.
+- The unit buttons. `aMechIcon` (0x518 bytes, vtable `0x780cd8`): `init` `0x6c8c60`, `destroy` `0x6c8d50`, `draw`
+  `0x6c8db0`, `enter` `0x6c8e10`, `leave` `0x6c8e40`, `DrawParts` `0x6c8ea0`, `GetColors` `0x6c9150`, `display`
+  `0x6c9310`, and `SetID` `0x6c9360` and `SetFullUpdate` `0x6c9430` (never called; preserved). `FriendlyMechIcon`
+  (0x538 bytes, vtable `0x780ba4`): `init` `0x6c9450`, `destroy` `0x6c94f0`, `enter` `0x6c9530`, `draw` `0x6c97b0`,
+  `display` `0x6c9830`, `drawBox` `0x6c9840`, `DrawPilot` `0x6c9920`, `DrawWeapon` `0x6c9a90`, `SetID` `0x6c9bf0`.
+  `aSalvageIcon::display` `0x6c9e10`: no vtable and no call in MCX.EXE holds it (a byte search of the exe for its
+  address finds none), so it is never called; preserved.
+- The callbacks (iCallbk.cpp): `mechIconHandleEvent` `0x6c7f90` (each button's event routine), and `PaintSelBox`
+  `0x6c87f0` and `SelBoxEvent` `0x6c8880` (no reference to either in the exe: never called; preserved).
+- The selection, on `InterfaceObject`: `IsSelected` by part `0x6d0790` and by lance `0x6d07d0`, `SelectMech`
+  `0x6d0810`, `SelectVisibleMechs` `0x6d08a0`, `DeselectMech` `0x6d09c0`, `SelectEnemy` `0x6d0b10`, `DeselectEnemy`
+  `0x6d0b70`, `SelectLance` `0x6d0bb0`, `DeselectLance` `0x6d0cc0`, `ClearMechSelection` `0x6d0d70`, `IsOurs`
+  `0x6d0e30`, `ObjectAttacked` `0x6d0ea0` (empty), `JumperSelected` `0x6d2c00`, `AnySelected` `0x6d2f70`, `setUnit`
+  `0x6d3070`, `setPoint` `0x6d3180`. `GetCommandParser` (`0x6c87e0`) is a getter, folded into its callers.
+- The parser (`src/iface/parser.cpp`, Parser.cpp in the original): the whole class, `CompareDistance` `0x6d3a70`
+  and `SortMoverList` `0x6d3ab0`.
+
+## The buttons
+
+A button shows its unit's damage picture (`mi%02i.shp` for a mech, at 2,14; `vi%i.shp` for the others, at 14,14;
+the number is the unit type's +0x28), over `guiub00.tga`. Each body location is a shape in that table, drawn in its
+color: 0xb at 76% or more of its armor left, 0xf2 at 51%, 0xeb at 26%, else 0xef, and 0x19 when the location is
+destroyed. A mech's torsos (locations 1 to 3) take the lower of their front and rear armor (rear at location + 7).
+The percent is `floor(cur * 100 / max)` through `_ftol`, kept to 16 bits. A color other than 0xb is drawn through
+one of the palette's fade tables (the row by color, `numBitmapHazeLevels` from the palette's +0x7c). A location
+whose structure isn't whole is marked changed; with `flash` set, changed locations draw in 0x10. `display` redraws
+at most every 500 ms (`GetTickCount`).
+
+The weapon bar (`DrawWeapon`) is `floor(effectiveness * 25)` long, 3 for a little left, in 0xe at half or more, 0xf2
+above a fifth, else 0xef. The pilot's picture (`DrawPilot`) changes to art packet 3 at 6 wounds or more and to 4 when
+the pilot's +0x34 is 3, 5 or 6; wounds draw a bar of 47 - 3 * wounds. A mech's button writes the pilot's callsign; a
+class 3 unit with a name writes its name instead of the pilot.
+
+`FriendlyMechIcon::enter` shows the floating tag (callsign and unit name, when the unit is seen this turn) and sets
+the cursor by the order picked: 6 for 0xb and 0x10, 2, 3, 4 for 0xc, 0xd, 0xe, 5 for 0xf and 0x17..0x1e (those only
+when a chosen unit has weapons), 0xe for 0x33; else, with one chosen class 3 unit that has refit points and this unit
+needing a refit, cursor 10 and order 9.
+
+`mechIconHandleEvent` (event 1 grabs, event 4 on the grabbed button acts, event 6 sends the camera to the unit):
+the attack orders (0xb..0x10, 0x17..0x1e; a non-mech's 0x17..0x1e is 0xb) send order 0x10 at the unit with range
+-1, 2, 1, 0 for 0xb..0xe and 0xf's `field108` 0, sorted; 0x13 is order 10 at it, 9 is order 0x16 at it; 1, 2, 0x15,
+0x16 give the unit itself orders 0xf, 0x12, 0xc, 0xd (over the network when this machine isn't the server); 0x29..0x2c
+make the chosen units lance 0..3 (`setUnit`), the button's unit its point; 0x33 shows the unit on the tactical map;
+0 chooses (with shift: adds, or takes away when chosen).
+
+## The selection and the parser
+
+Up to 12 parts (`selected`, +0xb8) and 4 lances (`selectedLances`, +0xe8; count +0xf8) are chosen. A unit chosen is
+told with an object event 0x1c (its +0x54 the place in the list), one let go with 0x1d. `SelectLance` of a lance made
+whole (`setUnit` marks its lance icon's +0x4cc) chooses the lance and its units; of one not whole, its units one by
+one as the parser's subjects. `DeselectMech` of a unit in a chosen lance lets the lance go and chooses its other
+units. `DeselectMech` writes 0 at `selected[count]` after the shift, the slot past the last (at 12, `selectedLances[0]`'s
+place, +0xe8: kept, as `RemoveMech`). `AnySelected(1)` asks whether a chosen unit, or one in a chosen lance, has
+weapons; `AnySelected(0)` only whether anything is chosen. `setUnit` marks the lance icon of the lance it was given
+on each of its four passes, whichever group the pass is on.
+
+The parser holds the order's subjects: up to 12 parts and 3 groups (its `AddSubject` of a group refuses a fourth:
+`cmp eax, 4` at `0x6d3642`, with room for four), each refused with 0xbbbb0000. A group added takes its units out of
+the parts. `RemoveSubject` of a part that isn't one but whose group is a subject takes the group out and adds its
+other units as parts. `SendTacOrder` plays sample 0xf, gives the order to each part (not to the order's target), then
+to each group (a group of one through its unit, else the group's own `handleTacticalOrder`), plays 0x11, and clears
+the order picked when the interface's +0x18 is set. Sorted, each part's order carries its place by distance to the
+goal (`SortMoverList`: the distance `sqrt(dy * dy + dz * dz + dx * dx)` in doubles with dz from floats, as
+`0x6d3b02` computes it; a part with no object sorts last at 3.4e38). A jump (code 5, or 0x10 with attack kind 1) is
+made code 4 at the target, with each unit's goal from `CalcJumpGoals`. `PatrolUp` and `TraverseUp` send the path
+picked (`AddObjectLoc`) as order 7 or 6.
+
+## Stood in for
+
+`interfaceHooks.hideTags` stands for `HideTags` (MC1-215); `tacticalMapHooks.setDisplayType` for
+`TacticalMap::SetDisplayType` (MC1-208); `parserHooks` for `MultiPlayer::sendPlayerOrder` and
+`sendPlayerMoverGroup` (MC1-171); `SelBoxEvent` hands its event to `eventHooks.interfaceEvent`
+(`InterfaceObject::handleEvent`, MC1-216). Unset, nothing happens.
 
 The other systems call the interface through `interfaceStartScenario`, `interfaceEndScenario`, `interfaceAddMech`,
-`interfaceActivateMech`, `interfaceRemoveMech` and `interfaceMechIcon`. With no interface, these do nothing (FIX (A),
+`interfaceActivateMech`, `interfaceRemoveMech`, `interfaceMechIcon`, `interfaceSetPoint` and
+`interfaceObjectAttacked`. With no interface, these do nothing (FIX (A),
 `docs/fixes.md`). The callers (mcx.asm): `Mission::StartScenario` and
 `EndScenario` (`0x72bb34`, `0x72bd48`); `MoverGroup::addToGUI` (`0x667a44`); `ActivateMech` from the ABL's unit
 activation (`0x632f46`, `0x632fa6`) and `TacticalOrder::status` boarding a vehicle (`0x6c792f`); `RemoveMech` from nine deaths and removals (`0x65b473`, `0x65df51`,
 `0x65e33e`, `0x65e6b6`, `0x66a1f8` (`GroundVehicleType::handleDestruction`, MC1-217), `0x675ffe`, `0x67d563`,
-`0x67e7b6`, `0x6cee3c`); `GetMechIconFromID` from the mission results screen (`0x72dfe4`, `0x72e67d`, `0x72f30e`). `interfaceHooks.called` lets the tests watch these calls: it changes
+`0x67e7b6`, `0x6cee3c`); `GetMechIconFromID` from the mission results screen (`0x72dfe4`, `0x72e67d`, `0x72f30e`); `setPoint` from
+`MoverGroup::disband` and `setPoint` (`0x667855`, `0x667897`, `0x6678ab`); `ObjectAttacked` from
+`MechWarrior::handleTargetOfWeaponFire` (`0x6aacf1`). The tactical map's video window writes the bar's pressed id
+(`0x7401c4`) and asks `IsSelected`, `AnySelected` and `JumperSelected` directly. `interfaceHooks.called` lets the tests watch these calls: it changes
 nothing and returns nothing.
 
 The original leaves some of the interface's fields to whatever the heap held (the constructor sets only some;
@@ -61,7 +133,8 @@ the differential test's original side, so the test compares them.
 
 ## Tests
 
-- `tests/differential/test_iface.py`: the original against the port (see its docstring). It covers init over random
-  `iface.fit`s, the bar's calls, the dance frame by frame, display's pixels, and the calls made of MC1-214's
-  functions.
-- `tests/test_iface_bounds.cpp`: the guards below, and a mission's start and end under the address sanitizer.
+- `tests/differential/test_iface.py`: the original against the port (see its docstring). Over 40 scripted units it
+  covers init over random `iface.fit`s, the bar's calls, the dance frame by frame, display's pixels, the buttons'
+  drawing (their ports' pixels), enter, leave and events, the selection, the parser and its orders.
+- `tests/test_iface_bounds.cpp`: the guards in `docs/fixes.md`, a mission's start and end, `setUnit`, a lance made
+  from a button, and what MCX.EXE never calls, under the address sanitizer.
