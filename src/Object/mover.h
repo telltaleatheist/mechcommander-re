@@ -52,6 +52,11 @@ struct StatusChunk {
   int32_t field28 = 0;   // +0x28
   uint32_t data = 0;     // +0x2c Mover +0x20c (Mover::init clears it, StatusChunk::init doesn't)
 
+  // MCX.EXE 2.99.7.2601 @ 0x00685460 ??2StatusChunk@@SAPAXI@Z (StatusChunk::operator new)
+  static void* operator new(size_t size) noexcept;
+  // MCX.EXE 2.99.7.2601 @ 0x00685490 ??3StatusChunk@@SAXPAX@Z (StatusChunk::operator delete)
+  static void operator delete(void* p) noexcept;
+
   void init();
   // MCX.EXE 2.99.7.2601 @ 0x006854c0 ?build@StatusChunk@@UAEXPAVMover@@@Z (StatusChunk::build)
   void build(Mover* mover);
@@ -175,7 +180,7 @@ class Mover : public BigGameObject {
   float field1b0 = -1.0f;                  // +0x1b0
   float effectivenessTime = 0;             // +0x1b4 when calcWeaponEffectiveness last ran
   int32_t field1b8 = 0;                    // +0x1b8
-  int32_t field1bc = 0;                    // +0x1bc
+  GameObject* challenger = nullptr;        // +0x1bc setChallenger's, getChallenger lets it go once disabled
   uint8_t field1c0 = 0xff;                 // +0x1c0
   Appearance* appearance = nullptr;        // +0x1c4
   Control* control = nullptr;              // +0x1c8
@@ -332,6 +337,26 @@ class Mover : public BigGameObject {
   virtual int32_t updateRadioChunks(int32_t which);
   // MCX.EXE 2.99.7.2601 @ 0x00687a50 ?addCriticalHitChunk@Mover@@QAEJJJJ@Z (Mover::addCriticalHitChunk)
   int32_t addCriticalHitChunk(int32_t which, int32_t part, int32_t critical);
+  // MCX.EXE 2.99.7.2601 @ 0x006875a0 ?clearWeaponFireChunks@Mover@@QAEJJ@Z (Mover::clearWeaponFireChunks)
+  int32_t clearWeaponFireChunks(int32_t which);
+  // MCX.EXE 2.99.7.2601 @ 0x00687630 ?addWeaponFireChunks@Mover@@QAEJJPAKJ@Z (Mover::addWeaponFireChunks)
+  int32_t addWeaponFireChunks(int32_t which, uint32_t* words, int32_t count);
+  // MCX.EXE 2.99.7.2601 @ 0x00687710 ?grabWeaponFireChunks@Mover@@QAEJJPAKJ@Z (Mover::grabWeaponFireChunks)
+  int32_t grabWeaponFireChunks(int32_t which, uint32_t* words, int32_t most);
+  // MCX.EXE 2.99.7.2601 @ 0x00687a30 ?clearCriticalHitChunks@Mover@@QAEJJ@Z (Mover::clearCriticalHitChunks)
+  int32_t clearCriticalHitChunks(int32_t which);
+  // MCX.EXE 2.99.7.2601 @ 0x00687ab0 ?addCriticalHitChunks@Mover@@QAEJJPAEJ@Z (Mover::addCriticalHitChunks)
+  int32_t addCriticalHitChunks(int32_t which, uint8_t* bytes, int32_t count);
+  // MCX.EXE 2.99.7.2601 @ 0x00687b30 ?grabCriticalHitChunks@Mover@@QAEJJPAE@Z (Mover::grabCriticalHitChunks)
+  int32_t grabCriticalHitChunks(int32_t which, uint8_t* bytes);
+  // MCX.EXE 2.99.7.2601 @ 0x00687b90 ?clearRadioChunks@Mover@@QAEJJ@Z (Mover::clearRadioChunks)
+  int32_t clearRadioChunks(int32_t which);
+  // MCX.EXE 2.99.7.2601 @ 0x00687bb0 ?addRadioChunk@Mover@@QAEJJE@Z (Mover::addRadioChunk)
+  int32_t addRadioChunk(int32_t which, uint8_t message);
+  // MCX.EXE 2.99.7.2601 @ 0x00687c00 ?addRadioChunks@Mover@@QAEJJPAEJ@Z (Mover::addRadioChunks)
+  int32_t addRadioChunks(int32_t which, uint8_t* bytes, int32_t count);
+  // MCX.EXE 2.99.7.2601 @ 0x00687c50 ?grabRadioChunks@Mover@@QAEJJPAE@Z (Mover::grabRadioChunks)
+  int32_t grabRadioChunks(int32_t which, uint8_t* bytes);
   // +0x250 MCX.EXE 2.99.7.2601 @ 0x0065b8a0 ?getStatusChunk@Mover@@UAEPAVStatusChunk@@XZ (Mover::getStatusChunk)
   virtual StatusChunk* getStatusChunk() { return &statusChunk; }
   // +0x254 MCX.EXE 2.99.7.2601 @ 0x0065b8b0 ?buildStatusChunk@Mover@@UAEJXZ (Mover::buildStatusChunk)
@@ -365,12 +390,38 @@ class Mover : public BigGameObject {
                                  uint32_t params, vector_3d& escapeGoal);  // +0x288
   // +0x290 MCX.EXE 2.99.7.2601 @ 0x0068b360 ?weaponLocked@Mover@@UAEMJVvector_3d@@@Z (Mover::weaponLocked)
   virtual float weaponLocked(int32_t, vector_3d goal) { return relFacingTo(goal, -1); }
+  // +0x298 MCX.EXE 2.99.7.2601 @ 0x0068b420 ?getWeaponsReady@Mover@@UAEJPAJJ@Z (Mover::getWeaponsReady)
+  virtual int32_t getWeaponsReady(int32_t* list, int32_t count);
+  // +0x29c MCX.EXE 2.99.7.2601 @ 0x0068b4f0 ?getWeaponsLocked@Mover@@UAEJPAJJ@Z (Mover::getWeaponsLocked)
+  virtual int32_t getWeaponsLocked(int32_t* list, int32_t count);
+  // +0x2a0 MCX.EXE 2.99.7.2601 @ 0x0068b660 ?getWeaponsInRange@Mover@@UAEJPAJJM@Z (Mover::getWeaponsInRange)
+  virtual int32_t getWeaponsInRange(int32_t* list, int32_t count, float distance);
+  // MCX.EXE 2.99.7.2601 @ 0x0068c2b0 ?tallyAmmo@Mover@@UAEJJ@Z (Mover::tallyAmmo)
+  virtual int32_t tallyAmmo(int32_t masterId);
+  // +0x2fc MCX.EXE 2.99.7.2601 @ 0x0068c540 ?sortWeapons@Mover@@UAEJPAJ0JJH@Z (Mover::sortWeapons)
+  virtual int32_t sortWeapons(int32_t* list, int32_t* chances, int32_t count, int32_t notAll, int32_t unused);
+  // MCX.EXE 2.99.7.2601 @ 0x00687df0 ?enemyRevealed@Mover@@QAEHXZ (Mover::enemyRevealed)
+  int32_t enemyRevealed();
+  // MCX.EXE 2.99.7.2601 @ 0x00687ea0 ?getDamageClass@Mover@@UAEXAAJAAH@Z (Mover::getDamageClass)
+  virtual void getDamageClass(int32_t& damageClass, int32_t& destroyed);
+  // MCX.EXE 2.99.7.2601 @ 0x00687fa0 ?getEcmEffect@Mover@@QAEMXZ (Mover::getEcmEffect)
+  float getEcmEffect();
+  // MCX.EXE 2.99.7.2601 @ 0x00688040 ?getVisualRange@Mover@@QAEMXZ (Mover::getVisualRange)
+  float getVisualRange();
+  // MCX.EXE 2.99.7.2601 @ 0x00688050 ?setChallenger@Mover@@QAEXPAVGameObject@@@Z (Mover::setChallenger)
+  void setChallenger(GameObject* challenger);
+  // MCX.EXE 2.99.7.2601 @ 0x00688060 ?getChallenger@Mover@@QAEPAVGameObject@@XZ (Mover::getChallenger)
+  GameObject* getChallenger();
+  // MCX.EXE 2.99.7.2601 @ 0x0068b340 ?getContacts@Mover@@UAEJPAJJJ@Z (Mover::getContacts)
+  virtual int32_t getContacts(int32_t* list, int32_t flags, int32_t sortType);
+  // MCX.EXE 2.99.7.2601 @ 0x00686b10 ?handleEvent@Mover@@UAEJPAVObjectEvent@@@Z (Mover::handleEvent)
+  int32_t handleEvent(ObjectEvent* event) override;
   // +0x2a4 MCX.EXE 2.99.7.2601 @ 0x0068b760 ?getWeaponShots@Mover@@UAEJJ@Z (Mover::getWeaponShots)
   virtual int32_t getWeaponShots(int32_t weaponIndex);
   // +0x2a8 MCX.EXE 2.99.7.2601 @ 0x0068b7d0 ?getWeaponAmmoLevel@Mover@@UAEMJ@Z (Mover::getWeaponAmmoLevel) (its ST0)
   double getWeaponAmmoLevel(int32_t weaponIndex);
-  // +0x2c4 MCX.EXE 2.99.7.2601 @ 0x0068c150 (no name in the exe)
-  float getLongestFireRange() { return getFireRange(-2); }
+  // +0x2c4 MCX.EXE 2.99.7.2601 @ 0x0068c150 ?getMaxFireRange@Mover@@UAEMXZ (Mover::getMaxFireRange)
+  virtual float getMaxFireRange();
   // +0x2ac MCX.EXE 2.99.7.2601 @ 0x0068b820 ?calcWeaponEffectiveness@Mover@@UAEXH@Z (Mover::calcWeaponEffectiveness)
   virtual void calcWeaponEffectiveness(int32_t setMax);
   // +0x2b8 MCX.EXE 2.99.7.2601 @ 0x0068bc40 ?calcOptimalRange@Mover@@UAEHPAVGameObject@@@Z (Mover::calcOptimalRange)

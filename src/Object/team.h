@@ -18,6 +18,7 @@ struct _PotentialContact;
 // +0x224 table of 0x58 bytes from 1), the hooks' defaults.
 GameObject* pilotLastTarget(MechWarrior* pilot);
 GameObject* partIdMover(int32_t partId);
+GameObject* moverChallenger(GameObject* mover);
 uint32_t scenarioParts(void* scenario);
 GameObject* scenarioPartObjectOf(void* scenario, uint32_t part);
 int8_t scenarioPartTeamOf(void* scenario, uint32_t part);
@@ -25,7 +26,7 @@ int8_t scenarioPartTeamOf(void* scenario, uint32_t part);
 struct TeamHooks {
   // getMoverFromPartId (0x00684880): the mover with a part id, nullptr for none.
   GameObject* (*moverFromPartId)(int32_t partId) = ::partIdMover;
-  GameObject* (*challenger)(GameObject* mover) = nullptr;  // stands for Mover::getChallenger 0x00688060
+  GameObject* (*challenger)(GameObject* mover) = ::moverChallenger;  // Mover::getChallenger 0x00688060
   // MechWarrior::getLastTarget, and the pilot's state (+0x34: 2 ejected).
   GameObject* (*lastTarget)(MechWarrior* pilot) = ::pilotLastTarget;  // stands for MechWarrior::getLastTarget 0x006a3180
   int32_t (*pilotState)(MechWarrior* pilot) = nullptr;  // reads MechWarrior +0x34

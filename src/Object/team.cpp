@@ -29,6 +29,7 @@ Team* homeTeam = nullptr;            // 0x007e4944
 Team* TeamTable[3] = {};             // 0x007e4948
 SortList* ContactSortList = nullptr;  // 0x007e4954
 
+GameObject* moverChallenger(GameObject* mover) { return static_cast<Mover*>(mover)->getChallenger(); }  // 0x00688060
 GameObject* pilotLastTarget(MechWarrior* pilot) { return pilot->getLastTarget(); }  // 0x006a3180
 GameObject* partIdMover(int32_t partId) { return getMoverFromPartId(partId); }  // 0x00684880
 uint32_t scenarioParts(void* scenario) { return uint32_t(static_cast<Scenario*>(scenario)->numParts); }  // +0x220

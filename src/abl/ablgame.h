@@ -20,6 +20,26 @@ int32_t terrainAddSalvage(GameObject* object);
 // TacticalMap::RemoveSalvage (0x00745be0), likewise.
 int32_t terrainRemoveSalvage(GameObject* object, int32_t refresh);
 
+// The movers' and groups' calls (0x00667960 on, 0x00688040 on, 0x0068b420 on), the hooks' defaults.
+MechWarrior* ablPointPilot(MoverGroup* group);
+int32_t ablGroupMoveToPoint(MoverGroup* group, int32_t now, int32_t origin, vector_3d goal, uint32_t flags);
+int32_t ablGroupMoveToObject(MoverGroup* group, int32_t now, int32_t origin, GameObject* object, uint32_t flags);
+int32_t ablGroupPowerDown(MoverGroup* group, int32_t origin);
+int32_t ablGroupPowerUp(MoverGroup* group, int32_t origin);
+int32_t ablGroupAttackObject(MoverGroup* group, int32_t origin, GameObject* target, int32_t type, int32_t method,
+                             int32_t range, int32_t word, uint32_t flags);
+int32_t ablGroupWithdraw(MoverGroup* group, int32_t origin, vector_3d goal);
+float ablVisualRange(GameObject* mover);
+void ablSetChallenger(GameObject* mover, GameObject* challenger);
+GameObject* ablChallenger(GameObject* mover);
+int32_t ablWeaponsReady(GameObject* mover, AblAddr list, int32_t count);
+int32_t ablWeaponsLocked(GameObject* mover, AblAddr list, int32_t count);
+int32_t ablWeaponsInRange(GameObject* mover, AblAddr list, int32_t count, float distance);
+int32_t ablWeaponShots(GameObject* mover, int32_t weapon);
+int32_t ablCalcOptimalRange(GameObject* mover, GameObject* target);
+float ablFireRange(GameObject* mover, int32_t which);
+int32_t ablSortWeapons(GameObject* mover, AblAddr list, int32_t* scratch, int32_t count, int32_t notAll, int32_t unused);
+
 struct AblGameHooks {
   // MPlayer (0x007a9e2c) is set: a network game, at either end.
   int (*networkGame)() = nullptr;
@@ -51,28 +71,28 @@ struct AblGameHooks {
   // MoverGroup (group.cpp, CurGroup's): getPointPilot (0x00667960), orderMoveToPoint (0x006686f0),
   // orderMoveToObject (0x00668770), orderPowerDown (0x006688f0), orderPowerUp (0x00668960), orderAttackObject
   // (0x006689d0), orderWithdraw (0x00668a70).
-  MechWarrior* (*pointPilot)(MoverGroup* group) = nullptr;
-  int32_t (*groupMoveToPoint)(MoverGroup* group, int32_t a, int32_t b, vector_3d goal, uint32_t flag) = nullptr;
-  int32_t (*groupMoveToObject)(MoverGroup* group, int32_t a, int32_t b, GameObject* object, uint32_t c) = nullptr;
-  int32_t (*groupPowerDown)(MoverGroup* group, int32_t origin) = nullptr;
-  int32_t (*groupPowerUp)(MoverGroup* group, int32_t origin) = nullptr;
+  MechWarrior* (*pointPilot)(MoverGroup* group) = ::ablPointPilot;
+  int32_t (*groupMoveToPoint)(MoverGroup* group, int32_t a, int32_t b, vector_3d goal, uint32_t flag) = ::ablGroupMoveToPoint;
+  int32_t (*groupMoveToObject)(MoverGroup* group, int32_t a, int32_t b, GameObject* object, uint32_t c) = ::ablGroupMoveToObject;
+  int32_t (*groupPowerDown)(MoverGroup* group, int32_t origin) = ::ablGroupPowerDown;
+  int32_t (*groupPowerUp)(MoverGroup* group, int32_t origin) = ::ablGroupPowerUp;
   int32_t (*groupAttackObject)(MoverGroup* group, int32_t a, GameObject* target, int32_t b, int32_t c, int32_t d,
-                               int32_t e, uint32_t flag) = nullptr;
-  int32_t (*groupWithdraw)(MoverGroup* group, int32_t a, vector_3d goal) = nullptr;
+                               int32_t e, uint32_t flag) = ::ablGroupAttackObject;
+  int32_t (*groupWithdraw)(MoverGroup* group, int32_t a, vector_3d goal) = ::ablGroupWithdraw;
   // Mover: getVisualRange (0x00688040), setChallenger (0x00688050), getChallenger (0x00688060); its vtable's
   // getWeaponsReady (+0x298), getWeaponsLocked (+0x29c), getWeaponsInRange (+0x2a0), getWeaponShots (+0x2a4),
   // calcOptimalRange (+0x2b8), getFireRange (+0x2c0), sortWeapons (+0x2fc, scratch its 50 words).
-  float (*visualRange)(GameObject* mover) = nullptr;
-  void (*setChallenger)(GameObject* mover, GameObject* challenger) = nullptr;
-  GameObject* (*challenger)(GameObject* mover) = nullptr;
-  int32_t (*weaponsReady)(GameObject* mover, AblAddr list, int32_t count) = nullptr;
-  int32_t (*weaponsLocked)(GameObject* mover, AblAddr list, int32_t count) = nullptr;
-  int32_t (*weaponsInRange)(GameObject* mover, AblAddr list, int32_t count, float distance) = nullptr;
-  int32_t (*weaponShots)(GameObject* mover, int32_t weapon) = nullptr;
-  int32_t (*calcOptimalRange)(GameObject* mover, GameObject* target) = nullptr;
-  float (*fireRange)(GameObject* mover, int32_t which) = nullptr;
+  float (*visualRange)(GameObject* mover) = ::ablVisualRange;
+  void (*setChallenger)(GameObject* mover, GameObject* challenger) = ::ablSetChallenger;
+  GameObject* (*challenger)(GameObject* mover) = ::ablChallenger;
+  int32_t (*weaponsReady)(GameObject* mover, AblAddr list, int32_t count) = ::ablWeaponsReady;
+  int32_t (*weaponsLocked)(GameObject* mover, AblAddr list, int32_t count) = ::ablWeaponsLocked;
+  int32_t (*weaponsInRange)(GameObject* mover, AblAddr list, int32_t count, float distance) = ::ablWeaponsInRange;
+  int32_t (*weaponShots)(GameObject* mover, int32_t weapon) = ::ablWeaponShots;
+  int32_t (*calcOptimalRange)(GameObject* mover, GameObject* target) = ::ablCalcOptimalRange;
+  float (*fireRange)(GameObject* mover, int32_t which) = ::ablFireRange;
   int32_t (*sortWeapons)(GameObject* mover, AblAddr list, int32_t* scratch, int32_t a, int32_t b,
-                         int32_t c) = nullptr;
+                         int32_t c) = ::ablSortWeapons;
 
   // ---- The scenario (Scenario, scenario.cpp).
   // Its +0x280: the fourth word getfireranges hands out (its bits).

@@ -18,6 +18,7 @@
 #include "Object/comndr.h"
 #include "Object/contact.h"
 #include "Object/gameobj.h"
+#include "Object/group.h"
 #include "Object/gvehicl.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
@@ -52,6 +53,45 @@ int32_t terrainRemoveSalvage(GameObject* object, int32_t refresh) {
 
 int32_t terrainAddSalvage(GameObject* object) {
   return Terrain::terrainTacticalMap != nullptr ? Terrain::terrainTacticalMap->AddSalvage(object) : 0;  // 0x00745b00
+}
+MechWarrior* ablPointPilot(MoverGroup* group) { return group->getPointPilot(); }  // 0x00667960
+int32_t ablGroupMoveToPoint(MoverGroup* group, int32_t now, int32_t origin, vector_3d goal, uint32_t flags) {
+  return group->orderMoveToPoint(now, origin, goal, flags);  // 0x006686f0
+}
+int32_t ablGroupMoveToObject(MoverGroup* group, int32_t now, int32_t origin, GameObject* object, uint32_t flags) {
+  return group->orderMoveToObject(now, origin, object, flags);  // 0x00668770
+}
+int32_t ablGroupPowerDown(MoverGroup* group, int32_t origin) { return group->orderPowerDown(origin); }  // 0x006688f0
+int32_t ablGroupPowerUp(MoverGroup* group, int32_t origin) { return group->orderPowerUp(origin); }      // 0x00668960
+int32_t ablGroupAttackObject(MoverGroup* group, int32_t origin, GameObject* target, int32_t type, int32_t method,
+                             int32_t range, int32_t word, uint32_t flags) {
+  return group->orderAttackObject(origin, target, type, method, range, word, flags);  // 0x006689d0
+}
+int32_t ablGroupWithdraw(MoverGroup* group, int32_t origin, vector_3d goal) {
+  return group->orderWithdraw(origin, goal);  // 0x00668a70
+}
+float ablVisualRange(GameObject* mover) { return static_cast<Mover*>(mover)->getVisualRange(); }  // 0x00688040
+void ablSetChallenger(GameObject* mover, GameObject* challenger) {
+  static_cast<Mover*>(mover)->setChallenger(challenger);  // 0x00688050
+}
+GameObject* ablChallenger(GameObject* mover) { return static_cast<Mover*>(mover)->getChallenger(); }  // 0x00688060
+static int32_t* ablList(AblAddr list) { return list != 0 ? static_cast<int32_t*>(ablAt(list)) : nullptr; }
+int32_t ablWeaponsReady(GameObject* mover, AblAddr list, int32_t count) {
+  return static_cast<Mover*>(mover)->getWeaponsReady(ablList(list), count);  // 0x0068b420
+}
+int32_t ablWeaponsLocked(GameObject* mover, AblAddr list, int32_t count) {
+  return static_cast<Mover*>(mover)->getWeaponsLocked(ablList(list), count);  // 0x0068b4f0
+}
+int32_t ablWeaponsInRange(GameObject* mover, AblAddr list, int32_t count, float distance) {
+  return static_cast<Mover*>(mover)->getWeaponsInRange(ablList(list), count, distance);  // 0x0068b660
+}
+int32_t ablWeaponShots(GameObject* mover, int32_t weapon) { return static_cast<Mover*>(mover)->getWeaponShots(weapon); }  // 0x0068b760
+int32_t ablCalcOptimalRange(GameObject* mover, GameObject* target) {
+  return static_cast<Mover*>(mover)->calcOptimalRange(target);  // 0x0068bc40
+}
+float ablFireRange(GameObject* mover, int32_t which) { return static_cast<Mover*>(mover)->getFireRange(which); }  // 0x0068c090
+int32_t ablSortWeapons(GameObject* mover, AblAddr list, int32_t* scratch, int32_t count, int32_t notAll, int32_t unused) {
+  return static_cast<Mover*>(mover)->sortWeapons(ablList(list), scratch, count, notAll, unused);  // 0x0068c540
 }
 GameObject* moverList[kMoverListSize] = {};                        // 0x007d82b8
 float WeaponRange[3] = {250.0f, 500.0f, 1000.0f};                   // 0x00791888

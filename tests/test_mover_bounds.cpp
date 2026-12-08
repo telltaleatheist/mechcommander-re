@@ -14,6 +14,7 @@
 #include "Object/group.h"
 #include "Object/contact.h"
 #include "Object/mover.h"
+#include "Object/objevnt.h"
 #include "Object/objque.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
@@ -23,6 +24,7 @@
 #include "Lib/writefolder.h"
 #include "gui/events.h"
 #include "main.h"
+#include "mission/scenario.h"
 
 namespace {
 
@@ -514,4 +516,201 @@ TEST(mover_radio_chunks_second_list) {
   EXPECT(m->updateRadioChunks(0) == 0 && m->numRadioChunks[0] == 0);
   EXPECT(m->updateRadioChunks(1) == 0 && m->numRadioChunks[1] == 0);
   deleteMover(m);
+}
+
+// MC1-189. The chunk lists' functions with a list other than the two (the original indexes past both: the original's
+// lists of the next, then past the counts): the port answers 0 and changes nothing.
+TEST(mover_chunk_lists_outside_their_tables) {
+  World world;
+  Mover* m = newMover();
+  m->weaponFireChunks[0][0] = 0xdead;  // (where a list 2's count would be read and cleared)
+  m->criticalHitChunks[0][0] = 0xee;
+  std::vector<uint8_t> before(sizeof(Mover));
+  std::memcpy(before.data(), static_cast<void*>(m), sizeof(Mover));
+  uint32_t words[4] = {1, 2, 3, 4};
+  uint8_t bytes[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  for (int32_t which : {2, -1, 0x7fffffff}) {
+    EXPECT(m->clearWeaponFireChunks(which) == 0 && m->addWeaponFireChunks(which, words, 4) == 0);
+    EXPECT(m->grabWeaponFireChunks(which, words, 4) == 0 && m->clearCriticalHitChunks(which) == 0);
+    EXPECT(m->addCriticalHitChunks(which, bytes, 8) == 0 && m->grabCriticalHitChunks(which, bytes) == 0);
+    EXPECT(m->clearRadioChunks(which) == 0 && m->addRadioChunk(which, 9) == 0);
+    EXPECT(m->addRadioChunks(which, bytes, 8) == 0 && m->grabRadioChunks(which, bytes) == 0);
+  }
+  EXPECT(std::memcmp(before.data(), static_cast<void*>(m), sizeof(Mover)) == 0);
+  EXPECT(words[0] == 1 && bytes[7] == 8);
+  deleteMover(m);
+}
+
+// Lists at their limit: the Fatal (ignored here) and then nothing stored past the 0x80 of a fire or critical list
+// (the original writes into the list after it), a radio list of 7 or a count past it takes nothing, and a grab of a
+// count past the lists' sizes copies no more than they hold.
+TEST(mover_chunk_lists_at_their_limit) {
+  World world;
+  QuietAsserts quiet;
+  Mover* m = newMover();
+  uint32_t words[0x90];
+  uint8_t bytes[0x90];
+  for (int32_t i = 0; i < 0x90; i++) words[i] = 0x100 + i, bytes[i] = uint8_t(i);
+  m->numWeaponFireChunks[0] = 0x7e;
+  m->numCriticalHitChunks[0] = 0x7e;
+  m->weaponFireChunks[1][0] = 0xabcd, m->criticalHitChunks[1][0] = 0xab;
+  EXPECT(m->addCriticalHitChunks(0, bytes, 4) == 0x82);
+  EXPECT(m->criticalHitChunks[0][0x7e] == 0 && m->criticalHitChunks[0][0x7f] == 1 && m->criticalHitChunks[1][0] == 0xab);
+  uint8_t out[0x90];
+  std::memset(out, 0xee, sizeof out);
+  EXPECT(m->grabCriticalHitChunks(0, out) == 0x82);
+  EXPECT(out[0x7f] == 1 && out[0x80] == 0xee);
+  m->numCriticalHitChunks[0] = 0x80;
+  m->numWeaponFireChunks[0] = 0x7f;
+  uint32_t wout[0x90];
+  std::memset(wout, 0xee, sizeof wout);
+  EXPECT(m->addWeaponFireChunks(0, words, 3) == 0x82);
+  EXPECT(m->weaponFireChunks[0][0x7f] == 0x100 && m->weaponFireChunks[1][0] == 0xabcd);
+  EXPECT(m->grabWeaponFireChunks(0, wout, 0x90) == 0x82 && m->numWeaponFireChunks[0] == 0);
+  EXPECT(wout[0x7f] == 0x100 && wout[0x80] == 0xeeeeeeeeu);
+  m->numRadioChunks[0] = 7;
+  EXPECT(m->addRadioChunk(0, 5) == 7 && m->numRadioChunks[0] == 7);
+  m->numRadioChunks[1] = 12;
+  EXPECT(m->addRadioChunk(1, 5) == 12 && m->numRadioChunks[1] == 12);
+  m->numRadioChunks[1] = -3;
+  EXPECT(m->addRadioChunk(1, 5) == -3);
+  m->numRadioChunks[1] = 12;
+  std::memset(out, 0xee, sizeof out);
+  EXPECT(m->grabRadioChunks(1, out) == 12 && out[7] == 0xee);
+  m->numRadioChunks[0] = 5;
+  EXPECT(m->addRadioChunks(0, bytes, 4) == 7 && m->radioChunks[0][5] == 0 && m->radioChunks[0][6] == 1);
+  deleteMover(m);
+}
+
+namespace {
+class ReadyMover : public Mover {
+ public:
+  int32_t isWeaponReady(int32_t item) override { return item % 2 == 0 ? 1 : 0; }
+};
+}  // namespace
+
+// The weapon summaries with no list to fill, a list given a count and none, a mover with no pilot, inventory or
+// team: the original reads through address 0.
+TEST(mover_weapon_summaries_without_what_they_read) {
+  World world;
+  QuietAsserts quiet;
+  auto* m = ::new ReadyMover;
+  m->numOther = 1, m->numWeapons = 4;
+  EXPECT(m->getWeaponsReady(nullptr, -1) == 2);
+  EXPECT(m->getWeaponsReady(nullptr, 3) == 0 && m->getWeaponsLocked(nullptr, 3) == -2);
+  int32_t list[5] = {1, 2, 3, 4, 2};
+  EXPECT(m->getWeaponsReady(list, 5) == 3 && list[0] == 2 && list[1] == 4 && list[2] == 2);
+  int32_t all[8] = {};
+  EXPECT(m->getWeaponsReady(all, -1) == 2 && all[0] == 2 && all[1] == 4);
+  EXPECT(m->getWeaponsReady(all, 0) == 0 && m->getWeaponsReady(all, -7) == 0);
+  EXPECT(m->getWeaponsInRange(all, -1, 0.0f) == -2 && m->getWeaponsLocked(all, -1) == -2);
+  int32_t chances[50] = {};
+  EXPECT(m->sortWeapons(all, chances, -1, 0, 1) == -2 && m->sortWeapons(nullptr, chances, -1, 0, 1) == -2);
+  EXPECT(m->tallyAmmo(3) == 0);
+  EXPECT(m->getContacts(all, 0, 0) == 0);
+  EXPECT(m->enemyRevealed() == 0);
+  int32_t damageClass = -1, destroyed = -1;
+  m->curCV = 0, m->maxCV = 0, m->status = 5;
+  m->getDamageClass(damageClass, destroyed);
+  EXPECT(damageClass == 4 && destroyed == 1);
+  EXPECT(m->getEcmEffect() == 0.0f && m->getVisualRange() == m->getProbeEffect() + MaxVisualRadius);
+  EXPECT(m->getChallenger() == nullptr);
+  m->~ReadyMover();
+  Mover::numMovers = 1;
+  ::operator delete(static_cast<void*>(m));
+}
+
+// MoverGroup with its twelve places full, a null among its movers and a mover whose status the counts have no slot
+// for: the original's Fatal (ignored here) and then a write past the group's movers; a null mover's call through
+// address 0; a count past a table of nine.
+namespace {
+class LiveMover : public Mover {
+ public:
+  int32_t getExists() override { return 1; }
+  int32_t getAwake() override { return 1; }
+};
+}  // namespace
+
+TEST(group_full_null_movers_and_wild_status) {
+  World world;
+  QuietAsserts quiet;
+  auto* g = new MoverGroup;
+  std::vector<Mover*> movers;
+  for (int32_t i = 0; i < MAX_MOVERGROUP_COUNT; i++) {
+    movers.push_back(::new LiveMover);
+    EXPECT(moverGroupAdd(g, movers.back()) == 1);
+  }
+  EXPECT(g->numMovers == 12);
+  Mover* extra = newMover();
+  EXPECT(moverGroupAdd(g, extra) == 0 && g->numMovers == 12 && extra->group == nullptr);
+  EXPECT(movers[3]->group == g && g->isMember(movers[3]) == 1 && g->isMember(extra) == 0);
+  // statusCount: a status past the table counts nothing; a null mover is passed over.
+  movers[0]->status = 200;
+  movers[1]->status = 4;
+  g->movers[2] = nullptr;
+  int32_t counts[9] = {};
+  g->statusCount(counts);
+  int32_t total = 0;
+  for (int32_t c : counts) total += c;
+  EXPECT(total == 10 && counts[4] == 1);
+  // selectPoint and disband with a null among them; setPoint of a stranger.
+  EXPECT(g->selectPoint(0) == nullptr && g->point == nullptr);
+  moverGroupSetPoint(g, extra);
+  EXPECT(g->point == nullptr);
+  moverGroupDisband(g);
+  EXPECT(g->numMovers == 0 && g->point == nullptr && movers[3]->group == nullptr);
+  // The orders over a group with a null mover or a mover with no pilot: passed over.
+  g->movers[0] = nullptr, g->movers[1] = movers[1], g->numMovers = 2;
+  EXPECT(g->orderPowerDown(1) == 0 && g->orderPowerUp(1) == 0 && g->orderEject(1) == 0);
+  EXPECT(g->orderWithdraw(1, vector_3d{1, 2, 3}) == 0 && g->orderAttackObject(1, nullptr, 1, 2, 3, 4, 0) == 0);
+  EXPECT(g->getPointPilot() == nullptr);
+  for (Mover* m : movers) deleteMover(m);
+  deleteMover(extra);
+  delete g;
+}
+
+// A mover's events: a type, a message code and a combat code the original has no case for stop it (Fatal, ignored
+// here), the others change nothing: answered 0.
+TEST(mover_handle_event_codes) {
+  World world;
+  QuietAsserts quiet;
+  Mover* m = newMover();
+  ObjectEvent event;
+  for (int32_t type : {0, 1, 2, 3, -1, 0x7fffffff}) {
+    for (int32_t value : {0, 5, 6, 7, 8, 9, 0x1b, 0x1e, 0x1f, 0x20, -1}) {
+      event.type = type, event.value = value, event.field54 = 3;
+      EXPECT(m->handleEvent(&event) == 0);
+    }
+  }
+  EXPECT(m->field2c == 0);
+  event.type = 0, event.value = 0x1c, event.field54 = 7;
+  EXPECT(m->handleEvent(&event) == 0 && m->selected == 1 && m->field18c == 7);
+  deleteMover(m);
+}
+
+namespace {
+class SleepyMover : public Mover {
+ public:
+  int32_t exists = 1, awake = 1;
+  int32_t getExists() override { return exists; }
+  int32_t getAwake() override { return awake; }
+};
+}  // namespace
+
+// MoverGroup::statusCount's buckets: gone (8), asleep (7), a pilot with field34 2 (6), else the mover's own status.
+TEST(group_status_count_buckets) {
+  World world;
+  auto* g = new MoverGroup;
+  auto* gone = ::new SleepyMover;
+  auto* asleep = ::new SleepyMover;
+  auto* plain = ::new SleepyMover;
+  gone->exists = 0, asleep->awake = 0;
+  plain->status = 3;
+  for (Mover* m : {static_cast<Mover*>(gone), static_cast<Mover*>(asleep), static_cast<Mover*>(plain)}) EXPECT(moverGroupAdd(g, m) == 1);
+  int32_t counts[9] = {};
+  g->statusCount(counts);
+  EXPECT(counts[8] == 1 && counts[7] == 1 && counts[3] == 1 && counts[6] == 0);
+  moverGroupDisband(g);
+  for (Mover* m : {static_cast<Mover*>(gone), static_cast<Mover*>(asleep), static_cast<Mover*>(plain)}) deleteMover(m);
+  delete g;
 }

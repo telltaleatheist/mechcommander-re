@@ -11,6 +11,8 @@ class GameObject;
 class BigGameObject;
 
 int32_t turretIsWeaponMissile(BigGameObject* attacker);
+void* chunkBlockNew(size_t size, uint32_t originalSize);
+void chunkBlockDelete(void* p);
 
 struct WeaponChunkHooks {
   // Turret::isWeaponMissile (0x0069e6b0).

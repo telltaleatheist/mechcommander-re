@@ -49,6 +49,8 @@
 
 WarriorHooks warriorHooks;
 
+void vehicleAddRadioChunk(Mover* vehicle, int32_t message) { vehicle->addRadioChunk(0, uint8_t(message)); }  // 0x00687bb0
+
 int32_t MechWarrior::numWarriors = 0;         // 0x007f04e4
 SortList* MechWarrior::sortList = nullptr;   // 0x007f04ec
 
@@ -2385,7 +2387,7 @@ int32_t MechWarrior::calcWeaponsStatus(GameObject* target, int32_t* status, vect
     at = *point;
   }
   const float distance = unit->distanceFrom(at);  // +0xd8
-  if (x87Below(unit->getLongestFireRange(), distance)) return -3;  // +0x2c4
+  if (x87Below(unit->getMaxFireRange(), distance)) return -3;  // +0x2c4
   const int32_t lean = (getAggressiveness(1) - 50) / 5;
   // 0x6a4e23: one cell a weapon; the pilot's own cells reach +0x46c (field3dc, then field45c to field468)
   uint8_t* cell = reinterpret_cast<uint8_t*>(status);

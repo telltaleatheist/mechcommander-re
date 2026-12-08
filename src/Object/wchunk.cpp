@@ -166,6 +166,10 @@ void chunkDelete(void* p) {
 }
 }  // namespace
 
+// StatusChunk's operators (0x00685460, 0x00685490) are the same two calls.
+void* chunkBlockNew(size_t size, uint32_t originalSize) { return chunkNew(size, originalSize); }
+void chunkBlockDelete(void* p) { chunkDelete(p); }
+
 // MCX.EXE 2.99.7.2601 @ 0x00661be0 ?init@_WeaponShotInfo@@QAEXPAVGameObject@@JMJM@Z (_WeaponShotInfo::init)
 // Out of a network game the damage is the difficulty's: the player's side's, or the enemy's for a mover or turret.
 // In one, the server sends it in quarter points and the angle snapped to its quarter.

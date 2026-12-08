@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Appear/appear.h"
+#include "Engine/bitflag.h"
 #include "Lib/Heap.h"
 #include "Object/contact.h"
 #include "Object/control.h"
@@ -18,6 +19,7 @@
 #include "Object/gameobj.h"
 #include "Object/group.h"
 #include "Object/mover.h"
+#include "Object/objevnt.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/team.h"
@@ -30,6 +32,7 @@
 #include "crt/rand.h"
 #include "gui/events.h"
 #include "main.h"
+#include "mission/scenario.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -76,7 +79,7 @@ const Field FIELDS[] = {
     FLD(0x198, BYTES, pilotCheckModifier), FLD(0x19c, BYTES, field19c), FLD(0x1a0, BYTES, field1a0),
     FLD(0x1a4, BYTES, field1a4), FLD(0x1a8, BYTES, field1a8), FLD(0x1ac, BYTES, field1ac),
     FLD(0x1b0, FLOATS, field1b0), FLD(0x1b4, BYTES, effectivenessTime), FLD(0x1b8, BYTES, field1b8),
-    FLD(0x1bc, BYTES, field1bc), FLD(0x1c0, BYTES, field1c0), FLD(0x1c4, POINTER, appearance),
+    FLD(0x1bc, POINTER, challenger), FLD(0x1c0, BYTES, field1c0), FLD(0x1c4, POINTER, appearance),
     FLD(0x1c8, POINTER, control), FLD(0x1cc, POINTER, dynamics), FLD(0x1d0, BYTES, field1d0),
     FLD(0x1d4, POINTER, netPlayerName), FLD(0x1d8, BYTES, localMoverId), FLD(0x1dc, BYTES, netRosterIndex),
     SUB(0x1e4, statusChunk.field04), SUB(0x1e8, statusChunk.field08), SUB(0x1ec, statusChunk.field0c),
@@ -355,6 +358,97 @@ PROBE int32_t probe_mo_call(Mover* m, int32_t slot, const uint64_t* a, uint64_t*
 // The non-virtual ones: getPoint, setLastValidPosition, getMoverFromPartId.
 PROBE GameObject* probe_mo_get_point(Mover* m) { return m->getPoint(); }
 PROBE void probe_mo_set_last_valid(Mover* m, float x, float y, float z) { m->setLastValidPosition({x, y, z}); }
+// MC1-189: the chunk lists' functions by an op (0 to 2 the weapon fire list's clear, add and grab, 3 to 5 the critical
+// hit list's, 6 clear the radio list, 7 add a byte, 8 add bytes, 9 grab).
+PROBE int32_t probe_mo_chunks(Mover* m, int32_t op, int32_t which, void* data, int32_t n) {
+  switch (op) {
+    case 0: return m->clearWeaponFireChunks(which);
+    case 1: return m->addWeaponFireChunks(which, static_cast<uint32_t*>(data), n);
+    case 2: return m->grabWeaponFireChunks(which, static_cast<uint32_t*>(data), n);
+    case 3: return m->clearCriticalHitChunks(which);
+    case 4: return m->addCriticalHitChunks(which, static_cast<uint8_t*>(data), n);
+    case 5: return m->grabCriticalHitChunks(which, static_cast<uint8_t*>(data));
+    case 6: return m->clearRadioChunks(which);
+    case 7: return m->addRadioChunk(which, uint8_t(n));
+    case 8: return m->addRadioChunks(which, static_cast<uint8_t*>(data), n);
+    case 9: return m->grabRadioChunks(which, static_cast<uint8_t*>(data));
+    default: return 0;
+  }
+}
+// The weapon summaries and getters by an op (0 ready, 1 locked, 2 in range, 3 tallyAmmo(arg), 4 sortWeapons(list,
+// second, count, arg), 5 enemyRevealed, 6 getDamageClass(second[0], second[1]), 7 getEcmEffect, 8 getVisualRange,
+// 9 getMaxFireRange; the floats into *fout).
+PROBE int32_t probe_mo_summary(Mover* m, int32_t op, int32_t* list, int32_t count, int32_t* second, int32_t arg,
+                               float* fout) {
+  switch (op) {
+    case 0: return m->getWeaponsReady(list, count);
+    case 1: return m->getWeaponsLocked(list, count);
+    case 2: return m->getWeaponsInRange(list, count, 0.0f);
+    case 3: return m->tallyAmmo(arg);
+    case 4: return m->sortWeapons(list, second, count, arg, 1);
+    case 5: return m->enemyRevealed();
+    case 6: m->getDamageClass(second[0], second[1]); return 0;
+    case 7: *fout = m->getEcmEffect(); return 0;
+    case 8: *fout = m->getVisualRange(); return 0;
+    case 9: *fout = m->getMaxFireRange(); return 0;
+    default: return 0;
+  }
+}
+// A map place for enemyRevealed (row and column, as _ObjectPosition's +0x4 and +0x8).
+PROBE _ObjectPosition* probe_mo_objpos_new(int32_t row, int32_t col) {
+  auto* at = new _ObjectPosition;
+  at->row = row, at->col = col;
+  return at;
+}
+PROBE void probe_mo_set_visible(int32_t which, int32_t row, int32_t col) {
+  ByteFlag* bits = which == 0 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;
+  if (bits != nullptr) bits->setFlag(uint32_t(row), uint32_t(col));
+}
+PROBE void probe_mo_item_amount(Mover* m, int32_t index, int32_t amount) { m->inventory[index].amount = int16_t(amount); }
+PROBE void probe_mo_objpos_free(_ObjectPosition* at) { delete at; }
+// MaxVisualRadius (0x008093fc), which getVisualRange adds.
+PROBE void probe_mo_visual_radius(float radius) { MaxVisualRadius = radius; }
+// MoverGroup's functions by an op: 0 add, 1 remove, 2 isMember, 3 disband, 4 setPoint, 5 selectPoint(a), 6
+// getPointPilot (answer: nonzero for one), 7 statusCount (nine counts into counts), 8 getMover(a), 9 addToGUI(a), 10
+// orderMoveToPoint(a, b, v), 11 orderMoveToObject(a, b, mover, c), 12 orderPowerDown(a), 13 orderPowerUp(a), 14
+// orderAttackObject(a, mover, 1, 2, 3, 4, flags b), 15 orderWithdraw(a, v), 16 orderEject(a), 17 handleMateCrippled,
+// 18 handleMateDisabled, 19 orderTraversePath(a), 20 orderPatrolPath.
+PROBE GameObject* probe_mo_group_op(MoverGroup* g, int32_t op, GameObject* mover, int32_t a, int32_t b,
+                                    const float* v, int32_t* counts, int32_t* answer) {
+  const vector_3d goal = {v[0], v[1], v[2]};
+  *answer = 0;
+  switch (op) {
+    case 0: *answer = moverGroupAdd(g, mover); return nullptr;
+    case 1: *answer = moverGroupRemove(g, mover); return nullptr;
+    case 2: *answer = g->isMember(mover); return nullptr;
+    case 3: moverGroupDisband(g); return nullptr;
+    case 4: moverGroupSetPoint(g, mover); return nullptr;
+    case 5: return g->selectPoint(a);
+    case 6: *answer = g->getPointPilot() != nullptr; return nullptr;
+    case 7: g->statusCount(counts); return nullptr;
+    case 8: return g->getMover(a);
+    case 9: moverGroupAddToGUI(g, a); return nullptr;
+    case 10: *answer = g->orderMoveToPoint(a, b, goal, 0x10); return nullptr;
+    case 11: *answer = g->orderMoveToObject(a, b, mover, 0x20); return nullptr;
+    case 12: *answer = g->orderPowerDown(a); return nullptr;
+    case 13: *answer = g->orderPowerUp(a); return nullptr;
+    case 14: *answer = g->orderAttackObject(a, mover, 1, 2, 3, 4, uint32_t(b)); return nullptr;
+    case 15: *answer = g->orderWithdraw(a, goal); return nullptr;
+    case 16: *answer = g->orderEject(a); return nullptr;
+    case 17: *answer = g->handleMateCrippled(uint32_t(a)); return nullptr;
+    case 18: *answer = g->handleMateDisabled(uint32_t(a)); return nullptr;
+    case 19: *answer = g->orderTraversePath(a, nullptr, uint32_t(b)); return nullptr;
+    case 20: *answer = g->orderPatrolPath(a, nullptr); return nullptr;
+    default: return nullptr;
+  }
+}
+PROBE void probe_mo_set_challenger(Mover* m, GameObject* other) { m->setChallenger(other); }
+PROBE GameObject* probe_mo_get_challenger(Mover* m) { return m->getChallenger(); }
+PROBE int32_t probe_mo_event(Mover* m, int32_t type, int32_t value, int32_t field54) {
+  ObjectEvent event;
+  event.type = type, event.value = value, event.field54 = field54;
+  return m->handleEvent(&event);
+}
 PROBE Mover* probe_mo_from_part_id(int32_t id) { return getMoverFromPartId(id); }
 PROBE Mover* probe_mo_roster(int32_t i) { return static_cast<Mover*>(MoverRoster[i]); }
 PROBE void probe_mo_roster_clear() { std::memset(MoverRoster, 0, sizeof MoverRoster); }
@@ -483,6 +577,14 @@ PROBE void probe_mo_simple_range(int32_t range) { SimpleMovePathRange = range; }
 PROBE void probe_mo_hooks() {
   // (the teams' rosters name the real movers: the ported roster's lookup)
   teamHooks.moverFromPartId = [](int32_t id) -> GameObject* { return getMoverFromPartId(id); };
+  teamHooks.challenger = ::moverChallenger;  // the real Mover::getChallenger, as the original's
+  groupHooks.add = ::moverGroupAdd;  // the groups' real functions, as the original's (the movers are real)
+  groupHooks.remove = ::moverGroupRemove;
+  groupHooks.disband = ::moverGroupDisband;
+  groupHooks.setPoint = ::moverGroupSetPoint;
+  groupHooks.addToGUI = ::moverGroupAddToGUI;
+  groupHooks.moverGroup = ::moverOwnGroup;
+  groupHooks.setLocalMoverId = ::setMoverLocalId;
   contactHooks.sensorRangeIndex = [](GameObject* o) { return static_cast<Mover*>(o)->getSpeedState(); };
   contactHooks.sensorSlot = [](GameObject* o) { return static_cast<Mover*>(o)->field134[3]; };
   contactHooks.ecmSlot = [](GameObject* o) { return static_cast<Mover*>(o)->field139; };
@@ -492,6 +594,10 @@ PROBE void probe_mo_hooks() {
     return broken;
   };
   contactHooks.slotMasterId = [](GameObject* o, uint8_t s) { return static_cast<Mover*>(o)->inventory[s].masterId; };
+  groupHooks.interfaceSetPoint = [](int32_t partId, int32_t on) { log({71, uint32_t(partId), uint32_t(on)}); };
+  groupHooks.interfaceAddMech = [](int32_t partId, int32_t groupId, int32_t awake, int32_t arg) {
+    log({72, uint32_t(partId), uint32_t(groupId), uint32_t(awake), uint32_t(arg)});
+  };
   ablGameHooks.addSalvage = [](GameObject* o) -> int32_t {
     log({37, w(o)});
     return 1;
@@ -501,7 +607,11 @@ PROBE void probe_mo_hooks() {
     return 1;
   };
 }
+// The pilots' radio message sent on through the unit's real Mover::addRadioChunk (after probe_mw's hooks).
+PROBE void probe_mo_real_radio() { warriorHooks.addRadioChunk = ::vehicleAddRadioChunk; }
 PROBE void probe_mo_unhook() {
+  groupHooks.interfaceSetPoint = nullptr;
+  groupHooks.interfaceAddMech = nullptr;
   ablGameHooks.addSalvage = nullptr;
   ablGameHooks.removeSalvage = nullptr;
 }

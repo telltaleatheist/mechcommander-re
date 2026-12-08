@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <new>
 #include <type_traits>
@@ -19,6 +20,7 @@
 #include "Object/control.h"
 #include "Object/dyn.h"
 #include "Object/group.h"
+#include "Object/objevnt.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/Sortlist.h"
@@ -281,7 +283,7 @@ void Mover::init() {
   field7a8 = 0;
   lastHustleTime = -999.0f;
   field24 = 1;
-  field1bc = 0;
+  challenger = nullptr;
   numMovers++;
   if (sortList == nullptr) {
     sortList = new (std::nothrow) SortList;  // the original's global new: the C library's malloc
@@ -612,6 +614,369 @@ int32_t Mover::updateRadioChunks(int32_t which) {
     for (int32_t i = 0; i < numRadioChunks[which]; ++i) playMessage(messages[i], 0);
   }
   numRadioChunks[which] = 0;
+  return 0;
+}
+
+// The chunk lists' functions (0x006875a0 to 0x00687c50). A which outside 0 and 1 indexes past the two lists in the
+// original.
+// MCX.EXE 2.99.7.2601 @ 0x006875a0 ?clearWeaponFireChunks@Mover@@QAEJJ@Z (Mover::clearWeaponFireChunks)
+// FIX (A): a list other than the two: none.
+int32_t Mover::clearWeaponFireChunks(int32_t which) {
+  if (which < 0 || which > 1) return 0;
+  const int32_t was = numWeaponFireChunks[which];  // 0x6875a6
+  numWeaponFireChunks[which] = 0;
+  return was;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687630 ?addWeaponFireChunks@Mover@@QAEJJPAKJ@Z (Mover::addWeaponFireChunks)
+// FIX (A): a list other than the two: none; a word past the list's 0x80 (after the Fatal) is not stored.
+int32_t Mover::addWeaponFireChunks(int32_t which, uint32_t* words, int32_t count) {
+  if (which < 0 || which > 1) return 0;
+  if (numWeaponFireChunks[which] + count >= 0x80) Fatal(0, " Mover::addWeaponFireChunks--Too many weaponfire chunks ", nullptr);  // 0x68765b
+  for (int32_t i = 0; i < count; ++i) {  // 0x687681
+    const uint32_t word = words[i];
+    if (numWeaponFireChunks[which] < 0x80) weaponFireChunks[which][numWeaponFireChunks[which]] = word;  // 0x687696
+    numWeaponFireChunks[which]++;
+    WeaponFireChunk chunk;
+    chunk.hitLocation = -1;
+    chunk.data = word;
+    chunk.unpack(this);  // 0x6876dc
+  }
+  return numWeaponFireChunks[which];
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687710 ?grabWeaponFireChunks@Mover@@QAEJJPAKJ@Z (Mover::grabWeaponFireChunks)
+// FIX (A): a list other than the two: none. A negative most adds to the count, as the original's.
+int32_t Mover::grabWeaponFireChunks(int32_t which, uint32_t* words, int32_t most) {
+  if (which < 0 || which > 1) return 0;
+  const int32_t count = numWeaponFireChunks[which];
+  const int32_t taken = count > most ? most : count;  // 0x687726
+  if (taken > 0) {
+    for (int32_t i = 0; i < taken && i < 0x80; ++i) words[i] = weaponFireChunks[which][i];  // 0x687740
+  }
+  numWeaponFireChunks[which] = count - taken;  // 0x687746
+  return taken;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687a30 ?clearCriticalHitChunks@Mover@@QAEJJ@Z (Mover::clearCriticalHitChunks)
+// FIX (A): a list other than the two: none.
+int32_t Mover::clearCriticalHitChunks(int32_t which) {
+  if (which < 0 || which > 1) return 0;
+  const int32_t was = numCriticalHitChunks[which];  // 0x687a36
+  numCriticalHitChunks[which] = 0;
+  return was;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687ab0 ?addCriticalHitChunks@Mover@@QAEJJPAEJ@Z (Mover::addCriticalHitChunks)
+// FIX (A): a list other than the two: none; a byte past the list's 0x80 (after the Fatal) is not stored.
+int32_t Mover::addCriticalHitChunks(int32_t which, uint8_t* bytes, int32_t count) {
+  if (which < 0 || which > 1) return 0;
+  const int32_t was = numCriticalHitChunks[which];
+  if (was + count >= 0x80) Fatal(0, " Mover::addCriticalHitChunks--Too many criticalhit chunks ", nullptr);  // 0x687ad9
+  for (int32_t i = 0; i < count; ++i)  // 0x687afa
+    if (was + i >= 0 && was + i < 0x80) criticalHitChunks[which][was + i] = bytes[i];
+  numCriticalHitChunks[which] = was + count;  // 0x687b13
+  return numCriticalHitChunks[which];
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687b30 ?grabCriticalHitChunks@Mover@@QAEJJPAE@Z (Mover::grabCriticalHitChunks)
+// FIX (A): a list other than the two: none; no more than the list's 0x80 bytes.
+int32_t Mover::grabCriticalHitChunks(int32_t which, uint8_t* bytes) {
+  if (which < 0 || which > 1) return 0;
+  const int32_t count = numCriticalHitChunks[which];  // 0x687b39
+  for (int32_t i = 0; i < count && i < 0x80; ++i) bytes[i] = criticalHitChunks[which][i];  // 0x687b59
+  return count;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687b90 ?clearRadioChunks@Mover@@QAEJJ@Z (Mover::clearRadioChunks)
+// FIX (A): a list other than the two: none.
+int32_t Mover::clearRadioChunks(int32_t which) {
+  if (which < 0 || which > 1) return 0;
+  const int32_t was = numRadioChunks[which];  // 0x687b96
+  numRadioChunks[which] = 0;
+  return was;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687bb0 ?addRadioChunk@Mover@@QAEJJE@Z (Mover::addRadioChunk)
+// The lists hold 7 bytes each (+0x780 is indexed 7 * which). FIX (A): a list other than the two: none.
+int32_t Mover::addRadioChunk(int32_t which, uint8_t message) {
+  if (which < 0 || which > 1) return 0;
+  const int32_t count = numRadioChunks[which];  // 0x687bb6
+  if (count < 0 || count >= 7) return count;    // 0x687bc0 (FIX (A): a count past 7 writes nothing)
+  (&radioChunks[0][0])[7 * which + count] = message;  // 0x687bd7
+  return ++numRadioChunks[which];
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687c00 ?addRadioChunks@Mover@@QAEJJPAEJ@Z (Mover::addRadioChunks)
+// FIX (A): a list other than the two: none.
+int32_t Mover::addRadioChunks(int32_t which, uint8_t* bytes, int32_t count) {
+  if (which < 0 || which > 1) return 0;
+  for (int32_t i = 0; i < count; ++i) addRadioChunk(which, bytes[i]);  // 0x687c1e
+  return numRadioChunks[which];
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687c50 ?grabRadioChunks@Mover@@QAEJJPAE@Z (Mover::grabRadioChunks)
+// FIX (A): a list other than the two: none.
+int32_t Mover::grabRadioChunks(int32_t which, uint8_t* bytes) {
+  if (which < 0 || which > 1) return 0;
+  const int32_t count = numRadioChunks[which];  // 0x687c59
+  for (int32_t i = 0; i < count && i < 7; ++i) bytes[i] = (&radioChunks[0][0])[7 * which + i];  // 0x687c7f
+  return count;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00685460 ??2StatusChunk@@SAPAXI@Z (StatusChunk::operator new)
+// FIX (A): systemHeap's block of the original's size (the C library's without one).
+void* StatusChunk::operator new(size_t size) noexcept { return chunkBlockNew(size, 0x30); }
+
+// MCX.EXE 2.99.7.2601 @ 0x00685490 ??3StatusChunk@@SAXPAX@Z (StatusChunk::operator delete)
+void StatusChunk::operator delete(void* p) noexcept { chunkBlockDelete(p); }
+
+// MCX.EXE 2.99.7.2601 @ 0x00686b10 ?handleEvent@Mover@@UAEJPAVObjectEvent@@@Z (Mover::handleEvent)
+// By the event's type: 0 an interface code (0x1c selects with the event's +0x54 and sets +0x18c, 0x1d deselects and
+// clears it, 0x1e and 0x1f set and clear +0x2c; the others none), 1 a message code (6 and 7), 2 a combat code (0 to 8,
+// none acts).
+int32_t Mover::handleEvent(ObjectEvent* event) {
+  switch (event->type) {
+    case 0:  // 0x686bb6
+      if (event->value > 0x1f) {
+        Fatal(2, " Bad ObjectEvent GUI Code ", nullptr);  // 0x686c25
+        return 0;
+      }
+      switch (event->value) {
+        case 0x1c:
+          selected = 1;  // +0x28
+          field18c = event->field54;
+          return 0;
+        case 0x1d:
+          setSelected(0);  // +0xfc
+          field18c = -1;
+          return 0;
+        case 0x1e:
+          field2c = 1;
+          return 0;
+        case 0x1f:
+          field2c = 0;
+          return 0;
+        default:
+          return 0;
+      }
+    case 1:  // 0x686b89
+      if (event->value != 6 && event->value != 7) Fatal(0, " Bad ObjectEvent Message Code ", nullptr);
+      return 0;
+    case 2:  // 0x686b60
+      if (event->value > 8) Fatal(3, " Bad ObjectEvent Combat Code ", nullptr);
+      return 0;
+    default: {
+      char message[0x100];
+      std::snprintf(message, sizeof message, "Mover::handleEvent->Bad ObjectEvent Type (%d)", event->type);
+      Fatal(1, message, nullptr);  // 0x686b3f
+      return 0;
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687df0 ?enemyRevealed@Mover@@QAEHXZ (Mover::enemyRevealed)
+// isRevealed's four cells, in the other side's flags. FIX (A): no map place, home team or flags: 0.
+int32_t Mover::enemyRevealed() {
+  if (objPosition == nullptr || homeTeam == nullptr) return 0;
+  ByteFlag* const bits = homeTeam->alignment == -1 ? Terrain::terrainVisibleBits : Terrain::ClanVisibleBits;  // 0x687e10
+  if (bits == nullptr) return 0;
+  const uint32_t row = uint32_t(objPosition->row), col = uint32_t(objPosition->col);
+  if (bits->getFlag(row, col) != 0 || bits->getFlag(row + 1, col) != 0 || bits->getFlag(row + 1, col + 1) != 0)
+    return 1;
+  return bits->getFlag(row, col + 1) != 0 ? 1 : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687ea0 ?getDamageClass@Mover@@UAEXAAJAAH@Z (Mover::getDamageClass)
+// The first compare is of the quotient as the FPU holds it, the rest of the float stored from it (0x687eaa).
+void Mover::getDamageClass(int32_t& damageClass, int32_t& destroyed) {
+  const double quotient = double(curCV) / double(maxCV);
+  const float share = float(quotient);
+  if (quotient > 0.9)
+    damageClass = 0;
+  else if (double(share) > 0.75)
+    damageClass = 1;
+  else if (double(share) > 0.5)
+    damageClass = 2;
+  else if (double(share) > 0.1)
+    damageClass = 3;
+  else
+    damageClass = 4;
+  destroyed = status == 5 ? 1 : 0;  // 0x687f1f
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00687fa0 ?getEcmEffect@Mover@@QAEMXZ (Mover::getEcmEffect)
+// FIX (A): getProbeEffect's.
+float Mover::getEcmEffect() {
+  if (ecmItem == 0xff) return 0.0f;
+  if (inventory == nullptr) return 0.0f;
+  const MoverInventoryItem& item = inventory[ecmItem];
+  if (item.broken != 0) return 0.0f;
+  if (MasterComponentList == nullptr || item.masterId >= NumMasterComponents) return 0.0f;
+  return MasterComponentList[item.masterId].sensor.effect;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00688040 ?getVisualRange@Mover@@QAEMXZ (Mover::getVisualRange)
+float Mover::getVisualRange() { return float(double(getProbeEffect()) + double(MaxVisualRadius)); }
+
+// MCX.EXE 2.99.7.2601 @ 0x00688050 ?setChallenger@Mover@@QAEXPAVGameObject@@@Z (Mover::setChallenger)
+void Mover::setChallenger(GameObject* newChallenger) { challenger = newChallenger; }
+
+// MCX.EXE 2.99.7.2601 @ 0x00688060 ?getChallenger@Mover@@QAEPAVGameObject@@XZ (Mover::getChallenger)
+GameObject* Mover::getChallenger() {
+  GameObject* const current = challenger;
+  if (current != nullptr && current->isDisabled() != 0) {  // 0x688072
+    challenger = nullptr;
+    return nullptr;
+  }
+  return current;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068b340 ?getContacts@Mover@@UAEJPAJJJ@Z (Mover::getContacts)
+// FIX (A): no team: none.
+int32_t Mover::getContacts(int32_t* list, int32_t flags, int32_t sortType) {
+  if (team == nullptr) return 0;
+  return team->getContacts(this, list, flags, sortType);  // 0x68b358
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068c150 ?getMaxFireRange@Mover@@UAEMXZ (Mover::getMaxFireRange)
+float Mover::getMaxFireRange() { return getFireRange(-2); }
+
+// The weapon summaries (0x0068b420 to 0x0068b660) and tallyAmmo, sortWeapons: a weapon's index is its inventory
+// index, the numOther items before the numWeapons weapons. FIX (A): a list with count above 0 but no list: 0.
+// MCX.EXE 2.99.7.2601 @ 0x0068b420 ?getWeaponsReady@Mover@@UAEJPAJJ@Z (Mover::getWeaponsReady)
+int32_t Mover::getWeaponsReady(int32_t* list, int32_t count) {
+  int32_t found = 0;
+  if (count == -1) {  // 0x68b434
+    const int32_t first = numOther, end = int32_t(numWeapons) + int32_t(numOther);
+    for (int32_t i = first; i < end; ++i) {
+      if (isWeaponReady(i) != 0) {  // +0x2cc
+        if (list != nullptr) list[found] = i;
+        ++found;
+      }
+    }
+    return found;
+  }
+  if (count <= 0 || list == nullptr) return 0;
+  for (int32_t i = 0; i < count; ++i) {  // 0x68b499
+    const int32_t weapon = list[i];
+    if (isWeaponReady(weapon) != 0) list[found++] = weapon;
+  }
+  return found;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068b4f0 ?getWeaponsLocked@Mover@@UAEJPAJJ@Z (Mover::getWeaponsLocked)
+// A weapon is locked when its lock angle lies within the fire arc, either side.
+int32_t Mover::getWeaponsLocked(int32_t* list, int32_t count) {
+  GameObject* const target = pilot != nullptr ? pilot->getLastTarget() : nullptr;  // 0x68b501
+  if (target == nullptr) return -2;
+  const vector_3d goal = target->getPosition();  // 0x68b520
+  const float arc = getFireArc();                // +0x348
+  const float low = -arc;                        // 0x68b576
+  auto locked = [&](int32_t weapon) {
+    const float angle = weaponLocked(weapon, goal);  // +0x290
+    return !x87Below(double(angle), double(low)) && x87BelowOrEqual(double(angle), double(arc));
+  };
+  int32_t found = 0;
+  if (count == -1) {  // 0x68b554
+    const int32_t first = numOther, end = int32_t(numWeapons) + int32_t(numOther);
+    for (int32_t i = first; i < end; ++i) {
+      if (locked(i)) {
+        if (list != nullptr) list[found] = i;
+        ++found;
+      }
+    }
+    return found;
+  }
+  if (count <= 0 || list == nullptr) return 0;
+  for (int32_t i = 0; i < count; ++i) {  // 0x68b5e3
+    const int32_t weapon = list[i];
+    if (locked(weapon)) list[found++] = weapon;
+  }
+  return found;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068b660 ?getWeaponsInRange@Mover@@UAEJPAJJM@Z (Mover::getWeaponsInRange)
+// The distance argument isn't read: the last target's own (distanceFrom, +0xd8).
+int32_t Mover::getWeaponsInRange(int32_t* list, int32_t count, float) {
+  GameObject* const target = pilot != nullptr ? pilot->getLastTarget() : nullptr;  // 0x68b66f
+  if (target == nullptr) return -2;
+  const vector_3d where = target->getPosition();  // 0x68b690
+  const float range = distanceFrom(where);        // 0x68b696
+  int32_t found = 0;
+  if (count == -1) {  // 0x68b6a9
+    const int32_t first = numOther, end = int32_t(numWeapons) + int32_t(numOther);
+    for (int32_t i = first; i < end; ++i) {
+      if (weaponInRange(i, range) != 0) {  // +0x294
+        if (list != nullptr) list[found] = i;
+        ++found;
+      }
+    }
+    return found;
+  }
+  if (count <= 0 || list == nullptr) return 0;
+  for (int32_t i = 0; i < count; ++i) {  // 0x68b70f
+    const int32_t weapon = list[i];
+    if (weaponInRange(weapon, range) != 0) list[found++] = weapon;
+  }
+  return found;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068c2b0 ?tallyAmmo@Mover@@UAEJJ@Z (Mover::tallyAmmo)
+// FIX (A): no inventory: 0.
+int32_t Mover::tallyAmmo(int32_t masterId) {
+  int32_t total = 0;
+  if (inventory == nullptr) return 0;
+  const int32_t first = int32_t(numOther) + int32_t(numWeapons);
+  for (int32_t i = first; i < first + int32_t(numAmmos); ++i)  // 0x68c2d4
+    if (inventory[i].masterId == masterId) total += inventory[i].amount;
+  return total;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0068c540 ?sortWeapons@Mover@@UAEJPAJ0JJH@Z (Mover::sortWeapons)
+// The fifth argument isn't read. FIX (A): no list or chances to fill: -2 as with no target.
+int32_t Mover::sortWeapons(int32_t* list, int32_t* chances, int32_t count, int32_t notAll, int32_t) {
+  GameObject* const target = pilot != nullptr ? pilot->getLastTarget() : nullptr;  // 0x68c553
+  if (target == nullptr) return -2;
+  if (list == nullptr || chances == nullptr) return -2;
+  const int32_t aim = pilot->curTacOrder.isCombatOrder() ? pilot->curTacOrder.field104 : -1;  // 0x68c56f
+  sortList->clear(1);                                                                          // 0x68c59a
+  auto setId = [&](int32_t at, int32_t id) {
+    if (at >= 0 && at < sortList->maxSize) sortList->list[at].id = id;
+  };
+  auto setValue = [&](int32_t at, float value) {
+    if (at >= 0 && at < sortList->maxSize) sortList->list[at].value = value;
+  };
+  auto chance = [&](int32_t weapon) { return calcAttackChance(target, aim, events.scenarioTime, weapon, 0.0f, nullptr, nullptr); };
+  int32_t used = count;
+  if (count == -1) {  // 0x68c5a5
+    const int32_t first = numOther, end = int32_t(numOther) + int32_t(numWeapons);
+    for (int32_t i = first; i < end; ++i) {
+      setId(i - first, i);
+      if (notAll != 0) return -3;  // 0x68c707
+      setValue(i - first, chance(i));
+    }
+    sortList->sort(1);  // 0x68c638
+    used = numWeapons;
+  } else if (count > 0) {  // 0x68c689
+    for (int32_t i = 0; i < count; ++i) {
+      setId(i, list[i]);
+      if (list[i] == -1) {
+        setValue(i, -999.0f);  // 0x68c6b4
+      } else {
+        if (notAll != 0) return -3;
+        setValue(i, chance(list[i]));
+      }
+    }
+    sortList->sort(1);  // 0x68c71d
+  } else {
+    sortList->sort(1);  // 0x68c71b
+    return 0;
+  }
+  for (int32_t i = 0; i < used && i < sortList->maxSize; ++i) {  // 0x68c660
+    list[i] = sortList->list[i].id;
+    chances[i] = int32_t(sortList->list[i].value);  // 0x760258 __ftol
+  }
   return 0;
 }
 
@@ -1496,7 +1861,7 @@ uint8_t* Mover::originalByte(int32_t offset) {
       MF(0x184, disableThisFrame), MF(0x188, group), MF(0x18c, field18c), MF(0x190, field190), MF(0x194, commanderId),
       MF(0x198, pilotCheckModifier), MF(0x19c, field19c), MF(0x1a0, field1a0), MF(0x1a4, field1a4),
       MF(0x1a8, field1a8), MF(0x1ac, field1ac), MF(0x1b0, field1b0), MF(0x1b4, effectivenessTime),
-      MF(0x1b8, field1b8), MF(0x1bc, field1bc), MF(0x1c0, field1c0), MF(0x1c4, appearance), MF(0x1c8, control),
+      MF(0x1b8, field1b8), MF(0x1bc, challenger), MF(0x1c0, field1c0), MF(0x1c4, appearance), MF(0x1c8, control),
       MF(0x1cc, dynamics), MF(0x1d0, field1d0),
   };
 #undef MF

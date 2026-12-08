@@ -5,21 +5,35 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "Lib/cvmath.h"
+
 class GameObject;
+class MechWarrior;
 class MoverGroup;
+struct _WayPath;
 
 // A mover's own group (+0x188) and local mover id (+0x1d8), the hooks' defaults.
 MoverGroup* moverOwnGroup(GameObject* mover);
 void setMoverLocalId(GameObject* mover, int32_t id);
 
+// MoverGroup's add (vtable +0x10), remove (+0x14), disband (+0x1c), setPoint (+0x20) and addToGUI (0x00667a10): the
+// real ones, set apart for test_teams' movers (its stand-ins aren't Movers).
+int32_t moverGroupAdd(MoverGroup* group, GameObject* mover);
+int32_t moverGroupRemove(MoverGroup* group, GameObject* mover);
+void moverGroupDisband(MoverGroup* group);
+void moverGroupSetPoint(MoverGroup* group, GameObject* mover);
+void moverGroupAddToGUI(MoverGroup* group, int32_t arg);
+
 struct MoverGroupHooks {
-  // MoverGroup's add (vtable +0x10), remove (+0x14), disband (+0x1c) and setPoint (+0x20).
-  int32_t (*add)(MoverGroup* group, GameObject* mover) = nullptr;  // stands for MoverGroup::add 0x00667720
-  int32_t (*remove)(MoverGroup* group, GameObject* mover) = nullptr;  // stands for MoverGroup::remove 0x00667770
-  void (*disband)(MoverGroup* group) = nullptr;  // stands for MoverGroup::disband 0x00667820
-  void (*setPoint)(MoverGroup* group, GameObject* mover) = nullptr;  // stands for MoverGroup::setPoint 0x00667870
-  // MoverGroup::addToGUI (0x00667a10).
-  void (*addToGUI)(MoverGroup* group, int32_t arg) = nullptr;
+  int32_t (*add)(MoverGroup* group, GameObject* mover) = ::moverGroupAdd;  // MoverGroup::add 0x00667720
+  int32_t (*remove)(MoverGroup* group, GameObject* mover) = ::moverGroupRemove;  // MoverGroup::remove 0x00667770
+  void (*disband)(MoverGroup* group) = ::moverGroupDisband;  // MoverGroup::disband 0x00667820
+  void (*setPoint)(MoverGroup* group, GameObject* mover) = ::moverGroupSetPoint;  // MoverGroup::setPoint 0x00667870
+  void (*addToGUI)(MoverGroup* group, int32_t arg) = ::moverGroupAddToGUI;  // MoverGroup::addToGUI 0x00667a10
+  // InterfaceObject::setPoint (0x006d3180) on theInterface: a part marked as its group's point, or not.
+  void (*interfaceSetPoint)(int32_t partId, int32_t on) = nullptr;  // stands for InterfaceObject::setPoint 0x006d3180
+  // InterfaceObject::AddMech (0x006d0450): a part (its group's id, whether it is awake, the argument) in the lances.
+  void (*interfaceAddMech)(int32_t partId, int32_t groupId, int32_t awake, int32_t arg) = nullptr;  // stands for InterfaceObject::AddMech 0x006d0450
   // A mover's group (its +0x188) and its local mover id (+0x1d8, setLocalMoverId writes it).
   MoverGroup* (*moverGroup)(GameObject* mover) = ::moverOwnGroup;  // reads Mover +0x188
   void (*setLocalMoverId)(GameObject* mover, int32_t id) = ::setMoverLocalId;  // reads Mover +0x1d8 (set)
@@ -79,6 +93,43 @@ class MoverGroup {
   }
   // MCX.EXE 2.99.7.2601 @ 0x00668bf0 ?handleMateEjected@MoverGroup@@QAEJK@Z (MoverGroup::handleMateEjected)
   int32_t handleMateEjected(uint32_t) { return 0; }
+
+  // MCX.EXE 2.99.7.2601 @ 0x006677f0 ?isMember@MoverGroup@@UAEHPAVMover@@@Z (MoverGroup::isMember)
+  int32_t isMember(GameObject* mover);
+  // MCX.EXE 2.99.7.2601 @ 0x006678c0 ?selectPoint@MoverGroup@@QAEPAVMover@@H@Z (MoverGroup::selectPoint)
+  GameObject* selectPoint(int32_t skipPoint);
+  // MCX.EXE 2.99.7.2601 @ 0x00667960 ?getPointPilot@MoverGroup@@QAEPAVMechWarrior@@XZ (MoverGroup::getPointPilot)
+  MechWarrior* getPointPilot();
+  // MCX.EXE 2.99.7.2601 @ 0x00667980 ?statusCount@MoverGroup@@QAEXPAJ@Z (MoverGroup::statusCount)
+  void statusCount(int32_t* counts);
+  // MCX.EXE 2.99.7.2601 @ 0x006d3ff0 ?getMover@MoverGroup@@QAEPAVMover@@J@Z (MoverGroup::getMover)
+  GameObject* getMover(int32_t index) { return movers[index]; }
+  // MCX.EXE 2.99.7.2601 @ 0x006686f0 ?orderMoveToPoint@MoverGroup@@QAEJHJVvector_3d@@K@Z (MoverGroup::orderMoveToPoint)
+  int32_t orderMoveToPoint(int32_t now, int32_t origin, vector_3d goal, uint32_t flags);
+  // MCX.EXE 2.99.7.2601 @ 0x00668770 ?orderMoveToObject@MoverGroup@@QAEJHJPAVGameObject@@K@Z (MoverGroup::orderMoveToObject)
+  int32_t orderMoveToObject(int32_t now, int32_t origin, GameObject* object, uint32_t flags);
+  // MCX.EXE 2.99.7.2601 @ 0x006687f0 ?orderTraversePath@MoverGroup@@QAEJJPAU_WayPath@@K@Z (MoverGroup::orderTraversePath)
+  int32_t orderTraversePath(int32_t origin, _WayPath* way, uint32_t flags);
+  // MCX.EXE 2.99.7.2601 @ 0x00668870 ?orderPatrolPath@MoverGroup@@QAEJJPAU_WayPath@@@Z (MoverGroup::orderPatrolPath)
+  int32_t orderPatrolPath(int32_t origin, _WayPath* way);
+  // MCX.EXE 2.99.7.2601 @ 0x006688f0 ?orderPowerDown@MoverGroup@@QAEJJ@Z (MoverGroup::orderPowerDown)
+  int32_t orderPowerDown(int32_t origin);
+  // MCX.EXE 2.99.7.2601 @ 0x00668960 ?orderPowerUp@MoverGroup@@QAEJJ@Z (MoverGroup::orderPowerUp)
+  int32_t orderPowerUp(int32_t origin);
+  // MCX.EXE 2.99.7.2601 @ 0x006689d0 ?orderAttackObject@MoverGroup@@QAEJJPAVGameObject@@JJJJK@Z (MoverGroup::orderAttackObject)
+  int32_t orderAttackObject(int32_t origin, GameObject* target, int32_t type, int32_t method, int32_t range,
+                            int32_t word, uint32_t flags);
+  // MCX.EXE 2.99.7.2601 @ 0x00668a70 ?orderWithdraw@MoverGroup@@QAEJJVvector_3d@@@Z (MoverGroup::orderWithdraw)
+  int32_t orderWithdraw(int32_t origin, vector_3d goal);
+  // MCX.EXE 2.99.7.2601 @ 0x00668af0 ?orderEject@MoverGroup@@QAEJJ@Z (MoverGroup::orderEject)
+  int32_t orderEject(int32_t origin);
+  // MCX.EXE 2.99.7.2601 @ 0x00668ba0 ?handleMateCrippled@MoverGroup@@QAEJK@Z (MoverGroup::handleMateCrippled)
+  int32_t handleMateCrippled(uint32_t cause) {
+    triggerAlarm(4, cause);
+    return 0;
+  }
+  // MCX.EXE 2.99.7.2601 @ 0x00668bc0 ?handleMateDisabled@MoverGroup@@QAEJK@Z (MoverGroup::handleMateDisabled)
+  int32_t handleMateDisabled(uint32_t) { return 0; }
 
   int32_t add(GameObject* mover) { return groupHooks.add ? groupHooks.add(this, mover) : 0; }
   int32_t remove(GameObject* mover) { return groupHooks.remove ? groupHooks.remove(this, mover) : 0; }

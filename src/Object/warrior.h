@@ -218,14 +218,15 @@ struct _MoveOrders {
 // What the pilot reaches that later stories port (the unit classes' own fields and Mover's weapons; the network game,
 // MPlayer 0x007a9e2c, and the unit's radio chunk): hooks.
 // Unset, each does nothing and answers 0 or none, but where it says otherwise (docs/pilots.md lists them).
+void vehicleAddRadioChunk(Mover* vehicle, int32_t message);
+
 struct WarriorHooks {
   // Status of a jump to an object (code 5): the unit's own jump word (+0x8b4: BattleMech's, Elemental's,
   // GroundVehicle's) set, and its appearance's +0xec (MechActor::jumping) clear (MC1-108).
   int32_t (*jumpLanded)(Mover* vehicle) = nullptr;  // reads Mover +0x8b4
   // MPlayer's +0xc4 table (12 movers for each commander).
   // Mover::addRadioChunk(0, message) (0x00687bb0) on the pilot's unit: the message sent to the other machines.
-  // When Mover::addRadioChunk is ported, the call passes the original's (0, uint8_t(message)).
-  void (*addRadioChunk)(Mover* vehicle, int32_t message) = nullptr;
+  void (*addRadioChunk)(Mover* vehicle, int32_t message) = ::vehicleAddRadioChunk;  // Mover::addRadioChunk 0x00687bb0
   // InterfaceObject::ObjectAttacked(partId) (0x006d0ea0) on theInterface: the player told a unit of theirs is under
   // fire (handleTargetOfWeaponFire).
   void (*objectAttacked)(int32_t partId) = nullptr;

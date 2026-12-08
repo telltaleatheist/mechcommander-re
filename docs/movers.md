@@ -346,6 +346,21 @@ What it does with what it reads:
   `SizeModifier` (6) are read to a local and copied.
 - `AutomaticSuccess` is 1 only for a 1.
 
+## Chunks, weapon summaries and MoverGroup's orders (MC1-189)
+
+- The chunk lists (`wchunk` is the wire side): `grabWeaponFireChunks` copies the first n dwords, does not shift the list,
+  subtracts n from the count and answers n; the critical and radio grabs answer the count. `addCriticalHitChunks` and the
+  fire list's add Fatal at 0x80 and answer the new count. The radio lists have a stride of 7 (`+0x780 + 7*which`), so the
+  second list starts inside the first's 8 bytes (kept).
+- `getWeaponsReady`/`Locked`/`InRange` fill a list (or only count, with a null one) from the roster; `getWeaponsInRange`
+  ignores its distance argument and measures to the last target. `getMaxFireRange` is `getFireRange(-2)` (0x68c150, the
+  11 bytes checked against the exe). `sortWeapons` ranks by `calcAttackChance` (weapon id -1 gets -999).
+- `Mover +0x1bc` is the challenger. `enemyRevealed` uses the opposite bit set from `isRevealed`.
+- MoverGroup: `add`, `remove`, `disband`, `setPoint`, `addToGUI` are free functions behind `groupHooks` (defaulting to the
+  real ones; test_teams logs them with stand-in movers). The interface calls they make (`InterfaceObject::setPoint`
+  0x6d3180, `addMech` 0x6d0450) are `groupHooks.interfaceSetPoint`/`interfaceAddMech`, null by default.
+- Not here (MC1-203): both `handleTacticalOrder`s and `CalcJumpGoals`.
+
 ## What isn't ported yet
 
 The pilot is ported (MC1-96, `docs/pilots.md`): a mover calls its pilot's `setTeam`, `setVehicle`, `pausePath`,
@@ -383,6 +398,8 @@ Each is listed in `docs/fixes.md` and tested in `tests/test_mover_bounds.cpp` un
 - `MoverGroup::getMovers` copies no more than the 12 it holds.
 - `ScenarioMap::setCellPathLocked` and `getCellPathLocked` on a tile outside the map's memory write nothing and answer
   not locked. A column past the edge still runs on into the next row (kept).
+
+- Chunk lists past the two, full lists, a radio count past 7, a group over 12, a null mover in a group, a status past the table's nine and bad event codes: `tests/test_mover_bounds.cpp` (MC1-189's five).
 
 ## Tests
 

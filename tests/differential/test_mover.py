@@ -29,6 +29,7 @@ table's memory), a destroy with no team or sensor manager, isWithdrawing without
 interface name, the ammo getters past the table, disable with no home team.
 """
 import ctypes
+from unicorn.x86_const import UC_X86_REG_EIP
 import os
 import random
 import shutil
@@ -42,11 +43,11 @@ from original import exe_path, finish  # noqa: E402
 from heaps import FREE as HEAP_FREE, MALLOC as HEAP_MALLOC, SIGNATURES as HEAP_SIGNATURES  # noqa: E402
 from terrain import HEAP_CTOR, HEAP_INIT, Fail, bits, f32  # noqa: E402
 from test_gameobj import CLAN_LIST, IS_LIST, MAP_LOF, MAP_LOS, OBJECT_MAP, SPEC, WUPM, close  # noqa: E402
-from test_teams import (ALLIED_TEAM, GET_LAST_TARGET, CMD_DELETE, SS_SET_TEAM, CMD_DESTROY, COMMANDER_SIZE, GET_MOVER, GROUP_SIZE, MAX_SENSORS,  # noqa: E402
+from test_teams import (ALLIED_TEAM, GET_CHALLENGER, GROUP_ADD, GROUP_ADD_GUI, GROUP_DISBAND, GROUP_REMOVE, GROUP_SET_POINT, GET_LAST_TARGET, CMD_DELETE, SS_SET_TEAM, CMD_DESTROY, COMMANDER_SIZE, GET_MOVER, GROUP_SIZE, MAX_SENSORS,  # noqa: E402
                         RAND_SEED, REMOVE_ECM, REMOVE_JAMMER, TEAM_TABLE, Teams)
 from test_cloadstring import LOADSTRINGA, table  # noqa: E402
-from sides import new_commander, new_team  # noqa: E402
-from warrior import SORT_LIST as PILOT_SORT_LIST, Pilots  # noqa: E402
+from sides import compare_commander, new_commander, new_team  # noqa: E402
+from warrior import ADD_RADIO_CHUNK, SORT_LIST as PILOT_SORT_LIST, Pilots  # noqa: E402
 
 I32, U32, U64, F, P, S = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_float, ctypes.c_void_p, \
     ctypes.c_char_p
@@ -66,6 +67,11 @@ SIGNATURES = {
     'probe_mo_world': ([I32, I32, F, I32, U32, PF, F], None), 'probe_mo_seed': ([], U32),
     'probe_mo_counts': ([PI32], None), 'probe_mo_set_counts': ([I32, I32, I32], None),
     'probe_mo_strings': ([S], I32), 'probe_mo_hooks': ([], None), 'probe_mo_unhook': ([], None),
+    'probe_mo_chunks': ([P, I32, I32, P, I32], I32), 'probe_mo_summary': ([P, I32, P, I32, P, I32, P], I32),
+    'probe_mo_set_challenger': ([P, P], None), 'probe_mo_get_challenger': ([P], P),
+    'probe_mo_event': ([P, I32, I32, I32], I32), 'probe_mo_real_radio': ([], None), 'probe_mo_objpos_new': ([I32, I32], P),
+    'probe_mo_objpos_free': ([P], None), 'probe_mo_item_amount': ([P, I32, I32], None), 'probe_mo_set_visible': ([I32, I32, I32], None),
+    'probe_mo_group_op': ([P, I32, P, I32, I32, PF, PI32, PI32], P), 'probe_mo_visual_radius': ([F], None),
 }
 
 VT_MOVER, MOVER_SIZE = 0x0077d7ac, 0x8a0
@@ -73,6 +79,18 @@ TYPE_CACHE, TYPE_HEAP_SIZE = 0x007e3734, 0x10000
 NUM_MOVERS, SORT_LIST, FRIENDLY, ENEMY, ROSTER = 0x007e36f4, 0x007e36f8, 0x00809464, 0x00809468, 0x007df6c0
 FIRE_ARC, SALVAGE_CHANCE, CANT_BLOW, CONTACT_FREQUENCY = 0x007dfea4, 0x00790e3c, 0x007ab0f4, 0x007932c8
 SET_LAST_VALID, GET_POINT = 0x0066dee0, 0x00687580
+# MC1-189: the chunk lists' functions (clear, add, grab: weapon fire, critical hit, radio), the summaries and getters.
+CHUNK_FUNCS = {0: 0x6875a0, 1: 0x687630, 2: 0x687710, 3: 0x687a30, 4: 0x687ab0, 5: 0x687b30, 6: 0x687b90,
+               7: 0x687bb0, 8: 0x687c00, 9: 0x687c50}
+SUMMARY_FUNCS = {0: 0x68b420, 1: 0x68b4f0, 2: 0x68b660, 3: 0x68c2b0, 4: 0x68c540, 5: 0x687df0, 6: 0x687ea0,
+                 7: 0x687fa0, 8: 0x688040, 9: 0x68c150}
+SET_CHALLENGER, GET_CHALLENGER_FN, HANDLE_EVENT = 0x688050, 0x688060, 0x686b10
+HOME_TEAM, MAX_VISUAL_RADIUS = 0x007e4944, 0x008093fc
+# MoverGroup's functions by the probe's op, and InterfaceObject's the groups call (stood in for, logged as 71 and 72).
+GROUP_FUNCS = {0: 0x667720, 1: 0x667770, 2: 0x6677f0, 3: 0x667820, 4: 0x667870, 5: 0x6678c0, 6: 0x667960,
+               7: 0x667980, 8: 0x6d3ff0, 9: 0x667a10, 10: 0x6686f0, 11: 0x668770, 12: 0x6688f0, 13: 0x668960,
+               14: 0x6689d0, 15: 0x668a70, 16: 0x668af0, 17: 0x668ba0, 18: 0x668bc0}
+INTERFACE_SET_POINT, INTERFACE_ADD_MECH = 0x006d3180, 0x006d0450
 # The tactical map's functions the movers call (stood in for, logged as the port's hooks log them).
 ADD_SALVAGE, REMOVE_SALVAGE = 0x00745b00, 0x00745be0
 BASE_POINTERS = 7
@@ -95,7 +113,7 @@ MOVER_SPEC = {
 PLAIN = (0x1d4, 0x1d8, 0x1dc, 0x1f0, 0x1f4, 0x1fc, 0x204, 0x228, 0x230, 0x234, 0x250, 0x254, 0x25c, 0x260,
          0x270, 0x274, 0x2e4, 0x334, 0x338, 0x33c, 0x348, 0x34c, 0x350, 0x354, 0x35c, 0x360, 0x364)
 # Pointer fields: how the port's pointer is named in the original's terms.
-PAIRED = (0x124, 0x188, 0x1c4, 0x7cc, 0x894)  # pilot, group, appearance, refit partner, calcAttackChance's target
+PAIRED = (0x124, 0x188, 0x1bc, 0x1c4, 0x7cc, 0x894)  # pilot, group, appearance, refit partner, calcAttackChance's target
 BLOCKS = (0xf8, 0x114, 0x1c8, 0x1cc)  # body, inventory, control, dynamics (objects beside objectCache blocks)
 CACHED = (0x10c, 0x11c)  # armor, ammoTypeTotals (objectCache's own memory)
 
@@ -175,8 +193,15 @@ class Movers(Teams, Pilots):
         self.pilots_setup()
         # (the pilots' targets their own: Teams stands in for getLastTarget, the movers call the port's)
         del o.stubs[GET_LAST_TARGET]
+        del o.stubs[GET_CHALLENGER]  # (the movers' own challenger, MC1-189)
+        o.stubs.pop(ADD_RADIO_CHUNK, None)  # (and the units' own radio chunks)
+        for at in (GROUP_ADD, GROUP_REMOVE, GROUP_DISBAND, GROUP_SET_POINT, GROUP_ADD_GUI):
+            o.stubs.pop(at, None)  # (and the groups' own functions: their movers are real)
+        p.probe_mo_real_radio()
         p.probe_tm_real_last_target()
         o.stub_function(ADD_SALVAGE, lambda o: self.log.append((37, o.arg(0))) or 1, 4)
+        o.stub_function(INTERFACE_SET_POINT, lambda o: self.log.append((71, o.arg(0), o.arg(1))), 8)
+        o.stub_function(INTERFACE_ADD_MECH, lambda o: self.log.append((72, o.arg(0), o.arg(1), o.arg(2), o.arg(3))) or 0, 16)
         o.stub_function(REMOVE_SALVAGE, lambda o: self.log.append((38, o.arg(0), o.arg(1))) or 1, 8)
         # A type's vtable (+0x14 handleDestruction) and an appearance's (+8 the deleting destructor).
         self.type_vt = o.alloc(0x40)
@@ -644,6 +669,266 @@ class Movers(Teams, Pilots):
         x, y = struct.unpack('<2f', self.o.read(m + 0x18, 8))
         return -h <= x < h - mpv * 1.01 and -h + mpv * 1.01 < y <= h * 0.9999
 
+    # MC1-189's small functions.
+    cover = {}
+
+    def seen(self, *key):
+        self.cover[key] = self.cover.get(key, 0) + 1
+
+    def chunk_round(self, rng, m, w):
+        """A chunk list's clear, add or grab on both sides, after the list and its count at random."""
+        o, p = self.o, self.probe
+        fam = rng.choice(('fire', 'crit', 'radio'))
+        which = rng.randrange(2)
+        n_off = {'fire': 0x268, 'crit': 0x670, 'radio': 0x778}[fam] + 4 * which
+        list_off = {'fire': 0x270 + 0x200 * which, 'crit': 0x678 + 0x80 * which, 'radio': 0x780 + 7 * which}[fam]
+        cap, width = {'fire': (0x80, 4), 'crit': (0x80, 1), 'radio': (7, 1)}[fam]
+        base = {'fire': 0, 'crit': 3, 'radio': 6}[fam]
+        if rng.random() < 0.75:
+            count = rng.choice((0, 1, 2, rng.randrange(cap + 1), rng.randrange(cap + 1), cap, cap - 1))
+            data = bytes(rng.randrange(256) for _ in range(count * width))
+            self.mover_set(m, fields=((n_off, struct.pack('<i', count)), (list_off, data)))
+        count = s32(o.r32(m + n_off))
+        ops = ['clear', 'grab', 'add'] + (['add1'] if fam == 'radio' else [])
+        op = rng.choice(ops)
+        words = ()
+        if op == 'clear':
+            f, k, n = CHUNK_FUNCS[base], base, 0
+            args = (which,)
+        elif op == 'add1':
+            f, k, n = CHUNK_FUNCS[7], 7, rng.randrange(256)
+            args = (which, n)
+        elif op == 'add':
+            room = cap - 1 - count if fam != 'radio' else 4  # (a full list's Fatal ends the original's game: test_mover_bounds)
+            if room < 0:
+                return
+            n = rng.randrange(0, min(5, room) + 1)
+            if fam == 'fire':
+                nw = o.read(m + 0x119, 1)[0]
+                if nw == 0 or not o.r32(m + 0x114):
+                    n = 0
+                words = [(rng.getrandbits(32) & ~(0x1f << 2)) | (rng.randrange(max(nw, 1)) << 2) for _ in range(n)]
+                blob = struct.pack(f'<{n}I', *words)
+            else:
+                blob = bytes(rng.randrange(256) for _ in range(n))
+            buf = o.alloc(max(len(blob), 4))
+            o.write(buf, blob)
+            f, k = CHUNK_FUNCS[base + 1 if fam != 'radio' else 8], base + 1 if fam != 'radio' else 8
+            args = (which, buf, n)
+            host = ctypes.create_string_buffer(blob, max(len(blob), 4))
+        else:
+            size = 0x400 if fam == 'fire' else 0x80
+            buf = o.alloc(size)
+            o.write(buf, b'\xa5' * size)
+            host = ctypes.create_string_buffer(b'\xa5' * size, size)
+            if fam == 'fire':
+                n = rng.choice((0, 1, 3, 0x40, 0x90, count, count + 1))
+                f, k, args = CHUNK_FUNCS[2], 2, (which, buf, n)
+            else:
+                f, k, n = CHUNK_FUNCS[base + 2 if fam == 'crit' else 9], base + 2 if fam == 'crit' else 9, 0
+                args = (which, buf)
+        a = s32(self.call(f, ecx=m, args=args))
+        port = p.probe_mo_chunks(self.ports[m], k, which, ctypes.cast(host, P) if op in ('add', 'grab') else None, n)
+        self.check(f'{w}: {fam} {op} list {which} (count {count}, n {n})', a, port)
+        self.seen('chunks', fam, op, n > 0 or count > 0)
+        if op == 'grab':
+            self.check(f'{w}: {fam} grab list {which} what it put', o.read(buf, len(host)), bytes(host.raw))
+        self.compare_everything(w)
+
+    def group_round(self, rng, m, w):
+        """One of MoverGroup's functions on one of the commander's groups, both sides (the interface's calls logged)."""
+        o, p = self.o, self.probe
+        g = rng.choice(self.groups)
+        n = s32(o.r32(g + 8))
+        if not 0 <= n <= 12:
+            return
+        if n < 4 and rng.random() < 0.7:  # (a group with movers to work on: some of them added first)
+            for x in rng.sample(self.mine, min(len(self.mine), rng.randrange(1, 4))):
+                if n < 11:
+                    answer = I32()
+                    self.call(GROUP_FUNCS[0], ecx=g, args=(x,))
+                    p.probe_mo_group_op(self.o2p[g], 0, self.ports[x], 0, 0, (F * 3)(), (I32 * 9)(),
+                                        ctypes.byref(answer))
+                    n += 1
+            compare_commander(self, self.commander[0], f'{w}: group {g:#x} filled')
+            self.compare_everything(f'{w}: group {g:#x} filled')
+        members = [o.r32(g + 0xc + 4 * i) for i in range(n)]
+        op = rng.choice([k for k in range(19) if k not in (10, 11, 14)])  # (the move and attack orders request paths: no path manager here)
+        if op == 0 and n >= 12:
+            op = 1  # (a group over full: the original's Fatal)
+        if op == 8 and n == 0:
+            return
+        if op >= 10:
+            for x in members:  # (the orders of a pilot with no vehicle read through address 0: test_warrior_bounds)
+                pilot = o.r32(x + 0x124)
+                if pilot and not o.r32(pilot + 0x64):
+                    return
+        other = rng.choice(self.mine)
+        mover = rng.choice(members + [m, other]) if members else rng.choice((m, other))
+        origin, now = rng.choice((0, 1, 2)), rng.choice((0, 1))
+        x, y, z = (f32(v) for v in rng.choice(self.on))
+        counts, host = o.alloc(36), (I32 * 9)()
+        o.write(counts, bytes(36))
+        cause = rng.randrange(0, 5)
+        a = rng.randrange(0, max(n, 1)) if op == 8 else origin if op not in (9, 17, 18) else \
+            rng.choice((0, 1)) if op == 9 else cause
+        args = {0: (mover,), 1: (mover,), 2: (mover,), 3: (), 4: (mover,), 5: (rng.choice((0, 1)),), 6: (),
+                7: (counts,), 8: (a,), 9: (a,), 10: (now, origin, bits(x), bits(y), bits(z), 0x10),
+                11: (now, origin, mover, 0x20), 12: (origin,), 13: (origin,),
+                14: (origin, mover, 1, 2, 3, 4, 0x30), 15: (origin, bits(x), bits(y), bits(z)), 16: (origin,),
+                17: (cause,), 18: (cause,)}[op]
+        try:
+            eax = self.call(GROUP_FUNCS[op], ecx=g, args=args)
+        except Exception as e:
+            raise Fail(f'{w}: group op {op}{args}: the original stopped at {o.uc.reg_read(UC_X86_REG_EIP):#x}: '
+                       f'{e}') from e
+        pa = {5: args[0] if op == 5 else 0, 8: a, 9: a, 10: now, 11: now, 12: origin, 13: origin, 14: origin,
+              15: origin, 16: origin, 17: cause, 18: cause}.get(op, 0)
+        pb = origin if op in (10, 11) else 0x30 if op == 14 else 0
+        vec = (F * 3)(x, y, z)
+        answer = I32()
+        got = p.probe_mo_group_op(self.o2p[g], op, self.ports[mover] if mover else None, pa, pb, vec, host,
+                                  ctypes.byref(answer))
+        w2 = f'{w} group {g:#x} op {op}'
+        if op >= 10:  # (the orders kept: the bytes the original's stack left in them)
+            for x in members:
+                if o.r32(x + 0x124):
+                    self.carry_unset_order_bytes(o.r32(x + 0x124))
+        if op in (5, 8):
+            self.check(f'{w2}: the mover', eax & 0xffffffff, self.name(got or 0))
+        elif op == 6:
+            self.check(f'{w2}: the point pilot', int(eax != 0), answer.value)
+        elif op == 7:
+            self.check(f'{w2}: counts', struct.unpack('<9i', o.read(counts, 36)), tuple(host))
+        elif op not in (3, 9):
+            self.check(f'{w2}: answer', s32(eax), answer.value)
+        self.seen('group', op, n > 0)
+        compare_commander(self, self.commander[0], w2)
+        self.compare_everything(w2)
+
+    def target_for(self, rng, m, pilot, w):
+        """The pilot's last target another mover (or none), on both sides, often standing close."""
+        others = [x for x in self.mine if x != m]
+        t = rng.choice(others) if others and rng.random() < 0.85 else 0
+        if t and rng.random() < 0.6:
+            x, y, z = struct.unpack('<3f', self.o.read(m + 0x18, 12))
+            self.vcall(t, 0x74, [(x + rng.uniform(-600, 600), y + rng.uniform(-600, 600), z)], w)
+        self.set_last_target(pilot, t)
+
+    def weapon_list(self, rng, m):
+        """(count, the list's words): -1 for all the mover's weapons, or a list of its weapon indexes (and some not)."""
+        o = self.o
+        first, n = o.read(m + 0x118, 1)[0], o.read(m + 0x119, 1)[0]
+        if rng.random() < 0.4 or n == 0:
+            return -1, [0] * 16
+        count = rng.randrange(1, min(n * 2, 12) + 1)
+        return count, [rng.randrange(first, first + n) for _ in range(count)] + [0] * (16 - count)
+
+    def summary_round(self, rng, m, w):
+        o, p = self.o, self.probe
+        pilot, inv = o.r32(m + 0x124), o.r32(m + 0x114)
+        op = rng.choice((0, 0, 1, 2, 3, 5, 6, 7, 8, 9))
+        if op <= 2 and not (pilot and inv):
+            return
+        if op in (3, 7, 8) and not inv:
+            return
+        if op == 9:  # (getFireRange(-2) reads the inventory at the longest-range weapon: test_mover_bounds)
+            lr, n3 = o.read(m + 0x140, 1)[0], o.read(m + 0x118, 3)
+            if lr != 0xff and not (inv and lr < sum(n3)):
+                return
+        spot = None
+        if op == 5:
+            if not o.r32(HOME_TEAM):
+                return
+            # A map place of the test's, taken off again after (the base's pointer compare names none of them).
+            row, col = rng.randrange(0, 60), rng.randrange(0, 60)
+            at = o.alloc(0x24)
+            o.write(at, bytes(0x24))
+            o.write(at + 4, struct.pack('<ii', row, col))
+            spot = p.probe_mo_objpos_new(row, col)
+            for which, addr in enumerate((0x809ef8, 0x809f00)):  # (some of the four cells seen, by either side)
+                if o.r32(addr) and rng.random() < 0.4:
+                    r, c = row + rng.randrange(2), col + rng.randrange(2)
+                    self.call(0x644780, ecx=o.r32(addr), args=(r, c))
+                    p.probe_mo_set_visible(which, r, c)
+            self.mover_set(m, ptrs=[(0x3c, at, spot)])
+        if op == 8:
+            radius = rng.choice((0.0, 12.5, 400.0, 1234.5))
+            o.write(MAX_VISUAL_RADIUS, struct.pack('<f', radius))
+            p.probe_mo_visual_radius(radius)
+        if op in (1, 2):
+            self.target_for(rng, m, pilot, w)
+        count, words = self.weapon_list(rng, m) if op <= 2 else (0, [0] * 16)
+        arg = 0
+        if op == 3:
+            n = o.read(m + 0x118, 3)
+            items = [o.read(inv + 0x1c * i, 1)[0] for i in range(n[0] + n[1] + n[2])]
+            ammo = items[n[0] + n[1]:]
+            for i in range(n[0] + n[1], n[0] + n[1] + n[2]):  # (the ammo items' amounts left)
+                v = rng.choice((0, 1, 20, 250, 3000, -5))
+                o.write(inv + 0x1c * i + 0xc, struct.pack('<h', v))
+                p.probe_mo_item_amount(self.ports[m], i, v)
+            arg = rng.choice((ammo * 3 if ammo else []) + items + [0, 5, 255]) if items else 5
+        if op == 6:
+            mx = rng.randrange(1, 1000)
+            cur = rng.choice((mx, mx * 9 // 10, mx * 3 // 4, mx // 2, mx // 10, rng.randrange(0, mx + 1)))
+            self.mover_set(m, fields=((0x70, struct.pack('<ii', mx, cur)),))
+        lst = o.alloc(64)
+        o.write(lst, struct.pack('<16i', *words))
+        sec = o.alloc(8)
+        o.write(sec, bytes(8))
+        host = (I32 * 16)(*words)
+        host2 = (I32 * 2)()
+        fout = (F * 1)()
+        try:
+            a = self.call(SUMMARY_FUNCS[op], ecx=m, args=(sec, sec + 4) if op == 6 else (arg,) if op == 3 else
+                          () if op >= 5 else (lst, count) if op != 2 else (lst, count, 0))
+        except Exception as e:
+            raise Fail(f'{w} summary {op}({count}, {words[:4]}): the original stopped at '
+                       f'{o.uc.reg_read(UC_X86_REG_EIP):#x}: {e}') from e
+        fa = float(o.st0()) if op in (7, 8, 9) else None
+        port = p.probe_mo_summary(self.ports[m], op, host, count, host2, arg, fout)
+        w2 = f'{w} summary {op}'
+        if op in (7, 8, 9):
+            if not close(f32(fa), fout[0]):
+                raise Fail(f'{w2}: original {fa!r}, port {fout[0]!r}')
+            self.seen('summary', op, fa != 0)
+        elif op == 6:
+            self.check(f'{w2}: class and destroyed', struct.unpack('<2i', o.read(sec, 8)), tuple(host2))
+            self.seen('summary', 6, tuple(host2))
+        else:
+            self.check(f'{w2}: answer', s32(a), port)
+            self.seen('summary', op, s32(a) if op <= 2 and s32(a) < 2 else 'many' if op <= 2 else s32(a) != 0)
+            if op <= 2:
+                self.check(f'{w2}: list', struct.unpack('<16i', o.read(lst, 64)), tuple(host))
+        if spot is not None:
+            self.mover_set(m, ptrs=[(0x3c, 0, 0)])
+            p.probe_mo_objpos_free(spot)
+        self.compare_everything(w2)
+
+    def sort_round(self, rng, m, w):
+        o, p = self.o, self.probe
+        pilot, inv = o.r32(m + 0x124), o.r32(m + 0x114)
+        if not (pilot and inv and self.on_map(m)):
+            return
+        self.target_for(rng, m, pilot, w)
+        count, words = self.weapon_list(rng, m)
+        if count > 0 and rng.random() < 0.5:
+            words[rng.randrange(count)] = -1
+        not_all = rng.choice((0, 0, 0, 1))
+        lst, out = o.alloc(64), o.alloc(0xc8)
+        o.write(lst, struct.pack('<16i', *words))
+        o.write(out, b'\xa5' * 0xc8)
+        host, host2 = (I32 * 16)(*words), (I32 * 50)(*([0xa5a5a5a5 - (1 << 32)] * 50))
+        a = self.call(SUMMARY_FUNCS[4], ecx=m, args=(lst, out, count, not_all, 1))
+        port = p.probe_mo_summary(self.ports[m], 4, host, count, host2, not_all, None)
+        w2 = f'{w} sortWeapons({count}, {not_all})'
+        self.check(f'{w2}: answer', s32(a), port)
+        self.seen('sort', s32(a), count == -1)
+        self.check(f'{w2}: list', struct.unpack('<16i', o.read(lst, 64)), tuple(host))
+        self.check(f'{w2}: chances', struct.unpack('<50i', o.read(out, 0xc8)), tuple(host2))
+        self.compare_everything(w2)
+
     # The calls.
     def step(self, rng, what):
         o, p = self.o, self.probe
@@ -651,6 +936,7 @@ class Movers(Teams, Pilots):
         pilot, inv, team = o.r32(m + 0x124), o.r32(m + 0x114), o.r32(m + 0x40)
         kind = rng.choice(('team', 'pilot', 'group', 'align', 'part', 'part3', 'position', 'velocity', 'awake',
                            'selected', 'commander', 'disable', 'shut', 'start', 'facing', 'geometry', 'lines',
+                           'chunks', 'chunks', 'summary', 'summary', 'sort', 'event', 'challenger', 'groupop', 'groupop',
                            'getters', 'from_part', 'point', 'valid', 'fields', 'plain', 'withdraw', 'vital'))
         w = f'{what} {kind} {m:#x}'
         if kind == 'team':
@@ -784,6 +1070,34 @@ class Movers(Teams, Pilots):
         elif kind == 'vital':
             if o.r32(m + 0xc4):
                 self.vcall(m, 0x1cc, [0], w)
+        elif kind == 'chunks':
+            self.chunk_round(rng, m, w)
+        elif kind == 'groupop':
+            self.group_round(rng, m, w)
+        elif kind == 'summary':
+            self.summary_round(rng, m, w)
+        elif kind == 'sort':
+            self.sort_round(rng, m, w)
+        elif kind == 'event':
+            ev = o.alloc(0x58)
+            t = rng.choice((0, 0, 1, 2))  # (the bad codes and types Fatal: test_mover_bounds)
+            v = rng.choice({0: (0x1c, 0x1d, 0x1e, 0x1f, 0, 5, 0x1b), 1: (6, 7), 2: (0, 3, 8)}[t])
+            f54 = rng.randrange(-1, 12)
+            o.write(ev, bytes(0x58))
+            o.write(ev, struct.pack('<i', t))
+            o.write(ev + 0xc, struct.pack('<i', v))
+            o.write(ev + 0x54, struct.pack('<i', f54))
+            a = self.call(HANDLE_EVENT, ecx=m, args=(ev,))
+            self.check(f'{w}: handleEvent({t}, {v})', s32(a), p.probe_mo_event(self.ports[m], t, v, f54))
+            self.seen('event', t, v)
+        elif kind == 'challenger':
+            other = rng.choice(self.mine + [0, 0])
+            if rng.random() < 0.6:
+                self.call(SET_CHALLENGER, ecx=m, args=(other,))
+                p.probe_mo_set_challenger(self.ports[m], self.ports[other] if other else None)
+            a = self.call(GET_CHALLENGER_FN, ecx=m) & 0xffffffff
+            self.check(f'{w}: getChallenger', a, self.name(p.probe_mo_get_challenger(self.ports[m]) or 0))
+            self.seen('challenger', other != 0, a != 0)
         self.compare_everything(w)
 
 
@@ -804,6 +1118,8 @@ def main():
         t.probe.probe_tm_unhook()
     except Fail as e:
         finish(False, f'FAIL: {e}')
+    for key in sorted(t.cover, key=str):
+        print('  covered', key, t.cover[key])
     finish(True, f'ok: {worlds} worlds, {t.calls} calls, {t.destroyed} movers destroyed, {t.compared_heaps} heap '
                  f'comparisons: as the original')
 
