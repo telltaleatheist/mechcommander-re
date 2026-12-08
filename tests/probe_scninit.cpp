@@ -102,6 +102,12 @@ Scenario* siScenario = nullptr;
 ScenarioInitState* siState = nullptr;
 SoundSystem* siSound = nullptr;
 aSystem* siApplication = nullptr;
+// UpdateDisplay's calls: the movie it finds shows (0x61e2e0 returns right after display) and counts them.
+int32_t siDisplays = 0;
+struct CountingMovie : aSmackerWindow {
+  void display() override { ++siDisplays; }
+};
+CountingMovie* siMovie = nullptr;
 MultiPlayer* siNet = nullptr;
 char siMission[0x40] = {};
 int32_t swResult = 0;
@@ -140,6 +146,8 @@ PROBE void probe_si_setup(const char* shapes, const char* objects, const char* m
   std::strcpy(saveTempPath, "data\\temp\\");
   if (siSound == nullptr) siSound = new SoundSystem;
   if (siApplication == nullptr) siApplication = new aSystem;
+  if (siMovie == nullptr) siMovie = ::new (static_cast<void*>(new unsigned char[sizeof(CountingMovie)])) CountingMovie;
+  siDisplays = 0;
   delete siScenario;
   siScenario = new Scenario;
 }
@@ -159,7 +167,9 @@ PROBE void probe_si_run(uint32_t ablAddress, int32_t section) {
   SoundSystem* const sound = soundSystem;
   aSystem* const app = application;
   const int32_t useBefore = useSound, critBefore = shell.inMouseCritSec;
+  const int32_t overBefore = shell.movieOver;
   soundSystem = siSound, application = siApplication, useSound = 0, shell.inMouseCritSec = 1;
+  siApplication->smackerMovie = siMovie, shell.movieOver = 0;
   if (section == 0) {
     HeapManager::nextHeapAddress = ablAddress;
     siState = new ScenarioInitState;
@@ -176,8 +186,12 @@ PROBE void probe_si_run(uint32_t ablAddress, int32_t section) {
   } else {
     siScenario->initParts();
   }
+  siApplication->smackerMovie = nullptr, shell.movieOver = overBefore;
   soundSystem = sound, application = app, useSound = useBefore, shell.inMouseCritSec = critBefore;
 }
+
+// UpdateDisplay's calls since probe_si_setup.
+PROBE int32_t probe_si_displays() { return siDisplays; }
 
 // The open GameSys.fit closed and deleted, its name freed, then ABLi_close (what the original's later sections and its destroy do).
 PROBE void probe_si_end() {

@@ -83,7 +83,7 @@ KEY = re.compile(rb'^\s*(ul|us|uc|st|f|l|b|s|c|ch)(\[[^\]]*\])?\s+([^=\s]+)\s*='
 I32, U32, U8, P, S = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint8, ctypes.c_void_p, ctypes.c_char_p
 SIGNATURES = {
     'probe_si_count': ([], I32), 'probe_si_table': ([ctypes.POINTER(U32), ctypes.POINTER(U32)], None),
-    'probe_si_globals': ([S, I32], U32), 'probe_si_setup': ([S, S, S], None),
+    'probe_si_globals': ([S, I32], U32), 'probe_si_setup': ([S, S, S], None), 'probe_si_displays': ([], I32),
     'probe_si_pointers': ([I32, ctypes.POINTER(P)], None), 'probe_si_run': ([U32, I32], None),
     'probe_si_end': ([], None), 'probe_si_fields': ([ctypes.POINTER(U32), S], None),
     'probe_mgs_count': ([], I32), 'probe_mgs_table': ([ctypes.POINTER(U32), ctypes.POINTER(U32)], None),
@@ -318,6 +318,7 @@ class Init(Parts):
             if line not in report:
                 raise Fail(f'{what}: report: original {kind} {line!r}, port {report!r}')
         self.check(f'{what}: UpdateDisplay', self.displays, self.expected_displays(section))
+        self.check(f'{what}: the port\'s UpdateDisplay calls', p.probe_si_displays(), len(self.displays) + self.port_extra(section))
         self.check(f'{what}: playStaticNoise', self.noises, 1)
         self.compare_table(what, self.table, self.port_bytes(self.table, lambda b: p.probe_si_globals(b, 0)))
         self.compare_table(f'{what}: the mover\'s', self.mover_table, self.port_bytes(self.mover_table,
@@ -376,6 +377,10 @@ class Init(Parts):
 
     def expected_displays(self, section):
         return DISPLAYS[:(1, 2, 6)[section]]
+
+    def port_extra(self, section):
+        """The port's calls past the original's list (its sections end a call after the original's stops)."""
+        return {0: 0, 1: 1, 2: 1}.get(section, 0)
 
     def extra_masks(self):
         return []

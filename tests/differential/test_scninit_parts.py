@@ -126,6 +126,9 @@ class Parts(se.Script):
         parts = [(0, 1, 30, 1, int(i / n * 10.0 + 80.0)) for i in range(1, n + 1)] if table and n > 0 else []
         return super().expected_displays(section) + [(0, 1, 30, 1, 80)] + parts + [(0, 1, 20, 1, 90), (0, 1, 20, 1, 92), (0, 1, 20, 1, 93)]
 
+    def port_extra(self, section):
+        return -1 if self.in_f else super().port_extra(section)
+
     def compare_parts(self, what):
         o, p = self.o, self.probe
         r32, s = o.r32, self.scenario
