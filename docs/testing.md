@@ -8,7 +8,7 @@ Two test programs:
 
 `ctest --test-dir build` runs both, plus the program itself as a player would start it (`mcg --game <the game's
 copy> --write-dir <scratch> --frames 3`, which opens its window, draws three frames and quits, and `mcg --version`).
-`MCG_TEST=a,b` runs only the tests whose names contain one of those; `MCG_SKIP=c` leaves some out. The test programs
+`MCG_TEST=a,b` runs only the tests of those names, each matched whole (a name that begins another's runs only itself); `MCG_SKIP=c` leaves some out. The test programs
 take no arguments: a name given as one is refused (exit 2), never silently ignored with the whole program run. Tests write only under `build/test-tmp/<process id>/`
 (`MCG_TEST_TMP`), removed at exit, never in the player's folders.
 

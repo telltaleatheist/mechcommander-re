@@ -451,13 +451,7 @@ def cmd_run(args):
     env.pop('REKIT_TEST', None)
     if set(to_run) != set(names):
         env['MCG_TEST'] = ','.join(to_run)
-        env['REKIT_TEST'] = env['MCG_TEST']  # the setup kit's rekit_tests read this name (same substring rule, no skip)
-        # MCG_TEST matches by substring: the binary's other tests holding a requested name are skipped, unless
-        # one of them is itself inside a requested name (MCG_SKIP is by substring too).
-        extra = [n for n in names if n not in to_run and any(t in n for t in to_run)]
-        skip = [n for n in extra if not any(n in t for t in to_run)]
-        if skip:
-            env['MCG_SKIP'] = ','.join(skip)
+        env['REKIT_TEST'] = env['MCG_TEST']  # the setup kit's rekit_tests read this name
     if args.force:
         print(f'test_ledger: --force: {len(to_run)} run whatever the ledger says; logged as forced: {args.reason}')
     capped = source / 'tests' / 'differential' / 'run_capped.py'
@@ -517,7 +511,7 @@ static bool any_in(const char* list, const char* name) {
     const char* e = std::strchr(p, ',');
     char part[128] = {};
     std::strncpy(part, p, e ? size_t(e - p) : std::strlen(p));
-    if (*part && std::strstr(name, part)) return true;
+    if (*part && std::strcmp(name, part) == 0) return true;
     if (!e) break;
     p = e + 1;
   }

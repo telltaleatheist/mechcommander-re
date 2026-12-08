@@ -17,6 +17,7 @@
 
 #include "Lib/writefolder.h"
 #include "check.h"
+#include "testnames.h"
 
 namespace check {
 std::vector<Test>& registry() {
@@ -108,23 +109,13 @@ int main(int argc, char** argv) {
 #endif
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
 #endif
-  // MCG_TEST=name runs only the tests whose names contain it; a,b,c any of them.
-  // MCG_SKIP=name (the same form) leaves those out. tools/test_ledger.py sets both.
+  // MCG_TEST=name runs only the test of that name; a,b,c any of them (whole names: tests/testnames.h).
+  // MCG_SKIP=name (the same form) leaves those out. tools/test_ledger.py sets MCG_TEST.
   const char* only = std::getenv("MCG_TEST");
   const char* skip = std::getenv("MCG_SKIP");
-  auto any_in = [](const char* list, const char* name) {
-    for (const char* p = list; *p;) {
-      const char* e = std::strchr(p, ',');
-      const std::string part(p, e ? e - p : std::strlen(p));
-      if (!part.empty() && std::strstr(name, part.c_str())) return true;
-      if (!e) break;
-      p = e + 1;
-    }
-    return false;
-  };
   auto wanted = [&](const char* name) {
-    if (skip && any_in(skip, name)) return false;
-    return !only || any_in(only, name);
+    if (skip && test_name_listed(skip, name)) return false;
+    return !only || test_name_listed(only, name);
   };
   size_t ran = 0;
   for (const check::Test& t : check::registry()) {

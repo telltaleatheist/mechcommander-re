@@ -263,6 +263,7 @@ add_executable(mcgtests
   tests/test_bridges_bounds.cpp
   tests/test_gates_bounds.cpp
   tests/test_turrets_bounds.cpp
+  tests/test_testnames.cpp
   tests/test_mover_gs_bounds.cpp
   tests/test_scninit_bounds.cpp
   tests/test_scenario_bounds.cpp
