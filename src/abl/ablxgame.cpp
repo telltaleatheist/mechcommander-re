@@ -929,7 +929,7 @@ float terrainElevation(vector_3d& position) {
   return hooks.terrainElevation ? hooks.terrainElevation(position) : land->getTerrainElevation(position);
 }
 void callStrike(int32_t type, vector_3d* position, GameObject* target, int32_t arg4, int32_t arg5, float arg6) {
-  if (hooks.callStrike) hooks.callStrike(type, position, target, arg4, arg5, arg6);
+  interfaceCallStrike(type, position, target, arg4, arg5, arg6);  // theInterface 0x007ab1dc, 0x6d2990
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00634f90 ?execHbCallStrike@@YAXPAU_SymTableNode@@@Z (execHbCallStrike)

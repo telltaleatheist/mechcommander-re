@@ -1513,7 +1513,6 @@ Scenario probeScenario;
 InterfaceObject probeInterface;
 Mission probeMission;
 std::vector<uint32_t> objectIds, objectFinds, objectParents;
-int32_t probeCursorBase = 0;
 bool probeTactical = false;
 
 enum : int32_t {
@@ -1617,14 +1616,15 @@ void inputHooks() {
   teamHooks.lastTarget = [](MechWarrior*) -> GameObject* { return target; };
   teamHooks.disable = [](GameObject*, int32_t) { call(CALL_DISABLE, 0); };
   eventHooks.playBettySample = [](int32_t s) { call(CALL_BETTY, s); };
-  eventHooks.healAll = [] { call(CALL_HEAL, 0); };
-  eventHooks.deadEye = [] { call(CALL_DEADEYE, 0); };
+  interfaceHooks.called = [](uint32_t address, int32_t, int32_t, int32_t, int32_t) {
+    if (address == 0x6c88c0) call(CALL_HEAL, 0);
+    if (address == 0x6c8a20) call(CALL_DEADEYE, 0);
+  };
   eventHooks.revealAll = [] { call(CALL_REVEAL, 0); };
   eventHooks.interfaceEvent = [](aEvent* e) {
     call(CALL_INTERFACE, 0);
     logEvent(e);
   };
-  eventHooks.interfaceCursorBase = [] { return probeCursorBase; };
   eventHooks.isTacticalMapObject = [](aObject*) { return probeTactical; };
   display.beep = [] { call(CALL_BEEP, 0); };
 }
@@ -1764,7 +1764,7 @@ PROBE void probe_input_objects(int32_t n, const uint32_t* ids, const uint32_t* f
   objectFinds.assign(finds, finds + n);
   objectParents.assign(parents, parents + n);
   for (int32_t i = 0; i < n; ++i) objectOf(ids[i])->parent = objectOf(parents[i]);  // the field, +0x474
-  probeCursorBase = cursorBase;
+  probeInterface.cursorBase = cursorBase;
   probeTactical = tactical != 0;
 }
 
@@ -4633,7 +4633,7 @@ PROBE int32_t probe_wg_state(int32_t i, int32_t* out) {
     bytes(t->highlightColor, 4);
     v.insert(v.end(), std::begin(t->highlightLine), std::end(t->highlightLine));
     if (t->textBuffer)
-      bytes(t->textBuffer, 0x1002);
+      bytes(t->textBuffer, 0x1000);
     else
       v.push_back(-1);
     v.insert(v.end(), {wgIndex(t->tab), t->lines, t->textLength, t->unused4d4, t->unused4d8, t->failed, t->tabColumn,
@@ -5106,7 +5106,9 @@ PROBE void probe_cw_setup(int32_t verticesBlockSide, int32_t blocksMapSide, int3
     std::snprintf(t, 256, "STATS %d", cwStats);
     return cwStats;
   };
-  cameraHooks.hideTags = [] { wgLog.push_back(6); };
+  interfaceHooks.called = [](uint32_t address, int32_t, int32_t, int32_t, int32_t) {
+    if (address == 0x6d2ba0) wgLog.push_back(6);
+  };
   cwSession = 1;
   cwLand = ::new (cwLandAt) Terrain;
   cwLand->numberOfWindows = 0;

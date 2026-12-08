@@ -1,4 +1,4 @@
-# The in-mission interface (MC1-190 part 1, MC1-214 part 2; MC1-215, 216 after)
+# The in-mission interface (MC1-190 part 1, MC1-214 part 2, MC1-215 part 3; MC1-216 after)
 
 `InterfaceObject` (`src/iface/iface.h`, Iface.cpp in the original) is the mission's interface: the control bar of
 unit buttons and lance icons, the floating tags, the key table, the order picked and the selection. It has no vtable
@@ -107,9 +107,61 @@ goal (`SortMoverList`: the distance `sqrt(dy * dy + dz * dz + dx * dx)` in doubl
 made code 4 at the target, with each unit's goal from `CalcJumpGoals`. `PatrolUp` and `TraverseUp` send the path
 picked (`AddObjectLoc`) as order 7 or 6.
 
+## Ported in part 3 (MC1-215)
+
+- On `InterfaceObject`: `UpdateMouseState` `0x6d0eb0`, `CallStrike` `0x6d2990`, `HideTags` `0x6d2ba0`, `JumpOK`
+  `0x6d2c60`, `setCursorOffset` `0x6d31b0`, `refitCheck` `0x6d3330`, `getFixedCheck` `0x6d33c0`; `AddSalvageIcon`
+  `0x6d2b60` and `WhackTags` `0x6d2bd0` (no call to either in mcx.asm: never called; preserved).
+- The callbacks (iCallbk.cpp): `UpdateMouseStateCallback` `0x6c88a0` (the application's interface callback, set by
+  `Mission::init`), and the cheats `HealAll` `0x6c88c0` and `DeadEye` `0x6c8a20` (the cheat keys, `docs/input.md`);
+  `Test3` `0x6c8ac0` (no reference in the exe: never called; preserved).
+- What stood for them is retired (`docs/fixes.md`, `InterfaceHooks::strikeCalled`): the camera's and the mission
+  results' `HideTags`, the mission's callback, the cheat keys, the cursor base the events read, the ABL's
+  `callStrike`, and the tactical map's reads of the scroll speeds and the order picked.
+
+## The cursor
+
+`UpdateMouseState` runs from the application's callback each frame after turn 1, with no event: it takes the mouse
+from the screen (the bar counts as the active pane) and the window under it. Leaving the bar hides the tags and
+clears the bar's highlight. Over a window with a camera, it finds the object under the mouse and sorts it into
+`mouseClass` (+0x10c):
+
+| Class | What is under the mouse |
+|---|---|
+| 0 | one of your units (or a unit button on the bar): the tag shows its pilot, its name (and in a network game its player) in color 0xb, and the bar highlights its button |
+| 1 | an enemy unit seen and not destroyed (color 0xef); a train car not yours |
+| 2 | an enemy unit disabled |
+| 3 | an allied or captured unit, or (network) a unit of your side (color 0xc on 0x1f) |
+| 4 | an object known by sensors only |
+| 5 | a building or terrain object of your side, destroyed, or a kind-5 terrain object; class 0x1c |
+| 6 | an enemy building or other object |
+| 7 | nothing, out of sight, or a class 7, 0x13 or 0x14 object |
+
+Over an enemy unit not in visual contact, or destroyed and not disabled, the class stays what it was before.
+
+A building under the mouse is marked selected (`setSelected`, vtable +0xfc) until the mouse leaves it. Then
+`order` (+0xa0) is adjusted: 9 (refit) when `refitCheck` allows it and 10 (get fixed) when `getFixedCheck` does,
+back to 0 when no longer. `refitCheck`: one unit chosen, a vehicle with refit points, the target a unit of ours that
+needs refitting (ammo only by the refitter's +0x7c4). `getFixedCheck`: a repair bay (class 0x1b) of our side with
+points, one unit chosen that needs refitting, a mech for a mech bay or a vehicle for a vehicle bay, nearer than 100.
+The capture flags (+0x20, +0x24) are set for a capturable enemy in sight (blocked when `getCaptureBlocker` names
+one). The tactical map's order palette is updated, and the cursor (`aSystem::SetCurrentCursor`) is picked from the
+class and the order. With the jump order (0x11) or in jump mode (+0x284), `JumpOK` decides: every chosen unit (from
+its last queued way point when queued) and every chosen lance's units (always from the queue's end) must be within
+their jump range (vtable +0x340) of a passable spot. A unit with 15 or more queued orders shows "no" (8).
+
+`setCursorOffset` turns the arrow cursors toward the mouse: the slope from the chosen units' mean screen position
+is matched against `slopeTest` (`0x7889d4`, 9 floats) for one of 8 steps in each quarter; `cursorBase` (+0x28)
+counts 0..0x1f around the circle (6 on the tactical map or with none chosen; the mean with none chosen divides by
+0, as the original does). The event code adds `cursorBase` to its move and attack cursors.
+
+`CallStrike` maps a strike type (0xf8..0xfa, 0x1fb..0x1fd, 0x204) and the team (the home commander's, the Clans'
+or Inner Sphere's) to an artillery kind; kinds 0, 1, 4 and 5 need the spot in the team's sight (else sample 0x33).
+A network client sends it to the server (`sendPlayerArtillery`); else `CallArtillery`.
+
 ## Stood in for
 
-`interfaceHooks.hideTags` stands for `HideTags` (MC1-215); `tacticalMapHooks.setDisplayType` for
+`tacticalMapHooks.setDisplayType` stands for
 `TacticalMap::SetDisplayType` (MC1-208); `parserHooks` for `MultiPlayer::sendPlayerOrder` and
 `sendPlayerMoverGroup` (MC1-171); `SelBoxEvent` hands its event to `eventHooks.interfaceEvent`
 (`InterfaceObject::handleEvent`, MC1-216). Unset, nothing happens.
@@ -136,5 +188,8 @@ the differential test's original side, so the test compares them.
 - `tests/differential/test_iface.py`: the original against the port (see its docstring). Over 40 scripted units it
   covers init over random `iface.fit`s, the bar's calls, the dance frame by frame, display's pixels, the buttons'
   drawing (their ports' pixels), enter, leave and events, the selection, the parser and its orders.
+  Part 3 adds the cursor over scripted worlds (units, a repair bay, the three object lists, a camera window, a
+  network game with its player table), `JumpOK` with queues and lances, the cheats, `CallStrike` and the tags.
+  `AddSalvageIcon` is left out: its icon is never made, and both sides read through address 0.
 - `tests/test_iface_bounds.cpp`: the guards in `docs/fixes.md`, a mission's start and end, `setUnit`, a lance made
   from a button, and what MCX.EXE never calls, under the address sanitizer.

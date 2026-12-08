@@ -53,7 +53,6 @@ SystemTime msNow{};
 void log(std::initializer_list<int32_t> v) { msLog32.insert(msLog32.end(), v); }
 void text(const char* s) { (msText += s ? s : "(null)") += '|'; }
 MsLogistics* as(void* log) { return static_cast<MsLogistics*>(log); }
-void updateMouse() {}
 void logisticsChat(FIDPMessage*, void*) {}
 
 void hooks() {
@@ -107,7 +106,6 @@ void hooks() {
     if (address == 0x6d01c0) log({10});
     if (address == 0x6d0320) log({11});
   };
-  h.updateMouseState = updateMouse;
   h.setupLobbyGame = [](void*) {
     log({12});
     return msLobbyResult;
@@ -236,7 +234,7 @@ PROBE void probe_ms_clear_log() { msLog32.clear(), msText.clear(); }
 PROBE int32_t probe_ms_callbacks(int32_t* out) {
   for (int32_t i = 0; i < application->numCallbacks; ++i) {
     void (*r)() = application->callbacks[i]->execRoutine;
-    out[i] = r == RunMission ? 1 : r == playScenario ? 2 : r == updateMouse ? 3 : 0;
+    out[i] = r == RunMission ? 1 : r == playScenario ? 2 : r == UpdateMouseStateCallback ? 3 : 0;
   }
   return application->numCallbacks;
 }

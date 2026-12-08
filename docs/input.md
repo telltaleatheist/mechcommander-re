@@ -127,15 +127,16 @@ The codes are stored with each letter plus 0x32, so they don't show in the exe's
 |---|---|---|
 | `framegraph` | | the frame-rate graph on and off |
 | `lorrie` | a mission past turn 0, not a network game | heals every unit (`HealAll`) |
-| `deadeye` | as above | `DeadEye` |
+| `deadeye` | as above | every live unit on the bar gets gunnery 120 (`DeadEye`) |
 | `osmiu` | as above | your units can't be hit, on and off (`CantTouchThis`) |
 | `glennrocksthehouse` | as above | salvage can't be destroyed, on and off (`CantBlowSalvage`) |
 | `mineeyeshaveseentheglory` | as above | the whole map revealed (`RevealAll`) |
 | `lordbunny` | as above | `BunnyStrikesOn`, on and off |
 | `duh` | as above | `Duh`, on and off |
 
-Betty (the computer's voice) answers each one: sample 0x16 for `lordbunny`, 0x1c for the others. What `DeadEye`,
-`BunnyStrikesOn` and `Duh` change in play is found with the game's code (step 5). Until then the actions are hooks.
+Betty (the computer's voice) answers each one: sample 0x16 for `lordbunny`, 0x1c for the others. `HealAll` and `DeadEye` are
+ported (MC1-215, `docs/iface.md`). What `BunnyStrikesOn` and `Duh` change in play is found with the game's code
+(step 5). Until then those are hooks.
 
 ## The cursor
 

@@ -32,6 +32,7 @@
 #include "gui/awindow.h"
 #include "gui/aport.h"
 #include "gui/events.h"
+#include "iface/iface.h"
 #include "sprite/mactor.h"
 #include "sprite/sprtmgr.h"
 
@@ -756,7 +757,7 @@ void viewWindow::display() {
 
 // MCX.EXE 2.99.7.2601 @ 0x006ad800 ?leave@viewWindow@@UAEXXZ (viewWindow::leave)
 void viewWindow::leave() {
-  if (cameraHooks.hideTags) cameraHooks.hideTags();
+  interfaceHideTags();  // 0x6d2ba0
   application->SetCurrentCursor(0);
 }
 

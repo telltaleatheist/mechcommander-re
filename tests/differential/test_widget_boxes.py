@@ -310,7 +310,7 @@ class Boxes(Widgets):
         elif c == SCROLL_TEXT:
             v += [r32(0x4ac)] + rd(0x4b0, 4) + [r32(0x4b4 + 4 * k) for k in range(4)]
             buf = o.r32(a + 0x4c4)
-            v += list(o.read(buf, 0x1002)) if buf else [-1]
+            v += list(o.read(buf, 0x1000)) if buf else [-1]
             v += [idx(0x4c8), h16(0x4cc)] + [r32(off) for off in (0x4d0, 0x4d4, 0x4d8, 0x4dc, 0x4e0, 0x4e4)]
         elif c == LABEL:
             v += rd(0x4ac, 0x100) + [h16(0x5ac), o.read(a + 0x5ae, 1)[0]]

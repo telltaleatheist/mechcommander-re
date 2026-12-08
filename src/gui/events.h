@@ -50,16 +50,12 @@ class InterfaceObject;
 
 // The real calls the hooks below default to. FIX (A): docs/fixes.md (EventHooks).
 void eventPlayBetty(int32_t sample);  // SoundSystem::playBettySample 0x0073a5d0
-int32_t interfaceCursorBase();        // theInterface 0x007ab1dc +0x28 (aSystem::SetCurrentCursor 0x006156c8)
 void RevealAll();                     // 0x0073b1f0
 
 struct EventHooks {
   void (*interfaceEvent)(aEvent* event) = nullptr;  // stands for InterfaceObject::handleEvent 0x006cc4c0
-  void (*healAll)() = nullptr;  // stands for HealAll 0x006c88c0
-  void (*deadEye)() = nullptr;  // stands for DeadEye 0x006c8a20
   void (*revealAll)() = ::RevealAll;  // stands for RevealAll 0x0073b1f0
   void (*playBettySample)(int32_t sample) = eventPlayBetty;  // stands for SoundSystem::playBettySample 0x0073a5d0
-  int32_t (*interfaceCursorBase)() = ::interfaceCursorBase;  // reads theInterface 0x007ab1dc
   bool (*isTacticalMapObject)(aObject* object) = nullptr;  // inline in 0x00614910 (aSystem::grab)
 };
 extern EventHooks eventHooks;

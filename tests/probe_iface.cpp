@@ -27,6 +27,16 @@
 #include "gui/events.h"
 #include "gui/ahelp.h"
 #include "iface/iface.h"
+#include "Appear/appear.h"
+#include "Camera/camera.h"
+#include "Engine/bitflag.h"
+#include "Lib/Heap.h"
+#include "Object/cmponent.h"
+#include "Object/mech.h"
+#include "Object/tbldng.h"
+#include "Terrain/terrain.h"
+#include "ai/move.h"
+#include "network/multplyr.h"
 
 #if defined(_WIN32)
 #define PROBE extern "C" __declspec(dllexport)
@@ -42,22 +52,62 @@ uint32_t ifTick = 0;
 
 void note(std::initializer_list<int32_t> entry) { ifLog.insert(ifLog.end(), entry); }
 
-// A unit whose virtuals answer as the test scripts them (the same on the original's side); orders and events logged.
-struct IfUnit : Mover {
+// An appearance found by its screen box alone (no type; recalcBounds leaves the box).
+class IfApp : public Appearance {
+ public:
+  AppearanceType* getAppearanceType() override { return nullptr; }
+  int32_t recalcBounds(Camera*) override { return 0; }
+};
+
+// An object whose virtuals answer as the test scripts them (the same words on the original's side, from +0x300).
+template <class Base>
+struct Scripted : Base {
   ObjectType kind;
-  int32_t disabled = 0, visible = 0, refit = 0, jump = 0;
-  float refitPoints = 0, effect = 0;
-  const char* name = nullptr;
+  int32_t disabled = 0, visible = 0, destroyed = 0, contact = 0, tagged = 0, building = 0, captureable = 0, awake = 0,
+          captured = 0, alignment = 0, revealed = 0, blocker = 0;
+  float refitPoints = 0;
+  Team* team = nullptr;
   vector_3d where{};
+  vector_2d screen{};
+  IfApp app;
   ObjectType* getObjectType() override { return &kind; }
   int32_t isDisabled() override { return disabled; }
   int32_t getWindowsVisible() override { return visible; }
   float getRefitPoints() override { return refitPoints; }
+  vector_3d getPosition() override { return where; }
+  Team* getTeam() override { return team; }
+  int32_t getContactType(int32_t, int32_t& t) override {
+    t = tagged;
+    return contact;
+  }
+  vector_2d getScreenPos(int32_t) override { return screen; }
+  int32_t isDestroyed() override { return destroyed; }
+  int32_t isBuilding() override { return building; }
+  int32_t isCaptureable() override { return captureable; }
+  int32_t getAwake() override { return awake; }
+  int32_t isCaptured() override { return captured; }
+  int32_t getAlignment() override { return alignment; }
+  int32_t isRevealed() override { return revealed; }
+  GameObject* getCaptureBlocker(int32_t) override { return blocker != 0 ? this : nullptr; }
+  void* getAppearance() override { return &app; }
+  void setSelected(int32_t set) override { note({0xfc, this->partId, set}); }
+};
+
+// A unit: events, orders, needsRefit's argument and the weapon calls logged.
+struct IfUnit : Scripted<BattleMech> {
+  int32_t refit = 0, jump = 0;
+  float effect = 0, jumpRange = 0;
+  const char* name = nullptr;
   float getTotalEffectiveness() override { return effect; }
-  int32_t needsRefit(int32_t) override { return refit; }
+  int32_t needsRefit(int32_t ammoOnly) override {
+    note({0x2f8, partId, ammoOnly});
+    return refit;
+  }
   int32_t canJump() override { return jump; }
   const char* getIfaceName() override { return name; }
-  vector_3d getPosition() override { return where; }
+  float getJumpRange(int32_t*, int32_t*) override { return jumpRange; }
+  void calcWeaponEffectiveness(int32_t setMax) override { note({0x2ac, partId, setMax}); }
+  void calcWeaponRangeRatings() override { note({0x2b0, partId}); }
   int32_t handleEvent(ObjectEvent* e) override {
     note({0x24, partId, e->value, e->field54});
     return 0;
@@ -72,6 +122,7 @@ struct IfUnit : Mover {
     return 0;
   }
 };
+struct IfBuilding : Scripted<TreeBuilding> {};
 constexpr int32_t kUnits = 40;
 alignas(IfUnit) unsigned char ifUnitStore[kUnits][sizeof(IfUnit)];
 alignas(MechWarrior) unsigned char ifPilotStore[kUnits][sizeof(MechWarrior)];
@@ -250,7 +301,7 @@ PROBE int32_t probe_if_fields(int32_t* out) {
   int32_t n = 0;
   auto put = [&](int32_t v) { out[n++] = v; };
   for (int32_t v : {f.field00, f.field04, f.field08, int32_t(f.numSelected), int32_t(f.field0e), f.viewDirection,
-                    f.mapDirection, f.field18, int32_t(f.shuffleFrames), f.field20, f.field24, f.cursorBase})
+                    f.mapDirection, f.field18, int32_t(f.shuffleFrames), f.canCapture, f.captureBlocked, f.cursorBase})
     put(v);
   put(f.parser != nullptr);
   put(f.mechBar != nullptr);
@@ -268,14 +319,14 @@ PROBE int32_t probe_if_fields(int32_t* out) {
   put(bits);
   std::memcpy(&bits, &f.field100, 4);
   put(bits);
-  for (int32_t v : {f.field104, f.field108, f.field10c, f.field110}) put(v);
+  for (int32_t v : {f.field104, f.field108, f.mouseClass, f.mouseObject ? 1 : 0}) put(v);
   put(f.selectedEnemy != nullptr ? f.selectedEnemy->partId : -1);
   for (uint32_t k : f.keys) put(int32_t(k));
   put(f.field24c);
   put(f.salvageIcon != nullptr);
   for (aFloatHelp* t : f.tags) put(t != nullptr);
-  put(f.field284);
-  put(f.field288);
+  put(f.jumpMode);
+  put(f.jumpCursor);
   // The parser: its subjects, its groups' ids, the counts, a path or none.
   if (const Parser* q = f.parser) {
     for (int32_t s : q->subjects) put(s);
@@ -330,6 +381,285 @@ PROBE int32_t probe_if_log(int32_t* out) {
   ifLog.clear();
   return n;
 }
+
+// ---- MC1-215: the mouse, the cursor, the tags, the strikes and the cheats.
+namespace {
+float bitsFloat(int32_t bits) {
+  float x;
+  std::memcpy(&x, &bits, 4);
+  return x;
+}
+MoverInventoryItem ifInventory[kUnits][16];
+int32_t ifAmmo[kUnits][12];
+alignas(ScenarioMap) unsigned char ifMapStore[sizeof(ScenarioMap)];
+std::vector<MapTile> ifTiles;
+alignas(HeapManager) unsigned char ifSeenHeapStore[2][sizeof(HeapManager)];
+ByteFlag ifSeen[2];
+std::vector<uint8_t> ifSeenBytes[2];
+alignas(TerrainWindow) unsigned char ifTerrainWindowStore[sizeof(TerrainWindow)];
+alignas(Camera) unsigned char ifCameraStore[sizeof(Camera)];
+struct IfCamWin : aObject {
+  Camera* cam = nullptr;
+  Camera* GetCamera() override { return cam; }
+};
+alignas(IfCamWin) unsigned char ifWinStore[sizeof(IfCamWin)];
+IfCamWin* ifWin = nullptr;
+alignas(IfBuilding) unsigned char ifBuildingStore[sizeof(IfBuilding)];
+IfBuilding* ifBuilding = nullptr;
+Team ifTeams[3];
+Commander ifCommanders[2];
+ObjectQueueNode ifEmptyNode("none");
+ObjectQueueNode ifMechLists[2] = {ObjectQueueNode("clan3"), ObjectQueueNode("is3")};
+alignas(MultiPlayer) unsigned char ifMPlayerStore[sizeof(MultiPlayer)];
+char ifPlayerNames[6][0x20];
+MultiPlayer* ifNetwork = nullptr;
+alignas(MasterComponent) unsigned char ifMasterStore[0x9b * sizeof(MasterComponent)];
+
+GameObject* objectOf(int32_t a) {  // test_iface.py's encoding: 0 none, 1 the building, 0x200 + k unit k
+  if (a == 1) return ifBuilding;
+  if (a >= 0x200 && a < 0x200 + kUnits) return ifUnits[a - 0x200];
+  return nullptr;
+}
+int32_t partOfObject(const BaseObject* o) {
+  if (o == nullptr) return -1;
+  if (o == ifBuilding) return 1;
+  return o->partId;
+}
+template <class T>
+void answer(Scripted<T>* o, const int32_t* v) {
+  o->contact = v[0], o->tagged = v[1], o->destroyed = v[2], o->building = v[3], o->captureable = v[4],
+  o->awake = v[5], o->captured = v[6], o->alignment = v[7], o->revealed = v[8], o->blocker = v[9];
+  o->team = v[10] == 0 ? nullptr : &ifTeams[v[10] - 1];
+  o->screen = vector_2d{bitsFloat(v[11]), bitsFloat(v[12])};
+  o->app.field08 = v[13];
+  o->app.upperLeftX = bitsFloat(v[14]), o->app.upperLeftY = bitsFloat(v[15]);
+  o->app.lowerRightX = bitsFloat(v[16]), o->app.lowerRightY = bitsFloat(v[17]);
+}
+}  // namespace
+
+// Unit k's (k -1: the building's) part-3 answers, as test_iface.py's answers() lays them out.
+PROBE void probe_if_answers(int32_t k, const int32_t* v) {
+  if (k < 0) {
+    if (ifBuilding == nullptr) ifBuilding = ::new (ifBuildingStore) IfBuilding;
+    IfBuilding* b = ifBuilding;
+    answer(b, v);
+    b->partId = 0x3000;
+    b->objectClass = v[18];
+    b->refitPoints = bitsFloat(v[19]);
+    b->name = v[20] >= 0 ? ifNames[v[20]] : nullptr;
+    b->mechBay = v[21];
+    b->disabled = v[22], b->visible = v[23];
+    b->where = vector_3d{bitsFloat(v[24]), bitsFloat(v[25]), bitsFloat(v[26])};
+    b->position = b->where;
+    return;
+  }
+  IfUnit* u = ifUnits[k];
+  answer(u, v);
+  u->jumpRange = bitsFloat(v[18]);
+  std::memcpy(u->field7c4, &v[19], 4);
+  u->numArmorLocations = uint8_t(v[20]);
+  u->numOther = uint8_t(v[21]);
+  u->numAmmoTypes = int8_t(v[22]);
+  u->inventory = ifInventory[k];
+  for (int32_t i = 0; i < 16; i++) {  // (the original's 0x1c bytes an item; its last, the data pointer, none)
+    std::memcpy(&ifInventory[k][i], &v[23 + 7 * i], 0x18);
+    ifInventory[k][i].data = nullptr;
+  }
+  u->ammoTypeTotals = v[23 + 16 * 7] != 0 ? ifAmmo[k] : nullptr;
+  std::memcpy(ifAmmo[k], &v[24 + 16 * 7], sizeof ifAmmo[k]);
+  u->legStatus = int8_t(v[36 + 16 * 7]), u->torsoStatus = int8_t(v[37 + 16 * 7]);
+  u->position = u->where;
+  if (MechWarrior* pilot = ifPilots[k]) std::memcpy(pilot->skills, &v[38 + 16 * 7], 4);
+  u->body[6].state = uint8_t(v[39 + 16 * 7]);
+  u->body[7].state = uint8_t(v[40 + 16 * 7]);
+}
+
+// Pilot k's orders (getTacOrderQueue's): +0xd74, its order's id, first way point and +0x130/+0x134, the queue.
+PROBE void probe_if_queue(int32_t k, const int32_t* v) {
+  MechWarrior* pilot = ifPilots[k];
+  static QueuedTacOrder queues[kUnits][16];
+  pilot->fieldd74 = v[0];
+  pilot->tacOrder[1].id = uint32_t(v[1]);
+  pilot->tacOrder[1].wayPoints[0] = vector_3d{bitsFloat(v[2]), bitsFloat(v[3]), bitsFloat(v[4])};
+  pilot->tacOrder[1].field130 = v[5];
+  std::memcpy(&pilot->tacOrder[1].field134, &v[6], 4);
+  pilot->fieldd80[0] = uint8_t(v[7]);
+  pilot->queuedOrders = queues[k];
+  std::memcpy(queues[k], &v[8], sizeof queues[k]);
+}
+
+// The part-3 world, as test_iface.py's world3() lays it out: the map, what each side sees, the teams, the camera
+// window, the mech lists (units, then the building, by an id each), the commanders, MPlayer, the master list.
+PROBE void probe_if_world3(const int32_t* w, const uint8_t* master) {
+  int32_t at = 0;
+  auto next = [&] { return w[at++]; };
+  const int32_t side = next();
+  Terrain::metersPerVertex = bitsFloat(next());
+  Terrain::OneOvermetersPerVertex = bitsFloat(next());
+  MetersPerCell = bitsFloat(next());
+  VerticesMapSideDivTwo = bitsFloat(next());
+  MetersMapSideDivTwo = bitsFloat(next());
+  metersPerWorldUnit = bitsFloat(next());
+  for (int32_t i = 0; i < side; i++) tileRowToWorldCoord[i] = bitsFloat(next());
+  for (int32_t i = 0; i < side; i++) tileColToWorldCoord[i] = bitsFloat(next());
+  auto* map = ::new (ifMapStore) ScenarioMap;
+  ifTiles.assign(size_t(side) * size_t(side), MapTile{0, 0});
+  for (MapTile& t : ifTiles) t.word0 = uint32_t(next()), t.word1 = uint32_t(next());
+  map->map = ifTiles.data();
+  map->height = map->width = side;
+  GameMap = map;
+  for (int32_t s = 0; s < 2; s++) {
+    auto* heap = ::new (ifSeenHeapStore[s]) HeapManager;
+    ifSeenBytes[s].assign(size_t(side) * size_t(side), 0);
+    for (uint8_t& b : ifSeenBytes[s]) b = uint8_t(next());
+    heap->heap = ifSeenBytes[s].data();
+    heap->memReserved = 1;
+    heap->totalSize = heap->committedSize = uint32_t(side * side);
+    ifSeen[s].flagHeap = heap;
+    ifSeen[s].rows = ifSeen[s].columns = uint32_t(side);
+    ifSeen[s].totalFlags = ifSeen[s].totalRAM = uint32_t(side * side);
+  }
+  Terrain::terrainVisibleBits = &ifSeen[0];
+  Terrain::ClanVisibleBits = &ifSeen[1];
+  for (int32_t t = 0; t < 3; t++) {
+    ifTeams[t].id = t;
+    ifTeams[t].alignment = t == 1 ? -1 : 1;
+  }
+  innerSphereTeam = &ifTeams[0], clanTeam = &ifTeams[1], alliedTeam = &ifTeams[2];
+  homeTeam = &ifTeams[next()];
+  auto* window = ::new (ifTerrainWindowStore) TerrainWindow;
+  window->topLeft = vector_2d{bitsFloat(next()), bitsFloat(next())};
+  auto* camera = ::new (ifCameraStore) Camera;
+  camera->terrainWindow = window;
+  camera->cameraScale = next();
+  Terrain::visibleVerticesPerSide = next();
+  if (ifWin == nullptr) ifWin = ::new (ifWinStore) IfCamWin;
+  ifWin->cam = camera;
+  objectQueueHooks.eventCamera = [](aObject* win) { return win->GetCamera(); };
+  usedBlockList[0] = -1;
+  objectList->head = objectList->tail = &ifEmptyNode;
+  events.turn = next();
+  // The lists: the Clans', the Inner Sphere's, the object list's node, each a count and its members (-1 the building).
+  for (int32_t l = 0; l < 3; l++) {  // (the third: the object list's own node)
+    BaseObject** link = l < 2 ? &ifMechLists[l].head : &ifEmptyNode.head;
+    for (int32_t n = next(); n > 0; n--) {
+      const int32_t k = next();
+      BaseObject* o = k < 0 ? static_cast<BaseObject*>(ifBuilding) : ifUnits[k];
+      *link = o;
+      link = &o->queueNext;
+    }
+    *link = nullptr;
+  }
+  clanMechList = &ifMechLists[0];
+  innerSphereMechList = &ifMechLists[1];
+  for (int32_t c = 0; c < 2; c++) {
+    ifCommanders[c] = Commander{};
+    ifCommanders[c].id = c;
+    CommanderTable[c] = &ifCommanders[c];
+  }
+  ifCommander.id = next();
+  ifCommander.team = &ifTeams[next()];
+  if (next() != 0) {
+    auto* mp = ::new (ifMPlayerStore) MultiPlayer;
+    mp->isServer = next();
+    mp->field20 = uint32_t(next());
+    for (int32_t r = 0; r < 6; r++)
+      for (int32_t i = 0; i < 12; i++) {
+        const int32_t k = next();
+        mp->commanders[r][i] = k < 0 ? nullptr : ifUnits[k];
+      }
+    for (int32_t r = 0; r < 6; r++) std::snprintf(ifPlayerNames[r], sizeof ifPlayerNames[r], "....Player %d", r);
+    multiPlayerHooks.getPlayerNumber = [](void*, int32_t row) -> const char* {
+      note({0x754f20, row});
+      return row >= 0 && row < 6 && row != 4 ? ifPlayerNames[row] : nullptr;
+    };
+    multiPlayerHooks.sendPlayerArtillery = [](uint32_t player, int32_t kind, vector_3d where, int32_t seconds) {
+      int32_t xyz[3];
+      std::memcpy(xyz, &where, 12);
+      note({0x6076b0, int32_t(player), kind, xyz[0], xyz[1], xyz[2], seconds});
+    };
+    ifNetwork = mp;
+  } else {
+    ifNetwork = nullptr;
+  }
+  events.MPlayer = nullptr;
+  std::memcpy(ifMasterStore, master, sizeof ifMasterStore);
+  MasterComponentList = reinterpret_cast<MasterComponent*>(ifMasterStore);
+  application->fieldae0 = 0;
+  application->cursor = application->cursorType = 0;
+  selectedBuilding = nullptr;
+}
+
+// Unit k's (-1: the building's) refit points and needsRefit's answer (test_iface.py's select_one).
+PROBE void probe_if_refit(int32_t k, float points, int32_t refit) {
+  if (k < 0) {
+    ifBuilding->refitPoints = points;
+    return;
+  }
+  ifUnits[k]->refitPoints = points;
+  ifUnits[k]->refit = refit;
+}
+
+// The building at (x, y) (its position and getPosition's answer), its alignment and MechBay.
+PROBE void probe_if_place(float x, float y, int32_t alignment, int32_t mechBay) {
+  ifBuilding->position.x = ifBuilding->where.x = x;
+  ifBuilding->position.y = ifBuilding->where.y = y;
+  ifBuilding->alignment = alignment;
+  ifBuilding->mechBay = mechBay;
+}
+
+// MPlayer, the world's or none (only the mouse and the strikes run in a network game).
+PROBE void probe_if_net(int32_t on) { events.MPlayer = on != 0 ? ifNetwork : nullptr; }
+
+// What part 3 leaves: the cursor, the tag, the building chosen, each unit's armor, body, statuses, inventory, ammo
+// and pilot's skills, the salvage icon's list.
+PROBE int32_t probe_if_state3(int32_t* out) {
+  std::vector<int32_t> v;
+  auto bits = [](float f) {
+    int32_t b;
+    std::memcpy(&b, &f, 4);
+    return b;
+  };
+  v.push_back(application->cursor);
+  v.push_back(application->cursorType);
+  v.push_back(partOfObject(ifo->mouseObject));
+  v.push_back(partOfObject(selectedBuilding));
+  if (aFloatHelp* tag = ifo->tags[0]) {
+    objectState(tag, v);
+    v.push_back(tag->backColor());
+    v.push_back(tag->color);
+    v.push_back(partOfObject(tag->object));
+    for (int32_t i = 0; i < 0x40; i += 4) {
+      int32_t w;
+      std::memcpy(&w, tag->text + i, 4);
+      v.push_back(w);
+    }
+    v.push_back(portSum(tag->portValue) != -1);
+  }
+  for (aFloatHelp* tag : ifo->tags) v.push_back(tag != nullptr ? tag->showing : -2);
+  for (int32_t k = 0; k < kUnits; k++) {
+    IfUnit* u = ifUnits[k];
+    if (u == nullptr) continue;
+    for (int32_t i = 0; i < 16; i++) v.push_back(bits(static_cast<MoverArmorLocation*>(u->armor)[i].cur));
+    for (int32_t i = 0; i < 8; i++) v.push_back(bits(u->body[i].curStructure));
+    v.push_back(u->legStatus);
+    v.push_back(u->torsoStatus);
+    for (int32_t i = 0; i < 16; i++) {
+      int32_t w[6];
+      std::memcpy(w, &ifInventory[k][i], 24);
+      v.insert(v.end(), w, w + 6);
+    }
+    v.insert(v.end(), ifAmmo[k], ifAmmo[k] + 12);
+    int32_t skills;
+    std::memcpy(&skills, ifPilots[k]->skills, 4);
+    v.push_back(skills);
+  }
+  if (auto* icon = static_cast<aSalvageIcon*>(ifo->salvageIcon))
+    for (aSalvageIcon::Node* n = icon->list; n != nullptr; n = n->next) v.push_back(partOfObject(n->object));
+  std::memcpy(out, v.data(), v.size() * 4);
+  return int32_t(v.size());
+}
+
 
 // One call (test_iface.py's OPS, in order); its result.
 PROBE int32_t probe_if_op(int32_t op, int32_t a, int32_t b, int32_t c, int32_t d) {
@@ -452,9 +782,52 @@ PROBE int32_t probe_if_op(int32_t op, int32_t a, int32_t b, int32_t c, int32_t d
     }
     case 55: ifo->parser->PatrolUp(); return 0;
     case 56: ifo->parser->TraverseUp(); return 0;
+    // MC1-215 (test_iface.py's OPS from setCursorOffset on).
+    case 57: {
+      vector_2d m{bitsFloat(a), bitsFloat(b)};
+      ifo->setCursorOffset(m);
+      return ifo->cursorBase;
+    }
+    case 58: return ifo->refitCheck(objectOf(a));
+    case 59: return ifo->getFixedCheck(objectOf(a));
+    case 60: {  // a way point (a, b, c a float's bits), the object (d's low word) and queued (d >> 16)
+      vector_3d at{bitsFloat(a), bitsFloat(b), bitsFloat(c)};
+      return ifo->JumpOK(at, objectOf(d & 0xffff), d >> 16);
+    }
+    case 61: HealAll(); return 0;
+    case 62: DeadEye(); return 0;
+    case 63: Test3(); return 0;
+    case 64: ifo->HideTags(); return 0;
+    case 65: ifo->WhackTags(); return 0;
+    case 66: ifo->AddSalvageIcon(objectOf(a)); return 0;
+    case 67: {  // the mouse at (a, b) over c (0 the camera window, 1 + i button i), the interface's order d's low
+                // byte, jumpMode its next, mouseObject (an object's code) its high word
+      aEvent event{};
+      event.x = a, event.y = b;
+      if (c == 0) event.object = ifWin;
+      else event.object = bar->GetButtonFromIndex(int16_t(c - 1));
+      if (event.object == nullptr) return -1;
+      ifo->order = d & 0xff;
+      ifo->jumpMode = (d >> 8) & 0xff;
+      ifo->mouseObject = objectOf(d >> 16);
+      ifo->UpdateMouseState(&event);
+      return 0;
+    }
+    case 68: {  // a strike: type a, at the object b's position or c's way point (way points: test_iface.py's
+                // STRIKE_POINTS), d: commander's, clan's, the time
+      static const float points[4][3] = {{-1500.0f, 1200.0f, 3.0f}, {100.5f, -700.25f, 0.0f}, {0, 0, 0},
+                                         {1700.0f, -1650.0f, 12.0f}};
+      vector_3d where{points[c & 3][0], points[c & 3][1], points[c & 3][2]};
+      ifo->CallStrike(a, c >= 0 ? &where : nullptr, objectOf(b), d & 1, (d >> 1) & 1, float(d >> 2) * 0.75f);
+      return 0;
+    }
+    case 69:  // lance a's +0x4cc (setUnit's)
+      if (bar->lances[a] != nullptr) bar->lances[a]->field4cc = b;
+      return 0;
     default: return -99;
   }
 }
+
 
 // What the interface's destroy leaves; the world let go.
 PROBE void probe_if_destroy() {

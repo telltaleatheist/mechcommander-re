@@ -114,11 +114,6 @@ struct AblGameHooks {
   int32_t (*addSalvage)(GameObject* object) = terrainAddSalvage;  // stands for TacticalMap::AddSalvage 0x00745b00
   int32_t (*removeSalvage)(GameObject* object, int32_t arg) = terrainRemoveSalvage;  // stands for TacticalMap::RemoveSalvage 0x00745be0
 
-  // ---- The interface (InterfaceObject, theInterface 0x007ab1dc).
-  // CallStrike (0x006d2990): a strike at a position or an object.
-  void (*callStrike)(int32_t strikeType, vector_3d* position, GameObject* target, int32_t arg4, int32_t arg5,
-                     float arg6) = nullptr;
-
   void (*playABLDigitalMusic)(int32_t tune) = nullptr;
   void (*stopABLMusic)() = nullptr;
   void (*playABLSFX)(int32_t effect) = nullptr;

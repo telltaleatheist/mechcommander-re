@@ -501,13 +501,13 @@ void aSystem::SetCurrentCursor(int32_t type) {
   mouse.AG_mouseFrame = 0;
   cursorType = type;
   cursor = type;
-  const bool hasInterface = events.theInterface != nullptr && eventHooks.interfaceCursorBase;
+  const bool hasInterface = events.theInterface != nullptr;
   if (type == 0xf) {
-    if (hasInterface) cursor = eventHooks.interfaceCursorBase() + 0xf;
+    if (hasInterface) cursor = events.theInterface->cursorBase + 0xf;  // +0x28
   } else if (type == 0x10) {
-    if (hasInterface) cursor = eventHooks.interfaceCursorBase() + 0x2f;
+    if (hasInterface) cursor = events.theInterface->cursorBase + 0x2f;
   } else if (type == 0x11) {
-    if (hasInterface) cursor = eventHooks.interfaceCursorBase() + 0x4f;
+    if (hasInterface) cursor = events.theInterface->cursorBase + 0x4f;
   } else if (type == 0x12) {
     cursor = 1;
   }

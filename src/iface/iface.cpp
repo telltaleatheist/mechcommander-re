@@ -39,6 +39,19 @@
 #include "gui/aport.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
+#include "gui/winput.h"
+#include "main.h"
+#include "crt/x87cmp.h"
+#include "network/multplyr.h"
+#include "Object/artlry.h"
+#include "Object/bldng.h"
+#include "Object/bridge.h"
+#include "Object/cmponent.h"
+#include "Object/gate.h"
+#include "Object/mech.h"
+#include "Object/tbldng.h"
+#include "Object/train.h"
+#include "Object/turret.h"
 
 InterfaceHooks interfaceHooks;
 aCallback* scrollCallback = nullptr;    // 0x00808034
@@ -906,7 +919,7 @@ void LanceIcon::enter() {
 
 // MCX.EXE 2.99.7.2601 @ 0x006cb770 ?leave@LanceIcon@@UAEXXZ (LanceIcon::leave)
 void LanceIcon::leave() {
-  if (interfaceHooks.hideTags) interfaceHooks.hideTags();  // 0x6d2ba0
+  if (InterfaceObject* in = iface()) in->HideTags();  // FIX (A): docs/fixes.md (theInterface)
   aObject::leave();
 }
 
@@ -939,7 +952,7 @@ void InterfaceObject::operator delete(void* p) { heapObjectDelete(guiHeap, p); }
 // MCX.EXE 2.99.7.2601 @ 0x006cb820 ??0InterfaceObject@@QAE@XZ (InterfaceObject::InterfaceObject)
 InterfaceObject::InterfaceObject() {
   order = -1;
-  field10c = -1;
+  mouseClass = -1;
   field108 = 1;
   tacScrollSpeed = 1;
   dragDistance = 10;
@@ -1069,8 +1082,8 @@ int32_t InterfaceObject::init() {
   setKey(k(0x248 / 4), 0x1c);
   for (FriendlyMechIcon*& icon : reserve) icon = nullptr;
   cursorBase = 0;
-  field284 = 0;
-  field288 = -1;
+  jumpMode = 0;
+  jumpCursor = -1;
   return 0;
 }
 
@@ -1099,8 +1112,8 @@ int32_t InterfaceObject::StartScenario() {
   if (parser == nullptr) return 3;
   parser->init();
   fielda4 = 0;
-  field10c = -1;
-  field110 = 0;
+  mouseClass = -1;
+  mouseObject = nullptr;
   order = 0;
   field18 = 0;
   UpdateInterface();
@@ -1119,7 +1132,7 @@ int32_t InterfaceObject::StartScenario() {
   bar->ShowGUIWindow(1);
   bar->InitLances();
   dragTarget = nullptr;
-  field284 = 0;
+  jumpMode = 0;
   setKey(keys[(0x210 - 0x118) / 4], events.MPlayer != nullptr ? 0x2e : 0x1f);
   return 0;
 }
@@ -1138,7 +1151,7 @@ void InterfaceObject::EndScenario() {
   bar->cleanUp();
   bar->ShowGUIWindow(0);
   bar->DestroyLances();
-  if (interfaceHooks.hideTags) interfaceHooks.hideTags();  // 0x6d2ba0
+  HideTags();
   if (salvageIcon != nullptr) {
     salvageIcon->destroy();
     delete salvageIcon;
@@ -1297,6 +1310,16 @@ void interfaceSetPoint(int32_t partId, int32_t on) {
 void interfaceObjectAttacked(int32_t partId) {
   watch(0x6d0ea0, partId);
   if (events.theInterface) events.theInterface->ObjectAttacked(partId);
+}
+void interfaceHideTags() {
+  watch(0x6d2ba0);
+  if (events.theInterface) events.theInterface->HideTags();
+}
+void interfaceCallStrike(int32_t strikeType, vector_3d* position, GameObject* target, int32_t commanderStrike,
+                         int32_t clanStrike, float time) {
+  if (interfaceHooks.strikeCalled)
+    interfaceHooks.strikeCalled(strikeType, position, target, commanderStrike, clanStrike, time);
+  if (events.theInterface) events.theInterface->CallStrike(strikeType, position, target, commanderStrike, clanStrike, time);
 }
 
 // ---- InterfaceObject: selection
@@ -1738,4 +1761,853 @@ void PaintSelBox(aObject* object) {
 // MCX.EXE 2.99.7.2601 @ 0x006c8880 ?SelBoxEvent@@YAXPAVaObject@@PAVaEvent@@@Z (SelBoxEvent): never called; preserved.
 void SelBoxEvent(aObject*, aEvent* event) {
   if (eventHooks.interfaceEvent) eventHooks.interfaceEvent(event);  // InterfaceObject::handleEvent 0x6cc4c0
+}
+
+// ---- InterfaceObject: the mouse, the cursor, the tags and the strikes (docs/iface.md, "The cursor")
+
+namespace {
+// 0x00796280; the ninth is the next constant's bytes ("%s\n%s" at 0x007962a0), which setCursorOffset's search reads.
+const float slopeTest[9] = {0.0984914f, 0.303347f, 0.534511f, 0.820679f, 1.2185035f,
+                            1.8708684f, 3.2965581f, 10.153171f, 1.2008604e-16f};
+
+// sx's table at 0x0079622c: each strike type, then its artillery kind for the Inner Sphere's and the Clans' teams. A
+// third team reads the next row's type (the last row's, slopeTest's first word).
+const uint32_t strikeKinds[21] = {0xf9, 0, 4, 0xf8, 1, 5, 0xfa, 2, 6, 0x1fc, 0, 4, 0x1fb, 1, 5, 0x1fd, 2, 6, 0x204, 3, 7};
+
+uint32_t strikeKindAt(int32_t index) {
+  if (index >= 0 && index < 21) return strikeKinds[index];
+  uint32_t bits = 0;
+  // FIX (A): docs/fixes.md (InterfaceObject::CallStrike): past slopeTest's first word, none.
+  if (index == 21) std::memcpy(&bits, &slopeTest[0], 4);
+  return bits;
+}
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wformat-nonliteral"
+#pragma GCC diagnostic ignored "-Wformat-security"
+// sprintf with a format from the string table (0x6d13a8, 0x6d18f9, 0x6d1ac8).
+void formatLoaded(char* out, size_t room, const char* format, const char* arg = nullptr) {
+  std::snprintf(out, room, format, arg);
+}
+#pragma GCC diagnostic pop
+
+bool inSight(GameObject* object) { return homeTeam->lineOfSight(object->getPosition()) != 0; }  // 0x6982f0
+
+// MPlayer +0xc4's first six rows of twelve (0x30 apart, each to its first empty place): the row holding object, its
+// player's name (SessionManager::GetPlayerNumber's record +4) in out (0x6d1240..0x6d12d6).
+void playerName(GameObject* object, char* out, size_t room) {
+  auto* mp = static_cast<MultiPlayer*>(events.MPlayer);
+  int32_t row = -1;
+  for (int32_t r = 0; r < 6 && row == -1; r++) {
+    for (int32_t i = 0; i < 12; i++) {
+      GameObject* mover = mp->commanders[r][i];
+      if (mover == nullptr) break;
+      if (mover == object) {
+        row = r;
+        break;
+      }
+    }
+  }
+  out[0] = 0;
+  if (row == -1 || multiPlayerHooks.getPlayerNumber == nullptr) return;
+  if (multiPlayerHooks.getPlayerNumber(mp->sessionManager, row) != nullptr)
+    std::snprintf(out, room, "%s", multiPlayerHooks.getPlayerNumber(mp->sessionManager, row) + 4);
+}
+
+void setCursor(int32_t type) { application->SetCurrentCursor(type); }  // 0x615690
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006d0eb0 ?UpdateMouseState@InterfaceObject@@QAEXPAVaEvent@@@Z (InterfaceObject::UpdateMouseState)
+void InterfaceObject::UpdateMouseState(aEvent* event) {
+  aFloatHelp* const tag = tags[0];  // +0x254
+  aEvent own;
+  ObjectEvent objectEvent;
+  char text[0x100];
+  // FIX (A): docs/fixes.md (InterfaceObject::UpdateMouseState): zeroed, for the class 0x18 object of another kind.
+  char str[0x100] = {};
+  int32_t tagged = 0;
+  int32_t contact = 0;
+  GameObject* mouse = nullptr;
+  aObject* object = nullptr;
+  vector_2d m{};
+  vector_3d pos{};
+  cursorBase = 0;
+  if (events.screenWindow == nullptr || objectList == nullptr) return;
+  if (event == nullptr) {
+    int32_t x = 0, y = 0;
+    winput::cursorPos(&x, &y);  // GetCursorPos, MapWindowPoints
+    own.clear();
+    own.x = x;
+    own.y = y;
+    own.object = events.screenWindow->findObject(x, y);  // +0x44
+    if (own.object == mechBar) own.object = mainHolder->GetActivePane();  // +0x154
+    if (own.object == nullptr) return;
+    event = &own;
+  }
+  object = event->object;
+  if (object == nullptr) return;  // FIX (A): docs/fixes.md (InterfaceObject::UpdateMouseState)
+  if (object->field58 == 7) return;
+  if (object->parent != mechBar) {  // +0x474
+    HideTags();
+    mechBar->highlightId = -1;  // 0x6d0fa9
+  }
+  if (object->GetCamera() == nullptr) {  // +0x100
+    if (object->field58 == 8) {
+      mouseClass = 0;
+      mouseObject = static_cast<aMechIcon*>(object)->object;  // +0x4b0
+    }
+    goto cursor;
+  }
+  objectEvent.init(0, event);
+  mouse = static_cast<GameObject*>(objectList->findObjectFromEvent(&objectEvent));
+  mouseObject = mouse;
+  if (mouse == nullptr) {
+    mouseClass = 7;
+    goto cursor;
+  }
+  contact = mouse->getContactType(homeTeam->id, tagged);  // +0x9c
+  if (tagged == 0 && contact == 2) {
+    mouseClass = 4;
+    goto cursor;
+  }
+  if (!inSight(mouse)) {
+    mouseClass = 7;
+    goto cursor;
+  }
+  switch (mouse->objectClass) {
+    case 2:
+    case 3: {  // 0x6d11f6
+      auto* mover = static_cast<Mover*>(mouse);
+      tag->object = mouse;
+      if (mover->localMoverId >= 0 && mouse->isCaptureable() == 0) {  // +0x1d8, +0x120
+        if (mouse->getAwake() != 0) {  // +0x128
+          if (events.MPlayer != nullptr) {
+            playerName(mouse, str, sizeof(str));
+            const char* callsign = mouse->getPilot()->callsign;
+            std::snprintf(text, sizeof(text), "%s\n%s\n%s", callsign, mover->getIfaceName(), str);
+          } else {
+            const char* callsign = mouse->getPilot()->callsign;
+            std::snprintf(text, sizeof(text), "%s\n%s", callsign, mover->getIfaceName());
+          }
+        } else {
+          cLoadString(thisInstance, mouse->isCaptureable() != 0 ? 0x99 : 0x9a, str, 0xfe);
+          formatLoaded(text, sizeof(text), str, mover->getIfaceName());
+        }
+        mouseClass = 0;
+        tag->setBackColor(0);
+        tag->color = 0xb;
+        tag->SetHelpText(text);
+        tag->ShowGUIWindow(1);
+        mechBar->highlightId = mouse->partId;
+        mechBar->draw();  // +0x40
+        goto cursor;
+      }
+      if ((mouse->isCaptured() != 0 && homeTeam->alignment == mouse->getAlignment()) || mouse->getTeam() == alliedTeam) {
+        std::snprintf(text, sizeof(text), "%s", mover->getIfaceName());
+        mouseClass = 3;
+        tag->setBackColor(0x1f);
+        tag->color = 0xc;
+        tag->SetHelpText(text);
+        tag->ShowGUIWindow(1);
+        goto cursor;
+      }
+      if (events.MPlayer != nullptr && mouse->getAlignment() == homeTeam->alignment) {
+        playerName(mouse, str, sizeof(str));
+        const char* callsign = mouse->getPilot()->callsign;
+        std::snprintf(text, sizeof(text), "%s\n%s\n%s", callsign, mover->getIfaceName(), str);
+        mouseClass = 3;
+        tag->setBackColor(0);
+        tag->color = 0xb;
+        tag->SetHelpText(text);
+        tag->ShowGUIWindow(1);
+        goto cursor;
+      }
+      if (contact != 1) goto cursor;
+      if (mouse->isDisabled() != 0)
+        mouseClass = 2;
+      else if (mouse->isDestroyed() == 0)
+        mouseClass = 1;
+      if (mouse->isCaptureable() != 0) {
+        cLoadString(thisInstance, 0x99, str, 0xfe);
+        formatLoaded(text, sizeof(text), str, mover->getIfaceName());
+      } else if (mouse->getAwake() != 0) {
+        if (events.MPlayer != nullptr) {
+          playerName(mouse, str, sizeof(str));
+          std::snprintf(text, sizeof(text), "%s\n%s", mover->getIfaceName(), str);
+        } else {
+          std::snprintf(text, sizeof(text), "%s", mover->getIfaceName());
+        }
+      } else {
+        cLoadString(thisInstance, mouse->objectClass == 2 ? 0x9c : 0x9d, str, 0xfe);
+        formatLoaded(text, sizeof(text), str, mover->getIfaceName());
+      }
+      tag->setBackColor(0);
+      tag->color = 0xef;
+      tag->SetHelpText(text);
+      tag->ShowGUIWindow(1);
+      goto cursor;
+    }
+    case 7:
+    case 0x13:
+    case 0x14:  // 0x6d17b0
+      mouseClass = 7;
+      mouseObject = nullptr;
+      goto cursor;
+    case 0x10:
+    case 0x18:
+    case 0x1b:
+    case 0x1e:
+    case 0x1f: {  // 0x6d17c9
+      const int32_t cls = mouse->objectClass;
+      if (cls == 0x10) std::snprintf(text, sizeof(text), "%s", static_cast<Building*>(mouse)->name);  // +0xec
+      if (mouse->objectClass == 0x1b) std::snprintf(text, sizeof(text), "%s", static_cast<TreeBuilding*>(mouse)->name);
+      if (mouse->objectClass == 0x1e) std::snprintf(text, sizeof(text), "%s", static_cast<Turret*>(mouse)->name);
+      if (mouse->objectClass == 0x1f) std::snprintf(text, sizeof(text), "%s", static_cast<Gate*>(mouse)->name);
+      if (mouse->objectClass == 0x18) {
+        const int32_t kind = static_cast<MiscTerrainObject*>(mouse)->kind;  // +0x4c
+        if (kind >= 5 && kind <= 9) cLoadString(thisInstance, uint32_t(0x9e + kind - 5), str, 0xfe);
+        formatLoaded(text, sizeof(text), str);
+      }
+      if (selectedBuilding != nullptr) {
+        selectedBuilding->setSelected(0);  // +0xfc
+        selectedBuilding = nullptr;
+      }
+      auto* turret = static_cast<Turret*>(mouse);
+      if (mouse->objectClass == 0x1e && turret->fieldE4 == 0 && turret->groundAppearance == 0) goto other;
+      selectedBuilding = mouse;
+      mouse->setSelected(1);
+      tag->object = mouse;
+      if (mouse->isCaptured() != 0 && homeTeam->alignment == mouse->getAlignment()) {
+        tag->setBackColor(0x1f);
+        tag->color = 0xc;
+      } else if (homeTeam->alignment == mouse->getAlignment()) {
+        tag->setBackColor(0);
+        tag->color = 0xb;
+      } else if (homeTeam->alignment != mouse->getAlignment() && inSight(mouse)) {
+        tag->setBackColor(0);
+        tag->color = 0xef;
+      } else {
+        goto other;
+      }
+      tag->SetHelpText(text);
+      tag->ShowGUIWindow(1);
+      goto other;
+    }
+    case 0x1c:  // 0x6d1a93
+      mouseClass = 5;
+      cLoadString(thisInstance, 0x96, str, 0xfe);
+      formatLoaded(text, sizeof(text), str);
+      tag->object = mouse;
+      if (homeTeam->alignment == mouse->getAlignment()) {
+        tag->setBackColor(0);
+        tag->color = 0xb;
+      } else if (homeTeam->alignment != mouse->getAlignment() && inSight(mouse)) {
+        tag->setBackColor(0);
+        tag->color = 0xef;
+      } else {
+        goto cursor;
+      }
+      tag->SetHelpText(text);
+      tag->ShowGUIWindow(1);
+      goto cursor;
+    case 0x1d:  // 0x6d10bd
+      std::snprintf(text, sizeof(text), "%s", static_cast<TrainCar*>(mouse)->name);  // +0x84
+      tag->object = mouse;
+      tag->setBackColor(0x1f);
+      tag->color = 0xc;
+      if (mouse->isCaptured() != 0) {
+        tag->setBackColor(0x1f);
+        tag->color = 0xc;
+      } else if (homeTeam->alignment == mouse->getAlignment()) {
+        tag->setBackColor(0);
+        tag->color = 0xb;
+      } else if (homeTeam->alignment != mouse->getAlignment() && inSight(mouse)) {
+        tag->setBackColor(0);
+        tag->color = 0xef;
+      } else {
+        mouseClass = mouse->getAlignment() == homeTeam->alignment ? 3 : 1;
+        goto cursor;
+      }
+      tag->SetHelpText(text);
+      tag->ShowGUIWindow(1);
+      mouseClass = mouse->getAlignment() == homeTeam->alignment ? 3 : 1;
+      goto cursor;
+    default:
+      goto other;
+  }
+other:  // 0x6d1a48
+  if (homeTeam->alignment == mouse->getAlignment() || mouse->isDestroyed() != 0 ||
+      (mouse->objectClass == 0x18 && static_cast<MiscTerrainObject*>(mouse)->kind == 5))
+    mouseClass = 5;
+  else
+    mouseClass = 6;
+
+cursor:  // 0x6d1b88
+  {
+    aObject* const target = event->object;
+    const int32_t dy = event->y - target->globalY();  // +0x3c
+    const int32_t dx = event->x - target->globalX();  // +0x38
+    m.x = float(dx);
+    m.y = float(dy);
+  }
+  if (jumpMode != 0) {
+    auto noJump = [&] {  // 0x6d1bd6
+      setCursor(8);
+      jumpCursor = -1;
+    };
+    if (event->object->GetCamera() == nullptr) {
+      noJump();
+      return;
+    }
+    for (int32_t i = 0; i < numSelected; i++) {
+      auto* unit = static_cast<GameObject*>(objectList->findObjectFromPart(selected[i]));
+      if (unit == nullptr) continue;  // FIX (A): docs/fixes.md (InterfaceObject::UpdateMouseState)
+      if (isMoverClass(unit) && unit->getPilot() != nullptr && unit->getPilot()->getTacOrderQueue(nullptr) >= 0xf) {
+        noJump();
+        return;
+      }
+    }
+    if (order != 0x1f && order != 3 && order != 0x11 && application->fieldae0 == 0) {
+      order = 0;
+      field18 = 0;
+    }
+    if (mouseObject != nullptr)
+      pos = mouseObject->getPosition();
+    else
+      event->object->GetCamera()->inverseProject(m, pos);
+    const int32_t picked = order;
+    if (picked == 0x11) {
+      if (JumpOK(pos, nullptr, jumpMode) == 0) {
+        noJump();
+        return;
+      }
+      setCursorOffset(m);
+      setCursor(picked);
+      jumpCursor = 2;
+      return;
+    }
+    if (GameMap->cellPassable(pos) != 0) {
+      setCursorOffset(m);
+      if (order == 3) {
+        setCursor(0x10);
+        jumpCursor = 1;
+      } else {
+        setCursor(0xf);
+        jumpCursor = 0;
+      }
+      return;
+    }
+    setCursor(8);
+    jumpCursor = picked == 3 ? 1 : 0;
+    return;
+  }
+  if (order == 9 && refitCheck(mouseObject) == 0) {
+    order = 0;
+    field18 = 0;
+  } else if (order == 0 && refitCheck(mouseObject) != 0) {
+    order = 9;
+    field18 = 0;
+  }
+  if (order == 10 && getFixedCheck(mouseObject) == 0) {
+    order = 0;
+    field18 = 0;
+  } else if (order == 0 && getFixedCheck(mouseObject) != 0) {
+    order = 10;
+    field18 = 0;
+  }
+  {
+    GameObject* const under = mouseObject;
+    // IsBadReadPtr (0x77a090)
+    Assert(under == nullptr || readable(under) ? 1 : 0, uint32_t(reinterpret_cast<uintptr_t>(under)),
+           " Mouseobject is bad!!! ", nullptr);
+    Assert(homeTeam == nullptr || readable(homeTeam) ? 1 : 0, uint32_t(reinterpret_cast<uintptr_t>(homeTeam)),
+           " homeTeam is bad!!! ", nullptr);
+    if (under != nullptr && under->isCaptureable() != 0 && (order == 0 || order == 3) &&
+        under->getAlignment() != homeTeam->alignment && inSight(under)) {
+      canCapture = 1;
+      captureBlocked = under->getCaptureBlocker(homeTeam->alignment) != nullptr ? 1 : 0;  // +0x194
+    } else {
+      canCapture = 0;
+      captureBlocked = 0;
+    }
+    if (selectedBuilding != nullptr && (under == nullptr || under->isBuilding() == 0)) {  // +0x114
+      selectedBuilding->setSelected(0);
+      selectedBuilding = nullptr;
+    }
+    // FIX (A): docs/fixes.md (InterfaceObject::UpdateMouseState): no tactical map, no palette.
+    if (Terrain::terrainTacticalMap != nullptr) Terrain::terrainTacticalMap->updateOrderPalette();
+    if (event->object->GetCamera() == nullptr && event->object->field58 != 8) return;
+    if (order == 0x33) {
+      setCursor(under != nullptr && isMoverClass(under) && under->objectClass != 4 && under->isRevealed() != 0 ? 0xe
+                                                                                                             : 8);
+      return;
+    }
+  }
+  if (AnySelected(0) == 0 || order == 0x4a) {
+    setCursor(0);
+    return;
+  }
+  updateCursor(*event, m, pos);
+}
+
+// UpdateMouseState's cursor by what is under it and the order picked (0x6d2051..0x6d2765).
+void InterfaceObject::updateCursor(aEvent& event, vector_2d& m, vector_3d& pos) {
+  auto moveCursor = [&] {  // 0x6d2703
+    setCursorOffset(m);
+    setCursor(order == 3 ? 0x10 : 0xf);
+  };
+  auto ifArmed = [&](int32_t type) { setCursor(AnySelected(1) != 0 ? type : 8); };
+  auto attackCursor = [&] {  // 0x6d2266
+    if (AnySelected(1) == 0) {
+      setCursor(8);
+      return;
+    }
+    setCursor(mouseObject != nullptr && mouseObject->objectClass == 2 ? 5 : 1);
+  };
+  auto captureCursor = [&] { setCursor(captureBlocked != 0 ? 0xc : 0xb); };  // 0x6d25fb
+  auto jumpTo = [&](const vector_3d& where) {
+    if (JumpOK(where, nullptr, jumpMode) == 0) {
+      setCursor(8);
+      return;
+    }
+    setCursorOffset(m);
+    setCursor(0x11);
+  };
+  auto jumpToGround = [&] {  // 0x6d23fb, 0x6d2541
+    Camera* camera = event.object->GetCamera();
+    if (camera == nullptr) return;  // FIX (A): docs/fixes.md (InterfaceObject::UpdateMouseState)
+    camera->inverseProject(m, pos);
+    jumpTo(pos);
+  };
+  auto moveToGround = [&] {  // 0x6d26bc, 0x6d2331
+    Camera* camera = event.object->GetCamera();
+    if (camera == nullptr) return;  // FIX (A): docs/fixes.md (InterfaceObject::UpdateMouseState)
+    camera->inverseProject(m, pos);
+    if (GameMap->cellPassable(pos) == 0) {
+      setCursor(8);
+      return;
+    }
+    moveCursor();
+  };
+  // The orders the tables share: 0xc..0xf the attacks, 0x13, 0x17..0x1e. Answers whether it was one.
+  auto shared = [&](int32_t picked) {
+    switch (picked) {
+      case 0xc: ifArmed(2); return true;
+      case 0xd: ifArmed(3); return true;
+      case 0xe: ifArmed(4); return true;
+      case 0xf: ifArmed(5); return true;
+      case 0x13: setCursor(7); return true;
+      default: break;
+    }
+    if (picked >= 0x17 && picked <= 0x1e) {
+      attackCursor();
+      return true;
+    }
+    return false;
+  };
+  const int32_t picked = order;
+  switch (uint32_t(mouseClass)) {
+    case 5:
+    case 7: {  // 0x6d2067
+      if (picked == 0xa) {
+        setCursor(0xa);
+        return;
+      }
+      if (AnySelected(0) == 0 || mouseClass != 5) break;
+      GameObject* const under = mouseObject;
+      if (under->isRevealed() == 0) {  // +0x190
+        moveCursor();
+        return;
+      }
+      int32_t type = 0;
+      switch (order) {
+        case 3:
+          setCursorOffset(m);
+          type = 0x10;
+          break;
+        case 0xc:
+        case 0xd:
+        case 0xe:
+        case 0xf:
+          type = AnySelected(1) != 0 ? order - 0xa : 8;
+          break;
+        case 0x11:
+          if (under != nullptr) {
+            if (JumpOK(under->getPosition(), nullptr, jumpMode) == 0) {
+              type = 8;
+            } else {
+              setCursorOffset(m);
+              type = 0x11;
+            }
+          } else {
+            Camera* camera = event.object->GetCamera();
+            if (camera == nullptr) return;  // FIX (A): docs/fixes.md (InterfaceObject::UpdateMouseState)
+            camera->inverseProject(m, pos);
+            if (JumpOK(pos, nullptr, jumpMode) == 0) {
+              type = 8;
+            } else {
+              setCursorOffset(m);
+              type = 0x11;
+            }
+          }
+          break;
+        case 0x13:
+          type = 7;
+          break;
+        default:  // 0x6d21e7
+          if (uint8_t(under->status) == 2 || uint8_t(under->status) == 1 ||  // +0x30
+              (under->objectClass == 0x18 && static_cast<MiscTerrainObject*>(under)->kind == 5) ||
+              under->getAlignment() == homeTeam->alignment) {
+            setCursorOffset(m);
+            type = 0xf;
+          } else {
+            type = 1;
+          }
+          break;
+      }
+      setCursor(type);
+      if (canCapture != 0) captureCursor();
+      return;
+    }
+    case 3:
+      break;
+    case 0:  // 0x6d236b
+      if (shared(picked)) return;
+      switch (picked) {
+        case 3:
+          setCursorOffset(m);
+          setCursor(0x10);
+          return;
+        case 9: setCursor(0xa); return;
+        case 0xb:
+        case 0x10: ifArmed(6); return;
+        case 0x11: jumpToGround(); return;
+        case 0x33: setCursor(0xe); return;
+        default: setCursor(0); return;
+      }
+    case 1:
+    case 6:  // 0x6d2433
+      if (shared(picked)) return;
+      switch (picked) {
+        case 3:
+          setCursorOffset(m);
+          setCursor(0x10);
+          return;
+        case 0x10: ifArmed(6); return;
+        case 0x11: {  // 0x6d2489
+          GameObject* const under = mouseObject;
+          if (under == nullptr) {
+            jumpToGround();
+            return;
+          }
+          if (isMoverClass(under)) {
+            setCursor(JumpOK(under->getPosition(), nullptr, jumpMode) != 0 ? 1 : 8);
+            return;
+          }
+          jumpTo(under->getPosition());
+          return;
+        }
+        case 0x33: setCursor(mouseClass == 1 ? 0xe : 0xf); return;
+        default:  // 0x6d25f4
+          if (canCapture != 0)
+            captureCursor();
+          else
+            ifArmed(1);
+          return;
+      }
+    case 2:  // 0x6d2655
+      if (shared(picked)) return;
+      switch (picked) {
+        case 3:
+          setCursorOffset(m);
+          setCursor(0x10);
+          return;
+        case 0xb:
+        case 0x10: ifArmed(6); return;
+        case 0x33: setCursor(0xe); return;
+        default: setCursor(8); return;
+      }
+    case 4:  // 0x6d26bc
+      moveToGround();
+      return;
+    default:
+      return;
+  }
+  // 0x6d2245
+  if (shared(order)) return;
+  switch (order) {
+    case 0xb:
+    case 0x10: ifArmed(6); return;
+    case 0x11: {  // 0x6d22a5
+      Camera* camera = event.object->GetCamera();
+      if (camera == nullptr) return;  // FIX (A): docs/fixes.md (InterfaceObject::UpdateMouseState)
+      camera->inverseProject(m, pos);
+      jumpTo(pos);
+      return;
+    }
+    case 0x33: setCursor(mouseClass == 3 ? 0xe : 0xf); return;
+    default:  // 0x6d22f8
+      if (AnySelected(0) == 0) return;
+      if (canCapture != 0)
+        captureCursor();
+      else
+        moveToGround();
+      return;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d2990 ?CallStrike@InterfaceObject@@QAEXHPAVvector_3d@@PAVGameObject@@HHM@Z (InterfaceObject::CallStrike)
+void InterfaceObject::CallStrike(int32_t strikeType, vector_3d* position, GameObject* target, int32_t commanderStrike,
+                                 int32_t clanStrike, float time) {
+  if (strikeType != 0xf8 && strikeType != 0xf9 && strikeType != 0xfa && strikeType != 0x1fb && strikeType != 0x1fc &&
+      strikeType != 0x1fd && strikeType != 0x204)
+    return;
+  vector_3d where;
+  if (position != nullptr) {
+    where = *position;
+  } else {
+    if (target == nullptr) return;
+    where = target->getPosition();
+  }
+  int32_t commander = 0;
+  Team* team = innerSphereTeam;
+  if (commanderStrike != 0) {
+    commander = HomeCommander->getId();  // +0x8
+    team = HomeCommander->getTeam();     // +0x10
+  } else if (clanStrike != 0) {
+    if (events.MPlayer != nullptr) Fatal(0, " Iface.CallStrike: Need more info than clanStrike in MPlayer ", nullptr);
+    team = clanTeam;
+    commander = 1;
+  }
+  uint32_t kind = 0;
+  for (int32_t row = 0; row < 7; row++) {
+    if (strikeKinds[row * 3] == uint32_t(strikeType)) {
+      kind = strikeKindAt(row * 3 + team->id + 1);
+      break;
+    }
+  }
+  // 0x6d2b3c: kinds 0, 1, 4 and 5 want the spot in sight
+  if (kind <= 5 && kind != 2 && kind != 3 && team->lineOfSight(where) == 0) {
+    soundSystem->playDigitalSample(0x33, 1, nullptr, 0, 0);
+    return;
+  }
+  const int32_t seconds = crt_ftol(time);
+  if (events.MPlayer != nullptr && !isNetworkServer()) {
+    if (multiPlayerHooks.sendPlayerArtillery)
+      multiPlayerHooks.sendPlayerArtillery(static_cast<MultiPlayer*>(events.MPlayer)->field20, int32_t(kind), where,
+                                           seconds);
+    return;
+  }
+  CallArtillery(commander, int32_t(kind), where, seconds, 0);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d2b60 ?AddSalvageIcon@InterfaceObject@@QAEXPAVGameObject@@@Z (InterfaceObject::AddSalvageIcon): never called; preserved.
+void InterfaceObject::AddSalvageIcon(GameObject* object) {
+  auto* node = new (std::nothrow) aSalvageIcon::Node;
+  if (node == nullptr) return;
+  node->object = object;
+  auto* icon = static_cast<aSalvageIcon*>(salvageIcon);
+  node->next = icon->list;
+  icon->list = node;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d2ba0 ?HideTags@InterfaceObject@@QAEXXZ (InterfaceObject::HideTags)
+void InterfaceObject::HideTags() {
+  for (aFloatHelp* tag : tags)
+    if (tag != nullptr) tag->ShowGUIWindow(0);  // FIX (A): docs/fixes.md (InterfaceObject::HideTags)
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d2bd0 ?WhackTags@InterfaceObject@@QAEXXZ (InterfaceObject::WhackTags): never called; preserved.
+void InterfaceObject::WhackTags() {
+  HideTags();
+  for (aFloatHelp* tag : tags)
+    if (tag != nullptr) tag->tossBitmaps();  // FIX (A): docs/fixes.md (InterfaceObject::HideTags)
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d2c60 ?JumpOK@InterfaceObject@@QAEHVvector_3d@@PAVGameObject@@H@Z (InterfaceObject::JumpOK)
+int32_t InterfaceObject::JumpOK(vector_3d position, GameObject* object, int32_t queued) {
+  int32_t result = 1;
+  if (object != nullptr && isMoverClass(object) && object->getTeam() == homeTeam) return 0;
+  if (GameMap->cellPassable(position) == 0) return 0;
+  // FIX (A): docs/fixes.md (InterfaceObject::JumpOK): room for a pilot's whole queue (the original's holds 16).
+  QueuedTacOrder queue[1 + 0x7f];
+  auto outOfRange = [&](GameObject* unit, bool useQueue) {
+    const int32_t n = unit->getPilot()->getTacOrderQueue(nullptr);
+    vector_3d from;
+    if (n > 0 && useQueue) {
+      unit->getPilot()->getTacOrderQueue(queue);
+      from = queue[n - 1].firstWayPoint;
+    } else {
+      from = unit->getPosition();
+    }
+    const double dx = double(from.x) - double(position.x);
+    const double dy = double(from.y) - double(position.y);
+    const float dz = float(double(from.z) - double(position.z));
+    const float distance = float(std::sqrt((dy * dy + double(dz) * double(dz)) + dx * dx));
+    return x87Below(static_cast<Mover*>(unit)->getJumpRange(nullptr, nullptr), distance);  // +0x340
+  };
+  const int32_t count = numSelected;
+  for (int32_t i = 0; i < count; i++) {
+    auto* unit = static_cast<GameObject*>(objectList->findObjectFromPart(selected[i]));
+    if (unit == nullptr) continue;  // FIX (A): docs/fixes.md (InterfaceObject::JumpOK)
+    if (!isMoverClass(unit) || unit->getPilot() == nullptr) continue;
+    if (outOfRange(unit, queued != 0)) return 0;
+  }
+  const int32_t lances = numSelectedLances;
+  for (int32_t l = 0; l < lances; l++) {
+    MoverGroup* group = selectedLances[l];
+    if (group == nullptr) continue;
+    const int32_t movers = group->numMovers;
+    for (int32_t k = 0; k < movers; k++) {
+      GameObject* unit = group->movers[k];
+      if (unit == nullptr) continue;  // FIX (A): docs/fixes.md (InterfaceObject::JumpOK)
+      if (!isMoverClass(unit) || unit->getPilot() == nullptr) continue;
+      if (outOfRange(unit, true)) {
+        result = 0;
+        break;
+      }
+    }
+  }
+  return result;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d31b0 ?setCursorOffset@InterfaceObject@@QAEXVvector_2d@@@Z (InterfaceObject::setCursorOffset)
+void InterfaceObject::setCursorOffset(vector_2d mouse) {
+  if (Terrain::terrainTacticalMap != nullptr && Terrain::terrainTacticalMap->inside != 0) cursorBase = 6;  // +0x808
+  if (numSelected == 0) cursorBase = 6;
+  const int32_t count = numSelected;
+  float sumX = 0.0f;
+  float sumY = 0.0f;
+  for (int32_t i = 0; i < count; i++) {
+    auto* unit = static_cast<GameObject*>(objectList->findObjectFromPart(selected[i]));
+    if (unit == nullptr) continue;
+    sumX = float(double(sumX) + double(unit->getScreenPos(0).x));  // +0xa4
+    sumY = float(double(sumY) + double(unit->getScreenPos(0).y));
+  }
+  const float meanX = float(double(sumX) / double(count));
+  const double meanY = double(sumY) / double(count);
+  const float slope = float(std::fabs(double(mouse.y) - meanY) / std::fabs(double(mouse.x) - double(meanX)));
+  int32_t step = 0;
+  if (!x87BelowOrEqual(slope, slopeTest[0])) {
+    while (step < 8) {
+      const float next = slopeTest[step + 1];
+      step++;
+      if (x87BelowOrEqual(slope, next)) break;
+    }
+  }
+  if (x87Below(mouse.y, meanY)) {
+    cursorBase = x87Below(mouse.x, meanX) ? step : 0x10 - step;
+  } else if (!x87BelowOrEqual(mouse.x, meanX)) {
+    cursorBase = step + 0x10;
+  } else {
+    cursorBase = 0x20 - step;
+    if (cursorBase == 0x20) cursorBase = 0;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d3330 ?refitCheck@InterfaceObject@@QAEHPAVGameObject@@@Z (InterfaceObject::refitCheck)
+int32_t InterfaceObject::refitCheck(GameObject* target) {
+  if (numSelected != 1) return 0;
+  auto* refitter = static_cast<GameObject*>(objectList->findObjectFromPart(selected[0]));
+  if (refitter == nullptr || refitter->objectClass != 3) return 0;
+  if (x87BelowOrEqual(refitter->getRefitPoints(), 0.0)) return 0;  // +0x1b0
+  if (target == nullptr || !isMoverClass(target)) return 0;
+  int32_t ammoOnly = 0;
+  std::memcpy(&ammoOnly, static_cast<Mover*>(refitter)->field7c4, 4);  // +0x7c4
+  if (static_cast<Mover*>(target)->needsRefit(ammoOnly) == 0) return 0;  // +0x2f8
+  return static_cast<Mover*>(target)->localMoverId >= 0 ? 1 : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006d33c0 ?getFixedCheck@InterfaceObject@@QAEHPAVGameObject@@@Z (InterfaceObject::getFixedCheck)
+int32_t InterfaceObject::getFixedCheck(GameObject* building) {
+  if (building == nullptr || building->objectClass != 0x1b) return 0;
+  if (x87BelowOrEqual(building->getRefitPoints(), 0.0)) return 0;
+  if (homeTeam->alignment != building->getAlignment()) return 0;
+  if (numSelected != 1) return 0;
+  auto* unit = static_cast<GameObject*>(objectList->findObjectFromPart(selected[0]));
+  if (unit == nullptr || !isMoverClass(unit)) return 0;
+  if (static_cast<Mover*>(unit)->needsRefit(0) == 0) return 0;
+  const int32_t mechBay = static_cast<TreeBuilding*>(building)->mechBay;  // +0x130
+  if (!((unit->objectClass == 2 && mechBay != 0) || (unit->objectClass == 3 && mechBay == 0))) return 0;
+  return x87Below(unit->distanceFrom(building->getPosition()), 100.0) ? 1 : 0;  // +0xd8
+}
+
+// ---- iCallbk.cpp: the interface's callback and the cheats
+
+// MCX.EXE 2.99.7.2601 @ 0x006c88a0 ?UpdateMouseStateCallback@@YAXXZ (UpdateMouseStateCallback)
+void UpdateMouseStateCallback() {
+  if (events.turn > 1 && iface() != nullptr) iface()->UpdateMouseState(nullptr);  // FIX (A): docs/fixes.md (theInterface)
+}
+
+namespace {
+// The bar's units in button order, each live one handed to fn (the loops of 0x6c88c0, 0x6c8a20, 0x6c8ac0).
+// FIX (A): docs/fixes.md (HealAll): no interface or bar, none.
+template <typename Fn>
+void eachLiveUnit(Fn fn) {
+  InterfaceObject* in = iface();
+  if (in == nullptr || in->mechBar == nullptr) return;
+  for (int16_t i = 0; i < int16_t(in->mechBar->numButtons); i++) {
+    if (in->mechBar->GetButtonFromIndex(i) == nullptr) continue;
+    GameObject* unit = in->mechBar->GetButtonFromIndex(i)->object;  // +0x4b0
+    if (unit == nullptr || unit->isDisabled() != 0) continue;
+    fn(static_cast<Mover*>(unit));
+  }
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006c88c0 ?HealAll@@YAXXZ (HealAll)
+void HealAll() {
+  watch(0x6c88c0);
+  eachLiveUnit([](Mover* unit) {
+    auto* armor = static_cast<MoverArmorLocation*>(unit->armor);
+    for (int32_t k = 0; k < int8_t(unit->numArmorLocations); k++) armor[k].cur = float(armor[k].max);
+    for (int32_t k = 0; k < unit->numBodyLocations; k++) unit->body[k].curStructure = float(unit->body[k].maxStructure);
+    if (unit->objectClass == 2) {
+      static_cast<BattleMech*>(unit)->calcLegStatus();
+      static_cast<BattleMech*>(unit)->calcTorsoStatus();
+    }
+    for (int32_t k = unit->numOther; k < unit->numOther + unit->numWeapons; k++) unit->inventory[k].broken = 0;
+    for (int32_t k = 0; k < unit->numAmmoTypes; k++)
+      if (unit->ammoTypeTotals[k * 3 + 1] != 9999) unit->ammoTypeTotals[k * 3 + 1] = unit->ammoTypeTotals[k * 3 + 2];
+  });
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c8a20 ?DeadEye@@YAXXZ (DeadEye)
+void DeadEye() {
+  watch(0x6c8a20);
+  eachLiveUnit([](Mover* unit) {
+    if (unit->getPilot() != nullptr) unit->getPilot()->skills[3] = 0x78;  // +0x24
+  });
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006c8ac0 ?Test3@@YAXXZ (Test3): never called; preserved.
+void Test3() {
+  eachLiveUnit([](Mover* unit) {
+    MasterComponent* list = MasterComponentList;
+    if (unit->ammoTypeTotals != nullptr) {
+      for (int32_t k = unit->numOther; k < unit->numOther + unit->numWeapons; k++) {
+        MoverInventoryItem& item = unit->inventory[k];
+        item.masterId = 0x70;
+        item.health = uint8_t(list[0x70].health);  // +0x3a01
+        item.amount = int16_t(list[item.masterId].count.amount);
+        item.broken = 0;
+        item.ammoType = 0;
+      }
+      unit->ammoTypeTotals[0] = list[0x70].weapon.ammoMasterId;  // +0x3a25
+      unit->ammoTypeTotals[1] = 0x14d;
+      unit->ammoTypeTotals[2] = 0x14d;
+    } else {
+      for (int32_t k = unit->numOther; k < unit->numOther + unit->numWeapons; k++) {
+        MoverInventoryItem& item = unit->inventory[k];
+        item.masterId = 0x9a;
+        item.health = uint8_t(list[0x9a].health);  // +0x4fa9
+        item.amount = -1;
+        item.broken = 0;
+        item.ammoType = -1;
+      }
+    }
+    unit->calcWeaponEffectiveness(-1);  // +0x2ac
+    unit->calcWeaponEffectiveness(0);
+    unit->calcWeaponRangeRatings();  // +0x2b0
+  });
 }

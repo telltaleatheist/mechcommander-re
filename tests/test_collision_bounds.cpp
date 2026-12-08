@@ -440,7 +440,6 @@ TEST(camera_event_and_sound_hooks_default_to_the_real_code) {
   EXPECT(camera.scenarioRender == cameraScenarioRender);
   const EventHooks event;
   EXPECT(event.playBettySample == eventPlayBetty && event.revealAll == RevealAll);
-  EXPECT(event.interfaceCursorBase == interfaceCursorBase);
   EXPECT(StatusChunkHooks{}.debugStatusChunk == statusChunkDebug);
   EXPECT(MechActorHooks{}.playSample == mechPlaySample && FloatHelpHooks{}.miscTerrainScreenPos == floatHelpNoTerrainPos);
 
@@ -463,10 +462,6 @@ TEST(camera_event_and_sound_hooks_default_to_the_real_code) {
   objectList = &list;
   MoverRoster[1] = &mover;
   EXPECT(cameraFindObject(0x201, 0) == &mover && cameraFindObject(0x1ff, 0) == nullptr && cameraFindObject(0, 7) == nullptr);
-  InterfaceObject interface;
-  interface.cursorBase = 0x123;
-  events.theInterface = &interface;
-  EXPECT(interfaceCursorBase() == 0x123);
   objectList = savedList, MoverRoster[1] = savedRoster, soundSystem = savedSound, events.theInterface = savedInterface;
   craterManager = savedCraters;
 }

@@ -79,7 +79,6 @@ void eventPlayBetty(int32_t sample) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006156c8 (aSystem::SetCurrentCursor reads theInterface +0x28)
-int32_t interfaceCursorBase() { return events.theInterface->cursorBase; }  // +0x28
 
 namespace {
 
@@ -138,11 +137,11 @@ int32_t translateMessage(uint32_t message, uint32_t wParam, int32_t lParam) {
         if (events.scenario && events.turn > 0 && !events.MPlayer) {
           if (Cheat(Cheat_HealAll) != 0) {
             betty(0x1c);
-            if (eventHooks.healAll) eventHooks.healAll();
+            HealAll();  // 0x6c88c0
           }
           if (Cheat(Cheat_DeadEye) != 0) {
             betty(0x1c);
-            if (eventHooks.deadEye) eventHooks.deadEye();
+            DeadEye();  // 0x6c8a20
           }
           if (Cheat(Cheat_CantHitMe) != 0) {
             betty(0x1c);

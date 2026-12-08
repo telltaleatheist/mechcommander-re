@@ -1,4 +1,4 @@
-"""The interface against the original x86 (docs/iface.md, MC1-190 and MC1-214): InterfaceObject's constructor, init
+"""The interface against the original x86 (docs/iface.md, MC1-190, MC1-214 and MC1-215): InterfaceObject's constructor, init
 (iface.fit, the bar, the floating tags, the key table) and destroy; AddMech, ActivateMech, RemoveMech,
 GetMechIconFromID and UpdateInterface; the control bar (AddButton through AddMech, both RemoveButtons,
 GetButtonFromIndex and GetButtonFromID, PlaceButtons and DancingButtons frame by frame, resize, display, cleanUp,
@@ -7,7 +7,10 @@ display); the unit buttons (init, SetID with their damage pictures, draw, displa
 mechIconHandleEvent's grab, choose and order paths); the selection (IsSelected both ways, Select and Deselect of
 units, enemies and lances, ClearMechSelection, IsOurs, JumperSelected, AnySelected, SelectVisibleMechs, setPoint);
 the parser (AddSubject and RemoveSubject both ways, IsSubject, GetSubject, ClearSubjects, SendTacOrder sorted and
-not, AddObjectLoc, PatrolUp, TraverseUp).
+not, AddObjectLoc, PatrolUp, TraverseUp); the mouse and the cursor (UpdateMouseState over a camera window and
+over the bar's buttons, setCursorOffset, refitCheck, getFixedCheck, JumpOK with order queues and lances), the cheats
+(HealAll, DeadEye, Test3), CallStrike (sendPlayerArtillery's and GetPlayerNumber's calls logged), HideTags and
+WhackTags.
 
     .venv/bin/python tests/differential/test_iface.py [rounds] [seed]
 
@@ -18,7 +21,10 @@ four groups under HomeCommander (random ids, up to four units each), the lances 
 random calls. After each: the result, the interface's and the parser's fields, the bar (its aBaseBar, its object
 state and children in order), each button (its fields, object state, colors, and its three ports' pixels as CRC-32)
 and lance, danceStep, danceFrames and moveCallback, the units' events and orders, and after display the screen's
-pixels. Both sides read art.pak, ART.FST, the white font and a palette's fade tables.
+pixels. Part 3's steps run over a world of the units' answers, a repair bay, the Clans', Inner Sphere's and the
+object list's own lists, a map, a camera window and, some rounds, a network game with its player table; after each,
+the application's cursor, the object under the mouse, the selected building, the first tag (colors, object, text),
+every tag's showing, and the units' armor, body, inventory, ammo and pilot skills. Both sides read art.pak, ART.FST, the white font and a palette's fade tables.
 
 The samples (0x73a6f0) are compared with the dance's start and end on the port's side; the parser's and the
 buttons' samples are not (the port's SoundSystem plays them, off here).
@@ -26,7 +32,8 @@ buttons' samples are not (the port's SoundSystem plays them, off here).
 Left out, as the original would crash or as other stories hold them (tests/test_iface_bounds.cpp runs most):
 StartScenario and EndScenario (the tactical map's SetID is another story's), setUnit and the button's lance orders
 0x29..0x2c (Commander::setGroup reaches the pilots), its tactical map order 0x33 (SetDisplayType, MC1-208), its
-camera (event 6, order 0x4a), LanceIcon's handleEvent, enter and leave (MC1-215), parts with no object chosen or put
+camera (event 6, order 0x4a), LanceIcon's handleEvent, enter and leave, AddSalvageIcon (its icon is never made),
+the tags' pixels (the heap's first bytes differ), the jump order over a button (no camera), parts with no object chosen or put
 on the bar, orders to groups of more than one unit (they go to the pilots' queues), jumps (CalcJumpGoals reads the
 map), and what the port guards (docs/fixes.md).
 """
@@ -43,8 +50,9 @@ from unicorn.x86_const import UC_X86_REG_ESP
 
 sys.path.insert(0, str(Path(__file__).parent))
 from heaps import SYSTEM_HEAP  # noqa: E402
-from fastfiles import FAST_FILES, FF_INIT, MAX_FAST_FILES, NUM_FAST_FILES, archives  # noqa: E402
-from original import ROOT, finish  # noqa: E402
+from fastfiles import FAST_FILES, FF_INIT, MAX_FAST_FILES, NUM_FAST_FILES, archives, scratch  # noqa: E402
+from original import ROOT, exe_path, finish  # noqa: E402
+from test_cloadstring import LOADSTRINGA, table as string_table  # noqa: E402
 from test_gui import Gui, OBJ_CTOR, SCREEN_WINDOW, fail, s32, u  # noqa: E402
 from winfiles import fst_entries, install  # noqa: E402
 
@@ -76,6 +84,22 @@ THE_INTERFACE, HOME_COMMANDER, OBJECT_LIST, SOUND_SYSTEM = 0x007ab1dc, 0x007dd0a
 INTERFACE_PATH, ART_PATH = 0x007aa7d4, 0x007ab080
 DANCE_STEP, DANCE_FRAMES, MOVE_CALLBACK = 0x0080802c, 0x0080802e, 0x00808038
 SLOT_X, SLOT_Y, SLOT_W, SLOT_H = 0x14, 0x18, 0x0c, 0x10
+# MC1-215: the mouse, the cursor, the tags, the strikes, the cheats.
+SET_CURSOR_OFFSET, REFIT_CHECK, GET_FIXED_CHECK, JUMP_OK = 0x006d31b0, 0x006d3330, 0x006d33c0, 0x006d2c60
+HEAL_ALL, DEAD_EYE, TEST3, HIDE_TAGS, WHACK_TAGS = 0x006c88c0, 0x006c8a20, 0x006c8ac0, 0x006d2ba0, 0x006d2bd0
+ADD_SALVAGE, UPDATE_MOUSE, CALL_STRIKE = 0x006d2b60, 0x006d0eb0, 0x006d2990
+ORDER_PALETTE, SEND_ARTILLERY, GET_PLAYER = 0x00747410, 0x006076b0, 0x00754f20
+DISTANCE_FROM, COMMANDER_GET_ID, COMMANDER_GET_TEAM = 0x00664e70, 0x00736860, 0x00736880
+GAME_MAP, METERS_PER_VERTEX, ONE_OVER, METERS_PER_CELL = 0x00807fd8, 0x00809f2c, 0x00809f30, 0x00808014
+VERTS_HALF, METERS_HALF, METERS_PER_WORLD_UNIT, TILE_ROWS, TILE_COLS = 0x00807ffc, 0x00808000, 0x007a1c20, \
+    0x008035b8, 0x00803058
+IS_SEEN, CLAN_SEEN, IS_TEAM, CLAN_TEAM, ALLIED_TEAM = 0x00809ef8, 0x00809f00, 0x007e4940, 0x007e4938, 0x007e493c
+VISIBLE_PER_SIDE, USED_BLOCKS, TURN, COMMANDER_TABLE = 0x00809f20, 0x00809498, 0x007f09c0, 0x007dd090
+MPLAYER, MASTER_LIST, SELECTED_BUILDING, TAC_MAP = 0x007a9e2c, 0x007dd054, 0x00808048, 0x00809ef4
+SIDE, MASTER_SIZE = 32, 0x9b * 0x84
+# CallStrike's way points (tests/probe_iface.cpp's): its c argument picks one, -1 none.
+STRIKE_POINTS = [(-1500.0, 1200.0, 3.0), (100.5, -700.25, 0.0), (0.0, 0.0, 0.0), (1700.0, -1650.0, 12.0)]
+STRIKE_TYPES = [0xf8, 0xf9, 0xfa, 0x1fb, 0x1fc, 0x1fd, 0x204, 0, 0xf7, 0x200]
 
 OPS = ['AddMech', 'ActivateMech', 'RemoveMech', 'GetMechIconFromID', 'PlaceButtons', 'DancingButtons',
        'RemoveButton16', 'RemoveButtonId', 'GetButtonFromID', 'set528', 'highlight', 'display', 'InitLances',
@@ -85,7 +109,8 @@ OPS = ['AddMech', 'ActivateMech', 'RemoveMech', 'GetMechIconFromID', 'PlaceButto
        'setPoint', 'IsSelectedGroup', 'AddSubject', 'AddSubjectGroup', 'RemoveSubject', 'RemoveSubjectGroup',
        'IsSubject', 'IsSubjectGroup', 'ClearSubjects', 'GetSubject', 'SendTacOrder', 'iconDraw', 'iconDisplay',
        'iconEnter', 'iconLeave', 'tick', 'event', 'drawBox', 'flash', 'SelectVisibleMechs', 'AddObjectLoc',
-       'PatrolUp', 'TraverseUp']
+       'PatrolUp', 'TraverseUp', 'setCursorOffset', 'refitCheck', 'getFixedCheck', 'JumpOK', 'HealAll', 'DeadEye',
+       'Test3', 'HideTags', 'WhackTags', 'AddSalvageIcon', 'UpdateMouseState', 'CallStrike', 'lanceWhole']
 SIGNATURES = {
     'probe_if_world': ([PI32, PI32], None), 'probe_if_make': ([], None), 'probe_if_init': ([S], I32),
     'probe_if_fields': ([PI32], I32), 'probe_if_bar': ([PI32], I32), 'probe_if_log': ([PI32], I32),
@@ -93,6 +118,10 @@ SIGNATURES = {
     'probe_aobj_pixels': ([I32, S], I32), 'probe_if_unit': ([I32, PI32], None), 'probe_if_tick': ([ctypes.c_uint32], None),
     'probe_if_art': ([ctypes.c_void_p, S, I32, I32, S, I32], None), 'probe_pak_new': ([], ctypes.c_void_p),
     'probe_pak_open': ([ctypes.c_void_p, S, I32], I32), 'probe_if_lists': ([PI32, I32, I32, I32], None),
+    'probe_if_answers': ([I32, PI32], None), 'probe_if_queue': ([I32, PI32], None),
+    'probe_if_world3': ([PI32, S], None), 'probe_if_net': ([I32], None),
+    'probe_if_refit': ([I32, ctypes.c_float, I32], None),
+    'probe_if_place': ([ctypes.c_float, ctypes.c_float, I32, I32], None), 'probe_if_state3': ([PI32], I32), 'probe_ag_strings': ([S], I32),
 }
 # Orders the parser's SendTacOrder is given here (no jump, so no jump goals: CalcJumpGoals is the map's).
 ORDER_CODES = [0xa, 0xc, 0xd, 0xf, 0x10, 0x12, 0x16]
@@ -100,6 +129,11 @@ ORDER_CODES = [0xa, 0xc, 0xd, 0xf, 0x10, 0x12, 0x16]
 # virtuals): see unit().
 U_DISABLED, U_VISIBLE, U_REFIT, U_JUMP, U_REFIT_POINTS, U_EFFECT, U_NAME, U_TYPE, U_WHERE = (
     0x300, 0x304, 0x308, 0x30c, 0x310, 0x314, 0x318, 0x31c, 0x320)
+# MC1-215's answers (past a BattleMech's 0x8b0 bytes): answers() and tests/probe_iface.cpp's Scripted.
+U_TEAM, U_CONTACT, U_TAGGED, U_DESTROYED, U_BUILDING, U_CAPTUREABLE, U_AWAKE, U_CAPTURED = (
+    0x900, 0x904, 0x908, 0x90c, 0x910, 0x914, 0x918, 0x91c)
+U_ALIGN, U_REVEALED, U_BLOCKER, U_SX, U_SY, U_APP, U_JUMP_RANGE = 0x920, 0x924, 0x928, 0x92c, 0x930, 0x934, 0x938
+UNIT_SIZE, PILOT_SIZE = 0xa00, 0xe00
 NAMES = [b'Alpha', b'Bravo Two', b'', b'Hunchback IIC']
 KEYS = ['Drag Distance', 'Scroll Speed', 'Tac Scroll Speed', 'Scroll Start', 'Shuffle Frames']
 
@@ -150,14 +184,32 @@ class Iface(Gui):
         for slot, off in ((0x10, U_TYPE), (0xb8, U_DISABLED), (0x110, 0x124), (0x18c, U_VISIBLE), (0x33c, U_JUMP),
                           (0x368, U_NAME)):
             o.u32(mvt + slot, get(off))
-        o.u32(mvt + 0x2f8, get(U_REFIT, 4))
         o.u32(mvt + 0x1b0, o.code(b'\xd9\x81' + word(U_REFIT_POINTS) + b'\xc3'))
         o.u32(mvt + 0x274, o.code(b'\xd9\x81' + word(U_EFFECT) + b'\xc3'))
         o.u32(mvt + 0x6c, o.code(b'\x8b\x44\x24\x04' + b''.join(
             b'\x8b\x91' + word(U_WHERE + k) + b'\x89\x50' + bytes([k]) for k in (0, 4, 8)) + b'\xc2\x04\x00'))
         o.stub_import(mvt + 0x24, self.unit_event, 4)
         o.stub_import(mvt + 0x1e8, self.unit_order, ORDER_SIZE + 8)
-        self.units, self.pilots = [o.alloc(0x400) for _ in range(UNITS)], [o.alloc(0x80) for _ in range(UNITS)]
+        # MC1-215's: the scripted answers (the building's too), needsRefit's and the weapon calls logged.
+        for slot, off in ((0x20, U_APP), (0x68, U_TEAM), (0xbc, U_DESTROYED), (0x114, U_BUILDING),
+                          (0x120, U_CAPTUREABLE), (0x128, U_AWAKE), (0x144, U_CAPTURED), (0x174, U_ALIGN),
+                          (0x190, U_REVEALED)):
+            o.u32(mvt + slot, get(off))
+        o.u32(mvt + 0x9c, o.code(b'\x8b\x44\x24\x08\x8b\x91' + word(U_TAGGED) + b'\x89\x10\x8b\x81' + word(U_CONTACT)
+                                 + b'\xc2\x08\x00'))
+        o.u32(mvt + 0xa4, o.code(b'\x8b\x44\x24\x04\x8b\x91' + word(U_SX) + b'\x89\x10\x8b\x91' + word(U_SY)
+                                 + b'\x89\x50\x04\xc2\x08\x00'))
+        o.u32(mvt + 0x194, o.code(b'\x8b\x81' + word(U_BLOCKER) + b'\x85\xc0\x74\x02\x89\xc8\xc2\x04\x00'))
+        o.u32(mvt + 0x340, o.code(b'\xd9\x81' + word(U_JUMP_RANGE) + b'\xc2\x08\x00'))
+        o.u32(mvt + 0xd8, DISTANCE_FROM)
+        part = lambda o_: s32(o_.r32(o_.ecx + 0xc))  # noqa: E731
+        o.stub_import(mvt + 0xfc, lambda o_: self.log.extend([0xfc, part(o_), s32(o_.arg(0))]) or 0, 4)
+        o.stub_import(mvt + 0x2f8, lambda o_: self.log.extend([0x2f8, part(o_), s32(o_.arg(0))])
+                      or o_.r32(o_.ecx + U_REFIT), 4)
+        o.stub_import(mvt + 0x2ac, lambda o_: self.log.extend([0x2ac, part(o_), s32(o_.arg(0))]) or 0, 4)
+        o.stub_import(mvt + 0x2b0, lambda o_: self.log.extend([0x2b0, part(o_)]) or 0, 0)
+        self.mvt = mvt
+        self.units, self.pilots = [o.alloc(UNIT_SIZE) for _ in range(UNITS)], [o.alloc(PILOT_SIZE) for _ in range(UNITS)]
         self.pictures = [self.cstr(f'PILOT{n:02d}.tga') for n in range(20)]
         self.names = []
         for name in NAMES:
@@ -212,6 +264,7 @@ class Iface(Gui):
         o.u32(palette + 0x94, ftab)
         o.u32(GAME_PALETTE, palette)
         p.probe_if_art(port_pak, font, len(font), HAZE, fades, len(fades))
+        self.init3()
 
     def cstr(self, text):
         b = text.encode('latin-1') + b'\0'
@@ -318,7 +371,7 @@ class Iface(Gui):
                 i16(0xae), i32(0xb0), i32(0xb4)]
         out += [i32(0xb8 + 4 * k) for k in range(12)] + [self.group_id(o.r32(f + 0xe8 + 4 * k)) for k in range(4)]
         enemy = o.r32(f + 0x114)
-        out += [i16(0xf8), i32(0xfc), i32(0x100), i32(0x104), i32(0x108), i32(0x10c), i32(0x110),
+        out += [i16(0xf8), i32(0xfc), i32(0x100), i32(0x104), i32(0x108), i32(0x10c), int(i32(0x110) != 0),
                 s32(o.r32(enemy + 0xc)) if enemy else -1]
         out += [i32(0x118 + 4 * k) for k in range(77)]
         out += [i32(0x24c), int(i32(0x250) != 0)] + [int(i32(0x254 + 4 * k) != 0) for k in range(12)]
@@ -534,6 +587,40 @@ class Iface(Gui):
         elif name == 'select':
             o.u32(f + 0xb8 + 4 * a, u(b))
             o.write(f + 0xc, struct.pack('<h', c))
+        elif name == 'setCursorOffset':
+            o.call(SET_CURSOR_OFFSET, ecx=f, stack_args=[u(a), u(b)])
+            want = s32(o.r32(f + 0x28))
+        elif name in ('refitCheck', 'getFixedCheck'):
+            want = s32(o.call(REFIT_CHECK if name == 'refitCheck' else GET_FIXED_CHECK, ecx=f, stack_args=[self.obj(a)]))
+        elif name == 'JumpOK':
+            want = s32(o.call(JUMP_OK, ecx=f, stack_args=[u(a), u(b), u(c), self.obj(d & 0xffff), d >> 16]))
+        elif name in ('HealAll', 'DeadEye', 'Test3'):
+            o.call(dict(HealAll=HEAL_ALL, DeadEye=DEAD_EYE, Test3=TEST3)[name])
+        elif name in ('HideTags', 'WhackTags'):
+            o.call(HIDE_TAGS if name == 'HideTags' else WHACK_TAGS, ecx=f)
+        elif name == 'AddSalvageIcon':
+            o.call(ADD_SALVAGE, ecx=f, stack_args=[self.obj(a)])
+        elif name == 'UpdateMouseState':
+            over = self.window if c == 0 else o.call(FROM_INDEX, ecx=bar, stack_args=[u(c - 1)])
+            if not over:
+                want = -1
+            else:
+                o.u32(f + 0xa0, d & 0xff)
+                o.u32(f + 0x284, (d >> 8) & 0xff)
+                o.u32(f + 0x110, self.obj(d >> 16))
+                ev = o.alloc(0x28)
+                o.u32(ev + 4, over)
+                o.u32(ev + 0x14, u(a))
+                o.u32(ev + 0x18, u(b))
+                o.call(UPDATE_MOUSE, ecx=f, stack_args=[ev])
+        elif name == 'lanceWhole':
+            lance = o.r32(bar + 0x4e4 + 4 * a)
+            if lance:
+                o.u32(lance + 0x4cc, u(b))
+        elif name == 'CallStrike':
+            time = struct.unpack('<I', struct.pack('<f', (d >> 2) * 0.75))[0]
+            o.call(CALL_STRIKE, ecx=f, stack_args=[u(a), self.strike_points[c & 3] if c >= 0 else 0, self.obj(b), d & 1,
+                                                   (d >> 1) & 1, time])
         got = self.p.probe_if_op(k, a, b, c, d)
         return want, got
 
@@ -624,6 +711,8 @@ class Iface(Gui):
         ks = r.sample([k for k in range(UNITS) if self.exists[k]], r.randrange(0, 14))
         clan, alignment = r.choice([0, 1]), r.choice([-1, 1])
         nodes = [o.alloc(0x20), o.alloc(0x20)]
+        for node in nodes:
+            o.u32(node + 0x14, u(-1))  # (ObjectQueueNode's constructor's, the port's lists')
         at = nodes[0 if clan else 1] + 0xc
         for k in ks:
             o.u32(at, self.units[k])
@@ -649,6 +738,503 @@ class Iface(Gui):
         q = o.r32(self.iface + 0x2c)
         groups = [o.r32(q + 0x30 + 4 * k) for k in range((o.r32(q + 0x48) >> 16) & 0xffff)]
         return all(s32(o.r32(gp + 8)) <= 1 for gp in groups if gp)  # (none: MoverGroup's own, returning at once)
+
+    # --- MC1-215: the mouse, the cursor, the tags, the strikes, the cheats
+    def init3(self):
+        """The part-3 world's blocks on the original's side (filled each round by world3()), the string table and
+        the stand-ins: TacticalMap::updateOrderPalette with no map (the port skips it, FIX (A)), MultiPlayer's
+        sendPlayerArtillery and SessionManager::GetPlayerNumber logged as the port's hooks log them."""
+        o, p = self.o, self.p
+        here = os.getcwd()
+        strings = string_table(scratch('test_iface'))
+        os.chdir(here)
+
+        def load_string(o_):
+            sid, buf, size = o_.arg(1), o_.arg(2), o_.arg(3)
+            text = strings.get(sid & 0xffff, b'') if sid < 0x10000 else b''
+            n = min(len(text), max(size - 1, 0))
+            if size:
+                o_.write(buf, text[:n] + b'\0')
+            return n
+        o.stub_import(LOADSTRINGA, load_string, 16)
+        if not p.probe_ag_strings(str(exe_path()).encode()):
+            fail('the port could not read the exe\'s strings')
+        o.stub_function(ORDER_PALETTE, lambda o_: 0 if o_.ecx == 0 else fail('updateOrderPalette with a map'), 0)
+
+        def artillery(o_):
+            self.log.extend([SEND_ARTILLERY] + [s32(o_.arg(i)) for i in range(6)])
+            return 0
+        o.stub_function(SEND_ARTILLERY, artillery, 0x18)
+        self.records = [self.cstr(f'....Player {r}') for r in range(6)]
+
+        def player(o_):
+            row = s32(o_.arg(0))
+            self.log.extend([GET_PLAYER, row])
+            return self.records[row] if 0 <= row < 6 and row != 4 else 0
+        o.stub_function(GET_PLAYER, player, 4)
+        self.teams = [o.alloc(0x40) for _ in range(3)]
+        self.tiles = o.alloc(SIDE * SIDE * 8)
+        self.sight = [(o.alloc(0x20), o.alloc(0x20), o.alloc(SIDE * SIDE)) for _ in range(2)]
+        self.terrain_window, self.camera = o.alloc(0x40), o.alloc(0x200)
+        self.window = o.alloc(0x500)
+        o.call(OBJ_CTOR, ecx=self.window)
+        wvt = o.alloc(0x200)
+        o.write(wvt, o.read(o.r32(self.window), 0x200))
+        o.u32(wvt + 0x100, o.code(b'\xb8' + struct.pack('<I', self.camera) + b'\xc3'))
+        o.u32(self.window, wvt)
+        self.empty_node, self.mech_nodes = o.alloc(0x20), [o.alloc(0x20), o.alloc(0x20)]
+        self.commanders = [o.alloc(0xa0) for _ in range(2)]
+        self.mplayer, self.master = o.alloc(0x400), o.alloc(MASTER_SIZE)
+        self.building = o.alloc(UNIT_SIZE)
+        o.u32(self.building, self.mvt)
+        o.u32(self.building + U_TYPE, o.alloc(0x40))
+        avt = o.alloc(0x40)
+        o.u32(avt + 0x14, o.code(b'\x31\xc0\xc3'))
+        o.u32(avt + 0x1c, o.code(b'\x31\xc0\xc2\x04\x00'))
+        self.apps = [o.alloc(0x40) for _ in range(UNITS + 1)]
+        for a in self.apps:
+            o.u32(a, avt)
+        self.inventories = [o.alloc(16 * 0x1c) for _ in range(UNITS)]
+        self.ammo = [o.alloc(48) for _ in range(UNITS)]
+        self.queues = [o.alloc(16 * 0x18) for _ in range(UNITS)]
+        self.strike_points = []
+        for x, y, z in STRIKE_POINTS:
+            self.strike_points.append(o.alloc(12))
+            o.write(self.strike_points[-1], struct.pack('<3f', x, y, z))
+        # (a commander's own getId and getTeam, for CallStrike's commander's strikes)
+        cvt = o.r32(self.commander)
+        o.u32(cvt + 8, COMMANDER_GET_ID)
+        o.u32(cvt + 0x10, COMMANDER_GET_TEAM)
+        self.seen3 = dict(worlds=0, mouse=0, camera=0, strikes=0, heals=0, heal_skips=0, jumps=0)
+
+    def net(self, on):
+        """MPlayer, the world's (world3's) or none: only the mouse and the strikes are run in a network game."""
+        self.o.u32(MPLAYER, self.mplayer if on else 0)
+        self.p.probe_if_net(int(on))
+        self.networked = on
+
+    def obj(self, a):
+        return self.building if a == 1 else self.units[a - 0x200] if 0x200 <= a < 0x200 + UNITS else 0
+
+    def code_of(self, addr):
+        if not addr:
+            return -1
+        return 1 if addr == self.building else s32(self.o.r32(addr + 0xc))
+
+    def answers(self, r, k):
+        """Unit k's (-1: the building's) answers to MC1-215's virtuals, on both sides, at random."""
+        o = self.o
+        f = lambda x: struct.unpack('<i', struct.pack('<f', x))[0]  # noqa: E731
+        a = self.building if k < 0 else self.units[k]
+        app = self.apps[UNITS if k < 0 else k]
+        bx, by = r.randrange(0, 600), r.randrange(0, 440)
+        box = [f(float(v)) for v in (bx, by, bx + r.randrange(0, 120), by + r.randrange(0, 90))]
+        v = [r.choice([0, 1, 1, 2]), r.choice([0, 0, 1]), int(r.random() < 0.15), int(k < 0), int(r.random() < 0.3),
+             int(r.random() < 0.8), int(r.random() < 0.2), r.choice([1, -1]), int(r.random() < 0.7),
+             int(r.random() < 0.3), r.choice([0, 1, 1, 2, 3]), f(r.uniform(-50, 700)), f(r.uniform(-50, 500)),
+             r.choice([0, 1, 1, 1])] + box
+        for off, x in zip((U_CONTACT, U_TAGGED, U_DESTROYED, U_BUILDING, U_CAPTUREABLE, U_AWAKE, U_CAPTURED, U_ALIGN,
+                           U_REVEALED, U_BLOCKER), v):
+            o.u32(a + off, u(x))
+        o.u32(a + U_TEAM, self.teams[v[10] - 1] if v[10] else 0)
+        o.u32(a + U_SX, u(v[11]))
+        o.u32(a + U_SY, u(v[12]))
+        o.u32(a + U_APP, app)
+        o.u32(app + 8, v[13])
+        o.write(app + 0x28, struct.pack('<4i', *box))
+        where = [r.uniform(-1900, 1700), r.uniform(-1700, 1900), r.uniform(-20, 60)]
+        if k < 0 and r.random() < 0.6:
+            near = self.units[r.randrange(UNITS)]
+            x, y = (struct.unpack('<f', o.read(near + U_WHERE + 4 * i, 4))[0] for i in range(2))
+            where[:2] = [min(max(x + r.uniform(-90, 90), -1900), 1700), min(max(y + r.uniform(-90, 90), -1700), 1900)]
+        if k < 0:
+            cls = 0x1b
+            extra = [cls, f(r.choice([0.0, 0.0, 25.0, 400.0])), r.choice([-1, 0, 1, 3]), r.choice([0, 1]),
+                     int(r.random() < 0.2), r.choice([0, 7, 7]), *(f(x) for x in where)]
+            o.u32(a + 4, cls)
+            o.u32(a + 0xc, 0x3000)
+            o.u32(a + U_REFIT_POINTS, u(extra[1]))
+            o.u32(a + 0x118, self.names[extra[2]] if extra[2] >= 0 else 0)
+            o.u32(a + 0x130, extra[3])
+            o.u32(a + U_DISABLED, extra[4])
+            o.u32(a + U_VISIBLE, extra[5])
+            for i in range(3):
+                o.u32(a + U_WHERE + 4 * i, u(extra[6 + i]))
+                o.u32(a + 0x18 + 4 * i, u(extra[6 + i]))
+            v += extra
+        else:
+            pilot = o.r32(a + 0x124)
+            num_other = r.randrange(0, 12)
+            num_ammo = r.choice([0, 0, 1, 2, 4])
+            inventory = bytearray(r.randrange(256) for _ in range(16 * 0x1c))
+            for i in range(16):
+                inventory[0x1c * i + 0x18:0x1c * i + 0x1c] = bytes(4)
+            ammo_on = int(num_ammo > 0 or r.random() < 0.5)
+            ammo = [r.choice([0, 3, 50, 9999, r.randrange(-5, 200)]) for _ in range(12)]
+            legs = [r.choice([0, 1]) for _ in range(2)]
+            if not pilot and r.random() < 0.5:
+                legs = r.choice([[2, 2], [0, 1], [1, 0]])
+            v += [f(r.choice([0.0, 120.0, 400.0, 1000.0, 5000.0])), r.choice([0, 1]), r.randrange(0, 17), num_other,
+                  num_ammo]
+            v += list(struct.unpack('<112i', bytes(inventory)))
+            v += [ammo_on] + ammo + [r.choice([0, 2, 3]), r.choice([0, 1])]
+            skills = bytes(r.randrange(256) for _ in range(4))
+            v += [struct.unpack('<i', skills)[0]] + legs
+            o.u32(a + U_JUMP_RANGE, u(v[18]))
+            o.u32(a + 0x7c4, v[19])
+            o.write(a + 0x110, bytes([v[20]]))
+            o.write(a + 0x118, bytes([num_other]))
+            o.write(a + 0x120, bytes([num_ammo]))
+            o.write(self.inventories[k], bytes(inventory))
+            o.u32(a + 0x114, self.inventories[k])
+            o.write(self.ammo[k], struct.pack('<12i', *ammo))
+            o.u32(a + 0x11c, self.ammo[k] if ammo_on else 0)
+            o.write(a + 0x8a8, struct.pack('<bb', v[148], v[149]))
+            for i in range(3):
+                o.u32(a + 0x18 + 4 * i, o.r32(a + U_WHERE + 4 * i))
+            o.write(self.pilots[k] + 0x21, skills)
+            body = o.r32(a + 0xf8)
+            o.write(body + 0x14 * 6 + 0x12, bytes([legs[0]]))
+            o.write(body + 0x14 * 7 + 0x12, bytes([legs[1]]))
+        self.p.probe_if_answers(k, (I32 * len(v))(*v))
+
+    def queue(self, r, k):
+        """Pilot k's orders, as getTacOrderQueue reads them (16 at most in all: JumpOK's own room)."""
+        o = self.o
+        f = lambda x: struct.unpack('<i', struct.pack('<f', x))[0]  # noqa: E731
+        pilot = self.pilots[k]
+        d74 = int(r.random() < 0.5)
+        count = r.choice([0, 0, 1, 3, 14, 15, 16 - d74]) if r.random() < 0.9 else 15 - d74
+        count = min(count, 16 - d74)
+        point = lambda: [f(r.uniform(-1900, 1700)), f(r.uniform(-1700, 1900)), f(r.uniform(-20, 60))]  # noqa: E731
+        v = [d74, r.randrange(1000), *point(), r.randrange(-5, 5), r.randrange(1 << 31), count]
+        entries = []
+        for _ in range(16):
+            entries += [r.randrange(1000), *point(), r.randrange(-5, 5), r.randrange(1 << 31)]
+        v += entries
+        o.u32(pilot + 0xd74, v[0])
+        o.u32(pilot + 0x5a4, v[1])
+        for i in range(3):
+            o.u32(pilot + 0x5c8 + 4 * i, u(v[2 + i]))
+        o.u32(pilot + 0x6d4, u(v[5]))
+        o.u32(pilot + 0x6d8, u(v[6]))
+        o.write(pilot + 0xd80, bytes([count]))
+        o.u32(pilot + 0xd84, self.queues[k])
+        o.write(self.queues[k], struct.pack('<96i', *[s32(x) for x in entries]))
+        self.p.probe_if_queue(k, (I32 * len(v))(*[s32(x) for x in v]))
+
+    def world3(self, r):
+        """The map (SIDE tiles a side, 128 meters a vertex), what each side sees, the teams, homeTeam, the camera
+        window (its terrain window empty: inverseProject answers its corner), the turn, the mech lists (units and
+        the building, at random), the commanders (no strikes left), MPlayer or none, the master list; then each
+        object's answers and pilot's orders."""
+        o = self.o
+        f = lambda x: struct.unpack('<i', struct.pack('<f', x))[0]  # noqa: E731
+        self.seen3['worlds'] += 1
+        unit_scale = r.choice([1.0, 0.75])
+        w = [SIDE, f(128.0), f(1 / 128), f(float(struct.unpack('<f', struct.pack('<f', 128.0 * 0.33333334))[0])),
+             f(SIDE / 2), f(SIDE * 64.0), f(unit_scale)]
+        rows = [f(SIDE * 64.0 - i * 128.0) for i in range(SIDE)]
+        cols = [f(i * 128.0 - SIDE * 64.0) for i in range(SIDE)]
+        w += rows + cols
+        for name, bits_ in ((METERS_PER_VERTEX, w[1]), (ONE_OVER, w[2]), (METERS_PER_CELL, w[3]), (VERTS_HALF, w[4]),
+                            (METERS_HALF, w[5]), (METERS_PER_WORLD_UNIT, w[6])):
+            o.u32(name, u(bits_))
+        o.write(TILE_ROWS, struct.pack(f'<{SIDE}i', *rows))
+        o.write(TILE_COLS, struct.pack(f'<{SIDE}i', *cols))
+        tiles = [r.randrange(1 << 32) if r.random() < 0.8 else 0 for _ in range(SIDE * SIDE * 2)]
+        o.write(self.tiles, struct.pack(f'<{SIDE * SIDE * 2}I', *tiles))
+        smap = o.alloc(0x980)
+        o.u32(smap, self.tiles)
+        o.u32(smap + 4, SIDE)
+        o.u32(smap + 8, SIDE)
+        o.u32(GAME_MAP, smap)
+        w += [s32(t) for t in tiles]
+        for (flag, heap, data), at in zip(self.sight, (IS_SEEN, CLAN_SEEN)):
+            seen = [r.choice([0, 0, 0xff, 1]) for _ in range(SIDE * SIDE)]
+            o.write(data, bytes(seen))
+            o.write(heap, struct.pack('<5I', 0, data, 1, SIDE * SIDE, SIDE * SIDE))
+            o.write(flag, struct.pack('<5I', heap, SIDE, SIDE, SIDE * SIDE, SIDE * SIDE))
+            o.u32(at, flag)
+            w += seen
+        for t, team in enumerate(self.teams):
+            o.u32(team + 4, t)
+            o.u32(team + 8, u(-1 if t == 1 else 1))
+        o.u32(IS_TEAM, self.teams[0])
+        o.u32(CLAN_TEAM, self.teams[1])
+        o.u32(ALLIED_TEAM, self.teams[2])
+        home = r.choice([0, 0, 1, 2])
+        o.u32(HOME_TEAM, self.teams[home])
+        top = [f(-1e7 + r.uniform(-1800, 1600)), f(1e7 + r.uniform(-1600, 1800))]
+        scale, per_side, turn = r.choice([1, 2]), r.choice([20, 33]), r.randrange(0, 6)
+        w += [home] + top + [scale, per_side, turn]
+        o.write(self.terrain_window, bytes(0x40))
+        o.write(self.terrain_window + 0x2c, struct.pack('<2i', *top))
+        o.write(self.camera, bytes(0x200))
+        o.u32(self.camera + 0xb8, self.terrain_window)
+        o.u32(self.camera + 0xe0, scale)
+        o.u32(VISIBLE_PER_SIDE, per_side)
+        o.u32(USED_BLOCKS, u(-1))
+        o.u32(o.r32(OBJECT_LIST), self.empty_node)
+        o.u32(o.r32(OBJECT_LIST) + 4, self.empty_node)
+        o.u32(TURN, turn)
+        # (units with a pilot: its callsign is read through it)
+        members = [k for k in range(UNITS) if o.r32(self.units[k] + 0x124)] + [-1]
+        r.shuffle(members)
+        cuts = sorted(r.randrange(len(members) + 1) for _ in range(2))
+        parts = (members[:cuts[0]], members[cuts[0]:cuts[1]], members[cuts[1]:])
+        # (the Clans' list, the Inner Sphere's, and the object list's one: findObjectFromEvent's last, dead ones too)
+        for node, chosen in zip(self.mech_nodes + [self.empty_node], (c[:r.randrange(1, 12)] for c in parts)):
+            o.u32(node + 0x14, u(-1))
+            at = node + 0xc
+            for k in chosen:
+                obj = self.building if k < 0 else self.units[k]
+                o.u32(at, obj)
+                at = obj + 0x10
+            o.u32(at, 0)
+            w += [len(chosen)] + chosen
+        o.u32(CLAN_LIST, self.mech_nodes[0])
+        o.u32(IS_LIST, self.mech_nodes[1])
+        for c, cmd in enumerate(self.commanders):
+            o.write(cmd, bytes(0xa0))
+            o.u32(cmd + 4, c)
+            o.u32(COMMANDER_TABLE + 4 * c, cmd)
+        cid, cteam = r.choice([0, 1]), r.choice([0, 1])  # (the allies' id reads the next row: CallArtillery's Fatal)
+        o.u32(self.commander + 4, cid)
+        o.u32(self.commander + 8, self.teams[cteam])
+        w += [cid, cteam]
+        net = 1  # (on for some of the mouse's and the strikes' calls: net())
+        w.append(net)
+        if net:
+            mp = self.mplayer
+            o.write(mp, bytes(0x400))
+            server, field20 = int(r.random() < 0.3), r.randrange(8)
+            o.u32(mp + 4, o.alloc(0x10))
+            o.u32(mp + 0x2e8, server)
+            o.u32(mp + 0x20, field20)
+            w += [server, field20]
+            ks = list(range(UNITS))
+            r.shuffle(ks)
+            for row in range(6):
+                for i in range(12):
+                    k = ks.pop() if ks and r.random() < 0.8 else -1
+                    o.u32(mp + 0xc4 + 0x30 * row + 4 * i, self.units[k] if k >= 0 else 0)
+                    w.append(k)
+        self.network = net
+        o.u32(MPLAYER, 0)
+        master = bytes(r.randrange(256) for _ in range(MASTER_SIZE))
+        o.write(self.master, master)
+        o.u32(MASTER_LIST, self.master)
+        o.u32(self.app + 0xae0, 0)
+        o.u32(self.app + 0xb08, 0)
+        o.u32(self.app + 0xadc, 0)
+        o.u32(SELECTED_BUILDING, 0)
+        o.u32(TAC_MAP, 0)
+        self.p.probe_if_world3((I32 * len(w))(*[s32(x) for x in w]), master)
+        self.answers(r, -1)
+        for k in range(UNITS):
+            self.answers(r, k)
+            self.queue(r, k)
+
+    def orig_state3(self):
+        o, f = self.o, self.iface
+        out = [s32(o.r32(self.app + 0xb08)), s32(o.r32(self.app + 0xadc)), self.code_of(o.r32(f + 0x110)),
+               self.code_of(o.r32(SELECTED_BUILDING))]
+        tag = o.r32(f + 0x254)
+        if tag:
+            out += self.object_state(tag)
+            out += [s32(o.r32(tag + 0x494)), o.read(tag + 0x4f0, 1)[0], self.code_of(o.r32(tag + 0x4ec))]
+            out += list(struct.unpack('<16i', o.read(tag + 0x4ac, 0x40)))
+            out.append(int(self.port_sum(o.r32(tag + 0x498)) != -1))  # (its pixels: never drawn here)
+        for i in range(12):
+            t = o.r32(f + 0x254 + 4 * i)
+            out.append(s32(o.r32(t + 0x54)) if t else -2)
+        for k in range(UNITS):
+            a = self.units[k]
+            armor, body = o.r32(a + 0x10c), o.r32(a + 0xf8)
+            out += [s32(o.r32(armor + 8 * i)) for i in range(16)]
+            out += [s32(o.r32(body + 0x14 * i + 0xc)) for i in range(8)]
+            out += list(struct.unpack('<bb', o.read(a + 0x8a8, 2)))
+            inv = o.read(self.inventories[k], 16 * 0x1c)
+            for i in range(16):
+                out += list(struct.unpack('<6i', inv[0x1c * i:0x1c * i + 24]))
+            out += list(struct.unpack('<12i', o.read(self.ammo[k], 48)))
+            out += list(struct.unpack('<i', o.read(self.pilots[k] + 0x21, 4)))
+        icon = o.r32(f + 0x250)
+        node = o.r32(icon + 0x4ac) if icon else 0
+        while node:
+            out.append(self.code_of(o.r32(node)))
+            node = o.r32(node + 4)
+        return out
+
+    def compare3(self, what):
+        a = self.orig_state3()
+        out = (I32 * 20000)()
+        b = list(out[:self.p.probe_if_state3(out)])
+        if a != b:
+            diffs = [f'#{k}: port {b[k]} original {a[k]}' for k in range(min(len(a), len(b))) if a[k] != b[k]]
+            fail(f'{what}: part 3\'s state: {"; ".join(diffs[:8]) or f"lengths {len(b)} / {len(a)}"}')
+
+    def aim(self, r, x, y):
+        """A point in the box of one of the objects findObjectFromEvent searches (the enemies' list), or (x, y)."""
+        o = self.o
+        found = []
+        for node in (self.mech_nodes[1 if s32(o.r32(o.r32(HOME_TEAM) + 8)) == -1 else 0], self.empty_node):
+            at = o.r32(node + 0xc)
+            while at:
+                found.append(at)
+                at = o.r32(at + 0x10)
+        if not found:
+            return x, y
+        box = struct.unpack('<4f', o.read(o.r32(r.choice(found) + U_APP) + 0x28, 16))
+        return r.randint(int(box[0]), int(box[2])), r.randint(int(box[1]), int(box[3]))
+
+    def near(self, r, k):
+        """A point within unit k's jump range or so of its position or its pilot's last order (on the map)."""
+        o = self.o
+        pilot = self.pilots[k]
+        n = int(o.r32(pilot + 0xd74) != 0) + o.read(pilot + 0xd80, 1)[0]
+        at = self.units[k] + 0x18
+        if n and r.random() < 0.7:
+            at = self.queues[k] + 0x18 * (n - 1 - int(o.r32(pilot + 0xd74) != 0)) + 4 if n > 1 or not o.r32(
+                pilot + 0xd74) else pilot + 0x5c8
+        x, y, z = struct.unpack('<3f', o.read(at, 12))
+        reach = struct.unpack('<f', o.read(self.units[k] + U_JUMP_RANGE, 4))[0] * r.choice([0.5, 0.9, 1.1, 2.0])
+        reach = min(reach, 1500)
+        x = min(max(x + r.uniform(-reach, reach) * 0.7, -1900), 1700)
+        y = min(max(y + r.uniform(-reach, reach) * 0.7, -1700), 1900)
+        return x, y, z
+
+    def select_one(self, r, name):
+        """One unit chosen (the interface's selection): for refitCheck a vehicle that can refit, for getFixedCheck the
+        unit nearest the building."""
+        o = self.o
+        live = [k for k in range(UNITS) if self.exists[k]]
+        if name == 'refitCheck':
+            fit = [k for k in live if o.r32(self.units[k] + 4) == 3]
+            k = r.choice(fit or live)
+            o.u32(self.units[k] + U_REFIT_POINTS, u(struct.unpack('<i', struct.pack('<f', 40.0))[0]))
+            self.p.probe_if_refit(k, 40.0, o.r32(self.units[k] + U_REFIT))
+        elif name == 'jump':
+            k = r.choice([k for k in live if o.r32(self.units[k] + 0x124)] or live)
+        else:
+            bx, by = struct.unpack('<2f', o.read(self.building + 0x18, 8))
+            k = min(live, key=lambda i: sum((a - b) ** 2 for a, b in zip(
+                struct.unpack('<2f', o.read(self.units[i] + 0x18, 8)), (bx, by))))
+            o.u32(self.units[k] + U_REFIT, 1)
+            o.u32(self.building + U_REFIT_POINTS, u(struct.unpack('<i', struct.pack('<f', 25.0))[0]))
+            ux, uy = struct.unpack('<2f', o.read(self.units[k] + 0x18, 8))
+            spot = [ux + r.uniform(-1, 1) * r.choice([60, 60, 140]), uy + r.uniform(-1, 1) * r.choice([60, 60, 140])]
+            align = s32(o.r32(o.r32(HOME_TEAM) + 8)) if r.random() < 0.8 else r.choice([1, -1])
+            bay = int(o.r32(self.units[k] + 4) == 2) if r.random() < 0.8 else r.choice([0, 1])
+            o.write(self.building + 0x18, struct.pack('<2f', *spot))
+            o.write(self.building + U_WHERE, struct.pack('<2f', *spot))
+            o.u32(self.building + U_ALIGN, u(align))
+            o.u32(self.building + 0x130, bay)
+            self.p.probe_if_place(spot[0], spot[1], align, bay)
+            self.p.probe_if_refit(k, struct.unpack('<f', o.read(self.units[k] + U_REFIT_POINTS, 4))[0], 1)
+            self.p.probe_if_refit(-1, 25.0, 0)
+        self.check('select', 'select', 0, 0x200 + k, 1)
+        return k
+
+    def heal_ok(self):
+        """No live unit on the bar whose legs calcLegStatus would tell its pilot about (the pilot's alarms and radio are
+        other stories'), nor a pilotless one it would call through 0 (the port's FIX (A))."""
+        o, bar = self.o, self.bar()
+        for i in range(s32(o.r32(bar + 0x4f4 + 4))):
+            unit = o.r32(o.r32(bar + 0x4b4 + 4 * i) + 0x4b0)
+            if not unit or o.r32(unit + U_DISABLED) or o.r32(unit + 4) != 2:
+                continue
+            body = o.r32(unit + 0xf8)
+            left, right = o.read(body + 0x14 * 6 + 0x12, 1)[0], o.read(body + 0x14 * 7 + 0x12, 1)[0]
+            if (left == 2 or right == 2) and (o.r32(unit + 0x124) or (left, right) != (2, 2)):
+                if not (right == 2 and left != 2 and s32(o.read(unit + 0x8a8, 1)[0]) == 2):
+                    return False
+        return True
+
+    def part3(self, r, w, num, part):
+        """One of MC1-215's calls; False when none fits."""
+        o = self.o
+        f = lambda x: struct.unpack('<i', struct.pack('<f', x))[0]  # noqa: E731
+        k = r.random()
+        if k < 0.04:
+            self.world3(r)
+            return True
+        objects = [0, 1] + [0x200 + i for i in range(UNITS) if self.exists[i]]
+        if k < 0.14:
+            self.check(w, 'setCursorOffset', f(r.uniform(-100, 700)), f(r.uniform(-100, 500)))
+        elif k < 0.22:
+            name = r.choice(['refitCheck', 'getFixedCheck'])
+            if r.random() < 0.6:
+                self.select_one(r, name)
+            self.check(w, name, 1 if name == 'getFixedCheck' and r.random() < 0.7 else r.choice(objects))
+        elif k < 0.34:
+            if not self.selection_real():
+                return False  # (a chosen part with no object: the original asks it through 0)
+            self.seen3['jumps'] += 1
+            x, y, z = STRIKE_POINTS[r.randrange(4)] if r.random() < 0.3 else (
+                r.uniform(-1900, 1700), r.uniform(-1700, 1900), r.uniform(-20, 60))
+            queued = r.choice([0, 1])
+            pick = r.random()
+            if pick < 0.45:
+                k = self.select_one(r, 'jump')
+                x, y, z = self.near(r, k)
+            elif pick < 0.85 and o.r32(self.iface + 0x2c):
+                self.check(w, 'select', 0, 0, 0)
+                ones = [g for g in range(4) if self.counts[g] == 1]
+                g = r.choice(ones) if ones and r.random() < 0.7 else r.randrange(4)
+                for i in range(4):
+                    self.check(w, 'lanceWhole', i, 1)  # (setUnit's, another story's)
+                self.check(w, 'SelectLance', g)
+                self.check(w, 'select', 0, 0, 0)  # (the lance's units chosen too: left to its own loop)
+                if self.counts[g]:
+                    x, y, z = self.near(r, 4 * g + r.randrange(self.counts[g]))
+                queued = 0
+            target = r.choice(objects)
+            self.check(w, 'JumpOK', f(x), f(y), f(z), (target & 0xffff) | queued << 16)
+        elif k < 0.40:
+            if not self.heal_ok():
+                self.seen3['heal_skips'] += 1
+                return False
+            self.seen3['heals'] += 1
+            self.check(w, r.choice(['HealAll', 'DeadEye', 'Test3']))
+        elif k < 0.44:
+            name = 'HideTags' if r.random() < 0.8 else 'AddSalvageIcon'  # (WhackTags: the round's last call)
+            if name == 'AddSalvageIcon' and not o.r32(self.iface + 0x250):
+                return False  # (no salvage icon: both reach its list through 0)
+            self.check(w, name, r.choice(objects))
+        elif k < 0.85:
+            if not self.selection_real():
+                return False
+            order = r.choice([0, 0, 3, 9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf, 0x10, 0x11, 0x13, 0x17, 0x1a, 0x1e, 0x1f, 0x33,
+                              0x4a])
+            jump = int(r.random() < 0.25)
+            if jump:
+                order = r.choice([0x11, 0x11, 3, order])
+                if r.random() < 0.6:
+                    self.select_one(r, 'jump')
+            over = 0 if r.random() < 0.75 or not num else 1 + r.randrange(num)
+            if over and order == 0x11:
+                order = 0x10  # (a button has no camera: the original projects through 0, the port's FIX (A))
+            self.seen3['mouse'] += 1
+            self.seen3['camera'] += over == 0
+            self.net(r.random() < 0.5)
+            x, y = r.randrange(-5, 650), r.randrange(-5, 490)
+            if not over and r.random() < 0.8:
+                x, y = self.aim(r, x, y)
+            self.check(w, 'UpdateMouseState', x, y, over, order | jump << 8)
+            self.net(False)
+        else:
+            mp = r.random() < 0.6
+            d = r.choice([0, 1, 2]) | r.randrange(0, 20) << 2
+            if mp and d & 3 == 2:
+                return False  # (a Clan strike in a network game: the original's Fatal)
+            self.seen3['strikes'] += 1
+            self.net(mp)
+            self.check(w, 'CallStrike', r.choice(STRIKE_TYPES), r.choice(objects), r.choice([-1, 0, 1, 2, 3]), d)
+            self.net(False)
+        self.compare3(w)
+        return True
 
     # --- a round
     def write_fit(self, r):
@@ -722,6 +1308,7 @@ class Iface(Gui):
         self.check(what, 'InitLances')
         # (the mission's parser, as StartScenario makes it: without one the original calls it through 0)
         self.check(what, 'parser', 1)
+        self.world3(r)
         # (a button for a part with no object draws through 0 in the original: AddMech is given the world's parts)
         parts = [0x200 + k for k in range(UNITS) if self.exists[k]]
         r.shuffle(parts)
@@ -739,6 +1326,8 @@ class Iface(Gui):
             lances_up = all(o.r32(bar + 0x4e4 + 4 * k) for k in range(4))
             pick = r.random()
             any_part = r.choice(made + [0x2ff, 0x200 + r.randrange(UNITS)]) if made else 0x2ff
+            if r.random() < 0.3 and self.part3(r, w, num, any_part):
+                continue
             if r.random() < 0.45 and self.part2(r, w, num, any_part):
                 continue
             if pick < 0.22 and parts:
@@ -806,13 +1395,15 @@ class Iface(Gui):
             self.seen['frames'] += 1
             self.check(f'{what} last dance', 'DancingButtons')
         self.check(what, 'cleanUp', 0)
+        self.check(what, 'WhackTags')  # (the tags' pictures go: drawn after, the original wipes through 0)
+        self.compare3(what)
         o.call(IF_DESTROY, ecx=self.iface)
         p.probe_if_destroy()
         o.u32(self.iface + 0x30, 0)
 
 
 def main():
-    rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 30
+    rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 60
     r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 190)
     with tempfile.TemporaryDirectory(prefix='mcg-iface-', dir=os.environ.get('MCG_TEST_TMP')) as folder:
         t = Iface(folder)
@@ -830,7 +1421,7 @@ def main():
                  f'past twelve, {s["reserve"]} in reserve); {s["orders"]} orders and {s["unit events"]} events to the '
                  f'units; MC1-214\'s calls: '
                  + ', '.join(f'{k} {v}' for k, v in t.by_op.items() if OPS.index(k) >= OPS.index('SelectMech'))
-                 + ', against the original')
+                 + '; MC1-215\'s: ' + ', '.join(f'{k} {v}' for k, v in t.seen3.items()) + ', against the original')
 
 
 if __name__ == '__main__':

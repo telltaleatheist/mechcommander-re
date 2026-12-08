@@ -50,9 +50,6 @@ void playSample(uint32_t sample) {
   soundSystem->playDigitalSample(sample, 1, nullptr, 0, 0);
 }
 
-int16_t interfaceWord(int32_t offset) {  // theInterface +0xac, +0xae
-  return offset == 0xac ? events.theInterface->tacScrollSpeed : events.theInterface->scrollStart;
-}
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x00745b00 ?AddSalvage@TacticalMap@@QAEHPAVGameObject@@@Z (TacticalMap::AddSalvage)
@@ -345,7 +342,7 @@ void TacticalMap::setScrollMapPosition(int32_t x, int32_t y) {
   const int32_t oldX = scrollX;
   const int32_t oldY = scrollY;
   scrollY = y;
-  const int32_t step = interfaceWord(0xac);
+  const int32_t step = events.theInterface->tacScrollSpeed;
   scrollX = x;
   const int32_t stepX = x > oldX ? -step : step;
   const int32_t stepY = y > oldY ? -step : step;
@@ -470,7 +467,7 @@ void TacticalMap::activateArtillery(int32_t index, int32_t on) {
 namespace {
 // The four scroll buttons' callbacks share one body: 0x73edf0, 0x73eed0, 0x73efb0 and 0x73f090.
 void tacticalScrollButton(aObject* object, aEvent* event, int32_t dx, int32_t dy) {
-  const int32_t edgeWait = interfaceWord(0xae);
+  const int32_t edgeWait = events.theInterface->scrollStart;
   switch (event->type) {
     case 1:  // EVENT_LEFT_DOWN
       application->AddTimer(object, 4, edgeWait, 0, 0, 0);
@@ -484,7 +481,7 @@ void tacticalScrollButton(aObject* object, aEvent* event, int32_t dx, int32_t dy
       Terrain::terrainTacticalMap->scrollMap(dx, dy);
       if (event->wParam == 4) {
         application->RemoveTimer(object, 4);
-        application->AddTimer(object, 5, int32_t(interfaceWord(0xae)) / 5, 0, 0, 0);
+        application->AddTimer(object, 5, int32_t(events.theInterface->scrollStart) / 5, 0, 0, 0);
       }
       break;
     default:
@@ -494,13 +491,13 @@ void tacticalScrollButton(aObject* object, aEvent* event, int32_t dx, int32_t dy
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x0073edf0 ?TMCUp@@YAXPAVaObject@@PAVaEvent@@@Z (TMCUp)
-void TMCUp(aObject* object, aEvent* event) { tacticalScrollButton(object, event, 0, -interfaceWord(0xac)); }
+void TMCUp(aObject* object, aEvent* event) { tacticalScrollButton(object, event, 0, -events.theInterface->tacScrollSpeed); }
 // MCX.EXE 2.99.7.2601 @ 0x0073eed0 ?TMCLeft@@YAXPAVaObject@@PAVaEvent@@@Z (TMCLeft)
-void TMCLeft(aObject* object, aEvent* event) { tacticalScrollButton(object, event, interfaceWord(0xac), 0); }
+void TMCLeft(aObject* object, aEvent* event) { tacticalScrollButton(object, event, events.theInterface->tacScrollSpeed, 0); }
 // MCX.EXE 2.99.7.2601 @ 0x0073efb0 ?TMCDown@@YAXPAVaObject@@PAVaEvent@@@Z (TMCDown)
-void TMCDown(aObject* object, aEvent* event) { tacticalScrollButton(object, event, 0, interfaceWord(0xac)); }
+void TMCDown(aObject* object, aEvent* event) { tacticalScrollButton(object, event, 0, events.theInterface->tacScrollSpeed); }
 // MCX.EXE 2.99.7.2601 @ 0x0073f090 ?TMCRight@@YAXPAVaObject@@PAVaEvent@@@Z (TMCRight)
-void TMCRight(aObject* object, aEvent* event) { tacticalScrollButton(object, event, -interfaceWord(0xac), 0); }
+void TMCRight(aObject* object, aEvent* event) { tacticalScrollButton(object, event, -events.theInterface->tacScrollSpeed, 0); }
 
 namespace {
 // The eye's position on the map after a zoom (TMCZoomIn 0x73f1ef, TMCZoomOut 0x73f443).
@@ -573,9 +570,6 @@ void TMCZoomOut() {
 }
 
 namespace {
-int32_t& interfaceInt(int32_t offset) {  // theInterface +0xa0, +0x18
-  return offset == 0xa0 ? events.theInterface->order : events.theInterface->field18;
-}
 
 void setPilotIcon(int32_t partId) {  // theInterface +0x30, its aBaseBar +0xc (0x7401c4)
   events.theInterface->mechBar->pressedId = partId;
@@ -752,7 +746,7 @@ void TacticalMap::SetDataDisplayMode(int8_t mode, int32_t quiet) {
 void TacticalMap::updateOrderPalette() {
   if (events.theInterface == nullptr) return;
   auto button = [&](int32_t i) { return static_cast<ToolPalButton*>(palButtons[i]); };
-  const int32_t picked = interfaceInt(0xa0);
+  const int32_t picked = events.theInterface->order;
   if (picked != 0) {
     for (int32_t i = 0; i < 8; ++i) {
       ToolPalButton* const b = button(i);
@@ -774,8 +768,8 @@ void TacticalMap::updateOrderPalette() {
       ToolPalButton* const b = button(i);
       if (b->pushed != 0) {
         b->pushed = 0;
-        interfaceInt(0xa0) = 0;
-        interfaceInt(0x18) = 0;
+        events.theInterface->order = 0;
+        events.theInterface->field18 = 0;
       }
       if (b->disabled == 0) {
         b->disabled = -1;

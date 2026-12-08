@@ -1,4 +1,4 @@
-// The interface's part 1 (docs/iface.md, MC1-190) where the original reads or writes past its data or through
+// The interface (docs/iface.md, MC1-190, MC1-214, MC1-215) where the original reads or writes past its data or through
 // address 0: the port's guards (FIX (A), docs/fixes.md), which the differential test keeps clear of; and a mission's
 // StartScenario and EndScenario, which it leaves out. Under the address sanitizer, a read or write past our memory
 // fails the run.
@@ -31,6 +31,10 @@
 #include "Object/mover.h"
 #include "Object/objevnt.h"
 #include "Object/objtype.h"
+#include "Object/team.h"
+#include "Object/warrior.h"
+#include "Camera/camera.h"
+#include "ai/move.h"
 
 namespace {
 
@@ -41,8 +45,10 @@ int32_t orders = 0;
 struct Unit : Mover {
   ObjectType kind;
   int32_t jump = 0;
+  float range = 0;
   ObjectType* getObjectType() override { return &kind; }
   int32_t canJump() override { return jump; }
+  float getJumpRange(int32_t*, int32_t*) override { return range; }
   const char* getIfaceName() override { return nullptr; }
   int32_t handleEvent(ObjectEvent*) override { return 0; }
   int32_t handleTacticalOrder(TacticalOrder order, int32_t, int32_t) override {
@@ -296,7 +302,7 @@ TEST(iface_start_and_end_scenario) {
   map->videoWindow = nullptr;
   EXPECT(in->StartScenario() == 0);
   EXPECT(in->parser != nullptr && scrollCallback != nullptr && in->mechBar->lances[3] != nullptr);
-  EXPECT(in->order == 0 && in->field10c == -1);
+  EXPECT(in->order == 0 && in->mouseClass == -1);
   in->EndScenario();
   EXPECT(in->parser == nullptr && scrollCallback == nullptr && in->mechBar->numButtons == 0);
   EXPECT(in->numReserve == 0 && in->reserve[0] == nullptr && in->mechBar->lances[0] == nullptr);
@@ -462,4 +468,176 @@ TEST(iface_never_called) {
   aEvent event{};
   SelBoxEvent(&salvage, &event);
   salvage.destroy();
+}
+
+namespace {
+// A window with a camera (the game's camera window's GetCamera, vtable +0x100).
+struct CameraWindow : aObject {
+  Camera* cam = nullptr;
+  Camera* GetCamera() override { return cam; }
+};
+
+// A map of one tile, every cell passable, for JumpOK's and the jump cursor's cellPassable; the globals put back.
+struct OneTileMap {
+  ScenarioMap* saved = GameMap;
+  alignas(ScenarioMap) unsigned char store[sizeof(ScenarioMap)];
+  MapTile tile{0xffffffffu, 0xffffffffu};
+  OneTileMap() {
+    auto* map = ::new (store) ScenarioMap;
+    map->map = &tile;
+    map->height = map->width = 1;
+    GameMap = map;
+  }
+  ~OneTileMap() {
+    reinterpret_cast<ScenarioMap*>(store)->map = nullptr;
+    reinterpret_cast<ScenarioMap*>(store)->~ScenarioMap();
+    GameMap = saved;
+  }
+};
+}  // namespace
+
+// MC1-215's calls with no interface: interfaceHideTags (0x6d2ba0) and interfaceCallStrike (0x6d2990), as the camera,
+// the mission and the scripts call them, the mouse's callback (0x6c88a0) and the cheats HealAll (0x6c88c0), DeadEye
+// (0x6c8a20) and Test3 (0x6c8ac0): nothing runs (the original reads theInterface through address 0; FIX (A),
+// docs/fixes.md: theInterface, HealAll). The observers see the calls.
+TEST(iface_part3_without_an_interface) {
+  World w;
+  events.theInterface = nullptr;
+  static int32_t seen = 0, strikes = 0;
+  seen = strikes = 0;
+  interfaceHooks.called = [](uint32_t, int32_t, int32_t, int32_t, int32_t) { seen++; };
+  interfaceHooks.strikeCalled = [](int32_t, vector_3d*, GameObject*, int32_t, int32_t, float) { strikes++; };
+  interfaceHideTags();
+  interfaceCallStrike(0xf8, nullptr, nullptr, 0, 0, 0.0f);
+  const int32_t turn = events.turn;
+  events.turn = 5;
+  UpdateMouseStateCallback();
+  events.turn = turn;
+  HealAll();
+  DeadEye();
+  Test3();
+  EXPECT(seen == 3 && strikes == 1);
+}
+
+// An interface made and not initialized (no floating tags, no bar): HideTags (0x6d2ba0) and WhackTags (0x6d2bd0) skip
+// the tags it has none of (the original calls each through address 0; FIX (A), docs/fixes.md: InterfaceObject::
+// HideTags), the cheats find no bar (FIX (A), docs/fixes.md: HealAll).
+TEST(iface_part3_before_init) {
+  World w;
+  auto* in = new InterfaceObject;
+  events.theInterface = in;
+  in->HideTags();
+  in->WhackTags();
+  HealAll();
+  DeadEye();
+  Test3();
+  EXPECT(in->mechBar == nullptr && in->tags[0] == nullptr);
+  events.theInterface = nullptr;
+  delete in;
+}
+
+// UpdateMouseState (0x6d0eb0) with an event over no object (the original reads its +0x58 through address 0), over a
+// button with the jump order and a unit chosen (the button has no camera: the original projects through address 0),
+// with no tactical map (the original updates its palette through address 0): FIX (A), docs/fixes.md: InterfaceObject::
+// UpdateMouseState. Then over a camera window in jump mode with a part chosen that has no object (the original asks
+// it through address 0): the jump cursor over open ground.
+TEST(iface_mouse_guards) {
+  World w;
+  OneTileMap map;
+  InterfaceObject* in = w.iface();
+  Terrain::terrainTacticalMap = nullptr;
+  aEvent event{};
+  in->UpdateMouseState(&event);
+  EXPECT(in->cursorBase == 0 && in->mouseClass == -1);
+  Unit* unit = w.unit(0);
+  EXPECT(in->AddMech(0x200, 0, 1, 1) == 0);
+  in->SelectMech(0x200);
+  event.object = in->mechBar->GetButtonFromIndex(0);
+  in->order = 0x11;
+  in->UpdateMouseState(&event);
+  EXPECT(in->mouseClass == 0 && in->mouseObject == unit);
+  // The camera window: an empty terrain window (inverseProject answers its corner), no objects found.
+  Team team;
+  team.alignment = 1;
+  Team* savedHome = homeTeam;
+  homeTeam = &team;
+  ObjectQueueNode lists[3] = {ObjectQueueNode("clan"), ObjectQueueNode("is"), ObjectQueueNode("none")};
+  ObjectQueueNode* savedLists[2] = {clanMechList, innerSphereMechList};
+  clanMechList = &lists[0];
+  innerSphereMechList = &lists[1];
+  objectList->head = objectList->tail = &lists[2];
+  const int32_t savedUsed = usedBlockList[0];
+  usedBlockList[0] = -1;
+  const int32_t savedPerSide = Terrain::visibleVerticesPerSide;
+  Terrain::visibleVerticesPerSide = 20;
+  alignas(TerrainWindow) unsigned char windowStore[sizeof(TerrainWindow)];
+  auto* terrain = ::new (windowStore) TerrainWindow;
+  Camera camera;
+  camera.terrainWindow = terrain;
+  auto* view = new CameraWindow;
+  view->cam = &camera;
+  auto savedCamera = objectQueueHooks.eventCamera;
+  objectQueueHooks.eventCamera = [](aObject* window) { return window->GetCamera(); };
+  in->selected[1] = 0x2f0;
+  in->numSelected = 2;
+  in->jumpMode = 1;
+  event.object = view;
+  event.x = 40, event.y = 30;
+  in->UpdateMouseState(&event);
+  EXPECT(in->mouseClass == 7 && in->mouseObject == nullptr && in->jumpCursor == 2 && in->order == 0x11);
+  objectQueueHooks.eventCamera = savedCamera;
+  delete view;
+  Terrain::visibleVerticesPerSide = savedPerSide;
+  usedBlockList[0] = savedUsed;
+  objectList->head = objectList->tail = nullptr;
+  clanMechList = savedLists[0];
+  innerSphereMechList = savedLists[1];
+  homeTeam = savedHome;
+}
+
+// JumpOK (0x6d2c60) with a chosen part that has no object, a lance with an empty place (both asked through address 0
+// in the original) and a pilot with its whole queue of 128 orders (the original's room holds 16): FIX (A),
+// docs/fixes.md: InterfaceObject::JumpOK. Every order lies at the spot: in range.
+TEST(iface_jump_ok_guards) {
+  World w;
+  OneTileMap map;
+  InterfaceObject* in = w.iface();
+  alignas(MechWarrior) static unsigned char pilotStore[sizeof(MechWarrior)];
+  auto* pilot = ::new (pilotStore) MechWarrior;
+  static QueuedTacOrder queue[0x7f];
+  pilot->fieldd74 = 1;
+  pilot->fieldd80[0] = 0x7f;
+  pilot->queuedOrders = queue;
+  Unit* unit = w.unit(1);
+  unit->pilot = pilot;
+  unit->range = 10.0f;
+  in->selected[0] = 0x2f0;
+  in->selected[1] = 0x201;
+  in->numSelected = 2;
+  w.groups[0].movers[1] = unit;
+  w.groups[0].numMovers = 2;
+  in->selectedLances[0] = &w.groups[0];
+  in->numSelectedLances = 1;
+  EXPECT(in->JumpOK(vector_3d{0, 0, 0}, nullptr, 1) == 1);
+  queue[0x7e].firstWayPoint = vector_3d{50.0f, 0, 0};
+  EXPECT(in->JumpOK(vector_3d{0, 0, 0}, nullptr, 1) == 0);
+  unit->pilot = nullptr;
+  w.groups[0].numMovers = 0;
+}
+
+// CallStrike (0x6d2990) on the table's last row (0x204) for team ids 2 and 3: past the table (FIX (A), docs/fixes.md:
+// InterfaceObject::CallStrike), slopeTest's first word (a bad strike type: CallArtillery's Fatal), then kind 0.
+TEST(iface_strike_past_the_table) {
+  World w;
+  InterfaceObject* in = w.iface();
+  Team team;
+  Team* saved = innerSphereTeam;
+  innerSphereTeam = &team;
+  vector_3d at{};
+  team.id = 2;
+  in->CallStrike(0x204, &at, nullptr, 0, 0, 1.0f);
+  EXPECT(asserts.find("Bad StrikeType") != std::string::npos);
+  team.id = 3;
+  in->CallStrike(0x204, &at, nullptr, 0, 0, 1.0f);
+  innerSphereTeam = saved;
 }

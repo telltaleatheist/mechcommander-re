@@ -556,7 +556,7 @@ unset; the tests set them to record.
 | `groupMovers`, `groupStatusCount` | `CommanderTable` (0x007dd090) and `Commander::getGroup`, `MoverGroup::getMovers`, `MoverGroup::statusCount` (0x00667980) | the commanders' groups (not cut yet); `NumCommanders` and the strikes are the real commanders' (MC1-85) |
 | `moverGroupMovers`, `pilotStatus` | a mover's group (+0x188) and its `getMovers`; `MechWarrior`'s status (+0x34) | the movers (not cut yet); the pilots (not cut yet) |
 | `fireRangeWord`, `createScenarioObject`, the seven objective hooks | `Scenario`'s +0x280, `createScenarioObject` (0x007379d0), `setObjectiveTimer` to `setObjectivePos` (0x00737dc0 to 0x00737fb0) | the scenario (the objective functions are `Scenario`'s, `docs/scenario.md`; the built-ins still call the hooks) |
-| `activateMech`, `callStrike` | `InterfaceObject::ActivateMech` (0x006d05a0), `CallStrike` (0x006d2990) | the in-mission interface (MC1-16, not cut yet) |
+| `activateMech` | `InterfaceObject::ActivateMech` (0x006d05a0) | the in-mission interface (`CallStrike` is real since MC1-215) |
 | `playABLDigitalMusic`, `stopABLMusic`, `playABLSFX`, `playABLVideo`, `playBettySample` | `soundSystem`'s (0x0073af60 to 0x0073b000, 0x0073a5d0) | real already |
 | `addTimer`, `removeTimer` | `aSystem::AddTimer` (0x00615530), `RemoveTimer` (0x006155f0) | real already |
 | `terrainElevation`, `markRadiusSeen` | `Terrain::getTerrainElevation` (0x0073c340), `markRadiusSeen` (0x0073c600) | real already |

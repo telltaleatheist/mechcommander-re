@@ -745,7 +745,7 @@ void Mission::StartScenario(char* name) {
     interfaceUpdateCallback = newCallback();
     if (interfaceUpdateCallback == nullptr) Fatal(0, " No RAM for interface Callback", nullptr);
   }
-  interfaceUpdateCallback->setExec(missionHooks.updateMouseState);  // UpdateMouseStateCallback 0x6c88a0
+  interfaceUpdateCallback->setExec(UpdateMouseStateCallback);  // 0x6c88a0
   application->addCallback(interfaceUpdateCallback);
 }
 
@@ -1556,7 +1556,7 @@ int32_t MissionResultsScreen::activate() {
   application->removeCallback(interfaceUpdateCallback);  // 0x614840
   freeCallback(interfaceUpdateCallback);                 // 0x6157e0, 0x6157a0
   interfaceUpdateCallback = nullptr;
-  if (cameraHooks.hideTags) cameraHooks.hideTags();  // 0x72e85b
+  interfaceHideTags();  // 0x72e85b
   application->removeCallback(scenarioCallback);
   freeCallback(scenarioCallback);
   scenarioCallback = nullptr;

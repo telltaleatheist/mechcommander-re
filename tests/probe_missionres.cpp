@@ -284,10 +284,26 @@ PROBE void probe_res_pilots(int32_t count, const int32_t* rows) {
   }
 }
 
+// The test's icon: the original side's is an aObject (its vtable), so its virtuals are aObject's here too.
+struct ResIcon : FriendlyMechIcon {
+  ~ResIcon() override { aObject::destroy(); }
+  int32_t init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name = nullptr) override {
+    return aObject::init(x, y, w, h, name);
+  }
+  void destroy() override { aObject::destroy(); }
+  void enter() override { aObject::enter(); }
+  void leave() override { aObject::leave(); }
+  void draw() override { aObject::draw(); }
+  void display() override { aObject::display(); }
+  void drawBox(uint8_t color, int32_t left, int32_t top, int32_t right, int32_t bottom) override {
+    aObject::drawBox(color, left, top, right, bottom);
+  }
+};
+
 // An icon the interface would give for a mover id: an aObject with a port of its own and a picture port.
 PROBE void probe_res_icon(int32_t id, int32_t w, int32_t h, const uint8_t* pixels, const char* picture) {
   // (0x540 bytes on guiHeap, as the test's original side makes it)
-  auto* icon = ::new (aObject::newBlock(sizeof(FriendlyMechIcon), 0x540)) FriendlyMechIcon;
+  auto* icon = ::new (aObject::newBlock(sizeof(ResIcon), 0x540)) ResIcon;
   icon->init(0, 0, w, h, nullptr);
   icon->partId = id;
   if (pixels && icon->portValue && icon->portValue->bits()) std::memcpy(icon->portValue->bits(), pixels, size_t(w) * size_t(h));
@@ -389,7 +405,9 @@ PROBE int32_t probe_res_make_init(int32_t addChild) {
   mrInterface();
   missionResultsHooks.leaveSession = [](void*) { mrHookLog.push_back(4); };
   missionResultsHooks.playerFromNumber = [](int32_t n) -> void* { return n >= 0 && n < 16 ? mrPlayers[n] : nullptr; };
-  cameraHooks.hideTags = [] { mrHookLog.push_back(2); };
+  interfaceHooks.called = [](uint32_t address, int32_t, int32_t, int32_t, int32_t) {
+    if (address == 0x6d2ba0) mrHookLog.push_back(2);
+  };
   mrSounds.clear();
   mrHookLog.clear();
   mrScreen = new MissionResultsScreen;

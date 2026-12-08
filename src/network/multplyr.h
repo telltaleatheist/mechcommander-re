@@ -2,6 +2,8 @@
 // network\multplyr: the original's L:\mcx\network\multplyr.cpp.
 #include <cstdint>
 
+#include "Lib/cvmath.h"
+
 class FIDPMessage;
 class GameObject;
 class WeaponHitChunk;
@@ -21,6 +23,7 @@ class MultiPlayer {
   void* sessionManager = nullptr;                // +0x04 the SessionManager (0x72f7b0)
   uint8_t* messageBuffer = nullptr;               // +0x08 (0x6067dc)
   int32_t teamTarget = 0;                         // +0x18 where a team chat goes (0x618358)
+  uint32_t field20 = 0;                           // +0x20 (CallStrike 0x6d2b05)
   int32_t numMovers = 0;                          // +0x2c the movers on the roster (0x662d55, 0x6643ec, 0x685584)
   GameObject* roster[24] = {};                    // +0x64 the movers by roster index (0x609101, 0x6059cc)
   GameObject* commanders[NUM_NET_COMMANDERS][12] = {};  // +0xc4 each commander's movers (0x6c5fd9, 0x6c6014)
@@ -52,6 +55,10 @@ struct MultiPlayerHooks {
   // stands for SessionManager::SendMessageToServerGuaranteed 0x007541b0 (MC1-171)
   void (*sendMessageToServerGuaranteed)(void* sessionManager, void* message, uint32_t size) = nullptr;
   uint32_t (*localPlayerId)(void* sessionManager) = nullptr;  // stands for SessionManager +0xc8, then its +0x184 (MC1-171)
+  // stands for SessionManager::GetPlayerNumber 0x00754f20 (MC1-171): the player's record, its name at +4
+  const char* (*getPlayerNumber)(void* sessionManager, int32_t player) = nullptr;
+  // stands for MultiPlayer::sendPlayerArtillery 0x006076b0 (MC1-171)
+  void (*sendPlayerArtillery)(uint32_t player, int32_t kind, vector_3d position, int32_t seconds) = nullptr;
 };
 extern MultiPlayerHooks multiPlayerHooks;
 

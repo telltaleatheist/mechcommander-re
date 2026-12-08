@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "Lib/cvmath.h"
 #include "gui/aobject.h"
 
 class GameObject;
@@ -17,12 +18,13 @@ class FriendlyMechIcon;
 class LanceIcon;
 struct aEvent;
 
-// What the interface calls of the functions MC1-215 ports. Unset: nothing happens.
 struct InterfaceHooks {
-  void (*hideTags)() = nullptr;  // stands for InterfaceObject::HideTags 0x006d2ba0 (MC1-215)
   // FIX (A): docs/fixes.md (InterfaceHooks::called): watches each call the game makes of the interface (the method's
   // address and its arguments), before it runs; returns nothing and changes nothing. For the tests.
   void (*called)(uint32_t address, int32_t a, int32_t b, int32_t c, int32_t d) = nullptr;
+  // FIX (A): docs/fixes.md (InterfaceHooks::called): CallStrike's (0x006d2990) arguments, as called.
+  void (*strikeCalled)(int32_t strikeType, vector_3d* position, GameObject* target, int32_t commanderStrike,
+                       int32_t clanStrike, float time) = nullptr;
 };
 extern InterfaceHooks interfaceHooks;
 
@@ -283,7 +285,30 @@ class InterfaceObject {
   void setUnit(int32_t lance, int32_t count, GameObject** movers, int32_t point);
   // MCX.EXE 2.99.7.2601 @ 0x006d3180 ?setPoint@InterfaceObject@@QAEXJH@Z (InterfaceObject::setPoint)
   void setPoint(int32_t partId, int32_t on);
+  // MCX.EXE 2.99.7.2601 @ 0x006d0eb0 ?UpdateMouseState@InterfaceObject@@QAEXPAVaEvent@@@Z (InterfaceObject::UpdateMouseState)
+  void UpdateMouseState(aEvent* event);
+  // MCX.EXE 2.99.7.2601 @ 0x006d2990 ?CallStrike@InterfaceObject@@QAEXHPAVvector_3d@@PAVGameObject@@HHM@Z (InterfaceObject::CallStrike)
+  void CallStrike(int32_t strikeType, vector_3d* position, GameObject* target, int32_t commanderStrike,
+                  int32_t clanStrike, float time);
+  // MCX.EXE 2.99.7.2601 @ 0x006d2b60 ?AddSalvageIcon@InterfaceObject@@QAEXPAVGameObject@@@Z (InterfaceObject::AddSalvageIcon): never called; preserved.
+  void AddSalvageIcon(GameObject* object);
+  // MCX.EXE 2.99.7.2601 @ 0x006d2ba0 ?HideTags@InterfaceObject@@QAEXXZ (InterfaceObject::HideTags)
+  void HideTags();
+  // MCX.EXE 2.99.7.2601 @ 0x006d2bd0 ?WhackTags@InterfaceObject@@QAEXXZ (InterfaceObject::WhackTags): never called; preserved.
+  void WhackTags();
+  // MCX.EXE 2.99.7.2601 @ 0x006d2c60 ?JumpOK@InterfaceObject@@QAEHVvector_3d@@PAVGameObject@@H@Z (InterfaceObject::JumpOK)
+  int32_t JumpOK(vector_3d position, GameObject* object, int32_t queued);
+  // MCX.EXE 2.99.7.2601 @ 0x006d31b0 ?setCursorOffset@InterfaceObject@@QAEXVvector_2d@@@Z (InterfaceObject::setCursorOffset)
+  void setCursorOffset(vector_2d mouse);
+  // MCX.EXE 2.99.7.2601 @ 0x006d3330 ?refitCheck@InterfaceObject@@QAEHPAVGameObject@@@Z (InterfaceObject::refitCheck)
+  int32_t refitCheck(GameObject* target);
+  // MCX.EXE 2.99.7.2601 @ 0x006d33c0 ?getFixedCheck@InterfaceObject@@QAEHPAVGameObject@@@Z (InterfaceObject::getFixedCheck)
+  int32_t getFixedCheck(GameObject* building);
 
+ private:
+  void updateCursor(aEvent& event, vector_2d& m, vector_3d& pos);  // part of UpdateMouseState 0x006d0eb0
+
+ public:
   int32_t field00 = 0;                  // +0x00
   int32_t field04 = 0;                  // +0x04
   int32_t field08 = 0;                  // +0x08
@@ -293,8 +318,8 @@ class InterfaceObject {
   int32_t mapDirection = 0;             // +0x14 the tactical map's scroll
   int32_t field18 = 0;                  // +0x18
   int16_t shuffleFrames = 0;            // +0x1c the dance's frames ("Shuffle Frames")
-  int32_t field20 = 0;                  // +0x20
-  int32_t field24 = 0;                  // +0x24
+  int32_t canCapture = 0;               // +0x20 the object under the cursor can be captured
+  int32_t captureBlocked = 0;           // +0x24 and something stops it
   int32_t cursorBase = 0;               // +0x28
   Parser* parser = nullptr;             // +0x2c
   aMechBar* mechBar = nullptr;          // +0x30
@@ -317,15 +342,15 @@ class InterfaceObject {
   float field100 = 0;                   // +0x100
   int32_t field104 = 0;                 // +0x104
   int32_t field108 = 0;                 // +0x108
-  int32_t field10c = 0;                 // +0x10c
-  int32_t field110 = 0;                 // +0x110
+  int32_t mouseClass = 0;               // +0x10c what is under the cursor (docs/iface.md, "The cursor")
+  GameObject* mouseObject = nullptr;    // +0x110 the object under the cursor
   GameObject* selectedEnemy = nullptr;  // +0x114
   uint32_t keys[77] = {};               // +0x118 the key commands (docs/iface.md)
   int32_t field24c = 0;                 // +0x24c
   aObject* salvageIcon = nullptr;       // +0x250
   aFloatHelp* tags[12] = {};            // +0x254 the floating tags
-  int32_t field284 = 0;                 // +0x284
-  int32_t field288 = 0;                 // +0x288
+  int32_t jumpMode = 0;                 // +0x284 the jump order is picked
+  int32_t jumpCursor = 0;               // +0x288 what UpdateMouseState showed for it
 };
 
 extern aCallback* scrollCallback;      // 0x00808034
@@ -346,6 +371,18 @@ void interfaceRemoveMech(int32_t partId);                                       
 FriendlyMechIcon* interfaceMechIcon(int32_t partId);                            // 0x6d34d0
 void interfaceSetPoint(int32_t partId, int32_t on);                            // 0x6d3180
 void interfaceObjectAttacked(int32_t partId);                                  // 0x6d0ea0
+void interfaceHideTags();                                                       // 0x6d2ba0
+void interfaceCallStrike(int32_t strikeType, vector_3d* position, GameObject* target, int32_t commanderStrike,
+                         int32_t clanStrike, float time);                       // 0x6d2990
+
+// MCX.EXE 2.99.7.2601 @ 0x006c88a0 ?UpdateMouseStateCallback@@YAXXZ (UpdateMouseStateCallback)
+void UpdateMouseStateCallback();
+// MCX.EXE 2.99.7.2601 @ 0x006c88c0 ?HealAll@@YAXXZ (HealAll)
+void HealAll();
+// MCX.EXE 2.99.7.2601 @ 0x006c8a20 ?DeadEye@@YAXXZ (DeadEye)
+void DeadEye();
+// MCX.EXE 2.99.7.2601 @ 0x006c8ac0 ?Test3@@YAXXZ (Test3): never called; preserved.
+void Test3();
 
 // MCX.EXE 2.99.7.2601 @ 0x006ca610 ?DancingButtons@@YAXXZ (DancingButtons)
 void DancingButtons();

@@ -455,7 +455,7 @@ void setHooks() {
   interfaceHooks.called = [](uint32_t address, int32_t part, int32_t, int32_t, int32_t) {
     if (address == 0x6d05a0) L({ACTIVATE_MECH, part});
   };
-  h.callStrike = [](int32_t type, vector_3d* p, GameObject* target, int32_t a4, int32_t a5, float a6) {
+  interfaceHooks.strikeCalled = [](int32_t type, vector_3d* p, GameObject* target, int32_t a4, int32_t a5, float a6) {
     L({CALL_STRIKE, type, p ? 1 : 0, p ? bits(p->x) : 0, p ? bits(p->y) : 0, p ? bits(p->z) : 0,
        target ? target->partId : 0, a4, a5, bits(a6)});
   };

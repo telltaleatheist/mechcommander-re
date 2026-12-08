@@ -107,7 +107,6 @@ struct MissionHooks {
   void (*lobbyFailedDialog)(void* log, const char* text) = nullptr;
   // stands for MissionLogisticsBridge::missionResultsStartingFitWriter 0x007111e0 (MC1-211)
   int32_t (*writeBridge)(char* name) = nullptr;
-  void (*updateMouseState)() = nullptr;  // stands for UpdateMouseStateCallback 0x006c88a0 (MC1-215)
   int32_t (*setupLobbyGame)(void* net) = nullptr;  // stands for MultiPlayer::setupLobbyGame 0x00605810 (MC1-171)
   // stands for MultiPlayer::destroy 0x00609400 and delete 0x00604e80 (MC1-171)
   void (*deleteMultiPlayer)(void* net) = nullptr;

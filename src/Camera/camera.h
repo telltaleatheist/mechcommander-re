@@ -137,7 +137,6 @@ struct CameraHooks {
   void (*scenarioRender)(aObject* window) = cameraScenarioRender;  // stands for Scenario::render 0x0072fc30
   void* (*session)() = nullptr;  // inline in 0x006ad680 (viewWindow::display)
   int32_t (*sessionStats)(void* session, char* text) = nullptr;  // stands for SessionManager::GetStats 0x00756cf0
-  void (*hideTags)() = nullptr;  // stands for InterfaceObject::HideTags 0x006d2ba0
 };
 extern CameraHooks cameraHooks;
 

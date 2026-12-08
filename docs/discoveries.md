@@ -303,8 +303,8 @@ need a mission under way, and none work in a network game.
 | Code | What it does |
 |---|---|
 | `framegraph` | shows a graph of the frame rate at the top of the screen; type it again to hide it |
-| `lorrie` | heals all units ("HealAll") |
-| `deadeye` | "DeadEye" (what it changes is still to be read from the game's code) |
+| `lorrie` | heals all units on the bar that aren't disabled: armor and structure to full, broken weapons fixed, ammo refilled |
+| `deadeye` | sets every unit's gunnery skill to 120 (on the bar and not disabled) |
 | `osmiu` | your units can't be hit; type it again to turn it off |
 | `glennrocksthehouse` | salvage can't be destroyed; again to turn it off |
 | `mineeyeshaveseentheglory` | reveals the whole map |
@@ -1752,3 +1752,16 @@ of the third kind and no commander (-1) crashes the original.
 - A pilot's picture on the button changes once at 6 wounds, and once more for three of the pilot's states.
 - Orders given to several chosen units (attacks among them) number the units by how far each stands from the goal,
   the nearest first, and the number goes with each unit's order.
+
+## The mouse and the cursor (MC1-215)
+
+- Pointing at one of your units on the map lights up its button on the control bar.
+- The name tag's color tells whose a unit is: one color for yours, another (on a colored background) for allied
+  or captured units, a third for enemies. Enemies known only on sensors get no tag.
+- With a repair bay under the mouse and one damaged unit chosen, the cursor offers "get fixed" only for a mech at a
+  mech bay or a vehicle at a vehicle bay, and only within 100 of it.
+- The jump cursor checks every chosen unit's jump range from where it will be after its queued orders; a whole
+  lance chosen is always checked from its queue's end. A unit with 15 or more queued orders can't be given a jump.
+- The move cursor's arrow points from the middle of your chosen units toward the mouse, in 32 directions.
+- An unused cheat, "Test3", is left in the game: it would swap every weapon of each unit on the bar for one kind
+  (with 333 shots of its ammo for units that carry ammo, an ammo-free weapon for the others). Nothing calls it.
