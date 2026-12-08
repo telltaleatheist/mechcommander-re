@@ -40,7 +40,7 @@ std::vector<aObject*> mrIcons;
 std::vector<aPort*> mrIconPorts;
 ScenarioObjective mrObjectives[9];
 MechWarrior* mrWarriorTable[17];
-MissionStandIn mrMission;
+Mission mrMission;
 MultiPlayer mrMultiPlayer;
 // The tactical map the screen takes its text window from: removeChild (vtable +0x2c) is logged as the original's stub is.
 struct MrTacticalMap : TacticalMap {
@@ -113,7 +113,7 @@ PROBE int32_t probe_res_make() {
   mrScreen = new MissionResultsScreen;
   const int32_t result = mrScreen->aObject::init(0x28, 0xf, 0x230, 0x1bc, nullptr);
   events.screenWindow->addChild(mrScreen);
-  mrMission = MissionStandIn{};
+  mrMission = Mission{};
   events.mission = &mrMission;
   mrMission.resultsScreen = mrScreen;
   return result;
@@ -339,14 +339,6 @@ PROBE int32_t probe_res_call(int32_t which, int32_t a, int32_t b, int32_t c, int
   return 0;
 }
 
-// The mission's state words and the globals the screen's end writes: state, +0x14, nextGameState, gamePaused.
-PROBE void probe_res_mission(int32_t* out) {
-  out[0] = int32_t(mrMission.state);
-  out[1] = int32_t(mrMission.field14);
-  out[2] = int32_t(nextGameState);
-  out[3] = int32_t(events.gamePaused);
-}
-
 PROBE int32_t probe_res_compare(int32_t kind, int32_t a, int32_t b) {
   PilotRecord x{}, y{};
   x.score = a, y.score = b;
@@ -404,7 +396,7 @@ PROBE int32_t probe_res_make_init(int32_t addChild) {
   mrScreen = new MissionResultsScreen;
   const int32_t result = mrScreen->init();
   if (addChild) events.screenWindow->addChild(mrScreen);
-  mrMission = MissionStandIn{};
+  mrMission = Mission{};
   events.mission = &mrMission;
   mrMission.resultsScreen = mrScreen;
   return result;

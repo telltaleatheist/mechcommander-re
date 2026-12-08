@@ -1,14 +1,27 @@
 // mission\mission.cpp (L:\mcx\mission\mission.cpp).
 #include "mission/mission.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include "Color/Color.h"
 #include "crt/qsort.h"
 #include "Camera/camera.h"
+#include "Camera/viewwin.h"
+#include "crt/ftol.h"
+#include "crt/splitpath.h"
+#include "Lib/Cident.h"
+#include "Lib/File.h"
+#include "Lib/Heap.h"
+#include "Lib/Inifile.h"
+#include "Lib/writefolder.h"
+#include "Engine/celement.h"
+#include "Object/cmponent.h"
+#include "Object/objtype.h"
 #include "Lib/aError.h"
 #include "Object/mover.h"
 #include "Object/team.h"
@@ -24,7 +37,9 @@
 #include "gui/aport.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
+#include "gui/display.h"
 #include "gui/mouse.h"
+#include "gui/winput.h"
 #include "main.h"
 #include "mission/scenario.h"
 #include "network/multplyr.h"
@@ -36,6 +51,837 @@ aCallback* scenarioCallback = nullptr;         // 0x00808784
 int32_t Solo = 0;
 int32_t isMPlayerGame = 0;
 MissionResultsHooks missionResultsHooks;
+MissionHooks missionHooks;
+uint32_t lastScenario = 0;              // 0x008087a4
+int32_t playingLogisticsMusic = 0;      // 0x008087ac
+int32_t featureMusicPlaying = 0;        // 0x008087a0
+float totalLogisticsTime = 0.0f;        // 0x008087b4
+float totalScenarioTime = 0.0f;         // 0x008087b0
+int32_t ResourcePoints = 0;             // 0x00808638
+int32_t StartingResourcePoints = 0;     // 0x0080863c
+int32_t LastLogisticsMissionState = 0;  // 0x00808640
+int32_t launchedFromLobby = 0;          // 0x0080a850
+aCallback* setupCallback = nullptr;     // 0x008087b8
+void* globalLogPtr = nullptr;           // 0x00808634
+SystemTime logisticsStart{};            // 0x00808758
+SystemTime logisticsEnd{};              // 0x00808768
+char CDmoviePath[80] = "data\\movies\\";
+
+namespace {
+MultiPlayer* netPlayer() { return static_cast<MultiPlayer*>(events.MPlayer); }
+
+// FIX (A): docs/fixes.md (Mission): GetSystemTime, SystemTimeToFileTime, FileTimeToSystemTime and GetDriveTypeA.
+void getSystemTime(SystemTime* out) {
+  if (missionHooks.systemTime) {
+    missionHooks.systemTime(out);
+    return;
+  }
+  const auto now = std::chrono::system_clock::now();
+  const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+  int64_t days = ms / 86400000;
+  int64_t rest = ms % 86400000;
+  if (rest < 0) rest += 86400000, --days;
+  days += 719468;
+  const int64_t era = (days >= 0 ? days : days - 146096) / 146097;
+  const int64_t doe = days - era * 146097;
+  const int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  const int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const int64_t mp = (5 * doy + 2) / 153;
+  const int64_t month = mp < 10 ? mp + 3 : mp - 9;
+  out->year = uint16_t(yoe + era * 400 + (month <= 2));
+  out->month = uint16_t(month);
+  out->day = uint16_t(doy - (153 * mp + 2) / 5 + 1);
+  out->dayOfWeek = uint16_t((days - 719468 + 4) % 7 < 0 ? (days - 719468 + 4) % 7 + 7 : (days - 719468 + 4) % 7);
+  out->hour = uint16_t(rest / 3600000);
+  out->minute = uint16_t(rest / 60000 % 60);
+  out->second = uint16_t(rest / 1000 % 60);
+  out->milliseconds = uint16_t(rest % 1000);
+}
+
+int64_t daysFrom1601(int64_t y, int64_t m, int64_t d) {
+  y -= m <= 2;
+  const int64_t era = (y >= 0 ? y : y - 399) / 400;
+  const int64_t yoe = y - era * 400;
+  const int64_t doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+  const int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 584388;  // 1601-03-01 counts from 0000-03-01
+}
+
+bool systemTimeToFileTime(const SystemTime& st, uint32_t ft[2]) {
+  static const uint8_t monthDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (st.year < 1601 || st.year > 30827 || st.month < 1 || st.month > 12 || st.hour > 23 || st.minute > 59 ||
+      st.second > 59 || st.milliseconds > 999)
+    return false;
+  const bool leap = (st.year % 4 == 0 && st.year % 100 != 0) || st.year % 400 == 0;
+  if (st.day < 1 || st.day > monthDays[st.month - 1] + (st.month == 2 && leap)) return false;
+  const int64_t days = daysFrom1601(st.year, st.month, st.day) - daysFrom1601(1601, 1, 1);
+  const uint64_t t = ((((uint64_t(days) * 24 + st.hour) * 60 + st.minute) * 60 + st.second) * 1000 + st.milliseconds) *
+                     10000;
+  ft[0] = uint32_t(t);
+  ft[1] = uint32_t(t >> 32);
+  return true;
+}
+
+bool fileTimeToSystemTime(const uint32_t ft[2], SystemTime* st) {
+  const uint64_t t = uint64_t(ft[1]) << 32 | ft[0];
+  if (t >> 63) return false;
+  const uint64_t ms = t / 10000;
+  const int64_t day = int64_t(ms / 86400000);
+  const uint64_t rest = ms % 86400000;
+  int64_t y = 1601, m = 1;
+  int64_t left = day;
+  for (;;) {
+    const int64_t len = daysFrom1601(y + 1, 1, 1) - daysFrom1601(y, 1, 1);
+    if (left < len) break;
+    left -= len, ++y;
+  }
+  while (m < 12 && left >= daysFrom1601(y, m + 1, 1) - daysFrom1601(y, m, 1)) left -= daysFrom1601(y, m + 1, 1) -
+                                                                                     daysFrom1601(y, m, 1), ++m;
+  st->year = uint16_t(y);
+  st->month = uint16_t(m);
+  st->day = uint16_t(left + 1);
+  st->dayOfWeek = uint16_t((day + 1) % 7);  // 1601-01-01 was a Monday
+  st->hour = uint16_t(rest / 3600000);
+  st->minute = uint16_t(rest / 60000 % 60);
+  st->second = uint16_t(rest / 1000 % 60);
+  st->milliseconds = uint16_t(rest % 1000);
+  return true;
+}
+
+uint32_t driveType(const char* root) { return missionHooks.driveType ? missionHooks.driveType(root) : 1; }
+
+void freeFitFile(FitIniFile*& file) {
+  delete file;  // 0x006490d0, 0x006453d0
+  file = nullptr;
+}
+
+// 0x00729e8b..0x00729f84, 0x0072a024..0x0072a0c7 (and initAgain's): "Movie%d" / "Scenario%d" into the heap.
+int32_t readNames(FitIniFile* file, UserHeap* heap, const char* format, char** names, uint32_t count) {
+  for (int32_t i = 0; i < int32_t(count); ++i) {
+    char key[0x20], text[0x64];
+    std::snprintf(key, sizeof key, format, i);
+    const int32_t result = file->readIdString(key, text, 0x63);
+    if (result != 0) return result;
+    const size_t length = std::strlen(text) + 1;
+    names[i] = static_cast<char*>(heap->malloc(uint32_t(length)));
+    std::strncpy(names[i], text, length);
+  }
+  return 0;
+}
+
+// operator new 0x007602a4 for a heap's table of names. FIX (A): a pointer's own size (docs/fixes.md, Mission).
+char** newNames(UserHeap* heap, uint32_t count) {
+  char** names = static_cast<char**>(heap->malloc(count * uint32_t(sizeof(char*))));
+  if (names) std::memset(names, 0, count * sizeof(char*));
+  return names;
+}
+
+void resetDisplay() {
+  const int32_t h = application->height();  // vtable +0x10
+  application->resetDirectDraw(application->width(), h, 8);  // +0xc, 0x60df40
+}
+
+aCallback* newCallback() {
+  aCallback* callback = new aCallback;  // 0x615770, 0x6157c0
+  return callback;
+}
+
+void* newLogistics() {
+  void* log = missionHooks.newLogistics ? missionHooks.newLogistics() : nullptr;
+  return log;
+}
+}
+
+namespace {
+char emptyName[1] = {};
+// FIX (A): docs/fixes.md (Mission).
+char* nameAt(char** table, uint32_t count, int32_t i) {
+  if (table == nullptr || uint32_t(i) >= count || table[i] == nullptr) return emptyName;
+  return table[i];
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x00729ae0 ?playScenario@@YAXXZ (playScenario)
+void playScenario() {
+  globalPane = screenPort->frame();  // 0x60cbe0
+  globalWindow = screenPort->frame()->window;
+  if (events.scenario != nullptr && events.scenarioResult == 0) events.scenarioResult = events.scenario->run();
+  if (soundSystem != nullptr && useSound != 0) soundSystem->update();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00729b40 ?RunMission@@YAXXZ (RunMission)
+void RunMission() {
+  events.mission->run();
+  if (events.scenario != nullptr) return;
+  const uint32_t ticks = uint32_t(shell.stopTime) - uint32_t(shell.prevStart);
+  shell.frameLength = float(double(ticks) / double(int32_t(uint32_t(shell.countsPerSecond))));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00729b90 ?init@Mission@@QAEJPAD@Z (Mission::init)
+int32_t Mission::init(char* name) {
+  if (shell.globalGameSegment != 0) {
+    // 0x0072a40c
+    events.cheatsOn = 1;
+    init();
+    file = new FitIniFile;
+    if (file == nullptr) return 3;
+    FullPathFileName path;
+    path.init(missionPath, name, ".fit");
+    int32_t result = file->open(path, READ, 0x32);
+    if (result != 0) return result;
+    if ((result = file->seekBlock("HeapInfo")) != 0) return result;
+    if ((result = file->readIdULong("HeapSize", heapSize)) != 0) return result;
+    heap = new UserHeap;
+    if (heap == nullptr) return int32_t(0xfacc0002);
+    if ((result = heap->init(heapSize, nullptr)) != 0) return result;
+    if ((result = file->seekBlock("Movies")) != 0) return result;
+    if ((result = file->readIdULong("NumMovies", numMovies)) != 0) return result;
+    movies = newNames(heap, numMovies);
+    if (movies == nullptr) return int32_t(0xfacc0003);
+    if ((result = readNames(file, heap, "Movie%d", movies, numMovies)) != 0) return result;
+    if (file->readIdFloat("WaitTime", waitTime) != 0) waitTime = 120.0f;
+    if ((result = file->seekBlock("Scenarios")) != 0) return result;
+    if ((result = file->readIdULong("NumScenarios", numScenarios)) != 0) return result;
+    scenarios = newNames(heap, numScenarios);
+    if (scenarios == nullptr) return int32_t(0xfacc0003);
+    if ((result = readNames(file, heap, "Scenario%d", scenarios, numScenarios)) != 0) return result;
+    return SetupNextSegment(shell.globalGameSegment);
+  }
+  init();
+  getSystemTime(&logisticsStart);
+  file = new FitIniFile;
+  if (file == nullptr) return 3;
+  FullPathFileName path;
+  path.init(missionPath, name, ".fit");
+  int32_t result = file->open(path, READ, 0x32);
+  if (result != 0) return result;
+  if ((result = file->seekBlock("Control")) != 0) return result;
+  uint32_t numCampaigns = 0;
+  if ((result = file->readIdULong("NumCampaigns", numCampaigns)) != 0) return result;
+  char campaignFile[0x50] = {};  // FIX (A): docs/fixes.md (Mission): read only with one campaign
+  if (numCampaigns <= 1) {
+    if ((result = file->seekBlock("Campaign0")) != 0) return result;
+    if ((result = file->readIdString("CampaignFile", campaignFile, 0x4f)) != 0) return result;
+  }
+  if (file != nullptr) {
+    file->close();  // +0xc
+    freeFitFile(file);
+  }
+  char drive[3], dir[0x100], fname[0x100], ext[0x100];
+  crt_splitpath(campaignFile, drive, dir, fname, ext);  // 0x761c49
+  path.init(missionPath, fname, ".fit");
+  file = new FitIniFile;
+  if (file == nullptr) return 3;
+  if ((result = file->open(path, READ, 0x32)) != 0) return result;
+  if ((result = file->seekBlock("HeapInfo")) != 0) return result;
+  if ((result = file->readIdULong("HeapSize", heapSize)) != 0) return result;
+  heap = new UserHeap;
+  if (heap == nullptr) return int32_t(0xfacc0002);
+  if ((result = heap->init(heapSize, nullptr)) != 0) return result;
+  if ((result = file->seekBlock("Movies")) != 0) return result;
+  if ((result = file->readIdULong("NumMovies", numMovies)) != 0) return result;
+  if (file->readIdBoolean("InDemo", InDemo) != 0) InDemo = 0;
+  if (fileExists("ixtlriimceourl")) events.cheatsOn = 1;
+  if (numMovies != 0) {
+    movies = newNames(heap, numMovies);
+    if (movies == nullptr) return int32_t(0xfacc0003);
+    if ((result = readNames(file, heap, "Movie%d", movies, numMovies)) != 0) return result;
+  } else {
+    movies = nullptr;
+  }
+  if (file->readIdFloat("WaitTime", waitTime) != 0) waitTime = 120.0f;
+  if ((result = file->seekBlock("Scenarios")) != 0) return result;
+  if ((result = file->readIdULong("NumScenarios", numScenarios)) != 0) return result;
+  if ((result = file->readIdULong("LastScenario", lastScenario)) != 0) return result;
+  scenarios = newNames(heap, numScenarios);
+  if (scenarios == nullptr) return int32_t(0xfacc0003);
+  if ((result = readNames(file, heap, "Scenario%d", scenarios, numScenarios)) != 0) return result;
+  if (MasterComponentList == nullptr) {
+    // 0x0072a0d4
+    FullPathFileName gameSys;
+    gameSys.init(missionPath, "gamesys", ".fit");
+    FitIniFile* sys = new FitIniFile;
+    if (sys == nullptr) Fatal(0xfaaf0001, " Game System File ", nullptr);
+    result = sys->open(gameSys, READ, 0x32);
+    Assert(result == 0, uint32_t(result), " Could not open GameSys.Fit file ", nullptr);
+    result = sys->seekBlock("General");
+    Assert(result == 0, uint32_t(result), " Could not find General Block in GameSys ", nullptr);
+    float maxVisualRange = 0, maxWeaponRange = 0, baseSensorRange = 0;
+    result = sys->readIdFloat("MaxVisualRange", maxVisualRange);
+    Assert(result == 0, uint32_t(result), " Could not find MaxVisualRange in GameSys ", nullptr);
+    result = sys->readIdFloat("MaxWeaponRange", maxWeaponRange);
+    Assert(result == 0, uint32_t(result), " Could not find MaxWeaponRange in GameSys ", nullptr);
+    const int32_t sensorResult = sys->readIdFloat("BaseSensorRange", baseSensorRange);
+    Assert(sensorResult == 0, uint32_t(sensorResult), " Could not find BaseSensorRange in GameSys ", nullptr);
+    sys->close();  // +0xc; never deleted
+    FullPathFileName compBas;
+    compBas.init(objectPath, "compbas", ".csv");
+    result = initMasterComponentListEXCEL(compBas, 0xff, maxVisualRange / maxWeaponRange, baseSensorRange);
+    Assert(result == 0, uint32_t(sensorResult), " Could not load compBas.csv ", nullptr);  // 0x72a236: ebx
+  }
+  // 0x0072a25b
+  logistics = globalLogPtr = newLogistics();
+  if (missionHooks.logisticsInit) missionHooks.logisticsInit(logistics);
+  if (launchedFromLobby == 0) {
+    SetupNextSegment(shell.globalGameSegment);
+    return 0;
+  }
+  Assert(events.MPlayer != nullptr, 0, nullptr, nullptr);
+  state = 3;
+  if (missionHooks.setupLobbyGame && missionHooks.setupLobbyGame(events.MPlayer) != 0) {
+    char text[0xfe];
+    cLoadString(thisInstance, 0x370, text, 0xfe);
+    if (missionHooks.lobbyFailedDialog) missionHooks.lobbyFailedDialog(globalLogPtr, text);
+    if (missionHooks.logToMainScreen) missionHooks.logToMainScreen(globalLogPtr);
+    if (missionHooks.showLogScreen) missionHooks.showLogScreen(globalLogPtr, 0, 0);
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0072a7a0 ?initAgain@Mission@@QAEJPAD@Z (Mission::initAgain)
+int32_t Mission::initAgain(char* name) {
+  FullPathFileName path;
+  path.init(missionPath, name, ".fit");
+  FitIniFile* f = new FitIniFile;
+  if (f == nullptr) return 3;
+  int32_t result = f->open(path, READ, 0x32);
+  if (result != 0) return result;
+  if ((result = f->seekBlock("HeapInfo")) != 0) return result;
+  if ((result = f->readIdULong("HeapSize", heapSize)) != 0) return result;
+  if (heap != nullptr) {
+    delete heap;  // 0x647ed0, 0x7602b2
+    movies = scenarios = nullptr;  // FIX (A): docs/fixes.md (Mission): the tables were in that heap
+  }
+  heap = new UserHeap;
+  if (heap == nullptr) return int32_t(0xfacc0002);
+  if ((result = heap->init(heapSize, nullptr)) != 0) return result;
+  if ((result = f->seekBlock("Movies")) != 0) return result;
+  if ((result = f->readIdULong("NumMovies", numMovies)) != 0) return result;
+  if (numMovies != 0) {
+    movies = newNames(heap, numMovies);
+    if (movies == nullptr) return int32_t(0xfacc0003);
+    if ((result = readNames(f, heap, "Movie%d", movies, numMovies)) != 0) return result;
+  } else {
+    movies = nullptr;
+  }
+  if (f->readIdFloat("WaitTime", waitTime) != 0) waitTime = 120.0f;
+  if ((result = f->seekBlock("Scenarios")) != 0) return result;
+  if ((result = f->readIdULong("NumScenarios", numScenarios)) != 0) return result;
+  if ((result = f->readIdULong("LastScenario", lastScenario)) != 0) return result;
+  scenarios = newNames(heap, numScenarios);
+  if (scenarios == nullptr) return int32_t(0xfacc0003);
+  if ((result = readNames(f, heap, "Scenario%d", scenarios, numScenarios)) != 0) return result;
+  delete f;  // 0x6490d0, 0x6453d0
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0072ab70 ?SetupNextSegment@Mission@@QAEJJ@Z (Mission::SetupNextSegment)
+int32_t Mission::SetupNextSegment(int32_t segment) {
+  char block[0x34];
+  std::snprintf(block, sizeof block, "GameSegment%d", segment);
+  int32_t result = file->seekBlock(block);
+  if (result != 0) return result;
+  if ((result = file->readIdULong("GameState", reinterpret_cast<uint32_t&>(state))) != 0) return result;
+  if ((result = file->readIdULong("SmackerMovieId", reinterpret_cast<uint32_t&>(movieId))) != 0) return result;
+  if ((result = file->readIdULong("ScenarioId", reinterpret_cast<uint32_t&>(scenarioId))) != 0) return result;
+  if ((result = file->readIdULong("NextGameState", nextGameState)) != 0) return result;
+  if (shell.globalGameSegment == 0) {
+    if (missionHooks.getCurrentMission) missionHooks.getCurrentMission(logistics);
+    return 0;
+  }
+  state = 0xb;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0072ac20 ?init@Mission@@QAEJXZ (Mission::init)
+int32_t Mission::init() {
+  state = 0;
+  resultsScreen = nullptr;
+  heap = nullptr;
+  field04 = nullptr;
+  file = nullptr;
+  logistics = nullptr;
+  if (runCallback == nullptr) {
+    aCallback* callback = newCallback();
+    runCallback = callback;
+    callback->setExec(RunMission);
+    application->addCallback(callback);
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0072ac80 ?destroy@Mission@@QAEXXZ (Mission::destroy)
+void Mission::destroy() {
+  if (heap != nullptr) {
+    heap->destroy();
+    delete heap;
+    heap = nullptr;
+    movies = scenarios = nullptr;  // FIX (A): docs/fixes.md (Mission)
+  }
+  if (file != nullptr) {
+    file->close();  // +0xc
+    freeFitFile(file);
+  }
+  if (field04 != nullptr) {
+    delete field04;  // vtable +0 (1)
+    field04 = nullptr;
+  }
+  for (aCallback** slot : {&scenarioCallback, &interfaceUpdateCallback}) {
+    if (*slot == nullptr) continue;
+    application->removeCallback(*slot);
+    freeCallback(*slot);
+    *slot = nullptr;
+  }
+  if (events.scenario != nullptr) {
+    saveWindowStatus();
+    events.scenario->destroy();
+    delete events.scenario;
+    events.scenario = nullptr;
+  }
+  if (runCallback != nullptr) {
+    application->removeCallback(runCallback);
+    freeCallback(runCallback);
+    runCallback = nullptr;
+  }
+  if (globalLogPtr != nullptr) {
+    if (logistics != nullptr && missionHooks.deleteLogistics) missionHooks.deleteLogistics(logistics, 0);  // 0x0072adc2
+    logistics = nullptr;
+    globalLogPtr = nullptr;
+  }
+  state = 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0072af00 ?run@Mission@@QAEJXZ (Mission::run)
+int32_t Mission::run() {
+  shell.keepScreenBlack = 0;
+  bool toLogistics = false;  // 0x0072b2e7
+  switch (uint32_t(state)) {
+    case 0:
+      if (movieId == -1) break;
+      if (nextGameState == 10) {
+        state = 10;
+        break;
+      }
+      if (shell.gFullScreen != 0) {
+        resetDisplay();
+        application->field4c8 = 1;
+        application->activatePalette(gamePalette->rgb, 0, 0x100);  // 0x6151c0
+      }
+      toLogistics = true;
+      break;
+    case 3: {
+      void* log = logistics;
+      if (log != nullptr && missionHooks.logScreenShowing && missionHooks.logScreenShowing(log) == 0 &&
+          missionHooks.showLogScreen)
+        missionHooks.showLogScreen(log, 1, 0);
+      shell.escapedSmackerMovie = 0;
+      shell.movieOver = 0;
+      application->showCursor(1);
+      if (soundSystem != nullptr) {
+        if (log == nullptr) break;
+        const bool onMain = missionHooks.logOnMainScreen && missionHooks.logOnMainScreen(log);
+        if (onMain && playingLogisticsMusic != 1) {
+          soundSystem->playDigitalMusic(0x17, true);
+          playingLogisticsMusic = 1;
+        }
+        if (!onMain && playingLogisticsMusic != 2) {
+          soundSystem->playDigitalMusic(0x16, true);
+          playingLogisticsMusic = 2;
+        }
+      }
+      if (log != nullptr && events.MPlayer != nullptr && scenarioHooks.processReceiveList)
+        scenarioHooks.processReceiveList();  // 0x6065e0
+      break;
+    }
+    case 6:
+      if (events.MPlayer != nullptr && netPlayer()->sessionManager != nullptr && scenarioHooks.processReceiveList)
+        scenarioHooks.processReceiveList();
+      break;
+    case 7:
+      if (events.scenarioResult == 0 && over == 0) break;
+      if (events.scenario->noise != 0) break;
+      events.scenario->setupBonus();
+      static_cast<MissionResultsScreen*>(resultsScreen)->activate();  // 0x72e820
+      state = 6;
+      playingLogisticsMusic = 0;
+      break;
+    case 10: {
+      const int32_t movie = movieId;
+      if (movie == -1) break;
+      if (shell.escapedSmackerMovie == 0) {
+        if (soundSystem != nullptr) soundSystem->stopDigitalMusic();
+        FullPathFileName name;
+        name.init(CDmoviePath, nameAt(movies, numMovies, movie), ".smk");  // FIX (A): docs/fixes.md (Mission)
+        if (!fileExists(name) && movie == 1) {
+          char drive[4] = {'C', ':', 0, 0};
+          do {
+            if (driveType(drive) == 5) name.init(drive, "\\data\\movies\\opening", ".smk");
+            ++drive[0];
+            if (fileExists(name)) break;
+          } while (int8_t(drive[0]) <= 'Z');
+        }
+        application->startSmackerMovie(name, 0xfe000, nullptr, 1);
+        state = 8;
+        playingLogisticsMusic = 0;
+        break;
+      }
+      shell.escapedSmackerMovie = 0;
+      if (gameOver != 0) {
+        state = 0x10;
+        break;
+      }
+      if (shell.gFullScreen != 0) resetDisplay();
+      playingLogisticsMusic = 0;
+      toLogistics = true;
+      break;
+    }
+    case 11: {
+      if (scenarioId == -1) break;
+      if (soundSystem != nullptr) soundSystem->stopDigitalMusic();
+      char* name = events.MPlayer != nullptr && globalLogPtr != nullptr && missionHooks.logNetworkMission
+                       ? missionHooks.logNetworkMission(globalLogPtr)  // +0x1904
+                       : nameAt(scenarios, numScenarios, scenarioId);  // FIX (A): docs/fixes.md (Mission)
+      StartScenario(name);
+      application->showCursor(1);
+      break;
+    }
+    case 8:
+      if (application->smackerWindow != nullptr) break;  // +0xaec
+      if (nextGameState == 10) {
+        state = 10;
+        ++movieId;
+        if (movieId == 2) {
+          nextGameState = 3;
+        } else if (movieId == 5) {
+          nextGameState = 0x10;
+          state = 0x10;
+        } else {
+          nextGameState = 10;
+        }
+        break;
+      }
+      if (gameOver != 0) {
+        state = 0x10;
+        break;
+      }
+      if (shell.gFullScreen != 0) resetDisplay();
+      toLogistics = true;
+      break;
+    case 13:
+      if (application->smackerMovie != nullptr) break;  // +0xaf0
+      if (nextGameState == 10) {
+        const uint32_t was = uint32_t(movieId);
+        movieId = int32_t(was + 1);
+        if (was >= 1) {
+          state = 10;
+          nextGameState = 3;
+        } else {
+          state = 0xc;
+          nextGameState = 10;
+        }
+        break;
+      }
+      if (InDemo != 0 && movieId == 2) {
+        if (shell.gFullScreen != 0) resetDisplay();
+        state = 0x14;
+        break;
+      }
+      if (gameOver != 0 && movieId == 3) {
+        state = 0x10;
+        break;
+      }
+      if (shell.gFullScreen != 0) resetDisplay();
+      toLogistics = true;
+      break;
+    case 16:
+      winput::post(WM_CLOSE, 0, 0);  // PostMessageA(application->window(), ...). FIX (A): docs/fixes.md (Mission).
+      break;
+    case 20:
+      if (events.featureScreen != nullptr && featureMusicPlaying == 0) {
+        soundSystem->playDigitalMusic(8, false);
+        featureMusicPlaying = 1;
+      }
+      if (events.featureScreen == nullptr) {
+        File f;
+        char name[0xfc];
+        std::snprintf(name, sizeof name, "%s%s", artPath, "features.tga");
+        if (f.open(name, READ, 0x32) != 0) {
+          std::strcpy(name, "features.tga");
+          if (f.open(name, READ, 0x32) != 0) {
+            char message[0x100];
+            std::snprintf(message, sizeof message, "Error reading '%s'", name);
+            GeneralMsg(message);
+            return 0;
+          }
+        }
+        const uint32_t size = f.fileSize();
+        if (size == 0) {
+          char message[0x100];
+          std::snprintf(message, sizeof message, "Error reading '%s'", name);
+          GeneralMsg(message);
+          return 0;
+        }
+        uint8_t* tga = static_cast<uint8_t*>(guiHeap->malloc(size));
+        if (tga == nullptr) return 0;
+        f.read(tga, int32_t(size));
+        f.close();
+        uint8_t* rgb = static_cast<uint8_t*>(guiHeap->malloc(0x300));
+        for (int32_t i = 0; i < 0x100; ++i) {
+          const uint8_t* bgr = tga + 0x12 + 3 * i;
+          rgb[3 * i] = bgr[2] >> 2;
+          rgb[3 * i + 1] = bgr[1] >> 2;
+          rgb[3 * i + 2] = bgr[0] >> 2;
+        }
+        guiHeap->free(tga);
+        application->showCursor(0);
+        events.featureScreen = new aObject;  // 0x60e4e0, 0x60e440
+        events.featureScreen->init(0, 0, 0x280, 0x1e0, nullptr);  // +4
+        aPort* port = new aPort;  // 0x60c400, 0x60c440; never freed
+        port->init("features.tga");
+        port->copyTo(events.featureScreen->port()->frame(), 0, 0, 0);  // +0xe8
+        events.screenWindow->addChild(events.featureScreen);  // +0x28
+        events.featureScreen->ShowGUIWindow(1);  // +0xfc
+        application->activatePalette(rgb, 0, 0x100);
+        guiHeap->free(rgb);
+      }
+      if (events.featureScreenDone != 0) {
+        events.screenWindow->removeChild(events.featureScreen);  // +0x2c
+        delete events.featureScreen;  // vtable +0 (1)
+        events.featureScreen = nullptr;
+        state = 0x10;
+      }
+      break;
+    default:
+      break;
+  }
+  if (toLogistics) {
+    state = 3;
+    if (shell.globalGameSegment == 0 && missionHooks.getCurrentMission) missionHooks.getCurrentMission(logistics);
+  }
+  if (soundSystem != nullptr && (events.scenario == nullptr || events.EventsToMissionResultsScreen != 0))
+    soundSystem->update();
+  return 0;
+}
+
+namespace {
+// 0x0072b884..0x0072b974: the time from logisticsStart to logisticsEnd, through FILETIMEs.
+float logisticsSeconds() {
+  uint32_t start[2] = {}, end[2] = {};  // FIX (A): docs/fixes.md (Mission): zero where the call fails
+  systemTimeToFileTime(logisticsStart, start);
+  systemTimeToFileTime(logisticsEnd, end);
+  const double k = std::pow(2.0, 32.0);  // __CIpow
+  const double endTime = double(int32_t(end[1])) * k + double(int32_t(end[0]));
+  const double startTime = double(int32_t(start[1])) * k + double(int32_t(start[0]));
+  const double q = (endTime - startTime) / k;
+  const int32_t high = crt_ftol(q);
+  const int32_t low = crt_ftol((q - double(high)) * k);
+  const uint32_t span[2] = {uint32_t(low), uint32_t(high)};
+  SystemTime st{};
+  fileTimeToSystemTime(span, &st);
+  return float(((double(st.hour) * 3600.0 + double(st.minute) * 60.0) + double(int32_t(st.second))) +
+               double(int32_t(st.milliseconds) / 1000));
+}
+
+// 0x0072bda9..0x0072be1c: a new Logistics for the next phase.
+void* startLogistics(Mission* mission) {
+  getSystemTime(&logisticsStart);
+  void* log = newLogistics();
+  mission->logistics = log;
+  globalLogPtr = log;
+  Assert(log != nullptr, 0, " Could not start logistics phase ", nullptr);
+  if (missionHooks.logisticsInit) missionHooks.logisticsInit(log);
+  return log;
+}
+
+void loadCampaign(void* log, const char* name, int32_t a) {
+  if (missionHooks.loadCampaign) missionHooks.loadCampaign(log, name, ".pkk", a, 0);
+  if (missionHooks.setUpBriefingScreen) missionHooks.setUpBriefingScreen(log, 0);
+}
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0072b720 ?StartScenario@Mission@@QAEXPAD@Z (Mission::StartScenario)
+void Mission::StartScenario(char* name) {
+  if (Solo == 0 && events.MPlayer == nullptr && missionHooks.checkForCDInDrive)
+    missionHooks.checkForCDInDrive(events.CurPlanet, 0);
+  soundSystem->playBettySample(0x13);
+  over = 0;
+  MissionResultsScreen* results = new MissionResultsScreen;  // 0x60e4e0, vtable 0x784058
+  resultsScreen = results;
+  results->init();  // 0x72c5b0
+  if (shell.globalGameSegment == 0 && missionHooks.prepareScenario)
+    missionHooks.prepareScenario(globalLogPtr, name, "bridge");
+  if (logistics != nullptr) {
+    if (missionHooks.deleteLogistics) missionHooks.deleteLogistics(logistics, 1);  // 0x0072b7fd
+    globalLogPtr = nullptr;
+    logistics = nullptr;
+  }
+  getSystemTime(&logisticsEnd);
+  totalLogisticsTime = logisticsSeconds();
+  gamePalette->activate(0, 0);
+  InitAlphaLookup(reinterpret_cast<VFX_RGB*>(gamePalette->rgb));
+  application->field4c8 = 1;
+  application->showCursor(0);
+  scenarioCallback = newCallback();
+  if (scenarioCallback == nullptr) Fatal(0, " No RAM for scenario Callback", nullptr);
+  Scenario* made = new Scenario;  // 0x7602a4 (0x2ac), the inline constructor 0x0072b9ee:
+  made->scriptHandle = -1;        // +0x1b0
+  made->captureChance = 2;        // +0x21c
+  made->timeLimit = -1;           // +0x290
+  events.scenario = made;
+  const int32_t result = events.scenario->init(shell.globalGameSegment == 0 ? const_cast<char*>("bridge") : name,
+                                               nullptr);
+  if (result != 0) Fatal(uint32_t(result), " Couldnt init scenario ", nullptr);
+  if (missionHooks.interfaceStartScenario) missionHooks.interfaceStartScenario();  // 0x6d01c0
+  loadWindowStatus();
+  StartingResourcePoints = ResourcePoints;
+  events.scenarioResult = 0;
+  state = 7;
+  waitTimer = waitTime;
+  aRedrawScreen();
+  scenarioCallback->setExec(playScenario);
+  application->addCallback(scenarioCallback);
+  if (interfaceUpdateCallback == nullptr) {
+    interfaceUpdateCallback = newCallback();
+    if (interfaceUpdateCallback == nullptr) Fatal(0, " No RAM for interface Callback", nullptr);
+  }
+  interfaceUpdateCallback->setExec(missionHooks.updateMouseState);  // UpdateMouseStateCallback 0x6c88a0
+  application->addCallback(interfaceUpdateCallback);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0072bc20 ?EndScenario@Mission@@QAEXXZ (Mission::EndScenario)
+void Mission::EndScenario() {
+  totalScenarioTime = events.scenarioTime;
+  char unused[0x104];
+  if (Solo == 0 && events.MPlayer == nullptr && missionHooks.checkForCDInDrive)
+    missionHooks.checkForCDInDrive(events.CurPlanet, 0);
+  if (Solo != 0) std::strcpy(unused, events.scenario->scenarioScript);  // +0x160, never read
+  (void)unused;
+  if (shell.globalGameSegment == 0 && events.MPlayer == nullptr) {
+    char name[0x118];
+    std::snprintf(name, sizeof name, "%s", events.scenario->scenarioScript);
+    const int32_t result = missionHooks.writeBridge ? missionHooks.writeBridge(name) : 0;  // 0x7111e0
+    if (result != 0) Fatal(uint32_t(result), " Unable to write Mission to Logistics Bridge File ", nullptr);
+  }
+  over = 0;
+  if (setupCallback != nullptr) {
+    freeCallback(setupCallback);
+    setupCallback = nullptr;
+  }
+  application->removeCallback(scenarioCallback);
+  freeCallback(scenarioCallback);
+  scenarioCallback = nullptr;
+  if (missionHooks.interfaceEndScenario) missionHooks.interfaceEndScenario();  // 0x6d0320
+  somethingOnFire = 0;
+  if (soundSystem != nullptr) soundSystem->purgeSoundSystem();
+  events.scenario->getResourcePoints();
+  if (events.scenario != nullptr) {
+    events.scenario->destroy();
+    delete events.scenario;
+    events.scenario = nullptr;
+  }
+  const uint32_t result = events.scenarioResult;
+  if (result > 3 && Solo != 0) {
+    void* log = startLogistics(this);
+    LastLogisticsMissionState = 0;
+    state = 3;
+    if (missionHooks.hideLogScreen) missionHooks.hideLogScreen(log);
+    if (missionHooks.logToMainScreen) missionHooks.logToMainScreen(log);
+    if (missionHooks.showLogScreen) missionHooks.showLogScreen(log, 1, 1);
+    Solo = 0;
+    return;
+  }
+  if (result > 3 && uint32_t(scenarioId) == lastScenario) gameOver = 1;
+  if (result < 3 && Solo != 0) {
+    void* log = startLogistics(this);
+    LastLogisticsMissionState = 0;
+    state = 3;
+    Solo = 1;
+    if (missionHooks.logMission) *missionHooks.logMission(log) = 0;  // +0xc
+    scenarioId = 0;
+    movieId = 1;
+    loadCampaign(log, "start1", 1);
+    if (missionHooks.showLogScreen) missionHooks.showLogScreen(log, 1, 0);
+    return;
+  }
+  if (shell.globalGameSegment != 0 || gameOver != 0) {
+    state = 0x10;
+    waitTimer = waitTime;
+    scenarioId = -1;
+    return;
+  }
+  void* log = startLogistics(this);
+  if (MultiPlayer* net = netPlayer()) {
+    LastLogisticsMissionState = 0;
+    net->chatCallback = missionHooks.logisticsChat;  // LogisticsChatCallback 0x6fe650
+    state = 3;
+    if (missionHooks.hideLogScreen) missionHooks.hideLogScreen(log);
+    if (missionHooks.logToMainScreen) missionHooks.logToMainScreen(log);
+    if (missionHooks.showLogScreen) missionHooks.showLogScreen(log, 1, 1);
+    if (netPlayer()->held == 0) return;  // +0x3d0
+    if (isMPlayerGame != 0 && missionHooks.killTheGame) missionHooks.killTheGame();
+    if (events.MPlayer != nullptr && missionHooks.deleteMultiPlayer) missionHooks.deleteMultiPlayer(events.MPlayer);
+    events.MPlayer = nullptr;
+    return;
+  }
+  int32_t* logMission = missionHooks.logMission ? missionHooks.logMission(log) : nullptr;
+  int32_t next = scenarioId;
+  if (events.scenarioResult > 3) {
+    ++next;
+    if (logMission) *logMission = next;
+    scenarioId = next;
+  } else if (logMission) {
+    *logMission = next;
+  }
+  movieId = next + 1;
+  if (missionHooks.getCurrentMission) missionHooks.getCurrentMission(log);
+  const int32_t mission = logMission ? *logMission : 0;
+  char name[0x20];
+  if (events.scenarioResult > 3) {
+    std::snprintf(name, sizeof name, "start%d", mission);
+    loadCampaign(log, name, 0);
+  } else {
+    std::snprintf(name, sizeof name, "start%d", mission + 1);
+    loadCampaign(log, name, 1);
+  }
+  if (missionHooks.showLogScreen) missionHooks.showLogScreen(log, 1, 0);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0072c170 ?saveWindowStatus@Mission@@QAEXXZ (Mission::saveWindowStatus)
+void Mission::saveWindowStatus() {
+  FitIniFile f;
+  // FIX (A): docs/fixes.md (Mission): windows.tmp and windows.fit in the write folder.
+  const std::string temp = inWriteFolder("windows.tmp"), saved = inWriteFolder("windows.fit");
+  if (f.open(temp.c_str(), CREATE, 0x32) != 0) return;
+  f.writeBlock("Info");
+  if (mainHolder->GetPane(0) != nullptr && mainHolder->GetPane(0)->GetCamera() != nullptr)  // +0x150, +0x100
+    f.writeIdBoolean("MainZoomed", mainHolder->GetPane(0)->GetCamera()->cameraScale != 100);  // +0xe0
+  aObject* panel = missionHooks.tacticalPanel ? missionHooks.tacticalPanel() : nullptr;
+  f.writeIdBoolean("TacHidden", panel ? panel->IsHidden() : 0);  // +0x10c
+  aObject* palette = missionHooks.paletteWindow ? missionHooks.paletteWindow() : nullptr;
+  f.writeIdBoolean("ShowPalette", palette ? palette->IsShowing() : 0);  // +0x104
+  f.close();
+  std::remove(saved.c_str());
+  std::rename(temp.c_str(), saved.c_str());
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0072c290 ?loadWindowStatus@Mission@@QAEXXZ (Mission::loadWindowStatus)
+void Mission::loadWindowStatus() {
+  FitIniFile f;
+  mainHolder->SetTiled(0);  // +0x134
+  aObject* panel = missionHooks.tacticalPanel ? missionHooks.tacticalPanel() : nullptr;
+  if (panel) panel->ShowGUIWindow(1);  // +0xfc
+  mainHolder->ZoomActivePane();
+  if (panel) panel->HideMe(0);  // +0x108
+  if (f.open(inWriteFolder("windows.fit").c_str(), READ, 0x32) != 0) return;
+  if (f.seekBlock("Info") == 0) {
+    int32_t show = 0;  // ebp-0x4
+    if (f.readIdBoolean("ShowPalette", show) != 0) show = 1;
+    aObject* palette = missionHooks.paletteWindow ? missionHooks.paletteWindow() : nullptr;
+    if (palette) palette->ShowGUIWindow(show);  // +0xfc
+  }
+  f.close();
+}
+
 
 namespace {
 // The seven kill counts of a warrior (the original's +0xb0, an int every eight bytes in field6c).
@@ -118,7 +964,7 @@ int32_t CompareCommanders(const void* a, const void* b) {
 
 namespace {
 void closeResultsScreen() {
-  MissionStandIn* const mission = events.mission;
+  Mission* const mission = events.mission;
   if (mission == nullptr) return;  // FIX (A): docs/fixes.md (MissionResultsScreen).
   if (aObject* screen = mission->resultsScreen) {
     screen->destroy();
@@ -238,8 +1084,8 @@ void MissionResultsScreen::destroy() {
   application->fieldae0 = 0;
   if (ended != 0 || events.scenario == nullptr) return;
   ended = 1;
-  if (missionResultsHooks.endScenario) missionResultsHooks.endScenario();  // 0x72bc20
-  MissionStandIn* const mission = events.mission;
+  if (events.mission) events.mission->EndScenario();  // 0x72bc20; FIX (A): docs/fixes.md (MissionResultsScreen::destroy)
+  Mission* const mission = events.mission;
   if (shell.globalGameSegment != 0) {
     events.gamePaused = 0;
     return;
@@ -251,11 +1097,11 @@ void MissionResultsScreen::destroy() {
   }
   if (InDemo != 0) {
     events.gamePaused = 0;
-    if (mission) mission->field14 = 2, mission->state = 0x14;
+    if (mission) mission->movieId = 2, mission->state = 0x14;
     nextGameState = 0x14;
     return;
   }
-  if (mission) mission->field14 = 3, mission->state = 0xa;
+  if (mission) mission->movieId = 3, mission->state = 0xa;
   nextGameState = 0xa;
   events.gamePaused = 0;
 }

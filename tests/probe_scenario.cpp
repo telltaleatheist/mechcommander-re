@@ -13,6 +13,7 @@
 #include "Sound/soundsys.h"
 #include "main.h"
 #include "sprite/mactor.h"
+#include "mission/mission.h"
 #include "mission/scenario.h"
 #include "sprite/sprtmgr.h"
 
@@ -25,7 +26,7 @@ constexpr int32_t GLOBAL_WORDS = 17, FIELD_WORDS = 10;
 Scenario sc;
 ScenarioObjective objectives[OBJECTIVES];
 ScenarioArea areas[AREAS];
-MissionStandIn missionStandIn;
+Mission missionStandIn;
 uint32_t playerClock = 0;
 
 uint32_t bits(float f) {

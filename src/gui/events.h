@@ -45,12 +45,7 @@ enum aEventType : int32_t {
 };
 
 class Scenario;
-struct MissionStandIn {
-  int32_t state = 0;                 // +0x00
-  aObject* resultsScreen = nullptr;  // +0x08
-  int32_t field14 = 0;               // +0x14
-  int32_t over = 0;                  // +0x44
-};
+class Mission;
 
 // The real calls the hooks below default to. FIX (A): docs/fixes.md (EventHooks).
 void eventPlayBetty(int32_t sample);  // SoundSystem::playBettySample 0x0073a5d0
@@ -72,7 +67,7 @@ struct EventState {
   aObject* screenWindow = nullptr;      // 0x007ab154
   void* theInterface = nullptr;         // 0x007ab1dc
   Scenario* scenario = nullptr;         // 0x00809404
-  MissionStandIn* mission = nullptr;    // 0x008087a8
+  Mission* mission = nullptr;           // 0x008087a8
   void* MPlayer = nullptr;              // 0x007a9e2c
   int32_t turn = 0;                     // 0x007f09c0
   int32_t EventsToMissionResultsScreen = 0;  // 0x0080878c

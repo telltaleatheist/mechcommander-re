@@ -9,8 +9,8 @@ game, the ticks, the pilots' skill range, the home team, the scenario with up to
 fills the pilots' table with random pilots (random ranks, kills, skills, names up to 16 characters, status codes,
 wounds), then makes random calls: drawRPs, drawStats, drawObjectives (both stages), drawPilots, drawMPPilots (both
 teams), drawMPObjectives, display (the stage machine, with the ticks and the skip flag), handleEvent (the timer's
-three ids, the mouse buttons over the arrows and the tab, the escape key), and the two sort callbacks. After each
-call: the screen's fields, its pilots' table, the pixels of its window and of the screen under it, the samples
+scroll ids and another: its 10, the mission's end, is test_mission_run.py's; the mouse buttons over the arrows and
+the tab, the escape key), and the two sort callbacks. After each call: the screen's fields, its pilots' table, the pixels of its window and of the screen under it, the samples
 played (their order and numbers), and the application's timers.
 
 Stood in for the same way on both sides: the strings (the exe's table), the samples (logged), the interface's icons
@@ -44,7 +44,7 @@ VTABLE, SIZE = 0x00784058, 0x55c
 DRAW_RPS, DRAW_STATS, DRAW_OBJECTIVES, DRAW_PILOTS = 0x0072d140, 0x0072d280, 0x0072d450, 0x0072d900
 DRAW_MP_PILOTS, DRAW_MP_OBJECTIVES = 0x0072e190, 0x0072f800
 COMPARE_PILOTS, COMPARE_COMMANDERS = 0x0072c4c0, 0x0072c500
-END_SCENARIO, PORT_INIT_NAME, THE_INTERFACE = 0x0072bc20, 0x0060c6e0, 0x007ab1dc
+PORT_INIT_NAME, THE_INTERFACE = 0x0060c6e0, 0x007ab1dc
 PLAY_SAMPLE, PLAY_BETTY = 0x0073a6f0, 0x0073a5d0
 G = dict(result=0x00809408, solo=0x0080865c, ticks=0x007bbbac, mplayer=0x007a9e2c, time=0x008093f8,
          scenario=0x00809404, home=0x007e4944, mission=0x008087a8, max=0x0080877c, min=0x00808750,
@@ -62,7 +62,7 @@ SIGNATURES = {
     'probe_res_warrior': ([I32, DBL, ctypes.POINTER(ctypes.c_char_p)], None),
     'probe_res_pilots': ([I32, PI32], None),
     'probe_res_icon': ([I32, I32, I32, ctypes.c_char_p, ctypes.c_char_p], None),
-    'probe_res_forget_icons': ([], None), 'probe_res_scroll_text': ([P], None), 'probe_res_arrows': ([P, P], None), 'probe_res_detach': ([], None), 'probe_res_interface': ([I32], None), 'probe_wg_forget': ([I32], None), 'probe_res_mission': ([PI32], None),
+    'probe_res_forget_icons': ([], None), 'probe_res_scroll_text': ([P], None), 'probe_res_arrows': ([P, P], None), 'probe_res_detach': ([], None), 'probe_res_interface': ([I32], None), 'probe_wg_forget': ([I32], None),
     'probe_res_artpath': ([ctypes.c_char_p], None), 'probe_res_make_init': ([I32], I32),
     'probe_res_player': ([I32, ctypes.c_char_p], None), 'probe_res_session': ([I32], None),
     'probe_res_tactical_text': ([P], None),
@@ -119,7 +119,6 @@ class Results(Boxes):
         self.sounds, self.movers = [], {}
         o.stub_function(PLAY_SAMPLE, lambda o_: self.sounds.extend([0, o_.arg(0)]) or 0, 20)
         o.stub_function(PLAY_BETTY, lambda o_: self.sounds.extend([1, o_.arg(0)]) or 0, 4)
-        o.stub_function(END_SCENARIO, lambda o_: 0)  # Mission::EndScenario: MC1-187's, a null hook in the port
         pal, table = o.alloc(0x100), bytes(random.Random(5).randrange(256) for _ in range(0x2000))
         o.write(pal, bytes(0x100))
         tables = o.alloc(0x2000)
@@ -610,23 +609,6 @@ class Results(Boxes):
         if out.raw[:n] != self.o.read(self.screen_buffer, tw.W * tw.H):
             self.fail(f'{what}: the screen window\'s pixels differ')
 
-    def finish_ending(self, r):
-        """The timer's 10 ended the screen (on both sides): the mission's words are compared; nothing else is left."""
-        o = self.o
-        want = [s32(o.r32(self.mission)), s32(o.r32(self.mission + 0x14)), s32(o.r32(G['next_state'])),
-                s32(o.r32(G['paused']))]
-        buf = (I32 * 4)()
-        self.probe.probe_res_mission(buf)
-        if list(buf) != want:
-            self.fail(f'the end: the mission, next state and pause: port {list(buf)}, original {want}')
-        if self.solo_rects:  # (destroy deleted the two arrows)
-            for k in self.arrow_made:
-                self.made[k] = 0
-                self.probe.probe_wg_forget(k)
-            self.walk()
-        self.screen = 0
-        self.calls += 1
-
     # --- calls ---
     def do_call(self, which, a=0, b=0, c=0, d=0, e=0, what='', check=True):
         o = self.o
@@ -745,23 +727,18 @@ def run_round(t, r, rnd):
             t.set(0x54c, 0 if stage == 6 else r.choice([0, 1, 500, 2000]))
             t.set(0x554, r.choice([0, 1]))
         if which == 7:
-            ending = r.random() < 0.08
-            if ending:
-                t.detach()
+            r.random()  # (the timer's 10, which ends the mission: test_mission_run.py)
             ex, ey = r.randrange(0, 600), r.randrange(0, 450)
             if t.solo_rects and r.random() < 0.8:
                 ex = 0x28 + r.choice([0xcf, 0xd2, 0xd9]) + r.choice([0, 1])
                 ey = 0xf + r.choice([0x15b, 0x160, 0x169, 0x180, 0x1a7, 0x1b1, 0x1b2, 0x1a4])
-            kind = EV_TIMER if ending else (EV_LEFT_UP if t.pressed and r.random() < 0.7 else r.choice([EV_LEFT_DOWN, EV_LEFT_DOWN, EV_LEFT_UP, EV_CHAR, EV_TIMER, 2, 3]))
+            kind = EV_LEFT_UP if t.pressed and r.random() < 0.7 else r.choice([EV_LEFT_DOWN, EV_LEFT_DOWN, EV_LEFT_UP, EV_CHAR, EV_TIMER, 2, 3])
             t.pressed = kind == EV_LEFT_DOWN
             if kind == EV_LEFT_DOWN and t.solo_rects and r.random() < 0.5:
                 ex, ey = 0x28 + 0xd0, 0xf + r.choice([0x15c, 0x1a8])
             guarded(t, lambda: t.do_call(7, kind,
                    ex, ey, r.choice([0x1b, 0x20, 0x41]),
-                   10 if ending else r.choice([4, 5, 7]), what='handleEvent', check=not ending))
-            if ending:
-                t.finish_ending(r)
-                return
+                   r.choice([4, 5, 7]), what='handleEvent'))
         else:
             guarded(t, lambda: t.do_call(which, r.randrange(0, 2), what=f'call {which}'))
     t.free()

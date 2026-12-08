@@ -19,6 +19,11 @@ bool run_script(const char* name, const char* args = "") {
 #endif
   std::string cmd = std::string("\"") + MCG_PYTHON + "\" -I \"" + MCG_SOURCE_DIR + "/tests/differential/" + name +
                     "\" " + args;
+#if defined(MCG_ASAN_RUNTIME)
+  setenv("MCG_ASAN_RUNTIME", MCG_ASAN_RUNTIME, 1);
+  cmd = std::string("\"") + MCG_PYTHON + "\" -I \"" + MCG_SOURCE_DIR + "/tests/differential/asan_python.py\" \"" +
+        MCG_SOURCE_DIR + "/tests/differential/" + name + "\" " + args;
+#endif
 #if defined(_WIN32)
   cmd = "\"" + cmd + "\"";  // cmd.exe strips one pair of quotes around the whole line
 #endif
@@ -188,3 +193,5 @@ TEST(diff_scninit_finish) { EXPECT(run_script("test_scninit_finish.py")); }
 TEST(diff_scninit_finish_all) { EXPECT(run_script("test_scninit_finish.py", "--all")); }
 TEST(diff_missionres) { EXPECT(run_script("test_missionres.py")); }
 TEST(diff_missionact) { EXPECT(run_script("test_missionres.py", "--activate")); }
+TEST(diff_mission) { EXPECT(run_script("test_mission.py")); }
+TEST(diff_mission_run) { EXPECT(run_script("test_mission_run.py")); }

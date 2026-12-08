@@ -1497,6 +1497,7 @@ PROBE int32_t probe_shell_callback(int32_t op, uint32_t value, int32_t* count, u
 #include <type_traits>
 #include "gui/aobject.h"
 #include "gui/events.h"
+#include "mission/mission.h"
 #include "Object/gameobj.h"
 #include "Object/team.h"
 #include "gui/mouse.h"
@@ -1508,7 +1509,7 @@ namespace {
 std::vector<int32_t> inputCalls;
 std::vector<uint8_t> inputEvents;
 Scenario probeScenario;
-MissionStandIn probeMission;
+Mission probeMission;
 std::vector<uint32_t> objectIds, objectFinds, objectParents;
 int32_t probeCursorBase = 0;
 bool probeTactical = false;

@@ -7,7 +7,9 @@
 #include <string>
 #include <vector>
 
+#include "Camera/viewwin.h"
 #include "Color/Color.h"
+#include "Engine/font.h"
 #include "Lib/Heap.h"
 #include "Lib/Packet.h"
 #include "Lib/aError.h"
@@ -19,6 +21,7 @@
 #include "network/multplyr.h"
 #include "Object/warrior.h"
 #include "Object/objque.h"
+#include "Sound/soundsys.h"
 #include "check.h"
 #include "gui/afont.h"
 #include "gui/aobject.h"
@@ -65,11 +68,11 @@ struct World {
   void* savedMPlayer = events.MPlayer;
   TacticalMap* savedMap = Terrain::terrainTacticalMap;
   MultiPlayer network;
-  MissionStandIn* savedMission = events.mission;
+  Mission* savedMission = events.mission;
   AssertHooks savedAsserts = assertHooks;
   MissionResultsHooks savedHooks = missionResultsHooks;
   std::string dir;
-  MissionStandIn mission;
+  Mission mission;
   alignas(16) uint8_t paletteStorage[sizeof(Palette)] = {};  // (no constructor: it takes memory from the heaps)
   std::vector<uint8_t> haze = std::vector<uint8_t>(0x2000, 0x40);
   Palette* savedPalette = gamePalette;
@@ -414,4 +417,211 @@ TEST(missionres_activate_with_no_pilots_and_no_callsign) {
   s->destroy();
   delete s;
   homeTeam = nullptr;
+}
+
+// ---- Mission (MC1-187, docs/mission.md): its guards (FIX (A), docs/fixes.md) where the original reads past its tables
+// or through address 0, and its files in the write folder.
+namespace {
+// Mission's hooks put back and the game segment, the movie flags and the mission paths kept.
+struct MissionSaved {
+  MissionHooks hooks = missionHooks;
+  int32_t segment = shell.globalGameSegment, escaped = shell.escapedSmackerMovie, cheats = events.cheatsOn;
+  char path[80];
+  char art[80];
+  MissionSaved() {
+    std::memcpy(path, missionPath, sizeof path);
+    std::memcpy(art, artPath, sizeof art);
+    missionHooks = MissionHooks{};
+    missionHooks.driveType = [](const char*) { return uint32_t(3); };  // (no CD drive)
+    shell.escapedSmackerMovie = 0;
+  }
+  ~MissionSaved() {
+    missionHooks = hooks;
+    shell.globalGameSegment = segment, shell.escapedSmackerMovie = escaped, events.cheatsOn = cheats;
+    std::memcpy(missionPath, path, sizeof path);
+    std::memcpy(artPath, art, sizeof art);
+  }
+};
+
+void writeText(const std::string& name, const std::string& text) {
+  FILE* f = std::fopen(name.c_str(), "wb");
+  EXPECT(f != nullptr);
+  if (f) {
+    std::fwrite(text.data(), 1, text.size(), f);
+    std::fclose(f);
+  }
+}
+
+// A campaign file of three movies and four scenarios and its segment 1 (without the block named).
+std::string campaignFit(const std::string& drop = "") {
+  std::string t = "FITini\r\n";
+  if (drop != "HeapInfo") t += "[HeapInfo]\r\nul HeapSize = 65536\r\n";
+  if (drop != "Movies")
+    t += "[Movies]\r\nul NumMovies = 3\r\nst Movie0 = \"m0\"\r\nst Movie1 = \"m1\"\r\nst Movie2 = \"m2\"\r\n";
+  t += "[Scenarios]\r\nul NumScenarios = 4\r\nul LastScenario = 3\r\nst Scenario0 = \"s0\"\r\nst Scenario1 = \"s1\"\r\n"
+       "st Scenario2 = \"s2\"\r\nst Scenario3 = \"s3\"\r\n";
+  t += "[GameSegment1]\r\nul GameState = 10\r\nul SmackerMovieId = 1\r\nul ScenarioId = 2\r\nul NextGameState = 3\r\n";
+  return t + "FITend\r\n";
+}
+
+// run's state 10 for the movie: the name the port gives an id past the table or a table let go is empty.
+void playMovie(Mission& m, int32_t movie) {
+  m.state = 10;
+  m.movieId = movie;
+  EXPECT(m.run() == 0);
+  EXPECT(m.state == 8);
+}
+}  // namespace
+
+// The movie's name with no table, an id past the table and a name not read (the original reads each through address
+// 0 or past the table, then copies from there).
+TEST(mission_movie_names_past_the_table) {
+  World w;
+  MissionSaved saved;
+  Mission& m = w.mission;
+  playMovie(m, 1);  // no table
+  char* names[3] = {const_cast<char*>("m0"), nullptr, const_cast<char*>("m2")};
+  m.movies = names;
+  m.numMovies = 3;
+  playMovie(m, 1);  // a name not read
+  playMovie(m, 7);  // past the table
+  playMovie(m, 2);
+  m.movies = nullptr;
+  m.numMovies = 0;
+}
+
+// A game segment's campaign read, then read again without its movies: the old heap let go takes the tables with it
+// (the original keeps pointers into it), so the movies played after and after destroy have empty names.
+TEST(mission_init_again_failed_then_destroy) {
+  World w;
+  MissionSaved saved;
+  const std::string dir = w.dir + "/mission/";
+  std::filesystem::create_directories(dir);
+  writeText(dir + "camp.fit", campaignFit());
+  writeText(dir + "camp2.fit", campaignFit("Movies"));
+  const std::filesystem::path before = std::filesystem::current_path();
+  std::filesystem::current_path(dir);  // (missionPath holds 80 bytes: empty, the files in the current folder)
+  missionPath[0] = '\0';
+  shell.globalGameSegment = 1;
+  Mission& m = w.mission;
+  m = Mission{};
+  EXPECT(m.init(const_cast<char*>("camp")) == 0);
+  EXPECT(m.state == 11 && m.movieId == 1 && m.scenarioId == 2 && m.numMovies == 3 && m.numScenarios == 4);
+  EXPECT(std::strcmp(m.movies[1], "m1") == 0 && std::strcmp(m.scenarios[3], "s3") == 0);
+  EXPECT(m.initAgain(const_cast<char*>("camp2")) != 0);  // no [Movies]: the new heap made, the tables gone
+  EXPECT(m.movies == nullptr && m.scenarios == nullptr && m.heap != nullptr);
+  playMovie(m, 1);
+  m.destroy();
+  EXPECT(m.movies == nullptr && m.scenarios == nullptr && m.heap == nullptr && m.file == nullptr);
+  EXPECT(application->numCallbacks == 0);
+  playMovie(m, 0);
+  m = Mission{};
+  EXPECT(m.init(const_cast<char*>("camp")) == 0);  // read, then let go: the tables go with the heap
+  m.destroy();
+  EXPECT(m.movies == nullptr && m.scenarios == nullptr);
+  playMovie(m, 1);
+  m = Mission{};
+  std::filesystem::current_path(before);
+}
+
+// The window status: windows.tmp written in the write folder, then windows.fit in its place; read back, the palette
+// window shown as it was.
+TEST(mission_window_status_in_the_write_folder) {
+  World w;
+  MissionSaved saved;
+  Font font;
+  font.height = 8;
+  Font* const savedLine = lineFont;
+  lineFont = &font;
+  aMainWindow* const savedHolder = mainHolder;
+  mainHolder = new aMainWindow;
+  EXPECT(mainHolder->init() == 0);
+  static aObject* panel = nullptr;
+  static aObject* palette = nullptr;
+  panel = new aObject;
+  palette = new aObject;
+  EXPECT(panel->init(0, 0, 8, 8, nullptr) == 0 && palette->init(0, 0, 8, 8, nullptr) == 0);
+  missionHooks.tacticalPanel = [] { return panel; };
+  missionHooks.paletteWindow = [] { return palette; };
+  const std::string fit = inWriteFolder("windows.fit"), tmp = inWriteFolder("windows.tmp");
+  std::remove(fit.c_str());
+  palette->ShowGUIWindow(1);
+  w.mission.saveWindowStatus();
+  EXPECT(std::filesystem::exists(fit) && !std::filesystem::exists(tmp));
+  palette->ShowGUIWindow(0);
+  w.mission.loadWindowStatus();
+  EXPECT(palette->IsShowing() == 1);
+  EXPECT(panel->IsHidden() == 0);
+  palette->ShowGUIWindow(0);
+  w.mission.saveWindowStatus();
+  palette->ShowGUIWindow(1);
+  w.mission.loadWindowStatus();
+  EXPECT(palette->IsShowing() == 0);
+  std::remove(fit.c_str());
+  palette->ShowGUIWindow(0);
+  w.mission.loadWindowStatus();  // (no file: the palette window left as it is)
+  EXPECT(palette->IsShowing() == 0);
+  for (aObject* o : {panel, palette}) {
+    o->destroy();
+    delete o;
+  }
+  mainHolder->destroy();
+  delete mainHolder;
+  mainHolder = savedHolder;
+  lineFont = savedLine;
+}
+
+// The results screen let go with a scenario up and no mission: no EndScenario (the original calls it through address
+// 0), the pause still lifted.
+TEST(mission_results_destroy_with_no_mission) {
+  World w;
+  MissionSaved saved;
+  auto* s = newScreen(w);
+  alignas(16) static uint8_t scenarioRoom[sizeof(Scenario)] = {};  // (never read: no EndScenario)
+  events.scenario = reinterpret_cast<Scenario*>(scenarioRoom);
+  events.mission = nullptr;
+  events.gamePaused = 1;
+  gameOver = 0;
+  s->text = nullptr;
+  s->donePort = s->failedPort = s->port4c4 = nullptr;
+  s->moveOn = nullptr;
+  s->pilotSwitch = nullptr;
+  w.screen->removeChild(s);
+  s->destroy();
+  delete s;
+  EXPECT(events.gamePaused == 0);
+  events.scenario = nullptr;
+  events.mission = &w.mission;
+  w.mission.resultsScreen = nullptr;
+}
+
+// The demo's features screen (run's state 20): features.tga from artPath made the screen, then, done, let go.
+TEST(mission_features_screen) {
+  World w;
+  MissionSaved saved;
+  ArtFiles art(w.dir);
+  const uint16_t width = 640, height = 480;
+  std::vector<uint8_t> tga(18 + 768 + size_t(width) * height, 0x11);
+  std::fill(tga.begin(), tga.begin() + 18, uint8_t(0));
+  tga[1] = tga[2] = 1, tga[16] = 8;
+  tga[5] = 0, tga[6] = 1, tga[7] = 24;
+  std::memcpy(&tga[0xc], &width, 2);
+  std::memcpy(&tga[0xe], &height, 2);
+  writeText("features.tga", std::string(tga.begin(), tga.end()));
+  SoundSystem sound;  // (not started: the music asked for, nothing played)
+  SoundSystem* const savedSound = soundSystem;
+  const int32_t savedUse = useSound;
+  soundSystem = &sound, useSound = 0;
+  Mission& m = w.mission;
+  m.state = 20;
+  events.featureScreenDone = 0;
+  EXPECT(m.run() == 0);
+  EXPECT(events.featureScreen != nullptr && m.state == 20);
+  events.featureScreenDone = 1;
+  EXPECT(m.run() == 0);
+  EXPECT(events.featureScreen == nullptr && m.state == 0x10);
+  EXPECT(featureMusicPlaying == 1);
+  events.featureScreenDone = 0;
+  featureMusicPlaying = 0;
+  soundSystem = savedSound, useSound = savedUse;
 }

@@ -36,7 +36,7 @@ level, at most three times, and sets `skillPoints[2]` from the sensor's contacts
 
 ## What is hooked
 
-`MissionResultsHooks` (mission.h): `EndScenario` (`0x0072bc20`, MC1-187), `GetMechIconFromID` (`0x006d34d0`) and
+`MissionResultsHooks` (mission.h): `GetMechIconFromID` (`0x006d34d0`) and
 its icon's port (`InterfaceObject` isn't ported), `SessionManager::GetPlayerNumber` (`0x00754f20`),
 `MultiPlayer::leaveSession` (`0x00608fc0`), and `sound`, which only sees the two sound calls for the tests (FIX (A)). `cameraHooks.hideTags` is
 `InterfaceObject::HideTags` (`0x006d2ba0`). The fields are real: `MultiPlayer::sessionManager` (+0x04) and `held`
@@ -60,7 +60,9 @@ timers and the object tree.
   A world the original reads out of bounds is left to the bounds test: a home-team pilot the first pass did not count,
   an empty network pilot table.
 
-`tests/test_missionres_bounds.cpp` runs those cases, plain and under ASan.
+`tests/test_missionres_bounds.cpp` runs those cases, plain and under ASan. The screen's end (the timer's 10, then
+`destroy` and the real `Mission::EndScenario`) runs in `tests/differential/test_mission_run.py` (docs/mission.md):
+it needs a whole mission loaded.
 
 ## Guards (FIX (A))
 

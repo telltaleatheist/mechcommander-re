@@ -19,6 +19,9 @@ Each test prints `ok   <name>` or `FAIL <name>`, then a count. A test is a `TEST
 -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer" -DCMAKE_C_FLAGS=-fsanitize=address
 -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address`, building `mcgtests`
 only (`tests/main.cpp` leaves the crash handler to the sanitizer). Run it through the ledger like the other.
+Its `mcgdifftests` runs the differential scripts on its own probe, built with ASan: on macOS each script goes through
+`tests/differential/asan_python.py`, which starts the interpreter itself (the virtual environment's launcher drops
+it) with ASan's runtime put in first, so a port's read or write past its memory fails the script.
 
 ## Every new test gets a break
 

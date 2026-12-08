@@ -1,4 +1,5 @@
 #include "gui/events.h"
+#include "mission/mission.h"
 
 #include "gui/aobject.h"
 

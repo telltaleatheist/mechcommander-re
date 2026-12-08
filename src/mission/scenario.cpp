@@ -46,6 +46,7 @@
 #include "gui/asystem.h"
 #include "gui/atimer.h"
 #include "gui/events.h"
+#include "mission/mission.h"
 #include "main.h"
 #include "sprite/mactor.h"
 #include "sprite/sprtmgr.h"

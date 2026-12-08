@@ -1727,3 +1727,16 @@ of the third kind and no commander (-1) crashes the original.
   lance leads it; the commander's side is the leader's.
 - A lance with no list of units in the mission file gets the units of the lance read before it, so those units
   end up in two lances.
+
+## Between the missions (MC1-187)
+
+- How a mission ended is a number: above 3 is a win, below 3 a loss, and exactly 3 is neither. A campaign treats
+  "neither" as a loss: the same mission comes up again.
+- A single mission loaded from its own save (a .sol file) behaves differently: won, it goes to the logistics
+  screens; lost, the campaign starts over from its first mission (start1) and the opening movie.
+- Winning the campaign's last mission ends the game with the closing movie; in the demo it goes to the features
+  screen instead.
+- The game times how long you spend in logistics before each mission, but only the hours, minutes and seconds count:
+  a whole day spent there counts as nothing.
+- The game saves whether the main view was zoomed, whether the tactical map was hidden and whether the palette was
+  showing (windows.fit), but only the palette is put back at the next mission.

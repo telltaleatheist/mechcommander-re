@@ -13,11 +13,12 @@ extern int32_t Solo;           // 0x0080865c (logmain.obj)
 extern aCallback* interfaceUpdateCallback;  // 0x00808788
 extern aCallback* scenarioCallback;         // 0x00808784
 
-// Mission::EndScenario 0x0072bc20 (mission.cpp, not ported yet: MC1-187).
 class TacticalMap;
+class FitIniFile;
+class UserHeap;
+class MissionResultsScreen;
 
 struct MissionResultsHooks {
-  void (*endScenario)() = nullptr;  // stands for Mission::EndScenario 0x72bc20 (MC1-187)
   aObject* (*mechIcon)(int32_t id) = nullptr;       // stands for InterfaceObject::GetMechIconFromID 0x6d34d0 (the class is not ported)
   aPort* (*mechIconPort)(aObject* icon) = nullptr;  // reads FriendlyMechIcon +0x52c
   void* (*playerFromNumber)(int32_t number) = nullptr;     // stands for SessionManager::GetPlayerNumber 0x754f20 (the player's name at +4)
@@ -26,6 +27,119 @@ struct MissionResultsHooks {
 };
 
 extern MissionResultsHooks missionResultsHooks;
+
+// Win32's SYSTEMTIME (16 bytes).
+struct SystemTime {
+  uint16_t year, month, dayOfWeek, day, hour, minute, second, milliseconds;
+};
+
+// The game's flow between logistics and the missions (0x48 bytes, made in userInit 0x0075a7e0).
+class Mission {
+ public:
+  int32_t state = 0;                  // +0x00 run's state
+  aObject* field04 = nullptr;         // +0x04 deleted through its vtable by destroy
+  aObject* resultsScreen = nullptr;   // +0x08 MissionResultsScreen
+  aCallback* runCallback = nullptr;   // +0x0c RunMission's
+  uint32_t numMovies = 0;             // +0x10
+  int32_t movieId = 0;                // +0x14 SmackerMovieId
+  char** movies = nullptr;            // +0x18 (heap)
+  uint32_t numScenarios = 0;          // +0x1c
+  int32_t scenarioId = 0;             // +0x20 ScenarioId
+  char** scenarios = nullptr;         // +0x24 (heap)
+  uint32_t heapSize = 0;              // +0x28 HeapSize
+  UserHeap* heap = nullptr;           // +0x2c
+  FitIniFile* file = nullptr;         // +0x30
+  float waitTimer = 0.0f;             // +0x34
+  float waitTime = 0.0f;              // +0x38 WaitTime
+  int32_t field3c = 1;                // +0x3c
+  void* logistics = nullptr;          // +0x40 Logistics (MC1-211)
+  int32_t over = 0;                   // +0x44
+
+  // MCX.EXE 2.99.7.2601 @ 0x00729b90 ?init@Mission@@QAEJPAD@Z (Mission::init)
+  int32_t init(char* name);
+  // MCX.EXE 2.99.7.2601 @ 0x0072a7a0 ?initAgain@Mission@@QAEJPAD@Z (Mission::initAgain)
+  int32_t initAgain(char* name);
+  // MCX.EXE 2.99.7.2601 @ 0x0072ab70 ?SetupNextSegment@Mission@@QAEJJ@Z (Mission::SetupNextSegment)
+  int32_t SetupNextSegment(int32_t segment);
+  // MCX.EXE 2.99.7.2601 @ 0x0072ac20 ?init@Mission@@QAEJXZ (Mission::init)
+  int32_t init();
+  // MCX.EXE 2.99.7.2601 @ 0x0072ac80 ?destroy@Mission@@QAEXXZ (Mission::destroy)
+  void destroy();
+  // MCX.EXE 2.99.7.2601 @ 0x0072af00 ?run@Mission@@QAEJXZ (Mission::run)
+  int32_t run();
+  // MCX.EXE 2.99.7.2601 @ 0x0072b720 ?StartScenario@Mission@@QAEXPAD@Z (Mission::StartScenario)
+  void StartScenario(char* name);
+  // MCX.EXE 2.99.7.2601 @ 0x0072bc20 ?EndScenario@Mission@@QAEXXZ (Mission::EndScenario)
+  void EndScenario();
+  // MCX.EXE 2.99.7.2601 @ 0x0072c170 ?saveWindowStatus@Mission@@QAEXXZ (Mission::saveWindowStatus)
+  void saveWindowStatus();
+  // MCX.EXE 2.99.7.2601 @ 0x0072c290 ?loadWindowStatus@Mission@@QAEXXZ (Mission::loadWindowStatus)
+  void loadWindowStatus();
+};
+
+// MCX.EXE 2.99.7.2601 @ 0x00729ae0 ?playScenario@@YAXXZ (playScenario)
+void playScenario();
+// MCX.EXE 2.99.7.2601 @ 0x00729b40 ?RunMission@@YAXXZ (RunMission)
+void RunMission();
+
+// What the flow calls that isn't ported.
+struct MissionHooks {
+  // stands for operator new 0x007602a4 (0x1908 bytes) and Logistics' inline constructor (MC1-211)
+  void* (*newLogistics)() = nullptr;
+  void (*logisticsInit)(void* log) = nullptr;  // stands for Logistics::init 0x006edcc0 (MC1-211)
+  // stands for Logistics::destroy 0x006f0d90, its inline destructor and delete (MC1-211): 0x0072adc2 in destroy (its
+  // first lists Del'd, the third freed node by node), 0x0072b7fd in StartScenario (all three Del'd)
+  void (*deleteLogistics)(void* log, int32_t fromStart) = nullptr;
+  void (*getCurrentMission)(void* log) = nullptr;  // stands for Logistics::getCurrentMission 0x006fc810 (MC1-211)
+  void (*showLogScreen)(void* log, int32_t a, int32_t b) = nullptr;  // stands for Logistics::showLogScreen 0x006f1a20 (MC1-211)
+  // stands for Logistics::prepareScenario 0x006f6b60 (MC1-211)
+  int32_t (*prepareScenario)(void* log, char* name, const char* bridge) = nullptr;
+  // stands for Logistics::loadCampaign 0x006f4de0 (MC1-211)
+  int32_t (*loadCampaign)(void* log, const char* name, const char* ext, int32_t a, int32_t b) = nullptr;
+  // stands for Logistics::setUpBriefingScreen 0x006f3dc0 (MC1-211)
+  int32_t (*setUpBriefingScreen)(void* log, int32_t a) = nullptr;
+  // stands for Logistics +0x4b4 vtable +0x104 (MC1-211)
+  int32_t (*logScreenShowing)(void* log) = nullptr;
+  bool (*logOnMainScreen)(void* log) = nullptr;  // stands for Logistics +0x4b4 == +0x4cc (MC1-211)
+  void (*hideLogScreen)(void* log) = nullptr;  // stands for Logistics +0x4b4 vtable +0xfc(0) (MC1-211)
+  void (*logToMainScreen)(void* log) = nullptr;  // stands for Logistics +0x4b4 = +0x4cc, +0x224 = 1 (MC1-211)
+  int32_t* (*logMission)(void* log) = nullptr;  // stands for Logistics +0xc (MC1-211)
+  char* (*logNetworkMission)(void* log) = nullptr;  // stands for Logistics +0x1904 (MC1-211)
+  // stands for Mission::init's lobby-failed dialog on Logistics 0x0072a310..0x0072a3c7 (MC1-211)
+  void (*lobbyFailedDialog)(void* log, const char* text) = nullptr;
+  // stands for MissionLogisticsBridge::missionResultsStartingFitWriter 0x007111e0 (MC1-211)
+  int32_t (*writeBridge)(char* name) = nullptr;
+  void (*interfaceStartScenario)() = nullptr;  // stands for InterfaceObject::StartScenario 0x006d01c0 (MC1-190)
+  void (*interfaceEndScenario)() = nullptr;  // stands for InterfaceObject::EndScenario 0x006d0320 (MC1-190)
+  aObject* (*tacticalPanel)() = nullptr;  // stands for theInterface 0x007ab1dc +0x9c (MC1-190)
+  aObject* (*paletteWindow)() = nullptr;  // stands for theInterface +0x9c, then its +0x798 (MC1-190)
+  void (*updateMouseState)() = nullptr;  // stands for UpdateMouseStateCallback 0x006c88a0 (MC1-190)
+  int32_t (*setupLobbyGame)(void* net) = nullptr;  // stands for MultiPlayer::setupLobbyGame 0x00605810 (MC1-171)
+  // stands for MultiPlayer::destroy 0x00609400 and delete 0x00604e80 (MC1-171)
+  void (*deleteMultiPlayer)(void* net) = nullptr;
+  void (*logisticsChat)(class FIDPMessage* message, void* data) = nullptr;  // stands for LogisticsChatCallback 0x006fe650 (MC1-211)
+  void (*checkForCDInDrive)(int32_t planet, int32_t flag) = nullptr;  // stands for checkForCDInDrive 0x00758da0 (MC1-191)
+  void (*killTheGame)() = nullptr;  // stands for killTheGame 0x00758d50 (MC1-191)
+  // FIX (A): docs/fixes.md (Mission): GetSystemTime and GetDriveTypeA.
+  void (*systemTime)(SystemTime* out) = nullptr;
+  uint32_t (*driveType)(const char* root) = nullptr;
+};
+extern MissionHooks missionHooks;
+
+extern uint32_t lastScenario;              // 0x008087a4
+extern int32_t playingLogisticsMusic;      // 0x008087ac
+extern int32_t featureMusicPlaying;        // 0x008087a0
+extern float totalLogisticsTime;           // 0x008087b4
+extern float totalScenarioTime;            // 0x008087b0
+extern int32_t ResourcePoints;             // 0x00808638
+extern int32_t StartingResourcePoints;     // 0x0080863c
+extern int32_t LastLogisticsMissionState;  // 0x00808640
+extern int32_t launchedFromLobby;          // 0x0080a850
+extern aCallback* setupCallback;           // 0x008087b8
+extern void* globalLogPtr;                 // 0x00808634 Logistics (MC1-211)
+extern SystemTime logisticsStart;          // 0x00808758
+extern SystemTime logisticsEnd;            // 0x00808768
+extern char CDmoviePath[80];               // 0x007946ac
 
 class aOpeningSmackerWindow : public aSmackerWindow {
  public:

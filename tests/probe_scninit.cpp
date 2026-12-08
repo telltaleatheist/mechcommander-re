@@ -202,6 +202,39 @@ PROBE void probe_si_run(uint32_t ablAddress, int32_t section) {
 // UpdateDisplay's calls since probe_si_setup.
 PROBE int32_t probe_si_displays() { return siDisplays; }
 
+// probe_si_run's surroundings for each section, on (1) for a whole init run elsewhere (Mission::StartScenario's,
+// test_mission_run.py), off (0) put back.
+PROBE void probe_si_env(int32_t on) {
+  static SoundSystem* sound = nullptr;
+  static aSystem* app = nullptr;
+  static int32_t use = 0, crit = 0, over = 0;
+  if (on != 0) {
+    sound = soundSystem, app = application, use = useSound, crit = shell.inMouseCritSec, over = shell.movieOver;
+    soundSystem = siSound, application = siApplication, useSound = 0, shell.inMouseCritSec = 1;
+    siApplication->smackerMovie = siMovie, shell.movieOver = 0;
+    return;
+  }
+  siApplication->smackerMovie = nullptr, shell.movieOver = over;
+  soundSystem = sound, application = app, useSound = use, shell.inMouseCritSec = crit;
+}
+
+// The scenario section G loaded, let go by Scenario::destroy (as EndScenario does), its palette kept as the game's.
+PROBE void probe_si_destroy_loaded() {
+  Scenario* const s = siScenario;
+  if (s == nullptr) return;
+  Palette* const before = s->savedPalette;
+  s->savedPalette = nullptr;
+  Terrain::terrainTacticalMap = nullptr;  // (probe_se_tacmap's stand-in, not the GUI heap's)
+  s->destroy();
+  if (before != nullptr) {
+    before->destroy();
+    delete before;
+  }
+  delete s;
+  if (events.scenario == s) events.scenario = nullptr;
+  siScenario = nullptr;
+}
+
 // The open GameSys.fit closed and deleted, its name freed, then ABLi_close (what the original's later sections and its destroy do).
 PROBE void probe_si_end() {
   Scenario* const s = siScenario;
