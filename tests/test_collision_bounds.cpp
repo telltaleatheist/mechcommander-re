@@ -3,6 +3,7 @@
 // runs a case the original would take out of bounds; under the address sanitizer, a read or write past our memory
 // fails the run.
 #include <cstdint>
+#include <new>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -410,7 +411,9 @@ TEST(hook_defaults_reach_the_real_code_and_none_without_a_world) {
   w.kind->extentRadius = 5;
   Thing* object = w.thing("salvaged");
   object->objectClass = 3;
-  TacticalMap tactical;
+  // (an aObject now: its destructor reaches the application's timers; the map owns nothing here, so it isn't run)
+  alignas(TacticalMap) static uint8_t tacticalStorage[sizeof(TacticalMap)];
+  TacticalMap& tactical = *::new (tacticalStorage) TacticalMap;
   Terrain::terrainTacticalMap = &tactical;
   EXPECT(terrainAddSalvage(object) == -1 && tactical.numSalvage == 1 && tactical.salvage[0] == object);
   EXPECT(terrainAddSalvage(object) == -1 && tactical.numSalvage == 1);

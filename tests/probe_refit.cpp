@@ -164,9 +164,13 @@ PROBE void probe_rf_globals(const float* in) {
 namespace {
 int32_t salvageStrings = 0, windowRefreshes = 0, salvageRefreshes = 0;
 TacticalMap* ownMap() {
-  static TacticalMap* map = ::new TacticalMap;
-  Terrain::terrainTacticalMap = map;  // (every call: another probe may have put its own there)
-  return map;
+  // The map Terrain::init made, which Terrain::destroy takes down; none (no terrain loaded): one of ours.
+  static TacticalMap* own = nullptr;
+  if (Terrain::terrainTacticalMap == nullptr) {
+    if (own == nullptr) own = ::new TacticalMap;
+    Terrain::terrainTacticalMap = own;
+  }
+  return Terrain::terrainTacticalMap;
 }
 }  // namespace
 PROBE void* probe_rf_tmap_new() {

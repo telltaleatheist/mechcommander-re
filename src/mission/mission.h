@@ -20,7 +20,6 @@ struct MissionResultsHooks {
   void (*endScenario)() = nullptr;  // stands for Mission::EndScenario 0x72bc20 (MC1-187)
   aObject* (*mechIcon)(int32_t id) = nullptr;       // stands for InterfaceObject::GetMechIconFromID 0x6d34d0 (the class is not ported)
   aPort* (*mechIconPort)(aObject* icon) = nullptr;  // reads FriendlyMechIcon +0x52c
-  void (*removeTacticalMapChild)(TacticalMap* map, aScrollTextObject* text) = nullptr;  // stands for aObject::removeChild 0x0060f2a0 (TacticalMap's vt +0x2c: the class is not an aObject here)
   void* (*playerFromNumber)(int32_t number) = nullptr;     // stands for SessionManager::GetPlayerNumber 0x754f20 (the player's name at +4)
   void (*sound)(int32_t betty, uint32_t sample) = nullptr;  // FIX (A): docs/fixes.md (MissionResultsScreen): sees each sample played, for the tests
   void (*leaveSession)(void* multiPlayer) = nullptr;       // stands for MultiPlayer::leaveSession 0x00608fc0

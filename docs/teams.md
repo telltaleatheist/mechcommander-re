@@ -6,7 +6,7 @@ and ECM weaken those sensors. Also the commanders, who hold a side's groups and 
 `contact.cpp` and `comndr.cpp`. `group.cpp` (`MoverGroup`) has only its memory so far: its calls are hooks.
 
 The movers, their pilots and the scenario aren't ported yet. Where the original reads their fields or calls their own
-functions, the port calls a hook (`teamHooks`, `contactHooks`, `groupHooks`, `commanderHooks`). Unset, each hook
+functions, the port calls a hook (`teamHooks`, `contactHooks`, `groupHooks`). Unset, each hook
 answers as a world with no movers would (a group holds no one and answers 0; a mover's sensor fields, 0xff, are none). Since MC1-85 the rest of the game uses the real ones: artillery's sensors
 and strikes, ABL's strike built-ins and `setsensorrange`, the shell's Ctrl+Alt+D and K, and every read of a team's id
 or alignment. ABL's team and sensor built-ins call the real ones (MC1-89: `docs/abl.md`, "The teams and sensors"),

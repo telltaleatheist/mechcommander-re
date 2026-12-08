@@ -4,8 +4,7 @@
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
 #include "Terrain/terrain.h"
-
-CommanderHooks commanderHooks;
+#include "Terrain/terrmap.h"
 
 int32_t NumCommanders = 0;                       // 0x007dd08c
 Commander* CommanderTable[MAX_COMMANDERS] = {};  // 0x007dd090
@@ -13,8 +12,7 @@ Commander* HomeCommander = nullptr;              // 0x007dd0a8
 
 namespace {
 void strikesChanged(Commander* commander) {
-  if (Terrain::terrainTacticalMap != nullptr && commander == HomeCommander && commanderHooks.refreshTacticalMap)
-    commanderHooks.refreshTacticalMap();
+  if (Terrain::terrainTacticalMap != nullptr && commander == HomeCommander) Terrain::terrainTacticalMap->draw();  // vtable +0x40
 }
 }
 

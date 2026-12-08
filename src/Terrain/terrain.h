@@ -155,10 +155,7 @@ struct TerrainHooks {
   int32_t (*objectBlocksInit)(const char* name) = terrainObjectBlocksInit;  // stands for ObjectBlockManager::init 0x0068d180
   void (*objectBlocksDestroy)() = terrainObjectBlocksDestroy;  // stands for ObjectBlockManager::destroy 0x0068d120
   void (*objectBlocksUpdateAll)() = nullptr;  // inline in 0x0073c3c0 (Terrain::updateAllObjects)
-  // TacticalMap constructor 0x007404d0
-  // TacticalMap init(0, 0) 0x007406c0
-  int32_t (*tacticalMapInit)(TacticalMap** map) = nullptr;
-  void (*tacticalMapDestroy)(TacticalMap* map) = nullptr;  // inline in 0x0073bdb0 (Terrain::destroy)
+  int32_t (*tacticalMapInit)(TacticalMap* map) = nullptr;  // stands for TacticalMap::init(0, 0) 0x007406c0 (MC1-207)
 };
 extern TerrainHooks terrainHooks;
 

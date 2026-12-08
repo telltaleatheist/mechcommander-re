@@ -469,7 +469,8 @@ WINDOW seWindow{};
 PANE sePane{};
 alignas(aPort) unsigned char sePortRoom[sizeof(aPort)];  // (never destroyed: aPort's destructor frees through the
 aPort* sePort = nullptr;                                  // heaps, gone at exit; its operator new is guiHeap's)
-TacticalMap seTacMap;
+alignas(TacticalMap) uint8_t seTacMapStorage[sizeof(TacticalMap)];  // (an aObject: not destroyed at exit)
+TacticalMap& seTacMap = *::new (seTacMapStorage) TacticalMap;
 char seTitle[0x400] = {};
 int32_t seTitles = 0;
 #define G(name, addr) {addr, &name, sizeof name}

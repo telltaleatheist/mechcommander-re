@@ -706,7 +706,7 @@ turn and only with `theInterface`:
 3. **The tactical map:** by its own direction (+0x14), the map step (+0xac, 1) each way (`TacticalMap::scrollMap`).
 
 What it reads of `InterfaceObject` (the interface's fields, `mainHolder`'s camera, the view window's point, the
-tactical map's scroll) comes through `scrollHooks` until step 5 ports it. The cursor and the clock are
+tactical map's scroll, `TacticalMap::scrollMap` since MC1-182) comes through `scrollHooks` until step 5 ports it. The cursor and the clock are
 `winput::cursorPos` and the display layer's tick count (FIX (A)). **FIX (A):** a camera with no view window moves
 with no point to keep (the original reads through null; `mainHolder`'s always has one).
 

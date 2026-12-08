@@ -20,6 +20,7 @@
 #include "Sound/radio.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
+#include "Terrain/terrmap.h"
 #include "gui/events.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
@@ -166,13 +167,13 @@ PROBE void probe_tm_hooks() {
   groupHooks.addToGUI = [](MoverGroup* g, int32_t arg) { log({7, ptr(g), uint32_t(arg)}); };
   groupHooks.moverGroup = [](GameObject* m) { return mover(m)->group; };
   groupHooks.setLocalMoverId = [](GameObject* m, int32_t id) { mover(m)->localId = id; };
-  commanderHooks.refreshTacticalMap = [] { log({8}); };
+  tacticalMapHooks.draw = [](TacticalMap*) { log({8}); };  // the map's draw (vtable +0x40)
 }
 PROBE void probe_tm_unhook() {
   teamHooks = TeamHooks{};
   contactHooks = ContactHooks{};
   groupHooks = MoverGroupHooks{};
-  commanderHooks = CommanderHooks{};
+  tacticalMapHooks = TacticalMapHooks{};
   tmMovers.clear();
   tmScenarioObjects.clear();
   tmScenarioTeams.clear();
@@ -272,11 +273,11 @@ PROBE void probe_tm_statics(int32_t* out) {
 PROBE void probe_tm_set_success(int32_t v) { SensorAutomaticSuccess = v; }
 // The tactical map (1 a stand-in, 2 none; the one there kept, and put back with 0) and the home commander.
 PROBE void probe_tm_tactical(int32_t on, Commander* home) {
-  static int32_t map;
+  static TacticalMap* const map = ::new TacticalMap;
   static TacticalMap* saved;
   static bool kept = false;
   if (on != 0 && !kept) saved = Terrain::terrainTacticalMap, kept = true;
-  if (on == 1) Terrain::terrainTacticalMap = reinterpret_cast<TacticalMap*>(&map);
+  if (on == 1) Terrain::terrainTacticalMap = map;
   if (on == 2) Terrain::terrainTacticalMap = nullptr;
   if (on == 0 && kept) Terrain::terrainTacticalMap = saved, kept = false;
   HomeCommander = home;

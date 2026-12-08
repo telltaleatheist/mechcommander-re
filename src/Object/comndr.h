@@ -8,12 +8,6 @@
 
 class Team;
 
-// The tactical map's refresh (Terrain::terrainTacticalMap's vtable +0x40), a later story's: a hook until then.
-struct CommanderHooks {
-  void (*refreshTacticalMap)() = nullptr;  // stands for Terrain::terrainTacticalMap's vtable +0x40
-};
-extern CommanderHooks commanderHooks;
-
 constexpr int32_t MAX_GROUPS = 32;
 constexpr int32_t MAX_COMMANDERS = 6;
 

@@ -42,7 +42,12 @@ ScenarioObjective mrObjectives[9];
 MechWarrior* mrWarriorTable[17];
 MissionStandIn mrMission;
 MultiPlayer mrMultiPlayer;
-TacticalMap mrTacticalMap;
+// The tactical map the screen takes its text window from: removeChild (vtable +0x2c) is logged as the original's stub is.
+struct MrTacticalMap : TacticalMap {
+  void removeChild(aObject*) override;
+};
+alignas(MrTacticalMap) uint8_t mrTacticalMapStorage[sizeof(MrTacticalMap)];
+MrTacticalMap* mrTacticalMap = nullptr;
 
 void mrSound(int32_t betty, uint32_t sample) {
   mrSounds.push_back(betty);
@@ -374,6 +379,7 @@ PROBE void probe_res_interface(int32_t rate) {
 // ---- init and activate's worlds ----
 namespace {
 std::vector<int32_t> mrHookLog;      // 2 hide tags, 4 leave session, 5 the tactical map's child removed
+void MrTacticalMap::removeChild(aObject*) { mrHookLog.push_back(5); }
 std::vector<SensorSystem*> mrSensors;
 std::vector<std::vector<MoverArmorLocation>> mrArmor;
 std::vector<std::vector<MoverBodyLocation>> mrBody;
@@ -390,7 +396,6 @@ PROBE int32_t probe_res_make_init(int32_t addChild) {
   missionResultsHooks.sound = mrSound;
   missionResultsHooks.mechIcon = mrIconById;
   missionResultsHooks.mechIconPort = mrIconPortOf;
-  missionResultsHooks.removeTacticalMapChild = [](TacticalMap*, aScrollTextObject*) { mrHookLog.push_back(5); };
   missionResultsHooks.leaveSession = [](void*) { mrHookLog.push_back(4); };
   missionResultsHooks.playerFromNumber = [](int32_t n) -> void* { return n >= 0 && n < 16 ? mrPlayers[n] : nullptr; };
   cameraHooks.hideTags = [] { mrHookLog.push_back(2); };
@@ -414,8 +419,9 @@ PROBE void probe_res_session(int32_t on) {
   mrMultiPlayer.held = 0;
 }
 PROBE void probe_res_tactical_text(aObject* text) {
-  mrTacticalMap.text = static_cast<aScrollTextObject*>(text);
-  Terrain::terrainTacticalMap = &mrTacticalMap;
+  if (mrTacticalMap == nullptr) mrTacticalMap = ::new (mrTacticalMapStorage) MrTacticalMap;
+  mrTacticalMap->text = static_cast<aScrollTextObject*>(text);
+  Terrain::terrainTacticalMap = mrTacticalMap;
 }
 
 // Warrior k's mover: its state, class, commander, sensor contacts and the armor and body it counts.

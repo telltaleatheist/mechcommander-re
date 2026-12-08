@@ -29,7 +29,7 @@ from original import finish  # noqa: E402
 from terrain import Fail, bits, f32, s32  # noqa: E402
 
 I32, U32 = ctypes.c_int32, ctypes.c_uint32
-SCROLL_SCREEN, SCROLL_MAP = 0x00611cd0, 0x00745500
+SCROLL_SCREEN = 0x00611cd0
 THE_INTERFACE, MAIN_HOLDER, TACTICAL_MAP, SCROLL_WAIT, FRAME_LENGTH = 0x007ab1dc, 0x007f0924, 0x00809ef4, \
     0x007ab12c, 0x00794730
 GET_CURSOR_POS, MAP_WINDOW_POINTS, PT_IN_RECT, GET_TICK_COUNT = 0x0077a214, 0x0077a210, 0x0077a2ac, 0x0077a09c
@@ -67,13 +67,12 @@ class Scroll:
         o.u32(hv + 0x154, get_win)
         o.u32(wv + 0x100, get_cam)
         self.view = o.alloc(0x500)
-        self.tactical = o.alloc(0x100)
-        self.cursor, self.tick, self.maps = (0, 0), 0, []
+        self.tactical = o.alloc(0x540)
+        self.cursor, self.tick = (0, 0), 0
         o.stub_import(GET_CURSOR_POS, self.get_cursor_pos, 4)
         o.stub_import(MAP_WINDOW_POINTS, lambda o_: 0, 16)
         o.stub_import(PT_IN_RECT, self.pt_in_rect, 12)
         o.stub_import(GET_TICK_COUNT, lambda o_: self.tick, 0)
-        o.stub_function(SCROLL_MAP, self.scroll_map, 8)
         self.seen = dict(moved=0, mouse=0, waited=0, maps=0, no_camera=0)
 
     def get_cursor_pos(self, o):
@@ -85,12 +84,6 @@ class Scroll:
         left, top, right, bottom = struct.unpack('<iiii', o.read(o.arg(0), 16))
         x, y = s32(o.arg(1)), s32(o.arg(2))
         return int(left <= x < right and top <= y < bottom)
-
-    def scroll_map(self, o):
-        if o.ecx != self.tactical:
-            raise Fail(f'scrollMap called on {o.ecx:#x}, not the tactical map')
-        self.maps += [s32(o.arg(0)), s32(o.arg(1))]
-        return 0
 
     def step(self, what, rng):
         b, o = self.b, self.b.o
@@ -133,7 +126,10 @@ class Scroll:
         o.u32(TACTICAL_MAP, self.tactical if tactical else 0)
         o.write(FRAME_LENGTH, struct.pack('<f', frame))
         o.write(self.view + 0x4c0, struct.pack('<2f', px, py))
-        self.maps = []
+        # The map (the real scrollMap on both sides): a 100000-wide map at zoom 1, scrolled from 50000, 50000.
+        o.write(self.tactical + 0x518, struct.pack('<i', 1))
+        o.write(self.tactical + 0x520, struct.pack('<2i', 50000, 50000))
+        o.write(self.tactical + 0x534, struct.pack('<2i', 100000, 100000))
         b.call(SCROLL_SCREEN)
         # The port's.
         args = (I32 * 22)(*box, iface, scenario, turn, view, mapd, speed, mstep, wait, int(holder == 2), 1, x, y,
@@ -147,9 +143,10 @@ class Scroll:
                 f'scrollWait {wait_now & 0xffffffff}, map {tactical}, frame {frame!r})'
         if o.r32(SCROLL_WAIT) != out[0]:
             raise Fail(f'{state}: scrollWait: original {o.r32(SCROLL_WAIT)}, port {out[0]}')
-        port_maps = [s32(v) for v in out[4:4 + 2 * out[3]]]
-        if self.maps != port_maps:
-            raise Fail(f'{state}: the tactical map\'s scrolls: original {self.maps}, port {port_maps}')
+        orig_scroll = struct.unpack('<2i', o.read(self.tactical + 0x520, 8))
+        port_scroll = (s32(out[3]), s32(out[4]))
+        if tactical and orig_scroll != port_scroll:
+            raise Fail(f'{state}: the tactical map\'s scroll: original {orig_scroll}, port {port_scroll}')
         b.compare_camera(f'{state}: the camera', True)
         if o.read(self.view + 0x4c0, 8) != struct.pack('<II', out[1], out[2]):
             raise Fail(f'{state}: the view\'s point: original {struct.unpack("<2f", o.read(self.view + 0x4c0, 8))}, '
@@ -159,7 +156,7 @@ class Scroll:
         self.seen['moved'] += moved
         self.seen['mouse'] += moved and view == -1
         self.seen['waited'] += holder == 2 and iface and view == -1 and outside and wait_now != 0 and not moved
-        self.seen['maps'] += bool(self.maps)
+        self.seen['maps'] += int(bool(tactical) and orig_scroll != (50000, 50000))
         self.seen['no_camera'] += holder != 2
 
 

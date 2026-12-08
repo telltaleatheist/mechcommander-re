@@ -2578,6 +2578,7 @@ PROBE void probe_smk_time(uint32_t ms) {
 #include "Engine/bitflag.h"
 #include "Lib/Cident.h"
 #include "Terrain/terrain.h"
+#include "Terrain/terrmap.h"
 #include "Terrain/terrtxm.h"
 #include "Terrain/vertex.h"
 #include "ai/move.h"
@@ -2585,7 +2586,6 @@ PROBE void probe_smk_time(uint32_t ms) {
 #include "gui/events.h"
 namespace {
 int32_t terObjectResult = 0, terTacticalResult = 0, terObjectCalls = 0, terTacticalCalls = 0;
-uint8_t terTacticalMap[16];
 uint32_t bitsOf(float f) {
   uint32_t u;
   std::memcpy(&u, &f, 4);
@@ -2604,9 +2604,13 @@ PROBE void probe_ter_setup(const char* terrain, const char* tiles, const char* t
     return terObjectResult;
   };
   terrainHooks.objectBlocksDestroy = [] {};
-  terrainHooks.tacticalMapInit = [](TacticalMap** map) {
+  if (!guiHeap) {  // Terrain::init's TacticalMap (0x73bbc9) comes from the gui heap
+    guiHeap = new UserHeap;
+    guiHeap->init(0x4000000, "GuiHeap");
+  }
+  if (!application) application = new aSystem;  // (the map's destroy: aObject::destroy's RemoveTimers)
+  terrainHooks.tacticalMapInit = [](TacticalMap*) {
     terTacticalCalls++;
-    *map = reinterpret_cast<TacticalMap*>(terTacticalMap);
     return terTacticalResult;
   };
 }
@@ -5362,15 +5366,16 @@ InterfaceScroll slInterface;
 int32_t slHasCamera = 0, slCursorX = 0, slCursorY = 0;
 uint32_t slTick = 0;
 vector_2d slPoint;
-uint8_t slViewWindow, slTacticalMap;
-std::vector<int32_t> slMapCalls;
+uint8_t slViewWindow;
+alignas(TacticalMap) uint8_t slMapStorage[sizeof(TacticalMap)];
 }  // namespace
 
 // ScrollScreen with the probe's camera (probe_cam_*) as mainHolder's (or none), its view window and point, and:
 // in[0..3] the screen's scroll box; [4] theInterface (0 none); [5] a scenario; [6] the turn; [7..11] the interface's
 // view and map directions, view speed, map step and edge wait; [12] the camera; [13] its view window; [14, 15] the
 // cursor; [16] the tick; [17] scrollWait; [18] the tactical map; [19] frameLength's bits; [20, 21] the point's bits.
-// out: [0] scrollWait, [1, 2] the point's bits, [3] the tactical map's scrolls, then each one's dx and dy.
+// out: [0] scrollWait, [1, 2] the point's bits, [3, 4] the tactical map's scroll (a 100000-wide map at zoom 1, scrolled
+// from 50000, 50000).
 PROBE void probe_sl_scroll(const int32_t* in, uint32_t* out) {
   aSystem* a = probeApp();
   a->scrollLeft = in[0];
@@ -5394,24 +5399,23 @@ PROBE void probe_sl_scroll(const int32_t* in, uint32_t* out) {
   ::display.tickCount = [] { return slTick; };
   shell.scrollWait = uint32_t(in[17]);
   TacticalMap* const savedMap = Terrain::terrainTacticalMap;
-  Terrain::terrainTacticalMap = in[18] ? reinterpret_cast<TacticalMap*>(&slTacticalMap) : nullptr;
+  TacticalMap* const slMap = ::new (slMapStorage) TacticalMap;  // (its fields zero; the scroll box as the test's)
+  slMap->zoom = 1;
+  slMap->mapWidth = slMap->mapHeight = 100000;
+  slMap->scrollX = slMap->scrollY = 50000;
+  Terrain::terrainTacticalMap = in[18] ? slMap : nullptr;
   std::memcpy(&shell.frameLength, &in[19], 4);
   std::memcpy(&slPoint.x, &in[20], 4);
   std::memcpy(&slPoint.y, &in[21], 4);
   scrollHooks.interfaceScroll = [] { return slInterface; };
   scrollHooks.mainCamera = [] { return slHasCamera ? &camProbe : nullptr; };
   scrollHooks.viewPoint = [](Camera* c) { return c->window ? &slPoint : nullptr; };
-  scrollHooks.scrollTacticalMap = [](int32_t dx, int32_t dy) {
-    slMapCalls.push_back(dx);
-    slMapCalls.push_back(dy);
-  };
-  slMapCalls.clear();
   ScrollScreen();
   out[0] = shell.scrollWait;
   std::memcpy(&out[1], &slPoint.x, 4);
   std::memcpy(&out[2], &slPoint.y, 4);
-  out[3] = uint32_t(slMapCalls.size() / 2);
-  for (size_t k = 0; k < slMapCalls.size(); ++k) out[4 + k] = uint32_t(slMapCalls[k]);
+  out[3] = uint32_t(slMap->scrollX);
+  out[4] = uint32_t(slMap->scrollY);
   events.theInterface = savedInterface;
   events.scenario = savedScenario;
   Terrain::terrainTacticalMap = savedMap;

@@ -24,6 +24,7 @@
 #include "Lib/aError.h"
 #include "Lib/cvmath.h"
 #include "Terrain/terrain.h"
+#include "Terrain/terrmap.h"
 #include "Vfx/canvas.h"
 #include "Vfx/sprites.h"
 #include "crt/ftol.h"
@@ -1066,7 +1067,7 @@ void ScrollScreen() {
     case 7: mx = my = -s; break;
     default: return;
   }
-  if ((mx != 0 || my != 0) && scrollHooks.scrollTacticalMap) scrollHooks.scrollTacticalMap(mx, my);
+  if (mx != 0 || my != 0) Terrain::terrainTacticalMap->scrollMap(mx, my);  // 0x745500
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00612080 ?WndProc@@YGJPAUHWND__@@IIJ@Z (WndProc)

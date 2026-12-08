@@ -13,6 +13,7 @@
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
+#include "Terrain/terrmap.h"
 #include "Terrain/terrtxm.h"
 #include "Terrain/vertex.h"
 #include "Object/objblck.h"
@@ -244,7 +245,8 @@ int32_t Terrain::init(const char* name) {
   terrainObjectManager = ::operator new(0x18);
   std::memset(terrainObjectManager, 0, 0x18);
   if (terrainHooks.objectBlocksInit && (result = terrainHooks.objectBlocksInit(name)) != 0) return result;
-  if (terrainHooks.tacticalMapInit && (result = terrainHooks.tacticalMapInit(&terrainTacticalMap)) != 0)
+  terrainTacticalMap = new TacticalMap;  // 0x73bbc9, ctor 0x73bbdc
+  if (terrainHooks.tacticalMapInit && (result = terrainHooks.tacticalMapInit(terrainTacticalMap)) != 0)
     return result;
   fit.close();
 
@@ -317,7 +319,8 @@ void Terrain::destroy() {
   }
   ClanSeenBits = nullptr;
   if (terrainTacticalMap) {
-    if (terrainHooks.tacticalMapDestroy) terrainHooks.tacticalMapDestroy(terrainTacticalMap);
+    terrainTacticalMap->destroy();  // vtable +0x8
+    delete terrainTacticalMap;
     terrainTacticalMap = nullptr;
   }
   if (terrainHeap) {
