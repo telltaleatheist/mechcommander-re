@@ -10,9 +10,11 @@
 class GameObject;
 class BigGameObject;
 
+int32_t turretIsWeaponMissile(BigGameObject* attacker);
+
 struct WeaponChunkHooks {
   // Turret::isWeaponMissile (0x0069e6b0).
-  int32_t (*turretIsWeaponMissile)(BigGameObject* turret) = nullptr;
+  int32_t (*turretIsWeaponMissile)(BigGameObject* turret) = ::turretIsWeaponMissile;
   void (*writeDebugFile)(const char* name, const char* text) = nullptr;  // FIX (A): the dump's file in the write folder
 };
 extern WeaponChunkHooks weaponChunkHooks;

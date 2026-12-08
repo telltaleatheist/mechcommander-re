@@ -129,7 +129,10 @@ int32_t bodyPartOf(GameObject* target, int32_t hitLocation);
 class Mover;
 class MechWarrior;
 class WeaponFireChunk;
+void checkFireChunk(BigGameObject* self, WeaponFireChunk& chunk, const char* message);
 void recordFireChunk(Mover* self, WeaponFireChunk& chunk, GameObject* target, const char* message);
+GameObject* makeFireFx(const MasterComponent& master);
+void markShotSeen(GameObject* self, vector_3d& facing, bool radius);
 void buildFireTarget(WeaponFireChunk& chunk, GameObject* target, vector_3d* point, int32_t weaponIndex, float facing,
                      int32_t numMissiles, int32_t numMissilesHit, int32_t numAntiMissiles, int32_t hitLocation);
 vector_3d missPoint(GameObject* target, vector_3d* point, bool missiles);

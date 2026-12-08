@@ -12,16 +12,23 @@
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
+#include "Object/artlry.h"
 #include "Object/bldng.h"
+#include "Object/cmponent.h"
+#include "Object/elemntl.h"
 #include "Object/fire.h"
 #include "Object/objevnt.h"
 #include "Object/object.h"
+#include "Object/objque.h"
 #include "Object/smoke.h"
 #include "Object/team.h"
 #include "Object/terrobj.h"
+#include "Object/warrior.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "Vfx/vfx.h"
+#include "abl/ablgame.h"
+#include "ai/move.h"
 #include "Object/wchunk.h"
 #include "crt/ftol.h"
 #include "crt/x87cmp.h"
@@ -33,7 +40,6 @@
 #include "sprite/gvactor.h"
 #include "sprite/puactor.h"
 
-TurretHooks turretHooks;
 
 // MCX.EXE 2.99.7.2601 @ 0x0069d960 ?createInstance@TurretType@@UAEPAVBaseObject@@XZ (TurretType::createInstance)
 GameObject* TurretType::createInstance() {
@@ -119,7 +125,7 @@ int32_t Turret::init(ObjectType* type) {
   fieldEc = 1;
   if (!x87Equal(double(own->attackRadius), 0.0)) own->extentRadius = own->attackRadius;
   alignment = -1;
-  field108 = 0;
+  readyTime = 0;
   if (own->extentRadius > 0.0f) field24 = 1;
   setPotentialContact(2);
   tonnage = own->tonnage;
@@ -309,7 +315,7 @@ int32_t Turret::update() {
   if (destroyed == 0 && target != nullptr && isWeaponReady() != 0 && awake != 0 &&
       (net == nullptr || net->isServer != 0))
     fireWeapon(target);
-  if (numFireChunks > 0) updateWeaponFireChunks(1);
+  if (numFireChunks[1] > 0) updateWeaponFireChunks(1);
   return 1;
 }
 
@@ -417,4 +423,427 @@ void Turret::render() {
   float radius = objectType->extentRadius;
   if (eye->cameraScale == 1) radius = float(double(radius) * 0.5);
   drawExtentEllipse(position, vector_2d{radius, radius});
+}
+
+namespace {
+const char* const badTurretChunk = " Turret.fireWeapon: Bad WeaponFireChunk (save wfchunk.dbg file now) ";  // 0x793120
+
+// The weapon's master part. FIX (A): none when the type's weapon is outside the table (the original reads past it).
+const MasterComponent* weaponMaster(Turret* turret) {
+  auto* type = static_cast<TurretType*>(turret->objectType);
+  if (type == nullptr || MasterComponentList == nullptr || type->weaponType < 0 || type->weaponType >= NumMasterComponents)
+    return nullptr;
+  return &MasterComponentList[type->weaponType];
+}
+
+bool isMoverTarget(int32_t objectClass) {
+  return objectClass == 2 || objectClass == 3 || objectClass == 4 || objectClass == 8;
+}
+
+// The pilot of a mover target hears of the shot (0x69ef9d, 0x6a04a9): FIX (A): a mover without a pilot tells nobody.
+MechWarrior* targetPilotOf(Turret* turret, GameObject* target) {
+  if (target == nullptr || !isMoverTarget(target->objectClass)) return nullptr;
+  MechWarrior* pilot = target->getPilot();
+  if (pilot != nullptr) pilot->updateAttackerStatus(uint32_t(turret->partId), events.scenarioTime);
+  return pilot;
+}
+}  // namespace
+
+int32_t turretIsWeaponMissile(BigGameObject* attacker) {
+  auto* turret = dynamic_cast<Turret*>(attacker);
+  return turret != nullptr ? turret->isWeaponMissile() : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0069e680 ?isWeaponReady@Turret@@QAEHXZ (Turret::isWeaponReady)
+int32_t Turret::isWeaponReady() {
+  if (readyTime > events.scenarioTime) return 0;  // 0x69e686: C0 or C3 clear
+  return fieldE4 != 0 && fieldF0 != 0 ? 1 : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0069e6b0 ?isWeaponMissile@Turret@@QAEHXZ (Turret::isWeaponMissile)
+// FIX (A): no master part for the type's weapon: not a missile.
+int32_t Turret::isWeaponMissile() {
+  const MasterComponent* master = weaponMaster(this);
+  return master != nullptr && master->form == 9 ? 1 : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0069e6e0 ?isWeaponStreak@Turret@@QAEHXZ (Turret::isWeaponStreak)
+// FIX (A): no master part for the type's weapon: not a streak.
+int32_t Turret::isWeaponStreak() {
+  const MasterComponent* master = weaponMaster(this);
+  return master != nullptr ? master->weapon.flags & 1 : 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0069e700 ?calcAttackChance@Turret@@QAEMPAVGameObject@@PAJ@Z (Turret::calcAttackChance)
+// FIX (A): no target: the point is the origin (the original reads the stack); no master part: -1.
+float Turret::calcAttackChance(GameObject* target, int32_t* rangeClass) {
+  vector_3d there{};
+  if (target != nullptr) there = target->getPosition();  // 0x69e719
+  const MasterComponent* master = weaponMaster(this);
+  const float base = objectType != nullptr ? float(static_cast<TurretType*>(objectType)->pilotSkill) : 0.0f;  // 0x69e734
+  const float distance = distanceFrom(there);                                  // 0x69e73e
+  if (rangeClass != nullptr) {
+    if (!(distance > WeaponRange[0]))
+      *rangeClass = 0;  // 0x69e75e: C0 or C3
+    else if (!(distance > WeaponRange[1]))
+      *rangeClass = 1;
+    else
+      *rangeClass = 2;
+  }
+  if (master == nullptr) return -1.0f;
+  float bonus;
+  if (!x87Below(master->weapon.range[0], distance))
+    bonus = WeaponFireModifiers[14];  // 0x69e7a7
+  else if (!x87Below(master->weapon.range[1], distance))
+    bonus = WeaponFireModifiers[11];  // 0x69e7bc
+  else if (!x87Below(master->weapon.range[2], distance))
+    bonus = WeaponFireModifiers[12];  // 0x69e7d1
+  else if (!x87Below(master->weapon.range[3], distance))
+    bonus = WeaponFireModifiers[13];  // 0x69e7e6
+  else
+    return -1.0f;  // 0x69e842
+  const float chance = float(double(bonus) + double(base));  // 0x69e7ec
+  if (target == nullptr) return chance;
+  const vector_3d v = target->getVelocity();  // 0x69e800
+  const double speed = double(v.y) * double(v.y) + double(v.x) * double(v.x);
+  if (x87Equal(speed, 0.0)) return float(double(chance) + 50.0);  // 0x69e815
+  return chance;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0069e850 ?lineOfFire@Turret@@UAEHPAVGameObject@@@Z (Turret::lineOfFire)
+// FIX (A): no target or map: no line; a side with no visibility map (the original takes the tile column as its address).
+int32_t Turret::lineOfFire(GameObject* target) {
+  if (target == nullptr || GameMap == nullptr) return 0;
+  const vector_3d there = target->getPosition();
+  int32_t tileRow, tileCol, cellRow, cellCol;
+  GameMap->worldToMapPos(there, tileRow, tileCol, cellRow, cellCol);  // 0x69e88d
+  ByteFlag* seenBits = nullptr;
+  if (alignment == 1)
+    seenBits = Terrain::terrainVisibleBits;  // 0x69e89a
+  else if (alignment == -1)
+    seenBits = Terrain::ClanVisibleBits;  // 0x69e8a2
+  int32_t seen = 0;
+  if (seenBits != nullptr) {
+    if (seenBits->getFlag(uint32_t(tileRow), uint32_t(tileCol)) != 0) seen = 1;  // 0x69e8bc
+    if (seenBits->getFlag(uint32_t(tileRow), uint32_t(tileCol + 1)) != 0) seen++;
+    if (seenBits->getFlag(uint32_t(tileRow + 1), uint32_t(tileCol + 1)) != 0) seen++;
+    if (seenBits->getFlag(uint32_t(tileRow + 1), uint32_t(tileCol)) != 0) seen++;
+  }
+  vector_3d from = position;
+  const int32_t clear = GameMap->lineOfFire(from, target->getPosition());  // 0x69e941
+  if (seen != 0) {
+    const float distance = distanceFrom(target->getPosition());  // 0x69e95d
+    if (x87Below(double(distance), double(MaxVisualRadius)) && clear != 0) return 1;  // 0x69e969
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0069e990 ?recordWeaponFireTime@Turret@@QAEXXZ (Turret::recordWeaponFireTime)
+void Turret::recordWeaponFireTime() { fireTime = events.scenarioTime; }
+
+// MCX.EXE 2.99.7.2601 @ 0x0069e9a0 ?startWeaponRecycle@Turret@@QAEXXZ (Turret::startWeaponRecycle)
+// FIX (A): no master part for the type's weapon: no recycle.
+void Turret::startWeaponRecycle() {
+  const MasterComponent* master = weaponMaster(this);
+  if (master != nullptr) readyTime = float(double(master->weapon.recycleTime) + double(events.scenarioTime));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0069e9d0 ?clearWeaponFireChunks@Turret@@QAEJJ@Z (Turret::clearWeaponFireChunks)
+// FIX (A): a list other than the two: none.
+int32_t Turret::clearWeaponFireChunks(int32_t which) {
+  if (which < 0 || which > 1) return 0;
+  const int32_t count = numFireChunks[which];
+  numFireChunks[which] = 0;
+  return count;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0069e9f0 ?addWeaponFireChunk@Turret@@QAEJJPAVWeaponFireChunk@@@Z (Turret::addWeaponFireChunk)
+// FIX (A): a list other than the two: none; the word is stored only inside the two lists (+0x128 to +0x167).
+int32_t Turret::addWeaponFireChunk(int32_t which, WeaponFireChunk* chunk) {
+  if (which < 0 || which > 1) return 0;
+  if (numFireChunks[which] == 0x80) Fatal(0, " Turret::addWeaponFireChunk--Too many weaponfire chunks ", nullptr);  // 0x69ea06
+  chunk->pack(this);  // 0x69ea1f
+  const int32_t slot = numFireChunks[which] + 8 * which;
+  if (slot >= 0 && slot < 16) fireChunks[slot] = chunk->data;  // 0x69ea31
+  return ++numFireChunks[which];
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0069ea50 ?addWeaponFireChunks@Turret@@QAEJJPAKJ@Z (Turret::addWeaponFireChunks)
+// FIX (A): a list other than the two: none; words stored only inside the two lists.
+int32_t Turret::addWeaponFireChunks(int32_t which, uint32_t* words, int32_t count) {
+  if (which < 0 || which > 1) return 0;
+  if (numFireChunks[which] + count >= 0x80) Fatal(0, " Turret::addWeaponFireChunks--Too many weaponfire chunks ", nullptr);  // 0x69ea72
+  for (int32_t i = 0; i < count; ++i) {
+    const uint32_t word = words[i];
+    WeaponFireChunk chunk;
+    chunk.hitLocation = -1;
+    const int32_t slot = numFireChunks[which] + 8 * which;
+    if (slot >= 0 && slot < 16) fireChunks[slot] = word;  // 0x69eaaf
+    numFireChunks[which]++;
+    chunk.data = word;
+    chunk.unpack(this);  // 0x69eaf2
+  }
+  return numFireChunks[which];
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0069eb20 ?grabWeaponFireChunks@Turret@@QAEJJPAK@Z (Turret::grabWeaponFireChunks)
+// FIX (A): a list other than the two: none; only words inside the two lists are copied.
+int32_t Turret::grabWeaponFireChunks(int32_t which, uint32_t* words) {
+  if (which < 0 || which > 1) return 0;
+  const int32_t count = numFireChunks[which];
+  for (int32_t i = 0; i < count; ++i) {  // 0x69eb42
+    const int32_t slot = 8 * which + i;
+    if (slot < 16) words[i] = fireChunks[slot];
+  }
+  return count;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0069eb50 ?updateWeaponFireChunks@Turret@@UAEJJ@Z (Turret::updateWeaponFireChunks)
+// FIX (A): a list other than the two: none; a word outside the two lists is 0; no objectList: no target.
+int32_t Turret::updateWeaponFireChunks(int32_t which) {
+  static const float entryAngles[4] = {0.0f, 180.0f, -90.0f, 90.0f};  // 0x00792ec4
+  if (which < 0 || which > 1) return 0;
+  if (numFireChunks[which] < 1) {  // 0x69eb6b
+    numFireChunks[which] = 0;
+    return 0;
+  }
+  for (int32_t i = 0; i < numFireChunks[which]; ++i) {  // 0x69ed8d
+    const int32_t slot = 8 * which + i;
+    WeaponFireChunk chunk;
+    chunk.hitLocation = -1;
+    chunk.data = slot < 16 ? fireChunks[slot] : 0;  // 0x69eb89
+    chunk.unpack(this);  // 0x69ebb8
+    GameObject* target = nullptr;
+    switch (chunk.targetType) {
+      case 0:
+        target = networkRosterMover(chunk.targetId);  // 0x69ebcd
+        if (target == nullptr) {
+          DebugWeaponFireChunk(&chunk, nullptr, this);
+          Assert(0, 0, " Turret.updateWeaponFireChunks: NULL Mover Target (save wfchunk.dbg file) ", nullptr);
+        }
+        break;
+      case 1:
+        target = objectList != nullptr ? static_cast<GameObject*>(objectList->findObjectFromPart(chunk.targetId)) : nullptr;
+        if (target == nullptr) {
+          DebugWeaponFireChunk(&chunk, nullptr, this);
+          Assert(0, 0, " Turret.updateWeaponFireChunks: NULL Terrain Target (save wfchunk.dbg file) ", nullptr);
+        }
+        break;
+      case 2:
+        target = objectList != nullptr ? static_cast<GameObject*>(objectList->findObjectFromPart(chunk.targetId)) : nullptr;
+        if (target == nullptr) {
+          DebugWeaponFireChunk(&chunk, nullptr, this);
+          Assert(0, 0, " Turret.updateWeaponFireChunks: NULL Special Target (save wfchunk.dbg file) ", nullptr);
+        }
+        break;
+      case 3: {
+        const double half = double(Terrain::metersMapSide) * 0.5;
+        vector_3d at{};
+        at.x = float((double(chunk.targetCellRC[1]) + 0.5) * double(MetersPerCell) - half);  // 0x69ed19
+        at.y = float((half - double(chunk.targetCellRC[0]) * double(MetersPerCell)) - double(MetersPerCell) * 0.5);
+        handleWeaponFire(0, nullptr, &at, chunk.hit, 0.0f, 0, 0, 0, 0);  // 0x69ed63
+        continue;
+      }
+      default:
+        Fatal(0, " Mover.updateWeaponFireChunk: bad targetType ", nullptr);  // 0x69ed6b
+        continue;
+    }
+    handleWeaponFire(0, target, nullptr, chunk.hit, entryAngles[chunk.entryAngle & 3], chunk.numMissiles,
+                     chunk.numMissilesHit, chunk.numAntiMissiles, chunk.hitLocation);  // 0x69ec19
+  }
+  numFireChunks[which] = 0;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0069ee80 ?fireWeapon@Turret@@QAEXPAVGameObject@@@Z (Turret::fireWeapon)
+// FIX (A): no master part for the type's weapon: no shot; the target's pilot, lists and scenario the end reads are
+// guarded (the original calls and writes through 0).
+void Turret::fireWeapon(GameObject* target) {
+  if (target == nullptr) return;  // 0x69ee93
+  if (target->objectClass == 0x1c &&
+      double(static_cast<CameraDrone*>(target)->startTime) + 2.0 > double(events.scenarioTime))
+    return;  // 0x69ee9e
+  const MasterComponent* master = weaponMaster(this);
+  if (master == nullptr) return;
+  const int32_t weaponType = static_cast<TurretType*>(objectType)->weaponType;
+  if (master->weapon.missileType != 1 && master->weapon.missileType != 2 && master->weapon.missileType != 3) {  // 0x69eed6
+    if (lineOfFire(target) == 0) return;  // 0x69eef8
+  }
+  const float facing = target->relFacingTo(position, -1);  // 0x69ef20
+  const int32_t streak = master->weapon.flags & 1;         // 0x69ef3e
+  int32_t rangeClass;
+  const int32_t chance = crt_ftol(calcAttackChance(target, &rangeClass));  // 0x69ef52
+  if (chance == -1) return;                                                // 0x69ef62
+  const int32_t roll = RandomNumber(100);                                  // 0x69ef75
+  MechWarrior* targetPilot = targetPilotOf(this, target);                  // 0x69ef9d
+  startWeaponRecycle();                                                    // 0x69efc1
+  const bool server = inNetworkGame() && isNetworkServer();
+  if (roll < chance) {  // 0x69efce
+    recordWeaponFireTime();
+    GameObject* fx = nullptr;
+    _WeaponShotInfo shot;
+    int32_t bodyPart = 0;
+    if (master->form == 9) {  // 0x69efee
+      const int32_t numMissiles = master->weapon.numMissiles;
+      int32_t missiles = numMissiles;
+      if (streak == 0) {
+        missiles = crt_ftol(double(numMissiles) * 0.5 + 0.5);  // 0x69f019
+        if (missiles < 1) missiles = 1;
+        if (missiles > numMissiles) missiles = numMissiles;
+      }
+      int32_t shotDown = 0;
+      const int32_t count = target->fireAntiMissileSystem(missiles, shotDown);  // 0x69f058
+      if (shotDown > 0) target->reduceAntiMissileAmmo(shotDown);                // 0x69f06a
+      if (count > 0) {                                                          // 0x69f092
+        fx = makeFireFx(*master);                                               // 0x69f0a9
+        const int32_t hitLocation = target->calcHitLocation(this, weaponType, 0, 1);  // 0x69f0d4
+        if (target->objectClass == 2) bodyPart = bodyPartOf(target, hitLocation);
+        Assert(hitLocation != -2, 0, " Turret.FireWeapon: Bad Hit Location ");  // 0x69f10a
+        shot.init(this, weaponType, float(double(master->weapon.damage) * double(count)), hitLocation, facing);  // 0x69f13d
+        if (server) {
+          WeaponFireChunk chunk;
+          chunk.init();
+          buildFireTarget(chunk, target, nullptr, 0, facing, missiles, count, shotDown, hitLocation);
+          checkFireChunk(this, chunk, badTurretChunk);  // 0x69f2a8
+          addWeaponFireChunk(0, &chunk);                // 0x69f2ca
+          LogWeaponFireChunk(&chunk, this, target);     // 0x69f2d8
+        }
+        addBulletShot(fx, shot);
+        connectWeaponFx(fx, this, target, bodyPart, shot);  // 0x69f2e0 to 0x69f40a
+        listWeaponFx(fx);                                   // 0x69faea
+      }
+    } else {
+      const int32_t hitLocation = target->calcHitLocation(this, weaponType, 0, 1);  // 0x69f424
+      Assert(hitLocation != -2, 0, " Turret.FireWeapon: Bad Hit Location 2 ");        // 0x69f43a
+      shot.init(this, weaponType, master->weapon.damage, hitLocation, facing);        // 0x69f46a
+      if (server) {
+        WeaponFireChunk chunk;
+        chunk.init();
+        buildFireTarget(chunk, target, nullptr, 0, facing, 0, 0, 0, hitLocation);
+        checkFireChunk(this, chunk, badTurretChunk);  // 0x69f5c2
+        addWeaponFireChunk(0, &chunk);                // 0x69f5e4
+        LogWeaponFireChunk(&chunk, this, target);     // 0x69f5f2
+      }
+      fx = makeFireFx(*master);  // 0x69f625
+      if (target->objectClass == 2) bodyPart = bodyPartOf(target, hitLocation);  // 0x69f651
+      addBulletShot(fx, shot);
+      connectWeaponFx(fx, this, target, bodyPart, shot);  // 0x69f668 to 0x69f78a
+      listWeaponFx(fx);                                   // 0x69faea
+    }
+  } else if (streak == 0) {  // 0x69f78a
+    recordWeaponFireTime();
+    _WeaponShotInfo shot;
+    if (master->form == 9) {  // 0x69f7b3
+      const int32_t numMissiles = master->weapon.numMissiles;
+      int32_t count = crt_ftol(double(numMissiles) * 0.5 + 0.5);  // 0x69f7d1
+      if (count < 1) count = 1;
+      if (count > numMissiles) count = numMissiles;
+      if (count > 0) {                                      // 0x69f7f7
+        GameObject* fx = makeFireFx(*master);               // 0x69f833
+        shot.init(this, weaponType, float(double(master->weapon.damage) * double(count)), -1, facing);  // 0x69f877
+        addBulletShot(fx, shot);
+        const vector_3d at = missPoint(target, nullptr, true);  // 0x69f8d5 to 0x69f966
+        if (server) {
+          WeaponFireChunk chunk;
+          chunk.init();
+          chunk.buildLocationTarget(at, 0, 0, count);  // 0x69f9c9
+          checkFireChunk(this, chunk, badTurretChunk);  // 0x69fa4d
+          addWeaponFireChunk(0, &chunk);                // 0x69fa6c
+          LogWeaponFireChunk(&chunk, this, target);     // 0x69fa77
+        }
+        connectMissedFx(fx, this, at, &shot);  // 0x69fa8a to 0x69fadc
+        listWeaponFx(fx);                      // 0x69fdf9
+      }
+    } else {
+      shot.init(this, weaponType, master->weapon.damage, -1, facing);  // 0x69fb37
+      GameObject* fx = makeFireFx(*master);                              // 0x69fb67
+      if (server) {
+        WeaponFireChunk chunk;
+        chunk.init();
+        chunk.buildLocationTarget(vector_3d{25.0f, 25.0f, 0.0f}, 0, 0, 0);  // 0x69fbf8
+        checkFireChunk(this, chunk, badTurretChunk);                         // 0x69fc7c
+        addWeaponFireChunk(0, &chunk);                                       // 0x69fc9b
+        LogWeaponFireChunk(&chunk, this, target);                            // 0x69fca6
+      }
+      const vector_3d at = missPoint(target, nullptr, false);  // 0x69fcae to 0x69fd43
+      addBulletShot(fx, shot);
+      connectMissedFx(fx, this, at, &shot);  // 0x69fd4c to 0x69fdf4
+      listWeaponFx(fx);                      // 0x69fdf9
+    }
+  }
+  if (targetPilot != nullptr) targetPilot->triggerAlarm(0, uint32_t(partId));  // 0x69fe1e
+  vector_3d up{0.0f, 1.0f, 0.0f};
+  markShotSeen(this, up, true);  // 0x69fe36 to 0x69ff1d
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0069ff30 ?handleWeaponFire@Turret@@QAEJJPAVGameObject@@PAVvector_3d@@HMJJJJ@Z (Turret::handleWeaponFire)
+// FIX (A): no master part for the type's weapon: no effect; a hit with neither a target nor a point makes no effect;
+// a missed shot with neither takes the origin; no pilot hears nothing.
+int32_t Turret::handleWeaponFire(int32_t, GameObject* target, vector_3d* targetPoint, int hit, float entryAngle,
+                                 int32_t numMissiles, int32_t numMissilesHit, int32_t numAntiMissiles,
+                                 int32_t hitLocation) {
+  const MasterComponent* master = weaponMaster(this);
+  if (master == nullptr) return 0;
+  const int32_t weaponType = static_cast<TurretType*>(objectType)->weaponType;
+  const int32_t streak = master->weapon.flags & 1;  // 0x69ff57
+  startWeaponRecycle();                              // 0x69ff60
+  if (hit != 0) {                                    // 0x69ff6b
+    GameObject* fx = nullptr;
+    _WeaponShotInfo shot;
+    int32_t bodyPart = 0;
+    if (master->form == 9) {  // 0x69ff78
+      if (numAntiMissiles > 0 && target != nullptr) target->reduceAntiMissileAmmo(numAntiMissiles);  // 0x69ff8d
+      if (numMissilesHit > 0) {                                                                       // 0x69ffa8
+        fx = makeFireFx(*master);                                                                     // 0x69ffbf
+        Assert(hitLocation != -2, 0, " Turret.handleWeaponFire: Bad Hit Location ");                  // 0x69fff2
+        if (target != nullptr && target->objectClass == 2) bodyPart = bodyPartOf(target, hitLocation);  // 0x69fffd
+        shot.init(this, weaponType, float(double(master->weapon.damage) * double(numMissilesHit)), hitLocation, entryAngle);  // 0x6a003f
+      }
+    } else {
+      shot.init(this, weaponType, master->weapon.damage, hitLocation, entryAngle);  // 0x6a0235
+      fx = makeFireFx(*master);                                                        // 0x6a0257
+      if (target != nullptr && target->objectClass == 2) bodyPart = bodyPartOf(target, hitLocation);  // 0x6a0287
+    }
+    if (fx != nullptr) {
+      if (target != nullptr) {
+        addBulletShot(fx, shot);
+        connectWeaponFx(fx, this, target, bodyPart, shot);  // 0x6a0044 to 0x6a0215
+        listWeaponFx(fx);
+      } else if (targetPoint != nullptr) {  // FIX (A): no point
+        addBulletShot(fx, shot);
+        connectMissedFx(fx, this, *targetPoint, &shot);  // 0x6a0191 to 0x6a0215
+        listWeaponFx(fx);
+      }
+    }
+  } else if (streak == 0) {  // 0x6a0513
+    if (master->form == 9) {  // 0x6a0525
+      if (numMissilesHit > 0) {  // 0x6a0530
+        GameObject* fx = makeFireFx(*master);  // 0x6a054e
+        _WeaponShotInfo shot;
+        shot.init(this, weaponType, float(double(master->weapon.damage) * double(numMissiles)), -1, entryAngle);  // 0x6a058b
+        addBulletShot(fx, shot);
+        const vector_3d at = missPoint(target, targetPoint, false);  // 0x6a05db to 0x6a0695
+        connectMissedFx(fx, this, at, &shot);                        // 0x6a0698 to 0x6a089f
+        listWeaponFx(fx);                                            // 0x6a08a7
+      }
+    } else {
+      _WeaponShotInfo shot;
+      shot.init(this, weaponType, master->weapon.damage, -1, entryAngle);  // 0x6a0706
+      GameObject* fx = makeFireFx(*master);                                  // 0x6a0728
+      const vector_3d at = missPoint(target, targetPoint, false);            // 0x6a0746 to 0x6a0800
+      addBulletShot(fx, shot);
+      connectMissedFx(fx, this, at, &shot);  // 0x6a0803 to 0x6a08a2
+      listWeaponFx(fx);                      // 0x6a08a7
+    }
+  }
+  if (target != nullptr && isMoverTarget(target->objectClass)) {  // 0x6a048b
+    MechWarrior* pilot = target->getPilot();
+    if (pilot != nullptr) {
+      pilot->updateAttackerStatus(uint32_t(partId), events.scenarioTime);  // 0x6a04c0
+      pilot->triggerAlarm(0, uint32_t(partId));                            // 0x6a04ca
+    }
+  }
+  vector_3d up{0.0f, 1.0f, 0.0f};
+  markShotSeen(this, up, false);  // 0x6a04cf to 0x6a098a
+  return 0;
 }

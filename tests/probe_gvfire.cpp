@@ -11,6 +11,7 @@
 #include "Object/group.h"
 #include "Object/laser.h"
 #include "Object/mover.h"
+#include "abl/ablgame.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/prjlase.h"
@@ -162,3 +163,98 @@ PROBE void probe_gf_free_parts() {
   if (MasterComponentList != nullptr) systemHeap->free(MasterComponentList);
   MasterComponentList = nullptr;
 }
+
+// ---- Turret weapon fire (tests/differential/test_turretfire.py, MC1-185).
+#include "Object/turret.h"
+#include "Object/wchunk.h"
+#include "mission/scenario.h"
+
+// A bare turret with a type of the weapon and the pilot's skill (no appearance); the fields are set by probe_tu_set.
+PROBE Turret* probe_tf_make(int32_t weaponType, int32_t pilotSkill) {
+  auto* type = ::new TurretType;
+  type->weaponType = weaponType;
+  type->pilotSkill = pilotSkill;
+  auto* t = ::new Turret;
+  t->objectType = type;
+  return t;
+}
+PROBE void probe_tf_visual(float radius) { MaxVisualRadius = radius; }
+// fireWeapon(target), kind 0x12, 0xe, 0x1a.
+PROBE void probe_tf_fire(Turret* t, GameObject* target, int32_t kind) {
+  ObjectTypeManager* savedTypes = objectTypeManager;
+  auto* savedHook = objectTypeHooks.createInstance;
+  gfKind = kind;
+  const std::vector<uint64_t> keptTypes = gfTypes;
+  GameObject* keptMade = gfMade;
+  enter();
+  gfTypes = keptTypes;
+  gfMade = keptMade;
+  t->fireWeapon(target);
+  objectTypeManager = savedTypes;
+  objectTypeHooks.createInstance = savedHook;
+}
+// handleWeaponFire(0, target, point (a[0..2]) if a[3], hit a[4], entry angle a[5], missiles a[6], missiles hit a[7],
+// anti-missiles a[8], hit location a[9]).
+PROBE int32_t probe_tf_handle(Turret* t, GameObject* target, int32_t kind, const uint64_t* a) {
+  ObjectTypeManager* savedTypes = objectTypeManager;
+  auto* savedHook = objectTypeHooks.createInstance;
+  gfKind = kind;
+  enter();
+  vector_3d point{fl(a[0]), fl(a[1]), fl(a[2])};
+  const int32_t answer = t->handleWeaponFire(0, target, a[3] != 0 ? &point : nullptr, int32_t(a[4]), fl(a[5]),
+                                             int32_t(a[6]), int32_t(a[7]), int32_t(a[8]), int32_t(a[9]));
+  objectTypeManager = savedTypes;
+  objectTypeHooks.createInstance = savedHook;
+  return answer;
+}
+// The small functions: 0 isWeaponReady, 1 isWeaponMissile, 2 isWeaponStreak, 3 lineOfFire(target), 4 recordWeaponFireTime,
+// 5 startWeaponRecycle, 6 clearWeaponFireChunks(a[0]), 7 grabWeaponFireChunks(a[0]; words into out+1), 8 addWeaponFireChunks
+// (a[0], a[1] words from a+2), 9 updateWeaponFireChunks(a[0]; kind a[1]).
+PROBE int32_t probe_tf_call(Turret* t, int32_t fn, GameObject* target, const uint64_t* a, uint32_t* out) {
+  switch (fn) {
+    case 0: return t->isWeaponReady();
+    case 1: return t->isWeaponMissile();
+    case 2: return t->isWeaponStreak();
+    case 3: return t->lineOfFire(target);
+    case 4: t->recordWeaponFireTime(); return 0;
+    case 5: t->startWeaponRecycle(); return 0;
+    case 6: return t->clearWeaponFireChunks(int32_t(a[0]));
+    case 7: return t->grabWeaponFireChunks(int32_t(a[0]), out);
+    case 8: {
+      uint32_t words[8];
+      for (int k = 0; k < int32_t(a[1]) && k < 8; k++) words[k] = uint32_t(a[2 + k]);
+      return t->addWeaponFireChunks(int32_t(a[0]), words, int32_t(a[1]));
+    }
+    case 9: {
+      ObjectTypeManager* savedTypes = objectTypeManager;
+      auto* savedHook = objectTypeHooks.createInstance;
+      gfKind = int32_t(a[1]);
+      const std::vector<uint64_t> keptTypes = gfTypes;
+      GameObject* keptMade = gfMade;
+      enter();
+      gfTypes = keptTypes;
+      gfMade = keptMade;
+      const int32_t answer = t->updateWeaponFireChunks(int32_t(a[0]));
+      objectTypeManager = savedTypes;
+      objectTypeHooks.createInstance = savedHook;
+      return answer;
+    }
+  }
+  return 0;
+}
+// A round's start: nothing made yet.
+PROBE void probe_tf_begin() {
+  gfTypes.clear();
+  gfMade = nullptr;
+}
+// The attack chance against the target (what calcAttackChance answers; the range class in *rangeClass).
+PROBE float probe_tf_chance(Turret* t, GameObject* target, int32_t* rangeClass) { return t->calcAttackChance(target, rangeClass); }
+
+// Turret::calcAttackChance's world: WeaponRange (3) and the fire modifiers (30).
+PROBE void probe_tf_world(const float* ranges, const float* modifiers) {
+  for (int k = 0; k < 3; k++) WeaponRange[k] = ranges[k];
+  for (int k = 0; k < 30; k++) WeaponFireModifiers[k] = modifiers[k];
+}
+
+// A master part's missile count (the fire tests vary it for the weapon's clamps).
+PROBE void probe_tf_missiles(int32_t id, int32_t count) { MasterComponentList[id].weapon.numMissiles = count; }

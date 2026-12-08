@@ -147,6 +147,7 @@ TEST(diff_buildings) { EXPECT(run_script("test_buildings.py")); }
 TEST(diff_bridges) { EXPECT(run_script("test_bridges.py")); }
 TEST(diff_gates) { EXPECT(run_script("test_gates.py")); }
 TEST(diff_turrets) { EXPECT(run_script("test_turrets.py")); }
+TEST(diff_turretfire) { EXPECT(run_script("test_turretfire.py")); }
 TEST(diff_scenario) { EXPECT(run_script("test_scenario.py")); }
 TEST(diff_scenario_parts) { EXPECT(run_script("test_scenario_parts.py")); }
 TEST(diff_elementals) { EXPECT(run_script("test_elementals.py")); }

@@ -2290,13 +2290,17 @@ int32_t GroundVehicle::handleWeaponHit(_WeaponShotInfo* shot, int32_t addMultipl
 
 // The server's record of a shot for the other machines (0x6708f8 to 0x670aba, 0x6713b7 to 0x671487 and the three
 // like it): its chunk packed, unpacked into a copy and compared, queued and logged.
-void recordFireChunk(Mover* self, WeaponFireChunk& chunk, GameObject* target, const char* message) {
+void checkFireChunk(BigGameObject* self, WeaponFireChunk& chunk, const char* message) {
   chunk.pack(self);
   WeaponFireChunk copy;
   copy.init();
   copy.data = chunk.data;
   copy.unpack(self);
   if (chunk.equalTo(&copy) == 0) Fatal(0, message, nullptr);
+}
+
+void recordFireChunk(Mover* self, WeaponFireChunk& chunk, GameObject* target, const char* message) {
+  checkFireChunk(self, chunk, message);
   self->addWeaponFireChunk(0, &chunk);
   LogWeaponFireChunk(&chunk, self, target);
 }
@@ -2343,20 +2347,26 @@ vector_3d missPoint(GameObject* target, vector_3d* point, bool missiles) {
 }
 
 // What a shot leaves for its target's pilot, and the sides' view of it (0x67186d to 0x67195f, 0x6722a1 to 0x6723bf).
-void finishFire(Mover* self, MechWarrior* targetPilot) {
-  if (targetPilot != nullptr) targetPilot->triggerAlarm(0, uint32_t(self->partId));
+void markShotSeen(GameObject* self, vector_3d& facing, bool radius) {
   if (self->alignment == 1 || self->alignment == -1) {
     ObjectQueueNode* list = self->alignment == 1 ? clanMechList : innerSphereMechList;
     if (list != nullptr && events.scenario != nullptr && land != nullptr) {  // FIX (A): no list, scenario or land
       for (BaseObject* mech = list->head; mech != nullptr; mech = mech->queueNext) {
         if (double(events.scenario->sightRange) > double(self->distanceFrom(static_cast<GameObject*>(mech)->getPosition()))) {
-          land->markRadiusSeen(self->position, self->frame.j, 360.0f, events.scenario->field27c,
-                               self->alignment == 1 ? 2 : 1);
+          if (radius)
+            land->markRadiusSeen(self->position, facing, 360.0f, events.scenario->field27c, self->alignment == 1 ? 2 : 1);
+          else
+            land->markSeen(self->position, facing, 360.0f, events.scenario->field27c, self->alignment == 1 ? 2 : 1);
           break;
         }
       }
     }
   }
+}
+
+void finishFire(Mover* self, MechWarrior* targetPilot) {
+  if (targetPilot != nullptr) targetPilot->triggerAlarm(0, uint32_t(self->partId));
+  markShotSeen(self, self->frame.j, true);
   if (self->group != nullptr) self->group->handleMateFiredWeapon(uint32_t(self->partId));
 }
 
@@ -2370,11 +2380,12 @@ void bumpTally(MechWarrior* pilot, int32_t offset) {
   std::memcpy(pilot->field6c + offset, &tally, 4);
 }
 
+}
+
 GameObject* makeFireFx(const MasterComponent& master) {
   GameObject* fx = makeWeaponFx(master);
   if (fx == nullptr) Fatal(uint32_t(-1), " couldnt create weapon FX ", nullptr);  // 0x670833
   return fx;
-}
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006703a0 ?fireWeapon@GroundVehicle@@UAEJPAVGameObject@@MJJJPAVvector_3d@@@Z

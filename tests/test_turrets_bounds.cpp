@@ -226,6 +226,66 @@ TEST(turrets_roster_full) {
   events.MPlayer = nullptr;
 }
 
+// Part 2 (MC1-185): a type whose weapon is outside the master parts list (none loaded, or a number past it) is no
+// missile or streak, has no chance (-1) and no recycle, and fires nothing; the original read the list past its end.
+TEST(turrets_fire_weapon_outside_list) {
+  World world;
+  TurretType type;
+  turretType(type);
+  type.weaponType = 5000;
+  auto* attacker = world.turret(&type, 0, 0);
+  auto* target = world.turret(&type, 0, 1);
+  EXPECT(attacker->isWeaponMissile() == 0 && attacker->isWeaponStreak() == 0);
+  attacker->readyTime = 3.0f;
+  attacker->startWeaponRecycle();
+  EXPECT(attacker->readyTime == 3.0f);
+  int32_t rangeClass = -1;
+  EXPECT(attacker->calcAttackChance(target, &rangeClass) == -1.0f && rangeClass == 0);
+  EXPECT(attacker->calcAttackChance(nullptr, nullptr) == -1.0f);
+  attacker->fireWeapon(nullptr);
+  attacker->fireWeapon(target);
+  EXPECT(attacker->numFireChunks[0] == 0);
+  EXPECT(attacker->handleWeaponFire(0, target, nullptr, 1, 0.0f, 0, 0, 0, 0) == 0);
+  type.weaponType = -1;
+  EXPECT(attacker->isWeaponMissile() == 0 && attacker->handleWeaponFire(0, nullptr, nullptr, 0, 0.0f, 0, 0, 0, 0) == 0);
+}
+
+// No target, no map or a side that is neither 1 nor -1: no line of fire (the original took the tile column as the
+// visibility bits' address for the third, and read the target through 0 for the first).
+TEST(turrets_fire_line_of_fire_unguarded) {
+  World world;
+  TurretType type;
+  turretType(type);
+  auto* attacker = world.turret(&type, 0, 0);
+  auto* target = world.turret(&type, 0, 1);
+  EXPECT(attacker->lineOfFire(nullptr) == 0);
+  attacker->alignment = 5;
+  EXPECT(attacker->lineOfFire(target) == 0);
+  attacker->alignment = 1;  // (no visibility bits)
+  EXPECT(attacker->lineOfFire(target) == 0);
+  GameMap = nullptr;
+  EXPECT(attacker->lineOfFire(target) == 0);
+}
+
+// The fire chunk lists: a list other than 0 or 1 does nothing, and a word past the turret's 16 is counted and not
+// stored (the original's limit of 0x80 wrote past the object).
+TEST(turrets_fire_chunk_lists) {
+  World world;
+  TurretType type;
+  turretType(type);
+  auto* t = world.turret(&type, 0, 0);
+  uint32_t words[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+  uint32_t out[16] = {};
+  EXPECT(t->addWeaponFireChunks(2, words, 3) == 0 && t->addWeaponFireChunks(-1, words, 3) == 0);
+  EXPECT(t->clearWeaponFireChunks(2) == 0 && t->grabWeaponFireChunks(-1, out) == 0);
+  EXPECT(t->addWeaponFireChunks(1, words, 8) == 8);
+  EXPECT(t->addWeaponFireChunks(1, words, 1) == 9);  // (the ninth word: past the list's 8 and the turret's 16)
+  EXPECT(t->fireChunks[8] == 1 && t->fireChunks[15] == 8);
+  EXPECT(t->grabWeaponFireChunks(1, out) == 9 && out[7] == 8);
+  EXPECT(t->clearWeaponFireChunks(1) == 9 && t->numFireChunks[1] == 0);
+  EXPECT(t->updateWeaponFireChunks(7) == 0 && t->updateWeaponFireChunks(0) == 0);
+}
+
 // A turret the object blocks place goes on the roster through the hook's default, when there is a network game,
 // and on none when there isn't.
 TEST(turrets_placed_on_roster) {

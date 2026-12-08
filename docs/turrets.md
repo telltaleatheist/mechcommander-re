@@ -32,11 +32,8 @@ the appearance's first frame and bounds), a destroyed turret clears its extent f
 3. Awake with a target: the facing takes the whole turn toward it when that is more than 2 degrees off (the clamp the
    original wrote picks the same value), and a pop-up's combat mode opens; without one it closes. Not awake: a
    pop-up closes. The bar flag (+0xe4) follows the appearance's state.
-4. A destroyed-less turret with a target, a ready weapon (`isWeaponReady`, part 2), awake and the server fires
-   (`fireWeapon`, part 2). Weapon fire chunks pending (+0x124 > 0) go through the virtual at +0x1d0.
-
-Part 2's three functions are `turretHooks` (`isWeaponReady`, `fireWeapon`, `updateWeaponFireChunks`); unset, the
-turret answers not ready and sends no chunks.
+4. A destroyed-less turret with a target, a ready weapon (`isWeaponReady`), awake and the server fires (`fireWeapon`).
+   Weapon fire chunks pending (+0x124 > 0) go through the virtual at +0x1d0 (`updateWeaponFireChunks(1)`).
 
 `render` (`0x006a0cd0`): nothing before the first update; the appearance told whether it is visible and updated; a
 blip for a contact seen as type 2 (shape by tonnage: over 50, over 35, else; named `tblip1` to `tblip3`; the frame
@@ -64,6 +61,42 @@ list) and the explosion. The damage is not clamped to DmgLevel, and an already d
 A new turret in a network game is put on `MultiPlayer`'s roster (`addToTurretRoster`, `0x00605aa0`): 64 at most (a 65th
 is a Fatal), its index in +0x11c. `objectBlockHooks.addToTurretRoster` stands in only for a test's stand-ins.
 
+## The weapon (part 2, MC1-185)
+
+The weapon is the master part `TurretType::weaponType` (+0x64) names in `MasterComponentList` (stride 0x84).
+`isWeaponReady` (`0x0069e680`): not ready while `readyTime` (+0x108) is later than the clock (an unordered compare
+goes on), else ready when +0xe4 and +0xf0 are both set. `isWeaponMissile` (`0x0069e6b0`) is form 9; `isWeaponStreak`
+(`0x0069e6e0`) is flag bit 1. `recordWeaponFireTime` (`0x0069e990`) sets +0x110 to the clock; `startWeaponRecycle`
+(`0x0069e9a0`) sets +0x108 to the recycle time plus the clock.
+
+`calcAttackChance` (`0x0069e700`): the type's pilot skill (+0x68) plus a range bonus from `WeaponFireModifiers`
+(index 14 inside the weapon's minimum range, 11 short, 12 medium, 13 long, -1 past it: no shot), plus 50 against a
+target that is not moving; the range class (to `WeaponRange[0]`, to `WeaponRange[1]`, else 2) goes to the caller's long. `lineOfFire` (`0x0069e850`, virtual +0xe4): the target's
+cell and its three neighbors counted in the side's visibility bits (`terrainVisibleBits` for side 1,
+`ClanVisibleBits` for -1), the map's line of fire from the turret to the target, and the distance under
+`MaxVisualRadius` (`0x008093fc`, the scenario's sight range times the square root of 2).
+
+`fireWeapon` (`0x0069ee80`): no target, a camera drone made less than 2 seconds ago, or no line of fire (missile
+types 1, 2 and 3 need none) end it. The chance is truncated (`crt_ftol`); -1 ends it. The roll is `RandomNumber(100)`; a
+mover target's pilot is told of the attacker (`updateAttackerStatus`) before the recycle starts. A roll under the
+chance hits: missiles are halved and rounded (streaks fire all), the target's anti-missile system shoots some down,
+and the shot (`damage * missiles that got through`) goes to the target's hit location through `connectWeaponFx`. A miss
+(never for a streak) lands at `missPoint` and, as a network server, sends a location chunk. The non-missile miss builds
+its chunk with the vector (25, 25, 0) before the random offsets: the original's quirk, kept. At the end the pilot's
+alarm goes, and a clan or Inner Sphere mech that can see the turret marks what it sees (`markRadiusSeen`, 360 degrees).
+There is no ammunition, shot count or group alert, unlike a ground vehicle's.
+
+`handleWeaponFire` (`0x0069ff30`): a shot another machine sent. The recycle starts; a hit makes its effect at the
+target or the point; a miss (never a streak's) makes its effect at the miss point, with the missile damage taken from
+`numMissiles` and the effect gated on `numMissilesHit` (the original's two fields). A mover target's pilot is told and
+alarmed, and the mechs see it with `markSeen` (not `markRadiusSeen`).
+
+The fire chunk lists are two lists of 8 words (+0x128 and +0x148) with counts at +0x120 and +0x124. The original's
+limit of 0x80 overruns the object; the port stores only inside the 16 words. `updateWeaponFireChunks` (`0x0069eb50`)
+replays each chunk through `handleWeaponFire` (a mover target by the roster, a terrain or special target from
+`objectList`, a point at height 0) and empties the list. The shared helpers are the ground vehicles' (`recordFireChunk`,
+`checkFireChunk`, `buildFireTarget`, `missPoint`, `makeFireFx`, `markShotSeen`).
+
 ## Where the appearances read it
 
 Appearances read their object as an `ObjectStandIn` (`docs/appearance.md`). A real `Turret` is found by class and
@@ -73,7 +106,9 @@ Appearances read their object as an `ObjectStandIn` (`docs/appearance.md`). A re
 ## Tested
 
 `tests/differential/test_turrets.py` (`diff_turrets`): every turret packet made twice; random rounds of update (a target
-drawn in and out of reach, the weapon's answer drawn), render passes, visibility, hits, fire, the type's fields; each
-compared with the original, the weapon hooks' log in order. Not asked there: the markSeen branch (needs a terrain
-object; both sides start seen), a turret with smoke, `awake == 0`. `tests/test_turrets_bounds.cpp`: off the map, no
-appearance, no list of appearance types, no target, a full roster.
+drawn in and out of reach, the weapon not ready), render passes, visibility, hits, the type's fields; each compared with
+the original. Not asked there: the markSeen branch (needs a terrain object; both sides start seen), a turret with
+smoke, `awake == 0`, a weapon ready. `tests/differential/test_turretfire.py` (`diff_turretfire`): `test_gvfire.py`'s
+world with a bare turret at a vehicle's place; fireWeapon, the chunks replayed, handleWeaponFire and the small
+functions; every branch of the 14 functions reached in the original. `tests/test_turrets_bounds.cpp`: off the map, no
+appearance, no list of appearance types, no target, a full roster, and part 2's guards (`turrets_fire_*`).

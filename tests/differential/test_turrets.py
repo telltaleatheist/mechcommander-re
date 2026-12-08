@@ -55,7 +55,6 @@ FUNCTIONS = {0: 0x0069e080, 1: 0x006a0cd0, 2: 0x0069e010, 3: 0x0069dae0, 5: 0x00
              7: 0x006a15c0, 8: 0x0069da70, 9: 0x0069da80, 10: 0x006a0a20, 11: 0x0069dad0, 14: 0x006a0b10,
              15: 0x006a0bf0, 19: 0x006a09a0, 26: 0x0069da60, 29: 0x0069daf0, 30: 0x0069edc0}
 ANSWERS = (0, 2, 3, 5, 7, 14, 15, 29)
-IS_WEAPON_READY, FIRE_WEAPON, VTABLE, FIRE_CHUNKS_SLOT = 0x0069e680, 0x0069ee80, 0x0077ffe8, 0x1d0
 # The image's pointers past BigGameObject's (probe_tu_get's order): its fire, its target, its smoke.
 CLASS_POINTERS = {0xcc: 7, 0x104: 8, 0x114: 9}
 BLOCKS = (0x88, 0xf4)  # the appearance's, the name's (compared as words, left unset)
@@ -71,8 +70,7 @@ SIGNATURES = {
     'probe_tu_set': ([P, ctypes.c_char_p], None), 'probe_tu_set_target': ([P, P], None),
     'probe_tu_call': ([P, I32, U64P, U64P], I32), 'probe_tu_type_field': ([P, I32, U32], I32),
     'probe_tu_appearance': ([P], P), 'probe_tu_haze': ([P], I32), 'probe_tu_name': ([P], ctypes.c_char_p),
-    'probe_tu_hooks': ([], None), 'probe_tu_unhook': ([], None), 'probe_tu_ready': ([I32], None),
-    'probe_tu_log': ([U64P, I32], I32), 'probe_gt_clear_elements': ([], None),
+    'probe_gt_clear_elements': ([], None),
     'probe_ar_block_put': ([P, I32, I32], None),
 }
 
@@ -85,16 +83,7 @@ class Turrets(TerrObjs):
             fn.argtypes, fn.restype = args, res
         o = self.o
         self.turrets = []
-        self.tlog = []      # the original's stand-ins' log of part 2's functions
-        self.ready = 0
         self.samples = {}
-
-        def tlog(entry, value=0):
-            self.tlog.append(entry)
-            return value
-        o.stub_function(IS_WEAPON_READY, lambda o: tlog((50, o.ecx), self.ready), 0)
-        o.stub_function(FIRE_WEAPON, lambda o: tlog((51, o.ecx, o.arg(0))), 4)
-        o.stub_function(o.r32(VTABLE + FIRE_CHUNKS_SLOT), lambda o: tlog((52, o.ecx, o.arg(0))), 4)
 
         # The sounds: counted by sample (the port has no sound system; the original's answers -1, as with sound off).
         def play_sample(o):
@@ -112,10 +101,6 @@ class Turrets(TerrObjs):
             self.o.write(fx.ELEMENTS_AT, bytes(used))
         self.probe.probe_gt_clear_elements()
         super().reset_list()
-
-    def set_ready(self, v):
-        self.ready = v
-        self.probe.probe_tu_ready(v)
 
     # The objects.
     def add_object(self, addr, port, what):
@@ -288,8 +273,7 @@ class Turrets(TerrObjs):
         struct.pack_into('<f', img, 0xd8, f32(r.choice((0.0, r.uniform(-400, 400), r.uniform(-4, 4)))))  # facing
         struct.pack_into('<i', img, 0xe4, r.choice((0, 1)))  # fieldE4
         struct.pack_into('<ii', img, 0xf8, 1, 1)  # sawIS, sawClan
-        if r.random() < 0.2:
-            struct.pack_into('<i', img, 0x124, r.choice((0, 1, 3)))  # numFireChunks
+        struct.pack_into('<i', img, 0xf0, 0)  # fieldF0: no weapon ready, so no shot (test_turretfire.py's)
         return bytes(img)
 
     def type_field(self, addr, name, word):
@@ -354,25 +338,8 @@ class Turrets(TerrObjs):
         return a
 
     # The comparisons.
-    def compare_tlog(self, what):
-        out = (U64 * 4096)()
-        n = self.probe.probe_tu_log(out, 4096)
-        words, port, k = list(out)[:n], [], 0
-        while k < n:
-            m = words[k]
-            e = words[k + 1:k + 1 + m]
-            e = [e[0]] + [self.p2o.get(x, 0xbad) if i < (2 if e[0] == 51 else 1) else x for i, x in enumerate(e[1:])]
-            port.append(tuple(e))
-            k += 1 + m
-        orig, self.tlog = self.tlog, []
-        for x in orig:
-            self.counts[f'log {x[0]}'] = self.counts.get(f'log {x[0]}', 0) + 1
-        self.check(f'{what}: the weapon hooks\' log', [tuple(hex(v) for v in x) for x in orig],
-                   [tuple(hex(v) for v in x) for x in port])
-
     def compare_all(self, what, objects=None):
         super().compare_all(what, objects)
-        self.compare_tlog(what)
         for a in (objects if objects is not None else list(self.kind)):
             if a in self.kind and self.kind[a] == TURRET:
                 self.compare_object(a, f'{what}: turret {a:#x}')
@@ -486,7 +453,6 @@ def main():
     try:
         lights, colliders = terrobj_world(t, rng, PACKET_KIND)
         t.lights = lights
-        p.probe_tu_hooks()
         t.compare_all('the world made')
         for ident in t.idents[TURRET]:
             for again in ('', ' again'):
@@ -542,7 +508,6 @@ def main():
                 if rng.random() < 0.3:
                     t.set_object(addr, t.random_turret(addr))
                 t.random_target(addr, colliders) if rng.random() < 0.8 else t.set_target(addr, 0)
-                t.set_ready(rng.choice((0, 1, 1)))
                 t.call_fn(addr, 0, what)
                 if rng.random() < 0.5:
                     t.place_vertex(addr)
@@ -591,8 +556,6 @@ def main():
                 args = (rng.choice((-1, 0, 1, 2)),)
             elif fn == 30:
                 args = (rng.choice((-1, 0, 1, 5, 0xffffffff)),)
-            if fn == 0:
-                t.set_ready(rng.choice((0, 1)))
             if fn == 1:
                 t.reset_list()
             t.call_fn(addr, fn, what, *args)
@@ -618,7 +581,6 @@ def main():
             t.compare_all(f'{a:#x} deleted')
             counts['deleted'] = counts.get('deleted', 0) + 1
         t.compare_heaps('the end, deleted')
-        p.probe_tu_unhook()
         p.probe_to_unhook()
         p.probe_tr_unhook()
         p.probe_fx_unhook()

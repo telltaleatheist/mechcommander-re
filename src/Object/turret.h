@@ -5,6 +5,7 @@
 
 class Appearance;
 class Camera;
+class WeaponFireChunk;
 class Smoke;
 
 class TurretType : public ObjectType {
@@ -42,16 +43,6 @@ class TurretType : public ObjectType {
   int32_t handleDestruction(GameObject*, GameObject*) override { return 0; }
 };
 
-// What a turret reaches that is not ported: Turret::isWeaponReady (0x0069e680), fireWeapon (0x0069ee80) and the
-// virtual at vtable +0x1d0, updateWeaponFireChunks (0x0069eb50). Unset: answers 0, no shot, no chunks.
-class Turret;
-struct TurretHooks {
-  int32_t (*isWeaponReady)(Turret* turret) = nullptr;  // stands for Turret::isWeaponReady 0x0069e680
-  void (*fireWeapon)(Turret* turret, GameObject* target) = nullptr;  // stands for Turret::fireWeapon 0x0069ee80
-  int32_t (*updateWeaponFireChunks)(Turret* turret, int32_t arg) = nullptr;  // stands for Turret::updateWeaponFireChunks 0x0069eb50
-};
-extern TurretHooks turretHooks;
-
 // ---- Turret: 0x168 bytes, vtable 0x0077ffe8. Class 0x1e.
 class Turret : public BigGameObject {
  public:
@@ -88,16 +79,14 @@ class Turret : public BigGameObject {
   int32_t sawClan = 0;                    // +0xfc the same for the Clans
   int32_t field100 = 0;                   // +0x100
   GameObject* target = nullptr;           // +0x104
-  int32_t field108 = 0;                   // +0x108
+  float readyTime = 0;                    // +0x108 startWeaponRecycle: the weapon's recycle time past the scenario's
   float smokeTime = 0;                    // +0x10c the smoke's time left
-  int32_t field110 = 0;                   // +0x110 (not set by createInstance)
+  float fireTime = 0;                     // +0x110 recordWeaponFireTime: when it last fired (not set by createInstance)
   Smoke* smoke = nullptr;                 // +0x114
   int32_t field118 = 0;                   // +0x118
   int32_t rosterIndex = -1;                  // +0x11c
-  int32_t field120 = 0;                   // +0x120
-  int32_t numFireChunks = 0;              // +0x124
-  int32_t field128 = 0;                   // +0x128
-  int32_t field12c[15] = {};              // +0x12c to +0x167
+  int32_t numFireChunks[2] = {};          // +0x120, +0x124 the fire chunks queued (the second list is what update sends)
+  uint32_t fireChunks[16] = {};           // +0x128 to +0x167 the lists' words: 8 a list, list 1 from +0x148
 
   Turret() { objectClass = 0x1e; }
   // MCX.EXE 2.99.7.2601 @ 0x0069db20 ??_ETurret@@UAEPAXI@Z (Turret's vector deleting destructor)
@@ -131,12 +120,33 @@ class Turret : public BigGameObject {
   int32_t enemyRevealed();
   int32_t isVisible(Camera* camera);
   void lightOnFire(float time);
-  // MC1-185's: isWeaponReady 0x0069e680, fireWeapon 0x0069ee80, updateWeaponFireChunks 0x0069eb50 (vtable +0x1d0).
-  int32_t isWeaponReady() { return turretHooks.isWeaponReady != nullptr ? turretHooks.isWeaponReady(this) : 0; }
-  void fireWeapon(GameObject* at) {
-    if (turretHooks.fireWeapon != nullptr) turretHooks.fireWeapon(this, at);
-  }
-  virtual int32_t updateWeaponFireChunks(int32_t arg) {
-    return turretHooks.updateWeaponFireChunks != nullptr ? turretHooks.updateWeaponFireChunks(this, arg) : 0;
-  }
+  // MCX.EXE 2.99.7.2601 @ 0x0069e680 ?isWeaponReady@Turret@@QAEHXZ (Turret::isWeaponReady)
+  int32_t isWeaponReady();
+  // MCX.EXE 2.99.7.2601 @ 0x0069e6b0 ?isWeaponMissile@Turret@@QAEHXZ (Turret::isWeaponMissile)
+  int32_t isWeaponMissile();
+  // MCX.EXE 2.99.7.2601 @ 0x0069e6e0 ?isWeaponStreak@Turret@@QAEHXZ (Turret::isWeaponStreak)
+  int32_t isWeaponStreak();
+  // MCX.EXE 2.99.7.2601 @ 0x0069e700 ?calcAttackChance@Turret@@QAEMPAVGameObject@@PAJ@Z (Turret::calcAttackChance)
+  float calcAttackChance(GameObject* target, int32_t* rangeClass);
+  // +0xe4 MCX.EXE 2.99.7.2601 @ 0x0069e850 ?lineOfFire@Turret@@UAEHPAVGameObject@@@Z (Turret::lineOfFire)
+  int32_t lineOfFire(GameObject* target) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0069e990 ?recordWeaponFireTime@Turret@@QAEXXZ (Turret::recordWeaponFireTime)
+  void recordWeaponFireTime();
+  // MCX.EXE 2.99.7.2601 @ 0x0069e9a0 ?startWeaponRecycle@Turret@@QAEXXZ (Turret::startWeaponRecycle)
+  void startWeaponRecycle();
+  // MCX.EXE 2.99.7.2601 @ 0x0069e9d0 ?clearWeaponFireChunks@Turret@@QAEJJ@Z (Turret::clearWeaponFireChunks)
+  int32_t clearWeaponFireChunks(int32_t which);
+  // MCX.EXE 2.99.7.2601 @ 0x0069e9f0 ?addWeaponFireChunk@Turret@@QAEJJPAVWeaponFireChunk@@@Z (Turret::addWeaponFireChunk)
+  int32_t addWeaponFireChunk(int32_t which, WeaponFireChunk* chunk);
+  // MCX.EXE 2.99.7.2601 @ 0x0069ea50 ?addWeaponFireChunks@Turret@@QAEJJPAKJ@Z (Turret::addWeaponFireChunks)
+  int32_t addWeaponFireChunks(int32_t which, uint32_t* words, int32_t count);
+  // MCX.EXE 2.99.7.2601 @ 0x0069eb20 ?grabWeaponFireChunks@Turret@@QAEJJPAK@Z (Turret::grabWeaponFireChunks)
+  int32_t grabWeaponFireChunks(int32_t which, uint32_t* words);
+  // +0x1d0 MCX.EXE 2.99.7.2601 @ 0x0069eb50 ?updateWeaponFireChunks@Turret@@UAEJJ@Z (Turret::updateWeaponFireChunks)
+  virtual int32_t updateWeaponFireChunks(int32_t which);
+  // MCX.EXE 2.99.7.2601 @ 0x0069ee80 ?fireWeapon@Turret@@QAEXPAVGameObject@@@Z (Turret::fireWeapon)
+  void fireWeapon(GameObject* target);
+  // MCX.EXE 2.99.7.2601 @ 0x0069ff30 ?handleWeaponFire@Turret@@QAEJJPAVGameObject@@PAVvector_3d@@HMJJJJ@Z (Turret::handleWeaponFire)
+  int32_t handleWeaponFire(int32_t weapon, GameObject* target, vector_3d* targetPoint, int hit, float entryAngle,
+                           int32_t numMissiles, int32_t numMissilesHit, int32_t numAntiMissiles, int32_t hitLocation);
 };

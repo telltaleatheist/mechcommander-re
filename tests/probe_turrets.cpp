@@ -50,12 +50,6 @@ uint32_t appearanceBlock(const void* p) {
 }
 uint32_t systemBlock(const void* p) { return p != nullptr ? systemHeap->addressOf(p) : 0; }
 
-std::vector<uint64_t> tuLog;
-int32_t tuReady = 0;
-void log(std::initializer_list<uint64_t> words) {
-  tuLog.push_back(words.size());
-  tuLog.insert(tuLog.end(), words);
-}
 
 }  // namespace
 
@@ -89,11 +83,11 @@ PROBE void probe_tu_get(GameObject* o, uint8_t* img, uint64_t* ptrs) {
   put(img, 0xf4, systemBlock(t->name));
   put(img, 0xf8, t->sawIS), put(img, 0xfc, t->sawClan), put(img, 0x100, t->field100);
   ptrs[8] = ptr(t->target);
-  put(img, 0x108, t->field108), put(img, 0x10c, t->smokeTime), put(img, 0x110, t->field110);
+  put(img, 0x108, t->readyTime), put(img, 0x10c, t->smokeTime), put(img, 0x110, t->fireTime);
   ptrs[9] = ptr(t->smoke);
-  put(img, 0x118, t->field118), put(img, 0x11c, t->rosterIndex), put(img, 0x120, t->field120);
-  put(img, 0x124, t->numFireChunks), put(img, 0x128, t->field128);
-  for (int k = 0; k < 15; k++) put(img, 0x12c + 4 * k, t->field12c[k]);
+  put(img, 0x118, t->field118), put(img, 0x11c, t->rosterIndex), put(img, 0x120, t->numFireChunks[0]);
+  put(img, 0x124, t->numFireChunks[1]);
+  for (int k = 0; k < 16; k++) put(img, 0x128 + 4 * k, t->fireChunks[k]);
 }
 
 // Fields set from the original's layout (the pointers and the heap blocks kept).
@@ -118,11 +112,10 @@ PROBE void probe_tu_set(GameObject* o, const uint8_t* img) {
   t->groundAppearance = at<int32_t>(img, 0xe8), t->fieldEc = at<int32_t>(img, 0xec);
   t->fieldF0 = at<int32_t>(img, 0xf0);
   t->sawIS = at<int32_t>(img, 0xf8), t->sawClan = at<int32_t>(img, 0xfc), t->field100 = at<int32_t>(img, 0x100);
-  t->field108 = at<int32_t>(img, 0x108), t->smokeTime = at<float>(img, 0x10c), t->field110 = at<int32_t>(img, 0x110);
+  t->readyTime = at<float>(img, 0x108), t->smokeTime = at<float>(img, 0x10c), t->fireTime = at<float>(img, 0x110);
   t->field118 = at<int32_t>(img, 0x118), t->rosterIndex = at<int32_t>(img, 0x11c);
-  t->field120 = at<int32_t>(img, 0x120), t->numFireChunks = at<int32_t>(img, 0x124);
-  t->field128 = at<int32_t>(img, 0x128);
-  for (int k = 0; k < 15; k++) t->field12c[k] = at<int32_t>(img, 0x12c + 4 * k);
+  t->numFireChunks[0] = at<int32_t>(img, 0x120), t->numFireChunks[1] = at<int32_t>(img, 0x124);
+  for (int k = 0; k < 16; k++) t->fireChunks[k] = at<uint32_t>(img, 0x128 + 4 * k);
 }
 
 // Its target (+0x104), an object of the test's or none.
@@ -221,28 +214,3 @@ PROBE const char* probe_tu_name(GameObject* o) {
   return t != nullptr ? t->name : nullptr;
 }
 
-// The hooks update reaches, logged as test_turrets.py's stand-ins log the original's calls: 50 isWeaponReady (the
-// turret; answers what probe_tu_ready set), 51 fireWeapon (the turret, its target), 52 the virtual at +0x1d0 (the
-// turret, its argument).
-PROBE void probe_tu_hooks() {
-  tuLog.clear();
-  turretHooks = TurretHooks{};
-  turretHooks.isWeaponReady = [](Turret* t) {
-    log({50, ptr(t)});
-    return tuReady;
-  };
-  turretHooks.fireWeapon = [](Turret* t, GameObject* target) { log({51, ptr(t), ptr(target)}); };
-  turretHooks.updateWeaponFireChunks = [](Turret* t, int32_t arg) {
-    log({52, ptr(t), uint32_t(arg)});
-    return int32_t(0);
-  };
-}
-PROBE void probe_tu_unhook() { turretHooks = TurretHooks{}; }
-PROBE void probe_tu_ready(int32_t v) { tuReady = v; }
-// The log since last read: each entry its length, then its words. Returns the words.
-PROBE int32_t probe_tu_log(uint64_t* out, int32_t n) {
-  const int32_t size = int32_t(tuLog.size());
-  for (int32_t k = 0; k < size && k < n; k++) out[k] = tuLog[size_t(k)];
-  tuLog.clear();
-  return size;
-}
