@@ -17,6 +17,7 @@ int32_t loadMultiplayerGameSystem(FitIniFile* gameSystemFile);
 
 class MultiPlayer {
  public:
+  void* sessionManager = nullptr;                // +0x04 the SessionManager (0x72f7b0)
   int32_t teamTarget = 0;                         // +0x18 where a team chat goes (0x618358)
   int32_t numMovers = 0;                          // +0x2c the movers on the roster (0x662d55, 0x6643ec, 0x685584)
   GameObject* roster[24] = {};                    // +0x64 the movers by roster index (0x609101, 0x6059cc)

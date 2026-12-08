@@ -46,7 +46,9 @@ enum aEventType : int32_t {
 
 class Scenario;
 struct MissionStandIn {
+  int32_t state = 0;                 // +0x00
   aObject* resultsScreen = nullptr;  // +0x08
+  int32_t field14 = 0;               // +0x14
   int32_t over = 0;                  // +0x44
 };
 

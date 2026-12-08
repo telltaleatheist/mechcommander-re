@@ -4540,6 +4540,9 @@ PROBE int32_t probe_wg_make(int32_t kind, int32_t x, int32_t y, int32_t w, int32
   return result;
 }
 
+// The kth object made (null: let go).
+PROBE aObject* probe_wg_made_object(int32_t k) { return wgMade[size_t(k)]; }
+
 // The kth object made let go of (the original's code deleted it, or the test did).
 PROBE void probe_wg_forget(int32_t k) { wgMade[size_t(k)] = nullptr; }
 
