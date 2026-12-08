@@ -62,12 +62,15 @@ class Parts(Terrains):
             fn = getattr(self.probe, name)
             fn.argtypes, fn.restype = args, res
         o, p = self.o, self.probe
-        # MISC.FST registered after terrain.py's TERRAIN.FST, in a slot added on both sides: the table is there.
-        slots = o.alloc(8)
-        o.u32(slots, o.r32(o.r32(FAST_FILES)))
-        o.u32(slots + 4, 0)
+        # MISC.FST registered after the FastFiles before it (terrain.py's TERRAIN.FST), in a slot added on both sides:
+        # the table is there.
+        n = o.r32(MAX_FAST_FILES)
+        slots = o.alloc(4 * (n + 1))
+        for k in range(n):
+            o.u32(slots + 4 * k, o.r32(o.r32(FAST_FILES) + 4 * k))
+        o.u32(slots + 4 * n, 0)
         o.u32(FAST_FILES, slots)
-        o.u32(MAX_FAST_FILES, 2)
+        o.u32(MAX_FAST_FILES, n + 1)
         p.probe_ot_fastfile_slot()
         fst = str(archives()['MISC.FST'])
         a, c = self.call(FF_INIT, args=(self.cstr(fst),)), p.probe_fastfile_init(fst.encode())

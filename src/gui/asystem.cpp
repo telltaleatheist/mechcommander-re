@@ -70,6 +70,9 @@ char spritePath[80];
 char profilePath[80] = "data\\missions\\profiles\\";
 char saveTempPath[80] = "data\\save\\temp\\";  // 0x0079451c
 char CDspritePath[80];
+uint32_t memoryTotalPhys = 0x7fffffff;  // FIX (A): docs/fixes.md (memoryStatus).
+int32_t force32MB = 0;
+int32_t force16MB = 0;
 char interfacePath[80];
 char paletteName[80];
 char appName[80];

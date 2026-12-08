@@ -112,11 +112,21 @@ struct ScenarioInitState {
   FullPathFileName gameSysName;
   FitIniFile* gameSys = nullptr;
   FullPathFileName missionName;  // ebp-0xd8
+  FullPathFileName shapePath;    // ebp-0x594
 };
 
 class Scenario {
  public:
   FitIniFile* scenarioFile = nullptr;  // +0x000 the mission's .fit, open while it loads
+  uint32_t cameraHeapSize = 0;         // +0x00c
+  char cameraFileName[0x50] = {};      // +0x010
+  uint32_t objectHeapSize = 0;         // +0x060
+  uint32_t objectTypeHeapSize = 0;     // +0x064
+  uint32_t numObjects = 0;             // +0x068
+  char objectFileName[0x50] = {};      // +0x06c
+  uint32_t spriteHeapSize = 0;         // +0x0bc
+  char spriteFileName[0x50] = {};      // +0x0c0
+  char terrainFileName[0x50] = {};     // +0x110
   uint32_t module = 0;                 // +0x1b4 the mission's ABL module
   uint32_t moduleParams = 0;           // +0x1b8 its parameters
   uint32_t multiplayHandler = 0;       // +0x1bc the function that answers a network message
@@ -162,6 +172,10 @@ class Scenario {
   void initGameSystem(ScenarioInitState& state);
   // Scenario::init 0x00730bb3..0x00731b55
   void initMissionFile(ScenarioInitState& state, const char* missionName);
+  // Scenario::init 0x00731b55..0x00732b6f
+  int32_t initWorldSystems(ScenarioInitState& state);
+  // Scenario::init 0x00732b6f..0x007335eb
+  void initTerrain(const char* terrainName);
   // MCX.EXE 2.99.7.2601 @ 0x0072fa10 ?update@Scenario@@QAEJXZ (Scenario::update)
   int32_t update();
   // MCX.EXE 2.99.7.2601 @ 0x0072fc30 ?render@Scenario@@QAEJPAVaObject@@@Z (Scenario::render)

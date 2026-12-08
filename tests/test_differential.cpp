@@ -175,3 +175,5 @@ TEST(diff_harness_pairs) { EXPECT(run_script("test_harness_pairs.py")); }
 TEST(diff_gvupdate) { EXPECT(run_script("test_gvupdate.py")); }
 TEST(diff_mover_gs) { EXPECT(run_script("test_mover_gs.py")); }
 TEST(diff_scninit) { EXPECT(run_script("test_scninit.py")); }
+TEST(diff_scninit_world) { EXPECT(run_script("test_scninit_world.py")); }
+TEST(diff_scninit_world_all) { EXPECT(run_script("test_scninit_world.py", "--all")); }

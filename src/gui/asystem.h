@@ -240,6 +240,9 @@ extern UserHeap* guiHeap;       // 0x007aae78
 extern uint32_t systemHeapSize; // 0x00789f84
 extern uint32_t guiHeapSize;    // 0x00789f88
 extern PacketFile* artFile;     // 0x007ab20c
+extern uint32_t memoryTotalPhys;  // 0x007ab1e4 memoryStatus->dwTotalPhys (+0x8)
+extern int32_t force32MB;         // 0x0080a870
+extern int32_t force16MB;         // 0x0080a874
 
 struct GameHooks {
   void (*systemInit)() = nullptr;  // stands for systemInit 0x007590d0

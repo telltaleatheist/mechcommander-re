@@ -11,6 +11,10 @@ SmokeManager* smokeManager = nullptr;  // 0x007e3fcc
 int32_t totalSmokeSpheres = 0;         // 0x00809428
 int32_t totalSmokeShapeSize = 0;       // 0x0080942c
 
+// Scenario::init 0x007329ec and Scenario::destroy 0x00736e97 (systemHeap, 0x24).
+void* SmokeManager::operator new(size_t size) noexcept { return heapObjectNew(systemHeap, size, 0x24); }
+void SmokeManager::operator delete(void* p) noexcept { heapObjectDelete(systemHeap, p); }
+
 // MCX.EXE 2.99.7.2601 @ 0x00694a80 ?init@SmokeManager@@QAEJPAVFitIniFile@@@Z (SmokeManager::init)
 // The "Smoke Manager" block's counts (SmokeSphereHeapSize read and never used), the puffs' heap (0x40 bytes a puff
 // and the shapes' room), the objects' heap (0x24 bytes a type, 0x50, and 0xbc an object), then the smoke types

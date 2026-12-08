@@ -516,9 +516,11 @@ void* heapObjectNew(UserHeap* heap, size_t size, uint32_t originalSize) noexcept
   }
   const uint32_t address = heap->addressOf(block);
   std::memcpy(raw, &address, 4);
+  if (heapObjectMade != nullptr) heapObjectMade(raw + OBJECT_HEADER, address, originalSize);
   return raw + OBJECT_HEADER;
 }
 
+void (*heapObjectMade)(const void* p, uint32_t address, uint32_t originalSize) = nullptr;
 void (*heapObjectFreed)(const void* p) = nullptr;
 
 void heapObjectDelete(UserHeap* heap, void* p) noexcept {
@@ -600,6 +602,7 @@ void* fileObjectNew(size_t size, uint32_t originalSize) noexcept {
 
 void fileObjectDelete(void* p) noexcept {
   if (p == nullptr) return;
+  if (heapObjectFreed != nullptr) heapObjectFreed(p);
   uint8_t* raw = static_cast<uint8_t*>(p) - OBJECT_HEADER;
   uint32_t address;
   std::memcpy(&address, raw, 4);

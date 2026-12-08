@@ -39,7 +39,7 @@ CameraHooks cameraHooks;
 
 Camera* eye = nullptr;
 uint8_t* scaleTable = nullptr;
-int32_t leaveSwoopyOff = 0x111d30;
+int32_t leaveSwoopyOff = 0;
 int32_t scaleEntry[7] = {9, 4, 3, 2, 1, -2, -4};
 UserHeap* cameraHeap = nullptr;
 int32_t drawCameraCircle = 0;

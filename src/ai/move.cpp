@@ -329,7 +329,7 @@ void storeRows(const ObjectMap* m) {
 }
 
 void storeObjectMap(const ObjectMap* m) {
-  const uint32_t w[4] = {blockAddress(m->map), uint32_t(m->height), uint32_t(m->width), blockAddress(m->rows)};
+  const uint32_t w[4] = {m->mapBlock, uint32_t(m->height), uint32_t(m->width), blockAddress(m->rows)};
   storeWords(m, w, 4);
 }
 
@@ -927,6 +927,7 @@ void ObjectMap::operator delete(void* p) { heapObjectDelete(systemHeap, p); }
 // MCX.EXE 2.99.7.2601 @ 0x006bb470 ?init@ObjectMap@@QAEXPAVScenarioMap@@@Z (ObjectMap::init)
 void ObjectMap::init(ScenarioMap* scenarioMap) {
   map = scenarioMap;
+  mapBlock = blockAddress(scenarioMap);
   width = scenarioMap->width;
   height = scenarioMap->height;
   rows = static_cast<_ObjectPosition**>(heapObjectNew(systemHeap, size_t(height) * sizeof(_ObjectPosition*),

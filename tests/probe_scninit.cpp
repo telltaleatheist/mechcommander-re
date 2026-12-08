@@ -4,14 +4,23 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
+#include "Appear/apprtype.h"
+#include "Camera/camera.h"
+#include "Camera/camlist.h"
 #include "Color/Color.h"
 #include "Engine/celement.h"
 #include "Engine/ceglist.h"
+#include "Engine/crater.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Object/artlry.h"
 #include "Object/cmponent.h"
+#include "Object/collsn.h"
+#include "Object/contact.h"
 #include "Object/comndr.h"
 #include "Object/elemntl.h"
 #include "Object/fire.h"
@@ -21,6 +30,7 @@
 #include "Object/mover.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
+#include "Object/objwtch.h"
 #include "Object/smokmgr.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
@@ -35,6 +45,7 @@
 #include "mission/scenario.h"
 #include "network/multplyr.h"
 #include "sprite/mactor.h"
+#include "sprite/sprtmgr.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -85,6 +96,7 @@ SoundSystem* siSound = nullptr;
 aSystem* siApplication = nullptr;
 MultiPlayer* siNet = nullptr;
 char siMission[0x40] = {};
+int32_t swResult = 0;
 
 uint32_t address(const void* p) { return p != nullptr ? systemHeap->addressOf(p) : 0; }
 uint32_t block(const void* p) { return p != nullptr ? heapObjectAddress(systemHeap, p) : 0; }
@@ -145,8 +157,11 @@ PROBE void probe_si_run(uint32_t ablAddress, int32_t section) {
     siScenario->initPrelude();
   } else if (section == 1) {
     siScenario->initGameSystem(*siState);
-  } else {
+  } else if (section == 2) {
     siScenario->initMissionFile(*siState, siMission);
+  } else {
+    swResult = siScenario->initWorldSystems(*siState);
+    if (swResult == 0) siScenario->initTerrain(nullptr);
   }
   soundSystem = sound, application = app, useSound = useBefore, shell.inMouseCritSec = critBefore;
 }
@@ -301,4 +316,121 @@ PROBE void probe_si_made(uint32_t* out, char* paletteName) {
     out[165] = e->groups != nullptr, out[166] = uint32_t(e->groups != nullptr ? e->current - e->groups : -1);
     out[167] = uint32_t(e->groups != nullptr && e->lastGroup != nullptr ? e->lastGroup - e->order() : -1);
   }
+}
+
+// ---- Section D (MC1-196), test_scninit_world.py: what the section makes, each object made beside its block
+// (heapObjectNew) recorded with the block, and ObjectBlockManager::updateAllObjects stood in (counted).
+namespace {
+std::unordered_map<const void*, std::pair<uint32_t, uint32_t>> swObjects;
+std::vector<std::pair<uint32_t, uint32_t>> swGone;  // the blocks of those let go (their bytes the original's)
+int32_t swUpdates = 0;
+#define G(name, addr) {addr, &name, sizeof name}
+const Global swGlobals[] = {
+    G(dynamicFrameTiming, 0x00794734), G(newPosition, 0x007d8fa8), G(CollisionSystem::xGridSize, 0x007dd064),
+    G(CollisionSystem::yGridSize, 0x007dd068), G(CollisionSystem::gridRadius, 0x007dd06c),
+    G(CollisionSystem::maxObjects, 0x007dd070), G(CollisionSystem::maxCollisions, 0x007dd074),
+    G(CollisionSystem::alertTime, 0x007dd07c), G(CollisionSystem::warningDist, 0x007dd080),
+    G(SensorSystem::numSensors, 0x007dd0b8), G(leaveSwoopyOff, 0x007f0928), G(cellColToWorldCoord, 0x0080250c),
+    G(cellToWorldCoord, 0x0080304c), G(tileColToWorldCoord, 0x00803058), G(tileRowToWorldCoord, 0x008035b8),
+    G(cellRowToWorldCoord, 0x00803be8), G(tileMulMAPCELL_DIM, 0x00807be4), G(NumPathsInQueue, 0x00807ff0),
+    G(MapCellDiagonal, 0x00807ff4), G(HalfMapCell, 0x00807ff8), G(VerticesMapSideDivTwo, 0x00807ffc),
+    G(MetersMapSideDivTwo, 0x00808000), G(MetersPerCell, 0x00808014), G(usedBlockList, 0x00809498),
+    G(moverBlockList, 0x008099cc),
+};
+#undef G
+// The heaps D makes, in test_scninit_world.py's order.
+HeapManager* swHeap(int32_t k) {
+  switch (k) {
+    case 0: return systemHeap;
+    case 1: return objectCache;
+    case 2: return ObjectTypeManager::objectTypeCache;
+    case 3: return spriteManager != nullptr ? spriteManager->shapeHeap : nullptr;
+    case 4: return spriteManager != nullptr ? spriteManager->dataHeap : nullptr;
+    case 5: return AppearanceTypeList::appearanceHeap;
+    case 6: return cameraList != nullptr ? cameraList->heap : nullptr;
+    case 7: return craterManager != nullptr ? craterManager->craterHeap : nullptr;
+    case 8: return craterManager != nullptr ? craterManager->shapeHeap : nullptr;
+    case 9: return smokeManager != nullptr ? smokeManager->objectHeap : nullptr;
+    case 10: return smokeManager != nullptr ? smokeManager->sphereHeap : nullptr;
+    case 11: return CollisionSystem::collisionHeap;
+    case 12: return Terrain::terrainHeap;
+    default: return nullptr;
+  }
+}
+constexpr int32_t SW_HEAPS = 13;
+// A pointer as the original's would read: an object beside its block as the block, one inside a heap as its
+// address there, 0, or 1 (somewhere else).
+uint32_t swMapped(const void* p) {
+  if (p == nullptr) return 0;
+  if (auto it = swObjects.find(p); it != swObjects.end()) return it->second.first;
+  for (int32_t k = 0; k < SW_HEAPS; k++) {
+    HeapManager* h = swHeap(k);
+    const auto* b = static_cast<const uint8_t*>(p);
+    if (h != nullptr && h->heap != nullptr && b >= h->heap && b < h->heap + h->totalSize) return h->addressOf(p);
+  }
+  return 1;
+}
+}  // namespace
+
+PROBE void probe_sd_setup() {
+  heapObjectMade = [](const void* p, uint32_t address, uint32_t size) { swObjects[p] = {address, size}; };
+  heapObjectFreed = [](const void* p) {
+    if (auto it = swObjects.find(p); it != swObjects.end()) swGone.push_back(it->second), swObjects.erase(it);
+  };
+  terrainHooks.objectBlocksUpdateAll = [] { swUpdates++; };
+  objectTypeManager = nullptr;  // probe_ot_setup's (the original's is 0 until startObjects)
+}
+PROBE int32_t probe_sd_result() { return swResult; }
+PROBE int32_t probe_sd_updates() { return swUpdates; }
+// The objects made beside their blocks, and those let go since: (block, size) pairs, as many as fit; the count.
+PROBE int32_t probe_sd_objects(uint32_t* out, int32_t max) {
+  int32_t n = 0;
+  for (const auto& [p, b] : swObjects) {
+    if (n < max) out[2 * n] = b.first, out[2 * n + 1] = b.second;
+    n++;
+  }
+  for (const auto& b : swGone) {
+    if (n < max) out[2 * n] = b.first, out[2 * n + 1] = b.second;
+    n++;
+  }
+  return n;
+}
+PROBE void probe_sd_heaps(HeapManager** out) {
+  for (int32_t k = 0; k < SW_HEAPS; k++) out[k] = swHeap(k);
+}
+PROBE int32_t probe_sd_count() { return int32_t(sizeof swGlobals / sizeof swGlobals[0]); }
+PROBE void probe_sd_table(uint32_t* addresses, uint32_t* sizes) {
+  for (size_t i = 0; i < sizeof swGlobals / sizeof swGlobals[0]; i++)
+    addresses[i] = swGlobals[i].address, sizes[i] = swGlobals[i].size;
+}
+PROBE void probe_sd_globals(uint8_t* bytes) {
+  for (const Global& g : swGlobals) std::memcpy(bytes, g.where, g.size), bytes += g.size;
+}
+// The pointers D sets, as swMapped reads them, in test_scninit_world.py's POINTERS order.
+PROBE void probe_sd_pointers(uint32_t* out) {
+  const void* const pointers[] = {
+      craterManager, cameraList, spriteManager, appearanceTypeList, sensorSystemManager, potentialContactManager,
+      smokeManager, collisionSystem, land, GameMap, GameObjectMap, PathManager, PathFindMap, GlobalMoveMap,
+      objectTypeManager, ObjectTypeManager::objectFile, objectList, clanMechList, innerSphereMechList, iconList,
+      weaponList, objectWatchers, SensorSystem::sortList, globalCollisionAlert, scaleTable, Terrain::terrainName,
+      siScenario->sensorShapes[0], siScenario->sensorShapes[1], siScenario->sensorShapes[2],
+      siScenario->sensorShapes[3], siScenario->sensorShapes[4], siScenario->sensorShapes[5]};
+  for (size_t i = 0; i < sizeof pointers / sizeof pointers[0]; i++) out[i] = swMapped(pointers[i]);
+}
+// The Scenario's fields D reads into: +0xc, +0x60, +0x64, +0x68, +0xbc; the four names (0x50 each).
+PROBE void probe_sd_fields(uint32_t* out, char* names) {
+  const Scenario* s = siScenario;
+  out[0] = s->cameraHeapSize, out[1] = s->objectHeapSize, out[2] = s->objectTypeHeapSize, out[3] = s->numObjects;
+  out[4] = s->spriteHeapSize;
+  std::memcpy(names, s->cameraFileName, 0x50), std::memcpy(names + 0x50, s->objectFileName, 0x50);
+  std::memcpy(names + 0xa0, s->spriteFileName, 0x50), std::memcpy(names + 0xf0, s->terrainFileName, 0x50);
+}
+PROBE void probe_sd_land(Terrain** out) { out[0] = land; }
+PROBE void probe_sd_memory(int32_t use90, uint32_t totalPhys, int32_t force32, int32_t force16) {
+  use90PixelSprite = use90, memoryTotalPhys = totalPhys, force32MB = force32, force16MB = force16;
+}
+// Scenario::init's return after D (0x00732a19): its locals let go.
+PROBE void probe_sd_return() {
+  delete siState;
+  siState = nullptr;
 }

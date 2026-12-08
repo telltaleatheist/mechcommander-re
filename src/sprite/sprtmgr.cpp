@@ -215,6 +215,8 @@ int32_t SpriteManager::initMechPacketFiles() {
 // MCX.EXE 2.99.7.2601 @ 0x00643190 ?destroy@SpriteManager@@QAEXXZ (SpriteManager::destroy)
 void SpriteManager::destroy() {
   for (PacketFileTable* t : {&shapeFiles90, &shapeFiles}) {
+    // FIX (A): docs/fixes.md (SpriteManager::destroy).
+    if (t->words == nullptr) continue;
     (*t)[0]->close();
     for (int32_t i = 1; i <= numShapeFiles; ++i) {
       if ((*t)[i] != nullptr) {

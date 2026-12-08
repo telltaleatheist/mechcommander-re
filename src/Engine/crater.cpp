@@ -55,6 +55,10 @@ uint8_t* CraterManager::shapeAt(uint32_t address) {
   return shapeHeap->at(address);
 }
 
+// Scenario::init 0x00731fd8 and Scenario::destroy 0x00736b2e (systemHeap, 0x2c).
+void* CraterManager::operator new(size_t size) noexcept { return heapObjectNew(systemHeap, size, 0x2c); }
+void CraterManager::operator delete(void* p) noexcept { heapObjectDelete(systemHeap, p); }
+
 // MCX.EXE 2.99.7.2601 @ 0x006b4000 ?init@CraterManager@@QAEJJKPAD@Z (CraterManager::init)
 int32_t CraterManager::init(int32_t count, uint32_t, const char* fileName) {
   const uint32_t heapSize = uint32_t(count) * 0x1cu;

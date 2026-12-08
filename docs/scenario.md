@@ -111,14 +111,16 @@ Ground vehicles, elementals and buildings are driven by the test; a mech is not 
 The network game's rosters (`MultiPlayer`, `0x006059c0`, `0x00605a20`, `0x00605960`) and the local player
 (`MPlayer+0x2f4`) are `scenarioHooks`.
 
-## Loading a mission (MC1-186, MC1-195)
+## Loading a mission (MC1-186, MC1-195, MC1-196)
 
 `Scenario::init` (`0x0072ff50`, 26,714 bytes, the exe's largest function) is ported in sections, each a member with
 its address range, `Scenario::init` calling them in turn: A `initPrelude` (`0x0072ff50..0x0073031d`), B
-`initGameSystem` (`0x0073031d..0x00730bb3`), C `initMissionFile` (`0x00730bb3..0x00731b55`); D to G are MC1-196 to
-MC1-199. What the sections share of `init`'s frame is `ScenarioInitState`: GameSys.fit's name (`ebp-0x74`) and the
-open file (`ebp-0x9e0`), which `init` closes and deletes at `0x0073646f` and whose name it frees on leaving, and the
-mission's name (`ebp-0xd8`, used again by the later sections).
+`initGameSystem` (`0x0073031d..0x00730bb3`), C `initMissionFile` (`0x00730bb3..0x00731b55`), D `initWorldSystems`
+(`0x00731b55..0x00732b6f`) and `initTerrain` (`0x00732b6f..0x007335eb`); E to G are MC1-197 to MC1-199. What the
+sections share of `init`'s frame is `ScenarioInitState`: GameSys.fit's name (`ebp-0x74`) and the open file
+(`ebp-0x9e0`), which `init` closes and deletes at `0x0073646f` and whose name it frees on leaving, the mission's name
+(`ebp-0xd8`, used again by the later sections) and the sensor shape file's name (`ebp-0x594`, freed only when `init`
+returns).
 
 A, the prelude:
 - `TacOrderQueuePos` and `NumCameraDrones` to 0.
@@ -180,6 +182,52 @@ kept open for the later sections):
 
 The original's palette leaves `maxFadeDelta` (+0x18) unset, so it holds whatever the heap held there.
 
+D, the world, from the mission's .fit (`scenarioFile`), each read and start Asserted:
+- `[SensorContactShape]` shapeName: `<name>.pak` from spritePath, else CDspritePath; its six packets read into
+  `sensorShapes` (+0x260..+0x274, systemHeap).
+- `[CraterSystem]` NumCraters, CraterShapeSize, CraterFile (15 characters): `craterManager` (systemHeap, 0x2c).
+- `[CameraSystem]` CameraHeapSize (+0xc), CameraFileName (+0x10): `cameraList` and its `init`; `UpdateDisplay(0, 1,
+  30, 1, 20)`.
+- `[ObjectSystem]` ObjectHeapSize (+0x60), ObjectTypeHeapSize (+0x64), NumObjects (+0x68), ObjectFileName (+0x6c):
+  `startObjects` (docs/objects.md).
+- `[SpriteSystem]` SpriteHeapSize (+0xbc), SpriteFileName (+0xc0), SpriteManagerHeapSize, SpriteDataHeapSize,
+  ShapeFileName; `[SpriteManager]` LegHeapSize, TorsoHeapSize, RightArmHeapSize, LeftArmHeapSize, TotalMechs (read,
+  never used). The shapes' heap is the manager's size and the four parts' added up, then doubled when
+  `use90PixelSprite` is set, the machine has at least 60,000,000 bytes (`memoryStatus->dwTotalPhys`) and neither
+  `force32MB` nor `force16MB` is; else half again with 90-pixel sprites, at least 32,000,000 bytes and no
+  `force16MB`; else halved (`sar`). `spriteManager->init(that, SpriteDataHeapSize, ShapeFileName)`.
+- `appearanceTypeList` (`new`, its heap pointer cleared) and `init(SpriteFileName, SpriteHeapSize)`.
+- `sensorSystemManager` (objectCache) and its `init` on GameSys.fit; `potentialContactManager` (systemHeap, 0x1c,
+  not its own operator new) and its `init` on the mission's file; `UpdateDisplay(0, 1, 20, 1, 25)`.
+- `smokeManager` (systemHeap, 0x24) and its `init`: no memory returns `0xdcdc0017` and a failed `init` returns its
+  result, from `init` itself, with no report and nothing more made; `UpdateDisplay(0, 1, 30, 1, 35)`.
+- `collisionSystem` and its `init`; `UpdateDisplay(0, 1, 30, 1, 37)`.
+- `[TerrainSystem]` TerrainFileName (+0x110): `land` (a `Terrain` in objectCache, 0x30) and `init(name)`;
+  `UpdateDisplay(0, 1, 30, 1, 50)`. `GameMap` and its `init` from `<name>.dat` (terrainPath); `UpdateDisplay(0, 1,
+  30, 1, 60)`. `GameObjectMap` on it, `PathManager`, `PathFindMap` (`SimpleMovePathRange * 2 + 1` square),
+  `GlobalMoveMap` from `<name>.gmm`; `UpdateDisplay(0, 1, 30, 1, 65)`. `land->updateAllObjects()`; `UpdateDisplay(0,
+  1, 30, 1, 70)`.
+
+`init`'s second argument, a terrain's file name, skips TerrainSystem: `_splitpath`'s file name goes into +0x110, the
+terrain is made and loaded, and the maps, the paths and `updateAllObjects` are skipped (`0x007335eb`). The game's one
+call (`Mission::StartScenario`, `0x0072bb16`) passes 0.
+
+D's quirks:
+- The AppearanceList's Assert tests the list's pointer, not `init`'s result (`0x007328ae`); the sensor system
+  manager's has code 0. `ScenarioMap::init`, `GlobalMap::init`, `ObjectMap::init` and `MovePathManager::init`'s
+  results aren't checked.
+- shapeName, CraterFile and the five sprite part sizes are `init`'s locals, never set before D: a missing key leaves
+  the stack's leftovers (the port's start empty and at 0, docs/fixes.md).
+- Where the original crashes: no object heap (no `[ObjectSystem]`, no ObjectFileName or its file: the terrain's
+  `UserHeap::malloc`, `0x0064803d`; no ObjectHeapSize: `SensorSystemManager::init`, `0x00659812`) and no sprite shape
+  file (no `[SpriteSystem]` or SpriteHeapSize: `PacketFile::readPacketOffset`, `0x0064d217`). The port skips what
+  wasn't made.
+- mis0506's terrain, m0506 (TERRAIN.FST, no loose copy), has a global map in an older format (no 0x22569 version
+  word): `GlobalMap::init` Fatals " Bad version number in Global Map ", which ends the game. Nothing in MISSION.FST
+  names mis0506 (other files not checked).
+- A terrain that couldn't load leaves +0x1c, +0x24, +0x28 and +0x2c as its objectCache block held them, and a camera
+  file that couldn't be read leaves the list's count (+0x20) as its systemHeap block held it.
+
 `applyDifficultyWeapon` (`0x0072fd00`) is a shot's damage for the difficulty (`_WeaponShotInfo::init` calls it out
 of a network game for the player's side's shots and for any mech, vehicle, elemental or turret, classes 2, 3, 4 and
 0x1e): times PlayerWeapons or EnemyWeapons over 100
@@ -188,8 +236,9 @@ at easy or hard, then cut to quarter points (`ftol` of damage/0.25, so toward ze
 
 The differential test runs the original's whole `init` from its start in Unicorn and stops it at each section's end
 (`emu_start`'s until): A's at `0x00730324`, one instruction past its end, as until misses an address a stand-in
-returns to (`0x0073031d`, after the static noise's), B's at `0x00730bae` and C's at `0x00731b50`. The later sections'
-stories add their stops to `tests/differential/test_scninit.py` and their sections to `probe_si_run`. The original's
+returns to (`0x0073031d`, after the static noise's), B's at `0x00730bae`, C's at `0x00731b50` and D's at
+`0x007335eb` (`tests/differential/test_scninit_world.py`, past the last `UpdateDisplay` and the map file names'
+destructors). The later sections' stories add their stops and their sections to `probe_si_run`. The original's
 init runs on a stack below the test's helper calls' (theirs would overwrite its locals). After each run what C made
 is freed as `Scenario::destroy` frees it, and systemHeap's free memory is zeroed on both sides: the original's freed
 objects (its files, commanders and mover groups, kept in their blocks) leave bytes that the port's (beside their
@@ -214,6 +263,19 @@ each of its key lines taken out, and SingleStep and a VisualRangeTable written i
 teams, the commanders and the element list.
 `tests/test_scninit_bounds.cpp` runs them on the port alone (a file of the test's, the files missing, each block and
 key missing) and applyDifficultyWeapon's edges, plain and under ASan.
+
+`tests/differential/test_scninit_world.py` runs A to D, one run to a process (nothing is let go after D): four
+missions, the shapes' heap's seven memory cases, and on mis0101 each of D's blocks renamed and each of its keys taken
+out but where the original crashes; `--all` runs every mission on the disc too (106: not mis0506, above). It stands in on both sides for
+the interface's windows behind the cameras, the terrain's object blocks and tactical map (terrain.py's) and
+`ObjectBlockManager::updateAllObjects` (counted), and sets the machine's memory past 2 GB. D's heaps are put at the
+original's addresses (C's element pool and list are larger on the port), and D's unset locals at 0 on the original.
+It compares the reports, the displays, A to C's globals and D's, the pointers D sets (as the block or heap address
+they name), the Scenario's fields, every heap D makes field by field and byte for byte (less the blocks of objects
+the port keeps beside them, live or let go, and free blocks), the camera list and its cameras (test_camera_list.py's)
+and the terrain and scenario map (terrain.py's), or `init`'s result when the smoke manager ends it.
+`tests/test_scninit_bounds.cpp` runs D on the port alone with none of its files, with only an object file, with each
+block and key missing and with a terrain named to `init`, plain and under ASan.
 
 `tests/differential/test_scenario_parts.py` creates and removes each kind of object from a mission's parts on both
 sides (ground vehicles, elementals, buildings, tree buildings, held back or on the map, with and without a profile, in

@@ -1,6 +1,6 @@
-// Scenario::init's sections A, B and C (docs/scenario.md, "Loading a mission") through the port alone, plain and
-// under the address sanitizer: the files and keys that are not there, a network game's sides and players, and
-// applyDifficultyWeapon's edges.
+// Scenario::init's sections A to D (docs/scenario.md, "Loading a mission") through the port alone, plain and under
+// the address sanitizer: the files and keys that are not there, a network game's sides and players, a terrain named
+// to init, and applyDifficultyWeapon's edges.
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -10,21 +10,28 @@
 #include <string>
 #include <vector>
 
+#include "Appear/apprtype.h"
+#include "Camera/camera.h"
+#include "Camera/camlist.h"
 #include "Color/Color.h"
 #include "Engine/celement.h"
 #include "Engine/ceglist.h"
+#include "Engine/crater.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
 #include "Object/artlry.h"
 #include "Object/cmponent.h"
+#include "Object/collsn.h"
 #include "Object/comndr.h"
+#include "Object/contact.h"
 #include "Object/elemntl.h"
 #include "Object/fire.h"
 #include "Object/gameobj.h"
 #include "Object/gvehicl.h"
 #include "Object/mech.h"
 #include "Object/mover.h"
+#include "Object/object.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/smokmgr.h"
@@ -32,6 +39,7 @@
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
+#include "Terrain/terrtxm.h"
 #include "abl/ablgame.h"
 #include "Vfx/sprites.h"
 #include "abl/ablgen.h"
@@ -43,6 +51,7 @@
 #include "mission/scenario.h"
 #include "network/multplyr.h"
 #include "sprite/mactor.h"
+#include "sprite/sprtmgr.h"
 
 namespace {
 
@@ -563,4 +572,280 @@ TEST(scninit_mission_network) {
   EXPECT(reports.find(" Must Be Clan or InnerSphere in Multiplayer! ") != std::string::npos);
   EXPECT(made.homeCommander == 6);
   events.MPlayer = nullptr;
+}
+
+namespace {
+// A mission's .fit with section D's blocks too (without the line or block named): its files never there.
+std::string worldFit(const std::string& drop = "", const std::string& dropBlock = "") {
+  const std::vector<std::pair<const char*, std::vector<std::pair<const char*, const char*>>>> blocks = {
+      {"SensorContactShape", {{"shapeName", "st shapeName = \"blip\""}}},
+      {"CraterSystem",
+       {{"NumCraters", "l NumCraters = 10"},
+        {"CraterShapeSize", "ul CraterShapeSize = 4095"},
+        {"CraterFile", "st CraterFile = \"feet\""}}},
+      {"CameraSystem", {{"CameraHeapSize", "ul CameraHeapSize = 8191"}, {"CameraFileName", "st CameraFileName = \"cams\""}}},
+      {"ObjectSystem",
+       {{"ObjectHeapSize", "ul ObjectHeapSize = 65535"},
+        {"ObjectTypeHeapSize", "ul ObjectTypeHeapSize = 65535"},
+        {"NumObjects", "ul NumObjects = 50"},
+        {"ObjectFileName", "st ObjectFileName = \"objs\""}}},
+      {"SpriteSystem",
+       {{"SpriteHeapSize", "ul SpriteHeapSize = 65535"},
+        {"SpriteFileName", "st SpriteFileName = \"sprs\""},
+        {"SpriteManagerHeapSize", "ul SpriteManagerHeapSize = 65535"},
+        {"SpriteDataHeapSize", "ul SpriteDataHeapSize = 4095"},
+        {"ShapeFileName", "st ShapeFileName = \"shps\""}}},
+      {"SpriteManager",
+       {{"LegHeapSize", "ul LegHeapSize = 4095"},
+        {"TorsoHeapSize", "ul TorsoHeapSize = 4095"},
+        {"RightArmHeapSize", "ul RightArmHeapSize = 4095"},
+        {"LeftArmHeapSize", "ul LeftArmHeapSize = 4095"},
+        {"TotalMechs", "ul TotalMechs = 3"}}},
+      {"TerrainSystem", {{"TerrainFileName", "st TerrainFileName = \"land\""}}},
+      {"PotentialContactManager", {{"MaxPotentialContacts", "l MaxPotentialContacts = 50"}}},
+      {"Smoke Manager",
+       {{"NumSmokeTypes", "l NumSmokeTypes = 0"},
+        {"MaxSmokesPerType", "l MaxSmokesPerType = 10"},
+        {"SmokeSphereHeapSize", "ul SmokeSphereHeapSize = 4095"}}},
+      {"CollisionSystem",
+       {{"XGridSize", "ul XGridSize = 4"},
+        {"YGridSize", "ul YGridSize = 4"},
+        {"GridRadius", "ul GridRadius = 200"},
+        {"MaxObjects", "ul MaxObjects = 30"},
+        {"MaxCollisions", "ul MaxCollisions = 10"},
+        {"MaxPending", "ul MaxPending = 4"},
+        {"CollisionHeapSize", "ul CollisionHeapSize = 16383"},
+        {"WarningDist", "f WarningDist = 250.0"},
+        {"AlertTime", "f AlertTime = 2.5"},
+        {"NumAlerts", "ul NumAlerts = 4"}}},
+  };
+  std::string text = missionFit();
+  text.resize(text.size() - std::strlen("FITend\r\n"));
+  for (const auto& [name, lines] : blocks) {
+    if (dropBlock == name) continue;
+    text += std::string("[") + name + "]\r\n";
+    for (const auto& line : lines)
+      if (drop != line.first) text += std::string(line.second) + "\r\n";
+  }
+  return text + "FITend\r\n";
+}
+
+// What D made, and its result.
+struct World {
+  int32_t result;
+  bool crater, cameras, sprites, appearances, sensors, contacts, smoke, collisions, land, map, objectMap, paths,
+      pathMap, globalMap, objectTypes;
+  int32_t shapes;  // the sensor shapes read
+  char terrainFileName[0x50];
+};
+World world;
+
+// As Scenario::destroy lets D's go (0x00736a50).
+void freeWorld(Scenario* s) {
+  if (collisionSystem != nullptr) {
+    collisionSystem->destroy();
+    CollisionSystem::operator delete(collisionSystem);
+    collisionSystem = nullptr;
+  }
+  if (craterManager != nullptr) {
+    craterManager->destroy();
+    delete craterManager;
+    craterManager = nullptr;
+  }
+  if (land != nullptr) {
+    land->destroy();
+    land->~Terrain();
+    BaseObject::operator delete(land);
+    land = nullptr;
+  }
+  endObjects();
+  if (sensorSystemManager != nullptr) {
+    sensorSystemManager->destroy();
+    delete sensorSystemManager;
+    sensorSystemManager = nullptr;
+    SensorSystem::sortList = nullptr;
+    ContactSortList = nullptr;
+  }
+  if (potentialContactManager != nullptr) {
+    potentialContactManager->destroy();
+    potentialContactManager->~PotentialContactManager();
+    heapObjectDelete(systemHeap, potentialContactManager);
+    potentialContactManager = nullptr;
+  }
+  if (objectTypeManager != nullptr) {
+    objectTypeManager->destroy();
+    delete objectTypeManager;
+    objectTypeManager = nullptr;
+  }
+  for (uint8_t*& shape : s->sensorShapes) {
+    if (shape != nullptr) systemHeap->free(shape);
+    shape = nullptr;
+  }
+  if (smokeManager != nullptr) {
+    smokeManager->destroy();
+    delete smokeManager;
+    smokeManager = nullptr;
+  }
+  if (appearanceTypeList != nullptr) {
+    appearanceTypeList->destroy();
+    delete appearanceTypeList;
+    appearanceTypeList = nullptr;
+  }
+  if (spriteManager != nullptr) {
+    spriteManager->destroy();
+    delete spriteManager;
+    spriteManager = nullptr;
+  }
+  delete cameraList;
+  cameraList = nullptr;
+  eye = nullptr;
+  if (GameMap != nullptr) {
+    GameMap->destroy();
+    delete GameMap;
+    GameMap = nullptr;
+  }
+  if (GameObjectMap != nullptr) {
+    GameObjectMap->destroy();
+    delete GameObjectMap;
+    GameObjectMap = nullptr;
+  }
+  if (GlobalMoveMap != nullptr) {
+    GlobalMoveMap->destroy();
+    delete GlobalMoveMap;
+    GlobalMoveMap = nullptr;
+  }
+  if (PathFindMap != nullptr) {
+    PathFindMap->destroy();
+    delete PathFindMap;
+    PathFindMap = nullptr;
+  }
+  if (PathManager != nullptr) {
+    PathManager->destroy();
+    delete PathManager;
+    PathManager = nullptr;
+  }
+}
+
+// The paths D reads, empty (the run's folder the current one), put back after.
+struct WorldPaths {
+  char saved[8][80];
+  char* const paths[8] = {cameraPath, spritePath, CDspritePath, terrainPath, tilePath, tile90Path, objectPath,
+                          shapesPath};
+  WorldPaths() {
+    for (int k = 0; k < 8; k++) std::memcpy(saved[k], paths[k], 80), paths[k][0] = '\0';
+  }
+  ~WorldPaths() {
+    for (int k = 0; k < 8; k++) std::memcpy(paths[k], saved[k], 80);
+  }
+};
+
+// Sections A to D on a mission from dir (D's terrain named, or the file's), what D made noted, then all let go.
+void runWorld(const std::string& dir, const char* terrainName = nullptr) {
+  const std::filesystem::path before = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  WorldPaths paths;
+  shapesPath[0] = missionPath[0] = objectPath[0] = '\0';
+  auto* scenario = new Scenario;
+  {
+    ScenarioInitState state;
+    scenario->initPrelude();
+    scenario->initGameSystem(state);
+    scenario->initMissionFile(state, "mis");
+    note(scenario);
+    world = {};
+    world.result = scenario->initWorldSystems(state);
+    if (world.result == 0) scenario->initTerrain(terrainName);
+    world.crater = craterManager != nullptr, world.cameras = cameraList != nullptr;
+    world.sprites = spriteManager != nullptr, world.appearances = appearanceTypeList != nullptr;
+    world.sensors = sensorSystemManager != nullptr, world.contacts = potentialContactManager != nullptr;
+    world.smoke = smokeManager != nullptr, world.collisions = collisionSystem != nullptr, world.land = land != nullptr;
+    world.map = GameMap != nullptr, world.objectMap = GameObjectMap != nullptr, world.paths = PathManager != nullptr;
+    world.pathMap = PathFindMap != nullptr, world.globalMap = GlobalMoveMap != nullptr;
+    world.objectTypes = objectTypeManager != nullptr;
+    for (const uint8_t* shape : scenario->sensorShapes) world.shapes += shape != nullptr;
+    std::memcpy(world.terrainFileName, scenario->terrainFileName, sizeof world.terrainFileName);
+    freeWorld(scenario);
+    freeMade(scenario);
+    state.gameSys->close();
+    delete state.gameSys;
+  }
+  ABLi_close();
+  delete scenario->scenarioObjectList->head;
+  delete scenario->scenarioObjectList;
+  delete scenario;
+  std::filesystem::current_path(before);
+}
+
+bool reported(const char* text) { return reports.find(text) != std::string::npos; }
+}  // namespace
+
+// A mission folder for D: an empty object file (a packet file of none, for the object heaps), or none.
+std::string worldDir(const char* name, const std::string& fit, bool objects = true) {
+  const std::string dir = missionDir(name, fit);
+  if (objects) write(dir + "objs.pak", "");
+  return dir;
+}
+
+// D with none of its files there: each Asserted and D goes on; no object heap, so no terrain and no sensor system
+// manager (the original crashes: docs/scenario.md); the maps made, their files not there.
+TEST(scninit_world_no_files) {
+  Saved saved;
+  runWorld(worldDir("world_no_files", worldFit(), false));
+  for (const char* text : {" could not open sensor shape file ", " no RAM for Large Sensor Shape ",
+                           " could not Start CraterManager ", " could start CameraSystem ",
+                           " could not Start ObjectSystem ", " could not Start SpriteManager ",
+                           " Unable to init sensor system manager ", " no RAM for Terrain ", " could not start Game Map ",
+                           " Could not open global Map "})
+    EXPECT(reported(text));
+  EXPECT(world.result == 0 && world.shapes == 0 && !world.land && !world.sensors);
+  EXPECT(world.crater && world.cameras && world.sprites && world.appearances && world.smoke && world.collisions);
+  EXPECT(world.map && world.objectMap && world.paths && world.pathMap && world.globalMap);
+  EXPECT(std::strcmp(world.terrainFileName, "land") == 0);
+}
+
+// An object file and nothing else: the terrain made, its file not there.
+TEST(scninit_world_objects_only) {
+  Saved saved;
+  runWorld(worldDir("world_objects", worldFit()));
+  EXPECT(!reported(" could not Start ObjectSystem ") && reported(" could not start Terrain System "));
+  EXPECT(world.result == 0 && world.land && world.sensors && world.objectTypes);
+}
+
+// Each of D's blocks and keys not there in turn: Asserted (the contact manager's and collision system's by their
+// inits' results), D goes on (a smoke manager that can't start ends init with its result).
+TEST(scninit_world_missing) {
+  Saved saved;
+  const char* blocks[] = {"SensorContactShape", "CraterSystem", "CameraSystem", "ObjectSystem", "SpriteSystem",
+                          "SpriteManager", "TerrainSystem", "PotentialContactManager", "Smoke Manager",
+                          "CollisionSystem"};
+  for (const char* block : blocks) {
+    reports.clear();
+    runWorld(worldDir("world_blocks", worldFit("", block)));
+    EXPECT((world.result != 0) == (std::strcmp(block, "Smoke Manager") == 0));
+    EXPECT(world.result != 0 || world.map);
+  }
+  const char* keys[] = {"shapeName", "NumCraters", "CraterShapeSize", "CraterFile", "CameraHeapSize",
+                        "CameraFileName", "ObjectHeapSize", "ObjectTypeHeapSize", "NumObjects", "ObjectFileName",
+                        "SpriteHeapSize", "SpriteFileName", "SpriteManagerHeapSize", "SpriteDataHeapSize",
+                        "ShapeFileName", "LegHeapSize", "TorsoHeapSize", "RightArmHeapSize", "LeftArmHeapSize",
+                        "TotalMechs", "TerrainFileName", "MaxPotentialContacts", "NumSmokeTypes", "MaxSmokesPerType",
+                        "SmokeSphereHeapSize", "XGridSize", "CollisionHeapSize", "NumAlerts"};
+  for (const char* key : keys) {
+    reports.clear();
+    runWorld(worldDir("world_keys", worldFit(key)));
+    EXPECT(reported(" could not find") || reported(" could not Find") || world.result != 0 ||
+           reported(" could not start PotentialContactManager ") || reported(" could not start Collision System "));
+  }
+}
+
+// A terrain named to init (the game never names one): its file name from _splitpath, the first 79 characters kept;
+// the maps and paths not made (0x007335eb).
+TEST(scninit_world_terrain_named) {
+  Saved saved;
+  runWorld(worldDir("world_named", worldFit()), "c:\\games\\maps\\island.ter");
+  EXPECT(std::strcmp(world.terrainFileName, "island") == 0 && reported(" could not start Terrain System "));
+  EXPECT(world.land && !world.map && !world.objectMap && !world.paths && !world.pathMap && !world.globalMap);
+  const std::string longName = "x:\\" + std::string(120, 'n') + ".ter";
+  runWorld(worldDir("world_named", worldFit()), longName.c_str());
+  EXPECT(std::strlen(world.terrainFileName) == 79 && world.terrainFileName[78] == 'n');
 }

@@ -123,6 +123,7 @@ class ObjectMap {
   int32_t height = 0;                  // +0x04
   int32_t width = 0;                   // +0x08
   _ObjectPosition** rows = nullptr;    // +0x0c
+  uint32_t mapBlock = 0;               // +0x00 as the original's; FIX (A): docs/fixes.md (ObjectMap::destroy).
 
   static void* operator new(size_t size) noexcept;
   static void operator delete(void* p);

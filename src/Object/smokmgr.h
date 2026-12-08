@@ -1,6 +1,7 @@
 #pragma once
 // object\smokmgr: the smoke manager, the heaps the smoke objects and their puffs live in (the original's
 // L:\mcx\Object\smokmgr.cpp). docs/effects.md.
+#include <cstddef>
 #include <cstdint>
 
 class FitIniFile;
@@ -19,6 +20,10 @@ class SmokeManager {
   UserHeap* objectHeap = nullptr;  // +0x18 the Smoke objects
   UserHeap* sphereHeap = nullptr;  // +0x1c the puffs, and the smoke types' shapes
   int32_t spheresLeft = 0;       // +0x20 the puffs not yet handed out
+
+  // FIX (A): docs/fixes.md (CraterManager, SmokeManager operator new).
+  static void* operator new(size_t size) noexcept;
+  static void operator delete(void* p) noexcept;
 
   int32_t init(FitIniFile* file);
   void destroy();

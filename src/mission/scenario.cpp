@@ -555,7 +555,8 @@ void Scenario::destroy() {
   Assert(land != nullptr, 0, " land already NULL ", nullptr);
   if (land != nullptr) {
     land->destroy();  // 0x7367e0: Terrain's deleting destructor
-    delete land;
+    land->~Terrain();
+    BaseObject::operator delete(land);
   }
   land = nullptr;
   Assert(scenarioObjectList != nullptr, 0, " scenarioObjectList already NULL ", nullptr);
@@ -582,7 +583,8 @@ void Scenario::destroy() {
   }
   if (potentialContactManager != nullptr) {
     potentialContactManager->destroy();
-    delete potentialContactManager;
+    potentialContactManager->~PotentialContactManager();
+    heapObjectDelete(systemHeap, potentialContactManager);  // 0x00736c20
     potentialContactManager = nullptr;
   }
   if (objectTypeManager != nullptr) {

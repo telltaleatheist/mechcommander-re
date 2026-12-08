@@ -1,6 +1,7 @@
 """Scenario::init's sections A, B and C (docs/scenario.md, "Loading a mission", MC1-186, MC1-195) against the original
 x86: the original's whole init (0x0072ff50) run on a mission and stopped at 0x00730bae (B's runs) or 0x00731b50 (C's);
-the port's Scenario::initPrelude, initGameSystem and initMissionFile.
+the port's Scenario::initPrelude, initGameSystem and initMissionFile. Section D is test_scninit_world.py's, on this
+harness.
 
     .venv/bin/python tests/differential/test_scninit.py
 
@@ -316,7 +317,7 @@ class Init(Parts):
             line = f'{code:08X} - {m1}' + (m2 or '')
             if line not in report:
                 raise Fail(f'{what}: report: original {kind} {line!r}, port {report!r}')
-        self.check(f'{what}: UpdateDisplay', self.displays, DISPLAYS[:(1, 2, 6)[section]])
+        self.check(f'{what}: UpdateDisplay', self.displays, self.expected_displays(section))
         self.check(f'{what}: playStaticNoise', self.noises, 1)
         self.compare_table(what, self.table, self.port_bytes(self.table, lambda b: p.probe_si_globals(b, 0)))
         self.compare_table(f'{what}: the mover\'s', self.mover_table, self.port_bytes(self.mover_table,
@@ -355,12 +356,12 @@ class Init(Parts):
         self.check(f'{what}: count, list, arm, leg, Clan AMS, IS AMS', a, c)
         count, at = a[0], a[1]
         masks = [(self.game_sys, 0x60)] if self.game_sys else []
-        if section == 2:  # the objects C made in systemHeap: the port's live beside their blocks
+        if section >= 2:  # the objects C made in systemHeap: the port's live beside their blocks
             r32 = o.r32
             made = [(r32(s), 0x60), (r32(GAME_PALETTE), 0xb8), (r32(ELEMENT_LIST), 0x24)]
             for c in (r32(COMMANDERS + 4 * i) for i in range(6)):
                 made += [(c, 0x9c)] + ([(r32(c + 0xc + 4 * g), 0x44) for g in range(32)] if c else [])
-            masks += [m for m in made if m[0]]
+            masks += [m for m in made if m[0]] + self.extra_masks()
         # Each team's sensor table (the teams outlive a run): never written, its bytes whatever the heap held there.
         masks += [(o.r32(o.r32(t) + 0x804), 0x200) for t in (CLAN, ALLIED, INNER_SPHERE) if o.r32(t)]
         if at and count > 0:
@@ -372,6 +373,12 @@ class Init(Parts):
         self.compare_user_heap(f'{what}: systemHeap', self.sys_orig, self.sys_port)
         self.heap_memory(f'{what}: systemHeap', self.sys_orig, self.sys_port, masks + self.free_blocks(self.sys_orig))
         self.compare_abl(what)
+
+    def expected_displays(self, section):
+        return DISPLAYS[:(1, 2, 6)[section]]
+
+    def extra_masks(self):
+        return []
 
     # What C made: the Scenario's fields, the palette, the teams, the commanders and the element list.
     def compare_made(self, what):

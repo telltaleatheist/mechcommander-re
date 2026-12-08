@@ -31,6 +31,10 @@ class CraterManager {
 
   std::vector<uint8_t> slack;
 
+  // FIX (A): docs/fixes.md (CraterManager, SmokeManager operator new).
+  static void* operator new(size_t size) noexcept;
+  static void operator delete(void* p) noexcept;
+
   int32_t init(int32_t count, uint32_t shapeSize, const char* fileName);
   void destroy();
   uint8_t* getCrater(int32_t index);

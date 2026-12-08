@@ -3090,12 +3090,8 @@ Camera* clCamera(int32_t index) {
 }
 uint32_t clAddress(const Camera* c) { return c ? heapObjectAddress(cameraHeap, c) : 0; }
 }  // namespace
-// MISC.FST in a further fast file slot (the terrain's kept), cameraPath, the hooks.
-PROBE int32_t probe_cl_setup(const char* fst) {
-  FastFile** grown = static_cast<FastFile**>(std::calloc(size_t(maxFastFiles + 1), sizeof(FastFile*)));
-  for (int32_t i = 0; i < maxFastFiles; i++) grown[i] = fastFiles[i];
-  fastFiles = grown;
-  maxFastFiles++;
+// cameraPath and the hooks (test_scninit_world.py's too).
+PROBE void probe_cl_hooks() {
   std::snprintf(cameraPath, sizeof cameraPath, "%s", "data\\cameras\\");
   cameraHooks.makeWindow = [](Camera* c, uint32_t, uint32_t, uint32_t, uint32_t, int32_t) {
     clWindowsMade++;
@@ -3109,6 +3105,14 @@ PROBE int32_t probe_cl_setup(const char* fst) {
   };
   cameraHooks.findObject = [](int32_t, int32_t) -> void* { return nullptr; };
   cameraHooks.showWindow = [](Camera*) {};
+}
+// MISC.FST in a further fast file slot (the terrain's kept), cameraPath, the hooks.
+PROBE int32_t probe_cl_setup(const char* fst) {
+  FastFile** grown = static_cast<FastFile**>(std::calloc(size_t(maxFastFiles + 1), sizeof(FastFile*)));
+  for (int32_t i = 0; i < maxFastFiles; i++) grown[i] = fastFiles[i];
+  fastFiles = grown;
+  maxFastFiles++;
+  probe_cl_hooks();
   return FastFileInit(fst);
 }
 // The list made as Scenario::init makes it, and init(fit, heapSize).

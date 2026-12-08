@@ -100,6 +100,7 @@ extern bool heapZeroAllocations;
 // FIX (A): docs/fixes.md (UserHeap).
 void* heapObjectNew(UserHeap* heap, size_t size, uint32_t originalSize) noexcept;
 void heapObjectDelete(UserHeap* heap, void* p) noexcept;
+extern void (*heapObjectMade)(const void* p, uint32_t address, uint32_t originalSize);
 extern void (*heapObjectFreed)(const void* p);
 void heapObjectAbandon(void* p) noexcept;
 uint32_t heapObjectAddress(UserHeap* heap, const void* p) noexcept;

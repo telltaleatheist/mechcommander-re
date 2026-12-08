@@ -1,5 +1,6 @@
 // Scenario::init (0x0072ff50..0x007367ae), the original's L:\mcx\mission\Scenario.cpp, in sections (docs/scenario.md,
 // "Loading a mission").
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -7,18 +8,25 @@
 #include "Lib/Cident.h"
 #include "Lib/File.h"
 #include "Lib/Inifile.h"
+#include "Appear/apprtype.h"
+#include "Camera/camlist.h"
 #include "Color/Color.h"
 #include "Engine/celement.h"
 #include "Engine/ceglist.h"
+#include "Engine/crater.h"
+#include "Lib/Packet.h"
 #include "Lib/aError.h"
 #include "Object/artlry.h"
 #include "Object/cmponent.h"
+#include "Object/collsn.h"
+#include "Object/contact.h"
 #include "Object/comndr.h"
 #include "Object/elemntl.h"
 #include "Object/fire.h"
 #include "Object/gvehicl.h"
 #include "Object/mech.h"
 #include "Object/mover.h"
+#include "Object/object.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/smokmgr.h"
@@ -30,6 +38,7 @@
 #include "Vfx/sprites.h"
 #include "abl/ablgen.h"
 #include "ai/move.h"
+#include "crt/splitpath.h"
 #include "crt/x87.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
@@ -37,15 +46,18 @@
 #include "mission/scenario.h"
 #include "network/multplyr.h"
 #include "sprite/mactor.h"
+#include "sprite/sprtmgr.h"
 
 char missionPath[80] = "data\\missions\\";
 
 // MCX.EXE 2.99.7.2601 @ 0x0072ff50 ?init@Scenario@@QAEJPAD0@Z (Scenario::init)
-int32_t Scenario::init(char* missionName, char* /*arg2*/) {
+int32_t Scenario::init(char* missionName, char* terrainName) {
   ScenarioInitState state;
   initPrelude();
   initGameSystem(state);
   initMissionFile(state, missionName);
+  if (const int32_t result = initWorldSystems(state); result != 0) return result;
+  initTerrain(terrainName);
   return 0;
 }
 
@@ -348,4 +360,231 @@ void Scenario::initMissionFile(ScenarioInitState& state, const char* missionName
     check(" could not start ElementList ");
   }
   UpdateDisplay(0, 1, 30, 1, 15);
+}
+
+// Scenario::init 0x00731b55..0x00732b6f; a smoke failure's result is init's (0x00732a19, 0x00732a70).
+int32_t Scenario::initWorldSystems(ScenarioInitState& state) {
+  FitIniFile* const f = scenarioFile;
+  int32_t result = f->seekBlock("SensorContactShape");
+  auto check = [&result](const char* message) { Assert(result == 0, uint32_t(result), message); };
+  check(" could not find SensorContactShape block in Scenario File ");
+  char shapeName[0x50] = {};  // ebp-0xd4; FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+  result = f->readIdString("shapeName", shapeName, 0x4f);
+  check(" could not find ShapeName in SensorContactShape block in Scenario File ");
+  state.shapePath.init(spritePath, shapeName, ".pak");
+  PacketFile shapes;
+  result = shapes.open(state.shapePath, READ, 0x32);
+  if (result != 0) {
+    FullPathFileName cdPath;
+    cdPath.init(CDspritePath, shapeName, ".pak");
+    result = shapes.open(cdPath, READ, 0x32);
+    check(" could not open sensor shape file ");
+  }
+  for (int32_t i = 0; i < 6; i++) {
+    shapes.seekPacket(i);
+    sensorShapes[i] = static_cast<uint8_t*>(systemHeap->malloc(uint32_t(shapes.getPacketSize())));
+    Assert(sensorShapes[i] != nullptr, uint32_t(result), " no RAM for Large Sensor Shape ");
+    if (sensorShapes[i] != nullptr) shapes.readPacket(i, sensorShapes[i]);  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+  }
+  shapes.close();
+
+  int32_t numCraters = 0;
+  uint32_t craterShapeSize = 0;
+  result = f->seekBlock("CraterSystem");
+  check(" could not find CraterSystem Block in Scenario File ");
+  result = f->readIdLong("NumCraters", numCraters);
+  check(" could not find NumCraters in CraterSystem Block in Scenario File ");
+  result = f->readIdULong("CraterShapeSize", craterShapeSize);
+  check(" could not find CraterShapeSize in CraterSystem Block in Scenario File ");
+  char craterFile[0x10] = {};  // ebp-0x9d8; FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+  result = f->readIdString("CraterFile", craterFile, 0xf);
+  check(" could not find CraterFile in CraterSystem Block in Scenario File ");
+  craterManager = new CraterManager;
+  Assert(craterManager != nullptr, uint32_t(result), " no RAM for Crater Manager ");
+  if (craterManager != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    result = craterManager->init(numCraters, craterShapeSize, craterFile);
+    check(" could not Start CraterManager ");
+  }
+
+  result = f->seekBlock("CameraSystem");
+  check(" could not Find CameraSystem Block ");
+  result = f->readIdULong("CameraHeapSize", cameraHeapSize);
+  check(" could not Find CameraHeapSize in CameraSystem Block ");
+  result = f->readIdString("CameraFileName", cameraFileName, 0x4f);
+  check(" could not Find CameraFileName in CameraSystem Block ");
+  cameraList = new CameraList;
+  Assert(cameraList != nullptr, uint32_t(result), " no RAM for CameraList ");
+  if (cameraList != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    result = cameraList->init(cameraFileName, cameraHeapSize);
+    check(" could start CameraSystem ");
+  }
+  UpdateDisplay(0, 1, 30, 1, 20);
+
+  result = f->seekBlock("ObjectSystem");
+  check(" could not Find ObjectSystem Block ");
+  result = f->readIdULong("ObjectHeapSize", objectHeapSize);
+  check(" could not Find objectHeapSize in ObjectSystem Block ");
+  result = f->readIdULong("ObjectTypeHeapSize", objectTypeHeapSize);
+  check(" could not Find ObjectTypeHeapSzize in ObjectSystem Block ");
+  result = f->readIdULong("NumObjects", numObjects);
+  check(" could not Find NumObjects in ObjectSystem Block ");
+  result = f->readIdString("ObjectFileName", objectFileName, 0x4f);
+  check(" could not Find ObjectFileName in ObjectSystem Block ");
+  result = startObjects(objectFileName, int32_t(objectTypeHeapSize), int32_t(objectHeapSize), int32_t(numObjects));
+  check(" could not Start ObjectSystem ");
+
+  result = f->seekBlock("SpriteSystem");
+  check(" could not Find SpriteSystem Block ");
+  result = f->readIdULong("SpriteHeapSize", spriteHeapSize);
+  check(" could not Find SpriteHeapSize in SpriteSystem Block ");
+  uint32_t managerHeapSize = 0;
+  result = f->readIdULong("SpriteManagerHeapSize", managerHeapSize);
+  check(" could not Find SpriteManagerHeapSize in SpriteSystem Block ");
+  uint32_t dataHeapSize = 0;
+  result = f->readIdULong("SpriteDataHeapSize", dataHeapSize);
+  check(" could not Find SpriteDataHeapSize in SpriteSystem Block ");
+  result = f->readIdString("SpriteFileName", spriteFileName, 0x4f);
+  check(" could not Find SpriteFileName in SpriteSystem Block ");
+  char shapeFileName[0x50];  // ebp-0x128
+  result = f->readIdString("ShapeFileName", shapeFileName, 0x4f);
+  check(" could not Find ShapeFileName in SpriteSystem Block ");
+  spriteManager = new (std::nothrow) SpriteManager;
+  Assert(spriteManager != nullptr, uint32_t(result), " no RAM for SpriteManager ");
+  result = f->seekBlock("SpriteManager");
+  check(" could not Find SpriteManager Block ");
+  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+  uint32_t legs = 0, torso = 0, rightArm = 0, leftArm = 0, totalMechs = 0;  // ebp-0x9c4, -0x188, -0x84, -0x80, -0x4
+  result = f->readIdULong("LegHeapSize", legs);
+  check(" could not Find LegHeapSize in SpriteManager Block ");
+  result = f->readIdULong("TorsoHeapSize", torso);
+  check(" could not Find TorsoHeapSize in SpriteManager Block ");
+  result = f->readIdULong("RightArmHeapSize", rightArm);
+  check(" could not Find RightArmHeapSize in SpriteManager Block ");
+  result = f->readIdULong("LeftArmHeapSize", leftArm);
+  check(" could not Find LeftArmHeapSize in SpriteManager Block ");
+  result = f->readIdULong("TotalMechs", totalMechs);
+  check(" could not Find TotalMechs in SpriteManager Block ");
+  int32_t shapeHeapSize = int32_t(managerHeapSize + legs + torso + rightArm + leftArm);  // ebp-0x59c
+  if (use90PixelSprite != 0 && memoryTotalPhys >= 60000000 && force32MB == 0 && force16MB == 0)
+    shapeHeapSize = int32_t(uint32_t(shapeHeapSize) << 1);
+  else if (use90PixelSprite != 0 && memoryTotalPhys >= 32000000 && force16MB == 0)
+    shapeHeapSize += shapeHeapSize >> 1;
+  else
+    shapeHeapSize >>= 1;
+  if (spriteManager != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    result = spriteManager->init(uint32_t(shapeHeapSize), dataHeapSize, shapeFileName);
+    check(" could not Start SpriteManager ");
+  }
+
+  appearanceTypeList = new (std::nothrow) AppearanceTypeList;
+  if (appearanceTypeList != nullptr) AppearanceTypeList::appearanceHeap = nullptr;
+  Assert(appearanceTypeList != nullptr, uint32_t(result), " no RAM for AppearanceList ");
+  if (appearanceTypeList != nullptr)  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    result = appearanceTypeList->init(spriteFileName, spriteHeapSize);
+  Assert(appearanceTypeList != nullptr, uint32_t(result), " could not start AppearanceList ");  // 0x007328ae
+
+  sensorSystemManager = new SensorSystemManager;
+  Assert(sensorSystemManager != nullptr, 0, " Unable to init sensor system manager ");
+  if (sensorSystemManager != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    result = sensorSystemManager->init(state.gameSys);
+    check(" could not start Sensor System Manager ");
+  }
+  // 0x00732974 systemHeap->malloc(0x1c)
+  void* const contacts = heapObjectNew(systemHeap, sizeof(PotentialContactManager), 0x1c);
+  potentialContactManager = contacts != nullptr ? ::new (contacts) PotentialContactManager : nullptr;
+  Assert(potentialContactManager != nullptr, uint32_t(result), " no RAM for PotentialContactManager ");
+  if (potentialContactManager != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    result = potentialContactManager->init(f);
+    check(" could not start PotentialContactManager ");
+  }
+  UpdateDisplay(0, 1, 20, 1, 25);
+
+  smokeManager = new SmokeManager;
+  if (smokeManager == nullptr) return int32_t(0xdcdc0017);
+  result = smokeManager->init(f);
+  if (result != 0) return result;
+  UpdateDisplay(0, 1, 30, 1, 35);
+
+  collisionSystem = new CollisionSystem;
+  if (collisionSystem == nullptr) Assert(false, uint32_t(result), " no RAM for Collision System ");
+  if (collisionSystem != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    result = collisionSystem->init(f);
+    check(" could not start Collision System ");
+  }
+  UpdateDisplay(0, 1, 30, 1, 37);
+  return 0;
+}
+
+// Scenario::init 0x00732b6f..0x007335eb.
+void Scenario::initTerrain(const char* terrainName) {
+  FitIniFile* const f = scenarioFile;
+  int32_t result = 0;
+  auto check = [&result](const char* message) { Assert(result == 0, uint32_t(result), message); };
+  auto makeLand = [&]() {
+    // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    void* const block = objectCache != nullptr ? BaseObject::operator new(sizeof(Terrain), 0x30) : nullptr;
+    land = block != nullptr ? ::new (block) Terrain : nullptr;
+    if (land != nullptr) land->init();
+    Assert(land != nullptr, uint32_t(result), " no RAM for Terrain ");
+  };
+  if (terrainName != nullptr) {
+    makeLand();
+    char name[0x100];  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    crt_splitpath(terrainName, nullptr, nullptr, name, nullptr);
+    std::snprintf(terrainFileName, sizeof terrainFileName, "%s", name);
+    if (land != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+      result = land->init(terrainFileName);
+      check(" could not start Terrain System ");
+    }
+    return;
+  }
+  result = f->seekBlock("TerrainSystem");
+  check(" could not find TerrainSystem block ");
+  result = f->readIdString("TerrainFileName", terrainFileName, 0x4f);
+  check(" could not find TerrainFileName in TerrainSystem block ");
+  makeLand();
+  if (land != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    result = land->init(terrainFileName);
+    check(" could not start Terrain System ");
+  }
+  UpdateDisplay(0, 1, 30, 1, 50);
+
+  GameMap = new ScenarioMap;
+  if (GameMap == nullptr) Assert(false, uint32_t(result), " no RAM for Game Map ");
+  FullPathFileName mapName;
+  mapName.init(terrainPath, terrainFileName, ".dat");
+  File* mapFile = new File;
+  Assert(mapFile != nullptr, uint32_t(result), " no RAM for Map File");
+  if (mapFile != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    result = mapFile->open(mapName, READ, 0x32);
+    check(" could not start Game Map ");
+    if (GameMap != nullptr) GameMap->init(mapFile);  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    mapFile->close();
+    delete mapFile;
+  }
+  UpdateDisplay(0, 1, 30, 1, 60);
+
+  GameObjectMap = new ObjectMap;
+  Assert(GameObjectMap != nullptr, uint32_t(result), " no RAM for Game Object Map ");
+  if (GameObjectMap != nullptr) GameObjectMap->init(GameMap);  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+  PathManager = new MovePathManager;
+  if (PathManager != nullptr) PathManager->init();
+  PathFindMap = new MoveMap;
+  Assert(PathFindMap != nullptr, uint32_t(result), " no RAM for Path Find Map ");
+  if (PathFindMap != nullptr)  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    PathFindMap->init(SimpleMovePathRange * 2 + 1, SimpleMovePathRange * 2 + 1);
+  GlobalMoveMap = new GlobalMap;
+  File* gmmFile = new File;
+  FullPathFileName gmmName;
+  gmmName.init(terrainPath, terrainFileName, ".gmm");
+  if (gmmFile != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    result = gmmFile->open(gmmName, READ, 0x32);
+    check(" Could not open global Map ");
+    if (GlobalMoveMap != nullptr) GlobalMoveMap->init(gmmFile);  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+    gmmFile->close();
+    delete gmmFile;
+  }
+  UpdateDisplay(0, 1, 30, 1, 65);
+  if (land != nullptr) land->updateAllObjects();  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
+  UpdateDisplay(0, 1, 30, 1, 70);
 }
