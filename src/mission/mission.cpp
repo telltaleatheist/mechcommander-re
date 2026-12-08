@@ -814,8 +814,8 @@ int32_t MissionResultsScreen::activate() {
     }
     text = nullptr;
     if (TacticalMap* const map = Terrain::terrainTacticalMap) {  // FIX (A): docs/fixes.md (MissionResultsScreen)
-      if (missionResultsHooks.removeTacticalMapChild) missionResultsHooks.removeTacticalMapChild(map, map->text);  // 0x72ee9d, vt +0x2c
-      text = map->text;  // +0x73c
+      if (missionResultsHooks.removeTacticalMapChild) missionResultsHooks.removeTacticalMapChild(map, map->text);  // vt +0x2c 0x72ee4d
+      text = map->text;  // +0x73c 0x72ee42
     }
     if (text != nullptr) {
       addChild(text);

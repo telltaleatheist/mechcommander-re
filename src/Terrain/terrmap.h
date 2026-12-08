@@ -23,7 +23,7 @@ class TacticalMap {
   aPort* mapPort = nullptr;                 // +0x560
   int32_t numSalvage = 0;                   // +0x5a8
   GameObject* salvage[MAX_SALVAGE] = {};    // +0x5ac
-  aScrollTextObject* text = nullptr;        // +0x73c the briefing's text window (0x72ee9d)
+  aScrollTextObject* text = nullptr;        // +0x73c the briefing's text window (0x72ee42)
 
   // MCX.EXE 2.99.7.2601 @ 0x00745b00 ?AddSalvage@TacticalMap@@QAEHPAVGameObject@@@Z (TacticalMap::AddSalvage)
   int32_t AddSalvage(GameObject* object);
