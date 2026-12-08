@@ -111,16 +111,17 @@ Ground vehicles, elementals and buildings are driven by the test; a mech is not 
 The network game's rosters (`MultiPlayer`, `0x006059c0`, `0x00605a20`, `0x00605960`) and the local player
 (`MPlayer+0x2f4`) are `scenarioHooks`.
 
-## Loading a mission (MC1-186, MC1-195, MC1-196)
+## Loading a mission (MC1-186, MC1-195, MC1-196, MC1-197)
 
 `Scenario::init` (`0x0072ff50`, 26,714 bytes, the exe's largest function) is ported in sections, each a member with
 its address range, `Scenario::init` calling them in turn: A `initPrelude` (`0x0072ff50..0x0073031d`), B
 `initGameSystem` (`0x0073031d..0x00730bb3`), C `initMissionFile` (`0x00730bb3..0x00731b55`), D `initWorldSystems`
-(`0x00731b55..0x00732b6f`) and `initTerrain` (`0x00732b6f..0x007335eb`); E to G are MC1-197 to MC1-199. What the
+(`0x00731b55..0x00732b6f`) and `initTerrain` (`0x00732b6f..0x007335eb`), E `initScript` (`0x007335eb..0x007345a7`);
+F and G are MC1-198 and MC1-199. What the
 sections share of `init`'s frame is `ScenarioInitState`: GameSys.fit's name (`ebp-0x74`) and the open file
 (`ebp-0x9e0`), which `init` closes and deletes at `0x0073646f` and whose name it frees on leaving, the mission's name
-(`ebp-0xd8`, used again by the later sections) and the sensor shape file's name (`ebp-0x594`, freed only when `init`
-returns).
+(`ebp-0xd8`, used again by the later sections), the sensor shape file's name (`ebp-0x594`) and the mission script's
+(`ebp-0x12c`), both freed only when `init` returns.
 
 A, the prelude:
 - `TacOrderQueuePos` and `NumCameraDrones` to 0.
@@ -228,6 +229,52 @@ D's quirks:
 - A terrain that couldn't load leaves +0x1c, +0x24, +0x28 and +0x2c as its objectCache block held them, and a camera
   file that couldn't be read leaves the list's count (+0x20) as its systemHeap block held it.
 
+E, the script and the pilots (`initScript`):
+- TacMapGifName (0x4f) is read from the block D left current, `[TerrainSystem]`; found, the tactical map's
+  `setRevealedBitmap` (`0x007405f0`) reads `<name>.gif` from terrainPath, if it's there, and draws it into the map's
+  window (its aPort at +0x560). Ten of the disc's missions name one (Achilles, Bakwoods, caldera, ...); no GIF of
+  that name is on the disc (none loose, and the archives' one GIF is MISC.FST's palette picture), so the game never
+  draws one.
+- `[ABLibraries]` Library0, Library1, ... until one isn't there: each `<missionPath><name>.abx` through
+  `ABLi_loadLibrary`; one that fails is a Fatal, " Cannot load ABL Library %s ". `UpdateDisplay(0, 1, 30, 1, 73)`.
+- `[Script]` ScenarioScript (+0x160, 0x4f): the window's title becomes "<appName> -- <script>" (`0x00808fe0`,
+  `SetWindowTextA` on `aSystem::window`, copied to WindowTitle). `UpdateDisplay(0, 1, 30, 1, 75)`. The script
+  `<missionPath><name>.abl` is compiled (`ABLi_preProcess`, its handle at +0x1b0), its ABLModule made (no memory
+  returns `0xfaaf000b` from `init`), started, named "Scenario" and set stepping (+0x3c = 1); the parameters
+  (+0x1b8, a CRT block of 0xc) and `handlemessage` looked for in the module and its libraries (+0x1bc).
+- `[Warriors]` CaptureChance (+0x21c, `uc`; 2 when missing or past 4), read again after the next keys (the same
+  answer); NumWarriors (+0x214, `ul`: an `l` line isn't read), BrainParameterFile (0x3ff). `UpdateDisplay(0, 1, 30,
+  1, 77)`. NumMarines = 0.
+- Pilots: with any, a systemHeap table of NumWarriors + 1 (+0x218, entry 0 unused, all 0), then for each `[Warrior%d]`
+  from 1: Profile (0x63), a MechWarrior (its five orders' `init`, then `init()`), loaded from
+  `<warriorPath><profile>.fit` or, when that file isn't there, the save folder's copy (`saveTempPath`), its number
+  at +0x18, Brain (0x7f) as its brain name (`setBrainName`, `0x006a2e70`), the brain `<warriorPath><brain>.abl`
+  compiled and set (`setBrain`, `0x006a2ec0`: a module named "Pilot <name>" and its 17 alarm functions looked up),
+  NotMineYet (+0x5c, 0 when missing).
+- A brain parameter file, when named: `<warriorPath><name>.fit`, each pilot's parameters (`loadBrainParameters`)
+  read from it, 1 to NumWarriors. No mission on the disc names one, and none sets NotMineYet. Of the disc's
+  CaptureChance lines, 65 are 0, 4 are 3, and 1 each are 1 and 2.
+
+E's quirks:
+- " Error Starting Scenario Brain " reports the code of the last file read (ScenarioScript's), not the module's
+  `init` result (`0x00733a1d`).
+- Profile and Brain are `init`'s locals, kept from pilot to pilot: a pilot with no Profile or Brain line takes the
+  pilot before's (the first pilot, the stack's leftovers: the port's start empty, docs/fixes.md).
+- A profile in neither folder is Asserted, and the pilot `init` from the unopened file (" Could not load Warrior
+  Profile "); a brain parameter file that isn't there is Asserted and each pilot's parameters read from it unopened
+  (none set).
+- Where the original crashes: no script (no `[Script]` block, no ScenarioScript or no file: a handle below 0,
+  Asserted " Bad Scenario Script "; `ABLModule::findFunction` reads before the module registry's start,
+  `0x006229db`) and a library that isn't there with a script that calls it (the Fatal, then the compiler's
+  "Undefined identifier" and a read through 0, `0x00621b73`). The port leaves the module unstarted and
+  `handlemessage` unlooked-for. The game ends at the Fatal.
+- Five of the disc's missions don't load in the original: e3_0101, e3_0203 and mise303 have no `[ABLibraries]`, so
+  their pilots' brain, pbrain.abl, calls orders.abx's `SetNotTargetingMod` undefined (line 94); mis0801 has none
+  for its script's miscfunc.abi (`position`, line 288); mp0304's script includes MP3_4VAR.ABI, which isn't on the
+  disc (line 57). Each is a compiler Fatal, which ends the game. mechcmdr1.fit lists e3_0101a, e3_0203, mise303
+  and testmis1 as Scenario30 to 33, after the campaign's; whether the game reaches them is not checked. Nothing
+  else on the disc names the five (the archives' and the install's files, the exe's strings).
+
 `applyDifficultyWeapon` (`0x0072fd00`) is a shot's damage for the difficulty (`_WeaponShotInfo::init` calls it out
 of a network game for the player's side's shots and for any mech, vehicle, elemental or turret, classes 2, 3, 4 and
 0x1e): times PlayerWeapons or EnemyWeapons over 100
@@ -276,6 +323,20 @@ the port keeps beside them, live or let go, and free blocks), the camera list an
 and the terrain and scenario map (terrain.py's), or `init`'s result when the smoke manager ends it.
 `tests/test_scninit_bounds.cpp` runs D on the port alone with none of its files, with only an object file, with each
 block and key missing and with a terrain named to `init`, plain and under ASan.
+
+`tests/differential/test_scninit_script.py` runs A to E the same way (its stop `0x007345a7`, the `UpdateDisplay`
+call after the brain parameters): four missions, and on mis0101 each of E's blocks renamed and each of its keys taken
+out but where the original crashes, a revealed-map picture (the palette picture, written as achilles' GIF), a
+CaptureChance of 4 and 5, NotMineYet set, a profile only in the save folder and a brain parameter file; `--all` runs
+every mission D runs too (101: not the five above; 116 runs in all). Both sides read system.cfg's ABL sizes (the exe's defaults overflow orders.abx's code
+segment) and its warrior and sound paths; MISSION.FST's scripts, libraries and pilot files are written out loose
+(the harness mounts no archive of missions). `SetWindowTextA` and `aSystem::window` are stood in for (the titles
+recorded), the tactical map's window is a 160×120 pane on both sides, and the pilots' blocks are zeroed when
+allocated on the original (the port's start zeroed). It compares A to D's state as before, E's globals (NumMarines,
+the title, WindowTitle, the pilot count), the Scenario's fields, the script's name, the titles, the map's window, and
+each pilot byte for byte (its brain and alarm functions among them; its pointers as the blocks they name). `tests/test_scninit_bounds.cpp` runs E on the port
+alone: every key there, no script (its block, key or file), a library not there, a picture with no tactical map, no
+pilots, and a brain parameter file not there.
 
 `tests/differential/test_scenario_parts.py` creates and removes each kind of object from a mission's parts on both
 sides (ground vehicles, elementals, buildings, tree buildings, held back or on the map, with and without a profile, in

@@ -652,9 +652,7 @@ void Scenario::destroy() {
   cameraList = nullptr;
   eye = nullptr;
   Assert(moduleParams != 0, 0, " scenarioParams already NULL ", nullptr);
-  // FIX (A): docs/fixes.md (Scenario::destroy): the parameters are an ABL address, freed from the ABL stack heap.
-  if (moduleParams != 0) ablFree(AblStackHeap, moduleParams);  // 0x736f75
-  moduleParams = 0;
+  moduleParams = 0;  // 0x736f75; FIX (A): docs/fixes.md (Scenario::initScript).
   if (savedPalette != nullptr) {
     if (gamePalette != nullptr) {
       gamePalette->destroy();

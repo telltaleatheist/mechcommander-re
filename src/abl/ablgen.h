@@ -490,6 +490,9 @@ void ablPutReal(AblAddr address, float value);
 constexpr AblAddr kExitRoutineCodeSegment = 0x0078d328;
 constexpr AblAddr kExitOrderCodeSegment = 0x0078d330;
 extern uint8_t ExitCodeSegments[16];
+// FIX (A): docs/fixes.md (Scenario::initScript).
+constexpr AblAddr kScenarioParams = 0xfffffff0;
+extern uint8_t ScenarioParams[0xc];
 
 // ----- Ablexec's run half (0x00623230..0x00623710).
 extern int32_t codeToken;       // 0x007c3e28 the token just read (TokenCodeType, a signed byte widened)

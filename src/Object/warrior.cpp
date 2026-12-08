@@ -856,6 +856,43 @@ void MechWarrior::setVehicle(GameObject* newVehicle) {
   if (radio) radio->owner = this;
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x006a2e70 ?setBrainName@MechWarrior@@QAEXPAD@Z (MechWarrior::setBrainName)
+void MechWarrior::setBrainName(const char* newName) { brainName = heapCopy(newName); }
+
+namespace {
+char alarmNames[NUM_ALARMS][36] = {
+    "handletargetofweaponfire", "handlehitbyweaponfire", "handledamagetakenrate", "handledeathofmate",
+    "handlecripplingoffriendlyvehicle", "handledestructionoffriendlyvehicle", "handleincapacitationofvehicle",
+    "handledestructionofvehicle", "handlewithdraw", "handlemoralebreak", "handlecollision", "handleguardbreach",
+    "handlekilledtarget", "handlematefiredweapon", "handleplayerorder", "handlenomovepath", "handlegateclosing"};
+}  // namespace
+
+char* pilotAlarmFunctionName[NUM_ALARMS] = {
+    alarmNames[0],  alarmNames[1],  alarmNames[2],  alarmNames[3],  alarmNames[4],  alarmNames[5],
+    alarmNames[6],  alarmNames[7],  alarmNames[8],  alarmNames[9],  alarmNames[10], alarmNames[11],
+    alarmNames[12], alarmNames[13], alarmNames[14], alarmNames[15], alarmNames[16]};
+
+// MCX.EXE 2.99.7.2601 @ 0x006a2ec0 ?setBrain@MechWarrior@@QAEJJ@Z (MechWarrior::setBrain)
+int32_t MechWarrior::setBrain(int32_t brainHandle) {
+  if (brain != 0) {
+    ABLModule::at(brain)->destroy();
+    ABLModule::operator_delete(brain);
+    brain = 0;
+    std::memset(alarmFns, 0, sizeof alarmFns);
+  }
+  if (brainHandle <= -1) return 0;
+  brain = ABLModule::create();
+  if (brain == 0) return 0;  // FIX (A): docs/fixes.md (MechWarrior::setBrain).
+  const int32_t result = ABLModule::at(brain)->init(brainHandle);
+  if (result != 0) return result;
+  char moduleName[500];  // ebp-0x1f4
+  std::snprintf(moduleName, sizeof moduleName, "Pilot %s", name != nullptr ? name : "(null)");  // FIX (A): docs/fixes.md (MechWarrior::setBrain).
+  ABLModule::at(brain)->setName(moduleName);
+  for (int32_t alarm = 0; alarm < NUM_ALARMS; ++alarm)
+    alarmFns[alarm] = int32_t(ABLModule::at(brain)->findFunction(pilotAlarmFunctionName[alarm], 1));
+  return result;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x006a3050 ?getVehicleStatus@MechWarrior@@QAEJXZ (MechWarrior::getVehicleStatus)
 int32_t MechWarrior::getVehicleStatus() { return vehicle ? int32_t(uint8_t(vehicle->status)) : -1; }
 

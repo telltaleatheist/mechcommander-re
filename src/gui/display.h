@@ -45,6 +45,7 @@ struct Display {
   void (*showPrimaryLater)();
   uint32_t (*tickCount)();
   void (*warpCursor)(int32_t x, int32_t y);
+  void (*setTitle)(const char* title);
 };
 extern Display display;
 

@@ -177,3 +177,5 @@ TEST(diff_mover_gs) { EXPECT(run_script("test_mover_gs.py")); }
 TEST(diff_scninit) { EXPECT(run_script("test_scninit.py")); }
 TEST(diff_scninit_world) { EXPECT(run_script("test_scninit_world.py")); }
 TEST(diff_scninit_world_all) { EXPECT(run_script("test_scninit_world.py", "--all")); }
+TEST(diff_scninit_script) { EXPECT(run_script("test_scninit_script.py")); }
+TEST(diff_scninit_script_all) { EXPECT(run_script("test_scninit_script.py", "--all")); }

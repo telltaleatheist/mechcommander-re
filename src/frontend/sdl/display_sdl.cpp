@@ -182,6 +182,10 @@ void warpCursor(int32_t x, int32_t y) {
   SDL_WarpMouseInWindow(window, wx, wy);
 }
 
+void setTitle(const char* title) {
+  if (window) SDL_SetWindowTitle(window, title);
+}
+
 void showPrimaryNow(void*) {
   std::lock_guard<std::recursive_mutex> g(mouseCritSec());
   if (shell.primaryPointer) present(shell.primaryPointer, shell.gWidth, shell.gHeight, shell.dibColors);
@@ -273,7 +277,7 @@ bool windowsKey(int32_t sdlScancode, uint8_t* vk, uint8_t* scan, bool* extended)
 void useSdlDisplay() {
   display = Display{open, setFullScreen, close, present, peekMessage, waitMessage, postQuit, defWindowProc,
                     counter, frequency, sleep, beep, setCursorVisible, captureMouse, showPrimaryLater,
-                    tickCount, warpCursor};
+                    tickCount, warpCursor, setTitle};
 }
 
 }

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <string>
 #include <vector>
@@ -39,6 +40,7 @@
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
+#include "Terrain/terrmap.h"
 #include "Terrain/terrtxm.h"
 #include "abl/ablgame.h"
 #include "Vfx/sprites.h"
@@ -81,7 +83,8 @@ int32_t reportCount = 0;
   X(singleStepMode) X(NumCommanders) X(CommanderTable) X(HomeCommander) X(clanTeam) X(alliedTeam)               \
   X(innerSphereTeam) X(homeTeam) X(TeamTable) X(gamePalette) X(ElementList) X(AlphaTable) X(SpecialColor)      \
   X(ElementPool::poolHeap) X(ElementPool::size) X(ElementPool::dataEdge) X(ElementPool::elementCount)           \
-  X(palettePath) X(saveTempPath) X(events.MPlayer) X(systemHeap)
+  X(palettePath) X(saveTempPath) X(events.MPlayer) X(systemHeap) X(warriorPath) X(NumMarines) X(missionAppName)   \
+  X(WindowTitle) X(appName) X(MechWarrior::numWarriors) X(Terrain::terrainTacticalMap)
 
 // Every global the sections set, copied before and put back after; the stand-ins' state for UpdateDisplay and the
 // static noise; the reports kept.
@@ -739,8 +742,10 @@ struct WorldPaths {
   }
 };
 
-// Sections A to D on a mission from dir (D's terrain named, or the file's), what D made noted, then all let go.
-void runWorld(const std::string& dir, const char* terrainName = nullptr) {
+// Sections A to D on a mission from dir (D's terrain named, or the file's), what D made noted, then (D made) the
+// next sections, then all let go.
+void runWorld(const std::string& dir, const char* terrainName = nullptr,
+              const std::function<void(Scenario*, ScenarioInitState&)>& next = nullptr) {
   const std::filesystem::path before = std::filesystem::current_path();
   std::filesystem::current_path(dir);
   WorldPaths paths;
@@ -764,6 +769,7 @@ void runWorld(const std::string& dir, const char* terrainName = nullptr) {
     world.objectTypes = objectTypeManager != nullptr;
     for (const uint8_t* shape : scenario->sensorShapes) world.shapes += shape != nullptr;
     std::memcpy(world.terrainFileName, scenario->terrainFileName, sizeof world.terrainFileName);
+    if (world.result == 0 && next) next(scenario, state);
     freeWorld(scenario);
     freeMade(scenario);
     state.gameSys->close();
@@ -848,4 +854,153 @@ TEST(scninit_world_terrain_named) {
   const std::string longName = "x:\\" + std::string(120, 'n') + ".ter";
   runWorld(worldDir("world_named", worldFit()), longName.c_str());
   EXPECT(std::strlen(world.terrainFileName) == 79 && world.terrainFileName[78] == 'n');
+}
+
+namespace {
+// A mission's .fit with section E's blocks too (without the line or block named; the lines given added to the
+// Warriors block): pilots 1 and 2, their profiles never there, their brains "brain".
+std::string scriptFit(const std::string& drop = "", const std::string& dropBlock = "", const std::string& more = "") {
+  const std::vector<std::pair<const char*, std::vector<std::pair<const char*, std::string>>>> blocks = {
+      {"ABLibraries", {{"Library0", "st Library0 = \"nolib\""}}},
+      {"Script", {{"ScenarioScript", "st ScenarioScript = \"story\""}}},
+      {"Warriors",
+       {{"CaptureChance", "uc CaptureChance = 3"},
+        {"NumWarriors", "ul NumWarriors = 2"},
+        {"BrainParameterFile", "st BrainParameterFile = \"params\""}}},
+      {"Warrior1", {{"Profile", "st Profile = \"pilot1\""}, {"Brain", "st Brain = \"brain\""}}},
+      {"Warrior2",
+       {{"Profile", "st Profile = \"pilot2\""}, {"Brain", "st Brain = \"brain\""}, {"NotMineYet", "b NotMineYet = TRUE"}}},
+  };
+  std::string text = worldFit();
+  text.resize(text.size() - std::strlen("FITend\r\n"));
+  const char* const terrain = "st TerrainFileName = \"land\"\r\n";  // (D's last block: E reads the picture there)
+  text.insert(text.find(terrain) + std::strlen(terrain), "st TacMapGifName = \"reveal\"\r\n");
+  for (const auto& [name, lines] : blocks) {
+    if (dropBlock == name) continue;
+    text += std::string("[") + name + "]\r\n";
+    for (const auto& line : lines)
+      if (drop != line.first) text += line.second + "\r\n";
+    if (std::strcmp(name, "Warriors") == 0) text += more;
+  }
+  return text + "FITend\r\n";
+}
+
+// What E made, and its result.
+struct Script {
+  int32_t result, handle, multiplayHandler, warriors, numWarriors, marines;
+  bool module, table;
+  uint8_t captureChance;
+  std::string title, windowTitle;
+  struct Pilot {
+    bool made, brain;
+    int32_t number, notMineYet;
+    std::string brainName;
+  } pilots[3];
+};
+Script script;
+bool noMap = false;  // E run with no tactical map
+
+// E on a mission folder: its script, a brain and (unless not) the brain parameter file written there; what it made
+// noted, then let go as Scenario::destroy does (0x00736a50).
+void runScript(const std::string& dir, bool scriptFile = true) {
+  if (scriptFile)
+    write(dir + "story.abl",
+          "module Story : integer;\nvar\n    integer x;\nfunction handlemessage : integer;\ncode\n    return(0);\n"
+          "endfunction;\ncode\n    x = 1;\nendmodule.\n");
+  write(dir + "brain.abl", "module Brain : integer;\nvar\n    static integer runs;\ncode\n    runs = runs + 1;\nendmodule.\n");
+  write(dir + "params.fit", "FITini\r\n[Warrior1]\r\nl runs = 4\r\nFITend\r\n");
+  script = {};
+  warriorPath[0] = '\0';
+  std::strcpy(appName, "MechCommander");
+  runWorld(dir, nullptr, [](Scenario* s, ScenarioInitState& state) {
+    s->module = 0, s->multiplayHandler = -7, s->captureChance = 0;
+    TacticalMap* const map = Terrain::terrainTacticalMap;
+    if (noMap) Terrain::terrainTacticalMap = nullptr;
+    script.result = s->initScript(state);
+    Terrain::terrainTacticalMap = map;
+    script.handle = s->scriptHandle, script.multiplayHandler = s->multiplayHandler, script.module = s->module != 0;
+    script.table = s->warriors != nullptr, script.numWarriors = s->numWarriors, script.marines = NumMarines;
+    script.captureChance = s->captureChance, script.title = missionAppName, script.windowTitle = WindowTitle;
+    for (int32_t i = 1; i <= 2 && script.table && i <= s->numWarriors; i++) {
+      const MechWarrior* pilot = s->warriors[i];
+      Script::Pilot& out = script.pilots[i];
+      out.made = pilot != nullptr;
+      if (pilot == nullptr) continue;
+      out.brain = pilot->brain != 0, out.number = pilot->field18, out.notMineYet = pilot->notMineYet;
+      out.brainName = pilot->brainName != nullptr ? pilot->brainName : "";
+    }
+    s->destroyWarriors();
+    if (s->module != 0) {
+      ABLModule::at(s->module)->destroy();
+      ABLModule::operator_delete(s->module);
+      s->module = 0;
+    }
+    s->moduleParams = 0;
+  });
+}
+}  // namespace
+
+// Every key of E there: the script and its handlemessage, the pilots made in order with their brains (their profiles
+// not there: each Asserted, and setBrain names a pilot of no name "(null)"), the window's title.
+TEST(scninit_script_full) {
+  Saved saved;
+  runScript(worldDir("script_full", scriptFit("", "ABLibraries")));
+  EXPECT(script.result == 0 && script.handle >= 0 && script.module && script.multiplayHandler >= 0);
+  EXPECT(script.title == "MechCommander -- story" && script.windowTitle == script.title);
+  EXPECT(script.table && script.numWarriors == 2 && script.captureChance == 3 && script.marines == 0);
+  for (int32_t i : {1, 2}) {
+    EXPECT(script.pilots[i].made && script.pilots[i].brain && script.pilots[i].number == i);
+    EXPECT(script.pilots[i].brainName == "brain" && script.pilots[i].notMineYet == (i == 2));
+  }
+  EXPECT(reported(" Could not open Warrior Profile File ") && !reported(" Could not start Warrior Brain "));
+  EXPECT(!reported(" Bad Scenario Script ") && !reported(" Could not open Brain Parameter File "));
+}
+
+// No script (its block, its key or its file not there): Asserted; the module made but not started and handlemessage
+// not looked for (the original reads the registry before its start: docs/scenario.md); the pilots still made.
+TEST(scninit_script_no_script) {
+  Saved saved;
+  for (int32_t k = 0; k < 3; k++) {
+    reports.clear();
+    runScript(worldDir("script_none", scriptFit(k == 1 ? "ScenarioScript" : "", k == 0 ? "Script" : "ABLibraries")),
+              k != 2);
+    EXPECT(reported(" Bad Scenario Script ") && script.handle < 0);
+    EXPECT(script.result == 0 && script.module && script.multiplayHandler == -7);
+    EXPECT(script.pilots[1].made && script.pilots[2].made && script.pilots[2].brain);
+  }
+}
+
+// A library not there: the Fatal (answered ignore), and E goes on with the libraries after it.
+TEST(scninit_script_missing_library) {
+  Saved saved;
+  runScript(worldDir("script_library", scriptFit()));
+  EXPECT(reported(" Cannot load ABL Library nolib ") && script.result == 0 && script.pilots[2].made);
+}
+
+// A revealed-map picture named and there with no tactical map: skipped (the original calls through 0).
+TEST(scninit_script_gif_without_map) {
+  Saved saved;
+  noMap = true;
+  const std::string dir = worldDir("script_gif", scriptFit("", "ABLibraries"));
+  write(dir + "reveal.gif", std::string("GIF89a\x02\0\x02\0\0\0\0", 13) + std::string(32, '\0'));
+  runScript(dir);
+  noMap = false;
+  EXPECT(script.result == 0 && script.pilots[1].made);
+}
+
+// No pilots: no table, the brain parameter file opened and nothing read from it; a brain parameter file not there:
+// Asserted, each pilot's parameters read from the unopened file (none set); CaptureChance over 4 read as 2.
+TEST(scninit_script_no_warriors) {
+  Saved saved;
+  std::string fit = scriptFit("NumWarriors", "ABLibraries", "ul NumWarriors = 0\r\n");
+  runScript(worldDir("script_no_warriors", fit));
+  EXPECT(script.result == 0 && !script.table && script.numWarriors == 0);
+  EXPECT(!reported(" Could not open Brain Parameter File "));
+  reports.clear();
+  fit = scriptFit("BrainParameterFile", "ABLibraries", "st BrainParameterFile = \"absent\"\r\n");
+  const size_t at = fit.find("uc CaptureChance = 3");
+  fit.replace(at, std::strlen("uc CaptureChance = 3"), "uc CaptureChance = 5");
+  runScript(worldDir("script_no_params", fit));
+  EXPECT(reported(" Could not open Brain Parameter File ") && script.result == 0 && script.pilots[2].brain);
+  EXPECT(script.captureChance == 2);
 }

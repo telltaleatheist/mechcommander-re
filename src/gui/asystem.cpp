@@ -68,6 +68,7 @@ char artPath[80];
 char soundPath[80];       // 0x007aafe0
 char spritePath[80];
 char profilePath[80] = "data\\missions\\profiles\\";
+char warriorPath[80] = "data\\missions\\warriors\\";  // 0x007aa924
 char saveTempPath[80] = "data\\save\\temp\\";  // 0x0079451c
 char CDspritePath[80];
 uint32_t memoryTotalPhys = 0x7fffffff;  // FIX (A): docs/fixes.md (memoryStatus).

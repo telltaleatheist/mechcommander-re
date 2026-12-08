@@ -1700,3 +1700,14 @@ of the third kind and no commander (-1) crashes the original.
   cleared for every weight class, so units plan their routes as if crossing them cost nothing extra.
 - A mission's file can leave out its planet, its strike counts and its single-step setting without any warning; the
   game even skips the warning when the planet block is there but its setting isn't.
+
+## A mission's script and pilots (MC1-197)
+
+- The chance of capturing an enemy pilot is set per mission (0 to 4; anything past 4 counts as 2). Most of the
+  disc's missions (65 of 71 that set it) set it to 0.
+- Ten multiplayer maps (Achilles, Bakwoods, caldera and others) name a picture of the map to show as already
+  explored, but no such picture is on the disc, so the game never shows one.
+- Five missions on the disc can't be loaded by the game itself: three left over from a trade-show demo (e3_0101,
+  e3_0203, mise303), mis0801 and the multiplayer map mp0304. Their scripts need files that aren't loaded or aren't on
+  the disc, and the game stops with a script error.
+- A pilot that a mission's file lists without a brain or a profile takes the one of the pilot listed before.

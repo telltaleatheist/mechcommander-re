@@ -105,6 +105,7 @@ extern void* thisInstance;            // 0x007aaedc
 extern int32_t endingScenario;        // 0x0080944c
 extern uint8_t* waypointMarkers;      // 0x00809440
 extern char missionPath[80];          // 0x0079433c system.cfg's missionPath ("data\missions\")
+extern char missionAppName[0x400];     // 0x00808fe0
 
 class FitIniFile;
 // Scenario::init's locals the sections share: the GameSys.fit name (-0x74) and the open file (-0x9e0).
@@ -113,6 +114,7 @@ struct ScenarioInitState {
   FitIniFile* gameSys = nullptr;
   FullPathFileName missionName;  // ebp-0xd8
   FullPathFileName shapePath;    // ebp-0x594
+  FullPathFileName scriptName;   // ebp-0x12c
 };
 
 class Scenario {
@@ -127,6 +129,8 @@ class Scenario {
   uint32_t spriteHeapSize = 0;         // +0x0bc
   char spriteFileName[0x50] = {};      // +0x0c0
   char terrainFileName[0x50] = {};     // +0x110
+  char scenarioScript[0x50] = {};      // +0x160
+  int32_t scriptHandle = 0;            // +0x1b0 its ABL module handle
   uint32_t module = 0;                 // +0x1b4 the mission's ABL module
   uint32_t moduleParams = 0;           // +0x1b8 its parameters
   uint32_t multiplayHandler = 0;       // +0x1bc the function that answers a network message
@@ -134,6 +138,7 @@ class Scenario {
   Palette* savedPalette = nullptr;     // +0x210 the palette held while the mission's is up
   int32_t numWarriors = 0;             // +0x214
   MechWarrior** warriors = nullptr;    // +0x218 (read from index 1)
+  uint8_t captureChance = 0;           // +0x21c
   int32_t numParts = 0;                // +0x220
   ScenarioPart* parts = nullptr;       // +0x224
   int32_t numAreas = 0;                // +0x230
@@ -176,6 +181,8 @@ class Scenario {
   int32_t initWorldSystems(ScenarioInitState& state);
   // Scenario::init 0x00732b6f..0x007335eb
   void initTerrain(const char* terrainName);
+  // Scenario::init 0x007335eb..0x007345a7
+  int32_t initScript(ScenarioInitState& state);
   // MCX.EXE 2.99.7.2601 @ 0x0072fa10 ?update@Scenario@@QAEJXZ (Scenario::update)
   int32_t update();
   // MCX.EXE 2.99.7.2601 @ 0x0072fc30 ?render@Scenario@@QAEJPAVaObject@@@Z (Scenario::render)

@@ -7,6 +7,7 @@
 
 #include "Lib/Cident.h"
 #include "Lib/File.h"
+#include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Appear/apprtype.h"
 #include "Camera/camlist.h"
@@ -34,6 +35,7 @@
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
+#include "Terrain/terrmap.h"
 #include "abl/ablgame.h"
 #include "Vfx/sprites.h"
 #include "abl/ablgen.h"
@@ -41,6 +43,7 @@
 #include "crt/splitpath.h"
 #include "crt/x87.h"
 #include "gui/asystem.h"
+#include "gui/display.h"
 #include "gui/events.h"
 #include "main.h"
 #include "mission/scenario.h"
@@ -49,6 +52,7 @@
 #include "sprite/sprtmgr.h"
 
 char missionPath[80] = "data\\missions\\";
+char missionAppName[0x400];  // 0x00808fe0
 
 // MCX.EXE 2.99.7.2601 @ 0x0072ff50 ?init@Scenario@@QAEJPAD0@Z (Scenario::init)
 int32_t Scenario::init(char* missionName, char* terrainName) {
@@ -58,6 +62,7 @@ int32_t Scenario::init(char* missionName, char* terrainName) {
   initMissionFile(state, missionName);
   if (const int32_t result = initWorldSystems(state); result != 0) return result;
   initTerrain(terrainName);
+  if (const int32_t result = initScript(state); result != 0) return result;
   return 0;
 }
 
@@ -587,4 +592,156 @@ void Scenario::initTerrain(const char* terrainName) {
   UpdateDisplay(0, 1, 30, 1, 65);
   if (land != nullptr) land->updateAllObjects();  // FIX (A): docs/fixes.md (Scenario::initWorldSystems).
   UpdateDisplay(0, 1, 30, 1, 70);
+}
+
+// Scenario::init 0x007335eb..0x007345a7; a module that can't be made ends init (0x007339ac).
+int32_t Scenario::initScript(ScenarioInitState& state) {
+  FitIniFile* const f = scenarioFile;
+  char gifName[0x50];  // ebp-0x184
+  int32_t result = f->readIdString("TacMapGifName", gifName, 0x4f);
+  if (result == 0 && Terrain::terrainTacticalMap != nullptr)  // FIX (A): docs/fixes.md (Scenario::initScript).
+    Terrain::terrainTacticalMap->setRevealedBitmap(gifName);
+
+  result = f->seekBlock("ABLibraries");
+  if (result == 0) {
+    int32_t library = 0;  // ebp-0xac8
+    while (result == 0) {
+      char key[0x200], libraryName[0x200];  // ebp-0xac4, -0xcc8
+      std::snprintf(key, sizeof key, "Library%d", library++);
+      result = f->readIdString(key, libraryName, 0x1ff);
+      if (result != 0) continue;
+      FullPathFileName libraryPath;
+      libraryPath.init(missionPath, libraryName, ".abx");
+      int32_t numErrors = 0, numLines = 0;  // ebp-0xcd8, -0xcd4
+      if (ABLi_loadLibrary(libraryPath, &numErrors, &numLines, nullptr, 0) != 0) {
+        char message[0x200];  // ebp-0xed8
+        std::snprintf(message, sizeof message, " Cannot load ABL Library %s ", libraryName);
+        Fatal(0, message, nullptr);
+      }
+    }
+  }
+  UpdateDisplay(0, 1, 30, 1, 73);
+
+  result = f->seekBlock("Script");
+  Assert(result == 0, uint32_t(result), " could not find Script Block ");
+  result = f->readIdString("ScenarioScript", scenarioScript, 0x4f);
+  Assert(result == 0, uint32_t(result), " could not find ScenarioScript in Script Block ");
+  std::snprintf(missionAppName, sizeof missionAppName, "%s -- %s", appName, scenarioScript);
+  if (::display.setTitle != nullptr) ::display.setTitle(missionAppName);  // FIX (A): SetWindowTextA, docs/fixes.md (Display).
+  std::strcpy(WindowTitle, missionAppName);
+  UpdateDisplay(0, 1, 30, 1, 75);
+
+  state.scriptName.init(missionPath, scenarioScript, ".abl");
+  int32_t numErrors = 0, numLines = 0;  // ebp-0x9b4, -0x130
+  scriptHandle = ABLi_preProcess(state.scriptName, &numErrors, &numLines, nullptr, 0);
+  Assert(scriptHandle >= 0, uint32_t(scriptHandle), " Bad Scenario Script ");
+  module = ABLModule::create();
+  if (module == 0) return int32_t(0xfaaf000b);
+  if (scriptHandle >= 0) {  // FIX (A): docs/fixes.md (Scenario::initScript).
+    const int32_t moduleResult = ABLModule::at(module)->init(scriptHandle);  // ebp-0x5ac
+    Assert(moduleResult == 0, uint32_t(result), " Error Starting Scenario Brain ");
+  }
+  ABLModule::at(module)->setName("Scenario");
+  ABLModule::at(module)->step = 1;  // +0x3c
+  moduleParams = kScenarioParams;  // FIX (A): docs/fixes.md (Scenario::initScript).
+  Assert(moduleParams != 0, 0, " No RAM for Scenario Brain Parameters ");
+  char handleMessage[] = "handlemessage";
+  if (scriptHandle >= 0)  // FIX (A): docs/fixes.md (Scenario::initScript).
+    multiplayHandler = ABLModule::at(module)->findFunction(handleMessage, 1);
+
+  result = f->seekBlock("Warriors");
+  Assert(result == 0, 0, " Could not find Warriors Block ");
+  auto readCaptureChance = [&]() {
+    result = f->readIdUChar("CaptureChance", captureChance);
+    if (result != 0 || captureChance > 4) captureChance = 2;
+  };
+  readCaptureChance();
+  result = f->readIdULong("NumWarriors", reinterpret_cast<uint32_t&>(numWarriors));
+  Assert(result == 0, uint32_t(result), " Could not find NumWarriors in Warriors Block ");
+  char brainParameterFile[0x400];  // ebp-0x58c
+  result = f->readIdString("BrainParameterFile", brainParameterFile, 0x3ff);
+  const bool brainParameters = result == 0;  // ebp-0x7c
+  readCaptureChance();
+  UpdateDisplay(0, 1, 30, 1, 77);
+
+  NumMarines = 0;
+  if (numWarriors != 0) {
+    // FIX (A): docs/fixes.md (Scenario::initScript).
+    warriors = static_cast<MechWarrior**>(
+        heapObjectNew(systemHeap, size_t(uint32_t(numWarriors) + 1) * sizeof(MechWarrior*), uint32_t(numWarriors) * 4 + 4));
+    Assert(warriors != nullptr, 0, " no RAM for Warriors ");
+    if (warriors == nullptr) return 0;  // FIX (A): docs/fixes.md (Scenario::initScript).
+    for (int32_t i = 0; i < numWarriors + 1; ++i) warriors[i] = nullptr;
+    char profile[0x64] = {};  // ebp-0xf64; FIX (A): docs/fixes.md (Scenario::initScript).
+    char brain[0x80] = {};    // ebp-0xff4; FIX (A): docs/fixes.md (Scenario::initScript).
+    for (int32_t i = 1; i < numWarriors + 1; ++i) {
+      char block[0x14];  // ebp-0xef4
+      std::snprintf(block, sizeof block, "Warrior%d", i);
+      result = f->seekBlock(block);
+      Assert(result == 0, uint32_t(i), " Could not find Warrior Number Block ");
+      result = f->readIdString("Profile", profile, 0x63);
+      Assert(result == 0, 0, " Could not find Warrior Profile in Warrior Number Block ");
+      MechWarrior* const warrior = new MechWarrior;
+      if (warrior != nullptr) {
+        for (TacticalOrder& order : warrior->tacOrder) order.init();
+        warrior->lastTacOrder.init();
+        warrior->curTacOrder.init();
+        warrior->init();
+      }
+      warriors[i] = warrior;
+      Assert(warrior != nullptr, 0, " No RAM for Warrior ");
+      if (warrior == nullptr) continue;  // FIX (A): docs/fixes.md (Scenario::initScript).
+      FullPathFileName profileName;  // ebp-0xee4
+      profileName.init(warriorPath, profile, ".fit");
+      FitIniFile* profileFile = new FitIniFile;  // ebp-0xf00
+      Assert(profileFile != nullptr, 0, " No RAM for Warrior Profile File ");
+      if (profileFile != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initScript).
+        result = profileFile->open(profileName, READ, 0x32);
+        if (result != 0) {
+          FitIniFile saved;  // ebp-0x105c
+          FullPathFileName savedName;  // ebp-0xffc
+          savedName.init(saveTempPath, profile, ".fit");
+          int32_t loaded = saved.open(savedName, READ, 0x32);
+          Assert(loaded == 0, uint32_t(loaded), " Could not open Warrior Profile File ");
+          loaded = warrior->init(&saved);
+          Assert(loaded == 0, uint32_t(loaded), " Could not load Warrior Profile ");
+        } else {
+          result = warrior->init(profileFile);
+          Assert(result == 0, uint32_t(result), " Could not load Warrior Profile ");
+        }
+        profileFile->close();
+        delete profileFile;
+      }
+      warrior->field18 = i;
+      result = f->readIdString("Brain", brain, 0x7f);
+      Assert(result == 0, uint32_t(result), " Could not find Warrior Brain in Warrior Number Block ");
+      warrior->setBrainName(brain);
+      FullPathFileName brainFile;  // ebp-0xef8
+      brainFile.init(warriorPath, brain, ".abl");
+      int32_t brainErrors = 0, brainLines = 0;  // ebp-0xf6c, -0xefc
+      const int32_t handle = ABLi_preProcess(brainFile, &brainErrors, &brainLines, nullptr, 0);  // ebp-0xf68
+      Assert(handle >= 0, uint32_t(handle), " Could not start Warrior Brain ");
+      const int32_t set = warrior->setBrain(handle);  // ebp-0xf74
+      Assert(set == 0, uint32_t(set), " Could Not Set Brain ");
+      int32_t notMineYet = 0;  // ebp-0xf70
+      result = f->readIdBoolean("NotMineYet", notMineYet);
+      if (result != 0) notMineYet = 0;
+      warrior->notMineYet = notMineYet;
+    }
+  }
+  if (brainParameters) {
+    FullPathFileName name;  // ebp-0x106c
+    name.init(warriorPath, brainParameterFile, ".fit");
+    FitIniFile* const file = new FitIniFile;  // ebp-0x1064
+    Assert(file != nullptr, 0, " No RAM for Brain Parameter File ");
+    if (file != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initScript).
+      result = file->open(name, READ, 0x32);
+      Assert(result == 0, uint32_t(result), " Could not open Brain Parameter File ");
+      for (uint32_t i = 1; i <= uint32_t(numWarriors); ++i)
+        if (warriors[i] != nullptr) warriors[i]->loadBrainParameters(file, int32_t(i));  // FIX (A): docs/fixes.md (Scenario::initScript).
+      file->close();
+      delete file;
+    }
+  }
+  return 0;
 }

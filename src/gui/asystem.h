@@ -230,6 +230,7 @@ extern char soundPath[80];
 extern char spritePath[80];     // 0x007aada0
 // profilePath 0x007aae88
 extern char profilePath[80];
+extern char warriorPath[80];    // 0x007aa924
 extern char saveTempPath[80];  // 0x0079451c
 extern char CDspritePath[80];   // 0x007aa878
 extern char interfacePath[80];

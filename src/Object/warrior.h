@@ -237,6 +237,7 @@ extern WarriorHooks warriorHooks;
 
 // The movement errors calcMovePath answers (and puts in LastMoveCalcErr): docs/pilots.md, "calcMovePath".
 constexpr int32_t NUM_ALARMS = 0x11;
+extern char* pilotAlarmFunctionName[NUM_ALARMS];  // 0x007931e8
 
 // A unit's pilot (MechWarrior, 0x1e5c bytes; made beside its block in systemHeap).
 class MechWarrior {
@@ -357,6 +358,10 @@ class MechWarrior {
   int32_t underHomeCommand();
   void setTeam(Team* newTeam);
   void setVehicle(GameObject* newVehicle);
+  // MCX.EXE 2.99.7.2601 @ 0x006a2e70 ?setBrainName@MechWarrior@@QAEXPAD@Z (MechWarrior::setBrainName)
+  void setBrainName(const char* newName);
+  // MCX.EXE 2.99.7.2601 @ 0x006a2ec0 ?setBrain@MechWarrior@@QAEJJ@Z (MechWarrior::setBrain)
+  int32_t setBrain(int32_t brainHandle);
   int32_t getVehicleStatus();
   // MCX.EXE 2.99.7.2601 @ 0x006a36d0 ?getVehicle@MechWarrior@@QAEPAVMover@@XZ (MechWarrior::getVehicle)
   Mover* getVehicle() { return vehicle; }

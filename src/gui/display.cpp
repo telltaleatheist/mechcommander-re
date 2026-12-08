@@ -29,6 +29,7 @@ void hCursorVisible(bool) {}
 void hCapture(bool) {}
 void hShowPrimaryLater() {}
 void hWarpCursor(int32_t, int32_t) {}
+void hSetTitle(const char*) {}
 uint32_t hTickCount() {
   return uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(
                       std::chrono::steady_clock::now().time_since_epoch())
@@ -39,7 +40,7 @@ uint32_t hTickCount() {
 Display headlessDisplay() {
   return Display{hOpen, hSetFullScreen, hClose, hPresent, hPeek, hWait, hPostQuit, hDefWindowProc,
                  hCounter, hFrequency, hSleep, hBeep, hCursorVisible, hCapture, hShowPrimaryLater,
-                 hTickCount, hWarpCursor};
+                 hTickCount, hWarpCursor, hSetTitle};
 }
 
 Display display = headlessDisplay();

@@ -2,8 +2,10 @@
 // UpdateDisplay and the static noise stood in for by state (an aSystem with no movie and the mouse section taken;
 // useSound 0), and every global they write in the original's layout.
 #include <cstddef>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <new>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -36,12 +38,17 @@
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
+#include "Terrain/terrmap.h"
+#include "Vfx/vfx.h"
+#include "gui/aport.h"
+#include "gui/display.h"
 #include "Vfx/sprites.h"
 #include "abl/ablgame.h"
 #include "abl/ablgen.h"
 #include "ai/move.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
+#include "main.h"
 #include "mission/scenario.h"
 #include "network/multplyr.h"
 #include "sprite/mactor.h"
@@ -97,6 +104,7 @@ aSystem* siApplication = nullptr;
 MultiPlayer* siNet = nullptr;
 char siMission[0x40] = {};
 int32_t swResult = 0;
+int32_t seResult = 0;
 
 uint32_t address(const void* p) { return p != nullptr ? systemHeap->addressOf(p) : 0; }
 uint32_t block(const void* p) { return p != nullptr ? heapObjectAddress(systemHeap, p) : 0; }
@@ -159,9 +167,11 @@ PROBE void probe_si_run(uint32_t ablAddress, int32_t section) {
     siScenario->initGameSystem(*siState);
   } else if (section == 2) {
     siScenario->initMissionFile(*siState, siMission);
-  } else {
+  } else if (section == 3) {
     swResult = siScenario->initWorldSystems(*siState);
     if (swResult == 0) siScenario->initTerrain(nullptr);
+  } else {
+    seResult = siScenario->initScript(*siState);
   }
   soundSystem = sound, application = app, useSound = useBefore, shell.inMouseCritSec = critBefore;
 }
@@ -434,3 +444,62 @@ PROBE void probe_sd_return() {
   delete siState;
   siState = nullptr;
 }
+
+// ---- Section E (MC1-197), test_scninit_script.py: the tactical map's pane on the test's window, the globals and
+// the Scenario's fields E writes, its pilots.
+namespace {
+WINDOW seWindow{};
+PANE sePane{};
+alignas(aPort) unsigned char sePortRoom[sizeof(aPort)];  // (never destroyed: aPort's destructor frees through the
+aPort* sePort = nullptr;                                  // heaps, gone at exit; its operator new is guiHeap's)
+TacticalMap seTacMap;
+char seTitle[0x400] = {};
+int32_t seTitles = 0;
+#define G(name, addr) {addr, &name, sizeof name}
+const Global seGlobals[] = {
+    G(NumMarines, 0x007de524), G(missionAppName, 0x00808fe0), G(WindowTitle, 0x007f050c),
+    G(MechWarrior::numWarriors, 0x007f04e4),
+};
+#undef G
+}  // namespace
+
+PROBE int32_t probe_se_tacmap_made() { return Terrain::terrainTacticalMap != nullptr; }
+PROBE void probe_se_tacmap(uint8_t* buffer, int32_t xMax, int32_t yMax) {
+  seWindow = WINDOW{buffer, xMax, yMax, nullptr, nullptr};
+  sePane = PANE{&seWindow, 0, 0, xMax, yMax};
+  if (sePort == nullptr) sePort = ::new (static_cast<void*>(sePortRoom)) aPort;
+  sePort->frameValue = &sePane;
+  seTacMap.mapPort = sePort;
+  Terrain::terrainTacticalMap = buffer != nullptr ? &seTacMap : nullptr;
+  ::display.setTitle = [](const char* title) {
+    std::snprintf(seTitle, sizeof seTitle, "%s", title);
+    seTitles++;
+  };
+}
+// The last title the port's display was given; how many.
+PROBE int32_t probe_se_titles(char* out) {
+  std::memcpy(out, seTitle, sizeof seTitle);
+  return seTitles;
+}
+// The ABL sizes ABLi_init is given (0x007a5464..0x007a547c), as system.cfg's [ABL] block sets them.
+PROBE void probe_se_abl_sizes(const uint32_t* v) {
+  AblSymbolTableHeapSize = v[0], AblStackHeapSize = v[1], AblCodeHeapSize = v[2], AblRunTimeStackSize = v[3];
+  AblMaxCodeBlockSize = v[4], AblMaxRegisteredModules = v[5], AblMaxStaticVariables = v[6];
+}
+PROBE int32_t probe_se_result() { return seResult; }
+PROBE int32_t probe_se_count() { return int32_t(sizeof seGlobals / sizeof seGlobals[0]); }
+PROBE void probe_se_table(uint32_t* addresses, uint32_t* sizes) {
+  for (size_t i = 0; i < sizeof seGlobals / sizeof seGlobals[0]; i++)
+    addresses[i] = seGlobals[i].address, sizes[i] = seGlobals[i].size;
+}
+PROBE void probe_se_globals(uint8_t* bytes) {
+  for (const Global& g : seGlobals) std::memcpy(bytes, g.where, g.size), bytes += g.size;
+}
+// +0x1b0, +0x1b4, +0x1b8 (as nonzero), +0x1bc, +0x214, +0x218 (its block), +0x21c; +0x160 (0x50 bytes).
+PROBE void probe_se_fields(uint32_t* out, char* script) {
+  const Scenario* s = siScenario;
+  out[0] = uint32_t(s->scriptHandle), out[1] = s->module, out[2] = s->moduleParams != 0, out[3] = s->multiplayHandler;
+  out[4] = uint32_t(s->numWarriors), out[5] = block(s->warriors), out[6] = s->captureChance;
+  std::memcpy(script, s->scenarioScript, 0x50);
+}
+PROBE MechWarrior* probe_se_warrior(int32_t i) { return siScenario->warriors[i]; }

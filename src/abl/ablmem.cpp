@@ -27,6 +27,8 @@ void* ablAt(AblAddr address) {
     return reinterpret_cast<uint8_t*>(&DummyType) + (address - kDummyType);
   if (address >= kExitRoutineCodeSegment && address < kExitRoutineCodeSegment + sizeof(ExitCodeSegments))
     return ExitCodeSegments + (address - kExitRoutineCodeSegment);
+  if (address >= kScenarioParams && address - kScenarioParams < sizeof(ScenarioParams))
+    return ScenarioParams + (address - kScenarioParams);
   for (UserHeap* h : {AblSymTableHeap, AblStackHeap, AblCodeHeap, systemHeap})
     if (inHeap(h, address)) return h->at(address);
   fprintf(stderr, "ABL: address %#x is in none of its heaps\n", address);
@@ -34,6 +36,7 @@ void* ablAt(AblAddr address) {
 }
 
 // ExitRoutineCodeSegment and ExitOrderCodeSegment (0x0078d328, 0x0078d330): a return's code goes on from here.
+uint8_t ScenarioParams[0xc] = {};
 uint8_t ExitCodeSegments[16] = {0x27, 0, 0, 0, 0x0e, 0, 0, 0, 0x27, 0, 0, 0, 0x0e, 0, 0, 0};
 
 int32_t ablGet32(AblAddr address) {
@@ -54,6 +57,7 @@ bool ablIsMemory(AblAddr address, uint32_t size) {
   if (address >= kDummyType && address + size <= kDummyType + sizeof(Type)) return true;
   if (address >= kExitRoutineCodeSegment && address + size <= kExitRoutineCodeSegment + sizeof(ExitCodeSegments))
     return true;
+  if (address >= kScenarioParams && address + size <= kScenarioParams + sizeof(ScenarioParams)) return true;
   for (UserHeap* h : {AblSymTableHeap, AblStackHeap, AblCodeHeap, systemHeap})
     if (inHeap(h, address) && inHeap(h, address + size - 1)) return true;
   return false;
