@@ -20,7 +20,7 @@ struct ScenarioObjective {
   uint32_t status;     // +0x58
   float x, y, z;       // +0x5c, +0x60, +0x64
   int32_t resource;    // +0x68 resource points
-  int32_t field6c;     // +0x6c
+  float radius;        // +0x6c
 };
 static_assert(sizeof(ScenarioObjective) == 0x70, "ScenarioObjective");
 
@@ -162,6 +162,7 @@ class Scenario {
   float baseSensorRange = 0;           // +0x284
   uint8_t alwaysRevealed = 0;          // +0x288
   uint8_t godMode = 0;                 // +0x289
+  uint8_t output = 0;                  // +0x28a
   float cycleLength = 0;               // +0x28c
   int32_t timeLimit = 0;               // +0x290 seconds
   int32_t timeWarningA = 0;            // +0x294
@@ -187,6 +188,8 @@ class Scenario {
   int32_t initScript(ScenarioInitState& state);
   // Scenario::init 0x007345a7..0x00735822
   void initParts();
+  // Scenario::init 0x00735822..0x007367ae
+  int32_t initFinish(ScenarioInitState& state);
   // MCX.EXE 2.99.7.2601 @ 0x0072fa10 ?update@Scenario@@QAEJXZ (Scenario::update)
   int32_t update();
   // MCX.EXE 2.99.7.2601 @ 0x0072fc30 ?render@Scenario@@QAEJPAVaObject@@@Z (Scenario::render)

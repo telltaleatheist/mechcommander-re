@@ -11,6 +11,7 @@
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Appear/apprtype.h"
+#include "Camera/camera.h"
 #include "Camera/camlist.h"
 #include "Color/Color.h"
 #include "Engine/celement.h"
@@ -46,6 +47,7 @@
 #include "crt/splitpath.h"
 #include "crt/x87.h"
 #include "gui/asystem.h"
+#include "gui/atextbox.h"
 #include "gui/display.h"
 #include "gui/events.h"
 #include "main.h"
@@ -69,7 +71,7 @@ int32_t Scenario::init(char* missionName, char* terrainName) {
   initTerrain(terrainName);
   if (const int32_t result = initScript(state); result != 0) return result;
   initParts();
-  return 0;
+  return initFinish(state);
 }
 
 // Scenario::init 0x0072ff50..0x0073031d.
@@ -951,4 +953,172 @@ void Scenario::initParts() {
       }
     }
   }
+}
+
+// Scenario::init 0x00735822..0x007367ae
+int32_t Scenario::initFinish(ScenarioInitState& state) {
+  FitIniFile* const f = scenarioFile;
+  MultiPlayer* const net = static_cast<MultiPlayer*>(events.MPlayer);
+  int32_t result = f->seekBlock("Objectives");
+  Assert(result == 0, uint32_t(result), " Could not find Objective Block ");
+  result = f->readIdLong("TimeLeft", timeLimit);
+  if (result != 0) timeLimit = -1;
+  timeWarningA = 0;
+  timeWarningB = 0;
+  result = f->readIdULong("NumObjectives", reinterpret_cast<uint32_t&>(numObjectives));
+  Assert(result == 0, uint32_t(result), " Could not find numObjectives in Objective Block ");
+  Assert(uint32_t(numObjectives) <= SCENARIO_MAX_OBJECTIVES, uint32_t(result), " Too Many Objectives ");
+  if (net == nullptr) {
+    if (innerSphereTeam != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initFinish).
+      innerSphereTeam->field14 = 0;
+      innerSphereTeam->field18 = numObjectives;
+    }
+  } else {
+    uint32_t innerSphere = 0;  // ebp-0x1100
+    uint32_t clan = 0;         // ebp-0x1104
+    result = f->readIdULong("NumInnerSphereObjectives", innerSphere);
+    Assert(result == 0, uint32_t(result), " Could not find NumInnerSphereObjectives in Objective Block ");
+    result = f->readIdULong("NumClanObjectives", clan);
+    Assert(result == 0, uint32_t(result), " Could not find NumClanObjectives in Objective Block ");
+    Assert(innerSphere + clan == uint32_t(numObjectives), uint32_t(result), " Incorrect # of objectives ");
+    if (innerSphereTeam != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initFinish).
+      innerSphereTeam->field14 = 0;
+      innerSphereTeam->field18 = int32_t(innerSphere);
+    }
+    if (clanTeam != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initFinish).
+      clanTeam->field14 = int32_t(innerSphere);
+      clanTeam->field18 = int32_t(clan);
+    }
+  }
+  if (numObjectives != 0) {
+    objectives = static_cast<ScenarioObjective*>(systemHeap->malloc(0x3f0));
+    Assert(objectives != nullptr, 0, " no RAM for Objectives ");
+    if (objectives != nullptr) std::memset(objectives, 0, 0x3f0);  // FIX (A): docs/fixes.md (Scenario::initFinish).
+    ScenarioObjective spare{};  // FIX (A): docs/fixes.md (Scenario::initFinish).
+    for (int32_t i = 0; i < numObjectives; i++) {
+      UpdateDisplay(0, 1, 20, 1, crt_ftol(double(i) / double(numObjectives) * double(5.0f) + double(93.0f)));
+      char block[0x14];  // ebp-0x111c
+      std::snprintf(block, sizeof block, "Objective%d", i);
+      result = f->seekBlock(block);
+      Assert(result == 0, uint32_t(i), " Could not find ObjectiveNumber Block ");
+      // FIX (A): docs/fixes.md (Scenario::initFinish).
+      ScenarioObjective& objective = objectives != nullptr && i < SCENARIO_MAX_OBJECTIVES ? objectives[i] : spare;
+      result = f->readIdString("Name", objective.name, 0x4f);
+      Assert(result == 0, uint32_t(result), " Could not find Name in Objective Block ");
+      result = f->readIdULong("Type", objective.type);
+      Assert(result == 0, uint32_t(result), " Could not find Type in Objective Block ");
+      result = f->readIdFloat("TimeLeft", objective.timer);
+      Assert(result == 0, uint32_t(result), " Could not find TimeLeft in Objective Block ");
+      result = f->readIdULong("Status", objective.status);
+      Assert(result == 0, uint32_t(result), " Could not find Status in Objective Block");
+      result = f->readIdLong("Points", objective.resource);
+      if (result != 0) objective.resource = 0;
+      result = f->readIdFloat("Radius", objective.radius);
+      if (result != 0) objective.radius = 0.0f;
+      objective.x = objective.y = objective.z = -99.0f;
+    }
+    for (int32_t i = numObjectives; objectives != nullptr && i < SCENARIO_MAX_OBJECTIVES; i++) {
+      objectives[i].type = 0xffffd8f1u;
+      objectives[i].status = 0xffffd8f1u;
+    }
+  }
+
+  int32_t mates[12] = {};  // ebp-0x11d8; FIX (A): docs/fixes.md (Scenario::initFinish).
+  for (int32_t c = 0; c < NumCommanders; c++) {
+    int32_t group = 0;  // ebp-0x1124
+    UpdateDisplay(0, 1, 30, 1, 98);
+    Commander* const commander = CommanderTable[c];
+    char block[0x80];  // ebp-0x11a4
+    std::snprintf(block, sizeof block, "Commander:%d", c);
+    result = f->seekBlock(block);
+    if (result == 0 && commander != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initFinish).
+      int32_t value = 0;  // ebp-0x11a8
+      commander->setNumSmallStrikes(f->readIdLong("NumSmallStrikes", value) == 0 ? value : 0);
+      commander->setNumLargeStrikes(f->readIdLong("NumLargeStrikes", value) == 0 ? value : 0);
+      commander->setNumSensorStrikes(f->readIdLong("NumSensorStrikes", value) == 0 ? value : 0);
+      commander->setNumCameraDrones(f->readIdLong("NumCameraDrones", value) == 0 ? value : 0);
+    }
+    std::snprintf(block, sizeof block, "Commander%dGroup:%d", c, group);
+    result = f->seekBlock(block);
+    while (result == 0) {
+      int32_t selected = 0;  // ebp-0x11dc
+      result = f->readIdLongArray("Mates", mates, 12);
+      Assert(result == 0, uint32_t(result), " could not find Mates in Group in Scenario File ");
+      // FIX (A): docs/fixes.md (Scenario::initFinish).
+      MoverGroup* const movers = commander != nullptr ? commander->getGroup(group) : nullptr;  // vtable +0x18
+      for (int32_t m = 0; m < 12; m++) {
+        if (mates[m] <= 0) continue;
+        const int32_t partId = c * 0x180 + group * 0xc + m + 0x200;
+        // FIX (A): docs/fixes.md (Scenario::initFinish).
+        ScenarioPart* const part = parts != nullptr && mates[m] <= numParts ? &parts[mates[m]] : nullptr;
+        GameObject* const object = part != nullptr ? part->object : nullptr;
+        if (object == nullptr) continue;  // FIX (A): docs/fixes.md (Scenario::initFinish).
+        object->setPartId(partId);  // vtable +0x3c
+        if (part->onMap == 0 && currentCreatorPart < kCreatedPartRosterSize) {  // FIX (A): docs/fixes.md (Scenario::initFinish).
+          createdPartRoster[currentCreatorPart].part = partId;
+          createdPartRoster[currentCreatorPart].created = 0;
+          currentCreatorPart++;
+        }
+        if (movers == nullptr) continue;  // FIX (A): docs/fixes.md (Scenario::initFinish).
+        movers->add(object);  // vtable +0x10
+        if (selected != 0) continue;
+        movers->selectPoint(1);
+        selected = 1;
+        GameObject* const point = movers->getPoint();  // vtable +0x24
+        // FIX (A): docs/fixes.md (Scenario::initFinish).
+        if (point != nullptr) commander->setTeam(point->getTeam());  // vtable +0x68, +0x14
+      }
+      if (net == nullptr && c == 1 && movers != nullptr) movers->setDisbandOnNoPoint(0);  // vtable +0x28
+      group++;
+      std::snprintf(block, sizeof block, "Commander%dGroup:%d", c, group);
+      result = f->seekBlock(block);
+    }
+  }
+
+  if (clanTeam != nullptr) clanTeam->buildRoster(this);  // FIX (A): docs/fixes.md (Scenario::initFinish).
+  if (innerSphereTeam != nullptr) innerSphereTeam->buildRoster(this);  // FIX (A): docs/fixes.md (Scenario::initFinish).
+  if (alliedTeam != nullptr) alliedTeam->buildRoster(this);
+  if (HomeCommander != nullptr) {  // FIX (A): docs/fixes.md (Scenario::initFinish).
+    if (net == nullptr) HomeCommander->setLocalMoverId(0);
+    HomeCommander->addToGUI(1);
+  }
+  if (net != nullptr) {
+    for (int32_t c = 0; c < NumCommanders; c++)
+      if (CommanderTable[c] != HomeCommander && CommanderTable[c] != nullptr)  // FIX (A): docs/fixes.md (Scenario::initFinish).
+        CommanderTable[c]->addToGUI(0);
+  }
+  events.scenarioTime = 0.0f;
+  MissionStartTime = 0;
+  runningTime = 0.0f;
+  events.actualTime = 0.0f;
+  if (state.gameSys != nullptr) {
+    state.gameSys->close();  // vtable +0xc
+    delete state.gameSys;
+  }
+  state.gameSys = nullptr;
+  UpdateDisplay(0, 1, 30, 1, 100);
+  eye = cameraList != nullptr ? cameraList->activateAllReady() : nullptr;  // FIX (A): docs/fixes.md (Scenario::initFinish).
+  if (net != nullptr && eye != nullptr) eye->changeTarget(net->cameraTarget, 1);  // vtable +0x20
+  for (ObjectQueueNode* list : {innerSphereMechList, clanMechList}) {
+    for (BaseObject* o = list != nullptr ? list->head : nullptr; o != nullptr; o = o->queueNext)
+      if (o->objectClass == 2) static_cast<BattleMech*>(o)->damageLoadedComponents();
+  }
+  if (f->seekBlock("Output") == 0) output = 1;
+  f->close();  // vtable +0xc
+  delete f;
+  scenarioFile = nullptr;
+  events.scenarioEndTurn = -1;
+  turnsB = 10;
+  startMusic = 1;
+  if (net != nullptr) {
+    net->chatCallback = ScenarioChatCallback;
+    if (net->isServer != 0)
+      for (int32_t k = 0; k < 6; k++) net->checkedIn[k] = 0;
+    net->sendPlayerCheckIn();
+  }
+  noise = 1;
+  noiseOdds = 100;
+  std::free(connectShape);
+  connectShape = nullptr;
+  return 0;
 }

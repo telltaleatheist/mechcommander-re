@@ -53,6 +53,7 @@
 #include "main.h"
 #include "mission/scenario.h"
 #include "network/multplyr.h"
+#include "network/multplyr.h"
 #include "sprite/mactor.h"
 #include "sprite/sprtmgr.h"
 
@@ -85,7 +86,9 @@ int32_t reportCount = 0;
   X(innerSphereTeam) X(homeTeam) X(TeamTable) X(gamePalette) X(ElementList) X(AlphaTable) X(SpecialColor)      \
   X(ElementPool::poolHeap) X(ElementPool::size) X(ElementPool::dataEdge) X(ElementPool::elementCount)           \
   X(palettePath) X(saveTempPath) X(events.MPlayer) X(systemHeap) X(warriorPath) X(NumMarines) X(missionAppName)   \
-  X(WindowTitle) X(appName) X(MechWarrior::numWarriors) X(Terrain::terrainTacticalMap)
+  X(WindowTitle) X(appName) X(MechWarrior::numWarriors) X(Terrain::terrainTacticalMap) X(events.scenario) X(eye)  \
+  X(startMusic) X(events.scenarioTime) X(events.actualTime) X(events.scenarioEndTurn) X(MissionStartTime)       \
+  X(runningTime) X(multiPlayerHooks)
 
 // Every global the sections set, copied before and put back after; the stand-ins' state for UpdateDisplay and the
 // static noise; the reports kept.
@@ -773,8 +776,10 @@ void runWorld(const std::string& dir, const char* terrainName = nullptr,
     if (world.result == 0 && next) next(scenario, state);
     freeWorld(scenario);
     freeMade(scenario);
-    state.gameSys->close();
-    delete state.gameSys;
+    if (state.gameSys != nullptr) {  // (G closes it)
+      state.gameSys->close();
+      delete state.gameSys;
+    }
   }
   ABLi_close();
   delete scenario->scenarioObjectList->head;
@@ -1102,4 +1107,141 @@ TEST(scninit_parts_none) {
     EXPECT(reported(" Could not find Parts Block ") == (k == 1) && reported("Illegal carrier object"));
     EXPECT(reported("Illegal bus object") && !reported("Couldnt create object number"));
   }
+}
+
+namespace {
+// What G made, and its result.
+struct FinishRun {
+  int32_t result, numObjectives, timeLimit, turnsB, noise, noiseOdds, endTurn;
+  bool table, fileOpen, gameSysOpen, eye;
+  uint8_t output;
+  ScenarioObjective objectives[SCENARIO_MAX_OBJECTIVES];
+};
+FinishRun finishRun;
+std::function<void(Scenario*)> beforeFinish, afterFinish;
+
+// F then G on a mission folder (F's objects never made: the groups' mates name parts with none); what G made noted,
+// then let go as Scenario::destroy does (0x00736a50).
+void runFinish(const std::string& dir) {
+  finishRun = {};
+  runWorld(dir, nullptr, [](Scenario* s, ScenarioInitState& state) {
+    s->initParts();
+    events.scenario = s;
+    if (beforeFinish) beforeFinish(s);
+    finishRun.result = s->initFinish(state);
+    if (afterFinish) afterFinish(s);
+    finishRun.numObjectives = s->numObjectives, finishRun.table = s->objectives != nullptr;
+    finishRun.timeLimit = s->timeLimit, finishRun.turnsB = s->turnsB, finishRun.noise = s->noise;
+    finishRun.noiseOdds = s->noiseOdds, finishRun.endTurn = events.scenarioEndTurn, finishRun.output = s->output;
+    finishRun.fileOpen = s->scenarioFile != nullptr, finishRun.gameSysOpen = state.gameSys != nullptr;
+    finishRun.eye = eye != nullptr;
+    if (s->objectives != nullptr) {
+      std::memcpy(finishRun.objectives, s->objectives, sizeof finishRun.objectives);
+      systemHeap->free(s->objectives);
+      s->objectives = nullptr;
+    }
+    if (trainManager != nullptr) {
+      trainManager->destroy();
+      delete trainManager;
+      trainManager = nullptr;
+    }
+    if (s->parts != nullptr) heapObjectDelete(systemHeap, s->parts);
+    s->parts = nullptr;
+  });
+  beforeFinish = afterFinish = nullptr;
+}
+
+std::string objectiveBlock(int32_t i) {
+  return "[Objective" + std::to_string(i) + "]\r\nst Name = \"goal " + std::to_string(i) +
+         "\"\r\nul Type = 1\r\nf TimeLeft = 30\r\nul Status = 2\r\nl Points = " + std::to_string(i * 10) + "\r\n";
+}
+}  // namespace
+
+// Eleven objectives: Asserted (" Too Many Objectives "), the nine the block holds read and the two past it read and
+// let go (the original writes them past its block: docs/fixes.md); the scenario's file and the game's system file
+// closed, the clock and the turns set.
+TEST(scninit_finish_objectives_past_nine) {
+  Saved saved;
+  std::string more = "[Objectives]\r\nul NumObjectives = 11\r\n";
+  for (int32_t i = 0; i < 11; i++) more += objectiveBlock(i);
+  runFinish(worldDir("finish_objectives", partsFit(more + "[Output]\r\nl Kind = 1\r\n")));
+  EXPECT(reported(" Too Many Objectives ") && finishRun.result == 0 && finishRun.table);
+  EXPECT(finishRun.numObjectives == 11 && finishRun.timeLimit == -1);
+  for (int32_t i = 0; i < SCENARIO_MAX_OBJECTIVES; i++) {
+    const ScenarioObjective& o = finishRun.objectives[i];
+    EXPECT(std::string(o.name) == "goal " + std::to_string(i) && o.type == 1 && o.status == 2);
+    EXPECT(o.resource == i * 10 && o.timer == 30.0f && o.radius == 0.0f && o.x == -99.0f && o.z == -99.0f);
+  }
+  EXPECT(!finishRun.fileOpen && !finishRun.gameSysOpen && finishRun.output == 1);
+  EXPECT(finishRun.turnsB == 10 && finishRun.noise == 1 && finishRun.noiseOdds == 100 && finishRun.endTurn == -1);
+}
+
+// No objectives block, groups whose mates name parts with no object, none, past the table and below 0, a group
+// with no Mates (Asserted, the last group's kept), and no Output block: G goes to its end.
+TEST(scninit_finish_no_objectives_or_objects) {
+  Saved saved;
+  const std::string more = std::string("[Parts]\r\nul NumParts = 1\r\n") + partBlock(1, "") +
+                           "[Commander0Group:0]\r\nl[12] Mates = 1, 0, 99, -4, 2, 0, 0, 0, 0, 0, 0, 0\r\n"
+                           "[Commander0Group:1]\r\nl Other = 1\r\n"
+                           "[Commander1Group:0]\r\nl[12] Mates = 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1\r\n";
+  runFinish(worldDir("finish_no_objectives", partsFit(more)));
+  EXPECT(reported(" Could not find Objective Block ") && reported(" Could not find numObjectives in Objective Block "));
+  EXPECT(reported(" could not find Mates in Group in Scenario File "));
+  EXPECT(finishRun.result == 0 && !finishRun.table && finishRun.numObjectives == 0 && finishRun.output == 0);
+  EXPECT(!finishRun.fileOpen && !finishRun.gameSysOpen && currentCreatorPart == 0);
+}
+
+// A network game with no clan team, a commander gone, no HomeCommander and no cameras: each passed over (the
+// original reads through 0: docs/fixes.md); the check-in sent to the server, the chat callback set.
+TEST(scninit_finish_network_without_teams) {
+  Saved saved;
+  static MultiPlayer net;
+  static uint8_t message[0x20];
+  static int32_t sent;
+  net = MultiPlayer{};
+  std::memset(message, 0xcd, sizeof message);
+  sent = 0;
+  net.messageBuffer = message, net.localPlayer = 3, net.localTeam = 1;
+  multiPlayerHooks.sendMessageToServerGuaranteed = [](void*, void* m, uint32_t size) {
+    sent += m == message && size == 10;
+  };
+  static Team* clan;
+  static Commander* second;
+  static Commander* home;
+  static CameraList* cameras;
+  beforeFinish = [](Scenario*) {
+    events.MPlayer = &net;
+    clan = clanTeam, second = CommanderTable[1], home = HomeCommander, cameras = cameraList;
+    clanTeam = nullptr, CommanderTable[1] = nullptr, HomeCommander = nullptr, cameraList = nullptr;
+  };
+  afterFinish = [](Scenario*) {
+    events.MPlayer = nullptr;
+    clanTeam = clan, CommanderTable[1] = second, HomeCommander = home, cameraList = cameras;
+  };
+  const std::string more = "[Objectives]\r\nul NumObjectives = 2\r\nul NumInnerSphereObjectives = 1\r\n"
+                           "ul NumClanObjectives = 1\r\n" + objectiveBlock(0) + objectiveBlock(1) +
+                           "[Commander:1]\r\nl NumSmallStrikes = 4\r\n";
+  runFinish(worldDir("finish_network", partsFit(more)));
+  EXPECT(finishRun.result == 0 && finishRun.table && !finishRun.eye && sent == 1);
+  EXPECT(net.chatCallback != nullptr && message[0] == 0x0f && message[1] == 0x10 && message[8] == 3 && message[9] == 1);
+  EXPECT(message[2] == 0 && message[7] == 0 && message[10] == 0xcd);
+  EXPECT(!reported(" Incorrect # of objectives "));
+}
+
+// The check-in with no message buffer: nothing sent (the original writes through 0: docs/fixes.md); the server's
+// handed to its own handler with the player's id.
+TEST(scninit_finish_check_in) {
+  Saved saved;
+  static uint32_t from;
+  static int32_t handled;
+  handled = 0, from = 0;
+  multiPlayerHooks.handleAppPlayerCheckIn = [](uint32_t id, const void*) { from = id, handled++; };
+  multiPlayerHooks.sendMessageToServerGuaranteed = [](void*, void*, uint32_t) { handled += 100; };
+  multiPlayerHooks.localPlayerId = [](void*) -> uint32_t { return 77; };
+  MultiPlayer net;
+  net.isServer = 1;
+  EXPECT(net.sendPlayerCheckIn() == 0 && handled == 0);
+  uint8_t message[10] = {};
+  net.messageBuffer = message;
+  EXPECT(net.sendPlayerCheckIn() == 0 && handled == 1 && from == 77 && message[0] == 0x0f && message[1] == 0x10);
 }

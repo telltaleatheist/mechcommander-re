@@ -1719,3 +1719,11 @@ of the third kind and no commander (-1) crashes the original.
 - Elementals can ride in an Elemental Carrier from the start of a mission, but only the test mission testmis1 sets
   one up, and that mission doesn't load in the game. Nor does e3_0101a, a trade-show demo mission: two of its units
   are object types that aren't on the disc.
+
+## A mission's objectives and lances (MC1-199)
+
+- A mission can have nine objectives, though the mission files' own notes say eight. More than nine is reported as an error.
+- A unit in a lance gets a number from its commander, lance and place in the lance, and the first unit named in a
+  lance leads it; the commander's side is the leader's.
+- A lance with no list of units in the mission file gets the units of the lance read before it, so those units
+  end up in two lances.

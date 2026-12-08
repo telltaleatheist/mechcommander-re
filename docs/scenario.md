@@ -111,13 +111,13 @@ Ground vehicles, elementals and buildings are driven by the test; a mech is not 
 The network game's rosters (`MultiPlayer`, `0x006059c0`, `0x00605a20`, `0x00605960`) and the local player
 (`MPlayer+0x2f4`) are `scenarioHooks`.
 
-## Loading a mission (MC1-186, MC1-195, MC1-196, MC1-197, MC1-198)
+## Loading a mission (MC1-186, MC1-195, MC1-196, MC1-197, MC1-198, MC1-199)
 
 `Scenario::init` (`0x0072ff50`, 26,714 bytes, the exe's largest function) is ported in sections, each a member with
 its address range, `Scenario::init` calling them in turn: A `initPrelude` (`0x0072ff50..0x0073031d`), B
 `initGameSystem` (`0x0073031d..0x00730bb3`), C `initMissionFile` (`0x00730bb3..0x00731b55`), D `initWorldSystems`
 (`0x00731b55..0x00732b6f`) and `initTerrain` (`0x00732b6f..0x007335eb`), E `initScript` (`0x007335eb..0x007345a7`),
-F `initParts` (`0x007345a7..0x00735822`); G is MC1-199. What the
+F `initParts` (`0x007345a7..0x00735822`), G `initFinish` (`0x00735822..0x007367ae`), which returns init's 0. What the
 sections share of `init`'s frame is `ScenarioInitState`: GameSys.fit's name (`ebp-0x74`) and the open file
 (`ebp-0x9e0`), which `init` closes and deletes at `0x0073646f` and whose name it frees on leaving, the mission's name
 (`ebp-0xd8`, used again by the later sections), the sensor shape file's name (`ebp-0x594`) and the mission script's
@@ -325,6 +325,51 @@ F's quirks:
   `Mover::setPilot` writes through 0, `0x00687557`); a TeamId with no team: 2 in a mission with no allies, or a bad
   one after its Fatal (`Mover::setTeam`, `0x0068743a`).
 
+G, `initFinish`, the objectives, the commanders' groups and the end:
+- `[Objectives]` (" Could not find Objective Block " Asserted): TimeLeft (`l`, +0x290; -1 when missing), +0x294 and
+  +0x298 to 0, NumObjectives (`ul`, +0x240, Asserted when missing, " Too Many Objectives " Asserted past 9, unsigned).
+  Out of a network game the Inner Sphere team's +0x14 is 0 and +0x18 the count; in one, NumInnerSphereObjectives and
+  NumClanObjectives (`ul`, each Asserted when missing, " Incorrect # of objectives " when they don't add up) split it:
+  the Inner Sphere's +0x14/+0x18 0 and its count, the Clans' its count and theirs.
+- With any objectives, a 0x3f0-byte systemHeap block (+0x248, " no RAM for Objectives "), zeroed: nine objectives of
+  0x70 bytes. Before each, `UpdateDisplay(0, 1, 20, 1, ftol(i / n * 5.0 + 93.0))`; each `[Objective%d]` from 0
+  (Asserted when missing, its code the objective's number, and read anyway): Name (`st`, 0x4f), Type (`ul`, +0x50),
+  TimeLeft (`f`, +0x54), Status (`ul`, +0x58), each Asserted when missing (" Could not find Status in Objective
+  Block" without the others' last space); Points (`l`, +0x68) and Radius (`f`, +0x6c) 0 when missing; +0x5c..+0x64
+  (a position) -99.0. The slots past the count get Type and Status -9999 (`0xffffd8f1`).
+- For each commander: `UpdateDisplay(0, 1, 30, 1, 98)`; `[Commander:%d]`, if there, sets its strikes from
+  NumSmallStrikes, NumLargeStrikes, NumSensorStrikes and NumCameraDrones (`l`, 0 when missing). Then each
+  `[Commander%dGroup:%d]` from group 0 until one is missing: Mates (`l[12]`, " could not find Mates in Group in
+  Scenario File " Asserted); each mate above 0 is a part number whose object gets the part id `0x200 + commander *
+  0x180 + group * 12 + slot` (`setPartId`, vtable +0x3c); a part held back (Exists 0) is added to
+  `createdPartRoster` as not yet made; the object joins the commander's group (`MoverGroup::add`), and the group's
+  first mate picks its point (`selectPoint(1)`) and sets the commander's team to the point's. Out of a network game
+  commander 1's groups get `setDisbandOnNoPoint(0)`.
+- The teams' rosters (`buildRoster`: clan, Inner Sphere, then allies when there are); out of a network game
+  `HomeCommander->setLocalMoverId(0)`; `HomeCommander->addToGUI(1)`, and in a network game every other commander's
+  `addToGUI(0)`. scenarioTime, MissionStartTime, runningTime and actualTime to 0; GameSys.fit closed and deleted;
+  `UpdateDisplay(0, 1, 30, 1, 100)`.
+- `eye` is `cameraList->activateAllReady()`; in a network game it follows MPlayer's +0x34 (`changeTarget`). Every mech
+  on the Inner Sphere's and the Clans' mech lists gets `BattleMech::damageLoadedComponents`.
+- An `[Output]` block sets +0x28a to 1; the mission file is closed and deleted. scenarioEndTurn -1, +0x2a8 10,
+  startMusic 1; in a network game MPlayer's chat callback (+0x408) is `ScenarioChatCallback`, the server's
+  check-ins (+0x39c, six) are cleared and `MultiPlayer::sendPlayerCheckIn` (`0x006067d0`) sends message 0x100f with
+  the player and team (bytes 8 and 9, bytes 2..7 zeroed): the server hands it to its own `handleAppPlayerCheckIn`
+  (`0x00601ea0`) with its player id (SessionManager +0xc8, then +0x184), a client to the server
+  (`SessionManager::SendMessageToServerGuaranteed`, `0x007541b0`, 10 bytes). Both are MC1-171's network layer:
+  `multiPlayerHooks` stand in. Noise +0x29c 1 and +0x2a0 100; `connectShape` freed.
+
+G's quirks:
+- The files' comments say "There can be a maximum of eight objectives"; the block holds nine and the Assert is past
+  nine. Past nine, the original goes on writing objectives past its block (the port reads them and lets them go,
+  docs/fixes.md).
+- Mates is read into the same local for every group, and a group with no Mates line keeps the last group's (the
+  first's, the stack's leftovers on the original: the port's start zeroed, docs/fixes.md), so its units are added to
+  a second group.
+- Where the original reads or calls through 0 (the port skips it, docs/fixes.md): no objectives block made, a mate
+  past the parts table or whose part has no object, a commander, group or point that isn't there, a team or
+  HomeCommander missing, no camera list, and `createdPartRoster` full (100).
+
 `applyDifficultyWeapon` (`0x0072fd00`) is a shot's damage for the difficulty (`_WeaponShotInfo::init` calls it out
 of a network game for the player's side's shots and for any mech, vehicle, elemental or turret, classes 2, 3, 4 and
 0x1e): times PlayerWeapons or EnemyWeapons over 100
@@ -344,7 +389,8 @@ blocks) don't, and a later block's unwritten bytes would show them.
 ## What isn't ported
 
 `MultiPlayer` (`MPlayer`, `0x007a9e2c`): the network game's flags and calls are `scenarioHooks` (`mpHeld`, `mpResult`,
-`processReceiveList`, `updateClients`, `sendEndScenario`), and the real `MultiPlayer` (`isNetworkServer`) for the server test.
+`processReceiveList`, `updateClients`, `sendEndScenario`, the rosters), and the real `MultiPlayer` (`isNetworkServer`,
+`sendPlayerCheckIn`) for the server test; the check-in's network calls are `multiPlayerHooks` (MC1-171).
 `timeGetTime` is `scenarioHooks.timeGetTime`. The ABL objective built-ins still call their own hooks
 (`ablGameHooks`).
 
@@ -405,6 +451,22 @@ elementals as test_mechs.py, test_gvehicles.py and test_elementals.py lay them o
 their pointers as the blocks they name, the carriers' elementals and the buses' pilots among them), the train
 manager and each train with its cars in order. `tests/test_scninit_bounds.cpp` runs F on the port alone with parts
 whose objects can't be made, named by trains, carriers and buses and by numbers past the table, and with no parts.
+
+`tests/differential/test_scninit_finish.py` runs A to F as the parts test, then the original on to init's return
+(with the global scenario, `0x00809404`, set first as `Mission::StartScenario` sets it before calling init) and the
+port's `initFinish`: mis0101, and on it no objectives, four of three blocks, nine, TimeLeft written in, the
+Objectives block and Objective1 renamed, Points, Name, Type, TimeLeft and Status taken out and Radius written in,
+the commanders' strikes, an Output block, Mates with 0, below 0 and gaps, parts held back, a group for commander 0
+of commander 1's units, a group with no Mates and one renamed, and four network games (server and client, the
+objective split missing, matching and not). `--all` runs every mission F runs. The interface's `setPoint` and
+`AddMech` (test_mover.py's stand-ins), F's network rosters (`addToMoverRoster`, `addToPlayerMoverRoster`,
+`addToLocalMovers`, untested before) and the check-in's two network calls are stood in on both sides and their
+calls compared. It compares F's state, init's result, the displays, the Scenario's G fields, the objectives' block
+byte for byte, the teams' +0x14/+0x18 and rosters, `createdPartRoster`, every commander's groups (block, id,
+movers, point, disbandOnNoPoint), the commanders' strikes and teams, the clock globals, `eye`, and the check-in's
+message, `checkedIn` and chat callback. `tests/test_scninit_bounds.cpp` runs G on the port alone with eleven
+objectives, with no objectives and mates naming parts with no object, none or past the table, in a network game
+with no clan team, a commander, HomeCommander or camera list, and the check-in with no message buffer.
 
 `tests/differential/test_scenario_parts.py` creates and removes each kind of object from a mission's parts on both
 sides (ground vehicles, elementals, buildings, tree buildings, held back or on the map, with and without a profile, in

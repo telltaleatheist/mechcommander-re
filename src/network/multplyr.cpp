@@ -1,6 +1,8 @@
 // The original's L:\mcx\network\multplyr.cpp.
 #include "network/multplyr.h"
 
+#include <cstring>
+
 #include "Lib/Inifile.h"
 #include "Object/gvehicl.h"
 
@@ -79,4 +81,28 @@ int32_t loadMultiplayerGameSystem(FitIniFile* gameSystemFile) {
   const int32_t result = gameSystemFile->seekBlock("Multiplayer");
   if (result != 0) return result;
   return gameSystemFile->readIdFloat("WarpFactor", WarpFactor);
+}
+
+MultiPlayerHooks multiPlayerHooks;
+
+// MCX.EXE 2.99.7.2601 @ 0x006067d0 ?sendPlayerCheckIn@MultiPlayer@@QAEJXZ (MultiPlayer::sendPlayerCheckIn)
+int32_t MultiPlayer::sendPlayerCheckIn() {
+  uint8_t* const message = messageBuffer;
+  if (message == nullptr) return 0;  // FIX (A): docs/fixes.md (MultiPlayer::sendPlayerCheckIn).
+  for (int32_t k = 0; k < 6; k++) message[2 + k] = 0;
+  uint16_t type = 0;
+  type |= 0x1000;
+  type &= 0xfc00;
+  type |= 0xf;
+  std::memcpy(message, &type, 2);
+  message[8] = uint8_t(localPlayer);
+  message[9] = uint8_t(localTeam);
+  if (isServer != 0) {
+    if (multiPlayerHooks.handleAppPlayerCheckIn != nullptr)
+      multiPlayerHooks.handleAppPlayerCheckIn(
+          multiPlayerHooks.localPlayerId != nullptr ? multiPlayerHooks.localPlayerId(sessionManager) : 0, message);
+  } else if (multiPlayerHooks.sendMessageToServerGuaranteed != nullptr) {
+    multiPlayerHooks.sendMessageToServerGuaranteed(sessionManager, message, 10);
+  }
+  return 0;
 }

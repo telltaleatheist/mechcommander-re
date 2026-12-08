@@ -1,6 +1,7 @@
 // Scenario::init's probe (tests/differential/test_scninit.py, MC1-186): the sections run on a Scenario, with
 // UpdateDisplay and the static noise stood in for by state (an aSystem with no movie and the mouse section taken;
 // useSound 0), and every global they write in the original's layout.
+#include <array>
 #include <cstddef>
 #include <cstdio>
 #include <cstdint>
@@ -24,6 +25,7 @@
 #include "Object/collsn.h"
 #include "Object/contact.h"
 #include "Object/comndr.h"
+#include "Object/group.h"
 #include "Object/elemntl.h"
 #include "Object/fire.h"
 #include "Object/gameobj.h"
@@ -52,6 +54,7 @@
 #include "main.h"
 #include "mission/scenario.h"
 #include "network/multplyr.h"
+#include "gui/atextbox.h"
 #include "sprite/mactor.h"
 #include "sprite/sprtmgr.h"
 
@@ -100,6 +103,7 @@ const Global globals[] = {
 #undef G
 Scenario* siScenario = nullptr;
 ScenarioInitState* siState = nullptr;
+int32_t sgResult = 0;
 SoundSystem* siSound = nullptr;
 aSystem* siApplication = nullptr;
 // UpdateDisplay's calls: the movie it finds shows (0x61e2e0 returns right after display) and counts them.
@@ -183,8 +187,13 @@ PROBE void probe_si_run(uint32_t ablAddress, int32_t section) {
     if (swResult == 0) siScenario->initTerrain(nullptr);
   } else if (section == 4) {
     seResult = siScenario->initScript(*siState);
-  } else {
+  } else if (section == 5) {
     siScenario->initParts();
+  } else {
+    events.scenario = siScenario;  // (Mission::StartScenario's, 0x72bb16: init runs on the global scenario)
+    sgResult = siScenario->initFinish(*siState);
+    delete siState;  // (init's return: its frame's names let go, 0x73676b..0x736797)
+    siState = nullptr;
   }
   siApplication->smackerMovie = nullptr, shell.movieOver = overBefore;
   soundSystem = sound, application = app, useSound = useBefore, shell.inMouseCritSec = critBefore;
@@ -548,3 +557,126 @@ PROBE void probe_sf_globals(uint32_t* out) {
 PROBE uint32_t probe_sf_mapped(const void* p) { return swMapped(p); }
 // The sides' teams (clanTeam, alliedTeam, innerSphereTeam).
 PROBE void probe_sf_teams(Team** out) { out[0] = clanTeam, out[1] = alliedTeam, out[2] = innerSphereTeam; }
+
+// ---- Section G (MC1-199).
+PROBE int32_t probe_sg_result() { return sgResult; }
+// The Scenario's and the world's words G sets (floats as their bits; pointers as their blocks, 1 for elsewhere).
+PROBE void probe_sg_fields(uint32_t* out) {
+  const Scenario* s = siScenario;
+  auto bits = [](float f) {
+    uint32_t v;
+    std::memcpy(&v, &f, 4);
+    return v;
+  };
+  int32_t k = 0;
+  out[k++] = uint32_t(s->timeLimit), out[k++] = uint32_t(s->timeWarningA), out[k++] = uint32_t(s->timeWarningB);
+  out[k++] = uint32_t(s->numObjectives);
+  out[k++] = s->objectives != nullptr ? systemHeap->addressOf(s->objectives) : 0;
+  out[k++] = s->output, out[k++] = uint32_t(s->noise), out[k++] = uint32_t(s->noiseOdds), out[k++] = uint32_t(s->turnsB);
+  out[k++] = s->scenarioFile != nullptr;
+  for (Team* t : {clanTeam, alliedTeam, innerSphereTeam})
+    out[k++] = t != nullptr ? uint32_t(t->field14) : 0, out[k++] = t != nullptr ? uint32_t(t->field18) : 0;
+  out[k++] = uint32_t(currentCreatorPart), out[k++] = uint32_t(startMusic), out[k++] = uint32_t(events.scenarioEndTurn);
+  out[k++] = bits(events.scenarioTime), out[k++] = MissionStartTime, out[k++] = bits(runningTime);
+  out[k++] = bits(events.actualTime), out[k++] = connectShape != nullptr, out[k++] = swMapped(eye);
+}
+PROBE void probe_sg_objectives(uint8_t* out) {
+  std::memset(out, 0, 0x3f0);
+  if (siScenario->objectives != nullptr) std::memcpy(out, siScenario->objectives, 0x3f0);
+}
+PROBE void probe_sg_roster(int32_t* out) {
+  for (int32_t k = 0; k < kCreatedPartRosterSize; k++) out[2 * k] = createdPartRoster[k].part, out[2 * k + 1] = createdPartRoster[k].created;
+}
+// Commander c's group g: its block, id, count, movers (their blocks), point, disbandOnNoPoint; 0 for none.
+PROBE int32_t probe_sg_group(int32_t c, int32_t g, uint32_t* out) {
+  std::memset(out, 0, 17 * 4);
+  Commander* const commander = c < NumCommanders ? CommanderTable[c] : nullptr;
+  MoverGroup* const group = commander != nullptr ? commander->getGroup(g) : nullptr;
+  if (group == nullptr) return 0;
+  out[0] = heapObjectAddress(systemHeap, group), out[1] = uint32_t(group->id), out[2] = uint32_t(group->numMovers);
+  for (int32_t k = 0; k < 12; k++) out[3 + k] = swMapped(group->movers[k]);
+  out[15] = swMapped(group->point), out[16] = uint32_t(group->disbandOnNoPoint);
+  return 1;
+}
+// A team's roster: its block and part ids (as many as fit); its size.
+PROBE int32_t probe_sg_team_roster(int32_t which, uint32_t* out, int32_t room) {
+  Team* const t = which == 0 ? clanTeam : which == 1 ? alliedTeam : innerSphereTeam;
+  if (t == nullptr) return -1;
+  out[0] = t->roster != nullptr ? systemHeap->addressOf(t->roster) : 0;
+  for (int32_t k = 0; k < t->rosterSize && k + 1 < room; k++) out[1 + k] = uint32_t(t->roster[k]);
+  return t->rosterSize;
+}
+// The interface's calls G's groups make (InterfaceObject::setPoint 0x6d3180, AddMech 0x6d0450), logged: kind 71 or
+// 72, then the arguments.
+namespace {
+std::vector<std::array<uint32_t, 5>> sgLog;
+}
+PROBE void probe_sg_hooks() {
+  sgLog.clear();
+  groupHooks.interfaceSetPoint = [](int32_t partId, int32_t on) { sgLog.push_back({71, uint32_t(partId), uint32_t(on), 0, 0}); };
+  groupHooks.interfaceAddMech = [](int32_t partId, int32_t groupId, int32_t awake, int32_t arg) {
+    sgLog.push_back({72, uint32_t(partId), uint32_t(groupId), uint32_t(awake), uint32_t(arg)});
+  };
+  // F's network rosters (MultiPlayer 0x6059c0, 0x605a20, 0x605960), logged as 73, 74, 75.
+  scenarioHooks.addToMoverRoster = [](Mover* m) { sgLog.push_back({73, swMapped(m), 0, 0, 0}); };
+  scenarioHooks.addToPlayerMoverRoster = [](int32_t player, Mover* m) {
+    sgLog.push_back({74, uint32_t(player), swMapped(m), 0, 0});
+  };
+  scenarioHooks.addToLocalMovers = [](Mover* m) { sgLog.push_back({75, swMapped(m), 0, 0, 0}); };
+}
+PROBE int32_t probe_sg_log(uint32_t* out, int32_t room) {
+  int32_t n = 0;
+  for (const auto& e : sgLog)
+    for (uint32_t v : e)
+      if (n < room) out[n++] = v;
+  return int32_t(sgLog.size());
+}
+// A network game's check-in (MultiPlayer::sendPlayerCheckIn 0x6067d0): the message buffer at +0x8, isServer, the
+// local player's id; the unported calls logged (kind 1 handleAppPlayerCheckIn, 2 SendMessageToServerGuaranteed).
+namespace {
+uint8_t sgMessage[0x400];
+std::vector<std::array<uint32_t, 5>> sgNetLog;
+}
+PROBE void probe_sg_net(int32_t isServer, uint32_t playerId, int32_t preset) {
+  MultiPlayer* const net = static_cast<MultiPlayer*>(events.MPlayer);
+  std::memset(sgMessage, 0xcd, sizeof sgMessage);
+  sgNetLog.clear();
+  net->messageBuffer = sgMessage, net->isServer = isServer, net->cameraTarget = nullptr, net->chatCallback = nullptr;
+  for (int32_t& v : net->checkedIn) v = preset;
+  static uint32_t id;
+  id = playerId;
+  multiPlayerHooks.localPlayerId = [](void*) { return id; };
+  multiPlayerHooks.handleAppPlayerCheckIn = [](uint32_t from, const void* message) {
+    sgNetLog.push_back({1, from, uint32_t(static_cast<const uint8_t*>(message) - sgMessage), 0, 0});
+  };
+  multiPlayerHooks.sendMessageToServerGuaranteed = [](void*, void* message, uint32_t size) {
+    sgNetLog.push_back({2, uint32_t(static_cast<uint8_t*>(message) - sgMessage), size, 0, 0});
+  };
+}
+// The message's first 16 bytes, checkedIn[6], the chat callback (1 ScenarioChatCallback), then the log.
+PROBE int32_t probe_sg_net_state(uint8_t* message, int32_t* checked, uint32_t* log, int32_t room) {
+  const MultiPlayer* const net = static_cast<MultiPlayer*>(events.MPlayer);
+  std::memcpy(message, sgMessage, 16);
+  std::memcpy(checked, net->checkedIn, sizeof net->checkedIn);
+  int32_t n = 0;
+  for (const auto& e : sgNetLog)
+    for (uint32_t v : e)
+      if (n < room) log[n++] = v;
+  return net->chatCallback == ScenarioChatCallback ? int32_t(sgNetLog.size()) : -1 - int32_t(sgNetLog.size());
+}
+// Each of the six commanders: +0x8c..+0x98 (the strikes), its team (0 clan, 1 allied, 2 Inner Sphere, 3 none, 4
+// another).
+PROBE void probe_sg_commanders(uint32_t* out) {
+  for (int32_t c = 0; c < 6; c++) {
+    const Commander* const k = CommanderTable[c];
+    uint32_t* const o = out + 5 * c;
+    if (k == nullptr) {
+      std::memset(o, 0, 20);
+      continue;
+    }
+    o[0] = uint32_t(k->numSmallStrikes), o[1] = uint32_t(k->numLargeStrikes);
+    o[2] = uint32_t(k->numSensorStrikes), o[3] = uint32_t(k->numCameraDrones);
+    const Team* const t = k->team;
+    o[4] = t == nullptr ? 3 : t == clanTeam ? 0 : t == alliedTeam ? 1 : t == innerSphereTeam ? 2 : 4;
+  }
+}

@@ -114,6 +114,9 @@ class Parts(se.Script):
         p.probe_si_run(0, 5)
         self.in_f = True
         self.compare_parts(f'{self.what}: section F')
+        self.after_f()
+
+    def after_f(self):
         raise sw.Done()
 
     def expected_displays(self, section):
@@ -379,9 +382,9 @@ def runs(every):
     return out
 
 
-def run_one(k, every):
-    w = Parts()
-    what, mission, edits, extras = runs(every)[k]
+def run_one(k, every, cls=None, table=None):
+    w = (cls or Parts)()
+    what, mission, edits, extras, *net = (table or runs)(every)[k]
     files = dict(w.originals)
     text = w.mission_file(mission)
     for e in edits:
@@ -400,11 +403,12 @@ def run_one(k, every):
         pak.write_bytes(data.replace(line, b'\nuc Seats' + b'\t' * 7 + b'='))
     w.last_files = files
     w.what = what
+    w.server = net[0][2] if net else None
     try:
-        w.run(what, files, 1, mission=(mission, None))
+        w.run(what, files, 1, mission=(mission, net[0][:2] if net else None))
     except sw.Done:
         return
-    raise Fail(f'{what}: section F never ran')
+    raise Fail(f'{what}: the last section never ran')
 
 
 def main():
