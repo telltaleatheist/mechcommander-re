@@ -318,7 +318,7 @@ class Init(Parts):
             if line not in report:
                 raise Fail(f'{what}: report: original {kind} {line!r}, port {report!r}')
         self.check(f'{what}: UpdateDisplay', self.displays, self.expected_displays(section))
-        self.check(f'{what}: the port\'s UpdateDisplay calls', p.probe_si_displays(), len(self.displays) + self.port_extra(section))
+        self.check(f'{what}: the port\'s UpdateDisplay calls', len(self.displays) + self.port_extra(section), p.probe_si_displays())
         self.check(f'{what}: playStaticNoise', self.noises, 1)
         self.compare_table(what, self.table, self.port_bytes(self.table, lambda b: p.probe_si_globals(b, 0)))
         self.compare_table(f'{what}: the mover\'s', self.mover_table, self.port_bytes(self.mover_table,
