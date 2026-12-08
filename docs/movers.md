@@ -359,7 +359,41 @@ What it does with what it reads:
 - MoverGroup: `add`, `remove`, `disband`, `setPoint`, `addToGUI` are free functions behind `groupHooks` (defaulting to the
   real ones; test_teams logs them with stand-in movers). The interface calls they make (`InterfaceObject::setPoint`
   0x6d3180, `addMech` 0x6d0450) are `groupHooks.interfaceSetPoint`/`interfaceAddMech`, null by default.
-- Not here (MC1-203): both `handleTacticalOrder`s and `CalcJumpGoals`.
+
+## Tactical orders (MC1-203)
+
+- `Mover::handleTacticalOrder` (0x686ca0, vtable +0x1e8, the order by value, then priority and pack): a packed order
+  is packed once; in a network game that is not the server the order is packed and unpacked again (the copy is dropped).
+  Code 2 delays the order by `field18c * DelayedOrderTime` when the mover has a place in the lance's delays; codes 2, 3,
+  6 and 7 give the radio message 0x1f when the mover is disabled and cannot move (`canMove`, +0x338); codes 4 and 5 (a
+  jump) answer message 0x1b when the mover cannot jump (only a mech, class 2, can: not onto its own team's target, not
+  past `getJumpRange`, not onto an impassable cell) or cannot move; code 0x10 with attack kind 1 becomes a jump (code 5)
+  at the target's place; the codes with no work (1, 8 to 15, 0x11 to 0x13, 0x15 to 0x19) pass; any other is the
+  Assert and answer 1. Then the pilot is told the radio message, the order takes its id in a network game, and goes to
+  `setPlayerTacOrder` (origin 0; queued by `addQueuedTacOrder` when packed, setting `fieldd7c`), `setGeneralTacOrder`
+  (1) or `setAlarmTacOrder` (2).
+- `MoverGroup::handleTacticalOrder` (0x667f40, `+0x34` of the group's table): the same code changes for 0x10 and 5; codes 2
+  and 3 sort the awake members by distance from the goal (the sort list) and number them 0, 1, 2... in `field18c`
+  (the group's point 0), codes 4 and 5 hand out jump goals (`goals`, or `calcJumpGoals`'s), -2 to a member with none
+  (`x <= -99000`); then each awake member that is not -2 is given the order with its own delay, goal and id, the way
+  `Mover::handleTacticalOrder` hands it to its pilot, and `field18c` is -1 again. `GroupMoveOffsets` (0x78fa00) and the
+  start indices (0x78f9ec) are the followers' places for the sort (their `relativePositionToPoint` is computed and
+  dropped, as the original does).
+- `CalcJumpGoals` (0x667a60, and `MoverGroup::calcJumpGoals`, 0x667f10, for the group's count): the nine tiles about
+  the goal as 81 cells (-1 free, -2 blocked, a bridge's sides, a mech's cell), then each mover takes the free cell
+  nearest the goal on the 81-step spiral `CellSpiralIncrement` (0x78fa50); a mover with none gets -99999 in all three.
+- `MechWarrior::addQueuedTacOrder` (0x6a25e0): the order's id, first way point and pack words go in the queue's next
+  place; the first one in is carried out at once unless the player's order is under way.
+- Tests: `tests/differential/test_tacorders.py` (`diff_tacorders`): `test_mover_paths.py`'s world with some movers on the
+  mech lists; orders of every code, origin and pack, in a network game or not, given to a unit and to a lance (members
+  in and out of range, jumping and not, goals given or worked out, bridges about the goal, a target of another class),
+  the jump goals alone, and every MoverGroup order function (which `test_mover.py` leaves out: it has no path manager).
+  Compared: the answers, the goals, the Assert and Fatal reports, then everything the world compares. Every block of the
+  four functions runs in the original except those the test lists with a reason (a unit that cannot move needs a mech or
+  vehicle; a full sort list; the two dead wraps of the mech-list walks).
+- Guards (FIX (A), `tests/test_mover_bounds.cpp`, `tests/test_warrior_bounds.cpp`): no pilot, target or map; a null
+  member; a group count over 12; no sort list or one smaller than the awake members; a goal off the nine tiles;
+  an overlay past the bridge table; no places for goals; a queue that is missing, full or has a count past its places.
 
 ## What isn't ported yet
 

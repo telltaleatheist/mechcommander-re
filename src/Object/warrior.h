@@ -395,6 +395,8 @@ class MechWarrior {
   void setAlarmTacOrder(TacticalOrder order, int32_t priority);
   // MCX.EXE 2.99.7.2601 @ 0x006a26f0 ?removeQueuedTacOrder@MechWarrior@@QAEJPAVTacticalOrder@@@Z
   int32_t removeQueuedTacOrder(TacticalOrder* order);
+  // MCX.EXE 2.99.7.2601 @ 0x006a25e0 ?addQueuedTacOrder@MechWarrior@@QAEJVTacticalOrder@@@Z
+  int32_t addQueuedTacOrder(TacticalOrder order);
   // MCX.EXE 2.99.7.2601 @ 0x006a28a0 ?executeTacOrderQueue@MechWarrior@@QAEXXZ
   void executeTacOrderQueue();
   // MCX.EXE 2.99.7.2601 @ 0x006a6c70 ?setCurTacOrder@MechWarrior@@QAEXVTacticalOrder@@@Z

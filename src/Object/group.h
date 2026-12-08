@@ -10,6 +10,7 @@
 class GameObject;
 class MechWarrior;
 class MoverGroup;
+class TacticalOrder;
 struct _WayPath;
 
 // A mover's own group (+0x188) and local mover id (+0x1d8), the hooks' defaults.
@@ -23,6 +24,12 @@ int32_t moverGroupRemove(MoverGroup* group, GameObject* mover);
 void moverGroupDisband(MoverGroup* group);
 void moverGroupSetPoint(MoverGroup* group, GameObject* mover);
 void moverGroupAddToGUI(MoverGroup* group, int32_t arg);
+
+// MCX.EXE 2.99.7.2601 @ 0x00667a60 ?CalcJumpGoals@@YAJVvector_3d@@JPAV1@PAVGameObject@@@Z (CalcJumpGoals)
+// Where count movers jump to, each in a free cell of the nine tiles about goal (the mechs but ignore, awake, take
+// their cells): goals gets a point for each, or -99999 in all three for one that finds none in 81 steps. Answers how
+// many found one.
+int32_t CalcJumpGoals(vector_3d goal, int32_t count, vector_3d* goals, GameObject* ignore);
 
 struct MoverGroupHooks {
   int32_t (*add)(MoverGroup* group, GameObject* mover) = ::moverGroupAdd;  // MoverGroup::add 0x00667720
@@ -104,6 +111,11 @@ class MoverGroup {
   void statusCount(int32_t* counts);
   // MCX.EXE 2.99.7.2601 @ 0x006d3ff0 ?getMover@MoverGroup@@QAEPAVMover@@J@Z (MoverGroup::getMover)
   GameObject* getMover(int32_t index) { return movers[index]; }
+  // MCX.EXE 2.99.7.2601 @ 0x00667f10 ?calcJumpGoals@MoverGroup@@QAEJVvector_3d@@PAV2@PAVGameObject@@@Z (MoverGroup::calcJumpGoals)
+  int32_t calcJumpGoals(vector_3d goal, vector_3d* goals, GameObject* ignore);
+  // +0x34 MCX.EXE 2.99.7.2601 @ 0x00667f40 ?handleTacticalOrder@MoverGroup@@UAEJVTacticalOrder@@JPAVvector_3d@@H@Z (MoverGroup::handleTacticalOrder)
+  // The order handed to each awake member (by its place in the lance's delays, +0x18c); priority is an alarm's.
+  int32_t handleTacticalOrder(TacticalOrder order, int32_t priority, vector_3d* goals, int32_t pack);
   // MCX.EXE 2.99.7.2601 @ 0x006686f0 ?orderMoveToPoint@MoverGroup@@QAEJHJVvector_3d@@K@Z (MoverGroup::orderMoveToPoint)
   int32_t orderMoveToPoint(int32_t now, int32_t origin, vector_3d goal, uint32_t flags);
   // MCX.EXE 2.99.7.2601 @ 0x00668770 ?orderMoveToObject@MoverGroup@@QAEJHJPAVGameObject@@K@Z (MoverGroup::orderMoveToObject)

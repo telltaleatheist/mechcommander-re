@@ -15,6 +15,7 @@ class Control;
 class Dynamics;
 class MechWarrior;
 class SortList;
+class TacticalOrder;
 class MoverGroup;
 class SensorSystem;
 class FitIniFile;
@@ -289,6 +290,8 @@ class Mover : public BigGameObject {
   virtual float getVelocityTilt();  // +0x1dc
   virtual int32_t lineOfFire(vector_3d target);  // +0x1e0
   virtual void lineOfSensor(GameObject* target, int32_t& terrainBlocks, int32_t& objectBlocks);  // +0x1e4
+  // +0x1e8 MCX.EXE 2.99.7.2601 @ 0x00686ca0 ?handleTacticalOrder@Mover@@UAEJVTacticalOrder@@JH@Z (Mover::handleTacticalOrder)
+  virtual int32_t handleTacticalOrder(TacticalOrder order, int32_t priority, int32_t pack);
   // +0x1ec MCX.EXE 2.99.7.2601 @ 0x006873c0 ?pilotingCheck@Mover@@UAEXKM@Z (Mover::pilotingCheck)
   virtual void pilotingCheck(uint32_t, float) { field1a8 = 0; }
   // +0x1f0 MCX.EXE 2.99.7.2601 @ 0x0065b7b0 ?forcePilotingCheck@Mover@@UAEXXZ (Mover::forcePilotingCheck)

@@ -1294,6 +1294,39 @@ TEST(warrior_remove_queued_order_at_the_queue_end) {
   for (int32_t k = 0; k < PILOT_QUEUE_LEN; ++k) q[k] = QueuedTacOrder{};
 }
 
+// MC1-203. addQueuedTacOrder with no queue, a full one, and a count past the queue's places (the original compared the
+// count with 0x10 only, and wrote the place at the count: past the pilot's 16): nothing queued, answered 1 or 2. With
+// room, the place at the count holds the order's id, first way point and pack words.
+TEST(warrior_add_queued_order_to_a_missing_or_full_queue) {
+  World world;
+  Pilot p;
+  std::vector<QueuedTacOrder> q(PILOT_QUEUE_LEN);  // (exactly the places: the sanitizer sees a write past them)
+  TacticalOrder order;
+  order.init();
+  order.id = 55;
+  order.setWayPoint(0, {1.0f, 2.0f, 3.0f});
+  order.field130 = 7, order.field134 = 9;
+  p.w->queuedOrders = nullptr;
+  p.w->fieldd80[0] = 3;
+  EXPECT(p.w->addQueuedTacOrder(order) == 1 && p.w->fieldd80[0] == 3);
+  p.w->queuedOrders = q.data();
+  for (uint8_t count : {uint8_t(PILOT_QUEUE_LEN), uint8_t(PILOT_QUEUE_LEN + 1), uint8_t(0x90), uint8_t(0xff)}) {
+    p.w->fieldd80[0] = count;
+    EXPECT(p.w->addQueuedTacOrder(order) == 2 && p.w->fieldd80[0] == count);
+  }
+  for (const QueuedTacOrder& place : q) EXPECT(place.orderId == 0);
+  p.w->field464 = 1;  // (the player's order under way: the first one in is not carried out)
+  p.w->fieldd80[0] = PILOT_QUEUE_LEN - 1;
+  EXPECT(p.w->addQueuedTacOrder(order) == 0 && p.w->fieldd80[0] == PILOT_QUEUE_LEN);
+  const QueuedTacOrder& last = q[PILOT_QUEUE_LEN - 1];
+  EXPECT(last.orderId == 55 && last.firstWayPoint.x == 1.0f && last.firstWayPoint.y == 2.0f);
+  EXPECT(last.packed[0] == 7 && last.packed[1] == 9);
+  p.w->fieldd80[0] = 0;
+  EXPECT(p.w->addQueuedTacOrder(order) == 0 && p.w->fieldd80[0] == 1 && q[0].orderId == 55);
+  p.w->queuedOrders = nullptr;
+  order.destroy();
+}
+
 // setPlayerTacOrder not queued, with no queue: the queue's count and flag cleared, no place in TacOrderQueue written
 // (clearTacOrderQueue writes the pilot only).
 TEST(warrior_set_player_order_without_a_queue) {

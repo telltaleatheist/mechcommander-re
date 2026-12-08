@@ -735,6 +735,10 @@ class Movers(Teams, Pilots):
             self.check(f'{w}: {fam} grab list {which} what it put', o.read(buf, len(host)), bytes(host.raw))
         self.compare_everything(w)
 
+    def group_ops(self):
+        """The group functions drawn from (the move and attack orders request paths: no path manager here)."""
+        return [k for k in range(19) if k not in (10, 11, 14)]
+
     def group_round(self, rng, m, w):
         """One of MoverGroup's functions on one of the commander's groups, both sides (the interface's calls logged)."""
         o, p = self.o, self.probe
@@ -753,7 +757,7 @@ class Movers(Teams, Pilots):
             compare_commander(self, self.commander[0], f'{w}: group {g:#x} filled')
             self.compare_everything(f'{w}: group {g:#x} filled')
         members = [o.r32(g + 0xc + 4 * i) for i in range(n)]
-        op = rng.choice([k for k in range(19) if k not in (10, 11, 14)])  # (the move and attack orders request paths: no path manager here)
+        op = rng.choice(self.group_ops())
         if op == 0 and n >= 12:
             op = 1  # (a group over full: the original's Fatal)
         if op == 8 and n == 0:

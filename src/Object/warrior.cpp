@@ -1628,6 +1628,36 @@ int32_t MechWarrior::peekQueuedTacOrder(TacticalOrder* order) {
   return 0;
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x006a25e0 ?addQueuedTacOrder@MechWarrior@@QAEJVTacticalOrder@@@Z
+// (MechWarrior::addQueuedTacOrder)
+// The order (its id, first way point and pack's two words) joins the queue: 0, or 1 with no queue, 2 with 16 queued.
+// The first one in carries on at once (executeTacOrderQueue) unless the player's order is under way. FIX (A):
+// docs/fixes.md (MechWarrior::addQueuedTacOrder).
+int32_t MechWarrior::addQueuedTacOrder(TacticalOrder order) {
+  if (queuedOrders == nullptr) {  // 0x6a260b
+    order.destroy();
+    return 1;
+  }
+  const int8_t count = int8_t(fieldd80[0]);
+  if (count == 0x10 || count < 0 || count > 0x10) {  // 0x6a2614. FIX (A): a count past the queue's places
+    order.destroy();
+    return 2;
+  }
+  QueuedTacOrder& place = queuedOrders[count];  // 0x6a2642
+  const vector_3d first = order.getWayPoint(0);
+  place.firstWayPoint = first;
+  place.orderId = order.id;
+  place.packed[0] = order.field130;  // 0x6a266f
+  place.packed[1] = order.field134;  // 0x6a2689
+  fieldd80[0] = uint8_t(count + 1);  // 0x6a269c
+  const MultiPlayer* const network = static_cast<MultiPlayer*>(events.MPlayer);
+  if ((network == nullptr || network->isServer != 0) && count + 1 == 1 && field464 == 0 &&
+      (fieldd74 == 0 || curTacOrder.origin != 0))  // 0x6a26a6, 0x6a26b0, 0x6a26b5, 0x6a26bf, 0x6a26c9
+    executeTacOrderQueue();  // 0x6a26d5
+  order.destroy();
+  return 0;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x006a26f0 ?removeQueuedTacOrder@MechWarrior@@QAEJPAVTacticalOrder@@@Z
 // (MechWarrior::removeQueuedTacOrder)
 int32_t MechWarrior::removeQueuedTacOrder(TacticalOrder* order) {

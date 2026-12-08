@@ -442,6 +442,23 @@ PROBE GameObject* probe_mo_group_op(MoverGroup* g, int32_t op, GameObject* mover
     default: return nullptr;
   }
 }
+// A tactical order built from the original's 0x138 bytes (words), its target the port's object: kind 0 Mover::
+// handleTacticalOrder(order, priority, pack) on m, 1 MoverGroup::handleTacticalOrder(order, priority, goals, pack),
+// 2 MoverGroup::calcJumpGoals(the order's first way point, goals, target). The answer; goals (3 floats a mover) are
+// read and written by 1 and 2.
+PROBE int32_t probe_mo_tac_order(GameObject* m, MoverGroup* g, int32_t kind, const uint32_t* words, GameObject* target,
+                                 int32_t priority, int32_t pack, float* goals) {
+  TacticalOrder t;
+  std::memcpy(&t, words, 0x11c);
+  t.target = target;
+  std::memcpy(&t.field120, words + 0x120 / 4, 0x138 - 0x120);
+  vector_3d* const list = reinterpret_cast<vector_3d*>(goals);
+  switch (kind) {
+    case 0: return static_cast<Mover*>(m)->handleTacticalOrder(t, priority, pack);
+    case 1: return g->handleTacticalOrder(t, priority, list, pack);
+    default: return g->calcJumpGoals(t.getWayPoint(0), list, target);
+  }
+}
 PROBE void probe_mo_set_challenger(Mover* m, GameObject* other) { m->setChallenger(other); }
 PROBE GameObject* probe_mo_get_challenger(Mover* m) { return m->getChallenger(); }
 PROBE int32_t probe_mo_event(Mover* m, int32_t type, int32_t value, int32_t field54) {

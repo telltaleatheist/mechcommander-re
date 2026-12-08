@@ -18,7 +18,10 @@
 #include "Object/objque.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
+#include "Object/Sortlist.h"
+#include "Terrain/terrain.h"
 #include "ai/move.h"
+#include "celltables.h"
 #include "check.h"
 #include "Lib/aError.h"
 #include "Lib/writefolder.h"
@@ -713,4 +716,153 @@ TEST(group_status_count_buckets) {
   moverGroupDisband(g);
   for (Mover* m : {static_cast<Mover*>(gone), static_cast<Mover*>(asleep), static_cast<Mover*>(plain)}) deleteMover(m);
   delete g;
+}
+
+// MC1-203. The tactical orders. A unit with no pilot, no target for a jump and no map: the original read each through
+// address 0 (the pilot's radio and order functions, the jump's target, GameMap). The port passes them over and
+// answers 0; a code with no case is the Assert and answer 1.
+TEST(mover_tactical_order_with_no_pilot_target_or_map) {
+  World world;
+  QuietAsserts quiet;
+  ScenarioMap* const savedMap = GameMap;
+  GameMap = nullptr;
+  auto* m = ::new LiveMover;
+  m->objectClass = 2;
+  m->pilot = nullptr;
+  for (int32_t code : {1, 2, 3, 4, 5, 6, 7, 8, 0x10, 0x15, 0x19}) {
+    for (int32_t origin = 0; origin < 3; ++origin) {
+      for (int32_t pack = 0; pack < 2; ++pack) {
+        TacticalOrder order;
+        order.init();
+        order.code = code, order.origin = origin, order.attackKind = 1;
+        order.setWayPoint(0, vector_3d{10.0f, 20.0f, 0.0f});
+        EXPECT(m->handleTacticalOrder(order, 1, pack) == 0);
+      }
+    }
+  }
+  for (int32_t code : {0, 0x1a, -1}) {
+    TacticalOrder order;
+    order.init();
+    order.code = code;
+    EXPECT(m->handleTacticalOrder(order, 0, 0) == 1);
+  }
+  deleteMover(m);
+  GameMap = savedMap;
+}
+
+// MoverGroup::handleTacticalOrder: a null member, members with no pilot, more members than the group holds, no sort
+// list, a sort list smaller than the awake members, a jump with no target, no goals and no map, goals given: the
+// original wrote past the sort list and read through address 0; the port hands the order to no one and leaves each
+// member's place in the delays at -1 (0x668643).
+TEST(group_tactical_order_with_nothing_to_hand_it_to) {
+  World world;
+  QuietAsserts quiet;
+  ScenarioMap* const savedMap = GameMap;
+  GameMap = nullptr;
+  auto* g = new MoverGroup;
+  std::vector<Mover*> movers;
+  for (int32_t i = 0; i < 3; i++) {
+    movers.push_back(::new LiveMover);
+    movers.back()->pilot = nullptr;
+    EXPECT(moverGroupAdd(g, movers.back()) == 1);
+  }
+  g->movers[3] = nullptr, g->numMovers = 4;
+  TacticalOrder order;
+  order.init();
+  order.origin = 1, order.code = 2;
+  order.setWayPoint(0, vector_3d{100.0f, 200.0f, 0.0f});
+  Mover::sortList = nullptr;
+  EXPECT(g->handleTacticalOrder(order, 0, nullptr, 0) == 0);
+  SortListNode nodes[1] = {};
+  SortList small;
+  small.list = nodes, small.maxSize = 1;
+  Mover::sortList = &small;
+  for (int32_t code : {2, 3}) {
+    order.code = code;
+    EXPECT(g->handleTacticalOrder(order, 0, nullptr, 0) == 0);
+  }
+  vector_3d goals[MAX_MOVERGROUP_COUNT] = {};
+  for (int32_t code : {4, 5, 0x10}) {
+    order.code = code, order.attackKind = 1, order.target = nullptr;
+    EXPECT(g->handleTacticalOrder(order, 0, nullptr, 0) == 0);
+    EXPECT(g->handleTacticalOrder(order, 0, goals, 0) == 0);
+  }
+  g->numMovers = MAX_MOVERGROUP_COUNT + 5;  // (a count the group's 12 places can't hold)
+  order.code = 4;
+  EXPECT(g->handleTacticalOrder(order, 0, goals, 1) == 0);
+  EXPECT(g->calcJumpGoals(order.getWayPoint(0), goals, nullptr) == 0);
+  g->numMovers = 0;
+  EXPECT(g->handleTacticalOrder(order, 0, nullptr, 0) == 0);
+  g->numMovers = 4;
+  order.code = 0x7f;
+  EXPECT(g->handleTacticalOrder(order, 0, nullptr, 0) == 1);
+  for (Mover* m : movers) EXPECT(m->field18c == -1);
+  Mover::sortList = nullptr;  // (destroy of the last mover lets go of it: ours is on the stack)
+  g->numMovers = 0;
+  for (Mover* m : movers) {
+    m->group = nullptr;
+    deleteMover(m);
+  }
+  delete g;
+  GameMap = savedMap;
+}
+
+namespace {
+constexpr int32_t kJumpSide = 40;  // the map's tiles a side
+// A map of our own cells (all passable, the middle tile's overlay a table's index past its end), the terrain's sizes
+// set so that the world's origin is the middle tile.
+struct JumpMap {
+  CellTablesGuard cellTables{false};
+  ScenarioMap* savedMap = GameMap;
+  int32_t vbs = Terrain::verticesBlockSide, bms = Terrain::blocksMapSide;
+  float mpv = Terrain::metersPerVertex, mbs = Terrain::metersBlockSide, one = Terrain::OneOvermetersPerVertex;
+  float vertices = VerticesMapSideDivTwo, meters = MetersMapSideDivTwo;
+  ScenarioMap* map = nullptr;
+  MapTile* mapCells = nullptr;
+  std::vector<MapTile> tiles = std::vector<MapTile>(size_t(kJumpSide) * kJumpSide, MapTile{0xffffffffu, 0});
+  JumpMap() {
+    Terrain::verticesBlockSide = 20, Terrain::blocksMapSide = 2, Terrain::metersPerVertex = 128.0f;
+    Terrain::metersBlockSide = 20 * 128.0f, Terrain::OneOvermetersPerVertex = 1.0f / 128.0f;
+    map = new ScenarioMap;
+    map->init(kJumpSide, kJumpSide);
+    VerticesMapSideDivTwo = float(kJumpSide / 2), MetersMapSideDivTwo = float(kJumpSide / 2) * 128.0f;
+    mapCells = map->map;
+    map->map = tiles.data();
+    GameMap = map;
+  }
+  ~JumpMap() {
+    map->map = mapCells;
+    map->destroy();
+    delete map;
+    GameMap = savedMap;
+    Terrain::verticesBlockSide = vbs, Terrain::blocksMapSide = bms, Terrain::metersPerVertex = mpv;
+    Terrain::metersBlockSide = mbs, Terrain::OneOvermetersPerVertex = one;
+    VerticesMapSideDivTwo = vertices, MetersMapSideDivTwo = meters;
+  }
+};
+}  // namespace
+
+// CalcJumpGoals with no map (every goal -99999, none found), a goal far off the map (its cell is in none of the nine
+// tiles: the original read the stack past the cells), a tile whose overlay is past OverlayIsBridge's 76, and no place
+// for the goals.
+TEST(calc_jump_goals_with_no_map_off_the_map_and_a_wild_overlay) {
+  World world;
+  QuietAsserts quiet;
+  vector_3d goals[3];
+  for (vector_3d& g : goals) g = vector_3d{1.0f, 2.0f, 3.0f};
+  GameMap = nullptr;
+  EXPECT(CalcJumpGoals(vector_3d{0, 0, 0}, 3, goals, nullptr) == 0);
+  for (const vector_3d& g : goals) EXPECT(g.x == -99999.0f && g.y == -99999.0f && g.z == -99999.0f);
+  EXPECT(CalcJumpGoals(vector_3d{0, 0, 0}, 3, nullptr, nullptr) == 0);
+  {
+    JumpMap map;
+    EXPECT(CalcJumpGoals(vector_3d{0, 0, 0}, 3, goals, nullptr) == 3);  // (the middle tile's cells free)
+    EXPECT(CalcJumpGoals(vector_3d{1.0e7f, -1.0e7f, 0}, 3, goals, nullptr) == 0);
+    for (const vector_3d& g : goals) EXPECT(g.x == -99999.0f);
+    EXPECT(CalcJumpGoals(vector_3d{-1.0e7f, 1.0e7f, 0}, 2, goals, nullptr) == 0);
+    map.tiles[size_t(kJumpSide / 2) * kJumpSide + kJumpSide / 2].word1 = 100;  // (an overlay past the table)
+    map.tiles[size_t(kJumpSide / 2) * kJumpSide + kJumpSide / 2 + 1].word1 = 0x7f;
+    EXPECT(CalcJumpGoals(vector_3d{0, 0, 0}, 3, goals, nullptr) == 3);
+    EXPECT(CalcJumpGoals(vector_3d{0, 0, 0}, 3, nullptr, nullptr) == 0);  // (no places for them: none placed)
+  }
 }

@@ -1837,6 +1837,115 @@ float Mover::getJumpRange(int32_t* numOffsets, int32_t* jumpCost) {
   return 0.0f;
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x00686ca0 ?handleTacticalOrder@Mover@@UAEJVTacticalOrder@@JH@Z (Mover::handleTacticalOrder)
+// The order, by its origin (+0x14): 0 the player's, 1 the general one, 2 an alarm's (priority is its second argument,
+// 0x686f5d). A move (2), a way path (3, 6, 7), a jump (4, 5) or an attack (0x10, which jumps when its kind is 1) is
+// told whether this mover can carry it out (a message to the pilot, 0x1b or 0x1f when not); the codes between are
+// passed on as they are. docs/movers.md.
+int32_t Mover::handleTacticalOrder(TacticalOrder order, int32_t priority, int32_t pack) {
+  if (pack != 0) order.pack(nullptr, nullptr);  // 0x686cbf
+  if (events.MPlayer != nullptr && static_cast<MultiPlayer*>(events.MPlayer)->isServer == 0) {  // 0x686cc4
+    order.pack(nullptr, nullptr);  // 0x686cde
+    TacticalOrder unpacked;  // FIX (A): the fields init and unpack leave are zeros (the original's, its stack's)
+    unpacked.init();  // 0x686ce9
+    unpacked.field134 = order.field134;  // 0x686cfa (ebp-0x44)
+    unpacked.field130 = order.field130;  // 0x686d03 (ebp-0x48)
+    unpacked.unpack();  // 0x686d06
+    unpacked.destroy();
+  }
+  int32_t message = -1;
+  int32_t carryOut = 1;
+  const auto cannotMove = [&] {
+    if (isDisabled() != 0 && canMove() == 0) {  // 0x686d66, 0x686d78
+      message = 0x1f;
+      carryOut = 0;
+    }
+  };
+  switch (order.code) {
+    case 1:
+    case 8: case 9: case 10: case 11: case 12: case 13: case 14: case 15:
+    case 0x11: case 0x12: case 0x13:
+    case 0x15: case 0x16: case 0x17: case 0x18: case 0x19:
+      break;
+    case 2:
+      if (field18c != -1)  // 0x686d4b
+        order.field8 = float(double(field18c) * double(DelayedOrderTime) + double(events.scenarioTime));  // 0x686d50
+      cannotMove();
+      break;
+    case 3:
+    case 6:
+    case 7:
+      cannotMove();
+      break;
+    case 4:
+    case 5: {
+      int32_t canJump = objectClass == 2;  // 0x686d93
+      GameObject* const target = order.target;  // +0x11c
+      if (target != nullptr && (target->objectClass == 2 || target->objectClass == 3 || target->objectClass == 4 ||
+                                target->objectClass == 8)) {  // 0x686dab
+        if (target->getTeam() == getTeam()) canJump = 0;  // vt +0x68, 0x686dd0
+      }
+      const float range = getJumpRange(nullptr, nullptr);  // vt +0x340, 0x686de3
+      if (x87Below(double(range), double(distanceFrom(order.getWayPoint(0))))) canJump = 0;  // vt +0xd8, 0x686e05
+      bool blocked = false;
+      if (objectClass == 2 && GameMap != nullptr) {  // 0x686e16. FIX (A): no map
+        int32_t tileRow, tileCol, cellRow, cellCol;
+        GameMap->worldToMapPos(order.getWayPoint(0), tileRow, tileCol, cellRow, cellCol);  // 0x686e4b
+        blocked = GameMap->cellAt(tileRow, tileCol).getCellPassable(cellRow, cellCol) == 0;  // 0x686e84
+      }
+      if (blocked || canJump == 0) {  // 0x686e90, 0x686e92
+        message = 0x1b;
+        carryOut = 0;
+      }
+      cannotMove();
+      break;
+    }
+    case 0x10:
+      if (order.attackKind == 1) {  // 0x686ec4
+        order.code = 5;
+        order.fieldec = 0;
+        order.fieldd8 = 0;
+        if (order.target != nullptr) order.setWayPoint(0, order.target->getPosition());  // vt +0x6c, 0x686ef4
+      }
+      break;
+    default: {
+      char text[0x140];
+      std::snprintf(text, sizeof text, "Mover::handleTacticalOrder->Bad TacOrder Code (%d)", order.code);  // 0x792508
+      Assert(0, 1, text, nullptr);  // 0x68723a
+      order.destroy();
+      return 1;
+    }
+  }
+  MechWarrior* const warrior = pilot;  // +0x124
+  if (warrior != nullptr) warrior->radioMessage(message, 1);  // 0x686f25
+  if (warrior != nullptr && events.MPlayer != nullptr) order.setId(warrior);  // 0x686f37. FIX (A): docs/fixes.md (Mover::handleTacticalOrder)
+  if (carryOut != 0 && warrior != nullptr) {  // 0x686f3c
+    switch (order.origin) {  // 0x686f47
+      case 0:
+        if (pack != 0) {  // 0x6870b3
+          warrior->addQueuedTacOrder(order);  // 0x6871cd
+          warrior->fieldd7c = 1;  // 0x6871d5
+          order.destroy();
+          return 0;
+        }
+        warrior->setPlayerTacOrder(order, 0);  // 0x687204
+        break;
+      case 1:
+        warrior->setGeneralTacOrder(order);  // 0x68709b
+        order.destroy();
+        return 0;
+      case 2:
+        warrior->setAlarmTacOrder(order, priority);  // 0x686f77
+        order.destroy();
+        return 0;
+      default:
+        break;
+    }
+  }
+  order.destroy();
+  return 0;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x0066dee0 ?setLastValidPosition@Mover@@QAEXVvector_3d@@@Z (Mover::setLastValidPosition)
 void Mover::setLastValidPosition(vector_3d newPosition) { lastValidPosition = newPosition; }
 
