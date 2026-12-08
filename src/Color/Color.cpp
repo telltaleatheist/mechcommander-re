@@ -45,13 +45,14 @@ int8_t fadeStep(int32_t maxDelta, float amount) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2130 ??2PaletteBlock@@SAPAXI@Z (PaletteBlock::operator new)
-void* PaletteBlock::operator new(size_t size) {
-  return systemHeapRunning() ? heapMalloc(uint32_t(size)) : nullptr;
+void* PaletteBlock::operator new(size_t size) noexcept {
+  // FIX (A): docs/fixes.md (PaletteBlock, ElementBuffer operator new).
+  return systemHeapRunning() ? heapObjectNew(systemHeap, size, size == sizeof(Palette) ? 0xb8 : 8) : nullptr;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2160 ??3PaletteBlock@@SAXPAX@Z (PaletteBlock::operator delete)
-void PaletteBlock::operator delete(void* p) {
-  if (systemHeapRunning()) systemHeap->free(p);
+void PaletteBlock::operator delete(void* p) noexcept {
+  if (systemHeapRunning()) heapObjectDelete(systemHeap, p);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b2180 ?initRgbData@PaletteBlock@@QAEXPAE@Z (PaletteBlock::initRgbData)

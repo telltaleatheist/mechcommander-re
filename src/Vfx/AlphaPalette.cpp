@@ -21,14 +21,15 @@ struct AlphaEntry {
 void InitAlphaLookup(VFX_RGB* palette) {
   AlphaEntry entries[ALPHA_COLORS] = {};
   std::memset(SpecialColor, 0, sizeof SpecialColor);
-  File file;
-  const int32_t result = file.open("AlphaPal.ini", READ, 50);
+  File* const file = new File;
+  if (file == nullptr) return;  // FIX (A): docs/fixes.md (InitAlphaLookup).
+  const int32_t result = file->open("AlphaPal.ini", READ, 50);
   Assert(result == 0, uint32_t(result), "Could not open alphapal.ini", nullptr);
   int32_t lineNumber = 0;
   char message[256];
-  while (!file.eof()) {
+  while (!file->eof()) {
     char line[256];
-    file.readLine(reinterpret_cast<uint8_t*>(line), 0x100);
+    file->readLine(reinterpret_cast<uint8_t*>(line), 0x100);
     ++lineNumber;
     if (line[0] == '#' || line[0] == ';' || line[0] == '\n' || line[0] == 0) continue;
     int index;
@@ -50,7 +51,8 @@ void InitAlphaLookup(VFX_RGB* palette) {
       Fatal(0, message, nullptr);
     }
   }
-  file.close();
+  file->close();
+  delete file;
 
   uint8_t* out = AlphaTable;
   for (int32_t i = 0; i < ALPHA_COLORS; ++i) {

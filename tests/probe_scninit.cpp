@@ -5,10 +5,14 @@
 #include <cstdint>
 #include <cstring>
 
+#include "Color/Color.h"
+#include "Engine/celement.h"
+#include "Engine/ceglist.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Object/artlry.h"
 #include "Object/cmponent.h"
+#include "Object/comndr.h"
 #include "Object/elemntl.h"
 #include "Object/fire.h"
 #include "Object/gameobj.h"
@@ -18,14 +22,19 @@
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/smokmgr.h"
+#include "Object/team.h"
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
+#include "Vfx/sprites.h"
 #include "abl/ablgame.h"
 #include "abl/ablgen.h"
+#include "ai/move.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "mission/scenario.h"
+#include "network/multplyr.h"
+#include "sprite/mactor.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -63,13 +72,27 @@ const Global globals[] = {
     G(MineSplashDamage, 0x00808c8c), G(MineSplashRange, 0x00808bc0), G(MineExplosion, 0x00808c98),
     G(MineLayThrottle, 0x00808ca4), G(MineSweepThrottle, 0x00808fdc), G(MineWaitTime, 0x008093e0),
     G(totalSmokeSpheres, 0x00809428), G(totalSmokeShapeSize, 0x0080942c), G(maxFiresBurning, 0x007dd0d0),
-    G(maxFireBurnTime, 0x0078f334), G(GameDifficulty, 0x007a5510),
+    G(maxFireBurnTime, 0x0078f334), G(GameDifficulty, 0x007a5510), G(events.CurPlanet, 0x00807fe8),
+    G(OverlayWeightTable, 0x00804728), G(worldUnitsPerMeter, 0x007a1c1c), G(metersPerWorldUnit, 0x007a1c20),
+    G(singleStepMode, 0x0078db34), G(NumCommanders, 0x007dd08c), G(AlphaTable, 0x007f09d0),
+    G(SpecialColor, 0x008021d0), G(ElementPool::size, 0x007f0964), G(ElementPool::dataEdge, 0x007f0968),
+    G(ElementPool::elementCount, 0x007f096c),
 };
 #undef G
 Scenario* siScenario = nullptr;
 ScenarioInitState* siState = nullptr;
 SoundSystem* siSound = nullptr;
 aSystem* siApplication = nullptr;
+MultiPlayer* siNet = nullptr;
+char siMission[0x40] = {};
+
+uint32_t address(const void* p) { return p != nullptr ? systemHeap->addressOf(p) : 0; }
+uint32_t block(const void* p) { return p != nullptr ? heapObjectAddress(systemHeap, p) : 0; }
+// 0..2 the clan, allied and Inner Sphere teams, 3 none, 4 another.
+uint32_t teamIndex(const Team* t) {
+  if (t == nullptr) return 3;
+  return t == clanTeam ? 0 : t == alliedTeam ? 1 : t == innerSphereTeam ? 2 : 4;
+}
 }  // namespace
 
 PROBE int32_t probe_si_count() { return int32_t(sizeof globals / sizeof globals[0]); }
@@ -92,6 +115,8 @@ PROBE void probe_si_setup(const char* shapes, const char* objects, const char* m
   std::strcpy(shapesPath, shapes);
   std::strcpy(objectPath, objects);
   std::strcpy(missionPath, missions);
+  std::strcpy(palettePath, "data\\palette\\");
+  std::strcpy(saveTempPath, "data\\temp\\");
   if (siSound == nullptr) siSound = new SoundSystem;
   if (siApplication == nullptr) siApplication = new aSystem;
   delete siScenario;
@@ -118,14 +143,41 @@ PROBE void probe_si_run(uint32_t ablAddress, int32_t section) {
     HeapManager::nextHeapAddress = ablAddress;
     siState = new ScenarioInitState;
     siScenario->initPrelude();
-  } else {
+  } else if (section == 1) {
     siScenario->initGameSystem(*siState);
+  } else {
+    siScenario->initMissionFile(*siState, siMission);
   }
   soundSystem = sound, application = app, useSound = useBefore, shell.inMouseCritSec = critBefore;
 }
 
 // The open GameSys.fit closed and deleted, its name freed, then ABLi_close (what the original's later sections and its destroy do).
 PROBE void probe_si_end() {
+  Scenario* const s = siScenario;
+  if (s->scenarioFile != nullptr) {
+    s->scenarioFile->close();
+    delete s->scenarioFile;
+    s->scenarioFile = nullptr;
+  }
+  if (gamePalette != nullptr && gamePalette != s->savedPalette) {
+    gamePalette->destroy();
+    delete gamePalette;
+  }
+  gamePalette = s->savedPalette;
+  s->savedPalette = nullptr;
+  for (int32_t i = 0; i < NumCommanders; ++i) {
+    if (CommanderTable[i] != nullptr) {
+      CommanderTable[i]->Commander::destroy();
+      Commander::operator delete(CommanderTable[i]);
+    }
+    CommanderTable[i] = nullptr;
+  }
+  if (ElementList != nullptr) {
+    ElementList->free();
+    ElementBuffer::operator delete(ElementList);
+    ElementList = nullptr;
+  }
+  ElementPool::free();
   if (siState != nullptr && siState->gameSys != nullptr) {
     siState->gameSys->close();
     delete siState->gameSys;
@@ -163,4 +215,90 @@ PROBE void probe_difficulty(int32_t level, const int32_t* player, const int32_t*
   GameDifficulty = level;
   globalPlayerWeapons[0] = player[0], globalPlayerWeapons[1] = player[1];
   globalEnemyWeapons[0] = enemy[0], globalEnemyWeapons[1] = enemy[1];
+}
+
+// The mission's name and the network game (none when on is 0); homeTeam and TeamTable cleared (a run that leaves
+// them would keep last run's freed teams, whose addresses the two sides' allocators reuse differently).
+PROBE void probe_si_mission(const char* name, int32_t on, int32_t localTeam, int32_t localPlayer) {
+  std::snprintf(siMission, sizeof siMission, "%s", name);
+  if (siNet == nullptr) siNet = new MultiPlayer;
+  siNet->localTeam = localTeam, siNet->localPlayer = localPlayer;
+  events.MPlayer = on != 0 ? siNet : nullptr;
+  homeTeam = nullptr;
+  TeamTable[0] = TeamTable[1] = TeamTable[2] = nullptr;
+}
+
+// What section C made, in the original's words (pointers into systemHeap as their blocks' addresses):
+// the Scenario's (scenarioFile set, savedPalette, +0x244, +0x24c..+0x258, +0x25c, +0x28c) at 0; gamePalette's block
+// and its 0xb8 bytes as 46 words at 8; each team (clan, allied, Inner Sphere: set, then +0x04..+0x24 less +0x10,
+// +0x410, +0x7fc, +0x800, +0x804..+0x814) at 60; homeTeam and TeamTable[0..2] at 105; the six commanders (block,
+// +0x04, its team, +0x8c..+0x98, groups set) at 109; HomeCommander's index at 157; ElementList at 158.
+PROBE void probe_si_made(uint32_t* out, char* paletteName) {
+  std::memset(out, 0, 180 * 4);
+  Scenario* const s = siScenario;
+  std::memcpy(paletteName, s->paletteName, sizeof s->paletteName);
+  out[0] = s->scenarioFile != nullptr, out[1] = block(s->savedPalette), out[2] = s->duration;
+  out[3] = uint32_t(s->numLargeStrikes), out[4] = uint32_t(s->numSmallStrikes);
+  out[5] = uint32_t(s->numSensorStrikes), out[6] = uint32_t(s->numCameraStrikes), out[7] = s->musicTune;
+  std::memcpy(&out[8], &s->cycleLength, 4);
+  const Palette* const p = gamePalette;
+  out[9] = block(p);
+  if (p != nullptr) {
+    uint32_t* const f = out + 10;
+    f[0] = uint32_t(uint16_t(p->numColors)) | uint32_t(uint16_t(p->firstWord)) << 16;
+    f[1] = address(p->rgb), f[2] = p->paletteSize, f[3] = address(p->bwPalette), f[4] = address(p->fadeDeltas);
+    f[5] = address(p->extractPalettes), f[6] = uint32_t(p->maxFadeDelta), f[7] = uint32_t(p->fadeReady);
+    f[8] = uint32_t(p->fadeTarget), f[9] = p->fadeColor[0] | p->fadeColor[1] << 8 | p->fadeColor[2] << 16;
+    f[10] = address(p->depthTables), f[11] = uint32_t(p->numDepthAtHazeLevelTables), f[12] = address(p->depthTable);
+    f[13] = uint32_t(p->numDepthHazeEntries), f[14] = uint32_t(p->numDepthHazeEntriesShift);
+    f[15] = uint32_t(p->hazePaletteOffset);
+    std::memcpy(f + 16, p->paletteFileName, 48);
+    f[28] = address(p->paletteData), f[29] = uint32_t(p->field74), f[30] = uint32_t(p->numBitmapHazeLevelsCopy);
+    f[31] = uint32_t(p->numBitmapHazeLevels), f[32] = uint32_t(p->numColorRanges);
+    f[33] = uint32_t(p->numExtractPalettes), f[34] = address(p->colorRanges), f[35] = uint32_t(p->numAllFadeTables);
+    f[36] = uint32_t(p->numFadeTables), f[37] = address(p->fadeTables), f[38] = address(p->allFadeTables);
+    const int32_t tail[7] = {p->hazeShift, p->hazeOne, p->hazeHalf, p->minHazeDepth, p->maxHazeDepth,
+                             p->altitudeShift, p->maxAltitude};
+    std::memcpy(f + 39, tail, sizeof tail);
+  }
+  const Team* const teams[3] = {clanTeam, alliedTeam, innerSphereTeam};
+  for (int k = 0; k < 3; k++) {
+    uint32_t* const t = out + 60 + k * 15;
+    const Team* const team = teams[k];
+    t[0] = team != nullptr;
+    if (team == nullptr) continue;
+    t[1] = uint32_t(team->id), t[2] = uint32_t(team->alignment), t[3] = uint32_t(team->rosterSize);
+    t[4] = uint32_t(team->field14), t[5] = uint32_t(team->field18), t[6] = uint32_t(team->field1c);
+    t[7] = uint32_t(team->contactsPerFrame), t[8] = uint32_t(team->nextSensor);
+    t[9] = uint32_t(team->lists.numLOSContacts), t[10] = uint32_t(team->lists.numSensorContacts);
+    t[11] = uint32_t(team->lists.numEnemyContacts), t[12] = team->sensorsBlock;
+    t[13] = uint32_t(team->maxSensors), t[14] = uint32_t(team->numSensors);
+  }
+  out[105] = teamIndex(homeTeam);
+  for (int k = 0; k < 3; k++) out[106 + k] = teamIndex(TeamTable[k]);
+  for (int i = 0; i < 6; i++) {
+    uint32_t* const c = out + 109 + i * 8;
+    const Commander* const commander = CommanderTable[i];
+    c[0] = block(commander);
+    if (commander == nullptr) continue;
+    c[1] = uint32_t(commander->id), c[2] = teamIndex(commander->team);
+    c[3] = uint32_t(commander->numSmallStrikes), c[4] = uint32_t(commander->numLargeStrikes);
+    c[5] = uint32_t(commander->numSensorStrikes), c[6] = uint32_t(commander->numCameraDrones);
+    for (const MoverGroup* g : commander->groups) c[7] += g != nullptr;
+  }
+  out[157] = 7;
+  for (int i = 0; i < 6; i++)
+    if (HomeCommander == CommanderTable[i]) {
+      out[157] = uint32_t(i);
+      break;
+    }
+  if (HomeCommander == nullptr) out[157] = 6;
+  const ElementBuffer* const e = ElementList;
+  out[158] = block(e);
+  if (e != nullptr) {
+    out[159] = e->heap != nullptr, out[160] = e->elements != nullptr, out[161] = uint32_t(e->maxElements);
+    out[162] = uint32_t(e->count), out[163] = uint32_t(e->maxGroups), out[164] = uint32_t(e->numGroups);
+    out[165] = e->groups != nullptr, out[166] = uint32_t(e->groups != nullptr ? e->current - e->groups : -1);
+    out[167] = uint32_t(e->groups != nullptr && e->lastGroup != nullptr ? e->lastGroup - e->order() : -1);
+  }
 }

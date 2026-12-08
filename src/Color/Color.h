@@ -18,9 +18,9 @@ class PaletteBlock {
   uint8_t* rgb = nullptr;  // +0x04
 
   // MCX.EXE 2.99.7.2601 @ 0x006b2130 ??2PaletteBlock@@SAPAXI@Z (PaletteBlock::operator new)
-  static void* operator new(size_t size);
+  static void* operator new(size_t size) noexcept;
   // MCX.EXE 2.99.7.2601 @ 0x006b2160 ??3PaletteBlock@@SAXPAX@Z (PaletteBlock::operator delete)
-  static void operator delete(void* p);
+  static void operator delete(void* p) noexcept;
   // MCX.EXE 2.99.7.2601 @ 0x006b2180 ?initRgbData@PaletteBlock@@QAEXPAE@Z (PaletteBlock::initRgbData)
   void initRgbData(const uint8_t* data);
   // MCX.EXE 2.99.7.2601 @ 0x006b21f0 ?destroy@PaletteBlock@@QAEXXZ (PaletteBlock::destroy)

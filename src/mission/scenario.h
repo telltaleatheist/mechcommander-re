@@ -111,13 +111,16 @@ class FitIniFile;
 struct ScenarioInitState {
   FullPathFileName gameSysName;
   FitIniFile* gameSys = nullptr;
+  FullPathFileName missionName;  // ebp-0xd8
 };
 
 class Scenario {
  public:
+  FitIniFile* scenarioFile = nullptr;  // +0x000 the mission's .fit, open while it loads
   uint32_t module = 0;                 // +0x1b4 the mission's ABL module
   uint32_t moduleParams = 0;           // +0x1b8 its parameters
   uint32_t multiplayHandler = 0;       // +0x1bc the function that answers a network message
+  char paletteName[0x50] = {};         // +0x1c0
   Palette* savedPalette = nullptr;     // +0x210 the palette held while the mission's is up
   int32_t numWarriors = 0;             // +0x214
   MechWarrior** warriors = nullptr;    // +0x218 (read from index 1)
@@ -128,7 +131,12 @@ class Scenario {
   int32_t field238 = 0;                // +0x238
   ObjectQueue* scenarioObjectList = nullptr;  // +0x23c the parts a script makes
   int32_t numObjectives = 0;           // +0x240
+  uint32_t duration = 0;               // +0x244
   ScenarioObjective* objectives = nullptr;  // +0x248
+  int32_t numLargeStrikes = 0;         // +0x24c
+  int32_t numSmallStrikes = 0;         // +0x250
+  int32_t numSensorStrikes = 0;        // +0x254
+  int32_t numCameraStrikes = 0;        // +0x258
   uint8_t musicTune = 0;               // +0x25c
   uint8_t* sensorShapes[6] = {};       // +0x260
   float sightRange = 0;                // +0x278
@@ -137,6 +145,7 @@ class Scenario {
   float baseSensorRange = 0;           // +0x284
   uint8_t alwaysRevealed = 0;          // +0x288
   uint8_t godMode = 0;                 // +0x289
+  float cycleLength = 0;               // +0x28c
   int32_t timeLimit = 0;               // +0x290 seconds
   int32_t timeWarningA = 0;            // +0x294
   int32_t timeWarningB = 0;            // +0x298
@@ -151,6 +160,8 @@ class Scenario {
   void initPrelude();
   // Scenario::init 0x0073031d..0x00730bb3
   void initGameSystem(ScenarioInitState& state);
+  // Scenario::init 0x00730bb3..0x00731b55
+  void initMissionFile(ScenarioInitState& state, const char* missionName);
   // MCX.EXE 2.99.7.2601 @ 0x0072fa10 ?update@Scenario@@QAEJXZ (Scenario::update)
   int32_t update();
   // MCX.EXE 2.99.7.2601 @ 0x0072fc30 ?render@Scenario@@QAEJPAVaObject@@@Z (Scenario::render)

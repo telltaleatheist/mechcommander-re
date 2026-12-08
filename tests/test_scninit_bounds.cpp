@@ -1,5 +1,6 @@
-// Scenario::init's sections A and B (docs/scenario.md, "Loading a mission") through the port alone, plain and under
-// the address sanitizer: the files and keys that are not there, and applyDifficultyWeapon's edges.
+// Scenario::init's sections A, B and C (docs/scenario.md, "Loading a mission") through the port alone, plain and
+// under the address sanitizer: the files and keys that are not there, a network game's sides and players, and
+// applyDifficultyWeapon's edges.
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -9,10 +10,15 @@
 #include <string>
 #include <vector>
 
+#include "Color/Color.h"
+#include "Engine/celement.h"
+#include "Engine/ceglist.h"
+#include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
 #include "Object/artlry.h"
 #include "Object/cmponent.h"
+#include "Object/comndr.h"
 #include "Object/elemntl.h"
 #include "Object/fire.h"
 #include "Object/gameobj.h"
@@ -22,16 +28,21 @@
 #include "Object/objque.h"
 #include "Object/objtype.h"
 #include "Object/smokmgr.h"
+#include "Object/team.h"
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "abl/ablgame.h"
+#include "Vfx/sprites.h"
 #include "abl/ablgen.h"
+#include "ai/move.h"
 #include "check.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "main.h"
 #include "mission/scenario.h"
+#include "network/multplyr.h"
+#include "sprite/mactor.h"
 
 namespace {
 
@@ -57,7 +68,11 @@ int32_t reportCount = 0;
   X(MineExplosion) X(MineLayThrottle) X(MineSweepThrottle) X(MineWaitTime) X(totalSmokeSpheres)                \
   X(totalSmokeShapeSize) X(maxFiresBurning) X(maxFireBurnTime) X(GameDifficulty) X(shapesPath) X(objectPath)   \
   X(missionPath) X(connectShape) X(waypointMarkers) X(MasterComponentList) X(soundSystem) X(application)        \
-  X(useSound)
+  X(useSound) X(events.CurPlanet) X(OverlayWeightTable) X(worldUnitsPerMeter) X(metersPerWorldUnit)             \
+  X(singleStepMode) X(NumCommanders) X(CommanderTable) X(HomeCommander) X(clanTeam) X(alliedTeam)               \
+  X(innerSphereTeam) X(homeTeam) X(TeamTable) X(gamePalette) X(ElementList) X(AlphaTable) X(SpecialColor)      \
+  X(ElementPool::poolHeap) X(ElementPool::size) X(ElementPool::dataEdge) X(ElementPool::elementCount)           \
+  X(palettePath) X(saveTempPath) X(events.MPlayer) X(systemHeap)
 
 // Every global the sections set, copied before and put back after; the stand-ins' state for UpdateDisplay and the
 // static noise; the reports kept.
@@ -67,6 +82,7 @@ struct Saved {
   int32_t turn = events.turn, critSec = shell.inMouseCritSec;
   SoundSystem sound;
   MasterComponent parts[1];
+  UserHeap heap;
   Saved() {
 #define X(name) \
   copies.emplace_back(reinterpret_cast<const uint8_t*>(&name), reinterpret_cast<const uint8_t*>(&name) + sizeof name);
@@ -93,8 +109,21 @@ struct Saved {
     soundSystem = &sound, application = app, useSound = 0, shell.inMouseCritSec = 1;
     connectShape = nullptr, waypointMarkers = nullptr;
     MasterComponentList = parts;  // (compbas.csv is the game's: not read here)
+    clanTeam = alliedTeam = innerSphereTeam = homeTeam = nullptr;
+    TeamTable[0] = TeamTable[1] = TeamTable[2] = nullptr;
+    std::memset(CommanderTable, 0, sizeof CommanderTable);
+    HomeCommander = nullptr, gamePalette = nullptr, ElementList = nullptr, ElementPool::poolHeap = nullptr;
+    events.MPlayer = nullptr;
+    palettePath[0] = saveTempPath[0] = '\0';
+    EXPECT(heap.init(0x400000, "scninit system") == 0);
+    systemHeap = &heap;
   }
   ~Saved() {
+    for (Team* team : {clanTeam, alliedTeam, innerSphereTeam})
+      if (team != nullptr) {
+        team->Team::destroy();
+        ::operator delete(team);
+      }
     std::free(connectShape);
     ::operator delete(waypointMarkers);
     size_t k = 0;
@@ -203,9 +232,87 @@ std::string gamesys(const std::string& drop = "", const std::string& dropBlock =
   return text + "FITend\r\n";
 }
 
-// Sections A and B on a Scenario, the files from dir (the paths empty, dir the current folder: the paths hold 80
-// bytes), then the open file's end.
-void run(const std::string& dir) {
+// What section C made (as Scenario::destroy frees it; the teams are freed by the next run's C or by Saved).
+struct Made {
+  int32_t curPlanet, numCommanders, homeCommander, home, table[3], strikes[2][4], groups;
+  uint32_t duration;
+  uint8_t tune;
+  float cycleLength;
+  bool palette, file, list;
+  const Palette* saved;
+  int32_t maxElements, maxGroups;
+  int32_t teams[3][3];  // each team's id, alignment, maxSensors (-9: none)
+  char paletteName[0x50];
+};
+Made made;
+
+int32_t teamIndex(const Team* t) {
+  if (t == nullptr) return 3;
+  return t == clanTeam ? 0 : t == alliedTeam ? 1 : t == innerSphereTeam ? 2 : 4;
+}
+
+void note(Scenario* s) {
+  made = {};
+  made.curPlanet = events.CurPlanet, made.numCommanders = NumCommanders, made.home = teamIndex(homeTeam);
+  for (int k = 0; k < 3; k++) made.table[k] = teamIndex(TeamTable[k]);
+  made.homeCommander = 7;
+  for (int i = 0; i < 6; i++)
+    if (HomeCommander == CommanderTable[i]) {
+      made.homeCommander = i;
+      break;
+    }
+  if (HomeCommander == nullptr) made.homeCommander = 6;
+  for (int i = 0; i < 2; i++)
+    if (const Commander* c = CommanderTable[i]) {
+      const int32_t v[4] = {c->numSmallStrikes, c->numLargeStrikes, c->numSensorStrikes, c->numCameraDrones};
+      std::memcpy(made.strikes[i], v, sizeof v);
+    }
+  for (const Commander* c : CommanderTable)
+    if (c != nullptr)
+      for (const MoverGroup* g : c->groups) made.groups += g != nullptr;
+  const Team* teams[3] = {clanTeam, alliedTeam, innerSphereTeam};
+  for (int k = 0; k < 3; k++) {
+    made.teams[k][0] = made.teams[k][1] = made.teams[k][2] = -9;
+    if (teams[k] != nullptr)
+      made.teams[k][0] = teams[k]->id, made.teams[k][1] = teams[k]->alignment, made.teams[k][2] = teams[k]->maxSensors;
+  }
+  made.duration = s->duration, made.tune = s->musicTune, made.cycleLength = s->cycleLength;
+  made.saved = s->savedPalette;
+  made.palette = gamePalette != nullptr, made.file = s->scenarioFile != nullptr, made.list = ElementList != nullptr;
+  made.maxElements = ElementList != nullptr ? ElementList->maxElements : -1;
+  made.maxGroups = ElementList != nullptr ? ElementList->maxGroups : -1;
+  std::memcpy(made.paletteName, s->paletteName, sizeof made.paletteName);
+}
+
+void freeMade(Scenario* s) {
+  if (s->scenarioFile != nullptr) {
+    s->scenarioFile->close();
+    delete s->scenarioFile;
+  }
+  if (gamePalette != nullptr && gamePalette != s->savedPalette) {
+    gamePalette->destroy();
+    delete gamePalette;
+  }
+  gamePalette = s->savedPalette;
+  for (int32_t i = 0; i < NumCommanders; ++i) {
+    if (CommanderTable[i] != nullptr) {
+      CommanderTable[i]->Commander::destroy();
+      Commander::operator delete(CommanderTable[i]);
+    }
+    CommanderTable[i] = nullptr;
+  }
+  HomeCommander = nullptr;
+  if (ElementList != nullptr) {
+    ElementList->free();
+    ElementBuffer::operator delete(ElementList);
+    ElementList = nullptr;
+  }
+  ElementPool::free();
+}
+
+// Sections A and B (and C, with a mission's name) on a Scenario, the files from dir (the paths empty, dir the
+// current folder: the paths hold 80 bytes), then the open files' end.
+void run(const std::string& dir, const char* mission = nullptr) {
   const std::filesystem::path before = std::filesystem::current_path();
   std::filesystem::current_path(dir);
   shapesPath[0] = missionPath[0] = objectPath[0] = '\0';
@@ -213,6 +320,11 @@ void run(const std::string& dir) {
   ScenarioInitState state;
   scenario->initPrelude();
   scenario->initGameSystem(state);
+  if (mission != nullptr) {
+    scenario->initMissionFile(state, mission);
+    note(scenario);
+    freeMade(scenario);
+  }
   state.gameSys->close();
   delete state.gameSys;
   ABLi_close();
@@ -309,4 +421,146 @@ TEST(scninit_apply_difficulty_weapon) {
   EXPECT(applyDifficultyWeapon(10.0f, 1) == 7.5f && applyDifficultyWeapon(10.0f, 0) == 5.0f);
   GameDifficulty = 2;
   EXPECT(applyDifficultyWeapon(10.1f, 1) == 15.0f && applyDifficultyWeapon(200.0f, 0) == 255.0f);
+}
+
+namespace {
+// A mission's .fit of every key C reads (without the line or block named).
+std::string missionFit(const std::string& drop = "", const std::string& dropBlock = "", bool allies = true) {
+  std::string table;
+  for (int32_t i = 0; i < 256; i++) table += std::to_string(1000 - i) + (i + 1 < 256 ? (i % 9 == 8 ? ",\r\n" : ",") : "");
+  const std::vector<std::pair<const char*, std::vector<std::pair<const char*, std::string>>>> blocks = {
+      {"Planet", {{"Setting", "l Setting = 1"}}},
+      {"PaletteSystem", {{"PaletteSystem", "st PaletteSystem = \"nopalette\""}}},
+      {"Teams", {{"AlliedTeam", allies ? "b AlliedTeam = TRUE" : "b AlliedTeam = FALSE"}}},
+      {"Artillery",
+       {{"NumLargeStrikes", "l NumLargeStrikes = 2"},
+        {"NumSmallStrikes", "l NumSmallStrikes = 3"},
+        {"NumSensorStrikes", "l NumSensorStrikes = 4"},
+        {"NumCameraStrikes", "l NumCameraStrikes = 5"}}},
+      {"Music", {{"scenarioTuneNum", "uc scenarioTuneNum = 7"}}},
+      {"GameScale",
+       {{"WorldUnitsPerMeter", "f WorldUnitsPerMeter = 6.5"},
+        {"MetersPerWorldUnit", "f MetersPerWorldUnit = 0.25"},
+        {"Duration", "ul Duration = 90"},
+        {"CycleLength", "f CycleLength = 0.5"},
+        {"SingleStep", "ul SingleStep = 1"},
+        {"VisualRangeTable", "l[256] VisualRangeTable = " + table}}},
+      {"ElementSystem",
+       {{"ElementHeapSize", "ul ElementHeapSize = 4096"},
+        {"MaxElements", "ul MaxElements = 30"},
+        {"MaxGroups", "ul MaxGroups = 8"}}},
+  };
+  std::string text = "FITini\r\n";
+  for (const auto& [name, lines] : blocks) {
+    if (dropBlock == name) continue;
+    text += std::string("[") + name + "]\r\n";
+    for (const auto& line : lines)
+      if (drop != line.first) text += line.second + "\r\n";
+  }
+  return text + "FITend\r\n";
+}
+
+// The reports less the palette's and AlphaPal.ini's (the game's files, never in these folders) and B's (GameSys).
+bool quietMission() {
+  size_t at = 0;
+  while (at < reports.size()) {
+    const size_t end = reports.find('\n', at);
+    const std::string line = reports.substr(at, end - at);
+    if (line.find("gamePalette") == std::string::npos && line.find("alphapal") == std::string::npos &&
+        line.find("GameSys") == std::string::npos)
+      return false;
+    at = end == std::string::npos ? reports.size() : end + 1;
+  }
+  return true;
+}
+
+std::string missionDir(const char* name, const std::string& fit) {
+  const std::string dir = folder(name);
+  write(dir + "gamesys.fit", gamesys());
+  if (!fit.empty()) write(dir + "mis.fit", fit);
+  return dir;
+}
+}  // namespace
+
+// Every key of C there (but the palette, which is the game's): the planet, the teams with allies, the commanders'
+// strikes, the scale, the visual range table and the element list, each as the file says.
+TEST(scninit_mission_full) {
+  Saved saved;
+  const std::string dir = missionDir("mission_full", missionFit());
+  for (int32_t row = 0; row < 5; row++)
+    for (int32_t i : {8, 9, 143, 144}) OverlayWeightTable[row * 0x2a3 + i] = 5;
+  Palette* const up = new Palette;
+  gamePalette = up;
+  run(dir, "mis");
+  EXPECT(made.saved == up && gamePalette == up);  // the palette up kept at +0x210 (put back by the end's destroy)
+  delete up;
+  gamePalette = nullptr;
+  EXPECT(reports.find(" could not start gamePalette ") != std::string::npos);
+  EXPECT(reports.find("Could not open alphapal.ini") != std::string::npos);
+  EXPECT(quietMission());
+  EXPECT(made.curPlanet == 1 && made.palette && made.file && std::strcmp(made.paletteName, "nopalette") == 0);
+  for (int32_t row = 0; row < 5; row++) {
+    const int32_t* r = OverlayWeightTable + row * 0x2a3;
+    EXPECT(r[8] == 5 && r[9] == 0 && r[143] == 0 && r[144] == 5);
+  }
+  EXPECT(made.teams[0][0] == 1 && made.teams[0][1] == -1 && made.teams[0][2] == 0x80);
+  EXPECT(made.teams[1][0] == 2 && made.teams[1][1] == 1 && made.teams[2][0] == 0 && made.teams[2][1] == 1);
+  EXPECT(made.home == 2 && made.table[0] == 2 && made.table[1] == 0 && made.table[2] == 1);
+  EXPECT(made.numCommanders == 3 && made.homeCommander == 0 && made.groups == 3 * MAX_GROUPS);
+  EXPECT(made.strikes[0][0] == 3 && made.strikes[0][1] == 2 && made.strikes[0][2] == 4 && made.strikes[0][3] == 5);
+  EXPECT(made.strikes[1][0] == 999 && made.strikes[1][3] == 999);
+  EXPECT(made.tune == 7 && made.duration == 90 && made.cycleLength == 0.5f);
+  EXPECT(worldUnitsPerMeter == 6.5f && metersPerWorldUnit == 0.25f && singleStepMode == 1);
+  EXPECT(visualRangeTable[0] == 1000 && visualRangeTable[255] == 745);
+  EXPECT(made.list && made.maxElements == 60 && made.maxGroups == 16);
+}
+
+// No mission file in either folder, and each block and key in turn not there: Asserted, the load goes on, the teams
+// and commanders made all the same; a heap size of 0 fails the pool, and no elements and no groups the list.
+TEST(scninit_mission_missing) {
+  Saved saved;
+  run(missionDir("mission_missing", ""), "mis");
+  EXPECT(reports.find(" could not open scenario file ") != std::string::npos);
+  EXPECT(reports.find(" could not find MaxGroups in ElementSystem block in Scenario File ") != std::string::npos);
+  EXPECT(reports.find(" could not Start ElementSystem ") != std::string::npos);
+  EXPECT(reports.find(" could not start ElementList ") != std::string::npos);
+  EXPECT(made.numCommanders == 2 && made.homeCommander == 0 && made.teams[1][0] == -9 && made.list);
+  EXPECT(made.curPlanet == 0 && made.tune == 0);
+  const char* blocks[] = {"Planet", "Teams", "Artillery", "Music", "GameScale", "ElementSystem"};
+  for (const char* block : blocks) {
+    const std::string dir = missionDir("mission_blocks", missionFit("", block));
+    reports.clear();
+    run(dir, "mis");
+    EXPECT((std::strcmp(block, "Planet") == 0) == quietMission());
+  }
+  const char* keys[] = {"Setting", "AlliedTeam", "NumLargeStrikes", "NumCameraStrikes", "scenarioTuneNum",
+                        "WorldUnitsPerMeter", "MetersPerWorldUnit", "Duration", "CycleLength", "SingleStep",
+                        "VisualRangeTable", "ElementHeapSize", "MaxElements", "MaxGroups"};
+  for (const char* key : keys) {
+    const std::string dir = missionDir("mission_keys", missionFit(key));
+    reports.clear();
+    run(dir, "mis");
+    const bool quiet = std::strcmp(key, "Setting") == 0 || std::strncmp(key, "Num", 3) == 0 ||
+                       std::strcmp(key, "SingleStep") == 0 || std::strcmp(key, "VisualRangeTable") == 0;
+    EXPECT(quiet == quietMission());
+  }
+}
+
+// A network game: six commanders, the home team by the player's side, the home commander by the player's number; a
+// third side is a Fatal, and a number past the six gives no home commander (the original reads past the table).
+TEST(scninit_mission_network) {
+  Saved saved;
+  MultiPlayer net;
+  events.MPlayer = &net;
+  const std::string dir = missionDir("mission_network", missionFit("", "", false));
+  net.localTeam = 1, net.localPlayer = 5;
+  run(dir, "mis");
+  EXPECT(made.numCommanders == 6 && made.home == 0 && made.homeCommander == 5 && made.maxElements == 120);
+  EXPECT(made.strikes[0][0] == 0 && made.strikes[1][0] == 0);
+  net.localTeam = 2, net.localPlayer = 9;
+  reports.clear();
+  run(dir, "mis");
+  EXPECT(reports.find(" Must Be Clan or InnerSphere in Multiplayer! ") != std::string::npos);
+  EXPECT(made.homeCommander == 6);
+  events.MPlayer = nullptr;
 }

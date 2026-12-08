@@ -48,10 +48,12 @@ void ElementGroup::reset(ElementBuffer* b) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006b1570 ??2ElementBuffer@@SAPAXI@Z (ElementBuffer::operator new)
-void* ElementBuffer::operator new(size_t size) { return systemHeap->malloc(uint32_t(size)); }
+void* ElementBuffer::operator new(size_t size) noexcept {
+  return heapObjectNew(systemHeap, size, 0x24);  // FIX (A): docs/fixes.md (PaletteBlock, ElementBuffer operator new).
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006b1590 ??3ElementBuffer@@SAXPAX@Z (ElementBuffer::operator delete)
-void ElementBuffer::operator delete(void* p) { systemHeap->free(p); }
+void ElementBuffer::operator delete(void* p) noexcept { heapObjectDelete(systemHeap, p); }
 
 ElementGroup** ElementBuffer::order() const { return reinterpret_cast<ElementGroup**>(groups + groupSlots(maxGroups)); }
 
@@ -83,8 +85,10 @@ int32_t ElementBuffer::init(int32_t elementsMax, int32_t, int32_t groupsMax) {
   maxElements = elementsMax;
   // FIX (A): docs/fixes.md (ElementBuffer::init).
   const int32_t slots = groupSlots(groupsMax);
-  const uint32_t bytes = uint32_t(size_t(elementsMax) * sizeof(Element*) +
-                                  size_t(slots) * (sizeof(ElementGroup) + sizeof(ElementGroup*)));
+  const uint32_t original = uint32_t(elementsMax) * 4 + uint32_t(groupsMax) * (0x2c + 4);
+  const uint32_t bytes = original == 0 ? 0  // 0x006b1698: docs/scenario.md (Loading a mission)
+                                       : uint32_t(size_t(elementsMax) * sizeof(Element*) +
+                                                  size_t(slots) * (sizeof(ElementGroup) + sizeof(ElementGroup*)));
   heap = new HeapManager;
   int32_t r = heap->createHeap(bytes);
   if (r == 0) {

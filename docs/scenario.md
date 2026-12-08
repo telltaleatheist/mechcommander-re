@@ -111,13 +111,14 @@ Ground vehicles, elementals and buildings are driven by the test; a mech is not 
 The network game's rosters (`MultiPlayer`, `0x006059c0`, `0x00605a20`, `0x00605960`) and the local player
 (`MPlayer+0x2f4`) are `scenarioHooks`.
 
-## Loading a mission (MC1-186)
+## Loading a mission (MC1-186, MC1-195)
 
 `Scenario::init` (`0x0072ff50`, 26,714 bytes, the exe's largest function) is ported in sections, each a member with
 its address range, `Scenario::init` calling them in turn: A `initPrelude` (`0x0072ff50..0x0073031d`), B
-`initGameSystem` (`0x0073031d..0x00730bb3`); C to G are MC1-195 to MC1-199. What the sections share of `init`'s frame
-is `ScenarioInitState`: GameSys.fit's name (`ebp-0x74`) and the open file (`ebp-0x9e0`), which `init` closes and
-deletes at `0x0073646f` and whose name it frees on leaving.
+`initGameSystem` (`0x0073031d..0x00730bb3`), C `initMissionFile` (`0x00730bb3..0x00731b55`); D to G are MC1-196 to
+MC1-199. What the sections share of `init`'s frame is `ScenarioInitState`: GameSys.fit's name (`ebp-0x74`) and the
+open file (`ebp-0x9e0`), which `init` closes and deletes at `0x0073646f` and whose name it frees on leaving, and the
+mission's name (`ebp-0xd8`, used again by the later sections).
 
 A, the prelude:
 - `TacOrderQueuePos` and `NumCameraDrones` to 0.
@@ -149,6 +150,36 @@ B, GameSys.fit (missionPath `gamesys.fit`), each read Asserted unless it has a f
 A file or key that isn't there is Asserted and the load goes on: with no GameSys.fit at all the original makes 34
 reports and reaches the end with every global as it was (the parts list made with NaN ranges).
 
+C, the mission's .fit (missionPath, then saveTempPath when it isn't there; `scenarioFile`, +0x000, a `FitIniFile`
+kept open for the later sections):
+- `[Planet]` Setting into `CurPlanet` (no block: the planet as it was). Neither is ever reported: the Assert after
+  the read tests the block's result, the read's not kept (`0x00730cec`). On planet 1 (Garrote, Desperate
+  Measures) entries 9 to 143 of each of the five rows of `OverlayWeightTable` (0x2a3 each) are zeroed.
+- `[PaletteSystem]` PaletteSystem, the palette's name (+0x1c0, up to 0x4f characters). The palette up (`gamePalette`)
+  is kept at +0x210 and a new one made and loaded from that name, then `InitAlphaLookup` on its colors and
+  `aSystem::activatePalette` of colors 10 to 255 (0xf6 of them). Then `UpdateDisplay(0, 1, 20, 1, 7)`. With no palette
+  name (or no such palette) the original reads its colors from address 0: the disc's 108 mission files with a
+  `[GameScale]` block all name one (`palette`, or `palettex` for 25).
+- `[Teams]` AlliedTeam (a boolean). The three teams are made again (each old one's `destroy`, then a new 0x818-byte
+  `Team`, its alignment set and `init(id, 0x80)`): the Clans (id 1, alignment -1, `TeamTable[1]`), the allies (id 2,
+  alignment 1, `TeamTable[2]`) only when AlliedTeam is set, the Inner Sphere (id 0, alignment 1, `TeamTable[0]`). An
+  old allied team is freed and `alliedTeam` cleared; `TeamTable[2]` is left as it was when there is none now. Then
+  `UpdateDisplay(0, 1, 30, 1, 10)`.
+- `[Artillery]` the four strike counts (+0x24c large, +0x250 small, +0x254 sensor, +0x258 camera; 0 when missing,
+  with no report). Out of a network game: `homeTeam` is the Inner Sphere, 3 commanders with allies and 2 without, the
+  player's (`HomeCommander`, the first) given the mission's strikes and the enemy's 999 of each. In one: 6
+  commanders, `homeTeam` by `MultiPlayer` +0x2f8 (0 the Inner Sphere, 1 the Clans, anything else a Fatal that leaves
+  it as it was), `HomeCommander` the one at the player's number (+0x2f4), no strikes given. Each commander is made
+  with its 32 mover groups and numbered. Then `UpdateDisplay(0, 1, 30, 1, 13)`.
+- `[Music]` scenarioTuneNum (+0x25c). `[GameScale]` WorldUnitsPerMeter, MetersPerWorldUnit, Duration (+0x244),
+  CycleLength (+0x28c), SingleStep (`singleStepMode`, 0 when missing, no report) and VisualRangeTable (copied into
+  `visualRangeTable` only when found; no mission on the disc has one).
+- `[ElementSystem]` ElementHeapSize, MaxElements, MaxGroups: the element pool made with the heap size (doubled in a
+  network game), then `ElementList` with twice the elements and groups (four times in a network game). A heap size
+  of 0 fails the pool, and 0 elements and 0 groups fail the list (an empty heap): both Asserted.
+
+The original's palette leaves `maxFadeDelta` (+0x18) unset, so it holds whatever the heap held there.
+
 `applyDifficultyWeapon` (`0x0072fd00`) is a shot's damage for the difficulty (`_WeaponShotInfo::init` calls it out
 of a network game for the player's side's shots and for any mech, vehicle, elemental or turret, classes 2, 3, 4 and
 0x1e): times PlayerWeapons or EnemyWeapons over 100
@@ -157,8 +188,12 @@ at easy or hard, then cut to quarter points (`ftol` of damage/0.25, so toward ze
 
 The differential test runs the original's whole `init` from its start in Unicorn and stops it at each section's end
 (`emu_start`'s until): A's at `0x00730324`, one instruction past its end, as until misses an address a stand-in
-returns to (`0x0073031d`, after the static noise's), and B's at `0x00730bae`. The later sections' stories add their
-stops to `tests/differential/test_scninit.py` and their sections to `probe_si_run`.
+returns to (`0x0073031d`, after the static noise's), B's at `0x00730bae` and C's at `0x00731b50`. The later sections'
+stories add their stops to `tests/differential/test_scninit.py` and their sections to `probe_si_run`. The original's
+init runs on a stack below the test's helper calls' (theirs would overwrite its locals). After each run what C made
+is freed as `Scenario::destroy` frees it, and systemHeap's free memory is zeroed on both sides: the original's freed
+objects (its files, commanders and mover groups, kept in their blocks) leave bytes that the port's (beside their
+blocks) don't, and a later block's unwritten bytes would show them.
 
 ## What isn't ported
 
@@ -173,6 +208,10 @@ stops to `tests/differential/test_scninit.py` and their sections to `probe_si_ru
 difficulty, with each key with a fallback taken out and written in, each block renamed, each key line of B's blocks
 taken out, the shapes missing and GameSys.fit missing, and compares the Assert reports, every global the sections
 write, the Scenario's fields and queue, the shapes' bytes, the parts list, systemHeap and ABL's state at each stop.
+C's runs go on to its stop: missions with and without a planet and with allies, the mission only in the save folder,
+a network game as each side, a third side and the last commander, each of C's blocks (but PaletteSystem) renamed and
+each of its key lines taken out, and SingleStep and a VisualRangeTable written in; they also compare the palette, the
+teams, the commanders and the element list.
 `tests/test_scninit_bounds.cpp` runs them on the port alone (a file of the test's, the files missing, each block and
 key missing) and applyDifficultyWeapon's edges, plain and under ASan.
 

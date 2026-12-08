@@ -1691,3 +1691,12 @@ of the third kind and no commander (-1) crashes the original.
   the player's 100% and the enemy's 110%. Normal leaves them be.
 - Each of those shots' damage is then cut down to a quarter point (10.3 becomes 10.25) and kept between 0 and 255.
 - The mech salvage chance comes from the difficulty too: 50% on easy, 40% on hard, and the rules file's 40% on normal.
+
+## A mission's file (MC1-195)
+
+- The enemy's commander is given 999 of every artillery strike, sensor probe and camera drone in a single-player
+  mission; the player gets the counts the mission's file names. In a network game neither side is given any here.
+- On Desperate Measures' planet (Garrote) the route planner's costs for map overlay kinds 1 to 15 (of 75) are
+  cleared for every weight class, so units plan their routes as if crossing them cost nothing extra.
+- A mission's file can leave out its planet, its strike counts and its single-step setting without any warning; the
+  game even skips the warning when the planet block is there but its setting isn't.

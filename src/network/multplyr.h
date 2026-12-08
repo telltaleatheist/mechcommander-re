@@ -25,6 +25,7 @@ class MultiPlayer {
   Turret* turretRoster[0x40] = {};                // +0x1e4 the turrets by roster index (0x605aa0)
   int32_t isServer = 0;                           // +0x2e8 this machine is the server
   int32_t localPlayer = 0;                        // +0x2f4 this machine's commander (0x7377e3)
+  int32_t localTeam = 0;                          // +0x2f8 0 the Inner Sphere, 1 the Clans (0x731518)
   int32_t held = 0;                               // +0x3d0 the mission is held (0x7368b6)
   uint32_t result = 0;                            // +0x3d4 the server's result (0x7369d8)
   int32_t numWeaponHitChunks = 0;                 // +0x438

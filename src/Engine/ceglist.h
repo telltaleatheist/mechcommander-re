@@ -41,9 +41,9 @@ class ElementBuffer {
   static Element** sortQueue;
 
   // MCX.EXE 2.99.7.2601 @ 0x006b1570 ??2ElementBuffer@@SAPAXI@Z (ElementBuffer::operator new)
-  static void* operator new(size_t size);
+  static void* operator new(size_t size) noexcept;
   // MCX.EXE 2.99.7.2601 @ 0x006b1590 ??3ElementBuffer@@SAXPAX@Z (ElementBuffer::operator delete)
-  static void operator delete(void* p);
+  static void operator delete(void* p) noexcept;
 
   // MCX.EXE 2.99.7.2601 @ 0x006b15b0 ?add@ElementBuffer@@QAEXPAVElement@@@Z (ElementBuffer::add)
   void add(Element* element);
