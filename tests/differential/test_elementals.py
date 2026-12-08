@@ -88,7 +88,7 @@ ITEM_UNSET = {0: (2, 3, 8, 9, 0xa, 0xb, 0x15, 0x16, 0x17), 1: (2, 3, 9, 0xa, 0xb
                                                                                             0x17)}
 # The pointers past BigGameObject's, by offset: how the port's is named (1 to 7 probe_el_block's kinds, 0 paired).
 MOVER_POINTERS = {0xc4: 3, 0xf8: 1, 0x10c: 2, 0x114: 1, 0x11c: 2, 0x124: 0, 0x128: 0, 0x12c: 0, 0x130: 0,
-                  0x188: 0, 0x1c4: 4, 0x1c8: 5, 0x1cc: 6, 0x1d4: 0, 0x7cc: 0, 0x894: 0}
+                  0x188: 0, 0x1bc: 0, 0x1c4: 4, 0x1c8: 5, 0x1cc: 6, 0x1d4: 0, 0x7cc: 0, 0x894: 0}
 TAIL_FLOATS = (0x8a0, 0x8a4, 0x8ac, 0x8b0, 0x8b4)
 # The ElementalActor's words nothing writes (test_appearance_render.py's), its block's fill.
 ACTOR_UNWRITTEN = (0x68, 0x88)
