@@ -1,6 +1,7 @@
 // C entry points over ported functions, loaded by tests/differential/*.py to compare them with the original x86
 // code running in the emulator (docs/testing.md, Differential tests). Each takes plain C types.
 #include <csetjmp>
+#include "iface/iface.h"
 #include "netplayer.h"
 #include <cstdint>
 #include <cstdlib>
@@ -1509,6 +1510,7 @@ namespace {
 std::vector<int32_t> inputCalls;
 std::vector<uint8_t> inputEvents;
 Scenario probeScenario;
+InterfaceObject probeInterface;
 Mission probeMission;
 std::vector<uint32_t> objectIds, objectFinds, objectParents;
 int32_t probeCursorBase = 0;
@@ -1677,7 +1679,7 @@ void stateIO(int32_t* s, bool set) {
   ptr(18, events.mission, &probeMission);
   io(19, events.EventsToMissionResultsScreen);
   if (set)
-    events.theInterface = s[20] ? &probeScenario : nullptr;  // any address
+    events.theInterface = s[20] ? &probeInterface : nullptr;
   else
     s[20] = events.theInterface ? 1 : 0;
   obj(21, events.featureScreen);
@@ -5045,7 +5047,7 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
     }
     case 141: static_cast<viewWindow*>(o)->leave(); return 0;
     case 142:  // theInterface (a: none or one), displayProfileData b, GetStats' result c
-      events.theInterface = a ? &wgDummy : nullptr;
+      events.theInterface = a ? &probeInterface : nullptr;
       events.displayProfileData = b;
       cwStats = c;
       return 0;
@@ -5363,7 +5365,6 @@ PROBE int32_t probe_sl_parse(const char* line, int32_t index, char* word, int32_
 }
 
 namespace {
-InterfaceScroll slInterface;
 int32_t slHasCamera = 0, slCursorX = 0, slCursorY = 0;
 uint32_t slTick = 0;
 vector_2d slPoint;
@@ -5383,16 +5384,16 @@ PROBE void probe_sl_scroll(const int32_t* in, uint32_t* out) {
   a->scrollTop = in[1];
   a->scrollRight = in[2];
   a->scrollBottom = in[3];
-  void* const savedInterface = events.theInterface;
+  InterfaceObject* const savedInterface = events.theInterface;
   Scenario* const savedScenario = events.scenario;
-  events.theInterface = in[4] ? &slInterface : nullptr;
+  events.theInterface = in[4] ? &probeInterface : nullptr;
   events.scenario = in[5] ? &camScenario : nullptr;
   events.turn = in[6];
-  slInterface.viewDirection = in[7];
-  slInterface.mapDirection = in[8];
-  slInterface.viewSpeed = int16_t(in[9]);
-  slInterface.mapStep = int16_t(in[10]);
-  slInterface.edgeWait = int16_t(in[11]);
+  probeInterface.viewDirection = in[7];
+  probeInterface.mapDirection = in[8];
+  probeInterface.scrollSpeed = int16_t(in[9]);
+  probeInterface.tacScrollSpeed = int16_t(in[10]);
+  probeInterface.scrollStart = int16_t(in[11]);
   slHasCamera = in[12];
   camProbe.window = in[13] ? &slViewWindow : nullptr;
   winput::setCursorPos(in[14], in[15]);
@@ -5408,7 +5409,6 @@ PROBE void probe_sl_scroll(const int32_t* in, uint32_t* out) {
   std::memcpy(&shell.frameLength, &in[19], 4);
   std::memcpy(&slPoint.x, &in[20], 4);
   std::memcpy(&slPoint.y, &in[21], 4);
-  scrollHooks.interfaceScroll = [] { return slInterface; };
   scrollHooks.mainCamera = [] { return slHasCamera ? &camProbe : nullptr; };
   scrollHooks.viewPoint = [](Camera* c) { return c->window ? &slPoint : nullptr; };
   ScrollScreen();

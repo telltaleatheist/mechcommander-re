@@ -31,6 +31,7 @@
 #include "ai/move.h"
 #include "Vfx/vfx.h"
 #include "tacmap_text.h"
+#include "iface/iface.h"
 
 #ifdef _WIN32
 #define PROBE extern "C" __declspec(dllexport)
@@ -95,7 +96,8 @@ struct TmMap : TacticalMap {
 alignas(TmMap) uint8_t tmMapStorage[sizeof(TmMap)];
 TmMap* tmMap = nullptr;
 TacticalMap* tmMapInit = nullptr;  // the map Terrain::init made, put back for Terrain::destroy
-alignas(8) uint8_t tmInterface[0x100];
+alignas(8) uint8_t tmInterface[0x100];  // (MPlayer's stand-in)
+InterfaceObject tmIface;
 PANE tmPane;
 WINDOW tmWindow;
 BigGameObject tmObject;
@@ -343,12 +345,12 @@ PROBE void probe_tmap_setup(const int32_t* v, const int32_t* present, const int3
   if (Terrain::terrainTacticalMap != tmMap) tmMapInit = Terrain::terrainTacticalMap;
   Terrain::terrainTacticalMap = tmMap;
   std::memset(tmInterface, 0, sizeof tmInterface);
-  int16_t word = int16_t(step);
-  std::memcpy(tmInterface + 0xac, &word, 2);
-  word = int16_t(edge);
-  std::memcpy(tmInterface + 0xae, &word, 2);
-  std::memset(tmInterface + 0x9c, 0x5a, 4);
-  events.theInterface = tmInterface;
+  tmIface = InterfaceObject{};
+  tmIface.order = 0, tmIface.field18 = 0;
+  tmIface.tacScrollSpeed = int16_t(step);
+  tmIface.scrollStart = int16_t(edge);
+  tmIface.tacMap = reinterpret_cast<TacticalMap*>(uintptr_t(0x5a5a5a5a));
+  events.theInterface = &tmIface;
   if (eye) {
     std::memcpy(&tmEye.position.x, &eye[0], 4);
     std::memcpy(&tmEye.position.y, &eye[1], 4);
@@ -384,7 +386,7 @@ PROBE void probe_tmap_setup(const int32_t* v, const int32_t* present, const int3
 
 // The interface's words (+0xa0, +0x18) and what the unported InterfaceObject answers (isSelected, anySelected, jumperSelected);
 // the star's part id and the time (tmStarMover must exist: after setup).
-PROBE void probe_tmap_iface(int32_t at, int32_t value) { std::memcpy(tmInterface + at, &value, 4); }
+PROBE void probe_tmap_iface(int32_t at, int32_t value) { (at == 0xa0 ? tmIface.order : tmIface.field18) = value; }
 PROBE void probe_tmap_answers(int32_t selected, int32_t any, int32_t jumper, int32_t partId, float time) {
   tmSelectedAnswer = selected, tmAnyAnswer = any, tmJumperAnswer = jumper;
   tmStarMover->partId = partId;
@@ -626,7 +628,7 @@ PROBE int32_t probe_tmap_state(int32_t* out) {
   out[n++] = tmMap->inside;
   for (int32_t i = 0; i < 5; ++i) out[n++] = typeString[i] != nullptr;
   for (int32_t i = 0; i < 4; ++i) out[n++] = statusString[i] != nullptr;
-  std::memcpy(&out[n++], tmInterface + 0x9c, 4);
+  out[n++] = int32_t(uint32_t(reinterpret_cast<uintptr_t>(tmIface.tacMap)));
   out[n++] = tmMap->mapPort && tmMap->mapPort->frameValue ? tmMap->mapPort->frameValue->window->buffer != nullptr : -7;
   for (int32_t id = 0; id < kObjects; ++id) out[n++] = *objectSlot(tmMap, id) != nullptr;
   for (int32_t k = 0; k < kPorts; ++k) out[n++] = *portSlot(tmMap, k) != nullptr;
@@ -641,8 +643,8 @@ PROBE int32_t probe_tmap_state(int32_t* out) {
   out[n++] = tmMap->field804;
   out[n++] = tmMap->videoWindow ? tmMap->videoWindow->star != nullptr : -7;
   out[n++] = tmMap->videoWindow ? int32_t(tmMap->videoWindow->blink) : -7;
-  std::memcpy(&out[n++], tmInterface + 0xa0, 4);
-  std::memcpy(&out[n++], tmInterface + 0x18, 4);
+  out[n++] = tmIface.order;
+  out[n++] = tmIface.field18;
   out[n++] = tmMap->shown != nullptr;
   if (tmMap->videoWindow)
     std::memcpy(&out[n++], &tmMap->videoWindow->shownAt, 4);

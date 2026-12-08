@@ -13,6 +13,7 @@
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
+#include "iface/iface.h"
 #include "Terrain/terrmap.h"
 #include "Terrain/terrtxm.h"
 #include "Terrain/vertex.h"
@@ -248,6 +249,8 @@ int32_t Terrain::init(const char* name) {
   terrainTacticalMap = new TacticalMap;  // 0x73bbc9, ctor 0x73bbdc
   if (terrainHooks.tacticalMapInit && (result = terrainHooks.tacticalMapInit(terrainTacticalMap)) != 0)
     return result;
+  // 0x73bc14; FIX (A): docs/fixes.md (Terrain::init): with no interface the original writes through address 0.
+  if (events.theInterface != nullptr) events.theInterface->tacMap = terrainTacticalMap;
   fit.close();
 
   const float s = float(std::sin(0.523598775597));

@@ -32,6 +32,7 @@
 #include "check.h"
 #include "fixes/fixes.h"
 #include "main.h"
+#include "iface/iface.h"
 
 namespace {
 
@@ -446,7 +447,7 @@ TEST(camera_event_and_sound_hooks_default_to_the_real_code) {
   ObjectQueue* const savedList = objectList;
   BaseObject* const savedRoster = MoverRoster[1];
   SoundSystem* const savedSound = soundSystem;
-  void* const savedInterface = events.theInterface;
+  InterfaceObject* const savedInterface = events.theInterface;
   CraterManager* const savedCraters = craterManager;
   objectList = nullptr, soundSystem = nullptr, craterManager = nullptr;
   EXPECT(cameraFindObject(0x201, 0) == nullptr && cameraFindObject(0, 7) == nullptr);
@@ -462,10 +463,8 @@ TEST(camera_event_and_sound_hooks_default_to_the_real_code) {
   objectList = &list;
   MoverRoster[1] = &mover;
   EXPECT(cameraFindObject(0x201, 0) == &mover && cameraFindObject(0x1ff, 0) == nullptr && cameraFindObject(0, 7) == nullptr);
-  struct Interface {
-    char head[0x28];
-    int32_t cursorBase;
-  } interface{{}, 0x123};
+  InterfaceObject interface;
+  interface.cursorBase = 0x123;
   events.theInterface = &interface;
   EXPECT(interfaceCursorBase() == 0x123);
   objectList = savedList, MoverRoster[1] = savedRoster, soundSystem = savedSound, events.theInterface = savedInterface;

@@ -9,6 +9,7 @@
 #include <new>
 #include <string>
 
+#include "iface/iface.h"
 #include "Engine/crater.h"
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
@@ -68,7 +69,7 @@ struct World {
   float savedMetersPerVertex = Terrain::metersPerVertex, savedMetersMapSide = Terrain::metersMapSide;
   Terrain* savedLand = land;
   Scenario* savedScenario = events.scenario;
-  ElementalHooks savedElementalHooks = elementalHooks;
+  InterfaceHooks savedInterfaceHooks = interfaceHooks;
   ObjectTypeHooks savedTypeHooks = objectTypeHooks;
   uint8_t savedPrints = footPrints;
   bool savedFixes = mcfix::options().bugFixes;
@@ -110,7 +111,7 @@ struct World {
     Terrain::verticesBlockSide = savedVertices, Terrain::blocksMapSide = savedBlocks;
     Terrain::metersPerVertex = savedMetersPerVertex, Terrain::metersMapSide = savedMetersMapSide;
     land = savedLand, events.scenario = savedScenario;
-    elementalHooks = savedElementalHooks, objectTypeHooks = savedTypeHooks;
+    interfaceHooks = savedInterfaceHooks, objectTypeHooks = savedTypeHooks;
     footPrints = savedPrints;
     mcfix::options().bugFixes = savedFixes;
     objectCache = savedCache, systemHeap = savedSystem;

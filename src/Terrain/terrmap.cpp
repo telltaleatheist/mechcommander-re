@@ -21,6 +21,7 @@
 #include "Terrain/terrain.h"
 #include "ai/move.h"
 #include "Engine/font.h"
+#include "iface/iface.h"
 #include "gui/atextbox.h"
 #include "Vfx/vfx.h"
 #include "gui/aport.h"
@@ -49,9 +50,8 @@ void playSample(uint32_t sample) {
   soundSystem->playDigitalSample(sample, 1, nullptr, 0, 0);
 }
 
-// theInterface's words (InterfaceObject, not ported): +0xac the scroll step, +0xae the edge wait.
-int16_t interfaceWord(int32_t offset) {
-  return *reinterpret_cast<const int16_t*>(static_cast<const uint8_t*>(events.theInterface) + offset);
+int16_t interfaceWord(int32_t offset) {  // theInterface +0xac, +0xae
+  return offset == 0xac ? events.theInterface->tacScrollSpeed : events.theInterface->scrollStart;
 }
 }  // namespace
 
@@ -163,7 +163,7 @@ void TacticalMap::destroy() {
     mapPort = nullptr;
   }
   if (events.theInterface != nullptr)  // FIX (A): the original writes theInterface +0x9c without a check.
-    *reinterpret_cast<int32_t*>(static_cast<uint8_t*>(events.theInterface) + 0x9c) = 0;
+    events.theInterface->tacMap = nullptr;  // +0x9c
   for (ArtilleryButton*& b : artilleryButtons) {  // 0x74219b
     aObject* o = b;
     destroyObject(o);
@@ -573,9 +573,8 @@ void TMCZoomOut() {
 }
 
 namespace {
-// The interface object's int32 words (InterfaceObject, not ported): +0xa0 the order picked, +0x18.
-int32_t& interfaceInt(int32_t offset) {
-  return *reinterpret_cast<int32_t*>(static_cast<uint8_t*>(events.theInterface) + offset);
+int32_t& interfaceInt(int32_t offset) {  // theInterface +0xa0, +0x18
+  return offset == 0xa0 ? events.theInterface->order : events.theInterface->field18;
 }
 
 void setPilotIcon(int32_t partId) {

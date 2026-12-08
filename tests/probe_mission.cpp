@@ -27,6 +27,7 @@
 #include "mission/mission.h"
 #include "mission/scenario.h"
 #include "network/multplyr.h"
+#include "iface/iface.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -102,8 +103,10 @@ void hooks() {
     text(name);
     return msBridgeResult;
   };
-  h.interfaceStartScenario = []() { log({10}); };
-  h.interfaceEndScenario = []() { log({11}); };
+  interfaceHooks.called = [](uint32_t address, int32_t, int32_t, int32_t, int32_t) {
+    if (address == 0x6d01c0) log({10});
+    if (address == 0x6d0320) log({11});
+  };
   h.updateMouseState = updateMouse;
   h.setupLobbyGame = [](void*) {
     log({12});

@@ -40,6 +40,7 @@
 #include "mission/scenario.h"
 #include "sprite/actor.h"
 #include "sprite/bactor.h"
+#include "iface/iface.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -389,6 +390,7 @@ int32_t* findCreated(int32_t part) {
 void setHooks() {
   AblGameHooks& h = ablGameHooks;
   h = AblGameHooks{};
+  interfaceHooks.called = nullptr;
   h.networkGame = [] { return world.network; };
   h.groupMovers = [](int32_t c, int32_t g, GameObject** list) {
     L({GROUP_MOVERS, c, g});
@@ -450,7 +452,9 @@ void setHooks() {
     return uint32_t(o * 2);
   };
   h.setObjectivePos = [](int32_t o, float x, float y, float z) { L({SET_OBJ_POS, o, bits(x), bits(y), bits(z)}); };
-  h.activateMech = [](int32_t part) { L({ACTIVATE_MECH, part}); };
+  interfaceHooks.called = [](uint32_t address, int32_t part, int32_t, int32_t, int32_t) {
+    if (address == 0x6d05a0) L({ACTIVATE_MECH, part});
+  };
   h.callStrike = [](int32_t type, vector_3d* p, GameObject* target, int32_t a4, int32_t a5, float a6) {
     L({CALL_STRIKE, type, p ? 1 : 0, p ? bits(p->x) : 0, p ? bits(p->y) : 0, p ? bits(p->z) : 0,
        target ? target->partId : 0, a4, a5, bits(a6)});

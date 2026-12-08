@@ -25,6 +25,7 @@
 #include "mission/mission.h"
 #include "mission/scenario.h"
 #include "network/multplyr.h"
+#include "iface/iface.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -54,15 +55,13 @@ void mrSound(int32_t betty, uint32_t sample) {
   mrSounds.push_back(int32_t(sample));
 }
 std::vector<int32_t> mrIconIds;
-aObject* mrIconById(int32_t id) {
-  for (size_t k = 0; k < mrIconIds.size(); ++k)
-    if (mrIconIds[k] == id) return mrIcons[k];
-  return nullptr;
-}
-aPort* mrIconPortOf(aObject* icon) {
-  for (size_t k = 0; k < mrIcons.size(); ++k)
-    if (mrIcons[k] == icon) return mrIconPorts[k];
-  return nullptr;
+// The interface the screen reads: its scroll rate and its units not on the bar (GetMechIconFromID), its bar empty.
+InterfaceObject* mrInterface() {
+  static InterfaceObject made;
+  alignas(aMechBar) static unsigned char barStorage[sizeof(aMechBar)];  // (not on guiHeap, which the test compares)
+  if (made.mechBar == nullptr) made.mechBar = ::new (barStorage) aMechBar;
+  events.theInterface = &made;
+  return &made;
 }
 
 // The screen's int fields by the original's offset.
@@ -107,8 +106,7 @@ const int32_t mrOffsets[] = {0x4ac, 0x4b0, 0x4b4, 0x4d4, 0x4d8, 0x4dc, 0x4e0, 0x
 PROBE int32_t probe_res_make() {
   missionResultsHooks = MissionResultsHooks{};
   missionResultsHooks.sound = mrSound;
-  missionResultsHooks.mechIcon = mrIconById;
-  missionResultsHooks.mechIconPort = mrIconPortOf;
+  mrInterface();
   mrSounds.clear();
   mrScreen = new MissionResultsScreen;
   const int32_t result = mrScreen->aObject::init(0x28, 0xf, 0x230, 0x1bc, nullptr);
@@ -288,11 +286,16 @@ PROBE void probe_res_pilots(int32_t count, const int32_t* rows) {
 
 // An icon the interface would give for a mover id: an aObject with a port of its own and a picture port.
 PROBE void probe_res_icon(int32_t id, int32_t w, int32_t h, const uint8_t* pixels, const char* picture) {
-  auto* icon = ::new (aObject::newBlock(sizeof(aObject), 0x540)) aObject;  // (the original's FriendlyMechIcon: 0x540 bytes)
+  // (0x540 bytes on guiHeap, as the test's original side makes it)
+  auto* icon = ::new (aObject::newBlock(sizeof(FriendlyMechIcon), 0x540)) FriendlyMechIcon;
   icon->init(0, 0, w, h, nullptr);
+  icon->partId = id;
   if (pixels && icon->portValue && icon->portValue->bits()) std::memcpy(icon->portValue->bits(), pixels, size_t(w) * size_t(h));
   auto* pic = new aPort;
   if (picture) pic->init(picture);
+  icon->picture = pic;
+  InterfaceObject* in = mrInterface();
+  if (in->numReserve < 24) in->reserve[in->numReserve++] = icon;
   mrIcons.push_back(icon);
   mrIconIds.push_back(id);
   mrIconPorts.push_back(pic);
@@ -306,6 +309,9 @@ PROBE void probe_res_arrows(aObject* up, aObject* down) {
 }
 
 PROBE void probe_res_forget_icons() {
+  InterfaceObject* in = mrInterface();
+  for (FriendlyMechIcon*& icon : in->reserve) icon = nullptr;
+  in->numReserve = 0;
   mrIcons.clear();
   mrIconIds.clear();
   mrIconPorts.clear();
@@ -359,14 +365,8 @@ PROBE void probe_res_palette(int32_t levels, int32_t offset, const uint8_t* tabl
   gamePalette = palette;
 }
 
-// theInterface: only its scroll rate (+0xae, a word) is read by the screen.
-PROBE void probe_res_interface(int32_t rate) {
-  alignas(8) static uint8_t blob[0x400];
-  std::memset(blob, 0, sizeof blob);
-  const int16_t r = int16_t(rate);
-  std::memcpy(blob + 0xae, &r, 2);
-  events.theInterface = blob;
-}
+// theInterface: its scroll rate (+0xae) and its bar's icons (GetMechIconFromID).
+PROBE void probe_res_interface(int32_t rate) { mrInterface()->scrollStart = int16_t(rate); }
 
 // ---- init and activate's worlds ----
 namespace {
@@ -386,8 +386,7 @@ PROBE void probe_res_artpath(const char* dir) { std::snprintf(artPath, sizeof ar
 PROBE int32_t probe_res_make_init(int32_t addChild) {
   missionResultsHooks = MissionResultsHooks{};
   missionResultsHooks.sound = mrSound;
-  missionResultsHooks.mechIcon = mrIconById;
-  missionResultsHooks.mechIconPort = mrIconPortOf;
+  mrInterface();
   missionResultsHooks.leaveSession = [](void*) { mrHookLog.push_back(4); };
   missionResultsHooks.playerFromNumber = [](int32_t n) -> void* { return n >= 0 && n < 16 ? mrPlayers[n] : nullptr; };
   cameraHooks.hideTags = [] { mrHookLog.push_back(2); };

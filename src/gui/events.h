@@ -46,6 +46,7 @@ enum aEventType : int32_t {
 
 class Scenario;
 class Mission;
+class InterfaceObject;
 
 // The real calls the hooks below default to. FIX (A): docs/fixes.md (EventHooks).
 void eventPlayBetty(int32_t sample);  // SoundSystem::playBettySample 0x0073a5d0
@@ -65,7 +66,7 @@ extern EventHooks eventHooks;
 
 struct EventState {
   aObject* screenWindow = nullptr;      // 0x007ab154
-  void* theInterface = nullptr;         // 0x007ab1dc
+  InterfaceObject* theInterface = nullptr;  // 0x007ab1dc
   Scenario* scenario = nullptr;         // 0x00809404
   Mission* mission = nullptr;           // 0x008087a8
   void* MPlayer = nullptr;              // 0x007a9e2c

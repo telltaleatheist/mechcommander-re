@@ -20,6 +20,7 @@
 #include "Sound/soundsys.h"
 #include "abl/ablgame.h"
 #include "gui/events.h"
+#include "iface/iface.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -72,7 +73,9 @@ PROBE void probe_mh_hooks() {
     mhLog.insert(mhLog.end(), {89, ptr(collidee), 0, 0});
     return 0;
   };
-  elementalHooks.removeMech = [](int32_t partId) { mhLog.insert(mhLog.end(), {88, uint32_t(partId), 0, 0}); };
+  interfaceHooks.called = [](uint32_t address, int32_t partId, int32_t, int32_t, int32_t) {
+    if (address == 0x6d05f0) mhLog.insert(mhLog.end(), {88, uint32_t(partId), 0, 0});
+  };
   addSalvageBefore = ablGameHooks.addSalvage;
   ablGameHooks.addSalvage = [](GameObject* m) -> int32_t {
     mhLog.insert(mhLog.end(), {97, ptr(m), 0, 0});
@@ -87,7 +90,7 @@ PROBE void probe_mh_hooks() {
 PROBE void probe_mh_unhook() {
   objectTypeHooks.createInstance = createBefore;
   objectTypeHooks.handleDestruction = destructionBefore;
-  elementalHooks.removeMech = nullptr;
+  interfaceHooks.called = nullptr;
   ablGameHooks.addSalvage = addSalvageBefore;
   ablGameHooks.removeSalvage = removeSalvageBefore;
 }

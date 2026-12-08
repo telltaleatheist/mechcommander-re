@@ -1,5 +1,7 @@
 #include "Smacker/smacker.h"
 #include "gui/asystem.h"
+
+#include "iface/iface.h"
 #include "gui/awindow.h"
 
 #include "gui/abutton.h"
@@ -329,6 +331,9 @@ int32_t aSystem::start(void* instance, void*, char* commandLine, int32_t, int16_
   aUnlockScreen();
   timerManager = new aTimerManager;
   timerManager->Init();
+  events.theInterface = new InterfaceObject;  // 0x613a95
+  if (events.theInterface == nullptr) return 2;
+  events.theInterface->init();  // 0x613ad6
   if (gameHooks.userInit && gameHooks.userInit() != 0) return -10;
   setScrollRect();
   fieldae0 = 0;
@@ -423,6 +428,11 @@ void aSystem::stop() {
   setCurrentObject(nullptr);
   delete[] shell.startupPakFile;
   shell.startupPakFile = nullptr;
+  if (events.theInterface != nullptr) {  // 0x613c4c
+    events.theInterface->destroy();
+    delete events.theInterface;  // guiHeap free 0x613c68
+    events.theInterface = nullptr;
+  }
   if (events.screenWindow) {
     events.screenWindow->destroy();
     if (events.screenWindow) delete events.screenWindow;
@@ -987,8 +997,8 @@ void ScrollScreen() {
   const int32_t right = application->scrollRight, bottom = application->scrollBottom;
   if (!events.theInterface) return;
   if (events.scenario && events.turn < 5) return;
-  const InterfaceScroll in = scrollHooks.interfaceScroll ? scrollHooks.interfaceScroll() : InterfaceScroll{};
-  int16_t speed = in.viewSpeed;
+  const InterfaceObject& in = *events.theInterface;
+  int16_t speed = in.scrollSpeed;  // +0xaa
   if (scrollHooks.mainCamera) camera = scrollHooks.mainCamera();
   int32_t dx = 0, dy = 0;
   if (camera) {
@@ -1005,7 +1015,7 @@ void ScrollScreen() {
       } else {
         if (shell.scrollWait == 0) {
           shell.scrollWait = ::display.tickCount();  // FIX (A): docs/fixes.md (ScrollScreen).
-        } else if (uint32_t(int32_t(in.edgeWait)) + shell.scrollWait > ::display.tickCount()) {
+        } else if (uint32_t(int32_t(in.scrollStart)) + shell.scrollWait > ::display.tickCount()) {
           move = false;
         }
         if (move) {
@@ -1054,7 +1064,7 @@ void ScrollScreen() {
     }
   }
   if (!Terrain::terrainTacticalMap) return;
-  const int32_t s = in.mapStep;
+  const int32_t s = in.tacScrollSpeed;
   int32_t mx = 0, my = 0;
   switch (in.mapDirection) {
     case 0: my = -s; break;

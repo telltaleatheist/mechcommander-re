@@ -296,15 +296,7 @@ VFX_RGB* GetPaletteFromArt(const char* name);
 // MCX.EXE 2.99.7.2601 @ 0x00610b30 ?parseCommandLine@@YAJPADJ0J@Z (parseCommandLine)
 int32_t parseCommandLine(const char* line, int32_t index, char* word, int32_t size);
 
-struct InterfaceScroll {
-  int32_t viewDirection = -1;  // +0x10
-  int32_t mapDirection = -1;   // +0x14
-  int16_t viewSpeed = 0;       // +0xaa
-  int16_t mapStep = 0;         // +0xac
-  int16_t edgeWait = 0;        // +0xae
-};
 struct ScrollHooks {
-  InterfaceScroll (*interfaceScroll)() = nullptr;  // inline in 0x00611cd0 (ScrollScreen)
   Camera* (*mainCamera)() = nullptr;  // inline in 0x00611cd0 (ScrollScreen)
   vector_2d* (*viewPoint)(Camera* camera) = nullptr;  // inline in 0x00611cd0 (ScrollScreen)
 };

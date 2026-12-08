@@ -35,6 +35,7 @@
 #include "logistics/ticker.h"
 #include "main.h"
 #include "mission/scenario.h"
+#include "iface/iface.h"
 
 namespace {
 
@@ -986,19 +987,15 @@ TEST(gui_shell_leftover_guards) {
   camera = Camera{};
   camera.init();
   camera.cameraScale = 1;
-  void* const savedInterface = events.theInterface;
+  InterfaceObject* const savedInterface = events.theInterface;
   Scenario* const savedScenario = events.scenario;
-  static int interfaceStandIn;
+  static InterfaceObject interfaceStandIn;
   events.theInterface = &interfaceStandIn;
   events.scenario = nullptr;
   const float savedFrame = shell.frameLength;
   shell.frameLength = 0.1f;
-  scrollHooks.interfaceScroll = [] {
-    InterfaceScroll s;
-    s.viewDirection = 2;
-    s.viewSpeed = 10;
-    return s;
-  };
+  interfaceStandIn.viewDirection = 2;
+  interfaceStandIn.scrollSpeed = 10;
   scrollHooks.mainCamera = [] { return &camera; };
   scrollHooks.viewPoint = [](Camera* c) -> vector_2d* { return c->window ? reinterpret_cast<vector_2d*>(1) : nullptr; };
   ScrollScreen();

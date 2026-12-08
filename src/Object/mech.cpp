@@ -1,5 +1,6 @@
 // The original's L:\mcx\Object\Mech.cpp (the type). docs/objects.md.
 #include "Object/mech.h"
+#include "iface/iface.h"
 #include "network/multplyr.h"
 
 #include <algorithm>
@@ -2501,7 +2502,7 @@ int32_t BattleMech::update() {
       if (x87Below(left, 0.0) && field8f0 == 0) {
         if (actor != nullptr) actor->destroyed = 1;  // FIX (A): no actor
         if (craterManager != nullptr) craterManager->addCrater(6, position, 0);  // FIX (A): none
-        if (elementalHooks.removeMech) elementalHooks.removeMech(partId);
+        interfaceRemoveMech(partId);  // 0x6d05f0
         field8f0 = 1;
         return 1;
       }
@@ -3585,7 +3586,7 @@ int32_t BattleMech::handleEjection() {
     addToFirstList(chute);
   }
   disable(3);
-  if (elementalHooks.removeMech) elementalHooks.removeMech(partId);
+  interfaceRemoveMech(partId);  // 0x6d05f0
   if (homeTeam != nullptr && alignment == homeTeam->alignment)
     friendlyDestroyed = 1;
   else

@@ -1,4 +1,6 @@
 #include "gui/events.h"
+
+#include "iface/iface.h"
 #include "mission/mission.h"
 
 #include "gui/aobject.h"
@@ -77,7 +79,7 @@ void eventPlayBetty(int32_t sample) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006156c8 (aSystem::SetCurrentCursor reads theInterface +0x28)
-int32_t interfaceCursorBase() { return *reinterpret_cast<int32_t*>(static_cast<char*>(events.theInterface) + 0x28); }
+int32_t interfaceCursorBase() { return events.theInterface->cursorBase; }  // +0x28
 
 namespace {
 

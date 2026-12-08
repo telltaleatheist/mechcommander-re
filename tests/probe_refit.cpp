@@ -25,6 +25,7 @@
 #include "Terrain/terrmap.h"
 #include "Object/cmponent.h"
 #include "tacmap_text.h"
+#include "iface/iface.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -207,7 +208,8 @@ int32_t activations = 0, activatedSum = 0, activatedLast = 0;
 }
 PROBE void probe_rf_activate_hook() {
   activations = activatedSum = activatedLast = 0;
-  ablGameHooks.activateMech = [](int32_t partId) {
+  interfaceHooks.called = [](uint32_t address, int32_t partId, int32_t, int32_t, int32_t) {
+    if (address != 0x6d05a0) return;
     ++activations;
     activatedSum += partId;
     activatedLast = partId;

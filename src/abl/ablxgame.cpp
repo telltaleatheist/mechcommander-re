@@ -9,6 +9,7 @@
 #include <cstring>
 #include <vector>
 
+#include "iface/iface.h"
 #include "Lib/Heap.h"
 #include "Lib/aError.h"
 #include "Object/artlry.h"
@@ -162,9 +163,7 @@ int32_t teamEnemyCount(Team* team) { return team != nullptr ? team->lists.numLOS
 void teamScanBattlefield(Team* team) {
   if (team != nullptr) team->scanBattlefield();
 }
-void activateMech(int32_t partId) {
-  if (hooks.activateMech) hooks.activateMech(partId);
-}
+void activateMech(int32_t partId) { interfaceActivateMech(partId); }  // 0x6d05a0
 
 int32_t unitMovers(int32_t id) {
   if (id < 0x21) return groupMovers(0, id - 1);

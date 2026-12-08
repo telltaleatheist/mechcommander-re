@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "iface/iface.h"
 #include "Camera/viewwin.h"
 #include "Color/Color.h"
 #include "Engine/font.h"
@@ -64,7 +65,7 @@ struct World {
   aObject* screen = nullptr;
   Scenario* savedScenario = events.scenario;
   Team* savedHome = homeTeam;
-  void* savedInterface = events.theInterface;
+  InterfaceObject* savedInterface = events.theInterface;
   void* savedMPlayer = events.MPlayer;
   TacticalMap* savedMap = Terrain::terrainTacticalMap;
   MultiPlayer network;
@@ -541,8 +542,13 @@ TEST(mission_window_status_in_the_write_folder) {
   panel = new aObject;
   palette = new aObject;
   EXPECT(panel->init(0, 0, 8, 8, nullptr) == 0 && palette->init(0, 0, 8, 8, nullptr) == 0);
-  missionHooks.tacticalPanel = [] { return panel; };
-  missionHooks.paletteWindow = [] { return palette; };
+  static InterfaceObject windowsInterface;
+  alignas(TacticalMap) static unsigned char windowsMapStorage[sizeof(TacticalMap)];
+  TacticalMap& windowsMap = *::new (windowsMapStorage) TacticalMap;  // (never destroyed: its fields only)
+  windowsInterface.tacMap = &windowsMap;
+  windowsMap.object798 = palette;
+  InterfaceObject* const windowsSaved = events.theInterface;
+  events.theInterface = &windowsInterface;
   const std::string fit = inWriteFolder("windows.fit"), tmp = inWriteFolder("windows.tmp");
   std::remove(fit.c_str());
   palette->ShowGUIWindow(1);
@@ -551,7 +557,7 @@ TEST(mission_window_status_in_the_write_folder) {
   palette->ShowGUIWindow(0);
   w.mission.loadWindowStatus();
   EXPECT(palette->IsShowing() == 1);
-  EXPECT(panel->IsHidden() == 0);
+  EXPECT(windowsMap.IsHidden() == 0);
   palette->ShowGUIWindow(0);
   w.mission.saveWindowStatus();
   palette->ShowGUIWindow(1);
@@ -561,10 +567,17 @@ TEST(mission_window_status_in_the_write_folder) {
   palette->ShowGUIWindow(0);
   w.mission.loadWindowStatus();  // (no file: the palette window left as it is)
   EXPECT(palette->IsShowing() == 0);
+  events.theInterface = nullptr;  // (no interface: nothing saved or set; FIX (A), docs/fixes.md)
+  w.mission.saveWindowStatus();
+  w.mission.loadWindowStatus();
+  EXPECT(palette->IsShowing() == 0);
+  std::remove(fit.c_str());
   for (aObject* o : {panel, palette}) {
     o->destroy();
     delete o;
   }
+  windowsMap.object798 = nullptr;
+  events.theInterface = windowsSaved;
   mainHolder->destroy();
   delete mainHolder;
   mainHolder = savedHolder;

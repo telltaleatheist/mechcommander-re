@@ -1,5 +1,6 @@
 // The original's L:\mcx\Object\Elemntl.cpp (the type). docs/objects.md.
 #include "Object/elemntl.h"
+#include "iface/iface.h"
 #include "network/multplyr.h"
 
 #include <cmath>
@@ -43,7 +44,6 @@
 #include "mission/scenario.h"
 #include "sprite/lactor.h"
 
-ElementalHooks elementalHooks;
 
 float elmDamageOnImpact = 0.0f;
 const uint32_t weaponFXTable[32] = {455, 461, 462, 188, 467, 468, 0xffffffff, 458, 14,  190, 191,
@@ -912,7 +912,7 @@ int32_t Elemental::update() {
         status = 2;
         field8b8 = 0;
         std::memset(field798, 0, sizeof field798);
-        if (elementalHooks.removeMech) elementalHooks.removeMech(partId);
+        interfaceRemoveMech(partId);  // 0x6d05f0
         field8d0 = 1;
       }
     }
@@ -966,7 +966,7 @@ int32_t Elemental::handleWeaponHit(_WeaponShotInfo* shot, int32_t) {
       field8b8 = 0;
       std::memset(field798, 0, sizeof field798);
       status = 2;
-      if (elementalHooks.removeMech) elementalHooks.removeMech(partId);
+      interfaceRemoveMech(partId);  // 0x6d05f0
     } else {
       objectType->handleDestruction(this, nullptr);
     }
@@ -1021,7 +1021,7 @@ void Elemental::render() {
             status = 2;
             field8b8 = 0;
             std::memset(field798, 0, sizeof field798);
-            if (elementalHooks.removeMech) elementalHooks.removeMech(partId);
+            interfaceRemoveMech(partId);  // 0x6d05f0
             field8d0 = 1;
           }
         }

@@ -1,5 +1,6 @@
 // object\group: a group of movers (the original's L:\mcx\Object\group.cpp; only its memory so far). docs/teams.md.
 #include "Object/group.h"
+#include "iface/iface.h"
 #include "Object/gameobj.h"
 #include "Object/mover.h"
 #include "Object/warrior.h"
@@ -160,7 +161,7 @@ void moverGroupAddToGUI(MoverGroup* group, int32_t arg) {
     GameObject* mover = group->movers[i];
     if (mover == nullptr) continue;
     const int32_t awake = mover->getAwake();  // +0x128
-    if (groupHooks.interfaceAddMech) groupHooks.interfaceAddMech(mover->partId, group->id, awake, arg);  // 0x667a44
+    interfaceAddMech(mover->partId, group->id, awake, arg);  // 0x667a44
   }
 }
 

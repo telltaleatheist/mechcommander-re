@@ -10,6 +10,7 @@
 #include <cstring>
 #include <new>
 
+#include "iface/iface.h"
 #include "Lib/File.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
@@ -3510,7 +3511,7 @@ int32_t TacticalOrder::status(MechWarrior* pilot) {
                 static_cast<Mover*>(target)->pilot = ground->seatPilots[i];
                 ground->seatPilots[i] = nullptr;
                 target->setAwake(1);
-                if (ablGameHooks.activateMech) ablGameHooks.activateMech(target->partId);  // hooked: theInterface
+                interfaceActivateMech(target->partId);  // 0x6d05a0
                 done = 1;
                 break;
               }

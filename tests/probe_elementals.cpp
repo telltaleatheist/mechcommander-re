@@ -36,6 +36,7 @@
 #include "Vfx/canvas.h"
 #include "gui/events.h"
 #include "sprite/lactor.h"
+#include "iface/iface.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -139,7 +140,9 @@ PROBE void probe_el_fire_world(int32_t difficulty, const int32_t* skills, const 
 
 // The hooks: InterfaceObject::RemoveMech (43: the part id).
 PROBE void probe_el_hooks() {
-  elementalHooks.removeMech = [](int32_t partId) { log({43, uint32_t(partId)}); };
+  interfaceHooks.called = [](uint32_t address, int32_t partId, int32_t, int32_t, int32_t) {
+    if (address == 0x6d05f0) log({43, uint32_t(partId)});
+  };
   // ElementalType::handleDestruction (45: the type, the collidee, the collider; 1), unported; other types' as unset.
   objectTypeHooks.handleDestruction = [](ObjectType* type, GameObject* collidee, GameObject* collider) -> int32_t {
     if (dynamic_cast<ElementalType*>(type) == nullptr) return 0;
@@ -150,7 +153,7 @@ PROBE void probe_el_hooks() {
 PROBE void probe_el_zero_allocs(int32_t on) { heapZeroAllocations = on != 0; }
 
 PROBE void probe_el_unhook() {
-  elementalHooks = ElementalHooks{};
+  interfaceHooks.called = nullptr;
   objectTypeHooks.handleDestruction = nullptr;
 }
 PROBE int32_t probe_el_log(uint64_t* out, int32_t max) {

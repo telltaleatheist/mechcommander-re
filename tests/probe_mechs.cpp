@@ -39,6 +39,7 @@
 #include "sprite/gvactor.h"
 #include "sprite/mactor.h"
 #include "sprite/puactor.h"
+#include "iface/iface.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -635,7 +636,9 @@ PROBE void probe_bm_update_hooks(const uint32_t* pool, int32_t n) {
     bmLog.insert(bmLog.end(), {87, twinOf(jet), 0, 0});
     return 1;
   };
-  elementalHooks.removeMech = [](int32_t partId) { bmLog.insert(bmLog.end(), {88, uint32_t(partId), 0, 0}); };
+  interfaceHooks.called = [](uint32_t address, int32_t partId, int32_t, int32_t, int32_t) {
+    if (address == 0x6d05f0) bmLog.insert(bmLog.end(), {88, uint32_t(partId), 0, 0});
+  };
   destructionBefore = objectTypeHooks.handleDestruction;
   objectTypeHooks.handleDestruction = [](ObjectType*, GameObject* collidee, GameObject*) -> int32_t {
     bmLog.insert(bmLog.end(), {89, reinterpret_cast<uint64_t>(collidee), 0, 0});
@@ -655,7 +658,7 @@ PROBE void probe_bm_update_hooks(const uint32_t* pool, int32_t n) {
 }
 PROBE void probe_bm_update_unhook() {
   battleMechHooks.updateJet = nullptr;
-  elementalHooks.removeMech = nullptr;
+  interfaceHooks.called = nullptr;
   objectTypeHooks.handleDestruction = destructionBefore;
   objectTypeHooks.createInstance = updateCreateBefore;
   events.scenario = scenarioBefore;

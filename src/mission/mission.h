@@ -19,8 +19,6 @@ class UserHeap;
 class MissionResultsScreen;
 
 struct MissionResultsHooks {
-  aObject* (*mechIcon)(int32_t id) = nullptr;       // stands for InterfaceObject::GetMechIconFromID 0x6d34d0 (the class is not ported)
-  aPort* (*mechIconPort)(aObject* icon) = nullptr;  // reads FriendlyMechIcon +0x52c
   void* (*playerFromNumber)(int32_t number) = nullptr;     // stands for SessionManager::GetPlayerNumber 0x754f20 (the player's name at +4)
   void (*sound)(int32_t betty, uint32_t sample) = nullptr;  // FIX (A): docs/fixes.md (MissionResultsScreen): sees each sample played, for the tests
   void (*leaveSession)(void* multiPlayer) = nullptr;       // stands for MultiPlayer::leaveSession 0x00608fc0
@@ -109,11 +107,7 @@ struct MissionHooks {
   void (*lobbyFailedDialog)(void* log, const char* text) = nullptr;
   // stands for MissionLogisticsBridge::missionResultsStartingFitWriter 0x007111e0 (MC1-211)
   int32_t (*writeBridge)(char* name) = nullptr;
-  void (*interfaceStartScenario)() = nullptr;  // stands for InterfaceObject::StartScenario 0x006d01c0 (MC1-190)
-  void (*interfaceEndScenario)() = nullptr;  // stands for InterfaceObject::EndScenario 0x006d0320 (MC1-190)
-  aObject* (*tacticalPanel)() = nullptr;  // stands for theInterface 0x007ab1dc +0x9c (MC1-190)
-  aObject* (*paletteWindow)() = nullptr;  // stands for theInterface +0x9c, then its +0x798 (MC1-190)
-  void (*updateMouseState)() = nullptr;  // stands for UpdateMouseStateCallback 0x006c88a0 (MC1-190)
+  void (*updateMouseState)() = nullptr;  // stands for UpdateMouseStateCallback 0x006c88a0 (MC1-215)
   int32_t (*setupLobbyGame)(void* net) = nullptr;  // stands for MultiPlayer::setupLobbyGame 0x00605810 (MC1-171)
   // stands for MultiPlayer::destroy 0x00609400 and delete 0x00604e80 (MC1-171)
   void (*deleteMultiPlayer)(void* net) = nullptr;

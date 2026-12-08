@@ -39,8 +39,6 @@ struct MoverGroupHooks {
   void (*addToGUI)(MoverGroup* group, int32_t arg) = ::moverGroupAddToGUI;  // MoverGroup::addToGUI 0x00667a10
   // InterfaceObject::setPoint (0x006d3180) on theInterface: a part marked as its group's point, or not.
   void (*interfaceSetPoint)(int32_t partId, int32_t on) = nullptr;  // stands for InterfaceObject::setPoint 0x006d3180
-  // InterfaceObject::AddMech (0x006d0450): a part (its group's id, whether it is awake, the argument) in the lances.
-  void (*interfaceAddMech)(int32_t partId, int32_t groupId, int32_t awake, int32_t arg) = nullptr;  // stands for InterfaceObject::AddMech 0x006d0450
   // A mover's group (its +0x188) and its local mover id (+0x1d8, setLocalMoverId writes it).
   MoverGroup* (*moverGroup)(GameObject* mover) = ::moverOwnGroup;  // reads Mover +0x188
   void (*setLocalMoverId)(GameObject* mover, int32_t id) = ::setMoverLocalId;  // reads Mover +0x1d8 (set)

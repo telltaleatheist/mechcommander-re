@@ -29,7 +29,7 @@ struct World {
   UserHeap* savedHeap = guiHeap;
   aSystem* savedApp = application;
   aSystem* madeApp = nullptr;
-  void* savedInterface = events.theInterface;
+  InterfaceObject* savedInterface = events.theInterface;
   SoundSystem* savedSound = soundSystem;
   World() {
     guiHeap = new UserHeap;

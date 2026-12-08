@@ -33,6 +33,7 @@
 #include "Smacker/smacker.h"
 #include "Vfx/vfx.h"
 #include "Vfx/vfx3d.h"
+#include "iface/iface.h"
 #include "gui/afont.h"
 #include "gui/aport.h"
 #include "gui/asystem.h"
@@ -731,7 +732,7 @@ void Mission::StartScenario(char* name) {
   const int32_t result = events.scenario->init(shell.globalGameSegment == 0 ? const_cast<char*>("bridge") : name,
                                                nullptr);
   if (result != 0) Fatal(uint32_t(result), " Couldnt init scenario ", nullptr);
-  if (missionHooks.interfaceStartScenario) missionHooks.interfaceStartScenario();  // 0x6d01c0
+  interfaceStartScenario();  // 0x6d01c0
   loadWindowStatus();
   StartingResourcePoints = ResourcePoints;
   events.scenarioResult = 0;
@@ -770,7 +771,7 @@ void Mission::EndScenario() {
   application->removeCallback(scenarioCallback);
   freeCallback(scenarioCallback);
   scenarioCallback = nullptr;
-  if (missionHooks.interfaceEndScenario) missionHooks.interfaceEndScenario();  // 0x6d0320
+  interfaceEndScenario();  // 0x6d0320
   somethingOnFire = 0;
   if (soundSystem != nullptr) soundSystem->purgeSoundSystem();
   events.scenario->getResourcePoints();
@@ -846,6 +847,16 @@ void Mission::EndScenario() {
   if (missionHooks.showLogScreen) missionHooks.showLogScreen(log, 1, 0);
 }
 
+namespace {
+// theInterface +0x9c, and its +0x798. FIX (A): docs/fixes.md (Mission::saveWindowStatus): none with no interface
+// or map (the original reads through address 0).
+aObject* tacticalPanel() { return events.theInterface != nullptr ? events.theInterface->tacMap : nullptr; }
+aObject* paletteWindow() {
+  TacticalMap* map = events.theInterface != nullptr ? events.theInterface->tacMap : nullptr;
+  return map != nullptr ? map->object798 : nullptr;
+}
+}  // namespace
+
 // MCX.EXE 2.99.7.2601 @ 0x0072c170 ?saveWindowStatus@Mission@@QAEXXZ (Mission::saveWindowStatus)
 void Mission::saveWindowStatus() {
   FitIniFile f;
@@ -855,9 +866,9 @@ void Mission::saveWindowStatus() {
   f.writeBlock("Info");
   if (mainHolder->GetPane(0) != nullptr && mainHolder->GetPane(0)->GetCamera() != nullptr)  // +0x150, +0x100
     f.writeIdBoolean("MainZoomed", mainHolder->GetPane(0)->GetCamera()->cameraScale != 100);  // +0xe0
-  aObject* panel = missionHooks.tacticalPanel ? missionHooks.tacticalPanel() : nullptr;
+  aObject* panel = tacticalPanel();
   f.writeIdBoolean("TacHidden", panel ? panel->IsHidden() : 0);  // +0x10c
-  aObject* palette = missionHooks.paletteWindow ? missionHooks.paletteWindow() : nullptr;
+  aObject* palette = paletteWindow();
   f.writeIdBoolean("ShowPalette", palette ? palette->IsShowing() : 0);  // +0x104
   f.close();
   std::remove(saved.c_str());
@@ -868,7 +879,7 @@ void Mission::saveWindowStatus() {
 void Mission::loadWindowStatus() {
   FitIniFile f;
   mainHolder->SetTiled(0);  // +0x134
-  aObject* panel = missionHooks.tacticalPanel ? missionHooks.tacticalPanel() : nullptr;
+  aObject* panel = tacticalPanel();
   if (panel) panel->ShowGUIWindow(1);  // +0xfc
   mainHolder->ZoomActivePane();
   if (panel) panel->HideMe(0);  // +0x108
@@ -876,7 +887,7 @@ void Mission::loadWindowStatus() {
   if (f.seekBlock("Info") == 0) {
     int32_t show = 0;  // ebp-0x4
     if (f.readIdBoolean("ShowPalette", show) != 0) show = 1;
-    aObject* palette = missionHooks.paletteWindow ? missionHooks.paletteWindow() : nullptr;
+    aObject* palette = paletteWindow();
     if (palette) palette->ShowGUIWindow(show);  // +0xfc
   }
   f.close();
@@ -908,7 +919,7 @@ void playBetty(uint32_t sample) {  // 0x73a5d0
 // theInterface +0xae: the screen's scroll rate (read as a signed word).
 int32_t interfaceScrollRate() {
   if (events.theInterface == nullptr) return 0;  // FIX (A): docs/fixes.md (MissionResultsScreen).
-  return *reinterpret_cast<const int16_t*>(static_cast<const char*>(events.theInterface) + 0xae);
+  return events.theInterface->scrollStart;  // +0xae
 }
 }
 
@@ -1381,9 +1392,9 @@ void MissionResultsScreen::drawPilots() {
       }
       barY += 9;
     }
-    aObject* const icon = missionResultsHooks.mechIcon && pilot->vehicle ? missionResultsHooks.mechIcon(pilot->vehicle->partId) : nullptr;
+    FriendlyMechIcon* const icon = pilot->vehicle ? interfaceMechIcon(pilot->vehicle->partId) : nullptr;  // 0x6d34d0
     if (icon != nullptr) {  // 0x72dd91
-      aPort* const iconPort = missionResultsHooks.mechIconPort(icon);
+      aPort* const iconPort = icon->picture;  // +0x52c
       if (status == 3) iconPort->init(pilot->picture);  // 0x60c6e0
       icon->draw();  // +0x40
       PANE* const f = icon->port()->frame();
@@ -1455,9 +1466,9 @@ void MissionResultsScreen::drawMPPilots(int32_t team) {
       VFX_line_draw(port()->frame(), x + 99, barY + 1, stop, barY + 1, 0, 0xe4);
       barY += 9;
     }
-    aObject* const icon = missionResultsHooks.mechIcon && vehicle ? missionResultsHooks.mechIcon(vehicle->partId) : nullptr;
+    FriendlyMechIcon* const icon = vehicle ? interfaceMechIcon(vehicle->partId) : nullptr;  // 0x6d34d0
     if (icon != nullptr) {  // 0x72e5ba
-      aPort* const iconPort = missionResultsHooks.mechIconPort(icon);
+      aPort* const iconPort = icon->picture;  // +0x52c
       const int32_t status = pilot->field34;
       if (status == 3) {
         if (team == 0) icon->draw();  // +0x40
@@ -1715,10 +1726,9 @@ int32_t MissionResultsScreen::activate() {
       aFont::writeString(guiFonts.medWhiteFont, port()->frame(), 0x70, 0x4d, reinterpret_cast<uint8_t*>(line), -1);
       std::snprintf(line, sizeof line, "%i", pilots[0].rank);
       aFont::writeString(guiFonts.medWhiteFont, port()->frame(), 0xca, 0x4d, reinterpret_cast<uint8_t*>(line), -1);
-      aObject* const icon =
-          missionResultsHooks.mechIcon && top->vehicle ? missionResultsHooks.mechIcon(top->vehicle->partId) : nullptr;
+      FriendlyMechIcon* const icon = top->vehicle ? interfaceMechIcon(top->vehicle->partId) : nullptr;  // 0x6d34d0
       if (icon != nullptr) {  // 0x72f2e1
-        aPort* const iconPort = missionResultsHooks.mechIconPort(icon);
+        aPort* const iconPort = icon->picture;  // +0x52c
         const int32_t status = top->field34;
         if (status == 3) iconPort->init(top->picture);
         icon->draw();

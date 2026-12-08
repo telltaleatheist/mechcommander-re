@@ -33,6 +33,7 @@
 #include "gui/events.h"
 #include "main.h"
 #include "mission/scenario.h"
+#include "iface/iface.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -612,8 +613,8 @@ PROBE void probe_mo_hooks() {
   };
   contactHooks.slotMasterId = [](GameObject* o, uint8_t s) { return static_cast<Mover*>(o)->inventory[s].masterId; };
   groupHooks.interfaceSetPoint = [](int32_t partId, int32_t on) { log({71, uint32_t(partId), uint32_t(on)}); };
-  groupHooks.interfaceAddMech = [](int32_t partId, int32_t groupId, int32_t awake, int32_t arg) {
-    log({72, uint32_t(partId), uint32_t(groupId), uint32_t(awake), uint32_t(arg)});
+  interfaceHooks.called = [](uint32_t address, int32_t partId, int32_t groupId, int32_t awake, int32_t arg) {
+    if (address == 0x6d0450) log({72, uint32_t(partId), uint32_t(groupId), uint32_t(awake), uint32_t(arg)});
   };
   ablGameHooks.addSalvage = [](GameObject* o) -> int32_t {
     log({37, w(o)});
@@ -628,7 +629,7 @@ PROBE void probe_mo_hooks() {
 PROBE void probe_mo_real_radio() { warriorHooks.addRadioChunk = ::vehicleAddRadioChunk; }
 PROBE void probe_mo_unhook() {
   groupHooks.interfaceSetPoint = nullptr;
-  groupHooks.interfaceAddMech = nullptr;
+  interfaceHooks.called = nullptr;
   ablGameHooks.addSalvage = nullptr;
   ablGameHooks.removeSalvage = nullptr;
 }

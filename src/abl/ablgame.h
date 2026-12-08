@@ -115,8 +115,6 @@ struct AblGameHooks {
   int32_t (*removeSalvage)(GameObject* object, int32_t arg) = terrainRemoveSalvage;  // stands for TacticalMap::RemoveSalvage 0x00745be0
 
   // ---- The interface (InterfaceObject, theInterface 0x007ab1dc).
-  // ActivateMech (0x006d05a0): a mover woken or put to sleep, by part id.
-  void (*activateMech)(int32_t partId) = nullptr;
   // CallStrike (0x006d2990): a strike at a position or an object.
   void (*callStrike)(int32_t strikeType, vector_3d* position, GameObject* target, int32_t arg4, int32_t arg5,
                      float arg6) = nullptr;

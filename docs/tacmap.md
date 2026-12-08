@@ -13,8 +13,8 @@ callbacks `TMCUp` `0x73edf0`, `TMCLeft` `0x73eed0`, `TMCDown` `0x73efb0`, `TMCRi
 and `scrollTacticalMap`; callers use the map's own calls.
 
 Still stood in for: `ArtilleryButton` and `ToolPalButton` (MC1-206: their fields the map reads), `draw`
-(`tacticalMapHooks.draw`, MC1-210), `init` (`terrainHooks.tacticalMapInit`, MC1-207) and the interface object, whose
-step (+0xac) and edge wait (+0xae) words are read by offset.
+(`tacticalMapHooks.draw`, MC1-210), `init` (`terrainHooks.tacticalMapInit`, MC1-207). The interface object's step
+(`tacScrollSpeed`) and edge wait (`scrollStart`) are its fields since MC1-190 (`docs/iface.md`).
 
 Tests: `tests/differential/test_tacmap.py` (the original against the port over two maps: results, fields, button words,
 the virtual calls each child sees, timers and samples), `tests/test_tacmap_bounds.cpp` (the guards in `docs/fixes.md`).

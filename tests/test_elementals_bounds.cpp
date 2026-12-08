@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "iface/iface.h"
 #include "netplayer.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
@@ -50,7 +51,7 @@ struct World {
   int32_t savedClanAms = MasterClanAntiMissileSystemID, savedIsAms = MasterInnerSphereAntiMissileSystemID;
   int32_t savedNumMovers = Mover::numMovers;
   SortList* savedSortList = Mover::sortList;
-  ElementalHooks savedHooks = elementalHooks;
+  InterfaceHooks savedHooks = interfaceHooks;
   ObjectTypeHooks savedTypeHooks = objectTypeHooks;
   AssertHooks savedAsserts = assertHooks;
   std::string dir;
@@ -84,7 +85,7 @@ struct World {
     MasterClanAntiMissileSystemID = 0x30, MasterInnerSphereAntiMissileSystemID = 0x31;
     for (int32_t id : {0x30, 0x31}) MasterComponentList[id].form = COMPONENT_FORM_WEAPON_BALLISTIC;
     Mover::numMovers = 1, Mover::sortList = nullptr;
-    elementalHooks = ElementalHooks{}, objectTypeHooks = ObjectTypeHooks{};
+    interfaceHooks = InterfaceHooks{}, objectTypeHooks = ObjectTypeHooks{};
   }
   ~World() {
     objectCache = savedCache, systemHeap = savedSystem;
@@ -93,7 +94,7 @@ struct World {
     MasterComponentList = savedComponents, NumMasterComponents = savedNumComponents;
     MasterClanAntiMissileSystemID = savedClanAms, MasterInnerSphereAntiMissileSystemID = savedIsAms;
     Mover::numMovers = savedNumMovers, Mover::sortList = savedSortList;
-    elementalHooks = savedHooks, objectTypeHooks = savedTypeHooks;
+    interfaceHooks = savedHooks, objectTypeHooks = savedTypeHooks;
     assertHooks = savedAsserts;
     cache.destroy();
     sys.destroy();

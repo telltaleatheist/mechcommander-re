@@ -31,12 +31,6 @@ class ElementalType : public ObjectType {
   int32_t handleDestruction(GameObject* collidee, GameObject* collider) override;
 };
 
-struct ElementalHooks {
-  // InterfaceObject::RemoveMech (0x006d05f0): the interface lets a dead marine go (its part id).
-  void (*removeMech)(int32_t partId) = nullptr;
-};
-extern ElementalHooks elementalHooks;
-
 // ---- Elemental: 0x8d8 bytes, vtable 0x0077d424. MC1-109 ports its making, its inits and the
 // virtual functions a building's marines need; its movement is MC1-110's, its drawing and firing MC1-111's.
 class Elemental : public Mover {
