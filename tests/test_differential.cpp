@@ -179,3 +179,5 @@ TEST(diff_scninit_world) { EXPECT(run_script("test_scninit_world.py")); }
 TEST(diff_scninit_world_all) { EXPECT(run_script("test_scninit_world.py", "--all")); }
 TEST(diff_scninit_script) { EXPECT(run_script("test_scninit_script.py")); }
 TEST(diff_scninit_script_all) { EXPECT(run_script("test_scninit_script.py", "--all")); }
+TEST(diff_scninit_parts) { EXPECT(run_script("test_scninit_parts.py")); }
+TEST(diff_scninit_parts_all) { EXPECT(run_script("test_scninit_parts.py", "--all")); }

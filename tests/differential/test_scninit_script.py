@@ -139,6 +139,9 @@ class Script(sw.World):
         if eip == RETURN:
             self.check(f'{self.what}: section E: init\'s result', hex(o.uc.reg_read(UC_X86_REG_EAX)),
                        hex(result & 0xffffffff))
+        self.after_e(eip)
+
+    def after_e(self, eip):
         self.compare_script(f'{self.what}: section E')
         raise sw.Done()
 

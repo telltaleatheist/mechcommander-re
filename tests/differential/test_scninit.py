@@ -314,7 +314,7 @@ class Init(Parts):
         if len(port) != len(self.reports):
             raise Fail(f'{what}: reports: original {self.reports}, port {port}')
         for (kind, code, m1, m2), report in zip(self.reports, port):
-            line = f'{code:08X} - {m1}' + (m2 or '')
+            line = f'{code:08X} - {m1}' + (m2 or '') if m1 is not None or m2 is not None else f'Fatal Error: {code:08X} '
             if line not in report:
                 raise Fail(f'{what}: report: original {kind} {line!r}, port {report!r}')
         self.check(f'{what}: UpdateDisplay', self.displays, self.expected_displays(section))

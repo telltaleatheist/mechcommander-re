@@ -1711,3 +1711,11 @@ of the third kind and no commander (-1) crashes the original.
   e3_0203, mise303), mis0801 and the multiplayer map mp0304. Their scripts need files that aren't loaded or aren't on
   the disc, and the game stops with a script error.
 - A pilot that a mission's file lists without a brain or a profile takes the one of the pilot listed before.
+- Two vehicles were meant to carry pilots: the HBAPC (4 seats) and the Light Transport (2). Their files write the
+  seat count in a form the game doesn't read, so every vehicle has no seats, and no mission on the disc puts a
+  pilot aboard one anyway.
+- Only two missions have a train (mis0205 and mis0401), and a train must start on a diagonal (45, -45, 135 or -135
+  degrees) or the game stops. Its starting speed is its engine's, cut to the train's top speed.
+- Elementals can ride in an Elemental Carrier from the start of a mission, but only the test mission testmis1 sets
+  one up, and that mission doesn't load in the game. Nor does e3_0101a, a trade-show demo mission: two of its units
+  are object types that aren't on the disc.

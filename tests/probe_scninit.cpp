@@ -35,6 +35,7 @@
 #include "Object/objwtch.h"
 #include "Object/smokmgr.h"
 #include "Object/team.h"
+#include "Object/train.h"
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
@@ -170,8 +171,10 @@ PROBE void probe_si_run(uint32_t ablAddress, int32_t section) {
   } else if (section == 3) {
     swResult = siScenario->initWorldSystems(*siState);
     if (swResult == 0) siScenario->initTerrain(nullptr);
-  } else {
+  } else if (section == 4) {
     seResult = siScenario->initScript(*siState);
+  } else {
+    siScenario->initParts();
   }
   soundSystem = sound, application = app, useSound = useBefore, shell.inMouseCritSec = critBefore;
 }
@@ -503,3 +506,30 @@ PROBE void probe_se_fields(uint32_t* out, char* script) {
   std::memcpy(script, s->scenarioScript, 0x50);
 }
 PROBE MechWarrior* probe_se_warrior(int32_t i) { return siScenario->warriors[i]; }
+
+// ---- Section F (MC1-198).
+PROBE int32_t probe_sf_count() { return siScenario->numParts; }
+// Part i's bytes as the original's 0x58 (its object's pointer left 0), and its object.
+PROBE GameObject* probe_sf_part(int32_t i, uint8_t* image) {
+  std::memset(image, 0, 0x58);
+  if (siScenario->parts == nullptr) return nullptr;
+  const ScenarioPart& p = siScenario->parts[i];
+  auto put = [image](int off, const void* v, size_t n) { std::memcpy(image + off, v, n); };
+  put(0x04, &p.objectNumber, 4), put(0x08, &p.paintScheme, 4), put(0x0c, &p.awake, 4), put(0x10, &p.onMap, 4);
+  put(0x14, &p.destroyed, 4), put(0x18, &p.x, 4), put(0x1c, &p.y, 4), put(0x20, &p.z, 4), put(0x24, &p.velocity, 4);
+  put(0x28, &p.rotation, 4), put(0x2c, &p.gesture, 4), put(0x30, &p.alignment, 1), put(0x31, &p.team, 1);
+  put(0x32, p.pad32, 2), put(0x34, &p.commanderId, 4), put(0x38, &p.field38, 4), put(0x3c, &p.controlType, 4);
+  put(0x40, &p.controlData, 4), put(0x44, p.profile, 12), put(0x50, &p.warriorIndex, 4), put(0x54, &p.unitNumber, 4);
+  return p.object;
+}
+PROBE int32_t probe_sf_class(const GameObject* o) { return o != nullptr ? o->objectClass : -1; }
+// The table's block (systemHeap's address), InfluenceRadius and InfluenceTime's bits, trainManager made.
+PROBE void probe_sf_globals(uint32_t* out) {
+  out[0] = siScenario->parts != nullptr ? heapObjectAddress(systemHeap, siScenario->parts) : 0;
+  std::memcpy(out + 1, &InfluenceRadius, 4), std::memcpy(out + 2, &InfluenceTime, 4);
+  out[3] = trainManager != nullptr;
+}
+// A port pointer's original address (the block of an object beside its block, or a heap's address); 1: neither.
+PROBE uint32_t probe_sf_mapped(const void* p) { return swMapped(p); }
+// The sides' teams (clanTeam, alliedTeam, innerSphereTeam).
+PROBE void probe_sf_teams(Team** out) { out[0] = clanTeam, out[1] = alliedTeam, out[2] = innerSphereTeam; }

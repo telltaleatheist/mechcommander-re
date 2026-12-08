@@ -32,6 +32,7 @@
 #include "Object/gvehicl.h"
 #include "Object/mech.h"
 #include "Object/mover.h"
+#include "Object/train.h"
 #include "Object/object.h"
 #include "Object/objque.h"
 #include "Object/objtype.h"
@@ -1003,4 +1004,102 @@ TEST(scninit_script_no_warriors) {
   runScript(worldDir("script_no_params", fit));
   EXPECT(reported(" Could not open Brain Parameter File ") && script.result == 0 && script.pilots[2].brain);
   EXPECT(script.captureChance == 2);
+}
+
+namespace {
+// A mission for F: D's (worldFit), then these blocks.
+std::string partsFit(const std::string& more) {
+  std::string text = worldFit();
+  text.resize(text.size() - std::strlen("FITend\r\n"));
+  return text + more + "FITend\r\n";
+}
+
+std::string partBlock(int32_t i, const std::string& more) {
+  return "[Part" + std::to_string(i) +
+         "]\r\nul ObjectNumber = 5\r\nul ControlType = 2\r\nul ControlDataType = 1\r\nst ObjectProfile = \"NONE\"\r\n"
+         "ul Pilot = 1\r\nf PositionX = 10\r\nf PositionY = 20\r\nf PositionZ = -1\r\nf Rotation = 45\r\n"
+         "ul Gesture = 2\r\nf Velocity = 3\r\nl Active = 1\r\nl Exists = 1\r\nc MyIcon = 4\r\n" + more;
+}
+
+// What F made.
+struct PartsRun {
+  int32_t numParts;
+  bool table, manager;
+  int32_t trains;
+  float influenceRadius;
+  ScenarioPart part[4];
+  bool objects;
+};
+PartsRun partsRun;
+
+// F on a mission folder (an empty object file: no object can be made, each part's createPartObject a Fatal answered
+// ignore); what it made noted, then let go as Scenario::destroy does (0x00736a50).
+void runParts(const std::string& dir) {
+  partsRun = {};
+  runWorld(dir, nullptr, [](Scenario* s, ScenarioInitState&) {
+    s->initParts();
+    partsRun.numParts = s->numParts, partsRun.table = s->parts != nullptr, partsRun.manager = trainManager != nullptr;
+    partsRun.trains = trainManager != nullptr ? trainManager->count : 0;
+    partsRun.influenceRadius = InfluenceRadius;
+    for (int32_t i = 0; i < 4 && s->parts != nullptr && i <= s->numParts; i++) {
+      partsRun.part[i] = s->parts[i];
+      partsRun.objects |= s->parts[i].object != nullptr;
+    }
+    if (trainManager != nullptr) {
+      trainManager->destroy();
+      delete trainManager;
+      trainManager = nullptr;
+    }
+    if (s->parts != nullptr) heapObjectDelete(systemHeap, s->parts);
+    s->parts = nullptr;
+  });
+}
+}  // namespace
+
+// Parts whose objects can't be made, named by the trains, carriers and buses, and part numbers past the table: each
+// Asserted and skipped (the original reads the class through 0 or past the table: docs/scenario.md); the parts'
+// keys read (TeamId 0 and 2 the player's, 1 the Clans', 7 the Fatal; CommanderId as an l line; PaintScheme and
+// Captureable there and not).
+TEST(scninit_parts_no_objects) {
+  Saved saved;
+  const std::string more =
+      "[Parts]\r\nul NumParts = 3\r\n" + partBlock(1, "c TeamID = 2\r\nc CommanderID = 0\r\nl PaintScheme = 3\r\n") +
+      partBlock(2, "c TeamID = 1\r\nl CommanderID = 1\r\nb Captureable = TRUE\r\n") +
+      partBlock(3, "c TeamID = 7\r\nc CommanderID = 2\r\n") +
+      "[Trains]\r\nl NumTrains = 2\r\n[Train0]\r\nl NumCars = 2\r\nl Car0 = 1\r\nl Car1 = 99\r\n"
+      "[Train1]\r\nl NumCars = 0\r\n"
+      "[Elemental Carriers]\r\nl Carriers = 2\r\n[ECarrier0]\r\nl Carrier = 2\r\nl Elemental0 = 3\r\nl Elemental1 = 99\r\n"
+      "[ECarrier1]\r\nl Carrier = 99\r\nl Elemental0 = 1\r\n"
+      "[BusBlock]\r\nl Buses = 2\r\n[Bus0]\r\nl Bus = 3\r\nl Passenger0 = 1\r\n[Bus1]\r\nl Bus = 99\r\n";
+  runParts(worldDir("parts_no_objects", partsFit(more)));
+  EXPECT(partsRun.table && partsRun.numParts == 3 && !partsRun.objects && partsRun.influenceRadius == -1.0f);
+  EXPECT(partsRun.manager && partsRun.trains == 2);
+  const ScenarioPart* p = partsRun.part;
+  EXPECT(p[1].objectNumber == 5 && p[1].team == 2 && p[1].alignment == 1 && p[1].commanderId == 0);
+  EXPECT(p[1].paintScheme == 3 && p[1].unitNumber == 0 && p[1].velocity == 3.0f && p[1].field38 == 4);
+  EXPECT(p[2].team == 1 && p[2].alignment == -1 && p[2].commanderId == 1 && p[2].paintScheme == -1);
+  EXPECT(p[2].unitNumber == 1 && p[3].team == 7 && p[3].commanderId == 2);
+  EXPECT(std::strcmp(p[1].profile, "NONE") == 0 && p[1].warriorIndex == 1 && p[1].awake == 1 && p[1].onMap == 1);
+  for (const char* text : {"Couldnt create object number 5", " Bad TeamId for Part ", "Illegal part number for train car",
+                           " Need at least one car in train...", "Illegal carrier object", "Illegal elemental object",
+                           "Illegal part number for elemental carrier", "Illegal bus object"})
+    EXPECT(reported(text));
+  EXPECT(!reported(" Could not find CommanderId in PartNumber Block ") && !reported("Illegal passenger"));
+}
+
+// No parts (NumParts 0, or no [Parts] block): no table, and the trains, carriers and buses that name parts find no
+// objects.
+TEST(scninit_parts_none) {
+  Saved saved;
+  for (int32_t k = 0; k < 2; k++) {
+    reports.clear();
+    const std::string more = std::string(k == 0 ? "[Parts]\r\nul NumParts = 0\r\n" : "") +
+                             "[Trains]\r\nl NumTrains = 1\r\n[Train0]\r\nl NumCars = 1\r\nl Car0 = 0\r\n"
+                             "[Elemental Carriers]\r\nl Carriers = 1\r\n[ECarrier0]\r\nl Carrier = 0\r\nl Elemental0 = 0\r\n"
+                             "[BusBlock]\r\nl Buses = 1\r\n[Bus0]\r\nl Bus = 0\r\nl Passenger0 = 0\r\n";
+    runParts(worldDir("parts_none", partsFit(more)));
+    EXPECT(!partsRun.table && partsRun.numParts == 0 && partsRun.manager && partsRun.trains == 1);
+    EXPECT(reported(" Could not find Parts Block ") == (k == 1) && reported("Illegal carrier object"));
+    EXPECT(reported("Illegal bus object") && !reported("Couldnt create object number"));
+  }
 }

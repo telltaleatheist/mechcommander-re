@@ -63,7 +63,7 @@ PROBE void probe_sp_set_part(int32_t i, const uint8_t* image) {
   p.objectNumber = get32(image, 4), p.paintScheme = get32(image, 8), p.awake = get32(image, 0xc);
   p.onMap = get32(image, 0x10), p.destroyed = get32(image, 0x14);
   std::memcpy(&p.x, image + 0x18, 12);
-  p.field24 = get32(image, 0x24);
+  std::memcpy(&p.velocity, image + 0x24, 4);
   std::memcpy(&p.rotation, image + 0x28, 4);
   p.gesture = get32(image, 0x2c);
   p.alignment = int8_t(image[0x30]), p.team = int8_t(image[0x31]);
@@ -78,7 +78,7 @@ PROBE GameObject* probe_sp_get_part(int32_t i, uint8_t* image) {
   put32(image, 4, p.objectNumber), put32(image, 8, p.paintScheme), put32(image, 0xc, p.awake);
   put32(image, 0x10, p.onMap), put32(image, 0x14, p.destroyed);
   std::memcpy(image + 0x18, &p.x, 12);
-  put32(image, 0x24, p.field24);
+  std::memcpy(image + 0x24, &p.velocity, 4);
   std::memcpy(image + 0x28, &p.rotation, 4);
   put32(image, 0x2c, p.gesture);
   image[0x30] = uint8_t(p.alignment), image[0x31] = uint8_t(p.team);

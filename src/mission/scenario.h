@@ -41,7 +41,7 @@ struct ScenarioPart {
   int32_t onMap;        // +0x10 0: held back on scenarioObjectList
   int32_t destroyed;    // +0x14 not 0: createPartObject does nothing
   float x, y, z;        // +0x18
-  int32_t field24;      // +0x24
+  float velocity;       // +0x24 a train's first car's: the train's speed
   float rotation;       // +0x28 degrees about the vertical
   int32_t gesture;      // +0x2c
   int8_t alignment;     // +0x30 -1 the Clans
@@ -106,6 +106,8 @@ extern int32_t endingScenario;        // 0x0080944c
 extern uint8_t* waypointMarkers;      // 0x00809440
 extern char missionPath[80];          // 0x0079433c system.cfg's missionPath ("data\missions\")
 extern char missionAppName[0x400];     // 0x00808fe0
+extern float InfluenceRadius;           // 0x007a1c30
+extern float InfluenceTime;             // 0x00809414
 
 class FitIniFile;
 // Scenario::init's locals the sections share: the GameSys.fit name (-0x74) and the open file (-0x9e0).
@@ -183,6 +185,8 @@ class Scenario {
   void initTerrain(const char* terrainName);
   // Scenario::init 0x007335eb..0x007345a7
   int32_t initScript(ScenarioInitState& state);
+  // Scenario::init 0x007345a7..0x00735822
+  void initParts();
   // MCX.EXE 2.99.7.2601 @ 0x0072fa10 ?update@Scenario@@QAEJXZ (Scenario::update)
   int32_t update();
   // MCX.EXE 2.99.7.2601 @ 0x0072fc30 ?render@Scenario@@QAEJPAVaObject@@@Z (Scenario::render)

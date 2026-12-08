@@ -1,5 +1,6 @@
 // Scenario::init (0x0072ff50..0x007367ae), the original's L:\mcx\mission\Scenario.cpp, in sections (docs/scenario.md,
 // "Loading a mission").
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -32,6 +33,7 @@
 #include "Object/objtype.h"
 #include "Object/smokmgr.h"
 #include "Object/team.h"
+#include "Object/train.h"
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
@@ -40,6 +42,7 @@
 #include "Vfx/sprites.h"
 #include "abl/ablgen.h"
 #include "ai/move.h"
+#include "crt/ftol.h"
 #include "crt/splitpath.h"
 #include "crt/x87.h"
 #include "gui/asystem.h"
@@ -53,6 +56,8 @@
 
 char missionPath[80] = "data\\missions\\";
 char missionAppName[0x400];  // 0x00808fe0
+float InfluenceRadius = -1.0f;  // 0x007a1c30
+float InfluenceTime = 0.0f;     // 0x00809414
 
 // MCX.EXE 2.99.7.2601 @ 0x0072ff50 ?init@Scenario@@QAEJPAD0@Z (Scenario::init)
 int32_t Scenario::init(char* missionName, char* terrainName) {
@@ -63,6 +68,7 @@ int32_t Scenario::init(char* missionName, char* terrainName) {
   if (const int32_t result = initWorldSystems(state); result != 0) return result;
   initTerrain(terrainName);
   if (const int32_t result = initScript(state); result != 0) return result;
+  initParts();
   return 0;
 }
 
@@ -744,4 +750,205 @@ int32_t Scenario::initScript(ScenarioInitState& state) {
     }
   }
   return 0;
+}
+
+// Scenario::init 0x007345a7..0x00735822
+void Scenario::initParts() {
+  FitIniFile* const f = scenarioFile;
+  int32_t result = f->seekBlock("Parts");
+  Assert(result == 0, uint32_t(result), " Could not find Parts Block ");
+  result = f->readIdULong("NumParts", reinterpret_cast<uint32_t&>(numParts));
+  Assert(result == 0, uint32_t(result), " Could not find NumParts in Parts Block ");
+  for (int32_t i = 0; i < 0xe00; i++) MoverRoster[i] = nullptr;
+  if (numParts != 0) {
+    const uint32_t count = uint32_t(numParts) + 1;
+    // FIX (A): docs/fixes.md (Scenario::initParts).
+    parts = static_cast<ScenarioPart*>(heapObjectNew(systemHeap, size_t(count) * sizeof(ScenarioPart), count * 0x58));
+    Assert(parts != nullptr, 0, " no RAM for Parts ");
+    if (parts != nullptr) std::memset(static_cast<void*>(parts), 0, size_t(count) * sizeof(ScenarioPart));
+    for (int32_t i = 1; parts != nullptr && i < numParts + 1; i++) {  // FIX (A): docs/fixes.md (Scenario::initParts).
+      UpdateDisplay(0, 1, 30, 1, crt_ftol(double(i) / double(numParts) * double(10.0f) + double(80.0f)));
+      char block[0x10];  // ebp-0x1080
+      std::snprintf(block, sizeof block, "Part%d", i);
+      result = f->seekBlock(block);
+      Assert(result == 0, uint32_t(result), " Could not find PartNumber Block ");
+      ScenarioPart& part = parts[i];
+      result = f->readIdULong("ObjectNumber", reinterpret_cast<uint32_t&>(part.objectNumber));
+      Assert(result == 0, uint32_t(result), " Could not find ObjectNumber in PartNumber Block ");
+      result = f->readIdULong("ControlType", reinterpret_cast<uint32_t&>(part.controlType));
+      Assert(result == 0, uint32_t(result), " Could not find ControlType in PartNumber Block ");
+      result = f->readIdULong("ControlDataType", reinterpret_cast<uint32_t&>(part.controlData));
+      Assert(result == 0, uint32_t(result), " Could not find ControlDataType in PartNumber Block ");
+      result = f->readIdString("ObjectProfile", part.profile, 9);
+      Assert(result == 0, uint32_t(result), " Could not find ObjectProfile in PartNumber Block ");
+      result = f->readIdULong("Pilot", reinterpret_cast<uint32_t&>(part.warriorIndex));
+      Assert(result == 0, uint32_t(result), " Could not find Pilot in PartNumber Block ");
+      result = f->readIdFloat("PositionX", part.x);
+      Assert(result == 0, uint32_t(result), " Could not find PositionX in PartNumber Block ");
+      result = f->readIdFloat("PositionY", part.y);
+      Assert(result == 0, uint32_t(result), " Could not find PositionY in PartNumber Block ");
+      result = f->readIdFloat("PositionZ", part.z);
+      Assert(result == 0, uint32_t(result), " Could not find PositionZ in PartNumber Block ");
+      result = f->readIdFloat("Rotation", part.rotation);
+      Assert(result == 0, uint32_t(result), " Could not find Rotation in PartNumber Block ");
+      result = f->readIdChar("TeamId", reinterpret_cast<char&>(part.team));
+      Assert(result == 0, uint32_t(result), " Could not find TeamId in PartNumber Block ");
+      switch (part.team) {
+        case 0:
+        case 2:
+          part.alignment = 1;
+          break;
+        case 1:
+          part.alignment = -1;
+          break;
+        default:
+          Fatal(0, " Bad TeamId for Part ", nullptr);
+      }
+      char commander = 0;  // ebp-0x1074
+      result = f->readIdChar("CommanderId", commander);
+      if (result != 0) {
+        result = f->readIdLong("CommanderId", part.commanderId);
+        Assert(result == 0, uint32_t(result), " Could not find CommanderId in PartNumber Block ");
+      } else {
+        part.commanderId = commander;
+      }
+      result = f->readIdULong("Gesture", reinterpret_cast<uint32_t&>(part.gesture));
+      Assert(result == 0, uint32_t(result), " Could not find Gesture in PartNumber Block ");
+      result = f->readIdLong("PaintScheme", part.paintScheme);
+      if (result != 0) part.paintScheme = -1;
+      result = f->readIdFloat("Velocity", part.velocity);
+      Assert(result == 0, uint32_t(result), " Could not find Velocity in PartNumber Block ");
+      result = f->readIdLong("Active", part.awake);
+      Assert(result == 0, uint32_t(result), " Could not find Active Flag in PartNumber Block ");
+      result = f->readIdLong("Exists", part.onMap);
+      Assert(result == 0, uint32_t(result), " Could not find Exists Flag in PartNumber Block ");
+      for (int k = 0; k < 2; k++) {  // 0x734d6a, 0x734db6
+        result = f->readIdChar("MyIcon", reinterpret_cast<char*>(&part.field38)[0]);
+        Assert(result == 0, uint32_t(result), " Could not find MyIcon in PartNumber Block ");
+      }
+      result = f->readIdBoolean("Captureable", part.unitNumber);
+      if (result != 0) part.unitNumber = 0;
+      InfluenceRadius = -1.0f;
+      InfluenceTime = 0.0f;
+      createPartObject(i);
+    }
+  }
+  UpdateDisplay(0, 1, 20, 1, 90);
+
+  trainManager = nullptr;
+  result = f->seekBlock("Trains");
+  if (result == 0) {
+    int32_t numTrains = 0;  // ebp-0x1098
+    TrainManager* const manager = new TrainManager;
+    if (manager != nullptr) manager->init();
+    trainManager = manager;
+    Assert(trainManager != nullptr, 0, "Couldn't create manager");
+    result = f->readIdLong("NumTrains", numTrains);
+    Assert(result == 0, uint32_t(result), " Could not find number of trains");
+    int32_t numCars = 0;    // ebp-0x10a4
+    int32_t partIndex = 0;  // ebp-0x10ac
+    for (int32_t t = 0; t < numTrains; t++) {
+      char block[0x10];  // ebp-0x1090
+      std::snprintf(block, sizeof block, "Train%d", t);
+      result = f->seekBlock(block);
+      Assert(result == 0, uint32_t(result), " Could not find train block");
+      result = f->readIdLong("NumCars", numCars);
+      Assert(result == 0, uint32_t(result), " Could not find number of cars in train block");
+      Assert(numCars > 0, uint32_t(result), " Need at least one car in train...");
+      // FIX (A): docs/fixes.md (Scenario::initParts).
+      Train* const train = trainManager != nullptr ? trainManager->CreateTrain() : nullptr;
+      for (int32_t c = 0; c < numCars; c++) {
+        std::snprintf(block, sizeof block, "Car%d", c);
+        result = f->readIdLong(block, partIndex);
+        Assert(result == 0, uint32_t(result), " Could not find a car in train block");
+        Assert(partIndex <= numParts, 0, "Illegal part number for train car");
+        // FIX (A): docs/fixes.md (Scenario::initParts).
+        GameObject* const object =
+            parts != nullptr && partIndex >= 0 && partIndex <= numParts ? parts[partIndex].object : nullptr;
+        if (object == nullptr) continue;  // FIX (A): docs/fixes.md (Scenario::initParts).
+        Assert(object->objectClass == 0x1d, 0, "Car in train block isn't a traincar!");
+        if (object->objectClass != 0x1d || train == nullptr) continue;  // FIX (A): docs/fixes.md (Scenario::initParts).
+        auto* const car = static_cast<TrainCar*>(object);
+        train->AddCar(car);
+        car->setPartId(t, c);  // vtable +0x1d0
+        if (c != 0) continue;
+        const float velocity = parts[partIndex].velocity;  // ebp-0x1348
+        if (!(std::fabs(velocity) <= train->maxSpeed))
+          train->targetSpeed = velocity > 0.0f ? train->maxSpeed : -train->maxSpeed;
+        else
+          train->targetSpeed = velocity;
+        const float rotation = parts[partIndex].rotation;  // ebp-0x134c
+        auto is = [rotation](double angle) { return std::isnan(rotation) || double(rotation) == angle; };
+        if (!is(45.0) && !is(-45.0) && !is(135.0) && !is(-135.0))
+          Fatal(crt_ftol(rotation), " Train Rotation Invalid.  (must be 45,-45,135,-135) ", nullptr);
+        train->direction = crt_ftol(rotation);
+      }
+    }
+  }
+  UpdateDisplay(0, 1, 20, 1, 92);
+
+  result = f->seekBlock("Elemental Carriers");
+  if (result == 0) {
+    int32_t numCarriers = 0;  // ebp-0x10b0
+    result = f->readIdLong("Carriers", numCarriers);
+    Assert(result == 0, uint32_t(result), " Could not find number of carriers");
+    int32_t index = 0;  // ebp-0x10cc
+    for (int32_t k = 0; k < numCarriers; k++) {
+      char block[0x10];  // ebp-0x10c0
+      std::snprintf(block, sizeof block, "ECarrier%d", k);
+      result = f->seekBlock(block);
+      Assert(result == 0, uint32_t(result), " Could not find carrier block");
+      result = f->readIdLong("Carrier", index);
+      Assert(result == 0, uint32_t(result), " Could not read carrier in carrier block");
+      Assert(index < numParts, uint32_t(index), "Illegal part number for elemental carrier");
+      // FIX (A): docs/fixes.md (Scenario::initParts).
+      GameObject* const carrier = parts != nullptr && index >= 0 && index <= numParts ? parts[index].object : nullptr;
+      const bool vehicle = carrier != nullptr && carrier->objectClass == 3;
+      Assert(vehicle && static_cast<GroundVehicle*>(carrier)->canCarry != 0, 0, "Illegal carrier object");
+      for (int32_t e = 0; e < 10; e++) {
+        std::snprintf(block, sizeof block, "Elemental%d", e);
+        result = f->readIdLong(block, index);
+        if (result != 0) break;
+        // FIX (A): docs/fixes.md (Scenario::initParts).
+        GameObject* const elemental = parts != nullptr && index >= 0 && index <= numParts ? parts[index].object : nullptr;
+        Assert(elemental != nullptr && elemental->objectClass == 4, 0, "Illegal elemental object");
+        if (vehicle) static_cast<GroundVehicle*>(carrier)->carried[e] = elemental;  // FIX (A): docs/fixes.md (Scenario::initParts).
+        if (elemental != nullptr && elemental->objectClass == 4)  // FIX (A): docs/fixes.md (Scenario::initParts).
+          static_cast<Elemental*>(elemental)->carrier = carrier;
+      }
+    }
+  }
+  UpdateDisplay(0, 1, 20, 1, 93);
+
+  result = f->seekBlock("BusBlock");
+  if (result == 0) {
+    int32_t numBuses = 0;  // ebp-0x10d8
+    result = f->readIdLong("Buses", numBuses);
+    Assert(result == 0, uint32_t(result), " Could not find number of buses");
+    int32_t index = 0;  // ebp-0x10f4
+    for (int32_t b = 0; b < numBuses; b++) {
+      char block[0x10];  // ebp-0x10e8
+      std::snprintf(block, sizeof block, "Bus%d", b);
+      result = f->seekBlock(block);
+      Assert(result == 0, uint32_t(result), " Could not find bus block");
+      result = f->readIdLong("Bus", index);
+      Assert(result == 0, uint32_t(result), " Could not read carrier in carrier block");
+      Assert(index <= numParts, uint32_t(index), "Illegal part number for elemental carrier");
+      // FIX (A): docs/fixes.md (Scenario::initParts).
+      GameObject* const object = parts != nullptr && index >= 0 && index <= numParts ? parts[index].object : nullptr;
+      const bool vehicle = object != nullptr && object->objectClass == 3;
+      Assert(vehicle, 0, "Illegal bus object");
+      if (!vehicle) continue;  // FIX (A): docs/fixes.md (Scenario::initParts).
+      auto* const bus = static_cast<GroundVehicle*>(object);
+      for (int32_t p = 0; p < 4 && p < int32_t(bus->seats); p++) {
+        std::snprintf(block, sizeof block, "Passenger%d", p);
+        result = f->readIdLong(block, index);
+        if (result != 0) break;
+        Assert(index <= numWarriors, 0, "Illegal passenger");
+        // FIX (A): docs/fixes.md (Scenario::initParts).
+        MechWarrior* const pilot = warriors != nullptr && index >= 0 && index <= numWarriors ? warriors[index] : nullptr;
+        bus->seatPilots[p] = pilot;
+      }
+    }
+  }
 }

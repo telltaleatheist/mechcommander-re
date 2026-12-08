@@ -111,13 +111,13 @@ Ground vehicles, elementals and buildings are driven by the test; a mech is not 
 The network game's rosters (`MultiPlayer`, `0x006059c0`, `0x00605a20`, `0x00605960`) and the local player
 (`MPlayer+0x2f4`) are `scenarioHooks`.
 
-## Loading a mission (MC1-186, MC1-195, MC1-196, MC1-197)
+## Loading a mission (MC1-186, MC1-195, MC1-196, MC1-197, MC1-198)
 
 `Scenario::init` (`0x0072ff50`, 26,714 bytes, the exe's largest function) is ported in sections, each a member with
 its address range, `Scenario::init` calling them in turn: A `initPrelude` (`0x0072ff50..0x0073031d`), B
 `initGameSystem` (`0x0073031d..0x00730bb3`), C `initMissionFile` (`0x00730bb3..0x00731b55`), D `initWorldSystems`
-(`0x00731b55..0x00732b6f`) and `initTerrain` (`0x00732b6f..0x007335eb`), E `initScript` (`0x007335eb..0x007345a7`);
-F and G are MC1-198 and MC1-199. What the
+(`0x00731b55..0x00732b6f`) and `initTerrain` (`0x00732b6f..0x007335eb`), E `initScript` (`0x007335eb..0x007345a7`),
+F `initParts` (`0x007345a7..0x00735822`); G is MC1-199. What the
 sections share of `init`'s frame is `ScenarioInitState`: GameSys.fit's name (`ebp-0x74`) and the open file
 (`ebp-0x9e0`), which `init` closes and deletes at `0x0073646f` and whose name it frees on leaving, the mission's name
 (`ebp-0xd8`, used again by the later sections), the sensor shape file's name (`ebp-0x594`) and the mission script's
@@ -275,6 +275,56 @@ E's quirks:
   and testmis1 as Scenario30 to 33, after the campaign's; whether the game reaches them is not checked. Nothing
   else on the disc names the five (the archives' and the install's files, the exe's strings).
 
+F, `initParts`, makes the mission's units (`UpdateDisplay(0, 1, 30, 1, 80)` first, which E's test stops before):
+- `[Parts]` NumParts (+0x220, `ul`); MoverRoster (`0x00808cec`, 0xe00 entries) cleared. With any parts, a systemHeap
+  table of NumParts + 1 entries of 0x58 bytes (+0x224, entry 0 unused, all 0; " no RAM for Parts " Asserted), then
+  for each `[Part%d]` from 1, `UpdateDisplay(0, 1, 30, 1, ftol(i / n * 10 + 80))` and its keys: ObjectNumber,
+  ControlType, ControlDataType (`ul`), ObjectProfile (9), Pilot (`ul`), PositionX/Y/Z and Rotation (`f`), TeamId
+  (`c`, +0x31, the alignment at +0x30: 0 and 2 the player's alignment 1, 1 the enemy's -1, else the Fatal " Bad TeamId for Part ", which
+  ends the game), CommanderId (`c`, or an `l` line when there's no `c` one), Gesture (`ul`), PaintScheme (`l`, -1
+  when missing), Velocity (`f`, +0x24), Active (+0x0c) and Exists (+0x10, `l`), MyIcon (`c`, the low byte of +0x38,
+  read twice: `0x00734d6a`, `0x00734db6`) and Captureable (`b`, +0x54, 0 when missing). Each missing key but
+  PaintScheme, CommanderId's `l` and Captureable is Asserted and left 0. InfluenceRadius (`0x007a1c30`) = -1 and
+  InfluenceTime (`0x00809414`) = 0, then `createPartObject(i)`. `UpdateDisplay(0, 1, 20, 1, 90)`.
+- `[Trains]`: a TrainManager (`trainManager`, `0x007e4958`, `init`), NumTrains (`l`); each `[Train%d]` from 0:
+  NumCars (`l`, " Need at least one car in train..." Asserted below 1), a train (`CreateTrain`), and each Car%d from
+  0 its part's object (" Illegal part number for train car " past NumParts, " Car in train block isn't a
+  traincar! " when not class 0x1d) added (`AddCar`) and told its train and car number (`setPartId`, vtable
+  +0x1d0). The first car's part sets the train: its target speed the Velocity, cut to the train's top speed
+  (keeping its sign; a NaN becomes minus the top), and its direction `ftol(Rotation)`, which must be 45, -45, 135
+  or -135 (else the Fatal " Train Rotation Invalid.  (must be 45,-45,135,-135) ", its code the rotation; a NaN
+  passes: the comparisons are x87 `fcomp`, unordered taken as equal). `UpdateDisplay(0, 1, 20, 1, 92)`.
+- `[Elemental Carriers]` Carriers (`l`); each `[ECarrier%d]` from 0: Carrier (`l`, a part number, " Illegal part
+  number for elemental carrier " at NumParts or past: here `<`, where the trains' and buses' checks are `<=`), which
+  must be a ground vehicle whose type is an ElementalCarrier (+0x8e8; " Illegal carrier object "), then
+  Elemental0 to Elemental9 until one is missing: each must be an elemental (" Illegal elemental object "), set as
+  the carrier's +0x8ec[e] and its carrier (+0x8d4). `UpdateDisplay(0, 1, 20, 1, 93)`.
+- `[BusBlock]` Buses (`l`); each `[Bus%d]` from 0: Bus (`l`, a part number, " Illegal part number for elemental
+  carrier " past NumParts: the carriers' message) a ground vehicle (" Illegal bus object "), then Passenger0 up to
+  its seats (+0x924, at most 4) until one is missing: a pilot number (" Illegal passenger " past NumWarriors), that
+  pilot (or 0 for number 0) its +0x914[p].
+
+F's quirks:
+- No vehicle has seats: the object types say `c Seats` (HBAPC 4, Light Transport 2, OBJECT2.PAK packets 402 and
+  415) and `GroundVehicleType::init` reads `uc Seats` (`0x0064a8a0` builds "uc %s", `0x0078e388`), which doesn't
+  match, so seats are 0 and a bus never reads a passenger. No mission on the disc has a `[BusBlock]`; only mis0205
+  and mis0401 have trains and only testmis1 elemental carriers.
+- Two more of the disc's missions don't load in the original, both ending in F: e3_0101a's parts 30 and 31 are
+  object types 733 and 734, empty in OBJECT2.PAK (the Fatal `0xbeef0006` as the type's file is read, then
+  " Couldnt create object number 733 ", then `createPartObject` reads through 0, `0x0073724f`); testmis1's global
+  map doesn't fit in D (" Not Enough Memory for GlobalMap... "), and its first part's `ObjectMap::addObject`
+  reads through 0 (`0x006bb567`). Each Fatal ends the game.
+- Where the original reads through 0 or writes into the wrong object (the port skips it, docs/fixes.md): a part
+  number whose entry has no object (a train car, a carrier, an elemental, a bus), a train car that isn't one (`AddCar`
+  and the vtable call made on it anyway), a carrier that isn't a vehicle (its +0x8ec written), an elemental that
+  isn't one (its +0x8d4 written), a bus that isn't a vehicle (its +0x924 read, +0x914 written), a part or pilot
+  number past the table (read past its block), and a parts table that could not be made.
+- Where the original crashes, in `createPartObject` (MC1-136's, the port guarded there): a part with no
+  ObjectNumber (or no block of its own: its keys read as 0), whose object type 0 isn't made (" Couldnt create
+  object number 0 ", then a read through 0 at `0x0073724f`); Pilot 0 or missing (pilot 0 is no pilot:
+  `Mover::setPilot` writes through 0, `0x00687557`); a TeamId with no team: 2 in a mission with no allies, or a bad
+  one after its Fatal (`Mover::setTeam`, `0x0068743a`).
+
 `applyDifficultyWeapon` (`0x0072fd00`) is a shot's damage for the difficulty (`_WeaponShotInfo::init` calls it out
 of a network game for the player's side's shots and for any mech, vehicle, elemental or turret, classes 2, 3, 4 and
 0x1e): times PlayerWeapons or EnemyWeapons over 100
@@ -337,6 +387,24 @@ the title, WindowTitle, the pilot count), the Scenario's fields, the script's na
 each pilot byte for byte (its brain and alarm functions among them; its pointers as the blocks they name). `tests/test_scninit_bounds.cpp` runs E on the port
 alone: every key there, no script (its block, key or file), a library not there, a picture with no tactical map, no
 pilots, and a brain parameter file not there.
+
+`tests/differential/test_scninit_parts.py` runs A to F the same way (its stop `0x00735822`, F's end, the
+"Objectives" block's push): four missions (mis0205 has the disc's train), and the cases the disc doesn't have, on
+mcx0101 an elemental carrier (object type 419) with ten elementals and a vehicle that isn't one, buses (types 415 and
+402, OBJECT2.PAK's Seats lines rewritten as `uc` so they have seats, and as on the disc with none) with passengers
+0, the last pilot and others, and on mis0205 the train's speed past its top either way, within it and below 0, its
+rotation each diagonal and 30 (the Fatal), and a train of no cars; on mis0101 each of Part1's keys taken out and
+the Parts block renamed (and mis0205's Trains and Train0) but where the original crashes, TeamID 0, CommanderID as
+an `l` line, PaintScheme, Captureable and MyIcon written in. `--all` runs every mission E runs but e3_0101a and testmis1
+(above; 134 runs). The original reads the
+object profiles (MISSION.FST's, written out), profilePath (system.cfg's), its strings through the LoadStringA
+stand-in and UnitX/Y/Z (`0x007d8f30`, a static initializer's); each new mech's, vehicle's and elemental's block is
+zeroed on the original (the port's start zeroed). It compares A to E's state, the parts table byte for byte,
+InfluenceRadius and InfluenceTime, every object made byte for byte in the original's layout (mechs, vehicles and
+elementals as test_mechs.py, test_gvehicles.py and test_elementals.py lay them out, train cars as test_trains.py;
+their pointers as the blocks they name, the carriers' elementals and the buses' pilots among them), the train
+manager and each train with its cars in order. `tests/test_scninit_bounds.cpp` runs F on the port alone with parts
+whose objects can't be made, named by trains, carriers and buses and by numbers past the table, and with no parts.
 
 `tests/differential/test_scenario_parts.py` creates and removes each kind of object from a mission's parts on both
 sides (ground vehicles, elementals, buildings, tree buildings, held back or on the map, with and without a profile, in
