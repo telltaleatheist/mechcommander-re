@@ -10,7 +10,12 @@
 #include "Camera/camera.h"
 #include "Engine/font.h"
 #include "Lib/Heap.h"
+#include "Lib/ffile.h"
 #include "Object/gameobj.h"
+#include "Object/gvehicl.h"
+#include "Object/mover.h"
+#include "Object/objque.h"
+#include "Object/warrior.h"
 #include "Sound/radio.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
@@ -19,11 +24,13 @@
 #include "gui/aport.h"
 #include "gui/asystem.h"
 #include "gui/atextbox.h"
+#include "gui/afont.h"
 #include "gui/atimer.h"
 #include "gui/display.h"
 #include "gui/events.h"
 #include "ai/move.h"
 #include "Vfx/vfx.h"
+#include "tacmap_text.h"
 
 #ifdef _WIN32
 #define PROBE extern "C" __declspec(dllexport)
@@ -47,6 +54,8 @@ struct Spy : B {
   ~Spy() override { record(0, s.id); }
   void destroy() override { record(8, s.id); }
   void draw() override { record(0x40, s.id); }
+  void moveTo(int32_t x, int32_t y, int32_t) override { record(0x1c, s.id, x, y); }
+  void resize(int32_t w, int32_t h) override { record(0x20, s.id, w, h); }
   void handleEvent(aEvent* event) override { record(0x54, s.id, event->type, event->key); }
   void ShowGUIWindow(int32_t show) override { record(0xfc, s.id, show); }
   int32_t globalX() override { return s.gx; }
@@ -64,9 +73,20 @@ struct SpyPort : aPort {
   void destroy() override { record(4, id); }
 };
 
+uint8_t tmMapFramePixels[64 * 64];
+WINDOW tmMapFrameWindow;
+PANE tmMapFramePane;
+
 // The map: its own globalX, globalY and width scripted (HideMe reads them); draw is the hook.
 struct TmMap : TacticalMap {
   Script s;
+  PANE* frame() override {
+    tmMapFrameWindow = WINDOW{};
+    tmMapFrameWindow.buffer = tmMapFramePixels;
+    tmMapFrameWindow.x_max = 63, tmMapFrameWindow.y_max = 63;
+    tmMapFramePane = PANE{&tmMapFrameWindow, 0, 0, 63, 63};
+    return &tmMapFramePane;
+  }
   int32_t globalX() override { return s.gx; }
   int32_t globalY() override { return s.gy; }
   int32_t width() override { return s.w; }
@@ -85,6 +105,19 @@ Font tmFont;
 SoundSystem tmSound;
 RadioData tmRadio;
 std::vector<int32_t> tmSamples;
+
+// The pilot the video window shows and the vehicle it drives: setSelected (vtable +0xfc) is logged (id 60).
+struct StarMover : Mover {
+  vector_3d where{};
+  void setSelected(int32_t on) override { record(0xfc, 60, on); }
+  vector_3d getPosition() override { return where; }
+};
+alignas(StarMover) uint8_t tmStarMoverStorage[sizeof(StarMover)];
+alignas(MechWarrior) uint8_t tmStarPilotStorage[sizeof(MechWarrior)];
+StarMover* tmStarMover = nullptr;
+MechWarrior* tmStarPilot = nullptr;
+char tmCallsign[] = "";
+int32_t tmSelectedAnswer = 0, tmAnyAnswer = 0, tmJumperAnswer = 0;
 
 constexpr int32_t kObjects = 35, kPorts = 10;
 Script* tmScripts[kObjects] = {};
@@ -135,6 +168,9 @@ aObject* makeObject(int32_t id) {
     auto* o = new Spy<ArtilleryButton>;
     script = &o->s, made = o;
   } else if (id < 12) {
+    auto* o = new Spy<ToolPalButton>;
+    script = &o->s, made = o;
+  } else if (id >= 27 && id <= 29) {
     auto* o = new Spy<aToolButton>;
     script = &o->s, made = o;
   } else if (id < 18) {
@@ -166,6 +202,93 @@ static UserHeap* tmSharedHeap = nullptr;
 // mapHeight; v[9..12] hidden, slide, savedX, savedY; v[13, 14] field7c0, field7c4; v[15..17] the map's globalX, globalY,
 // width; v[18] the turn, v[19] MPlayer (0 none). present[0..34] which objects exist, ports[0..9] which ports (each a spy); the interface's step and edge wait
 // are step and edge. withEye: the eye's position (eye[0..2]'s bits) or none; sound: 0 none, 1 a sound system.
+// A window whose text calls count (tests/tacmap_text.h): a real aScrollTextObject on a dot font and a small screen, as
+// the missionres bounds test builds one, so ResetPortSize and PositionScrollTab (not virtual) run on real ports.
+namespace {
+std::vector<uint8_t> dotFontData() {
+  constexpr uint32_t count = 256, glyph = 4 + 2, tableEnd = 0x10 + count * 4;
+  std::vector<uint8_t> f(tableEnd + count * glyph, 0);
+  auto put = [&](uint32_t at, uint32_t v) { std::memcpy(f.data() + at, &v, 4); };
+  put(0, 0x2e31);
+  put(4, count);
+  put(8, 2);
+  for (uint32_t k = 0; k < count; ++k) {
+    const uint32_t at = tableEnd + k * glyph;
+    put(0x10 + k * 4, at);
+    put(at, 1);
+    f[at + 4] = f[at + 5] = 0x77;
+  }
+  return f;
+}
+
+struct CountingText : aScrollTextObject {
+  TextCounts* counts = nullptr;
+  void Print(const char* line, uint8_t color) override {
+    if (color == 0xb && !counts->inRefresh) ++counts->headers;
+    counts->prints.emplace_back(color, line ? line : "");
+  }
+  void Clear() override {
+    ++counts->clears;
+    counts->inRefresh = true;
+  }
+  void draw() override {
+    if (counts->inRefresh)
+      counts->inRefresh = false;
+    else
+      ++counts->draws;
+  }
+};
+}  // namespace
+
+// Every font the text window reads is the dot font (put back before each use: other probes set their own).
+void useCountingFonts() {
+  static std::vector<uint8_t> fontData = dotFontData();
+  static aFont dots;
+  dots.data = fontData.data();
+  for (int i = 0; i < 256; ++i) dots.colors[i] = uint8_t(i);
+  aFont** f = &guiFonts.systemFont;
+  for (int k = 0; k < 27; ++k) f[k] = &dots;
+  for (auto& row : guiFonts.fonts)
+    for (aFont*& font : row) font = &dots;
+}
+
+static UserHeap* countingHeap() {
+  static UserHeap* heap = [] {
+    auto* h = new UserHeap;
+    h->init(0x400000, "TextHeap");
+    return h;
+  }();
+  return heap;
+}
+TextHeapScope::TextHeapScope() : saved(guiHeap) { guiHeap = countingHeap(); }
+TextHeapScope::~TextHeapScope() { guiHeap = saved; }
+
+aScrollTextObject* makeCountingText(TextCounts* counts) {
+  useCountingFonts();
+  static std::vector<uint8_t> pixels(64 * 48, 0);
+  if (guiHeap == nullptr) {
+    guiHeap = new UserHeap;
+    guiHeap->init(0x4000000, "GuiHeap");
+  }
+  if (application == nullptr) application = new aSystem;
+  application->screenWidth = 64;
+  application->screenHeight = 48;
+  if (screenPort == nullptr) {
+    screenPort = new aPort;
+    screenPort->init(64, 48);
+    screenPort->bitmap()->buffer = pixels.data();
+  }
+  if (events.screenWindow == nullptr) {
+    auto* screen = new aObject;
+    screen->init(0, 0, 64, 48, nullptr);
+    events.screenWindow = screen;
+  }
+  auto* text = new CountingText;
+  text->counts = counts;
+  text->init(0, 0, 40, 30, nullptr);
+  return text;
+}
+
 PROBE void probe_tmap_setup(const int32_t* v, const int32_t* present, const int32_t* ports, int32_t step, int32_t edge,
                             const int32_t* eye, int32_t withSound, int32_t movie) {
   // Each map's children come from a heap of its own, made fresh (2500 maps of 35 windows would fill the shared 64 MB one);
@@ -238,7 +361,12 @@ PROBE void probe_tmap_setup(const int32_t* v, const int32_t* present, const int3
   tmRadio = RadioData{};
   tmRadio.movie = (movie & 1) ? &tmRadio : nullptr;
   tmRadio.smack = (movie & 1) ? &tmRadio : nullptr;
-  if (tmMap->videoWindow) tmMap->videoWindow->movie = (movie & 2) ? &tmRadio : nullptr;
+  tmStarMover = ::new (tmStarMoverStorage) StarMover;
+  tmStarPilot = ::new (tmStarPilotStorage) MechWarrior;
+  tmStarMover->partId = 0x1234;
+  tmStarPilot->vehicle = tmStarMover;
+  tmStarPilot->callsign = tmCallsign;
+  if (tmMap->videoWindow) tmMap->videoWindow->star = (movie & 2) ? tmStarPilot : nullptr;
   tmSound.currentMessage = &tmRadio;
   soundSystem = withSound ? &tmSound : nullptr;
   tacticalMapHooks = TacticalMapHooks{};
@@ -246,9 +374,216 @@ PROBE void probe_tmap_setup(const int32_t* v, const int32_t* present, const int3
   tacticalMapHooks.sound = [](uint32_t sample) { tmSamples.push_back(int32_t(sample)); };
   soundGame.stopMessageMovie = [](void*) { record(0x134, 98); };
   soundGame.deleteMessageMovie = [](void*) { record(0, 98); };
-  soundGame.setStar = [](void*) { record(0x7403f0, 97); };
+  tacticalMapHooks.setPilotIcon = [](int32_t partId) { record(0x6d0001, 0, partId); };
+  tacticalMapHooks.isSelected = [](int32_t partId) { record(0x6d0790, 0, partId); return tmSelectedAnswer; };
+  tacticalMapHooks.anySelected = [](int32_t flag) { record(0x6d2f70, 0, flag); return tmAnyAnswer; };
+  tacticalMapHooks.jumperSelected = []() { record(0x6d2c00, 0); return tmJumperAnswer; };
   events.turn = v[18];
   events.MPlayer = v[19] ? tmInterface : nullptr;
+}
+
+// The interface's words (+0xa0, +0x18) and what the unported InterfaceObject answers (isSelected, anySelected, jumperSelected);
+// the star's part id and the time (tmStarMover must exist: after setup).
+PROBE void probe_tmap_iface(int32_t at, int32_t value) { std::memcpy(tmInterface + at, &value, 4); }
+PROBE void probe_tmap_answers(int32_t selected, int32_t any, int32_t jumper, int32_t partId, float time) {
+  tmSelectedAnswer = selected, tmAnyAnswer = any, tmJumperAnswer = jumper;
+  tmStarMover->partId = partId;
+  events.scenarioTime = time;
+}
+
+// A palette button's disabled and pushed words and its order (ids 4..11), a ToolPalButton's fields.
+PROBE void probe_tmap_btn(int32_t id, int32_t disabled, int32_t pushed, int32_t order) {
+  aObject* o = *objectSlot(tmMap, id);
+  if (!o) return;
+  static_cast<aButton*>(o)->disabled = disabled;
+  static_cast<aToolButton*>(o)->pushed = pushed;
+  if (id >= 4 && id < 12) static_cast<ToolPalButton*>(o)->order = order;
+}
+
+// A VideoWindow that is not a spy: its own draw and display run on a 32 by 32 canvas, the star, the line font (a table
+// of the test's, in the font's own format) and the map's 64 by 64 frame (what display draws its line on), its geometry
+// scripted. probe_tmap_video_setup: v = star, shownAt bits, blink, anchorX bits, anchorY bits, pilotX bits, pilotY bits,
+// gx, gy, width, background (1 or 0), position x, y, z bits, font scale bits, font scaled, font color, font x, font y;
+// then the canvas, the background, the map's frame (their bytes), the font table and its length, the callsign.
+// probe_tmap_video(0 draw, 1 display); probe_tmap_video_out: the state words, then the canvas and the map's frame.
+namespace {
+struct TmVideo : VideoWindow {
+  Script s;
+  int32_t globalX() override { return s.gx; }
+  int32_t globalY() override { return s.gy; }
+  int32_t width() override { return s.w; }
+};
+alignas(TmVideo) uint8_t tmVideoStorage[sizeof(TmVideo)];
+TmVideo* tmVideo = nullptr;
+uint8_t tmVideoPixels[32 * 32], tmVideoBackground[32 * 32], tmVideoFontData[0x2000];
+Font tmVideoFont;
+char tmVideoCallsign[16];
+aPort* tmVideoBackgroundPort = nullptr;
+}  // namespace
+PROBE void probe_tmap_video_setup(const int32_t* v, const uint8_t* canvas, const uint8_t* background,
+                                  const uint8_t* mapFrame, const uint8_t* font, int32_t fontLength, const char* callsign) {
+  if (!tmVideo) {
+    tmVideo = ::new (tmVideoStorage) TmVideo;
+    tmVideo->portValue = new aPort;
+    tmVideo->portValue->init(32, 32);
+    tmVideo->portValue->bitmap()->buffer = tmVideoPixels;
+    tmVideoBackgroundPort = new aPort;
+    tmVideoBackgroundPort->init(32, 32);
+    tmVideoBackgroundPort->bitmap()->buffer = tmVideoBackground;
+  }
+  tmVideo->star = v[0] ? tmStarPilot : nullptr;
+  std::memcpy(&tmVideo->shownAt, &v[1], 4);
+  tmVideo->blink = v[2];
+  std::memcpy(&tmVideo->anchorX, &v[3], 4);
+  std::memcpy(&tmVideo->anchorY, &v[4], 4);
+  std::memcpy(&tmVideo->pilotX, &v[5], 4);
+  std::memcpy(&tmVideo->pilotY, &v[6], 4);
+  tmVideo->s.gx = v[7], tmVideo->s.gy = v[8], tmVideo->s.w = v[9];
+  tmVideo->backgroundPort = v[10] ? tmVideoBackgroundPort : nullptr;
+  std::memcpy(&tmStarMover->where.x, &v[11], 4);
+  std::memcpy(&tmStarMover->where.y, &v[12], 4);
+  std::memcpy(&tmStarMover->where.z, &v[13], 4);
+  std::memcpy(tmVideoPixels, canvas, sizeof tmVideoPixels);
+  std::memcpy(tmVideoBackground, background, sizeof tmVideoBackground);
+  std::memcpy(tmMapFramePixels, mapFrame, sizeof tmMapFramePixels);
+  std::memcpy(tmVideoFontData, font, size_t(fontLength));
+  tmVideoFont = Font{};
+  tmVideoFont.data = tmVideoFontData;
+  for (const uint8_t*& l : tmVideoFont.letters) l = Font::NOT_LOOKED_UP;
+  std::memcpy(&tmVideoFont.scale, &v[14], 4);
+  tmVideoFont.scaled = v[15];
+  tmVideoFont.color = uint32_t(v[16]);
+  tmVideoFont.x = v[17], tmVideoFont.y = v[18];
+  lineFont = &tmVideoFont;
+  std::strncpy(tmVideoCallsign, callsign, sizeof tmVideoCallsign - 1);
+  tmStarPilot->callsign = tmVideoCallsign;
+}
+PROBE void probe_tmap_video(int32_t fn) {
+  if (fn == 0) tmVideo->draw();
+  if (fn == 1) tmVideo->display();
+}
+PROBE void probe_tmap_video_out(int32_t* out, uint8_t* canvas, uint8_t* mapFrame) {
+  int32_t n = 0;
+  out[n++] = tmVideo->star != nullptr;
+  std::memcpy(&out[n++], &tmVideo->pilotX, 4);
+  std::memcpy(&out[n++], &tmVideo->pilotY, 4);
+  std::memcpy(&out[n++], &tmVideo->anchorX, 4);
+  std::memcpy(&out[n++], &tmVideo->anchorY, 4);
+  std::memcpy(&out[n++], &tmVideo->shownAt, 4);
+  out[n++] = tmVideo->blink;
+  out[n++] = tmVideoFont.x, out[n++] = tmVideoFont.y, out[n++] = int32_t(tmVideoFont.color), out[n++] = tmVideoFont.scaled;
+  std::memcpy(&out[n++], &tmVideoFont.scale, 4);
+  std::memcpy(canvas, tmVideoPixels, sizeof tmVideoPixels);
+  std::memcpy(mapFrame, tmMapFramePixels, sizeof tmMapFramePixels);
+}
+
+// SetID's world (docs/tacmap.md): one object (class 2 a mech with a pilot, class 3 a ground vehicle with its seats' pilots,
+// by the part id in MoverRoster) whose type has an icon number, the pilots' picture file names, and two real ports (the
+// map's own, and port568) to copy from: probe_tmap_setid_world(kind, icon, seats, partId, pictures (4 of 16 bytes), the
+// map's canvas, port568's canvas; all 32 by 32). probe_tmap_artpath sets artPath. probe_tmap_setid_out: for each of the
+// four pilot ports and the three pictures of the first button, width, height and a checksum of the bitmap; then the
+// canvas, the length given of the damage shape, its bytes.
+namespace {
+struct IdMover : Mover {
+  ObjectType* type = nullptr;
+  MechWarrior* pilotValue = nullptr;
+  ObjectType* getObjectType() override { return type; }
+  MechWarrior* getPilot() override { return pilotValue; }
+};
+struct IdVehicle : GroundVehicle {
+  ObjectType* type = nullptr;
+  ObjectType* getObjectType() override { return type; }
+};
+alignas(IdMover) uint8_t idMoverStorage[sizeof(IdMover)];
+alignas(IdVehicle) uint8_t idVehicleStorage[sizeof(IdVehicle)];
+alignas(MechWarrior) uint8_t idPilotStorage[4][sizeof(MechWarrior)];
+alignas(ObjectQueue) uint8_t idQueueStorage[sizeof(ObjectQueue)];
+ObjectType idType;
+char idPictures[4][16];
+uint8_t idMapCanvas[32 * 32], id568Canvas[32 * 32];
+aPort* idMapPort = nullptr;
+WINDOW idMapWindow, id568Window;
+PANE id568Pane;
+ObjectQueue* idSavedQueue = nullptr;
+int32_t idPartId = 0;
+uint32_t checksum(const uint8_t* p, int32_t n) {
+  uint32_t h = 2166136261u;
+  for (int32_t i = 0; i < n; ++i) h = (h ^ p[i]) * 16777619u;
+  return h;
+}
+}  // namespace
+PROBE void probe_tmap_artpath(const char* path) { std::strncpy(artPath, path, sizeof artPath - 1); }
+// ART.FST in a slot beside the terrain's (the way the camera test adds it), artPath "data\\art\\".
+PROBE int32_t probe_tmap_art_fast(const char* artFst) {
+  FastFile** grown = static_cast<FastFile**>(std::calloc(size_t(maxFastFiles + 1), sizeof(FastFile*)));
+  for (int32_t i = 0; i < maxFastFiles; i++) grown[i] = fastFiles[i];
+  fastFiles = grown;
+  maxFastFiles++;
+  std::snprintf(artPath, sizeof artPath, "%s", "data\\art\\");
+  return FastFileInit(artFst);
+}
+PROBE void probe_tmap_setid_world(int32_t kind, int32_t icon, int32_t seats, int32_t partId, const char* pictures,
+                                  const uint8_t* mapCanvas, const uint8_t* canvas568) {
+  idType.iconNumber = icon;
+  std::memcpy(idPictures, pictures, sizeof idPictures);
+  idPartId = partId;
+  for (int k = 0; k < 4; ++k) {
+    auto* pilot = ::new (idPilotStorage[k]) MechWarrior;
+    pilot->picture = idPictures[k];
+  }
+  if (kind == 2) {
+    auto* m = ::new (idMoverStorage) IdMover;
+    m->objectClass = 2;
+    m->type = &idType;
+    m->pilotValue = reinterpret_cast<MechWarrior*>(idPilotStorage[0]);
+    MoverRoster[partId - 0x200] = m;
+  } else {
+    auto* v = ::new (idVehicleStorage) IdVehicle;
+    v->objectClass = kind;
+    v->type = &idType;
+    v->seats = uint8_t(seats);
+    for (int k = 0; k < 4; ++k) v->seatPilots[k] = k < seats ? reinterpret_cast<MechWarrior*>(idPilotStorage[k]) : nullptr;
+    MoverRoster[partId - 0x200] = v;
+  }
+  idSavedQueue = objectList;
+  objectList = reinterpret_cast<ObjectQueue*>(idQueueStorage);
+  std::memcpy(idMapCanvas, mapCanvas, sizeof idMapCanvas);
+  std::memcpy(id568Canvas, canvas568, sizeof id568Canvas);
+  if (!idMapPort) {
+    idMapPort = new aPort;
+    idMapPort->init(32, 32);
+    idMapPort->bitmap()->buffer = idMapCanvas;
+  }
+  tmMap->portValue = idMapPort;
+  id568Window = WINDOW{};
+  id568Window.buffer = id568Canvas;
+  id568Window.x_max = 31, id568Window.y_max = 31;
+  id568Pane = PANE{&id568Window, 0, 0, 31, 31};
+  if (tmMap->port568) tmMap->port568->frameValue = &id568Pane;
+  tmMap->field7c4 = 1;
+}
+PROBE void probe_tmap_setid_call(int32_t partId) { tmMap->SetID(partId); }
+PROBE void probe_tmap_setid_out(int32_t* out, int32_t shapeLength, uint8_t* canvas, uint8_t* shape) {
+  int32_t n = 0;
+  auto picture = [&](aPort* port) {
+    if (port == nullptr || port->bitmap() == nullptr) {
+      out[n++] = -1, out[n++] = -1, out[n++] = 0;
+      return;
+    }
+    out[n++] = port->width(), out[n++] = port->height();
+    out[n++] = int32_t(checksum(port->bitmap()->buffer, port->width() * port->height()));
+  };
+  for (int k = 0; k < 4; ++k) picture(tmMap->ports574[k]);
+  auto* button = static_cast<aButton*>(tmMap->objects7a0[0]);
+  picture(button->upPort), picture(button->downPort), picture(button->grayPort);
+  std::memcpy(canvas, idMapCanvas, sizeof idMapCanvas);
+  if (tmMap->heapBlock7cc) std::memcpy(shape, tmMap->heapBlock7cc, size_t(shapeLength));
+}
+PROBE void probe_tmap_setid_release() {
+  tmMap->portValue = nullptr;
+  if (tmMap->port568) tmMap->port568->frameValue = nullptr;
+  MoverRoster[idPartId - 0x200] = nullptr;
+  objectList = idSavedQueue;
 }
 
 PROBE void probe_tmap_script(int32_t id, int32_t gx, int32_t gy, int32_t w, int32_t h) {
@@ -298,6 +633,21 @@ PROBE int32_t probe_tmap_state(int32_t* out) {
   out[n++] = tmMap->heapBlock7cc != nullptr;
   out[n++] = tmRadio.movie != nullptr;
   out[n++] = tmRadio.smack != nullptr;
+  for (int32_t id = 27; id < 30; ++id) {
+    aObject* o = *objectSlot(tmMap, id);
+    out[n++] = o ? static_cast<aToolButton*>(o)->pushed : -7;
+  }
+  out[n++] = tmMap->dataDisplayMode;
+  out[n++] = tmMap->field804;
+  out[n++] = tmMap->videoWindow ? tmMap->videoWindow->star != nullptr : -7;
+  out[n++] = tmMap->videoWindow ? int32_t(tmMap->videoWindow->blink) : -7;
+  std::memcpy(&out[n++], tmInterface + 0xa0, 4);
+  std::memcpy(&out[n++], tmInterface + 0x18, 4);
+  out[n++] = tmMap->shown != nullptr;
+  if (tmMap->videoWindow)
+    std::memcpy(&out[n++], &tmMap->videoWindow->shownAt, 4);
+  else
+    out[n++] = -7;
   return n;
 }
 
@@ -386,6 +736,10 @@ PROBE void probe_tmap_call(int32_t fn, int32_t a0, int32_t a1, int32_t* out) {
       break;
     }
     case 18: tmMap->destroy(); break;
+    case 23: tmMap->videoWindow->SetStar(a0 ? tmStarPilot : nullptr); break;
+    case 24: tmMap->SetDataDisplayMode(int8_t(a0), a1); break;
+    case 25: tmMap->updateOrderPalette(); break;
+    case 26: tmMap->dataDisplayMode = int8_t(a0); break;  // (the mode byte the test set)
     case 20: tmMap->resize(a0, a1); break;
     case 21: tmMap->enter(); break;
     case 22: tmMap->leave(); break;

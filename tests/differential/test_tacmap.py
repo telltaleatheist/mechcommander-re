@@ -25,6 +25,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from original import finish  # noqa: E402
+from fastfiles import FAST_FILES, FF_INIT, MAX_FAST_FILES, archives  # noqa: E402
+from winfiles import fst_entries  # noqa: E402
 from terrain import RESERVE, SYSTEM_HEAP_SIZE, Fail, Terrains, bits, f32, s32  # noqa: E402
 
 I32, P = ctypes.c_int32, ctypes.c_void_p
@@ -38,8 +40,14 @@ HIDE_ME, CHAT_MESSAGE, ARTILLERY = 0x00745d50, 0x007476e0, 0x00747790
 TMC = (0x0073edf0, 0x0073eed0, 0x0073efb0, 0x0073f090)  # Up, Left, Down, Right
 ZOOM_IN, ZOOM_OUT = 0x0073f170, 0x0073f340
 ADD_TIMER, REMOVE_TIMER, PLAY_SAMPLE, SET_STAR = 0x00615530, 0x006155f0, 0x0073a6f0, 0x007403f0
+IS_SELECTED, ANY_SELECTED, JUMPER_SELECTED = 0x006d0790, 0x006d2f70, 0x006d2c00
+VIDEO_DRAW, VIDEO_DISPLAY = 0x00740170, 0x00740390
+SET_ID, FIND_PART, GUI_HEAP, ART_PATH = 0x007465e0, 0x0068e720, 0x007aae78, 0x007ab080
+APORT_VTABLE = 0x0077aa20
+SET_DATA_MODE, UPDATE_ORDERS, SCENARIO_TIME = 0x00747570, 0x00747410, 0x007f09c4
 CHAT_HANDLE, PORT_DTOR, PORT_DELETE, HEAP_FREE_FN = 0x00618700, 0x0060c460, 0x0060c420, 0x00648230
 MAP_VTABLE = 0x00784280
+SENTINEL = 0x7a7a7a7a
 REMOVE_TIMERS, APPLICATION = 0x00615640, 0x007aae80
 # Globals.
 THE_INTERFACE, LAND, TURN, EYE, SOUND_SYSTEM, LINE_FONT, MPLAYER = (0x007ab1dc, 0x00809f64, 0x007f09c0, 0x007f0918,
@@ -54,6 +62,14 @@ PORT_OFFSETS = [0x55c, 0x560, 0x564, 0x568, 0x56c, 0x570, 0x574, 0x578, 0x57c, 0
 N_OBJECTS, N_PORTS = len(OBJECT_OFFSETS), len(PORT_OFFSETS)
 BUTTONS = 18   # ids 0..17 are aButtons, 0..11 aToolButtons
 SIGNATURES = {
+    'probe_tmap_iface': ([I32, I32], None), 'probe_tmap_answers': ([I32, I32, I32, I32, ctypes.c_float], None),
+    'probe_tmap_btn': ([I32, I32, I32, I32], None),
+    'probe_tmap_art_fast': ([ctypes.c_char_p], I32), 'probe_tmap_artpath': ([ctypes.c_char_p], None),
+    'probe_tmap_setid_world': ([I32, I32, I32, I32, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p], None),
+    'probe_tmap_setid_call': ([I32], None), 'probe_tmap_setid_release': ([], None),
+    'probe_tmap_setid_out': ([PI32, I32, ctypes.c_char_p, ctypes.c_char_p], None),
+    'probe_tmap_video_setup': ([PI32, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, I32, ctypes.c_char_p], None),
+    'probe_tmap_video': ([I32], None), 'probe_tmap_video_out': ([PI32, ctypes.c_char_p, ctypes.c_char_p], None),
     'probe_tmap_setup': ([PI32, PI32, PI32, I32, I32, PI32, I32, I32], None),
     'probe_tmap_script': ([I32] * 5, None), 'probe_tmap_state': ([PI32], I32), 'probe_tmap_strings': ([I32], None),
     'probe_tmap_log': ([PI32], I32), 'probe_tmap_timers': ([PI32], I32), 'probe_tmap_clear_timers': ([], None),
@@ -93,6 +109,8 @@ class Tac(Terrains):
         o.stub_import(self.child_vt + 0x10, lambda o_: self.script('h'), 0)
         o.stub_import(self.child_vt + 0x38, lambda o_: self.script('gx'), 0)
         o.stub_import(self.child_vt + 0x3c, lambda o_: self.script('gy'), 0)
+        o.stub_import(self.child_vt + 0x1c, lambda o_: self.note(0x1c, s32(o_.arg(0)), s32(o_.arg(1))), 12)
+        o.stub_import(self.child_vt + 0x20, lambda o_: self.note(0x20, s32(o_.arg(0)), s32(o_.arg(1))), 8)
         o.stub_import(self.child_vt + 0x40, lambda o_: self.note(0x40), 0)
         o.stub_import(self.child_vt + 0x54, lambda o_: self.note(0x54, o.r32(o.arg(0)), o.read(o.arg(0) + 0xe, 1)[0]), 4)
         o.stub_import(self.child_vt + 0xfc, lambda o_: self.note(0xfc, s32(o.arg(0))), 4)
@@ -106,7 +124,25 @@ class Tac(Terrains):
         o.stub_function(ADD_TIMER, self.add_timer, 0x18)
         o.stub_function(REMOVE_TIMER, self.remove_timer, 8)
         o.stub_function(PLAY_SAMPLE, lambda o_: self.samples.append(o.arg(0)) or 0, 0x14)
-        o.stub_function(SET_STAR, lambda o_: self.log.append((SET_STAR, 97, 0, 0)) or 0, 4)
+        # The star's world: the pilot (+4 callsign, +0x64 vehicle), the vehicle (+0xc part id; setSelected +0xfc and
+        # getPosition +0x6c stubs) and the interface the original writes the pilot's icon slot through (+0x30).
+        self.answers = dict(selected=0, any=0, jumper=0)
+        o.stub_function(IS_SELECTED, lambda o_: self.log.append((IS_SELECTED, 0, s32(o_.arg(0)), 0)) or self.answers['selected'], 4)
+        o.stub_function(ANY_SELECTED, lambda o_: self.log.append((ANY_SELECTED, 0, s32(o_.arg(0)), 0)) or self.answers['any'], 4)
+        o.stub_function(JUMPER_SELECTED, lambda o_: self.log.append((JUMPER_SELECTED, 0, 0, 0)) or self.answers['jumper'], 0)
+        self.vehicle_vt = o.alloc(0x200)
+        self.fill(self.vehicle_vt, 0x200)
+        o.stub_import(self.vehicle_vt + 0xfc, lambda o_: self.log.append((0xfc, 60, s32(o_.arg(0)), 0)) or 0, 4)
+        self.star_position = o.alloc(16)
+        o.stub_import(self.vehicle_vt + 0x6c, lambda o_: self.star_position, 4)
+        self.vehicle, self.pilot, self.callsign = o.alloc(0x40), o.alloc(0x80), o.alloc(8)
+        o.write(self.callsign, bytes(8))
+        o.u32(self.vehicle, self.vehicle_vt)
+        o.u32(self.pilot + 4, self.callsign)
+        o.u32(self.pilot + 0x64, self.vehicle)
+        self.icon_obj, self.icon_idx = o.alloc(0x540), o.alloc(8)
+        o.u32(self.icon_idx + 4, 0x40)  # (the slot: the object's +0x4b8, then this offset)
+        o.u32(self.icon_obj + 0x4ac, self.icon_idx)
         o.stub_function(CHAT_HANDLE, lambda o_: 0, 8)
         o.stub_function(REMOVE_TIMERS, lambda o_: 0, 4)
         self.app = o.alloc(0x1000)
@@ -245,10 +281,12 @@ class Tac(Terrains):
         # +0x744's (the video window) movie word at +0x4ac, then each button's disabled, pushed, armed words as zero.
         vw = o.r32(self.map + 0x744)
         if vw:
-            o.u32(vw + 0x4ac, self.movie if self.movie_bits & 2 else 0)
+            o.u32(vw + 0x4ac, self.pilot if self.movie_bits & 2 else 0)
         o.write(self.interface, bytes(0x100))
         o.write(self.interface + 0xac, struct.pack('<hh', f['step'], f['edge']))
         o.u32(self.interface + 0x9c, 0x5a5a5a5a)
+        o.u32(self.interface + 0x30, self.icon_obj)
+        o.u32(self.icon_obj + 0x4b8 + 0x40, SENTINEL)
         o.u32(THE_INTERFACE, self.interface)
         o.u32(TURN, f['turn'])
         o.u32(MPLAYER, self.interface if f['mplayer'] else 0)
@@ -276,8 +314,14 @@ class Tac(Terrains):
                            self.with_sound, self.movie_bits)
         p.probe_tmap_strings(int(fresh_strings))
         p.probe_tmap_clear_timers()
-        if self.with_eye:
-            pass
+        self.answer(0, 0, 0, 0x1234, 0.0)
+
+    def answer(self, selected, any_, jumper, part, time):
+        """What the unported InterfaceObject answers, the star's part id and scenarioTime, on both sides."""
+        self.answers = dict(selected=selected, any=any_, jumper=jumper)
+        self.o.u32(self.vehicle + 0xc, part & 0xffffffff)
+        self.o.write(SCENARIO_TIME, struct.pack('<f', time))
+        self.probe.probe_tmap_answers(selected, any_, jumper, part, time)
 
     def script_object(self, ident, rng):
         if ident not in self.scripts:
@@ -315,6 +359,19 @@ class Tac(Terrains):
         out.append(int(o.r32(m + 0x7cc) != 0))
         out.append(int(o.r32(self.radio + 0x98) != 0))
         out.append(int(o.r32(self.radio + 0x9c) != 0))
+        for ident in (27, 28, 29):
+            a = o.r32(m + OBJECT_OFFSETS[ident])
+            out.append(s32(o.r32(a + 0x4c8)) if a else -7)
+        mode = o.read(m + 0x800, 1)[0]
+        out.append(mode - 256 if mode >= 128 else mode)
+        out.append(s32(o.r32(m + 0x804)))
+        vw = o.r32(m + 0x744)
+        out.append(int(o.r32(vw + 0x4ac) != 0) if vw else -7)
+        out.append(s32(o.r32(vw + 0x4c4)) if vw else -7)
+        out.append(s32(o.r32(self.interface + 0xa0)))
+        out.append(s32(o.r32(self.interface + 0x18)))
+        out.append(int(o.r32(m + 0x748) != 0))
+        out.append(s32(o.r32(vw + 0x4c0)) if vw else -7)
         return out
 
     def port_state(self):
@@ -332,6 +389,11 @@ class Tac(Terrains):
         out = (I32 * 4096)()
         n = self.probe.probe_tmap_log(out)
         plog = [tuple(out[i:i + 4]) for i in range(0, n, 4)]
+        icons = [e[2] for e in plog if e[0] == 0x6d0001]  # (the pilot's icon slot: what the original wrote)
+        plog = [e for e in plog if e[0] != 0x6d0001 and not (getattr(self, 'drop_port_destroys', False) and e[0] == 4 and 46 <= e[1] <= 49)]
+        slot = s32(self.o.r32(self.icon_obj + 0x4b8 + 0x40))
+        if slot != (icons[-1] if icons else s32(SENTINEL)):
+            raise Fail(f'{what}: the pilot icon slot: original {slot:#x}, port {icons}')
         if plog != self.log:
             raise Fail(f'{what}: the virtual calls: original {self.log}, port {plog}')
         out = (I32 * 64)()
@@ -411,6 +473,261 @@ def run_ctor(t):
         raise Fail(f'the constructor: original {orig}, port {list(out[:n])}')
     o.write(t.sys_orig, heap[0])
     o.write(RESERVE, heap[1])
+
+
+def video_font(rng):
+    """A font table in the line font's format: the letters A to H, each with strokes of both kinds (0 ends the table)."""
+    data = bytearray()
+    for letter in b'ABCDEFGH':
+        data += bytes([letter, 8, 10])
+        for _ in range(rng.randrange(1, 4)):
+            data += bytes([rng.choice((1, 2))]) + bytes(rng.randrange(0, 12 if True else 256) for _ in range(4))
+        data += b'\0'
+    data += b'\0'
+    return bytes(data)
+
+
+def video_round(t, rng, fn):
+    """VideoWindow::draw (0x740170) and display (0x740390) on both sides over a 32 by 32 canvas (random bytes), the
+    map's 64 by 64 frame, the star (or none) at a random world point, and the line font in the font's format: the
+    state words, the font's fields, the pixels and the pilot icon slot compared."""
+    o, p = t.o, t.probe
+    f = t.fields
+    if not t.with_sound:
+        return
+    if not hasattr(t, 'vw'):
+        t.vw_vt = o.alloc(0x180)
+        t.fill(t.vw_vt, 0x180)
+        t.vscript = dict(gx=0, gy=0, w=0)
+        o.stub_import(t.vw_vt + 0x0c, lambda o_: t.vscript['w'], 0)
+        o.stub_import(t.vw_vt + 0x38, lambda o_: t.vscript['gx'], 0)
+        o.stub_import(t.vw_vt + 0x3c, lambda o_: t.vscript['gy'], 0)
+        t.vw, t.vcanvas, t.vbg = o.alloc(0x4d0), o.alloc(32 * 32), o.alloc(32 * 32)
+        t.vwin, t.vpane, t.vport = o.alloc(0x20), o.alloc(0x20), o.alloc(0x40)
+        t.bwin, t.bpane, t.bport = o.alloc(0x20), o.alloc(0x20), o.alloc(0x40)
+        t.mframe, t.mwin, t.mpane = o.alloc(64 * 64), o.alloc(0x20), o.alloc(0x20)
+        t.vfont, t.vfont_data, t.vcallsign = o.alloc(0x440), o.alloc(0x2000), o.alloc(16)
+        o.write(t.vwin, struct.pack('<IiiII', t.vcanvas, 31, 31, 0, 0))
+        o.write(t.vpane, struct.pack('<Iiiii', t.vwin, 0, 0, 31, 31))
+        o.u32(t.vport + 0x10, t.vpane)
+        o.write(t.bwin, struct.pack('<IiiII', t.vbg, 31, 31, 0, 0))
+        o.write(t.bpane, struct.pack('<Iiiii', t.bwin, 0, 0, 31, 31))
+        o.u32(t.bport + 0x10, t.bpane)
+        o.write(t.mwin, struct.pack('<IiiII', t.mframe, 63, 63, 0, 0))
+        o.write(t.mpane, struct.pack('<Iiiii', t.mwin, 0, 0, 63, 63))
+        o.stub_import(t.map_vt + 0x24, lambda o_: t.mpane, 0)
+        o.u32(t.pilot + 4, t.vcallsign)
+    star, background = rng.choice((0, 1, 1)), rng.choice((0, 1))
+    half = t.half()
+    pos = [f32(rng.uniform(-half, half)), f32(rng.uniform(-half, half)), f32(rng.uniform(-50, 600))]
+    now = f32(rng.choice((0.0, 1.5, rng.uniform(0, 100))))
+    shown = f32(now - rng.choice((0.0, 0.3, 0.5, 0.51, 0.7, 2.0, -1.0)))
+    blink = rng.choice((0, -1))
+    anchor = [f32(rng.uniform(0, 200)), f32(rng.uniform(0, 200))]
+    pilot_xy = [f32(rng.uniform(0, 200)), f32(rng.uniform(0, 200))]
+    gx, gy, w = rng.randrange(-20, 200), rng.randrange(-20, 200), rng.choice((0, 5, 20, 31, 32, 60, 200))
+    canvas = bytes(rng.randrange(256) for _ in range(32 * 32))
+    bg = bytes(rng.randrange(256) for _ in range(32 * 32))
+    mframe = bytes(rng.randrange(256) for _ in range(64 * 64))
+    font = video_font(rng)
+    text = bytes(rng.choice(b'ABCDEFGH') for _ in range(rng.randrange(0, 6)))
+    scale, scaled, color, fx, fy = f32(rng.uniform(0.5, 3)), rng.choice((0, 1)), rng.randrange(256), rng.randrange(-5, 40), rng.randrange(-5, 40)
+    part = rng.randrange(0, 400)
+    t.answer(0, 0, 0, part, now)
+    t.vscript.update(gx=gx, gy=gy, w=w)
+    # The original's side.
+    o.write(t.vcanvas, canvas)
+    o.write(t.vbg, bg)
+    o.write(t.mframe, mframe)
+    o.write(t.vfont_data, font + bytes(0x2000 - len(font)))
+    o.write(t.vfont, struct.pack('<iiIBxxxfiiI', fx, fy, color, 0, scale, 0, scaled, t.vfont_data) + b'\xff' * 0x400)
+    o.write(t.vcallsign, text + bytes(16 - len(text)))
+    o.write(t.star_position, struct.pack('<fff', *pos))
+    o.write(t.vw, bytes(0x4d0))
+    o.u32(t.vw, t.vw_vt)
+    o.u32(t.vw + 0x478, t.bport if background else 0)
+    o.u32(t.vw + 0x498, t.vport)
+    o.u32(t.vw + 0x4ac, t.pilot if star else 0)
+    o.write(t.vw + 0x4b0, struct.pack('<ffffI', *pilot_xy, *anchor, 0))
+    o.write(t.vw + 0x4c0, struct.pack('<fi', shown, blink))
+    prev_font = o.r32(LINE_FONT)
+    o.u32(LINE_FONT, t.vfont)
+    o.u32(t.icon_obj + 0x4b8 + 0x40, SENTINEL)
+    t.log.clear()
+    t.asserts.clear()
+    t.call(VIDEO_DRAW if fn == 'vdraw' else VIDEO_DISPLAY, ecx=t.vw)
+    asserted = bool(t.asserts)
+    out = (I32 * 16)()
+    if not asserted:
+        o_icon = s32(o.r32(t.icon_obj + 0x4b8 + 0x40))
+        o_state = struct.unpack('<iIIIIIi', o.read(t.vw + 0x4ac, 4) + o.read(t.vw + 0x4b0, 24))
+        o_font = struct.unpack('<iiIB', o.read(t.vfont, 13)) + struct.unpack('<f', o.read(t.vfont + 0x10, 4)) + \
+            struct.unpack('<i', o.read(t.vfont + 0x18, 4))
+        o_canvas, o_frame = o.read(t.vcanvas, 1024), o.read(t.mframe, 4096)
+    o.u32(LINE_FONT, prev_font)
+    if asserted:
+        t.seen['video off the map'] = t.seen.get('video off the map', 0) + 1
+        return
+    v = (I32 * 20)(star, struct.unpack('<I', struct.pack('<f', shown))[0], blink, *(struct.unpack('<I', struct.pack('<f', a))[0] for a in anchor + pilot_xy),
+                   gx, gy, w, background, *(struct.unpack('<I', struct.pack('<f', a))[0] for a in pos),
+                   struct.unpack('<I', struct.pack('<f', scale))[0], scaled, color, fx, fy)
+    p.probe_tmap_video_setup(v, canvas, bg, mframe, font, len(font), text)
+    p.probe_tmap_video(0 if fn == 'vdraw' else 1)
+    p_state = (I32 * 16)()
+    pcanvas, pframe = ctypes.create_string_buffer(1024), ctypes.create_string_buffer(4096)
+    p.probe_tmap_video_out(p_state, pcanvas, pframe)
+    plog = (I32 * 4096)()
+    icons = [plog[i + 2] for i in range(0, p.probe_tmap_log(plog), 4) if plog[i] == 0x6d0001]
+    where = f'{fn} star {star} background {background} text {text!r} shown {shown} now {now} blink {blink} gx {gx} gy {gy} w {w}'
+    # The port's state words by the original's order: star, pilotX, pilotY, anchorX, anchorY, shownAt, blink.
+    port_state = (p_state[0], *(p_state[k] & 0xffffffff for k in range(1, 6)), p_state[6])
+    orig_state = (int(o_state[0] != 0), *o_state[1:6], s32(o_state[6]))
+    if tuple(port_state) != tuple(orig_state):
+        raise Fail(f'{where}: the window\'s state: original {orig_state}, port {tuple(port_state)}')
+    port_font = (p_state[7], p_state[8], p_state[9] & 0xffffffff, p_state[10], p_state[11] & 0xffffffff)
+    orig_font = (o_font[0], o_font[1], o_font[2], o_font[5], struct.unpack('<I', struct.pack('<f', o_font[4]))[0])
+    if port_font != orig_font:
+        raise Fail(f'{where}: the font after: original {orig_font}, port {port_font}')
+    if pcanvas.raw != o_canvas:
+        k = next(i for i in range(1024) if pcanvas.raw[i] != o_canvas[i])
+        raise Fail(f'{where}: the canvas differs at {k % 32},{k // 32}: original {o_canvas[k]}, port {pcanvas.raw[k]}')
+    if pframe.raw != o_frame:
+        k = next(i for i in range(4096) if pframe.raw[i] != o_frame[i])
+        raise Fail(f'{where}: the map frame differs at {k % 64},{k // 64}: original {o_frame[k]}, port {pframe.raw[k]}')
+    if o_icon != (icons[-1] if icons else s32(SENTINEL)):
+        raise Fail(f'{where}: the pilot icon slot: original {o_icon:#x}, port {icons}')
+    t.seen[fn + (' star' if star else '')] = t.seen.get(fn + (' star' if star else ''), 0) + 1
+    t.answer(0, 0, 0, 0x1234, 0.0)
+
+
+def setid_round(t, rng):
+    """TacticalMap::SetID (0x7465e0) on the game's real files: ART.FST in a second fast file slot on both sides, the
+    object (a mech, or a ground vehicle with seats' pilots) found by its part id, the pictures of the first button and
+    the pilot ports loaded, the damage shape read into the map's heap block. Compared: the map's state, the virtual
+    calls, the four pilot ports' and the button's three pictures (size and a checksum of the bits), the canvas the
+    background is copied onto, and the shape's bytes."""
+    o, p = t.o, t.probe
+    f = t.fields
+    if not t.with_sound or not (t.ports[3] and all(t.ports[6:10]) and t.present[27] and t.present[28] and t.present[29]):
+        return
+    if not hasattr(t, 'art'):
+        art_fst = str(archives()['ART.FST'])
+        slots = o.alloc(8)
+        o.u32(slots, o.r32(o.r32(FAST_FILES)))
+        o.u32(FAST_FILES, slots)
+        o.u32(MAX_FAST_FILES, 2)
+        a, c = s32(t.call(FF_INIT, args=(t.cstr(art_fst),))), p.probe_tmap_art_fast(art_fst.encode())
+        if a != c:
+            raise SystemExit(f'FAIL: FastFileInit ART.FST: original {a}, port {c}')
+        o.write(ART_PATH, b'data\\art\\\0')
+        entries = {e[3].lower(): e[2] for e in fst_entries(art_fst)}
+        t.art = dict(sizes=entries)
+        t.id_obj, t.id_part, t.id_pilot0 = 0, 0, 0
+        o.stub_function(FIND_PART, lambda o_: t.id_obj if s32(o_.arg(0)) == t.id_part else 0, 4)
+        t.obj_vt = o.alloc(0x200)
+        t.fill(t.obj_vt, 0x200)
+        o.stub_import(t.obj_vt + 0x10, lambda o_: t.id_type, 0)
+        o.stub_import(t.obj_vt + 0x110, lambda o_: t.id_pilot0, 0)
+        t.id_type, t.id_pilots, t.id_strings = o.alloc(0x40), [o.alloc(0x20) for _ in range(4)], [o.alloc(16) for _ in range(4)]
+        t.id_object, t.id_mapport, t.id_p568 = o.alloc(0x940), o.alloc(0x20), o.alloc(0x20)
+        t.id_canvas, t.id_canvas568 = o.alloc(1024), o.alloc(1024)
+        t.id_windows = [o.alloc(0x20) for _ in range(4)]
+        t.id_ports = [o.alloc(0x20) for _ in range(4)]
+        for k in range(4):
+            o.u32(t.id_pilots[k] + 8, t.id_strings[k])
+    sizes = t.art['sizes']
+    kind = rng.choice((2, 3))
+    icons = sorted({int(n.split('\\')[-1][7:9]) for n in sizes if n.startswith('data\\art\\mechrep')} if kind == 2 else
+                   {0} | {int(n.split('\\')[-1][2:5]) for n in sizes if n.startswith('data\\art\\vr') and n.endswith('.shp')})
+    icon = rng.choice(icons)
+    shape = (f'mechrep{icon:02d}.shp' if kind == 2 else ('vr106.shp' if icon == 0 else f'vr{icon}.shp'))
+    length = sizes.get('data\\art\\' + shape)
+    if length is None:
+        return
+    seats = rng.randrange(0, 5)
+    pictures = [f'pilot{rng.randrange(0, 10):02d}.tga' for _ in range(4)]
+    part = rng.randrange(0x200, 0x1000)
+    mode = rng.choice((0, 1, 2))
+    canvas = bytes(rng.randrange(256) for _ in range(1024))
+    canvas568 = bytes(rng.randrange(256) for _ in range(1024))
+    # Both sides' worlds.
+    t.id_part = part
+    o.write(t.id_type, bytes(0x40))
+    o.u32(t.id_type + 0x28, icon & 0xffffffff)
+    for k in range(4):
+        o.write(t.id_strings[k], pictures[k].encode() + bytes(16 - len(pictures[k])))
+    o.write(t.id_object, bytes(0x940))
+    o.u32(t.id_object, t.obj_vt)
+    o.u32(t.id_object + 4, kind)
+    for k in range(4):
+        o.u32(t.id_object + 0x914 + 4 * k, t.id_pilots[k] if kind == 3 and k < seats else 0)
+    o.write(t.id_object + 0x924, bytes([seats]))
+    t.id_obj, t.id_pilot0 = t.id_object, t.id_pilots[0]
+    o.write(t.id_canvas, canvas)
+    o.write(t.id_canvas568, canvas568)
+    o.write(t.id_mapport + 0x0, bytes(0x20))
+    for ptr, buf, win_at in ((t.id_mapport, t.id_canvas, t.id_windows[0]), (t.id_p568, t.id_canvas568, t.id_windows[1])):
+        o.write(win_at, struct.pack('<IiiII', buf, 31, 31, 0, 0))
+        pane = o.alloc(0x20)
+        o.write(pane, struct.pack('<Iiiii', win_at, 0, 0, 31, 31))
+        o.write(ptr, bytes(0x20))
+        o.u32(ptr + 0x10, pane)
+    for k in range(4):
+        o.write(t.id_ports[k], bytes(0x20))
+        o.u32(t.id_ports[k], APORT_VTABLE)
+        o.u32(t.map + 0x574 + 4 * k, t.id_ports[k])
+    o.u32(t.map + 0x568, t.id_p568)
+    o.u32(t.map + 0x498, t.id_mapport)
+    o.u32(t.map + 0x7cc, 0)
+    o.u32(t.map + 0x7c4, 1)
+    o.write(t.map + 0x800, bytes([mode]))
+    buttons = o.r32(t.map + 0x7a0)
+    o.write(buttons + 0x4ac, bytes(12))
+    packed = b''.join(x.encode() + bytes(16 - len(x)) for x in pictures)
+    p.probe_tmap_setid_world(kind, icon, seats, part, packed, canvas, canvas568)
+    p.probe_tmap_call(26, mode, 0, (I32 * 8)())
+    saved_heap = o.r32(GUI_HEAP)
+    o.u32(GUI_HEAP, t.sys_orig)
+    heap = (o.read(t.sys_orig, 0x40), o.read(RESERVE, SYSTEM_HEAP_SIZE))
+    t.log.clear()
+    t.drop_port_destroys = True
+    t.call(SET_ID, ecx=t.map, args=(part,))
+    p.probe_tmap_setid_call(part)
+    out, pcanvas, pshape = (I32 * 32)(), ctypes.create_string_buffer(1024), ctypes.create_string_buffer(length)
+    p.probe_tmap_setid_out(out, length, pcanvas, pshape)
+
+    def picture(ptr):
+        bitmap = o.r32(ptr + 0xc) if ptr else 0
+        if not bitmap:
+            return [-1, -1, 0]
+        w, h = s32(o.r32(ptr + 4)), s32(o.r32(ptr + 8))
+        buf = o.r32(bitmap)
+        bits = o.read(buf, w * h)
+        digest = 2166136261
+        for b in bits:
+            digest = ((digest ^ b) * 16777619) & 0xffffffff
+        return [w, h, s32(digest)]
+    expected = []
+    for k in range(4):
+        expected += picture(o.r32(t.map + 0x574 + 4 * k))
+    for off in (0x4ac, 0x4b0, 0x4b4):
+        expected += picture(o.r32(buttons + off))
+    where = f'setid kind {kind} icon {icon} seats {seats} pictures {pictures[:max(seats, 1)]} mode {mode} shape {shape}'
+    if expected != list(out[:21]):
+        raise Fail(f'{where}: the pictures: original {expected}, port {list(out[:21])}')
+    block = o.r32(t.map + 0x7cc)
+    if not block or o.read(block, length) != pshape.raw:
+        raise Fail(f'{where}: the damage shape differs ({length} bytes)')
+    if o.read(t.id_canvas, 1024) != pcanvas.raw:
+        raise Fail(f'{where}: the copied background differs')
+    t.compare(where)
+    t.drop_port_destroys = False
+    o.write(t.sys_orig, heap[0])
+    o.write(RESERVE, heap[1])
+    o.u32(GUI_HEAP, saved_heap)
+    o.u32(t.map + 0x498, 0)
+    p.probe_tmap_setid_release()
+    t.seen[f'setid class {kind}'] = t.seen.get(f'setid class {kind}', 0) + 1
 
 
 def step_call(t, rng, fn):
@@ -517,7 +834,13 @@ def step_call(t, rng, fn):
             return
         if not (0 < f['step'] <= 8) or f['w'] < 400 or f['h'] < 400:
             return  # (setScrollMapPosition's loop needs a step that fits the range)
-        t.call(ZOOM_IN if fn == 'zoomin' else ZOOM_OUT)
+        try:
+            t.call(ZOOM_IN if fn == 'zoomin' else ZOOM_OUT)
+        except Fail as e:
+            if 'did not return' not in str(e):
+                raise
+            t.seen['zoomloop'] = t.seen.get('zoomloop', 0) + 1  # (the eye's point the scroll loop never reaches)
+            return
         p.probe_tmap_call(14 if fn == 'zoomin' else 15, 0, 0, out)
     elif fn == 'hide':
         hide = rng.choice((0, -1, 1))
@@ -537,6 +860,55 @@ def step_call(t, rng, fn):
             return
         t.call(DESTROY, ecx=t.map)
         p.probe_tmap_call(18, 0, 0, out)
+    elif fn == 'setid':
+        setid_round(t, rng)
+        return
+    elif fn in ('vdraw', 'vdisplay'):
+        video_round(t, rng, fn)
+        return
+    elif fn == 'setstar':
+        if not (t.present[20]):
+            return
+        part, selected = rng.randrange(-5, 400), rng.choice((0, 1, -1))
+        t.answer(selected, 0, 0, part, f32(rng.choice((0.0, 1.5, 10.0, rng.uniform(0, 5000)))))
+        o.u32(t.icon_obj + 0x4b8 + 0x40, SENTINEL)
+        star = rng.choice((0, 1))
+        vw = o.r32(t.map + 0x744)
+        t.call(SET_STAR, ecx=vw, args=(t.pilot if star else 0,))
+        p.probe_tmap_call(23, star, 0, out)
+        t.answer(0, 0, 0, 0x1234, 0.0)  # (the later steps run at time 0, as part 1's)
+    elif fn == 'datamode':
+        if not (t.present[27] and t.present[28] and t.present[29]) or not t.with_sound:
+            return
+        mode, quiet = rng.choice((-1, 0, 1, 2, 3)), rng.choice((0, 1, -1))
+        o.write(t.map + 0x800, bytes([rng.choice((0, 1, 2, 255, mode & 0xff))]))
+        p.probe_tmap_call(26, o.read(t.map + 0x800, 1)[0], 0, out)  # (the port's mode byte, as set)
+        t.call(SET_DATA_MODE, ecx=t.map, args=(mode & 0xff, quiet & 0xffffffff))
+        p.probe_tmap_call(24, mode, quiet, out)
+    elif fn == 'orders':
+        if not all(t.present[i] for i in range(4, 12)):
+            return
+        picked = rng.choice((0, 0, 3, 0x11, 7))
+        orders = [rng.choice((0, 1, 3, 0x11, 7, 9)) for _ in range(8)]
+        any_, jumper = rng.choice((0, 1)), rng.choice((0, 1))
+        t.answer(0, any_, jumper, 0x1234, 0.0)
+        o.u32(t.interface + 0xa0, picked)
+        o.u32(t.interface + 0x18, 5)
+        p.probe_tmap_iface(0xa0, picked)
+        p.probe_tmap_iface(0x18, 5)
+        for k in range(8):
+            ident = 4 + k
+            disabled, pushed = rng.choice((0, 1, -1)), rng.choice((0, 1, -1))
+            a = o.r32(t.map + OBJECT_OFFSETS[ident])
+            o.u32(a + 0x4c0, disabled & 0xffffffff)
+            o.u32(a + 0x4c8, pushed & 0xffffffff)
+            o.u32(a + 0x4d8, orders[k])
+            p.probe_tmap_btn(ident, disabled, pushed, orders[k])
+        t.call(UPDATE_ORDERS, ecx=t.map)
+        p.probe_tmap_call(25, 0, 0, out)
+        for at in (0xa0, 0x18):  # (the later steps run on part 1's interface: these words zero)
+            o.u32(t.interface + at, 0)
+            p.probe_tmap_iface(at, 0)
     elif fn == 'misc':
         t.call(RESIZE, ecx=t.map, args=(rng.randrange(0, 100), rng.randrange(0, 100)))
         p.probe_tmap_call(20, 5, 6, out)
@@ -550,7 +922,7 @@ def step_call(t, rng, fn):
 
 
 FUNCS = ('world', 'tac', 'pos', 'scroll', 'setscroll', 'center', 'toggle', 'videorect', 'artillery', 'tmc0', 'tmc1',
-         'tmc2', 'tmc3', 'zoomin', 'zoomout', 'hide', 'chat', 'misc', 'destroy')
+         'tmc2', 'tmc3', 'zoomin', 'zoomout', 'hide', 'chat', 'misc', 'destroy', 'setstar', 'datamode', 'orders', 'vdraw', 'vdisplay', 'setid')
 
 
 def main():

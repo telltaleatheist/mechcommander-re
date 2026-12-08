@@ -3,6 +3,7 @@
 // layout, and DoRefit and the movers' refit functions called directly.
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 #include <cstring>
 #include <new>
 
@@ -22,6 +23,8 @@
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
 #include "Terrain/terrmap.h"
+#include "Object/cmponent.h"
+#include "tacmap_text.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -162,7 +165,7 @@ PROBE void probe_rf_globals(const float* in) {
 // The tactical map the salvage list is on: one, with the two hooks counting their calls. out: 0 the count, 1
 // realSalvageCount, 2 the string hook's calls, 3 the window's.
 namespace {
-int32_t salvageStrings = 0, windowRefreshes = 0, salvageRefreshes = 0;
+TextCounts textCounts;
 TacticalMap* ownMap() {
   // The map Terrain::init made, which Terrain::destroy takes down; none (no terrain loaded): one of ours.
   static TacticalMap* own = nullptr;
@@ -170,15 +173,19 @@ TacticalMap* ownMap() {
     if (own == nullptr) own = ::new TacticalMap;
     Terrain::terrainTacticalMap = own;
   }
-  return Terrain::terrainTacticalMap;
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  if (map->text == nullptr) map->text = makeCountingText(&textCounts);
+  useCountingFonts();
+  if (MasterComponentList == nullptr) {  // (the salvage strings read their items' components)
+    static std::vector<MasterComponent> components(0x400);
+    MasterComponentList = components.data();
+  }
+  return map;
 }
 }  // namespace
 PROBE void* probe_rf_tmap_new() {
   TacticalMap* map = ownMap();
   soundSystem = nullptr;  // (a building's first salvage plays Betty's sample 2: no sound system, none; the original's useSound is 0)
-  tacticalMapHooks.addSalvageString = [](TacticalMap*, GameObject*) { ++salvageStrings; };
-  tacticalMapHooks.refreshWindow = [](TacticalMap*) { ++windowRefreshes; };
-  tacticalMapHooks.refreshSalvage = [](TacticalMap*) { ++salvageRefreshes; };
   return map;
 }
 PROBE void probe_rf_tmap_set(int32_t count, GameObject** list) {
@@ -186,11 +193,11 @@ PROBE void probe_rf_tmap_set(int32_t count, GameObject** list) {
   map->numSalvage = count;
   for (int i = 0; i < MAX_SALVAGE; ++i) map->salvage[i] = list[i];
   realSalvageCount = 0;
-  salvageStrings = windowRefreshes = salvageRefreshes = 0;
+  textCounts = TextCounts{};
 }
 PROBE void probe_rf_tmap_get(int32_t* out, GameObject** list) {
   TacticalMap* map = ownMap();
-  out[0] = map->numSalvage, out[1] = realSalvageCount, out[2] = salvageStrings, out[3] = windowRefreshes;
+  out[0] = map->numSalvage, out[1] = realSalvageCount, out[2] = textCounts.headers, out[3] = textCounts.draws;
   for (int i = 0; i < MAX_SALVAGE; ++i) list[i] = map->salvage[i];
 }
 
@@ -209,10 +216,39 @@ PROBE void probe_rf_activate_hook() {
 PROBE void probe_rf_activated(int32_t* out) { out[0] = activations, out[1] = activatedLast, out[2] = activatedSum; }
 
 // TacticalMap::AddSalvage(object) on the probe's map (the list as probe_rf_tmap_set left it).
-PROBE int32_t probe_rf_tmap_add(GameObject* object) { return ownMap()->AddSalvage(object); }
-// TacticalMap::RemoveSalvage(object, refresh) on the same map, and how many times RefreshSalvage was asked for.
-PROBE int32_t probe_rf_tmap_remove(GameObject* object, int32_t refresh) { return ownMap()->RemoveSalvage(object, refresh); }
-PROBE int32_t probe_rf_tmap_refreshes() { return salvageRefreshes; }
+namespace {
+// A mech made without an inventory gets an empty one while the salvage strings run (they read its sensor's slot).
+struct InventoryScope {
+  std::vector<std::pair<Mover*, MoverInventoryItem*>> saved;
+  std::vector<MoverInventoryItem> items = std::vector<MoverInventoryItem>(0x100);
+  void give(GameObject* object) {
+    if (object == nullptr || object->objectClass != 2) return;
+    Mover* const mover = static_cast<Mover*>(object);
+    if (mover->inventory != nullptr) return;
+    saved.emplace_back(mover, nullptr);
+    mover->inventory = items.data();
+  }
+  explicit InventoryScope(GameObject* object) {
+    give(object);
+    TacticalMap* const map = ownMap();
+    for (int32_t i = 0; i < MAX_SALVAGE; ++i) give(map->salvage[i]);
+  }
+  ~InventoryScope() {
+    for (auto& entry : saved) entry.first->inventory = entry.second;
+  }
+};
+}  // namespace
+PROBE int32_t probe_rf_tmap_add(GameObject* object) {
+  TextHeapScope heap;
+  InventoryScope inventory(object);
+  return ownMap()->AddSalvage(object);
+}
+PROBE int32_t probe_rf_tmap_remove(GameObject* object, int32_t refresh) {
+  TextHeapScope heap;
+  InventoryScope inventory(object);
+  return ownMap()->RemoveSalvage(object, refresh);
+}
+PROBE int32_t probe_rf_tmap_refreshes() { return textCounts.clears; }
 
 // BattleMech::calcLegStatus and calcTorsoStatus (which: 0 legs, 1 torso) on a mech made by probe_rf_new.
 PROBE int32_t probe_rf_status(BattleMech* m, int32_t which) { return which == 0 ? m->calcLegStatus() : m->calcTorsoStatus(); }

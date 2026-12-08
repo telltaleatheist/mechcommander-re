@@ -346,7 +346,7 @@ source comment gave.
 - `logisticsHeap`: `globalLogPtr` (`0x00808634`)'s heap (`+0x23c`), nullptr without it.
 - `tacticalMap`, `tacticalMapShowing`: `Terrain::terrainTacticalMap` is there, and is neither hidden (vtable `+0x10c`)
   nor minimized (`+0x7c4`).
-- `setStar`: `VideoWindow::SetStar` on the map's video window (`+0x744`) and the pilot.
+- `setStar`: `VideoWindow::SetStar` on the map's video window (`+0x744`) and the pilot. `VideoWindow` is ported (MC1-205): the hook is the caller's seam to it; the game wires it to the map's own window.
 - `stopMessageMovie`: the face movie's end (vtable `+0x134`). `deleteMessageMovie`: its deleting destructor.
 
 ### Globals

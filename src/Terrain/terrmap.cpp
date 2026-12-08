@@ -7,7 +7,15 @@
 #include "Lib/Cident.h"
 #include "Lib/Heap.h"
 #include "Lib/File.h"
+#include "Object/bldng.h"
+#include "Object/cmponent.h"
 #include "Object/gameobj.h"
+#include "Object/gvehicl.h"
+#include "Object/mover.h"
+#include "Object/objque.h"
+#include "Object/tbldng.h"
+#include "Object/warrior.h"
+#include "Lib/aError.h"
 #include "Sound/radio.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
@@ -64,8 +72,8 @@ int32_t TacticalMap::AddSalvage(GameObject* object) {
   salvage[n] = object;
   ++numSalvage;
   realSalvageCount = numSalvage;
-  if (tacticalMapHooks.addSalvageString) tacticalMapHooks.addSalvageString(this, object);
-  if (tacticalMapHooks.refreshWindow) tacticalMapHooks.refreshWindow(this);
+  AddSalvageString(object);  // 0x745830
+  if (text != nullptr) text->draw();  // vtable +0x40; FIX (A): docs/fixes.md (TacticalMap::AddSalvage)
   return -1;
 }
 
@@ -80,7 +88,7 @@ int32_t TacticalMap::RemoveSalvage(GameObject* object, int32_t refresh) {
   numSalvage = n;
   realSalvageCount = n;
   for (; i < n; ++i) salvage[i] = salvage[i + 1];
-  if (refresh != 0 && tacticalMapHooks.refreshSalvage) tacticalMapHooks.refreshSalvage(this);
+  if (refresh != 0) RefreshSalvage();  // 0x745cd0
   return -1;
 }
 
@@ -390,7 +398,7 @@ GuiRect TacticalMap::GetVideoRect() {
 void TacticalMap::HideMe(int32_t hide) {
   if (slide != 0) return;
   if (hide != 0) {
-    if (videoWindow->movie != nullptr && soundSystem->currentMessage != nullptr) {  // FIX (A): no current message
+    if (videoWindow->star != nullptr && soundSystem->currentMessage != nullptr) {  // FIX (A): no current message
       RadioData* const message = soundSystem->currentMessage;
       if (soundGame.stopMessageMovie) soundGame.stopMessageMovie(message->movie);  // vtable +0x134
       if (void* const movie = message->movie) {
@@ -398,7 +406,7 @@ void TacticalMap::HideMe(int32_t hide) {
       }
       message->movie = nullptr;
       message->smack = nullptr;
-      if (soundGame.setStar) soundGame.setStar(nullptr);  // VideoWindow::SetStar 0x7403f0
+      videoWindow->SetStar(nullptr);  // 0x7403f0
     }
   } else {  // 0x745ddb
     application->RemoveTimer(this, 1);
@@ -562,4 +570,299 @@ void TMCZoomOut() {
   map->scale = float(double(map->baseScale) * double(kScale) / double(map->zoom));
   if (eye != nullptr) zoomCenterOnEye(map);
   map->draw();
+}
+
+namespace {
+// The interface object's int32 words (InterfaceObject, not ported): +0xa0 the order picked, +0x18.
+int32_t& interfaceInt(int32_t offset) {
+  return *reinterpret_cast<int32_t*>(static_cast<uint8_t*>(events.theInterface) + offset);
+}
+
+void setPilotIcon(int32_t partId) {
+  if (tacticalMapHooks.setPilotIcon) tacticalMapHooks.setPilotIcon(partId);
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x00740140 ?init@VideoWindow@@UAEJJJJJPAD@Z (VideoWindow::init)
+int32_t VideoWindow::init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name) {
+  star = nullptr;
+  return aObject::init(x, y, w, h, name);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00740170 ?draw@VideoWindow@@UAEXXZ (VideoWindow::draw)
+void VideoWindow::draw() {
+  if (star == nullptr) {  // 0x740363
+    if (backgroundPort != nullptr) backgroundPort->copyTo(portValue->frame(), 0, 0, -1);
+    return;
+  }
+  if (double(shownAt) + 0.5 < double(events.scenarioTime)) {  // 0x74018a
+    if (blink == 0) {  // 0x7401d1
+      blink = -1;
+      setPilotIcon(star->vehicle->partId);
+    } else {
+      blink = 0;
+      setPilotIcon(-1);
+    }
+  }
+  lineFont->scaled = 0;
+  lineFont->scale = 1.0f;
+  FillBox(1, 1, int16_t(width() - 2), 0xb, 0x10);
+  MechWarrior* const pilot = star;
+  lineFont->print(3, 3, pilot->callsign, 0xe3, portValue->frame());
+  lineFont->scale = 2.0f;
+  lineFont->scaled = 1;
+  vector_3d position = pilot->vehicle->getPosition();  // vtable +0x6c
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  map->worldToTacMap(position, -1);
+  pilotX = float(double(map->globalX()) + double(position.x));  // 0x7402aa
+  const float y = float(double(map->globalY()) + double(position.y));  // 0x7402bd
+  pilotY = y;
+  if (pilotX < 6.0f || pilotX > 136.0f || y < 34.0f || y > 164.0f) {  // 0x7402c6..0x740308
+    pilotX = anchorX;
+    pilotY = anchorY;
+  }
+  anchorX = float(width() / 2 + globalX());  // 0x740348
+  anchorY = float(globalY());  // 0x740358
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00740390 ?display@VideoWindow@@UAEXXZ (VideoWindow::display)
+void VideoWindow::display() {
+  if (star != nullptr) {
+    const int32_t y = int32_t(pilotY);  // __ftol 0x7403a7..0x7403cb
+    const int32_t x = int32_t(pilotX);
+    const int32_t baseY = int32_t(anchorY);
+    const int32_t baseX = int32_t(anchorX);
+    VFX_line_draw(Terrain::terrainTacticalMap->frame(), baseX, baseY, x, y, 0, 0x1f);  // vtable +0x24
+  }
+  aObject::display();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007403f0 ?SetStar@VideoWindow@@QAEXPAVMechWarrior@@@Z (VideoWindow::SetStar)
+void VideoWindow::SetStar(MechWarrior* pilot) {
+  if (pilot != nullptr) {
+    shownAt = float(double(events.scenarioTime) - 0.5);  // 0x740413
+    blink = 0;
+    star = pilot;
+    setPilotIcon(pilot->vehicle->partId);
+    draw();  // vtable +0x40
+    return;
+  }
+  if (star != nullptr) {  // 0x74044d
+    setPilotIcon(-1);
+    Mover* const vehicle = star->vehicle;
+    const int32_t selected = tacticalMapHooks.isSelected ? tacticalMapHooks.isSelected(vehicle->partId) : 0;  // 0x6d0790
+    vehicle->setSelected(selected != 0 ? 1 : 0);  // vtable +0xfc
+  }
+  star = nullptr;  // 0x7404b0
+  draw();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00745830 ?AddSalvageString@TacticalMap@@IAEXPAVGameObject@@@Z (TacticalMap::AddSalvageString)
+// FIX (A): docs/fixes.md (TacticalMap::AddSalvageString).
+void TacticalMap::AddSalvageString(GameObject* object) {
+  if (text == nullptr) return;
+  char line[64];
+  const int32_t kind = object->objectClass;
+  auto printItems = [&](const MoverInventoryItem* first, int32_t count) {
+    for (int32_t k = 0; k < count; ++k) {
+      const MoverInventoryItem& item = first[k];
+      const MasterComponent& master = MasterComponentList[item.masterId];
+      if (int32_t(item.health) == int32_t(master.health)) {
+        std::snprintf(line, sizeof line, "    %s", master.abbreviation);  // 0x7a3ac4
+        text->Print(line, 0xc);  // vtable +0x134
+      }
+    }
+  };
+  if (kind == 2) {
+    Mover* const mover = static_cast<Mover*>(object);
+    std::snprintf(line, sizeof line, "%s", mover->getIfaceName());  // vtable +0x368, 0x78ab94
+    text->Print(line, 0xb);
+    printItems(mover->inventory + mover->numOther, mover->numWeapons);
+    const MoverInventoryItem& sensor = mover->inventory[mover->field134[3]];  // +0x137
+    const MasterComponent& master = MasterComponentList[sensor.masterId];
+    if (int32_t(sensor.health) == int32_t(master.health)) {
+      std::snprintf(line, sizeof line, "    %s", master.abbreviation);
+      text->Print(line, 0x1f);
+    }
+    text->Print(nullptr, 0x1f);
+  } else if (kind == 3) {
+    std::snprintf(line, sizeof line, "%s", static_cast<Mover*>(object)->getIfaceName());
+    text->Print(line, 0xb);
+    for (SalvageItem* item = object->getSalvage(); item != nullptr; item = item->next) {  // vtable +0x188
+      std::snprintf(line, sizeof line, "    %i %s", int32_t(item->field01), MasterComponentList[item->field00].abbreviation);  // 0x7a3ab8
+      text->Print(line, 0x1f);
+    }
+    text->Print(nullptr, 0x1f);
+  } else {
+    if (object->isBuilding() == 0) {  // vtable +0x114, 0x745a2b
+      text->ResetPortSize();
+      return;
+    }
+    SalvageItem* item = object->getSalvage();
+    line[0] = 0;  // FIX (A): the original prints whatever its buffer held for any class but 0x10 and 0x1b
+    if (kind == 0x10) std::snprintf(line, sizeof line, "%s", static_cast<Building*>(object)->name);  // +0xec
+    else if (kind == 0x1b) std::snprintf(line, sizeof line, "%s", static_cast<TreeBuilding*>(object)->name);  // +0x118
+    text->Print(line, 0xb);
+    for (; item != nullptr; item = item->next) {
+      std::snprintf(line, sizeof line, "    %i %s", int32_t(item->field01), MasterComponentList[item->field00].abbreviation);
+      text->Print(line, 0x1f);
+    }
+    text->Print(nullptr, 0x1f);
+  }
+  text->ResetPortSize();  // 0x617550
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00745c60 ?UpdateSalvage@TacticalMap@@QAEXXZ (TacticalMap::UpdateSalvage)
+void TacticalMap::UpdateSalvage() {
+  for (int32_t i = 0; i < numSalvage; ++i) {
+    GameObject* const object = salvage[i];
+    if (object == nullptr) continue;
+    const int32_t kind = object->objectClass;
+    if ((kind == 2 || kind == 3 || kind == 4 || kind == 8) && object->isDestroyed() != 0) {  // vtable +0xbc
+      RemoveSalvage(object, -1);  // 0x745be0
+      i = -1;
+    }
+  }
+  RefreshSalvage();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00745cd0 ?RefreshSalvage@TacticalMap@@QAEXXZ (TacticalMap::RefreshSalvage)
+// FIX (A): docs/fixes.md (TacticalMap::AddSalvageString).
+void TacticalMap::RefreshSalvage() {
+  if (text == nullptr) return;
+  const int32_t firstPixel = text->firstPixel;  // +0x4ac
+  text->Clear();  // vtable +0x13c
+  for (int32_t i = 0; i < numSalvage; ++i) AddSalvageString(salvage[i]);
+  text->firstPixel = firstPixel;
+  text->ResetPortSize();
+  text->PositionScrollTab();
+  text->draw();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00747570 ?SetDataDisplayMode@TacticalMap@@QAEXDH@Z (TacticalMap::SetDataDisplayMode)
+void TacticalMap::SetDataDisplayMode(int8_t mode, int32_t quiet) {
+  if (dataDisplayMode == mode) return;
+  dataDisplayMode = mode;
+  field804 = -1;
+  for (int32_t i = 0; i < 3; ++i) static_cast<aToolButton*>(objects7a0[i])->pushed = mode == i ? 1 : 0;  // +0x4c8
+  if (quiet == 0) playSample(0x47);  // 0x73a6f0
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00747410 ?updateOrderPalette@TacticalMap@@QAEXXZ (TacticalMap::updateOrderPalette)
+// FIX (A): docs/fixes.md (TacticalMap::updateOrderPalette).
+void TacticalMap::updateOrderPalette() {
+  if (events.theInterface == nullptr) return;
+  auto button = [&](int32_t i) { return static_cast<ToolPalButton*>(palButtons[i]); };
+  const int32_t picked = interfaceInt(0xa0);
+  if (picked != 0) {
+    for (int32_t i = 0; i < 8; ++i) {
+      ToolPalButton* const b = button(i);
+      if (b->order == picked) {
+        if (b->pushed == 0) {
+          b->pushed = -1;
+          b->draw();  // vtable +0x40
+        }
+      } else if (b->pushed != 0) {
+        b->pushed = 0;
+        b->draw();
+      }
+    }
+    return;
+  }
+  const int32_t any = tacticalMapHooks.anySelected ? tacticalMapHooks.anySelected(0) : 0;  // 0x6d2f70
+  if (any == 0) {
+    for (int32_t i = 0; i < 7; ++i) {
+      ToolPalButton* const b = button(i);
+      if (b->pushed != 0) {
+        b->pushed = 0;
+        interfaceInt(0xa0) = 0;
+        interfaceInt(0x18) = 0;
+      }
+      if (b->disabled == 0) {
+        b->disabled = -1;
+        b->draw();
+        b->draw();
+      }
+    }
+    return;
+  }
+  for (int32_t i = 0; i < 7; ++i) {  // 0x7474a6
+    ToolPalButton* const b = button(i);
+    if (b->pushed != 0) {
+      b->pushed = 0;
+      b->draw();
+    }
+    if (b->order == 0x11) {
+      const int32_t jumper = tacticalMapHooks.jumperSelected ? tacticalMapHooks.jumperSelected() : 0;  // 0x6d2c00
+      const int32_t want = jumper == 0 ? 1 : 0;
+      if (b->disabled != want) {
+        b->disabled = want;
+        b->draw();
+        b->draw();
+      }
+    } else if (b->disabled != 0) {
+      b->disabled = 0;
+      b->draw();
+      b->draw();
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007465e0 ?SetID@TacticalMap@@QAEXJ@Z (TacticalMap::SetID)
+// FIX (A): docs/fixes.md (TacticalMap::SetID).
+void TacticalMap::SetID(int32_t partId) {
+  BaseObject* const object = objectList != nullptr ? objectList->findObjectFromPart(partId) : nullptr;
+  if (field7c4 != 1) {  // 0x746605
+    shown = object;
+    return;
+  }
+  field804 = -1;
+  for (aPort* port : ports574)
+    if (port != nullptr) port->destroy();  // vtable +4
+  if (object == nullptr) return;
+  const int32_t kind = object->objectClass;
+  if (kind != 2 && kind != 3 && kind != 4 && kind != 8) return;
+  File file;
+  FullPathFileName path;
+  char name[20] = {};  // FIX (A): classes 4 and 8 name an uninitialized buffer in the original
+  port568->copyTo(portValue->frame(), 0, 0, -1);
+  field7f8 = -1;
+  auto* const first = static_cast<aButton*>(objects7a0[0]);
+  if (kind == 2) {
+    first->setUpPicture("mfddbh01.tga");  // 0x7a3754
+    first->setDownPicture("mfddbg01.tga");
+    first->setGrayPicture("mfddbn01.tga");
+    first->moveTo(0xf, 0xcc, 0);  // vtable +0x1c
+    objects7a0[2]->moveTo(0x56, 0xcc, 0);
+    objects7a0[1]->ShowGUIWindow(-1);  // vtable +0xfc
+    std::snprintf(name, sizeof name, "mechrep%02i", object->getObjectType()->iconNumber);  // vtable +0x10, 0x7a3b0c
+    ports574[0]->init(static_cast<GameObject*>(object)->getPilot()->picture);  // vtable +0x110
+  } else if (kind == 3) {
+    first->setUpPicture("mfddbh00.tga");
+    first->setDownPicture("mfddbg00.tga");
+    first->setGrayPicture("mfddbn00.tga");
+    first->moveTo(0x21, 0xcc, 0);
+    objects7a0[2]->moveTo(0x4b, 0xcc, 0);
+    objects7a0[1]->ShowGUIWindow(0);
+    if (dataDisplayMode == 1) SetDataDisplayMode(0, 0);
+    auto* const vehicle = static_cast<GroundVehicle*>(object);
+    for (int32_t k = 0; k < vehicle->seats; ++k)  // +0x924
+      if (vehicle->seatPilots[k] != nullptr) ports574[k]->init(vehicle->seatPilots[k]->picture);  // +0x914
+    if (object->getObjectType()->iconNumber == 0)
+      std::snprintf(name, sizeof name, "vr106");
+    else
+      std::snprintf(name, sizeof name, "vr%i", object->getObjectType()->iconNumber);
+  }
+  path.init(artPath, name, ".shp");  // 0x78e540
+  if (file.open(path, READ, 0x32) != 0) Fatal(0, "Unable to open damage display shape file", nullptr);
+  if (heapBlock7cc != nullptr) guiHeap->free(heapBlock7cc);
+  heapBlock7cc = guiHeap->malloc(file.getLength());
+  if (heapBlock7cc == nullptr) {
+    file.close();
+    Fatal(0, "Not enough memory for damage display shape file", nullptr);
+  }
+  file.read(static_cast<uint8_t*>(heapBlock7cc), int32_t(file.getLength()));
+  file.close();
+  shown = object;  // 0x7468e9
+  draw();  // vtable +0x40
 }

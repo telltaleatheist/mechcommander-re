@@ -1,4 +1,4 @@
-# The tactical map (MC1-182, part 1)
+# The tactical map (MC1-182 part 1, MC1-205 part 2)
 
 `TacticalMap` (`src/Terrain/terrmap.h`, `0x784280` vtable) derives from `aObject` and keeps the original's layout
 (0x918 bytes in the original; the port's is larger, pointers being 64-bit, so tests reach fields through probes, never
@@ -12,10 +12,40 @@ callbacks `TMCUp` `0x73edf0`, `TMCLeft` `0x73eed0`, `TMCDown` `0x73efb0`, `TMCRi
 `0x73f170`, `TMCZoomOut` `0x73f340`. The retired hooks: `removeTacticalMapChild`, `refreshTacticalMap` (`commanderHooks`)
 and `scrollTacticalMap`; callers use the map's own calls.
 
-Still stood in for: `VideoWindow` and `ArtilleryButton` (MC1-205, MC1-206: their fields the map reads), `draw`
+Still stood in for: `ArtilleryButton` and `ToolPalButton` (MC1-206: their fields the map reads), `draw`
 (`tacticalMapHooks.draw`, MC1-210), `init` (`terrainHooks.tacticalMapInit`, MC1-207) and the interface object, whose
 step (+0xac) and edge wait (+0xae) words are read by offset.
 
 Tests: `tests/differential/test_tacmap.py` (the original against the port over two maps: results, fields, button words,
 the virtual calls each child sees, timers and samples), `tests/test_tacmap_bounds.cpp` (the guards in `docs/fixes.md`).
 x87 arithmetic is ported in double with float stores where the original stores (`fstp`).
+
+## Part 2 (MC1-205): the salvage list and the video window
+
+Ported: `AddSalvageString` `0x745830`, `UpdateSalvage` `0x745c60`, `RefreshSalvage` `0x745cd0`, `SetID` `0x7465e0`,
+`updateOrderPalette` `0x747410`, `SetDataDisplayMode` `0x747570`, and `VideoWindow` (`0x7844f4` vtable): `init`
+`0x740140`, `draw` `0x740170`, `display` `0x740390`, `SetStar` `0x7403f0`. `AddSalvage` and `RemoveSalvage` call
+`AddSalvageString` and `RefreshSalvage` themselves. The retired hooks: `addSalvageString`, `refreshSalvage`,
+`refreshWindow`.
+
+The salvage list is the map's scroll text window (`text`, +0x740): a header line per item (class 2: the mech's
+abbreviation, class 3: its master component's, buildings 0x10 and 0x1b: the name), the item lines under it. A refresh
+clears the window, prints every salvage again and puts the scroll tab back.
+
+`VideoWindow` shows the pilot (`star`, +0x4ac, was `movie` in part 1): its callsign, a line from the pilot's mech on
+the map, the pilot's icon blinking on the interface every half second of scenario time.
+
+Still stood in for, by hooks on the unported `InterfaceObject`: `TacticalMapHooks::setPilotIcon`
+pilot-icon slot), `isSelected` (`0x6d0790`), `anySelected` (`0x6d2f70`), `jumperSelected`
+(`0x6d2c00`). Unset: nothing is written, nothing is selected.
+
+Tests: `test_tacmap.py` adds `setstar`, `datamode`, `orders`, `vdraw`, `vdisplay` and `setid` steps. The first three run the
+original's code and compare the interface answers, the vehicle's calls and the pilot icon; `vdraw` and `vdisplay` run
+`VideoWindow::draw` and `display` on both sides over a 32 by 32 canvas, the map's 64 by 64 frame and a font table in the
+line font's format (the pixels, the font's fields, the window's state and the icon slot compared, with a star and
+without); `setid` runs `SetID` with ART.FST in a second fast file slot on both sides (a mech with its pilot, or a ground
+vehicle with its seats' pilots): the pilots' pictures, the first button's three pictures (size and a checksum of the
+bits), the copied background, the damage shape's bytes, the virtual calls and the map's fields compared. SetID's classes
+4 and 8 are not run: the original names a file from an unwritten buffer (FIX (A)). `diff_refit_direct` counts the headers
+and refreshes through a counting text window (`tests/tacmap_text.h`); `test_tacmap_bounds.cpp` holds the guards, among
+them SetID with no damage shape file (Fatal's text).
