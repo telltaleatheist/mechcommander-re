@@ -360,8 +360,10 @@ This is the port's own, not the original's (`src/gui/debugstart.*`). It fills `s
     plays its opening: the screen shows it alone and the frames don't count until it is over (Escape ends it); with
     `--movie-in-window`, in a window over the picture, in its colors, as the briefing plays one (`movies.md`).
   - With `--show-map NAME` (MC1-46), it shows that map with no units (`camera.md`, `terrain.md` "Drawing"). It
-    loads the game's palette (`data\palette\palette.fit`: its tables, and its colors shown), the map
-    (`Terrain::init`) and its scenario map (the `.dat`). It makes a draw list and a camera at the map's middle,
+    loads the game's palette (`data\palette\palette.fit`: its tables, and its colors shown), starts the object system
+    (`startObjects` with `MIS0101.FIT`'s `[ObjectSystem]` values, as `Scenario::init` does) and the sprites, then the map
+    (`Terrain::init`, whose object blocks make the map's trees and buildings and whose tactical map is made, added to the
+    screen and drawn) and its scenario map (the `.dat`). It makes a draw list and a camera at the map's middle,
     looking down at 30 degrees, with the map's first window. Each frame:
     - the cursor within 8 pixels of an edge scrolls the view 24 pixels that way (`scrollCamera`);
     - `Camera::update` runs;

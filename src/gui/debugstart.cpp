@@ -20,6 +20,8 @@
 #include "Lib/ffile.h"
 #include "crt/strnicmp.h"
 #include "Lib/writefolder.h"
+#include "Object/object.h"
+#include "Object/objtype.h"
 #include "Object/team.h"
 #include "mission/scenario.h"
 #include "Sound/soundsys.h"
@@ -110,8 +112,27 @@ int32_t loadGamePalette() {
   return r;
 }
 
+int32_t startObjectSystem() {
+  FullPathFileName fitName;
+  fitName.init("data\\missions\\", "mis0101", ".fit");
+  FitIniFile fit;
+  int32_t r = fit.open(fitName, READ, 50);
+  if (r != 0) return r;
+  uint32_t objectHeapSize = 0, objectTypeHeapSize = 0, numObjects = 0;
+  char objectFileName[0x50] = {};
+  r = fit.seekBlock("ObjectSystem");
+  if (r == 0) r = fit.readIdULong("ObjectHeapSize", objectHeapSize);
+  if (r == 0) r = fit.readIdULong("ObjectTypeHeapSize", objectTypeHeapSize);
+  if (r == 0) r = fit.readIdULong("NumObjects", numObjects);
+  if (r == 0) r = fit.readIdString("ObjectFileName", objectFileName, 0x4f);
+  fit.close();
+  if (r != 0) return r;
+  return startObjects(objectFileName, int32_t(objectTypeHeapSize), int32_t(objectHeapSize), int32_t(numObjects));  // 0x732373 (scninit.cpp)
+}
+
 int32_t loadMap() {
   std::snprintf(terrainPath, sizeof terrainPath, "%s", "data\\terrain\\");
+  std::snprintf(objectPath, sizeof objectPath, "%s", "data\\objects\\");
   std::snprintf(tilePath, sizeof tilePath, "%s", "data\\tiles\\");
   std::snprintf(tile90Path, sizeof tile90Path, "%s", "data\\tiles\\");
   int32_t r = loadGamePalette();
@@ -125,6 +146,8 @@ int32_t loadMap() {
   innerSphereTeam = &mapTeams[0];
   GlobalMoveMap = &mapDoors;
   events.drawTerrainGrid = options.mapGrid ? 1 : 0;
+  if ((r = startObjectSystem()) != 0) return r;
+  if ((r = loadSprites()) != 0) return r;
   land = new Terrain;
   land->init();
   if ((r = land->init(options.map.c_str())) != 0) return r;
@@ -163,7 +186,6 @@ int32_t loadMap() {
   if (camera.terrainWindow == nullptr) return -1;
   camera.setPosition({0.0f, 0.0f, 0.0f});
   camera.changed = 1;
-  if ((r = loadSprites()) != 0) return r;
   if (options.units && (r = loadUnits()) != 0) return r;
   return 0;
 }
@@ -297,11 +319,14 @@ void renderUnits() {
 
 void unloadUnits() {
   for (MapUnit* u : mapUnits) {
-    delete u->appearance;
-    if (u->type) appearanceTypeList->removeAppearance(u->type);
+    if (u->appearance != nullptr) delete u->appearance;
+    else if (u->type != nullptr) appearanceTypeList->removeAppearance(u->type);
     delete u;
   }
   mapUnits.clear();
+}
+
+void unloadSprites() {
   MechActor::destroyShadows();
   if (appearanceTypeList) {
     appearanceTypeList->destroy();
@@ -354,6 +379,13 @@ void unloadMap() {
     delete land;
     land = nullptr;
   }
+  endObjects();
+  if (objectTypeManager != nullptr) {
+    objectTypeManager->destroy();
+    delete objectTypeManager;
+    objectTypeManager = nullptr;
+  }
+  unloadSprites();
   if (gamePalette) {
     gamePalette->destroy();
     delete gamePalette;

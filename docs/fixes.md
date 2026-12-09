@@ -261,6 +261,7 @@ The rebuild's settings file (mcg.cfg in the player's write folder): lines of `na
 | FIX (A) | `src/Terrain/terrtxm.cpp` `TerrainTiles::readTile` | `0x00747bc0` | Tile `numTiles` (let through by the original's check) and a negative tile answer none; the original wrote their marks past the table, into the heap's block headers. |
 | FIX (A) | `src/Terrain/terrain.cpp` `clearList`, `clearMoverList` | `0x0073b2c0`, `0x0073b2f0` | A list size (`blockMemSize`) past the list is cut to it. |
 | FIX (A) | `src/Terrain/terrain.cpp` `Terrain::init` | `0x0073b360` | A full `terrainHeap` when the blocks or the windows' pools are made returns `0xbaaa0010`; the original went on through address 0. |
+| FIX (A) | `src/Terrain/terrain.cpp` `Terrain::init` | `0x73bb74` | The object block manager is made `sizeof(ObjectBlockManager)` bytes, not the original's 0x18: its pointers are 8 bytes here, and `init` wrote past a 0x18-byte block. |
 | FIX (A) | `src/Terrain/terrain.cpp` `Terrain::markSeen` | `0x0073c3d0` | Off the map: asserted, then empty cells. |
 | FIX (A) | `src/Terrain/terrtxm.cpp` `readTile`, `dumpLRU`, `destroy` | `0x00747bc0`, `0x00747b60`, `0x00747af0` | Each tile picture read is registered as a shape table and forgotten when let go, so drawing reads a tile only inside its picture (`sprites.md`, "Damaged shapes"). |
 | FIX (A) | `src/Terrain/terrtxm.cpp` `TerrainTiles::forgetTiles` | none of its own | At the end, every picture in the tile heap is forgotten (the original trusts the offsets in them). |

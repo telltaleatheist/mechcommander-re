@@ -243,8 +243,8 @@ int32_t Terrain::init(const char* name) {
           terrainTileManager->addressOf(terrainTileManager->getHeapPtr() + i * tileBytes + numberOfWindows * 4);
   }
 
-  terrainObjectManager = ::operator new(0x18);
-  std::memset(terrainObjectManager, 0, 0x18);
+  terrainObjectManager = ::operator new(sizeof(ObjectBlockManager));  // 0x73bb74: 0x18 bytes; FIX (A): docs/fixes.md (Terrain::init)
+  std::memset(terrainObjectManager, 0, sizeof(ObjectBlockManager));
   if (terrainHooks.objectBlocksInit && (result = terrainHooks.objectBlocksInit(name)) != 0) return result;
   terrainTacticalMap = new TacticalMap;  // 0x73bbc9, ctor 0x73bbdc
   const bool real = terrainHooks.tacticalMapInit == nullptr;  // FIX (A): docs/fixes.md (TerrainHooks::tacticalMapInit)
