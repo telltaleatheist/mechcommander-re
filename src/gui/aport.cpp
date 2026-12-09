@@ -157,6 +157,7 @@ int32_t aPort::resize(int32_t w, int32_t h) {
 }
 
 void aPort::copyTo(PANE* target, int32_t x, int32_t y, int32_t transparent) {
+  if (frameValue == nullptr) return;  // FIX (A): docs/fixes.md (aPort::copyTo): a picture that never loaded
   if (transparent != 0) {
     WINDOW* window = frameValue->window;
     DrawTransparent(target, window, x, y, window->x_max + 1, window->y_max + 1);

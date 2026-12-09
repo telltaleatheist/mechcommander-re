@@ -21,8 +21,12 @@ An artillery button's kind is its +0x4c8 (the word a palette button keeps its pu
 0x34 bytes from +0x4cc.
 
 Still stood in for: `draw`
-(`tacticalMapHooks.draw`, MC1-210), `init` (`terrainHooks.tacticalMapInit`, MC1-207). The interface object's step
+(`tacticalMapHooks.draw`, MC1-210) and `SetDisplayType` (`tacticalMapHooks.setDisplayType`, MC1-208). `init` is ported
+(MC1-207); `terrainHooks.tacticalMapInit` is a test seam for the callers' tests (docs/fixes.md). The interface object's step
 (`tacScrollSpeed`) and edge wait (`scrollStart`) are its fields since MC1-190 (`docs/iface.md`).
+
+`tests/differential/test_tacinit.py` (the real `init` on both sides over six worlds: the map's fields, ports and their pixels, children,
+callbacks and routines, strings and heaps; the art is `tacmapart.py`'s generated TGAs).
 
 Tests: `tests/differential/test_tacmap.py` (the original against the port over two maps: results, fields, button words,
 the virtual calls each child sees, timers and samples), `tests/test_tacmap_bounds.cpp` (the guards in `docs/fixes.md`).

@@ -247,10 +247,15 @@ int32_t Terrain::init(const char* name) {
   std::memset(terrainObjectManager, 0, 0x18);
   if (terrainHooks.objectBlocksInit && (result = terrainHooks.objectBlocksInit(name)) != 0) return result;
   terrainTacticalMap = new TacticalMap;  // 0x73bbc9, ctor 0x73bbdc
-  if (terrainHooks.tacticalMapInit && (result = terrainHooks.tacticalMapInit(terrainTacticalMap)) != 0)
-    return result;
+  const bool real = terrainHooks.tacticalMapInit == nullptr;  // FIX (A): docs/fixes.md (TerrainHooks::tacticalMapInit)
+  if ((result = real ? terrainTacticalMap->init(0, 0) : terrainHooks.tacticalMapInit(terrainTacticalMap)) != 0)
+    return result;  // 0x73bbee
   // 0x73bc14; FIX (A): docs/fixes.md (Terrain::init): with no interface the original writes through address 0.
   if (events.theInterface != nullptr) events.theInterface->tacMap = terrainTacticalMap;
+  if (real) {
+    events.screenWindow->addChild(terrainTacticalMap);  // 0x73bc2e
+    terrainTacticalMap->draw();                         // 0x73bc39
+  }
   fit.close();
 
   const float s = float(std::sin(0.523598775597));

@@ -10,6 +10,7 @@
 class BaseObject;
 class GameObject;
 class aPort;
+struct WINDOW;
 
 constexpr int32_t MAX_SALVAGE = 100;
 
@@ -24,6 +25,7 @@ extern int32_t realSalvageCount;  // 0x0080a3f0
 extern char* statusString[4];     // 0x0080a3b8 (init and draw: MC1-207, MC1-210)
 extern char* typeString[5];       // 0x0080a3c8
 extern char callingText[0x40];    // 0x0080a378
+extern vector_3d tacMapCenter;    // 0x0080a3e0
 
 class aScrollTextObject;
 class aChatWindow;
@@ -154,8 +156,11 @@ class TacticalMap : public aObject {
   void updateOrderPalette();
   // MCX.EXE 2.99.7.2601 @ 0x00747570 ?SetDataDisplayMode@TacticalMap@@QAEXDH@Z (TacticalMap::SetDataDisplayMode)
   void SetDataDisplayMode(int8_t mode, int32_t quiet);
+  using aObject::init;
+  // MCX.EXE 2.99.7.2601 @ 0x007406c0 ?init@TacticalMap@@QAEJJJ@Z (TacticalMap::init)
+  int32_t init(int32_t atX, int32_t atY);
 
-  uint8_t unused4ac[0x20] = {};             // +0x4ac
+  int32_t field4ac[8] = {};                 // +0x4ac
   GuiRect mapRect{};                        // +0x4cc
   uint8_t unused4dc[0x30] = {};             // +0x4dc
   float scale = 0.0f;                       // +0x50c the world-to-map divisor (baseScale / zoom)
@@ -169,7 +174,13 @@ class TacticalMap : public aObject {
   int32_t field530 = 0;                     // +0x530
   int32_t mapWidth = 0;                     // +0x534
   int32_t mapHeight = 0;                    // +0x538
-  uint8_t unused53c[0x1c] = {};             // +0x53c
+  int32_t field53c = 0;                     // +0x53c
+  int32_t field540 = 0;                     // +0x540
+  int32_t field544 = 0;                     // +0x544
+  int32_t field548 = 0;                     // +0x548
+  int32_t field54c = 0;                     // +0x54c
+  int32_t field550 = 0;                     // +0x550
+  int32_t field554 = 0;                     // +0x554
   int32_t field558 = -1;                    // +0x558
   aPort* port55c = nullptr;                 // +0x55c
   aPort* mapPort = nullptr;                 // +0x560
@@ -181,7 +192,12 @@ class TacticalMap : public aObject {
   aObject* object584 = nullptr;             // +0x584
   aObject* object588 = nullptr;             // +0x588
   aObject* object58c = nullptr;             // +0x58c
-  uint8_t unused590[0x18] = {};             // +0x590
+  int32_t field590 = 0;                     // +0x590
+  WINDOW* window594 = nullptr;              // +0x594
+  int32_t field598 = 0;                     // +0x598
+  int32_t field59c = 0;                     // +0x59c
+  int32_t field5a0 = 0;                     // +0x5a0
+  int32_t field5a4 = 0;                     // +0x5a4
   int32_t numSalvage = 0;                   // +0x5a8
   GameObject* salvage[MAX_SALVAGE] = {};    // +0x5ac
   aScrollTextObject* text = nullptr;        // +0x73c the briefing's text window (0x72ee42)
@@ -208,7 +224,8 @@ class TacticalMap : public aObject {
   void* heapBlock7cc = nullptr;             // +0x7cc
   uint8_t unused7d0[0x18] = {};             // +0x7d0
   BaseObjectWatcher watcher7e8;             // +0x7e8
-  uint8_t unused7ec[8] = {};                // +0x7ec
+  int32_t field7ec = 0;                     // +0x7ec
+  float field7f0 = 0.0f;                    // +0x7f0
   const char* helpText = nullptr;           // +0x7f4
   int32_t field7f8 = -1;                    // +0x7f8
   int32_t calling = 0;                      // +0x7fc
@@ -217,7 +234,9 @@ class TacticalMap : public aObject {
   int32_t field804 = 0;                     // +0x804
   int32_t inside = 0;                       // +0x808 enter() and leave()
   int32_t field80c = 0;                     // +0x80c
-  uint8_t unused810[0x108] = {};            // +0x810
+  int32_t field810 = 0;                     // +0x810
+  int32_t field814[64] = {};                // +0x814
+  uint8_t unused914[4] = {};                // +0x914
 };
 
 // The tactical-map buttons' callbacks, called with the object the event came from.

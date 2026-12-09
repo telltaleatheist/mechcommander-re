@@ -382,3 +382,133 @@ TEST(tacmap_artillery_click_with_no_panes) {
   delete bar;
   map->~TacticalMap();
 }
+
+// init (0x7406c0) with none of its pictures to read (MC1-207): each aPort::init(name) fails and its Assert is reported,
+// as the original's; the port then goes on with the ports it has. The original reads the terrain picture's window
+// through address 0 (FIX (A), docs/fixes.md: TacticalMap::init).
+#include "Engine/bitflag.h"
+#include "Object/team.h"
+namespace {
+std::vector<std::string> initTexts;
+struct InitWorld {
+  AssertHooks savedAsserts = assertHooks;
+  char savedArtPath[80];
+  char savedTerrainPath[80];
+  UserHeap* savedSystem = systemHeap;
+  aPort* savedScreenPort = screenPort;
+  aObject* savedScreenWindow = events.screenWindow;
+  Team* savedHome = homeTeam;
+  TacticalMap* savedMap = Terrain::terrainTacticalMap;
+  ByteFlag* savedSeen = Terrain::terrainVisibleBits;
+  ByteFlag* savedClan = Terrain::ClanVisibleBits;
+  void* savedPlayers = events.MPlayer;
+  char* savedName = Terrain::terrainName;
+  int32_t savedSide = Terrain::verticesBlockSide, savedBlocks = Terrain::blocksMapSide;
+  std::vector<uint8_t> pixels = std::vector<uint8_t>(64 * 64);
+  std::vector<uint8_t> bits = std::vector<uint8_t>(64 * 64);
+  HeapManager bitsHeap;
+  ByteFlag flag;
+  Team team;
+  char name[8] = "none";
+  InitWorld(const std::string& dir) {
+    std::memcpy(savedArtPath, artPath, sizeof artPath);
+    std::memcpy(savedTerrainPath, terrainPath, sizeof terrainPath);
+    std::snprintf(artPath, sizeof artPath, "%s/", dir.c_str());
+    std::snprintf(terrainPath, sizeof terrainPath, "%s/", dir.c_str());
+    assertHooks.stopMovies = [] {};
+    assertHooks.symbolFromAddress = [](uint32_t) { return ""; };
+    assertHooks.locationFromAddress = [](uint32_t) { return ""; };
+    assertHooks.captureAddress = []() -> uint32_t { return 0; };
+    assertHooks.initStackWalk = [] {};
+    assertHooks.walkStack = []() -> uint32_t { return 0; };
+    assertHooks.processorDetails = [](FixedLengthString&) {};
+    assertHooks.machineDetails = [](FixedLengthString&) {};
+    assertHooks.gameDetails = [](FixedLengthString&) {};
+    assertHooks.hideCursor = [] {};
+    assertHooks.showDialog = [](const char* text, uint32_t) {
+      initTexts.emplace_back(text ? text : "");
+      assertState.errorReturn = ERROR_RETURN_IGNORE;
+    };
+    initTexts.clear();
+    systemHeap = new UserHeap;
+    systemHeap->init(0x100000, "SystemHeap");
+    screenPort = new aPort;
+    screenPort->init(640, 480);
+    screenPort->bitmap()->buffer = pixels.data();
+    events.screenWindow = new aObject;
+    events.screenWindow->init(0, 0, 640, 480, nullptr);
+    bitsHeap.heap = bits.data();
+    bitsHeap.memReserved = 1;
+    bitsHeap.totalSize = bitsHeap.committedSize = uint32_t(bits.size());
+    flag.flagHeap = &bitsHeap;
+    Terrain::terrainVisibleBits = Terrain::ClanVisibleBits = &flag;
+    team.alignment = 1;
+    homeTeam = &team;
+    events.MPlayer = nullptr;
+    Terrain::terrainName = name;
+    Terrain::verticesBlockSide = 4;
+    Terrain::blocksMapSide = 4;
+  }
+  ~InitWorld() {
+    bitsHeap.heap = nullptr;
+    bitsHeap.memReserved = 0;
+    assertHooks = savedAsserts;
+    std::memcpy(artPath, savedArtPath, sizeof artPath);
+    std::memcpy(terrainPath, savedTerrainPath, sizeof terrainPath);
+    delete events.screenWindow;
+    events.screenWindow = savedScreenWindow;
+    delete screenPort;
+    screenPort = savedScreenPort;
+    delete systemHeap;
+    systemHeap = savedSystem;
+    homeTeam = savedHome;
+    Terrain::terrainTacticalMap = savedMap;
+    Terrain::terrainVisibleBits = savedSeen;
+    Terrain::ClanVisibleBits = savedClan;
+    events.MPlayer = savedPlayers;
+    Terrain::terrainName = savedName;
+    Terrain::verticesBlockSide = savedSide;
+    Terrain::blocksMapSide = savedBlocks;
+  }
+};
+}  // namespace
+TEST(tacmap_init_with_no_art) {
+  World w;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/tacmap_init_empty";
+  std::filesystem::create_directories(dir);
+  setWriteFolder(dir);
+  InitWorld world(dir);
+  tacticalMapHooks = TacticalMapHooks{};
+  tacticalMapHooks.draw = [](TacticalMap*) {};
+  tacticalMapHooks.setDisplayType = [](TacticalMap*, int32_t) {};
+  auto* map = new TacticalMap;
+  Terrain::terrainTacticalMap = map;
+  map->init(0, 0);
+  bool started = false;
+  for (const std::string& text : initTexts)
+    if (text.find("could not start tacticalMap") != std::string::npos) started = true;
+  EXPECT(started);
+  tacticalMapHooks = TacticalMapHooks{};
+}
+
+// The same with a network game (the chat window, the blinkers and the salvage picture).
+TEST(tacmap_init_with_no_art_in_a_network_game) {
+  World w;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/tacmap_init_empty";
+  std::filesystem::create_directories(dir);
+  setWriteFolder(dir);
+  InitWorld world(dir);
+  static int32_t players = 0;
+  events.MPlayer = &players;
+  tacticalMapHooks = TacticalMapHooks{};
+  tacticalMapHooks.draw = [](TacticalMap*) {};
+  tacticalMapHooks.setDisplayType = [](TacticalMap*, int32_t) {};
+  auto* map = new TacticalMap;
+  Terrain::terrainTacticalMap = map;
+  map->init(0, 0);
+  bool chat = false;
+  for (const std::string& text : initTexts)
+    if (text.find("Error reading salvage MFD background") != std::string::npos) chat = true;
+  EXPECT(chat);
+  tacticalMapHooks = TacticalMapHooks{};
+}

@@ -373,7 +373,7 @@ PROBE int32_t probe_mrun_gui(const char* artPak, const char* writeFolder) {
   lineFont = new Font;
   lineFont->height = 8;
   for (auto& l : lineFont->letters) l = Font::NOT_LOOKED_UP;
-  terrainHooks.tacticalMapInit = [](TacticalMap* map) {  // (TacticalMap::init's port, MC1-207's)
+  terrainHooks.tacticalMapInit = [](TacticalMap* map) {  // stands in for TacticalMap::init 0x7406c0, through terrainHooks.tacticalMapInit
     map->mapPort = new aPort;
     map->mapPort->init(160, 120);
     return int32_t(0);

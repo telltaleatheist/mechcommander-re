@@ -2620,6 +2620,8 @@ PROBE void probe_ter_setup(const char* terrain, const char* tiles, const char* t
     return terTacticalResult;
   };
 }
+// The seam let go, at the test's end.
+PROBE void probe_ter_unhook() { terrainHooks.tacticalMapInit = nullptr; }
 PROBE void probe_ter_hook_calls(int32_t* out) {
   out[0] = terObjectCalls;
   out[1] = terTacticalCalls;
@@ -4199,7 +4201,8 @@ int32_t wgClass(aObject* o) {
                                    &typeid(aComboBox),     &typeid(aFloatHelp),    &typeid(aEmptyTitleWindow),
                                    &typeid(aMessageBox),   &typeid(DebuggerWindow), &typeid(ScrollingTextWindow),
                                    &typeid(lObject),       &typeid(ScrollPane),    &typeid(aStartupWindow),
-                                   &typeid(Ticker),        &typeid(viewWindow),    &typeid(aMainWindow)};
+                                   &typeid(Ticker),        &typeid(viewWindow),    &typeid(aMainWindow),   &typeid(ArtilleryButton),
+                                   &typeid(ToolPalButton), &typeid(VideoWindow),   &typeid(TacticalMap)};
   for (int32_t k = 0; k < int32_t(std::size(order)); ++k)
     if (t == *order[k]) return k;
   return 99;
@@ -4222,8 +4225,25 @@ const void* const wgRoutines[] = {reinterpret_cast<const void*>(&ScrollEventHand
                          reinterpret_cast<const void*>(&PaintScrollTab),
                          reinterpret_cast<const void*>(&ScrollTabEventHandler),
                          reinterpret_cast<const void*>(&CloseListOnMousedown)};
+// MC1-207's: the tactical map's routines (test_tacinit.py's TAC_ROUTINES order), ids 100 on.
+int32_t wgTacRoutine(const void* f) {
+  const void* const table[] = {
+      reinterpret_cast<const void*>(&TMCUp),          reinterpret_cast<const void*>(&TMCLeft),
+      reinterpret_cast<const void*>(&TMCDown),        reinterpret_cast<const void*>(&TMCRight),
+      reinterpret_cast<const void*>(&TMCZoomIn),      reinterpret_cast<const void*>(&TMCZoomOut),
+      reinterpret_cast<const void*>(&TogglePalette),  reinterpret_cast<const void*>(&BlinkerHandleEvent),
+      reinterpret_cast<const void*>(&ArmorFrontButton), reinterpret_cast<const void*>(&PayloadButton),
+      reinterpret_cast<const void*>(&RearButton),     reinterpret_cast<const void*>(&ToolPaletteButtonEvent),
+      reinterpret_cast<const void*>(&TabStripEvent),  reinterpret_cast<const void*>(&TabTopEvent),
+      reinterpret_cast<const void*>(&TabBottomEvent)};
+  for (int32_t k = 0; k < int32_t(std::size(table)); ++k)
+    if (f == table[k]) return 100 + k;
+  return 0;
+}
+
 int32_t wgRoutine(const void* f) {
   if (!f) return 0;
+  if (const int32_t id = wgTacRoutine(f)) return id;
   for (int32_t k = 0; k < int32_t(std::size(wgRoutines)); ++k)
     if (f == wgRoutines[k]) return k + 1;
   return 99;
@@ -4235,6 +4255,7 @@ int32_t wgExec(void (*f)()) {
   if (f == wgLogCallback1) return 2;
   if (f == TimerCallback) return 3;
   if (f == DestroyVersion) return 4;
+  if (const int32_t id = wgTacRoutine(reinterpret_cast<const void*>(f))) return id;
   return 99;
 }
 
@@ -4327,6 +4348,16 @@ void wgPort(std::vector<int32_t>& out, aPort* p) {
     return;
   }
   out.insert(out.end(), {p->width(), p->height()});
+}
+bool wgDeep = false;  // MC1-207: the pictures' pixels too (test_tacinit.py)
+int32_t wgHash(aPort* p) {
+  if (!p) return -9;
+  if (!p->bits()) return -8;
+  const auto* bits = static_cast<const uint8_t*>(p->bits());
+  const size_t n = size_t(std::max(p->width(), 0)) * size_t(std::max(p->height(), 0));
+  uint32_t h = 7;
+  for (size_t k = 0; k < n; ++k) h = (h * 31 + bits[k]) & 0x7fffffff;
+  return int32_t(h);
 }
 void wgCallback(std::vector<int32_t>& out, aCallback* c) {
   if (!c) {
@@ -4442,6 +4473,59 @@ PROBE void probe_wg_setup(UserHeap* gui, UserHeap* sys, PacketFile* art, const u
   events.screenWindow = screen;
   wgObjects.assign(1, screen);
   wgMade.clear();
+}
+
+// MC1-207's: TacticalMap::init's world (test_tacinit.py): the art and terrain folders, the terrain's size and name, the
+// home team's alignment, what each side sees (side * blocks squared bytes each), the network game and the 45-pixel
+// flag; then the map made by its init and put on the screen window (the original's calls, hooks logged as 0x744e10
+// and 0x7438d0).
+namespace {
+ByteFlag* tiFlags[2];
+Team tiTeam;
+char tiName[80];
+int32_t tiNetwork = 0;
+}  // namespace
+PROBE void probe_ti_world(const char* artDir, const char* terrainDir, const char* terrainName, int32_t side,
+                          int32_t blocks, int32_t metersBits, int32_t alignment, int32_t network, int32_t only45,
+                          const uint8_t* bits0, const uint8_t* bits1) {
+  std::snprintf(artPath, sizeof artPath, "%s", artDir);
+  std::snprintf(terrainPath, sizeof terrainPath, "%s", terrainDir);
+  std::snprintf(tiName, sizeof tiName, "%s", terrainName);
+  Terrain::terrainName = tiName;
+  Terrain::verticesBlockSide = side;
+  Terrain::blocksMapSide = blocks;
+  std::memcpy(&Terrain::metersPerVertex, &metersBits, 4);
+  tiTeam.alignment = alignment;
+  homeTeam = &tiTeam;
+  const size_t bytes = size_t(side) * size_t(blocks) * size_t(side) * size_t(blocks);
+  const uint8_t* given[2] = {bits0, bits1};
+  for (int32_t k = 0; k < 2; ++k) {
+    auto* kept = new std::vector<uint8_t>(given[k], given[k] + bytes);  // (each case's own: the maps keep pointing in)
+    auto* heap = new HeapManager;
+    heap->heap = kept->data();
+    heap->memReserved = 1;
+    heap->totalSize = heap->committedSize = uint32_t(bytes);
+    tiFlags[k] = new ByteFlag;
+    tiFlags[k]->flagHeap = heap;
+  }
+  Terrain::terrainVisibleBits = tiFlags[0];
+  Terrain::ClanVisibleBits = tiFlags[1];
+  tiNetwork = network;
+  events.MPlayer = network ? reinterpret_cast<MultiPlayer*>(&tiNetwork) : nullptr;
+  only45Pixel = only45;
+  wgDeep = true;
+  tacticalMapHooks = TacticalMapHooks{};
+  tacticalMapHooks.setDisplayType = [](TacticalMap*, int32_t type) { wgLog.insert(wgLog.end(), {0x744e10, type}); };
+  tacticalMapHooks.draw = [](TacticalMap*) { wgLog.insert(wgLog.end(), {0x7438d0}); };
+}
+
+PROBE int32_t probe_ti_make(int32_t x, int32_t y) {
+  auto* map = new TacticalMap;
+  Terrain::terrainTacticalMap = map;
+  const int32_t result = map->init(x, y);
+  events.screenWindow->addChild(map);
+  wgMade.push_back(map);
+  return result;
 }
 
 // The interface's test seam let go (InterfaceHooks::handleEvent), at the test's end.
@@ -4728,6 +4812,61 @@ PROBE int32_t probe_wg_state(int32_t i, int32_t* out) {
   if (auto* t = dynamic_cast<aMainWindow*>(o))
     v.insert(v.end(), {wgIndex(t->panes[0]), wgIndex(t->panes[1]), t->tiled, t->activePane, t->vertical,
                        wgIndex(t->clock), fbits(t->clockTime), t->field58});
+  // MC1-207's: the buttons, the video window and the map, and (wgDeep) every picture's pixels.
+  if (auto* t = dynamic_cast<ArtilleryButton*>(o)) {
+    bytes(t->text(), 0x34);
+    v.insert(v.end(), {t->armed, t->grabbed});
+  }
+  if (auto* t = dynamic_cast<ToolPalButton*>(o)) {
+    v.push_back(t->order);
+    bytes(t->name, sizeof t->name);
+  }
+  if (auto* t = dynamic_cast<VideoWindow*>(o))
+    v.insert(v.end(), {t->star != nullptr, fbits(t->pilotX), fbits(t->pilotY), fbits(t->anchorX), fbits(t->anchorY),
+                       fbits(t->shownAt), t->blink});
+  if (wgDeep) {
+    v.push_back(wgHash(o->portValue));
+    v.push_back(wgHash(o->backgroundPort));
+    if (auto* b = dynamic_cast<aButton*>(o)) v.insert(v.end(), {wgHash(b->upPort), wgHash(b->downPort), wgHash(b->grayPort)});
+  }
+  if (auto* m = dynamic_cast<TacticalMap*>(o)) {
+    for (int32_t word : m->field4ac) v.push_back(word);
+    v.insert(v.end(), {m->mapRect.left, m->mapRect.top, m->mapRect.right, m->mapRect.bottom, fbits(m->scale),
+                       m->field510, fbits(m->baseScale), m->zoom, m->field51c, m->scrollX, m->scrollY, m->field528[0],
+                       m->field528[1], m->field530, m->mapWidth, m->mapHeight, m->field53c, m->field540, m->field544,
+                       m->field548, m->field54c, m->field550, m->field554, m->field558});
+    for (aPort* port : {m->port55c, m->mapPort, m->port564, m->port568, m->port56c, m->port570}) {
+      wgPort(v, port);
+      v.push_back(wgHash(port));
+    }
+    for (aPort* port : m->ports574) wgPort(v, port);
+    for (aObject* child : {m->object584, m->object588, m->object58c, static_cast<aObject*>(m->text), m->object740,
+                           static_cast<aObject*>(m->videoWindow), m->object75c, m->object798, m->object79c,
+                           m->object7ac, m->object7b0, m->object7b4, m->object7b8,
+                           static_cast<aObject*>(m->chatWindow), static_cast<aObject*>(m->zoomInButton),
+                           static_cast<aObject*>(m->zoomOutButton)})
+      v.push_back(wgIndex(child));
+    for (ArtilleryButton* b : m->artilleryButtons) v.push_back(wgIndex(b));
+    for (aObject* b : m->palButtons) v.push_back(wgIndex(b));
+    for (aButton* b : m->scrollButtons) v.push_back(wgIndex(b));
+    for (aObject* b : m->objects7a0) v.push_back(wgIndex(b));
+    v.insert(v.end(), {m->shown != nullptr, m->window594 ? m->window594->x_max : -9, m->window594 ? m->window594->y_max : -9,
+                       m->field590, m->field598, m->field59c, m->field5a0, m->field5a4, m->numSalvage});
+    for (GameObject* g : m->salvage) v.push_back(g != nullptr);
+    v.insert(v.end(), {m->field7c0, m->field7c4, m->field7c8, m->heapBlock7cc != nullptr, m->field7ec, fbits(m->field7f0),
+                       m->helpText != nullptr, m->field7f8, m->calling, m->dataDisplayMode, m->field804, m->inside,
+                       m->field80c, m->field810});
+    for (int32_t word : m->field814) v.push_back(word);
+    for (const char* const* list : {typeString, statusString}) {
+      const int32_t count = list == typeString ? 5 : 4;
+      for (int32_t k = 0; k < count; ++k) {
+        const char* text = list[k];
+        v.push_back(text ? int32_t(std::strlen(text)) : -1);
+        if (text) bytes(text, std::strlen(text) + 1);
+      }
+    }
+    v.insert(v.end(), {fbits(tacMapCenter.x), fbits(tacMapCenter.y), fbits(tacMapCenter.z)});
+  }
   std::memcpy(out, v.data(), v.size() * 4);
   return int32_t(v.size());
 }

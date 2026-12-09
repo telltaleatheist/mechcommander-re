@@ -1,9 +1,12 @@
 #include "Terrain/terrmap.h"
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include "Camera/camera.h"
+#include "Engine/bitflag.h"
 #include "Lib/Cident.h"
 #include "Lib/Heap.h"
 #include "Lib/File.h"
@@ -14,6 +17,7 @@
 #include "Object/mover.h"
 #include "Object/objque.h"
 #include "Object/tbldng.h"
+#include "Object/team.h"
 #include "Object/warrior.h"
 #include "Lib/aError.h"
 #include "Sound/radio.h"
@@ -23,6 +27,7 @@
 #include "Engine/font.h"
 #include "iface/iface.h"
 #include "gui/atextbox.h"
+#include "sprite/mactor.h"
 #include "Vfx/vfx.h"
 #include "gui/aport.h"
 #include "gui/asystem.h"
@@ -38,6 +43,7 @@ int32_t realSalvageCount = 0;  // 0x0080a3f0
 char* statusString[4] = {};    // 0x0080a3b8
 char* typeString[5] = {};      // 0x0080a3c8
 char callingText[0x40] = {};   // 0x0080a378
+vector_3d tacMapCenter = {};   // 0x0080a3e0
 
 namespace {
 constexpr float kRoot = 0.70710677f;  // 0x0077f0cc; 0x0077f0c4 is its negative
@@ -1191,4 +1197,366 @@ void TabBottomEvent(aObject*, aEvent* event) {
   } else if (event->type == 7) {
     application->SetCurrentCursor(0);
   }
+}
+
+namespace {
+// 0x007a34a4
+constexpr int32_t buttonActions[8] = {0xf, 0xe, 0xd, 0xc, 0x13, 0x11, 0x3, 0x35};
+
+void loadText(uint32_t id, char (&buffer)[256]) { cLoadString(thisInstance, id, buffer, 0xfe); }
+
+// 0x740e14 .. 0x741018, 0x741855 .. 0x7418d0: the text is cut at 0x31 characters and ended at +0x31
+void setText(char* field, const char* text) {
+  std::strncpy(field, text, 0x31);
+  field[0x31] = 0;
+}
+
+char* copyOfText(const char* text) {
+  const size_t size = std::strlen(text) + 1;
+  char* const copy = static_cast<char*>(systemHeap->malloc(uint32_t(size)));
+  std::memcpy(copy, text, size);
+  return copy;
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x007406c0 ?init@TacticalMap@@QAEJJJ@Z (TacticalMap::init)
+int32_t TacticalMap::init(int32_t atX, int32_t atY) {
+  char line[256];
+  field544 = -1;
+  field540 = -1;
+  field548 = -1;
+  const int32_t blockVertices = Terrain::verticesBlockSide * Terrain::blocksMapSide;
+  zoom = 1;
+  shown = nullptr;
+  field530 = 0;
+  field810 = 0;
+  heapBlock7cc = nullptr;
+  tacMapCenter.z = 0.0f;
+  tacMapCenter.y = 0.0f;
+  tacMapCenter.x = 0.0f;
+  field510 = blockVertices;
+  field554 = 0;
+  field550 = 0;
+  aPort* port = new aPort;
+  port55c = port;
+  if (port == nullptr) Fatal(0xffffffff, " No RAM for TacMap ", nullptr);
+  FullPathFileName path;
+  path.init(terrainPath, Terrain::terrainName, ".tga");
+  int32_t result = port->init(path.fullName);
+  Assert(result == 0, uint32_t(result), " could not start tacticalMap ", nullptr);
+  // 0x7407af; FIX (A): docs/fixes.md (TacticalMap::init)
+  const PANE* const pane = port->frame();
+  mapWidth = pane != nullptr ? pane->window->x_max : 0;
+  mapHeight = pane != nullptr ? pane->window->y_max : 0;
+  aPort* const picture = new aPort;
+  mapPort = picture;
+  if (port == nullptr) Fatal(0xffffffff, " No RAM for TacMap ", nullptr);  // 0x7407f4: tests the first port
+  picture->init(field510, field510);  // vtable +0
+  if (result != 0) Fatal(uint32_t(result), " Unable to create Port for TacMap ", nullptr);  // 0x740814
+  guiHeap->free(picture->frame()->window->buffer);
+  if (homeTeam->alignment == -1) picture->frame()->window->buffer = Terrain::ClanVisibleBits->flagHeap->getHeapPtr();
+  else picture->frame()->window->buffer = Terrain::terrainVisibleBits->flagHeap->getHeapPtr();
+  const double side = double(field510);
+  const double diagonal = std::sqrt(side * side + side * side) * double(Terrain::metersPerVertex);  // 0x740882
+  baseScale = float(diagonal);
+  scale = float(diagonal * double(kScale) / double(zoom));
+
+  port564 = new aPort;
+  uint32_t loaded = uint32_t(port564->init("mfdmwn00.tga"));
+  Assert(loaded == 0, loaded, "Error reading tacmap MFD background", nullptr);
+  port568 = new aPort;
+  loaded = uint32_t(port568->init("mfddwn00.tga"));
+  Assert(loaded == 0, loaded, "Error reading info MFD background", nullptr);
+  port56c = new aPort;
+  loaded = uint32_t(port56c->init("mfdbwn00.tga"));
+  Assert(loaded == 0, loaded, "Error reading mission MFD background", nullptr);
+  result = aObject::init(atX, atY, 0x8c, 0xef, nullptr);  // 0x60e520
+  if (result != 0) return result;
+
+  if (events.MPlayer != nullptr) {  // 0x7409a8
+    port570 = new aPort;
+    loaded = uint32_t(port570->init("mfdswn01.tga"));
+    Assert(loaded == 0, loaded, "Error reading salvage MFD background", nullptr);
+    auto* const chat = new aChatWindow;
+    chatWindow = chat;
+    result = chat->init(6, 0x22, 0x82, 0x99, nullptr);
+    addChild(chat);  // vtable +0x28
+    Assert(result == 0, uint32_t(result), "Error initing chat object", nullptr);
+  } else {
+    port570 = port56c;  // 0x740a5d
+    result = 0;
+  }
+  field7c0 = 0;
+  aObject* tab = new aObject;
+  object588 = tab;
+  tab->init(width(), 0, 0xc, 4, nullptr);  // 0x740aa5: the width() call leaves its pushed arguments
+  tab->port()->init("mfdmts00.tga");  // vtable +0xe8
+  tab->setEventRoutine(TabTopEvent);  // vtable +0xd0
+  tab->SetTransparent(-1);  // vtable +0x114
+  addChild(tab);
+  tab = new aObject;
+  object584 = tab;
+  tab->init(width(), 4, 0xc, 0xe7, nullptr);  // 0x740b1c
+  int32_t blinkerY = 0;
+  if (events.MPlayer != nullptr) {
+    blinkerY = tab->bottom() - 0x3a;  // vtable +0x124
+    tab->port()->init("mfdmts03.tga");
+    aObject* blinker = new aObject;
+    object7b8 = blinker;
+    const int32_t blinkerResult = blinker->init(width() + 2, blinkerY, 0xa, 0x3a, nullptr);  // 0x740b8e
+    Assert(blinkerResult == 0, uint32_t(blinkerResult), "Error initing chat blinker object", nullptr);
+    blinker->port()->init("mfdsts05.tga");
+    blinker->setDepth(10);  // vtable +0x78
+    addChild(blinker);
+    object7b8->ShowGUIWindow(0);  // vtable +0xfc
+    object7b8->setEventRoutine(BlinkerHandleEvent);
+    blinker = new aObject;
+    object7b4 = blinker;
+    result = blinker->init(width(), blinkerY, 0xa, 0x3a, nullptr);  // 0x740c31
+    Assert(result == 0, uint32_t(result), "Error initing chat blinker object", nullptr);
+    blinker->port()->init("mfdsts04.tga");
+    blinker->setDepth(10);
+    addChild(blinker);
+    object7b4->ShowGUIWindow(0);
+    object7b4->setEventRoutine(BlinkerHandleEvent);
+  } else {
+    tab->port()->init("mfdmts01.tga");  // 0x740c9f
+  }
+  object584->setEventRoutine(TabStripEvent);
+  addChild(object584);
+  tab = new aObject;
+  object58c = tab;
+  tab->init(width(), 0xeb, 0xc, 4, nullptr);  // 0x740d07
+  tab->port()->init("mfdmts02.tga");
+  tab->setEventRoutine(TabBottomEvent);
+  tab->SetTransparent(-1);
+  addChild(tab);
+  field58 = 6;
+  ShowGUIWindow(0);
+  setBackColor(0x10);  // vtable +0xb0
+  SetHideDirection(0);  // vtable +0x110
+
+  struct ArtilleryPlan {
+    int32_t x, kind, text;
+    const char *up, *down, *gray;
+  };
+  const ArtilleryPlan artillery[4] = {{6, 0xf9, 0x93, "mfdtbh00.tga", "mfdtbg00.tga", "mfdtbn00.tga"},
+                                      {0x26, 0xf8, 0x94, "mfdtbh01.tga", "mfdtbg01.tga", "mfdtbn01.tga"},
+                                      {0x47, 0xfa, 0x95, "mfdtbh02.tga", "mfdtbg02.tga", "mfdtbn02.tga"},
+                                      {0x68, 0x204, 0x96, "mfdtbh03.tga", "mfdtbg03.tga", "mfdtbn03.tga"}};
+  for (int32_t i = 0; i < 4; ++i) {  // 0x740d73
+    auto* const button = new ArtilleryButton;
+    artilleryButtons[i] = button;
+    button->init(artillery[i].x, 6, 0x1f, 0x16, nullptr);
+    button->setUpPicture(artillery[i].up);
+    button->setDownPicture(artillery[i].down);
+    button->setGrayPicture(artillery[i].gray);
+    button->pushed = artillery[i].kind;
+    loadText(uint32_t(artillery[i].text), line);
+    setText(button->text(), line);
+    addChild(button);
+  }
+
+  struct ToolPlan {
+    int32_t slot;
+    int32_t x;
+    const char *up, *down, *gray;
+    void (*action)();
+  };
+  const ToolPlan tools[3] = {
+      {0, 0xf, "mfddbh01.tga", "mfddbg01.tga", "mfddbn01.tga", ArmorFrontButton},
+      {2, 0x56, "mfddbh02.tga", "mfddbg02.tga", "mfddbn02.tga", PayloadButton},
+      {1, 0x35, "mfddbh03.tga", "mfddbg03.tga", "mfddbn03.tga", RearButton}};
+  for (const ToolPlan& plan : tools) {  // 0x741040
+    auto* const button = new aToolButton;
+    objects7a0[plan.slot] = button;
+    button->init(plan.x, 0xcc, 0x20, 0xc, nullptr);
+    button->setUpPicture(plan.up);
+    button->setDownPicture(plan.down);
+    button->setGrayPicture(plan.gray);
+    button->framed = 0;
+    button->draw();
+    button->callback()->setExec(plan.action);  // vtable +0x140
+    addChild(button);
+  }
+
+  struct ScrollPlan {
+    aButton** field;
+    int32_t x, y, w, h;
+    const char *up, *down, *gray;
+    void (*event)(aObject*, aEvent*);
+  };
+  const ScrollPlan scrolls[4] = {
+      {&scrollButtons[0], 0x4b, 0xb5, 0xd, 0xb, "mfdmbh00.tga", "mfdmbg00.tga", "mfdmbn00.tga", TMCUp},
+      {&scrollButtons[1], 0x59, 0xc0, 0xd, 0xb, "mfdmbh01.tga", "mfdmbg01.tga", "mfdmbn01.tga", TMCLeft},
+      {&scrollButtons[2], 0x4b, 0xcd, 0xd, 0xb, "mfdmbh02.tga", "mfdmbg02.tga", "mfdmbn02.tga", TMCDown},
+      {&scrollButtons[3], 0x3f, 0xc0, 0xd, 0xb, "mfdmbh03.tga", "mfdmbg03.tga", "mfdmbn03.tga", TMCRight}};
+  for (const ScrollPlan& plan : scrolls) {  // 0x7411c0
+    auto* const button = new aButton;
+    *plan.field = button;
+    button->init(plan.x, plan.y, plan.w, plan.h, nullptr);
+    button->setUpPicture(plan.up);
+    button->setDownPicture(plan.down);
+    button->setGrayPicture(plan.gray);
+    button->setEventRoutine(plan.event);
+    addChild(button);
+  }
+  auto* zoomOut = new aButton;
+  zoomOutButton = zoomOut;
+  zoomOut->init(0x74, 0xca, 0xd, 0xd, nullptr);
+  zoomOut->setUpPicture("mfdmbh04.tga");
+  zoomOut->setDownPicture("mfdmbg04.tga");
+  zoomOut->setGrayPicture("mfdmbn04.tga");
+  zoomOut->callback()->setExec(TMCZoomOut);
+  zoomOut->disabled = -1;
+  zoomOut->draw();
+  addChild(zoomOut);
+  auto* zoomIn = new aButton;
+  zoomInButton = zoomIn;
+  zoomIn->init(0x74, 0xb6, 0xd, 0xd, nullptr);
+  zoomIn->setUpPicture("mfdmbh05.tga");
+  zoomIn->setDownPicture("mfdmbg05.tga");
+  zoomIn->setGrayPicture("mfdmbn05.tga");
+  zoomIn->callback()->setExec(TMCZoomIn);
+  addChild(zoomIn);
+  for (int32_t i = 0; i < 4; ++i) {  // 0x7414b7
+    aButton* const button = Terrain::terrainTacticalMap->scrollButtons[i];
+    button->disabled = -1;
+    button->draw();
+  }
+
+  aObject* palette = new aObject;
+  object798 = palette;
+  palette->init(0, 0xe9, 0x8c, 0x35, nullptr);
+  palette->setDepth(10);
+  palette->port()->init("mfdcwn00.tga");
+  addChild(palette);
+  object798->ShowGUIWindow(0);
+  aObject* const paletteBack = new aObject;
+  object79c = paletteBack;
+  paletteBack->init(palette->width(), 0, 2, 0x35, nullptr);  // 0x74159c: object798's width()
+  paletteBack->port()->init("mfdcwn01.tga");
+  paletteBack->SetTransparent(-1);
+  object798->addChild(paletteBack);
+  auto* const toggle = new aToolButton;
+  object75c = toggle;
+  toggle->init(6, 0xe0, 9, 9, nullptr);
+  toggle->setUpPicture("mfdcwn02.tga");
+  toggle->setDownPicture("mfdcwn03.tga");
+  toggle->framed = 0;
+  toggle->draw();
+  toggle->callback()->setExec(TogglePalette);
+  addChild(toggle);
+  object7ac = new aObject;
+  object7ac->init(0, 0, 0xb, 0xb, nullptr);
+  object7ac->port()->init("mfddbg04.tga");
+  object7ac->ShowGUIWindow(0);
+  addChild(object7ac);
+  object7b0 = new aObject;
+  object7b0->init(0, 0, 0xb, 0xb, nullptr);
+  object7b0->port()->init("mfddbg05.tga");
+  object7b0->ShowGUIWindow(0);
+  addChild(object7b0);
+  field7f0 = -999.0f;  // 0x74170e
+  int32_t buttonX = 6;
+  int32_t buttonY = 2;
+  for (int32_t i = 0; i < 8; ++i) {  // 0x741729
+    auto* const button = new ToolPalButton;
+    palButtons[i] = button;
+    button->init(buttonX, buttonY, 0x1f, 0x16, nullptr);
+    button->callback()->setMessage(button, 0x14);
+    button->setEventRoutine(ToolPaletteButtonEvent);
+    char name[16];
+    std::snprintf(name, sizeof name, i == 7 ? "mfdcbn%02i.tga" : "mfdcbh%02i.tga", i);
+    button->setUpPicture(name);
+    std::snprintf(name, sizeof name, i == 7 ? "mfdcbh%02i.tga" : "mfdcbg%02i.tga", i);
+    button->setDownPicture(name);
+    std::snprintf(name, sizeof name, "mfdcbn%02i.tga", i);
+    button->setGrayPicture(name);
+    button->framed = 0;
+    button->draw();
+    if (i == 7) {
+      if (only45Pixel == 0 && events.MPlayer == nullptr) {
+        button->order = 0x35;
+        loadText(0x91, line);
+      } else {
+        button->setGrayPicture("mfdcbn07a.tga");
+        button->disabled = -1;
+        button->draw();
+        loadText(0x92, line);
+      }
+      setText(button->name, line);
+    } else {
+      button->order = buttonActions[i];
+      loadText(uint32_t(0x8a + i), line);
+      setText(button->name, line);
+    }
+    object798->addChild(button);
+    buttonX += 1 + button->width();
+    if (i == 3) {
+      buttonX = 6;
+      buttonY = 0x19;
+    }
+  }
+
+  auto* const video = new VideoWindow;
+  videoWindow = video;
+  video->init(6, 0xaa, 0x30, 0x30, nullptr);
+  video->setBackground("mfdmwn01.tga");  // vtable +0x5c
+  addChild(video);
+  videoWindow->draw();
+  auto* const briefing = new aScrollTextObject;
+  object740 = briefing;
+  Assert(briefing != nullptr ? 1 : 0, 0, "Not enough memory for text view.", nullptr);
+  briefing->init(5, 0x22, 0x76, 0xb8, nullptr);
+  addChild(briefing);
+  object740->ShowGUIWindow(0);
+  auto* const salvageView = new aScrollTextObject;
+  this->text = salvageView;
+  Assert(salvageView != nullptr ? 1 : 0, 0, "Not enough memory for salvage view.", nullptr);
+  salvageView->init(5, 0x22, 0x76, 0xb8, nullptr);
+  addChild(salvageView);
+  this->text->ShowGUIWindow(0);
+
+  numSalvage = 0;
+  scrollX = 0;
+  scrollY = 0;
+  field528[0] = 0;
+  field528[1] = 0;
+  if (tacticalMapHooks.setDisplayType) tacticalMapHooks.setDisplayType(this, 0);  // 0x744e10
+  window594 = portValue->frame()->window;
+  mapRect.left = 6;
+  field598 = 6;
+  mapRect.top = 0x22;
+  field59c = 0x22;
+  field4ac[0] = 0x70;
+  mapRect.right = 0x87;
+  field5a0 = 0x87;
+  field4ac[1] = 0xb2;
+  mapRect.bottom = 0xa3;
+  field5a4 = 0xa3;
+  field4ac[2] = 0x89;
+  field4ac[3] = 199;
+  field4ac[4] = 0x70;
+  field4ac[5] = 199;
+  field4ac[6] = 0xb2;
+  field4ac[7] = 0xdb;
+  for (aPort*& spare : ports574) spare = new aPort;
+  SetDataDisplayMode(0, -1);
+  field7ec = 0;
+  draw();  // vtable +0x40
+
+  for (int32_t i = 0; i < 5; ++i) {  // 0x741ca6
+    loadText(uint32_t(0x7c + i), line);
+    typeString[i] = copyOfText(line);
+  }
+  for (int32_t i = 0; i < 4; ++i) {
+    loadText(uint32_t(0x78 + i), line);
+    statusString[i] = copyOfText(line);
+  }
+  for (int32_t& word : field814) word = -1;
+  reinterpret_cast<uint8_t*>(field814)[0x8fa - 0x814] = 0x13;
+  reinterpret_cast<uint8_t*>(field814)[0x8fc - 0x814] = 0x13;
+  for (GameObject*& entry : salvage) entry = nullptr;
+  return result;
 }

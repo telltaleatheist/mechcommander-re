@@ -5,6 +5,7 @@ reading TERRAIN.FST through the FastFiles and the tile files from the install, b
 
 What the game world would add (ObjectBlockManager, the tactical map and the interface) is stood in for: step 5's.
 """
+import atexit
 import ctypes
 import math
 import os
@@ -59,7 +60,7 @@ ADDRESS_NAMES = ('screenPosX', 'screenPosY', 'blockOffsets', 'mapBlockManager', 
 
 I32, U32, F, P, S = ctypes.c_int32, ctypes.c_uint32, ctypes.c_float, ctypes.c_void_p, ctypes.c_char_p
 SIGNATURES = {
-    'probe_ter_setup': ([S, S, S, I32, I32], None), 'probe_ter_hook_calls': ([ctypes.POINTER(I32)], None),
+    'probe_ter_setup': ([S, S, S, I32, I32], None), 'probe_ter_unhook': ([], None), 'probe_ter_hook_calls': ([ctypes.POINTER(I32)], None),
     'probe_ter_turn': ([I32], None), 'probe_heap_next_address': ([U32], None),
     'probe_heap_new': ([], P), 'probe_heap_init': ([P, U32, U32, S], I32), 'probe_set_heaps': ([P, P], None),
     'probe_heap_fields': ([P, ctypes.POINTER(U32)], None),
@@ -111,6 +112,7 @@ class Terrains(Fits):
             fn.argtypes, fn.restype = args, res
         o, p = self.o, self.probe
         self.calls = 0
+        atexit.register(p.probe_ter_unhook)  # the seam (terrainHooks.tacticalMapInit) let go at exit
         # The heaps run as the original's: UserHeap's own malloc and free, VirtualAlloc from a region of its own.
         del o.stubs[WF_HEAP_MALLOC]
         del o.stubs[WF_HEAP_FREE]
