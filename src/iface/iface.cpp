@@ -2803,7 +2803,7 @@ void InterfaceObject::keyDown(aEvent* event) {
     } else if (events.BunnyStrikesOn != 0 && code == key(0x1e0)) {  // 0x6cfa29
       pick(0x32);
     } else {
-      if (code == key(0x23c) && tacticalMapHooks.togglePalette) tacticalMapHooks.togglePalette();  // 0x73ec90
+      if (code == key(0x23c)) TogglePalette();  // 0x73ec90
       if ((code == key(0x194) || code == key(0x198)) && AnySelected(0) != 0 && numSelected == 1) {
         auto* layer = static_cast<GameObject*>(objectList->findObjectFromPart(selected[0]));
         if (layer == nullptr || layer->objectClass != 3 || static_cast<GroundVehicle*>(layer)->layingMines == 0 ||

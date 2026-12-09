@@ -17,13 +17,13 @@ struct TacticalMapHooks {
   void (*draw)(class TacticalMap* map) = nullptr;  // stands for TacticalMap::draw 0x007438d0 (vtable +0x40, MC1-210)
   void (*sound)(uint32_t sample) = nullptr;  // FIX (A): docs/fixes.md (TacticalMap): sees each sample played, for the tests
   void (*setDisplayType)(class TacticalMap* map, int32_t type) = nullptr;  // stands for TacticalMap::SetDisplayType 0x00744e10 (MC1-208)
-  void (*togglePalette)() = nullptr;  // stands for TogglePalette 0x0073ec90 (MC1-206)
 };
 extern TacticalMapHooks tacticalMapHooks;
 
 extern int32_t realSalvageCount;  // 0x0080a3f0
 extern char* statusString[4];     // 0x0080a3b8 (init and draw: MC1-207, MC1-210)
 extern char* typeString[5];       // 0x0080a3c8
+extern char callingText[0x40];    // 0x0080a378
 
 class aScrollTextObject;
 class aChatWindow;
@@ -55,17 +55,43 @@ class VideoWindow : public aObject {
   int32_t blink = 0;            // +0x4c4
 };
 
-// The order palette's buttons (ToolPalButton, MC1-206): an aToolButton; only +0x4d8 is read here (updateOrderPalette).
+// The order palette's buttons (vtable 0x00784628).
 class ToolPalButton : public aToolButton {
  public:
-  int32_t order = 0;  // +0x4d8
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x510); }
+  // MCX.EXE 2.99.7.2601 @ 0x007420c0 ??_GToolPalButton@@UAEPAXI@Z (ToolPalButton::`vector deleting destructor')
+  ~ToolPalButton() override = default;
+  // MCX.EXE 2.99.7.2601 @ 0x0073f550 ?enter@ToolPalButton@@UAEXXZ (ToolPalButton::enter)
+  void enter() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0073f580 ?leave@ToolPalButton@@UAEXXZ (ToolPalButton::leave)
+  void leave() override;
+
+  int32_t order = 0;      // +0x4d8
+  char name[0x34] = {};   // +0x4dc
 };
 
-// The artillery buttons (ArtilleryButton, MC1-206): an aToolButton; only +0x500 is written here (activateArtillery).
+// The artillery buttons (vtable 0x00784770).
 class ArtilleryButton : public aToolButton {
  public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x508); }
+  // MCX.EXE 2.99.7.2601 @ 0x00742090 ??_GArtilleryButton@@UAEPAXI@Z (ArtilleryButton::`vector deleting destructor')
+  ~ArtilleryButton() override = default;
+  // MCX.EXE 2.99.7.2601 @ 0x0073f5b0 ?init@ArtilleryButton@@UAEJJJJJPAD@Z (ArtilleryButton::init)
+  int32_t init(int32_t x, int32_t y, int32_t w, int32_t h, const char* name = nullptr) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0073f5f0 ?draw@ArtilleryButton@@UAEXXZ (ArtilleryButton::draw)
+  void draw() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0073f790 ?handleEvent@ArtilleryButton@@UAEXPAVaEvent@@@Z (ArtilleryButton::handleEvent)
+  void handleEvent(aEvent* event) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0073fbc0 ?enter@ArtilleryButton@@UAEXXZ (ArtilleryButton::enter)
+  void enter() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0073fbf0 ?leave@ArtilleryButton@@UAEXXZ (ArtilleryButton::leave)
+  void leave() override;
+
+  // +0x4cc, 0x34 bytes (unused4cc and unused4d8)
+  char* text() { return reinterpret_cast<char*>(unused4cc); }
   uint8_t unused4d8[0x28] = {};  // +0x4d8
-  int32_t armed = 0;             // +0x500
+  int32_t armed = 0;     // +0x500
+  int32_t grabbed = 0;   // +0x504
 };
 
 // vtable 0x00784280
@@ -129,7 +155,9 @@ class TacticalMap : public aObject {
   // MCX.EXE 2.99.7.2601 @ 0x00747570 ?SetDataDisplayMode@TacticalMap@@QAEXDH@Z (TacticalMap::SetDataDisplayMode)
   void SetDataDisplayMode(int8_t mode, int32_t quiet);
 
-  uint8_t unused4ac[0x60] = {};             // +0x4ac
+  uint8_t unused4ac[0x20] = {};             // +0x4ac
+  GuiRect mapRect{};                        // +0x4cc
+  uint8_t unused4dc[0x30] = {};             // +0x4dc
   float scale = 0.0f;                       // +0x50c the world-to-map divisor (baseScale / zoom)
   int32_t field510 = 0;                     // +0x510
   float baseScale = 0.0f;                   // +0x514
@@ -181,9 +209,9 @@ class TacticalMap : public aObject {
   uint8_t unused7d0[0x18] = {};             // +0x7d0
   BaseObjectWatcher watcher7e8;             // +0x7e8
   uint8_t unused7ec[8] = {};                // +0x7ec
-  int32_t field7f4 = 0;                     // +0x7f4
+  const char* helpText = nullptr;           // +0x7f4
   int32_t field7f8 = -1;                    // +0x7f8
-  int32_t field7fc = 0;                     // +0x7fc
+  int32_t calling = 0;                      // +0x7fc
   int8_t dataDisplayMode = 0;               // +0x800
   uint8_t unused801[3] = {};                // +0x801
   int32_t field804 = 0;                     // +0x804
@@ -205,3 +233,29 @@ void TMCRight(aObject* object, aEvent* event);
 void TMCZoomIn();
 // MCX.EXE 2.99.7.2601 @ 0x0073f340 ?TMCZoomOut@@YAXXZ (TMCZoomOut)
 void TMCZoomOut();
+// MCX.EXE 2.99.7.2601 @ 0x0073ec90 ?TogglePalette@@YAXXZ (TogglePalette)
+void TogglePalette();
+// MCX.EXE 2.99.7.2601 @ 0x0073eda0 ?BlinkerHandleEvent@@YAXPAVaObject@@PAVaEvent@@@Z (BlinkerHandleEvent)
+void BlinkerHandleEvent(aObject* object, aEvent* event);
+// MCX.EXE 2.99.7.2601 @ 0x0073f520 ?ArmorFrontButton@@YAXXZ (ArmorFrontButton)
+void ArmorFrontButton();
+// MCX.EXE 2.99.7.2601 @ 0x0073f530 ?PayloadButton@@YAXXZ (PayloadButton)
+void PayloadButton();
+// MCX.EXE 2.99.7.2601 @ 0x0073f540 ?RearButton@@YAXXZ (RearButton)
+void RearButton();
+// MCX.EXE 2.99.7.2601 @ 0x0073fc20 ?MapSwitch@@YAXXZ (MapSwitch)
+void MapSwitch();
+// MCX.EXE 2.99.7.2601 @ 0x0073fc50 ?SalvageSwitch@@YAXXZ (SalvageSwitch)
+void SalvageSwitch();
+// MCX.EXE 2.99.7.2601 @ 0x0073fd00 ?InfoSwitch@@YAXXZ (InfoSwitch)
+void InfoSwitch();
+// MCX.EXE 2.99.7.2601 @ 0x0073fdb0 ?MissionSwitch@@YAXXZ (MissionSwitch)
+void MissionSwitch();
+// MCX.EXE 2.99.7.2601 @ 0x0073fe60 ?ToolPaletteButtonEvent@@YAXPAVaObject@@PAVaEvent@@@Z (ToolPaletteButtonEvent)
+void ToolPaletteButtonEvent(aObject* object, aEvent* event);
+// MCX.EXE 2.99.7.2601 @ 0x0073ff50 ?TabStripEvent@@YAXPAVaObject@@PAVaEvent@@@Z (TabStripEvent)
+void TabStripEvent(aObject* object, aEvent* event);
+// MCX.EXE 2.99.7.2601 @ 0x007400a0 ?TabTopEvent@@YAXPAVaObject@@PAVaEvent@@@Z (TabTopEvent)
+void TabTopEvent(aObject* object, aEvent* event);
+// MCX.EXE 2.99.7.2601 @ 0x007400f0 ?TabBottomEvent@@YAXPAVaObject@@PAVaEvent@@@Z (TabBottomEvent)
+void TabBottomEvent(aObject* object, aEvent* event);

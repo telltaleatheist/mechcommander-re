@@ -468,7 +468,7 @@ def run_ctor(t):
     nz = lambda off: int(r(m + off) != 0)  # noqa: E731
     orig = [s32(r(m + 0x558))] + [nz(off) for off in (0x55c, 0x560, 0x564, 0x568, 0x56c, 0x570, 0x744, 0x798, 0x79c)] + \
         [nz(0x760 + 4 * i) for i in range(8)] + [nz(0x780 + 4 * i) for i in range(6)] + \
-        [nz(0x7e8), nz(0x73c), nz(0x740), s32(r(m + 0x7f4)), nz(0x7ac), nz(0x7b0), s32(r(m + 0x7fc)), s32(r(m + 0x808)),
+        [nz(0x7e8), nz(0x73c), nz(0x740), nz(0x7f4), nz(0x7ac), nz(0x7b0), s32(r(m + 0x7fc)), s32(r(m + 0x808)),
          s32(r(m + 0x80c)), nz(0x7b4), nz(0x7b8), nz(0x7bc), s32(r(m + 0x7f8))]
     if orig != list(out[:n]):
         raise Fail(f'the constructor: original {orig}, port {list(out[:n])}')

@@ -30,7 +30,7 @@ every tag's showing, and the units' armor, body, inventory, ammo and pilot skill
 Part 4's steps set handleEvent's world (jump mode and cursor, the button state, the drag target, the map shown or
 not, the pause, the zoom and results flags, the network game, eye, the scenario, the active pane and grabbed object,
 the press point, the cursor, the camera's scale, the map key's +0x24c) and make one event; the main holder, the tactical map (TacticalMap's
-vtable with HideMe, IsHidden and handleEvent logged), its artillery and palette buttons, SetDisplayType, TogglePalette
+vtable with HideMe, IsHidden and handleEvent logged), its artillery and palette buttons, SetDisplayType
 and sendPlayerOrder stand in on both sides (updateOrderPalette is the original's). After each, besides the above:
 the drag target and box, scrollWait, forceRedraw, FirstReturn, the application's +0xae0, the active pane, the grabbed
 object, the camera's scale, +0xb0 and position, the map's object, the buttons' armed, disabled and pushed, the groups
@@ -115,7 +115,7 @@ VISIBLE_PER_SIDE, USED_BLOCKS, TURN, COMMANDER_TABLE = 0x00809f20, 0x00809498, 0
 MPLAYER, MASTER_LIST, SELECTED_BUILDING, TAC_MAP = 0x007a9e2c, 0x007dd054, 0x00808048, 0x00809ef4
 SIDE, MASTER_SIZE = 32, 0x9b * 0x84
 # MC1-216: handleEvent and its world.
-HANDLE_EVENT, SET_DISPLAY_TYPE, TOGGLE_PALETTE, SEND_PLAYER_ORDER = 0x006cc4c0, 0x00744e10, 0x0073ec90, 0x00607220
+HANDLE_EVENT, SET_DISPLAY_TYPE, SEND_PLAYER_ORDER = 0x006cc4c0, 0x00744e10, 0x00607220
 MAIN_HOLDER, EYE, SCENARIO, DRAG_TARGET, BUNNY, PAUSED, ASKED = 0x007f0924, 0x007f0918, 0x00809404, 0x00808044, \
     0x007ab0f8, 0x007ab160, 0x007ab164
 ONLY45, RESULTS, FIRST_RETURN, SCROLL_WAIT, FORCE_REDRAW = 0x007d870c, 0x0080878c, 0x007ab228, 0x007ab12c, 0x007a33f8
@@ -1331,8 +1331,8 @@ class Iface(Gui):
     def init4(self):
         """handleEvent's stand-ins on the original's side, as tests/probe_iface.cpp makes them: the main holder (its
         GetActivePane and SetActivePane), the tactical map (TacticalMap's vtable with HideMe, IsHidden and handleEvent
-        logged), its four artillery buttons (handleEvent, draw), its zoom button (draw), and SetDisplayType,
-        TogglePalette and MultiPlayer::sendPlayerOrder logged."""
+        and IsShowing logged), its four artillery buttons (handleEvent, draw), its zoom button (draw), and SetDisplayType
+        and MultiPlayer::sendPlayerOrder logged."""
         o = self.o
 
         def stand(fn, pop):
@@ -1364,9 +1364,17 @@ class Iface(Gui):
         def hidden(o_):
             self.log.append(0x10c)
             return self.tac_hidden
+
+
+        def toggle_shows(o_):
+            if o_.r32(o_.uc.reg_read(UC_X86_REG_ESP)) == 0x7438e4:
+                return o_.r32(self.tac + 0x54)  # (TacticalMap::draw's own call: not logged, the port's draw is a stand-in)
+            self.log.append(0x104)
+            return 0
         o.u32(self.tac, vtable(MAP_VTABLE, 0x48, {
             0x54: stand(lambda o_: self.log.extend([0x54, s32(o_.r32(o_.arg(0)))]) or 0, 4),
-            0x108: stand(lambda o_: self.log.extend([0x108, s32(o_.arg(0))]) or 0, 4), 0x10c: stand(hidden, 0)}))
+            0x108: stand(lambda o_: self.log.extend([0x108, s32(o_.arg(0))]) or 0, 4), 0x10c: stand(hidden, 0),
+            0x104: stand(toggle_shows, 0)}))  # (TogglePalette's first call: not showing, it ends)
         self.arts = []
         for i in range(4):
             art = o.alloc(0x520)
@@ -1384,7 +1392,6 @@ class Iface(Gui):
             self.pals.append(pal)
         self.zoom = self.pals[7]
         o.stub_function(SET_DISPLAY_TYPE, lambda o_: self.log.extend([0x744e10, s32(o_.arg(0))]) or 0, 4)
-        o.stub_function(TOGGLE_PALETTE, lambda o_: self.log.append(0x73ec90) or 0, 0)
 
         def send_player_order(o_):
             order, n, parts = o_.arg(1), s32(o_.arg(3)), o_.arg(4)
@@ -1538,8 +1545,8 @@ class Iface(Gui):
                         return False  # (the original reads through 0: the port's FIX (A), tests/test_iface_bounds.cpp)
             net = r.random() < 0.2 and code != keys[0x248]
             a, b, c, d = self.random_hstate(r, net=net)
-            if kind == 9 and code in (keys[0x1ec], keys[0x1f4], keys[0x1f0], keys[0x1f8]):
-                a |= 1 << 11  # (toggleZoom is the map's: with none both call through 0)
+            if kind == 9 and code in (keys[0x1ec], keys[0x1f4], keys[0x1f0], keys[0x1f8], keys[0x23c]):
+                a |= 1 << 11  # (toggleZoom and TogglePalette are the map's: with none both call through 0)
                 if r.random() < 0.7:
                     a = (a | 1 << 13) & ~(7 << 7) & ~(1 << 12)  # (a camera; not paused, asked, only45 or networked)
             if kind == 8 and code == keys[0x244] and self.unlisted_mech():

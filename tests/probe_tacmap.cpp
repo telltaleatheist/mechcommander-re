@@ -32,6 +32,11 @@
 #include "Vfx/vfx.h"
 #include "tacmap_text.h"
 #include "iface/iface.h"
+#include "Camera/viewwin.h"
+#include "Object/comndr.h"
+#include <cstdlib>
+#include "main.h"
+#include "mission/scenario.h"
 
 #ifdef _WIN32
 #define PROBE extern "C" __declspec(dllexport)
@@ -58,7 +63,10 @@ struct Spy : B {
   void moveTo(int32_t x, int32_t y, int32_t) override { record(0x1c, s.id, x, y); }
   void resize(int32_t w, int32_t h) override { record(0x20, s.id, w, h); }
   void handleEvent(aEvent* event) override { record(0x54, s.id, event->type, event->key); }
-  void ShowGUIWindow(int32_t show) override { record(0xfc, s.id, show); }
+  void ShowGUIWindow(int32_t show) override {
+    record(0xfc, s.id, show);
+    B::showing = show;
+  }
   int32_t globalX() override { return s.gx; }
   int32_t globalY() override { return s.gy; }
   int32_t width() override { return s.w; }
@@ -180,7 +188,7 @@ aObject* makeObject(int32_t id) {
   } else if (id < 12) {
     auto* o = new Spy<ToolPalButton>;
     script = &o->s, made = o;
-  } else if (id >= 27 && id <= 29) {
+  } else if ((id >= 27 && id <= 29) || id == 24) {
     auto* o = new Spy<aToolButton>;
     script = &o->s, made = o;
   } else if (id < 18) {
@@ -825,10 +833,10 @@ PROBE int32_t probe_tmap_ctor(int32_t* out) {
   out[n++] = m->watcher7e8.object != nullptr;
   out[n++] = m->text != nullptr;
   out[n++] = m->object740 != nullptr;
-  out[n++] = m->field7f4;
+  out[n++] = m->helpText != nullptr;
   out[n++] = m->object7ac != nullptr;
   out[n++] = m->object7b0 != nullptr;
-  out[n++] = m->field7fc;
+  out[n++] = m->calling;
   out[n++] = m->inside;
   out[n++] = m->field80c;
   out[n++] = m->object7b4 != nullptr;
@@ -843,3 +851,236 @@ PROBE int32_t probe_tmap_ctor(int32_t* out) {
 PROBE void probe_tmap_arm(int32_t index, int32_t armed) {
   if (tmMap->artilleryButtons[index]) tmMap->artilleryButtons[index]->armed = armed;
 }
+
+// ---- MC1-206: the palette, artillery buttons and tab strip
+namespace {
+// An object the test puts under the cursor, in the main holder's panes or the screen: its virtuals log (ids 100..102).
+struct TmPane : aObject {
+  int32_t id = 0, gx = 0, gy = 0, inside = 0;
+  void handleEvent(aEvent* event) override { record(0x54, id, event->type, event->key); }
+  int32_t globalX() override { return gx; }
+  int32_t globalY() override { return gy; }
+  int32_t pointInside(int32_t x, int32_t y) override {
+    record(0x48, id, x, y);
+    return inside;
+  }
+  Camera* GetCamera() override {
+    record(0x100, id);
+    return nullptr;
+  }
+};
+struct TmHolder : aMainWindow {
+  aObject* active = nullptr;
+  aObject* inactive = nullptr;
+  aObject* GetActivePane() override { return active; }
+  aObject* GetInactivePane() override { return inactive; }
+};
+struct TmScreen : aObject {
+  aObject* answer = nullptr;
+  aObject* findObject(int32_t x, int32_t y) override {
+    record(0x44, 97, x, y);
+    return answer;
+  }
+};
+alignas(TmHolder) uint8_t tmHolderStorage[sizeof(TmHolder)];
+alignas(TmScreen) uint8_t tmScreenStorage[sizeof(TmScreen)];
+alignas(TmPane) uint8_t tmPaneStorage[3][sizeof(TmPane)];
+TmHolder* tmHolder = nullptr;
+TmScreen* tmScreen = nullptr;
+TmPane* tmPanes[3] = {};
+aObject* savedScreen = nullptr;
+aMainWindow* savedHolder = nullptr;
+Commander* tmCommander = nullptr;
+alignas(Commander) uint8_t tmCommanderStorage[sizeof(Commander)];
+aFont tmFonts[3];
+std::vector<uint8_t> tmFontData;
+// The canvas the artillery button draws on (a 32 by 12 port), its pane and window.
+uint8_t tmButtonPixels[32 * 12];
+WINDOW tmButtonWindow;
+PANE tmButtonPane;
+aPort tmButtonPort;
+
+// Which object the test knows by id: 0..34 the map's children, 100..102 the panes, 99 the map.
+aObject* byId(int32_t id) {
+  if (id == 99) return tmMap;
+  if (id >= 100) return tmPanes[id - 100];
+  if (id == 96) return tmIface.mechBar;
+  return *objectSlot(tmMap, id);
+}
+int32_t idOf(aObject* o) {
+  if (o == nullptr) return -1;
+  if (o == tmIface.mechBar) return 96;
+  if (o == tmMap) return 99;
+  for (int32_t i = 0; i < 3; ++i)
+    if (o == tmPanes[i]) return 100 + i;
+  for (int32_t i = 0; i < kObjects; ++i)
+    if (*objectSlot(tmMap, i) == o) return i;
+  if (o == tmIface.mechBar) return 96;
+  return -2;
+}
+}  // namespace
+
+// The stand-ins for the buttons' world (after probe_tmap_setup): the holder with its panes, the screen, the strikes left,
+// the three fonts, the setDisplayType and strike seams, string 0x98's text, and the button's canvas. fontData in: the
+// dot font's bytes out (so the original's fonts are the same); the fonts' colors are 0, 0x40, 0x80 plus the index.
+PROBE int32_t probe_tmap_buttons_setup(uint8_t* fontData) {
+  tmHolder = ::new (tmHolderStorage) TmHolder;
+  tmScreen = ::new (tmScreenStorage) TmScreen;
+  for (int32_t i = 0; i < 3; ++i) {
+    tmPanes[i] = ::new (tmPaneStorage[i]) TmPane;
+    tmPanes[i]->id = 100 + i;
+  }
+  tmHolder->active = tmPanes[0];
+  tmHolder->inactive = tmPanes[1];
+  if (savedHolder == nullptr) savedHolder = mainHolder;
+  mainHolder = tmHolder;
+  if (savedScreen == nullptr) savedScreen = events.screenWindow;
+  events.screenWindow = tmScreen;
+  tmCommander = ::new (tmCommanderStorage) Commander;
+  HomeCommander = tmCommander;
+  if (tmFontData.empty()) tmFontData = dotFontData();
+  std::memcpy(fontData, tmFontData.data(), tmFontData.size());
+  for (int32_t k = 0; k < 3; ++k) {
+    tmFonts[k].data = tmFontData.data();
+    for (int32_t i = 0; i < 256; ++i) tmFonts[k].colors[i] = uint8_t(k * 0x40 + i);
+  }
+  guiFonts.greyFont = &tmFonts[0];
+  guiFonts.whiteFont = &tmFonts[1];
+  guiFonts.blueFont = &tmFonts[2];
+  tacticalMapHooks.setDisplayType = [](TacticalMap*, int32_t type) { record(0x744e10, 99, type); };
+  interfaceHooks.strikeCalled = [](int32_t type, vector_3d* where, GameObject*, int32_t commanderStrike, int32_t clanStrike,
+                                   float time) {
+    int32_t x, y, z, t;
+    std::memcpy(&x, &where->x, 4), std::memcpy(&y, &where->y, 4), std::memcpy(&z, &where->z, 4), std::memcpy(&t, &time, 4);
+    record(0x6d2990, 98, type, commanderStrike), record(0x6d2991, 98, clanStrike, t), record(0x6d2992, 98, x, y);
+    record(0x6d2993, 98, z, 0);
+  };
+  if (const char* exe = std::getenv("MCG_EXE")) loadStringResources(exe);
+  tmButtonWindow = WINDOW{};
+  tmButtonWindow.buffer = tmButtonPixels;
+  tmButtonWindow.x_max = 31, tmButtonWindow.y_max = 11;
+  tmButtonPane = PANE{&tmButtonWindow, 0, 0, 31, 11};
+  tmButtonPort.frameValue = &tmButtonPane;
+  return int32_t(tmFontData.size());
+}
+
+// String 0x98 as the port reads it (cLoadString), for the original's stand-in to give.
+PROBE void probe_tmap_string(char* out) {
+  cLoadString(thisInstance, 0x98, out, 0xfe);
+}
+
+PROBE void probe_tmap_buttons_release() {
+  if (savedHolder) mainHolder = savedHolder;
+  savedHolder = nullptr;
+  if (savedScreen) events.screenWindow = savedScreen;
+  savedScreen = nullptr;
+  HomeCommander = nullptr;
+  interfaceHooks = InterfaceHooks{};
+  tmButtonPort.frameValue = nullptr;
+}
+
+// The world of one round: the screen's answer (an id; -1 none), the active and inactive panes (ids; -1 none), each pane's
+// globalX, globalY and pointInside answer, the strikes left (small, large, sensor, drones), the canvas bytes.
+PROBE void probe_tmap_buttons_world(int32_t screen, int32_t active, int32_t inactive, const int32_t* paneWords,
+                                    const int32_t* strikes, const uint8_t* canvas) {
+  tmScreen->answer = screen >= 0 ? byId(screen) : nullptr;
+  tmHolder->active = active >= 0 ? byId(active) : nullptr;
+  tmHolder->inactive = inactive >= 0 ? byId(inactive) : nullptr;
+  for (int32_t i = 0; i < 3; ++i)
+    tmPanes[i]->gx = paneWords[3 * i], tmPanes[i]->gy = paneWords[3 * i + 1], tmPanes[i]->inside = paneWords[3 * i + 2];
+  tmCommander->numSmallStrikes = strikes[0], tmCommander->numLargeStrikes = strikes[1];
+  tmCommander->numSensorStrikes = strikes[2], tmCommander->numCameraDrones = strikes[3];
+  std::memcpy(tmButtonPixels, canvas, sizeof tmButtonPixels);
+}
+
+// An object's showing word (id 99 the map).
+PROBE void probe_tmap_showing(int32_t id, int32_t v) { byId(id)->showing = v; }
+
+// The application's grab (an id; -1 none), its +0xae0 and cursor type.
+PROBE void probe_tmap_app(int32_t grabbed, int32_t ae0, int32_t cursor) {
+  application->grabbedObjectValue = grabbed >= 0 ? byId(grabbed) : nullptr;
+  application->fieldae0 = ae0;
+  application->cursorType = cursor;
+  application->currentObjectValue = nullptr;
+}
+PROBE void probe_tmap_app_current(int32_t id) { application->currentObjectValue = id >= 0 ? byId(id) : nullptr; }
+PROBE void probe_tmap_app_out(int32_t* out) {
+  out[0] = idOf(application->grabbedObject());
+  out[1] = application->fieldae0;
+  out[2] = application->cursorType;
+}
+
+// An artillery button's words: kind (+0x4c8), disabled, armed, grabbed, and its help text.
+PROBE void probe_tmap_art_set(int32_t id, int32_t kind, int32_t disabled, int32_t grabbed, const char* text) {
+  auto* a = static_cast<ArtilleryButton*>(byId(id));
+  a->pushed = kind, a->disabled = disabled, a->grabbed = grabbed;
+  std::strncpy(a->text(), text, 0x33);
+  a->text()[0x33] = 0;
+}
+PROBE void probe_tmap_art_out(int32_t id, int32_t* out) {
+  auto* a = static_cast<ArtilleryButton*>(byId(id));
+  out[0] = a->pushed, out[1] = a->disabled, out[2] = a->armed, out[3] = a->grabbed;
+}
+PROBE void probe_tmap_pal_text(int32_t id, int32_t order, const char* text) {
+  auto* b = static_cast<ToolPalButton*>(byId(id));
+  b->order = order;
+  std::strncpy(b->name, text, sizeof b->name - 1);
+}
+// The map's help line words after a call: nonzero helpText (0 none, 1 the button's text, 2 callingText), field7f8,
+// calling, the text it holds.
+PROBE void probe_tmap_help_out(int32_t id, int32_t* out, char* text) {
+  const char* h = tmMap->helpText;
+  out[0] = h == nullptr ? 0 : h == callingText ? 2 : 1;
+  out[1] = tmMap->field7f8, out[2] = tmMap->calling;
+  if (h) std::strncpy(text, h, 0x3f), text[0x3f] = 0;
+  else text[0] = 0;
+  (void)id;
+}
+PROBE void probe_tmap_help_set(int32_t calling, int32_t f7f8, int32_t help) {
+  std::memset(callingText, 0, sizeof callingText);
+  tmMap->calling = calling, tmMap->field7f8 = f7f8, tmMap->helpText = help ? callingText : nullptr;
+}
+
+// ArtilleryButton::draw on the canvas (its pane), and the canvas out.
+PROBE void probe_tmap_art_draw(int32_t id) {
+  auto* a = static_cast<ArtilleryButton*>(byId(id));
+  a->portValue = &tmButtonPort;
+  a->ArtilleryButton::draw();
+}
+PROBE void probe_tmap_canvas_out(uint8_t* out) { std::memcpy(out, tmButtonPixels, sizeof tmButtonPixels); }
+
+// The calls (a, b, c: the event's type, key, x; y in d), one per function; the object is an id.
+PROBE void probe_tmap_btn_call(int32_t fn, int32_t id, int32_t type, int32_t key, int32_t x, int32_t y) {
+  aEvent e;
+  e.clear();
+  e.type = type;
+  e.key = uint8_t(key);
+  e.x = x, e.y = y;
+  aObject* o = id >= 0 ? byId(id) : nullptr;
+  switch (fn) {
+    case 0: TogglePalette(); break;
+    case 1: BlinkerHandleEvent(o, &e); break;
+    case 2: ArmorFrontButton(); break;
+    case 3: PayloadButton(); break;
+    case 4: RearButton(); break;
+    case 5: MapSwitch(); break;
+    case 6: SalvageSwitch(); break;
+    case 7: InfoSwitch(); break;
+    case 8: MissionSwitch(); break;
+    case 9: ToolPaletteButtonEvent(o, &e); break;
+    case 10: TabStripEvent(o, &e); break;
+    case 11: TabTopEvent(o, &e); break;
+    case 12: TabBottomEvent(o, &e); break;
+    case 13: static_cast<ToolPalButton*>(o)->ToolPalButton::enter(); break;
+    case 14: static_cast<ToolPalButton*>(o)->ToolPalButton::leave(); break;
+    case 15: static_cast<ArtilleryButton*>(o)->ArtilleryButton::enter(); break;
+    case 16: static_cast<ArtilleryButton*>(o)->ArtilleryButton::leave(); break;
+    case 17: static_cast<ArtilleryButton*>(o)->ArtilleryButton::handleEvent(&e); break;
+    default: break;
+  }
+}
+
+PROBE int32_t probe_tmap_pushed(int32_t id) { return static_cast<aToolButton*>(byId(id))->pushed; }
+PROBE void probe_tmap_maprect(int32_t l, int32_t t, int32_t r, int32_t b) { tmMap->mapRect = GuiRect{l, t, r, b}; }
+PROBE void probe_tmap_holder(int32_t on) { mainHolder = on ? tmHolder : nullptr; }
+PROBE void probe_tmap_type(int32_t v) { tmMap->field7c4 = v; }

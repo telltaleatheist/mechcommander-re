@@ -621,7 +621,7 @@ PROBE void probe_if_place(float x, float y, int32_t alignment, int32_t mechBay) 
 // MC1-216: handleEvent's world. The main holder (its active pane scripted), the tactical map (its virtuals logged,
 // IsHidden scripted), its four artillery buttons and its eight palette buttons, the last the zoom (their events and
 // draws logged), the stand-ins
-// for SetDisplayType, TogglePalette and sendPlayerOrder logged; test_iface.py's init4 makes the same on its side.
+// for SetDisplayType and sendPlayerOrder logged (the map's IsShowing too, which ends TogglePalette); test_iface.py's init4 makes the same on its side.
 namespace {
 int32_t paneCode(const aObject* pane);
 struct IfHolder : aMainWindow {
@@ -640,6 +640,10 @@ struct IfMap : TacticalMap {
     return hiddenAnswer;
   }
   void handleEvent(aEvent* e) override { note({0x54, e->type}); }
+  int32_t IsShowing() override {  // TogglePalette's first call (0x73ec98): not showing, so it ends
+    note({0x104});
+    return 0;
+  }
 };
 struct IfArt : ArtilleryButton {
   int32_t index = 0;
@@ -695,7 +699,6 @@ PROBE void probe_if_world4(const int32_t* orders) {
   }
   ifo->tacMap = ifTac;
   tacticalMapHooks.setDisplayType = [](TacticalMap*, int32_t type) { note({0x744e10, type}); };
-  tacticalMapHooks.togglePalette = [] { note({0x73ec90}); };
   parserHooks.sendPlayerOrder = [](uint32_t from, TacticalOrder* order, int32_t sort, int32_t numParts, int32_t* parts,
                                    int32_t numGroups, MoverGroup**, int32_t flag) {
     note({0x607220, int32_t(from), sort, numParts});

@@ -12,12 +12,26 @@ callbacks `TMCUp` `0x73edf0`, `TMCLeft` `0x73eed0`, `TMCDown` `0x73efb0`, `TMCRi
 `0x73f170`, `TMCZoomOut` `0x73f340`. The retired hooks: `removeTacticalMapChild`, `refreshTacticalMap` (`commanderHooks`)
 and `scrollTacticalMap`; callers use the map's own calls.
 
-Still stood in for: `ArtilleryButton` and `ToolPalButton` (MC1-206: their fields the map reads), `draw`
+The palette, the artillery buttons and the tab strip (MC1-206): `TogglePalette` `0x73ec90`, `BlinkerHandleEvent`
+`0x73eda0`, `ArmorFrontButton`, `PayloadButton`, `RearButton` (`0x73f520`..`0x73f540`), `ToolPalButton` and
+`ArtilleryButton` (`init`, `draw`, `handleEvent`, `enter`, `leave`: `0x73f550`..`0x73fbf0`), the four switches
+(`MapSwitch` `0x73fc20`, `SalvageSwitch` `0x73fc50`, `InfoSwitch` `0x73fd00`, `MissionSwitch` `0x73fdb0`),
+`ToolPaletteButtonEvent` `0x73fe60`, `TabStripEvent` `0x73ff50`, `TabTopEvent` `0x7400a0`, `TabBottomEvent` `0x7400f0`.
+An artillery button's kind is its +0x4c8 (the word a palette button keeps its pushed state in); its help text is the
+0x34 bytes from +0x4cc.
+
+Still stood in for: `draw`
 (`tacticalMapHooks.draw`, MC1-210), `init` (`terrainHooks.tacticalMapInit`, MC1-207). The interface object's step
 (`tacScrollSpeed`) and edge wait (`scrollStart`) are its fields since MC1-190 (`docs/iface.md`).
 
 Tests: `tests/differential/test_tacmap.py` (the original against the port over two maps: results, fields, button words,
 the virtual calls each child sees, timers and samples), `tests/test_tacmap_bounds.cpp` (the guards in `docs/fixes.md`).
+Part 3 (the palette, artillery buttons and tab strip): `tests/differential/test_tacbuttons.py` (the same maps, with
+the application's grab, release and cursor, `cLoadString`, `SetDisplayType`, `CallStrike` (through
+`interfaceHooks.strikeCalled`) and `ToggleZoom` stood in for on the original's side; compared: the map's words, the
+buttons' words, the application's words, the help line, the virtual calls, the samples, and the canvas an artillery
+button draws on with three dot fonts). Not reached: a click on a pane of the main view (the pane's camera is none, so
+`Camera::inverseProject` is never called) and `ToggleZoom`'s own work.
 x87 arithmetic is ported in double with float stores where the original stores (`fstp`).
 
 ## Part 2 (MC1-205): the salvage list and the video window

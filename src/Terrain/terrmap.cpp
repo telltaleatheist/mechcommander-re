@@ -27,11 +27,17 @@
 #include "gui/aport.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
+#include "Camera/viewwin.h"
+#include "Object/comndr.h"
+#include "gui/afont.h"
+#include "main.h"
+#include "mission/scenario.h"
 
 TacticalMapHooks tacticalMapHooks;
 int32_t realSalvageCount = 0;  // 0x0080a3f0
 char* statusString[4] = {};    // 0x0080a3b8
 char* typeString[5] = {};      // 0x0080a3c8
+char callingText[0x40] = {};   // 0x0080a378
 
 namespace {
 constexpr float kRoot = 0.70710677f;  // 0x0077f0cc; 0x0077f0c4 is its negative
@@ -858,4 +864,331 @@ void TacticalMap::SetID(int32_t partId) {
   file.close();
   shown = object;  // 0x7468e9
   draw();  // vtable +0x40
+}
+
+namespace {
+
+void setDisplayTypeOf(int32_t type) {  // TacticalMap::SetDisplayType 0x744e10
+  if (tacticalMapHooks.setDisplayType) tacticalMapHooks.setDisplayType(Terrain::terrainTacticalMap, type);
+}
+
+// 0x73fc7f, 0x73fd2f, 0x73fddf
+void releaseVideoStar() {
+  VideoWindow* const window = Terrain::terrainTacticalMap->videoWindow;
+  if (window->star == nullptr) return;
+  RadioData* const message = soundSystem->currentMessage;  // +0x264
+  if (message != nullptr && message->movie != nullptr) {   // FIX (A): no current message
+    if (soundGame.stopMessageMovie) soundGame.stopMessageMovie(message->movie);  // vtable +0x134
+    if (soundGame.deleteMessageMovie) soundGame.deleteMessageMovie(message->movie);  // delete, vtable +0
+    message->movie = nullptr;
+    message->smack = nullptr;
+  }
+  window->SetStar(nullptr);  // 0x7403f0
+}
+
+void switchTo(int32_t type) {
+  Terrain::terrainTacticalMap->HideMe(0);  // vtable +0x108
+  if (Terrain::terrainTacticalMap->field7c4 == type) return;
+  setDisplayTypeOf(type);
+  if (type != 0) releaseVideoStar();
+}
+
+// 0x73f8d6
+void clearCalling() {
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  map->calling = 0;
+  map->field7f8 = -1;
+  map->helpText = nullptr;
+  application->fieldae0 = 0;  // +0xae0
+  application->SetCurrentCursor(0);
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x0073ec90 ?TogglePalette@@YAXXZ (TogglePalette)
+void TogglePalette() {
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  if (map->IsShowing() == 0) return;  // vtable +0x104
+  map->object798->ShowGUIWindow(map->object798->IsShowing() == 0 ? 1 : 0);  // vtable +0xfc
+  if (map->object798->IsShowing() != 0) {  // 0x73ece5
+    InterfaceObject* const iface = events.theInterface;
+    for (int32_t i = 0; i < 7; ++i) {
+      aToolButton* const button = static_cast<aToolButton*>(map->palButtons[i]);
+      if (button->pushed != 0) {  // +0x4c8
+        button->pushed = 0;
+        iface->order = 0;  // +0xa0
+        iface->field18 = 0;
+      }
+    }
+    playSample(0x40);
+  } else {
+    playSample(0x41);  // 0x73ed4d
+  }
+  static_cast<aToolButton*>(map->object75c)->pushed = map->object798->IsShowing();
+  map->object75c->draw();  // vtable +0x40
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0073eda0 ?BlinkerHandleEvent@@YAXPAVaObject@@PAVaEvent@@@Z (BlinkerHandleEvent)
+// FIX (A): docs/fixes.md (BlinkerHandleEvent).
+void BlinkerHandleEvent(aObject* object, aEvent* event) {
+  object->ShowGUIWindow(0);  // vtable +0xfc
+  aObject* const under = events.screenWindow->findObject(event->x, event->y);  // vtable +0x44
+  object->ShowGUIWindow(-1);
+  if (under != nullptr) under->handleEvent(event);  // vtable +0x54; FIX (A): nothing under the cursor
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0073f520 ?ArmorFrontButton@@YAXXZ (ArmorFrontButton)
+void ArmorFrontButton() { Terrain::terrainTacticalMap->SetDataDisplayMode(0, 0); }
+// MCX.EXE 2.99.7.2601 @ 0x0073f530 ?PayloadButton@@YAXXZ (PayloadButton)
+void PayloadButton() { Terrain::terrainTacticalMap->SetDataDisplayMode(2, 0); }
+// MCX.EXE 2.99.7.2601 @ 0x0073f540 ?RearButton@@YAXXZ (RearButton)
+void RearButton() { Terrain::terrainTacticalMap->SetDataDisplayMode(1, 0); }
+
+// MCX.EXE 2.99.7.2601 @ 0x0073f550 ?enter@ToolPalButton@@UAEXXZ (ToolPalButton::enter)
+void ToolPalButton::enter() {
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  if (map->calling != 0) return;
+  map->field7f8 = -1;
+  map->helpText = name;  // +0x4dc
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0073f580 ?leave@ToolPalButton@@UAEXXZ (ToolPalButton::leave)
+void ToolPalButton::leave() {
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  if (map->calling != 0) return;
+  map->field7f8 = -1;
+  map->helpText = nullptr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0073fbc0 ?enter@ArtilleryButton@@UAEXXZ (ArtilleryButton::enter)
+void ArtilleryButton::enter() {
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  if (map->calling != 0) return;
+  map->field7f8 = -1;
+  map->helpText = text();  // +0x4cc
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0073fbf0 ?leave@ArtilleryButton@@UAEXXZ (ArtilleryButton::leave)
+void ArtilleryButton::leave() {
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  if (map->calling != 0) return;
+  map->field7f8 = -1;
+  map->helpText = nullptr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0073f5b0 ?init@ArtilleryButton@@UAEJJJJJPAD@Z (ArtilleryButton::init)
+int32_t ArtilleryButton::init(int32_t x, int32_t y, int32_t w, int32_t h, const char* buttonName) {
+  const int32_t result = aButton::init(x, y, w, h, buttonName);
+  grabbed = 0;  // +0x504
+  armed = 0;    // +0x500
+  disabled = 0;  // +0x4c0
+  return result;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0073f5f0 ?draw@ArtilleryButton@@UAEXXZ (ArtilleryButton::draw)
+// FIX (A): docs/fixes.md (ArtilleryButton::draw).
+void ArtilleryButton::draw() {
+  auto strikesLeft = [&](int32_t& count) {
+    switch (pushed) {
+      case 0xf8: count = HomeCommander->numLargeStrikes; return true;   // +0x90
+      case 0xf9: count = HomeCommander->numSmallStrikes; return true;   // +0x8c
+      case 0xfa: count = HomeCommander->numSensorStrikes; return true;  // +0x94
+      case 0x204: count = HomeCommander->numCameraDrones; return true;  // +0x98
+      default: return false;
+    }
+  };
+  int32_t count = 0;
+  if (strikesLeft(count)) disabled = count > 0 ? 0 : -1;  // 0x73f674
+  aButton::draw();
+  char digits[16];
+  digits[0] = '\0';  // FIX (A): the original prints the stack's leftovers for a kind it does not know
+  if (strikesLeft(count)) std::snprintf(digits, sizeof digits, "%02i", count);  // 0x7a3b68
+  aFont* font = guiFonts.blueFont;
+  if (disabled != 0) {
+    font = guiFonts.greyFont;
+  } else if (application->grabbedObject() == this && application->currentObject() == this) {
+    font = guiFonts.whiteFont;
+  }
+  aFont::writeString(font, portValue->frame(), 0x13, 9, reinterpret_cast<uint8_t*>(digits), -1);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0073f790 ?handleEvent@ArtilleryButton@@UAEXPAVaEvent@@@Z (ArtilleryButton::handleEvent)
+// FIX (A): docs/fixes.md (ArtilleryButton::handleEvent).
+void ArtilleryButton::handleEvent(aEvent* event) {
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  if (disabled != 0) {  // 0x73f79d
+    if (application->grabbedObject() == this) application->release();
+    if (event->type == 1) playSample(0x46);
+    return;
+  }
+  switch (event->type) {
+    case 1:
+      if (grabbed == 0) {
+        application->grab(this);
+        draw();  // vtable +0x40
+      }
+      return;
+    case 4: {
+      if (grabbed == 0) {
+        char format[256];
+        cLoadString(thisInstance, 0x98, format, 0xfe);
+        std::snprintf(callingText, sizeof callingText, format, text());  // FIX (A): callingText is 0x40 bytes
+        if (map->calling == 0) {
+          map->field7f8 = -1;
+          map->helpText = callingText;
+        }
+        map->calling = -1;
+        grabbed = -1;
+        application->SetCurrentCursor(9);
+        application->fieldae0 = -1;
+        draw();
+        return;
+      }
+      const int32_t x = event->x;
+      const int32_t y = event->y;
+      const int32_t mapX = x - map->globalX();  // vtable +0x38
+      const int32_t mapY = y - map->globalY();  // vtable +0x3c
+      grabbed = 0;
+      application->release();
+      draw();
+      const bool onMap = mapX >= map->mapRect.left && mapX < map->mapRect.right && mapY >= map->mapRect.top &&
+                         mapY < map->mapRect.bottom;  // PtInRect
+      if (onMap && map->field7c4 == 0) {  // 0x73f8c5
+        vector_3d position{};
+        position.x = float(x - map->globalX());
+        position.y = float(y - map->globalY());
+        map->tacMapToWorld(position, -1);
+        interfaceCallStrike(pushed, &position, nullptr, -1, 0, -1.0f);  // 0x6d2990
+        clearCalling();
+        return;
+      }
+      aObject* const under = events.screenWindow->findObject(x, y);  // vtable +0x44
+      if (under != mainHolder->GetActivePane() && under != events.theInterface->mechBar) {  // +0x154, +0x30
+        grabbed = 0;
+        application->release();
+        clearCalling();
+        draw();
+        return;
+      }
+      aObject* const active = mainHolder->GetActivePane();
+      aObject* const pane = active != nullptr && active->pointInside(x, y) != 0 ? active : mainHolder->GetInactivePane();  // vtable +0x48; FIX (A): no active pane
+      if (pane == nullptr) return;
+      Camera* const camera = pane->GetCamera();  // vtable +0x100
+      if (camera == nullptr) return;
+      vector_2d screen{float(x - pane->globalX()), float(y - pane->globalY())};
+      vector_3d position{};
+      camera->inverseProject(screen, position);
+      interfaceCallStrike(pushed, &position, nullptr, -1, 0, -1.0f);  // 0x6d2990
+      clearCalling();
+      return;
+    }
+    case 8:
+      if (event->key == 8 || event->key == 0x1b) {
+        application->release();
+        grabbed = 0;
+        clearCalling();
+        draw();
+      }
+      return;
+    default: {
+      aObject* const under = events.screenWindow->findObject(event->x, event->y);  // vtable +0x44
+      if (under != this && under != nullptr) {
+        event->object = under;
+        under->handleEvent(event);  // vtable +0x54
+      }
+      return;
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0073fc20 ?MapSwitch@@YAXXZ (MapSwitch)
+void MapSwitch() { switchTo(0); }
+// MCX.EXE 2.99.7.2601 @ 0x0073fc50 ?SalvageSwitch@@YAXXZ (SalvageSwitch)
+void SalvageSwitch() { switchTo(3); }
+// MCX.EXE 2.99.7.2601 @ 0x0073fd00 ?InfoSwitch@@YAXXZ (InfoSwitch)
+void InfoSwitch() { switchTo(1); }
+// MCX.EXE 2.99.7.2601 @ 0x0073fdb0 ?MissionSwitch@@YAXXZ (MissionSwitch)
+void MissionSwitch() { switchTo(2); }
+
+// MCX.EXE 2.99.7.2601 @ 0x0073fe60 ?ToolPaletteButtonEvent@@YAXPAVaObject@@PAVaEvent@@@Z (ToolPaletteButtonEvent)
+void ToolPaletteButtonEvent(aObject* object, aEvent* event) {
+  if (event->type != 0x14) return;
+  ToolPalButton* const button = static_cast<ToolPalButton*>(object);
+  const int32_t order = button->order;  // +0x4d8
+  if (order == 0x35) {
+    playSample(0x2f);
+    ToggleZoom();  // 0x6ad930
+    return;
+  }
+  InterfaceObject* const iface = events.theInterface;
+  if (button->pushed != 0) {  // +0x4c8
+    playSample(0x35);
+    for (int32_t i = 0; i < 7; ++i) {
+      aToolButton* const other = static_cast<aToolButton*>(Terrain::terrainTacticalMap->palButtons[i]);
+      if (other != button && other->pushed != 0) {
+        other->pushed = 0;
+        other->draw();  // vtable +0x40
+      }
+    }
+    iface->order = order;  // +0xa0
+    iface->field18 = -1;
+    return;
+  }
+  playSample(0x34);
+  iface->order = 0;
+  iface->field18 = 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0073ff50 ?TabStripEvent@@YAXPAVaObject@@PAVaEvent@@@Z (TabStripEvent)
+void TabStripEvent(aObject* object, aEvent* event) {
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  if (event->type == 1) {
+    const int32_t y = event->y - object->globalY();  // vtable +0x3c
+    if (y > 0x1b) {
+      int32_t type;
+      void (*pick)();
+      if (y < 0x4c) {
+        type = 0, pick = MapSwitch;
+      } else if (y < 0x74) {
+        type = 1, pick = InfoSwitch;
+      } else if (y < 0xae) {
+        type = 2, pick = MissionSwitch;
+      } else if (y <= 0xe2) {
+        type = 3, pick = SalvageSwitch;
+      } else {
+        return;
+      }
+      if (map->field7c4 == type && map->IsHidden() == 0) return;  // vtable +0x10c
+      pick();
+      playSample(0x36);
+      return;
+    }
+    application->grab(object);
+    map->HideMe(map->IsHidden() == 0 ? 1 : 0);  // vtable +0x108, +0x10c
+  } else if (event->type == 4) {
+    application->release();
+  } else if (event->type == 7) {
+    application->SetCurrentCursor(0);
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007400a0 ?TabTopEvent@@YAXPAVaObject@@PAVaEvent@@@Z (TabTopEvent)
+void TabTopEvent(aObject*, aEvent* event) {
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  if (event->type == 1) {
+    map->HideMe(map->IsHidden() == 0 ? 1 : 0);  // vtable +0x108, +0x10c
+  } else if (event->type == 7) {
+    application->SetCurrentCursor(0);
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007400f0 ?TabBottomEvent@@YAXPAVaObject@@PAVaEvent@@@Z (TabBottomEvent)
+void TabBottomEvent(aObject*, aEvent* event) {
+  if (event->type == 1) {
+    if (Terrain::terrainTacticalMap->field7c4 != 3) {
+      playSample(0x36);
+      SalvageSwitch();
+    }
+  } else if (event->type == 7) {
+    application->SetCurrentCursor(0);
+  }
 }

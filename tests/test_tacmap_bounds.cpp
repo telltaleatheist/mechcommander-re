@@ -13,6 +13,7 @@
 #include "Object/objque.h"
 #include "Sound/soundsys.h"
 #include "Lib/writefolder.h"
+#include "Terrain/terrain.h"
 #include "Terrain/terrmap.h"
 #include "gui/abutton.h"
 #include "gui/aport.h"
@@ -21,6 +22,12 @@
 #include "gui/asystem.h"
 #include "gui/atimer.h"
 #include "gui/events.h"
+#include "gui/afont.h"
+#include "Camera/viewwin.h"
+#include "Object/mover.h"
+#include "Object/comndr.h"
+#include "Object/warrior.h"
+#include "iface/iface.h"
 
 namespace {
 
@@ -191,4 +198,187 @@ TEST(tacmap_set_id_without_its_damage_shape) {
   objectList = savedQueue;
   std::memcpy(artPath, savedArtPath, sizeof artPath);
   assertHooks = savedAsserts;
+}
+
+// The tab strip's switches (0x73fc50, 0x73fd00, 0x73fdb0) with a pilot on the video window and no current radio message:
+// the original reads the message's movie through address 0 (FIX (A), docs/fixes.md: InfoSwitch, MissionSwitch,
+// SalvageSwitch). The pilot is let go.
+namespace {
+struct BoundsMover : Mover {
+  void setSelected(int32_t) override {}
+};
+int32_t displayTypesSet = 0;
+}  // namespace
+TEST(tacmap_switch_with_a_star_and_no_message) {
+  World w;
+  TacticalMap* map = ::new (mapStorage) TacticalMap;
+  alignas(BoundsMover) static uint8_t moverStorage[sizeof(BoundsMover)];
+  alignas(MechWarrior) static uint8_t pilotStorage[sizeof(MechWarrior)];
+  auto* mover = ::new (moverStorage) BoundsMover;
+  auto* pilot = ::new (pilotStorage) MechWarrior;
+  mover->partId = 0x1234;
+  pilot->vehicle = mover;
+  static InterfaceObject iface;
+  iface = InterfaceObject{};
+  auto* bar = new aMechBar;
+  iface.mechBar = bar;
+  events.theInterface = &iface;
+  auto* video = new VideoWindow;
+  map->videoWindow = video;
+  map->slide = 0;
+  Terrain::terrainTacticalMap = map;
+  soundSystem = ::new (soundStorage) SoundSystem;
+  tacticalMapHooks = TacticalMapHooks{};
+  tacticalMapHooks.setDisplayType = [](TacticalMap*, int32_t) { ++displayTypesSet; };
+  for (void (*sw)() : {InfoSwitch, MissionSwitch, SalvageSwitch}) {
+    displayTypesSet = 0;
+    video->star = pilot;
+    map->field7c4 = 0;
+    sw();
+    EXPECT(displayTypesSet == 1 && video->star == nullptr);
+  }
+  tacticalMapHooks = TacticalMapHooks{};
+  soundSystem = nullptr;
+  Terrain::terrainTacticalMap = nullptr;
+  events.theInterface = nullptr;
+  map->videoWindow = nullptr;
+  delete video;
+  delete bar;
+  map->~TacticalMap();
+}
+
+// BlinkerHandleEvent (0x73eda0) with nothing under the cursor: the original calls through address 0 (FIX (A),
+// docs/fixes.md: BlinkerHandleEvent). The button is shown again.
+namespace {
+struct EmptyScreen : aObject {
+  aObject* findObject(int32_t, int32_t) override { return nullptr; }
+};
+struct ShownButton : aToolButton {
+  int32_t shown = -1;
+  void ShowGUIWindow(int32_t show) override { shown = show; }
+};
+}  // namespace
+TEST(tacmap_blinker_with_nothing_under_the_cursor) {
+  World w;
+  EmptyScreen screen;
+  aObject* const savedScreen = events.screenWindow;
+  events.screenWindow = &screen;
+  ShownButton button;
+  aEvent event;
+  event.clear();
+  event.type = 1;
+  BlinkerHandleEvent(&button, &event);
+  EXPECT(button.shown == -1);
+  events.screenWindow = savedScreen;
+}
+
+// ArtilleryButton::draw (0x73f5f0) of a kind it does not know (0x205): the original writes the stack's leftover bytes;
+// the port writes nothing, and the button's disabled word stays (FIX (A), docs/fixes.md: ArtilleryButton::draw). The
+// fonts are a dot font (a glyph of 2 by 2 for each character), so any text shows on the canvas.
+namespace {
+std::vector<uint8_t> boundsDotFont() {
+  constexpr uint32_t count = 256, glyph = 4 + 2, tableEnd = 0x10 + count * 4;
+  std::vector<uint8_t> f(tableEnd + count * glyph, 0);
+  auto put = [&](uint32_t at, uint32_t v) { std::memcpy(f.data() + at, &v, 4); };
+  put(0, 0x2e31);
+  put(4, count);
+  put(8, 2);
+  for (uint32_t k = 0; k < count; ++k) {
+    const uint32_t at = tableEnd + k * glyph;
+    put(0x10 + k * 4, at);
+    put(at, 1);
+    f[at + 4] = f[at + 5] = 0x77;
+  }
+  return f;
+}
+}  // namespace
+TEST(tacmap_artillery_draw_with_an_unknown_kind) {
+  World w;
+  static uint8_t pixels[32 * 12];
+  static WINDOW window;
+  static PANE pane;
+  window = WINDOW{};
+  window.buffer = pixels, window.x_max = 31, window.y_max = 11;
+  pane = PANE{&window, 0, 0, 31, 11};
+  aPort port;
+  port.frameValue = &pane;
+  ArtilleryButton button;
+  button.portValue = &port;
+  button.disabled = 0;
+  std::vector<uint8_t> data = boundsDotFont();
+  aFont dots;
+  dots.data = data.data();
+  for (int32_t i = 0; i < 256; ++i) dots.colors[i] = uint8_t(i);
+  aFont* const saved[3] = {guiFonts.greyFont, guiFonts.whiteFont, guiFonts.blueFont};
+  guiFonts.greyFont = guiFonts.whiteFont = guiFonts.blueFont = &dots;
+  HomeCommander = nullptr;
+  button.pushed = 0x205;
+  std::memset(pixels, 0xaa, sizeof pixels);
+  button.ArtilleryButton::draw();
+  EXPECT(button.disabled == 0);
+  int32_t drawn = 0;
+  for (uint8_t v : pixels) drawn += v != 0;
+  EXPECT(drawn == 0);  // (the button's own wipe, and no text)
+  static Commander commander;
+  HomeCommander = &commander;
+  commander.numSmallStrikes = 7;
+  button.pushed = 0xf9;
+  std::memset(pixels, 0xaa, sizeof pixels);
+  button.ArtilleryButton::draw();
+  drawn = 0;
+  for (uint8_t v : pixels) drawn += v != 0;
+  EXPECT(drawn > 0 && button.disabled == 0);  // (a kind it knows draws its count)
+  HomeCommander = nullptr;
+  guiFonts.greyFont = saved[0], guiFonts.whiteFont = saved[1], guiFonts.blueFont = saved[2];
+  port.frameValue = nullptr;
+  button.portValue = nullptr;
+}
+
+// ArtilleryButton::handleEvent (0x73f790), the second click on the mech bar with the main holder having no panes: the
+// original calls the active pane's pointInside through address 0 (FIX (A), docs/fixes.md: ArtilleryButton::handleEvent).
+// The click goes nowhere (no inactive pane either) and the button is let go.
+namespace {
+struct BarScreen : aObject {
+  aObject* answer = nullptr;
+  aObject* findObject(int32_t, int32_t) override { return answer; }
+};
+struct PanelessHolder : aMainWindow {
+  aObject* GetActivePane() override { return nullptr; }
+  aObject* GetInactivePane() override { return nullptr; }
+};
+struct QuietArtillery : ArtilleryButton {
+  void draw() override {}
+};
+}  // namespace
+TEST(tacmap_artillery_click_with_no_panes) {
+  World w;
+  TacticalMap* map = ::new (mapStorage) TacticalMap;
+  map->field7c4 = 1;
+  Terrain::terrainTacticalMap = map;
+  static InterfaceObject iface;
+  iface = InterfaceObject{};
+  auto* bar = new aMechBar;
+  iface.mechBar = bar;
+  events.theInterface = &iface;
+  BarScreen screen;
+  screen.answer = bar;
+  aObject* const savedScreen = events.screenWindow;
+  events.screenWindow = &screen;
+  alignas(PanelessHolder) static uint8_t holderStorage[sizeof(PanelessHolder)];
+  aMainWindow* const savedHolder = mainHolder;
+  mainHolder = ::new (holderStorage) PanelessHolder;
+  QuietArtillery button;
+  button.grabbed = -1;
+  button.pushed = 0x100;
+  aEvent event;
+  event.clear();
+  event.type = 4;
+  button.handleEvent(&event);
+  EXPECT(button.grabbed == 0);
+  mainHolder = savedHolder;
+  events.screenWindow = savedScreen;
+  events.theInterface = nullptr;
+  Terrain::terrainTacticalMap = nullptr;
+  delete bar;
+  map->~TacticalMap();
 }
