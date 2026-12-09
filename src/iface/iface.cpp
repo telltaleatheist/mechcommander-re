@@ -52,6 +52,8 @@
 #include "Object/tbldng.h"
 #include "Object/train.h"
 #include "Object/turret.h"
+#include "Object/gvehicl.h"
+#include "sprite/mactor.h"
 
 InterfaceHooks interfaceHooks;
 aCallback* scrollCallback = nullptr;    // 0x00808034
@@ -542,7 +544,7 @@ void aMechBar::display() {
 void aMechBar::handleEvent(aEvent* event) {
   if (event->type == 0x12) moveTo(1, application->height() - height() - 1, 0);
   event->object = mainHolder->GetActivePane();  // +0x154
-  if (eventHooks.interfaceEvent) eventHooks.interfaceEvent(event);  // 0x6cc4c0
+  interfaceHandleEvent(event);  // 0x6cc4c0
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ca2f0 ?resize@aMechBar@@UAEXJJ@Z (aMechBar::resize)
@@ -1283,6 +1285,10 @@ void interfaceStartScenario() {
   watch(0x6d01c0);
   if (events.theInterface) events.theInterface->StartScenario();
 }
+void interfaceHandleEvent(aEvent* event) {
+  if (interfaceHooks.handleEvent) return interfaceHooks.handleEvent(event);
+  if (events.theInterface) events.theInterface->handleEvent(event);
+}
 void interfaceEndScenario() {
   watch(0x6d0320);
   if (events.theInterface) events.theInterface->EndScenario();
@@ -1760,7 +1766,7 @@ void PaintSelBox(aObject* object) {
 
 // MCX.EXE 2.99.7.2601 @ 0x006c8880 ?SelBoxEvent@@YAXPAVaObject@@PAVaEvent@@@Z (SelBoxEvent): never called; preserved.
 void SelBoxEvent(aObject*, aEvent* event) {
-  if (eventHooks.interfaceEvent) eventHooks.interfaceEvent(event);  // InterfaceObject::handleEvent 0x6cc4c0
+  interfaceHandleEvent(event);  // 0x6cc4c0
 }
 
 // ---- InterfaceObject: the mouse, the cursor, the tags and the strikes (docs/iface.md, "The cursor")
@@ -2316,7 +2322,7 @@ void InterfaceObject::updateCursor(aEvent& event, vector_2d& m, vector_3d& pos) 
           return;
       }
     case 2:  // 0x6d2655
-      if (shared(picked)) return;
+      if (picked != 0x13 && shared(picked)) return;  // 0x6d2950: 0x13 is the default's
       switch (picked) {
         case 3:
           setCursorOffset(m);
@@ -2530,6 +2536,941 @@ int32_t InterfaceObject::getFixedCheck(GameObject* building) {
   const int32_t mechBay = static_cast<TreeBuilding*>(building)->mechBay;  // +0x130
   if (!((unit->objectClass == 2 && mechBay != 0) || (unit->objectClass == 3 && mechBay == 0))) return 0;
   return x87Below(unit->distanceFrom(building->getPosition()), 100.0) ? 1 : 0;  // +0xd8
+}
+
+// ---- InterfaceObject::handleEvent: keys and clicks (docs/iface.md, "Keys and clicks")
+
+namespace {
+// The key's command code: the scan code (0x138 and 0x11d as their keys without the 0x100), shift at bit 16, ctrl at
+// 20, alt at 24 (0x6cee55..0x6ceeb4).
+uint32_t keyCode(const aEvent* event, bool rightKeys) {
+  const int16_t scan = event->scanCode;
+  uint32_t code = uint32_t(int32_t(scan));
+  if (scan == 0x138 || (rightKeys && scan == 0x11d)) code = (code & 0x1110000) + uint32_t(int32_t(int16_t(scan - 0x100)));
+  code &= 0xfffeffff;
+  if (event->shift != 0) code += 0x10000;
+  code &= 0xffefffff;
+  if (event->ctrl != 0) code += 0x100000;
+  code &= 0xfeffffff;
+  if (event->alt != 0) code += 0x1000000;
+  return code;
+}
+
+void setDisplayType(int32_t type) {  // TacticalMap::SetDisplayType 0x744e10
+  if (tacticalMapHooks.setDisplayType) tacticalMapHooks.setDisplayType(Terrain::terrainTacticalMap, type);
+}
+
+// The map shown in display type: HideMe(0) (+0x108), then SetDisplayType.
+void showMap(int32_t type) {
+  Terrain::terrainTacticalMap->HideMe(0);
+  setDisplayType(type);
+}
+
+void playSample(uint32_t sample) { soundSystem->playDigitalSample(sample, 1, nullptr, 0, 0); }  // 0x73a6f0
+}  // namespace
+
+void InterfaceObject::handleEvent(aEvent* event) {
+  const int32_t type = event->type;
+  if (type > 8) {
+    if (type > 0x1403) {
+      if (type == 0x1404 && events.scenario != nullptr) events.scenario->createPartObject(int32_t(event->wParam));
+      return;
+    }
+    if (type == 0x1403) {
+      if (events.scenario != nullptr) events.scenario->destroyPartObject(int32_t(event->wParam));
+      return;
+    }
+    if (type == 9) {
+      keyDown(event);
+      return;
+    }
+    if (type == 0x1402) RemoveMech(int32_t(event->wParam));
+    return;
+  }
+  switch (type) {
+    case 8: keyUp(event); return;
+    case 1: leftDown(event); return;
+    case 4: leftUp(event); return;
+    case 6: ClearMechSelection(); return;  // 0x6ccfe1
+    case 7: mouseMove(event); return;
+    default: return;
+  }
+}
+
+// handleEvent's key down (0x6cee55..0x6cfcfb).
+void InterfaceObject::keyDown(aEvent* event) {
+  const int16_t scan = event->scanCode;
+  const uint32_t code = keyCode(event, true);
+  if (events.scenario != nullptr) {
+    TacticalMap* const map = Terrain::terrainTacticalMap;
+    if ((event->ctrl != 0 && (scan == 0x1d || scan == 0x11d)) || code == key(0x128) || code == key(0x12c) ||
+        code == key(0x134) || code == key(0x130)) {
+      if (jumpCursor == -1 && jumpMode == 0) jumpCursor = 0;
+      jumpMode = 1;
+      for (int32_t i = 0; i < numSelected; i++) {
+        FriendlyMechIcon* button = mechBar->GetButtonFromID(selected[i]);
+        if (button != nullptr && button->object != nullptr && isMoverClass(button->object))
+          static_cast<Mover*>(button->object)->field89c = 1;  // +0x89c
+      }
+    }
+    auto send = [&](int32_t code) {  // 0x6cf36c
+      TacticalOrder sent;
+      sent.init(0, code, 0);
+      if (parser != nullptr) parser->SendTacOrder(sent, 0);  // 0x6d3b90
+    };
+    auto pick = [&](int32_t picked) {
+      order = picked;
+      field18 = 0;
+    };
+    auto lanceKey = [&](int32_t g, bool add) {  // 0x6cf767..0x6cf9a4
+      if (HomeCommander->getGroup(g)->numMovers <= 0) return;  // +0x18
+      if (!add) ClearMechSelection();
+      SelectLance(HomeCommander->getGroup(g));
+      parser->AddSubject(HomeCommander->getGroup(g), add ? 1 : 0);
+      playSample(0x30);
+    };
+    if (code == key(0x21c)) {
+      viewDirection = 0;
+    } else if (code == key(0x220)) {
+      viewDirection = 4;
+    } else if (code == key(0x224)) {
+      viewDirection = 6;
+    } else if (code == key(0x228)) {
+      viewDirection = 2;
+    } else if (code == key(0x22c) || code == key(0x230) || code == key(0x234) || code == key(0x238)) {
+      if (map != nullptr) {
+        showMap(0);
+        mapDirection = code == key(0x22c) ? 0 : code == key(0x230) ? 4 : code == key(0x234) ? 6 : 2;
+      }
+    } else if (code == key(0x1e8)) {
+      field24c = 1;
+    } else if (code == key(0x1fc) || code == key(0x204)) {
+      if (map != nullptr) {
+        showMap(0);
+        aPostMessage(Terrain::terrainTacticalMap, 0x1a);  // 0x610590
+      }
+    } else if (code == key(0x200) || code == key(0x208)) {
+      if (map != nullptr) {
+        showMap(0);
+        aPostMessage(Terrain::terrainTacticalMap, 0x1b);
+      }
+    } else if (code == key(0x20c)) {
+      field24c = 0;
+      if (map != nullptr) showMap(0);
+    } else if (code == key(0x210)) {
+      field24c = 0;
+      if (map != nullptr) showMap(3);
+    } else if (events.MPlayer != nullptr && code == key(0x248)) {
+      field24c = 0;
+      if (map != nullptr && events.scenario != nullptr && events.EventsToMissionResultsScreen == 0 &&
+          events.gameAsked == 0) {
+        showMap(3);
+        TacticalMap* const shown = Terrain::terrainTacticalMap;
+        // FIX (A): docs/fixes.md (InterfaceObject::handleEvent): a map with no chat window, no text focus.
+        aObject* const input = shown->chatWindow != nullptr ? shown->chatWindow->input : nullptr;  // +0x7bc, +0x4ac
+        if (shown->chatWindow != nullptr && application->textObject() != input) {
+          application->setText(input);
+          events.FirstReturn = 1;
+        }
+      }
+    } else if (code == key(0x218)) {
+      field24c = 0;
+      if (map != nullptr) showMap(2);
+    } else if (code == key(0x214)) {
+      field24c = 0;
+      if (map != nullptr) showMap(1);
+    } else if (code == key(0x1ec) || code == key(0x1f4)) {  // 0x6cfbba
+      if (eye != nullptr && eye->cameraScale != 100) {  // +0xe0
+        playSample(0x44);
+        if (only45Pixel == 0 && events.gamePaused == 0 && events.gameAsked == 0 && events.MPlayer == nullptr) {
+          if (eye->cameraScale == 1) {
+            eye->fieldB0 = 1;
+            Terrain::forceRedraw = 1;
+          }
+          eye->cameraScale = 100;
+        }
+        Terrain::terrainTacticalMap->toggleZoom();
+      }
+    } else if (code == key(0x1f0) || code == key(0x1f8)) {  // 0x6cfaf9
+      if (eye != nullptr && eye->cameraScale != 1) {
+        playSample(0x45);
+        if (only45Pixel == 0 && events.gamePaused == 0 && events.gameAsked == 0 && events.MPlayer == nullptr) {
+          if (eye->cameraScale == 100) {
+            eye->fieldB0 = 1;
+            Terrain::forceRedraw = 1;
+            eye->cameraScale = 1;
+            eye->setPosition(eye->position);  // 0x6afd90
+            Terrain::terrainTacticalMap->toggleZoom();
+            goto done;
+          }
+          eye->cameraScale = 1;
+        }
+        Terrain::terrainTacticalMap->toggleZoom();
+      }
+    } else if (code == key(0x120) && application->grabbedObject() == nullptr) {
+      pick(2);
+      if (AnySelected(0) != 0) send(0xb);
+    } else if (code == key(0x16c)) {
+      pick(0x15);
+      if (AnySelected(0) != 0) send(0xc);
+    } else if (code == key(0x170)) {
+      pick(0x16);
+      if (AnySelected(0) != 0) send(0xd);
+    } else if (code == key(0x11c)) {
+      pick(1);
+    } else if (code == key(0x124) || code == key(0x138) || code == key(0x12c)) {
+      pick(3);
+    } else if (code == key(0x1e4)) {
+      pick(0x33);
+    } else if (code == key(0x144) && AnySelected(1) != 0) {
+      pick(0xb);
+    } else if (code == key(0x148) && AnySelected(1) != 0) {
+      pick(0xc);
+    } else if (code == key(0x14c) && AnySelected(1) != 0) {
+      pick(0xd);
+    } else if (code == key(0x158) && AnySelected(1) != 0) {
+      pick(0x10);
+    } else if (code == key(0x150) && AnySelected(1) != 0) {
+      pick(0xe);
+    } else if (code == key(0x154) && AnySelected(1) != 0) {
+      pick(0xf);
+    } else if (code == key(0x15c) || code == key(0x160) || code == key(0x134)) {
+      pick(0x11);
+    } else if (code == key(0x164)) {
+      pick(0x13);
+    } else if (code == key(0x174) && AnySelected(1) != 0) {
+      pick(0x17);
+    } else if (code == key(0x178) && AnySelected(1) != 0) {
+      pick(0x18);
+    } else if (code == key(0x17c) && AnySelected(1) != 0) {
+      pick(0x19);
+    } else if (code == key(0x180) && AnySelected(1) != 0) {
+      pick(0x1a);
+    } else if (code == key(0x184) && AnySelected(1) != 0) {
+      pick(0x1b);
+    } else if (code == key(0x188) && AnySelected(1) != 0) {
+      pick(0x1c);
+    } else if (code == key(0x18c) && AnySelected(1) != 0) {
+      pick(0x1d);
+    } else if (code == key(0x190) && AnySelected(1) != 0) {
+      pick(0x1e);
+    } else if (code == key(0x1cc) && AnySelected(0) != 0) {  // 0x6cf66d
+      for (int32_t i = 0; i < numSelected; i++) {
+        FriendlyMechIcon* const button = mechBar->GetButtonFromID(selected[i]);
+        GameObject* unit = nullptr;
+        if (button != nullptr) {
+          unit = button->object;  // +0x4b0
+          if (button->field528 != 0) {
+            for (int32_t k = 0; k < 12; k++) {
+              FriendlyMechIcon* const other = mechBar->GetButtonFromIndex(int16_t(k));
+              if (other != nullptr && other != button && other->lance == button->lance) other->lance = 5;  // +0x51c
+            }
+          }
+          button->lance = 5;
+        }
+        // FIX (A): docs/fixes.md (InterfaceObject::handleEvent): a part with no button or no unit, no group.
+        if (unit == nullptr) continue;
+        if (MoverGroup* group = static_cast<Mover*>(unit)->group) group->remove(unit);  // +0x188, vtable +0x14
+      }
+      for (int32_t i = 0; i < numSelectedLances; i++) DeselectLance(selectedLances[i]);
+      mechBar->PlaceButtons(1);
+    } else if (code == key(0x19c)) {
+      lanceKey(0, false);
+    } else if (code == key(0x1a0)) {
+      lanceKey(1, false);
+    } else if (code == key(0x1a4)) {
+      lanceKey(2, false);
+    } else if (code == key(0x1a8)) {
+      lanceKey(3, false);
+    } else if (code == key(0x1ac)) {
+      lanceKey(0, true);
+    } else if (code == key(0x1b0)) {
+      lanceKey(1, true);
+    } else if (code == key(0x1b4)) {
+      lanceKey(2, true);
+    } else if (code == key(0x1b8)) {
+      lanceKey(3, true);
+    } else if (code == key(0x240)) {
+      pick(0x4a);
+    } else if (map != nullptr && code == key(0x1d0)) {
+      map->activateArtillery(0, 1);  // 0x747790
+    } else if (map != nullptr && code == key(0x1d4)) {
+      map->activateArtillery(1, 1);
+    } else if (map != nullptr && code == key(0x1dc)) {
+      map->activateArtillery(2, 1);
+    } else if (map != nullptr && code == key(0x1d8)) {
+      map->activateArtillery(3, 1);
+    } else if (events.BunnyStrikesOn != 0 && code == key(0x1e0)) {  // 0x6cfa29
+      pick(0x32);
+    } else {
+      if (code == key(0x23c) && tacticalMapHooks.togglePalette) tacticalMapHooks.togglePalette();  // 0x73ec90
+      if ((code == key(0x194) || code == key(0x198)) && AnySelected(0) != 0 && numSelected == 1) {
+        auto* layer = static_cast<GameObject*>(objectList->findObjectFromPart(selected[0]));
+        if (layer == nullptr || layer->objectClass != 3 || static_cast<GroundVehicle*>(layer)->layingMines == 0 ||
+            static_cast<GroundVehicle*>(layer)->minesToLay <= 0)  // +0x8d8, +0x8dc
+          return;
+        pick(0x1f);
+      }
+    }
+  }
+done:  // 0x6cfcaa
+  if (application->fieldae0 != 0 && application->cursor == 0xd && (order < 0x29 || order > 0x2c))  // +0xae0, +0xb08
+    application->fieldae0 = 0;
+}
+
+// handleEvent's key up (0x6ceaba..0x6cee12).
+void InterfaceObject::keyUp(aEvent* event) {
+  const int16_t scan = event->scanCode;
+  const uint32_t code = keyCode(event, false);
+  if (scan == 0x1d || scan == 0x11d || code == key(0x128) || code == key(0x12c) || code == key(0x134) ||
+      code == key(0x130)) {
+    jumpMode = 0;
+    jumpCursor = -1;
+    for (int32_t i = 0; i < int16_t(mechBar->numButtons); i++) {
+      FriendlyMechIcon* const button = mechBar->GetButtonFromIndex(int16_t(i));
+      if (button != nullptr && button->object != nullptr && isMoverClass(button->object))
+        static_cast<Mover*>(button->object)->field89c = 0;
+    }
+  }
+  if (event->object != nullptr && event->object->parent == mainHolder) return;  // +0x474
+  if (order < 0x29 || order > 0x2c) {
+    order = 0;
+    field18 = 0;
+  }
+  viewDirection = -1;
+  mapDirection = -1;
+  if (scan == field0e && eye != nullptr) shell.scrollWait = 0;  // 0x7ab12c
+  if (Terrain::terrainTacticalMap != nullptr) {
+    if (int16_t(code) == int16_t(key(0x1e8)) && field24c != 0) {
+      TacticalMap* const map = Terrain::terrainTacticalMap;
+      map->HideMe(map->IsHidden() == 0 ? 1 : 0);  // +0x10c, +0x108
+    }
+    if (Terrain::terrainTacticalMap != nullptr && code == key(0x1d0)) Terrain::terrainTacticalMap->activateArtillery(0, 0);
+    if (Terrain::terrainTacticalMap != nullptr && code == key(0x1d4)) Terrain::terrainTacticalMap->activateArtillery(1, 0);
+    if (Terrain::terrainTacticalMap != nullptr && code == key(0x1dc)) Terrain::terrainTacticalMap->activateArtillery(2, 0);
+    if (Terrain::terrainTacticalMap != nullptr && code == key(0x1d8)) Terrain::terrainTacticalMap->activateArtillery(3, 0);
+  }
+  for (int32_t k = 0; k < 4; k++) {  // 0x6cecdb..0x6cedda
+    if (code == key(0x1bc + 4 * k) && AnySelected(0) != 0) {
+      order = 0x29 + k;
+      field18 = 0;
+      application->SetCurrentCursor(0xd);  // 0x615690
+      application->fieldae0 = 1;
+    }
+  }
+  if (code == key(0x244) && events.scenario != nullptr) SelectVisibleMechs();
+}
+
+namespace {
+// The event's point less the pane's place (0x6cc55b..0x6cc583 and its copies): globalY (+0x3c), then globalX (+0x38).
+// FIX (A): docs/fixes.md (InterfaceObject::handleEvent): no pane, no point (no camera follows, so it goes unused).
+vector_2d paneScreen(aObject* pane, const aEvent* event) {
+  vector_2d screen{};
+  if (pane == nullptr) return screen;
+  const int32_t y = event->y - pane->globalY();
+  const int32_t x = event->x - pane->globalX();
+  screen.x = float(x);
+  screen.y = float(y);
+  return screen;
+}
+
+// The attack parameters the click sets (0x6ccef5..0x6cd013): ranges at +0x100, the kind at +0xf8, the called
+// shot at +0x104/+0x108. withRange: 0xb (+0x100 = -1) is one of them.
+bool aimOrder(TacticalOrder& order, int32_t picked, bool withRange) {
+  static const int32_t shots[8] = {0, 2, 3, 1, 4, 5, 6, 7};  // 0x17..0x1e
+  if (picked >= 0x17 && picked <= 0x1e) {
+    order.field108 = 0;
+    order.field104 = shots[picked - 0x17];
+    return true;
+  }
+  switch (picked) {
+    case 0xb:
+      if (!withRange) return false;
+      order.attackRange = -1;
+      return true;
+    case 0xc: order.attackRange = 2; return true;
+    case 0xd: order.attackRange = 1; return true;
+    case 0xe: order.attackRange = 0; return true;
+    case 0xf: order.field108 = 0; return true;
+    case 0x10: order.fieldf8 = 3; return true;
+    default: return false;
+  }
+}
+
+// Windows' PtInRect 0x77a2ac: right and bottom outside. FIX (A): docs/fixes.md (InterfaceObject::handleEvent).
+bool inRect(int32_t left, int32_t top, int32_t right, int32_t bottom, int32_t x, int32_t y) {
+  return x >= left && x < right && y >= top && y < bottom;
+}
+
+// +0x4c0..+0x4cc of the pane dragged in: a camera window's boxFrom and boxTo, a mech button's changed[0..3].
+// FIX (A): docs/fixes.md (InterfaceObject::handleEvent): any other pane has no box.
+class DragBox {
+ public:
+  explicit DragBox(aObject* pane) {
+    if (auto* window = dynamic_cast<viewWindow*>(pane)) {
+      words[0] = &window->boxFrom.x, words[1] = &window->boxFrom.y;
+      words[2] = &window->boxTo.x, words[3] = &window->boxTo.y;
+    } else if (auto* icon = dynamic_cast<aMechIcon*>(pane)) {
+      for (int32_t i = 0; i < 4; i++) words[i] = &icon->changed[i];
+    }
+  }
+  float get(int32_t i) const {
+    float v = 0;
+    if (words[i] != nullptr) std::memcpy(&v, words[i], 4);
+    return v;
+  }
+  void set(int32_t i, float v) {
+    if (words[i] != nullptr) std::memcpy(words[i], &v, 4);
+  }
+
+ private:
+  void* words[4] = {};
+};
+}  // namespace
+
+// handleEvent's left button down on the active pane (0x6cc4fe..0x6ccb11).
+void InterfaceObject::leftDown(aEvent* event) {
+  aObject* const pane = event->object;
+  if (pane != mainHolder->GetActivePane()) return;  // +0x154
+  fieldfc = float(event->x);
+  field100 = float(event->y);
+  if (jumpMode == 0) {
+    field104 = 1;
+    return;
+  }
+  if (jumpCursor == -1) {
+    playSample(0x46);
+    return;
+  }
+  vector_2d screen = paneScreen(pane, event);
+  // FIX (A): docs/fixes.md (InterfaceObject::handleEvent): zeroed (the original's is the stack's with no camera).
+  LocationNode node;  // ebp-0x3c
+  if (pane != nullptr && pane->GetCamera() != nullptr) pane->GetCamera()->inverseProject(screen, node.pos);  // +0x100
+  node.runFlag = jumpCursor == 1 ? 1 : 0;
+  node.nextNode = nullptr;
+  TacticalOrder jump;
+  if (jumpCursor == 2) {
+    jump.init(0, 4, 0);
+    jump.initWayPath(&node);
+    jump.fieldec = 0;
+  } else {
+    jump.init(0, 2, 0);
+    jump.initWayPath(&node);
+    jump.fieldd8 = uint8_t(jumpCursor);
+    jump.fieldec = 0;
+    if (order == 0x1f) jump.fieldf0 = 1;
+  }
+  jump.pack(nullptr, nullptr);
+  if (inNetworkGame() && !isNetworkServer()) {
+    int32_t parts[0x78] = {};  // ebp-0x48c
+    for (int32_t i = 0; i < numSelected; i++) {
+      FriendlyMechIcon* const button = mechBar->GetButtonFromID(selected[i]);
+      // FIX (A): docs/fixes.md (InterfaceObject::handleEvent): a button with no unit sends part 0.
+      if (button != nullptr && button->object != nullptr) parts[i] = button->object->partId;
+    }
+    if (parserHooks.sendPlayerOrder) parserHooks.sendPlayerOrder(0, &jump, 0, numSelected, parts, 0, nullptr, 1);  // 0x607220
+  }
+  const int32_t count = numSelected;
+  for (int32_t i = 0; i < count; i++) {
+    FriendlyMechIcon* const button = mechBar->GetButtonFromID(selected[i]);
+    GameObject* const unit = button != nullptr ? button->object : nullptr;  // +0x4b0
+    if (unit == nullptr || !isMoverClass(unit) || unit->getPilot() == nullptr) continue;  // +0x110
+    if (inNetworkGame()) {
+      jump.id = 0;
+      jump.setId(unit->getPilot());
+    }
+    unit->getPilot()->addQueuedTacOrder(jump);  // 0x6a25e0
+    unit->getPilot()->fieldd7c = 1;
+  }
+}
+
+// handleEvent's mouse move (0x6ce893..0x6ceab7).
+void InterfaceObject::mouseMove(aEvent* event) {
+  if (event->object != mainHolder->GetActivePane()) return;
+  if (field104 == 0) {
+    UpdateMouseState(event);  // 0x6d0eb0
+    if (selectedEnemy != nullptr) selectedEnemy->setSelected(0);  // +0xfc
+    if (mouseClass == 1) {
+      selectedEnemy = mouseObject;
+      if (selectedEnemy != nullptr) selectedEnemy->setSelected(1);
+    }
+  }
+  if (event->left == 0 || field104 == 0) return;
+  int32_t x = event->x;
+  int32_t y = event->y;
+  if (dragTarget == nullptr) {
+    const double dx = double(float(x)) - double(fieldfc);
+    const double dy = double(float(y)) - double(field100);
+    if (double(dragDistance) >= std::sqrt(dx * dx + dy * dy)) return;  // +0xa8
+  }
+  application->SetCurrentCursor(0);  // 0x615690
+  application->fieldae0 = 1;
+  if (dragTarget == nullptr) {
+    dragTarget = event->object;
+    application->grab(dragTarget);  // 0x614910
+    // FIX (A): docs/fixes.md (InterfaceObject::handleEvent): no pane to drag in.
+    if (dragTarget == nullptr) return;
+    DragBox box(dragTarget);
+    box.set(0, fieldfc);  // +0x4c0
+    box.set(1, field100);
+  }
+  aObject* const target = dragTarget;
+  if (x < target->globalX()) x = target->globalX();
+  if (y < target->globalY()) y = target->globalY();
+  if (x >= target->globalX() + target->width()) x = target->globalX() + target->width() - 1;  // +0xc
+  if (y >= target->globalY() + target->height()) y = target->globalY() + target->height() - 1;  // +0x10
+  y -= target->globalY();
+  x -= target->globalX();
+  DragBox box(target);
+  box.set(2, float(x));  // +0x4c8
+  box.set(3, float(y));
+}
+
+// handleEvent's drag box let go (0x6ccb6c..0x6ccd87).
+void InterfaceObject::dragRelease(aEvent* event) {
+  application->fieldae0 = 0;
+  if (event->shift == 0) {
+    ClearMechSelection();  // 0x6d0d70
+    parser->ClearSubjects();  // 0x6d39d0
+    numSelected = 0;
+  }
+  DeselectEnemy();  // 0x6d0b70
+  application->release();  // 0x6149e0
+  DragBox box(dragTarget);
+  const float fromX = box.get(0), fromY = box.get(1), toX = box.get(2), toY = box.get(3);
+  for (int16_t i = 0; i < mechBar->numButtons; i++) {
+    FriendlyMechIcon* const button = mechBar->GetButtonFromIndex(i);
+    // FIX (A): docs/fixes.md (InterfaceObject::handleEvent): a place with no button.
+    if (button == nullptr) continue;
+    const int32_t partId = button->partId;  // +0x4ac
+    GameObject* const unit = button->object;
+    if (unit == nullptr || unit->getAppearance() == nullptr || dragTarget == nullptr) continue;  // +0x20
+    const vector_2d at = static_cast<Appearance*>(unit->getAppearance())->getScreenPos(dragTarget->GetCamera());
+    const int32_t px = crt_ftol(at.x);
+    const int32_t py = crt_ftol(at.y);
+    const int32_t left = crt_ftol(!(toX > fromX) ? toX : fromX);
+    const int32_t right = crt_ftol(!(toX >= fromX) ? fromX : toX);
+    const int32_t top = crt_ftol(!(toY > fromY) ? toY : fromY);
+    const int32_t bottom = crt_ftol(!(toY >= fromY) ? fromY : toY);
+    if (!inRect(left, top, right, bottom, px, py)) continue;
+    SelectMech(partId);  // 0x6d0810
+    parser->AddSubject(partId, 1);  // 0x6d35d0
+  }
+  for (int32_t i = 0; i < 4; i++) box.set(i, 0);
+  dragTarget = nullptr;
+  if (order >= 0x29 && order <= 0x2c) {
+    order = 0;
+    field18 = 0;
+    application->fieldae0 = 0;
+  }
+  UpdateInterface();  // 0x6d0780
+}
+
+// handleEvent's left button up (0x6ccb14..0x6ce875).
+void InterfaceObject::leftUp(aEvent* event) {
+  if (field104 == 0) return;
+  aObject* const pane = event->object;
+  field104 = 0;
+  if (pane != mainHolder->GetActivePane()) {
+    mainHolder->SetActivePane(pane);  // +0x160
+    UpdateMouseState(event);
+    return;
+  }
+  if (dragTarget != nullptr) {
+    dragRelease(event);
+    return;
+  }
+  Camera* const camera = pane != nullptr ? pane->GetCamera() : nullptr;  // ebp-0xc
+  if (order == 0x32 && camera != nullptr) {  // 0x6ccdb6: the artillery cheat's strike
+    vector_2d screen = paneScreen(pane, event);
+    vector_3d world{};
+    camera->inverseProject(screen, world);
+    HomeCommander->setNumLargeStrikes(HomeCommander->numLargeStrikes + 1);  // +0x90
+    CallArtillery(HomeCommander->id, 1, world, 3, 0);  // 0x64dda0
+    for (ArtilleryButton* button : tacMap->artilleryButtons) button->draw();  // +0x74c, vtable +0x40
+    return;
+  }
+  clickOrder(event, pane, camera);
+}
+
+// handleEvent's orders by what is under the mouse (0x6cce66..0x6ce875; docs/iface.md, "Keys and clicks").
+void InterfaceObject::clickOrder(aEvent* event, aObject* pane, Camera* camera) {
+  GameObject* const under = mouseObject;  // +0x110
+  int32_t picked = order;                 // ebp-0x18
+  int32_t partId = 0;                     // ebp-0x4: unset with nothing under the mouse
+  if (under != nullptr) {
+    partId = under->partId;
+    if (under->objectClass != 2 && order >= 0x17 && order <= 0x1e) picked = 0xb;
+  }
+  TacticalOrder o;  // ebp-0x174
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  auto send = [&](int32_t sort) {  // 0x6ce577
+    parser->SendTacOrder(o, sort);  // 0x6d3b90
+    UpdateInterface();
+  };
+  auto attack = [&](GameObject* target) {  // init(0, 0x10, 0) and the parameters the classes set first
+    o.init(0, 0x10, 0);
+    o.target = target;  // +0x11c
+    o.fieldf8 = 1;
+    o.attackKind = 0;
+    o.attackRange = -4;
+    o.field108 = 1;
+  };
+  auto moveTo = [&](int32_t code, GameObject* target, uint8_t run, int32_t fieldec) {
+    o.init(0, code, 0);
+    o.target = target;
+    o.fieldd8 = run;
+    o.fieldec = fieldec;
+  };
+  auto guard = [&] {  // 0x6cd4f1 / 0x6ce019: the map shows the object
+    map->HideMe(0);
+    setDisplayType(1);
+    map->SetID(under->partId);  // 0x7465e0
+  };
+  auto unpick = [&] {  // 0x6ce285
+    order = 0;
+    field18 = 0;
+    application->fieldae0 = 0;
+    UpdateInterface();
+  };
+  auto follow = [&](GameObject* target) {  // camera vtable +0x20
+    if (camera != nullptr) camera->changeTarget(target, 0);
+    UpdateInterface();
+  };
+  auto seen = [&](GameObject* object) {
+    return isMoverClass(object) && object->objectClass != 4 && object->isRevealed() != 0;  // +0x190
+  };
+  auto groundPath = [&](LocationNode& node, int32_t run) -> bool {
+    vector_2d screen = paneScreen(pane, event);
+    if (camera == nullptr) return false;
+    camera->inverseProject(screen, mouseWorld);
+    node.pos = mouseWorld;
+    node.runFlag = run;
+    node.nextNode = nullptr;
+    return true;
+  };
+  // FIX (A): docs/fixes.md (InterfaceObject::handleEvent): classes 0 to 6 name an object; none, no order.
+  if (under == nullptr && mouseClass >= 0 && mouseClass <= 6) {
+    UpdateInterface();
+    return;
+  }
+  switch (mouseClass) {
+    case 0: {  // 0x6cceb0: one of ours
+      attack(under);
+      if (aimOrder(o, picked, true)) return send(0);
+      int32_t code = 0, unitOrder = 0;
+      switch (picked) {
+        case 0x11:
+          if (JumpOK(under->getPosition(), under, jumpMode) == 0) return UpdateInterface();
+          moveTo(5, mouseObject, 2, 0);
+          o.setWayPoint(0, mouseObject->getPosition());  // 0x6c5690
+          return send(1);
+        case 0x13: moveTo(0xa, under, 0, 1); return send(1);
+        case 3: moveTo(3, under, 1, 1); return send(1);
+        case 9: moveTo(0x16, under, 1, o.fieldec); return send(0);
+        case 0x1f:
+          moveTo(3, under, 0, 0);
+          o.fieldf0 = 1;
+          return send(1);
+        case 0x15: code = 0xc; unitOrder = 1; break;
+        case 0x16: code = 0xd; unitOrder = 1; break;
+        case 2: code = 0xb; break;
+        case 1: code = 0xf; break;
+        case 0x29: case 0x2a: case 0x2b: case 0x2c: {  // 0x6cd36d: the unit's lance
+          soundSystem->playBettySample(5);  // 0x73a5d0
+          const int32_t lance = order - 0x29;
+          if (IsSelected(under->partId) == 0) SelectMech(mouseObject->partId);
+          int32_t point = picked;
+          const int32_t count = numSelected;
+          GameObject** const movers = new GameObject*[size_t(count > 0 ? count : 0) + 1]();  // 0x7602a4
+          int32_t placed = 0;
+          for (int32_t i = 0; i < numSelected; i++) {
+            FriendlyMechIcon* const button = mechBar->GetButtonFromID(selected[i]);
+            // FIX (A): docs/fixes.md (InterfaceObject::handleEvent): a place with no button or unit is left out.
+            if (button == nullptr || button->object == nullptr) continue;
+            movers[placed] = button->object;
+            if (button->field528 != 0) button->field528 = 0;  // +0x528
+            if (button->object == mouseObject) {
+              button->field528 = 1;
+              point = placed;
+            }
+            placed++;
+          }
+          for (LanceIcon* icon : mechBar->lances)  // +0x4e4
+            if (icon != nullptr && icon->group != nullptr) icon->moverCount = icon->group->numMovers;  // +0x4b4
+          setUnit(lance, placed, movers, point);  // 0x6d3070
+          delete[] movers;
+          mechBar->PlaceButtons(1);
+          order = 0;
+          field18 = 0;
+          application->fieldae0 = 0;
+          ClearMechSelection();
+          SelectLance(HomeCommander->getGroup(lance));  // 0x6d0bb0
+          parser->AddSubject(HomeCommander->getGroup(lance), 0);  // 0x6d3630
+          return UpdateInterface();
+        }
+        case 0x33: guard(); return UpdateInterface();
+        case 0x4a: return follow(under);
+        default:  // 0x6cd564: choosing the unit
+          if (event->shift != 0) {
+            if (IsSelected(partId) != 0) {
+              DeselectMech(partId);  // 0x6d09c0
+              parser->RemoveSubject(partId);  // 0x6d37b0
+              return UpdateInterface();
+            }
+            SelectMech(partId);
+            DeselectEnemy();
+            parser->AddSubject(partId, 1);
+          } else {
+            ClearMechSelection();
+            DeselectEnemy();
+            parser->ClearSubjects();
+            if (AnySelected(0) == 0) map->SetID(partId);
+            SelectMech(partId);
+            parser->AddSubject(partId, 0);
+          }
+          playSample(0x10);
+          return UpdateInterface();
+      }
+      o.init(0, code, unitOrder);  // 0x6cd0f1..0x6cd31d: straight to the unit
+      if (inNetworkGame() && !isNetworkServer()) {
+        if (code == 0xb) under->getPilot()->clearTacOrderQueue();  // 0x6a2890
+        int32_t part = under->partId;
+        if (parserHooks.sendPlayerOrder) parserHooks.sendPlayerOrder(0, &o, 0, 1, &part, 0, nullptr, 0);
+      } else {
+        static_cast<Mover*>(under)->handleTacticalOrder(o, 1, 0);  // +0x1e8
+      }
+      return UpdateInterface();
+    }
+    case 1:
+    case 6: {  // 0x6cd629: an enemy
+      if (AnySelected(0) == 0) {  // 0x6cd9d3
+        if (!seen(under)) return UpdateInterface();
+        if (selectedEnemy != nullptr) selectedEnemy->setSelected(0);
+        selectedEnemy = under;
+        under->setSelected(1);
+        map->SetID(under->partId);
+        if (order == 0x33) {
+          map->HideMe(0);
+          setDisplayType(1);
+        }
+        if (order == 0x4a) return follow(under);
+        return UpdateInterface();
+      }
+      attack(under);
+      o.fieldd8 = order == 3 ? 1 : 0;
+      if (aimOrder(o, picked, false)) return send(0);
+      switch (picked) {
+        case 0x13: moveTo(0xa, under, 1, 1); return send(1);
+        case 3: moveTo(3, under, 1, 1); return send(0);
+        case 0x1f:
+          moveTo(3, under, 0, 0);
+          o.fieldf0 = 1;
+          return send(1);
+        case 0x11: {
+          if (JumpOK(under->getPosition(), nullptr, jumpMode) == 0) return UpdateInterface();
+          if (isMoverClass(mouseObject)) {
+            o.attackKind = 1;
+            return send(0);
+          }
+          if (camera == nullptr) return UpdateInterface();
+          LocationNode node;  // ebp-0x3c
+          vector_2d screen = paneScreen(pane, event);
+          camera->inverseProject(screen, node.pos);
+          node.runFlag = 0;
+          node.nextNode = nullptr;
+          o.init(0, 4, 0);
+          o.initWayPath(&node);
+          o.fieldec = 0;
+          return send(1);
+        }
+        case 0x33:
+          if (seen(under)) guard();
+          return UpdateInterface();
+        case 0x4a: return follow(under);
+        case 0x29: case 0x2a: case 0x2b: case 0x2c: return unpick();
+        default:  // 0x6cd984
+          if (canCapture != 0) {
+            if (captureBlocked != 0) return UpdateInterface();
+            moveTo(0x15, under, 1, o.fieldec);
+            return send(0);
+          }
+          o.fieldec = 0;
+          o.fieldd8 = picked == 3 ? 1 : 0;
+          return send(1);
+      }
+    }
+    case 2: {  // 0x6cdaa8: an enemy disabled
+      if (AnySelected(0) == 0) {  // 0x6cdd0b
+        if (selectedEnemy != nullptr) selectedEnemy->setSelected(0);
+        selectedEnemy = under;
+        under->setSelected(1);
+        map->SetID(under->partId);
+        return UpdateInterface();
+      }
+      attack(under);
+      o.fieldd8 = 0;
+      if (aimOrder(o, picked, false)) return send(0);
+      switch (picked) {
+        case 0x29: case 0x2a: case 0x2b: case 0x2c:
+          order = 0;
+          field18 = 0;
+          application->fieldae0 = 0;
+          [[fallthrough]];
+        default:  // 0x6cdb24
+          moveTo(3, under, picked == 3 ? 1 : 0, 1);
+          return send(0);
+        case 0x1f:
+          moveTo(3, under, 0, 0);
+          o.fieldf0 = 1;
+          return send(0);
+        case 0x11:
+          if (JumpOK(under->getPosition(), nullptr, jumpMode) != 0) o.attackKind = 1;
+          return send(0);
+        case 0x33:
+          if (seen(under)) guard();
+          return UpdateInterface();
+        case 0x4a: return follow(under);
+      }
+    }
+    case 3: {  // 0x6cdd65: an ally
+      if (AnySelected(0) == 0) {  // 0x6ce0ad
+        if (picked == 0x4a) return follow(under);
+        if (picked == 0x33) {
+          map->HideMe(0);
+          setDisplayType(1);
+        }
+        map->SetID(under->partId);
+        return UpdateInterface();
+      }
+      attack(under);
+      if (aimOrder(o, picked, true)) return send(0);
+      switch (picked) {
+        case 0x29: case 0x2a: case 0x2b: case 0x2c: return unpick();
+        case 0x13: moveTo(0xa, under, 0, 1); return send(1);
+        case 0x11:
+          if (JumpOK(under->getPosition(), under, jumpMode) == 0) return UpdateInterface();
+          moveTo(5, mouseObject, 2, 0);
+          o.setWayPoint(0, mouseObject->getPosition());
+          return send(1);
+        case 3: moveTo(0xa, under, 1, 0); return send(1);
+        case 0x1f:
+          moveTo(3, under, 0, 0);
+          o.fieldf0 = 1;
+          return send(1);
+        case 0x33: guard(); return UpdateInterface();
+        case 0x4a: return follow(under);
+        default: moveTo(0xa, under, 0, 1); return send(1);  // 0x6ce083
+      }
+    }
+    case 4:  // 0x6ce117: known by sensors only
+      switch (picked) {
+        case 0x29: case 0x2a: case 0x2b: case 0x2c: return unpick();
+        case 3: moveTo(3, under, 1, 0); return send(1);
+        case 0x1f:
+          moveTo(3, under, 0, 0);
+          o.fieldf0 = 1;
+          return send(1);
+        case 0x4a: return follow(under);
+        case 0x33: return UpdateInterface();
+        default: moveTo(3, under, 0, 0); return send(1);  // 0x6ce205
+      }
+    case 5: {  // 0x6ce231: a building or terrain object of ours, or destroyed
+      attack(under);
+      o.fieldd8 = 0;
+      if (aimOrder(o, picked, true)) return send(0);
+      const bool bridge = under->objectClass == 0x18 && static_cast<MiscTerrainObject*>(under)->kind == 5;  // +0x4c
+      LocationNode node;  // ebp-0x3c
+      switch (picked) {
+        case 0x1f:
+          moveTo(3, under, 0, 0);
+          o.fieldf0 = 1;
+          return send(1);
+        case 0x29: case 0x2a: case 0x2b: case 0x2c: return unpick();
+        case 3:  // 0x6ce2d2
+          if (!bridge) {
+            moveTo(3, under, 1, 0);
+            return send(1);
+          }
+          if (!groundPath(node, 1)) return send(1);
+          o.init(0, 2, 0);
+          o.initWayPath(&node);
+          o.fieldec = 0;
+          o.fieldd8 = 1;
+          return send(1);
+        case 0x13: moveTo(0xa, under, 0, 0); return send(1);
+        case 0x11:  // 0x6ce3c5
+          if (!groundPath(node, 0)) return UpdateInterface();
+          if (JumpOK(mouseWorld, nullptr, jumpMode) == 0) return UpdateInterface();
+          o.init(0, 4, 0);
+          o.initWayPath(&node);
+          o.fieldec = 0;
+          return send(1);
+        case 0xa: moveTo(0x17, under, 1, o.fieldec); return send(0);  // 0x6ce441
+        case 0x4a: return follow(under);
+        case 0x33: return UpdateInterface();
+        default:  // 0x6ce4a2
+          if (uint8_t(under->status) == 2 || uint8_t(under->status) == 1) {  // +0x30
+            moveTo(3, under, 0, 0);
+            return send(0);
+          }
+          if (bridge || under->getAlignment() == homeTeam->alignment) {  // +0x174, 0x7e4944 +0x8
+            if (!groundPath(node, picked == 3 ? 1 : 0)) return UpdateInterface();
+            o.init(0, 2, 0);
+            o.initWayPath(&node);
+            o.fieldec = 0;
+            o.fieldd8 = picked == 3 ? 1 : 0;
+            return send(0);
+          }
+          o.attackRange = -4;
+          return send(0);
+      }
+    }
+    case 7: {  // 0x6ce5f7: the ground
+      LocationNode node;  // ebp-0x3c
+      if (!groundPath(node, 0)) return UpdateInterface();
+      if ((order >= 0xb && order <= 0x10) || (order >= 0x17 && order <= 0x1e)) {  // 0x6ce675: fire at the spot
+        o.init(0, 0x11, 0);
+        o.field110 = mouseWorld;
+        o.target = nullptr;
+        o.fieldf8 = 1;
+        o.attackKind = 0;
+        o.attackRange = -4;
+        o.field108 = 1;
+        if (picked >= 0xb && picked <= 0x10) aimOrder(o, picked, true);
+        return send(1);
+      }
+      o.init(0, 2, 0);  // 0x6ce75f
+      o.initWayPath(&node);
+      o.fieldec = 0;
+      o.fieldd8 = 0;
+      switch (picked) {
+        case 0: return send(1);
+        case 3: o.fieldd8 = 1; return send(1);
+        case 0x1f: o.fieldf0 = 1; return send(1);
+        case 0x29: case 0x2a: case 0x2b: case 0x2c: return unpick();
+        case 0x11:
+          if (JumpOK(mouseWorld, nullptr, jumpMode) == 0) return UpdateInterface();
+          o.init(0, 4, 0);
+          o.initWayPath(&node);
+          o.fieldec = 0;
+          o.fieldd8 = 0;
+          return send(1);
+        case 0x13:
+          o.init(0, 0xa, 0);
+          o.initWayPath(&node);
+          o.fieldec = 0;
+          o.fieldd8 = 0;
+          return send(1);
+        case 0x4a:
+          camera->changeTarget(static_cast<void*>(nullptr), 0);
+          camera->setPosition(mouseWorld);  // 0x6afd90
+          return UpdateInterface();
+        default: return UpdateInterface();
+      }
+    }
+    default: return UpdateInterface();  // 0x6ce85d
+  }
 }
 
 // ---- iCallbk.cpp: the interface's callback and the cheats

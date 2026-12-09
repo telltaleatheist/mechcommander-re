@@ -25,6 +25,9 @@ struct InterfaceHooks {
   // FIX (A): docs/fixes.md (InterfaceHooks::called): CallStrike's (0x006d2990) arguments, as called.
   void (*strikeCalled)(int32_t strikeType, vector_3d* position, GameObject* target, int32_t commanderStrike,
                        int32_t clanStrike, float time) = nullptr;
+  // FIX (A): docs/fixes.md (InterfaceHooks::called): takes the event in handleEvent's (0x006cc4c0) place, so a
+  // caller's test stubs it as the original's side does. For the tests.
+  void (*handleEvent)(aEvent* event) = nullptr;
 };
 extern InterfaceHooks interfaceHooks;
 
@@ -304,14 +307,23 @@ class InterfaceObject {
   int32_t refitCheck(GameObject* target);
   // MCX.EXE 2.99.7.2601 @ 0x006d33c0 ?getFixedCheck@InterfaceObject@@QAEHPAVGameObject@@@Z (InterfaceObject::getFixedCheck)
   int32_t getFixedCheck(GameObject* building);
+  // MCX.EXE 2.99.7.2601 @ 0x006cc4c0 ?handleEvent@InterfaceObject@@QAEXPAVaEvent@@@Z (InterfaceObject::handleEvent)
+  void handleEvent(aEvent* event);
 
  private:
   void updateCursor(aEvent& event, vector_2d& m, vector_3d& pos);  // part of UpdateMouseState 0x006d0eb0
+  // The parts of handleEvent 0x006cc4c0 (docs/iface.md, "Keys and clicks").
+  void keyDown(aEvent* event);
+  void keyUp(aEvent* event);
+  void leftDown(aEvent* event);
+  void mouseMove(aEvent* event);
+  void leftUp(aEvent* event);
+  void dragRelease(aEvent* event);
+  void clickOrder(aEvent* event, aObject* pane, Camera* camera);
+  uint32_t key(int32_t offset) const { return keys[(offset - 0x118) / 4]; }
 
  public:
-  int32_t field00 = 0;                  // +0x00
-  int32_t field04 = 0;                  // +0x04
-  int32_t field08 = 0;                  // +0x08
+  vector_3d mouseWorld{};               // +0x00 handleEvent's inverseProject into the world (0x6ce402)
   int16_t numSelected = 0;              // +0x0c the ids in selected
   int16_t field0e = 0;                  // +0x0e
   int32_t viewDirection = 0;            // +0x10 the main view's scroll (ScrollScreen)
@@ -372,6 +384,7 @@ FriendlyMechIcon* interfaceMechIcon(int32_t partId);                            
 void interfaceSetPoint(int32_t partId, int32_t on);                            // 0x6d3180
 void interfaceObjectAttacked(int32_t partId);                                  // 0x6d0ea0
 void interfaceHideTags();                                                       // 0x6d2ba0
+void interfaceHandleEvent(aEvent* event);                                       // 0x6cc4c0
 void interfaceCallStrike(int32_t strikeType, vector_3d* position, GameObject* target, int32_t commanderStrike,
                          int32_t clanStrike, float time);                       // 0x6d2990
 

@@ -17,6 +17,7 @@ struct TacticalMapHooks {
   void (*draw)(class TacticalMap* map) = nullptr;  // stands for TacticalMap::draw 0x007438d0 (vtable +0x40, MC1-210)
   void (*sound)(uint32_t sample) = nullptr;  // FIX (A): docs/fixes.md (TacticalMap): sees each sample played, for the tests
   void (*setDisplayType)(class TacticalMap* map, int32_t type) = nullptr;  // stands for TacticalMap::SetDisplayType 0x00744e10 (MC1-208)
+  void (*togglePalette)() = nullptr;  // stands for TogglePalette 0x0073ec90 (MC1-206)
 };
 extern TacticalMapHooks tacticalMapHooks;
 

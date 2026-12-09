@@ -1,4 +1,4 @@
-// The interface (docs/iface.md, MC1-190, MC1-214, MC1-215) where the original reads or writes past its data or through
+// The interface (docs/iface.md, MC1-190, MC1-214, MC1-215, MC1-216) where the original reads or writes past its data or through
 // address 0: the port's guards (FIX (A), docs/fixes.md), which the differential test keeps clear of; and a mission's
 // StartScenario and EndScenario, which it leaves out. Under the address sanitizer, a read or write past our memory
 // fails the run.
@@ -35,6 +35,8 @@
 #include "Object/warrior.h"
 #include "Camera/camera.h"
 #include "ai/move.h"
+#include "Camera/viewwin.h"
+#include "network/multplyr.h"
 
 namespace {
 
@@ -640,4 +642,209 @@ TEST(iface_strike_past_the_table) {
   team.id = 3;
   in->CallStrike(0x204, &at, nullptr, 0, 0, 1.0f);
   innerSphereTeam = saved;
+}
+
+namespace {
+// The main holder: its active pane as the test sets it (GetActivePane, SetActivePane: vtable +0x154, +0x160).
+struct Holder : aMainWindow {
+  aObject* active = nullptr;
+  aObject* GetActivePane() override { return active; }
+  void SetActivePane(aObject* pane) override { active = pane; }
+};
+
+// mainHolder, MPlayer, the scenario and the network's sendPlayerOrder for a test, put back after.
+struct HandleWorld {
+  aMainWindow* savedHolder = mainHolder;
+  void* savedNet = events.MPlayer;
+  Scenario* savedScenario = events.scenario;
+  ParserHooks savedParser = parserHooks;
+  Holder holder;
+  MultiPlayer net;
+  alignas(16) unsigned char scenario[16] = {};
+  HandleWorld() { mainHolder = &holder; }
+  void networked() { events.MPlayer = &net; }
+  void inMission() { events.scenario = reinterpret_cast<Scenario*>(scenario); }
+  ~HandleWorld() {
+    mainHolder = savedHolder;
+    events.MPlayer = savedNet;
+    events.scenario = savedScenario;
+    parserHooks = savedParser;
+  }
+};
+
+int32_t sentParts[2] = {};
+QueuedTacOrder jumpQueue[16];
+alignas(MechWarrior) unsigned char jumpPilotStore[sizeof(MechWarrior)];
+}  // namespace
+
+// handleEvent (0x6cc4c0) with no pane, in a network game as a client: a jump press makes its point with no camera
+// (zeroed: the original's is its stack's), a chosen part with no button sends part 0 (the original reads its unit
+// through address 0); the drag that follows grabs no pane (the original writes its box through address 0). FIX (A),
+// docs/fixes.md: InterfaceObject::handleEvent.
+TEST(iface_handle_event_no_pane) {
+  World w;
+  OneTileMap map;
+  HandleWorld h;
+  InterfaceObject* in = w.iface();
+  auto* pilot = ::new (jumpPilotStore) MechWarrior;
+  pilot->queuedOrders = jumpQueue;
+  pilot->fieldd80[0] = 0;
+  Unit* unit = w.unit(0);
+  unit->pilot = pilot;
+  EXPECT(in->AddMech(0x200, 0, 1, 1) == 0);
+  in->selected[0] = 0x200;
+  in->selected[1] = 0x2f0;
+  in->numSelected = 2;
+  in->jumpMode = 1;
+  in->jumpCursor = 0;
+  h.networked();
+  h.net.isServer = 0;
+  sentParts[0] = sentParts[1] = -1;
+  parserHooks.sendPlayerOrder = [](uint32_t, TacticalOrder*, int32_t, int32_t n, int32_t* parts, int32_t,
+                                   MoverGroup**, int32_t) {
+    if (n == 2) sentParts[0] = parts[0], sentParts[1] = parts[1];
+  };
+  aEvent press{};
+  press.type = 1;
+  press.x = 10, press.y = 20;
+  in->handleEvent(&press);
+  EXPECT(sentParts[0] == 0x200 && sentParts[1] == 0);
+  EXPECT(pilot->fieldd80[0] == 1 && pilot->fieldd7c == 1);
+  EXPECT(jumpQueue[0].firstWayPoint.x == 0 && jumpQueue[0].firstWayPoint.y == 0 && jumpQueue[0].firstWayPoint.z == 0);
+  in->jumpMode = 0;
+  in->handleEvent(&press);
+  EXPECT(in->field104 == 1);
+  aEvent move{};
+  move.type = 7;
+  move.left = 1;
+  move.x = 300, move.y = 300;
+  in->handleEvent(&move);
+  EXPECT(dragTarget == nullptr && application->fieldae0 == 1);
+  unit->pilot = nullptr;
+  pilot->~MechWarrior();
+}
+
+// A drag in a pane with no box (a plain window: the original writes its +0x4c0..+0x4cc past a smaller object), let
+// go with a place on the bar holding no button (the original reads its +0x4ac through address 0): nothing chosen.
+// Then a drag on a unit's button: its box in the button's own +0x4c0 words (changed[0..3]), as the original's,
+// cleared when let go. FIX (A), docs/fixes.md: InterfaceObject::handleEvent.
+TEST(iface_handle_event_drag_boxes) {
+  World w;
+  HandleWorld h;
+  InterfaceObject* in = w.iface();
+  in->parser = new Parser;
+  w.unit(0);
+  EXPECT(in->AddMech(0x200, 0, 1, 1) == 0);
+  auto* pane = new aObject;
+  pane->init(0, 0, 200, 100, nullptr);
+  h.holder.active = pane;
+  in->field104 = 1;
+  aEvent move{};
+  move.type = 7;
+  move.object = pane;
+  move.left = 1;
+  move.x = 150, move.y = 90;
+  in->handleEvent(&move);
+  EXPECT(dragTarget == pane);
+  in->field104 = 1;
+  const int16_t saved = in->mechBar->numButtons;
+  in->mechBar->numButtons = 2;
+  aEvent up{};
+  up.type = 4;
+  up.object = pane;
+  in->handleEvent(&up);
+  in->mechBar->numButtons = saved;
+  EXPECT(dragTarget == nullptr && in->numSelected == 0);
+  FriendlyMechIcon* button = in->mechBar->GetButtonFromIndex(0);
+  h.holder.active = button;
+  in->field104 = 1;
+  in->fieldfc = 2.0f, in->field100 = 3.0f;
+  move.object = button;
+  move.x = button->globalX() + 5, move.y = button->globalY() + 6;
+  in->handleEvent(&move);
+  float box[4];
+  std::memcpy(box, button->changed, sizeof box);
+  EXPECT(dragTarget == button && box[0] == 2.0f && box[1] == 3.0f && box[2] == 5.0f && box[3] == 6.0f);
+  in->field104 = 1;
+  up.object = button;
+  in->handleEvent(&up);
+  EXPECT(dragTarget == nullptr && button->changed[0] == 0 && button->changed[2] == 0);
+  delete in->parser;
+  in->parser = nullptr;
+  pane->destroy();
+  delete pane;
+}
+
+// The un-lance key over a chosen part with no button (the original reads its unit through address 0), and the
+// network chat key with a map that has no chat window (the original reads its +0x4ac through address 0); then a
+// click's lance order (0x29) with a chosen part that has no button: left out of the lance (the original passes the
+// heap's bytes to setGroup). FIX (A), docs/fixes.md: InterfaceObject::handleEvent.
+TEST(iface_handle_event_keys_and_lance) {
+  World w;
+  HandleWorld h;
+  InterfaceObject* in = w.iface();
+  in->parser = new Parser;
+  Unit* unit = w.unit(0);
+  EXPECT(in->AddMech(0x200, 0, 1, 1) == 0);
+  EXPECT(in->mechBar->InitLances() == 0);
+  h.inMission();
+  in->selected[0] = 0x2f0;
+  in->selected[1] = 0x200;
+  in->numSelected = 2;
+  in->keys[(0x1cc - 0x118) / 4] = 0x16;
+  in->keys[(0x248 - 0x118) / 4] = 0x17;
+  aEvent key{};
+  key.type = 9;
+  key.scanCode = 0x16;
+  in->handleEvent(&key);
+  EXPECT(in->mechBar->GetButtonFromID(0x200)->lance == 5);
+  TacticalMap* map = ::new (mapStorage) TacticalMap;
+  Terrain::terrainTacticalMap = map;
+  map->chatWindow = nullptr;
+  h.networked();
+  key.scanCode = 0x17;
+  in->handleEvent(&key);
+  EXPECT(events.FirstReturn == 0 && in->field24c == 0);
+  events.MPlayer = nullptr;
+  Terrain::terrainTacticalMap = nullptr;
+  map->~TacticalMap();
+  in->selected[0] = 0x2f0;
+  in->selected[1] = 0x200;
+  in->numSelected = 2;
+  in->field104 = 1;
+  in->order = 0x29;
+  in->mouseClass = 0;
+  in->mouseObject = unit;
+  const int32_t savedUse = useSound;
+  useSound = 0;
+  aEvent up{};
+  up.type = 4;
+  in->handleEvent(&up);
+  useSound = savedUse;
+  EXPECT(w.groups[0].numMovers == 1 && w.groups[0].movers[0] == unit && w.groups[0].point == unit);
+  EXPECT(in->order == 0 && in->numSelectedLances == 1);
+  w.groups[0].disband();
+  delete in->parser;
+  in->parser = nullptr;
+}
+
+// A click in classes 0 to 6 with no object under the mouse: no order, the interface updated (the original reads the
+// object through address 0). FIX (A), docs/fixes.md: InterfaceObject::handleEvent.
+TEST(iface_handle_event_click_on_nothing) {
+  World w;
+  HandleWorld h;
+  InterfaceObject* in = w.iface();
+  in->parser = new Parser;
+  aEvent up{};
+  up.type = 4;
+  for (int32_t cls = 0; cls <= 6; cls++) {
+    in->field104 = 1;
+    in->order = 0x10;
+    in->mouseClass = cls;
+    in->mouseObject = nullptr;
+    in->handleEvent(&up);
+    EXPECT(in->order == 0x10 && orders == 0);
+  }
+  delete in->parser;
+  in->parser = nullptr;
 }

@@ -1,4 +1,4 @@
-# The in-mission interface (MC1-190 part 1, MC1-214 part 2, MC1-215 part 3; MC1-216 after)
+# The in-mission interface (MC1-190 part 1, MC1-214 part 2, MC1-215 part 3, MC1-216 part 4)
 
 `InterfaceObject` (`src/iface/iface.h`, Iface.cpp in the original) is the mission's interface: the control bar of
 unit buttons and lance icons, the floating tags, the key table, the order picked and the selection. It has no vtable
@@ -159,12 +159,55 @@ counts 0..0x1f around the circle (6 on the tactical map or with none chosen; the
 or Inner Sphere's) to an artillery kind; kinds 0, 1, 4 and 5 need the spot in the team's sight (else sample 0x33).
 A network client sends it to the server (`sendPlayerArtillery`); else `CallArtillery`.
 
+## Ported in part 4 (MC1-216)
+
+- `InterfaceObject::handleEvent` `0x6cc4c0`: the mission's keys and clicks. Its callers (mcx.asm) are the event
+  loop's game events, the camera window, the text boxes, the bar (`aMechBar::handleEvent`) and `SelBoxEvent`; they
+  reach it through `interfaceHandleEvent`, which does nothing with no interface (FIX (A), `docs/fixes.md`).
+- What stood for it is retired: `eventHooks.interfaceEvent` is gone. `interfaceHooks.handleEvent` is set by the
+  callers' differential tests only (FIX (A), `docs/fixes.md`); production never sets it, and the real function has
+  its own differential test.
+
+## Keys and clicks
+
+`handleEvent` splits by the event's type: 9 key down, 8 key up, 1 left button down, 4 left button up, 7 mouse move,
+6 clears the selection, 0x1402 removes a unit (`RemoveMech`), 0x1403 and 0x1404 destroy or make a part's object
+through the scenario. Any other type does nothing.
+
+**Keys.** A key's command code is its scan code (0x138 and 0x11d as their left keys), with shift at bit 16, ctrl at
+20 and alt at 24; the key table (+0x118, from iface.fit) maps each command to a code. Key down works only in a
+mission (a scenario): the jump keys (and ctrl) set jump mode and mark the chosen movers (+0x89c); the view and map
+direction keys; the map display keys (`SetDisplayType` 0..3, the map's messages 0x1a and 0x1b); zoom in and out
+(camera scale 100 or 1, not while paused, asked, in a network game or with only45Pixel, then the map's zoom
+button); in a network game the chat key gives the map's chat line the keyboard; the order keys pick an order
+(+0xa0) and some send one at once (0xb, 0xc and 0xd); the attack keys need an armed unit chosen; the un-lance
+key takes the chosen units out of their lances; the lance keys choose a lance (with shift, add it); the artillery
+keys arm one of the map's four artillery buttons; the palette key; BunnyStrikesOn's strike key; and a mine layer's
+key picks order 0x1f. Key up ends jump mode, resets the scroll, toggles the map, releases artillery, picks the
+lance orders 0x29..0x2c and chooses every visible unit.
+
+**Clicks.** A button press on the active pane (`mainHolder`'s, vtable +0x154) keeps the point (+0xfc, +0x100). In
+jump mode it gives every chosen unit's pilot a jump to the point under the mouse at once (queued: code 2, or 4
+over a jump cursor 2), a network client also sending it. A move with the button held past the drag distance (+0xa8)
+starts a drag box in the pane: from the press point (absolute) to the mouse (relative to the pane), kept at the
+pane's +0x4c0..+0x4cc. Letting go of a drag chooses every unit whose screen point lies in the box (shift adds to the
+choice). Letting go of a click on another pane makes it the active pane. Otherwise the click is an order by what is
+under the mouse (`mouseClass`, from `UpdateMouseState`) and the order picked; with no order the click does the
+class's own thing. Class 0 (one of ours): the unit is chosen (shift adds or takes it out); the orders attack it,
+jump to it, guard or follow it, or make a lance of the choice (0x29..0x2c) led by it. Classes 1 and 6 (an enemy):
+attack it, or capture it when it can be. Class 2 (an enemy disabled): with nothing chosen it is marked and shown on
+the map; else the units move to it. Class 3 (an ally): the units follow it. Class 4 (a sensor contact): they move to
+it. Class 5 (a building or terrain object of ours, or destroyed): a destroyed one is moved to, one of ours is reached
+by a path, the others attacked. Class 7 (the ground): a move (a run with order 3), a jump and orders 0x13 and 0x1f
+to the spot under the mouse; order 0x4a lets the camera go and centers it there. Order 0x32 calls an artillery
+strike at the spot (one of the home commander's large strikes) and redraws the map's artillery buttons.
+
 ## Stood in for
 
 `tacticalMapHooks.setDisplayType` stands for
-`TacticalMap::SetDisplayType` (MC1-208); `parserHooks` for `MultiPlayer::sendPlayerOrder` and
-`sendPlayerMoverGroup` (MC1-171); `SelBoxEvent` hands its event to `eventHooks.interfaceEvent`
-(`InterfaceObject::handleEvent`, MC1-216). Unset, nothing happens.
+`TacticalMap::SetDisplayType` (MC1-208), `tacticalMapHooks.togglePalette` for `TogglePalette` (`0x73ec90`,
+MC1-206); `parserHooks` for `MultiPlayer::sendPlayerOrder` and `sendPlayerMoverGroup` (MC1-171). Unset, nothing
+happens.
 
 The other systems call the interface through `interfaceStartScenario`, `interfaceEndScenario`, `interfaceAddMech`,
 `interfaceActivateMech`, `interfaceRemoveMech`, `interfaceMechIcon`, `interfaceSetPoint` and
@@ -191,5 +234,9 @@ the differential test's original side, so the test compares them.
   Part 3 adds the cursor over scripted worlds (units, a repair bay, the three object lists, a camera window, a
   network game with its player table), `JumpOK` with queues and lances, the cheats, `CallStrike` and the tags.
   `AddSalvageIcon` is left out: its icon is never made, and both sides read through address 0.
+  Part 4 runs `handleEvent` with every event kind over a full interface: a tactical map, its artillery and palette
+  buttons, a main holder, a camera window with its drag box, and the pilots' order queues; keys from the key
+  table, presses, drags, releases and clicks in every mouse class.
 - `tests/test_iface_bounds.cpp`: the guards in `docs/fixes.md`, a mission's start and end, `setUnit`, a lance made
-  from a button, and what MCX.EXE never calls, under the address sanitizer.
+  from a button, `handleEvent` with no pane, drags in panes with and without a box, the un-lance and chat keys and a
+  lance from a click, and what MCX.EXE never calls, under the address sanitizer.

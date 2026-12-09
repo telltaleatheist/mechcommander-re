@@ -53,7 +53,6 @@ void eventPlayBetty(int32_t sample);  // SoundSystem::playBettySample 0x0073a5d0
 void RevealAll();                     // 0x0073b1f0
 
 struct EventHooks {
-  void (*interfaceEvent)(aEvent* event) = nullptr;  // stands for InterfaceObject::handleEvent 0x006cc4c0
   void (*revealAll)() = ::RevealAll;  // stands for RevealAll 0x0073b1f0
   void (*playBettySample)(int32_t sample) = eventPlayBetty;  // stands for SoundSystem::playBettySample 0x0073a5d0
   bool (*isTacticalMapObject)(aObject* object) = nullptr;  // inline in 0x00614910 (aSystem::grab)

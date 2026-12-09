@@ -657,7 +657,7 @@ void viewWindow::handleEvent(aEvent* event) {
       break;
   }
   if (inMainHolder != 0 && events.theInterface != nullptr && type != 9 && type != 8) {
-    if (eventHooks.interfaceEvent) eventHooks.interfaceEvent(event);
+    interfaceHandleEvent(event);  // 0x6cc4c0
     aObject::handleEvent(event);
     return;
   }

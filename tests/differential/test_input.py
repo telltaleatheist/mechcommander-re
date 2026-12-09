@@ -23,6 +23,7 @@ touches are compared.
 - SaveMouseBackBuffer and EraseMouseInBuffer with cursors.pak's shapes, anywhere on screens of several sizes (the
   edges, off the screen).
 """
+import atexit
 import ctypes
 import random
 import struct
@@ -132,6 +133,7 @@ class Input:
         for name, (args, res) in SIGNATURES.items():
             fn = getattr(self.p, name)
             fn.argtypes, fn.restype = args, res
+        atexit.register(self.p.probe_input_unhook)
         self.calls, self.events = [], []
         self.key_state = {}   # GetKeyState: vk -> down
         self.down, self.pressed = {}, {}  # GetAsyncKeyState's model

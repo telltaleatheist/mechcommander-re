@@ -37,6 +37,10 @@
 #include "Terrain/terrain.h"
 #include "ai/move.h"
 #include "network/multplyr.h"
+#include "Camera/viewwin.h"
+#include "sprite/mactor.h"
+#include "Terrain/terrmap.h"
+#include "Object/objstandin.h"
 
 #if defined(_WIN32)
 #define PROBE extern "C" __declspec(dllexport)
@@ -117,7 +121,7 @@ struct IfUnit : Scripted<BattleMech> {
     std::memcpy(w, &order.wayPoints[0], 12);
     note({0x1e8, partId, order.code, order.target != nullptr ? order.target->partId : -1, order.attackKind,
           order.attackRange, order.field108, int32_t(order.fieldd8), order.fieldec, order.field124, w[0], w[1], w[2],
-          priority, pack});
+          priority, pack, order.field104, order.fieldf8, order.fieldf0});
     order.destroy();
     return 0;
   }
@@ -300,7 +304,9 @@ PROBE int32_t probe_if_fields(int32_t* out) {
   const InterfaceObject& f = *ifo;
   int32_t n = 0;
   auto put = [&](int32_t v) { out[n++] = v; };
-  for (int32_t v : {f.field00, f.field04, f.field08, int32_t(f.numSelected), int32_t(f.field0e), f.viewDirection,
+  int32_t world[3];
+  std::memcpy(world, &f.mouseWorld, sizeof(world));
+  for (int32_t v : {world[0], world[1], world[2], int32_t(f.numSelected), int32_t(f.field0e), f.viewDirection,
                     f.mapDirection, f.field18, int32_t(f.shuffleFrames), f.canCapture, f.captureBlocked, f.cursorBase})
     put(v);
   put(f.parser != nullptr);
@@ -358,7 +364,7 @@ PROBE int32_t probe_if_bar(int32_t* out) {
     for (int32_t x : {icon->flash, icon->numParts, icon->shapeX, icon->shapeY, int32_t(icon->lastDraw), icon->field530,
                       icon->field534})
       v.push_back(x);
-    for (int32_t i = 0; i < 8; i++) v.push_back(icon->colors[i] | icon->changed[i] << 8 | icon->dirty[i] << 16);
+    for (int32_t i = 0; i < 8; i++) v.insert(v.end(), {int32_t(icon->colors[i]), icon->changed[i], icon->dirty[i]});
     for (aPort* port : {icon->portValue, icon->savePort, icon->picture}) v.push_back(portSum(port));
   }
   for (LanceIcon* lance : bar->lances) {
@@ -398,7 +404,8 @@ ByteFlag ifSeen[2];
 std::vector<uint8_t> ifSeenBytes[2];
 alignas(TerrainWindow) unsigned char ifTerrainWindowStore[sizeof(TerrainWindow)];
 alignas(Camera) unsigned char ifCameraStore[sizeof(Camera)];
-struct IfCamWin : aObject {
+// A camera window (handleEvent's drag box is a viewWindow's +0x4c0..+0x4cc).
+struct IfCamWin : viewWindow {
   Camera* cam = nullptr;
   Camera* GetCamera() override { return cam; }
 };
@@ -434,6 +441,8 @@ void answer(Scripted<T>* o, const int32_t* v) {
   o->app.field08 = v[13];
   o->app.upperLeftX = bitsFloat(v[14]), o->app.upperLeftY = bitsFloat(v[15]);
   o->app.lowerRightX = bitsFloat(v[16]), o->app.lowerRightY = bitsFloat(v[17]);
+  // (getScreenPos reads the owner's getPosition, a GameObject virtual: the scripted object stands in)
+  o->app.object = reinterpret_cast<ObjectStandIn*>(static_cast<GameObject*>(o));
 }
 }  // namespace
 
@@ -536,6 +545,7 @@ PROBE void probe_if_world3(const int32_t* w, const uint8_t* master) {
   if (ifWin == nullptr) ifWin = ::new (ifWinStore) IfCamWin;
   ifWin->cam = camera;
   objectQueueHooks.eventCamera = [](aObject* win) { return win->GetCamera(); };
+  if (ifBuilding == nullptr) ifBuilding = ::new (ifBuildingStore) IfBuilding;  // (listed before its answers)
   usedBlockList[0] = -1;
   objectList->head = objectList->tail = &ifEmptyNode;
   events.turn = next();
@@ -608,6 +618,154 @@ PROBE void probe_if_place(float x, float y, int32_t alignment, int32_t mechBay) 
   ifBuilding->mechBay = mechBay;
 }
 
+// MC1-216: handleEvent's world. The main holder (its active pane scripted), the tactical map (its virtuals logged,
+// IsHidden scripted), its four artillery buttons and its eight palette buttons, the last the zoom (their events and
+// draws logged), the stand-ins
+// for SetDisplayType, TogglePalette and sendPlayerOrder logged; test_iface.py's init4 makes the same on its side.
+namespace {
+int32_t paneCode(const aObject* pane);
+struct IfHolder : aMainWindow {
+  aObject* active = nullptr;
+  aObject* GetActivePane() override { return active; }
+  void SetActivePane(aObject* pane) override {
+    note({0x160, paneCode(pane)});
+    active = pane;
+  }
+};
+struct IfMap : TacticalMap {
+  int32_t hiddenAnswer = 0;
+  void HideMe(int32_t hide) override { note({0x108, hide}); }
+  int32_t IsHidden() override {
+    note({0x10c});
+    return hiddenAnswer;
+  }
+  void handleEvent(aEvent* e) override { note({0x54, e->type}); }
+};
+struct IfArt : ArtilleryButton {
+  int32_t index = 0;
+  void handleEvent(aEvent* e) override { note({0x5400 + index, e->type, e->key}); }
+  void draw() override { note({0x4000 + index}); }
+};
+struct IfPal : ToolPalButton {
+  int32_t index = 0;
+  void draw() override { note({0x7600 + index}); }
+};
+alignas(IfHolder) unsigned char ifHolderStore[sizeof(IfHolder)];
+alignas(IfMap) unsigned char ifTacStore[sizeof(IfMap)];
+alignas(IfArt) unsigned char ifArtStore[4][sizeof(IfArt)];
+alignas(IfPal) unsigned char ifPalStore[8][sizeof(IfPal)];
+IfHolder* ifHolder = nullptr;
+IfMap* ifTac = nullptr;
+alignas(16) unsigned char ifScenarioDummy[16];
+int32_t paneCode(const aObject* pane) {
+  if (pane == nullptr) return 0;
+  if (pane == ifWin) return 1;
+  if (pane == ifHolder) return 2;
+  const int32_t i = iconIndex(pane);
+  return i >= 0 ? 3 + i : -1;
+}
+}  // namespace
+
+PROBE void probe_if_world4(const int32_t* orders) {
+  if (ifHolder == nullptr) {
+    ifHolder = ::new (ifHolderStore) IfHolder;
+    ifTac = ::new (ifTacStore) IfMap;
+    for (int32_t i = 0; i < 4; i++) {
+      auto* art = ::new (ifArtStore[i]) IfArt;
+      art->index = i;
+      ifTac->artilleryButtons[i] = art;
+    }
+    for (int32_t i = 0; i < 8; i++) {
+      auto* pal = ::new (ifPalStore[i]) IfPal;
+      pal->index = i;
+      ifTac->palButtons[i] = pal;
+    }
+  }
+  mainHolder = ifHolder;
+  for (MechWarrior* pilot : ifPilots)
+    if (pilot != nullptr) pilot->field464 = 1;  // (no executeTacOrderQueue: the pilots' own story)
+  ifTac->field7c4 = 0;
+  ifTac->shown = nullptr;
+  ifTac->chatWindow = nullptr;
+  for (ArtilleryButton* art : ifTac->artilleryButtons) art->armed = 0;
+  for (int32_t i = 0; i < 8; i++) {
+    auto* pal = static_cast<ToolPalButton*>(ifTac->palButtons[i]);
+    pal->disabled = pal->pushed = 0;
+    pal->order = orders[i];
+  }
+  ifo->tacMap = ifTac;
+  tacticalMapHooks.setDisplayType = [](TacticalMap*, int32_t type) { note({0x744e10, type}); };
+  tacticalMapHooks.togglePalette = [] { note({0x73ec90}); };
+  parserHooks.sendPlayerOrder = [](uint32_t from, TacticalOrder* order, int32_t sort, int32_t numParts, int32_t* parts,
+                                   int32_t numGroups, MoverGroup**, int32_t flag) {
+    note({0x607220, int32_t(from), sort, numParts});
+    for (int32_t i = 0; i < numParts; i++) note({parts[i]});
+    int32_t w[3];
+    std::memcpy(w, &order->wayPoints[0], 12);
+    note({numGroups, flag, order->code, order->unitOrder, int32_t(order->fieldd8), order->fieldec, order->fieldf0,
+          order->field1c, w[0], w[1], w[2], int32_t(order->id), order->fieldf8, order->attackKind, order->attackRange,
+          order->field104, order->field108, partOfObject(order->target)});
+  };
+}
+
+// handleEvent's state (test_iface.py's 'hstate'): a's bits jumpMode, jumpCursor + 1 (2 bits), +0x104, the drag
+// target (the window), IsHidden's answer, BunnyStrikesOn, gamePaused, gameAsked, only45Pixel, the results screen,
+// the map, the network game, eye, the scenario, the active pane (2 bits: the window, none, button 0), the grabbed
+// object (the window or none); b, c +0xfc and
+// +0x100 (a float's bits); d the application's +0xae0 (bit 0) and cursor (bits 1..5), the camera's scale (bits 8..9:
+// 1, 100, 50, 2), +0xb0 (bit 10) and the interface's +0x24c (bit 11).
+void setHandleState(int32_t a, int32_t b, int32_t c, int32_t d) {
+  ifo->jumpMode = a & 1;
+  ifo->jumpCursor = ((a >> 1) & 3) - 1;
+  ifo->field104 = (a >> 3) & 1;
+  dragTarget = (a >> 4) & 1 ? ifWin : nullptr;
+  ifTac->hiddenAnswer = (a >> 5) & 1;
+  events.BunnyStrikesOn = (a >> 6) & 1;
+  events.gamePaused = (a >> 7) & 1;
+  events.gameAsked = (a >> 8) & 1;
+  only45Pixel = (a >> 9) & 1;
+  events.EventsToMissionResultsScreen = (a >> 10) & 1;
+  Terrain::terrainTacticalMap = (a >> 11) & 1 ? ifTac : nullptr;
+  events.MPlayer = (a >> 12) & 1 ? ifNetwork : nullptr;
+  eye = (a >> 13) & 1 ? ifWin->cam : nullptr;
+  events.scenario = (a >> 14) & 1 ? reinterpret_cast<Scenario*>(ifScenarioDummy) : nullptr;
+  const int32_t active = (a >> 15) & 3;
+  ifHolder->active = active == 0 ? static_cast<aObject*>(ifWin) : active == 2 ? ifo->mechBar->GetButtonFromIndex(0) : nullptr;
+  ifo->fieldfc = bitsFloat(b);
+  ifo->field100 = bitsFloat(c);
+  application->fieldae0 = d & 1;
+  application->cursor = (d >> 1) & 0x1f;
+  application->grabbedObjectValue = (a >> 17) & 1 ? ifWin : nullptr;
+  static const int32_t scales[4] = {1, 100, 50, 2};
+  ifWin->cam->cameraScale = scales[(d >> 8) & 3];
+  ifWin->cam->fieldB0 = (d >> 10) & 1;
+  ifo->field24c = (d >> 11) & 1;
+}
+
+// One handleEvent (test_iface.py's 'handleEvent'): a's low word the type, then alt, ctrl, shift, left (bits 16..19)
+// and the event's object (bits 20..21: none, the window, the window under the main holder, button 0); b the scan code,
+// x and wParam; c y; d the interface's order (low byte), mouseClass (bits 8..10) and mouseObject (an object's code,
+// from bit 16).
+void runHandleEvent(int32_t a, int32_t b, int32_t c, int32_t d) {
+  aEvent e{};
+  e.type = a & 0xffff;
+  e.alt = uint8_t((a >> 16) & 1);
+  e.ctrl = uint8_t((a >> 17) & 1);
+  e.shift = uint8_t((a >> 18) & 1);
+  e.left = uint8_t((a >> 19) & 1);
+  const int32_t sel = (a >> 20) & 3;
+  e.object = sel == 0 ? nullptr : sel == 3 ? static_cast<aObject*>(ifo->mechBar->GetButtonFromIndex(0)) : ifWin;
+  ifWin->parent = sel == 2 ? ifHolder : nullptr;
+  e.scanCode = int16_t(b);
+  e.x = b;
+  e.y = c;
+  e.wParam = uint32_t(b);
+  ifo->order = d & 0xff;
+  ifo->mouseClass = (d >> 8) & 7;
+  ifo->mouseObject = objectOf(d >> 16);
+  ifo->handleEvent(&e);
+}
+
 // MPlayer, the world's or none (only the mouse and the strikes run in a network game).
 PROBE void probe_if_net(int32_t on) { events.MPlayer = on != 0 ? ifNetwork : nullptr; }
 
@@ -656,6 +814,42 @@ PROBE int32_t probe_if_state3(int32_t* out) {
   }
   if (auto* icon = static_cast<aSalvageIcon*>(ifo->salvageIcon))
     for (aSalvageIcon::Node* n = icon->list; n != nullptr; n = n->next) v.push_back(partOfObject(n->object));
+  // MC1-216: what handleEvent leaves.
+  if (ifTac != nullptr) {
+    v.push_back(paneCode(dragTarget));
+    for (float x : {ifWin->boxFrom.x, ifWin->boxFrom.y, ifWin->boxTo.x, ifWin->boxTo.y}) v.push_back(bits(x));
+    v.push_back(int32_t(shell.scrollWait));
+    v.push_back(Terrain::forceRedraw);
+    v.push_back(events.FirstReturn);
+    v.push_back(application->fieldae0);
+    v.push_back(paneCode(ifHolder->active));
+    v.push_back(paneCode(application->grabbedObject()));
+    Camera* const cam = ifWin->cam;
+    for (int32_t x : {cam->cameraScale, cam->fieldB0, bits(cam->position.x), bits(cam->position.y), bits(cam->position.z)})
+      v.push_back(x);
+    v.push_back(partOfObject(ifTac->shown));
+    for (MoverGroup& g : ifGroups) {
+      v.push_back(g.numMovers);
+      for (int32_t m = 0; m < 4; m++) v.push_back(partOfObject(g.movers[m]));
+      v.push_back(partOfObject(g.point));
+    }
+    for (IfUnit* u : ifUnits) v.push_back(u->group != nullptr ? u->group->id : -1);
+    for (ArtilleryButton* art : ifTac->artilleryButtons) v.push_back(art->armed);
+    for (aObject* b : ifTac->palButtons) {
+      v.push_back(static_cast<ToolPalButton*>(b)->disabled);
+      v.push_back(static_cast<ToolPalButton*>(b)->pushed);
+    }
+    for (int32_t k = 0; k < kUnits; k++) {
+      MechWarrior* const pilot = ifPilots[k];
+      if (ifUnits[k] == nullptr) continue;
+      v.push_back(int32_t(pilot->fieldd80[0]));
+      v.push_back(pilot->fieldd7c);
+      v.push_back(int32_t(pilot->fieldd88));
+      int32_t q[16 * 6] = {};
+      if (pilot->queuedOrders != nullptr) std::memcpy(q, pilot->queuedOrders, sizeof q);
+      v.insert(v.end(), q, q + 16 * 6);
+    }
+  }
   std::memcpy(out, v.data(), v.size() * 4);
   return int32_t(v.size());
 }
@@ -824,6 +1018,8 @@ PROBE int32_t probe_if_op(int32_t op, int32_t a, int32_t b, int32_t c, int32_t d
     case 69:  // lance a's +0x4cc (setUnit's)
       if (bar->lances[a] != nullptr) bar->lances[a]->field4cc = b;
       return 0;
+    case 70: setHandleState(a, b, c, d); return 0;
+    case 71: runHandleEvent(a, b, c, d); return 0;
     default: return -99;
   }
 }

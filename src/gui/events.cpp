@@ -209,7 +209,7 @@ void handleEvent(aEvent* e) {
   const int32_t type = e->type;
   if (type == EVENT_TIMER || (type >= 0x1400 && type <= 0x2400)) {
     if (!events.scenario || events.turn < 1) return;
-    if (eventHooks.interfaceEvent) eventHooks.interfaceEvent(e);
+    interfaceHandleEvent(e);  // 0x6cc4c0
     return;
   }
   aObject* target;
@@ -318,8 +318,8 @@ void handleEvent(aEvent* e) {
     target = events.screenWindow->findObject(e->x, e->y);
   }
   if ((e->type == EVENT_KEY_UP || e->type == EVENT_KEY_DOWN) && !application->textObject() && events.theInterface &&
-      events.EventsToMissionResultsScreen == 0 && events.scenario && events.turn > 0 && eventHooks.interfaceEvent)
-    eventHooks.interfaceEvent(e);
+      events.EventsToMissionResultsScreen == 0 && events.scenario && events.turn > 0)
+    interfaceHandleEvent(e);  // 0x6cc4c0
   if (!application->grabbedObject() && application->modalObject()) {
     aObject* o = target;
     while (o && o != application->modalObject()) o = o->parent;

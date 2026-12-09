@@ -34,6 +34,7 @@ reads the parent's place), a title past 127 characters (the original's runs over
 0xd (close) to anything but a whole widget (it destroys the part while its owner still holds it), a message to an
 object already deleted, and the swoopy button's camera (no window here has one). docs/fixes.md.
 """
+import atexit
 import ctypes
 import random
 import struct
@@ -254,6 +255,7 @@ class Widgets(Heaps):
         o.u32(SCREEN_WINDOW, screen)
         p.probe_wg_setup(self.gui[1], self.sys[1], port_pak, fonts[0], len(fonts[0]), fonts[1], len(fonts[1]), W, H,
                          0x55)
+        atexit.register(p.probe_wg_unhook)
         self.objs = [screen]
         self.made = []      # the original's objects made (0: let go)
         self.walk()

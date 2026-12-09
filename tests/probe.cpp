@@ -1621,7 +1621,7 @@ void inputHooks() {
     if (address == 0x6c8a20) call(CALL_DEADEYE, 0);
   };
   eventHooks.revealAll = [] { call(CALL_REVEAL, 0); };
-  eventHooks.interfaceEvent = [](aEvent* e) {
+  interfaceHooks.handleEvent = [](aEvent* e) {
     call(CALL_INTERFACE, 0);
     logEvent(e);
   };
@@ -1704,6 +1704,9 @@ void stateIO(int32_t* s, bool set) {
 // The globals in (set 1) or out (set 0): INPUT_STATE values, then the scenario's four, the mission's two (its results
 // screen by id), the 128 cheat characters, and the aSystem's grabbed, text, current and modal objects, cursor,
 // cursorType, +0xae0, mouseFrame, the scroll box's four.
+// The interface's test seam let go (InterfaceHooks::handleEvent), at the test's end.
+PROBE void probe_input_unhook() { interfaceHooks.handleEvent = nullptr; }
+
 PROBE void probe_input_state(int32_t set, int32_t* s, int32_t* scenario, int32_t* mission, uint8_t* cheatKey,
                              int32_t* app) {
   inputHooks();
@@ -4441,6 +4444,9 @@ PROBE void probe_wg_setup(UserHeap* gui, UserHeap* sys, PacketFile* art, const u
   wgMade.clear();
 }
 
+// The interface's test seam let go (InterfaceHooks::handleEvent), at the test's end.
+PROBE void probe_wg_unhook() { interfaceHooks.handleEvent = nullptr; }
+
 PROBE void probe_wg_tick(uint32_t tick) { wgTick = tick; }
 
 // MC1-65's: the other 24 fonts (FONT_FILES' order after blkfnt.fnt and white.fnt) with the globals (GuiFonts' 27
@@ -4487,7 +4493,7 @@ PROBE void probe_wg_more_setup(const uint8_t* const* datas, const int32_t* sizes
   };
   chatHooks.playerColorIndex = [](uint32_t id) { return int32_t(id % 6); };
   chatHooks.smutiProcess = wgSmuti;
-  eventHooks.interfaceEvent = [](aEvent* e) { wgLog.insert(wgLog.end(), {4, e->type}); };
+  interfaceHooks.handleEvent = [](aEvent* e) { wgLog.insert(wgLog.end(), {4, e->type}); };
   floatHelpHooks.miscTerrainScreenPos = [](GameObject* o, vector_2d& at) {
     at = static_cast<WgThing*>(o)->pos;
     return true;

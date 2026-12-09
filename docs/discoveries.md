@@ -1765,3 +1765,15 @@ of the third kind and no commander (-1) crashes the original.
 - The move cursor's arrow points from the middle of your chosen units toward the mouse, in 32 directions.
 - An unused cheat, "Test3", is left in the game: it would swap every weapon of each unit on the bar for one kind
   (with 333 shots of its ammo for units that carry ammo, an ammo-free weapon for the others). Nothing calls it.
+
+## Keys and clicks (MC1-216)
+
+- Dragging a box on the map chooses every unit of yours whose middle on the screen is inside it; holding shift adds
+  them to the units already chosen.
+- In jump mode the jump is given the moment the mouse button goes down, not when it comes back up, and it goes
+  into each chosen unit's order queue.
+- The zoom keys play their sound and flip the map's zoom button even when the zoom itself doesn't change: while
+  paused, in a network game, or with the game's only45Pixel setting on.
+- Clicking a disabled enemy with none of your units chosen marks it and shows it on the tactical map; with units
+  chosen, they move to it.
+- Clicking one of your units with a lance order makes a lance of all your chosen units, led by the one clicked.

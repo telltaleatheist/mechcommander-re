@@ -1,4 +1,4 @@
-"""The interface against the original x86 (docs/iface.md, MC1-190, MC1-214 and MC1-215): InterfaceObject's constructor, init
+"""The interface against the original x86 (docs/iface.md, MC1-190, MC1-214, MC1-215 and MC1-216): InterfaceObject's constructor, init
 (iface.fit, the bar, the floating tags, the key table) and destroy; AddMech, ActivateMech, RemoveMech,
 GetMechIconFromID and UpdateInterface; the control bar (AddButton through AddMech, both RemoveButtons,
 GetButtonFromIndex and GetButtonFromID, PlaceButtons and DancingButtons frame by frame, resize, display, cleanUp,
@@ -10,7 +10,9 @@ the parser (AddSubject and RemoveSubject both ways, IsSubject, GetSubject, Clear
 not, AddObjectLoc, PatrolUp, TraverseUp); the mouse and the cursor (UpdateMouseState over a camera window and
 over the bar's buttons, setCursorOffset, refitCheck, getFixedCheck, JumpOK with order queues and lances), the cheats
 (HealAll, DeadEye, Test3), CallStrike (sendPlayerArtillery's and GetPlayerNumber's calls logged), HideTags and
-WhackTags.
+WhackTags; and handleEvent with every event kind (key down and up, button down and up, mouse move, 6, 0x1402,
+0x1403, 0x1404 and kinds it passes over): the keys of the key table with and without their modifiers, the drag box
+grabbed, stretched and let go over the units' screen points, and a click in every mouse class with the orders.
 
     .venv/bin/python tests/differential/test_iface.py [rounds] [seed]
 
@@ -25,6 +27,14 @@ pixels. Part 3's steps run over a world of the units' answers, a repair bay, the
 object list's own lists, a map, a camera window and, some rounds, a network game with its player table; after each,
 the application's cursor, the object under the mouse, the selected building, the first tag (colors, object, text),
 every tag's showing, and the units' armor, body, inventory, ammo and pilot skills. Both sides read art.pak, ART.FST, the white font and a palette's fade tables.
+Part 4's steps set handleEvent's world (jump mode and cursor, the button state, the drag target, the map shown or
+not, the pause, the zoom and results flags, the network game, eye, the scenario, the active pane and grabbed object,
+the press point, the cursor, the camera's scale, the map key's +0x24c) and make one event; the main holder, the tactical map (TacticalMap's
+vtable with HideMe, IsHidden and handleEvent logged), its artillery and palette buttons, SetDisplayType, TogglePalette
+and sendPlayerOrder stand in on both sides (updateOrderPalette is the original's). After each, besides the above:
+the drag target and box, scrollWait, forceRedraw, FirstReturn, the application's +0xae0, the active pane, the grabbed
+object, the camera's scale, +0xb0 and position, the map's object, the buttons' armed, disabled and pushed, the groups
+(MoverGroup's remove and disband, Mover's setGroup: the original's), each unit's group and each pilot's order queue.
 
 The samples (0x73a6f0) are compared with the dance's start and end on the port's side; the parser's and the
 buttons' samples are not (the port's SoundSystem plays them, off here).
@@ -35,7 +45,14 @@ StartScenario and EndScenario (the tactical map's SetID is another story's), set
 camera (event 6, order 0x4a), LanceIcon's handleEvent, enter and leave, AddSalvageIcon (its icon is never made),
 the tags' pixels (the heap's first bytes differ), the jump order over a button (no camera), parts with no object chosen or put
 on the bar, orders to groups of more than one unit (they go to the pilots' queues), jumps (CalcJumpGoals reads the
-map), and what the port guards (docs/fixes.md).
+map), and what the port guards (docs/fixes.md). In handleEvent: order 0x4a (Camera::changeTarget updates the camera
+and its terrain window), the click's lance assign 0x29..0x2c (setGroup), 0x1403 and 0x1404 with a scenario (the
+part objects are Scenario's), the network chat key with no chat window, a jump click on a pane with no camera (the
+original's way point is its stack's), and the events the original reads through 0 for (no event object, the
+un-lance key over a part with no button or unit, a select click or the choose-visible key up over a part the object
+list lacks). Class 0 is always a unit (UpdateMouseState gives it to units only): an order to the building under it
+calls a unit's virtual on a building. Part 3 sometimes gives the enemy under the mouse contact and a disabled state,
+so class 2's cursor runs.
 """
 import ctypes
 import os
@@ -97,6 +114,21 @@ IS_SEEN, CLAN_SEEN, IS_TEAM, CLAN_TEAM, ALLIED_TEAM = 0x00809ef8, 0x00809f00, 0x
 VISIBLE_PER_SIDE, USED_BLOCKS, TURN, COMMANDER_TABLE = 0x00809f20, 0x00809498, 0x007f09c0, 0x007dd090
 MPLAYER, MASTER_LIST, SELECTED_BUILDING, TAC_MAP = 0x007a9e2c, 0x007dd054, 0x00808048, 0x00809ef4
 SIDE, MASTER_SIZE = 32, 0x9b * 0x84
+# MC1-216: handleEvent and its world.
+HANDLE_EVENT, SET_DISPLAY_TYPE, TOGGLE_PALETTE, SEND_PLAYER_ORDER = 0x006cc4c0, 0x00744e10, 0x0073ec90, 0x00607220
+MAIN_HOLDER, EYE, SCENARIO, DRAG_TARGET, BUNNY, PAUSED, ASKED = 0x007f0924, 0x007f0918, 0x00809404, 0x00808044, \
+    0x007ab0f8, 0x007ab160, 0x007ab164
+ONLY45, RESULTS, FIRST_RETURN, SCROLL_WAIT, FORCE_REDRAW = 0x007d870c, 0x0080878c, 0x007ab228, 0x007ab12c, 0x007a33f8
+MAP_VTABLE, HOLDER_VTABLE, AOBJ_VTABLE = 0x00784280, 0x007803e4, 0x0077add4
+PT_IN_RECT, FIND_PART = 0x0077a2ac, 0x0068e720  # (__imp__PtInRect@12, ObjectQueue::findObjectFromPart)
+GROUP_REMOVE, GROUP_DISBAND, MOVER_SET_GROUP = 0x00667770, 0x00667820, 0x006874f0
+# The key table's places handleEvent reads (+0x118 on: its key downs and ups), and those its key up reads.
+KEY_OFFSETS = [0x1e8, 0x1e8, 0x1ec, 0x1f0, 0x1f4, 0x1f8, 0x11c, 0x120, 0x128, 0x12c, 0x130, 0x134, 0x150, 0x154, 0x158, 0x15c, 0x160, 0x164, 0x16c, 0x170,
+               *range(0x174, 0x1d8, 4), 0x1e0, 0x1e8, 0x1ec, 0x1f0, 0x1f4, 0x1f8, 0x1fc, *range(0x200, 0x24c, 4)]
+KEY_UPS = {0x128, 0x12c, 0x130, 0x134, 0x1bc, 0x1c0, 0x1c4, 0x1c8, 0x1d0, 0x1d4, 0x1d8, 0x1dc, 0x1e8, 0x244}
+# The orders a click is tried with (left up's paths: tests/probe_iface.cpp's runHandleEvent).
+CLICK_ORDERS = [0, 0, 1, 2, 3, 3, 9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf, 0x10, 0x11, 0x13, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a,
+                0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x29, 0x2a, 0x2b, 0x2c, 0x32, 0x33, 0x40]
 # CallStrike's way points (tests/probe_iface.cpp's): its c argument picks one, -1 none.
 STRIKE_POINTS = [(-1500.0, 1200.0, 3.0), (100.5, -700.25, 0.0), (0.0, 0.0, 0.0), (1700.0, -1650.0, 12.0)]
 STRIKE_TYPES = [0xf8, 0xf9, 0xfa, 0x1fb, 0x1fc, 0x1fd, 0x204, 0, 0xf7, 0x200]
@@ -110,7 +142,8 @@ OPS = ['AddMech', 'ActivateMech', 'RemoveMech', 'GetMechIconFromID', 'PlaceButto
        'IsSubject', 'IsSubjectGroup', 'ClearSubjects', 'GetSubject', 'SendTacOrder', 'iconDraw', 'iconDisplay',
        'iconEnter', 'iconLeave', 'tick', 'event', 'drawBox', 'flash', 'SelectVisibleMechs', 'AddObjectLoc',
        'PatrolUp', 'TraverseUp', 'setCursorOffset', 'refitCheck', 'getFixedCheck', 'JumpOK', 'HealAll', 'DeadEye',
-       'Test3', 'HideTags', 'WhackTags', 'AddSalvageIcon', 'UpdateMouseState', 'CallStrike', 'lanceWhole']
+       'Test3', 'HideTags', 'WhackTags', 'AddSalvageIcon', 'UpdateMouseState', 'CallStrike', 'lanceWhole', 'hstate',
+       'handleEvent']
 SIGNATURES = {
     'probe_if_world': ([PI32, PI32], None), 'probe_if_make': ([], None), 'probe_if_init': ([S], I32),
     'probe_if_fields': ([PI32], I32), 'probe_if_bar': ([PI32], I32), 'probe_if_log': ([PI32], I32),
@@ -122,6 +155,7 @@ SIGNATURES = {
     'probe_if_world3': ([PI32, S], None), 'probe_if_net': ([I32], None),
     'probe_if_refit': ([I32, ctypes.c_float, I32], None),
     'probe_if_place': ([ctypes.c_float, ctypes.c_float, I32, I32], None), 'probe_if_state3': ([PI32], I32), 'probe_ag_strings': ([S], I32),
+    'probe_if_world4': ([PI32], None),
 }
 # Orders the parser's SendTacOrder is given here (no jump, so no jump goals: CalcJumpGoals is the map's).
 ORDER_CODES = [0xa, 0xc, 0xd, 0xf, 0x10, 0x12, 0x16]
@@ -172,6 +206,8 @@ class Iface(Gui):
         o.u32(gvt + 8, GROUP_GET_ID)
         o.u32(gvt + 0x24, GROUP_GET_POINT)
         o.u32(gvt + 0x34, GROUP_ORDER)  # (only for a group of none here: orders_ok)
+        o.u32(gvt + 0x14, GROUP_REMOVE)  # (the un-lance key's: MC1-216)
+        o.u32(gvt + 0x1c, GROUP_DISBAND)
         for g in range(4):
             o.u32(self.groups[g], gvt)
             o.u32(self.commander + 0xc + 4 * g, self.groups[g])
@@ -202,6 +238,7 @@ class Iface(Gui):
         o.u32(mvt + 0x194, o.code(b'\x8b\x81' + word(U_BLOCKER) + b'\x85\xc0\x74\x02\x89\xc8\xc2\x04\x00'))
         o.u32(mvt + 0x340, o.code(b'\xd9\x81' + word(U_JUMP_RANGE) + b'\xc2\x08\x00'))
         o.u32(mvt + 0xd8, DISTANCE_FROM)
+        o.u32(mvt + 0x23c, MOVER_SET_GROUP)
         part = lambda o_: s32(o_.r32(o_.ecx + 0xc))  # noqa: E731
         o.stub_import(mvt + 0xfc, lambda o_: self.log.extend([0xfc, part(o_), s32(o_.arg(0))]) or 0, 4)
         o.stub_import(mvt + 0x2f8, lambda o_: self.log.extend([0x2f8, part(o_), s32(o_.arg(0))])
@@ -265,6 +302,7 @@ class Iface(Gui):
         o.u32(GAME_PALETTE, palette)
         p.probe_if_art(port_pak, font, len(font), HAZE, fades, len(fades))
         self.init3()
+        self.init4()
 
     def cstr(self, text):
         b = text.encode('latin-1') + b'\0'
@@ -288,7 +326,8 @@ class Iface(Gui):
         target = o.r32(at + 0x11c)
         self.log.extend([0x1e8, s32(o.r32(o_.ecx + 0xc)), i32(0x18), s32(o.r32(target + 0xc)) if target else -1,
                          i32(0xfc), i32(0x100), i32(0x108), o.read(at + 0xd8, 1)[0], i32(0xec), i32(0x124),
-                         i32(0x24), i32(0x28), i32(0x2c), s32(o.r32(at + ORDER_SIZE)), s32(o.r32(at + ORDER_SIZE + 4))])
+                         i32(0x24), i32(0x28), i32(0x2c), s32(o.r32(at + ORDER_SIZE)), s32(o.r32(at + ORDER_SIZE + 4)),
+                         i32(0x104), i32(0xf8), i32(0xf0)])
         return 0
 
     def unit(self, r, k):
@@ -419,7 +458,8 @@ class Iface(Gui):
             out.append(s32(o.r32(unit + 0xc)) if unit else -1)
             out += [s32(o.r32(icon + off)) for off in (0x4b4, 0x500, 0x508, 0x50c, 0x504, 0x530, 0x534)]
             colors = o.read(icon + 0x4b8, 8)
-            out += [colors[i] | o.r32(icon + 0x4c0 + 4 * i) << 8 | o.r32(icon + 0x4e0 + 4 * i) << 16 for i in range(8)]
+            out += [x for i in range(8) for x in (colors[i], s32(o.r32(icon + 0x4c0 + 4 * i)),
+                                                  s32(o.r32(icon + 0x4e0 + 4 * i)))]
             out += [self.port_sum(o.r32(icon + off)) for off in (0x498, 0x510, 0x52c)]
         for k in range(4):
             lance = o.r32(bar + 0x4e4 + 4 * k)
@@ -617,6 +657,10 @@ class Iface(Gui):
             lance = o.r32(bar + 0x4e4 + 4 * a)
             if lance:
                 o.u32(lance + 0x4cc, u(b))
+        elif name == 'hstate':
+            self.hstate(a, b, c, d)
+        elif name == 'handleEvent':
+            self.handle_event(a, b, c, d)
         elif name == 'CallStrike':
             time = struct.unpack('<I', struct.pack('<f', (d >> 2) * 0.75))[0]
             o.call(CALL_STRIKE, ecx=f, stack_args=[u(a), self.strike_points[c & 3] if c >= 0 else 0, self.obj(b), d & 1,
@@ -759,7 +803,8 @@ class Iface(Gui):
         o.stub_import(LOADSTRINGA, load_string, 16)
         if not p.probe_ag_strings(str(exe_path()).encode()):
             fail('the port could not read the exe\'s strings')
-        o.stub_function(ORDER_PALETTE, lambda o_: 0 if o_.ecx == 0 else fail('updateOrderPalette with a map'), 0)
+        o.stub_function(ORDER_PALETTE, lambda o_: 0 if o_.ecx == 0 else fail('updateOrderPalette with a map'), 0,
+                        when=lambda o_: o_.ecx != getattr(self, 'tac', 0))  # (handleEvent's map: the real one)
 
         def artillery(o_):
             self.log.extend([SEND_ARTILLERY] + [s32(o_.arg(i)) for i in range(6)])
@@ -821,18 +866,23 @@ class Iface(Gui):
             return -1
         return 1 if addr == self.building else s32(self.o.r32(addr + 0xc))
 
-    def answers(self, r, k):
-        """Unit k's (-1: the building's) answers to MC1-215's virtuals, on both sides, at random."""
+    def answers(self, r, k, force=None):
+        """Unit k's (-1: the building's) answers to MC1-215's virtuals, on both sides, at random (force: some of the
+        first answers given)."""
         o = self.o
         f = lambda x: struct.unpack('<i', struct.pack('<f', x))[0]  # noqa: E731
         a = self.building if k < 0 else self.units[k]
         app = self.apps[UNITS if k < 0 else k]
         bx, by = r.randrange(0, 600), r.randrange(0, 440)
         box = [f(float(v)) for v in (bx, by, bx + r.randrange(0, 120), by + r.randrange(0, 90))]
+        if k >= 0 and not o.r32(a + 0x124):
+            box = [f(-9000.0)] * 2 + [f(-8990.0)] * 2  # (no pilot: its tag's name reads it through 0 on both sides)
         v = [r.choice([0, 1, 1, 2]), r.choice([0, 0, 1]), int(r.random() < 0.15), int(k < 0), int(r.random() < 0.3),
              int(r.random() < 0.8), int(r.random() < 0.2), r.choice([1, -1]), int(r.random() < 0.7),
              int(r.random() < 0.3), r.choice([0, 1, 1, 2, 3]), f(r.uniform(-50, 700)), f(r.uniform(-50, 500)),
              r.choice([0, 1, 1, 1])] + box
+        for i, x in (force or {}).items():
+            v[i] = x
         for off, x in zip((U_CONTACT, U_TAGGED, U_DESTROYED, U_BUILDING, U_CAPTUREABLE, U_AWAKE, U_CAPTURED, U_ALIGN,
                            U_REVEALED, U_BLOCKER), v):
             o.u32(a + off, u(x))
@@ -840,6 +890,7 @@ class Iface(Gui):
         o.u32(a + U_SX, u(v[11]))
         o.u32(a + U_SY, u(v[12]))
         o.u32(a + U_APP, app)
+        o.u32(app + 0x10, a)  # (getScreenPos's owner)
         o.u32(app + 8, v[13])
         o.write(app + 0x28, struct.pack('<4i', *box))
         where = [r.uniform(-1900, 1700), r.uniform(-1700, 1900), r.uniform(-20, 60)]
@@ -1035,6 +1086,7 @@ class Iface(Gui):
         for k in range(UNITS):
             self.answers(r, k)
             self.queue(r, k)
+        self.world4(r)
 
     def orig_state3(self):
         o, f = self.o, self.iface
@@ -1065,6 +1117,23 @@ class Iface(Gui):
         while node:
             out.append(self.code_of(o.r32(node)))
             node = o.r32(node + 4)
+        # MC1-216: what handleEvent leaves.
+        out.append(self.pane_code(o.r32(DRAG_TARGET)))
+        out += [s32(o.r32(self.window + 0x4c0 + 4 * i)) for i in range(4)]
+        out += [s32(o.r32(SCROLL_WAIT)), s32(o.r32(FORCE_REDRAW)), s32(o.r32(FIRST_RETURN)), s32(o.r32(self.app + 0xae0)),
+                self.pane_code(self.active), self.pane_code(o.r32(self.app + 0xaa0))]
+        out += [s32(o.r32(self.camera + off)) for off in (0xe0, 0xb0, 0xbc, 0xc0, 0xc4)]
+        out.append(self.code_of(o.r32(self.tac + 0x748)))
+        for g in self.groups:
+            out += [s32(o.r32(g + 8))] + [self.code_of(o.r32(g + 0xc + 4 * m)) for m in range(4)] + [self.code_of(o.r32(g + 0x3c))]
+        out += [self.group_id(o.r32(unit + 0x188)) for unit in self.units]
+        out += [s32(o.r32(o.r32(self.tac + 0x74c + 4 * i) + 0x500)) for i in range(4)]
+        out += [s32(o.r32(pal + off)) for pal in self.pals for off in (0x4c0, 0x4c8)]
+        for k in range(UNITS):
+            pilot = self.pilots[k]
+            out += [o.read(pilot + 0xd80, 1)[0], s32(o.r32(pilot + 0xd7c)), s32(o.r32(pilot + 0xd88))]
+            q = o.r32(pilot + 0xd84)
+            out += [s32(x) for x in struct.unpack('<96I', o.read(q, 16 * 0x18))] if q else [0] * 96
         return out
 
     def compare3(self, what):
@@ -1075,6 +1144,16 @@ class Iface(Gui):
             diffs = [f'#{k}: port {b[k]} original {a[k]}' for k in range(min(len(a), len(b))) if a[k] != b[k]]
             fail(f'{what}: part 3\'s state: {"; ".join(diffs[:8]) or f"lengths {len(b)} / {len(a)}"}')
 
+    def unlisted_mech(self):
+        """Whether a unit in the home side's mech list is missing from the object list."""
+        o = self.o
+        at = o.r32(self.mech_nodes[0 if s32(o.r32(o.r32(HOME_TEAM) + 8)) == -1 else 1] + 0xc)
+        while at:
+            if not o.call(FIND_PART, ecx=o.r32(OBJECT_LIST), stack_args=[o.r32(at + 0xc)]):
+                return True
+            at = o.r32(at + 0x10)
+        return False
+
     def aim(self, r, x, y):
         """A point in the box of one of the objects findObjectFromEvent searches (the enemies' list), or (x, y)."""
         o = self.o
@@ -1082,11 +1161,14 @@ class Iface(Gui):
         for node in (self.mech_nodes[1 if s32(o.r32(o.r32(HOME_TEAM) + 8)) == -1 else 0], self.empty_node):
             at = o.r32(node + 0xc)
             while at:
-                found.append(at)
+                if at == self.building or o.r32(at + 0x124):  # (a unit with no pilot: answers' box off the screen)
+                    found.append(at)
                 at = o.r32(at + 0x10)
+        self.aimed = 0
         if not found:
             return x, y
-        box = struct.unpack('<4f', o.read(o.r32(r.choice(found) + U_APP) + 0x28, 16))
+        self.aimed = r.choice(found)
+        box = struct.unpack('<4f', o.read(o.r32(self.aimed + U_APP) + 0x28, 16))
         return r.randint(int(box[0]), int(box[2])), r.randint(int(box[1]), int(box[3]))
 
     def near(self, r, k):
@@ -1222,6 +1304,15 @@ class Iface(Gui):
             x, y = r.randrange(-5, 650), r.randrange(-5, 490)
             if not over and r.random() < 0.8:
                 x, y = self.aim(r, x, y)
+                if self.aimed in self.units and r.random() < 0.4:
+                    k = self.units.index(self.aimed)
+                    if r.random() < 0.5:
+                        self.answers(r, k, force={0: 1, 2: 0, 6: 0})  # (in contact, not destroyed or captured)
+                        box = struct.unpack('<4f', o.read(o.r32(self.aimed + U_APP) + 0x28, 16))
+                        x, y = r.randint(int(box[0]), int(box[2])), r.randint(int(box[1]), int(box[3]))
+                        if r.random() < 0.5 and not jump:
+                            order = 0x13
+                    self.check(w, 'disable', k // 4, k % 4, int(r.random() < 0.7))
             self.check(w, 'UpdateMouseState', x, y, over, order | jump << 8)
             self.net(False)
         else:
@@ -1234,6 +1325,297 @@ class Iface(Gui):
             self.check(w, 'CallStrike', r.choice(STRIKE_TYPES), r.choice(objects), r.choice([-1, 0, 1, 2, 3]), d)
             self.net(False)
         self.compare3(w)
+        return True
+
+    # --- MC1-216: handleEvent
+    def init4(self):
+        """handleEvent's stand-ins on the original's side, as tests/probe_iface.cpp makes them: the main holder (its
+        GetActivePane and SetActivePane), the tactical map (TacticalMap's vtable with HideMe, IsHidden and handleEvent
+        logged), its four artillery buttons (handleEvent, draw), its zoom button (draw), and SetDisplayType,
+        TogglePalette and MultiPlayer::sendPlayerOrder logged."""
+        o = self.o
+
+        def stand(fn, pop):
+            addr = o.code(b'\xc3')
+            o.stub_function(addr, fn, pop)
+            return addr
+
+        def vtable(base, slots, over):
+            vt = o.alloc(4 * slots)
+            o.write(vt, o.read(base, 4 * slots))
+            for off, addr in over.items():
+                o.u32(vt + off, addr)
+            return vt
+
+        self.active = 0
+        self.tac_hidden = 0
+        self.holder = o.alloc(0x500)
+        o.call(OBJ_CTOR, ecx=self.holder)
+
+        def set_active(o_):
+            self.log.extend([0x160, self.pane_code(o_.arg(0))])
+            self.active = o_.arg(0)
+            return 0
+        o.u32(self.holder, vtable(HOLDER_VTABLE, 0x60, {0x154: stand(lambda o_: self.active, 0),
+                                                         0x160: stand(set_active, 4)}))
+        self.tac = o.alloc(0x820)
+        o.call(OBJ_CTOR, ecx=self.tac)
+
+        def hidden(o_):
+            self.log.append(0x10c)
+            return self.tac_hidden
+        o.u32(self.tac, vtable(MAP_VTABLE, 0x48, {
+            0x54: stand(lambda o_: self.log.extend([0x54, s32(o_.r32(o_.arg(0)))]) or 0, 4),
+            0x108: stand(lambda o_: self.log.extend([0x108, s32(o_.arg(0))]) or 0, 4), 0x10c: stand(hidden, 0)}))
+        self.arts = []
+        for i in range(4):
+            art = o.alloc(0x520)
+            o.u32(art, vtable(AOBJ_VTABLE, 0x48, {
+                0x40: stand(lambda o_, i=i: self.log.append(0x4000 + i) or 0, 0),
+                0x54: stand(lambda o_, i=i: self.log.extend([0x5400 + i, s32(o_.r32(o_.arg(0))),
+                                                             o_.read(o_.arg(0) + 0xe, 1)[0]]) or 0, 4)}))
+            o.u32(self.tac + 0x74c + 4 * i, art)
+            self.arts.append(art)
+        self.pals = []
+        for i in range(8):
+            pal = o.alloc(0x4e0)
+            o.u32(pal, vtable(AOBJ_VTABLE, 0x48, {0x40: stand(lambda o_, i=i: self.log.append(0x7600 + i) or 0, 0)}))
+            o.u32(self.tac + 0x760 + 4 * i, pal)
+            self.pals.append(pal)
+        self.zoom = self.pals[7]
+        o.stub_function(SET_DISPLAY_TYPE, lambda o_: self.log.extend([0x744e10, s32(o_.arg(0))]) or 0, 4)
+        o.stub_function(TOGGLE_PALETTE, lambda o_: self.log.append(0x73ec90) or 0, 0)
+
+        def send_player_order(o_):
+            order, n, parts = o_.arg(1), s32(o_.arg(3)), o_.arg(4)
+            self.log.extend([SEND_PLAYER_ORDER, s32(o_.arg(0)), s32(o_.arg(2)), n])
+            self.log.extend(s32(o_.r32(parts + 4 * i)) for i in range(n))
+            self.log.extend([s32(o_.arg(5)), s32(o_.arg(7)), s32(o_.r32(order + 0x18)), s32(o_.r32(order + 0x10)),
+                             o_.read(order + 0xd8, 1)[0], s32(o_.r32(order + 0xec)), s32(o_.r32(order + 0xf0)),
+                             s32(o_.r32(order + 0x1c)), s32(o_.r32(order + 0x24)), s32(o_.r32(order + 0x28)),
+                             s32(o_.r32(order + 0x2c)), s32(o_.r32(order)), s32(o_.r32(order + 0xf8)),
+                             s32(o_.r32(order + 0xfc)), s32(o_.r32(order + 0x100)), s32(o_.r32(order + 0x104)),
+                             s32(o_.r32(order + 0x108)), self.code_of(o_.r32(order + 0x11c))])
+            return 0
+        o.stub_function(SEND_PLAYER_ORDER, send_player_order, 0x20)
+
+        def pt_in_rect(o_):  # (Windows' PtInRect: right and bottom outside)
+            left, top, right, bottom = (s32(o_.r32(o_.arg(0) + 4 * i)) for i in range(4))
+            x, y = s32(o_.arg(1)), s32(o_.arg(2))
+            return int(left <= x < right and top <= y < bottom)
+        o.stub_import(PT_IN_RECT, pt_in_rect, 12)
+        self.scenario_dummy = o.alloc(0x10)
+        self.seen4 = dict(keys=0, clicks=0, downs=0, moves=0, drags=0, releases=0, others=0, classes=[0] * 8)
+
+    def world4(self, r):
+        """A round's handleEvent world: the holder as mainHolder, the map's buttons let go, its +0x7c4 0 (SetID only
+        notes the object), no chat window, the pilots' +0x464 set (no executeTacOrderQueue: the pilots' story)."""
+        o = self.o
+        o.u32(MAIN_HOLDER, self.holder)
+        for pilot in self.pilots:
+            o.u32(pilot + 0x464, 1)
+        for off in (0x748, 0x7bc, 0x7c4):
+            o.u32(self.tac + off, 0)
+        for art in self.arts:
+            o.u32(art + 0x500, 0)
+        orders = [r.choice([1, 2, 3, 9, 0xa, 0x11, 0x11, 0x1f, 0x17, 0x32]) for _ in range(8)]
+        for pal, order in zip(self.pals, orders):
+            for off, v in ((0x4c0, 0), (0x4c8, 0), (0x4d8, order)):
+                o.u32(pal + off, v)
+        o.u32(self.iface + 0x9c, self.tac)
+        self.p.probe_if_world4((I32 * 8)(*orders))
+
+    def pane_code(self, pane):
+        if not pane:
+            return 0
+        if pane == self.window:
+            return 1
+        if pane == self.holder:
+            return 2
+        bar = self.bar()
+        for i in range(12):
+            if bar and self.o.r32(bar + 0x4b4 + 4 * i) == pane:
+                return 3 + i
+        return -1
+
+    def hstate(self, a, b, c, d):
+        """tests/probe_iface.cpp's setHandleState, on the original's side."""
+        o, f = self.o, self.iface
+        o.u32(f + 0x284, a & 1)
+        o.u32(f + 0x288, u(((a >> 1) & 3) - 1))
+        o.u32(f + 0x104, (a >> 3) & 1)
+        o.u32(DRAG_TARGET, self.window if (a >> 4) & 1 else 0)
+        self.tac_hidden = (a >> 5) & 1
+        for at, bit in ((BUNNY, 6), (PAUSED, 7), (ASKED, 8), (ONLY45, 9), (RESULTS, 10)):
+            o.u32(at, (a >> bit) & 1)
+        o.u32(TAC_MAP, self.tac if (a >> 11) & 1 else 0)
+        o.u32(MPLAYER, self.mplayer if (a >> 12) & 1 else 0)
+        o.u32(EYE, self.camera if (a >> 13) & 1 else 0)
+        o.u32(SCENARIO, self.scenario_dummy if (a >> 14) & 1 else 0)
+        active = (a >> 15) & 3
+        self.active = self.window if active == 0 else o.call(FROM_INDEX, ecx=self.bar(), stack_args=[0]) if active == 2 else 0
+        o.u32(f + 0xfc, u(b))
+        o.u32(f + 0x100, u(c))
+        o.u32(self.app + 0xae0, d & 1)
+        o.u32(self.app + 0xb08, (d >> 1) & 0x1f)
+        o.u32(self.app + 0xaa0, self.window if (a >> 17) & 1 else 0)
+        o.u32(self.camera + 0xe0, [1, 100, 50, 2][(d >> 8) & 3])
+        o.u32(self.camera + 0xb0, (d >> 10) & 1)
+        o.u32(self.iface + 0x24c, (d >> 11) & 1)
+
+    def handle_event(self, a, b, c, d):
+        """tests/probe_iface.cpp's runHandleEvent, on the original's side."""
+        o, f = self.o, self.iface
+        ev = o.alloc(0x28)
+        o.write(ev, bytes(0x28))
+        o.u32(ev, a & 0xffff)
+        o.write(ev + 0xb, bytes([(a >> 16) & 1, (a >> 17) & 1, (a >> 18) & 1]))
+        o.write(ev + 8, bytes([(a >> 19) & 1]))
+        sel = (a >> 20) & 3
+        o.u32(ev + 4, 0 if sel == 0 else o.call(FROM_INDEX, ecx=self.bar(), stack_args=[0]) if sel == 3 else self.window)
+        o.u32(self.window + 0x474, self.holder if sel == 2 else 0)
+        o.write(ev + 0x10, struct.pack('<h', s16(b)))
+        o.u32(ev + 0x14, u(b))
+        o.u32(ev + 0x18, u(c))
+        o.u32(ev + 0x1c, u(b))
+        o.u32(f + 0xa0, d & 0xff)
+        o.u32(f + 0x10c, (d >> 8) & 7)
+        o.u32(f + 0x110, self.obj(d >> 16))
+        o.call(HANDLE_EVENT, ecx=f, stack_args=[ev])
+
+    def random_hstate(self, r, map_on=None, scenario=None, net=False):
+        f = lambda x: struct.unpack('<i', struct.pack('<f', x))[0]  # noqa: E731
+        a = (int(r.random() < 0.6) | r.randrange(4) << 1 | int(r.random() < 0.5) << 3 | int(r.random() < 0.25) << 4
+             | int(r.random() < 0.5) << 5 | int(r.random() < 0.3) << 6 | int(r.random() < 0.15) << 7
+             | int(r.random() < 0.15) << 8 | int(r.random() < 0.15) << 9 | int(r.random() < 0.1) << 10
+             | int(r.random() < 0.9 if map_on is None else map_on) << 11 | int(net) << 12
+             | int(r.random() < 0.85) << 13 | int(r.random() < 0.9 if scenario is None else scenario) << 14
+             | r.choice([0, 0, 0, 0, 1, 2]) << 15 | int(r.random() < 0.1) << 17)
+        b, c = f(float(r.randrange(-5, 650))), f(float(r.randrange(-5, 490)))
+        d = (int(r.random() < 0.3) | r.choice([0, 0, 0xd, 3]) << 1 | r.randrange(4) << 8 | int(r.random() < 0.5) << 10
+             | int(r.random() < 0.5) << 11)
+        return a, b, c, d
+
+    def key_code(self, r):
+        """A scan code, its modifiers and the key table's place (+0x118 on, or 0): one handleEvent reads mostly."""
+        o = self.o
+        if r.random() < 0.85:
+            off = r.choice(KEY_OFFSETS)
+            code = o.r32(self.iface + off)
+            scan = code & 0xffff
+            if scan in (0x38, 0x1d) and r.random() < 0.5:
+                scan += 0x100
+            return scan, (code >> 24) & 1, (code >> 20) & 1, (code >> 16) & 1, off
+        scan = r.choice([0x1d, 0x11d, 0x138, 0x38, r.randrange(0, 0x160), 0xffff])
+        return scan, int(r.random() < 0.2), int(r.random() < 0.3), int(r.random() < 0.3), 0
+
+    def part4(self, r, w):
+        """One handleEvent: a key down or up, a button down, a move, a button up (a drag let go or an order by what
+        is under the mouse), event 6 or the 0x14xx kinds; False when none fits."""
+        o, f = self.o, self.iface
+        if not self.selection_real() or not self.orders_ok():
+            return False
+        scale, b0, was_net = o.r32(self.camera + 0xe0), o.r32(self.camera + 0xb0), bool(o.r32(MPLAYER))
+        k = r.random()
+        units = [0x200 + i for i in range(UNITS) if self.exists[i]]
+        objects = units + [1]
+        net = False
+        mp = self.mplayer
+        client = not o.r32(mp + 0x2e8)
+        if k < 0.45:
+            scan, alt, ctrl, shift, off = self.key_code(r)
+            kind = 8 if (off in KEY_UPS and r.random() < 0.7) or r.random() < 0.2 else 9
+            code = (s16(scan) & 0xffff) | shift << 16 | ctrl << 20 | alt << 24
+            keys = {off: o.r32(f + off) for off in range(0x118, 0x24c, 4)}
+            if kind == 9 and code in (keys[0x194], keys[0x198]) and s16(o.r32(f + 0xc)) == 1:
+                unit = self.obj(s32(o.r32(f + 0xb8)))
+                if unit and o.r32(unit + 4) == 3:
+                    return False  # (a vehicle's +0x8d8: the port's unit is a BattleMech: tests/test_iface_bounds.cpp)
+            if kind == 9 and code == keys[0x1cc]:
+                for i in range(max(0, min(s16(o.r32(f + 0xc)), 12))):
+                    button = o.call(FROM_ID, ecx=self.bar(), stack_args=[o.r32(f + 0xb8 + 4 * i)])
+                    if not button or not o.r32(button + 0x4b0):
+                        return False  # (the original reads through 0: the port's FIX (A), tests/test_iface_bounds.cpp)
+            net = r.random() < 0.2 and code != keys[0x248]
+            a, b, c, d = self.random_hstate(r, net=net)
+            if kind == 9 and code in (keys[0x1ec], keys[0x1f4], keys[0x1f0], keys[0x1f8]):
+                a |= 1 << 11  # (toggleZoom is the map's: with none both call through 0)
+                if r.random() < 0.7:
+                    a = (a | 1 << 13) & ~(7 << 7) & ~(1 << 12)  # (a camera; not paused, asked, only45 or networked)
+            if kind == 8 and code == keys[0x244] and self.unlisted_mech():
+                a &= ~(1 << 14)  # (SelectMech of a part not in the object list: the original reads through 0)
+            sel = r.choice([0, 1, 1, 2, 3])
+            self.check(w, 'hstate', a, b, c, d)
+            self.seen4['keys'] += 1
+            self.check(w, 'handleEvent', kind | alt << 16 | ctrl << 17 | shift << 18 | sel << 20, s16(scan),
+                       0, r.randrange(0, 0x60) | r.choice(objects + [0]) << 16)
+        elif k < 0.85:
+            kind = r.choice([1, 1, 7, 7, 7, 4, 4, 4, 4])
+            a, b, c, d = self.random_hstate(r, map_on=True)
+            order = r.choice(CLICK_ORDERS)
+            cls = r.randrange(8)
+            target = r.choice(objects) if cls < 7 or r.random() < 0.5 else 0
+            if cls < 7 and not target:
+                target = 1
+            if cls == 0 and target == 1:
+                if not units:
+                    return False
+                target = r.choice(units)  # (class 0 is a unit's: UpdateMouseState's, MC1-215)
+            if kind == 4 and r.random() < 0.25:
+                order = r.randrange(0x17, 0x1f)  # (a called shot: a mech's, else 0xb)
+                mechs = [t for t in units if o.r32(self.obj(t) + 4) == 2]
+                if mechs and cls < 7:
+                    target = r.choice(mechs)
+            if cls == 0 and kind == 4 and not o.call(FIND_PART, ecx=o.r32(OBJECT_LIST),
+                                                     stack_args=[o.r32(self.obj(target) + 0xc)]):
+                return False  # (SelectMech's part not in the list: the original reads through 0, the port's MC1-214 guard)
+            if 0x29 <= order <= 0x2c and cls == 0:
+                order = 0  # (the lance's setUnit reaches the pilots' groups: setGroup, not here)
+            if order == 0x11 and not client:
+                order = 0x10  # (a jump's goals are the map's: CalcJumpGoals)
+            if order == 0x11 and client:
+                net = True
+            if kind == 1 and (a >> 1) & 3 and a & 1:
+                net = r.random() < 0.3
+            a |= int(net) << 12
+            # (no object, or button 0 with none: the original's UpdateMouseState reads through 0, the port's FIX (A))
+            sel = r.choice([1, 1, 1, 1, 2, 3])
+            if sel == 3 and not o.call(FROM_INDEX, ecx=self.bar(), stack_args=[0]):
+                sel = 1
+            if kind == 1 and a & 1 and ((a >> 1) & 3) != 0 and (sel == 3 or (a >> 15) & 3 != 0):
+                sel = 1  # (a jump's point on a pane with no camera is the original's stack: the port's FIX (A))
+                a &= ~(3 << 15)
+            if kind == 4 and r.random() < 0.7:
+                a = (a | 1 << 3) & ~(3 << 15)  # (a press kept, on the window: an order by what is under the mouse)
+                if r.random() < 0.8:
+                    a &= ~(1 << 4)
+                if sel == 3:
+                    sel = 1
+            x, y = r.randrange(-5, 650), r.randrange(-5, 490)
+            if kind == 7 and not (a >> 3) & 1:
+                x, y = self.aim(r, x, y)
+            elif kind == 7 and r.random() < 0.25:
+                x = int(struct.unpack('<f', struct.pack('<i', b))[0])  # (a box no wider than a line)
+            self.check(w, 'hstate', a, b, c, d)
+            self.seen4[{1: 'downs', 7: 'moves', 4: 'clicks'}[kind]] += 1
+            if kind == 4:
+                self.seen4['classes'][cls] += 1
+                self.seen4['releases'] += (a >> 4) & 1
+            self.check(w, 'handleEvent', kind | int(r.random() < 0.5) << 18 | int(r.random() < 0.7) << 19 | sel << 20,
+                       x, y, order | cls << 8 | target << 16)
+            if kind == 7 and o.r32(DRAG_TARGET):
+                self.seen4['drags'] += 1
+        else:
+            kind = r.choice([6, 6, 0x1402, 0x1403, 0x1404, 2, 3, 5, 0xa, 0x13, 0x1405])
+            a, b, c, d = self.random_hstate(r, scenario=False)
+            self.check(w, 'hstate', a, b, c, d)
+            self.seen4['others'] += 1
+            self.check(w, 'handleEvent', kind | 1 << 20, r.choice(objects + [0x2ff]), 0, 0)
+        self.compare3(w)
+        # (no map, eye or scenario left for the other calls; the world's camera scale, +0xb0 and network game back,
+        # the same on both sides)
+        self.check(w, 'hstate', 0, 0, 0, (3 << 8 if scale == 2 else 0) | (1 << 10 if b0 else 0))
+        self.net(was_net)
         return True
 
     # --- a round
@@ -1326,6 +1708,8 @@ class Iface(Gui):
             lances_up = all(o.r32(bar + 0x4e4 + 4 * k) for k in range(4))
             pick = r.random()
             any_part = r.choice(made + [0x2ff, 0x200 + r.randrange(UNITS)]) if made else 0x2ff
+            if r.random() < 0.25 and self.part4(r, w):
+                continue
             if r.random() < 0.3 and self.part3(r, w, num, any_part):
                 continue
             if r.random() < 0.45 and self.part2(r, w, num, any_part):
@@ -1420,8 +1804,9 @@ def main():
                  f'removals, {s["lance_removals"]} by the lance; {s["displays"]} displays; {s["refused"]} buttons '
                  f'past twelve, {s["reserve"]} in reserve); {s["orders"]} orders and {s["unit events"]} events to the '
                  f'units; MC1-214\'s calls: '
-                 + ', '.join(f'{k} {v}' for k, v in t.by_op.items() if OPS.index(k) >= OPS.index('SelectMech'))
-                 + '; MC1-215\'s: ' + ', '.join(f'{k} {v}' for k, v in t.seen3.items()) + ', against the original')
+                 + ', '.join(f'{k} {v}' for k, v in t.by_op.items() if OPS.index('SelectMech') <= OPS.index(k) < OPS.index('hstate'))
+                 + '; MC1-215\'s: ' + ', '.join(f'{k} {v}' for k, v in t.seen3.items())
+                 + '; MC1-216\'s handleEvent: ' + ', '.join(f'{k} {v}' for k, v in t.seen4.items()) + ', against the original')
 
 
 if __name__ == '__main__':

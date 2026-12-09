@@ -17,6 +17,7 @@
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "gui/winput.h"
+#include "iface/iface.h"
 
 ChatHooks chatHooks;
 const int32_t playerColor[6] = {1, 3, 4, 2, 6, 5};
@@ -605,7 +606,7 @@ void aChatInput::handleEvent(aEvent* e) {
     case EVENT_KEY_UP:
     case EVENT_KEY_DOWN:
       if (e->alt != 0 || e->scanCode == 0x38) {
-        if (eventHooks.interfaceEvent) eventHooks.interfaceEvent(e);
+        interfaceHandleEvent(e);  // 0x6cc4c0
       }
       break;
     case EVENT_CHAR: {
