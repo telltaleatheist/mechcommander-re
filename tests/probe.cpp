@@ -4887,6 +4887,33 @@ PROBE void probe_td_sensor_state(int32_t i, int32_t* out) {
   out[1] = tdSensors[i]->targetTurn;
 }
 
+namespace {
+alignas(16) uint8_t tdCameraStore[4][sizeof(Camera)];
+vector_3d tdCameraPoints[4][2];
+uint32_t tdInverseProject(Camera* camera, vector_2d& screen, vector_3d& world) {
+  for (int32_t k = 0; k < 4; ++k)
+    if (camera == reinterpret_cast<Camera*>(tdCameraStore[k])) world = tdCameraPoints[k][screen.x == 0.0f && screen.y == 0.0f ? 0 : 1];
+  return 0;
+}
+}  // namespace
+// Per window k (9 words): present, id, active, then the two points' x, y, z (floats). The map is every camera's window.
+PROBE void probe_td_cameras(const int32_t* w) {
+  for (int32_t k = 0; k < 4; ++k) {
+    const int32_t* c = w + 9 * k;
+    auto* camera = reinterpret_cast<Camera*>(tdCameraStore[k]);
+    std::memset(tdCameraStore[k], 0, sizeof(Camera));
+    camera->id = c[1];
+    camera->active = c[2];
+    camera->window = Terrain::terrainTacticalMap;
+    std::memcpy(tdCameraPoints[k], c + 3, 24);
+    thTerrain->windows[k].camera = c[0] != 0 ? camera : nullptr;
+  }
+  cameraHooks.inverseProject = tdInverseProject;
+}
+PROBE void probe_td_cameras_off() {
+  for (int32_t k = 0; k < 4; ++k) thTerrain->windows[k].camera = nullptr;
+  cameraHooks.inverseProject = nullptr;
+}
 PROBE void probe_td_display() { Terrain::terrainTacticalMap->display(); }
 PROBE void probe_td_draw_objects() { Terrain::terrainTacticalMap->drawObjects(); }
 PROBE void probe_td_clock(int32_t* out) {
@@ -4894,6 +4921,210 @@ PROBE void probe_td_clock(int32_t* out) {
   std::memcpy(out + 1, &tacFrameLength, 4);
   out[2] = onNow;
 }
+
+
+// ---- MC1-210: TacticalMap::draw over a shown unit (test_tacpanel.py).
+#include "Object/cmponent.h"
+#include "Object/comndr.h"
+#include "Vfx/canvas.h"
+#include "Object/gvehicl.h"
+#include "Color/Color.h"
+namespace {
+constexpr int32_t TP_WORDS = 248;
+template <class Base>
+struct TpUnit : Base {
+  const char* ifaceName = "";
+  float tonnage = 0.0f, effectiveness = 0.0f;
+  int32_t shots[24] = {};
+  Team* teamValue = nullptr;
+  MechWarrior* pilotValue = nullptr;
+  Team* getTeam() override { return teamValue; }
+  MechWarrior* getPilot() override { return pilotValue; }
+  float getTonnage() override { return tonnage; }
+  float getTotalEffectiveness() override { return effectiveness; }
+  int32_t getWeaponShots(int32_t index) override { return shots[uint32_t(index) % 24]; }
+  const char* getIfaceName() override { return ifaceName; }
+};
+alignas(16) uint8_t tpMoverStore[sizeof(TpUnit<Mover>)];
+alignas(16) uint8_t tpVehicleStore[sizeof(TpUnit<GroundVehicle>)];
+alignas(16) uint8_t tpPaletteStore[sizeof(Palette)];
+alignas(16) uint8_t tpPilotStore[5][sizeof(MechWarrior)];
+alignas(16) uint8_t tpMasterStore[24][sizeof(MasterComponent)];
+TpUnit<Mover>* tpMover = nullptr;
+alignas(16) uint8_t tpOtherStore[sizeof(TpUnit<Mover>)];
+TpUnit<Mover>* tpOther = nullptr;
+TpUnit<GroundVehicle>* tpVehicle = nullptr;
+MechWarrior* tpPilots[5];
+MoverBodyLocation tpBody[16];
+MoverArmorLocation tpArmor[16];
+MoverInventoryItem tpInventory[20];
+int32_t tpAmmo[15];
+std::vector<uint8_t> tpFades, tpShapes;
+char tpNames[8][24], tpCalls[8][24];
+bool tpBuilt = false;
+}  // namespace
+
+PROBE void probe_tp_env(const uint8_t* fades, int32_t fadeSize, int32_t haze, const uint8_t* shapes, int32_t shapeSize,
+                        float minSkill, float maxSkill) {
+  if (!tpBuilt) {
+    tpBuilt = true;
+    tpMover = ::new (tpMoverStore) TpUnit<Mover>;
+    tpOther = ::new (tpOtherStore) TpUnit<Mover>;
+    tpVehicle = ::new (tpVehicleStore) TpUnit<GroundVehicle>;
+    for (int32_t k = 0; k < 5; ++k) tpPilots[k] = ::new (tpPilotStore[k]) MechWarrior;
+    MasterComponentList = reinterpret_cast<MasterComponent*>(tpMasterStore);
+    for (int32_t k = 0; k < 24; ++k) std::memset(tpMasterStore[k], 0, sizeof(MasterComponent));
+  }
+  tpFades.assign(fades, fades + fadeSize);
+  if (!tpShapes.empty()) sprites::forgetTable(tpShapes.data());
+  tpShapes.assign(shapes, shapes + shapeSize);
+  sprites::registerTable(tpShapes.data(), tpShapes.size());
+  auto* const palette = ::new (tpPaletteStore) Palette;
+  palette->numBitmapHazeLevels = haze;
+  palette->fadeTables = tpFades.data();
+  gamePalette = palette;
+  tacticalMapHooks.draw = nullptr;
+  MinPilotSkill = minSkill;
+  MaxPilotSkill = maxSkill;
+  if (Terrain::terrainTacticalMap != nullptr) Terrain::terrainTacticalMap->heapBlock7cc = tpShapes.data();
+}
+
+// The strings (8 names, 8 callsigns) and the master list's entries: (abbreviation, health, tech base, damage, range).
+PROBE void probe_tp_strings(const char* names, const char* calls) {
+  for (int32_t k = 0; k < 8; ++k) {
+    std::strncpy(tpNames[k], names + 24 * k, 23);
+    std::strncpy(tpCalls[k], calls + 24 * k, 23);
+  }
+}
+PROBE void probe_tp_master(int32_t i, const char* abbreviation, int32_t health, int32_t techBase, float damage, float range) {
+  auto& m = *reinterpret_cast<MasterComponent*>(tpMasterStore[i]);
+  std::memset(m.abbreviation, 0, sizeof m.abbreviation);
+  std::strncpy(m.abbreviation, abbreviation, 14);
+  m.health = int8_t(health);
+  m.techBase = uint8_t(techBase);
+  m.weapon.damage = damage;
+  m.weapon.range[3] = range;
+}
+
+// The unit, as test_tacpanel.py's words lay it out (see its UNIT).
+PROBE void probe_tp_unit(const int32_t* w) {
+  auto f = [](int32_t bits) {
+    float x;
+    std::memcpy(&x, &bits, 4);
+    return x;
+  };
+  const int32_t kind = w[0];
+  Mover* const m = kind == 3 ? static_cast<Mover*>(tpVehicle) : static_cast<Mover*>(tpMover);
+  m->objectClass = kind;
+  m->body = tpBody;
+  m->numBodyLocations = int8_t(w[1]);
+  m->armor = tpArmor;
+  m->numArmorLocations = uint8_t(w[2]);
+  m->inventory = tpInventory;
+  m->numOther = uint8_t(w[3]);
+  m->numWeapons = uint8_t(w[4]);
+  m->ammoTypeTotals = tpAmmo;
+  m->numAmmoTypes = int8_t(w[5]);
+  m->field134[3] = uint8_t(w[6]);
+  m->ecmItem = uint8_t(w[7]);
+  m->jammerItem = uint8_t(w[8]);
+  m->field139 = uint8_t(w[9]);
+  m->localMoverId = w[10];
+  for (int32_t i = 0; i < 16; ++i) {
+    tpBody[i].curStructure = f(w[16 + 3 * i]);
+    tpBody[i].maxStructure = uint8_t(w[17 + 3 * i]);
+    tpBody[i].state = uint8_t(w[18 + 3 * i]);
+    tpArmor[i].cur = f(w[64 + 2 * i]);
+    tpArmor[i].max = uint8_t(w[65 + 2 * i]);
+  }
+  for (int32_t i = 0; i < 20; ++i) {
+    tpInventory[i].masterId = uint8_t(w[96 + 3 * i]);
+    tpInventory[i].health = uint8_t(w[97 + 3 * i]);
+    tpInventory[i].broken = w[98 + 3 * i];
+  }
+  for (int32_t i = 0; i < 15; ++i) tpAmmo[i] = w[176 + i];
+  auto setup = [&](auto* u) {
+    u->tonnage = f(w[11]);
+    u->effectiveness = f(w[12]);
+    u->teamValue = w[13] == 0 ? homeTeam : (homeTeam == clanTeam ? innerSphereTeam : clanTeam);
+    u->ifaceName = tpNames[w[191]];
+    for (int32_t i = 0; i < 20; ++i) u->shots[i] = w[156 + i];
+    u->pilotValue = w[192] != 0 ? tpPilots[0] : nullptr;
+  };
+  setup(tpMover);
+  setup(tpVehicle);
+  for (int32_t p = 0; p < 5; ++p) {
+    MechWarrior* const pilot = tpPilots[p];
+    pilot->rank = int8_t(w[193 + 9 * p]);
+    for (int32_t s = 0; s < 4; ++s) pilot->skills[s] = int8_t(w[194 + 9 * p + s]);
+    pilot->wounds = f(w[198 + 9 * p]);
+    pilot->name = tpNames[w[199 + 9 * p]];
+    pilot->callsign = tpCalls[w[200 + 9 * p]];
+    pilot->vehicle = m;
+  }
+  tpOther->localMoverId = w[243];
+  if (w[242] == 0) tpPilots[0]->vehicle = tpOther;
+  tpVehicle->seats = uint8_t(w[14]);
+  for (int32_t k = 0; k < 4; ++k) tpVehicle->seatPilots[k] = w[238 + k] != 0 ? tpPilots[1 + k] : nullptr;
+  Terrain::terrainTacticalMap->shown = m;
+}
+PROBE void probe_tp_commander(int32_t small, int32_t large, int32_t sensor, int32_t drones) {
+  alignas(16) static uint8_t store[sizeof(Commander)];
+  static Commander* commander = nullptr;
+  if (commander == nullptr) commander = ::new (store) Commander;
+  commander->numSmallStrikes = small;
+  commander->numLargeStrikes = large;
+  commander->numSensorStrikes = sensor;
+  commander->numCameraDrones = drones;
+  HomeCommander = commander;
+}
+PROBE void probe_tp_none() { Terrain::terrainTacticalMap->shown = nullptr; }
+
+// The map's words draw reads: the type, the data mode, the colors flag, the briefing's first pixel.
+PROBE void probe_tp_map(int32_t type, int32_t mode, int32_t field804) {
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  map->field7c4 = type;
+  map->dataDisplayMode = int8_t(mode);
+  map->field804 = field804;
+}
+PROBE void probe_tp_goal(int32_t i, const char* name, int32_t type, int32_t numObjectives) {
+  std::strncpy(events.scenario->objectives[i].name, name, 0x4f);
+  events.scenario->objectives[i].type = uint32_t(type);
+  events.scenario->numObjectives = numObjectives;
+}
+PROBE void probe_tp_timers(int32_t id, int32_t interval, float scenarioTime) {
+  events.scenarioTime = scenarioTime;
+  if (id < 0) application->RemoveTimers(application);
+  else application->AddTimer(application, int16_t(id), interval, 0x1405, 0, 1);
+}
+PROBE void probe_tp_turn(int32_t turn) { events.turn = turn; }
+// The four pilot pictures' ports (ports574): made and filled with the bytes given (w * h each).
+PROBE void probe_tp_ports(int32_t w, int32_t h, const uint8_t* bytes) {
+  TacticalMap* const m = Terrain::terrainTacticalMap;
+  for (int32_t k = 0; k < 4; ++k) {
+    m->ports574[k]->init(w, h);
+    std::memcpy(m->ports574[k]->bits(), bytes + size_t(w) * h * k, size_t(w) * h);
+  }
+}
+PROBE void probe_tp_colors(uint8_t* out) {
+  std::memcpy(out + 0x100, Terrain::terrainTacticalMap->partColors, 0x18);
+}
+PROBE void probe_tp_free() {
+  TacticalMap* const m = Terrain::terrainTacticalMap;
+  for (int32_t k = 0; k < 4; ++k) m->ports574[k]->destroy();
+}
+PROBE void probe_tp_fill(const uint8_t* bytes, int32_t n) { std::memcpy(Terrain::terrainTacticalMap->port()->bits(), bytes, size_t(n)); }
+PROBE void probe_tp_part(int32_t which) {
+  TacticalMap* const m = Terrain::terrainTacticalMap;
+  switch (which) {
+    case 0: m->GetColors(); break;
+    case 1: m->DrawParts(); break;
+    case 2: m->DrawBar(); break;
+    case 3: m->drawPilot(static_cast<Mover*>(m->shown)->getPilot()); break;
+    default: m->drawWeapons(); break;
+  }
+}
+PROBE void probe_tp_draw() { Terrain::terrainTacticalMap->draw(); }
 
 // The interface's test seam let go (InterfaceHooks::handleEvent), at the test's end.
 PROBE void probe_wg_unhook() { interfaceHooks.handleEvent = nullptr; }

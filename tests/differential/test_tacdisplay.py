@@ -22,9 +22,8 @@ gives, as test_teams.py covers the real ones); the units' virtuals (the original
 unit's words, the port's by TdMover and TdShot in tests/probe.cpp). The sensors, their enabled and getSkilledRange,
 IsSelected, the ellipses, lines, polygons and fonts are the real code on both sides.
 
-Not reached: the view rectangles of the terrain windows' cameras (Camera::inverseProject needs a drawn map: every window
-has no camera here; tests/test_tacmap_bounds.cpp runs the loop with a window and no camera). The display types 1 to 3
-reach the display's timers, which draw is stood in for.
+The terrain windows' cameras answer through CameraHooks::inverseProject (a stand-in on both sides: the frame's corners,
+its color by the camera's id); Camera::inverseProject's own test is test_camera. The display types 1 to 3 reach the display's timers, which draw is stood in for.
 """
 import ctypes
 import random
@@ -41,6 +40,7 @@ from test_widgets import Fail, u  # noqa: E402
 I32, F32, P = ctypes.c_int32, ctypes.c_float, ctypes.c_void_p
 PI32, PF32 = ctypes.POINTER(I32), ctypes.POINTER(F32)
 DISPLAY, DRAW_OBJECTS = 0x00742ca0, 0x00744010
+INVERSE_PROJECT = 0x006ae7d0
 G = dict(scenario=0x00809404, actual=0x008093f8, frame=0x00794730, revealed=0x00809424, turn=0x007f09c0,
          clock=0x0080a3f4, on_now=0x0080a3f8, home=0x007e4944, is_team=0x007e4940, clan_team=0x007e4938,
          is_list=0x007e3720, clan_list=0x007e371c, object_list=0x007e3718, land=0x00809f64)
@@ -57,7 +57,7 @@ SIGNATURES = {
     'probe_td_owner': ([I32, I32, I32], None), 'probe_td_lists': ([I32, PI32, I32, PI32, I32, PI32, I32, PI32], None),
     'probe_td_home': ([I32], None), 'probe_td_help': ([I32], None),
     'probe_td_map': ([I32, I32, I32, I32, I32, F32, I32, I32, I32, I32, I32, I32], None),
-    'probe_td_sensor_state': ([I32, PI32], None), 'probe_td_display': ([], None),
+    'probe_td_sensor_state': ([I32, PI32], None), 'probe_td_display': ([], None), 'probe_td_cameras': ([PI32], None), 'probe_td_cameras_off': ([], None),
     'probe_td_draw_objects': ([], None), 'probe_td_clock': ([PI32], None),
 }
 
@@ -124,8 +124,11 @@ class Display(Handle):
         self.table = [o.alloc(4 * TD_MAX) for _ in range(2)]
         self.help_text = o.alloc(16)
         o.write(self.help_text, b'help text\0')
-        windows = o.alloc(4 * 0x34)
+        windows = self.windows = o.alloc(4 * 0x34)
         o.u32(self.land_block() + 0x14, windows)
+        self.cams = [o.alloc(0x100) for _ in range(4)]
+        self.cam_points = {}
+        o.stub_function(INVERSE_PROJECT, self.inverse_project, 8)
         self.lists = {}
 
         def contacts(which):
@@ -140,6 +143,32 @@ class Display(Handle):
         atexit_unhook = self.probe.probe_td_unhook
         import atexit
         atexit.register(atexit_unhook)
+
+    def inverse_project(self, o_):
+        screen, world = o_.arg(0), o_.arg(1)
+        first = o_.r32(screen) == 0 and o_.r32(screen + 4) == 0  # (the map's corner (0, 0), then its far corner)
+        for k, cam in enumerate(self.cams):
+            if cam == o_.ecx:
+                o_.write(world, struct.pack('<3f', *self.cam_points[k][0 if first else 1]))
+        return 0
+
+    def set_cameras(self, r):
+        """The four terrain windows' cameras (some absent, some inactive), each with an id and the two world points the
+        view's corners answer, the same on both sides; the map is every camera's window."""
+        o = self.o
+        words = []
+        for k in range(4):
+            present, cid, active = int(r.random() < 0.7), r.choice([0, 1, 2, 3, 4, 5]), int(r.random() < 0.8)
+            pts = [[r.uniform(-300.0, 300.0), r.uniform(-300.0, 300.0), r.uniform(0.0, 50.0)] for _ in range(2)]
+            self.cam_points[k] = [[struct.unpack('<f', struct.pack('<f', x))[0] for x in pt] for pt in pts]
+            cam = self.cams[k]
+            o.write(cam, bytes(0x100))
+            o.u32(cam + 0xd0, cid)
+            o.u32(cam + 0xd8, active)
+            o.u32(cam + 0xdc, self.made[-1])
+            o.u32(self.windows + 0x34 * k + 4, cam if present else 0)
+            words += [present, cid, active] + [bits(x) for pt in pts for x in pt]
+        self.probe.probe_td_cameras(ints(words))
 
     def land_block(self):
         return self.o.r32(G['land'])
@@ -376,6 +405,7 @@ class Display(Handle):
         o.write(self.camera + 0xbc, bytes(12))
         for w in range(24):
             self.world(r, a)
+            self.set_cameras(r)
             if r.random() < 0.3:
                 self.display(a, r.choice([1, 2, 3, 0]), f'case {self.cases - 1} world {w}')
                 self.world(r, a)
@@ -392,6 +422,9 @@ class Display(Handle):
             p.probe_td_draw_objects()
             o.call(DRAW_OBJECTS, ecx=a)
             self.tcheck(a, f'{what}: drawObjects')
+        self.probe.probe_td_cameras_off()
+        for k in range(4):
+            o.u32(self.windows + 0x34 * k + 4, 0)
 
 
 def main():

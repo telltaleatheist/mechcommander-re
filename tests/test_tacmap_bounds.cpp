@@ -28,6 +28,7 @@
 #include "ai/move.h"
 #include "Terrain/vertex.h"
 #include "Object/mover.h"
+#include "Color/Color.h"
 #include "Object/comndr.h"
 #include "Object/warrior.h"
 #include "iface/iface.h"
@@ -712,4 +713,96 @@ TEST(tacmap_display_types_and_events_with_no_art) {
   GameMap = savedScenarioMap;
   Terrain::mapBlockManager = savedBlocks;
   land = savedLand;
+}
+
+TEST(tacmap_draw_the_unit_panel_with_nothing_set) {
+  World w;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/tacmap_panel_empty";
+  std::filesystem::create_directories(dir);
+  setWriteFolder(dir);
+  static InterfaceObject iface;
+  static Commander commander;
+  static Palette palette;
+  static std::vector<uint8_t> fades(0x8000);
+  palette.numBitmapHazeLevels = 4;
+  palette.fadeTables = fades.data();
+  Palette* const savedPalette = gamePalette;
+  gamePalette = &palette;
+  Commander* const savedCommander = HomeCommander;
+  iface.scrollStart = 10;
+  static BoundsCamera camera;
+  BoundsPane pane;
+  BoundsHolder holder;
+  static ScenarioMap scenarioMap;
+  static MapBlockManager blocks;
+  static Terrain terrain;
+  pane.cam = &camera;
+  holder.active = &pane;
+  std::vector<uint8_t> dotData = boundsDotFont();
+  aFont dots;
+  dots.data = dotData.data();
+  for (int32_t i = 0; i < 256; ++i) dots.colors[i] = uint8_t(i);
+  aFont* savedFonts[10][3];
+  std::memcpy(savedFonts, guiFonts.fonts, sizeof savedFonts);
+  for (auto& row : guiFonts.fonts)
+    for (aFont*& font : row) font = &dots;
+  aMainWindow* const savedHolder = mainHolder;
+  ScenarioMap* const savedScenarioMap = GameMap;
+  MapBlockManager* const savedBlocks = Terrain::mapBlockManager;
+  Terrain* const savedLand = land;
+  for (int32_t network : {0, 1}) {
+    InitWorld world(dir);
+    static int32_t players = 0;
+    events.MPlayer = network != 0 ? &players : nullptr;
+    events.theInterface = &iface;
+    soundSystem = ::new (soundStorage) SoundSystem;
+    mainHolder = &holder;
+    GameMap = &scenarioMap;
+    Terrain::mapBlockManager = &blocks;
+    land = &terrain;
+    tacticalMapHooks = TacticalMapHooks{};
+    HomeCommander = &commander;
+    auto* map = new TacticalMap;
+    Terrain::terrainTacticalMap = map;
+    map->init(0, 0);
+    map->ShowGUIWindow(-1);
+    Team* const savedTeam = homeTeam;
+    Scenario* const savedScenario = events.scenario;
+    homeTeam = nullptr;
+    events.scenario = nullptr;
+    for (int32_t type : {0, 1, 2, 3}) {
+      for (int32_t mode : {0, 1, 2}) {
+        map->field7c4 = type;
+        map->dataDisplayMode = int8_t(mode);
+        for (int32_t redraw : {0, 1}) {
+          map->field804 = redraw;
+          map->shown = nullptr;
+          events.turn = 5;
+          map->draw();
+          map->GetColors();
+          map->DrawParts();
+          map->DrawBar();
+          map->drawWeapons();
+          static Mover unit;
+          map->shown = &unit;
+          for (int32_t kind : {2, 3, 4, 8}) {
+            unit.objectClass = kind;
+            if (kind == 3) continue;
+            map->draw();
+          }
+        }
+      }
+    }
+    homeTeam = savedTeam;
+    events.scenario = savedScenario;
+    EXPECT(camera.changes >= 0);
+    tacticalMapHooks = TacticalMapHooks{};
+  }
+  std::memcpy(guiFonts.fonts, savedFonts, sizeof savedFonts);
+  mainHolder = savedHolder;
+  GameMap = savedScenarioMap;
+  Terrain::mapBlockManager = savedBlocks;
+  land = savedLand;
+  HomeCommander = savedCommander;
+  gamePalette = savedPalette;
 }

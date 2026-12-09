@@ -21,6 +21,16 @@ struct TacticalMapHooks {
 };
 extern TacticalMapHooks tacticalMapHooks;
 
+// 0x746d57 (drawWeapons): the sort records, 4 bytes each.
+struct WeaponRecord {
+  uint8_t id;      // +0
+  int8_t state;    // +1
+  int16_t key;     // +2
+};
+static_assert(sizeof(WeaponRecord) == 4, "WeaponRecord");
+// MCX.EXE 2.99.7.2601 @ 0x00746c90 ?CompareWeapons@@YAHPBX0@Z (CompareWeapons)
+int CompareWeapons(const void* a, const void* b);
+
 extern int32_t realSalvageCount;  // 0x0080a3f0
 extern char* statusString[4];     // 0x0080a3b8 (init and draw: MC1-207, MC1-210)
 extern char* typeString[5];       // 0x0080a3c8
@@ -116,6 +126,16 @@ class TacticalMap : public aObject {
   void display() override;
   // MCX.EXE 2.99.7.2601 @ 0x00744010 ?drawObjects@TacticalMap@@QAEXXZ (TacticalMap::drawObjects)
   void drawObjects();
+  // MCX.EXE 2.99.7.2601 @ 0x00745ec0 ?DrawBar@TacticalMap@@IAEXXZ (TacticalMap::DrawBar)
+  void DrawBar();
+  // MCX.EXE 2.99.7.2601 @ 0x00745f50 ?DrawParts@TacticalMap@@IAEXXZ (TacticalMap::DrawParts)
+  void DrawParts();
+  // MCX.EXE 2.99.7.2601 @ 0x007463e0 ?GetColors@TacticalMap@@IAEXXZ (TacticalMap::GetColors)
+  void GetColors();
+  // MCX.EXE 2.99.7.2601 @ 0x00746910 ?drawPilot@TacticalMap@@IAEXPAVMechWarrior@@@Z (TacticalMap::drawPilot)
+  void drawPilot(class MechWarrior* pilot);
+  // MCX.EXE 2.99.7.2601 @ 0x00746ce0 ?drawWeapons@TacticalMap@@IAEXXZ (TacticalMap::drawWeapons)
+  void drawWeapons();
   // MCX.EXE 2.99.7.2601 @ 0x00744e10 ?SetDisplayType@TacticalMap@@QAEXW4TacmapDisplayTypes@@@Z (TacticalMap::SetDisplayType)
   void SetDisplayType(int32_t type);
   // MCX.EXE 2.99.7.2601 @ 0x00740590 ?resize@TacticalMap@@UAEXJJ@Z (TacticalMap::resize)
@@ -232,7 +252,7 @@ class TacticalMap : public aObject {
   int32_t field7c4 = 0;                     // +0x7c4
   int32_t field7c8 = 0;                     // +0x7c8
   void* heapBlock7cc = nullptr;             // +0x7cc
-  uint8_t unused7d0[0x18] = {};             // +0x7d0
+  uint8_t partColors[0x18] = {};            // +0x7d0 the armor locations' colors; the body locations' from +0x7db (GetColors)
   BaseObjectWatcher watcher7e8;             // +0x7e8
   int32_t field7ec = 0;                     // +0x7ec
   float field7f0 = 0.0f;                    // +0x7f0

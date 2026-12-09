@@ -43,6 +43,8 @@
 #include "Vfx/sprites.h"
 #include "Vfx/vfx3d.h"
 #include "crt/ftol.h"
+#include "crt/qsort.h"
+#include "Color/Color.h"
 #include "crt/x87cmp.h"
 #include "gui/display.h"
 
@@ -148,11 +150,6 @@ void TacticalMap::enter() { inside = -1; }
 
 // MCX.EXE 2.99.7.2601 @ 0x007405b0 ?leave@TacticalMap@@UAEXXZ (TacticalMap::leave)
 void TacticalMap::leave() { inside = 0; }
-
-// stands for TacticalMap::draw 0x007438d0 (MC1-210)
-void TacticalMap::draw() {
-  if (tacticalMapHooks.draw) tacticalMapHooks.draw(this);
-}
 
 namespace {
 void destroyPort(aPort*& port) {
@@ -1541,6 +1538,384 @@ void TacticalMap::drawObjects() {
     }
     AG_ellipse_fill(&pane, sx, sy, radius, radius, fill);
   }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00746c90 ?CompareWeapons@@YAHPBX0@Z (CompareWeapons)
+int CompareWeapons(const void* a, const void* b) {
+  const int32_t x = reinterpret_cast<const WeaponRecord*>(a)->key;  // +0x2
+  const int32_t y = reinterpret_cast<const WeaponRecord*>(b)->key;
+  if (x == y) return 0;
+  return x < y ? -1 : 1;
+}
+
+namespace {
+// 0x7460f7, 0x745ff8: the jump tables on the part's color.
+uint8_t* partsLookaside(uint8_t color, int32_t field814[64]) {
+  Palette* const palette = gamePalette;
+  switch (color) {
+    case 0x19: return reinterpret_cast<uint8_t*>(field814);  // 0x746007
+    case 0x0b: return palette->fadeTables + (size_t(palette->numBitmapHazeLevels + 0xa) << 9);  // 0x746010
+    case 0xeb: return palette->fadeTables + (size_t(palette->numBitmapHazeLevels) << 9) + 0x1500;  // 0x74601e
+    case 0xf2: return palette->fadeTables + (size_t(palette->numBitmapHazeLevels + 0xb) << 9);  // 0x746038
+    case 0xef: return palette->fadeTables + (size_t(palette->numBitmapHazeLevels) << 9) + 0x1700;  // 0x746046
+    default: return palette->fadeTables + (size_t(palette->numBitmapHazeLevels + 0xc) << 9);  // 0x746060
+  }
+}
+
+// 0x746419, 0x7464fd.
+int8_t partColor(double left, double most) {
+  const int32_t percent = int16_t(crt_ftol(std::floor(left / most * 100.0)));
+  if (percent > 0x4b) return 0xb;
+  if (percent > 0x32) return -0xe;
+  if (percent > 0x19) return -0x15;
+  return -0x11;
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x007463e0 ?GetColors@TacticalMap@@IAEXXZ (TacticalMap::GetColors)
+void TacticalMap::GetColors() {
+  Mover* const mover = static_cast<Mover*>(shown);
+  if (mover == nullptr) return;
+  const int32_t numBody = mover->numBodyLocations;  // +0xfc
+  for (int32_t i = 0; i < numBody && 0xb + i < 0x18; ++i) {  // 0x746419; FIX (A): docs/fixes.md (TacticalMap::GetColors): the colors' bytes end at +0x7e8
+    const MoverBodyLocation& part = mover->body[i];  // +0xf8, from +0xc
+    if (part.state == 2) {  // +0x12
+      partColors[0xb + i] = 0x19;
+      continue;
+    }
+    partColors[0xb + i] = uint8_t(partColor(double(part.curStructure), double(part.maxStructure)));  // +0xc, +0x11
+  }
+  const int32_t numArmor = mover->numArmorLocations;  // +0x110
+  const auto* const armorLocations = static_cast<const MoverArmorLocation*>(mover->armor);  // +0x10c
+  for (int32_t i = 0; i < numArmor && i < 0x18; ++i) {  // 0x7464fd
+    const MoverArmorLocation& armorPart = armorLocations[i];
+    if (armorPart.cur == 0.0f) {
+      partColors[i] = 0x19;
+      continue;
+    }
+    partColors[i] = uint8_t(partColor(double(armorPart.cur), double(armorPart.max)));  // +0x0, +0x4
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00745f50 ?DrawParts@TacticalMap@@IAEXXZ (TacticalMap::DrawParts)
+void TacticalMap::DrawParts() {
+  Mover* const mover = static_cast<Mover*>(shown);
+  if (mover == nullptr) return;
+  int16_t first = 0;
+  int16_t last;
+  if (dataDisplayMode == 1) {  // 0x745f86
+    AG_shape_draw(port()->frame(), heapBlock7cc, int8_t(mover->numBodyLocations) + int8_t(mover->numArmorLocations), 0x22, 0x65);  // +0xfc, +0x110
+    first = 8;
+    last = int8_t(mover->numArmorLocations);
+  } else if (mover->objectClass == 2) {  // 0x745f7d
+    last = 8;
+  } else {
+    last = int8_t(mover->numArmorLocations);
+  }
+  if (first < last) {  // 0x745fc9
+    for (int32_t i = first; i < last; ++i) {  // 0x745fe7
+      AG_shape_lookaside(partsLookaside(partColors[i], field814));
+      AG_shape_translate_draw(port()->frame(), heapBlock7cc, i, 0x22, 0x65);
+    }
+  }
+  if (mover->objectClass != 2 || dataDisplayMode != 0) return;  // 0x7460bb
+  for (int32_t i = 0; i < mover->numBodyLocations && 0xb + i < 0x18; ++i) {  // 0x7460e8
+    const int16_t shape = int16_t(int8_t(mover->numArmorLocations) + i);
+    AG_shape_lookaside(partsLookaside(partColors[0xb + i], field814));
+    AG_shape_translate_draw(port()->frame(), heapBlock7cc, shape, 0x22, 0x65);
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00745ec0 ?DrawBar@TacticalMap@@IAEXXZ (TacticalMap::DrawBar)
+void TacticalMap::DrawBar() {
+  Mover* const mover = static_cast<Mover*>(shown);
+  if (mover == nullptr) return;
+  const float left = mover->getTotalEffectiveness();  // vtable +0x274
+  int8_t color = 0xb;
+  if (x87Below(double(left), 0.5)) {  // 0x745ee6
+    color = -0xe;
+    if (x87BelowOrEqual(double(left), 0.2)) color = -0x11;
+  }
+  FillBox(0x22, 0x5f, 0x6d, 0x61, 0x10);
+  const int32_t width = crt_ftol(double(left) * 75.0);  // 0x745f1d
+  if (width != 0) FillBox(0x22, 0x5f, int16_t(width + 0x22), 0x61, uint8_t(color));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00746910 ?drawPilot@TacticalMap@@IAEXPAVMechWarrior@@@Z (TacticalMap::drawPilot)
+void TacticalMap::drawPilot(MechWarrior* pilot) {
+  static const int32_t skillOrder[4] = {3, 0, 1, 2};  // 0x746926
+  FillBox(0xa, 0x2e, 0x21, 0x4c, 0x10);
+  if (pilot->vehicle->localMoverId >= 0)  // +0x64, +0x1d8
+    VFX_pane_copy(ports574[0]->frame(), 0, 0, portValue->frame(), 0xa, 0x2e, 0xfff);
+  int32_t x = 0x2f;
+  for (int32_t k = 0; k < 4; ++k, x += 8) {  // 0x746998
+    const double skill = double(int32_t(pilot->skills[skillOrder[k]]));  // +0x21
+    const int32_t v = crt_ftol((skill - double(MinPilotSkill)) * 55.0 / (double(MaxPilotSkill) - double(MinPilotSkill)));
+    const int32_t y1 = x + 1;
+    PANE* pane = port()->frame();
+    VFX_line_draw(pane, 0x4e, x, 0x4e, y1, 0, 0xe3);
+    VFX_line_draw(port()->frame(), 0x4f, x - 1, v + 0x4c, x - 1, 0, 0xe3);
+    AG_pixel_write(port()->frame(), v + 0x4d, x - 1, 0x10);
+    VFX_line_draw(port()->frame(), v + 0x4e, x - 1, v + 0x4e, x + 2, 0, 0x10);
+    AG_pixel_write(port()->frame(), v + 0x4d, x + 2, 0x10);
+    VFX_line_draw(port()->frame(), v + 0x4d, x, v + 0x4d, y1, 0, 0xe3);
+    VFX_line_draw(port()->frame(), 0x4f, x + 2, v + 0x4c, x + 2, 0, 0xe5);
+    VFX_line_draw(port()->frame(), 0x4f, x, v + 0x4c, x, 0, 0xe4);
+    VFX_line_draw(port()->frame(), 0x4f, y1, v + 0x4c, y1, 0, 0xe4);
+  }
+  int32_t at = 0x1b;
+  for (int32_t k = 0; k < 6; ++k, at -= 3) {  // 0x746b6e
+    if (!x87Below(double(k), double(pilot->wounds))) break;  // +0x2c
+    FillBox(int16_t(at), 0x2b, int16_t(at + 1), 0x2c, 0x10);
+  }
+  aFont::writeString(guiFonts.whiteFont, port()->frame(), 0xa, 0x23, reinterpret_cast<uint8_t*>(pilot->callsign), -1);  // +0x4
+  char rank[0x100] = {};  // FIX (A): docs/fixes.md (TacticalMap::drawPilot): a rank past 3 shows an empty line (the original's buffer is unwritten)
+  const int32_t kind = pilot->rank;  // +0x20
+  if (uint32_t(kind) <= 3) cLoadString(thisInstance, 0x86 + uint32_t(kind), rank, 0xfe);  // 0x746bd3
+  aFont::writeString(guiFonts.whiteFont, port()->frame(), 0x33, 0x23, reinterpret_cast<uint8_t*>(rank), -1);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00746ce0 ?drawWeapons@TacticalMap@@IAEXXZ (TacticalMap::drawWeapons)
+void TacticalMap::drawWeapons() {
+  auto* const list = static_cast<aScrollTextObject*>(object740);
+  const int32_t savedPixel = list->firstPixel;  // +0x4ac
+  list->Clear();  // vtable +0x13c
+  Mover* const mover = static_cast<Mover*>(shown);
+  if (mover == nullptr) return;  // FIX (A): no unit shown (the original reads its class)
+  const int32_t kind = mover->objectClass;
+  if (kind != 2 && kind != 3 && kind != 4 && kind != 8) return;
+  const int32_t numOther = mover->numOther;  // +0x118
+  const int32_t numWeapons = mover->numWeapons;  // +0x119
+  std::vector<WeaponRecord> weapons;
+  weapons.resize(size_t(numWeapons));
+  static const int16_t reach[3] = {0x4b, 0x96, 0xe1};  // 0x746d65
+  for (int32_t index = numOther; index < numOther + numWeapons; ++index) {  // 0x746d95
+    const MoverInventoryItem& item = mover->inventory[index];  // +0x114, 0x1c an item
+    WeaponRecord& record = weapons[size_t(index - numOther)];
+    record.id = item.masterId;
+    const MasterComponent& master = MasterComponentList[item.masterId];  // 0x84 an entry
+    const float range = master.weapon.range[3];  // +0x74
+    int16_t key;
+    if (double(range) > 150.0) key = 0x4e20;  // 0x746dd3
+    else if (double(range) > 75.0) key = 0x2710;
+    else key = 0;
+    record.key = int16_t(crt_ftol(double(master.weapon.damage) + double(key)));  // +0x58
+    if (int32_t(item.health) < int32_t(master.health)) {  // +0x1, +0x41
+      record.state = -1;
+    } else {
+      record.state = mover->getWeaponShots(index) == 0 ? 0 : 1;  // vtable +0x2a4
+    }
+  }
+  crt_qsort(weapons.data(), size_t(numWeapons), sizeof(WeaponRecord), CompareWeapons);  // 0x746eaa
+  int32_t counts[4] = {};
+  int32_t next = 0;
+  for (int32_t column = 0; column < 3; ++column) {  // 0x746ebc
+    counts[column] = 0;
+    char line[0x100];
+    const uint32_t label = column == 0 ? 0x55 : column == 1 ? 0x50 : 0x6d;  // 0x746eff, 0x746ee8, 0x746ed2
+    cLoadString(thisInstance, label, line, 0xfe);
+    list->Print(line, 0x1f);  // vtable +0x134
+    const float limit = float(int32_t(reach[column]));
+    for (; next < numWeapons; ++next) {  // 0x746f56
+      const WeaponRecord& record = weapons[size_t(next)];
+      const MasterComponent& master = MasterComponentList[record.id];
+      if (double(master.weapon.range[3]) > double(limit) && column != 2) break;  // 0x746f71: past the column's reach
+      int8_t color = 0;
+      if (record.state == -1) color = -0x11;
+      else if (record.state == 0) color = -0xe;
+      else if (record.state == 1) color = 0xc;
+      char text[0x100];
+      if (column == 0) {
+        std::snprintf(text, sizeof text, "{    %s", master.abbreviation);  // 0x7a3b20; +0x2a
+        if (master.techBase == 1) text[0] = 0x1d;  // +0x4c
+      } else if (column == 1) {
+        std::snprintf(text, sizeof text, "|    %s", master.abbreviation);  // 0x7a3b28
+        if (master.techBase == 1) text[0] = 0x1e;
+      } else {
+        std::snprintf(text, sizeof text, "}    %s", master.abbreviation);  // 0x7a3b30
+        if (master.techBase == 1) text[0] = 0x1f;
+      }
+      list->Print(text, uint8_t(color));
+      ++counts[column];
+    }
+  }
+  char line[0x100];
+  cLoadString(thisInstance, 0x37e, line, 0xfe);  // 0x7470bd
+  list->Print(line, 0x1f);
+  const uint8_t slots[4] = {mover->field134[3], mover->ecmItem, mover->jammerItem, mover->field139};  // +0x137, +0x138, +0x13a, +0x139
+  for (uint8_t slot : slots) {  // 0x7470f0
+    if (slot == 0xff) continue;
+    const MoverInventoryItem& item = mover->inventory[slot];
+    int8_t color = -0x11;
+    if (item.broken == 0 && item.health != 0) color = 0xc;  // +0x4, +0x1
+    char text[0x100];
+    std::snprintf(text, sizeof text, "    %s", MasterComponentList[item.masterId].abbreviation);  // 0x7a3ac4
+    list->Print(text, uint8_t(color));
+  }
+  const int32_t numAmmoTypes = mover->numAmmoTypes;  // +0x120
+  const int32_t* ammo = mover->ammoTypeTotals;  // +0x11c
+  for (int32_t k = 0; k < numAmmoTypes && ammo != nullptr; ++k, ammo += 3) {  // 0x7472e8
+    const int32_t left = ammo[1];
+    if (left == 0x270f) continue;
+    int8_t color;
+    if (left == 0) color = -0x11;
+    else color = left >= ammo[2] / 2 ? 0xc : -0xe;  // 0x74730a
+    char text[0x100];
+    std::snprintf(text, sizeof text, "  %s", MasterComponentList[ammo[0]].abbreviation);  // 0x7a3b18
+    list->Print(text, uint8_t(color));
+    cLoadString(thisInstance, 0x380, line, 0xfe);
+    std::snprintf(text, sizeof text, line, left);  // 0x747380
+    list->Print(text, uint8_t(color));
+  }
+  int32_t sum = 0;
+  static const uint8_t rangeColors[4] = {14, 0xe5, 0xee, 20};  // 0x7a34c4 (RangeColorArray)
+  for (int32_t k = 0; k < 4; ++k) {  // 0x7473c6
+    list->highlightLine[k] = sum;  // +0x4b4
+    sum += counts[k] + 1;
+    list->highlightColor[k] = rangeColors[k];  // +0x4b0
+  }
+  list->firstPixel = savedPixel;
+  list->ResetPortSize();
+  list->PositionScrollTab();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007438d0 ?draw@TacticalMap@@UAEXXZ (TacticalMap::draw)
+void TacticalMap::draw() {
+  if (tacticalMapHooks.draw) {  // FIX (A): docs/fixes.md (TacticalMapHooks::draw): the callers' tests only
+    tacticalMapHooks.draw(this);
+    return;
+  }
+  if (IsShowing() == 0) return;  // vtable +0x104
+  if (field7c4 == 2) {  // 0x743902
+    auto* const briefing = static_cast<aScrollTextObject*>(object740);
+    const int32_t savedPixel = briefing->firstPixel;  // +0x4ac
+    briefing->Clear();  // vtable +0x13c
+    if (events.turn > 1 && homeTeam != nullptr && events.scenario != nullptr) {  // 0x743928
+      const int32_t first = homeTeam->field14;
+      const int32_t count = homeTeam->field18;
+      for (int32_t i = 0; i < count; ++i) {  // 0x743954
+        const ScenarioObjective& goal = events.scenario->objectives[first + i];
+        int8_t color;
+        switch (goal.status) {  // +0x58
+          case 0: color = -0xe; break;
+          case 1: color = 0xb; break;
+          case 2: color = -0x11; break;
+          default: color = 0; break;
+        }
+        char line[0x178];
+        std::snprintf(line, sizeof line, "%d--%s", i + 1, goal.name);  // 0x7a3a20
+        briefing->PrintWrapped(line, uint8_t(color), -1);  // vtable +0x138
+        int32_t kind = int32_t(goal.type) + 1;  // +0x50
+        if (kind > 3) kind = 4;
+        if (kind < 0) kind = 0;  // FIX (A): docs/fixes.md (TacticalMap::draw): a negative type indexes typeString before its start
+        std::snprintf(line, sizeof line, "      %s", typeString[kind] != nullptr ? typeString[kind] : "(null)");  // 0x7a3a14, 0x80a3c8
+        briefing->PrintWrapped(line, uint8_t(color), -1);
+        const float timer = events.scenario->checkObjectiveTimer(first + i);  // 0x737e20
+        if (double(timer) > 0.0) {  // 0x743a1c
+          const int32_t seconds = crt_ftol(std::floor(std::fmod(double(timer), 60.0)));  // 0x743a32
+          const int32_t minutes = crt_ftol(double(timer) * (1.0 / 60.0));  // 0x743a47
+          std::snprintf(line, sizeof line, "%02d:%02d", minutes, seconds);  // 0x7a3a08
+        } else {
+          int32_t status = int32_t(goal.status);  // 0x743a6d
+          if (status > 2) status = 3;
+          if (status < 0) status = 0;  // FIX (A): docs/fixes.md (TacticalMap::draw)
+          std::snprintf(line, sizeof line, "      %s", statusString[status] != nullptr ? statusString[status] : "(null)");  // 0x80a3b8
+        }
+        briefing->PrintWrapped(line, uint8_t(color), -1);
+        briefing->Print(nullptr, 0x1f);  // vtable +0x134
+      }
+    }
+    briefing->firstPixel = savedPixel;
+    briefing->ResetPortSize();
+    briefing->PositionScrollTab();
+    aObject::draw();  // 0x60f6f0
+    return;
+  }
+  if (field7c4 != 1) {  // 0x743902: types 0 and 3 only draw their children
+    aObject::draw();
+    return;
+  }
+  auto* const briefing = static_cast<aScrollTextObject*>(object740);  // 0x743b0d
+  GameObject* const unit = static_cast<GameObject*>(shown);  // +0x748
+  const int32_t savedPixel = briefing->firstPixel;
+  const int32_t kind = unit != nullptr ? unit->objectClass : 0;
+  if (unit == nullptr || (kind != 2 && kind != 3 && kind != 4 && kind != 8)) {  // 0x743fdf
+    FillBox(0xe, 0x2a, 0x2c, 0x4c, 0x10);
+    briefing->ShowGUIWindow(0);  // vtable +0xfc
+    aObject::draw();
+    return;
+  }
+  Mover* const mover = static_cast<Mover*>(unit);
+  MechWarrior* const pilot = unit->getPilot();  // vtable +0x110
+  const int32_t mine = mover->localMoverId >= 0 ? 1 : 0;  // +0x1d8
+  aPort backdrop;
+  if (dataDisplayMode != 2) {  // 0x743b6a
+    GetColors();
+    if (field804 != 0) {  // 0x743b86
+      field804 = 0;
+      const char* const name = unit->getTeam() == homeTeam ? "mfddwn01.tga" : "mfddwn03.tga";  // vtable +0x68; 0x7a39f8, 0x7a39e8
+      if (backdrop.init(name) == 0) VFX_pane_copy(backdrop.frame(), 0, 0, portValue->frame(), 6, 0x5d, -1);
+      backdrop.destroy();
+      int32_t shape = int8_t(mover->numBodyLocations);  // +0xfc
+      if (kind == 2) shape += int8_t(mover->numArmorLocations) + 1;  // +0x110
+      AG_shape_draw(port()->frame(), heapBlock7cc, shape, 0x22, 0x65);  // vtable +0xe8
+    }
+    briefing->ShowGUIWindow(0);
+    DrawParts();
+  } else {  // 0x743c47
+    if (field804 != 0) {
+      field804 = 0;
+      if (backdrop.init("mfddwn02.tga") == 0) VFX_pane_copy(backdrop.frame(), 0, 0, portValue->frame(), 6, 0x5d, -1);  // 0x7a39d8
+      backdrop.destroy();
+    }
+    briefing->ShowGUIWindow(-1);
+    drawWeapons();
+  }
+  DrawBar();  // 0x743cb0
+  if (kind == 2) {  // 0x743e6c
+    if (mine != 0) drawPilot(pilot);
+    else FillBox(6, 0x2a, 0x88, 0x4c, 0x10);
+    briefing->firstPixel = savedPixel;
+    briefing->PositionScrollTab();
+    briefing->draw();  // vtable +0x40
+    const int32_t tonnage = crt_ftol(double(unit->getTonnage()));  // vtable +0x14c
+    char weightClass[0x178];
+    cLoadString(thisInstance, tonnage < 0x28 ? 0x82 : tonnage < 0x3c ? 0x83 : tonnage < 0x50 ? 0x84 : 0x85, weightClass, 0xfe);
+    char shortClass[10];
+    std::strncpy(shortClass, weightClass, 9);  // 0x743f3d
+    shortClass[9] = 0;
+    char format[0x178];
+    cLoadString(thisInstance, 0x81, format, 0xfe);
+    char title[0x40];
+    std::snprintf(title, sizeof title, format, mover->getIfaceName(), shortClass, tonnage);  // vtable +0x368; 0x743f80
+    const int32_t x = 0x47 - guiFonts.blueFont->width(reinterpret_cast<uint8_t*>(title)) / 2;  // 0x743f92
+    aFont::writeString(guiFonts.blueFont, port()->frame(), x, 0x54, reinterpret_cast<uint8_t*>(title), -1);
+  } else if (kind == 3) {  // 0x743cca
+    FillBox(6, 0x2a, 0x88, 0x4c, 0x10);
+    if (dataDisplayMode == 1) SetDataDisplayMode(0, 0);  // 0x743cde
+    char title[0x40];
+    std::snprintf(title, sizeof title, "%s", mover->getIfaceName());  // 0x78ab94
+    const int32_t x = 0x47 - guiFonts.greenFont->width(reinterpret_cast<uint8_t*>(title)) / 2;  // 0x743d16
+    aFont::writeString(guiFonts.blueFont, port()->frame(), x, 0x54, reinterpret_cast<uint8_t*>(title), -1);
+    briefing->firstPixel = savedPixel;
+    briefing->PositionScrollTab();
+    briefing->draw();
+    auto* const vehicle = static_cast<GroundVehicle*>(unit);
+    int32_t y = 0xa;
+    int32_t drawn = 0;
+    int32_t portIndex = 0;
+    for (int32_t seat = 0; seat < vehicle->seats; ++seat) {  // 0x743da4
+      MechWarrior* const rider = vehicle->seatPilots[seat];  // +0x914
+      if (rider == nullptr) continue;
+      VFX_pane_copy(ports574[portIndex]->frame(), 0, 0, portValue->frame(), y, 0xc4, 0xfff);
+      const int32_t row = 0xa6 - (guiFonts.greenFont->height() + 2) * drawn;  // 0x743de8
+      aFont::writeString(guiFonts.greenFont, port()->frame(), y, row, reinterpret_cast<uint8_t*>(rider->name), -1);  // +0x0
+      ++drawn;
+      ++portIndex;
+      y += 0x23;
+    }
+  }
+  aObject::draw();
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073eda0 ?BlinkerHandleEvent@@YAXPAVaObject@@PAVaEvent@@@Z (BlinkerHandleEvent)

@@ -172,6 +172,7 @@ void Camera::prepareBackground() {}
 
 // MCX.EXE 2.99.7.2601 @ 0x006ae7d0 ?inverseProject@Camera@@QAEKAAVvector_2d@@AAVvector_3d@@@Z (Camera::inverseProject)
 uint32_t Camera::inverseProject(vector_2d& screen, vector_3d& world) {
+  if (cameraHooks.inverseProject) return cameraHooks.inverseProject(this, screen, world);  // FIX (A): docs/fixes.md (CameraHooks::inverseProject)
   TerrainWindow* w = terrainWindow;
   VertexManager* vm = Terrain::vertexManager;
   const int32_t sx = int16_t(crt_ftol(std::floor(double(screen.x))));

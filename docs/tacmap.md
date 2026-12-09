@@ -112,3 +112,23 @@ the loop with windows and no camera).
 
 drawObjects' ring radii take the sensor's skilled range two ways: the contact loops multiply by `worldUnitsPerMeter` and
 then divide by the scale; the home and enemy sensor loops divide by the scale first (the float rounding differs).
+
+## Part 7 (MC1-210): the unit panel
+
+`TacticalMap::draw` (0x7438d0, vtable +0x40) draws by the display type (`field7c4`): the mission view (2) prints the home
+side's objectives (number and name, type, then the timer from `Scenario::checkObjectiveTimer` or the status); the info
+view (1) draws the shown unit's panel when its class is 2, 3, 4 or 8, else a blank window; the others draw only the base
+object. The panel is `GetColors` (the armor and body colors into `partColors`, +0x7d0 and +0x7db), `DrawParts` (the
+damage pictures through `AG_shape_lookaside`/`AG_shape_translate_draw` with the palette's fade tables), `DrawBar` (the
+effectiveness bar), `drawPilot` (picture, four skill bars, wound ticks, callsign, rank) and `drawWeapons` (the weapons
+sorted by `CompareWeapons` through `crt_qsort`, in three columns by range, then the slots and the ammo).
+
+`tests/differential/test_tacpanel.py` runs `draw` on test_tacinit's maps over 40 random worlds a map: the display type,
+data mode and redraw flag, the objectives and timers, and a shown unit of class 2, 3, 4, 8 or another (body and armor at
+every damage state, inventory, slots, ammo, pilots). The unit's virtuals are stubs on both sides, the shapes, ports,
+fonts, qsort and strings are real. The camera-frame line color of MC1-209 is drawn by the terrain windows, which the
+test world has no cameras for: the bounds test runs the loop with windows and no camera.
+
+The camera-frame lines of `display` (MC1-209's survived break) are covered in test_tacdisplay.py: the four terrain
+windows get cameras (some absent or inactive, ids 0 to 5) whose `inverseProject` answers through
+`CameraHooks::inverseProject` on both sides, the map being each camera's window.
