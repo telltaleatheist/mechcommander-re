@@ -255,6 +255,20 @@ class GVMove(Refit):
             other = rng.choice(self.pilots)
             self.mover_set(point, ptrs=[(0x124, other, self.o2p[other])])
 
+    def routes_inside(self):
+        """Every pilot on a long-range route (+0xe83 2) with its path's global step inside the route: the original's
+        getMoveDistanceLeft 0x6a3660 adds the cost at route[step] (+0xed4 + 0x30 * step), and a negative step reads the
+        pilot's fields before it (the port's FIX (A) adds nothing)."""
+        o = self.o
+        ports = dict(self.paths)
+        for a in self.pilots:
+            if o.read(a + 0xe83, 1)[0] != 2:
+                continue
+            for j in range(2):
+                pa = o.r32(a + PILOT_PATHS + 4 * j)
+                if pa and s32(o.r32(pa + 0x160c)) < 0:
+                    self.write_both(pa + 0x160c, ports[pa] + 0x160c, struct.pack('<i', 0))
+
     def draw_paths(self, rng, m, pilot):
         o = self.o
         ports = dict(self.paths)
@@ -348,6 +362,7 @@ class GVMove(Refit):
         self.draw_vehicle(rng, m, pilot)
         self.draw_pilot(rng, m, pilot)
         self.draw_paths(rng, m, pilot)
+        self.routes_inside()
         fn = rng.choice((3, 3, 3, 3, 3, 4, 4, 5, 5, 6, 7, 7, 8, 9, 9, 10, 10, 10, 0, 1, 2))
         self.rounds[fn] = self.rounds.get(fn, 0) + 1
         what = f'{w} {NAMES[fn]}'

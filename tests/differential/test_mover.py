@@ -214,6 +214,7 @@ class Movers(Teams, Pilots):
         o.u32(self.app_vt + 8, at)
         self.sensor_orig = {c: a for a, c in self.sensors.items()}
         self.mine, self.ports, self.blocks, self.groups = [], {}, {}, []
+        self.ratings_rng = random.Random(194)
         self.calls = self.destroyed = self.compared_heaps = 0
         self.ids = set()
 
@@ -446,7 +447,14 @@ class Movers(Teams, Pilots):
             for i in range(n):
                 master = rng.choice((rng.randrange(64), 0x26, 0x2a))
                 data, dc = 0, None
-                if (other <= i < other + weapons and rng.random() < 0.8) or rng.random() < 0.1:
+                lucky = (other <= i < other + weapons and rng.random() < 0.8) or rng.random() < 0.1  # (the draws as before)
+                if other <= i < other + weapons:
+                    # (NumRangeRatings (31) pairs of figures, as calcOptimalRange 0x68bc40 reads them: the same on both
+                    # sides, drawn on their own, ties now and then)
+                    data, dc = self.malloc(self.cache_orig, 0xf8)
+                    nums = [f32(self.ratings_rng.choice((0.0, 1.0, 2.0, 3.0, self.ratings_rng.uniform(1, 30)))) for _ in range(62)]
+                    self.write_both(data, dc, struct.pack('<62f', *nums))
+                elif lucky:
                     data, dc = self.malloc(self.cache_orig, 0x20)
                 o.write(a + 0x1c * i, bytes([master]))
                 o.u32(a + 0x1c * i + 0x18, data)

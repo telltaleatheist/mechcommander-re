@@ -117,7 +117,6 @@ NOT_REACHED = {
     0x66ba20: 'the 3 by 3 count at the map\'s top or left edge (the vehicle never stands in the first row or column)',
     0x66ba26: 'the 3 by 3 count at the map\'s left edge', 0x66ba43: 'the 3 by 3 count at the map\'s far edge',
     0x66ba50: 'the 3 by 3 count at the map\'s far edge', 0x66ba9b: 'the "Map Tile out of bounds" assert\'s failing side',
-    0x66d2c9: 'a move mode and goal pair netUpdateMovePath\'s mode 1 branch takes (4)',
     0x66fe09: 'a status word naming a part by class 2 or 3 that the object list holds',
     0x66ff23: 'MoveChunk::unpack reporting an error inside buildMoveChunk (not checked whether a packed word can)',
     0x66ffec: 'MoveChunk::unpack reporting an error on a handled word (not checked whether a word can)',

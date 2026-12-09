@@ -269,8 +269,6 @@ class MoverPaths(Movers):
         # A ram at a point with no target (an order the tree takes on from the queue): the original reads the target
         # through 0 at 0x6a6060; it goes on at 0x6a6099 as the port's FIX (A) does, counted.
         self.ram_at_point = 0
-        # (this test's own world, not a subclass's: full range ratings, no plain class 4 target to attack)
-        self.own_world = False
 
         def ram_at_point(uc, a, n, _):
             if uc.reg_read(UC_X86_REG_EBX) == 0:
@@ -517,32 +515,13 @@ class MoverPaths(Movers):
         return margin <= row < self.height - margin and margin <= col < self.width - margin
 
     # The world.
-    def full_ratings(self, m):
-        """Each weapon given data of NumRangeRatings (31) pairs of figures, as calcOptimalRange reads them (the
-        world's blocks are 0x20 bytes or none; with none the original reads through 0, the port's FIX (A)): the same
-        figures on both sides, drawn on their own (ties now and then)."""
-        o, p = self.o, self.probe
-        inv = o.r32(m + 0x114)
-        if not inv:
-            return
-        other, weapons = o.read(m + 0x118, 2)
-        for i in range(other, other + weapons):
-            nums = [f32(self.ratings_rng.choice((0.0, 1.0, 2.0, 3.0, self.ratings_rng.uniform(1, 30)))) for _ in range(62)]
-            da, dc = self.malloc(self.cache_orig, 0xf8)
-            self.write_both(da, dc, struct.pack('<62f', *nums))
-            o.u32(inv + 0x1c * i + 0x18, da)
-            _, words = self.port_words(m)
-            p.probe_mo_inventory_item(words[self.ptr_index[0x114]], i, o.read(inv + 0x1c * i, 1)[0], dc)
-
     def world_made(self, rng, w):
         o, p = self.o, self.probe
         self.weights(rng)
-        if self.own_world and not hasattr(self, 'ratings_rng'):
-            self.ratings_rng = random.Random(194)
         for m in self.mine:
             self.mover_fields(rng, m, place=True)
-            if self.own_world:
-                self.full_ratings(m)
+            if not self.ammo_inside(m):  # (a unit's weapons without ammo totals: the original reads near address 0)
+                self.mover_set(m, [(0x119, bytes(1)), (0x140, b'\xff\xff')])  # (and no longest and shortest range weapons: +0x140, +0x141)
         for a in self.pilots:
             self.pilot_fields(rng, a)
         self.make_object_map(rng, w)
@@ -1739,7 +1718,7 @@ class MoverPaths(Movers):
             if not placed:
                 return
             t = rng.choice(placed + [0])
-            if self.own_world and t and s32(o.r32(t + 4)) == 4 and not self.real_class_4(t):
+            if t and s32(o.r32(t + 4)) == 4 and not self.real_class_4(t):
                 t = 0  # (execute's status reads a class 4 target's carrier, +0x8d4, past a plain mover's 0x8a0 bytes)
             args = (unit, origin, t, rng.choice((0, 1, 2, 3)), rng.choice((0, 1, 2, 3)), u(rng.randrange(-4, 4)),
                     u(rng.randrange(-2, 3)), flags)
@@ -2839,9 +2818,8 @@ class MoverPaths(Movers):
 
 def main():
     worlds = int(sys.argv[1]) if len(sys.argv) > 1 else 200
-    rng = random.Random(8803)
+    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 8805)
     t = MoverPaths()
-    t.own_world = True
     name = 'Achilles'
     try:
         if t.load(name) != 0:
