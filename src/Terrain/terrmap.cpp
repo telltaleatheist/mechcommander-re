@@ -37,6 +37,14 @@
 #include "gui/afont.h"
 #include "main.h"
 #include "mission/scenario.h"
+#include <vector>
+#include "Object/artlry.h"
+#include "Object/contact.h"
+#include "Vfx/sprites.h"
+#include "Vfx/vfx3d.h"
+#include "crt/ftol.h"
+#include "crt/x87cmp.h"
+#include "gui/display.h"
 
 TacticalMapHooks tacticalMapHooks;
 int32_t realSalvageCount = 0;  // 0x0080a3f0
@@ -44,6 +52,8 @@ char* statusString[4] = {};    // 0x0080a3b8
 char* typeString[5] = {};      // 0x0080a3c8
 char callingText[0x40] = {};   // 0x0080a378
 vector_3d tacMapCenter = {};   // 0x0080a3e0
+float tacFrameLength = 0.0f;   // 0x0080a3f4
+int32_t onNow = 0;             // 0x0080a3f8
 
 namespace {
 constexpr float kRoot = 0.70710677f;  // 0x0077f0cc; 0x0077f0c4 is its negative
@@ -1155,6 +1165,382 @@ void TacticalMap::handleEvent(aEvent* event) {
       break;
   }
   aObject::handleEvent(event);
+}
+
+namespace {
+// The pane the objects are drawn into: the window at +0x594 and its four edges at +0x598 to +0x5a4.
+PANE tacPane(const TacticalMap* map) { return PANE{map->window594, map->field598, map->field59c, map->field5a0, map->field5a4}; }
+bool isMoverClass(int32_t kind) { return kind == 2 || kind == 3 || kind == 4 || kind == 8; }
+// The pilot's +0x34 is 2 once it has withdrawn; FIX (A): docs/fixes.md (TacticalMap::drawObjects).
+bool pilotWithdrew(GameObject* object) {
+  MechWarrior* const pilot = object->getPilot();  // vtable +0x110
+  return pilot != nullptr && pilot->field34 == 2;
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x00742ca0 ?display@TacticalMap@@UAEXXZ (TacticalMap::display)
+// FIX (A): docs/fixes.md (TacticalMap::display).
+void TacticalMap::display() {
+  if (IsShowing() == 0) return;  // vtable +0x104
+  if (IsHidden() != 0 && slide == 0) {  // vtable +0x10c; 0x742cd3
+    if (portValue != nullptr) portValue->copyTo(frame(), 0, 0, 0);  // vtable +0x24
+    for (int32_t i = 0; i < numChildren; ++i) childList[i]->display();  // vtable +0xc8
+    return;
+  }
+  if (slide != 0) {  // 0x742d26
+    moveTo(x() + slide, y(), -1);  // vtable +0x1c
+    if (hidden != 0) {
+      if (rectIntersect(GuiRect{2, 0, application->width(), application->height()}) == 0) slide = 0;  // vtable +0x4c; 0x742d8b
+    } else {
+      bool settled = false;
+      if (slide < 0 && !(savedX < globalX()) && savedY >= globalY()) settled = true;  // 0x742d94
+      if (!settled && slide > 0 && !(savedX > globalX()) && !(savedY > globalY())) settled = true;  // 0x742db8
+      if (settled) {  // 0x742dd7
+        aObject* const bar = parent;  // +0x474
+        const int32_t barY = bar != nullptr ? bar->globalY() : 0;  // FIX (A): no parent, the original read through 0
+        const int32_t barX = bar != nullptr ? bar->globalX() : 0;
+        moveTo(savedX - barX, savedY - barY, -1);
+        slide = 0;
+      }
+    }
+  }
+  if (!(IsHidden() != 0 && slide == 0)) {  // 0x742e07
+    char text[0x100];
+    switch (field7c4) {
+      case 0: {
+        if (events.scenario == nullptr) break;  // FIX (A): no scenario, the original read its time limit through 0
+        const int32_t timeLimit = events.scenario->timeLimit;  // +0x290
+        if (timeLimit < 0) {  // 0x742f42
+          cLoadString(thisInstance, 0xbc, text, 0xfe);
+          aFont::writeString(guiFonts.whiteFont, port()->frame(), 0x3c, 0xab, reinterpret_cast<uint8_t*>(text), -1);
+        } else if (x87Below(double(field7f0) + 1.0, double(events.actualTime))) {  // 0x742e55
+          field7f0 = events.actualTime;
+          FillBox(0x37, 0xaa, 0x88, 0xb2, 0x12);
+          const float left = float(double(timeLimit) - double(events.actualTime));
+          if (!x87Below(double(left), 0.0)) {  // 0x742ea1
+            const int32_t seconds = crt_ftol(std::fmod(double(left), 60.0));  // 0x742eb7
+            const int32_t minutes = crt_ftol(double(left) * double(0.016666668f));
+            std::snprintf(text, sizeof text, "%02i:%02i", minutes, seconds);
+            aFont::writeString(guiFonts.whiteFont, port()->frame(), 0x3c, 0xab, reinterpret_cast<uint8_t*>(text), -1);
+          } else {
+            std::snprintf(text, sizeof text, "00:00");
+            aFont::writeString(guiFonts.redFont, port()->frame(), 0x3c, 0xab, reinterpret_cast<uint8_t*>(text), -1);
+          }
+        }
+        // FIX (A): docs/fixes.md (TacticalMap::display): no port or picture frame, or no zoom (the original divides by it).
+        if (portValue == nullptr || port55c == nullptr || mapPort == nullptr || portValue->frame() == nullptr ||
+            port55c->frame() == nullptr || mapPort->frame() == nullptr || zoom == 0) {
+          drawObjects();
+          break;
+        }
+        const int32_t halfWidth = mapWidth >> 1;
+        const int32_t halfHeight = mapHeight >> 1;
+        const int32_t viewWidth = halfWidth / zoom;
+        const int32_t viewHeight = halfHeight / zoom;
+        const uint32_t uLeft = uint32_t((scrollX - viewWidth) + halfWidth) << 16;  // 0x742fcd
+        const uint32_t uRight = uint32_t(((scrollX - halfWidth) + viewWidth) + mapWidth) << 16;
+        const uint32_t vTop = uint32_t((scrollY - viewHeight) + halfHeight) << 16;
+        const uint32_t vBottom = uint32_t(((scrollY - halfHeight) + viewHeight) + mapHeight) << 16;
+        SCRNVERTEX corners[4] = {{6, 0x22, 0, uLeft, vTop, 0}, {0x88, 0x22, 0, uRight, vTop, 0},
+                                 {0x88, 0xa4, 0, uRight, vBottom, 0}, {6, 0xa4, 0, uLeft, vBottom, 0}};
+        VFX_map_polygon(portValue->frame(), 4, corners, port55c->frame()->window, 2);
+        if (drawRevealedTacMap == 0) {  // 0x7431b7
+          vector_3d at[4] = {{6.0f, 34.0f, 0.0f}, {136.0f, 34.0f, 0.0f}, {136.0f, 164.0f, 0.0f}, {6.0f, 164.0f, 0.0f}};
+          tacMapToWorld(at[0], -1);
+          tacMapToWorld(at[1], -1);
+          tacMapToWorld(at[3], -1);
+          tacMapToWorld(at[2], -1);
+          int32_t u[4], v[4];
+          for (int32_t k = 0; k < 4; ++k) {
+            const double across = (double(at[k].x) - double(Terrain::mapTopLeft3d100.x)) * double(Terrain::OneOvermetersPerVertex);
+            const float down = float(double(Terrain::mapTopLeft3d100.y) - double(at[k].y));
+            const float downScaled = float(double(down) * double(Terrain::OneOvermetersPerVertex));
+            u[k] = crt_ftol(across * 65536.0 + 0.5);
+            v[k] = crt_ftol(double(downScaled) * 65536.0 + 0.5);
+          }
+          corners[0].u = uint32_t(u[0] + 0x20000), corners[0].v = uint32_t(v[0] + 0x10000);
+          corners[1].u = uint32_t(u[1] - 0x10000), corners[1].v = uint32_t(v[1] + 0x10000);
+          corners[2].u = uint32_t(u[2] - 0x10000), corners[2].v = uint32_t(v[2] - 0x10000);
+          corners[3].u = uint32_t(u[3] + 0x10000), corners[3].v = uint32_t(v[3] - 0x20000);
+          VFX_map_polygon(portValue->frame(), 4, corners, mapPort->frame()->window, 2);
+        }
+        PANE pane = tacPane(this);
+        for (int32_t window = 0; window < 4; ++window) {  // 0x743366
+          TerrainWindow* const terrainWindow = land->getTerrainWindow(window);
+          if (terrainWindow == nullptr || terrainWindow->camera == nullptr || terrainWindow->camera->active == 0) continue;
+          Camera* const camera = terrainWindow->camera;
+          aObject* const view = static_cast<aObject*>(camera->window);  // +0xdc
+          vector_2d topLeft{0.0f, 0.0f};
+          vector_2d bottomRight{float(view->width()), float(view->height())};  // vtable +0xc, +0x10
+          vector_3d first{}, second{};
+          camera->inverseProject(topLeft, first);
+          camera->inverseProject(bottomRight, second);
+          worldToTacMap(first, -1);
+          worldToTacMap(second, -1);
+          uint8_t color = 0x1f;
+          switch (camera->id) {
+            case 1: color = 0xef; break;
+            case 2: color = 0x0b; break;
+            case 3: color = 0xf2; break;
+            case 4: color = 0x0c; break;
+            default: break;
+          }
+          first.x = float(double(first.x) - double(field598));  // 0x7433f1
+          second.x = float(double(second.x) - double(field598));
+          first.y = float(double(first.y) - double(field59c));
+          second.y = float(double(second.y) - double(field59c));
+          const int32_t y2 = crt_ftol(double(second.y));
+          const int32_t x2 = crt_ftol(double(second.x));
+          const int32_t x1 = crt_ftol(double(first.x));
+          const int32_t y1 = crt_ftol(double(first.y));
+          VFX_line_draw(&pane, x1, y2, x2, y2, 0, color);
+          VFX_line_draw(&pane, x2, y1, x2, y2, 0, color);
+          VFX_line_draw(&pane, x2, y1, x1, y1, 0, color);
+          VFX_line_draw(&pane, x1, y1, x1, y2, 0, color);
+        }
+        drawObjects();  // 0x744010
+        break;
+      }
+      case 1:
+      case 2: {
+        const uint32_t now = ::display.tickCount != nullptr ? ::display.tickCount() : 0;  // GetTickCount
+        if (now > uint32_t(field7ec) + 500u) {  // 0x743558
+          field7ec = int32_t(::display.tickCount != nullptr ? ::display.tickCount() : 0);
+          draw();  // vtable +0x40
+        }
+        break;
+      }
+      case 3: {
+        const uint32_t now = ::display.tickCount != nullptr ? ::display.tickCount() : 0;
+        if (events.MPlayer == nullptr && now > uint32_t(field7ec) + 500u) {  // 0x743582
+          field7ec = int32_t(::display.tickCount != nullptr ? ::display.tickCount() : 0);
+          UpdateSalvage();  // 0x745c60
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    if (field7f8 != 0) {  // 0x7435a4
+      FillBox(0x15, 0xe2, 0x87, 0xe8, 0x10);
+      const char* label = helpText;  // +0x7f4
+      char line[0x100];
+      if (label == nullptr) {
+        cLoadString(thisInstance, 0x97, line, 0xfe);  // 0x7435ec: ebp-0x1c8
+        label = line;
+      }
+      aFont::writeString(guiFonts.blueFont, port()->frame(), 0x15, 0xe2, reinterpret_cast<uint8_t*>(const_cast<char*>(label)), -1);
+      field7f8 = 0;
+    }
+    if (portValue != nullptr) portValue->copyTo(frame(), 0, 0, 0);  // 0x743642
+  }
+  if (inside != 0) application->SetCurrentCursor(0);  // 0x743666
+  if (stateValue != 2) {  // 0x743680
+    for (int32_t i = 0; i < numChildren; ++i) childList[i]->display();  // vtable +0xc8
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00744010 ?drawObjects@TacticalMap@@QAEXXZ (TacticalMap::drawObjects)
+// FIX (A): docs/fixes.md (TacticalMap::drawObjects).
+void TacticalMap::drawObjects() {
+  tacFrameLength = float(double(shell.frameLength) + double(tacFrameLength));  // 0x74401f
+  if (double(tacFrameLength) > 0.2) {
+    tacFrameLength = 0.0f;
+    onNow = ~onNow;
+  }
+  Scenario* const scene = events.scenario;
+  if (scene == nullptr || homeTeam == nullptr) return;  // FIX (A): no scenario or no home team
+  PANE pane = tacPane(this);
+  // 0x744010: worldToTacMap, less +0x598 and +0x59c
+  auto place = [&](float x, float y, int32_t& sx, int32_t& sy) {
+    vector_3d at{x, y, 0.0f};
+    worldToTacMap(at, -1);
+    sx = crt_ftol(std::floor(double(at.x))) - field598;
+    sy = crt_ftol(std::floor(double(at.y))) - field59c;
+  };
+  // 0x744010: getSkilledRange * worldUnitsPerMeter / scale (the contacts' loops)
+  auto contactRange = [&](SensorSystem* sensor) {
+    float range = -1.0f;
+    if (sensor != nullptr && sensor->enabled() != 0)
+      range = float(double(sensor->getSkilledRange()) * double(worldUnitsPerMeter) / double(scale));
+    return range;
+  };
+  // 0x744010: getSkilledRange / scale * worldUnitsPerMeter (the sensor loops)
+  auto sensorRange = [&](SensorSystem* sensor) {
+    return float(double(sensor->getSkilledRange()) / double(scale) * double(worldUnitsPerMeter));
+  };
+  const int32_t home = homeTeam->alignment;  // +0x8
+  auto ring = [&](GameObject* object, SensorSystem* sensor, float range, int32_t sx, int32_t sy) {
+    int8_t color = -0x11;
+    if (object->getAlignment() == home) color = 0x1f;  // vtable +0x174
+    if (x87Below(double(sensor->multiplier), 1.0)) color = -0xe;
+    const int32_t r = crt_ftol(double(range));
+    AG_ellipse_draw(&pane, sx, sy, r, r, color);
+  };
+
+  const int32_t objectives = homeTeam->field18;  // +0x18
+  if (objectives > 0) {  // 0x744060
+    int32_t offset = homeTeam->field14 * 0x70;  // +0x14
+    for (int32_t i = 0; i < objectives; ++i, offset += 0x70) {
+      const ScenarioObjective& goal = *reinterpret_cast<ScenarioObjective*>(reinterpret_cast<uint8_t*>(scene->objectives) + offset);
+      if (x87Equal(double(goal.x), -99.0) || x87Equal(double(goal.y), -99.0) || x87Equal(double(goal.z), -99.0)) continue;
+      if (goal.status != 0) continue;
+      if (onNow != 0) {  // 0x7440e1
+        int32_t sx, sy;
+        place(goal.x, goal.y, sx, sy);
+        AG_ellipse_fill(&pane, sx, sy, 2, 2, 0x1f);
+        uint8_t color;
+        switch (goal.status) {
+          case 0: color = 0xf2; break;
+          case 1: color = 0x0b; break;
+          case 2: color = 0xef; break;
+          default: color = 0; break;
+        }
+        char number[16];
+        std::snprintf(number, sizeof number, "%d", i + 1);
+        lineFont->print(sx, sy, number, color, &pane);
+      }
+      if (field810 == 0) {  // 0x7441e8
+        int32_t at = homeTeam->field14 * 0x70;
+        for (int32_t k = 0; k < objectives; ++k, at += 0x70) {
+          const ScenarioObjective& area = *reinterpret_cast<ScenarioObjective*>(reinterpret_cast<uint8_t*>(scene->objectives) + at);
+          if (!(double(area.radius) > 0.0)) continue;
+          const double across = (double(area.x) - double(Terrain::mapTopLeft3d100.x));
+          const float down = float(double(Terrain::mapTopLeft3d100.y) - double(area.y));
+          const float fx = float(std::floor(double(Terrain::OneOvermetersPerVertex) * across));
+          const float fy = float(std::floor(double(Terrain::OneOvermetersPerVertex) * double(down)));
+          const int32_t cx = crt_ftol(std::floor(double(fx)));
+          const int32_t cy = crt_ftol(std::floor(double(fy)));
+          const int32_t r = crt_ftol(double(area.radius) / double(scale) * double(worldUnitsPerMeter));
+          VFX_ellipse_fill(mapPort->frame(), cx, cy, r, r, 0x14);
+        }
+        field810 = -1;
+      }
+    }
+  }
+
+  static GameObject* contacts[MAX_TEAM_CONTACTS];  // 0x809f78
+  const int32_t homeId = homeTeam->id;  // +0x4
+  const int32_t sensorCount = homeTeam->getSensorContacts(contacts);
+  for (int32_t i = 0; i < sensorCount; ++i) {  // 0x74433e
+    GameObject* const object = contacts[i];
+    if (object == nullptr) continue;  // FIX (A): a let-go contact
+    int32_t tagged = 0;
+    object->getContactType(homeId, tagged);  // vtable +0x9c
+    if (object->getAwake() == 0 || object->isDisabled() != 0 || object->inTransport() != 0) continue;
+    const int32_t kind = object->objectClass;
+    if (isMoverClass(kind) ? pilotWithdrew(object) : false) continue;
+    const float x = object->getPosition().x;  // vtable +0x6c
+    const float y = object->getPosition().y;
+    int32_t sx, sy;
+    place(x, y, sx, sy);
+    AG_ellipse_fill(&pane, sx, sy, 2, 2, tagged == 0 ? 10 : 0xcf);
+    if (field558 != 0 && isMoverClass(kind)) {  // 0x7444a5
+      SensorSystem* const sensor = static_cast<Mover*>(object)->sensor;  // +0x128
+      const float range = contactRange(sensor);
+      if (double(range) > 0.0) ring(object, sensor, range, sx, sy);
+    }
+  }
+
+  const int32_t sightCount = homeTeam->getLOSContacts(contacts);
+  for (int32_t i = 0; i < sightCount; ++i) {  // 0x744589
+    GameObject* const object = contacts[i];
+    if (object == nullptr) continue;  // FIX (A): a let-go contact
+    const int32_t kind = object->objectClass;
+    if (!(kind > 1 && kind < 4)) continue;
+    if (object->getAwake() == 0 || object->isDisabled() != 0 || object->inTransport() != 0 || pilotWithdrew(object)) continue;
+    const vector_3d position = object->getPosition();
+    int32_t sx, sy;
+    place(position.x, position.y, sx, sy);
+    AG_ellipse_fill(&pane, sx, sy, 2, 2, 0xcf);
+    if (field558 != 0) {  // 0x7446a1
+      SensorSystem* const sensor = static_cast<Mover*>(object)->sensor;
+      const float range = contactRange(sensor);
+      if (double(range) > 0.0) ring(object, sensor, range, sx, sy);
+    }
+  }
+
+  if (field558 != 0) {  // 0x744567
+    for (int32_t i = 0; i < homeTeam->numSensors; ++i) {  // 0x74476e
+      SensorSystem* const sensor = homeTeam->sensors[i];
+      if (sensor->enabled() == 0 || sensor->owner->objectClass == 7) continue;
+      const float range = sensorRange(sensor);
+      if (!(double(range) > 0.0)) continue;
+      const vector_3d position = sensor->owner->getPosition();
+      int8_t color = 0x1f;
+      if (x87Below(double(sensor->multiplier), 1.0)) color = -0x14;
+      int32_t sx, sy;
+      place(position.x, position.y, sx, sy);
+      const int32_t r = crt_ftol(double(range));
+      AG_ellipse_draw(&pane, sx, sy, r, r, color);
+    }
+    Team* const other = homeTeam == innerSphereTeam ? clanTeam : innerSphereTeam;
+    for (int32_t i = 0; i < other->numSensors; ++i) {  // 0x7448a3
+      SensorSystem* const sensor = other->sensors[i];
+      GameObject* const owner = sensor->owner;
+      if (owner->isBuilding() == 0 || sensor->enabled() == 0 || owner->isRevealed() == 0) continue;
+      const float range = sensorRange(sensor);
+      if (!(double(range) > 0.0)) continue;
+      const vector_3d position = owner->getPosition();
+      int32_t sx, sy;
+      place(position.x, position.y, sx, sy);
+      int8_t color = -0x11;
+      if (x87Below(double(sensor->multiplier), 1.0)) color = -0xe;
+      const int32_t r = crt_ftol(double(range));
+      AG_ellipse_draw(&pane, sx, sy, r, r, color);
+    }
+  }
+
+  ObjectQueueNode* const mechs = homeTeam == innerSphereTeam ? innerSphereMechList : clanMechList;  // 0x7449d7
+  std::vector<std::pair<int32_t, int32_t>> selected;  // FIX (A): docs/fixes.md (TacticalMap::drawObjects)
+  if (mechs != nullptr) {  // FIX (A): no list
+    for (BaseObject* walk = mechs->head; walk != nullptr; walk = walk->queueNext) {
+      GameObject* const object = static_cast<GameObject*>(walk);
+      if (object->getAwake() == 0 || object->isDisabled() != 0) continue;
+      const float x = object->getPosition().x;
+      const float y = object->getPosition().y;
+      int32_t sx, sy;
+      place(x, y, sx, sy);
+      if (events.theInterface->IsSelected(object->partId) == 0) {  // 0x6d0790
+        AG_ellipse_fill(&pane, sx, sy, 2, 2, 0xf);
+      } else {
+        selected.emplace_back(sx, sy);
+      }
+    }
+  }
+  for (const auto& dot : selected) AG_ellipse_fill(&pane, dot.first, dot.second, 2, 2, 0xb);
+
+  ObjectQueueNode* const list = objectList != nullptr ? objectList->findList(DEFAULT_LIST_ID) : nullptr;  // 0x744b47
+  if (list == nullptr) return;
+  for (BaseObject* walk = list->head; walk != nullptr; walk = walk->queueNext) {  // 0x744bda
+    if (walk->objectClass != 7) continue;
+    Artillery* const shot = static_cast<Artillery*>(walk);
+    if (shot->getAlignment() != home && !x87Below(double(shot->timeToImpact), 4.0)) continue;  // vtable +0x174; +0xa4
+    const vector_3d position = shot->getPosition();
+    int32_t sx, sy;
+    place(position.x, position.y, sx, sy);
+    int32_t range = 0;
+    int32_t radius = crt_ftol(double(crt_ftol(double(static_cast<ArtilleryType*>(shot->getObjectType())->nominalMinorRange)) * 2) / double(scale));  // vtable +0x10, +0x54
+    if (radius == 0) {  // 0x744cb6
+      radius = 2;
+      if (x87Below(double(shot->timeToImpact), 0.0)) {
+        int32_t sensed = 0;
+        if (shot->sensor != nullptr) sensed = crt_ftol(double(shot->sensor->getSkilledRange()));  // +0xb4
+        sensed = crt_ftol(double(sensed) / double(scale));
+        range = crt_ftol(double(sensed) * double(worldUnitsPerMeter));
+      }
+    }
+    if (onNow != 0) continue;  // 0x744d0e
+    int32_t fill;
+    if (shot->getAlignment() == home) {
+      if (range > 0) AG_ellipse_draw(&pane, sx, sy, range, range, x87Below(double(shot->sensor->multiplier), 1.0) ? 0xec : 0x1f);
+      fill = 0xf;
+    } else {
+      if (range > 0) AG_ellipse_draw(&pane, sx, sy, range, range, x87Below(double(shot->sensor->multiplier), 1.0) ? 0xf2 : 0xef);
+      fill = 0xcf;
+    }
+    AG_ellipse_fill(&pane, sx, sy, radius, radius, fill);
+  }
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073eda0 ?BlinkerHandleEvent@@YAXPAVaObject@@PAVaEvent@@@Z (BlinkerHandleEvent)

@@ -26,6 +26,8 @@ extern char* statusString[4];     // 0x0080a3b8 (init and draw: MC1-207, MC1-210
 extern char* typeString[5];       // 0x0080a3c8
 extern char callingText[0x40];    // 0x0080a378
 extern vector_3d tacMapCenter;    // 0x0080a3e0
+extern float tacFrameLength;      // 0x0080a3f4 drawObjects' blink clock
+extern int32_t onNow;             // 0x0080a3f8 its blink phase
 
 class aScrollTextObject;
 class aChatWindow;
@@ -110,6 +112,10 @@ class TacticalMap : public aObject {
   void draw() override;
   // MCX.EXE 2.99.7.2601 @ 0x00742600 ?handleEvent@TacticalMap@@UAEXPAVaEvent@@@Z (TacticalMap::handleEvent)
   void handleEvent(aEvent* event) override;
+  // MCX.EXE 2.99.7.2601 @ 0x00742ca0 ?display@TacticalMap@@UAEXXZ (TacticalMap::display)
+  void display() override;
+  // MCX.EXE 2.99.7.2601 @ 0x00744010 ?drawObjects@TacticalMap@@QAEXXZ (TacticalMap::drawObjects)
+  void drawObjects();
   // MCX.EXE 2.99.7.2601 @ 0x00744e10 ?SetDisplayType@TacticalMap@@QAEXW4TacmapDisplayTypes@@@Z (TacticalMap::SetDisplayType)
   void SetDisplayType(int32_t type);
   // MCX.EXE 2.99.7.2601 @ 0x00740590 ?resize@TacticalMap@@UAEXJJ@Z (TacticalMap::resize)

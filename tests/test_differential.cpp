@@ -101,6 +101,7 @@ TEST(diff_tacmap) { EXPECT(run_script("test_tacmap.py")); }
 TEST(diff_tacbuttons) { EXPECT(run_script("test_tacbuttons.py")); }
 TEST(diff_tacinit) { EXPECT(run_script("test_tacinit.py")); }
 TEST(diff_tachandle) { EXPECT(run_script("test_tachandle.py")); }
+TEST(diff_tacdisplay) { EXPECT(run_script("test_tacdisplay.py")); }
 TEST(diff_iface) { EXPECT(run_script("test_iface.py")); }
 TEST(diff_terrain_draw) { EXPECT(run_script("test_terrain_draw.py")); }
 TEST(diff_terrain_draw_all) { EXPECT(run_script("test_terrain_draw_all.py")); }

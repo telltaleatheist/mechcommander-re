@@ -391,6 +391,9 @@ TEST(tacmap_artillery_click_with_no_panes) {
 // through address 0 (FIX (A), docs/fixes.md: TacticalMap::init).
 #include "Engine/bitflag.h"
 #include "Object/team.h"
+#include "mission/scenario.h"
+#include "Vfx/vfx.h"
+#include "Engine/font.h"
 namespace {
 std::vector<std::string> initTexts;
 struct InitWorld {
@@ -560,6 +563,102 @@ void driveMap(TacticalMap* map) {
   application->release();
 }
 }  // namespace
+
+// MC1-209: display and drawObjects on a map whose init found no art, with nothing the unit loops read set (no scenario,
+// no teams, no lists, no contact manager, no terrain windows), then with a scenario and a team but no lists, in every
+// display type, hidden and sliding, with the clock past the time limit, as test_tacdisplay.py's worlds without units.
+TEST(tacmap_display_and_draw_objects_with_nothing_set) {
+  World w;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/tacmap_display_empty";
+  std::filesystem::create_directories(dir);
+  setWriteFolder(dir);
+  static InterfaceObject iface;
+  static BoundsCamera camera;
+  BoundsPane pane;
+  BoundsHolder holder;
+  static ScenarioMap scenarioMap;
+  static MapBlockManager blocks;
+  static Terrain terrain;
+  pane.cam = &camera;
+  holder.active = &pane;
+  std::vector<uint8_t> dotData = boundsDotFont();
+  aFont dots;
+  dots.data = dotData.data();
+  for (int32_t i = 0; i < 256; ++i) dots.colors[i] = uint8_t(i);
+  aFont* savedFonts[10][3];
+  std::memcpy(savedFonts, guiFonts.fonts, sizeof savedFonts);
+  for (auto& row : guiFonts.fonts)
+    for (aFont*& font : row) font = &dots;
+  aMainWindow* const savedHolder = mainHolder;
+  ScenarioMap* const savedScenarioMap = GameMap;
+  MapBlockManager* const savedBlocks = Terrain::mapBlockManager;
+  Terrain* const savedLand = land;
+  InitWorld world(dir);
+  events.MPlayer = nullptr;
+  events.theInterface = &iface;
+  soundSystem = ::new (soundStorage) SoundSystem;
+  mainHolder = &holder;
+  GameMap = &scenarioMap;
+  Terrain::mapBlockManager = &blocks;
+  land = &terrain;
+  tacticalMapHooks = TacticalMapHooks{};
+  tacticalMapHooks.draw = [](TacticalMap*) {};
+  auto* map = new TacticalMap;
+  Terrain::terrainTacticalMap = map;
+  map->init(0, 0);
+  map->ShowGUIWindow(-1);
+  static std::vector<uint8_t> screen(640 * 480);
+  static WINDOW screenWindow{screen.data(), 639, 479, nullptr, nullptr};
+  static PANE screenPane{&screenWindow, 0, 0, 639, 479};
+  map->frameValue = &screenPane;
+  map->numChildren = 0;  // (init found no art: the pictures' frames are not any pane's)
+  static Font numbers;
+  numbers.height = 8;
+  Font* const savedLineFont = lineFont;
+  lineFont = &numbers;
+  static Team team;
+  static ScenarioObjective goals[8];
+  static uint8_t scenarioBytes[sizeof(Scenario)];
+  for (int32_t stage = 0; stage < 2; ++stage) {
+    if (stage == 1) {
+      events.scenario = reinterpret_cast<Scenario*>(scenarioBytes);
+      events.scenario->objectives = goals;
+      events.scenario->timeLimit = 30;
+      events.actualTime = 700.0f;
+      team.field14 = 0;
+      team.field18 = 8;
+      homeTeam = innerSphereTeam = clanTeam = &team;
+      for (ScenarioObjective& goal : goals) {
+        goal.status = 0;
+        goal.x = goal.y = goal.z = 0.0f;
+        goal.radius = 12.0f;
+      }
+    }
+    for (int32_t type : {0, 1, 2, 3, 0}) {
+      map->SetDisplayType(type);
+      for (int32_t hidden : {0, -1})
+        for (int32_t slide : {0, -20, 20}) {
+          map->hidden = hidden;
+          map->slide = slide;
+          map->field7f8 = -1;
+          map->field810 = -1;
+          tacFrameLength = 1.0f;
+          map->display();
+          map->drawObjects();
+        }
+    }
+  }
+  events.scenario = nullptr;
+  homeTeam = innerSphereTeam = clanTeam = nullptr;
+  lineFont = savedLineFont;
+  tacticalMapHooks = TacticalMapHooks{};
+  application->release();
+  std::memcpy(guiFonts.fonts, savedFonts, sizeof savedFonts);
+  mainHolder = savedHolder;
+  GameMap = savedScenarioMap;
+  Terrain::mapBlockManager = savedBlocks;
+  land = savedLand;
+}
 
 TEST(tacmap_display_types_and_events_with_no_art) {
   World w;

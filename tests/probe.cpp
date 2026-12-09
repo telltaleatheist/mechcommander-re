@@ -4637,6 +4637,264 @@ PROBE void probe_th_taller(int32_t which, int32_t times) {
   view->port()->heightValue = view->height() * times;
 }
 
+
+// ---- MC1-209: TacticalMap::display and drawObjects over a world of stand-in units (test_tacdisplay.py).
+#include "Object/artlry.h"
+#include "Object/contact.h"
+#include "Object/mover.h"
+#include "Object/objque.h"
+#include "Object/warrior.h"
+namespace {
+constexpr int32_t TD_MAX = 24;
+struct TdAnswers {
+  int32_t awake = 1, disabled = 0, transport = 0, withdrew = 0, alignment = 1, tagged = 0, building = 0, revealed = 0;
+  int32_t existsAwake = 1, rangeIndex = 0;
+  vector_3d at{};
+};
+struct TdMover : Mover {
+  TdAnswers a;
+  using GameObject::getContactType;
+  int32_t getAwake() override { return a.awake; }
+  int32_t isDisabled() override { return a.disabled; }
+  int32_t inTransport() override { return a.transport; }
+  MechWarrior* getPilot() override;
+  vector_3d getPosition() override { return a.at; }
+  int32_t getAlignment() override { return a.alignment; }
+  int32_t getContactType(int32_t, int32_t& tagged) override {
+    tagged = a.tagged;
+    return 0;
+  }
+  int32_t isBuilding() override { return a.building; }
+  int32_t isRevealed() override { return a.revealed; }
+  int32_t getExistsAndAwake() override { return a.existsAwake; }
+};
+struct TdShot : Artillery {
+  TdAnswers a;
+  ArtilleryType* type = nullptr;
+  using GameObject::getContactType;
+  int32_t getAwake() override { return a.awake; }
+  vector_3d getPosition() override { return a.at; }
+  int32_t getAlignment() override { return a.alignment; }
+  int32_t isBuilding() override { return a.building; }
+  int32_t isRevealed() override { return a.revealed; }
+  int32_t getExistsAndAwake() override { return a.existsAwake; }
+  ObjectType* getObjectType() override { return type; }
+};
+alignas(16) uint8_t tdPilotStore[2][sizeof(MechWarrior)];
+alignas(16) uint8_t tdMoverStore[TD_MAX][sizeof(TdMover)];
+alignas(16) uint8_t tdShotStore[TD_MAX][sizeof(TdShot)];
+alignas(16) uint8_t tdTypeStore[TD_MAX][sizeof(ArtilleryType)];
+alignas(16) uint8_t tdSensorStore[TD_MAX][sizeof(SensorSystem)];
+alignas(16) uint8_t tdTeamStore[3][sizeof(Team)];
+alignas(16) uint8_t tdScenarioStore2[sizeof(Scenario)];
+alignas(16) uint8_t tdManagerStore[sizeof(PotentialContactManager)];
+alignas(16) uint8_t tdQueueStore[sizeof(ObjectQueue)];
+alignas(16) uint8_t tdNodeStore[3][sizeof(ObjectQueueNode)];
+alignas(16) uint8_t tdWindowStore[4][sizeof(TerrainWindow)];
+TdMover* tdMovers[TD_MAX];
+TdShot* tdShots[TD_MAX];
+SensorSystem* tdSensors[TD_MAX];
+Team* tdTeams[3];
+ScenarioObjective tdGoals[8];
+_PotentialContact tdRecords[TD_MAX];
+BigGameObject* tdOwners[TD_MAX];
+SensorSystem* tdTables[3][TD_MAX];
+bool tdBuilt = false;
+MechWarrior* TdMover::getPilot() { return reinterpret_cast<MechWarrior*>(tdPilotStore[a.withdrew != 0 ? 1 : 0]); }
+int32_t tdRangeIndex(GameObject* mover) { return static_cast<TdMover*>(mover)->a.rangeIndex; }
+}  // namespace
+
+// The stand-ins made once (the units, shots, sensors, the three sides, the contact manager and the lists), the globals set.
+PROBE void probe_td_env() {
+  probe_th_env(5);
+  if (!tdBuilt) {
+    tdBuilt = true;
+    for (int32_t k = 0; k < 2; ++k) std::memset(tdPilotStore[k], 0, sizeof(MechWarrior));
+    reinterpret_cast<MechWarrior*>(tdPilotStore[1])->field34 = 2;
+    for (int32_t k = 0; k < TD_MAX; ++k) {
+      tdMovers[k] = ::new (tdMoverStore[k]) TdMover;
+      tdShots[k] = ::new (tdShotStore[k]) TdShot;
+      tdShots[k]->type = ::new (tdTypeStore[k]) ArtilleryType;
+      tdSensors[k] = ::new (tdSensorStore[k]) SensorSystem;
+    }
+    for (int32_t k = 0; k < 3; ++k) tdTeams[k] = ::new (tdTeamStore[k]) Team;
+    for (int32_t k = 0; k < 4; ++k) ::new (tdWindowStore[k]) TerrainWindow;
+  }
+  events.scenario = reinterpret_cast<Scenario*>(tdScenarioStore2);
+  events.scenario->objectives = tdGoals;
+  clanTeam = tdTeams[0];
+  innerSphereTeam = tdTeams[1];
+  homeTeam = tdTeams[2];
+  auto* const manager = reinterpret_cast<PotentialContactManager*>(tdManagerStore);
+  manager->contacts = tdRecords;
+  manager->owners = tdOwners;
+  manager->maxContacts = TD_MAX;
+  potentialContactManager = manager;
+  for (int32_t k = 0; k < TD_MAX; ++k) tdRecords[k].owner = 1;
+  thTerrain->windows = reinterpret_cast<TerrainWindow*>(tdWindowStore[0]);
+  contactHooks.sensorRangeIndex = tdRangeIndex;
+}
+
+PROBE void probe_td_unhook() {
+  events.scenario = nullptr;
+  clanTeam = innerSphereTeam = homeTeam = nullptr;
+  potentialContactManager = nullptr;
+  objectList = nullptr;
+  clanMechList = innerSphereMechList = nullptr;
+  contactHooks.sensorRangeIndex = nullptr;
+  probe_th_unhook();
+}
+
+// The scene's words: the scenario (time limit, objectives), the clock and the globals drawObjects reads.
+PROBE void probe_td_scene(int32_t timeLimit, float actualTime, float frameLength, int32_t revealed, const int32_t* goals,
+                          const float* goalXYZR, int32_t numGoals, float clock, int32_t onNowWord, int32_t turn) {
+  events.scenario->timeLimit = timeLimit;
+  events.actualTime = actualTime;
+  shell.frameLength = frameLength;
+  drawRevealedTacMap = revealed;
+  for (int32_t k = 0; k < numGoals; ++k) {
+    tdGoals[k].status = uint32_t(goals[k]);
+    tdGoals[k].x = goalXYZR[4 * k];
+    tdGoals[k].y = goalXYZR[4 * k + 1];
+    tdGoals[k].z = goalXYZR[4 * k + 2];
+    tdGoals[k].radius = goalXYZR[4 * k + 3];
+  }
+  tacFrameLength = clock;
+  onNow = onNowWord;
+  events.turn = turn;
+}
+
+// A stand-in unit (kind 2, 3, 4, 8 or another class), its answers: awake, disabled, transport, withdrew, alignment,
+// tagged, building, revealed, existsAwake, rangeIndex; its place; its part id; its status byte; its sensor slot (or 0xff).
+PROBE void probe_td_unit(int32_t i, int32_t kind, const int32_t* words, const float* at, int32_t partId, int32_t status,
+                         int32_t sensorSlot, int32_t slotBroken, int32_t sensorIndex) {
+  TdMover* const u = tdMovers[i];
+  u->objectClass = kind;
+  u->a = TdAnswers{words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7], words[8], words[9], {at[0], at[1], at[2]}};
+  u->partId = partId;
+  u->status = status;
+  u->field134[3] = uint8_t(sensorSlot);
+  static MoverInventoryItem inventory[TD_MAX][2];
+  inventory[i][0].broken = slotBroken;
+  inventory[i][1].broken = slotBroken;
+  u->inventory = inventory[i];
+  u->sensor = sensorIndex >= 0 ? tdSensors[sensorIndex] : nullptr;
+  u->queueNext = nullptr;
+}
+
+// A stand-in shot (class 7): answers (alignment, building, revealed, existsAwake), its place, its time to impact, its
+// type's minor range, its sensor.
+PROBE void probe_td_shot(int32_t i, const int32_t* words, const float* at, float impact, float minorRange, int32_t sensorIndex,
+                         int32_t partId) {
+  TdShot* const s = tdShots[i];
+  s->objectClass = 7;
+  s->a = TdAnswers{1, 0, 0, 0, words[0], 0, words[1], words[2], words[3], 0, {at[0], at[1], at[2]}};
+  s->timeToImpact = impact;
+  s->type->nominalMinorRange = minorRange;
+  s->sensor = sensorIndex >= 0 ? tdSensors[sensorIndex] : nullptr;
+  s->partId = partId;
+  s->queueNext = nullptr;
+}
+
+// A sensor: its owner (a unit of kind unit==1 or a shot), its team index, multiplier and ranges.
+PROBE void probe_td_sensor(int32_t i, int32_t ownerKind, int32_t ownerIndex, int32_t teamIndex, float multiplier,
+                           const float* ranges, float current, int32_t targetTurn) {
+  SensorSystem* const s = tdSensors[i];
+  s->owner = ownerKind == 0 ? static_cast<GameObject*>(tdMovers[ownerIndex]) : static_cast<GameObject*>(tdShots[ownerIndex]);
+  s->teamIndex = teamIndex;
+  s->multiplier = multiplier;
+  for (int32_t k = 0; k < 3; ++k) s->skillRanges[k] = ranges[k];
+  s->currentRange = current;
+  s->targetTurn = targetTurn;
+}
+
+// A side (0 the Clans', 1 the Inner Sphere's, 2 the home team: also set as homeTeam): its id, alignment, objective
+// range, contact lists (the units' indices; contact i is unit i), sensors.
+PROBE void probe_td_team(int32_t which, int32_t id, int32_t alignment, int32_t first, int32_t count, int32_t numSensed,
+                         const int32_t* sensed, int32_t numSeen, const int32_t* seen, int32_t numSensors, const int32_t* sensorIds) {
+  Team* const t = tdTeams[which];
+  t->id = id;
+  t->alignment = alignment;
+  t->field14 = first;
+  t->field18 = count;
+  t->lists.numSensorContacts = numSensed;
+  for (int32_t k = 0; k < numSensed; ++k) t->lists.sensorContacts[k] = int16_t(sensed[k]);
+  t->lists.numLOSContacts = numSeen;
+  for (int32_t k = 0; k < numSeen; ++k) t->lists.losContacts[k] = int16_t(seen[k]);
+  for (int32_t k = 0; k < numSensors; ++k) tdTables[which][k] = tdSensors[sensorIds[k]];
+  t->sensors = tdTables[which];
+  t->numSensors = numSensors;
+}
+
+// The contact index k's owner: a unit (kind 0) or a shot (kind 1).
+PROBE void probe_td_owner(int32_t k, int32_t kind, int32_t index) {
+  tdOwners[k] = kind == 0 ? static_cast<BigGameObject*>(tdMovers[index]) : static_cast<BigGameObject*>(tdShots[index]);
+}
+
+// The lists: the mech lists (the Inner Sphere's, the Clans') and the object list's default list, each a chain by
+// queueNext of the units (kind 0) or shots (kind 1) listed as (kind, index) pairs; the selected part ids.
+PROBE void probe_td_lists(int32_t numIS, const int32_t* is, int32_t numClan, const int32_t* clan, int32_t numAll, const int32_t* all,
+                          int32_t numSelected, const int32_t* selected) {
+  auto chain = [](ObjectQueueNode*& node, uint8_t* store, const char* name, int32_t n, const int32_t* kinds) {
+    node = ::new (store) ObjectQueueNode(name);
+    BaseObject* last = nullptr;
+    for (int32_t k = 0; k < n; ++k) {
+      BaseObject* const object = kinds[2 * k] == 0 ? static_cast<BaseObject*>(tdMovers[kinds[2 * k + 1]])
+                                                   : static_cast<BaseObject*>(tdShots[kinds[2 * k + 1]]);
+      object->queueNext = nullptr;
+      if (last == nullptr) node->head = object; else last->queueNext = object;
+      last = object;
+    }
+    node->tail = last;
+  };
+  ObjectQueueNode *isNode = nullptr, *clanNode = nullptr, *defaultNode = nullptr;
+  chain(isNode, tdNodeStore[0], "ISMECH", numIS, is);
+  chain(clanNode, tdNodeStore[1], "CLANMEC", numClan, clan);
+  chain(defaultNode, tdNodeStore[2], DEFAULT_LIST_ID, numAll, all);
+  innerSphereMechList = isNode;
+  clanMechList = clanNode;
+  auto* const queue = ::new (tdQueueStore) ObjectQueue;
+  queue->head = queue->tail = defaultNode;
+  objectList = queue;
+  events.theInterface->numSelected = int16_t(numSelected);
+  for (int32_t k = 0; k < numSelected; ++k) events.theInterface->selected[k] = selected[k];
+}
+
+
+PROBE void probe_td_home(int32_t which) { homeTeam = tdTeams[which]; }
+// The map's words the display reads: showing, hidden, slide, the saved place, the clock, the tick and cursor words,
+// the help word and whether it has a text, the reveal word and the sensor-rings word.
+PROBE void probe_td_map(int32_t showing, int32_t hidden, int32_t slide, int32_t savedX, int32_t savedY, float shownAt, int32_t tickAt,
+                        int32_t inside, int32_t help, int32_t helpOn, int32_t revealedWord, int32_t rings) {
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  static const char helpText[] = "help text";
+  map->showing = showing;
+  map->hidden = hidden;
+  map->slide = slide;
+  map->savedX = savedX;
+  map->savedY = savedY;
+  map->field7f0 = shownAt;
+  map->field7ec = tickAt;
+  map->inside = inside;
+  map->field7f8 = help;
+  map->helpText = helpOn != 0 ? helpText : nullptr;
+  map->field810 = revealedWord;
+  map->field558 = rings;
+}
+PROBE void probe_td_help(int32_t word) { Terrain::terrainTacticalMap->field7f8 = word; }
+PROBE void probe_td_sensor_state(int32_t i, int32_t* out) {
+  std::memcpy(out, &tdSensors[i]->currentRange, 4);
+  out[1] = tdSensors[i]->targetTurn;
+}
+
+PROBE void probe_td_display() { Terrain::terrainTacticalMap->display(); }
+PROBE void probe_td_draw_objects() { Terrain::terrainTacticalMap->drawObjects(); }
+PROBE void probe_td_clock(int32_t* out) {
+  out[0] = Terrain::terrainTacticalMap->field810;
+  std::memcpy(out + 1, &tacFrameLength, 4);
+  out[2] = onNow;
+}
+
 // The interface's test seam let go (InterfaceHooks::handleEvent), at the test's end.
 PROBE void probe_wg_unhook() { interfaceHooks.handleEvent = nullptr; }
 

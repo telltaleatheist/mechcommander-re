@@ -20,8 +20,8 @@ The palette, the artillery buttons and the tab strip (MC1-206): `TogglePalette` 
 An artillery button's kind is its +0x4c8 (the word a palette button keeps its pushed state in); its help text is the
 0x34 bytes from +0x4cc.
 
-Still stood in for: `draw`
-(`tacticalMapHooks.draw`, MC1-210). `init` is ported (MC1-207); `terrainHooks.tacticalMapInit` is a test seam for the
+Still stood in for: `draw` (`0x7438d0`,
+`tacticalMapHooks.draw`, MC1-210). `display` (`0x742ca0`, vtable +0xc8) and `drawObjects` (`0x744010`) are ported (MC1-209). `init` is ported (MC1-207); `terrainHooks.tacticalMapInit` is a test seam for the
 callers' tests (docs/fixes.md). `handleEvent` (`0x742600`) and `SetDisplayType` (`0x744e10`) are ported (MC1-208);
 `tacticalMapHooks.setDisplayType` is a test seam for the callers' tests that drive hand-built maps (docs/fixes.md).
 
@@ -86,3 +86,29 @@ them SetID with no damage shape file (Fatal's text).
 every display type, then random events of every kind in each display type, the map's blink and timer words, the grabbed
 object and the focused chat input; the map, its children's pixels, the application's timers and log, the interface's
 order words and the camera's calls and position).
+
+`display` (the parent's display loops call it for every child; `draw`'s cases 1 and 2 call it too) steps the slide
+(`moveTo(x + slide)`; hidden, the slide ends when the map no longer meets the application's rectangle; shown, when the
+saved place is reached it settles there), then draws by display type: type 0 the time limit's text (the string 0xbc
+for no limit, else `%02i:%02i` once a second, `00:00` in the red font past the limit), the terrain polygon from the
+scroll and zoom (and the fog polygon from the four corners' world places when `drawRevealedTacMap` is 0), each terrain
+window's camera frame (color by the camera's id: 1 0xef, 2 0x0b, 3 0xf2, 4 0x0c, else 0x1f) and `drawObjects`; types 1
+and 2 refresh the video and text views every 500 ms with `draw`, type 3 the salvage (`UpdateSalvage`). Then the help
+text box (`FillBox(0x15,0xe2,0x87,0xe8)`, the string 0x97 when the map has none), the map port's copy to the frame, the
+cursor reset when the pointer is inside, and the children's display (unless the state word is 2).
+
+`drawObjects` blinks (`tacFrameLength` past 0.2 s flips `onNow`), then: the objectives' numbers and radius ellipses, the
+home team's sensor and sight contacts as dots (rings from the sensor's range when the rings word is set), the home team's
+sensors' rings (0x1f, or -0x14 when the multiplier is below 1), the enemy buildings' sensor rings, the mechs of the
+home side (unselected dots 0xf, then the selected ones 0xb, so `IsSelected` is asked once a mech) and the artillery shots
+on the default list (the home side's, or any under 4 s to impact; the radius from the type's minor range, the ring from
+the sensor's skilled range).
+
+`tests/differential/test_tacdisplay.py` runs both on test_tacinit's maps over 24 random worlds a map: scenario (limit,
+eight objectives with status, radius and unset places), clocks, the map's words, movers of classes 2, 3, 4, 8 and other
+classes with scripted answers, sensors, shots, both sides' contact lists and sensors, the mech lists, the default list and
+the selected parts. Not reached: the terrain windows' cameras (the camera frame needs a drawn map; the bounds test runs
+the loop with windows and no camera).
+
+drawObjects' ring radii take the sensor's skilled range two ways: the contact loops multiply by `worldUnitsPerMeter` and
+then divide by the scale; the home and enemy sensor loops divide by the scale first (the float rounding differs).
