@@ -207,6 +207,17 @@ def main():
             both(f'copyString {src!r} in {room}', a, c)
             both(f'copyString {src!r} in {room}: the text', o.read(word, 0x40), pword.raw)
 
+    # (no opening quote: the original reads on past the line to the next one in memory and copies from there; with
+    # a long text after it, it fills the room: 0xfada0003, as the port answers at the line's end. The text isn't compared.)
+    for src in (b'abc', b' = foo', b'', b'x\'y'):
+        for room in (64, 5, 1):
+            o.write(text, src + b'\0' + b'\0' * 0x10 + b'"' + b'x' * 0x100 + b'\0')
+            o.write(word, b'\x55' * 0x40)
+            pword = ctypes.create_string_buffer(b'\x55' * 0x40, 0x40)
+            a = b.call(FIT_COPY_STRING, ecx=this, args=(word, text, room))
+            c = p.probe_fit_copy_string(pword, ctypes.create_string_buffer(src, 0x200), room)
+            both(f'copyString {src!r} with no opening quote in {room}', a, c)
+
     os.chdir(folder.parent)
     shutil.rmtree(folder, ignore_errors=True)
     finish(True, f'ok: a FIT file written by every writer the same bytes as the original and read back, and the '

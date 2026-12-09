@@ -380,7 +380,7 @@ int32_t FitIniFile::readIdUChar(const char* varName, uint8_t& value) {
 // MCX.EXE 2.99.7.2601 @ 0x0064a9d0 ?copyString@FitIniFile@@IAEJPAD0K@Z (FitIniFile::copyString)
 int32_t FitIniFile::copyString(char* dest, char* src, uint32_t bufLen) {
   while (*src != '"') {
-    if (*src == 0) return FIT_SYNTAX;  // FIX (bug): the original looks on past the line for a '"'
+    if (*src == 0) return FIT_TOO_LONG;  // FIX (bug): the original looks on past the line for a '"' (docs/fixes.md)
     src++;
   }
   uint32_t i = 0;

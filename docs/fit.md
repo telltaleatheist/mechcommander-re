@@ -66,6 +66,8 @@ FITend
   port stops at the line's end (FIX (bug)): for the broken line it gives the same text the game shows (the part on
   the first line, where the original's copy has its first end); for `[Desc480]`, the rest of the line after its one
   `"`.
+  A value with no `"` at all (`st name = text`) gives `0xfada0003` in both (the original, with a long text after the next
+  `"` it finds in memory, fills the room; MC1-213, `test_fit_write.py`).
 
 ## Writing
 
