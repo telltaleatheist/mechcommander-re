@@ -670,6 +670,8 @@ int32_t paneCode(const aObject* pane) {
 }
 }  // namespace
 
+PROBE void probe_if_unhook() { tacticalMapHooks.setDisplayType = nullptr; }
+
 PROBE void probe_if_world4(const int32_t* orders) {
   if (ifHolder == nullptr) {
     ifHolder = ::new (ifHolderStore) IfHolder;

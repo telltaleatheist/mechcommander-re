@@ -16,8 +16,8 @@ constexpr int32_t MAX_SALVAGE = 100;
 
 struct TacticalMapHooks {
   void (*draw)(class TacticalMap* map) = nullptr;  // stands for TacticalMap::draw 0x007438d0 (vtable +0x40, MC1-210)
+  void (*setDisplayType)(class TacticalMap* map, int32_t type) = nullptr;  // FIX (A): docs/fixes.md (TacticalMapHooks::setDisplayType): the callers' tests only
   void (*sound)(uint32_t sample) = nullptr;  // FIX (A): docs/fixes.md (TacticalMap): sees each sample played, for the tests
-  void (*setDisplayType)(class TacticalMap* map, int32_t type) = nullptr;  // stands for TacticalMap::SetDisplayType 0x00744e10 (MC1-208)
 };
 extern TacticalMapHooks tacticalMapHooks;
 
@@ -108,6 +108,10 @@ class TacticalMap : public aObject {
   void destroy() override;
   // stands for TacticalMap::draw 0x007438d0 (MC1-210): a hook until then.
   void draw() override;
+  // MCX.EXE 2.99.7.2601 @ 0x00742600 ?handleEvent@TacticalMap@@UAEXPAVaEvent@@@Z (TacticalMap::handleEvent)
+  void handleEvent(aEvent* event) override;
+  // MCX.EXE 2.99.7.2601 @ 0x00744e10 ?SetDisplayType@TacticalMap@@QAEXW4TacmapDisplayTypes@@@Z (TacticalMap::SetDisplayType)
+  void SetDisplayType(int32_t type);
   // MCX.EXE 2.99.7.2601 @ 0x00740590 ?resize@TacticalMap@@UAEXJJ@Z (TacticalMap::resize)
   void resize(int32_t w, int32_t h) override;
   // MCX.EXE 2.99.7.2601 @ 0x007405a0 ?enter@TacticalMap@@UAEXXZ (TacticalMap::enter)

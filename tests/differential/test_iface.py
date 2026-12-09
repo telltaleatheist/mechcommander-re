@@ -54,6 +54,7 @@ list lacks). Class 0 is always a unit (UpdateMouseState gives it to units only):
 calls a unit's virtual on a building. Part 3 sometimes gives the enemy under the mouse contact and a disabled state,
 so class 2's cursor runs.
 """
+import atexit
 import ctypes
 import os
 import random
@@ -155,7 +156,7 @@ SIGNATURES = {
     'probe_if_world3': ([PI32, S], None), 'probe_if_net': ([I32], None),
     'probe_if_refit': ([I32, ctypes.c_float, I32], None),
     'probe_if_place': ([ctypes.c_float, ctypes.c_float, I32, I32], None), 'probe_if_state3': ([PI32], I32), 'probe_ag_strings': ([S], I32),
-    'probe_if_world4': ([PI32], None),
+    'probe_if_world4': ([PI32], None), 'probe_if_unhook': ([], None),
 }
 # Orders the parser's SendTacOrder is given here (no jump, so no jump goals: CalcJumpGoals is the map's).
 ORDER_CODES = [0xa, 0xc, 0xd, 0xf, 0x10, 0x12, 0x16]
@@ -1431,6 +1432,7 @@ class Iface(Gui):
                 o.u32(pal + off, v)
         o.u32(self.iface + 0x9c, self.tac)
         self.p.probe_if_world4((I32 * 8)(*orders))
+        atexit.register(self.p.probe_if_unhook)  # the seam (tacticalMapHooks.setDisplayType) let go at exit
 
     def pane_code(self, pane):
         if not pane:

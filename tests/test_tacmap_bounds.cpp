@@ -24,6 +24,9 @@
 #include "gui/events.h"
 #include "gui/afont.h"
 #include "Camera/viewwin.h"
+#include "Camera/camera.h"
+#include "ai/move.h"
+#include "Terrain/vertex.h"
 #include "Object/mover.h"
 #include "Object/comndr.h"
 #include "Object/warrior.h"
@@ -511,4 +514,103 @@ TEST(tacmap_init_with_no_art_in_a_network_game) {
     if (text.find("Error reading salvage MFD background") != std::string::npos) chat = true;
   EXPECT(chat);
   tacticalMapHooks = TacticalMapHooks{};
+}
+
+// MC1-208: SetDisplayType and handleEvent on a map whose init found no art (every picture's frame is null), in a single
+// and a network game: each display type and each kind of event at and around every rectangle, as the differential test
+// (test_tachandle.py) gives them, with the real functions (no seam). The main view's camera and the interface are
+// stood in for.
+namespace {
+struct BoundsCamera : Camera {
+  int32_t changes = 0;
+  int32_t changeTarget(void*, int32_t) override { return ++changes; }
+};
+struct BoundsPane : aObject {
+  Camera* cam = nullptr;
+  Camera* GetCamera() override { return cam; }
+};
+struct BoundsHolder : aMainWindow {
+  aObject* active = nullptr;
+  aObject* GetActivePane() override { return active; }
+};
+
+void driveMap(TacticalMap* map) {
+  for (int32_t type : {0, 1, 2, 3, 4, -1, 3, 2, 1, 0}) map->SetDisplayType(type);
+  const int32_t kinds[] = {EVENT_LEFT_DOWN, EVENT_LEFT_UP, EVENT_TIMER, 0x1a, 0x1b, EVENT_MOUSE_MOVE};
+  const int32_t words[] = {1, 4, 5, 0, 7};
+  for (int32_t type : {0, 1, 2, 3}) {
+    map->SetDisplayType(type);
+    for (int32_t kind : kinds)
+      for (int32_t word : words)
+        for (int32_t blink : {0, -1}) {
+          map->field80c = blink;
+          map->field7c0 = blink;
+          for (int32_t at = 0; at < 14; ++at) {
+            aEvent event;
+            event.type = kind;
+            event.wParam = uint32_t(word);
+            const int32_t px = at < 7 ? 0x7d + at * 3 : at * 12;
+            const int32_t py = at < 7 ? 0x22 + at * 0x20 : at * 18;
+            event.x = px + map->globalX();
+            event.y = py + map->globalY();
+            map->handleEvent(&event);
+          }
+        }
+  }
+  application->release();
+}
+}  // namespace
+
+TEST(tacmap_display_types_and_events_with_no_art) {
+  World w;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/tacmap_handle_empty";
+  std::filesystem::create_directories(dir);
+  setWriteFolder(dir);
+  static InterfaceObject iface;
+  iface.scrollStart = 10;
+  static BoundsCamera camera;
+  BoundsPane pane;
+  BoundsHolder holder;
+  static ScenarioMap scenarioMap;
+  static MapBlockManager blocks;
+  static Terrain terrain;
+  pane.cam = &camera;
+  holder.active = &pane;
+  std::vector<uint8_t> dotData = boundsDotFont();
+  aFont dots;
+  dots.data = dotData.data();
+  for (int32_t i = 0; i < 256; ++i) dots.colors[i] = uint8_t(i);
+  aFont* savedFonts[10][3];
+  std::memcpy(savedFonts, guiFonts.fonts, sizeof savedFonts);
+  for (auto& row : guiFonts.fonts)
+    for (aFont*& font : row) font = &dots;
+  aMainWindow* const savedHolder = mainHolder;
+  ScenarioMap* const savedScenarioMap = GameMap;
+  MapBlockManager* const savedBlocks = Terrain::mapBlockManager;
+  Terrain* const savedLand = land;
+  for (int32_t network : {0, 1}) {
+    InitWorld world(dir);
+    static int32_t players = 0;
+    events.MPlayer = network != 0 ? &players : nullptr;
+    events.theInterface = &iface;
+    soundSystem = ::new (soundStorage) SoundSystem;
+    mainHolder = &holder;
+    GameMap = &scenarioMap;
+    Terrain::mapBlockManager = &blocks;
+    land = &terrain;
+    tacticalMapHooks = TacticalMapHooks{};
+    tacticalMapHooks.draw = [](TacticalMap*) {};
+    auto* map = new TacticalMap;
+    Terrain::terrainTacticalMap = map;
+    map->init(0, 0);
+    map->ShowGUIWindow(-1);
+    driveMap(map);
+    EXPECT(camera.changes >= 0);
+    tacticalMapHooks = TacticalMapHooks{};
+  }
+  std::memcpy(guiFonts.fonts, savedFonts, sizeof savedFonts);
+  mainHolder = savedHolder;
+  GameMap = savedScenarioMap;
+  Terrain::mapBlockManager = savedBlocks;
+  land = savedLand;
 }

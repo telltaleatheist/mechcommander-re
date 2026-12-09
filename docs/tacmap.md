@@ -21,8 +21,22 @@ An artillery button's kind is its +0x4c8 (the word a palette button keeps its pu
 0x34 bytes from +0x4cc.
 
 Still stood in for: `draw`
-(`tacticalMapHooks.draw`, MC1-210) and `SetDisplayType` (`tacticalMapHooks.setDisplayType`, MC1-208). `init` is ported
-(MC1-207); `terrainHooks.tacticalMapInit` is a test seam for the callers' tests (docs/fixes.md). The interface object's step
+(`tacticalMapHooks.draw`, MC1-210). `init` is ported (MC1-207); `terrainHooks.tacticalMapInit` is a test seam for the
+callers' tests (docs/fixes.md). `handleEvent` (`0x742600`) and `SetDisplayType` (`0x744e10`) are ported (MC1-208);
+`tacticalMapHooks.setDisplayType` is a test seam for the callers' tests that drive hand-built maps (docs/fixes.md).
+
+`SetDisplayType(type)` (0 the map, 1 the info view, 2 the mission view, 3 the salvage or chat view) hides the briefing and
+salvage text, the chat window in a network game, the scroll buttons, the video window (letting go of its pilot and the
+radio movie) and the three palette buttons, then shows what the type needs, copies the type's window picture
+(`port564`, `port568`, `port56c`, `port570`) onto the map's own port, loads the tab pictures (`mfd?ts01..03.tga`, 02
+only when the +0x590 word says the second tab is down) and moves the briefing view, the two scroll buttons
+(`object7ac`, `object7b0`) and the three scroll rectangles at +0x4dc, +0x4ec and +0x4fc. Types 1 to 3 end with the
+map's draw (vtable +0x40); other types only draw. `handleEvent` hands the zoom rectangles' events (display type 0) to
+the zoom buttons; a left down in the scroll rectangles (types 1 to 3) grabs the mouse, shows the pressed button,
+starts timer 4 (the interface's `scrollStart`) and clicks the text view; a left up on the map's rectangle in the map
+view puts the main view's camera there (`changeTarget(null, 0)`, then `setPosition` of `tacMapToWorld`); the timers 1
+(the blinkers), 4 and 5 (the repeat, `scrollStart / 5`) and zoom keys 0x1a and 0x1b; every other event goes on to
+`aObject::handleEvent`. The interface object's step
 (`tacScrollSpeed`) and edge wait (`scrollStart`) are its fields since MC1-190 (`docs/iface.md`).
 
 `tests/differential/test_tacinit.py` (the real `init` on both sides over six worlds: the map's fields, ports and their pixels, children,
@@ -67,3 +81,8 @@ bits), the copied background, the damage shape's bytes, the virtual calls and th
 4 and 8 are not run: the original names a file from an unwritten buffer (FIX (A)). `diff_refit_direct` counts the headers
 and refreshes through a counting text window (`tests/tacmap_text.h`); `test_tacmap_bounds.cpp` holds the guards, among
 them SetID with no damage shape file (Fatal's text).
+
+`tests/differential/test_tachandle.py` (the real `SetDisplayType` and `handleEvent` on both sides, on test_tacinit's maps:
+every display type, then random events of every kind in each display type, the map's blink and timer words, the grabbed
+object and the focused chat input; the map, its children's pixels, the application's timers and log, the interface's
+order words and the camera's calls and position).

@@ -874,13 +874,8 @@ void TacticalMap::SetID(int32_t partId) {
 
 namespace {
 
-void setDisplayTypeOf(int32_t type) {  // TacticalMap::SetDisplayType 0x744e10
-  if (tacticalMapHooks.setDisplayType) tacticalMapHooks.setDisplayType(Terrain::terrainTacticalMap, type);
-}
-
-// 0x73fc7f, 0x73fd2f, 0x73fddf
-void releaseVideoStar() {
-  VideoWindow* const window = Terrain::terrainTacticalMap->videoWindow;
+// 0x73fc7f, 0x73fd2f, 0x73fddf, and SetDisplayType's 0x744e8c
+void releaseVideoStar(VideoWindow* const window) {
   if (window->star == nullptr) return;
   RadioData* const message = soundSystem->currentMessage;  // +0x264
   if (message != nullptr && message->movie != nullptr) {   // FIX (A): no current message
@@ -895,8 +890,8 @@ void releaseVideoStar() {
 void switchTo(int32_t type) {
   Terrain::terrainTacticalMap->HideMe(0);  // vtable +0x108
   if (Terrain::terrainTacticalMap->field7c4 == type) return;
-  setDisplayTypeOf(type);
-  if (type != 0) releaseVideoStar();
+  Terrain::terrainTacticalMap->SetDisplayType(type);  // 0x744e10
+  if (type != 0) releaseVideoStar(Terrain::terrainTacticalMap->videoWindow);
 }
 
 // 0x73f8d6
@@ -931,6 +926,235 @@ void TogglePalette() {
   }
   static_cast<aToolButton*>(map->object75c)->pushed = map->object798->IsShowing();
   map->object75c->draw();  // vtable +0x40
+}
+
+namespace {
+GuiRect rectAt(const void* at) {
+  GuiRect r;
+  std::memcpy(&r, at, sizeof r);
+  return r;
+}
+
+void setRect(void* at, int32_t left, int32_t top, int32_t right, int32_t bottom) {
+  const GuiRect r{left, top, right, bottom};
+  std::memcpy(at, &r, sizeof r);
+}
+
+// Windows' PtInRect 0x77a2ac: right and bottom outside.
+bool inRect(const GuiRect& r, int32_t x, int32_t y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
+
+constexpr size_t kRect4dc = 0x10;  // the three scroll rectangles at +0x4dc, +0x4ec, +0x4fc
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x00744e10 ?SetDisplayType@TacticalMap@@QAEXW4TacmapDisplayTypes@@@Z (TacticalMap::SetDisplayType)
+void TacticalMap::SetDisplayType(int32_t type) {
+  if (tacticalMapHooks.setDisplayType) return tacticalMapHooks.setDisplayType(this, type);  // FIX (A): test seam only
+  field7f8 = -1;
+  field804 = -1;
+  field7c4 = type;
+  text->ShowGUIWindow(0);  // vtable +0xfc
+  if (events.MPlayer != nullptr) {
+    chatWindow->ShowGUIWindow(0);
+    if (application->textObject() == chatWindow->input) application->releaseText();  // 0x744e5f
+  }
+  auto* const briefing = static_cast<aScrollTextObject*>(object740);
+  briefing->ShowGUIWindow(0);
+  briefing->Clear();  // vtable +0x13c
+  aObject* const scrollers[6] = {scrollButtons[0], scrollButtons[1], scrollButtons[2],
+                                 scrollButtons[3], zoomInButton,     zoomOutButton};
+  for (aObject* object : scrollers) object->ShowGUIWindow(0);
+  videoWindow->ShowGUIWindow(0);
+  releaseVideoStar(videoWindow);  // 0x744eb0
+  for (aObject* object : objects7a0) object->ShowGUIWindow(0);
+  const bool single = events.MPlayer == nullptr;
+  auto setPictures = [&](const char* tab, const char* second, const char* third) {
+    if (field590 != 0) object58c->port()->init(tab);
+    object584->port()->init(single ? second : third);
+  };
+  auto setScrollers = [&](int32_t upTop, int32_t downTop) {
+    object7ac->moveTo(0x7d, upTop, 0);
+    setRect(unused4dc, 0x7d, upTop, 0x88, upTop + 0xb);
+    object7b0->moveTo(0x7d, downTop, 0);
+    setRect(unused4dc + kRect4dc, 0x7d, downTop, 0x88, downTop + 0xb);
+  };
+  switch (type) {
+    case 0:
+      setPictures("mfdmts02.tga", "mfdmts01.tga", "mfdmts03.tga");
+      field590 = 0;
+      port564->copyTo(portValue->frame(), 0, 0, -1);
+      for (aObject* object : scrollers) object->ShowGUIWindow(-1);
+      videoWindow->ShowGUIWindow(-1);
+      break;
+    case 1:
+      for (aObject* object : objects7a0) object->ShowGUIWindow(-1);
+      setPictures("mfddts02.tga", "mfddts01.tga", "mfddts03.tga");
+      field590 = 0;
+      if (shown == nullptr) {
+        PANE* const pane = portValue->frame();
+        VFX_pane_wipe(pane, 0x10);
+        port568->copyTo(portValue->frame(), 0, 0, -1);
+      } else {
+        port568->copyTo(portValue->frame(), 0, 0, -1);
+        SetID(shown->partId);  // +0xc
+      }
+      briefing->moveTo(7, 0x5e, 0);  // vtable +0x1c
+      briefing->resize(0x74, 0x69);  // vtable +0x20
+      briefing->ShowGUIWindow(-1);
+      object7ac->moveTo(0x7d, 0x5d, 0);
+      setRect(unused4dc, 0x7d, 0x5d, 0x88, 0x68);
+      object7b0->moveTo(0x7d, 0xbe, 0);
+      setRect(unused4dc + kRect4dc, 0x7d, 0xbe, 0x88, 0xc9);
+      setRect(unused4dc + 2 * kRect4dc, 0x7d, 0x68, 0x88, 0xbe);
+      briefing->firstPixel = 0;  // +0x4ac
+      draw();  // vtable +0x40
+      return;
+    case 2:
+      setPictures("mfdbts02.tga", "mfdbts01.tga", "mfdbts03.tga");
+      field590 = 0;
+      port56c->copyTo(portValue->frame(), 0, 0, -1);
+      briefing->moveTo(5, 0x22, 0);
+      briefing->resize(0x76, 0xb8);
+      briefing->ShowGUIWindow(-1);
+      setScrollers(0x22, 0xcf);
+      setRect(unused4dc + 2 * kRect4dc, 0x7d, 0x2d, 0x88, 0xce);
+      draw();
+      return;
+    case 3:
+      object58c->port()->init("mfdsts02.tga");
+      object584->port()->init(single ? "mfdsts01.tga" : "mfdsts03.tga");
+      field590 = -1;
+      port570->copyTo(portValue->frame(), 0, 0, -1);
+      if (single) {
+        text->ShowGUIWindow(-1);
+        RefreshSalvage();  // 0x745cd0
+        setScrollers(0x22, 0xcf);
+        setRect(unused4dc + 2 * kRect4dc, 0x7d, 0x2d, 0x88, 0xce);
+        draw();
+        return;
+      }
+      application->RemoveTimer(this, 1);
+      if (object7b4 != nullptr) object7b4->ShowGUIWindow(0);
+      if (object7b8 != nullptr) object7b8->ShowGUIWindow(0);
+      chatWindow->ShowGUIWindow(-1);
+      break;
+    default:
+      break;
+  }
+  draw();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00742600 ?handleEvent@TacticalMap@@UAEXPAVaEvent@@@Z (TacticalMap::handleEvent)
+// The order local (TacticalOrder::init 0x6c54e0, destroy 0x6c7a30) is never used.
+void TacticalMap::handleEvent(aEvent* event) {
+  const int32_t eventX = event->x;
+  const int32_t eventY = event->y;
+  const int32_t x = eventX - globalX();  // vtable +0x38
+  const int32_t y = eventY - globalY();  // vtable +0x3c
+  if (field7c4 == 0) {
+    if (inRect(rectAt(&field4ac[0]), x, y)) {
+      zoomInButton->handleEvent(event);  // vtable +0x54
+      return;
+    }
+    if (inRect(rectAt(&field4ac[4]), x, y)) {
+      zoomOutButton->handleEvent(event);
+      return;
+    }
+  }
+  auto* const briefing = static_cast<aScrollTextObject*>(object740);
+  switch (event->type) {
+    case EVENT_LEFT_DOWN:
+      if (field7c4 == 0 && inRect(mapRect, x, y)) field80c = -1;
+      if (y >= 0xe1) {
+        TogglePalette();  // 0x742be9
+        break;
+      }
+      if (field7c4 > 0 && field7c4 <= 3) {
+        aScrollTextObject* const list = field7c4 == 3 ? text : briefing;
+        const GuiRect up = rectAt(unused4dc), down = rectAt(unused4dc + kRect4dc);
+        const GuiRect bar = rectAt(unused4dc + 2 * kRect4dc);
+        if (inRect(up, x, y)) {
+          application->grab(this);
+          object7ac->ShowGUIWindow(-1);
+          application->AddTimer(this, 4, events.theInterface->scrollStart, 0, 0, 0);
+          list->ReceiveClick(-1, 0);
+        } else if (inRect(down, x, y)) {
+          application->grab(this);
+          object7b0->ShowGUIWindow(-1);
+          application->AddTimer(this, 4, events.theInterface->scrollStart, 0, 0, 0);
+          list->ReceiveClick(1, 0);
+        } else if (inRect(bar, x, y)) {
+          list->ReceiveClick(0, field7c4 == 3 ? y - bar.top : y - briefing->globalY());
+        }
+      }
+      break;
+    case EVENT_LEFT_UP:
+      if (field7c4 == 0 && field80c != 0) {
+        field80c = 0;
+        if (inRect(mapRect, x, y)) {
+          vector_3d at{float(x), float(y), 0.0f};
+          tacMapToWorld(at, -1);
+          mainHolder->GetActivePane()->GetCamera()->changeTarget(nullptr, 0);  // vtable +0x20
+          mainHolder->GetActivePane()->GetCamera()->setPosition(at);
+        }
+      }
+      application->RemoveTimer(this, 4);
+      application->RemoveTimer(this, 5);
+      if (application->grabbedObject() == this) {
+        const int32_t upX = eventX - globalX();
+        const int32_t upY = eventY - globalY();
+        if (upX > 0x8c && upY < 0x1c) HideMe(Terrain::terrainTacticalMap->IsHidden() == 0 ? 1 : 0);  // vtable +0x108, +0x10c
+      }
+      application->release();
+      object7ac->ShowGUIWindow(0);
+      object7b0->ShowGUIWindow(0);
+      break;
+    case EVENT_TIMER: {
+      const int32_t which = int32_t(event->wParam);
+      if (which == 1) {
+        if (field7c0 == 0) {
+          if (field7c4 == 3) {
+            if (object7b4 != nullptr) object7b4->ShowGUIWindow(-1);
+          } else if (object7b8 != nullptr) {
+            object7b8->ShowGUIWindow(-1);
+            field7c0 = -1;
+            break;
+          }
+          field7c0 = -1;
+        } else {
+          if (object7b8 != nullptr) object7b8->ShowGUIWindow(0);
+          if (object7b4 != nullptr) object7b4->ShowGUIWindow(0);
+          field7c0 = 0;
+        }
+        break;
+      }
+      if (which == 4) {
+        application->RemoveTimer(this, 4);
+        application->AddTimer(this, 5, events.theInterface->scrollStart / 5, 0, 0, 0);
+      } else if (which != 5) {
+        break;
+      }
+      if (field7c4 > 0 && field7c4 <= 3) {
+        aScrollTextObject* const list = field7c4 == 3 ? text : briefing;
+        const int32_t timerX = eventX - globalX();
+        const int32_t timerY = eventY - globalY();
+        if (inRect(rectAt(unused4dc), timerX, timerY)) {
+          list->ReceiveClick(-1, 0);
+        } else if (inRect(rectAt(unused4dc + kRect4dc), timerX, timerY)) {
+          list->ReceiveClick(1, 0);
+        }
+      }
+      break;
+    }
+    case 0x1a:
+      TMCZoomIn();
+      break;
+    case 0x1b:
+      TMCZoomOut();
+      break;
+    default:
+      break;
+  }
+  aObject::handleEvent(event);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0073eda0 ?BlinkerHandleEvent@@YAXPAVaObject@@PAVaEvent@@@Z (BlinkerHandleEvent)
@@ -1523,7 +1747,7 @@ int32_t TacticalMap::init(int32_t atX, int32_t atY) {
   scrollY = 0;
   field528[0] = 0;
   field528[1] = 0;
-  if (tacticalMapHooks.setDisplayType) tacticalMapHooks.setDisplayType(this, 0);  // 0x744e10
+  SetDisplayType(0);  // 0x744e10
   window594 = portValue->frame()->window;
   mapRect.left = 6;
   field598 = 6;

@@ -8,7 +8,7 @@ PREFIXES = [f'mfd{k}{c}' for k in ('cb', 'db', 'mb', 'tb', 'sb') for c in 'ghn']
 NAMES = sorted({f'{p}{n:02d}.tga' for p in PREFIXES for n in range(8)} | {
     'mfdcbn07a.tga', 'mfdbwn00.tga', 'mfdcwn00.tga', 'mfdcwn01.tga', 'mfdcwn02.tga', 'mfdcwn03.tga', 'mfddwn00.tga',
     'mfdmts00.tga', 'mfdmts01.tga', 'mfdmts02.tga', 'mfdmts03.tga', 'mfdmwn00.tga', 'mfdmwn01.tga', 'mfdsts04.tga',
-    'mfdsts05.tga', 'mfdswn01.tga'})
+    'mfdsts05.tga', 'mfdswn01.tga'} | {f'mfd{k}ts{n:02d}.tga' for k in 'dbs' for n in (1, 2, 3)})
 
 
 def tga(name, width=None, height=None):

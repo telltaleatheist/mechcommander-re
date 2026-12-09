@@ -1737,7 +1737,7 @@ void mechIconHandleEvent(aObject* object, aEvent* event) {
     }
     case 0x33:
       Terrain::terrainTacticalMap->HideMe(0);  // +0x108
-      if (tacticalMapHooks.setDisplayType) tacticalMapHooks.setDisplayType(Terrain::terrainTacticalMap, 1);  // 0x6c83f9
+      Terrain::terrainTacticalMap->SetDisplayType(1);  // 0x6c83f9
       Terrain::terrainTacticalMap->SetID(button->partId);
       in->UpdateInterface();
       order.destroy();
@@ -2556,9 +2556,7 @@ uint32_t keyCode(const aEvent* event, bool rightKeys) {
   return code;
 }
 
-void setDisplayType(int32_t type) {  // TacticalMap::SetDisplayType 0x744e10
-  if (tacticalMapHooks.setDisplayType) tacticalMapHooks.setDisplayType(Terrain::terrainTacticalMap, type);
-}
+void setDisplayType(int32_t type) { Terrain::terrainTacticalMap->SetDisplayType(type); }  // 0x744e10
 
 // The map shown in display type: HideMe(0) (+0x108), then SetDisplayType.
 void showMap(int32_t type) {

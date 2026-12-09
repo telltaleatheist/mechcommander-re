@@ -8,7 +8,7 @@ alignment, what each side sees, the network game, only45Pixel), makes the map (t
 puts it on the screen window as Terrain::init does, from generated TGAs (tacmapart.py: the map's picture the
 terrain's size, the buttons', tabs' and windows' random sizes and bytes) and the exe's strings. Then, on both sides:
 the map's fields, ports (sizes and pixels), children (every picture's pixels, callbacks and routines), the strings it
-keeps, the globals, the application's log (SetDisplayType and draw, stood in for as MC1-208 and MC1-210's, logged),
+keeps, the globals, the application's log (draw, stood in for as MC1-210's, logged; SetDisplayType runs for real),
 the screen's pixels and both heaps.
 """
 import ctypes
@@ -31,7 +31,7 @@ I32, P, S = ctypes.c_int32, ctypes.c_void_p, ctypes.c_char_p
 
 # The original's: the map's vtable, size, constructor and init; what the init stands in for.
 TAC_VTABLE, TAC_SIZE, TAC_CTOR, TAC_INIT = 0x00784280, 0x918, 0x007404d0, 0x007406c0
-SET_DISPLAY_TYPE, TAC_DRAW = 0x00744e10, 0x007438d0
+TAC_DRAW = 0x007438d0
 ARTILLERY, TOOLPAL, VIDEO, TACMAP = 33, 34, 35, 36
 # Globals.
 G = dict(side=0x00809f0c, blocks=0x00809f10, meters=0x00809f2c, name=0x00809f54, seen=0x00809ef8, clan=0x00809f00,
@@ -78,7 +78,6 @@ class Init(Boxes):
             raise Fail('the port could not read the exe\'s strings')
         for name in NAMES:
             (self.art / name).write_bytes(tga(name))
-        o.stub_function(SET_DISPLAY_TYPE, lambda o_: self.log.extend([SET_DISPLAY_TYPE, s32(o_.arg(0))]) or 0, 4)
         o.stub_function(TAC_DRAW, lambda o_: self.log.append(TAC_DRAW) or 0, 0)
         self.cases = 0
 

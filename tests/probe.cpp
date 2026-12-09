@@ -4477,8 +4477,8 @@ PROBE void probe_wg_setup(UserHeap* gui, UserHeap* sys, PacketFile* art, const u
 
 // MC1-207's: TacticalMap::init's world (test_tacinit.py): the art and terrain folders, the terrain's size and name, the
 // home team's alignment, what each side sees (side * blocks squared bytes each), the network game and the 45-pixel
-// flag; then the map made by its init and put on the screen window (the original's calls, hooks logged as 0x744e10
-// and 0x7438d0).
+// flag; then the map made by its init and put on the screen window (the original's calls, the draw hook logged as
+// 0x7438d0).
 namespace {
 ByteFlag* tiFlags[2];
 Team tiTeam;
@@ -4515,7 +4515,6 @@ PROBE void probe_ti_world(const char* artDir, const char* terrainDir, const char
   only45Pixel = only45;
   wgDeep = true;
   tacticalMapHooks = TacticalMapHooks{};
-  tacticalMapHooks.setDisplayType = [](TacticalMap*, int32_t type) { wgLog.insert(wgLog.end(), {0x744e10, type}); };
   tacticalMapHooks.draw = [](TacticalMap*) { wgLog.insert(wgLog.end(), {0x7438d0}); };
 }
 
@@ -4526,6 +4525,116 @@ PROBE int32_t probe_ti_make(int32_t x, int32_t y) {
   events.screenWindow->addChild(map);
   wgMade.push_back(map);
   return result;
+}
+
+// MC1-208's: TacticalMap::SetDisplayType and handleEvent on the map probe_ti_make made last (test_tachandle.py): the
+// interface's scroll start, a main holder whose active pane has a camera (its changeTarget logged as 0x7420 and
+// whether an object, then the jump), the sound system (the samples logged as 0x73a6f0) and the draw hook (0x7438d0).
+namespace {
+struct ThCamera : Camera {
+  int32_t changeTarget(void* object, int32_t jump) override {
+    wgLog.insert(wgLog.end(), {0x7420, object != nullptr ? 1 : 0, jump});
+    return 0;
+  }
+};
+struct ThPane : aObject {
+  Camera* cam = nullptr;
+  Camera* GetCamera() override { return cam; }
+};
+struct ThHolder : aMainWindow {
+  aObject* active = nullptr;
+  aObject* GetActivePane() override { return active; }
+};
+alignas(16) uint8_t thSound[sizeof(SoundSystem)];
+// (made on first use and kept in storage: a global's destructor would run at exit, with no application)
+alignas(ThHolder) uint8_t thHolderStore[sizeof(ThHolder)];
+alignas(ThPane) uint8_t thPaneStore[sizeof(ThPane)];
+alignas(ThCamera) uint8_t thCameraStore[sizeof(ThCamera)];
+alignas(InterfaceObject) uint8_t thInterfaceStore[sizeof(InterfaceObject)];
+alignas(ScenarioMap) uint8_t thScenarioStore[sizeof(ScenarioMap)];
+alignas(MapBlockManager) uint8_t thBlocksStore[sizeof(MapBlockManager)];
+alignas(Terrain) uint8_t thTerrainStore[sizeof(Terrain)];
+ScenarioMap* thScenarioMap = nullptr;
+MapBlockManager* thBlocks = nullptr;
+Terrain* thTerrain = nullptr;
+InterfaceObject* thInterfaceP = nullptr;
+ThCamera* thCameraP = nullptr;
+ThPane* thPaneP = nullptr;
+ThHolder* thHolderP = nullptr;
+}  // namespace
+PROBE void probe_th_env(int32_t scrollStart) {
+  if (thHolderP == nullptr) {
+    thScenarioMap = ::new (thScenarioStore) ScenarioMap;
+    thBlocks = ::new (thBlocksStore) MapBlockManager;
+    thTerrain = ::new (thTerrainStore) Terrain;
+    thInterfaceP = ::new (thInterfaceStore) InterfaceObject;
+    thCameraP = ::new (thCameraStore) ThCamera;
+    thPaneP = ::new (thPaneStore) ThPane;
+    thHolderP = ::new (thHolderStore) ThHolder;
+  }
+  thInterfaceP->scrollStart = int16_t(scrollStart);
+  thInterfaceP->order = 0;
+  thInterfaceP->field18 = 0;
+  events.theInterface = thInterfaceP;
+  thPaneP->cam = thCameraP;
+  thHolderP->active = thPaneP;
+  mainHolder = thHolderP;
+  thCameraP->position = vector_3d{};
+  soundSystem = ::new (thSound) SoundSystem;
+  GameMap = thScenarioMap;  // (no rows: tacMapToWorld's elevation is 0)
+  Terrain::mapBlockManager = thBlocks;
+  land = thTerrain;
+  tacticalMapHooks.sound = [](uint32_t sample) { wgLog.insert(wgLog.end(), {0x73a6f0, int32_t(sample)}); };
+}
+
+PROBE void probe_th_unhook() {
+  tacticalMapHooks = TacticalMapHooks{};
+  events.theInterface = nullptr;
+  mainHolder = nullptr;
+  soundSystem = nullptr;
+  GameMap = nullptr;
+  Terrain::mapBlockManager = nullptr;
+  land = nullptr;
+}
+
+PROBE void probe_th_poke(int32_t field7c0, int32_t field80c, int32_t grabbed, int32_t textFocus, int32_t showing,
+                         int32_t timerAt) {
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  application->RemoveTimers(map);
+  map->ShowGUIWindow(showing);
+  if (timerAt != 0) application->AddTimer(map, 1, timerAt, 0, 0, 0);
+  map->field7c0 = field7c0;
+  map->field80c = field80c;
+  application->grabbedObjectValue = grabbed != 0 ? map : nullptr;
+  application->textObjectValue = textFocus != 0 && map->chatWindow != nullptr ? map->chatWindow->input : nullptr;
+}
+
+PROBE void probe_th_display(int32_t type) { Terrain::terrainTacticalMap->SetDisplayType(type); }
+
+PROBE void probe_th_event(int32_t type, int32_t x, int32_t y, int32_t param) {
+  aEvent event;
+  event.type = type;
+  event.x = x;
+  event.y = y;
+  event.wParam = uint32_t(param);
+  Terrain::terrainTacticalMap->handleEvent(&event);  // vtable +0x54
+}
+
+// The interface's order words, the camera's position (as bits) and the map's three scroll rectangles.
+PROBE void probe_th_state(int32_t* out) {
+  out[0] = thInterfaceP->order;
+  out[1] = thInterfaceP->field18;
+  std::memcpy(out + 2, &thCameraP->position, 12);
+  std::memcpy(out + 5, Terrain::terrainTacticalMap->unused4dc, 0x30);
+  out[17] = application->textObjectValue != nullptr ? 1 : 0;
+}
+
+// The map's text views (0 the briefing, 1 the salvage text) given a canvas three times as tall (ReceiveClick moves
+// nothing on a canvas as tall as the view).
+PROBE void probe_th_taller(int32_t which, int32_t times) {
+  TacticalMap* const map = Terrain::terrainTacticalMap;
+  aObject* const view = which == 0 ? map->object740 : static_cast<aObject*>(map->text);
+  view->port()->heightValue = view->height() * times;
 }
 
 // The interface's test seam let go (InterfaceHooks::handleEvent), at the test's end.

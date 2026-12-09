@@ -204,8 +204,7 @@ strike at the spot (one of the home commander's large strikes) and redraws the m
 
 ## Stood in for
 
-`tacticalMapHooks.setDisplayType` stands for
-`TacticalMap::SetDisplayType` (MC1-208); `parserHooks` for `MultiPlayer::sendPlayerOrder` and `sendPlayerMoverGroup` (MC1-171). Unset, nothing
+`tacticalMapHooks.setDisplayType` is a test seam for the callers' tests (`TacticalMap::SetDisplayType`, MC1-208, docs/fixes.md); `parserHooks` for `MultiPlayer::sendPlayerOrder` and `sendPlayerMoverGroup` (MC1-171). Unset, nothing
 happens.
 
 The other systems call the interface through `interfaceStartScenario`, `interfaceEndScenario`, `interfaceAddMech`,
