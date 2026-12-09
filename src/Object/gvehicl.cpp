@@ -51,6 +51,7 @@
 #include "gui/aport.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
+#include "iface/iface.h"
 #include "main.h"
 #include "mission/scenario.h"
 #include "network/multplyr.h"
@@ -139,8 +140,27 @@ int32_t GroundVehicleType::handleCollision(GameObject* collidee, GameObject* col
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0066a120 ?handleDestruction@GroundVehicleType@@UAEHPAVGameObject@@0@Z (GroundVehicleType::handleDestruction)
+// FIX (A): no pilot, none told (the original tells address 0 after its Fatal); no home team, an enemy's. docs/fixes.md.
 int32_t GroundVehicleType::handleDestruction(GameObject* collidee, GameObject* collider) {
-  return hookDestruction(this, collidee, collider);
+  Mover* vehicle = static_cast<Mover*>(collidee);
+  MechWarrior* pilot = vehicle->getPilot();
+  if (pilot == nullptr) Fatal(0, " No Pilot in this vehicle! ");
+  if (vehicle->getPoint() == vehicle) vehicle->group->setPoint(nullptr);  // 0x66a152
+  if (vehicle->sensor != nullptr) vehicle->sensor->disable();
+  vehicle->field794 = 0.0f;
+  if (vehicle->checkMapEdge != 0) {
+    if (pilot != nullptr) pilot->triggerAlarm(8, 0);
+  } else {
+    if (pilot != nullptr) pilot->triggerAlarm(7, collider != nullptr ? uint32_t(collider->partId) : 0u);
+    std::memset(vehicle->field798, 0, sizeof vehicle->field798);
+    vehicle->status = 2;
+    if (homeTeam != nullptr && vehicle->getAlignment() == homeTeam->alignment)
+      friendlyDestroyed = 1;
+    else
+      enemyDestroyed = 1;
+  }
+  interfaceRemoveMech(vehicle->partId);  // 0x6d05f0
+  return 1;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00669360 ?destroy@GroundVehicleType@@UAEXXZ (GroundVehicleType::destroy)

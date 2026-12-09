@@ -178,6 +178,7 @@ TEST(diff_mechhits) { EXPECT(run_script("test_mechhits.py")); }
 TEST(diff_gvmove) { EXPECT(run_script("test_gvmove.py")); }
 TEST(diff_gvnet) { EXPECT(run_script("test_gvnet.py")); }
 TEST(diff_gvhits) { EXPECT(run_script("test_gvhits.py")); }
+TEST(diff_gvdestroy) { EXPECT(run_script("test_gvdestroy.py")); }
 TEST(diff_gvfire) { EXPECT(run_script("test_gvfire.py")); }
 TEST(diff_precheck) { EXPECT(run_script("test_precheck.py")); }
 TEST(diff_harness_pairs) { EXPECT(run_script("test_harness_pairs.py")); }

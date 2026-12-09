@@ -56,7 +56,7 @@ LEFT_GLOBALS = [0x007dd05c, 0x007f094c, 0x007f09b4, 0x00809f64, 0x007dd0b4, 0x00
 NULLED = LEFT_GLOBALS[:18] + [EYE, 0x007e3718, 0x007e371c, 0x007e3720, 0x007e3724, 0x007e3728, 0x007e3740]
 CREATE_PART, CREATE_SCENARIO, DESTROY_PART, DESTROY_WARRIORS, DESTROY = 0x007371b0, 0x007379d0, 0x00737bf0, 0x007370f0, 0x00736a50
 ADD_MOVER, ADD_PLAYER_MOVER, ADD_LOCAL_MOVER = 0x006059c0, 0x00605a20, 0x00605960
-GV_DESTRUCTION, EL_DESTRUCTION = 0x0066a120, 0x0065b3b0
+EL_DESTRUCTION = 0x0065b3b0
 ROSTER, ROSTER_COUNT = 0x00808ca8, 0x00809438
 PARTS = 96
 PART_SIZE = 0x58
@@ -532,8 +532,6 @@ def main():
         o.stub_function(ADD_MOVER, mp(1), 4)
         o.stub_function(ADD_PLAYER_MOVER, mp(2), 8)
         o.stub_function(ADD_LOCAL_MOVER, mp(3), 4)
-        # GroundVehicleType::handleDestruction (a hook on the port's side): logged as 4 (the vehicle, the collider), 1.
-        o.stub_function(GV_DESTRUCTION, lambda o: (t.mp_log.append((4, o.arg(0), o.ecx)), 1)[1], 8)
         o.stub_function(EL_DESTRUCTION, lambda o: (t.mp_log.append((5, o.arg(0), o.ecx)), 1)[1], 8)
         p.probe_sp_hooks(1)
         t.find_profiles(rng)

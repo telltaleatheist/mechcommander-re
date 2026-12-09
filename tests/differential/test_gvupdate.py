@@ -175,6 +175,8 @@ class GVUpdate(GVNet):
         o.stub_function(at, lambda o: (self.ulog.append((55, self.revealed)), self.revealed)[1], 0)
         o.u32(vt + 0x190, at)
         self.revealed = 0
+        o.u32(self.type_vt + 0x14, 0x0066a120)  # (the types' handleDestruction, real on both sides: MC1-217)
+        o.stub_function(0x006d05f0, lambda o: 0, 4)  # (InterfaceObject::RemoveMech)
         # createObject (logged 53, the number; the blocks made for the round, by number) and the original's createVehiclePilot
         # (logged as the createObject of the marine it starts with, answered none: its Fatal at 0x66dc6d), and the first list.
         self.made_by_id, self.consumed, self.made_types = {}, set(), {}

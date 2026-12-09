@@ -286,6 +286,7 @@ add_executable(mcgtests
   tests/test_gvnet_bounds.cpp
   tests/test_gvupdate_bounds.cpp
   tests/test_gvhits_bounds.cpp
+  tests/test_gvdestroy_bounds.cpp
   tests/test_gvfire_bounds.cpp
   tests/test_vfx_font_bounds.cpp
   tests/test_picture_bounds.cpp

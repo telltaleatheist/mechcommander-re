@@ -17,6 +17,8 @@
 #include "Object/wchunk.h"
 #include "crt/rand.h"
 #include "gui/events.h"
+#include "iface/iface.h"
+#include "Sound/soundsys.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -198,4 +200,38 @@ PROBE void probe_gh_nohit(Mover* m, int32_t on) {
       swappedVptrs.erase(swappedVptrs.begin() + long(i));
       return;
     }
+}
+
+// GroundVehicleType::handleDestruction (tests/differential/test_gvdestroy.py): the interface's calls logged as (71 part,
+// group) and (73 part), the type called on a vehicle, and the side cues.
+PROBE void probe_gd_hooks(int32_t on) {
+  static void (*saved)(uint32_t, int32_t, int32_t, int32_t, int32_t) = nullptr;
+  if (on) {
+    saved = interfaceHooks.called;
+    interfaceHooks.called = [](uint32_t address, int32_t partId, int32_t groupId, int32_t, int32_t) {
+      if (address == 0x6d3180) ghLog.insert(ghLog.end(), {71, uint64_t(uint32_t(partId)), uint64_t(uint32_t(groupId))});
+      if (address == 0x6d05f0) ghLog.insert(ghLog.end(), {73, uint64_t(uint32_t(partId))});
+    };
+  } else {
+    interfaceHooks.called = saved;
+  }
+  ghLog.clear();
+}
+PROBE int32_t probe_gd_destroy(Mover* m, GameObject* collider) {
+  static GroundVehicleType type;
+  return type.GroundVehicleType::handleDestruction(m, collider);
+}
+PROBE void probe_gd_cues(int32_t set, int32_t* out) {
+  if (set) {
+    friendlyDestroyed = out[0];
+    enemyDestroyed = out[1];
+  } else {
+    out[0] = friendlyDestroyed;
+    out[1] = enemyDestroyed;
+  }
+}
+PROBE void probe_gd_words(Mover* m, uint32_t* out) {
+  out[0] = uint32_t(m->status);
+  out[1] = uint32_t(bits(m->field794));
+  std::memcpy(&out[2], m->field798, 4);
 }

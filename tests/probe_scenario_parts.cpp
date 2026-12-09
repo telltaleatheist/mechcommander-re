@@ -162,9 +162,9 @@ PROBE int32_t probe_sp_roster_get(int32_t* created) {
   return currentCreatorPart;
 }
 
-// ElementalType::handleDestruction (the original's 0x0065b3b0) and GroundVehicleType's (0x0066a120) are hooks
-// (MC1-109, MC1-118): logged here, as 5 and 4 (the collidee, its type's block, which the object's removal may let go
-// before the test reads it), and answered 1; every other type's goes on to the hook that was there.
+// ElementalType::handleDestruction (the original's 0x0065b3b0) is a hook (MC1-109): logged here, as 5 (the collidee, its
+// type's block, which the object's removal may let go before the test reads it), and answered 1; every other type's
+// goes on to the hook that was there.
 PROBE void probe_sp_hooks(int32_t on) {
   static int32_t (*previous)(ObjectType*, GameObject*, GameObject*) = nullptr;
   static bool hooked = false;
@@ -177,9 +177,8 @@ PROBE void probe_sp_hooks(int32_t on) {
   previous = objectTypeHooks.handleDestruction;
   hooked = true;
   objectTypeHooks.handleDestruction = [](ObjectType* type, GameObject* collidee, GameObject* collider) -> int32_t {
-    const bool vehicle = dynamic_cast<GroundVehicleType*>(type) != nullptr;
-    if (vehicle || dynamic_cast<ElementalType*>(type) != nullptr) {
-      hookLog.insert(hookLog.end(), {vehicle ? 4u : 5u, reinterpret_cast<uint64_t>(collidee), ObjectType::blockOf(type)});
+    if (dynamic_cast<ElementalType*>(type) != nullptr) {
+      hookLog.insert(hookLog.end(), {5u, reinterpret_cast<uint64_t>(collidee), ObjectType::blockOf(type)});
       return 1;
     }
     return previous != nullptr ? previous(type, collidee, collider) : 0;

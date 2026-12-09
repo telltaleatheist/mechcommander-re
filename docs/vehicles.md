@@ -286,6 +286,19 @@ sanitizer:
   prints "(null)"; no
   queue block queues nothing; a part past the master list, or none, has no probe range.
 
+## Destruction
+
+`GroundVehicleType::handleDestruction` (`0x0066a120`, MC1-217) runs when a vehicle is destroyed (hits, the map's edge,
+the scenario's cleanup). In order: no pilot is a Fatal (" No Pilot in this vehicle! "); a vehicle that is its group's
+point has the group's point cleared (`MoverGroup::setPoint(0)`); its sensor is disabled; +0x794 is 0. Then, with the
+map-edge word (+0x79c) clear: the pilot hears alarm 7 (the collider's part id, 0 with none), +0x798 is 0, the status 2,
+and `friendlyDestroyed` (the vehicle's alignment is the home team's) or `enemyDestroyed` is set. With it set: the pilot
+hears alarm 8 and nothing else changes. Either way `InterfaceObject::RemoveMech(partId)` takes it off the control bar
+and the answer is 1.
+
+FIX (A): no pilot, none is told; no home team, the vehicle counts as an enemy's (the original reads through address 0).
+`tests/test_gvdestroy_bounds.cpp`; the rest is `tests/differential/test_gvdestroy.py` (`diff_gvdestroy`).
+
 ## Tests
 
 - `tests/differential/test_gvehicles.py` (`diff_gvehicles`, about 80 s) builds vehicles from the disc's vehicle types
