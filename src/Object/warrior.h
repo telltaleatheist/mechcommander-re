@@ -365,6 +365,15 @@ class MechWarrior {
   Mover* getVehicle() { return vehicle; }
   int32_t isJumping(vector_3d* jumpGoal);
 
+  // MCX.EXE 2.99.7.2601 @ 0x006a30c0 ?getAttackerInfo@MechWarrior@@QAEPAU_AttackerRec@@K@Z (MechWarrior::getAttackerInfo)
+  struct AttackerRec {
+    uint32_t attackerId;  // +0x00
+    float lastTime;       // +0x04 scenarioTime when it last attacked
+  };
+  AttackerRec* getAttackerInfo(uint32_t attackerId);
+  // MCX.EXE 2.99.7.2601 @ 0x006a3100 ?getAttackers@MechWarrior@@QAEJPAKM@Z (MechWarrior::getAttackers)
+  int32_t getAttackers(uint32_t* list, float seconds);
+
   void clearMoveOrders();
   int32_t setMoveGoal(int32_t type, vector_3d* location, GameObject* object);
   void pausePath();

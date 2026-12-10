@@ -95,6 +95,7 @@ TEST(diff_terrain_all) { EXPECT(run_script("test_terrain_all.py")); }
 TEST(diff_camera) { EXPECT(run_script("test_camera.py")); }
 TEST(diff_camera_render) { EXPECT(run_script("test_camera_render.py")); }
 TEST(diff_camera_follow) { EXPECT(run_script("test_camera_follow.py")); }
+TEST(diff_attackers) { EXPECT(run_script("test_attackers.py")); }
 TEST(diff_camera_windows) { EXPECT(run_script("test_camera_windows.py")); }
 TEST(diff_camera_list) { EXPECT(run_script("test_camera_list.py")); }
 TEST(diff_scroll_screen) { EXPECT(run_script("test_scroll_screen.py")); }

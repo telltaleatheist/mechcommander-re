@@ -489,6 +489,19 @@ PROBE void probe_mw_unhook() {
   mplayerSlots.clear();
 }
 // What the unit's jump and the elemental's carrier hooks answer (TacticalOrder::status, codes 5 and 0x10).
+// MC1-225: MechWarrior::getAttackers and getAttackerInfo on a pilot whose list (+0x128, 8 bytes each) and count (+0x2b8) are
+// set from the original's layout; scenarioTime set. Returns the count, the ids in `out` (up to 50); the info's index or -1.
+PROBE int32_t probe_mw_attackers(const uint32_t* records, int32_t count, float now, float seconds, uint32_t* out, uint32_t askId,
+                                 int32_t* index) {
+  MechWarrior pilot;
+  std::memcpy(pilot.field128, records, sizeof pilot.field128);
+  pilot.field2b8 = count;
+  events.scenarioTime = now;
+  const int32_t found = pilot.getAttackers(out, seconds);
+  MechWarrior::AttackerRec* rec = pilot.getAttackerInfo(askId);
+  *index = rec == nullptr ? -1 : int32_t(rec - reinterpret_cast<MechWarrior::AttackerRec*>(pilot.field128));
+  return found;
+}
 PROBE void probe_mw_unit(int32_t jump, GameObject* carrier) { jumpAnswer = jump, carrierAnswer = carrier; }
 // The pilot's status window: a stand-in whose destroy is logged (59), or none.
 PROBE void probe_mw_status_window(MechWarrior* p, int32_t open) {

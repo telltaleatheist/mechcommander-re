@@ -5,13 +5,17 @@
 #include <cstring>
 
 #include "Object/comndr.h"
+#include "Object/elemntl.h"
+#include "Object/gvehicl.h"
 #include "Object/group.h"
+#include "Object/mech.h"
 #include "Object/mover.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
 #include "abl/ablgame.h"
 #include "gui/events.h"
 #include "mission/scenario.h"
+#include "sprite/mactor.h"
 
 namespace {
 
@@ -54,6 +58,22 @@ void* pilotFieldReal(MechWarrior* pilot, int32_t offset) {
   return nullptr;
 }
 
+// TacticalOrder::status code 5 (0x006c6d8f): the unit's jump word at +0x8b4 set and its appearance's +0xec clear.
+// FIX (A): docs/fixes.md (WarriorHooks::jumpLanded): +0xec of a ground vehicle's, a turret's or an elemental's appearance and
+// +0x8b4 of any other class lie past the object (the heap's next block): read as 0; no appearance reads as 0 too.
+int32_t jumpLandedReal(Mover* vehicle) {
+  int32_t word = 0;
+  switch (vehicle->objectClass) {
+    case 2: word = static_cast<BattleMech*>(vehicle)->jumping; break;                  // +0x8b4
+    case 3: word = static_cast<GroundVehicle*>(vehicle)->field8b4; break;               // +0x8b4
+    case 4: std::memcpy(&word, &static_cast<Elemental*>(vehicle)->jumpGoal.z, 4); break;  // +0x8b4 (jumpGoal +0x8ac)
+    default: break;
+  }
+  if (word == 0 || vehicle->appearance == nullptr) return 0;
+  const int32_t appearanceWord = vehicle->objectClass == 2 ? static_cast<MechActor*>(vehicle->appearance)->jumping : 0;
+  return appearanceWord == 0 ? 1 : 0;
+}
+
 MoverGroup* commanderGroup(int32_t commander, int32_t group) {
   if (commander < 0 || commander >= MAX_COMMANDERS || CommanderTable[commander] == nullptr) return nullptr;
   return CommanderTable[commander]->getGroup(group);
@@ -87,6 +107,16 @@ void installGameHooks() {
   };
   h.pilotStatus = [](MechWarrior* pilot) { return pilot->field34; };
   h.pilotField = pilotFieldReal;
+  h.attackerInfo = [](MechWarrior* pilot, uint32_t id) {
+    return reinterpret_cast<AttackerRecStandIn*>(pilot->getAttackerInfo(id));  // same layout: id, then the time
+  };
+  h.attackers = [](MechWarrior* pilot, AblAddr list, float seconds) -> int32_t {
+    uint32_t ids[50];
+    const int32_t found = pilot->getAttackers(ids, seconds);
+    for (int32_t i = 0; i < found; i++)  // FIX (A): only into ABL's memory; docs/fixes.md (MechWarrior::getAttackers)
+      if (ablIsMemory(list + 4u * static_cast<uint32_t>(i), 4)) ablPut32(list + 4u * static_cast<uint32_t>(i), ids[i]);
+    return found;
+  };
   h.needsRefit = [](GameObject* mover, int32_t arg) { return static_cast<Mover*>(mover)->needsRefit(arg); };
   h.fireRangeWord = []() -> int32_t {
     int32_t bits = 0;
@@ -103,6 +133,7 @@ void installGameHooks() {
   h.setObjectiveType = [](int32_t o, uint32_t t) { return events.scenario->setObjectiveType(o, t); };
   h.checkObjectiveType = [](int32_t o) { return events.scenario->checkObjectiveType(o); };
   h.setObjectivePos = [](int32_t o, float x, float y, float z) { events.scenario->setObjectivePos(o, x, y, z); };
+  warriorHooks.jumpLanded = jumpLandedReal;
   teamHooks.pilotState = [](MechWarrior* pilot) { return pilot->field34; };
   teamHooks.disable = [](GameObject* mover, int32_t reason) { static_cast<Mover*>(mover)->disable(reason); };
   contactHooks.sensorRangeIndex = [](GameObject* mover) { return static_cast<Mover*>(mover)->getSpeedState(); };

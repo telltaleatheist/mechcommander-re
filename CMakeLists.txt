@@ -270,6 +270,7 @@ add_executable(mcgtests
   tests/test_turrets_bounds.cpp
   tests/test_testnames.cpp
   tests/test_mover_gs_bounds.cpp
+  tests/test_pilot_hooks.cpp
   tests/test_scninit_bounds.cpp
   tests/test_scenario_bounds.cpp
   tests/test_scenario_parts_bounds.cpp

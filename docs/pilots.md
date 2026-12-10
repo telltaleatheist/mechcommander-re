@@ -292,7 +292,13 @@ jump. The combat tree's lines for a destroyed target, or a disabled one not kept
 
 The pilot's calls into later parts are hooks, unset doing nothing (0, or none):
 
-- `jumpLanded`: a unit's jump flag at +0x8b4 set and its appearance's jump at +0xec over (the mechs');
+- `jumpLanded`: a unit's jump flag at +0x8b4 set and its appearance's jump at +0xec over (the mechs'). The real one is
+  installed by `installGameHooks` (`ablgamereal.cpp`, MC1-225): +0x8b4 is `BattleMech::jumping`, `GroundVehicle::field8b4` or
+  the bits of `Elemental::jumpGoal.z`; +0xec is `MechActor::jumping`. The other appearances (and the other classes' words)
+  are shorter than that: read as 0 (docs/fixes.md). Its test, `pilot_hooks_jump_landed_reads_the_units_words`, follows the
+  asm (0x006c6d8f), not the original run: nothing yet gives the original real units there.
+- `getAttackerInfo`, `getAttackers` (`MechWarrior`, 0x006a30c0, 0x006a3100): the list at +0x128 (50 records of the attacker's
+  id and the scenario time it last attacked) and its count at +0x2b8; against the original in `diff_attackers`.
 - `activateMech` (`ablGameHooks`, `InterfaceObject::ActivateMech` `0x006d05a0`): a captured mech's part id told to the
   interface (status 0x15, class 2; hooked until the interface is ported);
 - `addSalvageString` and `refreshWindow` (`tacticalMapHooks`, `TacticalMap::AddSalvageString` `0x00745830` and the

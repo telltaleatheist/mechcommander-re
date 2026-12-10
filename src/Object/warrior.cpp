@@ -3,6 +3,7 @@
 #include "Object/warrior.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -898,6 +899,35 @@ int32_t MechWarrior::setBrain(int32_t brainHandle) {
 
 // MCX.EXE 2.99.7.2601 @ 0x006a3050 ?getVehicleStatus@MechWarrior@@QAEJXZ (MechWarrior::getVehicleStatus)
 int32_t MechWarrior::getVehicleStatus() { return vehicle ? int32_t(uint8_t(vehicle->status)) : -1; }
+
+// MCX.EXE 2.99.7.2601 @ 0x006a30c0 ?getAttackerInfo@MechWarrior@@QAEPAU_AttackerRec@@K@Z (MechWarrior::getAttackerInfo)
+// FIX (A): docs/fixes.md (MechWarrior::getAttackers): a count past the 50 records the list holds is read as 50.
+MechWarrior::AttackerRec* MechWarrior::getAttackerInfo(uint32_t attackerId) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+  static_assert(offsetof(MechWarrior, field128) % alignof(AttackerRec) == 0);
+#pragma clang diagnostic pop
+  auto* const records = reinterpret_cast<AttackerRec*>(field128);
+  for (int32_t i = 0; i < field2b8 && i < 50; ++i)
+    if (records[i].attackerId == attackerId) return &records[i];
+  return nullptr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006a3100 ?getAttackers@MechWarrior@@QAEJPAKM@Z (MechWarrior::getAttackers)
+// The seconds are taken from scenarioTime as a float (0x006a3117), kept when the record's time is not below it (fcomp,
+// test ah 1: unordered too is below).
+int32_t MechWarrior::getAttackers(uint32_t* list, float seconds) {
+  const float since = float(double(events.scenarioTime) - double(seconds));
+  auto* const records = reinterpret_cast<AttackerRec*>(field128);
+  int32_t found = 0;
+  for (int32_t i = 0; i < field2b8 && i < 50; ++i) {
+    if (!(records[i].lastTime < since) && !std::isnan(records[i].lastTime) && !std::isnan(since)) {
+      ++found;
+      *list++ = records[i].attackerId;
+    }
+  }
+  return found;
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006a36e0 ?isJumping@MechWarrior@@QAEHPAVvector_3d@@@Z (MechWarrior::isJumping)
 int32_t MechWarrior::isJumping(vector_3d* jumpGoal) { return vehicle ? vehicle->isJumping(jumpGoal) : 0; }
