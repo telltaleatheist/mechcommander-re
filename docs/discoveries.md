@@ -1798,3 +1798,6 @@ When a mission ends the game writes the next mission's starting force from what 
   vehicles are never carried (the file says 0 vehicles).
 
 - In the logistics text boxes, backspace after the box's buffer was made smaller (`initBuffer` keeps the old length) writes past the new buffer, over the next block in the logistics heap; the port stops at the buffer's size. A backspace with the caret at the start reads the byte before the buffer (the heap's block header): kept, it stays in the heap. Dragging the scroll tab of a logistics text box uses the field at +0x4c8, which the original's drag handler takes for the tab (it is the second highlighted line there).
+
+- In the purchase dialog (buying mechs, pilots, components and vehicles), the arrows move the amount only for the types 0, 2, 4, 5 and 6; for 1, 3 and 7 they do nothing. Holding an arrow repeats every fifth of a second. The amount stops at the unit's limit and at what the resource points pay for; the arrow's click sound is a different one (0x33) when it cannot move.
+- The refit dialog's list of items is drawn once: after it, setting the text again is what makes it draw again.

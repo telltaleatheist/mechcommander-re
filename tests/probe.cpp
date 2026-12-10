@@ -4276,6 +4276,7 @@ PROBE void probe_ar_draw(int32_t which) {
 #include "gui/scrlpane.h"
 #include "logistics/lport.h"
 #include "logistics/loggen.h"
+#include "logistics/logdlg.h"
 #include "logistics/ticker.h"
 // MC1-97's: the camera's windows (test_camera_windows.py).
 #include "Camera/camlist.h"
@@ -4325,6 +4326,10 @@ int32_t wgIndex(const void* o) {
 }
 
 // Class ids, as test_widgets.py's CLASSES.
+// MC1-231's: the dialogs' routines, logged.
+void dlgLogCallback1(int32_t result) { wgLog.insert(wgLog.end(), {10, 1, result}); }
+void dlgLogCallback2(int32_t result, int32_t amount) { wgLog.insert(wgLog.end(), {10, 2, result, amount}); }
+
 int32_t wgClass(aObject* o) {
   const std::type_info& t = typeid(*o);
   const std::type_info* order[] = {&typeid(aObject),       &typeid(aButton),       &typeid(aCloseButton),
@@ -4340,7 +4345,8 @@ int32_t wgClass(aObject* o) {
                                    &typeid(Ticker),        &typeid(viewWindow),    &typeid(aMainWindow),   &typeid(ArtilleryButton),
                                    &typeid(ToolPalButton), &typeid(VideoWindow),   &typeid(TacticalMap),
                                    &typeid(lButton),       &typeid(lTextObject),   &typeid(lScrollTextObject),
-                                   &typeid(GameList),      &typeid(lSlider)};
+                                   &typeid(GameList),      &typeid(lSlider),       &typeid(ReusableDialog), &typeid(RefitDialog),
+                                   &typeid(PurchaseDlg),   &typeid(LogDialogBox),  &typeid(lDialogButton)};
   for (int32_t k = 0; k < int32_t(std::size(order)); ++k)
     if (t == *order[k]) return k;
   return 99;
@@ -5548,6 +5554,36 @@ PROBE int32_t probe_wg_state(int32_t i, int32_t* out) {
     v.insert(v.end(), {t->minValue, t->maxValue, t->currentValue});
     lpPort(v, t->thumb);
   }
+  // MC1-231's.
+  auto dlgRoutine = [](const void* f) { return f == nullptr ? 0 : f == reinterpret_cast<const void*>(&dlgLogCallback1) ? 1 : f == reinterpret_cast<const void*>(&dlgLogCallback2) ? 2 : 99; };
+  auto dlgText = [&v](const char* t) {
+    if (!t) {
+      v.push_back(-1);
+      return;
+    }
+    for (; *t; ++t) v.push_back(uint8_t(*t));
+    v.push_back(-2);
+  };
+  if (auto* t = dynamic_cast<LogDialogBox*>(o)) {
+    v.insert(v.end(), {t->twoButton, t->spinner, t->field4c4, dlgRoutine(reinterpret_cast<const void*>(t->callbackRoutine)), t->redraw});
+    lpPort(v, t->overlay);
+    lpPort(v, t->backdrop);
+  }
+  if (auto* t = dynamic_cast<PurchaseDlg*>(o)) {
+    v.insert(v.end(), {t->maxAmount, t->type, t->amount, dlgRoutine(reinterpret_cast<const void*>(t->purchaseCallback)), t->price, purchaseUp, ResourcePoints});
+    dlgText(t->title);
+    dlgText(t->text);
+  }
+  if (auto* t = dynamic_cast<ReusableDialog*>(o)) {
+    v.insert(v.end(), {t->twoButton, t->middleRows, dlgRoutine(reinterpret_cast<const void*>(t->callbackRoutine)), t->timeout, t->timeoutResult,
+                       t->keepCallback, wgIndex(t->button1), wgIndex(t->button2)});
+    dlgText(t->text);
+    lpPort(v, t->top);
+    lpPort(v, t->middle);
+    lpPort(v, t->bottom);
+  }
+  if (auto* t = dynamic_cast<RefitDialog*>(o)) v.insert(v.end(), {t->lineCount, t->drawn});
+  if (auto* t = dynamic_cast<lDialogButton*>(o)) v.insert(v.end(), {t->held, t->result});
   if (auto* t = dynamic_cast<ScrollPane*>(o)) {
     v.insert(v.end(), {t->sliderHeight, t->sliderTop, t->sliderMaxTop, t->sliderPixels != nullptr,
                        int32_t(t->sliderBytes)});
@@ -5997,6 +6033,64 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
       o->handleEvent(&ev);
       return 0;
     }
+    case 490: {  // a key down: the key a
+      aEvent ev;
+      ev.type = 9;
+      ev.key = uint8_t(a);
+      o->handleEvent(&ev);
+      return 0;
+    }
+    case 460: {  // PurchaseDlg::init: the text is the title, \x01, then the body
+      std::string all = text;
+      const size_t cut = all.find('\x01');
+      std::string title = all.substr(0, cut), body = cut == std::string::npos ? "" : all.substr(cut + 1);
+      lPort* given = nullptr;
+      if (e > 0) {
+        given = new lPort;
+        given->init(e, e, -1);
+        VFX_pane_wipe(given->frame(), 0x37);
+      }
+      static_cast<PurchaseDlg*>(o)->init(a, b, c, title.empty() ? nullptr : title.c_str(), body.empty() ? nullptr : body.c_str(), given);
+      if (given) {
+        given->destroy();
+        delete given;
+      }
+      return 0;
+    }
+    case 461: static_cast<ReusableDialog*>(o)->setText(text); return 0;
+    case 462: static_cast<RefitDialog*>(o)->setText(text); return 0;
+    case 463: static_cast<ReusableDialog*>(o)->setTwoButton(a); return 0;
+    case 464: static_cast<ReusableDialog*>(o)->activate(); return 0;
+    case 465: static_cast<ReusableDialog*>(o)->deactivate(a); return 0;
+    case 466: static_cast<PurchaseDlg*>(o)->activate(); return 0;
+    case 467: static_cast<PurchaseDlg*>(o)->deactivate(a); return 0;
+    case 468: static_cast<PurchaseDlg*>(o)->drawBackground(); return 0;
+    case 469: static_cast<LogDialogBox*>(o)->activate(); return 0;
+    case 470: static_cast<LogDialogBox*>(o)->deactivate(a); return 0;
+    case 471: static_cast<LogDialogBox*>(o)->drawBackground(); return 0;
+    case 472:
+      if (a == 0) static_cast<LogDialogBox*>(o)->setTwoButton(b);
+      else static_cast<LogDialogBox*>(o)->setSpinner(b);
+      return 0;
+    case 473: return static_cast<RefitDialog*>(o)->wrapText(text, a);
+    case 474:  // the dialog's routine (a 0: +0x4c8; 1: PurchaseDlg's +0x4ec), id b (0 none)
+      if (auto* r = dynamic_cast<ReusableDialog*>(o)) r->callbackRoutine = b ? dlgLogCallback1 : nullptr;
+      else if (a == 0) static_cast<LogDialogBox*>(o)->callbackRoutine = b ? dlgLogCallback1 : nullptr;
+      else static_cast<PurchaseDlg*>(o)->purchaseCallback = b ? dlgLogCallback2 : nullptr;
+      return 0;
+    case 475:
+      static_cast<ReusableDialog*>(o)->timeout = a;
+      static_cast<ReusableDialog*>(o)->timeoutResult = b;
+      return 0;
+    case 476: {  // button a's (0, 1) exec routine: id b
+      auto* d = static_cast<ReusableDialog*>(o);
+      (a ? d->button2 : d->button1)->callback()->setExec(b == 0 ? nullptr : b == 1 ? wgLogCallback0 : wgLogCallback1);
+      return 0;
+    }
+    case 477: logLobbyFailedDialog(static_cast<ReusableDialog*>(o), text); return 0;
+    case 478: ResourcePoints = a; purchaseUp = b; return 0;
+    case 479: static_cast<PurchaseDlg*>(o)->amount = a; return 0;
+    case 480: static_cast<ReusableDialog*>(o)->keepCallback = a; return 0;
     case 440: static_cast<lSlider*>(o)->setCurrentValue(a); return 0;
     case 441:
       static_cast<lSlider*>(o)->minValue = a;
@@ -6223,6 +6317,26 @@ PROBE int32_t probe_lp_make(int32_t kind, int32_t x, int32_t y, int32_t w, int32
     } else {
       auto* t = new lSlider;
       result = t->init(x, y, w, h, name);
+      l = t;
+    }
+    o = l;
+  } else if (kind >= 42 && kind <= 45) {  // MC1-231's: ReusableDialog, RefitDialog, PurchaseDlg, LogDialogBox
+    lObject* l = nullptr;
+    if (kind == 42) {
+      auto* t = new ReusableDialog;
+      result = t->init(x, y, w, h, nullptr);
+      l = t;
+    } else if (kind == 43) {
+      auto* t = new RefitDialog;
+      result = t->init(x, y, w, h, nullptr);
+      l = t;
+    } else if (kind == 44) {
+      auto* t = new PurchaseDlg;
+      t->LogDialogBox::init(x, y, w, h);
+      l = t;
+    } else {
+      auto* t = new LogDialogBox;
+      t->init(x, y, w, h);
       l = t;
     }
     o = l;
@@ -6511,4 +6625,10 @@ PROBE void probe_lc_setup() {
   logGenHooks.caretBlinkTime = []() { return uint32_t(530); };
   for (int32_t k = 0; k < 30; ++k) (&guiFonts.fonts[0][0])[k] = &wgFonts[k % 2];
   EmptyFile = "<empty>";
+  logDlgHooks.darken = [](lPort*) { wgLog.insert(wgLog.end(), {20}); };
+  logDlgHooks.cancelToMPlayer = wgLogCallback1;
+  guiFonts.medBlackFont = &wgFonts[0];
+  guiFonts.medWhiteFont = &wgFonts[1];
+  guiFonts.medRedFont = &wgFonts[0];
+  guiFonts.medBlueFont = &wgFonts[1];
 }

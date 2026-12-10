@@ -221,6 +221,7 @@ add_library(mcgcore STATIC
   src/logistics/lport.cpp
   src/logistics/misslog.cpp
   src/logistics/loggen.cpp
+  src/logistics/logdlg.cpp
   src/logistics/ticker.cpp
   src/mission/mission.cpp
   src/iface/iface.cpp

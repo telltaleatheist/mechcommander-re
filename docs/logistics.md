@@ -200,6 +200,48 @@ What the port stands in for (FIX (A), docs/fixes.md): the sound, `UpdateDisplay`
 `GameListHooks`, so the session path (the list read, the games and the left sessions) is tested only in
 `gui_logistics_controls_guards` (ASan), not against the original.
 
+The four picture setters (`lButton::setUpPicture`, `setOverPicture`, `setGrayPicture`, `setDownPicture`) share one routine, `loadPicture`: the old picture's port is freed, a new one is read from the file, and a failure frees the new one again and leaves the slot empty.
+
 Tests: `tests/differential/test_logistics_controls.py` (the five controls and their children against the original, on
 the logistics panes' heap and pictures: 100 random calls a round), `gui_logistics_controls_guards` in
 `tests/test_gui.cpp` (ASan).
+
+## L3: the dialogs (MC1-231)
+
+`logistics/logdlg.cpp`'s dialogs are ported in `src/logistics/logdlg.{h,cpp}`: each is an `lObject` made by
+`Logistics::init` (the constructors are inline there: 0x6ef0e9, 0x6ef144, 0x6ef250) and added to the screen window.
+
+| Class (size) | Vtable | What it is |
+|---|---|---|
+| `LogDialogBox` (0x4d8) | 0x007833e4 | the box's frame (`lspcb00.tga`), its two buttons (`lspcb01`, `lspcb02`) and a spinner (`lspcb05`, `lspcb06`), over a darkened copy of the screen; `activate` grabs the mouse and draws, `deactivate` lets go and calls its routine with the result |
+| `PurchaseDlg` (0x4f4) | 0x00782b78 | a `LogDialogBox` for buying: a type (0 to 7: the picture and which arrows work), a unit price, a limit, two texts (the title and a line, red for type 3), an amount held between 0 and the limit by the resource points, the arrows' timer (every 200 ms while held) |
+| `ReusableDialog` (0x4ec) | 0x00782a44 | the message box: `dbox_top`, `dbox_middle` (repeated per two lines of text) and `dbox_bottom` tiles, a text wrapped to the width less 0x14, one or two `lDialogButton`s, an optional timeout that deactivates it with a result |
+| `lDialogButton` (0x4ec) | 0x007815a8 | an `lButton` that, clicked, draws pressed, plays 0x34, runs its callback and deactivates its parent with its result |
+| `RefitDialog` (0x4f4) | 0x00782910 | a `ReusableDialog` whose text is a comma-separated list, drawn one item a line under two resource strings (0x54, 0x62) |
+
+Quirks kept:
+
+- A dialog is shown (`activate`) before it takes events or draws: `LogDialogBox::drawBackground` copies the backdrop
+  `activate` makes (FIX (A): nothing is copied while there is none).
+- `ReusableDialog::init` ignores its arguments and puts the dialog at 200 down and centered; `activate` centers it on
+  the 640 by 480 screen with `moveTo`.
+- `deactivate` keeps the routine and the buttons' callbacks when `keepCallback` (+0x4d4) is set, once; otherwise it
+  clears them, the timer and the timeout.
+- `RefitDialog::setText` turns the commas into periods to count them, then copies the text back; `draw` cuts each
+  comma with a 0 as it writes the line, so the text is drawn once (`drawn`, +0x4f0) until set again.
+- `PurchaseDlg::init` keeps a title and a line of its own (the CRT's `new`), not the heap's; a replaced picture frees the old one.
+- The price and the points are written with the black font's width and the white font's pixels.
+- `RefitDialog::wrapText` after its last piece writes a space over the string's end and goes on reading the bytes
+  after it: FIX (A), it stops there (docs/fixes.md).
+- The original asks `IsBadReadPtr` before calling a dialog's routine; the port calls it when it is not null (FIX (A)).
+
+What the port stands in for (FIX (A), docs/fixes.md, `LogDlgHooks`): `Logistics::darken` (0x6fd090, L8's: the
+screen behind the dialog is not darkened until it is ported) and `CancelToMPlayer` (0x703800, the lobby-failed
+dialog's button). `Mission::init`'s lobby-failed hook (`missionHooks.lobbyFailedDialog`) still stands, because its
+dialog is a field of the `Logistics` (+0x18a8), not ported until L26; `logLobbyFailedDialog` is its sequence on a
+dialog, ready for it.
+
+Tests: `tests/differential/test_logistics_dialogs.py` (the four dialogs and the buttons against the original, on the
+logistics panes' heap and pictures: 120 random calls a round), `gui_logistics_dialogs_guards` in `tests/test_gui.cpp`
+(ASan).
+

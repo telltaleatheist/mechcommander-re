@@ -32,9 +32,11 @@
 #include "gui/gdi.h"
 #include "gui/scrlpane.h"
 #include "logistics/loggen.h"
+#include "logistics/logdlg.h"
 #include "logistics/lport.h"
 #include "logistics/ticker.h"
 #include "main.h"
+#include "mission/mission.h"
 #include "mission/scenario.h"
 #include "fixes/fixes.h"
 #include "iface/iface.h"
@@ -1049,6 +1051,229 @@ TEST(gui_logistics_controls_guards) {
   assertHooks = savedHooks;
   std::memcpy(guiFonts.fonts, savedFonts, sizeof savedFonts);
   guiFonts.blackFont = savedFont;
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::filesystem::current_path(savedDir);
+}
+
+// The logistics dialogs (logdlg.cpp) on ASan's plain buffers and the logistics heap's walk: the texts wrapped in
+// dialogs too narrow for a word, the refit text's commas, wrapText's last piece (FIX (A): the original goes on past
+// the string's end), the purchase dialog's arrows to its limits, the keys and the buttons' clicks, and all deleted.
+TEST(gui_logistics_dialogs_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_dialogs_guards/";
+  std::filesystem::create_directories(dir + "logart");
+  setWriteFolder(dir);
+  for (const char* name : {"lspcb00", "lspcb01", "lspcb02", "lspcb03", "lspcb04", "lspcb05", "lspcb06", "lspcb07",
+                           "lspcb09", "lspcbm00", "lspcbm01", "lspcbp00", "lspcbp01", "lspcbc00", "lspcbc01",
+                           "lspcbv00", "lspcbv01"})
+    writePicture(dir + "logart/" + name + ".tga", 40, 30, 9);
+  writePicture(dir + "dbox_top.tga", 30, 8, 5);
+  writePicture(dir + "dbox_middle.tga", 30, 4, 6);
+  writePicture(dir + "dbox_bottom.tga", 30, 8, 7);
+  writePicture(dir + "bh_okay.tga", 20, 10, 5);
+  writePicture(dir + "bg_okay.tga", 20, 10, 6);
+  char savedArt[sizeof artPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  artPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  std::vector<uint8_t> fontData = dotFont();
+  aFont dots;
+  dots.data = fontData.data();
+  for (int i = 0; i < 256; ++i) dots.colors[i] = uint8_t(i);
+  aFont* const savedFonts[4] = {guiFonts.medBlackFont, guiFonts.medWhiteFont, guiFonts.medRedFont, guiFonts.medBlueFont};
+  guiFonts.medBlackFont = guiFonts.medWhiteFont = guiFonts.medRedFont = guiFonts.medBlueFont = &dots;
+  static int asserts = 0;
+  asserts = 0;
+  const AssertHooks savedHooks = assertHooks;
+  assertHooks.showDialog = [](const char*, uint32_t) {
+    ++asserts;
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+  };
+  const LogGenHooks savedLog = logGenHooks;
+  static int sounds = 0, updates = 0, darkens = 0, cancels = 0, results = 0, lastResult = 0, lastAmount = 0;
+  sounds = updates = darkens = cancels = results = lastResult = lastAmount = 0;
+  logGenHooks.playSample = [](uint32_t) { return int32_t(++sounds); };
+  logGenHooks.updateDisplay = [] { return int32_t(++updates); };
+  const LogDlgHooks savedDlg = logDlgHooks;
+  logDlgHooks.darken = [](lPort*) { ++darkens; };
+  logDlgHooks.cancelToMPlayer = [] { ++cancels; };
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x100000, "LogisticsHeap") == 0);
+  const uint32_t left = logisticsHeap->totalCoreLeft();
+  aObject* screen = new aObject;
+  EXPECT(screen->init(0, 0, 64, 48) == 0);
+  aObject* const savedScreenWindow = events.screenWindow;
+  events.screenWindow = screen;
+  const int32_t savedPoints = ResourcePoints;
+  ResourcePoints = 100;
+
+  // The plain box: made, shown (the darkening once), the two flags drawn, its routine called, deleted.
+  auto* box = new LogDialogBox;
+  box->init(10, 10, 40, 30);
+  screen->addChild(box);
+  box->drawBackground();  // not shown yet: no backdrop to copy (FIX (A))
+  EXPECT(darkens == 0 && box->backdrop == nullptr);
+  box->setCallback([](int32_t r) { lastResult = r; ++results; });
+  box->activate();
+  EXPECT(darkens == 1 && box->backdrop != nullptr);
+  box->setTwoButton(0);
+  box->setSpinner(0);
+  box->drawBackground();
+  box->setTwoButton(-1);
+  box->setSpinner(-1);
+  box->drawBackground();
+  box->deactivate(-1);
+  EXPECT(results == 1 && lastResult == -1);
+  box->activate();
+  EXPECT(darkens == 2);
+  delete box;
+
+  // The purchase dialog: every picture type, the arrows to the points' limit and to zero, a click on each button, the
+  // keys, the timer, a replaced port.
+  auto* buy = new PurchaseDlg;
+  buy->LogDialogBox::init(10, 10, 40, 30);
+  screen->addChild(buy);
+  lPort* given = new lPort;
+  EXPECT(given->init(12, 9, -1) == 0);
+  buy->init(0, 10, 5, "title", "text", given);
+  buy->init(3, 10, 5, "title", "text", given);
+  delete given;
+  buy->setCallback([](int32_t r, int32_t amount) { lastResult = r; lastAmount = amount; ++results; });
+  buy->activate();
+  const int32_t gx = buy->globalX(), gy = buy->globalY();
+  auto click = [&](int32_t type, int32_t x, int32_t y) {
+    aEvent e = at(type, gx + x, gy + y);
+    buy->handleEvent(&e);
+  };
+  for (int32_t type = 0; type < 8; ++type) {
+    buy->type = type;
+    buy->drawBackground();
+    click(EVENT_LEFT_DOWN, 0x94, 0x55);
+    click(EVENT_LEFT_UP, 0x94, 0x55);
+    click(EVENT_LEFT_DOWN, 0x94, 0x5d);
+    click(EVENT_LEFT_UP, 0x94, 0x5d);
+  }
+  buy->type = 0;
+  buy->amount = 0;
+  for (int32_t k = 0; k < 14; ++k) click(EVENT_LEFT_DOWN, 0x94, 0x55);
+  EXPECT(buy->amount == 5);
+  for (int32_t k = 0; k < 8; ++k) click(EVENT_LEFT_DOWN, 0x94, 0x5d);
+  EXPECT(buy->amount == 0);
+  aEvent tick = at(EVENT_TIMER, 0, 0);
+  buy->handleEvent(&tick);
+  purchaseUp = 1;
+  buy->handleEvent(&tick);
+  purchaseUp = 0;
+  aEvent keyDown = at(EVENT_KEY_DOWN, 0, 0);
+  keyDown.key = 0x41;
+  buy->handleEvent(&keyDown);
+  keyDown.key = 0xd;
+  buy->handleEvent(&keyDown);
+  EXPECT(lastResult == -1);
+  buy->activate();
+  keyDown.key = 0x1b;
+  buy->handleEvent(&keyDown);
+  EXPECT(lastResult == 0);
+  buy->activate();
+  click(EVENT_LEFT_DOWN, 0x80, 0x88);
+  EXPECT(lastResult == 0);
+  buy->activate();
+  click(EVENT_LEFT_DOWN, 0x50, 0x88);
+  EXPECT(lastResult == -1 && lastAmount == buy->amount);
+  buy->init(1, 10, 1, nullptr, nullptr, nullptr);
+  EXPECT(buy->spinner == 0);
+  buy->drawBackground();
+  delete buy;
+
+  // The reusable dialog in a width of 30: a word wider than a line, spaces, nothing, the keys, the timer, the buttons.
+  auto* reuse = new ReusableDialog;
+  EXPECT(reuse->init(0, 0, 0, 0, nullptr) == 0);
+  screen->addChild(reuse);
+  const std::string wide(40, 'm');
+  for (const std::string& text : {std::string("aaa bbb ccc ddd eee fff ggg hhh"), wide, wide + " " + wide, std::string(""),
+                                  std::string("x"), std::string(29, 'y'), std::string(30, 'y') + " z"}) {
+    reuse->setText(text.c_str());
+    reuse->draw();
+  }
+  reuse->setText("aaa bbb ccc ddd eee fff ggg hhh");
+  reuse->setTwoButton(-1);
+  reuse->callbackRoutine = [](int32_t r) { lastResult = r; ++results; };
+  reuse->timeout = 300;
+  reuse->timeoutResult = 7;
+  reuse->activate();
+  reuse->draw();
+  aEvent timer = at(EVENT_TIMER, 0, 0);
+  reuse->handleEvent(&timer);
+  EXPECT(lastResult == 7);
+  reuse->callbackRoutine = [](int32_t r) { lastResult = r; ++results; };
+  reuse->activate();
+  keyDown.key = 0xd;
+  reuse->handleEvent(&keyDown);
+  EXPECT(lastResult == -1);
+  EXPECT(reuse->callbackRoutine == nullptr);
+  reuse->callbackRoutine = [](int32_t r) { lastResult = r; ++results; };
+  reuse->activate();
+  keyDown.key = 0x1b;
+  reuse->handleEvent(&keyDown);
+  EXPECT(lastResult == 0);
+  keyDown.key = 0x20;
+  reuse->handleEvent(&keyDown);
+  reuse->activate();
+  aEvent press = at(EVENT_LEFT_DOWN, reuse->button1->globalX() + 1, reuse->button1->globalY() + 1);
+  reuse->handleEvent(&press);
+  reuse->button1->draw();
+  reuse->button1->held = -1;
+  reuse->button1->draw();
+  reuse->button1->held = 0;
+  reuse->button1->disabled = -1;
+  reuse->button1->draw();
+  reuse->button1->handleEvent(&press);
+  reuse->button1->disabled = 0;
+  reuse->setTwoButton(0);
+  reuse->activate();
+  logLobbyFailedDialog(reuse, "the lobby failed, and then some");
+  EXPECT(cancels == 0 && reuse->twoButton == 0);
+  reuse->button1->callback()->exec();
+  EXPECT(cancels == 1);
+  delete reuse;
+
+  // The refit dialog: the commas, the lines drawn once (the commas cut), wrapText on a string of exactly its size: its
+  // last piece fits, so it stops there (FIX (A)).
+  auto* refit = new RefitDialog;
+  EXPECT(refit->init(0, 0, 0, 0, nullptr) == 0);
+  screen->addChild(refit);
+  for (const char* text : {"a,b,c", "none", "", "aaa bbb,ccc ddd eee fff,ggg"}) {
+    refit->setText(text);
+    refit->draw();
+    refit->draw();
+  }
+  refit->setText("aaa bbb,ccc ddd eee fff,ggg");
+  for (const std::string& text : {std::string("aaa bbb ccc ddd eee fff"), std::string("short"), std::string(""),
+                                  std::string(40, 'q'), std::string("aaa bbb ccc ddd eee fff ggg hhh iii jjj")}) {
+    char* exact = new char[text.size() + 1];
+    std::memcpy(exact, text.c_str(), text.size() + 1);
+    refit->wrapText(exact, 3);
+    delete[] exact;
+  }
+  delete refit;
+  delete screen;
+
+  EXPECT(logisticsHeap->totalCoreLeft() == left);
+  logisticsHeap->walkHeap();
+  EXPECT(logisticsHeap->heapState == 0);
+  logisticsHeap->destroy();
+  delete logisticsHeap;
+  logisticsHeap = nullptr;
+  events.screenWindow = savedScreenWindow;
+  ResourcePoints = savedPoints;
+  logDlgHooks = savedDlg;
+  logGenHooks = savedLog;
+  assertHooks = savedHooks;
+  guiFonts.medBlackFont = savedFonts[0];
+  guiFonts.medWhiteFont = savedFonts[1];
+  guiFonts.medRedFont = savedFonts[2];
+  guiFonts.medBlueFont = savedFonts[3];
   std::memcpy(artPath, savedArt, sizeof artPath);
   std::filesystem::current_path(savedDir);
 }

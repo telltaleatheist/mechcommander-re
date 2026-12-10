@@ -48,8 +48,7 @@ void freeLPort(lPort*& slot) {
   }
 }
 
-// The picture's port made from a file (lButton::setUpPicture and the others): the old one freed, a new one read; a
-// failure frees the new one again and leaves the slot empty.
+// MCX.EXE 2.99.7.2601 @ 0x006e4600 (lButton::setUpPicture; the same in 0x006e46f0, 0x006e47b0, 0x006e4870)
 int32_t loadPicture(lPort*& slot, const char* fileName) {
   freeLPort(slot);
   lPort* port = new lPort;
