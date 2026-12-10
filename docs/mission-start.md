@@ -1,0 +1,49 @@
+# Starting straight in a mission (`--mission`, MC1-222)
+
+The original always goes through logistics (the screens between missions) to reach a mission. Logistics isn't ported,
+so `mcg --mission NAME` is a debug start that goes in directly (FIX (A): docs/fixes.md, `AppOptions::mission`).
+
+## Run it (Mac)
+
+```
+build/mcg --game <the game's install folder> --write-dir <a scratch folder> --mission mis0101
+```
+
+- `--game`: the folder with `MCX.EXE`, `data` and the `.FST` files (the player's own copy of the game).
+- `--write-dir`: where the game writes (saves, `windows.fit`, `mcg.cfg`, screenshots); give it a scratch folder, not
+  the game's. The game folder is not written to.
+- `--mission NAME`: the mission file's name without `.fit` (`mis0101` is the first). A name the campaign doesn't
+  list stops with "no mission NAME" and a nonzero exit.
+- `--frames N` quits after N frames; `--screenshot-every N` and `--screenshot-frame N` write `scrn0001.tga`, ...
+  into the write folder (colors of the game's palette, 640 x 480).
+- Headless (no window, no sound): `SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy`.
+
+## What it does
+
+The game's own segment start: the original's `-mission N` makes `Mission::init` read the mission list file
+(`MechCmdr1.fit`, block `GameSegmentN`, 0x0072ab70) and go to state 0xb, which calls `StartScenario(scenarios[scenarioId])`
+(0x0072b240) and, with a segment set, loads the scenario by name and skips the logistics' bridge file
+(`globalGameSegment` tested at 0x0072b7e0, 0x0072bd..). `--mission NAME` sets segment 1 if the command line gave none and
+then sets `Mission::scenarioId` (+0x20) to NAME's index in `Mission::scenarios` (+0x24), which is what logistics'
+launch does before it calls `StartScenario` (0x006dcd88: `mov edx,[ecx+0x20]; mov eax,[ecx+0x24]; mov edx,[eax+4*edx]`).
+The camera's windows are the real ones (`useViewWindows`, which the normal start doesn't install yet).
+
+## What the first run showed (2026-12-09, mis0101, 300 frames asked)
+
+- It reaches the scenario and draws frame 1: the interface's tactical panel (map, data, briefing and salvage tabs, the
+  map controls, the command palette) and the lance bar with three pilots (BURNOUT, GATOR, REBEL) and their mech
+  pictures. The minimap is solid magenta (no map picture drawn) and the main view is uninitialized noise: `Scenario::render` draws the camera list only after turn 1 (0x0072fc30),
+  so frame 1 never draws it, and the crash comes before turn 2. The same cause as the crash (not checked past it).
+- It crashes on frame 1's scenario run (after the screenshot): a null read in `execHbGetWeaponRanges`
+  (`ablxgame.cpp:2227`). Stack: `MechAIControl::update` <- `BattleMech::update` <- `ObjectQueueNode::update` <-
+  `ObjectQueue::update` <- `Scenario::run` <- `playScenario`; the ABL pilot brain (`MechWarrior::runBrain` <-
+  `mainDecisionTree` <- `pilotThink`) runs the routine.
+- Cause (MC1-223): the mover's inventory (+0x114) is written by `BattleMech::init(FitIniFile*)` (0x006770c0) from the
+  part's profile (`createPartObject` 0x00737290), which does run for all 20 parts (their profiles are in
+  `data\missions\profiles`). The ABL built-ins read mover fields through `ablGameHooks.classField` (docs/abl.md), which
+  nothing installs in the real game: the field reads a cleared word of the port's own, so the weapon index is 0 (not
+  0xff) and the inventory 0. The fix is installing the real field readers, not the debug start.
+- `mcg_mission_start_draws_frame_1` (`tests/test_window.cpp`, plain and under ASan) starts the mission in a process of
+  its own for one frame with a screenshot, and checks the output has no assert or Fatal and that the panel and the lance
+  bar are drawn (many colors in each). It doesn't check the exit status: the run ends in the crash above (MC1-223 adds
+  the test that runs N frames). `mcg_refuses_a_mission_it_hasnt_got` checks the stop on an unknown name.

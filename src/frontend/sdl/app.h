@@ -11,6 +11,8 @@ struct AppOptions {
   int frames = 0;
   std::string showGif;
   int screenshotFrame = 0;
+  int screenshotEvery = 0;
+  std::string mission;      // FIX (A): docs/fixes.md (AppOptions::mission).
   bool logEvents = false;
   bool showWindow = false;
   bool sound = false;

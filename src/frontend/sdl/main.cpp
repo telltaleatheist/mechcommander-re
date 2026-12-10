@@ -21,6 +21,8 @@ void usage() {
       "  --write-dir DIR        where the game writes its files (default: this program's user folder)\n"
       "  --original             the game's own bugs left as they were (the settings file's bugfixes = 0)\n"
       "  --frames N             quit by itself after N frames (tests)\n"
+      "  --mission NAME         start straight in the mission NAME (mis0101), as logistics' launch does (debug)\n"
+      "  --screenshot-every N   with --mission: a screenshot every N frames (debug)\n"
       "  --show-gif NAME        show the game's GIF picture NAME with its colors (debug)\n"
       "  --screenshot-frame N   take a screenshot at frame N, into the write folder (debug)\n"
       "  --log-events           write each event the game would get to events.log in the write folder (debug)\n"
@@ -120,6 +122,23 @@ int main(int argc, char** argv) {
        : a[2] == 'w' ? options.writeDir
        : a[2] == 's' ? options.showGif
                      : options.playMovie) = argv[++i];
+      continue;
+    }
+    if (std::strcmp(a, "--mission") == 0) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "mcg: --mission takes a mission name (mis0101) (mcg --help)\n");
+        return 2;
+      }
+      options.mission = argv[++i];
+      continue;
+    }
+    if (std::strcmp(a, "--screenshot-every") == 0) {
+      const int v = number(argc, argv, i, 1);
+      if (v < 0) {
+        std::fprintf(stderr, "mcg: %s takes a number above 0 (mcg --help)\n", a);
+        return 2;
+      }
+      options.screenshotEvery = v;
       continue;
     }
     if (std::strcmp(a, "--frames") == 0 || std::strcmp(a, "--screenshot-frame") == 0) {

@@ -18,6 +18,9 @@
 #include "gui/display.h"
 #include "gui/events.h"
 #include "main.h"
+#include "Camera/viewwin.h"
+#include "crt/strcmpi.h"
+#include "mission/mission.h"
 
 namespace sdlfe {
 
@@ -25,15 +28,35 @@ namespace {
 // FIX (A): docs/fixes.md (AppOptions::frames): the real start's end after --frames frames, for the tests.
 int32_t framesToRun = 0;
 int32_t framesRun = 0;
+int32_t shotFrame = 0, shotEvery = 0;  // FIX (A): docs/fixes.md (AppOptions::mission): screenshots of a real start
+std::string startMission;
 aCallback* frameLimit = nullptr;
 
 void countFrame() {
-  if (++framesRun >= framesToRun) ::display.postQuit();
+  ++framesRun;
+  if ((shotFrame != 0 && framesRun == shotFrame) || (shotEvery != 0 && framesRun % shotEvery == 0))
+    shell.takeScreenShot = 1;
+  if (framesToRun > 0 && framesRun >= framesToRun) ::display.postQuit();
 }
 
+// FIX (A): docs/fixes.md (AppOptions::mission): the game's own segment start (-mission N: init reads missionName's
+// GameSegmentN, state 0xb) with the scenario chosen by name as logistics' launch does (0x6dcd88: Mission +0x20 is
+// the index into the scenarios +0x24, StartScenario(scenarios[index])).
 int32_t userInitLimited() {
+  if (!startMission.empty() && shell.globalGameSegment == 0) shell.globalGameSegment = 1;
   const int32_t result = userInit();
-  if (result == 0 && framesToRun > 0) {
+  if (result == 0 && !startMission.empty()) {
+    Mission* m = events.mission;
+    int32_t index = -1;
+    for (uint32_t k = 0; m != nullptr && m->scenarios != nullptr && k < m->numScenarios; ++k)
+      if (crt_strcmpi(m->scenarios[k], startMission.c_str()) == 0) index = int32_t(k);
+    if (index < 0) {
+      SDL_Log("mcg: no mission %s in %s", startMission.c_str(), missionName);
+      return -1;
+    }
+    m->scenarioId = index;
+  }
+  if (result == 0 && (framesToRun > 0 || shotFrame != 0 || shotEvery != 0)) {
     framesRun = 0;
     frameLimit = new aCallback;
     frameLimit->setExec(countFrame);
@@ -108,7 +131,7 @@ int run_app(const AppOptions& options) {
   debug.mapGrid = options.mapGrid;
   debug.mapZoomedOut = options.mapZoomedOut;
   debug.units = options.mapUnits;
-  const bool debugStart = !options.showGif.empty() || options.screenshotFrame != 0 || options.logEvents ||
+  const bool debugStart = !options.showGif.empty() || (options.screenshotFrame != 0 && options.mission.empty()) || options.logEvents ||
                           options.showWindow || options.sound || options.sample >= 0 || options.music >= 0 ||
                           !options.playMovie.empty() || options.movieInWindow || !options.showMap.empty() ||
                           options.mapGrid || options.mapUnits || options.mapZoomedOut;
@@ -118,7 +141,11 @@ int run_app(const AppOptions& options) {
     // FIX (A): docs/fixes.md (installHonorB).
     installHonorB();
     framesToRun = options.frames;
-    if (framesToRun > 0) {
+    startMission = options.mission;
+    if (!startMission.empty()) useViewWindows();  // FIX (A): docs/fixes.md (AppOptions::mission): the camera's windows are the real ones
+    shotFrame = options.mission.empty() ? 0 : options.screenshotFrame;
+    shotEvery = options.screenshotEvery;
+    if (framesToRun > 0 || !startMission.empty()) {
       gameHooks.userInit = userInitLimited;
       gameHooks.userDestroy = userDestroyLimited;
     }

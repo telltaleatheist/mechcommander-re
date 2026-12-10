@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <array>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -1466,6 +1467,58 @@ TEST(mcg_starts_and_shuts_down_with_the_originals_own_functions) {
   EXPECT(fs::is_directory(write / "data" / "savegame" / "temp"));
   EXPECT(folderSize(install()) == before);
 }
+
+// The program started straight into a mission (--mission mis0101, docs/mission-start.md), in a process of its own so a
+// crash is a failed test, not a dead test binary: it runs frames, takes screenshots, and ends by itself with no assert.
+#ifndef _WIN32
+std::string runProgram(const std::string& args, int& status) {
+  const std::string cmd = std::string("SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy ASAN_OPTIONS=detect_leaks=0 '") +
+                          MCG_PROGRAM + "' " + args + " 2>&1";
+  std::string out;
+  if (FILE* pipe = popen(cmd.c_str(), "r")) {
+    char buf[512];
+    while (size_t n = fread(buf, 1, sizeof buf, pipe)) out.append(buf, n);
+    status = pclose(pipe);
+  } else {
+    status = -1;
+  }
+  return out;
+}
+
+TEST(mcg_mission_start_draws_frame_1) {
+  const fs::path write = fs::path(MCG_TEST_TMP) / "mcg_mission";
+  fs::remove_all(write);
+  int status = 0;
+  const std::string out = runProgram("--game '" + install() + "' --write-dir '" + write.string() +
+                                         "' --mission mis0101 --frames 1 --screenshot-frame 1",
+                                     status);
+  EXPECT(out.find("ssert") == std::string::npos && out.find("Fatal") == std::string::npos);
+  const std::vector<uint8_t> tga = readAll((write / "scrn0001.tga").string());
+  EXPECT(tga.size() == 18 + 768 + 640 * 480);
+  if (tga.size() != 18 + 768 + 640 * 480) return;
+  // The interface's tactical panel (top left, 150 x 240) and the lance bar (bottom left, 155 x 60) are drawn: many
+  // colors in each, not one fill.
+  const auto colors = [&](int x0, int y0, int x1, int y1) {
+    std::set<uint8_t> seen;
+    for (int y = y0; y < y1; ++y)
+      for (int x = x0; x < x1; ++x) seen.insert(tga[18 + 768 + size_t(479 - y) * 640 + x]);
+    return seen.size();
+  };
+  EXPECT(colors(0, 0, 150, 240) >= 8);
+  EXPECT(colors(0, 420, 155, 480) >= 8);
+}
+
+TEST(mcg_refuses_a_mission_it_hasnt_got) {
+  const fs::path write = fs::path(MCG_TEST_TMP) / "mcg_no_mission";
+  fs::remove_all(write);
+  int status = 0;
+  const std::string out = runProgram("--game '" + install() + "' --write-dir '" + write.string() +
+                                         "' --mission nosuch --frames 5",
+                                     status);
+  EXPECT(status != 0);
+  EXPECT(out.find("no mission nosuch") != std::string::npos);
+}
+#endif
 
 // With DebugGameSystem or the ABL debugger on, userInit makes the window, and userDestroy takes the debugger's down.
 void startWithDebugWindows(const char* name, bool gameSystem, bool debugger) {
