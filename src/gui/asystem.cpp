@@ -351,8 +351,17 @@ void aSystem::run() {
   int32_t done = 0;
   for (int32_t i = 0; i < events.screenWindow->numberOfChildren(); ++i) events.screenWindow->child(i)->draw();
   UpdateDisplay(0, 0, 0, 0, 0);
+  // FIX (A): docs/fixes.md (aSystem::run): the callbacks run in steps of exactly 1/30 s (1/15 s with lockFrameRate).
+  int64_t owed = 0;
+  bool first = true;
   for (;;) {
     shell.startTime = ::display.counter();
+    const int32_t stepRate = shell.lockFrameRate != 0 ? 15 : 30;
+    const int64_t stepCounts = int64_t(shell.countsPerSecond) / stepRate;
+    const int64_t capCounts = int64_t(shell.countsPerSecond) / 4;
+    if (first) owed = stepCounts;
+    first = false;
+    int64_t steps = 0;
     DisplayMessage msg;
     while (::display.peekMessage(&msg)) {
       if (msg.message == WM_QUIT) {
@@ -377,38 +386,43 @@ void aSystem::run() {
         }
       }
     } else {
-      if (!smackerMovie && !smackerWindow) {
+      steps = stepCounts > 0 ? owed / stepCounts : 1;
+      owed -= steps * stepCounts;
+      for (int64_t step = 0; step < steps && !smackerMovie && !smackerWindow; ++step) {
+        shell.frameLength = shell.lockFrameRate != 0 ? 0.06666667f : 0.033333335f;
+        shell.frameRate = float(stepRate);
         for (int32_t n = numCallbacks, i = 0; n != 0; --n, ++i)
           if (callbacks[i]) callbacks[i]->exec();
+        int32_t noise = 0, noiseOdds = 0;
+        if (events.scenario) {
+          noise = events.scenario->noise;
+          noiseOdds = events.scenario->noiseOdds;
+        }
+        StepNoise(noise, noiseOdds);  // FIX (A): docs/fixes.md (aSystem::run).
       }
       int32_t noise = 0, noiseOdds = 0;
       if (events.scenario) {
         noise = events.scenario->noise;
         noiseOdds = events.scenario->noiseOdds;
       }
-      UpdateDisplay(shell.takeScreenShot, noise, noiseOdds, 0, 0);
+      UpdateDisplayKeptNoise(shell.takeScreenShot, noise, noiseOdds);  // 0x61e2e0
       shell.takeScreenShot = 0;
     }
     shell.stopTime = ::display.counter();
-    const int32_t hiDiff = int32_t(uint32_t(shell.stopTime >> 32) - uint32_t(shell.startTime >> 32));
-    const int32_t loDiff = int32_t(uint32_t(shell.stopTime) - uint32_t(shell.startTime));
     shell.prevStart = shell.startTime;
-    double elapsed = double(hiDiff) * 4294967296.0 + double(loDiff);
-    if (elapsed == 0.0) elapsed = double(9.999999747378752e-05f);
-    shell.frameLength = float(elapsed / double(uint32_t(shell.countsPerSecond)));
-    shell.frameRate =
-        float((double(uint32_t(shell.countsPerSecond >> 32)) * 4294967296.0 + double(uint32_t(shell.countsPerSecond))) /
-              elapsed);
-    if (shell.frameLength > 0.25f) shell.frameLength = 0.25f;
-    if (shell.frameRate < 4.0f) shell.frameRate = 4.0f;
+    int64_t elapsed = int64_t(shell.stopTime - shell.startTime);
     if (shell.lockFrameRate != 0) {
-      const int32_t ms = crt_ftol(67.0 - double(shell.frameLength) * 1000.0);
+      const float measured = float(double(elapsed) / double(int64_t(shell.countsPerSecond)));
+      const int32_t ms = crt_ftol(67.0 - double(measured > 0.25f ? 0.25f : measured) * 1000.0);
       if (ms > 0) {
         ::display.sleep(uint32_t(ms));
-        shell.frameLength = 0.06666667f;
-        shell.frameRate = 15.0f;
+        elapsed = stepCounts;
       }
+    } else if (steps == 0 && shell.applicationActive != 0) {
+      ::display.sleep(1);  // FIX (A): docs/fixes.md (aSystem::run): no spinning while no step is owed.
     }
+    owed += elapsed < capCounts ? elapsed : capCounts;
+    if (owed > capCounts) owed = capCounts;
     if (done != 0) return;
   }
 }

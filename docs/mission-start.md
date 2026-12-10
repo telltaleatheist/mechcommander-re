@@ -14,7 +14,7 @@ build/mcg --game <the game's install folder> --write-dir <a scratch folder> --mi
   the game's. The game folder is not written to.
 - `--mission NAME`: the mission file's name without `.fit` (`mis0101` is the first). A name the campaign doesn't
   list stops with "no mission NAME" and a nonzero exit.
-- `--frames N` quits after N frames; `--screenshot-every N` and `--screenshot-frame N` write `scrn0001.tga`, ...
+- `--frames N` quits after N game steps (1/30 s each, whatever the frame rate; MC1-192); `--screenshot-every N` and `--screenshot-frame N` write `scrn0001.tga`, ...
   into the write folder (colors of the game's palette, 640 x 480).
 - Headless (no window, no sound): `SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy`.
 

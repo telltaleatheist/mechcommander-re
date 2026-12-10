@@ -127,6 +127,12 @@ the loop:
    - unless a movie plays, each callback in the slots (+0x914, count +0x910) runs (`aCallback::exec`, its vtable's
      first slot: its routine, then its message to its object);
    - then `UpdateDisplay(takeScreenShot, scenario's static…)`, and `takeScreenShot` is cleared.
+4a. **The steps (the port, FIX (A), docs/fixes.md `aSystem::run`):** the callbacks above don't run once per pass. Time is
+   owed in exact steps of 1/30 s (1/15 s with `lockFrameRate`) from the display's counter, each pass's measured time
+   (at most 0.25 s) added to what is owed. A pass runs the whole callback list once for each step owed, 0 or more, then
+   `UpdateDisplay` once. Inside a step `frameLength` is 1/30 and `frameRate` 30 (the lock's 1/15 and 15 as the original);
+   the frame-rate graph shows 30 for that reason. `--frames N` and the debug start's frame hook count steps.
+   What follows (the original's own timing) is what the steps stand in for:
 5. **The frame's time:**
    - The counts are the high halves' difference times 2^32 plus the low halves' difference (signed); 0 becomes
      0.0001.

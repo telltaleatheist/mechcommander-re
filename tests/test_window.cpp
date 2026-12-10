@@ -46,6 +46,8 @@
 #include "abl/abldbug.h"
 #include "main.h"
 #include "mission/mission.h"
+#include "mission/scenario.h"
+#include "crt/rand.h"
 #include "Sound/soundsys.h"
 
 namespace {
@@ -1596,3 +1598,145 @@ void startWithDebugWindows(const char* name, bool gameSystem, bool debugger) {
 TEST(mcg_starts_with_the_game_system_window) { startWithDebugWindows("mcg_honorb_gs", true, false); }
 
 TEST(mcg_starts_with_the_abl_debugger_window) { startWithDebugWindows("mcg_honorb_abl", false, true); }
+
+namespace {
+
+// The shell's loop on a simulated clock (docs/shell.md "The frame's time", FIX (A) aSystem::run): a counter that moves
+// only when a frame is drawn, by the next length in `frames`; the debug start's per-step hook plays the scenario's
+// update (the turn, the scenario's time, one rand) and notes what a step sees.
+struct Sim {
+  std::vector<int64_t> frames;
+  size_t drawn = 0;
+  bool started = false;
+  int64_t now = 0;
+  int32_t sleeps = 0;
+  int32_t steps = 0, badStep = 0, mostInFrame = 0, sinceDraw = 0;
+  std::vector<uint8_t> lastPixels;
+  std::vector<uint32_t> seeds;
+  void (*sdlPostQuit)() = nullptr;
+} sim;
+
+struct Outcome {
+  int32_t turn = 0;
+  float time = 0;
+  int rand = 0;
+  int32_t mostInFrame = 0, badStep = 0, sleeps = 0, steps = 0;
+  std::vector<uint8_t> pixels;
+};
+
+constexpr uint64_t kCounts = 14400;  // a counter that ticks 14400 a second: 1/30 s is 480 counts, 1/60 s 240, 1/144 s 100
+
+Outcome runSimulated(const std::vector<int64_t>& frames, bool noise) {
+  headless();
+  sim = Sim{};
+  sim.frames = frames;
+  const fs::path before = fs::current_path();
+  fs::current_path(install());
+  const std::string dir = std::string(MCG_TEST_TMP) + "/mcg_simulated";
+  fs::create_directories(dir);
+  setWriteFolder(dir);
+  EXPECT(loadStringResources("MCX.EXE"));
+  sdlfe::useSdlDisplay();
+  sim.sdlPostQuit = display.postQuit;
+  display.counter = [] { return uint64_t(sim.now); };
+  display.frequency = [] { return kCounts; };
+  display.sleep = [](uint32_t) { ++sim.sleeps; };
+  display.present = [](const uint8_t* pixels, int32_t w, int32_t h, const uint8_t*) {
+    sim.lastPixels.assign(pixels, pixels + size_t(w) * size_t(h));
+    if (sim.drawn >= 2) sim.mostInFrame = sim.sinceDraw > sim.mostInFrame ? sim.sinceDraw : sim.mostInFrame;
+    sim.sinceDraw = 0;
+    if (!sim.started) {
+      sim.now += 480;
+      return;
+    }
+    if (sim.drawn < sim.frames.size()) sim.now += sim.frames[sim.drawn];
+    if (++sim.drawn >= sim.frames.size()) sim.sdlPostQuit();
+  };
+  static Scenario scenario;
+  scenario.noise = noise ? 1 : 0;
+  scenario.noiseOdds = noise ? 40 : 0;
+  Scenario* const savedScenario = events.scenario;
+  events.scenario = &scenario;
+  events.turn = 0;
+  events.scenarioTime = 0;
+  crt_srand(4321);
+  DebugStart d;
+  d.gif = kGif;
+  d.eachFrame = [](int32_t) {
+    if (!sim.started) crt_srand(4321);
+    sim.started = true;
+    ++sim.steps;
+    ++sim.sinceDraw;
+    ++events.turn;
+    events.scenarioTime = float(double(events.scenarioTime) + double(shell.frameLength));
+    crt_rand();
+    sim.seeds.push_back(crt::randSeed());
+    if (shell.frameLength != 0.033333335f || shell.frameRate != 30.0f) ++sim.badStep;
+  };
+  installDebugStart(d);
+  char line[] = "";
+  EXPECT(WinMain(line) == 0);
+  events.scenario = savedScenario;
+  display = headlessDisplay();
+  gameHooks = GameHooks{};
+  setWriteFolder("");
+  fs::current_path(before);
+  SDL_Quit();
+  Outcome o;
+  o.turn = events.turn;
+  o.time = events.scenarioTime;
+  o.rand = sim.seeds.empty() ? 0 : int(sim.seeds.back());
+  o.mostInFrame = sim.mostInFrame;
+  o.badStep = sim.badStep;
+  o.sleeps = sim.sleeps;
+  o.steps = sim.steps;
+  o.pixels = sim.lastPixels;
+  return o;
+}
+
+std::vector<int64_t> evenFrames(int64_t each, int64_t total) { return std::vector<int64_t>(size_t(total / each), each); }
+
+}  // namespace
+
+// The same game time at 30, 60 and 144 drawn frames a second makes the same steps: the same turn, scenario time and
+// rand state (the callbacks run in steps of exactly 1/30 s, frameLength 1/30 and frameRate 30 inside each). 10 s.
+TEST(mcg_the_game_plays_the_same_at_any_frame_rate) {
+  const Outcome a = runSimulated(evenFrames(480, 10 * kCounts), false);
+  const Outcome b = runSimulated(evenFrames(240, 10 * kCounts), false);
+  const Outcome c = runSimulated(evenFrames(100, 10 * kCounts), false);
+  EXPECT(a.turn >= 300 && a.turn <= 302);
+  EXPECT(a.turn == b.turn && a.turn == c.turn);
+  EXPECT(a.time == b.time && a.time == c.time);
+  EXPECT(a.rand == b.rand && a.rand == c.rand);
+  EXPECT(a.badStep == 0 && b.badStep == 0 && c.badStep == 0);
+  EXPECT(a.mostInFrame == 1 && b.mostInFrame == 1 && c.mostInFrame == 1);
+  EXPECT(c.sleeps > 0);  // 144 drawn frames a second leave passes with no step owed: they sleep
+}
+
+// The screen's noise at a mission's start rolls once per step (not per drawn frame), so rand() is the same at any
+// frame rate, and the kept noise is what each drawn frame shows.
+TEST(mcg_the_start_noise_is_rolled_per_step) {
+  const Outcome a = runSimulated(evenFrames(480, 3 * kCounts), true);
+  const Outcome b = runSimulated(evenFrames(100, 3 * kCounts), true);
+  const Outcome quiet = runSimulated(evenFrames(480, 3 * kCounts), false);
+  EXPECT(a.turn == b.turn);
+  EXPECT(a.rand == b.rand);
+  EXPECT(a.rand != quiet.rand);
+  EXPECT(a.pixels != quiet.pixels);
+  EXPECT(b.pixels != quiet.pixels);
+}
+
+// A frame that stalls for 2 s owes at most the 0.25 s cap (8 steps), and a frame of no length owes none; neither
+// reads or writes out of bounds (run under the address sanitizer).
+TEST(mcg_a_stalled_frame_and_a_zero_length_frame) {
+  std::vector<int64_t> frames(10, 480);
+  frames.push_back(int64_t(2 * kCounts));
+  frames.insert(frames.end(), 10, 480);
+  const Outcome stall = runSimulated(frames, false);
+  EXPECT(stall.mostInFrame >= 2 && stall.mostInFrame <= 8);
+  EXPECT(stall.badStep == 0);
+  const Outcome none = runSimulated(std::vector<int64_t>(30, 0), false);
+  EXPECT(none.steps <= 2);  // the first pass's step (the original's first pass ran its callbacks) and the 1/30 s the clock was moved while the screen started
+  EXPECT(none.sleeps >= 20);
+  EXPECT(none.badStep == 0);
+}

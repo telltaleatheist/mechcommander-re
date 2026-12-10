@@ -276,6 +276,9 @@ int32_t aLockScreen();
 int32_t aUnlockScreen();
 // MCX.EXE 2.99.7.2601 @ 0x0061e2e0 ?UpdateDisplay@@YAJHHJHJ@Z (UpdateDisplay)
 int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int32_t connecting, int32_t connectTime);
+// FIX (A): docs/fixes.md (aSystem::run): UpdateDisplay's noise rolls (0x61e522, 0x61e567) made once per step by StepNoise, drawn from what it kept.
+void StepNoise(int32_t noise, int32_t noiseOdds);
+int32_t UpdateDisplayKeptNoise(int32_t screenShot, int32_t noise, int32_t noiseOdds);
 // MCX.EXE 2.99.7.2601 @ 0x0061e080 ?blankScreen@@YAXXZ (blankScreen)
 void blankScreen();
 // MCX.EXE 2.99.7.2601 @ 0x0061f2f0 ?LockScreen@@YAHXZ (LockScreen)

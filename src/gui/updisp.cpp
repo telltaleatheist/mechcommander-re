@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+#include <vector>
 
 #include "Engine/Writegif.h"
 #include "Vfx/sprites.h"
@@ -83,6 +84,46 @@ PANE* screenFrame() {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x0061e2e0 ?UpdateDisplay@@YAJHHJHJ@Z (UpdateDisplay)
+namespace {
+// FIX (A): docs/fixes.md (aSystem::run): the noise of the last step.
+struct KeptNoise {
+  bool drawing = false;
+  bool valid = false;
+  int32_t width = 0, height = 0;
+  std::vector<uint8_t> rolled;
+  std::vector<uint8_t> pixels;
+} keptNoise;
+}  // namespace
+
+// FIX (A): docs/fixes.md (aSystem::run): the loop of 0x61e522 and 0x61e567 into the kept rows.
+void StepNoise(int32_t noise, int32_t noiseOdds) {
+  keptNoise.valid = false;
+  if (noise == 0 || noiseOdds == 0 || application == nullptr || application->height() <= 0) return;
+  keptNoise.width = application->width() & ~1;
+  keptNoise.height = application->height();
+  keptNoise.rolled.assign(size_t(keptNoise.height), 0);
+  keptNoise.pixels.assign(size_t(keptNoise.width) * size_t(keptNoise.height), 0);
+  keptNoise.valid = true;
+  for (int32_t row = 0; row < keptNoise.height; ++row) {
+    if (RollDice(noiseOdds) == 0) continue;  // 0x61e522
+    keptNoise.rolled[size_t(row)] = 1;
+    uint8_t* p = keptNoise.pixels.data() + size_t(row) * size_t(keptNoise.width);
+    for (int32_t pair = 0; pair < application->width() >> 1; ++pair) {
+      const int r = crt_rand();  // 0x61e567
+      p[0] = uint8_t(r) & 0x1f;
+      p[1] = uint8_t(r >> 5) & 0x1f;
+      p += 2;
+    }
+  }
+}
+
+int32_t UpdateDisplayKeptNoise(int32_t screenShot, int32_t noise, int32_t noiseOdds) {
+  keptNoise.drawing = true;
+  const int32_t result = UpdateDisplay(screenShot, noise, noiseOdds, 0, 0);
+  keptNoise.drawing = false;
+  return result;
+}
+
 int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int32_t connecting, int32_t connectTime) {
   int32_t row = 0;
   if (application->smackerMovie) {
@@ -115,14 +156,22 @@ int32_t UpdateDisplay(int32_t screenShot, int32_t noise, int32_t noiseOdds, int3
     writeTGA8Bit(shell.gifName, frame->window->buffer, uint32_t(application->width()),
                  uint32_t(application->height()));
   }
-  if (noise != 0 && noiseOdds != 0 && application->height() > 0) {
+  if (keptNoise.drawing) {
+    // FIX (A): docs/fixes.md (aSystem::run): the rolls at 0x61e522 and 0x61e567 were made by StepNoise.
+    const int32_t width = application->width() & ~1;
+    if (keptNoise.valid && keptNoise.width == width && keptNoise.height == application->height())
+      for (int32_t y = 0; y < keptNoise.height; ++y)
+        if (keptNoise.rolled[size_t(y)] != 0)
+          std::copy_n(keptNoise.pixels.begin() + ptrdiff_t(y) * width, width,
+                      frame->window->buffer + (frame->window->x_max + 1) * y);
+  } else if (noise != 0 && noiseOdds != 0 && application->height() > 0) {
     do {
-      if (RollDice(noiseOdds) != 0) {
+      if (RollDice(noiseOdds) != 0) {  // 0x61e522
         uint8_t* p = frame->window->buffer + (frame->window->x_max + 1) * row;
         if ((application->width() & ~1) > 0) {
           int32_t pair = 0;
           do {
-            const int r = crt_rand();
+            const int r = crt_rand();  // 0x61e567
             p[0] = uint8_t(r) & 0x1f;
             p[1] = uint8_t(r >> 5) & 0x1f;
             p += 2;
