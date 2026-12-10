@@ -147,3 +147,21 @@ The list of the functions by story is in [logistics-functions.md](logistics-func
 - Ported: an `MCX.EXE 2.99.7.2601 @ 0x...` line for the address in `src/`.
 - Callers: `call` and tail `jmp` instructions in `analysis-output/mcx.asm`, plus ("vtable") the exe's data words that hold the address, and ("taken") an address pushed or moved as a value.
 - The calls into other stories and the stories' sizes come from the same data; both lists are one function, one story.
+
+## L1: the results bridge writers (MC1-229)
+
+`logistics/misslog.cpp`'s first five functions are ported in `src/logistics/misslog.cpp`:
+
+| Address | Function | What it writes |
+|---|---|---|
+| 0x00711140 | `destroyAllFITFiles(path)` | deletes every `*.fit` in a folder (`aSystem::stop` calls it on `saveTempPath` first, 0x00613b7e; the port's `stop` doesn't call it yet) |
+| 0x007111e0 | `missionResultsStartingFitWriter(name)` | `<saveTempPath><name>.fit` (the planet, the purchase file, the resource points, a `[Warriors]` and a `[Mechs]` list that name a packet each, the 50 components with their counts), then a packet file `<savePath><name>.pkk` of that file and each profile (packet 0 the starting FIT, then the pilots', the mechs'), then every temporary file deleted (the profiles, `bridge`, `mech0000`..`mech0011`, `warr0000`..`warr0011`) |
+| 0x00711cd0 | `missionResultsMechProfileWriter(name, mech, salvaged)` | one mech's profile: its type and name, engine, armor (max and current), body locations (CASE, structure, hot spot, critical spaces) and inventory |
+| 0x00712380 | `missionResultsVehicleProfileWriter(name, vehicle)` | the same for a ground vehicle (never called; preserved) |
+| 0x007127b0 | `missionResultsWarriorProfileWriter(name, pilot)` | a pilot: names, personality, skills (current, original, latest, points) and wounds |
+
+Every float that goes into a byte (`CurInternalStructure`, `CurArmorPoints`, `MaxRunSpeed`, the pilots' skills and
+wounds) is `_ftol`'s (wrapping), then the low byte. `Mission::EndScenario` makes the bridge on its stack and calls the
+starting writer with the scenario's script name (`missionHooks.writeBridge`, which now defaults to the real
+writer; the mission tests that log it keep their stand-in).
+Test: `tests/differential/test_misslog.py` (the files against the original's), `tests/test_misslog_bounds.cpp` (ASan).

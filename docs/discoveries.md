@@ -1784,3 +1784,15 @@ With `[DebugGameSystem]` in `system.cfg`, `userInit` adds a `Game System` window
 children and `userDestroy` never takes it off: when `aSystem::stop` destroys the screen, `aObject::destroy` asserts
 "Number of Children NOT Zero" (twice: the destroy and the delete). The ABL debugger window doesn't: `userDestroy`
 destroys and deletes it. Kept as the original (a debug-only path); `mcg_starts_with_the_game_system_window` expects it.
+
+## What a won mission carries to the next (MC1-229)
+
+When a mission ends the game writes the next mission's starting force from what stood at the end:
+
+- Your pilots and your mechs on this machine are carried. A pilot or mech marked `NotMineYet` is carried only
+  when the mission was won (a result of 4 or more).
+- A mech left standing for salvage joins the force as a mech of yours (it is marked won as it is written; the
+  profile says it was salvaged, not assigned) whatever the result.
+- The components the salvage holds are counted for each of the 50 weapons and equipment the game knows, so the
+  next mission's purchase screen can offer them. A vehicle's profile writer is in the game and nothing calls it:
+  vehicles are never carried (the file says 0 vehicles).

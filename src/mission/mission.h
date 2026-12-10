@@ -5,6 +5,7 @@
 #include "gui/abutton.h"
 #include "gui/atextbox.h"
 #include "gui/awindow.h"
+#include "logistics/misslog.h"
 
 extern int32_t gameOver;       // 0x00808794
 extern uint32_t nextGameState;  // 0x00808790
@@ -105,8 +106,8 @@ struct MissionHooks {
   char* (*logNetworkMission)(void* log) = nullptr;  // stands for Logistics +0x1904 (MC1-211)
   // stands for Mission::init's lobby-failed dialog on Logistics 0x0072a310..0x0072a3c7 (MC1-211)
   void (*lobbyFailedDialog)(void* log, const char* text) = nullptr;
-  // stands for MissionLogisticsBridge::missionResultsStartingFitWriter 0x007111e0 (MC1-211)
-  int32_t (*writeBridge)(char* name) = nullptr;
+  // MissionLogisticsBridge::missionResultsStartingFitWriter 0x007111e0 (the real writer by default)
+  int32_t (*writeBridge)(char* name) = missionWriteBridge;
   int32_t (*setupLobbyGame)(void* net) = nullptr;  // stands for MultiPlayer::setupLobbyGame 0x00605810 (MC1-171)
   // stands for MultiPlayer::destroy 0x00609400 and delete 0x00604e80 (MC1-171)
   void (*deleteMultiPlayer)(void* net) = nullptr;

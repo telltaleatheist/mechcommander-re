@@ -201,6 +201,7 @@ TEST(diff_scninit_parts) { EXPECT(run_script("test_scninit_parts.py")); }
 TEST(diff_scninit_parts_all) { EXPECT(run_script("test_scninit_parts.py", "--all")); }
 TEST(diff_scninit_finish) { EXPECT(run_script("test_scninit_finish.py")); }
 TEST(diff_scninit_finish_all) { EXPECT(run_script("test_scninit_finish.py", "--all")); }
+TEST(diff_misslog) { EXPECT(run_script("test_misslog.py")); }
 TEST(diff_missionres) { EXPECT(run_script("test_missionres.py")); }
 TEST(diff_missionact) { EXPECT(run_script("test_missionres.py", "--activate")); }
 TEST(diff_mission) { EXPECT(run_script("test_mission.py")); }
