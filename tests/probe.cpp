@@ -122,6 +122,11 @@ PROBE void probe_lz_state(uint8_t* table, uint32_t* out) {
 #include "Lib/aError.h"
 #include "Lib/lzcomp.h"
 #include "main.h"
+#include "mainwin.h"
+#include <string>
+#include <vector>
+extern const char* ExceptionGameMsg;  // 0x0080bb04
+#include "Engine/elements.h"
 
 // LZCompress @ 0x0064c920.
 PROBE int32_t probe_lzcompress(uint8_t* dest, const uint8_t* src, uint32_t len) { return LZCompress(dest, src, len); }
@@ -418,6 +423,95 @@ PROBE void probe_assert_state(int32_t* out, char* title) {
   for (int i = 0; i < 8; i++) out[4 + i] = probeCalls[i];
   std::strcpy(title, assertState.errorTitle ? assertState.errorTitle : "");
 }
+// The crash report's text (main.cpp, mainwin.cpp): each probe returns what the function returns, copied out.
+namespace {
+CrashTime probeClock, probeExeClock;
+uint32_t probeBoot = 0;
+CrashMemory probeMemory;
+const char* probeExePath = nullptr;
+std::string probeUser, probeMachine, probeOs, probeOsVersion;
+}  // namespace
+PROBE void probe_crash_setup(const uint16_t* clock, const uint16_t* exeClock, uint32_t boot, const uint32_t* memory,
+                             const char* exePath, const char* user, const char* machine, const char* os,
+                             const char* osVersion) {
+  std::memcpy(&probeClock, clock, sizeof(uint16_t) * 7);
+  std::memcpy(&probeExeClock, exeClock, sizeof(uint16_t) * 7);
+  probeBoot = boot;
+  std::memcpy(&probeMemory, memory, sizeof probeMemory);
+  probeExePath = exePath;
+  probeUser = user;
+  probeMachine = machine;
+  probeOs = os;
+  probeOsVersion = osVersion;
+  crashHooks.localTime = [](CrashTime* t) { *t = probeClock; return true; };
+  crashHooks.exeTime = [](CrashTime* t) { *t = probeExeClock; return true; };
+  crashHooks.bootMilliseconds = [] { return probeBoot; };
+  crashHooks.memoryStatus = [](CrashMemory* m) { *m = probeMemory; };
+  crashHooks.exePath = [] { return probeExePath; };
+  crashHooks.processor = [] { return "Test Processor"; };
+  crashHooks.userName = [] { return probeUser.c_str(); };
+  crashHooks.machineName = [] { return probeMachine.c_str(); };
+  crashHooks.operatingSystem = [] { return probeOs.c_str(); };
+  crashHooks.operatingSystemVersion = [] { return probeOsVersion.c_str(); };
+}
+PROBE void probe_dec_number(int32_t value, char* out) { std::strcpy(out, DecNumber(value)); }
+PROBE void probe_get_time(char* out) { std::strcpy(out, GetTime()); }
+PROBE void probe_get_exe_time(char* out) { std::strcpy(out, GetExeTime()); }
+PROBE void probe_get_system_time(char* out) { std::strcpy(out, GetSyetemTime()); }
+PROBE void probe_exception_message(int32_t code, char* out) { GetExceptionMessage(out, code); }
+PROBE void probe_mapi_error(int32_t code, char* out) { std::strcpy(out, GetMapiError(code)); }
+PROBE void probe_hex8(int32_t value, char* out) { std::strcpy(out, Hex8Number(value)); }
+// FixedLengthString of the given room holding `text`, then << value: the result's text into out.
+PROBE void probe_fls_int(int32_t room, const char* text, int32_t value, char* out) {
+  std::vector<char> buffer(size_t(room) + 1, 0);
+  FixedLengthString s{room, 0, buffer.data()};
+  s << text;
+  s << value;
+  std::strcpy(out, buffer.data());
+}
+PROBE void probe_processor_text(const char* vendor, uint32_t signature, uint32_t features, uint32_t cache,
+                                int32_t cpuid, int32_t noCpuidClass, char* out) {
+  ProcessorId id;
+  id.cpuid = cpuid;
+  id.noCpuidClass = noCpuidClass;
+  std::strncpy(id.vendor, vendor, 12);
+  id.signature = signature;
+  id.features = features;
+  id.cacheWord = cache;
+  std::strcpy(out, ProcessorText(id));
+}
+// GetMachineDetails / GetGameDetails into a FixedLengthString of the given room.
+PROBE void probe_machine_details(int32_t room, char* out) {
+  std::vector<char> buffer(size_t(room) + 1, 0);
+  FixedLengthString s{room, 0, buffer.data()};
+  GetMachineDetails(s);
+  std::strcpy(out, buffer.data());
+}
+PROBE void probe_game_details(int32_t room, float time, int32_t turn, const float* frequencies, const char* mission,
+                              const char* vfx, const char* vfx2, const char* exception, char* out) {
+  events.scenarioTime = time;
+  events.turn = turn;
+  std::memcpy(MultiplayBroadcastFrequencies, frequencies, sizeof(float) * 4);
+  std::strncpy(missionAppName, mission, 0x3ff);
+  std::strncpy(CurrentVFX(), vfx, 7);
+  std::strncpy(CurrentVFX2(), vfx2, 7);
+  static std::string text;
+  text = exception ? exception : "";
+  ExceptionGameMsg = exception ? text.c_str() : nullptr;
+  std::vector<char> buffer(size_t(room) + 1, 0);
+  FixedLengthString s{room, 0, buffer.data()};
+  GetGameDetails(s);
+  std::strcpy(out, buffer.data());
+}
+PROBE void probe_full_error_message(const char* message, const char* notes, char* out) {
+  assertState.errorMessage = const_cast<char*>(message);
+  char* full = GetFullErrorMessage(notes);
+  std::strcpy(out, full);
+  std::free(full);
+  assertState.errorMessage = nullptr;
+}
+PROBE void probe_line_from_file(const char* path, int32_t line, char* out) { std::strcpy(out, GetLineFromFile(path, line)); }
+
 // LZCompress's globals: its code table (0xc400 bytes), then prefixCode, freeCode, maxCode, nBits, bitOffset, K.
 PROBE void probe_lzc_state(uint8_t* table, uint32_t* out) {
   if (lzcState.hashBuf) std::memcpy(table, lzcState.hashBuf, LZC_HASH_SIZE);

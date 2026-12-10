@@ -51,4 +51,28 @@ without, answering continue and ignore (1,040 reports), a text longer than the r
 messages. `default.1st`, `default.err`, the result, the flags, the saved address, the title, the report shown and
 the hooks' calls must be the same. A quit isn't run (it ends the process).
 
+## The crash report (`src/main.cpp`, `src/mainwin.cpp`, MC1-220)
+
+What a crash writes into `default.err` (after the symbols and the stack) is ported: `GetMachineDetails` (the
+executable, the clocks, the user, the machine, the processor, the system, the memory), `GetGameDetails` (the
+scenario time and turn, the broadcast frequencies, the mission, the VFX) and `GetFullErrorMessage` (the user's notes
+above the report). Their pieces: `DecNumber` ("1,234 bytes  (0 Meg)"), `Hex8Number`, `FixedLengthString << int`,
+`GetTime`, `GetExeTime`, `GetSyetemTime` (the time since boot), `GetProcessor` (`ProcessorText` over the CPUID
+answers), `GetExceptionMessage` (the NTSTATUS table) and `GetLineFromFile` (a line of a source file, tabs as spaces).
+A `FixedLengthString` of size 0 makes the original's append (`0x0075d740`) write one byte before its buffer (the cut text is 0 long, the string is ended at `text[-1]`); the port writes nothing (FIX (A)).
+
+What they ask of Windows goes through `crashHooks`: the clock, the executable's file time, the boot time, the memory,
+the executable's path, the processor, the user, the machine and the system. The defaults need only the standard
+library (the user and machine names from the environment, the system empty); the SDL frontend sets the path, the
+system (`SDL_GetPlatform`) and the memory (`SDL_GetSystemRAM`).
+
+Windows-only, in `src/mainwin.cpp`, never called: the registry, MAPI mail, `imagehlp.dll` (symbols, locations, the
+stack walk), the exception filter, the DLL versions, the card scan, the error dialog and the screen grab. They
+compile against the stand-ins in `src/win32stub.h` (every call fails) and are kept for the original's text.
+
+`test_crashtext.py` runs the original and the port over the numbers, the times, every exception and MAPI code, the
+processor text for nine CPUID answers, the machine and game details at four room sizes, the full message and the
+lines of seven files (365 comparisons). `test_crashtext.cpp` covers the same under the address sanitizer, with
+every room from 0 up, and the report `AssertTest` writes into the write folder.
+
 ## The error functions' comments (`src/Lib/aError.*`, MC1-141)

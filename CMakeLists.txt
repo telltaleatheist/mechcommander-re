@@ -59,6 +59,7 @@ add_library(mcgcore STATIC
   src/build_info.cpp
   src/main.cpp
   src/HonorB.cpp
+  src/mainwin.cpp
   src/Lib/fastfile.cpp
   src/Lib/ffile.cpp
   src/Lib/File.cpp
@@ -276,6 +277,7 @@ add_executable(mcgtests
   tests/test_missionres_bounds.cpp
   tests/test_tacmap_bounds.cpp
   tests/test_honorb.cpp
+  tests/test_crashtext.cpp
   tests/test_iface_bounds.cpp
   tests/test_elemmove_bounds.cpp
   tests/test_gvehicles_bounds.cpp

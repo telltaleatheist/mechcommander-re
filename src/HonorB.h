@@ -25,7 +25,7 @@ extern aCallback* colorCallback;      // 0x0080a82c
 
 // FIX (A): docs/fixes.md (HonorBHooks): the message boxes (MessageBoxA).
 struct HonorBHooks {
-  // The text, the caption and MessageBoxA's flags; the button pressed (MB_RETRYCANCEL: 2 is Cancel).
+  // MessageBoxA 0x00758f37
   int32_t (*messageBox)(const char* text, const char* caption, uint32_t flags) = nullptr;
 };
 extern HonorBHooks honorBHooks;

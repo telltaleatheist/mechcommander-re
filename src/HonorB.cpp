@@ -144,7 +144,7 @@ bool checkForCDInDrive(int32_t which, bool allowExit) {
       for (char* p : paths) {
         const size_t length = std::strlen(p);
         if (length >= 2 && p[1] == ':') {
-          const size_t drive = (p[2] == '\\' || p[2] == '/') ? 3 : 2;  // "X:" and its backslash
+          const size_t drive = (p[2] == '\\' || p[2] == '/') ? 3 : 2;  // 0x00758f6d
           std::memmove(p, p + drive, length - drive + 1);
         }
       }

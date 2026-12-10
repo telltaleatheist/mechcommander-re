@@ -27,7 +27,73 @@ struct FixedLengthString {
   char* text;      // +0x08
   // MCX.EXE 2.99.7.2601 @ 0x0075d740 ??6FixedLengthString@@QAEAAV0@PAD@Z (FixedLengthString::operator<<)
   FixedLengthString& operator<<(const char* s);
+  // MCX.EXE 2.99.7.2601 @ 0x0075dbe0 ??6FixedLengthString@@QAEAAV0@H@Z (FixedLengthString::operator<<)
+  FixedLengthString& operator<<(int32_t value);
 };
+
+// FIX (A): docs/fixes.md (CrashHooks): what the report reads from Windows, from the C library and SDL here.
+struct CrashTime {
+  uint16_t year = 0, month = 0, dayOfWeek = 0, day = 0, hour = 0, minute = 0, second = 0;
+};
+struct CrashMemory {
+  uint32_t load = 0, totalPhys = 0, availPhys = 0, totalPageFile = 0, availPageFile = 0, totalVirtual = 0,
+           availVirtual = 0;
+};
+struct CrashHooks {
+  bool (*localTime)(CrashTime*);                 // GetLocalTime 0x0075cf4a
+  bool (*exeTime)(CrashTime*);                   // GetFileTime 0x0075cfed of _pgmptr
+  uint32_t (*bootMilliseconds)();                // timeGetSystemTime 0x0075cec5
+  void (*memoryStatus)(CrashMemory*);            // GlobalMemoryStatus 0x0075d7bd
+  const char* (*exePath)();                      // _pgmptr 0x0080bb8c
+  const char* (*processor)();                    // GetProcessor 0x0075da62
+  const char* (*userName)();                     // ReadRegistry 0x0075da20
+  const char* (*machineName)();                  // ReadRegistry 0x0075da46
+  const char* (*operatingSystem)();              // ReadRegistry 0x0075da85
+  const char* (*operatingSystemVersion)();       // ReadRegistry 0x0075daab
+};
+extern CrashHooks crashHooks;
+
+// MCX.EXE 2.99.7.2601 @ 0x0075cb50 ?Hex8Number@@YAPADH@Z (Hex8Number)
+const char* Hex8Number(int32_t value);
+extern FixedLengthString GameDetailsText;  // 0x0080b860
+extern float MultiplayBroadcastFrequencies[4];  // 0x007a9e18
+// MCX.EXE 2.99.7.2601 @ 0x0075cb80 ?DecNumber@@YAPADH@Z (DecNumber)
+const char* DecNumber(int32_t value);
+// MCX.EXE 2.99.7.2601 @ 0x0075cf40 ?GetTime@@YAPADXZ (GetTime)
+const char* GetTime();
+// MCX.EXE 2.99.7.2601 @ 0x0075cfc0 ?GetExeTime@@YAPADXZ (GetExeTime)
+const char* GetExeTime();
+// MCX.EXE 2.99.7.2601 @ 0x0075ceb0 ?GetSyetemTime@@YAPADXZ (GetSyetemTime)
+const char* GetSyetemTime();
+
+struct ProcessorId {
+  int32_t cpuid = 0;         // [ebp-0x4]
+  int32_t noCpuidClass = 0;  // [ebp-0x4] 0x0075cca7
+  char vendor[13] = {};      // [ebp-0x2c]
+  uint32_t signature = 0;    // [ebp-0x1c]
+  uint32_t features = 0;     // [ebp-0x10]
+  uint32_t cacheWord = 0;    // [ebp-0x38]
+};
+// MCX.EXE 2.99.7.2601 @ 0x0075cc20 ?GetProcessor@@YAPADXZ (GetProcessor): the text from what it read
+// FIX (A): docs/fixes.md (GetProcessor).
+const char* ProcessorText(const ProcessorId& id);
+const char* GetProcessor();
+
+// MCX.EXE 2.99.7.2601 @ 0x0075d7b0 ?GetMachineDetails@@YAXAAVFixedLengthString@@@Z (GetMachineDetails)
+// FIX (A): docs/fixes.md (GetMachineDetails).
+void GetMachineDetails(FixedLengthString& out);
+// MCX.EXE 2.99.7.2601 @ 0x0075e180 ?GetGameDetails@@YAXAAVFixedLengthString@@@Z (GetGameDetails)
+void GetGameDetails(FixedLengthString& out);
+// MCX.EXE 2.99.7.2601 @ 0x0075ca00 ?GetFullErrorMessage@@YAPADPAUHWND__@@@Z (GetFullErrorMessage)
+// FIX (A): docs/fixes.md (GetFullErrorMessage).
+char* GetFullErrorMessage(const char* notes);
+// MCX.EXE 2.99.7.2601 @ 0x0075e4d0 ?GetLineFromFile@@YAPADPADH@Z (GetLineFromFile)
+// FIX (A): docs/fixes.md (GetLineFromFile).
+const char* GetLineFromFile(const char* path, int32_t line);
+// MCX.EXE 2.99.7.2601 @ 0x0075e5f0 ?GetLogFile@@YAPADXZ (GetLogFile)
+const char* GetLogFile();
+// MCX.EXE 2.99.7.2601 @ 0x0075f340 ?GetExceptionMessage@@YAXPADH@Z (GetExceptionMessage)
+void GetExceptionMessage(char* out, int32_t code);
 
 enum : uint32_t {
   ERR_TITLED = 0x20,

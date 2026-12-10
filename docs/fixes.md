@@ -640,6 +640,21 @@ The rebuild's settings file (mcg.cfg in the player's write folder): lines of `na
 | FIX (A) | `src/Terrain/terrmap.cpp` `TacticalMap::init` | `0x7407af` | With the terrain's picture missing (its `aPort::init(name)` returned -2 and the Assert was reported), the map's width and height are 0. The original reads the port's window through address 0. |
 | FIX (A) | `src/mission/mission.cpp` `Mission::saveWindowStatus`, `loadWindowStatus` | `0x72c170`, `0x72c290` | With no interface or tactical map, there is no panel or palette window to save or set. The original reads through address 0. |
 
+## The crash report (MC1-220)
+
+| Kind | Where | Original | What differs |
+|---|---|---|---|
+| FIX (A) | `src/win32stub.h` (`win32stub`) | the Windows calls `mainwin.cpp` makes | The stand-in declarations that let the Windows-only functions compile and link on every system. Each fails (a null handle, a zero, `INVALID_HANDLE_VALUE`); none is ever called. |
+| FIX (A) | `src/mainwin.cpp` (`mainwin`): `ReadRegistry`, `GetMapiError`, `SendMail`, `LoadImageHlp`, `ReadMemory`, `InitStackWalk`, `WalkStack`, `GetLocationFromAddress`, `GetSymbolFromAddress`, `InitImageHlp`, `DestroyImageHlp`, `GetBugNotes`, `ExceptionCode`, `ProcessException`, `GetProcessorDetails`, `FindDLL`, `GetDLLInfo`, `GetDLLVersions`, `ScanCards`, `ErrorDialogProc`, `GrabScreenImage` | `0x0075aa70` to `0x0075f680` | Never called; preserved. `GetFullErrorMessage` in the dialog's calls takes `GetBugNotes(dialog)`; the subject's notes are cut to the 0x80 buffer the original overran; the dialog text buffer has room for its final NUL; `wsprintfA` is `snprintf`. |
+| FIX (A) | `src/main.h` `CrashHooks`, `src/main.cpp` | `GetLocalTime`, `GetFileTime`, `timeGetSystemTime`, `GlobalMemoryStatus`, `_pgmptr`, `ReadRegistry` | The clock, the executable's file time (`stat`), the time since boot (`steady_clock`), the memory, the path, the user and machine names (the environment) and the system and its version (empty, set by the frontend) are hooks. |
+| FIX (A) | `src/frontend/sdl/app.cpp` | `_pgmptr`, `GlobalMemoryStatus`, the registry's system name | The path is the program's, the system `SDL_GetPlatform`, the physical memory `SDL_GetSystemRAM` (at most `0x7fffffff`, the rest of the fields 0). |
+| FIX (A) | `src/main.cpp` `GetProcessor` / `ProcessorText` | `0x0075cc20` | The text is made from a `ProcessorId` (testable); the CPUID is read only on x86, elsewhere "No CPUID - not an x86 processor". |
+| FIX (A) | `src/main.cpp` `GetMachineDetails` | `0x0075d7b0` | `ScanCards` and `GetDLLVersions` (the registry, `version.dll`) are not called: their lines are left out. |
+| FIX (A) | `src/main.cpp` `GetFullErrorMessage` | `0x0075ca00` | The notes come in as text: the original reads them from the dialog's edit box (`GetBugNotes`). |
+| FIX (A) | `src/main.cpp` `GetLineFromFile` | `0x0075e4d0` | `std::ifstream` for `CreateFileA`/`ReadFile`; the file read is ended with a NUL so a last line without a newline stops at the end. |
+| FIX (A) | `src/main.cpp` `GameDetailsText`, `MultiplayBroadcastFrequencies` | `0x0075e130`, `0x007a9e18` | The static string `GetGameDetails` appends and the broadcast frequencies it prints are defined here (the original's static initializer and its array in `.data`). `GetLogFile` returns null, as the original's does: there is no log file to send. |
+| FIX (A) | `src/main.cpp` `FixedLengthString::operator<<(const char*)` | `0x0075d740` | With a size of 0, nothing is written. The original cuts the text to `size - length` (0) and ends the string at `text[length - 1]`: one byte before the buffer (docs/errors.md). |
+
 ## Candidates
 
 Fixes the inventories found, not yet in the code (`docs/platform.md`). Each moves to the table above, with the

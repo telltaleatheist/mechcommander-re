@@ -32,6 +32,8 @@ false). For any other `which` the first file is never named and the loop never e
 Here the player's game folder is the one disc: `gtiles90.pak` there is enough, the paths that name a drive lose it
 (`D:\data\movies\` is `data\movies\`), and the dialog is `HonorBHooks::messageBox`.
 
+`HonorBHooks::messageBox` takes the text, the caption and `MessageBoxA`'s flags and returns the button pressed (`MB_RETRYCANCEL`: 2 is Cancel). A path that names a drive loses "X:" and the backslash after it.
+
 ## userInit 0x0075a470, userDestroy 0x0075a880
 
 `userInit` makes, in this order: the `Game System` text window when `DebugGameSystem` is set; the ABL debugger window

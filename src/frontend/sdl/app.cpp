@@ -50,6 +50,15 @@ void userDestroyLimited() {
   }
   userDestroy();
 }
+
+// FIX (A): docs/fixes.md (CrashHooks): the report's machine details from SDL.
+std::string executablePath;
+const char* sdlExePath() { return executablePath.c_str(); }
+const char* sdlOperatingSystem() { return SDL_GetPlatform(); }
+void sdlMemoryStatus(CrashMemory* memory) {
+  const uint64_t bytes = uint64_t(SDL_GetSystemRAM()) * 0x100000;
+  memory->totalPhys = uint32_t(bytes > 0x7fffffff ? 0x7fffffff : bytes);
+}
 }  // namespace
 
 int run_app(const AppOptions& options) {
@@ -79,6 +88,11 @@ int run_app(const AppOptions& options) {
     SDL_Log("mcg: no MCX.EXE in the game folder: the game's own text is missing");
   useSdlDisplay();
   useSdlAudio();
+  const CrashHooks savedCrashHooks = crashHooks;
+  if (const char* base = SDL_GetBasePath()) executablePath = std::string(base) + mcg::program_name();
+  crashHooks.exePath = sdlExePath;
+  crashHooks.operatingSystem = sdlOperatingSystem;
+  crashHooks.memoryStatus = sdlMemoryStatus;
   DebugStart debug;
   debug.gif = options.showGif;
   debug.frames = options.frames;
@@ -114,6 +128,7 @@ int run_app(const AppOptions& options) {
   const int code = WinMain(line.data());
   display = headlessDisplay();
   gameHooks = GameHooks{};
+  crashHooks = savedCrashHooks;
   setWriteFolder("");
   if (!options.gameDir.empty()) std::filesystem::current_path(before, ec);
   SDL_Quit();
