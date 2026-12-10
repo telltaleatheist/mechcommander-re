@@ -12,6 +12,7 @@ import ctypes
 import math
 import struct
 
+from original import STACK_TOP  # noqa: E402
 from terrain import F, I32, P, U32, VISUAL_RANGE, Fail, Terrains, bits, f32, s32
 
 # Camera.cpp and Terrain.cpp.
@@ -27,6 +28,7 @@ GLOBAL_PANE, ELEMENT_LIST, APPLICATION, GAME_PALETTE = 0x007f09c8, 0x007f094c, 0
 HOME_TEAM, IS_TEAM, SCENARIO, GLOBAL_MOVE_MAP = 0x007e4944, 0x007e4940, 0x00809404, 0x00807fdc
 DRAW_GRID, FORCE_ALWAYS, FORCE_REDRAW, NUM_FACES = 0x00809f68, 0x00809f6c, 0x007a33f8, 0x0080a40c
 TURN, GAME_PAUSED, USED_BLOCKS = 0x007f09c0, 0x007ab160, 0x00809498
+FRAME_LENGTH = 0x00794730
 
 WIDTH, HEIGHT = 640, 480
 WINDOW_AT, BEFORE = 0x80101000, 0x100000
@@ -40,6 +42,8 @@ CAM_SIGNATURES = {
     'probe_cam_init': ([], None), 'probe_cam_fields': ([ctypes.POINTER(U32)], None),
     'probe_cam_set': ([ctypes.POINTER(U32)], None), 'probe_cam_set_z': ([F], None), 'probe_cam_set_position': ([F, F, F], None),
     'probe_cam_scroll': ([I32, I32], None), 'probe_cam_update': ([], I32),
+    'probe_cam_target': ([ctypes.POINTER(F), I32, F], None), 'probe_cam_follow': ([ctypes.POINTER(U32)], None),
+    'probe_cam_change_target': ([I32], I32),
     'probe_cam_project': ([F, F, F, ctypes.POINTER(F)], None),
     'probe_cam_vertex_project': ([I32, I32, ctypes.POINTER(F)], I32),
     'probe_cam_inverse': ([F, F, ctypes.POINTER(F)], U32),
@@ -226,6 +230,62 @@ class Drawing(Terrains):
         c = self.probe.probe_cam_update()
         self.check(f'{what}: update', a, c)
         self.compare_camera(f'{what}: after update', True)
+
+    # The camera following a target (Camera::update 0x006aebc3 to 0x006af339, changeTarget's jump 0x006afb30): the
+    # target a stand-in object with its position (+0x6c), velocity (+0xa0), frame (+0xac) and revealed flag (+0x190).
+    def target(self, pos, frame, vel, revealed, frame_length):
+        o = self.o
+        if not hasattr(self, 'otarget'):
+            self.otarget, vt = o.alloc(0x40), o.alloc(0x400)
+            o.u32(self.otarget, vt)
+            self.tvalues = {}
+
+            def vector(key):
+                def fn(o):
+                    out = o.arg(0)
+                    o.write(out, struct.pack('<3f', *self.tvalues[key]))
+                    return out
+                return fn
+
+            def frame_fn(o):
+                out = o.arg(0)
+                o.write(out, struct.pack('<9f', *self.tvalues['frame']))
+                return out
+            o.stub_import(vt + 0x6c, vector('pos'), 4)
+            o.stub_import(vt + 0xa0, vector('vel'), 4)
+            o.stub_import(vt + 0xac, frame_fn, 4)
+            o.stub_import(vt + 0x190, lambda o: self.tvalues['revealed'], 0)
+        self.tvalues.update(pos=pos, vel=vel, frame=frame, revealed=revealed)
+        o.u32(FRAME_LENGTH, bits(frame_length))
+        arr = (F * 15)(*pos, *frame, *vel)
+        self.probe.probe_cam_target(arr, revealed, frame_length)
+
+    def follow(self, what, fields, target=True, via=None):
+        """Set the camera's follow fields (offset -> int or float) on both sides, then run Camera::update (or
+        changeTarget(target, jump) with via=jump) and compare the result and the camera's 0x100 bytes."""
+        o = self.o
+        words = u32s(o.read(self.camera, 0x100))
+        for off, v in fields.items():
+            words[off // 4] = bits(v) if isinstance(v, float) else v & 0xffffffff
+        words[0x5c // 4] = self.otarget if target else 0
+        if not hasattr(self, 'ocamvt'):  # the camera's vtable: update (+0xc) and changeTarget(object, jump) (+0x20)
+            self.ocamvt = o.alloc(0x40)
+            o.u32(self.ocamvt + 0xc, CAM_UPDATE)
+            o.u32(self.ocamvt + 0x20, 0x006afb30)
+        words[0] = self.ocamvt
+        o.write(self.camera, struct.pack('<64I', *words))
+        self.probe.probe_cam_follow((U32 * 64)(*words))
+        o.write(STACK_TOP - 0x1000 - 0x800, bytes(0x800))  # the unwritten stack 0x6af0f6 reads: zeros (the port's FIX (A))
+        if via is None:
+            a = s32(self.call(CAM_UPDATE, ecx=self.camera))
+            c = self.probe.probe_cam_update()
+        else:
+            self.call(0x006afb30, ecx=self.camera, args=(self.otarget, via))
+            a, c = 0, 0
+            self.probe.probe_cam_change_target(via)
+        self.check(f'{what}: result', a, c)
+        self.compare_camera(f'{what}: after', True)
+        return words
 
     def project(self, what, x, y, z):
         out = self.o.alloc(16)

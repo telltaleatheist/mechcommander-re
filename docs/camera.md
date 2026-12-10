@@ -336,6 +336,21 @@ Globals: `mainHolder` (0x007f0924). viewWindow::display's last drag box drawn (s
 - `Camera::init(CamData*)` (0x006ae550): init(FIT)'s work from a saved layout: the look copied, a view window of its own (never a pane of mainHolder), and a terrain window. One that follows takes the last of the home side's mechs this machine runs as its part.
 - `useViewWindows` (the hooks the windows fill): `Camera::init(FIT)`'s view window (0x006adf50, from its window part) is a viewWindow, in a window of its own (an aEmptyTitleWindow with its zoom and close buttons and the resize corner) or, for the FIT's MainWindow, a pane of mainHolder (made the first time), added only for a ready camera. The bodies of activate (0x006afa70: the window's holder put back on the screen, then the window drawn), render (0x006af420: the last event's point in the object it went to), the camera list (0x006b0cc0, 0x006b0a80) and ScrollScreen (0x00611cd0) are filled here.
 
+## Following the target (MC1-224)
+
+`Camera::update` in mode 1 with a target calls `cameraHooks.followTarget` (`cameraFollowTarget`, 0x006aebc3 to
+0x006af339, now the default) with the position it is building: the target's position (`objectPosition`, 0x006afb30,
+its `+0x6c`), frame (`+0xac`) and velocity (`+0xa0`) set where the camera should be; a target that is not revealed
+(`+0x190`) makes `update` return at once, as the original does. The camera is then scrolled toward the wanted point
+by its speed (`+0xa4`, `+0xf4`) or jumps when it is farther than `+0xa0`. The scroll's direction when the camera has
+no distance threshold (0x006af0f6) is zero: the original reads unwritten stack (docs/fixes.md, `cameraFollowTarget`).
+`tests/differential/test_camera_follow.py` (`diff_camera_follow`) runs `Camera::update` and `changeTarget(object, jump)`
+against the original with a stand-in target (position, velocity, frame, revealed flag; a class 0 object, so the torso's
+turn is 0 and the mech branch at 0x006aec59 is not covered), the camera's follow fields random across the branches
+(changed, scrollyCam, scrolling, scrollDone, swoopy, settled, fieldB0, the thresholds including 0 and NaN) and a case
+in five put near the swoopy camera's 0.5 step. The original's unwritten stack (0x006af0f6) is zeroed before each
+call: the port's FIX (A). The order of the sums of squares (x, z, y or x, y, z) is not told apart by it.
+
 ## Tests
 
 - `tests/differential/test_camera.py`, on `drawing.py`, covers three maps:

@@ -56,7 +56,24 @@ The camera's windows are the real ones (`useViewWindows`, which the normal start
   fields are read through `moverField` (`mover.cpp`), as `buildingField` does for the buildings. The inventory and
   body locations, whose strides differ in the port (wider pointers), are read through the real members
   (`inventoryMaster`, `bodyLocation` in `ablxgame.cpp`).
-- Still not drawn (own stories): the main view is black (the camera sits at 0,0 with no target: nothing ported calls
-  `Camera::changeTarget` and `cameraHooks.followTarget` is unset, 0x006aebc0 to 0x006af339), and the minimap is
-  magenta. The frame-1 noise was `Scenario::render` skipping turn 1; it's black from turn 2.
+- Still not drawn (MC1-224 below): the main view was black and the minimap magenta. The frame-1 noise was
+  `Scenario::render` skipping turn 1.
 - The lists of hooks: docs/fixes.md (installGameHooks).
+
+## After MC1-224 (2026-12-09, mis0101, 3000 frames)
+
+- The main view shows the terrain and the lance. The cause was the cursor:
+  - (Also ported, not needed for this view: `cameraHooks.followTarget` and `objectPosition` were unset, so the
+    ObjectCamera (part 512, `MoverRoster[0]`) could not follow its mover; `cameraFollowTarget` 0x006aebc3 to
+    0x006af339 and `cameraObjectPosition` 0x006afb30 are now the defaults. On turn 1 the mover is not revealed, so the
+    camera keeps its start position, as at 0x006aec41.)
+  - The debug window's cursor started at 0,0, outside `ScrollScreen`'s rectangle (1,1 to 636,476), so from turn 5 the
+    view scrolled to the map's corner and showed black. `--mission` puts the cursor at 320,240 (`userInitLimited`).
+- The window: the install's `prefs.cfg` has `DirectDraw = T`, which `systemInit` turns into full screen
+  (`gFullScreen`, 0x7599be). A `--mission` run now opens in a window (`startWindowed`, `HonorB.cpp`); the real start
+  is unchanged.
+- The magenta minimap is the screenshot's palette, not the game's: `writeTGA8Bit` writes the game palette, whose
+  entries 0 and 255 are magenta, and the minimap's unseen cells are index 0 (the fog layer, `VFX_map_polygon` mode 2
+  leaves only 0xff clear). The display's own colors (`dibColors`) have the static black at 0 and white at 255
+  (`startupDirectDraw`). Not checked on the real window's pixels.
+- Test: `mcg_mission_main_view_shows_terrain` (300 turns, the lower right of the screenshot is not black).

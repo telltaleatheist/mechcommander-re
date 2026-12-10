@@ -185,6 +185,8 @@ void openFastFiles() {
   for (const auto& n : names) FastFileInit(n.c_str());
 }
 
+bool startWindowed = false;
+
 // MCX.EXE 2.99.7.2601 @ 0x007590d0 _systemInit (systemInit)
 void systemInit() {
   uMessage = 0;  // FIX (A): docs/fixes.md (systemInit): RegisterWindowMessageA 0x007590e1
@@ -304,7 +306,7 @@ void systemInit() {
       }
       int32_t directDraw = 0;
       if (prefs.readIdBoolean("DirectDraw", directDraw) != 0) directDraw = 0;
-      shell.gFullScreen = directDraw != 0 ? 1 : 0;  // 0x007599be
+      shell.gFullScreen = directDraw != 0 && !startWindowed ? 1 : 0;  // 0x007599be; FIX (A): docs/fixes.md (AppOptions::mission)
       int32_t resolution = 0;
       if (prefs.readIdLong("Resolution", resolution) == 0) {
         if (resolution == 1) {

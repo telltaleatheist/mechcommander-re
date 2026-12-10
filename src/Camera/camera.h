@@ -119,12 +119,14 @@ void cameraShowWindow(Camera* camera);                   // 0x006afa9a to 0x006a
 void cameraRenderCraters();                              // CraterManager::render 0x006b4580
 void cameraRenderObjects();                              // ObjectQueue::render 0x0068e520
 void cameraScenarioRender(aObject* window);              // Scenario::render 0x0072fc30
+vector_3d cameraObjectPosition(void* object);          // Camera::changeTarget 0x006afb30's jump
+int32_t cameraFollowTarget(Camera* camera, vector_3d& pos);  // Camera::update 0x006aebc3 to 0x006af339
 
 struct CameraHooks {
-  vector_3d (*objectPosition)(void* object) = nullptr;  // inline in 0x006afb30 (Camera::changeTarget)
+  vector_3d (*objectPosition)(void* object) = cameraObjectPosition;  // inline in 0x006afb30 (Camera::changeTarget)
   void* (*findObject)(int32_t part, int32_t objectId) = cameraFindObject;  // stands for ObjectQueue::findObjectFromPart 0x0068e720, findObjectId 0x0068e6c0
   // update following its target, 0x006aebc0 to 0x006af339
-  int32_t (*followTarget)(Camera* camera, vector_3d& pos) = nullptr;
+  int32_t (*followTarget)(Camera* camera, vector_3d& pos) = cameraFollowTarget;
   int32_t (*makeWindow)(Camera* camera, uint32_t left, uint32_t top, uint32_t right, uint32_t bottom,
                         int32_t cameraId) = nullptr;  // inline in 0x006ae154 to 0x006ae311 (Camera::init's window, last viewWindow::setWindowCamera 0x006ad820)
   void (*showWindow)(Camera* camera) = cameraShowWindow;  // stands for Terrain::newWindow 0x0073bfa0, TerrainWindow::update 0x0073c940

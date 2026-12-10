@@ -20,6 +20,7 @@
 #include "main.h"
 #include "Camera/viewwin.h"
 #include "crt/strcmpi.h"
+#include "gui/winput.h"
 #include "mission/mission.h"
 
 namespace sdlfe {
@@ -55,6 +56,7 @@ int32_t userInitLimited() {
       return -1;
     }
     m->scenarioId = index;
+    winput::mouseMove(320, 240);  // FIX (A): docs/fixes.md (AppOptions::mission): the cursor starts in the screen's middle, not its corner (ScrollScreen scrolls the view away from a cursor outside the scroll rectangle)
   }
   if (result == 0 && (framesToRun > 0 || shotFrame != 0 || shotEvery != 0)) {
     framesRun = 0;
@@ -142,6 +144,7 @@ int run_app(const AppOptions& options) {
     installHonorB();
     framesToRun = options.frames;
     startMission = options.mission;
+    startWindowed = !startMission.empty();  // FIX (A): docs/fixes.md (AppOptions::mission): a mission run opens in a window
     if (!startMission.empty()) useViewWindows();  // FIX (A): docs/fixes.md (AppOptions::mission): the camera's windows are the real ones
     shotFrame = options.mission.empty() ? 0 : options.screenshotFrame;
     shotEvery = options.screenshotEvery;

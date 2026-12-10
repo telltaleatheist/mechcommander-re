@@ -16,6 +16,7 @@
 #include "Lib/Inifile.h"
 #include "Lib/aError.h"
 #include "Object/gameobj.h"
+#include "Object/mech.h"
 #include "Object/mover.h"
 #include "Object/objque.h"
 #include "Object/team.h"
@@ -1000,6 +1001,146 @@ void cameraRenderCraters() {
 // FIX (A): docs/fixes.md (CameraHooks).
 void cameraRenderObjects() {
   if (objectList != nullptr) objectList->render();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006afb30 (Camera::changeTarget): the position it jumps to.
+vector_3d cameraObjectPosition(void* object) { return static_cast<GameObject*>(object)->getPosition(); }
+
+namespace {
+// The sums of squares in the order the original adds them (x87, extended: kept in double), then fsqrt.
+double root(double a, double b, double c) { return std::sqrt(a * a + b * b + c * c); }
+// fcomp's "equal" (C3): equal or unordered.
+bool x87Same(float a, float b) { return !(a < b || a > b); }
+// A direction scaled as 0x6aedf7.. and 0x6af004..: x and y divided by the length and stored, z kept unrounded.
+void directionOf(vector_3d& d, double length, double& z) {
+  if (length != 0.0) {
+    d.x = float(double(d.x) / length);
+    d.y = float(double(d.y) / length);
+    z = double(d.z) / length;
+  } else {
+    z = double(d.z);
+  }
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006aebc3 to 0x006af339 (Camera::update): following its target; nonzero when update returns
+// at once (0x006aec41, the target not revealed: no target). cur is the camera's position as the update builds it.
+// FIX (A): docs/fixes.md (cameraFollowTarget): the scroll's direction when the camera has no distance threshold
+// (0x006af0f6) is zero (the original reads unwritten stack).
+int32_t cameraFollowTarget(Camera* c, vector_3d& cur) {
+  GameObject* o = static_cast<GameObject*>(c->target);
+  const vector_3d t = o->getPosition();                    // +0x6c
+  frame_of_ref frame = o->getFrame();                      // +0xac
+  const vector_3d vel = o->getVelocity();                  // +0xa0
+  if (o->isRevealed() == 0) {                              // +0x190
+    c->changeTarget(static_cast<void*>(nullptr), 0);
+    return 1;
+  }
+  const float turn = o->objectClass == 2 ? static_cast<BattleMech*>(o)->torsoRotation : 0.0f;  // +0x8e0
+  const double angle = (double(turn) + 45.0) * DEGREES_TO_RADIANS;
+  const float sine = float(std::sin(angle));
+  float cosine = float(std::cos(angle));
+  const vector_3d xOld = frame.i;
+  const vector_3d byCos = frame.i * cosine, bySin = frame.j * sine;
+  frame.i = byCos + bySin;
+  const vector_3d yCos = frame.j * cosine, xSin = xOld * sine;
+  frame.j = yCos - xSin;
+  const int32_t changed = c->changed;
+  const float frameLength = shell.frameLength;  // 0x794730
+  auto finish = [&] {  // 0x6af304 to 0x6af333
+    cur = t;
+    if (c->terrainWindow != nullptr && (changed != 0 || c->fieldB0 != 0)) c->terrainWindow->update(1);
+    c->changed = 0;
+    return 0;
+  };
+  if (changed != 0) {
+    if (c->scrollyCam == 0) return finish();
+    // 0x6aed38: scrolling starts, toward the target at the camera's speed.
+    vector_3d d{t.x - cur.x, t.y - cur.y, t.z - cur.z};
+    c->scrollFrom = cur;
+    c->scrollDone = 0;
+    const double length = magnitude(d);
+    double z;
+    directionOf(d, length, z);
+    c->scrolling = 1;
+    const double speed = double(c->camSpeed);
+    const double xs = double(d.x) * speed;
+    const float ys = float(double(d.y) * speed);
+    const float zs = float(z * speed);
+    cur.x = float(xs * double(frameLength) + double(cur.x));
+    cur.y = float(double(float(double(ys) * double(frameLength))) + double(cur.y));
+    cur.z = float(double(float(double(zs) * double(frameLength))) + double(cur.z));
+    c->changed = 0;
+    return 0;
+  }
+  if (c->fieldB0 != 0) return finish();
+  if (c->swoopy == 0 && (c->scrollyCam == 0 || c->scrolling == 0)) return finish();
+  if (c->scrollyCam != 0 && c->scrolling != 0) {
+    if (c->scrollDone == 0) {  // 0x6aee8c
+      const vector_3d a{c->scrollFrom.x - cur.x, c->scrollFrom.y - cur.y, c->scrollFrom.z - cur.z};
+      const float distance = float(root(a.x, a.y, a.z));
+      vector_3d b{t.x - cur.x, t.y - cur.y, t.z - cur.z};
+      if (!(distance <= c->jumpThreshold) && !(std::isnan(distance) || std::isnan(c->jumpThreshold))) {
+        if (root(b.x, b.z, b.y) > double(distance)) {
+          cur = vector_3d{a.x + t.x, a.y + t.y, a.z + t.z};
+        } else {
+          cur = t;
+        }
+        c->scrollDone = 1;
+        return 0;
+      }
+      const float step = float((double(distance) / double(c->jumpThreshold)) * double(c->speedFactor) +
+                               double(c->camSpeed));
+      double z;
+      directionOf(b, magnitude(b), z);
+      const double sp = double(step);
+      vector_3d s;
+      s.x = float((double(b.x) * sp) * double(frameLength));
+      s.y = float(double(float(double(b.y) * sp)) * double(frameLength));
+      s.z = float(double(float(z * sp)) * double(frameLength));
+      const vector_3d rest{t.x - cur.x, t.y - cur.y, t.z - cur.z};
+      if (!(root(rest.x, rest.z, rest.y) >= root(s.x, s.y, s.z))) {  // fcompp: unordered too
+        cur = t;
+      } else {
+        cur = vector_3d{s.x + cur.x, s.y + cur.y, s.z + cur.z};
+      }
+      return 0;
+    }
+    // 0x6af0c6
+    if (!(0.0f >= c->distanceThreshold)) {  // fcomp: unordered too
+      c->scrolling = 0;
+      cur = t;
+      return 0;
+    }
+    const float step = float((0.0 / double(c->jumpThreshold)) * double(c->speedFactor) + double(c->camSpeed));
+    vector_3d s{0.0f, 0.0f, 0.0f};  // FIX (A): 0x6af0f6 reads unwritten stack
+    double z;
+    directionOf(s, magnitude(s), z);
+    const double sp = double(step);
+    s.x = float((double(s.x) * sp) * double(frameLength));
+    s.y = float(double(float(double(s.y) * sp)) * double(frameLength));
+    s.z = float(double(float(z * sp)) * double(frameLength));
+    cur = vector_3d{s.x + cur.x, s.y + cur.y, s.z + cur.z};
+    return 0;
+  }
+  // 0x6af17a: the swoopy camera follows at its distance.
+  const bool moving = c->swoopy != 0 && root(vel.x, vel.z, vel.y) != 0.0 && !std::isnan(root(vel.x, vel.z, vel.y));
+  if (!moving && c->settled != 0) return 0;
+  if (!(x87Same(c->lastFacing.x, frame.j.x) && x87Same(c->lastFacing.y, frame.j.y) &&
+        x87Same(c->lastFacing.z, frame.j.z)))
+    c->lastFacing = frame.j;
+  const float back = -c->camDistance;
+  const vector_3d behind{back * c->lastFacing.x, back * c->lastFacing.y, back * c->lastFacing.z};
+  const vector_3d want = t + behind;
+  vector_3d e = want - cur;
+  const float scale = float(magnitude(e) / double(c->distanceFactor));
+  normalize(e);
+  e = vector_3d{e.x * c->camSpeed, e.y * c->camSpeed, e.z * c->camSpeed};
+  e = vector_3d{e.x * scale, e.y * scale, e.z * scale};
+  e = vector_3d{e.x * frameLength, e.y * frameLength, e.z * frameLength};
+  cur = vector_3d{e.x + cur.x, e.y + cur.y, e.z + cur.z};
+  if (!(magnitude(e) >= 0.5)) c->settled = 1;  // fcomp: unordered too
+  return 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006ad646 (viewWindow::display)

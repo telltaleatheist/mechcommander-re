@@ -1521,6 +1521,26 @@ TEST(mcg_mission_runs_300_frames) {
   EXPECT(readAll((write / "scrn0001.tga").string()).size() == 18 + 768 + 640 * 480);
 }
 
+// MC1-224: the camera follows its mover (0x6aebc3 on) and the cursor starts mid-screen, so the main view shows the
+// terrain, not black (index 16), after 300 turns.
+TEST(mcg_mission_main_view_shows_terrain) {
+  const fs::path write = fs::path(MCG_TEST_TMP) / "mcg_mission_view";
+  fs::remove_all(write);
+  int status = 0;
+  runProgram("--game '" + install() + "' --write-dir '" + write.string() +
+                 "' --mission mis0101 --frames 300 --screenshot-frame 300",
+             status);
+  EXPECT(status == 0);
+  const std::vector<uint8_t> tga = readAll((write / "scrn0001.tga").string());
+  EXPECT(tga.size() == 18 + 768 + 640 * 480);
+  if (tga.size() != 18 + 768 + 640 * 480) return;
+  int lit = 0;
+  for (int y = 250; y < 400; ++y)  // the picture is stored bottom-up: rows 80..230 from the top, right of the panel
+    for (int x = 200; x < 600; ++x)
+      if (tga[18 + 768 + size_t(479 - y) * 640 + size_t(x)] != 16) ++lit;
+  EXPECT(lit > 150 * 400 * 9 / 10);
+}
+
 TEST(mcg_refuses_a_mission_it_hasnt_got) {
   const fs::path write = fs::path(MCG_TEST_TMP) / "mcg_no_mission";
   fs::remove_all(write);

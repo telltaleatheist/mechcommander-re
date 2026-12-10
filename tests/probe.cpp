@@ -3045,6 +3045,41 @@ PROBE void probe_cam_set(const uint32_t* w) {
 PROBE void probe_cam_set_position(float x, float y, float z) { camProbe.setPosition({x, y, z}); }
 PROBE void probe_cam_scroll(int32_t dx, int32_t dy) { camProbe.scrollCamera(dx, dy); }
 PROBE int32_t probe_cam_update() { return camProbe.update(); }
+
+// MC1-224: the camera's target, a stand-in mover (an object of class 0: not a mech) whose position, frame, velocity and
+// revealed flag the test sets, and the camera's follow fields (words laid out as the original's, 0x100 bytes).
+struct CamTarget : GameObject {
+  vector_3d at{}, speed{};
+  frame_of_ref frame{};
+  int32_t revealed = 1;
+  vector_3d getPosition() override { return at; }
+  vector_3d getVelocity() override { return speed; }
+  frame_of_ref getFrame() override { return frame; }
+  int32_t isRevealed() override { return revealed; }
+};
+CamTarget camTarget;
+PROBE void probe_cam_target(const float* v, int32_t revealed, float frameLength) {
+  camTarget.objectClass = 0;
+  camTarget.at = {v[0], v[1], v[2]};
+  camTarget.frame.i = {v[3], v[4], v[5]}, camTarget.frame.j = {v[6], v[7], v[8]}, camTarget.frame.k = {v[9], v[10], v[11]};
+  camTarget.speed = {v[12], v[13], v[14]};
+  camTarget.revealed = revealed;
+  shell.frameLength = frameLength;
+}
+PROBE void probe_cam_follow(const uint32_t* w) {
+  Camera& c = camProbe;
+  auto f = [&](int32_t off) { return probeFloat(int32_t(w[off / 4])); };
+  c.mode = int32_t(w[0x44 / 4]);
+  c.target = w[0x5c / 4] != 0 ? &camTarget : nullptr;
+  c.lastFacing = {f(0x78), f(0x7c), f(0x80)};
+  c.scrollFrom = {f(0x90), f(0x94), f(0x98)}, c.scrollDone = int32_t(w[0x9c / 4]);
+  c.jumpThreshold = f(0xa0), c.camSpeed = f(0xa4), c.camDistance = f(0xa8);
+  c.changed = int32_t(w[0xac / 4]), c.fieldB0 = int32_t(w[0xb0 / 4]), c.distanceFactor = f(0xb4);
+  c.position = {f(0xbc), f(0xc0), f(0xc4)};
+  c.swoopy = int32_t(w[0xe4 / 4]), c.settled = int32_t(w[0xe8 / 4]), c.scrollyCam = int32_t(w[0xec / 4]);
+  c.scrolling = int32_t(w[0xf0 / 4]), c.speedFactor = f(0xf4), c.distanceThreshold = f(0xf8);
+}
+PROBE int32_t probe_cam_change_target(int32_t jump) { return camProbe.changeTarget(static_cast<void*>(&camTarget), jump); }
 PROBE void probe_cam_project(float x, float y, float z, float* out) {
   vector_3d p{x, y, z};
   vector_2d a, b;

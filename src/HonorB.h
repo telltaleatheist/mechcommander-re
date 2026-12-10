@@ -50,3 +50,5 @@ void openFastFiles();
 
 // FIX (A): docs/fixes.md (installHonorB): the program's start through the original's own functions.
 void installHonorB();
+// FIX (A): docs/fixes.md (AppOptions::mission): set, the prefs' DirectDraw flag does not make the window full screen.
+extern bool startWindowed;
