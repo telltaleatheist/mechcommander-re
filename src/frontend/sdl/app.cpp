@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "HonorB.h"
 #include "Lib/win32file.h"
 #include "Lib/writefolder.h"
 #include "build_info.h"
@@ -14,9 +15,42 @@
 #include "gui/asystem.h"
 #include "fixes/fixes.h"
 #include "gui/debugstart.h"
+#include "gui/display.h"
+#include "gui/events.h"
 #include "main.h"
 
 namespace sdlfe {
+
+namespace {
+// FIX (A): docs/fixes.md (AppOptions::frames): the real start's end after --frames frames, for the tests.
+int32_t framesToRun = 0;
+int32_t framesRun = 0;
+aCallback* frameLimit = nullptr;
+
+void countFrame() {
+  if (++framesRun >= framesToRun) ::display.postQuit();
+}
+
+int32_t userInitLimited() {
+  const int32_t result = userInit();
+  if (result == 0 && framesToRun > 0) {
+    framesRun = 0;
+    frameLimit = new aCallback;
+    frameLimit->setExec(countFrame);
+    application->addCallback(frameLimit);
+  }
+  return result;
+}
+
+void userDestroyLimited() {
+  if (frameLimit != nullptr) {
+    application->removeCallback(frameLimit);
+    freeCallback(frameLimit);
+    frameLimit = nullptr;
+  }
+  userDestroy();
+}
+}  // namespace
 
 int run_app(const AppOptions& options) {
   // FIX (A): docs/fixes.md (the game's folder, --game).
@@ -60,7 +94,21 @@ int run_app(const AppOptions& options) {
   debug.mapGrid = options.mapGrid;
   debug.mapZoomedOut = options.mapZoomedOut;
   debug.units = options.mapUnits;
-  installDebugStart(debug);
+  const bool debugStart = !options.showGif.empty() || options.screenshotFrame != 0 || options.logEvents ||
+                          options.showWindow || options.sound || options.sample >= 0 || options.music >= 0 ||
+                          !options.playMovie.empty() || options.movieInWindow || !options.showMap.empty() ||
+                          options.mapGrid || options.mapUnits || options.mapZoomedOut;
+  if (debugStart) {
+    installDebugStart(debug);
+  } else {
+    // FIX (A): docs/fixes.md (installHonorB).
+    installHonorB();
+    framesToRun = options.frames;
+    if (framesToRun > 0) {
+      gameHooks.userInit = userInitLimited;
+      gameHooks.userDestroy = userDestroyLimited;
+    }
+  }
   std::vector<char> line(options.commandLine.begin(), options.commandLine.end());
   line.push_back('\0');
   const int code = WinMain(line.data());

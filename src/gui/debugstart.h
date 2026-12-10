@@ -31,9 +31,7 @@ int32_t debugMechPose(int32_t which, int32_t* gesture, int32_t* frame);
 
 void installDebugStart(const DebugStart& options);
 
-// FIX (A): docs/fixes.md (openFastFiles).
-// systemInit's FastFile part 0x007590d0
-void openFastFiles();
+#include "HonorB.h"  // openFastFiles
 
 // systemInit's sound switches 0x0075918d to 0x0075924e
 void readSoundSwitches();

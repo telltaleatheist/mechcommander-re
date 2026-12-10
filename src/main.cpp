@@ -168,6 +168,15 @@ const char* hex8Number(uint32_t value) {
 
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x0075e750 ?FatalShutDown@@YAXXZ (FatalShutDown)
+// FIX (A): docs/fixes.md (FatalShutDown).
+void FatalShutDown() {
+  // 0x0075e754 to 0x0075e792: the screen saver, low power and power off timeouts back (SystemParametersInfoA): userInit
+  // never changed them.
+  // 0x0075e794: DestroyImageHlp 0x0075c040. 0x0075e799 to 0x0075e7ed: the registry's NoDriveTypeAutoRun back (RegOpenKeyExA,
+  // RegSetValueExA, RegFlushKey, RegCloseKey): neither was set.
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x0075e800 ?AssertTest@@YAHHPAD@Z (AssertTest)
 int AssertTest(uint32_t flags, const char* text) {
   AssertState& s = assertState;

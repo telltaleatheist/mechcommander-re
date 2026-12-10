@@ -6,6 +6,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <utility>
 #include <set>
 #include <string>
 #include <string_view>
@@ -39,7 +41,11 @@
 #include "gui/winput.h"
 #include "gui/scrlpane.h"
 #include "logistics/lport.h"
+#include "HonorB.h"
+#include "abl/abldbug.h"
 #include "main.h"
+#include "mission/mission.h"
+#include "Sound/soundsys.h"
 
 namespace {
 
@@ -220,6 +226,7 @@ TEST(mcg_passes_the_game_its_command_line) {
   o.gameDir = install();
   o.writeDir = std::string(MCG_TEST_TMP) + "/mcg_line";
   o.frames = 1;
+  o.showWindow = true;  // the debug start: the command line is the point here, not the mission
   o.commandLine = "-mission 12";
   shell.globalGameSegment = 0;
   EXPECT(sdlfe::run_app(o) == 0);
@@ -981,6 +988,7 @@ struct MovieRun {
   uint8_t startPalette[768] = {};          // application->palette when the movie started
   int32_t framesAfter = -1;                // the debug start's frame when the movie was over and let go
   int32_t childrenAfter = -1;              // screenWindow's children then
+  int32_t childrenBefore = -1;             // and at the first frame (the interface's bar and tags are among them)
   size_t escapeAt = 0;                     // Escape pressed when this many frames have shown (0 never)
   bool escaped = false;
 };
@@ -1059,6 +1067,7 @@ void playMovie(const char* name, bool inWindow, bool fast, std::vector<int16_t>*
   d.movieInWindow = inWindow;
   d.eachFrame = [](int32_t frame) {
     if (frame == 1) std::memcpy(movieRun.startPalette, application->palette, 768);
+    if (frame == 1) movieRun.childrenBefore = events.screenWindow->numberOfChildren();
     auto* w = static_cast<aSmackerWindow*>(smackWindowPointer);
     if (!movieRun.inWindow && frame == 2 && !application->smackerWindow) {  // the first frame after it
       movieRun.framesAfter = frame;
@@ -1117,7 +1126,7 @@ TEST(mcg_plays_a_movie_on_the_whole_screen) {
   EXPECT(sameFrames(movieRun.shown, want, want.size()));
   EXPECT(movieRun.restBlack);
   EXPECT(movieRun.framesAfter == 2);
-  EXPECT(movieRun.childrenAfter == 1);  // the debug screen alone again
+  EXPECT(movieRun.childrenAfter == movieRun.childrenBefore);  // the movie's window gone again
   size_t loud = 0;
   for (int16_t v : heard) loud += v != 0;
   EXPECT(loud > 22050);  // a second of it and more
@@ -1153,7 +1162,7 @@ TEST(mcg_escape_ends_a_movie) {
   EXPECT(sameFrames(movieRun.shown, want, 10));
   EXPECT(shell.escapedSmackerMovie == -1);
   EXPECT(movieRun.framesAfter == 2);
-  EXPECT(movieRun.childrenAfter == 1);
+  EXPECT(movieRun.childrenAfter == movieRun.childrenBefore);
   shell.escapedSmackerMovie = 0;
 }
 
@@ -1338,3 +1347,166 @@ TEST(mcg_shows_units_of_each_kind_on_a_map) {
     std::printf("  mech %zu: %zu gestures, %zu leg frames\n", k, gestures.size(), legFrames.size());
   }
 }
+
+namespace {
+int honorbStages = 0;
+bool sawMission = false, sawSound = false, sawColors = false, sawGameSystem = false, sawDebugger = false;
+aCallback* honorbQuit = nullptr;
+int honorbFrames = 0;
+void honorbFrame() {
+  if (++honorbFrames >= 3) ::display.postQuit();
+}
+int32_t honorbUserInit() {
+  const int32_t callbacksBefore = application->numCallbacks;
+  const int32_t result = userInit();
+  honorbStages |= 2;
+  sawMission = events.mission != nullptr;
+  sawSound = soundSystem != nullptr;
+  sawColors = colorCallback != nullptr && colorCallback->execRoutine == cycleColors &&
+              application->numCallbacks > callbacksBefore;
+  sawGameSystem = GameSystemWindow != nullptr;
+  sawDebugger = ABLDebuggerWindow != nullptr;
+  honorbQuit = new aCallback;
+  honorbQuit->setExec(honorbFrame);
+  application->addCallback(honorbQuit);
+  return result;
+}
+void honorbSystemInit() {
+  systemInit();
+  honorbStages |= 1;
+}
+void honorbUserDestroy() {
+  application->removeCallback(honorbQuit);
+  freeCallback(honorbQuit);
+  honorbQuit = nullptr;
+  honorbStages |= 4;
+  userDestroy();
+}
+
+// The files of a folder: how many, and their sizes added.
+std::pair<size_t, uintmax_t> folderSize(const fs::path& dir) {
+  size_t count = 0;
+  uintmax_t bytes = 0;
+  std::error_code ec;
+  for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; it != end;
+       it.increment(ec)) {
+    if (!it->is_regular_file(ec)) continue;
+    count++;
+    bytes += it->file_size(ec);
+  }
+  return {count, bytes};
+}
+
+// A game folder of links to the player's copy, but for a system.cfg of its own.
+fs::path linkedGame(const char* name, const std::string& systemCfg) {
+  const fs::path dir = fs::path(MCG_TEST_TMP) / name;
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  for (const auto& e : fs::directory_iterator(install()))
+    if (e.path().filename() != "system.cfg") fs::create_symlink(fs::absolute(e.path()), dir / e.path().filename());
+  std::ofstream(dir / "system.cfg", std::ios::binary) << systemCfg;
+  return dir;
+}
+
+// What WinMain runs with the original's own systemInit, userInit and userDestroy, in the folder given and a write
+// folder of its own: the stages it reached.
+int runHonorB(const fs::path& game, const fs::path& write) {
+  honorbStages = 0;
+  honorbFrames = 0;
+  sawMission = sawSound = sawColors = sawGameSystem = sawDebugger = false;
+  GameSystemWindow = nullptr;  // the original never lets go of it (docs/discoveries.md): the last run's is gone
+  const fs::path before = fs::current_path();
+  fs::current_path(game);
+  fs::create_directories(write);
+  setWriteFolder(write.string());
+  EXPECT(loadStringResources("MCX.EXE"));
+  sdlfe::useSdlDisplay();
+  installHonorB();
+  gameHooks.systemInit = honorbSystemInit;
+  gameHooks.userInit = honorbUserInit;
+  gameHooks.userDestroy = honorbUserDestroy;
+  char line[] = "";
+  const int code = WinMain(line);
+  display = headlessDisplay();
+  gameHooks = GameHooks{};
+  setWriteFolder("");
+  fs::current_path(before);
+  SDL_Quit();
+  return code;
+}
+}  // namespace
+
+// The program started the way a player starts it (no debug option): systemInit, userInit and userDestroy are the
+// original's (docs/startup.md): the settings read from the game's own system.cfg and prefs.cfg, the CD check passed by
+// the player's copy, the sound system, the color cycling and the mission made, and all of it taken down again, with
+// nothing written into the game's folder.
+TEST(mcg_starts_and_shuts_down_with_the_originals_own_functions) {
+  headless();
+  const fs::path write = fs::path(MCG_TEST_TMP) / "mcg_honorb";
+  fs::remove_all(write);
+  const auto before = folderSize(install());
+  EXPECT(runHonorB(install(), write) == 0);
+  EXPECT(honorbStages == 7);
+  EXPECT(sawMission && sawSound && sawColors);
+  EXPECT(!sawGameSystem && !sawDebugger);
+  // Everything made is gone again.
+  EXPECT(events.mission == nullptr);
+  EXPECT(soundSystem == nullptr);
+  EXPECT(colorCallback == nullptr);
+  EXPECT(ABLDebuggerWindow == nullptr);
+  EXPECT(events.MPlayer == nullptr && launchedFromLobby == 0);
+  EXPECT(numFastFiles == 0 && maxFastFiles == 0);
+  // The settings of the game's system.cfg (the shipped one's), and the disc's paths now the game's own.
+  EXPECT(systemHeapSize == 4095999 && guiHeapSize == 4095999 && LogisticsHeapSize == 16777215);
+  EXPECT(std::strcmp(savePath, "data\\savegame\\") == 0);
+  EXPECT(std::strcmp(saveTempPath, "data\\savegame\\temp\\") == 0);
+  EXPECT(std::strcmp(CDspritePath, "data\\sprites\\") == 0);
+  EXPECT(std::strcmp(CDmoviePath, "data\\movies\\") == 0);
+  EXPECT(std::strcmp(missionName, "MechCmdr1") == 0);
+  EXPECT(fs::is_directory(write / "data" / "savegame" / "temp"));
+  EXPECT(folderSize(install()) == before);
+}
+
+// With DebugGameSystem or the ABL debugger on, userInit makes the window, and userDestroy takes the debugger's down.
+void startWithDebugWindows(const char* name, bool gameSystem, bool debugger) {
+  headless();
+  std::string cfg;
+  {
+    std::ifstream in(install() + "/system.cfg", std::ios::binary);
+    cfg.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  const std::string on = "ul DebuggerEnabled = 0";
+  const size_t at = cfg.find(on);
+  EXPECT(at != std::string::npos);
+  if (at == std::string::npos) return;
+  if (debugger) cfg.replace(at, on.size(), "ul DebuggerEnabled = 1");
+  if (gameSystem) cfg.insert(cfg.find("[UseSound]"), "[DebugGameSystem]\r\n\r\n");
+  const fs::path game = linkedGame((std::string(name) + "_game").c_str(), cfg);
+  const fs::path write = fs::path(MCG_TEST_TMP) / name;
+  fs::remove_all(write);
+  // The original never takes GameSystemWindow off the screen's children, so the screen's destroy asserts on its
+  // children (aObject::destroy 0x0060ecf8), and Ignore goes on.
+  static std::vector<std::string> reports;
+  reports.clear();
+  const AssertHooks savedAsserts = assertHooks;
+  assertHooks.showDialog = [](const char* report, uint32_t) {
+    reports.push_back(report);
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+  };
+  const int code = runHonorB(game, write);
+  assertHooks = savedAsserts;
+  EXPECT(code == 0);
+  EXPECT(honorbStages == 7);
+  EXPECT(reports.empty() != gameSystem);
+  for (const auto& r : reports) EXPECT(r.find("Number of Children NOT Zero") != std::string::npos);
+  EXPECT(sawGameSystem == gameSystem);
+  EXPECT(sawDebugger == debugger);
+  EXPECT(ABLDebuggerWindow == nullptr);
+  EXPECT(DebugGameSystem == (gameSystem ? 1 : 0) && AblDebuggerEnabled == (debugger ? 1u : 0u));
+  DebugGameSystem = 0;
+  AblDebuggerEnabled = 0;
+}
+
+TEST(mcg_starts_with_the_game_system_window) { startWithDebugWindows("mcg_honorb_gs", true, false); }
+
+TEST(mcg_starts_with_the_abl_debugger_window) { startWithDebugWindows("mcg_honorb_abl", false, true); }

@@ -1777,3 +1777,10 @@ of the third kind and no commander (-1) crashes the original.
 - Clicking a disabled enemy with none of your units chosen marks it and shows it on the tactical map; with units
   chosen, they move to it.
 - Clicking one of your units with a lance order makes a lance of all your chosen units, led by the one clicked.
+
+## The Game System window (MC1-191)
+
+With `[DebugGameSystem]` in `system.cfg`, `userInit` adds a `Game System` window (`GameSystemWindow`) to the screen's
+children and `userDestroy` never takes it off: when `aSystem::stop` destroys the screen, `aObject::destroy` asserts
+"Number of Children NOT Zero" (twice: the destroy and the delete). The ABL debugger window doesn't: `userDestroy`
+destroys and deletes it. Kept as the original (a debug-only path); `mcg_starts_with_the_game_system_window` expects it.

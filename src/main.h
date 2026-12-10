@@ -74,5 +74,9 @@ struct AssertHooks {
 };
 extern AssertHooks assertHooks;
 
+// MCX.EXE 2.99.7.2601 @ 0x0075e750 ?FatalShutDown@@YAXXZ (FatalShutDown)
+// FIX (A): docs/fixes.md (FatalShutDown).
+void FatalShutDown();
+
 // MCX.EXE 2.99.7.2601 @ 0x0075e800 ?AssertTest@@YAHHPAD@Z (AssertTest)
 int AssertTest(uint32_t flags, const char* text);

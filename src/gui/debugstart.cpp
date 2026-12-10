@@ -1,5 +1,7 @@
 #include "gui/debugstart.h"
 
+#include "HonorB.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -420,13 +422,13 @@ void paintWindow(aObject* w) {
   }
 }
 
-void systemInit() {
+void debugSystemInit() {
   openFastFiles();
   readHeapSizes();
   readSoundSwitches();
 }
 
-int32_t userInit() {
+int32_t debugUserInit() {
   frameCount = 0;
   debugScreen = new DebugScreen;
   debugScreen->init(0, 0, application->width(), application->height(), nullptr);
@@ -468,7 +470,7 @@ int32_t userInit() {
   return 0;
 }
 
-void userDestroy() {
+void debugUserDestroy() {
   application->removeCallback(frameCallback);
   freeCallback(frameCallback);
   frameCallback = nullptr;
@@ -523,27 +525,11 @@ void readSoundSwitches() {
   cfg.close();
 }
 
-void openFastFiles() {
-  std::vector<std::string> names;
-  std::error_code ec;
-  for (const auto& e : std::filesystem::directory_iterator(".", ec)) {
-    const std::string n = e.path().filename().string();
-    if (n.size() > 4 && crt_strnicmp(n.c_str() + n.size() - 4, ".fst", 4) == 0) names.push_back(n);
-  }
-  std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
-    return crt_strnicmp(a.c_str(), b.c_str(), std::max(a.size(), b.size()) + 1) < 0;
-  });
-  maxFastFiles = int32_t(names.size());
-  if (maxFastFiles == 0) return;
-  fastFiles = static_cast<FastFile**>(std::calloc(size_t(maxFastFiles), sizeof(FastFile*)));
-  for (const auto& n : names) FastFileInit(n.c_str());
-}
-
 void installDebugStart(const DebugStart& o) {
   options = o;
-  gameHooks.systemInit = systemInit;
-  gameHooks.userInit = userInit;
-  gameHooks.userDestroy = userDestroy;
+  gameHooks.systemInit = debugSystemInit;
+  gameHooks.userInit = debugUserInit;
+  gameHooks.userDestroy = debugUserDestroy;
 }
 
 aObject* debugScreenWindow() { return debugScreen; }

@@ -170,6 +170,7 @@ struct ShellState {
   int32_t displayWidth = 0;          // 0x007a9e70
   int32_t displayHeight = 0;         // 0x007aa920
   int32_t gFullScreen = 0;           // 0x007ab0e4
+  int32_t displayMode = 0;           // 0x007ab1d8
   int32_t gOutputReady = 0;          // 0x007ab108
   int32_t gWidth = 0x280;            // 0x00789f70
   int32_t gHeight = 0x1e0;           // 0x00789f74
