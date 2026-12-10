@@ -17,6 +17,7 @@
 #include "Terrain/terrain.h"
 #include "Terrain/terrmap.h"
 #include "gui/afont.h"
+#include "Camera/camera.h"
 #include "gui/aobject.h"
 #include "gui/aport.h"
 #include "gui/asystem.h"
@@ -32,6 +33,12 @@
 #define PROBE extern "C" __attribute__((visibility("default")))
 
 namespace {
+bool mrTextWindow = false;
+// The tactical map's text window as the original's flow test has it: aObject's own fields and calls (no port, no tab).
+struct PlainText : aScrollTextObject {
+  void resize(int32_t w, int32_t h) override { aObject::resize(w, h); }
+};
+
 // The Logistics the hooks stand for: what the original's block holds at +0x4b4 (the screen up), +0x4cc (the main
 // screen), +0xc (the mission), +0x224 and +0x1904 (the network's mission name).
 struct MsLogistics {
@@ -345,6 +352,9 @@ std::vector<uint8_t> dotFont() {
 
 // The GUI on the application now in use: the GUI heap, the art file, a 640 by 480 screen, its timers, dot fonts, the
 // line font, the main window (as the interface makes it) and the write folder.
+// Whether the tactical map has a text window of aObject's own fields (test_mission_flow.py's; the original's has one).
+PROBE void probe_mrun_text_window(int32_t on) { mrTextWindow = on != 0; }
+
 PROBE int32_t probe_mrun_gui(const char* artPak, const char* writeFolder) {
   setWriteFolder(writeFolder);
   if (guiHeap == nullptr) {
@@ -376,7 +386,17 @@ PROBE int32_t probe_mrun_gui(const char* artPak, const char* writeFolder) {
   terrainHooks.tacticalMapInit = [](TacticalMap* map) {  // stands in for TacticalMap::init 0x7406c0, through terrainHooks.tacticalMapInit
     map->mapPort = new aPort;
     map->mapPort->init(160, 120);
+    if (map->text == nullptr && mrTextWindow) {  // the text window the results screen's init takes: a window of aObject's own fields
+      map->text = new PlainText;
+      map->text->aObject::init(10, 0x15b, 0xc4, 0x59, nullptr);
+    }
     return int32_t(0);
+  };
+  cameraHooks.destroyMainHolder = [] {  // CameraList::destroy 0x6b0330 deletes the main window (the original's 0x6b03aa)
+    if (mainHolder == nullptr) return;
+    mainHolder->destroy();
+    delete mainHolder;
+    mainHolder = nullptr;
   };
   mainHolder = new aMainWindow;
   return mainHolder->init() != 0 ? 4 : 0;
@@ -385,6 +405,10 @@ PROBE int32_t probe_mrun_gui(const char* artPak, const char* writeFolder) {
 // StartScenario(name), then whether a scenario is up.
 PROBE int32_t probe_mrun_start(const char* name) {
   static char held[0x50];
+  if (mainHolder == nullptr) {  // the interface's main window (aMainWindow, 0x6ae19f): EndScenario let the last one go
+    mainHolder = new aMainWindow;
+    if (mainHolder->init() != 0) return -1;
+  }
   std::snprintf(held, sizeof held, "%s", name);
   msMission.StartScenario(held);
   return events.scenario != nullptr;
@@ -419,7 +443,7 @@ PROBE int32_t probe_mrun_scenario(char* script) {
 // After the calls: scenarioCallback and interfaceUpdateCallback set, a scenario, gamePaused, nextGameState, Solo,
 // gameOver, LastLogisticsMissionState, StartingResourcePoints == ResourcePoints, scenarioResult,
 // EventsToMissionResultsScreen, MPlayer's chat callback LogisticsChatCallback's, MPlayer set, the application's
-// +0x4c8 and +0xae0, the main window kept.
+// +0x4c8 and +0xae0, the main window up.
 PROBE int32_t probe_mrun_state(int32_t* out) {
   const int32_t v[] = {scenarioCallback != nullptr, interfaceUpdateCallback != nullptr, events.scenario != nullptr,
                        events.gamePaused, int32_t(nextGameState), Solo, gameOver, LastLogisticsMissionState,

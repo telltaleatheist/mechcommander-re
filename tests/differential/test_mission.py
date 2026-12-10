@@ -129,11 +129,15 @@ def file_time(st):
 class MissionTest(Results):
     def __init__(self):
         super().__init__()
+        self.mission_stubs()
+
+    def mission_stubs(self):
         p, o = self.probe, self.o
         for name, (args, res) in SIGNATURES.items():
             fn = getattr(p, name)
             fn.argtypes, fn.restype = args, res
-        self.folder = scratch('test_mission')
+        if not hasattr(self, 'folder'):
+            self.folder = scratch('test_mission')
         (self.folder / 'data' / 'missions').mkdir(parents=True, exist_ok=True)
         self.netblock = o.alloc(0x1000)
         o.write(self.netblock, bytes(0x1000))

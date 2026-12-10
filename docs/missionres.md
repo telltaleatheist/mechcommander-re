@@ -61,7 +61,7 @@ timers and the object tree.
   an empty network pilot table.
 
 `tests/test_missionres_bounds.cpp` runs those cases, plain and under ASan. The screen's end (the timer's 10, then
-`destroy` and the real `Mission::EndScenario`) runs in `tests/differential/test_mission_run.py` (docs/mission.md):
+`destroy` and the real `Mission::EndScenario`) runs in `tests/differential/test_mission_flow.py` against the original (docs/mission.md):
 it needs a whole mission loaded.
 
 ## Guards (FIX (A))

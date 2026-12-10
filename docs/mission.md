@@ -109,8 +109,25 @@ GetDriveTypeA are hooks (docs/fixes.md); PostMessageA is the port's message queu
   the results screen's `activate`), the screen's timer 10, its `destroy` and `EndScenario`, which lets the whole world
   go. Each case's ending is checked against the original's code as read (the table above): a solo mission won, lost
   and neither, a campaign mission won and lost, the last one won (the movie, or the demo's end), a game segment, and
-  a network game held or not. `StartScenario` and `EndScenario` are checked on the port only until the original's
-  side has the interface's screens and the loading world together (MC1-212).
+  a network game held or not. Its ending cases are the asm's, kept as a second check beside `diff_mission_flow`.
+- `diff_mission_flow` (`tests/differential/test_mission_flow.py`, MC1-212): the same ten missions against the original.
+  One world holds both what `test_scninit_finish.py` loads (mis0101, the heaps, the terrain, the objects) and the
+  interface's screens (`test_widgets.py`'s guiHeap, art.pak, the fonts, the application and screen, the main window,
+  the results screen's stand-ins), so the original's `StartScenario` runs straight through `Scenario::init`; the
+  section fixups the stepped runs do between the sections are code hooks at the section addresses. After
+  `StartScenario`, run's state 7 (the noise on, then off), the timer 10 and `EndScenario` (`Scenario::destroy`
+  through each branch: the result above, at and below 3, Solo, network held, gameOver, a segment), Mission's words, the
+  globals, the callbacks, the hooks' log and the state words (scenario, callbacks, `gamePaused`, `nextGameState`,
+  `Solo`, `gameOver`, `scenarioResult`, the network's callback, the application's fields, the main window) are
+  compared. Each case runs in a process of its own (a world is spent by a case): about 2 minutes for the ten.
+  Stood in for on the original and logged as the port's hooks: `Logistics::prepareScenario`, `loadCampaign`,
+  `setUpBriefingScreen`, `InterfaceObject::StartScenario` and `EndScenario`, the bridge writer, and
+  `MultiPlayer::destroy` with its `operator delete`. The tactical map's text window is a plain `aObject` on both
+  sides (the scroll text's own behavior is `test_missionres.py`'s; the port's probe makes it only when the test asks, because
+  its block moves the gui heap and `test_mission_run.py`'s ten missions in one process then meet a shape table
+  registered over a stale one under ASan: a latent block freed without `forgetTable`, not found yet); `CameraList::destroy` lets the main window go
+  in `EndScenario` on both sides (the port's probe sets `cameraHooks.destroyMainHolder`). The world's heap copy of a
+  let-go type block (`objtypes.py`) is skipped for blocks outside the type heap (a bus error now and then).
 - `tests/test_missionres_bounds.cpp`'s `mission_*` tests: the guards (an empty name for a movie past its table or
   let go with its heap, the results screen let go with no mission), the window status in the write folder, the
   demo's features screen (state 20).

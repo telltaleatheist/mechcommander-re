@@ -381,6 +381,13 @@ PROBE void probe_res_palette(int32_t levels, int32_t offset, const uint8_t* tabl
   gamePalette = palette;
 }
 
+// The game's palette's colors (+0x04): 768 bytes, as StartScenario's InitAlphaLookup reads them.
+PROBE void probe_res_palette_rgb(const uint8_t* rgb) {
+  static std::vector<uint8_t> colors;
+  colors.assign(rgb, rgb + 0x300);
+  gamePalette->rgb = colors.data();
+}
+
 // theInterface: its scroll rate (+0xae) and its bar's icons (GetMechIconFromID).
 PROBE void probe_res_interface(int32_t rate) { mrInterface()->scrollStart = int16_t(rate); }
 
