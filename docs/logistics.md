@@ -329,3 +329,33 @@ color index (the original reads before the font table), a line cut short by the 
 (the original's `VFX_character_draw` crashes on them), clicks on a splash screen's file list (the file screens'
 routines), and a chat line taller than its pane; each is a FIX (A) guard checked in the guards test, or a case the
 game never makes.
+
+## L8: the inventory list, drag and drop, and reordering (MC1-234)
+
+`InventoryList` (12 bytes: head, count, a byte counter for the statistics' order), its items (0x48 bytes: master ID,
+name, copies, description, statistics, a purchase block and an inventory block) and their statistics (0x1c bytes) are
+ported in `src/logistics/logistics.{h,cpp}` with `DragIcon::display`, `DropSlot`'s `new` and `delete`, the two compare
+functions, and the members of `Logistics` that order the lists and draw the lab's bars and figures.
+
+Quirks kept:
+
+- The list is sorted by master ID, largest first. `addItem` on a component already there puts the new statistic after
+  the first one unless the first one's order key is smaller; the loop that was meant to walk the copies never runs. The
+  empty list's first item has no description loaded; every other new item does (`loadDescription`: the file named by
+  `objectPath` and `objectDesc`, the block `Desc<master index>`, its `DescString` printed behind `%fc4`).
+- `getBinaryData` counts every item's size from the first item's copies.
+- `sortRange` and `sortName` skip the last item, and `sortName`'s first pass reads its names from the second array while
+  swapping the first. Neither is called.
+- `reorderMechs` and `reorderVehicles` keep the node they just looked at as the previous one even when they moved it, so
+  two moved nodes side by side leave a list pointing at a moved node (a list can loop). `reorderWarriors` keeps its
+  walking pointers between warriors.
+- `drawVehicleBodyLoc` makes its picture port before it checks that the location has a figure, and leaves it when it has none.
+
+What the port stands in for (FIX (A), docs/fixes.md): the nodes of the mech, vehicle and pilot lists and their calls
+(`LogisticsHooks`), the blocks' `init` (`inventoryHooks`), the fields of `*globalLogPtr` (`logFields`).
+
+Tests: `tests/differential/test_logistics_inventory.py` (random lists of components, every call and the heap after),
+`test_logistics_lab.py` (the lists' calls and the drawing on random panes), `gui_logistics_l8_guards`
+(`tests/test_gui.cpp`, ASan). Left out of the differential tests: the original's crashing calls (an empty list's
+`getFacing`, `hitItem`; `getBinaryData` into a buffer of more than one item), a reorder that loops, a body location past
+the figures; each is a FIX (A) guard or a case the game never makes.

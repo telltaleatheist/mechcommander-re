@@ -8,6 +8,10 @@
 
 class FitIniFile;
 class GenericScreen;
+class InventoryList;
+struct LogMechList;
+struct LogVehicleList;
+struct LogWarriorList;
 
 // Stand-ins for functions of other stories; docs/logistics.md, L2.
 // The real calls the hooks below default to. FIX (A): docs/fixes.md (LogGenHooks).
@@ -27,6 +31,20 @@ struct LogisticsFields {
   aObject* splashA = nullptr;        // +0x4c0
   aObject* splashB = nullptr;        // +0x4c8
   int32_t chatColor[8] = {};         // +0x1484
+  LogWarriorList* warriorsA = nullptr;   // +0x1bc
+  LogWarriorList* warriorsB = nullptr;   // +0x1c0
+  LogMechList* mechsA = nullptr;         // +0x1c4
+  LogVehicleList* vehiclesA = nullptr;   // +0x1c8
+  LogMechList* mechsB = nullptr;         // +0x1cc
+  LogVehicleList* vehiclesB = nullptr;   // +0x1d0
+  InventoryList* inventory = nullptr;    // +0x214
+  int32_t idCount = 0;                   // +0x21c
+  const uint32_t* idTable = nullptr;     // +0x220
+  ScrollPane* inventoryScroll = nullptr; // +0x4e8 -> +0x4c8 (the inventory screen's pane: L18)
+  void* mechShapes[24] = {};             // +0x5fc
+  void* vehicleShapes[24] = {};          // +0x65c
+  int32_t itemValue[0x100] = {};         // +0x149c
+  int32_t requiredAssigned = 0;          // +0x18f4
 };
 extern LogisticsFields logFields;
 

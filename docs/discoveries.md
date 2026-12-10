@@ -1808,3 +1808,7 @@ When a mission ends the game writes the next mission's starting force from what 
 
 - On the logistics chat strip (and anywhere the game prints text through `%c`), a centered line that is wider than the
   area is cut where it stops fitting, and the letter it was cut at is printed twice, at the start of the next line.
+
+- Reordering the mechs on the logistics screens can scramble the lists when two mechs that move are next to each other
+  (one deployed beside another, or two that come back together): the second is taken out as if it followed the first.
+- A vehicle's body picture leaks a little memory each time it is drawn for a location the vehicle has no armor for.

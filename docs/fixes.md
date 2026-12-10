@@ -656,6 +656,20 @@ The rebuild's settings file (mcg.cfg in the player's write folder): lines of `na
 | FIX (A) | `src/main.cpp` `GameDetailsText`, `MultiplayBroadcastFrequencies` | `0x0075e130`, `0x007a9e18` | The static string `GetGameDetails` appends and the broadcast frequencies it prints are defined here (the original's static initializer and its array in `.data`). `GetLogFile` returns null, as the original's does: there is no log file to send. |
 | FIX (A) | `src/main.cpp` `FixedLengthString::operator<<(const char*)` | `0x0075d740` | With a size of 0, nothing is written. The original cuts the text to `size - length` (0) and ends the string at `text[length - 1]`: one byte before the buffer (docs/errors.md). |
 
+## Logistics L8 (MC1-234)
+
+| Kind | Where | Original | What differs |
+|---|---|---|---|
+| FIX (A) | `src/logistics/logistics.h` `LogInventoryItem`, `LogInventoryStat`, `CompPurchaseBlock`, `CompInventoryBlock`, `InventoryHooks` | `InventoryList`'s items, statistics and blocks | 64-bit layouts for the original's 0x48-, 0x1c-, 0x594- and 0x508-byte records (heap blocks keep the original sizes). The blocks' `init` routines (`0x724bd0`, `0x6d8920`, L16) are `inventoryHooks`, for the tests; unset, the block is made and left as `lObject::operator new` makes it. |
+| FIX (A) | `src/logistics/logistics.h` `LogMech`, `LogVehicle`, `LogWarrior`, `LogInvBlock`, the lists, `LogisticsHooks` | L6's and L7's lists, L19's `MechRepairBlock::setPilotStats`, `setPilotHealth`, `clearPilot`, `LogMech::calcPilotModifier` | Stand-in nodes with the fields L8 reads, and hooks for the routines of the stories after it. |
+| FIX (A) | `src/logistics/loggen.h` `LogisticsFields` | `*globalLogPtr`'s fields at +0x1bc..+0x1d0, +0x214..+0x220, +0x4e8, +0x5fc, +0x65c, +0x149c, +0x18f4 | The fields L8 reads, until `Logistics` (L13) owns them. |
+| FIX (A) | `src/logistics/logistics.cpp` `InventoryList::getMasterIDFromIndex`, `getMasterID` | `0x6e8290`, `0x6e82c0` | An empty list answers 0xff; the original reads +0 of a null item. |
+| FIX (A) | `src/logistics/logistics.cpp` `InventoryList::removeItem` | `0x6e80a0` | An item with no copies left answers -1; the original reads the end of the list. |
+| FIX (A) | `src/logistics/logistics.cpp` `InventoryList::getBinaryData` | `0x6e8530` | The buffer path stops after the first item that has copies when another follows: the original's `lea edi, [ebp+8]` copies the statistics onto its own stack frame, so the next header is written through a pointer made of the statistic's bytes. Always returns 4, as the original. |
+| FIX (A) | `src/logistics/logistics.cpp` `InventoryList::sortRange`, `sortName` | `0x6e85e0`, `0x6e8a70` | With nothing to sort, a zero-filled array: the original returns the freed second array or an uninitialized pointer. (Never called.) |
+| FIX (A) | `src/logistics/logistics.cpp` `Logistics::reIndexInventory` | `0x6fd200` | An item with no inventory block is passed over; the original reads its index through null. |
+| FIX (A) | `src/logistics/logistics.cpp` `Logistics::drawMechBodyLoc`, `drawVehicleBodyLoc` | `0x6d49e0`, `0x6d8780` | A location past 11 (mech) or 15 (vehicle) draws nothing; the original reads the shape table and the mech's bytes past their ends. The vehicle's picture port is still made first and left, as the original does. |
+
 ## Candidates
 
 Fixes the inventories found, not yet in the code (`docs/platform.md`). Each moves to the table above, with the

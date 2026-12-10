@@ -36,6 +36,7 @@
 #include "gui/scrlpane.h"
 #include "logistics/loggen.h"
 #include "logistics/logdlg.h"
+#include "logistics/logistics.h"
 #include "logistics/lport.h"
 #include "logistics/ticker.h"
 #include "main.h"
@@ -2106,4 +2107,36 @@ TEST(gui_startup_guards) {
   events.screenWindow = savedScreen;
   useSound = savedUse;
   soundSystem = savedSound;
+}
+
+// The logistics lists' and drawing's overruns the original has (docs/fixes.md: InventoryList, Logistics::drawMechBodyLoc):
+// an empty inventory asked for a position, a body location past the mech's or the vehicle's (nothing drawn, the vehicle's
+// picture port left as the original leaves it), a location whose figure has no armor (nothing drawn).
+TEST(gui_logistics_l8_guards) {
+  Gui g;
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x100000, "LogisticsHeap") == 0);
+  const uint32_t left = logisticsHeap->totalCoreLeft();
+  InventoryList list;
+  EXPECT(list.getMasterIDFromIndex(-1) == 0xff);
+  EXPECT(list.getMasterIDFromIndex(0) == 0xff);
+  EXPECT(list.getMasterID(0) == 0xff);
+
+  lPort* port = new lPort;
+  EXPECT(port->init(8, 8, 1) == 0);
+  std::memset(port->frame()->window->buffer, 0x5a, 64);
+  auto* mech = new LogMech{};
+  auto* vehicle = new LogVehicle{};
+  Logistics logistics;
+  for (int32_t location : {-1, 12, 99}) logistics.drawMechBodyLoc(mech, location, port, 0, 0);
+  const uint32_t used = logisticsHeap->totalCoreLeft();
+  for (int32_t location : {-1, 16, 99}) logistics.drawVehicleBodyLoc(vehicle, location, port, 0, 0);
+  logistics.drawVehicleBodyLoc(vehicle, 3, port, 0, 0);  // no armor: the picture port made first, left
+  EXPECT(logisticsHeap->totalCoreLeft() < used);
+  for (int32_t k = 0; k < 64; ++k) EXPECT(port->frame()->window->buffer[k] == 0x5a);
+  delete mech;
+  delete vehicle;
+  port->destroy();
+  delete port;
+  (void)left;
 }
