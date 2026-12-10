@@ -1279,6 +1279,7 @@ PROBE void probe_write_tga(int32_t which, const char* name, const uint8_t* image
 PROBE void probe_table_register(const void* base, uint32_t size) { sprites::registerTable(base, size); }
 PROBE void probe_table_forget(const void* base) { sprites::forgetTable(base); }
 PROBE uint32_t probe_tables_stale() { return sprites::staleTables(); }
+PROBE uint32_t probe_tables_count() { return uint32_t(sprites::registeredTables()); }
 PROBE void probe_tables_assert(int32_t on) { sprites::assertOnStaleTables(on != 0); }
 
 // ---- The draw list (docs/drawlist.md): the pool, one list, its elements made from the test's arguments, and the

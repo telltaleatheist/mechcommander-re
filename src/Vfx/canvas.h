@@ -39,6 +39,7 @@ void registerTable(const void* base, size_t size);
 void forgetTable(const void* base);
 void forgetTablesIn(const void* base, size_t size);
 uint32_t staleTables();
+size_t registeredTables();
 bool assertOnStaleTables(bool on);
 
 struct TPtr {

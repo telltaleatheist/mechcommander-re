@@ -72,6 +72,8 @@ void forgetTablesIn(const void* base, size_t size) {
 }
 
 uint32_t staleTables() { return stale; }
+
+size_t registeredTables() { return ranges.size(); }
 bool assertOnStaleTables(bool on) {
   const bool was = assertStale;
   assertStale = on;

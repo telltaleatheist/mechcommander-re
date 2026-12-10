@@ -39,7 +39,7 @@ SIGNATURES = {
     'probe_ms_clear_log': ([], None), 'probe_ms_callbacks': ([PI32], I32), 'probe_ms_call': ([I32, ctypes.c_char_p, I32], I32),
     'probe_ms_set': ([I32, I32], None), 'probe_ms_make_logistics': ([], None),
     'probe_mrun_gui': ([ctypes.c_char_p, ctypes.c_char_p], I32), 'probe_mrun_start': ([ctypes.c_char_p], I32),
-    'probe_mrun_timer10': ([], I32), 'probe_mrun_net': ([I32, I32], None),
+    'probe_tables_count': ([], ctypes.c_uint32), 'probe_mrun_text_window': ([I32], None), 'probe_mrun_timer10': ([], I32), 'probe_mrun_net': ([I32, I32], None),
     'probe_mrun_scenario': ([ctypes.c_char_p], I32), 'probe_mrun_state': ([PI32], I32),
     'probe_mrun_paused': ([I32], None), 'probe_mrun_noise': ([I32], None), 'probe_ot_fastfile_slot': ([], None),
     'probe_fastfile_init': ([ctypes.c_char_p], I32), 'probe_res_artpath': ([ctypes.c_char_p], None), 'probe_ar_fatal_report': ([I32, ctypes.c_char_p, I32], I32),
@@ -84,11 +84,13 @@ class MissionRun(tf.Finish):
             r = p.probe_mrun_gui(str(art).encode(), str(self.folder).encode())
             if r != 0:
                 raise Fail(f'the screen and its windows: {r}')
+            p.probe_mrun_text_window(1)
             p.probe_ot_fastfile_slot()  # ART.FST, the results screen's pictures (the game opens every .fst)
             if p.probe_fastfile_init(str(archives()['ART.FST']).encode()) != 1:
                 raise Fail('ART.FST')
             p.probe_res_artpath(b'data\\art\\')
             (self.folder / 'data' / 'missions' / 'bridge.fit').write_bytes(self.last_files['data/missions/mis0101.fit'])
+            self.tables_at_start = p.probe_tables_count()
             for case in CASES:
                 self.mr_one(*case)
         finally:
@@ -182,6 +184,8 @@ class MissionRun(tf.Finish):
         if p.probe_mrun_timer10() != 1:
             raise Fail(f'{what}: no results screen')
         self.check_reports(f'{what}: the end')
+        self.mr_expect('the shape tables registered after EndScenario (a freed block still registered: MC1-221)',
+                       p.probe_tables_count(), self.tables_at_start)
         log, text = self.mr_taken()
         m, st = self.mr_words()
         won, lost = result > 3, result < 3

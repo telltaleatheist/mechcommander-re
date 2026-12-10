@@ -1,4 +1,5 @@
 #include "sprite/sprtmgr.h"
+#include "Vfx/canvas.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -252,6 +253,9 @@ void SpriteManager::destroy() {
   shapeFiles90.words = nullptr;
   shapeFiles90.forget();
   shapeFiles.forget();
+  // FIX (A): docs/fixes.md (SpriteManager::destroy): the shape tables the shapes registered in the heaps go with them.
+  if (dataHeap->heap != nullptr) sprites::forgetTablesIn(dataHeap->heap, dataHeap->totalSize);
+  if (shapeHeap->heap != nullptr) sprites::forgetTablesIn(shapeHeap->heap, shapeHeap->totalSize);
   delete dataHeap;
   dataHeap = nullptr;
   shapeBlocks.clear();
