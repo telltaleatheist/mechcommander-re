@@ -98,14 +98,13 @@ class Lab(tp.Panes):
         self.log = []
         for addr, kind, pop in ((PILOT_STATS, 1, 4), (PILOT_HEALTH, 2, 4), (CLEAR_PILOT, 3, 0)):
             o.stub_function(addr, (lambda k: lambda o_: self.log.extend([k, self.repair_number(o_.uc.reg_read(UC_X86_REG_ECX))]))(kind), pop)
-        o.stub_function(PILOT_MODIFIER, lambda o_: self.log.extend([4, self.mech_number(o_.uc.reg_read(UC_X86_REG_ECX))]), 0)
         self.seen.update(listcalls=0, skipped=0, draws=0, pixels=0, ports=0)
         self.shape_rounds = 0
 
     # --- the world ---
     def make_world(self, r):
         nm, nv, nw = r.randrange(0, 7), r.randrange(0, 7), r.randrange(0, 7)
-        mechs = [dict(id=r.randrange(0, 50), type=r.randrange(0, 3), field30=r.randrange(0, 2), deployed=r.choice([0, 0, 1]),
+        mechs = [dict(id=r.randrange(0, 100), type=r.randrange(0, 3), field30=r.randrange(0, 2), deployed=r.choice([0, 0, 1]),
                       field78=r.choice([0, 1]), required=r.choice([0, 0, 0, 1]), pilot=r.randrange(-1, max(nw, 1)),
                       sortKey=r.randrange(0, 8), list=r.randrange(0, 2), index=r.randrange(0, 9),
                       part=[r.choice([0, 1, 5, 20, 100, 255, r.randrange(256)]) for _ in range(0x50)]) for _ in range(nm)]
@@ -180,7 +179,7 @@ class Lab(tp.Panes):
             a = o.alloc(0x300)
             o.write(a, bytes(0x300))
             repair = o.alloc(16)
-            o.write(a + 8, struct.pack('<i', m['id']))
+            o.write(a + 0x24, struct.pack('<f', float(m['id'])))
             for off, key in ((0x1c, 'type'), (0x30, 'field30'), (0x74, 'deployed'), (0x78, 'field78'), (0x7c, 'required'),
                              (0xb4, 'pilot'), (0xc4, 'sortKey')):
                 o.u32(a + off, u(m[key]))
@@ -240,7 +239,7 @@ class Lab(tp.Panes):
                 v.append(-1)
         blocks = lambda a, off: s32(r32(r32(a + off) + 0x4c0))  # noqa: E731
         for a in self.mech_at:
-            v += [s32(r32(a + 0xb4)), blocks(a, 0x248)]
+            v += [s32(r32(a + 0xb4)), blocks(a, 0x248), s32(r32(a + 0x23c))]
         for a in self.vehicle_at:
             v.append(blocks(a, 0xc4))
         for a in self.warrior_at:

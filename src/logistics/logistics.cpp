@@ -637,8 +637,11 @@ void logisticsCallback() {}
 int32_t CompareLogMechIDs(const void* a, const void* b) {
   const LogMech* x = *static_cast<LogMech* const*>(a);
   const LogMech* y = *static_cast<LogMech* const*>(b);
-  if (x->id < y->id) return -1;
-  return y->id < x->id;
+  int32_t xId, yId;
+  std::memcpy(&xId, x->fileName + 4, 4);
+  std::memcpy(&yId, y->fileName + 4, 4);
+  if (xId < yId) return -1;
+  return yId < xId;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006e7950 ?CompareLogVehicleIDs@@YAHPBX0@Z (CompareLogVehicleIDs)
@@ -662,10 +665,10 @@ void DropSlot::operator delete(void* p) { logisticsHeap->free(p); }
 // MCX.EXE 2.99.7.2601 @ 0x006fae20 ?setPilot@Logistics@@QAEXJJ@Z
 void Logistics::setPilot(int32_t mechIndex, int32_t pilotIndex) {
   LogMechList* list = logFields.mechsB;
-  const int32_t mechs = logisticsHooks.mechCount(list);
+  const int32_t mechs = list->getMechCount();
   if (mechIndex >= mechs) return;
   LogMech* mech = nullptr;
-  logisticsHooks.mechInfo(list, mechIndex, &mech);
+  list->getMechInfo(mechIndex, &mech);
   LogWarrior* warrior = nullptr;
   if (pilotIndex >= 0) {
     logisticsHooks.warriorInfo(logFields.warriorsB, pilotIndex, &warrior);
@@ -673,14 +676,14 @@ void Logistics::setPilot(int32_t mechIndex, int32_t pilotIndex) {
     mech->pilot = pilotIndex;
     logisticsHooks.setPilotStats(mech->repairBlock, nullptr);
     logisticsHooks.setPilotHealth(mech->repairBlock, nullptr);
-    logisticsHooks.calcPilotModifier(mech);
+    mech->calcPilotModifier();
     return;
   }
   logisticsHooks.warriorInfo(logFields.warriorsB, mech->pilot, &warrior);
   warrior->block->mech = nullptr;
   logisticsHooks.clearPilot(mech->repairBlock);
   mech->pilot = pilotIndex;
-  logisticsHooks.calcPilotModifier(mech);
+  mech->calcPilotModifier();
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006faf10 ?reorderMechs@Logistics@@QAEXXZ
@@ -693,7 +696,7 @@ void Logistics::reorderMechs() {
   while (current = next, before = previous, current != nullptr) {
     next = current->next;
     previous = current;
-    if (current->deployed != 0) {
+    if (current->assigned != 0) {
       if (before == nullptr)
         a->head = next;
       else
@@ -715,7 +718,7 @@ void Logistics::reorderMechs() {
     next = current->next;
     last = current;
     LogMech* at = walk;
-    if (current->deployed == 0) {
+    if (current->assigned == 0) {
       while (walk = at, walk != nullptr && walk->sortKey < current->sortKey) {
         tail = walk;
         at = walk->next;
@@ -941,14 +944,14 @@ int32_t Logistics::requiredAssigned() {
     if (m->required == 0) continue;
     bool found = false;
     for (LogMech* n = logFields.mechsB->head; n != nullptr; n = n->next)
-      if (m->field30 == n->field30 && n->field78 != 0) {
+      if (m->chassis == n->chassis && n->deployed != 0) {
         found = true;
         break;
       }
     if (!found) result = 0;
   }
   for (LogMech* n = logFields.mechsB->head; n != nullptr; n = n->next)
-    if (n->required != 0 && n->field78 == 0) result = 0;
+    if (n->required != 0 && n->deployed == 0) result = 0;
   if (result == 0) return 0;
   for (LogVehicle* v = logFields.vehiclesA->head; v != nullptr; v = v->next) {
     if (v->required == 0) continue;
@@ -1112,7 +1115,7 @@ void Logistics::drawMechBodyLoc(LogMech* mech, int32_t location, lPort* port, in
     if (other < percent) percent = other;
   }
   const int32_t fade = fadeOf(percent, percent == 0 && part[0x101 + 2 * location] == 0);
-  drawBodyLoc(new lPort, logFields.mechShapes[mech->type], location, port, x, y, fade);
+  drawBodyLoc(new lPort, logFields.mechShapes[mech->nameIndex], location, port, x, y, fade);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006d8780 ?drawVehicleBodyLoc@Logistics@@QAEXPAVLogVehicle@@JPAVlPort@@JJ@Z

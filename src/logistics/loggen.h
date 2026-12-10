@@ -9,7 +9,7 @@
 class FitIniFile;
 class GenericScreen;
 class InventoryList;
-struct LogMechList;
+class LogMechList;
 struct LogVehicleList;
 struct LogWarriorList;
 

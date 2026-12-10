@@ -1812,3 +1812,5 @@ When a mission ends the game writes the next mission's starting force from what 
 - Reordering the mechs on the logistics screens can scramble the lists when two mechs that move are next to each other
   (one deployed beside another, or two that come back together): the second is taken out as if it followed the first.
 - A vehicle's body picture leaks a little memory each time it is drawn for a location the vehicle has no armor for.
+
+- On the mech lab, when an item of the kind that goes in the legs is added to a mech, it fills every free space of the leg it picks, not one.

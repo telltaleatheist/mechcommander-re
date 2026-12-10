@@ -1,0 +1,539 @@
+"""The player's mechs (logmech.cpp, docs/logistics.md, L6: LogMech and LogMechList) against the original x86, on
+test_logistics_panes.py's logistics heap.
+
+    .venv/bin/python tests/differential/test_logistics_mechs.py [rounds] [seed]
+
+Each of `rounds` (default 20) rounds writes a table of 160 components (forms, costs, tonnages, battle values, damage and
+recycle times), a few warriors, a packet file of internal structures, a description file and a dozen mech profiles
+(.fit: every key addMech reads, a few optional ones dropped, a random 0 to 12 items of each kind and the components'
+hits), makes a few lists on the logistics heap and calls addMech (by profile name, sorted or not, with the blocks
+off), removeMech (by index and by mech), extractMech and addMech(mech), getMechIndex, getMechCount,
+getMechPilotIndex, getMechInfo, saveMechText (its writer a logged stand-in), calcPilotModifier, calcMechCost
+(both ways), calcBR, getLargeWeaponCount, getSmallWeaponCount, placeItem, loadDescription, calcStatus (the armor,
+the pilot, the warrior and the weapons' hits changed between calls), then destroy and delete. After each call: its
+result, every mech's fields (texts, numbers, the armor, structure and critical slots, the inventory list with its
+copies) and every 4 calls the logistics heap.
+
+What the port stands in for (docs/fixes.md): the blocks addMech makes with `blocks` set (MechRepairBlock::init,
+MechInventoryBlock::init, BriefingBox::init) and deleteMech takes away are not run on either side (blocks 0: the
+pointers are 0); cLoadString's text is the exe's on both; MissionLogisticsBridge::logisticsMechProfileWriter is a
+logged stand-in. After each addMech the original's 0x60 bytes past the fifth location's critical slots (the fill covers
+0xc0 bytes of the 0x120) are set to 0xff (empty) and the condition (+0x240, which only calcStatus sets) to 0, where the port does both itself
+(FIX (A)).
+"""
+import ctypes
+import os
+import random
+import struct
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import test_widgets as tw  # noqa: E402
+import test_logistics_panes as tp  # noqa: E402
+import test_logistics_inventory as ti  # noqa: E402
+from heaps import s32  # noqa: E402
+from original import finish  # noqa: E402
+from test_widgets import Fail, u  # noqa: E402
+
+I32, P, S = ctypes.c_int32, ctypes.c_void_p, ctypes.c_char_p
+GLOBAL_LOG, OBJECT_PATH, OBJECT_PAK, PROFILE_PATH = 0x00808634, 0x007942ec, 0x007a54fc, 0x007aae88
+CLOADSTRING, WRITER = 0x0075aa30, 0x00713ca0
+LIST_NEW, LIST_CTOR, LIST_DELETE, LIST_DESTROY = 0x006eae40, 0x006eae30, 0x006eae60, 0x006eae80
+MECH_INDEX, ADD_NAME, ADD_MECH, EXTRACT = 0x006eaeb0, 0x006eb6c0, 0x006ed460, 0x006ed4c0
+REMOVE_INDEX, REMOVE_MECH, COUNT, PILOT_INDEX, INFO, SAVE_TEXT = 0x006ed530, 0x006ed570, 0x006ed900, 0x006ed950, 0x006ed990, 0x006eda80
+PILOT_MOD, COST, CALC_BR, PLACE, LARGE, SMALL, LOAD_DESC, STATUS = (0x006eaee0, 0x006eafe0, 0x006eb140, 0x006eb1a0,
+                                                                    0x006eb610, 0x006eb650, 0x006ed790, 0x0071aa20)
+HIT = 0x006e8450
+LOCATIONS = ('Head', 'CenterTorso', 'LeftTorso', 'RightTorso', 'LeftArm', 'RightArm', 'LeftLeg', 'RightLeg')
+PLATES = LOCATIONS + ('RearCenterTorso', 'RearLeftTorso', 'RearRightTorso')
+SPACES = (6, 12, 12, 12, 12, 12, 6, 6)
+N = 160
+FORMS = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 0xb, 0xc, 0xd, 0xe, 0x10, 0x11, 0x12]
+SIGNATURES = {
+    'probe_mech_setup': ([I32, ctypes.POINTER(I32), ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float),
+                          ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float), S, I32, ctypes.POINTER(I32),
+                          ctypes.POINTER(I32), ctypes.POINTER(ctypes.c_float)], None),
+    'probe_mech_new_list': ([], I32), 'probe_mech_dump': ([I32, ctypes.POINTER(I32), I32], I32),
+    'probe_mech_op': ([I32] * 6 + [S], I32),
+}
+
+
+def f32(x):
+    return struct.unpack('<f', struct.pack('<f', x))[0]
+
+
+class Mechs(ti.Inventory):
+    def __init__(self):
+        super().__init__()
+        o, p = self.o, self.probe
+        for name, (args, res) in SIGNATURES.items():
+            fn = getattr(p, name)
+            fn.argtypes, fn.restype = args, res
+        for name, sig in (('probe_pak_new', ([], P)), ('probe_pak_create', ([P, S], I32)), ('probe_pak_close', ([P], None)),
+                          ('probe_pak_delete', ([P], None)), ('probe_pak_reserve', ([P, I32, I32], None)),
+                          ('probe_pak_write', ([P, I32, S, I32, I32], I32)),
+                          ('probe_load_strings', ([S], I32)), ('probe_cloadstring', ([ctypes.c_uint32, P, I32], I32))):
+            getattr(p, name).argtypes, getattr(p, name).restype = sig
+        exe = next(f for f in (tw.ROOT / 'game' / 'install').iterdir() if f.name.upper() == 'MCX.EXE')
+        if not p.probe_load_strings(str(exe).encode()):
+            raise SystemExit('FAIL: the port could not read the exe\'s strings')
+
+        def load_string(o_):
+            sid, buf, size = o_.arg(1), o_.arg(2), s32(o_.arg(3))
+            out = ctypes.create_string_buffer(max(size, 1))
+            n = p.probe_cloadstring(sid, out, size)
+            if size > 0:
+                o_.write(buf, out.raw[:size])
+            return n
+        o.stub_function(CLOADSTRING, load_string, 0)
+
+        def writer(o_):
+            self.log += [s32(o_.r32(o_.arg(1) + 0xc4)), s32(o_.arg(2))]
+            return 7
+        o.stub_function(WRITER, writer, 0xc)
+        self.log = []
+        self.limbo = 0
+        self.mlists = []
+        self.phandles = []
+        self.seen.update(adds=0, removes=0, moves=0, queries=0, costs=0, places=0, statuses=0, descriptions=0, saves=0)
+
+    # --- the world ---
+    def make_world(self, r):
+        o, p = self.o, self.probe
+        masters = []
+        for i in range(N):
+            masters += [i + 100, r.choice(FORMS + [7, 8, 9, 10, 2, 7, 8, 9]), r.choice([2, 7, 8, 9, 0, 3]), 0]
+        self.masters = masters
+        self.forms = masters[1::4]
+        ranges = [r.choice([1.0, 2.5, 3.0, 10.0, 120.0, 0.5]) for _ in range(N)]
+        names = bytearray()
+        for i in range(N):
+            names += ''.join(r.choice(ti.NAME_LETTERS) for _ in range(r.randrange(1, 31))).encode().ljust(30, b'\0')[:30]
+        rp = [r.choice([0, 5, 20, 100, 340]) for _ in range(N)]
+        ton = [f32(r.choice([0.5, 1.0, 2.0, 3.5, 7.25])) for _ in range(N)]
+        cv = [f32(r.choice([0.0, 2.5, 10.0, 33.3, 120.0])) for _ in range(N)]
+        dmg = [f32(r.choice([2.0, 5.0, 7.0, 25.0])) for _ in range(N)]
+        rec = [f32(r.choice([1.0, 3.0, 4.5, 8.0])) for _ in range(N)]
+        table = o.alloc(0x84 * 256)
+        o.write(table, bytes(0x84 * 256))
+        for i in range(N):
+            e = table + 0x84 * i
+            o.u32(e, masters[i * 4])
+            o.u32(e + 4, rp[i])
+            o.u32(e + 8, masters[i * 4 + 1])
+            o.write(e + 0xc, bytes(names[i * 30:(i + 1) * 30]))
+            o.write(e + 0x3c, struct.pack('<f', ton[i]))
+            o.write(e + 0x50, struct.pack('<f', cv[i]))
+            o.write(e + 0x58, struct.pack('<f', dmg[i]))
+            o.write(e + 0x5c, struct.pack('<f', rec[i]))
+            o.write(e + 0x74, struct.pack('<f', ranges[i]))
+            o.write(e + 0x7a, struct.pack('<h', masters[i * 4 + 2]))
+        o.u32(ti.MASTER_LIST, table)
+        o.u32(ti.NUM_MASTER, N)
+        lg = self.logistics
+        values = [r.randrange(0, 40) for _ in range(0x100)]
+        o.u32(lg + 0x21c, 0)
+        o.u32(lg + 0x220, o.alloc(16))
+        for k, v in enumerate(values):
+            o.u32(lg + 0x149c + 4 * k, v)
+        self.dir = Path(self.art_dir.name)
+        os.chdir(self.dir)
+        lines = ['FITini']
+        for i in range(N):
+            if r.random() < 0.6:
+                lines += ['', f'[Desc{i}]', 'st DescString="%s"' % ''.join(r.choice('abc xyz') for _ in range(r.randrange(0, 40)))]
+        (self.dir / 'desc.fit').write_bytes(('\r\n'.join(lines + ['FITend']) + '\r\n').encode())
+        o.write(OBJECT_PATH, b'\0')
+        o.write(ti.OBJECT_DESC, b'desc.fit\0')
+        o.write(OBJECT_PAK, b'obj.pak\0')
+        o.write(PROFILE_PATH, b'\0')
+        # The warriors: next at +0xc, rank +0x34, the skill +0x4f, the value +0x70.
+        self.nw = r.randrange(1, 6)
+        ranks = [r.randrange(-1, 5) for _ in range(self.nw)]
+        skills = [r.randrange(-30, 100) for _ in range(self.nw)]
+        wvals = [f32(r.choice([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 7.9, 0.5, 2.5])) for _ in range(self.nw)]
+        nodes = [o.alloc(0x130) for _ in range(self.nw)]
+        for k, a in enumerate(nodes):
+            o.write(a, bytes(0x130))
+            o.u32(a + 0xc, nodes[k + 1] if k + 1 < self.nw else 0)
+            o.u32(a + 0x34, ranks[k] & 0xffffffff)
+            o.write(a + 0x4f, struct.pack('<b', skills[k]))
+            o.write(a + 0x70, struct.pack('<f', wvals[k]))
+        wl = o.alloc(16)
+        o.u32(wl, nodes[0])
+        o.u32(wl + 4, self.nw)
+        o.u32(lg + 0x1c0, wl)
+        self.warriors = nodes
+        # The packet file of internal structures (written by the port's PacketFile, the same files for both).
+        pak = p.probe_pak_new()
+        p.probe_pak_create(pak, b'obj.pak')
+        p.probe_pak_reserve(pak, 6, 0)
+        for c in range(6):
+            text = 'FITini\r\n[InternalStructure]\r\n' + ''.join(f'uc {n} = {r.choice([0, 3, 8, 12, 20, 30])}\r\n'
+                                                                  for n in LOCATIONS) + 'FITend\r\n'
+            p.probe_pak_write(pak, c, text.encode(), len(text), 0)
+        p.probe_pak_close(pak)
+        p.probe_pak_delete(pak)
+        ints = (I32 * len(masters))(*masters)
+        p.probe_inv_setup(N, ints, (ctypes.c_float * N)(*ranges), bytes(names), 0, (ctypes.c_uint32 * 1)(0),
+                          (I32 * 0x100)(*values), b'', b'desc.fit')
+        p.probe_mech_setup(N, (I32 * N)(*rp), (ctypes.c_float * N)(*ton), (ctypes.c_float * N)(*cv),
+                           (ctypes.c_float * N)(*dmg), (ctypes.c_float * N)(*rec), b'obj.pak', self.nw,
+                           (I32 * self.nw)(*ranks), (I32 * self.nw)(*skills), (ctypes.c_float * self.nw)(*wvals))
+        self.log.clear()
+
+    def make_profiles(self, r, count):
+        names = []
+        for k in range(count):
+            n_other, n_weapons, n_ammo = r.choice((0, 1, 3, 8)), r.choice((0, 1, 2, 4, 6)), r.choice((0, 0, 1, 2, 4))
+            weapons = [i for i in range(N) if self.forms[i] in (6, 7, 8, 9)]
+            ammo = [i for i in range(N) if self.forms[i] == 10]
+            lines = ['[Header]', 'st FileType = "MechProfile"', '[General]', 'st Name = "%s"' % r.choice(('COM-A', 'A long mech', 'x')),
+                     f'f CurTonnage = {f32(r.choice((20.0, 35.0, 39.0, 40.0, 55.0, 60.0, 75.0, 80.0, 100.0)))!r}',
+                     f'c Status = {r.choice((0, 1, 2, 3))}']
+            if r.random() < 0.7:
+                lines.append(f'l ResourcePoints = {r.choice((0, 50, 1000, 3200))}')
+            lines += [f'l NameIndex = {r.randrange(0, 24)}', f'l NameVariant = {r.choice((0, 1, 2))}']
+            if r.random() < 0.8:
+                lines.append(f'l DescIndex = {r.choice((0, 5, 40, 100, 159, -1))}')
+            lines += ['st icon = "%s"' % r.choice(('na.gif', 'mech1.tga', 'x' * 18)), f'ul Chassis = {r.randrange(0, 6)}']
+            if r.random() < 0.8:
+                lines.append(f'l ChassisBR = {r.choice((0, 25, 100, 900, -5))}')
+            for key in ('Assigned', 'Deployed', 'Required', 'NotMineYet'):
+                if r.random() < 0.5:
+                    lines.append(f'b {key} = {r.choice(("TRUE", "FALSE", "1", "0"))}')
+            if r.random() < 0.7:
+                lines.append(f'l Pilot = {r.choice((-1, 0, 1, 2, 7))}')
+            lines += ['st MechType = "m"', '[Engine]', f'f Tonnage = {f32(r.uniform(0, 20))!r}',
+                      f'ul Rating = {r.choice((0, 150, 300))}', f'uc MaxRunSpeed = {r.choice((0, 3, 17, 54, 200))}',
+                      '[Armor]', f'uc Type = {r.choice((0, 1, 3))}',
+                      f'f Tonnage = {f32(r.choice((0.0, 1.5, 2.0, 5.0, 7.0, 9.0, 12.0, 14.0, 17.0, 18.0)))!r}']
+            lines.append('[MaxArmorPoints]')
+            if r.random() < 0.7:
+                lines.append(f'l SellValue = {r.choice((0, 25, 90))}')
+            lines += [f'uc {p_} = {r.choice((0, 5, 13, 30, 255))}' for p_ in PLATES]
+            lines.append('[CurArmorPoints]')
+            lines += [f'uc {p_} = {r.choice((0, 5, 13, 30, 255))}' for p_ in PLATES]
+            lines += ['[InventoryInfo]', f'uc NumOther = {n_other}', f'uc NumWeapons = {n_weapons}', f'uc NumAmmo = {n_ammo}']
+            count_items = n_other + n_weapons + n_ammo
+            slots = [(i, j) for i in range(8) for j in range(SPACES[i])]
+            r.shuffle(slots)
+            placed = {}
+            for item in range(count_items):
+                if r.random() < 0.9 and slots:
+                    placed[slots.pop()] = item
+                if r.random() < 0.1 and slots:
+                    placed[slots.pop()] = item
+            for i, block in enumerate(LOCATIONS):
+                lines += [f'[{block}]', f'uc CASE = {r.choice((0, 1, 1, 2))}',
+                          f'uc CurInternalStructure = {r.choice((0, 1, 3, 8, 20))}', f'uc HotSpotNumber = {r.choice((0, 1, 5, 9))}']
+                for j in range(SPACES[i]):
+                    lines.append(f'uc[2] Component:{j} = {placed.get((i, j), 255)},{r.choice((0, 0, 0, 1, 2))}')
+            for i in range(n_other):
+                lines += [f'[Item:{i}]', f'uc MasterID = {r.randrange(N)}']
+            for i in range(n_other, n_other + n_weapons):
+                lines += [f'[Item:{i}]', f'uc MasterID = {r.choice(weapons)}', f'uc FacesForward = {r.choice((0, 1))}']
+            for i in range(n_other + n_weapons, count_items):
+                lines += [f'[Item:{i}]', f'uc MasterID = {r.choice(ammo or [0])}',
+                          r.choice(('l Amount = -1', 'l Amount = 12', 'uc Amount = 7', 'l Amount = 0'))]
+            name = f'm{k}'
+            (self.dir / f'{name}.fit').write_bytes(('FITini\r\n' + '\r\n'.join(lines) + '\r\nFITend\r\n').encode())
+            names.append(name)
+        return names
+
+    # --- the lists ---
+    def mech_at(self, h, index):
+        a = self.o.r32(self.mlists[h])
+        while a and index > 0:
+            a = self.o.r32(a + 0x254)
+            index -= 1
+        return a
+
+    def mech_index(self, h, addr):
+        a, k = self.o.r32(self.mlists[h]), 0
+        while a:
+            if a == addr:
+                return k
+            a, k = self.o.r32(a + 0x254), k + 1
+        return -1
+
+    def orig_mech(self, m):
+        o, r32 = self.o, self.o.r32
+
+        def f(off):
+            return s32(r32(m + off))
+
+        def b(off):
+            return o.read(m + off, 1)[0]
+        v = [f(0)] + [b(0x04 + i) for i in range(9)]
+        for off in (0x10, 0x14, 0x18, 0x28, 0x44, 0x9c, 0xa0, 0xa4):
+            ptr = r32(m + off)
+            v += [-7] if ptr == 0 else self.text_at(ptr, 0x400) + [-1]
+        def g(off):
+            bits = r32(m + off)
+            # (a NaN's sign: the x87 makes a negative one, the port's machine a positive one)
+            return 0x7fc00000 if (bits & 0x7f800000) == 0x7f800000 and bits & 0x7fffff else s32(bits)
+        for off in (0x1c, 0x20, 0x24, 0x30, 0x34, 0x38, 0x40, 0x48, 0x4c, 0x54, 0x6c, 0x74, 0x78, 0x7c, 0x80, 0x84, 0xa8, 0xac,
+                    0xb0, 0xb4, 0xb8, 0xbc, 0xc0, 0xc4, 0x238, 0x23c, 0x240):
+            v.append(g(off) if off in (0x24, 0x48, 0x54, 0xa8, 0xac, 0xb0, 0x240) else f(off))
+        for off in (0x2c, 0x50, 0x58, 0x59, 0x5a, 0x68):
+            v.append(o.read(m + off, 1)[0] if off != 0x2c else b(off))
+        v += [b(0xc8 + i) for i in range(0x170) if 0xc8 + i != 0xdf]
+        for off in (0x8c, 0x90, 0x244, 0x248, 0x24c, 0x250):
+            v.append(int(r32(m + off) != 0))
+        if r32(m + 0x8c):
+            v += self.orig_dump(r32(m + 0x8c))
+        return v
+
+    def orig_dump_mechs(self, h):
+        lst = self.mlists[h]
+        v = [s32(self.o.r32(lst + 4))]
+        a = self.o.r32(lst)
+        while a:
+            v += self.orig_mech(a)
+            a = self.o.r32(a + 0x254)
+        return v + [-99] + list(self.log)
+
+    def check_mechs(self, h, what, heap=False):
+        want = self.orig_dump_mechs(h)
+        out = (I32 * 400000)()
+        n = self.probe.probe_mech_dump(self.phandles[h], out, 400000)
+        if n < 0:
+            self.fail(f'the port\'s dump is {-n} numbers')
+        got = list(out[:n])
+        if want != got:
+            k = next((i for i in range(min(len(want), len(got))) if want[i] != got[i]), min(len(want), len(got)))
+            if os.environ.get('MECH_DEBUG'):
+                print('original', want[:k + 40], '\nport', got[:k + 40])
+            self.fail(f'{what}: the mechs differ at number {k}: original {want[max(0, k - 6):k + 6]}, port {got[max(0, k - 6):k + 6]}')
+        self.seen['dumps'] += 1
+        if heap:
+            self.compare_heap(self.lheap, 'logisticsHeap', what)
+            self.seen['heaps'] += 1
+
+    def new_mech_list(self):
+        o = self.o
+        lst = o.call(LIST_NEW, stack_args=(8,))
+        o.call(LIST_CTOR, ecx=lst)
+        self.mlists.append(lst)
+        self.phandles.append(self.probe.probe_mech_new_list())
+        return len(self.mlists) - 1
+
+    def run_mech_op(self, h, op, a=0, b=0, c=0, d=0, name=b'', what=''):
+        o = self.o
+        lst = self.mlists[h]
+        mech = self.mech_at(h, a) if op >= 10 and op not in (20, 22, 23, 24) else 0
+        want = None
+        if op == 0:
+            text = o.alloc(16)
+            o.write(text, name + b'\0')
+            m = o.call(ADD_NAME, ecx=lst, stack_args=(text, u(a), u(b), 0))
+            o.write(m + 0x1d0, b'\xff' * 0x60)
+            o.u32(m + 0x240, 0)
+            want = int(m != 0)
+        elif op == 1:
+            want = s32(o.call(REMOVE_INDEX, ecx=lst, stack_args=(u(a) & 0xff,)))
+        elif op == 2:
+            m = self.mech_at(h, a)
+            want = s32(o.call(REMOVE_MECH, ecx=lst, stack_args=(m,)))
+        elif op == 3:
+            out = o.alloc(8)
+            want = s32(o.call(EXTRACT, ecx=lst, stack_args=(u(a), out)))
+            if want == 0:
+                self.limbo = o.r32(out)
+        elif op == 4:
+            want = s32(o.call(ADD_MECH, ecx=lst, stack_args=(self.limbo, u(a)))) if self.limbo else -5
+            self.limbo = 0
+        elif op == 5:
+            want = s32(o.call(MECH_INDEX, ecx=lst, stack_args=(self.mech_at(h, a),)))
+        elif op == 6:
+            want = s32(o.call(COUNT, ecx=lst))
+        elif op == 7:
+            want = s32(o.call(PILOT_INDEX, ecx=lst, stack_args=(u(a),)))
+        elif op == 8:
+            out = o.alloc(8)
+            r_ = s32(o.call(INFO, ecx=lst, stack_args=(u(a), out)))
+            want = -1 if r_ != 0 else self.mech_index(h, o.r32(out))
+        elif op == 9:
+            text = o.alloc(16)
+            o.write(text, name + b'\0')
+            want = s32(o.call(SAVE_TEXT, ecx=lst, stack_args=(text, u(a))))
+        elif op == 10:
+            want = s32(o.call(PILOT_MOD, ecx=mech)) if mech else -9
+        elif op == 11:
+            if mech:
+                o.call(COST, ecx=mech, stack_args=(u(b),))
+                want = s32(o.r32(mech + 0x34))
+            else:
+                want = -9
+        elif op == 12:
+            want = s32(o.call(CALC_BR, ecx=mech)) if mech else -9
+        elif op == 13:
+            want = s32(o.call(LARGE, ecx=mech, stack_args=(u(b),))) if mech else -9
+        elif op == 14:
+            want = s32(o.call(SMALL, ecx=mech, stack_args=(u(b),))) if mech else -9
+        elif op == 15:
+            if mech:
+                o.call(PLACE, ecx=mech, stack_args=(u(b), u(c), u(d)))
+                want = 0
+            else:
+                want = -9
+        elif op == 16:
+            if mech:
+                o.call(LOAD_DESC, ecx=mech, stack_args=(u(b),))
+                want = 0
+            else:
+                want = -9
+        elif op == 17:
+            if mech:
+                o.call(STATUS, ecx=mech)
+                want = struct.unpack('<i', struct.pack('<f', float(o.st0())))[0]
+            else:
+                want = -9
+        elif op == 18:
+            if mech:
+                o.u32(mech + 0xb4, u(b))
+                want = 0
+            else:
+                want = -9
+        elif op == 19:
+            if mech:
+                o.u32(mech + 0x84, u(b))
+                o.u32(mech + 0x250, self.warriors[c] if 0 <= c < self.nw else 0)
+                want = 0
+            else:
+                want = -9
+        elif op == 20:
+            m = self.mech_at(h, a)
+            if m:
+                o.write(m + b, bytes([c & 0xff]))
+                want = 0
+            else:
+                want = -9
+        elif op == 21:
+            want = s32(o.call(HIT, ecx=o.r32(mech + 0x8c), stack_args=(u(b) & 0xff, u(c) & 0xff))) if mech else -9
+        elif op == 23:
+            o.call(LIST_DESTROY, ecx=lst)
+            want = 0
+        elif op == 24:
+            o.call(LIST_DELETE, stack_args=(lst,))
+            want = 0
+        elif op == 25:
+            if mech:
+                o.write(mech + 0x24, struct.pack('<f', float(b)))
+                want = 0
+            else:
+                want = -9
+        got = self.probe.probe_mech_op(self.phandles[h], op, a, b, c, d, name)
+        if op == 17 and want != -9:
+            want, got = struct.unpack('<f', struct.pack('<i', want))[0], struct.unpack('<f', struct.pack('<i', got))[0]
+            if not (want == got or (want != want and got != got)):
+                if os.environ.get('MECH_DEBUG'):
+                    m = self.mech_at(h, a)
+                    print('pilot', s32(self.o.r32(m + 0xb4)), 'f84', self.o.r32(m + 0x84), 'w', hex(self.o.r32(m + 0x250)),
+                          'armor', list(self.o.read(m + 0xc8, 0x18)), 'inv', self.orig_dump(self.o.r32(m + 0x8c)))
+                self.fail(f'{what}: the original gave {want}, the port {got}')
+            return
+        if want != got:
+            self.fail(f'{what}: the original gave {want}, the port {got}')
+        return want
+
+
+def run_round(t, r, rnd, calls):
+    t.make_world(r)
+    names = t.make_profiles(r, 12)
+    handles = [t.new_mech_list() for _ in range(r.randrange(1, 3))]
+    n = 0
+    for step in range(r.randrange(60, 140)):
+        h = r.choice(handles)
+        what = f'round {rnd} call {step}'
+        x = r.random()
+        count = s32(t.o.r32(t.mlists[h] + 4))
+        if x < 0.2 or count == 0:
+            if count >= 10:
+                continue
+            t.run_mech_op(h, 0, r.choice((0, 1, 2)), r.choice((0, 1)), name=r.choice(names).encode(), what=f'{what}: addMech')
+            t.seen['adds'] += 1
+        elif x < 0.28:
+            t.run_mech_op(h, r.choice((1, 2)), r.randrange(0, count + 1) if r.random() < 0.2 else r.randrange(0, count),
+                          what=f'{what}: removeMech')
+            t.seen['removes'] += 1
+        elif x < 0.34:
+            if t.limbo:
+                t.run_mech_op(h, 4, r.choice((0, 1)), what=f'{what}: addMech(mech)')
+            else:
+                t.run_mech_op(h, 3, r.randrange(0, count + 1), what=f'{what}: extractMech')
+            t.seen['moves'] += 1
+        elif x < 0.42:
+            t.run_mech_op(h, r.choice((5, 6, 7, 8)), r.randrange(0, count + 1) if r.random() < 0.15 else r.randrange(0, count),
+                          what=f'{what}: query')
+            t.seen['queries'] += 1
+        elif x < 0.47:
+            t.run_mech_op(h, 9, r.randrange(0, count + 1), name=b'save', what=f'{what}: saveMechText')
+            t.seen['saves'] += 1
+        elif x < 0.55:
+            a = r.randrange(0, count)
+            t.run_mech_op(h, r.choice((10, 11, 12)), a, r.choice((0, 1)), what=f'{what}: calc')
+            t.seen['costs'] += 1
+        elif x < 0.7:
+            a = r.randrange(0, count)
+            if r.random() < 0.7:
+                item = r.choice([r.randrange(0, 100), r.randrange(100, N)])
+                t.run_mech_op(h, 15, a, item, r.randrange(0, 12), r.randrange(0, 4), what=f'{what}: placeItem {item}')
+                t.seen['places'] += 1
+            else:
+                t.run_mech_op(h, r.choice((13, 14)), a, r.randrange(0, 8), what=f'{what}: weapon count')
+        elif x < 0.9:
+            a = r.randrange(0, count)
+            y = r.random()
+            if y < 0.3:
+                t.run_mech_op(h, 18, a, r.randrange(-1, t.nw + 2), what=f'{what}: pilot')
+            elif y < 0.4:
+                t.run_mech_op(h, 19, a, r.choice((0, 1)), r.randrange(-1, t.nw + 1), what=f'{what}: warrior')
+            elif y < 0.65:
+                t.run_mech_op(h, 20, a, r.choice((0xc9, 0xca, 0xcb, 0xcc, 0xd1, 0xd2, 0xd3, 0xd4, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde,
+                                                  0xcd, 0xce, 0xcf, 0xd0)), r.choice((0, 1, 5, 20, 50, 255)), what=f'{what}: armor')
+            elif y < 0.8:
+                stats = t.o.read(t.o.r32(t.mech_at(h, a) + 0x8c) + 8, 1)[0]
+                if stats:
+                    t.run_mech_op(h, 21, a, r.randrange(0, stats), r.randrange(1, 4), what=f'{what}: hit')
+            elif y < 0.9:
+                t.run_mech_op(h, 25, a, r.choice((10, 30, 40, 55, 60, 79, 80, 100)), what=f'{what}: tonnage')
+            else:
+                t.run_mech_op(h, 16, a, r.randrange(-1, N), what=f'{what}: loadDescription')
+                t.seen['descriptions'] += 1
+        else:
+            t.run_mech_op(h, 17, r.randrange(0, count), what=f'{what}: calcStatus')
+            t.seen['statuses'] += 1
+        t.check_mechs(h, what, heap=(n % 4 == 0))
+        n += 1
+    for h in handles:
+        t.run_mech_op(h, 23, what=f'round {rnd}: destroy')
+        t.check_mechs(h, f'round {rnd}: destroyed')
+        t.run_mech_op(h, 24, what=f'round {rnd}: delete')
+    t.compare_heap(t.lheap, 'logisticsHeap', f'round {rnd}: the end')
+    t.mlists.clear()
+    t.phandles.clear()
+    return calls + n
+
+
+def main():
+    rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 20
+    r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 235)
+    t = Mechs()
+    calls = 0
+    try:
+        for rnd in range(rounds):
+            calls = run_round(t, r, rnd, calls)
+    except Fail as e:
+        finish(False, f'FAIL: {e}')
+    s = t.seen
+    finish(True, f'OK: the mechs, {calls} calls in {rounds} rounds ({s["adds"]} added, {s["removes"]} removed, {s["moves"]} moved, '
+                 f'{s["queries"]} queries, {s["saves"]} saves, {s["costs"]} calcs, {s["places"]} placeItems, {s["statuses"]} '
+                 f'calcStatus, {s["descriptions"]} descriptions, {s["dumps"]} state compares, {s["heaps"]} heap compares), '
+                 f'against the original')
+
+
+if __name__ == '__main__':
+    main()

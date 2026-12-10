@@ -359,3 +359,43 @@ Tests: `tests/differential/test_logistics_inventory.py` (random lists of compone
 (`tests/test_gui.cpp`, ASan). Left out of the differential tests: the original's crashing calls (an empty list's
 `getFacing`, `hitItem`; `getBinaryData` into a buffer of more than one item), a reorder that loops, a body location past
 the figures; each is a FIX (A) guard or a case the game never makes.
+
+## L6: the player's mechs (MC1-235)
+
+`LogMech` (600 bytes in the original) and `LogMechList` (8 bytes: the head and the count) are in
+`src/logistics/logmech.cpp` and `logistics.h`: 30 functions. A mech is made only from a profile: `addMech(name, ...)` opens
+`<profilePath><name>.fit`; `addMech(PacketFile*, packet)` reads a packet of a campaign file; both go through
+`addMech(FitIniFile*, required, sorted, blocks)` (6.6 KB), which reads the header (`FileType` must be `MechProfile`), the
+`General` block, the `Engine`, `Armor`, `MaxArmorPoints`, `CurArmorPoints` and `InventoryInfo` blocks, one `Item:<n>` block
+for each component, one block for each of the eight locations (`CASE`, `CurInternalStructure`, `HotSpotNumber` and a
+`Component:<n>` pair for each critical space: the copy's order and the damage, which `hitItem` applies), and the chassis'
+`InternalStructure` block from the object packet file (`objectPath` + `objectPakName`, packet = `Chassis`). It then
+makes the sort key (`mechSort[NameIndex] * 3`, plus 1 or 2 for the variant), puts the mech in the list in that order (or at
+the front when the list is empty or unsorted), runs `calcBR` and `calcPilotModifier` and sets four texts from the string
+table (the weight class, the armor class, the structure and the jump jets).
+
+Quirks kept:
+
+- `placeItem` puts a weapon in the location (right arm, left arm, right torso or left torso; large weapons by the large
+  count and small by the small count) with the fewest, and when that location is full writes the next location's first
+  slot (the slot index runs to 12). An item of form 0xb fills every free slot of the leg location it picks instead of
+  one.
+- The critical-slot fill is 0xc0 bytes of 0x120, so the sixth to eighth locations' slots are left as they were
+  (`FIX (A)`: empty).
+- `addMech`'s test of the new `InventoryList` looks at the mech, not the list.
+- `calcStatus` takes the torso's rear armor in place of the front when the rear is lower, multiplies the torso, arms and
+  head, and the pilot's table {1.0, 0.95, 0.85, 0.75, 0.5, 0.3, 0.0, the head's factor} by the pilot's value.
+- `deleteMech` takes the blocks away through their destructors (slot 0, argument 1) and the inventory pane's slot 0x2c.
+
+Never called, ported for preservation: `getMechSize`, `getBinaryData`, `saveMechBinary` and the saved-mechs path of
+`addMech`. `saveMechBinary` passes its buffer
+pointer's own address, a stack smash (`FIX (A)`).
+
+What the port stands in for (`LogMechHooks`, docs/fixes.md): the three blocks a mech makes with `blocks` set and takes away
+(L11, L16, L19), the inventory pane's removal, and L9's profile writer. L8's stand-in `LogMech` and the hooks for
+`mechCount`, `mechInfo` and `calcPilotModifier` are gone.
+
+Tests: `diff_logistics_mechs` (`tests/differential/test_logistics_mechs.py`: mechs made from generated profiles, random
+calls, every field and the inventory compared, the heap compared) and `gui_logistics_l6_guards` (ASan; the guards).
+Not covered by the differential test: the `blocks` path (the hooks), `replaceMech` and the packet-file overload of
+`addMech`, the saved-mechs path, `loadDescription` of a missing file (a `Fatal`).

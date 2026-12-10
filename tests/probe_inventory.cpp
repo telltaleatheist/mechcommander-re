@@ -8,6 +8,7 @@
 #include "Lib/Heap.h"
 #include "Object/cmponent.h"
 #include "Object/objtype.h"
+#include "gui/asystem.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
 
@@ -202,15 +203,6 @@ void freeWorld() {
   lab.warriorList[0] = lab.warriorList[1] = {};
 }
 
-int32_t labMechCount(LogMechList* list) { return list->count; }
-void labMechInfo(LogMechList* list, int32_t index, LogMech** out) {
-  *out = nullptr;
-  if (index < list->count) {
-    LogMech* m = list->head;
-    for (; index > 0; --index) m = m->next;
-    *out = m;
-  }
-}
 void labWarriorInfo(LogWarriorList* list, int32_t index, LogWarrior** out) {
   *out = nullptr;
   if (index < list->count) {
@@ -227,7 +219,6 @@ int32_t repairNumber(void* repair) {
 void labPilotStats(void* repair, lPort*) { lab.log.push_back(1), lab.log.push_back(repairNumber(repair)); }
 void labPilotHealth(void* repair, lPort*) { lab.log.push_back(2), lab.log.push_back(repairNumber(repair)); }
 void labClearPilot(void* repair) { lab.log.push_back(3), lab.log.push_back(repairNumber(repair)); }
-void labCalc(LogMech* mech) { lab.log.push_back(4), lab.log.push_back(mechNumber(mech)); }
 }  // namespace
 
 // The world: nMechs, nVehicles, nWarriors, then each mech (id, type, field30, deployed, field78, required, pilot, sortKey,
@@ -250,7 +241,8 @@ PROBE void probe_lab_world(const int32_t* n, const char* names, int32_t nameByte
     auto* m = new LogMech();
     std::memset(m, 0, sizeof *m);
     const int32_t* v = n + at;
-    m->id = v[0], m->type = v[1], m->field30 = v[2], m->deployed = v[3], m->field78 = v[4], m->required = v[5];
+    m->curTonnage = float(v[0]), m->nameIndex = v[1], m->chassis = uint32_t(v[2]), m->assigned = v[3], m->deployed = v[4],
+    m->required = v[5];
     m->pilot = v[6], m->sortKey = v[7];
     const int32_t list = v[8];
     auto* block = new LogInvBlock();
@@ -316,13 +308,10 @@ PROBE void probe_lab_world(const int32_t* n, const char* names, int32_t nameByte
   logFields.mechsB = &lab.mechList[1];
   logFields.vehiclesA = &lab.vehicleList[0];
   logFields.vehiclesB = &lab.vehicleList[1];
-  logisticsHooks.mechCount = labMechCount;
-  logisticsHooks.mechInfo = labMechInfo;
   logisticsHooks.warriorInfo = labWarriorInfo;
   logisticsHooks.setPilotStats = labPilotStats;
   logisticsHooks.setPilotHealth = labPilotHealth;
   logisticsHooks.clearPilot = labClearPilot;
-  logisticsHooks.calcPilotModifier = labCalc;
 }
 
 // The state: each list's node numbers and counts, each node's changing fields, and the hooks' log.
@@ -347,7 +336,7 @@ PROBE int32_t probe_lab_dump(int32_t* out, int32_t room) {
     for (LogWarrior* w = lab.warriorList[l].head; w != nullptr && v.size() < 4000; w = w->next) v.push_back(warriorNumber(w));
     v.push_back(-1);
   }
-  for (LogMech* m : lab.mechs) v.push_back(m->pilot), v.push_back(m->block->index);
+  for (LogMech* m : lab.mechs) v.push_back(m->pilot), v.push_back(m->block->index), v.push_back(m->pilotModifier);
   for (LogVehicle* m : lab.vehicles) v.push_back(m->block->index);
   for (LogWarrior* w : lab.warriors) {
     v.push_back(w->block->index);
@@ -420,5 +409,161 @@ PROBE int32_t probe_lab_draw(int32_t op, int32_t port, int32_t a, int32_t b, int
     case 3: logistics.drawMechBodyLoc(lab.mechs[size_t(a)], b, target, c, d); return 0;
     case 4: logistics.drawVehicleBodyLoc(lab.vehicles[size_t(a)], b, target, c, d); return 0;
     default: return -99;
+  }
+}
+
+// L6: the player's mechs (tests/differential/test_logistics_mechs.py, MC1-235).
+extern char objectPakName[0x20];
+namespace {
+std::vector<LogMechList*> mechLists;
+LogMech* mechLimbo = nullptr;
+std::vector<LogWarrior> mechWarriors;
+LogWarriorList mechWarriorList;
+std::vector<int32_t> mechLog;
+
+void mechWarriorInfo(LogWarriorList* list, int32_t index, LogWarrior** out) {
+  *out = nullptr;
+  if (index < list->count) {
+    LogWarrior* w = list->head;
+    for (; index > 0; --index) w = w->next;
+    *out = w;
+  }
+}
+int32_t mechWriter(const char*, LogMech* mech, int32_t flag) {
+  mechLog.push_back(int32_t(mech->sortKey)), mechLog.push_back(flag);
+  return 7;
+}
+LogMech* mechAt(LogMechList* list, int32_t index) {
+  LogMech* m = list->head;
+  for (; index > 0 && m != nullptr; --index) m = m->next;
+  return m;
+}
+int32_t bitsOf(float f) {
+  if (f != f) return 0x7fc00000;
+  int32_t v;
+  std::memcpy(&v, &f, 4);
+  return v;
+}
+void putPtr(std::vector<int32_t>& out, const void* p) { out.push_back(p != nullptr); }
+void dumpMech(LogMech* m, std::vector<int32_t>& v) {
+  v.push_back(m->one);
+  for (int32_t i = 0; i < 9; ++i) v.push_back(uint8_t(m->fileName[i]));
+  for (const char* text : {m->weightClass, m->armorClass, m->name, m->icon, m->description, m->armorText, m->ammoText,
+                           m->nameCopy}) {
+    if (text == nullptr) {
+      v.push_back(-7);
+    } else {
+      putText(v, text, 0x400);
+    }
+  }
+  for (int32_t x : {m->nameIndex, m->size, bitsOf(m->curTonnage), int32_t(m->chassis), m->cost, m->baseCost, m->descIndex,
+                    bitsOf(m->engineTonnage), int32_t(m->engineRating), bitsOf(m->armorTonnage), m->br, m->assigned,
+                    m->deployed, m->required, m->notMineYet, m->field84, bitsOf(m->weight), bitsOf(m->freeTonnage),
+                    bitsOf(m->weaponTonnage), m->pilot, m->fieldB8, m->nameVariant, m->sellValue, m->sortKey,
+                    m->chassisBR, m->pilotModifier, bitsOf(m->condition)})
+    v.push_back(x);
+  for (int32_t x : {int32_t(m->status), int32_t(m->armorType), int32_t(m->numOther), int32_t(m->numWeapons),
+                    int32_t(m->numAmmo), int32_t(m->field68)})
+    v.push_back(x);
+  for (int32_t i = 0; i < 0x170; ++i)
+    if (i + 0xc8 != 0xdf) v.push_back(m->part[i]);
+  putPtr(v, m->inventory), putPtr(v, m->briefingBox), putPtr(v, m->repairBlock), putPtr(v, m->block);
+  putPtr(v, m->field24c), putPtr(v, m->warrior);
+  if (m->inventory != nullptr) dumpList(m->inventory, v);
+}
+}  // namespace
+
+// The components' RP, tonnage, BR, damage and recycle time (the range and form are probe_inv_setup's); the warriors'
+// rank, the skill at +0x4f, the value at +0x70.
+PROBE void probe_mech_setup(int32_t n, const int32_t* rp, const float* ton, const float* cv, const float* dmg,
+                            const float* rec, const char* pak, int32_t warriors, const int32_t* ranks,
+                            const int32_t* skills, const float* values) {
+  for (int32_t i = 0; i < n; ++i) {
+    MasterComponent& mc = invMasters[size_t(i)];
+    mc.resourcePoints = rp[i], mc.tonnage = ton[i], mc.CV = cv[i], mc.weapon.damage = dmg[i], mc.weapon.recycleTime = rec[i];
+  }
+  std::strcpy(objectPakName, pak);
+  mechWarriors.assign(size_t(warriors), LogWarrior());
+  for (int32_t i = 0; i < warriors; ++i) {
+    LogWarrior& w = mechWarriors[size_t(i)];
+    std::memset(static_cast<void*>(&w), 0, sizeof w);
+    w.rank = ranks[i], w.skills[3] = int8_t(skills[i]), w.skillValue = values[i];
+    w.next = i + 1 < warriors ? &mechWarriors[size_t(i) + 1] : nullptr;
+  }
+  mechWarriorList.head = warriors > 0 ? &mechWarriors[0] : nullptr;
+  mechWarriorList.count = warriors;
+  logFields.warriorsB = &mechWarriorList;
+  logisticsHooks.warriorInfo = mechWarriorInfo;
+  logMechHooks.mechProfileWriter = mechWriter;
+  logMechHooks.newRepairBlock = nullptr, logMechHooks.newInventoryBlock = nullptr, logMechHooks.newBriefingBox = nullptr;
+  logMechHooks.destroyBlock = nullptr, logMechHooks.removeFromInventoryPane = nullptr;
+  logFields.inventoryScroll = nullptr;
+  std::strcpy(profilePath, "");
+  mechLog.clear();
+}
+
+PROBE int32_t probe_mech_new_list() {
+  mechLists.push_back(new LogMechList);
+  return int32_t(mechLists.size()) - 1;
+}
+
+PROBE int32_t probe_mech_dump(int32_t h, int32_t* out, int32_t room) {
+  std::vector<int32_t> v;
+  LogMechList* list = mechLists[size_t(h)];
+  v.push_back(list->count);
+  for (LogMech* m = list->head; m != nullptr; m = m->next) dumpMech(m, v);
+  v.push_back(-99);
+  for (int32_t x : mechLog) v.push_back(x);
+  if (int32_t(v.size()) > room) return -int32_t(v.size());
+  std::memcpy(out, v.data(), v.size() * 4);
+  return int32_t(v.size());
+}
+
+// The calls (see the test). Returns the result; `out` takes what a call hands back besides it.
+PROBE int32_t probe_mech_op(int32_t h, int32_t op, int32_t a, int32_t b, int32_t c, int32_t d, const char* name) {
+  LogMechList* list = mechLists[size_t(h)];
+  LogMech* mech = op >= 10 && op != 20 ? mechAt(list, a) : nullptr;
+  switch (op) {
+    case 0: return list->addMech(name, a, b, 0) != nullptr;
+    case 1: return list->removeMech(uint8_t(a));
+    case 2: return list->removeMech(mechAt(list, a));
+    case 3: return list->extractMech(a, &mechLimbo);
+    case 4: return mechLimbo != nullptr ? list->addMech(mechLimbo, a) : -5;
+    case 5: return list->getMechIndex(mechAt(list, a));
+    case 6: return list->getMechCount();
+    case 7: return list->getMechPilotIndex(a);
+    case 8: {
+      LogMech* m = nullptr;
+      const int32_t r = list->getMechInfo(a, &m);
+      return r != 0 ? -1 : list->getMechIndex(m);
+    }
+    case 9: return list->saveMechText(name, a);
+    case 10: return mech != nullptr ? mech->calcPilotModifier() : -9;
+    case 11: return mech != nullptr ? (mech->calcMechCost(b), mech->cost) : -9;
+    case 12: return mech != nullptr ? mech->calcBR() : -9;
+    case 13: return mech != nullptr ? mech->getLargeWeaponCount(b) : -9;
+    case 14: return mech != nullptr ? mech->getSmallWeaponCount(b) : -9;
+    case 15: return mech != nullptr ? (mech->placeItem(uint8_t(b), c, d), 0) : -9;
+    case 16: return mech != nullptr ? (mech->loadDescription(b), 0) : -9;
+    case 17: return mech != nullptr ? bitsOf(mech->calcStatus()) : -9;
+    case 18: return mech != nullptr ? (mech->pilot = b, 0) : -9;
+    case 19: {
+      if (mech == nullptr) return -9;
+      mech->field84 = b;
+      mech->warrior = c >= 0 && c < int32_t(mechWarriors.size()) ? &mechWarriors[size_t(c)] : nullptr;
+      return 0;
+    }
+    case 20: {
+      LogMech* m = mechAt(list, a);
+      if (m == nullptr) return -9;
+      m->part[b - 0xc8] = uint8_t(c);
+      return 0;
+    }
+    case 21: return mech != nullptr ? mech->inventory->hitItem(uint8_t(b), uint8_t(c)) : -9;
+    case 22: return LogMech().getWeaponLarge(uint8_t(a));
+    case 23: list->destroy(); return 0;
+    case 24: delete list; return 0;
+    case 25: return mech != nullptr ? (mech->curTonnage = float(b), 0) : -9;
+    default: return -1000;
   }
 }

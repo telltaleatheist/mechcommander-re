@@ -2140,3 +2140,97 @@ TEST(gui_logistics_l8_guards) {
   delete port;
   (void)left;
 }
+
+// L6's FIX (A) guards (logmech.cpp): a slot past the component table, a warrior's skill value outside the table of
+// seven, the binary save of a list (its buffer holds the names too), the lists asked for what isn't there.
+TEST(gui_logistics_l6_guards) {
+  Gui g;
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x100000, "LogisticsHeap") == 0);
+  std::vector<MasterComponent> table(4);
+  std::memset(static_cast<void*>(table.data()), 0, table.size() * sizeof(MasterComponent));
+  table[0].form = 7, table[0].weapon.damage = 5.0f, table[0].weapon.recycleTime = 2.0f, table[0].weapon.range[3] = 3.0f;
+  table[1].form = 2;
+  MasterComponentList = table.data();
+  NumMasterComponents = 4;
+  logisticsHooks = LogisticsHooks();
+  logMechHooks = LogMechHooks();
+  logFields.inventoryScroll = nullptr;
+
+  auto* list = new LogMechList;
+  LogMech* found = reinterpret_cast<LogMech*>(1);
+  EXPECT(list->removeMech(uint8_t(0)) == -1);
+  EXPECT(list->extractMech(0, &found) == -1);
+  EXPECT(list->getMechInfo(3, &found) == -1 && found == nullptr);
+  EXPECT(list->getMechPilotIndex(0) == -1);
+  EXPECT(list->getMechSize(0) == 0);
+  EXPECT(list->getBinaryData(0, nullptr) == -1);
+  EXPECT(list->saveMechText("x", 0) == -1);
+  EXPECT(list->getMechIndex(nullptr) == -1);
+
+  auto text = [](const char* s) {
+    char* copy = static_cast<char*>(logisticsHeap->malloc(uint32_t(std::strlen(s) + 1)));
+    std::strcpy(copy, s);
+    return copy;
+  };
+  auto* mech = static_cast<LogMech*>(heapObjectNew(logisticsHeap, sizeof(LogMech), 600));
+  std::memset(static_cast<void*>(mech), 0, sizeof(LogMech));
+  mech->one = 1;
+  mech->field84 = 0;
+  mech->pilot = -1;
+  mech->name = text("Atlas");
+  mech->icon = text("atlas.tga");
+  mech->size = int32_t(std::strlen(mech->icon)) + 1 + int32_t(std::strlen(mech->name)) + 1 + 600;
+  mech->curTonnage = 50.0f;
+  mech->inventory = new InventoryList;
+  LogInventoryStat* stat = mech->inventory->createStat(0, 0, 0, 0, 0, 1, 0xff);
+  EXPECT(mech->inventory->addItem(0, stat, -1) == 0);
+  std::memset(&mech->part[0x110 - 0xc8], 0xff, 0xc0);
+  mech->part[0x112 + 2 * 0x24 - 0xc8] = 0;
+  mech->part[0x115 + 2 * 0x24 - 0xc8] = 200;
+  EXPECT(mech->getSmallWeaponCount(2) == 1);
+  EXPECT(mech->getSmallWeaponCount(3) == 0);
+  for (int32_t i : {0xc9, 0xcb, 0xcd, 0xcf, 0xd1, 0xd3, 0xd5, 0xd7, 0xd9, 0xdb, 0xdd}) mech->part[i - 0xc8] = 10;
+  for (int32_t i : {0xca, 0xcc, 0xce, 0xd0, 0xd2, 0xd4, 0xd6, 0xd8, 0xda, 0xdc, 0xde}) mech->part[i - 0xc8] = 7;
+  LogWarrior warrior;
+  std::memset(static_cast<void*>(&warrior), 0, sizeof warrior);
+  warrior.skills[3] = 50;
+  mech->warrior = &warrior;
+  warrior.skillValue = 3.0f;
+  EXPECT(mech->calcStatus() > 0.0f);
+  for (float value : {8.0f, 9.0f, 100.0f, -1.0f, -50.0f}) {
+    warrior.skillValue = value;
+    EXPECT(mech->calcStatus() == 0.0f);
+  }
+  mech->warrior = nullptr;
+  EXPECT(mech->calcStatus() == 0.0f);
+
+  EXPECT(list->addMech(mech, 1) == 0);
+  auto* bare = static_cast<LogMech*>(heapObjectNew(logisticsHeap, sizeof(LogMech), 600));
+  std::memset(static_cast<void*>(bare), 0, sizeof(LogMech));
+  bare->one = 1;
+  bare->name = text("A mech with a rather long name");
+  bare->icon = text("a-picture-with-a-long-name.tga");
+  bare->size = int32_t(std::strlen(bare->icon)) + 1 + int32_t(std::strlen(bare->name)) + 1 + 600;
+  bare->curTonnage = 90.0f;
+  bare->inventory = new InventoryList;
+  EXPECT(list->addMech(bare, 1) == 0);
+  EXPECT(list->getMechCount() == 2);
+  EXPECT(list->getMechIndex(bare) == 1);
+  const int32_t size = list->getMechSize(0);
+  EXPECT(size > 600);
+  std::vector<uint8_t> data(size_t(size) + 32, 0x5a);
+  EXPECT(list->getBinaryData(0, data.data()) == 0);
+  char savedPath[80];
+  std::strcpy(savedPath, saveTempPath);
+  saveTempPath[0] = 0;
+  EXPECT(list->saveMechBinary("l6mech", 5) == -1);
+  EXPECT(list->saveMechBinary("l6mech", 0) == 0);
+  EXPECT(list->saveMechBinary("l6mech", 1) == 0);
+  EXPECT(list->saveMechBinary("l6mech", -1) == 2);
+  std::remove("l6mech.fit");
+  std::strcpy(saveTempPath, savedPath);
+  list->destroy();
+  EXPECT(list->getMechCount() == 0);
+  delete list;
+}
