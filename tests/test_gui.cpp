@@ -1627,6 +1627,211 @@ TEST(gui_logistics_screens_guards) {
   (void)palettes;
 }
 
+// MC1-233's guards (FIX (A), docs/fixes.md): SMUTI's file under 2 bytes, a text cut short by its end, a color digit past
+// the table, a line past its 256-byte buffer, and widths too small for a letter; a splash screen's blocks (a negative
+// or past-the-end number) and its fourth element when it has fewer; a chat line taller than its pane.
+TEST(gui_logistics_splash_chat_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_splash_chat_guards/";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir + "logart");
+  setWriteFolder(dir);
+  writeBar(dir, 14);
+  writePicture(dir + "logart/splashscroll.tga", 13, 14, 0x21);
+  writePicture(dir + "logart/splashsupbup.tga", 13, 15, 0x22);
+  writePicture(dir + "logart/splashsdnbup.tga", 13, 15, 0x23);
+  writePicture(dir + "logart/lsbdw04.tga", 40, 10, 0x24);
+  writePicture(dir + "g_bg.tga", 60, 40, 5);
+  writePicture(dir + "g_up.tga", 20, 10, 6);
+  writeBytes(dir + "none.txt", {});
+  writeBytes(dir + "one.txt", {65});
+  writeBytes(dir + "two.txt", {65, 66, 0x25, 0x63, 66, 0x25});
+  auto writeSplash = [&](const char* name, bool blocks, int32_t extra) {
+    FitIniFile fit;
+    fit.create((dir + name).c_str());
+    const int32_t n = 1 + 2 + extra;
+    fit.writeBlock("Elements");
+    fit.writeIdLong("NumElements", n);
+    if (blocks) {
+      fit.writeBlock("Blocks");
+      fit.writeIdLong("Block Count", 2);
+      for (int32_t b = 0; b < 2; ++b) {
+        char key[16];
+        std::snprintf(key, sizeof key, "Block%d", b);
+        std::vector<uint8_t> v(static_cast<size_t>(n), static_cast<uint8_t>(b + 1));
+        fit.writeIdUCharArray(key, v.data(), uint32_t(n));
+      }
+    }
+    for (int32_t k = 0; k < n; ++k) {
+      char key[16];
+      std::snprintf(key, sizeof key, "Element%d", k);
+      fit.writeBlock(key);
+      fit.writeIdLong("ElementType", k == 0 ? 0 : 1);
+      fit.writeIdLong("Left", 2);
+      fit.writeIdLong("Top", 3);
+      fit.writeIdLong("Width", 20);
+      fit.writeIdLong("Height", 10);
+      fit.writeIdString("NormalArt", k == 0 ? "g_bg.tga" : "g_up.tga");
+      if (k == 0) {
+        fit.writeIdBoolean("UseBackPalette", 0);
+        continue;
+      }
+      fit.writeIdString("GreyArt", "NONE");
+      fit.writeIdString("PressArt", "NONE");
+      fit.writeIdString("OverArt", "NONE");
+      fit.writeIdLong("OverSFX", 1);
+      fit.writeIdLong("PressSFX", 2);
+      fit.writeIdLong("Callback", k == 1 ? 0xc : 0x29);
+    }
+    fit.close();
+  };
+  writeSplash("big.fit", true, 3);
+  writeSplash("small.fit", false, 0);
+  char savedArt[sizeof artPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  artPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  std::vector<uint8_t> fontData = dotFont();
+  aFont dots;
+  dots.data = fontData.data();
+  for (int i = 0; i < 256; ++i) dots.colors[i] = uint8_t(i);
+  aFont* savedTable[10][3];
+  std::memcpy(savedTable, guiFonts.fonts, sizeof savedTable);
+  aFont* const savedFonts[5] = {guiFonts.lgBlackFont, guiFonts.lgGreyFont, guiFonts.lgWhiteFont, guiFonts.blackFont,
+                                guiFonts.greenFont};
+  guiFonts.lgBlackFont = guiFonts.lgGreyFont = guiFonts.lgWhiteFont = guiFonts.blackFont = guiFonts.greenFont = &dots;
+  for (auto& row : guiFonts.fonts)
+    for (auto& f : row) f = &dots;
+  static int asserts = 0, calls = 0;
+  asserts = calls = 0;
+  const AssertHooks savedHooks = assertHooks;
+  assertHooks.showDialog = [](const char*, uint32_t) {
+    ++asserts;
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+  };
+  const LogGenHooks savedLog = logGenHooks;
+  logGenHooks.playSample = [](uint32_t) { return int32_t(0); };
+  logGenHooks.updateDisplay = [] { return 0; };
+  logGenHooks.cancel = [] { ++calls; };
+  logGenHooks.activatePalette = [](const uint8_t*, int32_t, int32_t) {};
+  logGenHooks.activateGamePalette = [](int32_t, int32_t) {};
+  const SplashHooks savedSplash = splashHooks;
+  for (auto& m : splashHooks.menu) m = [] { ++calls; };
+  const ChatHooks savedChat = chatHooks;
+  chatHooks = ChatHooks{};
+  const LogisticsFields savedFields = logFields;
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x100000, "LogisticsHeap") == 0);
+  const uint32_t left = logisticsHeap->totalCoreLeft();
+  aObject* screen = new aObject;
+  EXPECT(screen->init(0, 0, 64, 48) == 0);
+  aObject* const savedScreenWindow = events.screenWindow;
+  events.screenWindow = screen;
+
+  // SMUTI::init: a file of no byte and of one (the terminator at size - 2), then one of six.
+  SMUTI& smuti = application->smuti;
+  for (const char* file : {"none.txt", "one.txt", "two.txt"}) smuti.init(file, nullptr, 40);
+  EXPECT(asserts == 0);
+
+  // SMUTI::process: every cut-short code, digits past the table, a long line, and widths from 0.
+  std::vector<std::string> texts = {"%", "%f", "%fc", "%fc9", "%fc7x", "%t", "%t40", "%c", "%cab", "%cabc%", "a%nb%%c", "%q%z",
+                                    std::string(600, 'w'), std::string(300, ' ') + "x", "%fl%fs%fm%fL%fS%fM end"};
+  aPort* target = new aPort;
+  EXPECT(target->init(40, 30) == 0);
+  for (const std::string& text : texts)
+    for (int32_t width : {0, 1, 5, 40, 300})
+      for (int32_t y : {-3, 0, 12, 29, 40}) {
+        std::vector<uint8_t> copy(text.begin(), text.end());
+        copy.resize(copy.size() + 16, 0);
+        smuti.process(copy.data(), y & 1 ? target : nullptr, width, y);
+      }
+  {
+    std::vector<uint8_t> longWord(700, 'w');
+    longWord.resize(716, 0);
+    smuti.process(longWord.data(), nullptr, 600, 0);
+  }
+  target->destroy();
+  delete target;
+  EXPECT(asserts == 0);
+
+  // A splash screen: the blocks (numbers past both ends), and the timed element when there are fewer than four.
+  auto load = [&](const char* name) {
+    FitIniFile fit;
+    EXPECT(fit.open((dir + name).c_str(), READ, 0x32) == 0);
+    auto* made = new MCSplashScreen;
+    made->init(&fit);
+    fit.close();
+    return made;
+  };
+  MCSplashScreen* big = load("big.fit");
+  EXPECT(big->blockCount == 2 && big->numElements == 6);
+  for (int32_t index : {-7, -1, 0, 1, 2, 9}) big->showBlock(index);
+  logFields.missionNumber = -1;
+  logFields.mainScreen = logFields.fileScreenA = logFields.fileScreenB = logFields.fileScreenC = nullptr;
+  logFields.currentScreen = big;
+  logFields.splashA = big;
+  logFields.splashB = nullptr;
+  big->ShowGUIWindow(1);
+  big->ShowGUIWindow(0);
+  MCSplashScreen* small = load("small.fit");
+  EXPECT(small->numElements == 3 && small->blockCount == -1);
+  small->showBlock(0);
+  logFields.currentScreen = small;
+  logFields.splashA = small;
+  small->ShowGUIWindow(1);
+  small->ShowGUIWindow(0);
+  logFields.splashA = nullptr;
+  logFields.splashB = small;
+  small->ShowGUIWindow(1);
+  small->ShowGUIWindow(0);
+  EXPECT(asserts == 0);
+  delete small;
+  delete big;
+
+  // The chat window: a line taller than its pane, no players, a narrow window, reset and resize.
+  auto* chat = new LogChatWindow;
+  chat->init(0, 0, 200, 60, 190 * 20);
+  screen->addChild(chat);
+  for (const char* line : {"a", "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma",
+                           "%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n%n"}) {
+    chat->processChatString(0, line, 4);
+    chat->processChatString(5, line, -1);
+  }
+  const uint8_t message[] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 'h', 'i', 0};
+  chat->handleNetworkMessage(0, message);
+  chat->reset();
+  chat->resize(90);
+  chat->processChatString(0, "after", 6);
+  chat->resize(60);
+  chat->destroy();
+  delete chat;
+  EXPECT(asserts == 0);
+
+  delete screen;
+  EXPECT(logisticsHeap->totalCoreLeft() == left);
+  logisticsHeap->walkHeap();
+  EXPECT(logisticsHeap->heapState == 0);
+  logisticsHeap->destroy();
+  delete logisticsHeap;
+  logisticsHeap = nullptr;
+  events.screenWindow = savedScreenWindow;
+  logFields = savedFields;
+  chatHooks = savedChat;
+  splashHooks = savedSplash;
+  logGenHooks = savedLog;
+  assertHooks = savedHooks;
+  std::memcpy(guiFonts.fonts, savedTable, sizeof savedTable);
+  guiFonts.lgBlackFont = savedFonts[0];
+  guiFonts.lgGreyFont = savedFonts[1];
+  guiFonts.lgWhiteFont = savedFonts[2];
+  guiFonts.blackFont = savedFonts[3];
+  guiFonts.greenFont = savedFonts[4];
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::filesystem::current_path(savedDir);
+  (void)calls;
+}
+
 namespace {
 void writeBytes(const std::string& path, const std::vector<uint8_t>& d) {
   std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(d.data()), std::streamsize(d.size()));

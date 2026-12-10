@@ -7,6 +7,7 @@
 #include "Vfx/vfx.h"
 #include "gui/aobject.h"
 #include "gui/display.h"
+#include "gui/smuti.h"
 
 class Camera;
 class aCallback;
@@ -33,6 +34,7 @@ class aSystem : public aObject {
   int32_t field4c8 = -1;             // +0x4c8
   uint8_t palette[256 * 3] = {};     // +0x4d0
   int32_t gamma = 0;                 // +0x7d0
+  SMUTI smuti;                       // +0x7d4
   int32_t screenWidth = 0;           // +0x8fc
   int32_t screenHeight = 0;          // +0x900
   int32_t screenOffsetXValue = 0;    // +0x904

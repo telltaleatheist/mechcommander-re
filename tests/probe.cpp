@@ -1592,6 +1592,7 @@ PROBE int32_t probe_shell_callback(int32_t op, uint32_t value, int32_t* count, u
 #include <map>
 #include <type_traits>
 #include "gui/aobject.h"
+#include "gui/smuti.h"
 #include "gui/events.h"
 #include "mission/mission.h"
 #include "Object/gameobj.h"
@@ -4347,8 +4348,11 @@ int32_t wgClass(aObject* o) {
                                    &typeid(lButton),       &typeid(lTextObject),   &typeid(lScrollTextObject),
                                    &typeid(GameList),      &typeid(lSlider),       &typeid(ReusableDialog), &typeid(RefitDialog),
                                    &typeid(PurchaseDlg),   &typeid(LogDialogBox),  &typeid(lDialogButton),
-                                   &typeid(GenericScreen)};
+                                   &typeid(GenericScreen),
+                                   &typeid(MCSplashScreen),
+                                   &typeid(LogChatWindow)};
   if (t == typeid(FileScrollPane)) return 28;
+  if (t == typeid(lChatInput)) return 27;
   for (int32_t k = 0; k < int32_t(std::size(order)); ++k)
     if (t == *order[k]) return k;
   return 99;
@@ -5630,6 +5634,22 @@ PROBE int32_t probe_wg_state(int32_t i, int32_t* out) {
       for (int32_t k = 0; k < 0x300; ++k) v.push_back(t->palette[k]);
     for (int32_t k = 0; t->elements && k < t->numElements; ++k) v.push_back(wgIndex(t->elements[k]));
   }
+  // MC1-233's: the chat window's parts and the strip's picture.
+  if (auto* t = dynamic_cast<LogChatWindow*>(o)) {
+    v.insert(v.end(), {wgIndex(t->scroll), wgIndex(t->input), t->field4c8, t->scrollback, t->input ? uint8_t(t->input->text[0]) : -1});
+    lpPort(v, t->strip);
+  }
+  // MC1-233's: the splash screen's blocks and the shared background port.
+  if (auto* t = dynamic_cast<MCSplashScreen*>(o)) {
+    v.insert(v.end(), {t->blockCount, t->blocks != nullptr, t->blocksBlock != nullptr, MCSplashScreen::instanceCount,
+                       MCSplashScreen::genericPort != nullptr});
+    lpPort(v, MCSplashScreen::genericPort);
+    dlgText(MCSplashScreen::genericPortFileName);
+    for (int32_t k = 0; t->blocks && k < t->blockCount; ++k) {
+      v.push_back(t->blocks[k] != nullptr);
+      for (int32_t m = 0; t->blocks[k] && m < t->numElements; ++m) v.push_back(t->blocks[k][m]);
+    }
+  }
   // MC1-82's: the ticker's text (all 256 bytes), its fields and ports, and whether the logistics screens point at it.
   if (auto* t = dynamic_cast<Ticker*>(o)) {
     bytes(t->text, sizeof t->text);
@@ -5749,6 +5769,7 @@ PROBE int32_t probe_wg_app(int32_t* out, int32_t room) {
 }
 
 // One call on object i (test_widgets.py's OPS); its result. `text` is the call's string (AddItem may change it).
+SMUTI wgSmutiObject;  // the system's (aSystem +0x7d4), on its own
 PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, char* text) {
   aObject* o = i >= 0 ? wgObjects[size_t(i)] : nullptr;
   auto obj = [](int32_t k) -> aObject* { return k < 0 ? nullptr : wgObjects[size_t(k)]; };
@@ -6085,6 +6106,23 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
       logFields.currentScreen = obj(e);
       return 0;
     case 508: return static_cast<GenericScreen*>(o)->getPaletteFromArt(text) != nullptr;
+    case 700: static_cast<MCSplashScreen*>(o)->showBlock(a); return 0;
+    case 702: delete o; return 0;
+    case 710: {  // a message: eight bytes, the kind byte, then the text
+      std::string message(9, '\0');
+      message[8] = char(b);
+      message += text;
+      static_cast<LogChatWindow*>(o)->handleNetworkMessage(uint32_t(a), message.c_str());
+      return 0;
+    }
+    case 711: static_cast<LogChatWindow*>(o)->processChatString(uint32_t(a), text, b); return 0;
+    case 712: static_cast<LogChatWindow*>(o)->resize(a); return 0;
+    case 713: static_cast<LogChatWindow*>(o)->reset(); return 0;
+    case 714: static_cast<LogChatWindow*>(o)->input->text[0] = char(a); return 0;
+    case 701:
+      logFields.splashA = obj(a);
+      logFields.splashB = obj(b);
+      return 0;
     case 509: InDemo = a; memoryTotalPhys = uint32_t(b); return 0;
     case 490: {  // a key down: the key a
       aEvent ev;
@@ -6216,6 +6254,21 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
     case 148: static_cast<aMainWindow*>(o)->SetActivePane(obj(a)); return 0;
     case 149: static_cast<viewWindow*>(o)->drawBox(uint8_t(a), b, c, d, e); return 0;
     case 150: o->gridSnap = a; return 0;
+    // MC1-233: SMUTI::process on the object's port (a width, a row), and the object's state (a field, the line in text).
+    case 600: return wgSmutiObject.process(reinterpret_cast<uint8_t*>(text), o ? o->port() : nullptr, a, b);
+    case 601: {
+      std::memcpy(text, wgSmutiObject.line, sizeof wgSmutiObject.line);
+      switch (a) {
+        case 0: return wgSmutiObject.x;
+        case 1: return wgSmutiObject.y;
+        case 2: return wgSmutiObject.baseX;
+        case 3: return wgSmutiObject.sizeIndex;
+        case 4: return wgSmutiObject.colorIndex;
+        case 5: return wgSmutiObject.length;
+        case 6: return wgSmutiObject.centered;
+        default: return -1;
+      }
+    }
     default:  // destroyed and deleted (the game's way)
       o->destroy();
       delete o;
@@ -6666,6 +6719,15 @@ PROBE int32_t probe_hb_call(int32_t op, uint8_t* date, int32_t a, int32_t b, con
   return r;
 }
 
+template <int N>
+void wgMenu() {
+  wgLog.insert(wgLog.end(), {50 + N});
+}
+template <int... I>
+void wgMenuSet(std::integer_sequence<int, I...>) {
+  ((splashHooks.menu[I] = wgMenu<I>), ...);
+}
+
 // MC1-232's (test_logistics_screens.py): the folders, fonts and callbacks the file list and the generic screen use.
 PROBE void probe_ls_setup(const char* save, const char* missions, const char* movies) {
   std::snprintf(savePath, sizeof savePath, "%s", save);
@@ -6687,6 +6749,15 @@ PROBE void probe_ls_setup(const char* save, const char* missions, const char* mo
   c.saveGame = []() { wgLog.insert(wgLog.end(), {39}); };
   c.deleteGame = []() { wgLog.insert(wgLog.end(), {40}); };
   logGenHooks.cancel = []() { wgLog.insert(wgLog.end(), {41}); };
+  wgMenuSet(std::make_integer_sequence<int, 0x2a>{});
+  splashHooks.imageEvent = [](aObject*, aEvent* e) { wgLog.insert(wgLog.end(), {100, e->type}); };
+  splashHooks.slideEvent[0] = [](aObject*, aEvent* e) { wgLog.insert(wgLog.end(), {101, e->type}); };
+  splashHooks.slideEvent[1] = [](aObject*, aEvent* e) { wgLog.insert(wgLog.end(), {102, e->type}); };
+  splashHooks.slideEvent[2] = [](aObject*, aEvent* e) { wgLog.insert(wgLog.end(), {103, e->type}); };
+  splashHooks.slideEvent[3] = [](aObject*, aEvent* e) { wgLog.insert(wgLog.end(), {104, e->type}); };
+  splashHooks.easyToggle = []() { wgLog.insert(wgLog.end(), {105}); };
+  splashHooks.regularToggle = []() { wgLog.insert(wgLog.end(), {106}); };
+  splashHooks.hardToggle = []() { wgLog.insert(wgLog.end(), {107}); };
   logGenHooks.activatePalette = [](const uint8_t* rgb, int32_t first, int32_t count) {
     int32_t hash = 0;
     for (int32_t k = 0; k < 0x300; ++k) hash = (hash + (k + 1) * rgb[k]) & 0x7fffffff;
@@ -6758,6 +6829,17 @@ PROBE void probe_ls_write_script(const char* path, const char* script) {
       case 'L': fit.writeIdLong(name.c_str(), std::atoi(value.c_str())); break;
       case 'O': fit.writeIdBoolean(name.c_str(), std::atoi(value.c_str())); break;
       case 'S': fit.writeIdString(name.c_str(), value.c_str()); break;
+      case 'U': {
+        std::vector<uint8_t> bytes;
+        for (size_t at = 0; at < value.size();) {
+          bytes.push_back(uint8_t(std::atoi(value.c_str() + at)));
+          const size_t comma = value.find(',', at);
+          if (comma == std::string::npos) break;
+          at = comma + 1;
+        }
+        fit.writeIdUCharArray(name.c_str(), bytes.data(), uint32_t(bytes.size()));
+        break;
+      }
     }
   }
   fit.close();
@@ -6792,11 +6874,61 @@ PROBE void probe_ls_fill_element(int32_t i, int32_t element, uint32_t seed) {
   }
 }
 
+// The scroll bar's tab picture of element `element` of generic screen i (a scrolling text or a game list) set to the bytes
+// a seeded generator gives.
+PROBE void probe_ls_fill_tab(int32_t i, int32_t element, uint32_t seed) {
+  auto* e = static_cast<lScrollTextObject*>(static_cast<GenericScreen*>(wgMade[size_t(i)])->elements[element]);
+  aPort* p = e->tab ? e->tab->lportValue : nullptr;
+  if (p == nullptr || p->bitmap() == nullptr || p->bitmap()->buffer == nullptr) return;
+  uint32_t state = seed;
+  const int32_t n = p->width() * p->height();
+  for (int32_t k = 0; k < n; ++k) {
+    state = state * 1103515245u + 12345u;
+    p->bitmap()->buffer[k] = uint8_t(state >> 16);
+  }
+}
+
 // A generic screen made from a FIT file: its index among the made objects (-1 if the file did not open).
 PROBE int32_t probe_ls_generic(const char* path) {
   FitIniFile fit;
   if (fit.open(path, READ, 0x32) != 0) return -1;
   auto* g = new GenericScreen;
+  g->init(&fit);
+  fit.close();
+  g->setEventRoutine(wgLogEvent);
+  wgMade.push_back(g);
+  return int32_t(wgMade.size()) - 1;
+}
+
+// A chat window made and initialized: its index among the made objects.
+PROBE int32_t probe_ch_make(int32_t x, int32_t y, int32_t w, int32_t h, int32_t scrollback) {
+  auto* c = new LogChatWindow;
+  c->init(x, y, w, h, scrollback);
+  events.screenWindow->addChild(c);
+  c->setEventRoutine(wgLogEvent);
+  wgMade.push_back(c);
+  return int32_t(wgMade.size()) - 1;
+}
+
+// The font table (fonts[color][size]) filled with the two fonts, as the original's test fills it; the chat's colors.
+PROBE void probe_ch_setup(const int32_t* colors) {
+  for (int32_t c = 0; c < 10; ++c)
+    for (int32_t k = 0; k < 3; ++k)
+      guiFonts.fonts[c][k] = (c >= 8 && k == 2) ? nullptr : &wgFonts[(c / 2 + k) % 2];
+  for (int32_t k = 0; k < 8; ++k) logFields.chatColor[k] = colors[k];
+  chatHooks.playerName = [](uint32_t id) {
+    std::string& s = wgNames[id];
+    s = "P" + std::to_string(id);
+    return s.c_str();
+  };
+  chatHooks.playerColorIndex = [](uint32_t id) { return int32_t(id % 6); };
+}
+
+// A splash screen made from a FIT file: its index among the made objects (-1 if the file did not open).
+PROBE int32_t probe_ls_splash(const char* path) {
+  FitIniFile fit;
+  if (fit.open(path, READ, 0x32) != 0) return -1;
+  auto* g = new MCSplashScreen;
   g->init(&fit);
   fit.close();
   g->setEventRoutine(wgLogEvent);
@@ -6816,6 +6948,8 @@ PROBE void probe_ls_callbacks(int32_t i, int32_t* out) {
     if (!b || !b->callbackValue) continue;
     for (int32_t m = 0; m < 12; ++m)
       if (b->callbackValue->execRoutine == all[m]) out[k] = m;
+    for (int32_t m = 0; m < 0x2a; ++m)
+      if (splashHooks.menu[m] && b->callbackValue->execRoutine == splashHooks.menu[m]) out[k] = 100 + m;
   }
 }
 

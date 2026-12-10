@@ -285,3 +285,47 @@ under 40 high and one resized (the original writes the thumb past the bar), a mu
 mission (the original crashes sorting a null name), `.mpk` lists opened as saves, and screens whose elements the
 original reads past (a main screen with fewer than 11 elements, a file screen with no list); each is a FIX (A) guard
 checked in `gui_logistics_screens_guards`, or a case the game never makes.
+
+## L5: the splash screen, the chat window and SMUTI (MC1-233)
+
+`MCSplashScreen` and `LogChatWindow` are ported in `src/logistics/loggen.{h,cpp}`, `SMUTI` in `src/gui/smuti.{h,cpp}`
+(its object is the `aSystem` member `smuti`, `+0x7d4`).
+
+| Class (size) | Vtable | What it is |
+|---|---|---|
+| `MCSplashScreen` (0x4e4) | 0x00781aac | a `GenericScreen` with more element types: a picture (6), a scrolling text (7), a game list (8), a slider (9), a tool button (10), blocks (`Blocks`: which elements show together) and the shared background port (`genericPort`, loaded once for all the splash screens; its file name kept so the next screen with the same art does not load it again) |
+| `LogChatWindow` (0x4d0) | 0x007832b0 | an `lObject` with a strip picture at the bottom, a `ScrollPane` over a port `scrollback` bytes big (a message scrolls it up by the lines it takes and prints into the room), and an `lChatInput` below |
+| `SMUTI` (0x128) | | the text printer the chat and the briefing use: the text's codes between the letters |
+
+SMUTI's codes: `%c` (center the text up to the next `%`), `%fc<digit>` (color), `%fl`, `%fm`, `%fs` (large, medium,
+small), `%n` (new line), `%t<n>` (tab to n), `%%`; any other `%x` prints both letters. Lines wrap at the width on the
+last space.
+
+Quirks kept:
+
+- A `%c` line ends by writing the last letter of its text over the byte where the scan stopped: the source text is
+  changed, and the letter is drawn twice when the line is cut at the width. The chat window prints a line twice (to
+  measure it and to draw it), so the second print sees the changed text.
+- A wrap with nothing on the line reads and clears the byte before the line (the high byte of the color index) at
+  0x0072947f and 0x00729490.
+- `MCSplashScreen::init` sets the picture elements' depth to -11 for the sixth element and -10 for the others (`i == 6`).
+- The chat window's destructor runs `lObject::destroy` three times (`destroy`, the destructor's own call, the base
+  destructor's); each finds its fields cleared.
+- `LogChatWindow::handleEvent` calls `x()` and `y()` and passes a key event (type 9) to its parent.
+- `processChatString` asks `GetPlayer` for the color even for the sender 0; the name is "?" for 0.
+
+What the port stands in for (FIX (A), docs/fixes.md): the splash screen's button, picture, slider and toggle routines
+(`splashHooks`), the Logistics' splash screens and chat colors (`logFields`), the session screens' `lToolButton` and
+`lChatInput` (an `lButton` and an `lObject` here), the player names and colors (`chatHooks`, as `aChatWindow`).
+
+Tests: `tests/differential/test_smuti.py` (random texts of words and every code, on and off a port, the text, the state
+and the line buffer after each against the original's real SMUTI), `test_logistics_screens.py` (now with splash
+screens: all the element types but the tool button, every callback number, the blocks, `showBlock`, the timers) and
+`test_logistics_chat.py` (messages, resize, reset, events, timers, delete; the original's lChatInput made an
+lObject by its vtable), `gui_logistics_splash_chat_guards` in `tests/test_gui.cpp` (ASan).
+
+Left out of the differential tests: the tool button (type 10: `lToolButton`'s own `init` is not ported), a negative
+color index (the original reads before the font table), a line cut short by the end of the text, characters from 0x80
+(the original's `VFX_character_draw` crashes on them), clicks on a splash screen's file list (the file screens'
+routines), and a chat line taller than its pane; each is a FIX (A) guard checked in the guards test, or a case the
+game never makes.

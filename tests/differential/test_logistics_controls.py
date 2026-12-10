@@ -154,7 +154,9 @@ class Controls(Panes):
                     got = None if n < 0 else out.raw[:n]
                     if got != want:
                         k = next((j for j in range(min(len(got or b''), len(want or b''))) if got[j] != want[j]), None)
-                        self.fail(f'{what}: object {i}\'s logistics pixels {which} differ at {k}: port '
+                        first = [(j, got[j], want[j]) for j in range(min(len(got or b''), len(want or b''))) if got[j] != want[j]][:12]
+                        many = sum(1 for j in range(min(len(got or b''), len(want or b''))) if got[j] != want[j])
+                        self.fail(f'{what}: object {i}\'s logistics pixels {which} differ at {k} ({many} bytes {first}): port '
                                   f'{None if got is None else len(got)} bytes, original '
                                   f'{None if want is None else len(want)}')
                     self.seen['lpixels'] += 1

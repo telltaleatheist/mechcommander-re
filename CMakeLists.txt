@@ -195,6 +195,7 @@ add_library(mcgcore STATIC
   src/gui/ahelp.cpp
   src/gui/scrlpane.cpp
   src/gui/asystem.cpp
+  src/gui/smuti.cpp
   src/gui/atimer.cpp
   src/gui/updisp.cpp
   src/gui/display.cpp

@@ -24,8 +24,29 @@ struct LogisticsFields {
   aObject* fileScreenA = nullptr;    // +0x4d4
   aObject* fileScreenB = nullptr;    // +0x4d8
   aObject* fileScreenC = nullptr;    // +0x4dc
+  aObject* splashA = nullptr;        // +0x4c0
+  aObject* splashB = nullptr;        // +0x4c8
+  int32_t chatColor[8] = {};         // +0x1484
 };
 extern LogisticsFields logFields;
+
+// FIX (A): docs/fixes.md (SplashHooks): the routines MCSplashScreen::init (0x006e4d90) installs, by "Callback" number.
+struct SplashHooks {
+  void (*menu[0x2a])() = {};  // ShowModemScreen 0xc 0x00703950, ShowSerialScreen 0xd 0x00703a80, ShowLANScreen 0xe 0x00703c90,
+                              // ShowInternet 0xf 0x00704920, CancelToConnect 0x10 0x00703690, CancelToLAN 0x11 0x00703810,
+                              // HostGame 0x12 0x00704a90, JoinGame 0x13 0x00704bd0, CreateSession 0x14 0x00704dd0,
+                              // GO 0x15 0x007054f0, Leave 0x16 0x00705590, WaitForCall 0x17 0x007055a0,
+                              // GetNumber 0x18 0x00705720, Dial 0x19 0x00705780, CancelPrefs 0x23 0x00702670,
+                              // WritePrefs 0x24 0x007026f0, CreateSerialSession 0x25 0x00704eb0,
+                              // SerialJoinButtonPressed 0x26 0x00704fb0, NewCampaign 0x28 0x00700aa0, SoloLoadScreen 0x29 0x00701e80
+  void (*easyToggle)() = nullptr;     // 0x00706170 (tool button callback 0x29)
+  void (*regularToggle)() = nullptr;  // 0x007061d0 (0x2a)
+  void (*hardToggle)() = nullptr;     // 0x00706230 (0x2b)
+  void (*imageEvent)(aObject*, aEvent*) = nullptr;   // ImageHandleEvent 0x00705a50
+  void (*slideEvent[4])(aObject*, aEvent*) = {};     // SlideScreenBrightness 0x00706090, SlideMusicVolume 0x007060b0,
+                                                     // SlideRadioVolume 0x007060f0, SlideFXVolume 0x00706130
+};
+extern SplashHooks splashHooks;
 
 // The routines GenericScreen::init takes for its buttons' "Callback" 0 to 11 (the cases of 0x006e3a10).
 // FIX (A): docs/fixes.md (GenericScreenCallbacks).
@@ -368,3 +389,90 @@ class GenericScreen : public lObject {
   lButton* cancelButton = nullptr;   // +0x4d8
 };
 
+// vtable 0x00781d14 (lToolButton: M3b's own init, draw and events are not ported: it acts as an lButton)
+// FIX (A): docs/fixes.md (lToolButton).
+class lToolButton : public lButton {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4f4); }
+};
+
+// vtable 0x00783790 (lChatInput: M3b's own functions are not ported: it acts as an lObject)
+// FIX (A): docs/fixes.md (lChatInput).
+class lChatInput : public lObject {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x5d4); }
+  // MCX.EXE 2.99.7.2601 @ 0x0070bbb0 ?init@lChatInput@@UAEJJJJJPAD@Z (lChatInput::init: its first call, lObject::init)
+  int32_t init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char*) override {
+    return lObject::init(atX, atY, w, h, nullptr, nullptr);
+  }
+  using lObject::init;
+
+  int32_t field4bc = 0;       // +0x4bc
+  char text[0x100] = {};      // +0x4c0
+  int32_t field5c0 = 0;       // +0x5c0
+  int32_t field5c4 = 0;       // +0x5c4
+  int32_t field5c8 = 0;       // +0x5c8
+  int32_t field5cc = 0;       // +0x5cc
+  int32_t field5d0 = 0;       // +0x5d0
+};
+
+// vtable 0x00781aac
+class MCSplashScreen : public GenericScreen {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4e4); }
+  // MCX.EXE 2.99.7.2601 @ 0x006e4b70 ??0MCSplashScreen@@QAE@XZ (MCSplashScreen::MCSplashScreen)
+  MCSplashScreen();
+  // MCX.EXE 2.99.7.2601 @ 0x006e4c50 ??_GMCSplashScreen@@UAEPAXI@Z (MCSplashScreen::`scalar deleting destructor')
+  // MCX.EXE 2.99.7.2601 @ 0x006e4c80 ??1MCSplashScreen@@UAE@XZ (MCSplashScreen::~MCSplashScreen)
+  ~MCSplashScreen() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006e4d90 ?init@MCSplashScreen@@QAEJPAVFitIniFile@@@Z (MCSplashScreen::init)
+  int32_t init(FitIniFile* fit);
+  using GenericScreen::init;
+  // MCX.EXE 2.99.7.2601 @ 0x006e60a0 ?destroy@MCSplashScreen@@UAEXXZ (MCSplashScreen::destroy)
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006e6120 ?ShowGUIWindow@MCSplashScreen@@UAEXH@Z (MCSplashScreen::ShowGUIWindow)
+  void ShowGUIWindow(int32_t show) override;
+  // MCX.EXE 2.99.7.2601 @ 0x006e61d0 ?showBlock@MCSplashScreen@@QAEXJ@Z (MCSplashScreen::showBlock)
+  void showBlock(int32_t index);
+
+  int32_t blockCount = -1;           // +0x4dc
+  uint8_t** blocks = nullptr;        // +0x4e0 (beside its block, blocksBlock: docs/fixes.md)
+  void* blocksBlock = nullptr;       // +0x4e0 block, blockCount * 4 bytes (docs/fixes.md)
+
+  static lPort* genericPort;               // 0x008084f0
+  static char genericPortFileName[0x100];  // 0x008083f0
+  static int32_t instanceCount;            // 0x008084f4
+};
+
+// vtable 0x007832b0
+class LogChatWindow : public lObject {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4d0); }
+  // MCX.EXE 2.99.7.2601 @ 0x006f0530 ??_GLogChatWindow@@UAEPAXI@Z (LogChatWindow::`scalar deleting destructor')
+  // MCX.EXE 2.99.7.2601 @ 0x0070b1b0 ??1LogChatWindow@@UAE@XZ (LogChatWindow::~LogChatWindow)
+  ~LogChatWindow() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0070aed0 ?init@LogChatWindow@@QAEXJJJJJ@Z (LogChatWindow::init)
+  void init(int32_t atX, int32_t atY, int32_t w, int32_t h, int32_t scrollback);
+  using lObject::init;
+  // MCX.EXE 2.99.7.2601 @ 0x0070b1e0 ?ShowGUIWindow@LogChatWindow@@UAEXH@Z (LogChatWindow::ShowGUIWindow)
+  void ShowGUIWindow(int32_t show) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0070b1f0 ?destroy@LogChatWindow@@UAEXXZ (LogChatWindow::destroy)
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0070b270 ?handleNetworkMessage@LogChatWindow@@QAEXKPBX@Z (LogChatWindow::handleNetworkMessage)
+  void handleNetworkMessage(uint32_t from, const void* message);
+  // MCX.EXE 2.99.7.2601 @ 0x0070b2a0 ?processChatString@LogChatWindow@@QAEXKPADJ@Z (LogChatWindow::processChatString)
+  void processChatString(uint32_t from, const char* text, int32_t kind);
+  // MCX.EXE 2.99.7.2601 @ 0x0070b460 ?handleEvent@LogChatWindow@@UAEXPAVaEvent@@@Z (LogChatWindow::handleEvent)
+  void handleEvent(aEvent* event) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0070b490 ?resize@LogChatWindow@@QAEXJ@Z (LogChatWindow::resize)
+  void resize(int32_t h);
+  using lObject::resize;
+  // MCX.EXE 2.99.7.2601 @ 0x0070b640 ?reset@LogChatWindow@@QAEXXZ (LogChatWindow::reset)
+  void reset();
+
+  ScrollPane* scroll = nullptr;  // +0x4bc
+  lPort* strip = nullptr;        // +0x4c0
+  lChatInput* input = nullptr;   // +0x4c4
+  int32_t field4c8 = 0;          // +0x4c8
+  int32_t scrollback = 0;        // +0x4cc
+};

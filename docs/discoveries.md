@@ -1805,3 +1805,6 @@ When a mission ends the game writes the next mission's starting force from what 
 - In the load and save lists the games are sorted by their names exactly as typed (capital letters first: "Zulu" comes before "alpha"). The list is rebuilt when the screen is shown, and the game you had selected stays selected under its name.
 - On the save screen the first line is "<empty>" (a new save game) whenever a mission is under way; every other line is a save with the mission it was made in.
 - Which master mission file a save's mission is read from depends on the planet the save was made on; a save made before the planet was written (no planet in it) is read from the first file.
+
+- On the logistics chat strip (and anywhere the game prints text through `%c`), a centered line that is wider than the
+  area is cut where it stops fitting, and the letter it was cut at is printed twice, at the start of the next line.

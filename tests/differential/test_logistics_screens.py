@@ -32,16 +32,27 @@ import test_logistics_dialogs as td  # noqa: E402
 from heaps import s32  # noqa: E402
 from original import finish  # noqa: E402
 from test_widgets import CLASSES, Fail, u  # noqa: E402
-from test_logistics_panes import LOBJ_NEW, Round, W, H, info, PANE_NEW, PANE_VTABLE, PANE_INIT0  # noqa: E402
+from test_logistics_panes import LOBJ_NEW, LOBJ_VTABLE, Round, W, H, info, PANE_NEW, PANE_VTABLE, PANE_INIT0  # noqa: E402
 
 I32 = ctypes.c_int32
 S = ctypes.c_char_p
 P = ctypes.c_void_p
 
-FSP, GEN = 47, 48
-NAMES = {FSP: 'FileScrollPane', GEN: 'GenericScreen'}
-VTABLE = {FSP: 0x0078196c, GEN: 0x00781be0}
-SIZE = {FSP: 0x550, GEN: 0x4dc}
+FSP, GEN, SPL = 47, 48, 49
+NAMES = {FSP: 'FileScrollPane', GEN: 'GenericScreen', SPL: 'MCSplashScreen'}
+VTABLE = {FSP: 0x0078196c, GEN: 0x00781be0, SPL: 0x00781aac}
+SIZE = {FSP: 0x550, GEN: 0x4dc, SPL: 0x4e4}
+SPL_CTOR, SPL_INIT, SPL_SHOW_BLOCK = 0x006e4b70, 0x006e4d90, 0x006e61d0
+SPLASH_ADDR = 0x008084f0
+SPLASH_NAME = 0x008083f0
+SPLASH_COUNT = 0x008084f4
+# MCSplashScreen::init's "Callback" routines (0xc to 0x29 by number), and the events and toggles
+MENU = {0xc: 0x00703950, 0xd: 0x00703a80, 0xe: 0x00703c90, 0xf: 0x00704920, 0x10: 0x00703690, 0x11: 0x00703810,
+        0x12: 0x00704a90, 0x13: 0x00704bd0, 0x14: 0x00704dd0, 0x15: 0x007054f0, 0x16: 0x00705590, 0x17: 0x007055a0,
+        0x18: 0x00705720, 0x19: 0x00705780, 0x23: 0x00702670, 0x24: 0x007026f0, 0x25: 0x00704eb0, 0x26: 0x00704fb0,
+        0x28: 0x00700aa0, 0x29: 0x00701e80}
+EVENTS = {100: 0x00705a50, 101: 0x00706090, 102: 0x007060b0, 103: 0x007060f0, 104: 0x00706130}
+TOGGLES = {105: 0x00706170, 106: 0x007061d0, 107: 0x00706230}
 FSP_INIT, GEN_INIT, GEN_PALETTE = 0x006e1ae0, 0x006e3a10, 0x006e3840
 FIT_CTOR, FIT_DTOR, FIT_OPEN, FIT_CLOSE = 0x00649090, 0x006490d0, 0x00649ed0, 0x00649f50
 SAVE_PATH, MISSION_PATH, MOVIE_PATH, MEMORY_STATUS, EMPTY_FILE = 0x007aa828, 0x0079433c, 0x007946ac, 0x007ab1e4, 0x0080864c
@@ -53,6 +64,7 @@ CALLBACKS = [0x00700e50, 0x00701200, 0x00701b10, 0x007021f0, 0x00701570, 0x00702
 CALLS = {
     500: (0x006e2860, 't'), 501: (0x006e2a50, 'ta'), 502: (0x006e33a0, 'a'), 503: (0x006e3510, 'a'),
     504: (0x006e27d0, 'ab', 'r'),
+    700: (SPL_SHOW_BLOCK, 'a'),
 }
 WORDS = ['alpha', 'beta', 'gamma', 'delta', 'omega', 'Zulu', 'zulu', 'first', 'Second', 'x', 'save1', 'Camp', 'camp',
          'test']
@@ -62,8 +74,10 @@ SIGNATURES = {
     'probe_ls_write_save': ([S, I32, I32, I32, I32], None),
     'probe_ls_write_script': ([S, S], None),
     'probe_ls_generic': ([S], I32),
+    'probe_ls_splash': ([S], I32),
     'probe_ls_fill_headers': ([I32, I32, ctypes.c_uint32], None),
     'probe_ls_fill_element': ([I32, I32, ctypes.c_uint32], None),
+    'probe_ls_fill_tab': ([I32, I32, ctypes.c_uint32], None),
     'probe_ls_callbacks': ([I32, ctypes.POINTER(I32)], None),
 }
 
@@ -73,16 +87,18 @@ class Screens(td.Dialogs):
         super().__init__()
         CLASSES.append((NAMES[GEN], VTABLE[GEN], SIZE[GEN], None))
         gen_cls = len(CLASSES) - 1
+        CLASSES.append((NAMES[SPL], VTABLE[SPL], SIZE[SPL], None))
+        spl_cls = len(CLASSES) - 1
         o, p = self.o, self.probe
         for name, (args, res) in SIGNATURES.items():
             fn = getattr(p, name)
             fn.argtypes, fn.restype = args, res
         self.vtables = {c[1]: k for k, c in enumerate(CLASSES)}
         self.vtables[VTABLE[FSP]] = tp.PANE  # (a scroll pane to the base states)
-        tc.MINE = tc.MINE + (gen_cls,)
+        tc.MINE = tc.MINE + (gen_cls, spl_cls)
         os.chdir(self.art_dir.name)
-        logistics = o.alloc(0x500)
-        o.write(logistics, o.read(o.r32(0x00808634), 0x240) + bytes(0x500 - 0x240))
+        logistics = o.alloc(0x1500)
+        o.write(logistics, o.read(o.r32(0x00808634), 0x240) + bytes(0x1500 - 0x240))
         o.u32(0x00808634, logistics)
         for d in ('s', 'm', 'mv'):
             os.makedirs(d, exist_ok=True)
@@ -90,7 +106,7 @@ class Screens(td.Dialogs):
         made = random.Random(232)
         for name, (pw, ph) in (('splashscroll', (13, 14)), ('splashsupbup', (13, 15)), ('splashsdnbup', (13, 15))):
             td.tga(art / 'logart' / f'{name}.tga', pw, ph, made)
-        for name, (pw, ph) in (('g_bg', (200, 150)), ('g_up', (40, 20)), ('g_dn', (40, 20)), ('g_gr', (40, 20)),
+        for name, (pw, ph) in (('g_bg', (200, 150)), ('g_bg2', (120, 90)), ('g_up', (40, 20)), ('g_dn', (40, 20)), ('g_gr', (40, 20)),
                                ('g_ov', (40, 20))):
             td.tga(art / f'{name}.tga', pw, ph, made)
         (art / 'mv' / 'opening.smk').parent.mkdir(exist_ok=True)
@@ -107,6 +123,12 @@ class Screens(td.Dialogs):
         o.u32(self.meminfo + 8, 0x7fffffff)
         for k, addr in enumerate(CALLBACKS):
             o.stub_function(addr, (lambda code: lambda o_: (self.log.append(code), 0)[1])(30 + k if k < 11 else 41), 0)
+        for n, addr in MENU.items():
+            o.stub_function(addr, (lambda code: lambda o_: (self.log.append(code), 0)[1])(50 + n), 0)
+        for code, addr in {**EVENTS}.items():
+            o.stub_function(addr, (lambda code: lambda o_: (self.log.extend([code, s32(o_.r32(o_.arg(1)))]), 0)[1])(code), 0)
+        for code, addr in TOGGLES.items():
+            o.stub_function(addr, (lambda code: lambda o_: (self.log.append(code), 0)[1])(code), 0)
         o.stub_function(tw.ASSERT, lambda o_: o_.arg(0) or self.fail(f'the original asserted: {self.ctext(o_.arg(2))!r}'))
         self.finds = {}
         self.screens_ok = False
@@ -123,7 +145,7 @@ class Screens(td.Dialogs):
         o.stub_function(FINDFIRST, self.findfirst)
         o.stub_function(FINDNEXT, self.findnext)
         o.stub_function(FINDCLOSE, lambda o_: 0)
-        self.seen.update(clicks=0, lists=0, screens=0, files=0, selects=0, shown=0)
+        self.seen.update(splashes=0, blocks=0, clicks=0, lists=0, screens=0, files=0, selects=0, shown=0)
 
     # --- _findfirst and _findnext over the folder, names matched without regard to case ---
     def findfirst(self, o_):
@@ -166,14 +188,16 @@ class Screens(td.Dialogs):
 
     # --- the state ---
     def orig_state(self, a):
-        c = self.cls(a)
+        c = None
         v = super().orig_state(a)
         o, r32 = self.o, self.o.r32
         if r32(a) == VTABLE[FSP]:
             c = FSP
         elif r32(a) == VTABLE[GEN]:
             c = GEN
-        if c not in (FSP, GEN):
+        elif r32(a) == VTABLE[SPL]:
+            c = SPL
+        if c is None:
             return v
         at = lambda off: r32(a + off)  # noqa: E731
         sat = lambda off: s32(r32(a + off))  # noqa: E731
@@ -202,6 +226,16 @@ class Screens(td.Dialogs):
             elements = at(0x4bc)
             for k in range(sat(0x4c0) if elements else 0):
                 v.append(self.index(r32(elements + 4 * k)))
+            if c == SPL:
+                count, blocks = sat(0x4dc), at(0x4e0)
+                v += [count, int(blocks != 0), int(blocks != 0), s32(r32(SPLASH_COUNT)), int(r32(SPLASH_ADDR) != 0)]
+                v += self.lp_port(r32(SPLASH_ADDR))
+                v += self.text_of(SPLASH_NAME)
+                for k in range(count if blocks else 0):
+                    block = r32(blocks + 4 * k)
+                    v.append(int(block != 0))
+                    if block:
+                        v += list(o.read(block, max(sat(0x4c0), 0)))
         return v
 
     # --- making ---
@@ -229,18 +263,20 @@ class Screens(td.Dialogs):
             o.call(tw.OBJ_CTOR, ecx=a)
             o.write(a + 0x4ac, bytes(SIZE[kind] - 0x4ac))
             o.u32(a, VTABLE[kind])
+            if kind == SPL:
+                o.call(SPL_CTOR, ecx=a)
             fit = o.alloc(0x60)
             o.write(fit, bytes(0x60))
             o.call(FIT_CTOR, ecx=fit)
             want = s32(o.call(FIT_OPEN, ecx=fit, stack_args=(self.cstr(script), 1, 0x32)))
             if want != 0:
                 self.fail(f'the original could not open {script}')
-            o.call(GEN_INIT, ecx=a, stack_args=(fit,))
+            o.call(SPL_INIT if kind == SPL else GEN_INIT, ecx=a, stack_args=(fit,))
             o.call(FIT_CLOSE, ecx=fit)
             o.call(FIT_DTOR, ecx=fit)
             o.u32(a + 0x4a0, self.log_event)
             self.made.append(a)
-            got = self.probe.probe_ls_generic(script.encode())
+            got = (self.probe.probe_ls_splash if kind == SPL else self.probe.probe_ls_generic)(script.encode())
             self.last_script = script
             want = len(self.made) - 1
             self.bind_children(a)
@@ -248,8 +284,10 @@ class Screens(td.Dialogs):
                 child = o.r32(o.r32(a + 0x4bc) + 4 * e)
                 if o.r32(child) == VTABLE[FSP]:
                     self.fill_headers(child, len(self.made) - 1, e, 0x4321 + len(self.made) + e)
-                elif o.r32(child) == 0x007816f0:  # a button: its own picture holds what the heap left
+                elif o.r32(child) in (0x007816f0, LOBJ_VTABLE, 0x00781e5c, 0x00781f9c, 0x007820dc):  # a button or picture: its own picture holds what the heap left
                     self.fill_own(child, len(self.made) - 1, e, 0x9876 + len(self.made) + e)
+                if o.r32(child) in (0x00781f9c, 0x00781e5c):  # a scrolling text or a game list: its tab's picture
+                    self.fill_tab(child, len(self.made) - 1, e, 0x5432 + len(self.made) + e)
         if got != want:
             self.fail(f'make {NAMES[kind]}: the port gave {got}, the original {want}')
         self.walk()
@@ -284,6 +322,19 @@ class Screens(td.Dialogs):
             o.write(o.r32(o.r32(port + 0xc)), data)
         self.probe.probe_ls_fill_element(index, element, seed)
 
+    def fill_tab(self, child, index, element, seed):
+        o = self.o
+        tab = o.r32(child + 0x4d8)
+        port = o.r32(tab + 0x4ac) if tab else 0
+        if port and o.r32(port + 0xc) and o.r32(o.r32(port + 0xc)):
+            state = seed
+            data = bytearray()
+            for _ in range(s32(o.r32(port + 4)) * s32(o.r32(port + 8))):
+                state = (state * 1103515245 + 12345) & 0xffffffff
+                data.append((state >> 16) & 0xff)
+            o.write(o.r32(o.r32(port + 0xc)), data)
+        self.probe.probe_ls_fill_tab(index, element, seed)
+
     def bind_children(self, a):
         """The original's callbacks of a generic screen's buttons: which of the 12 routines, then logging ones."""
         o, r32 = self.o, self.o.r32
@@ -296,6 +347,9 @@ class Screens(td.Dialogs):
                 callback = self.vcall_at(e, 0x144)
                 routine = r32(callback + 4)
                 kinds = CALLBACKS.index(routine) if routine in CALLBACKS else -1
+                for number, addr in MENU.items():
+                    if routine == addr:
+                        kinds = 100 + number
             self.screen_callbacks.append(kinds)
         got = (I32 * max(n, 1))()
         self.probe.probe_ls_callbacks(len(self.made) - 1, got)
@@ -307,7 +361,7 @@ class Screens(td.Dialogs):
         return self.op_s(op, i, a, b, c, d, e, text, what)
 
     def op_s(self, op, i, a, b, c, d, e, text, what):
-        if op not in CALLS and op not in (505, 506, 507, 508, 509):
+        if op not in CALLS and op not in (505, 506, 507, 508, 509, 701, 702):
             return super().op(op, i, a, b, c, d, e, text=text, what=what)
         o = self.o
         obj = self.objs[i] if i >= 0 else 0
@@ -329,6 +383,12 @@ class Screens(td.Dialogs):
             self.set_log(a, b, c, d, e)
         elif op == 507:
             self.set_screens(a, b, c, d, e)
+        elif op == 702:
+            o.call(o.r32(o.r32(obj)), ecx=obj, stack_args=(1,))
+        elif op == 701:
+            g = o.r32(0x00808634)
+            for off, k in ((0x4c0, a), (0x4c8, b)):
+                o.u32(g + off, self.objs[k] if k >= 0 else 0)
         elif op == 508:
             want = int(o.call(GEN_PALETTE, ecx=obj, stack_args=(taddr,)) != 0)
         elif op == 509:
@@ -444,6 +504,56 @@ def script_for(r, with_list, main=False):
     return '\n'.join(lines)
 
 
+MENU_CALLBACKS = [0, 1, 2, 3, 4, 5, 6, 7, 11] + sorted(MENU)
+
+
+def splash_script(r):
+    """The FIT of a splash screen: the background, then buttons (every callback), text, a picture, a scrolling text, a game
+    list, sliders and a file list, and the blocks that show some of them. (No tool buttons: docs/logistics.md.)"""
+    lines = ['B|Elements', 'L|NumElements|%d']
+    n = [0]
+
+    def element(kind, extra):
+        lines.append(f'B|Element{n[0]}')
+        n[0] += 1
+        lines.append(f'L|ElementType|{kind}')
+        lines.extend([f'L|Left|{r.randrange(0, 120)}', f'L|Top|{r.randrange(0, 100)}', f'L|Width|{r.randrange(30, 180)}',
+                      f'L|Height|{r.randrange(45, 100) if kind in (5, 7, 8) else r.randrange(16, 120)}'])
+        lines.extend(extra)
+
+    element(0, [f'S|NormalArt|{r.choice(["g_bg.tga", "g_bg.tga", "g_bg2.tga"])}', f'O|UseBackPalette|{r.randrange(2)}'])
+    for _ in range(r.randrange(4, 12)):
+        pick = r.random()
+        art = lambda a: r.choice([a, 'NONE', a])  # noqa: E731
+        if pick < 0.55:
+            extra = [f'S|NormalArt|{art("g_up.tga")}', f'S|GreyArt|{art("g_gr.tga")}', f'S|PressArt|{art("g_dn.tga")}',
+                     f'S|OverArt|{art("g_ov.tga")}', f'L|OverSFX|{r.randrange(-1, 30)}', f'L|PressSFX|{r.randrange(0, 30)}']
+            if r.random() < 0.9:
+                extra.append(f'L|Callback|{r.choice(MENU_CALLBACKS + [8, 9, 10])}')
+            element(1, extra)
+        elif pick < 0.65:
+            element(4, ['S|NormalArt|g_up.tga'])
+        elif pick < 0.75:
+            element(6, ['S|NormalArt|g_up.tga'])
+        elif pick < 0.83:
+            element(7, ['S|NormalArt|g_up.tga', f'O|Scrolling|{r.randrange(2)}'])
+        elif pick < 0.9:
+            element(8, ['S|NormalArt|g_up.tga'])
+        else:
+            element(9, ['S|NormalArt|g_up.tga', f'L|MinValue|{r.randrange(0, 20)}', f'L|MaxValue|{r.randrange(20, 200)}',
+                        f'L|Callback|{r.choice([0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0])}'])
+    if r.random() < 0.3:
+        element(5, ['S|NormalArt|g_up.tga', f'O|SavePane|{r.randrange(2)}'])
+    count = n[0]
+    lines[1] = lines[1] % count
+    if r.random() < 0.8:
+        blocks = r.randrange(1, 5)
+        lines.extend(['B|Blocks', f'L|Block Count|{blocks}'])
+        for k in range(blocks):
+            lines.append(f'U|Block{k}|' + ','.join(str(r.randrange(0, count) if r.random() < 0.6 else 0) for _ in range(count)))
+    return '\n'.join(lines)
+
+
 def run_round(t, r, rnd, calls):
     rd = Round(t, calls)
     t.tick = r.randrange(1 << 31)
@@ -470,6 +580,13 @@ def run_round(t, r, rnd, calls):
         made[k] = GEN
         t.gen_kind[k] = 'main' if main else 'list' if listed else 'plain'
         t.seen['screens'] += 1
+    for _ in range(r.randrange(1, 3)):
+        script = f's{rnd}_{len(made)}.fit'
+        t.probe.probe_ls_write_script(script.encode(), splash_script(r).encode())
+        k = t.make_s(SPL, 0, 0, 0, 0, script=script)
+        made[k] = SPL
+        t.gen_kind[k] = 'splash'
+        t.seen['splashes'] += 1
     n = tries = 0
     while n < 90 and tries < 3000:
         tries += 1
@@ -530,6 +647,14 @@ def run_round(t, r, rnd, calls):
         else:
             kids = [t.index(t.o.r32(t.o.r32(a + 0x4bc) + 4 * q)) for q in range(s32(t.o.r32(a + 0x4c0)))]
             y = r.random()
+            if kind == SPL and r.random() < 0.25:
+                if r.random() < 0.6:
+                    rd.call(700, i, r.randrange(0, max(s32(t.o.r32(a + 0x4dc)), 0) + 2), what=f'{what}: showBlock')
+                    t.seen['blocks'] += 1
+                else:
+                    pool = [t.index(t.made[q]) for q in made if made[q] == SPL and t.made[q]]
+                    rd.call(701, -1, r.choice(pool + [-1]), r.choice(pool + [-1]), what=f'{what}: the splash screens')
+                continue
             if x < 0.06:
                 rd.call(1, i, what=f'{what}: draw')
             elif x < 0.18 and t.screens_ok and t.gen_kind[k] != 'plain':
@@ -563,6 +688,8 @@ def run_round(t, r, rnd, calls):
             elif x < 0.9 and [q for q in kids if q >= 0]:
                 kid = r.choice([q for q in kids if q >= 0])
                 kc, kx, ky, kw, kh, _, _ = info(t, t.objs[kid])
+                if kind == SPL and t.o.r32(t.objs[kid]) == VTABLE[FSP]:
+                    continue  # (a click on a row runs the file screens' actions: built, not driven)
                 if t.o.r32(t.objs[kid]) == VTABLE[FSP]:
                     lh = s32(t.o.r32(t.objs[kid] + 0x54c)) or 14
                     typ = r.choice([1, 1, 0x10, 0x10, 4, 7, 0x13])
@@ -590,7 +717,7 @@ def run_round(t, r, rnd, calls):
     t.screens_ok = False
     while rd.alive():
         k = rd.alive()[0]
-        rd.call(99, t.index(t.made[k]), what=f'round {rnd}: delete made {k}')
+        rd.call(702 if made.get(k) == SPL else 99, t.index(t.made[k]), what=f'round {rnd}: delete made {k}')
     t.compare(f'round {rnd}: the end', heaps=True)
     return rd.n
 
@@ -607,7 +734,7 @@ def main():
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the logistics file list and generic screen, {calls} calls in {rounds} rounds ({s["lists"]} lists, '
-                 f'{s["screens"]} screens, {s["files"]} file scans, {s["selects"]} selections, {s["shown"]} shows, {s["clicks"]} clicks on a selection, '
+                 f'{s["screens"]} screens, {s["splashes"]} splash screens, {s["blocks"]} showBlock calls, {s["files"]} file scans, {s["selects"]} selections, {s["shown"]} shows, {s["clicks"]} clicks on a selection, '
                  f'{s["deleted"]} objects deleted by a call, {s["lpixels"]} logistics pixel compares, {s["heaps"]} heap '
                  f'compares), against the original')
 

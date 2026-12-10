@@ -36,6 +36,10 @@ LogGenHooks logGenHooks;
 GameListHooks gameListHooks;
 LogisticsFields logFields;
 GenericScreenCallbacks genericScreenCallbacks;
+SplashHooks splashHooks;
+lPort* MCSplashScreen::genericPort = nullptr;
+char MCSplashScreen::genericPortFileName[0x100] = {};
+int32_t MCSplashScreen::instanceCount = 0;
 int32_t LoadingSolo = 0;
 const char* EmptyFile = "";
 uint32_t deletedSessions[64][4] = {};
@@ -1602,7 +1606,7 @@ int32_t GenericScreen::init(FitIniFile* fit) {
   result = uint32_t(fit->readIdLong("NumElements", numElements));
   Assert(result == 0, result, " Could not Find Elements number in Generic Screen ", nullptr);
   const int32_t total = numElements;
-  // FIX (A): docs/fixes.md (FileScrollPane::getAllFiles): the elements are pointers, 8 bytes here: they live beside the block.
+  // FIX (A): docs/fixes.md (MCSplashScreen::init): the element pointers are 8 bytes: the array lives beside the block.
   elementsBlock = logisticsHeap->malloc(uint32_t(total) << 2);
   elements = static_cast<aObject**>(std::calloc(size_t(total > 0 ? total : 1), sizeof(aObject*)));
   Assert(elementsBlock != nullptr, 0, " No RAM for Generic Screen Elements ", nullptr);
@@ -1765,3 +1769,498 @@ void GenericScreen::handleEvent(aEvent* event) {
   if (eventRoutine != nullptr) eventRoutine(this, event);
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x006e4b70 MCSplashScreen::MCSplashScreen
+MCSplashScreen::MCSplashScreen() {
+  const bool first = instanceCount == 0;
+  if (first && genericPort == nullptr) {
+    genericPort = new lPort;
+    std::strcpy(genericPortFileName, "None");
+  }
+  blocks = nullptr;
+  blockCount = -1;
+  ++instanceCount;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e4c80 MCSplashScreen::~MCSplashScreen
+MCSplashScreen::~MCSplashScreen() {
+  --instanceCount;
+  lportValue = nullptr;
+  if (instanceCount == 0 && genericPort != nullptr) {
+    genericPort->destroy();
+    delete genericPort;
+    genericPort = nullptr;
+  }
+  if (blocks != nullptr) {
+    for (int32_t i = 0; i < blockCount; ++i) {
+      if (blocks[i] != nullptr) {
+        freeHeap(blocks[i]);
+        blocks[i] = nullptr;
+      }
+    }
+    freeHeap(blocksBlock);
+    blocksBlock = nullptr;
+    std::free(blocks);
+    blocks = nullptr;
+  }
+}
+
+namespace {
+// 0x006e4d90 (init): the "Callback" switch, 0 to 0xb as GenericScreen's, 0xc to 0x29 from SplashHooks::menu.
+void (*buttonRoutine(int32_t which, bool& known))() {
+  known = true;
+  GenericScreenCallbacks& hooks = genericScreenCallbacks;
+  switch (which) {
+    case 0: return hooks.newCampaign;
+    case 1: return hooks.saveScreen;
+    case 2: return hooks.loadScreen;
+    case 3: return hooks.showPreferences;
+    case 4: return hooks.connectScreen;
+    case 5: return hooks.replayCinema;
+    case 6: return hooks.returnToGame;
+    case 7: return hooks.gameOverMan;
+    case 8: return hooks.loadGame;
+    case 9: return hooks.saveGame;
+    case 10: return hooks.deleteGame;
+    case 0xb: return logGenHooks.cancel;
+    case 0xc: case 0xd: case 0xe: case 0xf: case 0x10: case 0x11: case 0x12: case 0x13: case 0x14: case 0x15:
+    case 0x16: case 0x17: case 0x18: case 0x19: case 0x23: case 0x24: case 0x25: case 0x26: case 0x28: case 0x29:
+      return splashHooks.menu[which];
+    default: known = false; return nullptr;
+  }
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006e4d90 MCSplashScreen::init
+int32_t MCSplashScreen::init(FitIniFile* fit) {
+  char art[0xf9];
+  char block[12];
+  uint32_t result = uint32_t(fit->seekBlock("Elements"));
+  Assert(result == 0, result, " Could not Find Elements block in Generic Screen ", nullptr);
+  result = uint32_t(fit->readIdLong("NumElements", numElements));
+  Assert(result == 0, result, " Could not Find Elements number in Generic Screen ", nullptr);
+  // FIX (A): docs/fixes.md (MCSplashScreen::init): the element pointers are 8 bytes: the array lives beside the block.
+  elementsBlock = logisticsHeap->malloc(uint32_t(numElements) << 2);
+  elements = static_cast<aObject**>(std::calloc(size_t(numElements > 0 ? numElements : 1), sizeof(aObject*)));
+  Assert(elementsBlock != nullptr, 0, " No RAM for Generic Screen Elements ", nullptr);
+  if (fit->seekBlock("Blocks") == 0) {
+    result = uint32_t(fit->readIdLong("Block Count", blockCount));
+    Assert(result == 0, result, " Could not find block count in Generic Screen ", nullptr);
+    const int32_t count = blockCount;
+    // FIX (A): docs/fixes.md (MCSplashScreen::init): the block pointers are 8 bytes: the array lives beside the block.
+    blocksBlock = logisticsHeap->malloc(uint32_t(count) << 2);
+    blocks = static_cast<uint8_t**>(std::calloc(size_t(count > 0 ? count : 1), sizeof(uint8_t*)));
+    Assert(blocksBlock != nullptr, 0, " No RAM for Generic Screen Block Array ", nullptr);
+    const uint32_t size = uint32_t(numElements);
+    for (int32_t i = 0; i < count; ++i) {
+      uint8_t* bytes = static_cast<uint8_t*>(logisticsHeap->malloc(size));
+      blocks[i] = bytes;
+      std::snprintf(block, sizeof block, "Block%d", i);
+      fit->readIdUCharArray(block, bytes, size);
+    }
+  }
+  for (int32_t i = 0; i < numElements; ++i) {
+    int32_t type = -1;
+    int32_t left, top, w, h;
+    std::snprintf(block, sizeof block, "Element%d", i);
+    result = uint32_t(fit->seekBlock(block));
+    Assert(result == 0, result, " Could not Find Element block in Generic Screen ", nullptr);
+    result = uint32_t(fit->readIdLong("ElementType", type));
+    Assert(result == 0, result, " Could not Find Element Type in Generic Screen ", nullptr);
+    result = uint32_t(fit->readIdLong("Left", left));
+    Assert(result == 0, result, " Could not Find Element Coord in Generic Screen ", nullptr);
+    result = uint32_t(fit->readIdLong("Top", top));
+    Assert(result == 0, result, " Could not Find Element Coord in Generic Screen ", nullptr);
+    result = uint32_t(fit->readIdLong("Width", w));
+    Assert(result == 0, result, " Could not Find Element Coord in Generic Screen ", nullptr);
+    result = uint32_t(fit->readIdLong("Height", h));
+    Assert(result == 0, result, " Could not Find Element Coord in Generic Screen ", nullptr);
+    result = uint32_t(fit->readIdString("NormalArt", art, 0xf9));
+    Assert(result == 0, result, " Could not Find Element Art in Generic Screen ", nullptr);
+    switch (type) {
+      case 0: {
+        Assert(i == 0, uint32_t(i), " If there's a background it MUST be the first element ", nullptr);
+        if (!sameNoCase(genericPortFileName, art)) {
+          std::strcpy(genericPortFileName, art);
+          result = uint32_t(genericPort->init(art));
+          Assert(result == 0, result, " Could not find background Art in Generic Screen ", nullptr);
+        }
+        int32_t usePalette = 0;
+        result = uint32_t(fit->readIdBoolean("UseBackPalette", usePalette));
+        Assert(result == 0, result, " Could not find UseBackPalette for background Generic Screen init ", nullptr);
+        if (usePalette != 0) palette = getPaletteFromArt(art);
+        result = uint32_t(lObject::init(left, top, w, h, nullptr, genericPort));
+        Assert(result == 0, result, " Could not start background Generic Screen ", nullptr);
+        displayPort = nullptr;
+        lportValue = genericPort;
+        elements[i] = this;
+        break;
+      }
+      case 1: {
+        lButton* button = new lButton;
+        result = uint32_t(button->init(left, top, w, h, nullptr));
+        button->SetTransparent(-1);
+        Assert(result == 0, result, " Couldn't init new button ", nullptr);
+        if (!sameNoCase(art, "NONE")) {
+          result = uint32_t(button->setUpPicture(art));
+          Assert(result == 0, result, " Couldn't locate button upPicture image ", nullptr);
+        }
+        result = uint32_t(fit->readIdString("GreyArt", art, 0xf9));
+        Assert(result == 0, result, " Could not Find gray button art in Generic Screen ", nullptr);
+        if (!sameNoCase(art, "NONE")) {
+          result = uint32_t(button->setGrayPicture(art));
+          Assert(result == 0, result, " Couldn't locate button grayPicture image ", nullptr);
+        }
+        result = uint32_t(fit->readIdString("PressArt", art, 0xf9));
+        Assert(result == 0, result, " Could not Find down button art in Generic Screen ", nullptr);
+        if (!sameNoCase(art, "NONE")) {
+          result = uint32_t(button->setDownPicture(art));
+          Assert(result == 0, result, " Couldn't locate button downPicture image ", nullptr);
+        }
+        result = uint32_t(fit->readIdString("OverArt", art, 0xf9));
+        Assert(result == 0, result, " Could not Find button rollover art in Generic Screen ", nullptr);
+        if (!sameNoCase(art, "NONE")) {
+          result = uint32_t(button->setOverPicture(art));
+          Assert(result == 0, result, " Couldn't locate button downPicture image ", nullptr);
+        }
+        int32_t sound = 0;
+        result = uint32_t(fit->readIdLong("OverSFX", sound));
+        Assert(result == 0, result, " Could not Find Element Sound in Generic Screen ", nullptr);
+        button->enterSound = uint32_t(sound);
+        result = uint32_t(fit->readIdLong("PressSFX", sound));
+        Assert(result == 0, result, " Could not Find Element Sound in Generic Screen ", nullptr);
+        button->clickSound = uint32_t(sound);
+        int32_t which = 0;
+        if (fit->readIdLong("Callback", which) == 0) {
+          bool known = false;
+          void (*routine)() = buttonRoutine(which, known);
+          if (!known) {
+            Fatal(uint32_t(which), " Illegal callback value", nullptr);
+          } else {
+            button->callback()->setExec(routine);
+            if (which == 8 || which == 9) {
+              actionButton = button;
+              button->disabled = -1;
+              button->draw();
+            } else if (which == 10) {
+              deleteButton = button;
+              button->disabled = -1;
+              button->draw();
+            } else if (which == 0xb) {
+              cancelButton = button;
+            }
+          }
+        }
+        elements[i] = button;
+        addChild(button);
+        break;
+      }
+      case 4: {
+        lTextObject* edit = new lTextObject;
+        elements[i] = edit;
+        edit->lObject::init(left, top, w, h, nullptr, nullptr);
+        edit->cursor = 0;
+        edit->cursorX = 0;
+        edit->backColorValue = 0x1f;
+        edit->font = guiFonts.lgBlackFont;
+        VFX_pane_wipe(edit->lportValue->frame(), 0x1f);
+        elements[i]->ShowGUIWindow(-1);
+        addChild(elements[i]);
+        break;
+      }
+      case 5: {
+        FileScrollPane* list = new FileScrollPane;
+        list->init(left, top, w, h);
+        if (fit->readIdBoolean("SavePane", list->savePane) != 0) list->savePane = 0;
+        list->setStartDirectory(savePath);
+        filePane = list;
+        list->ShowGUIWindow(-1);
+        addChild(list);
+        elements[i] = list;
+        break;
+      }
+      case 6: {
+        lObject* image = new lObject;
+        elements[i] = image;
+        image->lObject::init(left, top, w, h, nullptr, nullptr);
+        image->lport()->init(art);
+        addChild(image);
+        elements[i]->setDepth(i == 6 ? -11 : -10);
+        elements[i]->setEventRoutine(splashHooks.imageEvent);
+        break;
+      }
+      case 7: {
+        lScrollTextObject* text = new lScrollTextObject;
+        text->init(left, top, w, h, nullptr);
+        int32_t scrolling = 0;
+        result = uint32_t(fit->readIdBoolean("Scrolling", scrolling));
+        Assert(result == 0, result, " Couldn't locate Scrolling in textscrollpane ", nullptr);
+        text->tab->ShowGUIWindow(scrolling);
+        text->scrolling = scrolling;
+        text->ShowGUIWindow(-1);
+        addChild(text);
+        elements[i] = text;
+        break;
+      }
+      case 8: {
+        GameList* list = new GameList;
+        elements[i] = list;
+        list->init(left, top, w, h, nullptr);
+        elements[i]->ShowGUIWindow(-1);
+        addChild(elements[i]);
+        break;
+      }
+      case 9: {
+        lSlider* slider = new lSlider;
+        elements[i] = slider;
+        slider->init(left, top, w, h, nullptr);
+        int32_t value = 0;
+        result = uint32_t(fit->readIdLong("MinValue", value));
+        Assert(result == 0, result, " Couldn't locate min slider value", nullptr);
+        slider->minValue = value;
+        result = uint32_t(fit->readIdLong("MaxValue", value));
+        Assert(result == 0, result, " Couldn't locate max slider value", nullptr);
+        slider->maxValue = value;
+        int32_t which = 0;
+        result = uint32_t(fit->readIdLong("Callback", which));
+        Assert(result == 0, result, " Couldn't locate callback value", nullptr);
+        if (which >= 0x1a && which <= 0x1d) slider->setEventRoutine(splashHooks.slideEvent[which - 0x1a]);
+        elements[i]->ShowGUIWindow(-1);
+        addChild(elements[i]);
+        break;
+      }
+      case 10: {
+        lToolButton* button = new lToolButton;
+        elements[i] = button;
+        button->init(left, top, w, h, nullptr);
+        button->SetTransparent(-1);
+        if (sameNoCase(art, "NONE")) {
+          button->setBackColor(0xff);
+        } else {
+          result = uint32_t(button->setUpPicture(art));
+          Assert(result == 0, result, " Couldn't locate button upPicture image ", nullptr);
+        }
+        result = uint32_t(fit->readIdString("GreyArt", art, 0xf9));
+        Assert(result == 0, result, " Could not Find gray button art in Generic Screen ", nullptr);
+        if (!sameNoCase(art, "NONE")) {
+          result = uint32_t(button->setGrayPicture(art));
+          Assert(result == 0, result, " Couldn't locate button grayPicture image ", nullptr);
+        }
+        result = uint32_t(fit->readIdString("PressArt", art, 0xf9));
+        Assert(result == 0, result, " Could not Find down button art in Generic Screen ", nullptr);
+        if (!sameNoCase(art, "NONE")) {
+          result = uint32_t(button->setDownPicture(art));
+          Assert(result == 0, result, " Couldn't locate button downPicture image ", nullptr);
+        }
+        result = uint32_t(fit->readIdString("OverArt", art, 0xf9));
+        Assert(result == 0, result, " Could not Find button rollover art in Generic Screen ", nullptr);
+        if (!sameNoCase(art, "NONE")) {
+          result = uint32_t(button->setOverPicture(art));
+          Assert(result == 0, result, " Couldn't locate button downPicture image ", nullptr);
+        }
+        int32_t sound = 0;
+        result = uint32_t(fit->readIdLong("OverSFX", sound));
+        Assert(result == 0, result, " Could not Find Element Sound in Generic Screen ", nullptr);
+        button->enterSound = uint32_t(sound);
+        result = uint32_t(fit->readIdLong("PressSFX", sound));
+        Assert(result == 0, result, " Could not Find Element Sound in Generic Screen ", nullptr);
+        button->clickSound = uint32_t(sound);
+        int32_t which = 0;
+        if (fit->readIdLong("Callback", which) == 0) {
+          if (which == 0x29) {
+            button->callback()->setExec(splashHooks.easyToggle);
+          } else if (which == 0x2a) {
+            button->callback()->setExec(splashHooks.regularToggle);
+          } else if (which == 0x2b) {
+            button->callback()->setExec(splashHooks.hardToggle);
+          } else {
+            Fatal(uint32_t(which), " Illegal callback value", nullptr);
+          }
+        }
+        elements[i]->ShowGUIWindow(-1);
+        addChild(elements[i]);
+        break;
+      }
+      default: break;
+    }
+  }
+  events.screenWindow->addChild(this);
+  ShowGUIWindow(0);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e60a0 MCSplashScreen::destroy
+void MCSplashScreen::destroy() {
+  if (blocks != nullptr) {
+    for (int32_t i = 0; i < blockCount; ++i) {
+      if (blocks[i] != nullptr) {
+        freeHeap(blocks[i]);
+        blocks[i] = nullptr;
+      }
+    }
+    freeHeap(blocksBlock);
+    blocksBlock = nullptr;
+    std::free(blocks);
+    blocks = nullptr;
+  }
+  GenericScreen::destroy();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e6120 MCSplashScreen::ShowGUIWindow
+void MCSplashScreen::ShowGUIWindow(int32_t show) {
+  aObject* timed = nullptr;
+  if (this == logFields.splashA) {
+    // FIX (A): docs/fixes.md (MCSplashScreen::ShowGUIWindow): the fourth element (0x006e6130) is read as it is: a screen with fewer has none.
+    timed = numElements > 3 ? elements[3] : nullptr;
+  } else if (this == logFields.splashB) {
+    timed = this;
+  } else {
+    GenericScreen::ShowGUIWindow(show);
+    return;
+  }
+  if (show != 0) {
+    application->AddTimer(timed, 0, 2000, 0, 0, 0);
+    GenericScreen::ShowGUIWindow(show);
+    return;
+  }
+  application->RemoveTimer(timed, 0);
+  GenericScreen::ShowGUIWindow(show);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e61d0 MCSplashScreen::showBlock
+void MCSplashScreen::showBlock(int32_t index) {
+  // FIX (A): docs/fixes.md (MCSplashScreen::showBlock): a negative index reads before the table (0x006e61e0).
+  if (index < blockCount && index >= 0) {
+    const uint8_t* shown = blocks[index];
+    for (int32_t i = 1; i < numElements; ++i) elements[i]->ShowGUIWindow(0);
+    for (int32_t i = 1; i < numElements; ++i) {
+      if (shown[i] != 0) elements[shown[i]]->ShowGUIWindow(-1);
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0070aed0 LogChatWindow::init
+void LogChatWindow::init(int32_t atX, int32_t atY, int32_t w, int32_t h, int32_t back) {
+  lObject::init(atX, atY, w, h, nullptr, nullptr);
+  VFX_pane_wipe(lport()->frame(), 0xff);
+  SetTransparent(-1);
+  scrollback = back;
+  field4c8 = 0;
+  strip = new lPort;
+  char path[0x100];
+  std::snprintf(path, sizeof path, "%slogart\\lsbdw04.tga", artPath);
+  strip->init(path);
+  strip->copyTo(lportValue->frame(), 0, h - strip->height(), -1);
+  scroll = new ScrollPane;
+  Assert(scroll != nullptr, 0, "Not enough memory for chat scroll", nullptr);
+  scroll->init(0xb8, (h - strip->height()) - 7, 6, 6, static_cast<const char*>(nullptr));
+  addChild(scroll);
+  ScrollPane* pane = scroll;
+  pane->ShowGUIWindow(-1);
+  lPort* shown = new lPort;
+  const int32_t paneWidth = pane->lport()->width();
+  shown->init(paneWidth, back / paneWidth, -1);
+  VFX_pane_wipe(shown->frame(), 0x10);
+  pane->setDisplayPort(shown, -1, -1);
+  pane->setScrollPos(100.0f);
+  lChatInput* line = new lChatInput;
+  input = line;
+  line->init(6, h - 0x21, 0xb8, 0x1a, nullptr);
+  addChild(line);
+  input->ShowGUIWindow(-1);
+  input->draw();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0070b1b0 LogChatWindow::~LogChatWindow
+LogChatWindow::~LogChatWindow() {
+  LogChatWindow::destroy();
+  lObject::destroy();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0070b1e0 LogChatWindow::ShowGUIWindow
+void LogChatWindow::ShowGUIWindow(int32_t show) { showing = show; }
+
+// MCX.EXE 2.99.7.2601 @ 0x0070b1f0 LogChatWindow::destroy
+void LogChatWindow::destroy() {
+  if (scroll != nullptr) delete scroll;
+  scroll = nullptr;
+  if (input != nullptr) delete input;
+  lPort* shown = strip;
+  input = nullptr;
+  if (shown != nullptr) {
+    shown->destroy();
+    delete shown;
+  }
+  strip = nullptr;
+  lObject::destroy();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0070b270 LogChatWindow::handleNetworkMessage
+void LogChatWindow::handleNetworkMessage(uint32_t from, const void* message) {
+  const auto* m = static_cast<const uint8_t*>(message);
+  processChatString(from, reinterpret_cast<const char*>(m + 9), m[8] != 0 ? 6 : 4);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0070b2a0 LogChatWindow::processChatString
+void LogChatWindow::processChatString(uint32_t from, const char* text, int32_t kind) {
+  const char* name = "?";
+  if (from != 0 && chatHooks.playerName) name = chatHooks.playerName(from);
+  if (kind == -1) kind = 6;
+  int32_t colorIndex = 0;
+  if (from != 0 && chatHooks.playerColorIndex) colorIndex = chatHooks.playerColorIndex(from);
+  char line[2048];
+  // FIX (A): docs/fixes.md (LogChatWindow::processChatString): the color index is kept inside chatColor.
+  if (colorIndex < 0 || colorIndex >= 8) colorIndex = 0;
+  std::snprintf(line, sizeof line, "%%fc%d%s: %%fc%d%s", logFields.chatColor[colorIndex], name, kind, text);
+  ScrollPane* pane = scroll;
+  const int32_t paneWidth = pane->lport()->width();
+  const int32_t rows = application->smuti.process(reinterpret_cast<uint8_t*>(line), nullptr, paneWidth, 0);
+  uint8_t* pixels = pane->lport()->bitmap()->buffer;
+  const int32_t fullHeight = pane->lport()->height();
+  // FIX (A): docs/fixes.md (LogChatWindow::processChatString): 0x0070b2a0 moves (height - rows) * width bytes, negative for a line taller than the pane.
+  if (rows < fullHeight) std::memmove(pixels, pixels + paneWidth * rows, size_t(fullHeight - rows) * size_t(paneWidth));
+  PANE box = *pane->lport()->frame();
+  box.x0 = 0;
+  box.y0 = (fullHeight - rows) - 1;
+  box.x1 = paneWidth - 1;
+  box.y1 = fullHeight - 1;
+  VFX_pane_wipe(&box, 0x10);
+  application->smuti.process(reinterpret_cast<uint8_t*>(line), pane->lport(), 0, (fullHeight - rows) - 1);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0070b460 LogChatWindow::handleEvent
+void LogChatWindow::handleEvent(aEvent* event) {
+  x();
+  y();
+  if (event->type == 9 && parent != nullptr) parent->handleEvent(event);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0070b490 LogChatWindow::resize
+void LogChatWindow::resize(int32_t h) {
+  lObject::resize(width(), h);
+  VFX_pane_wipe(lport()->frame(), 0xff);
+  strip->copyTo(lportValue->frame(), 0, h - strip->height(), -1);
+  input->moveTo(6, h - 0x21, 0);
+  lPort* shown = new lPort;
+  lPort* old = scroll->lport();
+  shown->init(old->width(), old->height(), -1);
+  old->copyTo(shown->frame(), 0, 0, -1);
+  if (scroll != nullptr) delete scroll;
+  scroll = new ScrollPane;
+  Assert(scroll != nullptr, 0, "Not enough memory for chat scroll", nullptr);
+  scroll->init(0xb8, (h - strip->height()) - 7, 6, 6, static_cast<const char*>(nullptr));
+  scroll->setDisplayPort(shown, -1, -1);
+  addChild(scroll);
+  scroll->setScrollPos(100.0f);
+  scroll->ShowGUIWindow(-1);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0070b640 LogChatWindow::reset
+void LogChatWindow::reset() {
+  lPort* shown = new lPort;
+  ScrollPane* pane = scroll;
+  lPort* old = pane->lport();
+  shown->init(old->width(), old->height(), -1);
+  VFX_pane_wipe(shown->frame(), 0x10);
+  pane->setDisplayPort(shown, -1, -1);
+  input->text[0] = 0;
+}
