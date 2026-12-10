@@ -4275,6 +4275,7 @@ PROBE void probe_ar_draw(int32_t which) {
 // MC1-74's: the logistics screens' object and port, and the scroll pane (test_logistics_panes.py).
 #include "gui/scrlpane.h"
 #include "logistics/lport.h"
+#include "logistics/loggen.h"
 #include "logistics/ticker.h"
 // MC1-97's: the camera's windows (test_camera_windows.py).
 #include "Camera/camlist.h"
@@ -4301,11 +4302,16 @@ std::vector<int32_t> wgLog;  // the routines' calls: (1, object, type, wParam, l
 // The event the test sent (op 0): only its wParam and lParam are logged; a posted message's (aEvent::clear) are
 // what the original's stack held.
 aEvent* wgSent = nullptr;
+bool wgMaskPosted = false;  // MC1-230: a posted text-focus event (0x1e): no x, y; the wParam, and the lParam of wParam 3 or 4
 void wgLogEvent(aObject* o, aEvent* e) {
   int32_t k = -2;
   for (size_t i = 0; i < wgObjects.size(); ++i)
     if (wgObjects[i] == o) k = int32_t(i);
   const bool sent = e == wgSent;
+  if (wgMaskPosted && !sent && e->type == 0x1e) {
+    wgLog.insert(wgLog.end(), {1, k, e->type, int32_t(e->wParam), e->wParam == 3 || e->wParam == 4 ? e->lParam : -7, -7, -7});
+    return;
+  }
   wgLog.insert(wgLog.end(), {1, k, e->type, sent ? int32_t(e->wParam) : -7, sent ? e->lParam : -7, e->x, e->y});
 }
 void wgLogCallback0() { wgLog.insert(wgLog.end(), {2, 0}); }
@@ -4332,7 +4338,9 @@ int32_t wgClass(aObject* o) {
                                    &typeid(aMessageBox),   &typeid(DebuggerWindow), &typeid(ScrollingTextWindow),
                                    &typeid(lObject),       &typeid(ScrollPane),    &typeid(aStartupWindow),
                                    &typeid(Ticker),        &typeid(viewWindow),    &typeid(aMainWindow),   &typeid(ArtilleryButton),
-                                   &typeid(ToolPalButton), &typeid(VideoWindow),   &typeid(TacticalMap)};
+                                   &typeid(ToolPalButton), &typeid(VideoWindow),   &typeid(TacticalMap),
+                                   &typeid(lButton),       &typeid(lTextObject),   &typeid(lScrollTextObject),
+                                   &typeid(GameList),      &typeid(lSlider)};
   for (int32_t k = 0; k < int32_t(std::size(order)); ++k)
     if (t == *order[k]) return k;
   return 99;
@@ -5500,6 +5508,46 @@ PROBE int32_t probe_wg_state(int32_t i, int32_t* out) {
     lpPort(v, l->lbackground);
     v.insert(v.end(), {l->field4b8, !dynamic_cast<ScrollPane*>(o) && l->lportValue && l->lportValue == l->displayPort});
   }
+  // MC1-230's.
+  if (auto* b = dynamic_cast<lButton*>(o)) {
+    lpPort(v, b->upPicture);
+    lpPort(v, b->downPicture);
+    lpPort(v, b->grayPicture);
+    lpPort(v, b->overPicture);
+    wgCallback(v, b->callbackValue);
+    v.insert(v.end(), {b->pressed, b->disabled, b->over, int32_t(b->clickSound), int32_t(b->enterSound)});
+  }
+  if (auto* t = dynamic_cast<lTextObject*>(o)) {
+    v.insert(v.end(), {t->bufferSize, t->length, t->cursor, t->cursorX, t->type, t->blink, wgFont(t->font),
+                       t->clearOnFocus});
+    for (const char* buffer : {t->buffer, t->original}) {
+      if (buffer)
+        for (int32_t k = 0; k < t->bufferSize; ++k) v.push_back(uint8_t(buffer[k]));
+      else
+        v.push_back(-1);
+    }
+  }
+  if (auto* t = dynamic_cast<lScrollTextObject*>(o)) {
+    v.push_back(t->firstPixel);
+    for (uint8_t c : t->highlightColor) v.push_back(c);
+    v.insert(v.end(), std::begin(t->highlightLine), std::end(t->highlightLine));
+    if (t->textBuffer)
+      for (int32_t k = 0; k < 0x1000; ++k) v.push_back(uint8_t(t->textBuffer[k]));
+    else
+      v.push_back(-1);
+    v.insert(v.end(), {wgIndex(t->tab), t->lines, t->textLength, t->scrolling, t->tabColumn, t->fontSize});
+  }
+  if (auto* t = dynamic_cast<GameList*>(o)) {
+    v.insert(v.end(), {t->numGames, t->selected});
+    for (int32_t k = 0; k < 64; ++k)
+      for (uint32_t word : t->guids[k]) v.push_back(int32_t(word));
+    for (uint32_t word : t->selectedGuid) v.push_back(int32_t(word));
+    v.push_back(nextDeletedSession);
+  }
+  if (auto* t = dynamic_cast<lSlider*>(o)) {
+    v.insert(v.end(), {t->minValue, t->maxValue, t->currentValue});
+    lpPort(v, t->thumb);
+  }
   if (auto* t = dynamic_cast<ScrollPane*>(o)) {
     v.insert(v.end(), {t->sliderHeight, t->sliderTop, t->sliderMaxTop, t->sliderPixels != nullptr,
                        int32_t(t->sliderBytes)});
@@ -5890,6 +5938,70 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
       return 0;
     }
     // MC1-97's (test_camera_windows.py): a camera by its index (probe_cw_camera's; -1 none), a float by its bits.
+    // MC1-230's (test_logistics_controls.py).
+    case 400: return static_cast<lButton*>(o)->setUpPicture(static_cast<const char*>(text));
+    case 401: return static_cast<lButton*>(o)->setOverPicture(static_cast<const char*>(text));
+    case 402: return static_cast<lButton*>(o)->setGrayPicture(static_cast<const char*>(text));
+    case 403: return static_cast<lButton*>(o)->setDownPicture(static_cast<const char*>(text));
+    case 404: o->enter(); return 0;
+    case 405: o->leave(); return 0;
+    case 406: static_cast<lButton*>(o)->disabled = a; return 0;
+    case 407:
+      static_cast<lButton*>(o)->clickSound = uint32_t(a);
+      static_cast<lButton*>(o)->enterSound = uint32_t(b);
+      return 0;
+    case 410: static_cast<lTextObject*>(o)->initBuffer(a, b); return 0;
+    case 411: return static_cast<lTextObject*>(o)->setStringBuffer(static_cast<const char*>(text));
+    case 412: static_cast<lTextObject*>(o)->setCursorPos(a); return 0;
+    case 413: return static_cast<lTextObject*>(o)->isValid(char(a));
+    case 414:
+      static_cast<lTextObject*>(o)->font = a < 0 ? nullptr : &wgFonts[a];
+      static_cast<lTextObject*>(o)->clearOnFocus = b;
+      return 0;
+    case 420: static_cast<lScrollTextObject*>(o)->Print(static_cast<const char*>(text), uint8_t(b)); return 0;
+    case 421: static_cast<lScrollTextObject*>(o)->PrintWrapped(static_cast<char*>(text), uint8_t(b), a); return 0;
+    case 422: static_cast<lScrollTextObject*>(o)->Clear(); return 0;
+    case 423: static_cast<lScrollTextObject*>(o)->ResetPortSize(); return 0;
+    case 424: static_cast<lScrollTextObject*>(o)->CalcFirstPixel(a); return 0;
+    case 425: static_cast<lScrollTextObject*>(o)->PositionScrollTab(); return 0;
+    case 426: static_cast<lScrollTextObject*>(o)->ReceiveClick(a, b); return 0;
+    case 427: return static_cast<lScrollTextObject*>(o)->getTextLine(a, static_cast<char*>(text), b);
+    case 428:
+      static_cast<lScrollTextObject*>(o)->tabColumn = a;
+      static_cast<lScrollTextObject*>(o)->fontSize = b;
+      return 0;
+    case 429:
+      static_cast<lScrollTextObject*>(o)->highlightLine[a & 3] = b;
+      static_cast<lScrollTextObject*>(o)->highlightColor[a & 3] = uint8_t(c);
+      return 0;
+    case 430:
+      static_cast<GameList*>(o)->numGames = a;
+      static_cast<GameList*>(o)->selected = b;
+      return 0;
+    case 431: {
+      auto* g = static_cast<GameList*>(o);
+      g->guids[a & 63][0] = uint32_t(b);
+      g->guids[a & 63][1] = uint32_t(c);
+      g->guids[a & 63][2] = uint32_t(d);
+      g->guids[a & 63][3] = uint32_t(e);
+      return 0;
+    }
+    case 432: {
+      uint32_t* got = static_cast<GameList*>(o)->getSelectedGame();
+      return got ? int32_t(got - &static_cast<GameList*>(o)->guids[0][0]) / 4 : -99;
+    }
+    case 450: {
+      aEvent ev;
+      ev.type = 10;
+      ev.key = uint8_t(a);
+      o->handleEvent(&ev);
+      return 0;
+    }
+    case 440: static_cast<lSlider*>(o)->setCurrentValue(a); return 0;
+    case 441:
+      static_cast<lSlider*>(o)->minValue = a;
+      static_cast<lSlider*>(o)->maxValue = b;
+      return 0;
     case 134: static_cast<viewWindow*>(o)->setWindowCamera(a < 0 ? nullptr : cwCameras[size_t(a)]); return 0;
     case 135: ToggleZoom(); return 0;
     case 136: static_cast<aMainWindow*>(o)->ZoomActivePane(); return 0;
@@ -6090,6 +6202,30 @@ PROBE int32_t probe_lp_make(int32_t kind, int32_t x, int32_t y, int32_t w, int32
     t->init(x, y, w, h, port);
     logisticsTicker = t;
     o = t;
+  } else if (kind >= 37 && kind <= 41) {  // MC1-230's: lButton, lTextObject, lScrollTextObject, GameList, lSlider
+    lObject* l = nullptr;
+    if (kind == 37) {
+      auto* b = new lButton;
+      result = b->init(x, y, w, h, name);
+      l = b;
+    } else if (kind == 38) {
+      auto* t = new lTextObject;
+      result = t->lObject::init(x, y, w, h, nullptr, nullptr);
+      l = t;
+    } else if (kind == 39) {
+      auto* t = new lScrollTextObject;
+      result = t->init(x, y, w, h, name);
+      l = t;
+    } else if (kind == 40) {
+      auto* t = new GameList;
+      result = t->init(x, y, w, h, name);
+      l = t;
+    } else {
+      auto* t = new lSlider;
+      result = t->init(x, y, w, h, name);
+      l = t;
+    }
+    o = l;
   } else if (kind == 27) {
     auto* l = new lObject;
     lPort* port = nullptr;
@@ -6357,4 +6493,22 @@ PROBE int32_t probe_hb_call(int32_t op, uint8_t* date, int32_t a, int32_t b, con
   }
   save(d, date);
   return r;
+}
+
+// MC1-230's: the sound and display the controls call, the Cancel key and the caret, logged as (7, bite), (8), (9) and
+// the caret's 530 ms; the font table filled with the two fonts; the empty file's text.
+PROBE void probe_lc_setup() {
+  wgMaskPosted = true;
+  logGenHooks.playSample = [](uint32_t bite) {
+    wgLog.insert(wgLog.end(), {7, int32_t(bite)});
+    return int32_t(-1);
+  };
+  logGenHooks.updateDisplay = []() {
+    wgLog.insert(wgLog.end(), {8});
+    return int32_t(0);
+  };
+  logGenHooks.cancel = []() { wgLog.insert(wgLog.end(), {9}); };
+  logGenHooks.caretBlinkTime = []() { return uint32_t(530); };
+  for (int32_t k = 0; k < 30; ++k) (&guiFonts.fonts[0][0])[k] = &wgFonts[k % 2];
+  EmptyFile = "<empty>";
 }

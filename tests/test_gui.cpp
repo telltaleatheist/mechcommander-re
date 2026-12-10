@@ -31,10 +31,12 @@
 #include "gui/events.h"
 #include "gui/gdi.h"
 #include "gui/scrlpane.h"
+#include "logistics/loggen.h"
 #include "logistics/lport.h"
 #include "logistics/ticker.h"
 #include "main.h"
 #include "mission/scenario.h"
+#include "fixes/fixes.h"
 #include "iface/iface.h"
 
 namespace {
@@ -773,6 +775,282 @@ TEST(gui_logistics_guards) {
   std::memcpy(artPath, savedArt, sizeof artPath);
   std::filesystem::current_path(savedDir);
   assertHooks = savedHooks;
+}
+
+// The logistics controls' overruns the original has, guarded (FIX (A), docs/fixes.md): a text box whose buffer was made
+// smaller than its length (backspace emptied or cut past the block), the scroll text filled past its 0x1000 bytes and
+// read into a small buffer, the game list given more sessions than its lists hold, a slider as wide as its thumb or
+// with no range, and the buttons, with their pictures, clicked, entered, left and deleted.
+TEST(gui_logistics_controls_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_controls_guards";
+  std::filesystem::create_directories(dir);
+  setWriteFolder(dir);
+  writePicture(dir + "/prefs_02.tga", 6, 9, 5);
+  writePicture(dir + "/up.tga", 12, 8, 6);
+  writePicture(dir + "/down.tga", 10, 7, 7);
+  char savedArt[sizeof artPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  artPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  aFont blank;
+  aFont* const savedFont = guiFonts.blackFont;
+  aFont* savedFonts[10][3];
+  std::memcpy(savedFonts, guiFonts.fonts, sizeof savedFonts);
+  guiFonts.blackFont = &blank;
+  for (auto& row : guiFonts.fonts)
+    for (aFont*& f : row) f = &blank;
+  static int asserts = 0;
+  asserts = 0;
+  const AssertHooks savedHooks = assertHooks;
+  assertHooks.showDialog = [](const char*, uint32_t) {
+    ++asserts;
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+  };
+  const LogGenHooks savedLog = logGenHooks;
+  static int sounds = 0, updates = 0, cancels = 0;
+  sounds = updates = cancels = 0;
+  logGenHooks.playSample = [](uint32_t) { return int32_t(++sounds); };
+  logGenHooks.updateDisplay = [] { return int32_t(++updates); };
+  logGenHooks.cancel = [] { ++cancels; };
+  logGenHooks.caretBlinkTime = [] { return uint32_t(530); };
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x100000, "LogisticsHeap") == 0);
+  const uint32_t left = logisticsHeap->totalCoreLeft();
+  lObject* screen = new lObject;
+  EXPECT(screen->init(0, 0, 60, 40, nullptr, nullptr) == 0);
+  aObject* const savedScreenWindow = events.screenWindow;
+  events.screenWindow = screen;
+
+  // The text box: 30 characters, then a buffer of 4 (initBuffer keeps the length): backspace on the equal buffers clears
+  // `length` bytes and on different ones writes the byte before `length`, both kept inside the 4. The bytes each side
+  // of the block as they were.
+  auto* text = new lTextObject;
+  EXPECT(text->lObject::init(0, 0, 40, 12, nullptr, nullptr) == 0);
+  screen->addChild(text);
+  text->font = &blank;
+  text->initBuffer(40, 0);
+  text->setStringBuffer("abcdefghijklmnopqrstuvwxyz0123");
+  EXPECT(text->length == 30);
+  text->initBuffer(4, 0);
+  aEvent key = at(EVENT_CHAR, 0, 0);
+  key.key = 8;
+  const std::vector<uint32_t> blocks = usedBlocks(logisticsHeap);
+  text->handleEvent(&key);
+  EXPECT(text->length == 0);
+  text->length = 10;
+  text->buffer[0] = 'x';
+  text->handleEvent(&key);
+  EXPECT(text->length == 9);
+  // The same on buffers ASan can see (plain new, 4 bytes): the equal case and the other, with a length past them.
+  char* const heapBuffer = text->buffer;
+  char* const heapOriginal = text->original;
+  text->buffer = new char[4]();
+  text->original = new char[4]();
+  text->length = 30;
+  text->cursor = 2;
+  text->handleEvent(&key);
+  EXPECT(text->length == 0);
+  text->length = 30;
+  text->cursor = 2;
+  text->buffer[0] = 'x';
+  text->handleEvent(&key);
+  EXPECT(text->length == 29);
+  delete[] text->buffer;
+  delete[] text->original;
+  text->buffer = heapBuffer;
+  text->original = heapOriginal;
+  logisticsHeap->walkHeap();  // the headers each side of the 4 bytes as they were
+  EXPECT(logisticsHeap->heapState == 0);
+  EXPECT(usedBlocks(logisticsHeap) == blocks);
+  // A key past the buffer's room, Cancel and Enter, a focus, a timer.
+  text->length = 0;
+  for (uint8_t k : {uint8_t('a'), uint8_t('b'), uint8_t('c'), uint8_t('d'), uint8_t(0x1b), uint8_t(0xd)}) {
+    key.key = k;
+    text->handleEvent(&key);
+  }
+  EXPECT(cancels == 1);
+  aEvent focus = at(0x1e, 0, 0);
+  focus.wParam = 7;
+  text->handleEvent(&focus);
+  aEvent timer = at(EVENT_TIMER, 0, 0);
+  text->handleEvent(&timer);
+  focus.wParam = 8;
+  text->handleEvent(&focus);
+
+  // The scroll text: 120 lines of 70 characters fill its 0x1000 bytes and no more; the lines read into a buffer of 8, one
+  // of 1, none, and past the last line.
+  auto* scroll = new lScrollTextObject;
+  EXPECT(scroll->init(0, 0, 30, 40, nullptr) == 0);
+  screen->addChild(scroll);
+  const std::vector<uint8_t> textSides = around(reinterpret_cast<const uint8_t*>(scroll->textBuffer), 0x1001);
+  const std::string line(70, 'q');
+  for (int32_t k = 0; k < 120; ++k) scroll->Print(line.c_str(), 0xc);
+  EXPECT(scroll->textLength <= 0x1000);
+  scroll->Print(nullptr, 0xc);
+  std::string wrapped = std::string(300, 'w');
+  for (size_t k = 5; k < wrapped.size(); k += 7) wrapped[k] = ' ';
+  scroll->Clear();
+  scroll->PrintWrapped(wrapped.data(), 0x1f, 20);
+  scroll->ReceiveClick(0, 3);
+  scroll->ReceiveClick(1, 3);
+  scroll->ReceiveClick(-1, 3);
+  scroll->CalcFirstPixel(-50);
+  scroll->CalcFirstPixel(5000);
+  std::vector<char> out(8, 'z');
+  scroll->Clear();
+  scroll->Print("one", 0x1f);
+  scroll->Print("two", 0x1f);
+  EXPECT(scroll->getTextLine(1, out.data(), 8) == -1);
+  EXPECT(out[7] == 0);
+  EXPECT(scroll->getTextLine(9, out.data(), 8) == 0);
+  scroll->getTextLine(1, out.data(), 1);
+  scroll->getTextLine(1, nullptr, 8);
+  scroll->getTextLine(1, out.data(), 0);
+  EXPECT(around(reinterpret_cast<const uint8_t*>(scroll->textBuffer), 0x1001) == textSides);
+  // Its tab moved by the mouse while grabbed, with the bug-fix switch off (nothing: the original's crash) and on (the
+  // box found through the parent, the text scrolled); with no box above it, nothing either way.
+  scroll->scrolling = -1;
+  scroll->resize(30, 100);
+  for (int32_t k = 0; k < 80; ++k) scroll->Print("line", 0x1f);
+  aEvent move = at(EVENT_MOUSE_MOVE, 5, 400);
+  aEvent down = at(EVENT_LEFT_DOWN, 5, 5);
+  aEvent up = at(EVENT_LEFT_UP, 5, 5);
+  const bool savedFixes = mcfix::options().bugFixes;
+  mcfix::options().bugFixes = false;
+  const int32_t tabY = scroll->tab->y();
+  scroll->tab->handleEvent(&down);
+  scroll->tab->handleEvent(&move);
+  scroll->tab->handleEvent(&up);
+  EXPECT(scroll->tab->y() == tabY && scroll->firstPixel == 0);
+  mcfix::options().bugFixes = true;
+  scroll->tab->handleEvent(&down);
+  scroll->tab->handleEvent(&move);
+  scroll->tab->handleEvent(&up);
+  EXPECT(scroll->tab->y() > tabY && scroll->firstPixel > 0);
+  scroll->tab->parent = nullptr;
+  scroll->tab->handleEvent(&down);
+  scroll->tab->handleEvent(&move);
+  scroll->tab->handleEvent(&up);
+  scroll->tab->parent = scroll;
+  mcfix::options().bugFixes = savedFixes;
+
+  // The game list: 100 sessions each of which is empty (the deleted list holds 64) or has players (the games, 64).
+  static int32_t sessionCount = 0;
+  static int32_t withPlayers = 0;
+  static int32_t roundBase = 0;
+  const GameListHooks savedGames = gameListHooks;
+  gameListHooks.sessions = [](GameListSession* out, int32_t max) {
+    EXPECT(max == 64);
+    for (int32_t k = 0; k < sessionCount; ++k) {
+      out[k] = GameListSession{};
+      out[k].guid[0] = uint32_t(k + 1 + 1000 * withPlayers + 100000 * roundBase);
+      out[k].maxPlayers = 4;
+      out[k].numPlayers = k & 3;
+      out[k].playerCount = withPlayers;
+      out[k].name = "game";
+    }
+    return sessionCount;
+  };
+  gameListHooks.findSession = [](const uint32_t*, GameListSession* out) {
+    *out = GameListSession{};
+    out->maxPlayers = 4;
+    out->numPlayers = 4;
+    out->name = "game";
+    return true;
+  };
+  char mplayer = 0;
+  void* const savedMPlayer = events.MPlayer;
+  events.MPlayer = &mplayer;
+  const int32_t savedDeleted = nextDeletedSession;
+  auto* games = new GameList;
+  EXPECT(games->init(0, 0, 40, 40, nullptr) == 0);
+  screen->addChild(games);
+  aEvent poll = at(EVENT_TIMER, 0, 0);
+  sessionCount = 64;
+  withPlayers = 0;
+  for (int32_t round = 0; round < 3; ++round) {
+    roundBase = round;
+    games->handleEvent(&poll);
+  }
+  EXPECT(nextDeletedSession == 64);
+  withPlayers = 1;
+  roundBase = 9;
+  games->handleEvent(&poll);
+  EXPECT(games->numGames == 64);
+  aEvent click = at(EVENT_LEFT_DOWN, 3, 3);
+  games->handleEvent(&click);
+  EXPECT(games->selected == 0);
+  games->selected = -1;
+  EXPECT(games->getSelectedGame() == &games->guids[0][0] - 4 || games->numGames == 0);
+  games->selected = 70;
+  games->getSelectedGame();
+  nextDeletedSession = savedDeleted;
+  events.MPlayer = savedMPlayer;
+  gameListHooks = savedGames;
+
+  // The slider as wide as its thumb, a range of nothing and its ends, clicked, dragged and let go.
+  auto* slider = new lSlider;
+  EXPECT(slider->init(0, 0, 6, 10, nullptr) == 0);
+  screen->addChild(slider);
+  for (int32_t range : {0, 10, -10}) {
+    slider->minValue = 0;
+    slider->maxValue = range;
+    for (int32_t value : {0, 5, 1000000, -1000000, 0x7fffffff, int32_t(0x80000000)}) {
+      slider->setCurrentValue(value);
+      slider->draw();
+    }
+    for (int32_t type : {EVENT_LEFT_DOWN, EVENT_MOUSE_MOVE, EVENT_LEFT_UP}) {
+      aEvent e = at(type, 3, 4);
+      slider->handleEvent(&e);
+    }
+  }
+  slider->resize(60, 10);
+  slider->draw();
+
+  // The buttons: pictures bigger and smaller than the button, clicked, entered, left, disabled, and deleted.
+  auto* button = new lButton;
+  EXPECT(button->init(0, 0, 20, 10, nullptr) == 0);
+  screen->addChild(button);
+  button->draw();
+  EXPECT(button->setUpPicture("up.tga") == 0);
+  EXPECT(button->setDownPicture("down.tga") == 0);
+  EXPECT(button->setOverPicture("up.tga") == 0);
+  EXPECT(button->setGrayPicture("down.tga") == 0);
+  EXPECT(button->setUpPicture("up.tga") == 0);
+  EXPECT(button->setUpPicture("nowhere.tga") != 0);
+  EXPECT(asserts == 1);
+  button->enter();
+  button->handleEvent(&click);
+  button->leave();
+  button->disabled = -1;
+  button->handleEvent(&click);
+  button->enter();
+  button->draw();
+  button->disabled = 0;
+  button->draw();
+  EXPECT(sounds >= 3 && updates == 1);
+  delete button;
+
+  events.screenWindow = savedScreenWindow;
+  delete text;
+  delete scroll;
+  delete games;
+  delete slider;
+  delete screen;
+  EXPECT(logisticsHeap->totalCoreLeft() == left);
+  logisticsHeap->walkHeap();
+  EXPECT(logisticsHeap->heapState == 0);
+  logisticsHeap->destroy();
+  delete logisticsHeap;
+  logisticsHeap = nullptr;
+  logGenHooks = savedLog;
+  assertHooks = savedHooks;
+  std::memcpy(guiFonts.fonts, savedFonts, sizeof savedFonts);
+  guiFonts.blackFont = savedFont;
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::filesystem::current_path(savedDir);
 }
 
 namespace {

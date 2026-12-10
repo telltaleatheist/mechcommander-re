@@ -165,3 +165,41 @@ wounds) is `_ftol`'s (wrapping), then the low byte. `Mission::EndScenario` makes
 starting writer with the scenario's script name (`missionHooks.writeBridge`, which now defaults to the real
 writer; the mission tests that log it keep their stand-in).
 Test: `tests/differential/test_misslog.py` (the files against the original's), `tests/test_misslog_bounds.cpp` (ASan).
+
+## L2: the screens' controls (MC1-230)
+
+`logistics/loggen.cpp`'s controls are ported in `src/logistics/loggen.{h,cpp}`: every one is an `lObject` (a block from
+the logistics heap, `aObject`'s constructor, then the vtable), made by the screens' `init`s.
+
+| Class (size) | Vtable | What it is |
+|---|---|---|
+| `lCallback` (0x10) | 0x00781aa4 | an `aCallback` from the logistics heap |
+| `lButton` (0x4e4) | 0x007816f0 | four pictures (up, over, down, gray), a callback, the click sound (0xf) and the enter sound (-1); `draw` picks the picture, a click plays the sound, draws, updates the display (0x61e2e0) and runs the callback |
+| `lTextObject` (0x4ec) | 0x00781838 | an edit box: a buffer and the text it began with, a caret (a timer from `GetCaretBlinkTime`) and a type (0 text, 1 digits, 2 anything, 3 the digits 2 to 6, -1 not editable) |
+| `lScrollTextObject` (0x4f8) | 0x00781f9c | lines of colored text in a 0x1000-byte buffer (one color byte, then the line and `\n`), a scroll tab (`LogPaintScrollTab`, `LogScrollTabEventHandler`) and highlighted lines |
+| `GameList` (0x910) | 0x00781e5c | a scroll text of the hosted games: 64 session ids, the one selected, the sessions a player left (`deletedSessions`, 64) |
+| `lSlider` (0x4cc) | 0x007820dc | a thumb picture (`prefs_02.tga`) on a range |
+
+Quirks kept (docs/discoveries.md has the ones that change play):
+
+- `lTextObject`'s constructor is inline in every screen that makes one (0x6e56cc and two more): the type and the
+  caret start at -1 (not editable until `initBuffer` gives it a type); `initBuffer` leaves the length and the cursor.
+- `setStringBuffer` of a text as long as the buffer cuts it to `size - 1` and returns -1 without changing the length;
+  a key then puts the cursor at the buffer's size (a byte past it: the block's slack).
+- `lScrollTextObject` indexes its fonts as `fonts[color][size]` (`color * 3 + fontSize`): `fontSize` is 0 to 2. An
+  `init` under 0x1e high stops with no text buffer (the tab's height would be negative).
+- `GameList::getSelectedGame` with nothing selected asks the list to refresh itself (a timer event) and returns
+  `&guids[-1]`, a pointer inside the object. `handleEvent`'s walk over the sessions stops at the first session left.
+- `lSlider` takes the mouse offset as a single float, then divides by the room (the width less the thumb's) and
+  multiplies by the range, as `_ftol`'s double math.
+- The game list's two posted events (a pick: wParam 3, lParam the row; the list refreshed: wParam 4, lParam -1) set
+  only their type and two fields: the rest is the original's stack.
+
+What the port stands in for (FIX (A), docs/fixes.md): the sound, `UpdateDisplay`, `Cancel` (M1's) and
+`GetCaretBlinkTime` go through `LogGenHooks`; the sessions (`SessionManager`'s linked lists, M3's) through
+`GameListHooks`, so the session path (the list read, the games and the left sessions) is tested only in
+`gui_logistics_controls_guards` (ASan), not against the original.
+
+Tests: `tests/differential/test_logistics_controls.py` (the five controls and their children against the original, on
+the logistics panes' heap and pictures: 100 random calls a round), `gui_logistics_controls_guards` in
+`tests/test_gui.cpp` (ASan).

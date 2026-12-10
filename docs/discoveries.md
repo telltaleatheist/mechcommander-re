@@ -1796,3 +1796,5 @@ When a mission ends the game writes the next mission's starting force from what 
 - The components the salvage holds are counted for each of the 50 weapons and equipment the game knows, so the
   next mission's purchase screen can offer them. A vehicle's profile writer is in the game and nothing calls it:
   vehicles are never carried (the file says 0 vehicles).
+
+- In the logistics text boxes, backspace after the box's buffer was made smaller (`initBuffer` keeps the old length) writes past the new buffer, over the next block in the logistics heap; the port stops at the buffer's size. A backspace with the caret at the start reads the byte before the buffer (the heap's block header): kept, it stays in the heap. Dragging the scroll tab of a logistics text box uses the field at +0x4c8, which the original's drag handler takes for the tab (it is the second highlighted line there).
