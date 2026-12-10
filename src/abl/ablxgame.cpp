@@ -1095,7 +1095,8 @@ T& classField(GameObject* object, int32_t offset) {
   // FIX (A): those classes' layouts aren't ours yet; with no hook, a cleared field of our own. docs/fixes.md.
   static uint64_t none[4];
   void* at = buildingField(object, offset);
-  if (at == nullptr && hooks.classField) at = hooks.classField(object, offset);
+  if (at == nullptr && hooks.classField) at = hooks.classField(object, offset);  // a test's stand-in fields
+  if (at == nullptr) at = moverField(object, offset);
   if (at == nullptr) {
     std::memset(none, 0, sizeof none);
     at = none;
@@ -1111,6 +1112,26 @@ T& pilotField(MechWarrior* pilot, int32_t offset) {
     at = none;
   }
   return *static_cast<T*>(at);
+}
+
+// A mover's inventory item's part and a body location, by the original's strides (0x1c, 0x14); the port's own
+// are wider (their pointers), so a real mover is read through its members. FIX (A): docs/fixes.md (moverField).
+uint8_t inventoryMaster(GameObject* object, int32_t item) {
+  if (auto* m = hooks.classField ? nullptr : dynamic_cast<Mover*>(object)) return m->inventory ? m->inventory[item].masterId : 0;
+  return classField<InventoryStandIn*>(object, 0x114)[item].masterID;
+}
+struct BodyView {
+  float* current;
+  uint8_t maximum;
+  uint8_t& state;
+};
+BodyView bodyLocation(GameObject* object, int32_t i) {
+  if (auto* m = hooks.classField ? nullptr : dynamic_cast<Mover*>(object)) {
+    MoverBodyLocation& b = m->body[i];
+    return {&b.curStructure, b.maxStructure, b.state};
+  }
+  BodyLocationStandIn& b = classField<BodyLocationStandIn*>(object, 0xf8)[i];
+  return {&b.curInternalStructure, b.maxInternalStructure, b.damageState};
 }
 
 bool isMover(GameObject* object) {
@@ -1672,11 +1693,19 @@ AblAddr execHbSetTrainSpeed(AblAddr /*routineIdPtr*/) {
   GameObject* object = findPart(twoArguments(bits));
   if (object && object->objectClass == 0x1d) {
     float speed = bitsToFloat(bits);
-    TrainStandIn* train = classField<TrainStandIn*>(object, 0xd0);
-    if (!(double(train->maxSpeed) >= std::fabs(double(speed))))
-      train->speed = speed > 0.0f ? train->maxSpeed : -train->maxSpeed;
+    // FIX (A): docs/fixes.md (moverField): a real car's train is the port's own (its +0x14 maxSpeed, +0x18 targetSpeed).
+    float* maxSpeed;
+    float* target;
+    if (auto* car = hooks.classField ? nullptr : dynamic_cast<TrainCar*>(object); car && car->train) {
+      maxSpeed = &car->train->maxSpeed, target = &car->train->targetSpeed;
+    } else {
+      TrainStandIn* train = classField<TrainStandIn*>(object, 0xd0);
+      maxSpeed = &train->maxSpeed, target = &train->speed;
+    }
+    if (!(double(*maxSpeed) >= std::fabs(double(speed))))
+      *target = speed > 0.0f ? *maxSpeed : -*maxSpeed;
     else
-      train->speed = x87Copy(speed);
+      *target = x87Copy(speed);
   }
   getCodeToken();
   return 0;
@@ -1854,9 +1883,9 @@ AblAddr execHbGetUnitStatus(AblAddr /*routineIdPtr*/) {
 }
 
 // location j - n + 1's). FIX (A): past the body, not destroyed. docs/fixes.md.
-int32_t armorState(BodyLocationStandIn* body, int32_t bodyCount, int32_t j) {
+int32_t armorState(GameObject* object, int32_t bodyCount, int32_t j) {
   int32_t k = j < bodyCount ? j : j - bodyCount + 1;
-  return k >= 0 && k < bodyCount ? body[k].damageState : 0;
+  return k >= 0 && k < bodyCount ? bodyLocation(object, k).state : 0;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00635dd0 ?execHbRepair@@YAXPAU_SymTableNode@@@Z (execHbRepair)
@@ -1866,18 +1895,17 @@ AblAddr execHbRepair(AblAddr /*routineIdPtr*/) {
   if (object && object->objectClass == 2) {
     double points = bitsToFloat(bits);
     int32_t bodyCount = classField<int8_t>(object, 0xfc);
-    BodyLocationStandIn* body = classField<BodyLocationStandIn*>(object, 0xf8);
     bool spent = false;
     for (int32_t i = 0; i < bodyCount && !spent; i++) {
-      BodyLocationStandIn& b = body[i];
-      float full = static_cast<float>(b.maxInternalStructure);
-      float need = storeFloat(double(full) - double(b.curInternalStructure));
-      if (b.damageState == 2 || !(need > 0.0f)) continue;
+      BodyView b = bodyLocation(object, i);
+      float full = static_cast<float>(b.maximum);
+      float need = storeFloat(double(full) - double(*b.current));
+      if (b.state == 2 || !(need > 0.0f)) continue;
       if (!(double(need) >= points)) {
         points -= double(need);
-        b.curInternalStructure = full;
+        *b.current = full;
       } else {
-        b.curInternalStructure = storeFloat(points + double(b.curInternalStructure));
+        *b.current = storeFloat(points + double(*b.current));
         points = 0.0, spent = true;
       }
     }
@@ -1887,7 +1915,7 @@ AblAddr execHbRepair(AblAddr /*routineIdPtr*/) {
       ArmorLocationStandIn& a = armor[j];
       float full = static_cast<float>(a.maxArmor);
       float need = storeFloat(double(full) - double(a.curArmor));
-      if (armorState(body, int32_t(classField<int8_t>(object, 0xfc)), j) == 2 || !(need > 0.0f)) continue;
+      if (armorState(object, int32_t(classField<int8_t>(object, 0xfc)), j) == 2 || !(need > 0.0f)) continue;
       if (!(double(need) >= points)) {
         points -= double(need);
         a.curArmor = full;
@@ -1909,13 +1937,14 @@ AblAddr execHbGetRepairState(AblAddr /*routineIdPtr*/) {
   int32_t full = 0;
   if (object && isMover(object)) {
     int32_t bodyCount = classField<int8_t>(object, 0xfc);
-    BodyLocationStandIn* body = classField<BodyLocationStandIn*>(object, 0xf8);
-    for (int32_t i = 0; i < bodyCount; i++)
-      if (body[i].damageState != 2) have += double(body[i].curInternalStructure), full += body[i].maxInternalStructure;
+    for (int32_t i = 0; i < bodyCount; i++) {
+      BodyView b = bodyLocation(object, i);
+      if (b.state != 2) have += double(*b.current), full += b.maximum;
+    }
     int32_t armorCount = classField<int8_t>(object, 0x110);
     ArmorLocationStandIn* armor = classField<ArmorLocationStandIn*>(object, 0x10c);
     for (int32_t j = 0; j < armorCount; j++)
-      if (armorState(body, int32_t(classField<int8_t>(object, 0xfc)), j) != 2)
+      if (armorState(object, int32_t(classField<int8_t>(object, 0xfc)), j) != 2)
         have += double(armor[j].curArmor), full += armor[j].maxArmor;
   }
   pushInteger(crt_ftol(have * 100.0 / double(full)));
@@ -2224,7 +2253,7 @@ AblAddr execHbGetWeaponRanges(AblAddr /*routineIdPtr*/) {
     if (weapon == 0xff) {
       ablPutReal(ranges, -1.0f);
     } else {
-      uint8_t master = classField<InventoryStandIn*>(mover, 0x114)[weapon].masterID;
+      uint8_t master = inventoryMaster(mover, weapon);
       // FIX (A): a part past MasterComponentList is read past its block in the original; -1 here (none on the
       float range = -1.0f;
       if (MasterComponentList && master < NumMasterComponents)

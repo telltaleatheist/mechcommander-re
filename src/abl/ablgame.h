@@ -126,6 +126,8 @@ struct AblGameHooks {
   void (*markRadiusSeen)(vector_3d& position, vector_3d& facing, float arc, float range, uint8_t who) = nullptr;
 };
 extern AblGameHooks ablGameHooks;
+// FIX (A): docs/fixes.md (installGameHooks): the hooks the real classes answer (ablgamereal.cpp), installed by installHonorB.
+void installGameHooks();
 
 // The movers a group or team hands out (Mover.obj's moverList, 0x007d82b8: 256 of them).
 constexpr int32_t kMoverListSize = 256;

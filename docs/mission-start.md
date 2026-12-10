@@ -47,3 +47,16 @@ The camera's windows are the real ones (`useViewWindows`, which the normal start
   its own for one frame with a screenshot, and checks the output has no assert or Fatal and that the panel and the lance
   bar are drawn (many colors in each). It doesn't check the exit status: the run ends in the crash above (MC1-223 adds
   the test that runs N frames). `mcg_refuses_a_mission_it_hasnt_got` checks the stop on an unknown name.
+
+## After MC1-223 (2026-12-09, mis0101, 3000 frames, screenshots every 1000)
+
+- The mission now runs 3000 turns without an assert or crash (exit 0). `mcg_mission_runs_300_frames` runs 300 and
+  checks the exit status, the output and a screenshot at frame 300.
+- The real hooks are installed by `installHonorB` (`installGameHooks`, `src/abl/ablgamereal.cpp`), and a mover's
+  fields are read through `moverField` (`mover.cpp`), as `buildingField` does for the buildings. The inventory and
+  body locations, whose strides differ in the port (wider pointers), are read through the real members
+  (`inventoryMaster`, `bodyLocation` in `ablxgame.cpp`).
+- Still not drawn (own stories): the main view is black (the camera sits at 0,0 with no target: nothing ported calls
+  `Camera::changeTarget` and `cameraHooks.followTarget` is unset, 0x006aebc0 to 0x006af339), and the minimap is
+  magenta. The frame-1 noise was `Scenario::render` skipping turn 1; it's black from turn 2.
+- The lists of hooks: docs/fixes.md (installGameHooks).

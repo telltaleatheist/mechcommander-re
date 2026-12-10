@@ -173,6 +173,7 @@ add_library(mcgcore STATIC
   src/abl/ablstmt.cpp
   src/abl/ablrtn.cpp
   src/abl/ablenv.cpp
+  src/abl/ablgamereal.cpp
   src/abl/ablxgame.cpp
   src/abl/ablstd.cpp
   src/abl/ablxexpr.cpp

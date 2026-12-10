@@ -1508,6 +1508,19 @@ TEST(mcg_mission_start_draws_frame_1) {
   EXPECT(colors(0, 420, 155, 480) >= 8);
 }
 
+// MC1-223: the pilots' brains run (their scripts read each mover's weapons through the real classes) for 300 turns.
+TEST(mcg_mission_runs_300_frames) {
+  const fs::path write = fs::path(MCG_TEST_TMP) / "mcg_mission_run";
+  fs::remove_all(write);
+  int status = 0;
+  const std::string out = runProgram("--game '" + install() + "' --write-dir '" + write.string() +
+                                         "' --mission mis0101 --frames 300 --screenshot-frame 300",
+                                     status);
+  EXPECT(status == 0);
+  EXPECT(out.find("ssert") == std::string::npos && out.find("Fatal") == std::string::npos);
+  EXPECT(readAll((write / "scrn0001.tga").string()).size() == 18 + 768 + 640 * 480);
+}
+
 TEST(mcg_refuses_a_mission_it_hasnt_got) {
   const fs::path write = fs::path(MCG_TEST_TMP) / "mcg_no_mission";
   fs::remove_all(write);

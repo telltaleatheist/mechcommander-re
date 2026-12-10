@@ -859,3 +859,9 @@ unit, are `abl_pilots_orders_with_no_pilot` and `abl_pilots_orders_with_no_vehic
   watched store and a watched read that stops, `p x` at a stop and after the run, `print`'s report, the statements
   read back at each stop; and the guarded add. `tests/test_gui.cpp`'s
   `abl_debugger_text_window_scrolls_a_line_each_print`: the output pane's scrolling, drawn with a made-up font.
+
+### The real hooks (MC1-223)
+
+`installGameHooks` (`src/abl/ablgamereal.cpp`, called by `installHonorB`) installs the hooks the ported classes answer
+(see docs/fixes.md); a mover's, building's, gate's and bridge's fields are read through `moverField` and
+`buildingField` before `classField` is asked. The tests still install their own hooks over these.

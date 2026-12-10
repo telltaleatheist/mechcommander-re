@@ -24,6 +24,7 @@
 #include "Terrain/terrtxm.h"
 #include "Camera/camlist.h"
 #include "abl/abldbug.h"
+#include "abl/ablgame.h"
 #include "abl/ablgen.h"
 #include "crt/strnicmp.h"
 #include "gui/aobject.h"
@@ -420,4 +421,5 @@ void installHonorB() {
   gameHooks.systemInit = systemInit;
   gameHooks.userInit = userInit;
   gameHooks.userDestroy = userDestroy;
+  installGameHooks();
 }

@@ -1,4 +1,5 @@
 // object\mover: the base of every unit that moves (the original's L:\mcx\Object\Mover.cpp, its core). docs/movers.md.
+#include "Object/gvehicl.h"
 #include "Object/mover.h"
 #include "network/multplyr.h"
 
@@ -2649,4 +2650,28 @@ int32_t Mover::calcOptimalRange(GameObject* target) {
   }
   optimalRange = 0.0f;
   return x87Equal(0.0, double(old)) ? 0 : 1;  // (0x68bde5)
+}
+
+// FIX (A): docs/fixes.md (moverField): the ABL built-ins reach a mover's fields by the original's offsets (classField);
+// the port's own members stand at them, here as buildingField's do for the buildings.
+void* moverField(BaseObject* object, int32_t offset) {
+  auto* m = dynamic_cast<Mover*>(object);
+  if (m == nullptr) return nullptr;
+  switch (offset) {
+    case 0xf8: return &m->body;
+    case 0xfc: return &m->numBodyLocations;
+    case 0x10c: return &m->armor;
+    case 0x110: return &m->numArmorLocations;
+    case 0x114: return &m->inventory;
+    case 0x128: return &m->sensor;
+    case 0x141: return &m->shortRangeWeapon;
+    case 0x144: return &m->maxWeaponEffectiveness;
+    case 0x148: return &m->weaponEffectiveness;
+    default: break;
+  }
+  if (auto* v = dynamic_cast<GroundVehicle*>(object)) {
+    if (offset == 0x8c4) return &v->field8c4;
+    if (offset == 0x8e8) return &v->canCarry;
+  }
+  return nullptr;
 }
