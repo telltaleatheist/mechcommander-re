@@ -11,7 +11,7 @@ import sysconfig
 script, args = sys.argv[1], sys.argv[2:]
 app = os.path.join(sys.base_prefix, 'Resources', 'Python.app', 'Contents', 'MacOS', 'Python')
 python = app if os.path.exists(app) else getattr(sys, '_base_executable', sys.executable)
-env = dict(os.environ, DYLD_INSERT_LIBRARIES=os.environ['MCG_ASAN_RUNTIME'],
+env = dict(os.environ, DYLD_INSERT_LIBRARIES=os.environ['MCG_ASAN_RUNTIME'], MCG_SITE_PACKAGES=sysconfig.get_paths()['purelib'], MCG_ASAN_PYTHON=python,
            ASAN_OPTIONS=os.environ.get('ASAN_OPTIONS', 'detect_leaks=0'))
 boot = ('import runpy, sys; sys.path.insert(0, {site!r}); sys.argv = {argv!r}; '
         'runpy.run_path({script!r}, run_name="__main__")').format(site=sysconfig.get_paths()['purelib'],

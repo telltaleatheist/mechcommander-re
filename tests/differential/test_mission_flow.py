@@ -471,6 +471,8 @@ class Flow(tf.Finish):
 
 
 def main():
+    if os.environ.get('MCG_FLOW_CHILD') and '--run' not in sys.argv:
+        raise SystemExit('FAIL: a case process was started without --run')
     if '--run' in sys.argv:
         k = int(sys.argv[sys.argv.index('--run') + 1])
         try:
@@ -484,8 +486,14 @@ def main():
         return
 
     def one(k):  # (a world is spent by its case: one process each)
-        r = subprocess.run([sys.executable, '-I', __file__, '--run', str(k)], capture_output=True, text=True,
-                           env=os.environ)
+        cmd = [sys.executable, '-I', __file__, '--run', str(k)]
+        site = os.environ.get('MCG_SITE_PACKAGES')
+        if site:
+            cmd = [os.environ.get('MCG_ASAN_PYTHON', sys.executable), '-I', '-c', 'import runpy, sys; sys.path.insert(0, {!r}); sys.argv = {!r}; '
+                   'runpy.run_path({!r}, run_name="__main__")'.format(site, cmd[2:], __file__)]
+        r = subprocess.run(cmd, capture_output=True, text=True,
+                           env=dict(os.environ, MCG_FLOW_CHILD='1',
+                                    **({'DYLD_INSERT_LIBRARIES': os.environ['MCG_ASAN_RUNTIME']} if 'MCG_ASAN_RUNTIME' in os.environ else {})))
         return r.returncode, (r.stdout.strip().splitlines() or [f'exit {r.returncode}: ' + r.stderr.strip()[-500:]])[-1]
     failed = []
     with ThreadPoolExecutor(max(1, min(5, (os.cpu_count() or 2) // 2))) as pool:
