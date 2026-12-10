@@ -11,7 +11,10 @@
 
 #include "Camera/camera.h"
 #include "Color/Color.h"
+#include "Lib/File.h"
 #include "Lib/Heap.h"
+#include "Lib/Inifile.h"
+#include "Lib/Packet.h"
 #include "Lib/writefolder.h"
 #include "Sound/soundsys.h"
 #include "abl/abldbug.h"
@@ -1276,6 +1279,352 @@ TEST(gui_logistics_dialogs_guards) {
   guiFonts.medBlueFont = savedFonts[3];
   std::memcpy(artPath, savedArt, sizeof artPath);
   std::filesystem::current_path(savedDir);
+}
+
+namespace {
+void writeBytes(const std::string& path, const std::vector<uint8_t>& d);
+// A master mission file: OpInfo with ScenarioNOperation and ScenarioNMission for N below `n`.
+void writeMaster(const std::string& path, int32_t n) {
+  FitIniFile fit;
+  fit.create(path.c_str());
+  fit.writeBlock("OpInfo");
+  for (int32_t k = 0; k < n; ++k) {
+    char name[40];
+    std::snprintf(name, sizeof name, "Scenario%iOperation", k);
+    fit.writeIdLong(name, k + 3);
+    std::snprintf(name, sizeof name, "Scenario%iMission", k);
+    fit.writeIdLong(name, k + 5);
+  }
+  fit.close();
+}
+
+// A save game: packet 0 is a FIT with the planet (when `withPlanet`), the mission number and the resource points.
+void writeSave(const std::string& path, int32_t setting, int32_t mission, int32_t points, bool withPlanet) {
+  const std::string temp = path + ".tmp";
+  FitIniFile fit;
+  fit.create(temp.c_str());
+  if (withPlanet) {
+    fit.writeBlock("Planet");
+    fit.writeIdLong("Setting", setting);
+  }
+  fit.writeBlock("General");
+  fit.writeIdLong("MissionNumber", mission);
+  fit.writeBlock("ResourcePoints");
+  fit.writeIdULong("numPoints", uint32_t(points));
+  fit.close();
+  File in;
+  in.open(temp.c_str(), READ, 0x32);
+  std::vector<uint8_t> bytes(in.fileSize());
+  in.read(bytes.data(), int32_t(bytes.size()));
+  in.close();
+  PacketFile packets;
+  packets.create(path.c_str());
+  packets.reserve(1, 1);
+  packets.writePacket(0, bytes.data(), int32_t(bytes.size()), 2);
+  packets.close();
+  std::filesystem::remove(temp);
+}
+
+// A generic screen's FIT: the background, `buttons` buttons (callback k % 12), then a text box and a list when asked.
+void writeScreen(const std::string& path, int32_t buttons, bool list, bool palette, const char* art) {
+  FitIniFile fit;
+  fit.create(path.c_str());
+  int32_t n = 1 + buttons + (list ? 2 : 0);
+  fit.writeBlock("Elements");
+  fit.writeIdLong("NumElements", n);
+  int32_t at = 0;
+  auto header = [&](int32_t type, int32_t w, int32_t h) {
+    char name[16];
+    std::snprintf(name, sizeof name, "Element%d", at++);
+    fit.writeBlock(name);
+    fit.writeIdLong("ElementType", type);
+    fit.writeIdLong("Left", 2);
+    fit.writeIdLong("Top", 3);
+    fit.writeIdLong("Width", w);
+    fit.writeIdLong("Height", h);
+  };
+  header(0, 60, 40);
+  fit.writeIdString("NormalArt", art);
+  fit.writeIdBoolean("UseBackPalette", palette ? 1 : 0);
+  for (int32_t k = 0; k < buttons; ++k) {
+    header(1, 20, 10);
+    fit.writeIdString("NormalArt", k % 3 == 0 ? "NONE" : "g_up.tga");
+    fit.writeIdString("GreyArt", "g_up.tga");
+    fit.writeIdString("PressArt", k % 4 == 1 ? "NONE" : "g_up.tga");
+    fit.writeIdString("OverArt", "g_up.tga");
+    fit.writeIdLong("OverSFX", k);
+    fit.writeIdLong("PressSFX", k + 1);
+    fit.writeIdLong("Callback", k % 13 == 12 ? 99 : k % 12);
+  }
+  if (list) {
+    header(1, 20, 10);
+    fit.writeIdString("NormalArt", "g_up.tga");
+    fit.writeIdString("GreyArt", "g_up.tga");
+    fit.writeIdString("PressArt", "g_up.tga");
+    fit.writeIdString("OverArt", "g_up.tga");
+    fit.writeIdLong("OverSFX", 1);
+    fit.writeIdLong("PressSFX", 2);
+    fit.writeIdLong("Callback", 8);
+    header(5, 30, 60);
+    fit.writeIdString("NormalArt", "g_up.tga");
+    fit.writeIdBoolean("SavePane", 1);
+  }
+  fit.close();
+}
+}  // namespace
+
+// MC1-232: the file list and the generic screen where the original runs off its memory: a palette file shorter than
+// its 0x312 bytes (FIX (A): read as zeros), a multiplayer list with a save pane and a mission (a null name: the original
+// sorts it; FIX (A)), a folder with nothing in it, clicks off the rows and beyond the last one, the selection out of
+// range, a list resized to the bar's size, the screens' every branch and all deleted.
+TEST(gui_logistics_screens_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_screens_guards/";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir + "logart");
+  std::filesystem::create_directories(dir + "saves");
+  std::filesystem::create_directories(dir + "empty");
+  std::filesystem::create_directories(dir + "missions");
+  std::filesystem::create_directories(dir + "movies");
+  setWriteFolder(dir);
+  writeBar(dir, 14);
+  writePicture(dir + "logart/splashscroll.tga", 13, 14, 0x21);
+  writePicture(dir + "logart/splashsupbup.tga", 13, 15, 0x22);
+  writePicture(dir + "logart/splashsdnbup.tga", 13, 15, 0x23);
+  writePicture(dir + "g_bg.tga", 60, 40, 5);
+  writePicture(dir + "g_up.tga", 20, 10, 6);
+  writeBytes(dir + "short.tga", std::vector<uint8_t>(40, 0x55));
+  writeMaster(dir + "missions/mechcmdr1.fit", 4);
+  writeMaster(dir + "missions/xmechcmdr1.fit", 4);
+  writeSave(dir + "saves/b.sav", 0, 1, 700, true);
+  writeSave(dir + "saves/a.sav", 1, 2, 90, true);
+  writeSave(dir + "saves/c.sav", 0, 0, 5, false);
+  writeBytes(dir + "saves/m.mpk", {1});
+  writeBytes(dir + "saves/Z.MPK", {1});
+  writeSave(dir + "saves/s.sol", 0, 3, 8, true);
+  writeScreen(dir + "main.fit", 12, false, true, "g_bg.tga");
+  writeScreen(dir + "fileA.fit", 3, true, false, "g_bg.tga");
+  writeScreen(dir + "plain.fit", 2, false, false, "g_bg.tga");
+  writeScreen(dir + "tiny.fit", 0, false, true, "g_bg.tga");
+  char savedArt[sizeof artPath], savedSave[sizeof savePath], savedMissions[sizeof missionPath],
+      savedMovies[sizeof CDmoviePath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  std::memcpy(savedSave, savePath, sizeof savePath);
+  std::memcpy(savedMissions, missionPath, sizeof missionPath);
+  std::memcpy(savedMovies, CDmoviePath, sizeof CDmoviePath);
+  artPath[0] = 0;
+  std::snprintf(savePath, sizeof savePath, "saves/");
+  std::snprintf(missionPath, sizeof missionPath, "missions/");
+  std::snprintf(CDmoviePath, sizeof CDmoviePath, "movies/");
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  std::vector<uint8_t> fontData = dotFont();
+  aFont dots;
+  dots.data = fontData.data();
+  for (int i = 0; i < 256; ++i) dots.colors[i] = uint8_t(i);
+  aFont* const savedFonts[4] = {guiFonts.lgBlackFont, guiFonts.lgGreyFont, guiFonts.lgWhiteFont, guiFonts.blackFont};
+  guiFonts.lgBlackFont = guiFonts.lgGreyFont = guiFonts.lgWhiteFont = guiFonts.blackFont = &dots;
+  static int asserts = 0, plays = 0, palettes = 0, gameCalls = 0;
+  asserts = plays = palettes = gameCalls = 0;
+  const AssertHooks savedHooks = assertHooks;
+  assertHooks.showDialog = [](const char*, uint32_t) {
+    ++asserts;
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+  };
+  const LogGenHooks savedLog = logGenHooks;
+  logGenHooks.playSample = [](uint32_t) { return int32_t(++plays); };
+  logGenHooks.updateDisplay = [] { return 0; };
+  logGenHooks.cancel = [] { ++gameCalls; };
+  logGenHooks.activatePalette = [](const uint8_t*, int32_t, int32_t) { ++palettes; };
+  logGenHooks.activateGamePalette = [](int32_t, int32_t) { ++palettes; };
+  const GenericScreenCallbacks savedCallbacks = genericScreenCallbacks;
+  GenericScreenCallbacks& cb = genericScreenCallbacks;
+  cb.newCampaign = cb.saveScreen = cb.loadScreen = cb.showPreferences = cb.connectScreen = cb.replayCinema =
+      cb.returnToGame = cb.gameOverMan = cb.loadGame = cb.saveGame = cb.deleteGame = [] { ++gameCalls; };
+  const LogisticsFields savedFields = logFields;
+  const int32_t savedPhys = int32_t(memoryTotalPhys), savedDemo = InDemo, savedSolo = Solo, savedLoading = LoadingSolo;
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x100000, "LogisticsHeap") == 0);
+  const uint32_t left = logisticsHeap->totalCoreLeft();
+  aObject* screen = new aObject;
+  EXPECT(screen->init(0, 0, 64, 48) == 0);
+  aObject* const savedScreenWindow = events.screenWindow;
+  events.screenWindow = screen;
+  const int32_t savedPoints = ResourcePoints;
+  ResourcePoints = 100;
+
+  auto loadScreen = [&](const char* name) {
+    FitIniFile fit;
+    EXPECT(fit.open((dir + name).c_str(), READ, 0x32) == 0);
+    auto* made = new GenericScreen;
+    made->init(&fit);
+    fit.close();
+    return made;
+  };
+  auto key = [&](aObject* o, int32_t type, int32_t code) {
+    aEvent e = at(type, 0, 0);
+    e.key = code;
+    o->handleEvent(&e);
+  };
+
+  // A palette file shorter than 0x312 bytes, and a screen with no list or buttons at all.
+  GenericScreen* tiny = loadScreen("tiny.fit");
+  uint8_t* oldPalette = tiny->palette;
+  uint8_t* shortPalette = tiny->getPaletteFromArt("short.tga");
+  EXPECT(shortPalette != nullptr && shortPalette[0] == (0x55 >> 2) && shortPalette[0x2ff] == 0);
+  tiny->palette = oldPalette;
+  logisticsHeap->free(shortPalette);
+  logFields.missionNumber = -1;
+  logFields.currentScreen = tiny;
+  logFields.mainScreen = logFields.fileScreenA = logFields.fileScreenB = logFields.fileScreenC = nullptr;
+  tiny->ShowGUIWindow(0);
+  tiny->ShowGUIWindow(1);
+  key(tiny, 9, 0x1b);
+  EXPECT(gameCalls == 1);
+  tiny->destroy();
+  delete tiny;
+
+  // The main screen: every button state, the movie there and missing, the demo, the low memory, solo.
+  GenericScreen* mainScreen = loadScreen("main.fit");
+  screen->addChild(mainScreen);
+  for (int32_t k : {2, 3, 4, 5, 6, 7, 10}) EXPECT(mainScreen->numElements > k && dynamic_cast<lButton*>(mainScreen->elements[k]) != nullptr);
+  logFields.mainScreen = mainScreen;
+  logFields.currentScreen = mainScreen;
+  logFields.fileScreenA = logFields.fileScreenB = logFields.fileScreenC = nullptr;
+  for (int32_t mission : {-1, 0, 3})
+    for (int32_t solo : {0, 1})
+      for (int32_t demo : {0, 1}) {
+        logFields.missionNumber = mission;
+        Solo = solo;
+        InDemo = demo;
+        memoryTotalPhys = demo ? 1000u : 0x7fffffffu;
+        mainScreen->ShowGUIWindow(1);
+      }
+  writeBytes(dir + "movies/opening.smk", {1});
+  InDemo = 1;
+  mainScreen->ShowGUIWindow(1);
+  std::filesystem::remove(dir + "movies/opening.smk");
+  InDemo = 0;
+  memoryTotalPhys = 0x7fffffffu;
+  Solo = 0;
+  for (int32_t k = 0; k < mainScreen->numElements; ++k)
+    if (auto* b = dynamic_cast<lButton*>(mainScreen->elements[k])) {
+      aEvent e = at(EVENT_LEFT_DOWN, b->globalX() + 1, b->globalY() + 1);
+      b->handleEvent(&e);
+    }
+  EXPECT(asserts == 0);
+  mainScreen->destroy();
+  screen->removeChild(mainScreen);
+  delete mainScreen;
+  logFields.mainScreen = logFields.currentScreen = nullptr;
+
+  // A screen with a list: the saves, solo saves, multiplayer, with and without a save pane and a mission.
+  GenericScreen* files = loadScreen("fileA.fit");
+  screen->addChild(files);
+  FileScrollPane* list = files->filePane;
+  EXPECT(list != nullptr);
+  logFields.fileScreenA = files;
+  logFields.fileScreenB = files;
+  logFields.currentScreen = files;
+  for (int32_t mission : {-1, 2})
+    for (int32_t pane : {0, 1})
+      for (int32_t multiplayer : {0, 1})
+        for (int32_t loading : {0, 1}) {
+          logFields.missionNumber = mission;
+          list->savePane = pane;
+          list->multiplayer = multiplayer;
+          LoadingSolo = loading;
+          files->ShowGUIWindow(1);
+          list->display();
+          list->draw();
+          EXPECT(list->count >= 0);
+          for (int32_t k = 0; k < list->count; ++k) EXPECT(list->names[k] != nullptr);
+        }
+  logFields.missionNumber = 2;
+  list->savePane = 1;
+  list->multiplayer = 0;
+  events.CurPlanet = 1;
+  logisticsHeap->free(list->directory);  // (the original leaves the old folder name in the heap)
+  list->setStartDirectory("saves/");
+  list->getAllFiles(".sav", true);
+  list->getAllFiles(".sav", false);
+  list->getAllFiles(".SOL", true);
+  events.CurPlanet = 0;
+  for (int32_t index : {-5, 0, 1, 2, 3, 40, list->count - 1, list->count, list->count + 1}) list->setSelectedFile(index);
+  for (int32_t x : {-3, 0, 5, 20, 400})
+    for (int32_t y : {-3, 0, 5, 14, 40, 90, 4000}) list->getFileAtPosition(x, y);
+  for (int32_t type : {1, 4, 7, 0x10, 0x13, 0x1e}) {
+    aEvent e = at(type, list->globalX() + 3, list->globalY() + 3);
+    list->handleEvent(&e);
+    e = at(type, list->globalX() + 3, list->globalY() + 12);
+    list->handleEvent(&e);
+    e = at(type, list->globalX() + 3, list->globalY() + 5000);
+    list->handleEvent(&e);
+  }
+  EXPECT(asserts == 0);
+  // Multiplayer with a save pane and a mission: the extra slot has no name (FIX (A)).
+  list->multiplayer = -1;
+  list->setMultiplayer(1);
+  for (int32_t k = 0; k < list->count; ++k) EXPECT(list->names[k] != nullptr);
+  list->setMultiplayer(0);
+  // A folder with nothing in it.
+  logFields.missionNumber = -1;
+  logisticsHeap->free(list->directory);
+  list->setStartDirectory("empty/");
+  list->getAllFiles(".sav", true);
+  list->setSelectedFile(0);
+  for (int32_t type : {1, 0x10}) {
+    aEvent e = at(type, list->globalX() + 3, list->globalY() + 3);
+    list->handleEvent(&e);
+  }
+  list->draw();
+  list->display();
+  key(files, 9, 0x1b);
+  files->ShowGUIWindow(0);
+  files->destroy();
+  screen->removeChild(files);
+  delete files;
+  logFields.fileScreenA = logFields.fileScreenB = logFields.currentScreen = nullptr;
+
+  // A screen with buttons and no list, as a file screen would be (no list: only the plain draw).
+  GenericScreen* plain = loadScreen("plain.fit");
+  screen->addChild(plain);
+  logFields.fileScreenA = logFields.fileScreenB = nullptr;
+  logFields.currentScreen = plain;
+  plain->ShowGUIWindow(1);
+  plain->ShowGUIWindow(0);
+  plain->destroy();
+  screen->removeChild(plain);
+  delete plain;
+  delete screen;
+
+  EXPECT(logisticsHeap->totalCoreLeft() == left);
+  logisticsHeap->walkHeap();
+  EXPECT(logisticsHeap->heapState == 0);
+  logisticsHeap->destroy();
+  delete logisticsHeap;
+  logisticsHeap = nullptr;
+  events.screenWindow = savedScreenWindow;
+  ResourcePoints = savedPoints;
+  logFields = savedFields;
+  genericScreenCallbacks = savedCallbacks;
+  logGenHooks = savedLog;
+  assertHooks = savedHooks;
+  memoryTotalPhys = uint32_t(savedPhys);
+  InDemo = savedDemo;
+  Solo = savedSolo;
+  LoadingSolo = savedLoading;
+  guiFonts.lgBlackFont = savedFonts[0];
+  guiFonts.lgGreyFont = savedFonts[1];
+  guiFonts.lgWhiteFont = savedFonts[2];
+  guiFonts.blackFont = savedFonts[3];
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::memcpy(savePath, savedSave, sizeof savePath);
+  std::memcpy(missionPath, savedMissions, sizeof missionPath);
+  std::memcpy(CDmoviePath, savedMovies, sizeof CDmoviePath);
+  std::filesystem::current_path(savedDir);
+  (void)plays;
+  (void)palettes;
 }
 
 namespace {

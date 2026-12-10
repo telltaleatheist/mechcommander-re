@@ -245,3 +245,43 @@ Tests: `tests/differential/test_logistics_dialogs.py` (the four dialogs and the 
 logistics panes' heap and pictures: 120 random calls a round), `gui_logistics_dialogs_guards` in `tests/test_gui.cpp`
 (ASan).
 
+
+## L4: the file lists and the generic screen (MC1-232)
+
+`logistics/loggen.cpp`'s file list and the screen built from a FIT file are ported in `src/logistics/loggen.{h,cpp}`.
+
+| Class (size) | Vtable | What it is |
+|---|---|---|
+| `FileScrollPane` (0x550) | 0x0078196c | a `ScrollPane` listing the files of a folder (`.sav`, `.sol`, `.mpk`): a name a line, the selected one boxed; three headers (the bar's art tiled, an up and a down arrow); on a save screen a click on a row opens a text box over it to type the name |
+| `GenericScreen` (0x4dc) | 0x00781be0 | an `lObject` filled from a FIT file's `Elements` block: the background (with its palette, if asked), buttons (`lButton`s with up, gray, down and over pictures, a sound, and one of 12 routines), text boxes, a file list; `ShowGUIWindow` enables its buttons by the mission, the saves, the movie and the memory |
+
+What `getAllFiles` does, as the original: counts the files with the extension (one more on a save screen with a mission),
+makes the names, the operation, the mission and the points arrays, opens the two master mission files (`mechcmdr1`,
+`xmechcmdr1`) for every list that is not multiplayer (and asserts when they are not there), reads each save's packet 0
+(planet, mission number, resource points) and the operation and mission the master says for that mission, sorts the
+names with an exchange sort (the other arrays with them), and keeps the selected name selected.
+
+Quirks kept:
+
+- The directory name is copied into a new block each time `setStartDirectory` is called; the old one is never freed (`setStartDirectory` stores the new block at `[this+0x524]` at 0x6e288e without a free of the old pointer before it).
+- The sort compares the names with `strcmp` (case matters); the master file chosen is the save's planet.
+- `GenericScreen::ShowGUIWindow` reads the first file screen's list (+0x4cc) when the screen shown is a file screen, a
+  null one included; and the main screen's buttons are the elements 2, 7, 3, 10, 5, 4 and 6, whatever they are.
+- `FileScrollPane::setSelectedFile`'s scroll down compares the list's height with `(lineHeight + 1) * index - offset`
+  while the first scroll up compares `lineHeight * index - offset`.
+- The list's bar is drawn with `0xc0, 0x10, 0x1c, 0x1a ... 0x17, 0x10, 0xc0` rows (the `ScrollPane`'s is 0x35).
+
+What the port stands in for (FIX (A), docs/fixes.md): the `Logistics` fields (`logFields`), the screens' button routines
+(`genericScreenCallbacks`), `Cancel` (`logGenHooks.cancel`), the two palette calls (`logGenHooks.activatePalette`,
+`activateGamePalette`) and the C runtime's `_findfirst` (`findFiles`); the pointer arrays are 8 bytes beside blocks of
+the original's size; a palette file shorter than 0x312 bytes is read as zeros.
+
+Tests: `tests/differential/test_logistics_screens.py` (the list and the screen against the original, on the dialogs'
+heap and pictures: a folder of saves, mission and movie files made by the port's writers each round, about 90 random
+calls a round), `gui_logistics_screens_guards` in `tests/test_gui.cpp` (ASan).
+
+Left out of the differential test: a picture that is not there or is empty (it stops the game, `GeneralMsg`), a list
+under 40 high and one resized (the original writes the thumb past the bar), a multiplayer list with a save pane and a
+mission (the original crashes sorting a null name), `.mpk` lists opened as saves, and screens whose elements the
+original reads past (a main screen with fewer than 11 elements, a file screen with no list); each is a FIX (A) guard
+checked in `gui_logistics_screens_guards`, or a case the game never makes.

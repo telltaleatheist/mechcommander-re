@@ -4346,7 +4346,9 @@ int32_t wgClass(aObject* o) {
                                    &typeid(ToolPalButton), &typeid(VideoWindow),   &typeid(TacticalMap),
                                    &typeid(lButton),       &typeid(lTextObject),   &typeid(lScrollTextObject),
                                    &typeid(GameList),      &typeid(lSlider),       &typeid(ReusableDialog), &typeid(RefitDialog),
-                                   &typeid(PurchaseDlg),   &typeid(LogDialogBox),  &typeid(lDialogButton)};
+                                   &typeid(PurchaseDlg),   &typeid(LogDialogBox),  &typeid(lDialogButton),
+                                   &typeid(GenericScreen)};
+  if (t == typeid(FileScrollPane)) return 28;
   for (int32_t k = 0; k < int32_t(std::size(order)); ++k)
     if (t == *order[k]) return k;
   return 99;
@@ -5599,6 +5601,35 @@ PROBE int32_t probe_wg_state(int32_t i, int32_t* out) {
     v.insert(v.end(), std::begin(f), std::end(f));
     v.insert(v.end(), {t->lportValue == t->fullPort, scrollPaneDrag.lastY, scrollPaneDrag.draggingThumb, scrollPaneDrag.arrowHeld});
   }
+  // MC1-232's: the file list and the generic screen.
+  if (auto* t = dynamic_cast<FileScrollPane*>(o)) {
+    v.insert(v.end(), {t->selected, t->multiplayer, t->count, t->savePane, t->lineHeight, wgIndex(t->nameEdit),
+                       t->names != nullptr, t->operations != nullptr, t->missions != nullptr, t->points != nullptr,
+                       t->namesBlock != nullptr});
+    lpPort(v, t->topArrow);
+    lpPort(v, t->bottomArrow);
+    for (lObject* h : {t->header1, t->header2, t->header3}) {
+      v.push_back(h != nullptr);
+      if (h) {
+        lpPort(v, h->lportValue);
+        v.insert(v.end(), {h->x(), h->y(), h->width(), h->height()});
+      }
+    }
+    dlgText(t->directory);
+    for (int32_t k = 0; t->names && k < t->count; ++k) {
+      dlgText(t->names[k]);
+      if (t->multiplayer == 0 && t->operations && t->missions && t->points)
+        v.insert(v.end(), {t->operations[k], t->missions[k], t->points[k]});
+    }
+  }
+  if (auto* t = dynamic_cast<GenericScreen*>(o)) {
+    v.insert(v.end(), {t->numElements, t->field4c4, wgIndex(t->filePane), wgIndex(t->actionButton),
+                       wgIndex(t->deleteButton), wgIndex(t->cancelButton), t->palette != nullptr,
+                       t->elements != nullptr, t->elementsBlock != nullptr});
+    if (t->palette)
+      for (int32_t k = 0; k < 0x300; ++k) v.push_back(t->palette[k]);
+    for (int32_t k = 0; t->elements && k < t->numElements; ++k) v.push_back(wgIndex(t->elements[k]));
+  }
   // MC1-82's: the ticker's text (all 256 bytes), its fields and ports, and whether the logistics screens point at it.
   if (auto* t = dynamic_cast<Ticker*>(o)) {
     bytes(t->text, sizeof t->text);
@@ -6033,6 +6064,28 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
       o->handleEvent(&ev);
       return 0;
     }
+    case 500: static_cast<FileScrollPane*>(o)->setStartDirectory(text); return 0;
+    case 501: static_cast<FileScrollPane*>(o)->getAllFiles(text, a != 0); return 0;
+    case 502: static_cast<FileScrollPane*>(o)->setSelectedFile(a); return 0;
+    case 503: static_cast<FileScrollPane*>(o)->setMultiplayer(a); return 0;
+    case 504: return static_cast<FileScrollPane*>(o)->getFileAtPosition(a, b);
+    case 505: static_cast<FileScrollPane*>(o)->savePane = a; return 0;
+    case 506:
+      logFields.missionNumber = a;
+      ResourcePoints = b;
+      events.CurPlanet = c;
+      Solo = d;
+      LoadingSolo = e;
+      return 0;
+    case 507:  // the screens the Logistics holds: -1 none
+      logFields.mainScreen = obj(a);
+      logFields.fileScreenA = obj(b);
+      logFields.fileScreenB = obj(c);
+      logFields.fileScreenC = obj(d);
+      logFields.currentScreen = obj(e);
+      return 0;
+    case 508: return static_cast<GenericScreen*>(o)->getPaletteFromArt(text) != nullptr;
+    case 509: InDemo = a; memoryTotalPhys = uint32_t(b); return 0;
     case 490: {  // a key down: the key a
       aEvent ev;
       ev.type = 9;
@@ -6340,6 +6393,10 @@ PROBE int32_t probe_lp_make(int32_t kind, int32_t x, int32_t y, int32_t w, int32
       l = t;
     }
     o = l;
+  } else if (kind == 47) {  // MC1-232's: FileScrollPane
+    auto* t = new FileScrollPane;
+    t->init(x, y, w, h);
+    o = t;
   } else if (kind == 27) {
     auto* l = new lObject;
     lPort* port = nullptr;
@@ -6607,6 +6664,159 @@ PROBE int32_t probe_hb_call(int32_t op, uint8_t* date, int32_t a, int32_t b, con
   }
   save(d, date);
   return r;
+}
+
+// MC1-232's (test_logistics_screens.py): the folders, fonts and callbacks the file list and the generic screen use.
+PROBE void probe_ls_setup(const char* save, const char* missions, const char* movies) {
+  std::snprintf(savePath, sizeof savePath, "%s", save);
+  std::snprintf(missionPath, sizeof missionPath, "%s", missions);
+  std::snprintf(CDmoviePath, sizeof CDmoviePath, "%s", movies);
+  guiFonts.lgBlackFont = &wgFonts[0];
+  guiFonts.lgGreyFont = &wgFonts[0];
+  guiFonts.lgWhiteFont = &wgFonts[1];
+  GenericScreenCallbacks& c = genericScreenCallbacks;
+  c.newCampaign = []() { wgLog.insert(wgLog.end(), {30}); };
+  c.saveScreen = []() { wgLog.insert(wgLog.end(), {31}); };
+  c.loadScreen = []() { wgLog.insert(wgLog.end(), {32}); };
+  c.showPreferences = []() { wgLog.insert(wgLog.end(), {33}); };
+  c.connectScreen = []() { wgLog.insert(wgLog.end(), {34}); };
+  c.replayCinema = []() { wgLog.insert(wgLog.end(), {35}); };
+  c.returnToGame = []() { wgLog.insert(wgLog.end(), {36}); };
+  c.gameOverMan = []() { wgLog.insert(wgLog.end(), {37}); };
+  c.loadGame = []() { wgLog.insert(wgLog.end(), {38}); };
+  c.saveGame = []() { wgLog.insert(wgLog.end(), {39}); };
+  c.deleteGame = []() { wgLog.insert(wgLog.end(), {40}); };
+  logGenHooks.cancel = []() { wgLog.insert(wgLog.end(), {41}); };
+  logGenHooks.activatePalette = [](const uint8_t* rgb, int32_t first, int32_t count) {
+    int32_t hash = 0;
+    for (int32_t k = 0; k < 0x300; ++k) hash = (hash + (k + 1) * rgb[k]) & 0x7fffffff;
+    wgLog.insert(wgLog.end(), {11, hash, first, count});
+  };
+  logGenHooks.activateGamePalette = [](int32_t a, int32_t b) { wgLog.insert(wgLog.end(), {12, a, b}); };
+}
+
+// The master mission file (OpInfo: ScenarioNOperation and ScenarioNMission) and a save game's packet file (packet 0:
+// Planet.Setting, General.MissionNumber and ResourcePoints.numPoints), written by the port's own writers.
+PROBE void probe_ls_write_master(const char* path, int32_t n, const int32_t* operations, const int32_t* missions) {
+  FitIniFile fit;
+  fit.create(path);
+  fit.writeBlock("OpInfo");
+  for (int32_t k = 0; k < n; ++k) {
+    char name[40];
+    std::snprintf(name, sizeof name, "Scenario%iOperation", k);
+    fit.writeIdLong(name, operations[k]);
+    std::snprintf(name, sizeof name, "Scenario%iMission", k);
+    fit.writeIdLong(name, missions[k]);
+  }
+  fit.close();
+}
+
+PROBE void probe_ls_write_save(const char* path, int32_t setting, int32_t mission, int32_t points, int32_t withPlanet) {
+  std::string temp = std::string(path) + ".tmp";
+  FitIniFile fit;
+  fit.create(temp.c_str());
+  if (withPlanet) {
+    fit.writeBlock("Planet");
+    fit.writeIdLong("Setting", setting);
+  }
+  fit.writeBlock("General");
+  fit.writeIdLong("MissionNumber", mission);
+  fit.writeBlock("ResourcePoints");
+  fit.writeIdULong("numPoints", uint32_t(points));
+  fit.close();
+  File in;
+  in.open(temp.c_str(), READ, 0x32);
+  const uint32_t size = in.fileSize();
+  std::vector<uint8_t> bytes(size);
+  in.read(bytes.data(), int32_t(size));
+  in.close();
+  PacketFile pkk;
+  pkk.create(path);
+  pkk.reserve(1, 1);
+  pkk.writePacket(0, bytes.data(), int32_t(size), 2);
+  pkk.close();
+  std::remove(temp.c_str());
+}
+
+// A FIT file from lines of "B|block", "L|name|long", "S|name|string" and "O|name|boolean".
+PROBE void probe_ls_write_script(const char* path, const char* script) {
+  FitIniFile fit;
+  fit.create(path);
+  std::string all = script;
+  size_t from = 0;
+  while (from <= all.size()) {
+    size_t end = all.find('\n', from);
+    if (end == std::string::npos) end = all.size();
+    const std::string line = all.substr(from, end - from);
+    from = end + 1;
+    if (line.size() < 3) continue;
+    const size_t cut = line.find('|', 2);
+    const std::string name = line.substr(2, cut == std::string::npos ? std::string::npos : cut - 2);
+    const std::string value = cut == std::string::npos ? "" : line.substr(cut + 1);
+    switch (line[0]) {
+      case 'B': fit.writeBlock(name.c_str()); break;
+      case 'L': fit.writeIdLong(name.c_str(), std::atoi(value.c_str())); break;
+      case 'O': fit.writeIdBoolean(name.c_str(), std::atoi(value.c_str())); break;
+      case 'S': fit.writeIdString(name.c_str(), value.c_str()); break;
+    }
+  }
+  fit.close();
+}
+
+// The three headers' pictures of file list i set to the bytes a seeded generator gives (the original's hold leftovers).
+PROBE void probe_ls_fill_headers(int32_t i, int32_t element, uint32_t seed) {
+  auto* t = element < 0 ? static_cast<FileScrollPane*>(wgMade[size_t(i)])
+                        : static_cast<FileScrollPane*>(static_cast<GenericScreen*>(wgMade[size_t(i)])->elements[element]);
+  uint32_t state = seed;
+  for (lObject* h : {t->header1, t->header2, t->header3}) {
+    aPort* p = h->lportValue;
+    if (p == nullptr || p->bitmap() == nullptr || p->bitmap()->buffer == nullptr) continue;
+    const int32_t n = p->width() * p->height();
+    for (int32_t k = 0; k < n; ++k) {
+      state = state * 1103515245u + 12345u;
+      p->bitmap()->buffer[k] = uint8_t(state >> 16);
+    }
+  }
+}
+
+// The own picture of element `element` of generic screen i set to the bytes a seeded generator gives.
+PROBE void probe_ls_fill_element(int32_t i, int32_t element, uint32_t seed) {
+  auto* e = static_cast<lObject*>(static_cast<GenericScreen*>(wgMade[size_t(i)])->elements[element]);
+  aPort* p = e->lportValue;
+  if (p == nullptr || p->bitmap() == nullptr || p->bitmap()->buffer == nullptr) return;
+  uint32_t state = seed;
+  const int32_t n = p->width() * p->height();
+  for (int32_t k = 0; k < n; ++k) {
+    state = state * 1103515245u + 12345u;
+    p->bitmap()->buffer[k] = uint8_t(state >> 16);
+  }
+}
+
+// A generic screen made from a FIT file: its index among the made objects (-1 if the file did not open).
+PROBE int32_t probe_ls_generic(const char* path) {
+  FitIniFile fit;
+  if (fit.open(path, READ, 0x32) != 0) return -1;
+  auto* g = new GenericScreen;
+  g->init(&fit);
+  fit.close();
+  g->setEventRoutine(wgLogEvent);
+  wgMade.push_back(g);
+  return int32_t(wgMade.size()) - 1;
+}
+
+// Which GenericScreenCallbacks entry (0 to 10, 11 Cancel) each of screen i's elements' buttons has installed (-1: none).
+PROBE void probe_ls_callbacks(int32_t i, int32_t* out) {
+  auto* g = static_cast<GenericScreen*>(wgMade[size_t(i)]);
+  GenericScreenCallbacks& c = genericScreenCallbacks;
+  void (*all[12])() = {c.newCampaign, c.saveScreen, c.loadScreen, c.showPreferences, c.connectScreen, c.replayCinema,
+                       c.returnToGame, c.gameOverMan, c.loadGame, c.saveGame, c.deleteGame, logGenHooks.cancel};
+  for (int32_t k = 0; k < g->numElements; ++k) {
+    out[k] = -1;
+    auto* b = dynamic_cast<lButton*>(g->elements[k]);
+    if (!b || !b->callbackValue) continue;
+    for (int32_t m = 0; m < 12; ++m)
+      if (b->callbackValue->execRoutine == all[m]) out[k] = m;
+  }
 }
 
 // MC1-230's: the sound and display the controls call, the Cancel key and the caret, logged as (7, bite), (8), (9) and

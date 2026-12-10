@@ -3,18 +3,56 @@
 #include <cstdint>
 
 #include "gui/events.h"
+#include "gui/scrlpane.h"
 #include "logistics/lport.h"
+
+class FitIniFile;
+class GenericScreen;
 
 // Stand-ins for functions of other stories; docs/logistics.md, L2.
 // The real calls the hooks below default to. FIX (A): docs/fixes.md (LogGenHooks).
 int32_t logPlaySample(uint32_t bite);  // SoundSystem::playDigitalSample 0x0073a6f0 (bite, 1, 0, 0, 0)
 int32_t logUpdateDisplay();            // UpdateDisplay 0x0061e2e0 (0, 0, 0, 0, 0)
+void logActivatePalette(const uint8_t* rgb, int32_t first, int32_t count);  // aSystem::activatePalette 0x006151c0
+void logActivateGamePalette(int32_t a, int32_t b);                          // Palette::activate 0x006b2ac0 on gamePalette
+
+// The fields of *globalLogPtr (Logistics, L13) the generic screens read. FIX (A): docs/fixes.md (LogisticsFields).
+struct LogisticsFields {
+  int32_t missionNumber = -1;        // +0x0c
+  aObject* currentScreen = nullptr;  // +0x4b4
+  aObject* mainScreen = nullptr;     // +0x4cc
+  aObject* fileScreenA = nullptr;    // +0x4d4
+  aObject* fileScreenB = nullptr;    // +0x4d8
+  aObject* fileScreenC = nullptr;    // +0x4dc
+};
+extern LogisticsFields logFields;
+
+// The routines GenericScreen::init takes for its buttons' "Callback" 0 to 11 (the cases of 0x006e3a10).
+// FIX (A): docs/fixes.md (GenericScreenCallbacks).
+struct GenericScreenCallbacks {
+  void (*newCampaign)() = nullptr;     // 0 NewMCXCampaign
+  void (*saveScreen)() = nullptr;      // 1 SaveScreen
+  void (*loadScreen)() = nullptr;      // 2 LoadScreen
+  void (*showPreferences)() = nullptr; // 3 ShowPreferences
+  void (*connectScreen)() = nullptr;   // 4 ConnectScreen
+  void (*replayCinema)() = nullptr;    // 5 ReplayCinema
+  void (*returnToGame)() = nullptr;    // 6 ReturnToGame
+  void (*gameOverMan)() = nullptr;     // 7 GameOverMan
+  void (*loadGame)() = nullptr;        // 8 LoadGame
+  void (*saveGame)() = nullptr;        // 9 SaveGame
+  void (*deleteGame)() = nullptr;      // 10 DeleteGame
+};
+extern GenericScreenCallbacks genericScreenCallbacks;
+
+extern int32_t LoadingSolo;  // 0x00808660 (logmain.obj)
 
 struct LogGenHooks {
   void (*cancel)() = nullptr;  // stands for Cancel 0x00703650
   uint32_t (*caretBlinkTime)() = nullptr;  // stands for GetCaretBlinkTime (the caret's 530 ms when unset)
   int32_t (*playSample)(uint32_t bite) = logPlaySample;  // stands for SoundSystem::playDigitalSample 0x0073a6f0
   int32_t (*updateDisplay)() = logUpdateDisplay;         // stands for UpdateDisplay 0x0061e2e0
+  void (*activatePalette)(const uint8_t* rgb, int32_t first, int32_t count) = logActivatePalette;  // stands for aSystem::activatePalette 0x006151c0
+  void (*activateGamePalette)(int32_t a, int32_t b) = logActivateGamePalette;  // stands for Palette::activate 0x006b2ac0
 };
 extern LogGenHooks logGenHooks;
 
@@ -243,3 +281,90 @@ class lSlider : public lObject {
   int32_t currentValue = 0;   // +0x4c4
   lPort* thumb = nullptr;     // +0x4c8
 };
+
+// vtable 0x0078196c
+class FileScrollPane : public ScrollPane {
+ public:
+  // MCX.EXE 2.99.7.2601 @ 0x00727580 ??2ScrollPane@@SAPAXI@Z (ScrollPane::operator new): 0x550 here
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x550); }
+  // MCX.EXE 2.99.7.2601 @ 0x006e42c0 ??_GFileScrollPane@@UAEPAXI@Z (FileScrollPane::`vector deleting destructor')
+  ~FileScrollPane() override { FileScrollPane::destroy(); }
+  // MCX.EXE 2.99.7.2601 @ 0x006e4172 (inline in GenericScreen::init; also 0x006e57d0) FileScrollPane::FileScrollPane
+  FileScrollPane();
+
+  // MCX.EXE 2.99.7.2601 @ 0x006e1ae0 ?init@FileScrollPane@@QAEXJJJJ@Z (FileScrollPane::init)
+  void init(int32_t atX, int32_t atY, int32_t w, int32_t h);
+  using ScrollPane::init;
+  // MCX.EXE 2.99.7.2601 @ 0x006e1e10 ?destroy@FileScrollPane@@UAEXXZ (FileScrollPane::destroy)
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006e1fe0 ?draw@FileScrollPane@@UAEXXZ (FileScrollPane::draw)
+  void draw() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006e2220 ?display@FileScrollPane@@UAEXXZ (FileScrollPane::display)
+  void display() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006e2310 ?handleEvent@FileScrollPane@@UAEXPAVaEvent@@@Z (FileScrollPane::handleEvent)
+  void handleEvent(aEvent* event) override;
+  // MCX.EXE 2.99.7.2601 @ 0x006e2680 ?setUpSlider@FileScrollPane@@UAEXXZ (FileScrollPane::setUpSlider)
+  void setUpSlider() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006e27d0 ?getFileAtPosition@FileScrollPane@@QAEJJJ@Z (FileScrollPane::getFileAtPosition)
+  int32_t getFileAtPosition(int32_t atX, int32_t atY);
+  // MCX.EXE 2.99.7.2601 @ 0x006e2860 ?setStartDirectory@FileScrollPane@@QAEXPAD@Z (FileScrollPane::setStartDirectory)
+  void setStartDirectory(const char* directory);
+  // MCX.EXE 2.99.7.2601 @ 0x006e28d0 ?drawFiles@FileScrollPane@@QAEXXZ (FileScrollPane::drawFiles)
+  void drawFiles();
+  // MCX.EXE 2.99.7.2601 @ 0x006e2a50 ?getAllFiles@FileScrollPane@@QAEXPAD_N@Z (FileScrollPane::getAllFiles)
+  void getAllFiles(const char* extension, bool sort);
+  // MCX.EXE 2.99.7.2601 @ 0x006e33a0 ?setSelectedFile@FileScrollPane@@QAEXJ@Z (FileScrollPane::setSelectedFile)
+  void setSelectedFile(int32_t index);
+  // MCX.EXE 2.99.7.2601 @ 0x006e3510 ?setMultiplayer@FileScrollPane@@QAEXH@Z (FileScrollPane::setMultiplayer)
+  void setMultiplayer(int32_t on);
+
+  int32_t selected = -1;            // +0x508
+  int32_t multiplayer = 0;          // +0x50c
+  lObject* header1 = nullptr;       // +0x510
+  lObject* header2 = nullptr;       // +0x514
+  lObject* header3 = nullptr;       // +0x518
+  lPort* topArrow = nullptr;        // +0x51c
+  lPort* bottomArrow = nullptr;     // +0x520
+  char* directory = nullptr;        // +0x524
+  char** names = nullptr;           // +0x528 (beside its block, namesBlock: docs/fixes.md)
+  void* namesBlock = nullptr;       // +0x528 block, count * 4 bytes (docs/fixes.md)
+  int32_t* operations = nullptr;    // +0x52c
+  int32_t* missions = nullptr;      // +0x530
+  int32_t* points = nullptr;        // +0x534
+  int32_t count = 0;                // +0x538
+  int32_t savePane = 0;             // +0x544
+  lTextObject* nameEdit = nullptr;  // +0x548
+  int32_t lineHeight = 0;           // +0x54c
+};
+
+// vtable 0x00781be0
+class GenericScreen : public lObject {
+ public:
+  // MCX.EXE 2.99.7.2601 @ 0x00710d40 ??2lObject@@SAPAXI@Z (lObject::operator new): the fields end at 0x4dc; MCSplashScreen's block is larger
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4dc); }
+  // MCX.EXE 2.99.7.2601 @ 0x006e4d50 ??_GGenericScreen@@UAEPAXI@Z (GenericScreen::`vector deleting destructor')
+  ~GenericScreen() override { GenericScreen::destroy(); }
+
+  // MCX.EXE 2.99.7.2601 @ 0x006e3a10 ?init@GenericScreen@@QAEJPAVFitIniFile@@@Z (GenericScreen::init)
+  int32_t init(FitIniFile* fit);
+  using lObject::init;
+  // MCX.EXE 2.99.7.2601 @ 0x006e3540 ?ShowGUIWindow@GenericScreen@@UAEXH@Z (GenericScreen::ShowGUIWindow)
+  void ShowGUIWindow(int32_t show) override;
+  // MCX.EXE 2.99.7.2601 @ 0x006e3840 ?getPaletteFromArt@GenericScreen@@QAEPAEPAD@Z (GenericScreen::getPaletteFromArt)
+  uint8_t* getPaletteFromArt(const char* name);
+  // MCX.EXE 2.99.7.2601 @ 0x006e4310 ?destroy@GenericScreen@@UAEXXZ (GenericScreen::destroy)
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006e43e0 ?handleEvent@GenericScreen@@UAEXPAVaEvent@@@Z (GenericScreen::handleEvent)
+  void handleEvent(aEvent* event) override;
+
+  aObject** elements = nullptr;      // +0x4bc (beside its block, elementsBlock: docs/fixes.md)
+  void* elementsBlock = nullptr;     // +0x4bc block, numElements * 4 bytes (docs/fixes.md)
+  int32_t numElements = 0;           // +0x4c0
+  int32_t field4c4 = 0;              // +0x4c4
+  uint8_t* palette = nullptr;        // +0x4c8
+  FileScrollPane* filePane = nullptr;  // +0x4cc
+  lButton* actionButton = nullptr;   // +0x4d0
+  lButton* deleteButton = nullptr;   // +0x4d4
+  lButton* cancelButton = nullptr;   // +0x4d8
+};
+

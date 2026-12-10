@@ -1801,3 +1801,7 @@ When a mission ends the game writes the next mission's starting force from what 
 
 - In the purchase dialog (buying mechs, pilots, components and vehicles), the arrows move the amount only for the types 0, 2, 4, 5 and 6; for 1, 3 and 7 they do nothing. Holding an arrow repeats every fifth of a second. The amount stops at the unit's limit and at what the resource points pay for; the arrow's click sound is a different one (0x33) when it cannot move.
 - The refit dialog's list of items is drawn once: after it, setting the text again is what makes it draw again.
+
+- In the load and save lists the games are sorted by their names exactly as typed (capital letters first: "Zulu" comes before "alpha"). The list is rebuilt when the screen is shown, and the game you had selected stays selected under its name.
+- On the save screen the first line is "<empty>" (a new save game) whenever a mission is under way; every other line is a save with the mission it was made in.
+- Which master mission file a save's mission is read from depends on the planet the save was made on; a save made before the planet was written (no planet in it) is read from the first file.

@@ -76,6 +76,7 @@ TEST(diff_widget_boxes) { EXPECT(run_script("test_widget_boxes.py")); }
 TEST(diff_logistics_panes) { EXPECT(run_script("test_logistics_panes.py")); }
 TEST(diff_logistics_controls) { EXPECT(run_script("test_logistics_controls.py")); }
 TEST(diff_logistics_dialogs) { EXPECT(run_script("test_logistics_dialogs.py")); }
+TEST(diff_logistics_screens) { EXPECT(run_script("test_logistics_screens.py")); }
 TEST(diff_shell_palettes) { EXPECT(run_script("test_shell_palettes.py")); }
 TEST(diff_startup_window) { EXPECT(run_script("test_startup_window.py")); }
 TEST(diff_ticker) { EXPECT(run_script("test_ticker.py")); }

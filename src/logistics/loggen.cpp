@@ -2,9 +2,19 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <string>
+#include <vector>
 
+#include "Color/Color.h"
+#include "Lib/Cident.h"
+#include "Lib/File.h"
 #include "Lib/Heap.h"
+#include "Lib/Inifile.h"
+#include "Lib/Packet.h"
+#include "Lib/win32file.h"
 #include "Lib/aError.h"
 #include "Sound/soundsys.h"
 #include "Vfx/vfx.h"
@@ -14,12 +24,19 @@
 #include "gui/aport.h"
 #include "gui/asystem.h"
 #include "logistics/lport.h"
+#include "mission/mission.h"
+#include "mission/scenario.h"
 
 int32_t logPlaySample(uint32_t bite) { return soundSystem->playDigitalSample(bite, 1, nullptr, 0, 0); }
 int32_t logUpdateDisplay() { return UpdateDisplay(0, 0, 0, 0, 0); }
+void logActivatePalette(const uint8_t* rgb, int32_t first, int32_t count) { application->activatePalette(rgb, first, count); }
+void logActivateGamePalette(int32_t a, int32_t b) { gamePalette->activate(a, b); }
 
 LogGenHooks logGenHooks;
 GameListHooks gameListHooks;
+LogisticsFields logFields;
+GenericScreenCallbacks genericScreenCallbacks;
+int32_t LoadingSolo = 0;
 const char* EmptyFile = "";
 uint32_t deletedSessions[64][4] = {};
 int32_t nextDeletedSession = 0;
@@ -888,3 +905,863 @@ void lSlider::handleEvent(aEvent* event) {
   }
   if (eventRoutine != nullptr) eventRoutine(this, event);
 }
+
+namespace {
+// FIX (A): docs/fixes.md (FileScrollPane::getAllFiles): _findfirst and _findnext are the folder's entries ending in the extension.
+std::vector<std::string> findFiles(const char* directory, const char* extension) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  std::vector<std::string> names;
+  const size_t extLength = std::strlen(extension);
+  for (fs::directory_iterator it(win32::diskPath(directory), ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    if (name.size() < extLength) continue;
+    std::string tail = name.substr(name.size() - extLength);
+    for (char& c : tail)
+      if (c >= 'A' && c <= 'Z') c = char(c + 0x20);
+    std::string wanted = extension;
+    for (char& c : wanted)
+      if (c >= 'A' && c <= 'Z') c = char(c + 0x20);
+    if (tail == wanted) names.push_back(name);
+  }
+  // FIX (A): docs/fixes.md (findFiles): NTFS lists a folder in name order, ignoring case; the order here is made the same.
+  std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
+    std::string x = a, y = b;
+    for (char& c : x)
+      if (c >= 'A' && c <= 'Z') c = char(c + 0x20);
+    for (char& c : y)
+      if (c >= 'A' && c <= 'Z') c = char(c + 0x20);
+    return x < y;
+  });
+  return names;
+}
+
+bool anyFile(const char* directory, const char* extension) { return !findFiles(directory, extension).empty(); }
+
+void freeHeap(void* p) { logisticsHeap->free(p); }
+
+char* heapCopy(const char* s) {
+  const size_t n = std::strlen(s) + 1;
+  char* out = static_cast<char*>(logisticsHeap->malloc(uint32_t(n)));
+  std::memcpy(out, s, n);
+  return out;
+}
+
+void copyPort(lPort* from, PANE* to, int32_t atX, int32_t atY) { from->copyTo(to, atX, atY, -1); }
+
+lObject* newHeader(int32_t atX) {
+  lObject* header = new lObject;
+  header->init(atX, 0xa5, atX == 0x90 ? 0x60 : 0x37, 0xe, nullptr, nullptr);
+  return header;
+}
+}  // namespace
+
+FileScrollPane::FileScrollPane() {
+  directory = nullptr;
+  names = nullptr;
+  operations = nullptr;
+  missions = nullptr;
+  points = nullptr;
+  count = 0;
+  selected = -1;
+  nameEdit = nullptr;
+  header1 = nullptr;
+  header2 = nullptr;
+  header3 = nullptr;
+  multiplayer = 0;
+  ScrollPane::init();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e1ae0 FileScrollPane::init
+void FileScrollPane::init(int32_t atX, int32_t atY, int32_t w, int32_t h) {
+  if (guiFonts.lgWhiteFont != nullptr) lineHeight = guiFonts.lgWhiteFont->height() + 1;
+  ScrollPane::init(w, h, atX, atY, static_cast<const char*>(nullptr));
+  char path[256];
+  std::snprintf(path, sizeof path, "%slogart\\splashscroll.tga", artPath);
+  lPort* tile = new lPort;
+  tile->init(path);
+  const int32_t rows = h / tile->height() - 1;
+  for (int32_t i = 0; i < rows; ++i) copyPort(tile, barPort->frame(), 0, tile->height() * i + 1);
+  tile->destroy();
+  delete tile;
+  topArrow = new lPort;
+  bottomArrow = new lPort;
+  std::snprintf(path, sizeof path, "%slogart\\splashsupbup.tga", artPath);
+  topArrow->init(path);
+  lPort* bar = barPort;
+  copyPort(topArrow, bar->frame(), 0, 0);
+  std::snprintf(path, sizeof path, "%slogart\\splashsdnbup.tga", artPath);
+  bottomArrow->init(path);
+  copyPort(bottomArrow, bar->frame(), 0, h - 0xf);
+  header1 = newHeader(0);
+  addChild(header1);
+  removeChild(header1);
+  header2 = newHeader(0x49);
+  addChild(header2);
+  removeChild(header2);
+  header3 = newHeader(0x90);
+  addChild(header3);
+  removeChild(header3);
+  std::memcpy(barPixels, bar->frame()->window->buffer, size_t(h) * 0xd);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e1e10 FileScrollPane::destroy
+void FileScrollPane::destroy() {
+  freeHeap(directory);
+  directory = nullptr;
+  for (int32_t i = 0; i < count; ++i) {
+    freeHeap(names[i]);
+    names[i] = nullptr;
+  }
+  freeHeap(namesBlock);
+  namesBlock = nullptr;
+  std::free(names);
+  names = nullptr;
+  count = 0;
+  if (nameEdit != nullptr) {
+    nameEdit->destroy();
+    delete nameEdit;
+    nameEdit = nullptr;
+  }
+  if (header1 != nullptr) {
+    delete header1;
+    header1 = nullptr;
+  }
+  if (header2 != nullptr) {
+    delete header2;
+    header2 = nullptr;
+  }
+  if (header3 != nullptr) {
+    delete header3;
+    header3 = nullptr;
+  }
+  if (operations != nullptr) {
+    freeHeap(operations);
+    operations = nullptr;
+  }
+  if (missions != nullptr) {
+    freeHeap(missions);
+    missions = nullptr;
+  }
+  if (points != nullptr) {
+    freeHeap(points);
+    points = nullptr;
+  }
+  if (lPort* p = topArrow) {
+    p->destroy();
+    delete p;
+    topArrow = nullptr;
+  }
+  if (lPort* p = bottomArrow) {
+    p->destroy();
+    delete p;
+    bottomArrow = nullptr;
+  }
+  ScrollPane::destroy();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e1fe0 FileScrollPane::draw
+void FileScrollPane::draw() {
+  if (IsShowing() == 0) return;
+  if (parent != nullptr) {
+    int32_t operation, mission, resourcePoints;
+    if (savePane != 0 && selected >= 0 && logFields.missionNumber >= 0 && multiplayer == 0) {
+      operation = operations[selected];
+      mission = missions[selected];
+      resourcePoints = points[selected];
+    } else if (selected < 0 || multiplayer != 0) {
+      operation = -1;
+      mission = -1;
+      resourcePoints = -1;
+    } else {
+      operation = operations[selected];
+      mission = missions[selected];
+      resourcePoints = points[selected];
+    }
+    lObject* one = header1;
+    VFX_pane_wipe(one->lport()->frame(), 0x10);
+    VFX_pane_wipe(header2->lport()->frame(), 0x10);
+    VFX_pane_wipe(header3->lport()->frame(), 0x10);
+    if (operation > 0 && multiplayer == 0) {
+      char text[16];
+      std::snprintf(text, sizeof text, "%i", operation);
+      aFont::writeString(guiFonts.lgWhiteFont, one->lport()->frame(), 2, 2, reinterpret_cast<uint8_t*>(text), -1);
+      std::snprintf(text, sizeof text, "%i", mission);
+      aFont::writeString(guiFonts.lgWhiteFont, header2->lport()->frame(), 2, 2, reinterpret_cast<uint8_t*>(text), -1);
+      std::snprintf(text, sizeof text, "%i", resourcePoints);
+      aFont::writeString(guiFonts.lgWhiteFont, header3->lport()->frame(), 2, 2, reinterpret_cast<uint8_t*>(text), -1);
+    }
+  }
+  drawFiles();
+  copyPort(topArrow, barPort->frame(), 0, 0);
+  copyPort(bottomArrow, barPort->frame(), 0, height() - 0xf);
+  ScrollPane::draw();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e2220 FileScrollPane::display
+void FileScrollPane::display() {
+  if (IsShowing() != 0) {
+    if (backPort != nullptr) backPort->copyTo(frameValue, 0, 0, -1);
+    PANE* pane = frameValue;
+    fullPort->copyTo(pane, 0, crt_ftol(-(double(scrollPos) * double(scale))), -1);
+    barPort->copyTo(pane, widthValue - 0xd, 0, -1);
+  }
+  for (lObject* header : {header1, header2, header3}) header->lport()->copyTo(header->frame(), 0, 0, 0);
+  for (int32_t i = 0; i < numChildren; ++i) childList[i]->display();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e2310 FileScrollPane::handleEvent
+void FileScrollPane::handleEvent(aEvent* event) {
+  ScrollPane::handleEvent(event);
+  switch (event->type) {
+    case 1: {
+      copyPort(topArrow, barPort->frame(), 0, 0);
+      copyPort(bottomArrow, barPort->frame(), 0, height() - 0xf);
+      if (nameEdit != nullptr && nameEdit->parent == this) nameEdit->destroy();
+      const int32_t localY = event->y - globalY();
+      const int32_t localX = event->x - globalX();
+      int32_t index = getFileAtPosition(localX, localY);
+      if (index < 0) return;
+      if (index != selected) setSelectedFile(index);
+      draw();
+      if (savePane == 0) return;
+      if (nameEdit == nullptr) {
+        nameEdit = new lTextObject;
+      } else {
+        if (nameEdit->parent != nullptr) return;
+        nameEdit->destroy();
+      }
+      const int32_t offset = getScrollOffset();
+      int32_t top = (lineHeight * index - offset) - 1;
+      const int32_t w = width();
+      int32_t h = lineHeight;
+      if (top < 0) {
+        top = 0;
+        h = h - 1;
+      }
+      lTextObject* edit = nameEdit;
+      edit->lObject::init(1, top, w - 0x12, h, nullptr, nullptr);
+      edit->cursor = 0;
+      edit->cursorX = 0;
+      edit->backColorValue = 0x1f;
+      edit->font = guiFonts.lgBlackFont;
+      VFX_pane_wipe(edit->lportValue->frame(), 0x1f);
+      edit->clearOnFocus = -1;
+      edit->initBuffer(0x20, 2);
+      edit->setStringBuffer(names[selected]);
+      application->setText(edit);
+      addChild(edit);
+      break;
+    }
+    case 0x10: {
+      const int32_t localY = event->y - globalY();
+      const int32_t localX = event->x - globalX();
+      const int32_t index = getFileAtPosition(localX, localY);
+      if (index > -1 && index == selected) {
+        GenericScreen* screen = static_cast<GenericScreen*>(parent);
+        logGenHooks.playSample(screen->actionButton->clickSound);
+        screen->actionButton->callback()->exec();
+        return;
+      }
+      break;
+    }
+    case 0x13:
+      copyPort(topArrow, barPort->frame(), 0, 0);
+      copyPort(bottomArrow, barPort->frame(), 0, height() - 0xf);
+      return;
+    case 0x1e:
+      parent->handleEvent(event);
+      return;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e2680 FileScrollPane::setUpSlider
+void FileScrollPane::setUpSlider() {
+  lPort* port = fullPort;
+  const int32_t h = heightValue;
+  if (port->height() <= h) {
+    sliderHeight = 0;
+    return;
+  }
+  if (sliderPixels != nullptr) freeHeap(sliderPixels);
+  sliderHeight = crt_ftol(double(float(h)) / double(port->height()) * double(h - 32));
+  sliderTop = 0x10;
+  if (sliderHeight < 3) sliderHeight = 3;
+  const int32_t rows = sliderHeight;
+  sliderBytes = uint32_t(rows) * 0xd;
+  uint8_t* pixels = static_cast<uint8_t*>(logisticsHeap->malloc(sliderBytes));
+  sliderPixels = pixels;
+  if (rows > 0) {
+    static const uint8_t first[0xd] = {0xc0, 0x10, 0x1c, 0x1a, 0x1a, 0x1a, 0x1a, 0x1a, 0x1a, 0x1a, 0x17, 0x10, 0xc0};
+    std::memcpy(pixels, first, 0xd);
+    for (int32_t i = 0xd; i < rows * 0xd; ++i) pixels[i] = pixels[i - 0xd];
+  }
+  std::memset(pixels + 3, 0x1c, 8);
+  std::memset(pixels + (sliderBytes - 0xb), 0x17, 9);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e27d0 FileScrollPane::getFileAtPosition
+int32_t FileScrollPane::getFileAtPosition(int32_t atX, int32_t atY) {
+  const int32_t y = getScrollOffset() + atY;
+  for (int32_t i = 0; i < count; ++i) {
+    const int32_t top = lineHeight * i;
+    const int32_t right = width() - 0xd;
+    const int32_t bottom = (i + 1) * lineHeight;
+    if (atX >= 1 && atX < right && y >= top && y < bottom) return i;
+  }
+  return -1;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e2860 FileScrollPane::setStartDirectory
+void FileScrollPane::setStartDirectory(const char* start) {
+  directory = heapCopy(start);
+  if (multiplayer != 0) {
+    getAllFiles(".mpk", true);
+    return;
+  }
+  getAllFiles(".sav", true);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e3510 FileScrollPane::setMultiplayer
+void FileScrollPane::setMultiplayer(int32_t on) {
+  multiplayer = on;
+  if (on != 0) {
+    getAllFiles(".mpk", true);
+    return;
+  }
+  getAllFiles(".sav", true);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e28d0 FileScrollPane::drawFiles
+void FileScrollPane::drawFiles() {
+  int32_t fullHeight = count * lineHeight;
+  if (fullHeight < height()) fullHeight = height();
+  if (fullPort->height() != fullHeight) {
+    lPort* port = fullPort;
+    port->resize(width() - 0x12, fullHeight);
+    ScrollPane::setDisplayPort(port, 0, -1);
+  }
+  lPort* page = fullPort;
+  VFX_pane_wipe(page->frame(), 0x10);
+  for (int32_t i = 0; i < count; ++i) {
+    if (i == selected) {
+      PANE box = *lportValue->frame();
+      box.x0 = 1;
+      box.x1 = width() - 0x12;
+      const int32_t top = lineHeight * i;
+      box.y0 = top - 1;
+      box.y1 = (i + 1) * lineHeight - 2;
+      VFX_pane_wipe(&box, 0x14);
+      aFont::writeString(guiFonts.lgWhiteFont, page->frame(), 1, top, reinterpret_cast<uint8_t*>(names[i]), -1);
+    } else {
+      aFont::writeString(guiFonts.lgGreyFont, page->frame(), 1, i * lineHeight, reinterpret_cast<uint8_t*>(names[i]), -1);
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e33a0 FileScrollPane::setSelectedFile
+void FileScrollPane::setSelectedFile(int32_t index) {
+  if (nameEdit != nullptr) nameEdit->destroy();
+  aEvent event;
+  event.clear();
+  if (index < 0 || count <= index) {
+    selected = -1;
+    drawFiles();
+    if (parent != nullptr) {
+      event.type = 0x1e;
+      event.wParam = 2;
+      event.lParam = index;
+      parent->handleEvent(&event);
+    }
+    return;
+  }
+  int32_t top = lineHeight * index - getScrollOffset();
+  while (top < 0 && 0.0 < scrollPos) {
+    ScrollPane::setScrollPos(float(double(scrollPos) - 0.5));
+    top = lineHeight * index - getScrollOffset();
+  }
+  int32_t offset = getScrollOffset();
+  int32_t step = lineHeight;
+  if (height() < (step + 1) * index - offset) {
+    do {
+      if (maxScroll <= scrollPos) break;
+      ScrollPane::setScrollPos(float(double(scrollPos) + 0.5));
+      offset = getScrollOffset();
+      step = lineHeight;
+    } while (height() < (step + 1) * index - offset);
+  }
+  selected = index;
+  drawFiles();
+  event.type = 0x1e;
+  event.wParam = 1;
+  event.lParam = index;
+  parent->handleEvent(&event);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e2a50 FileScrollPane::getAllFiles
+void FileScrollPane::getAllFiles(const char* extension, bool sort) {
+  FitIniFile portArthur;  // local_138
+  FitIniFile cermak;      // local_198
+  FullPathFileName pattern;
+  FullPathFileName path;
+  int32_t slot = 0;
+  pattern.init(directory, "*", extension);
+  const std::vector<std::string> found = findFiles(directory, extension);
+  if (count != 0 && names != nullptr) {
+    for (int32_t i = 0; i < count; ++i)
+      if (names[i] != nullptr) freeHeap(names[i]);
+    freeHeap(namesBlock);
+    namesBlock = nullptr;
+    std::free(names);
+    names = nullptr;
+  }
+  if (operations != nullptr) {
+    freeHeap(operations);
+    operations = nullptr;
+  }
+  if (missions != nullptr) {
+    freeHeap(missions);
+    missions = nullptr;
+  }
+  if (points != nullptr) {
+    freeHeap(points);
+    points = nullptr;
+  }
+  count = int32_t(found.size());
+  if (savePane != 0 && logFields.missionNumber > -1) count = count + 1;
+  if (count == 0) {
+    setSelectedFile(-1);
+  } else {
+    // FIX (A): docs/fixes.md (FileScrollPane::getAllFiles): the names are pointers, 8 bytes here: they live beside the block.
+    namesBlock = logisticsHeap->malloc(uint32_t(count) << 2);
+    names = static_cast<char**>(std::calloc(size_t(count), sizeof(char*)));
+    if (multiplayer == 0) {
+      const uint32_t bytes = uint32_t(count) << 2;
+      operations = static_cast<int32_t*>(logisticsHeap->malloc(bytes));
+      missions = static_cast<int32_t*>(logisticsHeap->malloc(bytes));
+      points = static_cast<int32_t*>(logisticsHeap->malloc(bytes));
+    }
+  }
+  if (multiplayer == 0) {
+    char block[80];
+    int32_t value = 0;
+    path.init(missionPath, "mechcmdr1", ".fit");
+    int32_t result = portArthur.open(path.fullName, READ, 0x32);
+    Assert(result == 0, 0, " could not open Port Arthur master mission file ", nullptr);
+    result = portArthur.seekBlock("OpInfo");
+    Assert(result == 0, 0, " could not find operation information in Port Arthur master mission file ", nullptr);
+    path.init(missionPath, "xmechcmdr1", ".fit");
+    result = cermak.open(path.fullName, READ, 0x32);
+    Assert(result == 0, 0, " could not open Cermak master mission file ", nullptr);
+    result = cermak.seekBlock("OpInfo");
+    Assert(result == 0, 0, " could not find operation information in Cermak master mission file ", nullptr);
+    if (savePane != 0 && logFields.missionNumber > -1) {
+      FitIniFile* master = events.CurPlanet == 0 ? &portArthur : &cermak;
+      // FIX (A): docs/fixes.md (FileScrollPane::getAllFiles): the original copies EmptyFile's strlen + 1 bytes into this 16-byte block.
+      names[0] = static_cast<char*>(logisticsHeap->malloc(0x10));
+      std::snprintf(names[0], 0x10, "%s", EmptyFile);
+      std::snprintf(block, sizeof block, "Scenario%iOperation", logFields.missionNumber);
+      result = master->readIdLong(block, value);
+      Assert(result == 0, 0, " could not find operation number in master mission file ", nullptr);
+      const int32_t operation = value;
+      std::snprintf(block, sizeof block, "Scenario%iMission", logFields.missionNumber);
+      result = master->readIdLong(block, value);
+      Assert(result == 0, 0, " could not find mission number in master mission file ", nullptr);
+      operations[0] = operation;
+      missions[0] = value;
+      points[0] = ResourcePoints;
+      slot = 1;
+    }
+  }
+  for (const std::string& fileName : found) {
+    PacketFile packets;
+    FitIniFile save;
+    const size_t dot = fileName.rfind('.');
+    const std::string base = dot == std::string::npos ? fileName : fileName.substr(0, dot);
+    names[slot] = heapCopy(base.c_str());
+    path.init(directory, base.c_str(), extension);
+    if (multiplayer == 0) {
+      char block[80];
+      int32_t setting = 0;
+      int32_t missionNo = 0;
+      int32_t value = 0;
+      uint32_t resourcePoints = 0;
+      uint32_t opened = uint32_t(packets.open(path.fullName, READ, 0x32));
+      Assert(opened == 0, opened, " Could not find save game file ", nullptr);
+      int32_t result = packets.seekPacket(0);
+      Assert(result == 0, 0, " could not find packet 0 in save game file ", nullptr);
+      const uint32_t packetSize = uint32_t(packets.getPacketSize());
+      result = save.open(&packets, packetSize, 0x32);
+      Assert(result == 0, 0, " could not open save game file ", nullptr);
+      result = save.seekBlock("Planet");
+      if (result == 0) save.readIdLong("Setting", setting);
+      result = save.seekBlock("General");
+      Assert(result == 0, 0, " could not find General Block in save game file ", nullptr);
+      result = save.readIdLong("MissionNumber", missionNo);
+      Assert(result == 0, 0, " Could not find MissionNumber in save game file ", nullptr);
+      result = save.seekBlock("ResourcePoints");
+      Assert(result == 0, 0, " could not find ResourcePoints Block in save game file ", nullptr);
+      result = save.readIdULong("numPoints", resourcePoints);
+      Assert(result == 0, 0, " Could not find numPoints in save game file ", nullptr);
+      points[slot] = int32_t(resourcePoints);
+      save.close();
+      packets.close();
+      // FIX (A): docs/fixes.md (FileScrollPane::getAllFiles): the original indexes its two masters by the save's planet.
+      FitIniFile* master = setting == 0 ? &portArthur : &cermak;
+      std::snprintf(block, sizeof block, "Scenario%iOperation", missionNo);
+      result = master->readIdLong(block, value);
+      Assert(result == 0, 0, " could not find operation number in master mission file ", nullptr);
+      const int32_t operation = value;
+      std::snprintf(block, sizeof block, "Scenario%iMission", missionNo);
+      result = master->readIdLong(block, value);
+      Assert(result == 0, 0, " could not find mission number in master mission file ", nullptr);
+      operations[slot] = operation;
+      missions[slot] = value;
+    }
+    ++slot;
+  }
+  portArthur.close();
+  cermak.close();
+  // FIX (A): docs/fixes.md (FileScrollPane::getAllFiles): the original reads a null name here (the extra slot of a save pane in multiplayer).
+  for (int32_t i = 0; i < count; ++i)
+    if (names[i] == nullptr) names[i] = heapCopy("");
+  if (count <= selected) selected = -1;
+  if (sort) {
+    char kept[1024];
+    kept[0] = 0;
+    if (selected != -1) std::strcpy(kept, names[selected]);
+    const int32_t total = count;
+    for (int32_t i = 0; i < total; ++i) {
+      for (int32_t j = i; j < total; ++j) {
+        if (std::strcmp(names[i], names[j]) > 0) {
+          std::swap(names[i], names[j]);
+          if (multiplayer == 0) {
+            std::swap(operations[i], operations[j]);
+            std::swap(missions[i], missions[j]);
+            std::swap(points[i], points[j]);
+          }
+        }
+      }
+    }
+    if (selected != -1) {
+      for (int32_t i = 0; i < total; ++i) {
+        if (std::strcmp(names[i], kept) == 0) {
+          selected = i;
+          break;
+        }
+      }
+    }
+  }
+  drawFiles();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e3540 GenericScreen::ShowGUIWindow
+void GenericScreen::ShowGUIWindow(int32_t show) {
+  if (show == 0) {
+    if (filePane != nullptr && filePane->nameEdit != nullptr) {
+      filePane->nameEdit->destroy();
+      showing = 0;
+      return;
+    }
+    showing = show;
+    return;
+  }
+  aObject* const self = this;
+  if (self == logFields.mainScreen) {
+    const int32_t mission = logFields.missionNumber;
+    lButton** button = reinterpret_cast<lButton**>(elements);
+    lButton* b = button[2];
+    if (Solo == 0) {
+      b->disabled = mission < 0 ? 1 : 0;
+    } else {
+      b->disabled = -1;
+    }
+    b->draw();
+    b = button[7];
+    b->disabled = mission < 0 ? 1 : 0;
+    b->draw();
+    b = button[3];
+    b->disabled = anyFile(savePath, ".sav") ? 0 : -1;
+    b->draw();
+    b = button[10];
+    b->disabled = anyFile(savePath, ".sol") ? 0 : -1;
+    b->draw();
+    if (memoryTotalPhys < 30000000) {
+      b = button[5];
+      b->disabled = -1;
+      b->draw();
+    }
+    bool drawn = false;
+    if (InDemo != 0) {
+      b = button[4];
+      b->disabled = -1;
+      b->draw();
+      b = button[5];
+      b->disabled = -1;
+      b->draw();
+      std::error_code ec;
+      char movie[256];
+      std::snprintf(movie, sizeof movie, "%sopening.smk", CDmoviePath);
+      b = button[6];
+      if (std::filesystem::exists(win32::diskPath(movie), ec)) {
+        b->disabled = 0;
+        b->draw();
+        draw();
+        drawn = true;
+      } else {
+        b->disabled = -1;
+        b->draw();
+      }
+    }
+    if (!drawn) draw();
+  } else if (self != logFields.fileScreenB && self != logFields.fileScreenA) {
+    draw();
+  } else {
+    FileScrollPane* list = filePane;
+    if (list->multiplayer == 0) {
+      if (LoadingSolo == 0) {
+        list->getAllFiles(".sav", true);
+      } else {
+        list->getAllFiles(".sol", true);
+      }
+    } else {
+      list->getAllFiles(".mpk", true);
+    }
+    draw();
+  }
+  aObject* const current = logFields.currentScreen;
+  if (((current != logFields.fileScreenB && current != logFields.fileScreenA) ||
+       static_cast<GenericScreen*>(logFields.fileScreenA)->filePane->multiplayer != 0) &&
+      current != logFields.fileScreenC) {
+    if (palette != nullptr) {
+      logGenHooks.activatePalette(palette, 0, 0x100);
+      draw();
+      showing = show;
+      return;
+    }
+    logGenHooks.activateGamePalette(0, 0);
+  }
+  showing = show;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e3840 GenericScreen::getPaletteFromArt
+uint8_t* GenericScreen::getPaletteFromArt(const char* name) {
+  File file;
+  char path[256];
+  char message[256];
+  std::snprintf(path, sizeof path, "%s%s", artPath, name);
+  if (file.open(path, READ, 0x32) != 0) {
+    std::snprintf(path, sizeof path, "%s", name);
+    if (file.open(path, READ, 0x32) != 0) {
+      std::snprintf(message, sizeof message, "Error reading '%s'", path);
+      GeneralMsg(message);
+      return nullptr;
+    }
+  }
+  const uint32_t size = file.fileSize();
+  if (size == 0) {
+    std::snprintf(message, sizeof message, "Error reading '%s'", path);
+    GeneralMsg(message);
+    return nullptr;
+  }
+  uint8_t* block = static_cast<uint8_t*>(logisticsHeap->malloc(size));
+  if (block == nullptr) return nullptr;
+  // FIX (A): docs/fixes.md (GenericScreen::getPaletteFromArt): the bytes past a file shorter than 0x312 are zeros.
+  std::vector<uint8_t> data(size < 0x312 ? 0x312 : size, 0);
+  file.read(block, int32_t(size));
+  std::memcpy(data.data(), block, size);
+  file.close();
+  uint8_t* colors = static_cast<uint8_t*>(logisticsHeap->malloc(0x300));
+  palette = colors;
+  for (int32_t i = 0; i < 0x100; ++i) {
+    colors[3 * i] = uint8_t(data[0x14 + 3 * i] >> 2);
+    colors[3 * i + 1] = uint8_t(data[0x13 + 3 * i] >> 2);
+    colors[3 * i + 2] = uint8_t(data[0x12 + 3 * i] >> 2);
+  }
+  freeHeap(block);
+  return colors;
+}
+
+namespace {
+bool sameNoCase(const char* a, const char* b) {
+  for (;; ++a, ++b) {
+    const int ca = (*a >= 'A' && *a <= 'Z') ? *a + 0x20 : *a;
+    const int cb = (*b >= 'A' && *b <= 'Z') ? *b + 0x20 : *b;
+    if (ca != cb) return false;
+    if (ca == 0) return true;
+  }
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006e3a10 GenericScreen::init
+int32_t GenericScreen::init(FitIniFile* fit) {
+  char art[0xf9];
+  char block[12];
+  uint32_t result = uint32_t(fit->seekBlock("Elements"));
+  Assert(result == 0, result, " Could not Find Elements block in Generic Screen ", nullptr);
+  result = uint32_t(fit->readIdLong("NumElements", numElements));
+  Assert(result == 0, result, " Could not Find Elements number in Generic Screen ", nullptr);
+  const int32_t total = numElements;
+  // FIX (A): docs/fixes.md (FileScrollPane::getAllFiles): the elements are pointers, 8 bytes here: they live beside the block.
+  elementsBlock = logisticsHeap->malloc(uint32_t(total) << 2);
+  elements = static_cast<aObject**>(std::calloc(size_t(total > 0 ? total : 1), sizeof(aObject*)));
+  Assert(elementsBlock != nullptr, 0, " No RAM for Generic Screen Elements ", nullptr);
+  for (int32_t i = 0; i < total; ++i) {
+    int32_t type = -1;
+    int32_t left, top, w, h;
+    std::snprintf(block, sizeof block, "Element%d", i);
+    result = uint32_t(fit->seekBlock(block));
+    Assert(result == 0, result, " Could not Find Element block in Generic Screen ", nullptr);
+    result = uint32_t(fit->readIdLong("ElementType", type));
+    Assert(result == 0, result, " Could not Find Element Type in Generic Screen ", nullptr);
+    result = uint32_t(fit->readIdLong("Left", left));
+    Assert(result == 0, result, " Could not Find Element Coord in Generic Screen ", nullptr);
+    result = uint32_t(fit->readIdLong("Top", top));
+    Assert(result == 0, result, " Could not Find Element Coord in Generic Screen ", nullptr);
+    result = uint32_t(fit->readIdLong("Width", w));
+    Assert(result == 0, result, " Could not Find Element Coord in Generic Screen ", nullptr);
+    result = uint32_t(fit->readIdLong("Height", h));
+    Assert(result == 0, result, " Could not Find Element Coord in Generic Screen ", nullptr);
+    result = uint32_t(fit->readIdString("NormalArt", art, 0xf9));
+    Assert(result == 0, result, " Could not Find Element Art in Generic Screen ", nullptr);
+    switch (type) {
+      case 0: {
+        Assert(i == 0, uint32_t(i), " Background MUST be first element ", nullptr);
+        int32_t usePalette = 0;
+        result = uint32_t(fit->readIdBoolean("UseBackPalette", usePalette));
+        Assert(result == 0, result, " Could not find UseBackPalette for background Generic Screen init ", nullptr);
+        if (usePalette != 0) palette = getPaletteFromArt(art);
+        result = uint32_t(lObject::init(left, top, w, h, nullptr, nullptr));
+        Assert(result == 0, result, " Could not start background Generic Screen ", nullptr);
+        result = uint32_t(lport()->init(art));
+        Assert(result == 0, result, " Could not find background Art in Generic Screen ", nullptr);
+        elements[i] = this;
+        break;
+      }
+      case 1: {
+        lButton* button = new lButton;
+        result = uint32_t(button->init(left, top, w, h, nullptr));
+        Assert(result == 0, result, " Couldn't init new button ", nullptr);
+        if (!sameNoCase(art, "NONE")) {
+          result = uint32_t(button->setUpPicture(art));
+          Assert(result == 0, result, " Couldn't locate button upPicture image ", nullptr);
+        }
+        result = uint32_t(fit->readIdString("GreyArt", art, 0xf9));
+        Assert(result == 0, result, " Could not Find gray button art in Generic Screen ", nullptr);
+        if (!sameNoCase(art, "NONE")) {
+          result = uint32_t(button->setGrayPicture(art));
+          Assert(result == 0, result, " Couldn't locate button grayPicture image ", nullptr);
+        }
+        result = uint32_t(fit->readIdString("PressArt", art, 0xf9));
+        Assert(result == 0, result, " Could not Find down button art in Generic Screen ", nullptr);
+        if (!sameNoCase(art, "NONE")) {
+          result = uint32_t(button->setDownPicture(art));
+          Assert(result == 0, result, " Couldn't locate button downPicture image ", nullptr);
+        }
+        result = uint32_t(fit->readIdString("OverArt", art, 0xf9));
+        Assert(result == 0, result, " Could not Find button rollover art in Generic Screen ", nullptr);
+        if (!sameNoCase(art, "NONE")) {
+          result = uint32_t(button->setOverPicture(art));
+          Assert(result == 0, result, " Couldn't locate button downPicture image ", nullptr);
+        }
+        int32_t sound = 0;
+        result = uint32_t(fit->readIdLong("OverSFX", sound));
+        Assert(result == 0, result, " Could not Find Element Sound in Generic Screen ", nullptr);
+        button->enterSound = uint32_t(sound);
+        result = uint32_t(fit->readIdLong("PressSFX", sound));
+        Assert(result == 0, result, " Could not Find Element Sound in Generic Screen ", nullptr);
+        button->clickSound = uint32_t(sound);
+        int32_t which = 0;
+        if (fit->readIdLong("Callback", which) == 0) {
+          GenericScreenCallbacks& hooks = genericScreenCallbacks;
+          switch (which) {
+            case 0: button->callback()->setExec(hooks.newCampaign); break;
+            case 1: button->callback()->setExec(hooks.saveScreen); break;
+            case 2: button->callback()->setExec(hooks.loadScreen); break;
+            case 3: button->callback()->setExec(hooks.showPreferences); break;
+            case 4: button->callback()->setExec(hooks.connectScreen); break;
+            case 5: button->callback()->setExec(hooks.replayCinema); break;
+            case 6: button->callback()->setExec(hooks.returnToGame); break;
+            case 7: button->callback()->setExec(hooks.gameOverMan); break;
+            case 8:
+            case 9:
+              button->callback()->setExec(which == 8 ? hooks.loadGame : hooks.saveGame);
+              actionButton = button;
+              button->disabled = -1;
+              button->draw();
+              break;
+            case 10:
+              button->callback()->setExec(hooks.deleteGame);
+              deleteButton = button;
+              button->disabled = -1;
+              button->draw();
+              break;
+            case 0xb:
+              button->callback()->setExec(logGenHooks.cancel);
+              cancelButton = button;
+              break;
+            default: Fatal(uint32_t(which), " Illegal callback value", nullptr);
+          }
+        }
+        elements[i] = button;
+        addChild(button);
+        break;
+      }
+      case 4: {
+        lTextObject* edit = new lTextObject;
+        elements[i] = edit;
+        edit->lObject::init(left, top, w, h, nullptr, nullptr);
+        edit->cursor = 0;
+        edit->cursorX = 0;
+        edit->backColorValue = 0x1f;
+        edit->font = guiFonts.lgBlackFont;
+        VFX_pane_wipe(edit->lportValue->frame(), 0x1f);
+        addChild(elements[i]);
+        break;
+      }
+      case 5: {
+        FileScrollPane* list = new FileScrollPane;
+        list->init(left, top, w, h);
+        if (fit->readIdBoolean("SavePane", list->savePane) != 0) list->savePane = 0;
+        list->setStartDirectory(savePath);
+        list->ShowGUIWindow(-1);
+        elements[i] = list;
+        addChild(list);
+        filePane = list;
+        break;
+      }
+    }
+  }
+  events.screenWindow->addChild(this);
+  ShowGUIWindow(0);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e4310 GenericScreen::destroy
+void GenericScreen::destroy() {
+  events.screenWindow->removeChild(this);
+  for (int32_t i = 1; i < numElements; ++i) {
+    removeChild(elements[i]);
+    aObject* element = elements[i];
+    element->destroy();
+    delete element;
+    elements[i] = nullptr;
+  }
+  freeHeap(elementsBlock);
+  elementsBlock = nullptr;
+  std::free(elements);
+  elements = nullptr;
+  freeHeap(palette);
+  palette = nullptr;
+  numElements = 0;
+  field4c4 = -1;
+  numChildren = 0;
+  lObject::destroy();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006e43e0 GenericScreen::handleEvent
+void GenericScreen::handleEvent(aEvent* event) {
+  if (event->type == 9 && event->key == 0x1b && logGenHooks.cancel != nullptr) logGenHooks.cancel();
+  if (eventRoutine != nullptr) eventRoutine(this, event);
+}
+
