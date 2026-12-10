@@ -670,7 +670,7 @@ int32_t paneCode(const aObject* pane) {
 }
 }  // namespace
 
-PROBE void probe_if_unhook() { tacticalMapHooks.setDisplayType = nullptr; }
+PROBE void probe_if_unhook() { tacticalMapHooks.setDisplayType = nullptr, tacticalMapHooks.draw = nullptr; }
 
 PROBE void probe_if_world4(const int32_t* orders) {
   if (ifHolder == nullptr) {
@@ -701,6 +701,7 @@ PROBE void probe_if_world4(const int32_t* orders) {
   }
   ifo->tacMap = ifTac;
   tacticalMapHooks.setDisplayType = [](TacticalMap*, int32_t type) { note({0x744e10, type}); };
+  tacticalMapHooks.draw = [](TacticalMap*) {};  // 0x7438e4: draw's own IsShowing call is not logged (test_iface.py toggle_shows)
   parserHooks.sendPlayerOrder = [](uint32_t from, TacticalOrder* order, int32_t sort, int32_t numParts, int32_t* parts,
                                    int32_t numGroups, MoverGroup**, int32_t flag) {
     note({0x607220, int32_t(from), sort, numParts});
