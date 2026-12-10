@@ -1,0 +1,149 @@
+# Logistics: the screens between missions (MC1-211 groundwork)
+
+Groundwork for MC1-211, written from `docs/symbols.csv`, `analysis-output/mcx.asm` (the calls) and the exe's data (the
+vtables); no code is ported by this note. Every function of the `logistics/` folder and `logistics.cpp` is in
+[logistics-functions.md](logistics-functions.md) with its address, size, callers and ported status.
+
+## What is there
+
+- **661 functions**, 327 KB; **29 are ported** (4.3 KB: `lPort`, `lObject`, `Ticker`). **632 are not, 323 KB.**
+- One class holds the logic, `Logistics` (0x1908 bytes, `globalLogPtr`); the rest are the screens, their blocks and the lists it keeps.
+
+| File | Unported KB | Functions | What it holds |
+|---|---|---|---|
+| `logistics.cpp` | 96.9 | 168 | `Logistics` (init, loadCampaign, prepareScenario, getCurrentMission, the screen set-ups, the multiplayer parts), the mech, vehicle, pilot and inventory lists, `MPPlayerLights` |
+| `logistics/mrblock.cpp` | 36.9 | 51 | `MechRepairBlock`, `VehicleRepairBlock`, `BriefingBox`, `LogMech::calcStatus` |
+| `logistics/purchase.cpp` | 31.6 | 54 | the purchase blocks and their lists |
+| `logistics/invblock.cpp` | 24.3 | 31 | the inventory blocks (mech, vehicle, pilot, component) |
+| `logistics/loggen.cpp` | 23.6 | 68 | the screens' controls (`lButton`, `lTextObject`, `lSlider`...), `FileScrollPane`, `GenericScreen`, `MCSplashScreen`, `GameList` |
+| `logistics/logmain.cpp` | 22.7 | 87 | the front end's menus and their button callbacks, the network menus |
+| `logistics/logsession.cpp` | 19.0 | 54 | the session (lobby) screen, the chat input, the player names |
+| `logistics/logbri.cpp` | 19.0 | 20 | `BriefingScreen`, `MechBriefBlock` |
+| `logistics/misslog.cpp` | 18.9 | 16 | `MissionLogisticsBridge`: the files that carry a result into the next mission and the player's force into it |
+| `logistics/logscrn.cpp` | 9.9 | 26 | `LogInvScreen` (the lab's panes), `LogChatWindow` |
+| `logistics/logdlg.cpp` | 7.9 | 31 | the dialogs |
+| `logistics/logrep.cpp` | 6.4 | 12 | `RepairScreen` |
+| `logistics/logpur.cpp` | 3.8 | 5 | `PurchaseScreen` |
+| `logistics/smuti.cpp` | 1.6 | 3 | `SMUTI::process` |
+| `logistics/loggen.h` | 0.1 | 6 | inline `lButton` getters |
+
+## How the mission uses it
+
+`Mission` (ported, MC1-186..190) calls Logistics only through `missionHooks` (`src/mission/mission.h`). Each hook below stands for a
+function listed with its callers from `mcx.asm`:
+
+| Hook | Stands for | Called by (the original) |
+|---|---|---|
+| `newLogistics`, `logisticsInit` | `operator new` + `Logistics::init` 0x6edcc0 (9.8 KB) | `Mission::init`, `Mission::EndScenario` |
+| `deleteLogistics` | `Logistics::destroy` 0x6f0d90 (3.2 KB) | `Mission::destroy`, `Mission::StartScenario` |
+| `loadCampaign` | `Logistics::loadCampaign` 0x6f4de0 (7.5 KB) | `Mission::EndScenario` (and the front end's New/Load) |
+| `getCurrentMission` | 0x6fc810 (1.6 KB) | `Mission::SetupNextSegment`, `Mission::run`, `Mission::EndScenario`, `loadCampaign` |
+| `setUpBriefingScreen` | 0x6f3dc0 (1.5 KB) | `Mission::EndScenario` and the front end |
+| `showLogScreen`, `logScreenShowing`, `logOnMainScreen`, `hideLogScreen`, `logToMainScreen` | 0x6f1a20 and field reads at +0x4b4, +0x4cc, +0x224 | `Mission::run` state 3, `Mission::EndScenario` |
+| `prepareScenario` | 0x6f6b60 (17 KB) | `Mission::StartScenario` |
+| `writeBridge` | `MissionLogisticsBridge::missionResultsStartingFitWriter` 0x7111e0 (2.8 KB) | `Mission::EndScenario` |
+| `logMission`, `logNetworkMission`, `lobbyFailedDialog` | field reads at +0xc, +0x1904, and `Mission::init`'s dialog (0x72a310..0x72a3c7) | `Mission::run`, `Mission::init` |
+| `logisticsChat` | `LogisticsChatCallback` 0x6fe650 | the network |
+
+Outside the mission, Logistics' functions are called from `aSystem::stop` (`destroyAllFITFiles`), the network's callbacks
+(`MultiPlayerApplicationCallback`, `handleApp*` in `multplyr.cpp`: the force messages, `SessionScreen`'s `assignPlayer`, `loadMission`...) and `AssertTest`
+(`BriefingScreen::StopSmackerMovies`). `ReusableDialog::activate/setText/setTwoButton` and `lButton::setUpPicture/setDownPicture` are called by `Mission::init`'s dialog.
+
+## What logistics needs from outside, still unported
+
+Direct calls out of the folder to functions that are not ported (and are not C library) are only the network's. Everything else a
+logistics function calls directly is ported already (the gui, iface, mission, FIT files, sprites, sound).
+
+| Needs | From | Used by |
+|---|---|---|
+| 24 functions: FIDPPlayer::IsInGroup, SessionManager::AddPlayerToGroup, SessionManager::CancelDialing, SessionManager::ConnectComPort, SessionManager::ConnectIPX, SessionManager::ConnectModem, SessionManager::ConnectTCP, SessionManager::Dial, SessionManager::FindMatchingSession, SessionManager::FindModems, SessionManager::GetGroup, SessionManager::GetModemName, SessionManager::GetPlayer, SessionManager::GetPlayers, SessionManager::GetSessions, SessionManager::JoinSession, SessionManager::LockSession, SessionManager::RemovePlayerFromGroup, SessionManager::SendLatencyInfo, SessionManager::SendMessageToGroupGuaranteed, SessionManager::SendPing, SessionManager::isIPXAvailable, SessionManager::isModemAvailable, SessionManager::isTCPAvailable | `LinkUp` (5.7 KB) | loggen.cpp, logistics.cpp, logmain.cpp, logscrn.cpp, logsession.cpp |
+| 2 functions: FLinkedList<char>::Del, MessageTagger::Clear | `Linkup` (0.2 KB) | logistics.cpp, logsession.cpp |
+| 15 functions: MultiPlayer::createSession, MultiPlayer::destroy, MultiPlayer::init, MultiPlayer::isMyTeammate, MultiPlayer::joinSession, MultiPlayer::leaveSession, MultiPlayer::numPlayers, MultiPlayer::operator_delete, MultiPlayer::operator_new, MultiPlayer::playersOnEnemyTeam, MultiPlayer::playersOnHomeTeam, MultiPlayer::sendChat, MultiPlayer::sendFileInquiry, MultiPlayer::sendReadyForBattle | `network` (2.7 KB) | logbri.cpp, logistics.cpp, logmain.cpp, logsession.cpp |
+
+Two limits of this list: a call through a pointer (a virtual call, a callback) is not in `mcx.asm` as a call, so I followed the vtables
+the exe's data holds and every address a function takes (the screens' button callbacks), but not what a screen calls in its *objects*
+(the gui widgets' virtual methods); those are ported. Globals are not listed; each story's note lists the ones its functions use.
+The multiplayer functions (`MultiPlayer`, `SessionManager`) belong to MC1-171 (network): the stories that call them (M2, M2b, M3, M3b, M1b)
+go after it, or port with hooks as `Mission` did (`setupLobbyGame`, `deleteMultiPlayer`).
+
+## The split
+
+Sizes: the project's calibration puts a 13-point story at 1 to 1.5 hours, and the ports ran at about 6.6 KB an hour, so a story here holds
+at most about 12 KB, and a single function past that (`prepareScenario` 17 KB, `MechRepairBlock::handleEvent` 11.8 KB, `Logistics::init`
+9.8 KB) goes in sections, each tested against the original to a stop as `Scenario::init` and `InterfaceObject::handleEvent` were. Points are
+by KB (under 2: 2; 4: 3; 6.5: 5; 10: 8; more: 13), 13 for a function in sections. Confidence is low until a story's own groundwork.
+
+The order is by what makes the campaign play: the order of the rows is the order to do them in. Calls to a story later in the table are hooks, as `Mission`
+does today, and the later story retires them; the table gives each story's calls into others (count of called functions) so the hooks can be listed up front.
+
+| # | Story | Pts | KB | Fns | Retires | Calls into later stories (hooks) | Calls into earlier |
+|---|---|---|---|---|---|---|---|
+| 1 | **L1** The mission writes its results for the next one: MissionLogisticsBridge::missionResults* (the bridge the results screen hands on) and destroyAllFITFiles | 5 | 6.4 | 5 | `writeBridge` (MissionLogisticsBridge::missionResultsStartingFitWriter 0x7111e0) |  |  |
+| 2 | **L2** The logistics screens' controls: buttons, text, scrolling text, sliders, the game list (loggen.cpp, minus the screens) | 8 | 8.6 | 51 |  | L4 (3), L5 (2), L16 (1), M1 (1), M3b (3) |  |
+| 3 | **L3** The dialogs: LogDialogBox, ReusableDialog (retires Mission::init's lobby-failed hook), PurchaseDlg, RefitDialog (logdlg.cpp) | 8 | 7.9 | 31 |  | L4 (8), L5 (2), L8 (1), M3b (3) | L2 |
+| 4 | **L4** The file list and the generic screen: FileScrollPane, GenericScreen | 8 | 9.9 | 17 |  | L5 (4), L16 (1), M1 (7), L10 (5), M3b (6), M1b (1) | L2 |
+| 5 | **L5** The logistics main screen and its chat strip: MCSplashScreen, LogChatWindow, SMUTI | 8 | 8.6 | 18 |  | L16 (3), L17 (3), L22 (2), M1 (16), L10 (6), M2b (3), M3b (21), M1b (18) | L2, L3, L4 |
+| 6 | **L8** The inventory list and the lab's helpers: InventoryList, drag icons and drop slots, the compare functions, reorder, pilot shifts, the skill bar and body drawing | 8 | 9.1 | 46 |  | L6 (3), L7 (1), L11 (4), L12 (5), L16 (7), L17 (6), L20 (5), L21 (1), L22 (6), L24b (3), L25 (3), M3 (4) | L3, L5 |
+| 7 | **L6** The player's mechs as a list: LogMech, LogMechList (add, replace, delete, sort, load) | 13 | 11.7 | 30 |  | L7 (2), L9 (1), L11 (5), L12 (5), L16 (4), L17 (3), L19 (1), L20 (2), L21 (1), L22 (6), L25 (3), M3 (4) | L3, L5, L8 |
+| 8 | **L7** The player's vehicles and pilots as lists: LogVehicleList, LogWarriorList and their items | 13 | 12.6 | 47 |  | L9 (2), L11 (9), L12 (10), L16 (10), L17 (7), L20 (4), L21 (2), L22 (13), L25 (6), M3 (8) | L3, L5, L8, L6 |
+| 9 | **L9** The bridge into the mission: logisticsStartingFitWriter and the mech, vehicle and pilot profile writers (the files the next mission loads) | 8 | 8.4 | 8 |  | L23 (1), L24 (1), L24b (1) | L8, L6, L7 |
+| 10 | **L11** The briefing's mech blocks: MechBriefBlock and BriefingBox | 8 | 8.1 | 13 |  | L12 (3), L19 (1), L20 (2), L22 (1), M2b (3) | L2, L3, L8, L6, L7 |
+| 11 | **L12** The briefing screen: BriefingScreen (the tonnage bars, the mission text, deploy) | 13 | 12.4 | 14 |  | L13 (4), M1 (1), L10 (1) | L2, L3, L8, L6, L7, L11 |
+| 12 | **L13** Moving between the logistics screens: setUpMainScreen, setUpBriefingScreen, setUpPurchaseScreen, setUpRepairScreen, setUpSessionScreen, drawScreenButtons, transition, showLogScreen, getCurrentMission | 8 | 6.7 | 9 | `showLogScreen`, `logScreenShowing`, `logOnMainScreen`, `hideLogScreen`, `logToMainScreen`, `setUpBriefingScreen`, `getCurrentMission`, `logMission`, `logNetworkMission` (it also introduces `class Logistics` with the layout so far: `docs/class-layouts.md`) | L18 (12), L16 (1), L22 (3), L25 (1), M2 (2), M3 (1) | L5, L11, L12 |
+| 13 | **L14** Loading a campaign: loadCampaign and the campaign purchasing set-ups | 13 | 13.5 | 5 | `loadCampaign` | L18 (7), L23 (6), L24 (6), L24b (6), L10 (1), M2 (1), M2b (2) | L8, L6, L7, L11, L13 |
+| 14 | **L15** Leaving the logistics: Logistics::destroy and the lists' destructors | 3 | 3.1 | 1 | `deleteLogistics` | L23 (1), L24 (1), L24b (1), M2 (1) | L8, L6, L7 |
+| 15 | **L27** Logistics::prepareScenario, part 1: the first half of its 17 KB, in sections, each tested against the original to its stop | 13 | 8.3 | 1 |  | L10 (1), M2 (1) | L6, L7, L9 |
+| 16 | **L28** Logistics::prepareScenario, part 2: the second half, with the bridge and the mission's start; retires the prepareScenario hook | 13 | 8.3 | 0 | `prepareScenario` |  |  |
+| 17 | **L26** Logistics::init (9.8 KB, in sections, to the screens' construction) and MyGetUserName | 13 | 9.8 | 2 | `newLogistics`, `logisticsInit`, `lobbyFailedDialog` (the dialog Logistics' init builds) | L17 (3), L22 (7), L25 (4), M1 (1), L10 (1), M3 (4), M1b (7) | L2, L3, L5, L8, L6, L7, L12, L13 |
+| | **Milestone 1: won mission 1 → the next mission's briefing → deploy → mission 2** (cumulative 154 KB, 163 points) | | | | | | |
+| 18 | **L18** The inventory screen's panes: LogInvScreen | 8 | 8.0 | 17 |  | L16 (3), L17 (3), L19 (1), L22 (1), L23 (3), L24 (2), L24b (3) | L8, L6, L7 |
+| 19 | **L16** The mech lab's inventory, part 1: InventoryBlock, MechInventoryBlock, PilotInventoryBlock | 13 | 11.5 | 18 |  | L17 (3), L19 (1), L22 (2), L24b (1) | L2, L3, L5, L8, L6, L7, L18 |
+| 20 | **L17** The mech lab's inventory, part 2: VehicleInventoryBlock, CompInventoryBlock and their callbacks | 13 | 11.9 | 11 |  | L20 (2), L22 (3) | L2, L3, L5, L8, L6, L7, L18, L16 |
+| 21 | **L19** The mech repair block, part 1: its drawing and set-up | 8 | 6.9 | 8 |  | L20 (3) | L8, L6, L18 |
+| 22 | **L20** The mech repair block, part 2: the bars, the pilot and weapon lists, the repairs, the item drag icon | 13 | 11.2 | 23 |  | M2b (1) | L5, L8, L6, L7, L18, L16, L17, L19 |
+| 23 | **L21** MechRepairBlock::handleEvent (11.8 KB, in sections), with its stops | 13 | 11.5 | 1 |  | L22 (2) | L2, L3, L5, L8, L6, L7, L18, L16, L17, L19, L20 |
+| 24 | **L22** The vehicle repair block and the repair screen: VehicleRepairBlock, RepairScreen | 13 | 10.8 | 21 |  | M1 (1), L10 (1) | L8, L6, L7, L13, L18, L19 |
+| 25 | **L23** Buying mechs: MechPurchaseBlock, PurMechList, PurMechData | 13 | 12.9 | 17 |  | L24 (2), L24b (2) | L2, L3, L5, L8 |
+| 26 | **L24** Buying vehicles: VehiclePurchaseBlock, PurVehicleList and their items | 8 | 7.8 | 15 |  | L24b (2) | L2, L3, L5, L8 |
+| 27 | **L24b** Buying components and pilots: CompPurchaseBlock, PilotPurchaseBlock, PurPilotList and the purchase callbacks | 13 | 10.9 | 22 |  |  | L2, L3, L5, L8, L6, L7, L18, L16, L17, L23, L24 |
+| 28 | **L25** The purchase screen: PurchaseScreen | 3 | 3.8 | 5 |  | M1 (1), L10 (1) | L13, L18 |
+| 29 | **M1** The front end's solo menus: NewCampaign, NewMCXCampaign, ShowPreferences, ReplayCinema, game over, exit and their callbacks (logmain.cpp) | 5 | 5.3 | 27 |  | L10 (11), M2 (1) | L2, L3, L13, L14 |
+| 30 | **L10** Saving: logisticsSaveGame, saveCampaign, processCheatCode, the save and load screens' callbacks | 13 | 11.5 | 20 |  | M3b (1) | L2, L3, L4, L8, L7, L9, L12, L13, L14, L18, L19, L20, L23, L24, L24b, M1 |
+| 31 | **M2** Multiplayer in Logistics, part 1: prepareMultiplayerScenario, initializeMultiplayer, destroyMultiplayer, the slots and the purchasing set-up | 8 | 8.8 | 5 |  | M2b (1), M3b (1) | L8, L6, L7, L9, L17, L22, L23, L24, L24b |
+| 32 | **M2b** Multiplayer in Logistics, part 2: the force messages, the chat, the lost player and the player lights | 5 | 5.4 | 22 | `logisticsChat` | M3 (1) | L2, L3, L5, L8, L6, L7, L11, L12, M1, M2 |
+| 33 | **M3** The session (lobby) screen, part 1: SessionScreen's set-up, draw and events | 8 | 6.7 | 8 |  | M3b (21), M1b (2) | L2, L4, L5, L13, M1, M2b |
+| 34 | **M3b** The session (lobby) screen, part 2: assigning players, files and the mission; the chat input, the player name, the tool and spinner buttons | 13 | 12.4 | 49 |  | M1b (1) | L2, L3, L4, L5, L13, L14, M1, L10, M2, M2b |
+| 35 | **M1b** The front end's network menus: ConnectScreen, the LAN, modem, serial and internet screens, host and join (logmain.cpp) | 13 | 11.6 | 45 |  |  | L2, L3, L4, L5, L13, L26, M1, L10, M3 |
+
+Total: 35 stories, 346 points, 323 KB (the unported part of the folder: 323 KB, `prepareScenario` counted once).
+
+### Milestones
+
+1. **Milestone 1** (stories 1 to 17, 154 KB): a won mission writes its result (L1), the campaign's next start file is loaded (L14), the briefing shows the next mission with its mechs and pilots (L11, L12, L13), the player deploys, and `prepareScenario` writes the bridge and mission 2 starts (L27, L28). `Logistics::init` (L26) builds the screens; the mech lab's three screens and the session screen are built by hooks until their stories (`RepairScreen::init`, `PurchaseScreen::init`, `SessionScreen::init` stay hooks). The mech lab buttons on the briefing do nothing until then.
+2. **The mech lab** (L18 to L25: LogInvScreen, the inventory, repair and purchase blocks and screens): salvage, repairs, buying; the hooks of milestone 1 go.
+3. **The front end and saving** (M1, L10): New campaign, Load, Save, preferences, the cinema replay, so a campaign starts from the menu.
+4. **Multiplayer** (M2, M2b, M3, M3b, M1b): after MC1-171.
+
+A smaller first slice tests mission 1 → mission 2 sooner: L1, L8, L6, L7, L9, L14, L15, L27, L28 (about 82 KB) with every screen a hook and the choices made by a test (a fixed force), which tests the chain without any screen. `loadCampaign` and the lists call the repair, purchase and briefing screens (their `addMechToList` and the like), so those calls are hooks in that slice too.
+
+### Notes on single stories
+
+- **Address-taken edges.** Many of the "calls into later stories" for the early screens (L4, L5) are addresses a screen takes to wire its buttons (`MCSplashScreen::init` takes every menu callback of `logmain.cpp`). Until the callback's story, the screen gets a null or a stand-in for that button; a later story fills it in. They are counted with the calls so none is a surprise.
+- The story names (L1..L28, M1..M3b) are this note's, to be replaced by the lead's keys; the order of the table is the order of work.
+- **L13** starts the C++ class `Logistics`: the layout is in `docs/class-layouts.md` only for `Ticker` today. Later stories add fields as their functions use them.
+- **L14**: `loadCampaign` calls `setUpCampaignPurchasing` -> `setUpPurchasing` and `loadQuickStart` (a solo, "quick start" force); `setUpMPPurchasing` is in M2.
+- **L27 and L28**: `prepareScenario` is one 17 KB function; its multiplayer branch calls `prepareMultiplayerScenario` (M2, 5 KB), which stays a hook.
+- **L21**: one function, `MechRepairBlock::handleEvent`: the biggest in the mech lab.
+- **Unused code**: `missionResultsVehicleProfileWriter`, `addReorderPilotIndexes`, `removeReorderPilotIndexes`, the `*Reader` and `*LoadGame` stubs have no callers in `mcx.asm`; they are ported "never called; preserved" with the rest of their file.
+- The button callbacks of `logmain.cpp` (`NewCampaign`, `SaveScreen`...) have no direct callers: they are reached through function pointers the menu screens take (the `*CDTester` functions and the screens' tables), so they are in M1/L10/M1b by what they do.
+
+## Each story's functions
+
+The list of the functions by story is in [logistics-functions.md](logistics-functions.md) (the same table, the story in the last column).
+
+## How this was made
+
+- Functions and sizes: `docs/symbols.csv`, the rows whose source is `logistics.cpp` or `logistics/`.
+- Ported: an `MCX.EXE 2.99.7.2601 @ 0x...` line for the address in `src/`.
+- Callers: `call` and tail `jmp` instructions in `analysis-output/mcx.asm`, plus ("vtable") the exe's data words that hold the address, and ("taken") an address pushed or moved as a value.
+- The calls into other stories and the stories' sizes come from the same data; both lists are one function, one story.
