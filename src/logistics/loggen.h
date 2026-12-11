@@ -66,8 +66,18 @@ struct LogisticsFields {
   BriefingScreen* briefingScreen = nullptr;  // +0x4e0
   lObject* labScreen = nullptr;          // +0x4e8
   ScrollPane* inventoryScroll = nullptr; // +0x4e8 -> +0x4c8 (the inventory screen's pane)
+  void* shapes510[24] = {};              // +0x510 (freed by Logistics::destroy)
+  void* shapes570[35] = {};              // +0x570 (freed by Logistics::destroy)
   void* mechShapes[24] = {};             // +0x5fc
-  void* vehicleShapes[24] = {};          // +0x65c
+  void* vehicleShapes[35] = {};          // +0x65c
+  // Logistics::destroy's ports no other function here reads: +0x10e8, +0x10ec, +0x1100, +0x1104, +0x1108, +0x110c, +0x1110,
+  // +0x1114, +0x1118, +0x111c, +0x1120, +0x1124, +0x1128, +0x112c, +0x1140, +0x114c, +0x1154
+  lPort* unnamedPorts[17] = {};
+  aObject* screen4bc = nullptr;          // +0x4bc
+  aObject* screen4c4 = nullptr;          // +0x4c4
+  aObject* screen4d0 = nullptr;          // +0x4d0
+  aObject* dialog18ac = nullptr;         // +0x18ac
+  aObject* dialog18b0 = nullptr;         // +0x18b0
   int32_t itemValue[0x100] = {};         // +0x149c
   DragIcon* dragIcon = nullptr;          // +0x189c
   int32_t warriorIdCounter = 0;          // +0x18a0

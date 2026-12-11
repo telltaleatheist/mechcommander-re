@@ -3481,5 +3481,156 @@ TEST(gui_logistics_l16_guards) {
   invBlockDrag = savedDrag;
   assertHooks = savedAssert;
   logisticsHeap = nullptr;
+}
+
+// MC1-242: Logistics::destroy (ASan): every field it deletes filled with real objects and the heap deleted for real, the
+// multiplayer and demo switches keeping what they keep, and the same call on empty fields (FIX (A), docs/fixes.md
+// Logistics::destroy).
+TEST(gui_logistics_l15_guards) {
+  Gui g;
+  const LogisticsFields savedFields = logFields;
+  UserHeap* const savedHeap = logisticsHeap;
+  void* const savedPlayer = events.MPlayer;
+  aObject* const savedWindow = events.screenWindow;
+  const int32_t savedDemo = InDemo;
+  const char* const savedEmpty = EmptyFile;
+  const CampaignHooks savedCampaign = campaignHooks;
+  const LogScreenHooks savedSwitch = logScreenHooks;
+  const bool hadApplication = application != nullptr;
+  if (!hadApplication) application = new aSystem;
+  const AssertHooks savedAssert = assertHooks;
+  assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
+  static int32_t lists = 0, multiplayer = 0;
+  campaignHooks = CampaignHooks();
+  campaignHooks.deleteMechList = [](PurMechList*) { ++lists; };
+  campaignHooks.deleteVehicleList = [](PurVehicleList*) { ++lists; };
+  campaignHooks.destroyPilotList = [](PurPilotList*) { ++lists; };
+  logScreenHooks = LogScreenHooks();
+  logScreenHooks.destroyMultiplayer = [] { ++multiplayer; };
+  aObject window;
+  events.screenWindow = &window;
+  static char player;
+  static int32_t dummyMech, dummyVehicle;
+  auto object = [] {
+    auto* o = new lObject;
+    o->lObject::init(0, 0, 8, 8, nullptr, nullptr);
+    return o;
+  };
+  auto port = [] {
+    auto* p = new lPort;
+    p->init(8, 8, -1);
+    return p;
+  };
+  auto fill = [&] {
+    logFields = LogisticsFields();
+    logisticsHeap = new UserHeap;
+    EXPECT(logisticsHeap->init(0x400000, "LogisticsHeap") == 0);
+    logFields.networkWindow = object();
+    logFields.ticker = new Ticker;
+    logFields.chatWindow = new LogChatWindow;
+    logFields.requiredAssigned = 1;
+    logFields.campaignBriefing = static_cast<char*>(logisticsHeap->malloc(16));
+    logFields.movieName = static_cast<char*>(logisticsHeap->malloc(16));
+    logFields.missionName = static_cast<char*>(logisticsHeap->malloc(16));
+    for (lPort** p : {&logFields.transitionFrom, &logFields.transitionTo, &logFields.mainPicture, &logFields.mainHover,
+                      &logFields.mainPictureMP, &logFields.mainHoverMP, &logFields.briefingPicture, &logFields.briefingCurrent,
+                      &logFields.purchasePicture, &logFields.purchaseHover, &logFields.purchaseCurrent, &logFields.repairPicture,
+                      &logFields.repairHover, &logFields.repairCurrent})
+      *p = port();
+    for (lPort*& p : logFields.unnamedPorts) p = port();
+    for (lPort*& p : logFields.inventoryPort) p = port();
+    for (lPort*& p : logFields.blankInfo) p = port();
+    for (void*& b : logFields.shapes510) b = logisticsHeap->malloc(24);
+    for (void*& b : logFields.shapes570) b = logisticsHeap->malloc(24);
+    for (void*& b : logFields.mechShapes) b = logisticsHeap->malloc(24);
+    for (void*& b : logFields.vehicleShapes) b = logisticsHeap->malloc(24);
+    logFields.lobbyScreen = object();
+    logFields.reusableDialog = new ReusableDialog;
+    logFields.dialog18ac = object();
+    logFields.dialog18b0 = object();
+    logFields.vehiclesA = new LogVehicleList;
+    logFields.vehiclesB = new LogVehicleList;
+    logFields.mechsA = new LogMechList;
+    logFields.mechsB = new LogMechList;
+    logFields.warriorsA = new LogWarriorList;
+    logFields.warriorsB = new LogWarriorList;
+    logFields.inventory = new InventoryList;
+    logFields.purchaseComponents = new InventoryList;
+    logFields.purchaseMechs = reinterpret_cast<PurMechList*>(&dummyMech);
+    logFields.purchaseVehicles = reinterpret_cast<PurVehicleList*>(&dummyVehicle);
+    logFields.purchasePilots = new PurPilotList{};
+    logFields.idTable = static_cast<const uint32_t*>(::operator new(16));
+    logFields.briefingScreen = new BriefingScreen;
+    logFields.purchaseScreen = new LogInvScreen;
+    logFields.purchaseScreen->lObject::init(0, 0, 8, 8, nullptr, nullptr);
+    auto* lab = new LogInvScreen;
+    lab->lObject::init(0, 0, 8, 8, nullptr, nullptr);
+    logFields.labScreen = lab;
+    logFields.mainScreen = object();
+    logFields.screen4bc = object();
+    logFields.screen4c4 = object();
+    logFields.screen4d0 = object();
+    logFields.splashA = object();
+    logFields.splashB = object();
+    logFields.sessionScreen = object();
+    logFields.fileScreenA = object();
+    logFields.fileScreenB = object();
+    logFields.fileScreenC = object();
+  };
+  auto all = [&] {
+    int32_t left = 0;
+    for (const void* p : std::initializer_list<const void*>{
+             logFields.networkWindow, logFields.ticker, logFields.chatWindow, logFields.campaignBriefing, logFields.movieName,
+             logFields.missionName, logFields.lobbyScreen, logFields.reusableDialog, logFields.dialog18ac, logFields.dialog18b0,
+             logFields.vehiclesA, logFields.mechsA, logFields.warriorsA, logFields.warriorsB, logFields.inventory,
+             logFields.purchaseComponents, logFields.purchaseMechs, logFields.purchaseVehicles, logFields.purchasePilots,
+             logFields.idTable, logFields.briefingScreen, logFields.purchaseScreen, logFields.labScreen, logFields.mainScreen,
+             logFields.fileScreenA, logFields.fileScreenB, logFields.transitionFrom, logFields.mainPicture,
+             logFields.repairCurrent, logFields.unnamedPorts[0], logFields.unnamedPorts[16], logFields.inventoryPort[3],
+             logFields.blankInfo[0], logFields.shapes510[0], logFields.shapes570[34], logFields.mechShapes[23],
+             logFields.vehicleShapes[34]})
+      if (p != nullptr) ++left;
+    return left;
+  };
+  // Everything filled: everything deleted, the heap too.
+  fill();
+  lists = multiplayer = 0;
+  InDemo = 0;
+  events.MPlayer = nullptr;
+  Logistics().destroy();
+  EXPECT(all() == 0);
+  EXPECT(logFields.vehiclesB == nullptr && logFields.mechsB == nullptr && logFields.sessionScreen == nullptr);
+  EXPECT(logisticsHeap == nullptr && EmptyFile == nullptr);
+  EXPECT(lists == 3 && multiplayer == 1);
+  // The multiplayer game keeps the second lists, the demo keeps seven screens.
+  fill();
+  lists = multiplayer = 0;
+  InDemo = 1;
+  events.MPlayer = &player;
+  Logistics().destroy();
+  EXPECT(all() == 0);
+  EXPECT(logFields.vehiclesB != nullptr && logFields.mechsB != nullptr && logFields.sessionScreen != nullptr);
+  EXPECT(logFields.splashA != nullptr && logFields.splashB != nullptr && logFields.fileScreenC != nullptr);
+  EXPECT(logFields.screen4bc != nullptr && logFields.screen4c4 != nullptr && logFields.screen4d0 != nullptr);
+  EXPECT(logFields.fileScreenA == nullptr && logFields.fileScreenB == nullptr);
+  EXPECT(logisticsHeap == nullptr);
+  // Nothing filled: a heap and nothing to delete.
+  logFields = LogisticsFields();
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x400000, "LogisticsHeap") == 0);
+  InDemo = 0;
+  events.MPlayer = nullptr;
+  lists = multiplayer = 0;
+  Logistics().destroy();
+  EXPECT(all() == 0 && logisticsHeap == nullptr && lists == 0 && multiplayer == 0);
+  events.screenWindow = savedWindow;
+  events.MPlayer = savedPlayer;
+  InDemo = savedDemo;
+  EmptyFile = savedEmpty;
+  logFields = savedFields;
+  logisticsHeap = savedHeap;
+  campaignHooks = savedCampaign;
+  logScreenHooks = savedSwitch;
+  assertHooks = savedAssert;
   if (!hadApplication) application = nullptr;
 }

@@ -35,7 +35,7 @@ function listed with its callers from `mcx.asm`:
 | Hook | Stands for | Called by (the original) |
 |---|---|---|
 | `newLogistics`, `logisticsInit` | `operator new` + `Logistics::init` 0x6edcc0 (9.8 KB) | `Mission::init`, `Mission::EndScenario` |
-| `deleteLogistics` | `Logistics::destroy` 0x6f0d90 (3.2 KB) | `Mission::destroy`, `Mission::StartScenario` |
+| `deleteLogistics` | `Logistics::destroy` 0x6f0d90 (3.2 KB; ported, L15) | `Mission::destroy`, `Mission::StartScenario` |
 | `loadCampaign` | `Logistics::loadCampaign` 0x6f4de0 (7.5 KB) | `Mission::EndScenario` (and the front end's New/Load) |
 | `getCurrentMission` | 0x6fc810 (1.6 KB) | `Mission::SetupNextSegment`, `Mission::run`, `Mission::EndScenario`, `loadCampaign` |
 | `setUpBriefingScreen` | 0x6f3dc0 (1.5 KB) | `Mission::EndScenario` and the front end |
@@ -154,7 +154,7 @@ The list of the functions by story is in [logistics-functions.md](logistics-func
 
 | Address | Function | What it writes |
 |---|---|---|
-| 0x00711140 | `destroyAllFITFiles(path)` | deletes every `*.fit` in a folder (`aSystem::stop` calls it on `saveTempPath` first, 0x00613b7e; the port's `stop` doesn't call it yet) |
+| 0x00711140 | `destroyAllFITFiles(path)` | deletes every `*.fit` in a folder (`aSystem::stop` calls it on `saveTempPath` first, 0x00613b7e; the port's `stop` does too) |
 | 0x007111e0 | `missionResultsStartingFitWriter(name)` | `<saveTempPath><name>.fit` (the planet, the purchase file, the resource points, a `[Warriors]` and a `[Mechs]` list that name a packet each, the 50 components with their counts), then a packet file `<savePath><name>.pkk` of that file and each profile (packet 0 the starting FIT, then the pilots', the mechs'), then every temporary file deleted (the profiles, `bridge`, `mech0000`..`mech0011`, `warr0000`..`warr0011`) |
 | 0x00711cd0 | `missionResultsMechProfileWriter(name, mech, salvaged)` | one mech's profile: its type and name, engine, armor (max and current), body locations (CASE, structure, hot spot, critical spaces) and inventory |
 | 0x00712380 | `missionResultsVehicleProfileWriter(name, vehicle)` | the same for a ground vehicle (never called; preserved) |
@@ -698,3 +698,26 @@ select/draw calls against the original, comparing the globals, each pane's child
 ticker text, both screens' pixels, the sounds and speeches played and the heap. `gui_logistics_l16_guards` (ASan) makes
 and drops both blocks with no purchase screen and with one that has no port.
 
+## L15: tearing the logistics down (MC1-242)
+
+Ported in `src/logistics/logdestroy.cpp`:
+
+| Address | Function | What it does |
+|---|---|---|
+| 0x006f0d90 | `Logistics::destroy` | deletes what the logistics holds, in the original's order: the network window, the ticker, the chat window; the multiplayer's state (when `requiredAssigned` is set); the campaign's briefing text and the movie's name; the 32 ports from `+0x10e8` to `+0x1180`; the four shape tables (24, 24, 35 and 35 heap blocks); the lobby screen (taken off the screen window first), the dialogs; the mission's name; the vehicle, mech, warrior, inventory and purchase lists; the table of master IDs; the inventory ports; the screens (the demo keeps seven of them); the heap itself and `EmptyFile` |
+
+The second vehicle and mech lists (`+0x1d0`, `+0x1cc`) are deleted only without a multiplayer game, and seven screens (`+0x4d0`,
+`+0x4c8`, `+0x4c4`, `+0x4bc`, `+0x4c0`, `+0x4b8`, `+0x4dc`) only when `InDemo` is 0; what is kept keeps its pointer.
+The fields no other function reads yet are named by their offsets (`LogisticsFields`: seventeen ports, three screens, two
+dialogs, two shape tables). `aSystem::stop` now starts with `destroyAllFITFiles(saveTempPath)` as the original's does
+(0x00613b7e); no test reaches `aSystem::stop`.
+
+Retired: `MissionHooks::deleteLogistics` now defaults to `destroy` (a test seam as `loadCampaign`'s is). The original's
+`Mission::destroy` (0x0072adc9) and `StartScenario` (0x0072b804) go on to Del the object's linked lists and free the object: those
+belong to the object's constructor and destructor (MC1-211), which the port does not have yet, so the default leaves them to it.
+
+Tests: `diff_logistics_destroy` fills every field on both sides (the loaded campaign's, then ports, shape blocks, screens, dialogs,
+a lobby screen and a table of IDs at random), sets the multiplayer, demo and required switches at random, runs the original's
+`destroy` beside the port's and compares which fields hold something afterwards, the calls to the later stories' routines, and
+the logistics heap block by block. Each round runs in a process of its own. `gui_logistics_l15_guards` (ASan) runs the real
+destroy over real objects with the heap deleted for real, with the multiplayer and demo switches kept, and over empty fields.

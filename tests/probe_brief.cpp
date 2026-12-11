@@ -952,3 +952,145 @@ PROBE void probe_c14_wipe() {
   if (port != nullptr && port->bitmap() != nullptr && port->bitmap()->buffer != nullptr)
     std::memset(port->bitmap()->buffer, 0, size_t(port->width() * port->height()));
 }
+
+// L15 (docs/logistics.md): Logistics::destroy on the L14 world, with the rest of its fields filled in.
+namespace {
+lPort** c15Port(int32_t slot) {
+  if (slot < 17) return &logFields.unnamedPorts[slot];
+  if (slot < 21) return &logFields.inventoryPort[slot - 17];
+  return &logFields.blankInfo[slot - 21];
+}
+aObject** c15Screen(int32_t which) {
+  switch (which) {
+    case 0: return &logFields.screen4bc;
+    case 1: return &logFields.screen4c4;
+    case 2: return &logFields.screen4d0;
+    case 3: return &logFields.dialog18ac;
+    case 4: return &logFields.dialog18b0;
+    case 5: return &logFields.fileScreenA;
+    case 6: return &logFields.fileScreenB;
+    case 7: return &logFields.fileScreenC;
+    case 8: return &logFields.splashA;
+    case 9: return &logFields.splashB;
+    case 11: return reinterpret_cast<aObject**>(&logFields.networkWindow);
+    case 12: return &logFields.sessionScreen;
+    default: return &logFields.lobbyScreen;
+  }
+}
+void** c15Array(int32_t which) {
+  switch (which) {
+    case 0: return logFields.shapes510;
+    case 1: return logFields.shapes570;
+    case 2: return logFields.mechShapes;
+    default: return logFields.vehicleShapes;
+  }
+}
+}  // namespace
+PROBE void probe_c15_port(int32_t slot, int32_t w, int32_t h) {
+  auto* port = new lPort;
+  port->init(w, h, -1);
+  *c15Port(slot) = port;
+}
+PROBE void probe_c15_block(int32_t array, int32_t index, int32_t size) {
+  c15Array(array)[index] = logisticsHeap->malloc(uint32_t(size));
+}
+PROBE void probe_c15_screen(int32_t which, int32_t w, int32_t h) {
+  auto* screen = new lObject;
+  screen->lObject::init(0, 0, w, h, nullptr, nullptr);
+  *c15Screen(which) = screen;
+}
+PROBE void probe_c15_set(int32_t what, int32_t value) {
+  switch (what) {
+    case 0: logFields.idTable = value != 0 ? static_cast<const uint32_t*>(::operator new(16)) : nullptr; break;
+    case 1: events.screenWindow = value != 0 ? s13Main : nullptr; break;
+    case 2: logFields.sessionScreen = nullptr; break;
+    default: break;
+  }
+}
+bool c15HeapKept = false;
+PROBE void probe_c15_call() {
+  UserHeap* heap = logisticsHeap;
+  logScreenHooks.deleteHeap = [](UserHeap*) { fsPush({130}); };
+  Logistics().destroy();
+  logScreenHooks.deleteHeap = nullptr;
+  c15HeapKept = logisticsHeap != nullptr;
+  logisticsHeap = heap;
+  // What the world held of the objects destroy deleted.
+  fsScreen = nullptr;
+  s13Main = nullptr;
+  s13Purchase = nullptr;
+  s13Lab = nullptr;
+  s13Chat = nullptr;
+  s13NetWin = nullptr;
+  s13From = nullptr;
+  s13To = nullptr;
+}
+// The offset of each field Logistics::destroy zeroes (or leaves) and whether it holds something.
+PROBE int32_t probe_c15_dump(int32_t* out) {
+  int32_t n = 0;
+  auto add = [&](int32_t offset, const void* value) {
+    out[n++] = offset;
+    out[n++] = int32_t(value != nullptr);
+  };
+  add(0x0, logFields.ticker);
+  add(0x4, logFields.networkWindow);
+  add(0x50c, logFields.chatWindow);
+  add(0x18b4, logFields.campaignBriefing);
+  add(0x18b8, logFields.movieName);
+  static const int32_t unnamed[17] = {0x10e8, 0x10ec, 0x1100, 0x1104, 0x1108, 0x110c, 0x1110, 0x1114, 0x1118,
+                                      0x111c, 0x1120, 0x1124, 0x1128, 0x112c, 0x1140, 0x114c, 0x1154};
+  for (int32_t i = 0; i < 17; ++i) add(unnamed[i], logFields.unnamedPorts[i]);
+  add(0x1130, logFields.transitionFrom);
+  add(0x1134, logFields.transitionTo);
+  add(0x1138, logFields.mainPicture);
+  add(0x113c, logFields.mainHover);
+  add(0x1144, logFields.mainPictureMP);
+  add(0x1148, logFields.mainHoverMP);
+  add(0x1150, logFields.briefingPicture);
+  add(0x1158, logFields.briefingCurrent);
+  add(0x115c, logFields.purchasePicture);
+  add(0x1160, logFields.purchaseHover);
+  add(0x1164, logFields.purchaseCurrent);
+  add(0x1168, logFields.repairPicture);
+  add(0x116c, logFields.repairHover);
+  add(0x1170, logFields.repairCurrent);
+  for (int32_t i = 0; i < 4; ++i) add(0x1174 + 4 * i, logFields.blankInfo[i]);
+  for (int32_t i = 0; i < 4; ++i) add(0x10f0 + 4 * i, logFields.inventoryPort[i]);
+  for (int32_t i = 0; i < 24; ++i) add(0x510 + 4 * i, logFields.shapes510[i]);
+  for (int32_t i = 0; i < 35; ++i) add(0x570 + 4 * i, logFields.shapes570[i]);
+  for (int32_t i = 0; i < 24; ++i) add(0x5fc + 4 * i, logFields.mechShapes[i]);
+  for (int32_t i = 0; i < 35; ++i) add(0x65c + 4 * i, logFields.vehicleShapes[i]);
+  add(0x18a4, logFields.lobbyScreen);
+  add(0x18a8, logFields.reusableDialog);
+  add(0x18ac, logFields.dialog18ac);
+  add(0x18b0, logFields.dialog18b0);
+  add(0x480, logFields.missionName);
+  add(0x4b4, logFields.currentScreen);
+  add(0x1c8, logFields.vehiclesA);
+  add(0x1d0, logFields.vehiclesB);
+  add(0x208, logFields.purchaseMechs);
+  add(0x20c, logFields.purchaseVehicles);
+  add(0x218, logFields.purchaseComponents);
+  add(0x210, logFields.purchasePilots);
+  add(0x214, logFields.inventory);
+  add(0x220, logFields.idTable);
+  add(0x1bc, logFields.warriorsA);
+  add(0x1c4, logFields.mechsA);
+  add(0x1c0, logFields.warriorsB);
+  add(0x1cc, logFields.mechsB);
+  add(0x4e0, logFields.briefingScreen);
+  add(0x4e4, logFields.purchaseScreen);
+  add(0x4e8, logFields.labScreen);
+  add(0x4cc, logFields.mainScreen);
+  add(0x4d0, logFields.screen4d0);
+  add(0x4c8, logFields.splashB);
+  add(0x4c4, logFields.screen4c4);
+  add(0x4bc, logFields.screen4bc);
+  add(0x4c0, logFields.splashA);
+  add(0x4b8, logFields.sessionScreen);
+  add(0x4dc, logFields.fileScreenC);
+  add(0x4d4, logFields.fileScreenA);
+  add(0x4d8, logFields.fileScreenB);
+  add(0x23c, c15HeapKept ? &c15HeapKept : nullptr);
+  return n;
+}

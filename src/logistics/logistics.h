@@ -630,6 +630,7 @@ struct LogScreenHooks {
   uint32_t (*counter)() = logCounter;      // stands for QueryPerformanceCounter 0x0077a0ac (import)
   uint32_t (*frequency)() = logFrequency;  // stands for QueryPerformanceFrequency 0x0077a0a0 (import)
   void (*destroyMultiplayer)() = nullptr;  // stands for Logistics::destroyMultiplayer 0x006f0b60 (M2)
+  void (*deleteHeap)(UserHeap* heap) = nullptr;  // test seam: null runs UserHeap::~UserHeap 0x00647ed0 and operator delete
   void (*activateSession)(aObject* screen, int32_t arg) = nullptr;  // stands for SessionScreen::activate 0x0070e120 (M3)
   void (*drawPurchaseBackground)(LogInvScreen* screen) = nullptr;   // stands for PurchaseScreen::drawBackground 0x00706a90 (L25)
   void (*drawRepairBackground)(LogInvScreen* screen) = nullptr;     // stands for RepairScreen::drawBackground 0x007082d0 (L22)
@@ -697,6 +698,8 @@ extern CampaignHooks campaignHooks;
 
 class Logistics {
  public:
+  // MCX.EXE 2.99.7.2601 @ 0x006f0d90 ?destroy@Logistics@@QAEXXZ
+  void destroy();
   // MCX.EXE 2.99.7.2601 @ 0x006f1a20 ?showLogScreen@Logistics@@QAEXHH@Z
   void showLogScreen(int32_t show, int32_t palette);
   // MCX.EXE 2.99.7.2601 @ 0x006f1a80 ?setUpMainScreen@Logistics@@QAEJH@Z

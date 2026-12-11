@@ -32,6 +32,7 @@
 #include "crt/ftol.h"
 #include "crt/rand.h"
 #include "crt/strcmpi.h"
+#include "logistics/misslog.h"
 #include "gui/events.h"
 #include "gui/gdi.h"
 #include "gui/instance.h"
@@ -429,6 +430,7 @@ void aSystem::run() {
 
 // MCX.EXE 2.99.7.2601 @ 0x00613b70 ?stop@aSystem@@QAEXXZ (aSystem::stop)
 void aSystem::stop() {
+  destroyAllFITFiles(saveTempPath);  // 0x00613b7e
   removeCallback(events.mouseTrackerCallback);
   freeCallback(events.mouseTrackerCallback);
   events.mouseTrackerCallback = nullptr;
