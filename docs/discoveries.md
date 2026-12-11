@@ -1867,3 +1867,8 @@ When a mission ends the game writes the next mission's starting force from what 
   part is taken off, the next part is walked from its first mark without checking it is a weapon or ammunition type.
 - The damage diagram shades each of a 'Mech's eight armor and eight structure locations by the share left: over 75 percent,
   over 50, over 25, any, none. The battle value bar tops out at 18010 and the pilot's skill adds to or takes from it in the same scale.
+- Armor and structure are repaired one point at a time on whichever part has the lowest share left, so a repair of many points
+  evens the parts out; the head counts for less (as if it had 20 percent less left), the arms for 40 percent less and the legs
+  for 30 percent less, so they are mended first. A first part that is missing points is topped up before the rest.
+- A weapon is listed by its long range: under 76 is small, under 151 medium, anything farther long. A weapon with two parts counts
+  both. A part picked up in the lab leaves the mech's list and its weight at once, and goes back if it is dropped again.

@@ -39,8 +39,8 @@ struct InvBlockHooks {
   void (*setPilotStatus)(PurPilotList* list, int32_t pilot, int32_t status) = nullptr;  // PurPilotList::setPilotStatus 0x00726f00 (L24b)
   void (*addVehicleToList)(LogInvScreen* lab, LogVehicle* vehicle) = nullptr;       // RepairScreen::addVehicleToList 0x007079d0 (L22)
   void (*selectVehicle)(LogInvScreen* lab, LogVehicle* vehicle) = nullptr;          // RepairScreen::selectVehicle 0x00707710 (L22)
-  void (*undeployMech)(void* repairBlock) = nullptr;                                // MechRepairBlock::undeployMech 0x007162a0 (L20)
-  void (*setInventory)(void* repairBlock, ScrollPane* pane) = nullptr;              // MechRepairBlock::setInventory 0x0071c8b0 (L20)
+  void (*undeployMech)(void* repairBlock) = nullptr;                                // test seam: unset runs MechRepairBlock::undeployMech 0x007162a0
+  void (*setInventory)(void* repairBlock, ScrollPane* pane) = nullptr;              // test seam: unset runs MechRepairBlock::setInventory 0x0071c8b0
   int32_t (*playPilotSpeech)(const char* audio, int32_t packet) = nullptr;                // test seam: unset runs SoundSystem::playPilotSpeech 0x0073adc0
   // Test seam: unset runs the sell dialogs' calls (PurchaseDlg::init 0x006df800, setCallback, setPort, activate; ReusableDialog setText,
   // setTwoButton, its routine cleared, the OK button's pictures, activate); the codes are in invblock.cpp.

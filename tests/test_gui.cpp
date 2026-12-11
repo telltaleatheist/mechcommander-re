@@ -2516,6 +2516,7 @@ TEST(gui_logistics_l11_guards) {
   const BriefingBoxHooks savedBox = briefingBoxHooks;
   briefingBoxHooks = BriefingBoxHooks();
   briefingBoxHooks.mechDrawBackground = [](void*, int32_t, lPort*) {};
+  briefingBoxHooks.setInventory = [](void*, ScrollPane*) {};
   const LogisticsFields savedFields = logFields;
   const MechBriefDrag savedDrag = mechBriefDrag;
   mechBriefDrag = MechBriefDrag();
@@ -2750,6 +2751,7 @@ TEST(gui_logistics_l12_guards) {
   const BriefingBoxHooks savedBox = briefingBoxHooks;
   briefingBoxHooks = BriefingBoxHooks();
   briefingBoxHooks.mechDrawBackground = [](void*, int32_t, lPort*) {};
+  briefingBoxHooks.setInventory = [](void*, ScrollPane*) {};
   const LogisticsFields savedFields = logFields;
   const MechBriefDrag savedDrag = mechBriefDrag;
   mechBriefDrag = MechBriefDrag();
@@ -3005,6 +3007,7 @@ TEST(gui_logistics_l13_guards) {
   const BriefingBoxHooks savedBox = briefingBoxHooks;
   briefingBoxHooks = BriefingBoxHooks();
   briefingBoxHooks.mechDrawBackground = [](void*, int32_t, lPort*) {};
+  briefingBoxHooks.setInventory = [](void*, ScrollPane*) {};
   const LogisticsFields savedFields = logFields;
   const MechBriefDrag savedDrag = mechBriefDrag;
   mechBriefDrag = MechBriefDrag();
@@ -3934,6 +3937,135 @@ TEST(gui_logistics_l19_guards) {
   EXPECT(empty->engineStats == nullptr);
 
   mechRepairHooks = savedHooks;
+  MasterComponentList = savedMasters;
+  NumMasterComponents = savedCount;
+  logFields = savedFields;
+  assertHooks = savedAssert;
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::filesystem::current_path(savedDir);
+  logisticsHeap = nullptr;
+  if (!hadApplication) application = nullptr;
+}
+
+// MC1-251: the mech repair block's set-up and repair routines on wild input (ASan): no engine item, no warrior for the pilot,
+// parts at zero, a long item name, lines past the lists, a list of one, points far past what a part holds.
+TEST(gui_logistics_l20_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l20_guards/";
+  writeBar(dir, 20);
+  for (const char* name : {"lsrupm05", "lsrupm09", "lsrupm10", "lsrupm11", "lsrupm12", "lsrupm13"})
+    writePicture(dir + "/logart/" + name + ".tga", 0x10, 0x10, 0x41);
+  writePicture(dir + "/logart/pilot00.tga", 0x30, 0x30, 0x42);
+  writePicture(dir + "/logart/lscicc00.tga", 0x1e, 0x1e, 0x43);
+  setWriteFolder(dir);
+  const LogisticsFields savedFields = logFields;
+  const AssertHooks savedAssert = assertHooks;
+  const MechRepairHooks savedHooks = mechRepairHooks;
+  const GuiFonts savedFonts = guiFonts;
+  assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
+  char savedArt[sizeof artPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  artPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x400000, "LogisticsHeap") == 0);
+  const bool hadApplication = application != nullptr;
+  if (!hadApplication) application = new aSystem;
+  logFields = LogisticsFields();
+  static aFont font;
+  aFont** slots = &guiFonts.systemFont;
+  for (int32_t k = 0; k < 27; ++k) slots[k] = &font;
+  MasterComponent* const savedMasters = MasterComponentList;
+  const int32_t savedCount = NumMasterComponents;
+  static MasterComponent masters[3];
+  std::memset(static_cast<void*>(masters), 0, sizeof masters);
+  masters[0].form = 7;
+  masters[0].weapon.range[3] = 200.0f;
+  masters[0].tonnage = 2.0f;
+  std::memset(masters[0].name, 'W', sizeof masters[0].name - 1);
+  masters[1].form = 2;
+  masters[1].tonnage = 1.0f;
+  masters[2].form = 3;
+  MasterComponentList = masters;
+  NumMasterComponents = 3;
+  mechRepairHooks = MechRepairHooks();
+
+  auto* lab = new LogInvScreen;
+  lab->lObject::init(0, 0, 0x280, 0x1e0, nullptr, nullptr);
+  lab->pane = new ScrollPane;
+  lab->pane->init(0xe0, 0x120, 0, 0, static_cast<lPort*>(nullptr));
+  logFields.labScreen = lab;
+  logFields.currentScreen = lab;
+  for (int32_t slot : {int32_t(P10e8), int32_t(P110c), int32_t(P1114), int32_t(P1118), int32_t(P111c)}) {
+    logFields.unnamedPorts[slot] = new lPort;
+    logFields.unnamedPorts[slot]->init(0x40, 0x20, -1);
+  }
+  logFields.warriorsB = new LogWarriorList;
+  auto* briefing = new BriefingScreen;
+  briefing->lObject::init(0, 0, 0x280, 0x1e0, nullptr, nullptr);
+  logFields.briefingScreen = briefing;
+
+  auto* mech = new LogMech();
+  mech->inventory = new InventoryList;
+  mech->nameIndex = 1;
+  mech->pilot = 0;
+  mech->field84 = 1;
+  for (int32_t id = 0; id < 2; ++id) {
+    auto* item = static_cast<LogInventoryItem*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryItem), 0x48));
+    std::memset(static_cast<void*>(item), 0, sizeof(LogInventoryItem));
+    item->masterId = uint8_t(id);
+    item->count = 2;
+    for (int32_t k = 0; k < 2; ++k) {
+      auto* stat = static_cast<LogInventoryStat*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryStat), 0x1c));
+      std::memset(static_cast<void*>(stat), 0, sizeof(LogInventoryStat));
+      stat->id = uint8_t(k);
+      stat->field14 = uint32_t(k + 1);
+      stat->next = item->stats;
+      item->stats = stat;
+    }
+    item->next = mech->inventory->head;
+    mech->inventory->head = item;
+  }
+  mech->inventory->count = 2;
+  auto* block = new MechRepairBlock;
+  block->init(mech);
+  lPort* standalone = new lPort;
+  standalone->init(0x19a, 0x70, -1);
+
+  block->setEngineSlider(-1);
+  block->setEngineSlider(0);
+  block->setArmorSlider(-1);
+  block->setInternalSlider(-1);
+  block->clearPilot();
+  block->setPilotStats(nullptr);
+  block->setPilotStats(standalone);
+  block->setPilotHealth(nullptr);
+  block->setPilotHealth(standalone);
+  block->setMechStats(nullptr);
+  block->setBar(nullptr);
+  block->setBar(standalone);
+  block->setWeaponLists();
+  block->setInventory(nullptr);
+  block->setInventory(lab->pane);
+  uint8_t order = 0;
+  for (int32_t index : {0, 1, 2, 3, 7})
+    if (block->longCount > index) block->getInvItem(block->longWeapons, index, &order);
+  block->sortWeaponList(block->longWeapons, block->longCount);
+  block->sortWeaponList(nullptr, 0);
+  for (int32_t line : {0, 1, 2, 3, 4, 5, 6, 9, 40}) block->getItemFromScrollPane(block->pane, line, &order);
+  for (int32_t points : {-1, 0, 1, 7, 255, 100000, int32_t(0x80000000)}) {
+    block->repairArmor(points);
+    block->repairInternal(points);
+  }
+  mech->field84 = 0;
+  mech->pilot = -1;
+  block->setPilotStats(standalone);
+  block->draw();
+  block->destroy();
+
+  mechRepairHooks = savedHooks;
+  guiFonts = savedFonts;
   MasterComponentList = savedMasters;
   NumMasterComponents = savedCount;
   logFields = savedFields;

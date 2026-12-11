@@ -9,7 +9,7 @@
 
 // FIX (A): docs/fixes.md (BriefingBoxHooks)
 struct BriefingBoxHooks {
-  void (*setInventory)(void* repairBlock, ScrollPane* pane) = nullptr;                 // stands for MechRepairBlock::setInventory 0x0071c8b0
+  void (*setInventory)(void* repairBlock, ScrollPane* pane) = nullptr;                 // test seam: unset runs MechRepairBlock::setInventory 0x0071c8b0
   void (*mechDrawBackground)(void* repairBlock, int32_t row, lPort* port) = nullptr;  // test seam: unset runs MechRepairBlock::drawBackground 0x007191b0
   void (*vehicleDrawBackground)(void* repairBlock, int32_t row, lPort* port) = nullptr;  // stands for VehicleRepairBlock::drawBackground 0x0071df00
 };
@@ -18,9 +18,9 @@ extern BriefingBoxHooks briefingBoxHooks;
 // FIX (A): docs/fixes.md (MechRepairBlock).
 class MechRepairBlock;
 struct MechRepairHooks {
-  void (*setEngineSlider)(MechRepairBlock* block, int32_t value) = nullptr;    // MechRepairBlock::setEngineSlider 0x0071b0a0
-  void (*setArmorSlider)(MechRepairBlock* block, int32_t value) = nullptr;     // MechRepairBlock::setArmorSlider 0x0071b1e0
-  void (*setInternalSlider)(MechRepairBlock* block, int32_t value) = nullptr;  // MechRepairBlock::setInternalSlider 0x0071b170
+  void (*setEngineSlider)(MechRepairBlock* block, int32_t value) = nullptr;    // test seam: unset runs MechRepairBlock::setEngineSlider 0x0071b0a0
+  void (*setArmorSlider)(MechRepairBlock* block, int32_t value) = nullptr;     // test seam: unset runs MechRepairBlock::setArmorSlider 0x0071b1e0
+  void (*setInternalSlider)(MechRepairBlock* block, int32_t value) = nullptr;  // test seam: unset runs MechRepairBlock::setInternalSlider 0x0071b170
 };
 extern MechRepairHooks mechRepairHooks;
 
@@ -30,8 +30,51 @@ class MechRepairBlock : public lObject {
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x584); }
   static void operator delete(void* p) { lObject::operator delete(p); }
 
+  // MCX.EXE 2.99.7.2601 @ 0x006ed390 ??_EMechRepairBlock@@UAEPAXI@Z (MechRepairBlock::`vector deleting destructor')
+  ~MechRepairBlock() override { MechRepairBlock::destroy(); }
+
   // MCX.EXE 2.99.7.2601 @ 0x00715f20 ?init@MechRepairBlock@@QAEXPAVLogMech@@@Z
   void init(LogMech* newMech);
+  // MCX.EXE 2.99.7.2601 @ 0x00716180 ?destroy@MechRepairBlock@@UAEXXZ
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x007162a0 ?undeployMech@MechRepairBlock@@QAEXXZ
+  void undeployMech();
+  // MCX.EXE 2.99.7.2601 @ 0x0071a880 ?draw@MechRepairBlock@@UAEXXZ
+  void draw() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0071ad30 ?setBar@MechRepairBlock@@QAEXPAVlPort@@@Z
+  void setBar(lPort* port);
+  // MCX.EXE 2.99.7.2601 @ 0x0071b0a0 ?setEngineSlider@MechRepairBlock@@QAEXJ@Z
+  void setEngineSlider(int32_t value);
+  // MCX.EXE 2.99.7.2601 @ 0x0071b170 ?setInternalSlider@MechRepairBlock@@QAEXJ@Z
+  void setInternalSlider(int32_t value);
+  // MCX.EXE 2.99.7.2601 @ 0x0071b1e0 ?setArmorSlider@MechRepairBlock@@QAEXJ@Z
+  void setArmorSlider(int32_t value);
+  // MCX.EXE 2.99.7.2601 @ 0x0071b300 ?clearPilot@MechRepairBlock@@QAEXXZ
+  void clearPilot();
+  // MCX.EXE 2.99.7.2601 @ 0x0071b3e0 ?setPilotStats@MechRepairBlock@@QAEXPAVlPort@@@Z
+  void setPilotStats(lPort* port);
+  // MCX.EXE 2.99.7.2601 @ 0x0071b940 ?setPilotHealth@MechRepairBlock@@QAEXPAVlPort@@@Z
+  void setPilotHealth(lPort* port);
+  // MCX.EXE 2.99.7.2601 @ 0x0071baa0 ?setMechStats@MechRepairBlock@@QAEXPAVlPort@@@Z (does nothing)
+  void setMechStats(lPort* port);
+  // MCX.EXE 2.99.7.2601 @ 0x0071bab0 ?setWeaponLists@MechRepairBlock@@QAEXXZ
+  void setWeaponLists();
+  // MCX.EXE 2.99.7.2601 @ 0x0071bf50 ?sortWeaponList@MechRepairBlock@@QAEXPAJJ@Z
+  void sortWeaponList(int32_t* list, int32_t count);
+  // MCX.EXE 2.99.7.2601 @ 0x0071c090 ?getInvItem@MechRepairBlock@@QAEPAU_LogInventoryItem@@PAJJPAE@Z
+  LogInventoryItem* getInvItem(int32_t* list, int32_t index, uint8_t* order);
+  // MCX.EXE 2.99.7.2601 @ 0x0071c0f0 ?repairArmor@MechRepairBlock@@QAEXJ@Z
+  void repairArmor(int32_t points);
+  // MCX.EXE 2.99.7.2601 @ 0x0071c510 ?repairInternal@MechRepairBlock@@QAEXJ@Z
+  void repairInternal(int32_t points);
+  // MCX.EXE 2.99.7.2601 @ 0x0071c8b0 ?setInventory@MechRepairBlock@@QAEXPAVScrollPane@@@Z
+  void setInventory(ScrollPane* scroll);
+  // MCX.EXE 2.99.7.2601 @ 0x0071ed40 ?getItemFromScrollPane@MechRepairBlock@@QAEPAU_LogInventoryItem@@PAVScrollPane@@JPAE@Z
+  LogInventoryItem* getItemFromScrollPane(ScrollPane* scroll, int32_t line, uint8_t* order);
+  // MCX.EXE 2.99.7.2601 @ 0x0071ee40 ?setUpItemDragIcon@MechRepairBlock@@QAEXPAU_LogInventoryItem@@EPAVaEvent@@PAJ3@Z
+  void setUpItemDragIcon(LogInventoryItem* item, uint8_t order, aEvent* event, int32_t* index, int32_t* count);
+  // MCX.EXE 2.99.7.2601 @ 0x0071f3e0 ?DebugFunction1@MechRepairBlock@@QAEJXZ (never called; preserved)
+  int32_t DebugFunction1();
   // MCX.EXE 2.99.7.2601 @ 0x007191b0 ?drawBackground@MechRepairBlock@@QAEXJPAVlPort@@@Z
   void drawBackground(int32_t atRow, lPort* port);
   // MCX.EXE 2.99.7.2601 @ 0x00719630 ?drawButtons@MechRepairBlock@@QAEXPAVlPort@@@Z
@@ -55,7 +98,17 @@ class MechRepairBlock : public lObject {
   LogMech* mech = nullptr;         // +0x4c0
   ScrollPane* pane = nullptr;      // +0x4c4
   int32_t nameIndex = 0;           // +0x4c8
-  int32_t field4cc[11] = {};       // +0x4cc..+0x4f4
+  int32_t* smallWeapons = nullptr;   // +0x4cc inventory indexes of the weapons under 76 range (setWeaponLists)
+  int32_t smallCount = 0;            // +0x4d0
+  int32_t* mediumWeapons = nullptr;  // +0x4d4 76 to under 151
+  int32_t mediumCount = 0;           // +0x4d8
+  int32_t* longWeapons = nullptr;    // +0x4dc 151 and over
+  int32_t longCount = 0;             // +0x4e0
+  int32_t* otherItems = nullptr;     // +0x4e4 the forms 2, 0x10 and 0x11
+  int32_t otherCount = 0;            // +0x4e8
+  int32_t* hitFlags = nullptr;       // +0x4ec each listed item's hit byte, the four lists in order
+  int32_t hitCount = 0;              // +0x4f0
+  int32_t field4f4 = 0;              // +0x4f4
   int32_t field4f8 = 0;            // +0x4f8
   lPort* spare = nullptr;          // +0x4fc (lsrupm05.tga)
   int32_t refit = 0;               // +0x500 (drawButtons: the mech has damage to repair)

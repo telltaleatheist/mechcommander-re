@@ -464,9 +464,9 @@ struct LogVehicleHooks {
 };
 extern LogVehicleHooks logVehicleHooks;
 struct LogisticsHooks {
-  void (*setPilotStats)(void* repairBlock, lPort* port) = nullptr;              // MechRepairBlock::setPilotStats 0x0071b3e0
-  void (*setPilotHealth)(void* repairBlock, lPort* port) = nullptr;             // MechRepairBlock::setPilotHealth 0x0071b940
-  void (*clearPilot)(void* repairBlock) = nullptr;                              // MechRepairBlock::clearPilot 0x0071b300
+  void (*setPilotStats)(void* repairBlock, lPort* port) = nullptr;              // test seam: unset runs MechRepairBlock::setPilotStats 0x0071b3e0
+  void (*setPilotHealth)(void* repairBlock, lPort* port) = nullptr;             // test seam: unset runs MechRepairBlock::setPilotHealth 0x0071b940
+  void (*clearPilot)(void* repairBlock) = nullptr;                              // test seam: unset runs MechRepairBlock::clearPilot 0x0071b300
 };
 extern LogisticsHooks logisticsHooks;
 

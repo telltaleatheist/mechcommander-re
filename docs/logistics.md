@@ -722,6 +722,50 @@ each call it compares the calls to later stories, every block's numbers, the mec
 pane's and ports' pixels, both screens' pixels and the heap. `gui_logistics_l19_guards` (ASan): a mech with no engine
 item or no items, a slider number outside 0 to 2.
 
+## L20: the mech repair block's bars, pilot and weapon lists, repairs and item drag icon (MC1-251)
+
+Ported in `src/logistics/mrblock.cpp`: `destroy` `0x00716180` (the destructor `0x006ed390` calls it), `undeployMech` `0x007162a0`,
+`draw` `0x0071a880`, `setBar` `0x0071ad30`, the three slider set-ups `setEngineSlider` `0x0071b0a0`, `setInternalSlider` `0x0071b170`
+and `setArmorSlider` `0x0071b1e0`, `clearPilot` `0x0071b300`, `setPilotStats` `0x0071b3e0`, `setPilotHealth` `0x0071b940`,
+`setMechStats` `0x0071baa0` (empty), `setWeaponLists` `0x0071bab0`, `sortWeaponList` `0x0071bf50`, `getInvItem` `0x0071c090`,
+`repairArmor` `0x0071c0f0`, `repairInternal` `0x0071c510`, `setInventory` `0x0071c8b0`, `getItemFromScrollPane` `0x0071ed40`,
+`setUpItemDragIcon` `0x0071ee40` and `DebugFunction1` `0x0071f3e0`.
+
+The weapon lists (`+0x4cc` to `+0x4f4`): four lists of item numbers (small weapons under range 76, medium under 151, long, and
+the other items of forms 2, 0x10 and 0x11) and one list of hit marks, one entry for each copy of an item (the item's count). A
+weapon of form 7, 8 or 9 goes by the third range figure of its table entry. `sortWeaponList` puts a list in order by table
+damage, weakest first (a selection sort that swaps the hit marks along); `getInvItem` finds the item behind a list entry and which copy of it
+the entry is (the number of equal entries just before it), giving back the copy's order number; `getItemFromScrollPane` turns a
+line of the inventory pane into a list and an entry (the bands' title lines give nothing). `setInventory` draws the four bands
+(titles, a tinted bar each) and a line for every copy ("%c %s": a class mark, then the name; blue text for sound parts, grey for
+hurt ones) on a picture the height of the lines, makes it the pane's picture, and draws the weight bar (the weapons' tons over the
+free tons, 53 pixels) either on the lab pane's picture at the block's row or, when given a pane (the briefing's), on the briefing
+screen's port. In a network game it draws nothing for a mech that is neither in the second list nor the box the briefing shows.
+
+The sliders: `setEngineSlider(-1)` reads the engine's mark (0 to 3) and sets the slider's position (0x127, 0x113, 0xff, 0xeb); the
+armor and internal-structure ones are 0xea minus 61 times the share left (current over the maximum, truncated through `_ftol`).
+`setPilotStats` copies the pilot's picture, the figure bars and the call sign and rank; `setPilotHealth` draws one three-pixel
+tick for each point of health. A mech's pilot is either a warrior it carries or an index into the second list of warriors (field
+`+0x84`). `repairArmor` and `repairInternal` give back points one at a time to the part with the least share left (ties go to the
+earlier part; the head, the arms and legs carry weights of 0.2, 0.4 and 0.3 against the share), or all of them for a negative
+number. `undeployMech` sends the remove message in a network game, takes the mech's object off its parent, hides it and clears
+the deployed slot that holds the mech. `setUpItemDragIcon` makes the 32 by 32 icon the lab drags (the item's picture with a red
+frame, darkened for a hurt part), takes the part (and the partner of a two-part weapon) off the mech and its weight with it, shows
+the part's description at the foot of the lab and redraws the block.
+
+Retired by this story (all stay as test seams that default to the real code): `MechRepairHooks::setEngineSlider`,
+`setArmorSlider`, `setInternalSlider`, `BriefingBoxHooks::setInventory`, `InvBlockHooks::undeployMech` and `setInventory`,
+`LogisticsHooks::setPilotStats`, `setPilotHealth` and `clearPilot`.
+
+Tests: `diff_logistics_repair2` (`tests/differential/test_logistics_repair2.py`) builds on L19's world: pilots with skills, mechs
+carrying a warrior, an index into the second list or neither, the briefing screen with its box, spies for a mech's object, and a
+stat on every copy of every item. It then calls the routines in random order on random blocks (the sliders, the pilot, the lists
+made again, shuffled and sorted, read by line and by index, repairs of random points, the inventory drawn on the lab pane or the
+briefing screen with the network game on or off, the mech undeployed, the item picked up for the drag icon) and compares the logs,
+the lists, the parts, the deployed slots and every pane's, port's and screen's pixels and the heap. `gui_logistics_l20_guards`
+(ASan): no engine item, no warrior for the pilot, parts at zero, a long item name, lines past the lists, points far past a part.
+Three rounds fill the original's logistics heap.
+
 ## L14: loading a campaign (MC1-241)
 
 Ported in `src/logistics/logcampaign.cpp`:

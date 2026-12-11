@@ -10,6 +10,7 @@
 #include "gui/asystem.h"
 #include "gui/scrlpane.h"
 #include "logistics/loggen.h"
+#include "logistics/logbri.h"
 #include "logistics/invblock.h"
 #include "logistics/logistics.h"
 #include "logistics/logdlg.h"
@@ -1070,7 +1071,7 @@ PROBE int32_t probe_l19_dump(int32_t* out) {
     out[n++] = b->row;
     out[n++] = ivbMechId(b->mech);
     out[n++] = b->nameIndex;
-    for (int32_t v : b->field4cc) out[n++] = v;
+    for (int32_t v : {0, b->smallCount, 0, b->mediumCount, 0, b->longCount, 0, b->otherCount, 0, b->hitCount, b->field4f4}) out[n++] = v;
     out[n++] = b->field4f8;
     out[n++] = b->spare != nullptr;
     out[n++] = b->pane != nullptr;
@@ -1111,5 +1112,254 @@ PROBE int32_t probe_l19_dump(int32_t* out) {
     }
     out[n++] = -3;
   }
+  return n;
+}
+
+// ---- MC1-251: MechRepairBlock, part 2 (the bars, the pilot and weapon lists, repairs, the item drag icon) ----
+namespace {
+struct SpyObject : aObject {
+  void removeChild(aObject*) override { ivbLog({71}); }
+  void ShowGUIWindow(int32_t show) override { ivbLog({72, show}); }
+};
+BriefingScreen* l20Brief = nullptr;
+int32_t l20MPlayer = 0;
+
+int32_t l20Ordinal(const LogMech* m, const LogInventoryItem* item) {
+  int32_t k = 0;
+  for (const LogInventoryItem* at = m->inventory->head; at != nullptr; at = at->next, ++k)
+    if (at == item) return k;
+  return item == nullptr ? -1 : 99;
+}
+
+int32_t** l20List(MechRepairBlock* b, int32_t which, int32_t*& count) {
+  static int32_t* none = nullptr;
+  switch (which) {
+    case 0: count = &b->smallCount; return &b->smallWeapons;
+    case 1: count = &b->mediumCount; return &b->mediumWeapons;
+    case 2: count = &b->longCount; return &b->longWeapons;
+    default: count = &b->otherCount; return &b->otherItems;
+  }
+  (void)none;
+}
+}  // namespace
+
+PROBE void probe_l20_setup() {
+  mechRepairHooks = MechRepairHooks();
+  invBlockHooks.undeployMech = nullptr;
+  invBlockHooks.setInventory = nullptr;
+  briefingBoxHooks.setInventory = nullptr;
+  logisticsHooks = LogisticsHooks();
+  briefingHooks.sendRemoveForce = [](int32_t row, int32_t column) { ivbLog({70, row, column}); };
+  events.MPlayer = nullptr;
+  logGenHooks.playSample = [](uint32_t bite) {
+    ivbLog({20, int32_t(bite)});
+    return int32_t(0);
+  };
+}
+
+// The briefing screen of the original's +0x4e0: only its port and the box it shows matter.
+PROBE void probe_l20_brief(int32_t w, int32_t h) {
+  l20Brief = new BriefingScreen;
+  l20Brief->lObject::init(0, 0, w, h, nullptr, nullptr);
+  VFX_pane_wipe(l20Brief->lport()->frame(), 0);
+  l20Brief->shownBox = reinterpret_cast<BriefingBox*>(uintptr_t(0x5000));
+  logFields.briefingScreen = l20Brief;
+}
+
+PROBE int32_t probe_l20_brief_read(uint8_t* out, int32_t room) {
+  lPort* port = l20Brief->lport();
+  const int32_t n = port->width() * port->height();
+  if (n > room) return -n;
+  std::memcpy(out, port->bitmap()->buffer, size_t(n));
+  return n;
+}
+
+// which: 0 the purchase screen, 1 the lab, 2 the briefing screen
+PROBE void probe_l20_current(int32_t which) {
+  logFields.currentScreen = which == 0 ? static_cast<aObject*>(ivPurchase) : which == 1 ? static_cast<aObject*>(ivLab) : l20Brief;
+}
+
+// The network game on or off; a mech's briefing box: 0 none, 1 the shown one, 2 another.
+PROBE void probe_l20_mplayer(int32_t on) {
+  l20MPlayer = on;
+  events.MPlayer = on != 0 ? &l20MPlayer : nullptr;
+}
+
+PROBE void probe_l20_mechbox(int32_t mech, int32_t mark) {
+  ivbMechs[size_t(mech)]->briefingBox = mark == 0 ? nullptr : reinterpret_cast<void*>(uintptr_t(mark == 1 ? 0x5000 : 0x1234));
+}
+
+// A mech's pilot: its index in the second warriors' list, which warrior it carries itself (-1 none), the +0x84 switch, the +0x78 deployed flag.
+PROBE void probe_l20_pilot(int32_t mech, int32_t pilot, int32_t warrior, int32_t field84, int32_t deployed) {
+  LogMech* m = ivbMechs[size_t(mech)];
+  m->pilot = pilot;
+  m->warrior = warrior < 0 ? nullptr : ivbWarriors[size_t(warrior)];
+  m->field84 = field84;
+  m->deployed = deployed;
+}
+
+PROBE void probe_l20_skills(int32_t warrior, const uint8_t* skills) { std::memcpy(ivbWarriors[size_t(warrior)]->skills, skills, 4); }
+
+PROBE void probe_l20_deployed(int32_t slot, int32_t value) { logFields.deployedMech[slot][0] = value; }
+
+// The mech's object in the briefing: a spy under a spy.
+PROBE void probe_l20_spy(int32_t mech) {
+  auto* parent = new SpyObject;
+  auto* child = new SpyObject;
+  child->parent = parent;
+  ivbMechs[size_t(mech)]->field24c = child;
+}
+
+PROBE void probe_l20_list(int32_t block, int32_t which, const int32_t* values, int32_t n, const int32_t* flags) {
+  auto* b = static_cast<MechRepairBlock*>(ivBlocks[size_t(block)]);
+  int32_t* count;
+  int32_t* list = *l20List(b, which, count);
+  int32_t base = which == 1 ? b->smallCount : which == 2 ? b->smallCount + b->mediumCount : which == 3 ? b->smallCount + b->mediumCount + b->longCount : 0;
+  for (int32_t k = 0; k < n; ++k) {
+    list[k] = values[k];
+    b->hitFlags[base + k] = flags[k];
+  }
+}
+
+// op: 0 setBar, 1 setEngineSlider(a), 2 setArmorSlider(a), 3 setInternalSlider(a), 4 clearPilot, 5 setPilotStats, 6 setPilotHealth,
+// 7 setMechStats, 8 setWeaponLists, 9 sortWeaponList(list a), 10 getInvItem(list a, index b), 11 getItemFromScrollPane(line a),
+// 12 repairArmor(a), 13 repairInternal(a), 14 setInventory (a: 1 the block's own pane), 15 undeployMech, 16 draw, 17 DebugFunction1.
+// dest -1: no port. Returns the words written to out.
+PROBE int32_t probe_l20_call(int32_t op, int32_t block, int32_t a, int32_t b, int32_t dest, int32_t* out) {
+  auto* r = static_cast<MechRepairBlock*>(ivBlocks[size_t(block)]);
+  lPort* port = dest < 0 ? nullptr : l19Dests[size_t(dest)];
+  int32_t n = 0;
+  uint8_t order = 0;
+  int32_t* count;
+  switch (op) {
+    case 0: r->setBar(port); break;
+    case 1: r->setEngineSlider(a); break;
+    case 2: r->setArmorSlider(a); break;
+    case 3: r->setInternalSlider(a); break;
+    case 4: r->clearPilot(); break;
+    case 5: r->setPilotStats(port); break;
+    case 6: r->setPilotHealth(port); break;
+    case 7: r->setMechStats(port); break;
+    case 8: r->setWeaponLists(); break;
+    case 9: {
+      int32_t* list = *l20List(r, a, count);
+      r->sortWeaponList(list, *count);
+      break;
+    }
+    case 10: {
+      int32_t* list = *l20List(r, a, count);
+      LogInventoryItem* item = r->getInvItem(list, b, &order);
+      out[n++] = l20Ordinal(r->mech, item);
+      out[n++] = order;
+      break;
+    }
+    case 11: {
+      LogInventoryItem* item = r->getItemFromScrollPane(r->pane, a, &order);
+      out[n++] = l20Ordinal(r->mech, item);
+      out[n++] = order;
+      break;
+    }
+    case 12: r->repairArmor(a); break;
+    case 13: r->repairInternal(a); break;
+    case 14: r->setInventory(a != 0 ? r->pane : nullptr); break;
+    case 15: r->undeployMech(); break;
+    case 16: r->draw(); break;
+    default: out[n++] = r->DebugFunction1(); break;
+  }
+  return n;
+}
+
+// Each block's weapon lists and hit marks, then each mech's parts, condition, flags and the slots of the deployed mechs.
+PROBE int32_t probe_l20_dump(int32_t* out) {
+  int32_t n = 0;
+  for (MechRepairBlock* b : l19Blocks) {
+    out[n++] = b->smallCount;
+    out[n++] = b->mediumCount;
+    out[n++] = b->longCount;
+    out[n++] = b->otherCount;
+    out[n++] = b->hitCount;
+    out[n++] = b->field4f4;
+    out[n++] = b->smallWeapons != nullptr;
+    out[n++] = b->mediumWeapons != nullptr;
+    out[n++] = b->longWeapons != nullptr;
+    out[n++] = b->otherItems != nullptr;
+    out[n++] = b->hitFlags != nullptr;
+    for (int32_t k = 0; k < b->smallCount; ++k) out[n++] = b->smallWeapons[k];
+    for (int32_t k = 0; k < b->mediumCount; ++k) out[n++] = b->mediumWeapons[k];
+    for (int32_t k = 0; k < b->longCount; ++k) out[n++] = b->longWeapons[k];
+    for (int32_t k = 0; k < b->otherCount; ++k) out[n++] = b->otherItems[k];
+    for (int32_t k = 0; k < b->hitCount; ++k) out[n++] = b->hitFlags[k];
+  }
+  for (LogMech* m : ivbMechs) {
+    for (uint8_t v : m->part) out[n++] = v;
+    out[n++] = int32_t(l19Bits(m->condition));
+    out[n++] = m->deployed;
+  }
+  for (int32_t k = 0; k < 12; ++k) out[n++] = logFields.deployedMech[k][0];
+  return n;
+}
+
+// SMUTI picks its fonts from the table of colors and sizes: all of them the green font here.
+PROBE void probe_l20_fonts() {
+  aFont* base = guiFonts.yellowDropFont;
+  aFont** slots = &guiFonts.systemFont;
+  for (int32_t k = 0; k < 27; ++k)
+    if (slots[k] == nullptr) slots[k] = base;
+  for (auto& row : guiFonts.fonts)
+    for (aFont*& font : row) font = base;
+}
+
+// A stat's order number (the item's copies are kept in it).
+PROBE void probe_l20_order(int32_t mech, int32_t item, int32_t stat, int32_t order) {
+  LogInventoryItem* it = ivbMechs[size_t(mech)]->inventory->head;
+  for (; item > 0; --item) it = it->next;
+  LogInventoryStat* st = it->stats;
+  for (; stat > 0; --stat) st = st->next;
+  st->field14 = uint32_t(order);
+}
+
+// setUpItemDragIcon for the mech's item (by its place in the list) and order, an event at (x, y); out: the index and the count it gives back.
+PROBE int32_t probe_l20_drag(int32_t block, int32_t item, int32_t order, int32_t x, int32_t y, int32_t* out) {
+  auto* r = static_cast<MechRepairBlock*>(ivBlocks[size_t(block)]);
+  LogInventoryItem* it = r->mech->inventory->head;
+  for (; item > 0; --item) it = it->next;
+  aEvent e;
+  e.x = x;
+  e.y = y;
+  int32_t index = 0, count = 0;
+  r->setUpItemDragIcon(it, uint8_t(order), &e, &index, &count);
+  out[0] = index;
+  out[1] = count;
+  return 2;
+}
+
+PROBE int32_t probe_l20_icon_read(uint8_t* out, int32_t room) {
+  if (logFields.dragIcon == nullptr) return 0;
+  lPort* port = logFields.dragIcon->lport();
+  const int32_t n = port->width() * port->height();
+  if (n > room) return -n;
+  std::memcpy(out, port->bitmap()->buffer, size_t(n));
+  return n;
+}
+
+// A stat added to the end of an item's copies.
+PROBE void probe_l20_addstat(int32_t mech, int32_t item, int32_t id, int32_t hit) {
+  LogInventoryItem* it = ivbMechs[size_t(mech)]->inventory->head;
+  for (; item > 0; --item) it = it->next;
+  auto* stat = static_cast<LogInventoryStat*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryStat), 0x1c));
+  std::memset(static_cast<void*>(stat), 0, sizeof(LogInventoryStat));
+  stat->id = uint8_t(id);
+  stat->hit = uint8_t(hit);
+  LogInventoryStat** at = &it->stats;
+  while (*at != nullptr) at = &(*at)->next;
+  *at = stat;
+}
+
+// The pixels of the block's own pane (what setInventory draws the lists on).
+PROBE int32_t probe_l20_pane_read(int32_t block, uint8_t* out, int32_t room) {
+  lPort* port = static_cast<MechRepairBlock*>(ivBlocks[size_t(block)])->pane->fullPort;
+  const int32_t n = port->width() * port->height();
+  if (n > room) return -n;
+  std::memcpy(out, port->bitmap()->buffer, size_t(n));
   return n;
 }

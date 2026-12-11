@@ -863,7 +863,10 @@ bool fitComp(CompInventoryBlock* block, LogInvScreen* lab, LogMech* mech) {
   const uint8_t* entry = masterEntry(id);
   const int32_t form = masterInt(entry, 8);
   const bool two = form == 8 || form == 9;
-  if (mech->deployed != 0 && invBlockHooks.undeployMech != nullptr) invBlockHooks.undeployMech(mech->repairBlock);
+  if (mech->deployed != 0) {
+    if (invBlockHooks.undeployMech != nullptr) invBlockHooks.undeployMech(mech->repairBlock);
+    else static_cast<MechRepairBlock*>(mech->repairBlock)->undeployMech();
+  }
   const float tons = compTonnage(entry);
   if (double(tons) <= double(mech->curTonnage) - double(mech->weight)) {
     logGenHooks.playSample(0x34);
@@ -878,6 +881,7 @@ bool fitComp(CompInventoryBlock* block, LogInvScreen* lab, LogMech* mech) {
     mech->weight = float(double(tons) + double(mech->weight));
     mech->weaponTonnage = float(double(tons) + double(mech->weaponTonnage));
     if (invBlockHooks.setInventory != nullptr) invBlockHooks.setInventory(mech->repairBlock, nullptr);
+    else static_cast<MechRepairBlock*>(mech->repairBlock)->setInventory(nullptr);
     mech->calcBR();
     if (logScreenHooks.selectMech != nullptr) logScreenHooks.selectMech(lab, mech);
     return true;

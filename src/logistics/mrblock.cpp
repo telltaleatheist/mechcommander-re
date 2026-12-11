@@ -2,13 +2,18 @@
 
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 #include "Object/cmponent.h"
+#include "Vfx/sprites.h"
 #include "Vfx/vfx.h"
+#include "Lib/Heap.h"
 #include "crt/ftol.h"
+#include "crt/x87cmp.h"
 #include "gui/afont.h"
 #include "gui/aport.h"
 #include "gui/asystem.h"
+#include "gui/events.h"
 #include "logistics/invblock.h"
 #include "logistics/loggen.h"
 #include "main.h"
@@ -33,6 +38,7 @@ void BriefingBox::init(LogMech* newMech, LogVehicle* newVehicle) {
   pane = scroll;
   scroll->init(0x62, 0x58, 0x143, 0x11, static_cast<const char*>(nullptr));
   if (briefingBoxHooks.setInventory != nullptr) briefingBoxHooks.setInventory(newMech->repairBlock, scroll);
+  else static_cast<MechRepairBlock*>(newMech->repairBlock)->setInventory(scroll);
   addChild(scroll);
 }
 
@@ -58,6 +64,7 @@ void BriefingBox::drawBackground() {
     else static_cast<MechRepairBlock*>(repair)->drawBackground(-1, art);
     ScrollPane* scroll = pane;
     if (briefingBoxHooks.setInventory != nullptr) briefingBoxHooks.setInventory(repair, scroll);
+    else static_cast<MechRepairBlock*>(repair)->setInventory(scroll);
     auto* view = new lPort;
     view->init(0x62, 0x58, -1);
     VFX_pane_copy(scroll->fullPort->frame(), 0, crt_ftol(double(scroll->scrollPos) * double(scroll->scale)), view->frame(), 0,
@@ -147,7 +154,9 @@ void line(lPort* port, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint8_t c
 // MCX.EXE 2.99.7.2601 @ 0x00715f20 ?init@MechRepairBlock@@QAEXPAVLogMech@@@Z
 void MechRepairBlock::init(LogMech* newMech) {
   mech = newMech;
-  std::memset(field4cc, 0, sizeof field4cc);
+  smallWeapons = mediumWeapons = longWeapons = otherItems = hitFlags = nullptr;
+  smallCount = mediumCount = longCount = otherCount = hitCount = 0;
+  field4f4 = 0;
   lPort* display = nullptr;
   labScreen()->pane->getDisplayPort(display);
   lObject::init(0, 0, 0x19a, 0x70, nullptr, display);
@@ -174,8 +183,11 @@ void MechRepairBlock::init(LogMech* newMech) {
   }
   armorScale = float(61.0 / double(sum));
   if (mechRepairHooks.setEngineSlider != nullptr) mechRepairHooks.setEngineSlider(this, -1);
+  else setEngineSlider(-1);
   if (mechRepairHooks.setArmorSlider != nullptr) mechRepairHooks.setArmorSlider(this, -1);
+  else setArmorSlider(-1);
   if (mechRepairHooks.setInternalSlider != nullptr) mechRepairHooks.setInternalSlider(this, -1);
+  else setInternalSlider(-1);
   LogInventoryItem* item = mech->inventory->head;
   // FIX (A): docs/fixes.md (MechRepairBlock)
   while (item != nullptr && MasterComponentList[item->masterId].form != 4) item = item->next;
@@ -250,6 +262,7 @@ void MechRepairBlock::drawBackground(int32_t atRow, lPort* port) {
   drawEngineSlider(port);
   if (port == nullptr) {
     if (invBlockHooks.setInventory != nullptr) invBlockHooks.setInventory(this, nullptr);
+    else setInventory(nullptr);
     drawInventory(nullptr);
     if (labScreen()->selectedMech != mech) {
       Logistics log;
@@ -559,3 +572,642 @@ void RefitItemCallback() {
   labScreen()->setUpCompInv(0, -1);
   globalMechPurchaseBlock = nullptr;
 }
+
+namespace {
+uint8_t& partRef(LogMech* m, int32_t offset) { return m->part[offset - 0xc8]; }
+
+void freeWeaponList(int32_t*& list, int32_t& count) {
+  if (list != nullptr) {
+    logisticsHeap->free(list);
+    count = 0;
+    list = nullptr;
+  }
+}
+
+// fild; fidiv; fstp dword (the ratio of two bytes), then the adjustment by the part's weight.
+float ratio(const LogMech* m, int32_t maxOffset, double adjust) {
+  const double whole = double(m->part[maxOffset + 1 - 0xc8]) / double(m->part[maxOffset - 0xc8]);
+  float result = float(whole);
+  if (adjust != 0.0 && whole < 1.0) result = float(double(result) - double(result) * adjust);
+  return result;
+}
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x00716180 ?destroy@MechRepairBlock@@UAEXXZ
+void MechRepairBlock::destroy() {
+  if (pane != nullptr) delete pane;
+  pane = nullptr;
+  if (spare != nullptr) {
+    freePort(spare);
+    spare = nullptr;
+  }
+  freeWeaponList(smallWeapons, smallCount);
+  freeWeaponList(mediumWeapons, mediumCount);
+  freeWeaponList(longWeapons, longCount);
+  freeWeaponList(otherItems, otherCount);
+  freeWeaponList(hitFlags, hitCount);
+  lObject::destroy();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007162a0 ?undeployMech@MechRepairBlock@@QAEXXZ
+void MechRepairBlock::undeployMech() {
+  LogMech* m = mech;
+  if (m->deployed == 0) return;
+  for (int32_t r = 0; r < 3; ++r) {
+    for (int32_t c = 0; c < 4; ++c) {
+      int32_t& slot = logFields.deployedMech[c + r * 4][0];
+      if (slot < 0 || slot != row) continue;
+      if (events.MPlayer != nullptr && briefingHooks.sendRemoveForce != nullptr) briefingHooks.sendRemoveForce(r, c);
+      auto* object = static_cast<aObject*>(m->field24c);
+      object->parent->removeChild(object);
+      object->ShowGUIWindow(0);
+      slot = -1;
+      r = c = 5;
+    }
+  }
+  m->deployed = 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071a880 ?draw@MechRepairBlock@@UAEXXZ
+void MechRepairBlock::draw() {
+  if (labScreen()->selectedMech == mech) drawInventory(nullptr);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071ad30 ?setBar@MechRepairBlock@@QAEXPAVlPort@@@Z
+void MechRepairBlock::setBar(lPort* port) {
+  const float status = mech->calcStatus();
+  int32_t offsetRow = 0;
+  if (port == nullptr) {
+    labScreen()->pane->getDisplayPort(port);
+    offsetRow = row;
+  }
+  const bool briefing = logFields.currentScreen == logFields.briefingScreen;
+  lPort* bar = newPort();
+  bar->init(width(), height(), -1);
+  VFX_pane_wipe(bar->frame(), 0xff);
+  uint8_t color = 0xb;
+  if (x87Below(status, 0.5)) color = x87BelowOrEqual(status, 0.2) ? 0xef : 0xf2;
+  const int32_t start = briefing ? 0x8e : 0x88;
+  const int32_t stop = briefing ? 0xd8 : 0xd2;
+  for (int32_t y = 2; y <= 5; ++y) line(bar, start, y, stop, y, 0x13);
+  mech->condition = status;
+  if (!x87Equal(status, 0.0)) {
+    const int32_t end = crt_ftol(double(status) * 74.0 + (briefing ? 142.0 : 136.0));
+    for (int32_t y = 2; y <= 5; ++y) line(bar, start, y, end, y, color);
+  }
+  bar->copyTo(port->frame(), 0, height() * offsetRow, -1);
+  freePort(bar);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071b0a0 ?setEngineSlider@MechRepairBlock@@QAEXJ@Z
+void MechRepairBlock::setEngineSlider(int32_t value) {
+  if (value >= 0) return;
+  LogInventoryItem* item = mech->inventory->getItemInfo(0);
+  // FIX (A): docs/fixes.md (MechRepairBlock)
+  while (item != nullptr && MasterComponentList[item->masterId].form != 4) item = item->next;
+  if (item == nullptr) return;
+  LogInventoryStat* stats = item->stats;
+  if (stats->hit > 3) stats->hit = 3;
+  switch (stats->hit) {
+    case 0: field578 = 0x127; return;
+    case 1: field578 = 0x113; return;
+    case 2: field578 = 0xff; return;
+    case 3: field578 = 0xeb; return;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071b170 ?setInternalSlider@MechRepairBlock@@QAEXJ@Z
+void MechRepairBlock::setInternalSlider(int32_t value) {
+  if (value >= 0) return;
+  uint32_t max = 0, cur = 0;
+  for (int32_t at = 0x100; at < 0x110; at += 2) {
+    max += partByte(mech, at);
+    cur += partByte(mech, at + 1);
+  }
+  field540 = int32_t(0xeau - uint32_t(crt_ftol(double(cur) / double(max) * -61.0)));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071b1e0 ?setArmorSlider@MechRepairBlock@@QAEXJ@Z
+void MechRepairBlock::setArmorSlider(int32_t value) {
+  if (value >= 0) return;
+  uint32_t max = 0, cur = 0;
+  for (int32_t at = 0xc9; at < 0xdf; at += 2) {
+    max += partByte(mech, at);
+    cur += partByte(mech, at + 1);
+  }
+  field508 = int32_t(0xeau - uint32_t(crt_ftol(double(cur) / double(max) * -61.0)));
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071b300 ?clearPilot@MechRepairBlock@@QAEXXZ
+void MechRepairBlock::clearPilot() {
+  lPort* art = newPort();
+  lPort* port = nullptr;
+  labScreen()->pane->getDisplayPort(port);
+  char path[256];
+  std::snprintf(path, sizeof path, "%slogart\\lsrupm10.tga", artPath);
+  art->init(path);
+  art->copyTo(port->frame(), 6, row * 0x70 + 0x21, -1);
+  freePort(art);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071b3e0 ?setPilotStats@MechRepairBlock@@QAEXPAVlPort@@@Z
+void MechRepairBlock::setPilotStats(lPort* port) {
+  LogMech* m = mech;
+  if (m->pilot < 0 && m->warrior == nullptr) return;
+  int32_t offsetRow = row;
+  if (port == nullptr) labScreen()->pane->getDisplayPort(port);
+  else offsetRow = 0;
+  LogWarrior* warrior = nullptr;
+  if (m->field84 == 0) warrior = m->warrior;
+  else logFields.warriorsB->getWarriorInfo(m->pilot, warrior);
+  char path[256];
+  if (warrior == nullptr) std::snprintf(path, sizeof path, "%slogart\\pilot%02d.tga", artPath, m->pilot);
+  else std::snprintf(path, sizeof path, "%slogart\\%s", artPath, warrior->picture);
+  lPort* art = newPort();
+  art->init(0x19d, 0x70, -1);
+  VFX_pane_wipe(art->frame(), 0xff);
+  setBar(art);
+  const int32_t blockHeight = heightValue;
+  const int32_t top = blockHeight * offsetRow;
+  art->copyTo(port->frame(), 0, top, -1);
+  art->destroy();
+  art->init(path);
+  art->copyTo(port->frame(), 6, top + 0x26, -1);
+  freePort(art);
+  // FIX (A): docs/fixes.md (MechRepairBlock)
+  if (warrior == nullptr) return;
+  aFont::writeString(guiFonts.yellowDropFont, port->frame(), 0x2d, offsetRow * 0x70 + 0x2a, reinterpret_cast<uint8_t*>(warrior->callsign), -1);
+  switch (warrior->rank) {
+    case 0: cLoadString(thisInstance, 0x70, path, 0xfe); break;
+    case 1: cLoadString(thisInstance, 0x71, path, 0xfe); break;
+    case 2: cLoadString(thisInstance, 0x72, path, 0xfe); break;
+    case 3: cLoadString(thisInstance, 0x73, path, 0xfe); break;
+    default: break;
+  }
+  aFont::writeString(guiFonts.yellowDropFont, port->frame(), 0x2d, offsetRow * 0x70 + 0x3c, reinterpret_cast<uint8_t*>(path), -1);
+  Logistics log;
+  log.drawPilotSkillBar(warrior, 3, 0x2e, 0x4a, offsetRow, 0x36, blockHeight, port);
+  log.drawPilotSkillBar(warrior, 0, 0x2e, 0x53, offsetRow, 0x36, blockHeight, port);
+  log.drawPilotSkillBar(warrior, 1, 0x2e, 0x5c, offsetRow, 0x36, blockHeight, port);
+  log.drawPilotSkillBar(warrior, 2, 0x2e, 0x65, offsetRow, 0x36, blockHeight, port);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071b940 ?setPilotHealth@MechRepairBlock@@QAEXPAVlPort@@@Z
+void MechRepairBlock::setPilotHealth(lPort* port) {
+  LogMech* m = mech;
+  if (m->pilot < 0 && m->warrior == nullptr) return;
+  LogWarrior* warrior = nullptr;
+  if (m->field84 == 0) warrior = m->warrior;
+  else logFields.warriorsB->getWarriorInfo(m->pilot, warrior);
+  if (warrior == nullptr) return;
+  int32_t offsetRow = row;
+  int32_t x = 0xc;
+  if (port == nullptr) labScreen()->pane->getDisplayPort(port);
+  else offsetRow = 0;
+  for (int32_t n = crt_ftol(double(warrior->health)); n > 0; --n) {
+    const int32_t top = offsetRow * 0x70 + 0x22, bottom = offsetRow * 0x70 + 0x23;
+    AG_pixel_write(port->frame(), x, top, 0xcf);
+    AG_pixel_write(port->frame(), x + 1, top, 0xcf);
+    AG_pixel_write(port->frame(), x + 1, bottom, 0xee);
+    AG_pixel_write(port->frame(), x, bottom, 0xcf);
+    x += 3;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071baa0 ?setMechStats@MechRepairBlock@@QAEXPAVlPort@@@Z
+void MechRepairBlock::setMechStats(lPort*) {}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071bab0 ?setWeaponLists@MechRepairBlock@@QAEXXZ
+void MechRepairBlock::setWeaponLists() {
+  freeWeaponList(smallWeapons, smallCount);
+  freeWeaponList(mediumWeapons, mediumCount);
+  freeWeaponList(longWeapons, longCount);
+  freeWeaponList(otherItems, otherCount);
+  freeWeaponList(hitFlags, hitCount);
+  LogInventoryItem* first = mech->inventory->head;
+  for (LogInventoryItem* item = first; item != nullptr; item = item->next) {
+    const MasterComponent& entry = MasterComponentList[item->masterId];
+    if (entry.form == 7 || entry.form == 8 || entry.form == 9) {
+      if (x87Below(entry.weapon.range[3], 76.0f)) smallCount += item->count;
+      else if (x87Below(entry.weapon.range[3], 151.0f)) mediumCount += item->count;
+      else longCount += item->count;
+    } else if (entry.form == 2 || entry.form == 0x10 || entry.form == 0x11) {
+      otherCount += item->count;
+    }
+  }
+  if (smallCount != 0) smallWeapons = static_cast<int32_t*>(logisticsHeap->malloc(uint32_t(smallCount) * 4));
+  if (mediumCount != 0) mediumWeapons = static_cast<int32_t*>(logisticsHeap->malloc(uint32_t(mediumCount) << 2));
+  if (longCount != 0) longWeapons = static_cast<int32_t*>(logisticsHeap->malloc(uint32_t(longCount) * 4));
+  if (otherCount != 0) otherItems = static_cast<int32_t*>(logisticsHeap->malloc(uint32_t(otherCount) * 4));
+  hitCount = longCount + mediumCount + smallCount + otherCount;
+  if (hitCount != 0) hitFlags = static_cast<int32_t*>(logisticsHeap->malloc(uint32_t(hitCount) * 4));
+  int32_t small = 0, medium = 0, large = 0, other = 0, ordinal = 0;
+  for (LogInventoryItem* item = first; item != nullptr; item = item->next) {
+    const MasterComponent& entry = MasterComponentList[item->masterId];
+    LogInventoryStat* stat = item->stats;
+    if (entry.form == 7 || entry.form == 8 || entry.form == 9) {
+      if (!x87Below(entry.weapon.range[3], 76.0f)) {
+        if (!x87Below(entry.weapon.range[3], 151.0f)) {
+          for (int32_t n = 0; n < item->count; ++n) {
+            longWeapons[large] = ordinal;
+            hitFlags[smallCount + mediumCount + large] = stat->hit;
+            ++large;
+            stat = stat->next;
+          }
+        } else {
+          for (int32_t n = 0; n < item->count; ++n) {
+            mediumWeapons[medium] = ordinal;
+            hitFlags[smallCount + medium] = stat->hit;
+            ++medium;
+            stat = stat->next;
+          }
+        }
+      } else if (item->count > 0) {
+        int32_t* flag = hitFlags + small;
+        int32_t left = item->count;
+        int32_t* slot = smallWeapons + small;
+        for (int32_t n = left; n != 0; --n) *slot++ = ordinal;
+        small += left;
+        do {
+          const uint8_t hit = stat->hit;
+          stat = stat->next;
+          *flag++ = hit;
+          --left;
+        } while (left != 0);
+      }
+    } else if ((entry.form == 2 || entry.form == 0x10 || entry.form == 0x11) && item->count > 0) {
+      for (int32_t n = 0; n < item->count; ++n) {
+        otherItems[other] = ordinal;
+        hitFlags[longCount + smallCount + mediumCount + other] = stat->hit;
+        ++other;
+        stat = stat->next;
+      }
+    }
+    ++ordinal;
+  }
+  sortWeaponList(smallWeapons, smallCount);
+  sortWeaponList(mediumWeapons, mediumCount);
+  sortWeaponList(longWeapons, longCount);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071bf50 ?sortWeaponList@MechRepairBlock@@QAEXPAJJ@Z
+void MechRepairBlock::sortWeaponList(int32_t* list, int32_t count) {
+  int32_t base = 0;
+  if (list == mediumWeapons) base = smallCount;
+  else if (list == longWeapons) base = mediumCount + smallCount;
+  if (count == 1 || count - 1 < 0) return;
+  for (int32_t i = 1; i <= count - 1; ++i, ++list, ++base) {
+    InventoryList* inventory = mech->inventory;
+    int32_t* other = list;
+    int32_t at = base;
+    for (int32_t left = count - i; left != 0; --left) {
+      ++at;
+      ++other;
+      const int32_t first = *list;
+      const float damage = MasterComponentList[inventory->getMasterIDFromIndex(first)].weapon.damage;
+      const int32_t second = *other;
+      if (x87Below(MasterComponentList[inventory->getMasterIDFromIndex(second)].weapon.damage, damage)) {
+        *list = second;
+        *other = first;
+        std::swap(hitFlags[base], hitFlags[at]);
+      }
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071c090 ?getInvItem@MechRepairBlock@@QAEPAU_LogInventoryItem@@PAJJPAE@Z
+LogInventoryItem* MechRepairBlock::getInvItem(int32_t* list, int32_t index, uint8_t* order) {
+  int32_t at = index - 1;
+  if (at >= 0) {
+    int32_t* look = list + at;
+    do {
+      if (*look != list[index]) break;
+      --at;
+      --look;
+    } while (at >= 0);
+  }
+  int32_t skip = index - at - 1;
+  LogInventoryItem* item = mech->inventory->getItemInfo(list[index]);
+  LogInventoryStat* stat = item->stats;
+  if (skip > 0) {
+    do {
+      stat = stat->next;
+      --skip;
+    } while (skip != 0);
+  }
+  *order = uint8_t(stat->field14);
+  return item;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071c0f0 ?repairArmor@MechRepairBlock@@QAEXJ@Z
+void MechRepairBlock::repairArmor(int32_t points) {
+  LogMech* m = mech;
+  if (points < 0) {
+    for (int32_t at = 0xc9; at < 0xdf; at += 2) partRef(m, at + 1) = partRef(m, at);
+    return;
+  }
+  int32_t missing = int32_t(partByte(m, 0xc9)) - int32_t(partByte(m, 0xca));
+  if (missing != 0) {
+    const int8_t step = int8_t(points < missing ? points : missing);
+    partRef(m, 0xca) = uint8_t(partRef(m, 0xca) + step);
+    points -= missing;
+  }
+  if (points <= 0) return;
+  float ratios[11];
+  ratios[2] = ratio(m, 0xcd, 0.0);
+  ratios[3] = ratio(m, 0xcf, 0.0);
+  ratios[4] = ratio(m, 0xd1, 0.0);
+  ratios[5] = ratio(m, 0xd3, 0.0);
+  ratios[6] = ratio(m, 0xd5, 0.0);
+  ratios[7] = ratio(m, 0xd7, 0.0);
+  ratios[1] = ratio(m, 0xcb, 0.2);
+  ratios[8] = ratio(m, 0xd9, 0.4);
+  ratios[9] = ratio(m, 0xdb, 0.3);
+  ratios[10] = ratio(m, 0xdd, 0.3);
+  int32_t pick = 1;
+  do {
+    for (int32_t k = 1; k <= 10; ++k) {
+      if (x87Below(ratios[k], ratios[pick])) pick = k;
+    }
+    uint8_t& current = partRef(m, 0xca + pick * 2);
+    current = uint8_t(current + 1);
+    const uint8_t maximum = partRef(m, 0xc9 + pick * 2);
+    if (current < maximum) {
+      const double whole = double(current) / double(maximum);
+      ratios[pick] = float(whole);
+      switch (pick) {
+        case 1: ratios[pick] = float(whole - whole * 0.2); break;
+        case 8: ratios[pick] = float(whole - whole * 0.4); break;
+        case 9:
+        case 10: ratios[pick] = float(whole - whole * 0.3); break;
+        default: break;
+      }
+    } else {
+      ratios[pick] = 1.0f;
+    }
+    --points;
+  } while (points != 0);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071c510 ?repairInternal@MechRepairBlock@@QAEXJ@Z
+void MechRepairBlock::repairInternal(int32_t points) {
+  LogMech* m = mech;
+  if (points < 0) {
+    for (int32_t at = 0x100; at < 0x110; at += 2) partRef(m, at + 1) = partRef(m, at);
+    return;
+  }
+  float ratios[8];
+  ratios[4] = ratio(m, 0x108, 0.0);
+  ratios[5] = ratio(m, 0x10a, 0.0);
+  ratios[0] = ratio(m, 0x100, 0.3);
+  ratios[1] = ratio(m, 0x102, 0.5);
+  ratios[2] = ratio(m, 0x104, 0.2);
+  ratios[3] = ratio(m, 0x106, 0.2);
+  ratios[6] = ratio(m, 0x10c, 0.4);
+  ratios[7] = ratio(m, 0x10e, 0.4);
+  int32_t pick = 1;
+  if (points <= 0) return;
+  do {
+    for (int32_t k = 0; k <= 7; ++k) {
+      if (x87Below(ratios[k], ratios[pick])) pick = k;
+    }
+    uint8_t& current = partRef(m, 0x101 + pick * 2);
+    current = uint8_t(current + 1);
+    const uint8_t maximum = partRef(m, 0x100 + pick * 2);
+    if (current < maximum) {
+      const double whole = double(current) / double(maximum);
+      ratios[pick] = float(whole);
+      switch (pick) {
+        case 0: ratios[pick] = float(whole - whole * 0.3); break;
+        case 1: ratios[pick] = float(whole - whole * 0.5); break;
+        case 2:
+        case 3: ratios[pick] = float(whole - whole * 0.2); break;
+        case 6:
+        case 7: ratios[pick] = float(whole - whole * 0.4); break;
+        default: break;
+      }
+    } else {
+      ratios[pick] = 1.0f;
+    }
+    --points;
+  } while (points != 0);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071c8b0 ?setInventory@MechRepairBlock@@QAEXPAVScrollPane@@@Z
+void MechRepairBlock::setInventory(ScrollPane* scroll) {
+  if (events.MPlayer != nullptr) {
+    LogMech* m = mech;
+    const int32_t index = logFields.mechsB->getMechIndex(m);
+    if (index < 0 && m->briefingBox != logFields.briefingScreen->shownBox) return;
+  }
+  int32_t barX;
+  if (scroll == nullptr) {
+    scroll = pane;
+    barX = 0x15e;
+  } else {
+    barX = 0x169;
+  }
+  lPort* list = newPort();
+  int32_t lines = 0;
+  for (LogInventoryItem* item = mech->inventory->head; item != nullptr; item = item->next) {
+    const int32_t form = MasterComponentList[item->masterId].form;
+    if (form == 7 || form == 8 || form == 9 || form == 2 || form == 0x10 || form == 0x11) lines += item->count;
+  }
+  const int32_t rowHeight = guiFonts.greenFont->height() + 2;
+  int32_t listHeight = rowHeight * (lines + 4) + 4;
+  if (listHeight < scroll->height()) listHeight = scroll->height();
+  list->init(scroll->width() - 0xd, listHeight, -1);
+  VFX_pane_wipe(list->frame(), 0x10);
+  setWeaponLists();
+  char text[256];
+  auto band = [&](int32_t top, uint8_t color, bool closed, uint32_t title, int32_t titleX, int32_t titleY) {
+    int32_t y = top;
+    if (rowHeight > 0) {
+      do {
+        VFX_line_draw(list->frame(), 0, y, list->width() - 2, y, 0, color);
+        ++y;
+      } while (y < top + rowHeight);
+    }
+    if (closed) VFX_line_draw(list->frame(), 0, y, list->width() - 2, y, 0, 0x10);
+    cLoadString(thisInstance, title, text, 0xfe);
+    aFont::writeString(guiFonts.whiteFont, list->frame(), titleX, titleY, reinterpret_cast<uint8_t*>(text), -1);
+  };
+  band(0, 0xe, true, 0x55, 1, 2);
+  const int32_t afterSmall = smallCount + 1;
+  band(rowHeight * afterSmall + 1, 0xe5, true, 0x50, 1, rowHeight * afterSmall + 3);
+  const int32_t afterMedium = mediumCount + smallCount;
+  band(rowHeight * (afterMedium + 2) + 2, 0xee, true, 0x6d, 1, rowHeight * (afterMedium + 2) + 4);
+  const int32_t afterLong = longCount + mediumCount + smallCount;
+  band(rowHeight * (afterLong + 3) + 3, 0x14, false, 0x6f, 1, rowHeight * (afterLong + 3) + 5);
+  int32_t at = 1;
+  InventoryList* inventory = mech->inventory;
+  auto weaponLine = [&](const int32_t* items, const int32_t* flags, int32_t count, int32_t mark, int32_t gap) {
+    for (int32_t k = 0; k < count; ++k) {
+      const int32_t id = inventory->getMasterIDFromIndex(items[k]);
+      // FIX (A): docs/fixes.md (MechRepairBlock)
+      char name[0x50];
+      std::snprintf(name, sizeof name, "%c %s", (MasterComponentList[id].techBase != 1 ? 0x5e : 0) + mark, MasterComponentList[id].name);
+      aFont* font = flags[k] == 0 ? guiFonts.blueFont : guiFonts.greyFont;
+      const int32_t y = (flags[k] == 0 ? guiFonts.greenFont->height() : guiFonts.greyFont->height()) + 2;
+      ++at;
+      aFont::writeString(font, list->frame(), 2, y * (at - 1) + gap, reinterpret_cast<uint8_t*>(name), -1);
+    }
+  };
+  if (smallCount > 0) weaponLine(smallWeapons, hitFlags, smallCount, 0x1d, 2);
+  ++at;
+  if (mediumCount > 0) weaponLine(mediumWeapons, hitFlags + smallCount, mediumCount, 0x1e, 3);
+  ++at;
+  if (longCount > 0) weaponLine(longWeapons, hitFlags + afterMedium, longCount, 0x1f, 4);
+  if (otherCount > 0) {
+    const int32_t* flags = hitFlags + afterLong;
+    for (int32_t k = 0; k < otherCount; ++k) {
+      ++at;
+      const int32_t id = inventory->getMasterIDFromIndex(otherItems[k]);
+      aFont* font = flags[k] == 0 ? guiFonts.blueFont : guiFonts.greyFont;
+      aFont::writeString(font, list->frame(), 2, (guiFonts.greenFont->height() + 2) * at + 5,
+                         reinterpret_cast<uint8_t*>(MasterComponentList[id].name), -1);
+    }
+  }
+  scroll->setDisplayPort(list, -1, 0);
+  lPort* view = newPort();
+  lportValue = view;
+  view->init(width(), height(), -1);
+  VFX_pane_wipe(view->frame(), 0xff);
+  const int32_t bar = crt_ftol(double(mech->weaponTonnage) / double(mech->freeTonnage) * 53.0);
+  line(view, barX + 1, 9, barX + 0x35, 9, 0xed);
+  line(view, barX, 10, barX + 0x35, 10, 0xce);
+  line(view, barX, 11, barX + 0x35, 11, 0xce);
+  line(view, barX + 1, 12, barX + 0x35, 12, 0xae);
+  line(view, barX + 0x36, 10, barX + 0x36, 11, 0xae);
+  if (bar != 0) {
+    const int32_t end = bar + barX;
+    line(view, barX + 1, 9, end, 9, 0xe3);
+    line(view, barX, 10, barX, 11, 0xe3);
+    line(view, barX + 1, 12, end, 12, 0xe5);
+    line(view, end + 1, 10, end + 1, 11, 0xe5);
+    line(view, barX + 1, 10, end, 10, 0xe4);
+    line(view, barX + 1, 11, end, 11, 0xe4);
+    line(view, end + 2, 10, end + 2, 11, 0x10);
+    VFX_pixel_write(view->frame(), end + 1, 9, 0x10);
+    VFX_pixel_write(view->frame(), end + 1, 12, 0x10);
+  }
+  lPort* target;
+  int32_t destX, destY;
+  if (barX == 0x15e) {
+    labScreen()->pane->getDisplayPort(target);
+    destX = 0;
+    destY = height() * row;
+  } else {
+    target = logFields.briefingScreen->lport();
+    destX = 0xd7;
+    destY = 0x187;
+  }
+  lportValue->copyTo(target->frame(), destX, destY, -1);
+  freePort(lportValue);
+  lportValue = nullptr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071ed40 ?getItemFromScrollPane@MechRepairBlock@@QAEPAU_LogInventoryItem@@PAVScrollPane@@JPAE@Z
+LogInventoryItem* MechRepairBlock::getItemFromScrollPane(ScrollPane*, int32_t lineNumber, uint8_t* order) {
+  if (smallCount < lineNumber) {
+    if (mediumCount + 1 + smallCount < lineNumber) {
+      if (longCount + mediumCount + 2 + smallCount < lineNumber) {
+        if (lineNumber <= otherCount + longCount + mediumCount + 3 + smallCount) {
+          const int32_t k = lineNumber - 3 - longCount - mediumCount - smallCount;
+          if (k != 0) return getInvItem(otherItems, k - 1, order);
+        }
+      } else {
+        const int32_t k = lineNumber - 2 - mediumCount - smallCount;
+        if (k != 0) return getInvItem(longWeapons, k - 1, order);
+      }
+    } else {
+      const int32_t k = lineNumber - 1 - smallCount;
+      if (k != 0) return getInvItem(mediumWeapons, k - 1, order);
+    }
+  } else if (lineNumber != 0) {
+    return getInvItem(smallWeapons, lineNumber - 1, order);
+  }
+  return nullptr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071ee40 ?setUpItemDragIcon@MechRepairBlock@@QAEXPAU_LogInventoryItem@@EPAVaEvent@@PAJ3@Z
+void MechRepairBlock::setUpItemDragIcon(LogInventoryItem* item, uint8_t order, aEvent* event, int32_t* index, int32_t* count) {
+  const int32_t x = event->x;
+  const int32_t y = event->y;
+  const uint8_t masterId = item->masterId;
+  logFields.dragIcon = new DragIcon;
+  LogInventoryStat* stat = item->stats;
+  while (stat->field14 != order) stat = stat->next;
+  labScreen()->drawBlankInvInfoBlock(2);
+  char path[256];
+  std::snprintf(path, sizeof path, "%slogart\\lscicc%02d.tga", artPath, item->field30);
+  lPort* art = newPort();
+  art->init(path);
+  logFields.dragIcon->lObject::init(x - 0x10, y - 0x10, 0x20, 0x20, nullptr, nullptr);
+  art->copyTo(logFields.dragIcon->lport()->frame(), 1, 1, -1);
+  freePort(art);
+  line(logFields.dragIcon->lport(), 0, 0, 0x1f, 0, 0xea);
+  line(logFields.dragIcon->lport(), 0x1f, 0, 0x1f, 0x1f, 0xea);
+  line(logFields.dragIcon->lport(), 0x1f, 0x1f, 0, 0x1f, 0xea);
+  line(logFields.dragIcon->lport(), 0, 0x1f, 0, 0, 0xea);
+  art = newPort();
+  art->init(path);
+  const MasterComponent& entry = MasterComponentList[masterId];
+  const bool pair = entry.form == 8 || entry.form == 9;
+  float tons = entry.tonnage;
+  if (pair) {
+    const uint8_t partner = entry.weapon.ammoMasterId;
+    tons = float(double(MasterComponentList[partner].tonnage) + double(tons));
+    mech->inventory->removeItem(partner, -1);
+  }
+  LogMech* m = mech;
+  InventoryList* inventory = m->inventory;
+  *index = inventory->getIndexFromMasterID(masterId);
+  LogInventoryItem* info = inventory->getItemInfo(*index);
+  LogInventoryStat* found = info->stats;
+  m->weight = float(double(m->weight) - double(tons));
+  m->weaponTonnage = float(double(m->weaponTonnage) - double(tons));
+  while (found->field14 != order) {
+    found = found->next;
+    if (found == nullptr) return;
+  }
+  *count = found->hit;
+  if (found->hit != 0) {
+    Logistics log;
+    log.darken(0, logisticFadeTable, logFields.dragIcon->lport());
+  }
+  if (item->inventory == nullptr) {
+    item->inventory = new CompInventoryBlock;
+    item->inventory->init(item);
+    inventory->loadDescription(0, item);
+  }
+  VFX_pane_copy(art->frame(), 0, 0, logFields.labScreen->lport()->frame(), 9, 0x191, -1);
+  CompInventoryBlock* block = item->inventory;
+  aFont::writeString(guiFonts.yellowDropFont, logFields.labScreen->lport()->frame(), 0x53, 0x1a5, reinterpret_cast<uint8_t*>(block->label), -1);
+  aFont::writeString(guiFonts.yellowDropFont, logFields.labScreen->lport()->frame(), 0x53, 0x19c, reinterpret_cast<uint8_t*>(block->label + 0x24), -1);
+  aFont::writeString(guiFonts.yellowDropFont, logFields.labScreen->lport()->frame(), 0x53, 0x193, reinterpret_cast<uint8_t*>(block->label + 0x18), -1);
+  art->destroy();
+  art->init(0xc5, 0x26, -1);
+  VFX_pane_wipe(art->frame(), 0xff);
+  if (item->description != nullptr) {
+    uint8_t* description = reinterpret_cast<uint8_t*>(item->description);
+    description[3] = '9';
+    application->smuti.process(description, art, 0, 0);
+    art->copyTo(logFields.labScreen->lport()->frame(), 8, 0x1b3, -1);
+  }
+  freePort(art);
+  inventory->removeItem(masterId, found->id);
+  labScreen()->setUpCompInv(0, 0);
+  setInventory(nullptr);
+  drawInventory(nullptr);
+  mech->calcBR();
+  drawBR(nullptr);
+  setBar(nullptr);
+  drawButtons(nullptr);
+  logFields.labScreen->addChild(logFields.dragIcon);
+  logFields.dragIcon->ShowGUIWindow(-1);
+  logFields.dragIcon->setDepth(100);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071f3e0 ?DebugFunction1@MechRepairBlock@@QAEJXZ (never called; preserved)
+int32_t MechRepairBlock::DebugFunction1() { return 0; }
