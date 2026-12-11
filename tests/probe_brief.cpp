@@ -645,8 +645,8 @@ PROBE void probe_s13_set(int32_t what, int32_t value) {
     case 3: logFields.inventoryMode = value; break;
     case 4: s13Purchase->timerOn = value; break;
     case 5: s13Lab->timerOn = value; break;
-    case 6: s13Lab->field4cc = value; break;
-    case 7: s13Lab->field4d0 = value; break;
+    case 6: s13Lab->selectedMech = reinterpret_cast<LogMech*>(uintptr_t(value)); break;
+    case 7: s13Lab->selectedVehicle = reinterpret_cast<LogVehicle*>(uintptr_t(value)); break;
     case 8: s13Step = uint32_t(value); s13Clock = 0; break;
     case 9: maxDeployTonnage = value; break;
     case 10: fsScreen->chatTimer = value; break;

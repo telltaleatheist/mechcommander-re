@@ -266,7 +266,7 @@ int32_t Logistics::setUpRepairScreen(int32_t slide) {
   drawScreenButtons();
   if (logFields.inventoryMode >= 0 && logFields.inventoryMode <= 3 && logScreenHooks.setUpInventory)
     logScreenHooks.setUpInventory(lab, logFields.inventoryMode);
-  if (lab->field4cc == 0 && lab->field4d0 == 0) {
+  if (lab->selectedMech == nullptr && lab->selectedVehicle == nullptr) {
     if (logFields.mechsB == nullptr) {
       if (logFields.vehiclesB != nullptr && logScreenHooks.selectVehicle)
         logScreenHooks.selectVehicle(lab, logFields.vehiclesB->head);

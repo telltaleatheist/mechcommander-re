@@ -16,6 +16,7 @@
 #include "Object/objtype.h"
 #include "crt/ftol.h"
 #include "gui/asystem.h"
+#include "logistics/invblock.h"
 #include "logistics/logbri.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
@@ -743,7 +744,7 @@ LogMech* LogMechList::addMech(FitIniFile* file, int32_t required, int32_t sorted
   } else {
     // FIX (A): docs/fixes.md (LogMechHooks)
     if (logMechHooks.newRepairBlock != nullptr) mech->repairBlock = logMechHooks.newRepairBlock(mech);
-    if (logMechHooks.newInventoryBlock != nullptr) mech->block = logMechHooks.newInventoryBlock(mech);
+    mech->block = logMechHooks.newInventoryBlock != nullptr ? logMechHooks.newInventoryBlock(mech) : newMechInventoryBlock(mech);
     auto* box = new BriefingBox;
     mech->briefingBox = box;
     Assert(box != nullptr, 0, " Not enough memory for briefing block ", nullptr);
@@ -884,8 +885,12 @@ int32_t LogMechList::deleteMech(LogMech* mech, LogMech* previous) {
   freeText(mech->armorText);
   freeText(mech->ammoText);
   // FIX (A): docs/fixes.md (LogMechHooks)
-  if (logFields.inventoryScroll != nullptr && logMechHooks.removeFromInventoryPane != nullptr)
-    logMechHooks.removeFromInventoryPane(mech->repairBlock);
+  if (logMechHooks.removeFromInventoryPane != nullptr) {
+    if (logFields.labScreen != nullptr) logMechHooks.removeFromInventoryPane(mech->repairBlock);
+  } else if (logFields.labScreen != nullptr && mech->repairBlock != nullptr) {
+    aObject* labPane = static_cast<LogInvScreen*>(logFields.labScreen)->pane;
+    if (labPane != nullptr) labPane->removeChild(static_cast<aObject*>(mech->repairBlock));
+  }
   freeText(mech->name);
   freeText(mech->icon);
   freeText(mech->description);
@@ -904,7 +909,10 @@ int32_t LogMechList::deleteMech(LogMech* mech, LogMech* previous) {
     mech->repairBlock = nullptr;
   }
   if (mech->block != nullptr) {
-    if (logMechHooks.destroyBlock != nullptr) logMechHooks.destroyBlock(mech->block);
+    if (logMechHooks.destroyBlock != nullptr)
+      logMechHooks.destroyBlock(mech->block);
+    else
+      delete mech->block;
     mech->block = nullptr;
   }
   if (mech->field24c != nullptr) {

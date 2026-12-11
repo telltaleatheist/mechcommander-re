@@ -57,7 +57,7 @@ SIGNATURES = {
 SCREEN_W, SCREEN_H, INV_W, INV_H, PANE_W, PANE_H = 0x280, 0x1e0, 0xb8, 0x110, 0xe0, 0x120
 BACKDROPS = ['lsciim', 'lsciip', 'lsciic', 'lsciiv', 'lscdwm', 'lscdwp', 'lscdwc', 'lscdwv']
 GENERIC, COMP_INV, COMP_PUR = 0, 1, 2
-FIELDS = {GENERIC: ((0x4bc, 0), (0x4c0, 1), (0x4c8, 2)), COMP_INV: ((0x4c0, 3), (0x504, 4)), COMP_PUR: ((0x4bc, 5), (0x4c0, 6))}
+FIELDS = {3: ((0x4bc, 0), (0x4c0, 1)), 4: ((0x4bc, 0), (0x4c0, 1), (0x4c8, 2)), GENERIC: ((0x4bc, 0), (0x4c0, 1), (0x4c8, 2)), COMP_INV: ((0x4c0, 3), (0x504, 4)), COMP_PUR: ((0x4bc, 5), (0x4c0, 6))}
 OPS = ['createVehiclePane', 'createPurVehiclePane', 'createMechInvBlock', 'createVhclInvBlock', 'createPilotInvBlock',
        'drawBlankInvInfoBlock', 'createCompInvBlock', 'setUpMechInv', 'setUpMechPurchase', 'setUpPilotInv', 'setUpCompInv',
        'setUpVhclInv', 'setUpVehiclePurchase', 'setUpPilotPurchase', 'reIndexComponents', 'setUpCompPurchase', 'removePilot']
@@ -67,6 +67,8 @@ ADDRS = [CREATE_VEHICLE_PANE, CREATE_PUR_VEHICLE_PANE, CREATE_MECH_INV, CREATE_V
 
 
 class Inv(tp.Panes):
+    hooks = HOOKS
+
     def __init__(self):
         tp.LOGISTICS_HEAP_SIZE = 0x6000000
         super().__init__()
@@ -90,7 +92,7 @@ class Inv(tp.Panes):
             head[1], head[2], head[16] = 1, 1, 8
             struct.pack_into('<HHBhhhh', head, 3, 0, 256, 24, 0, 0, w, h)
             (art / 'logart' / f'{name}.tga').write_bytes(bytes(head) + bytes(made.randrange(256) for _ in range(768 + w * h)))
-        for addr, code, pops in HOOKS:
+        for addr, code, pops in self.hooks:
             o.stub_function(addr, self.hook(code), pops)
         p.probe_ivs_hooks()
 
@@ -332,7 +334,10 @@ class Inv(tp.Panes):
         for i, pane in enumerate(self.panes):
             n = r(pane + 0x470)
             v += [98 if self.stale[i] else self.port_kind(o.r32(pane + 0x4f4)), n] + [self.ids.get(o.r32(pane + 0x74 + 4 * i), -1) for i in range(n)]
-        for a in self.addr:
+        for i, a in enumerate(self.addr):
+            if i in getattr(self, 'dead', ()):
+                v += [-2]
+                continue
             v += [self.pane_kind(o.r32(a + 0x474)), r(a + 0x14), r(a + 0x18), r(a + 0x54), r(a + 0x1c)]
         return v
 
@@ -359,6 +364,8 @@ class Inv(tp.Panes):
             self.fail(f'{what}: the state differs at {k} of {len(got)}/{len(want)}: port {got[max(0, k - 8):k + 8]}, '
                       f'original {want[max(0, k - 8):k + 8]}')
         for bid, a in enumerate(self.addr):
+            if bid in getattr(self, 'dead', ()):
+                continue
             kind = self.kinds[bid]
             fields = (I32 * 4)()
             m = p.probe_ivs_blockfields(bid, kind, fields)

@@ -1,3 +1,4 @@
+#include <cstdlib>
 // The inventory list's probe (tests/differential/test_logistics_inventory.py, MC1-234): a component table, lists made on
 // the logistics heap, and the calls on them, with the list's state dumped as numbers.
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include "Object/cmponent.h"
 #include "Object/objtype.h"
 #include "gui/asystem.h"
+#include "logistics/invblock.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
 
@@ -198,7 +200,7 @@ void freeWorld() {
   for (auto* m : lab.mechs) delete m;
   for (auto* v : lab.vehicles) delete v;
   for (auto* w : lab.warriors) delete w;
-  for (auto* b : lab.blocks) delete b;
+  for (auto* b : lab.blocks) std::free(b);
   lab.mechs.clear(), lab.vehicles.clear(), lab.warriors.clear(), lab.blocks.clear();
   lab.repairBlocks.clear();
   lab.names.clear();
@@ -242,9 +244,8 @@ PROBE void probe_lab_world(const int32_t* n, const char* names, int32_t nameByte
     m->required = v[5];
     m->pilot = v[6], m->sortKey = v[7];
     const int32_t list = v[8];
-    auto* block = new LogInvBlock();
+    auto* block = static_cast<LogInvBlock*>(std::calloc(1, sizeof(PilotInventoryBlock)));
     block->index = v[9];
-    block->mech = nullptr;
     lab.blocks.push_back(block);
     m->block = block;
     for (int32_t k = 0; k < 0x50; ++k) m->part[k] = uint8_t(v[10 + k]);
@@ -267,9 +268,8 @@ PROBE void probe_lab_world(const int32_t* n, const char* names, int32_t nameByte
     std::memcpy(&m->curTonnage, &v[2], 4);
     m->chassis = uint32_t(v[3]), m->assigned = v[4], m->deployed = v[5], m->required = v[6];
     const int32_t list = v[7];
-    auto* block = new LogInvBlock();
+    auto* block = static_cast<LogInvBlock*>(std::calloc(1, sizeof(PilotInventoryBlock)));
     block->index = v[8];
-    block->mech = nullptr;
     lab.blocks.push_back(block);
     m->block = block;
     for (int32_t k = 0; k < 0x20; ++k) m->part[4 + k] = uint8_t(v[9 + k]);
@@ -288,9 +288,8 @@ PROBE void probe_lab_world(const int32_t* n, const char* names, int32_t nameByte
     w->callsign = reinterpret_cast<char*>(lab.names[size_t(v[1])].data());
     w->assigned = v[2];
     const int32_t list = v[3];
-    auto* block = new LogInvBlock();
+    auto* block = static_cast<LogInvBlock*>(std::calloc(1, sizeof(PilotInventoryBlock)));
     block->index = v[4];
-    block->mech = nullptr;
     lab.blocks.push_back(block);
     w->block = block;
     for (int32_t k = 0; k < 12; ++k) w->skills[k] = int8_t(v[5 + k]);
@@ -338,7 +337,7 @@ PROBE int32_t probe_lab_dump(int32_t* out, int32_t room) {
   for (LogVehicle* m : lab.vehicles) v.push_back(m->block->index);
   for (LogWarrior* w : lab.warriors) {
     v.push_back(w->block->index);
-    v.push_back(mechNumber(static_cast<LogMech*>(w->block->mech)));
+    v.push_back(mechNumber(static_cast<LogMech*>(static_cast<PilotInventoryBlock*>(w->block)->mech)));
   }
   v.push_back(-2);
   v.insert(v.end(), lab.log.begin(), lab.log.end());
@@ -561,9 +560,9 @@ LogMechList pilMechList;
 std::vector<LogMech*> pilMechs;
 
 LogInvBlock* pilBlock(size_t originalSize) {
-  auto* block = static_cast<LogInvBlock*>(heapObjectNew(logisticsHeap, sizeof(LogInvBlock), uint32_t(originalSize)));
+  auto* block = static_cast<LogInvBlock*>(heapObjectNew(logisticsHeap, sizeof(PilotInventoryBlock), uint32_t(originalSize)));
   block->index = pilBlockCounter++;
-  block->mech = nullptr;
+  static_cast<PilotInventoryBlock*>(block)->mech = nullptr;
   return block;
 }
 LogInvBlock* pilNewPilotBlock(LogWarrior* w) {

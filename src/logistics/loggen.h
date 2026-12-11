@@ -84,6 +84,7 @@ struct LogisticsFields {
   aObject* networkWindow = nullptr;      // +0x04
   int32_t screenState = 0;               // +0x224 (1 main, 2 purchase, 3 briefing, 4 repair, 8 session)
   int32_t previousScreenState = 0;       // +0x228
+  int32_t pilotCost[4] = {};             // +0x4a0 (what a pilot of each rank sells for)
   int32_t inventoryMode = 0;             // +0x490 (0 mechs, 1 pilots, 2 components, 3 vehicles)
   aObject* sessionScreen = nullptr;      // +0x4b8
   LogInvScreen* purchaseScreen = nullptr;  // +0x4e4
@@ -101,6 +102,7 @@ struct LogisticsFields {
   lPort* repairPicture = nullptr;        // +0x1168
   lPort* repairCurrent = nullptr;        // +0x1170
   lPort* blankInfo[4] = {};              // +0x1174 (LogInvScreen::drawBlankInvInfoBlock: the mechs', pilots', components' and vehicles' empty info block)
+  lPort* inventoryPicture = nullptr;     // +0x10ec (the inventory's backdrop: InventoryBlock::drawBackground copies its row)
   lPort* inventoryPort[4] = {};          // +0x10f0 (the mech lab's inventory panes' ports: mechs, +0x10f4 pilots, +0x10f8 components, +0x10fc vehicles)
   PurMechList* purchaseMechs = nullptr;        // +0x208
   PurVehicleList* purchaseVehicles = nullptr;  // +0x20c
@@ -109,7 +111,6 @@ struct LogisticsFields {
   int32_t armorCost = 0;                  // +0x494
   int32_t internalCost = 0;               // +0x498
   int32_t engineCost = 0;                 // +0x49c
-  int32_t pilotCost[4] = {};              // +0x4a0 (Green, Regular, Veteran, Elite)
   float clanCost = 0.0f;                  // +0x4b0
   int32_t operation = 0;                  // +0x508
   char* campaignBriefing = nullptr;       // +0x18b4

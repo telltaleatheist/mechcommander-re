@@ -142,10 +142,8 @@ class InventoryList {
 void logisticsCallback();  // never called; preserved
 
 // FIX (A): docs/fixes.md (LogMech and the lists).
-struct LogInvBlock {          // the inventory block a mech, a vehicle or a pilot keeps (L16): its index at +0x4c0
-  int32_t index;              // +0x4c0
-  void* mech;                 // +0x4d0 (a pilot's block: the mech it flies)
-};
+class InventoryBlock;
+using LogInvBlock = InventoryBlock;  // +0x248 of a mech, +0x128 of a pilot
 struct LogWarrior;
 struct LogMech {
   int32_t one;                // +0x00
@@ -563,8 +561,8 @@ class LogInvScreen : public lObject {
   int32_t timerOn = 0;       // +0x4c0 (the lobby timer is set)
   ScrollPane* inventoryPane = nullptr;  // +0x4c4
   ScrollPane* pane = nullptr;  // +0x4c8
-  int32_t field4cc = 0;      // +0x4cc
-  int32_t field4d0 = 0;      // +0x4d0
+  LogMech* selectedMech = nullptr;        // +0x4cc (the mech lab's selected mech: RepairScreen::selectMech)
+  LogVehicle* selectedVehicle = nullptr;  // +0x4d0 (the mech lab's selected vehicle)
   lPort* mechPort = nullptr;       // +0x4cc of the purchase screen (the mechs' pictures)
   lPort* pilotPort = nullptr;      // +0x4d0 of the purchase screen
   lPort* componentPort = nullptr;  // +0x4d4 of the purchase screen
@@ -611,12 +609,12 @@ struct LogInvScreenHooks {
   void (*mechRepairDraw)(LogPaneBlock* block, int32_t row, lPort* port) = nullptr;      // MechRepairBlock::drawBackground 0x007191b0 (L19)
   void (*vehicleRepairDraw)(LogPaneBlock* block, int32_t row, lPort* port) = nullptr;   // VehicleRepairBlock::drawBackground 0x0071df00 (L20)
   void (*mechPurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;                 // MechPurchaseBlock::drawBackground 0x00721810 (L24)
+  void (*mechInventoryDraw)(LogPaneBlock* block) = nullptr;                             // test seam: unset runs MechInventoryBlock::drawBackground 0x006d47d0 (L16)
   void (*vehiclePurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;              // VehiclePurchaseBlock::drawBackground 0x00724270 (L24)
   void (*componentPurchaseDraw)(CompPurchaseBlock* block, int32_t row, int32_t masterId) = nullptr;  // CompPurchaseBlock::drawBackground 0x00725860 (L24b)
   void (*pilotPurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;                // PilotPurchaseBlock::drawBackground 0x00726510 (L24b)
-  void (*mechInventoryDraw)(LogPaneBlock* block) = nullptr;                             // MechInventoryBlock::drawBackground 0x006d47d0 (L16)
+  void (*pilotInventoryDraw)(LogPaneBlock* block) = nullptr;                            // test seam: unset runs PilotInventoryBlock::drawBackground 0x006d6080 (L16)
   void (*vehicleInventoryDraw)(LogPaneBlock* block) = nullptr;                          // VehicleInventoryBlock::drawBackground 0x006d85b0 (L17)
-  void (*pilotInventoryDraw)(LogPaneBlock* block) = nullptr;                            // PilotInventoryBlock::drawBackground 0x006d6080 (L16)
   void (*componentInventoryDraw)(CompInventoryBlock* block) = nullptr;                  // CompInventoryBlock::drawBackground 0x006da2c0 (L17)
 };
 extern LogInvScreenHooks logInvScreenHooks;

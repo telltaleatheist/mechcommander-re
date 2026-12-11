@@ -5,6 +5,7 @@
 #include "gui/aport.h"
 #include "gui/asystem.h"
 #include "gui/scrlpane.h"
+#include "logistics/invblock.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
 
@@ -207,6 +208,7 @@ void LogInvScreen::createMechInvBlock() {
     if (block == nullptr) continue;  // FIX (A): docs/fixes.md (LogInvScreen)
     block->index = index;
     if (logInvScreenHooks.mechInventoryDraw != nullptr) logInvScreenHooks.mechInventoryDraw(block);
+    else reinterpret_cast<MechInventoryBlock*>(block)->drawBackground();
     ++index;
   }
 }
@@ -249,6 +251,7 @@ void LogInvScreen::createPilotInvBlock() {
     block->index = index;
     ++index;
     if (logInvScreenHooks.pilotInventoryDraw != nullptr) logInvScreenHooks.pilotInventoryDraw(block);
+    else reinterpret_cast<PilotInventoryBlock*>(block)->drawBackground();
   }
 }
 
@@ -349,6 +352,7 @@ void LogInvScreen::setUpPilotInv(int32_t scroll, int32_t background) {
       block->ShowGUIWindow(-1);
       block->bringToFront(0);
       if (logInvScreenHooks.pilotInventoryDraw != nullptr) logInvScreenHooks.pilotInventoryDraw(block);
+    else reinterpret_cast<PilotInventoryBlock*>(block)->drawBackground();
       if (scroll != 0) block->moveTo(0, y, 0);
     }
     y += 0x2b;

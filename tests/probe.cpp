@@ -6964,6 +6964,13 @@ PROBE void probe_ls_callbacks(int32_t i, int32_t* out) {
   }
 }
 
+// MC1-248's: the two drop fonts the inventory blocks write in.
+PROBE void probe_ivb_fonts() {
+  guiFonts.yellowDropFont = &wgFonts[0];
+  guiFonts.blueDropFont = &wgFonts[1];
+  guiFonts.medWhiteFont = &wgFonts[1];
+}
+
 // MC1-230's: the sound and display the controls call, the Cancel key and the caret, logged as (7, bite), (8), (9) and
 // the caret's 530 ms; the font table filled with the two fonts; the empty file's text.
 PROBE void probe_lc_setup() {

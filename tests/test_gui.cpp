@@ -39,6 +39,7 @@
 #include "logistics/loggen.h"
 #include "logistics/logdlg.h"
 #include "logistics/logistics.h"
+#include "logistics/invblock.h"
 #include "logistics/lport.h"
 #include "logistics/misslog.h"
 #include "logistics/mrblock.h"
@@ -3435,4 +3436,50 @@ TEST(gui_logistics_l14_guards) {
   std::memcpy(savePath, savedSave, sizeof savePath);
   std::memcpy(missionPath, savedMission, sizeof missionPath);
   std::filesystem::current_path(savedDir);
+}
+
+// MC1-248: the mech lab's inventory blocks made and dropped with nothing around them.
+TEST(gui_logistics_l16_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l16_guards/";
+  writeBar(dir, 16);
+  setWriteFolder(dir);
+  const LogisticsFields savedFields = logFields;
+  const AssertHooks savedAssert = assertHooks;
+  const InvBlockDrag savedDrag = invBlockDrag;
+  assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x400000, "LogisticsHeap") == 0);
+  const bool hadApplication = application != nullptr;
+  if (!hadApplication) application = new aSystem;
+  logFields = LogisticsFields();
+  invBlockDrag = InvBlockDrag();
+
+  // No purchase screen yet: the blocks are made and dropped.
+  LogMech mech{};
+  mech.nameIndex = 3;
+  InventoryBlock* mechBlock = newMechInventoryBlock(&mech);
+  EXPECT(mechBlock != nullptr);
+  reinterpret_cast<MechInventoryBlock*>(mechBlock)->deleteDiagram();
+  delete mechBlock;
+  LogWarrior warrior{};
+  InventoryBlock* pilotBlock = newPilotInventoryBlock(&warrior);
+  EXPECT(pilotBlock != nullptr);
+  delete pilotBlock;
+
+  // The same with a purchase screen that has no port.
+  auto* purchase = new LogInvScreen;
+  purchase->lObject::init(0, 0, 0x280, 0x1e0, nullptr, nullptr);
+  logFields.purchaseScreen = purchase;
+  logFields.currentScreen = purchase;
+  mechBlock = newMechInventoryBlock(&mech);
+  delete mechBlock;
+  pilotBlock = newPilotInventoryBlock(&warrior);
+  delete pilotBlock;
+
+  logFields = savedFields;
+  invBlockDrag = savedDrag;
+  assertHooks = savedAssert;
+  logisticsHeap = nullptr;
+  if (!hadApplication) application = nullptr;
 }

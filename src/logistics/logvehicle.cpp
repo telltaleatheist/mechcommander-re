@@ -11,6 +11,7 @@
 #include "Lib/aError.h"
 #include "Object/cmponent.h"
 #include "gui/asystem.h"
+#include "logistics/invblock.h"
 #include "logistics/logbri.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"

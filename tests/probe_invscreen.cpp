@@ -1,5 +1,6 @@
 // MC1-247's probe: the mech lab's inventory screen (logistics/logscrn.cpp), on a world the test builds on both sides.
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 #include <vector>
@@ -9,13 +10,19 @@
 #include "gui/asystem.h"
 #include "gui/scrlpane.h"
 #include "logistics/loggen.h"
+#include "logistics/invblock.h"
 #include "logistics/logistics.h"
+#include "logistics/logdlg.h"
+#include "logistics/ticker.h"
+#include "Object/cmponent.h"
+#include "mission/mission.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
 namespace {
 std::vector<int32_t> ivLog;
 std::vector<aObject*> ivBlocks;
+std::vector<bool> ivDead;  // blocks a test freed (MC1-248's sell callbacks)
 std::vector<ScrollPane*> ivPanes;  // lab inventory, lab, purchase inventory, purchase
 std::vector<uint8_t*> ivBytes;
 LogInvScreen* ivLab = nullptr;
@@ -23,6 +30,7 @@ LogInvScreen* ivPurchase = nullptr;
 LogMechList ivMechs[2];
 LogVehicleList ivVehicles[2];
 LogWarriorList ivWarriors;
+LogWarriorList ivWarriorsB;
 InventoryList ivInventory, ivComponents;
 PurMechList ivPurMechs;
 PurVehicleList ivPurVehicles;
@@ -55,6 +63,7 @@ void clearLists() {
   ivVehicles[0] = LogVehicleList();
   ivVehicles[1] = LogVehicleList();
   ivWarriors = LogWarriorList();
+  ivWarriorsB = LogWarriorList();
   ivInventory = InventoryList();
   ivComponents = InventoryList();
   ivPurMechs = {};
@@ -113,6 +122,7 @@ PROBE void probe_ivs_screens(int32_t sw, int32_t sh, int32_t invW, int32_t invH,
   logFields.vehiclesA = &ivVehicles[0];
   logFields.vehiclesB = &ivVehicles[1];
   logFields.warriorsA = &ivWarriors;
+  logFields.warriorsB = &ivWarriorsB;
   logFields.inventory = &ivInventory;
   logFields.purchaseComponents = &ivComponents;
   logFields.purchaseMechs = &ivPurMechs;
@@ -325,6 +335,10 @@ PROBE int32_t probe_ivs_dump(int32_t* out, int32_t stale) {
     for (int32_t i = 0; i < pane->numberOfChildren(); ++i) out[n++] = blockId(pane->child(i));
   }
   for (size_t i = 0; i < ivBlocks.size(); ++i) {
+    if (i < ivDead.size() && ivDead[i]) {
+      out[n++] = -2;
+      continue;
+    }
     aObject* b = ivBlocks[i];
     out[n++] = paneKind(b->parent);
     out[n++] = b->xValue;
@@ -345,6 +359,18 @@ PROBE int32_t probe_ivs_blockfields(int32_t id, int32_t kind, int32_t* out) {
     out[0] = static_cast<CompPurchaseBlock*>(b)->row;
     out[1] = static_cast<CompPurchaseBlock*>(b)->index;
     return 2;
+  }
+  if (kind == 3) {
+    out[0] = reinterpret_cast<MechInventoryBlock*>(b)->enabled;
+    out[1] = reinterpret_cast<MechInventoryBlock*>(b)->index;
+    return 2;
+  }
+  if (kind == 4) {
+    auto* pilot = reinterpret_cast<PilotInventoryBlock*>(b);
+    out[0] = pilot->enabled;
+    out[1] = pilot->index;
+    out[2] = pilot->assigned;
+    return 3;
   }
   out[0] = static_cast<LogPaneBlock*>(b)->row;
   out[1] = static_cast<LogPaneBlock*>(b)->index;
@@ -378,4 +404,234 @@ PROBE int32_t probe_ivs_log(int32_t* out, int32_t max) {
   for (int32_t i = 0; i < n; ++i) out[i] = ivLog[size_t(i)];
   ivLog.clear();
   return n;
+}
+
+// ---- MC1-248: InventoryBlock, MechInventoryBlock, PilotInventoryBlock (logistics/invblock.cpp) ----
+namespace {
+const char* const kIvbText[12] = {"Atlas", "Madcat", "Heavy", "Light", "Medium", "Armor 9", "Ammo 12", "Dire Wolf",
+                                  "Hawk", "Fox", "Wolf", "pilot"};
+std::vector<LogMech*> ivbMechs;
+std::vector<LogWarrior*> ivbWarriors;
+std::vector<MasterComponent> ivbMasters;
+int32_t ivbStr(const char* s) {
+  if (s == nullptr) return -1;
+  for (int32_t i = 0; i < 12; ++i)
+    if (s == kIvbText[i]) return i;
+  return 99;
+}
+int32_t ivbSum(const char* s) {
+  if (s == nullptr) return -1;
+  uint32_t h = 7;
+  for (; *s != 0; ++s) h = h * 31 + uint8_t(*s);
+  return int32_t(h & 0x7fffffff);
+}
+int32_t ivbMechId(const LogMech* m) {
+  for (size_t i = 0; i < ivbMechs.size(); ++i)
+    if (ivbMechs[i] == m) return int32_t(i);
+  return m == nullptr ? -1 : 99;
+}
+int32_t ivbPortSum(lPort* p) {
+  if (p == nullptr) return -1;
+  uint32_t h = uint32_t(p->width()) * 65536u + uint32_t(p->height());
+  const size_t n = size_t(p->width()) * size_t(p->height());
+  for (size_t i = 0; i < n; ++i) h = h * 31 + p->bitmap()->buffer[i];
+  return int32_t(h & 0x7fffffff);
+}
+void ivbLog(std::initializer_list<int32_t> v) { ivLog.insert(ivLog.end(), v); }
+}  // namespace
+
+PROBE void probe_ivb_setup(const char* artDir) {
+  if (application == nullptr) application = new aSystem;
+  (void)artDir;
+  logGenHooks.playSample = [](uint32_t bite) {
+    ivbLog({20, int32_t(bite)});
+    return int32_t(0);
+  };
+  logMechHooks.destroyBlock = [](void* block) { delete static_cast<aObject*>(block); };
+  auto& h = invBlockHooks;
+  h.playPilotSpeech = [](const char* audio, int32_t packet) {
+    ivbLog({21, ivbSum(audio), packet});
+    return int32_t(0);
+  };
+  h.addMechToList = [](LogInvScreen*, LogMech* m) { ivbLog({40, ivbMechId(m)}); };
+  h.drawBR = [](void* block, lPort* port) { ivbLog({42, blockId(static_cast<aObject*>(block)), int32_t(port != nullptr)}); };
+  h.setPilotStatus = [](PurPilotList*, int32_t a, int32_t b) { ivbLog({43, a, b}); };
+  h.dialog = [](int32_t what, int32_t a, int32_t b, int32_t c, const char* s1, const char* s2, lPort* port) {
+    if (what == 8) {
+      ivbLog({38, 1});
+      ivbLog({38, 2});
+      ivbLog({38, 3});
+      return;
+    }
+    ivbLog({30 + what, a, b, c, ivbSum(s1), ivbSum(s2), ivbPortSum(port)});
+  };
+  logScreenHooks.selectMech = [](LogInvScreen*, LogMech* m) { ivbLog({41, ivbMechId(m)}); };
+  logisticsHooks.setPilotStats = [](void* block, lPort*) { ivbLog({44, blockId(static_cast<aObject*>(block))}); };
+  logisticsHooks.setPilotHealth = [](void* block, lPort*) { ivbLog({45, blockId(static_cast<aObject*>(block))}); };
+  logisticsHooks.clearPilot = [](void* block) { ivbLog({46, blockId(static_cast<aObject*>(block))}); };
+  logMechHooks.newInventoryBlock = nullptr;
+  logWarriorHooks.newPilotBlock = nullptr;
+  logInvScreenHooks.mechInventoryDraw = nullptr;
+  logInvScreenHooks.pilotInventoryDraw = nullptr;
+}
+
+PROBE void probe_ivb_world(int32_t pictureW, int32_t pictureH, const uint8_t* pixels, int32_t resourcePoints) {
+  ivbMechs.clear();
+  ivbWarriors.clear();
+  ivDead.clear();
+  invBlockDrag = InvBlockDrag();
+  logFields.dragIcon = nullptr;
+  auto* picture = new lPort;
+  picture->init(pictureW, pictureH, -1);
+  std::memcpy(picture->bitmap()->buffer, pixels, size_t(pictureW) * size_t(pictureH));
+  logFields.inventoryPicture = picture;
+  ResourcePoints = resourcePoints;
+  logFields.pilotCost[0] = 100, logFields.pilotCost[1] = 250, logFields.pilotCost[2] = 400, logFields.pilotCost[3] = 777;
+  logFields.ticker = new Ticker;
+  logFields.ticker->setFont(guiFonts.blueDropFont);
+  logFields.lobbyScreen = new PurchaseDlg;
+  logFields.reusableDialog = new ReusableDialog;
+  events.MPlayer = nullptr;
+}
+PROBE void probe_ivb_solo(int32_t solo) { Solo = solo; }
+
+// A mech: spec = tonnage * 10, name, weight class, armor class, name index, cost, assigned, required, armor text, ammo text,
+// speed, br, sort key, repair block (-1: none), list (0 A, 1 B).
+char* ivbCopy(const char* text) {
+  const size_t n = std::strlen(text) + 1;
+  char* copy = static_cast<char*>(logisticsHeap->malloc(uint32_t(n)));
+  std::memcpy(copy, text, n);
+  return copy;
+}
+
+PROBE int32_t probe_ivb_mech(const int32_t* s) {
+  auto* m = static_cast<LogMech*>(heapObjectNew(logisticsHeap, sizeof(LogMech), 600));
+  std::memset(static_cast<void*>(m), 0, sizeof(LogMech));
+  m->curTonnage = float(s[0]) / 10.0f;
+  m->name = ivbCopy(kIvbText[s[1]]);
+  m->weightClass = ivbCopy(kIvbText[s[2]]);
+  m->armorClass = ivbCopy(kIvbText[s[3]]);
+  m->nameIndex = s[4];
+  m->cost = s[5];
+  m->assigned = s[6];
+  m->required = s[7];
+  m->armorText = ivbCopy(kIvbText[s[8]]);
+  m->ammoText = ivbCopy(kIvbText[s[9]]);
+  m->part[0] = uint8_t(s[10]);
+  m->br = s[11];
+  m->sortKey = s[12];
+  m->repairBlock = s[13] < 0 ? nullptr : ivBlocks[size_t(s[13])];
+  m->inventory = new InventoryList;
+  ivbMechs.push_back(m);
+  m->block = newMechInventoryBlock(m);
+  ivBlocks.push_back(m->block);
+  LogMechList& l = ivMechs[s[14]];
+  if (l.head == nullptr) l.head = m; else lastMech(l)->next = m;
+  ++l.count;
+  return int32_t(ivBlocks.size() - 1);
+}
+
+// A pilot: spec = callsign, picture (file), audio, rank, health * 10, assigned, id, list (0 A, 1 B).
+PROBE int32_t probe_ivb_pilot(const int32_t* s, const char* picture) {
+  auto* w = static_cast<LogWarrior*>(heapObjectNew(logisticsHeap, sizeof(LogWarrior), 0x12c));
+  std::memset(static_cast<void*>(w), 0, sizeof(LogWarrior));
+  w->callsign = ivbCopy(kIvbText[s[0]]);
+  w->picture = ivbCopy(picture);
+  w->audio = ivbCopy(kIvbText[s[2]]);
+  w->rank = s[3];
+  w->health = float(s[4]) / 10.0f;
+  w->assigned = s[5];
+  w->id = s[6];
+  w->descIndex = s[6];
+  ivbWarriors.push_back(w);
+  w->block = newPilotInventoryBlock(w);
+  ivBlocks.push_back(w->block);
+  LogWarriorList& l = s[7] == 0 ? ivWarriors : ivWarriorsB;
+  if (l.head == nullptr) {
+    l.head = w;
+  } else {
+    LogWarrior* t = l.head;
+    while (t->next != nullptr) t = t->next;
+    t->next = w;
+  }
+  ++l.count;
+  return int32_t(ivBlocks.size() - 1);
+}
+
+// The block's handleEvent (kind 0 mech, 1 pilot) for an event.
+PROBE void probe_ivb_event(int32_t id, int32_t kind, int32_t type, int32_t x, int32_t y, int32_t key) {
+  aEvent e;
+  e.type = type;
+  e.x = x;
+  e.y = y;
+  e.key = uint8_t(key);
+  if (kind == 0)
+    reinterpret_cast<MechInventoryBlock*>(ivBlocks[size_t(id)])->handleEvent(&e);
+  else
+    reinterpret_cast<PilotInventoryBlock*>(ivBlocks[size_t(id)])->handleEvent(&e);
+}
+
+PROBE void probe_ivb_sell(int32_t which, int32_t sold, int32_t block, int32_t price) {
+  static_cast<PurchaseDlg*>(logFields.lobbyScreen)->price = price;
+  if (which == 0) {
+    invBlockDrag.globalMech = ivbMechs[size_t(block)];
+    MechSellCallback(sold, 0);
+  } else {
+    invBlockDrag.globalPilot = ivbWarriors[size_t(block)];
+    PilotSellCallback(sold, 0);
+  }
+}
+
+// The globals: the nine, the drag icon's place (-1 none), the grabbed object, the ticker's text, the resource points.
+PROBE int32_t probe_ivb_dump(int32_t* out) {
+  const InvBlockDrag& d = invBlockDrag;
+  int32_t n = 0;
+  for (int32_t v : {d.mechDragging, d.mechX, d.mechY, d.mechSelling, d.pilotCounter, d.pilotDragging, d.pilotX, d.pilotY, d.pilotSelling})
+    out[n++] = v;
+  out[n++] = logFields.dragIcon == nullptr ? -1 : 1;
+  out[n++] = logFields.dragIcon == nullptr ? 0 : logFields.dragIcon->xValue;
+  out[n++] = logFields.dragIcon == nullptr ? 0 : logFields.dragIcon->yValue;
+  out[n++] = application->grabbedObject() == nullptr ? 0 : 1;
+  out[n++] = ResourcePoints;
+  out[n++] = ivbMechId(d.globalMech);
+  auto aliveMech = [](const LogMech* m) {
+    for (const LogMechList& l : ivMechs)
+      for (const LogMech* x = l.head; x != nullptr; x = x->next)
+        if (x == m) return true;
+    return false;
+  };
+  auto aliveWarrior = [](const LogWarrior* w) {
+    for (const LogWarriorList* l : {&ivWarriors, &ivWarriorsB})
+      for (const LogWarrior* x = l->head; x != nullptr; x = x->next)
+        if (x == w) return true;
+    return false;
+  };
+  for (size_t i = 0; i < ivbMechs.size(); ++i) {
+    if (!aliveMech(ivbMechs[i])) {
+      out[n++] = -2;
+      continue;
+    }
+    out[n++] = ivbMechs[i]->assigned;
+    out[n++] = ivbMechs[i]->pilot;
+  }
+  for (size_t i = 0; i < ivbWarriors.size(); ++i) {
+    if (!aliveWarrior(ivbWarriors[i])) {
+      out[n++] = -2;
+      continue;
+    }
+    out[n++] = ivbWarriors[i]->assigned;
+    out[n++] = ivbWarriors[i]->sold;
+    out[n++] = ivbMechId(static_cast<LogMech*>(reinterpret_cast<PilotInventoryBlock*>(ivbWarriors[i]->block)->mech));
+  }
+  return n;
+}
+
+PROBE void probe_ivb_select(int32_t mech) {
+  static_cast<LogInvScreen*>(logFields.labScreen)->selectedMech = mech < 0 ? nullptr : ivbMechs[size_t(mech)];
+}
+PROBE void probe_ivb_addchild(int32_t block) { ivPanes[1]->addChild(ivBlocks[size_t(block)]); }
+
+PROBE void probe_ivb_dead(int32_t id) {
+  if (ivDead.size() <= size_t(id)) ivDead.resize(size_t(id) + 1);
+  ivDead[size_t(id)] = true;
 }

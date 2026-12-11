@@ -587,8 +587,8 @@ int32_t Logistics::loadCampaign(const char* name, const char* ext, int32_t fromS
     delete purchase;
   }
   LogInvScreen* lab = labScreen();
-  lab->field4cc = 0;
-  lab->field4d0 = 0;
+  lab->selectedMech = nullptr;
+  lab->selectedVehicle = nullptr;
   int32_t fileMission = 0;
   int32_t scratch = 0;
   if (events.MPlayer == nullptr) {

@@ -12,6 +12,7 @@
 #include "crt/ftol.h"
 #include "crt/splitpath.h"
 #include "gui/asystem.h"
+#include "logistics/invblock.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
 #include "logistics/misslog.h"
@@ -385,7 +386,7 @@ int32_t LogWarriorList::addWarrior(FitIniFile* file, int32_t sorted) {
     std::strncpy(warrior->fileName, base, sizeof warrior->fileName - 1);
   }
   addWarrior(warrior, sorted);
-  warrior->block = logWarriorHooks.newPilotBlock != nullptr ? logWarriorHooks.newPilotBlock(warrior) : nullptr;
+  warrior->block = logWarriorHooks.newPilotBlock != nullptr ? logWarriorHooks.newPilotBlock(warrior) : newPilotInventoryBlock(warrior);
   Assert(warrior->block != nullptr, 0, " Not enough memory for inventory block ", nullptr);
   return 0;
 }
@@ -500,7 +501,10 @@ int32_t LogWarriorList::deleteWarrior(LogWarrior* warrior, LogWarrior* previous)
   freeText(warrior->brain);
   freeText(warrior->description);
   if (warrior->block != nullptr) {
-    if (logWarriorHooks.destroyBlock != nullptr) logWarriorHooks.destroyBlock(warrior->block);
+    if (logWarriorHooks.destroyBlock != nullptr)
+      logWarriorHooks.destroyBlock(warrior->block);
+    else
+      delete warrior->block;
     warrior->block = nullptr;
   }
   if (warrior == head)

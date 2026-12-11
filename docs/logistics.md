@@ -664,3 +664,37 @@ off, mechs and vehicles, with and without the tonnage limit, the repair blocks' 
 there (their conditions are heap leftovers in the original). The multiplayer branch of `loadCampaign` is not in the differential
 test (the session screen and network objects are not in its world); `gui_logistics_l14_guards` runs it under ASan with a home
 team of no players and a missing file.
+
+## L16: the mech lab's inventory blocks (MC1-248)
+
+The three block classes the lab's inventory pane holds are ported in `src/logistics/invblock.cpp`: `InventoryBlock` (the
+shared base: `init`, `destroy`, `drawBackground`, `drawDisabled` (empty in the exe), `enableBlock`), `MechInventoryBlock`
+(vtable `0x007826a8`, 0x4cc bytes) and `PilotInventoryBlock` (vtable `0x00782440`, 0x4d8 bytes), with the two sell callbacks
+the purchase dialog calls (`MechSellCallback` `0x006d4150`, `PilotSellCallback` `0x006d4440`).
+
+How a drag works (both blocks): a left press on a block copies its picture to a 0x20 by 0x20 `DragIcon` (a red cross is drawn
+over it), takes the mouse (`aSystem::grab`), marks the mech or pilot assigned and rebuilds the pane without it. The icon follows
+the mouse; a release over the pane puts the thing back, a release over the purchase pane's sell area asks the player to
+confirm. A right press starts a sale in one go (the "selling" flag). The mouse position and the two flags live in nine globals
+(mech `0x00808060..0x0080806c`, pilot `0x00808070..0x00808080`), kept together in `invBlockDrag`.
+
+Sales: `MechSellCallback` with a yes gives the mech's parts back to the player's inventory (a component whose form is 2, 7, 8,
+9, 0x10, 0x11 or 0x12 and which is whole, adding a `CompInventoryBlock` when the player had none), removes the mech and takes
+the price from `ResourcePoints`; with a no it puts the mech back. `PilotSellCallback` speaks the pilot's line, marks the pilot
+sold and removes the warrior.
+
+The pilot's health marks are single pixels (colors `0xcf` and `0xee`) at rows `0x192` and `0x193` of the info picture, three
+apart.
+
+Retired by this story: the mech and pilot block constructors and destructors are no longer hooks: `LogMechList::addMech` and
+`LogWarriorList::addWarrior` make the real blocks and the lists' delete frees them (the hooks stay as test seams). The
+`LogInvScreenHooks` entries for the two blocks' `drawBackground` also default to the ported functions. The vehicle,
+repair, purchase and component blocks' drawing is L17, L19, L20, L24 and L24b.
+
+Tests: `diff_logistics_invblock` (`tests/differential/test_logistics_invblock.py`) builds both screens and panes, mechs
+with a repair block and a real `MechInventoryBlock`, pilots with a real `PilotInventoryBlock`, then runs random mouse and key
+events (presses, moves, releases, drags, drops, keys), sell callbacks (yes and no, with the dialogs' calls logged) and
+select/draw calls against the original, comparing the globals, each pane's children, every block's fields, the
+ticker text, both screens' pixels, the sounds and speeches played and the heap. `gui_logistics_l16_guards` (ASan) makes
+and drops both blocks with no purchase screen and with one that has no port.
+

@@ -1,3 +1,4 @@
+#include "logistics/invblock.h"
 #include "logistics/logistics.h"
 
 #include <cstdio>
@@ -676,7 +677,7 @@ void Logistics::setPilot(int32_t mechIndex, int32_t pilotIndex) {
   LogWarrior* warrior = nullptr;
   if (pilotIndex >= 0) {
     logFields.warriorsB->getWarriorInfo(pilotIndex, warrior);
-    warrior->block->mech = mech;
+    static_cast<PilotInventoryBlock*>(warrior->block)->mech = mech;
     mech->pilot = pilotIndex;
     logisticsHooks.setPilotStats(mech->repairBlock, nullptr);
     logisticsHooks.setPilotHealth(mech->repairBlock, nullptr);
@@ -684,7 +685,7 @@ void Logistics::setPilot(int32_t mechIndex, int32_t pilotIndex) {
     return;
   }
   logFields.warriorsB->getWarriorInfo(mech->pilot, warrior);
-  warrior->block->mech = nullptr;
+  static_cast<PilotInventoryBlock*>(warrior->block)->mech = nullptr;
   logisticsHooks.clearPilot(mech->repairBlock);
   mech->pilot = pilotIndex;
   mech->calcPilotModifier();
