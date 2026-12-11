@@ -34,7 +34,6 @@ int32_t multiPlayerColors[6];    // 0x00808618
 int32_t numReadyRoomTimerTicks;  // 0x00808644
 
 namespace {
-enum { P10e8, P10ec, P1100, P1104, P1108, P110c, P1110, P1114, P1118, P111c, P1120, P1124, P1128, P112c, P1140, P114c, P1154 };
 
 void* newList(void* p, const char* message) {
   Assert(p != nullptr, 0, message, nullptr);

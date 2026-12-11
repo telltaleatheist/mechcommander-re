@@ -36,7 +36,6 @@ void destroyThenDelete(aObject*& screen) {
   }
 }
 
-enum { P10e8, P10ec, P1100, P1104, P1108, P110c, P1110, P1114, P1118, P111c, P1120, P1124, P1128, P112c, P1140, P114c, P1154 };
 }  // namespace
 
 // MCX.EXE 2.99.7.2601 @ 0x006f0d90 ?destroy@Logistics@@QAEXXZ (Logistics::destroy)

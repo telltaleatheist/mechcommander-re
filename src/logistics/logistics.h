@@ -472,7 +472,7 @@ extern LogisticsHooks logisticsHooks;
 
 // FIX (A): docs/fixes.md (LogMechHooks)
 struct LogMechHooks {
-  void* (*newRepairBlock)(LogMech* mech) = nullptr;                    // lObject::operator new(0x584), MechRepairBlock::init 0x00715f20
+  void* (*newRepairBlock)(LogMech* mech) = nullptr;                    // test seam: unset runs lObject::operator new(0x584) and MechRepairBlock::init 0x00715f20
   LogInvBlock* (*newInventoryBlock)(LogMech* mech) = nullptr;          // lObject::operator new(0x4cc), MechInventoryBlock::init 0x006d4720
   void (*destroyBlock)(void* block) = nullptr;                         // the block's destructor (vtable slot 0, 1)
   void (*removeFromInventoryPane)(void* repairBlock) = nullptr;        // 0x006ed5b0: slot 0x2c of the pane at globalLogPtr +0x4e8 +0x4c8
@@ -601,7 +601,7 @@ class LogInvScreen : public lObject {
 };
 // The drawing of the blocks LogInvScreen makes, which belongs to later stories. FIX (A): docs/fixes.md (LogInvScreenHooks).
 struct LogInvScreenHooks {
-  void (*mechRepairDraw)(LogPaneBlock* block, int32_t row, lPort* port) = nullptr;      // MechRepairBlock::drawBackground 0x007191b0 (L19)
+  void (*mechRepairDraw)(LogPaneBlock* block, int32_t row, lPort* port) = nullptr;      // test seam: unset runs MechRepairBlock::drawBackground 0x007191b0
   void (*vehicleRepairDraw)(LogPaneBlock* block, int32_t row, lPort* port) = nullptr;   // VehicleRepairBlock::drawBackground 0x0071df00 (L20)
   void (*mechPurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;                 // MechPurchaseBlock::drawBackground 0x00721810 (L24)
   void (*mechInventoryDraw)(LogPaneBlock* block) = nullptr;                             // test seam: unset runs MechInventoryBlock::drawBackground 0x006d47d0 (L16)

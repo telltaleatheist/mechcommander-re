@@ -35,7 +35,7 @@ extern InvBlockDrag invBlockDrag;
 // What the mech and pilot blocks call that belongs to later stories. FIX (A): docs/fixes.md (InventoryBlock).
 struct InvBlockHooks {
   void (*addMechToList)(LogInvScreen* lab, LogMech* mech) = nullptr;                // RepairScreen::addMechToList 0x007077d0 (L22)
-  void (*drawBR)(void* repairBlock, lPort* port) = nullptr;                          // MechRepairBlock::drawBR 0x00719db0 (L19)
+  void (*drawBR)(void* repairBlock, lPort* port) = nullptr;                          // test seam: unset runs MechRepairBlock::drawBR 0x00719db0
   void (*setPilotStatus)(PurPilotList* list, int32_t pilot, int32_t status) = nullptr;  // PurPilotList::setPilotStatus 0x00726f00 (L24b)
   void (*addVehicleToList)(LogInvScreen* lab, LogVehicle* vehicle) = nullptr;       // RepairScreen::addVehicleToList 0x007079d0 (L22)
   void (*selectVehicle)(LogInvScreen* lab, LogVehicle* vehicle) = nullptr;          // RepairScreen::selectVehicle 0x00707710 (L22)
@@ -47,6 +47,9 @@ struct InvBlockHooks {
   void (*dialog)(int32_t what, int32_t a, int32_t b, int32_t c, const char* s1, const char* s2, lPort* port) = nullptr;
 };
 extern InvBlockHooks invBlockHooks;
+
+// FIX (A): docs/fixes.md (InventoryBlock).
+void crtTonFormat(char* out, size_t size, const char* format, double tons, const char* text);
 
 // vtable 0x00781074 (0x4bc bytes plus the two numbers; the subclasses add their own).
 class InventoryBlock : public lObject {

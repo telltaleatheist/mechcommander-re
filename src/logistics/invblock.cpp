@@ -16,6 +16,7 @@
 #include "gui/scrlpane.h"
 #include "Sound/soundsys.h"
 #include "logistics/logdlg.h"
+#include "logistics/mrblock.h"
 #include "logistics/ticker.h"
 #include "mission/mission.h"
 #include "logistics/loggen.h"
@@ -24,7 +25,6 @@
 
 InvBlockDrag invBlockDrag;
 
-namespace {
 // The exe's "%.0f %s" forms through Visual C++ 6's printf (crtFixed: halves round up). FIX (A): docs/fixes.md (InventoryBlock).
 void crtTonFormat(char* out, size_t size, const char* format, double tons, const char* text) {
   std::string result;
@@ -40,7 +40,6 @@ void crtTonFormat(char* out, size_t size, const char* format, double tons, const
     }
   }
   std::snprintf(out, size, "%s", result.c_str());
-}
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006d4660 ?init@InventoryBlock@@QAEXJJPAVlPort@@@Z
@@ -663,6 +662,7 @@ void PilotInventoryBlock::handleEvent(aEvent* event) {
           int32_t pilotIndex = pilotBlock->index;
           log.setPilot(mechIndex, pilotIndex);
           if (invBlockHooks.drawBR != nullptr) invBlockHooks.drawBR(target->repairBlock, nullptr);
+          else static_cast<MechRepairBlock*>(target->repairBlock)->drawBR(nullptr);
           log.setPilot(mechIndex, pilotIndex);
           screen->createPilotInvBlock();
           screen->setUpPilotInv(0, 1);
@@ -699,6 +699,7 @@ void PilotInventoryBlock::handleEvent(aEvent* event) {
         log.setPilot(repairBlockMechIndex(target->repairBlock), pilotIndex);
         void* repairBlock = target->repairBlock;
         if (invBlockHooks.drawBR != nullptr) invBlockHooks.drawBR(repairBlock, nullptr);
+        else static_cast<MechRepairBlock*>(repairBlock)->drawBR(nullptr);
         log.setPilot(repairBlockMechIndex(repairBlock), pilotIndex);
         screen->createPilotInvBlock();
         screen->setUpPilotInv(0, 1);

@@ -1862,3 +1862,8 @@ When a mission ends the game writes the next mission's starting force from what 
 - Putting a part on a 'Mech is checked against the 'Mech's free tonnage with 'at most': a part exactly as heavy as the free
   tonnage still fits. A two-part weapon (forms 8 and 9) weighs both parts, and both are added.
 - A vehicle dropped on the lab takes the second number of every deployed slot up by one; a 'Mech takes the first.
+- A 'Mech's repair block takes its engine from the first part in the 'Mech's list whose type is 4; the "hurt" test for the refit
+  button looks at that part's first mark. Refitting skips a hurt part's mark check on the item after it: when the last copy of a
+  part is taken off, the next part is walked from its first mark without checking it is a weapon or ammunition type.
+- The damage diagram shades each of a 'Mech's eight armor and eight structure locations by the share left: over 75 percent,
+  over 50, over 25, any, none. The battle value bar tops out at 18010 and the pilot's skill adds to or takes from it in the same scale.

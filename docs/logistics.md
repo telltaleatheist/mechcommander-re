@@ -681,6 +681,47 @@ dialogs' calls, the drag globals, the deployed slots, the vehicles', mechs' (wei
 items' fields, the blocks' texts, the ticker, every port's pixels, both screens' pixels and the heap. `gui_logistics_l17_guards`
 (ASan) makes the blocks with no purchase screen and with one that has no port, for each form, and draws a dropped one.
 
+## L19: the mech repair block's drawing and set-up (MC1-250)
+
+`MechRepairBlock` (vtable `0x007827dc`, 0x584 bytes; `src/logistics/mrblock.cpp`) is the block the repair screen and the lab
+show for each mech (0x19a by 0x70). Ported here: `init` `0x00715f20`, `drawBackground` `0x007191b0`, `drawButtons` `0x00719630`,
+`drawDamageDiagram` `0x00719a50`, `drawBR` `0x00719db0`, `drawSlider` `0x0071a390` with its three one-line callers
+(`drawArmorSlider` `0x0071a370`, `drawInternalSlider` `0x0071a840`, `drawEngineSlider` `0x0071a860`), `drawInventory`
+`0x0071a8b0` and `RefitItemCallback` `0x00715d80`.
+
+The block's layout: the lObject's own fields to `+0x4b8`, then `row` (`+0x4bc`), the mech, the inventory pane (a `ScrollPane`
+0x62 by 0x58 made in `init` and added as the only child), the mech's name index, eleven numbers cleared in `init` (`+0x4cc`),
+`+0x4f8` (-1), the small bar picture `lsrupm05.tga` (`+0x4fc`), `refit` and `hurt` (`+0x500`, `+0x504`), the three sliders' pairs
+(`+0x508`/`+0x53c`, `+0x540`/`+0x574`, `+0x578`/`+0x57c`: set by the slider set-ups of L20, copied into their "current" twin at the
+end of `init`), the structure and armor figures with their scales (`+0x50c`, `+0x544`: 61 over the sum of the maximums) and the
+engine's stat chain (`+0x580`: the first item whose table form is 4).
+
+`drawBackground` draws the block's backdrop (the shared one from the logistics' port `+0x10e8` in the lab, `lsbbkm00.tga` on a
+port of its own), the mech's picture (`lscflma`, `lscflmw` or `lscflmj` by name variant), the weight class picture, the weight
+text, a frame when it is the selected mech, then the pilot's figures (L20 hooks) and the rest. With no port it draws on the lab
+pane's display port at the block's row and ends with the inventory list (`setInventory`, L20, and `drawInventory`), dimmed when it
+is not the selected mech. Every part draws in two ways: a null port means "the lab pane at my row", a given port means a block of
+its own (row 0, a few pixels' different x). The damage diagram shades each of the eight armor and eight structure locations by the
+share left (over 75, 50, 25, anything, none) through the logistics' five lookaside tables. The battle value bar is the rating over
+18010 times 80 pixels with the pilot's modifier added (green, up) or taken off (down). `RefitItemCallback` takes the mech's hurt
+weapons and ammunition off it and gives back their weight (the partner of a two-part weapon too), then redraws.
+
+Quirk kept: the callback moves on to the next item before it removes a part when that is the item's last copy, then walks the
+next item's chain without looking at its form again.
+
+Retired by this story (all stay as test seams that default to the real code): `LogInvScreenHooks::mechRepairDraw`,
+`BriefingBoxHooks::mechDrawBackground`, `InvBlockHooks::drawBR`, `LogMechHooks::newRepairBlock` (a mech added to a list now gets a real
+block). Hooks for L20: `setEngineSlider` `0x0071b0a0`, `setArmorSlider` `0x0071b1e0` and `setInternalSlider` `0x0071b170`
+(`MechRepairHooks`; the pilot's figures and `setInventory` keep their own hooks).
+
+Tests: `diff_logistics_repair` (`tests/differential/test_logistics_repair.py`) builds on L17's world, gives every mech a real block
+made by the original's `init` (random armor and structure, name variants, pilots, battle value and modifier, inventories with hurt
+parts, the master table, shape and lookaside tables, backdrops, pictures), then draws every function (whole blocks at a row or on a
+port, each part on the pane or a port, the selected mech or not) and runs the callback, changing the figures between calls. After
+each call it compares the calls to later stories, every block's numbers, the mechs' weights, battle value and inventories, the
+pane's and ports' pixels, both screens' pixels and the heap. `gui_logistics_l19_guards` (ASan): a mech with no engine
+item or no items, a slider number outside 0 to 2.
+
 ## L14: loading a campaign (MC1-241)
 
 Ported in `src/logistics/logcampaign.cpp`:

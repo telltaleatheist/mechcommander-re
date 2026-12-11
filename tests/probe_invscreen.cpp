@@ -13,6 +13,7 @@
 #include "logistics/invblock.h"
 #include "logistics/logistics.h"
 #include "logistics/logdlg.h"
+#include "logistics/mrblock.h"
 #include "logistics/ticker.h"
 #include "Object/cmponent.h"
 #include "Object/objtype.h"
@@ -360,6 +361,10 @@ PROBE int32_t probe_ivs_blockfields(int32_t id, int32_t kind, int32_t* out) {
     out[0] = static_cast<CompPurchaseBlock*>(b)->row;
     out[1] = static_cast<CompPurchaseBlock*>(b)->index;
     return 2;
+  }
+  if (kind == 6) {
+    out[0] = static_cast<MechRepairBlock*>(b)->row;
+    return 1;
   }
   if (kind == 5) {
     out[0] = reinterpret_cast<VehicleInventoryBlock*>(b)->enabled;
@@ -881,6 +886,230 @@ PROBE int32_t probe_l17_dump(int32_t* out) {
         if (s[i] == 0) break;
       }
     }
+  }
+  return n;
+}
+
+// ---- MC1-250: MechRepairBlock (logistics/mrblock.cpp) ----
+namespace {
+std::vector<MechRepairBlock*> l19Blocks;
+std::vector<lPort*> l19Dests;
+int32_t l19Slider[3];
+uint32_t l19Bits(float f) {
+  uint32_t v;
+  std::memcpy(&v, &f, sizeof v);
+  return v;
+}
+}  // namespace
+
+PROBE void probe_l19_setup() {
+  logInvScreenHooks.mechRepairDraw = nullptr;
+  briefingBoxHooks.mechDrawBackground = nullptr;
+  invBlockHooks.drawBR = nullptr;
+  logMechHooks.newRepairBlock = nullptr;
+  mechRepairHooks.setEngineSlider = [](MechRepairBlock* b, int32_t v) {
+    ivbLog({61, v});
+    b->field578 = l19Slider[0];
+  };
+  mechRepairHooks.setArmorSlider = [](MechRepairBlock* b, int32_t v) {
+    ivbLog({62, v});
+    b->field508 = l19Slider[1];
+  };
+  mechRepairHooks.setInternalSlider = [](MechRepairBlock* b, int32_t v) {
+    ivbLog({63, v});
+    b->field540 = l19Slider[2];
+  };
+  invBlockHooks.setInventory = [](void* block, ScrollPane* pane) {
+    ivbLog({50, blockId(static_cast<aObject*>(block)), int32_t(pane != nullptr)});
+  };
+}
+
+PROBE void probe_l19_world() {
+  logFields.inventoryScroll = static_cast<ScrollPane*>(static_cast<LogInvScreen*>(logFields.labScreen)->pane);
+  l19Blocks.clear();
+  l19Dests.clear();
+}
+
+// slot: the logistics' port at P10e8 .. P1154 (loggen.h)
+PROBE void probe_l19_port(int32_t slot, int32_t w, int32_t h, const uint8_t* pixels) {
+  auto* port = new lPort;
+  port->init(w, h, -1);
+  std::memcpy(port->bitmap()->buffer, pixels, size_t(w) * size_t(h));
+  logFields.unnamedPorts[slot] = port;
+}
+
+// 5 tables of 256 for the internal structure, then 5 for the armor.
+PROBE void probe_l19_lookaside(const uint8_t* bytes) {
+  std::memcpy(logFields.lookasideInternal, bytes, sizeof logFields.lookasideInternal);
+  std::memcpy(logFields.lookasideArmor, bytes + sizeof logFields.lookasideInternal, sizeof logFields.lookasideArmor);
+}
+
+PROBE void probe_l19_mech(int32_t i, const uint8_t* part, int32_t nameVariant, int32_t pilot, int32_t warrior, int32_t br,
+                          int32_t modifier, int32_t nameIndex, int32_t assigned) {
+  LogMech* m = ivbMechs[size_t(i)];
+  std::memcpy(m->part, part, sizeof m->part);
+  m->nameVariant = nameVariant;
+  m->pilot = pilot;
+  m->warrior = warrior != 0 ? reinterpret_cast<LogWarrior*>(ivbWarriors.empty() ? nullptr : ivbWarriors[0]) : nullptr;
+  m->br = br;
+  m->pilotModifier = modifier;
+  m->nameIndex = nameIndex;
+  m->assigned = assigned;
+}
+
+PROBE void probe_l19_part(int32_t i, int32_t offset, int32_t value) { ivbMechs[size_t(i)]->part[offset - 0xc8] = uint8_t(value); }
+
+// An item of a mech's inventory (the list is kept by the caller from the highest id down).
+PROBE void probe_l19_item(int32_t mech, int32_t masterId, int32_t count, int32_t stats, const uint8_t* hits, const uint8_t* ids) {
+  LogMech* m = ivbMechs[size_t(mech)];
+  auto* item = static_cast<LogInventoryItem*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryItem), 0x48));
+  std::memset(static_cast<void*>(item), 0, sizeof(LogInventoryItem));
+  item->masterId = uint8_t(masterId);
+  item->count = count;
+  LogInventoryStat** at = &item->stats;
+  for (int32_t k = 0; k < stats; ++k) {
+    auto* stat = static_cast<LogInventoryStat*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryStat), 0x1c));
+    std::memset(static_cast<void*>(stat), 0, sizeof(LogInventoryStat));
+    stat->id = ids[k];
+    stat->hit = hits[k];
+    *at = stat;
+    at = &stat->next;
+  }
+  LogInventoryItem** tail = &m->inventory->head;
+  while (*tail != nullptr) tail = &(*tail)->next;
+  *tail = item;
+  ++m->inventory->count;
+}
+
+PROBE void probe_l19_slider(int32_t engine, int32_t armor, int32_t internal) {
+  l19Slider[0] = engine;
+  l19Slider[1] = armor;
+  l19Slider[2] = internal;
+}
+
+PROBE int32_t probe_l19_block(int32_t mech, int32_t row) {
+  auto* block = new MechRepairBlock;
+  block->init(ivbMechs[size_t(mech)]);
+  block->row = row;
+  ivbMechs[size_t(mech)]->repairBlock = block;
+  ivBlocks.push_back(block);
+  l19Blocks.push_back(block);
+  return int32_t(ivBlocks.size() - 1);
+}
+
+// The sliders' own numbers (+0x508, +0x53c, +0x540, +0x574, +0x578, +0x57c).
+PROBE void probe_l19_numbers(int32_t block, int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t f) {
+  auto* x = static_cast<MechRepairBlock*>(ivBlocks[size_t(block)]);
+  x->field508 = a;
+  x->field53c = b;
+  x->field540 = c;
+  x->field574 = d;
+  x->field578 = e;
+  x->field57c = f;
+}
+
+PROBE void probe_l19_hit(int32_t mech, int32_t item, int32_t stat, int32_t hit) {
+  LogInventoryItem* it = ivbMechs[size_t(mech)]->inventory->head;
+  for (; item > 0; --item) it = it->next;
+  LogInventoryStat* st = it->stats;
+  for (; stat > 0; --stat) st = st->next;
+  st->hit = uint8_t(hit);
+}
+
+PROBE int32_t probe_l19_dest(int32_t w, int32_t h, const uint8_t* pixels) {
+  auto* port = new lPort;
+  port->init(w, h, -1);
+  std::memcpy(port->bitmap()->buffer, pixels, size_t(w) * size_t(h));
+  l19Dests.push_back(port);
+  return int32_t(l19Dests.size() - 1);
+}
+
+PROBE int32_t probe_l19_dest_read(int32_t i, uint8_t* out, int32_t room) {
+  lPort* port = l19Dests[size_t(i)];
+  const int32_t n = port->width() * port->height();
+  if (n > room) return -n;
+  std::memcpy(out, port->bitmap()->buffer, size_t(n));
+  return n;
+}
+
+PROBE int32_t probe_l19_pane_read(uint8_t* out, int32_t room) {
+  lPort* port = ivPanes[1]->fullPort;
+  const int32_t n = port->width() * port->height();
+  if (n > room) return -n;
+  std::memcpy(out, port->bitmap()->buffer, size_t(n));
+  return n;
+}
+
+// op: 0 drawBackground(row), 1 drawButtons, 2 drawDamageDiagram, 3 drawBR, 4 drawArmorSlider, 5 drawInternalSlider,
+// 6 drawEngineSlider, 7 drawInventory, 8 drawSlider(row = which); dest -1: no port.
+PROBE void probe_l19_call(int32_t op, int32_t block, int32_t row, int32_t dest) {
+  auto* b = static_cast<MechRepairBlock*>(ivBlocks[size_t(block)]);
+  lPort* port = dest < 0 ? nullptr : l19Dests[size_t(dest)];
+  switch (op) {
+    case 0: b->drawBackground(row, port); break;
+    case 1: b->drawButtons(port); break;
+    case 2: b->drawDamageDiagram(port); break;
+    case 3: b->drawBR(port); break;
+    case 4: b->drawArmorSlider(port); break;
+    case 5: b->drawInternalSlider(port); break;
+    case 6: b->drawEngineSlider(port); break;
+    case 7: b->drawInventory(port); break;
+    default: b->drawSlider(port, row); break;
+  }
+}
+
+PROBE void probe_l19_refit(int32_t block) {
+  globalMechPurchaseBlock = static_cast<MechRepairBlock*>(ivBlocks[size_t(block)]);
+  RefitItemCallback();
+}
+
+// Each block's numbers, then each mech's weights, battle value and inventory.
+PROBE int32_t probe_l19_dump(int32_t* out) {
+  int32_t n = 0;
+  for (MechRepairBlock* b : l19Blocks) {
+    out[n++] = b->row;
+    out[n++] = ivbMechId(b->mech);
+    out[n++] = b->nameIndex;
+    for (int32_t v : b->field4cc) out[n++] = v;
+    out[n++] = b->field4f8;
+    out[n++] = b->spare != nullptr;
+    out[n++] = b->pane != nullptr;
+    out[n++] = b->lportValue != nullptr;
+    out[n++] = b->refit;
+    out[n++] = b->hurt;
+    out[n++] = b->field508;
+    out[n++] = int32_t(l19Bits(b->internalScale));
+    for (int32_t v : b->internalCur) out[n++] = v;
+    out[n++] = b->field53c;
+    out[n++] = b->field540;
+    out[n++] = int32_t(l19Bits(b->armorScale));
+    for (int32_t v : b->armorCur) out[n++] = v;
+    out[n++] = b->field574;
+    out[n++] = b->field578;
+    out[n++] = b->field57c;
+    int32_t engineId = -1, engineHit = -1;
+    for (const LogInventoryItem* item = b->mech->inventory->head; item != nullptr && b->engineStats != nullptr; item = item->next)
+      for (const LogInventoryStat* stat = item->stats; stat != nullptr; stat = stat->next)
+        if (stat == b->engineStats) engineId = stat->id, engineHit = stat->hit;
+    out[n++] = b->engineStats != nullptr ? 1 : 0;
+    out[n++] = engineId;
+    out[n++] = engineHit;
+  }
+  for (LogMech* m : ivbMechs) {
+    out[n++] = int32_t(l19Bits(m->weight));
+    out[n++] = int32_t(l19Bits(m->weaponTonnage));
+    out[n++] = m->br;
+    out[n++] = m->inventory->count;
+    for (const LogInventoryItem* item = m->inventory->head; item != nullptr; item = item->next) {
+      out[n++] = item->masterId;
+      out[n++] = item->count;
+      for (const LogInventoryStat* stat = item->stats; stat != nullptr; stat = stat->next) {
+        out[n++] = stat->id;
+        out[n++] = stat->hit;
+      }
+      out[n++] = -1;
+    }
+    out[n++] = -3;
   }
   return n;
 }

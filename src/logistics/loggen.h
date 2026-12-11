@@ -31,6 +31,8 @@ int32_t logUpdateDisplay();            // UpdateDisplay 0x0061e2e0 (0, 0, 0, 0, 
 void logActivatePalette(const uint8_t* rgb, int32_t first, int32_t count);  // aSystem::activatePalette 0x006151c0
 void logActivateGamePalette(int32_t a, int32_t b);                          // Palette::activate 0x006b2ac0 on gamePalette
 
+enum LogPortSlot { P10e8, P10ec, P1100, P1104, P1108, P110c, P1110, P1114, P1118, P111c, P1120, P1124, P1128, P112c, P1140, P114c, P1154 };
+
 // The fields of *globalLogPtr (Logistics, L13) the generic screens read. FIX (A): docs/fixes.md (LogisticsFields).
 struct LogisticsFields {
   Ticker* ticker = nullptr;          // +0x00
@@ -75,6 +77,8 @@ struct LogisticsFields {
   // Logistics::destroy's ports no other function here reads: +0x10e8, +0x10ec, +0x1100, +0x1104, +0x1108, +0x110c, +0x1110,
   // +0x1114, +0x1118, +0x111c, +0x1120, +0x1124, +0x1128, +0x112c, +0x1140, +0x114c, +0x1154
   lPort* unnamedPorts[17] = {};
+  uint8_t lookasideInternal[5][256] = {};  // +0x6e8 (MechRepairBlock::drawDamageDiagram's shape tables)
+  uint8_t lookasideArmor[5][256] = {};     // +0xbe8
   aObject* screen4bc = nullptr;          // +0x4bc
   aObject* screen4c4 = nullptr;          // +0x4c4
   aObject* screen4d0 = nullptr;          // +0x4d0

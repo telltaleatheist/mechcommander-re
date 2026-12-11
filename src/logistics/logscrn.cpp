@@ -5,6 +5,7 @@
 #include "gui/aport.h"
 #include "gui/asystem.h"
 #include "gui/scrlpane.h"
+#include "logistics/mrblock.h"
 #include "logistics/invblock.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
@@ -66,6 +67,7 @@ void LogInvScreen::createVehiclePane() {
       block->ShowGUIWindow(-1);
       block->setDepth(100);
       if (logInvScreenHooks.mechRepairDraw != nullptr) logInvScreenHooks.mechRepairDraw(block, row, nullptr);
+      else static_cast<MechRepairBlock*>(mech->repairBlock)->drawBackground(row, nullptr);
       ++row;
       y += 0x70;
     }

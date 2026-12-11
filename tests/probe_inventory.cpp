@@ -371,8 +371,8 @@ PROBE int32_t probe_lab_op(int32_t op, int32_t a, int32_t b, int32_t c) {
 // The drawing: ports, shape tables, the recolor.
 namespace {
 std::vector<lPort*> labPorts;
-std::vector<std::vector<uint8_t>> labTables(48);
-sprites::TableHold labHolds[48];
+std::vector<std::vector<uint8_t>> labTables(72);
+sprites::TableHold labHolds[72];
 }  // namespace
 
 PROBE int32_t probe_lab_port(int32_t w, int32_t h, const uint8_t* pixels) {
@@ -394,7 +394,7 @@ PROBE void probe_lab_shapes(int32_t kind, int32_t index, const uint8_t* data, in
   labHolds[slot].release();
   labTables[slot].assign(data, data + size);
   labHolds[slot].hold(labTables[slot].data(), labTables[slot].size());
-  (kind == 0 ? logFields.mechShapes : logFields.vehicleShapes)[index] = labTables[slot].data();
+  (kind == 0 ? logFields.mechShapes : kind == 1 ? logFields.vehicleShapes : logFields.shapes510)[index] = labTables[slot].data();
 }
 PROBE void probe_lab_skill_range(float lo, float hi) {
   MinPilotSkill = lo;

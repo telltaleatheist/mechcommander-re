@@ -743,7 +743,13 @@ LogMech* LogMechList::addMech(FitIniFile* file, int32_t required, int32_t sorted
     mech->briefingBox = nullptr;
   } else {
     // FIX (A): docs/fixes.md (LogMechHooks)
-    if (logMechHooks.newRepairBlock != nullptr) mech->repairBlock = logMechHooks.newRepairBlock(mech);
+    if (logMechHooks.newRepairBlock != nullptr) {
+      mech->repairBlock = logMechHooks.newRepairBlock(mech);
+    } else {
+      auto* repair = new MechRepairBlock;
+      mech->repairBlock = repair;
+      repair->init(mech);
+    }
     mech->block = logMechHooks.newInventoryBlock != nullptr ? logMechHooks.newInventoryBlock(mech) : newMechInventoryBlock(mech);
     auto* box = new BriefingBox;
     mech->briefingBox = box;
