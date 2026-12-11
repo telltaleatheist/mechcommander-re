@@ -106,7 +106,7 @@ does today, and the later story retires them; the table gives each story's calls
 | 25 | **L23** Buying mechs: MechPurchaseBlock, PurMechList, PurMechData | 13 | 12.9 | 17 |  | L24 (2), L24b (2) | L2, L3, L5, L8 |
 | 26 | **L24** Buying vehicles: VehiclePurchaseBlock, PurVehicleList and their items | 8 | 7.8 | 15 |  | L24b (2) | L2, L3, L5, L8 |
 | 27 | **L24b** Buying components and pilots: CompPurchaseBlock, PilotPurchaseBlock, PurPilotList and the purchase callbacks | 13 | 10.9 | 22 |  |  | L2, L3, L5, L8, L6, L7, L18, L16, L17, L23, L24 |
-| 28 | **L25** The purchase screen: PurchaseScreen | 3 | 3.8 | 5 |  | M1 (1), L10 (1) | L13, L18 |
+| 28 | **L25** The purchase screen: PurchaseScreen | 3 | 3.8 | 5 | `newPurchaseScreen`, `drawPurchaseBackground` | M1 (1), L10 (1) | L13, L18 |
 | 29 | **M1** The front end's solo menus: NewCampaign, NewMCXCampaign, ShowPreferences, ReplayCinema, game over, exit and their callbacks (logmain.cpp) | 5 | 5.3 | 27 |  | L10 (11), M2 (1) | L2, L3, L13, L14 |
 | 30 | **L10** Saving: logisticsSaveGame, saveCampaign, processCheatCode, the save and load screens' callbacks | 13 | 11.5 | 20 |  | M3b (1) | L2, L3, L4, L8, L7, L9, L12, L13, L14, L18, L19, L20, L23, L24, L24b, M1 |
 | 31 | **M2** Multiplayer in Logistics, part 1: prepareMultiplayerScenario, initializeMultiplayer, destroyMultiplayer, the slots and the purchasing set-up | 8 | 8.8 | 5 |  | M2b (1), M3b (1) | L8, L6, L7, L9, L17, L22, L23, L24, L24b |
@@ -894,3 +894,46 @@ unported), and the repair and purchase screens are blocks of the original's size
 
 While heap-checking, `LogMechList` and `LogVehicleList` turned out to take 12 bytes from the heap (every caller pushes 0xc),
 not 8; both now do (a correction of the port, not a fix).
+
+## L25: the purchase screen (MC1-257)
+
+Ported in `src/logistics/logpur.cpp` (`PurchaseScreen`, 0x4ec bytes, vtable 0x00782de0, made by `Logistics::init`; a `LogInvScreen`,
+whose four pictures at +0x4dc to +0x4e8 are `infoPort`):
+
+| Address | Function | What it does |
+|---|---|---|
+| 0x007064c0 | `PurchaseScreen::init` | the object, the background `lspbk00`, the chat window picture `lscdwm` copied to 0xc4,0x65, the inventory pane (0xb8 by 0x10d at 8,0x6b), the list pane (0x1aa by 0x1cc at 0xd3,0x11, background `lsrbk01`), the screen added to `screenWindow`, the four info pictures `lspbim00`, `lspbip00`, `lspbic00`, `lspbiv00` |
+| 0x007068b0 | `destroy` | leaves `screenWindow`, deletes the info pictures, the four type pictures and the two panes |
+| 0x00706a90 | `drawBackground` | loads `lspbk00` and copies it over the screen, as `VFX_pane_copy` (zero pixels too) |
+| 0x00706b50 | `handleEvent` | the hover tips and pictures, the clicks (the repair, briefing and main screens, the four inventory modes), the keys, the timer |
+| 0x007073d0 | `ShowGUIWindow` | shows or hides the two panes |
+| 0x006f0390 | the deleting destructor | `destroy` |
+
+`handleEvent` does nothing unless this is the current screen. Hovers (a key-less event that is not the timer) redraw the buttons
+and the empty info block, then put the tip of the rectangle under the pointer in the ticker; the main, briefing and repair
+buttons' lit pictures are stamped at 2,0x10, 2,0x22 and 2,0x46 (the main button's by the multiplayer flag). Clicks (type 1):
+the repair button (2,0x46) and the briefing button (2,0x22) go to their screens, the main button leaves for the main screen (in
+a multiplayer game `CheckExit` runs instead); the four rectangles at x 0xc2 switch the inventory to mechs, pilots, components
+or vehicles (each calls the inventory set-up with -1, -1 and then the purchase set-up). The timer (type 0x13) toggles the
+briefing button between its two pictures. Quirks kept:
+
+- The cheat key (Ctrl and Alt held, `=`: +1000 resource points) never works, as in the briefing: the original compares the key's
+  zero-extended byte with -0x45 (`0x00707308`).
+- This screen does not set the cursor on a hover; the briefing screen does.
+- The click rectangles have a right edge of 0xd1 while the hover ones end at 0xd0.
+- The four inventory rectangles are tested one after another (they do not overlap, so at most one acts); only the vehicles'
+  branch returns.
+
+`FIX (A)` (docs/fixes.md): a hover over the inventory strip (7,0x6a to 0xb3,0x178) with an inventory mode outside 0 to 3 hands
+the ticker a stack buffer the function never wrote; the port hands it an empty one. `purchaseScreenHooks` stands for the calls
+into `LogInvScreen` (tested in L18), so the screen's test can log them.
+
+Retired: `LogInitHooks::newPurchaseScreen` and `LogScreenHooks::drawPurchaseBackground` now default to the real functions (they
+stay as test seams); `BriefingScreenHooks::setUpBriefingScreen` is new (it stands for `Logistics::setUpBriefingScreen`
+0x006f3dc0, ported in L13, so the test can log it).
+
+Tests: `diff_logistics_purchase` (`tests/differential/test_logistics_purchase.py`) runs the original's own `PurchaseScreen::init`
+and functions beside the port's on the briefing screen's world, single-player and multiplayer, random hovers, clicks, keys,
+timers and inventory modes, comparing the calls into the inventory screen and the other screens, the sounds, the ticker, the
+flags, the two panes' place and size, the heap and every pixel; `gui_logistics_l25_guards` (ASan) runs the hover with an
+inventory mode of -1, 4 and 99.

@@ -32,6 +32,7 @@ void briefDrawScreenButtons() { Logistics().drawScreenButtons(); }
 void briefSetUpPurchaseScreen(int32_t slide) { Logistics().setUpPurchaseScreen(slide); }
 void briefSetUpRepairScreen(int32_t slide) { Logistics().setUpRepairScreen(slide); }
 void briefSetUpMainScreen(int32_t keepPrevious) { Logistics().setUpMainScreen(keepPrevious); }
+void briefSetUpBriefingScreen(int32_t slide) { Logistics().setUpBriefingScreen(slide); }
 void briefStartScenario(char* name) { events.mission->StartScenario(name); }
 int32_t briefIsChannelPlaying(int32_t channel) { return soundSystem->isChannelPlaying(channel); }
 

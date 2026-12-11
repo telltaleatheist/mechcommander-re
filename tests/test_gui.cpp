@@ -40,6 +40,7 @@
 #include "logistics/loggen.h"
 #include "logistics/logdlg.h"
 #include "logistics/logistics.h"
+#include "logistics/logpur.h"
 #include "logistics/logscenario.h"
 #include "logistics/invblock.h"
 #include "logistics/lport.h"
@@ -3641,6 +3642,66 @@ TEST(gui_logistics_l26_guards) {
   };
   EXPECT(MyGetUserName(name, &size) == 1 && std::strcmp(name, "System") == 0 && size == 7);
   logInitHooks = saved;
+}
+
+// MC1-257: PurchaseScreen's hover over the inventory strip with an inventory mode outside 0 to 3 (ASan): the original hands the ticker
+// an unread stack buffer (0x00706f75); the port hands it an empty one (FIX (A), docs/fixes.md PurchaseScreen::handleEvent).
+TEST(gui_logistics_l25_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l25_guards/";
+  std::filesystem::create_directories(dir + "logart");
+  setWriteFolder(dir);
+  writePicture(dir + "logart/lspbk00.tga", 0x280, 0x1e0, 3);
+  writePicture(dir + "logart/lscdwm.tga", 0xe6, 0x6b, 4);
+  writePicture(dir + "logart/lsrbk01.tga", 0x1aa, 0x1cc, 5);
+  for (const char* name : {"lspbim00", "lspbip00", "lspbic00", "lspbiv00"}) writePicture(dir + "logart/" + name + ".tga", 0x40, 0x20, 6);
+  char savedArt[sizeof artPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  artPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  const LogisticsFields savedFields = logFields;
+  const PurchaseScreenHooks savedPurchase = purchaseScreenHooks;
+  const BriefingScreenHooks savedBriefing = briefingScreenHooks;
+  UserHeap* const savedHeap = logisticsHeap;
+  aObject* const savedWindow = events.screenWindow;
+  const AssertHooks savedAssert = assertHooks;
+  assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
+  purchaseScreenHooks.blankInfo = [](LogInvScreen*, int32_t) {};
+  briefingScreenHooks.drawScreenButtons = []() {};
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x400000, "LogisticsHeap") == 0);
+  const bool hadApplication = application != nullptr;
+  if (!hadApplication) application = new aSystem;
+  logFields = LogisticsFields();
+  auto* window = new lObject;
+  events.screenWindow = window;
+  logFields.ticker = new Ticker;
+  auto* screen = new PurchaseScreen;
+  screen->init();
+  logFields.currentScreen = screen;
+  for (int32_t mode : {-1, 4, 99}) {
+    logFields.inventoryMode = mode;
+    aEvent hover;
+    hover.type = 7;
+    hover.x = 0x20;
+    hover.y = 0x80;
+    screen->handleEvent(&hover);
+    EXPECT(logFields.ticker->text[0] == 0);
+  }
+  delete screen;
+  logFields.currentScreen = nullptr;
+  delete logFields.ticker;
+
+  logFields = savedFields;
+  purchaseScreenHooks = savedPurchase;
+  briefingScreenHooks = savedBriefing;
+  events.screenWindow = savedWindow;
+  assertHooks = savedAssert;
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::filesystem::current_path(savedDir);
+  logisticsHeap = savedHeap;
+  if (!hadApplication) application = nullptr;
 }
 
 

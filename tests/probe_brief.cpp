@@ -17,6 +17,7 @@
 #include "logistics/loggen.h"
 #include "Lib/Inifile.h"
 #include "logistics/logistics.h"
+#include "logistics/logpur.h"
 #include "logistics/mrblock.h"
 #include "logistics/ticker.h"
 #include "mission/mission.h"
@@ -480,6 +481,84 @@ PROBE void probe_s12_free() {
   if (fsScreen != nullptr) {
     delete fsScreen;
     fsScreen = nullptr;
+  }
+}
+
+// L25 (docs/logistics.md): PurchaseScreen, on the L12 world.
+namespace {
+PurchaseScreen* purScreen = nullptr;
+aObject* purSaved = nullptr;
+}  // namespace
+PROBE void probe_pur_hooks() {
+  auto& h = purchaseScreenHooks;
+  h.blankInfo = [](LogInvScreen*, int32_t m) { fsPush({80, m}); };
+  h.setUpInventory = [](LogInvScreen*, int32_t m) { fsPush({81 + m, -1, -1}); };
+  h.setUpPurchase = [](LogInvScreen*, int32_t m) { fsPush({85 + m}); };
+  briefingScreenHooks.setUpBriefingScreen = [](int32_t a) { fsPush({72, a}); };
+}
+PROBE void probe_pur_hover(int32_t k, const char* pixels) {
+  auto* port = new lPort;
+  port->init(40, 12, -1);
+  std::memcpy(port->bitmap()->buffer, pixels, 40 * 12);
+  (k == 0 ? logFields.briefingPicture : logFields.unnamedPorts[16]) = port;
+}
+PROBE void probe_pur_make() {
+  purScreen = new PurchaseScreen;
+  purScreen->init();
+  purSaved = logFields.currentScreen;
+  logFields.currentScreen = purScreen;
+  purchaseScreenState = PurchaseScreenState();
+  fsLog.clear();
+}
+PROBE void probe_pur_call(int32_t which, int32_t arg) {
+  switch (which) {
+    case 0: purScreen->drawBackground(); break;
+    case 1: purScreen->ShowGUIWindow(arg); break;
+    default: break;
+  }
+}
+PROBE void probe_pur_event(int32_t type, int32_t x, int32_t y, int32_t key, int32_t wParam, int32_t scan) {
+  aEvent e;
+  e.type = type, e.x = x, e.y = y, e.key = uint8_t(key), e.wParam = uint32_t(wParam), e.scanCode = int16_t(scan);
+  purScreen->handleEvent(&e);
+}
+PROBE void probe_pur_misc(int32_t what, int32_t value) {
+  switch (what) {
+    case 0: logFields.inventoryMode = value; break;
+    case 1: purchaseScreenState.mouseDown = value; break;
+    case 2: purchaseScreenState.blink = value; break;
+    case 3: ResourcePoints = value; break;
+    default: break;
+  }
+}
+PROBE int32_t probe_pur_dump(int32_t* out) {
+  const PurchaseScreen* s = purScreen;
+  int32_t n = 0;
+  for (int32_t v : {s->showing, s->field4bc, s->timerOn, s->numChildren, purchaseScreenState.mouseDown, purchaseScreenState.blink,
+                    ResourcePoints, logFields.inventoryMode, int32_t(s->mechPort != nullptr), int32_t(s->pilotPort != nullptr),
+                    int32_t(s->componentPort != nullptr), int32_t(s->vehiclePort != nullptr)})
+    out[n++] = v;
+  for (lPort* port : s->infoPort) out[n++] = int32_t(port != nullptr);
+  for (ScrollPane* pane : {s->inventoryPane, s->pane}) {
+    out[n++] = int32_t(pane != nullptr);
+    if (pane == nullptr) continue;
+    for (int32_t v : {pane->widthValue, pane->heightValue, pane->xValue, pane->yValue, pane->showing, int32_t(pane->parent == s)})
+      out[n++] = v;
+  }
+  return n;
+}
+PROBE int32_t probe_pur_pixels(uint8_t* out) {
+  aPort* port = purScreen->lport();
+  if (port == nullptr || port->bitmap() == nullptr || port->bitmap()->buffer == nullptr) return -1;
+  const int32_t n = port->width() * port->height();
+  std::memcpy(out, port->bitmap()->buffer, size_t(n));
+  return n;
+}
+PROBE void probe_pur_free() {
+  logFields.currentScreen = purSaved;
+  if (purScreen != nullptr) {
+    delete purScreen;
+    purScreen = nullptr;
   }
 }
 

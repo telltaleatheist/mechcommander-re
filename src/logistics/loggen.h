@@ -602,10 +602,11 @@ int32_t MyGetUserName(char* name, uint32_t* size);
 extern int32_t multiPlayerColors[6];    // 0x00808618
 extern int32_t numReadyRoomTimerTicks;  // 0x00808644
 
+aObject* newPurchaseScreen();  // logpur.cpp
 // What Logistics::init (0x006edcc0) builds with code of other stories. FIX (A): docs/fixes.md (Logistics::init).
 struct LogInitHooks {
   aObject* (*newRepairScreen)() = nullptr;    // lObject::operator new 0x4d4, RepairScreen::init 0x00707410 (its vtable, L25)
-  aObject* (*newPurchaseScreen)() = nullptr;  // lObject::operator new 0x4ec, PurchaseScreen::init 0x007064c0 (L22)
+  aObject* (*newPurchaseScreen)() = ::newPurchaseScreen;  // lObject::operator new 0x4ec, PurchaseScreen::init 0x007064c0
   aObject* (*newSessionScreen)() = nullptr;   // lObject::operator new 0x554 and its inline constructor (M3b)
   void (*lanScreen)(aObject*, aEvent*) = nullptr;           // LanScreenHandleEvent 0x00705d30
   void (*playerList)(aObject*, aEvent*) = nullptr;          // PlayerListHandleEvent 0x00705ae0

@@ -562,7 +562,7 @@ class LogInvScreen : public lObject {
   lPort* pilotPort = nullptr;      // +0x4d0 of the purchase screen
   lPort* componentPort = nullptr;  // +0x4d4 of the purchase screen
   lPort* vehiclePort = nullptr;    // +0x4d8 of the purchase screen
-  int32_t field4dc[4] = {};  // +0x4dc
+  lPort* infoPort[4] = {};   // +0x4dc to +0x4e8 (the purchase screen's info pictures: lspbim00, lspbip00, lspbic00, lspbiv00)
 
   // MCX.EXE 2.99.7.2601 @ 0x00708e40 ?createVehiclePane@LogInvScreen@@QAEXXZ
   void createVehiclePane();
@@ -620,6 +620,7 @@ uint32_t logCounter();                         // QueryPerformanceCounter 0x0077
 uint32_t logFrequency();                       // QueryPerformanceFrequency 0x0077a0a0 (import), its low part
 void logSetUpInventory(LogInvScreen* screen, int32_t mode);  // 0x00709b20, 0x00709f60, 0x0070a230, 0x0070a500 by mode
 void logSetUpPurchase(LogInvScreen* screen, int32_t mode);   // 0x00709de0, 0x0070a8f0, 0x0070aaa0, 0x0070a7c0 by mode
+void logDrawPurchaseBackground(LogInvScreen* screen);  // PurchaseScreen::drawBackground 0x00706a90
 struct LogScreenHooks {
   void (*activateTgaPalette)(const char* name) = logActivateTgaPalette;  // stands for aSystem::activatePaletteFromTGA 0x00615240
   uint32_t (*counter)() = logCounter;      // stands for QueryPerformanceCounter 0x0077a0ac (import)
@@ -627,7 +628,7 @@ struct LogScreenHooks {
   void (*destroyMultiplayer)() = nullptr;  // stands for Logistics::destroyMultiplayer 0x006f0b60 (M2)
   void (*deleteHeap)(UserHeap* heap) = nullptr;  // test seam: null runs UserHeap::~UserHeap 0x00647ed0 and operator delete
   void (*activateSession)(aObject* screen, int32_t arg) = nullptr;  // stands for SessionScreen::activate 0x0070e120 (M3)
-  void (*drawPurchaseBackground)(LogInvScreen* screen) = nullptr;   // stands for PurchaseScreen::drawBackground 0x00706a90 (L25)
+  void (*drawPurchaseBackground)(LogInvScreen* screen) = logDrawPurchaseBackground;  // stands for PurchaseScreen::drawBackground 0x00706a90
   void (*drawRepairBackground)(LogInvScreen* screen) = nullptr;     // stands for RepairScreen::drawBackground 0x007082d0 (L22)
   // LogInvScreen::setUpMechInv 0x00709b20, setUpPilotInv 0x00709f60, setUpCompInv 0x0070a230 and setUpVhclInv 0x0070a500
   // by mode 0 to 3, each called with (1, 1); the tests replace it
