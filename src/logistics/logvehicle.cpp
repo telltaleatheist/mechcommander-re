@@ -322,7 +322,7 @@ LogVehicle* LogVehicleList::addVehicle(FitIniFile* file, int32_t required, int32
     vehicle->repairBlock = nullptr;
     vehicle->briefingBox = nullptr;
   } else {
-    vehicle->block = logVehicleHooks.newInventoryBlock != nullptr ? logVehicleHooks.newInventoryBlock(vehicle) : nullptr;
+    vehicle->block = logVehicleHooks.newInventoryBlock != nullptr ? logVehicleHooks.newInventoryBlock(vehicle) : newVehicleInventoryBlock(vehicle);
     Assert(vehicle->block != nullptr, 0, " Not enough memory for vehicleInvBlock block ", nullptr);
     vehicle->repairBlock = logVehicleHooks.newRepairBlock != nullptr ? logVehicleHooks.newRepairBlock(vehicle) : nullptr;
     Assert(vehicle->repairBlock != nullptr, 0, " Not enough memory for repair block ", nullptr);
@@ -392,7 +392,10 @@ int32_t LogVehicleList::deleteVehicle(LogVehicle* vehicle, LogVehicle* previous)
   void** blocks[2] = {&vehicle->repairBlock, reinterpret_cast<void**>(&vehicle->block)};
   for (void** block : blocks) {
     if (*block != nullptr) {
-      if (logVehicleHooks.destroyBlock != nullptr) logVehicleHooks.destroyBlock(*block);
+      if (logVehicleHooks.destroyBlock != nullptr)
+        logVehicleHooks.destroyBlock(*block);
+      else if (block == blocks[1])
+        delete static_cast<InventoryBlock*>(*block);
       *block = nullptr;
     }
   }

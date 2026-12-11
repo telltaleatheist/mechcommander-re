@@ -1851,3 +1851,14 @@ When a mission ends the game writes the next mission's starting force from what 
 - A pilot lost in the last mission is taken off the roster and then marked as such in the purchase list by the freed record's
   description index; it works in the original only because freed memory is left as it was.
 - With no player on the home team of a multiplayer game the resource points are the whole number, not a share.
+
+## The mech lab's vehicle and component blocks (MC1-249)
+
+- Five components cannot be put on a 'Mech in the lab: the ones with ids 15, 37, 38, 42 and 43 (a sixth, 242, is in the table
+  but never checked). The three chassis with name index 5, 0xe and 0x10 are not held to it. A part like that is shown dimmed
+  and cannot be picked up.
+- The lab holds at most 16 'Mechs and vehicles together: the 17th vehicle dropped on the pane brings up the full-lab message
+  and goes back. A right-click drop is tested against 'less than 16' and a left-click drop against 'more than 15': the same limit.
+- Putting a part on a 'Mech is checked against the 'Mech's free tonnage with 'at most': a part exactly as heavy as the free
+  tonnage still fits. A two-part weapon (forms 8 and 9) weighs both parts, and both are added.
+- A vehicle dropped on the lab takes the second number of every deployed slot up by one; a 'Mech takes the first.

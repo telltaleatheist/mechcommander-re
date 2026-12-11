@@ -47,6 +47,7 @@ void makeBlocks(LogInventoryItem* item) {
   auto* inventory = new CompInventoryBlock;
   item->inventory = inventory;
   if (inventoryHooks.initInventoryBlock) inventoryHooks.initInventoryBlock(inventory, item);
+  else inventory->init(item);
 }
 
 int32_t nameCompare(const MasterComponent& a, const MasterComponent& b) {
@@ -188,7 +189,7 @@ int32_t InventoryList::addItem(uint8_t masterId, LogInventoryStat* stat, int32_t
     if (withBlocks != -1) {
       makeBlocks(item);
       item->description = nullptr;
-      item->inventory->index = item->field08;
+      item->inventory->listIndex = item->field08;
       return id;
     }
     item->purchase = nullptr;
@@ -242,7 +243,7 @@ int32_t InventoryList::addItem(uint8_t masterId, LogInventoryStat* stat, int32_t
     item->inventory = nullptr;
   } else {
     makeBlocks(item);
-    item->inventory->index = item->field08;
+    item->inventory->listIndex = item->field08;
   }
   item->description = nullptr;
   loadDescription(0, item);
@@ -1009,12 +1010,12 @@ int32_t Logistics::reIndexInventory() {
   for (int32_t index = 0; index < items; ++index) {
     LogInventoryItem* item = first;
     // FIX (A): docs/fixes.md (InventoryList): an item with no inventory block is passed over, not read.
-    while (item != nullptr && (item->inventory == nullptr || item->inventory->index != index)) item = item->next;
+    while (item != nullptr && (item->inventory == nullptr || item->inventory->listIndex != index)) item = item->next;
     Assert(item != nullptr, 0, "Could not reindex player inventory. Probably an old savegame", nullptr);
     if (item->count == 0) {
-      item->inventory->position = -1;
+      item->inventory->index = -1;
     } else {
-      item->inventory->position = assigned++;
+      item->inventory->index = assigned++;
     }
   }
   return assigned;

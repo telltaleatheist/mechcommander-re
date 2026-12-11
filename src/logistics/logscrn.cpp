@@ -229,6 +229,7 @@ void LogInvScreen::createVhclInvBlock() {
     if (block == nullptr) continue;  // FIX (A): docs/fixes.md (LogInvScreen)
     block->index = index;
     if (logInvScreenHooks.vehicleInventoryDraw != nullptr) logInvScreenHooks.vehicleInventoryDraw(block);
+    else reinterpret_cast<VehicleInventoryBlock*>(block)->drawBackground();
     ++index;
   }
 }
@@ -277,6 +278,7 @@ void LogInvScreen::createCompInvBlock() {
   for (LogInventoryItem* item = logFields.inventory->head; item != nullptr; item = item->next) {
     if (item->inventory == nullptr) continue;  // FIX (A): docs/fixes.md (LogInvScreen)
     if (logInvScreenHooks.componentInventoryDraw != nullptr) logInvScreenHooks.componentInventoryDraw(item->inventory);
+    else item->inventory->drawBackground();
   }
 }
 
@@ -376,12 +378,13 @@ void LogInvScreen::setUpCompInv(int32_t scroll, int32_t background) {
   for (LogInventoryItem* item = logFields.inventory->head; item != nullptr; item = item->next) {
     CompInventoryBlock* block = item->inventory;
     if (block == nullptr) continue;  // FIX (A): docs/fixes.md (LogInvScreen)
-    if (block->position > -1) {
+    if (block->index > -1) {
       inventoryPane->addChild(block);
       block->ShowGUIWindow(-1);
       block->bringToFront(0);
-      block->moveTo(0, block->position * 0x2b, 0);
+      block->moveTo(0, block->index * 0x2b, 0);
       if (logInvScreenHooks.componentInventoryDraw != nullptr) logInvScreenHooks.componentInventoryDraw(block);
+      else block->drawBackground();
     }
   }
   logFields.purchaseScreen->inventoryPane->setDisplayPort(logFields.inventoryPort[2], 0, scroll);

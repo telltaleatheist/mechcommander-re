@@ -15,6 +15,7 @@
 #include "logistics/logdlg.h"
 #include "logistics/ticker.h"
 #include "Object/cmponent.h"
+#include "Object/objtype.h"
 #include "mission/mission.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
@@ -158,8 +159,8 @@ PROBE void probe_ivs_setblock(int32_t id, int32_t what, int32_t value) {
     case 0: static_cast<LogPaneBlock*>(b)->row = value; break;
     case 1: static_cast<LogPaneBlock*>(b)->index = value; break;
     case 2: static_cast<LogPaneBlock*>(b)->state = value; break;
-    case 3: static_cast<CompInventoryBlock*>(b)->position = value; break;
-    case 4: static_cast<CompInventoryBlock*>(b)->index = value; break;
+    case 3: static_cast<CompInventoryBlock*>(b)->index = value; break;
+    case 4: static_cast<CompInventoryBlock*>(b)->listIndex = value; break;
     case 5: static_cast<CompPurchaseBlock*>(b)->row = value; break;
     case 6: static_cast<CompPurchaseBlock*>(b)->index = value; break;
     case 7: {
@@ -351,13 +352,18 @@ PROBE int32_t probe_ivs_dump(int32_t* out, int32_t stale) {
 PROBE int32_t probe_ivs_blockfields(int32_t id, int32_t kind, int32_t* out) {
   aObject* b = ivBlocks[size_t(id)];
   if (kind == 1) {
-    out[0] = static_cast<CompInventoryBlock*>(b)->position;
-    out[1] = static_cast<CompInventoryBlock*>(b)->index;
+    out[0] = static_cast<CompInventoryBlock*>(b)->index;
+    out[1] = static_cast<CompInventoryBlock*>(b)->listIndex;
     return 2;
   }
   if (kind == 2) {
     out[0] = static_cast<CompPurchaseBlock*>(b)->row;
     out[1] = static_cast<CompPurchaseBlock*>(b)->index;
+    return 2;
+  }
+  if (kind == 5) {
+    out[0] = reinterpret_cast<VehicleInventoryBlock*>(b)->enabled;
+    out[1] = reinterpret_cast<VehicleInventoryBlock*>(b)->index;
     return 2;
   }
   if (kind == 3) {
@@ -457,6 +463,7 @@ PROBE void probe_ivb_setup(const char* artDir) {
   h.drawBR = [](void* block, lPort* port) { ivbLog({42, blockId(static_cast<aObject*>(block)), int32_t(port != nullptr)}); };
   h.setPilotStatus = [](PurPilotList*, int32_t a, int32_t b) { ivbLog({43, a, b}); };
   h.dialog = [](int32_t what, int32_t a, int32_t b, int32_t c, const char* s1, const char* s2, lPort* port) {
+    if (what == 7) return;
     if (what == 8) {
       ivbLog({38, 1});
       ivbLog({38, 2});
@@ -634,4 +641,246 @@ PROBE void probe_ivb_addchild(int32_t block) { ivPanes[1]->addChild(ivBlocks[siz
 PROBE void probe_ivb_dead(int32_t id) {
   if (ivDead.size() <= size_t(id)) ivDead.resize(size_t(id) + 1);
   ivDead[size_t(id)] = true;
+}
+
+// ---- MC1-249: VehicleInventoryBlock, CompInventoryBlock and their callbacks (logistics/invblock.cpp) ----
+namespace {
+std::vector<LogVehicle*> l17Vehicles;
+std::vector<LogInventoryItem*> l17Items;
+std::vector<MasterComponent> l17Masters;
+int32_t l17VehicleId(const LogVehicle* v) {
+  for (size_t i = 0; i < l17Vehicles.size(); ++i)
+    if (l17Vehicles[i] == v) return int32_t(i);
+  return v == nullptr ? -1 : 99;
+}
+int32_t l17Bits(float f) {
+  int32_t v;
+  std::memcpy(&v, &f, sizeof v);
+  return v;
+}
+}  // namespace
+
+PROBE void probe_l17_setup() {
+  logInvScreenHooks.vehicleInventoryDraw = nullptr;
+  logInvScreenHooks.componentInventoryDraw = nullptr;
+  logVehicleHooks.newInventoryBlock = nullptr;
+  logVehicleHooks.destroyBlock = [](void* block) { delete static_cast<aObject*>(block); };
+  inventoryHooks.initInventoryBlock = nullptr;
+  auto& h = invBlockHooks;
+  h.addVehicleToList = [](LogInvScreen*, LogVehicle* v) { ivbLog({47, l17VehicleId(v)}); };
+  h.selectVehicle = [](LogInvScreen*, LogVehicle* v) { ivbLog({48, l17VehicleId(v)}); };
+  h.undeployMech = [](void* block) { ivbLog({49, blockId(static_cast<aObject*>(block))}); };
+  h.setInventory = [](void* block, ScrollPane* pane) { ivbLog({50, blockId(static_cast<aObject*>(block)), int32_t(pane != nullptr)}); };
+}
+
+PROBE void probe_l17_panes(int32_t ix, int32_t iy, int32_t px, int32_t py) {
+  for (int32_t k = 0; k < 4; ++k) {
+    ivPanes[size_t(k)]->xValue = k % 2 == 0 ? ix : px;
+    ivPanes[size_t(k)]->yValue = k % 2 == 0 ? iy : py;
+  }
+}
+
+PROBE void probe_l17_cur(int32_t mech, float tonnage) { ivbMechs[size_t(mech)]->curTonnage = tonnage; }
+
+PROBE void probe_l17_counts(int32_t mechs, int32_t vehicles) {
+  ivMechs[1].count = mechs;
+  ivVehicles[1].count = vehicles;
+}
+
+PROBE void probe_l17_world() {
+  l17Vehicles.clear();
+  l17Items.clear();
+  ivInventory = InventoryList();
+}
+
+// n entries of 0x84 bytes.
+PROBE void probe_l17_masters(int32_t n, const uint8_t* bytes) {
+  l17Masters.assign(size_t(n), MasterComponent());
+  std::memcpy(static_cast<void*>(l17Masters.data()), bytes, size_t(n) * sizeof(MasterComponent));
+  MasterComponentList = l17Masters.data();
+  NumMasterComponents = n;
+}
+PROBE void probe_l17_tables(int32_t idCount, const uint32_t* idTable, const int32_t* values, const char* desc) {
+  static std::vector<uint32_t> ids;
+  ids.assign(idTable, idTable + idCount);
+  logFields.idCount = idCount;
+  logFields.idTable = ids.data();
+  for (int32_t i = 0; i < 0x100; ++i) logFields.itemValue[i] = values[i];
+  std::strcpy(objectPath, "");
+  std::strcpy(objectDesc, desc);
+}
+PROBE void probe_l17_mechfields(int32_t mech, float weight, float weaponTonnage, int32_t deployed, int32_t chassisBR, int32_t nameIndex) {
+  LogMech* m = ivbMechs[size_t(mech)];
+  m->nameIndex = nameIndex;
+  m->weight = weight;
+  m->weaponTonnage = weaponTonnage;
+  m->deployed = deployed;
+  m->chassisBR = chassisBR;
+}
+
+// A vehicle: s = tonnage * 10, name, name index, speed * 10 (armorTonnage), cost, assigned, required, max speed, repair block (-1 none),
+// list (0 A, 1 B).
+PROBE int32_t probe_l17_vehicle(const int32_t* s) {
+  auto* v = static_cast<LogVehicle*>(heapObjectNew(logisticsHeap, sizeof(LogVehicle), 0xd0));
+  std::memset(static_cast<void*>(v), 0, sizeof(LogVehicle));
+  v->curTonnage = float(s[0]) / 10.0f;
+  v->name = ivbCopy(kIvbText[s[1]]);
+  v->nameIndex = s[2];
+  v->armorTonnage = float(s[3]) / 10.0f;
+  v->cost = s[4];
+  v->assigned = s[5];
+  v->required = s[6];
+  v->maxMoveSpeed = uint8_t(s[7]);
+  v->repairBlock = s[8] < 0 ? nullptr : ivBlocks[size_t(s[8])];
+  for (int32_t i = 0; i < 5; ++i) {
+    v->internalStructure[i] = uint8_t(s[10 + i]);
+    v->maxArmor[i] = uint8_t(s[15 + i]);
+    v->curArmor[i] = uint8_t(s[20 + i]);
+  }
+  l17Vehicles.push_back(v);
+  v->block = newVehicleInventoryBlock(v);
+  ivBlocks.push_back(v->block);
+  LogVehicleList& l = ivVehicles[s[9]];
+  if (l.head == nullptr) {
+    l.head = v;
+  } else {
+    LogVehicle* t = l.head;
+    while (t->next != nullptr) t = t->next;
+    t->next = v;
+  }
+  ++l.count;
+  return int32_t(ivBlocks.size() - 1);
+}
+
+// An item of the player's inventory: s = master id, count, icon, position, list index.
+PROBE int32_t probe_l17_item(const int32_t* s) {
+  auto* item = static_cast<LogInventoryItem*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryItem), 0x48));
+  std::memset(static_cast<void*>(item), 0, sizeof(LogInventoryItem));
+  item->masterId = uint8_t(s[0]);
+  item->count = s[1];
+  item->field30 = s[2];
+  item->field04 = MasterComponentList[s[0]].masterID;
+  item->field08 = s[4];
+  auto* block = new CompInventoryBlock;
+  item->inventory = block;
+  block->init(item);
+  block->index = s[3];
+  block->listIndex = s[4];
+  l17Items.push_back(item);
+  ivBlocks.push_back(block);
+  if (ivInventory.head == nullptr) {
+    ivInventory.head = item;
+  } else {
+    LogInventoryItem* t = ivInventory.head;
+    while (t->next != nullptr) t = t->next;
+    t->next = item;
+  }
+  ++ivInventory.count;
+  return int32_t(ivBlocks.size() - 1);
+}
+
+// kind 2 vehicle block, 3 comp block.
+PROBE void probe_l17_event(int32_t id, int32_t kind, int32_t type, int32_t x, int32_t y, int32_t key) {
+  aEvent e;
+  e.type = type;
+  e.x = x;
+  e.y = y;
+  e.key = uint8_t(key);
+  if (kind == 2)
+    static_cast<VehicleInventoryBlock*>(ivBlocks[size_t(id)])->handleEvent(&e);
+  else
+    static_cast<CompInventoryBlock*>(ivBlocks[size_t(id)])->handleEvent(&e);
+}
+
+PROBE void probe_l17_sell(int32_t which, int32_t sold, int32_t index, int32_t price, int32_t count) {
+  static_cast<PurchaseDlg*>(logFields.lobbyScreen)->price = price;
+  if (which == 0) {
+    invBlockDrag.globalVehicle = l17Vehicles[size_t(index)];
+    VehicleSellCallback(sold, 0);
+  } else {
+    invBlockDrag.globalComp = l17Items[size_t(index)];
+    CompSellCallback(sold, count);
+  }
+}
+
+PROBE void probe_l17_fill(int32_t vehicleCount) { (void)vehicleCount; }
+
+// The globals and the lists' fields.
+PROBE int32_t probe_l17_dump(int32_t* out) {
+  const InvBlockDrag& d = invBlockDrag;
+  int32_t n = 0;
+  for (int32_t v : {d.vehicleDragging, d.vehicleX, d.vehicleY, d.vehicleSelling, d.compDragging, d.compSelling, d.compX, d.compY})
+    out[n++] = v;
+  out[n++] = l17VehicleId(d.globalVehicle);
+  for (int32_t i = 0; i < 12; ++i) {
+    out[n++] = logFields.deployedMech[i][0];
+    out[n++] = logFields.deployedMech[i][1];
+  }
+  auto aliveVehicle = [](const LogVehicle* v) {
+    for (const LogVehicleList& l : ivVehicles)
+      for (const LogVehicle* x = l.head; x != nullptr; x = x->next)
+        if (x == v) return true;
+    return false;
+  };
+  for (LogVehicle* v : l17Vehicles) {
+    if (!aliveVehicle(v)) {
+      out[n++] = -2;
+      continue;
+    }
+    out[n++] = v->assigned;
+    out[n++] = v->deployed;
+  }
+  for (LogVehicleList& l : ivVehicles) out[n++] = l.count;
+  for (LogMech* m : ivbMechs) {
+    bool alive = false;
+    for (const LogMechList& l : ivMechs)
+      for (const LogMech* x = l.head; x != nullptr; x = x->next)
+        if (x == m) alive = true;
+    if (!alive) {
+      out[n++] = -2;
+      continue;
+    }
+    out[n++] = l17Bits(m->weight);
+    out[n++] = l17Bits(m->weaponTonnage);
+    out[n++] = m->br;
+    out[n++] = m->deployed;
+    out[n++] = m->inventory->count;
+    for (LogInventoryItem* item = m->inventory->head; item != nullptr; item = item->next) {
+      out[n++] = item->masterId;
+      out[n++] = item->count;
+      for (LogInventoryStat* s = item->stats; s != nullptr; s = s->next) {
+        out[n++] = s->id;
+        out[n++] = s->hit;
+        out[n++] = s->field10;
+        out[n++] = s->field0c;
+        out[n++] = s->field0e;
+      }
+      out[n++] = -1;
+    }
+  }
+  out[n++] = ivInventory.count;
+  for (LogInventoryItem* item = ivInventory.head; item != nullptr; item = item->next) {
+    out[n++] = item->count;
+    CompInventoryBlock* b = item->inventory;
+    out[n++] = b->index;
+    out[n++] = b->listIndex;
+    out[n++] = b->disabled;
+    out[n++] = l17Bits(b->tonnage);
+    for (int32_t i = 0; i < 0x30; ++i) out[n++] = uint8_t(b->label[i]);
+  }
+  for (LogVehicle* v : l17Vehicles) {
+    if (!aliveVehicle(v)) continue;
+    auto* b = static_cast<VehicleInventoryBlock*>(v->block);
+    for (const char* s : {b->weightText, b->speedText}) {
+      if (s == nullptr) {
+        out[n++] = -1;
+        continue;
+      }
+      for (int32_t i = 0; i < 16; ++i) {
+        out[n++] = uint8_t(s[i]);
+        if (s[i] == 0) break;
+      }
+    }
+  }
+  return n;
 }

@@ -3700,3 +3700,85 @@ TEST(gui_logistics_l15_guards) {
   assertHooks = savedAssert;
   if (!hadApplication) application = nullptr;
 }
+
+// MC1-249: the vehicle and component inventory blocks made, drawn and dropped with nothing around them.
+TEST(gui_logistics_l17_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l17_guards/";
+  writeBar(dir, 17);
+  for (const char* name : {"redinv", "blueinv", "greeninv"}) writePicture(dir + "/logart/" + name + ".tga", 0xab, 0x2b, 0x31);
+  writePicture(dir + "/logart/lscicc00.tga", 0x1c, 0x1c, 0x32);
+  setWriteFolder(dir);
+  const LogisticsFields savedFields = logFields;
+  const AssertHooks savedAssert = assertHooks;
+  const InvBlockDrag savedDrag = invBlockDrag;
+  assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
+  char savedArt[sizeof artPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  artPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x400000, "LogisticsHeap") == 0);
+  const bool hadApplication = application != nullptr;
+  if (!hadApplication) application = new aSystem;
+  logFields = LogisticsFields();
+  invBlockDrag = InvBlockDrag();
+  MasterComponent* const savedMasters = MasterComponentList;
+  const int32_t savedCount = NumMasterComponents;
+  static MasterComponent masters[4];
+  std::memset(static_cast<void*>(masters), 0, sizeof masters);
+  const int32_t forms[4] = {7, 8, 0x11, 2};
+  for (int32_t i = 0; i < 4; ++i) {
+    masters[i].form = forms[i];
+    masters[i].tonnage = 1.5f;
+    masters[i].name[0] = char('A' + i);
+  }
+  MasterComponentList = masters;
+  NumMasterComponents = 4;
+
+  // No purchase screen yet: a vehicle's block is made, destroyed and dropped.
+  LogVehicle vehicle{};
+  vehicle.curTonnage = 45.0f;
+  vehicle.armorTonnage = 9.0f;
+  vehicle.nameIndex = 2;
+  InventoryBlock* vehicleBlock = newVehicleInventoryBlock(&vehicle);
+  EXPECT(vehicleBlock != nullptr);
+  vehicleBlock->draw();
+  delete vehicleBlock;
+  vehicle.armorTonnage = 1.0f;
+  vehicle.curTonnage = 90.0f;
+  delete newVehicleInventoryBlock(&vehicle);
+
+  // A component's blocks: each form, with no purchase screen and then with one that has no port.
+  LogInventoryItem item{};
+  item.field30 = 0;
+  for (uint8_t id = 0; id < 4; ++id) {
+    item.masterId = id;
+    item.count = 2;
+    auto* block = new CompInventoryBlock;
+    block->init(&item);
+    delete block;
+  }
+  auto* purchase = new LogInvScreen;
+  purchase->lObject::init(0, 0, 0x280, 0x1e0, nullptr, nullptr);
+  logFields.purchaseScreen = purchase;
+  logFields.currentScreen = purchase;
+  delete newVehicleInventoryBlock(&vehicle);
+  item.masterId = 0;
+  auto* block = new CompInventoryBlock;
+  block->init(&item);
+  block->index = -1;
+  block->drawBackground();
+  delete block;
+
+  MasterComponentList = savedMasters;
+  NumMasterComponents = savedCount;
+  std::filesystem::current_path(savedDir);
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  logFields = savedFields;
+  invBlockDrag = savedDrag;
+  assertHooks = savedAssert;
+  logisticsHeap = nullptr;
+  if (!hadApplication) application = nullptr;
+}

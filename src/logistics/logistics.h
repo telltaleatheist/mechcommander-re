@@ -60,20 +60,11 @@ class CompPurchaseBlock : public lObject {
   int32_t index = 0;  // +0x4c0
   const uint8_t* masterId = nullptr;  // +0x590 (a pointer to the item's master id byte)
 };
-class CompInventoryBlock : public lObject {
- public:
-  // MCX.EXE 2.99.7.2601 @ 0x006e7ce0 (InventoryList::addItem): lObject::operator new(0x508)
-  static void* operator new(size_t size) noexcept { return newBlock(size, 0x508); }
-  static void operator delete(void* p) { lObject::operator delete(p); }
-  ~CompInventoryBlock() override = default;
-  int32_t position = 0;  // +0x4c0 (Logistics::reIndexInventory)
-  int32_t index = 0;     // +0x504
-};
 
-// CompPurchaseBlock::init and CompInventoryBlock::init (L24b, L17), called by InventoryList::addItem. FIX (A): docs/fixes.md (CompBlocks).
+// CompPurchaseBlock::init (L24b) and CompInventoryBlock::init (L17), called by InventoryList::addItem. FIX (A): docs/fixes.md (CompBlocks).
 struct InventoryHooks {
   void (*initPurchaseBlock)(CompPurchaseBlock* block, LogInventoryItem* item) = nullptr;  // CompPurchaseBlock::init 0x00724bd0
-  void (*initInventoryBlock)(CompInventoryBlock* block, LogInventoryItem* item) = nullptr;  // CompInventoryBlock::init 0x006d8920
+  void (*initInventoryBlock)(CompInventoryBlock* block, LogInventoryItem* item) = nullptr;  // test seam: unset runs CompInventoryBlock::init 0x006d8920
 };
 extern InventoryHooks inventoryHooks;
 

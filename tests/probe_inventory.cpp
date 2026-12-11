@@ -46,7 +46,7 @@ void dumpList(InventoryList* list, std::vector<int32_t>& out) {
     put(out, item->description != nullptr);
     if (item->description != nullptr) putText(out, item->description, 0x400);
     put(out, item->purchase != nullptr ? item->purchase->index : -7);
-    put(out, item->inventory != nullptr ? item->inventory->index : -7);
+    put(out, item->inventory != nullptr ? item->inventory->listIndex : -7);
     int32_t stats = 0;
     for (LogInventoryStat* s = item->stats; s != nullptr; s = s->next) ++stats;
     put(out, stats);
@@ -64,7 +64,7 @@ void dumpList(InventoryList* list, std::vector<int32_t>& out) {
 }
 int32_t item_position(InventoryList* list, int32_t index) {
   LogInventoryItem* item = list->getItemInfo(index);
-  return item != nullptr && item->inventory != nullptr ? item->inventory->position : -7;
+  return item != nullptr && item->inventory != nullptr ? item->inventory->index : -7;
 }
 }  // namespace
 
@@ -90,7 +90,7 @@ PROBE void probe_inv_setup(int32_t n, const int32_t* masters, const float* range
   std::strcpy(objectPath, path);
   std::strcpy(objectDesc, desc);
   inventoryHooks.initPurchaseBlock = nullptr;
-  inventoryHooks.initInventoryBlock = nullptr;
+  inventoryHooks.initInventoryBlock = [](CompInventoryBlock*, LogInventoryItem*) {};
 }
 
 PROBE int32_t probe_inv_new() {

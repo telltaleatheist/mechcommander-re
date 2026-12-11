@@ -638,6 +638,49 @@ its block and arguments): the log, each pane's port and children, each block's p
 pixels, both screens' pixels and the heap, after each of a random run of calls. `gui_logistics_l18_guards` (ASan) runs lists
 with blocks missing, no lists and no pictures. `diff_logistics_switch` and `gui_logistics_l13_guards` reach the changed
 seams and were run again.
+## L17: the mech lab's vehicle and component blocks (MC1-249)
+
+The other two blocks of the lab's inventory pane are ported in `src/logistics/invblock.cpp`: `VehicleInventoryBlock` (vtable
+`0x00783650`, 0x4d4 bytes) and `CompInventoryBlock` (vtable `0x00780e0c`, 0x508 bytes), with `VehicleSellCallback`
+(`0x006d45c0`) and `CompSellCallback` (`0x006d4550`). 11 functions: both blocks' `init`, `destroy`, `handleEvent`,
+`drawBackground`, the vehicle block's empty `draw` and the two callbacks (the component block's `drawBackground` `0x006da2c0`
+is the twelfth, called by the pane builders).
+
+The vehicle block shows the vehicle's name, its tonnage with a weight class word (under 40, 60 and 80 tons: strings `0x4f`..`0x52`), a
+speed class from the vehicle's `armorTonnage` figure (at most 2, 7, 12 and 17: strings `100`, `0x4f`, `0x65`, `0x51`, `0x66`)
+and the five-location body diagram (`drawVehicleBodyLoc`). A drag works as the mech block's (L16) with its own globals and
+the vehicle's sell: the price is the vehicle's cost, halved outside multiplayer and the solo campaign; a required vehicle is not
+sold. Dropped on the lab's list pane a vehicle goes to the pane (the lab must hold fewer than 16 mechs and vehicles together,
+else the message `0x285`), raises the second figure of every deployed slot (`deployedMech[i][1]`, where the mechs raise the
+first) and goes to the repair screen's list (`addVehicleToList`, `selectVehicle`, L22).
+
+The component block shows the component's name, its icon (`lscicc%02d.tga` by the item's table index), a tonnage figure (both
+parts of a two-part weapon, forms 8 and 9, count) and three more figures (range class, damage, recycle time for the weapons;
+a length for the others), on a picture that is green, blue or red by the weapon's `+0x74` figure (under 76, under 151, more) with
+five lines in the corner for a Clan part. In the lab a block is dimmed (`darken` with the fade table) when no mech is selected, the
+mech has no free tonnage for it, the mech already carries a part of the same form (forms 2, 0x10 and 0x11 allow one), or the part
+is one of the restricted ones (`restrictedComps`: 15, 37, 38, 42, 43; not for the mechs with name index 5, 0xe or 0x10). A
+dimmed block cannot be picked up. Dropped on the selected mech in the lab, the part is added to the mech's inventory (one
+copy; two for forms 8 and 9, the partner's id is at `+0x65` of the table entry) and the mech's weights and battle value are
+updated; too heavy, the message `99` is shown. Dropped on the purchase screen's pane it asks to sell; the callback takes the
+sold count off the item and gives the price times that count back (`ResourcePoints`). With the count at zero the pane is
+rebuilt without the block (its position becomes -1: `Logistics::reIndexInventory`).
+
+Retired by this story: `InventoryList::addItem` and `MechSellCallback` make a real `CompInventoryBlock` (the old
+`initInventoryBlock` hook stays as a test seam), `addVehicle` makes the real `VehicleInventoryBlock` and deleting the vehicle frees
+it, and the two pane builders' drawing hooks default to the ported `drawBackground` functions. The repair screen's
+`addVehicleToList` and `selectVehicle` (L22) and the repair block's `undeployMech` and `setInventory` (L20) are hooks.
+
+Tests: `diff_logistics_invblock2` (`tests/differential/test_logistics_invblock2.py`) builds on L16's world: mechs with weights,
+deployed flags, name indexes and the lab's pane, vehicles in both lists with repair blocks and real blocks, a master table of 256
+components, the player's items (counts, icons, positions) with real blocks and the description file. It then sends the blocks
+random events (presses, moves, releases, keys, over the blocks, both panes, a mech's row and elsewhere; on the purchase screen and the
+lab), scripted drops (a vehicle on the list pane with the lab's count at 15 and 16, a component on the selected mech with the
+free tonnage equal to, just under and over its weight), the two callbacks (sold or not) and redraws of every block, comparing the
+dialogs' calls, the drag globals, the deployed slots, the vehicles', mechs' (weights, battle value, carried components) and
+items' fields, the blocks' texts, the ticker, every port's pixels, both screens' pixels and the heap. `gui_logistics_l17_guards`
+(ASan) makes the blocks with no purchase screen and with one that has no port, for each form, and draws a dropped one.
+
 ## L14: loading a campaign (MC1-241)
 
 Ported in `src/logistics/logcampaign.cpp`:

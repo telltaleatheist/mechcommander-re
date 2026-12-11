@@ -1,5 +1,5 @@
 #pragma once
-// MCX.EXE 2.99.7.2601 @ 0x006d4150..0x006d6340 (L:\mcx\logistics\invblock.cpp)
+// MCX.EXE 2.99.7.2601 @ 0x006d4150..0x006da2c0 (L:\mcx\logistics\invblock.cpp)
 #include <cstddef>
 #include <cstdint>
 
@@ -19,6 +19,16 @@ struct InvBlockDrag {
   int32_t pilotSelling = 0;  // 0x00808080
   LogMech* globalMech = nullptr;       // 0x00808050 (globalMechPtr)
   LogWarrior* globalPilot = nullptr;   // 0x00808054 (globalPilotPtr)
+  LogInventoryItem* globalComp = nullptr;  // 0x00808058 (globalCompPtr)
+  LogVehicle* globalVehicle = nullptr;     // 0x0080805c
+  int32_t vehicleDragging = 0;  // 0x00808084
+  int32_t vehicleX = 0;         // 0x00808088
+  int32_t vehicleY = 0;         // 0x0080808c
+  int32_t vehicleSelling = 0;   // 0x00808090
+  int32_t compDragging = 0;     // 0x00808094
+  int32_t compSelling = 0;      // 0x00808098
+  int32_t compX = 0;            // 0x0080809c
+  int32_t compY = 0;            // 0x008080a0
 };
 extern InvBlockDrag invBlockDrag;
 
@@ -27,6 +37,10 @@ struct InvBlockHooks {
   void (*addMechToList)(LogInvScreen* lab, LogMech* mech) = nullptr;                // RepairScreen::addMechToList 0x007077d0 (L22)
   void (*drawBR)(void* repairBlock, lPort* port) = nullptr;                          // MechRepairBlock::drawBR 0x00719db0 (L19)
   void (*setPilotStatus)(PurPilotList* list, int32_t pilot, int32_t status) = nullptr;  // PurPilotList::setPilotStatus 0x00726f00 (L24b)
+  void (*addVehicleToList)(LogInvScreen* lab, LogVehicle* vehicle) = nullptr;       // RepairScreen::addVehicleToList 0x007079d0 (L22)
+  void (*selectVehicle)(LogInvScreen* lab, LogVehicle* vehicle) = nullptr;          // RepairScreen::selectVehicle 0x00707710 (L22)
+  void (*undeployMech)(void* repairBlock) = nullptr;                                // MechRepairBlock::undeployMech 0x007162a0 (L20)
+  void (*setInventory)(void* repairBlock, ScrollPane* pane) = nullptr;              // MechRepairBlock::setInventory 0x0071c8b0 (L20)
   int32_t (*playPilotSpeech)(const char* audio, int32_t packet) = nullptr;                // test seam: unset runs SoundSystem::playPilotSpeech 0x0073adc0
   // Test seam: unset runs the sell dialogs' calls (PurchaseDlg::init 0x006df800, setCallback, setPort, activate; ReusableDialog setText,
   // setTwoButton, its routine cleared, the OK button's pictures, activate); the codes are in invblock.cpp.
@@ -109,11 +123,67 @@ class PilotInventoryBlock : public InventoryBlock {
   int32_t field4d4 = 0;           // +0x4d4
 };
 
+// vtable 0x00783650 (0x4d4 bytes)
+class VehicleInventoryBlock : public InventoryBlock {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4d4); }
+  static void operator delete(void* p) { lObject::operator delete(p); }
+  ~VehicleInventoryBlock() override { VehicleInventoryBlock::destroy(); }
+
+  // MCX.EXE 2.99.7.2601 @ 0x006d7410 ?init@VehicleInventoryBlock@@QAEXPAVLogVehicle@@@Z
+  void init(LogVehicle* newVehicle);
+  // MCX.EXE 2.99.7.2601 @ 0x006d7620 ?destroy@VehicleInventoryBlock@@UAEXXZ
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006d85a0 ?draw@VehicleInventoryBlock@@UAEXXZ
+  void draw() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006d85b0 ?drawBackground@VehicleInventoryBlock@@QAEXXZ
+  void drawBackground();
+  // MCX.EXE 2.99.7.2601 @ 0x006d7680 ?handleEvent@VehicleInventoryBlock@@UAEXPAVaEvent@@@Z
+  void handleEvent(aEvent* event) override;
+  using InventoryBlock::drawBackground;
+
+  lPort* diagram = nullptr;      // +0x4c4
+  LogVehicle* vehicle = nullptr; // +0x4c8
+  char* weightText = nullptr;    // +0x4cc
+  char* speedText = nullptr;     // +0x4d0
+};
+
+// vtable 0x00780e0c (0x508 bytes)
+class CompInventoryBlock : public InventoryBlock {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x508); }
+  static void operator delete(void* p) { lObject::operator delete(p); }
+  ~CompInventoryBlock() override { CompInventoryBlock::destroy(); }
+
+  // MCX.EXE 2.99.7.2601 @ 0x006d8920 ?init@CompInventoryBlock@@QAEXPAU_LogInventoryItem@@@Z
+  void init(LogInventoryItem* newItem);
+  // MCX.EXE 2.99.7.2601 @ 0x006d8f30 ?destroy@CompInventoryBlock@@UAEXXZ
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x006da2c0 ?drawBackground@CompInventoryBlock@@QAEXXZ
+  void drawBackground();
+  // MCX.EXE 2.99.7.2601 @ 0x006d8fb0 ?handleEvent@CompInventoryBlock@@UAEXPAVaEvent@@@Z
+  void handleEvent(aEvent* event) override;
+  using InventoryBlock::drawBackground;
+
+  char label[0x30] = {};              // +0x4c4 (the texts at +0x4c4, +0x4d0, +0x4dc and +0x4e8, twelve bytes apart)
+  int32_t disabled = 0;               // +0x4f4
+  LogInventoryItem* item = nullptr;   // +0x4f8
+  lPort* spare = nullptr;             // +0x4fc (the picture the drawing starts from)
+  float tonnage = 0.0f;               // +0x500
+  int32_t listIndex = 0;              // +0x504
+};
+
 // MCX.EXE 2.99.7.2601 @ 0x006d4150 ?MechSellCallback@@YAXHJ@Z
 void MechSellCallback(int32_t sold, int32_t unused);
 // MCX.EXE 2.99.7.2601 @ 0x006d4440 ?PilotSellCallback@@YAXHJ@Z
 void PilotSellCallback(int32_t sold, int32_t unused);
 
+// MCX.EXE 2.99.7.2601 @ 0x006d4550 ?CompSellCallback@@YAXHJ@Z
+void CompSellCallback(int32_t sold, int32_t count);
+// MCX.EXE 2.99.7.2601 @ 0x006d45c0 ?VehicleSellCallback@@YAXHJ@Z
+void VehicleSellCallback(int32_t sold, int32_t unused);
+
 // The factories Logistics' lists use: lObject::operator new, then init (MechInventoryBlock 0x006d4720, PilotInventoryBlock 0x006d5f60).
 InventoryBlock* newMechInventoryBlock(LogMech* mech);
 InventoryBlock* newPilotInventoryBlock(LogWarrior* warrior);
+InventoryBlock* newVehicleInventoryBlock(LogVehicle* vehicle);
