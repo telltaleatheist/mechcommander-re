@@ -483,3 +483,40 @@ flags set, the writers called on both sides, every file under both folders and t
 not there) and `gui_logistics_l9_guards` (ASan). Not covered by the differential test: a failure on the second or later
 file of the starting writer (a profile that fails to open), a nine-character `Crew` (the ASan test has one).
 
+
+## L11: the briefing's mech blocks and the briefing box (MC1-238)
+
+Ported in `src/logistics/logbri.cpp` (`MechBriefBlock`, with `BriefingScreen`'s fields it reads) and `src/logistics/mrblock.cpp`
+(`BriefingBox`):
+
+| Address | Function | What it does |
+|---|---|---|
+| 0x006dd760 | `MechBriefBlock::MechBriefBlock` | the 0x4c4-byte block (`operator new`) |
+| 0x006dd7c0, 0x006dd810 | `MechBriefBlock::init` (mech, vehicle) | a 0x34 by 0x2e block on its owner (the briefing screen or the mech pane), set on the mech's `+0x24c` or the vehicle's `+0xc8`, drawn once |
+| 0x006dd860 | `MechBriefBlock::destroy` | clears the mech and vehicle |
+| 0x006dd880 | `MechBriefBlock::handleEvent` | the press (the box shown, the drag started), the drag, the drop on a slot or back in the pane, the right click's free slot, the ticker's text |
+| 0x006deb90 | `MechBriefBlock::drawBackground` | the picture, the callsign, the body locations, the condition and health bars |
+| 0x0071e6c0 | `BriefingBox::init` | the box of a mech (with its scroll pane of items) or a vehicle |
+| 0x0071e780, 0x0071e7b0, 0x0071ebc0, 0x0071ec10 | `destroy`, `drawBackground`, `handleEvent`, `draw` | the box's picture and its pane, drawn on the briefing screen |
+| 0x0071eba0, 0x0071ebb0 | `drawVehicleBackground`, `display` | empty (never called; preserved) |
+
+The drop's tests, in the order the original makes them: a block let go on a free slot takes it when the force's tonnage
+after it is within the limit (or the no-limit flag is set), else the too-heavy dialog and Betty; a block let go on a slot
+that has a mech or a vehicle swaps with it, taking the old one's tonnage off first; a block let go anywhere else goes back in
+the pane. A right click (type 6) with no drag from a slot takes the key held (1, 2 or 3: that row) or the first free slot.
+Pulling a mech out of the pane is refused with a dialog when its first form-4 item has been hit or any of its eight
+locations' part bytes is zero.
+
+Quirks kept:
+
+- The health bar scales the pilot's health by 3.0 and starts at 31.
+- A right click with no key held and no free slot scans row 3 (`deploySlot[12..15]`, always zero), so it falls to the
+  drop test with the event's point.
+- The too-heavy test on a swap counts the old mech's tonnage as already taken off.
+
+Port notes: `tonnageAfter` is the original's sum of `curDeployTonnage` and a mech's or vehicle's tonnage, done in double as
+x87 does it; `finishPlacement` is the end every placement shares (the block leaves its parent, joins the screen, moves to
+the slot's corner, is drawn, and the tonnages are recalculated).
+
+Stand-ins (FIX (A), docs/fixes.md): `BriefingHooks` (the screen's `setUpDeploy`, `drawTonnageBar`, `calcTonnages` and the three
+force messages: L12 and M2b), `BriefingBoxHooks` (the repair blocks' `setInventory` and `drawBackground`: L21).

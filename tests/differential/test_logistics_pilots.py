@@ -35,8 +35,10 @@ sys.path.insert(0, str(Path(__file__).parent))
 import test_widgets as tw  # noqa: E402
 import test_logistics_mechs as tm  # noqa: E402
 from heaps import s32  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_ESP  # noqa: E402
 from original import finish  # noqa: E402
 from test_widgets import Fail, u  # noqa: E402
+from test_logistics_panes import LOBJECT  # noqa: E402
 
 I32, P, S = ctypes.c_int32, ctypes.c_void_p, ctypes.c_char_p
 GLOBAL_LOG, WARRIOR_PATH = 0x00808634, 0x007aa924
@@ -53,10 +55,11 @@ FIT_CTOR, FIT_OPEN, FIT_CLOSE = 0x00649090, 0x00649ed0, 0x00649f50
 PAK_CTOR, PAK_OPEN = 0x0064d110, 0x0064d170
 INIT_PILOT, INIT_V_INV, INIT_V_REPAIR, INIT_BRIEFING = 0x006d5f60, 0x006d7410, 0x0071d4d0, 0x0071e6c0
 A_CTOR, A_DTOR = 0x0060e440, 0x0060e4d0
-NOOPS = (0x006d46a0, 0x00710b10, 0x006d6020, 0x006d7620, 0x0071d520, 0x0071e780)
+NOOPS = (0x006d46a0, 0x006d6020, 0x006d7620, 0x0071d520)
 CALLSIGNS = ['Ace', 'Bear', 'Cat', 'Dingo', 'Eagle', 'Fox', 'Gnat', 'Hawk', 'Ibis', 'Jay', 'Aa', 'Ab', 'Zed', 'Aaa',
              '\xe9clair', '\xc9mile', 'ace', 'Bea']
 SIGNATURES = {
+    'probe_br_lab': ([I32], None),
     'probe_pil_setup': ([I32, ctypes.POINTER(I32), S, I32, ctypes.POINTER(I32)], None),
     'probe_pil_new_list': ([I32], I32), 'probe_pil_open_pak': ([S], I32), 'probe_pil_clear': ([], None),
     'probe_pil_dump': ([I32, I32, ctypes.POINTER(I32), I32], I32),
@@ -85,7 +88,9 @@ class Pilots(tm.Mechs):
             o.stub_function(addr, lambda o_: 0, 0)
 
         def dtor(o_):
-            self.log.append(100)
+            # BriefingBox's own vdtor (returns to 0x6ed3f5) is the real one on both sides: not a stood-in block
+            if o_.r32(o_.uc.reg_read(UC_X86_REG_ESP)) != 0x006ed3f5:
+                self.log.append(100)
             return 0
         o.stub_function(A_DTOR, dtor, 0)
 
@@ -102,8 +107,11 @@ class Pilots(tm.Mechs):
         o.stub_function(INIT_PILOT, init(1, False), 4)
         o.stub_function(INIT_V_INV, init(2, True), 4)
         o.stub_function(INIT_V_REPAIR, init(3, True), 4)
-        o.stub_function(INIT_BRIEFING, lambda o_: (self.log.extend([4, s32(o_.r32(o_.arg(1) + 0x1c))]), 0)[1], 8)
 
+        # The lab screen BriefingBox::init takes its port from (Logistics +0x4e8), an lObject of its own on both sides.
+        lab = self.make_l(LOBJECT, 0, 0, 64, 64, loose=1)
+        o.u32(self.logistics + 0x4e8, self.made[lab])
+        p.probe_br_lab(lab)
         self.lists = {0: [], 1: []}
         self.handles = {0: [], 1: []}
         self.wlimbo = 0

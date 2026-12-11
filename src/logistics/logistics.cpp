@@ -21,6 +21,7 @@
 InventoryHooks inventoryHooks;
 LogisticsHooks logisticsHooks;
 char objectDesc[0x20] = "desc.fit";  // 0x00797804
+const uint8_t* logisticFadeTable = nullptr;  // 0x00794738
 
 namespace {
 const int32_t iconFade[][3] = {{242, 241, 240}, {245, 244, 243}, {239, 238, 237}, {19, 19, 19}};  // 0x007965e0 (invblock.obj)

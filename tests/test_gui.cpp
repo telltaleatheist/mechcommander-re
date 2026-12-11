@@ -35,11 +35,13 @@
 #include "gui/events.h"
 #include "gui/gdi.h"
 #include "gui/scrlpane.h"
+#include "logistics/logbri.h"
 #include "logistics/loggen.h"
 #include "logistics/logdlg.h"
 #include "logistics/logistics.h"
 #include "logistics/lport.h"
 #include "logistics/misslog.h"
+#include "logistics/mrblock.h"
 #include "logistics/ticker.h"
 #include "main.h"
 #include "mission/mission.h"
@@ -2456,4 +2458,202 @@ TEST(gui_logistics_l6_guards) {
   list->destroy();
   EXPECT(list->getMechCount() == 0);
   delete list;
+}
+
+// L11's guards (logbri.cpp, mrblock.cpp): the briefing blocks on a force made by hand, under ASan: a mech with no item of
+// form 4 (FIX (A): the original reads address 0x38), the refusal dialogs of a mech dragged out of the pane (a part byte of
+// zero), the too-heavy dialog, the ticker's text, a right click with no key held (FIX (A): the scan's point is never set
+// in the original), a pilot-less mech's title (FIX (A)), and everything deleted.
+TEST(gui_logistics_l11_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l11_guards/";
+  std::filesystem::create_directories(dir + "logart");
+  setWriteFolder(dir);
+  for (const char* name : {"lspcb00", "lspcb01", "lspcb02", "lspcb03", "lspcb04", "lspcb05", "lspcb06", "lspcb07",
+                           "lspcb09", "lspcbm00", "lspcbm01", "lspcbp00", "lspcbp01", "lspcbc00", "lspcbc01",
+                           "lspcbv00", "lspcbv01"})
+    writePicture(dir + "logart/" + name + ".tga", 40, 30, 9);
+  writePicture(dir + "dbox_top.tga", 30, 8, 5);
+  writePicture(dir + "dbox_middle.tga", 30, 4, 6);
+  writePicture(dir + "dbox_bottom.tga", 30, 8, 7);
+  writePicture(dir + "bh_okay.tga", 20, 10, 5);
+  writePicture(dir + "bg_okay.tga", 20, 10, 6);
+  writePicture(dir + "face.tga", 20, 20, 7);
+  writePicture(dir + "pilot-1.tga", 20, 20, 7);
+  writePicture(dir + "logart/lscupm00.tga", 0x34, 0x2e, 8);
+  writePicture(dir + "logart/lscupv00.tga", 0x34, 0x2e, 8);
+  char savedArt[sizeof artPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  artPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  std::vector<uint8_t> fontData = dotFont();
+  aFont dots;
+  dots.data = fontData.data();
+  for (int i = 0; i < 256; ++i) dots.colors[i] = uint8_t(i);
+  const GuiFonts savedFonts = guiFonts;
+  for (auto& row : guiFonts.fonts)
+    for (auto& f : row) f = &dots;
+  guiFonts.lgBlackFont = guiFonts.lgGreyFont = guiFonts.lgWhiteFont = guiFonts.blackFont = guiFonts.greenFont = &dots;
+  guiFonts.medBlackFont = guiFonts.medWhiteFont = guiFonts.medRedFont = guiFonts.medBlueFont = &dots;
+  static int asserts = 0;
+  asserts = 0;
+  const AssertHooks savedHooks = assertHooks;
+  assertHooks.showDialog = [](const char*, uint32_t) {
+    ++asserts;
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+  };
+  const LogGenHooks savedLog = logGenHooks;
+  logGenHooks.playSample = [](uint32_t) { return int32_t(0); };
+  logGenHooks.updateDisplay = [] { return 0; };
+  const BriefingHooks savedBriefing = briefingHooks;
+  briefingHooks = BriefingHooks();
+  const BriefingBoxHooks savedBox = briefingBoxHooks;
+  briefingBoxHooks = BriefingBoxHooks();
+  const LogisticsFields savedFields = logFields;
+  const MechBriefDrag savedDrag = mechBriefDrag;
+  mechBriefDrag = MechBriefDrag();
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x200000, "LogisticsHeap") == 0);
+  std::vector<MasterComponent> table(4);
+  std::memset(static_cast<void*>(table.data()), 0, table.size() * sizeof(MasterComponent));
+  table[1].form = 6;
+  MasterComponentList = table.data();
+  NumMasterComponents = 4;
+  logMechHooks = LogMechHooks();
+  logWarriorHooks = LogWarriorHooks();
+  logVehicleHooks = LogVehicleHooks();
+  static uint8_t fade[256];
+  for (int k = 0; k < 256; ++k) fade[k] = uint8_t(k);
+  logisticFadeTable = fade;
+  std::vector<uint8_t> shapes(8 + 8 * 12);
+  std::memcpy(shapes.data(), "1.10", 4);
+  const uint32_t count = 12;
+  std::memcpy(&shapes[4], &count, 4);
+  for (uint32_t k = 0; k < 12; ++k) {
+    const uint32_t off = uint32_t(shapes.size());
+    std::memcpy(&shapes[8 + 8 * k], &off, 4);
+    std::vector<uint8_t> shape(24 + 30, 0);
+    const uint32_t w = 24, h = 29;
+    std::memcpy(&shape[16], &w, 4);
+    std::memcpy(&shape[20], &h, 4);
+    shapes.insert(shapes.end(), shape.begin(), shape.end());
+  }
+  for (auto& t : logFields.mechShapes) t = shapes.data();
+  for (auto& t : logFields.vehicleShapes) t = shapes.data();
+
+  auto* screen = static_cast<BriefingScreen*>(lObject::newBlock(sizeof(BriefingScreen), 0x5c8));
+  ::new (static_cast<void*>(screen)) BriefingScreen();
+  screen->lObject::init(0, 0, 0x380, 0x1e0, nullptr, nullptr);
+  auto* slotPort = new lPort;
+  slotPort->init(0x34, 0x2e, -1);
+  screen->slotPort = slotPort;
+  for (int32_t i = 0; i < 12; ++i) screen->slots[i] = GuiRect{10 + 60 * (i % 4), 200 + 50 * (i / 4), 60 + 60 * (i % 4), 246 + 50 * (i / 4)};
+  screen->mechPane = new ScrollPane;
+  screen->mechPane->init(0xd0, 0x100, 0x300, 0x20, static_cast<lPort*>(nullptr));
+  screen->addChild(screen->mechPane);
+  auto* paneArt = new lPort;
+  paneArt->init(0xd0, 0x200, -1);
+  screen->mechPane->setDisplayPort(paneArt, 1, 0);
+  logFields.briefingScreen = screen;
+  auto* lab = new lObject;
+  lab->init(0, 0, 0x380, 0x1e0, nullptr, nullptr);
+  logFields.labScreen = lab;
+  logFields.ticker = new Ticker;
+  logFields.reusableDialog = new ReusableDialog;
+  EXPECT(logFields.reusableDialog->init(0, 0, 0, 0, nullptr) == 0);
+  for (int32_t i = 0; i < 12; ++i) logFields.deploySlot[i] = 1, logFields.deployedMech[i][0] = logFields.deployedMech[i][1] = -1;
+  maxDeployTonnage = 100;
+  curDeployTonnage = 0;
+
+  auto text = [](const char* s) {
+    char* copy = static_cast<char*>(logisticsHeap->malloc(uint32_t(std::strlen(s) + 1)));
+    std::strcpy(copy, s);
+    return copy;
+  };
+  logFields.warriorsB = new LogWarriorList;
+  logFields.mechsB = new LogMechList;
+  logFields.vehiclesB = new LogVehicleList;
+  auto makeMech = [&](float tons, bool zeroPart) {
+    auto* mech = static_cast<LogMech*>(heapObjectNew(logisticsHeap, sizeof(LogMech), 600));
+    std::memset(static_cast<void*>(mech), 0, sizeof(LogMech));
+    mech->one = 1;
+    mech->pilot = -1;
+    mech->name = text("Atlas");
+    mech->icon = text("face.tga");
+    mech->size = int32_t(std::strlen(mech->icon)) + 1 + int32_t(std::strlen(mech->name)) + 1 + 600;
+    mech->field84 = 1;
+    mech->curTonnage = tons;
+    mech->weaponTonnage = 1.0f;
+    mech->freeTonnage = 2.0f;
+    mech->condition = 0.5f;
+    mech->inventory = new InventoryList;
+    std::memset(&mech->part[0x100 - 0xc8], 1, 0x20);
+    if (zeroPart) mech->part[0x103 - 0xc8] = 0;
+    EXPECT(logFields.mechsB->addMech(mech, 1) == 0);
+    auto* box = new BriefingBox;
+    mech->briefingBox = box;
+    box->init(mech, nullptr);
+    auto* port = new lPort;
+    port->init(0x55, 0x40, -1);
+    box->pane->setDisplayPort(port, 1, 0);
+    auto* block = new MechBriefBlock;
+    block->init(mech, screen->mechPane, 4, 4);
+    return mech;
+  };
+  LogMech* plain = makeMech(20.0f, false);
+  LogMech* refused = makeMech(30.0f, true);
+  LogMech* heavy = makeMech(500.0f, false);
+  (void)plain;
+
+  // Presses and drags out of the pane: the plain mech (no item of form 4) is let through, the one with a zero part byte
+  // gets the refusal dialog, a drop of the heavy one on a free slot gets the too-heavy dialog.
+  for (LogMech* mech : {plain, refused, heavy}) {
+    auto* block = static_cast<MechBriefBlock*>(mech->field24c);
+    aEvent press = at(1, block->globalX() + 3, block->globalY() + 3);
+    block->handleEvent(&press);
+    aEvent move = at(7, 20, 220);
+    block->handleEvent(&move);
+    aEvent drop = at(4, 20, 220);
+    block->handleEvent(&drop);
+    aEvent right = at(3, block->globalX() + 3, block->globalY() + 3);
+    block->handleEvent(&right);
+    aEvent rightUp = at(6, 5, 5);
+    block->handleEvent(&rightUp);
+    aEvent hover = at(7, block->globalX() + 3, block->globalY() + 3);
+    block->handleEvent(&hover);
+    mechBriefDrag = MechBriefDrag();
+    application->release();
+  }
+  EXPECT(logFields.reusableDialog != nullptr);
+
+  for (LogMech* mech : {plain, refused, heavy}) {
+    if (mech->field24c != nullptr) delete static_cast<MechBriefBlock*>(mech->field24c);
+    mech->field24c = nullptr;
+    delete static_cast<BriefingBox*>(mech->briefingBox);
+    mech->briefingBox = nullptr;
+  }
+  delete logFields.reusableDialog;
+  logFields.mechsB->destroy();
+  delete logFields.mechsB;
+  delete logFields.warriorsB;
+  delete logFields.vehiclesB;
+  if (logFields.dragIcon != nullptr) delete logFields.dragIcon;
+  delete logFields.ticker;
+  delete lab;
+  delete screen;
+  logisticsHeap->walkHeap();
+  EXPECT(logisticsHeap->heapState == 0);
+  logisticsHeap->destroy();
+  delete logisticsHeap;
+  logisticsHeap = nullptr;
+  logFields = savedFields;
+  mechBriefDrag = savedDrag;
+  briefingHooks = savedBriefing;
+  briefingBoxHooks = savedBox;
+  logGenHooks = savedLog;
+  assertHooks = savedHooks;
+  guiFonts = savedFonts;
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::filesystem::current_path(savedDir);
 }

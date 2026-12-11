@@ -1820,3 +1820,6 @@ When a mission ends the game writes the next mission's starting force from what 
 - When the force is written for the next mission, as many temporary profile files as there are assigned pilots, mechs and
   vehicles (the last numbers) are left behind in the temp folder: only the first (vehicles + mechs + pilots) are deleted.
 - A mech whose pilot number is -8 is written with -1 once it is yours; one still to be won keeps -8.
+- On the briefing, a mech cannot be dragged out of the pile when one of its eight locations has a part byte of zero (a
+  dialog says so), nor when its first item of the fourth kind has been hit.
+- The briefing's pilot health bar shows only when the pilot's health is below 6, and runs three pixels per point.

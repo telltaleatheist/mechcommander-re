@@ -11,9 +11,11 @@
 #include "Lib/aError.h"
 #include "Object/cmponent.h"
 #include "gui/asystem.h"
+#include "logistics/logbri.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
 #include "logistics/misslog.h"
+#include "logistics/mrblock.h"
 #include "main.h"
 #include "Object/objtype.h"
 #include "mission/scenario.h"
@@ -323,8 +325,10 @@ LogVehicle* LogVehicleList::addVehicle(FitIniFile* file, int32_t required, int32
     Assert(vehicle->block != nullptr, 0, " Not enough memory for vehicleInvBlock block ", nullptr);
     vehicle->repairBlock = logVehicleHooks.newRepairBlock != nullptr ? logVehicleHooks.newRepairBlock(vehicle) : nullptr;
     Assert(vehicle->repairBlock != nullptr, 0, " Not enough memory for repair block ", nullptr);
-    vehicle->briefingBox = logVehicleHooks.newBriefingBox != nullptr ? logVehicleHooks.newBriefingBox(vehicle) : nullptr;
-    Assert(vehicle->briefingBox != nullptr, 0, " Not enough memory for vehicle briefing block ", nullptr);
+    auto* box = new BriefingBox;
+    vehicle->briefingBox = box;
+    Assert(box != nullptr, 0, " Not enough memory for vehicle briefing block ", nullptr);
+    box->init(nullptr, vehicle);
   }
   LogVehicle* walk = head;
   LogVehicle* previous = nullptr;
@@ -379,14 +383,21 @@ int32_t LogVehicleList::deleteVehicle(LogVehicle* vehicle, LogVehicle* previous)
     delete vehicle->inventory;
     vehicle->inventory = nullptr;
   }
+  if (vehicle->briefingBox != nullptr) {
+    delete static_cast<BriefingBox*>(vehicle->briefingBox);
+    vehicle->briefingBox = nullptr;
+  }
   // FIX (A): docs/fixes.md (LogVehicleHooks)
-  void** blocks[4] = {&vehicle->briefingBox, &vehicle->repairBlock, reinterpret_cast<void**>(&vehicle->block),
-                      &vehicle->field0c8};
+  void** blocks[2] = {&vehicle->repairBlock, reinterpret_cast<void**>(&vehicle->block)};
   for (void** block : blocks) {
     if (*block != nullptr) {
       if (logVehicleHooks.destroyBlock != nullptr) logVehicleHooks.destroyBlock(*block);
       *block = nullptr;
     }
+  }
+  if (vehicle->field0c8 != nullptr) {
+    delete static_cast<MechBriefBlock*>(vehicle->field0c8);
+    vehicle->field0c8 = nullptr;
   }
   if (previous == nullptr)
     head = vehicle->next;

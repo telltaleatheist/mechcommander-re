@@ -16,9 +16,11 @@
 #include "Object/objtype.h"
 #include "crt/ftol.h"
 #include "gui/asystem.h"
+#include "logistics/logbri.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
 #include "logistics/misslog.h"
+#include "logistics/mrblock.h"
 #include "main.h"
 #include "mission/scenario.h"
 
@@ -742,7 +744,10 @@ LogMech* LogMechList::addMech(FitIniFile* file, int32_t required, int32_t sorted
     // FIX (A): docs/fixes.md (LogMechHooks)
     if (logMechHooks.newRepairBlock != nullptr) mech->repairBlock = logMechHooks.newRepairBlock(mech);
     if (logMechHooks.newInventoryBlock != nullptr) mech->block = logMechHooks.newInventoryBlock(mech);
-    if (logMechHooks.newBriefingBox != nullptr) mech->briefingBox = logMechHooks.newBriefingBox(mech);
+    auto* box = new BriefingBox;
+    mech->briefingBox = box;
+    Assert(box != nullptr, 0, " Not enough memory for briefing block ", nullptr);
+    box->init(mech, nullptr);
   }
   mech->calcBR();
   mech->calcPilotModifier();
@@ -890,7 +895,7 @@ int32_t LogMechList::deleteMech(LogMech* mech, LogMech* previous) {
     mech->inventory = nullptr;
   }
   if (mech->briefingBox != nullptr) {
-    if (logMechHooks.destroyBlock != nullptr) logMechHooks.destroyBlock(mech->briefingBox);
+    delete static_cast<BriefingBox*>(mech->briefingBox);
     mech->briefingBox = nullptr;
   }
   freeText(mech->nameCopy);
@@ -903,7 +908,7 @@ int32_t LogMechList::deleteMech(LogMech* mech, LogMech* previous) {
     mech->block = nullptr;
   }
   if (mech->field24c != nullptr) {
-    if (logMechHooks.destroyBlock != nullptr) logMechHooks.destroyBlock(mech->field24c);
+    delete static_cast<MechBriefBlock*>(mech->field24c);
     mech->field24c = nullptr;
   }
   if (previous == nullptr)

@@ -478,7 +478,7 @@ PROBE void probe_mech_setup(int32_t n, const int32_t* rp, const float* ton, cons
   mechWarriorList.head = warriors > 0 ? &mechWarriors[0] : nullptr;
   mechWarriorList.count = warriors;
   logFields.warriorsB = &mechWarriorList;
-  logMechHooks.newRepairBlock = nullptr, logMechHooks.newInventoryBlock = nullptr, logMechHooks.newBriefingBox = nullptr;
+  logMechHooks.newRepairBlock = nullptr, logMechHooks.newInventoryBlock = nullptr;
   logMechHooks.destroyBlock = nullptr, logMechHooks.removeFromInventoryPane = nullptr;
   logFields.inventoryScroll = nullptr;
   std::strcpy(profilePath, "");
@@ -578,10 +578,6 @@ void* pilNewRepairBlock(LogVehicle* v) {
   pilLog.push_back(3), pilLog.push_back(v->nameIndex);
   return heapObjectNew(logisticsHeap, 16, 0x4e0);
 }
-void* pilNewBriefingBox(LogVehicle* v) {
-  pilLog.push_back(4), pilLog.push_back(v->nameIndex);
-  return heapObjectNew(logisticsHeap, 16, 0x4c8);
-}
 void pilDestroyBlock(void* block) {
   pilLog.push_back(100);
   heapObjectDelete(logisticsHeap, block);
@@ -676,7 +672,6 @@ PROBE void probe_pil_setup(int32_t n, const int32_t* rp, const char* pak, int32_
   logWarriorHooks.destroyBlock = pilDestroyBlock;
   logVehicleHooks.newInventoryBlock = pilNewInventoryBlock;
   logVehicleHooks.newRepairBlock = pilNewRepairBlock;
-  logVehicleHooks.newBriefingBox = pilNewBriefingBox;
   logVehicleHooks.destroyBlock = pilDestroyBlock;
 }
 

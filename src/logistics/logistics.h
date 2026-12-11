@@ -73,6 +73,7 @@ struct InventoryHooks {
 extern InventoryHooks inventoryHooks;
 
 extern char objectDesc[];  // 0x00797804 (logistics.obj): "desc.fit"
+extern const uint8_t* logisticFadeTable;  // 0x00794738 (g_logistic_fadetable), set by Logistics::init
 extern char objectPakName[0x20];  // 0x007a54fc
 
 // _LogInventoryList's InventoryList (12 bytes in the original)
@@ -462,7 +463,6 @@ extern LogWarriorHooks logWarriorHooks;
 struct LogVehicleHooks {
   LogInvBlock* (*newInventoryBlock)(LogVehicle* vehicle) = nullptr;  // lObject::operator new(0x4d4), VehicleInventoryBlock::init 0x006d7410
   void* (*newRepairBlock)(LogVehicle* vehicle) = nullptr;            // lObject::operator new(0x4e0), VehicleRepairBlock::init 0x0071d4d0
-  void* (*newBriefingBox)(LogVehicle* vehicle) = nullptr;            // lObject::operator new(0x4c8), BriefingBox::init 0x0071e6c0
   void (*destroyBlock)(void* block) = nullptr;                       // the block's destructor (vtable slot 0, 1)
 };
 extern LogVehicleHooks logVehicleHooks;
@@ -477,7 +477,6 @@ extern LogisticsHooks logisticsHooks;
 struct LogMechHooks {
   void* (*newRepairBlock)(LogMech* mech) = nullptr;                    // lObject::operator new(0x584), MechRepairBlock::init 0x00715f20
   LogInvBlock* (*newInventoryBlock)(LogMech* mech) = nullptr;          // lObject::operator new(0x4cc), MechInventoryBlock::init 0x006d4720
-  void* (*newBriefingBox)(LogMech* mech) = nullptr;                    // lObject::operator new(0x4c8), BriefingBox::init 0x0071e6c0
   void (*destroyBlock)(void* block) = nullptr;                         // the block's destructor (vtable slot 0, 1)
   void (*removeFromInventoryPane)(void* repairBlock) = nullptr;        // 0x006ed5b0: slot 0x2c of the pane at globalLogPtr +0x4e8 +0x4c8
 };

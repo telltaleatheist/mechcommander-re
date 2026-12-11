@@ -12,6 +12,10 @@ class InventoryList;
 class LogMechList;
 class LogVehicleList;
 class LogWarriorList;
+class BriefingScreen;
+class DragIcon;
+class ReusableDialog;
+class Ticker;
 
 // Stand-ins for functions of other stories; docs/logistics.md, L2.
 // The real calls the hooks below default to. FIX (A): docs/fixes.md (LogGenHooks).
@@ -22,7 +26,10 @@ void logActivateGamePalette(int32_t a, int32_t b);                          // P
 
 // The fields of *globalLogPtr (Logistics, L13) the generic screens read. FIX (A): docs/fixes.md (LogisticsFields).
 struct LogisticsFields {
+  Ticker* ticker = nullptr;          // +0x00
   int32_t missionNumber = -1;        // +0x0c
+  int32_t deploySlot[16] = {};       // +0x240 (the briefing's 3 rows of 4 slots; nonzero: the slot is there. The last 4: MechBriefBlock::handleEvent's scan of row 3)
+  int32_t deployedMech[12][2] = {};  // +0x2a0, +0x2a4: a slot's mech index and vehicle index (-1: none)
   aObject* currentScreen = nullptr;  // +0x4b4
   aObject* mainScreen = nullptr;     // +0x4cc
   aObject* fileScreenA = nullptr;    // +0x4d4
@@ -42,11 +49,16 @@ struct LogisticsFields {
   InventoryList* purchaseComponents = nullptr;  // +0x218
   int32_t idCount = 0;                   // +0x21c
   const uint32_t* idTable = nullptr;     // +0x220
+  BriefingScreen* briefingScreen = nullptr;  // +0x4e0
+  lObject* labScreen = nullptr;          // +0x4e8
   ScrollPane* inventoryScroll = nullptr; // +0x4e8 -> +0x4c8 (the inventory screen's pane: L18)
   void* mechShapes[24] = {};             // +0x5fc
   void* vehicleShapes[24] = {};          // +0x65c
   int32_t itemValue[0x100] = {};         // +0x149c
+  DragIcon* dragIcon = nullptr;          // +0x189c
   int32_t warriorIdCounter = 0;          // +0x18a0
+  ReusableDialog* reusableDialog = nullptr;  // +0x18a8
+  int32_t noTonnageLimit = 0;            // +0x18bc
   int32_t requiredAssigned = 0;          // +0x18f4
 };
 extern LogisticsFields logFields;

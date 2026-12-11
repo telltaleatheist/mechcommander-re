@@ -850,3 +850,16 @@ place it is made, when the code it touches is ported.
 | FIX (A) | `src/logistics/misslog.h` `LogBridgeHooks` | `PurMechList::getMechInfo` `0x00720c50`, `PurVehicleList::getVehicleInfo` `0x007237b0`, `PurPilotList::getPilotInfo` `0x00726f40`, the lists' counts at `*globalLogPtr` +0x208, +0x20c, +0x210 | The purchase lists are L23, L24 and L24b: the starting writer reads their counts and rows through the hooks (a row: the files and amounts the original reads from the records, as numbers and texts). |
 | FIX (A) | `src/logistics/loggen.h` `LogisticsFields` | `0x00808634` (globalLogPtr) fields `+0x10` (the purchase file's name), `+0x218` (the purchase components' list) | The starting writer reads them; `logFields` holds them until `Logistics` (L13) owns them. |
 
+
+## L11: the briefing's mech blocks and box (MC1-238)
+
+| Kind | Where | Original | What and why |
+|---|---|---|---|
+| FIX (A) | `src/logistics/logbri.h` `BriefingHooks` | `BriefingScreen::setUpDeploy` `0x006dd410`, `drawTonnageBar` `0x006dbee0`, `calcTonnages` `0x006dbb10`, `Logistics::SendAddMechMessage` `0x006fe1c0`, `SendAddVehicleMessage` `0x006fe330`, `SendRemoveForceMessage` `0x006fe160` | The screen's own functions (L12) and the multiplayer messages (M2b) are hooks until their stories. |
+| FIX (A) | `src/logistics/mrblock.h` `BriefingBoxHooks` | `MechRepairBlock::setInventory` `0x0071c8b0`, `MechRepairBlock::drawBackground` `0x007191b0`, `VehicleRepairBlock::drawBackground` `0x0071df00` | The repair blocks are L21's. |
+| FIX (A) | `src/logistics/logbri.h` `BriefingScreen` | the briefing screen's `+0x4bc..+0x5c0` | Only the fields L11 reads (the slot port, the shown box, the 12 slot rectangles, the mech pane); L12 adds the rest. 64-bit layout: named fields. |
+| FIX (A) | `src/logistics/loggen.h` `LogisticsFields` | `*globalLogPtr` `+0x00` (ticker), `+0x240`, `+0x2a0`, `+0x4e0`, `+0x189c`, `+0x18a8` | The deploy slots, the deployed mech and vehicle of each slot, the briefing screen, the drag icon and the reusable dialog. |
+| FIX (A) | `src/logistics/logmech.cpp`, `logvehicle.cpp` | `LogMechList::addMech`, `LogVehicleList::addVehicle` and the deletes | The `newBriefingBox` and the briefing blocks' delete hooks of L6 and L7 are retired: the real `BriefingBox` and `MechBriefBlock` are made and deleted. |
+| FIX (A) | `src/logistics/logbri.cpp` `MechBriefBlock::handleEvent` | `0x006de1f0` on | A mech with no item of form 4 passes the refusal test (the original reads address 0x38). |
+| FIX (A) | `src/logistics/logbri.cpp` `MechBriefBlock::handleEvent` | the right click's scan | The scan's point is stack the original never set; the port uses (0, 0). |
+| FIX (A) | `src/logistics/logbri.cpp` `MechBriefBlock::drawBackground` | `0x006dec43` | A mech with no warrior at all reads address 0x1c in the original; the port shows an empty callsign. |
