@@ -17,6 +17,8 @@ class BriefingScreen;
 class DragIcon;
 class ReusableDialog;
 class Ticker;
+class LogInvScreen;
+class LogChatWindow;
 
 // Stand-ins for functions of other stories; docs/logistics.md, L2.
 // The real calls the hooks below default to. FIX (A): docs/fixes.md (LogGenHooks).
@@ -76,6 +78,34 @@ struct LogisticsFields {
   lPort* mainHoverMP = nullptr;          // +0x1148
   lPort* purchaseHover = nullptr;        // +0x1160
   lPort* repairHover = nullptr;          // +0x116c
+  aObject* networkWindow = nullptr;      // +0x04
+  int32_t screenState = 0;               // +0x224 (1 main, 2 purchase, 3 briefing, 4 repair, 8 session)
+  int32_t previousScreenState = 0;       // +0x228
+  int32_t inventoryMode = 0;             // +0x490 (0 mechs, 1 pilots, 2 components, 3 vehicles)
+  aObject* sessionScreen = nullptr;      // +0x4b8
+  LogInvScreen* purchaseScreen = nullptr;  // +0x4e4
+  LogChatWindow* chatWindow = nullptr;   // +0x50c
+  aObject* lobbyScreen = nullptr;        // +0x18a4
+  char* networkMission = nullptr;        // +0x1904
+  lPort* transitionFrom = nullptr;       // +0x1130
+  lPort* transitionTo = nullptr;         // +0x1134
+  lPort* mainPicture = nullptr;          // +0x1138
+  lPort* mainPictureMP = nullptr;        // +0x1144
+  lPort* briefingPicture = nullptr;      // +0x1150
+  lPort* briefingCurrent = nullptr;      // +0x1158
+  lPort* purchasePicture = nullptr;      // +0x115c
+  lPort* purchaseCurrent = nullptr;      // +0x1164
+  lPort* repairPicture = nullptr;        // +0x1168
+  lPort* repairCurrent = nullptr;        // +0x1170
+  float dropOffset[24][3] = {};          // +0x300 (a drop zone's four slots: OffsetX, OffsetY, Rotation)
+  // +0x270 + 4 * i: a drop zone's PositionX at 2 * zone, PositionY at 2 * zone + 1
+  void setMpPosition(int32_t i, float f) {
+    if (i >= 4) {
+      mpPositionTail[i - 4] = f;
+    } else {
+      std::memcpy(&deploySlot[12 + i], &f, sizeof f);
+    }
+  }
 };
 extern LogisticsFields logFields;
 

@@ -66,6 +66,8 @@ def edge_point(r):
 
 
 class Screen(tbr.Brief):
+    real = ()  # EXTERNALS' addresses the subclass runs for real
+
     def __init__(self):
         super().__init__()
         o, p = self.o, self.probe
@@ -91,25 +93,23 @@ class Screen(tbr.Brief):
                                                 b'f MetersPerVertex = 5.5\r\nFITend\r\n')
         path = (str(terrain) + '/').encode()
         o.write(TERRAIN_PATH, path + b'\0')
-        SKIP = int(__import__('os').environ.get('SKIP', '0'))
-        p.probe_s12_world(path, b'bsmission', SKIP)
+        p.probe_s12_world(path, b'bsmission', 0)
         lg = self.logistics
         o.u32(lg + 0x480, self.string('bsmission'))
         o.u32(lg + 0x18b8, 0)
         # The stand-ins, logged.
-        import os
-        if not os.environ.get('NOSTUB'):
-            o.stub_function(tw.ASSERT, self.assert_text)
-            for at, (code, n, pops) in EXTERNALS.items():
+        o.stub_function(tw.ASSERT, self.assert_text)
+        for at, (code, n, pops) in EXTERNALS.items():
+            if at not in self.real:
                 self.external(at, code, n, pops)
-            o.stub_function(IS_CHANNEL, lambda o_: (self.l12log.extend([67, s32(o_.arg(0))]), 0)[1], 4)
-            o.stub_function(ADD_TIMER, self.add_timer, 0x18)
-            o.stub_function(REMOVE_TIMER, self.remove_timer, 8)
-            o.stub_function(SET_CURSOR, lambda o_: 0, 4)
-            o.stub_function(SEND_CHAT, lambda o_: (self.l12log.extend([70, s32(o_.arg(0)), *self.text(o_.arg(1))]), 0)[1], 8)
-            o.stub_function(HOME_TEAM, lambda o_: (self.l12log.append(71), self.home)[1], 0)
-            o.stub_function(SHOW_SCREEN, lambda o_: (self.l12log.extend([75, s32(o_.arg(0))]), 0)[1], 4)
-            o.stub_function(LOAD_STRING, self.load_string, 0)
+        o.stub_function(IS_CHANNEL, lambda o_: (self.l12log.extend([67, s32(o_.arg(0))]), 0)[1], 4)
+        o.stub_function(ADD_TIMER, self.add_timer, 0x18)
+        o.stub_function(REMOVE_TIMER, self.remove_timer, 8)
+        o.stub_function(SET_CURSOR, lambda o_: 0, 4)
+        o.stub_function(SEND_CHAT, lambda o_: (self.l12log.extend([70, s32(o_.arg(0)), *self.text(o_.arg(1))]), 0)[1], 8)
+        o.stub_function(HOME_TEAM, lambda o_: (self.l12log.append(71), self.home)[1], 0)
+        o.stub_function(SHOW_SCREEN, lambda o_: (self.l12log.extend([75, s32(o_.arg(0))]), 0)[1], 4)
+        o.stub_function(LOAD_STRING, self.load_string, 0)
         self.home = o.alloc(0x20)
         self.vt = o.alloc(0x200)
         o.u32(self.vt + 0xfc, SHOW_SCREEN)
@@ -117,19 +117,16 @@ class Screen(tbr.Brief):
         o.u32(self.session, self.vt)
         self.lobby.append(o.alloc(0x600))
         o.u32(self.lobby[0], self.vt)
-        if not SKIP & 1:
-            window = o.call(LOBJ_NEW, stack_args=(0x4bc,))
-            o.call(tw.OBJ_CTOR, ecx=window)
-            o.u32(window, LOBJ_VTABLE)
-            o.u32(SCREEN_WINDOW, window)
-        ticker = 0
-        if not SKIP & 2:
-            ticker = o.call(LOBJ_NEW, stack_args=(0x5e0,))
-            o.call(tw.OBJ_CTOR, ecx=ticker)
-            o.u32(ticker, 0x00782cac)
-            o.call(0x00729520, ecx=ticker)
-            o.call(0x007297c0, ecx=ticker, stack_args=(self.fonts_at[1],))
-            o.u32(0x007ab1a0, self.fonts_at[1])
+        window = o.call(LOBJ_NEW, stack_args=(0x4bc,))
+        o.call(tw.OBJ_CTOR, ecx=window)
+        o.u32(window, LOBJ_VTABLE)
+        o.u32(SCREEN_WINDOW, window)
+        ticker = o.call(LOBJ_NEW, stack_args=(0x5e0,))
+        o.call(tw.OBJ_CTOR, ecx=ticker)
+        o.u32(ticker, 0x00782cac)
+        o.call(0x00729520, ecx=ticker)
+        o.call(0x007297c0, ecx=ticker, stack_args=(self.fonts_at[1],))
+        o.u32(0x007ab1a0, self.fonts_at[1])
         o.u32(lg, ticker)
         self.ticker = ticker
         self.l12log = []
@@ -139,7 +136,7 @@ class Screen(tbr.Brief):
         o.u32(self.mission + 0x20, 0)
         self.mp = o.alloc(0x400)
         o.u32(self.mp + 4, o.alloc(0x100))
-        for k, off in enumerate((0x113c, 0x1148, 0x1160, 0x116c) if not SKIP & 4 else ()):
+        for k, off in enumerate((0x113c, 0x1148, 0x1160, 0x116c)):
             port = self.new_lport()
             o.call(tbr.LPORT_INIT, ecx=port, stack_args=(40, 12, u(-1)))
             pixels = bytes(made.randrange(256) for _ in range(40 * 12))
@@ -285,8 +282,6 @@ class Screen(tbr.Brief):
 
     def ev12(self, typ, x, y, key=0, w=0, scan=0):
         o = self.o
-        if __import__('os').environ.get('TRACE'):
-            print('EVENT', typ, x, y, hex(key), w, 'cheats', o.r32(CHEATS), 'mp', hex(o.r32(MPLAYER)), 'keys', sorted(self.keys), 'res', s32(o.r32(RESOURCE)), file=sys.stderr, flush=True)
         ev = o.alloc(0x30)
         o.write(ev, bytes(0x30))
         o.u32(ev, typ)
@@ -321,8 +316,6 @@ class Screen(tbr.Brief):
             o.u32(o.r32(self.logistics + off) + 0x4c0, 1)
         what = f'round {rnd} step {k}'
         roll = r.random()
-        if __import__('os').environ.get('TRACE'):
-            print('STEP', k, round(roll, 3), 'mp', o.r32(MPLAYER) != 0, file=sys.stderr, flush=True)
         if roll < 0.08:
             self.scall(0, 'drawBackground', DRAW_BG)
             self.seen['backgrounds'] += 1

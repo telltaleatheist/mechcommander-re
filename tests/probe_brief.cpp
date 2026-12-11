@@ -478,3 +478,271 @@ PROBE void probe_s12_free() {
     fsScreen = nullptr;
   }
 }
+
+// L13 (docs/logistics.md): Logistics' screen switching, on the L12 world: the screens it switches between, the ports it slides
+// and the calls its unported callees get, logged as the original's stand-ins log them.
+namespace {
+struct SessionStub : aObject {
+  void ShowGUIWindow(int32_t show) override { fsPush({75, show}); }
+};
+lObject* s13Main = nullptr;
+LogInvScreen* s13Purchase = nullptr;
+LogInvScreen* s13Lab = nullptr;
+lObject* s13Chat = nullptr;
+lObject* s13NetWin = nullptr;
+SessionStub* s13SessionPtr = nullptr;
+#define s13Session (*s13SessionPtr)
+lPort* s13From = nullptr;
+lPort* s13To = nullptr;
+uint32_t s13Clock = 0, s13Step = 100;
+std::string s13NetName;
+struct S13Saved {
+  BriefingScreen* briefing;
+  aObject* session;
+  aObject* lobby;
+  aObject* main;
+  LogInvScreen* purchase;
+  lObject* lab;
+  LogChatWindow* chat;
+  aObject* network;
+  lPort* from;
+  lPort* to;
+} s13Saved;
+
+uint32_t s13Hash(aObject* screen) {
+  const int32_t n = screen->numberOfChildren();
+  if (n == 0) return 0;
+  auto* layer = static_cast<lObject*>(screen->child(n - 1));
+  aPort* port = layer->lport();
+  uint32_t h = 2166136261u;
+  const int32_t count = port->width() * port->height();
+  for (int32_t i = 0; i < count; ++i) h = (h ^ port->bitmap()->buffer[i]) * 16777619u;
+  return h;
+}
+aObject* s13Screen(int32_t which) {
+  aObject* all[] = {fsScreen, s13Purchase, s13Lab, s13Main, &s13Session};
+  return all[which];
+}
+int32_t s13Kind(aObject* a) {
+  if (a == nullptr) return 0;
+  for (int32_t i = 0; i < 5; ++i)
+    if (a == s13Screen(i)) return i + 1;
+  return 6;
+}
+}  // namespace
+
+PROBE void probe_s13_hooks() {
+  auto& h = logScreenHooks;
+  h.activateTgaPalette = [](const char* name) {
+    fsPush({80, int32_t(std::strlen(name))});
+    for (const char* c = name; *c != 0; ++c) fsPush({uint8_t(*c)});
+  };
+  h.counter = []() {
+    const uint32_t c = s13Clock;
+    s13Clock += s13Step;
+    return c;
+  };
+  h.frequency = []() { return 1000u; };
+  h.destroyMultiplayer = []() { fsPush({88}); };
+  h.activateSession = [](aObject*, int32_t a) { fsPush({81, a}); };
+  h.drawPurchaseBackground = [](LogInvScreen*) { fsPush({82}); };
+  h.drawRepairBackground = [](LogInvScreen*) { fsPush({83}); };
+  h.setUpInventory = [](LogInvScreen*, int32_t mode) { fsPush({84, mode}); };
+  h.setUpPurchase = [](LogInvScreen*, int32_t mode) { fsPush({85, mode}); };
+  h.selectMech = [](LogInvScreen*, LogMech* m) { fsPush({86, int32_t(m != nullptr)}); };
+  h.selectVehicle = [](LogInvScreen*, LogVehicle* v) { fsPush({87, int32_t(v != nullptr)}); };
+  missionHooks.deleteMultiPlayer = [](void*) { fsPush({89}); };
+  briefingScreenHooks.showSessionScreen = [](int32_t show) { logFields.chatWindow->ShowGUIWindow(show); };
+  briefingScreenHooks.removeLobbyTimers = []() {
+    if (s13Purchase->timerOn != 0) {
+      application->RemoveTimer(s13Purchase, 7);
+      s13Purchase->timerOn = 0;
+    }
+    if (s13Lab->timerOn != 0) {
+      application->RemoveTimer(s13Lab, 8);
+      s13Lab->timerOn = 0;
+    }
+  };
+  logGenHooks.updateDisplay = []() {
+    fsPush({68, int32_t(s13Hash(logFields.currentScreen))});
+    return int32_t(0);
+  };
+}
+
+PROBE void probe_s13_ticker() {
+  auto* port = new lPort;
+  port->init(0x10, 0x10, -1);
+  logFields.ticker->init(3, 3, 0xcd, 1, port);
+}
+PROBE void probe_s13_missionpath(const char* path) { std::strncpy(missionPath, path, sizeof missionPath - 1); }
+
+// The screens (the briefing's is the L12 screen's), the two slide ports and the picture ports, as the original's.
+PROBE void probe_s13_make() {
+  if (s13SessionPtr == nullptr) s13SessionPtr = new SessionStub;
+  s13Saved = {logFields.briefingScreen, logFields.sessionScreen, logFields.lobbyScreen, logFields.mainScreen,
+              logFields.purchaseScreen, logFields.labScreen, logFields.chatWindow, logFields.networkWindow,
+              logFields.transitionFrom, logFields.transitionTo};
+  s13Main = new lObject;
+  s13Main->lObject::init(0, 0, 0x100, 0x80, nullptr, nullptr);
+  s13Purchase = new LogInvScreen;
+  s13Purchase->lObject::init(0, 0, 0x100, 0x80, nullptr, nullptr);
+  s13Lab = new LogInvScreen;
+  s13Lab->lObject::init(0, 0, 0x100, 0x80, nullptr, nullptr);
+  s13Chat = new lObject;
+  s13Chat->lObject::init(0, 0, 0xe7, 0x40, nullptr, nullptr);
+  s13NetWin = new lObject;
+  s13NetWin->lObject::init(0, 0, 0x40, 0x20, nullptr, nullptr);
+  s13Main->addChild(s13NetWin);
+  s13From = new lPort;
+  s13From->init(0x1ab, 0x16c, -1);
+  s13To = new lPort;
+  s13To->init(0x1ab, 0x16c, -1);
+  s13Purchase->pane = s13Lab->pane = fsScreen->missionPane;
+  logFields.briefingScreen = fsScreen;
+  logFields.mainScreen = s13Main;
+  logFields.purchaseScreen = s13Purchase;
+  logFields.labScreen = s13Lab;
+  logFields.sessionScreen = &s13Session;
+  logFields.lobbyScreen = &s13Session;
+  logFields.chatWindow = reinterpret_cast<LogChatWindow*>(s13Chat);
+  logFields.networkWindow = s13NetWin;
+  logFields.transitionFrom = s13From;
+  logFields.transitionTo = s13To;
+  fsLog.clear();
+}
+
+PROBE void probe_s13_pic(int32_t k, const char* pixels) {
+  auto* port = new lPort;
+  port->init(40, 12, -1);
+  std::memcpy(port->bitmap()->buffer, pixels, 40 * 12);
+  lPort** slot[] = {&logFields.mainPicture,     &logFields.mainPictureMP,  &logFields.briefingPicture, &logFields.briefingCurrent,
+                    &logFields.purchasePicture, &logFields.purchaseCurrent, &logFields.repairPicture,  &logFields.repairCurrent};
+  *slot[k] = port;
+}
+PROBE void probe_s13_ports(const char* from, const char* to) {
+  std::memcpy(s13From->bitmap()->buffer, from, 0x1ab * 0x16c);
+  std::memcpy(s13To->bitmap()->buffer, to, 0x1ab * 0x16c);
+}
+PROBE void probe_s13_missionname(const char* text) {
+  if (text == nullptr || text[0] == 0) {
+    logFields.missionName = nullptr;
+    return;
+  }
+  const size_t n = std::strlen(text) + 1;
+  char* copy = static_cast<char*>(logisticsHeap->malloc(uint32_t(n)));
+  std::memcpy(copy, text, n);
+  logFields.missionName = copy;
+}
+PROBE void probe_s13_set(int32_t what, int32_t value) {
+  switch (what) {
+    case 0: logFields.currentScreen = value < 0 ? nullptr : s13Screen(value); break;
+    case 1: logFields.screenState = value; break;
+    case 2: logFields.previousScreenState = value; break;
+    case 3: logFields.inventoryMode = value; break;
+    case 4: s13Purchase->timerOn = value; break;
+    case 5: s13Lab->timerOn = value; break;
+    case 6: s13Lab->field4cc = value; break;
+    case 7: s13Lab->field4d0 = value; break;
+    case 8: s13Step = uint32_t(value); s13Clock = 0; break;
+    case 9: maxDeployTonnage = value; break;
+    case 10: fsScreen->chatTimer = value; break;
+    case 11: fsScreen->field4d4 = value; break;
+    case 12: logFields.requiredAssigned = value; break;
+    case 13: s13NetName = "scenario"; logFields.networkMission = value != 0 ? s13NetName.data() : nullptr; break;
+    case 14: logFields.chatWindow = value != 0 ? reinterpret_cast<LogChatWindow*>(s13Chat) : nullptr; break;
+    case 15:
+      if (s13Chat->parent != nullptr) s13Chat->parent->removeChild(s13Chat);
+      if (value != 0) fsScreen->addChild(s13Chat);
+      break;
+    default: break;
+  }
+}
+PROBE void probe_s13_call(int32_t which, int32_t a, int32_t b) {
+  Logistics log;
+  switch (which) {
+    case 0: log.showLogScreen(a, b); break;
+    case 1: log.setUpMainScreen(a); break;
+    case 2: log.setUpPurchaseScreen(a); break;
+    case 3: log.drawScreenButtons(); break;
+    case 4: log.setUpBriefingScreen(a); break;
+    case 5: log.setUpSessionScreen(); break;
+    case 6: log.setUpRepairScreen(a); break;
+    case 7: log.getCurrentMission(); break;
+    case 8: log.transition(s13From, s13To, a); break;
+    default: break;
+  }
+}
+PROBE int32_t probe_s13_dump(int32_t* out) {
+  int32_t n = 0;
+  const auto bits = [](float f) {
+    int32_t v;
+    std::memcpy(&v, &f, 4);
+    return v;
+  };
+  for (int32_t v : {s13Kind(logFields.currentScreen), logFields.screenState, logFields.previousScreenState, s13Purchase->timerOn,
+                    s13Lab->timerOn, fsScreen->chatTimer, fsScreen->field4d4, int32_t(fsScreen->shownBox != nullptr),
+                    fsScreen->field5c8, maxDeployTonnage, fsScreen->showing, s13Purchase->showing, s13Lab->showing, s13Main->showing,
+                    s13Chat->showing, s13Session.showing, int32_t(fsScreen->missionPort != nullptr),
+                    fsScreen->missionPort != nullptr ? fsScreen->missionPort->width() : 0,
+                    fsScreen->missionPort != nullptr ? fsScreen->missionPort->height() : 0})
+    out[n++] = v;
+  for (int32_t i = 0; i < 16; ++i) out[n++] = logFields.deploySlot[i];
+  for (int32_t i = 0; i < 8; ++i) out[n++] = bits(logFields.mpPositionTail[i]);
+  for (int32_t i = 0; i < 24; ++i)
+    for (int32_t k = 0; k < 3; ++k) out[n++] = bits(logFields.dropOffset[i][k]);
+  const char* name = logFields.missionName != nullptr ? logFields.missionName : "";
+  for (int32_t i = 0; i < 40 && (i == 0 || name[i - 1] != 0); ++i) out[n++] = uint8_t(name[i]);
+  out[n++] = int32_t(events.MPlayer != nullptr);
+  out[n++] = s13Chat->parent == nullptr ? 0 : s13Kind(s13Chat->parent);
+  out[n++] = s13NetWin->parent == nullptr ? 0 : s13Kind(s13NetWin->parent);
+  out[n++] = logFields.ticker->parent == nullptr ? 0 : s13Kind(logFields.ticker->parent);
+  return n;
+}
+PROBE int32_t probe_s13_pixels(int32_t which, uint8_t* out) {
+  aPort* port = nullptr;
+  if (which == 4) port = s13From;
+  if (which == 5) port = s13To;
+  if (which < 4) port = static_cast<lObject*>(s13Screen(which))->lport();
+  if (port == nullptr || port->bitmap() == nullptr || port->bitmap()->buffer == nullptr) return -1;
+  const int32_t n = port->width() * port->height();
+  std::memcpy(out, port->bitmap()->buffer, size_t(n));
+  return n;
+}
+PROBE int32_t probe_s13_timers(int32_t which, int32_t* out) {
+  int32_t n = 0;
+  aTimerManager* m = application->timerManager;
+  for (int32_t i = 0; i < m->count; ++i)
+    if (m->timers[i] != nullptr && m->timers[i]->object == s13Screen(which)) out[n++] = m->timers[i]->id;
+  return n;
+}
+PROBE void probe_s13_detach() {
+  for (aObject* a : {static_cast<aObject*>(logFields.ticker), static_cast<aObject*>(s13Chat), static_cast<aObject*>(s13NetWin)})
+    if (a->parent != nullptr) a->parent->removeChild(a);
+}
+PROBE void probe_s13_free(int32_t which) {
+  switch (which) {
+    case 0:
+      application->RemoveTimer(s13Purchase, 7);
+      application->RemoveTimer(s13Lab, 8);
+      delete s13Main;
+      s13Main = nullptr;
+      logFields.mainScreen = s13Saved.main;
+      break;
+    case 1: delete s13Purchase; s13Purchase = nullptr; logFields.purchaseScreen = s13Saved.purchase; break;
+    case 2: delete s13Lab; s13Lab = nullptr; logFields.labScreen = s13Saved.lab; break;
+    case 3: delete s13Chat; s13Chat = nullptr; logFields.chatWindow = s13Saved.chat; break;
+    case 4: delete s13NetWin; s13NetWin = nullptr; logFields.networkWindow = s13Saved.network; break;
+    case 5: s13From->destroy(); delete s13From; s13From = nullptr; logFields.transitionFrom = s13Saved.from; break;
+    default:
+      s13To->destroy();
+      delete s13To;
+      s13To = nullptr;
+      logFields.transitionTo = s13Saved.to;
+      logFields.lobbyScreen = s13Saved.lobby;
+      logFields.sessionScreen = s13Saved.session;
+      logFields.briefingScreen = s13Saved.briefing;
+      logFields.networkMission = nullptr;
+      logFields.requiredAssigned = 0;
+      break;
+  }
+}

@@ -7,6 +7,8 @@
 #include "gui/aobject.h"
 #include "logistics/lport.h"
 
+class ScrollPane;
+
 class FitIniFile;
 
 // _LogInventoryStat (0x1c bytes in the original): one of a component's copies. FIX (A): docs/fixes.md (LogInventoryStat).
@@ -503,8 +505,63 @@ class DropSlot {
   static void operator delete(void* p);
 };
 
+// The mech lab's two screens, as far as Logistics reaches into them (L18, L22, L25 give the rest). FIX (A): docs/fixes.md (LogScreenHooks).
+class LogInvScreen : public lObject {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4ec); }
+  static void operator delete(void* p) { lObject::operator delete(p); }
+  int32_t field4bc = 0;      // +0x4bc
+  int32_t timerOn = 0;       // +0x4c0 (the lobby timer is set)
+  int32_t field4c4 = 0;      // +0x4c4
+  ScrollPane* pane = nullptr;  // +0x4c8
+  int32_t field4cc = 0;      // +0x4cc
+  int32_t field4d0 = 0;      // +0x4d0
+  int32_t field4d4[6] = {};  // +0x4d4
+};
+// The routines Logistics' screen switching calls that belong to later stories, and the Win32 calls it makes.
+// FIX (A): docs/fixes.md (LogScreenHooks).
+void logActivateTgaPalette(const char* name);  // aSystem::activatePaletteFromTGA 0x00615240
+uint32_t logCounter();                         // QueryPerformanceCounter 0x0077a0ac (import), its low part
+uint32_t logFrequency();                       // QueryPerformanceFrequency 0x0077a0a0 (import), its low part
+struct LogScreenHooks {
+  void (*activateTgaPalette)(const char* name) = logActivateTgaPalette;  // stands for aSystem::activatePaletteFromTGA 0x00615240
+  uint32_t (*counter)() = logCounter;      // stands for QueryPerformanceCounter 0x0077a0ac (import)
+  uint32_t (*frequency)() = logFrequency;  // stands for QueryPerformanceFrequency 0x0077a0a0 (import)
+  void (*destroyMultiplayer)() = nullptr;  // stands for Logistics::destroyMultiplayer 0x006f0b60 (M2)
+  void (*activateSession)(aObject* screen, int32_t arg) = nullptr;  // stands for SessionScreen::activate 0x0070e120 (M3)
+  void (*drawPurchaseBackground)(LogInvScreen* screen) = nullptr;   // stands for PurchaseScreen::drawBackground 0x00706a90 (L25)
+  void (*drawRepairBackground)(LogInvScreen* screen) = nullptr;     // stands for RepairScreen::drawBackground 0x007082d0 (L22)
+  // stands for LogInvScreen::setUpMechInv 0x00709b20, setUpPilotInv 0x00709f60, setUpCompInv 0x0070a230 and
+  // setUpVhclInv 0x0070a500 by mode 0 to 3, each called with (1, 1) (L18)
+  void (*setUpInventory)(LogInvScreen* screen, int32_t mode) = nullptr;
+  // stands for LogInvScreen::setUpMechPurchase 0x00709de0, setUpPilotPurchase 0x0070a8f0, setUpCompPurchase 0x0070aaa0
+  // and setUpVehiclePurchase 0x0070a7c0 by mode 0 to 3 (L18)
+  void (*setUpPurchase)(LogInvScreen* screen, int32_t mode) = nullptr;
+  void (*selectMech)(LogInvScreen* screen, LogMech* mech) = nullptr;        // stands for RepairScreen::selectMech 0x00707650 (L22)
+  void (*selectVehicle)(LogInvScreen* screen, LogVehicle* vehicle) = nullptr;  // stands for RepairScreen::selectVehicle 0x00707710 (L22)
+};
+extern LogScreenHooks logScreenHooks;
+
 class Logistics {
  public:
+  // MCX.EXE 2.99.7.2601 @ 0x006f1a20 ?showLogScreen@Logistics@@QAEXHH@Z
+  void showLogScreen(int32_t show, int32_t palette);
+  // MCX.EXE 2.99.7.2601 @ 0x006f1a80 ?setUpMainScreen@Logistics@@QAEJH@Z
+  int32_t setUpMainScreen(int32_t keepPrevious);
+  // MCX.EXE 2.99.7.2601 @ 0x006f3780 ?setUpPurchaseScreen@Logistics@@QAEJH@Z
+  int32_t setUpPurchaseScreen(int32_t slide);
+  // MCX.EXE 2.99.7.2601 @ 0x006f3c30 ?drawScreenButtons@Logistics@@QAEXXZ
+  void drawScreenButtons();
+  // MCX.EXE 2.99.7.2601 @ 0x006f3dc0 ?setUpBriefingScreen@Logistics@@QAEJH@Z
+  int32_t setUpBriefingScreen(int32_t slide);
+  // MCX.EXE 2.99.7.2601 @ 0x006f4390 ?setUpSessionScreen@Logistics@@QAEJXZ
+  int32_t setUpSessionScreen();
+  // MCX.EXE 2.99.7.2601 @ 0x006f43f0 ?setUpRepairScreen@Logistics@@QAEJH@Z
+  int32_t setUpRepairScreen(int32_t slide);
+  // MCX.EXE 2.99.7.2601 @ 0x006fc810 ?getCurrentMission@Logistics@@QAEXXZ
+  void getCurrentMission();
+  // MCX.EXE 2.99.7.2601 @ 0x006fce70 ?transition@Logistics@@QAEXPAVlPort@@0H@Z
+  void transition(lPort* from, lPort* to, int32_t direction);
   // MCX.EXE 2.99.7.2601 @ 0x006fae20 ?setPilot@Logistics@@QAEXJJ@Z
   void setPilot(int32_t mech, int32_t pilot);
   // MCX.EXE 2.99.7.2601 @ 0x006faf10 ?reorderMechs@Logistics@@QAEXXZ

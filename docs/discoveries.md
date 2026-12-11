@@ -1826,3 +1826,16 @@ When a mission ends the game writes the next mission's starting force from what 
 - On the briefing, the Ctrl+Alt+= cheat that should give 1000 resource points never works: the game compares the key with the wrong number.
 - On the briefing's launch button, a force of 0x33 or more mechs and vehicles gets a dialog asking to sell back the extra ones
   instead of starting the mission.
+
+## Moving between the logistics screens (MC1-240)
+
+- In a multiplayer game, going to the mech lab's purchase page while the chat is quiet stops the purchase page's lobby timer
+  but clears the mech lab's flag, not the purchase page's: the purchase page still thinks its timer runs.
+- Leaving a multiplayer game for the main screen stops the lobby timers of the purchase and mech lab pages without clearing
+  their flags.
+- A mission file that gives a drop zone more than four slots turns on the slots of the next zone too (the slot numbers run on
+  from zone to zone, four to a zone).
+- A mission file that cannot be opened is skipped quietly: the old briefing text and map name stay, and the file's reader is
+  never freed.
+- The slide between two logistics screens runs for a quarter second by the clock, drawing as many frames as the machine
+  manages; the new page moves in at 1708 pixels a second.

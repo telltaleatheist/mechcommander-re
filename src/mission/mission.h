@@ -81,7 +81,10 @@ void playScenario();
 // MCX.EXE 2.99.7.2601 @ 0x00729b40 ?RunMission@@YAXXZ (RunMission)
 void RunMission();
 
-// What the flow calls that isn't ported.
+// What the flow calls that isn't ported, and the Logistics functions the tests stand in for. FIX (A): docs/fixes.md (MissionHooks).
+void missionGetCurrentMission(void* log);                      // Logistics::getCurrentMission 0x006fc810
+void missionShowLogScreen(void* log, int32_t a, int32_t b);    // Logistics::showLogScreen 0x006f1a20
+int32_t missionSetUpBriefingScreen(void* log, int32_t a);      // Logistics::setUpBriefingScreen 0x006f3dc0
 struct MissionHooks {
   // stands for operator new 0x007602a4 (0x1908 bytes) and Logistics' inline constructor (MC1-211)
   void* (*newLogistics)() = nullptr;
@@ -89,21 +92,14 @@ struct MissionHooks {
   // stands for Logistics::destroy 0x006f0d90, its inline destructor and delete (MC1-211): 0x0072adc2 in destroy (its
   // first lists Del'd, the third freed node by node), 0x0072b7fd in StartScenario (all three Del'd)
   void (*deleteLogistics)(void* log, int32_t fromStart) = nullptr;
-  void (*getCurrentMission)(void* log) = nullptr;  // stands for Logistics::getCurrentMission 0x006fc810 (MC1-211)
-  void (*showLogScreen)(void* log, int32_t a, int32_t b) = nullptr;  // stands for Logistics::showLogScreen 0x006f1a20 (MC1-211)
+  void (*getCurrentMission)(void* log) = missionGetCurrentMission;  // the real Logistics::getCurrentMission 0x006fc810 by default
+  void (*showLogScreen)(void* log, int32_t a, int32_t b) = missionShowLogScreen;  // the real Logistics::showLogScreen 0x006f1a20 by default
   // stands for Logistics::prepareScenario 0x006f6b60 (MC1-211)
   int32_t (*prepareScenario)(void* log, char* name, const char* bridge) = nullptr;
   // stands for Logistics::loadCampaign 0x006f4de0 (MC1-211)
   int32_t (*loadCampaign)(void* log, const char* name, const char* ext, int32_t a, int32_t b) = nullptr;
-  // stands for Logistics::setUpBriefingScreen 0x006f3dc0 (MC1-211)
-  int32_t (*setUpBriefingScreen)(void* log, int32_t a) = nullptr;
-  // stands for Logistics +0x4b4 vtable +0x104 (MC1-211)
-  int32_t (*logScreenShowing)(void* log) = nullptr;
-  bool (*logOnMainScreen)(void* log) = nullptr;  // stands for Logistics +0x4b4 == +0x4cc (MC1-211)
-  void (*hideLogScreen)(void* log) = nullptr;  // stands for Logistics +0x4b4 vtable +0xfc(0) (MC1-211)
-  void (*logToMainScreen)(void* log) = nullptr;  // stands for Logistics +0x4b4 = +0x4cc, +0x224 = 1 (MC1-211)
-  int32_t* (*logMission)(void* log) = nullptr;  // stands for Logistics +0xc (MC1-211)
-  char* (*logNetworkMission)(void* log) = nullptr;  // stands for Logistics +0x1904 (MC1-211)
+  // the real Logistics::setUpBriefingScreen 0x006f3dc0 by default
+  int32_t (*setUpBriefingScreen)(void* log, int32_t a) = missionSetUpBriefingScreen;
   // stands for Mission::init's lobby-failed dialog on Logistics 0x0072a310..0x0072a3c7 (MC1-211)
   void (*lobbyFailedDialog)(void* log, const char* text) = nullptr;
   // MissionLogisticsBridge::missionResultsStartingFitWriter 0x007111e0 (the real writer by default)

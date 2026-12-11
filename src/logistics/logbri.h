@@ -86,11 +86,15 @@ extern BriefingHooks briefingHooks;
 // FIX (A): docs/fixes.md (BriefingScreenHooks)
 void briefStartScenario(char* name);        // Mission::StartScenario 0x0072b720 on events.mission
 int32_t briefIsChannelPlaying(int32_t channel);  // SoundSystem::isChannelPlaying 0x0073a6c0
+void briefDrawScreenButtons();                   // Logistics::drawScreenButtons 0x006f3c30
+void briefSetUpPurchaseScreen(int32_t slide);    // Logistics::setUpPurchaseScreen 0x006f3780
+void briefSetUpRepairScreen(int32_t slide);      // Logistics::setUpRepairScreen 0x006f43f0
+void briefSetUpMainScreen(int32_t keepPrevious);  // Logistics::setUpMainScreen 0x006f1a80
 struct BriefingScreenHooks {
-  void (*drawScreenButtons)() = nullptr;           // stands for Logistics::drawScreenButtons 0x006f3c30
-  void (*setUpPurchaseScreen)(int32_t) = nullptr;  // stands for Logistics::setUpPurchaseScreen 0x006f3780
-  void (*setUpRepairScreen)(int32_t) = nullptr;    // stands for Logistics::setUpRepairScreen 0x006f43f0
-  void (*setUpMainScreen)(int32_t) = nullptr;      // stands for Logistics::setUpMainScreen 0x006f1a80
+  void (*drawScreenButtons)() = briefDrawScreenButtons;           // stands for Logistics::drawScreenButtons 0x006f3c30
+  void (*setUpPurchaseScreen)(int32_t) = briefSetUpPurchaseScreen;  // stands for Logistics::setUpPurchaseScreen 0x006f3780
+  void (*setUpRepairScreen)(int32_t) = briefSetUpRepairScreen;    // stands for Logistics::setUpRepairScreen 0x006f43f0
+  void (*setUpMainScreen)(int32_t) = briefSetUpMainScreen;      // stands for Logistics::setUpMainScreen 0x006f1a80
   void (*processCheatCode)(int16_t) = nullptr;     // stands for Logistics::processCheatCode 0x006ffa50
   void (*checkExit)() = nullptr;                   // stands for CheckExit 0x007062d0
   void (*startScenario)(char* name) = briefStartScenario;  // stands for Mission::StartScenario 0x0072b720

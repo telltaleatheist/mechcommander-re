@@ -564,3 +564,41 @@ the calls to the stand-ins, the timers, the ticker's text, the state, the logist
 movie itself is not played there (the Smacker player has its own tests); `gui_logistics_l12_guards` (ASan) runs the
 wild inputs: a deployed mech and vehicle with no block, drop zones at 1e9 meters, a force over the limit, a missing movie.
 `diff_logistics_brief` (L11) now runs the original's real `setUpDeploy`, `calcTonnages` and `drawTonnageBar` too.
+
+## L13: moving between the logistics screens (MC1-240)
+
+Ported in `src/logistics/logscreen.cpp` (methods of the empty `Logistics` class, which work on `logFields`):
+
+| Address | Function | What it does |
+|---|---|---|
+| 0x006f1a20 | `showLogScreen` | loads the palette of `logart\lsrupm05.tga` when asked, then shows or hides the current screen (its vtable slot 0xfc) |
+| 0x006f1a80 | `setUpMainScreen` | hides the current screen, makes the main screen current (state 1); in multiplayer, ends the game: the multiplayer object is destroyed and deleted, the timers stopped, the lobby screen hidden; resets the chat window |
+| 0x006f4390 | `setUpSessionScreen` | hides the current screen, shows the session screen (state 8) and activates it |
+| 0x006f3c30 | `drawScreenButtons` | on the briefing, purchase or mech lab screen: the three tab pictures and the current tab's lit one |
+| 0x006fce70 | `transition` | a quarter-second slide between two ports on a new layer of the current screen, by the performance counter, 427 pixels a quarter second |
+| 0x006f3780 | `setUpPurchaseScreen` | the purchase screen (state 2): the lobby timer, the ticker, the buttons, the inventory set-ups, the network window, and the slide from the briefing or the mech lab |
+| 0x006f43f0 | `setUpRepairScreen` | the same for the mech lab (state 4), with the first mech or vehicle selected when nothing is |
+| 0x006f3dc0 | `setUpBriefingScreen` | the briefing (state 3): the slot covers, the mission text, the mech blocks, the chat window and the network window in multiplayer, the first block's box, the slide in |
+| 0x006fc810 | `getCurrentMission` | the mission's `.fit`: the tonnage limit, the briefing text (drawn through SMUTI into the mission pane's port), the terrain's name, and each drop zone's slots, position and offsets |
+
+`Logistics::init`'s own screens (`RepairScreen`, `PurchaseScreen`, `SessionScreen`) are not ported yet: the switching treats the
+purchase and mech lab screens as `LogInvScreen` (their two fields it reads) and calls the later stories' routines through
+`LogScreenHooks` (the palette load, the inventory set-ups of L18, the two backgrounds of L22 and L25, `selectMech`,
+`selectVehicle`, `destroyMultiplayer` of M2, `SessionScreen::activate` of M3, and the performance counter and frequency).
+
+Retired by this story: `BriefingScreenHooks`' four screen hooks (`drawScreenButtons`, `setUpPurchaseScreen`,
+`setUpRepairScreen`, `setUpMainScreen`) default to the ported functions, and `MissionHooks`' `logScreenShowing`,
+`logOnMainScreen`, `hideLogScreen`, `logToMainScreen`, `logMission` and `logNetworkMission` are gone (the mission reads
+`logFields`). `MissionHooks::getCurrentMission`, `showLogScreen` and `setUpBriefingScreen` are test seams that default to the
+ported functions: only the mission tests replace them, as they keep their stand-ins for the whole Logistics. `processCheatCode`
+and `checkExit` stay hooks (L10 and M1).
+
+Tests: `diff_logistics_switch` (`tests/differential/test_logistics_switch.py`) runs the original's real `showLogScreen`,
+`setUpMainScreen`, `setUpPurchaseScreen`, `setUpRepairScreen`, `setUpBriefingScreen`, `setUpSessionScreen`,
+`drawScreenButtons`, `transition` and `getCurrentMission` beside the port's, on L12's world with the screens added: random
+current screens, screen states, timer flags and slide steps, single-player and multiplayer (the host and the other team), drop
+zones from none to six with any number of slots, missions that do not open, and every pixel of the screens and the two slide
+ports, each slide frame's hash, the calls to the later stories' routines, the timers, the sounds and the heap. The chat window
+is a plain screen there (its resize and reset belong to L5's test). `gui_logistics_l13_guards` (ASan) runs the wild inputs
+(seven drop zones, a home team of none, nine slots, no files, a transition onto a port of another size).
+`diff_mission`, `diff_mission_flow` and `diff_mission_run` reach the changed mission reads and were run again.

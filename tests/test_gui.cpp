@@ -2727,6 +2727,10 @@ TEST(gui_logistics_l12_guards) {
   briefingScreenHooks = BriefingScreenHooks();
   static int hooked = 0;
   hooked = 0;
+  briefingScreenHooks.drawScreenButtons = [] { ++hooked; };
+  briefingScreenHooks.setUpPurchaseScreen = [](int32_t) { ++hooked; };
+  briefingScreenHooks.setUpRepairScreen = [](int32_t) { ++hooked; };
+  briefingScreenHooks.setUpMainScreen = [](int32_t) { ++hooked; };
   briefingScreenHooks.team = [] { return 1; };
   briefingScreenHooks.homeTeamCount = [] { return 2; };
   briefingScreenHooks.localPlayerName = [] { return "Pilot"; };
@@ -2891,5 +2895,290 @@ TEST(gui_logistics_l12_guards) {
   guiFonts = savedFonts;
   std::memcpy(artPath, savedArt, sizeof artPath);
   std::memcpy(terrainPath, savedTerrain, sizeof terrainPath);
+  std::filesystem::current_path(savedDir);
+}
+
+// MC1-240: Logistics' screen switching with wild input (ASan): seven drop zones, a home team of no players, nine slots, a
+// mission file that does not open, a transition onto a port of another size, every screen switched to and from in single
+// player and in multiplayer, and everything deleted (FIX (A), docs/fixes.md Logistics::getCurrentMission).
+TEST(gui_logistics_l13_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l13_guards/";
+  std::filesystem::create_directories(dir + "logart");
+  setWriteFolder(dir);
+  for (const char* name : {"lsbbk00", "lsbbk01", "lsbdw00", "lsbdw01", "lsbdw02", "lsbdw03", "lsbdw08", "lsbdf06", "lsb_op0",
+                           "lsb_op6", "lsbdf00", "lsbdf00a", "lsbdf01", "lsbdf02", "lsbdf03", "lsbdf04", "lsbdf05", "lsbdf07"})
+    writePicture(dir + "logart/" + name + ".tga", name == std::string("lsbbk00") ? 640 : 0x40, name == std::string("lsbbk00") ? 480 : 0x20, 9);
+  writePicture(dir + "gmission.log.tga", 64, 64, 4);
+  {
+    std::ofstream fit(dir + "gmission.fit", std::ios::binary);
+    fit << "FITini\r\n[TerrainData]\r\nl VerticesBlockSide = 20\r\nl BlocksMapSide = 8\r\nf MetersPerVertex = 5.5\r\nFITend\r\n";
+  }
+  {
+    std::ofstream text(dir + "brief.txt", std::ios::binary);
+    text << "The raiders hold the pass, strike before dawn and hold the ridge.\n";
+  }
+  const auto writeMission = [&](const char* name, int32_t zones, int32_t slots) {
+    std::ofstream fit(dir + name + ".fit", std::ios::binary);
+    fit << "FITini\r\n[Campaign]\r\nl MaxTonnage = 400\r\nst BriefingFile = \"brief.txt\"\r\nst ISBriefingFile = \"brief.txt\"\r\n"
+        << "st ClanBriefingFile = \"brief.txt\"\r\nst MapFile = \"gmission\"\r\nl NumDropZones = " << zones << "\r\n";
+    for (int32_t z = 0; z < zones; ++z) {
+      fit << "[DropZone" << z << "]\r\nl NumSlots = " << slots << "\r\nf PositionX = " << 10.5f * float(z) << "\r\nf PositionY = -3.25\r\n";
+      for (int32_t k = 0; k < 4; ++k)
+        fit << "f OffsetX" << k << " = 1.5\r\nf OffsetY" << k << " = -2.5\r\nf Rotation" << k << " = 90\r\n";
+    }
+    fit << "FITend\r\n";
+  };
+  char savedArt[sizeof artPath], savedTerrain[sizeof terrainPath], savedMissionPath[sizeof missionPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  std::memcpy(savedTerrain, terrainPath, sizeof terrainPath);
+  std::memcpy(savedMissionPath, missionPath, sizeof missionPath);
+  artPath[0] = 0;
+  terrainPath[0] = 0;
+  missionPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  std::vector<uint8_t> fontData = dotFont();
+  aFont dots;
+  dots.data = fontData.data();
+  for (int i = 0; i < 256; ++i) dots.colors[i] = uint8_t(i);
+  const GuiFonts savedFonts = guiFonts;
+  for (auto& row : guiFonts.fonts)
+    for (auto& f : row) f = &dots;
+  guiFonts.lgBlackFont = guiFonts.lgGreyFont = guiFonts.lgWhiteFont = guiFonts.blackFont = guiFonts.greenFont = &dots;
+  guiFonts.medBlackFont = guiFonts.medWhiteFont = guiFonts.medRedFont = guiFonts.medBlueFont = &dots;
+  guiFonts.redFont = guiFonts.blueFont = guiFonts.yellowDropFont = &dots;
+  static int asserts = 0;
+  asserts = 0;
+  const AssertHooks savedHooks = assertHooks;
+  assertHooks.showDialog = [](const char*, uint32_t) {
+    ++asserts;
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+  };
+  const LogGenHooks savedLog = logGenHooks;
+  logGenHooks.playSample = [](uint32_t) { return int32_t(0); };
+  logGenHooks.updateDisplay = [] { return 0; };
+  const BriefingHooks savedBriefing = briefingHooks;
+  briefingHooks = BriefingHooks();
+  const BriefingScreenHooks savedScreenHooks = briefingScreenHooks;
+  briefingScreenHooks = BriefingScreenHooks();
+  static int32_t homeTeam = 0;
+  homeTeam = 0;
+  briefingScreenHooks.team = [] { return 1; };
+  briefingScreenHooks.homeTeamCount = [] { return homeTeam; };
+  briefingScreenHooks.localPlayerName = [] { return "Pilot"; };
+  briefingScreenHooks.sendReadyForBattle = [] {};
+  briefingScreenHooks.sendChat = [](uint32_t, const char*) {};
+  briefingScreenHooks.startScenario = [](char*) {};
+  briefingScreenHooks.showSessionScreen = [](int32_t show) { logFields.chatWindow->ShowGUIWindow(show); };
+  const LogScreenHooks savedSwitch = logScreenHooks;
+  static int32_t switched = 0;
+  switched = 0;
+  logScreenHooks = LogScreenHooks();
+  logScreenHooks.activateTgaPalette = [](const char*) { ++switched; };
+  logScreenHooks.destroyMultiplayer = [] { ++switched; };
+  logScreenHooks.activateSession = [](aObject*, int32_t) { ++switched; };
+  logScreenHooks.drawPurchaseBackground = [](LogInvScreen*) { ++switched; };
+  logScreenHooks.drawRepairBackground = [](LogInvScreen*) { ++switched; };
+  logScreenHooks.setUpInventory = [](LogInvScreen*, int32_t) { ++switched; };
+  logScreenHooks.setUpPurchase = [](LogInvScreen*, int32_t) { ++switched; };
+  logScreenHooks.selectMech = [](LogInvScreen*, LogMech*) { ++switched; };
+  logScreenHooks.selectVehicle = [](LogInvScreen*, LogVehicle*) { ++switched; };
+  static uint32_t slideClock = 0;
+  slideClock = 0;
+  logScreenHooks.counter = [] { return slideClock += 90; };
+  logScreenHooks.frequency = [] { return 1000u; };
+  const MissionHooks savedMissionHooks = missionHooks;
+  missionHooks.deleteMultiPlayer = [](void*) { ++switched; };
+  static char* scenarioList[1] = {const_cast<char*>("scenario")};
+  static Mission guardMission;
+  guardMission.scenarios = scenarioList;
+  guardMission.scenarioId = 0;
+  Mission* savedMission = events.mission;
+  events.mission = &guardMission;
+  const BriefingBoxHooks savedBox = briefingBoxHooks;
+  briefingBoxHooks = BriefingBoxHooks();
+  const LogisticsFields savedFields = logFields;
+  const MechBriefDrag savedDrag = mechBriefDrag;
+  mechBriefDrag = MechBriefDrag();
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x400000, "LogisticsHeap") == 0);
+  logMechHooks = LogMechHooks();
+  logWarriorHooks = LogWarriorHooks();
+  logVehicleHooks = LogVehicleHooks();
+  const bool hadApplication = application != nullptr;
+  if (!hadApplication) application = new aSystem;
+  auto* window = new lObject;
+  lObject* savedWindow = static_cast<lObject*>(events.screenWindow);
+  events.screenWindow = window;
+  logFields.ticker = new Ticker;
+  logFields.ticker->setFont(&dots);
+  auto* tickerPort = new lPort;
+  tickerPort->init(0x10, 0x10, -1);
+  logFields.ticker->init(3, 3, 0xcd, 1, tickerPort);
+  logFields.movieName = nullptr;
+  logFields.warriorsA = new LogWarriorList;
+  logFields.warriorsB = new LogWarriorList;
+  logFields.mechsA = new LogMechList;
+  logFields.mechsB = new LogMechList;
+  logFields.vehiclesA = new LogVehicleList;
+  logFields.vehiclesB = new LogVehicleList;
+  maxDeployTonnage = 100;
+  curDeployTonnage = 0;
+  static const char terrainName[] = "gmission";
+  logFields.missionName = terrainName;
+
+  auto* briefing = new BriefingScreen;
+  briefing->init();
+  logFields.briefingScreen = briefing;
+  auto* mainScreen = new lObject;
+  mainScreen->init(0, 0, 0x100, 0x80, nullptr, nullptr);
+  auto* purchase = new LogInvScreen;
+  purchase->lObject::init(0, 0, 0x100, 0x80, nullptr, nullptr);
+  auto* lab = new LogInvScreen;
+  lab->lObject::init(0, 0, 0x100, 0x80, nullptr, nullptr);
+  purchase->pane = lab->pane = briefing->missionPane;
+  auto* chat = new LogChatWindow;
+  chat->init(0, 0, 0xe7, 0x40, 190 * 20);
+  auto* network = new lObject;
+  network->init(0, 0, 0x40, 0x20, nullptr, nullptr);
+  mainScreen->addChild(network);
+  struct Session : aObject {
+    void ShowGUIWindow(int32_t show) override { showing = show; }
+  } session;
+  logFields.mainScreen = mainScreen;
+  logFields.purchaseScreen = purchase;
+  logFields.labScreen = lab;
+  logFields.chatWindow = chat;
+  logFields.networkWindow = network;
+  logFields.sessionScreen = &session;
+  logFields.lobbyScreen = &session;
+  auto* from = new lPort;
+  from->init(0x1ab, 0x16c, -1);
+  auto* to = new lPort;
+  to->init(0x1ab, 0x16c, -1);
+  logFields.transitionFrom = from;
+  logFields.transitionTo = to;
+  lPort** pictures[] = {&logFields.mainPicture,     &logFields.mainPictureMP,   &logFields.briefingPicture, &logFields.briefingCurrent,
+                        &logFields.purchasePicture, &logFields.purchaseCurrent, &logFields.repairPicture,   &logFields.repairCurrent};
+  for (lPort** picture : pictures) {
+    *picture = new lPort;
+    (*picture)->init(40, 12, -1);
+  }
+  for (int32_t i = 0; i < 12; ++i) logFields.deploySlot[i] = 1, logFields.deployedMech[i][0] = logFields.deployedMech[i][1] = -1;
+  logFields.currentScreen = briefing;
+  Logistics log;
+
+  // A mission that does not open, then ones with seven drop zones and nine slots, single player and multiplayer, a home team
+  // of no players.
+  log.getCurrentMission();
+  writeMission("scenario", 7, 9);
+  log.getCurrentMission();
+  EXPECT(logFields.missionName != nullptr);
+  writeMission("scenario", 6, 4);
+  log.getCurrentMission();
+  log.setUpBriefingScreen(0);
+  events.MPlayer = &g;
+  logFields.networkMission = const_cast<char*>("scenario");
+  writeMission("scenario", 7, 9);
+  log.getCurrentMission();
+  homeTeam = 2;
+  log.getCurrentMission();
+  log.setUpBriefingScreen(1);
+  briefing->chatTimer = 1;
+  log.setUpPurchaseScreen(1);
+  log.setUpRepairScreen(-1);
+  log.setUpBriefingScreen(-1);
+  briefing->chatTimer = 0;
+  log.setUpPurchaseScreen(0);
+  log.setUpRepairScreen(1);
+  log.setUpSessionScreen();
+  log.setUpMainScreen(1);
+  EXPECT(events.MPlayer == nullptr);
+  logFields.networkWindow = network;
+  EXPECT(asserts >= 0);
+
+  // Single player: every screen to every other, with and without the slide.
+  for (int32_t slide : {0, 1, -1}) {
+    log.setUpPurchaseScreen(slide);
+    log.setUpRepairScreen(slide);
+    log.setUpBriefingScreen(slide);
+    log.setUpRepairScreen(slide);
+    log.setUpPurchaseScreen(slide);
+    log.setUpBriefingScreen(slide);
+    log.setUpMainScreen(0);
+    log.setUpSessionScreen();
+    log.drawScreenButtons();
+  }
+  for (aObject* screen : {static_cast<aObject*>(briefing), static_cast<aObject*>(purchase), static_cast<aObject*>(lab),
+                          static_cast<aObject*>(mainScreen)}) {
+    logFields.currentScreen = screen;
+    log.drawScreenButtons();
+    log.showLogScreen(1, 1);
+    log.showLogScreen(0, 0);
+  }
+
+  // A slide onto a port of another size, both ways.
+  auto* small = new lPort;
+  small->init(10, 10, -1);
+  logFields.currentScreen = purchase;
+  log.transition(from, small, 0);
+  log.transition(small, from, 1);
+  log.transition(small, small, 0);
+  delete small;
+  EXPECT(switched > 0);
+
+  // Everything deleted.
+  if (logFields.ticker->parent != nullptr) logFields.ticker->parent->removeChild(logFields.ticker);
+  if (network->parent != nullptr) network->parent->removeChild(network);
+  if (chat->parent != nullptr) chat->parent->removeChild(chat);
+  logFields.currentScreen = nullptr;
+  delete briefing;
+  delete mainScreen;
+  delete purchase;
+  delete lab;
+  delete chat;
+  delete network;
+  from->destroy();
+  delete from;
+  to->destroy();
+  delete to;
+  for (lPort** picture : pictures) {
+    (*picture)->destroy();
+    delete *picture;
+  }
+  logFields.mechsB->destroy();
+  delete logFields.mechsB;
+  delete logFields.mechsA;
+  delete logFields.warriorsA;
+  delete logFields.warriorsB;
+  delete logFields.vehiclesA;
+  delete logFields.vehiclesB;
+  delete logFields.ticker;
+  tickerPort->destroy();
+  delete tickerPort;
+  delete window;
+  events.screenWindow = savedWindow;
+  if (logFields.missionName != nullptr && logFields.missionName != terrainName)
+    logisticsHeap->free(const_cast<char*>(logFields.missionName));
+  logisticsHeap->walkHeap();
+  EXPECT(logisticsHeap->heapState == 0);
+  logisticsHeap->destroy();
+  delete logisticsHeap;
+  logisticsHeap = nullptr;
+  logFields = savedFields;
+  mechBriefDrag = savedDrag;
+  briefingHooks = savedBriefing;
+  briefingScreenHooks = savedScreenHooks;
+  logScreenHooks = savedSwitch;
+  missionHooks = savedMissionHooks;
+  events.mission = savedMission;
+  briefingBoxHooks = savedBox;
+  logGenHooks = savedLog;
+  assertHooks = savedHooks;
+  guiFonts = savedFonts;
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::memcpy(terrainPath, savedTerrain, sizeof terrainPath);
+  std::memcpy(missionPath, savedMissionPath, sizeof missionPath);
   std::filesystem::current_path(savedDir);
 }

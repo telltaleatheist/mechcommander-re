@@ -23,6 +23,8 @@
 #include "Object/cmponent.h"
 #include "Object/objtype.h"
 #include "Lib/aError.h"
+#include "logistics/loggen.h"
+#include "logistics/logistics.h"
 #include "Object/mover.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
@@ -333,7 +335,8 @@ int32_t Mission::init(char* name) {
     char text[0xfe];
     cLoadString(thisInstance, 0x370, text, 0xfe);
     if (missionHooks.lobbyFailedDialog) missionHooks.lobbyFailedDialog(globalLogPtr, text);
-    if (missionHooks.logToMainScreen) missionHooks.logToMainScreen(globalLogPtr);
+    logFields.currentScreen = logFields.mainScreen;
+    logFields.screenState = 1;
     if (missionHooks.showLogScreen) missionHooks.showLogScreen(globalLogPtr, 0, 0);
   }
   return 0;
@@ -472,15 +475,14 @@ int32_t Mission::run() {
       break;
     case 3: {
       void* log = logistics;
-      if (log != nullptr && missionHooks.logScreenShowing && missionHooks.logScreenShowing(log) == 0 &&
-          missionHooks.showLogScreen)
+      if (log != nullptr && logFields.currentScreen->IsShowing() == 0 && missionHooks.showLogScreen)
         missionHooks.showLogScreen(log, 1, 0);
       shell.escapedSmackerMovie = 0;
       shell.movieOver = 0;
       application->showCursor(1);
       if (soundSystem != nullptr) {
         if (log == nullptr) break;
-        const bool onMain = missionHooks.logOnMainScreen && missionHooks.logOnMainScreen(log);
+        const bool onMain = logFields.currentScreen == logFields.mainScreen;
         if (onMain && playingLogisticsMusic != 1) {
           soundSystem->playDigitalMusic(0x17, true);
           playingLogisticsMusic = 1;
@@ -539,8 +541,8 @@ int32_t Mission::run() {
     case 11: {
       if (scenarioId == -1) break;
       if (soundSystem != nullptr) soundSystem->stopDigitalMusic();
-      char* name = events.MPlayer != nullptr && globalLogPtr != nullptr && missionHooks.logNetworkMission
-                       ? missionHooks.logNetworkMission(globalLogPtr)  // +0x1904
+      char* name = events.MPlayer != nullptr && globalLogPtr != nullptr
+                       ? logFields.networkMission  // +0x1904
                        : nameAt(scenarios, numScenarios, scenarioId);  // FIX (A): docs/fixes.md (Mission)
       StartScenario(name);
       application->showCursor(1);
@@ -785,8 +787,9 @@ void Mission::EndScenario() {
     void* log = startLogistics(this);
     LastLogisticsMissionState = 0;
     state = 3;
-    if (missionHooks.hideLogScreen) missionHooks.hideLogScreen(log);
-    if (missionHooks.logToMainScreen) missionHooks.logToMainScreen(log);
+    logFields.currentScreen->ShowGUIWindow(0);
+    logFields.currentScreen = logFields.mainScreen;
+    logFields.screenState = 1;
     if (missionHooks.showLogScreen) missionHooks.showLogScreen(log, 1, 1);
     Solo = 0;
     return;
@@ -797,7 +800,7 @@ void Mission::EndScenario() {
     LastLogisticsMissionState = 0;
     state = 3;
     Solo = 1;
-    if (missionHooks.logMission) *missionHooks.logMission(log) = 0;  // +0xc
+    logFields.missionNumber = 0;  // +0xc
     scenarioId = 0;
     movieId = 1;
     loadCampaign(log, "start1", 1);
@@ -815,8 +818,9 @@ void Mission::EndScenario() {
     LastLogisticsMissionState = 0;
     net->chatCallback = missionHooks.logisticsChat;  // LogisticsChatCallback 0x6fe650
     state = 3;
-    if (missionHooks.hideLogScreen) missionHooks.hideLogScreen(log);
-    if (missionHooks.logToMainScreen) missionHooks.logToMainScreen(log);
+    logFields.currentScreen->ShowGUIWindow(0);
+    logFields.currentScreen = logFields.mainScreen;
+    logFields.screenState = 1;
     if (missionHooks.showLogScreen) missionHooks.showLogScreen(log, 1, 1);
     if (netPlayer()->held == 0) return;  // +0x3d0
     if (isMPlayerGame != 0 && missionHooks.killTheGame) missionHooks.killTheGame();
@@ -824,18 +828,17 @@ void Mission::EndScenario() {
     events.MPlayer = nullptr;
     return;
   }
-  int32_t* logMission = missionHooks.logMission ? missionHooks.logMission(log) : nullptr;
   int32_t next = scenarioId;
   if (events.scenarioResult > 3) {
     ++next;
-    if (logMission) *logMission = next;
+    logFields.missionNumber = next;
     scenarioId = next;
-  } else if (logMission) {
-    *logMission = next;
+  } else {
+    logFields.missionNumber = next;
   }
   movieId = next + 1;
   if (missionHooks.getCurrentMission) missionHooks.getCurrentMission(log);
-  const int32_t mission = logMission ? *logMission : 0;
+  const int32_t mission = logFields.missionNumber;
   char name[0x20];
   if (events.scenarioResult > 3) {
     std::snprintf(name, sizeof name, "start%d", mission);
@@ -846,6 +849,10 @@ void Mission::EndScenario() {
   }
   if (missionHooks.showLogScreen) missionHooks.showLogScreen(log, 1, 0);
 }
+
+void missionGetCurrentMission(void*) { Logistics().getCurrentMission(); }
+void missionShowLogScreen(void*, int32_t a, int32_t b) { Logistics().showLogScreen(a, b); }
+int32_t missionSetUpBriefingScreen(void*, int32_t a) { return Logistics().setUpBriefingScreen(a); }
 
 namespace {
 // theInterface +0x9c, and its +0x798. FIX (A): docs/fixes.md (Mission::saveWindowStatus): none with no interface

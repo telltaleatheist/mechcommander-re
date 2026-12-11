@@ -29,6 +29,7 @@
 #include "mission/scenario.h"
 #include "network/multplyr.h"
 #include "iface/iface.h"
+#include "logistics/loggen.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -48,6 +49,18 @@ struct MsLogistics {
   int32_t field224 = 0;  // +0x224
   char net[0x20] = {};   // +0x1904's
 };
+void log(std::initializer_list<int32_t> v);
+// +0x4b4 and +0x4cc: the screens the original's block points at (vtable +0xfc and +0x104 log).
+struct MsScreen : aObject {
+  int32_t showingValue = 0;
+  void ShowGUIWindow(int32_t show) override { log({21, show}); }
+  int32_t IsShowing() override {
+    log({20});
+    return showingValue;
+  }
+};
+MsScreen* const msScreens = new MsScreen[2];  // never destroyed: aObject needs the application at exit
+char msNetName[0x20];
 Mission msMission;
 MultiPlayer msNet;
 MsLogistics msLog;          // the next one made
@@ -67,6 +80,13 @@ void hooks() {
   h = MissionHooks{};
   h.newLogistics = []() -> void* {
     msMade = new MsLogistics(msLog);
+    msScreens[0].showingValue = msScreens[1].showingValue = msLog.showing;
+    logFields.currentScreen = &msScreens[0];
+    logFields.mainScreen = msLog.onMain ? &msScreens[0] : &msScreens[1];
+    logFields.missionNumber = msLog.mission;
+    logFields.screenState = 0;
+    std::memcpy(msNetName, msLog.net, sizeof msNetName);
+    logFields.networkMission = msNetName;
     return msMade;
   };
   h.logisticsInit = [](void*) { log({1}); };
@@ -91,15 +111,6 @@ void hooks() {
     log({7, a});
     return 0;
   };
-  h.logScreenShowing = [](void* l) {
-    log({20});
-    return as(l)->showing;
-  };
-  h.logOnMainScreen = [](void* l) { return as(l)->onMain != 0; };
-  h.hideLogScreen = [](void*) { log({21, 0}); };
-  h.logToMainScreen = [](void* l) { as(l)->onMain = 1, as(l)->field224 = 1; };
-  h.logMission = [](void* l) { return &as(l)->mission; };
-  h.logNetworkMission = [](void* l) { return as(l)->net; };
   h.lobbyFailedDialog = [](void*, const char* t) {
     log({8});
     text(t);
@@ -206,8 +217,9 @@ PROBE int32_t probe_ms_mission(int32_t* out) {
   const int32_t v[] = {m.state, int32_t(m.numMovies), m.movieId, int32_t(m.numScenarios), m.scenarioId,
                        int32_t(m.heapSize), w, x, m.field3c, m.over, m.resultsScreen != nullptr,
                        m.runCallback != nullptr, m.heap != nullptr, m.file != nullptr, m.logistics != nullptr,
-                       globalLogPtr == m.logistics, l ? l->showing : 0, l ? l->onMain : 0, l ? l->mission : 0,
-                       l ? l->field224 : 0};
+                       globalLogPtr == m.logistics, l ? l->showing : 0,
+                       l ? int32_t(logFields.currentScreen == logFields.mainScreen) : 0, l ? logFields.missionNumber : 0,
+                       l ? logFields.screenState : 0};
   std::memcpy(out, v, sizeof v);
   return int32_t(sizeof v / sizeof v[0]);
 }
