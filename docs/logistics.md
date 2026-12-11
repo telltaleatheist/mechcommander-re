@@ -721,3 +721,27 @@ a lobby screen and a table of IDs at random), sets the multiplayer, demo and req
 `destroy` beside the port's and compares which fields hold something afterwards, the calls to the later stories' routines, and
 the logistics heap block by block. Each round runs in a process of its own. `gui_logistics_l15_guards` (ASan) runs the real
 destroy over real objects with the heap deleted for real, with the multiplayer and demo switches kept, and over empty fields.
+
+## L27: preparing the next mission, first half (MC1-243)
+
+Ported in `src/logistics/logscenario.cpp`: `Logistics::prepareScenario` (0x006f6b60) from its entry to the teams' groups, as
+seven functions that share a `ScenarioPrep` (`logscenario.h`: the open files, the counts and the original's scratch locals). The
+second half (L28) continues from the same object.
+
+| Section | Original address | What it does |
+|---|---|---|
+| A `prepareScenarioBegin` | 0x006f6b60 | remembers the mission number; returns early for a multiplayer game (`prepareMultiplayerScenario` stays a hook); opens the master mission file and reads the operation and mission numbers; solo games log the campaign-saved message and call `saveCampaign` |
+| B `prepareScenarioForces` | 0x006f6d18 | the twelve deployed slots: each mech or vehicle (and its pilot) written as `mechNNNN`, `warrNNNN` files |
+| C1 `prepareScenarioFiles` | 0x006f6e4b | opens the logistics scenario file to read and creates the bridge file |
+| C2 `prepareScenarioBlocks` | 0x006f6f31 | copies the blocks the scenario takes as they are (ContactManager to Script, libraries, smoke, artillery, optional keys) |
+| D `prepareScenarioParts` | 0x006f8632 | the pilots' map, the warriors and the parts, renumbered for the written file |
+| E `prepareScenarioObjectives` | 0x006f8f30 | elemental carriers, the objectives |
+| F `prepareScenarioTeams` | 0x006f94f6 | the teams, the allied team and each commander's groups, with their mates renumbered through the part table |
+
+Tests: `diff_logistics_scenario` runs the original from the entry through each section's stop beside the port's section, on random
+scenario files (every block and key, optional ones left out, one block or key taken out in every fourth round) and compares the
+files written so far, the reports and the `saveCampaign` texts after each stop, and the locals the next section needs; every fifth
+round is a multiplayer game. Each chunk of ten rounds runs in a process of its own. `gui_logistics_l27_guards` (ASan) runs the
+sections over a scenario with no warriors, 300 parts, a pilot number past the map and mates past the part table.
+
+The pilots' map (section D): byte n is the pilot part n has, and byte numWarriors + n is the number that pilot gets in the written file. The part table starts at -1.

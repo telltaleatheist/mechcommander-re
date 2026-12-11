@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <cstdlib>
 // The inventory list's probe (tests/differential/test_logistics_inventory.py, MC1-234): a component table, lists made on
 // the logistics heap, and the calls on them, with the list's state dumped as numbers.
@@ -13,6 +14,10 @@
 #include "logistics/invblock.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
+#include "logistics/logscenario.h"
+#include "HonorB.h"
+#include "mission/mission.h"
+#include "mission/scenario.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
 
@@ -932,4 +937,82 @@ PROBE void probe_c14_blocks() {
     std::memset(block, 0, 0x4e0);
     return block;
   };
+}
+
+// Logistics::prepareScenario's first half (tests/differential/test_logistics_scenario.py, MC1-243): the sections one at
+// a time on a ScenarioPrep of the probe's, on the lists probe_br_bind binds.
+namespace {
+ScenarioPrep* psPrep = nullptr;
+std::vector<std::string> psSaved;
+}  // namespace
+PROBE void probe_ps_paths(const char* mission, const char* name) {
+  std::strncpy(missionPath, mission, sizeof missionPath - 1);
+  std::strncpy(::missionName, name, sizeof ::missionName - 1);
+}
+// The 12 slots' mech and vehicle indexes (-1: none), the mission number, Solo, and the multiplayer flag.
+PROBE void probe_ps_setup(const int32_t* deployed, int32_t missionNumber, int32_t solo, int32_t required, int32_t planet) {
+  for (int32_t i = 0; i < 12; ++i) {
+    logFields.deployedMech[i][0] = deployed[2 * i];
+    logFields.deployedMech[i][1] = deployed[2 * i + 1];
+  }
+  logFields.missionNumber = missionNumber;
+  logFields.requiredAssigned = required;
+  Solo = solo;
+  events.CurPlanet = planet;
+  psSaved.clear();
+  campaignHooks.saveCampaign = [](const char* text) { psSaved.emplace_back(text); };
+}
+// Section 0 begins a new ScenarioPrep (and returns 1 for a multiplayer game); 1 the forces, 2 the files, 3 the blocks, 4
+// the parts, 5 the objectives, 6 the teams.
+PROBE int32_t probe_ps_run(int32_t section, const char* name, const char* bridge) {
+  Logistics log;
+  switch (section) {
+    case 0:
+      delete psPrep;
+      psPrep = new ScenarioPrep;
+      return log.prepareScenarioBegin(*psPrep);
+    case 1: log.prepareScenarioForces(*psPrep); break;
+    case 2: log.prepareScenarioFiles(*psPrep, name, bridge); break;
+    case 3: log.prepareScenarioBlocks(*psPrep); break;
+    case 4: log.prepareScenarioParts(*psPrep); break;
+    case 5: log.prepareScenarioObjectives(*psPrep); break;
+    case 6: log.prepareScenarioTeams(*psPrep); break;
+    default: break;
+  }
+  return 0;
+}
+// Every open output stream flushed (the port's files are stdio's).
+PROBE void probe_ps_flush() { std::fflush(nullptr); }
+// Closes the files and drops the ScenarioPrep.
+PROBE void probe_ps_end() {
+  if (psPrep == nullptr) return;
+  if (psPrep->in != nullptr) {
+    psPrep->in->close();
+    delete psPrep->in;
+  }
+  if (psPrep->out != nullptr) {
+    psPrep->out->close();
+    delete psPrep->out;
+  }
+  delete psPrep;
+  psPrep = nullptr;
+}
+// savedForces, nextWarrior, nextPart, operation, missionNumber, LastLogisticsMissionState, v8, v14, f1c's bits, u78, c4c,
+// the first 64 of partOf; the string buffer in `text`.
+PROBE void probe_ps_state(int32_t* out, char* text) {
+  int32_t k = 0;
+  out[k++] = int32_t(psPrep->savedForces), out[k++] = int32_t(psPrep->nextWarrior), out[k++] = int32_t(psPrep->nextPart);
+  out[k++] = psPrep->operation, out[k++] = psPrep->missionNumber, out[k++] = LastLogisticsMissionState;
+  out[k++] = int32_t(psPrep->v8), out[k++] = psPrep->v14;
+  std::memcpy(&out[k++], &psPrep->f1c, 4);
+  out[k++] = psPrep->u78, out[k++] = psPrep->c4c;
+  for (int32_t i = 0; i < 64; ++i) out[k++] = psPrep->partOf[i];
+  std::strncpy(text, psPrep->buf, 255);
+  text[255] = 0;
+}
+// The text saveCampaign was given the k-th time since probe_ps_setup; its length, or -1.
+PROBE int32_t probe_ps_saved(int32_t k, char* text, int32_t size) {
+  if (k < 0 || size_t(k) >= psSaved.size()) return -1;
+  std::snprintf(text, size_t(size), "%s", psSaved[size_t(k)].c_str());
+  return int32_t(psSaved[size_t(k)].size());
 }

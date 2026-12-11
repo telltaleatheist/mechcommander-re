@@ -11,6 +11,7 @@
 
 #include "Camera/camera.h"
 #include "Color/Color.h"
+#include "HonorB.h"
 #include "Lib/File.h"
 #include "Lib/Heap.h"
 #include "Lib/Inifile.h"
@@ -39,6 +40,7 @@
 #include "logistics/loggen.h"
 #include "logistics/logdlg.h"
 #include "logistics/logistics.h"
+#include "logistics/logscenario.h"
 #include "logistics/invblock.h"
 #include "logistics/lport.h"
 #include "logistics/misslog.h"
@@ -3486,6 +3488,70 @@ TEST(gui_logistics_l16_guards) {
 // MC1-242: Logistics::destroy (ASan): every field it deletes filled with real objects and the heap deleted for real, the
 // multiplayer and demo switches keeping what they keep, and the same call on empty fields (FIX (A), docs/fixes.md
 // Logistics::destroy).
+// Logistics::prepareScenario's first half (MC1-243) with what the original does past its own memory: a pilot's number
+// past the pilots' map (and no warriors at all), more parts than the part table has entries, mates past the table. FIX (A).
+TEST(gui_logistics_l27_guards) {
+  const LogisticsFields savedFields = logFields;
+  const CampaignHooks savedCampaign = campaignHooks;
+  const AssertHooks savedAssert = assertHooks;
+  const int32_t savedSolo = Solo;
+  char savedMissionPath[sizeof missionPath], savedTemp[sizeof saveTempPath], savedName[sizeof ::missionName];
+  std::memcpy(savedMissionPath, missionPath, sizeof missionPath);
+  std::memcpy(savedTemp, saveTempPath, sizeof saveTempPath);
+  std::memcpy(savedName, ::missionName, sizeof ::missionName);
+  assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
+  campaignHooks = CampaignHooks();
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "mcg-l27-guards";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir / "mission");
+  std::filesystem::create_directories(dir / "temp");
+  std::snprintf(missionPath, sizeof missionPath, "%s/mission/", dir.string().c_str());
+  std::snprintf(saveTempPath, sizeof saveTempPath, "%s/temp/", dir.string().c_str());
+  std::snprintf(::missionName, sizeof ::missionName, "master");
+  {
+    std::ofstream master(dir / "mission" / "master.fit");
+    master << "FITini\r\n[OpInfo]\r\nl Scenario0Operation = 1\r\nl Scenario0Mission = 2\r\nFITend\r\n";
+    std::ofstream scenario(dir / "mission" / "scen.fit");
+    scenario << "FITini\r\n[Warriors]\r\nul NumWarriors = 0\r\n[Parts]\r\nul NumParts = 300\r\n";
+    for (int32_t part = 1; part <= 300; ++part)
+      scenario << "[Part" << part << "]\r\nul Pilot = " << (part == 3 ? 7 : part == 4 ? 4000000000u : 0) << "\r\n";
+    scenario << "[Teams]\r\nb AlliedTeam = 0\r\n[Commander1Group:0]\r\nl[12] Mates = 300, 1000, -5, 255, 256, 0, 0, 0, 0, 0, 0, 0\r\n"
+                "FITend\r\n";
+  }
+  logFields = LogisticsFields();
+  for (auto& slot : logFields.deployedMech) slot[0] = slot[1] = -1;
+  logFields.missionNumber = 0;
+  Solo = 1;
+  ScenarioPrep prep;
+  Logistics log;
+  EXPECT(log.prepareScenarioBegin(prep) == 0);
+  log.prepareScenarioForces(prep);
+  log.prepareScenarioFiles(prep, "scen", "bridge");
+  log.prepareScenarioBlocks(prep);
+  log.prepareScenarioParts(prep);
+  EXPECT(prep.numWarriors == 0 && prep.numParts == 300 && prep.nextPart == 301 && prep.nextWarrior == 1);
+  EXPECT(prep.partOf[255] == 255 && prep.partOf[1] == 1);
+  log.prepareScenarioObjectives(prep);
+  log.prepareScenarioTeams(prep);
+  prep.in->close();
+  prep.out->close();
+  std::ifstream written(dir / "temp" / "bridge.fit");
+  const std::string text((std::istreambuf_iterator<char>(written)), std::istreambuf_iterator<char>());
+  EXPECT(text.find("-1,-1,-5,255,-1,0,0,0,0,0,0,0,") != std::string::npos);
+  EXPECT(text.find("[Part300]") != std::string::npos);
+  delete prep.in;
+  delete prep.out;
+  prep.in = prep.out = nullptr;
+  std::filesystem::remove_all(dir);
+  Solo = savedSolo;
+  std::memcpy(missionPath, savedMissionPath, sizeof missionPath);
+  std::memcpy(saveTempPath, savedTemp, sizeof saveTempPath);
+  std::memcpy(::missionName, savedName, sizeof ::missionName);
+  logFields = savedFields;
+  campaignHooks = savedCampaign;
+  assertHooks = savedAssert;
+}
+
 TEST(gui_logistics_l15_guards) {
   Gui g;
   const LogisticsFields savedFields = logFields;

@@ -10,6 +10,7 @@
 class ScrollPane;
 
 class FitIniFile;
+struct ScenarioPrep;
 
 // _LogInventoryStat (0x1c bytes in the original): one of a component's copies. FIX (A): docs/fixes.md (LogInventoryStat).
 struct LogInventoryStat {
@@ -760,4 +761,13 @@ class Logistics {
   void drawMechBodyLoc(LogMech* mech, int32_t location, lPort* port, int32_t x, int32_t y);
   // MCX.EXE 2.99.7.2601 @ 0x006d8780 ?drawVehicleBodyLoc@Logistics@@QAEXPAVLogVehicle@@JPAVlPort@@JJ@Z
   void drawVehicleBodyLoc(LogVehicle* vehicle, int32_t location, lPort* port, int32_t x, int32_t y);
+  // Logistics::prepareScenario 0x006f6b60, its first half in sections (logscenario.cpp, docs/logistics.md, L27); L28 has the rest.
+  // Returns 1 for a multiplayer game (the original calls prepareMultiplayerScenario 0x006fe6a0 there).
+  int32_t prepareScenarioBegin(ScenarioPrep& p);
+  void prepareScenarioForces(ScenarioPrep& p);
+  void prepareScenarioFiles(ScenarioPrep& p, const char* scenarioName, const char* bridgeName);
+  void prepareScenarioBlocks(ScenarioPrep& p);
+  void prepareScenarioParts(ScenarioPrep& p);
+  void prepareScenarioObjectives(ScenarioPrep& p);
+  void prepareScenarioTeams(ScenarioPrep& p);
 };
