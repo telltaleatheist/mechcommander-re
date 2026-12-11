@@ -13,6 +13,7 @@
 #include "gui/asystem.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
+#include "logistics/misslog.h"
 #include "main.h"
 #include "Object/objtype.h"
 #include "mission/scenario.h"
@@ -449,7 +450,8 @@ int32_t LogVehicleList::getBinaryData(uint32_t index, void* buffer) {
 // MCX.EXE 2.99.7.2601 @ 0x006fc660 ?saveVehicleText@LogVehicleList@@QAEJPADJ@Z
 int32_t LogVehicleList::saveVehicleText(const char* name, int32_t index) {
   if (count <= index) return -1;
-  logVehicleHooks.profileWriter(name, nodeAt(head, index), 0);
+  MissionLogisticsBridge bridge;
+  bridge.logisticsVehicleProfileWriter(name, nodeAt(head, index), 0);
   return 0;
 }
 

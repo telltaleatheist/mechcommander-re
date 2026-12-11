@@ -8,7 +8,7 @@ recycle times), a few warriors, a packet file of internal structures, a descript
 (.fit: every key addMech reads, a few optional ones dropped, a random 0 to 12 items of each kind and the components'
 hits), makes a few lists on the logistics heap and calls addMech (by profile name, sorted or not, with the blocks
 off), removeMech (by index and by mech), extractMech and addMech(mech), getMechIndex, getMechCount,
-getMechPilotIndex, getMechInfo, saveMechText (its writer a logged stand-in), calcPilotModifier, calcMechCost
+getMechPilotIndex, getMechInfo, saveMechText, calcPilotModifier, calcMechCost
 (both ways), calcBR, getLargeWeaponCount, getSmallWeaponCount, placeItem, loadDescription, calcStatus (the armor,
 the pilot, the warrior and the weapons' hits changed between calls), then destroy and delete. After each call: its
 result, every mech's fields (texts, numbers, the armor, structure and critical slots, the inventory list with its
@@ -16,8 +16,8 @@ copies) and every 4 calls the logistics heap.
 
 What the port stands in for (docs/fixes.md): the blocks addMech makes with `blocks` set (MechRepairBlock::init,
 MechInventoryBlock::init, BriefingBox::init) and deleteMech takes away are not run on either side (blocks 0: the
-pointers are 0); cLoadString's text is the exe's on both; MissionLogisticsBridge::logisticsMechProfileWriter is a
-logged stand-in. After each addMech the original's 0x60 bytes past the fifth location's critical slots (the fill covers
+pointers are 0); cLoadString's text is the exe's on both; saveMechText's writer (L9) runs on both, into data/save/temp of
+the test's folder. After each addMech the original's 0x60 bytes past the fifth location's critical slots (the fill covers
 0xc0 bytes of the 0x120) are set to 0xff (empty) and the condition (+0x240, which only calcStatus sets) to 0, where the port does both itself
 (FIX (A)).
 """
@@ -38,7 +38,7 @@ from test_widgets import Fail, u  # noqa: E402
 
 I32, P, S = ctypes.c_int32, ctypes.c_void_p, ctypes.c_char_p
 GLOBAL_LOG, OBJECT_PATH, OBJECT_PAK, PROFILE_PATH = 0x00808634, 0x007942ec, 0x007a54fc, 0x007aae88
-CLOADSTRING, WRITER = 0x0075aa30, 0x00713ca0
+CLOADSTRING, CFLTCVT_INIT = 0x0075aa30, 0x0075f92b
 LIST_NEW, LIST_CTOR, LIST_DELETE, LIST_DESTROY = 0x006eae40, 0x006eae30, 0x006eae60, 0x006eae80
 MECH_INDEX, ADD_NAME, ADD_MECH, EXTRACT = 0x006eaeb0, 0x006eb6c0, 0x006ed460, 0x006ed4c0
 REMOVE_INDEX, REMOVE_MECH, COUNT, PILOT_INDEX, INFO, SAVE_TEXT = 0x006ed530, 0x006ed570, 0x006ed900, 0x006ed950, 0x006ed990, 0x006eda80
@@ -63,8 +63,17 @@ def f32(x):
     return struct.unpack('<f', struct.pack('<f', x))[0]
 
 
+class KeepFiles(tw.Files):
+    last = None
+
+    def __init__(self, o):
+        super().__init__(o)
+        KeepFiles.last = self
+
+
 class Mechs(ti.Inventory):
     def __init__(self):
+        tw.Files = KeepFiles
         super().__init__()
         o, p = self.o, self.probe
         for name, (args, res) in SIGNATURES.items():
@@ -88,10 +97,15 @@ class Mechs(ti.Inventory):
             return n
         o.stub_function(CLOADSTRING, load_string, 0)
 
-        def writer(o_):
-            self.log += [s32(o_.r32(o_.arg(1) + 0xc4)), s32(o_.arg(2))]
-            return 7
-        o.stub_function(WRITER, writer, 0xc)
+        # MissionLogisticsBridge::logisticsMechProfileWriter (and the pilots' and vehicles') runs on both sides, writing
+        # into data/save/temp of the test's folder.
+        files = KeepFiles.last
+        for name, fn in (('WriteFile', files.write), ('DeleteFileA', files.delete),
+                         ('GetLastError', lambda o_: files.last_error)):
+            slot, pops = tw.IMPORTS[name]
+            o.stub_import(slot, fn, pops)
+        o.call(CFLTCVT_INIT)
+        (self.dir / 'data' / 'save' / 'temp').mkdir(parents=True, exist_ok=True)
         self.log = []
         self.limbo = 0
         self.mlists = []

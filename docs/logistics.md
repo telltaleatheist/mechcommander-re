@@ -164,6 +164,10 @@ Every float that goes into a byte (`CurInternalStructure`, `CurArmorPoints`, `Ma
 wounds) is `_ftol`'s (wrapping), then the low byte. `Mission::EndScenario` makes the bridge on its stack and calls the
 starting writer with the scenario's script name (`missionHooks.writeBridge`, which now defaults to the real
 writer; the mission tests that log it keep their stand-in).
+The pilot loops of the starting writer take a warrior whose mech is the home team's, this machine's, and not one still
+to be won before a win; the mech and vehicle profile writers write their inventory lists alike (the items that are not
+weapons or ammo, then the weapons, then the ammo). `MissionLogisticsBridge` has no fields (sizeof 1: `Mission::EndScenario`
+makes one on its stack, 0x0072bcd2).
 Test: `tests/differential/test_misslog.py` (the files against the original's), `tests/test_misslog_bounds.cpp` (ASan).
 
 ## L2: the screens' controls (MC1-230)
@@ -392,7 +396,7 @@ Never called, ported for preservation: `getMechSize`, `getBinaryData`, `saveMech
 pointer's own address, a stack smash (`FIX (A)`).
 
 What the port stands in for (`LogMechHooks`, docs/fixes.md): the three blocks a mech makes with `blocks` set and takes away
-(L11, L16, L19), the inventory pane's removal, and L9's profile writer. L8's stand-in `LogMech` and the hooks for
+(L11, L16, L19) and the inventory pane's removal (the profile writer is L9's, ported). L8's stand-in `LogMech` and the hooks for
 `mechCount`, `mechInfo` and `calcPilotModifier` are gone.
 
 Tests: `diff_logistics_mechs` (`tests/differential/test_logistics_mechs.py`: mechs made from generated profiles, random
@@ -427,7 +431,7 @@ Never called, ported for preservation: `replaceVehicle`, `getWarriorSize`, `getB
 lists and the saved-pilots and saved-vehicles paths of the adds.
 
 What the port stands in for (`LogWarriorHooks`, `LogVehicleHooks`, docs/fixes.md): the blocks a pilot or vehicle makes and
-takes away (L16, L19), and L9's two profile writers. L8's stand-in `LogVehicle`, `LogWarrior`, the lists and
+takes away (L16, L19) (the two profile writers are L9's, ported). L8's stand-in `LogVehicle`, `LogWarrior`, the lists and
 `logisticsHooks.warriorInfo` are gone; L8's reordering and `requiredAssigned` read the real fields (a vehicle's
 `assigned` is +0x74 and `deployed` +0x78).
 
@@ -435,4 +439,47 @@ Tests: `diff_logistics_pilots` (`tests/differential/test_logistics_pilots.py`: p
 profiles and packets, random calls, every field, the inventory and the blocks' log compared, the heap compared) and
 `gui_logistics_l7_guards` (ASan; the guards). Not covered by the differential test: the saved-pilots and saved-vehicles
 paths, `reorder` on a list it cannot sort, the binary saves, a `Crew` past eight characters.
+
+## L9: the force written into the next mission (MC1-237)
+
+The Logistics side of the bridge is ported in `src/logistics/misslog.cpp`, beside L1's mission side:
+
+| Address | Function | What it writes |
+|---|---|---|
+| 0x00712b30 | `logisticsStartingFitWriter(name, skipDeployed)` | `<saveTempPath><name>.fit` (the planet, the purchase file's name at `*globalLogPtr` +0x10, the resource points, then the force by list: `Warriors` and `AssWarriors`, `Mechs` and `AssMechs`, `Vehicles` and `AssVehicles`, each member's packet number, the 50 components with the counts in the inventory list), `<savePath><name>.pur` (the purchase lists: mechs with their three types' files and amounts, vehicles, components, pilots with a status) and `<savePath><name>.pkk` (packet 0 the FIT, then each profile, the `.pur` last) |
+| 0x00713ca0 | `logisticsMechProfileWriter(name, mech, required)` | one mech's profile, as the mission side's, from the lab's mech; it renumbers the mech's items on the way (`placeItem` into the critical spaces, the counts of other, weapons and ammo) |
+| 0x007144c0 | `logisticsVehicleProfileWriter(name, vehicle, required)` | a vehicle's profile |
+| 0x00714990 | `logisticsWarriorProfileWriter(name, pilot)` | a pilot's profile |
+| 0x00714cb0, 0x00714cc0, 0x00714cd0, 0x00714ce0 | the four `*Reader`s | return 0 (never called; preserved: no `0x00714cb0`, `0x00714cc0`, `0x00714cd0` or `0x00714ce0` anywhere in mcx.asm but their own labels) |
+
+The starting writer's list order: a list is walked from its end for the pilots (the packets run in that order), from its
+head for the mechs and vehicles. A pilot goes in `Warriors` when it is not assigned and in `AssWarriors` when it is (the
+second list of pilots); a mech in `Mechs` when it is not assigned and in `AssMechs` when it is assigned, not still to be won,
+and (when `skipDeployed` is set) not deployed; a vehicle in `Vehicles` when not deployed (the first list's unassigned ones,
+then the second list's assigned ones) and in `AssVehicles` when assigned, deployed and not still to be won. A profile's
+packet number is the count of the members written before it, in that order (pilots, assigned pilots, mechs, assigned
+mechs, vehicles, assigned vehicles). Each purchase pilot's status is looked up in the two pilot lists by description number
+(the last match wins: 2, or 1 with health above 0, or 3 for a sold one; the first list first), else the purchase pilot's
+own.
+
+Quirks kept:
+
+- The temporary profiles are deleted only for the first (vehicles + mechs + pilots) numbers: the tail ones stay in the
+  temp folder.
+- A mech's `Pilot` is written as -1 when it is -8 and the mech is not still to be won.
+- `placeItem` is called on the lab's mech for every item copy, writing into its critical spaces, so a profile written
+  changes the mech (the counts and the spaces as the file has them); each copy's order number (`+0x14`) is its number
+  in the file.
+- A vehicle's `Crew` is the nine bytes at +0x9c as a string: a nine-character crew runs on into the fields after it.
+- The `.pur`'s `ComponantID` has a capital D and the FIT's `ComponantId` does not.
+
+What the port stands in for (`LogBridgeHooks`, docs/fixes.md): the three purchase lists' counts and rows (`PurMechList`,
+`PurVehicleList`, `PurPilotList`: L23, L24, L24b). The profile-writer hooks of L6 and L7 (`LogMechHooks`,
+`LogWarriorHooks`, `LogVehicleHooks`) are gone: the lists' `save*Text` call the writers, and the L6 and L7 tests run them
+on both sides.
+
+Tests: `diff_logistics_bridge` (`tests/differential/test_logistics_bridge.py`: forces made with the L6 and L7 adds, their
+flags set, the writers called on both sides, every file under both folders and the lists' state compared, a folder that is
+not there) and `gui_logistics_l9_guards` (ASan). Not covered by the differential test: a failure on the second or later
+file of the starting writer (a profile that fails to open), a nine-character `Crew` (the ASan test has one).
 

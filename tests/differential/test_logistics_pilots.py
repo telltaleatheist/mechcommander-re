@@ -19,8 +19,8 @@ log of what the stand-ins were called with, and every 4 calls the logistics heap
 What the port stands in for (docs/fixes.md, LogWarriorHooks and LogVehicleHooks): the blocks the adds make and the
 deletes take away (PilotInventoryBlock, VehicleInventoryBlock, VehicleRepairBlock, BriefingBox: their init functions
 and destructors' inner calls are stubs on the original, the heap blocks and their sizes are the same on both);
-cLoadString's text is the exe's on both; MissionLogisticsBridge::logisticsWarriorProfileWriter and
-logisticsVehicleProfileWriter are logged stand-ins. The bytes the original's adds leave as they were in the heap
+cLoadString's text is the exe's on both; the profile writers (L9) run on both, into data/save/temp of the test's folder
+(the mech test's file stubs). The bytes the original's adds leave as they were in the heap
 (a warrior's +0x90 and, from a packet, its +0x0 to +0xb; a vehicle's +0x20 and the bytes after its file name) are set
 to 0 after each add, where the port does it itself (FIX (A)).
 """
@@ -51,7 +51,6 @@ V_REMOVE_INDEX, V_REMOVE, V_INFO, V_COUNT, V_SIZE, V_SAVE = 0x006fc380, 0x006fc3
 V_COST, V_LOAD_DESC, V_ADD_FIT = 0x006eaf90, 0x006fd470, 0x006fb710
 FIT_CTOR, FIT_OPEN, FIT_CLOSE = 0x00649090, 0x00649ed0, 0x00649f50
 PAK_CTOR, PAK_OPEN = 0x0064d110, 0x0064d170
-WRITER_W, WRITER_V = 0x00714990, 0x007144c0
 INIT_PILOT, INIT_V_INV, INIT_V_REPAIR, INIT_BRIEFING = 0x006d5f60, 0x006d7410, 0x0071d4d0, 0x0071e6c0
 A_CTOR, A_DTOR = 0x0060e440, 0x0060e4d0
 NOOPS = (0x006d46a0, 0x00710b10, 0x006d6020, 0x006d7620, 0x0071d520, 0x0071e780)
@@ -105,15 +104,6 @@ class Pilots(tm.Mechs):
         o.stub_function(INIT_V_REPAIR, init(3, True), 4)
         o.stub_function(INIT_BRIEFING, lambda o_: (self.log.extend([4, s32(o_.r32(o_.arg(1) + 0x1c))]), 0)[1], 8)
 
-        def w_writer(o_):
-            self.log += [5, s32(o_.r32(o_.arg(1) + 0x18))]
-            return 9
-        o.stub_function(WRITER_W, w_writer, 8)
-
-        def v_writer(o_):
-            self.log += [6, s32(o_.r32(o_.arg(1) + 0x1c)), s32(o_.arg(2))]
-            return 9
-        o.stub_function(WRITER_V, v_writer, 0xc)
         self.lists = {0: [], 1: []}
         self.handles = {0: [], 1: []}
         self.wlimbo = 0
@@ -602,7 +592,7 @@ def warrior_round(t, r, rnd):
             t.run_warrior_op(h, op, a, name=r.choice(CALLSIGNS + ['Nobody']).encode('latin-1'), what=f'{what}: query {op}')
             t.seen['queries'] += 1
         elif x < 0.66:
-            t.run_warrior_op(h, 14, r.randrange(0, count + 1), what=f'{what}: saveWarriorText')
+            t.run_warrior_op(h, 14, r.randrange(0, count + 1), name=b'save', what=f'{what}: saveWarriorText')
             t.seen['saves'] += 1
         elif x < 0.74:
             t.run_warrior_op(h, 5, r.choice((0, 1, 2, 3, 7)), what=f'{what}: heal')
@@ -667,7 +657,7 @@ def vehicle_round(t, r, rnd):
             t.run_vehicle_op(h, r.choice((4, 5, 6, 7)), r.randrange(0, count + 1), what=f'{what}: query')
             t.seen['queries'] += 1
         elif x < 0.67:
-            t.run_vehicle_op(h, 8, r.randrange(0, count + 1), what=f'{what}: saveVehicleText')
+            t.run_vehicle_op(h, 8, r.randrange(0, count + 1), name=b'save', what=f'{what}: saveVehicleText')
             t.seen['saves'] += 1
         elif x < 0.77:
             a = r.randrange(0, count)

@@ -18,6 +18,7 @@
 #include "gui/asystem.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
+#include "logistics/misslog.h"
 #include "main.h"
 #include "mission/scenario.h"
 
@@ -983,7 +984,8 @@ int32_t LogMechList::saveMechText(const char* name, int32_t index) {
   if (count <= index) return -1;
   LogMech* node = head;
   for (int32_t i = index; 0 < i; --i) node = node->next;
-  return logMechHooks.mechProfileWriter(name, node, 0);
+  MissionLogisticsBridge bridge;
+  return bridge.logisticsMechProfileWriter(name, node, 0);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006edac0 ?saveMechBinary@LogMechList@@QAEJPADJ@Z (never called; preserved)

@@ -1817,4 +1817,6 @@ When a mission ends the game writes the next mission's starting force from what 
 - Putting the pilots in order on the mech lab can lose a pilot from the list when the pilots are not already in rank order
   and none is assigned: one is swapped with a pilot that is not the next, and the ones between drop out.
 - A vehicle bought at the lab always gets its repair, inventory and briefing screens, whatever the caller asked.
-
+- When the force is written for the next mission, as many temporary profile files as there are assigned pilots, mechs and
+  vehicles (the last numbers) are left behind in the temp folder: only the first (vehicles + mechs + pilots) are deleted.
+- A mech whose pilot number is -8 is written with -1 once it is yours; one still to be won keeps -8.

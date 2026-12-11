@@ -16,6 +16,7 @@
 #include "Lib/Inifile.h"
 #include "Lib/Packet.h"
 #include "Lib/writefolder.h"
+#include "Object/objtype.h"
 #include "Sound/soundsys.h"
 #include "abl/abldbug.h"
 #include "check.h"
@@ -38,6 +39,7 @@
 #include "logistics/logdlg.h"
 #include "logistics/logistics.h"
 #include "logistics/lport.h"
+#include "logistics/misslog.h"
 #include "logistics/ticker.h"
 #include "main.h"
 #include "mission/mission.h"
@@ -2256,6 +2258,110 @@ TEST(gui_logistics_l7_guards) {
   vehicles->destroy();
   EXPECT(vehicles->getVehicleCount() == 0);
   delete vehicles;
+}
+
+// L9's guards (misslog.cpp): the writers on a force made by hand, under ASan: a mech's eight locations of critical
+// spaces and its three kinds of items, a vehicle's crew of nine characters (the string runs on into the fields after
+// it), a pilot, the starting FIT's lists, its packets and the purchase file, and a first file that fails to create.
+TEST(gui_logistics_l9_guards) {
+  Gui g;
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x100000, "LogisticsHeap") == 0);
+  std::vector<MasterComponent> table(4);
+  std::memset(static_cast<void*>(table.data()), 0, table.size() * sizeof(MasterComponent));
+  table[1].form = 6;
+  table[2].form = 10;
+  MasterComponentList = table.data();
+  NumMasterComponents = 4;
+  logMechHooks = LogMechHooks();
+  logWarriorHooks = LogWarriorHooks();
+  logVehicleHooks = LogVehicleHooks();
+
+  char savedPath[80], savedDesc[0x20];
+  std::strcpy(savedPath, objectPath);
+  std::strcpy(savedDesc, objectDesc);
+  std::ofstream("l9desc.fit") << "FITini\r\nFITend\r\n";
+  objectPath[0] = 0;
+  std::strcpy(objectDesc, "l9desc.fit");
+  static char text[] = "text";
+  auto stock = [](InventoryList* list) {
+    for (uint8_t id : {0, 1, 2}) {
+      LogInventoryStat* stat = list->createStat(0, 0, 0, 0, 0, id == 2 ? 2 : 1, 0);
+      EXPECT(list->addItem(id, stat, -1) >= 0);
+    }
+  };
+  auto* mech = new LogMech{};
+  mech->name = text, mech->nameCopy = text, mech->icon = text;
+  mech->inventory = new InventoryList;
+  stock(mech->inventory);
+  for (int32_t k = 0; k < 0x170; ++k) mech->part[k] = uint8_t(k);
+  auto* vehicle = new LogVehicle{};
+  vehicle->name = text, vehicle->icon = text;
+  std::memcpy(vehicle->crew, "abcdefghi", 9);
+  vehicle->maxMoveSpeed = 5;
+  vehicle->inventory = new InventoryList;
+  stock(vehicle->inventory);
+  auto* warrior = new LogWarrior{};
+  warrior->name = warrior->callsign = warrior->picture = warrior->video = warrior->audio = warrior->brain = text;
+  warrior->wounds = 300.0f;
+
+  LogMechList mechsA, mechsB;
+  LogVehicleList vehiclesA, vehiclesB;
+  LogWarriorList warriorsA, warriorsB;
+  mechsA.head = mech, mechsA.count = 1;
+  vehiclesB.head = vehicle, vehiclesB.count = 1;
+  warriorsA.head = warrior, warriorsA.count = 1;
+  vehicle->assigned = 1;
+  InventoryList inventory, components;
+  stock(&components);
+  logFields.warriorsA = &warriorsA, logFields.warriorsB = &warriorsB;
+  logFields.mechsA = &mechsA, logFields.mechsB = &mechsB;
+  logFields.vehiclesA = &vehiclesA, logFields.vehiclesB = &vehiclesB;
+  logFields.inventory = &inventory, logFields.purchaseComponents = &components;
+  std::strcpy(logFields.purchaseFile, "purchase");
+  logBridgeHooks.mechCount = [] { return 1; };
+  logBridgeHooks.mechInfo = [](int32_t, PurMechRow* row) {
+    for (int32_t k = 0; k < 3; ++k) row->file[k] = "mechfile", row->available[k] = k;
+  };
+  logBridgeHooks.vehicleCount = [] { return 1; };
+  logBridgeHooks.vehicleInfo = [](int32_t, PurVehicleRow* row) { row->file = "vehiclefile", row->available = 2; };
+  logBridgeHooks.pilotCount = [] { return 1; };
+  logBridgeHooks.pilotInfo = [](int32_t, PurPilotRow* row) { row->profile = "pilot", row->descIndex = 0, row->status = 4; };
+
+  char temp[80], save[80];
+  std::strcpy(temp, saveTempPath);
+  std::strcpy(save, savePath);
+  saveTempPath[0] = savePath[0] = 0;
+  MissionLogisticsBridge bridge;
+  EXPECT(bridge.logisticsMechProfileWriter("l9mech", mech, 1) == 0);
+  EXPECT(bridge.logisticsVehicleProfileWriter("l9vehicle", vehicle, 1) == 0);
+  EXPECT(bridge.logisticsWarriorProfileWriter("l9pilot", warrior) == 0);
+  EXPECT(std::filesystem::exists("l9mech.fit") && std::filesystem::exists("l9vehicle.fit") &&
+         std::filesystem::exists("l9pilot.fit"));
+  EXPECT(bridge.logisticsStartingFitWriter("l9start", 1) == 0);
+  EXPECT(std::filesystem::exists("l9start.pkk") && !std::filesystem::exists("l9start.fit"));
+  EXPECT(bridge.logisticsStartingFitReader("x") == 0 && bridge.logisticsMechProfileReader("x") == 0);
+  EXPECT(bridge.logisticsVehicleProfileReader("x") == 0 && bridge.logisticsWarriorProfileReader("x") == 0);
+  std::strcpy(saveTempPath, "nowhere/");
+  EXPECT(bridge.logisticsMechProfileWriter("l9mech", mech, 0) != 0);
+  EXPECT(bridge.logisticsVehicleProfileWriter("l9vehicle", vehicle, 0) != 0);
+  EXPECT(bridge.logisticsWarriorProfileWriter("l9pilot", warrior) != 0);
+  EXPECT(bridge.logisticsStartingFitWriter("l9start", 0) != 0);
+  for (const char* name : {"l9mech.fit", "l9vehicle.fit", "l9pilot.fit", "l9start.pkk", "l9desc.fit"}) std::remove(name);
+  std::strcpy(objectPath, savedPath);
+  std::strcpy(objectDesc, savedDesc);
+  std::strcpy(saveTempPath, temp);
+  std::strcpy(savePath, save);
+  delete mech->inventory;
+  delete vehicle->inventory;
+  delete mech;
+  delete vehicle;
+  delete warrior;
+  logFields.warriorsA = logFields.warriorsB = nullptr;
+  logFields.mechsA = logFields.mechsB = nullptr;
+  logFields.vehiclesA = logFields.vehiclesB = nullptr;
+  logFields.inventory = logFields.purchaseComponents = nullptr;
+  logBridgeHooks = LogBridgeHooks();
 }
 
 // L6's FIX (A) guards (logmech.cpp): a slot past the component table, a warrior's skill value outside the table of

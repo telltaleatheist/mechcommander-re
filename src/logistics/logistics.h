@@ -456,7 +456,6 @@ class LogWarriorList {
 struct LogWarriorHooks {
   LogInvBlock* (*newPilotBlock)(LogWarrior* warrior) = nullptr;  // lObject::operator new(0x4d8), PilotInventoryBlock::init 0x006d5f60
   void (*destroyBlock)(void* block) = nullptr;                   // the block's destructor (vtable slot 0, 1)
-  int32_t (*profileWriter)(const char* name, LogWarrior* warrior) = nullptr;  // MissionLogisticsBridge::logisticsWarriorProfileWriter 0x00714990
 };
 extern LogWarriorHooks logWarriorHooks;
 // FIX (A): docs/fixes.md (LogVehicleHooks)
@@ -465,7 +464,6 @@ struct LogVehicleHooks {
   void* (*newRepairBlock)(LogVehicle* vehicle) = nullptr;            // lObject::operator new(0x4e0), VehicleRepairBlock::init 0x0071d4d0
   void* (*newBriefingBox)(LogVehicle* vehicle) = nullptr;            // lObject::operator new(0x4c8), BriefingBox::init 0x0071e6c0
   void (*destroyBlock)(void* block) = nullptr;                       // the block's destructor (vtable slot 0, 1)
-  int32_t (*profileWriter)(const char* name, LogVehicle* vehicle, int32_t flag) = nullptr;  // MissionLogisticsBridge::logisticsVehicleProfileWriter 0x007144c0
 };
 extern LogVehicleHooks logVehicleHooks;
 struct LogisticsHooks {
@@ -482,7 +480,6 @@ struct LogMechHooks {
   void* (*newBriefingBox)(LogMech* mech) = nullptr;                    // lObject::operator new(0x4c8), BriefingBox::init 0x0071e6c0
   void (*destroyBlock)(void* block) = nullptr;                         // the block's destructor (vtable slot 0, 1)
   void (*removeFromInventoryPane)(void* repairBlock) = nullptr;        // 0x006ed5b0: slot 0x2c of the pane at globalLogPtr +0x4e8 +0x4c8
-  int32_t (*mechProfileWriter)(const char* name, LogMech* mech, int32_t flag) = nullptr;  // MissionLogisticsBridge::logisticsMechProfileWriter 0x00713ca0
 };
 extern LogMechHooks logMechHooks;
 

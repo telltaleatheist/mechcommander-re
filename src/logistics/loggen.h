@@ -37,7 +37,9 @@ struct LogisticsFields {
   LogVehicleList* vehiclesA = nullptr;   // +0x1c8
   LogMechList* mechsB = nullptr;         // +0x1cc
   LogVehicleList* vehiclesB = nullptr;   // +0x1d0
+  char purchaseFile[0x100] = {};         // +0x10
   InventoryList* inventory = nullptr;    // +0x214
+  InventoryList* purchaseComponents = nullptr;  // +0x218
   int32_t idCount = 0;                   // +0x21c
   const uint32_t* idTable = nullptr;     // +0x220
   ScrollPane* inventoryScroll = nullptr; // +0x4e8 -> +0x4c8 (the inventory screen's pane: L18)

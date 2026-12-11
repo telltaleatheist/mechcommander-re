@@ -14,6 +14,7 @@
 #include "gui/asystem.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
+#include "logistics/misslog.h"
 #include "main.h"
 #include "Object/objtype.h"
 #include "Object/warrior.h"
@@ -570,7 +571,8 @@ int32_t LogWarriorList::getBinaryData(uint32_t id, void* buffer) {
 // MCX.EXE 2.99.7.2601 @ 0x006ea9f0 ?saveWarriorText@LogWarriorList@@QAEJPADJ@Z
 int32_t LogWarriorList::saveWarriorText(const char* name, int32_t index) {
   if (count <= index) return -1;
-  return logWarriorHooks.profileWriter(name, nodeAt(head, index));
+  MissionLogisticsBridge bridge;
+  return bridge.logisticsWarriorProfileWriter(name, nodeAt(head, index));
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006eaa30 ?getWarriorInfo@LogWarriorList@@QAEJJAAPAVLogWarrior@@@Z

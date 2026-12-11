@@ -169,6 +169,9 @@ PROBE int32_t probe_inv_op(int32_t h, int32_t op, int32_t a, int32_t b, int32_t 
 #include "Vfx/canvas.h"
 #include "Vfx/vfx.h"
 #include "gui/aport.h"
+#include "gui/events.h"
+#include "logistics/misslog.h"
+#include "mission/mission.h"
 
 namespace {
 struct LabWorld {
@@ -414,12 +417,7 @@ std::vector<LogMechList*> mechLists;
 LogMech* mechLimbo = nullptr;
 std::vector<LogWarrior> mechWarriors;
 LogWarriorList mechWarriorList;
-std::vector<int32_t> mechLog;
 
-int32_t mechWriter(const char*, LogMech* mech, int32_t flag) {
-  mechLog.push_back(int32_t(mech->sortKey)), mechLog.push_back(flag);
-  return 7;
-}
 LogMech* mechAt(LogMechList* list, int32_t index) {
   LogMech* m = list->head;
   for (; index > 0 && m != nullptr; --index) m = m->next;
@@ -480,12 +478,10 @@ PROBE void probe_mech_setup(int32_t n, const int32_t* rp, const float* ton, cons
   mechWarriorList.head = warriors > 0 ? &mechWarriors[0] : nullptr;
   mechWarriorList.count = warriors;
   logFields.warriorsB = &mechWarriorList;
-  logMechHooks.mechProfileWriter = mechWriter;
   logMechHooks.newRepairBlock = nullptr, logMechHooks.newInventoryBlock = nullptr, logMechHooks.newBriefingBox = nullptr;
   logMechHooks.destroyBlock = nullptr, logMechHooks.removeFromInventoryPane = nullptr;
   logFields.inventoryScroll = nullptr;
   std::strcpy(profilePath, "");
-  mechLog.clear();
 }
 
 PROBE int32_t probe_mech_new_list() {
@@ -499,7 +495,6 @@ PROBE int32_t probe_mech_dump(int32_t h, int32_t* out, int32_t room) {
   v.push_back(list->count);
   for (LogMech* m = list->head; m != nullptr; m = m->next) dumpMech(m, v);
   v.push_back(-99);
-  for (int32_t x : mechLog) v.push_back(x);
   if (int32_t(v.size()) > room) return -int32_t(v.size());
   std::memcpy(out, v.data(), v.size() * 4);
   return int32_t(v.size());
@@ -591,14 +586,6 @@ void pilDestroyBlock(void* block) {
   pilLog.push_back(100);
   heapObjectDelete(logisticsHeap, block);
 }
-int32_t pilWarriorWriter(const char*, LogWarrior* w) {
-  pilLog.push_back(5), pilLog.push_back(w->id);
-  return 9;
-}
-int32_t pilVehicleWriter(const char*, LogVehicle* v, int32_t flag) {
-  pilLog.push_back(6), pilLog.push_back(v->nameIndex), pilLog.push_back(flag);
-  return 9;
-}
 
 LogWarrior* warriorAt(LogWarriorList* list, int32_t index) {
   LogWarrior* w = list->head;
@@ -687,12 +674,10 @@ PROBE void probe_pil_setup(int32_t n, const int32_t* rp, const char* pak, int32_
   logFields.mechsA = &pilMechList;
   logWarriorHooks.newPilotBlock = pilNewPilotBlock;
   logWarriorHooks.destroyBlock = pilDestroyBlock;
-  logWarriorHooks.profileWriter = pilWarriorWriter;
   logVehicleHooks.newInventoryBlock = pilNewInventoryBlock;
   logVehicleHooks.newRepairBlock = pilNewRepairBlock;
   logVehicleHooks.newBriefingBox = pilNewBriefingBox;
   logVehicleHooks.destroyBlock = pilDestroyBlock;
-  logVehicleHooks.profileWriter = pilVehicleWriter;
 }
 
 PROBE int32_t probe_pil_new_list(int32_t kind) {
@@ -826,3 +811,99 @@ PROBE int32_t probe_pil_vehicle_op(int32_t h, int32_t op, int32_t a, int32_t b, 
     default: return -1000;
   }
 }
+
+// L9: the force written into the next mission (tests/differential/test_logistics_bridge.py, MC1-237).
+#include <deque>
+#include <string>
+namespace {
+std::vector<PurMechRow> brMechs;
+std::vector<PurVehicleRow> brVehicles;
+std::vector<PurPilotRow> brPilots;
+std::deque<std::string> brText;
+
+int32_t brMechCount() { return int32_t(brMechs.size()); }
+void brMechInfo(int32_t i, PurMechRow* row) { *row = brMechs[size_t(i)]; }
+int32_t brVehicleCount() { return int32_t(brVehicles.size()); }
+void brVehicleInfo(int32_t i, PurVehicleRow* row) { *row = brVehicles[size_t(i)]; }
+int32_t brPilotCount() { return int32_t(brPilots.size()); }
+void brPilotInfo(int32_t i, PurPilotRow* row) { *row = brPilots[size_t(i)]; }
+const char* brKeep(const char* text) {
+  brText.emplace_back(text);
+  return brText.back().c_str();
+}
+template <typename Node>
+Node* brNodeAt(Node* head, int32_t index) {
+  for (; 0 < index && head != nullptr; --index) head = head->next;
+  return head;
+}
+}  // namespace
+
+// The purchase lists' rows: three mech files and amounts each, a vehicle's, a pilot's (64-byte name slots).
+PROBE void probe_br_rows(int32_t nm, const int32_t* mechAvail, const char* mechFiles, int32_t nv, const int32_t* vAvail,
+                         const char* vFiles, int32_t np, const char* pFiles, const int32_t* pDesc, const int32_t* pStatus) {
+  brMechs.clear(), brVehicles.clear(), brPilots.clear(), brText.clear();
+  for (int32_t i = 0; i < nm; ++i) {
+    PurMechRow row = {};
+    for (int32_t k = 0; k < 3; ++k) row.available[k] = mechAvail[i * 3 + k], row.file[k] = brKeep(mechFiles + (i * 3 + k) * 64);
+    brMechs.push_back(row);
+  }
+  for (int32_t i = 0; i < nv; ++i) brVehicles.push_back({brKeep(vFiles + i * 64), vAvail[i]});
+  for (int32_t i = 0; i < np; ++i) brPilots.push_back({brKeep(pFiles + i * 64), pDesc[i], pStatus[i]});
+}
+
+// The six lists (warriors A and B, mechs A and B, vehicles A and B), the inventory and the purchase components, the
+// purchase file's name, CurPlanet and the resource points; the writers are the port's own (no stand-ins).
+PROBE void probe_br_bind(int32_t wa, int32_t wb, int32_t ma, int32_t mb, int32_t va, int32_t vb, int32_t inv, int32_t comp,
+                         const char* purchaseFile, int32_t planet, int32_t points) {
+  logFields.warriorsA = pilWarriorLists[size_t(wa)];
+  logFields.warriorsB = pilWarriorLists[size_t(wb)];
+  logFields.mechsA = mechLists[size_t(ma)];
+  logFields.mechsB = mechLists[size_t(mb)];
+  logFields.vehiclesA = pilVehicleLists[size_t(va)];
+  logFields.vehiclesB = pilVehicleLists[size_t(vb)];
+  logFields.inventory = invLists[size_t(inv)];
+  logFields.purchaseComponents = invLists[size_t(comp)];
+  std::strncpy(logFields.purchaseFile, purchaseFile, sizeof logFields.purchaseFile - 1);
+  logBridgeHooks.mechCount = brMechCount, logBridgeHooks.mechInfo = brMechInfo;
+  logBridgeHooks.vehicleCount = brVehicleCount, logBridgeHooks.vehicleInfo = brVehicleInfo;
+  logBridgeHooks.pilotCount = brPilotCount, logBridgeHooks.pilotInfo = brPilotInfo;
+  events.CurPlanet = planet;
+  ResourcePoints = points;
+}
+
+// op 0 the starting FIT (flag: skipDeployed), 1 a mech's profile (list h of mechs, node index; flag: required), 2 a
+// vehicle's (list h), 3 a pilot's.
+PROBE int32_t probe_br_write(int32_t op, const char* name, int32_t h, int32_t index, int32_t flag) {
+  MissionLogisticsBridge bridge;
+  switch (op) {
+    case 0: return bridge.logisticsStartingFitWriter(name, flag);
+    case 1: return bridge.logisticsMechProfileWriter(name, brNodeAt(mechLists[size_t(h)]->head, index), flag);
+    case 2: return bridge.logisticsVehicleProfileWriter(name, brNodeAt(pilVehicleLists[size_t(h)]->head, index), flag);
+    case 3: return bridge.logisticsWarriorProfileWriter(name, brNodeAt(pilWarriorLists[size_t(h)]->head, index));
+    default: return -1000;
+  }
+}
+
+// kind 0 a pilot (field 0 assigned, 1 sold, 2 health (the float's bits), 3 descIndex), 1 a vehicle (0 assigned,
+// 1 deployed, 2 the +0x80 flag), 2 a mech (0 assigned, 1 deployed, 2 notMineYet, 3 pilot).
+PROBE void probe_br_poke(int32_t kind, int32_t h, int32_t index, int32_t field, int32_t value) {
+  if (kind == 0) {
+    LogWarrior* w = brNodeAt(pilWarriorLists[size_t(h)]->head, index);
+    if (field == 0) w->assigned = value;
+    if (field == 1) w->sold = value;
+    if (field == 2) std::memcpy(&w->health, &value, 4);
+    if (field == 3) w->descIndex = value;
+  } else if (kind == 1) {
+    LogVehicle* v = brNodeAt(pilVehicleLists[size_t(h)]->head, index);
+    if (field == 0) v->assigned = value;
+    if (field == 1) v->deployed = value;
+    if (field == 2) v->field80 = value;
+  } else {
+    LogMech* m = brNodeAt(mechLists[size_t(h)]->head, index);
+    if (field == 0) m->assigned = value;
+    if (field == 1) m->deployed = value;
+    if (field == 2) m->notMineYet = value;
+    if (field == 3) m->pilot = value;
+  }
+}
+
