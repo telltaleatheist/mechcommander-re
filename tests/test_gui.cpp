@@ -3552,6 +3552,70 @@ TEST(gui_logistics_l27_guards) {
   assertHooks = savedAssert;
 }
 
+// Logistics::prepareScenario's second half (MC1-244) with what the original does past its own memory: no lance open for
+// the inactive parts (the deployed table written before its start), and a deployed slot whose mech or vehicle the lists
+// don't hold (the original reads through address 0). FIX (A).
+TEST(gui_logistics_l28_guards) {
+  const LogisticsFields savedFields = logFields;
+  const CampaignHooks savedCampaign = campaignHooks;
+  const AssertHooks savedAssert = assertHooks;
+  assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
+  campaignHooks = CampaignHooks();
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "mcg-l28-guards";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  LogMechList mechs;
+  LogVehicleList vehicles;
+  LogWarriorList warriors;
+  std::vector<LogMech*> nodes;
+  for (int32_t i = 0; i < 6; ++i) {
+    nodes.push_back(new LogMech{});
+    mechs.addMech(nodes.back(), 0);
+  }
+  logFields = LogisticsFields();
+  logFields.mechsB = &mechs;
+  logFields.vehiclesB = &vehicles;
+  logFields.warriorsB = &warriors;
+  for (auto& slot : logFields.deployedMech) slot[0] = slot[1] = -1;
+  logFields.deployedMech[8][0] = 0;
+  Logistics log;
+  ScenarioPrep p;
+  p.inactiveParts = 6;
+  p.inactiveMechs = 3;
+  p.inactiveVehicles = 3;
+  const int32_t isMech[6] = {1, 0, 1, 0, 1, 0};
+  for (int32_t i = 0; i < 6; ++i) p.inactiveIsMech[i] = isMech[i];
+  p.inactivePart[0] = 3;
+  log.prepareScenarioLance(p);
+  EXPECT(p.openLance == -1);
+  // (the fifth and sixth part land in the slots 0 and 1 as the original's index k - 4 does; the first four wrote before the table)
+  for (int32_t slot = 2; slot < 12; ++slot)
+    EXPECT(logFields.deployedMech[slot][0] == (slot == 8 ? 0 : -1) && logFields.deployedMech[slot][1] == -1);
+  EXPECT(logFields.deployedMech[0][0] == 2 && logFields.deployedMech[1][1] == 2);
+  for (float f : logFields.mpPositionTail) EXPECT(f == 0.0f);
+  for (int32_t d : logFields.deploySlot) EXPECT(d == 0);
+  logFields.deployedMech[0][0] = 50;
+  logFields.deployedMech[1][1] = 70;
+  logFields.deployedMech[9][0] = 60;
+  p.out = new FitIniFile;
+  EXPECT(p.out->create((dir / "out.fit").string().c_str()) == 0);
+  p.openLance = -1;
+  log.prepareScenarioPartsOut(p);
+  p.firstLance = 0;
+  log.prepareScenarioGroups(p);
+  p.out->close();
+  delete p.out;
+  p.out = nullptr;
+  std::ifstream written(dir / "out.fit");
+  const std::string text((std::istreambuf_iterator<char>(written)), std::istreambuf_iterator<char>());
+  EXPECT(text.find("[Part1]") != std::string::npos && text.find("[Commander0Group:0]") != std::string::npos);
+  for (LogMech* node : nodes) delete node;
+  std::filesystem::remove_all(dir);
+  logFields = savedFields;
+  campaignHooks = savedCampaign;
+  assertHooks = savedAssert;
+}
+
 TEST(gui_logistics_l15_guards) {
   Gui g;
   const LogisticsFields savedFields = logFields;

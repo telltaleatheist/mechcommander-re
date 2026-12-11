@@ -189,6 +189,7 @@ struct LogMech {
   void* field24c;             // +0x24c
   LogWarrior* warrior;        // +0x250
   LogMech* next;              // +0x254
+  int32_t partNumber;         // +0x3c
 
   // MCX.EXE 2.99.7.2601 @ 0x006eaee0 ?calcPilotModifier@LogMech@@QAEJXZ
   int32_t calcPilotModifier();
@@ -253,6 +254,7 @@ struct LogVehicle {
   LogInvBlock* block;         // +0xc4
   void* field0c8;             // +0xc8
   LogVehicle* next;           // +0xcc
+  int32_t partNumber;         // +0x3c
 
   // MCX.EXE 2.99.7.2601 @ 0x006eaf90 ?calcVehicleCost@LogVehicle@@QAEXXZ
   void calcVehicleCost();
@@ -680,6 +682,8 @@ struct CampaignHooks {
   void (*createCompInvBlock)(LogInvScreen* screen) = campaignCreateCompInvBlock;  // stands for LogInvScreen::createCompInvBlock 0x00709a50
   void (*createVhclInvBlock)(LogInvScreen* screen) = campaignCreateVhclInvBlock;  // stands for LogInvScreen::createVhclInvBlock 0x00709750
   void (*setUpMPPurchasing)(const char* file) = nullptr;       // stands for Logistics::setUpMPPurchasing 0x006f2080 (M2)
+  // stands for Logistics::prepareMultiplayerScenario 0x006fe6a0 (M2); its answer is prepareScenario's
+  int32_t (*prepareMultiplayerScenario)(char* name, const char* bridge) = nullptr;
   void (*saveCampaign)(const char* text) = nullptr;            // stands for Logistics::saveCampaign 0x006f4dc0 (L10)
   // stands for the text at [[[session screen +0x4cc (team 0) or +0x4d0] +0x4c0]]
   const char* (*mpResourceText)(int32_t team) = nullptr;
@@ -761,4 +765,14 @@ class Logistics {
   void prepareScenarioParts(ScenarioPrep& p);
   void prepareScenarioObjectives(ScenarioPrep& p);
   void prepareScenarioTeams(ScenarioPrep& p);
+  // Logistics::prepareScenario 0x006f9858 on (docs/logistics.md, L28)
+  void prepareScenarioInactive(ScenarioPrep& p);
+  void prepareScenarioLance(ScenarioPrep& p);
+  void prepareScenarioWarriors(ScenarioPrep& p);
+  void prepareScenarioPartsOut(ScenarioPrep& p);
+  void prepareScenarioHeads(ScenarioPrep& p);
+  void prepareScenarioGroups(ScenarioPrep& p);
+  void prepareScenarioTrains(ScenarioPrep& p);
+  int32_t prepareScenarioEnd(ScenarioPrep& p);
+  int32_t prepareScenario(char* name, const char* bridge);
 };

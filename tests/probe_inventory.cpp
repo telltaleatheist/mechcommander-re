@@ -977,9 +977,50 @@ PROBE int32_t probe_ps_run(int32_t section, const char* name, const char* bridge
     case 4: log.prepareScenarioParts(*psPrep); break;
     case 5: log.prepareScenarioObjectives(*psPrep); break;
     case 6: log.prepareScenarioTeams(*psPrep); break;
+    case 7: log.prepareScenarioInactive(*psPrep); break;
+    case 8: log.prepareScenarioLance(*psPrep); break;
+    case 9: log.prepareScenarioWarriors(*psPrep); break;
+    case 10: log.prepareScenarioPartsOut(*psPrep); break;
+    case 11: log.prepareScenarioHeads(*psPrep); break;
+    case 12: log.prepareScenarioGroups(*psPrep); break;
+    case 13: log.prepareScenarioTrains(*psPrep); break;
+    case 14: return log.prepareScenarioEnd(*psPrep);
     default: break;
   }
   return 0;
+}
+// The drop zones' positions (+0x270, six floats' bits).
+PROBE void probe_ps_positions(const int32_t* bits) {
+  for (int32_t i = 0; i < 4; ++i) std::memcpy(&logFields.deploySlot[12 + i], &bits[i], 4);
+  for (int32_t i = 0; i < 2; ++i) std::memcpy(&logFields.mpPositionTail[i], &bits[4 + i], 4);
+}
+// The slots' drop offsets (+0x300, 12 slots of three floats' bits).
+PROBE void probe_ps_offsets(const int32_t* bits) {
+  for (int32_t i = 0; i < 12; ++i)
+    for (int32_t k = 0; k < 3; ++k) std::memcpy(&logFields.dropOffset[i][k], &bits[3 * i + k], 4);
+}
+// The blocks addMech makes with `blocks` set, as stand-ins (the mechs test runs with none).
+PROBE void probe_ps_hooks() {
+  logMechHooks.newRepairBlock = [](LogMech*) -> void* {
+    void* block = heapObjectNew(logisticsHeap, 0x584, 0x584);
+    std::memset(block, 0, 0x584);
+    return block;
+  };
+  logMechHooks.newInventoryBlock = [](LogMech*) -> LogInvBlock* { return pilBlock(0x4cc); };
+}
+// The second half's locals: inactiveParts, inactiveMechs, inactiveVehicles, openLance, writeWarrior, writePart, writtenParts,
+// firstLance, the four part numbers and flags, then the mech and vehicle positions (4 each, 3 floats' bits), then the 24
+// deployed indexes.
+PROBE void probe_ps_state2(int32_t* out) {
+  int32_t k = 0;
+  out[k++] = int32_t(psPrep->inactiveParts), out[k++] = int32_t(psPrep->inactiveMechs), out[k++] = int32_t(psPrep->inactiveVehicles);
+  out[k++] = psPrep->openLance, out[k++] = int32_t(psPrep->writeWarrior), out[k++] = int32_t(psPrep->writePart);
+  out[k++] = int32_t(psPrep->writtenParts), out[k++] = psPrep->firstLance;
+  for (int32_t i = 0; i < 4; ++i) out[k++] = psPrep->inactivePart[i];
+  for (int32_t i = 0; i < 4; ++i) out[k++] = psPrep->inactiveIsMech[i];
+  for (int32_t i = 0; i < 4; ++i) std::memcpy(&out[k], psPrep->mechPos[i], 12), k += 3;
+  for (int32_t i = 0; i < 4; ++i) std::memcpy(&out[k], psPrep->vehPos[i], 12), k += 3;
+  for (int32_t i = 0; i < 12; ++i) out[k++] = logFields.deployedMech[i][0], out[k++] = logFields.deployedMech[i][1];
 }
 // Every open output stream flushed (the port's files are stdio's).
 PROBE void probe_ps_flush() { std::fflush(nullptr); }

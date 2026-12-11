@@ -788,3 +788,30 @@ round is a multiplayer game. Each chunk of ten rounds runs in a process of its o
 sections over a scenario with no warriors, 300 parts, a pilot number past the map and mates past the part table.
 
 The pilots' map (section D): byte n is the pilot part n has, and byte numWarriors + n is the number that pilot gets in the written file. The part table starts at -1.
+
+## L28: preparing the next mission, second half (MC1-244)
+
+Ported in `src/logistics/logscenario.cpp`, from 0x006f9858 to the return, as eight more functions on the same `ScenarioPrep`
+(the scratch locals the sections share are named by their frame offsets in `logscenario.h`), and `Logistics::prepareScenario`
+(0x006f6b60) itself, which runs the fifteen in order.
+
+| Section | Original address | What it does |
+|---|---|---|
+| G `prepareScenarioInactive` | 0x006f9858 | reads the Parts again: a part of team 0 that is not active (or is capturable) is an inactive part; a mech (its profile has no "v") is added to the mech list with its position and its pilot's profile to the warrior list, a vehicle to the vehicle list; at most four |
+| H `prepareScenarioLance` | 0x006f9d3e | numbers the new mechs' pilots, finds the open lance (the third, when it holds no one), and puts the new mechs and vehicles into its slots |
+| I `prepareScenarioWarriors` | 0x006f9e6e | writes a Warrior block for each deployed mech's pilot and each vehicle's crew (the crew's brain from its profile file) |
+| J `prepareScenarioPartsOut` | 0x006fa1ca | writes a Part block for each deployed slot, gives the mech or vehicle its number in the written file (`LogMech`/`LogVehicle` `partNumber`, +0x3c), and the open lance's positions from the file read, the others' from the drop zones |
+| K `prepareScenarioHeads` | 0x006fa899 | writes the Warriors block (capture chance, count, brain parameter file) and the Parts block's count; finds the first lance with someone in it |
+| L `prepareScenarioGroups` | 0x006faa43 | a Commander0Group block of mates (part numbers) for each lance with someone in it |
+| M `prepareScenarioTrains` | 0x006fabee | the Trains copied as they are |
+| N `prepareScenarioEnd` | 0x006fad6c | closes both files, writes the logistics data (`logisticsStartingFitWriter`, `start<N+1>`) |
+
+The multiplayer branch calls `campaignHooks.prepareMultiplayerScenario` (0x006fe6a0, M2; unset answers 0). Retired:
+`MissionHooks::prepareScenario` now defaults to `Logistics::prepareScenario` (a test seam, as `loadCampaign`'s).
+
+Tests: `diff_logistics_scenario` now stops the original after each of the fifteen sections and compares the files so far, the
+reports, the saved-campaign texts, the section's locals, and (after G and H) the mech, vehicle and warrior lists node by node
+(the fields the original leaves unset in the nodes it makes are zeroed, as the lists' tests do); inactive mechs, vehicles and
+pilots are made from the world's profile files, vehicle crews from files written per round, and the drop zones' positions and
+offsets are random. `gui_logistics_l28_guards` (ASan) runs H, J and L with no lance open for six inactive parts and deployed
+slots the lists don't hold.

@@ -87,6 +87,7 @@ void missionShowLogScreen(void* log, int32_t a, int32_t b);    // Logistics::sho
 int32_t missionSetUpBriefingScreen(void* log, int32_t a);      // Logistics::setUpBriefingScreen 0x006f3dc0
 int32_t missionLoadCampaign(void* log, const char* name, const char* ext, int32_t a, int32_t b);  // Logistics::loadCampaign 0x006f4de0
 void missionDeleteLogistics(void* log, int32_t fromStart);  // Logistics::destroy 0x006f0d90
+int32_t missionPrepareScenario(void* log, char* name, const char* bridge);  // Logistics::prepareScenario 0x006f6b60
 struct MissionHooks {
   // stands for operator new 0x007602a4 (0x1908 bytes) and Logistics' inline constructor (MC1-211)
   void* (*newLogistics)() = nullptr;
@@ -96,8 +97,8 @@ struct MissionHooks {
   void (*deleteLogistics)(void* log, int32_t fromStart) = missionDeleteLogistics;
   void (*getCurrentMission)(void* log) = missionGetCurrentMission;  // the real Logistics::getCurrentMission 0x006fc810 by default
   void (*showLogScreen)(void* log, int32_t a, int32_t b) = missionShowLogScreen;  // the real Logistics::showLogScreen 0x006f1a20 by default
-  // stands for Logistics::prepareScenario 0x006f6b60 (MC1-211)
-  int32_t (*prepareScenario)(void* log, char* name, const char* bridge) = nullptr;
+  // the real Logistics::prepareScenario 0x006f6b60 by default
+  int32_t (*prepareScenario)(void* log, char* name, const char* bridge) = missionPrepareScenario;
   // the real Logistics::loadCampaign 0x006f4de0 by default
   int32_t (*loadCampaign)(void* log, const char* name, const char* ext, int32_t a, int32_t b) = missionLoadCampaign;
   // the real Logistics::setUpBriefingScreen 0x006f3dc0 by default

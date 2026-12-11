@@ -28,5 +28,17 @@ struct ScenarioPrep {
   uint8_t u78 = 0;               // ebp-0x74
   char c4c = 0;                  // ebp-0x48
   int32_t r = 0;
+  uint32_t inactiveParts = 0;    // ebp-0x2c
+  uint32_t inactiveMechs = 0;    // ebp-0x28
+  uint32_t inactiveVehicles = 0; // ebp-0x34
+  int32_t inactivePart[8] = {};  // ebp-0xe0
+  int32_t inactiveIsMech[8] = {};  // ebp-0x5c
+  float mechPos[8][3] = {};      // ebp-0x2fc
+  float vehPos[8][3] = {};       // ebp-0x32c
+  int32_t openLance = -1;        // ebp+0xc
+  uint32_t writeWarrior = 1;     // ebp-0x14
+  uint32_t writePart = 1;        // ebp-0x20
+  uint32_t writtenParts = 0;     // ebp-0xc
+  int32_t firstLance = 0;        // ebp+8
   int32_t partOf[256] = {};      // ebp-0xa04
 };

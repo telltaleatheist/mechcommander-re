@@ -9,6 +9,7 @@
 #include "gui/events.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
+#include "logistics/misslog.h"
 #include "main.h"
 #include "mission/mission.h"
 #include "mission/scenario.h"
@@ -705,4 +706,430 @@ void Logistics::prepareScenarioTeams(ScenarioPrep& p) {
              " could not find Mates in ClanTeam in Scenario File ", " could not write Mates in ClanTeam in Scenario File ");
   copyGroups("Commander2Group:%d", " could not write Commander2Groupx in Scenario File ",
              " could not find Mates in AlliedTeam in Scenario File ", " could not write Mates in AlliedTeam in Scenario File ");
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006f9858 (Logistics::prepareScenario, section G)
+void Logistics::prepareScenarioInactive(ScenarioPrep& p) {
+  FitIniFile* in = p.in;
+  int32_t& r = p.r;
+  char* buf = p.buf;
+  char name[256];
+  r = in->seekBlock("Parts");
+  Assert(r == 0, uint32_t(r), " Could not find Parts Block ", nullptr);
+  r = in->readIdULong("NumParts", p.v8);
+  Assert(r == 0, uint32_t(r), "Could not read Num Parts ", nullptr);
+  p.inactivePart[0] = -1;
+  for (int32_t& flag : p.inactiveIsMech) flag = 0;
+  p.inactiveParts = 0;
+  p.inactiveMechs = 0;
+  p.inactiveVehicles = 0;
+  for (int32_t part = 1; part <= int32_t(p.v8); ++part) {
+    std::sprintf(buf, "Part%d", part);
+    r = in->seekBlock(buf);
+    Assert(r == 0, uint32_t(r), " Could not locate part block", nullptr);
+    r = in->readIdChar("TeamId", p.c4c);
+    Assert(r == 0, uint32_t(r), "Could not read alignment", nullptr);
+    if (p.c4c != 0) continue;
+    int32_t active = 0;
+    r = in->readIdLong("Active", active);
+    Assert(r == 0, uint32_t(r), " Could not read Active ", nullptr);
+    int32_t capturable = 0;
+    if (in->readIdBoolean("Capturable", capturable) != 0) capturable = 0;
+    if (active != 0 && capturable == 0) continue;
+    const uint32_t slot = p.inactiveParts;
+    // FIX (A): docs/fixes.md (Logistics::prepareScenario)
+    if (slot < 8) p.inactivePart[slot] = part;
+    ++p.inactiveParts;
+    Assert(p.inactiveParts < 5, p.inactiveParts, " Too Many Inactive parts.  Only allowed 4!! ", nullptr);
+    r = in->readIdString("ObjectProfile", buf, 9);
+    Assert(r == 0, uint32_t(r), " Could not find ObjectProfile in PartNumber Block ", nullptr);
+    if (std::strstr(buf, "v") == nullptr && std::strstr(buf, "V") == nullptr) {
+      float* pos = p.mechPos[p.inactiveMechs < 8 ? p.inactiveMechs : 7];
+      r = in->readIdFloat("PositionX", pos[0]);
+      Assert(r == 0, uint32_t(r), " Could not find Raven Part Position ", nullptr);
+      r = in->readIdFloat("PositionY", pos[1]);
+      Assert(r == 0, uint32_t(r), " Could not find Raven Part Position ", nullptr);
+      r = in->readIdFloat("Rotation", pos[2]);
+      Assert(r == 0, uint32_t(r), " Could not find Raven Part Rotation ", nullptr);
+      logFields.mechsB->addMech(buf, 0, 0, 1);
+      LogMech* mech = nullptr;
+      logFields.mechsB->getMechInfo(0, &mech);
+      mech->assigned = 1;
+      mech->deployed = 1;
+      mech->notMineYet = 1;
+      std::strncpy(mech->fileName, buf, 9);
+      if (slot < 8) p.inactiveIsMech[slot] = 1;
+      ++p.inactiveMechs;
+      uint32_t pilot = 0;
+      r = in->readIdULong("Pilot", pilot);
+      Assert(r == 0, uint32_t(r), " No pilot for this part ", nullptr);
+      std::sprintf(name, "Warrior%d", pilot);
+      r = in->seekBlock(name);
+      Assert(r == 0, uint32_t(r), " could not find pilot block for Raven System ", nullptr);
+      char profile[0x31 + 3] = {};
+      r = in->readIdString("Profile", profile, 0x31);
+      Assert(r == 0, uint32_t(r), " could not find pilot profile for Raven System ", nullptr);
+      logFields.warriorsB->addWarrior(profile, 0);
+      LogWarrior* warrior = nullptr;
+      logFields.warriorsB->getWarriorInfo(0, warrior);
+      warrior->notMineYet = 1;
+    } else {
+      float* pos = p.vehPos[p.inactiveVehicles < 8 ? p.inactiveVehicles : 7];
+      r = in->readIdFloat("PositionX", pos[0]);
+      Assert(r == 0, uint32_t(r), " Could not find Raven Part Position ", nullptr);
+      r = in->readIdFloat("PositionY", pos[1]);
+      Assert(r == 0, uint32_t(r), " Could not find Raven Part Position ", nullptr);
+      r = in->readIdFloat("Rotation", pos[2]);
+      Assert(r == 0, uint32_t(r), " Could not find Raven Part Rotation ", nullptr);
+      logFields.vehiclesB->addVehicle(buf, 0, 0, 1);
+      LogVehicle* vehicle = nullptr;
+      logFields.vehiclesB->getVehicleInfo(0, vehicle);
+      vehicle->assigned = 1;
+      vehicle->deployed = 1;
+      vehicle->field80 = 1;
+      std::strncpy(vehicle->fileName, buf, 9);
+      ++p.inactiveVehicles;
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006f9d3e (Logistics::prepareScenario, section H)
+void Logistics::prepareScenarioLance(ScenarioPrep& p) {
+  int32_t mechTop = int32_t(p.inactiveMechs) - 1;
+  const int32_t last = int32_t(p.inactiveParts) - 1;
+  for (int32_t k = last; k >= 0; --k) {
+    if (k < 8 && p.inactiveIsMech[k] != 0) {
+      LogMech* mech = nullptr;
+      logFields.mechsB->getMechInfo(k, &mech);
+      mech->pilot = mechTop;
+      --mechTop;
+    }
+  }
+  p.openLance = -1;
+  int32_t sum = 0;
+  for (int32_t slot = 8; slot < 12; ++slot) sum += logFields.deployedMech[slot][0] + logFields.deployedMech[slot][1];
+  if (sum == -8) p.openLance = 2;
+  if (p.inactivePart[0] != -1) Assert(p.openLance != -1, 0xffffffffu, " No open lance for Raven System Vehicles/Mechs ", nullptr);
+  mechTop = int32_t(p.inactiveParts - p.inactiveVehicles) - 1;
+  int32_t vehicleTop = int32_t(p.inactiveParts - p.inactiveMechs) - 1;
+  for (int32_t k = last; k >= 0; --k) {
+    // FIX (A): docs/fixes.md (Logistics::prepareScenario)
+    const int32_t slot = k + p.openLance * 4;
+    const bool inRange = slot >= 0 && slot < 12;
+    if (k >= 8 || p.inactiveIsMech[k] == 0) {
+      if (inRange) logFields.deployedMech[slot][1] = vehicleTop;
+      --vehicleTop;
+    } else {
+      if (inRange) logFields.deployedMech[slot][0] = mechTop;
+      --mechTop;
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006f9e6e (Logistics::prepareScenario, section I)
+void Logistics::prepareScenarioWarriors(ScenarioPrep& p) {
+  FitIniFile* out = p.out;
+  int32_t& r = p.r;
+  char* buf = p.buf;
+  char name[256];
+  uint32_t warrior = p.nextWarrior;
+  for (int32_t lance = 0; lance < 3; ++lance) {
+    for (int32_t k = 0; k < 4; ++k) {
+      const int32_t slot = lance * 4 + k;
+      if (logFields.deployedMech[slot][0] < 0) {
+        const int32_t vehicleIndex = logFields.deployedMech[slot][1];
+        if (vehicleIndex < 0) continue;
+        const int32_t offset = lance != p.openLance ? int32_t(p.inactiveVehicles) : 0;
+        std::sprintf(name, "Warrior%d", warrior);
+        ++warrior;
+        r = out->writeBlock(name);
+        Assert(r > 0, uint32_t(lance), " Could not write Warrior Number Block ", nullptr);
+        FitIniFile crew;
+        LogVehicle* vehicle = nullptr;
+        logFields.vehiclesB->getVehicleInfo(vehicleIndex + offset, vehicle);
+        LogVehicle none{};
+        if (vehicle == nullptr) vehicle = &none;
+        r = out->writeIdString("Profile", vehicle->crew);
+        Assert(r > 0, 0, " Could not write Warrior Profile in Warrior Number Block ", nullptr);
+        std::sprintf(buf, "%s%s.fit", warriorPath, vehicle->crew);
+        r = crew.open(buf, READ, 0x32);
+        Assert(r == 0, uint32_t(r), " Could not open vehicle profile", nullptr);
+        r = crew.seekBlock("General");
+        Assert(r == 0, uint32_t(r), " Could not find General block in vehicle crew profile", nullptr);
+        r = crew.readIdString("Brain", buf, 0xff);
+        Assert(r == 0, uint32_t(r), " Could not read brain in vehicle crew profile", nullptr);
+        r = out->writeIdString("Brain", buf);
+        Assert(r > 0, uint32_t(r), " Could not write Warrior Brain in Warrior Number Block ", nullptr);
+        crew.close();
+      } else {
+        const int32_t offset = lance != p.openLance ? int32_t(p.inactiveMechs) : 0;
+        std::sprintf(name, "Warrior%d", warrior);
+        ++warrior;
+        r = out->writeBlock(name);
+        Assert(r > 0, uint32_t(lance), " Could not write Warrior Number Block ", nullptr);
+        const int32_t mechIndex = logFields.deployedMech[slot][0] + offset;
+        uint32_t id = logFields.warriorsB->getID(logFields.mechsB->getMechPilotIndex(mechIndex) + offset);
+        logFields.warriorsB->getWarriorProfile(id, buf);
+        r = out->writeIdString("Profile", buf);
+        Assert(r > 0, 0, " Could not write Warrior Profile in Warrior Number Block ", nullptr);
+        id = logFields.warriorsB->getID(logFields.mechsB->getMechPilotIndex(mechIndex) + offset);
+        logFields.warriorsB->getWarriorBrain(id, buf);
+        r = out->writeIdString("Brain", buf);
+        Assert(r > 0, uint32_t(r), " Could not write Warrior Brain in Warrior Number Block ", nullptr);
+        LogWarrior* pilot = nullptr;
+        logFields.warriorsB->getWarriorInfo(logFields.mechsB->getMechPilotIndex(mechIndex), pilot);
+        LogWarrior none{};
+        if (pilot == nullptr) pilot = &none;
+        out->writeIdBoolean("NotMineYet", pilot->notMineYet);
+      }
+    }
+  }
+  p.writeWarrior = warrior;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006fa1ca (Logistics::prepareScenario, section J)
+void Logistics::prepareScenarioPartsOut(ScenarioPrep& p) {
+  FitIniFile* out = p.out;
+  int32_t& r = p.r;
+  char name[256];
+  uint32_t part = p.nextPart;
+  uint32_t written = 0;
+  for (int32_t lance = 0; lance < 3; ++lance) {
+    for (int32_t k = 0; k < 4; ++k) {
+      const int32_t slot = lance * 4 + k;
+      const int32_t mechIndex = logFields.deployedMech[slot][0];
+      const int32_t vehicleIndex = logFields.deployedMech[slot][1];
+      if (mechIndex < 0 && vehicleIndex < 0) continue;
+      std::sprintf(name, "Part%d", part);
+      r = out->writeBlock(name);
+      Assert(r > 0, uint32_t(r), " Could not write PartNumber Block ", nullptr);
+      r = out->writeIdULong("ControlType", 2);
+      Assert(r > 0, uint32_t(r), " Could not write ControlType in PartNumber Block ", nullptr);
+      uint8_t commander;
+      if (mechIndex < 0) {
+        LogVehicle* vehicle = nullptr;
+        logFields.vehiclesB->getVehicleInfo(vehicleIndex + (lance != p.openLance ? int32_t(p.inactiveVehicles) : 0), vehicle);
+        Assert(vehicle != nullptr, 0, " Could not get vehicle pointer ", nullptr);
+        // FIX (A): docs/fixes.md (Logistics::prepareScenario)
+        LogVehicle none{};
+        if (vehicle == nullptr) vehicle = &none;
+        r = out->writeIdULong("ControlDataType", 2);
+        Assert(r > 0, uint32_t(r), " Could not write ControlDataType in PartNumber Block ", nullptr);
+        vehicle->partNumber = int32_t(part);
+        ++part;
+        r = out->writeIdULong("ObjectNumber", vehicle->chassis);
+        Assert(r > 0, uint32_t(r), " Could not write ObjectNumber in PartNumber Block ", nullptr);
+        r = out->writeIdString("ObjectProfile", vehicle->fileName);
+        Assert(r > 0, uint32_t(r), " Could not write ObjectProfile in PartNumber Block ", nullptr);
+        r = out->writeIdChar("TeamId", char(vehicle->field68));
+        Assert(r > 0, uint32_t(r), " Could not write TeamId in PartNumber Block ", nullptr);
+        commander = vehicle->field68;
+      } else {
+        LogMech* mech = nullptr;
+        logFields.mechsB->getMechInfo(mechIndex + (lance != p.openLance ? int32_t(p.inactiveMechs) : 0), &mech);
+        Assert(mech != nullptr, 0, " Could not get mech pointer ", nullptr);
+        // FIX (A): docs/fixes.md (Logistics::prepareScenario)
+        LogMech none{};
+        if (mech == nullptr) mech = &none;
+        r = out->writeIdULong("ControlDataType", 1);
+        Assert(r > 0, uint32_t(r), " Could not write ControlDataType in PartNumber Block ", nullptr);
+        mech->partNumber = int32_t(part);
+        ++part;
+        r = out->writeIdULong("ObjectNumber", mech->chassis);
+        Assert(r > 0, uint32_t(r), " Could not write ObjectNumber in PartNumber Block ", nullptr);
+        r = out->writeIdString("ObjectProfile", mech->fileName);
+        Assert(r > 0, uint32_t(r), " Could not write ObjectProfile in PartNumber Block ", nullptr);
+        r = out->writeIdChar("TeamId", char(mech->field68));
+        Assert(r > 0, uint32_t(r), " Could not write TeamId in PartNumber Block ", nullptr);
+        commander = mech->field68;
+      }
+      r = out->writeIdChar("CommanderId", char(commander));
+      Assert(r > 0, uint32_t(r), " Could not write CommanderId in PartNumber Block ", nullptr);
+      r = out->writeIdULong("Pilot", written + p.nextWarrior);
+      Assert(r > 0, uint32_t(r), " Could not write Pilot in PartNumber Block ", nullptr);
+      int32_t active;
+      if (lance == p.openLance) {
+        const float* pos = mechIndex < 0 ? p.vehPos[uint32_t(vehicleIndex) < 8 ? vehicleIndex : 7]
+                                         : p.mechPos[uint32_t(mechIndex) < 8 ? mechIndex : 7];
+        r = out->writeIdFloat("PositionX", pos[0]);
+        Assert(r > 0, uint32_t(r), " Could not write PositionX in PartNumber Block ", nullptr);
+        r = out->writeIdFloat("PositionY", pos[1]);
+        Assert(r > 0, uint32_t(r), " Could not write PositionY in PartNumber Block ", nullptr);
+        r = out->writeIdFloat("PositionZ", -1.0f);
+        Assert(r > 0, uint32_t(r), " Could not write PositionZ in PartNumber Block ", nullptr);
+        r = out->writeIdFloat("Rotation", pos[2]);
+        Assert(r > 0, uint32_t(r), " Could not write Rotation in PartNumber Block ", nullptr);
+        r = out->writeIdULong("Gesture", 2);
+        Assert(r > 0, uint32_t(r), " Could not write Gesture in PartNumber Block ", nullptr);
+        r = out->writeIdFloat("Velocity", 0.0f);
+        Assert(r > 0, uint32_t(r), " Could not write Velocity in PartNumber Block ", nullptr);
+        active = 0;
+      } else {
+        r = out->writeIdFloat("PositionX", logFields.dropOffset[slot][0] + logFields.mpPosition(2 * lance));
+        Assert(r > 0, uint32_t(r), " Could not write PositionX in PartNumber Block ", nullptr);
+        r = out->writeIdFloat("PositionY", logFields.dropOffset[slot][1] + logFields.mpPosition(2 * lance + 1));
+        Assert(r > 0, uint32_t(r), " Could not write PositionY in PartNumber Block ", nullptr);
+        r = out->writeIdFloat("PositionZ", -1.0f);
+        Assert(r > 0, uint32_t(r), " Could not write PositionZ in PartNumber Block ", nullptr);
+        r = out->writeIdFloat("Rotation", logFields.dropOffset[slot][2]);
+        Assert(r > 0, uint32_t(r), " Could not write Rotation in PartNumber Block ", nullptr);
+        r = out->writeIdULong("Gesture", 2);
+        Assert(r > 0, uint32_t(r), " Could not write Gesture in PartNumber Block ", nullptr);
+        r = out->writeIdFloat("Velocity", 0.0f);
+        Assert(r > 0, uint32_t(r), " Could not write Velocity in PartNumber Block ", nullptr);
+        active = 1;
+      }
+      r = out->writeIdLong("Active", active);
+      Assert(r > 0, uint32_t(r), " Could not write Active Flag in PartNumber Block ", nullptr);
+      r = out->writeIdLong("Exists", 1);
+      Assert(r > 0, uint32_t(r), " Could not write Exists Flag in PartNumber Block ", nullptr);
+      r = out->writeIdChar("MyIcon", '\0');
+      Assert(r > 0, uint32_t(r), " Could not write MyIcon in PartNumber Block ", nullptr);
+      ++written;
+    }
+  }
+  p.writePart = part;
+  p.writtenParts = written;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006fa899 (Logistics::prepareScenario, section K)
+void Logistics::prepareScenarioHeads(ScenarioPrep& p) {
+  FitIniFile* in = p.in;
+  FitIniFile* out = p.out;
+  int32_t& r = p.r;
+  r = in->seekBlock("Warriors");
+  Assert(r == 0, 0, " Could not find Warriors Block ", nullptr);
+  r = out->writeBlock("Warriors");
+  Assert(r > 0, 0, " Could not write Warriors Block ", nullptr);
+  r = in->readIdUChar("CaptureChance", p.u78);
+  Assert(r == 0, 0, " Could not read captureChance in Warriors Block ", nullptr);
+  r = out->writeIdUChar("CaptureChance", p.u78);
+  Assert(r > 0, 0, " Could not write captureChance in Warriors Block ", nullptr);
+  r = out->writeIdULong("NumWarriors", p.writeWarrior - 1);
+  Assert(r > 0, uint32_t(r), " Could not write NumWarriors in Warriors Block ", nullptr);
+  if (in->readIdString("BrainParameterFile", p.buf, 0xff) == 0) {
+    r = out->writeIdString("BrainParameterFile", p.buf);
+    Assert(r > 0, uint32_t(r), " could not write BrainParameterFile in Warriors Block ", nullptr);
+  }
+  r = out->writeBlock("Parts");
+  Assert(r > 0, uint32_t(r), " Could not write Parts Block ", nullptr);
+  r = out->writeIdULong("NumParts", p.writePart - 1);
+  Assert(r > 0, uint32_t(r), " Could not write NumParts in Parts Block ", nullptr);
+  int32_t lance = 0;
+  while (lance < 3) {
+    int32_t sum = 0;
+    for (int32_t k = 0; k < 4; ++k) sum += logFields.deployedMech[lance * 4 + k][0] + logFields.deployedMech[lance * 4 + k][1];
+    if (sum != -8) break;
+    ++lance;
+  }
+  p.firstLance = lance;
+  Assert(lance < 3, uint32_t(lance), " No Assigned Mechs for this Mission ", nullptr);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006faa43 (Logistics::prepareScenario, section L)
+void Logistics::prepareScenarioGroups(ScenarioPrep& p) {
+  FitIniFile* out = p.out;
+  int32_t& r = p.r;
+  char name[256];
+  if (p.firstLance >= 3) return;
+  int32_t group = 0;
+  for (int32_t lance = p.firstLance; lance < 3; ++lance) {
+    int32_t sum = 0;
+    for (int32_t k = 0; k < 4; ++k) sum += logFields.deployedMech[lance * 4 + k][0] + logFields.deployedMech[lance * 4 + k][1];
+    if (sum == -8) continue;
+    std::sprintf(name, "Commander0Group:%d", group);
+    r = out->writeBlock(name);
+    Assert(r > 0, uint32_t(lance), " could not write Commander0Groupx Team Block ", nullptr);
+    int32_t mates[12] = {};
+    int32_t next = 0;
+    for (int32_t k = 0; k < 4; ++k) {
+      const int32_t mechIndex = logFields.deployedMech[lance * 4 + k][0];
+      const int32_t vehicleIndex = logFields.deployedMech[lance * 4 + k][1];
+      if (mechIndex < 0 && vehicleIndex < 0) continue;
+      int32_t number;
+      bool found;
+      if (mechIndex < 0) {
+        LogVehicle* vehicle = nullptr;
+        logFields.vehiclesB->getVehicleInfo((lance != p.openLance ? int32_t(p.inactiveVehicles) : 0) + vehicleIndex, vehicle);
+        found = vehicle != nullptr;
+        number = found ? vehicle->partNumber : 0;
+      } else {
+        LogMech* mech = nullptr;
+        logFields.mechsB->getMechInfo(mechIndex + (lance != p.openLance ? int32_t(p.inactiveMechs) : 0), &mech);
+        found = mech != nullptr;
+        number = found ? mech->partNumber : 0;
+      }
+      if (found) mates[next++] = number;
+    }
+    r = out->writeIdLongArray("Mates", mates, 12);
+    Assert(r > 0, uint32_t(r), " could not write Mates in Inner Sphere Team Block ", nullptr);
+    ++group;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006fabee (Logistics::prepareScenario, section M)
+void Logistics::prepareScenarioTrains(ScenarioPrep& p) {
+  FitIniFile* in = p.in;
+  FitIniFile* out = p.out;
+  int32_t& r = p.r;
+  char name[256];
+  if (in->seekBlock("Trains") != 0) return;
+  int32_t trains = 0;
+  r = in->readIdLong("NumTrains", trains);
+  Assert(r == 0, uint32_t(r), " Could not read numTrains ", nullptr);
+  out->writeBlock("Trains");
+  out->writeIdLong("NumTrains", trains);
+  for (int32_t train = 0; train < trains; ++train) {
+    std::sprintf(name, "Train%d", train);
+    r = in->seekBlock(name);
+    Assert(r == 0, uint32_t(r), " could not find trainBlock ", nullptr);
+    int32_t cars = 0;
+    r = in->readIdLong("NumCars", cars);
+    Assert(r == 0, uint32_t(r), " could not find numCars ", nullptr);
+    out->writeBlock(name);
+    out->writeIdLong("NumCars", cars);
+    for (int32_t car = 0; car < cars; ++car) {
+      char carName[256];
+      std::sprintf(carName, "Car%d", car);
+      int32_t value = 0;
+      r = in->readIdLong(carName, value);
+      Assert(r == 0, uint32_t(r), " could not find carBlock ", nullptr);
+      out->writeIdLong(carName, value);
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006fad6c (Logistics::prepareScenario, section N)
+int32_t Logistics::prepareScenarioEnd(ScenarioPrep& p) {
+  p.in->close();
+  p.out->close();
+  delete p.in;
+  delete p.out;
+  p.in = p.out = nullptr;
+  char name[256];
+  std::sprintf(name, "start%d", logFields.missionNumber + 1);
+  MissionLogisticsBridge bridge;
+  const int32_t result = bridge.logisticsStartingFitWriter(name, 0);
+  Assert(result == 0, 0, " Could not save logistics data ", nullptr);
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006f6b60 ?prepareScenario@Logistics@@QAEJPAD0@Z (Logistics::prepareScenario)
+int32_t Logistics::prepareScenario(char* name, const char* bridge) {
+  ScenarioPrep p;
+  if (prepareScenarioBegin(p) == 1) return campaignHooks.prepareMultiplayerScenario ? campaignHooks.prepareMultiplayerScenario(name, bridge) : 0;
+  prepareScenarioForces(p);
+  prepareScenarioFiles(p, name, bridge);
+  prepareScenarioBlocks(p);
+  prepareScenarioParts(p);
+  prepareScenarioObjectives(p);
+  prepareScenarioTeams(p);
+  prepareScenarioInactive(p);
+  prepareScenarioLance(p);
+  prepareScenarioWarriors(p);
+  prepareScenarioPartsOut(p);
+  prepareScenarioHeads(p);
+  prepareScenarioGroups(p);
+  prepareScenarioTrains(p);
+  return prepareScenarioEnd(p);
 }

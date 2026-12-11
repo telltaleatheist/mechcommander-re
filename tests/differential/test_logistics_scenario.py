@@ -18,9 +18,12 @@ a key out (the Assert reports are then compared too). A multiplayer game (the fl
 Stand-ins on both sides: saveCampaign (logged); on the original, cLoadString (the port's, from the exe's string table).
 """
 import ctypes
+import os
+import re
 import random
 import shutil
 import string
+import struct
 import sys
 from pathlib import Path
 
@@ -36,13 +39,16 @@ from test_widgets import Fail  # noqa: E402
 
 I32, S = ctypes.c_int32, ctypes.c_char_p
 ENTRY = 0x006f6b60
-STOPS = (0x006f6d18, 0x006f6e4b, 0x006f6f31, 0x006f8632, 0x006f8f30, 0x006f94f6, 0x006f9858)
-NAMES = ('A', 'B', 'C1', 'C2', 'D', 'E', 'F')
+STOPS = (0x006f6d18, 0x006f6e4b, 0x006f6f31, 0x006f8632, 0x006f8f30, 0x006f94f6, 0x006f9858, 0x006f9d3e, 0x006f9e6e, 0x006fa1ca,
+         0x006fa899, 0x006faa43, 0x006fabee, 0x006fad6c, RETURN)
+NAMES = ('A', 'B', 'C1', 'C2', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N')
+MECH_REPAIR_INIT, MECH_INV_INIT, SET_INVENTORY = 0x00715f20, 0x006d4720, 0x0071c8b0
 SAVE_CAMPAIGN, MP_PREPARE, CLOADSTRING = 0x006f4dc0, 0x006fe6a0, 0x0075aa30
 MISSION_PATH, MISSION_NAME, SOLO, LAST_STATE, CUR_PLANET = 0x0079433c, 0x007a54ac, 0x0080865c, 0x00808640, 0x00807fe8
 SIGNATURES = {
     'probe_ps_paths': ([S, S], None), 'probe_ps_setup': ([ctypes.POINTER(I32), I32, I32, I32, I32], None),
-    'probe_ps_run': ([I32, S, S], I32), 'probe_ps_end': ([], None), 'probe_ps_flush': ([], None), 'probe_ps_state': ([ctypes.POINTER(I32), ctypes.c_char_p], None),
+    'probe_ps_run': ([I32, S, S], I32), 'probe_ps_end': ([], None), 'probe_ps_hooks': ([], None), 'probe_ps_positions': ([ctypes.POINTER(I32)], None),
+    'probe_ps_offsets': ([ctypes.POINTER(I32)], None), 'probe_ps_state2': ([ctypes.POINTER(I32)], None), 'probe_ps_flush': ([], None), 'probe_ps_state': ([ctypes.POINTER(I32), ctypes.c_char_p], None),
     'probe_ps_saved': ([I32, ctypes.c_char_p, I32], I32), 'probe_load_strings': ([S], I32),
     'probe_cloadstring': ([ctypes.c_uint32, ctypes.c_void_p, I32], I32),
     'probe_ar_fatal_hooks': ([], None), 'probe_ar_fatals': ([S], I32), 'probe_ar_fatal_report': ([I32, S, I32], I32),
@@ -81,7 +87,7 @@ class Scenario(tb.Bridge):
         for name, (args, res) in SIGNATURES.items():
             fn = getattr(p, name)
             fn.argtypes, fn.restype = args, res
-        self.seen.update(rounds=0, mp=0, solo=0, damaged=0, forces=0, parts=0, carriers=0, objectives=0, groups=0, reports=0)
+        self.seen.update(rounds=0, mp=0, solo=0, damaged=0, forces=0, parts=0, carriers=0, objectives=0, groups=0, reports=0, inactive=0)
         exe = next(f for f in (tw.ROOT / 'game' / 'install').iterdir() if f.name.upper() == 'MCX.EXE')
         if not p.probe_load_strings(str(exe).encode()):
             raise SystemExit('FAIL: the port could not read the exe\'s strings')
@@ -97,6 +103,15 @@ class Scenario(tb.Bridge):
                 o_.write(buf, out.raw[:size])
             return n
         o.stub_function(CLOADSTRING, load_string, 0)
+        # The blocks addMech makes with `blocks` set: stood in on both sides (the heap blocks the original's `new` makes stay).
+        o.stub_function(MECH_REPAIR_INIT, lambda o_: (o_.write(o_.ecx + 4, bytes(0x580)), 0)[1], 4)
+
+        def mech_inv_init(o_):
+            o_.u32(o_.ecx + 0x4c0, self.counter)
+            self.counter += 1
+            return 0
+        o.stub_function(MECH_INV_INIT, mech_inv_init, 4)
+        o.stub_function(SET_INVENTORY, lambda o_: 0, 4)  # (BriefingBox::init's call; the port's hook is unset)
         o.stub_function(ASSERT, self.assert_report)
         o.stub_function(SAVE_CAMPAIGN, lambda o_: self.saved.append(self.ctext(o_.arg(0))) or 0, 4)
         o.stub_function(MP_PREPARE, lambda o_: self.mp_calls.append((o_.ecx, self.ctext(o_.arg(0)), self.ctext(o_.arg(1)))) or 77, 8)
@@ -195,14 +210,21 @@ class Scenario(tb.Bridge):
         warriors = r.choice((0, 1, 2, 4, 7))
         parts = r.choice((0, 1, 3, 6, 10))
         lines += ['[Warriors]', self.fline('ul', 'NumWarriors', warriors)]
+        protect = set()
         for w in range(1, warriors + 1):
-            lines += [f'[Warrior{w}]', self.fline('st', 'Profile', f'"{self.fword(r, 40)}"'), self.fline('st', 'Brain', f'"{self.fword(r, 40)}"')]
+            protect.update(range(len(lines), len(lines) + 3))
+            lines += [f'[Warrior{w}]', self.fline('st', 'Profile', f'"{r.choice(self.wnames)}"'), self.fline('st', 'Brain', f'"{self.fword(r, 40)}"')]
         lines += ['[Parts]', self.fline('ul', 'NumParts', parts)]
         player = []
+        inactive = 0
         for n in range(1, parts + 1):
             is_player = warriors == 0 or r.random() < 0.3
             player.append(is_player)
             lines.append(f'[Part{n}]')
+            protect.add(len(lines) - 1)
+            vehicle = r.random() < 0.4
+            idle = inactive < 4 and r.random() < 0.35 and (warriors > 0 or vehicle)
+            first = len(lines)
             if warriors == 0 or r.random() < 0.8:  # (with no warriors the original writes a pilot's number through NumSmallStrikes)
                 lines.append(self.fline('b', 'PlayerPart', 'TRUE' if is_player else r.choice(('FALSE', '0'))))
             elif is_player:
@@ -210,10 +232,25 @@ class Scenario(tb.Bridge):
                 player[-1] = False
             lines += [self.fline('ul', 'Pilot', r.randrange(1, warriors + 1) if warriors else 0)]
             for kind, key, longest in (('ul', 'ObjectNumber', 0), ('ul', 'ControlType', 0), ('ul', 'ControlDataType', 0),
-                                       ('st', 'ObjectProfile', 9), ('f', 'PositionX', 0), ('f', 'PositionY', 0), ('f', 'PositionZ', 0),
+                                       ('st', 'ObjectProfile', 8), ('f', 'PositionX', 0), ('f', 'PositionY', 0), ('f', 'PositionZ', 0),
                                        ('f', 'Rotation', 0), ('c', 'TeamId', 0), ('c', 'CommanderId', 0), ('ul', 'Gesture', 0),
                                        ('f', 'Velocity', 0), ('l', 'Active', 0), ('l', 'Exists', 0), ('c', 'MyIcon', 0)):
-                lines.append(self.fline(kind, key, self.fvalue(r, kind, longest)))
+                if key == 'TeamId':
+                    value = '0' if idle else str(r.randrange(1, 10))
+                elif key == 'Active':
+                    value = '0' if idle and r.random() < 0.6 else r.choice(('1', '-1', '7')) if not idle else '1'
+                elif key == 'ObjectProfile':
+                    value = '"%s"' % (r.choice(self.vnames if vehicle else self.mnames) if idle else self.fword(r, 8)[:8])
+                else:
+                    value = self.fvalue(r, kind, longest)
+                lines.append(self.fline(kind, key, value))
+            if idle:
+                if any(l == 'l Active = 1' for l in lines[first:]):
+                    lines.append(self.fline('b', 'Capturable', 'TRUE'))
+                inactive += 1
+                protect.update(range(first, len(lines)))
+            elif r.random() < 0.3:
+                lines.append(self.fline('b', 'Capturable', r.choice(('FALSE', '0'))))
         carriers = 0
         if r.random() < 0.5:
             carriers = r.randrange(0, 4)
@@ -245,17 +282,30 @@ class Scenario(tb.Bridge):
                 mates = [r.choice((0, 0, -1, r.randrange(1, parts + 1) if parts else 0, r.randrange(11, 64))) for _ in range(12)]
                 lines += [f'[Commander{side}Group:{g}]', f'l[12] Mates = ' + ', '.join(str(m) for m in mates)]
                 groups += 1
+        if r.random() < 0.6:
+            trains = r.randrange(0, 4)
+            lines += ['[Trains]', self.fline('l', 'NumTrains', trains)]
+            for k in range(trains):
+                cars = r.randrange(0, 5)
+                lines += [f'[Train{k}]', self.fline('l', 'NumCars', cars)]
+                lines += [self.fline('l', f'Car{c}', r.randrange(0, 60)) for c in range(cars)]
         lines.append('FITend')
         self.seen['parts'] += parts
         self.seen['carriers'] += carriers
         self.seen['objectives'] += objectives
         self.seen['groups'] += groups
-        return lines, {'warriors': warriors, 'parts': sum(1 for x in player if not x), 'carriers': carriers, 'objectives': objectives}
+        return lines, {'warriors': warriors, 'parts': sum(1 for x in player if not x), 'carriers': carriers, 'objectives': objectives,
+                       'inactive': inactive, 'protect': protect}
 
     def fdamage(self, r, lines):
         """One block or one key line taken out (not the file's first or last line)."""
         body = list(range(1, len(lines) - 1))
-        k = r.choice(body)
+        keep = self.protect
+
+        def blocked(i):
+            end = next((j for j in range(i + 1, len(lines) - 1) if lines[j].startswith('[')), len(lines) - 1) if lines[i].startswith('[') else i + 1
+            return any(j in keep for j in range(i, end))
+        k = r.choice([i for i in body if not blocked(i)])
         self.taken = lines[k]
         if lines[k].startswith('['):
             end = next((j for j in range(k + 1, len(lines) - 1) if lines[j].startswith('[')), len(lines) - 1)
@@ -268,6 +318,7 @@ class Scenario(tb.Bridge):
             master += [f'l Scenario{m}Operation = {r.randrange(1, 9)}', f'l Scenario{m}Mission = {r.randrange(1, 9)}']
         master.append('FITend')
         lines, info = self.fscenario(r, damage)
+        self.protect = info['protect']
         if damage:
             lines = self.fdamage(r, lines)
         for side in ('orig', 'port'):
@@ -281,8 +332,22 @@ class Scenario(tb.Bridge):
         self.new_folders()
         self.make_force(r, rnd)
         self.seen['forces'] += 1
+        self.mnames = [f'm{k}' for k in range(12)]
+        # A vehicle's crew is a pilot file with a brain: for every crew name the vehicle files carry.
+        crews = set()
+        for k in range(12):
+            crews.update(re.findall(r'st Crew = "([^"]*)"', (self.dir / f'v{k}.fit').read_text('latin-1')))
+        for crew in crews:
+            text = '[General]\r\nst Brain = "%s"\r\n' % self.fword(r, 20) if r.random() < 0.95 else '[Other]\r\nl X = 1\r\n'
+            (self.dir / f'{crew}.fit').write_text('FITini\r\n' + text + 'FITend\r\n')
+        missions = 6
+        info = self.write_mission_files(r, missions, damage)
         mechs = tb.s32(o.r32(self.mlists[self.mech_handles[1]] + 4))
         vehicles = tb.s32(o.r32(self.lists[1][self.vehicle_handles[1]] + 4))
+        warriors = tb.s32(o.r32(self.lists[0][self.warrior_handles[1]] + 4))
+        # (a deployed mech's pilot is a pilot of the list: the original reads the pilot through address 0 when it is not)
+        for i in range(mechs):
+            self.poke(2, self.mech_handles[1], i, 3, r.randrange(0, warriors) if warriors else 0)
         slots = []
         for _ in range(12):
             x = r.random()
@@ -292,10 +357,11 @@ class Scenario(tb.Bridge):
                 slots += [-1, r.randrange(0, vehicles)]
             else:
                 slots += [-1, -1]
+        if info['inactive'] or r.random() < 0.2:
+            slots[16:24] = [-1] * 8  # the third lance is the open one
         # (the original reads the fields from +0x2a0: the slots' two indexes)
         for i, v in enumerate(slots):
             o.u32(lg + 0x2a0 + 4 * i, v & 0xffffffff)
-        missions = 6
         number = r.randrange(0, missions)
         o.u32(lg + 0xc, number)
         solo = r.choice((0, 1))
@@ -304,11 +370,20 @@ class Scenario(tb.Bridge):
         o.u32(CUR_PLANET, planet)
         o.u32(lg + 0x18f4, 0)
         self.seen['solo'] += solo
-        info = self.write_mission_files(r, missions, damage)
+        self.seen['inactive'] += info['inactive']
         o.write(MISSION_PATH, b'orig/mission/\0')
         o.write(MISSION_NAME, b'master\0')
         p.probe_ps_paths(b'port/mission/', b'master')
         p.probe_ps_setup((I32 * 24)(*slots), number, solo, 0, planet)
+        p.probe_ps_hooks()
+        bits = [struct.unpack('<i', struct.pack('<f', r.choice((0.0, 12.5, -3.25, r.uniform(-900, 900)))))[0] for _ in range(6)]
+        for i, v in enumerate(bits):
+            o.u32(lg + 0x270 + 4 * i, v & 0xffffffff)
+        p.probe_ps_positions((I32 * 6)(*bits))
+        offsets = [struct.unpack('<i', struct.pack('<f', r.choice((0.0, 1.5, -7.25, r.uniform(-300, 300)))))[0] for _ in range(36)]
+        for i, v in enumerate(offsets):
+            o.u32(lg + 0x300 + 4 * i, v & 0xffffffff)
+        p.probe_ps_offsets((I32 * 36)(*offsets))
         return info
 
     # --- comparing ---
@@ -343,7 +418,76 @@ class Scenario(tb.Bridge):
                 'u78': o.read(frame - 0x74, 1)[0], 'c4c': o.read(frame - 0x48, 1)[0],
                 'buf': self.ctext(frame - 0x1f4), 'table': [tb.s32(o.r32(frame - 0xa04 + 4 * i)) for i in range(64)]}
 
+    def second(self, frame):
+        o = self.o
+        s32 = tb.s32
+        v = {'inactiveParts': o.r32(frame - 0x2c), 'inactiveMechs': o.r32(frame - 0x28), 'inactiveVehicles': o.r32(frame - 0x34),
+             'openLance': s32(o.r32(frame + 0xc)), 'writeWarrior': o.r32(frame - 0x14), 'writePart': o.r32(frame - 0x20),
+             'writtenParts': o.r32(frame - 0xc), 'firstLance': s32(o.r32(frame + 8)),
+             'inactivePart': [s32(o.r32(frame - 0xe0 + 4 * i)) for i in range(4)],
+             'flags': [s32(o.r32(frame - 0x5c + 4 * i)) for i in range(4)],
+             'mechPos': [[o.r32(frame - 0x2f8 + 12 * i + 4 * j) for j in range(3)] for i in range(4)],
+             'vehPos': [[o.r32(frame - 0x328 + 12 * i + 4 * j) for j in range(3)] for i in range(4)],
+             'deployed': [s32(o.r32(self.logistics + 0x2a0 + 4 * i)) for i in range(24)]}
+        return v
+
+    def compare_second(self, what, index, frame):
+        out = (I32 * 100)()
+        self.probe.probe_ps_state2(out)
+        got = {'inactiveParts': out[0] & 0xffffffff, 'inactiveMechs': out[1] & 0xffffffff, 'inactiveVehicles': out[2] & 0xffffffff,
+               'openLance': out[3], 'writeWarrior': out[4] & 0xffffffff, 'writePart': out[5] & 0xffffffff,
+               'writtenParts': out[6] & 0xffffffff, 'firstLance': out[7], 'inactivePart': list(out[8:12]), 'flags': list(out[12:16]),
+               'mechPos': [[out[16 + 3 * i + j] & 0xffffffff for j in range(3)] for i in range(4)],
+               'vehPos': [[out[28 + 3 * i + j] & 0xffffffff for j in range(3)] for i in range(4)], 'deployed': list(out[40:64])}
+        want = self.second(frame)
+        keys = {7: ['inactiveParts', 'inactiveMechs', 'inactiveVehicles', 'inactivePart', 'flags', 'mechPos', 'vehPos'],
+                8: ['openLance', 'deployed'], 9: ['writeWarrior'], 10: ['writePart', 'writtenParts', 'deployed'], 11: ['firstLance']}.get(index, [])
+        for k in keys:
+            g, w = got[k], want[k]
+            if k in ('inactivePart', 'flags'):
+                n = min(want['inactiveParts'], 4) if k == 'inactivePart' else 4
+                g, w = g[:max(n, 1)], w[:max(n, 1)]
+            elif k == 'mechPos':
+                g, w = g[:min(want['inactiveMechs'], 4)], w[:min(want['inactiveMechs'], 4)]
+            elif k == 'vehPos':
+                g, w = g[:min(want['inactiveVehicles'], 4)], w[:min(want['inactiveVehicles'], 4)]
+            if g != w:
+                self.fail(f'{what}: {k}: original {w}, port {g}')
+
+    def mech_nodes(self):
+        out = []
+        for lst in self.mlists:
+            a = self.o.r32(lst)
+            while a:
+                out.append(a)
+                a = self.o.r32(a + 0x254)
+        return out
+
+    def compare_lists(self, what):
+        if os.environ.get('PS_DEBUG'):
+            out = (I32 * 600000)()
+            n = self.probe.probe_pil_dump(0, self.handles[0][self.warrior_handles[1]], out, 600000)
+            tail = list(out[:n])
+            print('LOG original', self.log, '\nLOG port', tail[tail.index(-98):] if -98 in tail else tail[-40:])
+        self.check(0, self.warrior_handles[1], what)
+        self.check(1, self.vehicle_handles[1], what)
+        saved, self.log = self.log, []  # (the block log is the L7 dumps'; the mech dump has none)
+        self.check_mechs(self.mech_handles[1], what)
+        self.log = saved
+
     def compare_locals(self, what, index, frame, damaged, parts):
+        if index >= 7:
+            self.compare_second(what, index, frame)
+            if index == 7:  # (what the original leaves unset in the nodes it made, the port zeroes: as the lists' tests do)
+                self.zero_new(0, self.before[0], False, True)
+                self.zero_new(1, self.before[1], False, True)
+                for a in self.mech_nodes():
+                    if a not in self.before[2]:
+                        self.o.write(a + 0x1d0, b'\xff' * 0x60)
+                        self.o.u32(a + 0x240, 0)
+            if index in (7, 8):
+                self.compare_lists(what)
+            return
         out = (I32 * 80)()
         text = ctypes.create_string_buffer(256)
         self.probe.probe_ps_state(out, text)
@@ -406,6 +550,7 @@ class Scenario(tb.Bridge):
         p.probe_ar_fatals(ctypes.create_string_buffer(512))
         name, bridge = self.cstr('scen'), self.cstr('bridge')
         self.start_original(name, bridge)
+        self.before = {0: set(self.all_nodes(0)), 1: set(self.all_nodes(1)), 2: set(self.mech_nodes())}
         pos = ENTRY
         for index, stop in enumerate(STOPS):
             self.run_original_to(pos, stop, f'{what}: section {NAMES[index]}')
@@ -417,11 +562,8 @@ class Scenario(tb.Bridge):
             else:
                 p.probe_ps_run(index, b'scen', b'bridge')
             self.compare_stop(f'{what}: section {NAMES[index]}')
-            self.compare_locals(f'{what}: section {NAMES[index]}', index, o.uc.reg_read(UC_X86_REG_EBP), damage, info['parts'])
-        # The original's files are left open: closed here (the port's by probe_ps_end).
-        frame = o.uc.reg_read(UC_X86_REG_EBP)
-        for obj in (o.uc.reg_read(UC_X86_REG_EBX), o.uc.reg_read(UC_X86_REG_ESI), frame - 0x408):
-            o.call(o.r32(o.r32(obj) + 0xc), ecx=obj)
+            if index < len(STOPS) - 1:
+                self.compare_locals(f'{what}: section {NAMES[index]}', index, o.uc.reg_read(UC_X86_REG_EBP), damage, info['parts'])
         p.probe_ps_end()
         if damage:
             self.seen['damaged'] += 1
@@ -468,7 +610,7 @@ def run_chunk(rounds, seed):
     s = t.seen
     finish(True, f'OK: {s["rounds"]} rounds, {s["damaged"]} with a block or key taken out, {s["mp"]} multiplayer, {s["solo"]} solo, '
                  f'{s["forces"]} forces, {s["parts"]} parts, {s["carriers"]} carriers, {s["objectives"]} objectives, {s["groups"]} '
-                 f'groups, {s["reports"]} reports, {s["files"]} files')
+                 f'groups, {s["inactive"]} inactive parts, {s["reports"]} reports, {s["files"]} files')
 
 
 def main():
@@ -489,7 +631,7 @@ def main():
             total[name] = total.get(name, 0) + int(count)
         done_rounds += n
         k += 1
-    finish(True, f'OK: Logistics::prepareScenario to the teams against the original ({", ".join(f"{v} {kk}" for kk, v in total.items())})')
+    finish(True, f'OK: Logistics::prepareScenario against the original ({", ".join(f"{v} {kk}" for kk, v in total.items())})')
 
 
 if __name__ == '__main__':
