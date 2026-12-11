@@ -981,3 +981,35 @@ and functions beside the port's on the briefing screen's world, single-player an
 timers and inventory modes, comparing the calls into the inventory screen and the other screens, the sounds, the ticker, the
 flags, the two panes' place and size, the heap and every pixel; `gui_logistics_l25_guards` (ASan) runs the hover with an
 inventory mode of -1, 4 and 99.
+
+## L22: the repair screen and the vehicle repair blocks (MC1-253)
+
+`RepairScreen` (`logrep.cpp`) derives from `LogInvScreen` (it shares +0x4bc to +0x4d0; its own `operator new` asks for 0x4d4).
+`VehicleRepairBlock` (`mrblock.cpp`, 0x4e0 bytes, row at +0x4bc, vehicle at +0x4c0) is the vehicle's block in the lab list.
+
+| Address | Function |
+|---|---|
+| 0x00707410 | `RepairScreen::init` (background `lsrbk00`, the inventory pane 0xb8 wide, the vehicle pane from `lsrbk01`) |
+| 0x007075e0 | `destroy` |
+| 0x00707650 / 0x00707710 | `selectMech` / `selectVehicle` (redraw the old and new blocks, then reset the inventory strip) |
+| 0x007077d0 / 0x007079d0 | `addMechToList` / `addVehicleToList` (a taller display port, the old one copied in, blocks re-placed) |
+| 0x00707cf0 / 0x00707fe0 | `removeMechFromList` / `removeVehicleFromList` |
+| 0x007082d0, 0x007083a0, 0x00708c60, 0x00708ca0 | `drawBackground`, `handleEvent`, `ShowGUIWindow`, `display` (resource points, the clock) |
+| 0x0071d4d0 to 0x0071e410 | `VehicleRepairBlock::init`, `destroy`, `handleEvent`, `drawDamageDiagram`, `drawBackground`, `setBar` |
+| 0x0071e690, 0x0071e6a0, 0x0071e6b0 | `setPilotStats`, `setPilotHealth`, `clearPilot` (empty; never called; preserved) |
+
+`setBar` mirrors the x87 compares: a NaN counts as "below" (`!(x >= 0.5)`, `!(x > 0.2)`); the bar's condition is the weapons' unhit
+share times the armor factors (`cur/max * 0.6 + 0.4`, the fifth side 1.0 when its maximum is 0). The vehicle block's drag globals
+(0x008086c4 to 0x008086d8) are only used by `VehicleRepairBlock::handleEvent`: `RepairBlockDrag` in `mrblock.h`.
+
+`FIX (A)` (docs/fixes.md): `display` with a resource display state of 3 or more reaches the text draw with the buffer unwritten
+(stack garbage); the port draws an empty string. `__strtime` goes through `RepairScreenHooks::strtime`.
+
+Retired: `newRepairScreen`, `drawRepairBackground`, `selectMech`, `selectVehicle`, `addMechToList`, `addVehicleToList`,
+`newRepairBlock` (vehicles) and the vehicle block's drawing in the briefing box and `createVehiclePane` now default to the real
+functions (they stay as test seams). `PilotInventoryBlock::field4d4` became `vehicle` (`LogVehicle*`: a pointer does not fit the
+original's 32-bit field).
+
+Tests: `diff_logistics_repscreen` (the screen against the original: hovers, clicks, keys, timers, inventory modes, display, pixels,
+heap) and `diff_logistics_replists` (vehicle blocks drawn whole, in parts and on ports with random armor and hits, the selection,
+the four list functions, vehicle block events with drags and drops, pixels, state, heap).

@@ -4,6 +4,7 @@
 #include <cstring>
 #include <utility>
 
+#include "Lib/aError.h"
 #include "Object/cmponent.h"
 #include "Vfx/sprites.h"
 #include "Vfx/vfx.h"
@@ -20,10 +21,15 @@
 #include "mission/scenario.h"
 #include "logistics/logbri.h"
 #include "logistics/loggen.h"
+#include "logistics/logrep.h"
+#include "logistics/ticker.h"
+#include "Sound/soundsys.h"
+#include "gui/events.h"
 
 BriefingBoxHooks briefingBoxHooks;
 MechRepairHooks mechRepairHooks;
 MechRepairBlock* globalMechPurchaseBlock = nullptr;
+RepairBlockDrag repairBlockDrag;
 
 // MCX.EXE 2.99.7.2601 @ 0x0071e6c0 ?init@BriefingBox@@QAEXPAVLogMech@@PAVLogVehicle@@@Z
 void BriefingBox::init(LogMech* newMech, LogVehicle* newVehicle) {
@@ -58,6 +64,8 @@ void BriefingBox::drawBackground() {
   if (mech == nullptr) {
     if (briefingBoxHooks.vehicleDrawBackground != nullptr)
       briefingBoxHooks.vehicleDrawBackground(vehicle->repairBlock, -1, art);
+    else
+      static_cast<VehicleRepairBlock*>(vehicle->repairBlock)->drawBackground(-1, art);
   } else {
     void* repair = mech->repairBlock;
     if (briefingBoxHooks.mechDrawBackground != nullptr) briefingBoxHooks.mechDrawBackground(repair, -1, art);
@@ -1211,3 +1219,269 @@ void MechRepairBlock::setUpItemDragIcon(LogInventoryItem* item, uint8_t order, a
 
 // MCX.EXE 2.99.7.2601 @ 0x0071f3e0 ?DebugFunction1@MechRepairBlock@@QAEJXZ (never called; preserved)
 int32_t MechRepairBlock::DebugFunction1() { return 0; }
+
+// MCX.EXE 2.99.7.2601 @ 0x0071d4d0 ?init@VehicleRepairBlock@@QAEXPAVLogVehicle@@@Z (VehicleRepairBlock::init)
+void VehicleRepairBlock::init(LogVehicle* newVehicle) {
+  vehicle = newVehicle;
+  lPort* display = nullptr;
+  labScreen()->pane->getDisplayPort(display);
+  lObject::init(0, 0, 0x19a, 0x70, nullptr, display);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071d520 ?destroy@VehicleRepairBlock@@UAEXXZ (VehicleRepairBlock::destroy)
+void VehicleRepairBlock::destroy() { lObject::destroy(); }
+
+// MCX.EXE 2.99.7.2601 @ 0x0071ddc0 ?drawDamageDiagram@VehicleRepairBlock@@QAEXPAVlPort@@@Z (VehicleRepairBlock::drawDamageDiagram)
+void VehicleRepairBlock::drawDamageDiagram(lPort* port) {
+  LogVehicle* v = vehicle;
+  int32_t code[5];
+  for (int32_t i = 0; i < 5; ++i) code[i] = damageCode(v->curArmor[i], v->maxArmor[i]);
+  for (int32_t category = 0; category < 5; ++category) {
+    VFX_shape_lookaside(logFields.lookasideInternal[(category + 4) % 5]);
+    for (int32_t i = 0; i < 5; ++i) {
+      if (code[i] == category)
+        VFX_shape_translate_draw(port->frame(), static_cast<const uint8_t*>(logFields.shapes570[v->nameIndex]), i, 0, 0);
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071df00 ?drawBackground@VehicleRepairBlock@@QAEXJPAVlPort@@@Z (VehicleRepairBlock::drawBackground)
+void VehicleRepairBlock::drawBackground(int32_t atRow, lPort* port) {
+  char text[0x100];
+  std::snprintf(text, sizeof text, atRow < 0 ? "%slogart\\lsbbkv00.tga" : "%slogart\\lsrupv00.tga", artPath);
+  lPort* art = newPort();
+  lPort* work = newPort();
+  lportValue = work;
+  work->init(text);
+  std::snprintf(text, sizeof text, "%slogart\\lscflv%02d.tga", artPath, vehicle->nameIndex);
+  art->init(text);
+  art->copyTo(work->frame(), 5, 4, -1);
+  freePort(art);
+  lPort* mask = newPort();
+  std::snprintf(text, sizeof text, "%slogart\\vmask%02d.tga", artPath, vehicle->nameIndex);
+  mask->init(text);
+  drawDamageDiagram(mask);
+  const int32_t atX = atRow < 0 ? 0x124 : 0x11d;
+  mask->copyTo(work->frame(), atX, 8, -1);
+  freePort(mask);
+  setBar(work, atX);
+  LogVehicle* v = vehicle;
+  int32_t shown = 0;
+  for (int32_t i = 0; i < v->inventory->count; ++i) {
+    const int32_t form = MasterComponentList[v->inventory->getMasterIDFromIndex(i)].form;
+    if (form == 2 || form == 0x10 || form == 0x11 || form == 7 || form == 8 || form == 9 || form == 6) {
+      LogInventoryItem* item = v->inventory->getItemInfo(i);
+      std::snprintf(text, sizeof text, "%d %s", item->count, item->name);
+      const int32_t y = (guiFonts.greenFont->height() + 1) * shown + 0x16;
+      aFont::writeString(guiFonts.greenFont, work->frame(), 0x8e, y, reinterpret_cast<uint8_t*>(text), -1);
+      ++shown;
+    }
+  }
+  char format[0x100];
+  cLoadString(thisInstance, 0x53, format, 0xfe);
+  const char* weight = static_cast<VehicleInventoryBlock*>(v->block)->weightText;
+  crtTonFormat(text, sizeof text, format, double(v->curTonnage), weight);
+  aFont::writeString(guiFonts.blueFont, work->frame(), 6, 0x11, reinterpret_cast<uint8_t*>(text), -1);
+  std::snprintf(text, sizeof text, "%d m/s", int32_t(v->maxMoveSpeed));
+  aFont::writeString(guiFonts.yellowDropFont, work->frame(), 6, 0x29, reinterpret_cast<uint8_t*>(text), -1);
+  aFont::writeString(guiFonts.yellowDropFont, work->frame(), 6, 0x3b,
+                     reinterpret_cast<uint8_t*>(static_cast<VehicleInventoryBlock*>(v->block)->weightText), -1);
+  int32_t atY = 0;
+  if (atRow >= 0) {
+    if (labScreen()->selectedVehicle == v) {
+      line(work, 1, 0, width(), 0, 0xf2);
+      line(work, 1, 0, 1, height() - 3, 0xf2);
+      line(work, 1, height() - 3, width(), height() - 3, 0xf2);
+      line(work, width(), 0, width(), height() - 3, 0xf2);
+    } else {
+      Logistics log;
+      log.darken(0, logisticFadeTable, work);
+    }
+    labScreen()->pane->getDisplayPort(port);
+    atY = height() * atRow;
+  }
+  work->copyTo(port->frame(), 0, atY, -1);
+  freePort(work);
+  lportValue = nullptr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071e410 ?setBar@VehicleRepairBlock@@QAEXPAVlPort@@J@Z (VehicleRepairBlock::setBar)
+void VehicleRepairBlock::setBar(lPort* port, int32_t x) {
+  LogVehicle* v = vehicle;
+  double unhit = 0.0;
+  double total = 0.0;
+  for (LogInventoryItem* item = v->inventory->head; item != nullptr; item = item->next) {
+    const MasterComponent& master = MasterComponentList[item->masterId];
+    if ((master.form == 7 || master.form == 8 || master.form == 9) && item->stats != nullptr) {
+      const int16_t shots = int16_t(crt_ftol(double(master.weapon.damage) * 10.0 / double(master.weapon.recycleTime)));
+      const int16_t power = int16_t(crt_ftol(double(shots) * double(master.weapon.range[3]) * double(0.0416666679084301f)));
+      for (LogInventoryStat* stat = item->stats; stat != nullptr; stat = stat->next) {
+        if (stat->hit == 0) unhit += double(power);
+        total += double(power);
+      }
+    }
+  }
+  double share = total != 0.0 ? unhit / total : 1.0;
+  const auto fraction = [&](int32_t i) { return double(v->curArmor[i]) / double(v->maxArmor[i]) * 0.6 + 0.4; };
+  double last = 1.0;
+  if (double(v->maxArmor[4]) != 0.0) last = double(v->curArmor[4]) / double(v->maxArmor[4]) * 0.6 + 0.4;
+  const double condition = last * fraction(3) * fraction(2) * fraction(1) * fraction(0) * share;
+  uint8_t color = 0xb;  // the x87 compares: a NaN counts as below (0x0071e5e0, 0x0071e5f4)
+  if (!(condition >= 0.5)) color = !(condition > 0.2) ? 0xef : 0xf2;
+  const int32_t end = crt_ftol(condition * 74.0 + double(x));
+  for (int32_t y = 2; y <= 5; ++y) VFX_line_draw(port->frame(), x, y, end, y, 0, color);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071d530 ?handleEvent@VehicleRepairBlock@@UAEXPAVaEvent@@@Z (VehicleRepairBlock::handleEvent)
+void VehicleRepairBlock::handleEvent(aEvent* event) {
+  RepairBlockDrag& drag = repairBlockDrag;
+  if (logFields.currentScreen == logFields.purchaseScreen) return;
+  if (parent != nullptr && drag.dragging == 0 && drag.selling == 0 && (event->type == 8 || event->type == 9)) {
+    parent->handleEvent(event);
+    return;
+  }
+  globalX();
+  globalY();
+  LogInvScreen* screen = labScreen();
+  const auto dropIcon = [&]() {
+    if (logFields.dragIcon != nullptr) delete logFields.dragIcon;
+    logFields.dragIcon = nullptr;
+  };
+  // 0x0071dd20: a pilot dropped on the inventory pane goes back to the pilots
+  const auto pilotBack = [&]() {
+    Logistics log;
+    log.reorderWarriors();
+    screen->createPilotInvBlock();
+    screen->setUpPilotInv(-1, -1);
+    log.shiftPilots(-1, -1);  // DAT_007a0000 is -1
+    drawBackground(row, nullptr);
+    soundSystem->playPilotSpeech(drag.pilot->audio, 2);
+    drag.pilot = nullptr;
+  };
+  const auto overInventory = [&]() {
+    ScrollPane* list = screen->inventoryPane;
+    return list->globalX() < event->x && event->x < list->globalX() - 0xd + list->width() && list->globalY() < event->y &&
+           event->y < list->globalY() + list->height();
+  };
+  switch (event->type) {
+    case 1:
+      if (drag.selling != 0) return;
+      [[fallthrough]];
+    case 3: {
+      if (drag.dragging != 0) return;
+      if (screen->selectedVehicle != vehicle) {
+        static_cast<RepairScreen*>(screen)->selectVehicle(vehicle);
+        return;
+      }
+      if (globalX() <= event->x && event->x <= globalX() + width() && globalY() <= event->y &&
+          event->y <= globalY() + height()) {
+        logGenHooks.playSample(0x35);
+        application->showCursor(0);
+        application->grab(this);
+        drag.grabbed = -1;
+        if (event->type == 1) drag.dragging = -1;
+        else drag.selling = 1;
+        drag.y = event->y - 0xf;
+        drag.x = event->x - 0xf;
+        auto* icon = new DragIcon;
+        logFields.dragIcon = icon;
+        icon->lObject::init(drag.x, drag.y, 0x1e, 0x1e, nullptr, nullptr);
+        VFX_pane_wipe(icon->lport()->frame(), 0x10);
+        Logistics log;
+        for (int32_t i = 0; i < 5; ++i) log.drawVehicleBodyLoc(vehicle, i, icon->lport(), 2, 0);
+        lPort* ignored = nullptr;
+        screen->pane->getDisplayPort(ignored);
+        screen->addChild(icon);
+        VFX_line_draw(icon->lport()->frame(), 0, 0, 0x1d, 0, 0, 0xea);
+        VFX_line_draw(icon->lport()->frame(), 0, 1, 0, 0x1c, 0, 0xea);
+        VFX_line_draw(icon->lport()->frame(), 0x1d, 1, 0x1d, 0x1c, 0, 0xea);
+        VFX_line_draw(icon->lport()->frame(), 0, 0x1d, 0x1d, 0x1d, 0, 0xea);
+        icon->ShowGUIWindow(-1);
+        icon->setDepth(100);
+        icon->moveTo(drag.x, drag.y, 0);
+        return;
+      }
+      logGenHooks.playSample(0x33);
+      return;
+    }
+    case 4:
+      if (drag.selling != 0) return;
+      [[fallthrough]];
+    case 6: {
+      if (drag.dragging != 0 && event->type == 6) return;
+      drag.selling = 0;
+      if (application->grabbedObject() == nullptr) return;
+      application->showCursor(-1);
+      logGenHooks.playSample(0x34);
+      if (drag.grabbed != 0) {
+        drag.grabbed = 0;
+        application->release();
+        drag.dragging = 0;
+        dropIcon();
+        if (event->type != 6) {
+          ScrollPane* list = screen->inventoryPane;
+          if (event->x <= list->globalX()) return;
+          if (list->globalX() - 0xd + list->width() <= event->x) return;
+          if (event->y <= list->globalY()) return;
+          if (list->globalY() + list->height() <= event->y) return;
+        }
+        Logistics log;
+        for (int32_t slot = 0; slot < 12; ++slot) {
+          int32_t& placed = logFields.deployedMech[slot][1];
+          if (placed >= 0) {
+            if (placed == row - logFields.mechsB->getMechCount()) {
+              Assert(vehicle != nullptr, 0, "Vehicle is NULL", nullptr);
+              auto* brief = static_cast<lObject*>(vehicle->field0c8);
+              Assert(brief != nullptr, 0, "vehicleBrief is NULL", nullptr);
+              if (brief->parent != nullptr) brief->parent->removeChild(brief);
+              brief->ShowGUIWindow(0);
+              placed = -1;
+            } else {
+              placed = placed - 1;
+            }
+          }
+        }
+        LogVehicle* gone = vehicle;
+        gone->deployed = 0;
+        gone->assigned = 0;
+        if (gone == screen->selectedVehicle) screen->selectedVehicle = nullptr;
+        log.reorderVehicles();
+        auto* block = static_cast<aObject*>(gone->repairBlock);
+        if (block->parent != nullptr) block->parent->removeChild(block);
+        static_cast<RepairScreen*>(screen)->removeVehicleFromList(gone);
+        screen->createVhclInvBlock();
+        screen->setUpVhclInv(-1, -1);
+        return;
+      }
+      application->release();
+      drag.dragging = 0;
+      dropIcon();
+      if (event->type == 6) {
+        pilotBack();
+      } else if (overInventory()) {
+        pilotBack();
+      } else if (drag.pilot != nullptr) {
+        LogWarrior* pilot = drag.pilot;
+        pilot->assigned = -1;
+        static_cast<PilotInventoryBlock*>(pilot->block)->vehicle = vehicle;
+        drawBackground(row, nullptr);
+        return;
+      }
+      return;
+    }
+    case 7: {
+      if (drag.dragging != 0) {
+        drag.y = event->y - 0xf;
+        drag.x = event->x - 0xf;
+        logFields.dragIcon->moveTo(drag.x, drag.y, 0);
+      }
+      if (event->key == 0) {
+        char text[0x100];
+        cLoadString(thisInstance, 0x34, text, 0xfe);
+        logFields.ticker->setString(text);
+      }
+      return;
+    }
+    default: return;
+  }
+}

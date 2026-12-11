@@ -100,6 +100,7 @@ struct LogisticsFields {
   aObject* networkWindow = nullptr;      // +0x04
   int32_t screenState = 0;               // +0x224 (1 main, 2 purchase, 3 briefing, 4 repair, 8 session)
   int32_t previousScreenState = 0;       // +0x228
+  char clockText[16] = {};               // +0x22c (RepairScreen::display: the clock, __strtime)
   int32_t pilotCost[4] = {};             // +0x4a0 (what a pilot of each rank sells for)
   int32_t inventoryMode = 0;             // +0x490 (0 mechs, 1 pilots, 2 components, 3 vehicles)
   aObject* sessionScreen = nullptr;      // +0x4b8
@@ -603,9 +604,10 @@ extern int32_t multiPlayerColors[6];    // 0x00808618
 extern int32_t numReadyRoomTimerTicks;  // 0x00808644
 
 aObject* newPurchaseScreen();  // logpur.cpp
+aObject* newRepairScreen();    // logrep.cpp
 // What Logistics::init (0x006edcc0) builds with code of other stories. FIX (A): docs/fixes.md (Logistics::init).
 struct LogInitHooks {
-  aObject* (*newRepairScreen)() = nullptr;    // lObject::operator new 0x4d4, RepairScreen::init 0x00707410 (its vtable, L25)
+  aObject* (*newRepairScreen)() = ::newRepairScreen;  // stands for lObject::operator new 0x4d4, RepairScreen::init 0x00707410
   aObject* (*newPurchaseScreen)() = ::newPurchaseScreen;  // lObject::operator new 0x4ec, PurchaseScreen::init 0x007064c0
   aObject* (*newSessionScreen)() = nullptr;   // lObject::operator new 0x554 and its inline constructor (M3b)
   void (*lanScreen)(aObject*, aEvent*) = nullptr;           // LanScreenHandleEvent 0x00705d30

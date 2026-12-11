@@ -83,6 +83,7 @@ void LogInvScreen::createVehiclePane() {
       block->ShowGUIWindow(-1);
       block->setDepth(100);
       if (logInvScreenHooks.vehicleRepairDraw != nullptr) logInvScreenHooks.vehicleRepairDraw(block, row, nullptr);
+      else static_cast<VehicleRepairBlock*>(vehicle->repairBlock)->drawBackground(row, nullptr);
       ++row;
       y += 0x70;
     }

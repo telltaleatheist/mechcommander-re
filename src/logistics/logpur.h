@@ -4,8 +4,7 @@
 
 #include "logistics/logistics.h"
 
-// vtable 0x00782de0 (0x4ec bytes, allocated by Logistics::init). Its ports are LogInvScreen's: the mechs', pilots',
-// components' and vehicles' pictures at +0x4cc to +0x4d8 (zero here) and the four info pictures at +0x4dc to +0x4e8.
+// vtable 0x00782de0 (0x4ec bytes, allocated by Logistics::init); +0x4dc to +0x4e8 are infoPort (docs/logistics.md, L25).
 class PurchaseScreen : public LogInvScreen {
  public:
   PurchaseScreen() = default;
@@ -39,7 +38,7 @@ struct PurchaseScreenHooks {
 };
 extern PurchaseScreenHooks purchaseScreenHooks;
 
-// The two flags handleEvent keeps in logmain's globals.
+// 0x0080866c and 0x00808670 (docs/logistics.md, L25).
 struct PurchaseScreenState {
   int32_t mouseDown = 0;  // 0x0080866c
   int32_t blink = 0;      // 0x00808670

@@ -36,6 +36,7 @@
 #include "gui/events.h"
 #include "gui/gdi.h"
 #include "gui/scrlpane.h"
+#include "logistics/logrep.h"
 #include "logistics/logbri.h"
 #include "logistics/loggen.h"
 #include "logistics/logdlg.h"
@@ -4065,6 +4066,140 @@ TEST(gui_logistics_l20_guards) {
   block->destroy();
 
   mechRepairHooks = savedHooks;
+  guiFonts = savedFonts;
+  MasterComponentList = savedMasters;
+  NumMasterComponents = savedCount;
+  logFields = savedFields;
+  assertHooks = savedAssert;
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::filesystem::current_path(savedDir);
+  logisticsHeap = nullptr;
+  if (!hadApplication) application = nullptr;
+}
+
+// MC1-253: the vehicle repair block and the repair screen on wild input (ASan): armor above its maximum and with a maximum of
+// 0, inventory items with no stats and with more hits than stats, a block drawn on its own port and in the list, the lists
+// grown and shrunk and the selection moved with nothing selected.
+TEST(gui_logistics_l22_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l22_guards/";
+  writeBar(dir, 22);
+  for (const char* name : {"lsrupv00", "lsbbkv00", "lscflv00", "lscflv01", "vmask00", "vmask01"})
+    writePicture(dir + "/logart/" + name + ".tga", 0x40, 0x40, 0x51);
+  for (const char* name : {"redinv", "blueinv", "greeninv"}) writePicture(dir + "/logart/" + name + ".tga", 0xab, 0x2b, 0x31);
+  writePicture(dir + "/logart/lscicc00.tga", 0x1c, 0x1c, 0x32);
+  setWriteFolder(dir);
+  const LogisticsFields savedFields = logFields;
+  const AssertHooks savedAssert = assertHooks;
+  const GuiFonts savedFonts = guiFonts;
+  assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
+  char savedArt[sizeof artPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  artPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x400000, "LogisticsHeap") == 0);
+  const bool hadApplication = application != nullptr;
+  if (!hadApplication) application = new aSystem;
+  logFields = LogisticsFields();
+  static aFont font;
+  aFont** slots = &guiFonts.systemFont;
+  for (int32_t k = 0; k < 27; ++k) slots[k] = &font;
+  MasterComponent* const savedMasters = MasterComponentList;
+  const int32_t savedCount = NumMasterComponents;
+  static MasterComponent masters[3];
+  std::memset(static_cast<void*>(masters), 0, sizeof masters);
+  masters[0].form = 7;
+  masters[0].weapon.range[3] = 200.0f;
+  masters[0].tonnage = 2.0f;
+  masters[1].form = 2;
+  masters[1].tonnage = 1.0f;
+  masters[2].form = 3;
+  MasterComponentList = masters;
+  NumMasterComponents = 3;
+
+  static uint8_t fade[256];
+  for (int32_t k = 0; k < 256; ++k) fade[k] = uint8_t(k);
+  const uint8_t* const savedFade = logisticFadeTable;
+  logisticFadeTable = fade;
+  static std::vector<uint8_t> shapes(8 + 8 * 5);
+  std::memcpy(shapes.data(), "1.10", 4);
+  const uint32_t shapeCount = 5;
+  std::memcpy(&shapes[4], &shapeCount, 4);
+  for (uint32_t k = 0; k < 5; ++k) {
+    const uint32_t off = uint32_t(shapes.size());
+    std::memcpy(&shapes[8 + 8 * k], &off, 4);
+    std::vector<uint8_t> shape(24 + 30, 0);
+    const uint32_t w = 24, h = 29;
+    std::memcpy(&shape[16], &w, 4);
+    std::memcpy(&shape[20], &h, 4);
+    shapes.insert(shapes.end(), shape.begin(), shape.end());
+  }
+  for (auto& t : logFields.shapes570) t = shapes.data();
+  for (int32_t k = 0; k < 5; ++k)
+    for (int32_t c = 0; c < 256; ++c) logFields.lookasideInternal[k][c] = uint8_t(c);
+
+  auto* lab = new RepairScreen;
+  lab->lObject::init(0, 0, 0x280, 0x1e0, nullptr, nullptr);
+  lab->pane = new ScrollPane;
+  lab->pane->init(0xe0, 0x120, 0, 0, static_cast<lPort*>(nullptr));
+  lPort* labPort = new lPort;
+  labPort->init(0x19a, 0x70 * 4, -1);
+  lab->pane->setDisplayPort(labPort, 0, 0);
+  logFields.mechsB = new LogMechList;
+  logFields.vehiclesB = new LogVehicleList;
+  logFields.labScreen = lab;
+  logFields.currentScreen = lab;
+
+  auto* vehicle = new LogVehicle();
+  vehicle->inventory = new InventoryList;
+  vehicle->nameIndex = 1;
+  for (int32_t id = 0; id < 3; ++id) {
+    auto* item = static_cast<LogInventoryItem*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryItem), 0x48));
+    std::memset(static_cast<void*>(item), 0, sizeof(LogInventoryItem));
+    item->masterId = uint8_t(id);
+    item->count = id == 0 ? 3 : 2;
+    if (id == 0) {
+      auto* stat = static_cast<LogInventoryStat*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryStat), 0x1c));
+      std::memset(static_cast<void*>(stat), 0, sizeof(LogInventoryStat));
+      stat->hit = 9;
+      item->stats = stat;
+    }
+    item->next = vehicle->inventory->head;
+    vehicle->inventory->head = item;
+  }
+  vehicle->inventory->count = 3;
+  vehicle->block = newVehicleInventoryBlock(vehicle);
+  auto* block = new VehicleRepairBlock;
+  block->init(vehicle);
+  block->row = 0;
+  vehicle->repairBlock = block;
+  lPort* standalone = new lPort;
+  standalone->init(0x19a, 0x70, -1);
+
+  const uint8_t maxima[3][5] = {{0, 0, 0, 0, 0}, {10, 10, 10, 10, 0}, {255, 255, 255, 255, 255}};
+  const uint8_t currents[3][5] = {{0, 0, 0, 0, 0}, {255, 0, 5, 10, 3}, {255, 128, 1, 0, 255}};
+  for (int32_t set = 0; set < 3; ++set) {
+    std::memcpy(vehicle->maxArmor, maxima[set], 5);
+    std::memcpy(vehicle->curArmor, currents[set], 5);
+    block->drawBackground(-1, standalone);
+    block->drawBackground(0, nullptr);
+    block->drawDamageDiagram(standalone);
+    for (int32_t x : {0, 0x11d, 0x124, 0x7fff}) block->setBar(standalone, x);
+  }
+  vehicle->nameIndex = 0;
+  block->drawBackground(-1, standalone);
+
+  lab->selectVehicle(vehicle);
+  lab->selectVehicle(nullptr);
+  lab->selectMech(nullptr);
+  lab->addVehicleToList(vehicle);
+  lab->removeVehicleFromList(vehicle);
+  lab->selectVehicle(vehicle);
+  block->destroy();
+
+  logisticFadeTable = savedFade;
   guiFonts = savedFonts;
   MasterComponentList = savedMasters;
   NumMasterComponents = savedCount;

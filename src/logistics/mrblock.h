@@ -11,7 +11,7 @@
 struct BriefingBoxHooks {
   void (*setInventory)(void* repairBlock, ScrollPane* pane) = nullptr;                 // test seam: unset runs MechRepairBlock::setInventory 0x0071c8b0
   void (*mechDrawBackground)(void* repairBlock, int32_t row, lPort* port) = nullptr;  // test seam: unset runs MechRepairBlock::drawBackground 0x007191b0
-  void (*vehicleDrawBackground)(void* repairBlock, int32_t row, lPort* port) = nullptr;  // stands for VehicleRepairBlock::drawBackground 0x0071df00
+  void (*vehicleDrawBackground)(void* repairBlock, int32_t row, lPort* port) = nullptr;  // test seam: unset runs VehicleRepairBlock::drawBackground 0x0071df00
 };
 extern BriefingBoxHooks briefingBoxHooks;
 
@@ -127,9 +127,51 @@ class MechRepairBlock : public lObject {
   LogInventoryStat* engineStats = nullptr;  // +0x580
 };
 
+// 0x008086c4 to 0x008086d8 (docs/logistics.md, L22)
+struct RepairBlockDrag {
+  int32_t dragging = 0;         // 0x008086c4
+  int32_t x = 0;                // 0x008086c8
+  int32_t y = 0;                // 0x008086cc
+  int32_t selling = 0;          // 0x008086d0 (the right button is down)
+  int32_t grabbed = 0;          // 0x008086d4
+  LogWarrior* pilot = nullptr;  // 0x008086d8 (the pilot being dragged over a block)
+};
+extern RepairBlockDrag repairBlockDrag;
+
 // MCX.EXE 2.99.7.2601 @ 0x00715d80 ?RefitItemCallback@@YAXXZ
 void RefitItemCallback();
 extern MechRepairBlock* globalMechPurchaseBlock;  // 0x00808694
+
+// vtable 0x0078351c (0x4e0 bytes): the mech lab's repair block for a vehicle.
+class VehicleRepairBlock : public lObject {
+ public:
+  static void* operator new(size_t size) noexcept { return newBlock(size, 0x4e0); }
+  static void operator delete(void* p) { lObject::operator delete(p); }
+  // MCX.EXE 2.99.7.2601 @ 0x006fc2f0 ??_EVehicleRepairBlock@@UAEPAXI@Z (VehicleRepairBlock::`vector deleting destructor')
+  ~VehicleRepairBlock() override { VehicleRepairBlock::destroy(); }
+
+  // MCX.EXE 2.99.7.2601 @ 0x0071d4d0 ?init@VehicleRepairBlock@@QAEXPAVLogVehicle@@@Z (VehicleRepairBlock::init)
+  void init(LogVehicle* newVehicle);
+  // MCX.EXE 2.99.7.2601 @ 0x0071d520 ?destroy@VehicleRepairBlock@@UAEXXZ (VehicleRepairBlock::destroy: the aObject teardown, inline)
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x0071d530 ?handleEvent@VehicleRepairBlock@@UAEXPAVaEvent@@@Z (VehicleRepairBlock::handleEvent)
+  void handleEvent(aEvent* event) override;
+  // MCX.EXE 2.99.7.2601 @ 0x0071ddc0 ?drawDamageDiagram@VehicleRepairBlock@@QAEXPAVlPort@@@Z (VehicleRepairBlock::drawDamageDiagram)
+  void drawDamageDiagram(lPort* port);
+  // MCX.EXE 2.99.7.2601 @ 0x0071df00 ?drawBackground@VehicleRepairBlock@@QAEXJPAVlPort@@@Z (VehicleRepairBlock::drawBackground)
+  void drawBackground(int32_t atRow, lPort* port);
+  // MCX.EXE 2.99.7.2601 @ 0x0071e410 ?setBar@VehicleRepairBlock@@QAEXPAVlPort@@J@Z (VehicleRepairBlock::setBar)
+  void setBar(lPort* port, int32_t x);
+  // MCX.EXE 2.99.7.2601 @ 0x0071e690 ?setPilotStats@VehicleRepairBlock@@QAEXXZ (never called; preserved)
+  void setPilotStats() {}
+  // MCX.EXE 2.99.7.2601 @ 0x0071e6a0 ?setPilotHealth@VehicleRepairBlock@@QAEXJPAVlPort@@@Z (never called; preserved)
+  void setPilotHealth(int32_t, lPort*) {}
+  // MCX.EXE 2.99.7.2601 @ 0x0071e6b0 ?clearPilot@VehicleRepairBlock@@QAEXXZ (never called; preserved)
+  void clearPilot() {}
+
+  int32_t row = 0;                 // +0x4bc
+  LogVehicle* vehicle = nullptr;   // +0x4c0
+};
 
 // vtable 0x00782574 (0x4c8 bytes). The constructor is inline in LogMechList::addMech and LogVehicleList::addVehicle.
 class BriefingBox : public lObject {

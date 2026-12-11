@@ -459,7 +459,7 @@ extern LogWarriorHooks logWarriorHooks;
 // FIX (A): docs/fixes.md (LogVehicleHooks)
 struct LogVehicleHooks {
   LogInvBlock* (*newInventoryBlock)(LogVehicle* vehicle) = nullptr;  // lObject::operator new(0x4d4), VehicleInventoryBlock::init 0x006d7410
-  void* (*newRepairBlock)(LogVehicle* vehicle) = nullptr;            // lObject::operator new(0x4e0), VehicleRepairBlock::init 0x0071d4d0
+  void* (*newRepairBlock)(LogVehicle* vehicle) = nullptr;            // test seam: unset runs lObject::operator new(0x4e0) and VehicleRepairBlock::init 0x0071d4d0
   void (*destroyBlock)(void* block) = nullptr;                       // the block's destructor (vtable slot 0, 1)
 };
 extern LogVehicleHooks logVehicleHooks;
@@ -602,7 +602,7 @@ class LogInvScreen : public lObject {
 // The drawing of the blocks LogInvScreen makes, which belongs to later stories. FIX (A): docs/fixes.md (LogInvScreenHooks).
 struct LogInvScreenHooks {
   void (*mechRepairDraw)(LogPaneBlock* block, int32_t row, lPort* port) = nullptr;      // test seam: unset runs MechRepairBlock::drawBackground 0x007191b0
-  void (*vehicleRepairDraw)(LogPaneBlock* block, int32_t row, lPort* port) = nullptr;   // VehicleRepairBlock::drawBackground 0x0071df00 (L20)
+  void (*vehicleRepairDraw)(LogPaneBlock* block, int32_t row, lPort* port) = nullptr;   // test seam: unset runs VehicleRepairBlock::drawBackground 0x0071df00
   void (*mechPurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;                 // MechPurchaseBlock::drawBackground 0x00721810 (L24)
   void (*mechInventoryDraw)(LogPaneBlock* block) = nullptr;                             // test seam: unset runs MechInventoryBlock::drawBackground 0x006d47d0 (L16)
   void (*vehiclePurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;              // VehiclePurchaseBlock::drawBackground 0x00724270 (L24)
@@ -621,6 +621,9 @@ uint32_t logFrequency();                       // QueryPerformanceFrequency 0x00
 void logSetUpInventory(LogInvScreen* screen, int32_t mode);  // 0x00709b20, 0x00709f60, 0x0070a230, 0x0070a500 by mode
 void logSetUpPurchase(LogInvScreen* screen, int32_t mode);   // 0x00709de0, 0x0070a8f0, 0x0070aaa0, 0x0070a7c0 by mode
 void logDrawPurchaseBackground(LogInvScreen* screen);  // PurchaseScreen::drawBackground 0x00706a90
+void logDrawRepairBackground(LogInvScreen* screen);    // RepairScreen::drawBackground 0x007082d0
+void logSelectMech(LogInvScreen* screen, LogMech* mech);  // RepairScreen::selectMech 0x00707650
+void logSelectVehicle(LogInvScreen* screen, LogVehicle* vehicle);  // RepairScreen::selectVehicle 0x00707710
 struct LogScreenHooks {
   void (*activateTgaPalette)(const char* name) = logActivateTgaPalette;  // stands for aSystem::activatePaletteFromTGA 0x00615240
   uint32_t (*counter)() = logCounter;      // stands for QueryPerformanceCounter 0x0077a0ac (import)
@@ -629,15 +632,15 @@ struct LogScreenHooks {
   void (*deleteHeap)(UserHeap* heap) = nullptr;  // test seam: null runs UserHeap::~UserHeap 0x00647ed0 and operator delete
   void (*activateSession)(aObject* screen, int32_t arg) = nullptr;  // stands for SessionScreen::activate 0x0070e120 (M3)
   void (*drawPurchaseBackground)(LogInvScreen* screen) = logDrawPurchaseBackground;  // stands for PurchaseScreen::drawBackground 0x00706a90
-  void (*drawRepairBackground)(LogInvScreen* screen) = nullptr;     // stands for RepairScreen::drawBackground 0x007082d0 (L22)
+  void (*drawRepairBackground)(LogInvScreen* screen) = logDrawRepairBackground;  // stands for RepairScreen::drawBackground 0x007082d0
   // LogInvScreen::setUpMechInv 0x00709b20, setUpPilotInv 0x00709f60, setUpCompInv 0x0070a230 and setUpVhclInv 0x0070a500
   // by mode 0 to 3, each called with (1, 1); the tests replace it
   void (*setUpInventory)(LogInvScreen* screen, int32_t mode) = logSetUpInventory;
   // LogInvScreen::setUpMechPurchase 0x00709de0, setUpPilotPurchase 0x0070a8f0, setUpCompPurchase 0x0070aaa0
   // and setUpVehiclePurchase 0x0070a7c0 by mode 0 to 3; the tests replace it
   void (*setUpPurchase)(LogInvScreen* screen, int32_t mode) = logSetUpPurchase;
-  void (*selectMech)(LogInvScreen* screen, LogMech* mech) = nullptr;        // stands for RepairScreen::selectMech 0x00707650 (L22)
-  void (*selectVehicle)(LogInvScreen* screen, LogVehicle* vehicle) = nullptr;  // stands for RepairScreen::selectVehicle 0x00707710 (L22)
+  void (*selectMech)(LogInvScreen* screen, LogMech* mech) = logSelectMech;  // stands for RepairScreen::selectMech 0x00707650
+  void (*selectVehicle)(LogInvScreen* screen, LogVehicle* vehicle) = logSelectVehicle;  // stands for RepairScreen::selectVehicle 0x00707710
 };
 extern LogScreenHooks logScreenHooks;
 

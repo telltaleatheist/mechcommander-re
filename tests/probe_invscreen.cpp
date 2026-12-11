@@ -1,5 +1,6 @@
 // MC1-247's probe: the mech lab's inventory screen (logistics/logscrn.cpp), on a world the test builds on both sides.
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -13,6 +14,7 @@
 #include "logistics/logbri.h"
 #include "logistics/invblock.h"
 #include "logistics/logistics.h"
+#include "logistics/logrep.h"
 #include "logistics/logdlg.h"
 #include "logistics/mrblock.h"
 #include "logistics/ticker.h"
@@ -1362,4 +1364,176 @@ PROBE int32_t probe_l20_pane_read(int32_t block, uint8_t* out, int32_t room) {
   if (n > room) return -n;
   std::memcpy(out, port->bitmap()->buffer, size_t(n));
   return n;
+}
+
+// L22 (docs/logistics.md): VehicleRepairBlock and RepairScreen's lists and selection, on the L19 world: its vehicles get a real
+// repair block and an inventory of their own.
+namespace {
+std::vector<VehicleRepairBlock*> rvBlocks;
+RepairScreen* rvLab() { return static_cast<RepairScreen*>(logFields.labScreen); }
+int32_t rvMechId(const LogMech* m) {
+  for (size_t i = 0; i < ivbMechs.size(); ++i)
+    if (ivbMechs[i] == m) return int32_t(i);
+  return m == nullptr ? -1 : 99;
+}
+int32_t rvVehicleId(const LogVehicle* v) {
+  for (size_t i = 0; i < l17Vehicles.size(); ++i)
+    if (l17Vehicles[i] == v) return int32_t(i);
+  return v == nullptr ? -1 : 99;
+}
+int32_t rvPilotId(const LogWarrior* w) {
+  for (size_t i = 0; i < ivbWarriors.size(); ++i)
+    if (ivbWarriors[i] == w) return int32_t(i);
+  return w == nullptr ? -1 : 99;
+}
+}  // namespace
+
+PROBE void probe_rv_setup() {
+  probe_l19_setup();
+  logVehicleHooks.newRepairBlock = nullptr;
+  briefingBoxHooks.vehicleDrawBackground = nullptr;
+  logInvScreenHooks.vehicleRepairDraw = nullptr;
+  logScreenHooks.drawRepairBackground = logDrawRepairBackground;
+  logScreenHooks.selectMech = logSelectMech;
+  logScreenHooks.selectVehicle = logSelectVehicle;
+  rvBlocks.clear();
+}
+
+// A vehicle gets its repair block, its inventory list and its figures.
+PROBE int32_t probe_rv_vehicle(int32_t v, int32_t row, int32_t nameIndex, int32_t speed, const uint8_t* armor) {
+  LogVehicle* vehicle = l17Vehicles[size_t(v)];
+  vehicle->nameIndex = nameIndex;
+  vehicle->maxMoveSpeed = uint8_t(speed);
+  for (int32_t i = 0; i < 5; ++i) {
+    vehicle->maxArmor[i] = armor[i];
+    vehicle->curArmor[i] = armor[5 + i];
+  }
+  if (vehicle->inventory == nullptr) vehicle->inventory = new InventoryList;
+  auto* block = new VehicleRepairBlock;
+  block->init(vehicle);
+  block->row = row;
+  vehicle->repairBlock = block;
+  rvBlocks.push_back(block);
+  return int32_t(rvBlocks.size() - 1);
+}
+
+PROBE void probe_rv_shapes() {
+  for (int32_t i = 0; i < 24; ++i) logFields.shapes570[i] = logFields.shapes510[i];
+}
+
+PROBE void probe_rv_item(int32_t v, int32_t masterId, int32_t count, int32_t stats, const uint8_t* hits, const uint8_t* ids) {
+  LogVehicle* vehicle = l17Vehicles[size_t(v)];
+  if (vehicle->inventory == nullptr) vehicle->inventory = new InventoryList;
+  auto* item = static_cast<LogInventoryItem*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryItem), 0x48));
+  std::memset(static_cast<void*>(item), 0, sizeof(LogInventoryItem));
+  item->masterId = uint8_t(masterId);
+  item->count = count;
+  LogInventoryStat** at = &item->stats;
+  for (int32_t k = 0; k < stats; ++k) {
+    auto* stat = static_cast<LogInventoryStat*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryStat), 0x1c));
+    std::memset(static_cast<void*>(stat), 0, sizeof(LogInventoryStat));
+    stat->id = ids[k];
+    stat->hit = hits[k];
+    *at = stat;
+    at = &stat->next;
+  }
+  LogInventoryItem** tail = &vehicle->inventory->head;
+  while (*tail != nullptr) tail = &(*tail)->next;
+  *tail = item;
+  ++vehicle->inventory->count;
+}
+
+PROBE void probe_rv_armor(int32_t v, int32_t side, int32_t value, int32_t maximum) {
+  l17Vehicles[size_t(v)]->curArmor[side] = uint8_t(value);
+  l17Vehicles[size_t(v)]->maxArmor[side] = uint8_t(maximum);
+}
+
+PROBE void probe_rv_hit(int32_t v, int32_t item, int32_t stat, int32_t hit) {
+  LogInventoryItem* it = l17Vehicles[size_t(v)]->inventory->head;
+  for (int32_t i = 0; i < item; ++i) it = it->next;
+  LogInventoryStat* st = it->stats;
+  for (int32_t i = 0; i < stat; ++i) st = st->next;
+  st->hit = uint8_t(hit);
+}
+
+// op: 0 drawBackground(a = row, dest), 1 drawDamageDiagram(dest), 2 setBar(dest, x = a), 3 selectVehicle(a, -1 none), 4 selectMech(a),
+// 5 addVehicleToList(v), 6 removeVehicleFromList(v), 7 addMechToList(a), 8 removeMechFromList(a)
+PROBE void probe_rv_call(int32_t op, int32_t v, int32_t a, int32_t dest) {
+  lPort* port = dest < 0 ? nullptr : l19Dests[size_t(dest)];
+  VehicleRepairBlock* block = v >= 0 ? static_cast<VehicleRepairBlock*>(l17Vehicles[size_t(v)]->repairBlock) : nullptr;
+  switch (op) {
+    case 0: block->drawBackground(a, port); break;
+    case 1: block->drawDamageDiagram(port); break;
+    case 2: block->setBar(port, a); break;
+    case 3: rvLab()->selectVehicle(a < 0 ? nullptr : l17Vehicles[size_t(a)]); break;
+    case 4: rvLab()->selectMech(a < 0 ? nullptr : ivbMechs[size_t(a)]); break;
+    case 5: rvLab()->addVehicleToList(l17Vehicles[size_t(v)]); break;
+    case 6: rvLab()->removeVehicleFromList(l17Vehicles[size_t(v)]); break;
+    case 7: rvLab()->addMechToList(ivbMechs[size_t(a)]); break;
+    default: rvLab()->removeMechFromList(ivbMechs[size_t(a)]); break;
+  }
+}
+
+// Row, place and depth of every block, the selection, the pane's port, and every vehicle's inventory.
+PROBE int32_t probe_rv_dump(int32_t* out) {
+  int32_t n = 0;
+  for (LogMech* m : ivbMechs) {
+    auto* b = static_cast<MechRepairBlock*>(m->repairBlock);
+    for (int32_t v : {b->row, b->xValue, b->yValue, b->depth(), b->showing}) out[n++] = v;
+  }
+  for (LogVehicle* vehicle : l17Vehicles) {
+    auto* b = static_cast<VehicleRepairBlock*>(vehicle->repairBlock);
+    for (int32_t v : {b->row, b->xValue, b->yValue, b->depth(), b->showing, rvVehicleId(b->vehicle)}) out[n++] = v;
+    out[n++] = b->lportValue != nullptr;
+    out[n++] = vehicle->inventory->count;
+    for (const LogInventoryItem* item = vehicle->inventory->head; item != nullptr; item = item->next) {
+      out[n++] = item->masterId;
+      out[n++] = item->count;
+      for (const LogInventoryStat* stat = item->stats; stat != nullptr; stat = stat->next) out[n++] = stat->hit;
+      out[n++] = -1;
+    }
+  }
+  for (int32_t v : {repairBlockDrag.dragging, repairBlockDrag.x, repairBlockDrag.y, repairBlockDrag.selling, repairBlockDrag.grabbed})
+    out[n++] = v;
+  out[n++] = rvPilotId(repairBlockDrag.pilot);
+  for (int32_t k = 0; k < 12; ++k) out[n++] = logFields.deployedMech[k][1];
+  out[n++] = logFields.vehiclesB != nullptr ? logFields.vehiclesB->count : -1;
+  for (LogVehicle* vehicle : l17Vehicles) {
+    out[n++] = vehicle->assigned;
+    out[n++] = vehicle->deployed;
+  }
+  for (LogWarrior* w : ivbWarriors) out[n++] = w->assigned;
+  const RepairScreen* lab = rvLab();
+  out[n++] = rvMechId(lab->selectedMech);
+  out[n++] = rvVehicleId(lab->selectedVehicle);
+  lPort* shown = nullptr;
+  rvLab()->pane->getDisplayPort(shown);
+  out[n++] = shown != nullptr ? shown->width() : -1;
+  out[n++] = shown != nullptr ? shown->height() : -1;
+  out[n++] = rvLab()->pane->getScrollOffset();
+  return n;
+}
+
+// Events for a vehicle's block, the drag's globals, the pilot being dragged, the brief slots, and the block's place on the screen.
+PROBE void probe_rv_event(int32_t v, int32_t type, int32_t x, int32_t y, int32_t key) {
+  aEvent e;
+  e.type = type;
+  e.x = x;
+  e.y = y;
+  e.key = uint8_t(key);
+  static_cast<VehicleRepairBlock*>(l17Vehicles[size_t(v)]->repairBlock)->handleEvent(&e);
+}
+PROBE void probe_rv_drag(int32_t what, int32_t value) {
+  switch (what) {
+    case 0: repairBlockDrag.pilot = value < 0 ? nullptr : ivbWarriors[size_t(value)]; break;
+    case 1: logFields.deployedMech[value >> 8][1] = int8_t(value & 0xff); break;
+    default: break;
+  }
+}
+PROBE void probe_rv_rect(int32_t v, int32_t* out) {
+  auto* block = static_cast<VehicleRepairBlock*>(l17Vehicles[size_t(v)]->repairBlock);
+  out[0] = block->globalX();
+  out[1] = block->globalY();
+  out[2] = block->width();
+  out[3] = block->height();
 }

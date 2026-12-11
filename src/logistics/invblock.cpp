@@ -131,7 +131,7 @@ void MechInventoryBlock::deleteDiagram() {
 // MCX.EXE 2.99.7.2601 @ 0x006d5f60 ?init@PilotInventoryBlock@@QAEXPAVLogWarrior@@@Z
 void PilotInventoryBlock::init(LogWarrior* newWarrior) {
   mech = nullptr;
-  field4d4 = 0;
+  vehicle = nullptr;
   warrior = newWarrior;
   InventoryBlock::init(0, 0, logFields.purchaseScreen != nullptr ? logFields.purchaseScreen->lport() : nullptr);  // FIX (A): no purchase screen yet
   index = invBlockDrag.pilotCounter++;

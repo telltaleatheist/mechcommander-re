@@ -32,13 +32,15 @@ struct InvBlockDrag {
 };
 extern InvBlockDrag invBlockDrag;
 
+void invAddMechToList(LogInvScreen* lab, LogMech* mech);          // RepairScreen::addMechToList 0x007077d0
+void invAddVehicleToList(LogInvScreen* lab, LogVehicle* vehicle);  // RepairScreen::addVehicleToList 0x007079d0
 // What the mech and pilot blocks call that belongs to later stories. FIX (A): docs/fixes.md (InventoryBlock).
 struct InvBlockHooks {
-  void (*addMechToList)(LogInvScreen* lab, LogMech* mech) = nullptr;                // RepairScreen::addMechToList 0x007077d0 (L22)
+  void (*addMechToList)(LogInvScreen* lab, LogMech* mech) = invAddMechToList;       // stands for RepairScreen::addMechToList 0x007077d0
   void (*drawBR)(void* repairBlock, lPort* port) = nullptr;                          // test seam: unset runs MechRepairBlock::drawBR 0x00719db0
   void (*setPilotStatus)(PurPilotList* list, int32_t pilot, int32_t status) = nullptr;  // PurPilotList::setPilotStatus 0x00726f00 (L24b)
-  void (*addVehicleToList)(LogInvScreen* lab, LogVehicle* vehicle) = nullptr;       // RepairScreen::addVehicleToList 0x007079d0 (L22)
-  void (*selectVehicle)(LogInvScreen* lab, LogVehicle* vehicle) = nullptr;          // RepairScreen::selectVehicle 0x00707710 (L22)
+  void (*addVehicleToList)(LogInvScreen* lab, LogVehicle* vehicle) = invAddVehicleToList;  // stands for RepairScreen::addVehicleToList 0x007079d0
+  void (*selectVehicle)(LogInvScreen* lab, LogVehicle* vehicle) = logSelectVehicle;  // stands for RepairScreen::selectVehicle 0x00707710
   void (*undeployMech)(void* repairBlock) = nullptr;                                // test seam: unset runs MechRepairBlock::undeployMech 0x007162a0
   void (*setInventory)(void* repairBlock, ScrollPane* pane) = nullptr;              // test seam: unset runs MechRepairBlock::setInventory 0x0071c8b0
   int32_t (*playPilotSpeech)(const char* audio, int32_t packet) = nullptr;                // test seam: unset runs SoundSystem::playPilotSpeech 0x0073adc0
@@ -123,7 +125,7 @@ class PilotInventoryBlock : public InventoryBlock {
   int32_t assigned = 0;           // +0x4c8 (set by drawBackground: the pilot flies a mech and is not for sale)
   lPort* picture = nullptr;       // +0x4cc
   void* mech = nullptr;           // +0x4d0 (the mech it flies)
-  int32_t field4d4 = 0;           // +0x4d4
+  LogVehicle* vehicle = nullptr;  // +0x4d4 (the vehicle the pilot crews: VehicleRepairBlock::handleEvent)
 };
 
 // vtable 0x00783650 (0x4d4 bytes)

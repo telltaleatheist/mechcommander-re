@@ -18,6 +18,7 @@
 #include "Lib/Inifile.h"
 #include "logistics/logistics.h"
 #include "logistics/logpur.h"
+#include "logistics/logrep.h"
 #include "logistics/mrblock.h"
 #include "logistics/ticker.h"
 #include "mission/mission.h"
@@ -559,6 +560,98 @@ PROBE void probe_pur_free() {
   if (purScreen != nullptr) {
     delete purScreen;
     purScreen = nullptr;
+  }
+}
+
+// L22 (docs/logistics.md): RepairScreen, on the L12 world.
+namespace {
+RepairScreen* repScreen = nullptr;
+aObject* repSaved = nullptr;
+}  // namespace
+PROBE void probe_rep_hooks() {
+  auto& h = purchaseScreenHooks;
+  h.blankInfo = [](LogInvScreen*, int32_t m) { fsPush({80, m}); };
+  h.setUpInventory = [](LogInvScreen*, int32_t m) { fsPush({81 + m, -1, -1}); };
+  h.setUpPurchase = [](LogInvScreen*, int32_t m) { fsPush({85 + m}); };
+  briefingScreenHooks.setUpBriefingScreen = [](int32_t a) { fsPush({72, a}); };
+  briefingScreenHooks.setUpPurchaseScreen = [](int32_t a) { fsPush({73, a}); };
+  repairScreenHooks.strtime = [](char* out) { std::memcpy(out, "12:34:56", 9); };
+}
+PROBE void probe_rep_hover(int32_t k, const char* pixels) {
+  auto* port = new lPort;
+  port->init(40, 12, -1);
+  std::memcpy(port->bitmap()->buffer, pixels, 40 * 12);
+  lPort** slots[] = {&logFields.briefingPicture, &logFields.unnamedPorts[16], &logFields.purchaseHover, &logFields.unnamedPorts[2],
+                     &logFields.unnamedPorts[3]};
+  *slots[k] = port;
+}
+PROBE void probe_rep_make() {
+  repScreen = new RepairScreen;
+  repScreen->init();
+  repSaved = logFields.currentScreen;
+  logFields.currentScreen = repScreen;
+  repairScreenState = RepairScreenState();
+  fsLog.clear();
+}
+PROBE void probe_rep_call(int32_t which, int32_t arg) {
+  switch (which) {
+    case 0: repScreen->drawBackground(); break;
+    case 1: repScreen->ShowGUIWindow(arg); break;
+    default: break;
+  }
+}
+PROBE void probe_rep_event(int32_t type, int32_t x, int32_t y, int32_t key, int32_t wParam, int32_t scan) {
+  aEvent e;
+  e.type = type, e.x = x, e.y = y, e.key = uint8_t(key), e.wParam = uint32_t(wParam), e.scanCode = int16_t(scan);
+  repScreen->handleEvent(&e);
+}
+PROBE void probe_rep_misc(int32_t what, int32_t value) {
+  switch (what) {
+    case 0: logFields.inventoryMode = value; break;
+    case 1: repairScreenState.mouseDown = value; break;
+    case 2: repairScreenState.blink = value; break;
+    case 3: ResourcePoints = value; break;
+    case 4: resourceDisplayState = value; break;
+    default: break;
+  }
+}
+PROBE int32_t probe_rep_dump(int32_t* out) {
+  const RepairScreen* s = repScreen;
+  int32_t n = 0;
+  for (int32_t v : {s->showing, s->field4bc, s->timerOn, s->numChildren, repairScreenState.mouseDown, repairScreenState.blink,
+                    ResourcePoints, logFields.inventoryMode, int32_t(s->selectedMech != nullptr), int32_t(s->selectedVehicle != nullptr)})
+    out[n++] = v;
+  for (ScrollPane* pane : {s->inventoryPane, s->pane}) {
+    out[n++] = int32_t(pane != nullptr);
+    if (pane == nullptr) continue;
+    for (int32_t v : {pane->widthValue, pane->heightValue, pane->xValue, pane->yValue, pane->showing, int32_t(pane->parent == s)})
+      out[n++] = v;
+  }
+  return n;
+}
+PROBE int32_t probe_rep_pixels(uint8_t* out) {
+  aPort* port = repScreen->lport();
+  if (port == nullptr || port->bitmap() == nullptr || port->bitmap()->buffer == nullptr) return -1;
+  const int32_t n = port->width() * port->height();
+  std::memcpy(out, port->bitmap()->buffer, size_t(n));
+  return n;
+}
+PROBE void probe_rep_display(int32_t state, int32_t where) {
+  resourceDisplayState = state;
+  aObject** slots[] = {nullptr, reinterpret_cast<aObject**>(&logFields.labScreen), reinterpret_cast<aObject**>(&logFields.purchaseScreen),
+                       reinterpret_cast<aObject**>(&logFields.briefingScreen), &logFields.sessionScreen};
+  aObject** slot = slots[where];
+  aObject* kept = slot != nullptr ? *slot : nullptr;
+  if (slot != nullptr) *slot = repScreen;
+  repScreen->display();
+  if (slot != nullptr) *slot = kept;
+  resourceDisplayState = 0;
+}
+PROBE void probe_rep_free() {
+  logFields.currentScreen = repSaved;
+  if (repScreen != nullptr) {
+    delete repScreen;
+    repScreen = nullptr;
   }
 }
 
