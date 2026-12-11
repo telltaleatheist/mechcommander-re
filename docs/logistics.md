@@ -815,3 +815,41 @@ reports, the saved-campaign texts, the section's locals, and (after G and H) the
 pilots are made from the world's profile files, vehicle crews from files written per round, and the drop zones' positions and
 offsets are random. `gui_logistics_l28_guards` (ASan) runs H, J and L with no lance open for six inactive parts and deployed
 slots the lists don't hold.
+
+## L26: Logistics starts up (MC1-245)
+
+Ported in `src/logistics/loginit.cpp`: `Logistics::init` (0x006edcc0, 9.8 KB) as fifteen sections that share an `InitPrep` (the
+scratch locals, named by their frame offsets in `loginit.h`), and `MyGetUserName` (0x006edbf0).
+
+| Section | Original address | What it does |
+|---|---|---|
+| A `initBegin` | 0x006edcc0 | the "empty" text, the fields reset, the window title, the logistics heap |
+| B `initLists` | 0x006ede2a | the two transition ports, the deploy tables, the chat colors, the mech, warrior, vehicle and inventory lists |
+| C `initArt` | 0x006ee125 | the four blank info pictures |
+| D `initScreens` | 0x006ee281 | the splash screens, the chat window, the session, repair, briefing and purchase screens |
+| E `initMainScreen` | 0x006ee58a | the current screen, then mainScreen.fit |
+| F, G, H | 0x006ee611, 0x006ee86d, 0x006ee9bf | the LAN, modem and serial screens (the ready room's lists, text fields and handlers); skipped in the demo |
+| I `initFileScreens` | 0x006eeb94 | loadScreen.fit, saveScreen.fit, prefScreen.fit (not in the demo), the session screen's init |
+| J `initFiles` | 0x006eed69 | the temp folder name, comp.rsp (the id table and item values), objsort.rsp |
+| K `initInventory` | 0x006eef3b | the inventory blocks' picture, the ticker, the purchase, two reusable and the refit dialogs, the inventory ports |
+| L `initShapes` | 0x006ef3b8 | the 24 mech and 35 vehicle shapes (representations and icons) |
+| M `initTables` | 0x006ef6ed | the ten 256-byte color tables |
+| N `initPictures` | 0x006ef7d5 | the pictures of the screens' buttons |
+| O `initGameSys` | 0x006f00cf | gamesys.fit (pilot skills, rank scale, multiplayer colors), then the screen to show: the main screen, or the lobby's ready room |
+
+What stays a hook (`LogInitHooks`, docs/fixes.md): the repair, purchase and session screens (`RepairScreen::init`
+0x00707410, `PurchaseScreen::init` 0x007064c0 and the session screen's constructor; their stories), the nine event routines of
+the network, file and preference screens, and the registry and system user names. `MissionHooks::newLogistics`,
+`logisticsInit` and `lobbyFailedDialog` now default to `new Logistics`, `Logistics::init` and `logLobbyFailedDialog` on the
+Logistics' dialog (+0x18a8).
+
+Tests: `diff_logistics_init` stops the original at the end of each section and compares the Logistics' fields, every object
+and port it points at (class, event routine, back color, a screen's elements one by one, the ports' sizes and pixels), the
+shapes, color tables, name tables, globals and the window title, then the logistics heap's memory at the end. Rounds vary the
+demo switch, how the user's name is found and the lobby's ready room; every third round runs the whole function against
+`Logistics::init`. The original's lToolButton, lChatInput and session screen act as lObject or lButton (their own inits are
+unported), and the repair and purchase screens are blocks of the original's size. `gui_logistics_l26_guards` (ASan) checks
+`MyGetUserName`'s three answers.
+
+While heap-checking, `LogMechList` and `LogVehicleList` turned out to take 12 bytes from the heap (every caller pushes 0xc),
+not 8; both now do (a correction of the port, not a fix).

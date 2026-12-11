@@ -1057,3 +1057,264 @@ PROBE int32_t probe_ps_saved(int32_t k, char* text, int32_t size) {
   std::snprintf(text, size_t(size), "%s", psSaved[size_t(k)].c_str());
   return int32_t(psSaved[size_t(k)].size());
 }
+
+// MC1-245's (test_logistics_init.py): Logistics::init section by section, and a dump of what it builds.
+#include <typeinfo>
+
+#include "Object/warrior.h"
+#include "Sound/soundsys.h"
+
+#include "logistics/logbri.h"
+#include "logistics/logdlg.h"
+#include "logistics/loginit.h"
+#include "logistics/ticker.h"
+
+namespace {
+InitPrep* liPrep = nullptr;
+UserHeap* liHeap = nullptr;
+int32_t liNameMode = 0;
+template <int N>
+void liHandler(aObject*, aEvent*) {}
+using LiHandler = void (*)(aObject*, aEvent*);
+const LiHandler liHandlers[14] = {liHandler<1>, liHandler<2>, liHandler<3>,  liHandler<4>,  liHandler<5>,  liHandler<6>,  liHandler<7>,
+                                  liHandler<8>, liHandler<9>, liHandler<10>, liHandler<11>, liHandler<12>, liHandler<13>, liHandler<14>};
+
+struct LiSession : lObject {
+  int32_t init(int32_t atX, int32_t atY, int32_t w, int32_t h, const char*) override {
+    return lObject::init(atX, atY, w, h, nullptr, nullptr);
+  }
+  using lObject::init;
+};
+
+int32_t liHandlerId(LiHandler fn) {
+  if (fn == nullptr) return 0;
+  for (int32_t k = 0; k < 14; ++k)
+    if (fn == liHandlers[k]) return k + 1;
+  return -1;
+}
+
+int32_t liKind(aObject* p) {
+  if (p == nullptr) return 0;
+  const std::type_info& t = typeid(*p);
+  if (t == typeid(MCSplashScreen)) return 2;
+  if (t == typeid(LogChatWindow)) return 3;
+  if (t == typeid(Ticker)) return 4;
+  if (t == typeid(PurchaseDlg)) return 5;
+  if (t == typeid(ReusableDialog)) return 6;
+  if (t == typeid(RefitDialog)) return 7;
+  if (t == typeid(BriefingScreen)) return 8;
+  if (t == typeid(lButton)) return 9;
+  if (t == typeid(lTextObject)) return 10;
+  if (t == typeid(lScrollTextObject)) return 11;
+  return 12;
+}
+
+int32_t liHash(const uint8_t* b, size_t n) {
+  int32_t h = 0;
+  for (size_t k = 0; k < n; ++k) h = (h + int32_t(k + 1) * b[k]) & 0x7fffffff;
+  return h;
+}
+
+void liText(std::vector<int32_t>& v, const char* s, size_t limit) {
+  if (s == nullptr) {
+    v.push_back(-1);
+    return;
+  }
+  for (size_t k = 0; k < limit && s[k] != 0; ++k) v.push_back(uint8_t(s[k]));
+  v.push_back(-2);
+}
+
+void liPort(std::vector<int32_t>& v, lPort* p) {
+  if (p == nullptr) {
+    v.push_back(-9);
+    return;
+  }
+  v.push_back(p->width());
+  v.push_back(p->height());
+  WINDOW* w = p->bitmap();
+  v.push_back(w != nullptr && w->buffer != nullptr ? liHash(w->buffer, size_t(w->x_max + 1) * size_t(w->y_max + 1)) : -1);
+}
+
+void liObject(std::vector<int32_t>& v, aObject* p) {
+  v.push_back(liKind(p));
+  if (p == nullptr) return;
+  v.push_back(liHandlerId(p->eventRoutine));
+  v.push_back(p->backColor());
+}
+
+void liElement(std::vector<int32_t>& v, aObject* e) {
+  liObject(v, e);
+  switch (liKind(e)) {
+    case 9: v.push_back(static_cast<lButton*>(e)->disabled); break;
+    case 10: {
+      auto* t = static_cast<lTextObject*>(e);
+      v.push_back(t->bufferSize);
+      v.push_back(t->font == guiFonts.medWhiteFont ? 1 : 0);
+      v.push_back(t->type);
+      liText(v, t->buffer, 80);
+      break;
+    }
+    case 11: {
+      auto* t = static_cast<lScrollTextObject*>(e);
+      v.push_back(t->fontSize);
+      v.push_back(t->highlightColor[0]);
+      v.push_back(t->highlightLine[0]);
+      break;
+    }
+    default: break;
+  }
+}
+
+void liScreen(std::vector<int32_t>& v, aObject* s) {
+  liObject(v, s);
+  if (s == nullptr || liKind(s) != 2) return;
+  auto* g = static_cast<MCSplashScreen*>(s);
+  v.push_back(g->numElements);
+  for (int32_t k = 0; k < g->numElements && g->elements != nullptr; ++k) liElement(v, g->elements[k]);
+}
+}  // namespace
+
+PROBE void probe_li_setup(UserHeap* heap, int32_t demo, int32_t nameMode, const char* art, const char* objects,
+                          const char* missions, const char* save, int32_t lobby, int32_t player, int32_t turn) {
+  liHeap = heap;
+  liNameMode = nameMode;
+  InDemo = demo;
+  std::snprintf(artPath, sizeof artPath, "%s", art);
+  std::snprintf(objectPath, sizeof objectPath, "%s", objects);
+  std::snprintf(missionPath, sizeof missionPath, "%s", missions);
+  std::snprintf(savePath, sizeof savePath, "%s", save);
+  logFields = LogisticsFields();
+  EmptyFile = nullptr;
+  launchedFromLobby = lobby;
+  events.MPlayer = player != 0 ? static_cast<void*>(&liNameMode) : nullptr;
+  events.turn = turn;
+  logInitHooks = LogInitHooks();
+  if (nameMode == 1)
+    logInitHooks.registryPlayerName = [](char* name, uint32_t*) {
+      std::strcpy(name, "Pilot");
+      return 0;
+    };
+  logInitHooks.makeHeap = []() { return liHeap; };
+  logInitHooks.newRepairScreen = []() -> aObject* { return ::new (heapObjectNew(logisticsHeap, sizeof(lObject), 0x4d4)) lObject; };
+  logInitHooks.newPurchaseScreen = []() -> aObject* { return ::new (heapObjectNew(logisticsHeap, sizeof(lObject), 0x4ec)) lObject; };
+  logInitHooks.newSessionScreen = []() -> aObject* { return ::new (heapObjectNew(logisticsHeap, sizeof(LiSession), 0x554)) LiSession; };
+  logInitHooks.lanScreen = liHandlers[0];
+  logInitHooks.playerList = liHandlers[1];
+  logInitHooks.modemScreen = liHandlers[2];
+  logInitHooks.modemList = liHandlers[3];
+  logInitHooks.serialScreen = liHandlers[4];
+  logInitHooks.comPortText = liHandlers[5];
+  logInitHooks.readyRoomPlayerList = liHandlers[6];
+  logInitHooks.loadSaveScreen = liHandlers[7];
+  logInitHooks.prefScreen = liHandlers[8];
+  splashHooks.imageEvent = liHandlers[9];
+  for (int32_t k = 0; k < 4; ++k) splashHooks.slideEvent[k] = liHandlers[10 + k];
+  delete liPrep;
+  liPrep = new InitPrep;
+}
+
+// Section 0 to 14, as Logistics::init runs them.
+PROBE void probe_li_run(int32_t section) {
+  Logistics log;
+  InitPrep& p = *liPrep;
+  switch (section) {
+    case -1: log.init(); break;
+    case 0: log.initBegin(p); break;
+    case 1: log.initLists(p); break;
+    case 2: log.initArt(p); break;
+    case 3: log.initScreens(p); break;
+    case 4: log.initMainScreen(p); break;
+    case 5: log.initLan(p); break;
+    case 6: log.initModem(p); break;
+    case 7: log.initSerial(p); break;
+    case 8: log.initFileScreens(p); break;
+    case 9: log.initFiles(p); break;
+    case 10: log.initInventory(p); break;
+    case 11: log.initShapes(p); break;
+    case 12: log.initTables(p); break;
+    case 13: log.initPictures(p); break;
+    default: log.initGameSys(p); break;
+  }
+}
+
+PROBE int32_t probe_li_dump(int32_t* out) {
+  std::vector<int32_t> v;
+  LogisticsFields& f = logFields;
+  for (int32_t x : {f.field008, f.missionNumber, f.warriorIdCounter, f.noTonnageLimit, f.movieRequested, f.requiredAssigned,
+                    f.field18f8, int32_t(f.defaultPlanningTime), int32_t(f.planningTime), f.field204, f.field238,
+                    f.screenState, f.idCount, f.inventoryMode, ResourcePoints, numReadyRoomTimerTicks})
+    v.push_back(x);
+  v.push_back(f.networkWindow != nullptr ? 1 : 0);
+  v.push_back(f.dragIcon != nullptr ? 1 : 0);
+  for (int32_t k = 0; k < 12; ++k) {
+    v.push_back(f.deployedMech[k][0]);
+    v.push_back(f.deployedMech[k][1]);
+    for (int32_t i = 0; i < 3; ++i) {
+      int32_t bits;
+      std::memcpy(&bits, &f.dropOffset[k][i], 4);
+      v.push_back(bits);
+    }
+    v.push_back(f.deploySlot[k]);
+    v.push_back(f.field1d4[k]);
+  }
+  for (int32_t k = 0; k < 6; ++k) v.push_back(f.chatColor[k]);
+  for (int32_t k = 0; k < 6; ++k) v.push_back(multiPlayerColors[k]);
+  for (float x : {MaxPilotSkill, MinPilotSkill}) {
+    int32_t bits;
+    std::memcpy(&bits, &x, 4);
+    v.push_back(bits);
+  }
+  for (int32_t k = 0; k < 4; ++k) {
+    int32_t a, b;
+    std::memcpy(&a, &SkillWeightings[k], 4);
+    std::memcpy(&b, &WarriorRankScale[k], 4);
+    v.push_back(a);
+    v.push_back(b);
+  }
+  liText(v, WindowTitle, 80);
+  liText(v, missionAppName, 100);
+  liText(v, EmptyFile, 80);
+  v.push_back(f.mechsA != nullptr);
+  v.push_back(f.warriorsA != nullptr);
+  v.push_back(f.warriorsB != nullptr);
+  v.push_back(f.vehiclesA != nullptr);
+  v.push_back(f.mechsB != nullptr);
+  v.push_back(f.vehiclesB != nullptr);
+  v.push_back(f.inventory != nullptr);
+  v.push_back(f.purchaseComponents != nullptr);
+  v.push_back(f.networkMission != nullptr);
+  v.push_back(f.campaignBriefing != nullptr);
+  v.push_back(f.movieName != nullptr);
+  v.push_back(f.missionName != nullptr);
+  for (int32_t k = 0; f.idTable != nullptr && k < f.idCount; ++k) v.push_back(int32_t(f.idTable[k]));
+  if (f.idTable != nullptr) {
+    for (int32_t k = 0; k < 0x100; ++k) v.push_back(f.itemValue[k]);
+  }
+  for (aObject* a : {static_cast<aObject*>(f.ticker), f.currentScreen, f.sessionScreen, f.screen4bc, f.splashA, f.screen4c4, f.splashB,
+                     f.mainScreen, f.screen4d0, f.fileScreenA, f.fileScreenB, f.fileScreenC,
+                     static_cast<aObject*>(f.briefingScreen), static_cast<aObject*>(f.purchaseScreen), static_cast<aObject*>(f.labScreen),
+                     static_cast<aObject*>(f.chatWindow), f.lobbyScreen, static_cast<aObject*>(f.reusableDialog), f.dialog18ac, f.dialog18b0})
+    liScreen(v, a);
+  {
+    auto* splash = static_cast<MCSplashScreen*>(f.splashA);
+    bool kill = false;
+    if (splash != nullptr && liKind(splash) == 2 && splash->numElements > 1 && liKind(splash->elements[1]) == 9) {
+      lCallback* callback = static_cast<lButton*>(splash->elements[1])->callback();
+      kill = callback != nullptr && callback->execRoutine == killTheGame;
+    }
+    v.push_back(kill ? 1 : 0);
+  }
+  for (lPort* port : {f.transitionFrom, f.transitionTo, f.mainPicture, f.mainHover, f.mainPictureMP, f.mainHoverMP, f.briefingPicture,
+                      f.briefingCurrent, f.purchasePicture, f.purchaseHover, f.purchaseCurrent, f.repairPicture, f.repairHover,
+                      f.repairCurrent, f.inventoryPicture, f.blankInfo[0], f.blankInfo[1], f.blankInfo[2], f.blankInfo[3],
+                      f.inventoryPort[0], f.inventoryPort[1], f.inventoryPort[2], f.inventoryPort[3]})
+    liPort(v, port);
+  for (lPort* port : f.unnamedPorts) liPort(v, port);
+  for (int32_t t = 0; t < 10; ++t) v.push_back(liHash(f.colorTable[t], 0x100));
+  for (void** table : {f.shapes510, f.shapes570, f.mechShapes, f.vehicleShapes}) {
+    const int32_t n = table == f.shapes570 || table == f.vehicleShapes ? 35 : 24;
+    for (int32_t k = 0; k < n; ++k) v.push_back(table[k] != nullptr ? liHash(static_cast<const uint8_t*>(table[k]), 32) : -1);
+  }
+  std::memcpy(out, v.data(), v.size() * 4);
+  return int32_t(v.size());
+}

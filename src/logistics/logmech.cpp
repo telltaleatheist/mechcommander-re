@@ -80,7 +80,7 @@ void packMech(const LogMech* mech, uint8_t* raw) {
 }
 }  // namespace
 
-void* LogMechList::operator new(size_t size) noexcept { return heapObjectNew(logisticsHeap, size, 8); }
+void* LogMechList::operator new(size_t size) noexcept { return heapObjectNew(logisticsHeap, size, 0xc); }
 void LogMechList::operator delete(void* p) { heapObjectDelete(logisticsHeap, p); }
 
 // MCX.EXE 2.99.7.2601 @ 0x006eae80 ?destroy@LogMechList@@QAEXXZ

@@ -224,6 +224,7 @@ add_library(mcgcore STATIC
   src/logistics/loggen.cpp src/logistics/logistics.cpp src/logistics/logmech.cpp src/logistics/logwarrior.cpp src/logistics/logvehicle.cpp
   src/logistics/logdlg.cpp
   src/logistics/logbri.cpp src/logistics/mrblock.cpp src/logistics/logscreen.cpp src/logistics/logscrn.cpp src/logistics/logcampaign.cpp src/logistics/logdestroy.cpp src/logistics/logscenario.cpp
+  src/logistics/loginit.cpp
   src/logistics/invblock.cpp
   src/logistics/ticker.cpp
   src/mission/mission.cpp

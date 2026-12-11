@@ -3616,6 +3616,30 @@ TEST(gui_logistics_l28_guards) {
   assertHooks = savedAssert;
 }
 
+// Logistics::init's user name (MyGetUserName 0x006edbf0): the registry's answer and the system's, as the hooks give them.
+TEST(gui_logistics_l26_guards) {
+  const LogInitHooks saved = logInitHooks;
+  char name[32] = {};
+  uint32_t size = sizeof name;
+  logInitHooks = LogInitHooks();
+  EXPECT(MyGetUserName(name, &size) == 0);
+  logInitHooks.registryPlayerName = [](char* out, uint32_t*) {
+    std::strcpy(out, "Pilot");
+    return 0;
+  };
+  EXPECT(MyGetUserName(name, &size) == 1 && std::strcmp(name, "Pilot") == 0);
+  logInitHooks.registryPlayerName = [](char*, uint32_t*) { return 2; };
+  EXPECT(MyGetUserName(name, &size) == 0);
+  logInitHooks.systemUserName = [](char* out, uint32_t* n) {
+    std::strcpy(out, "System");
+    *n = 7;
+    return 1;
+  };
+  EXPECT(MyGetUserName(name, &size) == 1 && std::strcmp(name, "System") == 0 && size == 7);
+  logInitHooks = saved;
+}
+
+
 TEST(gui_logistics_l15_guards) {
   Gui g;
   const LogisticsFields savedFields = logFields;

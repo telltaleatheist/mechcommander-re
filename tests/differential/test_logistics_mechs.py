@@ -328,7 +328,7 @@ class Mechs(ti.Inventory):
 
     def new_mech_list(self):
         o = self.o
-        lst = o.call(LIST_NEW, stack_args=(8,))
+        lst = o.call(LIST_NEW, stack_args=(0xc,))  # (what every caller in the exe asks for)
         o.call(LIST_CTOR, ecx=lst)
         self.mlists.append(lst)
         self.phandles.append(self.probe.probe_mech_new_list())

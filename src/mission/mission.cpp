@@ -24,6 +24,7 @@
 #include "Object/objtype.h"
 #include "Lib/aError.h"
 #include "logistics/loggen.h"
+#include "logistics/logdlg.h"
 #include "logistics/logistics.h"
 #include "Object/mover.h"
 #include "Object/team.h"
@@ -854,6 +855,10 @@ void missionGetCurrentMission(void*) { Logistics().getCurrentMission(); }
 void missionShowLogScreen(void*, int32_t a, int32_t b) { Logistics().showLogScreen(a, b); }
 int32_t missionSetUpBriefingScreen(void*, int32_t a) { return Logistics().setUpBriefingScreen(a); }
 void missionDeleteLogistics(void*, int32_t) { Logistics().destroy(); }
+// FIX (A): docs/fixes.md (Logistics::init): the facade has no state, so the block stays a Logistics of one byte, never freed.
+void* missionNewLogistics() { return new Logistics; }
+void missionLogisticsInit(void*) { Logistics().init(); }
+void missionLobbyFailedDialog(void*, const char* text) { logLobbyFailedDialog(logFields.reusableDialog, text); }
 int32_t missionPrepareScenario(void*, char* name, const char* bridge) { return Logistics().prepareScenario(name, bridge); }
 
 int32_t missionLoadCampaign(void*, const char* name, const char* ext, int32_t a, int32_t b) {

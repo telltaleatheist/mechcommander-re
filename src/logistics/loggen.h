@@ -9,6 +9,7 @@
 
 class FitIniFile;
 class GenericScreen;
+class UserHeap;
 class InventoryList;
 class LogMechList;
 class LogVehicleList;
@@ -69,6 +70,7 @@ struct LogisticsFields {
   void* shapes510[24] = {};              // +0x510 (freed by Logistics::destroy)
   void* shapes570[35] = {};              // +0x570 (freed by Logistics::destroy)
   void* mechShapes[24] = {};             // +0x5fc
+  uint8_t colorTable[10][0x100] = {};    // +0x6e8 (Logistics::init: ten tables of 0xff, one entry each set)
   void* vehicleShapes[35] = {};          // +0x65c
   // Logistics::destroy's ports no other function here reads: +0x10e8, +0x10ec, +0x1100, +0x1104, +0x1108, +0x110c, +0x1110,
   // +0x1114, +0x1118, +0x111c, +0x1120, +0x1124, +0x1128, +0x112c, +0x1140, +0x114c, +0x1154
@@ -122,6 +124,11 @@ struct LogisticsFields {
   int32_t internalCost = 0;               // +0x498
   int32_t engineCost = 0;                 // +0x49c
   float clanCost = 0.0f;                  // +0x4b0
+  int32_t field008 = 0;                   // +0x08 (1 until the heap is made, then 0)
+  int32_t field1d4[12] = {};              // +0x1d4 (Logistics::init zeroes them)
+  int32_t field204 = 0;                   // +0x204
+  int32_t field238 = 0;                   // +0x238
+  int32_t field18f8 = 0;                  // +0x18f8
   int32_t operation = 0;                  // +0x508
   char* campaignBriefing = nullptr;       // +0x18b4
   uint32_t defaultPlanningTime = 0;       // +0x18fc
@@ -583,3 +590,30 @@ class LogChatWindow : public lObject {
   int32_t field4c8 = 0;          // +0x4c8
   int32_t scrollback = 0;        // +0x4cc
 };
+
+// MCX.EXE 2.99.7.2601 @ 0x006edbf0 ?MyGetUserName@@YAHPADPAK@Z (MyGetUserName): the registry's Player Name, else the system's user name.
+// FIX (A): docs/fixes.md (Logistics::init).
+int32_t MyGetUserName(char* name, uint32_t* size);
+
+extern int32_t multiPlayerColors[6];    // 0x00808618
+extern int32_t numReadyRoomTimerTicks;  // 0x00808644
+
+// What Logistics::init (0x006edcc0) builds with code of other stories. FIX (A): docs/fixes.md (Logistics::init).
+struct LogInitHooks {
+  aObject* (*newRepairScreen)() = nullptr;    // lObject::operator new 0x4d4, RepairScreen::init 0x00707410 (its vtable, L25)
+  aObject* (*newPurchaseScreen)() = nullptr;  // lObject::operator new 0x4ec, PurchaseScreen::init 0x007064c0 (L22)
+  aObject* (*newSessionScreen)() = nullptr;   // lObject::operator new 0x554 and its inline constructor (M3b)
+  void (*lanScreen)(aObject*, aEvent*) = nullptr;           // LanScreenHandleEvent 0x00705d30
+  void (*playerList)(aObject*, aEvent*) = nullptr;          // PlayerListHandleEvent 0x00705ae0
+  void (*modemScreen)(aObject*, aEvent*) = nullptr;         // ModemScreenHandleEvent 0x00706020
+  void (*modemList)(aObject*, aEvent*) = nullptr;           // ModemListHandleEvent 0x00705a70
+  void (*serialScreen)(aObject*, aEvent*) = nullptr;        // SerialScreenHandleEvent 0x00705fb0
+  void (*comPortText)(aObject*, aEvent*) = nullptr;         // ComPortTextHandleEvent 0x00705f00
+  void (*readyRoomPlayerList)(aObject*, aEvent*) = nullptr; // ReadyRoomPlayerListHandleEvent 0x00705be0
+  void (*loadSaveScreen)(aObject*, aEvent*) = nullptr;      // LoadSaveScreenHandleEvent 0x00705dd0
+  void (*prefScreen)(aObject*, aEvent*) = nullptr;          // PrefScreenHandleEvent 0x00706080
+  UserHeap* (*makeHeap)() = nullptr;  // test seam: the heap Logistics::init makes (UserHeap 0x00647cd0, init 0x00647d40) when set
+  int32_t (*registryPlayerName)(char* name, uint32_t* size) = nullptr;  // 0x006edbf0 MyGetUserName: RegQueryValueExA
+  int32_t (*systemUserName)(char* name, uint32_t* size) = nullptr;  // 0x006edbf0 MyGetUserName: GetUserNameA
+};
+extern LogInitHooks logInitHooks;

@@ -11,6 +11,7 @@ class ScrollPane;
 
 class FitIniFile;
 struct ScenarioPrep;
+struct InitPrep;
 
 // _LogInventoryStat (0x1c bytes in the original): one of a component's copies. FIX (A): docs/fixes.md (LogInventoryStat).
 struct LogInventoryStat {
@@ -775,4 +776,23 @@ class Logistics {
   void prepareScenarioTrains(ScenarioPrep& p);
   int32_t prepareScenarioEnd(ScenarioPrep& p);
   int32_t prepareScenario(char* name, const char* bridge);
+
+  // Logistics::init 0x006edcc0 in sections (docs/logistics.md, L26); each starts at its address.
+  // MCX.EXE 2.99.7.2601 @ 0x006edcc0 ?init@Logistics@@QAEXXZ (Logistics::init)
+  void init();
+  void initBegin(InitPrep& p);       // 0x006edcc0
+  void initLists(InitPrep& p);       // 0x006ede2a
+  void initArt(InitPrep& p);         // 0x006ee125
+  void initScreens(InitPrep& p);     // 0x006ee281
+  void initMainScreen(InitPrep& p);  // 0x006ee58a
+  void initLan(InitPrep& p);         // 0x006ee611
+  void initModem(InitPrep& p);       // 0x006ee86d
+  void initSerial(InitPrep& p);      // 0x006ee9bf
+  void initFileScreens(InitPrep& p); // 0x006eeb94
+  void initFiles(InitPrep& p);       // 0x006eed69
+  void initInventory(InitPrep& p);   // 0x006eef3b
+  void initShapes(InitPrep& p);      // 0x006ef3b8
+  void initTables(InitPrep& p);      // 0x006ef6ed
+  void initPictures(InitPrep& p);    // 0x006ef7d5
+  void initGameSys(InitPrep& p);     // 0x006f00cf
 };

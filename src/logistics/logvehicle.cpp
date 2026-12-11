@@ -115,7 +115,7 @@ void LogVehicle::loadDescription(int32_t index) {
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006fb530 ?operator new@LogVehicleList@@SAPAXI@Z (LogVehicleList::operator new)
-void* LogVehicleList::operator new(size_t size) noexcept { return heapObjectNew(logisticsHeap, size, 8); }
+void* LogVehicleList::operator new(size_t size) noexcept { return heapObjectNew(logisticsHeap, size, 0xc); }
 // MCX.EXE 2.99.7.2601 @ 0x006fb550 ?operator delete@LogVehicleList@@SAXPAX@Z (LogVehicleList::operator delete)
 void LogVehicleList::operator delete(void* p) { heapObjectDelete(logisticsHeap, p); }
 

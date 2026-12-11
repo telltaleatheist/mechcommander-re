@@ -88,10 +88,13 @@ int32_t missionSetUpBriefingScreen(void* log, int32_t a);      // Logistics::set
 int32_t missionLoadCampaign(void* log, const char* name, const char* ext, int32_t a, int32_t b);  // Logistics::loadCampaign 0x006f4de0
 void missionDeleteLogistics(void* log, int32_t fromStart);  // Logistics::destroy 0x006f0d90
 int32_t missionPrepareScenario(void* log, char* name, const char* bridge);  // Logistics::prepareScenario 0x006f6b60
+void* missionNewLogistics();                                  // operator new 0x007602a4 (0x1908 bytes) and Logistics' inline constructor
+void missionLogisticsInit(void* log);                         // Logistics::init 0x006edcc0
+void missionLobbyFailedDialog(void* log, const char* text);   // Mission::init's lobby-failed dialog 0x0072a310..0x0072a3c7
 struct MissionHooks {
-  // stands for operator new 0x007602a4 (0x1908 bytes) and Logistics' inline constructor (MC1-211)
-  void* (*newLogistics)() = nullptr;
-  void (*logisticsInit)(void* log) = nullptr;  // stands for Logistics::init 0x006edcc0 (MC1-211)
+  // the real operator new 0x007602a4 and Logistics' inline constructor by default (a test seam)
+  void* (*newLogistics)() = missionNewLogistics;
+  void (*logisticsInit)(void* log) = missionLogisticsInit;  // the real Logistics::init 0x006edcc0 by default
   // the real Logistics::destroy 0x006f0d90 by default; its inline destructor and delete stand with it (MC1-211): 0x0072adc2 in
   // destroy (its first lists Del'd, the third freed node by node), 0x0072b7fd in StartScenario (all three Del'd)
   void (*deleteLogistics)(void* log, int32_t fromStart) = missionDeleteLogistics;
@@ -103,8 +106,8 @@ struct MissionHooks {
   int32_t (*loadCampaign)(void* log, const char* name, const char* ext, int32_t a, int32_t b) = missionLoadCampaign;
   // the real Logistics::setUpBriefingScreen 0x006f3dc0 by default
   int32_t (*setUpBriefingScreen)(void* log, int32_t a) = missionSetUpBriefingScreen;
-  // stands for Mission::init's lobby-failed dialog on Logistics 0x0072a310..0x0072a3c7 (MC1-211)
-  void (*lobbyFailedDialog)(void* log, const char* text) = nullptr;
+  // the real lobby-failed dialog on Logistics 0x0072a310..0x0072a3c7 by default
+  void (*lobbyFailedDialog)(void* log, const char* text) = missionLobbyFailedDialog;
   // MissionLogisticsBridge::missionResultsStartingFitWriter 0x007111e0 (the real writer by default)
   int32_t (*writeBridge)(char* name) = missionWriteBridge;
   int32_t (*setupLobbyGame)(void* net) = nullptr;  // stands for MultiPlayer::setupLobbyGame 0x00605810 (MC1-171)

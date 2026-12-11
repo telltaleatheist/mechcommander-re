@@ -241,7 +241,7 @@ class Pilots(tm.Mechs):
             o.write(lst, bytes(16))
             o.call(W_CTOR, ecx=lst)
         else:
-            lst = o.call(V_NEW, stack_args=(8,))
+            lst = o.call(V_NEW, stack_args=(0xc,))  # (what every caller in the exe asks for)
             o.call(V_CTOR, ecx=lst)
         self.lists[kind].append(lst)
         self.handles[kind].append(self.probe.probe_pil_new_list(kind))
