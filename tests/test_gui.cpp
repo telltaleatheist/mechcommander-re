@@ -3182,3 +3182,125 @@ TEST(gui_logistics_l13_guards) {
   std::memcpy(missionPath, savedMissionPath, sizeof missionPath);
   std::filesystem::current_path(savedDir);
 }
+
+// L18: the mech lab's inventory screen with blocks, lists, pictures and ports missing (the original reads address 0): each guard
+// (FIX (A), docs/fixes.md LogInvScreen) leaves the screen standing; run under the address sanitizer.
+TEST(gui_logistics_l18_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l18_guards/";
+  writeBar(dir, 16);
+  setWriteFolder(dir);
+  for (const char* name : {"lsciim", "lsciip", "lsciic", "lsciiv", "lscdwm", "lscdwp", "lscdwc", "lscdwv"})
+    writePicture(dir + "logart/" + name + ".tga", 0x40, 0x20, 9);
+  char savedArt[sizeof artPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  artPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  const LogisticsFields savedFields = logFields;
+  const LogInvScreenHooks savedHooks = logInvScreenHooks;
+  const AssertHooks savedAssert = assertHooks;
+  assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
+  logInvScreenHooks = LogInvScreenHooks();
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x400000, "LogisticsHeap") == 0);
+  const bool hadApplication = application != nullptr;
+  if (!hadApplication) application = new aSystem;
+  logFields = LogisticsFields();
+
+  auto* lab = new LogInvScreen;
+  lab->lObject::init(0, 0, 0x280, 0x1e0, nullptr, nullptr);
+  auto* purchase = new LogInvScreen;
+  purchase->lObject::init(0, 0, 0x280, 0x1e0, nullptr, nullptr);
+  lab->inventoryPane = new ScrollPane;
+  lab->inventoryPane->init(0xb8, 0x110, 0, 0, static_cast<lPort*>(nullptr));
+  purchase->inventoryPane = new ScrollPane;
+  purchase->inventoryPane->init(0xb8, 0x110, 0, 0, static_cast<lPort*>(nullptr));
+  lab->pane = new ScrollPane;
+  lab->pane->init(0xe0, 0x120, 0, 0, static_cast<lPort*>(nullptr));
+  purchase->pane = new ScrollPane;
+  purchase->pane->init(0xe0, 0x120, 0, 0, static_cast<lPort*>(nullptr));
+  logFields.labScreen = lab;
+  logFields.purchaseScreen = purchase;
+  logFields.currentScreen = purchase;
+
+  // No lists, no pictures, no ports.
+  lab->createMechInvBlock();
+  lab->createVhclInvBlock();
+  lab->createPilotInvBlock();
+  lab->drawBlankInvInfoBlock(-1);
+  lab->drawBlankInvInfoBlock(7);
+  lab->setUpMechInv(0, 1);
+  lab->setUpPilotInv(1, 0);
+  lab->setUpVhclInv(0, 1);
+  lab->createPurVehiclePane(1);
+
+  // Lists whose nodes have no block.
+  auto* mechsA = new LogMechList;
+  mechsA->head = new LogMech();
+  mechsA->head->next = nullptr;
+  logFields.mechsA = mechsA;
+  auto* mechsB = new LogMechList;
+  mechsB->head = new LogMech();
+  logFields.mechsB = mechsB;
+  auto* vehiclesA = new LogVehicleList;
+  vehiclesA->head = new LogVehicle();
+  logFields.vehiclesA = vehiclesA;
+  auto* vehiclesB = new LogVehicleList;
+  vehiclesB->head = new LogVehicle();
+  logFields.vehiclesB = vehiclesB;
+  auto* warriors = new LogWarriorList;
+  warriors->head = new LogWarrior();
+  warriors->head->assigned = 0;
+  logFields.warriorsA = warriors;
+  lab->createVehiclePane();
+  lab->createMechInvBlock();
+  lab->createVhclInvBlock();
+  lab->createPilotInvBlock();
+  lab->setUpMechInv(0, 1);
+  lab->setUpPilotInv(1, 1);
+  lab->setUpVhclInv(1, 0);
+
+  // Components and purchase lists with no blocks.
+  logFields.inventory = new InventoryList;
+  lab->createCompInvBlock();
+  logFields.inventory->head = new LogInventoryItem();
+  logFields.inventory->count = 1;
+  logFields.purchaseComponents = new InventoryList;
+  logFields.purchaseComponents->head = new LogInventoryItem();
+  logFields.purchaseComponents->count = 1;
+  static PurMechList purMechs;
+  static PurVehicleList purVehicles;
+  static PurPilotList purPilots;
+  static PurMechNode mechNode;
+  static PurVehicleNode vehicleNode;
+  static PurPilotNode pilotNode;
+  mechNode = PurMechNode();
+  vehicleNode = PurVehicleNode();
+  pilotNode = PurPilotNode();
+  purMechs = {&mechNode, 1};
+  purVehicles = {&vehicleNode, 1};
+  purPilots = {&pilotNode, 1};
+  logFields.purchaseMechs = &purMechs;
+  logFields.purchaseVehicles = &purVehicles;
+  logFields.purchasePilots = &purPilots;
+  lab->setUpCompInv(0, 1);
+  purchase->createPurVehiclePane(0);
+  purchase->createPurVehiclePane(1);
+  purchase->setUpMechPurchase();
+  purchase->setUpVehiclePurchase();
+  purchase->setUpPilotPurchase();
+  purchase->setUpCompPurchase();
+  purchase->reIndexComponents();
+  logFields.currentScreen = lab;
+  purchase->setUpMechPurchase();
+  purchase->setUpPilotPurchase();
+
+  logFields = savedFields;
+  logInvScreenHooks = savedHooks;
+  assertHooks = savedAssert;
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::filesystem::current_path(savedDir);
+  logisticsHeap = nullptr;
+  if (!hadApplication) application = nullptr;
+}

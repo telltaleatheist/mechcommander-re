@@ -602,3 +602,39 @@ ports, each slide frame's hash, the calls to the later stories' routines, the ti
 is a plain screen there (its resize and reset belong to L5's test). `gui_logistics_l13_guards` (ASan) runs the wild inputs
 (seven drop zones, a home team of none, nine slots, no files, a transition onto a port of another size).
 `diff_mission`, `diff_mission_flow` and `diff_mission_run` reach the changed mission reads and were run again.
+
+## L18: the mech lab's inventory screen and its panes (MC1-247)
+
+Ported in `src/logistics/logscrn.cpp` (methods of `LogInvScreen`, the purchase and mech lab screens' class):
+
+| Address | Function | What it does |
+|---|---|---|
+| 0x00708e40 | `createVehiclePane` | the mech lab's list of repair blocks (mechs, then vehicles) drawn onto one tall port, 0x70 a row |
+| 0x00709040 | `createPurVehiclePane` | the purchase screen's four lists (mechs with their three variants' stock, vehicles, components, pilots not yet hired), each onto its own port |
+| 0x00709660, 0x00709750, 0x00709840 | `createMechInvBlock`, `createVhclInvBlock`, `createPilotInvBlock` | the inventory port of mechs, vehicles or pilots (0x2b a row, at least 0x10d high) and each block's drawing |
+| 0x00709950 | `drawBlankInvInfoBlock` | the empty info picture of the current (or given) inventory mode, put on the current screen at (2, 0x18a) |
+| 0x00709a50 | `createCompInvBlock` | the component inventory port, after `reIndexInventory` |
+| 0x00709b20, 0x00709f60, 0x0070a230, 0x0070a500 | `setUpMechInv`, `setUpPilotInv`, `setUpCompInv`, `setUpVhclInv` | the inventory mode (0 to 3), the two backdrops (`lsci?` and `lscdw?`), the lab's and the purchase screen's inventory panes emptied and refilled, their display port set |
+| 0x00709de0, 0x0070a7c0, 0x0070a8f0, 0x0070aaa0 | `setUpMechPurchase`, `setUpVehiclePurchase`, `setUpPilotPurchase`, `setUpCompPurchase` | the purchase screen's list pane (only when it is the current screen) |
+| 0x0070aa20 | `reIndexComponents` | the purchase components' rows, in their place order |
+| 0x0070abc0 | `removePilot` | a hired pilot's row taken out of the pilot port, the rows below it moved up |
+
+Kept as written: `setUpPilotInv` stops at the first assigned pilot; `createPurVehiclePane` leaks the pilot port when it
+rebuilds and does not set a display port for vehicles; `removePilot` leaks its old port and renumbers by the 0x70 stride;
+`reIndexComponents` runs the same pass twice; `createMechInvBlock` frees the old port before it makes the new one and the
+other two do it after. The allocation order is the original's (the tests compare the heap).
+
+The blocks' own drawing (`MechRepairBlock::drawBackground` and nine more) belongs to L16, L17, L19, L20, L24 and L24b: they
+are called through `LogInvScreenHooks`. The blocks themselves are `LogPaneBlock` views of the real objects (`row` +0x4bc,
+`index` +0x4c0, `state` +0x4c8), the purchase lists `PurMechList`, `PurVehicleList` and `PurPilotList` views of theirs.
+
+Retired by this story: `LogScreenHooks::setUpInventory` and `setUpPurchase` default to the ported set-ups (`logSetUpInventory`
+and `logSetUpPurchase`: the mode picks the function); `LogInvScreen`'s purchase and lab fields are named.
+
+Tests: `diff_logistics_invscreen` (`tests/differential/test_logistics_invscreen.py`) runs the original's 17 functions beside
+the port's on a world of both screens, their panes, mech, vehicle, pilot and component lists (random sizes and indexes),
+the purchase lists, and the four info pictures, with the ten drawing routines stood in for on both sides (each call logged with
+its block and arguments): the log, each pane's port and children, each block's place and depth and numbers, every port's
+pixels, both screens' pixels and the heap, after each of a random run of calls. `gui_logistics_l18_guards` (ASan) runs lists
+with blocks missing, no lists and no pictures. `diff_logistics_switch` and `gui_logistics_l13_guards` reach the changed
+seams and were run again.

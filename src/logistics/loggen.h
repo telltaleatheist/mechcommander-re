@@ -19,6 +19,9 @@ class ReusableDialog;
 class Ticker;
 class LogInvScreen;
 class LogChatWindow;
+struct PurMechList;
+struct PurVehicleList;
+struct PurPilotList;
 
 // Stand-ins for functions of other stories; docs/logistics.md, L2.
 // The real calls the hooks below default to. FIX (A): docs/fixes.md (LogGenHooks).
@@ -62,7 +65,7 @@ struct LogisticsFields {
   const uint32_t* idTable = nullptr;     // +0x220
   BriefingScreen* briefingScreen = nullptr;  // +0x4e0
   lObject* labScreen = nullptr;          // +0x4e8
-  ScrollPane* inventoryScroll = nullptr; // +0x4e8 -> +0x4c8 (the inventory screen's pane: L18)
+  ScrollPane* inventoryScroll = nullptr; // +0x4e8 -> +0x4c8 (the inventory screen's pane)
   void* mechShapes[24] = {};             // +0x5fc
   void* vehicleShapes[24] = {};          // +0x65c
   int32_t itemValue[0x100] = {};         // +0x149c
@@ -97,6 +100,11 @@ struct LogisticsFields {
   lPort* purchaseCurrent = nullptr;      // +0x1164
   lPort* repairPicture = nullptr;        // +0x1168
   lPort* repairCurrent = nullptr;        // +0x1170
+  lPort* blankInfo[4] = {};              // +0x1174 (LogInvScreen::drawBlankInvInfoBlock: the mechs', pilots', components' and vehicles' empty info block)
+  lPort* inventoryPort[4] = {};          // +0x10f0 (the mech lab's inventory panes' ports: mechs, +0x10f4 pilots, +0x10f8 components, +0x10fc vehicles)
+  PurMechList* purchaseMechs = nullptr;        // +0x208
+  PurVehicleList* purchaseVehicles = nullptr;  // +0x20c
+  PurPilotList* purchasePilots = nullptr;      // +0x210
   float dropOffset[24][3] = {};          // +0x300 (a drop zone's four slots: OffsetX, OffsetY, Rotation)
   // +0x270 + 4 * i: a drop zone's PositionX at 2 * zone, PositionY at 2 * zone + 1
   void setMpPosition(int32_t i, float f) {

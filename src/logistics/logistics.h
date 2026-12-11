@@ -55,7 +55,9 @@ class CompPurchaseBlock : public lObject {
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x594); }
   static void operator delete(void* p) { lObject::operator delete(p); }
   ~CompPurchaseBlock() override = default;
+  int32_t row = 0;    // +0x4bc (LogInvScreen::reIndexComponents)
   int32_t index = 0;  // +0x4c0
+  const uint8_t* masterId = nullptr;  // +0x590 (a pointer to the item's master id byte)
 };
 class CompInventoryBlock : public lObject {
  public:
@@ -505,24 +507,126 @@ class DropSlot {
   static void operator delete(void* p);
 };
 
-// The mech lab's two screens, as far as Logistics reaches into them (L18, L22, L25 give the rest). FIX (A): docs/fixes.md (LogScreenHooks).
+// The blocks the mech lab's panes hold (L16, L17, L19, L22, L23, L24, L24b), as far as LogInvScreen reaches into them: the
+// pane children's lObject part and the numbers it writes. FIX (A): docs/fixes.md (LogInvScreen).
+class LogPaneBlock : public lObject {
+ public:
+  int32_t row = 0;    // +0x4bc (a repair or purchase block's place in its pane)
+  int32_t index = 0;  // +0x4c0 (an inventory block's place in its pane)
+  int32_t state = 0;  // +0x4c8 (a mech purchase block's picture)
+};
+// The purchase lists' nodes, as far as LogInvScreen walks them (L23, L24, L24b). FIX (A): docs/fixes.md (LogInvScreen).
+struct PurMechVariant {
+  int32_t stock;  // +0x130
+};
+struct PurMechNode {
+  PurMechVariant* variant[3];  // +0x0, +0x4, +0x8
+  LogPaneBlock* block;         // +0xc
+  PurMechNode* next;           // +0x10
+};
+struct PurMechList {
+  PurMechNode* head;  // +0x0
+  int32_t count;      // +0x4 (PurMechList::getMechCount 0x00720c80)
+};
+struct PurVehicleNode {
+  void* vehicle;          // +0x0
+  LogPaneBlock* block;    // +0x4
+  PurVehicleNode* next;   // +0x8
+};
+struct PurVehicleList {
+  PurVehicleNode* head;  // +0x0
+  int32_t count;         // +0x4 (PurVehicleList::getVehicleCount 0x007237e0)
+};
+struct PurPilotNode {
+  int32_t hired;          // +0x13c
+  LogPaneBlock* block;    // +0x140
+  PurPilotNode* next;     // +0x144
+};
+struct PurPilotList {
+  PurPilotNode* head;  // +0x0
+  int32_t count;       // +0x4
+  // MCX.EXE 2.99.7.2601 @ 0x00726f70 ?getVisiblePilotCount@PurPilotList@@QAEJXZ
+  int32_t getVisiblePilotCount() const {
+    int32_t visible = 0;
+    for (const PurPilotNode* node = head; node != nullptr; node = node->next)
+      if (node->hired == 0) ++visible;
+    return visible;
+  }
+};
+
+// The mech lab's two screens, as far as Logistics reaches into them (L22 and L25 give the rest). FIX (A): docs/fixes.md (LogInvScreen).
 class LogInvScreen : public lObject {
  public:
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x4ec); }
   static void operator delete(void* p) { lObject::operator delete(p); }
   int32_t field4bc = 0;      // +0x4bc
   int32_t timerOn = 0;       // +0x4c0 (the lobby timer is set)
-  int32_t field4c4 = 0;      // +0x4c4
+  ScrollPane* inventoryPane = nullptr;  // +0x4c4
   ScrollPane* pane = nullptr;  // +0x4c8
   int32_t field4cc = 0;      // +0x4cc
   int32_t field4d0 = 0;      // +0x4d0
-  int32_t field4d4[6] = {};  // +0x4d4
+  lPort* mechPort = nullptr;       // +0x4cc of the purchase screen (the mechs' pictures)
+  lPort* pilotPort = nullptr;      // +0x4d0 of the purchase screen
+  lPort* componentPort = nullptr;  // +0x4d4 of the purchase screen
+  lPort* vehiclePort = nullptr;    // +0x4d8 of the purchase screen
+  int32_t field4dc[4] = {};  // +0x4dc
+
+  // MCX.EXE 2.99.7.2601 @ 0x00708e40 ?createVehiclePane@LogInvScreen@@QAEXXZ
+  void createVehiclePane();
+  // MCX.EXE 2.99.7.2601 @ 0x00709040 ?createPurVehiclePane@LogInvScreen@@QAEXH@Z
+  void createPurVehiclePane(int32_t rebuild);
+  // MCX.EXE 2.99.7.2601 @ 0x00709660 ?createMechInvBlock@LogInvScreen@@QAEXXZ
+  void createMechInvBlock();
+  // MCX.EXE 2.99.7.2601 @ 0x00709750 ?createVhclInvBlock@LogInvScreen@@QAEXXZ
+  void createVhclInvBlock();
+  // MCX.EXE 2.99.7.2601 @ 0x00709840 ?createPilotInvBlock@LogInvScreen@@QAEXXZ
+  void createPilotInvBlock();
+  // MCX.EXE 2.99.7.2601 @ 0x00709950 ?drawBlankInvInfoBlock@LogInvScreen@@QAEXJ@Z
+  void drawBlankInvInfoBlock(int32_t mode);
+  // MCX.EXE 2.99.7.2601 @ 0x00709a50 ?createCompInvBlock@LogInvScreen@@QAEXXZ
+  void createCompInvBlock();
+  // MCX.EXE 2.99.7.2601 @ 0x00709b20 ?setUpMechInv@LogInvScreen@@QAEXHH@Z
+  void setUpMechInv(int32_t scroll, int32_t background);
+  // MCX.EXE 2.99.7.2601 @ 0x00709de0 ?setUpMechPurchase@LogInvScreen@@QAEXXZ
+  void setUpMechPurchase();
+  // MCX.EXE 2.99.7.2601 @ 0x00709f60 ?setUpPilotInv@LogInvScreen@@QAEXHH@Z
+  void setUpPilotInv(int32_t scroll, int32_t background);
+  // MCX.EXE 2.99.7.2601 @ 0x0070a230 ?setUpCompInv@LogInvScreen@@QAEXHH@Z
+  void setUpCompInv(int32_t scroll, int32_t background);
+  // MCX.EXE 2.99.7.2601 @ 0x0070a500 ?setUpVhclInv@LogInvScreen@@QAEXHH@Z
+  void setUpVhclInv(int32_t scroll, int32_t background);
+  // MCX.EXE 2.99.7.2601 @ 0x0070a7c0 ?setUpVehiclePurchase@LogInvScreen@@QAEXXZ
+  void setUpVehiclePurchase();
+  // MCX.EXE 2.99.7.2601 @ 0x0070a8f0 ?setUpPilotPurchase@LogInvScreen@@QAEXXZ
+  void setUpPilotPurchase();
+  // MCX.EXE 2.99.7.2601 @ 0x0070aa20 ?reIndexComponents@LogInvScreen@@QAEXXZ
+  void reIndexComponents();
+  // MCX.EXE 2.99.7.2601 @ 0x0070aaa0 ?setUpCompPurchase@LogInvScreen@@QAEXXZ
+  void setUpCompPurchase();
+  // MCX.EXE 2.99.7.2601 @ 0x0070abc0 ?removePilot@LogInvScreen@@QAEXJ@Z
+  void removePilot(int32_t index);
 };
+// The drawing of the blocks LogInvScreen makes, which belongs to later stories. FIX (A): docs/fixes.md (LogInvScreenHooks).
+struct LogInvScreenHooks {
+  void (*mechRepairDraw)(LogPaneBlock* block, int32_t row, lPort* port) = nullptr;      // MechRepairBlock::drawBackground 0x007191b0 (L19)
+  void (*vehicleRepairDraw)(LogPaneBlock* block, int32_t row, lPort* port) = nullptr;   // VehicleRepairBlock::drawBackground 0x0071df00 (L20)
+  void (*mechPurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;                 // MechPurchaseBlock::drawBackground 0x00721810 (L24)
+  void (*vehiclePurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;              // VehiclePurchaseBlock::drawBackground 0x00724270 (L24)
+  void (*componentPurchaseDraw)(CompPurchaseBlock* block, int32_t row, int32_t masterId) = nullptr;  // CompPurchaseBlock::drawBackground 0x00725860 (L24b)
+  void (*pilotPurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;                // PilotPurchaseBlock::drawBackground 0x00726510 (L24b)
+  void (*mechInventoryDraw)(LogPaneBlock* block) = nullptr;                             // MechInventoryBlock::drawBackground 0x006d47d0 (L16)
+  void (*vehicleInventoryDraw)(LogPaneBlock* block) = nullptr;                          // VehicleInventoryBlock::drawBackground 0x006d85b0 (L17)
+  void (*pilotInventoryDraw)(LogPaneBlock* block) = nullptr;                            // PilotInventoryBlock::drawBackground 0x006d6080 (L16)
+  void (*componentInventoryDraw)(CompInventoryBlock* block) = nullptr;                  // CompInventoryBlock::drawBackground 0x006da2c0 (L17)
+};
+extern LogInvScreenHooks logInvScreenHooks;
 // The routines Logistics' screen switching calls that belong to later stories, and the Win32 calls it makes.
 // FIX (A): docs/fixes.md (LogScreenHooks).
 void logActivateTgaPalette(const char* name);  // aSystem::activatePaletteFromTGA 0x00615240
 uint32_t logCounter();                         // QueryPerformanceCounter 0x0077a0ac (import), its low part
 uint32_t logFrequency();                       // QueryPerformanceFrequency 0x0077a0a0 (import), its low part
+void logSetUpInventory(LogInvScreen* screen, int32_t mode);  // 0x00709b20, 0x00709f60, 0x0070a230, 0x0070a500 by mode
+void logSetUpPurchase(LogInvScreen* screen, int32_t mode);   // 0x00709de0, 0x0070a8f0, 0x0070aaa0, 0x0070a7c0 by mode
 struct LogScreenHooks {
   void (*activateTgaPalette)(const char* name) = logActivateTgaPalette;  // stands for aSystem::activatePaletteFromTGA 0x00615240
   uint32_t (*counter)() = logCounter;      // stands for QueryPerformanceCounter 0x0077a0ac (import)
@@ -531,12 +635,12 @@ struct LogScreenHooks {
   void (*activateSession)(aObject* screen, int32_t arg) = nullptr;  // stands for SessionScreen::activate 0x0070e120 (M3)
   void (*drawPurchaseBackground)(LogInvScreen* screen) = nullptr;   // stands for PurchaseScreen::drawBackground 0x00706a90 (L25)
   void (*drawRepairBackground)(LogInvScreen* screen) = nullptr;     // stands for RepairScreen::drawBackground 0x007082d0 (L22)
-  // stands for LogInvScreen::setUpMechInv 0x00709b20, setUpPilotInv 0x00709f60, setUpCompInv 0x0070a230 and
-  // setUpVhclInv 0x0070a500 by mode 0 to 3, each called with (1, 1) (L18)
-  void (*setUpInventory)(LogInvScreen* screen, int32_t mode) = nullptr;
-  // stands for LogInvScreen::setUpMechPurchase 0x00709de0, setUpPilotPurchase 0x0070a8f0, setUpCompPurchase 0x0070aaa0
-  // and setUpVehiclePurchase 0x0070a7c0 by mode 0 to 3 (L18)
-  void (*setUpPurchase)(LogInvScreen* screen, int32_t mode) = nullptr;
+  // LogInvScreen::setUpMechInv 0x00709b20, setUpPilotInv 0x00709f60, setUpCompInv 0x0070a230 and setUpVhclInv 0x0070a500
+  // by mode 0 to 3, each called with (1, 1); the tests replace it
+  void (*setUpInventory)(LogInvScreen* screen, int32_t mode) = logSetUpInventory;
+  // LogInvScreen::setUpMechPurchase 0x00709de0, setUpPilotPurchase 0x0070a8f0, setUpCompPurchase 0x0070aaa0
+  // and setUpVehiclePurchase 0x0070a7c0 by mode 0 to 3; the tests replace it
+  void (*setUpPurchase)(LogInvScreen* screen, int32_t mode) = logSetUpPurchase;
   void (*selectMech)(LogInvScreen* screen, LogMech* mech) = nullptr;        // stands for RepairScreen::selectMech 0x00707650 (L22)
   void (*selectVehicle)(LogInvScreen* screen, LogVehicle* vehicle) = nullptr;  // stands for RepairScreen::selectVehicle 0x00707710 (L22)
 };
