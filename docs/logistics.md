@@ -518,5 +518,49 @@ Port notes: `tonnageAfter` is the original's sum of `curDeployTonnage` and a mec
 x87 does it; `finishPlacement` is the end every placement shares (the block leaves its parent, joins the screen, moves to
 the slot's corner, is drawn, and the tonnages are recalculated).
 
-Stand-ins (FIX (A), docs/fixes.md): `BriefingHooks` (the screen's `setUpDeploy`, `drawTonnageBar`, `calcTonnages` and the three
-force messages: L12 and M2b), `BriefingBoxHooks` (the repair blocks' `setInventory` and `drawBackground`: L21).
+Stand-ins (FIX (A), docs/fixes.md): `BriefingHooks` (the three force messages: M2b; L12 ported the screen's own
+`setUpDeploy`, `drawTonnageBar` and `calcTonnages`), `BriefingBoxHooks` (the repair blocks' `setInventory` and `drawBackground`: L21).
+
+## L12: the briefing screen (MC1-239)
+
+Ported in `src/logistics/logbri.cpp` (`BriefingScreen`, 0x5cc bytes, vtable 0x00782f14, made by `Logistics::init`):
+
+| Address | Function | What it does |
+|---|---|---|
+| 0x006da4b0 | `BriefingScreen::init` | the background, the mission text pane and the deploy pane, the 12 slot rectangles, the screen added to `screenWindow` |
+| 0x006da9c0 | `drawBackground` | the background, the empty-slot covers, the terrain map (`<mission>.log.tga` mapped onto the map's rectangle), the three deploy rows and, in multiplayer, each drop zone's marker line |
+| 0x006db5b0, 0x006db6d0 | `display`, `draw` | `display` redraws the movie's last picture when the movie ended; `draw` is empty |
+| 0x006db6e0 | `destroy` | stops the movie, leaves `screenWindow`, deletes the ports, panes and the Smack |
+| 0x006db880, 0x006dbb10 | `mpCalcTonnages`, `calcTonnages` | the three rows' tonnages (one running total each, `ftol` after every add), then the bar |
+| 0x006dbee0 | `drawTonnageBar` | the maximum and the current tonnage, the bar (`cur / max * 149`, at most 0x95 wide), the launch button's picture |
+| 0x006dc270 | `handleEvent` | the hover tips, the clicks (the tabs, the operation and mission buttons, the launch), the keys, the two timers |
+| 0x006dcef0 | `ShowGUIWindow` | shows or hides the panes |
+| 0x006dcf30, 0x006dd290 | `setUpOperation`, `setUpMission` | the operation page (and its movie) and the mission page |
+| 0x006dd3b0 | `StopSmackerMovies` | closes the movie and its window |
+| 0x006dd410 | `setUpDeploy` | the deploy pane's blocks for the mechs and vehicles that are not on a slot |
+| 0x006f0310 | the deleting destructor | `destroy` |
+
+The launch button (`handleEvent`, a click on 0x205,0x14a to 0x270,0x15c with the button not yet pressed): with no tonnage, or over
+the limit, or with a required pilot not assigned (the last two only when the tonnage limit applies), Betty says no (sample
+0x1b). Otherwise the button's pressed picture is shown; in a single-player game the mechs and vehicles of both forces are
+counted: under 0x33, the scenario starts; at 0x33 or more, a dialog says how many to sell back. In multiplayer the screen's
+flag is set, the host is told the player is ready, and the chat says so (with the player's name).
+
+Quirks kept:
+
+- The cheat key (Ctrl and Alt held, `=` pressed: +1000 resource points) never works. The original compares the key's byte,
+  zero-extended, with -0x45 (`0x006dc8ea`); the port writes the same comparison.
+- The movie's window is given the movie's width and height as its right and bottom, not the corner.
+- `calcTonnages` allocates its picture port and never frees it (the original's leak; the port does the same).
+- The tonnage totals truncate after every add: 12.9 and 12.9 are 12 and 24, not 25.
+- The ticker's text pane is one row wider than its buffer (L5); the test masks the heap's end marker it lands on.
+
+Stand-ins (FIX (A), docs/fixes.md): `BriefingScreenHooks`: the routines the screen calls that belong to later stories (the
+buttons' screens, the cheat codes, the exit, `Mission::StartScenario`, the session screen, the multiplayer messages).
+
+Tests: `diff_logistics_briefscreen` (`tests/differential/test_logistics_briefscreen.py`) runs the original's own
+`BriefingScreen::init` and functions beside the port's on random forces and slots, single-player and multiplayer, comparing
+the calls to the stand-ins, the timers, the ticker's text, the state, the logistics heap and every pixel of the screen. The
+movie itself is not played there (the Smacker player has its own tests); `gui_logistics_l12_guards` (ASan) runs the
+wild inputs: a deployed mech and vehicle with no block, drop zones at 1e9 meters, a force over the limit, a missing movie.
+`diff_logistics_brief` (L11) now runs the original's real `setUpDeploy`, `calcTonnages` and `drawTonnageBar` too.

@@ -6474,7 +6474,14 @@ PROBE int32_t probe_lp_make(int32_t kind, int32_t x, int32_t y, int32_t w, int32
 }
 
 // MC1-238's: object i (an lObject made by probe_lp_make) as the lab screen the briefing boxes take their port from.
-PROBE void probe_br_font() { guiFonts.greenFont = &wgFonts[0]; }
+PROBE void probe_br_font() {
+  guiFonts.greenFont = &wgFonts[0];
+  guiFonts.blackFont = &wgFonts[0];
+  guiFonts.redFont = &wgFonts[1];
+  guiFonts.blueFont = &wgFonts[1];
+  guiFonts.yellowDropFont = &wgFonts[0];
+  guiFonts.medWhiteFont = &wgFonts[1];
+}
 PROBE void probe_br_lab(int32_t i) { logFields.labScreen = i < 0 ? nullptr : static_cast<lObject*>(wgMade[size_t(i)]); }
 
 // Object i's logistics pixels: 0 its port (+0x4ac), 1 the port given (not a scroll pane's), 2 its background, 3 a scroll pane's background

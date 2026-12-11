@@ -8,12 +8,17 @@
 #include "Object/cmponent.h"
 #include "Vfx/vfx.h"
 #include "gui/asystem.h"
+#include "gui/atimer.h"
 #include "gui/events.h"
 #include "gui/winput.h"
 #include "logistics/logbri.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
 #include "logistics/mrblock.h"
+#include "logistics/ticker.h"
+#include "mission/mission.h"
+#include "Sound/soundsys.h"
+#include <string>
 #include "mission/scenario.h"
 
 #define PROBE extern "C" __attribute__((visibility("default")))
@@ -73,9 +78,6 @@ PROBE void probe_bs_setup(const int32_t* rects, int32_t slotColor) {
   bsScreen->addChild(bsPane);
   bsScreen->mechPane = bsPane;
   logFields.briefingScreen = bsScreen;
-  briefingHooks.setUpDeploy = []() { bsLog.insert(bsLog.end(), {50}); };
-  briefingHooks.drawTonnageBar = []() { bsLog.insert(bsLog.end(), {51}); };
-  briefingHooks.calcTonnages = []() { bsLog.insert(bsLog.end(), {52}); };
   briefingHooks.sendAddMech = [](LogMech* m, int32_t r, int32_t c) { bsLog.insert(bsLog.end(), {53, mechNo(m), r, c}); };
   briefingHooks.sendAddVehicle = [](LogVehicle* v, int32_t r, int32_t c) {
     bsLog.insert(bsLog.end(), {54, vehicleNo(v), r, c});
@@ -256,6 +258,12 @@ PROBE void probe_bs_warrior(int32_t what, int32_t i, int32_t value) {
   if (what == 4) vehicleAt(i)->name = const_cast<char*>(texts[value % 6]);
 }
 
+PROBE void probe_bs_call(int32_t which) {
+  if (which == 0) bsScreen->setUpDeploy();
+  if (which == 1) bsScreen->calcTonnages();
+  if (which == 2) bsScreen->drawTonnageBar();
+}
+
 PROBE void probe_bs_free() {
   auto drop = [](aObject* o) {
     if (o == nullptr) return;
@@ -302,4 +310,171 @@ PROBE void probe_bs_paneinfo(int32_t* out) {
   out[1] = full != nullptr ? full->height() : -1;
   out[2] = bsPane->numberOfChildren();
   out[3] = int32_t(bsPane->scrollPos * 1000);
+}
+
+// ---- MC1-239: the whole briefing screen (test_logistics_briefscreen.py) ----
+
+namespace {
+BriefingScreen* fsScreen = nullptr;
+lObject* fsWindow = nullptr;
+std::vector<int32_t> fsLog;
+char fsMp[0x400];
+aObject* fsSaved = nullptr;
+int32_t fsChannel = 0, fsTeam = 0, fsHome = 0, fsSlot = 0;
+std::string fsMission, fsName;
+
+void fsPush(std::initializer_list<int32_t> v) { fsLog.insert(fsLog.end(), v); }
+}  // namespace
+
+PROBE void probe_s12_world(const char* terrain, const char* mission, int32_t skip) {
+  if (application == nullptr && (skip & 8) == 0) application = new aSystem;
+  std::strncpy(terrainPath, terrain, sizeof terrainPath - 1);
+  fsMission = mission;
+  logFields.missionName = fsMission.c_str();
+  logFields.movieName = nullptr;
+  if (fsWindow == nullptr && (skip & 1) == 0) {
+    fsWindow = new lObject;
+  }
+  events.screenWindow = fsWindow;
+  if (logFields.ticker == nullptr && (skip & 2) == 0) {
+    logFields.ticker = new Ticker;
+    logFields.ticker->setFont(guiFonts.redFont);
+  }
+  static char* scenarioList[1] = {const_cast<char*>("scenario")};
+  static Mission fsMissionObject;
+  if (events.mission == nullptr) events.mission = &fsMissionObject;
+  events.mission->scenarios = scenarioList;
+  events.mission->scenarioId = 0;
+  auto& h = briefingScreenHooks;
+  h.drawScreenButtons = []() { fsPush({60}); };
+  h.setUpPurchaseScreen = [](int32_t a) { fsPush({61, a}); };
+  h.setUpRepairScreen = [](int32_t a) { fsPush({62, a}); };
+  h.setUpMainScreen = [](int32_t a) { fsPush({63, a}); };
+  h.processCheatCode = [](int16_t a) { fsPush({64, a}); };
+  h.checkExit = []() { fsPush({65}); };
+  h.startScenario = [](char*) { fsPush({66}); };
+  h.isChannelPlaying = [](int32_t c) {
+    fsPush({67, c});
+    return fsChannel;
+  };
+  h.showSessionScreen = [](int32_t s) { fsPush({75, s}); };
+  h.removeLobbyTimers = []() { fsPush({76, 7, 76, 8}); };
+  h.homeTeamCount = []() {
+    fsPush({71});
+    return fsHome;
+  };
+  h.team = []() { return fsTeam; };
+  h.sendReadyForBattle = []() { fsPush({69}); };
+  h.sendChat = [](uint32_t to, const char* text) {
+    fsPush({70, int32_t(to), int32_t(std::strlen(text))});
+    for (const char* c = text; *c != 0; ++c) fsPush({uint8_t(*c)});
+  };
+  h.localPlayerName = []() { return fsName.c_str(); };
+  logGenHooks.updateDisplay = []() {
+    fsPush({68});
+    return int32_t(0);
+  };
+}
+PROBE void probe_s12_hover(int32_t k, const char* pixels) {
+  auto* port = new lPort;
+  port->init(40, 12, -1);
+  std::memcpy(port->bitmap()->buffer, pixels, 40 * 12);
+  lPort** slot[4] = {&logFields.mainHover, &logFields.mainHoverMP, &logFields.purchaseHover, &logFields.repairHover};
+  *slot[k] = port;
+}
+PROBE void probe_s12_mp(int32_t on, int32_t team, int32_t home, const char* name, int32_t channel) {
+  events.MPlayer = on != 0 ? static_cast<void*>(fsMp) : nullptr;
+  fsTeam = team, fsHome = home, fsName = name, fsChannel = channel;
+}
+PROBE void probe_s12_pos(int32_t i, uint32_t bits) {
+  float f;
+  std::memcpy(&f, &bits, sizeof f);
+  if (i < 4)
+    std::memcpy(&logFields.deploySlot[12 + i], &f, sizeof f);
+  else
+    logFields.mpPositionTail[i - 4] = f;
+}
+PROBE void probe_s12_make() {
+  fsScreen = new BriefingScreen;
+  fsScreen->init();
+  fsSaved = logFields.currentScreen;
+  logFields.currentScreen = fsScreen;
+  fsLog.clear();
+}
+PROBE void probe_s12_call(int32_t which, int32_t arg) {
+  switch (which) {
+    case 0: fsScreen->drawBackground(); break;
+    case 1: fsScreen->display(); break;
+    case 2: fsScreen->destroy(); break;
+    case 3: fsScreen->mpCalcTonnages(); break;
+    case 4: fsScreen->setUpMission(); break;
+    case 5: fsScreen->setUpOperation(); break;
+    case 6: fsScreen->StopSmackerMovies(); break;
+    case 7: fsScreen->ShowGUIWindow(arg); break;
+    case 8: fsScreen->calcTonnages(); break;
+    case 9: fsScreen->drawTonnageBar(); break;
+    default: break;
+  }
+}
+PROBE void probe_s12_event(int32_t type, int32_t x, int32_t y, int32_t key, int32_t wParam, int32_t scan) {
+  aEvent e;
+  e.type = type, e.x = x, e.y = y, e.key = uint8_t(key), e.wParam = uint32_t(wParam), e.scanCode = int16_t(scan);
+  fsScreen->handleEvent(&e);
+}
+PROBE void probe_s12_misc(int32_t what, int32_t value) {
+  switch (what) {
+    case 0: events.cheatsOn = value; break;
+    case 1: shell.movieOver = value; break;
+    case 2: InDemo = value; break;
+    case 3: fsScreen->field4c8 = value; break;
+    case 4: ResourcePoints = value; break;
+    case 5: logFields.movieRequested = value; break;
+    case 6: fsScreen->field5c8 = value; break;
+    case 7: fsScreen->movieSeen = value; break;
+    case 8: fsScreen->chatTimer = value; break;
+    case 9: (void)winput::asyncKeyState(value); break;
+    default: break;
+  }
+}
+PROBE int32_t probe_s12_dump(int32_t* out) {
+  const BriefingScreen* s = fsScreen;
+  int32_t n = 0;
+  for (int32_t v : {s->state, s->mechCount, s->movieSeen, s->field4c8, s->chatTimer, s->chatBlinking, s->field4d4, s->field5c8,
+                    s->showing, curDeployTonnage, ResourcePoints, shell.movieOver, logFields.movieRequested,
+                    int32_t(s->missionPort != nullptr), int32_t(s->movieEndPort != nullptr), int32_t(s->slotPort != nullptr),
+                    int32_t(s->chatBlinkPort != nullptr), int32_t(s->chatRegularPort != nullptr), int32_t(s->mechIndex != nullptr),
+                    int32_t(s->smack != nullptr), int32_t(s->movieWindow != nullptr), int32_t(s->shownBox != nullptr)})
+    out[n++] = v;
+  return n;
+}
+PROBE int32_t probe_s12_pixels(uint8_t* out) {
+  aPort* port = fsScreen->lport();
+  if (port == nullptr || port->bitmap() == nullptr || port->bitmap()->buffer == nullptr) return -1;
+  const int32_t n = port->width() * port->height();
+  std::memcpy(out, port->bitmap()->buffer, size_t(n));
+  return n;
+}
+PROBE int32_t probe_s12_timers(int32_t* out) {
+  int32_t n = 0;
+  aTimerManager* m = application->timerManager;
+  for (int32_t i = 0; i < m->count; ++i)
+    if (m->timers[i] != nullptr && m->timers[i]->object == fsScreen) out[n++] = m->timers[i]->id;
+  return n;
+}
+PROBE int32_t probe_s12_ticker(char* out) {
+  std::strcpy(out, logFields.ticker->text);
+  return int32_t(std::strlen(out));
+}
+PROBE int32_t probe_s12_log(int32_t* out, int32_t cap) {
+  int32_t n = int32_t(std::min<size_t>(fsLog.size(), size_t(cap)));
+  for (int32_t i = 0; i < n; ++i) out[i] = fsLog[size_t(i)];
+  fsLog.clear();
+  return n;
+}
+PROBE void probe_s12_free() {
+  logFields.currentScreen = fsSaved;
+  if (fsScreen != nullptr) {
+    delete fsScreen;
+    fsScreen = nullptr;
+  }
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include <cstring>
 #include <cstddef>
 #include <cstdint>
 
@@ -29,6 +30,14 @@ struct LogisticsFields {
   Ticker* ticker = nullptr;          // +0x00
   int32_t missionNumber = -1;        // +0x0c
   int32_t deploySlot[16] = {};       // +0x240 (the briefing's 3 rows of 4 slots; nonzero: the slot is there. The last 4: MechBriefBlock::handleEvent's scan of row 3)
+  float mpPositionTail[8] = {};      // +0x280 (the multiplayer drop positions run from +0x270: the first four are deploySlot[12..15]'s bytes)
+  float mpPosition(int32_t i) const {  // +0x270 + 4 * i
+    if (i >= 4) return mpPositionTail[i - 4];
+    float f;
+    std::memcpy(&f, &deploySlot[12 + i], sizeof f);
+    return f;
+  }
+  int32_t deployFlag(int32_t i) const { return deploySlot[i]; }  // 0x240 + 4 * i, read for i up to 15
   int32_t deployedMech[12][2] = {};  // +0x2a0, +0x2a4: a slot's mech index and vehicle index (-1: none)
   aObject* currentScreen = nullptr;  // +0x4b4
   aObject* mainScreen = nullptr;     // +0x4cc
@@ -60,6 +69,13 @@ struct LogisticsFields {
   ReusableDialog* reusableDialog = nullptr;  // +0x18a8
   int32_t noTonnageLimit = 0;            // +0x18bc
   int32_t requiredAssigned = 0;          // +0x18f4
+  const char* missionName = nullptr;     // +0x480 (the terrain's name: briefing map, <name>.log.tga and <name>.fit)
+  const char* movieName = nullptr;       // +0x18b8 (the briefing movie, <moviePath><name>.smk)
+  int32_t movieRequested = 0;            // +0x18c0
+  lPort* mainHover = nullptr;            // +0x113c (the buttons' lit pictures: drawScreenButtons)
+  lPort* mainHoverMP = nullptr;          // +0x1148
+  lPort* purchaseHover = nullptr;        // +0x1160
+  lPort* repairHover = nullptr;          // +0x116c
 };
 extern LogisticsFields logFields;
 

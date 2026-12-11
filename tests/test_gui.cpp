@@ -2471,7 +2471,7 @@ TEST(gui_logistics_l11_guards) {
   setWriteFolder(dir);
   for (const char* name : {"lspcb00", "lspcb01", "lspcb02", "lspcb03", "lspcb04", "lspcb05", "lspcb06", "lspcb07",
                            "lspcb09", "lspcbm00", "lspcbm01", "lspcbp00", "lspcbp01", "lspcbc00", "lspcbc01",
-                           "lspcbv00", "lspcbv01"})
+                           "lspcbv00", "lspcbv01", "lsbdf00", "lsbdf00a", "lsbdf02", "lsbdf03", "lsbdf04", "lsbdf05", "lsbdf07"})
     writePicture(dir + "logart/" + name + ".tga", 40, 30, 9);
   writePicture(dir + "dbox_top.tga", 30, 8, 5);
   writePicture(dir + "dbox_middle.tga", 30, 4, 6);
@@ -2496,6 +2496,7 @@ TEST(gui_logistics_l11_guards) {
     for (auto& f : row) f = &dots;
   guiFonts.lgBlackFont = guiFonts.lgGreyFont = guiFonts.lgWhiteFont = guiFonts.blackFont = guiFonts.greenFont = &dots;
   guiFonts.medBlackFont = guiFonts.medWhiteFont = guiFonts.medRedFont = guiFonts.medBlueFont = &dots;
+  guiFonts.redFont = guiFonts.blueFont = guiFonts.yellowDropFont = &dots;
   static int asserts = 0;
   asserts = 0;
   const AssertHooks savedHooks = assertHooks;
@@ -2572,13 +2573,15 @@ TEST(gui_logistics_l11_guards) {
     return copy;
   };
   logFields.warriorsB = new LogWarriorList;
+  logFields.mechsA = new LogMechList;
+  logFields.vehiclesA = new LogVehicleList;
   logFields.mechsB = new LogMechList;
   logFields.vehiclesB = new LogVehicleList;
-  auto makeMech = [&](float tons, bool zeroPart) {
+  auto makeMech = [&](float tons, bool zeroPart, int32_t pilot = 0, lObject* owner = nullptr) {
     auto* mech = static_cast<LogMech*>(heapObjectNew(logisticsHeap, sizeof(LogMech), 600));
     std::memset(static_cast<void*>(mech), 0, sizeof(LogMech));
     mech->one = 1;
-    mech->pilot = -1;
+    mech->pilot = pilot;
     mech->name = text("Atlas");
     mech->icon = text("face.tga");
     mech->size = int32_t(std::strlen(mech->icon)) + 1 + int32_t(std::strlen(mech->name)) + 1 + 600;
@@ -2598,36 +2601,37 @@ TEST(gui_logistics_l11_guards) {
     port->init(0x55, 0x40, -1);
     box->pane->setDisplayPort(port, 1, 0);
     auto* block = new MechBriefBlock;
-    block->init(mech, screen->mechPane, 4, 4);
+    block->init(mech, owner != nullptr ? owner : screen->mechPane, 4, 4);
     return mech;
   };
   LogMech* plain = makeMech(20.0f, false);
   LogMech* refused = makeMech(30.0f, true);
   LogMech* heavy = makeMech(500.0f, false);
+  LogMech* pilotless = makeMech(40.0f, false, -1, lab);
   (void)plain;
 
   // Presses and drags out of the pane: the plain mech (no item of form 4) is let through, the one with a zero part byte
   // gets the refusal dialog, a drop of the heavy one on a free slot gets the too-heavy dialog.
   for (LogMech* mech : {plain, refused, heavy}) {
-    auto* block = static_cast<MechBriefBlock*>(mech->field24c);
-    aEvent press = at(1, block->globalX() + 3, block->globalY() + 3);
-    block->handleEvent(&press);
-    aEvent move = at(7, 20, 220);
-    block->handleEvent(&move);
-    aEvent drop = at(4, 20, 220);
-    block->handleEvent(&drop);
-    aEvent right = at(3, block->globalX() + 3, block->globalY() + 3);
-    block->handleEvent(&right);
-    aEvent rightUp = at(6, 5, 5);
-    block->handleEvent(&rightUp);
-    aEvent hover = at(7, block->globalX() + 3, block->globalY() + 3);
-    block->handleEvent(&hover);
+    // setUpDeploy rebuilds the pane's blocks after a placement: each event goes to the block the mech has now.
+    for (int32_t step = 0; step < 6; ++step) {
+      auto* block = static_cast<MechBriefBlock*>(mech->field24c);
+      if (block == nullptr) break;
+      const int32_t bx = block->globalX() + 3, by = block->globalY() + 3;
+      aEvent e = step == 0   ? at(1, bx, by)
+                 : step == 1 ? at(7, 20, 220)
+                 : step == 2 ? at(4, 20, 220)
+                 : step == 3 ? at(3, bx, by)
+                 : step == 4 ? at(6, 5, 5)
+                             : at(7, bx, by);
+      block->handleEvent(&e);
+    }
     mechBriefDrag = MechBriefDrag();
     application->release();
   }
   EXPECT(logFields.reusableDialog != nullptr);
 
-  for (LogMech* mech : {plain, refused, heavy}) {
+  for (LogMech* mech : {plain, refused, heavy, pilotless}) {
     if (mech->field24c != nullptr) delete static_cast<MechBriefBlock*>(mech->field24c);
     mech->field24c = nullptr;
     delete static_cast<BriefingBox*>(mech->briefingBox);
@@ -2636,12 +2640,23 @@ TEST(gui_logistics_l11_guards) {
   delete logFields.reusableDialog;
   logFields.mechsB->destroy();
   delete logFields.mechsB;
+  delete logFields.mechsA;
+  delete logFields.vehiclesA;
   delete logFields.warriorsB;
   delete logFields.vehiclesB;
   if (logFields.dragIcon != nullptr) delete logFields.dragIcon;
   delete logFields.ticker;
   delete lab;
+  auto* missionPane = new ScrollPane;
+  missionPane->init(0xb9, 0xdb, 7, 0x6b, static_cast<const char*>(nullptr));
+  screen->addChild(missionPane);
+  screen->missionPane = missionPane;
+  auto* window = new lObject;
+  aObject* savedWindow = events.screenWindow;
+  events.screenWindow = window;
   delete screen;
+  events.screenWindow = savedWindow;
+  delete window;
   logisticsHeap->walkHeap();
   EXPECT(logisticsHeap->heapState == 0);
   logisticsHeap->destroy();
@@ -2655,5 +2670,226 @@ TEST(gui_logistics_l11_guards) {
   assertHooks = savedHooks;
   guiFonts = savedFonts;
   std::memcpy(artPath, savedArt, sizeof artPath);
+  std::filesystem::current_path(savedDir);
+}
+
+// MC1-239: the briefing screen with wild input (ASan): a deployed mech and vehicle with no block in setUpDeploy (FIX (A)), the
+// drop zones' markers at positions far off the map (multiplayer), a force over the limit (the dialog), the movie of a
+// mission whose file is missing (FIX (A)), and everything deleted.
+TEST(gui_logistics_l12_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l12_guards/";
+  std::filesystem::create_directories(dir + "logart");
+  setWriteFolder(dir);
+  for (const char* name : {"lsbbk00", "lsbbk01", "lsbdw00", "lsbdw01", "lsbdw02", "lsbdw03", "lsbdw08", "lsbdf06", "lsb_op0",
+                           "lsb_op6", "lsbdf00", "lsbdf00a", "lsbdf01", "lsbdf02", "lsbdf03", "lsbdf04", "lsbdf05", "lsbdf07"})
+    writePicture(dir + "logart/" + name + ".tga", name == std::string("lsbbk00") ? 640 : 0x40, name == std::string("lsbbk00") ? 480 : 0x20, 9);
+  writePicture(dir + "bh_okay.tga", 20, 10, 5);
+  writePicture(dir + "bg_okay.tga", 20, 10, 6);
+  writePicture(dir + "dbox_top.tga", 30, 8, 5);
+  writePicture(dir + "dbox_middle.tga", 30, 4, 6);
+  writePicture(dir + "dbox_bottom.tga", 30, 8, 7);
+  writePicture(dir + "gmission.log.tga", 64, 64, 4);
+  {
+    std::ofstream fit(dir + "gmission.fit", std::ios::binary);
+    fit << "FITini\r\n[TerrainData]\r\nl VerticesBlockSide = 20\r\nl BlocksMapSide = 8\r\nf MetersPerVertex = 5.5\r\nFITend\r\n";
+  }
+  char savedArt[sizeof artPath], savedTerrain[sizeof terrainPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  std::memcpy(savedTerrain, terrainPath, sizeof terrainPath);
+  artPath[0] = 0;
+  terrainPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  std::vector<uint8_t> fontData = dotFont();
+  aFont dots;
+  dots.data = fontData.data();
+  for (int i = 0; i < 256; ++i) dots.colors[i] = uint8_t(i);
+  const GuiFonts savedFonts = guiFonts;
+  for (auto& row : guiFonts.fonts)
+    for (auto& f : row) f = &dots;
+  guiFonts.lgBlackFont = guiFonts.lgGreyFont = guiFonts.lgWhiteFont = guiFonts.blackFont = guiFonts.greenFont = &dots;
+  guiFonts.medBlackFont = guiFonts.medWhiteFont = guiFonts.medRedFont = guiFonts.medBlueFont = &dots;
+  guiFonts.redFont = guiFonts.blueFont = guiFonts.yellowDropFont = &dots;
+  static int asserts = 0;
+  asserts = 0;
+  const AssertHooks savedHooks = assertHooks;
+  assertHooks.showDialog = [](const char*, uint32_t) {
+    ++asserts;
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+  };
+  const LogGenHooks savedLog = logGenHooks;
+  logGenHooks.playSample = [](uint32_t) { return int32_t(0); };
+  logGenHooks.updateDisplay = [] { return 0; };
+  const BriefingHooks savedBriefing = briefingHooks;
+  briefingHooks = BriefingHooks();
+  const BriefingScreenHooks savedScreenHooks = briefingScreenHooks;
+  briefingScreenHooks = BriefingScreenHooks();
+  static int hooked = 0;
+  hooked = 0;
+  briefingScreenHooks.team = [] { return 1; };
+  briefingScreenHooks.homeTeamCount = [] { return 2; };
+  briefingScreenHooks.localPlayerName = [] { return "Pilot"; };
+  briefingScreenHooks.sendReadyForBattle = [] { ++hooked; };
+  briefingScreenHooks.sendChat = [](uint32_t, const char*) { ++hooked; };
+  briefingScreenHooks.startScenario = [](char*) { ++hooked; };
+  static char* scenarioList[1] = {const_cast<char*>("scenario")};
+  static Mission guardMission;
+  guardMission.scenarios = scenarioList;
+  Mission* savedMission = events.mission;
+  events.mission = &guardMission;
+  const BriefingBoxHooks savedBox = briefingBoxHooks;
+  briefingBoxHooks = BriefingBoxHooks();
+  const LogisticsFields savedFields = logFields;
+  const MechBriefDrag savedDrag = mechBriefDrag;
+  mechBriefDrag = MechBriefDrag();
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x400000, "LogisticsHeap") == 0);
+  logMechHooks = LogMechHooks();
+  logWarriorHooks = LogWarriorHooks();
+  logVehicleHooks = LogVehicleHooks();
+  const bool hadApplication = application != nullptr;
+  if (!hadApplication) application = new aSystem;
+  auto* window = new lObject;
+  lObject* savedWindow = static_cast<lObject*>(events.screenWindow);
+  events.screenWindow = window;
+  logFields.ticker = new Ticker;
+  logFields.ticker->setFont(&dots);
+  logFields.reusableDialog = new ReusableDialog;
+  EXPECT(logFields.reusableDialog->init(0, 0, 0, 0, nullptr) == 0);
+  auto* lab = new lObject;
+  lab->init(0, 0, 0x380, 0x1e0, nullptr, nullptr);
+  logFields.labScreen = lab;
+  static const char missionName[] = "gmission";
+  logFields.missionName = missionName;
+  logFields.movieName = nullptr;
+  for (lPort** hover : {&logFields.mainHover, &logFields.mainHoverMP, &logFields.purchaseHover, &logFields.repairHover}) {
+    *hover = new lPort;
+    (*hover)->init(40, 12, -1);
+  }
+  for (int32_t i = 0; i < 12; ++i) logFields.deploySlot[i] = 1, logFields.deployedMech[i][0] = logFields.deployedMech[i][1] = -1;
+  logFields.warriorsA = new LogWarriorList;
+  logFields.warriorsB = new LogWarriorList;
+  logFields.mechsA = new LogMechList;
+  logFields.mechsB = new LogMechList;
+  logFields.vehiclesA = new LogVehicleList;
+  logFields.vehiclesB = new LogVehicleList;
+  maxDeployTonnage = 100;
+  curDeployTonnage = 0;
+
+  auto* screen = new BriefingScreen;
+  screen->init();
+  logFields.briefingScreen = screen;
+  logFields.currentScreen = screen;
+
+  // A mech and a vehicle in the pane's lists with no block: deployed ones, which the original draws without looking.
+  auto* mech = static_cast<LogMech*>(heapObjectNew(logisticsHeap, sizeof(LogMech), 600));
+  std::memset(static_cast<void*>(mech), 0, sizeof(LogMech));
+  mech->one = 1;
+  mech->pilot = 0;
+  mech->deployed = 1;
+  mech->inventory = new InventoryList;
+  mech->name = static_cast<char*>(logisticsHeap->malloc(8));
+  std::strcpy(mech->name, "Atlas");
+  mech->icon = static_cast<char*>(logisticsHeap->malloc(8));
+  std::strcpy(mech->icon, "face");
+  mech->size = 600 + 16;
+  EXPECT(logFields.mechsB->addMech(mech, 1) == 0);
+  mech->deployed = 1;
+  mech->field24c = nullptr;
+  auto* vehicle = static_cast<LogVehicle*>(heapObjectNew(logisticsHeap, sizeof(LogVehicle), 0x130));
+  std::memset(static_cast<void*>(vehicle), 0, sizeof(LogVehicle));
+  vehicle->deployed = 1;
+  vehicle->field0c8 = nullptr;
+  logFields.vehiclesB->head = vehicle;
+  logFields.vehiclesB->count = 1;
+  screen->setUpDeploy();
+  logFields.vehiclesB->head = nullptr;
+  logFields.vehiclesB->count = 0;
+  heapObjectDelete(logisticsHeap, vehicle);
+  screen->setUpDeploy();
+  screen->calcTonnages();
+  screen->drawTonnageBar();
+
+  // Positions far off the map: the markers are clipped, the lines too.
+  events.MPlayer = &g;
+  logFields.deploySlot[12] = logFields.deploySlot[13] = logFields.deploySlot[14] = logFields.deploySlot[15] = 0;
+  const float far[] = {1e9f, -1e9f, 3e38f, -3e38f, 0.0f, 1e-30f, 700.0f, -700.0f, 1e20f, 50.0f, -1e12f, 2.5f};
+  for (int32_t i = 0; i < 4; ++i) {
+    const float f = far[i];
+    std::memcpy(&logFields.deploySlot[12 + i], &f, sizeof f);
+  }
+  for (int32_t i = 0; i < 8; ++i) logFields.mpPositionTail[i] = far[4 + i];
+  screen->drawBackground();
+  screen->mpCalcTonnages();
+  screen->setUpOperation();
+  screen->setUpMission();
+  aEvent launch = at(1, 0x210, 0x150);
+  screen->field4c8 = 0;
+  curDeployTonnage = 50;
+  logFields.noTonnageLimit = 1;
+  screen->handleEvent(&launch);
+  events.MPlayer = nullptr;
+  logFields.noTonnageLimit = 1;
+  mech->deployed = 0;
+  aEvent launchOffline = at(1, 0x210, 0x150);
+  screen->field4c8 = 0;
+  screen->handleEvent(&launchOffline);
+  // A force over the limit: the dialog.
+  logFields.mechsA->count = 0x40;
+  screen->field4c8 = 0;
+  screen->handleEvent(&launchOffline);
+  logFields.mechsA->count = 0;
+  EXPECT(hooked >= 2);
+  // The movie of a mission whose file is missing.
+  static const char movieName[] = "nomovie";
+  logFields.movieName = movieName;
+  screen->movieSeen = -1;
+  screen->setUpOperation();
+  screen->StopSmackerMovies();
+  for (int32_t id : {5, 6}) {
+    aEvent timer = at(0x13, 5, 5);
+    timer.wParam = uint32_t(id);
+    screen->handleEvent(&timer);
+  }
+  for (int32_t i = 0; i < 12; ++i) {
+    aEvent hover = at(7, 0xe0 + 40 * (i % 2), 0x30 + 40 * (i / 2));
+    screen->handleEvent(&hover);
+  }
+  screen->display();
+  screen->ShowGUIWindow(-1);
+  screen->ShowGUIWindow(0);
+
+  mech->deployed = 0;
+  delete screen;
+  logFields.mechsB->destroy();
+  delete logFields.mechsB;
+  delete logFields.mechsA;
+  delete logFields.warriorsA;
+  delete logFields.warriorsB;
+  delete logFields.vehiclesA;
+  delete logFields.vehiclesB;
+  for (lPort* hover : {logFields.mainHover, logFields.mainHoverMP, logFields.purchaseHover, logFields.repairHover}) delete hover;
+  delete logFields.reusableDialog;
+  delete logFields.ticker;
+  delete lab;
+  delete window;
+  events.screenWindow = savedWindow;
+  logisticsHeap->walkHeap();
+  EXPECT(logisticsHeap->heapState == 0);
+  logisticsHeap->destroy();
+  delete logisticsHeap;
+  logisticsHeap = nullptr;
+  logFields = savedFields;
+  mechBriefDrag = savedDrag;
+  briefingHooks = savedBriefing;
+  briefingScreenHooks = savedScreenHooks;
+  events.mission = savedMission;
+  briefingBoxHooks = savedBox;
+  logGenHooks = savedLog;
+  assertHooks = savedHooks;
+  guiFonts = savedFonts;
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::memcpy(terrainPath, savedTerrain, sizeof terrainPath);
   std::filesystem::current_path(savedDir);
 }

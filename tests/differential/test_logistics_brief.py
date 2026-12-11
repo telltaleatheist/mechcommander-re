@@ -57,7 +57,7 @@ SIGNATURES = {
     'probe_bs_box': ([I32] * 2, None), 'probe_bs_block': ([I32] * 5, None), 'probe_bs_event': ([I32] * 6, None),
     'probe_bs_boxcall': ([I32] * 6, None), 'probe_bs_log': ([PI32, I32, I32], I32),
     'probe_bs_dump': ([PI32, I32], I32), 'probe_bs_pixels': ([I32, P], I32), 'probe_bs_refusal': ([I32], I32),
-    'probe_lab_shapes': ([I32, I32, P, I32], None), 'probe_bs_warrior': ([I32] * 3, None), 'probe_bs_fade': ([S], None), 'probe_bs_content': ([I32, I32, I32, S], None), 'probe_bs_free': ([], None), 'probe_br_font': ([], None),
+    'probe_lab_shapes': ([I32, I32, P, I32], None), 'probe_bs_warrior': ([I32] * 3, None), 'probe_bs_fade': ([S], None), 'probe_bs_content': ([I32, I32, I32, S], None), 'probe_bs_free': ([], None), 'probe_br_font': ([], None), 'probe_bs_call': ([I32], None),
 }
 SLOT_RECTS = [(0x100 + 0x3c * c, 0x20 + 0x34 * r, 0x100 + 0x3c * c + 0x34, 0x20 + 0x34 * r + 0x2e)
               for r in range(3) for c in range(4)]
@@ -133,6 +133,11 @@ class Brief(tb.Bridge):
                 o.write(a, data)
                 o.u32(self.logistics + (0x5fc if kind == 0 else 0x65c) + 4 * t, a)
                 p.probe_lab_shapes(kind, t, data, len(data))
+        for name, (aw, ah) in (('lsbdf00', (60, 20)), ('lsbdf00a', (60, 20)), ('lsbdf01', (60, 20)), ('lsbdf02', (100, 28)),
+                               ('lsbdf03', (100, 28)), ('lsbdf04', (100, 28)), ('lsbdf05', (149, 14)), ('lsbdf07', (130, 30))):
+            tga(art / 'logart' / f'{name}.tga', aw, ah)
+        for addr, k in ((0x7ab170, 0), (0x7ab17c, 1), (0x7ab188, 1), (0x7ab190, 0)):
+            o.u32(addr, self.fonts_at[k])
         fade = list(range(256))
         made.shuffle(fade)
         table = o.alloc(256)
@@ -150,8 +155,6 @@ class Brief(tb.Bridge):
                 self.blog += [code] + args(o_, n)
                 return 0
             o.stub_function(at, fn, pops)
-        for at, code, n, pops in ((SET_UP_DEPLOY, 50, 0, 0), (DRAW_BAR, 51, 0, 0), (CALC_TON, 52, 0, 0)):
-            hook(code, n, pops, at=at)
         hook(53, 3, 12, lambda o_, k: [self.mech_no(o_.arg(0)), s32(o_.arg(1)), s32(o_.arg(2))], at=SEND_MECH)
         hook(54, 3, 12, lambda o_, k: [self.vehicle_no(o_.arg(0)), s32(o_.arg(1)), s32(o_.arg(2))], at=SEND_VEHICLE)
         hook(55, 2, 8, lambda o_, k: [s32(o_.arg(0)), s32(o_.arg(1))], at=SEND_REMOVE)
@@ -271,7 +274,7 @@ class Brief(tb.Bridge):
         if got != want:
             k = next((j for j in range(min(len(got), len(want))) if got[j] != want[j]), min(len(got), len(want)))
             self.fail(f'{what}: the log differs at {k}: port {got[max(0, k - 6):k + 6]}, original {want[max(0, k - 6):k + 6]}')
-        for code, name in ((53, 'mechs'), (54, 'vehicles'), (55, 'removed'), (7, 'sounds'), (52, 'tonnages'), (50, 'deploys')):
+        for code, name in ((53, 'mechs'), (54, 'vehicles'), (55, 'removed'), (7, 'sounds')):
             self.seen[name] += sum(1 for j in range(0, len(want)) if want[j] == code and (j == 0 or want[j - 1] not in (53, 54, 55, 7)))
         n = p.probe_bs_dump(out, 8192)
         got, want = list(out[:n]), self.orig_dump()
@@ -470,6 +473,18 @@ class Brief(tb.Bridge):
                 p.probe_bs_boxcall(i if kind == 0 else -1, i if kind == 1 else -1, call, typ, x, y)
                 self.seen['boxes'] += 1
                 what += f': box call {call}'
+        elif roll < 0.34:
+            which = r.choice((0, 1, 1, 2))
+            if which == 0 and not self.deployable():
+                return
+            if which == 0 and any(o.r32(self.mech(i) + 0x24c) == 0 for i in range(self.nm) if s32(o.r32(self.mech(i) + 0x78)) != 0):
+                return  # a deployed mech with no block: the original draws a null block (FIX (A))
+            if which == 0 and any(o.r32(self.vehicle(i) + 0xc8) == 0 for i in range(self.nv) if s32(o.r32(self.vehicle(i) + 0x78)) != 0):
+                return
+            o.call((SET_UP_DEPLOY, CALC_TON, DRAW_BAR)[which], ecx=self.scr)
+            p.probe_bs_call(which)
+            self.seen['tonnages' if which else 'deploys'] += 1
+            what += f': screen call {which}'
         else:
             target = self.last if self.last and self.drag_on() and r.random() < 0.9 else None
             if target is None:
@@ -516,6 +531,9 @@ class Brief(tb.Bridge):
         o.u32(ev + 0x14, u(x))
         o.u32(ev + 0x18, u(y))
         return ev
+
+    def deployable(self):
+        return True
 
     def drag_on(self):
         return self.o.r32(self.logistics + 0x189c) != 0

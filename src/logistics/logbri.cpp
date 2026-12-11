@@ -9,17 +9,29 @@
 #include "gui/afont.h"
 #include "gui/aport.h"
 #include "gui/asystem.h"
+#include "Lib/Cident.h"
+#include "Lib/Inifile.h"
+#include "Smacker/smacker.h"
+#include "Sound/soundsys.h"
+#include "Vfx/sprites.h"
+#include "Vfx/vfx3d.h"
+#include "gui/awindow.h"
 #include "gui/events.h"
 #include "gui/winput.h"
 #include "logistics/logdlg.h"
 #include "logistics/loggen.h"
 #include "logistics/mrblock.h"
 #include "logistics/ticker.h"
+#include "HonorB.h"
 #include "main.h"
 #include "mission/mission.h"
 #include "mission/scenario.h"
 
 BriefingHooks briefingHooks;
+void briefStartScenario(char* name) { events.mission->StartScenario(name); }
+int32_t briefIsChannelPlaying(int32_t channel) { return soundSystem->isChannelPlaying(channel); }
+
+BriefingScreenHooks briefingScreenHooks;
 MechBriefDrag mechBriefDrag;
 
 namespace {
@@ -30,12 +42,8 @@ LogMechList* mechList() { return logFields.mechsB; }
 LogVehicleList* vehicleList() { return logFields.vehiclesB; }
 LogWarriorList* warriorList() { return logFields.warriorsB; }
 
-void setUpDeploy() {
-  if (briefingHooks.setUpDeploy != nullptr) briefingHooks.setUpDeploy();
-}
-void calcTonnages() {
-  if (briefingHooks.calcTonnages != nullptr) briefingHooks.calcTonnages();
-}
+void setUpDeploy() { logFields.briefingScreen->setUpDeploy(); }
+void calcTonnages() { logFields.briefingScreen->calcTonnages(); }
 
 // The dialog the refusals show (0x006de02f and 0x006de3eb on): its text, one button.
 void fillDialog(char* text) {
@@ -207,7 +215,7 @@ void MechBriefBlock::handleEvent(aEvent* event) {
       cLoadString(thisInstance, 0x4c, text, 0xfe);
       fillDialog(text);
       eventHooks.playBettySample(0);
-      if (briefingHooks.drawTonnageBar != nullptr) briefingHooks.drawTonnageBar();
+      screen()->drawTonnageBar();
     };
     const auto addMechTo = [&](int32_t r, int32_t c, bool setPilot) {
       if (briefingHooks.sendAddMech != nullptr) briefingHooks.sendAddMech(m, r, c);
@@ -273,7 +281,7 @@ void MechBriefBlock::handleEvent(aEvent* event) {
       }
       if (!taken) {
         for (column = 0; column < 4; ++column) {
-          if (logFields.deploySlot[row * 4 + column] == 0) break;
+          if (logFields.deployFlag(row * 4 + column) == 0) break;
           if (logFields.deployedMech[row * 4 + column][0] == -1 && logFields.deployedMech[row * 4 + column][1] == -1) {
             taken = true;
             break;
@@ -532,4 +540,746 @@ void MechBriefBlock::handleEvent(aEvent* event) {
   screen()->addChild(logFields.dragIcon);
   logFields.dragIcon->ShowGUIWindow(-1);
   logFields.dragIcon->setDepth(100);
+}
+
+namespace {
+void loadArt(lPort* port, const char* name) {
+  char path[0x100];
+  std::snprintf(path, sizeof path, "%slogart\\%s", artPath, name);
+  port->init(path);
+}
+
+bool multiplayer() { return events.MPlayer != nullptr; }
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006da4b0 ?init@BriefingScreen@@QAEXXZ
+void BriefingScreen::init() {
+  state = 1;
+  curDeployTonnage = 0;
+  shownBox = nullptr;
+  movieSeen = 0;
+  field4c8 = 0;
+  chatTimer = 0;
+  chatBlinking = 0;
+  field4d4 = 0;
+  uint32_t error = uint32_t(lObject::init(0, 0, 0x280, 0x1e0, nullptr, nullptr));
+  Assert(error == 0, error, "Unable to init briefing screen", nullptr);
+  char path[0x100];
+  std::snprintf(path, sizeof path, "%slogart\\lsbbk00.tga", artPath);
+  error = uint32_t(lport()->init(path));
+  Assert(error == 0, error, "Unable to init repair screen image", nullptr);
+  missionPane = new ScrollPane;
+  Assert(missionPane != nullptr, 0, " Not enough memory for missionScroll ", nullptr);
+  std::snprintf(path, sizeof path, "%slogart\\lsbbk01.tga", artPath);
+  missionPane->init(0xb9, 0xdb, 7, 0x6b, path);
+  missionPane->setDisplayPort(nullptr, -1, -1);
+  mechPane = new ScrollPane;
+  Assert(mechPane != nullptr, 0, " Not enough memory for deployScroll ", nullptr);
+  mechPane->init(0xc4, 0x7a, 7, 0x15e, static_cast<const char*>(nullptr));
+  missionPort = new lPort;
+  Assert(missionPort != nullptr, 0, " Not enough memory for missionPort ", nullptr);
+  missionPort->init(0xad, 0xdd, -1);
+  VFX_pane_wipe(missionPort->frame(), 0x10);
+  chatBlinkPort = new lPort;
+  Assert(chatBlinkPort != nullptr, 0, " Not enough memory for chatBlinker ", nullptr);
+  std::snprintf(path, sizeof path, "%slogart\\lsbdw08.tga", artPath);
+  chatBlinkPort->init(path);
+  chatRegularPort = new lPort;
+  Assert(chatRegularPort != nullptr, 0, " Not enough memory for chatRegular ", nullptr);
+  std::snprintf(path, sizeof path, "%slogart\\lsbdw03.tga", artPath);
+  chatRegularPort->init(path);
+  movieEndPort = nullptr;
+  mechIndex = nullptr;
+  addChild(missionPane);
+  addChild(mechPane);
+  ShowGUIWindow(0);
+  events.screenWindow->addChild(this);
+  static const int32_t rects[12][4] = {{0xdf, 0x28, 0x113, 0x56},  {0x115, 0x28, 0x149, 0x56}, {0xdf, 0x58, 0x113, 0x86},
+                                       {0x115, 0x58, 0x149, 0x86}, {0xdf, 0x98, 0x113, 0xc6}, {0x115, 0x98, 0x149, 0xc6},
+                                       {0xdf, 200, 0x113, 0xf6},   {0x115, 200, 0x149, 0xf6}, {0xdf, 0x108, 0x113, 0x136},
+                                       {0x115, 0x108, 0x149, 0x136}, {0xdf, 0x138, 0x113, 0x166}, {0x115, 0x138, 0x149, 0x166}};
+  for (int32_t i = 0; i < 12; ++i) slots[i] = GuiRect{rects[i][0], rects[i][1], rects[i][2], rects[i][3]};
+  smack = nullptr;
+  movieWindow = nullptr;
+  slotPort = nullptr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006da9c0 ?drawBackground@BriefingScreen@@QAEXXZ
+void BriefingScreen::drawBackground() {
+  auto* art = new lPort;
+  loadArt(art, "lsbbk00.tga");
+  VFX_pane_copy(art->frame(), 0, 0, lport()->frame(), 0, 0, -1);
+  if (slotPort == nullptr) {
+    slotPort = new lPort;
+    slotPort->init(0x34, 0x2e, -1);
+    VFX_pane_wipe(slotPort->frame(), 0xff);
+    VFX_pane_copy(art->frame(), slots[0].left, slots[0].top, slotPort->frame(), 0, 0, -1);
+  }
+  art->destroy();
+  loadArt(art, "lsbdf06.tga");
+  {
+    int32_t offset = 0x240;
+    for (int32_t row = 0; offset < 0x270; ++row, offset += 0x10) {
+      for (int32_t column = 0; column < 4; ++column) {
+        if (logFields.deployFlag((offset - 0x240) / 4 + column) == 0)
+          art->copyTo(lport()->frame(), slots[row * 4 + column].left + 1, slots[row * 4 + column].top + 1, -1);
+      }
+    }
+  }
+  art->destroy();
+  FullPathFileName terrainTga, terrainFit;
+  terrainTga.init(terrainPath, logFields.missionName, ".log.tga");
+  terrainFit.init(terrainPath, logFields.missionName, ".fit");
+  FitIniFile fit;
+  int32_t error = fit.open(terrainFit.fullName, READ, 0x32);
+  Assert(error == 0, uint32_t(error), "Could not find terrain file from .TGA ", nullptr);
+  error = fit.seekBlock("TerrainData");
+  Assert(error == 0, uint32_t(error), "Could not find TerrainData block in terrain .FIT file", nullptr);
+  int32_t verticesBlockSide = 0, blocksMapSide = 0;
+  float metersPerVertex = 0.0f;
+  error = fit.readIdLong("VerticesBlockSide", verticesBlockSide);
+  Assert(error == 0, uint32_t(error), "Could not find variable VerticesBlockSide in terrain .FIT file", nullptr);
+  error = fit.readIdLong("BlocksMapSide", blocksMapSide);
+  Assert(error == 0, uint32_t(error), "Could not find variable BlocksMapSide in terrain .FIT file", nullptr);
+  error = fit.readIdFloat("MetersPerVertex", metersPerVertex);
+  Assert(error == 0, uint32_t(error), "Could not find variable MetersPerVertex in terrain .FIT file", nullptr);
+  const int32_t vertices = blocksMapSide * verticesBlockSide;
+  fit.close();
+  const uint32_t mapError = uint32_t(art->init(terrainTga.fullName));
+  if (mapError != 0) Fatal(mapError, " Unable to create Port for TacMap ", nullptr);
+  const int32_t xMax = art->frame()->window->x_max;
+  const int32_t yMax = art->frame()->window->y_max;
+  SCRNVERTEX quad[4] = {};
+  quad[0].vx = 0x159, quad[0].vy = 0x1a;
+  quad[1].vx = 0x273, quad[1].vy = 0x1a, quad[1].u = uint32_t(xMax) << 16;
+  quad[2].vx = 0x273, quad[2].vy = 0x134, quad[2].u = uint32_t(xMax) << 16, quad[2].v = uint32_t(yMax) << 16;
+  quad[3].vx = 0x159, quad[3].vy = 0x134, quad[3].v = uint32_t(yMax) << 16;
+  VFX_map_polygon(lport()->frame(), 4, quad, art->frame()->window, 2);
+  loadArt(art, "lsbdf02.tga");
+  art->copyTo(lport()->frame(), 0xd6, 0x18, -1);
+  art->destroy();
+  if (multiplayer()) {
+    const double n = double(vertices);
+    const float scale = float(std::sqrt(n * n + n * n) * double(metersPerVertex) * 0.0017667844522968198);
+    const int32_t first = briefingScreenHooks.team != nullptr && briefingScreenHooks.team() == 1 ? 6 : 0;
+    const auto marker = [&](int32_t zone, int32_t rowY) {
+      const float x = logFields.mpPosition(first + 2 * zone), y = logFields.mpPosition(first + 2 * zone + 1);
+      const double k = 0.7071067690849304;
+      const float yk = float(double(y) * k);
+      const double sum = double(x) * k + double(yk);
+      const float d = float(double(yk) - double(x) * k);
+      const float d2 = float(double(d) / double(scale));
+      const float px = float(sum / double(scale) + 490.0);
+      const float py = float(141.0 - double(d2) + 31.0);
+      const int32_t xm = crt_ftol((double(px) - 351.0) * 0.5 + 351.0);
+      VFX_line_draw(lport()->frame(), 0x157, rowY, xm, rowY, 0, 0x1f);
+      const int32_t iy = crt_ftol(double(py));
+      const int32_t ix = crt_ftol(double(px));
+      VFX_line_draw(lport()->frame(), xm, rowY, ix, iy, 0, 0x1f);
+      const int32_t left = crt_ftol(double(px) - 2.0);
+      const int32_t right = crt_ftol(double(px) + 2.0);
+      VFX_line_draw(lport()->frame(), left, iy, right, iy, 0, 0x1f);
+      const int32_t top = crt_ftol(double(py) - 2.0);
+      const int32_t bottom = crt_ftol(double(py) + 2.0);
+      VFX_line_draw(lport()->frame(), ix, top, ix, bottom, 0, 0x1f);
+      const int32_t above = crt_ftol(double(py) - 1.0);
+      const int32_t before = crt_ftol(double(px) - 1.0);
+      AG_pixel_write(lport()->frame(), before, above, 0x1f);
+      const int32_t after = crt_ftol(double(px) + 1.0);
+      AG_pixel_write(lport()->frame(), after, above, 0x1f);
+      const int32_t below = crt_ftol(double(py) + 1.0);
+      AG_pixel_write(lport()->frame(), after, below, 0x1f);
+      AG_pixel_write(lport()->frame(), before, below, 0x1f);
+    };
+    marker(0, 0x24);
+    if (logFields.deployFlag(4) != 0 || multiplayer()) {
+      loadArt(art, "lsbdf03.tga");
+      art->copyTo(lport()->frame(), 0xd6, 0x88, -1);
+      art->destroy();
+      marker(1, 0x94);
+      if (logFields.deployFlag(8) != 0 || multiplayer()) {
+        loadArt(art, "lsbdf04.tga");
+        art->copyTo(lport()->frame(), 0xd6, 0xf8, -1);
+        art->destroy();
+        marker(2, 0x104);
+      }
+    }
+  }
+  delete art;
+  setUpMission();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006db5b0 ?display@BriefingScreen@@UAEXXZ
+void BriefingScreen::display() {
+  if (showing == 0) return;
+  lObject::display();
+  if (shell.movieOver == 0) {
+    if (logFields.movieRequested != 0) {
+      if (field5c8 != 0) {
+        setUpOperation();
+        return;
+      }
+      field5c8 = 1;
+    }
+  } else if (InDemo == 0) {
+    movieSeen = 0;
+    removeChild(movieWindow);
+    auto* port = new lPort;
+    loadArt(port, "lsb_op6.tga");
+    port->copyTo(lport()->frame(), 0xc, 0x6f, -1);
+    delete port;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006db6e0 ?destroy@BriefingScreen@@UAEXXZ
+void BriefingScreen::destroy() {
+  StopSmackerMovies();
+  events.screenWindow->removeChild(this);
+  const auto drop = [](lPort*& port) {
+    if (port != nullptr) {
+      delete port;
+      port = nullptr;
+    }
+  };
+  drop(chatBlinkPort);
+  drop(chatRegularPort);
+  drop(slotPort);
+  if (mechIndex != nullptr) {
+    ::operator delete(mechIndex);
+    mechIndex = nullptr;
+  }
+  drop(missionPort);
+  if (smack != nullptr) {
+    logisticsHeap->free(smack);
+    smack = nullptr;
+  }
+  if (movieWindow != nullptr) {
+    delete movieWindow;
+    movieWindow = nullptr;
+  }
+  if (mechPane != nullptr) {
+    delete mechPane;
+    mechPane = nullptr;
+  }
+  if (missionPane != nullptr) {
+    missionPane->setDisplayPort(nullptr, 0, -1);
+    delete missionPane;
+    missionPane = nullptr;
+  }
+  drop(movieEndPort);
+  lObject::destroy();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006db880 ?mpCalcTonnages@BriefingScreen@@QAEXXZ
+void BriefingScreen::mpCalcTonnages() {
+  auto* art = new lPort;
+  curDeployTonnage = 0;
+  for (int32_t group = 0; group < 3;) {
+    int32_t total = 0;
+    LogMech* mech = nullptr;
+    LogVehicle* vehicle = nullptr;
+    const bool home = group == 1 && briefingScreenHooks.homeTeamCount != nullptr && briefingScreenHooks.homeTeamCount() == 2;
+    const auto sum = [&]() {
+      for (int32_t i = 0; i < 4; ++i) {
+        const int32_t slot = group * 4 + i;
+        if (logFields.deployedMech[slot][0] < 0) {
+          if (logFields.deployedMech[slot][1] >= 0) {
+            logFields.vehiclesB->getVehicleInfo(logFields.deployedMech[slot][1], vehicle);
+            total = crt_ftol(double(total) + double(vehicle->curTonnage));
+          }
+        } else {
+          logFields.mechsB->getMechInfo(logFields.deployedMech[slot][0], &mech);
+          total = crt_ftol(double(total) + double(mech->curTonnage));
+        }
+      }
+    };
+    if (home) {
+      sum();
+      curDeployTonnage += total;
+    } else {
+      for (int32_t i = 0; i < 4; ++i) {
+        const int32_t slot = group * 4 + i;
+        LogMech* found = nullptr;
+        LogVehicle* foundVehicle = nullptr;
+        if (logFields.deployedMech[slot][0] < 0) {
+          if (logFields.deployedMech[slot][1] >= 0) {
+            logFields.vehiclesB->getVehicleInfo(logFields.deployedMech[slot][1], foundVehicle);
+            if (foundVehicle != nullptr) {
+              sum();
+              curDeployTonnage += total;
+              break;
+            }
+          }
+        } else {
+          logFields.mechsB->getMechInfo(logFields.deployedMech[slot][0], &found);
+          if (found != nullptr) {
+            sum();
+            curDeployTonnage += total;
+            break;
+          }
+        }
+      }
+    }
+    int32_t rowY = 0x18;
+    int32_t number = 2;
+    if (group == 1) rowY = 0x88, number = 3;
+    if (group == 2) rowY = 0xf8, number = 4;
+    char text[0x100];
+    std::snprintf(text, sizeof text, "%slogart\\lsbdf0%d.tga", artPath, number);
+    art->destroy();
+    art->init(text);
+    art->copyTo(lport()->frame(), 0xd6, rowY, -1);
+    std::snprintf(text, sizeof text, "%d", total);
+    const int32_t width = guiFonts.blueFont->width(reinterpret_cast<uint8_t*>(text));
+    aFont::writeString(guiFonts.blackFont, lport()->frame(), 0x13f - width, rowY + 4, reinterpret_cast<uint8_t*>(text), -1);
+    ++group;
+  }
+  art->destroy();
+  delete art;
+  drawTonnageBar();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006dbb10 ?calcTonnages@BriefingScreen@@QAEXXZ
+void BriefingScreen::calcTonnages() {
+  if (multiplayer()) {
+    mpCalcTonnages();
+    return;
+  }
+  int32_t total = 0;
+  auto* art = new lPort;
+  char text[0x100];
+  loadArt(art, "lsbdf02.tga");
+  art->copyTo(lport()->frame(), 0xd6, 0x18, -1);
+  const auto sumGroup = [&](int32_t group) {
+    total = 0;
+    for (int32_t i = 0; i < 4; ++i) {
+      const int32_t slot = group * 4 + i;
+      if (logFields.deployedMech[slot][0] < 0) {
+        if (logFields.deployedMech[slot][1] >= 0) {
+          LogVehicle* vehicle = nullptr;
+          logFields.vehiclesB->getVehicleInfo(logFields.deployedMech[slot][1], vehicle);
+          total = crt_ftol(double(total) + double(vehicle->curTonnage));
+        }
+      } else {
+        LogMech* mech = nullptr;
+        logFields.mechsB->getMechInfo(logFields.deployedMech[slot][0], &mech);
+        total = crt_ftol(double(total) + double(mech->curTonnage));
+      }
+    }
+  };
+  sumGroup(0);
+  curDeployTonnage = total;
+  std::snprintf(text, sizeof text, "%d", total);
+  int32_t width = guiFonts.blackFont->width(reinterpret_cast<uint8_t*>(text));
+  aFont::writeString(guiFonts.blackFont, lport()->frame(), 0x13f - width, 0x1c, reinterpret_cast<uint8_t*>(text), -1);
+  if (logFields.deployFlag(4) != 0) {
+    art->destroy();
+    loadArt(art, "lsbdf03.tga");
+    art->copyTo(lport()->frame(), 0xd6, 0x88, -1);
+    sumGroup(1);
+    std::snprintf(text, sizeof text, "%d", total);
+    width = guiFonts.blueFont->width(reinterpret_cast<uint8_t*>(text));
+    aFont::writeString(guiFonts.blackFont, lport()->frame(), 0x13f - width, 0x8c, reinterpret_cast<uint8_t*>(text), -1);
+    curDeployTonnage += total;
+    if (logFields.deployFlag(8) != 0) {
+      art->destroy();
+      loadArt(art, "lsbdf04.tga");
+      art->copyTo(lport()->frame(), 0xd6, 0xf8, -1);
+      sumGroup(2);
+      std::snprintf(text, sizeof text, "%d", total);
+      width = guiFonts.blueFont->width(reinterpret_cast<uint8_t*>(text));
+      aFont::writeString(guiFonts.blackFont, lport()->frame(), 0x13f - width, 0xfc, reinterpret_cast<uint8_t*>(text), -1);
+      curDeployTonnage += total;
+    }
+  }
+  drawTonnageBar();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006dbee0 ?drawTonnageBar@BriefingScreen@@QAEXXZ
+void BriefingScreen::drawTonnageBar() {
+  auto* art = new lPort;
+  char text[0x100];
+  loadArt(art, "lsbdf07.tga");
+  art->copyTo(lport()->frame(), 0x157, 0x13f, 0);
+  art->destroy();
+  std::snprintf(text, sizeof text, "%d", maxDeployTonnage);
+  int32_t width = guiFonts.blueFont->width(reinterpret_cast<uint8_t*>(text));
+  aFont* font = logFields.noTonnageLimit == 0 ? guiFonts.yellowDropFont : guiFonts.redFont;
+  aFont::writeString(font, lport()->frame(), 0x1d9 - width, 0x13f, reinterpret_cast<uint8_t*>(text), -1);
+  std::snprintf(text, sizeof text, "%d", curDeployTonnage);
+  if (maxDeployTonnage < curDeployTonnage) {
+    width = guiFonts.redFont->width(reinterpret_cast<uint8_t*>(text));
+    font = guiFonts.redFont;
+  } else {
+    width = guiFonts.blueFont->width(reinterpret_cast<uint8_t*>(text));
+    font = guiFonts.yellowDropFont;
+  }
+  aFont::writeString(font, lport()->frame(), 0x1d9 - width, 0x149, reinterpret_cast<uint8_t*>(text), -1);
+  auto* bar = new lPort;
+  int32_t length = crt_ftol(double(curDeployTonnage) / double(maxDeployTonnage) * 149.0);
+  if (length != 0) {
+    if (length > 0x95) length = 0x95;
+    bar->init(length, 0xe, -1);
+    loadArt(art, "lsbdf05.tga");
+    art->copyTo(bar->frame(), 0, 0, 0);
+    bar->copyTo(lport()->frame(), 0x15b, 0x155, -1);
+  }
+  if (field4c8 == 0) {
+    art->destroy();
+    const char* name = "lsbdf00.tga";
+    if (curDeployTonnage < 1) {
+      name = "lsbdf00a.tga";
+    } else if (maxDeployTonnage < curDeployTonnage) {
+      if (logFields.noTonnageLimit == 0) name = "lsbdf00a.tga";
+    } else if (Logistics().requiredAssigned() == 0) {
+      if (logFields.noTonnageLimit == 0) name = "lsbdf00a.tga";
+    }
+    loadArt(art, name);
+    art->copyTo(lport()->frame(), 0x20d, 0x148, -1);
+  }
+  delete art;
+  delete bar;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006dcef0 ?ShowGUIWindow@BriefingScreen@@UAEXH@Z
+void BriefingScreen::ShowGUIWindow(int32_t show) {
+  const bool over = shell.movieOver != 0;
+  showing = show;
+  if (over) missionPane->ShowGUIWindow(show);
+  mechPane->ShowGUIWindow(show);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006dd3b0 ?StopSmackerMovies@BriefingScreen@@QAEXXZ
+void BriefingScreen::StopSmackerMovies() {
+  if (movieWindow != nullptr) {
+    removeChild(movieWindow);
+    movieWindow->endSmackerMovie();
+    delete movieWindow;
+    movieWindow = nullptr;
+    movieSeen = 0;
+    smack = nullptr;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006dd290 ?setUpMission@BriefingScreen@@QAEXXZ
+void BriefingScreen::setUpMission() {
+  auto* art = new lPort;
+  loadArt(art, multiplayer() ? "lsbdw03.tga" : "lsbdw01.tga");
+  art->copyTo(lport()->frame(), 0xc4, 0x65, 0);
+  delete art;
+  state = 2;
+  if (multiplayer()) {
+    if (briefingScreenHooks.showSessionScreen != nullptr) briefingScreenHooks.showSessionScreen(0);
+  } else {
+    StopSmackerMovies();
+  }
+  missionPane->setDisplayPort(missionPort, 0, 0);
+  missionPane->ShowGUIWindow(-1);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006dcf30 ?setUpOperation@BriefingScreen@@QAEXXZ
+void BriefingScreen::setUpOperation() {
+  logFields.movieRequested = 0;
+  shell.movieOver = 0;
+  auto* art = new lPort;
+  const char* name;
+  if (!multiplayer()) {
+    loadArt(art, "lsb_op0.tga");
+    art->copyTo(lport()->frame(), 0xc, 0x6f, -1);
+    art->destroy();
+    name = "lsbdw00.tga";
+    if (movieSeen == 0) application->AddTimer(this, 6, 500, 0, 0, 0);
+  } else {
+    shell.movieOver = -1;
+    if (chatTimer != 0) {
+      application->RemoveTimer(this, 5);
+      field4d4 = 0;
+      chatTimer = 0;
+    }
+    if (briefingScreenHooks.removeLobbyTimers != nullptr) briefingScreenHooks.removeLobbyTimers();
+    chatBlinking = 0;
+    name = "lsbdw02.tga";
+    if (briefingScreenHooks.showSessionScreen != nullptr) briefingScreenHooks.showSessionScreen(-1);
+  }
+  loadArt(art, name);
+  art->copyTo(lport()->frame(), 0xc4, 0x65, 0);
+  delete art;
+  missionPane->ShowGUIWindow(0);
+  StopSmackerMovies();
+  state = 1;
+  if (movieSeen != 0 && !multiplayer()) {
+    if (movieEndPort != nullptr) {
+      movieEndPort->copyTo(lport()->frame(), 0xc, 0x6f, -1);
+      eventHooks.playBettySample(0x1a);
+      while (briefingScreenHooks.isChannelPlaying(0xe) != 0)
+        logGenHooks.updateDisplay();
+      if (multiplayer()) return;
+    }
+    if (logFields.movieName != nullptr) {
+      FullPathFileName movie;
+      movie.init(moviePath, logFields.movieName, ".smk");
+      Smack* opened = SmackOpen(movie.fullName, 0xfe000, 0xffffffff);
+      smack = opened;
+      if (opened == nullptr) return;  // FIX (A): docs/fixes.md (BriefingScreen::setUpOperation)
+      auto* window = new aSmackerWindow;
+      GuiRect rect{0xc, 0x6f, int32_t(opened->Width), int32_t(opened->Height)};
+      movieWindow = window;
+      window->init(&rect, nullptr);
+      addChild(window);
+      window->startSmackerMovie(smack, 0);
+      window->draw();
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006dd410 ?setUpDeploy@BriefingScreen@@QAEXXZ
+void BriefingScreen::setUpDeploy() {
+  ScrollPane* pane = mechPane;
+  for (int32_t n = pane->numberOfChildren(); n > 0; --n) pane->removeChild(pane->child(0));
+  if (mechIndex != nullptr) {
+    ::operator delete(mechIndex);
+    mechIndex = nullptr;
+  }
+  mechCount = 0;
+  LogVehicle* vehicleHead = logFields.vehiclesB->head;
+  for (LogMech* mech = logFields.mechsB->head; mech != nullptr; mech = mech->next) {
+    if (mech->pilot < 0) continue;
+    auto* block = static_cast<MechBriefBlock*>(mech->field24c);
+    if (mech->deployed == 0) {
+      if (block != nullptr) {
+        delete block;
+        mech->field24c = nullptr;
+      }
+      ++mechCount;
+    } else if (block != nullptr) {  // FIX (A): docs/fixes.md (BriefingScreen::setUpDeploy)
+      block->drawBackground();
+    }
+  }
+  for (LogVehicle* vehicle = vehicleHead; vehicle != nullptr; vehicle = vehicle->next) {
+    auto* block = static_cast<MechBriefBlock*>(vehicle->field0c8);
+    if (vehicle->deployed == 0) {
+      if (block != nullptr) {
+        delete block;
+        vehicle->field0c8 = nullptr;
+      }
+    } else if (block != nullptr) {  // FIX (A): docs/fixes.md (BriefingScreen::setUpDeploy)
+      block->drawBackground();
+    }
+  }
+  const int32_t count = mechCount;
+  mechIndex = static_cast<int32_t*>(::operator new(size_t(count) * 4));
+  int32_t at = 0, index = 0;
+  for (LogMech* mech = logFields.mechsB->head; mech != nullptr; mech = mech->next, ++index)
+    if (mech->pilot >= 0 && mech->deployed == 0) mechIndex[at++] = index;
+  auto* port = new lPort;
+  const int32_t total = logFields.vehiclesB->getVehicleCount() + count;
+  int32_t height;
+  if (total < 7) {
+    height = pane->height();
+  } else {
+    height = (total / 3 + 1) * 0x34;
+    if (total % 3 == 0) height -= 0x34;
+  }
+  port->init(0xc5, height, -1);
+  VFX_pane_wipe(port->frame(), 0x10);
+  const int32_t slider = pane->sliderTop;
+  pane->setDisplayPort(port, -1, -1);
+  int32_t place = 0;
+  for (int32_t i = 0; i < count; ++i, ++place) {
+    LogMech* mech = nullptr;
+    logFields.mechsB->getMechInfo(mechIndex[i], &mech);
+    auto* block = new MechBriefBlock;
+    block->init(mech, pane, (place % 3) * 0x38 + 4, (place / 3) * 0x34 + 3);
+  }
+  for (LogVehicle* vehicle = logFields.vehiclesB->head; vehicle != nullptr; vehicle = vehicle->next) {
+    if (vehicle->deployed != 0) continue;
+    auto* block = new MechBriefBlock;
+    block->init(vehicle, pane, (place % 3) * 0x38 + 4, (place / 3) * 0x34 + 3);
+    ++place;
+  }
+  pane->setSliderPos(slider);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x006dc270 ?handleEvent@BriefingScreen@@UAEXPAVaEvent@@@Z
+void BriefingScreen::handleEvent(aEvent* event) {
+  if (logFields.currentScreen != this) return;
+  char text[0x100];
+  const auto say = [&](uint32_t id) {
+    cLoadString(thisInstance, id, text, 0xfe);
+    logFields.ticker->setString(text);
+  };
+  const auto inside = [](int32_t left, int32_t top, int32_t right, int32_t bottom, int32_t x, int32_t y) {
+    return ptInRect(GuiRect{left, top, right, bottom}, x, y);
+  };
+  const auto stamp = [&](lPort* port, int32_t x, int32_t y) { port->copyTo(lport()->frame(), x, y, -1); };
+  if (event->key == 0 && event->type != 0x13) {
+    application->SetCurrentCursor(0);
+    if (briefingScreenHooks.drawScreenButtons != nullptr) briefingScreenHooks.drawScreenButtons();
+    const int32_t x = event->x, y = event->y;
+    if (inside(2, 2, 0xd0, 0xd, x, y)) {
+      say(0x1d);
+    } else if (inside(2, 0x10, 0xd0, 0x21, x, y)) {
+      say(0x286);
+      stamp(multiplayer() ? logFields.mainHoverMP : logFields.mainHover, 2, 0x10);
+    } else if (inside(2, 0x22, 0xd0, 0x33, x, y)) {
+      say(0x1e);
+    } else if (inside(2, 0x34, 0xd0, 0x45, x, y)) {
+      say(0x41);
+      if (field4c8 == 0) stamp(logFields.purchaseHover, 2, 0x34);
+    } else if (inside(2, 0x46, 0xd0, 0x57, x, y)) {
+      say(0x42);
+      if (field4c8 == 0) stamp(logFields.repairHover, 2, 0x46);
+    } else if (inside(0x20c, 2, 0x24d, 0xd, x, y)) {
+      say(0x1f);
+    } else {
+      bool done = false;
+      if (inside(0xde, 0x1a, 0x14a, 0x164, x, y)) {
+        for (int32_t row = 0; row < 3 && !done; ++row) {
+          for (int32_t column = 0; column < 4; ++column) {
+            if (logFields.deployFlag(row * 4 + column) == 0) break;
+            if (!ptInRect(slots[row * 4 + column], x, y)) continue;
+            if (logFields.deployedMech[row * 4 + column][0] < 0 && logFields.deployedMech[row * 4 + column][1] < 0)
+              say(0x20);
+            else
+              say(0x21);
+            done = true;
+            break;
+          }
+        }
+      }
+      if (!done) {
+        if (inside(0x20d, 0x148, 0x26a, 0x15a, x, y)) {
+          say(0x22);
+        } else if (inside(0xd3, 0x16f, 0x27f, 0x1df, x, y)) {
+          say(0x23);
+        } else if (inside(7, 0x15d, 0xcb, 0x1d8, x, y)) {
+          say(0x24);
+        } else if (inside(0xc2, 0x67, 0xcf, 0xde, x, y)) {
+          say(state == 1 ? 0x26 : 0x27);
+        } else if (inside(0xc2, 0xe0, 0xcf, 0x14a, x, y)) {
+          if (state != 2) say(0x28);
+        } else {
+          logFields.ticker->setString(nullptr);
+        }
+      }
+    }
+  }
+
+  const int32_t type = event->type;
+  if (type == 9) {
+    const bool both = winput::asyncKeyState(0x11) != 0 && winput::asyncKeyState(0x12) != 0;
+    if (!multiplayer() && events.cheatsOn != 0 && int32_t(event->key) == -0x45 && both) ResourcePoints += 1000;  // 0x006dc8ea cmp ecx, -0x45
+  }
+  switch (type) {
+    case 1: {
+      mechBriefDrag.mouseDown = -1;
+      const int32_t x = event->x - globalX();
+      const int32_t y = event->y - globalY();
+      if (field4c8 == 0 && inside(2, 0x34, 0xd1, 0x45, x, y)) {
+        if (briefingScreenHooks.setUpPurchaseScreen != nullptr) briefingScreenHooks.setUpPurchaseScreen(-1);
+        return;
+      }
+      if (field4c8 == 0 && inside(2, 0x46, 0xd1, 0x57, x, y)) {
+        if (briefingScreenHooks.setUpRepairScreen != nullptr) briefingScreenHooks.setUpRepairScreen(-1);
+        return;
+      }
+      if (inside(2, 0x10, 0xd1, 0x21, x, y)) {
+        if (!multiplayer()) {
+          StopSmackerMovies();
+          logGenHooks.playSample(0x36);
+          if (briefingScreenHooks.setUpMainScreen != nullptr) briefingScreenHooks.setUpMainScreen(0);
+          return;
+        }
+        if (briefingScreenHooks.checkExit != nullptr) briefingScreenHooks.checkExit();
+        return;
+      }
+      if (inside(0xc2, 0x67, 0xd1, 0xde, x, y)) {
+        logGenHooks.playSample(0x36);
+        setUpOperation();
+        return;
+      }
+      if (inside(0xc2, 0xdf, 0xd1, 0x14a, x, y)) {
+        logGenHooks.playSample(0x36);
+        setUpMission();
+        return;
+      }
+      if (field4c8 == 0 && inside(0x205, 0x14a, 0x270, 0x15c, x, y)) {
+        if (curDeployTonnage == 0 ||
+            ((maxDeployTonnage < curDeployTonnage || Logistics().requiredAssigned() == 0) && logFields.noTonnageLimit == 0)) {
+          eventHooks.playBettySample(0x1b);
+          return;
+        }
+        auto* art = new lPort;
+        loadArt(art, "lsbdf01.tga");
+        art->copyTo(lport()->frame(), 0x20d, 0x148, -1);
+        logGenHooks.updateDisplay();
+        delete art;
+        if (!multiplayer()) {
+          const int32_t force = logFields.vehiclesB->count + logFields.mechsB->count + logFields.vehiclesA->count +
+                                logFields.mechsA->count;
+          if (force < 0x33) {
+            logGenHooks.playSample(0x3a);
+            if (briefingScreenHooks.startScenario != nullptr)
+              briefingScreenHooks.startScenario(events.mission->scenarios[events.mission->scenarioId]);
+            return;
+          }
+          logGenHooks.playSample(0x33);
+          char format[0x100];
+          cLoadString(thisInstance, 0x373, format, 0xfe);
+          char message[0x100];
+          std::snprintf(message, sizeof message, format, force, 0x32, force - 0x32);
+          ReusableDialog* dialog = logFields.reusableDialog;
+          dialog->setText(message);
+          dialog->setTwoButton(0);
+          dialog->callbackRoutine = nullptr;
+          dialog->button1->setUpPicture("bh_okay.tga");
+          dialog->button1->setDownPicture("bg_okay.tga");
+          dialog->button1->disabled = 0;
+          dialog->button1->draw();
+          dialog->activate();
+          return;
+        }
+        field4c8 = -1;
+        if (briefingScreenHooks.sendReadyForBattle != nullptr) briefingScreenHooks.sendReadyForBattle();
+        char format[0xc8];
+        cLoadString(thisInstance, 0x379, format, 199);
+        char message[0x100];
+        const char* name = briefingScreenHooks.localPlayerName != nullptr ? briefingScreenHooks.localPlayerName() : "";
+        std::snprintf(message, sizeof message, format, name);
+        if (briefingScreenHooks.sendChat != nullptr) briefingScreenHooks.sendChat(0, message);
+        return;
+      }
+      break;
+    }
+    case 4:
+      mechBriefDrag.mouseDown = 0;
+      globalX();
+      globalY();
+      return;
+    case 8:
+      if (event->key == 0x1b && shell.movieOver == 0) {
+        StopSmackerMovies();
+        return;
+      }
+      if (briefingScreenHooks.processCheatCode != nullptr) briefingScreenHooks.processCheatCode(event->scanCode);
+      return;
+    case 0x13:
+      if (event->wParam == 6) {
+        movieSeen = -1;
+        application->RemoveTimer(this, 6);
+        setUpOperation();
+        return;
+      }
+      if (event->wParam == 5) {
+        if (chatBlinking != 0) {
+          chatBlinking = 0;
+          chatRegularPort->copyTo(lport()->frame(), 0xc4, 0x65, -1);
+          return;
+        }
+        chatBlinking = -1;
+        chatBlinkPort->copyTo(lport()->frame(), 0xc5, 0x65, -1);
+      }
+      return;
+    default: break;
+  }
 }

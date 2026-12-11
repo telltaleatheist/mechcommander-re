@@ -1823,3 +1823,6 @@ When a mission ends the game writes the next mission's starting force from what 
 - On the briefing, a mech cannot be dragged out of the pile when one of its eight locations has a part byte of zero (a
   dialog says so), nor when its first item of the fourth kind has been hit.
 - The briefing's pilot health bar shows only when the pilot's health is below 6, and runs three pixels per point.
+- On the briefing, the Ctrl+Alt+= cheat that should give 1000 resource points never works: the game compares the key with the wrong number.
+- On the briefing's launch button, a force of 0x33 or more mechs and vehicles gets a dialog asking to sell back the extra ones
+  instead of starting the mission.
