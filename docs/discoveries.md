@@ -1814,3 +1814,7 @@ When a mission ends the game writes the next mission's starting force from what 
 - A vehicle's body picture leaks a little memory each time it is drawn for a location the vehicle has no armor for.
 
 - On the mech lab, when an item of the kind that goes in the legs is added to a mech, it fills every free space of the leg it picks, not one.
+- Putting the pilots in order on the mech lab can lose a pilot from the list when the pilots are not already in rank order
+  and none is assigned: one is swapped with a pilot that is not the next, and the ones between drop out.
+- A vehicle bought at the lab always gets its repair, inventory and briefing screens, whatever the caller asked.
+

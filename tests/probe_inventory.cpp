@@ -163,6 +163,8 @@ PROBE int32_t probe_inv_op(int32_t h, int32_t op, int32_t a, int32_t b, int32_t 
 // --- the lab's lists, drawing and drag icon (tests/differential/test_logistics_lab.py) ---
 #include <cmath>
 
+#include "Lib/Inifile.h"
+#include "Lib/Packet.h"
 #include "Object/mover.h"
 #include "Vfx/canvas.h"
 #include "Vfx/vfx.h"
@@ -203,14 +205,6 @@ void freeWorld() {
   lab.warriorList[0] = lab.warriorList[1] = {};
 }
 
-void labWarriorInfo(LogWarriorList* list, int32_t index, LogWarrior** out) {
-  *out = nullptr;
-  if (index < list->count) {
-    LogWarrior* w = list->head;
-    for (; index > 0; --index) w = w->next;
-    *out = w;
-  }
-}
 int32_t repairNumber(void* repair) {
   for (size_t i = 0; i < lab.repairBlocks.size(); ++i)
     if (lab.repairBlocks[i].data() == repair) return int32_t(i);
@@ -265,16 +259,17 @@ PROBE void probe_lab_world(const int32_t* n, const char* names, int32_t nameByte
     auto* m = new LogVehicle();
     std::memset(m, 0, sizeof *m);
     const int32_t* v = n + at;
-    m->id = v[0], m->type = v[1];
-    std::memcpy(&m->tonnage, &v[2], 4);
-    m->field30 = v[3], m->deployed = v[4], m->field78 = v[5], m->required = v[6];
+    std::memcpy(m->fileName + 4, &v[0], 4);
+    m->nameIndex = v[1];
+    std::memcpy(&m->curTonnage, &v[2], 4);
+    m->chassis = uint32_t(v[3]), m->assigned = v[4], m->deployed = v[5], m->required = v[6];
     const int32_t list = v[7];
     auto* block = new LogInvBlock();
     block->index = v[8];
     block->mech = nullptr;
     lab.blocks.push_back(block);
     m->block = block;
-    for (int32_t k = 0; k < 0x20; ++k) m->part[k] = uint8_t(v[9 + k]);
+    for (int32_t k = 0; k < 0x20; ++k) m->part[4 + k] = uint8_t(v[9 + k]);
     (tailVehicle[list] != nullptr ? tailVehicle[list]->next : lab.vehicleList[list].head) = m;
     tailVehicle[list] = m;
     ++lab.vehicleList[list].count;
@@ -287,15 +282,16 @@ PROBE void probe_lab_world(const int32_t* n, const char* names, int32_t nameByte
     std::memset(w, 0, sizeof *w);
     const int32_t* v = n + at;
     w->rank = v[0];
-    w->name = lab.names[size_t(v[1])].data();
-    w->field8c = v[2];
+    w->callsign = reinterpret_cast<char*>(lab.names[size_t(v[1])].data());
+    w->assigned = v[2];
     const int32_t list = v[3];
     auto* block = new LogInvBlock();
     block->index = v[4];
     block->mech = nullptr;
     lab.blocks.push_back(block);
     w->block = block;
-    for (int32_t k = 0; k < 16; ++k) w->skills[k] = int8_t(v[5 + k]);
+    for (int32_t k = 0; k < 12; ++k) w->skills[k] = int8_t(v[5 + k]);
+    for (int32_t k = 12; k < 16; ++k) reinterpret_cast<int8_t*>(w->skillPoints)[k - 12] = int8_t(v[5 + k]);
     (tailWarrior[list] != nullptr ? tailWarrior[list]->next : lab.warriorList[list].head) = w;
     tailWarrior[list] = w;
     ++lab.warriorList[list].count;
@@ -308,7 +304,6 @@ PROBE void probe_lab_world(const int32_t* n, const char* names, int32_t nameByte
   logFields.mechsB = &lab.mechList[1];
   logFields.vehiclesA = &lab.vehicleList[0];
   logFields.vehiclesB = &lab.vehicleList[1];
-  logisticsHooks.warriorInfo = labWarriorInfo;
   logisticsHooks.setPilotStats = labPilotStats;
   logisticsHooks.setPilotHealth = labPilotHealth;
   logisticsHooks.clearPilot = labClearPilot;
@@ -421,14 +416,6 @@ std::vector<LogWarrior> mechWarriors;
 LogWarriorList mechWarriorList;
 std::vector<int32_t> mechLog;
 
-void mechWarriorInfo(LogWarriorList* list, int32_t index, LogWarrior** out) {
-  *out = nullptr;
-  if (index < list->count) {
-    LogWarrior* w = list->head;
-    for (; index > 0; --index) w = w->next;
-    *out = w;
-  }
-}
 int32_t mechWriter(const char*, LogMech* mech, int32_t flag) {
   mechLog.push_back(int32_t(mech->sortKey)), mechLog.push_back(flag);
   return 7;
@@ -487,13 +474,12 @@ PROBE void probe_mech_setup(int32_t n, const int32_t* rp, const float* ton, cons
   for (int32_t i = 0; i < warriors; ++i) {
     LogWarrior& w = mechWarriors[size_t(i)];
     std::memset(static_cast<void*>(&w), 0, sizeof w);
-    w.rank = ranks[i], w.skills[3] = int8_t(skills[i]), w.skillValue = values[i];
+    w.rank = ranks[i], w.skills[3] = int8_t(skills[i]), w.wounds = values[i];
     w.next = i + 1 < warriors ? &mechWarriors[size_t(i) + 1] : nullptr;
   }
   mechWarriorList.head = warriors > 0 ? &mechWarriors[0] : nullptr;
   mechWarriorList.count = warriors;
   logFields.warriorsB = &mechWarriorList;
-  logisticsHooks.warriorInfo = mechWarriorInfo;
   logMechHooks.mechProfileWriter = mechWriter;
   logMechHooks.newRepairBlock = nullptr, logMechHooks.newInventoryBlock = nullptr, logMechHooks.newBriefingBox = nullptr;
   logMechHooks.destroyBlock = nullptr, logMechHooks.removeFromInventoryPane = nullptr;
@@ -564,6 +550,279 @@ PROBE int32_t probe_mech_op(int32_t h, int32_t op, int32_t a, int32_t b, int32_t
     case 23: list->destroy(); return 0;
     case 24: delete list; return 0;
     case 25: return mech != nullptr ? (mech->curTonnage = float(b), 0) : -9;
+    default: return -1000;
+  }
+}
+
+// L7: the player's pilots and vehicles (tests/differential/test_logistics_pilots.py, MC1-236).
+namespace {
+std::vector<LogWarriorList*> pilWarriorLists;
+std::vector<LogVehicleList*> pilVehicleLists;
+std::vector<PacketFile*> pilPaks;
+std::vector<int32_t> pilLog;
+int32_t pilBlockCounter = 0;
+LogWarrior* pilWarriorLimbo = nullptr;
+LogMechList pilMechList;
+std::vector<LogMech*> pilMechs;
+
+LogInvBlock* pilBlock(size_t originalSize) {
+  auto* block = static_cast<LogInvBlock*>(heapObjectNew(logisticsHeap, sizeof(LogInvBlock), uint32_t(originalSize)));
+  block->index = pilBlockCounter++;
+  block->mech = nullptr;
+  return block;
+}
+LogInvBlock* pilNewPilotBlock(LogWarrior* w) {
+  pilLog.push_back(1), pilLog.push_back(w->id);
+  return pilBlock(0x4d8);
+}
+LogInvBlock* pilNewInventoryBlock(LogVehicle* v) {
+  pilLog.push_back(2), pilLog.push_back(v->nameIndex);
+  return pilBlock(0x4d4);
+}
+void* pilNewRepairBlock(LogVehicle* v) {
+  pilLog.push_back(3), pilLog.push_back(v->nameIndex);
+  return heapObjectNew(logisticsHeap, 16, 0x4e0);
+}
+void* pilNewBriefingBox(LogVehicle* v) {
+  pilLog.push_back(4), pilLog.push_back(v->nameIndex);
+  return heapObjectNew(logisticsHeap, 16, 0x4c8);
+}
+void pilDestroyBlock(void* block) {
+  pilLog.push_back(100);
+  heapObjectDelete(logisticsHeap, block);
+}
+int32_t pilWarriorWriter(const char*, LogWarrior* w) {
+  pilLog.push_back(5), pilLog.push_back(w->id);
+  return 9;
+}
+int32_t pilVehicleWriter(const char*, LogVehicle* v, int32_t flag) {
+  pilLog.push_back(6), pilLog.push_back(v->nameIndex), pilLog.push_back(flag);
+  return 9;
+}
+
+LogWarrior* warriorAt(LogWarriorList* list, int32_t index) {
+  LogWarrior* w = list->head;
+  for (; index > 0 && w != nullptr; --index) w = w->next;
+  return w;
+}
+LogVehicle* vehicleAt(LogVehicleList* list, int32_t index) {
+  LogVehicle* v = list->head;
+  for (; index > 0 && v != nullptr; --index) v = v->next;
+  return v;
+}
+
+void dumpWarrior(LogWarrior* w, std::vector<int32_t>& v) {
+  for (int32_t i = 0; i < 12; ++i) v.push_back(uint8_t(w->fileName[i]));
+  v.push_back(w->size), v.push_back(w->id);
+  for (const char* text : {w->name, w->callsign, w->picture, w->video, w->audio, w->brain, w->description}) {
+    if (text == nullptr) {
+      v.push_back(-7);
+    } else {
+      putText(v, text, 0x400);
+    }
+  }
+  for (int32_t x : {w->paintScheme, w->rank, w->nameIndex, w->descIndex, w->field44}) v.push_back(x);
+  for (int32_t i = 0; i < 4; ++i) v.push_back(w->personality[i]);
+  for (int32_t i = 0; i < 12; ++i) v.push_back(w->skills[i]);
+  for (int32_t i = 0; i < 4; ++i) v.push_back(bitsOf(w->skillPoints[i]));
+  for (int32_t x : {int32_t(w->mechClass), int32_t(w->mechType), int32_t(w->weaponClass), int32_t(w->weaponTypes[0]),
+                    int32_t(w->weaponTypes[1]), bitsOf(w->wounds), bitsOf(w->health), w->status, w->field7c, w->field80,
+                    w->field84, int32_t(w->field88), w->assigned, w->deployed, w->sold, w->notMineYet, w->ejected})
+    v.push_back(x);
+  putPtr(v, w->block);
+  if (w->block != nullptr) v.push_back(w->block->index);
+}
+
+void dumpVehicle(LogVehicle* x, std::vector<int32_t>& v) {
+  v.push_back(x->two);
+  for (int32_t i = 0; i < 9; ++i) v.push_back(uint8_t(x->fileName[i]));
+  for (const char* text : {x->name, x->icon, x->description}) {
+    if (text == nullptr) {
+      v.push_back(-7);
+    } else {
+      putText(v, text, 0x400);
+    }
+  }
+  for (int32_t y : {x->nameIndex, x->size, bitsOf(x->curTonnage), int32_t(x->status), int32_t(x->chassis), x->descIndex,
+                    bitsOf(x->engineTonnage), int32_t(x->engineRating), int32_t(x->armorType), bitsOf(x->armorTonnage),
+                    int32_t(x->numOther), int32_t(x->numWeapons), int32_t(x->numAmmo), int32_t(x->field68), x->assigned,
+                    x->deployed, x->required, x->field80, x->field84})
+    v.push_back(y);
+  putText(v, x->crew, 9);
+  v.push_back(x->maxMoveSpeed);
+  for (int32_t i = 0; i < 5; ++i) v.push_back(x->internalStructure[i]);
+  for (int32_t i = 0; i < 5; ++i) v.push_back(x->maxArmor[i]);
+  for (int32_t i = 0; i < 5; ++i) v.push_back(x->curArmor[i]);
+  v.push_back(x->cost), v.push_back(x->baseCost);
+  putPtr(v, x->briefingBox), putPtr(v, x->repairBlock), putPtr(v, x->block), putPtr(v, x->field0c8);
+  if (x->block != nullptr) v.push_back(x->block->index);
+  putPtr(v, x->inventory);
+  if (x->inventory != nullptr) dumpList(x->inventory, v);
+}
+}  // namespace
+
+// The components' resource points; the file names of the packet files; the mechs' pilots (reorder's).
+PROBE void probe_pil_setup(int32_t n, const int32_t* rp, const char* pak, int32_t mechCount, const int32_t* pilots) {
+  for (int32_t i = 0; i < n; ++i) invMasters[size_t(i)].resourcePoints = rp[i];
+  std::strcpy(objectPakName, pak);
+  std::strcpy(profilePath, "");
+  std::strcpy(warriorPath, "");
+  logFields.warriorIdCounter = 0;
+  pilBlockCounter = 0;
+  pilLog.clear();
+  pilWarriorLimbo = nullptr;
+  for (auto* m : pilMechs) delete m;
+  pilMechs.clear();
+  pilMechList = LogMechList();
+  LogMech* tail = nullptr;
+  for (int32_t i = 0; i < mechCount; ++i) {
+    auto* m = new LogMech();
+    std::memset(static_cast<void*>(m), 0, sizeof *m);
+    m->pilot = pilots[i];
+    (tail != nullptr ? tail->next : pilMechList.head) = m;
+    tail = m;
+    ++pilMechList.count;
+    pilMechs.push_back(m);
+  }
+  logFields.mechsA = &pilMechList;
+  logWarriorHooks.newPilotBlock = pilNewPilotBlock;
+  logWarriorHooks.destroyBlock = pilDestroyBlock;
+  logWarriorHooks.profileWriter = pilWarriorWriter;
+  logVehicleHooks.newInventoryBlock = pilNewInventoryBlock;
+  logVehicleHooks.newRepairBlock = pilNewRepairBlock;
+  logVehicleHooks.newBriefingBox = pilNewBriefingBox;
+  logVehicleHooks.destroyBlock = pilDestroyBlock;
+  logVehicleHooks.profileWriter = pilVehicleWriter;
+}
+
+PROBE int32_t probe_pil_new_list(int32_t kind) {
+  if (kind == 0) {
+    pilWarriorLists.push_back(new LogWarriorList);
+    return int32_t(pilWarriorLists.size()) - 1;
+  }
+  pilVehicleLists.push_back(new LogVehicleList);
+  return int32_t(pilVehicleLists.size()) - 1;
+}
+
+PROBE int32_t probe_pil_open_pak(const char* name) {
+  auto* pak = new PacketFile;
+  if (pak->open(name, FileMode::READ, 0x32) != 0) return -1;
+  pilPaks.push_back(pak);
+  return int32_t(pilPaks.size()) - 1;
+}
+
+PROBE void probe_pil_clear() {
+  for (auto* p : pilPaks) {
+    p->close();
+    delete p;
+  }
+  pilPaks.clear();
+  pilWarriorLists.clear();
+  pilVehicleLists.clear();
+}
+
+PROBE int32_t probe_pil_dump(int32_t kind, int32_t h, int32_t* out, int32_t room) {
+  std::vector<int32_t> v;
+  if (kind == 0) {
+    LogWarriorList* list = pilWarriorLists[size_t(h)];
+    v.push_back(list->count);
+    for (LogWarrior* w = list->head; w != nullptr && v.size() < 300000; w = w->next) dumpWarrior(w, v);
+  } else {
+    LogVehicleList* list = pilVehicleLists[size_t(h)];
+    v.push_back(list->count);
+    for (LogVehicle* x = list->head; x != nullptr && v.size() < 300000; x = x->next) dumpVehicle(x, v);
+  }
+  v.push_back(-98);
+  for (LogMech* m : pilMechs) v.push_back(m->pilot);
+  v.push_back(-99);
+  for (int32_t x : pilLog) v.push_back(x);
+  if (int32_t(v.size()) > room) return -int32_t(v.size());
+  std::memcpy(out, v.data(), v.size() * 4);
+  return int32_t(v.size());
+}
+
+// The calls on a warrior list (see the test). `io` takes a name in and a string out.
+PROBE int32_t probe_pil_warrior_op(int32_t h, int32_t op, int32_t a, int32_t b, int32_t c, char* io) {
+  LogWarriorList* list = pilWarriorLists[size_t(h)];
+  LogWarrior* w = warriorAt(list, a);
+  switch (op) {
+    case 0: return list->addWarrior(io, b);
+    case 1: return list->addWarrior(pilPaks[size_t(c)], a, b);
+    case 2: return list->replaceWarrior(pilPaks[size_t(c)], a);
+    case 3: return pilWarriorLimbo != nullptr ? list->addWarrior(pilWarriorLimbo, a) : -5;
+    case 4: return list->extractWarrior(a, pilWarriorLimbo);
+    case 5: list->heal(a); return 0;
+    case 6: return list->removeWarriorAtIndex(a);
+    case 7: return list->removeWarrior(uint8_t(a));
+    case 8: return list->getWarriorCount();
+    case 9: return list->getWarriorSize(uint32_t(a));
+    case 10: return list->getWarriorProfile(uint32_t(a), io);
+    case 11: return list->getWarriorBrain(uint32_t(a), io);
+    case 12: return list->getID(a);
+    case 14: return list->saveWarriorText(io, a);
+    case 15: {
+      LogWarrior* found = nullptr;
+      return list->getWarriorInfo(a, found) != 0 ? -1 : list->getWarriorIndex(found);
+    }
+    case 16: return list->getWarriorIndex(w);
+    case 17: return list->exists(io);
+    case 18: list->setDeployed(a, b); return 0;
+    case 19: list->reorder(); return 0;
+    case 20: list->destroy(); return 0;
+    case 21: return w != nullptr ? (w->loadDescription(b), 0) : -9;
+    case 22: {
+      if (w == nullptr) return -9;
+      w->skills[0] = int8_t(b), w->skills[1] = int8_t(c), w->skills[2] = int8_t(b + c), w->skills[3] = int8_t(b - c);
+      w->calcRank();
+      return w->rank;
+    }
+    case 23: {
+      if (w == nullptr) return -9;
+      switch (b) {
+        case 0x34: w->rank = c; break;
+        case 0x8c: w->assigned = c; break;
+        case 0x94: w->sold = c; break;
+        case 0x78: w->status = c; break;
+        case 0x70: w->wounds = float(c); break;
+        default: return -8;
+      }
+      return 0;
+    }
+    default: return -1000;
+  }
+}
+
+// The calls on a vehicle list.
+PROBE int32_t probe_pil_vehicle_op(int32_t h, int32_t op, int32_t a, int32_t b, int32_t c, int32_t d, char* io) {
+  LogVehicleList* list = pilVehicleLists[size_t(h)];
+  LogVehicle* x = vehicleAt(list, a);
+  switch (op) {
+    case 0: return list->addVehicle(io, a, b, c) != nullptr;
+    case 1: return list->addVehicle(pilPaks[size_t(d)], a) != nullptr;
+    case 2: return list->removeVehicle(uint8_t(a));
+    case 3: return list->removeVehicle(x);
+    case 4: {
+      LogVehicle* found = nullptr;
+      return list->getVehicleInfo(a, found) != 0 ? -1 : list->getVehicleIndex(found);
+    }
+    case 5: return list->getVehicleCount();
+    case 6: return list->getVehicleIndex(x);
+    case 7: return list->getVehicleSize(uint32_t(a));
+    case 8: return list->saveVehicleText(io, a);
+    case 9: return x != nullptr ? (x->calcVehicleCost(), x->cost) : -9;
+    case 10: return x != nullptr ? (x->loadDescription(b), 0) : -9;
+    case 11: list->destroy(); return 0;
+    case 12: delete list; return 0;
+    case 13: return x != nullptr ? (x->curTonnage = float(b), 0) : -9;
+    case 14: return list->replaceVehicle(nullptr, 0);
+    case 15: return x != nullptr ? (x->baseCost = b, 0) : -9;
+    case 16: {
+      FitIniFile file;
+      if (file.open(io, FileMode::READ, 0x32) != 0) return -1;
+      const int32_t made = list->addVehicle(&file, a, b, c) != nullptr;
+      file.close();
+      return made;
+    }
     default: return -1000;
   }
 }

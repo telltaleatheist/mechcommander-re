@@ -399,3 +399,40 @@ Tests: `diff_logistics_mechs` (`tests/differential/test_logistics_mechs.py`: mec
 calls, every field and the inventory compared, the heap compared) and `gui_logistics_l6_guards` (ASan; the guards).
 Not covered by the differential test: the `blocks` path (the hooks), `replaceMech` and the packet-file overload of
 `addMech`, the saved-mechs path, `loadDescription` of a missing file (a `Fatal`).
+
+## L7: the player's pilots and vehicles (MC1-236)
+
+`LogWarrior` (300 bytes in the original) and `LogWarriorList` (8 bytes: the head and the count) are in
+`src/logistics/logwarrior.cpp`; `LogVehicle` (0xd0 bytes) and `LogVehicleList` in `logvehicle.cpp`; the structs and lists
+are in `logistics.h`: 47 functions. A pilot is made from a profile (`addWarrior(name, sorted)` opens
+`<warriorPath><name>.fit`; the packet overload reads a campaign's packet), through `addWarrior(FitIniFile*, sorted)`:
+the `General` block (name, callsign, picture, video, audio, brain, description index, paint scheme and four optional
+flags), the personality traits, the skills (with optional original and starting skills and skill points), optional
+affinities and the wounds. It sets the rank from the skills (`calcRank`: the weighted mean against `WarriorRankScale`),
+the file name from the profile's, puts the pilot in the list by rank and then callsign (or at the front when unsorted) and
+makes its inventory block. `replaceWarrior` finds the pilot with the packet's callsign and rewrites its fields. A vehicle
+is made the same way from a `GroundVehicleProfile` (the `General`, `Engine`, `Armor`, `InventoryInfo`, item and five
+location blocks), with its cost from its items' resource points (`calcVehicleCost`), sorted by tonnage, and three blocks.
+
+Quirks kept:
+
+- A pilot's cost of a wound: 6 minus its wounds is its health; at 0 or less the pilot is "sold" and its status 4.
+- `addWarrior` reads the callsign's missing-key message: its assertion text says `NameIndex`.
+- `addVehicle(name, ...)` does not read its blocks argument: it always makes the blocks (the argument is pushed and dropped).
+- `reorder` swaps with the pilot reached as if it were the next one (a sorted list is the original's exactly), and
+  moves the mechs' pilot numbers to follow.
+- The warrior and vehicle lists keep their nodes by `next` at +0xc and +0xcc.
+
+Never called, ported for preservation: `replaceVehicle`, `getWarriorSize`, `getBinaryData` and the binary saves of both
+lists and the saved-pilots and saved-vehicles paths of the adds.
+
+What the port stands in for (`LogWarriorHooks`, `LogVehicleHooks`, docs/fixes.md): the blocks a pilot or vehicle makes and
+takes away (L16, L19), and L9's two profile writers. L8's stand-in `LogVehicle`, `LogWarrior`, the lists and
+`logisticsHooks.warriorInfo` are gone; L8's reordering and `requiredAssigned` read the real fields (a vehicle's
+`assigned` is +0x74 and `deployed` +0x78).
+
+Tests: `diff_logistics_pilots` (`tests/differential/test_logistics_pilots.py`: pilots and vehicles made from generated
+profiles and packets, random calls, every field, the inventory and the blocks' log compared, the heap compared) and
+`gui_logistics_l7_guards` (ASan; the guards). Not covered by the differential test: the saved-pilots and saved-vehicles
+paths, `reorder` on a list it cannot sort, the binary saves, a `Crew` past eight characters.
+

@@ -2141,6 +2141,123 @@ TEST(gui_logistics_l8_guards) {
   (void)left;
 }
 
+// L7's FIX (A) guards (logwarrior.cpp, logvehicle.cpp): the lists asked for what isn't there, the binary saves (their
+// buffers hold the texts too), reorder on a list it cannot sort, deleting with no block hooks.
+TEST(gui_logistics_l7_guards) {
+  Gui g;
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x100000, "LogisticsHeap") == 0);
+  std::vector<MasterComponent> table(4);
+  std::memset(static_cast<void*>(table.data()), 0, table.size() * sizeof(MasterComponent));
+  MasterComponentList = table.data();
+  NumMasterComponents = 4;
+  logWarriorHooks = LogWarriorHooks();
+  logVehicleHooks = LogVehicleHooks();
+  logFields.warriorIdCounter = 0;
+
+  LogWarriorList warriors;
+  LogWarrior* found = reinterpret_cast<LogWarrior*>(1);
+  EXPECT(warriors.getWarriorInfo(0, found) == -1 && found == nullptr);
+  EXPECT(warriors.extractWarrior(0, found) == -1);
+  EXPECT(warriors.removeWarriorAtIndex(0) == -1);
+  EXPECT(warriors.removeWarrior(3) == -1);
+  EXPECT(warriors.getID(0) == -1);
+  EXPECT(warriors.getWarriorSize(1) == 0);
+  EXPECT(warriors.getBinaryData(1, nullptr) == -1);
+  EXPECT(warriors.getWarriorProfile(1, nullptr) == -1);
+  EXPECT(warriors.getWarriorBrain(1, nullptr) == -1);
+  EXPECT(warriors.getWarriorIndex(nullptr) == -1);
+  EXPECT(warriors.exists("x") == 0);
+  EXPECT(warriors.saveWarriorText("x", 0) == -1);
+  warriors.setDeployed(2, 1);
+  warriors.heal(1);
+  warriors.reorder();
+
+  auto text = [](const char* s) {
+    char* copy = static_cast<char*>(logisticsHeap->malloc(uint32_t(std::strlen(s) + 1)));
+    std::strcpy(copy, s);
+    return copy;
+  };
+  std::vector<LogWarrior*> made;
+  for (int32_t i = 0; i < 3; ++i) {
+    auto* w = static_cast<LogWarrior*>(heapObjectNew(logisticsHeap, sizeof(LogWarrior), 300));
+    std::memset(static_cast<void*>(w), 0, sizeof(LogWarrior));
+    w->id = i;
+    w->rank = i;
+    w->name = text("A pilot with a long name");
+    w->callsign = text(i == 0 ? "Zed" : (i == 1 ? "Ace" : "Bear"));
+    w->picture = text("pic.tga");
+    w->video = text("vid");
+    w->audio = text("aud");
+    w->brain = text("brain");
+    w->size = int32_t(std::strlen(w->name) + std::strlen(w->callsign) + std::strlen(w->picture) + std::strlen(w->video) +
+                      std::strlen(w->audio) + std::strlen(w->brain) + 6 + 300);
+    EXPECT(warriors.addWarrior(w, 0) == 0);
+    made.push_back(w);
+  }
+  EXPECT(warriors.getWarriorCount() == 3);
+  std::vector<uint8_t> data(size_t(warriors.getWarriorSize(0)) + 128, 0x5a);
+  EXPECT(warriors.getBinaryData(0, data.data()) == 0);
+  char path[80];
+  std::strcpy(path, savePath);
+  savePath[0] = 0;
+  EXPECT(warriors.saveWarriorBinary("l7pilot", 0) == 0);
+  EXPECT(warriors.saveWarriorBinary("l7pilot", 9) == -1);
+  EXPECT(warriors.saveWarriorBinary("l7pilot", -1) == 3);
+  std::strcpy(savePath, path);
+  std::remove("l7pilot");
+  for (LogWarrior* w : made) w->block = nullptr;
+  LogMechList mechs;
+  logFields.mechsA = &mechs;
+  warriors.reorder();
+  warriors.heal(2);
+  EXPECT(warriors.removeWarrior(0) == 0);
+  warriors.destroy();
+  EXPECT(warriors.getWarriorCount() == 0);
+
+  auto* vehicles = new LogVehicleList;
+  LogVehicle* vehicle = reinterpret_cast<LogVehicle*>(1);
+  EXPECT(vehicles->removeVehicle(uint8_t(0)) == -1);
+  EXPECT(vehicles->removeVehicle(nullptr) == -1);
+  EXPECT(vehicles->getVehicleInfo(2, vehicle) == -1 && vehicle == nullptr);
+  EXPECT(vehicles->getVehicleSize(0) == 0);
+  EXPECT(vehicles->getBinaryData(0, nullptr) == -1);
+  EXPECT(vehicles->getVehicleIndex(nullptr) == -1);
+  EXPECT(vehicles->saveVehicleText("x", 0) == -1);
+  for (int32_t i = 0; i < 2; ++i) {
+    auto* v = static_cast<LogVehicle*>(heapObjectNew(logisticsHeap, sizeof(LogVehicle), 0xd0));
+    std::memset(static_cast<void*>(v), 0, sizeof(LogVehicle));
+    v->name = text(i == 0 ? "A vehicle" : "A vehicle with a rather longer name");
+    v->icon = text("icon.tga");
+    v->size = 0xd0;
+    v->curTonnage = float(10 + 20 * i);
+    v->inventory = new InventoryList;
+    LogInventoryStat* stat = v->inventory->createStat(0, 0, 0, 0, 0, 2, 0xff);
+    EXPECT(v->inventory->addItem(1, stat, -1) == 0);
+    v->baseCost = 7;
+    v->calcVehicleCost();
+    vehicle = v;
+    v->next = vehicles->head;
+    vehicles->head = v;
+    ++vehicles->count;
+  }
+  EXPECT(vehicles->getVehicleCount() == 2);
+  const int32_t size = vehicles->getVehicleSize(0);
+  EXPECT(size >= 0xd0);
+  std::vector<uint8_t> vdata(size_t(size) + 128, 0x5a);
+  EXPECT(vehicles->getBinaryData(0, vdata.data()) == 0);
+  std::strcpy(path, saveTempPath);
+  saveTempPath[0] = 0;
+  EXPECT(vehicles->saveVehicleBinary("l7vehicle", 5) == -1);
+  EXPECT(vehicles->saveVehicleBinary("l7vehicle", 1) == 1);
+  EXPECT(vehicles->saveVehicleBinary("l7vehicle", -1) == 2);
+  std::remove("l7vehicle.fit");
+  std::strcpy(saveTempPath, path);
+  vehicles->destroy();
+  EXPECT(vehicles->getVehicleCount() == 0);
+  delete vehicles;
+}
+
 // L6's FIX (A) guards (logmech.cpp): a slot past the component table, a warrior's skill value outside the table of
 // seven, the binary save of a list (its buffer holds the names too), the lists asked for what isn't there.
 TEST(gui_logistics_l6_guards) {
@@ -2196,10 +2313,10 @@ TEST(gui_logistics_l6_guards) {
   std::memset(static_cast<void*>(&warrior), 0, sizeof warrior);
   warrior.skills[3] = 50;
   mech->warrior = &warrior;
-  warrior.skillValue = 3.0f;
+  warrior.wounds = 3.0f;
   EXPECT(mech->calcStatus() > 0.0f);
   for (float value : {8.0f, 9.0f, 100.0f, -1.0f, -50.0f}) {
-    warrior.skillValue = value;
+    warrior.wounds = value;
     EXPECT(mech->calcStatus() == 0.0f);
   }
   mech->warrior = nullptr;

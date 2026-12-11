@@ -73,6 +73,7 @@ struct InventoryHooks {
 extern InventoryHooks inventoryHooks;
 
 extern char objectDesc[];  // 0x00797804 (logistics.obj): "desc.fit"
+extern char objectPakName[0x20];  // 0x007a54fc
 
 // _LogInventoryList's InventoryList (12 bytes in the original)
 class InventoryList {
@@ -214,25 +215,97 @@ struct LogMech {
   float calcStatus();
 };
 struct LogVehicle {
-  int32_t id;                 // +0x08 (CompareLogVehicleIDs)
-  int32_t type;               // +0x1c
-  float tonnage;              // +0x24
-  int32_t field30;            // +0x30
-  int32_t deployed;           // +0x74
-  int32_t field78;            // +0x78
+  int32_t two;                // +0x00
+  char fileName[12];          // +0x04
+  char* name;                 // +0x18
+  int32_t nameIndex;          // +0x1c
+  int32_t size;               // +0x20
+  float curTonnage;           // +0x24
+  char* icon;                 // +0x28
+  char status;                // +0x2c
+  uint32_t chassis;           // +0x30
+  int32_t descIndex;          // +0x40
+  char* description;          // +0x44
+  float engineTonnage;        // +0x48
+  uint32_t engineRating;      // +0x4c
+  uint8_t armorType;          // +0x50
+  float armorTonnage;         // +0x54
+  uint8_t numOther;           // +0x58
+  uint8_t numWeapons;         // +0x59
+  uint8_t numAmmo;            // +0x5a
+  uint8_t field68;            // +0x68
+  int32_t assigned;           // +0x74
+  int32_t deployed;           // +0x78
   int32_t required;           // +0x7c
-  uint8_t part[0x20];         // +0xa0: the bytes of the body locations (+0xa6, +0xab, +0xb0 + location)
+  int32_t field80;            // +0x80
+  int32_t field84;            // +0x84
+  InventoryList* inventory;   // +0x8c
+  void* briefingBox;          // +0x90
+  union {
+    uint8_t part[0x24];       // +0x9c..+0xbf
+    struct {
+      char crew[9];           // +0x9c
+      uint8_t maxMoveSpeed;   // +0xa5
+      uint8_t internalStructure[5];  // +0xa6
+      uint8_t maxArmor[5];    // +0xab
+      uint8_t curArmor[5];    // +0xb0
+      uint8_t pad[3];         // +0xb5
+      int32_t cost;           // +0xb8
+      int32_t baseCost;       // +0xbc
+    };
+  };
+  void* repairBlock;          // +0xc0
   LogInvBlock* block;         // +0xc4
+  void* field0c8;             // +0xc8
   LogVehicle* next;           // +0xcc
+
+  // MCX.EXE 2.99.7.2601 @ 0x006eaf90 ?calcVehicleCost@LogVehicle@@QAEXXZ
+  void calcVehicleCost();
+  // MCX.EXE 2.99.7.2601 @ 0x006fd470 ?loadDescription@LogVehicle@@QAEXJ@Z
+  void loadDescription(int32_t index);
 };
 struct LogWarrior {
+  char fileName[12];          // +0x00
   LogWarrior* next;           // +0x0c
-  const uint8_t* name;        // +0x1c
+  int32_t size;               // +0x10
+  char* name;                 // +0x14
+  int32_t id;                 // +0x18
+  char* callsign;             // +0x1c
+  char* picture;              // +0x20
+  char* video;                // +0x24
+  char* audio;                // +0x28
+  char* brain;                // +0x2c
+  int32_t paintScheme;        // +0x30
   int32_t rank;               // +0x34
-  int8_t skills[0x10];        // +0x4c
-  float skillValue;           // +0x70
-  int32_t field8c;            // +0x8c
+  int32_t nameIndex;          // +0x38
+  int32_t descIndex;          // +0x3c
+  char* description;          // +0x40
+  int32_t field44;            // +0x44
+  int8_t personality[4];      // +0x48
+  int8_t skills[12];          // +0x4c: skills, original skills, starting skills
+  float skillPoints[4];       // +0x58
+  int8_t mechClass;           // +0x68
+  int8_t mechType;            // +0x69
+  int8_t weaponClass;         // +0x6a
+  uint8_t weaponTypes[2];     // +0x6b
+  float wounds;               // +0x70
+  float health;               // +0x74
+  int32_t status;             // +0x78
+  int32_t field7c;            // +0x7c
+  int32_t field80;            // +0x80
+  int32_t field84;            // +0x84
+  uint8_t field88;            // +0x88
+  int32_t assigned;           // +0x8c
+  int32_t deployed;           // +0x90
+  int32_t sold;               // +0x94
+  int32_t notMineYet;         // +0x98
+  int32_t ejected;            // +0x9c
   LogInvBlock* block;         // +0x128
+
+  // MCX.EXE 2.99.7.2601 @ 0x006fd290 ?calcRank@LogWarrior@@QAEXXZ
+  void calcRank();
+  // MCX.EXE 2.99.7.2601 @ 0x006fd300 ?loadDescription@LogWarrior@@QAEXJ@Z
+  void loadDescription(int32_t index);
 };
 class PacketFile;
 class LogMechList {
@@ -282,12 +355,120 @@ class LogMechList {
   LogMech* head = nullptr;  // +0x0
   int32_t count = 0;        // +0x4
 };
-struct LogVehicleList { LogVehicle* head; int32_t count; };
-struct LogWarriorList { LogWarrior* head; int32_t count; };
+class LogVehicleList {
+ public:
+  static void* operator new(size_t size) noexcept;
+  static void operator delete(void* p);
 
-// The routines of L6, L7 and L19 that Logistics' functions call. FIX (A): docs/fixes.md (LogisticsHooks).
+  // MCX.EXE 2.99.7.2601 @ 0x006fb520 ??0LogVehicleList@@QAE@XZ
+  LogVehicleList() = default;
+  // MCX.EXE 2.99.7.2601 @ 0x006fb570 ?destroy@LogVehicleList@@QAEXXZ
+  void destroy();
+  // MCX.EXE 2.99.7.2601 @ 0x006fb5a0 ?getVehicleIndex@LogVehicleList@@QAEJPAVLogVehicle@@@Z
+  int32_t getVehicleIndex(LogVehicle* vehicle);
+  // MCX.EXE 2.99.7.2601 @ 0x006fb5d0 ?addVehicle@LogVehicleList@@QAEPAVLogVehicle@@PADHHH@Z
+  LogVehicle* addVehicle(const char* name, int32_t required, int32_t sorted, int32_t blocks);
+  // MCX.EXE 2.99.7.2601 @ 0x006fb670 ?replaceVehicle@LogVehicleList@@QAEJPAVPacketFile@@J@Z (never called; preserved)
+  int32_t replaceVehicle(PacketFile* file, int32_t packet);
+  // MCX.EXE 2.99.7.2601 @ 0x006fb680 ?addVehicle@LogVehicleList@@QAEPAVLogVehicle@@PAVPacketFile@@J@Z
+  LogVehicle* addVehicle(PacketFile* file, int32_t packet);
+  // MCX.EXE 2.99.7.2601 @ 0x006fb710 ?addVehicle@LogVehicleList@@QAEPAVLogVehicle@@PAVFitIniFile@@HHH@Z. FIX (A): docs/fixes.md (LogVehicleList::addVehicle).
+  LogVehicle* addVehicle(FitIniFile* file, int32_t required, int32_t sorted, int32_t blocks);
+  // MCX.EXE 2.99.7.2601 @ 0x006fc380 ?removeVehicle@LogVehicleList@@QAEJE@Z
+  int32_t removeVehicle(uint8_t index);
+  // MCX.EXE 2.99.7.2601 @ 0x006fc3c0 ?removeVehicle@LogVehicleList@@QAEJPAVLogVehicle@@@Z
+  int32_t removeVehicle(LogVehicle* vehicle);
+  // MCX.EXE 2.99.7.2601 @ 0x006fc400 ?deleteVehicle@LogVehicleList@@QAEJPAVLogVehicle@@0@Z
+  int32_t deleteVehicle(LogVehicle* vehicle, LogVehicle* previous);
+  // MCX.EXE 2.99.7.2601 @ 0x006fc520 ?getVehicleInfo@LogVehicleList@@QAEJJAAPAVLogVehicle@@@Z
+  int32_t getVehicleInfo(int32_t index, LogVehicle*& out);
+  // MCX.EXE 2.99.7.2601 @ 0x006fc560 ?getVehicleCount@LogVehicleList@@QAEJXZ
+  int32_t getVehicleCount();
+  // MCX.EXE 2.99.7.2601 @ 0x006fc570 ?getVehicleSize@LogVehicleList@@QAEJK@Z (never called; preserved)
+  int32_t getVehicleSize(uint32_t index);
+  // MCX.EXE 2.99.7.2601 @ 0x006fc5b0 ?getBinaryData@LogVehicleList@@QAEJKPAX@Z (never called; preserved)
+  int32_t getBinaryData(uint32_t index, void* buffer);
+  // MCX.EXE 2.99.7.2601 @ 0x006fc660 ?saveVehicleText@LogVehicleList@@QAEJPADJ@Z
+  int32_t saveVehicleText(const char* name, int32_t index);
+  // MCX.EXE 2.99.7.2601 @ 0x006fc6a0 ?saveVehicleBinary@LogVehicleList@@QAEJPADJ@Z (never called; preserved)
+  int32_t saveVehicleBinary(const char* name, int32_t index);
+
+  LogVehicle* head = nullptr;  // +0x0
+  int32_t count = 0;           // +0x4
+};
+class LogWarriorList {
+ public:
+  // MCX.EXE 2.99.7.2601 @ 0x006e8fc0 ??0LogWarriorList@@QAE@XZ
+  LogWarriorList() = default;
+  // MCX.EXE 2.99.7.2601 @ 0x006e8fd0 ?destroy@LogWarriorList@@QAEXXZ
+  void destroy();
+  // MCX.EXE 2.99.7.2601 @ 0x006e9000 ?addWarrior@LogWarriorList@@QAEJPADH@Z
+  int32_t addWarrior(const char* name, int32_t sorted);
+  // MCX.EXE 2.99.7.2601 @ 0x006e9080 ?replaceWarrior@LogWarriorList@@QAEJPAVPacketFile@@J@Z
+  int32_t replaceWarrior(PacketFile* file, int32_t packet);
+  // MCX.EXE 2.99.7.2601 @ 0x006e9620 ?addWarrior@LogWarriorList@@QAEJPAVPacketFile@@JH@Z
+  int32_t addWarrior(PacketFile* file, int32_t packet, int32_t sorted);
+  // MCX.EXE 2.99.7.2601 @ 0x006e96b0 ?addWarrior@LogWarriorList@@QAEJPAVFitIniFile@@H@Z. FIX (A): docs/fixes.md (LogWarriorList::addWarrior).
+  int32_t addWarrior(FitIniFile* file, int32_t sorted);
+  // MCX.EXE 2.99.7.2601 @ 0x006ea4a0 ?addWarrior@LogWarriorList@@QAEJPAVLogWarrior@@H@Z
+  int32_t addWarrior(LogWarrior* warrior, int32_t sorted);
+  // MCX.EXE 2.99.7.2601 @ 0x006ea570 ?extractWarrior@LogWarriorList@@QAEJJAAPAVLogWarrior@@@Z
+  int32_t extractWarrior(int32_t index, LogWarrior*& out);
+  // MCX.EXE 2.99.7.2601 @ 0x006ea5d0 ?heal@LogWarriorList@@QAEXJ@Z
+  void heal(int32_t amount);
+  // MCX.EXE 2.99.7.2601 @ 0x006ea630 ?removeWarriorAtIndex@LogWarriorList@@QAEJJ@Z
+  int32_t removeWarriorAtIndex(int32_t index);
+  // MCX.EXE 2.99.7.2601 @ 0x006ea660 ?removeWarrior@LogWarriorList@@QAEJE@Z
+  int32_t removeWarrior(uint8_t id);
+  // MCX.EXE 2.99.7.2601 @ 0x006ea690 ?deleteWarrior@LogWarriorList@@QAEJPAVLogWarrior@@0@Z
+  int32_t deleteWarrior(LogWarrior* warrior, LogWarrior* previous);
+  // MCX.EXE 2.99.7.2601 @ 0x006ea7c0 ?getWarriorCount@LogWarriorList@@QAEJXZ
+  int32_t getWarriorCount();
+  // MCX.EXE 2.99.7.2601 @ 0x006ea7d0 ?getWarriorSize@LogWarriorList@@QAEJK@Z (never called; preserved)
+  int32_t getWarriorSize(uint32_t id);
+  // MCX.EXE 2.99.7.2601 @ 0x006ea800 ?getWarriorProfile@LogWarriorList@@QAEJKPAD@Z
+  int32_t getWarriorProfile(uint32_t id, char* out);
+  // MCX.EXE 2.99.7.2601 @ 0x006ea850 ?getWarriorBrain@LogWarriorList@@QAEJKPAD@Z
+  int32_t getWarriorBrain(uint32_t id, char* out);
+  // MCX.EXE 2.99.7.2601 @ 0x006ea8a0 ?getID@LogWarriorList@@QAEJJ@Z
+  int32_t getID(int32_t index);
+  // MCX.EXE 2.99.7.2601 @ 0x006ea8d0 ?getBinaryData@LogWarriorList@@QAEJKPAX@Z (never called; preserved)
+  int32_t getBinaryData(uint32_t id, void* buffer);
+  // MCX.EXE 2.99.7.2601 @ 0x006ea9f0 ?saveWarriorText@LogWarriorList@@QAEJPADJ@Z
+  int32_t saveWarriorText(const char* name, int32_t index);
+  // MCX.EXE 2.99.7.2601 @ 0x006eaa30 ?getWarriorInfo@LogWarriorList@@QAEJJAAPAVLogWarrior@@@Z
+  int32_t getWarriorInfo(int32_t index, LogWarrior*& out);
+  // MCX.EXE 2.99.7.2601 @ 0x006eaa70 ?getWarriorIndex@LogWarriorList@@QAEJPAVLogWarrior@@@Z
+  int32_t getWarriorIndex(LogWarrior* warrior);
+  // MCX.EXE 2.99.7.2601 @ 0x006eaaa0 ?exists@LogWarriorList@@QAEHPAD@Z
+  int32_t exists(const char* callsign);
+  // MCX.EXE 2.99.7.2601 @ 0x006eab00 ?saveWarriorBinary@LogWarriorList@@QAEJPADJ@Z (never called; preserved)
+  int32_t saveWarriorBinary(const char* name, int32_t index);
+  // MCX.EXE 2.99.7.2601 @ 0x006eac50 ?setDeployed@LogWarriorList@@QAEXJH@Z
+  void setDeployed(int32_t index, int32_t deployed);
+  // MCX.EXE 2.99.7.2601 @ 0x006eac90 ?reorder@LogWarriorList@@QAEXXZ
+  void reorder();
+
+  LogWarrior* head = nullptr;  // +0x0
+  int32_t count = 0;           // +0x4
+};
+// FIX (A): docs/fixes.md (LogWarriorHooks)
+struct LogWarriorHooks {
+  LogInvBlock* (*newPilotBlock)(LogWarrior* warrior) = nullptr;  // lObject::operator new(0x4d8), PilotInventoryBlock::init 0x006d5f60
+  void (*destroyBlock)(void* block) = nullptr;                   // the block's destructor (vtable slot 0, 1)
+  int32_t (*profileWriter)(const char* name, LogWarrior* warrior) = nullptr;  // MissionLogisticsBridge::logisticsWarriorProfileWriter 0x00714990
+};
+extern LogWarriorHooks logWarriorHooks;
+// FIX (A): docs/fixes.md (LogVehicleHooks)
+struct LogVehicleHooks {
+  LogInvBlock* (*newInventoryBlock)(LogVehicle* vehicle) = nullptr;  // lObject::operator new(0x4d4), VehicleInventoryBlock::init 0x006d7410
+  void* (*newRepairBlock)(LogVehicle* vehicle) = nullptr;            // lObject::operator new(0x4e0), VehicleRepairBlock::init 0x0071d4d0
+  void* (*newBriefingBox)(LogVehicle* vehicle) = nullptr;            // lObject::operator new(0x4c8), BriefingBox::init 0x0071e6c0
+  void (*destroyBlock)(void* block) = nullptr;                       // the block's destructor (vtable slot 0, 1)
+  int32_t (*profileWriter)(const char* name, LogVehicle* vehicle, int32_t flag) = nullptr;  // MissionLogisticsBridge::logisticsVehicleProfileWriter 0x007144c0
+};
+extern LogVehicleHooks logVehicleHooks;
 struct LogisticsHooks {
-  void (*warriorInfo)(LogWarriorList* list, int32_t index, LogWarrior** out) = nullptr;  // LogWarriorList::getWarriorInfo 0x006eaa30
   void (*setPilotStats)(void* repairBlock, lPort* port) = nullptr;              // MechRepairBlock::setPilotStats 0x0071b3e0
   void (*setPilotHealth)(void* repairBlock, lPort* port) = nullptr;             // MechRepairBlock::setPilotHealth 0x0071b940
   void (*clearPilot)(void* repairBlock) = nullptr;                              // MechRepairBlock::clearPilot 0x0071b300
@@ -301,7 +482,7 @@ struct LogMechHooks {
   void* (*newBriefingBox)(LogMech* mech) = nullptr;                    // lObject::operator new(0x4c8), BriefingBox::init 0x0071e6c0
   void (*destroyBlock)(void* block) = nullptr;                         // the block's destructor (vtable slot 0, 1)
   void (*removeFromInventoryPane)(void* repairBlock) = nullptr;        // 0x006ed5b0: slot 0x2c of the pane at globalLogPtr +0x4e8 +0x4c8
-  int32_t (*mechProfileWriter)(const char* name, LogMech* mech, int32_t flag) = nullptr;  // MissionLogisticsBridge::logisticsMechProfileWriter
+  int32_t (*mechProfileWriter)(const char* name, LogMech* mech, int32_t flag) = nullptr;  // MissionLogisticsBridge::logisticsMechProfileWriter 0x00713ca0
 };
 extern LogMechHooks logMechHooks;
 

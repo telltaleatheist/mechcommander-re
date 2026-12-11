@@ -648,8 +648,11 @@ int32_t CompareLogMechIDs(const void* a, const void* b) {
 int32_t CompareLogVehicleIDs(const void* a, const void* b) {
   const LogVehicle* x = *static_cast<LogVehicle* const*>(a);
   const LogVehicle* y = *static_cast<LogVehicle* const*>(b);
-  if (x->id < y->id) return -1;
-  return y->id < x->id;
+  int32_t xId, yId;
+  std::memcpy(&xId, x->fileName + 4, 4);
+  std::memcpy(&yId, y->fileName + 4, 4);
+  if (xId < yId) return -1;
+  return yId < xId;
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006fc7d0 ?display@DragIcon@@UAEXXZ (DragIcon::display)
@@ -671,7 +674,7 @@ void Logistics::setPilot(int32_t mechIndex, int32_t pilotIndex) {
   list->getMechInfo(mechIndex, &mech);
   LogWarrior* warrior = nullptr;
   if (pilotIndex >= 0) {
-    logisticsHooks.warriorInfo(logFields.warriorsB, pilotIndex, &warrior);
+    logFields.warriorsB->getWarriorInfo(pilotIndex, warrior);
     warrior->block->mech = mech;
     mech->pilot = pilotIndex;
     logisticsHooks.setPilotStats(mech->repairBlock, nullptr);
@@ -679,7 +682,7 @@ void Logistics::setPilot(int32_t mechIndex, int32_t pilotIndex) {
     mech->calcPilotModifier();
     return;
   }
-  logisticsHooks.warriorInfo(logFields.warriorsB, mech->pilot, &warrior);
+  logFields.warriorsB->getWarriorInfo(mech->pilot, warrior);
   warrior->block->mech = nullptr;
   logisticsHooks.clearPilot(mech->repairBlock);
   mech->pilot = pilotIndex;
@@ -761,7 +764,7 @@ void Logistics::reorderVehicles() {
   while (current = next, before = previous, current != nullptr) {
     next = current->next;
     previous = current;
-    if (current->deployed != 0) {
+    if (current->assigned != 0) {
       if (before == nullptr)
         a->head = next;
       else
@@ -782,8 +785,8 @@ void Logistics::reorderVehicles() {
   while (current = next, before = last, current != nullptr) {
     next = current->next;
     last = current;
-    if (current->deployed == 0) {
-      for (; walk != nullptr && walk->tonnage < current->tonnage; walk = walk->next) tail = walk;
+    if (current->assigned == 0) {
+      for (; walk != nullptr && walk->curTonnage < current->curTonnage; walk = walk->next) tail = walk;
       if (tail == nullptr) {
         if (before == nullptr)
           b->head = b->head->next;
@@ -823,7 +826,7 @@ void Logistics::reorderWarriors() {
   LogWarrior* previous;             // iVar5
   while (previous = current, current = next, current != nullptr) {
     next = current->next;
-    if (current->field8c != 0) {
+    if (current->assigned != 0) {
       if (walkB != nullptr) {
         do {
           LogWarrior* at = walkB;
@@ -873,7 +876,7 @@ void Logistics::reorderWarriors() {
         return;
       }
       nextB = moving->next;
-    } while (moving->field8c != 0);
+    } while (moving->assigned != 0);
     LogWarrior* beforeA = tailA;    // iVar5
     bool placed = false;
     if (walkA != nullptr) {
@@ -884,8 +887,8 @@ void Logistics::reorderWarriors() {
           tailA = beforeA;
           for (;;) {
             if (walkA == nullptr) break;
-            const auto* x = walkA->name;
-            const auto* y = moving->name;
+            const auto* x = walkA->callsign;
+            const auto* y = moving->callsign;
             int32_t cmp = 0;
             for (;; ++x, ++y) {
               if (*x != *y) {
@@ -957,14 +960,14 @@ int32_t Logistics::requiredAssigned() {
     if (v->required == 0) continue;
     bool found = false;
     for (LogVehicle* w = logFields.vehiclesB->head; w != nullptr; w = w->next)
-      if (v->field30 == w->field30) {
+      if (v->chassis == w->chassis) {
         found = true;
         break;
       }
     if (!found) result = 0;
   }
   for (LogVehicle* w = logFields.vehiclesB->head; w != nullptr; w = w->next)
-    if (w->required != 0 && w->field78 == 0) result = 0;
+    if (w->required != 0 && w->deployed == 0) result = 0;
   return result;
 }
 
@@ -1123,9 +1126,9 @@ void Logistics::drawVehicleBodyLoc(LogVehicle* vehicle, int32_t location, lPort*
   auto* picture = new lPort;  // 0x006d8789, left at 0x006d87c9
   // FIX (A): docs/fixes.md (Logistics::drawMechBodyLoc): the original reads past the vehicle for a location past 15.
   if (location < 0 || location > 15) return;
-  const uint8_t* part = vehicle->part - 0xa0;
+  const uint8_t* part = vehicle->part - 0x9c;
   if (part[location + 0xab] == 0) return;
   const int32_t percent = crt_ftol(double(part[location + 0xb0]) / double(part[location + 0xab]) * 100.0);
   const int32_t fade = fadeOf(percent, part[location + 0xa6] == 0);
-  drawBodyLoc(picture, logFields.vehicleShapes[vehicle->type], location, port, x, y, fade);
+  drawBodyLoc(picture, logFields.vehicleShapes[vehicle->nameIndex], location, port, x, y, fade);
 }

@@ -99,7 +99,7 @@ int32_t LogMechList::getMechIndex(LogMech* mech) {
 int32_t LogMech::calcPilotModifier() {
   if (-1 < pilot && pilot < logFields.warriorsB->count) {
     LogWarrior* warrior = nullptr;
-    logisticsHooks.warriorInfo(logFields.warriorsB, pilot, &warrior);
+    logFields.warriorsB->getWarriorInfo(pilot, warrior);
     int32_t tier;
     if (40.0 <= double(curTonnage)) {
       if (60.0 <= double(curTonnage)) {
@@ -356,7 +356,7 @@ float LogMech::calcStatus() {
     pilotWarrior = warrior;
   } else {
     pilotWarrior = nullptr;
-    logisticsHooks.warriorInfo(logFields.warriorsB, pilot, &pilotWarrior);
+    logFields.warriorsB->getWarriorInfo(pilot, pilotWarrior);
   }
   if (pilotWarrior != nullptr) skill = float(double(int32_t(pilotWarrior->skills[3])) * 0.02);
   for (; item != nullptr; item = item->next) {
@@ -392,7 +392,7 @@ float LogMech::calcStatus() {
   float multiplier;
   if (pilotWarrior != nullptr) {
     // FIX (A): docs/fixes.md (LogMech)
-    const int32_t index = crt_ftol(double(pilotWarrior->skillValue));
+    const int32_t index = crt_ftol(double(pilotWarrior->wounds));
     multiplier = (0 <= index && index < 8) ? table[index] : 0.0f;
   } else {
     multiplier = headFactor;

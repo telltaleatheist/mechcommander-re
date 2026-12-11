@@ -10,8 +10,8 @@ class FitIniFile;
 class GenericScreen;
 class InventoryList;
 class LogMechList;
-struct LogVehicleList;
-struct LogWarriorList;
+class LogVehicleList;
+class LogWarriorList;
 
 // Stand-ins for functions of other stories; docs/logistics.md, L2.
 // The real calls the hooks below default to. FIX (A): docs/fixes.md (LogGenHooks).
@@ -44,6 +44,7 @@ struct LogisticsFields {
   void* mechShapes[24] = {};             // +0x5fc
   void* vehicleShapes[24] = {};          // +0x65c
   int32_t itemValue[0x100] = {};         // +0x149c
+  int32_t warriorIdCounter = 0;          // +0x18a0
   int32_t requiredAssigned = 0;          // +0x18f4
 };
 extern LogisticsFields logFields;
