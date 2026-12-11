@@ -3304,3 +3304,135 @@ TEST(gui_logistics_l18_guards) {
   logisticsHeap = nullptr;
   if (!hadApplication) application = nullptr;
 }
+
+// MC1-241: Logistics::loadCampaign with wild input (ASan): the multiplayer branch with a home team of no players and a resource
+// text that is not a number, and a single-player campaign with components, pilots and a mission number the master file lacks
+// (FIX (A), docs/fixes.md Logistics::loadCampaign).
+TEST(gui_logistics_l14_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l14_guards/";
+  std::filesystem::create_directories(dir);
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  char savedSave[sizeof savePath], savedMission[sizeof missionPath];
+  std::memcpy(savedSave, savePath, sizeof savePath);
+  std::memcpy(savedMission, missionPath, sizeof missionPath);
+  std::snprintf(savePath, sizeof savePath, "%s", dir.c_str());
+  std::snprintf(missionPath, sizeof missionPath, "%s", dir.c_str());
+  {
+    std::ofstream fit(dir + "purchase.fit", std::ios::binary);
+    fit << "FITini\r\n[PilotCosts]\r\nl Green = 10\r\nl Regular = 20\r\nl Veteran = 30\r\nl Elite = 40\r\nFITend\r\n";
+  }
+  const std::string campaign =
+      "FITini\r\n[General]\r\nst purchaseFile = \"pf\"\r\n[Multiplayer]\r\nst MissionName = \"net\"\r\nFITend\r\n";
+  {
+    PacketFile packets;
+    EXPECT(packets.create((dir + "mp.pkk").c_str()) == 0);
+    packets.reserve(1);
+    EXPECT(packets.writePacket(0, reinterpret_cast<const uint8_t*>(campaign.data()), int32_t(campaign.size()), STORAGE_RAW) ==
+           int32_t(campaign.size()));
+    packets.close();
+  }
+  static int asserts = 0;
+  asserts = 0;
+  const AssertHooks savedHooks = assertHooks;
+  assertHooks.showDialog = [](const char*, uint32_t) {
+    ++asserts;
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+  };
+  const CampaignHooks savedCampaign = campaignHooks;
+  static int32_t calls = 0;
+  calls = 0;
+  campaignHooks = CampaignHooks();
+  campaignHooks.setUpMPPurchasing = [](const char*) { ++calls; };
+  campaignHooks.createPurVehiclePane = [](LogInvScreen*, int32_t) { ++calls; };
+  campaignHooks.createMechInvBlock = [](LogInvScreen*) { ++calls; };
+  campaignHooks.createPilotInvBlock = [](LogInvScreen*) { ++calls; };
+  campaignHooks.createCompInvBlock = [](LogInvScreen*) { ++calls; };
+  campaignHooks.createVhclInvBlock = [](LogInvScreen*) { ++calls; };
+  campaignHooks.createVehiclePane = [](LogInvScreen*) { ++calls; };
+  campaignHooks.mpResourceText = [](int32_t) { return "100"; };
+  campaignHooks.initAgain = [](char*) { ++calls; };
+  const BriefingScreenHooks savedScreenHooks = briefingScreenHooks;
+  briefingScreenHooks = BriefingScreenHooks();
+  briefingScreenHooks.team = [] { return 1; };
+  briefingScreenHooks.homeTeamCount = [] { return 0; };
+  const LogScreenHooks savedSwitch = logScreenHooks;
+  logScreenHooks = LogScreenHooks();
+  logScreenHooks.setUpInventory = [](LogInvScreen*, int32_t) { ++calls; };
+  logScreenHooks.activateTgaPalette = [](const char*) { ++calls; };
+  const LogisticsFields savedFields = logFields;
+  static char netMission[0x80];
+  logFields.networkMission = netMission;
+  logFields.inventory = logFields.purchaseComponents = nullptr;
+  logFields.purchaseMechs = nullptr;
+  logFields.purchaseVehicles = nullptr;
+  logFields.purchasePilots = nullptr;
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x400000, "LogisticsHeap") == 0);
+  auto* briefing = new BriefingScreen;
+  logFields.briefingScreen = briefing;
+  const bool hadApplication = application != nullptr;
+  if (!hadApplication) application = new aSystem;
+  auto* window = new lObject;
+  lObject* savedWindow = static_cast<lObject*>(events.screenWindow);
+  events.screenWindow = window;
+  auto* lab = new LogInvScreen;
+  lab->lObject::init(0, 0, 0x100, 0x80, nullptr, nullptr);
+  logFields.labScreen = lab;
+  logFields.networkWindow = nullptr;
+  logFields.warriorsA = new LogWarriorList;
+  logFields.warriorsB = new LogWarriorList;
+  logFields.mechsA = new LogMechList;
+  logFields.mechsB = new LogMechList;
+  logFields.vehiclesA = new LogVehicleList;
+  logFields.vehiclesB = new LogVehicleList;
+  void* const savedPlayer = events.MPlayer;
+  Mission* const savedMissionPtr = events.mission;
+  static Mission guardMission;
+  events.mission = &guardMission;
+  events.MPlayer = &guardMission;
+  Logistics log;
+  EXPECT(log.loadCampaign(const_cast<char*>("mp"), const_cast<char*>(".pkk"), 0, 0) == 0);
+  EXPECT(calls > 0);
+  EXPECT(ResourcePoints == 100);
+  // The file is not there: the asserts are ignored and the call ends.
+  asserts = 0;
+  log.loadCampaign(const_cast<char*>("absent"), const_cast<char*>(".pkk"), 0, 0);
+  EXPECT(asserts > 0);
+
+  logFields.mechsB->destroy();
+  delete logFields.mechsB;
+  delete logFields.mechsA;
+  delete logFields.warriorsA;
+  delete logFields.warriorsB;
+  delete logFields.vehiclesA;
+  delete logFields.vehiclesB;
+  logFields.inventory->destroy();
+  delete logFields.inventory;
+  logFields.purchaseComponents->destroy();
+  delete logFields.purchaseComponents;
+  delete briefing;
+  delete lab;
+  delete window;
+  events.screenWindow = savedWindow;
+  logisticsHeap->walkHeap();
+  EXPECT(logisticsHeap->heapState == 0);
+  logisticsHeap->destroy();
+  delete logisticsHeap;
+  logisticsHeap = nullptr;
+  if (!hadApplication) {
+    delete application;
+    application = nullptr;
+  }
+  events.MPlayer = savedPlayer;
+  events.mission = savedMissionPtr;
+  logFields = savedFields;
+  logScreenHooks = savedSwitch;
+  briefingScreenHooks = savedScreenHooks;
+  campaignHooks = savedCampaign;
+  assertHooks = savedHooks;
+  std::memcpy(savePath, savedSave, sizeof savePath);
+  std::memcpy(missionPath, savedMission, sizeof missionPath);
+  std::filesystem::current_path(savedDir);
+}

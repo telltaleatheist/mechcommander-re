@@ -4,7 +4,9 @@
 #include <new>
 #include <vector>
 
+#include "HonorB.h"
 #include "Lib/Heap.h"
+#include "Object/objtype.h"
 #include "Object/cmponent.h"
 #include "Vfx/vfx.h"
 #include "gui/asystem.h"
@@ -13,11 +15,13 @@
 #include "gui/winput.h"
 #include "logistics/logbri.h"
 #include "logistics/loggen.h"
+#include "Lib/Inifile.h"
 #include "logistics/logistics.h"
 #include "logistics/mrblock.h"
 #include "logistics/ticker.h"
 #include "mission/mission.h"
 #include "Sound/soundsys.h"
+#include <map>
 #include <string>
 #include "mission/scenario.h"
 
@@ -717,7 +721,7 @@ PROBE int32_t probe_s13_timers(int32_t which, int32_t* out) {
 }
 PROBE void probe_s13_detach() {
   for (aObject* a : {static_cast<aObject*>(logFields.ticker), static_cast<aObject*>(s13Chat), static_cast<aObject*>(s13NetWin)})
-    if (a->parent != nullptr) a->parent->removeChild(a);
+    if (a != nullptr && a->parent != nullptr) a->parent->removeChild(a);
 }
 PROBE void probe_s13_free(int32_t which) {
   switch (which) {
@@ -745,4 +749,206 @@ PROBE void probe_s13_free(int32_t which) {
       logFields.requiredAssigned = 0;
       break;
   }
+}
+
+// L14 (docs/logistics.md): Logistics::loadCampaign and the purchase set-ups on the L13 world. The purchase lists, the
+// unported screens' blocks, setUpMPPurchasing, saveCampaign and Mission::initAgain are logged as the original's stand-ins log
+// them; the pilot list is a table of records whose descIndex comes from the test.
+namespace {
+std::vector<PurPilotData*> c14Pilots;
+std::map<std::string, int32_t> c14Desc;
+std::vector<int32_t> c14Out;
+std::string c14Name, c14Ext;
+char c14Save[0x100];
+
+void c14Text(const char* text) {
+  const int32_t n = text != nullptr ? int32_t(std::strlen(text)) : 0;
+  fsPush({n});
+  for (int32_t i = 0; i < n; ++i) fsPush({uint8_t(text[i])});
+}
+int32_t c14Kind(LogInvScreen* s) { return s == nullptr ? 0 : s == s13Purchase ? 1 : s == s13Lab ? 2 : 3; }
+}  // namespace
+
+PROBE void probe_c14_desc(const char* name, int32_t value) { c14Desc[name] = value; }
+
+PROBE void probe_c14_hooks() {
+  logisticsHooks.setPilotStats = [](void*, lPort*) {};
+  logisticsHooks.setPilotHealth = [](void*, lPort*) {};
+  auto& h = campaignHooks;
+  h.newMechList = []() { fsPush({100}); return reinterpret_cast<PurMechList*>(new char[8]()); };
+  h.destroyMechList = [](PurMechList*) { fsPush({101}); };
+  h.deleteMechList = [](PurMechList*) { fsPush({101}); };
+  h.initMechList = [](PurMechList*) { fsPush({103}); };
+  h.addPurMech = [](PurMechList*, const char* a, int32_t ca, const char* j, int32_t cj, const char* w, int32_t cw) {
+    fsPush({104});
+    c14Text(a);
+    fsPush({ca});
+    c14Text(j);
+    fsPush({cj});
+    c14Text(w);
+    fsPush({cw});
+  };
+  h.modPurMech = [](PurMechList*, const char* a, int32_t ca, int32_t cj, int32_t cw) {
+    fsPush({105});
+    c14Text(a);
+    fsPush({ca, cj, cw});
+  };
+  h.newVehicleList = []() { fsPush({106}); return reinterpret_cast<PurVehicleList*>(new char[8]()); };
+  h.destroyVehicleList = [](PurVehicleList*) { fsPush({107}); };
+  h.deleteVehicleList = [](PurVehicleList*) { fsPush({107}); };
+  h.initVehicleList = [](PurVehicleList*) { fsPush({109}); };
+  h.addPurVehicle = [](PurVehicleList*, const char* name, int32_t count) {
+    fsPush({110});
+    c14Text(name);
+    fsPush({count});
+  };
+  h.modPurVehicle = [](PurVehicleList*, const char* name, int32_t count) {
+    fsPush({111});
+    c14Text(name);
+    fsPush({count});
+  };
+  h.destroyPilotList = [](PurPilotList* list) {
+    fsPush({112});
+    c14Pilots.clear();
+    list->count = 0;
+  };
+  h.addPilot = [](PurPilotList* list, const char* profile, int32_t status) {
+    fsPush({113});
+    c14Text(profile);
+    fsPush({status});
+    auto* rec = new PurPilotData{};
+    auto it = c14Desc.find(profile);
+    rec->descIndex = uint32_t(it != c14Desc.end() ? it->second : -1);
+    rec->status = status;
+    c14Pilots.push_back(rec);
+    list->count = int32_t(c14Pilots.size());
+  };
+  h.setPilotStatus = [](PurPilotList*, int32_t descIndex, int32_t status) {
+    fsPush({114, descIndex, status});
+    for (PurPilotData* rec : c14Pilots)
+      if (int32_t(rec->descIndex) == descIndex) rec->status = status;
+  };
+  h.getPilotInfo = [](PurPilotList*, int32_t index, PurPilotData** out) {
+    fsPush({115, index});
+    *out = c14Pilots[size_t(index)];
+  };
+  h.createPurVehiclePane = [](LogInvScreen* s, int32_t a) { fsPush({116, c14Kind(s), a}); };
+  h.createVehiclePane = [](LogInvScreen* s) { fsPush({117, c14Kind(s)}); };
+  h.createMechInvBlock = [](LogInvScreen* s) { fsPush({118, c14Kind(s)}); };
+  h.createPilotInvBlock = [](LogInvScreen* s) { fsPush({119, c14Kind(s)}); };
+  h.createCompInvBlock = [](LogInvScreen* s) { fsPush({120, c14Kind(s)}); };
+  h.createVhclInvBlock = [](LogInvScreen* s) { fsPush({121, c14Kind(s)}); };
+  h.setUpMPPurchasing = [](const char* file) {
+    fsPush({122});
+    c14Text(file);
+  };
+  h.saveCampaign = [](const char* text) {
+    fsPush({123});
+    c14Text(text);
+  };
+  h.initAgain = [](char* name) {
+    fsPush({124});
+    c14Text(name);
+  };
+}
+
+// The record the stand-ins log for a pilot list before a call: forget the pilots.
+PROBE void probe_c14_reset() { c14Pilots.clear(); }
+
+// The world's paths and numbers: 0 savePath, 1 warriorPath, 2 objectPath, 3 missionName, 4 campaign name, 5 extension.
+PROBE void probe_c14_str(int32_t what, const char* text) {
+  switch (what) {
+    case 0: std::strncpy(savePath, text, sizeof savePath - 1); break;
+    case 1: std::strncpy(warriorPath, text, sizeof warriorPath - 1); break;
+    case 2: std::strncpy(objectPath, text, sizeof objectPath - 1); break;
+    case 3: std::strncpy(missionName, text, sizeof missionName - 1); break;
+    case 4: c14Name = text; break;
+    default: c14Ext = text; break;
+  }
+}
+// 0 CurPlanet, 1 Solo, 2 LastLogisticsMissionState, 3 missionNumber, 4 scenarioId, 5 movieId, 6 operation, 7 purMechs,
+// 8 purVehicles, 9 purPilots, 10 ResourcePoints, 11 planningTime.
+PROBE void probe_c14_set(int32_t what, int32_t value) {
+  switch (what) {
+    case 0: events.CurPlanet = value; break;
+    case 1: Solo = value; break;
+    case 2: LastLogisticsMissionState = value; break;
+    case 3: logFields.missionNumber = value; break;
+    case 4: events.mission->scenarioId = value; break;
+    case 5: events.mission->movieId = value; break;
+    case 6: logFields.operation = value; break;
+    case 7: logFields.purchaseMechs = value != 0 ? reinterpret_cast<PurMechList*>(new char[8]()) : nullptr; break;
+    case 8: logFields.purchaseVehicles = value != 0 ? reinterpret_cast<PurVehicleList*>(new char[8]()) : nullptr; break;
+    case 9: logFields.purchasePilots = value != 0 ? new PurPilotList{} : nullptr; break;
+    case 10: ResourcePoints = value; break;
+    case 12: logFields.noTonnageLimit = value; break;
+    default: logFields.planningTime = uint32_t(value); break;
+  }
+}
+// The scenario names loadCampaign reads (the world's one name for every number).
+PROBE void probe_c14_scenarios(const char* name, int32_t count) {
+  static std::vector<char*> list;
+  list.clear();
+  for (int32_t i = 0; i < count; ++i) list.push_back(const_cast<char*>(name));
+  events.mission->scenarios = list.data();
+}
+PROBE int32_t probe_c14_call(int32_t fromStart, int32_t keepPilots) {
+  return Logistics().loadCampaign(c14Name.c_str(), c14Ext.c_str(), fromStart, keepPilots);
+}
+// The globals the functions set, as numbers (text as its length and bytes).
+PROBE int32_t probe_c14_dump(int32_t* out, int32_t room) {
+  std::vector<int32_t> v;
+  auto text = [&](const char* t) {
+    if (t == nullptr) {
+      v.push_back(-1);
+      return;
+    }
+    v.push_back(int32_t(std::strlen(t)));
+    for (; *t != 0; ++t) v.push_back(uint8_t(*t));
+  };
+  v.insert(v.end(), {logFields.missionNumber, logFields.armorCost, logFields.internalCost, logFields.engineCost,
+                     logFields.pilotCost[0], logFields.pilotCost[1], logFields.pilotCost[2], logFields.pilotCost[3],
+                     logFields.operation, logFields.movieRequested, ResourcePoints, events.CurPlanet,
+                     events.mission->scenarioId, events.mission->movieId, int32_t(logFields.planningTime),
+                     int32_t(logFields.purchaseMechs != nullptr), int32_t(logFields.purchaseVehicles != nullptr),
+                     int32_t(logFields.purchasePilots != nullptr ? logFields.purchasePilots->count : -1),
+                     logFields.noTonnageLimit, int32_t(curDeployTonnage)});
+  int32_t clan;
+  std::memcpy(&clan, &logFields.clanCost, 4);
+  v.push_back(clan);
+  for (const auto& slot : logFields.deployedMech) v.insert(v.end(), {slot[0], slot[1]});
+  text(logFields.purchaseFile);
+  text(logFields.campaignBriefing);
+  text(logFields.movieName);
+  text(missionName);
+  for (PurPilotData* rec : c14Pilots) v.insert(v.end(), {int32_t(rec->descIndex), rec->status});
+  auto repairIndex = [&](void* block) {
+    int32_t index = -1;
+    if (block != nullptr) std::memcpy(&index, static_cast<uint8_t*>(block) + 0x4bc, 4);
+    v.push_back(index);
+  };
+  for (LogMechList* list : {logFields.mechsA, logFields.mechsB})
+    for (LogMech* m = list->head; m != nullptr; m = m->next) repairIndex(m->repairBlock);
+  for (LogVehicleList* list : {logFields.vehiclesA, logFields.vehiclesB})
+    for (LogVehicle* x = list->head; x != nullptr; x = x->next) repairIndex(x->repairBlock);
+  if (int32_t(v.size()) > room) return -int32_t(v.size());
+  std::memcpy(out, v.data(), v.size() * 4);
+  return int32_t(v.size());
+}
+
+// loadCampaign deletes the network window itself: the L13 world must not free it again.
+PROBE void probe_c14_netgone() { s13NetWin = nullptr; }
+
+// Logistics::loadQuickStart on the FIT file at path.
+PROBE void probe_c14_quick(const char* path) {
+  FitIniFile file;
+  if (file.open(const_cast<char*>(path), READ, 0x32) != 0) return;
+  Logistics().loadQuickStart(&file);
+  file.close();
+}
+
+PROBE void probe_c14_wipe() {
+  aPort* port = fsScreen->lport();
+  if (port != nullptr && port->bitmap() != nullptr && port->bitmap()->buffer != nullptr)
+    std::memset(port->bitmap()->buffer, 0, size_t(port->width() * port->height()));
 }

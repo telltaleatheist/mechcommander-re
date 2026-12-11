@@ -902,3 +902,35 @@ PROBE void probe_br_poke(int32_t kind, int32_t h, int32_t index, int32_t field, 
   }
 }
 
+
+// L14: the inventory (0) or the purchase components (1) loadCampaign made, as the lists are dumped.
+PROBE int32_t probe_c14_inv(int32_t which, int32_t* out, int32_t room) {
+  std::vector<int32_t> v;
+  InventoryList* list = which == 0 ? logFields.inventory : logFields.purchaseComponents;
+  if (list == nullptr) v.push_back(-99);
+  else dumpList(list, v);
+  if (int32_t(v.size()) > room) return -int32_t(v.size());
+  std::memcpy(out, v.data(), v.size() * 4);
+  return int32_t(v.size());
+}
+
+// L14: the blocks addMech makes with `blocks` set, as stand-ins (the same heap blocks the original's lObject::operator new makes).
+PROBE void probe_c14_blocks() {
+  logMechHooks.newRepairBlock = [](LogMech*) -> void* {
+    void* block = heapObjectNew(logisticsHeap, 0x584, 0x584);
+    std::memset(block, 0, 0x584);
+    return block;
+  };
+  logMechHooks.newInventoryBlock = [](LogMech*) -> LogInvBlock* { return pilBlock(0x4cc); };
+  // (no log of the destroys: the original's destructor stand-in cannot tell a block's from the briefing boxes' children's)
+  auto destroy = [](void* block) { heapObjectDelete(logisticsHeap, block); };
+  logMechHooks.destroyBlock = destroy;
+  logWarriorHooks.destroyBlock = destroy;
+  logVehicleHooks.destroyBlock = destroy;
+  logVehicleHooks.newRepairBlock = [](LogVehicle* v) -> void* {
+    pilLog.push_back(3), pilLog.push_back(v->nameIndex);
+    void* block = heapObjectNew(logisticsHeap, 0x4e0, 0x4e0);
+    std::memset(block, 0, 0x4e0);
+    return block;
+  };
+}

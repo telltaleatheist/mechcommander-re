@@ -1839,3 +1839,15 @@ When a mission ends the game writes the next mission's starting force from what 
   never freed.
 - The slide between two logistics screens runs for a quarter second by the clock, drawing as many frames as the machine
   manages; the new page moves in at 1708 pixels a second.
+
+## Loading a campaign (MC1-241)
+
+- The counts in a campaign file (warriors, mechs, vehicles, components, and the assigned ones) are read as unsigned numbers; a
+  count written with a sign is not found and stops the load.
+- The assigned warriors, mechs and vehicles are numbered on from whatever number the loop before them ended on. A campaign
+  file without a block of mechs, or of vehicles, numbers its assigned ones from a leftover value and may not find them.
+- A previous mission's results are read only when the campaign file names no mission number, and they are stored in the
+  save's `.pkk` under the scenario's name, not the campaign's.
+- A pilot lost in the last mission is taken off the roster and then marked as such in the purchase list by the freed record's
+  description index; it works in the original only because freed memory is left as it was.
+- With no player on the home team of a multiplayer game the resource points are the whole number, not a share.

@@ -853,6 +853,9 @@ void Mission::EndScenario() {
 void missionGetCurrentMission(void*) { Logistics().getCurrentMission(); }
 void missionShowLogScreen(void*, int32_t a, int32_t b) { Logistics().showLogScreen(a, b); }
 int32_t missionSetUpBriefingScreen(void*, int32_t a) { return Logistics().setUpBriefingScreen(a); }
+int32_t missionLoadCampaign(void*, const char* name, const char* ext, int32_t a, int32_t b) {
+  return Logistics().loadCampaign(name, ext, a, b);
+}
 
 namespace {
 // theInterface +0x9c, and its +0x798. FIX (A): docs/fixes.md (Mission::saveWindowStatus): none with no interface

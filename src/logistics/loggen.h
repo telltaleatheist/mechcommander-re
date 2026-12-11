@@ -106,6 +106,15 @@ struct LogisticsFields {
   PurVehicleList* purchaseVehicles = nullptr;  // +0x20c
   PurPilotList* purchasePilots = nullptr;      // +0x210
   float dropOffset[24][3] = {};          // +0x300 (a drop zone's four slots: OffsetX, OffsetY, Rotation)
+  int32_t armorCost = 0;                  // +0x494
+  int32_t internalCost = 0;               // +0x498
+  int32_t engineCost = 0;                 // +0x49c
+  int32_t pilotCost[4] = {};              // +0x4a0 (Green, Regular, Veteran, Elite)
+  float clanCost = 0.0f;                  // +0x4b0
+  int32_t operation = 0;                  // +0x508
+  char* campaignBriefing = nullptr;       // +0x18b4
+  uint32_t defaultPlanningTime = 0;       // +0x18fc
+  uint32_t planningTime = 0;              // +0x1900
   // +0x270 + 4 * i: a drop zone's PositionX at 2 * zone, PositionY at 2 * zone + 1
   void setMpPosition(int32_t i, float f) {
     if (i >= 4) {

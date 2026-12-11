@@ -638,3 +638,29 @@ its block and arguments): the log, each pane's port and children, each block's p
 pixels, both screens' pixels and the heap, after each of a random run of calls. `gui_logistics_l18_guards` (ASan) runs lists
 with blocks missing, no lists and no pictures. `diff_logistics_switch` and `gui_logistics_l13_guards` reach the changed
 seams and were run again.
+## L14: loading a campaign (MC1-241)
+
+Ported in `src/logistics/logcampaign.cpp`:
+
+| Address | Function | What it does |
+|---|---|---|
+| 0x006f4de0 | `loadCampaign` | opens the save's `.pkk`; the mission file, the purchase file, the resource points, the warriors, mechs, vehicles and components (named in the file or in the packets after it), the previous mission's results, the purchase set-up, the screens |
+| 0x006f1bc0 | `setUpCampaignPurchasing` | opens the purchase file (`<missionPath><file>.fit`): the armor, internal, engine and clan costs and the rest of the prices, then the purchasable lists through `setUpPurchasing`; returns a heap string (the purchase file's name) the caller frees |
+| 0x006f28a0 | `setUpPurchasing` | makes the purchase mech, vehicle and pilot lists and the purchase components from the packet file's last packet |
+| 0x006f31c0 | `setUpOldPurchasing` | reads the mission before's purchase file (`Header`: `NumMechs`, `NumVehicles`, `NumComponants`, `NumWarriors`) and applies it to the purchase lists, when the pilots are not kept |
+| 0x006f48c0 | `loadQuickStart` | the quick start's force, from the multiplayer file's `MPQuickStart` block |
+
+Retired: `MissionHooks::loadCampaign` (now a test seam defaulting to the ported function). The six `LogInvScreen` panes the
+loading builds (`createPurVehiclePane`, `createVehiclePane`, `createMechInvBlock`, `createPilotInvBlock`, `createCompInvBlock`,
+`createVhclInvBlock`, L18) are `CampaignHooks` that default to the ported methods; the campaign test replaces them with logging
+stand-ins on both sides. Not ported yet, as `CampaignHooks` (`docs/fixes.md`): the purchase lists' routines (L23, L24, L24b),
+`setUpMPPurchasing` (M2), `saveCampaign` (L10).
+
+Tests: `diff_logistics_campaign` runs the original's `loadCampaign` beside the port's on random campaign files (single
+player: warriors, mechs, vehicles and components named or packed, assigned ones, results of the mission before, from the
+start or not, pilots kept or not, both planets) and compares the logs of every hook call, the lists, the inventories, the
+globals, the logistics heap and the screens. It also runs `loadQuickStart` on random quick-start files (both teams, slots on or
+off, mechs and vehicles, with and without the tonnage limit, the repair blocks' indexes); the new mechs' pixels are not compared
+there (their conditions are heap leftovers in the original). The multiplayer branch of `loadCampaign` is not in the differential
+test (the session screen and network objects are not in its world); `gui_logistics_l14_guards` runs it under ASan with a home
+team of no players and a missing file.

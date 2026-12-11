@@ -646,6 +646,57 @@ struct LogScreenHooks {
 };
 extern LogScreenHooks logScreenHooks;
 
+// The purchase lists of L23, L24 and L24b, as far as Logistics reaches into them. FIX (A): docs/fixes.md (CampaignHooks).
+struct PurPilotData {  // 0x150 bytes, a PurPilotList record (0x00726f40)
+  uint8_t pad[0x134];
+  uint32_t descIndex;  // +0x134
+  int32_t field138;    // +0x138
+  int32_t status;      // +0x13c
+};
+// LogInvScreen::createPurVehiclePane 0x00709040 and the five panes beside it (ported in L18): the CampaignHooks defaults
+void campaignCreatePurVehiclePane(LogInvScreen* screen, int32_t arg);
+void campaignCreateVehiclePane(LogInvScreen* screen);
+void campaignCreateMechInvBlock(LogInvScreen* screen);
+void campaignCreatePilotInvBlock(LogInvScreen* screen);
+void campaignCreateCompInvBlock(LogInvScreen* screen);
+void campaignCreateVhclInvBlock(LogInvScreen* screen);
+// The routines Logistics::loadCampaign and the purchasing set-ups call that belong to later stories.
+// FIX (A): docs/fixes.md (CampaignHooks).
+struct CampaignHooks {
+  PurMechList* (*newMechList)() = nullptr;         // stands for operator new(8) and PurMechList::PurMechList 0x0071faf0 (L23)
+  void (*destroyMechList)(PurMechList* list) = nullptr;  // stands for PurMechList::destroy 0x0071fb10
+  void (*deleteMechList)(PurMechList* list) = nullptr;   // stands for PurMechList::destroy 0x0071fb10 and operator delete
+  void (*initMechList)(PurMechList* list) = nullptr;     // stands for PurMechList::init 0x0071fb00
+  // stands for PurMechList::addMech 0x007209e0
+  void (*addPurMech)(PurMechList* list, const char* a, int32_t aCount, const char* j, int32_t jCount, const char* w,
+                     int32_t wCount) = nullptr;
+  // stands for PurMechList::modMech 0x00720b40
+  void (*modPurMech)(PurMechList* list, const char* a, int32_t aCount, int32_t jCount, int32_t wCount) = nullptr;
+  PurVehicleList* (*newVehicleList)() = nullptr;   // stands for operator new(8) and PurVehicleList::PurVehicleList 0x00722d60 (L24)
+  void (*destroyVehicleList)(PurVehicleList* list) = nullptr;  // stands for PurVehicleList::destroy 0x00722d80
+  void (*deleteVehicleList)(PurVehicleList* list) = nullptr;   // stands for PurVehicleList::destroy 0x00722d80 and operator delete
+  void (*initVehicleList)(PurVehicleList* list) = nullptr;     // stands for PurVehicleList::init 0x00722d70
+  void (*addPurVehicle)(PurVehicleList* list, const char* name, int32_t count) = nullptr;  // stands for PurVehicleList::addVehicle 0x00722f00
+  void (*modPurVehicle)(PurVehicleList* list, const char* name, int32_t count) = nullptr;  // stands for PurVehicleList::modVehicle 0x00722e60
+  void (*destroyPilotList)(PurPilotList* list) = nullptr;  // stands for PurPilotList::destroy 0x00726960 (L24b)
+  void (*addPilot)(PurPilotList* list, const char* profile, int32_t status) = nullptr;       // stands for PurPilotList::addPilot 0x007269d0
+  void (*setPilotStatus)(PurPilotList* list, int32_t descIndex, int32_t status) = nullptr;   // stands for PurPilotList::setPilotStatus 0x00726f00
+  void (*getPilotInfo)(PurPilotList* list, int32_t index, PurPilotData** out) = nullptr;     // stands for PurPilotList::getPilotInfo 0x00726f40
+  void (*createPurVehiclePane)(LogInvScreen* screen, int32_t arg) = campaignCreatePurVehiclePane;  // stands for LogInvScreen::createPurVehiclePane 0x00709040 (L18)
+  void (*createVehiclePane)(LogInvScreen* screen) = campaignCreateVehiclePane;   // stands for LogInvScreen::createVehiclePane 0x00708e40
+  void (*createMechInvBlock)(LogInvScreen* screen) = campaignCreateMechInvBlock;  // stands for LogInvScreen::createMechInvBlock 0x00709660
+  void (*createPilotInvBlock)(LogInvScreen* screen) = campaignCreatePilotInvBlock; // stands for LogInvScreen::createPilotInvBlock 0x00709840
+  void (*createCompInvBlock)(LogInvScreen* screen) = campaignCreateCompInvBlock;  // stands for LogInvScreen::createCompInvBlock 0x00709a50
+  void (*createVhclInvBlock)(LogInvScreen* screen) = campaignCreateVhclInvBlock;  // stands for LogInvScreen::createVhclInvBlock 0x00709750
+  void (*setUpMPPurchasing)(const char* file) = nullptr;       // stands for Logistics::setUpMPPurchasing 0x006f2080 (M2)
+  void (*saveCampaign)(const char* text) = nullptr;            // stands for Logistics::saveCampaign 0x006f4dc0 (L10)
+  // stands for the text at [[[session screen +0x4cc (team 0) or +0x4d0] +0x4c0]]
+  const char* (*mpResourceText)(int32_t team) = nullptr;
+  // test seam: null runs the real Mission::initAgain 0x0072a7a0
+  void (*initAgain)(char* name) = nullptr;
+};
+extern CampaignHooks campaignHooks;
+
 class Logistics {
  public:
   // MCX.EXE 2.99.7.2601 @ 0x006f1a20 ?showLogScreen@Logistics@@QAEXHH@Z
@@ -664,6 +715,16 @@ class Logistics {
   int32_t setUpRepairScreen(int32_t slide);
   // MCX.EXE 2.99.7.2601 @ 0x006fc810 ?getCurrentMission@Logistics@@QAEXXZ
   void getCurrentMission();
+  // MCX.EXE 2.99.7.2601 @ 0x006f1bc0 ?setUpCampaignPurchasing@Logistics@@QAEPADPADPAVPacketFile@@@Z
+  char* setUpCampaignPurchasing(const char* purchaseFile, PacketFile* packets);
+  // MCX.EXE 2.99.7.2601 @ 0x006f28a0 ?setUpPurchasing@Logistics@@QAEXPAVPacketFile@@@Z
+  void setUpPurchasing(PacketFile* packets);
+  // MCX.EXE 2.99.7.2601 @ 0x006f31c0 ?setUpOldPurchasing@Logistics@@QAEXPAD@Z
+  void setUpOldPurchasing(const char* purchaseFile);
+  // MCX.EXE 2.99.7.2601 @ 0x006f48c0 ?loadQuickStart@Logistics@@QAEXPAVFitIniFile@@@Z
+  void loadQuickStart(FitIniFile* file);
+  // MCX.EXE 2.99.7.2601 @ 0x006f4de0 ?loadCampaign@Logistics@@QAEJPAD0HH@Z
+  int32_t loadCampaign(const char* name, const char* ext, int32_t fromStart, int32_t keepPilots);
   // MCX.EXE 2.99.7.2601 @ 0x006fce70 ?transition@Logistics@@QAEXPAVlPort@@0H@Z
   void transition(lPort* from, lPort* to, int32_t direction);
   // MCX.EXE 2.99.7.2601 @ 0x006fae20 ?setPilot@Logistics@@QAEXJJ@Z
