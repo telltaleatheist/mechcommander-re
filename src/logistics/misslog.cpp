@@ -143,11 +143,8 @@ float armorTonnageOf(const Mover* m) {
 // MCX.EXE 2.99.7.2601 @ 0x00711140 ?destroyAllFITFiles@@YAXPAD@Z (destroyAllFITFiles)
 // FIX (A): docs/fixes.md (destroyAllFITFiles): _findfirst and _findnext are the folder's entries ending ".fit".
 void destroyAllFITFiles(const char* path) {
-  namespace fs = std::filesystem;
-  std::error_code ec;
   std::vector<std::string> names;
-  for (fs::directory_iterator it(win32::diskPath(path), ec), end; !ec && it != end; it.increment(ec)) {
-    const std::string name = it->path().filename().string();
+  for (const std::string& name : win32::listDirectory(path)) {
     if (name.size() < 4) continue;
     std::string ext = name.substr(name.size() - 4);
     for (char& c : ext)

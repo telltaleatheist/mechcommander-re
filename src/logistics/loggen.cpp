@@ -917,8 +917,7 @@ std::vector<std::string> findFiles(const char* directory, const char* extension)
   std::error_code ec;
   std::vector<std::string> names;
   const size_t extLength = std::strlen(extension);
-  for (fs::directory_iterator it(win32::diskPath(directory), ec), end; !ec && it != end; it.increment(ec)) {
-    const std::string name = it->path().filename().string();
+  for (const std::string& name : win32::listDirectory(directory)) {
     if (name.size() < extLength) continue;
     std::string tail = name.substr(name.size() - extLength);
     for (char& c : tail)

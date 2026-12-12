@@ -106,6 +106,7 @@ int run_app(const AppOptions& options) {
   }
   if (!writeDir.empty()) std::filesystem::create_directories(writeDir, ec);
   setWriteFolder(writeDir);
+  win32::setWriteRedirect(writeDir);  // FIX (B): docs/fixes.md (win32 file layer)
   if (!writeDir.empty() && !mcfix::readSettings((std::filesystem::path(writeDir) / "mcg.cfg").string()))
     SDL_Log("mcg: mcg.cfg in the write folder couldn't be read");
   if (options.original) mcfix::options().bugFixes = false;
@@ -160,6 +161,7 @@ int run_app(const AppOptions& options) {
   gameHooks = GameHooks{};
   crashHooks = savedCrashHooks;
   setWriteFolder("");
+  win32::setWriteRedirect("");
   if (!options.gameDir.empty()) std::filesystem::current_path(before, ec);
   SDL_Quit();
   return code;

@@ -310,6 +310,20 @@ taken out. Before the game starts, `mcg` reads its own settings file, `mcg.cfg` 
 turns the bug-fix switch off, `docs/fixes.md`); `--original` turns it off over the file.
 The rest is joined with spaces into the game's line.
 
+## Where the game writes (FIX (B))
+
+The original writes beside its exe: the campaign's saves and result files (`data\savegame\*.sav`, `*.pkk`, the profiles it packs, under `data\savegame\temp\`). The rebuild's game folder is the player's own copy and is never written, so the file layer (`src/Lib/win32file.cpp`) sends writes to the write folder (`mcg --write-dir`; the program calls `win32::setWriteRedirect` with it):
+
+| Call | With a write folder set |
+|---|---|
+| read (`CreateFileA` for reading, `GetFileAttributesA`, `CopyFileA`'s source) | the write folder's file when it is there, else the game's |
+| create (`CreateFileA` with `CREATE_ALWAYS`, `CopyFileA`'s target) | the write folder, its folders made |
+| write to a file that is there | the write folder's; a file only the game has is copied up first, the game's stays as it was |
+| `DeleteFileA` | removes the write folder's file; a game file stays on disk and is hidden from the game for the rest of the run |
+| a scan (`listDirectory`) | both folders merged, a name in both once, a hidden one left out |
+
+An absolute name is not redirected. With no redirect set (the unit tests, which keep their files in the working folder) everything happens in the working folder as before. A game file the game deletes comes back in the next run: nothing the game "deletes" is deleted from the game folder. Case is matched in both folders as in `diskPath`.
+
 ## The display layer (FIX (A))
 
 `src/gui/display.h` has one entry for each thing Windows and DirectDraw did:

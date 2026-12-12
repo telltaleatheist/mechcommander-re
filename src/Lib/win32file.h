@@ -2,6 +2,7 @@
 // FIX (A): docs/fixes.md (CreateFileA).
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace win32 {
 
@@ -30,6 +31,10 @@ uint32_t GetFileAttributesA(const char* name);
 bool DeleteFileA(const char* name);
 bool CopyFileA(const char* from, const char* to, bool failIfExists);
 
+// FIX (B): docs/fixes.md (win32 file layer), docs/shell.md (Where the game writes)
+void setWriteRedirect(const std::string& folder);
 std::string diskPath(const char* name);
+// FIX (B): docs/fixes.md (win32 file layer)
+std::vector<std::string> listDirectory(const char* directory);
 
 }
