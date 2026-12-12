@@ -32,7 +32,8 @@ On Windows the build copies `SDL3.dll` beside each program.
 ## The program
 
 `build/mcg` opens the game's window. For now that is all it does: the original's main loop takes its place as it is
-ported. `mcg --help` lists its options.
+ported. `mcg --help` lists its options. How to run it (headless by default, bgrun for a real window) is in
+[running.md](running.md).
 
 ## The differential tests
 
