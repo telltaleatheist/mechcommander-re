@@ -15,6 +15,7 @@
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
 #include "logistics/logscenario.h"
+#include "logistics/mrblock.h"
 #include "HonorB.h"
 #include "mission/mission.h"
 #include "mission/scenario.h"
@@ -1172,6 +1173,7 @@ PROBE void probe_ps_offsets(const int32_t* bits) {
 }
 // The blocks addMech makes with `blocks` set, as stand-ins (the mechs test runs with none).
 PROBE void probe_ps_hooks() {
+  briefingBoxHooks.setInventory = [](void*, ScrollPane*) {};  // BriefingBox::init's call 0x0071c8b0, stubbed to nothing on the original's side
   logMechHooks.newRepairBlock = [](LogMech*) -> void* {
     void* block = heapObjectNew(logisticsHeap, 0x584, 0x584);
     std::memset(block, 0, 0x584);
