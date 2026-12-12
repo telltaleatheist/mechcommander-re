@@ -1,5 +1,6 @@
 // The original's L:\mcx\HonorB.cpp.
 #include "HonorB.h"
+#include "logistics/loggen.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -423,5 +424,8 @@ void installHonorB() {
   gameHooks.systemInit = systemInit;
   gameHooks.userInit = userInit;
   gameHooks.userDestroy = userDestroy;
+  // FIX (A): docs/fixes.md (NewCampaign): the main screen's two campaign buttons (Callback 0 and 0x28).
+  genericScreenCallbacks.newCampaign = NewMCXCampaign;
+  splashHooks.menu[0x28] = NewCampaign;  // 0x00700aa0
   installGameHooks();
 }

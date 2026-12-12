@@ -934,7 +934,6 @@ PROBE void probe_l19_setup() {
 }
 
 PROBE void probe_l19_world() {
-  logFields.inventoryScroll = static_cast<ScrollPane*>(static_cast<LogInvScreen*>(logFields.labScreen)->pane);
   l19Blocks.clear();
   l19Dests.clear();
 }

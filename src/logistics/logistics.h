@@ -81,7 +81,7 @@ struct InventoryHooks {
 extern InventoryHooks inventoryHooks;
 
 extern char objectDesc[];  // 0x00797804 (logistics.obj): "desc.fit"
-extern const uint8_t* logisticFadeTable;  // 0x00794738 (g_logistic_fadetable), set by Logistics::init
+extern const uint8_t* logisticFadeTable;  // 0x00794738 (g_logistic_fadetable): starts as 0x008009d0; nothing in the exe writes it
 extern char objectPakName[0x20];  // 0x007a54fc
 
 // _LogInventoryList's InventoryList (12 bytes in the original)

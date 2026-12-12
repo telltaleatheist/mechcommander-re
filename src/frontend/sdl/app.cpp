@@ -3,6 +3,8 @@
 #include <SDL3/SDL.h>
 
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -15,6 +17,7 @@
 #include "gui/asystem.h"
 #include "fixes/fixes.h"
 #include "gui/debugstart.h"
+#include "Engine/Writegif.h"
 #include "gui/display.h"
 #include "gui/events.h"
 #include "main.h"
@@ -33,8 +36,45 @@ int32_t shotFrame = 0, shotEvery = 0;  // FIX (A): docs/fixes.md (AppOptions::mi
 std::string startMission;
 aCallback* frameLimit = nullptr;
 
+// FIX (A): docs/fixes.md (AppOptions::script): the commands of --script, run at their step.
+struct ScriptStep {
+  int32_t frame;
+  std::string command;
+  int32_t a, b, c, d;
+};
+std::vector<ScriptStep> script;
+
+void runScript(int32_t frame) {
+  for (const ScriptStep& s : script) {
+    if (s.command == "click" && s.frame == frame) {
+      winput::mouseMove(s.a, s.b);
+    } else if (s.command == "click" && s.frame + 2 == frame) {
+      winput::mouseButton(MouseButton::left, true, 1);
+    } else if (s.command == "click" && s.frame + 4 == frame) {
+      winput::mouseButton(MouseButton::left, false, 1);
+    } else if (s.command == "drag" && s.frame == frame) {
+      winput::mouseMove(s.a, s.b);
+    } else if (s.command == "drag" && s.frame + 2 == frame) {
+      winput::mouseButton(MouseButton::left, true, 1);
+    } else if (s.command == "drag" && (s.frame + 4 == frame || s.frame + 6 == frame)) {
+      winput::mouseMove(s.c, s.d);
+    } else if (s.command == "drag" && s.frame + 8 == frame) {
+      winput::mouseButton(MouseButton::left, false, 1);
+    } else if (s.frame != frame) {
+      continue;
+    } else if (s.command == "shot") {
+      shell.takeScreenShot = 1;
+    } else if (s.command == "win") {
+      events.scenarioResult = uint32_t(s.a);
+    } else if (s.command == "quit") {
+      ::display.postQuit();
+    }
+  }
+}
+
 void countFrame() {
   ++framesRun;
+  if (!script.empty()) runScript(framesRun);
   if ((shotFrame != 0 && framesRun == shotFrame) || (shotEvery != 0 && framesRun % shotEvery == 0))
     shell.takeScreenShot = 1;
   if (framesToRun > 0 && framesRun >= framesToRun) ::display.postQuit();
@@ -58,7 +98,7 @@ int32_t userInitLimited() {
     m->scenarioId = index;
     winput::mouseMove(320, 240);  // FIX (A): docs/fixes.md (AppOptions::mission): the cursor starts in the screen's middle, not its corner (ScrollScreen scrolls the view away from a cursor outside the scroll rectangle)
   }
-  if (result == 0 && (framesToRun > 0 || shotFrame != 0 || shotEvery != 0)) {
+  if (result == 0 && (framesToRun > 0 || shotFrame != 0 || shotEvery != 0 || !script.empty())) {
     framesRun = 0;
     frameLimit = new aCallback;
     frameLimit->setExec(countFrame);
@@ -146,10 +186,24 @@ int run_app(const AppOptions& options) {
     framesToRun = options.frames;
     startMission = options.mission;
     startWindowed = !startMission.empty();  // FIX (A): docs/fixes.md (AppOptions::mission): a mission run opens in a window
-    if (!startMission.empty()) useViewWindows();  // FIX (A): docs/fixes.md (AppOptions::mission): the camera's windows are the real ones
+    useViewWindows();  // FIX (A): docs/fixes.md (AppOptions::mission): the camera's windows are the real ones, for a campaign as for a mission
     shotFrame = options.mission.empty() ? 0 : options.screenshotFrame;
     shotEvery = options.screenshotEvery;
-    if (framesToRun > 0 || !startMission.empty()) {
+    if (!options.script.empty()) shotScreenColors = shell.paletteEntries;
+    script.clear();
+    if (!options.script.empty()) {
+      std::ifstream in(options.script);
+      std::string text;
+      while (std::getline(in, text)) {
+        std::istringstream words(text);
+        ScriptStep step{0, "", 0, 0, 0, 0};
+        if (words >> step.frame >> step.command && step.command[0] != '#') {
+          words >> step.a >> step.b >> step.c >> step.d;
+          script.push_back(step);
+        }
+      }
+    }
+    if (framesToRun > 0 || !startMission.empty() || !script.empty()) {
       gameHooks.userInit = userInitLimited;
       gameHooks.userDestroy = userDestroyLimited;
     }

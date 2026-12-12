@@ -21,6 +21,8 @@ void usage() {
       "  --write-dir DIR        where the game writes its files (default: this program's user folder)\n"
       "  --original             the game's own bugs left as they were (the settings file's bugfixes = 0)\n"
       "  --frames N             quit by itself after N steps of 1/30 s (tests)\n"
+      "  --script FILE          the real start, driven by FILE: lines 'FRAME click X Y', 'FRAME shot', 'FRAME win N' (the\n"
+      "                         mission's result N), 'FRAME quit' (debug)\n"
       "  --mission NAME         start straight in the mission NAME (mis0101), as logistics' launch does (debug)\n"
       "  --screenshot-every N   with --mission: a screenshot every N steps (debug)\n"
       "  --show-gif NAME        show the game's GIF picture NAME with its colors (debug)\n"
@@ -122,6 +124,14 @@ int main(int argc, char** argv) {
        : a[2] == 'w' ? options.writeDir
        : a[2] == 's' ? options.showGif
                      : options.playMovie) = argv[++i];
+      continue;
+    }
+    if (std::strcmp(a, "--script") == 0) {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "mcg: --script takes a file name (mcg --help)\n");
+        return 2;
+      }
+      options.script = argv[++i];
       continue;
     }
     if (std::strcmp(a, "--mission") == 0) {

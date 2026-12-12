@@ -2398,7 +2398,6 @@ TEST(gui_logistics_l6_guards) {
   NumMasterComponents = 4;
   logisticsHooks = LogisticsHooks();
   logMechHooks = LogMechHooks();
-  logFields.inventoryScroll = nullptr;
 
   auto* list = new LogMechList;
   LogMech* found = reinterpret_cast<LogMech*>(1);

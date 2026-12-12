@@ -6,6 +6,8 @@
 #include "Lib/File.h"
 #include "Lib/writefolder.h"
 
+const uint8_t* shotScreenColors = nullptr;
+
 namespace {
 
 // FIX (A): docs/fixes.md (color).
@@ -42,6 +44,12 @@ void writeTGA8Bit(const char* fname, const uint8_t* image, uint32_t width, uint3
   header(h, 1, width, height);
   file.write(h, 18);
   for (uint32_t i = 0; i < 0x100; ++i) {
+    if (shotScreenColors != nullptr) {
+      file.writeByte(shotScreenColors[i * 4 + 2]);
+      file.writeByte(shotScreenColors[i * 4 + 1]);
+      file.writeByte(shotScreenColors[i * 4]);
+      continue;
+    }
     file.writeByte(uint8_t(color(i * 3 + 2) << 2));
     file.writeByte(uint8_t(color(i * 3 + 1) << 2));
     file.writeByte(uint8_t(color(i * 3) << 2));

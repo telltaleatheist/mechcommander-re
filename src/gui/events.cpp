@@ -443,7 +443,10 @@ void* aCallback::operator new(size_t size) { return heapObjectNew(guiHeap, size,
 void aCallback::operator delete(void* block) { heapObjectDelete(guiHeap, block); }
 
 // MCX.EXE 2.99.7.2601 @ 0x00615830 ?exec@aCallback@@UAEXXZ (aCallback::exec)
+// FIX (A): docs/fixes.md (aCallback::exec): the message and target are read before the routine, which may free the callback.
 void aCallback::exec() {
+  const int32_t postMessage = message;
+  aObject* const postTarget = target;
   if (execRoutine) execRoutine();
-  if (message != 0 && target) aPostMessage(target, message);
+  if (postMessage != 0 && postTarget) aPostMessage(postTarget, postMessage);
 }

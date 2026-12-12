@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 
 #include "HonorB.h"
 #include "Lib/Cident.h"
@@ -522,6 +523,7 @@ int32_t Logistics::saveCampaign(const char* name) {
 
 // MCX.EXE 2.99.7.2601 @ 0x006f4de0 ?loadCampaign@Logistics@@QAEJPAD0HH@Z (Logistics::loadCampaign)
 int32_t Logistics::loadCampaign(const char* name, const char* ext, int32_t fromStart, int32_t keepPilots) {
+  alignas(PacketFile) unsigned char resultsFrame[sizeof(PacketFile)];  // FIX (A): docs/fixes.md (Logistics::loadCampaign): local_230's frame slot
   PacketFile campaign;
   FitIniFile file;
   bool quickStart = false;
@@ -869,10 +871,13 @@ int32_t Logistics::loadCampaign(const char* name, const char* ext, int32_t fromS
     const char* previous = missionNumber - 1 == -1 ? current->scenarios[current->scenarioId] : current->scenarios[missionNumber - 1];
     FullPathFileName resultPath;
     resultPath.init(savePath, previous, ".pkk");
-    PacketFile results;
+    PacketFile& results = *::new (resultsFrame) PacketFile;
     results.usesCheckSum = 1;
     result = results.open(resultPath.fullName, READ, 0x32);
-    if (result != 0) return result;
+    if (result != 0) {
+      results.~PacketFile();
+      return result;
+    }
     result = results.seekPacket(0);
     Assert(result == 0, 0, " could not find mission result file ", nullptr);
     size = uint32_t(results.getPacketSize());
@@ -1047,6 +1052,7 @@ int32_t Logistics::loadCampaign(const char* name, const char* ext, int32_t fromS
     }
     if (keepPilots == 0) logFields.warriorsB->heal(1);
     results.close();
+    results.~PacketFile();
   }
   if (events.MPlayer == nullptr) {
     FitIniFile master;

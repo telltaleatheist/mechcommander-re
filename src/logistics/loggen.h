@@ -68,7 +68,6 @@ struct LogisticsFields {
   const uint32_t* idTable = nullptr;     // +0x220
   BriefingScreen* briefingScreen = nullptr;  // +0x4e0
   lObject* labScreen = nullptr;          // +0x4e8
-  ScrollPane* inventoryScroll = nullptr; // +0x4e8 -> +0x4c8 (the inventory screen's pane)
   void* shapes510[24] = {};              // +0x510 (freed by Logistics::destroy)
   void* shapes570[35] = {};              // +0x570 (freed by Logistics::destroy)
   void* mechShapes[24] = {};             // +0x5fc
@@ -183,6 +182,18 @@ struct GenericScreenCallbacks {
   void (*deleteGame)() = nullptr;      // 10 DeleteGame
 };
 extern GenericScreenCallbacks genericScreenCallbacks;
+
+// logstart.cpp: the main screen's Callback 0 (0x00700e50) and 0x28 (0x00700aa0).
+void NewCampaign();             // 0x00700aa0
+void NewMCXCampaign();          // 0x00700e50
+void NewCampaignCDTester(int32_t result);  // 0x007007c0
+void MCXCampaignCDTester(int32_t result);  // 0x007007d0
+// FIX (A): docs/fixes.md (NewCampaign): CheckRegistryVersionNumber 0x00700840 and WriteRegistryVersionNumber 0x00700950.
+struct LogStartHooks {
+  bool (*checkRegistryVersion)() = nullptr;   // 0x00700840 CheckRegistryVersionNumber
+  void (*writeRegistryVersion)() = nullptr;   // 0x00700950 WriteRegistryVersionNumber
+};
+extern LogStartHooks logStartHooks;
 
 extern int32_t LoadingSolo;  // 0x00808660 (logmain.obj)
 

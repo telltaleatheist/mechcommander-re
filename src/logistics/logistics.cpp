@@ -17,13 +17,14 @@
 #include "Vfx/vfx3d.h"
 #include "crt/ftol.h"
 #include "gui/aport.h"
+#include "Vfx/sprites.h"
 #include "gui/asystem.h"
 #include "logistics/loggen.h"
 
 InventoryHooks inventoryHooks;
 LogisticsHooks logisticsHooks;
 char objectDesc[0x20] = "desc.fit";  // 0x00797804
-const uint8_t* logisticFadeTable = nullptr;  // 0x00794738
+const uint8_t* logisticFadeTable = AlphaTable + 0x10000;  // 0x00794738 starts as 0x008009d0, AlphaTable's row 256 (0x007f09d0)
 
 namespace {
 const int32_t iconFade[][3] = {{242, 241, 240}, {245, 244, 243}, {239, 238, 237}, {19, 19, 19}};  // 0x007965e0 (invblock.obj)
@@ -983,7 +984,7 @@ int32_t Logistics::requiredAssigned() {
 void Logistics::darken(int32_t row, const uint8_t* table, lPort* port) {
   int32_t width, height;
   if (port == nullptr) {
-    logFields.inventoryScroll->getDisplayPort(port);
+    static_cast<LogInvScreen*>(logFields.labScreen)->pane->getDisplayPort(port);  // 0x006fd090: labScreen +0x4c8
     width = 0x19d;
     height = 0x70;
   } else {

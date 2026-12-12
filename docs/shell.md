@@ -427,6 +427,12 @@ mcg --game game/install --write-dir <scratch> --show-map m0101 --map-units
 `src/frontend/sdl/app.cpp` takes the player's write folder as given, or SDL's folder for this program's own files. It reads
 the rebuild's settings (see `docs/fixes.md`), then the command line over them.
 
+### The campaign loop, headless (`mcg --script`)
+
+A script (`docs/fixes.md`, `AppOptions::script`) plays the campaign from the real start: main menu, the briefing, mission 1 (`mis0101`), `win 4` (a win is a scenario result above 3), the results, NEXT MISSION (`Logistics::saveCampaign`, `logisticsSaveGame`), the second briefing and mission 2. The test `mcg_campaign_plays_into_mission_2` runs it on SDL's dummy video and audio and checks the eight screenshots by region hash (the briefings share their chrome; mission 2 stands still; its left strip, x 69-110 y 86-108, changes from run to run and is left out) and that `start1.pkk`, `start2.pkk` and `MIS0101.pkk` are in the write folder. The game's folder is not written (FIX (B), "Where the game writes").
+
+The run found four things in code the earlier tests never reached, each fixed with a note in `docs/fixes.md`: the logistics fade table starts as `AlphaTable`'s row 256 (`0x00794738`); `Logistics::darken` reads the lab screen's pane, as `0x006fd090` does; `loadCampaign`'s results file sits in the frame slot MSVC keeps to the function's end (`local_230`); `aCallback::exec` reads its message and target before the routine, which may free the callback (`0x00615830`). At shutdown `aSystem::stop` destroys the screen window with no children left, so the "Number of Children NOT Zero" assert (`aObject::destroy`, `src/gui/aobject.cpp`) does not fire, plain or under ASan, after a campaign run.
+
 `display_sdl.cpp` is the display layer on SDL:
 
 - `SetCursorPos` (on a pixel of the game's screen): the window's place for it; the screen is scaled to the window.

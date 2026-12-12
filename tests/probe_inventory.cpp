@@ -485,7 +485,6 @@ PROBE void probe_mech_setup(int32_t n, const int32_t* rp, const float* ton, cons
   logFields.warriorsB = &mechWarriorList;
   logMechHooks.newRepairBlock = nullptr, logMechHooks.newInventoryBlock = nullptr;
   logMechHooks.destroyBlock = nullptr, logMechHooks.removeFromInventoryPane = nullptr;
-  logFields.inventoryScroll = nullptr;
   std::strcpy(profilePath, "");
 }
 

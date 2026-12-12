@@ -13,6 +13,7 @@ struct AppOptions {
   int screenshotFrame = 0;
   int screenshotEvery = 0;
   std::string mission;      // FIX (A): docs/fixes.md (AppOptions::mission).
+  std::string script;       // FIX (A): docs/fixes.md (AppOptions::script).
   bool logEvents = false;
   bool showWindow = false;
   bool sound = false;

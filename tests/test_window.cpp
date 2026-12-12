@@ -1487,6 +1487,53 @@ std::string runProgram(const std::string& args, int& status) {
   return out;
 }
 
+// MC1-258: the campaign plays from the main menu through mission 1, its results and the next briefing into mission 2,
+// driven by the script runner (docs/shell.md), headless, in a process of its own, with no assert. The shots are
+// compared by the screen's regions: the briefing's chrome is the same on each briefing, mission 2 stands still between
+// its two shots, the results differ from the mission, and the saves land in the write folder.
+uint32_t regionHash(const std::vector<uint8_t>& tga, int x0, int y0, int x1, int y1) {
+  uint32_t h = 2166136261u;
+  for (int y = y0; y < y1; y++)
+    for (int x = x0; x < x1; x++) h = (h ^ tga[18 + 768 + size_t(y) * 640 + size_t(x)]) * 16777619u;
+  return h;
+}
+
+TEST(mcg_campaign_plays_into_mission_2) {
+  const fs::path write = fs::path(MCG_TEST_TMP) / "mcg_campaign";
+  fs::remove_all(write);
+  fs::create_directories(write);
+  {
+    std::ofstream script(write / "campaign.txt");
+    script << "600 shot\n700 click 480 160\n1200 drag 90 375 260 60\n1300 shot\n1400 click 585 337\n1700 shot\n"
+              "2000 win 4\n2200 shot\n2300 click 540 30\n2800 shot\n3000 drag 90 375 260 60\n3300 shot\n"
+              "3400 click 585 337\n3900 shot\n4300 shot\n4301 quit\n";
+  }
+  int status = 0;
+  const std::string out = runProgram("--game '" + install() + "' --write-dir '" + write.string() + "' --script '" +
+                                         (write / "campaign.txt").string() + "'",
+                                     status);
+  EXPECT(status == 0);
+  EXPECT(out.find("ssert") == std::string::npos && out.find("Fatal") == std::string::npos);
+  std::vector<std::vector<uint8_t>> shot;
+  for (int i = 1; i <= 8; i++) {
+    char name[32];
+    std::snprintf(name, sizeof name, "scrn%04d.tga", i);
+    shot.push_back(readAll((write / name).string()));
+    EXPECT(shot.back().size() == 18 + 768 + 640 * 480);
+    if (shot.back().size() != 18 + 768 + 640 * 480) return;
+  }
+  const auto menu = [&](int i) { return regionHash(shot[size_t(i)], 0, 14, 208, 90); };
+  const auto whole = [&](int i) { return regionHash(shot[size_t(i)], 0, 0, 640, 480); };
+  EXPECT(menu(0) == 0xa26014e1u);  // the main menu
+  EXPECT(menu(1) == menu(4) && menu(4) == menu(5));  // the briefing's chrome, both briefings
+  EXPECT(menu(1) != menu(0));
+  EXPECT(whole(6) == whole(7));  // mission 2, at rest
+  EXPECT(regionHash(shot[6], 130, 0, 640, 480) == 0x35c00b58u);  // left of it, the one thing that varies
+  EXPECT(whole(2) != whole(6) && whole(3) != whole(2) && whole(3) != whole(6));  // mission 1, its results, mission 2
+  const fs::path saves = write / "data" / "savegame";
+  EXPECT(fs::exists(saves / "start1.pkk") && fs::exists(saves / "start2.pkk") && fs::exists(saves / "MIS0101.pkk"));
+}
+
 TEST(mcg_mission_start_draws_frame_1) {
   const fs::path write = fs::path(MCG_TEST_TMP) / "mcg_mission";
   fs::remove_all(write);
