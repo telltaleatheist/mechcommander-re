@@ -1073,7 +1073,7 @@ PROBE int32_t probe_l19_dump(int32_t* out) {
     out[n++] = b->row;
     out[n++] = ivbMechId(b->mech);
     out[n++] = b->nameIndex;
-    for (int32_t v : {0, b->smallCount, 0, b->mediumCount, 0, b->longCount, 0, b->otherCount, 0, b->hitCount, b->field4f4}) out[n++] = v;
+    for (int32_t v : {0, b->smallCount, 0, b->mediumCount, 0, b->longCount, 0, b->otherCount, 0, b->hitCount, int32_t(b->bodyPort != nullptr)}) out[n++] = v;
     out[n++] = b->field4f8;
     out[n++] = b->spare != nullptr;
     out[n++] = b->pane != nullptr;
@@ -1081,12 +1081,12 @@ PROBE int32_t probe_l19_dump(int32_t* out) {
     out[n++] = b->refit;
     out[n++] = b->hurt;
     out[n++] = b->field508;
-    out[n++] = int32_t(l19Bits(b->internalScale));
-    for (int32_t v : b->internalCur) out[n++] = v;
-    out[n++] = b->field53c;
-    out[n++] = b->field540;
     out[n++] = int32_t(l19Bits(b->armorScale));
     for (int32_t v : b->armorCur) out[n++] = v;
+    out[n++] = b->field53c;
+    out[n++] = b->field540;
+    out[n++] = int32_t(l19Bits(b->internalScale));
+    for (int32_t v : b->internalCur) out[n++] = v;
     out[n++] = b->field574;
     out[n++] = b->field578;
     out[n++] = b->field57c;
@@ -1280,7 +1280,7 @@ PROBE int32_t probe_l20_dump(int32_t* out) {
     out[n++] = b->longCount;
     out[n++] = b->otherCount;
     out[n++] = b->hitCount;
-    out[n++] = b->field4f4;
+    out[n++] = int32_t(b->bodyPort != nullptr);
     out[n++] = b->smallWeapons != nullptr;
     out[n++] = b->mediumWeapons != nullptr;
     out[n++] = b->longWeapons != nullptr;
@@ -1536,4 +1536,95 @@ PROBE void probe_rv_rect(int32_t v, int32_t* out) {
   out[1] = block->globalY();
   out[2] = block->width();
   out[3] = block->height();
+}
+
+// L21: MechRepairBlock::handleEvent. The calls into the dialogs, RepairScreen and UpdateDisplay are logged as the original's stand-ins log them.
+PROBE void probe_l21_setup() {
+  mechRepairHooks.dialog = [](int32_t what, int32_t a, const char* text) {
+    switch (what) {
+      case 1: ivbLog({81, ivbSum(text)}); break;
+      case 2:
+      case 8: ivbLog({36, a, 0, 0, -1, -1, -1}); break;
+      case 4:
+        ivbLog({38, 1});
+        ivbLog({38, 2});
+        ivbLog({82});
+        break;
+      case 5:
+        ivbLog({38, 1});
+        ivbLog({38, 2});
+        break;
+      case 6:
+      case 11: ivbLog({39, 0, 0, 0, -1, -1, -1}); break;
+      case 7: ivbLog({35, 0, 0, 0, ivbSum(text), -1, -1}); break;
+      case 10:
+        ivbLog({38, 1});
+        ivbLog({38, 2});
+        ivbLog({38, 3});
+        break;
+      default: break;
+    }
+  };
+  mechRepairHooks.removeMechFromList = [](LogInvScreen*, LogMech* m) { ivbLog({47, ivbMechId(m)}); };
+  logGenHooks.updateDisplay = []() {
+    ivbLog({48});
+    return int32_t(0);
+  };
+}
+
+PROBE void probe_l21_reset(int32_t points) {
+  mechRepairDrag = MechRepairDrag();
+  objectDrag = ObjectDrag();
+  ResourcePoints = points;
+  globalMechPurchaseBlock = nullptr;
+}
+
+PROBE void probe_l21_desc(const char* path, const char* desc) {
+  std::strcpy(objectPath, path);
+  std::strcpy(objectDesc, desc);
+}
+
+PROBE void probe_l21_costs(int32_t armor, int32_t internal, int32_t engine) {
+  logFields.armorCost = armor;
+  logFields.internalCost = internal;
+  logFields.engineCost = engine;
+}
+
+PROBE void probe_l21_points(int32_t points) { ResourcePoints = points; }
+
+PROBE void probe_l21_event(int32_t block, int32_t type, int32_t x, int32_t y, int32_t key) {
+  aEvent event;
+  event.type = type;
+  event.key = uint8_t(key);
+  event.x = x;
+  event.y = y;
+  static_cast<MechRepairBlock*>(ivBlocks[size_t(block)])->handleEvent(&event);
+}
+
+PROBE int32_t probe_l21_dump(int32_t* out) {
+  const MechRepairDrag& d = mechRepairDrag;
+  int32_t n = 0;
+  for (int32_t v : {d.dragging, d.iconX, d.iconY, d.pressed, d.mechDrag, d.itemDrag, d.sliderDrag, d.selected, d.refitDown, d.itemHit,
+                    d.itemIndex, int32_t(d.order), int32_t(d.masterId), objectDrag.lastX, objectDrag.lastY, ResourcePoints})
+    out[n++] = v;
+  out[n++] = application->grabbedObject() == nullptr ? 0 : 1;
+  out[n++] = logFields.dragIcon == nullptr ? 0 : 1;
+  out[n++] = logFields.dragIcon == nullptr ? 0 : logFields.dragIcon->xValue;
+  out[n++] = logFields.dragIcon == nullptr ? 0 : logFields.dragIcon->yValue;
+  out[n++] = globalMechPurchaseBlock == nullptr ? -1 : blockId(globalMechPurchaseBlock);
+  for (const LogMech* m : ivbMechs) {
+    std::memcpy(&out[n++], &m->weight, 4);
+    std::memcpy(&out[n++], &m->weaponTonnage, 4);
+    out[n++] = m->br;
+    out[n++] = m->assigned;
+    out[n++] = m->pilot;
+    out[n++] = m->warrior == nullptr ? 0 : m->warrior->assigned;
+    out[n++] = m->status;
+  }
+  return n;
+}
+
+PROBE int32_t probe_l21_ticker(char* out) {
+  std::strcpy(out, logFields.ticker->text);
+  return int32_t(std::strlen(out));
 }

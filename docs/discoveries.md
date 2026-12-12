@@ -1872,3 +1872,8 @@ When a mission ends the game writes the next mission's starting force from what 
   for 30 percent less, so they are mended first. A first part that is missing points is topped up before the rest.
 - A weapon is listed by its long range: under 76 is small, under 151 medium, anything farther long. A weapon with two parts counts
   both. A part picked up in the lab leaves the mech's list and its weight at once, and goes back if it is dropped again.
+- Picking up a two-part weapon (the gun and its ammunition) in the mech lab takes both off the mech; if the mech has no copy of the
+  ammunition the take-off still happens and its count goes below zero, which later corrupts the lab's weapon lists in the original.
+  A gun and its ammunition are added to a mech together, so a mech in play should always have both.
+- The refit button names every hurt part the shop is out of in one dialog; the parts the shop does have are refitted
+  from its stock at once, one copy each, whether or not the dialog follows.

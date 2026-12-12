@@ -766,6 +766,50 @@ the lists, the parts, the deployed slots and every pane's, port's and screen's p
 (ASan): no engine item, no warrior for the pilot, parts at zero, a long item name, lines past the lists, points far past a part.
 Three rounds fill the original's logistics heap.
 
+## L21: the mech repair block's clicks and drags (MC1-252)
+
+Ported in `src/logistics/mrblock.cpp`: `MechRepairBlock::handleEvent` `0x00716350` (vtable `0x007827dc`, 11,816 bytes), in the
+original's order. The drag state is the struct `mechRepairDrag` (`0x0080868c` to `0x008086c0`, the item index at `0x0079fff8`: the
+vehicle block's globals from `0x008086c4` are MC1-253's `repairBlockDrag`, a separate struct), with the last x of a slider drag in
+`objectDrag.lastX`. Nothing from L19 or L20 uses these; `RefitItemCallback` reads `globalMechPurchaseBlock` (`0x00808694`) only.
+
+Events by type: 1 left down, 3 right down, 4 left up, 6 right up, 7 moved, 8 and 9 keys (a key with nothing held is handed to the
+block's parent). While the purchase screen is the current one the block does nothing.
+
+- **Hover** (nothing held, key 0): eleven rectangles pick a line of the ticker (strings `0x35` to `0x40`: the pilot's picture
+  two ways, the weapon bands, the sliders, the refit and repair buttons, the stats). Outside them the ticker is cleared.
+- **Moved** (and the end of every release): over the lab's inventory list the item under the pointer is shown in the info block
+  (picture, name, description, the numbers of a part; a part with no block makes one); a pilot's picture shows the pilot's;
+  otherwise the info block is blanked. A slider being dragged follows the pointer: the pointer's step in x turns into points
+  (`ResourcePoints` is charged by the cost of a point of armor, structure or engine), the three repairs run, the damage diagram,
+  the bar and the battle value are drawn again and `objectDrag.lastX` keeps the pointer.
+- **Press**: on a mech that is not the selected one it only selects it (`RepairScreen::selectMech`). On the selected one: the
+  inventory list's scroll bar is handed on and the list redrawn; an item in the list is picked up (`setUpItemDragIcon`);
+  the pilot's picture picks up the pilot (the pilot speaks, a 32 by 32 icon with the picture); the rest of the block's left
+  part picks up the mech (an icon drawn from its eight locations); the three sliders start a drag; the refit and repair-all
+  buttons act (below).
+- **Release** (left or right up, with the pointer over the lab's pane or anywhere): a held pilot given back leaves the mech
+  (`Logistics::shiftPilots`, `setPilot`, `reorderWarriors`, the pilot lists redrawn, the pilot speaks); a held mech dropped
+  off the block undeploys, is taken from the lab (`RepairScreen::removeMechFromList`) and its pilot freed; a held part is
+  put into the selected mech's list (`createStat`, `addItem`, the weight and battle value added, the block drawn again) or back
+  in the shop's list (its count up by one, the shop's inventory block drawn again); a slider being dragged is let go.
+- **Refit** (the refit line of the buttons, selected mech only): each hurt weapon or ammunition part is taken from the shop's
+  list if the shop has a copy (its count goes down, the part's marks cleared); a part the shop has none of is named in a
+  dialog ("%s", then ",%s" for the next); a refit with any such part is not confirmed.
+
+Hooks: the dialogs the refit and repair-all open (`RefitDialog::setText`, `setTwoButton`, the ok and cancel buttons, `activate`)
+and the reusable dialog's are `MechRepairHooks::dialog`, and `RepairScreen::removeMechFromList` is `MechRepairHooks::removeMechFromList`. Both are test seams:
+unset they run the real functions. `RepairScreen::selectMech` is `LogScreenHooks::selectMech`.
+
+Tests: `diff_logistics_repair3` (`tests/differential/test_logistics_repair3.py`) extends L20's world: ports for the refit pictures,
+mech pictures for every name, a shop with a list item (count 0 to 5) for every part a mech carries, every two-part weapon's partner
+in its mech's list, a fake refit dialog, a pilot for every mech. It sends random gestures to random blocks (mech selected
+or not, presses on every part of the block, drags by random paths, releases anywhere, moves, keys) and after each event compares
+the calls the original makes into the dialogs and screens (as logged), the drag state, `ResourcePoints`, every mech's weights, battle
+value, pilot and parts, the blocks' lists, every pane's, port's and screen's pixels, the ticker and, every round, the heap.
+A round ends when the original reads a null pointer (a pilot with no warrior behind it after a drop): `gui_logistics_l21_guards`
+(ASan) runs the guards the port has there.
+
 ## L14: loading a campaign (MC1-241)
 
 Ported in `src/logistics/logcampaign.cpp`:

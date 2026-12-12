@@ -21,8 +21,28 @@ struct MechRepairHooks {
   void (*setEngineSlider)(MechRepairBlock* block, int32_t value) = nullptr;    // test seam: unset runs MechRepairBlock::setEngineSlider 0x0071b0a0
   void (*setArmorSlider)(MechRepairBlock* block, int32_t value) = nullptr;     // test seam: unset runs MechRepairBlock::setArmorSlider 0x0071b1e0
   void (*setInternalSlider)(MechRepairBlock* block, int32_t value) = nullptr;  // test seam: unset runs MechRepairBlock::setInternalSlider 0x0071b170
+  void (*dialog)(int32_t what, int32_t a, const char* text) = nullptr;          // RefitDialog::setText 0x006e0fd0 and the dialog calls after it (test seam: unset runs them)
+  void (*removeMechFromList)(LogInvScreen* screen, LogMech* mech) = nullptr;   // test seam: unset runs RepairScreen::removeMechFromList 0x00707cf0
 };
 extern MechRepairHooks mechRepairHooks;
+
+// The mech repair block's drag state (0x0080868c to 0x008086c0 and 0x0079fff8). FIX (A): docs/fixes.md (MechRepairBlock).
+struct MechRepairDrag {
+  uint8_t order = 0;       // 0x0080868c
+  uint8_t masterId = 0;    // 0x0080868d
+  int32_t dragging = 0;    // 0x00808698
+  int32_t iconX = 0;       // 0x0080869c
+  int32_t iconY = 0;       // 0x008086a0
+  int32_t pressed = 0;     // 0x008086a8
+  int32_t mechDrag = 0;    // 0x008086ac
+  int32_t itemDrag = 0;    // 0x008086b0
+  int32_t sliderDrag = 0;  // 0x008086b4
+  int32_t selected = 0;    // 0x008086b8
+  int32_t refitDown = 0;   // 0x008086bc
+  int32_t itemHit = 0;     // 0x008086c0
+  int32_t itemIndex = 0;   // 0x0079fff8
+};
+extern MechRepairDrag mechRepairDrag;
 
 // vtable 0x007827dc (0x584 bytes): the mech lab's repair block. FIX (A): docs/fixes.md (MechRepairBlock).
 class MechRepairBlock : public lObject {
@@ -41,6 +61,8 @@ class MechRepairBlock : public lObject {
   void undeployMech();
   // MCX.EXE 2.99.7.2601 @ 0x0071a880 ?draw@MechRepairBlock@@UAEXXZ
   void draw() override;
+  // MCX.EXE 2.99.7.2601 @ 0x00716350 ?handleEvent@MechRepairBlock@@UAEXPAVaEvent@@@Z
+  void handleEvent(aEvent* event) override;
   // MCX.EXE 2.99.7.2601 @ 0x0071ad30 ?setBar@MechRepairBlock@@QAEXPAVlPort@@@Z
   void setBar(lPort* port);
   // MCX.EXE 2.99.7.2601 @ 0x0071b0a0 ?setEngineSlider@MechRepairBlock@@QAEXJ@Z
@@ -108,18 +130,18 @@ class MechRepairBlock : public lObject {
   int32_t otherCount = 0;            // +0x4e8
   int32_t* hitFlags = nullptr;       // +0x4ec each listed item's hit byte, the four lists in order
   int32_t hitCount = 0;              // +0x4f0
-  int32_t field4f4 = 0;              // +0x4f4
+  lPort* bodyPort = nullptr;         // +0x4f4
   int32_t field4f8 = 0;            // +0x4f8
   lPort* spare = nullptr;          // +0x4fc (lsrupm05.tga)
   int32_t refit = 0;               // +0x500 (drawButtons: the mech has damage to repair)
   int32_t hurt = 0;                // +0x504 (drawButtons: a component of the mech is hit)
   int32_t field508 = 0;            // +0x508
-  float internalScale = 0.0f;      // +0x50c
-  int32_t internalCur[11] = {};    // +0x510..+0x538
+  float armorScale = 0.0f;      // +0x50c
+  int32_t armorCur[11] = {};    // +0x510..+0x538
   int32_t field53c = 0;            // +0x53c
   int32_t field540 = 0;            // +0x540
-  float armorScale = 0.0f;         // +0x544
-  int32_t armorCur[8] = {};        // +0x548..+0x564
+  float internalScale = 0.0f;         // +0x544
+  int32_t internalCur[8] = {};        // +0x548..+0x564
   int32_t field568[3] = {};        // +0x568..+0x570
   int32_t field574 = 0;            // +0x574
   int32_t field578 = 0;            // +0x578

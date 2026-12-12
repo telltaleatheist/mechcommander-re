@@ -16,8 +16,12 @@
 #include "gui/asystem.h"
 #include "gui/events.h"
 #include "logistics/invblock.h"
+#include "logistics/logdlg.h"
 #include "logistics/loggen.h"
 #include "main.h"
+#include "Sound/soundsys.h"
+#include "logistics/ticker.h"
+#include "mission/mission.h"
 #include "mission/scenario.h"
 #include "logistics/logbri.h"
 #include "logistics/loggen.h"
@@ -164,7 +168,7 @@ void MechRepairBlock::init(LogMech* newMech) {
   mech = newMech;
   smallWeapons = mediumWeapons = longWeapons = otherItems = hitFlags = nullptr;
   smallCount = mediumCount = longCount = otherCount = hitCount = 0;
-  field4f4 = 0;
+  bodyPort = nullptr;
   lPort* display = nullptr;
   labScreen()->pane->getDisplayPort(display);
   lObject::init(0, 0, 0x19a, 0x70, nullptr, display);
@@ -181,15 +185,15 @@ void MechRepairBlock::init(LogMech* newMech) {
   int32_t sum = 0;
   for (int32_t at = 0; at < 0x16; at += 2) {
     sum += partByte(mech, 0xc9 + at);
-    internalCur[at / 2] = partByte(mech, 0xca + at);
+    armorCur[at / 2] = partByte(mech, 0xca + at);
   }
-  internalScale = float(61.0 / double(sum));
+  armorScale = float(61.0 / double(sum));
   sum = 0;
   for (int32_t at = 0; at < 0x10; at += 2) {
     sum += partByte(mech, 0x100 + at);
-    armorCur[at / 2] = partByte(mech, 0x101 + at);
+    internalCur[at / 2] = partByte(mech, 0x101 + at);
   }
-  armorScale = float(61.0 / double(sum));
+  internalScale = float(61.0 / double(sum));
   if (mechRepairHooks.setEngineSlider != nullptr) mechRepairHooks.setEngineSlider(this, -1);
   else setEngineSlider(-1);
   if (mechRepairHooks.setArmorSlider != nullptr) mechRepairHooks.setArmorSlider(this, -1);
@@ -260,7 +264,9 @@ void MechRepairBlock::drawBackground(int32_t atRow, lPort* port) {
   lportValue = nullptr;
   if (m->pilot >= 0 || m->warrior != nullptr) {
     if (logisticsHooks.setPilotStats != nullptr) logisticsHooks.setPilotStats(this, port);
+    else setPilotStats(port);
     if (logisticsHooks.setPilotHealth != nullptr) logisticsHooks.setPilotHealth(this, port);
+    else setPilotHealth(port);
   }
   drawButtons(port);
   drawDamageDiagram(port);
@@ -592,7 +598,7 @@ void freeWeaponList(int32_t*& list, int32_t& count) {
   }
 }
 
-// fild; fidiv; fstp dword (the ratio of two bytes), then the adjustment by the part's weight.
+// fild; fidiv; fstp dword (the ratio of two bytes).
 float ratio(const LogMech* m, int32_t maxOffset, double adjust) {
   const double whole = double(m->part[maxOffset + 1 - 0xc8]) / double(m->part[maxOffset - 0xc8]);
   float result = float(whole);
@@ -1484,4 +1490,757 @@ void VehicleRepairBlock::handleEvent(aEvent* event) {
     }
     default: return;
   }
+}
+
+MechRepairDrag mechRepairDrag;
+
+namespace {
+void deleteLPort(lPort* port) {
+  if (port != nullptr) {
+    port->destroy();
+    delete port;
+  }
+}
+
+void speakPilot(const char* audio, int32_t packet) {
+  if (invBlockHooks.playPilotSpeech != nullptr)
+    invBlockHooks.playPilotSpeech(audio, packet);
+  else
+    soundSystem->playPilotSpeech(audio, packet);
+}
+
+void dragIconFrame(lPort* icon) {
+  VFX_line_draw(icon->frame(), 0, 0, 0x1f, 0, 0, 0xea);
+  VFX_line_draw(icon->frame(), 0, 1, 0, 0x1e, 0, 0xea);
+  VFX_line_draw(icon->frame(), 0x1f, 1, 0x1f, 0x1e, 0, 0xea);
+  VFX_line_draw(icon->frame(), 0, 0x1f, 0x1f, 0x1f, 0, 0xea);
+}
+
+
+enum { kRefitText = 1, kRefitTwo, kRefitClear, kRefitOk, kRefitCancel, kRefitActivate, kReusableText, kReusableTwo, kReusableClear, kReusableOk, kReusableActivate };
+void dialog(int32_t what, int32_t a = 0, const char* text = nullptr) {
+  if (mechRepairHooks.dialog != nullptr) {
+    mechRepairHooks.dialog(what, a, text);
+    return;
+  }
+  auto* refit = static_cast<RefitDialog*>(logFields.dialog18b0);
+  ReusableDialog* reusable = logFields.reusableDialog;
+  switch (what) {
+    case kRefitText: refit->setText(text); break;
+    case kRefitTwo: refit->setTwoButton(a); break;
+    case kRefitClear: refit->callbackRoutine = nullptr; break;
+    case kRefitOk:
+      refit->button1->setUpPicture("bh_okay.tga");
+      refit->button1->setDownPicture("bg_okay.tga");
+      refit->button1->callback()->setExec(RefitItemCallback);
+      break;
+    case kRefitCancel:
+      refit->button2->setUpPicture("bh_cancl.tga");
+      refit->button2->setDownPicture("bg_cancl.tga");
+      break;
+    case kRefitActivate: refit->activate(); break;
+    case kReusableText: reusable->setText(text); break;
+    case kReusableTwo: reusable->setTwoButton(a); break;
+    case kReusableClear: reusable->callbackRoutine = nullptr; break;
+    case kReusableOk:
+      reusable->button1->setUpPicture("bh_okay.tga");
+      reusable->button1->setDownPicture("bg_okay.tga");
+      reusable->button1->disabled = 0;
+      reusable->button1->draw();
+      break;
+    case kReusableActivate: reusable->activate(); break;
+    default: break;
+  }
+}
+
+LogInvScreen* lab() { return static_cast<LogInvScreen*>(logFields.labScreen); }
+}  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x00716350 ?handleEvent@MechRepairBlock@@UAEXPAVaEvent@@@Z
+void MechRepairBlock::handleEvent(aEvent* event) {
+  MechRepairDrag& d = mechRepairDrag;
+  Logistics log;
+  const int32_t ex = event->x;
+  const int32_t ey = event->y;
+  int32_t x = ex - globalX();
+  int32_t y = ey - globalY();
+  if (logFields.currentScreen == logFields.purchaseScreen) return;
+  bool hover = false;
+  if (parent == nullptr) {
+    hover = d.dragging == 0;
+  } else if (d.dragging == 0) {
+    if (d.pressed == 0 && (event->type == 8 || event->type == 9)) {
+      parent->handleEvent(event);
+      return;
+    }
+    hover = true;
+  }
+  char text[256];
+  if (hover && event->key == 0) {
+    auto inRect = [&](int32_t left, int32_t top, int32_t right, int32_t bottom) { return x >= left && x < right && y >= top && y < bottom; };
+    uint32_t id = 0;
+    if (inRect(1, 0x1c, 0x6a, 0x6c)) id = mech->pilot < 0 ? 0x35 : 0x36;
+    else if (inRect(0x72, 5, 0x7a, 0x6a)) id = 0x37;
+    else if (inRect(0x88, 2, 0xd2, 5)) id = 0x38;
+    else if (inRect(0xea, 3, 299, 0x12)) id = 0x39;
+    else if (inRect(0xea, 0x17, 299, 0x26)) id = 0x3a;
+    else if (inRect(0xea, 0x37, 299, 0x3f)) id = 0x3b;
+    else if (inRect(0xea, 0x4c, 299, 0x54)) id = 0x3c;
+    else if (inRect(0xea, 0x61, 299, 0x69)) id = 0x3d;
+    else if (inRect(0x134, 6, 0x195, 0xf)) id = 0x3e;
+    else if (inRect(0x134, 0x11, 0x195, 0x69)) id = 0x3f;
+    else if (inRect(0x81, 6, 0xe6, 0x6c)) id = 0x40;
+    if (id != 0) cLoadString(thisInstance, id, text, 0xfe);
+    logFields.ticker->setString(id != 0 ? text : nullptr);
+  }
+  LogWarrior* warrior = nullptr;
+  logFields.warriorsB->getWarriorInfo(mech->pilot, warrior);
+  const int32_t type = event->type;
+  LogInventoryItem* item = nullptr;
+  char name[0x54];
+  auto itemUnder = [&](ScrollPane* list) {
+    const int32_t line = ((ey - list->globalY()) + list->getScrollOffset()) / (guiFonts.greenFont->height() + 2);
+    return getItemFromScrollPane(list, line, &d.order);
+  };
+  auto overPane = [&]() {
+    ScrollPane* list = lab()->inventoryPane;
+    return list->globalX() < ex && ex < list->globalX() + list->width() - 0xd && list->globalY() < ey && ey < list->globalY() + list->height();
+  };
+
+  switch (type) {
+    case 1:
+      if (d.pressed != 0) return;
+      break;
+    case 3:
+      if (d.dragging != 0) return;
+      if (DebugFunction1() != 0) return;
+      d.pressed = 1;
+      break;
+    case 4:
+      if (d.pressed != 0) return;
+      [[fallthrough]];
+    case 6: {
+      if (d.dragging != 0 && type == 6) return;
+      d.pressed = 0;
+      if (d.refitDown != 0 && mech == lab()->selectedMech) {
+        drawButtons(nullptr);
+        d.refitDown = 0;
+      }
+      if (application->grabbedObject() == nullptr) return;
+      application->showCursor(-1);
+      application->release();
+      d.dragging = 0;
+      drawButtons(nullptr);
+      if (logFields.dragIcon != nullptr) delete logFields.dragIcon;
+      logFields.dragIcon = nullptr;
+      if (d.itemDrag == 0) {
+        if (d.sliderDrag != 0) {
+          d.sliderDrag = 0;
+          application->release();
+          drawArmorSlider(nullptr);
+          drawInternalSlider(nullptr);
+          drawEngineSlider(nullptr);
+          setBar(nullptr);
+          drawButtons(nullptr);
+          return;
+        }
+        if (d.mechDrag == 0) {
+          application->release();
+          d.dragging = 0;
+          if (logFields.dragIcon != nullptr) delete logFields.dragIcon;
+          logFields.dragIcon = nullptr;
+          LogWarrior* held = nullptr;
+          logFields.warriorsB->getWarriorInfo(mech->pilot, held);
+          if (held != nullptr && (type == 6 || overPane())) {
+            if (mech->deployed != 0) undeployMech();
+            LogMech* from = mech;
+            log.shiftPilots(from->pilot, -1);
+            const int32_t at = row;
+            held->assigned = 0;
+            log.setPilot(at, -1);
+            log.reorderWarriors();
+            from->calcBR();
+            from->calcPilotModifier();
+            auto* block = static_cast<MechRepairBlock*>(from->repairBlock);
+            block->drawBackground(block->row, nullptr);
+            drawBackground(at, nullptr);
+            lab()->createPilotInvBlock();
+            lab()->setUpPilotInv(-1, -1);
+            speakPilot(held->audio, 2);
+            return;
+          }
+          logGenHooks.playSample(0x33);
+          auto* block = static_cast<MechRepairBlock*>(mech->repairBlock);
+          block->drawBackground(block->row, nullptr);
+          return;
+        }
+        d.mechDrag = 0;
+        if (type == 6 || overPane()) {
+          if (mech->deployed != 0) undeployMech();
+          if (logScreenHooks.selectMech != nullptr) logScreenHooks.selectMech(lab(), nullptr);
+          logGenHooks.playSample(0x34);
+          LogMech* from = mech;
+          if (-1 < from->pilot) {
+            LogWarrior* held = nullptr;
+            logFields.warriorsB->getWarriorInfo(from->pilot, held);
+            // FIX (A): docs/fixes.md (MechRepairBlock)
+            if (held != nullptr) held->assigned = 0;
+            log.shiftPilots(from->pilot, -1);
+            log.setPilot(row, -1);
+            log.reorderWarriors();
+            lab()->createPilotInvBlock();
+            lab()->setUpPilotInv(-1, -1);
+          }
+          auto* child = static_cast<aObject*>(from->field24c);
+          if (child != nullptr && child->parent != nullptr) {
+            child->parent->removeChild(child);
+            child->ShowGUIWindow(0);
+          }
+          for (int32_t k = 0; k < 12; ++k) {
+            int32_t& slot = logFields.deployedMech[k][0];
+            if (-1 < slot) {
+              if (slot == row) slot = -1;
+              else if (row < slot) slot = slot - 1;
+            }
+          }
+          from->deployed = 0;
+          from->assigned = 0;
+          if (from == lab()->selectedMech) lab()->selectedMech = nullptr;
+          log.reorderMechs();
+          auto* box = static_cast<MechRepairBlock*>(from->repairBlock);
+          if (box != nullptr && box->parent != nullptr) box->parent->removeChild(box);
+          if (mechRepairHooks.removeMechFromList != nullptr) mechRepairHooks.removeMechFromList(lab(), from);
+          else static_cast<RepairScreen*>(lab())->removeMechFromList(from);
+          static_cast<MechInventoryBlock*>(from->block)->deleteDiagram();
+          lab()->createMechInvBlock();
+          lab()->setUpMechInv(-1, -1);
+          return;
+        }
+        logGenHooks.playSample(0x33);
+        return;
+      }
+      d.itemDrag = 0;
+      lab()->drawBlankInvInfoBlock(-1);
+      if (type == 6 || overPane()) {
+        if (mech->deployed != 0) undeployMech();
+        logGenHooks.playSample(0x34);
+        if (d.itemHit == 0) {
+          InventoryList* inventory = logFields.inventory;
+          item = inventory->getItemInfo(inventory->getIndexFromMasterID(d.masterId));
+          if (item == nullptr) {
+            LogInventoryStat* stat = inventory->createStat(d.masterId, 0, 0, 1, 0, 0, 0xff);
+            inventory->addItem(d.masterId, stat, -1);
+            item = inventory->getItemInfo(inventory->getIndexFromMasterID(d.masterId));
+            auto* block = new CompInventoryBlock;
+            item->inventory = block;
+            block->init(item);
+            item->inventory->listIndex = logFields.inventory->count - 1;
+          }
+          if (item->count != 0) {
+            item->count = item->count + 1;
+            item->inventory->drawBackground();
+          } else {
+            item->count = 1;
+            lab()->createCompInvBlock();
+            lab()->setUpCompInv(0, -1);
+          }
+        }
+      } else {
+        LogMech* selected = lab()->selectedMech;
+        const int32_t form = MasterComponentList[d.masterId].form;
+        const bool pair = form == 8 || form == 9;
+        logGenHooks.playSample(0x34);
+        InventoryList* inventory = selected->inventory;
+        LogInventoryStat* stat = inventory->createStat(d.order, uint8_t(d.itemHit), 0, 0, 0, 1, 0xff);
+        inventory->addItem(d.masterId, stat, -1);
+        float tons = MasterComponentList[d.masterId].tonnage;
+        if (pair) {
+          const uint8_t partner = MasterComponentList[d.masterId].weapon.ammoMasterId;
+          stat = inventory->createStat(inventory->statCounter, 0, 0, 0, -1, -1, 0xff);
+          inventory->addItem(partner, stat, -1);
+          tons = MasterComponentList[partner].tonnage + tons;
+        }
+        selected->weight = tons + selected->weight;
+        selected->weaponTonnage = tons + selected->weaponTonnage;
+        selected->calcBR();
+        auto* block = static_cast<MechRepairBlock*>(selected->repairBlock);
+        block->drawBackground(block->row, nullptr);
+        block->setBar(nullptr);
+        lab()->setUpCompInv(0, -1);
+      }
+      d.itemIndex = -1;
+      drawButtons(nullptr);
+      return;
+    }
+    case 7: {
+      ScrollPane* list = static_cast<ScrollPane*>(child(0));
+      bool pictured = false;
+      if (list->globalX() < ex) {
+        if (ex < list->globalX() + list->width() - 0xd && list->globalY() < ey && ey < list->globalY() + list->height()) {
+          list = static_cast<ScrollPane*>(child(0));
+          item = itemUnder(list);
+          if (item != nullptr) {
+            auto* art = new lPort;
+            lab()->drawBlankInvInfoBlock(2);
+            std::snprintf(text, sizeof text, "%slogart\\lscicc%02d.tga", artPath, item->field30);
+            art->init(text);
+            VFX_pane_copy(art->frame(), 0, 0, lab()->lport()->frame(), 9, 0x191, -1);
+            if (item->inventory == nullptr) {
+              auto* block = new CompInventoryBlock;
+              item->inventory = block;
+              block->init(item);
+              mech->inventory->loadDescription(0, item);
+            }
+            CompInventoryBlock* block = item->inventory;
+            aFont::writeString(guiFonts.yellowDropFont, lab()->lport()->frame(), 0x53, 0x1a5, reinterpret_cast<uint8_t*>(block->label), -1);
+            aFont::writeString(guiFonts.yellowDropFont, lab()->lport()->frame(), 0x53, 0x19c, reinterpret_cast<uint8_t*>(block->label + 0x24), -1);
+            aFont::writeString(guiFonts.yellowDropFont, lab()->lport()->frame(), 0x53, 0x193, reinterpret_cast<uint8_t*>(block->label + 0x18), -1);
+            art->destroy();
+            art->init(0xc5, 0x26, -1);
+            VFX_pane_wipe(art->frame(), 0xff);
+            if (item->description != nullptr) {
+              uint8_t* description = reinterpret_cast<uint8_t*>(item->description);
+              description[3] = '9';
+              application->smuti.process(description, art, 0, 0);
+              art->copyTo(lab()->lport()->frame(), 8, 0x1b3, -1);
+            }
+            deleteLPort(art);
+            return;
+          }
+          pictured = true;
+        }
+      }
+      if (!pictured && ex < list->globalX()) {
+        auto* art = new lPort;
+        lab()->drawBlankInvInfoBlock(0);
+        lPort* body = bodyPort;
+        if (body == nullptr) {
+          body = new lPort;
+          bodyPort = body;
+          body->init(0x1c, 0x1e, -1);
+          VFX_pane_wipe(body->frame(), 0x10);
+          for (int32_t location = 0; location < 8; ++location) log.drawMechBodyLoc(mech, location, body, 2, 0);
+          static const uint64_t scaleBits = 0x3f0d1c6674f499a1ULL;  // 0x007811c0
+          double scale;
+          std::memcpy(&scale, &scaleBits, sizeof scale);
+          const int32_t bar = 0x1b - crt_ftol(double(mech->br) * scale * 26.0);
+          VFX_line_draw(body->frame(), 0, 0x1b, 0, bar, 0, 0xe4);
+          VFX_line_draw(body->frame(), 1, 0x1b, 1, bar, 0, 0xe4);
+        }
+        body->copyTo(lab()->lport()->frame(), 0xb, 0x191, -1);
+        char kind[0x1e];
+        cLoadString(thisInstance, 0x6e, kind, 0x1e);
+        LogMech* shown = mech;
+        crtTonFormat(name, sizeof name, "%.0f %s", double(shown->curTonnage), kind);
+        aFont::writeString(guiFonts.yellowDropFont, lab()->lport()->frame(), 0x53, 0x193, reinterpret_cast<uint8_t*>(name), -1);
+        aFont::writeString(guiFonts.yellowDropFont, lab()->lport()->frame(), 0x53, 0x19c, reinterpret_cast<uint8_t*>(shown->weightClass), -1);
+        aFont::writeString(guiFonts.yellowDropFont, lab()->lport()->frame(), 0xa8, 0x193, reinterpret_cast<uint8_t*>(shown->armorClass), -1);
+        aFont::writeString(guiFonts.yellowDropFont, lab()->lport()->frame(), 0xa8, 0x19c, reinterpret_cast<uint8_t*>(shown->armorText), -1);
+        aFont::writeString(guiFonts.yellowDropFont, lab()->lport()->frame(), 0xa8, 0x1a5, reinterpret_cast<uint8_t*>(shown->ammoText), -1);
+        std::snprintf(name, sizeof name, "%d m/s", int32_t(shown->part[0]));
+        aFont::writeString(guiFonts.yellowDropFont, lab()->lport()->frame(), 0x53, 0x1a5, reinterpret_cast<uint8_t*>(name), -1);
+        art->destroy();
+        art->init(0xc3, 0x26, -1);
+        VFX_pane_wipe(art->frame(), 0xff);
+        if (shown->description != nullptr) {
+          uint8_t* description = reinterpret_cast<uint8_t*>(shown->description);
+          description[3] = '9';
+          application->smuti.process(description, art, 0, 0);
+          art->copyTo(lab()->lport()->frame(), 8, 0x1b3, -1);
+        }
+        deleteLPort(art);
+      }
+      if (d.dragging != 0) {
+        d.iconX = ex - 0xf;
+        d.iconY = ey - 0xf;
+        logFields.dragIcon->moveTo(d.iconX, d.iconY, 0);
+        return;
+      }
+      if (d.sliderDrag == 0) return;
+      if (mech->deployed != 0) undeployMech();
+      if (bodyPort != nullptr) {
+        deleteLPort(bodyPort);
+        bodyPort = nullptr;
+      }
+      if (x > 0x127) x = 0x127;
+      LogMech* m7 = mech;
+      if (objectDrag.lastY == 0) {
+        if (x < field53c) {
+          x = field53c;
+          drawArmorSlider(nullptr);
+          drawDamageDiagram(nullptr);
+          setBar(nullptr);
+        }
+        int32_t before = 0;
+        for (int32_t at = 0xca; at <= 0xde; at += 2) before += m7->part[at - 0xc8];
+        for (int32_t k = 0; k < 11; ++k) m7->part[0xca - 0xc8 + 2 * k] = uint8_t(armorCur[k]);
+        int32_t after = 0;
+        for (int32_t at = 0xca; at <= 0xde; at += 2) after += m7->part[at - 0xc8];
+        const int32_t cost = logFields.armorCost;
+        ResourcePoints = ResourcePoints + (before - after) * cost;
+        int32_t amount;
+        if (x < 0x127) {
+          amount = crt_ftol(double(x - field53c) / double(armorScale));
+        } else {
+          int32_t maximum = 0;
+          for (int32_t at = 0xc9; at <= 0xdd; at += 2) maximum += m7->part[at - 0xc8];
+          amount = maximum - after;
+        }
+        const int32_t affordable = ResourcePoints / cost;
+        if (amount < affordable) {
+          repairArmor(amount);
+          field508 = x;
+          ResourcePoints = ResourcePoints - logFields.armorCost * amount;
+        } else {
+          repairArmor(affordable);
+          field508 = crt_ftol(double(affordable) * double(armorScale) + double(field53c));
+          ResourcePoints = ResourcePoints - logFields.armorCost * affordable;
+        }
+        drawArmorSlider(nullptr);
+      } else if (objectDrag.lastY == 1) {
+        if (x < field574) {
+          x = field574;
+          drawArmorSlider(nullptr);
+          drawDamageDiagram(nullptr);
+          setBar(nullptr);
+        }
+        int32_t before = 0;
+        for (int32_t at = 0x101; at <= 0x10f; at += 2) before += m7->part[at - 0xc8];
+        for (int32_t k = 0; k < 8; ++k) m7->part[0x101 - 0xc8 + 2 * k] = uint8_t(internalCur[k]);
+        int32_t after = 0;
+        for (int32_t at = 0x101; at <= 0x10f; at += 2) after += m7->part[at - 0xc8];
+        const int32_t cost = logFields.internalCost;
+        ResourcePoints = ResourcePoints + (before - after) * cost;
+        int32_t amount;
+        if (x < 0x127) {
+          amount = crt_ftol(double(x - field574) / double(internalScale));
+        } else {
+          int32_t maximum = 0;
+          for (int32_t at = 0x100; at <= 0x10e; at += 2) maximum += m7->part[at - 0xc8];
+          amount = maximum - after;
+        }
+        const int32_t affordable = ResourcePoints / cost;
+        if (amount < affordable) {
+          repairInternal(amount);
+          field540 = x;
+          ResourcePoints = ResourcePoints - logFields.internalCost * amount;
+        } else {
+          repairInternal(affordable);
+          field540 = crt_ftol(double(affordable) * double(internalScale) + double(field574));
+          ResourcePoints = ResourcePoints - logFields.internalCost * affordable;
+        }
+        drawInternalSlider(nullptr);
+      } else if (objectDrag.lastY == 2) {
+        if (engineStats->hit != 0 && m7->deployed != 0) {
+          for (int32_t outer = 0; outer < 3; ++outer) {
+            for (int32_t inner = 0; inner < 4; ++inner) {
+              int32_t& slot = logFields.deployedMech[outer * 4 + inner][0];
+              if (-1 < slot && slot == row) {
+                auto* child = static_cast<aObject*>(m7->field24c);
+                child->parent->removeChild(child);
+                child->ShowGUIWindow(0);
+                slot = -1;
+                inner = 5;
+                outer = 5;
+              }
+            }
+          }
+          m7->deployed = 0;
+        }
+        int32_t at = x;
+        if (x < field57c) {
+          drawArmorSlider(nullptr);
+          drawDamageDiagram(nullptr);
+          setBar(nullptr);
+          at = field57c;
+        }
+        const int32_t engineCost = logFields.engineCost;
+        if (at < 0xf5) {
+          x = 0xeb;
+          const uint8_t old = engineStats->hit;
+          engineStats->hit = 3;
+          ResourcePoints = ResourcePoints + (3 - int32_t(old)) * engineCost;
+        } else if (at < 0x109) {
+          x = 0xff;
+          const int32_t delta = (2 - int32_t(engineStats->hit)) * engineCost;
+          if (delta < 0 && (-ResourcePoints != delta && ResourcePoints <= -delta)) return;
+          engineStats->hit = 2;
+          ResourcePoints = ResourcePoints + delta;
+        } else if (at < 0x11d) {
+          x = 0x113;
+          const int32_t delta = (1 - int32_t(engineStats->hit)) * engineCost;
+          if (delta < 0 && (-ResourcePoints != delta && ResourcePoints <= -delta)) return;
+          engineStats->hit = 1;
+          ResourcePoints = ResourcePoints + delta;
+        } else {
+          x = 0x127;
+          const int32_t delta = engineCost * int32_t(engineStats->hit);
+          if (delta - ResourcePoints != 0 && ResourcePoints <= delta) return;
+          ResourcePoints = ResourcePoints - delta;
+          engineStats->hit = 0;
+        }
+        field578 = x;
+        drawEngineSlider(nullptr);
+        setBar(nullptr);
+        objectDrag.lastX = x;
+        mech->calcBR();
+        drawBR(nullptr);
+        return;
+      } else {
+        objectDrag.lastX = x;
+        mech->calcBR();
+        drawBR(nullptr);
+        return;
+      }
+      drawDamageDiagram(nullptr);
+      setBar(nullptr);
+      objectDrag.lastX = x;
+      mech->calcBR();
+      drawBR(nullptr);
+      return;
+    }
+    default:
+      return;
+  }
+
+  if (lab()->selectedMech != mech) {
+    if (logScreenHooks.selectMech != nullptr) logScreenHooks.selectMech(lab(), mech);
+    d.selected = -1;
+    d.pressed = 0;
+    return;
+  }
+  ScrollPane* list = static_cast<ScrollPane*>(child(0));
+  if (list->globalX() - 0xd + list->width() <= ex && ex <= list->globalX() + list->width() && list->globalY() <= ey &&
+      ey <= list->globalY() + list->height()) {
+    list->handleEvent(event);
+    drawInventory(nullptr);
+    return;
+  }
+  if (list->globalX() < ex && ex < list->globalX() + list->width() - 0xd && list->globalY() < ey && ey < list->globalY() + list->height()) {
+    item = itemUnder(static_cast<ScrollPane*>(child(0)));
+    if (item != nullptr) {
+      application->showCursor(0);
+      d.masterId = item->masterId;
+      d.itemDrag = -1;
+      logGenHooks.playSample(0x35);
+      application->grab(this);
+      if (type == 1) d.dragging = -1;
+      setUpItemDragIcon(item, d.order, event, &d.itemIndex, &d.itemHit);
+      return;
+    }
+    logGenHooks.playSample(0x33);
+    return;
+  }
+  if (0 < x && x < 100 && 0x1c < y && y < 0x6d && -1 < mech->pilot) {
+    // FIX (A): docs/fixes.md (MechRepairBlock)
+    if (warrior != nullptr) speakPilot(warrior->audio, 10);
+    application->showCursor(0);
+    application->grab(this);
+    if (type == 1) d.dragging = -1;
+    d.iconY = heightValue * row + 0x25;
+    d.iconX = 5;
+    auto* icon = new DragIcon;
+    logFields.dragIcon = icon;
+    icon->lObject::init(ex - 0xf, ey - 0xf, 0x20, 0x20, nullptr, nullptr);
+    lPort* display = nullptr;
+    lab()->pane->getDisplayPort(display);
+    VFX_pane_copy(display->frame(), d.iconX, d.iconY, logFields.dragIcon->lport()->frame(), 0, 0, -1);
+    auto* art = new lPort;
+    std::snprintf(text, sizeof text, "%slogart\\lsrupm10.tga", artPath);
+    art->init(text);
+    art->copyTo(display->frame(), 6, row * 0x70 + 0x21, -1);
+    deleteLPort(art);
+    lab()->addChild(logFields.dragIcon);
+    dragIconFrame(logFields.dragIcon->lport());
+    logFields.dragIcon->ShowGUIWindow(-1);
+    logFields.dragIcon->setDepth(100);
+    d.iconX = d.iconX + globalX();
+    d.iconY = globalY() + 0x26;
+    logFields.dragIcon->moveTo(ex - 0xf, ey - 0xf, 0);
+    return;
+  }
+  if (x < 0xe7) {
+    if (globalX() <= ex && ex <= globalX() + width() && globalY() <= ey && ey <= globalY() + height()) {
+      logGenHooks.playSample(0x35);
+      application->showCursor(0);
+      application->grab(this);
+      d.mechDrag = -1;
+      if (type == 1) d.dragging = -1;
+      d.iconY = ey - 0x10;
+      d.iconX = ex - 0x10;
+      auto* icon = new DragIcon;
+      logFields.dragIcon = icon;
+      icon->lObject::init(d.iconX, d.iconY, 0x20, 0x20, nullptr, nullptr);
+      VFX_pane_wipe(logFields.dragIcon->lport()->frame(), 0x10);
+      for (int32_t location = 0; location < 8; ++location) log.drawMechBodyLoc(mech, location, logFields.dragIcon->lport(), 2, 1);
+      lPort* display = nullptr;
+      lab()->pane->getDisplayPort(display);
+      lab()->addChild(logFields.dragIcon);
+      dragIconFrame(logFields.dragIcon->lport());
+      logFields.dragIcon->ShowGUIWindow(-1);
+      logFields.dragIcon->setDepth(100);
+      logFields.dragIcon->moveTo(d.iconX, d.iconY, 0);
+    }
+    return;
+  }
+  if (events.MPlayer != nullptr) return;
+  int32_t slider = field508;
+  if (x < slider - 2 || slider + 6 < x || y < 0x36 || 0x3d < y) {
+    slider = field540;
+    if (x < slider - 2 || slider + 6 < x || y < 0x4b || 0x52 < y) {
+      slider = field578;
+      if (x < slider - 2 || slider + 6 < x || y < 0x60 || 0x67 < y) {
+        if (x < 0xea || 299 < x) return;
+        if (lab()->selectedMech != mech) return;
+        d.refitDown = -1;
+        bool unaffordable = false;
+        lPort* display = nullptr;
+        lab()->pane->getDisplayPort(display);
+        if (y < 0x17 || 0x26 < y || refit == 0) {
+          if (y < 3 || 0x12 < y || hurt == 0) return;
+          if (mech->deployed != 0) undeployMech();
+          text[0] = '\0';
+          d.refitDown = -1;
+          logGenHooks.playSample(0x35);
+          const int32_t top = heightValue * row;
+          logFields.unnamedPorts[P1108]->copyTo(display->frame(), 0xea, top + 3, -1);
+          logGenHooks.updateDisplay();
+          for (LogInventoryItem* part = mech->inventory->head; part != nullptr; part = part->next) {
+            const int32_t form = MasterComponentList[part->masterId].form;
+            for (LogInventoryStat* stat = part->stats; stat != nullptr; stat = stat->next) {
+              switch (form) {
+                case 2:
+                case 7:
+                case 8:
+                case 9:
+                case 0x10:
+                case 0x11:
+                  if (stat->hit != 0) {
+                    InventoryList* shop = logFields.inventory;
+                    LogInventoryItem* stocked = shop->getItemInfo(shop->getIndexFromMasterID(part->masterId));
+                    if (stocked == nullptr || stocked->count == 0) {
+                      // FIX (A): docs/fixes.md (MechRepairBlock)
+                      std::snprintf(name, sizeof name, unaffordable ? ",%s" : "%s", stocked != nullptr ? stocked->name : part->name);
+                      std::strcat(text, name);
+                      unaffordable = true;
+                    } else {
+                      stocked->count = stocked->count - 1;
+                      stocked->inventory->drawBackground();
+                      stat->hit = 0;
+                      stat->field04 = -1;
+                    }
+                  }
+                  break;
+                default:
+                  if (form != 4 && stat->hit != 0) {
+                    stat->hit = 0;
+                    stat->field04 = 0;
+                  }
+              }
+            }
+          }
+          log.reIndexInventory();
+          if (unaffordable) {
+            logFields.unnamedPorts[P110c]->copyTo(display->frame(), 0xeb, top + 4, -1);
+            application->release();
+            d.dragging = 0;
+            globalMechPurchaseBlock = this;
+            dialog(kRefitText, 0, text);
+            dialog(kRefitClear);
+            dialog(kRefitTwo, -1);
+            dialog(kRefitOk);
+            dialog(kRefitCancel);
+            dialog(kRefitActivate);
+            logGenHooks.playSample(0x33);
+            drawBackground(row, nullptr);
+            return;
+          }
+          logFields.purchaseScreen->createCompInvBlock();
+          lab()->setUpCompInv(0, -1);
+          drawBackground(row, nullptr);
+          return;
+        }
+        if (mech->deployed != 0) undeployMech();
+        if (bodyPort != nullptr) {
+          deleteLPort(bodyPort);
+          bodyPort = nullptr;
+        }
+        logGenHooks.playSample(0x35);
+        logFields.unnamedPorts[P1110]->copyTo(display->frame(), 0xea, heightValue * row + 0x17, -1);
+        logGenHooks.updateDisplay();
+        LogInventoryStat* engine = engineStats;
+        if (engine->hit != 0) {
+          const int32_t engineCost = logFields.engineCost;
+          do {
+            if (ResourcePoints < engineCost) {
+              unaffordable = true;
+              goto repaired;
+            }
+            const uint8_t next = uint8_t(engine->hit - 1);
+            ResourcePoints = ResourcePoints - engineCost;
+            engine->hit = next;
+            mech->status = 0;
+          } while (engine->hit != 0);
+        }
+        {
+          LogMech* m8 = mech;
+          int32_t missing = int32_t(m8->part[0x10e - 0xc8]) - int32_t(m8->part[0x10f - 0xc8]);
+          for (int32_t at = 0x10d; at >= 0x101; at -= 2) missing -= m8->part[at - 0xc8];
+          for (int32_t at = 0x10c; at >= 0x100; at -= 2) missing += m8->part[at - 0xc8];
+          if (ResourcePoints < missing * logFields.internalCost) {
+            missing = ResourcePoints / logFields.internalCost;
+            repairInternal(missing);
+            unaffordable = true;
+          } else {
+            repairInternal(-1);
+          }
+          ResourcePoints = ResourcePoints - logFields.internalCost * missing;
+          if (!unaffordable) {
+            m8 = mech;
+            int32_t gone = int32_t(m8->part[0xdd - 0xc8]) - int32_t(m8->part[0xde - 0xc8]);
+            for (int32_t at = 0xdc; at >= 0xca; at -= 2) gone -= m8->part[at - 0xc8];
+            for (int32_t at = 0xdb; at >= 0xc9; at -= 2) gone += m8->part[at - 0xc8];
+            if (ResourcePoints < logFields.armorCost * gone) {
+              gone = ResourcePoints / logFields.armorCost;
+              repairArmor(gone);
+              unaffordable = true;
+            } else {
+              repairArmor(-1);
+            }
+            ResourcePoints = ResourcePoints - logFields.armorCost * gone;
+          }
+        }
+      repaired:
+        setArmorSlider(-1);
+        setInternalSlider(-1);
+        setEngineSlider(-1);
+        drawBackground(row, nullptr);
+        if (unaffordable) {
+          logFields.unnamedPorts[P1114]->copyTo(display->frame(), 0xeb, heightValue * row + 0x1a, -1);
+          application->release();
+          d.dragging = 0;
+          cLoadString(thisInstance, 0x57, text, 0xfe);
+          dialog(kReusableText, 0, text);
+          dialog(kReusableTwo, 0);
+          dialog(kReusableClear);
+          dialog(kReusableOk);
+          dialog(kReusableActivate);
+          logGenHooks.playSample(0x33);
+        }
+        drawBackground(row, nullptr);
+        return;
+      }
+      logGenHooks.playSample(0x35);
+      objectDrag.lastY = 2;
+    } else {
+      logGenHooks.playSample(0x35);
+      objectDrag.lastY = 1;
+    }
+  } else {
+    logGenHooks.playSample(0x35);
+    objectDrag.lastY = 0;
+  }
+  d.sliderDrag = -1;
+  objectDrag.lastX = slider;
+  application->grab(this);
 }

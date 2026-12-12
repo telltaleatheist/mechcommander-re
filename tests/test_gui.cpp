@@ -4211,6 +4211,126 @@ TEST(gui_logistics_l22_guards) {
   if (!hadApplication) application = nullptr;
 }
 
+TEST(gui_logistics_l21_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l21_guards/";
+  writeBar(dir, 21);
+  for (const char* name : {"lsrupm05", "lsrupm09", "lsrupm10", "lsrupm11", "lsrupm12", "lsrupm13"})
+    writePicture(dir + "/logart/" + name + ".tga", 0x10, 0x10, 0x41);
+  writePicture(dir + "/logart/pilot00.tga", 0x30, 0x30, 0x42);
+  writePicture(dir + "/logart/lscicc00.tga", 0x1e, 0x1e, 0x43);
+  setWriteFolder(dir);
+  const LogisticsFields savedFields = logFields;
+  const AssertHooks savedAssert = assertHooks;
+  const MechRepairHooks savedHooks = mechRepairHooks;
+  const GuiFonts savedFonts = guiFonts;
+  const MechRepairDrag savedDrag = mechRepairDrag;
+  const auto savedUpdate = logGenHooks.updateDisplay;
+  assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
+  char savedArt[sizeof artPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  artPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x400000, "LogisticsHeap") == 0);
+  const bool hadApplication = application != nullptr;
+  if (!hadApplication) application = new aSystem;
+  logFields = LogisticsFields();
+  static aFont font;
+  aFont** slots = &guiFonts.systemFont;
+  for (int32_t k = 0; k < 27; ++k) slots[k] = &font;
+  MasterComponent* const savedMasters = MasterComponentList;
+  const int32_t savedCount = NumMasterComponents;
+  static MasterComponent masters[3];
+  std::memset(static_cast<void*>(masters), 0, sizeof masters);
+  masters[0].form = 7;
+  masters[0].weapon.range[3] = 200.0f;
+  masters[0].tonnage = 2.0f;
+  std::memset(masters[0].name, 'W', sizeof masters[0].name - 1);
+  masters[1].form = 2;
+  masters[1].tonnage = 1.0f;
+  masters[2].form = 3;
+  MasterComponentList = masters;
+  NumMasterComponents = 3;
+  mechRepairHooks = MechRepairHooks();
+  mechRepairHooks.dialog = [](int32_t, int32_t, const char*) {};
+  logGenHooks.updateDisplay = []() { return int32_t(0); };
+  const auto savedSample = logGenHooks.playSample;
+  const auto savedSpeech = invBlockHooks.playPilotSpeech;
+  logGenHooks.playSample = [](uint32_t) { return int32_t(0); };
+  invBlockHooks.playPilotSpeech = [](const char*, int32_t) { return int32_t(0); };
+
+  auto* lab = new LogInvScreen;
+  lab->lObject::init(0, 0, 0x280, 0x1e0, nullptr, nullptr);
+  lab->pane = new ScrollPane;
+  lab->pane->init(0xe0, 0x120, 0, 0, static_cast<lPort*>(nullptr));
+  logFields.labScreen = lab;
+  logFields.currentScreen = lab;
+  for (int32_t slot : {int32_t(P10e8), int32_t(P1108), int32_t(P110c), int32_t(P1114), int32_t(P1118), int32_t(P111c)}) {
+    logFields.unnamedPorts[slot] = new lPort;
+    logFields.unnamedPorts[slot]->init(0x40, 0x20, -1);
+  }
+  logFields.warriorsB = new LogWarriorList;
+  logFields.inventory = new InventoryList;
+  auto* briefing = new BriefingScreen;
+  briefing->lObject::init(0, 0, 0x280, 0x1e0, nullptr, nullptr);
+  logFields.briefingScreen = briefing;
+
+  auto* mech = new LogMech();
+  mech->inventory = new InventoryList;
+  mech->nameIndex = 1;
+  mech->pilot = 0;
+  mech->field84 = 1;
+  auto* item = static_cast<LogInventoryItem*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryItem), 0x48));
+  std::memset(static_cast<void*>(item), 0, sizeof(LogInventoryItem));
+  item->masterId = 0;
+  item->count = 1;
+  auto* stat = static_cast<LogInventoryStat*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryStat), 0x1c));
+  std::memset(static_cast<void*>(stat), 0, sizeof(LogInventoryStat));
+  stat->hit = 1;
+  item->stats = stat;
+  mech->inventory->head = item;
+  mech->inventory->count = 1;
+  lab->selectedMech = mech;
+  auto* block = new MechRepairBlock;
+  block->init(mech);
+  mech->repairBlock = block;
+
+  auto event = [&](int32_t type, int32_t x, int32_t y) {
+    aEvent e;
+    e.type = type;
+    e.key = 1;
+    e.x = x;
+    e.y = y;
+    block->handleEvent(&e);
+  };
+  // the pilot's picture pressed, the pilot not in the list (the original reads the null warrior)
+  mechRepairDrag = MechRepairDrag();
+  event(1, 10, 0x30);
+  event(4, 10, 0x30);
+  // the refit button pressed, the part not in the shop's list (the original reads the null shop item)
+  mechRepairDrag = MechRepairDrag();
+  block->hurt = 1;
+  event(3, 0xf0, 5);
+  block->destroy();
+
+  mechRepairDrag = savedDrag;
+  logGenHooks.updateDisplay = savedUpdate;
+  logGenHooks.playSample = savedSample;
+  invBlockHooks.playPilotSpeech = savedSpeech;
+  mechRepairHooks = savedHooks;
+  guiFonts = savedFonts;
+  MasterComponentList = savedMasters;
+  NumMasterComponents = savedCount;
+  logFields = savedFields;
+  assertHooks = savedAssert;
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::filesystem::current_path(savedDir);
+  logisticsHeap = nullptr;
+  if (!hadApplication) application = nullptr;
+}
+
 TEST(gui_logistics_l17_guards) {
   Gui g;
   const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l17_guards/";

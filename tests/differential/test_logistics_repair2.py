@@ -239,6 +239,7 @@ class L20(l19.L19):
                 raise SystemExit('FAIL: the repair blocks\' dump is not 50 words each')
             for k in (0, 2, 4, 6, 8):
                 v[base + 3 + k] = 0
+            v[base + 13] = int(v[base + 13] != 0)
         return v
 
     def orig_l20(self):
@@ -246,7 +247,7 @@ class L20(l19.L19):
         r = lambda a: s32(o.r32(a))  # noqa: E731
         v = []
         for block, _, _ in self.blocks:
-            v += [r(block + 0x4d0), r(block + 0x4d8), r(block + 0x4e0), r(block + 0x4e8), r(block + 0x4f0), r(block + 0x4f4)]
+            v += [r(block + 0x4d0), r(block + 0x4d8), r(block + 0x4e0), r(block + 0x4e8), r(block + 0x4f0), int(o.r32(block + 0x4f4) != 0)]
             v += [int(o.r32(block + off) != 0) for off in (0x4cc, 0x4d4, 0x4dc, 0x4e4, 0x4ec)]
             for ptr, cnt in LISTS:
                 v += [r(o.r32(block + ptr) + 4 * k) for k in range(r(block + cnt))]
