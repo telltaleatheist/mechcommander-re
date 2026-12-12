@@ -9,6 +9,7 @@
 #include "logistics/invblock.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
+#include "logistics/purchase.h"
 
 LogInvScreenHooks logInvScreenHooks;
 
@@ -128,6 +129,7 @@ void LogInvScreen::createPurVehiclePane(int32_t rebuild) {
         block->ShowGUIWindow(-1);
         block->setDepth(100);
         if (logInvScreenHooks.mechPurchaseDraw != nullptr) logInvScreenHooks.mechPurchaseDraw(block, row);
+        else static_cast<MechPurchaseBlock*>(block)->drawBackground(row);
         node = node->next;
         y += 0x70;
         ++row;
@@ -149,6 +151,7 @@ void LogInvScreen::createPurVehiclePane(int32_t rebuild) {
       block->ShowGUIWindow(-1);
       block->setDepth(100);
       if (logInvScreenHooks.vehiclePurchaseDraw != nullptr) logInvScreenHooks.vehiclePurchaseDraw(block, row);
+      else static_cast<VehiclePurchaseBlock*>(block)->drawBackground(row);
       ++row;
       y += 0x70;
     }
@@ -330,6 +333,7 @@ void LogInvScreen::setUpMechPurchase() {
     if (state != block->state) {
       block->state = state;
       if (logInvScreenHooks.mechPurchaseDraw != nullptr) logInvScreenHooks.mechPurchaseDraw(block, row);
+      else static_cast<MechPurchaseBlock*>(block)->drawBackground(row);
     }
     ++row;
   }

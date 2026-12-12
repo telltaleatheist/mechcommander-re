@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Lib/Heap.h"
+#include "Vfx/canvas.h"
 #include "Vfx/vfx.h"
 #include "gui/asystem.h"
 #include "gui/scrlpane.h"
@@ -1746,6 +1747,136 @@ PROBE void probe_pb_fonts() {
 
 PROBE int32_t probe_pb_pane_read(uint8_t* out, int32_t room) {
   lPort* port = pbScreen()->pane->fullPort;
+  const int32_t n = port->width() * port->height();
+  if (n > room) return -n;
+  std::memcpy(out, port->bitmap()->buffer, size_t(n));
+  return n;
+}
+
+// L24: the vehicle purchase blocks (tests/differential/test_logistics_purvblock.py, MC1-255).
+namespace {
+std::vector<PurVehicleNode*> pvbNodes;
+std::vector<std::vector<uint8_t>> pvbTables;
+sprites::TableHold pvbHolds[70];
+VehiclePurchaseBlock* pvbBlock(int32_t n) { return static_cast<VehiclePurchaseBlock*>(pvbNodes[size_t(n)]->block); }
+}  // namespace
+
+PROBE void probe_pvb_info(int32_t w, int32_t h, const uint8_t* info, int32_t paneH, const uint8_t* pane) {
+  auto* port = new lPort;
+  port->init(w, h, -1);
+  std::memcpy(port->bitmap()->buffer, info, size_t(w) * size_t(h));
+  pbScreen()->infoPort[3] = port;
+  auto* target = new lPort;
+  target->init(w, paneH, -1);
+  std::memcpy(target->bitmap()->buffer, pane, size_t(w) * size_t(paneH));
+  pbScreen()->vehiclePort = target;
+  pvbNodes.clear();
+  vehiclePurchaseDrag = VehiclePurchaseDrag();
+  purchaseBlockHooks.checkMaxUnits = nullptr;
+  purchaseBlockHooks.vehiclePurchaseCallback = nullptr;
+  pvbTables.assign(2 * 35, {});
+  for (auto& hold : pvbHolds) hold.release();
+}
+
+// kind 0 the table at Logistics +0x570, 1 the one at +0x65c
+PROBE void probe_pvb_shapes(int32_t kind, int32_t index, const uint8_t* data, int32_t size) {
+  const size_t slot = size_t(kind * 35 + index);
+  pvbHolds[slot].release();
+  pvbTables[slot].assign(data, data + size);
+  pvbHolds[slot].hold(pvbTables[slot].data(), pvbTables[slot].size());
+  (kind == 0 ? logFields.shapes570 : logFields.vehicleShapes)[index] = pvbTables[slot].data();
+}
+
+PROBE void probe_pvb_lookaside(const uint8_t* table) { std::memcpy(logFields.lookasideInternal[0], table, 256); }
+
+PROBE void probe_pvb_vehicle(int32_t n, int32_t tonnageBits, int32_t nameIndex, int32_t cost, int32_t speed, int32_t armorBits,
+                             int32_t stock, const char* desc, const char* name) {
+  while (int32_t(pvbNodes.size()) <= n) pvbNodes.push_back(new PurVehicleNode{});
+  auto* d = new PurVehicleData;
+  std::memset(static_cast<void*>(d), 0, sizeof(PurVehicleData));
+  std::memcpy(&d->tonnage, &tonnageBits, 4);
+  std::memcpy(&d->armorTonnage, &armorBits, 4);
+  d->nameIndex = nameIndex, d->cost = cost, d->maxMoveSpeed = uint8_t(speed), d->stock = stock;
+  d->name = static_cast<char*>(logisticsHeap->malloc(uint32_t(std::strlen(name) + 1)));
+  std::strcpy(d->name, name);
+  d->inventory = static_cast<InventoryList*>(heapObjectNew(logisticsHeap, sizeof(InventoryList), 0xc));
+  std::memset(static_cast<void*>(d->inventory), 0, sizeof(InventoryList));
+  if (desc[0] != 0) {
+    d->description = static_cast<char*>(logisticsHeap->malloc(uint32_t(std::strlen(desc) + 1)));
+    std::strcpy(d->description, desc);
+  }
+  pvbNodes[size_t(n)]->data = d;
+}
+
+PROBE void probe_pvb_item(int32_t n, int32_t masterId, int32_t count, const char* name) {
+  PurVehicleData* d = pvbNodes[size_t(n)]->data;
+  auto* item = static_cast<LogInventoryItem*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryItem), 0x48));
+  std::memset(static_cast<void*>(item), 0, sizeof(LogInventoryItem));
+  item->masterId = uint8_t(masterId);
+  item->count = count;
+  std::strncpy(item->name, name, 0x1c);
+  LogInventoryItem** tail = &d->inventory->head;
+  while (*tail != nullptr) tail = &(*tail)->next;
+  *tail = item;
+  ++d->inventory->count;
+}
+
+PROBE void probe_pvb_block(int32_t n, int32_t row) {
+  auto* block = new VehiclePurchaseBlock;
+  pvbNodes[size_t(n)]->block = block;
+  block->row = row;
+  block->init(pvbNodes[size_t(n)]);
+}
+
+PROBE void probe_pvb_draw(int32_t n, int32_t row) { pvbBlock(n)->drawBackground(row); }
+
+PROBE void probe_pvb_event(int32_t n, int32_t type, int32_t x, int32_t y, int32_t key) {
+  aEvent e;
+  e.type = type;
+  e.x = x;
+  e.y = y;
+  e.key = uint8_t(key);
+  pvbBlock(n)->handleEvent(&e);
+}
+
+// what: 0 the stock of vehicle n, 1 the drag's flags
+PROBE void probe_pvb_set(int32_t n, int32_t what, int32_t value) {
+  if (what == 0) pvbNodes[size_t(n)]->data->stock = value;
+}
+
+PROBE void probe_pvb_globals(int32_t dragging, int32_t pressed, int32_t resourcePoints) {
+  vehiclePurchaseDrag.dragging = dragging;
+  vehiclePurchaseDrag.pressed = pressed;
+  ResourcePoints = resourcePoints;
+}
+
+PROBE int32_t probe_pvb_dump(int32_t* out) {
+  int32_t n = 0;
+  for (PurVehicleNode* node : pvbNodes) {
+    auto* b = static_cast<VehiclePurchaseBlock*>(node->block);
+    for (int32_t v : {b->row, b->nameIndex, b->xValue, b->yValue, int32_t(b->picture != nullptr), int32_t(b->weightClass != nullptr),
+                      int32_t(b->armorClass != nullptr), node->data->stock, int32_t(node->data->description != nullptr)})
+      out[n++] = v;
+  }
+  for (int32_t v : {vehiclePurchaseDrag.dragging, vehiclePurchaseDrag.pressed, vehiclePurchaseDrag.x, vehiclePurchaseDrag.y,
+                    int32_t(ResourcePoints)})
+    out[n++] = v;
+  int32_t held = -1;
+  for (size_t i = 0; i < pvbNodes.size(); ++i)
+    if (pvbNodes[i]->block == globalVehiclePurchaseBlock) held = int32_t(i);
+  out[n++] = globalVehiclePurchaseBlock == nullptr ? -1 : held;
+  out[n++] = logFields.dragIcon != nullptr;
+  if (logFields.dragIcon != nullptr) out[n++] = logFields.dragIcon->xValue, out[n++] = logFields.dragIcon->yValue;
+  return n;
+}
+
+PROBE void probe_pvb_rect(int32_t n, int32_t* out) {
+  VehiclePurchaseBlock* b = pvbBlock(n);
+  out[0] = b->globalX(), out[1] = b->globalY(), out[2] = b->width(), out[3] = b->height();
+}
+
+PROBE int32_t probe_pvb_port_read(uint8_t* out, int32_t room) {
+  lPort* port = pbScreen()->vehiclePort;
   const int32_t n = port->width() * port->height();
   if (n > room) return -n;
   std::memcpy(out, port->bitmap()->buffer, size_t(n));

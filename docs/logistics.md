@@ -1094,3 +1094,41 @@ Tests: `diff_logistics_purmechs` (the list and the records against the original:
 drawn at random rows and states with random weapons, stock, battle value and descriptions, and mouse events: hovers, tab clicks,
 drags, drops with the buy dialog, the sounds, the drag icon, the purchase pane's pixels, the state, the heap),
 `gui_logistics_l23_guards` (300 weapons of one range under ASan).
+
+## L24: the purchase vehicle list and block (MC1-255)
+
+`PurVehicleList` (the purchase screen's vehicles: nodes sorted by tonnage), `PurVehicleData` (one vehicle's record, 0x3c bytes) and
+`VehiclePurchaseBlock` (0x4d4 bytes, row at +0x4bc, picture at +0x4c8) are in `purchase.cpp`/`purchase.h`. A node is 0xc bytes on
+the logistics heap (data, block, next); the record uses the CRT `operator new`; its name, description and inventory use the
+logistics heap.
+
+| Address | Function |
+|---|---|
+| 0x00722d60, 0x00722d70, 0x00722d80 | `PurVehicleList` constructor, `init`, `destroy` (frees each record's name, inventory and description, the block, the node) |
+| 0x00722e60 | `modVehicle(name, delta)`: the stock of the named vehicle, clamped at 0; -1 when none matches |
+| 0x00722f00 | `addVehicle(name, stock)`: opens `<name>.fit` (the game's profile folder, then the save's temp folder), reads the profile, makes the block, keeps the list sorted by tonnage |
+| 0x007237a0, 0x007237b0, 0x007237e0 | `removeVehicle` (returns 0; never called; preserved), `getVehicleInfo`, `getVehicleCount` |
+| 0x007237f0, 0x00723a10, 0x00723760 | `VehiclePurchaseBlock::init`, `destroy`, the deleting destructor |
+| 0x00723aa0 | `handleEvent`: the drag's start (on the picture, off the tab rectangle), the drop (the buy dialog, or message 0x4d when the points are short), the move, the hover tip (0x30) |
+| 0x00724270 | `drawBackground(row)`: the info picture, the vehicle's art and shape pictures, the class strings, the weapons by range (long range under 76, under 151, beyond), the equipment lines, stock and cost, the description |
+| 0x00724bc0 | `setBar` (empty) |
+| 0x007273d0 | `PurVehicle::calcVehicleCost` (the profile's points plus each item's resource points by its count) |
+| 0x00727410 | `PurVehicleData::loadDescription` (reads the data's own description index, not its argument) |
+
+`VehiclePurchaseCallback` (0x0071fa30) and `checkMaxUnits` (0x0071f3f0) belong to L24b: `PurchaseBlockHooks` stands in (unset: no
+callback, 0 units). `invBlockDialog` takes 6 as the purchase dialog's kind for a vehicle (0 for a mech) and `kVehiclePurchaseCallback`
+as its callback.
+
+`FIX (A)` (docs/fixes.md): the weapon index arrays (the original's hold 62, 50 and 49 entries, written unchecked) hold 256 in the port;
+`PurVehicleData` starts zeroed; a profile with no General block (the original's binary format) reads 0xd0 bytes into a 0xc byte node
+in the original, into a scratch buffer in the port, and stops at the file's end.
+
+Retired: the L9 `LogBridgeHooks` `vehicleCount` and `vehicleInfo`, the L14 `CampaignHooks` vehicle list hooks (new, destroy, delete,
+init, add, modify), and `LogInvScreenHooks` `vehiclePurchaseDraw` and `mechPurchaseDraw` (missed by L23) now default to the real
+functions (they stay as test seams).
+
+Tests: `diff_logistics_purvehicles` (the list and the records against the original: `addVehicle` with its open tries, `modVehicle`,
+`getVehicleInfo`, the count, `calcVehicleCost`, `loadDescription`, destroy, the logistics heap), `diff_logistics_purvblock` (the block
+drawn at random rows with random weapons, stock, cost and descriptions, and mouse events: hovers, drags, drops with the buy dialog, the
+sounds, the drag icon, the vehicle pane's pixels, the state), `gui_logistics_l24_guards` (300 weapons of every range and a profile with
+no General block, under ASan).

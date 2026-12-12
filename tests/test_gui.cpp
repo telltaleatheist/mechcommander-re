@@ -3293,7 +3293,8 @@ TEST(gui_logistics_l18_guards) {
   pilotNode = PurPilotNode();
   purMechs.head = &mechNode;
   purMechs.count = 1;
-  purVehicles = {&vehicleNode, 1};
+  purVehicles.head = &vehicleNode;
+  purVehicles.count = 1;
   purPilots = {&pilotNode, 1};
   logFields.purchaseMechs = &purMechs;
   logFields.purchaseVehicles = &purVehicles;
@@ -4432,6 +4433,126 @@ TEST(gui_logistics_l23_guards) {
     block->drawBackground(1);
   }
   block->destroy();
+
+  guiFonts = savedFonts;
+  MasterComponentList = savedMasters;
+  NumMasterComponents = savedCount;
+  logFields = savedFields;
+  assertHooks = savedAssert;
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::filesystem::current_path(savedDir);
+  logisticsHeap = nullptr;
+  if (!hadApplication) application = nullptr;
+}
+
+TEST(gui_logistics_l24_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l24_guards/";
+  writeBar(dir, 24);
+  for (const char* name : {"lspbiv00", "lspbiv01"}) writePicture(dir + "/logart/" + name + ".tga", 0x20, 0x10, 0x31);
+  for (const char* name : {"lspflv01", "lspfdv01", "lspflv02", "lspfdv02"})
+    writePicture(dir + "/logart/" + name + ".tga", 0x40, 0x30, 0x32);
+  setWriteFolder(dir);
+  const LogisticsFields savedFields = logFields;
+  const AssertHooks savedAssert = assertHooks;
+  const GuiFonts savedFonts = guiFonts;
+  assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
+  char savedArt[sizeof artPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  artPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x400000, "LogisticsHeap") == 0);
+  const bool hadApplication = application != nullptr;
+  if (!hadApplication) application = new aSystem;
+  logFields = LogisticsFields();
+  static aFont font;
+  aFont** slots = &guiFonts.systemFont;
+  for (int32_t k = 0; k < 27; ++k) slots[k] = &font;
+  MasterComponent* const savedMasters = MasterComponentList;
+  const int32_t savedCount = NumMasterComponents;
+  static MasterComponent masters[4];
+  std::memset(static_cast<void*>(masters), 0, sizeof masters);
+  masters[0].form = 7;
+  masters[0].weapon.range[3] = 10.0f;
+  masters[1].form = 8;
+  masters[1].weapon.range[3] = 100.0f;
+  masters[2].form = 9;
+  masters[2].weapon.range[3] = 200.0f;
+  masters[3].form = 2;
+  MasterComponentList = masters;
+  NumMasterComponents = 4;
+  static std::vector<uint8_t> shapes(8 + 8 * 8);
+  std::memcpy(shapes.data(), "1.10", 4);
+  const uint32_t shapeCount = 8;
+  std::memcpy(&shapes[4], &shapeCount, 4);
+  for (uint32_t k = 0; k < 8; ++k) {
+    const uint32_t off = uint32_t(shapes.size());
+    std::memcpy(&shapes[8 + 8 * k], &off, 4);
+    std::vector<uint8_t> shape(24 + 30, 0);
+    const uint32_t w = 24, h = 29;
+    std::memcpy(&shape[16], &w, 4);
+    std::memcpy(&shape[20], &h, 4);
+    shapes.insert(shapes.end(), shape.begin(), shape.end());
+  }
+  for (auto& t : logFields.shapes570) t = shapes.data();
+  for (auto& t : logFields.vehicleShapes) t = shapes.data();
+  for (int32_t k = 0; k < 5; ++k)
+    for (int32_t c = 0; c < 256; ++c) logFields.lookasideInternal[k][c] = logFields.lookasideArmor[k][c] = uint8_t(c);
+
+  auto* purchase = new LogInvScreen;
+  purchase->lObject::init(0, 0, 0x280, 0x1e0, nullptr, nullptr);
+  purchase->infoPort[3] = new lPort;
+  purchase->infoPort[3]->init(0x19a, 0x70, -1);
+  purchase->vehiclePort = new lPort;
+  purchase->vehiclePort->init(0x19a, 0x70 * 4, -1);
+  logFields.purchaseScreen = purchase;
+
+  // 300 weapons of every range and equipment lines: the three index arrays hold 49 in the original.
+  for (int32_t stock : {0, 1, -1}) {
+    auto* node = new PurVehicleNode{};
+    auto* data = new PurVehicleData{};
+    data->nameIndex = 1;
+    data->tonnage = 55.0f;
+    data->armorTonnage = 9.0f;
+    data->stock = stock;
+    data->name = static_cast<char*>(logisticsHeap->malloc(8));
+    std::strcpy(data->name, "Tank");
+    data->inventory = new InventoryList;
+    for (int32_t i = 0; i < 300; ++i) {
+      auto* item = static_cast<LogInventoryItem*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryItem), 0x48));
+      std::memset(static_cast<void*>(item), 0, sizeof(LogInventoryItem));
+      item->masterId = uint8_t(i % 4);
+      item->count = 1 + i % 4;
+      std::snprintf(item->name, sizeof item->name, "W%d", i);
+      item->next = data->inventory->head;
+      data->inventory->head = item;
+      ++data->inventory->count;
+    }
+    node->data = data;
+    auto* block = new VehiclePurchaseBlock;
+    block->row = 0;
+    block->init(node);
+    node->block = block;
+    block->drawBackground(0);
+    block->drawBackground(1);
+    block->drawBackground(2);
+    block->destroy();
+  }
+
+  // A vehicle file with no General block: the binary-format read stays inside its buffers and ends with the file.
+  {
+    std::ofstream(dir + "binary.fit", std::ios::binary) << "FITini\r\n[Header]\r\nst FileType = \"x\"\r\nFITend\r\n";
+    char savedProfile[sizeof profilePath];
+    std::memcpy(savedProfile, profilePath, sizeof profilePath);
+    profilePath[0] = 0;
+    PurVehicleList list;
+    list.addVehicle("binary", 1);
+    EXPECT(list.getVehicleCount() == 0);
+    list.destroy();
+    std::memcpy(profilePath, savedProfile, sizeof profilePath);
+  }
 
   guiFonts = savedFonts;
   MasterComponentList = savedMasters;

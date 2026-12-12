@@ -51,7 +51,7 @@ struct InvBlockHooks {
 extern InvBlockHooks invBlockHooks;
 namespace InvDialog {
 enum { kPurchaseInit = 1, kSetCallback, kSetPort, kActivate, kText, kTwoButton, kClearRoutine, kOkButton, kReusableActivate };
-enum { kMechPurchaseCallback = 5 };
+enum { kMechPurchaseCallback = 5, kVehiclePurchaseCallback = 6 };
 }  // namespace InvDialog
 void invBlockDialog(int32_t what, int32_t a = 0, int32_t b = 0, int32_t c = 0, const char* s1 = nullptr, const char* s2 = nullptr,
                     lPort* port = nullptr);

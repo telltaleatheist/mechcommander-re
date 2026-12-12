@@ -649,6 +649,81 @@ PROBE int32_t probe_pm_op(int32_t h, int32_t op, int32_t a, int32_t b, int32_t c
   }
 }
 
+// L24: the purchase vehicle list (tests/differential/test_logistics_purvehicles.py, MC1-255).
+namespace {
+std::vector<PurVehicleList*> pvLists;
+
+PurVehicleNode* pvNode(PurVehicleList* list, int32_t index) {
+  PurVehicleNode* node = list->head;
+  for (; index > 0 && node != nullptr; --index) node = node->next;
+  return node;
+}
+}  // namespace
+
+PROBE int32_t probe_pv_new_list() {
+  pvLists.push_back(new PurVehicleList);
+  return int32_t(pvLists.size()) - 1;
+}
+
+PROBE int32_t probe_pv_dump(int32_t h, int32_t* out, int32_t room) {
+  std::vector<int32_t> v;
+  PurVehicleList* list = pvLists[size_t(h)];
+  v.push_back(list->count);
+  for (PurVehicleNode* node = list->head; node != nullptr; node = node->next) {
+    const PurVehicleData* d = node->data;
+    for (int32_t i = 0; i < 0xc; ++i) v.push_back(uint8_t(d->file[i]));
+    if (d->name == nullptr) v.push_back(-7);
+    else putText(v, d->name, 0x80);
+    for (int32_t x : {bitsOf(d->tonnage), d->nameIndex, d->points, d->cost, d->descIndex, int32_t(d->maxMoveSpeed),
+                      bitsOf(d->armorTonnage), int32_t(d->numOther), int32_t(d->numWeapons), int32_t(d->numAmmo), d->stock})
+      v.push_back(x);
+    if (d->description == nullptr) v.push_back(-7);
+    else putText(v, d->description, 0x400);
+    putPtr(v, d->inventory);
+    if (d->inventory != nullptr) dumpList(d->inventory, v);
+    putPtr(v, node->block);
+    if (node->block != nullptr) {
+      auto* block = static_cast<VehiclePurchaseBlock*>(node->block);
+      v.push_back(block->nameIndex), v.push_back(block->vehicle == node), v.push_back(block->picture != nullptr);
+      v.push_back(block->weightClass != nullptr), v.push_back(block->armorClass != nullptr);
+      if (block->weightClass != nullptr) putText(v, block->weightClass, 0x20);
+      if (block->armorClass != nullptr) putText(v, block->armorClass, 0x20);
+    }
+  }
+  v.push_back(-99);
+  if (int32_t(v.size()) > room) return -int32_t(v.size());
+  std::memcpy(out, v.data(), v.size() * 4);
+  return int32_t(v.size());
+}
+
+// 0 addVehicle(name n1, stock a), 1 modVehicle(name n1, delta a), 2 getVehicleInfo(index a), 3 getVehicleCount, 4 destroy,
+// 10 delete, 6 calcVehicleCost (node a), 7 loadDescription (node a, index c), 8 the stock (node a) set to c, 9 removeVehicle,
+// 11 the node's descIndex set to c and its description cleared (node a).
+PROBE int32_t probe_pv_op(int32_t h, int32_t op, int32_t a, int32_t b, int32_t c, int32_t, const char* n1) {
+  PurVehicleList* list = pvLists[size_t(h)];
+  PurVehicleNode* node = op >= 6 && op != 10 ? pvNode(list, a) : nullptr;
+  switch (op) {
+    case 0: return list->addVehicle(n1, a);
+    case 1: return list->modVehicle(n1, a);
+    case 2: {
+      PurVehicleNode* found = nullptr;
+      if (list->getVehicleInfo(a, found) != 0) return -1;
+      int32_t index = 0;
+      for (PurVehicleNode* n = list->head; n != nullptr && n != found; n = n->next) ++index;
+      return index;
+    }
+    case 3: return list->getVehicleCount();
+    case 4: list->destroy(); return 0;
+    case 10: delete list; pvLists[size_t(h)] = nullptr; return 0;
+    case 6: return node != nullptr ? (node->calcVehicleCost(), node->data->cost) : -9;
+    case 7: return node != nullptr ? (node->data->loadDescription(c), 0) : -9;
+    case 8: return node != nullptr ? (node->data->stock = c, 0) : -9;
+    case 9: return list->removeVehicle(uint8_t(a));
+    case 11: return node != nullptr ? (node->data->descIndex = c, 0) : -9;
+    default: return -1000;
+  }
+}
+
 // L7: the player's pilots and vehicles (tests/differential/test_logistics_pilots.py, MC1-236).
 namespace {
 std::vector<LogWarriorList*> pilWarriorLists;

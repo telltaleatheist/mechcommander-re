@@ -229,6 +229,7 @@ void invBlockDialog(int32_t what, int32_t a, int32_t b, int32_t c, const char* s
     case kPurchaseInit: purchase->init(a, b, c, s1, s2, port); break;
     case kSetCallback:
       if (a == kMechPurchaseCallback) purchase->setCallback(purchaseBlockHooks.mechPurchaseCallback);
+      else if (a == kVehiclePurchaseCallback) purchase->setCallback(purchaseBlockHooks.vehiclePurchaseCallback);
       else purchase->setCallback(a == 1 ? MechSellCallback : a == 3 ? VehicleSellCallback : a == 4 ? CompSellCallback : PilotSellCallback);
       break;
     case kSetPort: purchase->setPort(invScreen()->lport()); break;

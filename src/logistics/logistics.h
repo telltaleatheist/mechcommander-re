@@ -562,14 +562,52 @@ struct PurMechList {
   // MCX.EXE 2.99.7.2601 @ 0x00720c80 ?getMechCount@PurMechList@@QAEJXZ
   int32_t getMechCount() const { return count; }
 };
+// 0x3c bytes (docs/logistics.md, L24)
+struct PurVehicleData {
+  char file[0xc];             // +0x00 the profile's name (strncpy 9)
+  char* name;                 // +0x0c the localized name (the logistics heap)
+  float tonnage;              // +0x10
+  int32_t nameIndex;          // +0x14
+  int32_t points;             // +0x18 ResourcePoints
+  int32_t cost;               // +0x1c PurVehicle::calcVehicleCost
+  int32_t descIndex;          // +0x20
+  char* description;          // +0x24 (the logistics heap)
+  uint8_t maxMoveSpeed;       // +0x28
+  float armorTonnage;         // +0x2c
+  uint8_t numOther;           // +0x30
+  uint8_t numWeapons;         // +0x31
+  uint8_t numAmmo;            // +0x32
+  int32_t stock;              // +0x34 how many the player may buy
+  InventoryList* inventory;   // +0x38
+  // MCX.EXE 2.99.7.2601 @ 0x00727410 ?loadDescription@PurVehicleData@@QAEXJ@Z
+  void loadDescription(int32_t index);
+};
 struct PurVehicleNode {
-  void* vehicle;          // +0x0
+  PurVehicleData* data;   // +0x0
   LogPaneBlock* block;    // +0x4
   PurVehicleNode* next;   // +0x8
+  // MCX.EXE 2.99.7.2601 @ 0x007273d0 ?calcVehicleCost@PurVehicle@@QAEXXZ
+  void calcVehicleCost();
 };
 struct PurVehicleList {
   PurVehicleNode* head;  // +0x0
   int32_t count;         // +0x4 (PurVehicleList::getVehicleCount 0x007237e0)
+  // MCX.EXE 2.99.7.2601 @ 0x00722d60 ??0PurVehicleList@@QAE@XZ
+  PurVehicleList() { init(); }
+  // MCX.EXE 2.99.7.2601 @ 0x00722d70 ?init@PurVehicleList@@QAEXXZ
+  void init();
+  // MCX.EXE 2.99.7.2601 @ 0x00722d80 ?destroy@PurVehicleList@@QAEXXZ
+  void destroy();
+  // MCX.EXE 2.99.7.2601 @ 0x00722e60 ?modVehicle@PurVehicleList@@QAEJPADJ@Z
+  int32_t modVehicle(const char* name, int32_t delta);
+  // MCX.EXE 2.99.7.2601 @ 0x00722f00 ?addVehicle@PurVehicleList@@QAEJPADJ@Z
+  int32_t addVehicle(const char* name, int32_t stock);
+  // MCX.EXE 2.99.7.2601 @ 0x007237a0 ?removeVehicle@PurVehicleList@@QAEJE@Z (returns 0; never called; preserved)
+  int32_t removeVehicle(uint8_t index);
+  // MCX.EXE 2.99.7.2601 @ 0x007237b0 ?getVehicleInfo@PurVehicleList@@QAEJJAAPAVPurVehicle@@@Z
+  int32_t getVehicleInfo(int32_t index, PurVehicleNode*& out);
+  // MCX.EXE 2.99.7.2601 @ 0x007237e0 ?getVehicleCount@PurVehicleList@@QAEJXZ
+  int32_t getVehicleCount() const { return count; }
 };
 struct PurPilotNode {
   int32_t hired;          // +0x13c
@@ -644,9 +682,9 @@ class LogInvScreen : public lObject {
 struct LogInvScreenHooks {
   void (*mechRepairDraw)(LogPaneBlock* block, int32_t row, lPort* port) = nullptr;      // test seam: unset runs MechRepairBlock::drawBackground 0x007191b0
   void (*vehicleRepairDraw)(LogPaneBlock* block, int32_t row, lPort* port) = nullptr;   // test seam: unset runs VehicleRepairBlock::drawBackground 0x0071df00
-  void (*mechPurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;                 // MechPurchaseBlock::drawBackground 0x00721810 (L24)
+  void (*mechPurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;                 // test seam: unset runs MechPurchaseBlock::drawBackground 0x00721810
   void (*mechInventoryDraw)(LogPaneBlock* block) = nullptr;                             // test seam: unset runs MechInventoryBlock::drawBackground 0x006d47d0 (L16)
-  void (*vehiclePurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;              // VehiclePurchaseBlock::drawBackground 0x00724270 (L24)
+  void (*vehiclePurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;              // test seam: unset runs VehiclePurchaseBlock::drawBackground 0x00724270
   void (*componentPurchaseDraw)(CompPurchaseBlock* block, int32_t row, int32_t masterId) = nullptr;  // CompPurchaseBlock::drawBackground 0x00725860 (L24b)
   void (*pilotPurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;                // PilotPurchaseBlock::drawBackground 0x00726510 (L24b)
   void (*pilotInventoryDraw)(LogPaneBlock* block) = nullptr;                            // test seam: unset runs PilotInventoryBlock::drawBackground 0x006d6080 (L16)
@@ -705,6 +743,12 @@ void campaignDeleteMechList(PurMechList* list);
 void campaignInitMechList(PurMechList* list);
 void campaignAddPurMech(PurMechList* list, const char* a, int32_t aCount, const char* j, int32_t jCount, const char* w, int32_t wCount);
 void campaignModPurMech(PurMechList* list, const char* a, int32_t aCount, int32_t jCount, int32_t wCount);
+PurVehicleList* campaignNewVehicleList();
+void campaignDestroyVehicleList(PurVehicleList* list);
+void campaignDeleteVehicleList(PurVehicleList* list);
+void campaignInitVehicleList(PurVehicleList* list);
+void campaignAddPurVehicle(PurVehicleList* list, const char* name, int32_t count);
+void campaignModPurVehicle(PurVehicleList* list, const char* name, int32_t count);
 // The routines Logistics::loadCampaign and the purchasing set-ups call that belong to later stories.
 // FIX (A): docs/fixes.md (CampaignHooks).
 struct CampaignHooks {
@@ -717,12 +761,12 @@ struct CampaignHooks {
                      int32_t wCount) = campaignAddPurMech;
   // PurMechList::modMech 0x00720b40
   void (*modPurMech)(PurMechList* list, const char* a, int32_t aCount, int32_t jCount, int32_t wCount) = campaignModPurMech;
-  PurVehicleList* (*newVehicleList)() = nullptr;   // stands for operator new(8) and PurVehicleList::PurVehicleList 0x00722d60 (L24)
-  void (*destroyVehicleList)(PurVehicleList* list) = nullptr;  // stands for PurVehicleList::destroy 0x00722d80
-  void (*deleteVehicleList)(PurVehicleList* list) = nullptr;   // stands for PurVehicleList::destroy 0x00722d80 and operator delete
-  void (*initVehicleList)(PurVehicleList* list) = nullptr;     // stands for PurVehicleList::init 0x00722d70
-  void (*addPurVehicle)(PurVehicleList* list, const char* name, int32_t count) = nullptr;  // stands for PurVehicleList::addVehicle 0x00722f00
-  void (*modPurVehicle)(PurVehicleList* list, const char* name, int32_t count) = nullptr;  // stands for PurVehicleList::modVehicle 0x00722e60
+  PurVehicleList* (*newVehicleList)() = campaignNewVehicleList;             // PurVehicleList::PurVehicleList 0x00722d60 (L24)
+  void (*destroyVehicleList)(PurVehicleList* list) = campaignDestroyVehicleList;  // PurVehicleList::destroy 0x00722d80
+  void (*deleteVehicleList)(PurVehicleList* list) = campaignDeleteVehicleList;    // PurVehicleList::destroy 0x00722d80 and operator delete
+  void (*initVehicleList)(PurVehicleList* list) = campaignInitVehicleList;        // PurVehicleList::init 0x00722d70
+  void (*addPurVehicle)(PurVehicleList* list, const char* name, int32_t count) = campaignAddPurVehicle;  // PurVehicleList::addVehicle 0x00722f00
+  void (*modPurVehicle)(PurVehicleList* list, const char* name, int32_t count) = campaignModPurVehicle;  // PurVehicleList::modVehicle 0x00722e60
   void (*destroyPilotList)(PurPilotList* list) = nullptr;  // stands for PurPilotList::destroy 0x00726960 (L24b)
   void (*addPilot)(PurPilotList* list, const char* profile, int32_t status) = nullptr;       // stands for PurPilotList::addPilot 0x007269d0
   void (*setPilotStatus)(PurPilotList* list, int32_t descIndex, int32_t status) = nullptr;   // stands for PurPilotList::setPilotStatus 0x00726f00
