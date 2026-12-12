@@ -1,5 +1,12 @@
 // The interface's base where the original runs off its own memory (MC1-40): the port's guards, each case made to
 // happen (also under the address sanitizer). The rest is checked against the original: test_gui.py. docs/gui.md.
+#ifdef _WIN32
+#include <process.h>
+#define getpid _getpid
+#else
+#include <unistd.h>
+#endif
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -3513,7 +3520,7 @@ TEST(gui_logistics_l27_guards) {
   std::memcpy(savedName, ::missionName, sizeof ::missionName);
   assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
   campaignHooks = CampaignHooks();
-  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "mcg-l27-guards";
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("mcg-l27-" + std::to_string(getpid()));
   std::filesystem::remove_all(dir);
   std::filesystem::create_directories(dir / "mission");
   std::filesystem::create_directories(dir / "temp");
@@ -3573,7 +3580,7 @@ TEST(gui_logistics_l28_guards) {
   const AssertHooks savedAssert = assertHooks;
   assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
   campaignHooks = CampaignHooks();
-  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "mcg-l28-guards";
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("mcg-l28-" + std::to_string(getpid()));
   std::filesystem::remove_all(dir);
   std::filesystem::create_directories(dir);
   LogMechList mechs;
