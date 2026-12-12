@@ -1057,3 +1057,40 @@ original's 32-bit field).
 Tests: `diff_logistics_repscreen` (the screen against the original: hovers, clicks, keys, timers, inventory modes, display, pixels,
 heap) and `diff_logistics_replists` (vehicle blocks drawn whole, in parts and on ports with random armor and hits, the selection,
 the four list functions, vehicle block events with drags and drops, pixels, state, heap).
+
+## L23: the purchase mech list and block (MC1-254)
+
+`PurMechList` (the purchase screen's mechs: nodes of three variants, the A, the J and the W), `PurMechData` (one variant's record, 0x148
+bytes on the logistics heap) and `MechPurchaseBlock` (0x4e0 bytes, row at +0x4bc, state at +0x4c8: which variant shows) are in
+`purchase.cpp`/`purchase.h`. Nodes of the list use the CRT `operator new`; the records, their inventories and descriptions use the
+logistics heap.
+
+| Address | Function |
+|---|---|
+| 0x0071faf0, 0x0071fb00, 0x0071fb10 | `PurMechList` constructor, `init`, `destroy` (frees each variant's inventory, description and record, the block, the node) |
+| 0x0071fc10 | `addMech(node, name, slot)`: opens `<name>.fit` in four places (the game's data folder, the save folder, the temp folder, the bare name), reads the record |
+| 0x007209e0 | `addMech(a, count, j, count, w, count)`: the node, the three records and the block; slot 1 takes the third name, slot 2 the second |
+| 0x00720b40 | `modMech` (the stock counts of the A, W and J records, clamped at 0) |
+| 0x00720c40, 0x00720c50, 0x00720c80 | `removeMech` (returns 0; never called; preserved), `getMechInfo`, `getMechCount` |
+| 0x00720c90, 0x00720d00 | `MechPurchaseBlock::init`, `destroy` |
+| 0x00720dd0 | `handleEvent`: hover tips (0x44, 0x45, 0x46, 0x37, 0x30), the tab clicks, starting a drag with a `DragIcon`, the drop (the buy dialog, or message 0x4d when the points are short), the drag's move |
+| 0x00721810 | `drawBackground(row)`: the info picture, the mech's art and shape picture, the class strings, the weapons by range (long range under 76, under 151, beyond), the ammo line, the battle value gauge, the tabs and their pictures, stock and cost, the description |
+| 0x00722d50, 0x00721800 | `setBar`, `draw` (empty) |
+| 0x00726f90, 0x00727140 | `PurMechData::loadDescription`, `calcBR` |
+
+`checkMaxUnits` (0x0071f3f0) and `MechPurchaseCallback` (0x0071f670) belong to L24b: `PurchaseBlockHooks` stands in until then
+(unset: 0 units, no callback). The buy and the sell dialogs share `invBlockDialog` (`invblock.h`), which both sides log in the tests.
+
+`FIX (A)` (docs/fixes.md): the original's three weapon index arrays hold 49 entries (an item list over 49 weapons of one range
+writes past them); the port's hold 256 and ignore the rest. `PurMechData` starts zeroed (the original's heap block keeps what it
+had). `FullPathFileName::init` with no extension crashes the original (the fourth open try, the bare name); the port's FIX (bug)
+tolerates it.
+
+Retired: the L9 `LogBridgeHooks` `mechCount` and `mechInfo` and the L14 `CampaignHooks` mech list hooks (new, destroy, delete,
+init, add, modify) now default to the real functions (they stay as test seams).
+
+Tests: `diff_logistics_purmechs` (the list and the records against the original: both `addMech`s with the four open tries, `modMech`,
+`getMechInfo`, the count, `calcBR`, `loadDescription`, destroy, the logistics heap) and `diff_logistics_purblock` (the block
+drawn at random rows and states with random weapons, stock, battle value and descriptions, and mouse events: hovers, tab clicks,
+drags, drops with the buy dialog, the sounds, the drag icon, the purchase pane's pixels, the state, the heap),
+`gui_logistics_l23_guards` (300 weapons of one range under ASan).

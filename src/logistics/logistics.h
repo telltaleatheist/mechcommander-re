@@ -509,17 +509,58 @@ class LogPaneBlock : public lObject {
   int32_t state = 0;  // +0x4c8 (a mech purchase block's picture)
 };
 // The purchase lists' nodes, as far as LogInvScreen walks them (L23, L24, L24b). FIX (A): docs/fixes.md (LogInvScreen).
-struct PurMechVariant {
-  int32_t stock;  // +0x130
+// 0x148 bytes (docs/logistics.md, L23)
+struct PurMechData {
+  char file[0xc];             // +0x00 the profile's name (strncpy 0xb)
+  char name[0x2c];            // +0x0c the localized name (+0x34 is its end)
+  float tonnage;              // +0x38
+  int32_t nameIndex;          // +0x3c
+  int32_t cost;               // +0x40
+  uint8_t maxRunSpeed;        // +0x44
+  float armorTonnage;         // +0x48
+  uint8_t armor[22];          // +0x4c maximum and current points of each of the eleven plates, in pairs
+  uint8_t numOther;           // +0x62
+  uint8_t numWeapons;         // +0x63
+  uint8_t numAmmo;            // +0x64
+  uint8_t internal[8];        // +0x65 each location's current internal structure
+  uint8_t slots[8][12][2];    // +0x6d each location's critical slots: the item and its hit
+  int32_t stock;              // +0x130 how many the player may buy
+  int32_t battleValue;        // +0x134
+  int32_t chassisBR;          // +0x138
+  InventoryList* inventory;   // +0x13c
+  char* description;          // +0x140
+  int32_t descIndex;          // +0x144
+  // MCX.EXE 2.99.7.2601 @ 0x00726f90 ?loadDescription@PurMechData@@QAEXJ@Z
+  void loadDescription(int32_t index);
+  // MCX.EXE 2.99.7.2601 @ 0x00727140 ?calcBR@PurMechData@@QAEJXZ
+  int32_t calcBR();
 };
 struct PurMechNode {
-  PurMechVariant* variant[3];  // +0x0, +0x4, +0x8
-  LogPaneBlock* block;         // +0xc
-  PurMechNode* next;           // +0x10
+  PurMechData* variant[3];  // +0x0, +0x4, +0x8
+  LogPaneBlock* block;      // +0xc
+  PurMechNode* next;        // +0x10
 };
 struct PurMechList {
   PurMechNode* head;  // +0x0
   int32_t count;      // +0x4 (PurMechList::getMechCount 0x00720c80)
+  // MCX.EXE 2.99.7.2601 @ 0x0071faf0 ?0PurMechList@@QAE@XZ
+  PurMechList() { init(); }
+  // MCX.EXE 2.99.7.2601 @ 0x0071fb00 ?init@PurMechList@@QAEXXZ
+  void init();
+  // MCX.EXE 2.99.7.2601 @ 0x0071fb10 ?destroy@PurMechList@@QAEXXZ
+  void destroy();
+  // MCX.EXE 2.99.7.2601 @ 0x0071fc10 ?addMech@PurMechList@@QAEJPAVPurMech@@PADJ@Z
+  int32_t addMech(PurMechNode* node, const char* name, int32_t slot);
+  // MCX.EXE 2.99.7.2601 @ 0x007209e0 ?addMech@PurMechList@@QAEJPADJ0J0J@Z
+  int32_t addMech(const char* a, int32_t aCount, const char* j, int32_t jCount, const char* w, int32_t wCount);
+  // MCX.EXE 2.99.7.2601 @ 0x00720b40 ?modMech@PurMechList@@QAEJPADJJJ@Z
+  int32_t modMech(const char* a, int32_t aCount, int32_t jCount, int32_t wCount);
+  // MCX.EXE 2.99.7.2601 @ 0x00720c40 ?removeMech@PurMechList@@QAEJE@Z (returns 0; never called; preserved)
+  int32_t removeMech(uint8_t index);
+  // MCX.EXE 2.99.7.2601 @ 0x00720c50 ?getMechInfo@PurMechList@@QAEJJAAPAVPurMech@@@Z
+  int32_t getMechInfo(int32_t index, PurMechNode*& out);
+  // MCX.EXE 2.99.7.2601 @ 0x00720c80 ?getMechCount@PurMechList@@QAEJXZ
+  int32_t getMechCount() const { return count; }
 };
 struct PurVehicleNode {
   void* vehicle;          // +0x0
@@ -658,18 +699,24 @@ void campaignCreateMechInvBlock(LogInvScreen* screen);
 void campaignCreatePilotInvBlock(LogInvScreen* screen);
 void campaignCreateCompInvBlock(LogInvScreen* screen);
 void campaignCreateVhclInvBlock(LogInvScreen* screen);
+PurMechList* campaignNewMechList();
+void campaignDestroyMechList(PurMechList* list);
+void campaignDeleteMechList(PurMechList* list);
+void campaignInitMechList(PurMechList* list);
+void campaignAddPurMech(PurMechList* list, const char* a, int32_t aCount, const char* j, int32_t jCount, const char* w, int32_t wCount);
+void campaignModPurMech(PurMechList* list, const char* a, int32_t aCount, int32_t jCount, int32_t wCount);
 // The routines Logistics::loadCampaign and the purchasing set-ups call that belong to later stories.
 // FIX (A): docs/fixes.md (CampaignHooks).
 struct CampaignHooks {
-  PurMechList* (*newMechList)() = nullptr;         // stands for operator new(8) and PurMechList::PurMechList 0x0071faf0 (L23)
-  void (*destroyMechList)(PurMechList* list) = nullptr;  // stands for PurMechList::destroy 0x0071fb10
-  void (*deleteMechList)(PurMechList* list) = nullptr;   // stands for PurMechList::destroy 0x0071fb10 and operator delete
-  void (*initMechList)(PurMechList* list) = nullptr;     // stands for PurMechList::init 0x0071fb00
-  // stands for PurMechList::addMech 0x007209e0
+  PurMechList* (*newMechList)() = campaignNewMechList;                      // PurMechList::PurMechList 0x0071faf0 (L23)
+  void (*destroyMechList)(PurMechList* list) = campaignDestroyMechList;     // PurMechList::destroy 0x0071fb10
+  void (*deleteMechList)(PurMechList* list) = campaignDeleteMechList;       // PurMechList::destroy 0x0071fb10 and operator delete
+  void (*initMechList)(PurMechList* list) = campaignInitMechList;           // PurMechList::init 0x0071fb00
+  // PurMechList::addMech 0x007209e0
   void (*addPurMech)(PurMechList* list, const char* a, int32_t aCount, const char* j, int32_t jCount, const char* w,
-                     int32_t wCount) = nullptr;
-  // stands for PurMechList::modMech 0x00720b40
-  void (*modPurMech)(PurMechList* list, const char* a, int32_t aCount, int32_t jCount, int32_t wCount) = nullptr;
+                     int32_t wCount) = campaignAddPurMech;
+  // PurMechList::modMech 0x00720b40
+  void (*modPurMech)(PurMechList* list, const char* a, int32_t aCount, int32_t jCount, int32_t wCount) = campaignModPurMech;
   PurVehicleList* (*newVehicleList)() = nullptr;   // stands for operator new(8) and PurVehicleList::PurVehicleList 0x00722d60 (L24)
   void (*destroyVehicleList)(PurVehicleList* list) = nullptr;  // stands for PurVehicleList::destroy 0x00722d80
   void (*deleteVehicleList)(PurVehicleList* list) = nullptr;   // stands for PurVehicleList::destroy 0x00722d80 and operator delete

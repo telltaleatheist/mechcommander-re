@@ -49,6 +49,12 @@ struct InvBlockHooks {
   void (*dialog)(int32_t what, int32_t a, int32_t b, int32_t c, const char* s1, const char* s2, lPort* port) = nullptr;
 };
 extern InvBlockHooks invBlockHooks;
+namespace InvDialog {
+enum { kPurchaseInit = 1, kSetCallback, kSetPort, kActivate, kText, kTwoButton, kClearRoutine, kOkButton, kReusableActivate };
+enum { kMechPurchaseCallback = 5 };
+}  // namespace InvDialog
+void invBlockDialog(int32_t what, int32_t a = 0, int32_t b = 0, int32_t c = 0, const char* s1 = nullptr, const char* s2 = nullptr,
+                    lPort* port = nullptr);
 
 // FIX (A): docs/fixes.md (InventoryBlock).
 void crtTonFormat(char* out, size_t size, const char* format, double tons, const char* text);

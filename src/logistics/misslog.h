@@ -59,9 +59,11 @@ struct PurPilotRow {
   int32_t descIndex;       // +0x134
   int32_t status;          // +0x13c
 };
+int32_t bridgeMechCount();                                  // 0x00720c80
+void bridgeMechInfo(int32_t index, PurMechRow* row);
 struct LogBridgeHooks {
-  int32_t (*mechCount)() = nullptr;                                  // PurMechList +0x4 (the list at *globalLogPtr +0x208)
-  void (*mechInfo)(int32_t index, PurMechRow* row) = nullptr;        // PurMechList::getMechInfo 0x00720c50
+  int32_t (*mechCount)() = bridgeMechCount;                          // PurMechList +0x4 (the list at *globalLogPtr +0x208)
+  void (*mechInfo)(int32_t index, PurMechRow* row) = bridgeMechInfo;  // PurMechList::getMechInfo 0x00720c50
   int32_t (*vehicleCount)() = nullptr;                               // PurVehicleList +0x4 (+0x20c)
   void (*vehicleInfo)(int32_t index, PurVehicleRow* row) = nullptr;  // PurVehicleList::getVehicleInfo 0x007237b0
   int32_t (*pilotCount)() = nullptr;                                 // PurPilotList +0x4 (+0x210)

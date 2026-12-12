@@ -553,6 +553,102 @@ PROBE int32_t probe_mech_op(int32_t h, int32_t op, int32_t a, int32_t b, int32_t
   }
 }
 
+// L23: the purchase mech list (tests/differential/test_logistics_purmechs.py, MC1-254).
+#include "logistics/purchase.h"
+namespace {
+std::vector<PurMechList*> pmLists;
+LogInvScreen* pmScreen = nullptr;
+
+PurMechNode* pmNode(PurMechList* list, int32_t index) {
+  PurMechNode* node = list->head;
+  for (; index > 0 && node != nullptr; --index) node = node->next;
+  return node;
+}
+void dumpPurMech(const PurMechData* d, std::vector<int32_t>& v) {
+  if (d == nullptr) {
+    v.push_back(-7);
+    return;
+  }
+  for (int32_t i = 0; i < 0xb; ++i) v.push_back(uint8_t(d->file[i]));
+  for (int32_t i = 0; i < 0x29; ++i) v.push_back(uint8_t(d->name[i]));
+  for (int32_t x : {bitsOf(d->tonnage), d->nameIndex, d->cost, int32_t(d->maxRunSpeed), bitsOf(d->armorTonnage)}) v.push_back(x);
+  for (int32_t i = 0; i < 22; ++i) v.push_back(d->armor[i]);
+  for (int32_t x : {int32_t(d->numOther), int32_t(d->numWeapons), int32_t(d->numAmmo)}) v.push_back(x);
+  for (int32_t i = 0; i < 8; ++i) v.push_back(d->internal[i]);
+  for (int32_t l = 0; l < 8; ++l)
+    for (int32_t k = 0; k < 12; ++k) v.push_back(d->slots[l][k][0]), v.push_back(d->slots[l][k][1]);
+  for (int32_t x : {d->stock, d->battleValue, d->chassisBR, d->descIndex}) v.push_back(x);
+  if (d->description == nullptr) {
+    v.push_back(-7);
+  } else {
+    putText(v, d->description, 0x400);
+  }
+  putPtr(v, d->inventory);
+  if (d->inventory != nullptr) dumpList(d->inventory, v);
+}
+}  // namespace
+
+// The stand-in for the purchase screen (a bare lObject with a port): what MechPurchaseBlock::init asks of it.
+PROBE void probe_pm_setup() {
+  pmScreen = new LogInvScreen;
+  pmScreen->lObject::init(0, 0, 0x20, 0x20, nullptr, nullptr);
+  logFields.purchaseScreen = pmScreen;
+}
+
+PROBE int32_t probe_pm_new_list() {
+  pmLists.push_back(new PurMechList);
+  return int32_t(pmLists.size()) - 1;
+}
+
+PROBE int32_t probe_pm_dump(int32_t h, int32_t* out, int32_t room) {
+  std::vector<int32_t> v;
+  PurMechList* list = pmLists[size_t(h)];
+  v.push_back(list->count);
+  for (PurMechNode* node = list->head; node != nullptr; node = node->next) {
+    for (const PurMechData* d : node->variant) dumpPurMech(d, v);
+    putPtr(v, node->block);
+    if (node->block != nullptr) {
+      auto* block = static_cast<MechPurchaseBlock*>(node->block);
+      v.push_back(block->state), v.push_back(block->nameIndex), v.push_back(block->mech == node);
+      v.push_back(block->picture != nullptr), v.push_back(block->mask != nullptr);
+    }
+  }
+  v.push_back(-99);
+  if (int32_t(v.size()) > room) return -int32_t(v.size());
+  std::memcpy(out, v.data(), v.size() * 4);
+  return int32_t(v.size());
+}
+
+// 0 addMech(name, a, j, w; counts in a b c), 1 modMech(name; a, b, c), 2 getMechInfo(index a), 3 getMechCount, 4 destroy,
+// 5 destroy again, 10 delete, 6 calcBR (node a, variant b), 7 loadDescription (node a, variant b, index c), 8 the stock (node a, variant b) set
+// to c, 9 removeMech.
+PROBE int32_t probe_pm_op(int32_t h, int32_t op, int32_t a, int32_t b, int32_t c, int32_t, const char* n1, const char* n2,
+                          const char* n3) {
+  PurMechList* list = pmLists[size_t(h)];
+  PurMechNode* node = op >= 6 && op <= 8 ? pmNode(list, a) : nullptr;
+  switch (op) {
+    case 0: return list->addMech(n1, a, n2, b, n3, c);
+    case 1: return list->modMech(n1, a, b, c);
+    case 2: {
+      PurMechNode* found = nullptr;
+      const int32_t r = list->getMechInfo(a, found);
+      if (r != 0) return -1;
+      int32_t index = 0;
+      for (PurMechNode* n = list->head; n != nullptr && n != found; n = n->next) ++index;
+      return index;
+    }
+    case 3: return list->getMechCount();
+    case 4: list->destroy(); return 0;
+    case 5: list->destroy(); return 0;
+    case 10: delete list; pmLists[size_t(h)] = nullptr; return 0;
+    case 6: return node != nullptr ? node->variant[b]->calcBR() : -9;
+    case 7: return node != nullptr ? (node->variant[b]->loadDescription(c), 0) : -9;
+    case 8: return node != nullptr ? (node->variant[b]->stock = c, 0) : -9;
+    case 9: return list->removeMech(uint8_t(a));
+    default: return -1000;
+  }
+}
+
 // L7: the player's pilots and vehicles (tests/differential/test_logistics_pilots.py, MC1-236).
 namespace {
 std::vector<LogWarriorList*> pilWarriorLists;

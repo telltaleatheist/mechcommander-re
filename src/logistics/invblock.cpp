@@ -1,4 +1,5 @@
 #include "logistics/invblock.h"
+#include "logistics/purchase.h"
 
 #include <cstdio>
 #include <cstring>
@@ -22,6 +23,8 @@
 #include "logistics/loggen.h"
 #include "main.h"
 #include "mission/scenario.h"
+
+using namespace InvDialog;
 
 InvBlockDrag invBlockDrag;
 
@@ -213,9 +216,9 @@ void speak(const char* audio, int32_t packet) {
     soundSystem->playPilotSpeech(audio, packet);
 }
 
-enum { kPurchaseInit = 1, kSetCallback, kSetPort, kActivate, kText, kTwoButton, kClearRoutine, kOkButton, kReusableActivate };
-void dialog(int32_t what, int32_t a = 0, int32_t b = 0, int32_t c = 0, const char* s1 = nullptr, const char* s2 = nullptr,
-            lPort* port = nullptr) {
+}  // namespace
+
+void invBlockDialog(int32_t what, int32_t a, int32_t b, int32_t c, const char* s1, const char* s2, lPort* port) {
   if (invBlockHooks.dialog != nullptr) {
     invBlockHooks.dialog(what, a, b, c, s1, s2, port);
     return;
@@ -225,7 +228,8 @@ void dialog(int32_t what, int32_t a = 0, int32_t b = 0, int32_t c = 0, const cha
   switch (what) {
     case kPurchaseInit: purchase->init(a, b, c, s1, s2, port); break;
     case kSetCallback:
-      purchase->setCallback(a == 1 ? MechSellCallback : a == 3 ? VehicleSellCallback : a == 4 ? CompSellCallback : PilotSellCallback);
+      if (a == kMechPurchaseCallback) purchase->setCallback(purchaseBlockHooks.mechPurchaseCallback);
+      else purchase->setCallback(a == 1 ? MechSellCallback : a == 3 ? VehicleSellCallback : a == 4 ? CompSellCallback : PilotSellCallback);
       break;
     case kSetPort: purchase->setPort(invScreen()->lport()); break;
     case kActivate: purchase->activate(); break;
@@ -243,6 +247,12 @@ void dialog(int32_t what, int32_t a = 0, int32_t b = 0, int32_t c = 0, const cha
     case kReusableActivate: reusable->activate(); break;
     default: break;
   }
+}
+
+namespace {
+void dialog(int32_t what, int32_t a = 0, int32_t b = 0, int32_t c = 0, const char* s1 = nullptr, const char* s2 = nullptr,
+            lPort* port = nullptr) {
+  invBlockDialog(what, a, b, c, s1, s2, port);
 }
 
 void deletePort(lPort* port) {

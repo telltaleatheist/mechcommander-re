@@ -229,7 +229,10 @@ PROBE void probe_ivs_item(int32_t which, int32_t purchase, int32_t inventory, in
 }
 PROBE void probe_ivs_purmech(int32_t s0, int32_t s1, int32_t s2, int32_t block) {
   auto* n = new PurMechNode{};
-  for (int32_t k = 0; k < 3; ++k) n->variant[k] = new PurMechVariant{k == 0 ? s0 : k == 1 ? s1 : s2};
+  for (int32_t k = 0; k < 3; ++k) {
+    n->variant[k] = new PurMechData{};
+    n->variant[k]->stock = k == 0 ? s0 : k == 1 ? s1 : s2;
+  }
   n->block = paneBlock(block);
   if (ivPurMechs.head == nullptr) {
     ivPurMechs.head = n;
@@ -1627,4 +1630,124 @@ PROBE int32_t probe_l21_dump(int32_t* out) {
 PROBE int32_t probe_l21_ticker(char* out) {
   std::strcpy(out, logFields.ticker->text);
   return int32_t(std::strlen(out));
+}
+
+// L23: the mech purchase blocks (tests/differential/test_logistics_purblock.py, MC1-254).
+#include "logistics/purchase.h"
+namespace {
+std::vector<PurMechNode*> pbNodes;
+LogInvScreen* pbScreen() { return static_cast<LogInvScreen*>(logFields.purchaseScreen); }
+MechPurchaseBlock* pbBlock(int32_t n) { return static_cast<MechPurchaseBlock*>(pbNodes[size_t(n)]->block); }
+}  // namespace
+
+PROBE void probe_pb_info(int32_t w, int32_t h, const uint8_t* pixels) {
+  auto* port = new lPort;
+  port->init(w, h, -1);
+  std::memcpy(port->bitmap()->buffer, pixels, size_t(w) * size_t(h));
+  pbScreen()->infoPort[0] = port;
+  pbNodes.clear();
+  mechPurchaseDrag = MechPurchaseDrag();
+  purchaseBlockHooks.checkMaxUnits = nullptr;
+  purchaseBlockHooks.mechPurchaseCallback = nullptr;
+}
+
+PROBE void probe_pb_variant(int32_t n, int32_t k, int32_t tonnageBits, int32_t nameIndex, int32_t cost, int32_t speed,
+                            int32_t armorBits, const uint8_t* internal, int32_t stock, int32_t br, int32_t descIndex,
+                            const char* desc, const char* name) {
+  while (int32_t(pbNodes.size()) <= n) pbNodes.push_back(new PurMechNode{});
+  auto* d = static_cast<PurMechData*>(heapObjectNew(logisticsHeap, sizeof(PurMechData), 0x148));
+  std::memset(static_cast<void*>(d), 0, sizeof(PurMechData));
+  std::memcpy(&d->tonnage, &tonnageBits, 4);
+  std::memcpy(&d->armorTonnage, &armorBits, 4);
+  d->nameIndex = nameIndex, d->cost = cost, d->maxRunSpeed = uint8_t(speed), d->stock = stock, d->battleValue = br;
+  d->descIndex = descIndex;
+  std::memcpy(d->internal, internal, 8);
+  std::strncpy(d->name, name, 0x28);
+  d->inventory = static_cast<InventoryList*>(heapObjectNew(logisticsHeap, sizeof(InventoryList), 0xc));
+  std::memset(static_cast<void*>(d->inventory), 0, sizeof(InventoryList));
+  if (desc[0] != 0) {
+    d->description = static_cast<char*>(logisticsHeap->malloc(uint32_t(std::strlen(desc) + 1)));
+    std::strcpy(d->description, desc);
+  }
+  pbNodes[size_t(n)]->variant[k] = d;
+}
+
+PROBE void probe_pb_item(int32_t n, int32_t k, int32_t masterId, int32_t count, const char* name) {
+  PurMechData* d = pbNodes[size_t(n)]->variant[k];
+  auto* item = static_cast<LogInventoryItem*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryItem), 0x48));
+  std::memset(static_cast<void*>(item), 0, sizeof(LogInventoryItem));
+  item->masterId = uint8_t(masterId);
+  item->count = count;
+  std::strncpy(item->name, name, 0x1c);
+  LogInventoryItem** tail = &d->inventory->head;
+  while (*tail != nullptr) tail = &(*tail)->next;
+  *tail = item;
+  ++d->inventory->count;
+}
+
+PROBE void probe_pb_block(int32_t n, int32_t state, int32_t row) {
+  auto* block = new MechPurchaseBlock;
+  pbNodes[size_t(n)]->block = block;
+  block->state = state;
+  block->row = row;
+  block->init(pbNodes[size_t(n)]);
+}
+
+PROBE void probe_pb_draw(int32_t n, int32_t row) { pbBlock(n)->drawBackground(row); }
+
+PROBE void probe_pb_event(int32_t n, int32_t type, int32_t x, int32_t y, int32_t key) {
+  aEvent e;
+  e.type = type;
+  e.x = x;
+  e.y = y;
+  e.key = uint8_t(key);
+  pbBlock(n)->handleEvent(&e);
+}
+
+// what: 0 the stock of variant k, 1 the block's state, 2 the drag's pressed flag
+PROBE void probe_pb_set(int32_t n, int32_t k, int32_t what, int32_t value) {
+  if (what == 0) pbNodes[size_t(n)]->variant[k]->stock = value;
+  if (what == 1) pbBlock(n)->state = value;
+}
+
+PROBE void probe_pb_globals(int32_t dragging, int32_t pressed, int32_t resourcePoints) {
+  mechPurchaseDrag.dragging = dragging;
+  mechPurchaseDrag.pressed = pressed;
+  ResourcePoints = resourcePoints;
+}
+
+PROBE int32_t probe_pb_dump(int32_t* out) {
+  int32_t n = 0;
+  for (PurMechNode* node : pbNodes) {
+    auto* b = static_cast<MechPurchaseBlock*>(node->block);
+    for (int32_t v : {b->row, b->state, b->nameIndex, b->xValue, b->yValue, int32_t(b->picture != nullptr), int32_t(b->mask != nullptr),
+                      int32_t(b->weightClass != nullptr), int32_t(b->armorClass != nullptr), int32_t(b->speedClass != nullptr),
+                      node->variant[0]->stock, node->variant[1]->stock, node->variant[2]->stock})
+      out[n++] = v;
+    for (const PurMechData* d : node->variant) out[n++] = d->description != nullptr;
+  }
+  for (int32_t v : {mechPurchaseDrag.dragging, mechPurchaseDrag.pressed, mechPurchaseDrag.x, mechPurchaseDrag.y, int32_t(ResourcePoints)})
+    out[n++] = v;
+  out[n++] = logFields.dragIcon != nullptr;
+  if (logFields.dragIcon != nullptr) out[n++] = logFields.dragIcon->xValue, out[n++] = logFields.dragIcon->yValue;
+  return n;
+}
+
+PROBE void probe_pb_rect(int32_t n, int32_t* out) {
+  MechPurchaseBlock* b = pbBlock(n);
+  out[0] = b->globalX(), out[1] = b->globalY(), out[2] = b->width(), out[3] = b->height();
+}
+
+// SMUTI's font table (10 colors by 3 sizes), all the green font
+PROBE void probe_pb_fonts() {
+  for (auto& row : guiFonts.fonts)
+    for (aFont*& font : row) font = guiFonts.greenFont;
+}
+
+PROBE int32_t probe_pb_pane_read(uint8_t* out, int32_t room) {
+  lPort* port = pbScreen()->pane->fullPort;
+  const int32_t n = port->width() * port->height();
+  if (n > room) return -n;
+  std::memcpy(out, port->bitmap()->buffer, size_t(n));
+  return n;
 }

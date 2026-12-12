@@ -34,7 +34,7 @@ void emptyPane(ScrollPane* pane) {
   }
 }
 
-int32_t stockOf(const PurMechVariant* variant) { return variant != nullptr ? variant->stock : 0; }
+int32_t stockOf(const PurMechData* variant) { return variant != nullptr ? variant->stock : 0; }
 
 void putBackdrop(lPort* picture, const char* name, LogInvScreen* screen, int32_t x, int32_t y) {
   char path[256];
