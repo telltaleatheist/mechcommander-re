@@ -18,6 +18,7 @@
 #include "logistics/logrep.h"
 #include "logistics/logdlg.h"
 #include "logistics/mrblock.h"
+#include "logistics/purchase.h"
 #include "logistics/ticker.h"
 #include "Object/cmponent.h"
 #include "Object/objtype.h"
@@ -169,9 +170,10 @@ PROBE void probe_ivs_setblock(int32_t id, int32_t what, int32_t value) {
     case 5: static_cast<CompPurchaseBlock*>(b)->row = value; break;
     case 6: static_cast<CompPurchaseBlock*>(b)->index = value; break;
     case 7: {
-      auto* byte = new uint8_t(uint8_t(value));
+      auto* byte = new uint8_t[sizeof(LogInventoryItem)]();
+      byte[0] = uint8_t(value);
       ivBytes.push_back(byte);
-      static_cast<CompPurchaseBlock*>(b)->masterId = byte;
+      static_cast<CompPurchaseBlock*>(b)->item = reinterpret_cast<LogInventoryItem*>(byte);
       break;
     }
     default: break;
@@ -258,7 +260,7 @@ PROBE void probe_ivs_purvehicle(int32_t block) {
 }
 PROBE void probe_ivs_purpilot(int32_t hired, int32_t block) {
   auto* n = new PurPilotNode{};
-  n->hired = hired;
+  n->status = hired;
   n->block = paneBlock(block);
   if (ivPurPilots.head == nullptr) {
     ivPurPilots.head = n;
@@ -1880,5 +1882,309 @@ PROBE int32_t probe_pvb_port_read(uint8_t* out, int32_t room) {
   const int32_t n = port->width() * port->height();
   if (n > room) return -n;
   std::memcpy(out, port->bitmap()->buffer, size_t(n));
+  return n;
+}
+
+// The pilots for hire (tests/differential/test_logistics_purblocks.py, MC1-256): the list made by the port's addPilot, their blocks on the
+// purchase screen's pilot pane, and the calls on them.
+PROBE void probe_pk_setup() {
+  logInvScreenHooks.pilotPurchaseDraw = nullptr;
+  purchaseBlockHooks.dialog = invBlockHooks.dialog;
+  purchaseBlockHooks.calls = [](int32_t what, int32_t a, float f, const char* text) {
+    int32_t bits = 0;
+    std::memcpy(&bits, &f, 4);
+    switch (what) {
+      case 1: ivbLog({90, ivbSum(text), a}); break;
+      case 2: ivbLog({91}); break;
+      case 3: ivbLog({92}); break;
+      case 4: ivbLog({93}); break;
+      case 5: ivbLog({94, a}); break;
+      case 6: ivbLog({95}); break;
+      case 7: ivbLog({96, bits}); break;
+      default: break;
+    }
+  };
+}
+
+PROBE void probe_pk_paths() {
+  std::strcpy(warriorPath, "");
+  std::strcpy(profilePath, "");
+  std::strcpy(saveTempPath, "");
+}
+
+PROBE void probe_pk_ports(int32_t infoW, int32_t infoH, const uint8_t* infoPixels, int32_t listW, int32_t listH, const uint8_t* listPixels) {
+  auto* info = new lPort;
+  info->init(infoW, infoH, -1);
+  std::memcpy(info->bitmap()->buffer, infoPixels, size_t(infoW) * size_t(infoH));
+  ivPurchase->infoPort[1] = info;
+  auto* list = new lPort;
+  list->init(listW, listH, -1);
+  std::memcpy(list->bitmap()->buffer, listPixels, size_t(listW) * size_t(listH));
+  ivPurchase->pilotPort = list;
+}
+
+PROBE void probe_pk_reset(int32_t points) {
+  pilotPurchaseDrag = PilotPurchaseDrag();
+  globalPilotPurchaseBlock = nullptr;
+  ResourcePoints = points;
+  ivPurPilots = {};
+}
+
+PROBE int32_t probe_pk_add(const char* profile, const char* audio, int32_t nameIndex, const int32_t* v) {
+  auto* data = new PurPilotData();
+  std::strncpy(data->profile, profile, 12);
+  std::strncpy(data->audio, audio, 0xfe);
+  data->nameIndex = nameIndex;
+  data->piloting = char(v[0]);
+  data->gunnery = char(v[1]);
+  data->jumping = char(v[2]);
+  data->sensors = char(v[3]);
+  data->wounds = char(v[4]);
+  data->rank = v[5];
+  data->cost = v[6];
+  data->descIndex = v[7];
+  data->status = v[8];
+  data->next = nullptr;
+  auto* block = new PilotPurchaseBlock;
+  block->init(data);
+  data->block = block;
+  PurPilotData** at = &ivPurPilots.head;
+  int32_t k = 0;
+  while (*at != nullptr) at = &(*at)->next, ++k;
+  *at = data;
+  ++ivPurPilots.count;
+  block->row = k;
+  ivPanes[3]->addChild(block);
+  block->moveTo(0, k * 0x70, 0);
+  return k;
+}
+
+PROBE void probe_pk_event(int32_t k, int32_t type, int32_t x, int32_t y, int32_t key) {
+  aEvent event;
+  event.type = type;
+  event.key = uint8_t(key);
+  event.x = x;
+  event.y = y;
+  PurPilotData* n = ivPurPilots.head;
+  for (int32_t i = 0; i < k; ++i) n = n->next;
+  static_cast<PilotPurchaseBlock*>(n->block)->handleEvent(&event);
+}
+
+PROBE void probe_pk_draw(int32_t k, int32_t row) {
+  PurPilotData* n = ivPurPilots.head;
+  for (int32_t i = 0; i < k; ++i) n = n->next;
+  static_cast<PilotPurchaseBlock*>(n->block)->drawBackground(row);
+}
+
+PROBE void probe_pk_callback(int32_t k, int32_t bought, int32_t price) {
+  PurPilotData* n = ivPurPilots.head;
+  for (int32_t i = 0; i < k; ++i) n = n->next;
+  globalPilotPurchaseBlock = static_cast<PilotPurchaseBlock*>(n->block);
+  static_cast<PurchaseDlg*>(logFields.lobbyScreen)->price = price;
+  PilotPurchaseCallback(bought, 0);
+}
+
+PROBE void probe_pk_state(int32_t k, int32_t what, int32_t value) {
+  PurPilotData* n = ivPurPilots.head;
+  for (int32_t i = 0; i < k; ++i) n = n->next;
+  switch (what) {
+    case 0: n->wounds = char(value); break;
+    case 1: n->cost = value; break;
+    case 2: n->status = value; break;
+    default: break;
+  }
+}
+
+PROBE int32_t probe_pk_dump(int32_t* out) {
+  int32_t n = 0;
+  const PilotPurchaseDrag& d = pilotPurchaseDrag;
+  for (int32_t v : {d.leftDown, d.iconX, d.iconY, d.rightDown, ResourcePoints}) out[n++] = v;
+  int32_t at = 0;
+  int32_t held = -1;
+  for (PurPilotData* p = ivPurPilots.head; p != nullptr; p = p->next, ++at)
+    if (p->block == globalPilotPurchaseBlock && globalPilotPurchaseBlock != nullptr) held = at;
+  out[n++] = held;
+  out[n++] = ivPurPilots.count;
+  for (PurPilotData* p = ivPurPilots.head; p != nullptr; p = p->next) {
+    out[n++] = p->status;
+    out[n++] = p->wounds;
+    out[n++] = p->cost;
+    auto* block = static_cast<PilotPurchaseBlock*>(p->block);
+    out[n++] = block->row;
+    out[n++] = block->lportValue != nullptr;
+  }
+  return n;
+}
+
+// The components for sale (tests/differential/test_logistics_compblock.py, MC1-256): the items in the purchase list, each with its
+// block made by CompPurchaseBlock::init, and the calls on them.
+PROBE void probe_cb_setup() {
+  purchaseBlockHooks.dialog = invBlockHooks.dialog;
+  purchaseBlockHooks.calls = nullptr;
+  logInvScreenHooks.componentPurchaseDraw = nullptr;
+  inventoryHooks.initPurchaseBlock = nullptr;
+}
+
+PROBE void probe_cb_ports(int32_t w, int32_t h, const uint8_t* pixels) {
+  auto* info = new lPort;
+  info->init(w, h, -1);
+  std::memcpy(info->bitmap()->buffer, pixels, size_t(w) * size_t(h));
+  ivPurchase->infoPort[2] = info;
+}
+
+PROBE void probe_cb_reset(int32_t points) {
+  compPurchaseDrag = CompPurchaseDrag();
+  globalCompPurchaseItem = nullptr;
+  ResourcePoints = points;
+}
+
+namespace {
+LogInventoryItem* cbItem(int32_t k) {
+  LogInventoryItem* item = ivComponents.head;
+  for (int32_t i = 0; i < k; ++i) item = item->next;
+  return item;
+}
+}  // namespace
+
+PROBE int32_t probe_cb_item(int32_t masterId, int32_t count, int32_t field30, int32_t field08) {
+  auto* item = static_cast<LogInventoryItem*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryItem), 0x48));
+  std::memset(static_cast<void*>(item), 0, sizeof(LogInventoryItem));
+  item->masterId = uint8_t(masterId);
+  item->count = count;
+  item->field30 = field30;
+  item->field04 = MasterComponentList[masterId].masterID;
+  item->field08 = field08;
+  auto* block = new CompPurchaseBlock;
+  item->purchase = block;
+  block->init(item);
+  block->index = field08;
+  LogInventoryItem** at = &ivComponents.head;
+  int32_t k = 0;
+  while (*at != nullptr) at = &(*at)->next, ++k;
+  *at = item;
+  ++ivComponents.count;
+  return k;
+}
+
+PROBE void probe_cb_event(int32_t k, int32_t type, int32_t x, int32_t y, int32_t key) {
+  aEvent event;
+  event.type = type;
+  event.key = uint8_t(key);
+  event.x = x;
+  event.y = y;
+  cbItem(k)->purchase->handleEvent(&event);
+}
+
+PROBE void probe_cb_draw(int32_t k, int32_t row) {
+  LogInventoryItem* item = cbItem(k);
+  item->purchase->drawBackground(row, item->masterId);
+}
+
+PROBE void probe_cb_callback(int32_t k, int32_t bought, int32_t price, int32_t count) {
+  globalCompPurchaseItem = cbItem(k);
+  static_cast<PurchaseDlg*>(logFields.lobbyScreen)->price = price;
+  CompPurchaseCallback(bought, count);
+}
+
+PROBE void probe_cb_count(int32_t k, int32_t value) { cbItem(k)->count = value; }
+
+PROBE int32_t probe_cb_dump(int32_t* out) {
+  int32_t n = 0;
+  const CompPurchaseDrag& d = compPurchaseDrag;
+  for (int32_t v : {d.leftDown, d.iconX, d.iconY, d.rightDown, ResourcePoints}) out[n++] = v;
+  int32_t held = -1, at = 0;
+  for (LogInventoryItem* i = ivComponents.head; i != nullptr; i = i->next, ++at)
+    if (i == globalCompPurchaseItem) held = at;
+  out[n++] = held;
+  for (LogInventoryItem* i = ivComponents.head; i != nullptr; i = i->next) {
+    CompPurchaseBlock* b = i->purchase;
+    out[n++] = i->count;
+    out[n++] = b->row;
+    out[n++] = b->index;
+    const uint8_t* text = reinterpret_cast<const uint8_t*>(b->texts);
+    for (int32_t j = 0; j < 0xcc; ++j) out[n++] = text[j];
+    out[n++] = b->lportValue != nullptr;
+  }
+  return n;
+}
+
+// The unit-count checks and the mech and vehicle purchase callbacks (tests/differential/test_logistics_unitcb.py, MC1-256).
+namespace {
+PurMechData ucMechData[3];
+PurMechNode ucMechNode;
+alignas(16) unsigned char ucMechBytes[sizeof(MechPurchaseBlock)];
+PurVehicleData ucVehicleData;
+PurVehicleNode ucVehicleNode;
+alignas(16) unsigned char ucVehicleBytes[sizeof(VehiclePurchaseBlock)];
+}  // namespace
+
+PROBE void probe_uc_setup() {
+  purchaseBlockHooks.dialog = invBlockHooks.dialog;
+  purchaseBlockHooks.checkMaxUnits = nullptr;
+  purchaseBlockHooks.mechPurchaseCallback = nullptr;
+  purchaseBlockHooks.calls = [](int32_t what, int32_t a, float, const char* text) {
+    switch (what) {
+      case 11: case 16: ivbLog({100 + what, ivbSum(text)}); break;
+      case 15: case 20: ivbLog({100 + what, a}); break;
+      case 12: case 13: case 14: case 17: case 18: case 19: ivbLog({100 + what}); break;
+      default: break;
+    }
+  };
+  logInvScreenHooks.vehiclePurchaseDraw = nullptr;
+}
+
+PROBE void probe_uc_counts(int32_t m0, int32_t m1, int32_t v0, int32_t v1) {
+  ivMechs[0].count = m0;
+  ivMechs[1].count = m1;
+  ivVehicles[0].count = v0;
+  ivVehicles[1].count = v1;
+}
+
+PROBE void probe_uc_mech(int32_t row, int32_t state, const char* f0, const char* f1, const char* f2, int32_t s0, int32_t s1, int32_t s2) {
+  const char* files[3] = {f0, f1, f2};
+  const int32_t stocks[3] = {s0, s1, s2};
+  for (int32_t i = 0; i < 3; ++i) {
+    ucMechData[i] = PurMechData();
+    std::strncpy(ucMechData[i].file, files[i], 0xb);
+    ucMechData[i].stock = stocks[i];
+    ucMechNode.variant[i] = &ucMechData[i];
+  }
+  auto* block = ::new (ucMechBytes) MechPurchaseBlock;
+  block->row = row;
+  block->state = state;
+  block->mech = &ucMechNode;
+  globalPurchaseMechBlock = block;
+}
+
+PROBE void probe_uc_vehicle(int32_t row, const char* name, int32_t stock) {
+  ucVehicleData = PurVehicleData();
+  std::strncpy(ucVehicleData.file, name, 0xb);
+  ucVehicleData.stock = stock;
+  ucVehicleNode.data = &ucVehicleData;
+  auto* block = ::new (ucVehicleBytes) VehiclePurchaseBlock;
+  block->row = row;
+  block->vehicle = &ucVehicleNode;
+  globalVehiclePurchaseBlock = block;
+}
+
+PROBE int32_t probe_uc_call(int32_t which, int32_t bought, int32_t count, int32_t price, int32_t points) {
+  ResourcePoints = points;
+  static_cast<PurchaseDlg*>(logFields.lobbyScreen)->price = price;
+  switch (which) {
+    case 0: return checkMaxUnits();
+    case 1: checkNumUnits(); break;
+    case 2: MechPurchaseCallback(bought, count); break;
+    case 3: VehiclePurchaseCallback(bought, count); break;
+    case 4: globalPurchaseMechBlock = nullptr; MechPurchaseCallback(bought, count); break;
+    default: break;
+  }
+  return 0;
+}
+
+PROBE int32_t probe_uc_dump(int32_t* out) {
+  int32_t n = 0;
+  out[n++] = ResourcePoints;
+  for (const PurMechData& d : ucMechData) out[n++] = d.stock;
+  out[n++] = ucVehicleData.stock;
   return n;
 }

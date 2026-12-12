@@ -44,6 +44,7 @@ void makeBlocks(LogInventoryItem* item) {
   auto* purchase = new CompPurchaseBlock;
   item->purchase = purchase;
   if (inventoryHooks.initPurchaseBlock) inventoryHooks.initPurchaseBlock(purchase, item);
+  else purchase->init(item);
   item->purchase->index = item->field08;
   auto* inventory = new CompInventoryBlock;
   item->inventory = inventory;

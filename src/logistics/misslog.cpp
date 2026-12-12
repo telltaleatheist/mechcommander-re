@@ -924,7 +924,7 @@ int32_t MissionLogisticsBridge::logisticsStartingFitWriter(const char* name, int
   const int32_t purMechs = logBridgeHooks.mechCount();
   const int32_t purVehicles = logBridgeHooks.vehicleCount();
   const int32_t purComponents = logFields.purchaseComponents->count;
-  const int32_t purWarriors = logBridgeHooks.pilotCount();
+  const int32_t purWarriors = logBridgeHooks.pilotCount != nullptr ? logBridgeHooks.pilotCount() : logFields.purchasePilots->count;
   pur.writeIdLong("NumMechs", purMechs);
   pur.writeIdLong("NumVehicles", purVehicles);
   pur.writeIdLong("NumComponants", purComponents);
@@ -961,7 +961,15 @@ int32_t MissionLogisticsBridge::logisticsStartingFitWriter(const char* name, int
     std::sprintf(key, "Warrior%d", i);
     pur.writeBlock(key);
     PurPilotRow row = {};
-    logBridgeHooks.pilotInfo(i, &row);
+    if (logBridgeHooks.pilotInfo != nullptr) {
+      logBridgeHooks.pilotInfo(i, &row);
+    } else {
+      PurPilotData* data = nullptr;
+      logFields.purchasePilots->getPilotInfo(i, data);
+      row.profile = data->profile;
+      row.descIndex = data->descIndex;
+      row.status = data->status;
+    }
     pur.writeIdString("Profile", row.profile);
     int32_t status = -1;
     for (LogWarriorList* list : {warriorsA, warriorsB}) {

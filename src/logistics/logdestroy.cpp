@@ -122,6 +122,7 @@ void Logistics::destroy() {
   }
   if (logFields.purchasePilots != nullptr) {
     if (campaignHooks.destroyPilotList) campaignHooks.destroyPilotList(logFields.purchasePilots);
+    else logFields.purchasePilots->destroy();
     delete logFields.purchasePilots;
     logFields.purchasePilots = nullptr;
   }

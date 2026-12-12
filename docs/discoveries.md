@@ -1877,3 +1877,7 @@ When a mission ends the game writes the next mission's starting force from what 
   A gun and its ammunition are added to a mech together, so a mech in play should always have both.
 - The refit button names every hurt part the shop is out of in one dialog; the parts the shop does have are refitted
   from its stock at once, one copy each, whether or not the dialog follows.
+- The purchase screen warns you as your force fills: from 40 units (mechs and vehicles together) every purchase tells you how many
+  of the 50 you have, and at 50 it says you are full. Buying a mech or vehicle while at 50 is refused.
+- A part's info line in the purchase screen reads "0.0 m" for most parts that are not weapons, in the
+  original too.

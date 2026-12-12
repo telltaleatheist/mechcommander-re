@@ -33,6 +33,13 @@ void campaignCreateVhclInvBlock(LogInvScreen* screen) { screen->createVhclInvBlo
 
 
 namespace {
+void setPurPilotStatus(PurPilotList* list, int32_t descIndex, int32_t status) {
+  if (campaignHooks.setPilotStatus != nullptr)
+    campaignHooks.setPilotStatus(list, descIndex, status);
+  else
+    list->setPilotStatus(descIndex, status);
+}
+
 // The index a mech's or vehicle's repair block keeps at +0x4bc. FIX (A): docs/fixes.md (Logistics::loadQuickStart)
 void setRepairIndex(void* repairBlock, int32_t index) {
   if (repairBlock == nullptr) return;
@@ -135,7 +142,10 @@ void Logistics::setUpPurchasing(PacketFile* packets) {
   PurVehicleList* vehicleList = campaignHooks.newVehicleList();
   logFields.purchaseVehicles = vehicleList;
   if (logFields.purchasePilots != nullptr) {
-    campaignHooks.destroyPilotList(logFields.purchasePilots);
+    if (campaignHooks.destroyPilotList != nullptr)
+      campaignHooks.destroyPilotList(logFields.purchasePilots);
+    else
+      logFields.purchasePilots->destroy();
     delete logFields.purchasePilots;
   }
   PurPilotList* pilotList = new PurPilotList{};
@@ -283,7 +293,10 @@ void Logistics::setUpPurchasing(PacketFile* packets) {
       }
       found = foundB != -1 ? foundB : status;
     }
-    campaignHooks.addPilot(pilotList, profile, found);
+    if (campaignHooks.addPilot != nullptr)
+      campaignHooks.addPilot(pilotList, profile, found);
+    else
+      pilotList->addPilot(profile, found);
   }
   file->close();
   delete file;
@@ -385,10 +398,13 @@ void Logistics::setUpOldPurchasing(const char* purchaseFile) {
     if (0 < pilots->count) {
       do {
         PurPilotData* data = nullptr;
-        campaignHooks.getPilotInfo(pilots, at, &data);
+        if (campaignHooks.getPilotInfo != nullptr)
+          campaignHooks.getPilotInfo(pilots, at, &data);
+        else
+          pilots->getPilotInfo(at, data);
         if (data->descIndex == descIndex) {
-          if (data->status == 0 && status == 4) campaignHooks.setPilotStatus(pilots, int32_t(descIndex), 4);
-          if (data->status == 4 && status == 0) campaignHooks.setPilotStatus(pilots, int32_t(descIndex), 0);
+          if (data->status == 0 && status == 4) setPurPilotStatus(pilots, int32_t(descIndex), 4);
+          if (data->status == 4 && status == 0) setPurPilotStatus(pilots, int32_t(descIndex), 0);
         }
         ++at;
       } while (at < pilots->count);
@@ -524,7 +540,12 @@ int32_t Logistics::loadCampaign(const char* name, const char* ext, int32_t fromS
   logFields.purchaseComponents = new InventoryList;
   if (logFields.purchaseMechs != nullptr) campaignHooks.destroyMechList(logFields.purchaseMechs);
   if (logFields.purchaseVehicles != nullptr) campaignHooks.destroyVehicleList(logFields.purchaseVehicles);
-  if (logFields.purchasePilots != nullptr) campaignHooks.destroyPilotList(logFields.purchasePilots);
+  if (logFields.purchasePilots != nullptr) {
+    if (campaignHooks.destroyPilotList != nullptr)
+      campaignHooks.destroyPilotList(logFields.purchasePilots);
+    else
+      logFields.purchasePilots->destroy();
+  }
   for (auto& slot : logFields.deployedMech) slot[0] = slot[1] = -1;
   FullPathFileName campaignPath;
   campaignPath.init(savePath, name, ext);
@@ -1058,7 +1079,7 @@ int32_t Logistics::loadCampaign(const char* name, const char* ext, int32_t fromS
           // FIX (A): docs/fixes.md (Logistics::loadCampaign): the original reads the removed warrior's descIndex from its freed block
           const int32_t descIndex = warrior->descIndex;
           warriors->removeWarrior(uint8_t(warrior->id));
-          campaignHooks.setPilotStatus(logFields.purchasePilots, descIndex, 2);
+          setPurPilotStatus(logFields.purchasePilots, descIndex, 2);
           at = 0;
         }
       } while (at < warriors->count);

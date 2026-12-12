@@ -1078,8 +1078,8 @@ logistics heap.
 | 0x00722d50, 0x00721800 | `setBar`, `draw` (empty) |
 | 0x00726f90, 0x00727140 | `PurMechData::loadDescription`, `calcBR` |
 
-`checkMaxUnits` (0x0071f3f0) and `MechPurchaseCallback` (0x0071f670) belong to L24b: `PurchaseBlockHooks` stands in until then
-(unset: 0 units, no callback). The buy and the sell dialogs share `invBlockDialog` (`invblock.h`), which both sides log in the tests.
+`checkMaxUnits` (0x0071f3f0) and `MechPurchaseCallback` (0x0071f670) are L24b's (below): `PurchaseBlockHooks` keeps them as test
+seams (unset: the real ones run). The buy and the sell dialogs share `invBlockDialog` (`invblock.h`), which both sides log in the tests.
 
 `FIX (A)` (docs/fixes.md): the original's three weapon index arrays hold 49 entries (an item list over 49 weapons of one range
 writes past them); the port's hold 256 and ignore the rest. `PurMechData` starts zeroed (the original's heap block keeps what it
@@ -1115,8 +1115,8 @@ logistics heap.
 | 0x007273d0 | `PurVehicle::calcVehicleCost` (the profile's points plus each item's resource points by its count) |
 | 0x00727410 | `PurVehicleData::loadDescription` (reads the data's own description index, not its argument) |
 
-`VehiclePurchaseCallback` (0x0071fa30) and `checkMaxUnits` (0x0071f3f0) belong to L24b: `PurchaseBlockHooks` stands in (unset: no
-callback, 0 units). `invBlockDialog` takes 6 as the purchase dialog's kind for a vehicle (0 for a mech) and `kVehiclePurchaseCallback`
+`VehiclePurchaseCallback` (0x0071fa30) and `checkMaxUnits` (0x0071f3f0) are L24b's: `PurchaseBlockHooks` keeps them as test seams
+(unset: the real ones run). `invBlockDialog` takes 6 as the purchase dialog's kind for a vehicle (0 for a mech) and `kVehiclePurchaseCallback`
 as its callback.
 
 `FIX (A)` (docs/fixes.md): the weapon index arrays (the original's hold 62, 50 and 49 entries, written unchecked) hold 256 in the port;
@@ -1132,3 +1132,32 @@ Tests: `diff_logistics_purvehicles` (the list and the records against the origin
 drawn at random rows with random weapons, stock, cost and descriptions, and mouse events: hovers, drags, drops with the buy dialog, the
 sounds, the drag icon, the vehicle pane's pixels, the state), `gui_logistics_l24_guards` (300 weapons of every range and a profile with
 no General block, under ASan).
+
+## L24b: buying components and pilots, the unit checks and the callbacks (MC1-256)
+
+All in `purchase.cpp`/`purchase.h` (after L23's). The purchase dialogs and the screen's own functions are called through
+`PurchaseBlockHooks::dialog` and `calls` (test seams; unset they run the real ones).
+
+| Address | Function |
+|---|---|
+| 0x0071f3f0 | `checkMaxUnits`: more than 0x31 units in the four lists (mechs and vehicles, A and B) plays sample 0x33 and shows message 0x374; returns 1 |
+| 0x0071f520 | `checkNumUnits`: from 0x28 units a warning (message 0x374 at exactly 0x32, else message 0x372 with the count and 0x32), the sample 0x33 after the text |
+| 0x0071f670, 0x0071fa30 | `MechPurchaseCallback`, `VehiclePurchaseCallback`: add `count` units by name, reorder, rebuild the inventory block and mode, take `count` off the stock, redraw the block's row, charge `price * count`, `checkNumUnits` |
+| 0x0071f760, 0x0071f8a0 | `PilotPurchaseCallback` (the warrior, the status, the pane, the speech), `CompPurchaseCallback` (the stat, the item, the points) |
+| 0x00724bd0, 0x00725040, 0x00725050, 0x00725860 | `CompPurchaseBlock::init` (the four text lines), `destroy`, `handleEvent` (hover, press with the buy dialog or the too-poor message, drag, drop), `drawBackground` |
+| 0x00725cd0, 0x00725d10, 0x00725d20, 0x00726510 | `PilotPurchaseBlock::init`, `destroy`, `handleEvent`, `drawBackground` |
+| 0x00726960, 0x007269d0, 0x00726ea0, 0x00726f00, 0x00726f40, 0x00726f70 | `PurPilotList` `destroy`, `addPilot`, `removePilot`, `setPilotStatus`, `getPilotInfo`, `getVisiblePilotCount` |
+| 0x007271a0, 0x00727250 | `PurPilotData::calcRank`, `loadDescription` |
+
+`CompPurchaseBlock`'s four text lines (0x33 bytes each) are one `char texts[0xcc]` in the port (the original's members +0x4c4 to
++0x590 are 32-bit). For parts other than a weapon or ammunition the original passes a pointer's bits as the float of "%.1f m",
+which prints 0.0; the port prints 0.0. A weapon's three lines come from its range (under 76, under 151, beyond), its damage (times
+3 when its flags are 4) and its recycle time.
+
+Retired: the L9 and L14 pilot hooks, L13's `setUpPurchase` hooks and the L24b hooks of `PurchaseBlockHooks` default to the real
+functions (they stay as test seams).
+
+Tests: `diff_logistics_purpilots` (the list), `diff_logistics_purblocks` (the pilot blocks and callback in the purchase screen:
+presses, drags, drops, the buy and too-poor dialogs, redraws, pixels, state, heap), `diff_logistics_compblock` (the component
+blocks and callback, the text lines, the thresholds on their edges), `diff_logistics_unitcb` (the unit checks and the two callbacks
+with the lists on the limits), `gui_logistics_l24b_guards` (ASan).

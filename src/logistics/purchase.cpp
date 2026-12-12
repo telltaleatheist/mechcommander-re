@@ -31,6 +31,9 @@
 #include "logistics/misslog.h"
 #include "logistics/ticker.h"
 #include "main.h"
+#include "logistics/logrep.h"
+#include "crt/x87cmp.h"
+#include "Object/warrior.h"
 
 using namespace InvDialog;
 
@@ -672,7 +675,7 @@ void MechPurchaseBlock::handleEvent(aEvent* event) {
       [[fallthrough]];
     case 3: {
       if (drag.dragging != 0) return;
-      if (purchaseBlockHooks.checkMaxUnits != nullptr && purchaseBlockHooks.checkMaxUnits() != 0) return;
+      if ((purchaseBlockHooks.checkMaxUnits != nullptr ? purchaseBlockHooks.checkMaxUnits() : checkMaxUnits()) != 0) return;
       if (localX > 0x9a && localX < 0xd0 && localY > 5 && localY < 0x16) {
         state = localX < 0xac ? 0 : localX < 0xbe ? 1 : 2;
         drawBackground(row);
@@ -1184,7 +1187,7 @@ void VehiclePurchaseBlock::handleEvent(aEvent* event) {
       [[fallthrough]];
     case 3: {
       if ((drag.dragging != 0 && type == 3) ||
-          (purchaseBlockHooks.checkMaxUnits != nullptr && purchaseBlockHooks.checkMaxUnits() != 0))
+          (purchaseBlockHooks.checkMaxUnits != nullptr ? purchaseBlockHooks.checkMaxUnits() : checkMaxUnits()) != 0)
         return;
       if (((localX < 0x94 || localX > 0xc9) || (localY < 5 || localY > 0x15)) && globalX() <= event->x &&
           event->x <= globalX() + width() && globalY() <= event->y && event->y <= globalY() + height() &&
@@ -1331,4 +1334,861 @@ void bridgeVehicleInfo(int32_t index, PurVehicleRow* row) {
   logFields.purchaseVehicles->getVehicleInfo(index, node);
   row->file = node->data->file;
   row->available = node->data->stock;
+}
+
+PilotPurchaseDrag pilotPurchaseDrag;
+PilotPurchaseBlock* globalPilotPurchaseBlock = nullptr;
+CompPurchaseDrag compPurchaseDrag;
+LogInventoryItem* globalCompPurchaseItem = nullptr;
+
+namespace {
+using namespace InvDialog;
+enum { kAddWarrior = 1, kReorder, kCreatePilotInv, kSetUpPilotInv, kRemovePilot, kSetUpPilotPurchase, kSetScrollPos, kCreateCompInv, kSetUpCompInv, kCompInvDraw,
+       kAddMech, kReorderMechs, kCreateMechInv, kSetUpMechInv, kMechDraw, kAddVehicle, kReorderVehicles, kCreateVhclInv, kSetUpVhclInv, kVehicleDraw };
+
+void dialog(int32_t what, int32_t a = 0, int32_t b = 0, int32_t c = 0, const char* s1 = nullptr, const char* s2 = nullptr,
+            lPort* port = nullptr) {
+  if (purchaseBlockHooks.dialog != nullptr) {
+    purchaseBlockHooks.dialog(what, a, b, c, s1, s2, port);
+    return;
+  }
+  auto* purchase = static_cast<PurchaseDlg*>(logFields.lobbyScreen);
+  ReusableDialog* reusable = logFields.reusableDialog;
+  switch (what) {
+    case kPurchaseInit: purchase->init(a, b, c, s1, s2, port); break;
+    case kSetPort: purchase->setPort(static_cast<lObject*>(logFields.currentScreen)->lport()); break;
+    case kSetCallback: purchase->setCallback(a == 4 ? CompPurchaseCallback : PilotPurchaseCallback); break;
+    case kActivate: purchase->activate(); break;
+    case kText: reusable->setText(s1); break;
+    case kTwoButton: reusable->setTwoButton(a); break;
+    case kClearRoutine: reusable->callbackRoutine = nullptr; break;
+    case kOkButton: {
+      lButton* button = reusable->button1;
+      button->setUpPicture("bh_okay.tga");
+      button->setDownPicture("bg_okay.tga");
+      button->disabled = 0;
+      button->draw();
+      break;
+    }
+    case kReusableActivate: reusable->activate(); break;
+    default: break;
+  }
+}
+
+void screenCall(int32_t what, int32_t a = 0, float f = 0.0f, const char* text = nullptr, void* block = nullptr) {
+  if (purchaseBlockHooks.calls != nullptr) {
+    purchaseBlockHooks.calls(what, a, f, text);
+    return;
+  }
+  LogInvScreen* screen = logFields.purchaseScreen;
+  switch (what) {
+    case kAddWarrior: logFields.warriorsA->addWarrior(text, a); break;
+    case kReorder: {
+      Logistics log;
+      log.reorderWarriors();
+      break;
+    }
+    case kCreatePilotInv: screen->createPilotInvBlock(); break;
+    case kSetUpPilotInv: screen->setUpPilotInv(1, 1); break;
+    case kRemovePilot: screen->removePilot(a); break;
+    case kSetUpPilotPurchase: screen->setUpPilotPurchase(); break;
+    case kSetScrollPos: screen->pane->setScrollPos(f); break;
+    case kCreateCompInv: screen->createCompInvBlock(); break;
+    case kSetUpCompInv: screen->setUpCompInv(0, 1); break;
+    case kCompInvDraw: static_cast<CompInventoryBlock*>(block)->drawBackground(); break;
+    case kAddMech: logFields.mechsA->addMech(text, 0, 1, 1); break;
+    case kReorderMechs: {
+      Logistics log;
+      log.reorderMechs();
+      break;
+    }
+    case kCreateMechInv: screen->createMechInvBlock(); break;
+    case kSetUpMechInv: screen->setUpMechInv(1, 1); break;
+    case kMechDraw: static_cast<MechPurchaseBlock*>(block)->drawBackground(a); break;
+    case kAddVehicle: logFields.vehiclesA->addVehicle(text, 0, 1, 1); break;
+    case kReorderVehicles: {
+      Logistics log;
+      log.reorderVehicles();
+      break;
+    }
+    case kCreateVhclInv: screen->createVhclInvBlock(); break;
+    case kSetUpVhclInv: screen->setUpVhclInv(1, 1); break;
+    case kVehicleDraw: static_cast<VehiclePurchaseBlock*>(block)->drawBackground(a); break;
+    default: break;
+  }
+}
+
+void speakPilot(const char* audio, int32_t packet) {
+  if (invBlockHooks.playPilotSpeech != nullptr)
+    invBlockHooks.playPilotSpeech(audio, packet);
+  else
+    soundSystem->playPilotSpeech(audio, packet);
+}
+}
+
+namespace {
+int32_t unitCount() {
+  return logFields.vehiclesB->count + logFields.mechsB->count + logFields.vehiclesA->count + logFields.mechsA->count;
+}
+
+void unitsDialog(const char* text) {
+  dialog(kText, 0, 0, 0, text);
+  dialog(kTwoButton, 0);
+  dialog(kClearRoutine);
+  dialog(kOkButton);
+  dialog(kReusableActivate);
+}
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071f3f0 checkMaxUnits
+int32_t checkMaxUnits() {
+  if (0x31 < unitCount()) {
+    logGenHooks.playSample(0x33);
+    char text[256];
+    cLoadString(thisInstance, 0x374, text, 0xfe);
+    unitsDialog(text);
+    return 1;
+  }
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071f520 checkNumUnits
+void checkNumUnits() {
+  const int32_t units = unitCount();
+  if (0x27 < units) {
+    char text[256], format[256];
+    if (units == 0x32) {
+      cLoadString(thisInstance, 0x374, text, 0xfe);
+    } else {
+      cLoadString(thisInstance, 0x372, format, 0xfe);
+      std::snprintf(text, sizeof text, format, units, 0x32);
+    }
+    logGenHooks.playSample(0x33);
+    unitsDialog(text);
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071f670 ?MechPurchaseCallback@@YAXHJ@Z
+void MechPurchaseCallback(int32_t bought, int32_t count) {
+  if (bought == 0 || globalPurchaseMechBlock == nullptr || count == 0) return;
+  PurMechData* variant = globalPurchaseMechBlock->mech->variant[globalPurchaseMechBlock->state];
+  for (int32_t left = count; 0 < left; --left) screenCall(kAddMech, 0, 0.0f, variant->file);
+  screenCall(kReorderMechs);
+  screenCall(kCreateMechInv);
+  screenCall(kSetUpMechInv);
+  variant = globalPurchaseMechBlock->mech->variant[globalPurchaseMechBlock->state];
+  variant->stock = variant->stock - count;
+  screenCall(kMechDraw, globalPurchaseMechBlock->row, 0.0f, nullptr, globalPurchaseMechBlock);
+  ResourcePoints = ResourcePoints - static_cast<PurchaseDlg*>(logFields.lobbyScreen)->price * count;
+  checkNumUnits();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071fa30 ?VehiclePurchaseCallback@@YAXHJ@Z
+void VehiclePurchaseCallback(int32_t bought, int32_t count) {
+  if (bought == 0) return;
+  PurVehicleData* vehicle = globalVehiclePurchaseBlock->vehicle->data;
+  for (int32_t left = count; 0 < left; --left) screenCall(kAddVehicle, 0, 0.0f, vehicle->file);
+  screenCall(kReorderVehicles);
+  screenCall(kCreateVhclInv);
+  screenCall(kSetUpVhclInv);
+  vehicle->stock = vehicle->stock - count;
+  screenCall(kVehicleDraw, globalVehiclePurchaseBlock->row, 0.0f, nullptr, globalVehiclePurchaseBlock);
+  ResourcePoints = ResourcePoints - static_cast<PurchaseDlg*>(logFields.lobbyScreen)->price * count;
+  checkNumUnits();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00725cd0 ?init@PilotPurchaseBlock@@QAEXPAVPurPilotData@@@Z
+void PilotPurchaseBlock::init(PurPilotData* data) {
+  pilot = data;
+  lObject::init(0, 0, 0x19a, 0x70, nullptr, logFields.purchaseScreen->lport());
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00725d10 ?destroy@PilotPurchaseBlock@@UAEXXZ
+void PilotPurchaseBlock::destroy() {
+  pilot = nullptr;
+  lObject::destroy();
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007271a0 ?calcRank@PurPilotData@@QAEXXZ
+void PurPilotData::calcRank() {
+  double weighted = double(float(int32_t(piloting))) * double(SkillWeightings[0]);
+  weighted = weighted + double(float(int32_t(jumping))) * double(SkillWeightings[1]);
+  weighted = weighted + double(float(int32_t(sensors))) * double(SkillWeightings[2]);
+  weighted = weighted + double(float(int32_t(gunnery))) * double(SkillWeightings[3]);
+  double total = double(SkillWeightings[3]) + double(SkillWeightings[2]);
+  total = total + double(SkillWeightings[1]);
+  total = total + double(SkillWeightings[0]);
+  const float average = float(weighted / total);
+  for (int32_t i = 0; i < 4; ++i) {
+    if (x87Below(double(average), double(WarriorRankScale[i]))) {
+      rank = i;
+      return;
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00727250 ?loadDescription@PurPilotData@@QAEXJ@Z
+void PurPilotData::loadDescription(int32_t index) {
+  if (-1 < index && description == nullptr) {
+    auto* file = new FitIniFile;
+    char buffer[1024];
+    std::snprintf(buffer, sizeof buffer, "%s%s", objectPath, objectDesc);
+    uint32_t result = uint32_t(file->open(buffer, READ, 0x32));
+    Assert(result == 0, result, "Could not open description file", nullptr);
+    std::snprintf(buffer, sizeof buffer, "Desc%d", descIndex);
+    if (file->seekBlock(buffer) == 0) {
+      result = uint32_t(file->readIdString("DescString", buffer, 0x3ff));
+      Assert(result == 0 || result == 0xfada0003, result, "Could not read description string", nullptr);
+      const size_t length = std::strlen(buffer);
+      char* text = static_cast<char*>(logisticsHeap->malloc(uint32_t(length + 5)));
+      description = text;
+      std::snprintf(text, length + 5, "%%fc4%s", buffer);
+      text[length + 4] = 0;
+    }
+    delete file;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00726960 ?destroy@PurPilotList@@QAEXXZ
+void PurPilotList::destroy() {
+  PurPilotData* node = head;
+  while (node != nullptr) {
+    LogPaneBlock* block = node->block;
+    head = node->next;
+    if (block != nullptr) {
+      delete block;
+      node->block = nullptr;
+    }
+    if (node->description != nullptr) {
+      logisticsHeap->free(node->description);
+      node->description = nullptr;
+    }
+    delete node;
+    node = head;
+  }
+  head = nullptr;
+  count = 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x007269d0 ?addPilot@PurPilotList@@QAEJPADJ@Z
+int32_t PurPilotList::addPilot(const char* profile, int32_t status) {
+  FullPathFileName path;
+  path.init(warriorPath, profile, ".fit");
+  auto* file = new FitIniFile;
+  Assert(file != nullptr, 0, " no RAM for pilot file ", nullptr);
+  if (file->open(path.fullName, READ, 0x32) != 0) {
+    path.init(profilePath, profile, ".fit");
+    if (file->open(path.fullName, READ, 0x32) != 0) {
+      path.init(saveTempPath, profile, ".fit");
+      if (file->open(path.fullName, READ, 0x32) != 0) {
+        path.init(saveTempPath, profile, nullptr);
+        const uint32_t opened = uint32_t(file->open(path.fullName, READ, 0x32));
+        Assert(opened == 0, opened, " could not open scenario file ", nullptr);
+      }
+    }
+  }
+  auto* data = new PurPilotData{};
+  auto* block = new PilotPurchaseBlock;
+  data->block = block;
+  block->init(data);
+  std::strncpy(data->profile, profile, 0xc);
+  uint32_t found = uint32_t(file->seekBlock("General"));
+  Assert(found == 0, found, " could not find general block in pilot file ", nullptr);
+  found = uint32_t(file->readIdLong("NameIndex", data->nameIndex));
+  Assert(found == 0, found, "could not read NameIndex in pilot profile", nullptr);
+  char callsign[128];
+  found = uint32_t(file->readIdString("Callsign", callsign, 0x14));
+  Assert(found == 0, found, " could not read callsign in pilot file ", nullptr);
+  std::memcpy(data->callsign, callsign, std::strlen(callsign) + 1);
+  found = uint32_t(file->readIdString("pilotAudio", data->audio, 0xff));
+  Assert(found == 0, found, " Could not find pilotAudio in General Block ", nullptr);
+  data->descIndex = -1;
+  data->description = nullptr;
+  file->readIdLong("DescIndex", data->descIndex);
+  data->loadDescription(data->descIndex);
+  found = uint32_t(file->seekBlock("Skills"));
+  Assert(found == 0, found, " could not find skills block in pilot file ", nullptr);
+  found = uint32_t(file->readIdChar("Piloting", data->piloting));
+  Assert(found == 0, found, " could not read Piloting in pilot file ", nullptr);
+  found = uint32_t(file->readIdChar("Gunnery", data->gunnery));
+  Assert(found == 0, found, " could not read Gunnery in pilot file ", nullptr);
+  found = uint32_t(file->readIdChar("Jumping", data->jumping));
+  Assert(found == 0, found, " could not read Jumping in pilot file ", nullptr);
+  found = uint32_t(file->readIdChar("Sensors", data->sensors));
+  Assert(found == 0, found, " could not read Sensors in pilot file ", nullptr);
+  found = uint32_t(file->seekBlock("Status"));
+  Assert(found == 0, found, " could not find status block in pilot file ", nullptr);
+  found = uint32_t(file->readIdChar("Wounds", data->wounds));
+  Assert(found == 0, found, " could not read Wounds in pilot file ", nullptr);
+  data->wounds = char(6 - data->wounds);
+  data->rank = 0;
+  data->calcRank();
+  data->cost = logFields.pilotCost[data->rank];
+  data->status = status;
+  PurPilotData* previous = nullptr;
+  PurPilotData* at = head;
+  if (at == nullptr) {
+    data->next = nullptr;
+  } else {
+    PurPilotData* before = nullptr;
+    bool stopped = false;
+    do {
+      previous = at;
+      if (data->rank <= at->rank) {
+        stopped = true;
+        break;
+      }
+      at = at->next;
+      before = previous;
+    } while (at != nullptr);
+    if (stopped) {
+      previous = before;
+      while (at != nullptr) {
+        if (std::strcmp(at->callsign, data->callsign) >= 0) break;
+        before = at;
+        at = at->next;
+        previous = before;
+      }
+    }
+    data->next = at;
+  }
+  if (previous != nullptr)
+    previous->next = data;
+  else
+    head = data;
+  ++count;
+  file->close();
+  delete file;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00726ea0 ?removePilot@PurPilotList@@QAEJJ@Z
+int32_t PurPilotList::removePilot(int32_t index) {
+  const int32_t before = count;
+  if (before <= index) return -1;
+  PurPilotData* node = head;
+  PurPilotData* previous = nullptr;
+  for (int32_t left = index; 0 < left; --left) {
+    previous = node;
+    node = node->next;
+  }
+  if (previous != nullptr)
+    previous->next = node->next;
+  else
+    head = node->next;
+  delete node;
+  count = before - 1;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00726f00 ?setPilotStatus@PurPilotList@@QAEXJJ@Z
+void PurPilotList::setPilotStatus(int32_t descIndex, int32_t newStatus) {
+  PurPilotData* node = head;
+  for (int32_t at = 0; at < count; ++at, node = node->next) {
+    if (node->descIndex == descIndex) {
+      node->status = newStatus;
+      return;
+    }
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00726f40 ?getPilotInfo@PurPilotList@@QAEJJAAPAVPurPilotData@@@Z
+int32_t PurPilotList::getPilotInfo(int32_t index, PurPilotData*& out) {
+  if (count <= index) return -1;
+  PurPilotData* node = head;
+  for (int32_t left = index; 0 < left; --left) node = node->next;
+  out = node;
+  return 0;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00725d20 ?handleEvent@PilotPurchaseBlock@@UAEXPAVaEvent@@@Z
+void PilotPurchaseBlock::handleEvent(aEvent* event) {
+  PilotPurchaseDrag& d = pilotPurchaseDrag;
+  globalX();
+  globalY();
+  if (logFields.currentScreen == logFields.labScreen) return;
+  if (parent != nullptr && d.leftDown == 0 && d.rightDown == 0 && (event->type == 8 || event->type == 9)) {
+    parent->handleEvent(event);
+    return;
+  }
+  LogInvScreen* purchase = logFields.purchaseScreen;
+  LogInvScreen* lab = static_cast<LogInvScreen*>(logFields.labScreen);
+  const int32_t type = event->type;
+  switch (type) {
+    case 1:
+      if (d.rightDown != 0) return;
+      [[fallthrough]];
+    case 3: {
+      if (d.leftDown != 0) return;
+      const int32_t ex = event->x;
+      const int32_t ey = event->y;
+      if (globalX() <= ex && ex <= globalX() + width() && globalY() <= ey && ey <= globalY() + height()) {
+        if (type == 1)
+          d.leftDown = 1;
+        else
+          d.rightDown = 1;
+        speakPilot(pilot->audio, 10);
+        application->grab(this);
+        d.iconY = ey - 0x10;
+        d.iconX = ex - 0x10;
+        auto* icon = new DragIcon;
+        logFields.dragIcon = icon;
+        icon->lObject::init(d.iconX, d.iconY, 0x20, 0x20, nullptr, nullptr);
+        lPort* shown = nullptr;
+        purchase->pane->getDisplayPort(shown);
+        VFX_pane_copy(shown->frame(), 6, row * 0x70 + 0x25, logFields.dragIcon->lport()->frame(), 0, 0, -1);
+        VFX_line_draw(logFields.dragIcon->lport()->frame(), 0, 0, 0x1f, 0, 0, 0xea);
+        VFX_line_draw(logFields.dragIcon->lport()->frame(), 0, 1, 0, 0x1e, 0, 0xea);
+        VFX_line_draw(logFields.dragIcon->lport()->frame(), 0x1f, 1, 0x1f, 0x1e, 0, 0xea);
+        VFX_line_draw(logFields.dragIcon->lport()->frame(), 0, 0x1f, 0x1f, 0x1f, 0, 0xea);
+        purchase->addChild(logFields.dragIcon);
+        logFields.dragIcon->ShowGUIWindow(1);
+        logFields.dragIcon->setDepth(100);
+        logFields.dragIcon->moveTo(d.iconX, d.iconY, 0);
+      }
+      return;
+    }
+    case 4:
+      if (d.rightDown != 0) return;
+      [[fallthrough]];
+    case 6: {
+      if (d.leftDown != 0 && type == 6) return;
+      d.rightDown = 0;
+      if (application->grabbedObject() == nullptr) return;
+      application->release();
+      d.leftDown = 0;
+      if (logFields.dragIcon != nullptr) delete logFields.dragIcon;
+      logFields.dragIcon = nullptr;
+      if (type != 6) {
+        const int32_t ex = event->x;
+        const int32_t ey = event->y;
+        ScrollPane* hereList = purchase->inventoryPane;
+        ScrollPane* thereList = lab->inventoryPane;
+        bool inside = false;
+        if (hereList->globalX() < ex && ex < hereList->globalX() - 0xd + thereList->width() && hereList->globalY() < ey &&
+            ey < hereList->globalY() + thereList->height())
+          inside = true;
+        if (!inside) {
+          ScrollPane* hereOwn = purchase->pane;
+          ScrollPane* thereOwn = lab->pane;
+          if (hereOwn->globalX() < ex && ex < hereOwn->globalX() - 0xd + thereOwn->width() && hereOwn->globalY() < ey &&
+              ey < hereOwn->globalY() + thereOwn->height()) {
+            logGenHooks.playSample(0x34);
+            return;
+          }
+          logGenHooks.playSample(0x33);
+          return;
+        }
+      }
+      if (ResourcePoints < pilot->cost) {
+        logGenHooks.playSample(0x33);
+        char text[256];
+        cLoadString(thisInstance, 0x4d, text, 0xfe);
+        dialog(kText, 0, 0, 0, text);
+        dialog(kTwoButton, 0);
+        dialog(kClearRoutine);
+        dialog(kOkButton);
+        dialog(kReusableActivate);
+        return;
+      }
+      globalPilotPurchaseBlock = this;
+      auto* first = new lPort;
+      auto* second = new lPort;
+      char path[256];
+      std::snprintf(path, sizeof path, "%slogart\\pilot%02d.tga", artPath, pilot->nameIndex);
+      first->init(path);
+      dialog(kPurchaseInit, 2, pilot->cost, 1, pilot->callsign, nullptr, first);
+      first->destroy();
+      delete first;
+      second->destroy();
+      delete second;
+      dialog(kSetPort);
+      dialog(kSetCallback, 3);
+      dialog(kActivate);
+      return;
+    }
+    case 7: {
+      if (d.leftDown != 0) {
+        d.iconY = event->y - 0xf;
+        d.iconX = event->x - 0xf;
+        logFields.dragIcon->moveTo(d.iconX, d.iconY, 0);
+        return;
+      }
+      if (event->key == 0) {
+        char text[256];
+        cLoadString(thisInstance, 0x30, text, 0xfe);
+        logFields.ticker->setString(text);
+      }
+      return;
+    }
+    default: return;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00726510 ?drawBackground@PilotPurchaseBlock@@QAEXJ@Z
+void PilotPurchaseBlock::drawBackground(int32_t atRow) {
+  PurPilotData* data = pilot;
+  if (data->wounds == 0) return;
+  auto* port = new lPort;
+  lportValue = port;
+  LogInvScreen* purchase = logFields.purchaseScreen;
+  port->init(purchase->infoPort[1]->width(), purchase->infoPort[1]->height(), 1);
+  purchase->infoPort[1]->copyTo(port->frame(), 0, 0, 0);
+  auto* art = new lPort;
+  char text[256];
+  std::snprintf(text, sizeof text, "%slogart\\lspflp%02d.tga", artPath, data->nameIndex);
+  art->init(text);
+  art->copyTo(port->frame(), 5, 4, 1);
+  art->destroy();
+  std::snprintf(text, sizeof text, "%slogart\\pilot%02d.tga", artPath, data->nameIndex);
+  art->init(text);
+  art->copyTo(port->frame(), 7, 0x26, 1);
+  art->destroy();
+  std::snprintf(text, sizeof text, "%d", data->cost);
+  aFont::writeString(guiFonts.yellowDropFont, port->frame(), 0x1f, 0x12, reinterpret_cast<uint8_t*>(text), -1);
+  switch (data->rank) {
+    case 0: cLoadString(thisInstance, 0x70, text, 0xfe); break;
+    case 1: cLoadString(thisInstance, 0x71, text, 0xfe); break;
+    case 2: cLoadString(thisInstance, 0x72, text, 0xfe); break;
+    case 3: cLoadString(thisInstance, 0x73, text, 0xfe); break;
+    default: break;
+  }
+  aFont::writeString(guiFonts.yellowDropFont, port->frame(), 0x9a, 0x2a, reinterpret_cast<uint8_t*>(text), -1);
+  Logistics log;
+  log.drawPilotSkillBar(int32_t(data->gunnery), 0x54, 0x22, 0, 0x36, 4, port);
+  log.drawPilotSkillBar(int32_t(data->piloting), 0x54, 0x2b, 0, 0x36, 4, port);
+  log.drawPilotSkillBar(int32_t(data->jumping), 0x54, 0x34, 0, 0x36, 4, port);
+  log.drawPilotSkillBar(int32_t(data->sensors), 0x54, 0x3d, 0, 0x36, 4, port);
+  int32_t x = 0xe;
+  for (int32_t wounds = int32_t(pilot->wounds); 0 < wounds; --wounds) {
+    VFX_pixel_write(port->frame(), x, 0x22, 0xcf);
+    VFX_pixel_write(port->frame(), x + 1, 0x22, 0xcf);
+    VFX_pixel_write(port->frame(), x + 1, 0x23, 0xee);
+    VFX_pixel_write(port->frame(), x, 0x23, 0xcf);
+    x += 3;
+  }
+  if (uint8_t* description = reinterpret_cast<uint8_t*>(pilot->description)) {
+    art->destroy();
+    art->init(0xc6, 0x25, 1);
+    VFX_pane_wipe(art->frame(), 0xff);
+    description[3] = 0x39;
+    application->smuti.process(description, art, 0, 0);
+    art->copyTo(port->frame(), 8, 0x48, 1);
+  }
+  port->copyTo(purchase->pilotPort->frame(), 0, heightValue * atRow, 1);
+  art->destroy();
+  delete art;
+  port->destroy();
+  delete port;
+  lportValue = nullptr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00724bd0 ?init@CompPurchaseBlock@@QAEXPAU_LogInventoryItem@@@Z
+void CompPurchaseBlock::init(LogInventoryItem* data) {
+  item = data;
+  lObject::init(0, 0, 0x19a, 0x70, nullptr, logFields.purchaseScreen->lport());
+  const MasterComponent& master = MasterComponentList[item->masterId];
+  const int32_t form = master.form;
+  char text[256];
+  auto put = [this](size_t at, const char* from) {
+    size_t n = std::strlen(from) + 1;
+    if (n > 0x590 - at) n = 0x590 - at;  // FIX (A): docs/fixes.md (CompPurchaseBlock)
+    std::memcpy(texts + (at - 0x4c4), from, n);
+    if (at + n == 0x590) texts[0xcb] = 0;  // FIX (A): docs/fixes.md (CompPurchaseBlock)
+  };
+  cLoadString(thisInstance, 0x27f, text, 0xfe);
+  char shown[256];
+  std::snprintf(shown, sizeof shown, text, double(master.tonnage));
+  put(0x4f7, shown);
+  if (form != 7 && form != 8 && form != 9) {
+    cLoadString(thisInstance, 0x6c, text, 0xfe);
+    if (form == 0x11) {
+      put(0x4c4, text);
+    } else {
+      float value = 0.0f;  // FIX (A): docs/fixes.md (CompPurchaseBlock)
+      if (form == 0x10 || form == 2) value = master.sensor.range;
+      std::snprintf(shown, sizeof shown, "%.1f m", double(value));
+      put(0x4c4, shown);
+    }
+    put(0x55d, text);
+    put(0x52a, text);
+    return;
+  }
+  const float longRange = master.weapon.range[3];
+  uint32_t id = longRange >= 76.0f ? (longRange >= 151.0f ? 0x6d : 0x50) : 0x55;
+  cLoadString(thisInstance, id, text, 0xfe);
+  put(0x4c4, text);
+  float damage = master.weapon.damage;
+  if (master.weapon.flags == 4) damage = damage * 3.0f;
+  if (1.0f <= damage) {
+    if (3.0f <= damage) {
+      if (5.0f <= damage)
+        id = 7.0f <= damage ? (9.0f <= damage ? 0x67 : 0x66) : 0x51;
+      else
+        id = 0x65;
+    } else {
+      id = 0x4f;
+    }
+  } else {
+    id = 100;
+  }
+  cLoadString(thisInstance, id, text, 0xfe);
+  std::snprintf(shown, sizeof shown, "%.2f (%s)", double(damage), text);
+  put(0x55d, shown);
+  const float recycle = master.weapon.recycleTime;
+  if (recycle < 2.0f)
+    id = 0x68;
+  else if (3.0f <= recycle)
+    id = recycle < 5.0f ? 0x65 : recycle < 8.0f ? 0x6a : 0x6b;
+  else
+    id = 0x69;
+  cLoadString(thisInstance, id, text, 0xfe);
+  std::snprintf(shown, sizeof shown, "%.2f s (%s)", double(recycle), text);
+  put(0x52a, shown);
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00725040 ?destroy@CompPurchaseBlock@@UAEXXZ
+void CompPurchaseBlock::destroy() { lObject::destroy(); }
+
+// MCX.EXE 2.99.7.2601 @ 0x00725050 ?handleEvent@CompPurchaseBlock@@UAEXPAVaEvent@@@Z
+void CompPurchaseBlock::handleEvent(aEvent* event) {
+  CompPurchaseDrag& d = compPurchaseDrag;
+  if (logFields.currentScreen == logFields.labScreen) return;
+  if (parent != nullptr && d.leftDown == 0 && d.rightDown == 0 && (event->type == 8 || event->type == 9)) {
+    parent->handleEvent(event);
+    return;
+  }
+  globalX();
+  globalY();
+  LogInvScreen* purchase = logFields.purchaseScreen;
+  LogInvScreen* lab = static_cast<LogInvScreen*>(logFields.labScreen);
+  const int32_t type = event->type;
+  bool buy = false;
+  switch (type) {
+    case 1:
+    case 3: {
+      if (d.leftDown != 0) return;
+      if (d.rightDown != 0) return;
+      const int32_t ex = event->x;
+      const int32_t ey = event->y;
+      if (globalX() <= ex && ex <= globalX() + width() && globalY() <= ey && ey <= globalY() + height() && item->count != 0) {
+        if (type == 1)
+          d.leftDown = 1;
+        else
+          d.rightDown = 1;
+        logGenHooks.playSample(0x35);
+        application->showCursor(1);
+        application->grab(this);
+        d.iconY = ey - 0x10;
+        d.iconX = ex - 0x10;
+        auto* icon = new DragIcon;
+        logFields.dragIcon = icon;
+        icon->lObject::init(d.iconX, d.iconY, 0x20, 0x20, nullptr, nullptr);
+        lPort* shown = nullptr;
+        purchase->pane->getDisplayPort(shown);
+        VFX_pane_copy(shown->frame(), 6, row * 0x70 + 0x21, logFields.dragIcon->lport()->frame(), 0, 0, -1);
+        VFX_line_draw(logFields.dragIcon->lport()->frame(), 0, 0, 0x1f, 0, 0, 0xea);
+        VFX_line_draw(logFields.dragIcon->lport()->frame(), 0, 1, 0, 0x1e, 0, 0xea);
+        VFX_line_draw(logFields.dragIcon->lport()->frame(), 0x1f, 1, 0x1f, 0x1e, 0, 0xea);
+        VFX_line_draw(logFields.dragIcon->lport()->frame(), 0, 0x1f, 0x1f, 0x1f, 0, 0xea);
+        purchase->addChild(logFields.dragIcon);
+        logFields.dragIcon->ShowGUIWindow(1);
+        logFields.dragIcon->setDepth(100);
+        logFields.dragIcon->moveTo(d.iconX, d.iconY, 0);
+        return;
+      }
+      logGenHooks.playSample(0x33);
+      return;
+    }
+    case 7: {
+      if (d.leftDown != 0) {
+        d.iconY = event->y - 0xf;
+        d.iconX = event->x - 0xf;
+        logFields.dragIcon->moveTo(d.iconX, d.iconY, 0);
+        return;
+      }
+      if (event->key == 0) {
+        char text[256];
+        cLoadString(thisInstance, 0x30, text, 0xfe);
+        logFields.ticker->setString(text);
+      }
+      return;
+    }
+    case 4:
+      if (d.rightDown != 0) return;
+      [[fallthrough]];
+    case 6: {
+      if (d.leftDown != 0 && type == 6) return;
+      if (application->grabbedObject() == nullptr) return;
+      application->showCursor(1);
+      application->release();
+      d.leftDown = 0;
+      d.rightDown = 0;
+      if (logFields.dragIcon != nullptr) delete logFields.dragIcon;
+      logFields.dragIcon = nullptr;
+      if (type == 6) {
+        buy = true;
+      } else {
+        const int32_t ex = event->x;
+        const int32_t ey = event->y;
+        ScrollPane* hereList = purchase->inventoryPane;
+        ScrollPane* thereList = lab->inventoryPane;
+        if (hereList->globalX() < ex && ex < hereList->globalX() - 0xd + thereList->width() && hereList->globalY() < ey &&
+            ey < hereList->globalY() + thereList->height()) {
+          buy = true;
+        } else {
+          ScrollPane* hereOwn = purchase->pane;
+          ScrollPane* thereOwn = lab->pane;
+          if (hereOwn->globalX() < ex && ex < hereOwn->globalX() - 0xd + thereOwn->width() && hereOwn->globalY() < ey &&
+              ey < hereOwn->globalY() + thereOwn->height()) {
+            logGenHooks.playSample(0x34);
+            return;
+          }
+        }
+      }
+      if (!buy) {
+        logGenHooks.playSample(0x33);
+        return;
+      }
+      if (MasterComponentList[item->masterId].resourcePoints <= ResourcePoints) {
+        logGenHooks.playSample(0x34);
+        globalCompPurchaseItem = item;
+        auto* first = new lPort;
+        char path[256];
+        std::snprintf(path, sizeof path, "%slogart\\lscicc%02d.tga", artPath, item->field30);
+        first->init(path);
+        dialog(kPurchaseInit, 4, MasterComponentList[item->masterId].resourcePoints, item->count,
+               MasterComponentList[item->masterId].name, nullptr, first);
+        first->destroy();
+        delete first;
+        dialog(kSetPort);
+        dialog(kSetCallback, 4);
+        dialog(kActivate);
+        return;
+      }
+      char text[256];
+      cLoadString(thisInstance, 0x4d, text, 0xfe);
+      dialog(kText, 0, 0, 0, text);
+      dialog(kTwoButton, 0);
+      dialog(kClearRoutine);
+      dialog(kOkButton);
+      dialog(kReusableActivate);
+      logGenHooks.playSample(0x33);
+      return;
+    }
+    default: return;
+  }
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x00725860 ?drawBackground@CompPurchaseBlock@@QAEXJJ@Z
+void CompPurchaseBlock::drawBackground(int32_t atRow, int32_t) {
+  auto* port = new lPort;
+  lportValue = port;
+  LogInvScreen* purchase = logFields.purchaseScreen;
+  port->init(purchase->infoPort[2]->width(), purchase->infoPort[2]->height(), 1);
+  purchase->infoPort[2]->copyTo(port->frame(), 0, 0, 0);
+  char shown[256];
+  char text[1024];
+  if (item->count < 0) {
+    cLoadString(thisInstance, 0x385, shown, 0xfe);
+    std::snprintf(text, sizeof text, shown, item->count);
+  } else {
+    std::snprintf(text, sizeof text, "%d", item->count);
+  }
+  aFont::writeString(guiFonts.yellowDropFont, port->frame(), 0x26, 0x12, reinterpret_cast<uint8_t*>(text), -1);
+  std::snprintf(text, sizeof text, "%d", MasterComponentList[item->masterId].resourcePoints);
+  aFont::writeString(guiFonts.yellowDropFont, port->frame(), 0x52, 0x12, reinterpret_cast<uint8_t*>(text), -1);
+  auto* art = new lPort;
+  const char* last;
+  if (item->count == 0) {
+    art->init(0x1e, 0x1e, 1);
+    VFX_pane_wipe(art->frame(), 0x10);
+    art->copyTo(port->frame(), 7, 0x22, 1);
+    art->destroy();
+    std::snprintf(text, sizeof text, "%slogart\\lspidc%02d.tga", artPath, item->field30);
+    art->init(text);
+    art->copyTo(port->frame(), 0xed, 6, 1);
+    last = "%slogart\\lspfdc%02d.tga";
+  } else {
+    std::snprintf(text, sizeof text, "%slogart\\lscicc%02d.tga", artPath, item->field30);
+    art->init(text);
+    art->copyTo(port->frame(), 7, 0x22, 1);
+    art->destroy();
+    std::snprintf(text, sizeof text, "%slogart\\lspilc%02d.tga", artPath, item->field30);
+    art->init(text);
+    art->copyTo(port->frame(), 0xed, 6, 1);
+    last = "%slogart\\lspflc%02d.tga";
+  }
+  std::snprintf(text, sizeof text, last, artPath, item->field30);
+  art->destroy();
+  art->init(text);
+  art->copyTo(port->frame(), 5, 4, 1);
+  aFont::writeString(guiFonts.yellowDropFont, port->frame(), 0x52, 0x35, reinterpret_cast<uint8_t*>(texts), -1);
+  aFont::writeString(guiFonts.yellowDropFont, lportValue->frame(), 0x52, 0x2c, reinterpret_cast<uint8_t*>(texts + 0x99), -1);
+  aFont::writeString(guiFonts.yellowDropFont, lportValue->frame(), 0x52, 0x23, reinterpret_cast<uint8_t*>(texts + 0x66), -1);
+  if (uint8_t* description = reinterpret_cast<uint8_t*>(item->description)) {
+    art->destroy();
+    art->init(0xc6, 0x25, 1);
+    VFX_pane_wipe(art->frame(), 0xff);
+    description[3] = 0x39;
+    application->smuti.process(description, art, 0, 0);
+    art->copyTo(lportValue->frame(), 6, 0x44, 1);
+  }
+  lportValue->copyTo(purchase->componentPort->frame(), 0, heightValue * atRow, 1);
+  art->destroy();
+  delete art;
+  lportValue->destroy();
+  delete lportValue;
+  lportValue = nullptr;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071f8a0 ?CompPurchaseCallback@@YAXHJ@Z
+void CompPurchaseCallback(int32_t bought, int32_t count) {
+  if (bought == 0) return;
+  LogInventoryItem* stock = globalCompPurchaseItem;
+  stock->count = stock->count - count;
+  CompPurchaseBlock* block = stock->purchase;
+  block->drawBackground(block->row, stock->masterId);
+  InventoryList* own = logFields.inventory;
+  for (LogInventoryItem* have = own->head; have != nullptr; have = have->next) {
+    if (have->masterId != globalCompPurchaseItem->masterId) continue;
+    if (have->count == 0) {
+      have->count = count;
+      screenCall(kCreateCompInv);
+      screenCall(kSetUpCompInv);
+    } else {
+      have->count = have->count + count;
+      screenCall(kCompInvDraw, have->masterId, 0.0f, nullptr, have->inventory);
+    }
+    ResourcePoints = ResourcePoints - static_cast<PurchaseDlg*>(logFields.lobbyScreen)->price * count;
+    return;
+  }
+  LogInventoryStat* stat = own->createStat(own->statCounter, 0, 0, 0, 0, 1, 0xff);
+  own->addItem(globalCompPurchaseItem->masterId, stat, -1);
+  LogInventoryItem* have = own->getItemInfo(own->getIndexFromMasterID(globalCompPurchaseItem->masterId));
+  have->count = count;
+  have->inventory = new CompInventoryBlock;
+  have->inventory->init(have);
+  have->inventory->listIndex = logFields.inventory->count - 1;
+  screenCall(kCreateCompInv);
+  screenCall(kSetUpCompInv);
+  ResourcePoints = ResourcePoints - static_cast<PurchaseDlg*>(logFields.lobbyScreen)->price * count;
+}
+
+// MCX.EXE 2.99.7.2601 @ 0x0071f760 ?PilotPurchaseCallback@@YAXHJ@Z
+void PilotPurchaseCallback(int32_t bought, int32_t) {
+  if (bought == 0) return;
+  const float scroll = logFields.purchaseScreen->pane->scrollPos;
+  screenCall(kAddWarrior, 1, 0.0f, globalPilotPurchaseBlock->pilot->profile);
+  screenCall(kReorder);
+  screenCall(kCreatePilotInv);
+  screenCall(kSetUpPilotInv);
+  PurPilotData* data = globalPilotPurchaseBlock->pilot;
+  data->wounds = 0;
+  logFields.purchasePilots->setPilotStatus(data->descIndex, 1);
+  screenCall(kRemovePilot, static_cast<LogPaneBlock*>(globalPilotPurchaseBlock->pilot->block)->row);
+  screenCall(kSetUpPilotPurchase);
+  ResourcePoints = ResourcePoints - static_cast<PurchaseDlg*>(logFields.lobbyScreen)->price;
+  speakPilot(globalPilotPurchaseBlock->pilot->audio, 2);
+  screenCall(kSetScrollPos, 0, scroll);
 }

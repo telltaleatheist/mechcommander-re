@@ -56,15 +56,26 @@ class CompPurchaseBlock : public lObject {
   // MCX.EXE 2.99.7.2601 @ 0x006e7ce0 (InventoryList::addItem): lObject::operator new(0x594)
   static void* operator new(size_t size) noexcept { return newBlock(size, 0x594); }
   static void operator delete(void* p) { lObject::operator delete(p); }
-  ~CompPurchaseBlock() override = default;
+  ~CompPurchaseBlock() override { CompPurchaseBlock::destroy(); }
+
+  // MCX.EXE 2.99.7.2601 @ 0x00724bd0 ?init@CompPurchaseBlock@@QAEXPAU_LogInventoryItem@@@Z
+  void init(LogInventoryItem* data);
+  // MCX.EXE 2.99.7.2601 @ 0x00725040 ?destroy@CompPurchaseBlock@@UAEXXZ
+  void destroy() override;
+  // MCX.EXE 2.99.7.2601 @ 0x00725050 ?handleEvent@CompPurchaseBlock@@UAEXPAVaEvent@@@Z
+  void handleEvent(aEvent* event) override;
+  // MCX.EXE 2.99.7.2601 @ 0x00725860 ?drawBackground@CompPurchaseBlock@@QAEXJJ@Z
+  void drawBackground(int32_t atRow, int32_t unused);
+
   int32_t row = 0;    // +0x4bc (LogInvScreen::reIndexComponents)
   int32_t index = 0;  // +0x4c0
-  const uint8_t* masterId = nullptr;  // +0x590 (a pointer to the item's master id byte)
+  char texts[0xcc] = {};  // +0x4c4 the size or range, +0x4f7 the tonnage, +0x52a the second text, +0x55d the third (0x33 bytes each)
+  LogInventoryItem* item = nullptr;  // +0x590
 };
 
 // CompPurchaseBlock::init (L24b) and CompInventoryBlock::init (L17), called by InventoryList::addItem. FIX (A): docs/fixes.md (CompBlocks).
 struct InventoryHooks {
-  void (*initPurchaseBlock)(CompPurchaseBlock* block, LogInventoryItem* item) = nullptr;  // CompPurchaseBlock::init 0x00724bd0
+  void (*initPurchaseBlock)(CompPurchaseBlock* block, LogInventoryItem* item) = nullptr;  // test seam: unset runs CompPurchaseBlock::init 0x00724bd0
   void (*initInventoryBlock)(CompInventoryBlock* block, LogInventoryItem* item) = nullptr;  // test seam: unset runs CompInventoryBlock::init 0x006d8920
 };
 extern InventoryHooks inventoryHooks;
@@ -609,19 +620,50 @@ struct PurVehicleList {
   // MCX.EXE 2.99.7.2601 @ 0x007237e0 ?getVehicleCount@PurVehicleList@@QAEJXZ
   int32_t getVehicleCount() const { return count; }
 };
-struct PurPilotNode {
-  int32_t hired;          // +0x13c
-  LogPaneBlock* block;    // +0x140
-  PurPilotNode* next;     // +0x144
+// A PurPilotList record (new 0x148 bytes, PurPilotList::addPilot 0x007269d0) and the list of them (docs/logistics.md, L24b).
+class PilotPurchaseBlock;
+struct PurPilotData {
+  char profile[0xc];     // +0x0 (strncpy 0xd: the 13th byte is the callsign's first)
+  char callsign[0x15];   // +0xc
+  char audio[0xff];      // +0x21
+  int32_t nameIndex;     // +0x120
+  char piloting;         // +0x124
+  char gunnery;          // +0x125
+  char jumping;          // +0x126
+  char sensors;          // +0x127
+  char wounds;           // +0x128
+  int32_t rank;          // +0x12c
+  int32_t cost;          // +0x130
+  int32_t descIndex;     // +0x134
+  char* description;     // +0x138
+  int32_t status;        // +0x13c
+  LogPaneBlock* block;   // +0x140 (a PilotPurchaseBlock)
+  PurPilotData* next;    // +0x144
+
+  // MCX.EXE 2.99.7.2601 @ 0x007271a0 ?calcRank@PurPilotData@@QAEXXZ
+  void calcRank();
+  // MCX.EXE 2.99.7.2601 @ 0x00727250 ?loadDescription@PurPilotData@@QAEXJ@Z
+  void loadDescription(int32_t index);
 };
+using PurPilotNode = PurPilotData;
 struct PurPilotList {
-  PurPilotNode* head;  // +0x0
+  PurPilotData* head;  // +0x0
   int32_t count;       // +0x4
+  // MCX.EXE 2.99.7.2601 @ 0x00726960 ?destroy@PurPilotList@@QAEXXZ
+  void destroy();
+  // MCX.EXE 2.99.7.2601 @ 0x007269d0 ?addPilot@PurPilotList@@QAEJPADJ@Z
+  int32_t addPilot(const char* profile, int32_t status);
+  // MCX.EXE 2.99.7.2601 @ 0x00726ea0 ?removePilot@PurPilotList@@QAEJJ@Z
+  int32_t removePilot(int32_t index);
+  // MCX.EXE 2.99.7.2601 @ 0x00726f00 ?setPilotStatus@PurPilotList@@QAEXJJ@Z
+  void setPilotStatus(int32_t descIndex, int32_t status);
+  // MCX.EXE 2.99.7.2601 @ 0x00726f40 ?getPilotInfo@PurPilotList@@QAEJJAAPAVPurPilotData@@@Z
+  int32_t getPilotInfo(int32_t index, PurPilotData*& out);
   // MCX.EXE 2.99.7.2601 @ 0x00726f70 ?getVisiblePilotCount@PurPilotList@@QAEJXZ
   int32_t getVisiblePilotCount() const {
     int32_t visible = 0;
-    for (const PurPilotNode* node = head; node != nullptr; node = node->next)
-      if (node->hired == 0) ++visible;
+    for (const PurPilotData* node = head; node != nullptr; node = node->next)
+      if (node->status == 0) ++visible;
     return visible;
   }
 };
@@ -685,8 +727,8 @@ struct LogInvScreenHooks {
   void (*mechPurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;                 // test seam: unset runs MechPurchaseBlock::drawBackground 0x00721810
   void (*mechInventoryDraw)(LogPaneBlock* block) = nullptr;                             // test seam: unset runs MechInventoryBlock::drawBackground 0x006d47d0 (L16)
   void (*vehiclePurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;              // test seam: unset runs VehiclePurchaseBlock::drawBackground 0x00724270
-  void (*componentPurchaseDraw)(CompPurchaseBlock* block, int32_t row, int32_t masterId) = nullptr;  // CompPurchaseBlock::drawBackground 0x00725860 (L24b)
-  void (*pilotPurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;                // PilotPurchaseBlock::drawBackground 0x00726510 (L24b)
+  void (*componentPurchaseDraw)(CompPurchaseBlock* block, int32_t row, int32_t masterId) = nullptr;  // test seam: unset runs CompPurchaseBlock::drawBackground 0x00725860
+  void (*pilotPurchaseDraw)(LogPaneBlock* block, int32_t row) = nullptr;                // test seam: unset runs PilotPurchaseBlock::drawBackground 0x00726510
   void (*pilotInventoryDraw)(LogPaneBlock* block) = nullptr;                            // test seam: unset runs PilotInventoryBlock::drawBackground 0x006d6080 (L16)
   void (*vehicleInventoryDraw)(LogPaneBlock* block) = nullptr;                          // VehicleInventoryBlock::drawBackground 0x006d85b0 (L17)
   void (*componentInventoryDraw)(CompInventoryBlock* block) = nullptr;                  // CompInventoryBlock::drawBackground 0x006da2c0 (L17)
@@ -724,12 +766,6 @@ struct LogScreenHooks {
 extern LogScreenHooks logScreenHooks;
 
 // The purchase lists of L23, L24 and L24b, as far as Logistics reaches into them. FIX (A): docs/fixes.md (CampaignHooks).
-struct PurPilotData {  // 0x150 bytes, a PurPilotList record (0x00726f40)
-  uint8_t pad[0x134];
-  uint32_t descIndex;  // +0x134
-  int32_t field138;    // +0x138
-  int32_t status;      // +0x13c
-};
 // LogInvScreen::createPurVehiclePane 0x00709040 and the five panes beside it (ported in L18): the CampaignHooks defaults
 void campaignCreatePurVehiclePane(LogInvScreen* screen, int32_t arg);
 void campaignCreateVehiclePane(LogInvScreen* screen);
@@ -767,10 +803,10 @@ struct CampaignHooks {
   void (*initVehicleList)(PurVehicleList* list) = campaignInitVehicleList;        // PurVehicleList::init 0x00722d70
   void (*addPurVehicle)(PurVehicleList* list, const char* name, int32_t count) = campaignAddPurVehicle;  // PurVehicleList::addVehicle 0x00722f00
   void (*modPurVehicle)(PurVehicleList* list, const char* name, int32_t count) = campaignModPurVehicle;  // PurVehicleList::modVehicle 0x00722e60
-  void (*destroyPilotList)(PurPilotList* list) = nullptr;  // stands for PurPilotList::destroy 0x00726960 (L24b)
-  void (*addPilot)(PurPilotList* list, const char* profile, int32_t status) = nullptr;       // stands for PurPilotList::addPilot 0x007269d0
-  void (*setPilotStatus)(PurPilotList* list, int32_t descIndex, int32_t status) = nullptr;   // stands for PurPilotList::setPilotStatus 0x00726f00
-  void (*getPilotInfo)(PurPilotList* list, int32_t index, PurPilotData** out) = nullptr;     // stands for PurPilotList::getPilotInfo 0x00726f40
+  void (*destroyPilotList)(PurPilotList* list) = nullptr;  // test seam: unset runs PurPilotList::destroy 0x00726960
+  void (*addPilot)(PurPilotList* list, const char* profile, int32_t status) = nullptr;  // test seam: unset runs PurPilotList::addPilot 0x007269d0
+  void (*setPilotStatus)(PurPilotList* list, int32_t descIndex, int32_t status) = nullptr;  // test seam: unset runs PurPilotList::setPilotStatus 0x00726f00
+  void (*getPilotInfo)(PurPilotList* list, int32_t index, PurPilotData** out) = nullptr;  // test seam: unset runs PurPilotList::getPilotInfo 0x00726f40
   void (*createPurVehiclePane)(LogInvScreen* screen, int32_t arg) = campaignCreatePurVehiclePane;  // stands for LogInvScreen::createPurVehiclePane 0x00709040 (L18)
   void (*createVehiclePane)(LogInvScreen* screen) = campaignCreateVehiclePane;   // stands for LogInvScreen::createVehiclePane 0x00708e40
   void (*createMechInvBlock)(LogInvScreen* screen) = campaignCreateMechInvBlock;  // stands for LogInvScreen::createMechInvBlock 0x00709660

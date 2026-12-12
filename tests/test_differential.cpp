@@ -104,6 +104,10 @@ TEST(diff_logistics_purmechs) { EXPECT(run_script("test_logistics_purmechs.py"))
 TEST(diff_logistics_purblock) { EXPECT(run_script("test_logistics_purblock.py")); }
 TEST(diff_logistics_purvehicles) { EXPECT(run_script("test_logistics_purvehicles.py")); }
 TEST(diff_logistics_purvblock) { EXPECT(run_script("test_logistics_purvblock.py")); }
+TEST(diff_logistics_purpilots) { EXPECT(run_script("test_logistics_purpilots.py")); }
+TEST(diff_logistics_purblocks) { EXPECT(run_script("test_logistics_purblocks.py")); }
+TEST(diff_logistics_compblock) { EXPECT(run_script("test_logistics_compblock.py")); }
+TEST(diff_logistics_unitcb) { EXPECT(run_script("test_logistics_unitcb.py")); }
 TEST(diff_smuti) { EXPECT(run_script("test_smuti.py")); }
 TEST(diff_shell_palettes) { EXPECT(run_script("test_shell_palettes.py")); }
 TEST(diff_startup_window) { EXPECT(run_script("test_startup_window.py")); }

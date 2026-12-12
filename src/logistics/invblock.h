@@ -38,7 +38,7 @@ void invAddVehicleToList(LogInvScreen* lab, LogVehicle* vehicle);  // RepairScre
 struct InvBlockHooks {
   void (*addMechToList)(LogInvScreen* lab, LogMech* mech) = invAddMechToList;       // stands for RepairScreen::addMechToList 0x007077d0
   void (*drawBR)(void* repairBlock, lPort* port) = nullptr;                          // test seam: unset runs MechRepairBlock::drawBR 0x00719db0
-  void (*setPilotStatus)(PurPilotList* list, int32_t pilot, int32_t status) = nullptr;  // PurPilotList::setPilotStatus 0x00726f00 (L24b)
+  void (*setPilotStatus)(PurPilotList* list, int32_t pilot, int32_t status) = nullptr;  // test seam: unset runs PurPilotList::setPilotStatus 0x00726f00
   void (*addVehicleToList)(LogInvScreen* lab, LogVehicle* vehicle) = invAddVehicleToList;  // stands for RepairScreen::addVehicleToList 0x007079d0
   void (*selectVehicle)(LogInvScreen* lab, LogVehicle* vehicle) = logSelectVehicle;  // stands for RepairScreen::selectVehicle 0x00707710
   void (*undeployMech)(void* repairBlock) = nullptr;                                // test seam: unset runs MechRepairBlock::undeployMech 0x007162a0

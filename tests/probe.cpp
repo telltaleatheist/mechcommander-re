@@ -6483,6 +6483,7 @@ PROBE void probe_br_font() {
   guiFonts.medWhiteFont = &wgFonts[1];
 }
 PROBE void probe_br_lab(int32_t i) { logFields.labScreen = i < 0 ? nullptr : static_cast<lObject*>(wgMade[size_t(i)]); }
+PROBE void probe_pp_screen(int32_t i) { logFields.purchaseScreen = i < 0 ? nullptr : reinterpret_cast<LogInvScreen*>(static_cast<lObject*>(wgMade[size_t(i)])); }
 
 // Object i's logistics pixels: 0 its port (+0x4ac), 1 the port given (not a scroll pane's), 2 its background, 3 a scroll pane's background
 // copy, 4 its content, 5 its bar, 6 the bar's clean copy, 7 the thumb. How many (-1: none).

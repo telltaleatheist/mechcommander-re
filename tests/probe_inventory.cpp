@@ -89,7 +89,7 @@ PROBE void probe_inv_setup(int32_t n, const int32_t* masters, const float* range
   for (int32_t i = 0; i < 0x100; ++i) logFields.itemValue[i] = values[i];
   std::strcpy(objectPath, path);
   std::strcpy(objectDesc, desc);
-  inventoryHooks.initPurchaseBlock = nullptr;
+  inventoryHooks.initPurchaseBlock = [](CompPurchaseBlock*, LogInventoryItem*) {};
   inventoryHooks.initInventoryBlock = [](CompInventoryBlock*, LogInventoryItem*) {};
 }
 

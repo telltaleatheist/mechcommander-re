@@ -5,6 +5,7 @@
 #include "gui/aport.h"
 #include "gui/asystem.h"
 #include "gui/scrlpane.h"
+#include "logistics/purchase.h"
 #include "logistics/mrblock.h"
 #include "logistics/invblock.h"
 #include "logistics/loggen.h"
@@ -170,13 +171,15 @@ void LogInvScreen::createPurVehiclePane(int32_t rebuild) {
       block->ShowGUIWindow(-1);
       block->setDepth(100);
       if (logInvScreenHooks.componentPurchaseDraw != nullptr)
-        logInvScreenHooks.componentPurchaseDraw(block, block->row, block->masterId != nullptr ? *block->masterId : 0);
+        logInvScreenHooks.componentPurchaseDraw(block, block->row, block->item != nullptr ? block->item->masterId : 0);
+      else
+        block->drawBackground(block->row, block->item->masterId);
     }
   }
   auto* port = new lPort;
   int32_t visible = 0;
   for (PurPilotNode* pilot = pilots->head; pilot != nullptr; pilot = pilot->next)
-    if (pilot->hired == 0) ++visible;
+    if (pilot->status == 0) ++visible;
   int32_t height = visible * 0x70;
   if (height < purchase->pane->height()) height = purchase->pane->height();
   port->init(purchase->pane->width() - 0xd, height, -1);
@@ -185,14 +188,17 @@ void LogInvScreen::createPurVehiclePane(int32_t rebuild) {
   row = 0;
   int32_t y = 0;
   for (PurPilotNode* pilot = pilots->head; pilot != nullptr; pilot = pilot->next) {
-    if (pilot->hired != 0) continue;
+    if (pilot->status != 0) continue;
     LogPaneBlock* block = pilot->block;
     if (block == nullptr) continue;  // FIX (A): docs/fixes.md (LogInvScreen)
     block->row = row;
     block->moveTo(0, y, 0);
     block->ShowGUIWindow(-1);
     block->setDepth(100);
-    if (logInvScreenHooks.pilotPurchaseDraw != nullptr) logInvScreenHooks.pilotPurchaseDraw(block, row);
+    if (logInvScreenHooks.pilotPurchaseDraw != nullptr)
+      logInvScreenHooks.pilotPurchaseDraw(block, row);
+    else
+      static_cast<PilotPurchaseBlock*>(block)->drawBackground(row);
     ++row;
     y += 0x70;
   }
@@ -452,7 +458,7 @@ void LogInvScreen::setUpPilotPurchase() {
   emptyPane(purchase->pane);
   int32_t row = 0;
   for (PurPilotNode* node = logFields.purchasePilots->head; node != nullptr; node = node->next) {
-    if (node->hired != 0) continue;
+    if (node->status != 0) continue;
     LogPaneBlock* block = node->block;
     if (block == nullptr) continue;  // FIX (A): docs/fixes.md (LogInvScreen)
     pane->addChild(block);
@@ -534,7 +540,7 @@ void LogInvScreen::removePilot(int32_t index) {
   freePort(spare);
   int32_t row = 0;
   for (PurPilotNode* pilot = logFields.purchasePilots->head; pilot != nullptr; pilot = pilot->next) {
-    if (pilot->hired == 0 && pilot->block != nullptr) pilot->block->row = row++;  // FIX (A): docs/fixes.md (LogInvScreen)
+    if (pilot->status == 0 && pilot->block != nullptr) pilot->block->row = row++;  // FIX (A): docs/fixes.md (LogInvScreen)
   }
 }
 

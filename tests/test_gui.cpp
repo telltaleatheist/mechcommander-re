@@ -4572,6 +4572,83 @@ TEST(gui_logistics_l24_guards) {
   if (!hadApplication) application = nullptr;
 }
 
+TEST(gui_logistics_l24b_guards) {
+  Gui g;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l24b_guards/";
+  writeBar(dir, 24);
+  for (const char* name : {"lscicc00", "lspilc00", "lspflc00", "lspidc00", "lspfdc00"})
+    writePicture(dir + "/logart/" + name + ".tga", 0x40, 0x30, 0x33);
+  setWriteFolder(dir);
+  const LogisticsFields savedFields = logFields;
+  const AssertHooks savedAssert = assertHooks;
+  const GuiFonts savedFonts = guiFonts;
+  assertHooks.showDialog = [](const char*, uint32_t) { assertState.errorReturn = ERROR_RETURN_IGNORE; };
+  char savedArt[sizeof artPath];
+  std::memcpy(savedArt, artPath, sizeof artPath);
+  artPath[0] = 0;
+  const std::filesystem::path savedDir = std::filesystem::current_path();
+  std::filesystem::current_path(dir);
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x400000, "LogisticsHeap") == 0);
+  const bool hadApplication = application != nullptr;
+  if (!hadApplication) application = new aSystem;
+  logFields = LogisticsFields();
+  static aFont font;
+  aFont** slots = &guiFonts.systemFont;
+  for (int32_t k = 0; k < 27; ++k) slots[k] = &font;
+  MasterComponent* const savedMasters = MasterComponentList;
+  const int32_t savedCount = NumMasterComponents;
+  static MasterComponent masters[24];
+  std::memset(static_cast<void*>(masters), 0, sizeof masters);
+  // every form, with figures that print longer than the block's 0x33-byte text lines (the original runs them over the item pointer)
+  const float huge[] = {1e38f, -1e38f, 0.0f, 1e30f, 123456789.0f, 4.5f, 76.0f, 151.0f};
+  for (int32_t k = 0; k < 24; ++k) {
+    masters[k].form = k % 24;
+    masters[k].tonnage = huge[k % 8];
+    masters[k].sensor.range = huge[(k + 3) % 8];
+    masters[k].weapon.range[3] = huge[(k + 1) % 8];
+    masters[k].weapon.damage = huge[(k + 2) % 8];
+    masters[k].weapon.recycleTime = huge[(k + 5) % 8];
+    masters[k].weapon.flags = k % 5;
+  }
+  for (int32_t k : {7, 8}) {
+    masters[k].weapon.damage = 3.0e38f;
+    masters[k].weapon.flags = 0;
+  }
+  MasterComponentList = masters;
+  NumMasterComponents = 24;
+  auto* purchase = new LogInvScreen;
+  purchase->lObject::init(0, 0, 0x280, 0x1e0, nullptr, nullptr);
+  purchase->infoPort[2] = new lPort;
+  purchase->infoPort[2]->init(0x19a, 0x70, -1);
+  purchase->componentPort = new lPort;
+  purchase->componentPort->init(0x19a, 0x70 * 24, -1);
+  logFields.purchaseScreen = purchase;
+  for (int32_t k = 0; k < 24; ++k) {
+    auto* item = static_cast<LogInventoryItem*>(heapObjectNew(logisticsHeap, sizeof(LogInventoryItem), 0x48));
+    std::memset(static_cast<void*>(item), 0, sizeof(LogInventoryItem));
+    item->masterId = uint8_t(k);
+    item->count = k % 3 == 0 ? -1000000 : (k % 3 == 1 ? 0 : 5);
+    auto* memory = new unsigned char[sizeof(CompPurchaseBlock)];  // exactly the block's size, so ASan sees a write past its texts
+    auto* block = ::new (memory) CompPurchaseBlock;
+    block->init(item);
+    EXPECT(block->item == item);
+    block->drawBackground(k, 0);
+    EXPECT(block->item == item);
+    block->destroy();
+    delete[] memory;
+  }
+  guiFonts = savedFonts;
+  MasterComponentList = savedMasters;
+  NumMasterComponents = savedCount;
+  logFields = savedFields;
+  assertHooks = savedAssert;
+  std::memcpy(artPath, savedArt, sizeof artPath);
+  std::filesystem::current_path(savedDir);
+  logisticsHeap = nullptr;
+  if (!hadApplication) application = nullptr;
+}
+
 TEST(gui_logistics_l17_guards) {
   Gui g;
   const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l17_guards/";

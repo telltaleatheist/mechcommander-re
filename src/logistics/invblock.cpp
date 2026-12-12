@@ -228,8 +228,8 @@ void invBlockDialog(int32_t what, int32_t a, int32_t b, int32_t c, const char* s
   switch (what) {
     case kPurchaseInit: purchase->init(a, b, c, s1, s2, port); break;
     case kSetCallback:
-      if (a == kMechPurchaseCallback) purchase->setCallback(purchaseBlockHooks.mechPurchaseCallback);
-      else if (a == kVehiclePurchaseCallback) purchase->setCallback(purchaseBlockHooks.vehiclePurchaseCallback);
+      if (a == kMechPurchaseCallback) purchase->setCallback(purchaseBlockHooks.mechPurchaseCallback != nullptr ? purchaseBlockHooks.mechPurchaseCallback : MechPurchaseCallback);
+      else if (a == kVehiclePurchaseCallback) purchase->setCallback(purchaseBlockHooks.vehiclePurchaseCallback != nullptr ? purchaseBlockHooks.vehiclePurchaseCallback : VehiclePurchaseCallback);
       else purchase->setCallback(a == 1 ? MechSellCallback : a == 3 ? VehicleSellCallback : a == 4 ? CompSellCallback : PilotSellCallback);
       break;
     case kSetPort: purchase->setPort(invScreen()->lport()); break;
@@ -788,7 +788,10 @@ void PilotSellCallback(int32_t sold, int32_t) {
     speak(pilot->audio, 2);
     pilot = invBlockDrag.globalPilot;
     pilot->sold = 1;
-    if (invBlockHooks.setPilotStatus != nullptr) invBlockHooks.setPilotStatus(logFields.purchasePilots, pilot->descIndex, 3);
+    if (invBlockHooks.setPilotStatus != nullptr)
+      invBlockHooks.setPilotStatus(logFields.purchasePilots, pilot->descIndex, 3);
+    else
+      logFields.purchasePilots->setPilotStatus(pilot->descIndex, 3);
     logFields.warriorsB->removeWarrior(uint8_t(pilot->id));
     log.shiftPilots(at, -1);
     log.reorderWarriors();
