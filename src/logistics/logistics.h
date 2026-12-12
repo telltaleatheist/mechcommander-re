@@ -816,7 +816,7 @@ struct CampaignHooks {
   void (*setUpMPPurchasing)(const char* file) = nullptr;       // stands for Logistics::setUpMPPurchasing 0x006f2080 (M2)
   // stands for Logistics::prepareMultiplayerScenario 0x006fe6a0 (M2); its answer is prepareScenario's
   int32_t (*prepareMultiplayerScenario)(char* name, const char* bridge) = nullptr;
-  void (*saveCampaign)(const char* text) = nullptr;            // stands for Logistics::saveCampaign 0x006f4dc0 (L10)
+  void (*saveCampaign)(const char* text) = nullptr;            // test seam: unset runs Logistics::saveCampaign 0x006f4dc0
   // stands for the text at [[[session screen +0x4cc (team 0) or +0x4d0] +0x4c0]]
   const char* (*mpResourceText)(int32_t team) = nullptr;
   // test seam: null runs the real Mission::initAgain 0x0072a7a0
@@ -852,6 +852,8 @@ class Logistics {
   void setUpOldPurchasing(const char* purchaseFile);
   // MCX.EXE 2.99.7.2601 @ 0x006f48c0 ?loadQuickStart@Logistics@@QAEXPAVFitIniFile@@@Z
   void loadQuickStart(FitIniFile* file);
+  // MCX.EXE 2.99.7.2601 @ 0x006f4dc0 ?saveCampaign@Logistics@@QAEJPAD@Z
+  int32_t saveCampaign(const char* name);
   // MCX.EXE 2.99.7.2601 @ 0x006f4de0 ?loadCampaign@Logistics@@QAEJPAD0HH@Z
   int32_t loadCampaign(const char* name, const char* ext, int32_t fromStart, int32_t keepPilots);
   // MCX.EXE 2.99.7.2601 @ 0x006fce70 ?transition@Logistics@@QAEXPAVlPort@@0H@Z

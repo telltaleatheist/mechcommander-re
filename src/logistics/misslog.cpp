@@ -1040,6 +1040,308 @@ int32_t MissionLogisticsBridge::logisticsStartingFitWriter(const char* name, int
   return 0;
 }
 
+// MCX.EXE 2.99.7.2601 @ 0x00714cf0 ?logisticsSaveGame@MissionLogisticsBridge@@QAEJPAD@Z
+// Mission +0x40 (docs/logistics.md, L10)
+int32_t MissionLogisticsBridge::logisticsSaveGame(const char* name) {
+  FullPathFileName fitPath;
+  fitPath.init(saveTempPath, name, ".fit");
+  FitIniFile fit;
+  int32_t rc = fit.create(fitPath.fullName);
+  if (rc != 0) return rc;
+  fit.writeBlock("Planet");
+  fit.writeIdLong("Setting", events.CurPlanet);
+  fit.writeBlock("General");
+  fit.writeIdString("PurchaseFile", events.CurPlanet == 0 ? "purchase" : "xpur");
+  fit.writeIdLong("MissionNumber", logFields.missionNumber);
+  fit.writeIdFloat("LastScenarioTime", totalScenarioTime);
+  fit.writeIdFloat("LastLogisticsTime", totalLogisticsTime);
+  fit.writeBlock("ResourcePoints");
+  fit.writeIdULong("numPoints", uint32_t(ResourcePoints));
+  char block[12], tpak[80];
+  LogWarriorList* warriorsA = logFields.warriorsA;
+  LogWarriorList* warriorsB = logFields.warriorsB;
+  LogMechList* mechsA = logFields.mechsA;
+  LogMechList* mechsB = logFields.mechsB;
+  LogVehicleList* vehiclesA = logFields.vehiclesA;
+  LogVehicleList* vehiclesB = logFields.vehiclesB;
+
+  fit.writeBlock("Warriors");
+  uint32_t warriors = 0;
+  {
+    LogWarrior* w = warriorsA->head;
+    for (int32_t n = warriorsA->count; 0 <= n - 1; --n, w = w->next)
+      if (w->assigned == 0) ++warriors;
+  }
+  fit.writeIdULong("NumWarriors", warriors);
+  uint32_t packet = 0;
+  for (int32_t i = warriorsA->count - 1; 0 <= i; --i) {
+    LogWarrior* w = nodeAt(warriorsA->head, i);
+    if (w->assigned != 0) continue;
+    std::sprintf(block, "Warrior%d", packet);
+    fit.writeBlock(block);
+    fit.writeIdULong("PacketNum", packet);
+    std::sprintf(tpak, "tpak%d", packet);
+    rc = logisticsWarriorProfileWriter(tpak, w);
+    if (rc != 0) return rc;
+    ++packet;
+  }
+
+  fit.writeBlock("AssWarriors");
+  uint32_t assWarriors = 0;
+  {
+    LogWarrior* w = warriorsB->head;
+    for (int32_t n = warriorsB->count; 0 <= n - 1; --n, w = w->next)
+      if (w->assigned != 0) ++assWarriors;
+  }
+  fit.writeIdULong("NumAssWarriors", assWarriors);
+  packet = warriors;
+  for (int32_t i = warriorsB->count - 1; 0 <= i; --i) {
+    LogWarrior* w = nodeAt(warriorsB->head, i);
+    if (w->assigned == 0) continue;
+    std::sprintf(block, "Warrior%d", packet);
+    fit.writeBlock(block);
+    fit.writeIdULong("PacketNum", packet);
+    std::sprintf(tpak, "tpak%d", packet);
+    rc = logisticsWarriorProfileWriter(tpak, w);
+    if (rc != 0) return rc;
+    ++packet;
+  }
+
+  fit.writeBlock("Mechs");
+  uint32_t mechs = 0;
+  {
+    LogMech* m = mechsA->head;
+    for (int32_t n = mechsA->count; 0 < n; --n, m = m->next)
+      if (m->assigned == 0) ++mechs;
+  }
+  fit.writeIdULong("NumMechs", mechs);
+  int32_t index = 0;
+  {
+    LogMech* m = mechsA->head;
+    for (int32_t n = 0; n < mechsA->count; ++n, m = m->next) {
+      if (m->assigned != 0) continue;
+      std::sprintf(block, "Mech%d", index);
+      fit.writeBlock(block);
+      const uint32_t at = uint32_t(index) + assWarriors + warriors;
+      fit.writeIdULong("PacketNum", at);
+      std::sprintf(tpak, "tpak%d", at);
+      rc = logisticsMechProfileWriter(tpak, m, 1);
+      if (rc != 0) return rc;
+      ++index;
+    }
+  }
+
+  fit.writeBlock("AssMechs");
+  uint32_t assMechs = 0;
+  {
+    LogMech* m = mechsB->head;
+    for (int32_t n = mechsB->count; 0 < n; --n, m = m->next)
+      if (m->assigned != 0) ++assMechs;
+  }
+  fit.writeIdULong("NumAssMechs", assMechs);
+  index = 0;
+  {
+    LogMech* m = mechsB->head;
+    for (int32_t n = 0; n < mechsB->count; ++n, m = m->next) {
+      if (m->assigned == 0) continue;
+      std::sprintf(block, "Mech%d", uint32_t(index) + mechs);
+      fit.writeBlock(block);
+      const uint32_t at = uint32_t(index) + mechs + assWarriors + warriors;
+      fit.writeIdULong("PacketNum", at);
+      std::sprintf(tpak, "tpak%d", at);
+      rc = logisticsMechProfileWriter(tpak, m, 1);
+      if (rc != 0) return rc;
+      ++index;
+    }
+  }
+
+  fit.writeBlock("Vehicles");
+  uint32_t vehicles = 0;
+  {
+    LogVehicle* v = vehiclesA->head;
+    for (int32_t n = vehiclesA->count; 0 < n; --n, v = v->next)
+      if (v->assigned == 0) ++vehicles;
+  }
+  fit.writeIdULong("NumVehicles", vehicles);
+  index = 0;
+  {
+    LogVehicle* v = vehiclesA->head;
+    for (int32_t n = 0; n < vehiclesA->count; ++n, v = v->next) {
+      if (v->assigned != 0) continue;
+      std::sprintf(block, "Vehicle%d", index);
+      fit.writeBlock(block);
+      const uint32_t at = uint32_t(index) + assMechs + mechs + assWarriors + warriors;
+      fit.writeIdULong("PacketNum", at);
+      std::sprintf(tpak, "tpak%d", at);
+      rc = logisticsVehicleProfileWriter(tpak, v, 1);
+      if (rc != 0) return rc;
+      ++index;
+    }
+  }
+
+  fit.writeBlock("AssVehicles");
+  uint32_t assVehicles = 0;
+  {
+    LogVehicle* v = vehiclesB->head;
+    for (int32_t n = vehiclesB->count; 0 < n; --n, v = v->next)
+      if (v->assigned != 0) ++assVehicles;
+  }
+  fit.writeIdULong("NumAssVehicles", assVehicles);
+  index = 0;
+  {
+    LogVehicle* v = vehiclesB->head;
+    for (int32_t n = 0; n < vehiclesB->count; ++n, v = v->next) {
+      if (v->assigned == 0) continue;
+      std::sprintf(block, "Vehicle%d", vehicles + uint32_t(index));
+      fit.writeBlock(block);
+      const uint32_t at = warriors + assWarriors + mechs + assMechs + uint32_t(index) + vehicles;
+      fit.writeIdULong("PacketNum", at);
+      std::sprintf(tpak, "tpak%d", at);
+      rc = logisticsVehicleProfileWriter(tpak, v, 1);
+      if (rc != 0) return rc;
+      ++index;
+    }
+  }
+
+  fit.writeBlock("Components");
+  fit.writeIdULong("NumComponents", 0x32);
+  for (int32_t c = 0; c < 50; ++c) {
+    std::sprintf(tpak, "Componant%d", c);
+    fit.writeBlock(tpak);
+    fit.writeLine(kComponents[c].comment);
+    fit.writeIdUChar("ComponantId", kComponents[c].id);
+    fit.writeIdLong("NumAvailable", logFields.inventory->getItemCount(kComponents[c].id));
+  }
+  fit.close();
+
+  FullPathFileName purPath;
+  purPath.init(savePath, name, ".pur");
+  FitIniFile pur;
+  rc = pur.create(purPath.fullName);
+  if (rc != 0) return rc;
+  pur.writeBlock("Header");
+  pur.writeIdLong("NumGifts", 0);
+  const int32_t purMechs = logBridgeHooks.mechCount();
+  const int32_t purVehicles = logBridgeHooks.vehicleCount();
+  const int32_t purComponents = logFields.purchaseComponents->count;
+  const int32_t purWarriors = logBridgeHooks.pilotCount != nullptr ? logBridgeHooks.pilotCount() : logFields.purchasePilots->count;
+  pur.writeIdLong("NumMechs", purMechs);
+  pur.writeIdLong("NumVehicles", purVehicles);
+  pur.writeIdLong("NumComponants", purComponents);
+  pur.writeIdLong("NumWarriors", purWarriors);
+  char key[200];
+  for (int32_t i = 0; i < purMechs; ++i) {
+    std::sprintf(key, "Mech%d", i);
+    pur.writeBlock(key);
+    PurMechRow row = {};
+    logBridgeHooks.mechInfo(i, &row);
+    pur.writeIdLong("TypeAAvailable", row.available[0]);
+    pur.writeIdLong("TypeWAvailable", row.available[1]);
+    pur.writeIdLong("TypeJAvailable", row.available[2]);
+    pur.writeIdString("TypeAFile", row.file[0]);
+    pur.writeIdString("TypeWFile", row.file[1]);
+    pur.writeIdString("TypeJFile", row.file[2]);
+  }
+  for (int32_t i = 0; i < purVehicles; ++i) {
+    std::sprintf(key, "Vehicle%d", i);
+    pur.writeBlock(key);
+    PurVehicleRow row = {};
+    logBridgeHooks.vehicleInfo(i, &row);
+    pur.writeIdLong("NumAvailable", row.available);
+    pur.writeIdString("Filename", row.file);
+  }
+  for (int32_t i = 0; i < purComponents; ++i) {
+    std::sprintf(key, "Componant%d", i);
+    pur.writeBlock(key);
+    LogInventoryItem* item = logFields.purchaseComponents->getItemInfo(i);
+    pur.writeIdUChar("ComponantID", item->masterId);
+    pur.writeIdLong("NumAvailable", item->count);
+  }
+  for (int32_t i = 0; i < purWarriors; ++i) {
+    std::sprintf(key, "Warrior%d", i);
+    pur.writeBlock(key);
+    PurPilotRow row = {};
+    if (logBridgeHooks.pilotInfo != nullptr) {
+      logBridgeHooks.pilotInfo(i, &row);
+    } else {
+      PurPilotData* data = nullptr;
+      logFields.purchasePilots->getPilotInfo(i, data);
+      row.profile = data->profile;
+      row.descIndex = data->descIndex;
+      row.status = data->status;
+    }
+    pur.writeIdString("Profile", row.profile);
+    int32_t status = -1;
+    for (LogWarriorList* list : {warriorsA, warriorsB}) {
+      for (int32_t k = 0; k < list->count; ++k) {
+        LogWarrior* w = nullptr;
+        list->getWarriorInfo(k, w);
+        if (w->descIndex != row.descIndex) continue;
+        if (w->sold == 0)
+          status = 0.0f < w->health ? 1 : 2;
+        else
+          status = 3;
+      }
+      if (status != -1) break;
+    }
+    if (status == -1) status = row.status;
+    pur.writeIdLong("Status", status);
+  }
+  pur.close();
+
+  FullPathFileName savPath;
+  savPath.init(savePath, name, ".sav");
+  PacketFile sav;
+  rc = sav.create(savPath.fullName);
+  if (rc != 0) return rc;
+  const int32_t packets = int32_t(vehicles + warriors + assWarriors + mechs + assMechs + assVehicles);
+  sav.reserve(packets + 2, 1);
+  File in;
+  rc = in.open(fitPath.fullName, READ, 0x32);
+  if (rc != 0) return rc;
+  uint32_t size = in.fileSize();
+  uint8_t* buffer = static_cast<uint8_t*>(std::malloc(size));
+  in.read(buffer, int32_t(size));
+  sav.writePacket(0, buffer, int32_t(size), 2);
+  std::free(buffer);
+  in.close();
+  int32_t i = 0;
+  if (0 < packets) {
+    do {
+      std::sprintf(block, "tpak%d", i);
+      FullPathFileName part;
+      part.init(saveTempPath, block, ".fit");
+      rc = in.open(part.fullName, READ, 0x32);
+      if (rc != 0) return rc;
+      size = in.fileSize();
+      buffer = static_cast<uint8_t*>(std::malloc(size));
+      in.read(buffer, int32_t(size));
+      ++i;
+      sav.writePacket(i, buffer, int32_t(size), 2);
+      in.close();
+      std::free(buffer);
+    } while (i < packets);
+  }
+  rc = in.open(purPath.fullName, READ, 0x32);
+  if (rc != 0) return rc;
+  size = in.fileSize();
+  buffer = static_cast<uint8_t*>(std::malloc(size));
+  in.read(buffer, int32_t(size));
+  sav.writePacket(i + 1, buffer, int32_t(size), 2);
+  std::free(buffer);
+  in.close();
+  sav.close();
+  win32::DeleteFileA(fitPath.fullName);
+  win32::DeleteFileA(purPath.fullName);
+  for (int32_t k = 0; k < packets; ++k) {
+    std::sprintf(block, "tpak%d", k);
+    FullPathFileName part;
+    part.init(saveTempPath, block, ".fit");
+    win32::DeleteFileA(part.fullName);
+  }
+  return 0;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x0072bcd2 (Mission::EndScenario's call)
 int32_t missionWriteBridge(char* name) {
   MissionLogisticsBridge bridge;

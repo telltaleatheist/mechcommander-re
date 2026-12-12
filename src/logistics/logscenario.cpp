@@ -34,7 +34,10 @@ int32_t Logistics::prepareScenarioBegin(ScenarioPrep& p) {
   if (Solo == 0) {
     cLoadString(nullptr, events.CurPlanet == 0 ? 0x37b : 0x387, text, 199);
     std::sprintf(key, text, p.operation, p.missionNumber);
-    if (campaignHooks.saveCampaign) campaignHooks.saveCampaign(key);
+    if (campaignHooks.saveCampaign != nullptr)
+      campaignHooks.saveCampaign(key);
+    else
+      saveCampaign(key);
   }
   return 0;
 }

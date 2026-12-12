@@ -1043,7 +1043,7 @@ PROBE void probe_br_bind(int32_t wa, int32_t wb, int32_t ma, int32_t mb, int32_t
 }
 
 // op 0 the starting FIT (flag: skipDeployed), 1 a mech's profile (list h of mechs, node index; flag: required), 2 a
-// vehicle's (list h), 3 a pilot's.
+// vehicle's (list h), 3 a pilot's, 4 the save (logisticsSaveGame).
 PROBE int32_t probe_br_write(int32_t op, const char* name, int32_t h, int32_t index, int32_t flag) {
   MissionLogisticsBridge bridge;
   switch (op) {
@@ -1051,8 +1051,15 @@ PROBE int32_t probe_br_write(int32_t op, const char* name, int32_t h, int32_t in
     case 1: return bridge.logisticsMechProfileWriter(name, brNodeAt(mechLists[size_t(h)]->head, index), flag);
     case 2: return bridge.logisticsVehicleProfileWriter(name, brNodeAt(pilVehicleLists[size_t(h)]->head, index), flag);
     case 3: return bridge.logisticsWarriorProfileWriter(name, brNodeAt(pilWarriorLists[size_t(h)]->head, index));
+    case 4: return bridge.logisticsSaveGame(name);
     default: return -1000;
   }
+}
+
+PROBE void probe_br_save_state(int32_t missionNumber, int32_t scenarioBits, int32_t logisticsBits) {
+  logFields.missionNumber = missionNumber;
+  std::memcpy(&totalScenarioTime, &scenarioBits, 4);
+  std::memcpy(&totalLogisticsTime, &logisticsBits, 4);
 }
 
 // kind 0 a pilot (field 0 assigned, 1 sold, 2 health (the float's bits), 3 descIndex), 1 a vehicle (0 assigned,

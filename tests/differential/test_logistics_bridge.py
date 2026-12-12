@@ -1,6 +1,6 @@
 """The force written into the next mission (logistics\\misslog.cpp, docs/logistics.md, L9): MissionLogisticsBridge::
 logisticsMechProfileWriter (0x00713ca0), logisticsVehicleProfileWriter (0x007144c0), logisticsWarriorProfileWriter
-(0x00714990) and logisticsStartingFitWriter (0x00712b30) against the original x86, on test_logistics_pilots.py's world.
+(0x00714990) and logisticsStartingFitWriter (0x00712b30) and logisticsSaveGame (0x00714cf0, with Logistics::saveCampaign 0x006f4dc0) against the original x86, on test_logistics_pilots.py's world.
 
     .venv/bin/python tests/differential/test_logistics_bridge.py [rounds] [seed]
 
@@ -9,7 +9,7 @@ vehicle and mech profiles), two lists of each kind (A and B, made with the adds 
 random items), sets the flags the writers sort the force by (assigned, deployed, not-mine-yet, sold, health, the
 pilot's number, each from a few values) on both sides, an inventory list and a purchase components list of random
 items, the purchase lists' rows and the purchase file's name, then calls on both sides: each profile writer on random
-members of the lists (required or not), the starting FIT (skip-deployed or not) on a planet with a number of resource
+members of the lists (required or not), the starting FIT (skip-deployed or not) and the save on a planet with a number of resource
 points. After each call: its result, every file under the two sides' folders (the same names, the same bytes: the
 profiles, the packet file with every packet, the files left over), and the state the writers change (the mechs' items,
 critical slots and counts, the file names the profiles left in the lists). A folder that is not there (the first file
@@ -36,7 +36,8 @@ from original import finish  # noqa: E402
 from test_widgets import Fail, u  # noqa: E402
 
 I32, S = ctypes.c_int32, ctypes.c_char_p
-START, MECH, VEHICLE, WARRIOR = 0x00712b30, 0x00713ca0, 0x007144c0, 0x00714990
+START, MECH, VEHICLE, WARRIOR, SAVE = 0x00712b30, 0x00713ca0, 0x007144c0, 0x00714990, 0x00714cf0
+SCENARIO_TIME, LOGISTICS_TIME = 0x008087b0, 0x008087b4
 GET_MECH_INFO, GET_VEHICLE_INFO, GET_PILOT_INFO = 0x00720c50, 0x007237b0, 0x00726f40
 SAVE_TEMP, SAVE_PATH, MISSION, CUR_PLANET, RESOURCE_POINTS = 0x0079451c, 0x007aa828, 0x008087a8, 0x00807fe8, 0x00808638
 COMPONENT_ID = 0x0079f9d4
@@ -44,7 +45,7 @@ SIGNATURES = {
     'probe_br_rows': ([I32, ctypes.POINTER(I32), S, I32, ctypes.POINTER(I32), S, I32, S, ctypes.POINTER(I32),
                        ctypes.POINTER(I32)], None),
     'probe_br_bind': ([I32] * 8 + [S, I32, I32], None), 'probe_br_write': ([I32, S, I32, I32, I32], I32),
-    'probe_br_poke': ([I32] * 5, None), 'probe_ml_paths': ([S, S], None),
+    'probe_br_poke': ([I32] * 5, None), 'probe_ml_paths': ([S, S], None), 'probe_br_save_state': ([I32] * 3, None),
 }
 
 
@@ -62,7 +63,7 @@ class Bridge(tp.Pilots):
         o.stub_function(GET_PILOT_INFO, lambda o_: o_.u32(o_.arg(1), self.rows['pilot'][s32(o_.arg(0))]), 8)
         self.bridge = o.alloc(16)
         self.mission = o.alloc(0x100)
-        self.seen.update(writes=0, files=0, starts=0, failed=0)
+        self.seen.update(writes=0, files=0, starts=0, failed=0, saves=0)
         self.new_folders()
 
     # --- the folders ---
@@ -142,6 +143,12 @@ class Bridge(tp.Pilots):
         o.u32(MISSION, self.mission)
         o.u32(CUR_PLANET, planet)
         o.u32(RESOURCE_POINTS, points & 0xffffffff)
+        number = r.choice((0, 1, 5, 23, -1))
+        times = [struct.unpack('<i', struct.pack('<f', r.choice((0.0, 12.5, 1234.5678, -3.25, 99999.0))))[0] for _ in range(2)]
+        o.u32(lg + 0xc, number & 0xffffffff)
+        o.u32(SCENARIO_TIME, times[0] & 0xffffffff)
+        o.u32(LOGISTICS_TIME, times[1] & 0xffffffff)
+        p.probe_br_save_state(number, times[0], times[1])
         p.probe_br_bind(self.handles[0][self.warrior_handles[0]], self.handles[0][self.warrior_handles[1]],
                         self.phandles[self.mech_handles[0]], self.phandles[self.mech_handles[1]],
                         self.handles[1][self.vehicle_handles[0]], self.handles[1][self.vehicle_handles[1]], inv[1], comp[1],
@@ -262,9 +269,11 @@ class Bridge(tp.Pilots):
             want = s32(o.call(MECH, ecx=self.bridge, stack_args=(text, self.mech_at(h, index), u(flag))))
         elif op == 2:
             want = s32(o.call(VEHICLE, ecx=self.bridge, stack_args=(text, self.node_at(1, h, index), u(flag))))
+        elif op == 4:
+            want = s32(o.call(SAVE, ecx=self.bridge, stack_args=(text,)))
         else:
             want = s32(o.call(WARRIOR, ecx=self.bridge, stack_args=(text, self.node_at(0, h, index))))
-        handle = (0, self.phandles[h] if op == 1 else 0, 0, 0)[op] if op != 1 else self.phandles[h]
+        handle = self.phandles[h] if op == 1 else 0
         if op == 2:
             handle = self.handles[1][h]
         if op == 3:
@@ -304,6 +313,10 @@ def run_round(t, r, rnd):
         elif x < 0.39 and any(warriors):
             k = r.choice([i for i, c in enumerate(warriors) if c])
             t.write(3, f'w{step}', t.warrior_handles[k], r.randrange(0, warriors[k]), 0, f'{what}: pilot profile')
+        elif x < 0.7:
+            t.pokes(r)
+            t.write(4, f'save{step}', 0, 0, 0, f'{what}: the save')
+            t.seen['saves'] += 1
         else:
             t.pokes(r)
             t.write(0, f'start{step}', 0, 0, r.choice((0, 1)), f'{what}: the starting FIT')
@@ -314,9 +327,9 @@ def run_round(t, r, rnd):
     # A folder that is not there: each writer's first file fails to create.
     t.set_paths('none', 'none')
     pools = {1: (t.mech_handles, 2), 2: (t.vehicle_handles, 1), 3: (t.warrior_handles, 0)}
-    for op, name in ((0, 'start'), (1, 'm'), (2, 'v'), (3, 'w')):
+    for op, name in ((0, 'start'), (4, 'save'), (1, 'm'), (2, 'v'), (3, 'w')):
         h = 0
-        if op:
+        if op in pools:
             hs, kind = pools[op]
             cnt = counts(kind, hs)
             k = next((i for i, c in enumerate(cnt) if c), None)
@@ -350,7 +363,7 @@ def main():
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the profile writers and the starting FIT, {calls} calls in {rounds} rounds ({s["writes"]} writes, '
-                 f'{s["starts"]} starting FITs, {s["failed"]} into a folder that is not there, {s["files"]} files, '
+                 f'{s["starts"]} starting FITs, {s["saves"]} saves, {s["failed"]} into a folder that is not there, {s["files"]} files, '
                  f'{s["dumps"]} state compares), against the original')
 
 

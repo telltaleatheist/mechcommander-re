@@ -28,6 +28,8 @@ class MissionLogisticsBridge {
   int32_t missionResultsWarriorProfileWriter(const char* name, MechWarrior* warrior);
   // MCX.EXE 2.99.7.2601 @ 0x00712b30 ?logisticsStartingFitWriter@MissionLogisticsBridge@@QAEJPADH@Z
   int32_t logisticsStartingFitWriter(const char* name, int32_t skipDeployed);
+  // MCX.EXE 2.99.7.2601 @ 0x00714cf0 ?logisticsSaveGame@MissionLogisticsBridge@@QAEJPAD@Z
+  int32_t logisticsSaveGame(const char* name);
   // MCX.EXE 2.99.7.2601 @ 0x00713ca0 ?logisticsMechProfileWriter@MissionLogisticsBridge@@QAEJPADPAVLogMech@@H@Z
   int32_t logisticsMechProfileWriter(const char* name, LogMech* mech, int32_t required);
   // MCX.EXE 2.99.7.2601 @ 0x007144c0 ?logisticsVehicleProfileWriter@MissionLogisticsBridge@@QAEJPADPAVLogVehicle@@H@Z

@@ -1161,3 +1161,16 @@ Tests: `diff_logistics_purpilots` (the list), `diff_logistics_purblocks` (the pi
 presses, drags, drops, the buy and too-poor dialogs, redraws, pixels, state, heap), `diff_logistics_compblock` (the component
 blocks and callback, the text lines, the thresholds on their edges), `diff_logistics_unitcb` (the unit checks and the two callbacks
 with the lists on the limits), `gui_logistics_l24b_guards` (ASan).
+
+
+## L10: the campaign is saved between missions (MC1-262)
+
+`Logistics::saveCampaign` (0x006f4dc0) is a five-line thunk: it calls `MissionLogisticsBridge::logisticsSaveGame` (0x00714cf0, in `misslog.cpp`) on a bridge of its own. `loadCampaign` calls it after the old purchase lists are read (every mission-to-mission step, when `LastLogisticsMissionState` is below the mission number and the pilots are not kept) and `prepareScenarioBegin` calls it for a campaign (not a solo mission). Not ported here: the save and load screens, `processCheatCode` and the screens' callbacks (the rest of the planned L10).
+
+The original reads the lists through the `Mission` object's +0x40 (the Logistics block); the port reads the same lists from `logFields`.
+
+`logisticsSaveGame(name)` is `logisticsStartingFitWriter`'s twin, with its own sorting. It writes `<saveTempPath><name>.fit` (the planet; `General` with the purchase file by planet (`purchase` or `xpur`), the mission number at `*globalLogPtr` +0xc, `LastScenarioTime`, `LastLogisticsTime`; the resource points; then the force), `<savePath><name>.pur` (the purchase lists, as the starting writer's), and packs them with every profile into `<savePath><name>.sav` (packet 0 the FIT, then the profiles, the `.pur` last); the FIT, the `.pur` and the profiles are then deleted.
+
+Where it differs from the starting writer: a pilot, mech or vehicle goes in the plain section when it is not assigned (list A) and in the `Ass` section when it is assigned (list B), whatever its deployed flag; the mech and vehicle profiles are written as required; a vehicle's number in `AssVehicles` is the count of vehicles plus its own index; every temporary profile is deleted (the starting writer leaves the tail ones). Everything else is as the starting writer: the list walk orders, the pilots' status lookup, the components block of 50 (0x32) entries, the `ComponantId` and `ComponantID` spellings, the failure returns (a file that does not open returns its error with the rest left as it is).
+
+Tests: `diff_logistics_bridge` (now also the save: random forces and flags, a planet, the times and the mission number, every file under both folders compared byte for byte, and a folder that is not there) and `gui_logistics_l9_guards` (ASan: the save, the thunk, a folder that is not there).

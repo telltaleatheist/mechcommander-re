@@ -2355,6 +2355,10 @@ TEST(gui_logistics_l9_guards) {
          std::filesystem::exists("l9pilot.fit"));
   EXPECT(bridge.logisticsStartingFitWriter("l9start", 1) == 0);
   EXPECT(std::filesystem::exists("l9start.pkk") && !std::filesystem::exists("l9start.fit"));
+  EXPECT(bridge.logisticsSaveGame("l10save") == 0);
+  EXPECT(std::filesystem::exists("l10save.sav") && !std::filesystem::exists("l10save.fit") &&
+         !std::filesystem::exists("l10save.pur") && !std::filesystem::exists("tpak0.fit"));
+  EXPECT(Logistics().saveCampaign("l10campaign") == 0 && std::filesystem::exists("l10campaign.sav"));
   EXPECT(bridge.logisticsStartingFitReader("x") == 0 && bridge.logisticsMechProfileReader("x") == 0);
   EXPECT(bridge.logisticsVehicleProfileReader("x") == 0 && bridge.logisticsWarriorProfileReader("x") == 0);
   std::strcpy(saveTempPath, "nowhere/");
@@ -2362,7 +2366,8 @@ TEST(gui_logistics_l9_guards) {
   EXPECT(bridge.logisticsVehicleProfileWriter("l9vehicle", vehicle, 0) != 0);
   EXPECT(bridge.logisticsWarriorProfileWriter("l9pilot", warrior) != 0);
   EXPECT(bridge.logisticsStartingFitWriter("l9start", 0) != 0);
-  for (const char* name : {"l9mech.fit", "l9vehicle.fit", "l9pilot.fit", "l9start.pkk", "l9desc.fit"}) std::remove(name);
+  EXPECT(bridge.logisticsSaveGame("l10save") != 0);
+  for (const char* name : {"l9mech.fit", "l9vehicle.fit", "l9pilot.fit", "l9start.pkk", "l9desc.fit", "l10save.sav", "l10campaign.sav"}) std::remove(name);
   std::strcpy(objectPath, savedPath);
   std::strcpy(objectDesc, savedDesc);
   std::strcpy(saveTempPath, temp);

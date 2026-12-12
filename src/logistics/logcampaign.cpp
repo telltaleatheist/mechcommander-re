@@ -16,6 +16,7 @@
 #include "logistics/logbri.h"
 #include "logistics/loggen.h"
 #include "logistics/logistics.h"
+#include "logistics/misslog.h"
 #include "logistics/mrblock.h"
 #include "main.h"
 #include "mission/mission.h"
@@ -512,6 +513,12 @@ int32_t readCount(FitIniFile& file, const char* key, int32_t& out) {
   return result;
 }
 }  // namespace
+
+// MCX.EXE 2.99.7.2601 @ 0x006f4dc0 ?saveCampaign@Logistics@@QAEJPAD@Z (Logistics::saveCampaign)
+int32_t Logistics::saveCampaign(const char* name) {
+  MissionLogisticsBridge bridge;
+  return bridge.logisticsSaveGame(name);
+}
 
 // MCX.EXE 2.99.7.2601 @ 0x006f4de0 ?loadCampaign@Logistics@@QAEJPAD0HH@Z (Logistics::loadCampaign)
 int32_t Logistics::loadCampaign(const char* name, const char* ext, int32_t fromStart, int32_t keepPilots) {
@@ -1064,7 +1071,10 @@ int32_t Logistics::loadCampaign(const char* name, const char* ext, int32_t fromS
       char format[200];
       cLoadString(thisInstance, events.CurPlanet == 0 ? 0x37a : 0x386, format, 199);
       std::snprintf(text, sizeof text, format, operationNumber, missionInFile);
-      campaignHooks.saveCampaign(text);
+      if (campaignHooks.saveCampaign != nullptr)
+        campaignHooks.saveCampaign(text);
+      else
+        saveCampaign(text);
     }
     logisticsHeap->free(purchase);
     LogWarriorList* warriors = logFields.warriorsA;
