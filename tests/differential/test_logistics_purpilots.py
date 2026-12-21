@@ -3,9 +3,12 @@ destroy) against the original x86, on test_logistics_pilots.py's world (its prof
 
     .venv/bin/python tests/differential/test_logistics_purpilots.py [rounds] [seed]
 
-Each round writes the pilot test's world (a dozen warrior profiles, the description file), then makes a few lists and calls, on both:
-addPilot (by profile name, with a status), removePilot, setPilotStatus, getPilotInfo, getVisiblePilotCount, calcRank (the
-skills changed between calls), loadDescription (the description forgotten, the index changed), and at the end destroy. After each
+Each round writes the pilot test's world (a dozen warrior profiles, the description file with some descriptions past a line's
+0xfe bytes), puts a third of the profiles in warriors/ (warriorPath, addPilot's first try), a third in data/save/temp (its third)
+and leaves a third in the folder (profilePath, its second), sets a rank scale whose last step is 999 or one a skill mean can pass,
+then makes a few lists and calls, on both: addPilot (by profile name, with a status), removePilot, setPilotStatus,
+getPilotInfo, getVisiblePilotCount (both on an empty list too), calcRank (the skills changed between calls), loadDescription
+(the description forgotten or kept, the index changed), and at the end destroy, twice (the second on the empty list). After each
 call: its result, every pilot's texts and numbers, the order of the list, whether each has its block and the block's pilot, and
 every 4 calls the logistics heap.
 
@@ -14,6 +17,7 @@ What the port stands in for: nothing. The blocks are made by the original's own 
 import ctypes
 import os
 import random
+import shutil
 import struct
 import sys
 from pathlib import Path
@@ -33,6 +37,7 @@ SKILL_WEIGHTINGS, WARRIOR_RANK_SCALE = 0x007932dc, 0x007932ec
 SIGS = {
     'probe_pp_screen': ([I32], None), 'probe_pp_ranks': ([PF, PF, PI32], None), 'probe_pp_new_list': ([], I32), 'probe_pp_clear': ([], None),
     'probe_pp_op': ([I32] * 5 + [ctypes.c_void_p], I32), 'probe_pp_dump': ([I32, PI32, I32], I32),
+    'probe_c14_str': ([I32, S], None),
 }
 
 
@@ -60,13 +65,24 @@ class PurPilots(tp.Pilots):
         o.u32(self.logistics + 0x4e4, lab)
         p.probe_pp_screen(self.made.index(lab))
         weights = [1.0, r.choice([1.0, 0.5, 2.0]), r.choice([1.0, 3.0]), r.choice([1.0, 0.25])]
-        scale = [60.0, 75.0, 85.0, 999.0]
+        # the shipped table's last step, 999, is past any skill mean; the file it is read from (0x006f0c1a, mover.cpp) can set a
+        # lower one, which a mean at or past every step falls off (0x727231)
+        scale = [60.0, 75.0, 85.0, r.choice((999.0, 999.0, 100.0, 90.0))]
         costs = [r.randrange(0, 5000) for _ in range(4)]
         for k in range(4):
             o.write(SKILL_WEIGHTINGS + 4 * k, struct.pack('<f', weights[k]))
             o.write(WARRIOR_RANK_SCALE + 4 * k, struct.pack('<f', scale[k]))
             o.u32(self.logistics + 0x4a0 + 4 * k, costs[k])
         p.probe_pp_ranks((ctypes.c_float * 4)(*weights), (ctypes.c_float * 4)(*scale), (I32 * 4)(*costs))
+        # the profiles where addPilot's three tries look (0x726a43, 0x726a6d, 0x726a93): warriorPath, profilePath (the folder),
+        # data/save/temp; the fourth (no extension) hands FullPathFileName::init a null extension the original's strlen faults on
+        o.write(tp.WARRIOR_PATH, b'warriors/\0')
+        p.probe_c14_str(1, b'warriors/')
+        for sub in ('warriors', 'data/save/temp'):
+            (self.dir / sub).mkdir(parents=True, exist_ok=True)
+        for k, name in enumerate(self.wnames):
+            if k % 3 != 0:
+                shutil.move(str(self.dir / f'{name}.fit'), str(self.dir / ('warriors', 'data/save/temp')[k % 3 - 1] / f'{name}.fit'))
 
     def new_plist(self):
         o = self.o
@@ -160,6 +176,13 @@ class PurPilots(tp.Pilots):
                 want = 0
             else:
                 want = -9
+        elif op == 9:
+            if node:
+                o.u32(node + 0x134, u(b))
+                o.call(LOAD_DESC, ecx=node, stack_args=(u(c),))
+                want = 0
+            else:
+                want = -9
         elif op == 8:
             if node:
                 o.u32(node + 0x13c, u(b))
@@ -181,7 +204,11 @@ def pilot_round(t, r, rnd):
         what = f'round {rnd} call {step}'
         count = s32(t.o.r32(t.plists[h] + 4))
         x = r.random()
-        if x < 0.4 or count == 0:
+        if count == 0 and r.random() < 0.2:
+            # an empty list (0x726f0d, 0x726f76)
+            t.op(h, 2, 12345, r.choice((0, 2)), what=f'{what}: setPilotStatus on an empty list')
+            t.op(h, 4, what=f'{what}: getVisiblePilotCount on an empty list')
+        elif x < 0.4 or count == 0:
             if count >= 10:
                 continue
             t.op(h, 0, b=r.choice((0, 0, 1, 2, 3, 4)), name=r.choice(t.wnames).encode(), what=f'{what}: addPilot')
@@ -200,12 +227,16 @@ def pilot_round(t, r, rnd):
         elif x < 0.95:
             t.op(h, 6, r.randrange(0, count), r.randrange(-30, 120), r.randrange(-30, 120), what=f'{what}: calcRank')
         else:
-            t.op(h, 7, r.randrange(0, count), r.randrange(-1, tp.tm.N), r.randrange(-1, tp.tm.N), what=f'{what}: loadDescription')
+            # 9 keeps the description it has (0x727273)
+            t.op(h, r.choice((7, 7, 9)), r.randrange(0, count), r.randrange(-1, tp.tm.N), r.randrange(-1, tp.tm.N),
+                 what=f'{what}: loadDescription')
         t.check(h, what, heap=(n % 4 == 0))
         n += 1
     for h in handles:
         t.op(h, 5, what=f'round {rnd}: destroy')
         t.check(h, f'round {rnd}: destroyed')
+        t.op(h, 5, what=f'round {rnd}: destroy again')  # the empty list (0x72696b)
+        t.check(h, f'round {rnd}: destroyed again')
     return n
 
 
@@ -213,6 +244,9 @@ def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 6
     r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 2564)
     t = PurPilots()
+    # DescStrings of 1020 to 1100 characters: readLine cuts the line at 0xfe, so no closing quote, and copyString
+    # (0x64a9d0) returns FIT_TOO_LONG (0x727334): the original after scanning on past the line, the port at its end
+    t.long_descriptions = True
     calls = 0
     try:
         for rnd in range(rounds):

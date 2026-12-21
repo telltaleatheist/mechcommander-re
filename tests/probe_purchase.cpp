@@ -86,6 +86,12 @@ PROBE int32_t probe_pp_op(int32_t h, int32_t op, int32_t a, int32_t b, int32_t c
       node->status = b;
       return 0;
     }
+    case 9: {
+      if (node == nullptr) return -9;
+      node->descIndex = b;
+      node->loadDescription(c);
+      return 0;
+    }
     default: return -1000;
   }
 }

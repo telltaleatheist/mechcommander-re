@@ -2,13 +2,15 @@
 the block's init and destroy) against the original x86, on test_logistics_mechs.py's world: a table of 160 components, a
 description file and a dozen vehicle profiles (.fit: every key addVehicle reads, a few optional ones dropped, a random 0 to 8
 items of each kind), half of them moved to data/save/temp where the third try finds them. (A file with no General block is the
-binary format: the original reads 0xd0 bytes into its 0xc byte node there and the port's FIX (A) does not; it is in the guards.)
+binary format: the original reads 0xd0 bytes into its 0xc byte node there and the port's FIX (A) does not; it is in the guards.
+The test's vbin.fit is one whose count, the FIT header's first long, is 0 or below, so neither reads a record: the only other
+count a FIT header allows is 0x01010101 or more.)
 
     .venv/bin/python tests/differential/test_logistics_purvehicles.py [rounds] [seed]
 
 Each of `rounds` (default 20) rounds makes a few lists and calls addVehicle (the profile names and their stock), modVehicle (by
 name, the deltas negative too), getVehicleInfo, getVehicleCount, calcVehicleCost, loadDescription and removeVehicle, with the
-stock changed between calls, then destroy and delete. After each call: its result, every vehicle's record (name, numbers, stock,
+stock changed between calls, modVehicle on an empty list, then destroy, destroy again (the list empty) and delete. After each call: its result, every vehicle's record (name, numbers, stock,
 cost, the description and the inventory list with its copies, the block's name index, picture, weight and armor class) and
 every 4 calls the logistics heap.
 """
@@ -22,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_logistics_mechs as tm  # noqa: E402
+import test_logistics_pilots as tpl  # noqa: E402
 import test_logistics_purmechs as tpm  # noqa: E402
 from heaps import s32  # noqa: E402
 from original import finish  # noqa: E402
@@ -76,6 +79,7 @@ class PurVehicles(tpm.PurMechs):
         for k, name in enumerate(names):
             if k % 2 == 1:
                 shutil.move(str(self.dir / f'{name}.fit'), str(temp / f'{name}.fit'))
+        (self.dir / 'vbin.fit').write_bytes(tpl.BINARY_VEHICLE)
         return names
 
     def new_vlist(self):
@@ -211,10 +215,14 @@ def run_round(t, r, rnd, calls):
         what = f'round {rnd} call {step}'
         count = s32(t.o.r32(t.vlists[h] + 4))
         x = r.random()
-        if x < 0.3 or count == 0:
+        if count == 0 and r.random() < 0.15:
+            t.run_pv(h, 1, 1, name=b'nobody', what=f'{what}: modVehicle on an empty list')  # 0x722e70
+        elif x < 0.3 or count == 0:
             if count >= 8:
                 continue
-            t.run_pv(h, 0, r.choice((-1, 0, 1, 3, 20)), name=r.choice(names).encode(), what=f'{what}: addVehicle')
+            # vbin has no General block: the saved-vehicles read (0x72301d), whose count from the FIT header is <= 0
+            name = 'vbin' if r.random() < 0.08 else r.choice(names)
+            t.run_pv(h, 0, r.choice((-1, 0, 1, 3, 20)), name=name.encode(), what=f'{what}: addVehicle')
             t.seen['vadds'] += 1
         elif x < 0.5:
             node = t.vnode_at(h, r.randrange(0, count))
@@ -246,6 +254,8 @@ def run_round(t, r, rnd, calls):
     for h in handles:
         t.run_pv(h, 4, what=f'round {rnd}: destroy')
         t.check_vlist(h, f'round {rnd}: destroyed')
+        t.run_pv(h, 4, what=f'round {rnd}: destroy again')  # the empty list (0x722d8f)
+        t.check_vlist(h, f'round {rnd}: destroyed again')
         t.run_pv(h, 10, what=f'round {rnd}: delete')
         t.seen['vdestroys'] += 1
     t.compare_heap(t.lheap, 'logisticsHeap', f'round {rnd}: the end')
@@ -256,6 +266,9 @@ def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 20
     r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 255)
     t = PurVehicles()
+    # DescStrings cut at readLine's 0xfe with no closing quote: the original's copyString (0x64a9d0) reads on past the
+    # line and still returns 0 here (0x7274e7 always taken), so FIT_TOO_LONG (0x7274ee) is left to the pilots' list
+    t.long_descriptions = True
     calls = 0
     try:
         for rnd in range(rounds):

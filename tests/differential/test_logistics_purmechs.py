@@ -9,7 +9,8 @@ no profile is left to it.)
 
 Each of `rounds` (default 20) rounds makes a few lists and calls addMech (the three profile names and their counts, so the
 block's state is every one of its three), modMech (by name, the counts negative too), getMechInfo, getMechCount, calcBR,
-loadDescription and removeMech, with the variants' stock changed between calls, then destroy and delete. After each call:
+loadDescription and removeMech, with the variants' stock changed between calls, modMech on an empty list, then destroy,
+destroy again (the list empty) and delete. After each call:
 its result, every mech's three records (name, numbers, armor, structure, critical slots, stock, battle value, the
 description and the inventory list with its copies) and every 4 calls the logistics heap.
 
@@ -212,7 +213,9 @@ def run_round(t, r, rnd, calls):
         what = f'round {rnd} call {step}'
         count = s32(t.o.r32(t.plists[h] + 4))
         x = r.random()
-        if x < 0.25 or count == 0:
+        if count == 0 and r.random() < 0.15:
+            t.run_pm(h, 1, 1, 0, 0, (b'nobody', b'', b''), what=f'{what}: modMech on an empty list')  # 0x720b55
+        elif x < 0.25 or count == 0:
             if count >= 8:
                 continue
             counts = [r.choice((0, 0, 1, 3, 20)) for _ in range(3)]
@@ -246,6 +249,8 @@ def run_round(t, r, rnd, calls):
     for h in handles:
         t.run_pm(h, 5, what=f'round {rnd}: destroy')
         t.check_plist(h, f'round {rnd}: destroyed')
+        t.run_pm(h, 5, what=f'round {rnd}: destroy again')  # the empty list (0x71fb20)
+        t.check_plist(h, f'round {rnd}: destroyed again')
         t.run_pm(h, 10, what=f'round {rnd}: delete')
         t.seen['pdestroys'] += 1
     t.compare_heap(t.lheap, 'logisticsHeap', f'round {rnd}: the end')
@@ -256,6 +261,9 @@ def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 20
     r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 254)
     t = PurMechs()
+    # DescStrings cut at readLine's 0xfe with no closing quote: the original's copyString (0x64a9d0) reads on past the
+    # line and still returns 0 here (0x727071 always taken), so FIT_TOO_LONG (0x727078) is left to the pilots' list
+    t.long_descriptions = True
     calls = 0
     try:
         for rnd in range(rounds):
