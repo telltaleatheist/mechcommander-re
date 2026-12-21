@@ -74,6 +74,9 @@ alone:
   [docs/pixel-filter.md](docs/pixel-filter.md).
 - **Full color blends.** Explosions, smoke, glows, shadows and status bars are blended in full color instead of the
   nearest of 256; on by default. `--full-color off` (`full_color = off` in `mcg.cfg`) gives the original look. See [docs/full-color.md](docs/full-color.md).
+- **The mouse wheel.** Turning the wheel over a list scrolls it a row a notch, as its arrows do: the purchasing
+  and mech bay lists, the briefing's, and the multiplayer lists and chat. On by default; `mouse_wheel = 0` in
+  `mcg.cfg` (or OFF on the setup menu's DISPLAY page) turns it off. See [docs/mouse-wheel.md](docs/mouse-wheel.md).
 - **The setup menu.** Shift+Alt+F1 (Cmd+Shift+F1 on the Mac) opens the setup menu over the game, which waits while
   it is open (a network game runs on). Its DISPLAY page picks the screen shape (fit my screen, or the original 4:3,
   from the next start) and a window or full screen; it also changes the game files in use, checks for updates and

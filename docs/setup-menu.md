@@ -76,7 +76,7 @@ and the menu freed them again.
 
 ## DISPLAY
 
-Two settings, each saved as it is picked:
+Three settings, each saved as it is picked:
 
 - **SCREEN SHAPE**: FIT MY SCREEN (no `resolution` line in `mcg.cfg`: the display's shape, MC1-321) or ORIGINAL 4:3
   (`resolution = off`). The frame's size is fixed when the game starts (docs/widescreen.md), so a change takes effect
@@ -88,11 +88,14 @@ Two settings, each saved as it is picked:
   the output ready, `allowMagicWindowSwitching`); otherwise at the first frame it is. It is saved as the original
   saves it: `b DirectDraw=` in the write folder's `prefs.cfg` (the line `WritePrefs` 0x007026f0 writes), the rest of
   the file kept; with no `prefs.cfg` yet, `WritePrefs` writes the whole file from the running game.
+- **MOUSE WHEEL**: SCROLLS LISTS or OFF, the mouse wheel upgrade (docs/mouse-wheel.md). It takes effect at once:
+  `upgrades::wheel::save` writes `mouse_wheel = 0` for OFF and takes the line out for SCROLLS LISTS (the default),
+  keeping the file's other lines.
 
 ## RESET SETTINGS
 
 Removes `mcg.cfg` (copied to the kit's Backups first) and puts the rebuild's options back to their defaults in memory
-(the bug-fix switch, the hardware cursor; the screen shape at the next start). The original's `prefs.cfg` is the
+(the bug-fix switch, the hardware cursor, the pixel filter, full color, the mouse wheel; the screen shape at the next start). The original's `prefs.cfg` is the
 original's own settings, changed on its options screen, and is left as it is.
 
 ## Tests

@@ -37,6 +37,8 @@ plain words for players.
 - `screen.md`: full screen as the desktop's borderless window, the pointer held on the game's screen, and the screen the game starts on (ours).
 - `pixel-filter.md`: the pixel filter upgrade (ours, Scale4x on by default since 1.1.0): the setting, where it runs in the display, the
   scalers and their sources, the checks.
+- `mouse-wheel.md`: the mouse wheel upgrade (ours, on by default): the wheel scrolls the list under the pointer as its
+  arrows do; the setting, where the wheel enters, which lists it reaches and the checks.
 - `full-color.md`: the full color blend upgrade (ours, off by default): the setting, the side record, what is left alone.
 - `startup.md`: HonorB.cpp: the real start and shutdown (`systemInit`, `userInit`, `userDestroy`), the CD check and `killTheGame`.
 - `gui.md`: the interface's base: its fonts, the objects every screen is made of (their tree, drawing, states and

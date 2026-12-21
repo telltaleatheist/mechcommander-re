@@ -36,6 +36,7 @@
 #include "Lib/Heap.h"
 #include "sprite/sprtmgr.h"
 #include "Sound/soundsys.h"
+#include "upgrades/wheel/wheel.h"
 #include "upgrades/widescreen/widescreen.h"
 #include "gui/debugstart.h"
 #include "Engine/Writegif.h"
@@ -564,6 +565,8 @@ int run_app(const AppOptions& options) {
   upgrades::sharp::enabled() = false;  // UPGRADE (sharp ground): docs/sharp-terrain.md
   upgrades::sharp::reset();
   upgrades::screen::saved() = {};  // UPGRADE (screen): docs/screen.md
+  upgrades::wheel::enabled() = upgrades::wheel::kDefaultOn;  // UPGRADE (mouse wheel): docs/mouse-wheel.md
+  upgrades::wheel::reset();
   upgrades::screen::configPath() = writeDir.empty() ? std::string() : (std::filesystem::path(writeDir) / "mcg.cfg").string();
   if (!writeDir.empty() && !mcfix::readSettings((std::filesystem::path(writeDir) / "mcg.cfg").string()))
     SDL_Log("mcg: mcg.cfg in the write folder couldn't be read");

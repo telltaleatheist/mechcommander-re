@@ -32,6 +32,7 @@
 #include "upgrades/screen/screen.h"
 #include "upgrades/fullcolor/fullcolor.h"
 #include "upgrades/sharp/sharp.h"
+#include "upgrades/wheel/wheel.h"
 #include "upgrades/widescreen/widescreen.h"
 #include "frontend/sdl/window_icon.h"
 
@@ -611,6 +612,13 @@ bool translate(const SDL_Event& e, DisplayMessage* m) {
                             : e.button.button == SDL_BUTTON_RIGHT ? MouseButton::right
                                                                   : MouseButton::middle;
       if (e.button.button <= SDL_BUTTON_RIGHT) winput::mouseButton(b, e.button.down, e.button.clicks);
+      return false;
+    }
+    case SDL_EVENT_MOUSE_WHEEL: {  // UPGRADE (mouse wheel): docs/mouse-wheel.md
+      int32_t x, y;
+      bool margin = false;
+      toScreen(e.wheel.mouse_x, e.wheel.mouse_y, &x, &y, &margin);
+      if (!margin) upgrades::wheel::add(e.wheel.y);
       return false;
     }
     default:

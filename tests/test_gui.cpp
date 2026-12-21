@@ -17,7 +17,9 @@
 #include <string>
 #include <vector>
 
+#include "upgrades/wheel/wheel.h"
 #include "upgrades/widescreen/widescreen.h"
+#include "gui/mouse.h"
 #include "Camera/camera.h"
 #include "netsession.h"
 #include "network/multplyr.h"
@@ -921,6 +923,123 @@ TEST(gui_logistics_guards) {
 // smaller than its length (backspace emptied or cut past the block), the scroll text filled past its 0x1000 bytes and
 // read into a small buffer, the game list given more sessions than its lists hold, a slider as wide as its thumb or
 // with no range, and the buttons, with their pictures, clicked, entered, left and deleted.
+// MC1-448: the mouse wheel upgrade (docs/mouse-wheel.md): mcg.cfg's mouse_wheel line read and saved, SDL's amounts
+// added into whole notches, a scroll text (the multiplayer lists) unmoved while it fits, then stepped a line a notch from itself or its tab and held
+// at its ends, nothing for an object with no list, a pane with no port or no notch; delivered at the pointer, and not
+// while an object holds the mouse or the pointer is outside the modal object.
+TEST(gui_mouse_wheel_steps_the_list_under_the_pointer) {
+  Gui g;
+  namespace wheel = upgrades::wheel;
+  const std::string dir = std::string(MCG_TEST_TMP) + "/gui_mouse_wheel";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  const std::string cfg = dir + "/mcg.cfg";
+  {
+    std::ofstream o(cfg);
+    o << "full_color = off\nmouse_wheel=1 # old\n";
+  }
+  EXPECT(wheel::save(cfg, false));
+  auto readCfg = [&] {
+    std::ifstream in(cfg);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  EXPECT(readCfg() == "full_color = off\nmouse_wheel = 0\n");
+  EXPECT(wheel::save(cfg, true));
+  EXPECT(readCfg() == "full_color = off\n");
+  EXPECT(wheel::readLine("mouse_wheel", "0") && !wheel::enabled());
+  EXPECT(wheel::readLine("mouse_wheel", "on") && !wheel::enabled());
+  EXPECT(wheel::readLine("mouse_wheel", "1") && wheel::enabled());
+  EXPECT(!wheel::readLine("mouse_wheels", "0") && wheel::enabled());
+
+  wheel::reset();
+  wheel::add(0.5f);
+  EXPECT(wheel::take() == 0);
+  wheel::add(0.75f);
+  EXPECT(wheel::take() == 1);
+  wheel::add(-2.5f);
+  EXPECT(wheel::take() == -2);
+  wheel::add(-0.75f);
+  EXPECT(wheel::take() == -1);
+  EXPECT(wheel::take() == 0);
+  wheel::enabled() = false;
+  wheel::add(3.0f);
+  EXPECT(wheel::take() == 0);
+  wheel::enabled() = true;
+
+  aFont blank;
+  const GuiFonts savedFonts = guiFonts;
+  for (aFont** f = &guiFonts.systemFont; f < reinterpret_cast<aFont**>(&guiFonts + 1); ++f) *f = &blank;
+  logisticsHeap = new UserHeap;
+  EXPECT(logisticsHeap->init(0x100000, "LogisticsHeap") == 0);
+  lObject* screen = new lObject;
+  EXPECT(screen->init(0, 0, 60, 40, nullptr, nullptr) == 0);
+  aObject* const savedScreenWindow = events.screenWindow;
+  events.screenWindow = screen;
+  auto* text = new lScrollTextObject;
+  EXPECT(text->init(0, 0, 30, 40, nullptr) == 0);
+  screen->addChild(text);
+  EXPECT(wheel::scroll(text, -1) && text->firstPixel == 0);
+  text->scrolling = -1;
+  for (int32_t k = 0; k < 80; ++k) text->Print("line", 0x1f);
+  const int32_t bottom = text->lport()->height() - text->height();
+  EXPECT(bottom > 40);
+  EXPECT(wheel::scroll(text, -1) && text->firstPixel == 4);
+  EXPECT(wheel::scroll(text, -3) && text->firstPixel == 16);
+  EXPECT(wheel::scroll(text->tab, 2) && text->firstPixel == 8);
+  EXPECT(wheel::scroll(text, 10) && text->firstPixel == 0);
+  EXPECT(wheel::scroll(text, -1000) && text->firstPixel == bottom);
+  EXPECT(!wheel::scroll(text, 0) && text->firstPixel == bottom);
+  EXPECT(!wheel::scroll(screen, 1));
+  EXPECT(!wheel::scroll(nullptr, 1));
+  auto* pane = new ScrollPane;
+  EXPECT(!wheel::scroll(pane, 1));
+  delete pane;
+
+  text->firstPixel = 0;
+  const int32_t savedX = mouse.AG_mouseX, savedY = mouse.AG_mouseY;
+  mouse.AG_mouseX = 5;
+  mouse.AG_mouseY = 5;
+  wheel::add(-1.0f);
+  wheel::deliver();
+  EXPECT(text->firstPixel == 4);
+  application->grab(screen);
+  wheel::add(-1.0f);
+  wheel::deliver();
+  EXPECT(text->firstPixel == 4 && wheel::take() == 0);
+  application->release();
+  lObject* dialog = new lObject;
+  EXPECT(dialog->init(0, 0, 10, 10, nullptr, nullptr) == 0);
+  application->setModalObject(dialog);
+  wheel::add(-1.0f);
+  wheel::deliver();
+  EXPECT(text->firstPixel == 4);
+  application->setModalObject(screen);
+  wheel::add(-1.0f);
+  wheel::deliver();
+  EXPECT(text->firstPixel == 8);
+  application->clearModal();
+  mouse.AG_mouseX = 59;
+  wheel::add(-1.0f);
+  wheel::deliver();
+  EXPECT(text->firstPixel == 8);
+  mouse.AG_mouseX = savedX;
+  mouse.AG_mouseY = savedY;
+
+  dialog->destroy();
+  delete dialog;
+  screen->removeChild(text);
+  text->destroy();
+  delete text;
+  events.screenWindow = savedScreenWindow;
+  screen->destroy();
+  delete screen;
+  delete logisticsHeap;
+  logisticsHeap = nullptr;
+  guiFonts = savedFonts;
+  wheel::enabled() = wheel::kDefaultOn;
+  wheel::reset();
+}
+
 TEST(gui_logistics_controls_guards) {
   Gui g;
   const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_controls_guards";

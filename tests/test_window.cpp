@@ -2,6 +2,7 @@
 // CTest, so no window shows and nothing plays): docs/shell.md.
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -48,6 +49,7 @@
 #include "upgrades/cursor/cursor.h"
 #include "upgrades/filter/filter.h"
 #include "upgrades/screen/screen.h"
+#include "upgrades/wheel/wheel.h"
 #include "upgrades/widescreen/widescreen.h"
 #include "gui/aanim.h"
 #include "gui/abutton.h"
@@ -954,6 +956,130 @@ TEST(mcg_shows_a_scroll_pane) {
   EXPECT(px[(100 + 67 + 8) * 640 + 289] == 0x1c);
 }
 
+// MC1-448: SDL's mouse wheel over a scroll pane of 20 rows of 20 pixels (docs/mouse-wheel.md): each notch is one press and
+// release of the pane's arrow (a row down toward the player, a row up away from them), trackpad fractions add up to a
+// notch, the ends hold, and the wheel does nothing with the pointer off the pane or with mouse_wheel off.
+TEST(sdl_mouse_wheel_scrolls_a_scroll_pane) {
+  headless();
+  static UserHeap* heap = nullptr;
+  static ScrollPane* pane = nullptr;
+  static std::vector<float> seen;
+  static bool released = false;
+  seen.clear();
+  released = false;
+  const fs::path before = fs::current_path();
+  fs::current_path(install());
+  const std::string dir = std::string(MCG_TEST_TMP) + "/mcg_wheel";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  setWriteFolder(dir);
+  EXPECT(loadStringResources("MCX.EXE"));
+  sdlfe::useSdlDisplay();
+  upgrades::wheel::enabled() = true;
+  upgrades::wheel::reset();
+  DebugStart d;
+  d.gif = kGif;
+  d.frames = 24;
+  d.eachFrame = [](int32_t frame) {
+    SDL_Window* sdlWindow = SDL_GetKeyboardFocus();
+    if (!sdlWindow) {
+      int n = 0;
+      SDL_Window** all = SDL_GetWindows(&n);
+      if (all && n > 0) sdlWindow = all[0];
+      SDL_free(all);
+    }
+    const SDL_WindowID id = sdlWindow ? SDL_GetWindowID(sdlWindow) : 0;
+    const auto move = [&](float x, float y) {
+      SDL_Event e{};
+      e.type = SDL_EVENT_MOUSE_MOTION;
+      e.motion.windowID = id;
+      e.motion.x = x;
+      e.motion.y = y;
+      SDL_PushEvent(&e);
+    };
+    const auto wheel = [&](float amount, float x, float y) {
+      SDL_Event e{};
+      e.type = SDL_EVENT_MOUSE_WHEEL;
+      e.wheel.windowID = id;
+      e.wheel.y = amount;
+      e.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+      e.wheel.mouse_x = x;
+      e.wheel.mouse_y = y;
+      SDL_PushEvent(&e);
+    };
+    if (frame == 1) {
+      heap = new UserHeap;
+      heap->init(0x400000, "LogisticsHeap");
+      logisticsHeap = heap;
+      pane = new ScrollPane;
+      pane->init(200, 100, 100, 100, static_cast<lPort*>(nullptr));
+      debugScreenWindow()->addChild(pane);
+      lPort* tall = new lPort;
+      tall->init(187, 400, -1);
+      for (int32_t y = 0; y < 400; ++y) std::memset(tall->bitmap()->buffer + y * 187, 0x40 + y / 40, 187);
+      pane->setDisplayPort(tall, 1, 1);
+      for (int32_t row = 0; row < 20; ++row) {
+        auto* r = new aObject;
+        r->init(0, row * 20, 187, 20, nullptr);
+        pane->addChild(r);
+      }
+      pane->ShowGUIWindow(-1);
+    } else if (frame == 2) {
+      move(150, 150);
+    } else if (frame == 4) {
+      wheel(-1.0f, 150, 150);
+    } else if (frame == 6) {
+      seen.push_back(pane->scrollPos);
+      wheel(-2.0f, 150, 150);
+    } else if (frame == 8) {
+      seen.push_back(pane->scrollPos);
+      wheel(1.0f, 150, 150);
+    } else if (frame == 10) {
+      seen.push_back(pane->scrollPos);
+      wheel(0.5f, 150, 150);
+      wheel(0.5f, 150, 150);
+    } else if (frame == 12) {
+      seen.push_back(pane->scrollPos);
+      move(20, 460);
+      wheel(-1.0f, 20, 460);
+    } else if (frame == 14) {
+      seen.push_back(pane->scrollPos);
+      move(150, 150);
+      wheel(5.0f, 150, 150);
+    } else if (frame == 16) {
+      seen.push_back(pane->scrollPos);
+      wheel(-30.0f, 150, 150);
+    } else if (frame == 18) {
+      seen.push_back(pane->scrollPos);
+      upgrades::wheel::enabled() = false;
+      wheel(1.0f, 150, 150);
+    } else if (frame == 20) {
+      seen.push_back(pane->scrollPos);
+      upgrades::wheel::enabled() = true;
+      released = application->grabbedObject() == nullptr && scrollPaneDrag.arrowHeld == 0;
+    } else if (frame == 22) {
+      pane->destroy();
+      delete pane;
+      pane = nullptr;
+      logisticsHeap = nullptr;
+      delete heap;
+      heap = nullptr;
+    }
+  };
+  installDebugStart(d);
+  char line[] = "";
+  EXPECT(WinMain(line) == 0);
+  display = headlessDisplay();
+  gameHooks = GameHooks{};
+  setWriteFolder("");
+  fs::current_path(before);
+  SDL_Quit();
+  upgrades::wheel::enabled() = true;
+  upgrades::wheel::reset();
+  EXPECT(seen == (std::vector<float>{5.0f, 15.0f, 10.0f, 5.0f, 5.0f, 0.0f, 75.0f, 75.0f}));
+  EXPECT(released);
+}
+
 TEST(mcg_sound_reaches_sdl) {
   headless();
   std::vector<int16_t> heard;
@@ -1584,6 +1710,7 @@ const std::pair<SDL_Keycode, SDL_Scancode> kMenuKeys[] = {
     {SDLK_DOWN, SDL_SCANCODE_DOWN},   {SDLK_RIGHT, SDL_SCANCODE_RIGHT}, {SDLK_RETURN, SDL_SCANCODE_RETURN},  // FIT MY SCREEN
     {SDLK_DOWN, SDL_SCANCODE_DOWN},   {SDLK_RETURN, SDL_SCANCODE_RETURN},                                   // ORIGINAL 4:3
     {SDLK_DOWN, SDL_SCANCODE_DOWN},   {SDLK_DOWN, SDL_SCANCODE_DOWN},   {SDLK_RETURN, SDL_SCANCODE_RETURN},  // FULLSCREEN
+    {SDLK_DOWN, SDL_SCANCODE_DOWN},   {SDLK_DOWN, SDL_SCANCODE_DOWN},   {SDLK_RETURN, SDL_SCANCODE_RETURN},  // MC1-448: OFF
     {SDLK_ESCAPE, SDL_SCANCODE_ESCAPE}};
 }  // namespace
 
@@ -1657,11 +1784,17 @@ TEST(mcg_setup_menu_holds_the_game_and_sets_the_display) {
   EXPECT(menuRun.runningBefore > 0.0f && menuRun.runningAfter - menuRun.runningBefore < 0.1f);
   EXPECT(menuRun.heldLast[0] - menuRun.heldFirst[0] < 20u && menuRun.heldLast[2] - menuRun.heldFirst[2] < 20u);
   EXPECT(menuRun.heldLast[1] - menuRun.heldFirst[1] < logScreenHooks.frequency() / 50u);
-  // DISPLAY: the shape saved for the next start, the window full screen once the menu closed, saved for the original.
+  // DISPLAY: the shape saved for the next start, the window full screen once the menu closed, saved for the original;
+  // the mouse wheel off at once and saved (MC1-448).
   std::ifstream cfg(dir + "/mcg.cfg");
-  const std::string cfgText((std::istreambuf_iterator<char>(cfg)), std::istreambuf_iterator<char>());
-  EXPECT(cfgText.compare(0, 17, "resolution = off\n") == 0);
-  EXPECT(cfgText.size() == 17 || cfgText.compare(17, 10, "display = ") == 0);  // MC1-424: the screen it ended on
+  std::vector<std::string> cfgLines;
+  for (std::string l; std::getline(cfg, l);) cfgLines.push_back(l);
+  EXPECT(!cfgLines.empty() && cfgLines[0] == "resolution = off");
+  EXPECT(std::count(cfgLines.begin(), cfgLines.end(), std::string("mouse_wheel = 0")) == 1);
+  for (size_t i = 1; i < cfgLines.size(); ++i)  // MC1-424: the screen it ended on
+    EXPECT(cfgLines[i] == "mouse_wheel = 0" || cfgLines[i].compare(0, 10, "display = ") == 0);
+  EXPECT(!upgrades::wheel::enabled());
+  upgrades::wheel::enabled() = upgrades::wheel::kDefaultOn;
   std::ifstream prefs(dir + "/prefs.cfg", std::ios::binary);
   const std::string prefsText((std::istreambuf_iterator<char>(prefs)), std::istreambuf_iterator<char>());
   EXPECT(prefsText.find("b DirectDraw=TRUE") != std::string::npos);

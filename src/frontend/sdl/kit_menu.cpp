@@ -25,6 +25,7 @@
 #include "upgrades/cursor/cursor.h"
 #include "upgrades/filter/filter.h"
 #include "upgrades/fullcolor/fullcolor.h"
+#include "upgrades/wheel/wheel.h"
 #include "upgrades/widescreen/widescreen.h"
 
 namespace sdlfe::kitmenu {
@@ -125,6 +126,14 @@ std::string chooseWindow(int c) {
   return c == 1 ? "Saved. The game goes full screen when you return to it." : "Saved. The game goes into a window when you return to it.";
 }
 
+std::string chooseWheel(int c) {
+  const std::string cfg = inWriteDir("mcg.cfg");
+  if (cfg.empty() || !upgrades::wheel::save(cfg, c == 0)) return "Could not save it in mcg.cfg.";
+  upgrades::wheel::enabled() = c == 0;
+  upgrades::wheel::reset();
+  return "Saved.";
+}
+
 rekit::sdl::MenuHooks hooks(SDL_Window* window) {
   rekit::sdl::MenuHooks h;
   h.window = window;
@@ -168,6 +177,7 @@ rekit::sdl::MenuHooks hooks(SDL_Window* window) {
     upgrades::cursor::hardware() = upgrades::cursor::defaultFor(SDL_GetCurrentVideoDriver());
     upgrades::filter::kind() = upgrades::filter::kDefault;  // UPGRADE (pixel filter): docs/pixel-filter.md
     upgrades::fullcolor::on = true;  // UPGRADE (full color): docs/full-color.md
+    upgrades::wheel::enabled() = upgrades::wheel::kDefaultOn;  // UPGRADE (mouse wheel): docs/mouse-wheel.md
     shapeChoice = 0;
     return true;
   };
@@ -185,7 +195,12 @@ rekit::sdl::MenuHooks hooks(SDL_Window* window) {
   mode.choices = {"Window", "Fullscreen"};
   mode.current = [] { return pendingWindow >= 0 ? pendingWindow : shell.gFullScreen != 0 ? 1 : 0; };
   mode.choose = chooseWindow;
-  h.display = {shape, mode};
+  rekit::sdl::DisplaySetting wheel;  // UPGRADE (mouse wheel): docs/mouse-wheel.md
+  wheel.label = "Mouse wheel";
+  wheel.choices = {"Scrolls lists", "Off"};
+  wheel.current = [] { return upgrades::wheel::enabled() ? 0 : 1; };
+  wheel.choose = chooseWheel;
+  h.display = {shape, mode, wheel};
   h.splash_line = "For the screen shape, window or fullscreen, updates and your game files.";
   h.log = [](const std::string& line) { std::fprintf(stderr, "setup menu: %s\n", line.c_str()); };
   return h;

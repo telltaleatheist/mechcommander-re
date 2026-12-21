@@ -9,6 +9,7 @@
 #include "upgrades/fullcolor/fullcolor.h"
 #include "upgrades/sharp/sharp.h"
 #include "upgrades/screen/screen.h"
+#include "upgrades/wheel/wheel.h"
 #include "upgrades/widescreen/widescreen.h"
 
 namespace mcfix {
@@ -43,6 +44,7 @@ bool readSettings(const std::string& path) {
     } else if (upgrades::fullcolor::readLine(name, value)) {  // UPGRADE (full color): docs/full-color.md
     } else if (upgrades::sharp::readLine(name, value)) {  // UPGRADE (sharp ground): docs/sharp-terrain.md
     } else if (upgrades::screen::readLine(name, value)) {  // UPGRADE (screen): docs/screen.md
+    } else if (upgrades::wheel::readLine(name, value)) {  // UPGRADE (mouse wheel): docs/mouse-wheel.md
     } else {
       std::fprintf(stderr, "mcg: %s line %d not understood: %s\n", path.c_str(), number, line.c_str());
     }

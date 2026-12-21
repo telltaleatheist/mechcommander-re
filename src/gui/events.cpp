@@ -17,6 +17,7 @@
 #include "gui/winput.h"
 #include "main.h"
 #include "mission/scenario.h"
+#include "upgrades/wheel/wheel.h"
 
 EventHooks eventHooks;
 EventState events;
@@ -411,6 +412,7 @@ void CheckMouse() {
     events.oldMouseX = mouse.AG_mouseX;
     handleEvent(&e);
   }
+  upgrades::wheel::deliver();  // UPGRADE (mouse wheel): docs/mouse-wheel.md
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00610590 ?aPostMessage@@YAXPAVaObject@@J@Z (aPostMessage)
