@@ -550,14 +550,16 @@ std::string runIn(const fs::path& dir, const std::string& env, const std::string
 
 TEST(mcg_plain_start_with_no_files_opens_the_setup) {
   const fs::path d = scratch("setup_plain_start");
-  fs::create_directories(d / "here");
+  fs::create_directories(d / "here"), fs::create_directories(d / "home/Downloads");
   int status = -1;
   const std::string user = (d / "user").string();
   // No player at the run: it says so and ends, cancelled.
-  std::string out = runIn(d / "here", "", "--write-dir '" + user + "'", status);
+  // The kit's search fenced to an empty home: a copy in the real Downloads would be set up at once and played.
+  const std::string fence = "REKIT_SEARCH_HOME='" + (d / "home").string() + "' ";
+  std::string out = runIn(d / "here", fence, "--write-dir '" + user + "'", status);
   EXPECT(status == 1 && out.find("no copy of MechCommander Gold is set up") != std::string::npos);
   // A plain start opens the kit's setup window (hidden here, for a few frames, its picture saved).
-  out = runIn(d / "here", "REKIT_SETUP_FRAMES=8 REKIT_SETUP_SHOT='" + (d / "setup.bmp").string() + "'",
+  out = runIn(d / "here", fence + "REKIT_SETUP_FRAMES=8 REKIT_SETUP_SHOT='" + (d / "setup.bmp").string() + "'",
               "--write-dir '" + user + "'", status);
   EXPECT(status == 1 && fs::exists(d / "setup.bmp") && fs::file_size(d / "setup.bmp") > 100000);
   if (status != 1) std::printf("%s\n", out.c_str());
