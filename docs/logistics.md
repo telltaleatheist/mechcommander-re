@@ -816,8 +816,11 @@ in its mech's list, a fake refit dialog, a pilot for every mech. It sends random
 or not, presses on every part of the block, drags by random paths, releases anywhere, moves, keys) and after each event compares
 the calls the original makes into the dialogs and screens (as logged), the drag state, `ResourcePoints`, every mech's weights, battle
 value, pilot and parts, the blocks' lists, every pane's, port's and screen's pixels, the ticker and, every round, the heap.
-A round ends when the original reads a null pointer (a pilot with no warrior behind it after a drop): `gui_logistics_l21_guards`
-(ASan) runs the guards the port has there.
+The world keeps the game's rules, so every round runs to its end: a two-part weapon's partner is always ammunition (as for every
+such weapon in the disc's parts table), a mech's parts are listed by falling id, a mech with a repair block is in the lab's list with
+the block's row its place there, and a mech or pilot dropped on the pane is put back in the lab's list. Without them the original
+overran a weapon list (`0x71bab0`) or read a null warrior (`0x71b577`), five rounds of eight (MC1-405). A round that still ended that
+way fails the test, with the reason and its address. `gui_logistics_l21_guards` (ASan) runs the guards the port has there.
 
 ## L14: loading a campaign (MC1-241)
 

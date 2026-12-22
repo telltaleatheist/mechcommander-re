@@ -1636,6 +1636,39 @@ PROBE void probe_l21_mechdesc(int32_t mech, int32_t index) {
   ivbMechs[size_t(mech)]->loadDescription(0);
 }
 
+// a weapon's partner in its place in the mech's list, by falling id
+PROBE void probe_l21_partner(int32_t mech, int32_t masterId, int32_t count, const uint8_t* hits, const uint8_t* ids) {
+  probe_l19_item(mech, masterId, count, count, hits, ids);
+  LogInventoryItem** at = &ivbMechs[size_t(mech)]->inventory->head;
+  while ((*at)->masterId > masterId) at = &(*at)->next;
+  LogInventoryItem** tail = at;
+  while ((*tail)->next != nullptr) tail = &(*tail)->next;
+  LogInventoryItem* item = *tail;
+  if (tail == at) return;
+  *tail = nullptr;
+  item->next = *at;
+  *at = item;
+}
+
+// every mech in the lab's list, its block's row its place there
+PROBE void probe_l21_lab() {
+  Logistics log;
+  for (LogMech* m : ivbMechs) {
+    if (m->assigned != 0) continue;
+    m->assigned = 1;
+    log.reorderMechs();
+  }
+  int32_t row = 0;
+  for (LogMech* m = logFields.mechsB->head; m != nullptr; m = m->next) static_cast<MechRepairBlock*>(m->repairBlock)->row = row++;
+}
+
+// a pilot dropped on the pane back in the lab's list
+PROBE void probe_l21_pilot_back(int32_t warrior) {
+  ivbWarriors[size_t(warrior)]->assigned = 1;
+  Logistics log;
+  log.reorderWarriors();
+}
+
 PROBE void probe_l21_lasty(int32_t value) { objectDrag.lastY = value; }
 
 PROBE void probe_l21_engine_min(int32_t block, int32_t value) { static_cast<MechRepairBlock*>(ivBlocks[size_t(block)])->field57c = value; }

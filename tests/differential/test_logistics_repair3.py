@@ -17,16 +17,18 @@ original's calls into the dialogs, RepairScreen (selectMech, removeMechFromList)
 do is logged, and after every event the log, the drag globals, the resource points, the grabbed object, the drag icon, the mechs,
 the lists, the ticker's text, every pixel and the logistics heap are compared.
 
-World rules: every weapon of two parts has its partner in its mech's list (the original takes the partner's count below zero and
-overruns the weapon lists) and no partner is an engine (the weapon picked up takes the engine's item, and drawButtons reads the
-freed engine stat), the shop lists every part a mech carries (the original reads the null shop item), a pilot with nobody behind
-it is not given and no pilot is given to two mechs (the original reads the null warrior), a mech given a pilot from the list has
+World rules, as in the game: every weapon of two parts has its partner in its mech's list, the list is by falling id, and every
+partner is ammo, as in the game's parts table (one that isn't is added back with a count of -1, 0x718a6a, and the weapon lists are
+overrun, 0x71bab0); every mech with a block is in the lab's list, its block's row its place there (the original finds the mech of a
+dropped pilot by its row, 0x6fae20), and a mech or a pilot dropped on the pane is put back in the lab's list, a mech after the
+event is compared, a pilot when a mech is next given one. The rest keep off what the original can't
+survive: the shop lists every part a mech carries (the original reads the null shop item), a pilot with nobody behind it is not given and no pilot is given to two mechs (the original reads the null warrior), a mech given a pilot from the list has
 no warrior of its own (dropping the pilot leaves pilot -1, and 0x71b3e0 names pilot-1.tga), no pilot ranks past 3 (a mech
 dropped on the pane redraws the pilots' inventory blocks, whose rank text past 3 is the original's uninitialized stack,
 0x006d6080), a mech with no box or a box with no parent is in no deployment slot (undeployMech reads null, 0x7162f9), and no
 press on a block's list in the network game (the test's mechs are not in the network game's list, so setInventory returns at
-0x71c8ff and the lists go stale after a pick-up). A round ends where the original still reads a null or overruns a weapon list
-(counted as abandoned); gui_logistics_l21_guards (ASan) has the port's guards for those.
+0x71c8ff and the lists go stale after a pick-up). No round may end early: where the original still reads or writes what it must
+not, the test fails with the reason, its address and the steps done. gui_logistics_l21_guards (ASan) has the port's guards.
 """
 import collections
 import ctypes
@@ -44,15 +46,17 @@ from original import finish  # noqa: E402
 from heaps import s32  # noqa: E402
 from test_widgets import Fail, u  # noqa: E402
 from unicorn import UcError  # noqa: E402
-from unicorn.x86_const import UC_X86_REG_FPSW  # noqa: E402
+from unicorn.x86_const import UC_X86_REG_EIP, UC_X86_REG_FPSW  # noqa: E402
 
 
 class WorldBroke(Exception):
-    pass
+    """The original read or wrote where it must not: the reason, with its address."""
+
 
 I32, P, S = ctypes.c_int32, ctypes.c_void_p, ctypes.c_char_p
 PI32 = ctypes.POINTER(I32)
 HANDLE_EVENT = 0x00716350
+REORDER_MECHS, REORDER_WARRIORS = 0x006faf10, 0x006fb1f0
 REMOVE_FROM_LIST, UPDATE_DISPLAY, REFIT_TEXT, SET_EXEC = 0x00707cf0, 0x0061e2e0, 0x006e0fd0, 0x00615880
 G = dict(dragging=0x00808698, iconX=0x0080869c, iconY=0x008086a0, pressed=0x008086a8, mechDrag=0x008086ac, itemDrag=0x008086b0,
          sliderDrag=0x008086b4, selected=0x008086b8, refitDown=0x008086bc, itemHit=0x008086c0, itemIndex=0x0079fff8,
@@ -62,6 +66,7 @@ SIGS = {
     'probe_l21_setup': ([], None), 'probe_l21_reset': ([I32], None), 'probe_l21_points': ([I32], None), 'probe_l21_costs': ([I32] * 3, None), 'probe_l21_desc': ([S, S], None),
     'probe_l21_event': ([I32] * 5, None), 'probe_l21_dump': ([PI32], I32), 'probe_l21_ticker': ([S], I32),
     'probe_l21_parent': ([I32, I32], None), 'probe_l21_box': ([I32, I32], None), 'probe_l21_mechdesc': ([I32, I32], None),
+    'probe_l21_partner': ([I32, I32, I32, S, S], None), 'probe_l21_lab': ([], None), 'probe_l21_pilot_back': ([I32], None),
     'probe_l21_lasty': ([I32], None), 'probe_l21_engine_min': ([I32, I32], None),
 }
 MECH_DESC = 0x006ed790
@@ -86,13 +91,12 @@ class L21(l20.L20):
             fn = getattr(p, name)
             fn.argtypes, fn.restype = args, res
         p.probe_l21_setup()
-        # no two-part weapon's partner is an engine: picking the weapon up takes its partner's item off the mech (0x71ee40 calls
-        # removeItem 0x6e80a0), and drawButtons then reads the block's engine stat (+0x580) from the freed item
+        # a two-part weapon's partner is ammo (form 10) past it in the table, as in the game's (docs/logistics.md, L21)
         form = lambda m: struct.unpack_from('<i', self.masters, m * 0x84 + 8)[0]  # noqa: E731
+        struct.pack_into('<i', self.masters, 255 * 0x84 + 8, 10)
         for m in range(255):
-            at = m * 0x84 + 0x65
-            if form(m) in (8, 9) and form(self.masters[at]) == 4:
-                self.masters[at] = next((n for n in range(self.masters[at] + 1, 256) if form(n) != 4), 0)
+            if form(m) in (8, 9):
+                self.masters[m * 0x84 + 0x65] = made_desc.choice([n for n in range(m + 1, 256) if form(n) == 10])
         o.write(o.r32(l20.l19.MASTER_LIST), bytes(self.masters))
         p.probe_l17_masters(256, bytes(self.masters))
         os.chdir(self.art_dir.name)
@@ -111,7 +115,7 @@ class L21(l20.L20):
         made = random.Random(252)
         for k in range(40):
             l20.l19.tga(Path(self.art_dir.name) / 'logart' / f'pilot{k:02d}.tga', 0x1c, 0x1c, made)
-        self.seen.update(events=0, presses=0, drops=0, moves=0, keys=0)
+        self.seen.update(events=0, presses=0, drops=0, moves=0, keys=0, steps=0, refills=0, pilots=0)
         o.stub_function(REMOVE_FROM_LIST, lambda o_: (self.log.extend([47, self.mech_id(o_.arg(0))]), 0)[1], 4)
         o.stub_function(UPDATE_DISPLAY, lambda o_: (self.log.extend([48, s32(zlib.crc32(self.orig_pixels(o_.r32(self.panes[1] + 0x4f4))[2]))]), 0)[1], 0)
         o.stub_function(REFIT_TEXT, lambda o_: (self.log.extend([81, self.hash_at(o_.arg(0))]), 0)[1], 4)
@@ -166,9 +170,14 @@ class L21(l20.L20):
                         o.write(stat, bytes([sids[k], hits[k]]))
                         o.u32(prev + 0x18 if prev else node + 0x38, stat)
                         prev = stat
-                    o.u32(self.mitems[i][-1][0] + 0x44, node)
+                    # in its place: 0x6e7ce0 and 0x6e80a0 want the list by falling id
+                    before, after = 0, o.r32(lst)
+                    while after and o.read(after, 1)[0] > partner:
+                        before, after = after, o.r32(after + 0x44)
+                    o.u32(node + 0x44, after)
+                    o.u32(before + 0x44 if before else lst, node)
                     o.u32(lst + 4, o.r32(lst + 4) + 1)
-                    p.probe_l19_item(i, partner, count, count, hits, sids)
+                    p.probe_l21_partner(i, partner, count, hits, sids)
                     self.mitems[i].append((node, count))
         head = o.r32(lg + 0x214)
         tails = {}
@@ -210,14 +219,49 @@ class L21(l20.L20):
                 o.u32(a + 0x40, index)
                 o.call(MECH_DESC, ecx=a, stack_args=(0,))
                 p.probe_l21_mechdesc(i, index)
+        self.fill_lab()
         # a mech with no box, or a box with no parent, undeployed from its slot: the original reads null (0x7162f9)
-        rows = [i for _, _, i in self.blocks if i not in boxless] or [-1]
-        free = [v for v in rows if v >= 0]
+        free = [row for row, a in enumerate(self.lab_mechs()) if self.mechs.index(a) not in boxless]
         for n in range(12):
             v = free.pop(r.randrange(len(free))) if free and r.random() < 0.3 else -1
             o.u32(lg + 0x2a0 + 8 * n, u(v))
             p.probe_l20_deployed(n, v)
         self.reset(r)
+
+    def lab_mechs(self):
+        o = self.o
+        a = o.r32(o.r32(self.logistics + 0x1cc))
+        while a:
+            yield a
+            a = o.r32(a + 0x254)
+
+    def fill_lab(self):
+        # every mech with a block is in the lab's list, its block's row its place there (placeBlocks, 0x707cf0's end)
+        o, p = self.o, self.probe
+        # one mech at a time, as the game moves them: 0x6faf10 loses the list's rest when two neighbors move at once
+        for a in self.mechs:
+            if o.r32(a + 0x74) == 0:
+                o.u32(a + 0x74, 1)
+                o.call(REORDER_MECHS, ecx=self.logistics)
+        if sorted(self.lab_mechs()) != sorted(self.mechs):
+            raise SystemExit('FAIL: a mech is missing from the lab\'s list')
+        for row, a in enumerate(self.lab_mechs()):
+            o.u32(o.r32(a + 0x244) + 0x4bc, row)
+        p.probe_l21_lab()
+
+    def refill_lab(self):
+        # a mech dropped on the pane has left the lab, and in the game its block with it (0x707cf0): back it comes
+        o = self.o
+        was = list(self.lab_mechs())
+        self.fill_lab()
+        now = list(self.lab_mechs())
+        for n in range(12):
+            v = s32(o.r32(self.logistics + 0x2a0 + 8 * n))
+            if v >= 0:
+                v = now.index(was[v])
+                o.u32(self.logistics + 0x2a0 + 8 * n, v)
+                self.probe.probe_l20_deployed(n, v)
+        self.seen['refills'] += 1
 
     def reset(self, r):
         o, p = self.o, self.probe
@@ -233,10 +277,37 @@ class L21(l20.L20):
         o.u32(bl.RESOURCE, self.points)
         p.probe_l21_reset(self.points)
 
+    def lab_pilots(self):
+        o = self.o
+        n = o.r32(o.r32(self.logistics + 0x1c0))
+        while n:
+            yield n
+            n = o.r32(n + 0xc)
+
+    def refill_pilots(self):
+        # the pilots dropped on the pane come back to the lab's list, and the mechs' pilots follow them (0x6fb3e0)
+        o, p = self.o, self.probe
+        was = list(self.lab_pilots())
+        gone = [n for n in self.bnodes if n not in was]
+        for n in gone:
+            o.u32(n + 0x8c, 1)
+            o.call(REORDER_WARRIORS, ecx=self.logistics)
+            p.probe_l21_pilot_back(self.pilots.index(n))
+        now = list(self.lab_pilots())
+        if sorted(now) != sorted(self.bnodes):
+            raise SystemExit('FAIL: a pilot is missing from the lab\'s list')
+        for i, a in enumerate(self.mechs) if gone else ():
+            pilot = s32(o.r32(a + 0xb4))
+            if pilot >= 0:
+                o.u32(a + 0xb4, now.index(was[pilot]))
+                self.set_deployed(i, o.r32(a + 0x78))
+        self.seen['pilots'] += len(gone)
+
     def assign(self, i, r):
         o, p = self.o, self.probe
         a = self.mechs[i]
-        b_index = [self.pilots.index(n) for n in self.bnodes]
+        self.refill_pilots()
+        b_index = list(self.lab_pilots())
         mode = r.choice(['none', 'warrior', 'list', 'list'] if b_index else ['none', 'warrior'])
         pilot, warrior, field84 = -1, r.randrange(len(self.pilots)), 0
         # one mech to a pilot, as the lab assigns them: a pilot shared by two mechs leaves one pointing past the list after the
@@ -280,7 +351,7 @@ class L21(l20.L20):
     def event(self, k, typ, lx, ly, key=0, absolute=None):
         o = self.o
         if self.pilot_gone(k):
-            return
+            raise WorldBroke(f'mech {self.blocks[k][2]} has a pilot index past the list')
         block, bid, _ = self.blocks[k]
         gx, gy = self.gxy(block)
         x, y = (lx + gx, ly + gy) if absolute is None else absolute
@@ -302,12 +373,12 @@ class L21(l20.L20):
         cond0 = [o.r32(a + 0x240) for a in self.mechs]
         try:
             o.call(HANDLE_EVENT, ecx=block, stack_args=(ev,))
-        except UcError:
-            raise WorldBroke()
+        except UcError as e:
+            raise WorldBroke(f'{e} at {o.uc.reg_read(UC_X86_REG_EIP):#x}')
         except (Fail, SystemExit) as e:
             if 'called Fatal' not in str(e):
                 raise
-            raise WorldBroke()
+            raise WorldBroke(str(e))
         codes = []
         j = start
         while j < len(self.log):
@@ -317,10 +388,12 @@ class L21(l20.L20):
         self.trace = (before, after, codes, cond0, [o.r32(a + 0x240) for a in self.mechs], list(self.entered))
         self.coverage[(typ, tuple(before), tuple(after), tuple(sorted(set(codes))))] += 1
         if self.heap_overrun():
-            raise WorldBroke()
+            raise WorldBroke('a weapon list written past its end (0x71bab0)')
         self.probe.probe_l21_event(bid, typ, x, y, key)
         self.seen['events'] += 1
         self.check(f'event {self.last} before/after/log {self.trace}')
+        if 47 in codes:
+            self.refill_lab()
 
     def heap_overrun(self):
         # a weapon list written past its end (a two-part weapon taken off a mech with no copy of its partner) leaves a block of under
@@ -463,8 +536,8 @@ class L21(l20.L20):
                     p.probe_l21_engine_min(bid, least)
                     try:
                         self.op(1, k, -1)
-                    except UcError:
-                        raise WorldBroke()
+                    except UcError as e:
+                        raise WorldBroke(f'setEngineSlider: {e} at {o.uc.reg_read(UC_X86_REG_EIP):#x}')
                     break
             cost = s32(o.r32(self.logistics + r.choice([0x494, 0x498, 0x49c])))
             self.set_points(r.choice([0, cost - 1, cost, 2 * cost + 1, 3 * cost, 100000]))
@@ -565,6 +638,7 @@ class L21(l20.L20):
         self.check(f'round {rnd}: built')
         for step in range(r.randrange(200, 300)):
             self.step(r, rnd, step)
+            self.seen['steps'] += 1
         self.compare_heap(self.lheap, 'logisticsHeap', f'round {rnd}: the end')
         self.seen['heaps'] += 1
         self.seen['rounds'] += 1
@@ -645,8 +719,8 @@ def main():
             t = L21()
             try:
                 t.run(r, rnd)
-            except WorldBroke:
-                t.seen.update(abandoned=1)
+            except WorldBroke as e:
+                t.fail(f'round {rnd}, {t.seen["steps"]} steps done, {getattr(t, "last", None)}: the original goes wrong: {e}')
             seen.update(t.seen)
             coverage.update(t.coverage)
     except Fail as e:
@@ -656,9 +730,9 @@ def main():
     if os.environ.get('L21_COVERAGE'):
         for key, n in sorted(t.coverage.items()):
             print(n, key)
-    finish(True, f'OK: the mech lab\'s repair blocks, handleEvent, {rounds} rounds ({s["events"]} events: {s["presses"]} presses, '
+    finish(True, f'OK: the mech lab\'s repair blocks, handleEvent, {rounds} whole rounds ({s["steps"]} steps, {s["events"]} events: {s["presses"]} presses, '
                  f'{s["moves"]} moves, {s["drops"]} releases, {s["keys"]} keys; {s["panes"]} pane compares, {s["ports"]} port compares, '
-                 f'{s["screens"]} screen compares, {s["heaps"]} heap compares, {s.get("abandoned", 0)} rounds abandoned where the original goes wrong), against the original')
+                 f'{s["screens"]} screen compares, {s["heaps"]} heap compares, {s["refills"]} mechs and {s["pilots"]} pilots back in the lab), against the original')
 
 
 if __name__ == '__main__':

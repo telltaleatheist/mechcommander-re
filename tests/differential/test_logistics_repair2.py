@@ -255,7 +255,7 @@ class L20(l19.L19):
         v = super().orig_l19()
         for b in range(len(self.blocks)):
             base = 50 * b
-            if v[base] != self.blocks[b][2]:
+            if v[base + 1] != self.blocks[b][2]:
                 raise SystemExit('FAIL: the repair blocks\' dump is not 50 words each')
             for k in (0, 2, 4, 6, 8):
                 v[base + 3 + k] = 0
