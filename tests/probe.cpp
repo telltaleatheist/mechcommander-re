@@ -6202,6 +6202,25 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
     case 478: ResourcePoints = a; purchaseUp = b; return 0;
     case 479: static_cast<PurchaseDlg*>(o)->amount = a; return 0;
     case 480: static_cast<ReusableDialog*>(o)->keepCallback = a; return 0;
+    // MC1-409's (dialog_corners.py).
+    case 481: static_cast<LogDialogBox*>(o)->redraw = a; return 0;
+    case 482: o->setEventRoutine(a ? wgLogEvent : nullptr); return 0;
+    case 485: {  // which of the button's fields getter a gives
+      auto* l = static_cast<lButton*>(o);
+      const void* got = a == 0 ? static_cast<void*>(l->getUpPicture()) : a == 1 ? l->getOverPicture() : a == 2 ? l->getDownPicture()
+                        : a == 3 ? static_cast<void*>(l->getGrayPicture()) : l->callback();
+      const void* const fields[] = {l->upPicture, l->downPicture, l->grayPicture, l->overPicture, l->callbackValue};
+      for (int32_t n = 0; n < 5; ++n)
+        if (got != nullptr && got == fields[n]) return n;
+      return -1;
+    }
+    case 486: {  // an lDialogButton (a 0) or an lButton made and deleted
+      lButton* l = a == 0 ? new lDialogButton : new lButton;
+      l->init(0, 0, 0x10, 0x10, nullptr);
+      delete l;
+      return 0;
+    }
+    case 487: static_cast<LogDialogBox*>(o)->setPort(static_cast<lObject*>(obj(a))->displayPort); return 0;
     case 440: static_cast<lSlider*>(o)->setCurrentValue(a); return 0;
     case 441:
       static_cast<lSlider*>(o)->minValue = a;

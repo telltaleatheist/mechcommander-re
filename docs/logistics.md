@@ -235,6 +235,8 @@ Quirks kept:
 - `RefitDialog::setText` turns the commas into periods to count them, then copies the text back; `draw` cuts each
   comma with a 0 as it writes the line, so the text is drawn once (`drawn`, +0x4f0) until set again.
 - `PurchaseDlg::init` keeps a title and a line of its own (the CRT's `new`), not the heap's; a replaced picture frees the old one.
+- `PurchaseDlg::drawBackground` with a type above 7 leaves its buffer as it was, so the picture it opens is named by the
+  amount ("1"). The game only passes 0 to 7.
 - The price and the points are written with the black font's width and the white font's pixels.
 - `RefitDialog::wrapText` after its last piece writes a space over the string's end and goes on reading the bytes
   after it: FIX (A), it stops there (docs/fixes.md).
@@ -247,7 +249,9 @@ dialog is a field of the `Logistics` (+0x18a8), not ported until L26; `logLobbyF
 dialog, ready for it.
 
 Tests: `tests/differential/test_logistics_dialogs.py` (the four dialogs and the buttons against the original, on the
-logistics panes' heap and pictures: 120 random calls a round), `gui_logistics_dialogs_guards` in `tests/test_gui.cpp`
+logistics panes' heap and pictures: 120 random calls a round, then the corners in `dialog_corners.py`, MC1-409: every
+branch both ways but the null tests of `new` and `delete`, pictures and buttons `init` always makes, and the ones
+docs/recheck.tsv names), `gui_logistics_dialogs_guards` in `tests/test_gui.cpp`
 (ASan).
 
 

@@ -11,10 +11,10 @@ exec routines, activate and deactivate; the purchase dialog's type, price, maxim
 activate, deactivate and routine; the plain box's two flags, activate and deactivate; and for all of them draws,
 displays, moves, resizes, ShowGUIWindow, deletes, the mouse (left down and up on the buttons and arrows, the
 arrows' timer), keys (return, escape, others), the buttons' own events, the timers, and the lobby-failed dialog's
-sequence on the reusable ones. After each call: its result, every object found (aObject's fields, its ports: sizes,
-panes and windows; each class's own fields), the application, the log (the events, the sounds, the display updates,
-the routines the dialogs call, the exec routines, the darkening), the objects' ports' pixels and every 8 calls the
-heaps.
+sequence on the reusable ones; then the corners in dialog_corners.py. After each call: its result, every object found
+(aObject's fields, its ports: sizes, panes and windows; each class's own fields), the application, the log (the
+events, the sounds, the display updates, the routines the dialogs call, the exec routines, the darkening), the
+objects' ports' pixels and every 8 calls the heaps.
 
 What the port stands in for (docs/fixes.md): the sound, UpdateDisplay, Logistics::darken (0x6fd090) and
 CancelToMPlayer (0x703800) are stubs on both sides, logged; the text of cLoadString is the exe's on both. A
@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import test_widgets as tw  # noqa: E402
 import test_logistics_panes as tp  # noqa: E402
 import test_logistics_controls as tc  # noqa: E402
+import dialog_corners  # noqa: E402
 from heaps import s32  # noqa: E402
 from original import finish  # noqa: E402
 from test_widgets import CLASSES, Fail, u  # noqa: E402
@@ -85,6 +86,7 @@ class Dialogs(tc.Controls):
             tga(art / 'logart' / f'{name}.tga', pw, ph, made)
         for kind in TYPES:
             tga(art / 'logart' / f'lspcb{kind}.tga', 20, 20, made)
+        tga(art / '1', 20, 20, made)  # a purchase of no known type names its picture by the amount (MC1-409)
         for name, (pw, ph) in (('dbox_top', (200, 30)), ('dbox_middle', (200, 14)), ('dbox_bottom', (200, 30)),
                                ('bh_okay', (0x3f, 0xe)), ('bg_okay', (0x3f, 0xe))):
             tga(art / f'{name}.tga', pw, ph, made)
@@ -189,7 +191,7 @@ class Dialogs(tc.Controls):
             raise
 
     def op_(self, op, i, a, b, c, d, e, text, what):
-        if op not in CALLS and op not in (460, 472, 474, 475, 476, 477, 478, 479, 480, 490):
+        if op not in CALLS and op not in (460, 472, 474, 475, 476, 477, 478, 479, 480, 481, 482, 485, 486, 487, 490):
             return super().op(op, i, a, b, c, d, e, text=text, what=what)
         o = self.o
         obj = self.objs[i]
@@ -226,10 +228,10 @@ class Dialogs(tc.Controls):
                 o.call(0x0060c460, ecx=given)
                 o.call(0x00710590, stack_args=(given,))
         elif op == 472:
-            o.u32(obj + (0x4bc if a == 0 else 0x4c0), u(b))
+            o.call(0x006df730 if a == 0 else 0x006df740, ecx=obj, stack_args=(u(b),))
         elif op == 474:
             routine = (self.dlg_cb1 if a == 0 else self.dlg_cb2) if b else 0
-            o.u32(obj + (0x4c8 if a == 0 else 0x4ec), routine)
+            o.call(0x006e0400 if a == 0 else 0x006e03f0, ecx=obj, stack_args=(routine,))
         elif op == 475:
             o.u32(obj + 0x4cc, u(a))
             o.u32(obj + 0x4d0, u(b))
@@ -262,6 +264,8 @@ class Dialogs(tc.Controls):
             event[0xe] = a & 0xff
             o.write(ev, bytes(event))
             self.vcall(obj, 'handleEvent', ev)
+        else:
+            want = dialog_corners.original_op(self, op, obj, a, b)
         got = self.probe.probe_wg_op(op, i, a, b, c, d, e, tbuf)
         if got != want:
             self.fail(f'{what}: op {op} on {i}: {got}, the original {want}')
@@ -443,10 +447,16 @@ def main():
     try:
         for rnd in range(rounds):
             calls = run_round(t, r, rnd, calls)
+        rd = Round(t, calls)
+        dialog_corners.Corners(t, rd, rounds).run()
+        calls = rd.n
+        none = [case for case in dialog_corners.CASES if not t.seen[case]]
+        if none:
+            finish(False, f'FAIL: no case of {none}')
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen
-    finish(True, f'OK: the logistics dialogs, {calls} calls in {rounds} rounds ({s["dialogs"]} dialogs, '
+    finish(True, f'OK: the logistics dialogs, {calls} calls in {rounds} rounds and the corners ({s["dialogs"]} dialogs, '
                  f'{s["texts"]} texts set, {s["activations"]} activations, {s["deleted"]} objects deleted by a call, '
                  f'{s["lpixels"]} logistics pixel compares, {s["heaps"]} heap compares), against the original')
 
