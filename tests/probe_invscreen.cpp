@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <utility>
 #include <vector>
 
 #include "Lib/Heap.h"
@@ -1683,6 +1684,7 @@ PROBE void probe_pb_info(int32_t w, int32_t h, const uint8_t* pixels) {
   pbScreen()->infoPort[0] = port;
   pbNodes.clear();
   mechPurchaseDrag = MechPurchaseDrag();
+  purchaseBlockHooks.dialog = invBlockHooks.dialog;
   purchaseBlockHooks.checkMaxUnits = nullptr;
   purchaseBlockHooks.mechPurchaseCallback = nullptr;
 }
@@ -1752,6 +1754,28 @@ PROBE void probe_pb_globals(int32_t dragging, int32_t pressed, int32_t resourceP
   ResourcePoints = resourcePoints;
 }
 
+// A plain aObject as the block's parent (on 1) or none (0): it counts the events handed on to it. Off guiHeap, and never deleted:
+// its destroy reads the heaps, which are gone at exit
+namespace {
+struct CountingParent : aObject {
+  int32_t events = 0;
+  void handleEvent(aEvent* event) override { events = events * 16 + event->type; }
+};
+CountingParent& countingParent = *::new CountingParent;
+}  // namespace
+PROBE void probe_pb_parent(int32_t n, int32_t on) { pbBlock(n)->parent = on != 0 ? &countingParent : nullptr; }
+// The events the parent got since the last call, a hex digit each
+PROBE int32_t probe_pb_parent_events() { return std::exchange(countingParent.events, 0); }
+PROBE void probe_pb_ticker(const char* text) { std::strcpy(logFields.ticker->text, text); }
+
+// how: 0 destroy, 1 the destructor alone, 2 delete
+PROBE void probe_pb_destroy(int32_t n, int32_t how) {
+  auto* block = pbBlock(n);
+  if (how == 0) block->destroy();
+  if (how == 1) block->~MechPurchaseBlock();
+  if (how == 2) delete block;
+}
+
 PROBE int32_t probe_pb_dump(int32_t* out) {
   int32_t n = 0;
   for (PurMechNode* node : pbNodes) {
@@ -1807,6 +1831,7 @@ PROBE void probe_pvb_info(int32_t w, int32_t h, const uint8_t* info, int32_t pan
   pbScreen()->vehiclePort = target;
   pvbNodes.clear();
   vehiclePurchaseDrag = VehiclePurchaseDrag();
+  purchaseBlockHooks.dialog = invBlockHooks.dialog;
   purchaseBlockHooks.checkMaxUnits = nullptr;
   purchaseBlockHooks.vehiclePurchaseCallback = nullptr;
   pvbTables.assign(2 * 35, {});
@@ -1883,6 +1908,16 @@ PROBE void probe_pvb_globals(int32_t dragging, int32_t pressed, int32_t resource
   vehiclePurchaseDrag.dragging = dragging;
   vehiclePurchaseDrag.pressed = pressed;
   ResourcePoints = resourcePoints;
+}
+
+PROBE void probe_pvb_parent(int32_t n, int32_t on) { pvbBlock(n)->parent = on != 0 ? &countingParent : nullptr; }
+
+// how: 0 destroy, 1 the destructor alone, 2 delete
+PROBE void probe_pvb_destroy(int32_t n, int32_t how) {
+  auto* block = pvbBlock(n);
+  if (how == 0) block->destroy();
+  if (how == 1) block->~VehiclePurchaseBlock();
+  if (how == 2) delete block;
 }
 
 PROBE int32_t probe_pvb_dump(int32_t* out) {

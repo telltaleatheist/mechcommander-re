@@ -10,8 +10,9 @@ Each round draws the blocks at rows, changes their stock, and sends mouse events
 drags, drops on and off the panes, the double click) with the resource points high or low. After each call: the vehicle pane's
 pixels, the blocks' state, the drag, the sounds and dialogs' calls (logged on both sides), the ticker and the logistics heap.
 
-What the port stands in for: checkMaxUnits and VehiclePurchaseCallback (L24b) are not run on either side's block, the dialogs'
-calls are logged.
+Each round ends with test_logistics_purblock.py's corners (MC1-405).
+
+What the port stands in for: VehiclePurchaseCallback (L24b, test_logistics_unitcb.py) is only logged, as are the dialogs' calls.
 """
 import ctypes
 import random
@@ -42,13 +43,15 @@ SIGS = {
     'probe_pvb_lookaside': ([S], None), 'probe_pvb_vehicle': ([I32] * 6 + [I32, S, S], None),
     'probe_pvb_item': ([I32, I32, I32, S], None), 'probe_pvb_block': ([I32] * 2, None), 'probe_pvb_draw': ([I32] * 2, None),
     'probe_pvb_event': ([I32] * 5, None), 'probe_pvb_set': ([I32] * 3, None), 'probe_pvb_globals': ([I32] * 3, None),
-    'probe_pvb_dump': ([PI32], I32), 'probe_pvb_rect': ([I32, PI32], None), 'probe_pvb_port_read': ([ctypes.c_char_p, I32], I32),
+    'probe_pvb_dump': ([PI32], I32), 'probe_pvb_parent': ([I32, I32], None), 'probe_pvb_destroy': ([I32, I32], None), 'probe_pvb_rect': ([I32, PI32], None), 'probe_pvb_port_read': ([ctypes.c_char_p, I32], I32),
 }
 ITEM_NAMES = pb.ITEM_NAMES
 W, H = 0x19a, 0x70
 
 
 class L24(pb.L23):
+    KIND, DRAG, DESTROY, DTOR = 'pvb', DRAG, 0x00723a10, 0x00723760
+
     def __init__(self):
         super().__init__()
         o, p = self.o, self.probe
@@ -245,6 +248,11 @@ class L24(pb.L23):
                 self.pevent(n, r.choice([up, up, 4, 6]), *self.point(r, n))
                 self.seen['clicks'] += 1
             self.check(what)
+        self.corners(rnd)
+
+    def stock(self, n, value):
+        self.o.u32(self.o.r32(self.nodes[n][0]) + 0x34, u(value))
+        self.probe.probe_pvb_set(n, 0, value)
 
 
 def main():
@@ -262,7 +270,7 @@ def main():
     s = total
     finish(True, f'OK: the vehicle purchase blocks, {rounds} rounds ({s["vnodes"]} blocks, {s["vdraws"]} draws, {s["pevents"]} events '
                  f'({s.get("sounds", 0)} sounds, {s.get("dialogs", 0)} dialogs, {s.get("drags", 0)} with a drag icon) in '
-                 f'{s["clicks"]} clicks, {s["ports"]} port compares, {s["screens"]} screen compares, {s["heaps"]} heap compares), '
+                 f'{s["clicks"]} clicks, {s["corners"]} rounds of corners, {s["ports"]} port compares, {s["screens"]} screen compares, {s["heaps"]} heap compares), '
                  f'against the original')
 
 
