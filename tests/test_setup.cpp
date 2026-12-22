@@ -644,7 +644,8 @@ TEST(mcg_setup_configure_saves_settings_without_the_game) {
   EXPECT(status == 0 && out.find("configure: menu: open (DISPLAY)") != std::string::npos &&
          out.find("configure: configure: done") != std::string::npos);
   EXPECT(read(user / "mcg.cfg").find("resolution = off\n") != std::string::npos);
-  EXPECT(read(user / "prefs.cfg") == C::withDirectDraw(orig, false) && read(game / "PREFS.CFG") == orig);
+  EXPECT(read(user / "prefs.cfg") == "FITini\r\n\r\n[MechCommander]\r\nb PaletteCycle=TRUE\r\nb DirectDraw=FALSE\r\nl Difficulty=0\r\n\r\nFITend\r\n");
+  EXPECT(read(game / "PREFS.CFG") == orig);
   out = runIn(d, "", "--status --write-dir '" + user.string() + "'", status);
   EXPECT(status == 0 && out.find("\"configure\": 1") != std::string::npos);
 }
