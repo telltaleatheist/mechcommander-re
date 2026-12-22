@@ -6128,6 +6128,9 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
       return 0;
     case 508: return static_cast<GenericScreen*>(o)->getPaletteFromArt(text) != nullptr;
     case 700: static_cast<MCSplashScreen*>(o)->showBlock(a); return 0;
+    case 703:  // MC1-441's: ScrollPane's own init with a background, on a file list
+      static_cast<ScrollPane*>(o)->ScrollPane::init(a, b, c, d, static_cast<const char*>(text));
+      return 0;
     case 702: delete o; return 0;
     case 710: {  // a message: eight bytes, the kind byte, then the text
       std::string message(9, '\0');
@@ -7124,7 +7127,31 @@ PROBE void probe_ls_callbacks(int32_t i, int32_t* out) {
       if (b->callbackValue->execRoutine == all[m]) out[k] = m;
     for (int32_t m = 0; m < 0x2a; ++m)
       if (splashHooks.menu[m] && b->callbackValue->execRoutine == splashHooks.menu[m]) out[k] = 100 + m;
+    void (*toggles[3])() = {splashHooks.easyToggle, splashHooks.regularToggle, splashHooks.hardToggle};
+    for (int32_t m = 0; m < 3; ++m)
+      if (b->callbackValue->execRoutine == toggles[m]) out[k] = 200 + m;
   }
+}
+
+// MC1-441's (filelist_corners.py): a splash screen constructed, its init not called.
+PROBE void probe_ls_splash_bare() { wgMade.push_back(new MCSplashScreen); }
+
+// A generic (splash 0) or splash screen given an lObject of 200 by 150, its picture cleared, before its own init.
+PROBE int32_t probe_ls_sized(int32_t splash, const char* path) {
+  FitIniFile fit;
+  if (fit.open(path, READ, 0x32) != 0) return -1;
+  GenericScreen* g = splash ? new MCSplashScreen : new GenericScreen;
+  g->lObject::init(0, 0, 200, 150, nullptr, nullptr);
+  aPort* p = g->lportValue;
+  std::memset(p->bitmap()->buffer, 0, size_t(p->width()) * size_t(p->height()));
+  if (splash)
+    static_cast<MCSplashScreen*>(g)->init(&fit);
+  else
+    g->init(&fit);
+  fit.close();
+  g->setEventRoutine(wgLogEvent);
+  wgMade.push_back(g);
+  return int32_t(wgMade.size()) - 1;
 }
 
 // MC1-248's: the two drop fonts the inventory blocks write in.

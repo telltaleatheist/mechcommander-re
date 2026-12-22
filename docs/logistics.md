@@ -340,11 +340,16 @@ What the port stands in for (FIX (A), docs/fixes.md): the splash screen's button
 Tests: `tests/differential/test_smuti.py` (random texts of words and every code, on and off a port, the text, the state
 and the line buffer after each against the original's real SMUTI, and codes cut short: `%c` with nothing, at the end, or
 with 0x50 letters, `%f` and `%t` with nothing after), `test_logistics_screens.py` (now with splash
-screens: all the element types but the tool button, every callback number, the blocks, `showBlock`, the timers) and
+screens: all the element types, every callback number, the blocks, `showBlock`, the timers; after its random rounds,
+`filelist_corners.py`'s cases for the file list, the generic screen and the splash screens, `destroy` among them,
+MC1-441) and
 `test_logistics_chat.py` (messages, resize, reset, events, timers, delete, and a button's release and the keys with a parent
 and with none, MC1-409; the original's lChatInput made an lObject by its vtable), `gui_logistics_splash_chat_guards` in `tests/test_gui.cpp` (ASan).
 
-Left out of the differential tests: the tool button (type 10: `lToolButton`'s own `init` is not ported), a negative
+A splash screen destroyed while it has a background frees the port all the splash screens share; the game only deletes
+them (the destructor lets go of the port first), so the tests destroy only screens without one.
+
+Left out of the differential tests: a negative
 color index (the original reads before the font table), a line cut short by the end of the text, characters from 0x80
 (the original's `VFX_character_draw` crashes on them), clicks on a splash screen's file list (the file screens'
 routines), and a chat line taller than its pane; each is a FIX (A) guard checked in the guards test, or a case the

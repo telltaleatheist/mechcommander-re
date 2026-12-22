@@ -14,6 +14,7 @@ object found (aObject's fields, its ports, each class's own fields: the names, m
 elements, the palette), the log (events, sounds, callbacks), the pixels and every 8 calls the heaps.
 Each of the first four rounds ends with file lists 15 to 42 high (no tile of the bar's picture, one or two), with
 lgWhiteFont and with none.
+After the last round, filelist_corners.py's cases (MC1-441).
 
 What the port stands in for (docs/fixes.md): the sound, Cancel and the screens' callbacks are logged stubs on both
 sides, _findfirst and _findnext list the folder on the original's side; the Logistics' fields (the mission number
@@ -31,6 +32,7 @@ import test_widgets as tw  # noqa: E402
 import test_logistics_controls as tc  # noqa: E402
 import test_logistics_panes as tp  # noqa: E402
 import test_logistics_dialogs as td  # noqa: E402
+import filelist_corners as fc  # noqa: E402
 from heaps import s32  # noqa: E402
 from original import finish  # noqa: E402
 from test_widgets import CLASSES, Fail, u  # noqa: E402
@@ -368,7 +370,7 @@ class Screens(td.Dialogs):
         return self.op_s(op, i, a, b, c, d, e, text, what)
 
     def op_s(self, op, i, a, b, c, d, e, text, what):
-        if op not in CALLS and op not in (505, 506, 507, 508, 509, 701, 702):
+        if op not in CALLS and op not in (505, 506, 507, 508, 509, 701, 702, 703, 715):
             return super().op(op, i, a, b, c, d, e, text=text, what=what)
         o = self.o
         obj = self.objs[i] if i >= 0 else 0
@@ -390,6 +392,10 @@ class Screens(td.Dialogs):
             self.set_log(a, b, c, d, e)
         elif op == 507:
             self.set_screens(a, b, c, d, e)
+        elif op == 703:
+            self.vcall(obj, 'init', a, b, c, d, taddr)
+        elif op == 715:
+            o.u32(obj + 0x474, self.objs[a] if a >= 0 else 0)
         elif op == 702:
             o.call(o.r32(o.r32(obj)), ecx=obj, stack_args=(1,))
         elif op == 701:
@@ -747,13 +753,16 @@ def main():
     try:
         for rnd in range(rounds):
             calls = run_round(t, r, rnd, calls)
+        corners = fc.Corners(t, write_folder)
+        corners.run(Round(t, calls))
+        calls += corners.n
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the logistics file list and generic screen, {calls} calls in {rounds} rounds ({s["lists"]} lists, {s["short"]} short, '
                  f'{s["screens"]} screens, {s["splashes"]} splash screens, {s["blocks"]} showBlock calls, {s["files"]} file scans, {s["selects"]} selections, {s["shown"]} shows, {s["clicks"]} clicks on a selection, '
                  f'{s["deleted"]} objects deleted by a call, {s["lpixels"]} logistics pixel compares, {s["heaps"]} heap '
-                 f'compares), against the original')
+                 f'compares; corners: {", ".join(f"{s[c]} {c}" for c in fc.CASES)}), against the original')
 
 
 if __name__ == '__main__':
