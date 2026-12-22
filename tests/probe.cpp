@@ -2704,6 +2704,7 @@ PROBE void probe_smk_time(uint32_t ms) {
 #include "Terrain/terrtxm.h"
 #include "Terrain/vertex.h"
 #include "ai/move.h"
+#include "gui/aanim.h"
 #include "gui/asystem.h"
 #include "gui/events.h"
 namespace {
@@ -6563,6 +6564,105 @@ PROBE int32_t probe_lp_pixels(int32_t i, int32_t which, uint8_t* out) {
   }
   std::memcpy(out, from, n);
   return int32_t(n);
+}
+
+// MC1-409's (test_logistics_panes.py's corners, port_corners.py): one lPort on its own, and an lObject's fields and calls.
+namespace {
+lPort* pcPort = nullptr;
+}  // namespace
+// 0 new, 1 init(a, b, c), 2 init(name), 3 resize(a, b), 4 destroy, 5 delete; `screen`: screenPort names it meanwhile. The result.
+PROBE int32_t probe_pc_port(int32_t op, int32_t a, int32_t b, int32_t c, const char* name, int32_t screen) {
+  aPort* const kept = screenPort;
+  if (screen) screenPort = pcPort;
+  int32_t result = 0;
+  switch (op) {
+    case 0: pcPort = new lPort; result = pcPort != nullptr; break;
+    case 1: result = pcPort->init(a, b, c); break;
+    case 2: result = pcPort->init(name); break;
+    case 3: result = pcPort->resize(a, b); break;
+    case 4: pcPort->destroy(); break;
+    default: delete pcPort; pcPort = nullptr; break;
+  }
+  screenPort = kept;
+  return result;
+}
+// Its size, pane and window; its pixels (how many, -1 none).
+PROBE int32_t probe_pc_state(int32_t* out) {
+  std::vector<int32_t> v;
+  lpPort(v, pcPort);
+  std::copy(v.begin(), v.end(), out);
+  return int32_t(v.size());
+}
+PROBE int32_t probe_pc_pixels(uint8_t* out) {
+  if (!pcPort || !pcPort->bitmap() || !pcPort->bitmap()->buffer) return -1;
+  const size_t n = size_t(pcPort->width()) * size_t(pcPort->height());
+  std::memcpy(out, pcPort->bitmap()->buffer, n);
+  return int32_t(n);
+}
+// A new lObject, its init not called: the next made object.
+PROBE void probe_pc_object() { wgMade.push_back(new lObject); }
+// Made object k: 0 init(a, b, c, d), 1 its routines set, 2 setIcon(name), 3 setAnimation(name), 4 aObject's
+// setBackground(name), 5 to 8 the application's grab, text, modal and current object, 9 HideMe(a), 10 deleted, 11 destroy.
+PROBE int32_t probe_pc_call(int32_t k, int32_t op, int32_t a, int32_t b, int32_t c, int32_t d, const char* name) {
+  auto* o = static_cast<lObject*>(wgMade[size_t(k)]);
+  switch (op) {
+    case 0: return o->init(a, b, c, d, nullptr, nullptr);
+    case 1:
+      o->setPaintRoutine(reinterpret_cast<void (*)(aObject*)>(const_cast<void*>(wgRoutines[0])));
+      o->setEventRoutine(wgLogEvent);
+      return 0;
+    case 2: return o->setIcon(name);
+    case 3: return o->setAnimation(name);
+    case 4: return o->aObject::setBackground(name);
+    case 5: application->grab(o); return 0;
+    case 6: application->setText(o); return 0;
+    case 7: application->setModalObject(o); return 0;
+    case 8: application->setCurrentObject(o); return 0;
+    case 9: o->HideMe(a); return 0;
+    case 11: o->destroy(); return 0;
+    default: delete o; return 0;
+  }
+}
+// One aAnimation on its own: 0 new, 1 init(name), 2 loadShape(name), 3 destroy, 4 deleted (its shapes left in guiHeap, as the
+// original's). Then its frame, frames, whether it has shapes, width and height.
+PROBE int32_t probe_pc_anim(int32_t op, const char* name, int32_t* out) {
+  static aAnimation* a = nullptr;
+  int32_t result = 0;
+  switch (op) {
+    case 0: a = new aAnimation; break;
+    case 1: result = a->init(name); break;
+    case 2: result = a->loadShape(name); break;
+    case 3: a->destroy(); break;
+    default: delete a; a = nullptr; return 0;
+  }
+  const int32_t v[] = {a->frame, a->frames, a->shapes != nullptr, a->widthValue, a->heightValue};
+  std::copy(v, v + 5, out);
+  return result;
+}
+// Made object k's stateValue, showing, hidden, slide, hideDirection, savedX, savedY and animating set.
+PROBE void probe_pc_set(int32_t k, const int32_t* v) {
+  aObject* o = wgMade[size_t(k)];
+  o->stateValue = v[0], o->showing = v[1], o->hidden = v[2], o->slide = v[3];
+  o->hideDirection = uint8_t(v[4]), o->savedX = v[5], o->savedY = v[6], o->animating = v[7];
+}
+// The application's text, modal and current objects; then object k's (-1: none) hideDirection, savedX, savedY, the icon's
+// size, its icon's and animation's frame, frames, width and height (-9: none), and
+// whether it has aObject's background.
+PROBE int32_t probe_pc_more(int32_t k, int32_t* out) {
+  std::vector<int32_t> v{wgIndex(application->textObject()), wgIndex(application->modalObject()), wgIndex(application->currentObject())};
+  if (k >= 0) {
+    aObject* o = wgMade[size_t(k)];
+    v.insert(v.end(), {o->hideDirection, o->savedX, o->savedY, o->iconW, o->iconH});
+    for (const aAnimation* a : {o->iconValue, o->animationValue}) {
+      if (a)
+        v.insert(v.end(), {a->frame, a->frames, a->widthValue, a->heightValue});
+      else
+        v.push_back(-9);
+    }
+    v.push_back(o->backgroundPort != nullptr);
+  }
+  std::copy(v.begin(), v.end(), out);
+  return int32_t(v.size());
 }
 
 // --- MC1-75: the shell's leftovers (Asystem.cpp): the palette helpers, parseCommandLine, ScrollScreen ---

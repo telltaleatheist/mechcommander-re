@@ -1120,7 +1120,9 @@ current for nine events in ten, and each round ends with the cases that random c
 current, keys with and without a parent, each side of the block's and the inventory pane's edges, a drop with no drag icon, the
 briefing block on and off its pane, a pilot let go on and off the pane, and a vehicle with no weapons. The port matched.
 `screen_corners` (MC1-409) selects a mech and a vehicle in each inventory mode, whichever was picked last, over the other list's
-picture. `diff_logistics_repscreen`'s corners (MC1-409) take each event with another screen current, the cheat
+picture, and makes each list change with four units, which fit the pane, and five, which don't.
+The panes' and ports' corners (`port_corners.py`) are in `docs/gui.md`, under `diff_logistics_panes`.
+`diff_logistics_repscreen`'s corners (MC1-409) take each event with another screen current, the cheat
 key with Ctrl, Alt, both and neither, and the screen destroyed twice. The jumps no case can take are named in docs/recheck.tsv.
 
 ## L23: the purchase mech list and block (MC1-254)

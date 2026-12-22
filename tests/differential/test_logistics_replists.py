@@ -75,7 +75,7 @@ class L22(l19.L19):
         for k in l19.NAMES:
             for prefix, w, h in (('lscflv', 0x78, 0xc), ('vmask', 0x4b, 0x64)):
                 l19.tga(art / 'logart' / f'{prefix}{k:02d}.tga', w, h, made)
-        self.seen.update(vdraws=0, selects=0, lists=0, events=0, drags=0, corners=0, dropped=0)
+        self.seen.update(vdraws=0, selects=0, lists=0, events=0, drags=0, corners=0, dropped=0, long=0)
         self.vblocks = []
         self.cr = random.Random(2531)  # the corners' own stream
         # off the logistics heap, as the port's: the brief blocks' parent, and a repair block's whose handleEvent (+0x54) logs
@@ -465,6 +465,7 @@ class L22(l19.L19):
                 for block in (0, 1):
                     self.draw_screen(i, block)
                     self.check(f'corners: the background, a mech selected, off {odd}, its block {block}')
+        self.long_lists(v, i)
         mechs = o.r32(self.logistics + 0x1cc)
         kept = bytes(o.read(mechs, 8))
         o.write(mechs, bytes(8))
@@ -473,6 +474,25 @@ class L22(l19.L19):
         self.check('corners: a vehicle removed, no mechs')
         o.write(mechs, kept)
         p.probe_rv_no_mechs(0)
+
+    def long_lists(self, v, i):
+        """Each list change with 4 units, which fit the pane (0x1cc high), and with 5, which don't: the lists' counts raised."""
+        o, p = self.o, self.probe
+        at = [o.r32(self.logistics + off) + 4 for off in (0x1cc, 0x1d0)]
+        mechs, vehicles = (o.r32(a) for a in at)
+        for total in (4, 5):
+            for op in (5, 7, 6, 8):
+                if op in (7, 8) and i < 0:
+                    continue
+                o.u32(at[0], total - min(vehicles, 2)), o.u32(at[1], min(vehicles, 2))
+                p.probe_l17_counts(total - min(vehicles, 2), min(vehicles, 2))
+                self.rvcall(op, v if op in (5, 6) else -1, 0 if op in (5, 6) else i, -1)
+                self.check(f'corners: {total} units in the list')
+                self.seen['long'] += int(total > 4)
+        o.u32(at[0], mechs), o.u32(at[1], vehicles)
+        p.probe_l17_counts(mechs, vehicles)
+        self.rvcall(5, v, 0, -1)
+        self.check('corners: the lists as they were')
 
     def events(self, r, nm, nv):
         """A click, a drag and a release, on one vehicle block: the selected one more often, inside its rectangle most of the time."""
@@ -581,7 +601,7 @@ def main():
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the vehicle repair blocks and the repair lists, {rounds} rounds ({s["vdraws"]} draws, {s["selects"]} selects, '
-                 f'{s["lists"]} list changes, {s["events"]} events in {s["drags"]} clicks, {s["corners"]} rounds of corners with {s["dropped"]} drops on the pane, {s["blocks"]} blocks, {s["ports"]} port compares, {s["screens"]} screen compares, '
+                 f'{s["lists"]} list changes, {s["events"]} events in {s["drags"]} clicks, {s["corners"]} rounds of corners with {s["dropped"]} drops on the pane and {s["long"]} changes to lists longer than it, {s["blocks"]} blocks, {s["ports"]} port compares, {s["screens"]} screen compares, '
                  f'{s["heaps"]} heap compares), against the original')
 
 

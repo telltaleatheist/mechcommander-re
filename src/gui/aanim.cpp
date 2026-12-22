@@ -4,6 +4,7 @@
 
 #include "Lib/File.h"
 #include "Lib/Heap.h"
+#include "Vfx/canvas.h"
 #include "Vfx/sprites.h"
 #include "Vfx/vfx.h"
 #include "crt/clock.h"
@@ -14,6 +15,7 @@ aAnimation::~aAnimation() {
   frameRateValue = 15.0f;
   frame = 0;
   frames = 0;
+  sprites::forgetTable(shapes);  // FIX (A): docs/fixes.md (aAnimation::loadShape)
   shapes = nullptr;
   widthValue = 0;
   heightValue = 0;
@@ -26,6 +28,7 @@ int32_t aAnimation::init(const char* shapeName) {
   heightValue = 0;
   frameRateValue = 15.0f;
   if (shapes) {
+    sprites::forgetTable(shapes);  // FIX (A): docs/fixes.md (aAnimation::loadShape)
     guiHeap->free(shapes);
     shapes = nullptr;
   }
@@ -40,6 +43,7 @@ void aAnimation::destroy() {
   widthValue = 0;
   heightValue = 0;
   if (shapes) {
+    sprites::forgetTable(shapes);  // FIX (A): docs/fixes.md (aAnimation::loadShape)
     guiHeap->free(shapes);
     shapes = nullptr;
   }
@@ -47,6 +51,7 @@ void aAnimation::destroy() {
 
 int32_t aAnimation::loadShape(const char* shapeName) {
   if (shapes) {
+    sprites::forgetTable(shapes);  // FIX (A): docs/fixes.md (aAnimation::loadShape)
     guiHeap->free(shapes);
     shapes = nullptr;
   }
@@ -65,6 +70,7 @@ int32_t aAnimation::loadShape(const char* shapeName) {
   shapes = static_cast<uint8_t*>(guiHeap->malloc(size));
   if (!shapes) return 3;
   file.read(shapes, int32_t(size));
+  sprites::registerTable(shapes, size);  // FIX (A): docs/fixes.md (aAnimation::loadShape)
   file.close();
   frames = VFX_shape_count(shapes);
   frame = 0;

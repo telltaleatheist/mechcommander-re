@@ -959,7 +959,13 @@ A line of text drawn in its depth's turn in each frame's draw list: `drawlist.md
   (`setScrollPos`, `setSliderPos`, `setDisplayPort` with each argument, `setChildren`, `eraseSlider`,
   `setUpSlider`, `FillBox`, `setBackground`, `addChild`, moves, sizes, drawing, showing, deletes). After each, every
   object, its ports' pixels and the logistics heap byte for byte. The original's blocks are kept as they were made
-  and put back when it frees them, so a block reused later starts the same on both sides. Seeds 1 to 3 by hand too.
+  and put back when it frees them, so a block reused later starts the same on both sides. Seeds 1 to 3 by hand too. Then the
+  corners (`port_corners.py`, MC1-409): an `lPort` made, freed, given pictures that are there, missing and empty,
+  with the heap full at each block; an `lObject` with an icon, an animation and a background, in each state, sliding
+  out and back in each direction, with its animation's clock and a child's, deleted and destroyed first (what
+  `lObject::destroy` leaves, `~aObject` lets go of, so a delete alone hides it); and an `aAnimation` set twice, to a missing file and to
+  an empty one, then deleted, with the port's count of registered shape tables back where it began each time and none
+  stale (`docs/fixes.md`, `aAnimation::loadShape`).
   - **Left out:** what crashes or overruns in the original and is guarded here (`gui_logistics_guards` below): an
     `lObject` given a port being drawn, displayed or on the screen; panes under 40 high or resized taller than their
     bar; pane events with no parent; a first child 0 high; `setUpSlider` with no content; a missing picture.

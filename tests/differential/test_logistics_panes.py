@@ -18,7 +18,7 @@ resizes, FillBox, backgrounds, children added, and objects deleted (lObject's de
 more children undeleted). After each call: its result; every object found (aObject's fields, its ports: their
 sizes, panes and windows; a scroll pane's fields and the drag's globals), the application (the timers, the object
 with the mouse), the log of events; every port's, bar's and thumb's pixels and the screen's; every 8 calls the
-three heaps. Last everything deleted and the heaps compared again.
+three heaps. Last everything deleted and the heaps compared again. Then the corners in port_corners.py.
 
 Left out: what crashes the original or runs past its memory, guarded in the port (FIX (A), checked by
 gui_logistics_guards in mcgtests): drawing, displaying, filling or showing an lObject given a port (no port of its own; so
@@ -35,6 +35,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import port_corners  # noqa: E402
 import test_widgets as tw  # noqa: E402
 from heaps import s32  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_EAX  # noqa: E402
@@ -567,13 +568,14 @@ def main():
     try:
         for rnd in range(rounds):
             calls = run_round(t, r, rnd, calls)
+        corners = port_corners.Corners(t, 409).run()
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the logistics panes, {calls} calls in {rounds} rounds ({s["bar"]} gestures on the bar, '
                  f'{s["drags"]} moves held, {s["contents"]} contents set, {s["deleted"]} objects deleted by a call, '
                  f'{s["leaked"]} first children left by lObject\'s destroy, {s["lpixels"]} logistics pixel compares, '
-                 f'{s["heaps"]} heap compares), against the original')
+                 f'{s["heaps"]} heap compares; {corners} calls in the corners), against the original')
 
 
 if __name__ == '__main__':
