@@ -563,6 +563,10 @@ Quirks kept:
 - The movie's window is given the movie's width and height as its right and bottom, not the corner.
 - `calcTonnages` allocates its picture port and never frees it (the original's leak; the port does the same).
 - The tonnage totals truncate after every add: 12.9 and 12.9 are 12 and 24, not 25.
+- In multiplayer, `mpCalcTonnages` first looks for one unit of the row that is in its list. For a vehicle it looks up the
+  vehicle of the first row's slot in the same column, not the row's own (`0x006db92b`). Any index in the list, and -1, finds
+  a vehicle, so the totals only differ when the first row's slot holds an index past the list's end: then the row shows 0.
+  No way for a player to leave such an index was found: every writer of the slots keeps it in the list (MC1-409).
 - The ticker's text pane is one row wider than its buffer (L5); the test masks the heap's end marker it lands on.
 
 Stand-ins (FIX (A), docs/fixes.md): `BriefingScreenHooks`: the routines the screen calls that belong to later stories (the
@@ -570,8 +574,10 @@ buttons' screens, the cheat codes, the exit, `Mission::StartScenario`, the sessi
 
 Tests: `diff_logistics_briefscreen` (`tests/differential/test_logistics_briefscreen.py`) runs the original's own
 `BriefingScreen::init` and functions beside the port's on random forces and slots, single-player and multiplayer, comparing
-the calls to the stand-ins, the timers, the ticker's text, the state, the logistics heap and every pixel of the screen. The
-movie itself is not played there (the Smacker player has its own tests); `gui_logistics_l12_guards` (ASan) runs the
+the calls to the stand-ins, the timers, the ticker's text, the state, the logistics heap and every pixel of the screen. Two
+of its rounds also run the corners (`tests/differential/screen_corners.py`, MC1-409): the movie opened, played, stopped and
+over (its pictures stand in; the Smacker player has its own tests), the screen shown and hidden, every hover tip, the
+launch's refusals and its too-many-units dialog, the chat timer, empty lists, a unit index past its list and `destroy`; `gui_logistics_l12_guards` (ASan) runs the
 wild inputs: a deployed mech and vehicle with no block, drop zones at 1e9 meters, a force over the limit, a missing movie.
 `diff_logistics_brief` (L11) now runs the original's real `setUpDeploy`, `calcTonnages` and `drawTonnageBar` too. Each of its rounds
 ends with events to every briefing box: the keys must reach the box's parent, and a press on its scroll bar must take the mouse.

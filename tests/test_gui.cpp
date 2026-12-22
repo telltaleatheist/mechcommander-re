@@ -34,6 +34,7 @@
 #include "Sound/soundsys.h"
 #include "abl/abldbug.h"
 #include "check.h"
+#include "crt/ftol.h"
 #include "gui/abutton.h"
 #include "gui/afont.h"
 #include "gui/ahelp.h"
@@ -3510,6 +3511,19 @@ TEST(gui_logistics_l12_guards) {
   screen->setUpDeploy();
   screen->calcTonnages();
   screen->drawTonnageBar();
+  // Indexes no list has, in every slot: they weigh nothing (the original reads through 0).
+  const auto strays = [&](int32_t list) {
+    for (int32_t i = 0; i < 12; ++i) {
+      logFields.deployedMech[i][0] = list == 0 ? 0x40 : -1;
+      logFields.deployedMech[i][1] = list == 1 ? 0x40 : -1;
+    }
+  };
+  for (int32_t list : {0, 1, 2}) {
+    strays(list);
+    if (list < 2) curDeployTonnage = 77;
+    screen->calcTonnages();
+    EXPECT(curDeployTonnage == 0);
+  }
 
   // Positions far off the map: the markers are clipped, the lines too.
   events.MPlayer = &guiNetwork(1, 2);
@@ -3522,6 +3536,18 @@ TEST(gui_logistics_l12_guards) {
   for (int32_t i = 0; i < 8; ++i) logFields.mpPositionTail[i] = far[4 + i];
   screen->drawBackground();
   screen->mpCalcTonnages();
+  // The same in a network game: with a team in slot 4's group the sum runs with no look first, and with a mech beside them.
+  for (int32_t home : {1, 2}) {
+    events.MPlayer = &guiNetwork(1, home);
+    for (int32_t list : {0, 1, 2}) {
+      strays(list);
+      logFields.deployedMech[3][0] = 0;
+      curDeployTonnage = 77;
+      screen->mpCalcTonnages();
+      EXPECT(curDeployTonnage == crt_ftol(double(mech->curTonnage)));
+    }
+  }
+  strays(2);
   screen->setUpOperation();
   screen->setUpMission();
   aEvent launch = at(1, 0x210, 0x150);

@@ -818,11 +818,11 @@ void BriefingScreen::mpCalcTonnages() {
         if (logFields.deployedMech[slot][0] < 0) {
           if (logFields.deployedMech[slot][1] >= 0) {
             logFields.vehiclesB->getVehicleInfo(logFields.deployedMech[slot][1], vehicle);
-            total = crt_ftol(double(total) + double(vehicle->curTonnage));
+            if (vehicle != nullptr) total = crt_ftol(double(total) + double(vehicle->curTonnage));  // FIX (A): docs/fixes.md (BriefingScreen::mpCalcTonnages)
           }
         } else {
           logFields.mechsB->getMechInfo(logFields.deployedMech[slot][0], &mech);
-          total = crt_ftol(double(total) + double(mech->curTonnage));
+          if (mech != nullptr) total = crt_ftol(double(total) + double(mech->curTonnage));
         }
       }
     };
@@ -836,7 +836,7 @@ void BriefingScreen::mpCalcTonnages() {
         LogVehicle* foundVehicle = nullptr;
         if (logFields.deployedMech[slot][0] < 0) {
           if (logFields.deployedMech[slot][1] >= 0) {
-            logFields.vehiclesB->getVehicleInfo(logFields.deployedMech[slot][1], foundVehicle);
+            logFields.vehiclesB->getVehicleInfo(logFields.deployedMech[i][1], foundVehicle);  // 0x006db92b: [i], not [slot]
             if (foundVehicle != nullptr) {
               sum();
               curDeployTonnage += total;
@@ -891,12 +891,12 @@ void BriefingScreen::calcTonnages() {
         if (logFields.deployedMech[slot][1] >= 0) {
           LogVehicle* vehicle = nullptr;
           logFields.vehiclesB->getVehicleInfo(logFields.deployedMech[slot][1], vehicle);
-          total = crt_ftol(double(total) + double(vehicle->curTonnage));
+          if (vehicle != nullptr) total = crt_ftol(double(total) + double(vehicle->curTonnage));  // FIX (A): docs/fixes.md (BriefingScreen::mpCalcTonnages)
         }
       } else {
         LogMech* mech = nullptr;
         logFields.mechsB->getMechInfo(logFields.deployedMech[slot][0], &mech);
-        total = crt_ftol(double(total) + double(mech->curTonnage));
+        if (mech != nullptr) total = crt_ftol(double(total) + double(mech->curTonnage));
       }
     }
   };

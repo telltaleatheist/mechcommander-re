@@ -2,8 +2,9 @@
 map, the slot covers and, in a multiplayer game, the drop zones' markers), display, destroy, mpCalcTonnages, setUpMission,
 setUpOperation, StopSmackerMovies, ShowGUIWindow and handleEvent (the hover tips, the clicks, the launch, the keys, the
 timers) against the original x86 running the real functions, on test_logistics_brief.py's world. The routines the screen
-calls that belong to later stories, the sounds, the chat and the timers are logged on both sides. The movie is not played
-(no movie name): the Smacker player has its own tests (docs/movies.md).
+calls that belong to later stories, the sounds, the chat and the timers are logged on both sides. screen_corners.py adds the
+cases the random steps leave out. The movie is started and stopped, not shown: the Smacker player has its own tests
+(docs/movies.md).
 
     python3 -I tests/differential/test_logistics_briefscreen.py [rounds] [seed]
 """
@@ -18,6 +19,7 @@ import test_logistics_brief as tbr  # noqa: E402
 import test_widgets as tw  # noqa: E402
 from heaps import s32  # noqa: E402
 from original import finish  # noqa: E402
+from screen_corners import CASES, ScreenCorners  # noqa: E402
 from test_logistics_panes import LOBJ_NEW, LOBJ_VTABLE, LOBJ_INIT  # noqa: E402
 from test_widgets import Fail, u  # noqa: E402
 
@@ -392,10 +394,15 @@ def f32b(x):
     return struct.unpack('<I', struct.pack('<f', x))[0]
 
 
+class CorneredScreen(ScreenCorners, Screen):
+    pass
+
+
 def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 12
     r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 239)
-    t = Screen()
+    t = CorneredScreen()
+    t.corner_setup()
     calls = 0
     try:
         for rnd in range(rounds):
@@ -420,7 +427,10 @@ def main():
             for k in range(40):
                 t.step12(r, rnd, k)
                 calls += 1
+            cornered = t.cases.get('rounds', 0) < 2 and t.corners(rnd)
             t.finish_round(rnd)
+            if cornered:
+                t.closing()
             t.o.call(DELETE, ecx=t.fs, stack_args=(1,))
             t.probe.probe_s12_free()
             t.o.u32(t.logistics + 0x4b4, t.saved_current)
@@ -431,10 +441,14 @@ def main():
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen
+    missing = [case for case in CASES if not t.cases.get(case)]
+    if missing:
+        finish(False, f'FAIL: no case of {", ".join(missing)}')
+    corners = ', '.join(f'{n} {case}' for case, n in t.cases.items())
     finish(True, f'OK: the briefing screen, {calls} steps in {rounds} rounds ({s["screens"]} screens, {s["mp"]} multiplayer, '
                  f'{s["events"]} events: {s["hovers"]} hovers, {s["clicks"]} clicks, {s["keys"]} keys, {s["timers"]} timers; '
                  f'{s["backgrounds"]} backgrounds, {s["ops"]} operations; {s["launches"]} launches, {s["ready"]} ready, '
-                 f'{s["main"]} main, {s["purchase"]} purchase, {s["repair"]} repair, {s["exits"]} exits), against the original')
+                 f'{s["main"]} main, {s["purchase"]} purchase, {s["repair"]} repair, {s["exits"]} exits; corners: {corners}), against the original')
 
 
 if __name__ == '__main__':

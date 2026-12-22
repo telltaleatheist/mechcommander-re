@@ -6,6 +6,7 @@
 
 #include "HonorB.h"
 #include "Lib/Heap.h"
+#include "Smacker/smacker.h"
 #include "Object/objtype.h"
 #include "Object/cmponent.h"
 #include "Vfx/vfx.h"
@@ -139,6 +140,7 @@ PROBE void probe_bs_poke(int32_t kind, int32_t index, int32_t offset, int32_t va
       case 0xac: m->freeTonnage = f; break;
       case 0xb0: m->weaponTonnage = f; break;
       case 0x78: m->deployed = value; break;
+      case 0x7c: m->required = value; break;
       default: m->part[offset - 0xc8] = uint8_t(value); break;
     }
   } else {
@@ -146,6 +148,7 @@ PROBE void probe_bs_poke(int32_t kind, int32_t index, int32_t offset, int32_t va
     if (offset == 0x84) v->field84 = value;
     if (offset == 0x24) v->curTonnage = f;
     if (offset == 0x78) v->deployed = value;
+    if (offset == 0x7c) v->required = value;
   }
 }
 
@@ -464,7 +467,7 @@ lObject* fsWindow = nullptr;
 std::vector<int32_t> fsLog;
 MultiPlayer fsNet;
 aObject* fsSaved = nullptr;
-int32_t fsChannel = 0, fsTeam = 0, fsHome = 0, fsSlot = 0;
+int32_t fsChannel = 0, fsJoins = 0, fsTimerFlags = 0, fsTeam = 0, fsHome = 0, fsSlot = 0;
 std::string fsMission, fsName;
 
 void fsPush(std::initializer_list<int32_t> v) { fsLog.insert(fsLog.end(), v); }
@@ -499,7 +502,7 @@ PROBE void probe_s12_world(const char* terrain, const char* mission, int32_t ski
   h.startScenario = [](char*) { fsPush({66}); };
   h.isChannelPlaying = [](int32_t c) {
     fsPush({67, c});
-    return fsChannel;
+    return fsChannel > 0 ? fsChannel-- : 0;
   };
   h.showSessionScreen = [](int32_t s) { fsPush({75, s}); };
   h.removeLobbyTimers = []() { fsPush({76, 7, 76, 8}); };
@@ -510,6 +513,7 @@ PROBE void probe_s12_world(const char* terrain, const char* mission, int32_t ski
   };
   logGenHooks.updateDisplay = []() {
     fsPush({68});
+    if (fsJoins != 0) events.MPlayer = &fsNet;
     return int32_t(0);
   };
 }
@@ -621,6 +625,88 @@ PROBE void probe_s12_free() {
     delete fsScreen;
     fsScreen = nullptr;
   }
+}
+
+// The screen's cases the random steps leave out (screen_corners.py).
+PROBE void probe_bsc_dialog() {
+  logFields.reusableDialog = new ReusableDialog;
+  logFields.reusableDialog->init(0, 0, 0, 0, nullptr);
+}
+PROBE void probe_bsc_set(int32_t what, int32_t value) {
+  switch (what) {
+    case 0: fsChannel = value; break;
+    case 1: fsJoins = value; break;
+    case 2: logFields.currentScreen = value != 0 ? fsScreen : nullptr; break;
+    case 3: fsScreen->showing = value; break;
+    case 4: fsScreen->chatBlinking = value; break;
+    case 5:  // the lobby screens' timer flags: 1 the purchase screen's, 2 the lab's, -1 the random steps'
+      fsTimerFlags = value;
+      briefingScreenHooks.removeLobbyTimers = value < 0 ? +[]() { fsPush({76, 7, 76, 8}); } : +[]() {
+        if ((fsTimerFlags & 1) != 0) fsPush({76, 7});
+        if ((fsTimerFlags & 2) != 0) fsPush({76, 8});
+      };
+      break;
+    case 6: fsScreen->movieWindow->ShowGUIWindow(value); break;
+    case 7: logFields.mechsB->count = value; break;
+    case 8: logFields.requiredAssigned = value; break;
+    case 9: events.MPlayer = value != 0 ? static_cast<void*>(&fsNet) : nullptr; break;
+    case 10: fsScreen->field4d4 = value; break;
+    case 12:
+      for (LogMechList* l : {logFields.mechsA, logFields.mechsB})
+        for (LogMech* m = l->head; m != nullptr; m = m->next) m->required = 0;
+      for (LogVehicleList* l : {logFields.vehiclesA, logFields.vehiclesB})
+        for (LogVehicle* v = l->head; v != nullptr; v = v->next) v->required = 0;
+      break;
+    case 11: application->AddTimer(fsScreen, uint32_t(value), 500, 0, 0, 0); break;
+    default: break;
+  }
+}
+PROBE int32_t probe_bsc_get(int32_t what) {
+  switch (what) {
+    case 0: return int32_t(events.MPlayer != nullptr);
+    case 1: return fsScreen->movieWindow->showing;
+    case 2: return fsScreen->numChildren;
+    case 3: return fsScreen->mechPane != nullptr ? fsScreen->mechPane->numberOfChildren() : -1;
+    case 4: return fsScreen->smack != nullptr ? int32_t(fsScreen->smack->Width) : -1;
+    case 5: return fsScreen->smack != nullptr ? int32_t(fsScreen->smack->Height) : -1;
+    case 6: return fsScreen->missionPane != nullptr ? 1 : 0;
+    case 7: return fsScreen->movieWindow->widthValue;
+    case 8: return fsScreen->movieWindow->heightValue;
+    case 9: return fsScreen->movieWindow->xValue;
+    case 10: return fsScreen->movieWindow->yValue;
+    default: return -1;
+  }
+}
+PROBE void probe_bsc_movie(const char* path, const char* name) {
+  static std::string kept;
+  kept = name != nullptr ? name : "";
+  logFields.movieName = name != nullptr ? kept.c_str() : nullptr;
+  std::strncpy(moviePath, path, sizeof moviePath - 1);
+}
+PROBE void probe_bsc_movie_end(int32_t w, int32_t h, const char* pixels) {
+  auto* port = new lPort;
+  port->init(w, h, -1);
+  std::memcpy(port->bitmap()->buffer, pixels, size_t(w) * size_t(h));
+  fsScreen->movieEndPort = port;
+}
+// setUpDeploy with a list of B empty for the call: which 0 on the brief test's screen, 1 on the whole screen.
+PROBE void probe_bsc_deploy(int32_t which, int32_t noMechs, int32_t noVehicles) {
+  LogMechList* const mechs = logFields.mechsB;
+  LogVehicleList* const vehicles = logFields.vehiclesB;
+  LogMech* const mechHead = mechs->head;
+  LogVehicle* const vehicleHead = vehicles->head;
+  const int32_t mechCount = mechs->count, vehicleCount = vehicles->count;
+  if (noMechs != 0) mechs->head = nullptr, mechs->count = 0;
+  if (noVehicles != 0) vehicles->head = nullptr, vehicles->count = 0;
+  (which == 0 ? bsScreen : fsScreen)->setUpDeploy();
+  mechs->head = mechHead, mechs->count = mechCount;
+  vehicles->head = vehicleHead, vehicles->count = vehicleCount;
+}
+// A pane of its own, made and destroyed (MCX.EXE's deleting destructor 0x006da980 frees it only when told to).
+PROBE void probe_bsc_pane() {
+  auto* pane = new ScrollPane;
+  pane->init(0x20, 0x20, 3, 3, static_cast<const char*>(nullptr));
+  delete pane;
 }
 
 // L25 (docs/logistics.md): PurchaseScreen, on the L12 world.
