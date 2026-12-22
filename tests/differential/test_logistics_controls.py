@@ -218,8 +218,9 @@ class Controls(Panes):
             self.compare_heap(self.lheap, 'logisticsHeap', what)
 
     # --- making ---
-    def make_c(self, kind, x, y, w, h, between=()):
-        """between: a slider's blocks of the logistics heap to free after its constructor, before its init."""
+    def make_c(self, kind, x, y, w, h, between=(), name=None):
+        """between: a slider's blocks of the logistics heap to free after its constructor, before its init.
+        name: init's text (a scroll text's)."""
         o = self.o
         self.probe.probe_lp_between(len(between), (ctypes.c_uint32 * len(between))(*between))
         a = o.call(LOBJ_NEW, stack_args=(SIZE[kind],))
@@ -237,11 +238,11 @@ class Controls(Panes):
         if kind == TEXT:
             want = s32(o.call(tp.LOBJ_INIT, ecx=a, stack_args=(u(x), u(y), u(w), u(h), 0, 0)))
         else:
-            want = s32(self.vcall(a, 'init', x, y, w, h, 0))
+            want = s32(self.vcall(a, 'init', x, y, w, h, self.cstr(name.decode()) if name else 0))
         self.vcall(self.objs[0], 'addChild', a)
         o.u32(a + 0x4a0, self.log_event)
         self.made.append(a)
-        got = self.probe.probe_lp_make(kind, x, y, w, h, None, 0, 0, 0, 0, 1)
+        got = self.probe.probe_lp_make(kind, x, y, w, h, name, 0, 0, 0, 0, 1)
         if got != want:
             self.fail(f'make {NAMES[kind]}: init gave {got}, the original {want}')
         self.walk()

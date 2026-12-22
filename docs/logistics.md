@@ -204,13 +204,21 @@ What the port stands in for (FIX (A), docs/fixes.md): the sound, `UpdateDisplay`
 `diff_logistics_controls` gives both sides the same sessions (the original's lists, the port's through a DirectPlay
 that reports them) and compares the list read, the games and the left sessions.
 
+The scroll tab's drag crashes in the original (FIX (A)/(bug), docs/fixes.md: `LogScrollTabEventHandler`). The
+differential test still compares it, for one call at a time: on the original's side the box's `+0x4c8` (its second
+highlighted line) holds the tab and `aScrollTextObject::CalcFirstPixel` jumps to `lScrollTextObject`'s; the port's
+bug-fix switch is on for that call. So the port's fix is checked against what the handler does with the right two
+pointers: the clamp of the tab to the track, and the first pixel.
+
 The four picture setters (`lButton::setUpPicture`, `setOverPicture`, `setGrayPicture`, `setDownPicture`) share one routine, `loadPicture`: the old picture's port is freed, a new one is read from the file, and a failure frees the new one again and leaves the slot empty. With no room for the port itself the file is still
 opened and reported (`readPicture`, docs/fixes.md; `lSlider`'s constructor does the same).
 
 Tests: `tests/differential/test_logistics_controls.py` (the five controls and their children against the original, on
 the logistics panes' heap and pictures: 100 random calls a round, and a text box whose buffer is set to no size, new
 and in place of one; then `control_corners.py`, MC1-441: a button made and its pictures read with the heap full at each
-block, a slider with no thumb or no event routine, and the game list's sessions), `gui_logistics_controls_guards` in
+block, a slider with no thumb or no event routine, the game list's sessions, and the scroll text: its `init` with and
+without a name and with the heap full at each block, printing to the buffer's end, null lines, sizes, clicks and its
+tab's events), `gui_logistics_controls_guards` in
 `tests/test_gui.cpp` (ASan).
 
 ## L3: the dialogs (MC1-231)

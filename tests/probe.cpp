@@ -6626,10 +6626,20 @@ PROBE int32_t probe_pc_call(int32_t k, int32_t op, int32_t a, int32_t b, int32_t
     case 8: application->setCurrentObject(o); return 0;
     case 9: o->HideMe(a); return 0;
     case 11: o->destroy(); return 0;
-    case 12: return static_cast<aObject*>(o)->init(a, b, c, d, nullptr);  // the class's own (MC1-441)
+    case 12: return static_cast<aObject*>(o)->init(a, b, c, d, *name ? name : nullptr);  // the class's own (MC1-441)
     case 13: o->setEventRoutine(nullptr); return 0;
+    case 14: static_cast<lScrollTextObject*>(o)->Print(nullptr, uint8_t(a)); return 0;
+    case 15: static_cast<lScrollTextObject*>(o)->PrintWrapped(nullptr, uint8_t(a), b); return 0;
+    case 16: return static_cast<lScrollTextObject*>(o)->getTextLine(a, nullptr, b);
+    case 17: static_cast<lScrollTextObject*>(o)->firstPixel = a; return 0;
     default: delete o; return 0;
   }
+}
+// The bug-fix switch set for one call, and what it was (MC1-441: the scroll tab's drag).
+PROBE int32_t probe_sc_fixes(int32_t on) {
+  const int32_t was = mcfix::options().bugFixes;
+  mcfix::options().bugFixes = on != 0;
+  return was;
 }
 // One aAnimation on its own: 0 new, 1 init(name), 2 loadShape(name), 3 destroy, 4 deleted (its shapes left in guiHeap, as the
 // original's). Then its frame, frames, whether it has shapes, width and height.
