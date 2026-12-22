@@ -46,11 +46,6 @@ from unicorn import UcError  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_FPSW  # noqa: E402
 
 
-_create_string_buffer = ctypes.create_string_buffer
-# The screens' check reads each port into 256 KB; the lab's inventory list grows past that as the drops add items.
-ctypes.create_string_buffer = lambda n, *a: _create_string_buffer(0x100000 if n == 0x40000 else n, *a)
-
-
 class WorldBroke(Exception):
     pass
 

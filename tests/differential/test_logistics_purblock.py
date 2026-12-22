@@ -105,7 +105,6 @@ class L23(l19.L19):
         self.xr = random.Random(2305)
 
     def build(self, r):
-        bl.inv.PANE_W = 0x19a + 0xd  # the whole block and the scroll strip: its item list starts at 0x14a
         super().build(r)
         o, p, lg = self.o, self.probe, self.logistics
         w, h = 0x19a, 0x70

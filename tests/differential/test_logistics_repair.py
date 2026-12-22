@@ -123,6 +123,7 @@ class L19(l17.L17):
 
     # --- the world ---
     def build(self, r):
+        bl.inv.PANE_W = 0x19a + 0xd  # the whole block and the scroll strip: its list starts at 0x143
         super().build(r)
         o, p, lg = self.o, self.probe, self.logistics
         p.probe_l19_world()

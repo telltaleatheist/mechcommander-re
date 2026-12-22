@@ -51,10 +51,11 @@ SIGNATURES = {
     'probe_ivs_warrior': ([I32] * 2, None), 'probe_ivs_item': ([I32] * 4, None), 'probe_ivs_purmech': ([I32] * 4, None),
     'probe_ivs_purvehicle': ([I32], None), 'probe_ivs_purpilot': ([I32] * 2, None), 'probe_ivs_blank': ([I32] * 3 + [S], None),
     'probe_ivs_set': ([I32] * 2, None), 'probe_ivs_call': ([I32] * 4, None), 'probe_ivs_dump': ([PI32, I32], I32),
-    'probe_ivs_blockfields': ([I32, I32, PI32], I32), 'probe_ivs_pixels': ([I32, P, PI32], I32),
+    'probe_ivs_blockfields': ([I32, I32, PI32], I32), 'probe_ivs_pixels': ([I32, P, I32, PI32], I32),
     'probe_ivs_screen_pixels': ([I32, P], I32), 'probe_ivs_log': ([PI32, I32], I32),
 }
 SCREEN_W, SCREEN_H, INV_W, INV_H, PANE_W, PANE_H = 0x280, 0x1e0, 0xb8, 0x110, 0xe0, 0x120
+PIXEL_ROOM = 0x100000
 BACKDROPS = ['lsciim', 'lsciip', 'lsciic', 'lsciiv', 'lscdwm', 'lscdwp', 'lscdwc', 'lscdwv']
 GENERIC, COMP_INV, COMP_PUR = 0, 1, 2
 FIELDS = {3: ((0x4bc, 0), (0x4c0, 1)), 4: ((0x4bc, 0), (0x4c0, 1), (0x4c8, 2)), GENERIC: ((0x4bc, 0), (0x4c0, 1), (0x4c8, 2)), COMP_INV: ((0x4c0, 3), (0x504, 4)), COMP_PUR: ((0x4bc, 5), (0x4c0, 6))}
@@ -374,14 +375,16 @@ class Inv(tp.Panes):
                 self.fail(f'{what}: block {bid}\'s numbers: port {list(fields[:m])}, original {want}')
         for k in range(8):
             port = self.orig_port(k)
-            buf = ctypes.create_string_buffer(0x40000)
+            buf = ctypes.create_string_buffer(PIXEL_ROOM)
             dims = (I32 * 2)()
-            m = p.probe_ivs_pixels(k, buf, dims)
+            m = p.probe_ivs_pixels(k, buf, PIXEL_ROOM, dims)
             if port == 0:
-                if m >= 0:
+                if m != -1:
                     self.fail(f'{what}: port {k} is made on the port\'s side only')
                 continue
             w, h, pixels = self.orig_pixels(port)
+            if m == -2:
+                self.fail(f'{what}: port {k} is {dims[0]} by {dims[1]}, past the {PIXEL_ROOM} bytes read')
             if m < 0 or (dims[0], dims[1]) != (w, h) or buf.raw[:m] != pixels:
                 at = next((i for i in range(min(m, len(pixels))) if buf.raw[i] != pixels[i]), None) if m >= 0 else None
                 self.fail(f'{what}: port {k} differs: port {(dims[0], dims[1]) if m >= 0 else None}, original {(w, h)}, at {at}')

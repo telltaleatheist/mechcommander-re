@@ -407,13 +407,14 @@ PROBE void probe_ivs_addresses(uint32_t* out) {
   for (int32_t k = 0; k < 8; ++k) out[k] = uint32_t(reinterpret_cast<uintptr_t>(knownPort(k)));
   for (int32_t k = 0; k < 4; ++k) out[8 + k] = uint32_t(reinterpret_cast<uintptr_t>(ivPanes[size_t(k)]->fullPort));
 }
-PROBE int32_t probe_ivs_pixels(int32_t k, uint8_t* out, int32_t* dims) {
+PROBE int32_t probe_ivs_pixels(int32_t k, uint8_t* out, int32_t room, int32_t* dims) {
   lPort* port = knownPort(k);
   if (port == nullptr) return -1;
   dims[0] = port->width();
   dims[1] = port->height();
   const size_t n = size_t(port->width()) * size_t(port->height());
   if (port->bitmap() == nullptr || port->bitmap()->buffer == nullptr) return -1;
+  if (n > size_t(room)) return -2;
   std::memcpy(out, port->bitmap()->buffer, n);
   return int32_t(n);
 }

@@ -82,6 +82,7 @@ class CB(l17.L17):
 
     # --- the world ---
     def build(self, r):
+        inv.PANE_W = 0x19a + 0xd  # the whole block and the scroll strip
         super().build(r)
         o, p, lg = self.o, self.probe, self.logistics
         self.stock = []
