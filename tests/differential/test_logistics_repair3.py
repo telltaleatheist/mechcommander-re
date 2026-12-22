@@ -34,6 +34,7 @@ import os
 import random
 import struct
 import sys
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -74,7 +75,7 @@ TIPS = [(1, 0x1c, 0x6a, 0x6c), (0x72, 5, 0x7a, 0x6a), (0x88, 2, 0xd2, 5), (0xea,
 
 
 class L21(l20.L20):
-    LENGTHS = {**l20.L20.LENGTHS, 47: 2, 48: 1, 81: 2, 82: 1}
+    LENGTHS = {**l20.L20.LENGTHS, 47: 2, 48: 2, 81: 2, 82: 1}
     HIGH_RANKS = False
 
     def __init__(self):
@@ -112,7 +113,7 @@ class L21(l20.L20):
             l20.l19.tga(Path(self.art_dir.name) / 'logart' / f'pilot{k:02d}.tga', 0x1c, 0x1c, made)
         self.seen.update(events=0, presses=0, drops=0, moves=0, keys=0)
         o.stub_function(REMOVE_FROM_LIST, lambda o_: (self.log.extend([47, self.mech_id(o_.arg(0))]), 0)[1], 4)
-        o.stub_function(UPDATE_DISPLAY, lambda o_: (self.log.extend([48]), 0)[1], 0)
+        o.stub_function(UPDATE_DISPLAY, lambda o_: (self.log.extend([48, s32(zlib.crc32(self.orig_pixels(o_.r32(self.panes[1] + 0x4f4))[2]))]), 0)[1], 0)
         o.stub_function(REFIT_TEXT, lambda o_: (self.log.extend([81, self.hash_at(o_.arg(0))]), 0)[1], 4)
         o.stub_function(SET_EXEC, lambda o_: (self.log.extend([82]), 0)[1], 4)
         fake = o.alloc(0x40)

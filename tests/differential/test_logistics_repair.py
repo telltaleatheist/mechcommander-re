@@ -49,7 +49,7 @@ MASTER_LIST, NUM_MASTER = 0x007dd054, 0x007dd050
 R_KIND = 6
 inv.FIELDS[R_KIND] = ((0x4bc, 0),)
 NAMES = [1, 2, 3, 5, 0xe, 0x10]
-SLOTS = {0: (0x10e8, 0x19a, 0x70), 5: (0x110c, 0x40, 0xe), 7: (0x1114, 0x40, 0xe), 8: (0x1118, 0x40, 0xe), 9: (0x111c, 0x40, 0xe)}
+SLOTS = {0: (0x10e8, 0x19d, 0x70), 5: (0x110c, 0x40, 0xe), 7: (0x1114, 0x40, 0xe), 8: (0x1118, 0x40, 0xe), 9: (0x111c, 0x40, 0xe)}
 SIGS = {
     'probe_l17_setup': ([], None), 'probe_l17_masters': ([I32, S], None),
     'probe_l19_setup': ([], None), 'probe_l19_world': ([], None), 'probe_l19_port': ([I32, I32, I32, S], None),
@@ -88,7 +88,7 @@ class L19(l17.L17):
         self.seen.update(draws=0, refits=0, backgrounds=0, ports=0)
         art = Path(self.art_dir.name)
         made = random.Random(250)
-        for name, w, h in [('lsrupm05', 0x10, 0x0c), ('lsbbkm00', 0x19a, 0x70), ('lsrupm09', 0x10, 0x58), ('lsrupm11', 0xb0, 0x10),
+        for name, w, h in [('lsrupm05', 0x10, 0x0c), ('lsbbkm00', 0x1ab, 0x6f), ('lsrupm09', 0x10, 0x58), ('lsrupm11', 0xb0, 0x10),
                            ('lsrupm12', 0xb0, 0x10), ('lsrupm13', 0xb0, 0x10)]:
             tga(art / 'logart' / f'{name}.tga', w, h, made)
         for k in NAMES:
@@ -123,7 +123,7 @@ class L19(l17.L17):
 
     # --- the world ---
     def build(self, r):
-        bl.inv.PANE_W = 0x19a + 0xd  # the whole block and the scroll strip: its list starts at 0x143
+        bl.inv.PANE_W = 0x1aa  # 0x7066e1, 0x707597
         super().build(r)
         o, p, lg = self.o, self.probe, self.logistics
         p.probe_l19_world()
@@ -360,7 +360,7 @@ class L19(l17.L17):
         self.build(r)
         self.dests = []
         for _ in range(2):
-            self.new_dest(r, r.choice([0x19a, 0x1b0]), r.choice([0x70, 0x80]))
+            self.new_dest(r, r.choice([0x19a, 0x1ab]), r.choice([0x6f, 0x80]))
         self.check(f'round {rnd}: built')
         for step in range(r.randrange(25, 60)):
             what = f'round {rnd} step {step}'

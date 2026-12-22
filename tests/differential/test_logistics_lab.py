@@ -59,19 +59,23 @@ def put32(v, at, x):
 
 
 def shape_table(r, shapes=16):
-    """A VFX shape table of `shapes` pictures, 25 by 30, in the recolored palette entries and others."""
+    """A VFX shape table of `shapes` pictures, 25 by 30, in the recolored palette entries and others. A row's skips may take it
+    past the 25 (it runs on into the next row), but never past the picture's last pixel: the original writes on into the next
+    heap block there (0x6b7f00), and the port drops the pixel (FIX (A), docs/fixes.md: sprites::Canvas)."""
     head = 8 + 8 * shapes
     data, offsets = bytearray(), []
     for _ in range(shapes):
         offsets.append(head + len(data))
         shape = bytearray(24)
         put32(shape, 8, 0), put32(shape, 12, 0), put32(shape, 16, 24), put32(shape, 20, 29)
-        for _ in range(30):
-            at = 0
+        for row in range(30):
+            at, spare = 0, 25 * (29 - row)
             while at < 25 and r.random() < 0.85:
                 n = min(r.randrange(1, 9), 25 - at)
                 if r.random() < 0.3:
-                    shape += bytes([1, r.randrange(0, 4)])
+                    skip = min(r.randrange(0, 4), spare)
+                    spare -= skip
+                    shape += bytes([1, skip])
                     at += 0  # a skip does not count toward the width
                 elif r.random() < 0.5:
                     shape += bytes([2 * n, r.choice([0xe7, 0xe8, 0xea, 0xe7, r.randrange(256)])])

@@ -60,7 +60,7 @@ class L22(l19.L19):
         p.probe_br_font()
         art = Path(self.art_dir.name)
         made = random.Random(22)
-        for name, w, h in (('lsrupv00', 0x19a, 0x70), ('lsbbkv00', 0x19a, 0x70)):
+        for name, w, h in (('lsrupv00', 0x19d, 0x70), ('lsbbkv00', 0x1ab, 0x6f)):
             l19.tga(art / 'logart' / f'{name}.tga', w, h, made)
         for k in l19.NAMES:
             for prefix, w, h in (('lscflv', 0x70, 0x60), ('vmask', 0x40, 0x50)):

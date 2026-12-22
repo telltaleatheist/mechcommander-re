@@ -1586,7 +1586,14 @@ PROBE void probe_l21_setup() {
   };
   mechRepairHooks.removeMechFromList = [](LogInvScreen*, LogMech* m) { ivbLog({47, ivbMechId(m)}); };
   logGenHooks.updateDisplay = []() {
-    ivbLog({48});
+    lPort* port = ivPanes[1]->fullPort;
+    const uint8_t* at = port->bitmap()->buffer;
+    uint32_t crc = 0xffffffffu;
+    for (int32_t i = 0; i < port->width() * port->height(); ++i) {
+      crc ^= at[i];
+      for (int32_t bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+    }
+    ivbLog({48, int32_t(~crc)});
     return int32_t(0);
   };
 }
