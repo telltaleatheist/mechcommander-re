@@ -587,12 +587,21 @@ PROBE int32_t probe_ivb_pilot(const int32_t* s, const char* picture) {
 }
 
 // The block's handleEvent (kind 0 mech, 1 pilot) for an event.
+// Fills the stack below with text, so a buffer nothing wrote is never empty by luck.
+[[gnu::noinline]] static void ivbFillStack() {
+  volatile char fill[0x8000];
+  for (size_t i = 0; i < sizeof fill; ++i) fill[i] = i % 64 == 63 ? '\0' : 'A';
+}
+
+PROBE void probe_ivb_rank(int32_t id, int32_t rank) { reinterpret_cast<PilotInventoryBlock*>(ivBlocks[size_t(id)])->warrior->rank = rank; }
+
 PROBE void probe_ivb_event(int32_t id, int32_t kind, int32_t type, int32_t x, int32_t y, int32_t key) {
   aEvent e;
   e.type = type;
   e.x = x;
   e.y = y;
   e.key = uint8_t(key);
+  ivbFillStack();
   if (kind == 0)
     reinterpret_cast<MechInventoryBlock*>(ivBlocks[size_t(id)])->handleEvent(&e);
   else

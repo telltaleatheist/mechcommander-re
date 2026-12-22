@@ -588,7 +588,7 @@ void PilotInventoryBlock::handleEvent(aEvent* event) {
     log.drawPilotSkillBar(pilot, 1, 0x56, 0x1a4, 0, 0x36, height(), screen->lport());
     log.drawPilotSkillBar(pilot, 2, 0x56, 0x1ad, 0, 0x36, height(), screen->lport());
     picture->copyTo(screen->lport()->frame(), 9, 0x196, 1);
-    char rank[256];
+    char rank[256] = {};  // FIX (A): docs/fixes.md (InventoryBlock)
     switch (pilot->rank) {
       case 0: cLoadString(thisInstance, 0x70, rank, 0xfe); break;
       case 1: cLoadString(thisInstance, 0x71, rank, 0xfe); break;

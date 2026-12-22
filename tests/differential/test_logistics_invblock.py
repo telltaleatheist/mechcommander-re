@@ -29,7 +29,7 @@ import test_logistics_invscreen as inv  # noqa: E402
 import test_logistics_lab as lab  # noqa: E402
 import test_widgets as tw  # noqa: E402
 from heaps import s32  # noqa: E402
-from original import finish  # noqa: E402
+from original import STACK_TOP, finish  # noqa: E402
 from test_logistics_panes import LOBJ_NEW, LPORT_INIT  # noqa: E402
 from heaps import MALLOC  # noqa: E402
 from test_widgets import Fail, u  # noqa: E402
@@ -49,12 +49,14 @@ PILOT_STATS, PILOT_HEALTH, PILOT_CLEAR = 0x0071b3e0, 0x0071b940, 0x0071b300
 DRAG = 0x00808060  # the nine drag globals: mechDragging, X, Y, selling, pilotCounter, pilotDragging, X, Y, selling
 GLOBAL_MECH, RESOURCE = 0x00808050, 0x00808638
 FONT_YELLOW, FONT_BLUE = 0x007ab190, 0x007ab194
+STACK_LOW, STACK_HIGH = STACK_TOP - 0x9000, STACK_TOP - 0x1000  # below every call's frame
 TEXT = ['Atlas', 'Madcat', 'Heavy', 'Light', 'Medium', 'Armor 9', 'Ammo 12', 'Dire Wolf', 'Hawk', 'Fox', 'Wolf', 'pilot']
 PICTURES = ['pia.tga', 'pib.tga', 'pic.tga']
 SIGS = {
     'probe_ivb_setup': ([S], None), 'probe_ivb_world': ([I32, I32, P, I32], None), 'probe_ivb_mech': ([PI32], I32),
     'probe_ivb_pilot': ([PI32, S], I32), 'probe_ivb_event': ([I32] * 6, None), 'probe_ivb_sell': ([I32] * 4, None),
     'probe_ivb_dump': ([PI32], I32), 'probe_ivb_select': ([I32], None), 'probe_ivb_addchild': ([I32], None),
+    'probe_ivb_rank': ([I32, I32], None),
     'probe_ivb_fonts': ([], None), 'probe_ivb_dead': ([I32], None), 'probe_bs_fade': ([S], None), 'probe_ivb_solo': ([I32], None), 'probe_lab_shapes': ([I32, I32, P, I32], None),
     'probe_lab_skill_range': ([ctypes.c_float, ctypes.c_float], None), 'probe_load_strings': ([S], I32), 'probe_s12_ticker': ([S], I32),
 }
@@ -77,7 +79,7 @@ class Blocks(inv.Inv):
             fn = getattr(p, name)
             fn.argtypes, fn.restype = args, res
         o.call(0x0075f92b)  # _cfltcvt_init: sprintf's floating point
-        self.seen.update(events=0, sells=0, drags=0, drops=0, speeches=0)
+        self.seen.update(events=0, sells=0, drags=0, drops=0, speeches=0, ranks=0)
         art = Path(self.art_dir.name)
         made = random.Random(248)
         for name in PICTURES:
@@ -465,6 +467,8 @@ class Blocks(inv.Inv):
         else:
             self.invoke(7, 0, 0, 0)
         self.check(f'round {rnd}: shown')
+        if mode == 1:
+            self.no_rank(rnd)
         for step in range(r.randrange(12, 40)):
             what = f'round {rnd} step {step}'
             roll = r.random()
@@ -486,6 +490,18 @@ class Blocks(inv.Inv):
                 self.random_event(r, mode)
             self.check(what)
         self.seen['rounds'] += 1
+
+    def no_rank(self, rnd):
+        """A rank outside 0 to 3 has no name: the original draws what its stack held, here zeros, as the port's buffer"""
+        o, a = self.o, self.pilots[0]
+        rank, x, y = o.r32(a + 0x34), inv.INV_AT[0] + 0x10, inv.INV_AT[1] + 0x10
+        for value in (4, -1):
+            o.u32(a + 0x34, u(value)), self.probe.probe_ivb_rank(self.block_of[a], value)
+            o.write(STACK_LOW, bytes(STACK_HIGH - STACK_LOW))
+            self.event(1, self.block_of[a], 7, x, y, 0)
+            self.check(f'round {rnd}: a pilot of rank {value}')
+            self.seen['ranks'] += 1
+        o.u32(a + 0x34, rank), self.probe.probe_ivb_rank(self.block_of[a], s32(rank))
 
     def select(self, r):
         bs = [i for i, a in enumerate(self.mechs) if self.o.r32(a + 0x74) != 0]
@@ -552,7 +568,7 @@ def main():
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the mech lab\'s inventory blocks, {rounds} rounds ({s["events"]} events, {s["drags"]} drags, {s["drops"]} drops, '
-                 f'{s["sells"]} sell callbacks, {s["speeches"]} speeches, {s["blocks"]} blocks, {s["ports"]} port compares, '
+                 f'{s["sells"]} sell callbacks, {s["speeches"]} speeches, {s["ranks"]} ranks with no name, {s["blocks"]} blocks, {s["ports"]} port compares, '
                  f'{s["screens"]} screen compares, {s["heaps"]} heap compares), against the original')
 
 

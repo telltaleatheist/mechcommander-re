@@ -888,7 +888,9 @@ Tests: `diff_logistics_invblock` (`tests/differential/test_logistics_invblock.py
 with a repair block and a real `MechInventoryBlock`, pilots with a real `PilotInventoryBlock`, then runs random mouse and key
 events (presses, moves, releases, drags, drops, keys), sell callbacks (yes and no, with the dialogs' calls logged) and
 select/draw calls against the original, comparing the globals, each pane's children, every block's fields, the
-ticker text, both screens' pixels, the sounds and speeches played and the heap. `gui_logistics_l16_guards` (ASan) makes
+ticker text, both screens' pixels, the sounds and speeches played and the heap. When the pilots are shown, one is also
+looked at with a rank of 4 and of -1, which have no name (the original draws what its stack held; the test zeroes it and
+fills the port's). `gui_logistics_l16_guards` (ASan) makes
 and drops both blocks with no purchase screen and with one that has no port.
 
 ## L15: tearing the logistics down (MC1-242)
