@@ -486,6 +486,7 @@ if(TARGET SDL3::SDL3)
     src/frontend/sdl/net_enet.cpp
     src/frontend/sdl/setup.cpp
     src/frontend/sdl/compact.cpp
+    src/upgrades/configure/configure.cpp
   )
   target_include_directories(mcgsdl PUBLIC src)
   # BT-127/BT-86: the kit's core and its disc module only (the disc's files are loose: no cabinets, no CD audio).

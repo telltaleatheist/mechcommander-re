@@ -161,6 +161,7 @@ int answer(const std::vector<std::string>& args) {
       }
   rekit::Status st = status(version, folder, src);
   st.setup = rekit::sdl::served_setup(setup::kitGame());
+  st.configure = rekit::kServedConfigure;  // UPGRADE (settings without the game, BT-133): docs/setup-menu.md
   st.user = user;
   std::printf("%s\n", rekit::status_json(st).c_str());
   std::fflush(stdout);

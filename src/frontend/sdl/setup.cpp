@@ -24,6 +24,8 @@
 #include "rekit/sdl/setup_serve.h"
 #include "mcgpak.h"
 #include "rekit/search.h"
+#include "rekit/sdl/configure.h"
+#include "upgrades/configure/configure.h"
 
 namespace sdlfe::setup {
 namespace fs = std::filesystem;
@@ -654,6 +656,7 @@ int answer(const std::vector<std::string>& args) {
     std::fprintf(stderr, "setup: there is no folder for the player's files\n");
     return rekit::kSetupFailed;
   }
+  if (rekit::sdl::serves_configure(rest)) return upgrades::configure::run(user, remembered(user));  // UPGRADE (BT-133)
   rekit::sdl::SetupResult r;
   if (rekit::sdl::serves_setup(rest))
     r = rekit::sdl::serve_setup(kitGame(), options(user, true), rest);

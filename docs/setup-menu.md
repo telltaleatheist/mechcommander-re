@@ -98,6 +98,21 @@ Removes `mcg.cfg` (copied to the kit's Backups first) and puts the rebuild's opt
 (the bug-fix switch, the hardware cursor, the pixel filter, full color, the mouse wheel; the screen shape at the next start). The original's `prefs.cfg` is the
 original's own settings, changed on its options screen, and is left as it is.
 
+## Settings without the game (BT-133)
+
+`mcg --setup --configure` (the launcher's CONFIGURE; the status says `"configure": 1`) opens the kit's settings window
+(`rekit/sdl/configure.h`): DISPLAY and RESET SETTINGS only, in a window of its own, with no game files read and no
+mission or movie started. Its code is `src/upgrades/configure/`, apart from the in-game menu's hooks, since no game
+window is live: each choice is saved for the next start and says "Takes effect when the game starts."
+
+- Screen shape and Mouse wheel: mcg.cfg in the write folder, as the in-game page saves them.
+- Window: prefs.cfg's DirectDraw, in the write folder's copy (the game reads it before the game folder's). With none
+  there yet, the game folder's copy is the start and stays as it was. Before the game is set up there is no prefs.cfg,
+  and the setting is left out.
+
+A game the launcher runs greys CONFIGURE; one started outside the launcher can't be seen, so whichever saves last wins.
+Test: `mcg_setup_configure_saves_settings_without_the_game` (tests/test_setup.cpp).
+
 ## Tests
 
 `mcg_setup_menu_holds_the_game_and_sets_the_display` (mcgsdltests, `tests/test_window.cpp`): `run_app` straight into

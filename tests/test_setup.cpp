@@ -24,6 +24,7 @@
 #include "rekit/files.h"
 #include "rekit/search.h"
 #include "rekit/sources.h"
+#include "upgrades/configure/configure.h"
 #if !defined(_WIN32)
 #include <sys/wait.h>
 #endif
@@ -619,5 +620,30 @@ TEST(mcg_setup_from_the_players_copy_reaches_the_main_menu) {
     if (status != 0) std::printf("%s: %s\n", src.string().c_str(), out.substr(out.size() > 2000 ? out.size() - 2000 : 0).c_str());
   }
   EXPECT(n >= 3);
+}
+// CONFIGURE (BT-133): --setup --configure opens the settings in the kit's own window with no game started (headless
+// here, its keys played in). ORIGINAL 4:3 saved in mcg.cfg; WINDOW saved in the write folder's prefs.cfg, from the game
+// folder's copy, which stays as it was. The status says it.
+TEST(mcg_setup_configure_saves_settings_without_the_game) {
+  namespace C = upgrades::configure;
+  const std::string orig = "FITini\r\n\r\n[MechCommander]\r\nb PaletteCycle=TRUE\r\nb DirectDraw=TRUE\r\nl Difficulty=0\r\n\r\nFITend\r\n";
+  EXPECT(C::directDraw(orig) == 1 && C::directDraw("[MechCommander]\r\nb DirectDraw = F\r\n") == 0 && C::directDraw("x") == -1);
+  EXPECT(C::withDirectDraw(orig, false) == "FITini\r\n\r\n[MechCommander]\r\nb PaletteCycle=TRUE\r\nb DirectDraw=FALSE\r\nl Difficulty=0\r\n\r\nFITend\r\n");
+  EXPECT(C::withDirectDraw("[MechCommander]\r\nb Use90Pixel = t\r\n", true) == "[MechCommander]\r\nb DirectDraw=TRUE\r\nb Use90Pixel = t\r\n");
+  const fs::path d = scratch("setup_configure");
+  const fs::path user = d / "user", game = d / "game";
+  put(game / "PREFS.CFG", orig);
+  EXPECT(S::remember(user.string(), game.string()));
+  int status = -1;
+  // DISPLAY: FIT MY SCREEN, ORIGINAL 4:3 chosen; WINDOW chosen; DONE.
+  std::string out = runIn(d, "REKIT_CONFIGURE_KEYS=Right,Down,Return,Down,Return,Escape",
+                          "--setup --configure --write-dir '" + user.string() + "'", status);
+  std::printf("%s", out.c_str());
+  EXPECT(status == 0 && out.find("configure: menu: open (DISPLAY)") != std::string::npos &&
+         out.find("configure: configure: done") != std::string::npos);
+  EXPECT(read(user / "mcg.cfg").find("resolution = off\n") != std::string::npos);
+  EXPECT(read(user / "prefs.cfg") == C::withDirectDraw(orig, false) && read(game / "PREFS.CFG") == orig);
+  out = runIn(d, "", "--status --write-dir '" + user.string() + "'", status);
+  EXPECT(status == 0 && out.find("\"configure\": 1") != std::string::npos);
 }
 #endif
