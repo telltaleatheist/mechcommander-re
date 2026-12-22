@@ -9,6 +9,9 @@ macOS does not enforce `ulimit -v`, so this polls the child's resident size
 the child's (128 + N when signal N killed it), or 124 on timeout, 125 over
 the memory cap. Ctrl+C, SIGTERM or SIGHUP to the wrapper kill the child's
 group too, and anything the child leaves in its group is killed at the end.
+A killed child is waited for WAIT_SECS: macOS can leave a crashed process stuck
+exiting, where no signal ends it. The wrapper then says so, with its pid, and
+exits with the same code (124, 125 or 130).
 On Windows (2026-11-29) the child runs in a Job Object: the job's memory is
 read for the cap and the peak, and closing the job kills whatever is in it.
 """
@@ -20,6 +23,7 @@ import time
 
 
 WINDOWS = os.name == 'nt'
+WAIT_SECS = 10.0
 
 
 class Job:
@@ -71,6 +75,31 @@ def rss_kb(pid):
     return sum(int(x) for x in out.split() if x.isdigit())
 
 
+def exiting(pid):
+    """macOS: the process is on its way out already (ps state E)"""
+    return 'E' in subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout
+
+
+def end(child, job=None):
+    """Kills the child and its group; False when it is still there after WAIT_SECS"""
+    crashed = not WINDOWS and child.poll() is None and exiting(child.pid)
+    if job:
+        job.close()
+    else:
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    try:
+        child.wait(timeout=WAIT_SECS)
+        return True
+    except subprocess.TimeoutExpired:
+        print(f'run_capped: pid {child.pid} is stuck exiting, needs a reboot'
+              + (' (it was exiting before it was killed: the test crashed or ended by itself)' if crashed else ''),
+              file=sys.stderr, flush=True)
+        return False
+
+
 def stop(signum, frame):
     raise KeyboardInterrupt
 
@@ -100,14 +129,7 @@ def main():
         code, t0, peak = 130, started, 0
         print('run_capped: interrupted, killing the test', file=sys.stderr, flush=True)
     finally:
-        if job:
-            job.close()
-        else:
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
-        child.wait()
+        end(child, job)
     if code < 0:
         code = 128 - code
     print(f'run_capped: exit {code}, {time.time() - t0:.0f} s, peak {peak / 1048576:.2f} GB', file=sys.stderr)
@@ -136,12 +158,7 @@ def watch(child, mem_gb, secs, log, job=None):
         if why:
             print(f'run_capped: killed ({"memory" if why == 125 else "time"}: {kb / 1048576:.2f} GB, '
                   f'{now - t0:.0f} s)', file=sys.stderr, flush=True)
-            if job:
-                job.close()
-            else:
-                os.killpg(child.pid, signal.SIGKILL)
-            child.wait()
-            code = why
+            code = why  # main kills it
     return code, t0, peak
 
 

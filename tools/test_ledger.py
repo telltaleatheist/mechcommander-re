@@ -80,6 +80,7 @@ BUILD_NUMBER_DEFINE = re.compile(r'-DMCG_BUILD_NUMBER=\S+')
 # Written by CMake with the version in them (tools/windows/version.rc.in): left out like the version define.
 VERSIONED = ('.rc', '.manifest')
 RESULT_LINE = re.compile(r'^(ok|FAIL)\s+(\S+)\s*$')
+STUCK_LINE = re.compile(r'^run_capped: pid \d+ is stuck exiting')
 TEST_MACRO = re.compile(r'^TEST\((\w+)\)', re.M)
 
 
@@ -465,8 +466,12 @@ def cmd_run(args):
                             text=True, errors='replace', bufsize=1)
     seen, secs = {}, {}
     mark = time.monotonic()
+    stuck = False
     for line in proc.stdout:
         sys.stdout.write(line)
+        stuck = stuck or bool(STUCK_LINE.match(line))
+        if stuck and line.startswith('run_capped: exit '):
+            break  # the stuck child still holds the pipe: its end never comes
         m = RESULT_LINE.match(line.rstrip('\n'))
         if m:
             now_m = time.monotonic()
@@ -741,6 +746,28 @@ def selftest():
                            env=dict(env, MCG_TEST_LEDGER_HOOK=str(tmp / 'no-such-hook')), **quiet)
         check('a hook that isn\'t there leaves the run passed and recorded', r.returncode == 0 and
               len(lines()) == n + 2, r.stdout + r.stderr)
+        # A test stuck exiting keeps the runner's pipe open after the runner has ended: a stand-in runner that leaves a
+        # sleeping process on it.
+        (src / 'value.h').write_text('constexpr int kValue = 1;  // f\n')
+        build_it()
+        runner, held = src / 'tests' / 'differential' / 'run_capped.py', tmp / 'held.pid'
+        runner.write_text('import subprocess, sys\n'
+                          'p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])\n'
+                          f'open({str(held)!r}, "w").write(str(p.pid))\n'
+                          'print("ok   beta")\n'
+                          'print("run_capped: pid 1 is stuck exiting, needs a reboot")\n'
+                          'print("run_capped: exit 124, 1 s, peak 0.00 GB", flush=True)\n'
+                          'sys.exit(124)\n')
+        n, began = len(lines()), time.monotonic()
+        code, out = run('--tests', 'beta')
+        took = time.monotonic() - began
+        try:
+            os.kill(int(held.read_text()), 9)
+        except ProcessLookupError:
+            pass
+        runner.unlink()
+        check('a test stuck exiting, still holding the pipe: the run ends, fails and is recorded', code == 1 and
+              took < 40 and len(lines()) == n + 1 and 'run_capped exit 124' in out, f'{took:.0f} s\n{out}')
         # One project in two checkouts on either side of a header outside both ('A-' < 'm-' < 'z-' as paths, as
         # /Volumes/ < /opt/ < /private/): the same fingerprint.
         outside = tmp / 'm-include'

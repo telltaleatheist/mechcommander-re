@@ -67,6 +67,11 @@ once: a test passed before it runs again one time.
 it estimates at 30 minutes or more. `--force` runs passed tests again and needs a `--reason`; its lines are marked
 forced.
 
+macOS can leave a crashed process stuck exiting (`ps` state `E`), where no signal ends it and only a reboot clears it.
+The runner waits 10 seconds for a test it killed, then prints its pid and "stuck exiting, needs a reboot" and ends with
+the same code (124 time, 125 memory, 130 interrupted); the ledger stops reading there, as the stuck process still holds
+its output. `diff_run_capped` checks this with a stand-in child, and the ledger's self-test with a stand-in runner.
+
 The ledger is the file `$MCG_TEST_LEDGER` names, else `test-ledger.jsonl` in the build folder. Point
 `MCG_TEST_LEDGER` at one file shared by every checkout and worktree on the machine, so a test passed in one is not
 run again in another. It reads Ninja builds only (`cmake -S . -B build -G Ninja`).
