@@ -67,7 +67,7 @@ class L24(pb.L23):
         made = random.Random(24)
         for k in NAMES:
             for prefix in ('lspflv', 'lspfdv'):
-                l19.tga(art / 'logart' / f'{prefix}{k:02d}.tga', 0x76, 0x64, made)
+                l19.tga(art / 'logart' / f'{prefix}{k:02d}.tga', 0xc8, 0xc, made)
         self.seen.update(vdraws=0, vnodes=0)
 
     def build(self, r):

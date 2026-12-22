@@ -92,7 +92,7 @@ class L20(l19.L19):
         p.probe_l20_fonts()
         art = Path(self.art_dir.name)
         made = random.Random(251)
-        for name, w, h in [('lsrupm10', 0x60, 0x40), ('lscicc00', 0x1e, 0x1e)]:
+        for name, w, h in [('lsrupm10', 0x60, 0x49), ('lscicc00', 0x1e, 0x1e)]:
             l19.tga(art / 'logart' / f'{name}.tga', w, h, made)
         self.scratch = o.alloc(32)
         self.event_block = o.alloc(0x28)

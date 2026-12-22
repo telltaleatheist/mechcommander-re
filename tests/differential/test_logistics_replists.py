@@ -69,7 +69,7 @@ class L22(l19.L19):
         for name, w, h in (('lsrupv00', 0x19d, 0x70), ('lsbbkv00', 0x1ab, 0x6f)):
             l19.tga(art / 'logart' / f'{name}.tga', w, h, made)
         for k in l19.NAMES:
-            for prefix, w, h in (('lscflv', 0x70, 0x60), ('vmask', 0x40, 0x50)):
+            for prefix, w, h in (('lscflv', 0x78, 0xc), ('vmask', 0x4b, 0x64)):
                 l19.tga(art / 'logart' / f'{prefix}{k:02d}.tga', w, h, made)
         self.seen.update(vdraws=0, selects=0, lists=0, events=0, drags=0, corners=0, dropped=0)
         self.vblocks = []

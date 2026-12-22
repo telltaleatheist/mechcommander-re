@@ -57,12 +57,12 @@ class CB(Corners, l17.L17):
         art = Path(self.art_dir.name)
         made = random.Random(2561)
         for k in range(l17.ICONS):
-            l17.tga(art / 'logart' / f'lspilc{k:02d}.tga', 0x40, 0x30, made)
-            l17.tga(art / 'logart' / f'lspidc{k:02d}.tga', 0x40, 0x30, made)
-            l17.tga(art / 'logart' / f'lspflc{k:02d}.tga', 0x50, 0x30, made)
-            l17.tga(art / 'logart' / f'lspfdc{k:02d}.tga', 0x50, 0x30, made)
+            l17.tga(art / 'logart' / f'lspilc{k:02d}.tga', 0xaf, 0x64, made)
+            l17.tga(art / 'logart' / f'lspidc{k:02d}.tga', 0xaf, 0x64, made)
+            l17.tga(art / 'logart' / f'lspflc{k:02d}.tga', 0xc8, 0xc, made)
+            l17.tga(art / 'logart' / f'lspfdc{k:02d}.tga', 0xc8, 0xc, made)
         for k in range(l17.ICONS, 16):  # the picture of a part the list gets in the callback is by its place in the id table
-            l17.tga(art / 'logart' / f'lscicc{k:02d}.tga', 0x1c, 0x1c, made)
+            l17.tga(art / 'logart' / f'lscicc{k:02d}.tga', 0x1e, 0x1e, made)
         import struct
         nan_rng = random.Random(23)  # NaN damage, recycle times and ranges: the classes' NaN senses
         edge = random.Random(2562)  # the weapons' figures on the edges of the thresholds the block sorts them by
@@ -86,7 +86,6 @@ class CB(Corners, l17.L17):
 
     # --- the world ---
     def build(self, r):
-        inv.PANE_W = 0x1aa
         super().build(r)
         o, p, lg = self.o, self.probe, self.logistics
         self.stock = []
@@ -231,14 +230,13 @@ class CB(Corners, l17.L17):
         self.check(f'round {rnd}: the player\'s list back')
 
     def point(self, r, k):
-        row = s32(self.o.r32(self.o.r32(self.stock[k] + 0x3c) + 0x4bc))
-        x = r.choice([r.randrange(-4, LIST_W + 4), r.randrange(0, LIST_W), r.randrange(0, 0x40)])
-        y = row * ROW_H + r.choice([r.randrange(-4, ROW_H + 4), r.randrange(0, ROW_H), r.randrange(0, 0x20)])
+        left, top = self.place(self.o.r32(self.stock[k] + 0x3c))
+        x = left + r.choice([r.randrange(-4, LIST_W + 4), r.randrange(0, LIST_W), r.randrange(0, 0x40)])
+        y = top + r.choice([r.randrange(-4, ROW_H + 4), r.randrange(0, ROW_H), r.randrange(0, 0x20)])
         return x, y
 
     def far_point(self, r):
-        return r.choice([(r.randrange(-4, 0xc0), r.randrange(-4, 0x118)), (r.randrange(0, 0xb8), r.randrange(0, 0x110)),
-                         (r.randrange(0xe, 0xc0), r.randrange(0, 0x118)), (r.randrange(0xc2, 0x1a0), r.randrange(0, 0x140))])
+        return bl.drop_point(r)
 
     def gesture(self, r):
         k = r.randrange(len(self.stock))

@@ -59,16 +59,16 @@ class Purchase(tbs.Screen):
             fn.argtypes, fn.restype = args, res
         art = Path(self.art_dir.name)
         made = random.Random(257)
-        for name, (w, h) in (('lspbk00', (0x280, 0x1e0)), ('lscdwm', (0xe6, 0x6b)), ('lsrbk01', (0x1aa, 0x1cc)),
-                             ('lspbim00', (0x100, 0x40)), ('lspbip00', (0x100, 0x40)), ('lspbic00', (0x100, 0x40)),
-                             ('lspbiv00', (0x100, 0x40))):
+        for name, (w, h) in (('lspbk00', (0x280, 0x1e0)), ('lscdwm', (0xd, 0x119)), ('lsrbk01', (0x19c, 0x1ce)),
+                             ('lspbim00', (0x19d, 0x70)), ('lspbip00', (0x19d, 0x70)), ('lspbic00', (0x19d, 0x70)),
+                             ('lspbiv00', (0x19d, 0x70))):
             self.tga(art / 'logart' / f'{name}.tga', w, h, made)
         for at, (code, n, pops) in EXTERNALS.items():
             self.external(at, code, n, pops)
         for k, off in enumerate((0x1150, 0x1154)):
             port = self.new_lport()
-            o.call(tbr.LPORT_INIT, ecx=port, stack_args=(40, 12, u(-1)))
-            pixels = bytes(made.randrange(256) for _ in range(40 * 12))
+            o.call(tbr.LPORT_INIT, ecx=port, stack_args=(0xcf, 0x12, u(-1)))
+            pixels = bytes(made.randrange(256) for _ in range(0xcf * 0x12))
             o.write(o.r32(o.r32(port + 0xc)), pixels)
             o.u32(lg + off, port)
             p.probe_pur_hover(k, pixels)

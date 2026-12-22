@@ -540,8 +540,8 @@ PROBE void probe_pur_hooks() {
 }
 PROBE void probe_pur_hover(int32_t k, const char* pixels) {
   auto* port = new lPort;
-  port->init(40, 12, -1);
-  std::memcpy(port->bitmap()->buffer, pixels, 40 * 12);
+  port->init(0xcf, 0x12, -1);
+  std::memcpy(port->bitmap()->buffer, pixels, 0xcf * 0x12);
   (k == 0 ? logFields.briefingPicture : logFields.unnamedPorts[16]) = port;
 }
 PROBE void probe_pur_make() {

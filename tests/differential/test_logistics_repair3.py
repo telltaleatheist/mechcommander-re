@@ -114,7 +114,7 @@ class L21(l20.L20):
         p.probe_l21_desc(b'', b'desc.fit')
         made = random.Random(252)
         for k in range(40):
-            l20.l19.tga(Path(self.art_dir.name) / 'logart' / f'pilot{k:02d}.tga', 0x1c, 0x1c, made)
+            l20.l19.tga(Path(self.art_dir.name) / 'logart' / f'pilot{k:02d}.tga', 0x1e, 0x1e, made)
         self.seen.update(events=0, presses=0, drops=0, moves=0, keys=0, steps=0, refills=0, pilots=0)
         o.stub_function(REMOVE_FROM_LIST, lambda o_: (self.log.extend([47, self.mech_id(o_.arg(0))]), 0)[1], 4)
         o.stub_function(UPDATE_DISPLAY, lambda o_: (self.log.extend([48, s32(zlib.crc32(self.orig_pixels(o_.r32(self.panes[1] + 0x4f4))[2]))]), 0)[1], 0)
@@ -140,9 +140,9 @@ class L21(l20.L20):
         super().build(r)
         o, p, lg = self.o, self.probe, self.logistics
         for slot, off in ((4, 0x1108), (6, 0x1110)):
-            port, pixels = self.new_port(r, 0x40, 0xe)
+            port, pixels = self.new_port(r, 0x42, 0x10)
             o.u32(lg + off, port)
-            p.probe_l19_port(slot, 0x40, 0xe, pixels)
+            p.probe_l19_port(slot, 0x42, 0x10, pixels)
         for t in l20.l19.NAMES:
             if t >= 8:
                 data = bl.lab.shape_table(r)

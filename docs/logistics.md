@@ -645,7 +645,9 @@ Tests: `diff_logistics_invscreen` (`tests/differential/test_logistics_invscreen.
 the port's on a world of both screens, their panes, mech, vehicle, pilot and component lists (random sizes and indexes),
 the purchase lists, and the four info pictures, with the ten drawing routines stood in for on both sides (each call logged with
 its block and arguments): the log, each pane's port and children, each block's place and depth and numbers, every port's
-pixels, both screens' pixels and the heap, after each of a random run of calls. `gui_logistics_l18_guards` (ASan) runs lists
+pixels, both screens' pixels and the heap, after each of a random run of calls. The two screens' panes are at the game's
+places and sizes (`0x7064c0`, `0x707410`), and every picture the tests of these screens' blocks stand in for has the game's own
+size, so nothing a block draws is cut off and a drop is tested against the real edges. `gui_logistics_l18_guards` (ASan) runs lists
 with blocks missing, no lists and no pictures. `diff_logistics_switch` and `gui_logistics_l13_guards` reach the changed
 seams and were run again.
 ## L17: the mech lab's vehicle and component blocks (MC1-249)

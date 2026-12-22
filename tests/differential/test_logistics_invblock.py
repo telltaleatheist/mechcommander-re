@@ -81,7 +81,7 @@ class Blocks(inv.Inv):
         art = Path(self.art_dir.name)
         made = random.Random(248)
         for name in PICTURES:
-            w, h = 0x1c, 0x1c
+            w, h = 0x1e, 0x1e
             head = bytearray(18)
             head[1], head[2], head[16] = 1, 1, 8
             struct.pack_into('<HHBhhhh', head, 3, 0, 256, 24, 0, 0, w, h)
@@ -217,6 +217,7 @@ class Blocks(inv.Inv):
         self.panes = [self.pane(inv.INV_W, inv.INV_H), self.pane(inv.PANE_W, inv.PANE_H), self.pane(inv.INV_W, inv.INV_H),
                       self.pane(inv.PANE_W, inv.PANE_H)]
         p.probe_ivs_screens(inv.SCREEN_W, inv.SCREEN_H, inv.INV_W, inv.INV_H, inv.PANE_W, inv.PANE_H)
+        self.place_panes()
         o.u32(self.lab + 0x4c4, self.panes[0]), o.u32(self.lab + 0x4c8, self.panes[1])
         o.u32(self.purchase + 0x4c4, self.panes[2]), o.u32(self.purchase + 0x4c8, self.panes[3])
         names = ('mechsA', 'mechsB', 'vehiclesA', 'vehiclesB', 'warriors', 'warriorsB', 'inventory', 'components', 'purMechs',
@@ -239,7 +240,7 @@ class Blocks(inv.Inv):
         o.u32(RESOURCE, r.randrange(1000, 5000))
         o.u32(self.lab + 0x4cc, 0)
         # The inventory picture and the mech and pilot lists.
-        port, pixels = self.new_port(r, 0xad, 0x2b)
+        port, pixels = self.new_port(r, 0xab, 0x2b)
         o.u32(lg + 0x10ec, port)
         ticker = o.call(LOBJ_NEW, stack_args=(0x5e0,))
         o.call(tw.OBJ_CTOR, ecx=ticker)
@@ -258,7 +259,7 @@ class Blocks(inv.Inv):
         o.u32(self.reusable_dlg + 0x4d8, button)
         o.u32(lg + 0x18a4, self.purchase_dlg)
         o.u32(lg + 0x18a8, self.reusable_dlg)
-        p.probe_ivb_world(0xad, 0x2b, pixels, s32(o.r32(RESOURCE)))
+        p.probe_ivb_world(0xab, 0x2b, pixels, s32(o.r32(RESOURCE)))
         fade = list(range(256))
         r.shuffle(fade)
         table = o.alloc(256)
@@ -289,10 +290,10 @@ class Blocks(inv.Inv):
             for _ in range(r.randrange(1, 4) if which == 0 else r.randrange(0, 3)):
                 spec = [r.randrange(0, 12), 0, r.randrange(0, 12), r.randrange(0, 4), r.randrange(0, 75), which, len(self.pilots), which]
                 self.make_pilot(spec, r.choice(PICTURES), tails, heads['warriors' if which == 0 else 'warriorsB'])
-        for k, (w, h) in enumerate(((100, 20), (90, 30), (0x80, 24), (60, 40))):
-            blank, pix = self.new_port(r, w, h)
+        for k in range(4):
+            blank, pix = self.new_port(r, *inv.BLANK)
             o.u32(lg + 0x1174 + 4 * k, blank)
-            p.probe_ivs_blank(k, w, h, pix)
+            p.probe_ivs_blank(k, *inv.BLANK, pix)
         self.log.clear()
         self.pilot_shown = False
         self.shown, self.stale = [None] * 4, [False] * 4
@@ -517,14 +518,23 @@ class Blocks(inv.Inv):
         row = s32(r32(a + 0x4c0)) * 0x2b
         x = r.choice([r.randrange(-4, 0xc0), r.randrange(0, 0xb8), r.randrange(2, 0xaa)])
         y = r.choice([r.randrange(-4, 0x118), row + r.randrange(0, 0x2b), r.randrange(0, 0x110), r.randrange(0x180, 0x1c0)])
+        x, y = x + inv.INV_AT[0], y + inv.INV_AT[1]
         if dragging and r.random() < 0.7:
-            x, y = r.choice([(r.randrange(0xe, 0xc0), r.randrange(0, 0x118)), (r.randrange(0, 0xc0), r.randrange(0, 0x118)),
-                             (r.randrange(0xc2, 0x1a0), r.randrange(0, 0x140))])
+            x, y = drop_point(r)
         self.event(kind, bid, typ, x, y, r.choice([0, 0, 0, 1]))
         if typ == 1 or typ == 3:
             self.seen['drags'] += 1
         elif typ in (4, 6):
             self.seen['drops'] += 1
+
+
+def drop_point(r):
+    """A point on or just off the inventory pane, on or just off the list pane, or anywhere on the screen."""
+    (ix, iy), (px, py) = inv.INV_AT, inv.LIST_AT
+    return r.choice([(ix + r.randrange(-4, inv.INV_W + 8), iy + r.randrange(-4, inv.INV_H + 8)),
+                     (px + r.randrange(-4, inv.PANE_W + 4), py + r.randrange(-4, inv.PANE_H + 4)),
+                     (px + r.randrange(0, inv.PANE_W - 0xd), py + r.randrange(0, inv.PANE_H)),
+                     (r.randrange(0, inv.SCREEN_W), r.randrange(0, inv.SCREEN_H))])
 
 
 def inv_drag(k):

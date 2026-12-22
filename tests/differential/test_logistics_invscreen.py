@@ -52,9 +52,11 @@ SIGNATURES = {
     'probe_ivs_purvehicle': ([I32], None), 'probe_ivs_purpilot': ([I32] * 2, None), 'probe_ivs_blank': ([I32] * 3 + [S], None),
     'probe_ivs_set': ([I32] * 2, None), 'probe_ivs_call': ([I32] * 4, None), 'probe_ivs_dump': ([PI32, I32], I32),
     'probe_ivs_blockfields': ([I32, I32, PI32], I32), 'probe_ivs_pixels': ([I32, P, I32, PI32], I32),
-    'probe_ivs_screen_pixels': ([I32, P], I32), 'probe_ivs_log': ([PI32, I32], I32),
+    'probe_ivs_screen_pixels': ([I32, P], I32), 'probe_ivs_log': ([PI32, I32], I32), 'probe_l17_panes': ([I32] * 4, None),
 }
-SCREEN_W, SCREEN_H, INV_W, INV_H, PANE_W, PANE_H = 0x280, 0x1e0, 0xb8, 0x110, 0xe0, 0x120
+SCREEN_W, SCREEN_H, INV_W, INV_H, PANE_W, PANE_H = 0x280, 0x1e0, 0xb8, 0x10d, 0x1aa, 0x1cc  # 0x7064c0, 0x707410
+INV_AT, LIST_AT = (8, 0x6b), (0xd3, 0x11)
+BLANK = (0xcf, 0x54)  # lsciim, lsciip, lsciic, lsciiv
 PIXEL_ROOM = 0x100000
 BACKDROPS = ['lsciim', 'lsciip', 'lsciic', 'lsciiv', 'lscdwm', 'lscdwp', 'lscdwc', 'lscdwv']
 GENERIC, COMP_INV, COMP_PUR = 0, 1, 2
@@ -88,7 +90,7 @@ class Inv(tp.Panes):
         art = Path(self.art_dir.name)
         made = random.Random(247)
         for name in BACKDROPS:
-            w, h = (0x1a0, 0x40) if name.startswith('lsci') else (0x180, 0x30)
+            w, h = BLANK if name.startswith('lsci') else (0xd, 0x119)
             head = bytearray(18)
             head[1], head[2], head[16] = 1, 1, 8
             struct.pack_into('<HHBhhhh', head, 3, 0, 256, 24, 0, 0, w, h)
@@ -164,6 +166,12 @@ class Inv(tp.Panes):
         o.call(PANE_INIT5, ecx=pane, stack_args=(w, h, 0, 0, 0))
         return pane
 
+    def place_panes(self):
+        for k, pane in enumerate(self.panes):
+            x, y = INV_AT if k % 2 == 0 else LIST_AT
+            self.o.u32(pane + 0x14, x), self.o.u32(pane + 0x18, y)
+        self.probe.probe_l17_panes(*INV_AT, *LIST_AT)
+
     def new_port(self, r, w, h):
         o = self.o
         pixels = bytes(r.choice([0, 0xff, 0x10, r.randrange(256)]) for _ in range(w * h))
@@ -182,6 +190,7 @@ class Inv(tp.Panes):
             o.call(WIPE, stack_args=(o.call(FRAME, ecx=o.r32(screen + 0x4ac)), 0))
         self.panes = [self.pane(INV_W, INV_H), self.pane(PANE_W, PANE_H), self.pane(INV_W, INV_H), self.pane(PANE_W, PANE_H)]
         p.probe_ivs_screens(SCREEN_W, SCREEN_H, INV_W, INV_H, PANE_W, PANE_H)
+        self.place_panes()
         o.u32(self.lab + 0x4c4, self.panes[0]), o.u32(self.lab + 0x4c8, self.panes[1])
         o.u32(self.purchase + 0x4c4, self.panes[2]), o.u32(self.purchase + 0x4c8, self.panes[3])
         heads = {name: o.alloc(8) for name in ('mechsA', 'mechsB', 'vehiclesA', 'vehiclesB', 'warriors', 'inventory', 'components',
@@ -269,10 +278,10 @@ class Inv(tp.Panes):
             o.u32(a + 0x13c, hired), o.u32(a + 0x140, self.addr[bid])
             self.list_node(heads['purPilots'], tails, a, 0x144)
             p.probe_ivs_purpilot(hired, bid)
-        for k, (w, h) in enumerate(((100, 20), (90, 30), (0x80, 24), (60, 40))):
-            port, pixels = self.new_port(r, w, h)
+        for k in range(4):
+            port, pixels = self.new_port(r, *BLANK)
             o.u32(lg + 0x1174 + 4 * k, port)
-            p.probe_ivs_blank(k, w, h, pixels)
+            p.probe_ivs_blank(k, *BLANK, pixels)
         self.log.clear()
         self.pilot_shown = False
         self.shown, self.stale = [None] * 4, [False] * 4

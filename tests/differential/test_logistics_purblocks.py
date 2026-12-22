@@ -63,8 +63,8 @@ class PB(Corners, bl.Blocks):
         art = Path(self.art_dir.name)
         made = random.Random(256)
         for k in range(10):
-            l17.tga(art / 'logart' / f'lspflp{k:02d}.tga', 0x30, 0x20, made)
-            l17.tga(art / 'logart' / f'pilot{k:02d}.tga', 0x28, 0x20, made)
+            l17.tga(art / 'logart' / f'lspflp{k:02d}.tga', 0xc8, 0xc, made)
+            l17.tga(art / 'logart' / f'pilot{k:02d}.tga', 0x1e, 0x1e, made)
         os.chdir(art)
         o.stubs.pop(bl.SET_STATUS, None)
         callbacks = {bl.MECH_CALLBACK: 1, bl.PILOT_CALLBACK: 2, PB_CALLBACK: 3}
@@ -85,7 +85,6 @@ class PB(Corners, bl.Blocks):
 
     # --- the world ---
     def build(self, r):
-        inv.PANE_W = 0x1aa
         super().build(r)
         o, p, lg = self.o, self.probe, self.logistics
         self.nodes, self.blocks = [], []
@@ -230,13 +229,13 @@ class PB(Corners, bl.Blocks):
         return super().purchase_init(o_)
 
     def point(self, r, k):
-        x = r.choice([r.randrange(-4, LIST_W + 4), r.randrange(0, LIST_W), r.randrange(0, 0x40)])
-        y = k * ROW_H + r.choice([r.randrange(-4, ROW_H + 4), r.randrange(0, ROW_H), r.randrange(0, 0x20)])
+        left, top = self.place(self.blocks[k])
+        x = left + r.choice([r.randrange(-4, LIST_W + 4), r.randrange(0, LIST_W), r.randrange(0, 0x40)])
+        y = top + r.choice([r.randrange(-4, ROW_H + 4), r.randrange(0, ROW_H), r.randrange(0, 0x20)])
         return x, y
 
     def far_point(self, r):
-        return r.choice([(r.randrange(-4, 0xc0), r.randrange(-4, 0x118)), (r.randrange(0, 0xb8), r.randrange(0, 0x110)),
-                         (r.randrange(0xe, 0xc0), r.randrange(0, 0x118)), (r.randrange(0xc2, 0x1a0), r.randrange(0, 0x140))])
+        return bl.drop_point(r)
 
     def gesture(self, r):
         k = r.randrange(len(self.blocks))

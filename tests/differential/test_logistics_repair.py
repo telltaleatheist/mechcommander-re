@@ -49,7 +49,7 @@ MASTER_LIST, NUM_MASTER = 0x007dd054, 0x007dd050
 R_KIND = 6
 inv.FIELDS[R_KIND] = ((0x4bc, 0),)
 NAMES = [1, 2, 3, 5, 0xe, 0x10]
-SLOTS = {0: (0x10e8, 0x19d, 0x70), 5: (0x110c, 0x40, 0xe), 7: (0x1114, 0x40, 0xe), 8: (0x1118, 0x40, 0xe), 9: (0x111c, 0x40, 0xe)}
+SLOTS = {0: (0x10e8, 0x19d, 0x70), 5: (0x110c, 0x42, 0x10), 7: (0x1114, 0x42, 0x10), 8: (0x1118, 0x42, 0x10), 9: (0x111c, 0x42, 0x10)}
 SIGS = {
     'probe_l17_setup': ([], None), 'probe_l17_masters': ([I32, S], None),
     'probe_l19_setup': ([], None), 'probe_l19_world': ([], None), 'probe_l19_port': ([I32, I32, I32, S], None),
@@ -88,11 +88,11 @@ class L19(l17.L17):
         self.seen.update(draws=0, refits=0, backgrounds=0, ports=0)
         art = Path(self.art_dir.name)
         made = random.Random(250)
-        for name, w, h in [('lsrupm05', 0x10, 0x0c), ('lsbbkm00', 0x1ab, 0x6f), ('lsrupm09', 0x10, 0x58), ('lsrupm11', 0xb0, 0x10),
-                           ('lsrupm12', 0xb0, 0x10), ('lsrupm13', 0xb0, 0x10)]:
+        for name, w, h in [('lsrupm05', 0x5, 0x8), ('lsbbkm00', 0x1ab, 0x6f), ('lsrupm09', 0x9, 0x55), ('lsrupm11', 0x42, 0x9),
+                           ('lsrupm12', 0x42, 0x9), ('lsrupm13', 0x42, 0x9)]:
             tga(art / 'logart' / f'{name}.tga', w, h, made)
         for k in NAMES:
-            for prefix, w, h in (('lscflma', 0x76, 0x64), ('lscflmw', 0x76, 0x64), ('lscflmj', 0x70, 0x60), ('lscdsm', 0x2a, 0x1c)):
+            for prefix, w, h in (('lscflma', 0x64, 0xc), ('lscflmw', 0x64, 0xc), ('lscflmj', 0x64, 0xc), ('lscdsm', 0xe, 0x64)):
                 tga(art / 'logart' / f'{prefix}{k:02d}.tga', w, h, made)
         # a partner is always listed before its weapon (a weapon's own removal never frees what the callback is standing on)
         pr = random.Random(2501)
@@ -123,7 +123,6 @@ class L19(l17.L17):
 
     # --- the world ---
     def build(self, r):
-        bl.inv.PANE_W = 0x1aa  # 0x7066e1, 0x707597
         super().build(r)
         o, p, lg = self.o, self.probe, self.logistics
         p.probe_l19_world()

@@ -49,7 +49,7 @@ inv.FIELDS[V_KIND] = ((0x4bc, 0), (0x4c0, 1))
 SIGS = {
     'probe_l17_setup': ([], None), 'probe_l17_world': ([], None), 'probe_l17_masters': ([I32, S], None),
     'probe_l17_tables': ([I32, P, P, S], None), 'probe_l17_mechfields': ([I32, ctypes.c_float, ctypes.c_float, I32, I32, I32], None),
-    'probe_l17_vehicle': ([PI32], I32), 'probe_l17_panes': ([I32] * 4, None), 'probe_l17_counts': ([I32, I32], None), 'probe_l17_cur': ([I32, ctypes.c_float], None), 'probe_l17_item': ([PI32], I32), 'probe_l17_event': ([I32] * 6, None),
+    'probe_l17_vehicle': ([PI32], I32), 'probe_l17_counts': ([I32, I32], None), 'probe_l17_cur': ([I32, ctypes.c_float], None), 'probe_l17_item': ([PI32], I32), 'probe_l17_event': ([I32] * 6, None),
     'probe_l17_sell': ([I32] * 5, None), 'probe_l17_dump': ([PI32], I32),
 }
 ICONS = 4
@@ -80,7 +80,7 @@ class L17(bl.Blocks):
         for name in ('redinv', 'blueinv', 'greeninv'):
             tga(art / 'logart' / f'{name}.tga', 0xab, 0x2b, made)
         for k in range(ICONS):
-            tga(art / 'logart' / f'lscicc{k:02d}.tga', 0x1c, 0x1c, made)
+            tga(art / 'logart' / f'lscicc{k:02d}.tga', 0x1e, 0x1e, made)
         r = random.Random(2490)
         lines = ['FITini']
         for i in range(256):
@@ -167,12 +167,6 @@ class L17(bl.Blocks):
             name_index = r.choice([1, 2, 3, 5, 0xe, 0x10])
             o.u32(a + 0x1c, name_index)
             p.probe_l17_mechfields(i, weight, wt, deployed, chassis, name_index)
-        self.at = (r.choice([0, 8]), r.choice([0, 20]))
-        self.list_at = (self.at[0] + inv.INV_W + r.choice([0, 10]), r.choice([0, 20]))
-        for k, pane in enumerate(self.panes):
-            x, y = self.at if k % 2 == 0 else self.list_at
-            o.u32(pane + 0x14, x), o.u32(pane + 0x18, y)
-        p.probe_l17_panes(*self.at, *self.list_at)
         tails = {}
         heads = {0: o.r32(lg + 0x1c8), 1: o.r32(lg + 0x1d0)}
         for which in (0, 1):
@@ -411,7 +405,7 @@ class L17(bl.Blocks):
         if not pool:
             return
         bid = r.choice(pool)
-        (ix, iy), (px, py) = self.at, self.list_at
+        (ix, iy), (px, py) = inv.INV_AT, inv.LIST_AT
         row = s32(o.r32(self.addr[bid] + 0x4c0)) * 0x2b
         down = r.choice([1, 3])
         if boundary == 15:
@@ -453,7 +447,7 @@ class L17(bl.Blocks):
         if not (node and sel and pool):
             return
         bid = want if want in pool else r.choice(pool)
-        (ix, iy), (px, py) = self.at, self.list_at
+        (ix, iy), (px, py) = inv.INV_AT, inv.LIST_AT
         row = s32(o.r32(self.addr[bid] + 0x4c0)) * 0x2b
         self.l17_event(3, bid, down, ix + 20, iy + row + 8, 0)
         self.l17_event(3, bid, r.choice([7, 7, 4, 6]), px + 20, py + 0x70 * k + 8, 0)
@@ -533,7 +527,7 @@ class L17(bl.Blocks):
         if typ in (8, 9) and r32(a + 0x474) != 0 and not (dragging or selling):
             typ = 7  # a key goes on to the pane, whose own routine is tested apart
         row = s32(r32(a + 0x4c0)) * 0x2b
-        (ix, iy), (px, py) = self.at, self.list_at
+        (ix, iy), (px, py) = inv.INV_AT, inv.LIST_AT
         spots = [(ix + r.randrange(0, 0xad), iy + row + r.randrange(0, 0x2b)), (ix + r.randrange(-4, inv.INV_W + 4), iy + r.randrange(-4, inv.INV_H + 4)),
                  (px + r.randrange(-4, inv.PANE_W + 4), py + r.randrange(-4, inv.PANE_H + 4)), (r.randrange(-4, 0x280), r.randrange(-4, 0x1e0))]
         sel = r32(self.lab + 0x4cc)

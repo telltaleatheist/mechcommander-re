@@ -75,13 +75,13 @@ class L23(l19.L19):
         p.probe_pb_fonts()
         art = Path(self.art_dir.name)
         made = random.Random(23)
-        for name, w, h in (('lspbim01', 0x20, 0x10), ('lspbim02', 0x20, 0x10), ('lspbim03', 0x20, 0x10), ('lspbim04', 0x20, 0x10),
-                           ('lspbim05', 0x20, 0x10), ('lspbim06', 0x20, 0x10), ('lspbim07', 0x20, 0x10), ('lspbim08', 0x20, 0x10),
-                           ('lspbim09', 0x20, 0x10)):
+        for name, w, h in (('lspbim01', 0x13, 0x12), ('lspbim02', 0x13, 0x12), ('lspbim03', 0x13, 0x12), ('lspbim04', 0x13, 0x12),
+                           ('lspbim05', 0x13, 0x12), ('lspbim06', 0x13, 0x12), ('lspbim07', 0x13, 0x12), ('lspbim08', 0x13, 0x12),
+                           ('lspbim09', 0x13, 0x12)):
             l19.tga(art / 'logart' / f'{name}.tga', w, h, made)
         for k in NAMES:
-            for prefix, w, h in (('lspflma', 0x76, 0x64), ('lspflmw', 0x76, 0x64), ('lspflmj', 0x70, 0x60), ('lscdsm', 0x2a, 0x1c),
-                                 ('lspfdma', 0x76, 0x64), ('lspfdmw', 0x76, 0x64), ('lspfdmj', 0x70, 0x60)):
+            for prefix, w, h in (('lspflma', 0x64, 0xc), ('lspflmw', 0x64, 0xc), ('lspflmj', 0x64, 0xc), ('lscdsm', 0xe, 0x64),
+                                 ('lspfdma', 0x64, 0xc), ('lspfdmw', 0x64, 0xc), ('lspfdmj', 0x64, 0xc)):
                 l19.tga(art / 'logart' / f'{prefix}{k:02d}.tga', w, h, made)
         self.seen.update(draws=0, pevents=0, clicks=0, nodes=0, corners=0)
         self.nodes = []
