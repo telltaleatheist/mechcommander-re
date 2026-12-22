@@ -497,10 +497,14 @@ TEST(setup_search_names_the_reference_zip_and_image_in_downloads) {
   put(home / "Desktop" / "Mechcom_gold.nrg", "an image the search only names");
   put(home / "Documents" / "Other" / "unrelated.nrg", "x");
   const std::vector<std::string> c = rekit::download_candidates(S::hints(), home.string());
-  EXPECT(c.size() == 2);
   const std::string zip = (home / "Downloads" / "Mech-Commander-Gold_Win_EN_ISO-Version.zip").string();
   EXPECT(std::find(c.begin(), c.end(), zip) != c.end());
+#if defined(__APPLE__)  // the kit's search reads Downloads alone on the Mac (re-kit BT-103: no other protected folder)
+  EXPECT(c.size() == 1);
+#else
+  EXPECT(c.size() == 2);
   EXPECT(std::find(c.begin(), c.end(), (home / "Desktop" / "Mechcom_gold.nrg").string()) != c.end());
+#endif
   const rekit::Found f = rekit::find_source(zip, S::rules());
   EXPECT(f.game == "mcg" && f.kind != rekit::Found::kNothing);
 }
