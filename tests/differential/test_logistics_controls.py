@@ -29,6 +29,9 @@ import struct
 import sys
 from pathlib import Path
 
+from unicorn import UC_HOOK_CODE
+from unicorn.x86_const import UC_X86_REG_ECX
+
 sys.path.insert(0, str(Path(__file__).parent))
 import test_widgets as tw  # noqa: E402
 import test_logistics_panes as tp  # noqa: E402
@@ -47,6 +50,7 @@ NAMES = {BUTTON: 'lButton', TEXT: 'lTextObject', SCROLL: 'lScrollTextObject', GA
 VTABLE = {BUTTON: 0x007816f0, TEXT: 0x00781838, SCROLL: 0x00781f9c, GAMES: 0x00781e5c, SLIDER: 0x007820dc}
 SIZE = {BUTTON: 0x4e4, TEXT: 0x4ec, SCROLL: 0x4f8, GAMES: 0x910, SLIDER: 0x4cc}
 SLIDER_NEW_CTOR, LCALLBACK_NEW_SITE = 0x006e75d0, 0x006e4b48
+SCROLL_DRAW, SCROLL_DRAW_WRITE = 0x006e6650, 0x006e6816  # lScrollTextObject::draw, its writeStringToNewline
 PLAY_SAMPLE, UPDATE_DISPLAY, CANCEL = 0x0073a6f0, 0x0061e2e0, 0x00703650
 SOUND_SYSTEM, EMPTY_FILE, FONT_TABLE, CARET_SLOT = 0x00809454, 0x0080864c, 0x007aadf8, 0x0077a290
 DELETED = 0x008084f8
@@ -324,6 +328,16 @@ def sentence(r, most):
     return bytes(r.choice(pool) for _ in range(r.randrange(0, most)))
 
 
+def printed(t, a, color, what, call):
+    """A print on the scroll text a: its line begins with the color asked for, so the arguments are in their places."""
+    o = t.o
+    at = s32(o.r32(a + 0x4e0))
+    call()
+    got = o.read(o.r32(a + 0x4d4) + at, 1)[0]
+    if got != color:
+        t.fail(f'{what}: the printed line has color {got:#x}, asked for {color:#x}')
+
+
 def run_round(t, r, rnd, calls):
     o = t.o
     rd = Round(t, calls)
@@ -441,13 +455,16 @@ def run_round(t, r, rnd, calls):
                 if s32(o.r32(a + 0x4e0)) > 2500:
                     rd.call(422, i, what=f'{what}: Clear')
                 else:
-                    rd.call(420, i, r.choice([0x1f, 0xc, 0x14, 0]), text=sentence(r, 60), what=f'{what}: Print')
+                    color = r.choice([0x1f, 0xc, 0x14, 0])  # op 420: (unused), color
+                    printed(t, a, color, what, lambda: rd.call(420, i, 0, color, text=sentence(r, 60),
+                                                               what=f'{what}: Print'))
             elif y < 0.35 and kind == SCROLL:
                 if s32(o.r32(a + 0x4e0)) > 2500:
                     rd.call(422, i, what=f'{what}: Clear')
                 else:
-                    rd.call(421, i, r.choice([0x1f, 0xc]), r.choice([20, 60, 110, 3]),
-                            text=sentence(r, 80) or b'a', what=f'{what}: PrintWrapped')
+                    color, width = r.choice([0x1f, 0xc]), r.choice([20, 60, 110, 3])  # op 421: width, color
+                    printed(t, a, color, what, lambda: rd.call(421, i, width, color, text=sentence(r, 80) or b'a',
+                                                               what=f'{what}: PrintWrapped'))
             elif y < 0.4:
                 rd.call(422, i, what=f'{what}: Clear')
             elif y < 0.45:
@@ -521,15 +538,32 @@ def main():
     r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 230)
     t = Controls()
     calls = 0
+    # The scroll texts' draws that wrote a line: a draw entered with an lScrollTextObject (not a game list), counted
+    # once at its first writeStringToNewline.
+    drawing = [False]
+
+    def entered(uc, addr, size, data):
+        drawing[0] = t.o.r32(uc.reg_read(UC_X86_REG_ECX)) == VTABLE[SCROLL]
+
+    def wrote(uc, addr, size, data):
+        t.seen['texts'] += drawing[0]
+        drawing[0] = False
+
+    t.seen['texts'] = 0
+    for addr, hook in ((SCROLL_DRAW, entered), (SCROLL_DRAW_WRITE, wrote)):
+        t.o.uc.hook_add(UC_HOOK_CODE, hook, begin=addr, end=addr)
     try:
         for rnd in range(rounds):
             calls = run_round(t, r, rnd, calls)
+        texts = t.seen['texts']  # the rounds' own
+        if not texts:
+            t.fail('no scroll text draw of the rounds wrote a line')
         corners = control_corners.Corners(t, 441).run()
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the logistics controls, {calls} calls in {rounds} rounds ({s["clicks"]} mouse events, '
-                 f'{s["keys"]} keys, {s["prints"]} prints, {s["emptied"]} text boxes emptied, {s["sessions"]} sessions, {s["listed"]} game lists drawn with sessions, {s["deleted"]} objects deleted by a call, '
+                 f'{s["keys"]} keys, {s["prints"]} prints, {texts} scroll text draws with text, {s["emptied"]} text boxes emptied, {s["sessions"]} sessions, {s["listed"]} game lists drawn with sessions, {s["deleted"]} objects deleted by a call, '
                  f'{s["lpixels"]} logistics pixel compares, {s["heaps"]} heap compares; {corners} calls in the corners), against the original')
 
 

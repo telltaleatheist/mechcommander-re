@@ -514,7 +514,7 @@ void lScrollTextObject::draw() {
   VFX_pane_wipe(lportValue->frame(), 0x10);
   for (int32_t i = 0; i < 4; ++i) {
     const int32_t line = highlightLine[i];
-    if (line != -1 && line < line + 1) {
+    if (line != -1 && line < int32_t(uint32_t(line) + 1)) {
       PANE box = *lportValue->frame();
       box.x0 = 0;
       box.y0 = line * lineHeight;
