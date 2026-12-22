@@ -1220,12 +1220,10 @@ PROBE int32_t probe_c14_inv(int32_t which, int32_t* out, int32_t room) {
   return int32_t(v.size());
 }
 
-// L14: the blocks addMech makes with `blocks` set, as stand-ins (the same heap blocks the original's lObject::operator new makes).
+// L14: the blocks addMech makes with `blocks` set, the repair blocks real but not init'd (the same heap blocks the original's lObject::operator new makes).
 PROBE void probe_c14_blocks() {
   logMechHooks.newRepairBlock = [](LogMech*) -> void* {
-    void* block = heapObjectNew(logisticsHeap, 0x584, 0x584);
-    std::memset(block, 0, 0x584);
-    return block;
+    return ::new (heapObjectNew(logisticsHeap, sizeof(MechRepairBlock), 0x584)) MechRepairBlock;
   };
   logMechHooks.newInventoryBlock = [](LogMech*) -> LogInvBlock* { return pilBlock(0x4cc); };
   // (no log of the destroys: the original's destructor stand-in cannot tell a block's from the briefing boxes' children's)
@@ -1235,9 +1233,7 @@ PROBE void probe_c14_blocks() {
   logVehicleHooks.destroyBlock = destroy;
   logVehicleHooks.newRepairBlock = [](LogVehicle* v) -> void* {
     pilLog.push_back(3), pilLog.push_back(v->nameIndex);
-    void* block = heapObjectNew(logisticsHeap, 0x4e0, 0x4e0);
-    std::memset(block, 0, 0x4e0);
-    return block;
+    return ::new (heapObjectNew(logisticsHeap, sizeof(VehicleRepairBlock), 0x4e0)) VehicleRepairBlock;
   };
 }
 

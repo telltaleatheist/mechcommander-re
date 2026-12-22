@@ -1151,15 +1151,12 @@ PROBE int32_t probe_c14_dump(int32_t* out, int32_t room) {
   text(logFields.movieName);
   text(missionName);
   for (PurPilotData* rec : c14Pilots) v.insert(v.end(), {int32_t(rec->descIndex), rec->status});
-  auto repairIndex = [&](void* block) {
-    int32_t index = -1;
-    if (block != nullptr) std::memcpy(&index, static_cast<uint8_t*>(block) + 0x4bc, 4);
-    v.push_back(index);
-  };
   for (LogMechList* list : {logFields.mechsA, logFields.mechsB})
-    for (LogMech* m = list->head; m != nullptr; m = m->next) repairIndex(m->repairBlock);
+    for (LogMech* m = list->head; m != nullptr; m = m->next)
+      v.push_back(m->repairBlock == nullptr ? -1 : static_cast<MechRepairBlock*>(m->repairBlock)->row);
   for (LogVehicleList* list : {logFields.vehiclesA, logFields.vehiclesB})
-    for (LogVehicle* x = list->head; x != nullptr; x = x->next) repairIndex(x->repairBlock);
+    for (LogVehicle* x = list->head; x != nullptr; x = x->next)
+      v.push_back(x->repairBlock == nullptr ? -1 : static_cast<VehicleRepairBlock*>(x->repairBlock)->row);
   if (int32_t(v.size()) > room) return -int32_t(v.size());
   std::memcpy(out, v.data(), v.size() * 4);
   return int32_t(v.size());

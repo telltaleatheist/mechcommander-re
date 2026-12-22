@@ -1,5 +1,6 @@
 // MC1-247's probe: the mech lab's inventory screen (logistics/logscrn.cpp), on a world the test builds on both sides.
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -69,6 +70,12 @@ int32_t blockId(const aObject* b) {
     if (ivBlocks[i] == b) return int32_t(i);
   return -1;
 }
+// The repair blocks here are LogPaneBlocks (their events and drawing are other tests'): the port must find the row in either type.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+static_assert(offsetof(LogPaneBlock, row) == offsetof(MechRepairBlock, row));
+static_assert(offsetof(LogPaneBlock, row) == offsetof(VehicleRepairBlock, row));
+#pragma clang diagnostic pop
 LogPaneBlock* paneBlock(int32_t id) { return id < 0 ? nullptr : static_cast<LogPaneBlock*>(ivBlocks[size_t(id)]); }
 void clearLists() {
   ivMechs[0] = LogMechList();
@@ -666,6 +673,7 @@ PROBE int32_t probe_ivb_dump(int32_t* out) {
 PROBE void probe_ivb_select(int32_t mech) {
   static_cast<LogInvScreen*>(logFields.labScreen)->selectedMech = mech < 0 ? nullptr : ivbMechs[size_t(mech)];
 }
+PROBE void probe_ivb_mech_pilot(int32_t mech, int32_t pilot) { ivbMechs[size_t(mech)]->pilot = pilot; }
 PROBE void probe_ivb_addchild(int32_t block) { ivPanes[1]->addChild(ivBlocks[size_t(block)]); }
 
 PROBE void probe_ivb_dead(int32_t id) {

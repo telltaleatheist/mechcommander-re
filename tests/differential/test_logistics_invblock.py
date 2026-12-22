@@ -56,7 +56,7 @@ SIGS = {
     'probe_ivb_setup': ([S], None), 'probe_ivb_world': ([I32, I32, P, I32], None), 'probe_ivb_mech': ([PI32], I32),
     'probe_ivb_pilot': ([PI32, S], I32), 'probe_ivb_event': ([I32] * 6, None), 'probe_ivb_sell': ([I32] * 4, None),
     'probe_ivb_dump': ([PI32], I32), 'probe_ivb_select': ([I32], None), 'probe_ivb_addchild': ([I32], None),
-    'probe_ivb_rank': ([I32, I32], None),
+    'probe_ivb_rank': ([I32, I32], None), 'probe_ivb_mech_pilot': ([I32, I32], None),
     'probe_ivb_fonts': ([], None), 'probe_ivb_dead': ([I32], None), 'probe_bs_fade': ([S], None), 'probe_ivb_solo': ([I32], None), 'probe_lab_shapes': ([I32, I32, P, I32], None),
     'probe_lab_skill_range': ([ctypes.c_float, ctypes.c_float], None), 'probe_load_strings': ([S], I32), 'probe_s12_ticker': ([S], I32),
 }
@@ -79,7 +79,7 @@ class Blocks(inv.Inv):
             fn = getattr(p, name)
             fn.argtypes, fn.restype = args, res
         o.call(0x0075f92b)  # _cfltcvt_init: sprintf's floating point
-        self.seen.update(events=0, sells=0, drags=0, drops=0, speeches=0, ranks=0)
+        self.seen.update(events=0, sells=0, drags=0, drops=0, speeches=0, ranks=0, rights=0)
         art = Path(self.art_dir.name)
         made = random.Random(248)
         for name in PICTURES:
@@ -207,7 +207,8 @@ class Blocks(inv.Inv):
         o.call(init, ecx=a, stack_args=(arg,))
         return a
 
-    def build(self, r):
+    def build(self, r, counts=None):
+        """counts: how many mechs and pilots each of their two lists has, else drawn"""
         o, p, lg = self.o, self.probe, self.logistics
         self.ids, self.addr, self.kinds = {}, [], []
         self.mechs, self.pilots, self.repairs, self.dead, self.block_of, self.repair_of = [], [], [], set(), {}, {}
@@ -282,14 +283,14 @@ class Blocks(inv.Inv):
         o.write(lab.MAX_SKILL, struct.pack('<f', hi))
         p.probe_lab_skill_range(lo, hi)
         for off, which in ((0x244, 0), (0x244, 1)):
-            for _ in range(r.randrange(1, 5) if which == 0 else r.randrange(0, 3)):
+            for _ in range(counts[which] if counts else r.randrange(1, 5) if which == 0 else r.randrange(0, 3)):
                 bid = self.mkblock(inv.GENERIC, 0xd3, 0x70, 0x600, ((0, r.randrange(0, 6)), (2, r.randrange(0, 3))))
                 spec = [r.randrange(200, 1000), r.randrange(0, 12), r.randrange(0, 12), r.randrange(0, 12), r.randrange(0, 8),
                         r.randrange(100, 9000), which, r.choice([0, 0, 0, 1]), r.randrange(0, 12), r.randrange(0, 12),
                         r.randrange(0, 256), r.randrange(0, 600), r.randrange(0, 1000), bid, which]
                 self.make_mech(spec, tails, heads['mechsA' if which == 0 else 'mechsB'])
         for which in (0, 1):
-            for _ in range(r.randrange(1, 4) if which == 0 else r.randrange(0, 3)):
+            for _ in range(counts[2 + which] if counts else r.randrange(1, 4) if which == 0 else r.randrange(0, 3)):
                 spec = [r.randrange(0, 12), 0, r.randrange(0, 12), r.randrange(0, 4), r.randrange(0, 75), which, len(self.pilots), which]
                 self.make_pilot(spec, r.choice(PICTURES), tails, heads['warriors' if which == 0 else 'warriorsB'])
         for k in range(4):
@@ -503,6 +504,28 @@ class Blocks(inv.Inv):
             self.seen['ranks'] += 1
         o.u32(a + 0x34, rank), self.probe.probe_ivb_rank(self.block_of[a], s32(rank))
 
+    def right_drops(self, r, rnd):
+        """A pilot dropped with the right button goes to the selected mech, whichever row it has (0x006d7291, 0x006d72ac)"""
+        o, p = self.o, self.probe
+        self.build(r, (1, 3, 4, 1))
+        o.u32(self.logistics + 0x4b4, self.lab), p.probe_ivs_set(0, 1)
+        mechs = [i for i, a in enumerate(self.mechs) if o.r32(a + 0x74) != 0]
+        for row, k in enumerate(mechs):
+            self.setb(self.repair_of[self.mechs[k]], 0, row)
+            o.u32(self.mechs[k] + 0xb4, u(-1)), p.probe_ivb_mech_pilot(k, -1)
+        self.check(f'round {rnd}: the right drops\' lab')
+        for row in (1, 2, 0):
+            k = mechs[row]
+            o.u32(self.lab + 0x4cc, self.mechs[k]), p.probe_ivb_select(k)
+            self.invoke(4, 1), self.invoke(9, 1, 0, 0)
+            bid = self.block_of[o.r32(o.r32(self.logistics + 0x1bc))]
+            for typ, x, y in ((3, inv.INV_AT[0] + 0x20, inv.INV_AT[1] + 0x10), (6, inv.LIST_AT[0] + 0x30, inv.LIST_AT[1] + 0x20)):
+                self.event(1, bid, typ, x, y, 0)
+                self.check(f'round {rnd}: a pilot to the mech in row {row}, type {typ}')
+            if s32(o.r32(self.mechs[k] + 0xb4)) < 0:
+                self.fail(f'round {rnd}: the mech in row {row} got no pilot')
+            self.seen['rights'] += 1
+
     def select(self, r):
         bs = [i for i, a in enumerate(self.mechs) if self.o.r32(a + 0x74) != 0]
         k = r.choice(bs) if bs and r.random() < 0.8 else -1
@@ -564,11 +587,13 @@ def main():
     try:
         for rnd in range(rounds):
             t.run(r, rnd)
+            if rnd < 3:
+                t.right_drops(random.Random(450 + rnd), rnd)
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the mech lab\'s inventory blocks, {rounds} rounds ({s["events"]} events, {s["drags"]} drags, {s["drops"]} drops, '
-                 f'{s["sells"]} sell callbacks, {s["speeches"]} speeches, {s["ranks"]} ranks with no name, {s["blocks"]} blocks, {s["ports"]} port compares, '
+                 f'{s["sells"]} sell callbacks, {s["speeches"]} speeches, {s["ranks"]} ranks with no name, {s["rights"]} right drops, {s["blocks"]} blocks, {s["ports"]} port compares, '
                  f'{s["screens"]} screen compares, {s["heaps"]} heap compares), against the original')
 
 

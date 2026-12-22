@@ -53,10 +53,12 @@ void setPurPilotStatus(PurPilotList* list, int32_t descIndex, int32_t status) {
     list->setPilotStatus(descIndex, status);
 }
 
-// The index a mech's or vehicle's repair block keeps at +0x4bc. FIX (A): docs/fixes.md (Logistics::loadQuickStart)
-void setRepairIndex(void* repairBlock, int32_t index) {
-  if (repairBlock == nullptr) return;
-  std::memcpy(static_cast<uint8_t*>(repairBlock) + 0x4bc, &index, sizeof index);
+// +0x4bc. FIX (A): docs/fixes.md (Logistics::loadQuickStart)
+void setRepairIndex(const LogMech* mech, int32_t index) {
+  if (mech->repairBlock != nullptr) static_cast<MechRepairBlock*>(mech->repairBlock)->row = index;
+}
+void setRepairIndex(const LogVehicle* vehicle, int32_t index) {
+  if (vehicle->repairBlock != nullptr) static_cast<VehicleRepairBlock*>(vehicle->repairBlock)->row = index;
 }
 
 void freePort(lPort* port) {
@@ -502,18 +504,8 @@ void Logistics::loadQuickStart(FitIniFile* file) {
     }
   }
   int32_t index = 0;
-  for (LogMech* walk = logFields.mechsB->head; walk != nullptr;) {
-    void* repair = walk->repairBlock;
-    walk = walk->next;
-    setRepairIndex(repair, index);
-    ++index;
-  }
-  for (LogVehicle* walk = logFields.vehiclesB->head; walk != nullptr;) {
-    void* repair = walk->repairBlock;
-    walk = walk->next;
-    setRepairIndex(repair, index);
-    ++index;
-  }
+  for (LogMech* walk = logFields.mechsB->head; walk != nullptr; walk = walk->next) setRepairIndex(walk, index++);
+  for (LogVehicle* walk = logFields.vehiclesB->head; walk != nullptr; walk = walk->next) setRepairIndex(walk, index++);
 }
 
 namespace {

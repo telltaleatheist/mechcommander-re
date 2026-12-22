@@ -847,7 +847,7 @@ Tests: `diff_logistics_campaign` runs the original's `loadCampaign` beside the p
 player: warriors, mechs, vehicles and components named or packed, assigned ones, results of the mission before, from the
 start or not, pilots kept or not, both planets) and compares the logs of every hook call, the lists, the inventories, the
 globals, the logistics heap and the screens. It also runs `loadQuickStart` on random quick-start files (both teams, slots on or
-off, mechs and vehicles, with and without the tonnage limit, the repair blocks' indexes); the new mechs' pixels are not compared
+off, mechs and vehicles, with and without the tonnage limit, the rows of the mechs' and vehicles' real repair blocks); the new mechs' pixels are not compared
 there (their conditions are heap leftovers in the original). The multiplayer branch of `loadCampaign` is not in the differential
 test (the session screen and network objects are not in its world); `gui_logistics_l14_guards` runs it under ASan with a home
 team of no players and a missing file.
@@ -890,7 +890,9 @@ events (presses, moves, releases, drags, drops, keys), sell callbacks (yes and n
 select/draw calls against the original, comparing the globals, each pane's children, every block's fields, the
 ticker text, both screens' pixels, the sounds and speeches played and the heap. When the pilots are shown, one is also
 looked at with a rank of 4 and of -1, which have no name (the original draws what its stack held; the test zeroes it and
-fills the port's). `gui_logistics_l16_guards` (ASan) makes
+fills the port's). In three labs of their own, a pilot is dropped with the right button on the mechs in the second, third
+and first rows (0x6d7291, 0x6d72ac): the pilot goes to the selected mech. The repair blocks there are `LogPaneBlock`s,
+whose `row` the probe checks is where `MechRepairBlock` has it. `gui_logistics_l16_guards` (ASan) makes
 and drops both blocks with no purchase screen and with one that has no port.
 
 ## L15: tearing the logistics down (MC1-242)

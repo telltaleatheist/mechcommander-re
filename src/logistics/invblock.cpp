@@ -541,11 +541,7 @@ void askSellPilot(LogWarrior* pilot) {
   dialog(kActivate);
 }
 
-int32_t repairBlockMechIndex(void* repairBlock) {
-  int32_t v;
-  std::memcpy(&v, static_cast<uint8_t*>(repairBlock) + 0x4bc, sizeof v);
-  return v;
-}
+int32_t repairBlockMechIndex(void* repairBlock) { return static_cast<MechRepairBlock*>(repairBlock)->row; }
 
 void unassignPilot(PilotInventoryBlock* block, LogInvScreen* screen, aEvent* event) {
   LogWarrior* pilot = block->warrior;
