@@ -189,6 +189,41 @@ PROBE void probe_bs_boxcall(int32_t mech, int32_t vehicle, int32_t call, int32_t
   }
 }
 
+// The box of mech m (or vehicle v) added to the screen, or taken off it.
+PROBE void probe_bs_boxparent(int32_t mech, int32_t vehicle, int32_t on) {
+  auto* box = static_cast<BriefingBox*>(mech >= 0 ? mechAt(mech)->briefingBox : vehicleAt(vehicle)->briefingBox);
+  if (on != 0)
+    bsScreen->addChild(box);
+  else
+    bsScreen->removeChild(box);
+}
+
+namespace {
+struct WatchingParent : aObject {
+  int32_t events = 0;
+  void handleEvent(aEvent* event) override { events = events * 16 + event->type; }
+};
+}  // namespace
+
+// The box of mech m (or vehicle v) given a parent that keeps the events it gets, a hex digit each (on 1); its own parent
+// back, and those events (0).
+PROBE int32_t probe_bs_watch(int32_t mech, int32_t vehicle, int32_t on) {
+  static WatchingParent& watcher = *::new WatchingParent;
+  static aObject* own = nullptr;
+  auto* box = static_cast<BriefingBox*>(mech >= 0 ? mechAt(mech)->briefingBox : vehicleAt(vehicle)->briefingBox);
+  if (on != 0) own = box->parent, watcher.events = 0;
+  box->parent = on != 0 ? static_cast<aObject*>(&watcher) : own;
+  return watcher.events;
+}
+
+// Mech m's box's pane: whether it has the mouse, its slider's top and its scroll position.
+PROBE void probe_bs_boxpane(int32_t mech, int32_t* out) {
+  const ScrollPane* pane = static_cast<BriefingBox*>(mechAt(mech)->briefingBox)->pane;
+  out[0] = application->grabbedObject() == pane;
+  out[1] = pane->sliderTop;
+  std::memcpy(&out[2], &pane->scrollPos, 4);
+}
+
 PROBE int32_t probe_bs_log(int32_t* out, int32_t cap, int32_t clear) {
   const auto n = int32_t(bsLog.size());
   for (int32_t i = 0; i < n && i < cap; ++i) out[i] = bsLog[size_t(i)];
@@ -535,9 +570,18 @@ PROBE void probe_pur_misc(int32_t what, int32_t value) {
     case 1: purchaseScreenState.mouseDown = value; break;
     case 2: purchaseScreenState.blink = value; break;
     case 3: ResourcePoints = value; break;
+    case 4: logFields.currentScreen = value != 0 ? purScreen : purSaved; break;
     default: break;
   }
 }
+// The mode pictures' port k (+0x4cc..+0x4d8) set.
+PROBE void probe_pur_port(int32_t k) {
+  auto* port = new lPort;
+  port->init(8, 8, -1);
+  lPort** slots[] = {&purScreen->mechPort, &purScreen->pilotPort, &purScreen->componentPort, &purScreen->vehiclePort};
+  *slots[k] = port;
+}
+PROBE void probe_pur_destroy() { purScreen->destroy(); }
 PROBE int32_t probe_pur_dump(int32_t* out) {
   const PurchaseScreen* s = purScreen;
   int32_t n = 0;
@@ -734,6 +778,7 @@ PROBE void probe_s13_hooks() {
   h.selectMech = [](LogInvScreen*, LogMech* m) { fsPush({86, int32_t(m != nullptr)}); };
   h.selectVehicle = [](LogInvScreen*, LogVehicle* v) { fsPush({87, int32_t(v != nullptr)}); };
   multiPlayerHooks.deleteMultiPlayer = [](MultiPlayer*) { fsPush({89}); };
+  briefingScreenHooks.drawScreenButtons = briefDrawScreenButtons;  // 0x006f3c30 runs in the original too
   briefingScreenHooks.showSessionScreen = [](int32_t show) { logFields.chatWindow->ShowGUIWindow(show); };
   briefingScreenHooks.removeLobbyTimers = []() {
     if (s13Purchase->timerOn != 0) {

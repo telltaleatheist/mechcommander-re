@@ -17,13 +17,13 @@ import test_logistics_brief as tbr  # noqa: E402
 import test_logistics_briefscreen as tbs  # noqa: E402
 import test_widgets as tw  # noqa: E402
 from heaps import s32  # noqa: E402
-from original import finish  # noqa: E402
+from original import STACK_TOP, finish  # noqa: E402
 from test_logistics_panes import LOBJ_NEW  # noqa: E402
 from test_widgets import Fail, u  # noqa: E402
 
 I32, S = ctypes.c_int32, ctypes.c_char_p
 SCREEN_VTABLE = 0x00782de0
-INIT, DRAW_BG, SHOW, HANDLE, DELETE = 0x007064c0, 0x00706a90, 0x007073d0, 0x00706b50, 0x006f0390
+INIT, DRAW_BG, SHOW, HANDLE, DELETE, DESTROY = 0x007064c0, 0x00706a90, 0x007073d0, 0x00706b50, 0x006f0390, 0x007068b0
 MOUSE_DOWN, BLINK = 0x0080866c, 0x00808670
 EXTERNALS = {  # address: (log code, arguments, what it pops)
     0x00709950: (80, 1, 4), 0x00709b20: (81, 2, 8), 0x00709f60: (82, 2, 8), 0x0070a230: (83, 2, 8), 0x0070a500: (84, 2, 8),
@@ -33,6 +33,7 @@ SIGS = {
     'probe_pur_hooks': ([], None), 'probe_pur_hover': ([I32, S], None), 'probe_pur_make': ([], None),
     'probe_pur_call': ([I32, I32], None), 'probe_pur_event': ([I32] * 6, None), 'probe_pur_misc': ([I32, I32], None),
     'probe_pur_dump': ([ctypes.POINTER(I32)], I32), 'probe_pur_pixels': ([S], I32), 'probe_pur_free': ([], None),
+    'probe_pur_port': ([I32], None), 'probe_pur_destroy': ([], None),
 }
 RECTS = ((2, 2, 0xd0, 0xd), (2, 0x10, 0xd0, 0x21), (2, 0x22, 0xd0, 0x33), (2, 0x34, 0xd0, 0x45), (2, 0x46, 0xd0, 0x57),
          (0x20c, 2, 0x24d, 0xd), (0xc6, 0x66, 0xcf, 0x95), (0xc6, 0x97, 0xcf, 0xef), (0xc6, 0xf1, 0xcf, 0x140),
@@ -72,7 +73,7 @@ class Purchase(tbs.Screen):
             o.u32(lg + off, port)
             p.probe_pur_hover(k, pixels)
         p.probe_pur_hooks()
-        self.seen.update(screens=0, hovers=0, clicks=0, keys=0, timers=0, events=0, backgrounds=0, shows=0, setups=0, others=0)
+        self.seen.update(screens=0, hovers=0, clicks=0, keys=0, timers=0, events=0, backgrounds=0, shows=0, setups=0, others=0, destroys=0)
 
     def memory(self, pair, address, size):
         return super().memory(pair, address, size)
@@ -159,6 +160,47 @@ class Purchase(tbs.Screen):
         self.o.u32(addr, value & 0xffffffff)
         self.probe.probe_pur_misc(what, value)
 
+    def set_keys(self, keys):
+        self.keys = set(keys)
+        for vk in (0x11, 0x12):
+            self.probe.probe_bs_set(8, vk, int(vk in self.keys))
+            self.probe.probe_s12_misc(9, vk)
+
+    def current(self, on):
+        self.o.u32(self.logistics + 0x4b4, self.fs if on else self.saved_current)
+        self.probe.probe_pur_misc(4, on)
+
+    def corners(self, r, rnd):
+        """What the steps leave out, then the screen destroyed twice: with its panes and ports, then with none."""
+        o, p, lg = self.o, self.probe, self.logistics
+        self.current(0)  # another screen is the current one: nothing happens
+        for typ in (1, 4, 7, 8, 9, 0x13):
+            self.evp(typ, 8, 0x14)
+        self.cmp_purchase(f'round {rnd}: events with another screen current')
+        self.current(1)
+        mode = o.r32(lg + 0x490)
+        for value in (4, -1):  # no such list: the ticker gets the text buffer unread (docs/fixes.md)
+            self.misc_p(0, value, lg + 0x490)
+            o.write(STACK_TOP - 0x5000, bytes(0x4000))
+            self.evp(7, 0x40, 0x100)
+            self.cmp_purchase(f'round {rnd}: the list pointed at in mode {value}')
+        self.misc_p(0, s32(mode), lg + 0x490)
+        for keys in ((), (0x11,), (0x12,), (0x11, 0x12)):
+            self.set_keys(keys)
+            for key in (0xbb, 0x45):
+                self.evp(9, 5, 5, key)
+            self.cmp_purchase(f'round {rnd}: the keys {keys} held')
+        for k in range(4):
+            port = self.new_lport()
+            o.call(tbr.LPORT_INIT, ecx=port, stack_args=(8, 8, u(-1)))
+            o.u32(self.fs + 0x4cc + 4 * k, port)
+            p.probe_pur_port(k)
+        for n in range(2):
+            o.call(DESTROY, ecx=self.fs)
+            p.probe_pur_destroy()
+            self.cmp_purchase(f'round {rnd}: destroyed {n + 1}', heap=True)
+            self.seen['destroys'] += 1
+
     def step_p(self, r, rnd, k):
         o, p = self.o, self.probe
         what = f'round {rnd} step {k}'
@@ -215,6 +257,7 @@ def main():
             for k in range(40):
                 t.step_p(r, rnd, k)
                 calls += 1
+            t.corners(r, rnd)
             t.o.call(DELETE, ecx=t.fs, stack_args=(1,))
             t.probe.probe_pur_free()
             t.o.u32(t.logistics + 0x4b4, t.saved_current)
@@ -226,7 +269,7 @@ def main():
     s = t.seen
     finish(True, f'OK: the purchase screen, {calls} steps in {rounds} rounds ({s["screens"]} screens, {s["events"]} events: '
                  f'{s["hovers"]} hovers, {s["clicks"]} clicks, {s["keys"]} keys, {s["timers"]} timers; {s["backgrounds"]} '
-                 f'backgrounds, {s["shows"]} shows; {s["setups"]} set-ups, {s["others"]} other screens, exits and cheats), '
+                 f'backgrounds, {s["shows"]} shows, {s["destroys"]} destroys; {s["setups"]} set-ups, {s["others"]} other screens, exits and cheats), '
                  f'against the original')
 
 

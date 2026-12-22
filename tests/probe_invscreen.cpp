@@ -1320,6 +1320,16 @@ PROBE int32_t probe_l20_dump(int32_t* out) {
   return n;
 }
 
+// The block's destroy, with a spare port (+0x4fc) given first or not.
+PROBE void probe_l20_destroy(int32_t block, int32_t spare) {
+  auto* b = static_cast<MechRepairBlock*>(ivBlocks[size_t(block)]);
+  if (spare != 0) {
+    b->spare = new lPort;
+    b->spare->init(8, 8, -1);
+  }
+  b->destroy();
+}
+
 // SMUTI picks its fonts from the table of colors and sizes: all of them the green font here.
 PROBE void probe_l20_fonts() {
   aFont* base = guiFonts.yellowDropFont;
@@ -2238,6 +2248,60 @@ PROBE void probe_ck_drag(int32_t kind, int32_t left, int32_t right) {
 }
 
 PROBE void probe_ck_no_icon() { logFields.dragIcon = nullptr; }
+
+// The vehicle repair blocks' event world (tests/differential/test_logistics_replists.py): each vehicle's brief block (+0xc8), a plain
+// aObject with a parent (mode 1) or none (0), shown
+namespace {
+struct RvPlain : aObject {
+  PANE pane{};
+  RvPlain() { frameValue = &pane; }  // moveTo writes it; never deleted
+};
+std::vector<aObject*> rvBriefs;
+aObject& rvBriefParent = *::new RvPlain;
+}  // namespace
+PROBE void probe_rv_brief(int32_t v, int32_t mode) {
+  while (rvBriefs.size() <= size_t(v)) rvBriefs.push_back(::new RvPlain);
+  aObject* brief = rvBriefs[size_t(v)];
+  if (brief->parent != nullptr) brief->parent->removeChild(brief);
+  if (mode != 0) rvBriefParent.addChild(brief);
+  brief->showing = -1;
+  l17Vehicles[size_t(v)]->field0c8 = brief;
+}
+PROBE void probe_rv_brief_read(int32_t v, int32_t* out) {
+  auto* brief = static_cast<aObject*>(l17Vehicles[size_t(v)]->field0c8);
+  out[0] = brief->parent != nullptr;
+  out[1] = brief->showing;
+  out[2] = static_cast<aObject*>(l17Vehicles[size_t(v)]->repairBlock)->parent != nullptr;
+}
+// on: 0 no parent, 1 the counting one, 2 its own again
+PROBE void probe_rv_parent(int32_t v, int32_t on) {
+  static aObject* own = nullptr;
+  auto* block = static_cast<aObject*>(l17Vehicles[size_t(v)]->repairBlock);
+  if (on == 0) own = block->parent;
+  block->parent = on == 0 ? nullptr : on == 1 ? &countingParent : own;
+}
+// dragging, selling and grabbed as given; the mouse held by the block (hold 1) or let go (0)
+PROBE void probe_rv_held(int32_t v, int32_t dragging, int32_t selling, int32_t grabbed, int32_t hold) {
+  repairBlockDrag.dragging = dragging;
+  repairBlockDrag.selling = selling;
+  repairBlockDrag.grabbed = grabbed;
+  if (hold != 0) application->grab(static_cast<aObject*>(l17Vehicles[size_t(v)]->repairBlock));
+  else application->release();
+}
+PROBE void probe_rv_clear_drag() { repairBlockDrag = {}; }
+PROBE void probe_rv_in_pane(int32_t v) { rvLab()->pane->addChild(static_cast<aObject*>(l17Vehicles[size_t(v)]->repairBlock)); }
+PROBE void probe_rv_slot(int32_t k, int32_t value) { logFields.deployedMech[k][1] = value; }
+// a vehicle in the lab's list, or out of it
+PROBE void probe_rv_assign(int32_t v, int32_t on) {
+  l17Vehicles[size_t(v)]->assigned = on;
+  Logistics log;
+  log.reorderVehicles();
+}
+PROBE void probe_rv_unselect() { rvLab()->selectedVehicle = nullptr; }
+PROBE void probe_rv_no_items(int32_t v) { l17Vehicles[size_t(v)]->inventory->head = nullptr; }
+PROBE int32_t probe_rv_pilot_vehicle(int32_t w) {
+  return rvVehicleId(static_cast<PilotInventoryBlock*>(ivbWarriors[size_t(w)]->block)->vehicle);
+}
 
 PROBE int32_t probe_ck_digit(int32_t kind, int32_t k) {
   const char* at = kind == 0 ? cbItem(k)->description : pkPilot(k)->description;

@@ -55,7 +55,8 @@ FRAME, WIPE, LPORT_INIT, SET_DISPLAY_PORT = 0x0060cbe0, 0x0076f7cc, 0x007105b0, 
 SIGNATURES = {
     'probe_bs_setup': ([PI32, I32], None), 'probe_bs_set': ([I32] * 3, None), 'probe_bs_poke': ([I32] * 5, None),
     'probe_bs_box': ([I32] * 2, None), 'probe_bs_block': ([I32] * 5, None), 'probe_bs_event': ([I32] * 6, None),
-    'probe_bs_boxcall': ([I32] * 6, None), 'probe_bs_log': ([PI32, I32, I32], I32),
+    'probe_bs_boxcall': ([I32] * 6, None), 'probe_bs_boxparent': ([I32] * 3, None),
+    'probe_bs_boxpane': ([I32, PI32], None), 'probe_bs_watch': ([I32] * 3, I32), 'probe_bs_log': ([PI32, I32, I32], I32),
     'probe_bs_dump': ([PI32, I32], I32), 'probe_bs_pixels': ([I32, P], I32), 'probe_bs_refusal': ([I32], I32),
     'probe_lab_shapes': ([I32, I32, P, I32], None), 'probe_bs_warrior': ([I32] * 3, None), 'probe_bs_fade': ([S], None), 'probe_bs_content': ([I32, I32, I32, S], None), 'probe_bs_free': ([], None), 'probe_br_font': ([], None), 'probe_bs_call': ([I32], None),
 }
@@ -561,6 +562,66 @@ class Brief(tb.Bridge):
             return gx + r.randrange(-2, 0x37), gy + r.randrange(-2, 0x31)
         return r.randrange(0x10, 0xe0), r.randrange(0x20, 0x120)
 
+    def watcher(self):
+        """A plain object, off the logistics heap, whose handleEvent (+0x54) keeps the events' types."""
+        o = self.o
+        if not getattr(self, 'watching', 0):
+            self.watching, self.handed = o.alloc(0x4ec), 0
+            o.write(self.watching, bytes(0x4ec))
+            o.call(tw.OBJ_CTOR, ecx=self.watching)
+            table = o.alloc(0x100)
+            o.write(table, bytes(o.read(LOBJ_VTABLE, 0x100)))
+            o.u32(self.watching, table)
+
+            def keep(o_):
+                self.handed = self.handed * 16 + o_.r32(o_.arg(0))
+                return 0
+            o.stub_import(table + 0x54, keep, 4)
+        return self.watching
+
+    def box_events(self, rnd):
+        """Each box's events: a vehicle's with no parent, then every box's on the screen."""
+        o, p = self.o, self.probe
+        for kind, i in [(0, i) for i in range(self.nm)] + [(1, i) for i in range(self.nv)]:
+            box = o.r32((self.mech(i) if kind == 0 else self.vehicle(i)) + 0x90)
+            ids = (i, -1) if kind == 0 else (-1, i)
+            had = o.r32(box + 0x474) != 0
+            for on in ((1,) if had or kind == 0 else (0, 1)):
+                if on and not had:
+                    self.vc(self.scr, 0x28, box)
+                    p.probe_bs_boxparent(*ids, 1)
+                for typ in (7, 8, 9, 1):
+                    self.vc(box, 0x54, self.make_event(typ, 0x40, 0x40))
+                    p.probe_bs_boxcall(*ids, 2, typ, 0x40, 0x40)
+                    self.seen['boxes'] += 1
+                    self.check(f'round {rnd}: event {typ} to box {kind} {i}, on the screen {on}')
+                for typ in (8, 9, 7) if on else ():  # and with a parent that keeps what it is handed
+                    own = o.r32(box + 0x474)
+                    o.u32(box + 0x474, self.watcher())
+                    p.probe_bs_watch(*ids, 1)
+                    self.vc(box, 0x54, self.make_event(typ, 0x40, 0x40))
+                    p.probe_bs_boxcall(*ids, 2, typ, 0x40, 0x40)
+                    o.u32(box + 0x474, own)
+                    got, want, self.handed = p.probe_bs_watch(*ids, 0), self.handed, 0
+                    if got != want:
+                        self.fail(f'round {rnd}: event {typ} to box {kind} {i}: its parent got {got:x}, the original\'s {want:x}')
+                if kind == 0:  # a press on the pane's bar takes the mouse, a release lets it go
+                    pane = o.r32(box + 0x4c4)
+                    x, y = (s32(o.call(o.r32(o.r32(pane) + slot), ecx=pane)) for slot in (0x38, 0x3c))
+                    for typ in (1, 4):
+                        self.vc(box, 0x54, self.make_event(typ, x + 0x62 - 6, y + 0x2c))
+                        p.probe_bs_boxcall(*ids, 2, typ, x + 0x62 - 6, y + 0x2c)
+                        want = [int(o.r32(self.app + 0xaa0) == pane), s32(o.r32(pane + 0x4c0)), s32(o.r32(pane + 0x504))]
+                        got = (I32 * 3)()
+                        p.probe_bs_boxpane(i, got)
+                        self.seen['taken'] = self.seen.get('taken', 0) + want[0]
+                        if list(got) != want:
+                            self.fail(f'round {rnd}: event {typ} on box {i}\'s bar: the mouse taken, the slider and the position: port {list(got)}, original {want}')
+                        self.check(f'round {rnd}: event {typ} on box {i}\'s bar')
+                if on and not had:
+                    self.vc(self.scr, 0x2c, box)
+                    p.probe_bs_boxparent(*ids, 0)
+
     def finish_round(self, rnd):
         o, p = self.o, self.probe
         lg = self.logistics
@@ -570,6 +631,7 @@ class Brief(tb.Bridge):
             kind, i = self.last
             self.event(kind, i, 4, 0x3f0, 0x1f0, 0)
             self.check(f'round {rnd}: the drag ended')
+        self.box_events(rnd)
         for kind, count in ((0, self.nm), (1, self.nv)):
             for i in range(count):
                 item = self.mech(i) if kind == 0 else self.vehicle(i)
@@ -608,7 +670,7 @@ def main():
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the briefing blocks and boxes, {calls} steps in {rounds} rounds ({s["events"]} events, {s["boxes"]} '
-                 f'box calls, {s["blocks"]} blocks; {s["mechs"]} mechs and {s["vehicles"]} vehicles placed, {s["removed"]} removed, '
+                 f'box calls, {s.get("taken", 0)} bar presses, {s["blocks"]} blocks; {s["mechs"]} mechs and {s["vehicles"]} vehicles placed, {s["removed"]} removed, '
                  f'{s["deploys"]} deploys, {s["tonnages"]} tonnages, {s["sounds"]} sounds, {s["drags"]} drags), against the original')
 
 

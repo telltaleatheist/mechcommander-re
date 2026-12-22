@@ -1372,6 +1372,15 @@ void VehicleRepairBlock::setBar(lPort* port, int32_t x) {
   for (int32_t y = 2; y <= 5; ++y) VFX_line_draw(port->frame(), x, y, end, y, 0, color);
 }
 
+namespace {
+void speakPilot(const char* audio, int32_t packet) {
+  if (invBlockHooks.playPilotSpeech != nullptr)
+    invBlockHooks.playPilotSpeech(audio, packet);
+  else
+    soundSystem->playPilotSpeech(audio, packet);
+}
+}  // namespace
+
 // MCX.EXE 2.99.7.2601 @ 0x0071d530 ?handleEvent@VehicleRepairBlock@@UAEXPAVaEvent@@@Z (VehicleRepairBlock::handleEvent)
 void VehicleRepairBlock::handleEvent(aEvent* event) {
   RepairBlockDrag& drag = repairBlockDrag;
@@ -1395,7 +1404,7 @@ void VehicleRepairBlock::handleEvent(aEvent* event) {
     screen->setUpPilotInv(-1, -1);
     log.shiftPilots(-1, -1);  // DAT_007a0000 is -1
     drawBackground(row, nullptr);
-    soundSystem->playPilotSpeech(drag.pilot->audio, 2);
+    speakPilot(drag.pilot->audio, 2);
     drag.pilot = nullptr;
   };
   const auto overInventory = [&]() {
@@ -1534,13 +1543,6 @@ void deleteLPort(lPort* port) {
     port->destroy();
     delete port;
   }
-}
-
-void speakPilot(const char* audio, int32_t packet) {
-  if (invBlockHooks.playPilotSpeech != nullptr)
-    invBlockHooks.playPilotSpeech(audio, packet);
-  else
-    soundSystem->playPilotSpeech(audio, packet);
 }
 
 void dragIconFrame(lPort* icon) {

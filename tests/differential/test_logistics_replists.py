@@ -27,6 +27,7 @@ import test_logistics_repair as l19  # noqa: E402
 from heaps import s32  # noqa: E402
 from original import finish  # noqa: E402
 from test_widgets import Fail, u  # noqa: E402
+import test_widgets as tw  # noqa: E402
 
 I32, S = ctypes.c_int32, ctypes.c_char_p
 PI32 = ctypes.POINTER(I32)
@@ -39,8 +40,13 @@ SIGS = {
     'probe_rv_setup': ([], None), 'probe_rv_vehicle': ([I32, I32, I32, I32, S], I32), 'probe_rv_item': ([I32, I32, I32, I32, S, S], None),
     'probe_rv_armor': ([I32] * 4, None), 'probe_rv_hit': ([I32] * 4, None), 'probe_rv_call': ([I32] * 4, None),
     'probe_rv_dump': ([PI32], I32), 'probe_rv_shapes': ([], None), 'probe_rv_event': ([I32] * 5, None), 'probe_rv_drag': ([I32] * 2, None),
-    'probe_rv_rect': ([I32, PI32], None),
+    'probe_rv_rect': ([I32, PI32], None), 'probe_rv_brief': ([I32] * 2, None), 'probe_rv_brief_read': ([I32, PI32], None),
+    'probe_rv_parent': ([I32] * 2, None), 'probe_rv_held': ([I32] * 5, None), 'probe_rv_slot': ([I32] * 2, None),
+    'probe_rv_assign': ([I32] * 2, None), 'probe_rv_no_items': ([I32], None), 'probe_rv_clear_drag': ([], None), 'probe_rv_in_pane': ([I32], None), 'probe_rv_pilot_vehicle': ([I32], I32),
+    'probe_ck_no_icon': ([], None), 'probe_pb_parent_events': ([], I32), 'probe_pb_ticker': ([S], None),
 }
+ADD_CHILD, REMOVE_CHILD, REORDER_VEHICLES = 0x0060f1f0, 0x2c, 0x006fb080
+BLOCK_W, BLOCK_H = 0x19a, 0x70
 
 
 class L22(l19.L19):
@@ -65,8 +71,42 @@ class L22(l19.L19):
         for k in l19.NAMES:
             for prefix, w, h in (('lscflv', 0x70, 0x60), ('vmask', 0x40, 0x50)):
                 l19.tga(art / 'logart' / f'{prefix}{k:02d}.tga', w, h, made)
-        self.seen.update(vdraws=0, selects=0, lists=0, events=0, drags=0)
+        self.seen.update(vdraws=0, selects=0, lists=0, events=0, drags=0, corners=0, dropped=0)
         self.vblocks = []
+        self.cr = random.Random(2531)  # the corners' own stream
+        # off the logistics heap, as the port's: the brief blocks' parent, and a repair block's whose handleEvent (+0x54) logs
+        self.brief_parent, self.parent = self.plain_object(), self.plain_object()
+        table = self.o.alloc(0x100)
+        self.o.write(table, bytes(self.o.read(self.o.r32(self.parent), 0x100)))
+        self.o.u32(self.parent, table)
+        self.handed = 0
+        self.o.stub_import(table + 0x54, self.on_parent, 4)
+        self.briefs = []
+
+    def plain_object(self):
+        a = self.o.alloc(0x4ec)
+        self.o.write(a, bytes(0x4ec))
+        self.o.call(tw.OBJ_CTOR, ecx=a)
+        self.o.u32(a + 8, self.o.alloc(0x14))  # its frame, which moveTo writes
+        return a
+
+    def on_parent(self, o):
+        self.handed = self.handed * 16 + o.r32(o.arg(0))
+        return 0
+
+    def set_brief(self, v, mode):
+        """The vehicle's brief block (+0xc8), shown, in its parent (mode 1) or in none (0)."""
+        o = self.o
+        while len(self.briefs) <= v:
+            self.briefs.append(self.plain_object())
+        brief = self.briefs[v]
+        if o.r32(brief + 0x474):
+            o.call(o.r32(o.r32(self.brief_parent) + REMOVE_CHILD), ecx=self.brief_parent, stack_args=(brief,))
+        if mode:
+            o.call(ADD_CHILD, ecx=self.brief_parent, stack_args=(brief,))
+        o.u32(brief + 0x54, u(-1))
+        o.u32(self.vblocks[v][1] + 0xc8, brief)
+        self.probe.probe_rv_brief(v, mode)
 
     def build(self, r):
         super().build(r)
@@ -75,6 +115,13 @@ class L22(l19.L19):
         for t in l19.NAMES:  # the vehicles' shapes are the mechs' tables
             o.u32(lg + 0x570 + 4 * t, o.r32(lg + 0x510 + 4 * t))
         p.probe_rv_shapes()
+        shapes = random.Random(65)
+        for t in l19.NAMES:  # their body pictures, on the drag icon
+            data = l19.lab.shape_table(shapes, 5)
+            at = self.o.alloc(len(data))
+            o.write(at, data)
+            o.u32(lg + 0x65c + 4 * t, at)
+            p.probe_lab_shapes(1, t, data, len(data))
         rows = len(self.mechs)
         for vi, a in enumerate(self.vehicles):
             name = r.choice(l19.NAMES)
@@ -120,7 +167,8 @@ class L22(l19.L19):
             p.probe_rv_vehicle(vi, rows + vi, name, speed, armor)
             self.vblocks.append((block, a, items))
             self.seen['blocks'] += 1
-        for k in range(12):  # a brief slot's vehicle: none, or one no block here has (a match would need the brief block)
+            self.set_brief(vi, r.choice([0, 1]))
+        for k in range(12):  # a brief slot's vehicle: none, or one no block here has (the corners match)
             value = r.choice([-1, -1, 50 + k])
             o.u32(lg + 0x2a4 + 8 * k, u(value))
             p.probe_rv_drag(1, (k << 8) | (value & 0xff))
@@ -128,6 +176,7 @@ class L22(l19.L19):
         p.probe_rv_drag(0, -1)
         for k in range(5):
             o.u32(DRAG + 4 * k, 0)
+        p.probe_rv_clear_drag()
 
     def rvcall(self, op, v, a, dest):
         o = self.o
@@ -210,7 +259,163 @@ class L22(l19.L19):
             k = next((i for i in range(min(len(got), len(want))) if got[i] != want[i]), min(len(got), len(want)))
             self.fail(f'{what} (last call {getattr(self, "last", None)}): the vehicle blocks\' state differs at {k} of {len(got)}/{len(want)}: port {got[max(0, k - 6):k + 6]}, '
                       f'original {want[max(0, k - 6):k + 6]}')
+        for i, (block, a, _) in enumerate(self.vblocks):
+            brief = self.o.r32(a + 0xc8)
+            p.probe_rv_brief_read(i, out)
+            got = list(out[:3])
+            want = [int(o.r32(brief + 0x474) != 0), s32(o.r32(brief + 0x54)), int(o.r32(block + 0x474) != 0)]
+            if got != want:
+                self.fail(f'{what} (last call {getattr(self, "last", None)}): vehicle {i}: the brief block\'s parent and showing, the block\'s parent: '
+                          f'port {got}, original {want}')
+        for i, w in enumerate(self.pilots):
+            at = o.r32(o.r32(w + 0x128) + 0x4d4)
+            got, want = p.probe_rv_pilot_vehicle(i), self.vehicles.index(at) if at in self.vehicles else (-1 if at == 0 else 99)
+            if got != want:
+                self.fail(f'{what} (last call {getattr(self, "last", None)}): pilot {i}\'s vehicle: port {got}, original {want}')
         super().check(what)
+
+    def current(self, which):
+        self.o.u32(self.logistics + 0x4b4, self.purchase if which == 0 else self.lab)
+        self.probe.probe_ivs_set(0, which)
+
+    def set_pilot(self, k):
+        self.o.u32(DRAG + 0x14, self.pilots[k] if k >= 0 else 0)
+        self.probe.probe_rv_drag(0, k)
+
+    def hold_mouse(self, v, dragging, selling, grabbed, hold):
+        o = self.o
+        o.u32(DRAG, u(dragging)), o.u32(DRAG + 0xc, selling), o.u32(DRAG + 0x10, u(grabbed))
+        o.u32(o.r32(tw.APPLICATION) + 0xaa0, self.vblocks[v][0] if hold else 0)
+        self.probe.probe_rv_held(v, dragging, selling, grabbed, int(hold))
+
+    def ready(self, v):
+        """The vehicle in the lab's list and selected."""
+        o = self.o
+        a = self.vblocks[v][1]
+        if o.r32(a + 0x74) == 0:
+            o.u32(a + 0x74, 1)
+            o.call(REORDER_VEHICLES, ecx=self.logistics)
+            self.probe.probe_rv_assign(v, 1)
+            self.rvcall(5, v, 0, -1)
+        if o.r32(self.lab + 0x4d0) != a:
+            self.rvcall(3, 0, v, -1)
+
+    def in_pane(self, v):
+        """The vehicle's block a child of the lab's pane, as the lab screen has it."""
+        o = self.o
+        if o.r32(self.vblocks[v][0] + 0x474) == 0:
+            o.call(ADD_CHILD, ecx=o.r32(self.lab + 0x4c8), stack_args=(self.vblocks[v][0],))
+            self.probe.probe_rv_in_pane(v)
+
+    def place(self, a):
+        o = self.o
+        return tuple(s32(o.call(o.r32(o.r32(a) + slot), ecx=a)) for slot in (0x38, 0x3c))
+
+    def corner_event(self, v, typ, x, y, key=0):
+        self.vevent(v, typ, x, y, key)
+        self.check('corners')
+
+    def corners(self):
+        """handleEvent's cases the clicks don't reach for certain, on one vehicle, at the round's end."""
+        o, p, x = self.o, self.probe, self.cr
+        v = x.randrange(len(self.vblocks))
+        block, a, _ = self.vblocks[v]
+        gx, gy = self.place(block)
+        spot = lambda: (gx + x.randrange(0, BLOCK_W), gy + x.randrange(0, BLOCK_H))  # noqa: E731
+        o.write(self.ticker + 0x4bc, b'-\0')  # so a text the block sets again shows
+        p.probe_pb_ticker(b'-')
+        self.hold_mouse(v, 0, 0, 0, False)
+        self.current(0)
+        self.corner_event(v, 7, *spot())
+        self.current(1)
+        self.corner_event(v, 7, *spot(), x.choice([1, 0x20, 0x41]))
+        for typ in (0, 2, 5, 8, 10):
+            self.corner_event(v, typ, *spot())
+        was = o.r32(block + 0x474)
+        for on, address in ((0, 0), (1, self.parent)):
+            o.u32(block + 0x474, address)
+            p.probe_rv_parent(v, on)
+            for typ, dragging, selling in ((8, 0, 0), (9, 0, 0), (8, 0, 1), (9, 0, 1), (8, -1, 0), (9, -1, 0), (5, 0, 0), (7, 0, 0)):
+                self.hold_mouse(v, dragging, selling, 0, False)
+                self.corner_event(v, typ, *spot())
+                got, want, self.handed = p.probe_pb_parent_events(), self.handed, 0
+                if got != want:
+                    self.fail(f'corners: type {typ}, dragging {dragging} selling {selling}: the parent got {got:x}, the original\'s {want:x}')
+        o.u32(block + 0x474, was)
+        p.probe_rv_parent(v, 2)
+        self.hold_mouse(v, 0, 0, 0, False)
+        # presses: another vehicle or none selected, a drag on already, each side of the block's edges
+        self.ready(v)
+        self.rvcall(3, 0, -1, -1)
+        self.corner_event(v, x.choice([1, 3]), *spot())
+        gx, gy = self.place(block)
+        for typ, dragging, selling in ((1, 0, 1), (1, -1, 0), (3, -1, 0)):
+            self.hold_mouse(v, dragging, selling, 0, False)
+            self.corner_event(v, typ, *spot())
+        self.hold_mouse(v, 0, 0, 0, False)
+        for px, py in ((gx - 1, gy + 0x20), (gx, gy + 0x20), (gx + 0x20, gy - 1), (gx + 0x20, gy), (gx + BLOCK_W, gy + 0x20),
+                       (gx + BLOCK_W + 1, gy + 0x20), (gx + 0x20, gy + BLOCK_H), (gx + 0x20, gy + BLOCK_H + 1)):
+            self.corner_event(v, 1, px, py)
+            self.corner_event(v, 6, -3, -3)  # the right button let go in a left drag: nothing
+            self.corner_event(v, 7, gx + 5, gy + 5)
+            self.corner_event(v, 4, -3, -3)
+        # the vehicle dropped on each side of the inventory pane's edges, and by the right button anywhere
+        pane = o.r32(self.lab + 0x4c4)
+        left, top = self.place(pane)
+        right, low = left + bl.inv.INV_W - 0xd, top + bl.inv.INV_H
+        edges = ((left, top + 0x20), (left + 1, top + 0x20), (left + 0x20, top), (left + 0x20, top + 1), (right - 1, top + 0x20),
+                 (right, top + 0x20), (left + 0x20, low - 1), (left + 0x20, low))
+        for n, (px, py) in enumerate(edges + ((-3, -3),)):
+            self.ready(v)
+            row = s32(o.r32(block + 0x4bc)) - s32(o.r32(o.r32(self.logistics + 0x1cc) + 4))
+            for k in range(12):
+                value = x.choice([-1, 0, 1, row, row + 1, 50 + k])
+                o.u32(self.logistics + 0x2a4 + 8 * k, u(value))
+                p.probe_rv_slot(k, value)
+            self.set_brief(v, n % 2)
+            if n % 3 != 1:
+                self.in_pane(v)
+            gx, gy = self.place(block)
+            down = 1 if n < len(edges) else 3
+            self.corner_event(v, down, gx + 0x20, gy + 0x20)
+            if n in (3, 8):
+                o.u32(self.logistics + 0x189c, 0)  # the mouse grabbed with no drag icon
+                p.probe_ck_no_icon()
+            if n == 8:
+                self.corner_event(v, 4, px, py)  # the left button let go in a right drag: nothing
+            self.corner_event(v, 4 if down == 1 else 6, px, py)
+            self.seen['dropped'] += int(o.r32(a + 0x74) == 0)
+        # a vehicle not selected, dropped
+        self.ready(v)
+        gx, gy = self.place(block)
+        self.corner_event(v, 3, gx + 0x20, gy + 0x20)
+        others = [i for i in range(len(self.vblocks)) if i != v]
+        if others:
+            self.rvcall(3, 0, x.choice(others), -1)
+        else:
+            o.u32(self.lab + 0x4d0, 0)
+            self.probe.probe_rv_unselect()
+        self.corner_event(v, 6, -3, -3)
+        # let go with nothing grabbed, then a pilot held over the block, dropped on each side of the pane's edges
+        self.ready(v)
+        self.hold_mouse(v, 0, 1, 0, False)
+        self.corner_event(v, 6, *spot())
+        for typ, px, py in [(4, *at) for at in edges] + [(6, -3, -3), (4, -3, -3)]:
+            if x.random() < 0.5:  # with the drag icon a press makes
+                self.corner_event(v, 1, *(k + 0x20 for k in self.place(block)))
+            self.set_pilot(x.randrange(len(self.pilots)))
+            self.hold_mouse(v, -1 if typ == 4 else 0, 0, 0, True)
+            self.corner_event(v, typ, px, py)
+        self.set_pilot(-1)
+        self.hold_mouse(v, -1, 0, 0, True)
+        self.corner_event(v, 4, -3, -3)  # nobody held, off the pane
+        self.hold_mouse(v, 0, 0, 0, False)
+        # a vehicle with no weapons
+        o.u32(o.r32(a + 0x8c), 0)
+        p.probe_rv_no_items(v)
+        self.rvcall(2, v, 5, 0)
+        self.check('corners: no weapons')
+        self.seen['corners'] += 1
 
     def events(self, r, nm, nv):
         """A click, a drag and a release, on one vehicle block: the selected one more often, inside its rectangle most of the time."""
@@ -221,10 +426,9 @@ class L22(l19.L19):
         rect = (I32 * 4)()
         self.probe.probe_rv_rect(v, rect)
         gx, gy, w, h = rect
+        self.current(1 if r.random() < 0.9 else 0)
         if r.random() < 0.5 and self.pilots:
-            pilot = r.randrange(len(self.pilots))
-            o.u32(DRAG + 0x14, self.pilots[pilot])
-            self.probe.probe_rv_drag(0, pilot)
+            self.set_pilot(r.randrange(len(self.pilots)))
         down = r.choice([1, 1, 3])
         up = 4 if down == 1 else 6
 
@@ -305,6 +509,7 @@ class L22(l19.L19):
                     self.o.write(stat + 1, bytes([hit]))
                     self.probe.probe_rv_hit(v, i, k, hit)
             self.check(what)
+        self.corners()
         self.seen['rounds'] += 1
 
 
@@ -319,7 +524,7 @@ def main():
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the vehicle repair blocks and the repair lists, {rounds} rounds ({s["vdraws"]} draws, {s["selects"]} selects, '
-                 f'{s["lists"]} list changes, {s["events"]} events in {s["drags"]} clicks, {s["blocks"]} blocks, {s["ports"]} port compares, {s["screens"]} screen compares, '
+                 f'{s["lists"]} list changes, {s["events"]} events in {s["drags"]} clicks, {s["corners"]} rounds of corners with {s["dropped"]} drops on the pane, {s["blocks"]} blocks, {s["ports"]} port compares, {s["screens"]} screen compares, '
                  f'{s["heaps"]} heap compares), against the original')
 
 

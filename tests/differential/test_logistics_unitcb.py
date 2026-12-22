@@ -182,6 +182,8 @@ class UC(bl.Blocks):
         for price in (0x7fffffff, -0x80000000, 0x40000001, 0x10000):  # price * count wraps (docs/testing.md, Whole-number overflow)
             for which, count in ((2, 3), (3, 3), (2, 2), (3, 2)):
                 self.unit_call(which, 1, count, price, 3000 * (count & 1))
+        for which in (2, 3):  # a count below zero: no unit is added, the stock and the points go up
+            self.unit_call(which, 1, r.choice((-1, -4)), 150, 1000)
         self.compare_heap(self.lheap, 'logisticsHeap', f'round {rnd}: the end')
         self.seen['heaps'] += 1
         self.seen['rounds'] += 1

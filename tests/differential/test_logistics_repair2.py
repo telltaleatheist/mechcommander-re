@@ -41,6 +41,7 @@ import test_logistics_invscreen as inv  # noqa: E402
 import test_logistics_repair as l19  # noqa: E402
 from heaps import s32  # noqa: E402
 from original import finish  # noqa: E402
+from test_logistics_panes import LPORT_INIT  # noqa: E402
 from test_widgets import Fail, u  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_FPSW  # noqa: E402
 
@@ -50,6 +51,7 @@ SEND_REMOVE, MPLAYER, FONT_TABLE, GREEN_FONT = 0x006fe160, 0x007a9e2c, 0x007aadf
 ADDRS = [0x0071ad30, 0x0071b0a0, 0x0071b1e0, 0x0071b170, 0x0071b300, 0x0071b3e0, 0x0071b940, 0x0071baa0, 0x0071bab0, 0x0071bf50,
          0x0071c090, 0x0071ed40, 0x0071c0f0, 0x0071c510, 0x0071c8b0, 0x007162a0, 0x0071a880, 0x0071f3e0]
 DRAG = 0x0071ee40
+DESTROY = 0x00716180
 LISTS = [(0x4cc, 0x4d0), (0x4d4, 0x4d8), (0x4dc, 0x4e0), (0x4e4, 0x4e8)]
 SIGS = {
     'probe_l20_setup': ([], None), 'probe_l20_fonts': ([], None), 'probe_l20_brief': ([I32, I32], None), 'probe_l20_brief_read': ([P, I32], I32),
@@ -59,7 +61,7 @@ SIGS = {
     'probe_l20_call': ([I32] * 5 + [PI32], I32), 'probe_l20_dump': ([PI32], I32), 'probe_l20_order': ([I32] * 4, None),
     'probe_l20_drag': ([I32] * 5 + [PI32], I32), 'probe_l20_icon_read': ([P, I32], I32), 'probe_l20_addstat': ([I32] * 4, None),
     'probe_l20_pane_read': ([I32, P, I32], I32), 'probe_l20_warrior': ([I32, I32, ctypes.c_float], None),
-    'probe_l20_free': ([I32, ctypes.c_float], None),
+    'probe_l20_free': ([I32, ctypes.c_float], None), 'probe_l20_destroy': ([I32, I32], None),
 }
 
 
@@ -94,7 +96,7 @@ class L20(l19.L19):
             l19.tga(art / 'logart' / f'{name}.tga', w, h, made)
         self.scratch = o.alloc(32)
         self.event_block = o.alloc(0x28)
-        self.seen.update(calls=0, drags=0, lists=0, repairs=0, panes=0)
+        self.seen.update(calls=0, drags=0, lists=0, repairs=0, panes=0, destroys=0)
 
     # --- the world ---
     def build(self, r):
@@ -494,6 +496,27 @@ class L20(l19.L19):
             self.check(f'round {rnd}: block {kk}\'s bar and pilot on the pane and a port')
         o.u32(MPLAYER, 0x1000 if self.mp else 0)
         p.probe_l20_mplayer(self.mp)
+        # each block destroyed twice: with its pane, lists and spare port, then with none of them
+        for kk, (addr, blockId, _) in enumerate(self.blocks):
+            for spare in (1, 0):
+                if spare:
+                    port = self.new_lport()
+                    o.call(LPORT_INIT, ecx=port, stack_args=(8, 8, u(-1)))
+                    o.u32(addr + 0x4fc, port)
+                o.call(DESTROY, ecx=addr)
+                p.probe_l20_destroy(blockId, spare)
+                self.check_destroyed(f'round {rnd}: block {kk} destroyed, spare port {spare}')
+                self.seen['destroys'] += 1
+        self.compare_heap(self.lheap, 'logisticsHeap', f'round {rnd}: the blocks destroyed')
+
+    def check_destroyed(self, what):
+        out = (I32 * 40000)()
+        for name, dump, want in (('blocks', self.probe.probe_l19_dump, self.orig_l19()), ('lists', self.probe.probe_l20_dump, self.orig_l20())):
+            got = list(out[:dump(out)])
+            if got != want:
+                k = next((i for i in range(min(len(got), len(want))) if got[i] != want[i]), min(len(got), len(want)))
+                self.fail(f'{what}: the {name} differ at {k} of {len(got)}/{len(want)}: port {got[max(0, k - 6):k + 6]}, '
+                          f'original {want[max(0, k - 6):k + 6]}')
 
 
 def main():
@@ -507,7 +530,7 @@ def main():
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the mech lab\'s repair blocks, part 2, {rounds} rounds ({s["calls"]} calls, {s["lists"]} shuffled lists, '
-                 f'{s["repairs"]} repairs, {s["drags"]} drag icons, {s["panes"]} pane compares, {s["ports"]} port compares, '
+                 f'{s["repairs"]} repairs, {s["drags"]} drag icons, {s["destroys"]} destroys, {s["panes"]} pane compares, {s["ports"]} port compares, '
                  f'{s["screens"]} screen compares, {s["heaps"]} heap compares), against the original')
 
 

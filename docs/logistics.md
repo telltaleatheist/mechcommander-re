@@ -563,7 +563,8 @@ Tests: `diff_logistics_briefscreen` (`tests/differential/test_logistics_briefscr
 the calls to the stand-ins, the timers, the ticker's text, the state, the logistics heap and every pixel of the screen. The
 movie itself is not played there (the Smacker player has its own tests); `gui_logistics_l12_guards` (ASan) runs the
 wild inputs: a deployed mech and vehicle with no block, drop zones at 1e9 meters, a force over the limit, a missing movie.
-`diff_logistics_brief` (L11) now runs the original's real `setUpDeploy`, `calcTonnages` and `drawTonnageBar` too.
+`diff_logistics_brief` (L11) now runs the original's real `setUpDeploy`, `calcTonnages` and `drawTonnageBar` too. Each of its rounds
+ends with events to every briefing box: the keys must reach the box's parent, and a press on its scroll bar must take the mouse.
 
 While a block is grabbed, `diff_logistics_brief` sends every event to that block, as the game's `handleEvent`
 (0x00610fb0) does (MC1-290). Before that, one event in ten during a drag went to another block. A release on a block
@@ -1032,7 +1033,8 @@ briefing button between its two pictures. Quirks kept:
 
 `FIX (A)` (docs/fixes.md): a hover over the inventory strip (7,0x6a to 0xb3,0x178) with an inventory mode outside 0 to 3 hands
 the ticker a stack buffer the function never wrote; the port hands it an empty one. `purchaseScreenHooks` stands for the calls
-into `LogInvScreen` (tested in L18), so the screen's test can log them.
+into `LogInvScreen` (tested in L18), so the screen's test can log them. The test clears the original's stack before that hover,
+so both tickers are empty.
 
 Retired: `LogInitHooks::newPurchaseScreen` and `LogScreenHooks::drawPurchaseBackground` now default to the real functions (they
 stay as test seams); `BriefingScreenHooks::setUpBriefingScreen` is new (it stands for `Logistics::setUpBriefingScreen`
@@ -1075,6 +1077,12 @@ original's 32-bit field).
 Tests: `diff_logistics_repscreen` (the screen against the original: hovers, clicks, keys, timers, inventory modes, display, pixels,
 heap) and `diff_logistics_replists` (vehicle blocks drawn whole, in parts and on ports with random armor and hits, the selection,
 the four list functions, vehicle block events with drags and drops, pixels, state, heap).
+
+A vehicle block's `handleEvent` returns at once while the purchase screen is the current one (0x71d551). The shared test world
+leaves that screen current, so until MC1-405 `diff_logistics_replists` compared no vehicle event past that line. The lab is now
+current for nine events in ten, and each round ends with the cases that random clicks leave out (`corners`): another screen
+current, keys with and without a parent, each side of the block's and the inventory pane's edges, a drop with no drag icon, the
+briefing block on and off its pane, a pilot let go on and off the pane, and a vehicle with no weapons. The port matched.
 
 ## L23: the purchase mech list and block (MC1-254)
 

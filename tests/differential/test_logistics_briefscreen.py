@@ -231,6 +231,16 @@ class Screen(tbr.Brief):
         self.probe.probe_s12_make()
         self.cmp12('init', heap=True)
 
+    def box_events(self, rnd):
+        """The boxes on the screen hand it their keys: its calls are compared before the next make clears the port's log."""
+        super().box_events(rnd)
+        out = (I32 * 8192)()
+        got, want = list(out[:self.probe.probe_s12_log(out, 8192)]), self.l12log
+        self.l12log = []
+        if got != want:
+            self.fail(f'round {rnd}: the boxes: the screen\'s calls differ: port {got[:12]}, original {want[:12]}')
+        self.seen['cheats'] += got.count(64)
+
     def pixels_of(self, a):
         return self.orig_pixels(a)
 
