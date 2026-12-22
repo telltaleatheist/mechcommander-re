@@ -12,7 +12,8 @@ or not. After each: the calls the blocks make into the dialogs, the other screen
 the drag globals, the drag icon, the points, the pilots' status and wounds, every port's pixels (the pilot list's among them) and
 the logistics heap.
 
-Left out: a description on a pilot (the parser has its own tests).
+Some pilots have a description. Each round ends with the cases the gestures leave out (purchase_corners.py), a rank past 3 and
+wounds below zero.
 """
 import ctypes
 import os
@@ -26,6 +27,7 @@ import test_logistics_invblock2 as l17  # noqa: E402
 import test_logistics_invscreen as inv  # noqa: E402
 import test_widgets as tw  # noqa: E402
 from heaps import s32  # noqa: E402
+from purchase_corners import Corners, TEXTS  # noqa: E402
 from original import finish  # noqa: E402
 from test_widgets import Fail, u  # noqa: E402
 
@@ -47,7 +49,8 @@ def sb(x):
     return x - 256 if x > 127 else x
 
 
-class PB(bl.Blocks):
+class PB(Corners, bl.Blocks):
+    KIND, LEFT, RIGHT, DESTROY, DTOR = 1, LEFT, RIGHT, 0x00725d10, 0x00726e60
     hooks = [h for h in inv.HOOKS if h[1] not in (6, 7, 9)]
 
     def __init__(self):
@@ -78,9 +81,11 @@ class PB(bl.Blocks):
         p.probe_pk_setup()
         self.nodes, self.blocks = [], []
         self.stubbing = False
+        self.corner_setup(2564)
 
     # --- the world ---
     def build(self, r):
+        inv.PANE_W = 0x1aa
         super().build(r)
         o, p, lg = self.o, self.probe, self.logistics
         self.nodes, self.blocks = [], []
@@ -129,6 +134,13 @@ class PB(bl.Blocks):
             got = p.probe_pk_add(profile, audio, name_index, arr)
             if got != k:
                 raise SystemExit('FAIL: the port made pilot %d as %d' % (k, got))
+            if self.xr.random() < 0.4:
+                text = self.xr.choice(TEXTS).encode()
+                at = o.alloc(len(text) + 1)  # off the heap, as the pilot
+                o.write(at, text + b'\0')
+                o.u32(node + 0x138, at)
+                p.probe_ck_describe(1, k, text)
+                self.seen['described'] += 1
         self.log.clear()
 
     # --- the compare ---
@@ -191,9 +203,27 @@ class PB(bl.Blocks):
             o.write(self.nodes[k] + 0x128, bytes([value & 0xff]))
         elif what == 1:
             o.u32(self.nodes[k] + 0x130, u(value))
-        else:
+        elif what == 2:
             o.u32(self.nodes[k] + 0x13c, u(value))
+        else:
+            o.u32(self.nodes[k] + 0x12c, u(value))
         self.probe.probe_pk_state(k, what, value)
+
+    def corner_blocks(self):
+        return self.blocks
+
+    def descriptions(self):
+        return [self.o.r32(a + 0x138) for a in self.nodes]
+
+    def corner_ready(self, n):
+        pass
+
+    def corner_more(self, rnd, n):
+        for rank, wounds in ((x, 3) for x in (4, 7, -1)):
+            self.state(n, 3, rank), self.state(n, 0, wounds)
+            self.draw(n, n)
+        self.state(n, 3, 2), self.state(n, 0, -1)
+        self.draw(n, n)
 
     def purchase_init(self, o_):
         self.seen['buys'] += 1
@@ -248,6 +278,7 @@ class PB(bl.Blocks):
                 self.gesture(r)
         self.compare_heap(self.lheap, 'logisticsHeap', f'round {rnd}: the end')
         self.seen['heaps'] += 1
+        self.corners(rnd)
         self.seen['rounds'] += 1
 
 
@@ -262,7 +293,8 @@ def main():
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the pilots for hire in the purchase screen, {rounds} rounds ({s["events"]} events, {s["presses"]} presses, '
-                 f'{s["moves"]} moves, {s["drops"]} drops, {s["draws"]} redraws, {s["callbacks"]} callbacks, {s["buys"]} buy dialogs, {s["denied"]} too-poor dialogs, {s["ports"]} port compares, '
+                 f'{s["moves"]} moves, {s["drops"]} drops, {s["draws"]} redraws, {s["callbacks"]} callbacks, {s["buys"]} buy dialogs, '
+                 f'{s["denied"]} too-poor dialogs, {s["described"]} descriptions, {s["corners"]} rounds of corners, {s["ports"]} port compares, '
                  f'{s["heaps"]} heap compares), against the original')
 
 

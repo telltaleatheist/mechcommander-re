@@ -2100,6 +2100,7 @@ PROBE void probe_pk_state(int32_t k, int32_t what, int32_t value) {
     case 0: n->wounds = char(value); break;
     case 1: n->cost = value; break;
     case 2: n->status = value; break;
+    case 3: n->rank = value; break;
     default: break;
   }
 }
@@ -2196,6 +2197,67 @@ PROBE void probe_cb_callback(int32_t k, int32_t bought, int32_t price, int32_t c
 }
 
 PROBE void probe_cb_count(int32_t k, int32_t value) { cbItem(k)->count = value; }
+
+// The player's list put aside (on 1), and put back behind what was added since (0)
+PROBE void probe_cb_empty(int32_t on) {
+  static LogInventoryItem* head = nullptr;
+  static int32_t count = 0;
+  InventoryList* own = logFields.inventory;
+  if (on != 0) {
+    head = std::exchange(own->head, nullptr);
+    count = std::exchange(own->count, 0);
+  } else {
+    own->head->next = head;
+    own->count = count + 1;
+  }
+}
+
+// The component (kind 0) and pilot (1) purchase blocks' cases of tests/differential/purchase_corners.py (MC1-405)
+namespace {
+PurPilotData* pkPilot(int32_t k) {
+  PurPilotData* n = ivPurPilots.head;
+  for (int32_t i = 0; i < k; ++i) n = n->next;
+  return n;
+}
+lObject* ckBlock(int32_t kind, int32_t k) {
+  return kind == 0 ? static_cast<lObject*>(cbItem(k)->purchase) : static_cast<lObject*>(pkPilot(k)->block);
+}
+}  // namespace
+
+// on: 0 no parent, 1 the counting one, 2 its own again
+PROBE void probe_ck_parent(int32_t kind, int32_t k, int32_t on) {
+  static aObject* own = nullptr;
+  lObject* block = ckBlock(kind, k);
+  if (on == 0) own = block->parent;
+  block->parent = on == 0 ? nullptr : on == 1 ? &countingParent : own;
+}
+
+PROBE void probe_ck_drag(int32_t kind, int32_t left, int32_t right) {
+  if (kind == 0) compPurchaseDrag.leftDown = left, compPurchaseDrag.rightDown = right;
+  if (kind == 1) pilotPurchaseDrag.leftDown = left, pilotPurchaseDrag.rightDown = right;
+}
+
+PROBE void probe_ck_no_icon() { logFields.dragIcon = nullptr; }
+
+PROBE int32_t probe_ck_digit(int32_t kind, int32_t k) {
+  const char* at = kind == 0 ? cbItem(k)->description : pkPilot(k)->description;
+  return at == nullptr ? -1 : at[3];
+}
+
+PROBE void probe_ck_describe(int32_t kind, int32_t k, const char* text) {
+  const size_t n = std::strlen(text) + 1;
+  char* at = kind == 0 ? static_cast<char*>(logisticsHeap->malloc(uint32_t(n))) : static_cast<char*>(std::malloc(n));
+  std::memcpy(at, text, n);
+  (kind == 0 ? cbItem(k)->description : pkPilot(k)->description) = at;
+}
+
+// how: 0 destroy, 1 the destructor alone, 2 delete
+PROBE void probe_ck_destroy(int32_t kind, int32_t k, int32_t how) {
+  lObject* block = ckBlock(kind, k);
+  if (how == 0) block->destroy();
+  if (how == 1) block->~lObject();
+  if (how == 2) delete block;
+}
 
 PROBE int32_t probe_cb_dump(int32_t* out) {
   int32_t n = 0;

@@ -12,7 +12,8 @@ changed between), and the purchase callback, bought or not, for one to three par
 list. After each: the dialogs, the sounds and the ticker (logged on both sides), the drag globals, the drag icon, the points, every
 item's stock, row and texts, the player's list, every port's pixels (the component list's among them) and the logistics heap.
 
-Left out: a description on an item (the parser has its own tests).
+Some items have a description, and a part the player's list has none left of is for sale. Each round ends with the cases the gestures
+leave out (purchase_corners.py), a purchase of that part and one with the player's list empty.
 """
 import ctypes
 import math
@@ -25,6 +26,7 @@ import test_logistics_invblock as bl  # noqa: E402
 import test_logistics_invblock2 as l17  # noqa: E402
 import test_logistics_invscreen as inv  # noqa: E402
 import test_logistics_panes as panes  # noqa: E402
+from purchase_corners import Corners, TEXTS  # noqa: E402
 from heaps import s32  # noqa: E402
 from original import finish  # noqa: E402
 from test_widgets import Fail, u  # noqa: E402
@@ -37,11 +39,12 @@ LIST_W, ROW_H = 0x19a, 0x70
 SIGS = {
     'probe_cb_setup': ([], None), 'probe_cb_ports': ([I32, I32, P], None), 'probe_cb_reset': ([I32], None),
     'probe_cb_item': ([I32] * 4, I32), 'probe_cb_event': ([I32] * 5, None), 'probe_cb_draw': ([I32, I32], None),
-    'probe_cb_callback': ([I32] * 4, None), 'probe_cb_count': ([I32, I32], None), 'probe_cb_dump': ([PI32], I32),
+    'probe_cb_empty': ([I32], None), 'probe_cb_callback': ([I32] * 4, None), 'probe_cb_count': ([I32, I32], None), 'probe_cb_dump': ([PI32], I32),
 }
 
 
-class CB(l17.L17):
+class CB(Corners, l17.L17):
+    KIND, LEFT, RIGHT, DESTROY, DTOR = 0, LEFT, RIGHT, 0x00725040, 0x006e8060
     hooks = [h for h in inv.HOOKS if h[1] not in (5, 6, 7, 8, 9, 10)]
 
     def __init__(self):
@@ -50,7 +53,7 @@ class CB(l17.L17):
         for name, (args, res) in SIGS.items():
             fn = getattr(p, name)
             fn.argtypes, fn.restype = args, res
-        self.seen.update(presses=0, moves=0, drops=0, draws=0, callbacks=0, buys=0, denied=0, heaps=0, added=0)
+        self.seen.update(presses=0, moves=0, drops=0, draws=0, callbacks=0, buys=0, denied=0, heaps=0, added=0, back=0)
         art = Path(self.art_dir.name)
         made = random.Random(2561)
         for k in range(l17.ICONS):
@@ -79,6 +82,7 @@ class CB(l17.L17):
                                                self.seen.update(denied=self.seen['denied'] + 1), 0)[2], 4)
         p.probe_cb_setup()
         self.stock = []
+        self.corner_setup(2563)
 
     # --- the world ---
     def build(self, r):
@@ -99,14 +103,19 @@ class CB(l17.L17):
         o.u32(lg + 0x4b4, self.purchase)
         head, tails = o.r32(lg + 0x218), {}
         forms = {}
+        wanted = []
         for k in range(r.randrange(2, 7)):
             owned = [o.read(a, 1)[0] for a in self.items]
             mid = r.choice(owned) if owned and r.random() < 0.5 else r.randrange(0, 256)
             if mid in forms:
                 continue
             forms[mid] = 1
-            count = r.choice([0, 1, 2, 5, 40, -3])
-            icon, field08 = r.randrange(0, l17.ICONS), r.randrange(0, 40)
+            wanted.append((mid, r.choice([0, 1, 2, 5, 40, -3]), r.randrange(0, l17.ICONS), r.randrange(0, 40)))
+        x = self.xr
+        gone = [o.read(a, 1)[0] for a in self.items if o.r32(a + 0x2c) == 0 and o.read(a, 1)[0] not in forms]
+        if gone:  # a part the player has none left of
+            wanted.append((x.choice(gone), x.choice([1, 5]), x.randrange(0, l17.ICONS), x.randrange(0, 40)))
+        for mid, count, icon, field08 in wanted:
             a = self.heap_alloc(0x48)
             o.write(a, bytes([mid]))
             o.u32(a + 0x4, int.from_bytes(self.masters[mid * 0x84:mid * 0x84 + 4], 'little'))
@@ -119,6 +128,11 @@ class CB(l17.L17):
             got = p.probe_cb_item(mid, count, icon, field08)
             if got != len(self.stock) - 1:
                 raise SystemExit('FAIL: the port made item %d as %d' % (len(self.stock) - 1, got))
+            if x.random() < 0.4:
+                text = x.choice(TEXTS)
+                o.u32(a + 0x34, self.heap_text(text))
+                p.probe_ck_describe(0, got, text.encode())
+                self.seen['described'] += 1
         if self.stock and r.random() < 0.6:
             cost = int.from_bytes(self.masters[o.read(r.choice(self.stock), 1)[0] * 0x84 + 4:][:4], 'little')
             o.u32(bl.RESOURCE, cost)
@@ -187,6 +201,35 @@ class CB(l17.L17):
         self.o.u32(self.stock[k] + 0x2c, u(value))
         self.probe.probe_cb_count(k, value)
 
+    def corner_blocks(self):
+        return [self.o.r32(a + 0x3c) for a in self.stock]
+
+    def descriptions(self):
+        return [self.o.r32(a + 0x34) for a in self.stock]
+
+    def corner_ready(self, n):
+        self.state(n, 5)
+
+    def corner_more(self, rnd, n):
+        """A purchase of each part the player has none left of, then one with the player's list empty (0x71f8e4)"""
+        o, x = self.o, self.xr
+        own = o.r32(self.logistics + 0x214)
+        have, at = {}, o.r32(own)
+        while at:
+            have.setdefault(o.read(at, 1)[0], s32(o.r32(at + 0x2c)))
+            at = o.r32(at + 0x44)
+        for k, a in enumerate(self.stock):
+            if have.get(o.read(a, 1)[0]) == 0:
+                self.callback(k, 1, x.randrange(0, 300), x.choice([1, 2]))
+                self.seen['back'] += 1
+        first, count = o.r32(own), o.r32(own + 4)
+        o.u32(own, 0), o.u32(own + 4, 0)
+        self.probe.probe_cb_empty(1)
+        self.callback(n, 1, x.randrange(0, 300), x.choice([1, 2]))
+        o.u32(o.r32(own) + 0x44, first), o.u32(own + 4, count + 1)  # the rest again, behind the new part
+        self.probe.probe_cb_empty(0)
+        self.check(f'round {rnd}: the player\'s list back')
+
     def point(self, r, k):
         row = s32(self.o.r32(self.o.r32(self.stock[k] + 0x3c) + 0x4bc))
         x = r.choice([r.randrange(-4, LIST_W + 4), r.randrange(0, LIST_W), r.randrange(0, 0x40)])
@@ -235,6 +278,7 @@ class CB(l17.L17):
                 self.gesture(r)
         self.compare_heap(self.lheap, 'logisticsHeap', f'round {rnd}: the end')
         self.seen['heaps'] += 1
+        self.corners(rnd)
         self.seen['rounds'] += 1
 
 
@@ -250,7 +294,9 @@ def main():
     s = t.seen
     finish(True, f'OK: the components for sale in the purchase screen, {rounds} rounds ({s["events"]} events, {s["presses"]} presses, '
                  f'{s["moves"]} moves, {s["drops"]} drops, {s["draws"]} redraws, {s["callbacks"]} callbacks, {s["buys"]} buy dialogs, '
-                 f'{s["denied"]} too-poor dialogs, {s["ports"]} port compares, {s["heaps"]} heap compares), against the original')
+                 f'{s["denied"]} too-poor dialogs, {s["described"]} descriptions, {s["back"]} parts bought back, '
+                 f'{s["corners"]} rounds of corners, {s["ports"]} port compares, {s["heaps"]} heap compares), '
+                 'against the original')
 
 
 if __name__ == '__main__':

@@ -1180,6 +1180,10 @@ presses, drags, drops, the buy and too-poor dialogs, redraws, pixels, state, hea
 blocks and callback, the text lines, the thresholds on their edges), `diff_logistics_unitcb` (the unit checks and the two callbacks
 with the lists on the limits), `gui_logistics_l24b_guards` (ASan).
 
+A pilot whose rank isn't 0 to 3 has no rank name (0x7266cc): the text buffer still holds the cost, so the cost is drawn there
+again. The tests' cases that random gestures leave out (a parent, the edges, descriptions, the blocks destroyed twice) are in
+`tests/differential/purchase_corners.py`, shared by the pilots' and the components' tests.
+
 
 ## L10: the campaign is saved between missions (MC1-262)
 
