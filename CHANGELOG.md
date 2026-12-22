@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- The mouse wheel now scrolls the list under the pointer: the store, the mech bay, the briefing's text and deployment
+  list, the saved games, the chat and the multiplayer lists. The original never read the wheel. It's on by default and
+  does nothing in a mission; turn it off with MOUSE WHEEL on the setup menu's DISPLAY page or `mouse_wheel = 0` in
+  `mcg.cfg`.
+- Fixed a pilot dropped on the mech lab with the right button always going to the first mech in the list. The pilot now
+  goes to the selected mech, as in the original.
+- The weapons' tonnage bar in the mech lab is the original's length again.
+- Pointing at a pilot whose rank has no name no longer draws stray characters.
+- `mcg --setup --configure` opens the settings (screen shape, mouse wheel, full screen or window) in a window of their
+  own, without starting the game.
+- A copy of the game in your Downloads folder is found and set up when the game starts with none set up yet.
+
 ## 1.1.0
 
 - Smoother pixels by default: the Scale4x filter now redraws the game's pixel edges smoothly when the picture is

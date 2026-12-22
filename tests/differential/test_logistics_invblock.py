@@ -48,8 +48,10 @@ ADD_MECH, SELECT_MECH, DRAW_BR, SET_STATUS = 0x007077d0, 0x00707650, 0x00719db0,
 PILOT_STATS, PILOT_HEALTH, PILOT_CLEAR = 0x0071b3e0, 0x0071b940, 0x0071b300
 DRAG = 0x00808060  # the nine drag globals: mechDragging, X, Y, selling, pilotCounter, pilotDragging, X, Y, selling
 GLOBAL_MECH, RESOURCE = 0x00808050, 0x00808638
-FONT_YELLOW, FONT_BLUE = 0x007ab190, 0x007ab194
+MPLAYER, SOLO = 0x007a9e2c, 0x0080865c
+MECH_DESTROY, PILOT_DESTROY, DELETE_DIAGRAM, PILOT_DRAW = 0x006d4770, 0x006d6020, 0x006d49a0, 0x006d6080
 STACK_LOW, STACK_HIGH = STACK_TOP - 0x9000, STACK_TOP - 0x1000  # below every call's frame
+FONT_YELLOW, FONT_BLUE = 0x007ab190, 0x007ab194
 TEXT = ['Atlas', 'Madcat', 'Heavy', 'Light', 'Medium', 'Armor 9', 'Ammo 12', 'Dire Wolf', 'Hawk', 'Fox', 'Wolf', 'pilot']
 PICTURES = ['pia.tga', 'pib.tga', 'pic.tga']
 SIGS = {
@@ -58,6 +60,12 @@ SIGS = {
     'probe_ivb_dump': ([PI32], I32), 'probe_ivb_select': ([I32], None), 'probe_ivb_addchild': ([I32], None),
     'probe_ivb_rank': ([I32, I32], None), 'probe_ivb_mech_pilot': ([I32, I32], None),
     'probe_ivb_fonts': ([], None), 'probe_ivb_dead': ([I32], None), 'probe_bs_fade': ([S], None), 'probe_ivb_solo': ([I32], None), 'probe_lab_shapes': ([I32, I32, P, I32], None),
+    'probe_ck_parent': ([I32] * 3, None), 'probe_ck_destroy': ([I32] * 3, None), 'probe_ck_no_icon': ([], None),
+    'probe_pb_parent_events': ([], I32), 'probe_pb_ticker': ([S], None), 'probe_pb_fonts': ([], None), 'probe_br_font': ([], None),
+    'probe_l17_cur': ([I32, ctypes.c_float], None), 'probe_l17_counts': ([I32, I32], None), 'probe_ivc_drag': ([I32] * 3, None),
+    'probe_ivc_set': ([I32] * 3, None), 'probe_ivc_describe': ([I32, I32, S], None), 'probe_ivc_digit': ([I32, I32], I32),
+    'probe_ivc_deployed': ([I32] * 3, None), 'probe_ivc_deployed_read': ([PI32], None), 'probe_ivc_mplayer': ([I32], None),
+    'probe_ivc_diagram': ([I32], None), 'probe_ivc_draw': ([I32], None),
     'probe_lab_skill_range': ([ctypes.c_float, ctypes.c_float], None), 'probe_load_strings': ([S], I32), 'probe_s12_ticker': ([S], I32),
 }
 
@@ -567,6 +575,372 @@ class Blocks(inv.Inv):
             self.seen['drops'] += 1
 
 
+class Corners(Blocks):
+    """What the random gestures leave out, in a world of its own after a round"""
+    TONNAGES = ((20.0, 0), (39.5, 0), (40.0, 1), (59.5, 1), (60.0, 2), (79.5, 2), (80.0, 3), (100.0, 3))
+    DESCRIPTIONS = ('%fc4A short text', '%fc4Armor and speed and some more words to wrap around the pane')
+
+    def __init__(self):
+        super().__init__()
+        o, p = self.o, self.probe
+        o.u32(0x007ab180, self.fonts_at[0])
+        p.probe_br_font()
+        for k in range(30):  # SMUTI's font table, all the green font
+            o.u32(0x007aadf8 + 4 * k, self.fonts_at[0])
+        p.probe_pb_fonts()
+        self.parent = o.alloc(0x4ec)  # off the logistics heap, as the port's
+        o.write(self.parent, bytes(0x4ec))
+        o.call(tw.OBJ_CTOR, ecx=self.parent)
+        table = o.alloc(0x100)  # its own vtable, whose handleEvent (+0x54) logs the events the block hands on
+        o.write(table, bytes(o.read(o.r32(self.parent), 0x100)))
+        o.u32(self.parent, table)
+        self.handed = 0
+        o.stub_import(table + 0x54, self.on_parent, 4)
+        self.network = o.alloc(0x400)
+        o.write(self.network, bytes(0x400))
+        self.xr = random.Random(407)
+        self.priced = False
+        self.offers, self.sold = [0] * 4, [0] * 4  # the mechs' sell dialogs and sales, by tonnage class
+        self.seen.update(corners=0, edges=0, offers=0)
+
+    def purchase_init(self, o_):
+        self.seen['offers'] += 1
+        if s32(o_.arg(0)) == 1 and s32(o_.arg(1)) == 0 and self.which == 0 and self.priced:
+            self.fail(f'{self.what}: a mech offered for nothing')
+        return super().purchase_init(o_)
+
+    def on_parent(self, o):
+        self.handed = self.handed * 16 + o.r32(o.arg(0))
+        return 0
+
+    # --- the world, both sides ---
+    def use(self, which):
+        """The current screen, its inventory pane showing the mechs or the pilots"""
+        self.o.u32(self.logistics + 0x4b4, self.purchase if which == 0 else self.lab)
+        self.probe.probe_ivs_set(0, which)
+        self.which = which
+
+    def show(self, kind):
+        self.invoke(2 if kind == 0 else 4, self.which)
+        self.invoke(7 if kind == 0 else 9, self.which, 0, 0)
+
+    def chosen(self, k):
+        self.o.u32(self.lab + 0x4cc, self.mechs[k] if k >= 0 else 0)
+        self.probe.probe_ivb_select(k)
+
+    def put(self, what, k, value):
+        o = self.o
+        if what in (0, 1, 4):
+            o.u32(self.mechs[k] + {0: 0x7c, 1: 0xb4, 4: 0x38}[what], u(value))
+        elif what == 2:
+            o.u32(self.pilots[k] + 0x34, u(value))
+        else:
+            o.write(self.pilots[k] + 0x74, struct.pack('<f', value / 10.0))
+        self.probe.probe_ivc_set(what, k, value)
+
+    def network_game(self, on, solo):
+        self.o.u32(MPLAYER, self.network if on else 0), self.probe.probe_ivc_mplayer(on)
+        self.o.u32(SOLO, solo), self.probe.probe_ivb_solo(solo)
+
+    def set_drag(self, kind, left, right):
+        self.o.u32(inv_drag(0 if kind == 0 else 5), left), self.o.u32(inv_drag(3 if kind == 0 else 8), right)
+        self.probe.probe_ivc_drag(kind, left, right)
+
+    def set_ticker(self):
+        self.o.write(self.ticker + 0x4bc, b'-\0')  # so a text the block sets again shows
+        self.probe.probe_pb_ticker(b'-')
+
+    def listed(self, kind, b=0):
+        """The mechs or pilots in the player's list (b 1: the lab's), by their place in the test's"""
+        o, out = self.o, []
+        node = o.r32(o.r32(self.logistics + ((0x1c4, 0x1cc) if kind == 0 else (0x1bc, 0x1c0))[b]))
+        while node:
+            out.append((self.mechs if kind == 0 else self.pilots).index(node))
+            node = o.r32(node + (0x254 if kind == 0 else 0xc))
+        return out
+
+    def rect(self, k):
+        x, y, w, h = (*inv.INV_AT, inv.INV_W, inv.INV_H) if k == 0 else (*inv.LIST_AT, inv.PANE_W, inv.PANE_H)
+        return x, y, x + w - 0xd, y + h  # the scroll strip's left edge
+
+    def edges(self, k):
+        left, top, right, low = self.rect(k)
+        return ((left, top + 0x20), (left + 1, top + 0x20), (left + 0x20, top), (left + 0x20, top + 1), (right - 1, top + 0x20),
+                (right, top + 0x20), (left + 0x20, low - 1), (left + 0x20, low))
+
+    # --- the gestures ---
+    def block_id(self, kind, k):
+        return self.block_of[(self.mechs if kind == 0 else self.pilots)[k]]
+
+    def send(self, kind, k, typ, x, y, key=0):
+        self.event(kind, self.block_id(kind, k), typ, x, y, key)
+        self.check(f'{self.what}: {("mech", "pilot")[kind]} {k}, type {typ} at {x}, {y}, key {key}')
+
+    def spot(self):
+        return inv.INV_AT[0] + self.xr.randrange(0, 0xaa), inv.INV_AT[1] + self.xr.randrange(0, inv.INV_H)
+
+    def press(self, kind, k, typ):
+        self.send(kind, k, typ, *self.spot())
+        if self.o.r32(inv_drag((0 if kind == 0 else 5) + (0 if typ == 1 else 3))) == 0:
+            self.fail(f'{self.what}: the press took nothing')
+
+    def back(self, kind, k):
+        """The player's own again: a sale said no to"""
+        self.sell(kind, 0, k, 0)
+        self.check(f'{self.what}: {("mech", "pilot")[kind]} {k} back')
+
+    def drop(self, kind, k, typ, at, ready=None):
+        """A press and its release at a point; ready sets the world between the two"""
+        self.press(kind, k, typ)
+        if ready:
+            ready()
+        self.send(kind, k, 4 if typ == 1 else 6, *at)
+
+    def inside_list(self):
+        left, top, right, low = self.rect(1)
+        return self.xr.randrange(left + 1, right), self.xr.randrange(top + 1, low)
+
+    # --- the corners ---
+    def corners(self, rnd):
+        for kind, corner in ((0, self.mech_corners), (1, self.pilot_corners)):
+            self.what = f'round {rnd} {("mech", "pilot")[kind]} corners'
+            self.build(self.xr, (4, 3, 3, 1))
+            self.network_game(0, 1)
+            self.check(f'{self.what}: built')
+            for which in (0, 1):
+                self.use(which)
+                self.chosen(-1)
+                self.show(kind)
+                self.check(f'{self.what}: shown on screen {which}')
+                self.common(kind)
+            corner(rnd)
+            self.end_blocks(kind)
+        self.seen['corners'] += 1
+
+    def common(self, kind):
+        o, p = self.o, self.probe
+        k = self.listed(kind)[0]
+        a = (self.mechs if kind == 0 else self.pilots)[k]
+        bid = self.block_id(kind, k)
+        block = self.addr[bid]
+        for key in (1, 0):
+            self.set_ticker()
+            self.send(kind, k, 7, *self.spot(), key)
+        for typ in (0, 2, 5):
+            self.send(kind, k, typ, *self.spot())
+        self.send(kind, k, 4, *self.spot()), self.send(kind, k, 6, *self.spot())  # nothing held
+        was = o.r32(block + 0x474)
+        for on, address in ((0, 0), (1, self.parent)):
+            o.u32(block + 0x474, address)
+            p.probe_ck_parent(2, bid, on)
+            for typ, left, right in ((8, 0, 0), (9, 0, 0), (8, 1, 0), (9, 0, 1), (7, 0, 0)):
+                self.set_drag(kind, left, right)
+                self.event(kind, bid, typ, *self.spot(), 1)
+                got, want, self.handed = p.probe_pb_parent_events(), self.handed, 0
+                if got != want:
+                    self.fail(f'{self.what}: type {typ}, left {left} right {right}: the parent got {got:x}, the original\'s {want:x}')
+        self.set_drag(kind, 0, 0)
+        o.u32(block + 0x474, was)
+        p.probe_ck_parent(2, bid, 2)
+        self.check(f'{self.what}: keys')
+        x, y = inv.INV_AT[0] + 0x20, inv.INV_AT[1]
+        for at in (y - 1, y, y + inv.INV_H, y + inv.INV_H + 1):
+            self.send(kind, k, 7, x, at)
+        if o.r32(a + (0x44 if kind == 0 else 0x40)) == 0:
+            text = self.xr.choice(self.DESCRIPTIONS)
+            o.u32(a + (0x44 if kind == 0 else 0x40), self.heap_text(text))
+            p.probe_ivc_describe(kind, k, text.encode())
+        self.send(kind, k, 7, x, y + 0x20)
+        got, want = p.probe_ivc_digit(kind, k), o.read(o.r32(a + (0x44 if kind == 0 else 0x40)) + 3, 1)[0]
+        if got != want:  # the test's fonts are all one, so no pixel shows it
+            self.fail(f'{self.what}: the description\'s font digit is {got}, the original\'s {want}')
+
+    def no_icon(self):
+        self.o.u32(self.logistics + 0x189c, 0)
+        self.probe.probe_ck_no_icon()
+
+    def deploy(self):
+        rows = [(self.xr.choice([-1, 0, 1, 5]), self.xr.choice([-1, 0, 2])) for _ in range(12)]
+        for k, (m, v) in enumerate(rows):
+            self.o.u32(self.logistics + 0x2a0 + 8 * k, u(m)), self.o.u32(self.logistics + 0x2a4 + 8 * k, u(v))
+            self.probe.probe_ivc_deployed(k, m, v)
+
+    def deployed(self):
+        out = (I32 * 24)()
+        self.probe.probe_ivc_deployed_read(out)
+        want = [s32(self.o.r32(self.logistics + 0x2a0 + 4 * k)) for k in range(24)]
+        if list(out) != want:
+            self.fail(f'{self.what}: the deployed table is {list(out)}, the original\'s {want}')
+
+    def lab_count(self, total):
+        """The lab's mechs and vehicles together, by the vehicles' count (their list is empty)"""
+        o = self.o
+        mechs = o.r32(o.r32(self.logistics + 0x1cc) + 4)
+        vehicles = 0 if total is None else total - mechs
+        o.u32(o.r32(self.logistics + 0x1d0) + 4, vehicles)
+        self.probe.probe_l17_counts(mechs, vehicles)
+
+    def mech_corners(self, rnd):
+        x = self.xr
+        take = lambda: x.choice(self.listed(0))  # noqa: E731
+        self.use(0), self.show(0)
+        for typ in (1, 3):
+            k = take()
+            self.drop(0, k, typ, (-3, -3), self.no_icon)
+            self.back(0, k)
+        for pane in (1, 0):
+            for at in self.edges(pane):
+                k = take()
+                self.drop(0, k, 1, at)
+                self.back(0, k)
+                self.seen['edges'] += 1
+        for typ in (1, 3):  # a mech the mission needs isn't sold
+            k = take()
+            self.put(0, k, 1)
+            self.drop(0, k, typ, self.inside_list())
+            self.back(0, k)
+            self.put(0, k, 0)
+        for k in range(len(self.mechs)):  # calcMechCost starts from it: the price is 0 without
+            self.put(4, k, 1001 + 300 * k)
+        self.priced = True
+        for n, (tons, group) in enumerate(self.TONNAGES):
+            for typ in (1, 3):
+                k = take()
+                self.o.write(self.mechs[k] + 0x24, struct.pack('<f', tons))
+                self.probe.probe_l17_cur(k, tons)
+                self.put(0, k, 0)
+                self.network_game(*((0, 0), (0, 1), (1, 0), (1, 1))[(n + typ // 2 + rnd) % 4])
+                offers = self.seen['offers']
+                self.drop(0, k, typ, self.inside_list())
+                if self.seen['offers'] != offers + 1:
+                    self.fail(f'{self.what}: {tons} tons: no sell dialog')
+                self.offers[group] += 1
+                if typ == 3 and n % 2 and group == rnd % 4:
+                    self.sell(0, 1, k, x.randrange(1, 5000))
+                    self.check(f'{self.what}: {tons} tons sold')
+                    self.sold[group] += 1
+                else:
+                    self.back(0, k)
+        self.priced = False
+        self.network_game(0, 1)
+        self.use(1), self.show(0)
+        for total in (0xf, 0x10):
+            for typ in (1, 3):
+                points = [self.inside_list()] if typ == 3 or total == 0x10 else self.edges(1)
+                for at in points:
+                    k = take()
+                    self.deploy()
+                    self.drop(0, k, typ, at, lambda: self.lab_count(total - (typ == 3)))  # a right release adds the mech first
+                    self.deployed()
+                    self.lab_count(None)
+                    self.back(0, k)
+        for at in self.edges(0):
+            k = take()
+            self.drop(0, k, 1, at)
+            self.back(0, k)
+            self.seen['edges'] += 1
+
+    def ready_lab(self, m):
+        """The lab with mech m selected and without a pilot, so a pilot can be taken"""
+        self.chosen(m)
+        self.put(1, m, -1)
+        self.show(1)
+
+    def pilot_corners(self, rnd):
+        x = self.xr
+        take = lambda: x.choice(self.listed(1))  # noqa: E731
+        self.use(0), self.show(1)
+        for typ in (1, 3):
+            k = take()
+            self.drop(1, k, typ, (-3, -3), self.no_icon)
+            self.back(1, k)
+        for pane in (1, 0):
+            for at in self.edges(pane):
+                k = take()
+                self.drop(1, k, 1, at)
+                self.back(1, k)
+                self.seen['edges'] += 1
+        for on, solo in ((0, 0), (0, 1), (1, 0), (1, 1)):
+            for typ in (1, 3):
+                self.network_game(on, solo)
+                k, offers = take(), self.seen['offers']
+                self.drop(1, k, typ, self.inside_list())
+                if self.seen['offers'] != offers + 1:
+                    self.fail(f'{self.what}: no sell dialog')
+                self.back(1, k)
+        self.network_game(0, 1)
+        k = take()
+        self.put(3, k, 0)
+        self.send(1, k, 7, *self.spot())
+        self.high_rank(take())
+
+        self.use(1)
+        mechs = self.listed(0, 1)
+        left, top, _, _ = self.rect(1)
+        middle = lambda row: (left + 0x30, top + 0x70 * row + 0x20)  # noqa: E731
+        fewer = lambda: self.probe_counts(len(mechs) - 1)  # noqa: E731
+        drops = [(1, middle(row), None) for row in range(len(mechs) + 1)] + [(1, middle(len(mechs) - 1), fewer)]
+        drops += [(1, middle(0), lambda: self.chosen(-1)), (3, middle(0), None)]
+        drops += [(1, at, None) for at in self.edges(1) + self.edges(0)]
+        drops += [(3, at, lambda: self.chosen(-1)) for at in self.edges(0)]
+        for n, (typ, at, ready) in enumerate(drops):
+            self.ready_lab(mechs[n % len(mechs)] if ready is not fewer else mechs[-1])
+            k = take()
+            self.drop(1, k, typ, at, ready)
+            if ready is fewer:
+                self.probe_counts(len(mechs))
+            self.back(1, k)
+        self.ready_lab(mechs[0])
+        for typ, left, right in ((1, 0, 1), (3, 1, 0)):  # a press with the other button's drag on
+            self.set_drag(1, left, right)
+            self.send(1, take(), typ, *self.spot())
+            self.set_drag(1, 0, 0)
+        self.ready_lab(mechs[0])  # the row of the selected mech, for certain
+        k = take()
+        self.drop(1, k, 1, middle(0))
+        self.back(1, k)
+        self.chosen(-1), self.show(1)
+        for typ in (1, 3):  # no mech to put a pilot in: each is dark and can't be taken
+            self.send(1, take(), typ, *self.spot())
+            if self.o.r32(inv_drag(5)) or self.o.r32(inv_drag(8)):
+                self.fail(f'{self.what}: a dark pilot was taken')
+
+    def probe_counts(self, mechs):
+        self.o.u32(self.o.r32(self.logistics + 0x1cc) + 4, mechs)
+        self.probe.probe_l17_counts(mechs, 0)
+
+    def high_rank(self, k):
+        """A rank past 3 has no name: the original draws what its stack held, here zeros, as the port's buffer"""
+        rank = self.o.r32(self.pilots[k] + 0x34)
+        self.put(2, k, 4)
+        bid = self.block_id(1, k)
+        self.o.write(STACK_LOW, bytes(STACK_HIGH - STACK_LOW))
+        self.o.call(PILOT_DRAW, ecx=self.addr[bid])
+        self.probe.probe_ivc_draw(bid)
+        self.check(f'{self.what}: pilot {k} drawn with rank 4')
+        self.put(2, k, rank)
+
+    def end_blocks(self, kind):
+        """The blocks' destroy, again on what it emptied, then their destructors"""
+        o, p = self.o, self.probe
+        blocks = [self.block_of[a] for a in (self.mechs if kind == 0 else self.pilots) if self.block_of[a] not in self.dead]
+        for m, bid in enumerate(blocks):
+            if kind == 0 and m % 2 == 0:
+                for again in range(2):
+                    o.call(DELETE_DIAGRAM, ecx=self.addr[bid])
+                    p.probe_ivc_diagram(bid)
+                    self.check(f'{self.what}: block {bid}\'s diagram deleted {again + 1} times')
+            for again in range(2):
+                o.call(MECH_DESTROY if kind == 0 else PILOT_DESTROY, ecx=self.addr[bid])
+                p.probe_ck_destroy(2, bid, 0)
+                self.check(f'{self.what}: block {bid} destroyed {again + 1} times')
+        for m, bid in enumerate(blocks):
+            free = int(m > 0)  # the first keeps its memory
+            o.call(o.r32(o.r32(self.addr[bid])), ecx=self.addr[bid], stack_args=(free,))
+            p.probe_ck_destroy(2, bid, 1 + free)
+        self.compare_heap(self.lheap, 'logisticsHeap', f'{self.what} (deleted)')
+
+
 def drop_point(r):
     """A point on or just off the inventory pane, on or just off the list pane, or anywhere on the screen."""
     (ix, iy), (px, py) = inv.INV_AT, inv.LIST_AT
@@ -583,17 +957,23 @@ def inv_drag(k):
 def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 10
     r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 248)
-    t = Blocks()
+    t = Corners()
     try:
         for rnd in range(rounds):
             t.run(r, rnd)
             if rnd < 3:
                 t.right_drops(random.Random(450 + rnd), rnd)
+            if rnd < 4:
+                t.corners(rnd)
+        if rounds >= 4 and not (all(t.offers) and all(t.sold)):
+            t.fail(f'a tonnage class without a sale: {t.offers} sell dialogs, {t.sold} sales')
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the mech lab\'s inventory blocks, {rounds} rounds ({s["events"]} events, {s["drags"]} drags, {s["drops"]} drops, '
-                 f'{s["sells"]} sell callbacks, {s["speeches"]} speeches, {s["ranks"]} ranks with no name, {s["rights"]} right drops, {s["blocks"]} blocks, {s["ports"]} port compares, '
+                 f'{s["sells"]} sell callbacks, {s["speeches"]} speeches, {s["ranks"]} ranks with no name, {s["rights"]} right drops, '
+                 f'{s["corners"]} rounds of corners with {s["edges"]} drops on an edge, '
+                 f'{"/".join(map(str, t.offers))} sell dialogs and {"/".join(map(str, t.sold))} sales of light/medium/heavy/assault mechs, {s["blocks"]} blocks, {s["ports"]} port compares, '
                  f'{s["screens"]} screen compares, {s["heaps"]} heap compares), against the original')
 
 

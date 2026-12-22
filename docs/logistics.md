@@ -892,8 +892,12 @@ ticker text, both screens' pixels, the sounds and speeches played and the heap. 
 looked at with a rank of 4 and of -1, which have no name (the original draws what its stack held; the test zeroes it and
 fills the port's). In three labs of their own, a pilot is dropped with the right button on the mechs in the second, third
 and first rows (0x6d7291, 0x6d72ac): the pilot goes to the selected mech. The repair blocks there are `LogPaneBlock`s,
-whose `row` the probe checks is where `MechRepairBlock` has it. `gui_logistics_l16_guards` (ASan) makes
-and drops both blocks with no purchase screen and with one that has no port.
+whose `row` the probe checks is where `MechRepairBlock` has it. After each of the first four rounds, a lab
+of its own per kind of block gets what random clicks leave out: keys with and without a parent, presses above and below the
+pane, drops on and just inside each side of both panes, a drop with no drag icon, a mech the mission needs, a sale at each
+side of 40, 60 and 80 tons in a solo and a network game (every weight class is sold; the OK line counts them), the lab one
+short of full and full, a pilot dropped on each mech and below the last, and the blocks destroyed twice and deleted.
+`gui_logistics_l16_guards` (ASan) makes and drops both blocks with no purchase screen and with one that has no port.
 
 ## L15: tearing the logistics down (MC1-242)
 
