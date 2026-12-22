@@ -476,6 +476,7 @@ void MechBriefBlock::handleEvent(aEvent* event) {
     stateFlag = mech->field84;
   }
   if (stateFlag == 0 || screen()->field4c8 != 0) return;
+  if (owner == nullptr) return;  // FIX (A): docs/fixes.md (MechBriefBlock::handleEvent)
 
   drag.fromSlot = atScreen(owner) ? 1 : 0;
   auto* spare = new lPort;

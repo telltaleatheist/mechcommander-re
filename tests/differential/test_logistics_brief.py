@@ -19,10 +19,10 @@ What the port stands in for (docs/fixes.md, BriefingHooks and BriefingBoxHooks):
 drawTonnageBar and calcTonnages, Logistics::SendAddMechMessage, SendAddVehicleMessage and SendRemoveForceMessage,
 MechRepairBlock::setInventory and drawBackground and VehicleRepairBlock::drawBackground, the sound and Betty's: stubs on
 both sides, logged. The screen is an lObject of 0x5c8 bytes with its fields (the slot picture, the 12 slots, the mech
-pane) set by the test. Left out: what opens the refusal dialog (a slot too heavy for the mech, a mech with a hit
-component or a part missing: the original's dialog is not made here) and what runs past the original's memory (a mech
-with no component of form 4: the port passes it, FIX (A)); checked in gui_logistics_l11_guards under the address
-sanitizer. The ticker's text on a move is not made either (the move has a key set).
+pane) set by the test. The random events leave out what opens the refusal and too heavy dialogs, the ticker's text on a move
+(theirs has a key set) and more: brief_corners.py does those after the steps of the first two rounds big enough, with the
+real dialog and ticker on both sides. Left out: what runs past the original's memory (a mech with no component of form 4, a
+press on a block with no parent: FIX (A)), checked in gui_logistics_l11_guards under the address sanitizer.
 """
 import ctypes
 import random
@@ -32,6 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_logistics_bridge as tb  # noqa: E402
+from brief_corners import BriefCorners  # noqa: E402
 import test_widgets as tw  # noqa: E402
 from test_logistics_lab import put32  # noqa: E402
 from heaps import s32  # noqa: E402
@@ -653,10 +654,15 @@ def o_icon(t):
     return t.o.r32(t.logistics + 0x189c)
 
 
+class CorneredBrief(BriefCorners, Brief):
+    pass
+
+
 def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 12
     r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 238)
-    t = Brief()
+    t = CorneredBrief()
+    t.corner_setup()
     calls = 0
     try:
         for rnd in range(rounds):
@@ -665,13 +671,18 @@ def main():
             for k in range(60):
                 t.step(r, rnd, k)
                 calls += 1
+            if t.cases.get('rounds', 0) < 2:
+                t.corners(rnd)
             t.finish_round(rnd)
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen
+    if not t.cases.get('rounds'):
+        finish(False, 'FAIL: no round had the force the corners need')
+    corners = ', '.join(f'{n} {case}' for case, n in t.cases.items())
     finish(True, f'OK: the briefing blocks and boxes, {calls} steps in {rounds} rounds ({s["events"]} events, {s["boxes"]} '
                  f'box calls, {s.get("taken", 0)} bar presses, {s["blocks"]} blocks; {s["mechs"]} mechs and {s["vehicles"]} vehicles placed, {s["removed"]} removed, '
-                 f'{s["deploys"]} deploys, {s["tonnages"]} tonnages, {s["sounds"]} sounds, {s["drags"]} drags), against the original')
+                 f'{s["deploys"]} deploys, {s["tonnages"]} tonnages, {s["sounds"]} sounds, {s["drags"]} drags; corners: {corners}), against the original')
 
 
 if __name__ == '__main__':

@@ -14,6 +14,7 @@
 #include "gui/events.h"
 #include "gui/winput.h"
 #include "logistics/logbri.h"
+#include "logistics/logdlg.h"
 #include "logistics/loggen.h"
 #include "Lib/Inifile.h"
 #include "logistics/logistics.h"
@@ -357,6 +358,102 @@ PROBE void probe_bs_paneinfo(int32_t* out) {
   out[1] = full != nullptr ? full->height() : -1;
   out[2] = bsPane->numberOfChildren();
   out[3] = int32_t(bsPane->scrollPos * 1000);
+}
+
+// ---- MC1-409: the blocks' corners (brief_corners.py) ----
+
+// The real ticker and refusal dialog, as Logistics::init makes them.
+PROBE void probe_bc_world() {
+  logFields.ticker = new Ticker;
+  logFields.ticker->init(3, 3, 0xcd, 1, static_cast<lPort*>(nullptr));
+  logFields.ticker->setFont(guiFonts.medWhiteFont);
+  logFields.reusableDialog = new ReusableDialog;
+  logFields.reusableDialog->init(0, 0, 0, 0, nullptr);
+}
+
+// The dialog: its fields, the mouse, its buttons, its text; how many values.
+PROBE int32_t probe_bc_dialog(int32_t* out) {
+  const ReusableDialog* d = logFields.reusableDialog;
+  std::vector<int32_t> v = {d->twoButton, d->middleRows, int32_t(d->callbackRoutine != nullptr), d->timeout, d->xValue, d->yValue,
+                            d->widthValue, d->heightValue, d->showing, int32_t(application->grabbedObject() == d)};
+  for (const lDialogButton* b : {d->button1, d->button2})
+    v.insert(v.end(), {b->xValue, b->yValue, b->widthValue, b->heightValue, b->showing, b->disabled, b->pressed});
+  for (const char* c = d->text; c != nullptr && *c != 0; ++c) v.push_back(uint8_t(*c));
+  std::memcpy(out, v.data(), v.size() * 4);
+  return int32_t(v.size());
+}
+
+// The pixels of the dialog (0), its first button (1), and that button's up (2) and down (3) pictures; how many (-1: none).
+PROBE int32_t probe_bc_pixels(int32_t which, uint8_t* out) {
+  ReusableDialog* d = logFields.reusableDialog;
+  aPort* port = which == 0   ? static_cast<aPort*>(d->lport())
+                : which == 1 ? static_cast<aPort*>(d->button1->lport())
+                : which == 2 ? static_cast<aPort*>(d->button1->upPicture)
+                             : static_cast<aPort*>(d->button1->downPicture);
+  if (port == nullptr || port->bitmap() == nullptr || port->bitmap()->buffer == nullptr) return -1;
+  const int32_t n = port->width() * port->height();
+  std::memcpy(out, port->bitmap()->buffer, size_t(n));
+  return n;
+}
+
+PROBE void probe_bc_deactivate(int32_t result) { logFields.reusableDialog->deactivate(result); }
+
+namespace {
+void*& blockOf(int32_t mech, int32_t vehicle) { return mech >= 0 ? mechAt(mech)->field24c : vehicleAt(vehicle)->field0c8; }
+}  // namespace
+
+// The block of mech m (or vehicle v): 0 deleted and its pointer cleared, 1 drawn with a, b: whether a network game is on and
+// whether the briefing's lists are the A ones, which don't hold it, 3 destroyed, then as 0. False when a destroyed one still
+// has its mech or vehicle.
+PROBE int32_t probe_bc_block(int32_t mech, int32_t vehicle, int32_t what, int32_t a, int32_t b) {
+  auto* block = static_cast<MechBriefBlock*>(blockOf(mech, vehicle));
+  if (what == 0 || what == 3) {
+    if (block->parent != nullptr) block->parent->removeChild(block);
+    if (what == 3) block->destroy();
+    const bool cleared = what != 3 || (block->mech == nullptr && block->vehicle == nullptr);
+    delete block;
+    blockOf(mech, vehicle) = nullptr;
+    return cleared;
+  }
+  if (what == 1) {
+    static int32_t network;
+    void* const was = events.MPlayer;
+    LogMechList* const mechs = logFields.mechsB;
+    LogVehicleList* const vehicles = logFields.vehiclesB;
+    events.MPlayer = a != 0 ? static_cast<void*>(&network) : nullptr;
+    if (b != 0) logFields.mechsB = logFields.mechsA, logFields.vehiclesB = logFields.vehiclesA;
+    block->drawBackground();
+    events.MPlayer = was, logFields.mechsB = mechs, logFields.vehiclesB = vehicles;
+  }
+  return 1;
+}
+
+// The block of mech m (or vehicle v) given a parent that keeps the events it gets, a hex digit each (on 1); its own parent
+// back, and those events (0).
+PROBE int32_t probe_bc_watch(int32_t mech, int32_t vehicle, int32_t on) {
+  static WatchingParent& watcher = *::new WatchingParent;
+  static aObject* own = nullptr;
+  auto* block = static_cast<MechBriefBlock*>(blockOf(mech, vehicle));
+  if (on != 0) own = block->parent, watcher.events = 0;
+  block->parent = on != 0 ? static_cast<aObject*>(&watcher) : own;
+  return watcher.events;
+}
+
+// The drag icon taken off the screen and deleted.
+PROBE void probe_bc_no_icon() {
+  DragIcon* icon = logFields.dragIcon;
+  if (icon == nullptr) return;
+  if (icon->parent != nullptr) icon->parent->removeChild(icon);
+  delete icon;
+  logFields.dragIcon = nullptr;
+}
+
+// Item n of mech m: its component, and whether it is hit.
+PROBE void probe_bc_item(int32_t mech, int32_t n, int32_t masterId, int32_t hit) {
+  LogInventoryItem* item = mechAt(mech)->inventory->head;
+  for (; n > 0; --n) item = item->next;
+  item->masterId = uint8_t(masterId);
+  item->stats->hit = uint8_t(hit);
 }
 
 // ---- MC1-239: the whole briefing screen (test_logistics_briefscreen.py) ----

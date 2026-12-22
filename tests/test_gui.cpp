@@ -3123,7 +3123,8 @@ TEST(gui_logistics_l6_guards) {
 // L11's guards (logbri.cpp, mrblock.cpp): the briefing blocks on a force made by hand, under ASan: a mech with no item of
 // form 4 (FIX (A): the original reads address 0x38), the refusal dialogs of a mech dragged out of the pane (a part byte of
 // zero), the too-heavy dialog, the ticker's text, a right click with no key held (FIX (A): the scan's point is never set
-// in the original), a pilot-less mech's title (FIX (A)), and everything deleted.
+// in the original), a pilot-less mech's title (FIX (A)), a second press on a block being dragged (FIX (A)), and everything
+// deleted.
 TEST(gui_logistics_l11_guards) {
   Gui g;
   const std::string dir = std::string(MCG_TEST_TMP) + "/gui_logistics_l11_guards/";
@@ -3306,6 +3307,26 @@ TEST(gui_logistics_l11_guards) {
   }
   EXPECT(plain->deployed == 0 && unknown->deployed == 0 && logFields.deployedMech[0][0] == -1 && curDeployTonnage == 0);
   EXPECT(logFields.reusableDialog != nullptr);
+
+  // 0x006ddbd0: a second press of the same button on the block a drag took out of the pane, which has no parent, changes
+  // nothing.
+  for (int32_t press : {1, 3}) {
+    auto* block = static_cast<MechBriefBlock*>(plain->field24c);
+    EXPECT(block != nullptr && block->parent != nullptr);
+    aEvent first = at(press, block->globalX() + 3, block->globalY() + 3);
+    block->handleEvent(&first);
+    EXPECT(plain->field24c == block && block->parent == nullptr);
+    const void* icon = logFields.dragIcon;
+    const MechBriefDrag before = mechBriefDrag;
+    aEvent second = at(press, block->globalX() + 3, block->globalY() + 3);
+    block->handleEvent(&second);
+    EXPECT(icon != nullptr && logFields.dragIcon == icon && std::memcmp(&before, &mechBriefDrag, sizeof before) == 0);
+    aEvent end = at(press == 1 ? 4 : 6, 5, 5);
+    block->handleEvent(&end);
+    EXPECT(logFields.dragIcon == nullptr);
+    mechBriefDrag = MechBriefDrag();
+    application->release();
+  }
 
   for (LogMech* mech : {plain, refused, unknown, heavy, pilotless}) {
     if (mech->field24c != nullptr) delete static_cast<MechBriefBlock*>(mech->field24c);

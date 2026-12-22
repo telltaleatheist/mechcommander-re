@@ -516,6 +516,14 @@ Quirks kept:
   drop test with the event's point.
 - The too-heavy test on a swap counts the old mech's tonnage as already taken off.
 
+Tested by `tests/differential/test_logistics_brief.py`: random events on a random force, then on two of its rounds the cases
+those leave out (`brief_corners.py`), with the real refusal dialog and ticker on both sides: a mech refused for its hit
+form-4 item and for each of its eight parts, the ticker's two texts, the keys 1, 2, 3 and none on rows free, taken, full or
+closed, a mech and a vehicle under, at and over the limit and of NaN tons on a free slot and on each kind of occupied one, with
+the no-limit flag and without, the pane's edges, a watching parent, a network game's darkening, and the blocks destroyed and
+deleted. The no-limit flag counts only on a free slot: an occupied one still refuses a block over the limit. A press on a
+block with no parent (0x006ddbd0) is guarded, FIX (A), and only in `gui_logistics_l11_guards`: a player can't reach it.
+
 Port notes: `tonnageAfter` is the original's sum of `curDeployTonnage` and a mech's or vehicle's tonnage, done in double as
 x87 does it; `finishPlacement` is the end every placement shares (the block leaves its parent, joins the screen, moves to
 the slot's corner, is drawn, and the tonnages are recalculated).
