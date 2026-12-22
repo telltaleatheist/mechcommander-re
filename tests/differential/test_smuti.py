@@ -11,9 +11,12 @@ After each call: the result, the text's bytes (a %c line writes over the byte it
 (its place, its color and size, its line buffer byte for byte) and the pixels. The SMUTI object is the same one every
 call, as the system's: what a call leaves is what the next starts with.
 
+After each of the first two rounds, the texts of CORNERS at three widths, on a box's port and on none.
+
 Left out: a color digit outside 0 to 7 (the original's font table has no font past the color's large size for the
-drop fonts and reads past the table for others: guarded in the port, FIX (A)), and a %c line or an escape that runs
-into the string's terminator (the original reads on past it).
+drop fonts and reads past the table for others: guarded in the port, FIX (A)), a file (SMUTI::init, which the
+mission's briefing runs), and what follows a text's end: the original reads on past the terminator after a %c line or a
+font code that runs into it. The bytes after are zero here, so both end there.
 """
 import ctypes
 import random
@@ -38,7 +41,7 @@ class Smuti(tb.Boxes):
         o = self.o
         del o.stubs[tb.SMUTI_PROCESS]
         self.smuti_at = o.alloc(0x128)
-        self.seen.update(prints=0, ported=0)
+        self.seen.update(prints=0, ported=0, corners=0)
 
     def op(self, op, i, a=0, b=0, c=0, d=0, e=0, text=None, what=''):
         if op not in (600, 601):
@@ -94,6 +97,25 @@ def make_text(r):
     return text.encode('latin-1')
 
 
+# The codes at the ends random texts seldom or never give: a centered line of no letter, one that runs into the text's
+# end, one of over 0x50 letters in a wide area, a font code of no meaning or cut short, a tab of no number.
+CORNERS = [b'%c%ab', b'ab%c%%cd', b'%c%', b'%cab', b'one %calpha beta', b'%c' + b'i' * 0x4f + b'%x', b'%c' + b'i' * 0x50 + b'%x',
+           b'%c' + b'i' * 0x51 + b'%x', b'%c' + b'il' * 0x60, b'a%fzb', b'a%fab', b'a%fdb', b'a%ftb', b'a%f[b', b'ab%f', b'ab%fc',
+           b'%f', b'%fc', b'ab%t cd', b'ab%t', b'ab%t.cd', b'ab%t:cd', b'ab%tx', b'%', b'ab%']
+
+
+def corners(t, rnd, box):
+    for i in (-1, box):
+        for w in (0, 60, 2000):
+            for k, text in enumerate(CORNERS):
+                what = f'round {rnd} corner {k} {text[:12]!r} on {i}, {w} wide'
+                t.op(600, i, w, 5, text=text, what=what)
+                for field in range(7):
+                    t.op(601, i, field, text=bytes(0xf8), what=f'{what}: state {field}')
+                t.compare(what)
+                t.seen['corners'] += 1
+
+
 def run_round(t, r, rnd, calls):
     boxes = []
     for kind in r.sample([tb.TEXT, tb.LABEL, tb.CHAT_INPUT, tb.SCROLL_TEXT], r.randrange(1, 3)):
@@ -116,6 +138,8 @@ def run_round(t, r, rnd, calls):
             t.op(601, i, field, text=bytes(0xf8), what=f'{what}: state {field}')
         t.compare(what, heaps=calls % 8 == 0)
         calls += 1
+    if rnd < 2:
+        corners(t, rnd, boxes[0])
     return calls
 
 
@@ -130,7 +154,7 @@ def main():
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen
-    finish(True, f'OK: SMUTI, {calls} texts in {rounds} rounds ({s["ported"]} on a port, {s["pixels"]} pixel compares, '
+    finish(True, f'OK: SMUTI, {calls} texts in {rounds} rounds ({s["ported"]} on a port, {s["corners"]} corners, {s["pixels"]} pixel compares, '
                  f'{s["heaps"]} heap compares), against the original')
 
 

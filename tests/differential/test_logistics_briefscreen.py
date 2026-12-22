@@ -81,10 +81,10 @@ class Screen(tbr.Brief):
         self.channel = 0
         art = Path(self.art_dir.name)
         made = random.Random(239)
-        for name, (w, h) in (('lsbbk00', (0x280, 0x1e0)), ('lsbbk01', (0xb9, 0x6b)), ('lsbdw00', (0xe6, 0x6b)),
-                             ('lsbdw01', (0xe6, 0x6b)), ('lsbdw02', (0xe6, 0x6b)), ('lsbdw03', (0xe6, 0x6b)),
-                             ('lsbdw08', (0xe6, 0x6b)), ('lsbdf06', (0x32, 0x2c)), ('lsb_op0', (0xb0, 0x70)),
-                             ('lsb_op6', (0xb0, 0x70)), ('lsbdf01', (60, 20))):
+        for name, (w, h) in (('lsbbk00', (0x280, 0x1e0)), ('lsbbk01', (0xad, 0xdd)), ('lsbdw00', (0xd, 0xe7)),
+                             ('lsbdw01', (0xd, 0xe7)), ('lsbdw02', (0xd, 0xe7)), ('lsbdw03', (0xd, 0xe7)),
+                             ('lsbdw08', (0xc, 0x79)), ('lsbdf06', (0x32, 0x2b)), ('lsb_op0', (0xb0, 0x84)),
+                             ('lsb_op6', (0xb0, 0x84)), ('lsbdf01', (0x5e, 0x13))):  # (the game's sizes)
             self.tga(art / 'logart' / f'{name}.tga', w, h, made)
         # The terrain: the mission's .log.tga and .fit under terrainPath.
         terrain = art

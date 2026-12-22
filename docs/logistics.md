@@ -207,7 +207,8 @@ that reports them) and compares the list read, the games and the left sessions.
 The four picture setters (`lButton::setUpPicture`, `setOverPicture`, `setGrayPicture`, `setDownPicture`) share one routine, `loadPicture`: the old picture's port is freed, a new one is read from the file, and a failure frees the new one again and leaves the slot empty.
 
 Tests: `tests/differential/test_logistics_controls.py` (the five controls and their children against the original, on
-the logistics panes' heap and pictures: 100 random calls a round), `gui_logistics_controls_guards` in
+the logistics panes' heap and pictures: 100 random calls a round, and a text box whose buffer is set to no size, new
+and in place of one), `gui_logistics_controls_guards` in
 `tests/test_gui.cpp` (ASan).
 
 ## L3: the dialogs (MC1-231)
@@ -282,7 +283,7 @@ the original's size; a palette file shorter than 0x312 bytes is read as zeros.
 
 Tests: `tests/differential/test_logistics_screens.py` (the list and the screen against the original, on the dialogs'
 heap and pictures: a folder of saves, mission and movie files made by the port's writers each round, about 90 random
-calls a round), `gui_logistics_screens_guards` in `tests/test_gui.cpp` (ASan).
+calls a round, and file lists too short for the bar's tile, with and without lgWhiteFont), `gui_logistics_screens_guards` in `tests/test_gui.cpp` (ASan).
 
 Left out of the differential test: a picture that is not there or is empty (it stops the game, `GeneralMsg`), a list
 under 40 high and one resized (the original writes the thumb past the bar), a multiplayer list with a save pane and a
@@ -323,7 +324,8 @@ What the port stands in for (FIX (A), docs/fixes.md): the splash screen's button
 `lChatInput` (an `lButton` and an `lObject` here), the player names and colors (`chatHooks`, as `aChatWindow`).
 
 Tests: `tests/differential/test_smuti.py` (random texts of words and every code, on and off a port, the text, the state
-and the line buffer after each against the original's real SMUTI), `test_logistics_screens.py` (now with splash
+and the line buffer after each against the original's real SMUTI, and codes cut short: `%c` with nothing, at the end, or
+with 0x50 letters, `%f` and `%t` with nothing after), `test_logistics_screens.py` (now with splash
 screens: all the element types but the tool button, every callback number, the blocks, `showBlock`, the timers) and
 `test_logistics_chat.py` (messages, resize, reset, events, timers, delete; the original's lChatInput made an
 lObject by its vtable), `gui_logistics_splash_chat_guards` in `tests/test_gui.cpp` (ASan).

@@ -16,9 +16,9 @@ width, a new port, background or font, drawing and displaying (nothing), moves a
 object (aObject's and lObject's fields, the ticker's text, all 256 bytes, its fields and ports, whether
 globalLogPtr points at it), the timers, the pixels of every port it has and of the port it draws into, and every 8
 calls the three heaps. Last each ticker deleted (globalLogPtr's pointer cleared) and its ports, and the heaps
-compared again.
+compared again. Before that the text is emptied with a background and no port to draw into.
 
-Left out: what crashes the original, guarded in the port (FIX (A), checked by gui_ticker_guards in mcgtests): text
+Left out: what crashes the original, guarded in the port (FIX (A), checked by gui_ticker_guards in mcgtests): a text
 set or an event with no port to draw into (setPort) or with no font, and the logistics heap full (no port, pane or
 pixels). Also a strip 0 wide or less (its port has no pixels).
 """
@@ -58,7 +58,7 @@ class Tickers(tlp.Panes):
             CLASSES.append((f'unused{len(CLASSES)}', -len(CLASSES), 0, None))
         CLASSES.append(('Ticker', TICKER_VTABLE, 0x5e0, None))
         self.vtables[TICKER_VTABLE] = TICKER
-        self.seen.update(scrolls=0, wraps=0, texts=0, long=0, tpixels=0)
+        self.seen.update(scrolls=0, wraps=0, texts=0, long=0, tpixels=0, noport=0)
         # medWhiteFont: white10.fnt, as fonts 0 and 1 are (outside the heaps).
         data = self.fst('MISC.FST', ['white10.fnt'])[0]
         f, d = o.alloc(0x104), o.alloc(len(data) + 0x10000)
@@ -169,6 +169,8 @@ class Tickers(tlp.Panes):
             o.call(SET_POS, ecx=obj, stack_args=(u(a), u(b)))
         elif op == 129:
             o.call(SET_MAX_WIDTH, ecx=obj, stack_args=(u(a),))
+        elif op == 130 and a:
+            o.call(SET_PORT, ecx=obj, stack_args=(0,))
         elif op == 130:
             port = self.new_wiped(b, c, d)
             self.ports.append(port)
@@ -302,6 +304,15 @@ def run_round(t, r, rnd, calls):
         else:
             rd.call(4, i, r.choice([0, 1]), what=f'{what}: ShowGUIWindow')
         n += 1
+    for k in tickers:  # the text emptied with a background, with no port to draw into and with one
+        i = t.index(t.made[k])
+        rd.call(131, i, 0, 40, 12, 0x31, what=f'round {rnd}: setBackPane at the end')
+        for null in (0, 1):
+            rd.call(130, i, 0, W, H, 0x22, what=f'round {rnd}: setPort at the end')
+            rd.call(127, i, 0, text=b'no port to draw into', what=f'round {rnd}: setString before no port')
+            rd.call(130, i, 1, what=f'round {rnd}: no port')
+            rd.call(127, i, null, what=f'round {rnd}: setString with no port ({null})')
+            t.seen['noport'] += 1
     for k in tickers:
         rd.call(99, t.index(t.made[k]), what=f'round {rnd}: delete ticker {k}')
     rd.call(133, -1, what=f'round {rnd}: delete the ports')
@@ -321,7 +332,7 @@ def main():
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the ticker, {calls} calls in {rounds} rounds ({s["texts"]} texts set, {s["long"]} of 254 '
-                 f'characters or more, {s["scrolls"]} scroll steps, {s["wraps"]} wraps, {s["tpixels"]} ticker pixel '
+                 f'characters or more, {s["scrolls"]} scroll steps, {s["wraps"]} wraps, {s["noport"]} texts emptied with no port, {s["tpixels"]} ticker pixel '
                  f'compares, {s["heaps"]} heap compares), against the original')
 
 

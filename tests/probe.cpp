@@ -6015,7 +6015,11 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
     case 127: static_cast<Ticker*>(o)->setString(a ? nullptr : text); return 0;
     case 128: static_cast<Ticker*>(o)->setPos(a, b); return 0;
     case 129: static_cast<Ticker*>(o)->setMaxWidth(a); return 0;
-    case 130: {  // a new port b by c wiped to d set as the one it draws into (kept: tkPorts)
+    case 130: {  // a new port b by c wiped to d set as the one it draws into (kept: tkPorts); a 1: no port
+      if (a != 0) {
+        static_cast<Ticker*>(o)->setPort(nullptr);
+        return 0;
+      }
       lPort* port = new lPort;
       port->init(b, c, -1);
       VFX_pane_wipe(port->frame(), d);
@@ -6760,6 +6764,9 @@ template <int... I>
 void wgMenuSet(std::integer_sequence<int, I...>) {
   ((splashHooks.menu[I] = wgMenu<I>), ...);
 }
+
+// lgWhiteFont as probe_ls_setup sets it, or none.
+PROBE void probe_ls_white(int32_t on) { guiFonts.lgWhiteFont = on != 0 ? &wgFonts[1] : nullptr; }
 
 // MC1-232's (test_logistics_screens.py): the folders, fonts and callbacks the file list and the generic screen use.
 PROBE void probe_ls_setup(const char* save, const char* missions, const char* movies) {

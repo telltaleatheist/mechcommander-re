@@ -13,6 +13,7 @@ game; the slider's range, value and mouse; and for all of them draws, displays, 
 each call: its result, every object found (aObject's fields, its ports: sizes, panes and windows; each class's own
 fields), the application (the timers, the object with the mouse), the log (the events, the sounds played, the
 display updates, Cancel), the objects' ports' pixels and the screen's, and every 8 calls the three heaps.
+Each of the first four rounds ends with a text box whose buffer is set to no size, new and in place of one.
 
 What the port stands in for (hooks, docs/fixes.md): the sound (SoundSystem::playDigitalSample 0x73a6f0), UpdateDisplay
 (0x61e2e0), Cancel (0x703650) and GetCaretBlinkTime are stubs on both sides, logged. The game list's sessions
@@ -77,7 +78,7 @@ class Controls(Panes):
         for k in MINE:
             CLASSES.append((NAMES[k], VTABLE[k], SIZE[k], None))
         self.vtables = {c[1]: k for k, c in enumerate(CLASSES)}
-        self.seen.update(sounds=0, keys=0, prints=0, clicks=0)
+        self.seen.update(sounds=0, keys=0, prints=0, clicks=0, emptied=0)
         # A picture for the slider's thumb (artPath's prefs_02.tga), as the others.
         head = bytearray(18)
         head[1], head[2], head[16] = 1, 1, 8
@@ -489,6 +490,16 @@ def run_round(t, r, rnd, calls):
     while rd.alive():
         k = rd.alive()[0]
         rd.call(99, t.index(t.made[k]), what=f'round {rnd}: delete made {k}')
+    if rnd < 4:  # a text box's buffer of no size: on a new box, and in place of one it has
+        k = t.make_c(TEXT, 5, 5, 60, 20)
+        i = t.index(t.made[k])
+        rd.call(414, i, 0, 0, what=f'round {rnd}: font')  # (setStringBuffer draws with it)
+        for size, kind in ((0, rnd), (12, 1), (0, 2), (0, 3), (9, 0)):
+            rd.call(410, i, size, kind, what=f'round {rnd}: initBuffer({size}, {kind})')
+        rd.call(411, i, text=b'filled', what=f'round {rnd}: setStringBuffer after')
+        rd.call(410, i, 0, 1, what=f'round {rnd}: initBuffer(0) before the delete')
+        rd.call(99, i, what=f'round {rnd}: delete the text box')
+        t.seen['emptied'] += 1
     t.compare(f'round {rnd}: the end', heaps=True)
     return rd.n
 
@@ -505,7 +516,7 @@ def main():
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the logistics controls, {calls} calls in {rounds} rounds ({s["clicks"]} mouse events, '
-                 f'{s["keys"]} keys, {s["prints"]} prints, {s["sessions"]} sessions, {s["listed"]} game lists drawn with sessions, {s["deleted"]} objects deleted by a call, '
+                 f'{s["keys"]} keys, {s["prints"]} prints, {s["emptied"]} text boxes emptied, {s["sessions"]} sessions, {s["listed"]} game lists drawn with sessions, {s["deleted"]} objects deleted by a call, '
                  f'{s["lpixels"]} logistics pixel compares, {s["heaps"]} heap compares), against the original')
 
 

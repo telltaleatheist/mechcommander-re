@@ -976,7 +976,8 @@ A line of text drawn in its depth's turn in each frame's draw list: `drawlist.md
   end), other timers and events, the timer manager's callback, the strip's place and width, new ports, backgrounds and
   fonts, drawing, moves and showing. After each: every object, the ticker's text (all 256 bytes), fields and ports,
   `globalLogPtr`'s ticker, the timers, the pixels of each of its ports and of the port it draws into, and every 8 calls
-  the heaps. Seeds 1 to 3 by hand too.
+  the heaps. Each round ends with every ticker's text emptied (empty and null) with a background and no port to draw into.
+  Seeds 1 to 3 by hand too.
   - **Left out:** what the port guards (`gui_ticker_guards` below), and a strip 0 wide or less.
 - **`gui_ticker_guards`** (`tests/test_gui.cpp`, in `mcgtests`, run under the address sanitizer too): text and events
   with no port to draw into, with no font, and with the logistics heap full from the ticker's `init` on and with room

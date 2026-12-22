@@ -12,6 +12,8 @@ the rows, double clicks, the bar), draw, display, move, resize, ShowGUIWindow (t
 by the mission, the saves, the movie and the memory), keys, timers and deletes. After each call: its result, every
 object found (aObject's fields, its ports, each class's own fields: the names, missions, operations and points, the
 elements, the palette), the log (events, sounds, callbacks), the pixels and every 8 calls the heaps.
+Each of the first four rounds ends with file lists 15 to 42 high (no tile of the bar's picture, one or two), with
+lgWhiteFont and with none.
 
 What the port stands in for (docs/fixes.md): the sound, Cancel and the screens' callbacks are logged stubs on both
 sides, _findfirst and _findnext list the folder on the original's side; the Logistics' fields (the mission number
@@ -70,6 +72,7 @@ WORDS = ['alpha', 'beta', 'gamma', 'delta', 'omega', 'Zulu', 'zulu', 'first', 'S
          'test']
 SIGNATURES = {
     'probe_ls_setup': ([S, S, S], None),
+    'probe_ls_white': ([I32], None),
     'probe_ls_write_master': ([S, I32, ctypes.POINTER(I32), ctypes.POINTER(I32)], None),
     'probe_ls_write_save': ([S, I32, I32, I32, I32], None),
     'probe_ls_write_script': ([S, S], None),
@@ -145,7 +148,7 @@ class Screens(td.Dialogs):
         o.stub_function(FINDFIRST, self.findfirst)
         o.stub_function(FINDNEXT, self.findnext)
         o.stub_function(FINDCLOSE, lambda o_: 0)
-        self.seen.update(splashes=0, blocks=0, clicks=0, lists=0, screens=0, files=0, selects=0, shown=0)
+        self.seen.update(splashes=0, blocks=0, clicks=0, lists=0, short=0, screens=0, files=0, selects=0, shown=0)
 
     # --- _findfirst and _findnext over the folder, names matched without regard to case ---
     def findfirst(self, o_):
@@ -238,6 +241,10 @@ class Screens(td.Dialogs):
                         v += list(o.read(block, max(sat(0x4c0), 0)))
         return v
 
+    def white(self, on):
+        self.o.u32(LG_WHITE, self.fonts_at[1] if on else 0)
+        self.probe.probe_ls_white(on)
+
     # --- making ---
     def make_s(self, kind, x, y, w, h, script=None):
         o = self.o
@@ -248,7 +255,7 @@ class Screens(td.Dialogs):
             o.call(PANE_INIT0, ecx=a)
             o.u32(a, VTABLE[kind])
             for off, value in ((0x524, 0), (0x528, 0), (0x52c, 0), (0x530, 0), (0x534, 0), (0x538, 0), (0x508, -1),
-                               (0x548, 0), (0x510, 0), (0x514, 0), (0x518, 0), (0x50c, 0)):
+                               (0x548, 0), (0x510, 0), (0x514, 0), (0x518, 0), (0x50c, 0), (0x54c, 0)):
                 o.u32(a + off, u(value))
             o.call(PANE_INIT0, ecx=a)
             o.call(FSP_INIT, ecx=a, stack_args=(u(x), u(y), u(w), u(h)))
@@ -718,6 +725,16 @@ def run_round(t, r, rnd, calls):
     while rd.alive():
         k = rd.alive()[0]
         rd.call(702 if made.get(k) == SPL else 99, t.index(t.made[k]), what=f'round {rnd}: delete made {k}')
+    if rnd < 4:
+        # File lists too short for a tile of the bar's picture (14 high), at one tile and at two, with the row's font
+        # and with none (the row's height is then left as the heap gave it: 0 here).
+        for h in (15, 27, 28, 41, 42):
+            for font in (1, 0):
+                t.white(font)
+                k = t.make_s(FSP, 5, 5, 60, h)
+                t.white(1)
+                t.seen['short'] += 1
+                rd.call(99, t.index(t.made[k]), what=f'round {rnd}: delete the list {h} high, font {font}')
     t.compare(f'round {rnd}: the end', heaps=True)
     return rd.n
 
@@ -733,7 +750,7 @@ def main():
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen
-    finish(True, f'OK: the logistics file list and generic screen, {calls} calls in {rounds} rounds ({s["lists"]} lists, '
+    finish(True, f'OK: the logistics file list and generic screen, {calls} calls in {rounds} rounds ({s["lists"]} lists, {s["short"]} short, '
                  f'{s["screens"]} screens, {s["splashes"]} splash screens, {s["blocks"]} showBlock calls, {s["files"]} file scans, {s["selects"]} selections, {s["shown"]} shows, {s["clicks"]} clicks on a selection, '
                  f'{s["deleted"]} objects deleted by a call, {s["lpixels"]} logistics pixel compares, {s["heaps"]} heap '
                  f'compares), against the original')
