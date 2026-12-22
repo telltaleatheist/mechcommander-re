@@ -331,8 +331,8 @@ Tests: `tests/differential/test_smuti.py` (random texts of words and every code,
 and the line buffer after each against the original's real SMUTI, and codes cut short: `%c` with nothing, at the end, or
 with 0x50 letters, `%f` and `%t` with nothing after), `test_logistics_screens.py` (now with splash
 screens: all the element types but the tool button, every callback number, the blocks, `showBlock`, the timers) and
-`test_logistics_chat.py` (messages, resize, reset, events, timers, delete; the original's lChatInput made an
-lObject by its vtable), `gui_logistics_splash_chat_guards` in `tests/test_gui.cpp` (ASan).
+`test_logistics_chat.py` (messages, resize, reset, events, timers, delete, and a button's release and the keys with a parent
+and with none, MC1-409; the original's lChatInput made an lObject by its vtable), `gui_logistics_splash_chat_guards` in `tests/test_gui.cpp` (ASan).
 
 Left out of the differential tests: the tool button (type 10: `lToolButton`'s own `init` is not ported), a negative
 color index (the original reads before the font table), a line cut short by the end of the text, characters from 0x80
@@ -667,7 +667,9 @@ the purchase lists, and the four info pictures, with the ten drawing routines st
 its block and arguments): the log, each pane's port and children, each block's place and depth and numbers, every port's
 pixels, both screens' pixels and the heap, after each of a random run of calls. The two screens' panes are at the game's
 places and sizes (`0x7064c0`, `0x707410`), and every picture the tests of these screens' blocks stand in for has the game's own
-size, so nothing a block draws is cut off and a drop is tested against the real edges. `gui_logistics_l18_guards` (ASan) runs lists
+size, so nothing a block draws is cut off and a drop is tested against the real edges. Its `corners` (MC1-409)
+set every list up long, empty, and with four and five pilots, on both screens and with the lab current, take pilots off each end and
+the middle, and draw the info block's empty picture in and past each mode. `gui_logistics_l18_guards` (ASan) runs lists
 with blocks missing, no lists and no pictures. `diff_logistics_switch` and `gui_logistics_l13_guards` reach the changed
 seams and were run again.
 ## L17: the mech lab's vehicle and component blocks (MC1-249)
@@ -1117,6 +1119,9 @@ leaves that screen current, so until MC1-405 `diff_logistics_replists` compared 
 current for nine events in ten, and each round ends with the cases that random clicks leave out (`corners`): another screen
 current, keys with and without a parent, each side of the block's and the inventory pane's edges, a drop with no drag icon, the
 briefing block on and off its pane, a pilot let go on and off the pane, and a vehicle with no weapons. The port matched.
+`screen_corners` (MC1-409) selects a mech and a vehicle in each inventory mode, whichever was picked last, over the other list's
+picture. `diff_logistics_repscreen`'s corners (MC1-409) take each event with another screen current, the cheat
+key with Ctrl, Alt, both and neither, and the screen destroyed twice. The jumps no case can take are named in docs/recheck.tsv.
 
 ## L23: the purchase mech list and block (MC1-254)
 

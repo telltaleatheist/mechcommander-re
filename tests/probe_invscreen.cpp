@@ -1516,6 +1516,13 @@ PROBE void probe_rv_call(int32_t op, int32_t v, int32_t a, int32_t dest) {
     case 5: rvLab()->addVehicleToList(l17Vehicles[size_t(v)]); break;
     case 6: rvLab()->removeVehicleFromList(l17Vehicles[size_t(v)]); break;
     case 7: rvLab()->addMechToList(ivbMechs[size_t(a)]); break;
+    case 9: {  // the screen's drawBackground, mech a without its block
+      void* kept = nullptr;
+      if (a >= 0) kept = ivbMechs[size_t(a)]->repairBlock, ivbMechs[size_t(a)]->repairBlock = nullptr;
+      rvLab()->drawBackground();
+      if (a >= 0) ivbMechs[size_t(a)]->repairBlock = static_cast<decltype(ivbMechs[size_t(a)]->repairBlock)>(kept);
+      break;
+    }
     default: rvLab()->removeMechFromList(ivbMechs[size_t(a)]); break;
   }
 }
@@ -2360,6 +2367,17 @@ PROBE void probe_rv_assign(int32_t v, int32_t on) {
   log.reorderVehicles();
 }
 PROBE void probe_rv_unselect() { rvLab()->selectedVehicle = nullptr; }
+// The lab's mechs out of the list (1), and back (0).
+PROBE void probe_rv_no_mechs(int32_t on) {
+  static LogMech* head = nullptr;
+  static int32_t count = 0;
+  if (on != 0) {
+    head = logFields.mechsB->head, count = logFields.mechsB->count;
+    logFields.mechsB->head = nullptr, logFields.mechsB->count = 0;
+  } else {
+    logFields.mechsB->head = head, logFields.mechsB->count = count;
+  }
+}
 PROBE void probe_rv_no_items(int32_t v) { l17Vehicles[size_t(v)]->inventory->head = nullptr; }
 PROBE int32_t probe_rv_pilot_vehicle(int32_t w) {
   return rvVehicleId(static_cast<PilotInventoryBlock*>(ivbWarriors[size_t(w)]->block)->vehicle);

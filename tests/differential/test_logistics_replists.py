@@ -42,11 +42,12 @@ SIGS = {
     'probe_rv_dump': ([PI32], I32), 'probe_rv_shapes': ([], None), 'probe_rv_event': ([I32] * 5, None), 'probe_rv_drag': ([I32] * 2, None),
     'probe_rv_rect': ([I32, PI32], None), 'probe_rv_brief': ([I32] * 2, None), 'probe_rv_brief_read': ([I32, PI32], None),
     'probe_rv_parent': ([I32] * 2, None), 'probe_rv_held': ([I32] * 5, None), 'probe_rv_slot': ([I32] * 2, None),
-    'probe_rv_assign': ([I32] * 2, None), 'probe_rv_no_items': ([I32], None), 'probe_rv_clear_drag': ([], None), 'probe_rv_in_pane': ([I32], None), 'probe_rv_pilot_vehicle': ([I32], I32),
+    'probe_rv_assign': ([I32] * 2, None), 'probe_rv_no_items': ([I32], None), 'probe_rv_no_mechs': ([I32], None), 'probe_rv_clear_drag': ([], None), 'probe_rv_in_pane': ([I32], None), 'probe_rv_pilot_vehicle': ([I32], I32),
     'probe_ck_no_icon': ([], None), 'probe_pb_parent_events': ([], I32), 'probe_pb_ticker': ([S], None),
 }
 ADD_CHILD, REMOVE_CHILD, REORDER_VEHICLES = 0x0060f1f0, 0x2c, 0x006fb080
 BLOCK_W, BLOCK_H = 0x19a, 0x70
+DRAW_SCREEN = 0x007082d0
 
 
 class L22(l19.L19):
@@ -68,6 +69,9 @@ class L22(l19.L19):
         made = random.Random(22)
         for name, w, h in (('lsrupv00', 0x19d, 0x70), ('lsbbkv00', 0x1ab, 0x6f)):
             l19.tga(art / 'logart' / f'{name}.tga', w, h, made)
+        l19.tga(art / 'logart' / 'lsrbk00.tga', 0x280, 0x1e0, random.Random(221))
+        for name in ('lsciip', 'lsciic'):  # the info block's empty pictures
+            l19.tga(art / 'logart' / f'{name}.tga', 0xcf, 0x54, random.Random(name))
         for k in l19.NAMES:
             for prefix, w, h in (('lscflv', 0x78, 0xc), ('vmask', 0x4b, 0x64)):
                 l19.tga(art / 'logart' / f'{prefix}{k:02d}.tga', w, h, made)
@@ -410,12 +414,65 @@ class L22(l19.L19):
         self.hold_mouse(v, -1, 0, 0, True)
         self.corner_event(v, 4, -3, -3)  # nobody held, off the pane
         self.hold_mouse(v, 0, 0, 0, False)
+        self.screen_corners(v)
         # a vehicle with no weapons
         o.u32(o.r32(a + 0x8c), 0)
         p.probe_rv_no_items(v)
         self.rvcall(2, v, 5, 0)
         self.check('corners: no weapons')
         self.seen['corners'] += 1
+
+    def set_mode(self, mode):
+        self.o.u32(self.logistics + 0x490, mode)
+        self.probe.probe_ivs_set(1, mode)
+
+    def draw_screen(self, i, block):
+        """The screen's drawBackground, mech i selected (-1 none); without its repair block when block is 0."""
+        o = self.o
+        kept = o.r32(self.mechs[i] + 0x244) if i >= 0 else 0
+        if i >= 0 and not block:
+            o.u32(self.mechs[i] + 0x244, 0)
+        o.call(DRAW_SCREEN, ecx=self.lab)
+        if i >= 0 and not block:
+            o.u32(self.mechs[i] + 0x244, kept)
+        self.last = ('drawBackground', i, block)
+        self.probe.probe_rv_call(9, -1, -1 if block else i, -1)
+
+    def screen_corners(self, v):
+        """RepairScreen's own: the selection in the pilots' and the components' modes, drawBackground with a mech selected, and the
+        vehicle's removal with no mechs."""
+        o, p, x = self.o, self.probe, self.cr
+        i = x.randrange(len(self.mechs)) if self.mechs else -1
+        calls = ((3, v), (4, i), (3, -1), (4, -1))
+        for mode, op, order in ((1, 9, calls), (2, 10, calls), (1, 9, calls[::-1]), (2, 10, calls[::-1]), (1, 9, calls), (3, 0, calls), (0, 0, calls)):
+            for call, pick in order:
+                self.set_mode(mode)
+                self.rvcall(call, 0, pick, -1)
+                if op:
+                    self.model(op, 0)
+                self.check(f'corners: mode {mode}')
+        self.draw_screen(-1, 1)
+        self.check('corners: the background, no mech selected')
+        if i >= 0:
+            self.rvcall(4, 0, i, -1)
+            for odd in (0, 1):  # its armor and structure whole, then one point off: the repair button changes
+                for off in [0x100 + 2 * k for k in range(8)] + [0xc9 + 2 * k for k in range(11)]:
+                    value = o.read(self.mechs[i] + off, 1)[0]
+                    if off == 0x100:
+                        value ^= odd
+                    o.write(self.mechs[i] + off + 1, bytes([value]))
+                    p.probe_l19_part(i, off + 1, value)
+                for block in (0, 1):
+                    self.draw_screen(i, block)
+                    self.check(f'corners: the background, a mech selected, off {odd}, its block {block}')
+        mechs = o.r32(self.logistics + 0x1cc)
+        kept = bytes(o.read(mechs, 8))
+        o.write(mechs, bytes(8))
+        p.probe_rv_no_mechs(1)
+        self.rvcall(6, v, 0, -1)
+        self.check('corners: a vehicle removed, no mechs')
+        o.write(mechs, kept)
+        p.probe_rv_no_mechs(0)
 
     def events(self, r, nm, nv):
         """A click, a drag and a release, on one vehicle block: the selected one more often, inside its rectangle most of the time."""

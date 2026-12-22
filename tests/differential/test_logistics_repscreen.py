@@ -23,6 +23,7 @@ from test_widgets import Fail, u  # noqa: E402
 
 I32, S = ctypes.c_int32, ctypes.c_char_p
 SCREEN_VTABLE = 0x00783048
+DESTROY = 0x007075e0
 INIT, DRAW_BG, SHOW, HANDLE, DELETE, DISPLAY = 0x00707410, 0x007082d0, 0x00708c60, 0x007083a0, 0x006f0350, 0x00708ca0
 MOUSE_DOWN, BLINK = 0x0080867c, 0x00808678
 RES_STATE = 0x007ab1e0
@@ -77,7 +78,7 @@ class Purchase(tbs.Screen):
             o.u32(lg + off, port)
             p.probe_rep_hover(k, pixels)
         p.probe_rep_hooks()
-        self.seen.update(displays=0, screens=0, hovers=0, clicks=0, keys=0, timers=0, events=0, backgrounds=0, shows=0, setups=0, others=0)
+        self.seen.update(displays=0, screens=0, hovers=0, clicks=0, keys=0, timers=0, events=0, backgrounds=0, shows=0, setups=0, others=0, corners=0)
 
     def memory(self, pair, address, size):
         return super().memory(pair, address, size)
@@ -164,6 +165,46 @@ class Purchase(tbs.Screen):
         self.o.u32(addr, value & 0xffffffff)
         self.probe.probe_rep_misc(what, value)
 
+    def corners(self, r):
+        o, p = self.o, self.probe
+        self.mp_world(False, 0, 1, b'Alpha', r)
+        self.misc_p(0, 0, self.logistics + 0x490)
+        self.make_repair()
+        for on in (0, 1):  # another screen on, then this one
+            o.u32(self.logistics + 0x4b4, self.fs if on else self.saved_current)
+            p.probe_rep_misc(5, on)
+            for typ, x, y, key, w, scan in ((7, 0x20, 0x38, 0, 0, 0), (1, 0x20, 0x38, 0, 0, 0), (4, 0x20, 0x38, 0, 0, 0), (1, 0xc8, 0x70, 0, 0, 0),
+                                            (8, 5, 5, 0x41, 0, 0x1c), (0x13, 5, 5, 0, 6, 0), (0x13, 5, 5, 0, 6, 0)):
+                self.evp(typ, x, y, key, w, scan)
+                self.cmp_repair(f'corners: event {typ:#x} at {x:#x}, {y:#x}, this screen on: {on}')
+        for keys in ((), (0x11,), (0x12,), (0x11, 0x12)):
+            self.keys = set(keys)
+            for vk in (0x11, 0x12):
+                p.probe_bs_set(8, vk, int(vk in self.keys))
+                p.probe_s12_misc(9, vk)
+            for key in (0xbb, 0x41):
+                self.evp(9, 5, 5, key)
+                self.cmp_repair(f'corners: key {key:#x} with {keys} down')
+        self.keys = set()
+        for vk in (0x11, 0x12):
+            p.probe_bs_set(8, vk, 0)
+            p.probe_s12_misc(9, vk)
+        for k in range(2):  # the second finds every part gone
+            o.call(DESTROY, ecx=self.fs)
+            p.probe_rep_call(2, 0)
+            self.cmp_repair(f'corners: destroy {k + 1}', heap=True)
+        self.end('corners')
+        self.seen['corners'] += 1
+
+    def end(self, what):
+        o = self.o
+        o.call(DELETE, ecx=self.fs, stack_args=(1,))
+        self.probe.probe_rep_free()
+        o.u32(self.logistics + 0x4b4, self.saved_current)
+        self.compare_heap(self.lheap, 'logisticsHeap', f'{what}: the screen freed')
+        o.u32(tbs.MPLAYER, 0)
+        self.probe.probe_s12_mp(0, 0, 0, b'', 0)
+
     def step_p(self, r, rnd, k):
         o, p = self.o, self.probe
         what = f'round {rnd} step {k}'
@@ -234,18 +275,14 @@ def main():
             for k in range(40):
                 t.step_p(r, rnd, k)
                 calls += 1
-            t.o.call(DELETE, ecx=t.fs, stack_args=(1,))
-            t.probe.probe_rep_free()
-            t.o.u32(t.logistics + 0x4b4, t.saved_current)
-            t.compare_heap(t.lheap, 'logisticsHeap', f'round {rnd}: the screen freed')
-            t.o.u32(tbs.MPLAYER, 0)
-            t.probe.probe_s12_mp(0, 0, 0, b'', 0)
+            t.end(f'round {rnd}')
+        t.corners(random.Random(4092))
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the repair screen, {calls} steps in {rounds} rounds ({s["screens"]} screens, {s["events"]} events: '
                  f'{s["hovers"]} hovers, {s["clicks"]} clicks, {s["keys"]} keys, {s["timers"]} timers; {s["backgrounds"]} '
-                 f'backgrounds, {s["shows"]} shows, {s["displays"]} displays; {s["setups"]} set-ups, {s["others"]} other screens, exits and cheats), '
+                 f'backgrounds, {s["shows"]} shows, {s["displays"]} displays; {s["setups"]} set-ups, {s["others"]} other screens, exits and cheats; the corners), '
                  f'against the original')
 
 

@@ -6139,6 +6139,7 @@ PROBE int32_t probe_wg_op(int32_t op, int32_t i, int32_t a, int32_t b, int32_t c
     case 712: static_cast<LogChatWindow*>(o)->resize(a); return 0;
     case 713: static_cast<LogChatWindow*>(o)->reset(); return 0;
     case 714: static_cast<LogChatWindow*>(o)->input->text[0] = char(a); return 0;
+    case 715: o->parent = obj(a); return 0;
     case 701:
       logFields.splashA = obj(a);
       logFields.splashB = obj(b);

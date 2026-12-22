@@ -830,6 +830,7 @@ PROBE void probe_rep_call(int32_t which, int32_t arg) {
   switch (which) {
     case 0: repScreen->drawBackground(); break;
     case 1: repScreen->ShowGUIWindow(arg); break;
+    case 2: repScreen->destroy(); break;
     default: break;
   }
 }
@@ -845,6 +846,7 @@ PROBE void probe_rep_misc(int32_t what, int32_t value) {
     case 2: repairScreenState.blink = value; break;
     case 3: ResourcePoints = value; break;
     case 4: resourceDisplayState = value; break;
+    case 5: logFields.currentScreen = value != 0 ? repScreen : repSaved; break;
     default: break;
   }
 }

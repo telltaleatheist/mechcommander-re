@@ -108,7 +108,7 @@ class Chat(ts.Screens):
         return len(self.made) - 1
 
     def op(self, op, i, a=0, b=0, c=0, d=0, e=0, text=None, what=''):
-        if op not in (710, 711, 712, 713, 714):
+        if op not in (710, 711, 712, 713, 714, 715):
             return super().op(op, i, a, b, c, d, e, text=text, what=what)
         o = self.o
         obj = self.objs[i]
@@ -126,6 +126,8 @@ class Chat(ts.Screens):
             o.call(RESIZE, ecx=obj, stack_args=(u(a),))
         elif op == 713:
             o.call(RESET, ecx=obj)
+        elif op == 715:
+            o.u32(obj + 0x474, self.objs[a] if a >= 0 else 0)
         else:
             o.write(o.r32(obj + 0x4c4) + 0x4c0, bytes([a & 0xff]))
         got = self.probe.probe_wg_op(op, i, a, b, c, d, e, tbuf)
@@ -142,6 +144,21 @@ def chat_text(r):
     if at >= 0 and b'%' not in text[at + 2:]:
         text += b'%'
     return text
+
+
+def corners(t, r, calls):
+    """A button's release and a key, with a parent and with none."""
+    rd = Round(t, calls)
+    k = t.make_chat(10, 10, 200, 100, 0xb8 * 250)
+    i = t.index(t.made[k])
+    parent = t.index(t.o.r32(t.made[k] + 0x474))
+    for to in (-1, parent):
+        rd.call(715, i, to, what=f'corners: parent {to}')
+        for typ in (4, 8, 9):
+            rd.call(0, i, typ, 20, 20, 0, 0, what=f'corners: event {typ}, parent {to}')
+    rd.call(99, i, what='corners: delete')
+    t.compare('corners: the end', heaps=True)
+    return rd.n
 
 
 def run_round(t, r, rnd, calls):
@@ -206,6 +223,7 @@ def main():
     try:
         for rnd in range(rounds):
             calls = run_round(t, r, rnd, calls)
+        calls = corners(t, r, calls)
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen

@@ -11,7 +11,8 @@ three variants, vehicles, pilots hired or not), and the four pictures of the emp
 real blocks belong to later stories); their drawing routines (MechRepairBlock::drawBackground and the nine others) are stood in for
 on both sides and logged with the block's number and the arguments. Then the lists' ports are made as the game makes them, and a
 random run of the screen's calls follows. After each: the log, the inventory mode, each pane's display port and children, each
-block's parent, place, depth and numbers, every port's pixels, the two screens' pixels and the logistics heap.
+block's parent, place, depth and numbers, every port's pixels, the two screens' pixels and the logistics heap. The corners then
+run the same calls on lists longer than their panes, empty ones, and four and five pilots for hire.
 
 Left out: a block, list or port that is missing (the original reads address 0; the port passes it, FIX (A), checked in
 gui_logistics_l18_guards under the address sanitizer), and removePilot after a call that left the pane showing another port (the
@@ -71,6 +72,7 @@ ADDRS = [CREATE_VEHICLE_PANE, CREATE_PUR_VEHICLE_PANE, CREATE_MECH_INV, CREATE_V
 
 class Inv(tp.Panes):
     hooks = HOOKS
+    sizes = {}  # the corners' lists; the rounds' are random
 
     def __init__(self):
         tp.LOGISTICS_HEAP_SIZE = 0x6000000
@@ -86,7 +88,7 @@ class Inv(tp.Panes):
         self.logistics = lg
         self.log = []
         self.ids = {}
-        self.seen.update(rounds=0, calls=0, blocks=0, ports=0, screens=0, hooks=0)
+        self.seen.update(rounds=0, calls=0, blocks=0, ports=0, screens=0, hooks=0, corners=0)
         art = Path(self.art_dir.name)
         made = random.Random(247)
         for name in BACKDROPS:
@@ -115,6 +117,9 @@ class Inv(tp.Panes):
         return fn
 
     # --- the world, built on both sides in the same order ---
+    def size(self, name, drawn):
+        return self.sizes.get(name, drawn)
+
     def lobject(self, size, w, h):
         o = self.o
         a = o.call(LOBJ_NEW, stack_args=(size,))
@@ -208,7 +213,7 @@ class Inv(tp.Panes):
         inv_block = lambda: self.mkblock(GENERIC, 0xab, 0x2b, 0x600, ((1, r.randrange(0, 6)),))  # noqa: E731
         repair_block = lambda: self.mkblock(GENERIC, 0xd3, 0x70, 0x600, ((0, r.randrange(0, 6)), (2, r.randrange(0, 3))))  # noqa: E731
         for name, off, nxt in (('mechsA', 0x248, 0x254), ('mechsB', 0x244, 0x254)):
-            for _ in range(r.randrange(0, 6)):
+            for _ in range(self.size(name, r.randrange(0, 6))):
                 a = o.alloc(0x300)
                 o.write(a, bytes(0x300))
                 bid = inv_block() if off == 0x248 else repair_block()
@@ -216,14 +221,14 @@ class Inv(tp.Panes):
                 self.list_node(heads[name], tails, a, nxt)
                 p.probe_ivs_mech(0 if off == 0x248 else 1, bid if off == 0x248 else -1, -1 if off == 0x248 else bid)
         for name, off in (('vehiclesA', 0xc4), ('vehiclesB', 0xc0)):
-            for _ in range(r.randrange(0, 5)):
+            for _ in range(self.size(name, r.randrange(0, 5))):
                 a = o.alloc(0x200)
                 o.write(a, bytes(0x200))
                 bid = inv_block() if off == 0xc4 else repair_block()
                 o.u32(a + off, self.addr[bid])
                 self.list_node(heads[name], tails, a, 0xcc)
                 p.probe_ivs_vehicle(0 if off == 0xc4 else 1, bid if off == 0xc4 else -1, -1 if off == 0xc4 else bid)
-        for _ in range(r.randrange(0, 7)):
+        for _ in range(self.size('warriors', r.randrange(0, 7))):
             a = o.alloc(0x200)
             o.write(a, bytes(0x200))
             assigned = r.choice([0, 0, 0, 0, 1])
@@ -231,7 +236,7 @@ class Inv(tp.Panes):
             o.u32(a + 0x8c, assigned), o.u32(a + 0x128, self.addr[bid])
             self.list_node(heads['warriors'], tails, a, 0xc)
             p.probe_ivs_warrior(assigned, bid)
-        count = r.randrange(0, 9)
+        count = self.size('inventory', r.randrange(0, 9))
         order = list(range(count))
         r.shuffle(order)
         for k in range(count):
@@ -242,7 +247,7 @@ class Inv(tp.Panes):
             o.u32(a + 0x40, self.addr[inv]), o.u32(a + 0x2c, c)
             self.list_node(heads['inventory'], tails, a, 0x44)
             p.probe_ivs_item(0, -1, inv, c)
-        for _ in range(r.randrange(0, 9)):
+        for _ in range(self.size('components', r.randrange(0, 9))):
             a = o.alloc(0x48)
             o.write(a, bytes(0x48))
             pur = self.mkblock(COMP_PUR, 0xd3, 0x70, 0x594, ((5, r.randrange(0, 5)), (6, r.choice([r.randrange(0, 0x32)] * 2 + [r.randrange(-2, 60)])),
@@ -250,7 +255,7 @@ class Inv(tp.Panes):
             o.u32(a + 0x3c, self.addr[pur])
             self.list_node(heads['components'], tails, a, 0x44)
             p.probe_ivs_item(1, pur, -1, 0)
-        for _ in range(r.randrange(0, 6)):
+        for _ in range(self.size('purMechs', r.randrange(0, 6))):
             a = o.alloc(0x14)
             o.write(a, bytes(0x14))
             stocks = [r.choice([0, 0, 1, 2]) for _ in range(3)]
@@ -263,17 +268,17 @@ class Inv(tp.Panes):
             o.u32(a + 0xc, self.addr[bid])
             self.list_node(heads['purMechs'], tails, a, 0x10)
             p.probe_ivs_purmech(*stocks, bid)
-        for _ in range(r.randrange(0, 6)):
+        for _ in range(self.size('purVehicles', r.randrange(0, 6))):
             a = o.alloc(0x10)
             o.write(a, bytes(0x10))
             bid = self.mkblock(GENERIC, 0xd3, 0x70, 0x600, ((0, r.randrange(0, 6)),))
             o.u32(a + 4, self.addr[bid])
             self.list_node(heads['purVehicles'], tails, a, 8)
             p.probe_ivs_purvehicle(bid)
-        for _ in range(r.randrange(0, 8)):
+        for _ in range(self.size('purPilots', r.randrange(0, 8))):
             a = o.alloc(0x150)
             o.write(a, bytes(0x150))
-            hired = r.choice([0, 0, 0, 1])
+            hired = self.size('hired', r.choice([0, 0, 0, 1]))
             bid = self.mkblock(GENERIC, 0xd3, 0x70, 0x600, ((0, r.randrange(0, 6)),))
             o.u32(a + 0x13c, hired), o.u32(a + 0x140, self.addr[bid])
             self.list_node(heads['purPilots'], tails, a, 0x144)
@@ -442,8 +447,46 @@ class Inv(tp.Panes):
             self.check(f'{what}: {OPS[op]}({a}, {b}) on {"purchase" if which == 0 else "lab"}')
         self.seen['rounds'] += 1
 
+    # --- the corners: long lists and empty ones ---
+    def corners(self, r):
+        lists = ('mechsA', 'mechsB', 'vehiclesA', 'vehiclesB', 'warriors', 'inventory', 'components', 'purMechs', 'purVehicles', 'purPilots')
+        worlds = [('long', {**{name: 8 for name in lists}, 'hired': 0}), ('empty', {name: 0 for name in lists}),
+                  ('four pilots', {'purPilots': 4, 'hired': 0}), ('five pilots', {'purPilots': 5, 'hired': 0})]
+        for name, sizes in worlds:
+            self.sizes = sizes
+            self.build(r)
+            self.sizes = {}
+            self.check(f'corners, {name}: built')
+            pilots = sizes['purPilots']
+            calls = [(2, 0), (3, 0), (4, 0), (6, 0), (1, 0), (0, 0)] + [(op, a, b) for op in (7, 9, 10, 11) for a, b in ((0, 1), (-1, 0))]
+            calls += [(8, 0), (12, 0), (14, 0), (15, 0)]
+            for index in sorted({0, pilots // 2, max(pilots - 1, 0), pilots}):
+                calls += [(1, 0), (13, 0), (16, index)]
+            for op, a, *b in calls:
+                b = b[0] if b else 0
+                self.invoke(op, 1 if op == 0 else 0, a, b)
+                self.check(f'corners, {name}: {OPS[op]}({a}, {b})')
+            for op in (7, 9, 10, 11, 11, 10, 9, 7):  # onto the lab's own pane, each list over the one before
+                self.invoke(op, 1, 0, -1)
+                self.check(f'corners, {name}: {OPS[op]} on the lab')
+            for op, other in ((8, 13), (12, 13), (13, 15), (15, 13)):  # nothing: the purchase screen isn't up, its pane another list's
+                self.current(0)
+                self.invoke(other, 0)
+                self.current(1)
+                self.invoke(op, 0)
+                self.check(f'corners, {name}: {OPS[op]} with the lab up')
+            self.current(0)
+            for mode, a in ((0, 3), (0, 1), (0, 4), (0, 100), (3, -1), (0, 2), (4, -1), (0, -1)):
+                self.o.u32(self.logistics + 0x490, mode)
+                self.probe.probe_ivs_set(1, mode)
+                self.invoke(5, 0, a)
+                self.check(f'corners, {name}: the empty info block, mode {mode}, {a}')
+            self.seen['corners'] += 1
+
     def set_current(self, r):
-        which = r.choice([0, 0, 0, 1])
+        self.current(r.choice([0, 0, 0, 1]))
+
+    def current(self, which):
         self.o.u32(self.logistics + 0x4b4, self.purchase if which == 0 else self.lab)
         self.probe.probe_ivs_set(0, which)
 
@@ -455,10 +498,11 @@ def main():
     try:
         for rnd in range(rounds):
             t.run(r, rnd)
+        t.corners(random.Random(4091))
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen
-    finish(True, f'OK: the mech lab\'s inventory screen, {rounds} rounds ({s["calls"]} calls, {s["blocks"]} blocks, {s["hooks"]} drawing calls, '
+    finish(True, f'OK: the mech lab\'s inventory screen, {rounds} rounds and {s["corners"]} corner worlds ({s["calls"]} calls, {s["blocks"]} blocks, {s["hooks"]} drawing calls, '
                  f'{s["ports"]} port compares, {s["screens"]} screen compares, {s["heaps"]} heap compares), against the original')
 
 
